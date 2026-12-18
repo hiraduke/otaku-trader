@@ -1,0 +1,33 @@
+# ── 비밀/자격증명 (절대 커밋 금지: App Key/Secret/계좌번호) ──────────────
+.kis_keys.json
+kis_keys*
+*secret*
+*token*
+.env*
+config_local*
+
+# ── 로컬 런타임 데이터/로그/DB ─────────────────────────────────────────
+*.db
+*.db-journal
+*.db-wal
+*.sqlite
+*.sqlite*
+logs/
+*.log
+
+# ── 자동 테스트 산출물 ────────────────────────────────────────────────
+_selftest/
+_selftest_dashboard/
+_selftest_v2/
+_selftest_v202/
+_selftest*/
+__pycache__/
+*.pyc
+*.pyo
+
+# ── 백업/압축/임시/시안 촬영 ─────────────────────────────────────────
+*.zip
+*.bak
+*.tmp
+_shot_*.png
+dashboard_preview_full.png

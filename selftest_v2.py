@@ -1,0 +1,1114 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+v2 신규 기능 자동 검증 (조건식 엔진 · 백테스트 API · 분석 내보내기 · 수집 API · 웹소켓 프레임 파서)
+====================================================================================================
+- 순수 단위 테스트: rule_engine / ws_client (RFC6455 프레임 + 순수 파이썬 AES-256-CBC + 한투 메시지 파서)
+                    data_collector (SQLite bars_daily·bars_minute + 리샘플 + 공개 시세 파서)
+                    analysis_report (시장 스냅샷·뉴스 파서)
+- 통합 테스트: 로컬 모의 KIS 서버 + 대시보드 서버를 띄워 /api/rules, /api/settings(조건식·수집 스케줄·
+  전략 그룹 탭/카드), /api/strategy_backtest, /api/collect_data·collect_status, /api/ws_status,
+  /api/export_analysis (JSON/MD · 오프라인 모드) 를 확인합니다.
+
+실행:  python selftest_v2.py
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import rule_engine
+import ws_client
+import data_collector
+import analysis_report
+import web_dashboard as wd
+import mock_server as ms
+
+DASH = os.path.join(HERE, "web_dashboard.py")
+MOCK = os.path.join(HERE, "mock_server.py")
+WORK = os.path.join(HERE, "_selftest_v2")
+PORT = int(os.environ.get("SELFTEST_V2_PORT", "18293"))
+MOCK_PORT = PORT + 1
+BASE = f"http://127.0.0.1:{PORT}"
+MOCK_BASE = f"http://127.0.0.1:{MOCK_PORT}"
+from datetime import datetime as _now_dt
+TD = _now_dt.now().strftime("%Y%m%d")      # 리포트·상태의 '오늘' 기준 (실행일)
+CODE = "059270"
+
+ENV = dict(os.environ)
+ENV.update({"KIS_PAPER_APP_KEY": "MOCKKEY", "KIS_PAPER_APP_SECRET": "MOCKSECRET",
+            "KIS_PAPER_ACCOUNT": "50123456-01",
+            "KIS_REAL_APP_KEY": "MOCKKEY", "KIS_REAL_APP_SECRET": "MOCKSECRET",
+            "KIS_REAL_ACCOUNT": "50123456-01",
+            "KIS_KEYS_FILE": os.path.join(WORK, "run", ".kis_keys.json")})
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("  PASS  " if ok else "  FAIL  ") + name + (f"  · {detail}" if detail else ""))
+    return ok
+
+
+def http(path, data=None, method=None, headers=None, timeout=40):
+    url = BASE + path
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    body = json.dumps(data).encode() if data is not None else None
+    req = urllib.request.Request(url, data=body, headers=hdrs,
+                                 method=method or ("POST" if body else "GET"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace"), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace"), dict(e.headers)
+
+
+def jhttp(path, data=None, **kw):
+    st, text, hdr = http(path, data, **kw)
+    try:
+        return st, json.loads(text or "{}"), hdr
+    except ValueError:
+        return st, {"_raw": text[:200]}, hdr
+
+
+# ------------------------------------------------------------------ 단위 테스트: 조건식 엔진
+def _synth_bars(n=120, start=10000.0, step=0.004, spike_at=None, vol=1_000_000):
+    bars, px = [], start
+    for i in range(n):
+        ch = step if i % 3 else step * 0.4
+        if i == n - 1:
+            ch = 0.12
+        o = px
+        c = round(px * (1 + ch), 2)
+        v = vol * (6 if (spike_at is not None and i == spike_at) else 1)
+        bars.append({"d": "2026%02d%02d" % (1 + i // 28, 1 + i % 28), "o": round(o, 2),
+                     "h": round(max(o, c) * 1.01, 2), "l": round(min(o, c) * 0.99, 2),
+                     "c": c, "v": v, "t": c * v})
+        px = c
+    return bars
+
+
+def unit_rule_engine():
+    print("\n[U1] rule_engine — 조건 카탈로그 · AND/OR · 지표 · 시뮬레이션")
+    cat = rule_engine.catalog_payload()
+    keys = {c["key"] for c in cat}
+    need = {"price_range", "change_pct", "volume_multiple", "avg_trade_value", "bollinger_breakout",
+            "bollinger_position", "ma_align", "ma_above", "ema_above", "vwma_breakout", "vwma_rising",
+            "rsi_range", "ichimoku", "foreign_net_buy", "inst_net_buy", "index_trend",
+            "high_drop_pct", "low_rebound_pct", "pnl_pct", "hold_bars", "time_window", "my_avg_gap_pct",
+            "avg_price_gap_pct", "price_vs_ref", "candle_shape", "compare_items",
+            "envelope", "rsi_op", "ma_align3", "holding"}
+    check("조건 카탈로그 20종 이상 · 필수 조건 포함", len(cat) >= 20 and need <= keys, f"{len(cat)}종")
+    # 항목↔항목 비교(compare_items) — 종가 vs 전일고가 · 거래량 vs 20봉 평균 ×5배 · 평단가 ×1.05
+    s_cmp = rule_engine.Series(_synth_bars())
+    i_c = s_cmp.n - 1
+    sp_cmp = [c for c in rule_engine.CATALOG if c["key"] == "compare_items"][0]
+    ok_a, t_a = sp_cmp["eval"](s_cmp, {"left": "close", "op": ">", "right": "low", "mult": 1, "period": 20}, i_c, None)
+    ok_b, t_b = sp_cmp["eval"](s_cmp, {"left": "volume", "op": ">=", "right": "avg_volume", "mult": 0.5, "period": 20}, i_c, None)
+    ok_c, t_c = sp_cmp["eval"](s_cmp, {"left": "close", "op": ">=", "right": "my_avg", "mult": 1.05, "period": 20}, i_c, {"entry_px": s_cmp.c[i_c] / 1.5})
+    ok_d, t_d = sp_cmp["eval"](s_cmp, {"left": "close", "op": ">=", "right": "my_avg", "mult": 1, "period": 20}, i_c, None)
+    check("항목끼리 비교(compare_items): 종가>저가 참 · 거래량≥평균×0.5 참 · 현재가≥평단×1.05 참 · 미보유는 거짓",
+          ok_a and ok_b and ok_c and not ok_d and "종가" in t_a and "거래량" in t_b and "평단" in t_c,
+          f"{t_a} / {t_b} / {t_c} / {t_d}")
+    # 봉전(bar_offset) — 1봉전 봉 기준 평가 + 근거 문구 [1봉전] 표기
+    s_off = rule_engine.Series(_synth_bars())
+    i_o = s_off.n - 1
+    res_off = rule_engine.eval_rows([
+        {"id": "A", "on": True, "join": "AND", "key": "compare_items",
+         "params": {"left": "close", "op": "==", "right": "close", "mult": 1, "period": 20}, "bar_offset": 1},
+    ], s_off, i_o)
+    it_off = res_off["items"][0]
+    check("봉전(bar_offset): 1봉전 종가로 평가 + '[1봉전]' 근거 표기",
+          it_off["ok"] and it_off["text"].startswith("[1봉전]") and it_off["bar_offset"] == 1
+          and f"{s_off.c[i_o - 1]:,.0f}" in it_off["text"], it_off["text"])
+    # ---- 봉 주기(MTF): 행별 tf — 자동 리샘플 · 기준 봉 시각 정렬 · 라벨 · 데이터 없음
+    one_min = [{"d": b["date"] + b["hm"][:4], "o": b["o"], "h": b["h"], "l": b["l"],
+                "c": b["c"], "v": b["v"], "t": b["c"] * b["v"]}
+               for b in ms.build_minute_bars(CODE)]
+    five_min = rule_engine.resample_to(one_min, "5m")
+    fif_min = rule_engine.resample_to(one_min, "15m")
+    daily_mtf = [{"d": b["date"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"],
+                  "v": b["v"], "t": b["c"] * b["v"]} for b in ms.build_bars(CODE)][-300:]
+    week_mtf = rule_engine.resample_to(daily_mtf, "1w")
+    check("MTF 리샘플: 1분봉 390 → 5분봉 78 · 15분봉 26 (시가/종가/거래량 합산 · 버킷 시작 시각)",
+          len(five_min) == 78 and len(fif_min) == 26 and five_min[0]["d"] == "202612160900"
+          and five_min[0]["o"] == one_min[0]["o"] and five_min[0]["c"] == one_min[4]["c"]
+          and abs(five_min[1]["v"] - sum(b["v"] for b in one_min[5:10])) < 1e-6,
+          f"5m={len(five_min)} 15m={len(fif_min)} first={five_min[0]['d']}")
+    check("MTF 리샘플: 일봉 300 → 주봉 (주 단위 묶음 · 거래량 보존 · 마지막 봉 날짜)",
+          len(week_mtf) == 64 and week_mtf[-1]["d"] == daily_mtf[-1]["d"]
+          and abs(sum(w["v"] for w in week_mtf) - sum(b["v"] for b in daily_mtf)) < 1e-6
+          and week_mtf[0]["o"] == daily_mtf[0]["o"],
+          f"{len(week_mtf)}주 · {week_mtf[0]['d']}~{week_mtf[-1]['d']}")
+    base_d = rule_engine.Series(daily_mtf, tf="1d")
+    ctx_d = rule_engine.MtfContext(base_d, {"1d": daily_mtf}, "D")
+    sub_w, j_w, why_w = ctx_d.resolve("1w", len(daily_mtf) - 1)
+    check("MTF 정렬: 일봉 기준 봉 → 확정된 주봉 (아직 안 끝난 이번 주는 쓰지 않음)",
+          not why_w and sub_w is not None and sub_w.tf == "1w" and j_w == len(week_mtf) - 2
+          and sub_w.d[j_w] < daily_mtf[-1]["d"], f"{why_w or sub_w.d[j_w]}")
+    base_5m = rule_engine.Series(five_min, tf="5m")
+    ctx_5m = rule_engine.MtfContext(base_5m, {"1m": one_min, "1d": daily_mtf}, "5m")
+    sub_d, j_d, why_d = ctx_5m.resolve("1d", 0)
+    _s15, _j15, why_15 = ctx_5m.resolve("15m", 0)
+    _s5, j_same, why_same = ctx_5m.resolve("5m", 7)
+    check("MTF 정렬: 5분봉 차트 첫 봉 → 전일 일봉(장중 미확정 일봉 제외) · 15분봉 없음 · 같은 주기는 기준 봉",
+          not why_d and sub_d.d[j_d] == daily_mtf[-1]["d"]
+          and "15분봉 데이터 없음" in why_15 and not why_same and j_same == 7,
+          f"일봉={sub_d.d[j_d] if not why_d else why_d} / 15m={why_15[:32]}")
+    mtf_d = rule_engine.MtfContext(base_d, {"1d": daily_mtf}, "D")
+    res_mtf = rule_engine.eval_rows([
+        {"id": "A", "on": True, "join": "AND", "key": "ma_above",
+         "params": {"op": ">=", "period": 20}, "tf": "1w"},
+        {"id": "B", "on": True, "join": "AND", "key": "change_pct",
+         "params": {"op": ">=", "value": -100.0}, "tf": "5m"},
+        {"id": "C", "on": True, "join": "AND", "key": "change_pct",
+         "params": {"op": ">=", "value": -100.0}},
+    ], base_d, len(daily_mtf) - 1, mtf=mtf_d)
+    it_w, it_5, it_base = res_mtf["items"]
+    check("MTF 평가: '[주봉]' 라벨 + 주봉 종가로 판정 · 주기 봉이 없으면 '[5분봉 데이터 없음]' + X",
+          it_w["ok"] is True and it_w["text"].startswith("[주봉] ") and it_w["tf_label"] == "주봉"
+          and f"{sub_w.c[j_w]:,.0f}" in it_w["text"]
+          and it_5["ok"] is False and it_5["text"].startswith("[5분봉 데이터 없음]")
+          and it_base["ok"] is True and it_base["text"].startswith("등락률") and it_base["tf"] == "",
+          f"{it_w['text'][:60]} / {it_5['text'][:40]}")
+    r_tf = rule_engine.normalize_rules({"buy": {"rows": [
+        {"key": "change_pct", "tf": "W", "params": {}},
+        {"key": "change_pct", "tf": "3h", "params": {}},
+        {"key": "change_pct", "params": {}},
+    ]}, "sell": {"rows": []}})
+    rows_tf = r_tf["buy"]["rows"]
+    check("tf 정규화: 'W'→'1w' 저장 · 모르는 값은 기본('tf' 키 없음) · 미지정도 키 없음",
+          rows_tf[0].get("tf") == "1w" and "tf" not in rows_tf[1] and "tf" not in rows_tf[2]
+          and rule_engine.tf_payload()["options"][0] == ["", "기본"]
+          and [o[1] for o in rule_engine.tf_payload()["options"]] == ["기본", "1분봉", "5분봉", "15분봉", "일봉", "주봉"],
+          str([r.get("tf") for r in rows_tf]))
+    rules_mtf = {"buy": {"rows": [
+        {"on": True, "join": "AND", "key": "volume_multiple", "params": {"op": ">=", "value": 1.0, "period": 20}},
+        {"on": True, "join": "AND", "key": "ma_above", "params": {"op": ">=", "period": 20}, "tf": "1w"},
+    ]}, "sell": {"rows": [
+        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 2.0}},
+    ]}}
+    sim_mtf = rule_engine.simulate(rules_mtf, daily_mtf, bars_by_tf={"1d": daily_mtf}, base_tf="D")
+    check("MTF 시뮬레이션: 주봉 조건 라벨·주봉 지표선(기준 봉 길이) · 이번 주 미완성 주봉 회피",
+          sim_mtf["ok"] and sim_mtf["mtf"]["used"] == ["1w"] and sim_mtf["mtf"]["labels"] == ["주봉"]
+          and all(x["buy"][1]["text"].startswith("[주봉]") for x in sim_mtf["bars"][5:])
+          and all("주봉 데이터 없음" in x["buy"][1]["text"] and not x["buy"][1]["ok"] for x in sim_mtf["bars"][:2])
+          and any(l["name"].endswith("[주봉]") for l in sim_mtf["lines"])
+          and all(len(l["values"]) == sim_mtf["bar_count"] for l in sim_mtf["lines"]),
+          f"lines={[l['name'] for l in sim_mtf['lines']]} trades={sim_mtf['stats']['trades']}")
+    sim_5m = rule_engine.simulate({"buy": {"rows": [
+        {"on": True, "join": "AND", "key": "ma_above", "params": {"op": ">=", "period": 20}, "tf": "1d"},
+    ]}, "sell": {"rows": [
+        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 1.0}},
+    ]}}, five_min, bars_by_tf={"1m": one_min, "1d": daily_mtf}, base_tf="5m")
+    check("MTF 시뮬레이션(5분봉 차트 + 일봉 조건): 전일 일봉 근거로 평가 · 거래 생성",
+          sim_5m["ok"] and sim_5m["mtf"]["used"] == ["1d"]
+          and all(x["buy"][0]["text"].startswith("[일봉]") and x["buy"][0]["ok"] for x in sim_5m["bars"])
+          and sim_5m["stats"]["trades"] >= 1, f"trades={sim_5m['stats']['trades']}")
+    check("카탈로그는 화면용(평가함수 비노출)", all("eval" not in c for c in cat) and all("params" in c for c in cat))
+    # 내 평단가 대비 현재가(%) — 물타기·평단 이탈 청산 조건
+    s_t = rule_engine.Series(_synth_bars())
+    spec_avg = [c for c in rule_engine.CATALOG if c["key"] == "my_avg_gap_pct"][0]
+    i_last = s_t.n - 1
+    ok1, txt1 = spec_avg["eval"](s_t, {"op": "<=", "value": -3.0}, i_last, {"entry_px": s_t.c[i_last] / 0.95, "entry_idx": 0})
+    ok2, txt2 = spec_avg["eval"](s_t, {"op": ">=", "value": 7.0}, i_last, {"entry_px": s_t.c[i_last] / 1.02, "entry_idx": 0})
+    ok3, txt3 = spec_avg["eval"](s_t, {"op": ">=", "value": 0.0}, i_last, None)
+    check("내 평단가 대비 현재가(%): 평단 -5% 이탈이면 '≤ -3%' 참 · +2% 수익이면 '+7%' 거짓 · 미보유는 거짓",
+          ok1 and not ok2 and not ok3 and "평단" in txt1 and "보유 중 아님" in txt3,
+          f"{txt1} / {txt2} / {txt3}")
+    rules = rule_engine.default_rules()
+    norm = rule_engine.normalize_rules(rules)
+    check("기본 조건식 정규화 (매수 4 · 매도 3)", len(norm["buy"]["rows"]) == 4 and len(norm["sell"]["rows"]) == 3)
+    check("기본 buys 행 id A,B,C,D", [r["id"] for r in norm["buy"]["rows"]] == ["A", "B", "C", "D"])
+    try:
+        rule_engine.normalize_rules({"buy": {"rows": [{"key": "없는조건", "params": {}}]}, "sell": {"rows": []}})
+        bad_ok = False
+    except ValueError as e:
+        bad_ok = "없는 조건" in str(e) or "목록에 없는" in str(e)
+    check("알 수 없는 조건 key → ValueError", bad_ok)
+    # 정규화: 타입·범위 보정
+    r2 = rule_engine.normalize_rules({"buy": {"rows": [
+        {"key": "volume_multiple", "join": "or", "params": {"op": "??", "value": "3.5", "period": "999"}},
+        {"key": "time_window", "join": "or", "params": {"start": "9:5", "end": "25:99"}},
+    ]}, "sell": {"rows": []}})
+    a = r2["buy"]["rows"][0]
+    check("정규화: op 보정·int 범위 클램프·첫 행 join AND 고정",
+          a["join"] == "AND" and a["params"]["op"] == ">=" and a["params"]["value"] == 3.5 and a["params"]["period"] == 240,
+          str(a["params"]))
+    check("정규화: 둘째 행 join OR·time 형식 보정", r2["buy"]["rows"][1]["join"] == "OR"
+          and r2["buy"]["rows"][1]["params"]["start"] == "09:05"
+          and r2["buy"]["rows"][1]["params"]["end"] == "15:00", str(r2["buy"]["rows"][1]["params"]))
+
+    # ---- AND/OR 결합 (AND 우선): (A AND B) OR C
+    bars = _synth_bars(20, 100.0, 0.0)
+    bars[-1] = dict(bars[-1], c=110.0, o=100.0, h=111.0, l=99.0)       # change +10%
+    s = rule_engine.Series(bars)
+    i = len(bars) - 1
+    rows_T = {"id": "A", "on": True, "join": "AND", "key": "change_pct", "params": {"op": ">=", "value": 5.0}}
+    rows_F = {"id": "B", "on": True, "join": "AND", "key": "price_range", "params": {"min": 500, "max": 1000}}
+    rows_T2 = {"id": "C", "on": True, "join": "OR", "key": "price_range", "params": {"min": 0, "max": 500}}
+    res1 = rule_engine.eval_rows([rows_T, rows_F, rows_T2], s, i)
+    check("AND 우선 결합: (A참 AND B거짓) OR C참 → 참", res1["ok"] is True, str([(x["id"], x["ok"]) for x in res1["items"]]))
+    rows_C_false = dict(rows_F, id="C", join="OR")
+    res2 = rule_engine.eval_rows([rows_T, rows_F, rows_C_false], s, i)
+    check("A참 AND B거짓 OR C거짓 → 거짓", res2["ok"] is False, str([(x["id"], x["ok"]) for x in res2["items"]]))
+    rows_off = [dict(rows_T, on=False), dict(rows_T2, id="B", join="AND"), dict(rows_T2, id="C", join="AND")]
+    res3 = rule_engine.eval_rows(rows_off, s, i)
+    check("OFF 조건 제외: B/C 모두 진짜면 참", res3["ok"] is True and all(x["id"] != "A" for x in res3["items"]),
+          str([(x["id"], x["ok"]) for x in res3["items"]]))
+    check("조건 결과에 실제 수치 텍스트 포함", "등락률" in res1["items"][0]["text"] and "%" in res1["items"][0]["text"],
+          res1["items"][0]["text"])
+
+    # ---- 카탈로그 전체 조건을 한 번에 평가 (예외 없이 bool/text)
+    all_rows = []
+    for k, c in enumerate(cat):
+        params = {p["k"]: p["def"] for p in c["params"]}
+        all_rows.append({"id": rule_engine._letter(k), "on": True, "join": "OR", "key": c["key"], "params": params})
+    data = _synth_bars(140, 10000.0, 0.004, spike_at=139)
+    data[-1]["v"] *= 5
+    s2 = rule_engine.Series(data)
+    out = rule_engine.eval_rows(all_rows, s2, 139, pos={"entry_idx": 100, "entry_px": 10000.0,
+                                                       "peak": 12000.0, "low": 9500.0})
+    check("카탈로그 모든 조건 평가 완료", len(out["items"]) == len(cat) and all(isinstance(x["ok"], bool) and x["text"] for x in out["items"]),
+          f"{len(out['items'])}/{len(cat)}")
+    by_key = {x["key"]: x for x in out["items"]}
+    check("거래량 배수(마지막 봉 거래량 급증) 참", by_key["volume_multiple"]["ok"] is True, by_key["volume_multiple"]["text"])
+    check("수급 조건: 데이터 없음 → 거짓 + 미조회 안내", by_key["foreign_net_buy"]["ok"] is False
+          and "미조회" in by_key["foreign_net_buy"]["text"])
+    check("지수 조건: 데이터 없음 → 거짓 + 미조회 안내", by_key["index_trend"]["ok"] is False
+          and "미조회" in by_key["index_trend"]["text"])
+    check("보유 조건: pnl_pct / high_drop_pct / low_rebound_pct 텍스트 정상",
+          all("대비" in by_key[k]["text"] for k in ("pnl_pct", "high_drop_pct", "low_rebound_pct")))
+    # 수급·지수 데이터를 넣으면 참으로 바뀌는지
+    inv = {"rows": [{"date": "20261215", "foreign": 1000, "inst": 500},
+                    {"date": "20261216", "foreign": 2000, "inst": 1500}]}
+    ix = {"closes": [2500 + i * 5 for i in range(30)], "dates": [f"202611{i:02d}" for i in range(1, 31)], "name": "KOSPI"}
+    s3 = rule_engine.Series(data, extra={"investor": inv, "index": ix, "market": "KOSPI"})
+    r_inv = rule_engine.eval_rows([{"on": True, "join": "AND", "key": "foreign_net_buy", "params": {"days": 2}},
+                                   {"on": True, "join": "OR", "key": "both_supply", "params": {"days": 2}},
+                                   {"on": True, "join": "OR", "key": "index_trend", "params": {"mode": "above_ma20"}}], s3, 139)
+    check("수급·지수 데이터 주입 시 조건 참 평가", r_inv["ok"] is True and all(x["ok"] for x in r_inv["items"]),
+          str([(x["key"], x["ok"]) for x in r_inv["items"]]))
+    n_inv = rule_engine.Series(data)
+    out_no = rule_engine.eval_rows([{"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}}], n_inv, 139, pos=None)
+    check("보유 중 아닐 때 보유 조건 → '보유 중 아님'", out_no["items"][0]["ok"] is False and "보유 중 아님" in out_no["items"][0]["text"])
+
+    # ---- 시뮬레이션 (모의 일봉 300봉)
+    mbars = [{"d": b["date"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"], "v": b["v"], "t": b["c"] * b["v"]}
+             for b in ms.build_bars(CODE)][-300:]
+    sim = rule_engine.simulate(rule_engine.default_rules(), mbars)
+    st = sim["stats"]
+    check("시뮬레이션: 300봉 · 통계 키 완비",
+          len(sim["bars"]) == len(mbars) and all(k in st for k in ("trades", "win_rate", "total_return_pct",
+                                                                  "max_drawdown_pct", "wins", "losses", "fee_pct")))
+    check("시뮬레이션: 매수 ▲·매도 ▼ 타점 생성", st["trades"] >= 1 and
+          any(m["side"] == "buy" for m in sim["markers"]) and any(m["side"] == "sell" for m in sim["markers"]),
+          f"trades={st['trades']} markers={len(sim['markers'])}")
+    b0 = sim["bars"][-1]
+    check("봉별 buy/sell 조건 O/X + 실제 수치 포함",
+          isinstance(b0.get("buy"), list) and all({"id", "ok", "text"} <= set(x) for x in b0["buy"])
+          and isinstance(b0.get("sell"), list))
+    check("지표선(볼린저) 생성", any("BB" in l["name"] for l in sim["lines"]), str([l["name"] for l in sim["lines"]])[:80])
+    sim_nofee = rule_engine.simulate(rule_engine.default_rules(), mbars, fees=False)
+    check("왕복비용 반영 시 수익률이 더 낮음", st["total_return_pct"] < sim_nofee["stats"]["total_return_pct"] or st["trades"] == 0,
+          f"{st['total_return_pct']} vs {sim_nofee['stats']['total_return_pct']}")
+    check("통계: 승+패 = 거래건수, 승률 일치",
+          st["wins"] + st["losses"] == st["trades"]
+          and (st["trades"] == 0 or abs(st["win_rate"] - round(st["wins"] / st["trades"] * 100, 1)) < 0.01))
+    r_line = rule_engine.normalize_rules({"buy": {"rows": [
+        {"key": "ma_align", "params": {"short": 5, "mid": 20, "long": 60}},
+        {"key": "vwma_breakout", "join": "AND", "params": {"period": 50}},
+        {"key": "ema_above", "join": "AND", "params": {"period": 20}},
+        {"key": "ichimoku", "join": "AND", "params": {}},
+    ]}, "sell": {"rows": [{"key": "pnl_pct", "params": {"op": ">=", "value": 5}}]}})
+    lnames = [l["name"] for l in rule_engine.collect_lines(r_line, rule_engine.Series(mbars))]
+    check("조건에 쓰인 지표선: MA5/20/60 · VWMA50 · EMA20 · 일목",
+          all(any(x.startswith(n) for x in lnames) for n in ("MA5", "MA20", "MA60", "VWMA50", "EMA20", "전환선", "기준선")),
+          str(lnames)[:120])
+
+
+# ------------------------------------------------------------------ 단위 테스트: 웹소켓
+def _kis_plain_body(code="005930", price="10480", t="093015", vol="1000", acc="500000", amt="5200000000"):
+    f = [code, t, price, "2", "120", "1.16", "10450", "10400", "10500", "10350",
+         "10490", "10470", vol, acc, amt] + ["0"] * 31
+    return f
+
+
+def unit_ws():
+    print("\n[U2] ws_client — RFC6455 프레임 · 순수 AES-256-CBC · 한투 메시지 파서")
+    check("RFC 예제 Sec-WebSocket-Accept", ws_client.expected_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    fr = ws_client.encode_ws_frame("안녕", opcode=0x1, mask=True)
+    d = ws_client.decode_ws_frame(fr, require_mask=True)
+    check("프레임 인코드·디코드 (한글 텍스트, 마스킹)", d["payload"].decode("utf-8") == "안녕" and d["masked"] and d["fin"])
+    big = ws_client.encode_ws_frame(b"x" * 300, mask=True)
+    db = ws_client.decode_ws_frame(big)
+    check("확장 길이(126) 프레임", db["length"] == 300 and db["payload"] == b"x" * 300)
+    huge = ws_client.encode_ws_frame(b"y" * 70000, opcode=0x2, mask=True)
+    dh = ws_client.decode_ws_frame(huge)
+    check("확장 길이(127) 프레임", dh["length"] == 70000 and dh["opcode"] == 2)
+    check("부분 버퍼 → None (더 기다림)", ws_client.decode_ws_frame(fr[:3]) is None)
+    try:
+        ws_client.decode_ws_frame(ws_client.encode_ws_frame(b"no-mask", mask=False), require_mask=True)
+        masked_err = False
+    except ws_client.WsProtocolError:
+        masked_err = True
+    check("클라이언트 프레임 마스킹 필수 검사", masked_err)
+    # AES-256-CBC (openssl 로 만든 알려진 벡터)
+    key = bytes.fromhex("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+    iv = bytes.fromhex("0102030405060708090a0b0c0d0e0f10")
+    ct_small = base64.b64decode("ZYtiMkXY6GF+1nZuOLUDZJDMfSIIldIcZ8YguMDz2rM=")
+    check("AES-256-CBC 복호화 (openssl 벡터)", ws_client.aes256_cbc_decrypt(key, iv, ct_small) == b"005930^093015^10480^2^120^1.16")
+    ct_full = base64.b64decode("ZYtiMkXY6GF+1nZuOLUDZFvevwiW+8E4szdguZdirEQHLbzMSLNv9tch66dkv2q+EHHK8NQy9FC8UMfnVmp5032KQHjsPcn7GGyRB4QzKOu+6Lt4dhJVkB4BPsaAprVV1PNbXPvJfAaugHKgu2JQ2JaXdUYwfzJ5M+FiRxaQDqU5F4hJ9zPmhMo5+GXGNj1emaj3O4O8mbWAdkyOKuGkBA==")
+    dec = ws_client.aes256_cbc_decrypt(key, iv, ct_full).decode("utf-8")
+    check("AES-256-CBC 복호화 (46필드 체결 레코드)", dec.split("^")[0] == "005930" and dec.split("^")[2] == "10480")
+
+    # 한투 메시지 파서
+    fields = _kis_plain_body()
+    plain = "0|H0STCNT0|001|" + "^".join(fields)
+    p = ws_client.parse_kis_message(plain)
+    check("평문 체결 메시지 파싱", p["kind"] == "tick" and p["ticks"][0]["code"] == "005930"
+          and p["ticks"][0]["price"] == 10480 and p["ticks"][0]["volume"] == 1000
+          and p["ticks"][0]["acc_volume"] == 500000 and p["ticks"][0]["change_pct"] == 1.16,
+          str(p["ticks"][0])[:120])
+    plain2 = "0|H0STCNT0|002|" + "^".join(fields + fields)
+    p2 = ws_client.parse_kis_message(plain2)
+    check("다중 레코드(count=2) 파싱", p2["kind"] == "tick" and len(p2["ticks"]) == 2 and p2["raw_count"] == 2)
+    enc_raw = "1|H0STCNT0|001|Z" + "A" * 10      # 키 없이 암호문이면 오류
+    try:
+        ws_client.parse_kis_message(enc_raw)
+        enc_err = False
+    except ws_client.WsProtocolError:
+        enc_err = True
+    check("암호화 메시지 — AES 키 없으면 WsProtocolError", enc_err)
+    b64_full = "ZYtiMkXY6GF+1nZuOLUDZFvevwiW+8E4szdguZdirEQHLbzMSLNv9tch66dkv2q+EHHK8NQy9FC8UMfnVmp5032KQHjsPcn7GGyRB4QzKOu+6Lt4dhJVkB4BPsaAprVV1PNbXPvJfAaugHKgu2JQ2JaXdUYwfzJ5M+FiRxaQDqU5F4hJ9zPmhMo5+GXGNj1emaj3O4O8mbWAdkyOKuGkBA=="
+    p3 = ws_client.parse_kis_message("1|H0STCNT0|001|" + b64_full, aes=(key, iv))
+    check("암호화(encrypted=1) 체결 메시지 복호화 파싱", p3["kind"] == "tick" and p3["ticks"][0]["code"] == "005930"
+          and p3["ticks"][0]["price"] == 10480, str(p3["ticks"][0])[:80] if p3.get("ticks") else str(p3))
+    ctl = json.dumps({"header": {"tr_id": "H0STCNT0", "tr_key": "005930", "encrypt": "Y"},
+                      "body": {"rt_cd": "0", "msg1": "SUBSCRIBE SUCCESS", "output": {"key": "k1", "iv": "i1"}}})
+    pc = ws_client.parse_kis_message(ctl)
+    check("제어(구독 응답) JSON 파싱", pc["kind"] == "control" and pc["data"]["header"]["tr_id"] == "H0STCNT0")
+    check("지원하지 않는 TR → other", ws_client.parse_kis_message("0|H0STASP0|001|a^b")["kind"] == "other")
+    check("쓰레기 문자열 → other", ws_client.parse_kis_message("hello")["kind"] == "other")
+
+    # ---- 실제 로컬 미니 WebSocket 서버와 핸드셰이크·프레임 교환
+    server_seen = {"requests": [], "frames": []}
+    srv_sock = socket.socket()
+    srv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv_sock.bind(("127.0.0.1", 0))
+    srv_sock.listen(1)
+    port = srv_sock.getsockname()[1]
+
+    def mini_server():
+        try:
+            conn, _ = srv_sock.accept()
+            conn.settimeout(5)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                buf += conn.recv(4096)
+            head = buf.split(b"\r\n\r\n")[0].decode("iso-8859-1")
+            server_seen["requests"].append(head)
+            key_line = [l.split(":", 1)[1].strip() for l in head.split("\r\n") if l.lower().startswith("sec-websocket-key")][0]
+            acc = ws_client.expected_accept_key(key_line)
+            conn.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {acc}\r\n\r\n").encode())
+            # 분할 전송되는 텍스트 프레임 (버퍼링 확인) + 핑
+            hello = ws_client.encode_ws_frame("안녕-서버", mask=False)
+            conn.sendall(hello[:3]); time.sleep(0.05); conn.sendall(hello[3:])
+            conn.sendall(ws_client.encode_ws_frame(b"ping-payload", opcode=0x9, mask=False))
+            # 클라이언트가 보낸 구독 프레임(마스킹) 읽기
+            rest = buf.split(b"\r\n\r\n", 1)[1]
+            data = rest
+            while True:
+                fr = ws_client.decode_ws_frame(data) if data else None
+                if fr:
+                    data = data[fr["consumed"]:]
+                    server_seen["frames"].append({"opcode": fr["opcode"], "masked": fr["masked"],
+                                                  "text": fr["payload"].decode("utf-8", "replace")})
+                    if fr["opcode"] == 0x1:
+                        break
+                    continue
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            # 클라이언트 pong 확인 받기
+            time.sleep(0.15)
+            try:
+                conn.settimeout(1.0)
+                more = conn.recv(4096)
+                if more:
+                    fr = ws_client.decode_ws_frame(more)
+                    while fr is None:
+                        more += conn.recv(4096)
+                        fr = ws_client.decode_ws_frame(more)
+                    server_seen["frames"].append({"opcode": fr["opcode"], "masked": fr["masked"], "text": ""})
+            except Exception:
+                pass
+            time.sleep(1.4)          # 클라이언트 타임아웃 확인용으로 연결 유지
+            conn.close()
+        except Exception as e:
+            server_seen["error"] = str(e)
+        finally:
+            try:
+                srv_sock.close()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=mini_server, daemon=True)
+    t.start()
+    time.sleep(0.1)
+    ws = ws_client.PureWebSocket("127.0.0.1", port, timeout=4)
+    ws.connect()
+    ws.send_text(json.dumps({"subscribe": "005930"}))
+    msg = ws.recv_text(timeout=4)
+    timed_out = False
+    try:
+        ws.recv_text(timeout=0.8)          # 핑은 자동 퐁으로 처리되고 이후 타임아웃
+    except ws_client.WsTimeout:
+        timed_out = True
+    except Exception:
+        timed_out = False
+    check("PureWebSocket 핸드셰이크·분할 프레임 수신", msg == "안녕-서버", str(msg))
+    t.join(timeout=3)
+    ws.close()
+    check("클라이언트 구독 프레임은 마스킹되어 전송됨",
+          any(f["opcode"] == 1 and f["masked"] and "005930" in f["text"] for f in server_seen["frames"]),
+          str(server_seen["frames"])[:100])
+    check("서버 핑 → 클라이언트 자동 퐁(0xA)", any(f["opcode"] == 0xA and f["masked"] for f in server_seen["frames"]),
+          str([f["opcode"] for f in server_seen["frames"]]))
+    check("수신 타임아웃은 WsTimeout", timed_out)
+
+    # ---- KisRealtimeClient._handle: 구독 응답의 AES 키 저장 → 암호문 체결 수신 → on_tick 콜백
+    got_ticks = []
+    cli = ws_client.KisRealtimeClient("dummy-key", paper=True, on_tick=got_ticks.append)
+    ctl2 = json.dumps({"header": {"tr_id": "H0STCNT0", "tr_key": "005930", "encrypt": "Y"},
+                       "body": {"rt_cd": "0", "msg1": "SUBSCRIBE SUCCESS",
+                                "output": {"key": "k" * 32, "iv": "i" * 16}}})
+    # 우선 기본 status/url 확인
+    stt = cli.status()
+    check("KisRealtimeClient 기본 상태 (모의 포트 31000 · REST 폴백 표기)",
+          stt["paper"] is True and stt["url"].endswith(":31000") and stt["fallback"] == "REST 폴링" and stt["tr_id"] == "H0STCNT0",
+          stt["url"])
+    check("실전 포트 21000", ws_client.KisRealtimeClient("k", paper=False).status()["url"].endswith(":21000"))
+    cli._handle(ctl2)
+    check("_handle: 구독 응답의 AES key/iv 저장", cli._aes == (("k" * 32).encode(), ("i" * 16).encode()),
+          str(cli._aes)[:40])
+    cli._aes = (key, iv)                 # openssl 벡터와 같은 키로 바꿔 암호문 체결 수신 검증
+    cli._handle("1|H0STCNT0|001|" + b64_full)
+    check("_handle: AES 키 저장 후 암호문 체결 → on_tick 호출",
+          len(got_ticks) == 1 and got_ticks[0]["code"] == "005930" and got_ticks[0]["price"] == 10480 and cli.status()["ticks"] == 1,
+          str(got_ticks[:1])[:100])
+    feed = ws_client.RealtimeFeed(paper=True)
+    feed.note_error("테스트 미연결")
+    fs = feed.status()
+    check("RealtimeFeed 미연결 시 REST 폴백 상태", fs["connected"] is False and fs["fallback"] == "REST 폴링" and "테스트" in fs["last_error"])
+
+
+# ------------------------------------------------------------------ 단위 테스트: 수집기 · 분석 리포트
+def unit_collector():
+    print("\n[U3] data_collector · analysis_report — SQLite 캐시 · 파서")
+    d = os.path.join(WORK, "unit_collect")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    db = data_collector.cache_db_path(d)
+    bars = [{"date": f"202611{i:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 101 + i, "v": 1000 * i, "t": 101000 * i}
+            for i in range(1, 31)]
+    n, new1 = data_collector.save_daily_bars_counted(db, "005930", bars, "naver")
+    n2, new2 = data_collector.save_daily_bars_counted(db, "005930", bars, "naver")
+    check("bars_daily 저장 (새 날짜 수 계산)", n == 30 and new1 == 30 and n2 == 30 and new2 == 0, f"{n}/{new1} → {n2}/{new2}")
+    got = data_collector.get_daily_bars(d, "005930", limit=10)
+    check("bars_daily 조회 (오래된→최신 · limit)", len(got) == 10 and got[-1]["d"] == "20261130" and got[0]["d"] == "20261121")
+    m1 = []
+    for k in range(10):
+        ts = f"2026121609{k:02d}"                       # 09:00~09:04 / 09:05~09:09
+        m1.append({"ts": ts, "o": 100 + k, "h": 101 + k, "l": 99 + k, "c": 100.5 + k, "v": 10 + k})
+    r = data_collector.save_minute_bars(db, "005930", m1, "kis")
+    check("bars_minute 저장 (1m 10개 → 5m 2개 리샘플)",
+          r[0] == 10 and r[1] == 2 and r[2] == 10, str(r))
+    five = data_collector.get_minute_bars(d, "005930", tf="5m", limit=10)
+    check("5m 리샘플 OHLCV 정확 (첫 묶음: o=100, h=105, l=99, c=104.5, v=60)",
+          len(five) == 2 and five[0]["o"] == 100 and five[0]["h"] == 105 and five[0]["l"] == 99
+          and abs(five[0]["c"] - 104.5) < 1e-9 and five[0]["v"] == 60,
+          str(five[0]) if five else "")
+    check("5m 두 번째 묶음 ts = 202612160905", five[1]["d"] == "202612160905")
+    # 실시간 틱 분봉 조립 upsert (09:00 버킷에 1분봉 추가 → 5m 합산)
+    ok = data_collector.upsert_live_minute_bar(d, "005930", {"ts": "202612160901", "o": 200, "h": 250, "l": 190, "c": 240, "v": 7})
+    five2 = data_collector.get_minute_bars(d, "005930", tf="5m", limit=10)
+    one2 = data_collector.get_minute_bars(d, "005930", tf="1m", limit=50)
+    check("실시간 틱 1분봉 upsert → 5m 버킷 재합산 갱신 (h=250 · c=104.5 · v=56)",
+          ok and five2[0]["h"] == 250 and abs(five2[0]["c"] - 104.5) < 1e-9 and five2[0]["v"] == 56 and len(one2) == 10,
+          str(five2[0]))
+    st = data_collector.cache_stats(d)
+    check("cache_stats (일봉/분봉 코드·행 수)", st["daily_rows"] == 30 and st["daily_codes"] == 1
+          and st["minute_rows"] == 10 and st["minute_codes"] == 1, str(st)[:140])
+    check("normalize_schedule 기본값", data_collector.normalize_schedule(None) == {"enabled": False, "time": "15:45", "scope": "watchlist"})
+    sc = data_collector.normalize_schedule({"enabled": True, "time": "20:10", "scope": "all"})
+    check("normalize_schedule 유효값", sc == {"enabled": True, "time": "20:10", "scope": "all"})
+    bad = data_collector.normalize_schedule({"enabled": True, "time": "25:99", "scope": "xxx"})
+    check("normalize_schedule 잘못된 값은 기본 시각/범위로", bad["time"] == "15:45" and bad["scope"] == "watchlist")
+
+    # 네이버 fchart 파서 (http_get 몽키패치)
+    orig_get = data_collector.http_get
+    day_xml = ('<?xml version="1.0" encoding="EUC-KR"?><protocol><chartdata>'
+               '<item data="20261214|179700|180300|174800|175200|15354220" />'
+               '<item data="20261215|174500|176400|169400|172000|20942419" />'
+               '</chartdata></protocol>')
+    min_xml = ('<?xml version="1.0" encoding="EUC-KR"?><protocol><chartdata>'
+               '<item data="202612160900|null|null|null|1000|100" />'
+               '<item data="202612160901|null|null|null|1010|130" />'
+               '<item data="202612160902|null|null|null|1005|200" />'
+               '<item data="202612161800|null|null|null|1100|999" />'
+               '</chartdata></protocol>')
+    data_collector.http_get = lambda url, timeout=6.0, encoding="utf-8": (day_xml if "timeframe=day" in url else min_xml)
+    try:
+        dbars = data_collector.naver_fchart("005930", "day", 300)
+        mbars = data_collector.naver_fchart("005930", "minute", 400)
+    finally:
+        data_collector.http_get = orig_get
+    check("네이버 fchart 일봉 파서", len(dbars) == 2 and dbars[0]["date"] == "20261214" and dbars[1]["c"] == 172000
+          and dbars[0]["o"] == 179700)
+    check("네이버 fchart 분봉 파서 (누적거래량 차분 · 09:00~15:30 필터)",
+          len(mbars) == 3 and mbars[0]["v"] == 100 and mbars[1]["v"] == 30 and mbars[2]["v"] == 70
+          and mbars[2]["c"] == 1005, str(mbars))
+
+    # CollectorService 스케줄 판단 (tick)
+    svc_dir = os.path.join(WORK, "unit_svc")
+    shutil.rmtree(svc_dir, ignore_errors=True)
+    os.makedirs(svc_dir, exist_ok=True)
+    sched = {"v": {"enabled": True, "time": "10:05", "scope": "watchlist"}}
+    svc = data_collector.CollectorService(svc_dir, lambda: [],
+                                          lambda: {"collect_schedule": sched["v"]},
+                                          api_getter=None, use_public=False)
+    from datetime import datetime as _dt
+    check("tick: 꺼져 있으면 disabled", (sched.update({"v": {"enabled": False, "time": "10:05", "scope": "watchlist"}}),
+                                   svc.tick(_dt(2026, 12, 16, 10, 5))) [1] == "disabled")
+    sched["v"] = {"enabled": True, "time": "10:05", "scope": "watchlist"}
+    check("tick: 시각이 아니면 not_due", svc.tick(_dt(2026, 12, 16, 10, 4)) == "not_due")
+    r1 = svc.tick(_dt(2026, 12, 16, 10, 5))
+    if svc._thread:
+        svc._thread.join(timeout=5)
+    r2 = svc.tick(_dt(2026, 12, 16, 10, 6))
+    r3 = svc.tick(_dt(2026, 12, 16, 10, 5))
+    check("tick: 정해진 시각에 1회 자동 시작 → 같은 날 재실행 안 함", r1 == "started" and r3 == "already_ran", f"{r1}/{r2}/{r3}")
+    stt = svc.status()
+    check("CollectorService 상태 파일 기록", stt["last_scheduled_date"] == "20261216" and stt["last_scheduled_hhmm"] == "10:05"
+          and stt["last"] is not None, str(stt.get("last_scheduled_date")))
+    check("CollectorService 다음 실행 안내", "10:05" in stt["next_run"], stt["next_run"])
+
+    # analysis_report 파서 + 오프라인 모드
+    pi = analysis_report.parse_naver_index({"closePrice": "5,039.69", "compareToPreviousClosePrice": "29.65",
+                                            "fluctuationsRatio": "0.59", "localTradedAt": "2026-12-16T16:15:00",
+                                            "stockName": "코스피", "marketStatus": "CLOSE"})
+    check("네이버 지수 파서", pi["value"] == 5039.69 and pi["change_pct"] == 0.59 and pi["traded_at"].startswith("2026-12-16"))
+    pe = analysis_report.parse_naver_exchange({"result": [{"closePrice": "1,356.80", "fluctuations": "15.80",
+                                                           "fluctuationsRatio": "1.18", "localTradedAt": "2026-12-16"}]})
+    check("네이버 환율 파서", pe["value"] == 1356.8 and pe["change_pct"] == 1.18)
+    py = analysis_report.parse_yahoo_chart({"chart": {"result": [{"meta": {"regularMarketPrice": 21650.5,
+                                                                          "chartPreviousClose": 21400.0,
+                                                                          "regularMarketTime": 1797415281},
+                                                                 "indicators": {"quote": [{"close": [21400.0, 21500.0, 21650.5]}]}}]}})
+    check("야후 선물 차트 파서 (등락률 계산)", py["value"] == 21650.5 and abs(py["change_pct"] - 1.17056) < 0.01
+          and py["closes"][-1] == 21650.5, str(py)[:100])
+    rss = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>코스피</title>'
+           '<item><title>코스피 사상 최고치 마감 - 한경</title><link>https://news.example/1</link>'
+           '<pubDate>Tue, 16 Dec 2026 06:30:00 GMT</pubDate><source url="https://hankyung.com">한국경제</source></item>'
+           '<item><title>삼성전자 상승 마감 - 연합</title><link>https://news.example/2</link>'
+           '<pubDate>Tue, 16 Dec 2026 06:10:00 GMT</pubDate><source url="https://yna.co.kr">연합뉴스</source></item>'
+           '</channel></rss>')
+    items = analysis_report.parse_google_news_rss(rss, "코스피")
+    check("구글 뉴스 RSS 파서", len(items) == 2 and items[0]["source"] == "한국경제" and "코스피" in items[0]["title"])
+    off_snap = analysis_report.collect_market_snapshot(offline=True)
+    keys7 = {"kospi", "kosdaq", "usdkrw", "nasdaq_futures", "sp500_futures", "kospi200_futures", "night_futures"}
+    check("오프라인 시장 스냅샷: 7항목 모두 '미조회'", set(off_snap["items"]) == keys7
+          and all(v["status"] == "미조회" for v in off_snap["items"].values()))
+    off_news = analysis_report.collect_news(offline=True)
+    check("오프라인 뉴스: '미조회'", off_news["status"] == "미조회" and off_news["items"] == [])
+    # 실조회 파서 경로 (HTTP 몽키패치 — 네트워크 없이)
+    orig_text, orig_json = analysis_report._http_text, analysis_report._http_json
+
+    def fake_json(url, timeout=analysis_report.FETCH_TIMEOUT):
+        if "index/KOSPI" in url: return {"closePrice": "5,039.69", "compareToPreviousClosePrice": "29.65", "fluctuationsRatio": "0.59", "localTradedAt": "2026-12-16T16:15:00", "stockName": "코스피"}
+        if "index/KOSDAQ" in url: return {"closePrice": "1,100.50", "compareToPreviousClosePrice": "-3.2", "fluctuationsRatio": "-0.29", "localTradedAt": "2026-12-16T16:15:00", "stockName": "코스닥"}
+        if "FX_USDKRW" in url: return {"result": [{"closePrice": "1,356.80", "fluctuations": "15.80", "fluctuationsRatio": "1.18", "localTradedAt": "2026-12-16"}]}
+        if "index/FUT" in url: return {"closePrice": "765.45", "compareToPreviousClosePrice": "5.25", "fluctuationsRatio": "0.69", "localTradedAt": "2026-12-16T15:34:59", "stockName": "코스피 200 선물"}
+        if "NQ=F" in url: return {"chart": {"result": [{"meta": {"regularMarketPrice": 21650.5, "chartPreviousClose": 21400.0, "regularMarketTime": 1797415281}, "indicators": {"quote": [{"close": [21400.0, 21650.5]}]}}]}}
+        if "ES=F" in url: return {"chart": {"result": [{"meta": {"regularMarketPrice": 6120.0, "chartPreviousClose": 6100.0, "regularMarketTime": 1797415281}, "indicators": {"quote": [{"close": [6100.0, 6120.0]}]}}]}}
+        if "KRW=X" in url: return {"chart": {"result": [{"meta": {"regularMarketPrice": 1356.9, "chartPreviousClose": 1340.0, "regularMarketTime": 1797415281}}]}}
+        raise ValueError("unexpected url " + url)
+
+    def fake_text(url, timeout=analysis_report.FETCH_TIMEOUT, encoding="utf-8"):
+        return rss
+    analysis_report._http_json, analysis_report._http_text = fake_json, fake_text
+    try:
+        live_snap = analysis_report.collect_market_snapshot(offline=False)
+        live_news = analysis_report.collect_news(offline=False, queries=["코스피"], limit=5)
+    finally:
+        analysis_report._http_json, analysis_report._http_text = orig_json, orig_text
+    it = live_snap["items"]
+    check("실조회 경로: 코스피/코스닥/환율/나스닥·S&P 선물/KOSPI200 선물 ok",
+          all(it[k]["status"] == "ok" for k in ("kospi", "kosdaq", "usdkrw", "nasdaq_futures", "sp500_futures", "kospi200_futures"))
+          and it["kospi"]["value"] == 5039.69 and it["nasdaq_futures"]["value"] == 21650.5,
+          str({k: (v["status"], v["value"]) for k, v in it.items()})[:160])
+    check("야간선물은 공개 무료 시세 없음 → '미조회' + 사유", it["night_futures"]["status"] == "미조회"
+          and "야간" in it["night_futures"]["note"])
+    check("실조회 경로: 뉴스 헤드라인 2건", live_news["status"] == "ok" and len(live_news["items"]) == 2)
+
+
+# ------------------------------------------------------------------ 통합 테스트 (모의 KIS + 대시보드)
+def build_fixture(data_dir):
+    import kis_bot as kb
+    db = os.path.join(data_dir, "trades_dryrun.db")
+    store = kb.Store(db)
+    store.upsert_plan({"trade_date": TD, "code": CODE, "name": "해성에어로보틱스", "market": "KOSDAQ",
+                       "upper_prev": 10804.7, "limit_px": 10480, "qualified": 1, "breakout_date": "20261211",
+                       "breakout_mult": 10.0, "breakout_ret": 13.0, "avg_tr": 12_800_000_000, "tr_ok": 1,
+                       "note": "확정돌파", "status": "PLANNED", "odno": None, "ordered_qty": None,
+                       "updated_at": "2026-12-16T09:00:00"})
+    store.save_position({"code": CODE, "name": "해성에어로보틱스", "qty": 95, "avg_price": 10480.0,
+                         "opened_date": TD, "peak_close": 11300.0, "stop_px": 10060,
+                         "ladder_done": "[0]", "status": "OPEN", "updated_at": "2026-12-16T15:21:00",
+                         "peak_price": 11400.0, "low_price": 10200.0, "add_count": 1})
+    store.add_fill(trade_date=TD, code=CODE, name="해성에어로보틱스", side="buy", qty=190,
+                   price=10480, amount=190 * 10480, fee=298.68, tax=0.0, pnl=0.0,
+                   reason="진입(시뮬레이션)", odno="SIM", mode="DRY")
+    store.add_fill(trade_date=TD, code=CODE, name="해성에어로보틱스", side="sell", qty=95,
+                   price=11250, amount=95 * 11250, fee=160.31, tax=2137.5,
+                   pnl=round((11250 - 10480) * 95 - 160.31 - 2137.5, 2),
+                   reason="익절 +7%", odno="SIM", mode="DRY")
+    store.conn.commit(); store.conn.close()
+    os.makedirs(os.path.join(data_dir, "logs"), exist_ok=True)
+    with open(os.path.join(data_dir, "logs", f"bot_{TD}.log"), "w", encoding="utf-8") as f:
+        f.write("[2026-12-16 09:00:01] 테스트 로그\n")
+    with open(os.path.join(data_dir, "watchlist.json"), "w", encoding="utf-8") as f:
+        json.dump({"symbols": [
+            {"code": CODE, "name": "해성에어로보틱스", "market": "KOSDAQ"},
+            {"code": "005930", "name": "삼성전자", "market": "KOSPI"},
+            {"code": "257720", "name": "실리콘투", "market": "KOSDAQ"}],
+            "settings": {"budget_per_entry": 2_000_000, "max_positions": 5}}, f, ensure_ascii=False, indent=2)
+
+
+def wait_http(url, tries=80):
+    for _ in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=2) as r:
+                return json.loads(r.read().decode())
+        except Exception:
+            time.sleep(0.15)
+    return None
+
+
+def integration():
+    print("\n[I] 대시보드 + 모의 KIS 통합 — 조건식 빌더 · 백테스트 · 수집 · 분석 내보내기 · 그룹/카드")
+    st, html, hdr = http("/")
+    check("HTML 200", st == 200 and "text/html" in hdr.get("Content-Type", ""))
+    need_html = ["조건식 빌더", "영웅문 스타일", "ruleRows", "prevChart", "prevHover", "btnRunBacktest",
+                 "btnExportAnalysis", "btnExportAnalysisMd", "btnExportLogAnalysis",
+                 "시세/분봉 자동 수집 스케줄", "collectEnabled", "collectPreset", "collectTime", "btnCollectNow",
+                 "collectStats", "wsChip", "stratVtabs", "btnGroupManage", "sc-en", "sc-ctl",
+                 "전략 구조 편집", "structGroupList", "structStratList", "btnStructAddGroup", "btnStructAddStrat",
+                 "빈 전략", "기존 복제", "prevOx", "btnScanRules", "rule-grip", "bulkBox", "chQuery", "btnSound",
+                 "data-side=\"buy\""]
+    check("v2 UI 요소 존재 (조건식 빌더·미리보기·수집 카드·그룹 탭·카드 도구·분석 버튼·구조 편집)",
+          all(k in html for k in need_html), str([k for k in need_html if k not in html])[:100])
+    check("차트 하단 슬라이더 상단 여백(chart-foot padding-top) 보정", ".chart-foot{display:flex;gap:5px;align-items:center;padding:6px 5px 3px" in html)
+    check("v2 에서도 외부 CDN·스크립트 없음", not any(x in html for x in ("cdn.", "https://unpkg", "https://cdnjs", "<script src")))
+    check("카드 ON 색상(매수 붉은 톤·매도 푸른 톤) CSS", "strat-card.on[data-side=\"buy\"]" in html
+          and "strat-card.on[data-side=\"sell\"]" in html and "linear-gradient(to bottom" in html)
+
+    # ---- GET /api/settings · /api/rules
+    st, s, _ = jhttp("/api/settings")
+    stt = s.get("settings") or {}
+    check("GET /api/settings — rule_catalog 20종 이상", st == 200 and len(s.get("rule_catalog") or []) >= 20)
+    check("설정에 collect_schedule · rule_conditions · strategy_groups 포함",
+          all(k in stt for k in ("collect_schedule", "rule_conditions", "strategy_groups")))
+    check("기본 그룹 탭: 스윙 · 단타", [(g["id"], g["label"]) for g in stt["strategy_groups"]] == [("swing", "스윙"), ("scalp", "단타")])
+    strs = s.get("strategies") or []
+    ids = [(x["id"], x.get("side"), x.get("group")) for x in strs]
+    check("기본 전략 카드: 스윙 매수/매도 · 단타 매수/매도 독립",
+          ("swing_breakout", "buy", "swing") in ids and ("swing_sell", "sell", "swing") in ids
+          and ("scalp_v2", "buy", "scalp") in ids and ("scalp_sell", "sell", "scalp") in ids, str(ids))
+    st, r, _ = jhttp("/api/rules")
+    check("GET /api/rules — catalog·rules·default_rules·fee_pct", st == 200 and r.get("catalog") and r.get("rules")
+          and r.get("default_rules") and r.get("fee_pct") == 0.23)
+    tfo = (r.get("tf_options") or {})
+    check("GET /api/rules — 행별 봉 주기 목록(기본/1분봉/5분봉/15분봉/일봉/주봉)",
+          [o[1] for o in (tfo.get("options") or [])] == ["기본", "1분봉", "5분봉", "15분봉", "일봉", "주봉"]
+          and tfo.get("labels", {}).get("1w") == "주봉", str(tfo.get("options"))[:120])
+
+    # ---- 조건식 저장 / 검증
+    custom_rules = {
+        "buy": {"rows": [
+            {"on": True, "join": "AND", "key": "volume_multiple", "params": {"op": ">=", "value": 2.0, "period": 20}},
+            {"on": True, "join": "AND", "key": "change_pct", "params": {"op": ">=", "value": 5.0}},
+            {"on": True, "join": "OR", "key": "bollinger_breakout", "params": {"period": 10, "k": 1.0, "band": "upper"}},
+            {"on": True, "join": "AND", "key": "avg_trade_value", "params": {"op": ">=", "value": 100.0, "period": 20}},
+        ]},
+        "sell": {"rows": [
+            {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}},
+            {"on": True, "join": "OR", "key": "pnl_pct", "params": {"op": "<=", "value": -4.0}},
+            {"on": True, "join": "OR", "key": "high_drop_pct", "params": {"op": "<=", "value": -3.0}},
+        ]},
+    }
+    st, r, _ = jhttp("/api/settings", {"settings": {"rule_conditions": custom_rules}})
+    check("POST /api/settings — 조건식 저장 200", st == 200 and r.get("ok"), str(r.get("error") or "")[:100])
+    st, s2, _ = jhttp("/api/settings")
+    saved_rules = (s2.get("settings") or {}).get("rule_conditions") or {}
+    check("저장된 조건식 반영 (AND/OR join·id A~D)", [x["id"] for x in saved_rules.get("buy", {}).get("rows", [])] == ["A", "B", "C", "D"]
+          and [x["join"] for x in saved_rules["buy"]["rows"]] == ["AND", "AND", "OR", "AND"])
+    wl = json.load(open(os.path.join(WORK, "run", "watchlist.json"), encoding="utf-8"))
+    check("watchlist.json settings.rule_conditions 기록", bool((wl.get("settings") or {}).get("rule_conditions")))
+    st, r, _ = jhttp("/api/settings", {"settings": {"rule_conditions": {"buy": {"rows": [{"key": "no_such_cond"}]}, "sell": {"rows": []}}}})
+    check("알 수 없는 조건식 저장 거부 400", st == 400 and "조건식" in (r.get("error") or ""), str(r.get("error"))[:80])
+    st, r, _ = jhttp("/api/settings", {"settings": {"rule_conditions": {"buy": {"rows": [{"key": "rsi_range", "params": {"period": 14, "min": 10, "max": 90}}]}, "sell": {"rows": []}}}})
+    check("조건식 일부만(매도 0행) 저장도 허용", st == 200)
+    jhttp("/api/settings", {"settings": {"rule_conditions": custom_rules}})
+
+    # ---- /api/strategy_backtest (일봉)
+    st, bt, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "D", "rules": custom_rules})
+    bt_stats = bt.get("stats") or {}
+    check("POST /api/strategy_backtest (일봉) 200", st == 200 and bt.get("ok") and bt.get("code") == CODE, str(bt.get("error") or "")[:80])
+    check("백테스트 봉 300개 이하 · 기간·종목명", 60 <= bt.get("bar_count", 0) <= 300 and bt.get("bar_count") == len(bt.get("bars") or [])
+          and bt.get("name") == "해성에어로보틱스", f"{bt.get('bar_count')}봉")
+    check("백테스트 통계: 승률·총수익률·거래건수",
+          bt_stats.get("trades", 0) >= 1 and bt_stats.get("win_rate", -1) >= 0 and "total_return_pct" in bt_stats,
+          f"trades={bt_stats.get('trades')} win={bt_stats.get('win_rate')}% ret={bt_stats.get('total_return_pct')}%")
+    check("백테스트 마커: 매수 ▲·매도 ▼ 모두 존재",
+          any(m["side"] == "buy" for m in bt.get("markers") or []) and any(m["side"] == "sell" for m in bt.get("markers") or []))
+    lastb = (bt.get("bars") or [{}])[-1]
+    check("봉별 조건 O/X 응답 ([A]..[D] · ok · 실제 수치 text)",
+          len(lastb.get("buy") or []) == 4 and all({"id", "ok", "text"} <= set(x) for x in lastb["buy"])
+          and all(x["id"] in ("A", "B", "C", "D") for x in lastb["buy"])
+          and len(lastb.get("sell") or []) == 3 and isinstance(lastb.get("buy_ok"), bool),
+          str(lastb.get("buy", [])[:1])[:100])
+    check("지표선 응답 (볼린저 밴드 라인 + values 배열)",
+          any("BB" in l["name"] for l in bt.get("lines") or [])
+          and all(len(l["values"]) == bt.get("bar_count") for l in bt.get("lines") or []))
+    st, r, _ = jhttp("/api/strategy_backtest", {"code": "12", "rules": custom_rules})
+    check("백테스트 잘못된 종목코드 400", st == 400)
+    st, r, _ = jhttp("/api/strategy_backtest", {"code": CODE, "rules": {"buy": {"rows": [{"key": "unknown_key"}]}, "sell": {"rows": []}}})
+    check("백테스트 잘못된 조건식 400", st == 400)
+    st, r, _ = jhttp("/api/strategy_backtest", {"code": CODE})
+    check("백테스트 rules 생략 → 저장된 조건식 사용", st == 200 and r.get("ok") and r.get("rules", {}).get("buy", {}).get("rows"))
+
+    # ---- 수집 API (/api/collect_data) — 모의 KIS 일봉+분봉
+    st, cd, _ = jhttp("/api/collect_data", {"scope": "watchlist"})
+    res = cd.get("result") or {}
+    check("POST /api/collect_data 200 · 수집 완료", st == 200 and cd.get("ok") and not cd.get("running"), str(cd.get("message"))[:120])
+    check("수집 결과: 3종목 · 일봉 · 1분봉/5분봉 (모의 KIS 폴백)",
+          res.get("symbols_ok") == 3 and res.get("daily_rows", 0) >= 300 and res.get("minute_1m_rows", 0) >= 390
+          and res.get("minute_5m_rows", 0) >= 78,
+          f"ok={res.get('symbols_ok')} daily={res.get('daily_rows')} 1m={res.get('minute_1m_rows')} 5m={res.get('minute_5m_rows')}")
+    check("수집 상태 파일 저장 (collect_state.json)", os.path.exists(os.path.join(WORK, "run", "_dashboard", "collect_state.json")))
+    check("SQLite 캐시 파일 생성 (bars_cache.db)", os.path.exists(os.path.join(WORK, "run", "_dashboard", "bars_cache.db")))
+    st, cs, _ = jhttp("/api/collect_status")
+    cache = cs.get("cache") or {}
+    check("GET /api/collect_status — 최근 수집 시각·종목 수·캐시 통계",
+          st == 200 and cs.get("last_run_at") and cache.get("daily_codes") == 3 and cache.get("minute_codes") == 3
+          and cache.get("daily_rows", 0) >= 300 and cache.get("daily_5m_rows", 0) >= 78,
+          f"daily_codes={cache.get('daily_codes')} daily_rows={cache.get('daily_rows')} 1m={cache.get('minute_rows')} 5m={cache.get('daily_5m_rows')}")
+    check("collect_status 에 스케줄·다음 실행·websocket 상태 포함",
+          cs.get("schedule") is not None and cs.get("next_run") and isinstance(cs.get("ws"), dict))
+    sqlite_db = os.path.join(WORK, "run", "_dashboard", "bars_cache.db")
+    con = sqlite3.connect(sqlite_db)
+    try:
+        tabs = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        n_daily = con.execute("SELECT COUNT(*) FROM bars_daily WHERE code=?", (CODE,)).fetchone()[0]
+        n_5m = con.execute("SELECT COUNT(*) FROM bars_minute WHERE code=? AND tf='5m'", (CODE,)).fetchone()[0]
+    finally:
+        con.close()
+    check("SQLite 테이블 bars_daily · bars_minute · symbols 존재", {"bars_daily", "bars_minute", "symbols"} <= tabs, str(tabs))
+    check("bars_daily 300봉 · bars_minute 5m 78봉 저장", n_daily >= 300 and n_5m >= 78, f"{n_daily}/{n_5m}")
+
+    # ---- 5분봉 백테스트 (수집 캐시 사용 + VWMA(50) 조건)
+    rules_5m = {"buy": {"rows": [
+        {"on": True, "join": "AND", "key": "vwma_breakout", "params": {"op": ">=", "period": 20}},
+        {"on": True, "join": "AND", "key": "rsi_range", "params": {"period": 14, "min": 30, "max": 80}},
+    ]}, "sell": {"rows": [
+        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 1.0}},
+        {"on": True, "join": "OR", "key": "pnl_pct", "params": {"op": "<=", "value": -1.0}},
+    ]}}
+    st, bt5, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "5m", "rules": rules_5m})
+    check("POST /api/strategy_backtest (5분봉 · 수집 캐시) 200",
+          st == 200 and bt5.get("ok") and bt5.get("tf") == "5m" and 40 <= bt5.get("bar_count", 0) <= 320
+          and bt5.get("source") == "cache(sqlite)",
+          f"bars={bt5.get('bar_count')} source={bt5.get('source')} err={str(bt5.get('error'))[:60]}")
+    check("5분봉 조건식 지표선 VWMA20 포함", any(l["name"] == "VWMA20" for l in bt5.get("lines") or []),
+          str([l["name"] for l in bt5.get("lines") or []])[:80])
+    check("5분봉 봉별 조건 O/X 응답", len((bt5.get("bars") or [{}])[-1].get("buy") or []) == 2)
+
+    # ---- 조건 행별 봉 주기(MTF) — 저장·불러오기 · 일봉 차트에 [주봉]/[5분봉] 조건 · 데이터 없음 안내
+    mtf_rules = {"buy": {"rows": [
+        {"on": True, "join": "AND", "key": "volume_multiple", "params": {"op": ">=", "value": 2.0, "period": 20}},
+        {"on": True, "join": "AND", "key": "ma_above", "params": {"op": ">=", "period": 20}, "tf": "1w"},
+        {"on": True, "join": "AND", "key": "rsi_range", "params": {"period": 14, "min": 30, "max": 80}, "tf": "5m"},
+    ]}, "sell": {"rows": [
+        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 2.0}},
+    ]}}
+    st, r, _ = jhttp("/api/settings", {"settings": {"rule_conditions": mtf_rules}})
+    st2, s2, _ = jhttp("/api/settings")
+    saved_mtf = ((s2.get("settings") or {}).get("rule_conditions") or {}).get("buy", {}).get("rows") or []
+    check("조건식 tf 저장/불러오기 (주봉·5분봉 유지 · 미지정 행은 tf 없음)",
+          st == 200 and [x.get("tf") for x in saved_mtf] == [None, "1w", "5m"],
+          str([x.get("tf") for x in saved_mtf]))
+    st, bt_mtf, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "D", "rules": mtf_rules})
+    last_buy = ((bt_mtf.get("bars") or [{}])[-1].get("buy") or [])
+    check("POST /api/strategy_backtest — 일봉 차트에 [주봉] 조건이 주봉 근거로 평가",
+          st == 200 and bt_mtf.get("ok") and (bt_mtf.get("mtf") or {}).get("used") == ["5m", "1w"]
+          and len(last_buy) == 3 and last_buy[1]["text"].startswith("[주봉] ")
+          and last_buy[1]["tf"] == "1w", str(last_buy[1:2])[:140])
+    check("POST /api/strategy_backtest — 분봉 기준 봉이 일봉보다 뒤면 '[5분봉 데이터 없음]' 으로 정직하게 표시",
+          len(last_buy) == 3 and last_buy[2]["tf"] == "5m" and last_buy[2]["ok"] is False
+          and str(last_buy[2]["text"]).startswith("[5분봉 데이터 없음]")
+          and {"1d", "1m"} <= set(bt_mtf.get("bars_by_tf") or {}),
+          f"{last_buy[2]['text'][:70] if len(last_buy) > 2 else ''} bars_by_tf={bt_mtf.get('bars_by_tf')}")
+    st, bt_5d, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "5m", "rules": {"buy": {"rows": [
+        {"on": True, "join": "AND", "key": "ma_above", "params": {"op": ">=", "period": 20}, "tf": "1d"},
+    ]}, "sell": {"rows": [
+        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 1.0}},
+    ]}}})
+    lb5 = ((bt_5d.get("bars") or [{}])[-1].get("buy") or [{}])[0]
+    check("POST /api/strategy_backtest — 5분봉 차트의 [일봉] 조건은 전일 일봉으로 평가",
+          st == 200 and bt_5d.get("tf") == "5m" and lb5.get("ok") is True
+          and str(lb5.get("text") or "").startswith("[일봉] ")
+          and (bt_5d.get("mtf") or {}).get("used") == ["1d"], str(lb5.get("text"))[:90])
+    st, bt_no, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "D",
+                          "rules": {"buy": {"rows": [{"on": True, "key": "rsi_range",
+                                                   "params": {"period": 14, "min": 30, "max": 80}, "tf": "1w"}]},
+                                    "sell": {"rows": []}}})
+    nb = ((bt_no.get("bars") or [{}])[-1].get("buy") or [{}])[0]
+    check("tf 있는 조건식을 단독으로도 정상 평가 (주봉 · 라벨 유지)",
+          st == 200 and nb.get("tf") == "1w" and str(nb.get("text") or "").startswith("[주봉] ")
+          and isinstance(nb.get("ok"), bool), str(nb.get("text"))[:90])
+    st, page, _ = http("/")
+    check("화면에 행별 봉 주기 드롭다운(기본/1분봉/5분봉/15분봉/일봉/주봉) 코드 포함",
+          st == 200 and 'data-rf="tf"' in page and "ruleTfOptionsHtml" in page
+          and all(x in page for x in ("1분봉", "5분봉", "15분봉", "일봉", "주봉")))
+    jhttp("/api/settings", {"settings": {"rule_conditions": custom_rules}})   # 이후 검사를 위해 원래 조건식 복원
+
+    # ---- 수집 스케줄 저장·검증
+    st, r, _ = jhttp("/api/settings", {"settings": {"collect_schedule": {"enabled": True, "time": "20:10", "scope": "watchlist"}}})
+    st2, s3, _ = jhttp("/api/settings")
+    sc = (s3.get("settings") or {}).get("collect_schedule") or {}
+    check("수집 스케줄 저장 (ON · 20:10 · 관심종목)", st == 200 and sc == {"enabled": True, "time": "20:10", "scope": "watchlist"}, str(sc))
+    st, r, _ = jhttp("/api/settings", {"settings": {"collect_schedule": {"enabled": True, "time": "25:99", "scope": "watchlist"}}})
+    check("수집 스케줄 잘못된 시각 거부 400", st == 400 and "수집 시각" in (r.get("error") or ""), str(r.get("error"))[:60])
+    st, r, _ = jhttp("/api/settings", {"settings": {"collect_schedule": {"enabled": False, "time": "15:45", "scope": "watchlist"}}})
+    check("수집 스케줄 OFF 15:45 저장", st == 200)
+
+    # ---- /api/ws_status
+    st, ws_st, _ = jhttp("/api/ws_status")
+    check("GET /api/ws_status — 미연결 · REST 폴링 폴백 · 모의 테스트 표시",
+          st == 200 and ws_st.get("ok") and ws_st.get("connected") is False and ws_st.get("fallback") == "REST 폴링"
+          and ws_st.get("mock") is True and "H0STCNT0" in (ws_st.get("tr_labels") or {}),
+          str(ws_st.get("last_error"))[:80])
+
+    # ---- 그룹 탭/전략 카드: 추가 · 복제(다른 그룹으로 이동) · 순서 · 이름 편집 · 삭제
+    st, s4, _ = jhttp("/api/settings")
+    strs0 = s4["strategies"]
+    # 1) 스윙 매수 카드 추가 + 매도 카드 복제
+    sw_buy = next(x for x in strs0 if x["id"] == "swing_breakout")
+    sw_sell = next(x for x in strs0 if x["id"] == "swing_sell")
+    new_buy = json.loads(json.dumps(sw_buy))
+    new_buy.update({"id": "st_buy2", "name": "스윙 매수 2", "enabled": True, "supported": False})
+    new_sell = json.loads(json.dumps(sw_sell))
+    new_sell.update({"id": "st_sell2", "name": "스윙 매도 (스윙 매도 규칙 복제)", "enabled": False, "supported": False})
+    list1 = strs0 + [new_buy, new_sell]
+    st, r, _ = jhttp("/api/settings", {"strategies": list1})
+    check("전략 카드 추가 (매수 복수 · 매도 복수) 200", st == 200 and r.get("ok"), str(r.get("error") or "")[:80])
+    st, s5, _ = jhttp("/api/settings")
+    got5 = s5["strategies"]
+    check("카드 추가·순서 저장 (끝에 2개 추가)", [x["id"] for x in got5][-2:] == ["st_buy2", "st_sell2"]
+          and len(got5) == len(strs0) + 2)
+    check("추가된 카드 side/group 유지 (매수 buy · 매도 sell)",
+          next(x for x in got5 if x["id"] == "st_buy2")["side"] == "buy"
+          and next(x for x in got5 if x["id"] == "st_sell2")["side"] == "sell")
+    # 2) 새 그룹 탭 '중장기' 추가 + 복제 카드를 그 그룹으로 이동
+    groups1 = s5["settings"]["strategy_groups"] + [{"id": "g_long", "label": "중장기"}]
+    dup = json.loads(json.dumps(sw_buy))
+    dup.update({"id": "st_long_buy", "name": "중장기 매수 (스윙 확정돌파 복제)", "group": "g_long", "side": "buy",
+                "enabled": True, "supported": False})
+    st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": groups1}, "strategies": got5 + [dup]})
+    check("그룹 탭 추가 + 다른 그룹으로 복제 이동 200", st == 200, str(r.get("error") or "")[:80])
+    st, s6, _ = jhttp("/api/settings")
+    g6 = s6["settings"]["strategy_groups"]
+    x6 = next((x for x in s6["strategies"] if x["id"] == "st_long_buy"), None)
+    check("새 그룹 '중장기' 와 복제 카드(group=g_long · 이름에 그룹명 포함) 저장",
+          {"id": "g_long", "label": "중장기"} in g6 and x6 is not None and x6["group"] == "g_long"
+          and x6["name"] == "중장기 매수 (스윙 확정돌파 복제)", str(x6 and (x6["group"], x6["name"])))
+    # 3) 그룹 이름 편집 + 순서 변경
+    groups2 = [dict(g) for g in g6]
+    for g in groups2:
+        if g["id"] == "g_long": g["label"] = "중장기주"
+    groups3 = [groups2[2], groups2[0], groups2[1]]        # 중장기 맨 앞으로
+    st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": groups3}})
+    st, s7, _ = jhttp("/api/settings")
+    check("그룹 탭 이름 편집 · 순서 변경 저장",
+          [(g["id"], g["label"]) for g in s7["settings"]["strategy_groups"]] ==
+          [("g_long", "중장기주"), ("swing", "스윙"), ("scalp", "단타")],
+          str(s7["settings"]["strategy_groups"]))
+    # 4) 카드 순서 변경 (같은 매수 안에서 st_buy2 위로)
+    st, s7b, _ = jhttp("/api/settings")
+    arr = s7b["strategies"]
+    ia = next(i for i, x in enumerate(arr) if x["id"] == "swing_breakout")
+    ib = next(i for i, x in enumerate(arr) if x["id"] == "st_buy2")
+    arr[ia], arr[ib] = arr[ib], arr[ia]
+    st, r, _ = jhttp("/api/settings", {"strategies": arr})
+    st, s7c, _ = jhttp("/api/settings")
+    order = [x["id"] for x in s7c["strategies"] if x.get("group") == "swing" and x.get("side") == "buy"]
+    check("같은 매수 구분 안에서 위/아래 순서 변경 저장", order[:2] == ["st_buy2", "swing_breakout"], str(order))
+    # 5) 그룹 삭제 (안의 전략 카드도 함께) — 최소 1개 유지 검증
+    st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": []}})
+    check("그룹 전체 삭제(0개) 거부 400", st == 400 and "그룹" in (r.get("error") or ""), str(r.get("error"))[:60])
+    st, s7d, _ = jhttp("/api/settings")
+    cur_strs = [x for x in s7d["strategies"] if x.get("group") != "g_long"]
+    new_groups = [g for g in s7d["settings"]["strategy_groups"] if g["id"] != "g_long"]
+    st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": new_groups}, "strategies": cur_strs})
+    st, s8, _ = jhttp("/api/settings")
+    check("그룹 탭 삭제 시 안의 카드 함께 삭제",
+          st == 200 and all(g["id"] != "g_long" for g in s8["settings"]["strategy_groups"])
+          and all(x["id"] != "st_long_buy" for x in s8["strategies"]),
+          str([g["id"] for g in s8["settings"]["strategy_groups"]]))
+    # 6) v2 저장 목록에서는 카드 삭제(기본 swing_breakout 포함)가 유지되는지
+    arr2 = [x for x in s8["strategies"] if x["id"] not in ("swing_breakout", "st_buy2", "st_sell2")]
+    st, r, _ = jhttp("/api/settings", {"strategies": arr2})
+    st, s9, _ = jhttp("/api/settings")
+    check("전략 카드 삭제(기본 매수 카드 포함) 후 되살아나지 않음",
+          st == 200 and all(x["id"] != "swing_breakout" for x in s9["strategies"]),
+          str([x["id"] for x in s9["strategies"]]))
+    # 원복: 기본 카드 구성으로
+    restore_strategies = [
+        {"id": "swing_breakout", "name": "스윙 확정돌파", "side": "buy", "group": "swing",
+         "supported": True, "enabled": True, "budget_total": 8_000_000, "budget_per_symbol": 2_000_000,
+         "max_daily_buys": 3, "max_positions": 5, "session_start": "09:00", "session_end": "15:00",
+         "params": {"volume_multiple": 5.0, "min_rise_pct": 10.0, "min_avg_tr_value": 10_000_000_000,
+                    "entry_depth_pct": 3.0, "bollinger_period": 10, "bollinger_k": 1.0, "stop_loss_pct": -4.0,
+                    "ladder": [[7, 50], [12, 50], [18, 50], [25, 100]],
+                    "trail": {"zone_low_pct": 7, "zone_high_pct": 12, "drop_low_pct": 2, "drop_high_pct": 3}}},
+        {"id": "swing_sell", "name": "스윙 매도 규칙", "side": "sell", "group": "swing", "enabled": True},
+        {"id": "scalp_v2", "name": "단타 v2", "side": "buy", "group": "scalp", "enabled": False},
+        {"id": "scalp_sell", "name": "단타 매도 규칙", "side": "sell", "group": "scalp", "enabled": True},
+    ]
+    restore_groups = [{"id": "swing", "label": "스윙"}, {"id": "scalp", "label": "단타"}]
+    st, r, _ = jhttp("/api/settings", {"strategies": restore_strategies,
+                                          "settings": {"strategy_groups": restore_groups}})
+    check("전략/그룹 원복 저장 200", st == 200, str(r.get("error") or "")[:80])
+
+    # ---- /api/export_analysis (오프라인 모드 · JSON / MD)
+    st, raw, hdr = http("/api/export_analysis?format=json&offline=1")
+    try:
+        rep = json.loads(raw)
+    except ValueError:
+        rep = {}
+    check("GET /api/export_analysis?format=json 200 + attachment",
+          st == 200 and "attachment" in (hdr.get("Content-Disposition") or "") and rep.get("kind") == "otaku-trader-analysis-report")
+    check("리포트 ① 규칙·종목별 타점·봉별 조건 O/X 상세",
+          bool(rep.get("rules")) and len(rep.get("symbols") or []) >= 1
+          and all(k in rep["symbols"][0] for k in ("stats", "markers", "latest_bar", "signal_bars", "trades")))
+    sym0 = (rep.get("symbols") or [{}])[0]
+    lb = sym0.get("latest_bar") or {}
+    check("리포트 최근 봉 조건 O/X 에 항목·실제 수치 포함",
+          isinstance(lb.get("buy"), list) and lb["buy"] and all({"id", "ok", "text"} <= set(x) for x in lb["buy"])
+          and isinstance(lb.get("sell"), list),
+          str((lb.get("buy") or [{}])[:1])[:120])
+    check("리포트 타점 상세 근거 (마커 봉의 매수/매도 조건 O/X)",
+          bool(sym0.get("signal_bars")) and any(b.get("side") in ("buy", "sell") for b in sym0["signal_bars"])
+          and all("buy" in b and "sell" in b for b in sym0["signal_bars"]))
+    check("리포트 오늘 실제 체결 포함", len(sym0.get("actual_fills_today") or []) == 2,
+          str([f.get("side") for f in sym0.get("actual_fills_today") or []]))
+    snap2 = rep.get("market_snapshot") or {}
+    check("리포트 ② 시장 스냅샷 7항목 (코스피·코스닥·환율·나스닥/S&P 선물·KOSPI200·야간선물) 모두 '미조회' (오프라인)",
+          set((snap2.get("items") or {})) == {"kospi", "kosdaq", "usdkrw", "nasdaq_futures", "sp500_futures",
+                                             "kospi200_futures", "night_futures"}
+          and all(v.get("status") == "미조회" for v in snap2["items"].values()))
+    check("리포트 ③ 뉴스 헤드라인 '미조회' (오프라인)", (rep.get("news") or {}).get("status") == "미조회")
+    saved_json = os.path.join(WORK, "run", "analysis_logs", rep.get("saved_file") or "x.json")
+    check("리포트 JSON 파일 저장 (analysis_logs)", bool(rep.get("saved_file")) and os.path.exists(saved_json),
+          rep.get("saved_file"))
+    st, md, hdr = http("/api/export_analysis?format=md&offline=1")
+    check("GET /api/export_analysis?format=md — text/markdown · 핵심 섹션",
+          st == 200 and "text/markdown" in (hdr.get("Content-Type") or "")
+          and "# OTAKU TRADER 분석 리포트" in md and "## 2. 당일 시장 스냅샷" in md
+          and "## 3. 당일 주요 시황/종목 뉴스 헤드라인" in md and "## 4. 종목별 매수/매도 타점" in md
+          and "[A]" in md and "미조회" in md and "조건 O/X" in md)
+    md_files = [f for f in os.listdir(os.path.join(WORK, "run", "analysis_logs")) if f.endswith(".md")]
+    check("리포트 MD 파일 저장", bool(md_files), str(md_files[:2]))
+    st, r, _ = jhttp("/api/export_analysis?format=pdf")
+    check("리포트 잘못된 format 400", st == 400)
+    st, r, _ = jhttp("/api/export_analysis?format=json&offline=1&codes=" + CODE + "&max_symbols=1")
+    check("codes/max_symbols 지정 내보내기", st == 200 and len(r.get("symbols") or []) == 1)
+
+
+def main():
+    print(f"작업 폴더: {WORK}")
+    os.makedirs(WORK, exist_ok=True)
+    unit_rule_engine()
+    unit_ws()
+    unit_collector()
+
+    run = os.path.join(WORK, "run")
+    shutil.rmtree(run, ignore_errors=True)
+    os.makedirs(run, exist_ok=True)
+    build_fixture(run)
+
+    print(f"\n모의 KIS 서버: {MOCK_BASE}")
+    mock = subprocess.Popen([sys.executable, MOCK, "--port", str(MOCK_PORT)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"대시보드 서버: {BASE}")
+    dash = subprocess.Popen([sys.executable, DASH, "--port", str(PORT), "--data-dir", run,
+                             "--watchlist", os.path.join(run, "watchlist.json"),
+                             "--mock-base", MOCK_BASE, "--no-browser"],
+                            env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        if not wait_http(MOCK_BASE + "/__mock/health"):
+            print("모의 서버가 뜨지 않았습니다")
+            return 2
+        if not wait_http(BASE + "/api/health"):
+            print("대시보드가 뜨지 않았습니다")
+            out = ""
+            try:
+                out = dash.communicate(timeout=3)[0]
+            except Exception:
+                pass
+            print(out[-2000:])
+            return 2
+        integration()
+    finally:
+        dash.terminate()
+        mock.terminate()
+        for p in (dash, mock):
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    passed = sum(1 for _, ok, _ in results if ok)
+    total = len(results)
+    print("\n" + "=" * 62)
+    print(f"결과: {passed}/{total} 통과" + ("  ✅ 전체 PASS" if passed == total else "  ❌ 실패 있음"))
+    for name, ok, detail in results:
+        if not ok:
+            print(f"  · 실패: {name} {detail}")
+    print("=" * 62)
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

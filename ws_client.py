@@ -1,0 +1,736 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+한투 실시간 웹소켓 엔진 — 표준 라이브러리만으로 구현한 순수 WebSocket 클라이언트
+================================================================================
+- 외부 설치 0개: socket / ssl / hashlib / base64 / struct / select 만 사용
+- RFC6455 프레임 인코딩·디코딩 (마스킹, 126/127 확장 길이, 핑/퐁/클로즈, 분할 프레임)
+- 한투 실시간 웹소켓: 모의 ws://ops.koreainvestment.com:31000 / 실전 :21000
+  구독 TR: H0STCNT0 (국내주식 실시간체결가) · H0UNCNT0 (통합 실시간체결가)
+  최대 41종목 구독, 체결 틱 수신 → on_tick 콜백 (전략 엔진·분봉 조립·킬스위치/손절/익절 평가 트리거)
+- 한투가 암호화(encrypted=Y)로 보내는 체결 데이터는 순수 파이썬 AES-256-CBC 로 복호화한다.
+- 연결 실패/미지원(모의·테스트) 환경에서는 상태만 남기고 기존 REST 폴링으로 안전하게 폴백한다.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import select
+import socket
+import ssl
+import struct
+import threading
+import time
+import urllib.request
+from datetime import datetime
+
+WS_HOST = "ops.koreainvestment.com"
+WS_PORT_PAPER = 31000
+WS_PORT_REAL = 21000
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_SUBSCRIBE = 41
+TR_DOMESTIC = "H0STCNT0"       # 국내주식 실시간체결가
+TR_UNIFIED = "H0UNCNT0"        # 통합(KRX+NXT) 실시간체결가
+SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED)
+FIELDS_PER_RECORD = 46          # H0STCNT0 / H0UNCNT0 체결가 필드 수
+
+
+class WsError(RuntimeError):
+    pass
+
+
+class WsTimeout(WsError):
+    pass
+
+
+class WsClosed(WsError):
+    pass
+
+
+class WsProtocolError(WsError):
+    pass
+
+
+# ------------------------------------------------------------------ 순수 파이썬 AES-256-CBC
+def _gf_mul(a, b):
+    p = 0
+    for _ in range(8):
+        if b & 1:
+            p ^= a
+        hi = a & 0x80
+        a = (a << 1) & 0xFF
+        if hi:
+            a ^= 0x1B
+        b >>= 1
+    return p
+
+
+def _gf_pow(a, n):
+    r = 1
+    while n:
+        if n & 1:
+            r = _gf_mul(r, a)
+        a = _gf_mul(a, a)
+        n >>= 1
+    return r
+
+
+def _rotl8(x, s):
+    return ((x << s) | (x >> (8 - s))) & 0xFF
+
+
+def _make_sboxes():
+    sbox = []
+    for i in range(256):
+        x = 0 if i == 0 else _gf_pow(i, 254)
+        sbox.append(x ^ _rotl8(x, 1) ^ _rotl8(x, 2) ^ _rotl8(x, 3) ^ _rotl8(x, 4) ^ 0x63)
+    inv = [0] * 256
+    for i, v in enumerate(sbox):
+        inv[v] = i
+    return sbox, inv
+
+
+SBOX, INV_SBOX = _make_sboxes()
+RCON = [0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36]
+
+
+def _expand_key(key):
+    if len(key) not in (16, 24, 32):
+        raise ValueError("AES key must be 16/24/32 bytes")
+    nk = len(key) // 4
+    nr = nk + 6
+    w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
+    rcon_i = 1
+    for i in range(nk, 4 * (nr + 1)):
+        temp = list(w[i - 1])
+        if i % nk == 0:
+            temp = temp[1:] + temp[:1]
+            temp = [SBOX[b] for b in temp]
+            temp[0] ^= RCON[rcon_i]
+            rcon_i += 1
+        elif nk > 6 and i % nk == 4:
+            temp = [SBOX[b] for b in temp]
+        w.append([w[i - nk][j] ^ temp[j] for j in range(4)])
+    return w, nr
+
+
+def _decrypt_block(block, w, nr):
+    state = list(block)
+
+    def add_round_key(rnd):
+        for c in range(4):
+            word = w[4 * rnd + c]
+            for r in range(4):
+                state[4 * c + r] ^= word[r]
+
+    def inv_shift_rows(st):
+        new = list(st)
+        for r in range(1, 4):
+            for c in range(4):
+                new[4 * ((c + r) % 4) + r] = st[4 * c + r]
+        return new
+
+    add_round_key(nr)
+    for rnd in range(nr - 1, 0, -1):
+        state = [INV_SBOX[b] for b in inv_shift_rows(state)]
+        add_round_key(rnd)
+        st2 = [0] * 16
+        for c in range(4):
+            a0, a1, a2, a3 = state[4 * c:4 * c + 4]
+            st2[4 * c + 0] = _gf_mul(a0, 14) ^ _gf_mul(a1, 11) ^ _gf_mul(a2, 13) ^ _gf_mul(a3, 9)
+            st2[4 * c + 1] = _gf_mul(a0, 9) ^ _gf_mul(a1, 14) ^ _gf_mul(a2, 11) ^ _gf_mul(a3, 13)
+            st2[4 * c + 2] = _gf_mul(a0, 13) ^ _gf_mul(a1, 9) ^ _gf_mul(a2, 14) ^ _gf_mul(a3, 11)
+            st2[4 * c + 3] = _gf_mul(a0, 11) ^ _gf_mul(a1, 13) ^ _gf_mul(a2, 9) ^ _gf_mul(a3, 14)
+        state = st2
+    state = [INV_SBOX[b] for b in inv_shift_rows(state)]
+    add_round_key(0)
+    return bytes(state)
+
+
+def aes256_cbc_decrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
+    if len(data) == 0 or len(data) % 16 != 0 or len(iv) != 16:
+        raise ValueError("AES-CBC 데이터 길이가 16의 배수가 아닙니다.")
+    w, nr = _expand_key(key)
+    out = bytearray()
+    prev = iv
+    for i in range(0, len(data), 16):
+        blk = data[i:i + 16]
+        dec = _decrypt_block(blk, w, nr)
+        out.extend(bytes(a ^ b for a, b in zip(dec, prev)))
+        prev = blk
+    pad = out[-1]
+    if 1 <= pad <= 16 and all(b == pad for b in out[-pad:]):
+        out = out[:-pad]
+    return bytes(out)
+
+
+def decrypt_kis_field(value: str, key: bytes, iv: bytes) -> str:
+    """한투 실시간 암호문(base64 문자열) → 평문 문자열."""
+    raw = base64.b64decode(str(value))
+    return aes256_cbc_decrypt(key, iv, raw).decode("utf-8", "replace")
+
+
+# ------------------------------------------------------------------ RFC6455 WebSocket 프레임
+def expected_accept_key(sec_key: str) -> str:
+    return base64.b64encode(hashlib.sha1((sec_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+
+
+def encode_ws_frame(payload, opcode=0x1, mask=True, fin=True) -> bytes:
+    """클라이언트 → 서버 프레임 (RFC6455: 클라이언트 프레임은 마스킹 필수)."""
+    if isinstance(payload, str):
+        payload = payload.encode("utf-8")
+    b0 = (0x80 if fin else 0x00) | (opcode & 0x0F)
+    n = len(payload)
+    hdr = bytearray([b0])
+    mbit = 0x80 if mask else 0x00
+    if n < 126:
+        hdr.append(mbit | n)
+    elif n < 65536:
+        hdr.append(mbit | 126)
+        hdr += struct.pack("!H", n)
+    else:
+        hdr.append(mbit | 127)
+        hdr += struct.pack("!Q", n)
+    if mask:
+        mk = os.urandom(4)
+        hdr += mk
+        payload = bytes(b ^ mk[i % 4] for i, b in enumerate(payload))
+    return bytes(hdr) + bytes(payload)
+
+
+def decode_ws_frame(buf: bytes, require_mask=False):
+    """버퍼에서 프레임 1개를 꺼낸다. 부족하면 None, 꺼내면 dict."""
+    if len(buf) < 2:
+        return None
+    b0, b1 = buf[0], buf[1]
+    fin = bool(b0 & 0x80)
+    opcode = b0 & 0x0F
+    masked = bool(b1 & 0x80)
+    ln = b1 & 0x7F
+    idx = 2
+    if ln == 126:
+        if len(buf) < 4:
+            return None
+        ln = struct.unpack("!H", buf[2:4])[0]
+        idx = 4
+    elif ln == 127:
+        if len(buf) < 10:
+            return None
+        ln = struct.unpack("!Q", buf[2:10])[0]
+        idx = 10
+    mk = None
+    if masked:
+        if len(buf) < idx + 4:
+            return None
+        mk = buf[idx:idx + 4]
+        idx += 4
+    if require_mask and not masked:
+        raise WsProtocolError("클라이언트 프레임은 마스킹되어야 합니다.")
+    if len(buf) < idx + ln:
+        return None
+    payload = bytes(buf[idx:idx + ln])
+    if mk:
+        payload = bytes(b ^ mk[i % 4] for i, b in enumerate(payload))
+    return {"fin": fin, "opcode": opcode, "masked": masked, "payload": payload,
+            "consumed": idx + ln, "length": ln}
+
+
+class PureWebSocket:
+    """표준 라이브러리만으로 만든 WebSocket 클라이언트."""
+
+    def __init__(self, host, port, path="/", use_ssl=False, timeout=10.0, headers=None):
+        self.host = host
+        self.port = int(port)
+        self.path = path or "/"
+        self.use_ssl = bool(use_ssl)
+        self.timeout = timeout
+        self.extra_headers = headers or {}
+        self.sock = None
+        self._buf = bytearray()
+        self._frag_opcode = None
+        self._frag_parts = []
+
+    def _recv_some(self, timeout=None):
+        self.sock.settimeout(timeout if timeout is not None else self.timeout)
+        try:
+            chunk = self.sock.recv(65536)
+        except socket.timeout:
+            raise WsTimeout("수신 시간 초과")
+        except OSError as e:
+            raise WsClosed(f"소켓 오류: {e}")
+        if not chunk:
+            raise WsClosed("서버가 연결을 닫았습니다.")
+        return chunk
+
+    def connect(self):
+        raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        if self.use_ssl:
+            ctx = ssl.create_default_context()
+            raw = ctx.wrap_socket(raw, server_hostname=self.host)
+        self.sock = raw
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        lines = [
+            f"GET {self.path} HTTP/1.1",
+            f"Host: {self.host}:{self.port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {key}",
+            "Sec-WebSocket-Version: 13",
+        ]
+        for k, v in self.extra_headers.items():
+            lines.append(f"{k}: {v}")
+        req = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+        self.sock.sendall(req)
+        buf = b""
+        deadline = time.time() + self.timeout
+        while b"\r\n\r\n" not in buf:
+            if time.time() > deadline:
+                raise WsTimeout("WebSocket 핸드셰이크 시간 초과")
+            try:
+                chunk = self.sock.recv(4096)
+            except socket.timeout:
+                raise WsTimeout("WebSocket 핸드셰이크 시간 초과")
+            if not chunk:
+                raise WsClosed("핸드셰이크 중 연결이 닫혔습니다.")
+            buf += chunk
+        head, _, rest = buf.partition(b"\r\n\r\n")
+        text = head.decode("iso-8859-1", "replace")
+        first = text.split("\r\n", 1)[0]
+        if " 101" not in first:
+            raise WsProtocolError(f"WebSocket 업그레이드 실패: {first}")
+        hdrs = {}
+        for line in text.split("\r\n")[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                hdrs[k.strip().lower()] = v.strip()
+        if hdrs.get("sec-websocket-accept") != expected_accept_key(key):
+            raise WsProtocolError("Sec-WebSocket-Accept 검증 실패")
+        self._buf = bytearray(rest)
+        return hdrs
+
+    def send_frame(self, opcode, payload=b""):
+        if self.sock is None:
+            raise WsClosed("연결되어 있지 않습니다.")
+        try:
+            self.sock.sendall(encode_ws_frame(payload, opcode=opcode, mask=True))
+        except OSError as e:
+            raise WsClosed(f"전송 실패: {e}")
+
+    def send_text(self, text: str):
+        self.send_frame(0x1, text.encode("utf-8"))
+
+    def ping(self, payload=b"ping"):
+        self.send_frame(0x9, payload)
+
+    def close(self, code=1000):
+        try:
+            if self.sock is not None:
+                self.send_frame(0x8, struct.pack("!H", code))
+        except Exception:
+            pass
+        try:
+            if self.sock is not None:
+                self.sock.close()
+        except Exception:
+            pass
+        self.sock = None
+
+    def _next_frame(self):
+        while True:
+            fr = decode_ws_frame(bytes(self._buf))
+            if fr is not None:
+                del self._buf[:fr["consumed"]]
+                return fr
+            self._buf.extend(self._recv_some(timeout=1.0))
+
+    def recv_text(self, timeout=None):
+        """텍스트 메시지 1개를 꺼낸다. 핑은 자동으로 퐁 응답, 퐁/분할 프레임 처리."""
+        deadline = None if timeout is None else time.time() + timeout
+        while True:
+            fr = decode_ws_frame(bytes(self._buf)) if self._buf else None
+            if fr is None:
+                if deadline is not None and time.time() >= deadline:
+                    raise WsTimeout("수신 시간 초과")
+                remain = None if deadline is None else max(0.01, deadline - time.time())
+                self._buf.extend(self._recv_some(timeout=remain))
+                continue
+            del self._buf[:fr["consumed"]]
+            op, pl = fr["opcode"], fr["payload"]
+            if op == 0x9:                       # ping → pong
+                self.send_frame(0xA, pl)
+                continue
+            if op == 0xA:
+                continue
+            if op == 0x8:
+                raise WsClosed("서버가 WebSocket 종료 프레임을 보냈습니다.")
+            if op in (0x1, 0x2):
+                self._frag_opcode = op
+                self._frag_parts = [pl]
+                if fr["fin"]:
+                    data = b"".join(self._frag_parts)
+                    self._frag_parts = []
+                    return data.decode("utf-8", "replace")
+                continue
+            if op == 0x0:                       # continuation
+                self._frag_parts.append(pl)
+                if fr["fin"] and self._frag_opcode in (0x1, 0x2):
+                    data = b"".join(self._frag_parts)
+                    self._frag_parts = []
+                    self._frag_opcode = None
+                    return data.decode("utf-8", "replace")
+
+
+# ------------------------------------------------------------------ 한투 실시간 메시지 파서
+def _num(v, default=0.0):
+    try:
+        s = str(v).replace(",", "").strip()
+        if s in ("", "-", "None"):
+            return default
+        return float(s)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_domestic_tick(fields):
+    """H0STCNT0 / H0UNCNT0 체결가 필드(46개) → 표준 틱 dict."""
+    if len(fields) < 15:
+        return None
+    f = list(fields) + [""] * max(0, FIELDS_PER_RECORD - len(fields))
+    return {
+        "code": str(f[0]).strip().upper(),
+        "time": str(f[1]).strip(),                 # HHMMSS
+        "price": _num(f[2]),
+        "change_sign": str(f[3]).strip(),          # 2 상승 / 5 하락 / 3 보합
+        "change": _num(f[4]),
+        "change_pct": _num(f[5]),
+        "vwap": _num(f[6]),
+        "open": _num(f[7]),
+        "high": _num(f[8]),
+        "low": _num(f[9]),
+        "ask": _num(f[10]),
+        "bid": _num(f[11]),
+        "volume": _num(f[12]),                     # 체결량
+        "acc_volume": _num(f[13]),                 # 누적 거래량
+        "acc_value": _num(f[14]),                  # 누적 거래대금
+    }
+
+
+def parse_kis_message(raw, aes=None):
+    """한투 웹소켓 메시지 1개를 해석한다.
+
+    반환:
+      {"kind": "control", "data": {...}}                구독 응답/aclk JSON
+      {"kind": "tick", "tr_id": "...", "ticks": [...]}  체결가 데이터
+      {"kind": "other", "raw": "..."}
+    aes = (key_bytes, iv_bytes) — encrypted=1 데이터 복호화용.
+    """
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    raw = str(raw or "")
+    stripped = raw.lstrip()
+    if stripped.startswith("{"):
+        try:
+            obj = json.loads(stripped)
+        except ValueError:
+            return {"kind": "other", "raw": raw[:200]}
+        return {"kind": "control", "data": obj}
+    parts = raw.split("|", 3)
+    if len(parts) < 4:
+        return {"kind": "other", "raw": raw[:200]}
+    enc, tr_id, cnt_s, body = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3]
+    if tr_id not in SUPPORTED_TR:
+        return {"kind": "other", "raw": raw[:200]}
+    try:
+        count = max(1, int(cnt_s))
+    except ValueError:
+        count = 1
+    raw_fields = body.split("^")
+    if enc == "1":
+        if not aes or not aes[0] or not aes[1]:
+            raise WsProtocolError("암호화된 실시간 데이터인데 AES 키/IV 가 없습니다.")
+        dec_fields = []
+        for v in raw_fields:
+            try:
+                dec_fields.extend(decrypt_kis_field(v, aes[0], aes[1]).split("^"))
+            except Exception as e:
+                raise WsProtocolError(f"실시간 데이터 복호화 실패: {type(e).__name__}")
+        raw_fields = dec_fields
+    # count 개 레코드 (필드 수 46 기준으로 분할, 맞지 않으면 1레코드로 처리)
+    chunks = []
+    if count > 1 and len(raw_fields) >= count * FIELDS_PER_RECORD:
+        for k in range(count):
+            chunks.append(raw_fields[k * FIELDS_PER_RECORD:(k + 1) * FIELDS_PER_RECORD])
+    else:
+        chunks.append(raw_fields[:FIELDS_PER_RECORD])
+    ticks = []
+    for ch in chunks:
+        t = _parse_domestic_tick(ch)
+        if t and t["code"]:
+            t["tr_id"] = tr_id
+            ticks.append(t)
+    return {"kind": "tick", "tr_id": tr_id, "ticks": ticks, "raw_count": count}
+
+
+# ------------------------------------------------------------------ 승인키·클라이언트
+def issue_approval_key(app_key, app_secret, base, timeout=10.0):
+    """한투 REST /oauth2/Approval → 웹소켓 접속키(approval_key)."""
+    url = base.rstrip("/") + "/oauth2/Approval"
+    body = json.dumps({"grant_type": "client_credentials", "appkey": app_key,
+                       "secretkey": app_secret}).encode("utf-8")
+    req = urllib.request.Request(url, data=body,
+                                 headers={"content-type": "application/json; charset=utf-8"},
+                                 method="POST")
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        data = json.loads(r.read().decode("utf-8", "replace") or "{}")
+    key = data.get("approval_key")
+    if not key:
+        raise WsError(f"웹소켓 접속키 발급 실패: {str(data)[:120]}")
+    return str(key)
+
+
+class KisRealtimeClient:
+    """한투 실시간 체결가 구독 클라이언트 (최대 41종목)."""
+
+    def __init__(self, approval_key, paper=True, tr_id=TR_DOMESTIC, on_tick=None, log=None,
+                 host=None, port=None, max_reconnects=2):
+        self.approval_key = approval_key
+        self.paper = bool(paper)
+        self.tr_id = tr_id if tr_id in SUPPORTED_TR else TR_DOMESTIC
+        self.on_tick = on_tick
+        self.log = log
+        self.host = host or WS_HOST
+        self.port = int(port or (WS_PORT_PAPER if paper else WS_PORT_REAL))
+        self.max_reconnects = max_reconnects
+        self._codes = []
+        self._ws = None
+        self._thread = None
+        self._stop = False
+        self._lock = threading.RLock()
+        self._aes = None
+        self._last_ticks = {}
+        self._stats = {
+            "connected": False, "started": False, "tr_id": self.tr_id, "paper": self.paper,
+            "url": self.url(), "subscribed": 0, "ticks": 0, "callback_errors": 0,
+            "last_tick_at": "", "last_code": "", "last_error": "", "reconnects": 0,
+            "connected_at": "", "fallback": "REST 폴링",
+        }
+
+    def url(self):
+        return f"ws://{self.host}:{self.port}"
+
+    def _log(self, msg):
+        if self.log:
+            try:
+                self.log(msg)
+            except Exception:
+                pass
+
+    def _send_subscribe(self, code, tr_type="1"):
+        msg = {
+            "header": {"approval_key": self.approval_key, "custtype": "P",
+                       "tr_type": str(tr_type), "content-type": "utf-8"},
+            "body": {"input": {"tr_id": self.tr_id, "tr_key": str(code)}},
+        }
+        self._ws.send_text(json.dumps(msg, ensure_ascii=False))
+
+    def _connect(self):
+        ws = PureWebSocket(self.host, self.port, path="/", timeout=10.0)
+        ws.connect()
+        self._ws = ws
+        for i, code in enumerate(self._codes):
+            self._send_subscribe(code, "1")
+            time.sleep(0.04)
+        with self._lock:
+            self._stats["connected"] = True
+            self._stats["connected_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self._stats["subscribed"] = len(self._codes)
+            self._stats["last_error"] = ""
+        self._log(f"웹소켓 연결: {self.url()} · {self.tr_id} · {len(self._codes)}종목 구독")
+
+    def start(self, codes):
+        codes = []
+        for c in codes or []:
+            c = str(c).strip().upper()
+            if c and c not in codes:
+                codes.append(c)
+        codes = codes[:MAX_SUBSCRIBE]
+        if not codes:
+            raise WsError("구독할 종목코드가 없습니다.")
+        if self._thread and self._thread.is_alive():
+            return self.status()
+        self._codes = codes
+        self._stop = False
+        self._stats["started"] = True
+        try:
+            self._connect()                    # 첫 연결은 동기로 — 실패를 호출자가 바로 알 수 있게
+        except Exception as e:
+            self._stats["connected"] = False
+            self._stats["last_error"] = str(e) or type(e).__name__
+            raise
+        self._thread = threading.Thread(target=self._recv_loop, daemon=True, name="kis-ws-recv")
+        self._thread.start()
+        return self.status()
+
+    def _recv_loop(self):
+        while not self._stop:
+            try:
+                raw = self._ws.recv_text(timeout=1.0)
+                if raw is not None:
+                    self._handle(raw)
+            except WsTimeout:
+                continue
+            except WsClosed as e:
+                with self._lock:
+                    self._stats["connected"] = False
+                    self._stats["last_error"] = str(e)
+                break
+            except Exception as e:
+                with self._lock:
+                    self._stats["connected"] = False
+                    self._stats["last_error"] = f"{type(e).__name__}: {e}"
+                break
+        # ---- 재연결 (제한 횟수) — 실패하면 멈추고 REST 폴링 폴백
+        if not self._stop:
+            self._reconnect()
+
+    def _reconnect(self):
+        for attempt in range(1, self.max_reconnects + 1):
+            if self._stop:
+                return
+            time.sleep(min(10, 2 * attempt))
+            try:
+                self._connect()
+                with self._lock:
+                    self._stats["reconnects"] += 1
+                self._recv_loop()
+                return
+            except Exception as e:
+                with self._lock:
+                    self._stats["last_error"] = f"재연결 실패({attempt}): {str(e)[:80]}"
+        with self._lock:
+            self._stats["connected"] = False
+
+    def _handle(self, raw):
+        try:
+            parsed = parse_kis_message(raw, aes=self._aes)
+        except Exception as e:
+            with self._lock:
+                self._stats["last_error"] = f"메시지 해석 오류: {e}"
+            return
+        if parsed["kind"] == "control":
+            data = parsed.get("data") or {}
+            body = data.get("body") or {}
+            out = body.get("output") if isinstance(body.get("output"), dict) else {}
+            if out.get("key") and out.get("iv"):
+                try:
+                    self._aes = (str(out["key"]).encode("utf-8"), str(out["iv"]).encode("utf-8"))
+                except Exception:
+                    pass
+            rt = str(body.get("rt_cd") if body.get("rt_cd") is not None else "")
+            if rt and rt != "0":
+                with self._lock:
+                    self._stats["last_error"] = str(body.get("msg1") or body.get("msg_cd") or "구독 오류")[:120]
+            return
+        if parsed["kind"] != "tick":
+            return
+        for tick in parsed.get("ticks") or []:
+            with self._lock:
+                self._stats["ticks"] += 1
+                self._stats["last_tick_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self._stats["last_code"] = tick.get("code") or ""
+                self._last_ticks[tick["code"]] = tick
+            if self.on_tick:
+                try:
+                    self.on_tick(tick)
+                except Exception:
+                    with self._lock:
+                        self._stats["callback_errors"] += 1
+
+    def stop(self):
+        self._stop = True
+        try:
+            if self._ws is not None:
+                self._ws.close()
+        except Exception:
+            pass
+        t = self._thread
+        if t and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=2.0)
+        with self._lock:
+            self._stats["connected"] = False
+            self._stats["started"] = False
+
+    def last_tick(self, code=None):
+        with self._lock:
+            if code:
+                return self._last_ticks.get(str(code).upper())
+            return dict(self._last_ticks)
+
+    def status(self):
+        with self._lock:
+            st = dict(self._stats)
+            st["subscribed_codes"] = list(self._codes)
+            return st
+
+
+class RealtimeFeed:
+    """대시보드용 웹소켓 피드 관리자 — 상태 조회·틱 콜백·안전 폴백."""
+
+    def __init__(self, paper=True, on_tick=None):
+        self.paper = bool(paper)
+        self.on_tick = on_tick
+        self.client = None
+        self._state = {"started": False, "connected": False, "ticks": 0, "last_tick_at": "",
+                       "last_error": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
+                       "fallback": "REST 폴링", "url": "", "reconnects": 0}
+
+    def start(self, approval_key, codes, tr_id=TR_DOMESTIC):
+        def _cb(tick):
+            self._state["ticks"] = self._state.get("ticks", 0) + 1
+            self._state["last_tick_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if self.on_tick:
+                self.on_tick(tick)
+        client = KisRealtimeClient(approval_key, paper=self.paper, tr_id=tr_id, on_tick=_cb)
+        self._state["started"] = True
+        self._state["url"] = client.url()
+        self._state["tr_id"] = tr_id
+        try:
+            client.start(codes)
+            self.client = client
+            self._state["connected"] = True
+            self._state["last_error"] = ""
+            self._state["subscribed"] = len(client.status().get("subscribed_codes") or [])
+        except Exception as e:
+            self._state["connected"] = False
+            self._state["last_error"] = str(e) or type(e).__name__
+        return self.status()
+
+    def note_error(self, msg):
+        self._state["started"] = True
+        self._state["connected"] = False
+        self._state["last_error"] = str(msg)[:200]
+
+    def stop(self):
+        if self.client is not None:
+            try:
+                self.client.stop()
+            except Exception:
+                pass
+        self._state["connected"] = False
+        self._state["started"] = False
+
+    def status(self):
+        st = dict(self._state)
+        if self.client is not None:
+            c = self.client.status()
+            st.update({"connected": c.get("connected"), "ticks": c.get("ticks", st.get("ticks", 0)),
+                       "last_tick_at": c.get("last_tick_at") or st.get("last_tick_at", ""),
+                       "last_error": c.get("last_error") or st.get("last_error", ""),
+                       "subscribed": c.get("subscribed", st.get("subscribed", 0)),
+                       "reconnects": c.get("reconnects", 0), "tr_id": c.get("tr_id", st.get("tr_id")),
+                       "url": c.get("url", st.get("url"))})
+        st["fallback"] = "REST 폴링" if not st.get("connected") else "실시간 웹소켓"
+        return st

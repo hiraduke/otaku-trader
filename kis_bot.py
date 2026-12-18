@@ -1,0 +1,2573 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+한국투자증권 모의투자(KIS Developers) 스윙 자동매매 봇 — 윈도우 PC 실행용
+=====================================================================================
+
+● 이 봇이 하는 일
+  1) 관심종목(watchlist.json)의 일봉을 받아 **확정 선행돌파** 조건을 판정한다.
+     - 최근 5거래일 이내에 [거래량 ≥ 직전 20일 평균 × 5배] + [상승률 ≥ +10%] +
+       [종가 > 볼린저 상단(10,1)] 을 동시에 만족한 날이 있어야 한다. (종목 정배열 게이트 없음)
+  2) 그 종목이 오늘 **전일 확정 볼린저 상단(10,1) × 0.97**(-3%) 이하로 내려오면 매수한다.
+  3) 보유 종목은 확정 매도 규칙으로 관리한다.
+     - +7% 50% / +12% 잔량 50% / +18% 잔량 50% / +25% 전량
+     - 최고 수익률 +7~12% 구간: 고점 대비 -2% 트레일링 (봉 종가 판정)
+     - 최고 수익률 +12% 이상 구간: 고점 대비 -3% 트레일링 (봉 종가 판정)
+     - 손절 -4% (장중 터치)
+  4) 신호·주문·체결·손익을 trades.db(SQLite) / daily_report.csv / daily_summary.json 에 남긴다.
+
+● 안전장치 (실전 계좌는 구조적으로 호출 불가)
+  - 접속 주소는 모의투자 전용 도메인으로 고정: https://openapivts.koreainvestment.com:29443
+    (--mock-base 는 127.0.0.1/localhost 로컬 검증용만 허용)
+  - 주문 TR_ID 는 모의투자 전용만 허용: 매수 VTTC0802U / 매도 VTTC0801U / 잔고 VTTC8434R
+    그 밖의 TR_ID(특히 실전용 TTTC*, TTTS*)는 호출 전에 예외로 차단한다.
+  - 기본 실행은 --dry-run (실제 주문 없음, 시뮬레이션 기록만). 실제 모의주문은 --live-paper 를
+    직접 붙여야만 나간다.
+  - 1회 진입 금액 상한(기본 200만원) / 동시 보유 최대 5종목 / 당일 동일 종목 재매수 금지.
+
+● 비밀값
+  App Key / App Secret / 모의계좌번호는 **환경변수에서만** 읽는다.
+      KIS_PAPER_APP_KEY, KIS_PAPER_APP_SECRET, KIS_PAPER_ACCOUNT
+  값은 화면·로그·파일 어디에도 출력하지 않는다. (계좌는 ********-01 형태로만 표시)
+
+● 실행 예
+  python kis_bot.py --check                 접속·잔고·시세 확인 (주문 없음)
+  python kis_bot.py                         오늘 하루 dry-run (기본값)
+  python kis_bot.py --live-paper            오늘 하루 실제 모의주문
+  python kis_bot.py --once --force          지금 한 번만 점검 (테스트용)
+  python kis_bot.py --status                현재 계획·보유·손익 보기
+  python kis_bot.py --mock-base http://127.0.0.1:18099 --once --force   로컬 모의서버 연습
+
+표준 라이브러리만 사용합니다 (pip install 불필요). Python 3.9 이상.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import sqlite3
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, time as dtime, timedelta
+
+VERSION = "1.0.0"
+
+# ---------------------------------------------------------------- 상수/안전장치
+PAPER_BASE = "https://openapivts.koreainvestment.com:29443"   # 모의투자 전용 도메인 (기본·고정)
+REAL_BASE = "https://openapi.koreainvestment.com:9443"        # 실전투자 도메인 (mode="real" 일 때만)
+
+TR_BUY_PAPER = "VTTC0802U"       # 모의투자 주식 매수 주문
+TR_SELL_PAPER = "VTTC0801U"      # 모의투자 주식 매도 주문
+TR_BALANCE_PAPER = "VTTC8434R"   # 모의투자 주식 잔고 조회
+TR_FILLS_PAPER = "VTTC8001R"     # 모의투자 주식일별주문체결조회
+TR_PSBL_PAPER = "VTTC8908R"      # 모의투자 주식매수가능금액조회
+# 실전투자 전용 TR — mode="real" 에서만 허용된다
+TR_BUY_REAL = "TTTC0012U"        # 실전 주식 매수 주문
+TR_SELL_REAL = "TTTC0011U"       # 실전 주식 매도 주문
+TR_BALANCE_REAL = "TTTC8434R"    # 실전 주식 잔고 조회
+TR_FILLS_REAL = "TTTC0081R"      # 실전 주식일별주문체결조회
+TR_PSBL_REAL = "TTTC8908R"       # 실전 주식매수가능금액조회
+TR_QUOTE_PRICE = "FHKST01010100"  # 국내주식 현재가 시세 (조회 전용)
+TR_QUOTE_DAILY = "FHKST03010100"  # 국내주식 기간별 시세(일봉) (조회 전용)
+TR_INVESTOR = "FHKST01010900"     # 국내주식 외국인·기관 순매수 (조회 전용)
+TR_INDEX_DAILY = "FHKST03030200"  # 업종·지수 기간별 시세 (조회 전용)
+TR_MINUTE = "FHKST03010200"       # 주식 일별·분봉 조회 (조회 전용)
+TR_INDEX_PRICE = "FHPUP02100000"  # 업종·지수 현재가 (조회 전용)
+TR_ORDERBOOK = "FHKST01010200"     # 주식현재가 호가/예상체결 (조회 전용 · 10단계 호가)
+
+ALLOWED_TR_IDS = frozenset({
+    TR_BUY_PAPER, TR_SELL_PAPER, TR_BALANCE_PAPER, TR_FILLS_PAPER, TR_PSBL_PAPER,
+    TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR,
+    TR_INDEX_DAILY, TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK,
+})
+
+# 실전 모드에서 허용하는 TR — 실전 매매 5종 + 조회용 시세 TR(모의/실전 공통)
+REAL_QUOTE_TR_IDS = frozenset({TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR, TR_INDEX_DAILY,
+                               TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK})
+REAL_ALLOWED_TR_IDS = frozenset({TR_BUY_REAL, TR_SELL_REAL, TR_BALANCE_REAL,
+                                 TR_FILLS_REAL, TR_PSBL_REAL}) | REAL_QUOTE_TR_IDS
+
+# 지수 코드 (한투 업종 구분코드)
+INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001"}
+REAL_TR_PREFIXES = ("TTTC", "TTTS", "CTTC", "CTTS", "VTSC", "VTTS")  # 실전/기타 TR 접두사
+
+BUY_FEE = 0.00015      # 매수 수수료 (백테스트와 동일 가정)
+SELL_FEE = 0.00015     # 매도 수수료
+SELL_TAX = 0.0020      # 매도 세금(거래세+농특세)
+
+# 최근 20거래일 평균 일거래대금 하한 (원). 이보다 작으면 매수 후보에서 제외한다.
+# 대표님 기준: "평균 거래대금이 100억은 넘어야지" → 10,000,000,000원
+MIN_AVG_TR_VALUE = 10_000_000_000
+AVG_TR_DAYS = 20
+
+SECRET_ENV_KEYS = ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT",
+                   "KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET", "KIS_REAL_ACCOUNT")
+
+# 로컬 전용 키 파일(.kis_keys.json) — 환경변수보다 우선하고, 빈 칸은 환경변수로 보완한다.
+KEYS_FILE_NAME = ".kis_keys.json"
+KEY_ENV = {
+    "paper": ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT"),
+    "real": ("KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET", "KIS_REAL_ACCOUNT"),
+}
+
+
+def keys_file_path(base_dir=None):
+    """로컬 전용 키 파일 경로. KIS_KEYS_FILE 환경변수로 바꿀 수 있다(시험용)."""
+    p = os.environ.get("KIS_KEYS_FILE", "").strip()
+    if p:
+        return p
+    return os.path.join(base_dir or os.path.dirname(os.path.abspath(__file__)), KEYS_FILE_NAME)
+
+
+def load_keys(base_dir=None):
+    """로컬 전용 .kis_keys.json — {"paper": {"app_key","app_secret","account"}, "real": {...}}."""
+    try:
+        with open(keys_file_path(base_dir), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_keys(data, base_dir=None):
+    path = keys_file_path(base_dir)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return path
+
+
+def credentials(kind="paper", base_dir=None):
+    """(app_key, app_secret, account) — .kis_keys.json 이 환경변수보다 우선하고, 빈 칸은 환경변수로 보완."""
+    k = "real" if str(kind or "").lower() == "real" else "paper"
+    ek, es, ea = KEY_ENV[k]
+    f = load_keys(base_dir).get(k) or {}
+    if not isinstance(f, dict):
+        f = {}
+    key = str(f.get("app_key") or "").strip() or os.environ.get(ek, "").strip()
+    secret = str(f.get("app_secret") or "").strip() or os.environ.get(es, "").strip()
+    account = str(f.get("account") or "").strip() or os.environ.get(ea, "").strip()
+    return key, secret, account
+
+DEFAULT_SETTINGS = {
+    "budget_per_entry": 2_000_000,      # 1회 진입 금액 상한 (원)
+    "max_positions": 5,                 # 동시 보유 최대 종목 수
+    "virtual_cash": 10_000_000,         # dry-run 가상 예수금 (원)
+    "entry_depth_pct": 3.0,             # 전일 확정 볼린저 상단 대비 진입 깊이 (%)
+    "breakout_lookback_days": 5,        # 확정 돌파 허용 기간 (거래일)
+    "volume_multiple": 5.0,             # 거래량 배수 (직전 20일 평균 대비)
+    "min_rise_pct": 10.0,               # 돌파일 상승률 하한 (%)
+    "bollinger": {"period": 10, "k": 1.0},
+    "volume_ma": 20,
+    "min_avg_tr_value": MIN_AVG_TR_VALUE,   # 직전 20거래일 평균 일거래대금 하한(원)
+    "avg_tr_days": AVG_TR_DAYS,
+    "stop_loss_pct": -4.0,              # 손절 (%)
+    "ladder": [[7.0, 50], [12.0, 50], [18.0, 50], [25.0, 100]],  # [목표%, 매도비중%]
+    "trail": {
+        "zone_low_pct": 7.0,            # 트레일링 시작 (최고 수익률)
+        "zone_high_pct": 12.0,          # 이 위는 더 넓은 트레일
+        "drop_low_pct": 2.0,            # +7~12% 구간: 고점 대비 -2%
+        "drop_high_pct": 3.0,           # +12% 이상 구간: 고점 대비 -3%
+    },
+    "session": {
+        "open": "09:00",
+        "entry_cutoff": "15:00",        # 이 시각 이후 신규 진입 중단
+        "close_eval": "15:20",          # 종가 판정(래더·트레일링) 시각
+        "close": "15:30",
+    },
+    "poll_seconds": 30,
+    "rate_limit_seconds": 0.75,         # 모의투자 API 유량 보호 (0.75초 간격)
+    "no_rebuy_same_day": True,          # 당일 동일 종목 재매수 금지
+    "order_type": "limit",              # 주문 호가 방식: limit 지정가 / market 시장가
+    "order_offset_ticks": 0,            # 지정가 호가 오프셋 (0=현재가, -1=한 호가 아래, +1=한 호가 위)
+    "split_buys": [[0.0, 100.0]],       # 분할(멀티) 매수: [[오프셋, 비중%], ...] 최대 4단계
+    "split_unit": "pct",                # 분할 간격 단위: pct(%) / tick(호가)
+    "ranking": "strength",              # 후보 우선순위: strength(거래량배수·상승률) / recency
+    # --- 대시보드 '전략/설정' 탭에서 조절하는 안전 한도 (0 = 사용 안 함) ---------
+    "strategy_enabled": True,           # 전략 ON/OFF (OFF 면 신규 매수 안 함)
+    "budget_total": 0,                  # 전략 총 매수 최대금액 (원, 0=무제한)
+    "max_daily_buys": 0,                # 하루 최대 매수 횟수 (0=무제한)
+    "daily_loss_limit_pct": 0.0,        # 일일 손실 한도(%). 기준금액 = 1회진입 × 최대보유. 0=사용 안 함
+    "daily_loss_limit_krw": 0,          # 계좌 전체 일일 최대손실 한도(원) — 실현손실이 이 금액 이하면 신규 매수 중단. 0=사용 안 함
+    "per_symbol_daily_buys": 1,         # 종목당 일일 최대 매수 횟수 (0=무제한)
+    # --- 추가 진입 필터 / 청산 옵션 (기본은 모두 꺼짐) -----------------------
+    "ma_align": False,                  # 이동평균 정배열(5>20>60) 요구
+    "above_ma20": False,                # 종가 > 20일선 요구
+    "rsi_min": 0.0,                     # RSI(14) 하한 (0=사용 안 함)
+    "rsi_max": 100.0,                   # RSI(14) 상한 (100=사용 안 함)
+    "max_hold_days": 0,                 # 최대 보유일수 (0=무제한, 달력일 기준)
+    "close_at_close": False,            # 종가 판정(15:20)에 남은 수량 전부 청산
+    "add_buy_drop_pct": 0.0,            # 평단 대비 -N% 내려오면 추가매수 (0=안 함)
+    "add_buy_max": 0,                   # 종목당 추가매수 최대 횟수 (0=안 함)
+    "peak_drop_exit_pct": 0.0,          # 매수 후 최고점 대비 -N% 이탈 시 청산 (0=안 함)
+    "low_rebound_exit_pct": 0.0,        # 매수 후 최저점 대비 +M% 반등 시 청산 (0=안 함)
+    # --- 수급 필터 (외국인/기관, 기본은 모두 꺼짐) -----------------------
+    "foreign_buy_on": False,            # 외국인 최근 N일 순매수 요구
+    "foreign_days": 3,
+    "inst_buy_on": False,               # 기관 최근 N일 순매수 요구
+    "inst_days": 3,
+    "both_buy_on": False,               # 외인+기관 동반 순매수 요구
+    "max_consecutive_losses": 0,        # 연속 손실 N회 도달 시 신규 매수 중단 (0=사용 안 함)
+    # --- 소속 시장 지수 필터 (기본 꺼짐) ----------------------------------
+    "index_above_ma20": False,           # 소속 지수가 일봉 20일선 위인지 요구
+    "index_up_today": False,             # 소속 지수가 당일 상승인지 요구
+    # --- 매수 금지(상폐·거래정지·관리종목·투자위험) 가드 -------------------
+    "guard": {
+        "block_zero_volume": True,     # 당일 거래량 0이면 진입하지 않음
+        # iscd_stat_cls_code 허용값: ""/00 정상, 54 투자주의, 55 신용가능, 57/58/59 증거금률
+        # 51 관리종목 / 52 투자위험 / 53 투자경고 및 그 밖의 알 수 없는 코드는 차단
+        "status_allow": ["", "00", "54", "55", "57", "58", "59"],
+    },
+}
+
+# 거래정지·관리종목·투자위험 등 매수 금지 사유 (iscd_stat_cls_code → 사람이 읽는 이름)
+STATUS_CODE_NAMES = {
+    "51": "관리종목",
+    "52": "투자위험",
+    "53": "투자경고",
+    "54": "투자주의",
+    "55": "신용가능",
+    "57": "증거금100%",
+    "58": "증거금50%",
+    "59": "증거금30%",
+    "00": "정상",
+}
+
+
+def _merge(base, over):
+    out = dict(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+# ---------------------------------------------------------------- 공용 유틸
+def now_kst() -> datetime:
+    """PC 시계가 한국 시간이면 그대로, 아니면 UTC+9로 보정."""
+    return datetime.now()
+
+
+def parse_now_arg(s: str) -> datetime:
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    raise SystemExit(f"--now 형식이 올바르지 않습니다: {s!r} (예: \"2026-12-16 10:05\")")
+
+
+def parse_hhmm(s: str) -> dtime:
+    h, m = s.split(":")
+    return dtime(int(h), int(m))
+
+
+def tick_size(price: float) -> int:
+    """한국 주식 호가단위 (2023 개정)."""
+    if price < 2_000:
+        return 1
+    if price < 5_000:
+        return 5
+    if price < 20_000:
+        return 10
+    if price < 50_000:
+        return 50
+    if price < 200_000:
+        return 100
+    if price < 500_000:
+        return 500
+    return 1_000
+
+
+def floor_tick(price: float) -> int:
+    t = tick_size(price)
+    return int(math.floor(price / t) * t)
+
+
+def comma(n) -> str:
+    try:
+        return f"{int(round(float(n))):,}"
+    except (TypeError, ValueError):
+        return str(n)
+
+
+def sma(xs, n):
+    out = [None] * len(xs)
+    s = 0.0
+    for i, v in enumerate(xs):
+        s += float(v)
+        if i >= n:
+            s -= float(xs[i - n])
+        if i >= n - 1:
+            out[i] = s / n
+    return out
+
+
+def stdev_pop(xs, n):
+    out = [None] * len(xs)
+    for i in range(n - 1, len(xs)):
+        w = [float(x) for x in xs[i - n + 1:i + 1]]
+        m = sum(w) / n
+        out[i] = math.sqrt(sum((x - m) ** 2 for x in w) / n)
+    return out
+
+
+def bollinger_upper(closes, n=10, k=1.0):
+    mid = sma(closes, n)
+    sd = stdev_pop(closes, n)
+    return [None if (m is None or s is None) else m + k * s for m, s in zip(mid, sd)]
+
+
+def rsi_wilder(closes, n=14):
+    """Wilder RSI. 계산 불가한 앞구간은 None."""
+    out = [None] * len(closes)
+    if len(closes) <= n:
+        return out
+    gain = loss = 0.0
+    for i in range(1, n + 1):
+        d = closes[i] - closes[i - 1]
+        gain += max(d, 0.0)
+        loss += max(-d, 0.0)
+    ag, al = gain / n, loss / n
+    out[n] = 100.0 if al == 0 else 100.0 - 100.0 / (1 + ag / al)
+    for i in range(n + 1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        ag = (ag * (n - 1) + max(d, 0.0)) / n
+        al = (al * (n - 1) + max(-d, 0.0)) / n
+        out[i] = 100.0 if al == 0 else 100.0 - 100.0 / (1 + ag / al)
+    return out
+
+
+def extra_entry_filters(closes, cfg) -> tuple:
+    """대시보드에서 켤 수 있는 추가 진입 필터 (기본은 모두 꺼져 있음).
+
+    (통과여부, 사람이 읽는 사유) — 꺼져 있는 필터는 건너뛴다.
+    """
+    if not closes:
+        return True, ""
+    if cfg.get("ma_align"):
+        ma5, ma20, ma60 = sma(closes, 5), sma(closes, 20), sma(closes, 60)
+        if None in (ma5[-1], ma20[-1], ma60[-1]):
+            return False, "이평 정배열: 일봉 부족으로 계산 불가"
+        if not (ma5[-1] > ma20[-1] > ma60[-1]):
+            return False, f"이평 정배열 아님 (5일 {comma(ma5[-1])} / 20일 {comma(ma20[-1])} / 60일 {comma(ma60[-1])})"
+    if cfg.get("above_ma20"):
+        ma20 = sma(closes, 20)
+        if ma20[-1] is None:
+            return False, "20일선: 일봉 부족으로 계산 불가"
+        if closes[-1] <= ma20[-1]:
+            return False, f"종가 {comma(closes[-1])} < 20일선 {comma(ma20[-1])}"
+    lo = float(cfg.get("rsi_min") or 0)
+    hi = float(cfg.get("rsi_max") or 100)
+    if lo > 0 or hi < 100:
+        r = rsi_wilder(closes, 14)[-1]
+        if r is None:
+            return False, "RSI: 일봉 부족으로 계산 불가"
+        if r < lo or r > hi:
+            return False, f"RSI(14) {r:.1f} 가 기준({lo:.0f}~{hi:.0f}) 밖"
+    return True, ""
+
+
+def parse_account(raw: str):
+    """계좌번호 문자열 → (CANO 8자리, ACNT_PRDT_CD 2자리). 원문은 출력하지 않는다."""
+    s = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if len(s) == 10:
+        return s[:8], s[8:]
+    if len(s) == 8:
+        return s, "01"
+    raise ValueError("모의계좌번호 형식이 8자리 또는 10자리가 아닙니다 (원문은 출력하지 않음)")
+
+
+def assert_paper_tr(tr_id: str):
+    """모의투자 전용 TR만 허용. 실전 TR이 섞이면 호출 자체를 막는다."""
+    if tr_id in ALLOWED_TR_IDS:
+        return
+    if str(tr_id).startswith(REAL_TR_PREFIXES):
+        raise RuntimeError(f"실전 계좌용 TR_ID({tr_id})은 이 봇에서 차단됩니다 (모의투자 전용)")
+    raise RuntimeError(f"허용되지 않은 TR_ID({tr_id}) — 이 봇은 모의투자 전용입니다")
+
+
+def entry_block_reason(q: dict, cfg: dict):
+    """현재가 응답으로 매수 금지 여부를 판정한다.
+
+    반환: (영구사유 or None, 일시사유 or None)
+      · 영구사유: 상장폐지·거래정지·관리종목·투자위험/경고·알 수 없는 종목상태 → 그날은 진입 포기
+      · 일시사유: 당일 거래량 0 (장 시작 직후 등) → 이번 점검만 건너뛰고 다음 점검에서 재확인
+    """
+    guard = cfg.get("guard", {})
+    name = q.get("name") or q.get("code", "")
+
+    if q.get("delisting_yn") == "Y":
+        return f"상장폐지(상폐) 종목({name})", None
+    if q.get("temp_stop_yn") == "Y":
+        return f"거래정지 종목({name})", None
+    if q.get("mang_issu_yn") == "Y":
+        return f"관리종목({name})", None
+
+    code = str(q.get("status_code") or "").strip()
+    allow = [str(x) for x in guard.get("status_allow", ["", "00", "54", "55", "57", "58", "59"])]
+    if code not in allow:
+        label = STATUS_CODE_NAMES.get(code, "알 수 없는 상태")
+        return f"종목상태 위험({label}, 코드 {code or '없음'})", None
+
+    # 시장경고구분: 01 투자주의(허용) / 02 투자경고·03 투자위험(차단)
+    warn = str(q.get("market_warn_code") or "").strip()
+    if warn in ("02", "03"):
+        return f"시장경고({'투자경고' if warn == '02' else '투자위험'}, 코드 {warn})", None
+
+    if guard.get("block_zero_volume", True):
+        if int(q.get("volume") or 0) == 0:
+            return None, f"당일 거래량 0({name})"
+
+    if int(q.get("price") or 0) <= 0:
+        return None, f"현재가 0({name})"
+    return None, None
+
+
+def assert_paper_base(url: str):
+    """접속 주소 확인. 로컬 모의서버(loopback) 외 다른 주소로는 바꿀 수 없다."""
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    if p.scheme not in ("http", "https"):
+        raise SystemExit("--mock-base 는 http/https 주소만 허용합니다")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("--mock-base 는 로컬(127.0.0.1/localhost) 모의서버 주소만 허용합니다")
+    return url.rstrip("/")
+
+
+def assert_real_tr(tr_id: str):
+    """실전 모드(mode="real")에서만 허용하는 TR 검증. 모의 TR·기타 TR은 차단한다."""
+    if tr_id in REAL_ALLOWED_TR_IDS:
+        return
+    if str(tr_id).startswith(("VTTC", "VTTS", "VTSC")):
+        raise RuntimeError(f"모의투자 TR_ID({tr_id})은 실전 모드에서 쓸 수 없습니다")
+    raise RuntimeError(f"실전 모드에서 허용되지 않은 TR_ID({tr_id})")
+
+
+def assert_real_base(url: str):
+    """실전 모드 접속 주소 — 실전 도메인(REAL_BASE) 또는 로컬 모의서버(시험용)만 허용."""
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    if url.rstrip("/") == REAL_BASE:
+        return REAL_BASE
+    if host in ("127.0.0.1", "localhost", "::1") and p.scheme in ("http", "https"):
+        return url.rstrip("/")
+    raise SystemExit("실전 모드 주소는 실전 도메인 또는 로컬 모의서버만 허용합니다")
+
+
+# ---------------------------------------------------------------- 로그
+class Log:
+    def __init__(self, path=None, quiet=False):
+        self.path = path
+        self.quiet = quiet
+        if path:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    def __call__(self, msg: str):
+        line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        if not self.quiet:
+            try:
+                print(line, flush=True)
+            except UnicodeEncodeError:
+                print(line.encode("utf-8", "replace").decode("utf-8", "replace"), flush=True)
+        if self.path:
+            try:
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------- KIS API
+class KisError(RuntimeError):
+    def __init__(self, step: str, status: int = 0, msg_cd: str = "", msg1: str = ""):
+        self.step = step
+        self.status = status
+        self.msg_cd = msg_cd
+        self.msg1 = msg1
+        super().__init__(f"{step} 실패 (http={status} {msg_cd} {msg1})".strip())
+
+
+class KisApi:
+    """한국투자증권 모의투자/실전투자 서버 호출. 토큰/비밀값은 메모리에만 보관한다.
+
+    mode="paper"(기본)는 모의투자 도메인·모의 TR만, mode="real" 은 실전 도메인·실전 TR만 쓴다.
+    기본값은 항상 paper 이다.
+    """
+
+    def __init__(self, appkey: str, appsecret: str, account: str = "",
+                 base: str | None = None, rate_limit: float = 0.75, timeout: int = 20,
+                 log: Log | None = None, mode: str = "paper"):
+        self.mode = "real" if str(mode or "").strip().lower() in ("real", "live-real", "live_real") else "paper"
+        if base is None:
+            base = REAL_BASE if self.mode == "real" else PAPER_BASE
+        if self.mode == "real":
+            base = assert_real_base(base)          # 실전 도메인 또는 시험용 로컬 서버만
+        elif not base.startswith("https://openapivts.koreainvestment.com"):
+            base = assert_paper_base(base)          # 시험용 로컬 서버만 허용
+        self.base = base.rstrip("/")
+        self._appkey = (appkey or "").strip()
+        self._appsecret = (appsecret or "").strip()
+        self.cano, self.prdt = (parse_account(account) if account else ("", ""))
+        self.rate_limit = max(0.0, float(rate_limit))
+        self.timeout = timeout
+        self.log = log or Log()
+        self._token = None
+        self._token_exp = None
+        self._last_call = 0.0
+        self.call_count = 0
+
+    # ---- 저수준 -------------------------------------------------------
+    def _throttle(self):
+        gap = time.monotonic() - self._last_call
+        if gap < self.rate_limit:
+            time.sleep(self.rate_limit - gap)
+        self._last_call = time.monotonic()
+
+    def _http(self, method, path, headers=None, params=None, body=None, tr_id=None):
+        if tr_id is not None:
+            if self.mode == "real":
+                assert_real_tr(tr_id)
+            else:
+                assert_paper_tr(tr_id)
+        url = self.base + path
+        if params:
+            q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+            url = f"{url}?{q}"
+        data = None
+        hdrs = dict(headers or {})
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            hdrs.setdefault("content-type", "application/json; charset=utf-8")
+        ctx = ssl.create_default_context()
+        status, parsed = 0, None
+        for attempt in range(3):
+            req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+            self._throttle()
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout, context=ctx) as resp:
+                    raw = resp.read().decode("utf-8", "replace")
+                    status = resp.status
+            except urllib.error.HTTPError as e:
+                raw = e.read().decode("utf-8", "replace") if e.fp else ""
+                status = e.code
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                reason = getattr(e, "reason", e)
+                raise KisError(f"네트워크({path})", 0, "", f"{type(reason).__name__}: {reason}")
+            self.call_count += 1
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            mc, _ = self._msg(parsed)
+            if mc == "EGW00201" and attempt < 2:
+                time.sleep(1.5)
+                continue
+            break
+        return status, parsed
+
+    @staticmethod
+    def _msg(parsed):
+        if isinstance(parsed, dict):
+            return str(parsed.get("msg_cd") or ""), str(parsed.get("msg1") or "").strip()
+        return "", ""
+
+    def _headers(self, tr_id: str) -> dict:
+        if not self._token:
+            self.issue_token()
+        return {
+            "content-type": "application/json; charset=utf-8",
+            "authorization": f"Bearer {self._token}",
+            "appkey": self._appkey,
+            "appsecret": self._appsecret,
+            "tr_id": tr_id,
+            "custtype": "P",
+        }
+
+    # ---- 토큰 ---------------------------------------------------------
+    def issue_token(self, force: bool = False) -> str:
+        if self._token and not force and self._token_exp and datetime.now() < self._token_exp:
+            return self._token
+        status, parsed = self._http(
+            "POST", "/oauth2/tokenP",
+            headers={"content-type": "application/json; charset=utf-8"},
+            body={"grant_type": "client_credentials",
+                  "appkey": self._appkey, "appsecret": self._appsecret},
+        )
+        if status != 200 or not isinstance(parsed, dict) or not parsed.get("access_token"):
+            code, msg = self._msg(parsed)
+            raise KisError("접근토큰 발급", status, code, msg)
+        self._token = parsed["access_token"]
+        exp = parsed.get("access_token_token_expired")
+        try:
+            self._token_exp = datetime.strptime(exp, "%Y-%m-%d %H:%M:%S") - timedelta(minutes=10)
+        except (TypeError, ValueError):
+            self._token_exp = datetime.now() + timedelta(hours=6)
+        return self._token
+
+    # ---- 시세 ---------------------------------------------------------
+    def price(self, code: str) -> dict:
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-price",
+            headers=self._headers(TR_QUOTE_PRICE),
+            params={"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code},
+            tr_id=TR_QUOTE_PRICE,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            code_m, msg = self._msg(parsed)
+            raise KisError(f"현재가({code})", status, code_m, msg)
+        o = parsed.get("output") or {}
+        to_i = lambda v: int(float(str(v).replace(",", "") or 0)) if str(v or "").strip() not in ("", "None") else 0
+        return {
+            "code": code,
+            "name": (o.get("hts_kor_isnm") or "").strip(),
+            "price": to_i(o.get("stck_prpr")),
+            "open": to_i(o.get("stck_oprc")),
+            "high": to_i(o.get("stck_hgpr")),
+            "low": to_i(o.get("stck_lwpr")),
+            "prev_close": to_i(o.get("stck_prdy_clpr")),
+            "volume": to_i(o.get("acml_vol")),
+            "change_pct": float(o.get("prdy_ctrt") or 0) if str(o.get("prdy_ctrt") or "").strip() else 0.0,
+            # --- 매수 금지 가드용 원본 플래그 ---------------------------------
+            "temp_stop_yn": str(o.get("temp_stop_yn") or "").strip().upper(),   # 거래정지
+            "mang_issu_yn": str(o.get("mang_issu_yn") or "").strip().upper(),   # 관리종목
+            "status_code": str(o.get("iscd_stat_cls_code") or "").strip(),        # 종목상태구분
+            "market_warn_code": str(o.get("mrkt_warn_cls_code") or "").strip(),    # 시장경고(01 주의/02 경고/03 위험)
+            "delisting_yn": str(o.get("delng_yn") or "").strip().upper(),         # 상장폐지 여부(있으면)
+        }
+
+    def orderbook(self, code: str) -> dict:
+        """주식현재가 호가/예상체결 (FHKST01010200) — 10단계 매도·매수 호가.
+
+        반환: {"code", "time", "price", "prev_close", "change_pct",
+               "asks": [{"level":1..10,"price":..,"qty":..}],  (1호가가 가장 낮은 매도호가)
+               "bids": [{"level":1..10,"price":..,"qty":..}],  (1호가가 가장 높은 매수호가)
+               "total_ask", "total_bid"}
+        호가가 비어 있으면(장 마감 등) KisError 를 던져 화면이 생성 호가로 넘어가게 한다.
+        """
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn",
+            headers=self._headers(TR_ORDERBOOK),
+            params={"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code},
+            tr_id=TR_ORDERBOOK,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError(f"호가({code})", status, c, m)
+
+        def to_i(v):
+            try:
+                return int(float(str(v).replace(",", "").strip() or 0))
+            except (TypeError, ValueError):
+                return 0
+
+        o1 = parsed.get("output1") or {}
+        o2 = parsed.get("output2") or {}
+        if isinstance(o1, list):
+            o1 = o1[0] if o1 else {}
+        if isinstance(o2, list):
+            o2 = o2[0] if o2 else {}
+        asks, bids = [], []
+        for i in range(1, 11):
+            asks.append({"level": i, "price": to_i(o1.get(f"askp{i}")),
+                         "qty": to_i(o1.get(f"askp_rsqn{i}"))})
+            bids.append({"level": i, "price": to_i(o1.get(f"bidp{i}")),
+                         "qty": to_i(o1.get(f"bidp_rsqn{i}"))})
+        if not any(a["price"] > 0 for a in asks) and not any(b["price"] > 0 for b in bids):
+            raise KisError(f"호가({code})", status, "", "호가 데이터가 비어 있습니다")
+        prpr = to_i(o2.get("stck_prpr")) or (asks[0]["price"] if asks and asks[0]["price"] else None)
+        sdpr = to_i(o2.get("stck_sdpr")) or None
+        chg = None
+        try:
+            chg = float(str(o2.get("antc_cntg_prdy_ctrt") or "").strip())
+        except ValueError:
+            chg = None
+        if chg is None and prpr and sdpr:
+            chg = round((prpr / sdpr - 1) * 100, 2)
+        return {
+            "code": code,
+            "time": str(o1.get("aspr_acpt_hour") or "").strip(),
+            "price": prpr,
+            "prev_close": sdpr,
+            "change_pct": chg,
+            "asks": asks,
+            "bids": bids,
+            "total_ask": to_i(o1.get("total_askp_rsqn")) or sum(a["qty"] for a in asks),
+            "total_bid": to_i(o1.get("total_bidp_rsqn")) or sum(b["qty"] for b in bids),
+        }
+
+    def daily(self, code: str, days: int = 140, end=None) -> list:
+        """기간별 일봉. 오름차순 [{"date","o","h","l","c","v"}, ...]
+
+        end 를 주면 그 날짜 기준으로 days 만큼 거슬러 올라간다(페이지 이어받기용).
+        """
+        end = end or date.today()
+        start = end - timedelta(days=days)
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
+            headers=self._headers(TR_QUOTE_DAILY),
+            params={
+                "FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code,
+                "FID_INPUT_DATE_1": start.strftime("%Y%m%d"),
+                "FID_INPUT_DATE_2": end.strftime("%Y%m%d"),
+                "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "0",
+            },
+            tr_id=TR_QUOTE_DAILY,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError(f"일봉({code})", status, c, m)
+        rows = []
+        for r in (parsed.get("output2") or []):
+            if not isinstance(r, dict):
+                continue
+            d = str(r.get("stck_bsop_date") or "").strip()
+            c = str(r.get("stck_clpr") or "").strip()
+            if len(d) != 8 or c in ("", "0", "None"):
+                continue
+            try:
+                v = float(str(r.get("acml_vol") or 0).replace(",", "") or 0)
+                tr = float(str(r.get("acml_tr_pbmn") or 0).replace(",", "") or 0)
+            except ValueError:
+                v = tr = 0.0
+            rows.append({
+                "date": d,
+                "o": float(r.get("stck_oprc") or 0),
+                "h": float(r.get("stck_hgpr") or 0),
+                "l": float(r.get("stck_lwpr") or 0),
+                "c": float(c),
+                "v": v,
+                "t": tr if tr > 0 else float(c) * v,   # 거래대금(원)
+            })
+        rows.sort(key=lambda b: b["date"])
+        dedup = {}
+        for b in rows:
+            dedup[b["date"]] = b
+        return [dedup[k] for k in sorted(dedup)]
+
+    # ---- 잔고 ---------------------------------------------------------
+    def investor(self, code: str, days: int = 20) -> list:
+        """외국인·기관 순매수 (일별, 오래된 → 최신).
+
+        반환: [{"date":"20261215","foreign":1234,"inst":-567}, ...] (수량, 주)
+        한투 응답이 없거나 모의서버가 지원하지 않으면 KisError 를 던진다.
+        """
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-investor",
+            headers=self._headers(TR_INVESTOR),
+            params={"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code},
+            tr_id=TR_INVESTOR,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError(f"수급({code})", status, c, m)
+        rows = []
+        for r in (parsed.get("output2") or parsed.get("output") or []):
+            if not isinstance(r, dict):
+                continue
+            d = str(r.get("stck_bsop_date") or "").strip()
+            if len(d) != 8:
+                continue
+
+            def num(k):
+                try:
+                    return int(float(str(r.get(k) or 0).replace(",", "")))
+                except ValueError:
+                    return 0
+            rows.append({"date": d, "foreign": num("frgn_ntby_qty"), "inst": num("orgn_ntby_qty")})
+        rows.sort(key=lambda x: x["date"])
+        return rows[-max(1, days):]
+
+    def index_daily(self, market: str, days: int = 40) -> list:
+        """업종지수 일봉 (오래된 → 최신). market: KOSPI / KOSDAQ."""
+        iscd = INDEX_CODES.get((market or "").upper())
+        if not iscd:
+            raise ValueError(f"지수 코드를 모르는 시장입니다: {market}")
+        end = date.today()
+        start = end - timedelta(days=days * 2)
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice",
+            headers=self._headers(TR_INDEX_DAILY),
+            params={"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": iscd,
+                    "FID_INPUT_DATE_1": start.strftime("%Y%m%d"),
+                    "FID_INPUT_DATE_2": end.strftime("%Y%m%d"),
+                    "FID_PERIOD_DIV_CODE": "D"},
+            tr_id=TR_INDEX_DAILY,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError(f"지수일봉({market})", status, c, m)
+        rows = []
+        for r in (parsed.get("output2") or []):
+            if not isinstance(r, dict):
+                continue
+            d = str(r.get("stck_bsop_date") or "").strip()
+            v = str(r.get("bstp_nmix_prpr") or "").strip()
+            if len(d) != 8 or v in ("", "None"):
+                continue
+            try:
+                rows.append({"date": d, "c": float(v.replace(",", "")),
+                             "o": float(str(r.get("bstp_nmix_oprc") or 0).replace(",", "") or 0),
+                             "h": float(str(r.get("bstp_nmix_hgpr") or 0).replace(",", "") or 0),
+                             "l": float(str(r.get("bstp_nmix_lwpr") or 0).replace(",", "") or 0)})
+            except ValueError:
+                continue
+        rows.sort(key=lambda b: b["date"])
+        return rows[-days:]
+
+    def index_price(self, market: str) -> dict:
+        """업종지수 현재가 (지금 지수가 오르는지 내리는지)."""
+        iscd = INDEX_CODES.get((market or "").upper())
+        if not iscd:
+            raise ValueError(f"지수 코드를 모르는 시장입니다: {market}")
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-index-price",
+            headers=self._headers(TR_INDEX_PRICE),
+            params={"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": iscd},
+            tr_id=TR_INDEX_PRICE,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError(f"지수현재가({market})", status, c, m)
+        o = parsed.get("output") or {}
+        to_f = lambda x: float(str(x or 0).replace(",", "") or 0)
+        return {"value": to_f(o.get("bstp_nmix_prpr")), "change_pct": to_f(o.get("prdy_ctrt")),
+                "prev_close": to_f(o.get("bstp_nmix_prdy_clpr"))}
+
+    def minute(self, code: str, hour: str = "", max_rows: int = 400) -> list:
+        """주식 분봉(1분). 반환은 오래된 → 최신, date="YYYYMMDDHHMM".
+
+        한투는 한 번에 하루치(최대 30회 페이징)를 준다. 화면용으로는 한 번만 받는다.
+        """
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-time-itemchartprice",
+            headers=self._headers(TR_MINUTE),
+            params={"FID_ETC_CLS_CODE": "", "FID_COND_MRKT_DIV_CODE": "J",
+                    "FID_INPUT_ISCD": code, "FID_INPUT_HOUR_1": hour or "",
+                    "FID_PW_DATA_INCU_YN": "Y"},
+            tr_id=TR_MINUTE,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError(f"분봉({code})", status, c, m)
+        rows = []
+        for r in (parsed.get("output2") or []):
+            if not isinstance(r, dict):
+                continue
+            d = str(r.get("stck_bsop_date") or "").strip()
+            t = str(r.get("stck_cntg_hour") or "").strip()
+            if len(d) != 8 or len(t) < 4:
+                continue
+            try:
+                rows.append({"date": d + t[:4], "o": float(str(r.get("stck_oprc") or 0).replace(",", "") or 0),
+                             "h": float(str(r.get("stck_hgpr") or 0).replace(",", "") or 0),
+                             "l": float(str(r.get("stck_lwpr") or 0).replace(",", "") or 0),
+                             "c": float(str(r.get("stck_prpr") or 0).replace(",", "") or 0),
+                             "v": float(str(r.get("cntg_vol") or 0).replace(",", "") or 0)})
+            except ValueError:
+                continue
+        rows.sort(key=lambda b: b["date"])
+        return rows[-max_rows:]
+
+    def balance(self, max_pages: int = 3) -> dict:
+        if not self.cano:
+            raise KisError("잔고조회", 0, "", "계좌번호 환경변수가 없습니다")
+        tr_bal = TR_BALANCE_REAL if self.mode == "real" else TR_BALANCE_PAPER
+        holdings, summary, fk, nk = [], {}, "", ""
+        for page in range(max_pages):
+            status, parsed = self._http(
+                "GET", "/uapi/domestic-stock/v1/trading/inquire-balance",
+                headers=self._headers(tr_bal),
+                params={
+                    "CANO": self.cano, "ACNT_PRDT_CD": self.prdt,
+                    "AFHR_FLPR_YN": "N", "OFL_YN": "", "INQR_DVSN": "02",
+                    "UNPR_DVSN": "01", "FUND_STTL_ICLD_YN": "N",
+                    "FNCG_AMT_AUTO_RDPT_YN": "N", "PRCS_DVSN": "00",
+                    "CTX_AREA_FK100": fk, "CTX_AREA_NK100": nk,
+                },
+                tr_id=tr_bal,
+            )
+            if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+                c, m = self._msg(parsed)
+                raise KisError("잔고조회", status, c, m)
+            for it in (parsed.get("output1") or []):
+                if not isinstance(it, dict):
+                    continue
+                try:
+                    qty = int(float(str(it.get("hldg_qty") or 0)))
+                except ValueError:
+                    qty = 0
+                if qty <= 0:
+                    continue
+                holdings.append({
+                    "code": str(it.get("pdno") or "").strip(),
+                    "name": (it.get("prdt_name") or "").strip(),
+                    "qty": qty,
+                    "avg_price": float(str(it.get("pchs_avg_pric") or 0).replace(",", "") or 0),
+                    "price": float(str(it.get("prpr") or 0).replace(",", "") or 0),
+                })
+            if page == 0 and isinstance(parsed.get("output2"), list) and parsed["output2"]:
+                summary = parsed["output2"][0] or {}
+            fk = parsed.get("ctx_area_fk100") or ""
+            nk = parsed.get("ctx_area_nk100") or ""
+            if not nk.strip():
+                break
+
+        def num(k):
+            v = summary.get(k)
+            if v in (None, ""):
+                return 0
+            try:
+                return int(float(str(v).replace(",", "")))
+            except ValueError:
+                return 0
+
+        return {
+            "holdings": holdings,
+            "cash": num("dnca_tot_amt"),
+            "stock_value": num("scts_evlu_amt"),
+            "total_value": num("tot_evlu_amt"),
+            "pnl_amount": num("evlu_pfls_smtl_amt"),
+        }
+
+    # ---- 주문 (모의투자 전용 TR만) ------------------------------------
+    def _hashkey(self, body: dict) -> str:
+        status, parsed = self._http(
+            "POST", "/uapi/hashkey",
+            headers={"content-type": "application/json; charset=utf-8",
+                     "appkey": self._appkey, "appsecret": self._appsecret},
+            body=body,
+        )
+        if status != 200 or not isinstance(parsed, dict) or not parsed.get("HASH"):
+            c, m = self._msg(parsed)
+            raise KisError("hashkey 발급", status, c, m)
+        return parsed["HASH"]
+
+    def order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str = "00") -> dict:
+        """side: buy/sell, dvsn: 00 지정가 / 01 시장가 (가격은 시장가일 때 0).
+
+        모의(paper)는 VTTC0802U/VTTC0801U, 실전(real)은 TTTC0012U/TTTC0011U.
+        """
+        if side not in ("buy", "sell"):
+            raise ValueError(side)
+        if self.mode == "real":
+            tr_id = TR_BUY_REAL if side == "buy" else TR_SELL_REAL
+            assert_real_tr(tr_id)
+        else:
+            tr_id = TR_BUY_PAPER if side == "buy" else TR_SELL_PAPER
+            assert_paper_tr(tr_id)
+        body = {
+            "CANO": self.cano, "ACNT_PRDT_CD": self.prdt,
+            "PDNO": code, "ORD_DVSN": dvsn, "ORD_QTY": str(int(qty)),
+            "ORD_UNPR": str(int(price) if dvsn == "00" else 0),
+            "EXCG_ID_DVSN_CD": "KRX",
+            "SLL_TYPE": "01" if side == "sell" else "",
+            "CNDT_PRIC": "",
+        }
+        headers = self._headers(tr_id)
+        headers["hashkey"] = self._hashkey(body)
+        status, parsed = self._http(
+            "POST", "/uapi/domestic-stock/v1/trading/order-cash",
+            headers=headers, body=body, tr_id=tr_id,
+        )
+        c, m = self._msg(parsed)
+        ok = status == 200 and isinstance(parsed, dict) and str(parsed.get("rt_cd")) == "0"
+        out = (parsed or {}).get("output") or {} if isinstance(parsed, dict) else {}
+        return {
+            "ok": ok, "http": status, "msg_cd": c, "msg1": m,
+            "odno": str(out.get("ODNO") or ""), "tr_id": tr_id,
+            "ord_orgno": str(out.get("KRX_FWDG_ORD_ORGNO") or ""),
+        }
+
+    # ---- 체결내역 · 주문가능금액 (실전 TTTC0081R / TTTC8908R, 모의 VTTC8001R / VTTC8908R) ----
+    def daily_fills(self, start_date: str, end_date: str, code: str = "") -> list:
+        """주식일별주문체결조회 — 오늘 체결된 주문 목록."""
+        tr_id = TR_FILLS_REAL if self.mode == "real" else TR_FILLS_PAPER
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/trading/inquire-daily-ccld",
+            headers=self._headers(tr_id),
+            params={"CANO": self.cano, "ACNT_PRDT_CD": self.prdt,
+                    "INQR_STRT_DT": start_date, "INQR_END_DT": end_date,
+                    "SLL_BUY_DVSN_CD": "00", "INQR_DVSN": "00", "PDNO": code or "",
+                    "CCLD_DVSN": "00", "ORD_GSNK_BLNK_YN": "", "ORD_DVSN_CD": "",
+                    "EXCG_ID_DVSN_CD": "KRX", "CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
+            tr_id=tr_id,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError("체결내역조회", status, c, m)
+
+        def to_num(v):
+            try:
+                return float(str(v).replace(",", "").strip() or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        rows = []
+        for r in (parsed.get("output1") or []):
+            if not isinstance(r, dict):
+                continue
+            qty = int(to_num(r.get("TOT_CCLD_QTY") or r.get("CCLD_QTY")))
+            if qty <= 0:
+                continue
+            rows.append({
+                "odno": str(r.get("ODNO") or "").strip(),
+                "code": str(r.get("PDNO") or "").strip(),
+                "name": str(r.get("PRDT_NAME") or "").strip(),
+                "side": "buy" if str(r.get("SLL_BUY_DVSN_CD") or "") in ("02", "2") else "sell",
+                "qty": qty,
+                "price": to_num(r.get("AVG_PRVS") or r.get("CCLD_UNPR")),
+                "status": str(r.get("CCLD_DVSN_NAME") or r.get("CCLD_DVSN") or "").strip(),
+                "order_qty": int(to_num(r.get("ORD_QTY"))),
+            })
+        return rows
+
+    def psbl_order(self, code: str, price: int = 0, dvsn: str = "01") -> dict:
+        """주식매수가능금액조회 — 주문 가능 현금·최대 수량."""
+        tr_id = TR_PSBL_REAL if self.mode == "real" else TR_PSBL_PAPER
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/trading/inquire-psbl-order",
+            headers=self._headers(tr_id),
+            params={"CANO": self.cano, "ACNT_PRDT_CD": self.prdt, "PDNO": code,
+                    "ORD_DVSN": dvsn, "ORD_UNPR": str(int(price or 0)),
+                    "CMA_EVLU_AMT_ICLD_YN": "N", "OVRS_ICLD_YN": "N"},
+            tr_id=tr_id,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError("주문가능금액", status, c, m)
+
+        def to_i(v):
+            try:
+                return int(float(str(v).replace(",", "").strip() or 0))
+            except (TypeError, ValueError):
+                return 0
+
+        o = parsed.get("output") or {}
+        if isinstance(o, list):
+            o = o[0] if o else {}
+        return {
+            "code": code,
+            "cash": to_i(o.get("ord_psbl_cash")),
+            "max_qty": to_i(o.get("max_buy_qty")),
+            "total": to_i(o.get("tot_ord_psbl_amt")),
+            "price": to_i(o.get("ord_unpr")) or int(price or 0),
+            "tr_id": tr_id,
+        }
+
+
+# ---------------------------------------------------------------- 저장소
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS plan (
+    trade_date TEXT, code TEXT, name TEXT, market TEXT,
+    upper_prev REAL, limit_px REAL, qualified INTEGER,
+    breakout_date TEXT, breakout_mult REAL, breakout_ret REAL,
+    avg_tr REAL, tr_ok INTEGER,
+    note TEXT, status TEXT, odno TEXT, ordered_qty INTEGER,
+    updated_at TEXT, PRIMARY KEY (trade_date, code));
+CREATE TABLE IF NOT EXISTS positions (
+    code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL,
+    opened_date TEXT, peak_close REAL, stop_px REAL,
+    ladder_done TEXT, status TEXT, updated_at TEXT,
+    peak_price REAL, low_price REAL, add_count INTEGER);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
+    code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
+    ord_dvsn TEXT, tr_id TEXT, odno TEXT, status TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS fills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
+    code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
+    amount REAL, fee REAL, tax REAL, pnl REAL,
+    reason TEXT, odno TEXT, mode TEXT);
+CREATE TABLE IF NOT EXISTS pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, code TEXT, side TEXT,
+    qty INTEGER, expect_price REAL, odno TEXT, note TEXT);
+"""
+
+
+class Store:
+    def __init__(self, path: str):
+        self.path = path
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+        self.conn = sqlite3.connect(path)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+        self._migrate()
+        self.conn.commit()
+
+    def _migrate(self):
+        """예전 DB에 없던 열을 채워 넣는다 (매수 후 최고점/최저점·추가매수 횟수)."""
+        try:
+            cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(positions)")}
+        except sqlite3.Error:
+            return
+        for name, decl in (("peak_price", "REAL"), ("low_price", "REAL"), ("add_count", "INTEGER")):
+            if name not in cols:
+                try:
+                    self.conn.execute(f"ALTER TABLE positions ADD COLUMN {name} {decl}")
+                except sqlite3.Error:
+                    pass
+
+    # meta
+    def get_meta(self, key, default=None):
+        r = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return r["value"] if r else default
+
+    def set_meta(self, key, value):
+        self.conn.execute(
+            "INSERT INTO meta(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+        self.conn.commit()
+
+    # plan
+    def upsert_plan(self, row: dict):
+        self.conn.execute(
+            """INSERT INTO plan(trade_date,code,name,market,upper_prev,limit_px,qualified,
+                                breakout_date,breakout_mult,breakout_ret,avg_tr,tr_ok,note,status,odno,
+                                ordered_qty,updated_at)
+               VALUES(:trade_date,:code,:name,:market,:upper_prev,:limit_px,:qualified,
+                      :breakout_date,:breakout_mult,:breakout_ret,:avg_tr,:tr_ok,:note,:status,:odno,
+                      :ordered_qty,:updated_at)
+               ON CONFLICT(trade_date,code) DO UPDATE SET
+                 name=excluded.name, market=excluded.market, upper_prev=excluded.upper_prev,
+                 limit_px=excluded.limit_px, qualified=excluded.qualified,
+                 breakout_date=excluded.breakout_date, breakout_mult=excluded.breakout_mult,
+                 breakout_ret=excluded.breakout_ret, avg_tr=excluded.avg_tr, tr_ok=excluded.tr_ok,
+                 note=excluded.note,
+                 status=excluded.status, odno=excluded.odno,
+                 ordered_qty=excluded.ordered_qty, updated_at=excluded.updated_at""", row)
+        self.conn.commit()
+
+    def plan_rows(self, trade_date, only_qualified=False):
+        sql = "SELECT * FROM plan WHERE trade_date=?"
+        if only_qualified:
+            sql += " AND qualified=1"
+        return [dict(r) for r in self.conn.execute(sql + " ORDER BY qualified DESC, breakout_mult DESC",
+                                                   (trade_date,))]
+
+    def set_plan_status(self, trade_date, code, status, odno=None, ordered_qty=None):
+        self.conn.execute(
+            "UPDATE plan SET status=?, odno=COALESCE(?,odno), ordered_qty=COALESCE(?,ordered_qty),"
+            " updated_at=? WHERE trade_date=? AND code=?",
+            (status, odno, ordered_qty, datetime.now().isoformat(timespec="seconds"),
+             trade_date, code))
+        self.conn.commit()
+
+    # positions
+    def positions(self, status="OPEN"):
+        sql, args = "SELECT * FROM positions", ()
+        if status:
+            sql += " WHERE status=?"
+            args = (status,)
+        return [dict(r) for r in self.conn.execute(sql + " ORDER BY opened_date, code", args)]
+
+    def get_position(self, code):
+        r = self.conn.execute("SELECT * FROM positions WHERE code=?", (code,)).fetchone()
+        return dict(r) if r else None
+
+    def save_position(self, p: dict):
+        p.setdefault("peak_price", p.get("avg_price") or 0)
+        p.setdefault("low_price", p.get("avg_price") or 0)
+        p.setdefault("add_count", 0)
+        self.conn.execute(
+            """INSERT INTO positions(code,name,qty,avg_price,opened_date,peak_close,stop_px,
+                                     ladder_done,status,updated_at,peak_price,low_price,add_count)
+               VALUES(:code,:name,:qty,:avg_price,:opened_date,:peak_close,:stop_px,
+                      :ladder_done,:status,:updated_at,:peak_price,:low_price,:add_count)
+               ON CONFLICT(code) DO UPDATE SET
+                 name=excluded.name, qty=excluded.qty, avg_price=excluded.avg_price,
+                 opened_date=excluded.opened_date, peak_close=excluded.peak_close,
+                 stop_px=excluded.stop_px, ladder_done=excluded.ladder_done,
+                 status=excluded.status, updated_at=excluded.updated_at,
+                 peak_price=excluded.peak_price, low_price=excluded.low_price,
+                 add_count=excluded.add_count""", p)
+        self.conn.commit()
+
+    # orders / fills / pending
+    def add_order(self, **kw):
+        kw.setdefault("ts", datetime.now().isoformat(timespec="seconds"))
+        self.conn.execute(
+            """INSERT INTO orders(ts,trade_date,code,name,side,qty,price,ord_dvsn,tr_id,odno,status,note)
+               VALUES(:ts,:trade_date,:code,:name,:side,:qty,:price,:ord_dvsn,:tr_id,:odno,:status,:note)""",
+            kw)
+        self.conn.commit()
+
+    def add_fill(self, **kw):
+        kw.setdefault("ts", datetime.now().isoformat(timespec="seconds"))
+        cur = self.conn.execute(
+            """INSERT INTO fills(ts,trade_date,code,name,side,qty,price,amount,fee,tax,pnl,reason,odno,mode)
+               VALUES(:ts,:trade_date,:code,:name,:side,:qty,:price,:amount,:fee,:tax,:pnl,:reason,:odno,:mode)""",
+            kw)
+        self.conn.commit()
+        return cur.lastrowid
+
+    def fills(self, trade_date=None):
+        if trade_date:
+            rows = self.conn.execute("SELECT * FROM fills WHERE trade_date=? ORDER BY id",
+                                     (trade_date,))
+        else:
+            rows = self.conn.execute("SELECT * FROM fills ORDER BY id")
+        return [dict(r) for r in rows]
+
+    def bought_today(self, trade_date, code):
+        r = self.conn.execute(
+            "SELECT 1 FROM fills WHERE trade_date=? AND code=? AND side='buy' LIMIT 1",
+            (trade_date, code)).fetchone()
+        return r is not None
+
+    def bought_today_count(self, trade_date, code):
+        r = self.conn.execute(
+            "SELECT COUNT(*) FROM fills WHERE trade_date=? AND code=? AND side='buy'",
+            (trade_date, code)).fetchone()
+        return int((r or [0])[0] or 0)
+
+    def stopped_today(self, trade_date, code):
+        """오늘 이 종목을 손절(익절 아닌 손실 매도)로 정리했는지."""
+        r = self.conn.execute(
+            "SELECT 1 FROM fills WHERE trade_date=? AND code=? AND side='sell' "
+            "AND (reason LIKE '%손절%' OR pnl < 0) LIMIT 1",
+            (trade_date, code)).fetchone()
+        return r is not None
+
+    def last_sell_ts(self, trade_date, code):
+        r = self.conn.execute(
+            "SELECT ts FROM fills WHERE trade_date=? AND code=? AND side='sell' "
+            "ORDER BY id DESC LIMIT 1", (trade_date, code)).fetchone()
+        return (r["ts"] if r else "") or ""
+
+    def pending(self):
+        return [dict(r) for r in self.conn.execute("SELECT * FROM pending ORDER BY id")]
+
+    def add_pending(self, **kw):
+        kw.setdefault("ts", datetime.now().isoformat(timespec="seconds"))
+        self.conn.execute(
+            "INSERT INTO pending(ts,code,side,qty,expect_price,odno,note) "
+            "VALUES(:ts,:code,:side,:qty,:expect_price,:odno,:note)", kw)
+        self.conn.commit()
+
+    def clear_pending(self, code=None, side=None):
+        if code and side:
+            self.conn.execute("DELETE FROM pending WHERE code=? AND side=?", (code, side))
+        elif code:
+            self.conn.execute("DELETE FROM pending WHERE code=?", (code,))
+        else:
+            self.conn.execute("DELETE FROM pending")
+        self.conn.commit()
+
+
+# ---------------------------------------------------------------- 기록(CSV/JSON)
+CSV_HEADER = ["생성시각", "거래일", "구분", "종목코드", "종목명", "매수매도", "수량", "가격",
+              "금액", "수수료", "세금", "실현손익", "사유", "모드", "상태", "주문번호", "비고"]
+
+
+class Journal:
+    def __init__(self, data_dir: str, mode: str):
+        self.mode = mode
+        suffix = "" if mode == "LIVE" else ("_real" if mode == "REAL" else "_dryrun")
+        self.csv_path = os.path.join(data_dir, f"daily_report{suffix}.csv")
+        self.json_path = os.path.join(data_dir, f"daily_summary{suffix}.json")
+        self.data_dir = data_dir
+        self._ensure_csv()
+
+    def _ensure_csv(self):
+        if not os.path.exists(self.csv_path):
+            with open(self.csv_path, "w", encoding="utf-8-sig", newline="") as f:
+                csv.writer(f).writerow(CSV_HEADER)
+
+    def row(self, kind, trade_date="", code="", name="", side="", qty="", price="",
+            amount="", fee="", tax="", pnl="", reason="", status="", odno="", note=""):
+        rec = [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), trade_date, kind, code, name,
+               side, qty, price, amount, fee, tax, pnl, reason, self.mode, status, odno, note]
+        with open(self.csv_path, "a", encoding="utf-8-sig", newline="") as f:
+            csv.writer(f).writerow(rec)
+
+    def write_summary(self, payload: dict):
+        with open(self.json_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------- 설정/종목 로드
+def load_config(args) -> dict:
+    cfg = _merge(DEFAULT_SETTINGS, {})
+    if args.budget is not None:
+        cfg["budget_per_entry"] = int(args.budget)
+    if args.max_positions is not None:
+        cfg["max_positions"] = int(args.max_positions)
+    if args.interval is not None:
+        cfg["poll_seconds"] = int(args.interval)
+    if args.rate_limit is not None:
+        cfg["rate_limit_seconds"] = float(args.rate_limit)
+    if args.intraday_exits:
+        cfg["intraday_exits"] = True
+    return cfg
+
+
+def load_watchlist(path: str):
+    if not os.path.exists(path):
+        raise SystemExit(f"관심종목 파일이 없습니다: {path}")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    symbols, settings = [], {}
+    if isinstance(data, dict):
+        symbols = data.get("symbols") or data.get("watchlist") or []
+        settings = data.get("settings") or {}
+    elif isinstance(data, list):
+        symbols = data
+    out = []
+    for s in symbols:
+        if isinstance(s, str):
+            out.append({"code": s.strip(), "name": "", "market": "", "strategy": "swing"})
+        elif isinstance(s, dict) and s.get("code"):
+            out.append({"code": str(s["code"]).strip().zfill(6), "name": s.get("name", ""),
+                        "market": s.get("market", ""),
+                        "strategy": "scalp" if str(s.get("strategy") or "").strip().lower() == "scalp" else "swing"})
+    if not out:
+        raise SystemExit("관심종목 목록이 비어 있습니다")
+    return out, settings
+
+
+def load_holidays(path: str):
+    if not os.path.exists(path):
+        return set()
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        days = d.get("holidays", d) if isinstance(d, dict) else d
+        return {str(x).replace("-", "")[:8] for x in days}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def is_trading_day(day: date, holidays: set) -> bool:
+    if day.weekday() >= 5:
+        return False
+    return day.strftime("%Y%m%d") not in holidays
+
+
+# ---------------------------------------------------------------- 매수 신호
+def analyze_symbol(sym: dict, bars: list, cfg: dict) -> dict:
+    """완료된 일봉(오름차순)으로 오늘 진입 후보인지 판정한다.
+
+    순서: ① 확정 선행돌파 판정 → ② 직전 20거래일 평균 일거래대금 하한(MIN_AVG_TR_VALUE)
+    """
+    res = {
+        "code": sym["code"], "name": sym.get("name", ""), "market": sym.get("market", ""),
+        "qualified": 0, "upper_prev": None, "limit_px": None,
+        "breakout_date": None, "breakout_mult": None, "breakout_ret": None,
+        "avg_tr": None, "tr_ok": None, "note": "",
+    }
+    bb_n = int(cfg["bollinger"]["period"])
+    bb_k = float(cfg["bollinger"]["k"])
+    need = max(int(cfg["volume_ma"]) + 1, bb_n) + 2
+    if len(bars) < need:
+        res["note"] = f"일봉 부족({len(bars)}건 < {need}건)"
+        return res
+
+    closes = [b["c"] for b in bars]
+    vols = [b["v"] for b in bars]
+    upper = bollinger_upper(closes, bb_n, bb_k)
+    volma = sma(vols, int(cfg["volume_ma"]))
+
+    # ---- 직전 20거래일 평균 일거래대금 (종가×거래량 또는 한투 acml_tr_pbmn) ----
+    tr_days = int(cfg.get("avg_tr_days", AVG_TR_DAYS))
+    min_tr = float(cfg.get("min_avg_tr_value", MIN_AVG_TR_VALUE))
+    tail = bars[-tr_days:] if tr_days > 0 else bars
+    trs = [float(b.get("t") or (b["c"] * b["v"])) for b in tail]
+    avg_tr = sum(trs) / len(trs) if trs else 0.0
+    res["avg_tr"] = int(round(avg_tr))
+    res["tr_ok"] = avg_tr >= min_tr
+
+    last = len(bars) - 1
+    if upper[last] is None:
+        res["note"] = "볼린저 계산 불가"
+        return res
+    res["upper_prev"] = round(upper[last], 2)
+    res["limit_px"] = floor_tick(upper[last] * (1 - float(cfg["entry_depth_pct"]) / 100.0))
+
+    found = None
+    for k in range(1, int(cfg["breakout_lookback_days"]) + 1):
+        j = last - (k - 1)          # j = 어제, 그제, ..., 5거래일 전
+        if j < 2 or upper[j] is None:
+            continue
+        prev = closes[j - 1]
+        if prev <= 0:
+            continue
+        ret = closes[j] / prev - 1.0
+        vm = volma[j - 1]
+        if vm is None or vm <= 0:
+            continue
+        mult = vols[j] / vm
+        if closes[j] > upper[j] and ret >= float(cfg["min_rise_pct"]) / 100.0 and mult >= float(cfg["volume_multiple"]):
+            found = (bars[j]["date"], mult, ret)
+            break
+
+    tr_txt = f"{avg_tr / 1e8:,.0f}억"
+    min_txt = f"{min_tr / 1e8:,.0f}억"
+    if found:
+        res.update({"breakout_date": found[0], "breakout_mult": round(found[1], 2),
+                    "breakout_ret": round(found[2] * 100, 2)})
+        if not res["tr_ok"]:
+            res["note"] = (f"확정돌파({found[0]})했으나 20일 평균 거래대금 {tr_txt} < {min_txt} → 제외")
+            return res
+        ok_extra, why = extra_entry_filters(closes, cfg)
+        if not ok_extra:
+            res["note"] = (f"확정돌파 {found[0]} · 거래량 {found[1]:.1f}배 · 상승 {found[2]*100:+.1f}% "
+                           f"· 평균거래대금 {tr_txt} — {why} → 제외")
+            return res
+        res["qualified"] = 1
+        res["note"] = (f"확정돌파 {found[0]} · 거래량 {found[1]:.1f}배 · "
+                       f"상승 {found[2]*100:+.1f}% · 종가>상단 · 평균거래대금 {tr_txt}")
+        return res
+
+    res["note"] = f"최근 {int(cfg['breakout_lookback_days'])}거래일 내 확정 돌파 없음 (평균 거래대금 {tr_txt})"
+    return res
+
+
+# ---------------------------------------------------------------- 봇 본체
+class Bot:
+    def __init__(self, args):
+        self.args = args
+        self.mode = ("REAL" if getattr(args, "live_real", False)
+                     else ("LIVE" if args.live_paper else "DRY"))
+        self.live_trading = self.mode in ("LIVE", "REAL")
+        self.cfg = load_config(args)
+        self.watch, wl_settings = load_watchlist(args.watchlist)
+        # 스윙 봇은 단타(strategy="scalp") 종목을 감시하지 않는다. strategy 가 없는 기존 항목은 swing 으로 본다.
+        self.watch = [s for s in self.watch if str(s.get("strategy") or "swing").lower() != "scalp"]
+        if not self.watch:
+            raise SystemExit("관심종목에 스윙(strategy≠scalp) 종목이 없습니다. 단타 종목은 스윙 봇이 감시하지 않습니다.")
+        if wl_settings:
+            self.cfg = _merge(self.cfg, wl_settings)
+            if args.budget is not None:
+                self.cfg["budget_per_entry"] = int(args.budget)
+            if args.max_positions is not None:
+                self.cfg["max_positions"] = int(args.max_positions)
+        self.data_dir = os.path.abspath(args.data_dir or os.path.dirname(os.path.abspath(__file__)))
+        os.makedirs(self.data_dir, exist_ok=True)
+        self.log_path = os.path.join(self.data_dir, "logs", f"bot_{datetime.now():%Y%m%d}.log")
+        self.log = Log(self.log_path, quiet=args.quiet)
+        self.holidays = load_holidays(os.path.join(os.path.dirname(os.path.abspath(__file__)), "holidays.json"))
+        db_name = {"LIVE": "trades.db", "REAL": "trades_real.db"}.get(self.mode, "trades_dryrun.db")
+        self.store = Store(os.path.join(self.data_dir, db_name))
+        self.journal = Journal(self.data_dir, self.mode)
+        self.now_fn = (lambda: parse_now_arg(args.now)) if args.now else now_kst
+        self.api = None
+        self._close_eval_done = False
+        self._last_prices = {}
+
+    # ---- 준비 ---------------------------------------------------------
+    def today(self) -> date:
+        return self.now_fn().date()
+
+    def td(self) -> str:
+        return self.today().strftime("%Y%m%d")
+
+    def ensure_api(self, need_account=False):
+        if self.api:
+            return self.api
+        real = (self.mode == "REAL")
+        env_k, env_s, env_a = KEY_ENV["real" if real else "paper"]
+        key, secret, account = credentials("real" if real else "paper")
+        missing = [n for n, v in ((env_k, key), (env_s, secret)) if not v]
+        if need_account and not account:
+            missing.append(env_a)
+        if missing:
+            tag = "실전투자" if real else "한투 모의투자"
+            hint = (f"{tag} App Key/Secret 이 없습니다 — 설정 탭의 '계좌 API 키 설정'에서 저장하거나 환경변수로 넣어 주세요.\n"
+                    f"  · 환경변수:  {env_k} / {env_s} / {env_a}\n"
+                    "  · 로컬 파일: .kis_keys.json (대시보드 ⚙️ 설정 탭에서 저장)\n"
+                    "  · 자세한 방법은 README_PC.md 3장을 보세요.")
+            raise SystemExit(f"[키 없음] {', '.join(missing)}\n{hint}")
+        base = REAL_BASE if real else PAPER_BASE
+        if self.args.mock_base:
+            base = assert_real_base(self.args.mock_base) if real else assert_paper_base(self.args.mock_base)
+            self.log(f"※ 로컬 모의서버 사용: {base} (실제 한투 서버 아님)")
+        self.api = KisApi(key, secret, account, base=base,
+                          rate_limit=self.cfg["rate_limit_seconds"], log=self.log,
+                          mode=("real" if real else "paper"))
+        self.log(f"계좌: ********-{self.api.prdt or '--'} · 모드: {self.mode} · 서버: {base}")
+        return self.api
+
+    # ---- 하루 계획 -----------------------------------------------------
+    def ensure_plan(self, refresh=False):
+        td = self.td()
+        if not refresh and self.store.get_meta("plan_date") == td and self.store.plan_rows(td):
+            return self.store.plan_rows(td)
+
+        api = self.ensure_api()
+        self.log(f"일봉 수집·신호 판정 시작 ({len(self.watch)}종목)")
+        rows = []
+        failed = []
+        for i, sym in enumerate(self.watch, 1):
+            try:
+                bars = api.daily(sym["code"])
+            except KisError as e:
+                failed.append(f"{sym['code']}")
+                self.log(f"  ! {sym['code']} {sym.get('name','')} 일봉 실패: {e}")
+                continue
+            bars = [b for b in bars if b["date"] < td]      # 오늘(진행 중) 봉 제외 → 전일까지만 사용
+            res = analyze_symbol(sym, bars, self.cfg)
+            if res["qualified"]:
+                ok_supply, why = self.supply_ok(sym["code"], td)
+                if not ok_supply:
+                    res["qualified"] = 0
+                    res["note"] = f"{res['note']} — {why} → 제외"
+                else:
+                    ok_idx, why2 = self.index_ok(sym.get("market") or "", td)
+                    if not ok_idx:
+                        res["qualified"] = 0
+                        res["note"] = f"{res['note']} — {why2} → 제외"
+            res.update({
+                "trade_date": td,
+                "status": "PLANNED" if res["qualified"] else "SKIP",
+                "odno": None, "ordered_qty": None,
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+            })
+            self.store.upsert_plan(res)
+            rows.append(res)
+            if res["qualified"]:
+                self.log(f"  ● {sym['code']} {sym.get('name','')} | {res['note']} | 지정가 {comma(res['limit_px'])}원")
+            elif res.get("breakout_date") and res.get("tr_ok") is False:
+                self.log(f"  ⊘ {sym['code']} {sym.get('name','')} | {res['note']}")
+                self.journal.row("SIGNAL", trade_date=td, code=res["code"], name=res["name"],
+                                 price=res["limit_px"], status="매수제외",
+                                 note=f"{res['note']} (평균 거래대금 기준 미달)")
+            if i % 10 == 0:
+                self.log(f"  ... {i}/{len(self.watch)}")
+
+        if not rows:
+            raise SystemExit("일봉을 하나도 받지 못했습니다. 키·계좌·네트워크를 확인하세요 "
+                             "(연결 점검: python kis_bot.py --check)")
+        if failed and len(failed) * 5 >= len(self.watch):
+            self.log(f"! {len(failed)}종목 일봉 실패 — 오늘 계획을 확정하지 않습니다. "
+                     f"다음 실행에서 다시 계산합니다.")
+            return self.store.plan_rows(td)
+
+        self.store.set_meta("plan_date", td)
+        q = [r for r in rows if r["qualified"]]
+        self.log(f"신호 판정 완료: 후보 {len(q)}/{len(self.watch)}종목 (거래일 {td})")
+        for r in q:
+            self.journal.row("SIGNAL", trade_date=td, code=r["code"], name=r["name"],
+                             price=r["limit_px"], status="후보",
+                             note=f"{r['note']} | 전일 상단 {comma(r['upper_prev'])} | "
+                                  f"진입 지정가 {comma(r['limit_px'])}")
+        return self.store.plan_rows(td)
+
+    # ---- 수급 필터 ------------------------------------------------------
+    def supply_ok(self, code: str, td: str) -> tuple:
+        """외국인·기관 순매수 필터. 켜져 있지 않으면 항상 통과.
+
+        조회 실패(모의서버 미지원 등)는 막지 않고 통과시킨다 — 데이터가 없다고
+        후보를 통째로 잃는 편이 더 나쁘다.
+        """
+        cfg = self.cfg
+        f_on = bool(cfg.get("foreign_buy_on"))
+        i_on = bool(cfg.get("inst_buy_on"))
+        b_on = bool(cfg.get("both_buy_on"))
+        if not (f_on or i_on or b_on):
+            return True, ""
+        f_days = max(1, int(cfg.get("foreign_days") or 3))
+        i_days = max(1, int(cfg.get("inst_days") or 3))
+        key = f"inv:{td}:{code}"
+        data = None
+        cached = self.store.get_meta(key)
+        if cached:
+            try:
+                data = json.loads(cached)
+            except ValueError:
+                data = None
+        if data is None:
+            try:
+                data = self.api.investor(code, max(f_days, i_days, 5) + 2)
+            except KisError as e:
+                data = {"error": str(e)}
+            self.store.set_meta(key, json.dumps(data, ensure_ascii=False))
+        if isinstance(data, dict) and data.get("error"):
+            self.log(f"  … {code} 수급 조회 실패로 필터를 건너뜁니다: {data['error']}")
+            return True, ""
+        rows = data if isinstance(data, list) else []
+        if not rows:
+            return True, ""
+        f_sum = sum(int(r.get("foreign") or 0) for r in rows[-f_days:])
+        i_sum = sum(int(r.get("inst") or 0) for r in rows[-i_days:])
+        if f_on and f_sum <= 0:
+            return False, f"외국인 {f_days}일 순매수 {f_sum:+,}주 (순매수 필요)"
+        if i_on and i_sum <= 0:
+            return False, f"기관 {i_days}일 순매수 {i_sum:+,}주 (순매수 필요)"
+        if b_on and not (f_sum > 0 and i_sum > 0):
+            return False, f"외국인 {f_sum:+,}주 · 기관 {i_sum:+,}주 (동반 순매수 필요)"
+        return True, ""
+
+    # ---- 지수 필터 ------------------------------------------------------
+    def index_ok(self, market: str, td: str) -> tuple:
+        """소속 시장 지수 상태 필터 (일봉 20일선 / 당일 상승). 꺼져 있으면 통과."""
+        cfg = self.cfg
+        need_ma = bool(cfg.get("index_above_ma20"))
+        need_up = bool(cfg.get("index_up_today"))
+        if not (need_ma or need_up):
+            return True, ""
+        mk = (market or "").upper()
+        if mk not in INDEX_CODES:
+            return True, ""
+        key = f"idx:{td}:{mk}"
+        info = None
+        cached = self.store.get_meta(key)
+        if cached:
+            try:
+                info = json.loads(cached)
+            except ValueError:
+                info = None
+        if info is None:
+            try:
+                bars = self.api.index_daily(mk, 30)
+                closes = [b["c"] for b in bars]
+                ma20 = sma(closes, 20)[-1] if len(closes) >= 20 else None
+                px = self.api.index_price(mk)
+                info = {"market": mk, "last": closes[-1] if closes else None, "ma20": ma20,
+                        "change_pct": px.get("change_pct"), "updated_at": datetime.now().isoformat(timespec="seconds")}
+            except (KisError, ValueError) as e:
+                info = {"market": mk, "error": str(e)}
+            self.store.set_meta(key, json.dumps(info, ensure_ascii=False))
+        if info.get("error"):
+            self.log(f"  … {mk} 지수 조회 실패로 필터를 건너뜁니다: {info['error']}")
+            return True, ""
+        if need_ma and info.get("ma20"):
+            if float(info.get("last") or 0) <= float(info["ma20"]):
+                return False, (f"{mk} 지수 {info['last']:,.2f} ≤ 20일선 {info['ma20']:,.2f} "
+                               f"(지수 상승 추세 아님)")
+        if need_up and info.get("change_pct") is not None:
+            if float(info["change_pct"]) <= 0:
+                return False, f"{mk} 지수 당일 {float(info['change_pct']):+.2f}% (상승 필요)"
+        return True, ""
+
+    # ---- 보유/현금 -----------------------------------------------------
+    def open_positions(self):
+        return self.store.positions("OPEN")
+
+    def virtual_cash(self) -> int:
+        start = int(self.cfg["virtual_cash"])
+        spent = 0.0
+        for f in self.store.fills():
+            if f["side"] == "buy":
+                spent += f["amount"] + f["fee"]
+            else:
+                spent -= f["amount"] - f["fee"] - f["tax"]
+        return int(start - spent)
+
+    # ---- 매수 -----------------------------------------------------------
+    def _entry_blocked_by_limits(self, td) -> bool:
+        """전략 스위치·킬스위치·일일 한도로 신규 매수를 멈출지 판단한다."""
+        if str(self.store.get_meta("kill_switch") or "") in ("1", "true", "on", "True"):
+            if not getattr(self, "_kill_logged", False):
+                self.log("  ⛔ 킬스위치가 켜져 있습니다 (대시보드 긴급 정지) — 신규 매수를 하지 않습니다")
+                self._kill_logged = True
+            return True
+        if not bool(self.cfg.get("strategy_enabled", True)):
+            if not getattr(self, "_off_logged", False):
+                self.log("  ⏸ 전략이 OFF 입니다 (settings.strategy_enabled=false) — 신규 매수를 하지 않습니다")
+                self._off_logged = True
+            return True
+
+        fills = self.store.fills(td)
+        realized = sum(float(f["pnl"] or 0) for f in fills if f["side"] == "sell")
+        # ① 계좌 전체 일일 최대손실 한도(원) — 실현손실이 이 금액 이하로 내려가면 오늘은 신규 매수 중단
+        limit_krw = float(self.cfg.get("daily_loss_limit_krw") or 0)
+        if limit_krw > 0 and realized <= -limit_krw:
+            if not getattr(self, "_loss_krw_logged", False):
+                self.log(f"  ⛔ 계좌 전체 일일 손실 한도 도달: 오늘 실현 {comma(realized)}원 ≤ "
+                         f"-{comma(limit_krw)}원 — 오늘은 신규 매수를 하지 않습니다")
+                self._loss_krw_logged = True
+            return True
+        # ② 일일 손실 한도(%) — 기준금액 = 1회진입 × 최대보유
+        limit_pct = float(self.cfg.get("daily_loss_limit_pct") or 0)
+        if limit_pct > 0:
+            base = float(self.cfg["budget_per_entry"]) * int(self.cfg["max_positions"])
+            if base > 0 and realized <= -(limit_pct / 100.0) * base:
+                if not getattr(self, "_loss_logged", False):
+                    self.log(f"  ⛔ 일일 손실 한도 도달: 오늘 실현 {comma(realized)}원 ≤ "
+                             f"-{limit_pct:.1f}% ({comma(-(limit_pct / 100.0) * base)}원) "
+                             f"— 오늘은 신규 매수를 하지 않습니다")
+                    self._loss_logged = True
+                return True
+
+        max_buys = int(self.cfg.get("max_daily_buys") or 0)
+        if max_buys > 0:
+            bought = sum(1 for f in fills if f["side"] == "buy")
+            if bought >= max_buys:
+                if not getattr(self, "_buys_logged", False):
+                    self.log(f"  ⛔ 일일 최대 매수 횟수({max_buys}회)에 도달했습니다 — 오늘은 더 사지 않습니다")
+                    self._buys_logged = True
+                return True
+
+        max_streak = int(self.cfg.get("max_consecutive_losses") or 0)
+        if max_streak > 0:
+            streak = 0
+            for f in reversed([x for x in fills if x["side"] == "sell"]):
+                if float(f["pnl"] or 0) <= 0:
+                    streak += 1
+                else:
+                    break
+            if streak >= max_streak:
+                if not getattr(self, "_streak_logged", False):
+                    self.log(f"  ⛔ 연속 손실 {streak}회 (한도 {max_streak}회) — 킬스위치가 작동했습니다. "
+                             f"대시보드에서 재개하거나 내일 다시 시작하세요")
+                    self._streak_logged = True
+                self.store.set_meta("kill_switch", "1")
+                return True
+        return False
+
+    def try_entries(self, prices: dict):
+        td = self.td()
+        now_t = self.now_fn().time()
+        if now_t < parse_hhmm(self.cfg["session"]["open"]):
+            return
+        if now_t > parse_hhmm(self.cfg["session"]["entry_cutoff"]):
+            return
+        if self._entry_blocked_by_limits(td):
+            return
+
+        open_pos = {p["code"]: p for p in self.open_positions()}
+        pending_buys = [x for x in self.store.pending() if x["side"] == "buy"] if self.live_trading else []
+        reserved = sum(int(x["qty"]) * float(x["expect_price"] or 0) for x in pending_buys)
+        slots = int(self.cfg["max_positions"]) - len(open_pos) - len(pending_buys)
+        if slots <= 0:
+            return
+
+        # 전략 총 매수 한도 (0=무제한): 이미 투입한 금액 + 대기 주문을 빼고 남은 만큼만 산다
+        budget_cap = None
+        strategy_total = float(self.cfg.get("budget_total") or 0)
+        if strategy_total > 0:
+            invested = sum(float(p.get("avg_price") or 0) * int(p.get("qty") or 0)
+                           for p in open_pos.values()) + reserved
+            budget_cap = strategy_total - invested
+            if budget_cap <= 0:
+                if not getattr(self, "_budget_logged", False):
+                    self.log(f"  ⛔ 전략 총 매수 한도({comma(strategy_total)}원)를 다 썼습니다 — 신규 매수를 하지 않습니다")
+                    self._budget_logged = True
+                return
+
+        cands = []
+        per_sym_max = int(self.cfg.get("per_symbol_daily_buys") or 0)   # 0=무제한
+        no_rebuy_stop = bool(self.cfg.get("no_rebuy_after_stop", True))
+        wait_min = int(self.cfg.get("reentry_wait_minutes") or 0)       # 매도 후 대기(분) 0=제한없음
+        wait_bars = int(self.cfg.get("reentry_wait_bars") or 0)         # 매도 후 경과 캔들(봉) 0=제한없음
+        for r in self.store.plan_rows(td, only_qualified=True):
+            if r["status"] not in ("PLANNED", "ARMED", "ORDERED"):
+                continue
+            if r["code"] in open_pos:
+                continue
+            bought_n = self.store.bought_today_count(td, r["code"])
+            if per_sym_max > 0:
+                if bought_n >= per_sym_max:
+                    self.store.set_plan_status(td, r["code"], "BOUGHT_TODAY")
+                    continue
+            elif self.cfg["no_rebuy_same_day"] and bought_n >= 1:
+                self.store.set_plan_status(td, r["code"], "BOUGHT_TODAY")
+                continue
+            # 당일 손절 종목은 재매수 금지 (전략 카드 설정)
+            if no_rebuy_stop and self.store.stopped_today(td, r["code"]):
+                self.log(f"  ⊘ 재매수금지 {r['code']} {r['name']}: 오늘 손절한 종목입니다")
+                continue
+            # 매도 후 재진입 대기 (분 / 캔들)
+            if wait_min > 0 or wait_bars > 0:
+                last_ts = self.store.last_sell_ts(td, r["code"])
+                if last_ts:
+                    elapsed = None
+                    try:
+                        elapsed = (self.now_fn() - datetime.fromisoformat(last_ts)).total_seconds()
+                    except ValueError:
+                        elapsed = None
+                    if elapsed is not None and wait_min > 0 and elapsed < wait_min * 60:
+                        self.log(f"  … 재진입 대기 {r['code']} {r['name']}: 매도 후 {int(elapsed // 60)}분 "
+                                 f"(대기 {wait_min}분)")
+                        continue
+                    # 캔들 대기: 1분봉 기준 — 매도 후 wait_bars 개 봉(분)이 지나야 재진입
+                    if elapsed is not None and wait_bars > 0 and elapsed < wait_bars * 60:
+                        self.log(f"  … 재진입 대기 {r['code']} {r['name']}: 매도 후 {int(elapsed // 60)}봉 "
+                                 f"(대기 {wait_bars}봉)")
+                        continue
+            cands.append(r)
+
+        if self.cfg.get("ranking") == "recency":
+            cands.sort(key=lambda r: (r["breakout_date"] or ""), reverse=True)
+        else:
+            cands.sort(key=lambda r: ((r["breakout_mult"] or 0), (r["breakout_ret"] or 0)), reverse=True)
+
+        for r in cands:
+            if slots <= 0:
+                break
+            q = prices.get(r["code"])
+            if not q or not r["limit_px"]:
+                continue
+
+            # ── 상폐·거래정지·관리종목·투자위험 가드 (대표님 지시) ──────────────
+            hard, soft = entry_block_reason(q, self.cfg)
+            if hard:
+                self.store.set_plan_status(td, r["code"], "BLOCKED")
+                self.log(f"  ⊘ 매수제외 {r['code']} {r['name']}: {hard}")
+                self.journal.row("SIGNAL", trade_date=td, code=r["code"], name=r["name"],
+                                 price=r["limit_px"], status="매수제외",
+                                 note=f"{hard} — 진입하지 않음 ({r['note']})")
+                continue
+            if soft:
+                self.log(f"  … 진입 보류 {r['code']} {r['name']}: {soft}")
+                continue
+
+            limit = int(r["limit_px"])
+            # 주문 호가 방식: 지정가(호가 오프셋 적용) 또는 시장가
+            order_type = "market" if str(self.cfg.get("order_type") or "").lower() == "market" else "limit"
+            tick_off = int(self.cfg.get("order_offset_ticks") or 0)
+            if order_type == "limit" and tick_off:
+                t = tick_size(limit)
+                limit = max(t, int(limit + tick_off * t))
+            cash = int(self.api.balance()["cash"]) if self.live_trading else self.virtual_cash()
+            cash = max(0, cash - int(reserved))
+            budget = min(int(self.cfg["budget_per_entry"]), max(0, int(cash * 0.98)))
+            if budget_cap is not None:
+                budget = min(budget, int(max(0, budget_cap)))
+            steps = self.split_orders(budget, limit, order_type)
+            if not steps:
+                self.store.set_plan_status(td, r["code"], "SKIP_CASH")
+                self.log(f"  - {r['code']} {r['name']}: 예산 부족으로 미진입 (예산 {comma(budget)}원)")
+                continue
+
+            if self.mode == "DRY":
+                # 당일 저가가 지정가에 닿은 단계만 체결 (백테스트와 동일: min(시가, 지정가))
+                low = q.get("low") or q.get("price") or 0
+                done = 0
+                for px, qy in steps:
+                    if order_type == "market":
+                        fpx = int(q.get("price") or px)
+                    elif low and low <= px:
+                        fpx = min(q.get("open") or px, px)
+                    else:
+                        continue
+                    self.fill_buy(r["code"], r["name"], qy, fpx,
+                                  "진입(시장가·시뮬레이션)" if order_type == "market" else "진입(시뮬레이션)", odno="SIM")
+                    done += 1
+                if done:
+                    self.store.set_plan_status(td, r["code"], "BOUGHT")
+                    slots -= 1
+            else:
+                if r["status"] == "ORDERED":
+                    continue
+                sent_qty, last_odno = 0, ""
+                dvsn = "01" if order_type == "market" else "00"
+                note_txt = "시장가 진입" if order_type == "market" else "지정가 진입"
+                for px, qy in steps:
+                    try:
+                        resp = self.api.order_cash("buy", r["code"], qy, px, dvsn)
+                    except KisError as e:
+                        self.log(f"  ! {r['code']} 매수주문 실패: {e}")
+                        continue
+                    if not resp["ok"]:
+                        self.log(f"  ! {r['code']} 매수주문 거절: {resp['msg_cd']} {resp['msg1']}")
+                        continue
+                    sent_qty += qy
+                    last_odno = resp["odno"]
+                    self.store.add_order(trade_date=td, code=r["code"], name=r["name"], side="buy",
+                                         qty=qy, price=px, ord_dvsn=dvsn, tr_id=resp["tr_id"],
+                                         odno=resp["odno"], status="SENT", note=note_txt)
+                    self.store.add_pending(code=r["code"], side="buy", qty=qy,
+                                           expect_price=px, odno=resp["odno"], note=note_txt)
+                    self.journal.row("ORDER", trade_date=td, code=r["code"], name=r["name"],
+                                     side="매수", qty=qy, price=px, status="주문접수",
+                                     odno=resp["odno"],
+                                     note=("시장가" if order_type == "market" else f"지정가 {comma(px)}원"))
+                    self.log(f"  → 매수주문 {r['code']} {r['name']} {qy}주 @ "
+                             f"{'시장가' if order_type == 'market' else comma(px) + '원'} "
+                             f"(주문번호 {resp['odno']})")
+                if sent_qty:
+                    self.store.set_plan_status(td, r["code"], "ORDERED", odno=last_odno, ordered_qty=sent_qty)
+                    slots -= 1
+                else:
+                    self.store.set_plan_status(td, r["code"], "ORDER_FAIL")
+
+    # ---- 청산 -----------------------------------------------------------
+    def split_orders(self, budget, limit, order_type):
+        """분할(멀티) 매수 주문 계획 [(가격, 수량), ...] — 1회 단일 ~ 최대 4단계."""
+        raw = self.cfg.get("split_buys")
+        steps = []
+        if isinstance(raw, list):
+            for s in raw[:4]:
+                try:
+                    off, w = float(s[0]), float(s[1])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if w > 0:
+                    steps.append((off, w))
+        if not steps:
+            steps = [(0.0, 100.0)]
+        tot = sum(w for _, w in steps) or 100.0
+        base = int(limit)
+        unit = str(self.cfg.get("split_unit") or "pct").lower()
+        out = []
+        for off, w in steps:
+            if order_type == "market":
+                px = base
+            else:
+                t = tick_size(base)
+                if unit == "tick":
+                    px = max(t, int(base + off * t))
+                else:
+                    px = max(t, floor_tick(base * (1 + off / 100.0)))
+            qy = int((budget * (w / tot)) // max(1, px))
+            if qy >= 1:
+                out.append((px, qy))
+        return out
+
+    def fill_buy(self, code, name, qty, price, reason, odno="", is_add=False):
+        td = self.td()
+        amount = qty * price
+        fee = amount * BUY_FEE
+        self.store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=qty,
+                            price=price, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
+                            reason=reason, odno=odno, mode=self.mode)
+        pos = self.store.get_position(code) or {}
+        cur_qty = int(pos.get("qty") or 0)
+        cur_avg = float(pos.get("avg_price") or 0)
+        new_qty = cur_qty + qty
+        new_avg = (cur_avg * cur_qty + price * qty) / new_qty if new_qty else price
+        self.store.save_position({
+            "code": code, "name": name or pos.get("name", ""), "qty": new_qty,
+            "avg_price": round(new_avg, 4), "opened_date": pos.get("opened_date") or td,
+            "peak_close": max(float(pos.get("peak_close") or 0), new_avg),
+            "stop_px": floor_tick(new_avg * (1 + float(self.cfg["stop_loss_pct"]) / 100.0)),
+            "ladder_done": pos.get("ladder_done") or "[]", "status": "OPEN",
+            "peak_price": max(float(pos.get("peak_price") or 0), price),
+            "low_price": min(float(pos.get("low_price") or 0) or price, price),
+            "add_count": int(pos.get("add_count") or 0) + (1 if is_add else 0),
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        })
+        self.journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=qty,
+                         price=price, amount=round(amount), fee=round(fee, 2), status="체결",
+                         odno=odno, reason=reason)
+        self.log(f"  ✔ 매수체결 {code} {name} {qty}주 @ {comma(price)}원 ({reason})")
+
+    def fill_sell(self, code, name, qty, price, reason, odno=""):
+        td = self.td()
+        pos = self.store.get_position(code) or {}
+        avg = float(pos.get("avg_price") or 0)
+        amount = qty * price
+        fee = amount * SELL_FEE
+        tax = amount * SELL_TAX
+        pnl = (price - avg) * qty - fee - tax
+        self.store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=qty,
+                            price=price, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
+                            pnl=round(pnl, 2), reason=reason, odno=odno, mode=self.mode)
+        left = int(pos.get("qty") or 0) - qty
+        if left > 0:
+            pos.update(qty=left, updated_at=datetime.now().isoformat(timespec="seconds"))
+            self.store.save_position(pos)
+        else:
+            pos.update(qty=0, status="CLOSED",
+                       updated_at=datetime.now().isoformat(timespec="seconds"))
+            self.store.save_position(pos)
+        self.journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=qty,
+                         price=price, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
+                         pnl=round(pnl, 2), status="체결", odno=odno, reason=reason)
+        self.log(f"  ✔ 매도체결 {code} {name} {qty}주 @ {comma(price)}원 ({reason}, "
+                 f"실현 {comma(pnl)}원)")
+
+    def send_sell(self, code, name, qty, price, reason):
+        td = self.td()
+        if self.mode == "DRY":
+            self.fill_sell(code, name, qty, price, reason + "(시뮬레이션)", odno="SIM")
+            return True
+        if any(x["code"] == code and x["side"] == "sell" for x in self.store.pending()):
+            self.log(f"  … {code} 매도주문이 이미 나가 있어 재주문하지 않습니다 ({reason})")
+            return False
+        try:
+            resp = self.api.order_cash("sell", code, qty, 0, "01")   # 시장가
+        except KisError as e:
+            self.log(f"  ! {code} 매도주문 실패: {e}")
+            return False
+        if not resp["ok"]:
+            self.log(f"  ! {code} 매도주문 거절: {resp['msg_cd']} {resp['msg1']}")
+            return False
+        self.store.add_order(trade_date=td, code=code, name=name, side="sell", qty=qty,
+                             price=price, ord_dvsn="01", tr_id=resp["tr_id"],
+                             odno=resp["odno"], status="SENT", note=reason)
+        self.store.add_pending(code=code, side="sell", qty=qty, expect_price=price,
+                               odno=resp["odno"], note=reason)
+        self.journal.row("ORDER", trade_date=td, code=code, name=name, side="매도", qty=qty,
+                         price=price, status="주문접수", odno=resp["odno"],
+                         note=f"{reason} · 시장가")
+        self.log(f"  → 매도주문 {code} {name} {qty}주 시장가 ({reason}, 주문번호 {resp['odno']})")
+        return True
+
+    def update_extremes(self, prices: dict):
+        """보유 종목의 매수 후 최고가·최저가를 갱신한다 (대시보드 표시·청산 기준)."""
+        for p in self.open_positions():
+            q = prices.get(p["code"]) or {}
+            px = q.get("price") or 0
+            if px <= 0:
+                continue
+            peak = max(float(p.get("peak_price") or 0), float(px))
+            low = float(p.get("low_price") or 0)
+            low = float(px) if low <= 0 else min(low, float(px))
+            if peak != float(p.get("peak_price") or 0) or low != float(p.get("low_price") or 0):
+                p["peak_price"] = peak
+                p["low_price"] = low
+                p["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                self.store.save_position(p)
+
+    def try_add_buys(self, prices: dict):
+        """평단 대비 -N% 추가매수 (설정에서 켴 때만 동작)."""
+        drop = float(self.cfg.get("add_buy_drop_pct") or 0)
+        max_add = int(self.cfg.get("add_buy_max") or 0)
+        if drop <= 0 or max_add <= 0 or not bool(self.cfg.get("strategy_enabled", True)):
+            return
+        now_t = self.now_fn().time()
+        if now_t < parse_hhmm(self.cfg["session"]["open"]) or \
+           now_t > parse_hhmm(self.cfg["session"]["entry_cutoff"]):
+            return
+        td = self.td()
+        for p in self.open_positions():
+            if int(p.get("add_count") or 0) >= max_add:
+                continue
+            q = prices.get(p["code"]) or {}
+            px = int(q.get("price") or 0)
+            avg = float(p.get("avg_price") or 0)
+            if px <= 0 or avg <= 0:
+                continue
+            if px > avg * (1 - drop / 100.0):
+                continue
+            hard, soft = entry_block_reason(q, self.cfg)
+            if hard:
+                self.log(f"  ⊘ 추가매수 제외 {p['code']} {p['name']}: {hard}")
+                continue
+            cash = int(self.api.balance()["cash"]) if self.live_trading else self.virtual_cash()
+            budget = min(int(self.cfg["budget_per_entry"]), max(0, int(cash * 0.98)))
+            qty = int(budget // max(1, px))
+            if qty < 1:
+                continue
+            reason = f"추가매수(평단 -{drop:.1f}% · {int(p.get('add_count') or 0) + 1}/{max_add}회)"
+            if self.mode == "DRY":
+                self.fill_buy(p["code"], p["name"], qty, px, reason + " 시뮬레이션",
+                              odno="SIM", is_add=True)
+            else:
+                try:
+                    resp = self.api.order_cash("buy", p["code"], qty, px, "01")
+                except KisError as e:
+                    self.log(f"  ! {p['code']} 추가매수 주문 실패: {e}")
+                    continue
+                if not resp["ok"]:
+                    self.log(f"  ! {p['code']} 추가매수 거절: {resp['msg_cd']} {resp['msg1']}")
+                    continue
+                self.store.add_order(trade_date=td, code=p["code"], name=p["name"], side="buy",
+                                     qty=qty, price=px, ord_dvsn="01", tr_id=resp["tr_id"],
+                                     odno=resp["odno"], status="SENT", note=reason)
+                self.store.add_pending(code=p["code"], side="buy", qty=qty, expect_price=px,
+                                       odno=resp["odno"], note=reason)
+                cur = self.store.get_position(p["code"])
+                if cur:
+                    cur["add_count"] = int(cur.get("add_count") or 0) + 1
+                    self.store.save_position(cur)
+                self.log(f"  → 추가매수주문 {p['code']} {qty}주 시장가 ({reason}, {resp['odno']})")
+
+    def check_stops(self, prices: dict):
+        for p in self.open_positions():
+            q = prices.get(p["code"])
+            if not q:
+                continue
+            if q.get("temp_stop_yn") == "Y":
+                self.log(f"  ⚠ 보유종목 거래정지: {p['code']} {p['name']} — 매도 불가 상태입니다")
+                continue
+            px = q.get("price") or 0
+            if px <= 0:
+                continue
+            stop = float(p.get("stop_px") or 0)
+            if stop and px <= stop:
+                self.send_sell(p["code"], p["name"], int(p["qty"]), px,
+                               f"손절 {self.cfg['stop_loss_pct']:.0f}% 이탈")
+
+    def close_evaluation(self, prices: dict):
+        """장 마감 직전(기본 15:20): 봉 종가 판정으로 래더·트레일링을 적용한다."""
+        td = self.td()
+        for p in self.open_positions():
+            q = prices.get(p["code"])
+            if not q:
+                continue
+            close_px = q.get("price") or 0
+            if close_px <= 0:
+                continue
+            avg = float(p["avg_price"])
+            if avg <= 0:
+                continue
+            # 최대 보유일수 초과 → 종가에 전량 청산
+            max_hold = int(self.cfg.get("max_hold_days") or 0)
+            opened = str(p.get("opened_date") or "")
+            if max_hold > 0 and len(opened) == 8:
+                try:
+                    held_days = (date.today() - datetime.strptime(opened, "%Y%m%d").date()).days
+                except ValueError:
+                    held_days = 0
+                if held_days >= max_hold:
+                    if self.send_sell(p["code"], p["name"], int(p["qty"]), close_px,
+                                      f"최대 보유일수({max_hold}일) 초과"):
+                        continue
+            peak = max(float(p.get("peak_close") or 0), close_px)
+            ret = close_px / avg - 1.0
+            peak_ret = peak / avg - 1.0
+            done = json.loads(p.get("ladder_done") or "[]")
+            left = int(p["qty"])       # 이번 판정에서 팔 수 있는 수량 (모의모드에서는 잔고 확인 전까지 로컬 기준)
+
+            # ① 래더 익절 (봉 종가가 목표가 이상)
+            for idx, (lvl, frac) in enumerate(self.cfg["ladder"]):
+                if left <= 0:
+                    break
+                if idx in done:
+                    continue
+                if ret * 100.0 + 1e-9 < float(lvl):
+                    continue
+                sell_qty = left if float(frac) >= 100 else max(1, int(round(left * float(frac) / 100.0)))
+                sell_qty = min(sell_qty, left)
+                if not self.send_sell(p["code"], p["name"], sell_qty, close_px,
+                                      f"익절 +{float(lvl):.0f}%"):
+                    break
+                left -= sell_qty
+                done.append(idx)
+                cur = self.store.get_position(p["code"])
+                if cur:
+                    cur["ladder_done"] = json.dumps(done)
+                    cur["peak_close"] = max(float(cur.get("peak_close") or 0), close_px)
+                    cur["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                    self.store.save_position(cur)
+                else:
+                    p["ladder_done"] = json.dumps(done)
+                    self.store.save_position({**p, "updated_at": datetime.now().isoformat(timespec="seconds")})
+            if left <= 0:
+                continue
+
+            # ①-2 매수 후 최고점 / 최저점 기준 청산 (설정에서 켯 때만)
+            peak_px = float(p.get("peak_price") or 0)
+            peak_stop = float(self.cfg.get("peak_drop_exit_pct") or 0)
+            if peak_stop > 0 and peak_px > 0 and close_px <= peak_px * (1 - peak_stop / 100.0):
+                if self.send_sell(p["code"], p["name"], left, close_px,
+                                  f"매수 후 고점대비 -{peak_stop:.1f}% (고점 {comma(peak_px)}원)"):
+                    left = 0
+            if left > 0:
+                low_px = float(p.get("low_price") or 0)
+                rebound = float(self.cfg.get("low_rebound_exit_pct") or 0)
+                if rebound > 0 and low_px > 0 and close_px >= low_px * (1 + rebound / 100.0):
+                    if self.send_sell(p["code"], p["name"], left, close_px,
+                                      f"매수 후 최저점대비 +{rebound:.1f}% 반등 (최저 {comma(low_px)}원)"):
+                        left = 0
+            if left <= 0:
+                continue
+
+            # ② 트레일링 (봉 종가 기준: 최고 종가 대비)
+            tr = self.cfg["trail"]
+            if peak_ret * 100.0 >= float(tr["zone_low_pct"]):
+                drop = float(tr["drop_high_pct"]) if peak_ret * 100.0 >= float(tr["zone_high_pct"]) \
+                    else float(tr["drop_low_pct"])
+                trig = peak * (1 - drop / 100.0)
+                if close_px <= trig:
+                    if self.send_sell(p["code"], p["name"], left, close_px,
+                                      f"고점대비 -{drop:.0f}% (고점 {comma(peak)}원)"):
+                        left = 0
+            # ③ 고점 종가 갱신 저장
+            cur = self.store.get_position(p["code"])
+            if cur and cur["status"] == "OPEN":
+                cur["peak_close"] = max(float(cur.get("peak_close") or 0), close_px)
+                cur["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                self.store.save_position(cur)
+
+            # ④ 당일 장마감 청산 (옵션): 남은 수량을 종가에 모두 판다
+            if self.cfg.get("close_at_close") and left > 0:
+                self.send_sell(p["code"], p["name"], left, close_px, "당일 장마감 청산")
+
+    # ---- 실계좌(모의·실전) 동기화 --------------------------------------
+    def sync_live(self):
+        if not self.live_trading:
+            return
+        try:
+            bal = self.api.balance()
+        except KisError as e:
+            self.log(f"  ! 잔고조회 실패: {e}")
+            return
+        td = self.td()
+        live = {h["code"]: h for h in bal["holdings"]}
+        for code, h in live.items():
+            pos = self.store.get_position(code)
+            if not pos or pos["status"] != "OPEN":
+                avg = h["avg_price"] or h["price"]
+                self.store.save_position({
+                    "code": code, "name": h["name"], "qty": h["qty"], "avg_price": avg,
+                    "opened_date": td, "peak_close": max(avg, h["price"]),
+                    "stop_px": floor_tick(avg * (1 + float(self.cfg["stop_loss_pct"]) / 100.0)),
+                    "ladder_done": "[]", "status": "OPEN",
+                    "updated_at": datetime.now().isoformat(timespec="seconds")})
+                pend = [x for x in self.store.pending() if x["code"] == code and x["side"] == "buy"]
+                reason = "진입(모의주문 체결)"
+                if pend:
+                    reason = f"진입(모의주문 {pend[0]['odno']})"
+                    self.store.clear_pending(code, "buy")
+                    self.store.set_plan_status(td, code, "BOUGHT")
+                self.store.add_fill(trade_date=td, code=code, name=h["name"], side="buy",
+                                    qty=h["qty"], price=avg, amount=h["qty"] * avg,
+                                    fee=round(h["qty"] * avg * BUY_FEE, 2), tax=0.0, pnl=0.0,
+                                    reason=reason, odno=(pend[0]["odno"] if pend else ""),
+                                    mode="LIVE")
+                self.journal.row("FILL", trade_date=td, code=code, name=h["name"], side="매수",
+                                 qty=h["qty"], price=round(avg), amount=round(h["qty"] * avg),
+                                 status="체결", odno=(pend[0]["odno"] if pend else ""),
+                                 reason=reason)
+                self.log(f"  ✔ 매수체결(잔고확인) {code} {h['name']} {h['qty']}주 @ {comma(avg)}원")
+            else:
+                if pos["qty"] != h["qty"]:
+                    delta = int(pos["qty"]) - int(h["qty"])
+                    if delta > 0:
+                        # 부분 매도(래더 익절 등) 체결 반영
+                        pend = [x for x in self.store.pending()
+                                if x["code"] == code and x["side"] == "sell"]
+                        price = float((pend[0]["expect_price"] if pend else h["price"]) or h["price"])
+                        avg0 = float(pos["avg_price"] or 0)
+                        fee = delta * price * SELL_FEE
+                        tax = delta * price * SELL_TAX
+                        self.store.add_fill(trade_date=td, code=code, name=h["name"], side="sell",
+                                            qty=delta, price=price, amount=delta * price,
+                                            fee=round(fee, 2), tax=round(tax, 2),
+                                            pnl=round((price - avg0) * delta - fee - tax, 2),
+                                            reason=(pend[0]["note"] if pend else "부분 청산"),
+                                            odno=(pend[0]["odno"] if pend else ""), mode="LIVE")
+                        self.journal.row("FILL", trade_date=td, code=code, name=h["name"],
+                                         side="매도", qty=delta, price=round(price),
+                                         amount=round(delta * price), status="체결",
+                                         odno=(pend[0]["odno"] if pend else ""),
+                                         reason=(pend[0]["note"] if pend else "부분 청산"))
+                        self.log(f"  ✔ 매도체결(잔고확인) {code} {h['name']} {delta}주 @ {comma(price)}원")
+                        self.store.clear_pending(code, "sell")
+                    pos["qty"] = h["qty"]
+                    pos["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                    self.store.save_position(pos)
+        for p in self.store.positions("OPEN"):
+            if p["code"] not in live:
+                # 매도 체결 반영
+                pend = [x for x in self.store.pending() if x["code"] == p["code"] and x["side"] == "sell"]
+                price = float((pend[0]["expect_price"] if pend else p["avg_price"]) or p["avg_price"])
+                qty = int(p["qty"])
+                self.store.clear_pending(p["code"], "sell")
+                if qty > 0:
+                    self.store.add_fill(trade_date=td, code=p["code"], name=p["name"], side="sell",
+                                        qty=qty, price=price, amount=qty * price,
+                                        fee=round(qty * price * SELL_FEE, 2),
+                                        tax=round(qty * price * SELL_TAX, 2),
+                                        pnl=round((price - float(p["avg_price"])) * qty
+                                                  - qty * price * (SELL_FEE + SELL_TAX), 2),
+                                        reason=(pend[0]["note"] if pend else "청산"),
+                                        odno=(pend[0]["odno"] if pend else ""), mode="LIVE")
+                    self.journal.row("FILL", trade_date=td, code=p["code"], name=p["name"],
+                                     side="매도", qty=qty, price=round(price),
+                                     amount=round(qty * price), status="체결",
+                                     odno=(pend[0]["odno"] if pend else ""),
+                                     reason=(pend[0]["note"] if pend else "청산"))
+                p.update(qty=0, status="CLOSED", updated_at=datetime.now().isoformat(timespec="seconds"))
+                self.store.save_position(p)
+
+    # ---- 오늘 요약 -----------------------------------------------------
+    def write_reports(self, daily_row=False):
+        td = self.td()
+        fills = self.store.fills(td)
+        realized = sum(f["pnl"] for f in fills if f["side"] == "sell")
+        all_fills = self.store.fills()
+        realized_all = sum(f["pnl"] for f in all_fills if f["side"] == "sell")
+        positions = []
+        for p in self.store.positions("OPEN"):
+            q = self._last_prices.get(p["code"], {})
+            px = q.get("price") or p["avg_price"]
+            positions.append({
+                "종목코드": p["code"], "종목명": p["name"], "수량": p["qty"],
+                "평단가": round(float(p["avg_price"]), 2), "현재가": px,
+                "평가손익": round((px - float(p["avg_price"])) * p["qty"], 0),
+                "수익률%": round((px / float(p["avg_price"]) - 1) * 100, 2) if p["avg_price"] else 0,
+                "고점종가": round(float(p.get("peak_close") or 0), 2),
+                "손절가": p.get("stop_px"), "매도완료단계": json.loads(p.get("ladder_done") or "[]"),
+            })
+        plan = [{
+            "종목코드": r["code"], "종목명": r["name"], "후보": bool(r["qualified"]),
+            "상태": r["status"], "전일상단": r["upper_prev"], "진입지정가": r["limit_px"],
+            "돌파일": r["breakout_date"], "거래량배수": r["breakout_mult"],
+            "상승률%": r["breakout_ret"],
+            "평균거래대금(20일)": r.get("avg_tr"), "거래대금충족": bool(r.get("tr_ok")),
+            "비고": r["note"],
+        } for r in self.store.plan_rows(td)]
+        payload = {
+            "생성시각": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "모드": {"LIVE": "live-paper(실제 모의주문)", "REAL": "live-real(실제 실전주문)"}.get(self.mode, "dry-run(주문 없음)"),
+            "거래일": td,
+            "전략": {
+                "매수전제": f"최근 {self.cfg['breakout_lookback_days']}거래일 내 거래량 "
+                            f"{self.cfg['volume_multiple']}배 이상 + 상승 {self.cfg['min_rise_pct']}% 이상 "
+                            f"+ 종가 > 볼린저 상단({self.cfg['bollinger']['period']},{self.cfg['bollinger']['k']})",
+                "진입": f"전일 확정 볼린저 상단 -{self.cfg['entry_depth_pct']}% 지정가",
+                "매도": f"+7/12/18/25% 래더, 고점대비 -2%(-7~12%)/-3%(+12%↑) 트레일(종가판정), "
+                        f"손절 {self.cfg['stop_loss_pct']}%",
+                "1회진입": self.cfg["budget_per_entry"], "최대보유": self.cfg["max_positions"],
+                "매수제외": (f"상폐·거래정지·관리종목·투자위험/경고, 당일 거래량 0, "
+                             f"20일 평균 거래대금 {float(self.cfg['min_avg_tr_value'])/1e8:,.0f}억 미달"),
+            },
+            "오늘": {
+                "신호수": sum(1 for r in plan if r["후보"]),
+                "매수체결": sum(1 for f in fills if f["side"] == "buy"),
+                "매도체결": sum(1 for f in fills if f["side"] == "sell"),
+                "실현손익": round(realized, 0),
+                "수수료합계": round(sum(f["fee"] for f in fills), 0),
+                "세금합계": round(sum(f["tax"] for f in fills), 0),
+            },
+            "누적": {
+                "총체결": len(all_fills),
+                "실현손익": round(realized_all, 0),
+                "가상예수금": self.virtual_cash() if self.mode == "DRY" else None,
+            },
+            "보유종목": positions,
+            "오늘체결": [{
+                "시각": f["ts"], "구분": f["side"], "종목코드": f["code"], "종목명": f["name"],
+                "수량": f["qty"], "가격": f["price"], "실현손익": f["pnl"], "사유": f["reason"],
+            } for f in fills],
+            "신호목록": plan,
+        }
+        self.journal.write_summary(payload)
+        if daily_row:
+            self.journal.row("DAILY", trade_date=td, pnl=round(realized, 0),
+                             status="요약",
+                             note=f"신호 {payload['오늘']['신호수']} · 매수 {payload['오늘']['매수체결']} · "
+                                  f"매도 {payload['오늘']['매도체결']} · 보유 {len(positions)}")
+        return payload
+
+    # ---- 한 바퀴 --------------------------------------------------------
+    def cycle(self):
+        td = self.td()
+        self.ensure_plan()
+        codes = set()
+        for r in self.store.plan_rows(td, only_qualified=True):
+            if r["status"] in ("PLANNED", "ARMED", "ORDERED"):
+                codes.add(r["code"])
+        for p in self.open_positions():
+            codes.add(p["code"])
+        if not codes:
+            self.write_reports()
+            return
+
+        api = self.ensure_api()
+        prices = {}
+        for code in sorted(codes):
+            try:
+                prices[code] = api.price(code)
+            except KisError as e:
+                self.log(f"  ! {code} 현재가 실패: {e}")
+        self._last_prices.update(prices)
+
+        self.update_extremes(prices)
+        self.check_stops(prices)
+        self.try_entries(prices)
+        self.try_add_buys(prices)
+        if self.cfg.get("intraday_exits") and not self._close_eval_done:
+            # 옵션: 래더·트레일링을 장중에도 판정 (백테스트의 S1T 근사 — 권장하지 않음)
+            self.close_evaluation(prices)
+        self.sync_live()
+
+        now_t = self.now_fn().time()
+        if now_t >= parse_hhmm(self.cfg["session"]["close_eval"]) and not self._close_eval_done:
+            self.log("종가 판정(래더·트레일링) 실행")
+            self.close_evaluation(prices)
+            self.sync_live()
+            self._close_eval_done = True
+            self.write_reports()
+        self.write_reports()
+
+    # ---- 실행 -----------------------------------------------------------
+    def run(self):
+        args = self.args
+        if args.status:
+            return self.print_status()
+
+        now = self.now_fn()
+        self.log("=" * 72)
+        _mode_name = {"LIVE": "live-paper", "REAL": "live-real"}.get(self.mode, "dry-run")
+        self.log(f"한투 모의투자 봇 v{VERSION} · 모드 {_mode_name}"
+                 f" · {now:%Y-%m-%d %H:%M}")
+        day = now.date()
+        if not is_trading_day(day, self.holidays) and not args.force:
+            self.log(f"{day} 는 주말/휴장일입니다. (테스트는 --force)")
+            return 0
+        sess = self.cfg["session"]
+        if args.check:
+            return self.run_check()
+
+        self.ensure_api(need_account=self.live_trading)
+        self.ensure_plan(refresh=args.refresh_plan)
+
+        if args.scan_only:
+            self.write_reports()
+            return 0
+
+        if args.once:
+            self.cycle()
+            payload = self.write_reports(daily_row=True)
+            self.print_summary(payload)
+            return 0
+
+        # 장중 루프
+        poll = max(5, int(self.cfg["poll_seconds"]))
+        self.log(f"장중 감시 시작 (간격 {poll}초, 종료 {sess['close']})")
+        while True:
+            now = self.now_fn()
+            if now.time() > parse_hhmm(sess["close"]):
+                break
+            try:
+                self.cycle()
+            except KisError as e:
+                self.log(f"! 사이클 오류: {e}")
+            except Exception as e:                  # 한 번의 오류로 하루를 잃지 않는다
+                self.log(f"! 예상치 못한 오류: {type(e).__name__}: {e}")
+            if args.now:
+                break
+            time.sleep(poll)
+        payload = self.write_reports(daily_row=True)
+        self.print_summary(payload)
+        self.log("오늘 장 마감 — 종료")
+        return 0
+
+    # ---- 출력 -----------------------------------------------------------
+    def run_check(self):
+        api = self.ensure_api()
+        print("\n=== 한투 모의투자 연결 점검 ===")
+        print(f"서버      : {api.base}")
+        print(f"계좌      : ********-{api.prdt or '--'}")
+        api.issue_token()
+        print("토큰 발급 : 정상")
+        q = api.price("005930")
+        print(f"현재가    : 005930 {q['name']} {comma(q['price'])}원 ({q['change_pct']:+.2f}%)")
+        bars = api.daily("005930")
+        print(f"일봉 수신 : {len(bars)}건 ({bars[0]['date']} ~ {bars[-1]['date']})" if bars else "일봉 수신: 없음")
+        if api.cano:
+            bal = api.balance()
+            print(f"예수금    : {comma(bal['cash'])}원 · 총평가 {comma(bal['total_value'])}원 "
+                  f"· 보유 {len(bal['holdings'])}종목")
+        else:
+            print("예수금    : 모의계좌번호 미설정 (dry-run은 시세만으로 동작)")
+        print(f"API 호출  : {api.call_count}회")
+        print("주문 TR   : 매수 VTTC0802U / 매도 VTTC0801U (모의투자 전용만 허용)")
+        print("※ 실제 주문은 하지 않았습니다.\n")
+        return 0
+
+    def print_summary(self, payload):
+        t = payload["오늘"]
+        print("\n" + "=" * 72)
+        print(f"요약 · {payload['거래일']} · {payload['모드']}")
+        print(f"  신호 {t['신호수']}건 · 매수 {t['매수체결']}건 · 매도 {t['매도체결']}건 "
+              f"· 실현손익 {comma(t['실현손익'])}원")
+        if payload["보유종목"]:
+            print("  보유:")
+            for p in payload["보유종목"]:
+                print(f"    {p['종목코드']} {p['종목명']} {p['수량']}주 @ {comma(p['평단가'])} "
+                      f"(현재 {comma(p['현재가'])} · {p['수익률%']:+.2f}%)")
+        print(f"  기록: {self.journal.csv_path}")
+        print(f"        {self.journal.json_path}")
+        print("=" * 72 + "\n")
+
+    def print_status(self):
+        td = self.td()
+        print(f"\n=== 모의투자 봇 상태 · {td} · {'live-paper' if self.mode=='LIVE' else ('live-real' if self.mode=='REAL' else 'dry-run')} ===")
+        plan = self.store.plan_rows(td)
+        q = [r for r in plan if r["qualified"]]
+        print(f"[계획] 후보 {len(q)}/{len(plan) or 0}종목")
+        for r in plan:
+            mark = "●" if r["qualified"] else "·"
+            extra = (f"지정가 {comma(r['limit_px'])}원 · {r['note']}" if r["qualified"]
+                     else r["note"])
+            print(f"  {mark} {r['code']} {r['name']:<12} [{r['status']}] {extra}")
+        pos = self.store.positions("OPEN")
+        print(f"[보유] {len(pos)}종목")
+        for p in pos:
+            print(f"  {p['code']} {p['name']:<12} {p['qty']}주 @ {comma(p['avg_price'])} "
+                  f"· 고점 {comma(p['peak_close'])} · 손절 {comma(p['stop_px'])} "
+                  f"· 완료단계 {p['ladder_done']}")
+        fills = self.store.fills()
+        realized = sum(f["pnl"] for f in fills if f["side"] == "sell")
+        print(f"[기록] 총체결 {len(fills)}건 · 누적 실현손익 {comma(realized)}원")
+        print(f"  DB  : {self.store.path}")
+        print(f"  CSV : {self.journal.csv_path}")
+        print(f"  JSON: {self.journal.json_path}\n")
+        return 0
+
+
+# ---------------------------------------------------------------- CLI
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(
+        description="한투 모의투자 스윙 자동매매 봇 (모의투자 전용 · 표준 라이브러리만)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="예) python kis_bot.py            # 오늘 하루 dry-run\n"
+               "    python kis_bot.py --live-paper # 실제 모의주문\n"
+               "    python kis_bot.py --check      # 연결 점검\n")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="(기본) 실제 주문 없이 신호·시뮬레이션만 기록")
+    mode.add_argument("--live-paper", action="store_true", help="실제 모의투자 주문을 낸다 (모의계좌 전용)")
+    mode.add_argument("--live-real", action="store_true", help="실제 실전투자 주문을 낸다 (실전계좌 · KIS_REAL_* 키 필요 · --confirm-real 확인 필수)")
+    p.add_argument("--confirm-real", action="store_true", help="실전 주문 위험을 확인했다 (--live-real 과 함께 필요)")
+    p.add_argument("--once", action="store_true", help="지금 한 번만 점검하고 종료")
+    p.add_argument("--scan-only", action="store_true", help="신호 판정만 하고 매매는 하지 않음")
+    p.add_argument("--status", action="store_true", help="현재 계획·보유·손익 보기")
+    p.add_argument("--check", action="store_true", help="토큰·잔고·시세 연결 점검 (주문 없음)")
+    p.add_argument("--watchlist", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                       "watchlist.json"))
+    p.add_argument("--data-dir", default=None, help="DB/CSV 저장 폴더 (기본: 스크립트 폴더)")
+    p.add_argument("--mock-base", default=None, help="로컬 모의서버 주소 (127.0.0.1만 허용, 시험용)")
+    p.add_argument("--now", default=None, help="시각 강제 (\"2026-12-16 10:05\", 시험용)")
+    p.add_argument("--force", action="store_true", help="휴장일/장외에도 강제 실행 (시험용)")
+    p.add_argument("--refresh-plan", action="store_true", help="오늘 계획을 다시 계산")
+    p.add_argument("--budget", type=int, default=None, help="1회 진입 금액 (원, 기본 200만)")
+    p.add_argument("--max-positions", type=int, default=None, help="동시 보유 최대 종목 (기본 5)")
+    p.add_argument("--interval", type=int, default=None, help="장중 감시 간격(초, 기본 30)")
+    p.add_argument("--rate-limit", type=float, default=None, help="API 호출 간격(초, 기본 0.55)")
+    p.add_argument("--intraday-exits", action="store_true",
+                   help="래더·트레일링을 장중에도 판정 (기본은 종가 판정 — 백테스트와 동일)")
+    p.add_argument("--quiet", action="store_true", help="화면 출력 최소화")
+    args = p.parse_args(argv)
+    if args.dry_run and args.live_paper:
+        p.error("--dry-run 과 --live-paper 는 함께 쓸 수 없습니다")
+    if getattr(args, "live_real", False) and not getattr(args, "confirm_real", False):
+        p.error("--live-real 은 실전 주문입니다. 위험을 확인했으면 --confirm-real 도 함께 넣어 주세요")
+    if getattr(args, "live_real", False) and (args.dry_run or args.live_paper):
+        p.error("--live-real 은 다른 모드 옵션과 함께 쓸 수 없습니다")
+    return args
+
+
+def main(argv=None):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # 윈도우 콘솔 한글
+    except (AttributeError, ValueError):
+        pass
+    args = parse_args(argv)
+    bot = Bot(args)
+    try:
+        return bot.run()
+    except KeyboardInterrupt:
+        print("\n중단했습니다.")
+        return 130
+    except KisError as e:
+        print(f"\n[오류] {e}")
+        print("  · 모의계좌 기간이 만료되었거나(한투 포털에서 모의투자 연장 필요) 키가 맞지 않을 수 있습니다.")
+        print("  · 접근토큰은 1분에 1회만 발급됩니다. 방금 여러 번 실행했다면 1분 뒤 다시 시도하세요.")
+        print("  · 연결 점검: python kis_bot.py --check")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

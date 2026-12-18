@@ -1,0 +1,207 @@
+{
+  "_설명": "대표님 EZT 관심종목 38개 (2026-12-16 기준). 종목을 넣고 빼려면 symbols 목록만 고치면 됩니다. settings 값도 여기서 조정할 수 있습니다(비우면 기본값).",
+  "_전략": "최근 5거래일 내 거래량 5배+상승 10%+볼린저 상단(10,1) 돌파 후, 전일 확정 상단 -3% 지정가 매수 / +7·12·18·25% 래더, 고점대비 -2%·-3% 트레일, 손절 -4%",
+  "symbols": [
+    {
+      "code": "059270",
+      "name": "해성에어로보틱스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "466100",
+      "name": "클로봇",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "257720",
+      "name": "실리콘투",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "310210",
+      "name": "보로노이",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "199430",
+      "name": "케이엔알시스템",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "307950",
+      "name": "현대오토에버",
+      "market": "KOSPI"
+    },
+    {
+      "code": "340570",
+      "name": "티앤엘",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "310200",
+      "name": "애니플러스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "358570",
+      "name": "지아이이노베이션",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "209640",
+      "name": "와이제이링크",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "304100",
+      "name": "솔트룩스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "123410",
+      "name": "코리아에프티",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "017800",
+      "name": "현대엘리베이터",
+      "market": "KOSPI"
+    },
+    {
+      "code": "189300",
+      "name": "인텔리안테크",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "0126Z0",
+      "name": "삼성에피스홀딩스",
+      "market": "KOSPI"
+    },
+    {
+      "code": "420610",
+      "name": "인텔리빅스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "0039P0",
+      "name": "매드업",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "471800",
+      "name": "에이엘로봇",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "160190",
+      "name": "하이젠알앤엠",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "060250",
+      "name": "NHN KCP",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "234340",
+      "name": "헥토파이낸셜",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "468670",
+      "name": "브릴스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "402030",
+      "name": "코난테크놀로지",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "042000",
+      "name": "카페24",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "394800",
+      "name": "쓰리빌리언",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "0035S0",
+      "name": "빅웨이브로보틱스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "121600",
+      "name": "나노신소재",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "058610",
+      "name": "에스피지",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "464080",
+      "name": "에스오에스랩",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "475400",
+      "name": "씨메스로보틱스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "348340",
+      "name": "뉴로메카",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "141080",
+      "name": "리가켐바이오",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "298380",
+      "name": "에이비엘바이오",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "328130",
+      "name": "루닛",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "281820",
+      "name": "케이씨텍",
+      "market": "KOSPI"
+    },
+    {
+      "code": "277810",
+      "name": "레인보우로보틱스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "030530",
+      "name": "원익홀딩스",
+      "market": "KOSDAQ"
+    },
+    {
+      "code": "294570",
+      "name": "쿠콘",
+      "market": "KOSDAQ"
+    }
+  ],
+  "settings": {
+    "budget_per_entry": 2000000,
+    "max_positions": 5,
+    "entry_depth_pct": 3.0,
+    "breakout_lookback_days": 5,
+    "volume_multiple": 5.0,
+    "min_rise_pct": 10.0,
+    "stop_loss_pct": -4.0,
+    "poll_seconds": 30,
+    "virtual_cash": 10000000
+  }
+}

@@ -1,0 +1,9736 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""한투 모의투자 봇 — 로컬 웹 대시보드
+====================================
+`open_dashboard.bat` 을 더블클릭하면 이 서버가 뜨고 기본 브라우저가 자동으로 열립니다.
+주소: http://127.0.0.1:8765  (포트가 사용 중이면 8766, 8767 … 로 자동 이동)
+
+- 표준 라이브러리만 사용합니다 (pip install 0개). Python 3.9 이상.
+- 읽는 것: trades.db / trades_dryrun.db, daily_summary*.json, logs/bot_YYYYMMDD.log, watchlist.json
+- 하는 것: 봇 시작(DRY-RUN / LIVE-PAPER)·중지·1회 점검(--once), 관심종목 추가/삭제·내보내기/가져오기,
+          일봉 차트(RSI·캔들·거래대금 3단), 수동 매수/매도
+- 하지 않는 것: 실전 계좌 접속 (모의투자 도메인 고정), 외부 접속 허용 (127.0.0.1 고정)
+
+안전 원칙
+  · 봇이 쓰는 원장(DB)은 조회할 때 읽기 전용(mode=ro)으로만 엽니다.
+  · 주문은 kis_bot.KisApi 를 그대로 써서 모의투자 TR(VTTC0802U / VTTC0801U)만 나갑니다.
+  · LIVE-PAPER 주문은 확인 문구('LIVE')가 함께 와야만 전송합니다.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "2.0.2"
+HERE = os.path.dirname(os.path.abspath(__file__))
+try:
+    import rule_engine
+except Exception:                                    # pragma: no cover - 방어용
+    rule_engine = None
+try:
+    import data_collector
+except Exception:                                    # pragma: no cover
+    data_collector = None
+try:
+    import ws_client
+except Exception:                                    # pragma: no cover
+    ws_client = None
+try:
+    import analysis_report
+except Exception:                                    # pragma: no cover
+    analysis_report = None
+KIS_BOT = os.path.join(HERE, "kis_bot.py")
+DEFAULT_PORT = 8765
+PORT_TRIES = 20
+HOST = "127.0.0.1"                 # 로컬 전용 (외부에서 접속 불가)
+MAX_BODY = 256 * 1024
+LOG_TAIL_BYTES = 200_000
+CHART_BARS = 2500                  # 차트 캐시에 담아 두는 일봉 수 (약 10년치 · 화면에서 최대 2,500봉까지 줌아웃)
+CHART_CACHE_HOURS = 6.0            # 이 시간 안의 캐시는 API를 다시 부르지 않는다
+BALANCE_MAX_AGE = 120              # 잔고 스냅샷을 '최신'으로 볼 시간(초)
+
+# ---------------------------------------------------------------- kis_bot 상수
+# 대시보드는 kis_bot.py 와 같은 폴더에 있습니다. import 해서 전략 기본값·스키마·API 를
+# 그대로 쓰되, 파일이 없어도 화면이 뜨도록 최소 기본값을 준비해 둡니다.
+try:
+    sys.path.insert(0, HERE)
+    import kis_bot as _kb
+
+    DEFAULT_SETTINGS = dict(_kb.DEFAULT_SETTINGS)
+    SCHEMA_SQL = _kb.SCHEMA
+    MIN_AVG_TR_VALUE = float(_kb.MIN_AVG_TR_VALUE)
+    PAPER_BASE = getattr(_kb, "PAPER_BASE", "https://openapivts.koreainvestment.com:29443")
+    REAL_BASE = getattr(_kb, "REAL_BASE", "https://openapi.koreainvestment.com:9443")
+    BUY_FEE = float(getattr(_kb, "BUY_FEE", 0.00015))
+    SELL_FEE = float(getattr(_kb, "SELL_FEE", 0.00015))
+    SELL_TAX = float(getattr(_kb, "SELL_TAX", 0.0020))
+    floor_tick = getattr(_kb, "floor_tick", lambda p: int(p))
+except Exception:                                   # pragma: no cover - 방어용
+    _kb = None
+    PAPER_BASE = "https://openapivts.koreainvestment.com:29443"
+    REAL_BASE = "https://openapi.koreainvestment.com:9443"
+    BUY_FEE = SELL_FEE = 0.00015
+    SELL_TAX = 0.0020
+    floor_tick = lambda p: int(p)
+    DEFAULT_SETTINGS = {
+        "budget_per_entry": 2_000_000, "max_positions": 5, "virtual_cash": 10_000_000,
+        "entry_depth_pct": 3.0, "breakout_lookback_days": 5, "volume_multiple": 5.0,
+        "min_rise_pct": 10.0, "min_avg_tr_value": 10_000_000_000, "avg_tr_days": 20,
+        "bollinger": {"period": 10, "k": 1.0}, "volume_ma": 20,
+        "stop_loss_pct": -4.0,
+        "ladder": [[7.0, 50], [12.0, 50], [18.0, 50], [25.0, 100]],
+        "trail": {"zone_low_pct": 7.0, "zone_high_pct": 12.0,
+                  "drop_low_pct": 2.0, "drop_high_pct": 3.0},
+        "session": {"open": "09:00", "entry_cutoff": "15:00",
+                    "close_eval": "15:20", "close": "15:30"},
+        "poll_seconds": 30, "rate_limit_seconds": 0.75, "no_rebuy_same_day": True,
+        "ranking": "strength",
+        "strategy_enabled": True, "budget_total": 0, "max_daily_buys": 0,
+        "daily_loss_limit_pct": 0.0, "daily_loss_limit_krw": 0,
+        "per_symbol_daily_buys": 1, "reentry_wait_minutes": 0, "reentry_wait_bars": 0,
+        "no_rebuy_after_stop": True, "order_type": "limit", "order_offset_ticks": 0,
+        "split_buys": [[0, 100]],
+    }
+    MIN_AVG_TR_VALUE = 10_000_000_000
+    SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS plan (
+    trade_date TEXT, code TEXT, name TEXT, market TEXT,
+    upper_prev REAL, limit_px REAL, qualified INTEGER,
+    breakout_date TEXT, breakout_mult REAL, breakout_ret REAL,
+    avg_tr REAL, tr_ok INTEGER,
+    note TEXT, status TEXT, odno TEXT, ordered_qty INTEGER,
+    updated_at TEXT, PRIMARY KEY (trade_date, code));
+CREATE TABLE IF NOT EXISTS positions (
+    code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL,
+    opened_date TEXT, peak_close REAL, stop_px REAL,
+    ladder_done TEXT, status TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
+    code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
+    ord_dvsn TEXT, tr_id TEXT, odno TEXT, status TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS fills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
+    code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
+    amount REAL, fee REAL, tax REAL, pnl REAL,
+    reason TEXT, odno TEXT, mode TEXT);
+CREATE TABLE IF NOT EXISTS pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, code TEXT, side TEXT,
+    qty INTEGER, expect_price REAL, odno TEXT, note TEXT);
+"""
+
+MODE_META = {
+    "dry": {"db": "trades_dryrun.db", "summary": "daily_summary_dryrun.json",
+            "label": "DRY-RUN", "desc": "주문 없음 · 시뮬레이션 기록",
+            "flag": "--dry-run", "cred": "paper", "real": False},
+    "live": {"db": "trades.db", "summary": "daily_summary.json",
+             "label": "LIVE-PAPER", "desc": "모의계좌 실제 주문",
+             "flag": "--live-paper", "cred": "paper", "real": False},
+    "real": {"db": "trades_real.db", "summary": "daily_summary_real.json",
+             "label": "LIVE-REAL", "desc": "실전계좌 실제 주문 (실제 자금)",
+             "flag": "--live-real", "cred": "real", "real": True},
+}
+
+
+def key_status():
+    """API 키 등록 상태 — 원문은 절대 내보내지 않고 '등록됨(끝 4자리)'또는 '미등록'만 돌려준다."""
+    def tail(v):
+        s = str(v or "").strip()
+        return f"등록됨(끝 4자리 {s[-4:]})" if s else "미등록"
+
+    out = {}
+    for kind in ("paper", "real"):
+        if _kb is not None and hasattr(_kb, "credentials"):
+            key, secret, account = _kb.credentials(kind)
+        else:
+            ek, es, ea = _kb.KEY_ENV[kind] if _kb is not None else (
+                ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT") if kind == "paper"
+                else ("KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET", "KIS_REAL_ACCOUNT"))
+            key = os.environ.get(ek, "").strip()
+            secret = os.environ.get(es, "").strip()
+            account = os.environ.get(ea, "").strip()
+        out[kind] = {
+            "app_key": tail(key), "app_secret": tail(secret), "account": tail(account),
+            "registered": bool(key and secret),
+        }
+    return out
+
+PLAN_STATUS = {
+    "PLANNED": "대기", "ARMED": "대기", "ORDERED": "주문중", "BOUGHT": "매수완료",
+    "BOUGHT_TODAY": "당일매수됨", "BLOCKED": "매수제외(가드)",
+    "SKIP_CASH": "예수금부족", "SKIP": "제외", "ORDER_FAIL": "주문실패",
+}
+
+MARKETS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "코스피": "KOSPI", "코스닥": "KOSDAQ"}
+STRATEGIES = {"swing": "swing", "scalp": "scalp", "스윙": "swing", "단타": "scalp"}
+CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
+ORDERBOOK_LEVELS = 10
+
+
+def normalize_symbol_strategy(value) -> str:
+    """종목 전략 구분 — 'scalp'(단타)가 아니면 전부 'swing'(기본·기존 호환)."""
+    return "scalp" if str(value or "").strip().lower() == "scalp" else "swing"
+
+
+def tick_size(price) -> int:
+    """한국 주식 호가단위 (2023 개정) — kis_bot.tick_size 와 같은 규칙."""
+    if _kb is not None and hasattr(_kb, "tick_size"):
+        return int(_kb.tick_size(price))
+    p = float(price or 0)
+    if p < 2_000:
+        return 1
+    if p < 5_000:
+        return 5
+    if p < 20_000:
+        return 10
+    if p < 50_000:
+        return 50
+    if p < 200_000:
+        return 100
+    if p < 500_000:
+        return 500
+    return 1_000
+
+
+def _book_qty(code, side, level, price, levels=ORDERBOOK_LEVELS):
+    """생성 호가 잔량 — 종목·단계별로 고정된 그럴듯한 수량 (난수 아님)."""
+    seed = hashlib.sha1(f"{code}:{side}:{level}".encode("utf-8")).hexdigest()
+    v = int(seed[:6], 16) % 1000
+    scale = 1.6 if price < 5_000 else (1.15 if price < 20_000 else 0.8)
+    qty = int((40 + v * 1.8) * scale * (1.0 + max(0, levels - level) * 0.04))
+    return max(1, qty)
+
+
+def generate_orderbook(code, base_price, name="", prev_close=None, change_pct=None,
+                       levels=ORDERBOOK_LEVELS):
+    """현재가 기준 거래소 호가단위로 N단계 매도·매수 호가를 안전하게 만든다.
+
+    DRY-RUN 이거나 한투 호가 조회가 실패했을 때 쓰는 참고용 생성 호가.
+    asks[0] 이 가장 낮은 매도호가(1호가), bids[0] 이 가장 높은 매수호가(1호가).
+    """
+    base = float(base_price or 0)
+    if base <= 0:
+        return None
+    mid = int(floor_tick(base) or 0)
+    if mid <= 0:
+        mid = int(base)
+    tick = tick_size(mid)
+    ask1 = mid + tick
+    bid1 = mid
+    asks, bids = [], []
+    p = ask1
+    for i in range(1, levels + 1):
+        asks.append({"level": i, "price": int(p), "qty": _book_qty(code, "ask", i, p, levels)})
+        p += tick_size(p)
+    p = bid1
+    for i in range(1, levels + 1):
+        price = max(1, int(p))
+        bids.append({"level": i, "price": price, "qty": _book_qty(code, "bid", i, price, levels)})
+        p = price - tick_size(max(1, price - 1))
+    return {
+        "ok": True, "code": code, "name": name or "",
+        "price": int(round(base)), "prev_close": prev_close, "change_pct": change_pct,
+        "time": datetime.now().strftime("%H:%M:%S"),
+        "source": "generated", "source_label": "현재가 기준 생성 호가",
+        "note": "실제 호가가 아닌 참고용 생성 호가입니다",
+        "asks": asks, "bids": bids,
+        "total_ask": sum(x["qty"] for x in asks),
+        "total_bid": sum(x["qty"] for x in bids),
+    }
+
+
+class MarketUnavailable(RuntimeError):
+    """키가 없거나 API 호출이 실패한 경우 (화면에는 안내 문구로 표시)."""
+
+
+# ---------------------------------------------------------------- 공용 유틸
+def now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _int(v, default=0):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return default
+
+
+def _float(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json_atomic(path, data):
+    """임시 파일에 쓴 뒤 교체 — 쓰는 도중 전원이 꺼져도 파일이 깨지지 않게."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def tail_text(path, max_bytes=LOG_TAIL_BYTES):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+# ---------------------------------------------------------------- 지표 계산
+def sma(xs, n):
+    out, run = [None] * len(xs), 0.0
+    for i, x in enumerate(xs):
+        run += x
+        if i >= n:
+            run -= xs[i - n]
+        if i >= n - 1:
+            out[i] = run / n
+    return out
+
+
+def stdev_pop(xs, n):
+    out = [None] * len(xs)
+    for i in range(n - 1, len(xs)):
+        win = xs[i - n + 1:i + 1]
+        m = sum(win) / n
+        out[i] = (sum((v - m) ** 2 for v in win) / n) ** 0.5
+    return out
+
+
+def bollinger(closes, n=10, k=1.0):
+    mid = sma(closes, n)
+    sd = stdev_pop(closes, n)
+    up = [None if mid[i] is None or sd[i] is None else mid[i] + k * sd[i] for i in range(len(closes))]
+    lo = [None if mid[i] is None or sd[i] is None else mid[i] - k * sd[i] for i in range(len(closes))]
+    return up, lo
+
+
+def vwma(closes, vols, n=50):
+    out = [None] * len(closes)
+    pv, vv = 0.0, 0.0
+    for i in range(len(closes)):
+        pv += closes[i] * vols[i]
+        vv += vols[i]
+        if i >= n:
+            pv -= closes[i - n] * vols[i - n]
+            vv -= vols[i - n]
+        if i >= n - 1 and vv > 0:
+            out[i] = pv / vv
+    return out
+
+
+def rsi(closes, n=14):
+    """Wilder RSI. 값이 계산되지 않는 앞 구간은 None."""
+    out = [None] * len(closes)
+    if len(closes) <= n:
+        return out
+    gain = loss = 0.0
+    for i in range(1, n + 1):
+        d = closes[i] - closes[i - 1]
+        gain += max(d, 0.0)
+        loss += max(-d, 0.0)
+    ag, al = gain / n, loss / n
+    out[n] = 100.0 if al == 0 else 100.0 - 100.0 / (1 + ag / al)
+    for i in range(n + 1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        ag = (ag * (n - 1) + max(d, 0.0)) / n
+        al = (al * (n - 1) + max(-d, 0.0)) / n
+        out[i] = 100.0 if al == 0 else 100.0 - 100.0 / (1 + ag / al)
+    return out
+
+
+def compute_indicators(bars, settings):
+    closes = [b["c"] for b in bars]
+    vols = [b["v"] for b in bars]
+    trs = [b.get("t") or b["c"] * b["v"] for b in bars]
+    vol_ma_n = _int(settings.get("volume_ma"), 20)
+    bb_cfg = settings.get("bollinger") or {"period": 10, "k": 1.0}
+    bb_up, bb_lo = bollinger(closes, _int(bb_cfg.get("period"), 10), _float(bb_cfg.get("k"), 1.0))
+    return {
+        "ma5": sma(closes, 5),
+        "ma20": sma(closes, 20),
+        "ma60": sma(closes, 60),
+        "bb_up": bb_up, "bb_lo": bb_lo,
+        "vol_ma20": sma(vols, vol_ma_n),
+        "vwma50": vwma(closes, vols, 50),
+        "rsi": rsi(closes, 14),
+        "tr_ma20": sma(trs, 20),
+    }
+
+
+# ---------------------------------------------------------------- 관심종목 파일
+def load_watchlist_doc(path):
+    """watchlist.json 을 (문서, 오류) 로 돌려준다. 원본 키(_설명 등)를 보존한다."""
+    if not os.path.exists(path):
+        return {"symbols": [], "settings": {}}, "관심종목 파일이 없습니다: " + path
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return {"symbols": [], "settings": {}}, f"관심종목 파일을 읽지 못했습니다: {e}"
+    if isinstance(data, list):
+        data = {"symbols": data}
+    if not isinstance(data, dict):
+        return {"symbols": [], "settings": {}}, "관심종목 파일 형식이 올바르지 않습니다"
+    return data, None
+
+
+def normalize_symbols(doc):
+    out = []
+    for s in (doc.get("symbols") or []):
+        if isinstance(s, str):
+            out.append({"code": s.strip(), "name": "", "market": "", "strategy": "swing"})
+        elif isinstance(s, dict) and s.get("code"):
+            out.append({"code": str(s["code"]).strip(),
+                        "name": str(s.get("name") or ""),
+                        "market": str(s.get("market") or ""),
+                        "strategy": normalize_symbol_strategy(s.get("strategy"))})
+    return out
+
+
+def validate_symbol(code, name, market, strategy=None):
+    """추가할 종목을 검사해 (정규화된 값, 오류문구) 로 돌려준다."""
+    code = (code or "").strip().upper()
+    if code.isdigit() and len(code) < 6:
+        code = code.zfill(6)
+    if not CODE_RE.match(code):
+        return None, "종목코드는 영문·숫자 6자리여야 합니다 (예: 005930)."
+    name = (name or "").strip()
+    if len(name) > 40:
+        return None, "종목명은 40자 이내로 적어 주세요."
+    if re.search(r"[\x00-\x1f]", name):
+        return None, "종목명에 쓸 수 없는 문자가 있습니다."
+    m = MARKETS.get((market or "").strip().upper()) or MARKETS.get((market or "").strip())
+    if not m:
+        return None, "시장은 KOSPI 또는 KOSDAQ 중에서 골라 주세요."
+    strat_raw = ("" if strategy is None else str(strategy)).strip().lower()
+    if strat_raw in ("", "swing", "스윙"):
+        strat = "swing"
+    elif strat_raw in ("scalp", "단타"):
+        strat = "scalp"
+    else:
+        return None, "전략은 swing(스윙) 또는 scalp(단타) 중에서 골라 주세요."
+    return {"code": code, "name": name, "market": m, "strategy": strat}, None
+
+
+def save_symbols(path, doc, symbols):
+    """symbols 만 바꿔 저장한다. 직전 내용은 watchlist.json.backup.json 에 남긴다."""
+    new_doc = dict(doc)
+    new_doc["symbols"] = symbols
+    if os.path.exists(path):
+        try:
+            shutil.copyfile(path, path + ".backup.json")
+        except OSError:
+            pass
+    write_json_atomic(path, new_doc)
+    return new_doc
+
+
+# ---------------------------------------------------------------- DB 읽기/쓰기
+def db_path_for(data_dir, mode):
+    return os.path.join(data_dir, MODE_META[mode]["db"])
+
+
+def db_uri(path):
+    """공백·한글 경로도 안전하게 읽기 전용 URI 로 만든다."""
+    p = os.path.abspath(path).replace("\\", "/")
+    return "file:" + urllib.parse.quote(p, safe="/:")
+
+
+def query(db_file, sql, args=()):
+    """읽기 전용 조회. DB/테이블이 없으면 None."""
+    if not os.path.exists(db_file):
+        return None
+    try:
+        con = sqlite3.connect(db_uri(db_file), uri=True, timeout=3.0)
+    except sqlite3.Error:
+        return None
+    try:
+        con.row_factory = sqlite3.Row
+        return [dict(r) for r in con.execute(sql, args)]
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def ladder_flags(raw, count):
+    try:
+        done = json.loads(raw or "[]")
+        if not isinstance(done, list):
+            done = []
+    except (ValueError, TypeError):
+        done = []
+    done = [_int(x, -1) for x in done]
+    return [i in done for i in range(count)]
+
+
+def block_reasons_from_log(text):
+    """로그의 `⊘ 매수제외 000000 이름: 사유` 줄에서 종목별 차단 사유를 모은다."""
+    out = {}
+    for line in text.splitlines():
+        m = re.search(r"매수제외\s+(\d{6})\s+[^:]*:\s*(.+)$", line)
+        if m:
+            out[m.group(1)] = m.group(2).strip()
+    return out
+
+
+def resolved_settings(doc):
+    base = dict(DEFAULT_SETTINGS)
+    over = doc.get("settings") if isinstance(doc.get("settings"), dict) else {}
+    if _kb is not None and hasattr(_kb, "_merge"):
+        return _kb._merge(base, over or {})
+    base.update(over or {})
+    return base
+
+
+# ---------------------------------------------------------------- 설정·전략 모델
+SETTING_SPEC = {
+    "budget_per_entry": {"label": "1회 진입금액", "unit": "원", "type": "int",
+                         "min": 100_000, "max": 100_000_000, "step": 100_000},
+    "max_positions": {"label": "최대 보유종목 수", "unit": "종목", "type": "int",
+                      "min": 1, "max": 20, "step": 1},
+    "daily_loss_limit_pct": {"label": "일일 손실 한도", "unit": "%", "type": "float",
+                             "min": 0, "max": 50, "step": 0.5},
+    "daily_loss_limit_krw": {"label": "계좌 전체 일일 최대손실 한도", "unit": "원", "type": "int",
+                             "min": 0, "max": 2_000_000_000, "step": 100_000},
+    "per_symbol_daily_buys": {"label": "종목당 일일 최대 매수 횟수", "unit": "회", "type": "int",
+                              "min": 0, "max": 20, "step": 1},
+    "reentry_wait_minutes": {"label": "매도 후 대기 시간", "unit": "분", "type": "int",
+                             "min": 0, "max": 1440, "step": 5},
+    "reentry_wait_bars": {"label": "매도 후 경과 캔들", "unit": "봉", "type": "int",
+                          "min": 0, "max": 500, "step": 1},
+    "order_offset_ticks": {"label": "호가 오프셋", "unit": "호가", "type": "int",
+                           "min": -1000, "max": 1000, "step": 1},
+    "budget_total": {"label": "전략 총 매수 최대금액", "unit": "원", "type": "int",
+                     "min": 0, "max": 2_000_000_000, "step": 1_000_000},
+    "max_daily_buys": {"label": "일일 최대 매수 횟수", "unit": "회", "type": "int",
+                       "min": 0, "max": 100, "step": 1},
+    "breakout_lookback_days": {"label": "돌파 확인 일수", "unit": "일", "type": "int",
+                               "min": 1, "max": 30, "step": 1},
+    "volume_multiple": {"label": "거래량 배수", "unit": "배", "type": "float",
+                        "min": 1, "max": 50, "step": 0.5},
+    "min_rise_pct": {"label": "돌파 상승률", "unit": "%", "type": "float",
+                     "min": 1, "max": 100, "step": 0.5},
+    "bollinger_period": {"label": "볼린저 기간", "unit": "봉", "type": "int",
+                         "min": 2, "max": 60, "step": 1},
+    "bollinger_k": {"label": "볼린저 승수", "unit": "σ", "type": "float",
+                    "min": 0.5, "max": 5, "step": 0.1},
+    "entry_depth_pct": {"label": "진입 지정가 할인율", "unit": "%", "type": "float",
+                        "min": 0, "max": 20, "step": 0.5},
+    "min_avg_tr_value": {"label": "평균 거래대금 하한", "unit": "원", "type": "int",
+                         "min": 100_000_000, "max": 10_000_000_000_000, "step": 100_000_000},
+    "stop_loss_pct": {"label": "손절선", "unit": "%", "type": "float",
+                      "min": -50, "max": -1, "step": 0.5},
+    "poll_seconds": {"label": "감시 간격", "unit": "초", "type": "int",
+                     "min": 5, "max": 600, "step": 5},
+    "virtual_cash": {"label": "DRY 가상예수금", "unit": "원", "type": "int",
+                     "min": 1_000_000, "max": 1_000_000_000, "step": 1_000_000},
+    "rsi_min": {"label": "RSI 최소", "unit": "", "type": "float", "min": 0, "max": 100, "step": 1},
+    "rsi_max": {"label": "RSI 최대", "unit": "", "type": "float", "min": 0, "max": 100, "step": 1},
+    "max_hold_days": {"label": "최대 보유일수", "unit": "일", "type": "int", "min": 0, "max": 250, "step": 1},
+    "add_buy_drop_pct": {"label": "추가매수 기준 하락", "unit": "%", "type": "float", "min": 0, "max": 50, "step": 0.5},
+    "add_buy_max": {"label": "추가매수 최대 횟수", "unit": "회", "type": "int", "min": 0, "max": 20, "step": 1},
+    "peak_drop_exit_pct": {"label": "고점대비 청산", "unit": "%", "type": "float", "min": 0, "max": 50, "step": 0.5},
+    "low_rebound_exit_pct": {"label": "최저점대비 반등 청산", "unit": "%", "type": "float", "min": 0, "max": 50, "step": 0.5},
+    "foreign_days": {"label": "외국인 순매수 기간", "unit": "일", "type": "int", "min": 1, "max": 20, "step": 1},
+    "inst_days": {"label": "기관 순매수 기간", "unit": "일", "type": "int", "min": 1, "max": 20, "step": 1},
+    "max_consecutive_losses": {"label": "연속 손실 제한", "unit": "회", "type": "int", "min": 0, "max": 20, "step": 1},
+}
+
+
+def _coerce(key, raw, errors):
+    spec = SETTING_SPEC[key]
+    if isinstance(raw, str):
+        raw = raw.replace(",", "").strip()
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        errors.append(f"{spec['label']}: 숫자로 적어 주세요.")
+        return None
+    v = int(round(v)) if spec["type"] == "int" else round(v, 4)
+    if v < spec["min"] or v > spec["max"]:
+        errors.append(f"{spec['label']}: {spec['min']:,}~{spec['max']:,}{spec['unit']} 사이로 넣어 주세요.")
+        return None
+    return v
+
+
+def default_groups():
+    return [{"id": "swing", "label": "스윙"}, {"id": "scalp", "label": "단타"}]
+
+
+def normalize_groups(raw):
+    """전략 그룹 탭 목록 [{id,label}] 검증·정규화 (최소 1개)."""
+    if not isinstance(raw, list) or not raw:
+        return default_groups(), ["전략 그룹은 최소 1개가 필요합니다."]
+    out, errs, seen = [], [], set()
+    for i, g in enumerate(raw, 1):
+        if not isinstance(g, dict):
+            errs.append(f"{i}번째 그룹 형식이 올바르지 않습니다.")
+            continue
+        gid = str(g.get("id") or "").strip().lower()
+        label = str(g.get("label") or "").strip()[:12]
+        if not re.fullmatch(r"[a-z0-9_]{1,20}", gid):
+            errs.append(f"{i}번째 그룹 id 가 올바르지 않습니다 (영문 소문자·숫자·_ 1~20자).")
+            continue
+        if gid in seen:
+            errs.append(f"그룹 id '{gid}'가 중복됩니다.")
+            continue
+        if not label:
+            errs.append(f"{i}번째 그룹 이름이 비어 있습니다.")
+            continue
+        if len(raw) > 8:
+            errs.append("전략 그룹은 최대 8개까지 만들 수 있습니다.")
+            break
+        seen.add(gid)
+        out.append({"id": gid, "label": label})
+    if not out:
+        return default_groups(), errs or ["전략 그룹은 최소 1개가 필요합니다."]
+    return out, errs
+
+
+def strategy_groups_from(settings):
+    raw = (settings or {}).get("strategy_groups")
+    if isinstance(raw, list) and raw:
+        clean, errs = normalize_groups(raw)
+        if not errs:
+            return clean
+        if clean:
+            return clean
+    return default_groups()
+
+
+def safe_rules(raw):
+    if rule_engine is None:
+        return {"buy": {"rows": []}, "sell": {"rows": []}}
+    try:
+        return rule_engine.normalize_rules(raw, strict=False)
+    except Exception:
+        return rule_engine.default_rules()
+
+
+def safe_schedule(raw):
+    if data_collector is not None:
+        return data_collector.normalize_schedule(raw)
+    d = {"enabled": False, "time": "15:45", "scope": "watchlist"}
+    if isinstance(raw, dict):
+        d.update({k: raw[k] for k in d if k in raw})
+    return d
+
+
+def apply_settings_patch(settings, patch):
+    """대시보드에서 온 평면 dict 를 검증해 settings 에 적용한다. (새 settings, 오류목록)"""
+    out = json.loads(json.dumps(settings, ensure_ascii=False))   # 깊은 복사
+    errs = []
+    for key in ("budget_per_entry", "max_positions", "daily_loss_limit_pct", "budget_total",
+                "daily_loss_limit_krw", "per_symbol_daily_buys",
+                "reentry_wait_minutes", "reentry_wait_bars", "order_offset_ticks",
+                "max_daily_buys", "breakout_lookback_days", "volume_multiple", "min_rise_pct",
+                "entry_depth_pct", "min_avg_tr_value", "stop_loss_pct", "poll_seconds",
+                "virtual_cash", "rsi_min", "rsi_max", "max_hold_days", "add_buy_drop_pct",
+                "add_buy_max", "peak_drop_exit_pct", "low_rebound_exit_pct",
+                "foreign_days", "inst_days", "max_consecutive_losses"):
+        if key in patch and patch[key] is not None and patch[key] != "":
+            v = _coerce(key, patch[key], errs)
+            if v is not None:
+                out[key] = v
+    if patch.get("bollinger_period") not in (None, "") or patch.get("bollinger_k") not in (None, ""):
+        bb = dict(out.get("bollinger") or {"period": 10, "k": 1.0})
+        if patch.get("bollinger_period") not in (None, ""):
+            v = _coerce("bollinger_period", patch["bollinger_period"], errs)
+            if v is not None:
+                bb["period"] = v
+        if patch.get("bollinger_k") not in (None, ""):
+            v = _coerce("bollinger_k", patch["bollinger_k"], errs)
+            if v is not None:
+                bb["k"] = v
+        out["bollinger"] = bb
+
+    if "ladder" in patch and patch["ladder"] is not None:
+        rows = patch["ladder"]
+        if not isinstance(rows, list) or len(rows) != 4:
+            errs.append("익절 래더는 4단계로 넣어 주세요.")
+        else:
+            clean, prev = [], 0.0
+            for i, row in enumerate(rows, 1):
+                try:
+                    lvl = float(row[0]); frac = float(row[1])
+                except (TypeError, ValueError, IndexError):
+                    errs.append(f"익절 {i}단계: 목표%와 비중%를 숫자로 넣어 주세요.")
+                    break
+                if not (1 <= lvl <= 500):
+                    errs.append(f"익절 {i}단계 목표는 1~500% 사이여야 합니다.")
+                if not (1 <= frac <= 100):
+                    errs.append(f"익절 {i}단계 비중은 1~100% 사이여야 합니다.")
+                if lvl <= prev:
+                    errs.append(f"익절 {i}단계 목표는 앞 단계보다 커야 합니다.")
+                prev = lvl
+                clean.append([round(lvl, 2), round(frac, 2)])
+            if len(clean) == 4:
+                out["ladder"] = clean
+
+    if "trail" in patch and isinstance(patch["trail"], dict):
+        tr = dict(out.get("trail") or {})
+        for k, lo, hi in (("zone_low_pct", 1, 90), ("zone_high_pct", 1, 200),
+                          ("drop_low_pct", 0.5, 20), ("drop_high_pct", 0.5, 20)):
+            if k in patch["trail"] and patch["trail"][k] not in (None, ""):
+                try:
+                    v = float(patch["trail"][k])
+                except (TypeError, ValueError):
+                    errs.append("트레일링 값은 숫자로 넣어 주세요.")
+                    continue
+                if not (lo <= v <= hi):
+                    errs.append(f"트레일링 값은 {lo}~{hi}% 사이여야 합니다.")
+                    continue
+                tr[k] = round(v, 2)
+        if tr.get("zone_high_pct", 0) <= tr.get("zone_low_pct", 0):
+            errs.append("트레일링 구간 경계는 시작 수익률보다 커야 합니다.")
+        out["trail"] = tr
+
+    for flag in ("ma_align", "above_ma20", "foreign_buy_on", "inst_buy_on", "both_buy_on",
+                 "index_above_ma20", "index_up_today", "no_rebuy_after_stop"):
+        if flag in patch:
+            out[flag] = bool(patch[flag])
+    if "close_at_close" in patch:
+        out["close_at_close"] = bool(patch["close_at_close"])
+    if "split_buys" in patch and patch["split_buys"] is not None:
+        out["split_buys"] = safe_splits(patch["split_buys"])
+    if patch.get("order_type") not in (None, ""):
+        ot = str(patch["order_type"]).strip().lower()
+        if ot in ("limit", "market"):
+            out["order_type"] = ot
+        else:
+            errs.append("주문 호가 방식은 지정가(limit) 또는 시장가(market) 중 하나입니다.")
+    # ---- v2: 데이터 수집 스케줄 / 조건식(JSON) / 전략 그룹 탭
+    if "collect_schedule" in patch and patch["collect_schedule"] is not None:
+        raw = patch["collect_schedule"]
+        if not isinstance(raw, dict):
+            errs.append("수집 스케줄 형식이 올바르지 않습니다.")
+        else:
+            sc = safe_schedule(raw)
+            t = str(raw.get("time") if raw.get("time") is not None else sc["time"]).strip()
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+                errs.append("수집 시각은 HH:MM (예: 15:45) 형식이어야 합니다.")
+            else:
+                sc["time"] = t
+            if str(raw.get("scope") or sc["scope"]).strip().lower() not in ("watchlist", "all"):
+                errs.append("수집 범위는 watchlist 또는 all 이어야 합니다.")
+            out["collect_schedule"] = sc
+    if "rule_conditions" in patch and patch["rule_conditions"] is not None:
+        if rule_engine is None:
+            errs.append("rule_engine.py 를 찾지 못해 조건식을 저장할 수 없습니다.")
+        else:
+            try:
+                out["rule_conditions"] = rule_engine.normalize_rules(patch["rule_conditions"], strict=True)
+            except ValueError as e:
+                errs.append(f"조건식: {e}")
+    if "strategy_groups" in patch and patch["strategy_groups"] is not None:
+        clean, gerrs = normalize_groups(patch["strategy_groups"])
+        errs.extend(gerrs)
+        if clean:
+            out["strategy_groups"] = clean
+    return out, errs
+
+
+# ---------------------------------------------------------------- 전략
+STRATEGY_PARAM_KEYS = ("breakout_lookback_days", "volume_multiple", "min_rise_pct",
+                       "entry_depth_pct", "min_avg_tr_value", "stop_loss_pct")
+SESSIONS = ("09:00", "15:00")
+
+
+def build_splits(count, gap, direction):
+    """주문 횟수·가격 간격·배치 방향 → 분할 매수 단계 [[오프셋%, 비중%], ...]."""
+    n = max(1, min(5, _int(count, 1)))
+    g = max(0.0, min(10.0, _float(gap, 0.0)))
+    both = str(direction or "down").strip().lower() == "both"
+    if n == 1 or g <= 0:
+        return [[0.0, 100.0]]
+    offs = [0.0]
+    for i in range(1, n):
+        if both:
+            step = (i + 1) // 2
+            offs.append(round(g * step * (-1 if i % 2 else 1), 2))
+        else:
+            offs.append(round(-g * i, 2))
+    w = round(100.0 / n, 2)
+    out = [[off, w] for off in offs]
+    out[-1][1] = round(100.0 - w * (n - 1), 2)
+    return out
+
+
+def safe_splits(raw):
+    """멀티 분할 매수 단계 [[오프셋%, 비중%], ...] 검증 — 1~4단계, 비중 합 100으로 정규화."""
+    out = []
+    if isinstance(raw, list):
+        for row in raw[:4]:
+            try:
+                off, w = float(row[0]), float(row[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            off = max(-20.0, min(20.0, off))
+            w = max(0.0, min(100.0, w))
+            if w > 0:
+                out.append([round(off, 2), round(w, 2)])
+    if not out:
+        return [[0.0, 100.0]]
+    tot = sum(w for _, w in out) or 100.0
+    out = [[off, round(w * 100.0 / tot, 2)] for off, w in out]
+    return out
+
+
+def default_params(settings=None):
+    s = settings or DEFAULT_SETTINGS
+    bb = s.get("bollinger") or {"period": 10, "k": 1.0}
+    return {
+        "breakout_lookback_days": _int(s.get("breakout_lookback_days"), 5),
+        "volume_multiple": _float(s.get("volume_multiple"), 5.0),
+        "min_rise_pct": _float(s.get("min_rise_pct"), 10.0),
+        "bollinger_period": _int(bb.get("period"), 10),
+        "bollinger_k": _float(bb.get("k"), 1.0),
+        "entry_depth_pct": _float(s.get("entry_depth_pct"), 3.0),
+        "min_avg_tr_value": _float(s.get("min_avg_tr_value"), MIN_AVG_TR_VALUE),
+        "ladder": [[_float(a), _float(b)] for a, b in (s.get("ladder") or DEFAULT_SETTINGS["ladder"])],
+        "trail": dict(s.get("trail") or DEFAULT_SETTINGS["trail"]),
+        "stop_loss_pct": _float(s.get("stop_loss_pct"), -4.0),
+        "close_at_close": bool(s.get("close_at_close", False)),
+        "max_hold_days": _int(s.get("max_hold_days"), 0),
+        "add_buy_drop_pct": _float(s.get("add_buy_drop_pct"), 0.0),
+        "add_buy_max": _int(s.get("add_buy_max"), 0),
+        "no_rebuy_after_stop": bool(s.get("no_rebuy_after_stop", True)),
+        "reentry_wait_minutes": _int(s.get("reentry_wait_minutes"), 0),
+        "reentry_wait_bars": _int(s.get("reentry_wait_bars"), 0),
+        "order_type": "market" if str(s.get("order_type") or "").lower() == "market" else "limit",
+        "order_offset_ticks": max(-1000, min(1000, _int(s.get("order_offset_ticks"), 0))),
+        "split_unit": "tick" if str(s.get("split_unit") or "").lower() == "tick" else "pct",
+        "split_buys": safe_splits(s.get("split_buys")),
+        "split_count": max(1, min(5, _int(s.get("split_count"), 1))),
+        "split_gap_pct": max(0.0, min(10.0, _float(s.get("split_gap_pct"), 0.0))),
+        "split_dir": "both" if str(s.get("split_dir") or "").lower() == "both" else "down",
+        "peak_drop_exit_pct": _float(s.get("peak_drop_exit_pct"), 0.0),
+        "low_rebound_exit_pct": _float(s.get("low_rebound_exit_pct"), 0.0),
+        "ma_align": bool(s.get("ma_align", False)),
+        "above_ma20": bool(s.get("above_ma20", False)),
+        "rsi_min": _float(s.get("rsi_min"), 0.0),
+        "rsi_max": _float(s.get("rsi_max"), 100.0),
+        "foreign_buy_on": bool(s.get("foreign_buy_on", False)),
+        "foreign_days": _int(s.get("foreign_days"), 3),
+        "inst_buy_on": bool(s.get("inst_buy_on", False)),
+        "inst_days": _int(s.get("inst_days"), 3),
+        "both_buy_on": bool(s.get("both_buy_on", False)),
+        "max_consecutive_losses": _int(s.get("max_consecutive_losses"), 0),
+        "index_above_ma20": bool(s.get("index_above_ma20", False)),
+        "index_up_today": bool(s.get("index_up_today", False)),
+        "timeframe": "D",
+        "vwma_on": False,
+        "vwma_period": 50,
+    }
+
+
+def swing_strategy(settings):
+    sess = settings.get("session") or DEFAULT_SETTINGS["session"]
+    return {
+        "id": "swing_breakout", "name": "스윙 확정돌파", "supported": True,
+        "enabled": bool(settings.get("strategy_enabled", True)),
+        "side": "buy", "group": "swing",
+        "budget_total": _int(settings.get("budget_total"), 0) or 8_000_000,
+        "budget_per_symbol": _int(settings.get("budget_per_entry"), 2_000_000),
+        "max_daily_buys": _int(settings.get("max_daily_buys"), 0) or 3,
+        "max_positions": _int(settings.get("max_positions"), 5),
+        "daily_loss_limit_pct": _float(settings.get("daily_loss_limit_pct"), 0.0),
+        "per_symbol_daily_buys": _int(settings.get("per_symbol_daily_buys"), 1),
+        "session_start": sess.get("open", "09:00"),
+        "session_end": sess.get("entry_cutoff", "15:00"),
+        "params": default_params(settings),
+    }
+
+
+def default_scalp():
+    return {
+        "id": "scalp_v2", "name": "단타 v2", "supported": False, "enabled": False,
+        "side": "buy", "group": "scalp",
+        "budget_total": 2_000_000, "budget_per_symbol": 300_000, "max_daily_buys": 10,
+        "max_positions": 3, "session_start": "09:05", "session_end": "10:00",
+        "daily_loss_limit_pct": 0.0, "per_symbol_daily_buys": 1,
+        "params": {"breakout_lookback_days": 1, "volume_multiple": 3.0, "min_rise_pct": 5.0,
+                   "bollinger_period": 10, "bollinger_k": 1.0, "entry_depth_pct": 1.0,
+                   "min_avg_tr_value": 5_000_000_000, "stop_loss_pct": -2.0,
+                   "ladder": [[3.0, 50], [5.0, 50], [8.0, 100], [10.0, 100]],
+                   "trail": {"zone_low_pct": 3.0, "zone_high_pct": 5.0,
+                             "drop_low_pct": 1.0, "drop_high_pct": 1.5},
+                   "close_at_close": True},
+    }
+
+
+def default_sell_strategy(group):
+    g = "scalp" if group == "scalp" else "swing"
+    base = default_scalp() if g == "scalp" else swing_strategy(DEFAULT_SETTINGS)
+    st = json.loads(json.dumps(base, ensure_ascii=False))
+    st.update({"id": "scalp_sell" if g == "scalp" else "swing_sell",
+               "name": "단타 매도 규칙" if g == "scalp" else "스윙 매도 규칙",
+               "supported": False, "enabled": True, "side": "sell", "group": g})
+    return st
+
+
+def strat_group_of(s):
+    g = str((s or {}).get("group") or "").strip().lower()
+    if g and re.fullmatch(r"[a-z0-9_]{1,20}", g):
+        return g
+    sid = str((s or {}).get("id") or "")
+    nm = str((s or {}).get("name") or "")
+    return "scalp" if (sid.startswith("scalp") or "단타" in nm) else "swing"
+
+
+def normalize_strategy(s):
+    sid = str(s.get("id") or "")
+    grp = strat_group_of(s)
+    base = default_scalp() if grp == "scalp" else swing_strategy(DEFAULT_SETTINGS)
+    out = dict(base)
+    out["id"] = sid
+    out["name"] = str(s.get("name") or base.get("name") or "새 전략")[:30]
+    out["supported"] = bool(s.get("supported", base.get("supported", False)))
+    out["enabled"] = bool(s.get("enabled", base.get("enabled", False)))
+    out["side"] = "sell" if str(s.get("side") or "").strip().lower() == "sell" else "buy"
+    out["group"] = grp
+    for k in ("budget_total", "budget_per_symbol", "max_daily_buys", "max_positions"):
+        out[k] = _int(s.get(k), base.get(k, 0))
+    out["daily_loss_limit_pct"] = round(_float(s.get("daily_loss_limit_pct"), base.get("daily_loss_limit_pct", 0.0)), 2)
+    out["per_symbol_daily_buys"] = _int(s.get("per_symbol_daily_buys"), base.get("per_symbol_daily_buys", 1))
+    for k in ("session_start", "session_end"):
+        v = str(s.get(k) or base.get(k))
+        out[k] = v if re.fullmatch(r"[0-2]\d:[0-5]\d", v) else base.get(k)
+    params = default_params()
+    params.update(base.get("params") or {})
+    inc = s.get("params") if isinstance(s.get("params"), dict) else {}
+    params.update({k: inc[k] for k in inc if k in params})
+    params["order_type"] = "market" if str(params.get("order_type") or "").lower() == "market" else "limit"
+    params["order_offset_ticks"] = max(-5, min(5, _int(params.get("order_offset_ticks"), 0)))
+    params["reentry_wait_minutes"] = max(0, _int(params.get("reentry_wait_minutes"), 0))
+    params["reentry_wait_bars"] = max(0, _int(params.get("reentry_wait_bars"), 0))
+    params["no_rebuy_after_stop"] = bool(params.get("no_rebuy_after_stop", True))
+    params["split_buys"] = build_splits(params.get("split_count"), params.get("split_gap_pct"), params.get("split_dir"))
+    params["split_count"] = max(1, min(5, _int(params.get("split_count"), 1)))
+    params["split_gap_pct"] = max(0.0, min(10.0, _float(params.get("split_gap_pct"), 0.0)))
+    params["split_dir"] = "both" if str(params.get("split_dir") or "").lower() == "both" else "down"
+    params["split_unit"] = "tick" if str(params.get("split_unit") or "").lower() == "tick" else "pct"
+    out["params"] = params
+    return out
+
+
+def strategies_from_doc(doc, settings):
+    stored = [s for s in (doc.get("strategies") or []) if isinstance(s, dict) and s.get("id")]
+    groups = strategy_groups_from(settings)
+    gids = [g["id"] for g in groups]
+    has_side = any(isinstance(s.get("side"), str) and s.get("side") for s in stored)
+    if stored and has_side:
+        # v2 이후: 저장된 전략 목록을 그대로 존중 (카드 삭제·순서·그룹 이동이 그대로 유지)
+        out = [normalize_strategy(s) for s in stored]
+        return [x for x in out if x["group"] in gids]
+    # 초기 상태/구버전(v1) 저장본: 기본 세트(스윙·단타 · 매수/매도) 위에 저장된 전략을 얹는다
+    out = []
+    if "swing" in gids:
+        out.append(swing_strategy(settings))
+    stored_norm = [normalize_strategy(s) for s in stored if s.get("id") != "swing_breakout"]
+    stored_norm = [x for x in stored_norm if x["group"] in gids]
+    if "scalp" in gids and not any(x["id"] == "scalp_v2" for x in stored_norm):
+        out.append(default_scalp())
+    out.extend(stored_norm)
+    have = {x["id"] for x in out}
+    for gid, sid in (("swing", "swing_sell"), ("scalp", "scalp_sell")):
+        if gid in gids and sid not in have:
+            out.append(default_sell_strategy(gid))
+            have.add(sid)
+    return out
+
+
+def validate_strategies(incoming, errors):
+    """대시보드에서 온 전략 목록을 검증한다. (정규화된 목록, 처리된 swing 값)"""
+    if not isinstance(incoming, list) or not incoming:
+        errors.append("전략 목록이 비어 있습니다.")
+        return None, None
+    clean, swing, seen = [], None, set()
+    for i, raw in enumerate(incoming, 1):
+        if not isinstance(raw, dict):
+            errors.append(f"{i}번째 전략 형식이 올바르지 않습니다.")
+            continue
+        sid = str(raw.get("id") or "")
+        if not re.fullmatch(r"[a-z0-9_]{2,30}", sid):
+            errors.append(f"{i}번째 전략 id 가 올바르지 않습니다.")
+            continue
+        if sid in seen:
+            errors.append(f"전략 id '{sid}'가 중복됩니다.")
+            continue
+        seen.add(sid)
+        st = normalize_strategy(raw)
+        for k in ("budget_total", "budget_per_symbol", "max_daily_buys", "max_positions"):
+            if st[k] < 0 or st[k] > 2_000_000_000:
+                errors.append(f"{st['name']}: {k} 값이 범위를 벗어났습니다.")
+        if not (0 <= st["daily_loss_limit_pct"] <= 100):
+            errors.append(f"{st['name']}: 일일 최대손실 한도는 0~100% 입니다.")
+        if not (0 <= st["per_symbol_daily_buys"] <= 20):
+            errors.append(f"{st['name']}: 종목당 일일 매수 횟수는 0(무제한)~20회 입니다.")
+        for pk, lim in (("reentry_wait_minutes", 1440), ("reentry_wait_bars", 500)):
+            v = _int((st.get("params") or {}).get(pk), 0)
+            if not (0 <= v <= lim):
+                errors.append(f"{st['name']}: {pk} 값이 범위를 벗어났습니다 (0~{lim}).")
+        for k in ("session_start", "session_end"):
+            if not re.fullmatch(r"[0-2]\d:[0-5]\d", str(raw.get(k) or st[k])):
+                errors.append(f"{st['name']}: 시간은 09:00 형식으로 넣어 주세요.")
+        if st["max_positions"] < 0 or st["max_positions"] > 20:
+            errors.append(f"{st['name']}: 동시 보유 종목 수는 0(일괄 기준)~20 종목입니다.")
+        if st["max_daily_buys"] > 100:
+            errors.append(f"{st['name']}: 일일 최대 매수 횟수는 100회 이하입니다.")
+        p = st["params"]
+        if not (1 <= len(p.get("ladder") or []) <= 4):
+            errors.append(f"{st['name']}: 익절 단계는 1~4단계입니다.")
+        if st["id"] == "swing_breakout":
+            swing = st
+        clean.append(st)
+    return clean, swing
+
+
+def flat_settings(settings):
+    bb = settings.get("bollinger") or {}
+    out = {k: settings.get(k, DEFAULT_SETTINGS.get(k)) for k in SETTING_SPEC}
+    out["bollinger_period"] = _int(bb.get("period"), 10)
+    out["bollinger_k"] = _float(bb.get("k"), 1.0)
+    out["ladder"] = [[_float(a), _float(b)] for a, b in (settings.get("ladder") or DEFAULT_SETTINGS["ladder"])]
+    out["trail"] = dict(settings.get("trail") or DEFAULT_SETTINGS["trail"])
+    out["close_at_close"] = bool(settings.get("close_at_close", False))
+    out["order_type"] = "market" if str(settings.get("order_type") or "").lower() == "market" else "limit"
+    out["split_buys"] = safe_splits(settings.get("split_buys"))
+    out["split_unit"] = "tick" if str(settings.get("split_unit") or "").lower() == "tick" else "pct"
+    out["no_rebuy_after_stop"] = bool(settings.get("no_rebuy_after_stop", True))
+    for f in ("ma_align", "above_ma20", "foreign_buy_on", "inst_buy_on", "both_buy_on",
+              "index_above_ma20", "index_up_today"):
+        out[f] = bool(settings.get(f, False))
+    out["session"] = settings.get("session") or DEFAULT_SETTINGS["session"]
+    out["collect_schedule"] = safe_schedule(settings.get("collect_schedule"))
+    out["rule_conditions"] = safe_rules(settings.get("rule_conditions"))
+    out["strategy_groups"] = strategy_groups_from(settings)
+    return out
+
+
+def swing_to_settings(settings, st):
+    """스윙 전략 카드의 값을 봇이 읽는 settings 키로 옮긴다."""
+    p = st.get("params") or {}
+    # 0 또는 빈칸 = 전략별 지정 안 함 → 설정 탭의 [계좌 전체 자금·안전] 일괄 기준을 그대로 따릅니다.
+    patch = {
+        "budget_per_entry": st.get("budget_per_symbol") if _int(st.get("budget_per_symbol"), 0) > 0 else None,
+        "max_positions": st.get("max_positions") if _int(st.get("max_positions"), 0) > 0 else None,
+        "budget_total": st.get("budget_total") if _int(st.get("budget_total"), 0) > 0 else None,
+        "max_daily_buys": st.get("max_daily_buys"),
+        "daily_loss_limit_pct": st.get("daily_loss_limit_pct") if _float(st.get("daily_loss_limit_pct"), 0) > 0 else None,
+        "per_symbol_daily_buys": st.get("per_symbol_daily_buys"),
+        "reentry_wait_minutes": p.get("reentry_wait_minutes"),
+        "reentry_wait_bars": p.get("reentry_wait_bars"),
+        "no_rebuy_after_stop": p.get("no_rebuy_after_stop", True),
+        "order_type": p.get("order_type"),
+        "order_offset_ticks": p.get("order_offset_ticks"),
+        "split_buys": p.get("split_buys") or build_splits(p.get("split_count"), p.get("split_gap_pct"), p.get("split_dir")),
+        "split_unit": p.get("split_unit"),
+        "breakout_lookback_days": p.get("breakout_lookback_days"),
+        "volume_multiple": p.get("volume_multiple"),
+        "min_rise_pct": p.get("min_rise_pct"),
+        "entry_depth_pct": p.get("entry_depth_pct"),
+        "min_avg_tr_value": p.get("min_avg_tr_value"),
+        "stop_loss_pct": p.get("stop_loss_pct"),
+        "bollinger_period": p.get("bollinger_period"),
+        "bollinger_k": p.get("bollinger_k"),
+        "ladder": p.get("ladder"),
+        "trail": p.get("trail"),
+        "close_at_close": p.get("close_at_close", False),
+        "max_hold_days": p.get("max_hold_days"),
+        "add_buy_drop_pct": p.get("add_buy_drop_pct"),
+        "add_buy_max": p.get("add_buy_max"),
+        "peak_drop_exit_pct": p.get("peak_drop_exit_pct"),
+        "low_rebound_exit_pct": p.get("low_rebound_exit_pct"),
+        "ma_align": p.get("ma_align", False),
+        "above_ma20": p.get("above_ma20", False),
+        "rsi_min": p.get("rsi_min"),
+        "rsi_max": p.get("rsi_max"),
+        "foreign_buy_on": p.get("foreign_buy_on", False),
+        "foreign_days": p.get("foreign_days"),
+        "inst_buy_on": p.get("inst_buy_on", False),
+        "inst_days": p.get("inst_days"),
+        "both_buy_on": p.get("both_buy_on", False),
+        "max_consecutive_losses": p.get("max_consecutive_losses"),
+        "index_above_ma20": p.get("index_above_ma20", False),
+        "index_up_today": p.get("index_up_today", False),
+    }
+    patch = {k: v for k, v in patch.items() if v is not None}
+    out, errs = apply_settings_patch(settings, patch)
+    out["strategy_enabled"] = bool(st.get("enabled", True))
+    sess = dict(out.get("session") or DEFAULT_SETTINGS["session"])
+    if re.fullmatch(r"[0-2]\d:[0-5]\d", str(st.get("session_start"))):
+        sess["open"] = st["session_start"]
+    if re.fullmatch(r"[0-2]\d:[0-5]\d", str(st.get("session_end"))):
+        sess["entry_cutoff"] = st["session_end"]
+    out["session"] = sess
+    return out, errs
+
+
+def save_config(path, doc, settings_patch=None, strategies=None):
+    """설정·전략을 검증해 watchlist.json 에 함께 저장한다. (새 문서, 오류리스트)"""
+    settings = resolved_settings(doc)
+    errors = []
+    if settings_patch:
+        settings, errs = apply_settings_patch(settings, settings_patch)
+        errors += errs
+    clean = None
+    if strategies is not None:
+        clean, swing = validate_strategies(strategies, errors)
+        if errors:
+            return doc, errors
+        if swing is not None:
+            settings, errs = swing_to_settings(settings, swing)
+            errors += errs
+    if errors:
+        return doc, errors
+
+    new_doc = dict(doc)
+    new_doc["settings"] = dict(settings)
+    # 전략 목록은 항상 스윙(현재 settings 반영) + 나머지 순서로 맞춰 저장
+    if clean is None:
+        clean = strategies_from_doc(doc, settings)
+    # 전략이 속한 그룹이 그룹 목록에 없으면 그룹도 자동 보완
+    groups = strategy_groups_from(settings)
+    gids = {g["id"] for g in groups}
+    for st in clean:
+        if st.get("group") and st["group"] not in gids:
+            groups.append({"id": st["group"], "label": st["group"][:12]})
+            gids.add(st["group"])
+    if isinstance(new_doc["settings"], dict):
+        new_doc["settings"]["strategy_groups"] = groups
+    merged = []
+    for st in clean:
+        if st["id"] == "swing_breakout":
+            nm = st.get("name") or "스윙 확정돌파"
+            en = st.get("enabled", True)
+            st2 = swing_strategy(settings)
+            st2["name"] = str(nm)[:30]
+            st2["enabled"] = bool(en)
+            # 카드에 적힌 전략 전용 params(분할 매수·재매수·호가 등)를 그대로 유지
+            st2["params"] = {**(st2.get("params") or {}), **(st.get("params") or {})}
+            st = st2
+        merged.append(st)
+    new_doc["strategies"] = merged
+    save_symbols(path, new_doc, normalize_symbols(new_doc))
+    return new_doc, []
+
+
+# ---------------------------------------------------------------- 시세·잔고
+class MarketData:
+    """일봉·현재가·잔고. 같은 KisApi 인스턴스를 재사용해 토큰 발급을 아낀다."""
+
+    def __init__(self, data_dir, mock_base=None):
+        self.data_dir = data_dir
+        self.mock_base = (mock_base or "").strip() or None
+        self.dir = os.path.join(data_dir, "_dashboard")
+        os.makedirs(self.dir, exist_ok=True)
+        self.balance_path = os.path.join(self.dir, "balance_live.json")
+        self.balance_path_real = os.path.join(self.dir, "balance_real.json")
+        self.index_path = os.path.join(self.dir, "index_state.json")
+        self._api = None
+        self._api_real = None
+        self._api_lock = threading.Lock()
+        self._api_real_lock = threading.Lock()
+        self._price = {}
+        self._price_lock = threading.Lock()
+        self._q_busy = False
+        self._bal_lock = threading.Lock()
+        self._bal_busy = {"live": False, "real": False}
+        self._bal_last_try = {"live": 0.0, "real": 0.0}
+        self._idx_busy = False
+        self._idx_last_try = 0.0
+
+    # ---- API
+    def source_label(self):
+        return "mock" if self.mock_base else "kis"
+
+    def reset_api(self):
+        """키 설정을 바꾼 뒤 캐시된 API·현재가를 비워 새 키로 다시 연결하게 한다."""
+        with self._api_lock:
+            self._api = None
+        with self._api_real_lock:
+            self._api_real = None
+        with self._price_lock:
+            self._price = {}
+
+    def api(self, kind="paper"):
+        """kind='paper'(기본) 또는 'real'. 실전 API 는 KIS_REAL_* 키를 따로 쓴다."""
+        real = str(kind or "").lower() == "real"
+        lock = self._api_real_lock if real else self._api_lock
+        with lock:
+            cur = self._api_real if real else self._api
+            if cur is not None:
+                return cur
+            if _kb is not None and hasattr(_kb, "credentials"):
+                key, secret, account = _kb.credentials("real" if real else "paper")
+            elif real:
+                key = os.environ.get("KIS_REAL_APP_KEY", "").strip()
+                secret = os.environ.get("KIS_REAL_APP_SECRET", "").strip()
+                account = os.environ.get("KIS_REAL_ACCOUNT", "").strip()
+            else:
+                key = os.environ.get("KIS_PAPER_APP_KEY", "").strip()
+                secret = os.environ.get("KIS_PAPER_APP_SECRET", "").strip()
+                account = os.environ.get("KIS_PAPER_ACCOUNT", "").strip()
+            if not key or not secret:
+                if real:
+                    raise MarketUnavailable(
+                        "한투 실전투자 키(KIS_REAL_APP_KEY/SECRET)가 없습니다.  설정 탭의 계좌 API 키 설정에서 "
+                        "실전투자 키를 저장하면 실전 시세·호가를 조회합니다.")
+                raise MarketUnavailable(
+                    "한투 모의투자 키가 없습니다.  설정 탭의 계좌 API 키 설정이나 set_keys_windows.bat 으로 "
+                    "한 번 설정하면 차트·잔고가 실제 모의투자 데이터로 채워집니다.")
+            if _kb is None:
+                raise MarketUnavailable("kis_bot.py 를 찾지 못해 시세를 부를 수 없습니다.")
+            base = self.mock_base or (REAL_BASE if real else PAPER_BASE)
+            try:
+                api = _kb.KisApi(key, secret, account, base=base,
+                                 rate_limit=float(DEFAULT_SETTINGS.get("rate_limit_seconds", 0.75)),
+                                 log=_kb.Log(), mode=("real" if real else "paper"))
+            except Exception as e:
+                raise MarketUnavailable(f"한투 API 준비 실패: {e}")
+            if real:
+                self._api_real = api
+            else:
+                self._api = api
+            return api
+
+    # ---- 일봉 (로컬 캐시 우선)
+    def minute_bars(self, code, tf="1m", max_age_s=90):
+        """분봉. tf=1m/5m/15m (5·15분은 1분봉 리샘플)."""
+        path = os.path.join(self.dir, f"minute_{code}.json")
+        cache = read_json(path, {}) or {}
+        rows = cache.get("rows") or []
+        fetched = cache.get("fetched_at_ts") or 0
+        if rows and (time.time() - float(fetched or 0)) < max_age_s:
+            raw, source, at, stale, warn = rows, "cache", cache.get("fetched_at", ""), False, ""
+        else:
+            try:
+                got = self.api().minute(code)
+                if not got:
+                    raise MarketUnavailable(f"{code} 분봉이 비어 있습니다.")
+                raw = [{"d": str(b["date"]), "o": _float(b.get("o")), "h": _float(b.get("h")),
+                        "l": _float(b.get("l")), "c": _float(b.get("c")), "v": _float(b.get("v")),
+                        "t": _float(b.get("c")) * _float(b.get("v"))} for b in got]
+                at = now_str()
+                write_json_atomic(path, {"code": code, "fetched_at": at,
+                                         "fetched_at_ts": time.time(), "rows": raw})
+                source, stale, warn = self.source_label(), False, ""
+            except Exception as e:
+                msg = str(e) or type(e).__name__
+                if rows:
+                    raw, source, at, stale, warn = rows, "cache", cache.get("fetched_at", ""), True, msg
+                else:
+                    raise MarketUnavailable(
+                        f"분봉을 가져오지 못했습니다: {msg} — 일봉으로 보여 드립니다.")
+        n = {"1m": 1, "5m": 5, "15m": 15}.get(tf, 1)
+        bars = resample_bars(raw, n) if n > 1 else raw
+        return bars, source, at, stale, warn
+
+    def chart_bars(self, code, days=160, tf="D"):
+        """차트용 봉 데이터. tf: 1m / 5m / 15m / D / W / M"""
+        def norm(rows):
+            """kis_bot 일봉({'date':...}) → 차트용({'d':...}) 로 맞춘다."""
+            out = []
+            for b in rows or []:
+                d = b.get("d") or b.get("date") or ""
+                if not d:
+                    continue
+                out.append({"d": str(d), "o": _float(b.get("o")), "h": _float(b.get("h")),
+                            "l": _float(b.get("l")), "c": _float(b.get("c")),
+                            "v": _float(b.get("v")),
+                            "t": _float(b.get("t")) or _float(b.get("c")) * _float(b.get("v"))})
+            return out
+
+        path = os.path.join(self.dir, f"chart_{code}.json")
+        cache = read_json(path, {}) or {}
+        bars = norm(cache.get("bars"))
+        fetched_at = cache.get("fetched_at") or ""
+        fresh = False
+        if bars and fetched_at:
+            try:
+                age = (datetime.now() - datetime.strptime(fetched_at, "%Y-%m-%d %H:%M:%S")).total_seconds()
+                fresh = age < CHART_CACHE_HOURS * 3600
+            except ValueError:
+                fresh = False
+        if fresh:
+            return bars[-days:], "cache", fetched_at, False, ""
+        try:
+            api = self.api()
+            # 한 번에 받는 기간(달력일). 실제 API는 한 번에 100봉 남짓이라 여러 번 이어 받는다.
+            window = 160
+            got, end = [], date.today()
+            for _ in range(26):
+                try:
+                    part = norm(api.daily(code, days=window, end=end))
+                except Exception:
+                    if got:
+                        break
+                    raise
+                if not part:
+                    break
+                known = {b["d"] for b in got}
+                fresh_new = [b for b in part if b["d"] not in known]
+                got = part + got
+                if len(got) >= CHART_BARS or not fresh_new:
+                    break
+                oldest = min(b["d"] for b in part)
+                try:
+                    end = datetime.strptime(oldest, "%Y%m%d").date() - timedelta(days=1)
+                except ValueError:
+                    break
+            got.sort(key=lambda b: b["d"])
+            got = got[-CHART_BARS:]
+            if not got:
+                raise MarketUnavailable(f"{code} 일봉이 비어 있습니다.")
+            write_json_atomic(path, {"code": code, "fetched_at": now_str(), "bars": got[-CHART_BARS:]})
+            return got[-days:], self.source_label(), now_str(), False, ""
+        except Exception as e:
+            msg = str(e) or type(e).__name__
+            if bars:
+                return bars[-days:], "cache", fetched_at, True, msg
+            raise MarketUnavailable(f"일봉을 가져오지 못했습니다: {msg}")
+
+    # ---- 현재가 (짧은 캐시)
+    def price(self, code, max_age=15, kind="paper"):
+        now = time.time()
+        key = (code, kind)
+        with self._price_lock:
+            hit = self._price.get(key)
+        if hit and now - hit[0] < max_age:
+            return hit[1]
+        q = self.api(kind).price(code)
+        with self._price_lock:
+            self._price[key] = (now, q)
+        return q
+
+    def apply_tick(self, tick, kind="paper"):
+        """실시간 웹소켓 체결 틱을 현재가 캐시에 바로 반영 (REST 폴링 폴백과 동일 캐시)."""
+        code = str((tick or {}).get("code") or "").upper()
+        px = _float((tick or {}).get("price"))
+        if not code or px <= 0:
+            return
+        now = time.time()
+        with self._price_lock:
+            prev_q = (self._price.get((code, kind)) or (0, {}))[1] or {}
+        chg_pct = _float(tick.get("change_pct"))
+        prev_close = round(px / (1 + chg_pct / 100.0)) if chg_pct else _int(prev_q.get("prev_close"))
+        q = dict(prev_q or {})
+        q.update({"code": code, "name": q.get("name") or "", "price": int(round(px)),
+                  "open": int(round(_float(tick.get("open"), px))),
+                  "high": int(round(_float(tick.get("high"), px))),
+                  "low": int(round(_float(tick.get("low"), px))),
+                  "prev_close": prev_close, "volume": int(_float(tick.get("acc_volume"))),
+                  "change_pct": round(chg_pct, 2), "ws": True,
+                  "temp_stop_yn": q.get("temp_stop_yn", "N"), "mang_issu_yn": q.get("mang_issu_yn", "N"),
+                  "status_code": q.get("status_code", "00"), "market_warn_code": q.get("market_warn_code", "00"),
+                  "delisting_yn": q.get("delisting_yn", "N")})
+        with self._price_lock:
+            self._price[(code, kind)] = (now, q)
+
+    # ---- 여러 종목 현재가: 캐시에 있는 값은 바로, 없는 종목은 백그라운드에서 채운다
+    def quotes(self, codes, kind="paper", max_age=90):
+        now = time.time()
+        out, missing = {}, []
+        with self._price_lock:
+            for c in codes:
+                hit = self._price.get((c, kind))
+                if hit:
+                    out[c] = hit[1]
+                    if now - hit[0] >= max_age:
+                        missing.append(c)
+                else:
+                    missing.append(c)
+        if missing and not self._q_busy:
+            self._q_busy = True
+            threading.Thread(target=self._prefetch_quotes,
+                             args=(missing[:40], kind), daemon=True).start()
+        return out
+
+    def _prefetch_quotes(self, codes, kind):
+        try:
+            for c in codes:
+                try:
+                    q = self.api(kind).price(c)
+                    with self._price_lock:
+                        self._price[(c, kind)] = (time.time(), q)
+                except Exception:
+                    pass
+                time.sleep(0.05)
+        finally:
+            self._q_busy = False
+
+    # ---- 잔고 스냅샷 (LIVE-PAPER / LIVE-REAL)
+    def _balance_path(self, mode="live"):
+        return self.balance_path_real if mode == "real" else self.balance_path
+
+    def balance_snapshot(self, mode="live"):
+        snap = read_json(self._balance_path(mode), None)
+        if isinstance(snap, dict):
+            snap["age_s"] = _age_seconds(snap.get("fetched_at"))
+        return snap
+
+    def request_balance_refresh(self, min_gap=60, mode="live"):
+        k = "real" if mode == "real" else "live"
+        now = time.time()
+        if self._bal_busy.get(k) or now - self._bal_last_try.get(k, 0.0) < min_gap:
+            return False
+        self._bal_last_try[k] = now
+        self._bal_busy[k] = True
+        threading.Thread(target=self._refresh_balance_safe, args=(mode,), daemon=True).start()
+        return True
+
+    def _refresh_balance_safe(self, mode="live"):
+        k = "real" if mode == "real" else "live"
+        try:
+            self.refresh_balance(mode=mode)
+        finally:
+            self._bal_busy[k] = False
+
+    # ---- 지수 상태 (KOSPI/KOSDAQ) ---------------------------------------
+    def indices(self):
+        return read_json(self.index_path, {}) or {}
+
+    def request_index_refresh(self, min_gap=300):
+        now = time.time()
+        if self._idx_busy or now - self._idx_last_try < min_gap:
+            return False
+        self._idx_last_try = now
+        self._idx_busy = True
+        threading.Thread(target=self._refresh_index_safe, daemon=True).start()
+        return True
+
+    def _refresh_index_safe(self):
+        try:
+            self.refresh_indices()
+        finally:
+            self._idx_busy = False
+
+    def refresh_indices(self):
+        """코스피·코스닥 지수 상태를 조회해 캐시 파일에 남긴다."""
+        out = dict(self.indices())
+        for mk in ("KOSPI", "KOSDAQ"):
+            rec = {"market": mk, "updated_at": now_str(), "error": ""}
+            try:
+                bars = self.api().index_daily(mk, 30)
+                closes = [b["c"] for b in bars]
+                ma20 = sma(closes, 20)[-1] if len(closes) >= 20 else None
+                px = self.api().index_price(mk)
+                rec.update({"last": closes[-1] if closes else None, "ma20": ma20,
+                            "above_ma20": (bool(ma20) and bool(closes) and closes[-1] > ma20),
+                            "change_pct": px.get("change_pct")})
+            except Exception as e:
+                rec["error"] = str(e) or type(e).__name__
+            out[mk] = rec
+        try:
+            write_json_atomic(self.index_path, out)
+        except OSError:
+            pass
+        return out
+
+    def investor(self, code, days=20, max_age_h=6.0):
+        """외국인·기관 순매수 (로캐시 우선)."""
+        path = os.path.join(self.dir, f"investor_{code}.json")
+        cache = read_json(path, {}) or {}
+        rows = cache.get("rows") or []
+        fetched_at = cache.get("fetched_at") or ""
+        if rows and fetched_at:
+            try:
+                age = (datetime.now() - datetime.strptime(fetched_at, "%Y-%m-%d %H:%M:%S")).total_seconds()
+                if age < max_age_h * 3600:
+                    return rows, "cache", fetched_at, False, ""
+            except ValueError:
+                pass
+        try:
+            got = self.api().investor(code, days)
+            if got:
+                write_json_atomic(path, {"code": code, "fetched_at": now_str(), "rows": got})
+            return got, self.source_label(), now_str(), False, ""
+        except Exception as e:
+            msg = str(e) or type(e).__name__
+            if rows:
+                return rows, "cache", fetched_at, True, msg
+            raise MarketUnavailable(f"수급 데이터를 가져오지 못했습니다: {msg}")
+
+    def refresh_balance(self, timeout=15.0, mode="live"):
+        """지금 잔고를 조회해 스냅샷 파일에 남긴다. 실패해도 예외를 밖으로 던지지 않는다."""
+        real = (mode == "real")
+        with self._bal_lock:
+            out = {"ok": False, "fetched_at": now_str(), "error": "",
+                   "cash": None, "stock_value": None, "total_value": None,
+                   "pnl_amount": None, "holdings": 0,
+                   "source": ("real" if real else self.source_label()), "mode": "real" if real else "live"}
+            try:
+                bal = self.api("real" if real else "paper").balance()
+                out.update({"ok": True, "cash": bal.get("cash"), "stock_value": bal.get("stock_value"),
+                            "total_value": bal.get("total_value"), "pnl_amount": bal.get("pnl_amount"),
+                            "holdings": len(bal.get("holdings") or [])})
+            except Exception as e:
+                out["error"] = str(e) or type(e).__name__
+            try:
+                write_json_atomic(self._balance_path(mode), out)
+            except OSError:
+                pass
+            return out
+
+    # ---- 10호가 (LIVE-PAPER: 한투 FHKST01010200 / 실패·DRY-RUN: 현재가 기준 생성) --
+    def _symbol_name(self, code, mode="dry"):
+        data_dir = self.data_dir
+        meta = MODE_META.get(mode) or MODE_META["dry"]
+        summary = read_json(os.path.join(data_dir, meta["summary"]), {}) or {}
+        for p in (summary.get("보유종목") or []):
+            if isinstance(p, dict) and str(p.get("종목코드")) == code and p.get("종목명"):
+                return str(p["종목명"])
+        rows = query(db_path_for(data_dir, mode), "SELECT name FROM positions WHERE code=?", (code,))
+        if rows and rows[0].get("name"):
+            return str(rows[0]["name"])
+        rows = query(db_path_for(data_dir, mode),
+                     "SELECT name FROM plan WHERE code=? ORDER BY trade_date DESC LIMIT 1", (code,))
+        if rows and rows[0].get("name"):
+            return str(rows[0]["name"])
+        return ""
+
+    def _local_reference_price(self, code, mode="dry"):
+        """API 없이도 호가를 만들 수 있게 로컬 기록에서 기준가를 찾는다."""
+        data_dir = self.data_dir
+        meta = MODE_META.get(mode) or MODE_META["dry"]
+        summary = read_json(os.path.join(data_dir, meta["summary"]), {}) or {}
+        for p in (summary.get("보유종목") or []):
+            if isinstance(p, dict) and str(p.get("종목코드")) == code and p.get("현재가"):
+                return _float(p["현재가"]), "봇 마지막 확인가"
+        cache = read_json(os.path.join(self.dir, f"chart_{code}.json"), {}) or {}
+        bars = cache.get("bars") or []
+        if bars:
+            return _float(bars[-1].get("c")), "최근 일봉 종가"
+        rows = query(db_path_for(data_dir, mode),
+                     "SELECT limit_px FROM plan WHERE code=? ORDER BY trade_date DESC LIMIT 1", (code,))
+        if rows and rows[0].get("limit_px"):
+            return _float(rows[0]["limit_px"]), "오늘 진입 지정가"
+        return None, ""
+
+    def orderbook(self, code, mode="dry"):
+        """10단계 매도·매수 호가. 실패해도 예외를 밖으로 던지지 않고 생성 호가로 넘어간다."""
+        code = (code or "").strip().upper()
+        fallback_note = ""
+        kind = "real" if mode == "real" else "paper"
+        if mode in ("live", "real"):
+            try:
+                api = self.api(kind)
+                ob = api.orderbook(code)
+                asks = [x for x in (ob.get("asks") or []) if _int(x.get("price"), 0) > 0]
+                bids = [x for x in (ob.get("bids") or []) if _int(x.get("price"), 0) > 0]
+                if asks and bids:
+                    return {
+                        "ok": True, "code": code,
+                        "name": self._symbol_name(code, mode) or ob.get("name") or "",
+                        "price": ob.get("price") or asks[0]["price"],
+                        "prev_close": ob.get("prev_close"), "change_pct": ob.get("change_pct"),
+                        "time": str(ob.get("time") or "").strip() or datetime.now().strftime("%H:%M:%S"),
+                        "source": "kis",
+                        "source_label": ("한투 실전투자 호가" if mode == "real" else "한투 모의투자 호가"),
+                        "note": "",
+                        "asks": asks[:ORDERBOOK_LEVELS], "bids": bids[:ORDERBOOK_LEVELS],
+                        "total_ask": ob.get("total_ask") or sum(_int(x.get("qty"), 0) for x in asks),
+                        "total_bid": ob.get("total_bid") or sum(_int(x.get("qty"), 0) for x in bids),
+                    }
+                fallback_note = "호가 응답이 비어 있어 현재가 기준으로 생성했습니다"
+            except Exception as e:
+                fallback_note = f"호가 조회 실패({str(e)[:60]}) — 현재가 기준으로 생성했습니다"
+        # ---- 기준 현재가: API 현재가(짧은 캐시) → 로컬 기록
+        name, price, prev_close, change_pct = "", None, None, None
+        try:
+            q = self.price(code, kind=kind)
+            price = _float(q.get("price")) or None
+            name = q.get("name") or ""
+            prev_close = _float(q.get("prev_close")) or None
+            change_pct = q.get("change_pct")
+        except Exception:
+            pass
+        ref_src = "한투 현재가" if price else ""
+        if price is None:
+            price, ref_src = self._local_reference_price(code, mode)
+        if not price:
+            raise MarketUnavailable(f"{code} 현재가를 알 수 없어 호가를 만들지 못했습니다.")
+        nm = name or self._symbol_name(code, mode)
+        out = generate_orderbook(code, price, name=nm, prev_close=prev_close, change_pct=change_pct)
+        if out is None:
+            raise MarketUnavailable(f"{code} 호가를 만들지 못했습니다.")
+        if change_pct is None and prev_close:
+            out["change_pct"] = round((float(price) / float(prev_close) - 1) * 100, 2)
+        parts = [x for x in (fallback_note, (f"기준가 {ref_src}" if ref_src else "")) if x]
+        if parts:
+            out["note"] = " · ".join(parts) + " · 실제 호가가 아닌 참고용"
+        return out
+
+
+def _age_seconds(ts):
+    if not ts:
+        return None
+    try:
+        return int((datetime.now() - datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")).total_seconds())
+    except ValueError:
+        return None
+
+
+def kill_switch_state(cfg, mode):
+    db = db_path_for(cfg["data_dir"], mode)
+    rows = query(db, "SELECT value FROM meta WHERE key='kill_switch'") or []
+    return bool(rows and str(rows[0].get("value")) in ("1", "true", "on", "True"))
+
+
+def set_kill_switch(cfg, on):
+    """킬스위치를 모드별 원장(meta)에 쓴다. 봇은 다음 점검부터 이 값을 본다."""
+    touched = []
+    if _kb is None:
+        return touched
+    for m in MODE_META:
+        db = db_path_for(cfg["data_dir"], m)
+        if not os.path.exists(db):
+            continue
+        try:
+            store = _kb.Store(db)
+            store.set_meta("kill_switch", "1" if on else "0")
+            store.conn.close()
+            touched.append(m)
+        except Exception:
+            pass
+    return touched
+
+
+def _held_days(opened_date):
+    """매수일(YYYYMMDD) 부터 며칠 보유 중인지 (달력일)."""
+    s = str(opened_date or "")
+    if len(s) != 8:
+        return None
+    try:
+        return (datetime.now().date() - datetime.strptime(s, "%Y%m%d").date()).days
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- 계좌 계산
+def dry_account(db_file, settings, positions):
+    rows = query(db_file, "SELECT side, amount, fee, tax FROM fills") or []
+    start = _int(settings.get("virtual_cash"), 10_000_000)
+    spent = 0.0
+    for f in rows:
+        amount = _float(f.get("amount"))
+        fee = _float(f.get("fee"))
+        tax = _float(f.get("tax"))
+        if f.get("side") == "buy":
+            spent += amount + fee
+        else:
+            spent -= amount - fee - tax
+    cash = start - spent
+    stock_value = sum((p.get("current") or p.get("avg_price") or 0) * p.get("qty", 0) for p in positions)
+    unreal = sum(((p.get("current") or p.get("avg_price") or 0) - (p.get("avg_price") or 0)) * p.get("qty", 0)
+                 for p in positions)
+    return {
+        "source": "가상계좌 (DRY-RUN)", "cash": round(cash), "stock_value": round(stock_value),
+        "total": round(cash + stock_value), "unrealized": round(unreal),
+        "fetched_at": now_str(), "stale": False, "error": "", "start_cash": start,
+        "holdings": len(positions),
+    }
+
+
+def live_account(cfg, realized_today, mode="live"):
+    snap = cfg["market"].balance_snapshot(mode) or {}
+    cfg["market"].request_balance_refresh(mode=mode)
+    age = snap.get("age_s")
+    ok = bool(snap.get("ok"))
+    real = (mode == "real")
+    error = snap.get("error") or ("" if snap else "아직 잔고를 조회하지 않았습니다.")
+    return {
+        "source": "실전계좌 (한투 잔고조회)" if real else "모의계좌 (한투 잔고조회)",
+        "cash": snap.get("cash") if ok else None,
+        "stock_value": snap.get("stock_value") if ok else None,
+        "total": snap.get("total_value") if ok else None,
+        "unrealized": snap.get("pnl_amount") if ok else None,
+        "realized_today": realized_today,
+        "fetched_at": snap.get("fetched_at") or "",
+        "age_s": age,
+        "stale": bool(ok and age is not None and age > BALANCE_MAX_AGE),
+        "error": error if not ok else "",
+        "holdings": snap.get("holdings") or 0,
+    }
+
+
+# ---------------------------------------------------------------- 봇 프로세스
+_SCAN_LOCK = threading.Lock()
+_SCAN_CACHE = {"at": 0.0, "rows": []}
+
+
+def _scan_posix():
+    rows = []
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return rows
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                parts = [p.decode("utf-8", "replace") for p in f.read().split(b"\0") if p]
+        except OSError:
+            continue
+        if parts:
+            rows.append((int(pid), " ".join(parts)))
+    return rows
+
+
+def _scan_windows():
+    rows = []
+    try:
+        out = subprocess.run(
+            ["wmic", "process", "where", "name like '%python%'",
+             "get", "ProcessId,CommandLine", "/format:csv"],
+            capture_output=True, text=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for line in (out.stdout or "").splitlines():
+            line = line.strip()
+            if not line or line.lower().startswith("node,"):
+                continue
+            parts = line.split(",")
+            if len(parts) >= 3 and parts[-1].strip().isdigit():
+                rows.append((int(parts[-1].strip()), ",".join(parts[1:-1])))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if rows:
+        return rows
+    try:
+        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' } | "
+              "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for line in (out.stdout or "").splitlines():
+            if "|" in line:
+                pid, cmd = line.split("|", 1)
+                if pid.strip().isdigit():
+                    rows.append((int(pid.strip()), cmd.strip()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return rows
+
+
+def scan_bot_processes(use_cache=True):
+    """kis_bot.py 를 실행 중인 프로세스 [(pid, mode, cmdline)] — 대시보드 자신은 제외."""
+    now = time.time()
+    with _SCAN_LOCK:
+        if use_cache and now - _SCAN_CACHE["at"] < 3.0:
+            return list(_SCAN_CACHE["rows"])
+    raw = _scan_windows() if os.name == "nt" else _scan_posix()
+    me = os.getpid()
+    rows = []
+    for pid, cmd in raw:
+        if pid == me:
+            continue
+        if "kis_bot.py" not in cmd or "web_dashboard.py" in cmd:
+            continue
+        md = "real" if "--live-real" in cmd else ("live" if "--live-paper" in cmd else "dry")
+        rows.append((pid, md, cmd))
+    with _SCAN_LOCK:
+        _SCAN_CACHE["at"] = now
+        _SCAN_CACHE["rows"] = rows
+    return list(rows)
+
+
+def _pid_alive(pid):
+    if not pid:
+        return False
+    if os.name == "nt":
+        try:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                                 capture_output=True, text=True, timeout=8,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return str(pid) in (out.stdout or "")
+        except (OSError, subprocess.SubprocessError):
+            return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
+
+
+class BotBusy(RuntimeError):
+    pass
+
+
+class BotRunner:
+    """봇 프로세스 시작·중지·상태. 실제 주문은 kis_bot.py 가 냅니다(대시보드는 실행만)."""
+
+    def __init__(self, data_dir, watchlist=None):
+        self.data_dir = data_dir
+        self.watchlist = watchlist
+        self.dir = os.path.join(data_dir, "_dashboard")
+        self.runtime = os.path.join(self.dir, "runtime.json")
+        self.console = os.path.join(self.dir, "console.log")
+        self.proc = None
+        self._fh = None
+        self._lock = threading.Lock()
+        os.makedirs(self.dir, exist_ok=True)
+
+    # ---- 상태
+    def _runtime(self):
+        return read_json(self.runtime, {}) or {}
+
+    def _save_runtime(self, **kw):
+        data = self._runtime()
+        data.update(kw)
+        try:
+            write_json_atomic(self.runtime, data)
+        except OSError:
+            pass
+
+    def status(self):
+        scanned = scan_bot_processes()
+        mine_alive = bool(self.proc and self.proc.poll() is None)
+        pids = [r[0] for r in scanned]
+        if mine_alive and self.proc.pid not in pids:
+            pids.append(self.proc.pid)
+        rt = self._runtime()
+        running = bool(pids)
+        mode = None
+        if running:
+            modes = [r[1] for r in scanned]
+            if mine_alive:
+                modes.append(rt.get("mode") or "dry")
+            mode = "real" if "real" in modes else ("live" if "live" in modes else "dry")
+        tail = tail_text(self.console).splitlines()[-25:]
+        return {
+            "running": running,
+            "mode": mode,
+            "mode_label": MODE_META.get(mode or "dry")["label"] if mode else "",
+            "pids": pids,
+            "started_at": rt.get("started_at") if running else None,
+            "once": bool(rt.get("once")) if running else False,
+            "last_exit_code": rt.get("last_exit_code"),
+            "last_result": rt.get("last_result") or "",
+            "last_stopped_at": rt.get("last_stopped_at") or "",
+            "console": tail,
+            "console_file": os.path.basename(self.console),
+        }
+
+    # ---- 시작
+    def env_problem(self, mode):
+        real = (mode == "real")
+        if _kb is not None and hasattr(_kb, "credentials"):
+            key, secret, account = _kb.credentials("real" if real else "paper")
+        elif real:
+            key = os.environ.get("KIS_REAL_APP_KEY", "").strip()
+            secret = os.environ.get("KIS_REAL_APP_SECRET", "").strip()
+            account = os.environ.get("KIS_REAL_ACCOUNT", "").strip()
+        else:
+            key = os.environ.get("KIS_PAPER_APP_KEY", "").strip()
+            secret = os.environ.get("KIS_PAPER_APP_SECRET", "").strip()
+            account = os.environ.get("KIS_PAPER_ACCOUNT", "").strip()
+        if key and secret:
+            if mode in ("live", "real") and not account:
+                nm = "실전계좌번호(KIS_REAL_ACCOUNT)" if real else "모의계좌번호(KIS_PAPER_ACCOUNT)"
+                return (f"{nm}가 없습니다.  설정 탭의 계좌 API 키 설정에서 저장해 주세요.")
+            return None
+        if real:
+            return ("한투 실전투자 키(KIS_REAL_*)가 없습니다.  설정 탭의 계좌 API 키 설정에서 "
+                    "실전투자 키를 저장한 뒤 다시 시도해 주세요.")
+        return ("한투 모의투자 키가 없습니다.  설정 탭의 계좌 API 키 설정이나 set_keys_windows.bat 으로 "
+                "키를 저장한 뒤, 이 대시보드 창을 닫고 다시 열어 주세요.")
+
+    def start(self, mode, once=False, force=False):
+        if mode not in MODE_META:
+            raise ValueError("모드를 알 수 없습니다")
+        with self._lock:
+            st = self.status()
+            if st["running"]:
+                raise BotBusy(f"이미 봇이 실행 중입니다 (PID {', '.join(map(str, st['pids']))}, "
+                              f"{st['mode_label']}). 먼저 중지해 주세요.")
+            problem = self.env_problem(mode)
+            if problem and (not once or mode == "real"):
+                raise PermissionError(problem)
+            cmd = [sys.executable, KIS_BOT, MODE_META[mode]["flag"]]
+            if mode == "real":
+                cmd.append("--confirm-real")
+            if once:
+                cmd.append("--once")
+            if force:
+                cmd.append("--force")
+            if self.watchlist:
+                cmd += ["--watchlist", self.watchlist]
+            banner = (f"\n===== {now_str()} · {MODE_META[mode]['label']}"
+                      f"{' · 1회 점검' if once else ''} 시작 =====\n")
+            try:
+                self._fh = open(self.console, "a", encoding="utf-8")
+                self._fh.write(banner)
+                self._fh.flush()
+                self.proc = subprocess.Popen(
+                    cmd, cwd=HERE, stdout=self._fh, stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except OSError as e:
+                if self._fh:
+                    self._fh.close()
+                    self._fh = None
+                raise RuntimeError(f"봇을 실행하지 못했습니다: {e}")
+            self._save_runtime(pid=self.proc.pid, mode=mode, once=once,
+                               started_at=now_str(), command=cmd,
+                               last_exit_code=None, last_result="실행 중")
+            threading.Thread(target=self._watch, args=(self.proc, mode, once),
+                             daemon=True).start()
+            return {"pid": self.proc.pid, "mode": mode, "once": once,
+                    "label": MODE_META[mode]["label"], "cmd": " ".join(cmd)}
+
+    def _watch(self, proc, mode, once):
+        rc = proc.wait()
+        msg = ("정상 종료" if rc == 0 else f"비정상 종료 (코드 {rc})")
+        try:
+            if self._fh:
+                self._fh.write(f"===== {now_str()} · 종료: {msg} =====\n")
+                self._fh.close()
+        except OSError:
+            pass
+        self._fh = None
+        self._save_runtime(last_exit_code=rc, last_result=msg,
+                           last_stopped_at=now_str(), once=once, mode=mode)
+
+    # ---- 중지
+    def stop(self, timeout=6.0):
+        with self._lock:
+            stopped = []
+            targets = {r[0] for r in scan_bot_processes(use_cache=False)}
+            if self.proc and self.proc.poll() is None:
+                targets.add(self.proc.pid)
+            for pid in sorted(targets):
+                if pid == os.getpid():
+                    continue
+                if os.name == "nt":
+                    try:
+                        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                       capture_output=True, timeout=10,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                        stopped.append(pid)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                else:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                        stopped.append(pid)
+                    except OSError:
+                        pass
+            if self.proc and self.proc.poll() is None:
+                try:
+                    self.proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+            if os.name != "nt":
+                deadline = time.time() + 3.0
+                while time.time() < deadline:
+                    alive = [p for p in stopped if _pid_alive(p)]
+                    if not alive:
+                        break
+                    time.sleep(0.2)
+                for pid in [p for p in stopped if _pid_alive(p)]:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+            if stopped:
+                self._save_runtime(last_stopped_at=now_str(), last_result="사용자가 중지했습니다",
+                                   once=False, pid=None)
+            return {"stopped": stopped, "was_running": bool(stopped)}
+
+
+# ---------------------------------------------------------------- 수동 주문
+class ManualTrader:
+    """대시보드의 수동 매수/매도.
+
+    DRY-RUN  : 실제 주문 없이 trades_dryrun.db 에 모의 체결을 기록한다.
+    LIVE-PAPER: 모의투자 TR(VTTC0802U 매수 / VTTC0801U 매도)로 실제 모의주문을 보낸다.
+                확인 문구('LIVE')가 없으면 절대 전송하지 않는다.
+    """
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.lock = threading.Lock()
+
+    # ---- 참고 가격
+    def reference_price(self, mode, code):
+        data_dir = self.cfg["data_dir"]
+        summary = read_json(os.path.join(data_dir, MODE_META[mode]["summary"]), {}) or {}
+        for p in (summary.get("보유종목") or []):
+            if isinstance(p, dict) and str(p.get("종목코드")) == code and p.get("현재가"):
+                return _float(p["현재가"]), "봇 마지막 확인가"
+        cache = read_json(os.path.join(data_dir, "_dashboard", f"chart_{code}.json"), {}) or {}
+        bars = cache.get("bars") or []
+        if bars:
+            return _float(bars[-1]["c"]), "최근 일봉 종가"
+        rows = query(db_path_for(data_dir, mode),
+                     "SELECT limit_px FROM plan WHERE code=? ORDER BY trade_date DESC LIMIT 1", (code,))
+        if rows and rows[0].get("limit_px"):
+            return _float(rows[0]["limit_px"]), "오늘 진입 지정가"
+        try:
+            return _float(self.cfg["market"].price(code)["price"]), "한투 현재가"
+        except Exception:
+            return None, ""
+
+    def _symbol_name(self, mode, code):
+        data_dir = self.cfg["data_dir"]
+        doc, _ = load_watchlist_doc(self.cfg["watchlist"])
+        for s in normalize_symbols(doc):
+            if s["code"] == code and s["name"]:
+                return s["name"]
+        rows = query(db_path_for(data_dir, mode), "SELECT name FROM positions WHERE code=?", (code,))
+        if rows and rows[0].get("name"):
+            return rows[0]["name"]
+        rows = query(db_path_for(data_dir, mode),
+                     "SELECT name FROM plan WHERE code=? ORDER BY trade_date DESC LIMIT 1", (code,))
+        if rows and rows[0].get("name"):
+            return rows[0]["name"]
+        return ""
+
+    # ---- 실행
+    def order(self, body):
+        mode = (body.get("mode") or self.cfg["default_mode"] or "dry").lower()
+        if mode not in MODE_META:
+            raise ValueError("mode 는 dry, live, real 중 하나여야 합니다.")
+        side = (body.get("side") or "").strip().lower()
+        if side not in ("buy", "sell"):
+            raise ValueError("side 는 buy 또는 sell 이어야 합니다.")
+        code = (body.get("code") or "").strip().upper()
+        if code.isdigit() and len(code) < 6:
+            code = code.zfill(6)
+        if not CODE_RE.match(code):
+            raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+        otype = (body.get("type") or "market").strip().lower()
+        if otype not in ("market", "limit"):
+            raise ValueError("주문구분은 market(시장가) 또는 limit(지정가)입니다.")
+        limit_px = _int(body.get("price"), 0)
+        if otype == "limit" and limit_px <= 0:
+            raise ValueError("지정가는 1원 이상이어야 합니다.")
+
+        if mode == "live" and (body.get("confirm") or "").strip().upper() != "LIVE":
+            raise PermissionError("LIVE-PAPER 주문은 확인 문구('LIVE')가 있어야 전송합니다.")
+        if mode == "real" and body.get("confirm_real") is not True:
+            raise PermissionError("실전 주문은 확인(confirm_real: true)이 있어야 전송합니다. 실제 자금이 주문됩니다.")
+
+        with self.lock:
+            db_file = db_path_for(self.cfg["data_dir"], mode)
+            doc, _ = load_watchlist_doc(self.cfg["watchlist"])
+            settings = resolved_settings(doc)
+            name = self._symbol_name(mode, code)
+            pos = (query(db_file, "SELECT * FROM positions WHERE code=? AND status='OPEN'", (code,)) or [None])[0]
+
+            # ---- 수량 정하기
+            qty = _int(body.get("qty"), 0)
+            amount = _int(body.get("amount"), 0)
+            ref, ref_src = self.reference_price(mode, code)
+            px = limit_px if otype == "limit" else (ref or 0)
+            if side == "sell" and qty <= 0 and amount <= 0:
+                qty = _int((pos or {}).get("qty"), 0)          # 매도는 기본 '전량'
+            if side == "buy" and qty <= 0 and amount > 0:
+                if not px:
+                    raise ValueError("기준 가격을 알 수 없어 금액으로 수량을 계산하지 못했습니다. 수량이나 지정가를 넣어 주세요.")
+                qty = int(amount // px)
+            if qty <= 0:
+                raise ValueError("수량을 1주 이상 넣어 주세요.")
+            if qty > 1_000_000:
+                raise ValueError("한 번에 100만 주를 넘길 수 없습니다.")
+
+            if side == "sell":
+                held = _int((pos or {}).get("qty"), 0)
+                if held <= 0:
+                    raise ValueError(f"{code} 는 보유 중이 아닙니다. 매도할 수량이 없습니다.")
+                if qty > held:
+                    raise ValueError(f"보유 수량({held}주)보다 많이 매도할 수 없습니다.")
+
+            est_price = px if px else (ref or 0)
+            est_amount = qty * est_price
+
+            if mode == "dry":
+                return self._dry(mode, side, code, name, qty, otype, px, ref, ref_src,
+                                 est_amount, settings, db_file, pos)
+            return self._live(mode, side, code, name, qty, otype, px, ref, ref_src, est_amount)
+
+    # ---- DRY-RUN: 로컬 모의 체결
+    def _dry(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount,
+             settings, db_file, pos):
+        if _kb is None:
+            raise MarketUnavailable("kis_bot.py 를 찾지 못해 원장에 기록할 수 없습니다.")
+        price = px if otype == "limit" else (ref or 0)
+        if not price:
+            raise ValueError("기준 가격을 알 수 없습니다. 지정가로 가격을 넣어 주세요.")
+        td = datetime.now().strftime("%Y%m%d")
+        store = _kb.Store(db_file)
+        journal = _kb.Journal(self.cfg["data_dir"], "DRY")
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        try:
+            if side == "buy":
+                amount = qty * price
+                fee = amount * BUY_FEE
+                cash = dry_account(db_file, settings, [])["cash"]
+                if amount + fee > cash + 1:
+                    raise ValueError(f"가상 예수금이 부족합니다 (필요 {int(amount + fee):,}원 / "
+                                     f"보유 {cash:,}원). DRY-RUN 가상계좌 기준입니다.")
+                reason = f"수동 매수(모의·대시보드{'·지정가 가정' if otype == 'limit' else ''})"
+                store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=qty,
+                               price=price, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
+                               reason=reason, odno="MANUAL", mode="DRY")
+                cur = store.get_position(code) or {}
+                cur_qty = _int(cur.get("qty"), 0)
+                cur_avg = _float(cur.get("avg_price"), 0.0)
+                new_qty = cur_qty + qty
+                new_avg = (cur_avg * cur_qty + price * qty) / new_qty if new_qty else price
+                store.save_position({
+                    "code": code, "name": name or cur.get("name", ""), "qty": new_qty,
+                    "avg_price": round(new_avg, 4), "opened_date": cur.get("opened_date") or td,
+                    "peak_close": max(_float(cur.get("peak_close"), 0.0), new_avg),
+                    "stop_px": floor_tick(new_avg * (1 + _float(settings.get("stop_loss_pct"), -4.0) / 100.0)),
+                    "ladder_done": cur.get("ladder_done") or "[]", "status": "OPEN",
+                    "updated_at": now_iso})
+                journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=qty,
+                            price=price, amount=round(amount), fee=round(fee, 2),
+                            status="체결", odno="MANUAL", reason=reason)
+                msg = (f"DRY-RUN 모의 매수 {qty}주 @ {price:,}원으로 기록했습니다. "
+                       f"실제 주문은 나가지 않았습니다.")
+                fill = {"side": "buy", "qty": qty, "price": price, "amount": round(amount),
+                        "pnl": 0, "reason": reason}
+            else:
+                held = _int((pos or {}).get("qty"), 0)
+                avg = _float((pos or {}).get("avg_price"), price)
+                amount = qty * price
+                fee = amount * SELL_FEE
+                tax = amount * SELL_TAX
+                pnl = (price - avg) * qty - fee - tax
+                reason = f"수동 매도(모의·대시보드{'·지정가 가정' if otype == 'limit' else ''})"
+                store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=qty,
+                               price=price, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
+                               pnl=round(pnl, 2), reason=reason, odno="MANUAL", mode="DRY")
+                left = held - qty
+                cur = dict(pos or {})
+                if left > 0:
+                    cur.update(qty=left, updated_at=now_iso)
+                else:
+                    cur.update(qty=0, status="CLOSED", updated_at=now_iso)
+                if cur.get("code"):
+                    store.save_position(cur)
+                journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=qty,
+                            price=price, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
+                            pnl=round(pnl, 2), status="체결", odno="MANUAL", reason=reason)
+                msg = (f"DRY-RUN 모의 매도 {qty}주 @ {price:,}원으로 기록했습니다 "
+                       f"(실현손익 {round(pnl):,}원). 실제 주문은 나가지 않았습니다.")
+                fill = {"side": "sell", "qty": qty, "price": price, "amount": round(amount),
+                        "pnl": round(pnl), "reason": reason}
+        finally:
+            try:
+                store.conn.close()
+            except Exception:
+                pass
+        return {"ok": True, "mode": "dry", "message": msg, "fill": fill,
+                "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount)}
+
+    # ---- LIVE-PAPER: 한투 모의주문
+    def _live(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount):
+        if _kb is None:
+            raise MarketUnavailable("kis_bot.py 를 찾지 못해 주문할 수 없습니다.")
+        real = (mode == "real")
+        api = self.cfg["market"].api("real" if real else "paper")
+        dvsn = "00" if otype == "limit" else "01"
+        send_px = px if otype == "limit" else 0
+        if side == "sell" and otype == "market":
+            send_px = 0
+        resp = api.order_cash(side, code, qty, send_px, dvsn)
+        if not resp.get("ok"):
+            raise RuntimeError(f"주문이 거절되었습니다: {resp.get('msg_cd', '')} {resp.get('msg1', '')}".strip())
+        td = datetime.now().strftime("%Y%m%d")
+        store = _kb.Store(db_path_for(self.cfg["data_dir"], mode))
+        note = f"수동 {'매수' if side == 'buy' else '매도'}(대시보드{'·실전' if real else ''}, {'시장가' if dvsn == '01' else '지정가'})"
+        try:
+            store.add_order(trade_date=td, code=code, name=name, side=side, qty=qty,
+                            price=(px if otype == "limit" else (ref or 0)), ord_dvsn=dvsn,
+                            tr_id=resp.get("tr_id", ""), odno=resp.get("odno", ""),
+                            status="SENT", note=note)
+            store.add_pending(code=code, side=side, qty=qty,
+                              expect_price=(px if otype == "limit" else (ref or 0)),
+                              odno=resp.get("odno", ""), note=note)
+        finally:
+            try:
+                store.conn.close()
+            except Exception:
+                pass
+        try:
+            _kb.Journal(self.cfg["data_dir"], "REAL" if real else "LIVE").row(
+                "ORDER", trade_date=td, code=code, name=name,
+                side="매수" if side == "buy" else "매도", qty=qty,
+                price=(px if otype == "limit" else (ref or 0)), status="주문접수",
+                odno=resp.get("odno", ""), note=note)
+        except Exception:
+            pass
+        label = ("실전 주문" if real else "모의주문")
+        return {"ok": True, "mode": mode, "message":
+                f"{label}을 전송했습니다 (주문번호 {resp.get('odno', '')}, TR {resp.get('tr_id', '')}). "
+                f"체결은 봇의 잔고 동기화 때 원장에 기록됩니다.",
+                "order": {"odno": resp.get("odno", ""), "tr_id": resp.get("tr_id", ""),
+                          "qty": qty, "price": (px if otype == "limit" else (ref or 0)),
+                          "dvsn": dvsn},
+                "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount)}
+
+
+# ---------------------------------------------------------------- 성과 분석
+def _bucket_key(ts: str, trade_date: str, period: str):
+    """체결 시각 → 기간별 집계 키와 표식."""
+    try:
+        dt = datetime.fromisoformat(ts) if ts else None
+    except ValueError:
+        dt = None
+    if dt is None and len(trade_date) == 8:
+        try:
+            dt = datetime.strptime(trade_date, "%Y%m%d")
+        except ValueError:
+            dt = None
+    if dt is None:
+        return None, "?"
+    if period == "hourly":
+        return dt.strftime("%Y-%m-%d %H"), dt.strftime("%H" ) + ":00"
+    if period == "daily":
+        return dt.strftime("%Y-%m-%d"), dt.strftime("%m-%d")
+    if period == "weekly":
+        y, w, _ = dt.isocalendar()
+        return f"{y}-W{w:02d}", f"{w}주"
+    if period == "monthly":
+        return dt.strftime("%Y-%m"), dt.strftime("%Y-%m")
+    return dt.strftime("%Y"), dt.strftime("%Y")
+
+
+def build_performance(cfg, mode, period="daily", strategy="all"):
+    if period not in ("hourly", "daily", "weekly", "monthly", "yearly"):
+        raise ValueError("period 는 hourly/daily/weekly/monthly/yearly 중 하나입니다.")
+    strategy = (strategy or "all").strip().lower()
+    if strategy not in ("all", "swing", "scalp", "compare"):
+        raise ValueError("strategy 는 all, swing, scalp, compare 중 하나입니다.")
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    settings = resolved_settings(doc)
+    base_capital = _int(settings.get("virtual_cash"), 10_000_000) or 10_000_000
+    db_file = db_path_for(cfg["data_dir"], mode)
+    fills_all = query(db_file, "SELECT * FROM fills ORDER BY id") or []
+    strat_of = {s["code"]: normalize_symbol_strategy(s.get("strategy")) for s in normalize_symbols(doc)}
+
+    def s_of(f):
+        return strat_of.get(str(f.get("code") or ""), "swing")
+
+    selected = fills_all if strategy in ("all", "compare") else [f for f in fills_all if s_of(f) == strategy]
+
+    buckets, order = {}, []
+    # 시간별은 '가장 최근 거래일'의 프리마켓~애프터마켓(08:00~20:00) 13개 시간 슬롯으로 본다
+    # — 날짜가 다른 시간대가 섞이지 않게 하고, 거래가 없는 시간도 빈 슬롯으로 축에 둔다.
+    HOURLY_SLOTS = list(range(8, 21))          # 08, 09, …, 20 (13개)
+
+    def new_bucket(key, label):
+        return {"key": key, "label": label, "trades": 0, "wins": 0, "pnl": 0.0,
+                "pnl_swing": 0.0, "pnl_scalp": 0.0,
+                "buy_amount": 0.0, "sell_amount": 0.0, "qty": 0}
+
+    bucket_fills = selected
+    if period == "hourly":
+        last_date = max((str(f.get("trade_date") or "") for f in fills_all), default="")
+        if last_date:
+            bucket_fills = [f for f in selected if str(f.get("trade_date") or "") == last_date]
+            try:
+                d_iso = datetime.strptime(last_date, "%Y%m%d").strftime("%Y-%m-%d")
+            except ValueError:
+                d_iso = ""
+            if d_iso:
+                for h in HOURLY_SLOTS:
+                    key = f"{d_iso} {h:02d}"
+                    buckets[key] = new_bucket(key, f"{h:02d}:00")
+                    order.append(key)
+    for f in bucket_fills:
+        key, label = _bucket_key(f.get("ts") or "", str(f.get("trade_date") or ""), period)
+        if key is None:
+            continue
+        b = buckets.get(key)
+        if b is None:
+            b = new_bucket(key, label)
+            buckets[key] = b
+            if key not in order:
+                order.append(key)
+        amount = _float(f.get("amount"))
+        if f.get("side") == "buy":
+            b["buy_amount"] += amount
+        else:
+            pnl = _float(f.get("pnl"))
+            b["trades"] += 1
+            b["pnl"] += pnl
+            if s_of(f) == "scalp":
+                b["pnl_scalp"] += pnl
+            else:
+                b["pnl_swing"] += pnl
+            b["sell_amount"] += amount
+            b["qty"] += _int(f.get("qty"))
+            if pnl > 0:
+                b["wins"] += 1
+
+    order.sort()
+    limit = {"hourly": 24, "daily": 40, "weekly": 32, "monthly": 40, "yearly": 10}[period]
+    order = order[-limit:]
+    cum = cum_s = cum_c = 0.0
+    out = []
+    for key in order:
+        b = buckets[key]
+        cum += b["pnl"]
+        cum_s += b["pnl_swing"]
+        cum_c += b["pnl_scalp"]
+        out.append({
+            "key": b["key"], "label": b["label"],
+            "trades": b["trades"], "wins": b["wins"],
+            "win_rate": round(b["wins"] / b["trades"] * 100, 1) if b["trades"] else 0.0,
+            "pnl": round(b["pnl"]), "return_pct": round(b["pnl"] / base_capital * 100, 2),
+            "cum_pnl": round(cum), "asset_pct": round(cum / base_capital * 100, 2),
+            "pnl_swing": round(b["pnl_swing"]), "pnl_scalp": round(b["pnl_scalp"]),
+            "cum_pnl_swing": round(cum_s), "cum_pnl_scalp": round(cum_c),
+            "asset_pct_swing": round(cum_s / base_capital * 100, 2),
+            "asset_pct_scalp": round(cum_c / base_capital * 100, 2),
+            "buy_amount": round(b["buy_amount"]), "sell_amount": round(b["sell_amount"]),
+        })
+
+    def summarize(fl):
+        sells = [f for f in fl if f.get("side") == "sell"]
+        pnl_total = sum(_float(f.get("pnl")) for f in sells)
+        wins = sum(1 for f in sells if _float(f.get("pnl")) > 0)
+        invested = sum(_float(f.get("amount")) for f in fl if f.get("side") == "buy")
+        return {
+            "trades": len(sells), "wins": wins, "losses": len(sells) - wins,
+            "win_rate": round(wins / len(sells) * 100, 1) if sells else 0.0,
+            "pnl_total": round(pnl_total),
+            "return_pct": round(pnl_total / base_capital * 100, 2),
+            "invested": round(invested),
+            "trade_return_pct": round(pnl_total / invested * 100, 2) if invested else 0.0,
+            "fees": round(sum(_float(f.get("fee")) + _float(f.get("tax")) for f in fl)),
+        }
+
+    by_strategy = {
+        "swing": summarize([f for f in fills_all if s_of(f) == "swing"]),
+        "scalp": summarize([f for f in fills_all if s_of(f) == "scalp"]),
+    }
+    return {
+        "ok": True, "mode": mode, "period": period, "strategy": strategy,
+        "base_capital": base_capital,
+        "buckets": out,
+        "summary": summarize(selected),
+        "by_strategy": by_strategy,
+    }
+
+
+# ---------------------------------------------------------------- 상태 조립
+def build_state(cfg, mode):
+    data_dir = cfg["data_dir"]
+    meta = MODE_META[mode]
+    today = datetime.now().date()
+    td_today = today.strftime("%Y%m%d")
+    db_file = db_path_for(data_dir, mode)
+    notices = []
+
+    doc, wl_err = load_watchlist_doc(cfg["watchlist"])
+    symbols = normalize_symbols(doc)
+    settings = resolved_settings(doc)
+    strategy_of = {s["code"]: normalize_symbol_strategy(s.get("strategy")) for s in symbols}
+    if wl_err:
+        notices.append(wl_err)
+
+    # ---- 계획(plan)
+    plan_rows = query(db_file, "SELECT * FROM plan ORDER BY qualified DESC, breakout_mult DESC") or []
+    plan_date = td_today
+    if plan_rows:
+        dates = [r["trade_date"] for r in plan_rows if r.get("trade_date")]
+        if dates:
+            plan_date = max(dates)
+        plan_rows = [r for r in plan_rows if r["trade_date"] == plan_date]
+
+    # ---- 보유(positions) + 마지막으로 확인한 현재가(daily_summary)
+    summary = read_json(os.path.join(data_dir, meta["summary"]), {}) or {}
+    last_px, last_ret = {}, {}
+    for p in (summary.get("보유종목") or []):
+        if isinstance(p, dict) and p.get("종목코드"):
+            last_px[str(p["종목코드"])] = p.get("현재가")
+            last_ret[str(p["종목코드"])] = p.get("수익률%")
+
+    ladder_cfg = settings.get("ladder") or DEFAULT_SETTINGS["ladder"]
+    ladder_labels = [f"+{float(lvl):g}%" for lvl, _ in ladder_cfg]
+    pos_rows = query(db_file, "SELECT * FROM positions WHERE status='OPEN' ORDER BY opened_date, code") or []
+    positions = []
+    for p in pos_rows:
+        avg = _float(p.get("avg_price"))
+        cur = last_px.get(str(p["code"]))
+        cur_f = _float(cur) if cur not in (None, "") else None
+        ret = None
+        if cur_f and avg > 0:
+            ret = round((cur_f / avg - 1) * 100, 2)
+        elif last_ret.get(str(p["code"])) is not None:
+            ret = _float(last_ret.get(str(p["code"])), 0.0)
+        positions.append({
+            "code": p["code"], "name": p.get("name") or "",
+            "qty": _int(p.get("qty")), "avg_price": avg,
+            "current": cur_f, "ret_pct": ret,
+            "value": round((cur_f or avg) * _int(p.get("qty"))) if (cur_f or avg) else 0,
+            "pnl_amount": round((cur_f - avg) * _int(p.get("qty"))) if cur_f else None,
+            "peak_close": _float(p.get("peak_close")),
+            "peak_price": _float(p.get("peak_price")),
+            "low_price": _float(p.get("low_price")),
+            "peak_ret": round((_float(p.get("peak_price")) / avg - 1) * 100, 2) if _float(p.get("peak_price")) and avg else None,
+            "low_ret": round((_float(p.get("low_price")) / avg - 1) * 100, 2) if _float(p.get("low_price")) and avg else None,
+            "add_count": _int(p.get("add_count")),
+            "held_days": _held_days(p.get("opened_date")),
+            "stop_px": _float(p.get("stop_px")),
+            "opened_date": p.get("opened_date") or "",
+            "ladder_flags": ladder_flags(p.get("ladder_done"), len(ladder_cfg)),
+            "ladder_labels": ladder_labels,
+            "strategy": strategy_of.get(p["code"], "swing"),
+        })
+
+    # ---- 로그(오늘 → 없으면 가장 최근 로그)
+    log_file = os.path.join(data_dir, "logs", f"bot_{today:%Y%m%d}.log")
+    if not os.path.exists(log_file):
+        log_dir = os.path.join(data_dir, "logs")
+        cands = []
+        if os.path.isdir(log_dir):
+            cands = sorted(f for f in os.listdir(log_dir) if f.startswith("bot_") and f.endswith(".log"))
+        if cands:
+            log_file = os.path.join(log_dir, cands[-1])
+    log_text = tail_text(log_file)
+    reasons = block_reasons_from_log(log_text)
+
+    # ---- 후보 / 제외
+    qualified, excluded = [], []
+    for r in plan_rows:
+        row = {
+            "code": r["code"], "name": r.get("name") or "", "market": r.get("market") or "",
+            "qualified": bool(r.get("qualified")),
+            "strategy": strategy_of.get(r["code"], "swing"),
+            "upper_prev": r.get("upper_prev"), "limit_px": r.get("limit_px"),
+            "breakout_date": r.get("breakout_date"),
+            "breakout_mult": r.get("breakout_mult"), "breakout_ret": r.get("breakout_ret"),
+            "avg_tr": r.get("avg_tr"), "tr_ok": bool(r.get("tr_ok")),
+            "note": r.get("note") or "",
+            "status": r.get("status") or "",
+            "status_label": PLAN_STATUS.get(r.get("status") or "", r.get("status") or ""),
+            "odno": r.get("odno") or "", "ordered_qty": r.get("ordered_qty"),
+            "block_reason": reasons.get(r["code"]) or "",
+        }
+        if row["qualified"] and row["status"] not in ("BLOCKED", "SKIP_CASH"):
+            qualified.append(row)
+        else:
+            if not row["block_reason"]:
+                row["block_reason"] = row["note"]
+            excluded.append(row)
+    qualified.sort(key=lambda x: (-_float(x["breakout_mult"]), -_float(x["breakout_ret"])))
+
+    # ---- 체결(fills)
+    all_fills = query(db_file, "SELECT * FROM fills ORDER BY id DESC LIMIT 200") or []
+    realized_today = sum(_float(f.get("pnl")) for f in all_fills
+                         if f.get("side") == "sell" and f.get("trade_date") == td_today)
+    realized_total = sum(_float(f.get("pnl"))
+                         for f in (query(db_file, "SELECT pnl FROM fills WHERE side='sell'") or []))
+    buys_today = sum(1 for f in all_fills if f.get("side") == "buy" and f.get("trade_date") == td_today)
+    sells_today = sum(1 for f in all_fills if f.get("side") == "sell" and f.get("trade_date") == td_today)
+    fees_total = sum(_float(f.get("fee")) + _float(f.get("tax")) for f in all_fills)
+    def _fill_strategy(f):
+        txt = f"{f.get('reason') or ''} {f.get('note') or ''}"
+        if "수동" in txt:
+            return "manual"
+        return strategy_of.get(str(f.get("code") or ""), "swing")
+
+    fills = [{
+        "ts": f.get("ts") or "", "trade_date": f.get("trade_date") or "",
+        "code": f.get("code") or "", "name": f.get("name") or "",
+        "side": f.get("side") or "", "side_label": "매수" if f.get("side") == "buy" else "매도",
+        "qty": _int(f.get("qty")), "price": _float(f.get("price")),
+        "amount": _float(f.get("amount")), "pnl": _float(f.get("pnl")),
+        "reason": f.get("reason") or "", "mode": f.get("mode") or "",
+        "strategy": _fill_strategy(f),
+    } for f in all_fills[:40]]
+
+    # ---- 종목별 실현손익 (매도 체결 전체 기간 집계)
+    sell_rows = query(db_file, "SELECT code, name, qty, amount, pnl, trade_date, ts, reason FROM fills WHERE side='sell' ORDER BY id") or []
+    sym_map = {}
+    for f in sell_rows:
+        code = f.get("code") or ""
+        b = sym_map.get(code)
+        if b is None:
+            b = {"code": code, "name": f.get("name") or code, "trades": 0, "wins": 0,
+                 "qty": 0, "pnl": 0.0, "sell_amount": 0.0, "invested": 0.0, "last_ts": "",
+                 "_st": set()}
+            sym_map[code] = b
+        pnl = _float(f.get("pnl"))
+        amt = _float(f.get("amount"))
+        b["trades"] += 1
+        b["qty"] += _int(f.get("qty"))
+        b["pnl"] += pnl
+        b["sell_amount"] += amt
+        b["invested"] += amt - pnl
+        if pnl > 0:
+            b["wins"] += 1
+        b["_st"].add("manual" if "수동" in (f.get("reason") or "") else strategy_of.get(code, "swing"))
+        ts = f.get("ts") or f.get("trade_date") or ""
+        if ts > b["last_ts"]:
+            b["last_ts"] = ts
+    realized_by_symbol = []
+    for b in sym_map.values():
+        inv = b["invested"]
+        realized_by_symbol.append({
+            "code": b["code"], "name": b["name"], "trades": b["trades"],
+            "wins": b["wins"], "losses": b["trades"] - b["wins"], "qty": b["qty"],
+            "pnl": round(b["pnl"]), "sell_amount": round(b["sell_amount"]),
+            "invested": round(inv), "ret_pct": round(b["pnl"] / inv * 100, 2) if inv > 0 else 0.0,
+            "last_ts": b["last_ts"],
+            "strategy": ("manual" if b["_st"] == {"manual"} else
+                         ("scalp" if "scalp" in b["_st"] and "swing" not in b["_st"] else "swing")),
+        })
+    realized_by_symbol.sort(key=lambda x: (-x["pnl"], x["name"]))
+
+    # ---- 계좌
+    if mode == "dry":
+        account = dry_account(db_file, settings, positions)
+        account["realized_today"] = round(realized_today)
+    else:
+        account = live_account(cfg, round(realized_today), mode)
+
+    if not os.path.exists(db_file):
+        notices.append(f"{meta['db']} 기록이 아직 없습니다 — 이 모드로 봇을 한 번도 돌리지 않았습니다.")
+    elif not plan_rows:
+        notices.append("오늘 계획(plan)이 비어 있습니다 — 봇을 시작하면 관심종목 일봉을 받아 후보를 계산합니다.")
+
+    bot = cfg["runner"].status()
+    indices = cfg["market"].indices()
+    cfg["market"].request_index_refresh()
+    vm = _float(settings.get("volume_multiple"), 5.0)
+    rise = _float(settings.get("min_rise_pct"), 10.0)
+    tr = _float(settings.get("min_avg_tr_value"), MIN_AVG_TR_VALUE)
+    cards = {
+        "positions": len(positions),
+        "candidates": len(qualified),
+        "plan_total": len(plan_rows),
+        "excluded": len(excluded),
+        "realized_today": round(realized_today),
+        "realized_total": round(realized_total),
+        "buys_today": buys_today, "sells_today": sells_today,
+        "fees_total": round(fees_total),
+        "watchlist": len(symbols),
+        "has_db": os.path.exists(db_file),
+    }
+    settings_out = {
+        "budget_per_entry": _int(settings.get("budget_per_entry"), 2_000_000),
+        "max_positions": _int(settings.get("max_positions"), 5),
+        "virtual_cash": _int(settings.get("virtual_cash"), 10_000_000),
+        "entry_depth_pct": _float(settings.get("entry_depth_pct"), 3.0),
+        "volume_multiple": vm, "min_rise_pct": rise, "min_avg_tr_value": tr,
+        "breakout_lookback_days": _int(settings.get("breakout_lookback_days"), 5),
+        "stop_loss_pct": _float(settings.get("stop_loss_pct"), -4.0),
+        "ladder": [[_float(a), _float(b)] for a, b in ladder_cfg],
+        "poll_seconds": _int(settings.get("poll_seconds"), 30),
+        "bollinger": settings.get("bollinger") or DEFAULT_SETTINGS["bollinger"],
+        "trail": settings.get("trail") or DEFAULT_SETTINGS["trail"],
+        "session": settings.get("session") or DEFAULT_SETTINGS["session"],
+        "strategy_enabled": bool(settings.get("strategy_enabled", True)),
+        "budget_total": _int(settings.get("budget_total"), 0),
+        "max_daily_buys": _int(settings.get("max_daily_buys"), 0),
+        "daily_loss_limit_pct": _float(settings.get("daily_loss_limit_pct"), 0.0),
+        "daily_loss_limit_krw": _int(settings.get("daily_loss_limit_krw"), 0),
+        "per_symbol_daily_buys": _int(settings.get("per_symbol_daily_buys"), 1),
+        "reentry_wait_minutes": _int(settings.get("reentry_wait_minutes"), 0),
+        "reentry_wait_bars": _int(settings.get("reentry_wait_bars"), 0),
+        "order_type": "market" if str(settings.get("order_type") or "").lower() == "market" else "limit",
+        "order_offset_ticks": _int(settings.get("order_offset_ticks"), 0),
+        "split_buys": safe_splits(settings.get("split_buys")),
+        "split_unit": "tick" if str(settings.get("split_unit") or "").lower() == "tick" else "pct",
+        "no_rebuy_after_stop": bool(settings.get("no_rebuy_after_stop", True)),
+        "max_consecutive_losses": _int(settings.get("max_consecutive_losses"), 0),
+        "close_at_close": bool(settings.get("close_at_close", False)),
+        "rsi_min": _float(settings.get("rsi_min"), 0.0),
+        "rsi_max": _float(settings.get("rsi_max"), 100.0),
+        "max_hold_days": _int(settings.get("max_hold_days"), 0),
+        "add_buy_drop_pct": _float(settings.get("add_buy_drop_pct"), 0.0),
+        "add_buy_max": _int(settings.get("add_buy_max"), 0),
+        "peak_drop_exit_pct": _float(settings.get("peak_drop_exit_pct"), 0.0),
+        "low_rebound_exit_pct": _float(settings.get("low_rebound_exit_pct"), 0.0),
+        "foreign_days": _int(settings.get("foreign_days"), 3),
+        "inst_days": _int(settings.get("inst_days"), 3),
+        "ma_align": bool(settings.get("ma_align", False)),
+        "above_ma20": bool(settings.get("above_ma20", False)),
+        "foreign_buy_on": bool(settings.get("foreign_buy_on", False)),
+        "inst_buy_on": bool(settings.get("inst_buy_on", False)),
+        "both_buy_on": bool(settings.get("both_buy_on", False)),
+        "index_above_ma20": bool(settings.get("index_above_ma20", False)),
+        "index_up_today": bool(settings.get("index_up_today", False)),
+        "strategy_groups": strategy_groups_from(settings),
+        "collect_schedule": safe_schedule(settings.get("collect_schedule")),
+        "rule_conditions": safe_rules(settings.get("rule_conditions")),
+    }
+    strategy = f"스윙 확정돌파 {vm:g}배 + {rise:g}%↑ + {tr / 1e8:,.0f}억↑"
+
+    return {
+        "ok": True,
+        "now": now_str(),
+        "version": VERSION,
+        "mode": mode,
+        "mode_label": meta["label"],
+        "mode_desc": meta["desc"],
+        "available": {m: os.path.exists(db_path_for(data_dir, m)) for m in MODE_META},
+        "today": {"date": today.strftime("%Y-%m-%d"), "trade_date": plan_date},
+        "cards": cards,
+        "account": account,
+        "settings": settings_out,
+        "strategy": strategy,
+        "positions": positions,
+        "plan": {"trade_date": plan_date, "qualified": qualified, "excluded": excluded},
+        "strategies": strategies_from_doc(doc, settings),
+        "fills": fills,
+        "realized_by_symbol": realized_by_symbol,
+        "logs": {"file": os.path.basename(log_file) if os.path.exists(log_file) else "",
+                 "lines": log_text.splitlines()[-300:]},
+        "bot": bot,
+        "indices": indices,
+        "kill_switch": kill_switch_state(cfg, mode),
+        "watchlist": {"count": len(symbols), "error": wl_err,
+                      "swing": sum(1 for s in symbols if s.get("strategy") != "scalp"),
+                      "scalp": sum(1 for s in symbols if s.get("strategy") == "scalp")},
+        "keys": key_status(),
+        "notices": notices,
+    }
+
+
+# ---------------------------------------------------------------- 차트 데이터
+def resample_bars(bars, n):
+    """N개 봉을 하나로 묶는다 (분봉 1→5/15분)."""
+    if n <= 1:
+        return bars
+    out = []
+    for i in range(0, len(bars), n):
+        chunk = bars[i:i + n]
+        if not chunk:
+            continue
+        out.append({"d": chunk[-1].get("d") or chunk[-1].get("date"),
+                    "o": chunk[0]["o"], "h": max(b["h"] for b in chunk),
+                    "l": min(b["l"] for b in chunk), "c": chunk[-1]["c"],
+                    "v": sum(b["v"] for b in chunk),
+                    "t": sum(_float(b.get("t")) for b in chunk)})
+    return out
+
+
+def resample_daily(bars, tf):
+    """일봉 → 주봉/월봉."""
+    if tf not in ("W", "M"):
+        return bars
+    out, cur, cur_key = [], [], None
+    for b in bars:
+        d = str(b.get("d") or "")
+        if len(d) != 8:
+            continue
+        try:
+            dt = datetime.strptime(d, "%Y%m%d")
+        except ValueError:
+            continue
+        key = (dt.strftime("%Y-%m")) if tf == "M" else "%04d-W%02d" % dt.isocalendar()[:2]
+        if cur_key is None:
+            cur_key = key
+        if key != cur_key:
+            out.append({"d": cur[-1]["d"], "o": cur[0]["o"], "h": max(x["h"] for x in cur),
+                        "l": min(x["l"] for x in cur if x["l"] > 0) if any(x["l"] > 0 for x in cur) else cur[-1]["l"],
+                        "c": cur[-1]["c"], "v": sum(x["v"] for x in cur),
+                        "t": sum(_float(x.get("t")) for x in cur)})
+            cur, cur_key = [], key
+        cur.append(b)
+    if cur and cur_key is not None:
+        out.append({"d": cur[-1]["d"], "o": cur[0]["o"], "h": max(x["h"] for x in cur),
+                    "l": min(x["l"] for x in cur if x["l"] > 0) if any(x["l"] > 0 for x in cur) else cur[-1]["l"],
+                    "c": cur[-1]["c"], "v": sum(x["v"] for x in cur),
+                    "t": sum(_float(x.get("t")) for x in cur)})
+    return out
+
+
+def _bar_last_date(bars):
+    """봉 목록의 마지막 날짜(YYYYMMDD 또는 YYYYMMDDHHMM) 문자열."""
+    if not bars:
+        return ""
+    return str(bars[-1].get("d") or bars[-1].get("date") or "")
+
+
+_CHART_WARM_LOCK = threading.Lock()
+_CHART_WARM_AT = {}
+CHART_WARM_INTERVAL_S = 600        # bars_cache.db 로 즉시 응답한 뒤 네트워크 보완은 10분에 1번만
+
+
+def _warm_chart_cache_async(cfg, code, tf):
+    """SQLite 즉시 응답 직후, 최신 봉 보완은 백그라운드에서 (화면을 기다리게 하지 않음).
+
+    일봉 파일(chart_{code}.json)은 tf=D 일 때만 갱신한다 — 분봉·주봉·월봉 요청이
+    일봉 캐시를 덮어써서 화면 주기가 바뀌지 않는 문제를 막는다.
+    """
+    if tf != "D":
+        return
+    market = cfg.get("market")
+    if market is None:
+        return
+    key = (code, tf)
+    now = time.time()
+    with _CHART_WARM_LOCK:
+        if now - float(_CHART_WARM_AT.get(key) or 0) < CHART_WARM_INTERVAL_S:
+            return
+        _CHART_WARM_AT[key] = now
+
+    def run():
+        try:
+            market.chart_bars(code, days=CHART_BARS)
+        except Exception:
+            pass
+    threading.Thread(target=run, daemon=True, name="chart-warm").start()
+
+
+def _fast_chart_bars(cfg, code, tf):
+    """네트워크를 기다리지 않고 바로 꺼낼 수 있는 봉을 찾는다.
+
+    1) chart_{code}.json 은 일봉(tf=D) 전용 — D 이고 신선할 때만 쓴다.
+    2) bars_cache.db 에 수집된 봉을 즉시 쓴다(분봉 1m/5m/15m · 일봉 · 일봉에서 만든 주/월봉).
+    없으면 (None, "", "") 을 돌려주고 호출 쪽이 기존 네트워크 경로로 간다.
+    """
+    market = cfg.get("market")
+    json_bars, json_at, json_fresh = [], "", False
+    if market is not None and tf == "D":          # 일봉 캐시는 일봉 요청에서만 사용
+        try:
+            cache = read_json(os.path.join(market.dir, f"chart_{code}.json"), {}) or {}
+            json_at = cache.get("fetched_at") or ""
+            raw = cache.get("bars") or []
+            json_bars = [{"d": str(b.get("d") or b.get("date") or ""),
+                          "o": _float(b.get("o")), "h": _float(b.get("h")), "l": _float(b.get("l")),
+                          "c": _float(b.get("c")), "v": _float(b.get("v")),
+                          "t": _float(b.get("t")) or _float(b.get("c")) * _float(b.get("v"))}
+                         for b in raw if isinstance(b, dict) and (b.get("d") or b.get("date"))]
+            if json_bars and json_at:
+                age = (datetime.now() - datetime.strptime(json_at, "%Y-%m-%d %H:%M:%S")).total_seconds()
+                json_fresh = age < CHART_CACHE_HOURS * 3600
+        except (OSError, ValueError):
+            json_bars, json_fresh = [], False
+
+    sql_bars = []
+    data_dir = cfg.get("data_dir") or ""
+    if data_collector is not None and data_dir:
+        try:
+            if tf == "1m":
+                sql_bars = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=2500)
+            elif tf == "5m":
+                sql_bars = data_collector.get_minute_bars(data_dir, code, tf="5m", limit=2500)
+            elif tf == "15m":
+                sql_bars = resample_bars(data_collector.get_minute_bars(data_dir, code, tf="5m", limit=2500), 3)
+            else:
+                sql_bars = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS)
+                if tf in ("W", "M"):
+                    sql_bars = resample_daily(sql_bars, tf)
+        except Exception:
+            sql_bars = []
+    if len(sql_bars) < 10:
+        sql_bars = []
+
+    if tf == "D" and json_fresh and json_bars and len(json_bars) >= len(sql_bars) \
+            and _bar_last_date(json_bars) >= _bar_last_date(sql_bars):
+        return json_bars, "cache", json_at
+    if sql_bars:
+        _warm_chart_cache_async(cfg, code, tf)
+        return sql_bars, "cache(sqlite)", ""
+    return None, "", ""
+
+
+_INVESTOR_MEM = {}
+_INVESTOR_MEM_LOCK = threading.Lock()
+INVESTOR_MEM_TTL_S = 60            # 수급은 60초 메모리 캐시 — 종목 전환이 즉시 반응하게
+
+
+def build_investor(cfg, code, days):
+    """외국인·기관 수급 (60초 메모리 캐시 → 파일 캐시(6시간) → 한투 API)."""
+    key = (code, days)
+    now = time.time()
+    with _INVESTOR_MEM_LOCK:
+        hit = _INVESTOR_MEM.get(key)
+    if hit and now - hit[0] < INVESTOR_MEM_TTL_S:
+        return hit[1]
+    rows, source, fetched_at, stale, warn = cfg["market"].investor(code, days)
+    f5 = sum(r.get("foreign", 0) for r in rows[-5:])
+    i5 = sum(r.get("inst", 0) for r in rows[-5:])
+    payload = {"ok": True, "code": code, "rows": rows, "source": source,
+               "fetched_at": fetched_at, "stale": stale, "warn": warn,
+               "sum5": {"foreign": f5, "inst": i5}}
+    with _INVESTOR_MEM_LOCK:
+        _INVESTOR_MEM[key] = (now, payload)
+        if len(_INVESTOR_MEM) > 200:                 # 메모리가 무한히 자라지 않게
+            for k in sorted(_INVESTOR_MEM, key=lambda x: _INVESTOR_MEM[x][0])[:100]:
+                _INVESTOR_MEM.pop(k, None)
+    return payload
+
+
+def build_chart(cfg, code, mode, days=300, tf="D"):
+    """차트 데이터. bars_cache.db 에 있으면 네트워크 없이 즉시 반환한다."""
+    code = (code or "").strip().upper()
+    if not CODE_RE.match(code):
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+    if mode not in MODE_META:
+        raise ValueError("mode 는 dry, live, real 중 하나여야 합니다.")
+    days = max(30, min(2500, _int(days, 300)))
+    tf = (tf or "D").strip()
+    if tf not in ("1m", "5m", "15m", "D", "W", "M"):
+        raise ValueError("tf 는 1m/5m/15m/D/W/M 중 하나입니다.")
+
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    symbols = {s["code"]: s for s in normalize_symbols(doc)}
+    settings = resolved_settings(doc)
+
+    warn = ""
+    fast, fast_source, fast_at = _fast_chart_bars(cfg, code, tf)
+    if fast:
+        full = fast
+        source, fetched_at, stale, warn = fast_source, fast_at, False, ""
+    elif tf in ("1m", "5m", "15m"):
+        try:
+            full, source, fetched_at, stale, warn = cfg["market"].minute_bars(code, tf)
+        except MarketUnavailable as e:
+            full, source, fetched_at, stale, warn = cfg["market"].chart_bars(code, days=CHART_BARS)
+            warn = str(e)
+            tf = "D"
+    else:
+        daily, source, fetched_at, stale, warn = cfg["market"].chart_bars(code, days=CHART_BARS)
+        full = resample_daily(daily, tf) if tf in ("W", "M") else daily
+    if not full:
+        raise MarketUnavailable(f"{code} 봉 데이터가 없습니다.")
+    full = full[-(days * 3 if tf in ("W", "M") else days):]
+    ind_full = compute_indicators(full, settings)
+    offset = max(0, len(full) - days)
+    bars = full[offset:]
+    ind = {k: v[offset:] for k, v in ind_full.items()}
+
+    db_file = db_path_for(cfg["data_dir"], mode)
+    name = (symbols.get(code) or {}).get("name") or ""
+    pos = (query(db_file, "SELECT * FROM positions WHERE code=?", (code,)) or [None])[0]
+    if pos and not name:
+        name = pos.get("name") or ""
+    plan = (query(db_file, "SELECT * FROM plan WHERE code=? ORDER BY trade_date DESC LIMIT 1", (code,))
+            or [None])[0]
+    if plan and not name:
+        name = plan.get("name") or ""
+
+    first, last = bars[0]["d"], bars[-1]["d"]
+    dates = [b["d"] for b in bars]
+    fills = query(db_file, "SELECT trade_date, side, qty, price, reason FROM fills "
+                           "WHERE code=? ORDER BY id", (code,)) or []
+    buys, sells = [], []
+    for f in fills:
+        d = str(f.get("trade_date") or "")
+        if not d or d < first:
+            continue
+        item = {"date": d, "price": _float(f.get("price")), "qty": _int(f.get("qty")),
+                "reason": f.get("reason") or ""}
+        (buys if f.get("side") == "buy" else sells).append(item)
+    # 오늘 체결처럼 일봉에 아직 없는 날짜는 마지막 봉 위치에 붙인다
+    for items in (buys, sells):
+        for it in items:
+            if it["date"] not in dates:
+                it["date"] = last
+
+    lines = {}
+    if plan and plan.get("limit_px"):
+        lines["entry"] = {"price": _float(plan["limit_px"]), "label": f"진입 지정가 {_int(plan['limit_px']):,}원",
+                          "date": plan.get("trade_date")}
+        if plan.get("upper_prev"):
+            lines["upper"] = {"price": _float(plan["upper_prev"]),
+                              "label": f"전일 볼린저 상단 {_int(plan['upper_prev']):,}원"}
+    if pos and _int(pos.get("qty")) > 0:
+        lines["avg"] = {"price": _float(pos.get("avg_price")),
+                        "label": f"평단 {_int(pos.get('avg_price')):,}원"}
+        if pos.get("stop_px"):
+            lines["stop"] = {"price": _float(pos["stop_px"]),
+                             "label": f"손절 {_int(pos['stop_px']):,}원"}
+        # 익절 목표가(래더) — 우측 Y축에 함께 표시
+        avg_px = _float(pos.get("avg_price"))
+        for i, lv in enumerate((settings.get("ladder") or [])[:4]):
+            try:
+                lvl = _float(lv[0])
+            except (TypeError, IndexError):
+                continue
+            if avg_px > 0 and lvl > 0:
+                px_t = int(round(avg_px * (1 + lvl / 100.0)))
+                lines[f"target{i + 1}"] = {"price": px_t,
+                                           "label": f"익절 +{lvl:g}%", "target": True}
+
+    return {
+        "ok": True, "code": code, "name": name, "market": (symbols.get(code) or {}).get("market", ""),
+        "source": source, "fetched_at": fetched_at, "stale": stale, "warn": warn,
+        "tf": tf, "bars": bars, "ind": ind,
+        "markers": {"buys": buys, "sells": sells},
+        "lines": lines,
+        "position": ({"qty": _int(pos.get("qty")), "avg_price": _float(pos.get("avg_price")),
+                      "peak_close": _float(pos.get("peak_close")), "stop_px": _float(pos.get("stop_px"))}
+                     if pos else None),
+        "params": {"bb": settings.get("bollinger") or {"period": 10, "k": 1.0},
+                   "min_avg_tr_value": _float(settings.get("min_avg_tr_value"), MIN_AVG_TR_VALUE),
+                   "volume_ma": _int(settings.get("volume_ma"), 20),
+                   "entry_depth_pct": _float(settings.get("entry_depth_pct"), 3.0)},
+    }
+
+
+# ---------------------------------------------------------------- v2: 조건식 백테스트·수집·실시간·분석
+_WS_MIN_LOCK = threading.Lock()
+
+
+def _ws_tick_callback(cfg):
+    """웹소켓 체결 틱 → 현재가 캐시 갱신 + 1분봉 조립(분이 바뀌면 bars_minute 에 저장)."""
+    market = cfg.get("market")
+    data_dir = cfg.get("data_dir")
+
+    def on_tick(tick):
+        try:
+            if market is not None:
+                market.apply_tick(tick)
+        except Exception:
+            pass
+        try:
+            code = str(tick.get("code") or "").upper()
+            px = _float(tick.get("price"))
+            if not code or px <= 0:
+                return
+            hm = str(tick.get("time") or "")[:4]
+            if len(hm) < 4 or not hm.isdigit():
+                hm = datetime.now().strftime("%H%M")
+            key = datetime.now().strftime("%Y%m%d") + hm
+            vol = max(0.0, _float(tick.get("volume")))
+            with _WS_MIN_LOCK:
+                store = cfg.setdefault("_ws_minutes", {})
+                cur = store.get(code)
+                if cur is not None and cur["ts"] != key and data_collector is not None:
+                    data_collector.upsert_live_minute_bar(data_dir, code, {
+                        "ts": cur["ts"], "o": cur["o"], "h": cur["h"], "l": cur["l"],
+                        "c": cur["c"], "v": cur["v"]}, source="ws")
+                    cur = None
+                if cur is None:
+                    store[code] = {"ts": key, "o": px, "h": px, "l": px, "c": px, "v": vol}
+                else:
+                    cur["h"] = max(cur["h"], px)
+                    cur["l"] = min(cur["l"], px)
+                    cur["c"] = px
+                    cur["v"] += vol
+        except Exception:
+            pass
+    return on_tick
+
+
+def start_dashboard_ws_feed(cfg):
+    """키가 있으면 관심종목으로 실시간 웹소켓을 시도한다. 실패해도 조용히 REST 폴링 폴백."""
+    feed = cfg.get("feed")
+    if feed is None or ws_client is None:
+        return None
+    if cfg.get("market") is not None and cfg["market"].mock_base:
+        feed.note_error("모의 테스트 서버 모드 — 웹소켓 미연결 (REST 폴링 폴백)")
+        return None
+    kind = "real" if cfg.get("default_mode") == "real" else "paper"
+    try:
+        if _kb is not None and hasattr(_kb, "credentials"):
+            key, secret, _account = _kb.credentials(kind)
+        else:
+            ek, es = ("KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET") if kind == "real" else ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET")
+            key, secret = os.environ.get(ek, "").strip(), os.environ.get(es, "").strip()
+        if not key or not secret:
+            feed.note_error(f"{kind} 키 미등록 — 실시간 웹소켓 미연결 (REST 폴링 폴백)")
+            return None
+        base = cfg["market"].mock_base or (REAL_BASE if kind == "real" else PAPER_BASE)
+        try:
+            doc, _ = load_watchlist_doc(cfg["watchlist"])
+            codes = [s["code"] for s in normalize_symbols(doc)]
+        except Exception:
+            codes = []
+        if not codes:
+            feed.note_error("관심종목이 없어 웹소켓 구독을 시작하지 않았습니다")
+            return None
+        approval = ws_client.issue_approval_key(key, secret, base, timeout=8.0)
+        feed.start(approval, codes[:ws_client.MAX_SUBSCRIBE], tr_id=ws_client.TR_DOMESTIC)
+    except Exception as e:
+        feed.note_error(f"웹소켓 연결 실패: {str(e)[:120]} — REST 폴링 폴백")
+    return feed.status()
+
+
+def build_ws_status(cfg):
+    feed = cfg.get("feed")
+    st = feed.status() if feed is not None else {"connected": False, "started": False, "ticks": 0,
+                                                     "last_error": "웹소켓 모듈 없음", "fallback": "REST 폴링"}
+    st = dict(st)
+    st["ok"] = True
+    st["mock"] = bool(cfg.get("market") is not None and cfg["market"].mock_base)
+    st["ws_available"] = ws_client is not None
+    st["tr_labels"] = {"H0STCNT0": "국내주식 실시간체결가", "H0UNCNT0": "통합(KRX+NXT) 실시간체결가"}
+    st["port"] = ws_client.WS_PORT_PAPER if (cfg.get("default_mode") != "real") else ws_client.WS_PORT_REAL if ws_client else 0
+    st["note"] = ("연결됨 — 틱 수신 즉시 전략·분봉·손절/익절 평가를 깨웁니다" if st.get("connected")
+                  else "미연결 — 기존 REST 폴링으로 자동 폴백 중")
+    return st
+
+
+def build_rule_scan(cfg, body):
+    """지금 조건식에 해당하는 종목 — 관심종목의 마지막 확정 봉에서 매수/매도 조건 O/X."""
+    body = body if isinstance(body, dict) else {}
+    if rule_engine is None:
+        raise RuntimeError("rule_engine.py 를 찾지 못했습니다.")
+    raw_rules = body.get("rules")
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    settings = resolved_settings(doc)
+    if raw_rules is None:
+        raw_rules = settings.get("rule_conditions")
+    rules = rule_engine.normalize_rules(raw_rules, strict=False)
+    symbols = normalize_symbols(doc)[:30]
+    limit = max(1, min(30, _int(body.get("limit"), 30)))
+    out, notes = [], []
+
+    def one(sym):
+        code = sym["code"]
+        bars = []
+        if data_collector is not None:
+            try:
+                bars = data_collector.get_daily_bars(cfg["data_dir"], code, limit=300)
+            except Exception:
+                bars = []
+        if len(bars) < 30:
+            try:
+                got, *_ = cfg["market"].chart_bars(code, days=300, tf="D")
+                bars = got or []
+            except Exception as e:
+                return {"code": code, "name": sym.get("name") or code,
+                        "error": str(e)[:80] or type(e).__name__}
+        if len(bars) < 30:
+            return {"code": code, "name": sym.get("name") or code, "error": "봉 부족"}
+        try:
+            sim = rule_engine.simulate(rules, bars[-300:], extra={"market": sym.get("market") or ""})
+            last = (sim.get("bars") or [{}])[-1]
+            prev = (sim.get("bars") or [{}, {}])[-2]
+            close = _float(last.get("c"))
+            chg = (close / _float(prev.get("c")) - 1) * 100 if _float(prev.get("c")) else None
+            return {"code": code, "name": sym.get("name") or code,
+                    "market": sym.get("market") or "",
+                    "ok_buy": bool(last.get("buy_ok")), "ok_sell": bool(last.get("ok_sell") if "ok_sell" in last else last.get("sell_ok")),
+                    "date": last.get("d") or "", "close": round(close, 2),
+                    "chg_pct": (round(chg, 2) if chg is not None else None),
+                    "buy": last.get("buy") or [], "sell": last.get("sell") or []}
+        except Exception as e:
+            return {"code": code, "name": sym.get("name") or code, "error": str(e)[:80] or type(e).__name__}
+
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            results = list(ex.map(one, symbols[:limit]))
+    except Exception:
+        results = [one(s) for s in symbols[:limit]]
+    for r in results:
+        if r.get("error"):
+            notes.append(f"{r['code']} {r['error']}")
+        else:
+            out.append(r)
+    out.sort(key=lambda x: (not x["ok_buy"], not x["ok_sell"], -(x.get("chg_pct") or 0)))
+    return {"ok": True, "items": out, "count": len(out),
+            "buy_count": sum(1 for x in out if x["ok_buy"]),
+            "sell_count": sum(1 for x in out if x["ok_sell"]),
+            "scanned": len(results), "notes": notes[:6]}
+
+
+def build_strategy_backtest(cfg, body):
+    """현재 편집 중인 매수/매도 조건식을 과거 300봉에 즉시 시뮬레이션."""
+    body = body if isinstance(body, dict) else {}
+    if rule_engine is None:
+        raise RuntimeError("rule_engine.py 를 찾지 못했습니다.")
+    code = str(body.get("code") or "").strip().upper()
+    if not CODE_RE.match(code):
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+    tf = str(body.get("tf") or "D").strip()
+    if tf not in ("D", "W", "M", "1m", "5m", "15m"):
+        raise ValueError("tf 는 D/5m/1m/15m/W/M 중 하나입니다.")
+    raw_rules = body.get("rules")
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    settings = resolved_settings(doc)
+    if raw_rules is None:
+        raw_rules = settings.get("rule_conditions")
+    rules = rule_engine.normalize_rules(raw_rules, strict=True)
+
+    symbols = {s["code"]: s for s in normalize_symbols(doc)}
+    name = (symbols.get(code) or {}).get("name") or ""
+    market = (symbols.get(code) or {}).get("market") or ""
+    source, warn, fetched_at, stale, bars = "cache", "", "", False, []
+    if tf in ("1m", "5m", "15m"):
+        if data_collector is not None and tf in ("1m", "5m"):
+            bars = data_collector.get_minute_bars(cfg["data_dir"], code, tf=tf, limit=2500)
+            source = "cache(sqlite)"
+        if len(bars) < 30:
+            try:
+                got, src, at, stale, warn = cfg["market"].minute_bars(code, tf)
+                if got:
+                    bars, source, fetched_at = got, src, at
+                elif not bars:
+                    raise MarketUnavailable(f"{code} {tf} 분봉 데이터가 없습니다.")
+            except Exception as e:
+                if not bars:
+                    raise MarketUnavailable(f"{code} {tf} 분봉을 가져오지 못했습니다: {e}")
+                warn = str(e)
+    else:
+        if data_collector is not None:
+            bars = data_collector.get_daily_bars(cfg["data_dir"], code, limit=CHART_BARS)
+            if bars:
+                source = "cache(sqlite)"
+        if len(bars) < 60:
+            got, src, at, stale, warn = cfg["market"].chart_bars(code, days=CHART_BARS, tf="D")
+            bars, source, fetched_at = got, src, at
+        if tf in ("W", "M"):
+            bars = resample_daily(bars, tf)[-300:]
+    bars = (bars or [])[-300:]
+    if len(bars) < 2:
+        raise MarketUnavailable(f"{code} 봉 데이터가 부족합니다.")
+
+    active_keys = set()
+    for side in ("buy", "sell"):
+        for r in (rules.get(side) or {}).get("rows") or []:
+            if r.get("on", True):
+                active_keys.add(r.get("key"))
+    extra = {"market": market}
+    notes = {}
+    if active_keys & {"foreign_net_buy", "inst_net_buy", "both_supply"}:
+        try:
+            rows, *_ = cfg["market"].investor(code, 20)
+            extra["investor"] = {"rows": rows}
+        except Exception as e:
+            notes["investor"] = "수급 데이터 없음: " + (str(e)[:80] or type(e).__name__)
+    if active_keys & {"index_trend"} and market in ("KOSPI", "KOSDAQ"):
+        try:
+            ix = cfg["market"].api().index_daily(market, 40)
+            extra["index"] = {"closes": [b.get("c") for b in ix],
+                              "dates": [b.get("date") for b in ix], "name": market}
+        except Exception as e:
+            notes["index"] = "지수 데이터 없음: " + (str(e)[:80] or type(e).__name__)
+
+    # ---- 행별 봉 주기(MTF) — 조건 행이 쓰는 다른 주기의 봉을 모아 넘긴다
+    #      일봉(→주봉 리샘플) + 1분봉(→5·15분봉 리샘플). 필요한 주기만 가져온다.
+    need_tf = set()
+    for side in ("buy", "sell"):
+        for r in (rules.get(side) or {}).get("rows") or []:
+            if r.get("on", True) and r.get("tf"):
+                need_tf.add(r.get("tf"))
+    bars_by_tf = {}
+    if need_tf & {"1d", "1w"}:
+        daily_src = []
+        if data_collector is not None and tf not in ("D", "W", "M"):
+            daily_src = data_collector.get_daily_bars(cfg["data_dir"], code, limit=CHART_BARS)
+        if len(daily_src) < 60:
+            if tf == "D":
+                daily_src = bars                       # 기준 봉이 이미 일봉
+            else:
+                try:
+                    got, *_ = cfg["market"].chart_bars(code, days=CHART_BARS, tf="D")
+                    if got:
+                        daily_src = got
+                except Exception as e:
+                    notes["mtf"] = "일봉 데이터 없음: " + (str(e)[:60] or type(e).__name__)
+        if len(daily_src) >= 2:
+            bars_by_tf["1d"] = daily_src[-CHART_BARS:]
+    if need_tf & {"1m", "5m", "15m"}:
+        one = bars if tf == "1m" else []
+        if not one and data_collector is not None:
+            one = data_collector.get_minute_bars(cfg["data_dir"], code, tf="1m", limit=2500)
+        if len(one) < 30 and tf != "1m":
+            try:
+                got, *_ = cfg["market"].minute_bars(code, "1m")
+                if got:
+                    one = got
+            except Exception as e:
+                notes["mtf"] = "분봉 데이터 없음: " + (str(e)[:60] or type(e).__name__)
+        if len(one) >= 2:
+            bars_by_tf["1m"] = one[-400:]
+        if data_collector is not None:
+            five = data_collector.get_minute_bars(cfg["data_dir"], code, tf="5m", limit=2500)
+            if len(five) >= 2:
+                bars_by_tf.setdefault("5m", five)
+
+    sim = rule_engine.simulate(rules, bars, extra=extra, inds=body.get("inds"),
+                               bars_by_tf=bars_by_tf, base_tf=tf)
+    if (sim.get("mtf") or {}).get("missing"):
+        notes["mtf"] = " · ".join(sim["mtf"]["missing"]) + "데이터가 없어 그 조건은 X 로 표시했습니다"
+    out = {"ok": True, "code": code, "name": name, "market": market, "tf": tf,
+           "source": source, "fetched_at": fetched_at, "stale": stale, "warn": warn,
+           "bars_by_tf": {k: len(v) for k, v in bars_by_tf.items()},
+           "data_notes": notes}
+    out.update(sim)
+    out["ok"] = True
+    return out
+
+
+def build_collect_status(cfg):
+    svc = cfg.get("collector")
+    if svc is None:
+        return {"ok": False, "error": "수집 서비스를 찾지 못했습니다."}
+    st = svc.status()
+    st["ws"] = build_ws_status(cfg)
+    if data_collector is not None:
+        st["cache"] = data_collector.cache_stats(cfg["data_dir"])
+    return st
+
+
+def run_collect_data(cfg, body):
+    svc = cfg.get("collector")
+    if svc is None:
+        raise RuntimeError("수집 서비스를 찾지 못했습니다.")
+    body = body if isinstance(body, dict) else {}
+    scope = str(body.get("scope") or "").strip().lower() or None
+    if scope and scope not in ("watchlist", "all"):
+        raise ValueError("scope 는 watchlist 또는 all 이어야 합니다.")
+    st = svc.start(trigger="manual", scope=scope, wait_timeout=15.0)
+    last = st.get("last") or {}
+    if st.get("running"):
+        return {"ok": True, "started": True, "running": True,
+                "message": "수집을 시작했습니다 — 완료되면 상태 카드에 반영됩니다.", "status": st}
+    msg = last.get("message") or ("수집 완료" if st.get("last_run_at") else "수집 결과가 없습니다.")
+    if last:
+        msg += (f" · 일봉 +{last.get('daily_new', 0)}봉 · 분봉 1m {last.get('minute_1m_rows', 0)}/5m {last.get('minute_5m_rows', 0)}봉"
+                f" · {last.get('duration_s', 0)}초")
+    return {"ok": bool(last.get("ok", True)), "started": True, "running": False,
+            "message": msg, "result": last, "status": st}
+
+
+def build_analysis_export(cfg, qs):
+    if analysis_report is None:
+        raise RuntimeError("analysis_report.py 를 찾지 못했습니다.")
+    fmt = (qs.get("format", ["json"])[0] or "json").lower()
+    if fmt in ("md", "markdown"):
+        fmt = "md"
+    elif fmt == "json":
+        fmt = "json"
+    else:
+        raise ValueError("format 은 json 또는 md 입니다.")
+    raw_codes = qs.get("codes", [""])[0] or ""
+    codes = [c.strip().upper() for c in raw_codes.split(",") if CODE_RE.match(c.strip().upper())]
+    offline = (qs.get("offline", ["0"])[0] or "0").lower() in ("1", "true", "yes")
+    max_symbols = max(1, min(30, _int(qs.get("max_symbols", ["12"])[0], 12)))
+    return analysis_report.build_analysis_report(cfg, fmt=fmt, codes=codes or None,
+                                                  offline=offline, max_symbols=max_symbols)
+
+
+# ---------------------------------------------------------------- 종목 검색 (이름 한 글자)
+_SYM_MASTER = {"at": 0.0, "rows": [], "err": "", "busy": False}
+_SYM_MASTER_LOCK = threading.Lock()
+SYM_MASTER_TTL = 6 * 3600          # 6시간마다 한 번 전 종목 목록을 새로 받아 둔다
+
+
+def _master_from_db(data_dir):
+    """수집 캐시(bars_cache.db)의 전 종목 목록 — 파일이 없으면 빈 목록."""
+    out = []
+    if data_collector is None:
+        return out
+    try:
+        db = data_collector.cache_db_path(data_dir)
+    except Exception:
+        return out
+    if not os.path.exists(db):
+        return out
+    try:
+        con = sqlite3.connect(db, timeout=2.0)
+        try:
+            con.row_factory = sqlite3.Row
+            for r in con.execute("SELECT code,name,market FROM symbols").fetchall():
+                code = str(r["code"] or "").strip().upper()
+                if CODE_RE.match(code):
+                    out.append({"code": code, "name": str(r["name"] or "").strip(),
+                                "market": str(r["market"] or "").strip().upper()})
+        finally:
+            con.close()
+    except (sqlite3.DatabaseError, OSError):
+        return out
+    return out
+
+
+def _refresh_master_async(data_dir):
+    """전 종목 목록(네이버/KRX)을 백그라운드로 한 번 받아 캐시 DB 에 넣는다."""
+    with _SYM_MASTER_LOCK:
+        if _SYM_MASTER["busy"]:
+            return
+        _SYM_MASTER["busy"] = True
+
+    def work():
+        try:
+            if data_collector is None:
+                return
+            uni = data_collector.naver_universe()
+            if uni:
+                data_collector.save_universe(data_collector.cache_db_path(data_dir), uni)
+                rows = [{"code": s["code"], "name": s.get("name") or "",
+                         "market": (s.get("market") or "").upper()} for s in uni]
+                _SYM_MASTER["rows"] = rows
+                _SYM_MASTER["at"] = time.time()
+                _SYM_MASTER["err"] = ""
+        except Exception as e:
+            _SYM_MASTER["err"] = str(e) or type(e).__name__
+        finally:
+            _SYM_MASTER["busy"] = False
+
+    threading.Thread(target=work, daemon=True, name="symbol-master").start()
+
+
+def _master_rows(cfg):
+    """전 종목 목록 — 메모리 캐시 → 수집 캐시 DB 순서. 부족하면 백그라운드 갱신."""
+    data_dir = cfg["data_dir"]
+    now = time.time()
+    if _SYM_MASTER["rows"] and now - _SYM_MASTER["at"] < SYM_MASTER_TTL:
+        return _SYM_MASTER["rows"], ""
+    rows = _master_from_db(data_dir)
+    if rows:
+        _SYM_MASTER["rows"] = rows
+        _SYM_MASTER["at"] = now
+    if len(rows) < 100:
+        _refresh_master_async(data_dir)
+    return rows, ("" if rows else "전 종목 목록을 처음 받아 오는 중입니다 — 잠시 뒤 다시 쳐 보세요.")
+
+
+def build_symbol_search(cfg, q, limit=24):
+    """종목명 한 글자로 찾기 — 이름·코드 부분 일치, 코드·시장(KOSPI/KOSDAQ) 자동 판별."""
+    q = (q or "").strip()
+    if not q:
+        return {"ok": True, "q": "", "items": [], "hint": "종목명을 한 글자만 쳐도 관련 종목이 바로 뜹니다."}
+    up = q.upper()
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    watch = normalize_symbols(doc)
+    master, hint = _master_rows(cfg)
+
+    pool = {}
+    for s in master:
+        if s["code"]:
+            pool[s["code"]] = {"code": s["code"], "name": s["name"], "market": s["market"]}
+    for s in watch:                                  # 관심종목에만 있는 종목도 검색된다
+        pool.setdefault(s["code"], {"code": s["code"], "name": s["name"], "market": s["market"]})
+    watch_strategy = {s["code"]: s.get("strategy") for s in watch}
+    watch_names = {s["code"]: s.get("name") for s in watch if s.get("name")}
+
+    def score(it):
+        name = str(it.get("name") or "")
+        code = it["code"]
+        if name == q or code == up:
+            return (0, len(name), name)
+        if name.startswith(q):
+            return (1, len(name), name)
+        if q in name:
+            return (2, name.index(q), name)
+        if code.startswith(up):
+            return (3, len(code), name)
+        return None
+
+    hits = []
+    for it in pool.values():
+        sc = score(it)
+        if sc is None:
+            continue
+        hits.append((sc, it))
+    hits.sort(key=lambda x: x[0])
+    items = []
+    for _, it in hits[:max(1, min(60, limit))]:
+        code = it["code"]
+        mk = (it.get("market") or "").upper()
+        items.append({"code": code, "name": it.get("name") or watch_names.get(code) or code,
+                      "market": "KOSDAQ" if mk in ("KOSDAQ", "코스닥") else ("KOSPI" if mk else ""),
+                      "strategy": watch_strategy.get(code) or "swing",
+                      "in_watchlist": code in watch_strategy})
+    if not items and not hint:
+        hint = f"「{q}」와 맞는 종목이 없습니다. 종목명을 더 적어 보세요."
+    return {"ok": True, "q": q, "items": items, "hint": hint,
+            "master_size": len(pool), "master_ready": _SYM_MASTER["busy"] is False and bool(_SYM_MASTER["rows"])}
+
+
+
+# ---------------------------------------------------------------- HTML 화면
+HTML = r"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OTAKU TRADER · 대시보드</title>
+<style>
+:root{
+  color-scheme: dark;
+  --bg:#0d1013; --panel:#14181d; --panel2:#1a1f25; --panel3:#20262d;
+  --line:rgba(255,255,255,.045); --line2:rgba(255,255,255,.075);
+  --text:#dde2e8; --muted:#8b929b; --dim:#636b75; --accent:#5b7fa8;
+  --up:#c8656f; --down:#5f87b8; --green:#58a189; --amber:#b79a52;
+}
+*{box-sizing:border-box}
+/* 굵기 통일: 제목·수치는 500, 강조(b/strong)만 600 — 눈 편한 무게 */
+b,strong{font-weight:600}
+h1,h2,h3,h4{font-weight:500}
+optgroup,option,summary,th{font-weight:500}
+html,body{margin:0;padding:0;height:100%}
+body{background:var(--bg);color:var(--text);font-family:'Malgun Gothic','맑은 고딕',-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;line-height:1.35;overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-variant-numeric:tabular-nums}
+button,input,select{font-family:inherit;font-size:12px}
+.num{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.up{color:var(--up)} .down{color:var(--down)} .zero{color:var(--muted)}
+.grow{flex:1}
+.sep{width:1px;height:13px;background:var(--line2);margin:0 3px;display:inline-block;flex:0 0 auto}
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-thumb{background:#333b47;border-radius:4px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 상단 통합 바 (2줄) ---------- */
+.topbar{position:sticky;top:0;z-index:20;background:#101418;border-bottom:1px solid var(--line2)}
+.tb-row{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:40px;flex-wrap:nowrap;overflow:hidden}
+.tb-row + .tb-row{border-top:1px solid var(--line);min-height:38px;padding-top:6px;padding-bottom:6px}
+.brand{font-weight:600;font-size:16px;letter-spacing:.7px;white-space:nowrap;display:flex;align-items:center;gap:7px;text-transform:uppercase}
+.brand .nm{color:#e7edf5}
+.brand .ver{font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line2);border-radius:3px;padding:1px 5px}
+.sound-btn.on{color:#cfe6da;border-color:#2f4a3f;background:#16241e}
+.tabs{display:flex;border:1px solid var(--line2);border-radius:4px;overflow:hidden;flex:0 0 auto}
+.tabs button{background:var(--panel2);border:0;color:var(--muted);padding:3px 8px;cursor:pointer;font-weight:500;font-size:11.5px;white-space:nowrap}
+.tabs button + button{border-left:1px solid var(--line2)}
+.tabs button.on{background:var(--accent);color:#fff}
+.tabs button.on.live{background:var(--up)}
+.tabs button.real{color:#d4909c}
+.tabs button.on.real{background:#8a323d;color:#fff}
+.mode-badge{font-size:11px;font-weight:500;padding:2px 7px;border-radius:4px;border:1px solid var(--line2);background:#12161b;color:var(--muted);white-space:nowrap;letter-spacing:.2px}
+.mode-badge.dry{color:#9db2c8;border-color:#2c3c4e;background:#161d26}
+.mode-badge.paper{color:#cbb47c;border-color:#4d4220;background:#241f14}
+.mode-badge.real{color:#fff;border-color:#a34a54;background:#7a2b34}
+/* ---------- 마우스를 올리면 뜨는 말풍선 ---------- */
+[data-tip]{position:relative}
+[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);
+  background:#0b0e13;border:1px solid #3a4453;color:#dfe5ee;font-size:11px;font-weight:500;line-height:1.4;
+  padding:4px 7px;border-radius:4px;white-space:nowrap;z-index:60;pointer-events:none}
+[data-tip]:hover::before{content:"";position:absolute;left:50%;top:calc(100% + 2px);transform:translateX(-50%);
+  border:4px solid transparent;border-bottom-color:#3a4453;z-index:61;pointer-events:none}
+.ctrls [data-tip]:hover::after{white-space:normal;min-width:190px;max-width:280px;text-align:center}
+.sb{display:inline-block;font-size:9px;font-weight:500;line-height:1.55;padding:0 4px;border-radius:3px;border:1px solid;white-space:nowrap;vertical-align:middle;letter-spacing:.2px}
+.sb-sw{color:#d8bd7a;border-color:#59491f;background:#241f14}
+.sb-sc{color:#b3a8ff;border-color:#3f3a6e;background:#1a1830}
+.sb-mn{color:#8fd0bd;border-color:#2c564c;background:#14231f}
+.real-warn{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;color:#ffe1e4;background:#7a2b34;border:1px solid #a34a54;border-radius:4px;padding:2px 7px;white-space:nowrap}
+.real-warn[hidden]{display:none}
+body.real-mode .topbar{border-bottom-color:#8a323d}
+.tb-group{display:flex;align-items:center;gap:7px;padding:1px 6px;border:1px solid var(--line);border-radius:4px;background:var(--panel);white-space:nowrap;min-width:0;flex:0 0 auto}
+.tb-group.acct{overflow:hidden;flex:0 1 auto}
+.stat{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}
+.stat i{font-style:normal;color:var(--muted);font-size:10.5px}
+.stat b{font-weight:500;font-size:12px;font-variant-numeric:tabular-nums}
+.kv{display:inline-flex;align-items:baseline;gap:3px;white-space:nowrap}
+.kv i{font-style:normal;color:var(--muted);font-size:10.5px}
+.kv b{font-weight:500}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:4px;border:1px solid var(--line2);background:var(--panel2);font-weight:500;font-size:11px;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:#5b6a85;display:inline-block}
+.dot.run{background:var(--green);box-shadow:0 0 0 0 rgba(88,161,137,.65);animation:pulse 1.8s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(88,161,137,.5)}70%{box-shadow:0 0 0 7px rgba(0,0,0,0)}100%{box-shadow:0 0 0 0 rgba(0,0,0,0)}}
+.clock{color:var(--muted);font-size:10.5px;white-space:nowrap}
+.pagetabs{display:flex;border:1px solid var(--line2);border-radius:4px;overflow:hidden;flex:0 0 auto}
+.pagetabs button{background:var(--panel2);border:0;color:var(--muted);padding:4px 9px;cursor:pointer;font-weight:500;font-size:11.5px;white-space:nowrap}
+.pagetabs button + button{border-left:1px solid var(--line2)}
+.pagetabs button.on{background:#33465e;color:#fff}
+.ctrls{display:flex;align-items:center;gap:3px;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel);flex:0 0 auto}
+.ctrlsub{color:var(--muted);font-size:10.5px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cards-strip{display:flex;align-items:center;gap:7px;padding:1px 6px;border:1px solid var(--line);border-radius:4px;background:var(--panel);white-space:nowrap;flex:0 0 auto}
+.idx{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;white-space:nowrap}
+.idx b{font-size:11px}
+.idx .s{color:var(--muted);font-weight:600;font-size:10px}
+.idx.na{color:var(--muted);font-weight:600}
+
+/* ---------- 버튼 ---------- */
+.btn{border:1px solid var(--line2);background:var(--panel2);color:var(--text);padding:4px 8px;border-radius:4px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;line-height:1.1}
+.btn:hover{filter:brightness(1.18)}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
+.btn.primary{background:var(--accent);border-color:transparent;color:#fff}
+.btn.live{background:var(--up);border-color:transparent;color:#fff}
+.btn.buy{background:var(--up);border-color:transparent;color:#fff}
+.btn.sell{background:var(--down);border-color:transparent;color:#fff}
+.btn.danger{background:#241a1d;border-color:#4e2a31;color:#d4909c}
+.btn.ghost{background:transparent}
+.btn.sm{padding:3px 7px;font-size:11px}
+.btn.xs{padding:2px 5px;font-size:10.5px;border-radius:3px}
+.btn.on{background:#33465e;color:#fff;border-color:#43566d}
+
+/* ---------- 본문 / 3단 HTS 그리드 ---------- */
+main{padding:5px 7px;height:calc(100vh - 78px - 25px);display:flex;gap:5px;min-width:0}
+.pages{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:4px}
+.page{height:100%;min-height:0;flex:1 1 auto;min-width:0}
+.page[hidden]{display:none!important}
+#page-strategy>.panel[hidden],#page-settings>.panel[hidden]{display:none!important}
+.pgsubtabs{margin:0 0 4px;flex:0 0 auto;background:var(--panel2);border-color:var(--line2)}
+#page-strategy,#page-settings{display:flex;flex-direction:column;gap:4px;min-height:0}
+#page-strategy>.panel{flex:1 1 auto;min-height:0;margin-bottom:0}
+#page-settings>.panel{flex:0 0 auto;min-height:0;margin-bottom:0}
+#stratList{overflow-y:auto;max-height:100%}
+.strat-card.focus{outline:2px solid #7fb2e5;outline-offset:1px;box-shadow:0 0 0 3px rgba(127,178,229,.2)}
+.seg-sel{background:#0f1318;border:1px solid var(--line2);color:#fff;font-weight:500;font-size:12px;padding:2px 5px;border-radius:3px;min-width:180px}
+.pgsubtabs button{padding:3px 10px;font-size:11px;font-weight:500}
+#page-main{display:flex;flex-direction:column;gap:3px;height:100%}
+.notices{display:flex;flex-direction:column;gap:3px;flex:0 0 auto}
+.notice{padding:2px 7px;border-radius:3px;background:#1a2130;border:1px solid var(--line);color:#c2c8d1;font-size:10.5px}
+.hts-grid{display:grid;grid-template-columns:260px minmax(0,1fr) 328px;grid-template-rows:minmax(0,38.5fr) minmax(0,61.5fr);grid-template-areas:"left mid right" "chart chart right";gap:4px;flex:1;min-height:0}
+@media (max-width:1500px){.hts-grid{grid-template-columns:260px minmax(0,1fr) 328px}}
+@media (max-width:1280px){.hts-grid{grid-template-columns:240px minmax(0,1fr) 318px}}
+@media (max-width:1100px){body{overflow:auto} main{height:auto}.hts-grid{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"left" "mid" "chart" "right";height:auto}}
+/* ---------- 와이드(가로 1560px 이상): 왼쪽 관심종목을 상하 전체 높이로 → 그 아래 매수·매도 전략 요약 ---------- */
+@media (min-width:1560px){
+  .hts-grid{grid-template-columns:276px minmax(0,1fr) 356px;
+    grid-template-rows:minmax(0,40fr) minmax(0,60fr);
+    grid-template-areas:"left mid right" "left chart right"}
+  .col-left .left-split{flex:1 1 auto}
+  .col-left .left-strat{display:flex;flex:0 0 auto;max-height:44%;min-height:0}
+  .main-split .rail,main>.rail{display:flex;flex-direction:column;gap:3px;width:66px;flex:0 0 66px;
+    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 5px;min-height:0}
+  .rail-logo{display:flex;align-items:center;justify-content:center;padding:4px 0 10px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+  .rail-logo svg{display:block}
+  .rail button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    background:transparent;border:0;border-radius:5px;color:var(--muted);font-size:12px;
+    padding:15px 0;cursor:pointer;line-height:1.2;white-space:nowrap;letter-spacing:.2px}
+  .rail button:first-child{margin-top:0}
+  .rail button i{font-style:normal;font-size:16px;line-height:1}
+  .rail button:hover{background:#1b212a;color:#c3cad4}
+  .rail button.on{background:#33465e;color:#fff}
+  /* 상단 2줄의 중복 [메인·전략·설정] 탭은 숨기고 왼쪽 레일 하나로 통합 (세로 높이 확보) */
+  #pagetabs{display:none}
+  .topbar .tb-row+.tb-row{border-top:0}
+}
+.panel{background:var(--panel);border:1px solid var(--line2);border-radius:5px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.panel-head{display:flex;align-items:center;gap:4px;padding:3px 5px;background:var(--panel2);border-bottom:1px solid var(--line2);flex:0 0 auto;min-height:25px}
+.panel-head h2{margin:0;font-size:11.5px;font-weight:500;white-space:nowrap;display:flex;align-items:center;gap:4px}
+.panel-head .sub,.sub{color:var(--muted);font-size:10px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.panel-head .right{margin-left:auto;color:var(--muted);font-size:10px;white-space:nowrap}
+.body{padding:4px 5px}
+
+/* 서브탭 */
+.subtabs{display:flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden;flex:0 0 auto}
+.subtabs button{background:transparent;border:0;color:var(--muted);padding:2px 6px;cursor:pointer;font-weight:500;font-size:10.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:3px}
+.subtabs button + button{border-left:1px solid var(--line2)}
+.subtabs button.on{background:#33465e;color:#fff}
+.subtabs button .cnt{font-size:9.5px;color:var(--dim);font-weight:600}
+.subtabs button.on .cnt{color:#b3bfcf}
+
+/* ---------- 좌측 컬럼 ---------- */
+.col-left{grid-area:left;min-width:0;min-height:0;max-height:100%;overflow:hidden}
+.left-split{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;padding:3px 4px}
+.left-box{flex:1 1 0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:4px;background:#10141a;overflow:hidden}
+.left-box-head{display:flex;align-items:center;gap:4px;padding:2px 6px;background:#141a21;border-bottom:1px solid var(--line);flex:0 0 auto;min-height:23px}
+.left-box-head h3{margin:0;font-size:13px;font-weight:500;white-space:nowrap;display:flex;align-items:center;gap:3px}
+/* 관심종목 헤더 + 종목 검색 추가 (목록 위) */
+.left-head{min-height:29px;gap:6px}
+.left-head h2{font-size:13px}
+.left-head .cnt{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.wl-search{flex:0 0 auto;border-bottom:1px solid var(--line2);background:#12161b;padding:5px 6px 4px;position:relative}
+.wl-search[hidden]{display:none}
+.wl-search-row{display:flex;gap:4px;align-items:center}
+.wl-search-row input{flex:1;min-width:0;padding:4px 6px;font-size:12px}
+.wl-results{max-height:176px;overflow-y:auto;margin-top:3px;border:1px solid var(--line);border-radius:4px;background:#0d1117}
+.wl-results:empty{display:none}
+.wl-item{display:flex;align-items:center;gap:6px;padding:4px 6px;cursor:pointer;border-bottom:1px solid #171c23;line-height:1.3}
+.wl-item:last-child{border-bottom:0}
+.wl-item:hover,.wl-item.on{background:#1b2330}
+.wl-item b{font-weight:500;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wl-item .cd{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.wl-item .add{margin-left:auto;color:#9db2c8;font-size:11px;white-space:nowrap}
+.wl-item .have{color:var(--dim)}
+.wl-empty{padding:8px 7px;color:var(--muted);font-size:11px;line-height:1.5}
+/* 매수 조건을 만족한 종목 — 별도 탭 대신 줄 배경만 은은하게 */
+.lrow.buyable{background:rgba(120,168,196,.10)}
+.lrow.buyable:hover{background:rgba(120,168,196,.16)}
+.lrow.buyable .l-name b{color:#e4eef8}
+.left-box-head .cnt{font-size:10px;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.left-box-head .sub{margin-left:auto;font-size:9.5px}
+.left-box.scalp .left-box-head{background:#151820}
+/* 와이드 레이아웃에서만 나오는 왼쪽 하단 전략 요약 */
+.left-strat{display:none}
+.main-split{display:flex;gap:4px;flex:1;min-height:0;min-width:0}
+.main-split>.hts-grid{flex:1;min-width:0}
+.rail{display:none}
+.strat-sum{flex:1;min-height:0;overflow-y:auto;padding:4px 5px;display:flex;flex-direction:column;gap:5px;overscroll-behavior:contain}
+.strat-sec{display:flex;flex-direction:column;gap:3px}
+.strat-sec-h{display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:500;line-height:1.5;color:#c3cad4;padding:0 1px}
+.strat-sec-h b{font-size:9.5px;font-weight:500;color:var(--dim)}
+.strat-sec-h .btn{margin-left:auto;padding:1px 5px;font-size:9.5px}
+.strat-sec.buy .strat-sec-h{color:#e0a1a9}
+.strat-sec.sell .strat-sec-h{color:#9db2c8}
+.strat-grp-h{display:flex;align-items:center;gap:4px;font-size:9.5px;font-weight:500;color:var(--muted);letter-spacing:.2px;margin-top:1px}
+.strat-grp-h:before{content:"";width:7px;height:7px;border-radius:2px;background:#3f4c5e;display:inline-block}
+.strat-grp-h.scalp:before{background:#5c4a7a}
+.strat-card{background:#0f1318;border:1px solid var(--line2);border-radius:4px;padding:2px 5px 3px;display:flex;flex-direction:column;gap:0}
+.strat-card.off{opacity:.45}
+.sc-top{display:flex;align-items:center;gap:3px;min-width:0}
+.sc-top b{font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sc-top .sc-en{margin-left:auto;font-size:8.5px;font-weight:600;border:1px solid var(--line2);border-radius:3px;padding:0 4px;line-height:1.6;color:var(--dim);cursor:pointer}
+.sc-top .sc-en.on{color:#dff0e6;background:#22392f;border-color:#3c5c4c}
+.sc-top .sc-x{border:1px solid #4e2a31;background:#241a1d;color:#d4909c;border-radius:3px;font-size:10px;line-height:1.3;padding:0 3px;cursor:pointer}
+.sc-top .sc-x.locked{opacity:.35;cursor:not-allowed}
+.sc-line{font-size:9.4px;line-height:1.34;color:#9aa3af;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-line b{color:#cdd6e2;font-weight:500}
+.strat-empty{color:var(--dim);font-size:9.5px;padding:2px 3px}
+.strat-hint{margin-top:auto;padding:2px 2px 0;color:#49515b;font-size:9px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strat-sum{flex:1;min-height:0;overflow-y:auto;padding:4px 5px;display:flex;flex-direction:column;gap:4px}
+.strat-grp{background:#0f1318;border:1px solid var(--line2);border-radius:4px;padding:3px 6px}
+.strat-grp.buy{border-color:#3a2e30}
+.strat-grp.sell{border-color:#2c3a4a}
+.strat-grp .strat-h{display:flex;align-items:baseline;gap:4px;font-size:10.5px;font-weight:500;padding-bottom:2px;border-bottom:1px solid #1c222b;margin-bottom:2px}
+.strat-grp.buy .strat-h{color:#e0a1a9}
+.strat-grp.sell .strat-h{color:#9db2c8}
+.strat-grp .strat-h em{font-style:normal;color:var(--dim);font-weight:600;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strat-row{display:flex;align-items:baseline;gap:4px;font-size:10px;line-height:1.5;padding:1px 0}
+.strat-row i{font-style:normal;color:var(--muted);flex:0 0 52px}
+.strat-row b{color:#d6dde6;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.left-box .list-wrap{flex:1;min-height:0}
+.list-head,.lrow{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 46px;align-items:center;gap:2px;padding:2px 5px}
+.list-head{background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px;font-weight:500;flex:0 0 auto}
+.list-head span:nth-child(n+2){text-align:right}
+.list-wrap{flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.ret-row.clickable{cursor:pointer}
+.ret-row.clickable:hover{background:#1e2733}
+.tl-row.clickable{cursor:pointer}
+.tl-row.clickable:hover{background:#1b212a}
+.lrow{position:relative;border-bottom:1px solid #1e232b;cursor:pointer;min-height:28px}
+.lrow:hover{background:#1b212a}
+.lrow.sel{background:#1e2733;box-shadow:inset 2px 0 0 var(--accent)}
+.lrow .l-name{min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.lrow .l-name b{font-weight:500;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .l-name span{font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:3px}
+.lrow .l-name span .sb{font-size:8.5px;padding:0 3px}
+.lrow .l-name span .badge{font-size:9px;padding:0 4px}
+.lrow .l-name b{display:flex;align-items:center;min-width:0}
+.lrow .l-px{text-align:right;line-height:1.1}
+.lrow .l-px b{font-size:11px;font-variant-numeric:tabular-nums}
+.lrow .l-px span{display:block;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .l-chg{text-align:right;font-size:10px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lrow .l-mult{text-align:right;font-size:9.5px;color:#9aa3af;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lim-up{display:inline-block;margin-left:2px;padding:0;border:0;background:none;color:inherit;
+  font-size:9px;line-height:1.3;vertical-align:middle;letter-spacing:0;filter:drop-shadow(0 0 2px rgba(255,196,96,.35))}
+.lim-up.big{font-size:11px;margin-left:4px}
+.mk{display:inline-block;width:11px;height:11px;line-height:11px;text-align:center;font-size:8px;font-weight:500;border-radius:2px;margin-right:3px;vertical-align:middle}
+.mk-p{background:#22303f;color:#8fb6de;border:1px solid #33475c}
+.mk-q{background:#2a2338;color:#c3a8e8;border:1px solid #453a5c}
+.lrow .l-st{text-align:right}
+.lrow .lx{display:none;position:absolute;right:1px;top:1px;background:#241a1d;border:1px solid #4e2a31;color:#d4909c;width:14px;height:14px;line-height:11px;font-size:11px;padding:0;border-radius:2px;cursor:pointer;z-index:2}
+.lrow:hover .lx{display:block}
+.addbox{flex:0 0 auto;border-top:1px solid var(--line2);background:#12161b;padding:2px 5px 4px}
+.addbox summary{cursor:pointer;color:var(--muted);font-size:10.5px;font-weight:500;padding:1px 0;list-style:none}
+.addbox summary::-webkit-details-marker{display:none}
+.addbox summary:before{content:"▸ ";color:var(--accent)}
+.addbox[open] summary:before{content:"▾ "}
+.addform{display:flex;gap:3px;margin-top:2px;flex-wrap:wrap}
+.addform input,.addform select{padding:2px 4px;border-radius:3px;border:1px solid var(--line2);background:#0f1318;color:var(--text);font-size:11px}
+.addform #wlCode{width:62px}.addform #wlName{flex:1;min-width:70px}.addform #wlMarket{width:60px}.addform #wlStrategy{width:52px;font-weight:500}
+.wlnote{color:var(--dim);font-size:9.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 입력 ---------- */
+input[type=text],input[type=number],input[type=time],select{background:#0f1318;border:1px solid var(--line2);color:var(--text);padding:3px 5px;border-radius:3px;outline:none;color-scheme:dark}
+input:focus,select:focus{border-color:var(--accent)}
+input::placeholder{color:#4f596a}
+
+/* ---------- 가운데 컬럼: 상단 잔고·수익률(수익률 차트가 폭을 모두 차지) + 하단 주가 3단 차트 ---------- */
+.chart-panel{grid-area:chart;min-height:0;min-width:0}
+/* 오른쪽 매매현황은 글자 길이에 맞춘 고정 폭(344px)으로 콤팩트하게, 남는 가로폭은 전부 왼쪽 수익률 차트로 */
+.mid-row{grid-area:mid;display:grid;grid-template-columns:minmax(0,1fr) 344px;gap:4px;min-height:0;min-width:0}
+.mid-row>.panel{min-height:0}
+@media (max-width:1280px){.mid-row{grid-template-columns:minmax(0,1fr) 322px}}
+.ret-sum{display:flex;align-items:center;gap:7px;padding:2px 6px;background:#12161b;border-bottom:1px solid var(--line);color:var(--muted);font-size:9.5px;flex:0 0 auto;white-space:nowrap;overflow:hidden}
+.ret-sum span{display:inline-flex;align-items:baseline;gap:3px;white-space:nowrap}
+.ret-sum b{font-weight:500;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text)}
+.ret-chart-box{position:relative;flex:1;min-height:88px;padding:2px 4px 0}
+#retChart{display:block;width:100%;height:100%}
+.ret-list-wrap,.perf-list-wrap{flex:1 1 46%;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--line2);background:#0c1017}
+.perf-list-wrap{flex:0 0 240px;border:1px solid var(--line2);border-radius:4px;margin-top:3px}
+.ret-list-head,.ret-row{display:grid;grid-template-columns:minmax(0,1fr) 38px 92px 54px;align-items:center;gap:3px;padding:2px 5px}
+.ret-list-head{background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px;font-weight:500;flex:0 0 auto}
+.ret-list-head span+span{text-align:right}
+.ret-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.ret-row{border-bottom:1px solid #191e25;font-size:10.5px;line-height:1.3}
+.ret-row:hover{background:#1b212a}
+.ret-row .rn{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;flex-wrap:wrap;gap:0 3px;align-items:baseline}
+.ret-row .rn b{font-weight:500;font-size:10.5px}
+.ret-row .rn i{font-style:normal;color:var(--dim);font-size:9px}
+.ret-list-head.five,.ret-row.five{grid-template-columns:minmax(0,1.15fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.95fr) minmax(0,.62fr);gap:2px;padding:2px 4px}
+.ret-row.five{font-size:9.8px}
+.ret-row.five .rn b{font-size:10px}
+.ret-row.five .rn i{font-size:8.5px}
+.ret-row .rc{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.ret-row .rp{text-align:right;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ret-row .rr{text-align:right;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap}
+.ret-empty{padding:12px 8px;text-align:center;color:var(--muted);font-size:10.5px;line-height:1.5}
+.chart-head{display:flex;align-items:center;gap:5px;padding:3px 5px;border-bottom:1px solid var(--line2);background:var(--panel2);flex-wrap:nowrap;flex:0 0 auto;min-height:27px;overflow:hidden}
+.chart-head .sym{font-size:13px;font-weight:500;white-space:nowrap}
+.chart-head .meta{color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+.chart-head .px{font-weight:500;font-size:12.5px;white-space:nowrap}
+.chart-head .inv{max-width:220px}
+.chctrl{display:flex;gap:2px;align-items:center;margin-left:auto;flex:0 0 auto}
+.chctrl input{width:58px;padding:1px 4px;font-size:11px}
+.ch-search{position:relative;display:inline-flex;flex:0 0 auto}
+.ch-search input{width:138px;padding:2px 6px;font-size:12px}
+.ch-results{position:absolute;top:calc(100% + 3px);right:0;width:264px;max-height:280px;overflow-y:auto;background:#0d1117;border:1px solid var(--line2);border-radius:5px;z-index:45;padding:3px}
+.ch-results[hidden]{display:none}
+.ch-results .wl-item{border-radius:3px;border-bottom:0}
+.ind-bar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;padding:2px 5px;border-bottom:1px solid var(--line);background:#12161b;font-size:10.5px;color:var(--muted);flex:0 0 auto}
+.ind-bar label{display:inline-flex;align-items:center;gap:3px;cursor:pointer;user-select:none;white-space:nowrap}
+.ind-bar label b{color:#c3cad4;font-weight:600}
+.ind-bar input[type=checkbox]{accent-color:var(--accent);cursor:pointer;margin:0;width:11px;height:11px}
+.ind-bar label.sw i{width:8px;height:8px;border-radius:2px;display:inline-block}
+.ind-bar select{padding:1px 3px;font-size:10.5px}
+.ind-legend{display:flex;gap:5px;flex-wrap:wrap;align-items:center;min-width:0;flex:1 1 auto}
+.ind-chip{display:inline-flex;align-items:center;gap:3px;background:#0f1318;border:1px solid var(--line2);border-radius:3px;padding:0 4px;font-size:10px;color:#c3cad4;white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.55}
+.ind-chip i{width:8px;height:8px;border-radius:2px;display:inline-block;flex:0 0 auto}
+.ind-chip b{font-weight:500;color:#e2e7ee}
+.ind-chip em{font-style:normal;color:var(--muted)}
+.ind-chip.off{opacity:.45}
+.ind-empty{color:var(--dim);font-size:10px}
+.indcfg{display:flex;flex-direction:column;gap:3px;max-height:52vh;overflow-y:auto;margin-bottom:6px}
+.indcfg-row{display:grid;grid-template-columns:16px 92px 1fr 1fr 26px 22px;gap:3px;align-items:center;font-size:10.5px;background:#0f1318;border:1px solid var(--line);border-radius:3px;padding:2px 4px}
+.indcfg-row input[type=number]{width:100%;padding:1px 3px;font-size:10.5px}
+.indcfg-row input[type=color]{width:24px;height:18px;padding:0;border:1px solid var(--line2);background:#0f1318;border-radius:2px}
+.indcfg-row .nm{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.indcfg-row .del{background:#241a1d;border:1px solid #4e2a31;color:#d4909c;border-radius:2px;cursor:pointer;font-size:10px;padding:1px 4px}
+.indcfg-add{display:flex;gap:3px;align-items:center;flex-wrap:wrap;background:#12161b;border:1px dashed var(--line2);border-radius:4px;padding:4px 5px;font-size:10.5px}
+.indcfg-add select,.indcfg-add input{padding:2px 4px;font-size:10.5px}
+.indcfg-add input[type=number]{width:52px}
+.indcfg-add input[type=color]{width:26px;height:20px;padding:0;border:1px solid var(--line2);background:#0f1318}
+.indcfg-head{display:flex;justify-content:space-between;color:var(--dim);font-size:9.5px;padding:0 2px}
+.keys-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+@media (max-width:1100px){.keys-grid{grid-template-columns:1fr}}
+.key-row{display:grid;grid-template-columns:88px minmax(0,1fr);gap:4px;align-items:center;margin:2px 0}
+.key-row label{font-size:10px;color:var(--muted);font-weight:500;white-space:nowrap}
+.key-row input{width:100%;padding:2px 5px;font-size:11px}
+.key-status{display:block;font-size:9.5px;color:#86bfa8;margin:0 0 3px 92px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.key-status.none{color:var(--dim)}
+.keys-note{color:var(--dim);font-size:9.5px;margin-top:4px;line-height:1.45}
+.chart-box{position:relative;flex:1;min-height:0;padding:0;overflow:hidden}
+/* 차트를 1px도 가리지 않는 바깥 1줄 정보 바 (마우스를 올린 봉의 시·고·저·종·대금·거래량) */
+.ch-info{flex:0 0 auto;display:flex;align-items:center;gap:0;padding:2px 6px;border-top:1px solid rgba(255,255,255,.05);
+  background:#0f1419;color:#c3cad4;font-size:10.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:21px}
+.ch-info .dt{color:#e7ecf2;font-weight:600;font-variant-numeric:tabular-nums;margin-right:8px}
+.ch-info .k{color:#6f7885;margin:0 5px 0 10px}
+.ch-info .v{font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;color:#dde2e8}
+.ch-info .sep{color:#3a424c;margin:0 6px}
+.ch-info .hint{color:#5f6875;margin-right:8px}
+.ch-info .up,.ch-info .down{margin-left:4px}
+.ch-info .up{color:#d4909c}
+.ch-info .down{color:#9db2c8}
+#chart{position:absolute;left:4px;top:2px;display:block}
+.ret-head{flex-wrap:wrap;row-gap:2px}
+.ret-head h2{white-space:nowrap}
+.ret-legend{display:flex;gap:5px;align-items:center;flex-wrap:wrap;font-size:10px;color:#c3cad4;padding:0 2px 3px}
+.ret-legend .rl{display:inline-flex;align-items:center;gap:3px;cursor:pointer;padding:0 5px;border:1px solid var(--line2);border-radius:3px;background:#0f1318;line-height:1.55;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ret-legend .rl i{width:10px;height:3px;border-radius:1px;display:inline-block}
+.ret-legend .rl.off{opacity:.38;text-decoration:line-through}
+.ret-legend .rl.dash i{background-image:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 5px)}
+.ret-legend .rl span{color:#7f8894}
+.ctip{position:absolute;pointer-events:none;background:rgba(10,12,17,.96);border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;min-width:146px;z-index:5;white-space:nowrap}
+.ctip b{color:#fff}
+.ctip .r{display:flex;justify-content:space-between;gap:12px}
+.ctip .r span:last-child{font-family:ui-monospace,Menlo,monospace}
+.chart-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center;color:var(--muted);background:#0d1117;z-index:4;font-size:12px}
+.chart-empty[hidden]{display:none}
+.chart-empty b{color:var(--text)}
+.chart-foot{display:flex;gap:5px;align-items:center;padding:6px 5px 3px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;flex:0 0 auto}
+.chart-foot input[type=range]{flex:1;accent-color:var(--accent);height:12px;margin:0}
+.chart-legend{display:flex;gap:9px;flex-wrap:wrap;padding:1px 5px 3px;font-size:10px;color:var(--muted);flex:0 0 auto}
+.chart-legend i{display:inline-block;width:9px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
+
+/* ---------- 우측 컬럼 ---------- */
+.col-right{grid-area:right;display:flex;flex-direction:column;gap:4px;min-height:0;max-height:100%;overflow:hidden}
+/* 우측 상단: 실시간 로그 (남는 높이를 채우고 내부 스크롤) */
+.log-panel{flex:1 1 0;min-height:150px}
+/* 우측 하단: 계좌 잔고 요약 카드 */
+.acct-panel{flex:0 0 auto}
+/* 잔고 — 작은 박스 대신 항목명(왼쪽) / 금액(오른쪽) 일렬 리스트 */
+.acct2-grid{display:flex;flex-direction:column;padding:2px 7px 3px}
+.al{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:2.5px 0;border-bottom:1px solid rgba(255,255,255,.035);line-height:1.5;min-width:0}
+.al:last-child{border-bottom:0}
+.al .k{color:var(--muted);font-size:10.5px;white-space:nowrap}
+.al .v{font-size:11.5px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pnl-row{padding:3px 5px;border-bottom:1px solid #1e232b;cursor:pointer;line-height:1.35}
+.pnl-row:hover{background:#1b212a}
+.pnl-row .pr-top b{font-size:11.5px}
+.fltabs{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:2px 5px;gap:2px;flex:0 0 auto;background:#12161b}
+.fltabs button{border:1px solid var(--line2);border-radius:3px;padding:1px 6px;font-size:10px}
+.fl-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.fl-body[hidden]{display:none!important}
+.order-panel{flex:1.75 1 0;min-height:392px}
+.order-panel .body{padding:4px 5px}
+.order-panel .order-body{display:flex;flex-direction:column;gap:3px;min-height:0;flex:1;overflow:hidden}
+.ob-top{display:flex;align-items:flex-end;gap:4px;flex:0 0 auto}
+.ob-top .field.ob-code{width:82px;flex:0 0 auto}
+.ob-top .ob-src{flex:1;min-width:0;color:var(--dim);font-size:9.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;padding-bottom:2px}
+.ob-wrap{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;border:1px solid var(--line2);border-radius:4px;background:#0c1017}
+.ob-side-h{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:2px 6px;font-size:9.5px;font-weight:500;letter-spacing:.1px;background:#12161b;border-bottom:1px solid var(--line)}
+.ob-side-h.ask{color:#8fb0d8}
+.ob-side-h.bid{color:#d69098}
+.ob-side-h i{font-style:normal;font-weight:600;color:var(--dim);font-size:9px}
+.ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+.ob-row{display:grid;grid-template-columns:22px 66px 1fr 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
+.ob-row:hover{background:#1b212a}
+.ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
+.ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
+.ob-row .ob-px{text-align:right;font-weight:500}
+.ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden}
+.ob-row .ob-bars i{position:absolute;top:0;bottom:0;left:0;display:block;border-radius:2px;opacity:.55}
+.ob-row .ob-qty{text-align:right;color:#b9c4d6;font-size:10px}
+.ob-row.ask .ob-px{color:#9db2c8}
+.ob-row.ask .ob-bars i{background:#5f87b8}
+.ob-row.bid .ob-px{color:#d4909c}
+.ob-row.bid .ob-bars i{background:#c8656f}
+.ob-now-row{display:flex;align-items:center;gap:6px;padding:4px 6px;background:#1a2432;border-top:1px solid #2c3c4e;border-bottom:1px solid #2c3c4e;font-variant-numeric:tabular-nums}
+.ob-now-row .ob-now-name{flex:1;min-width:0;font-size:10.5px;font-weight:500;color:#c3cad4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ob-now-row b{font-size:14px;font-weight:500;color:#fff;white-space:nowrap}
+.ob-now-row .ob-chg{font-size:10.5px;font-weight:500;white-space:nowrap}
+.ob-empty{padding:16px 10px;text-align:center;color:var(--muted);font-size:10.5px;line-height:1.55}
+.ob-empty b{color:var(--text)}
+.ticket{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:3px}
+.ticket .full{grid-column:span 4}
+.ticket .half{grid-column:span 2}
+.field{display:flex;flex-direction:column;gap:1px;min-width:0}
+.field label{color:var(--muted);font-size:9.5px;font-weight:500;white-space:nowrap}
+.field input,.field select{width:100%;padding:3px 5px;font-size:11.5px}
+.seg{display:flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
+.seg button{flex:1;background:#0f1318;border:0;color:var(--muted);padding:3px 6px;font-weight:500;cursor:pointer;font-size:11px;white-space:nowrap}
+.seg button.on{color:#fff}
+.seg button.on.buy{background:var(--up)}
+.seg button.on.sell{background:var(--down)}
+.seg button.on.mk{background:#33415a;color:#fff}
+.calc{grid-column:span 4;background:#0f1318;border:1px solid var(--line);border-radius:3px;padding:2px 6px;font-size:10px;color:var(--muted);display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.calc b{color:var(--text);font-weight:500}
+.hold-chip{display:inline-flex;align-items:center;margin-left:3px;padding:0 5px;border-radius:3px;background:none;
+  border:1px solid #59491f;color:#e8cf95;font-size:10px;font-weight:500;line-height:1.55;white-space:nowrap;
+  font-variant-numeric:tabular-nums;cursor:pointer;vertical-align:middle}
+.hold-chip.sell{border-color:#7a3a44;color:#f3bdc6;background:none}
+.hold-chip.sell:hover{background:#2a1d21}
+.hold-chip[hidden]{display:none}
+.ticket-foot{display:flex;gap:3px;margin-top:3px;flex:0 0 auto}
+.ticket-foot .btn{flex:1;justify-content:center;padding:4px 6px}
+.order-panel .ticket{flex:0 0 auto}
+.fine{color:var(--dim);font-size:9.5px;margin:3px 0 0;line-height:1.4}
+.fine b{color:#cbb47c}
+.dock-panel{flex:1;min-height:0}
+.dock-head{flex-wrap:nowrap}
+.dock-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.dock-body[hidden]{display:none!important}
+.table-wrap{overflow-y:auto;overflow-x:hidden;flex:1;min-height:0;max-height:100%;overscroll-behavior:contain}
+
+/* ---------- 표 ---------- */
+table{width:100%;border-collapse:collapse;font-size:11px}
+th,td{padding:2px 4px;text-align:right;white-space:nowrap;border-bottom:1px solid #1e232b}
+th{position:sticky;top:0;background:#12161b;color:var(--dim);font-size:9.5px;font-weight:500;z-index:1;border-bottom:1px solid var(--line)}
+td.l,th.l{text-align:left}
+tbody tr:hover{background:#1b212a}
+tr.clickable{cursor:pointer}
+tr.sel{background:#1e2733}
+tr.blocked td{color:#c8b0b8}
+.code{color:var(--dim);font-size:10px}
+.name{font-weight:500}
+.empty{padding:12px 10px;text-align:center;color:var(--muted);font-size:11px}
+.empty b{color:var(--text)}
+
+/* ---------- 배지 ---------- */
+.badge{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;font-weight:500;border:1px solid var(--line2);background:#12161b;color:var(--muted);line-height:1.45}
+.badge.ok{color:#86bfa8;border-color:#2b4a3f;background:#16251f}
+.badge.warn{color:#cbb47c;border-color:#4d4220;background:#241f14}
+.badge.bad{color:#d4909c;border-color:#4e2a31;background:#241a1d}
+.badge.info{color:#9db2c8;border-color:#2c3c4e;background:#161d26}
+.ladder{display:flex;gap:2px}
+.step{min-width:20px;text-align:center;font-size:9px;font-weight:500;padding:0 2px;border-radius:3px;background:#12161b;color:#5f6d86;border:1px solid #1d2839}
+.step.done{background:#16251f;color:#86bfa8;border-color:#2b4a3f}
+
+/* 보유종목 행 */
+.pos-row{padding:3px 5px;border-bottom:1px solid #1e232b;cursor:pointer;line-height:1.35}
+.pos-row:hover{background:#1b212a}
+.pos-row.sel{background:#1e2733}
+.pr-top{display:flex;align-items:baseline;gap:4px}
+.pr-top .name{font-weight:500;font-size:11.5px}
+.pr-top .code{color:var(--dim);font-size:9.5px}
+.pr-top .ret{margin-left:auto;font-weight:500;font-size:11.5px;font-variant-numeric:tabular-nums}
+.pr-top .pnl{font-weight:500;font-size:10.5px;font-variant-numeric:tabular-nums;min-width:62px;text-align:right}
+.pr-mid,.pr-bot{display:flex;flex-wrap:wrap;gap:1px 7px;font-size:10px;color:var(--muted)}
+.pr-mid b,.pr-bot b{color:#cfd5df;font-weight:600;font-variant-numeric:tabular-nums}
+.pr-bot i{font-style:normal;font-size:9.5px}
+.pr-bot .ladder{margin-left:auto}
+/* 체결 행 */
+.fill-row{padding:3px 5px;border-bottom:1px solid #1e232b;cursor:pointer;line-height:1.35}
+.fill-row:hover{background:#1b212a}
+.fr-top{display:flex;align-items:center;gap:4px}
+.fr-top b{font-size:11px}
+.fr-top .code{color:var(--dim);font-size:9.5px}
+.fr-top .t{margin-left:auto;color:var(--dim);font-size:9.5px;font-variant-numeric:tabular-nums}
+.fr-mid{display:flex;gap:7px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.fr-reason{font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 로그 ---------- */
+.logbox{background:#0c0f13;padding:4px 6px;flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-all}
+.logbox .t{color:#565f6b}
+.logbox .err{color:#d4909c}
+.logbox .warn{color:#cbb47c}
+.logbox .ok{color:#86bfa8}
+.logbox .dim{color:#8b929b}
+.toolbar{display:flex;gap:5px;align-items:center;padding:2px 5px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;flex:0 0 auto}
+.toolbar label{display:flex;gap:4px;align-items:center;cursor:pointer}
+/* 타임라인 행 */
+.tl-row{display:flex;gap:4px;align-items:baseline;padding:1px 2px;border-bottom:1px solid #161a21;white-space:normal;word-break:normal;overflow-wrap:anywhere}
+.tl-row .tl-t{color:#565f6b;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.tl-row .tl-x{flex:1;min-width:0;color:#b9c4d6}
+.tl-row .tl-x b{font-weight:500}
+.tl-row.sys .tl-x{color:#828b96}
+.tl-row.err .tl-x{color:#d4909c}
+.tl-row.fill.buy .tl-x b{color:#d4909c}
+.tl-row.fill.sell .tl-x b{color:#85a4c6}
+.tl-row .tl-x .code{font-size:9px}
+.tl-row .tl-x .dim{color:#6f7885}
+.tl-empty{padding:14px 10px;text-align:center;color:var(--muted);line-height:1.6}
+.tl-empty b{color:var(--text)}
+/* .log-panel flex 규칙은 우측 컬럼 정의(위)에서 상단 배치에 맞게 지정한다 */
+
+/* ---------- 모달 / 토스트 ---------- */
+.mask{position:fixed;inset:0;background:rgba(4,7,12,.72);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+.mask.on{display:flex}
+.modal{background:var(--panel);border:1px solid var(--line2);border-radius:6px;max-width:440px;width:100%;padding:16px}
+.modal h3{margin:0 0 6px;font-size:14px}
+.modal p{margin:0 0 9px;color:#c2c8d1;font-size:11.5px;line-height:1.55}
+.modal .sum{background:#0f1318;border:1px solid var(--line);border-radius:4px;padding:6px 9px;margin:0 0 9px;font-size:11.5px}
+.modal .sum .r{display:flex;justify-content:space-between;padding:2px 0}
+.modal .sum .r span:first-child{color:var(--muted)}
+.modal input{width:100%;margin-bottom:9px}
+.modal .row{display:flex;gap:6px;justify-content:flex-end}
+#toast{position:fixed;bottom:34px;left:50%;transform:translateX(-50%) translateY(16px);background:#1e242c;border:1px solid var(--line2);color:var(--text);padding:8px 14px;border-radius:5px;opacity:0;transition:.22s;z-index:70;font-weight:500;font-size:12px;max-width:92vw}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast.bad{border-color:#4e2a31;background:#241a1d;color:#e0b3bb}
+.foot{color:#4c5566;font-size:11px;text-align:right;padding:0;flex:0 0 auto}
+/* ---------- 페이지 맨 아래 상태바 (일반 안내·힌트 전용) ---------- */
+.statusbar{display:flex;align-items:center;gap:12px;padding:3px 12px;min-height:24px;background:#0f1318;border-top:1px solid var(--line2);flex:0 0 auto;overflow:hidden}
+.statusbar .notices{display:flex;align-items:center;gap:14px;flex:0 1 auto;min-width:0;overflow:hidden}
+.statusbar .notice{background:none;border:0;padding:0;color:#6f7885;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.statusbar .sbhint{color:#6f7885;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* ---------- 전략 / 설정 / 성과 (컴팩트 그룹 박스) ---------- */
+#page-strategy,#page-settings{overflow:auto}
+#page-settings > .panel{margin-bottom:0;flex:0 0 auto}
+#page-perf{overflow:hidden}
+.gbgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-items:start}
+.gbgrid.one{grid-template-columns:minmax(0,1fr)}
+.gbgrid.caps{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+@media (max-width:1200px){.gbgrid.caps{grid-template-columns:minmax(0,1fr)}}
+.gbgrid.one .sgrid,.gbgrid.caps .sgrid{grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:5px 6px}
+.gbgrid.one .gbox,.gbgrid.caps .gbox{padding:6px 8px 7px}
+.gsub{font-style:normal;font-weight:600;font-size:9.5px;color:var(--dim);margin-left:4px}
+.setnote{margin-top:5px;padding-top:4px;border-top:1px dashed #1e2630;color:var(--dim);font-size:9.5px}
+@media (max-width:1200px){.gbgrid{grid-template-columns:1fr}}
+.gbox{border:1px solid var(--line2);border-radius:4px;background:#12161b;padding:4px 5px 5px;min-width:0}
+.grp{font-weight:500;font-size:11px;color:#9db2c8;margin:0 0 3px;padding-bottom:2px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:4px}
+.subgrp{font-weight:500;font-size:10px;color:var(--muted);margin:4px 0 2px}
+.subgrp:first-child{margin-top:0}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:3px 4px}
+.f2{display:flex;flex-direction:column;gap:1px;min-width:0}
+.f2 label{color:var(--muted);font-size:9.5px;font-weight:500;display:flex;gap:3px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f2 label i{font-style:normal;font-size:9px;color:#5f6875;font-weight:600}
+.f2 input[type=text],.f2 input[type=number],.f2 select,.f2 input[type=time]{width:100%;padding:2px 4px;font-size:11px}
+.f2 .u{color:#5f6875;font-size:9px}
+.chkrow{display:flex;gap:3px;flex-wrap:wrap;margin-top:3px}
+.chk{display:inline-flex;align-items:center;gap:3px;font-size:10px;color:#c2c8d1;cursor:pointer;background:#0f1318;border:1px solid var(--line2);padding:1px 4px;border-radius:3px;white-space:nowrap}
+.chk input{accent-color:var(--accent);margin:0;width:10px;height:10px}
+.subnote{color:var(--muted);font-size:10px;line-height:1.5}
+.strat-card{border:1px solid var(--line2);border-radius:5px;background:var(--panel);overflow:hidden;margin-bottom:4px}
+.strat-head{display:flex;align-items:center;gap:4px;padding:3px 5px;background:var(--panel2);border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.strat-head input.nm{background:#0f1318;border:1px solid var(--line2);color:#fff;font-weight:500;font-size:12px;padding:2px 5px;border-radius:3px;width:140px}
+.tag{font-size:9px;padding:0 4px;border-radius:3px;border:1px solid var(--line2);color:var(--muted);font-weight:500;line-height:1.5}
+.tag.live{color:#86bfa8;border-color:#2b4a3f;background:#16251f}
+.tag.soon{color:#cbb47c;border-color:#4d4220;background:#241f14}
+.strat-body{padding:4px 5px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-items:start}
+.strat-body.one{grid-template-columns:minmax(0,1fr)}
+.strat-body .sgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 5px}
+@media (max-width:1200px){.strat-body{grid-template-columns:1fr}}
+.savebar{display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:5px 8px;border-top:1px solid var(--line2);background:#12161b;position:sticky;bottom:0}
+.savebar.right{justify-content:flex-end}
+.savebar .msg{color:var(--muted);font-size:11px}
+/* ---------- 자금·호가·재매수·멀티 설정 (전체 일괄 + 그룹 탭 좌 매수 / 우 매도) ---------- */
+.strat-page-body{display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto}
+.bulk-box{border:1px solid var(--line2);border-radius:5px;background:#10151b;padding:6px 8px 7px}
+.bulk-head{display:flex;align-items:baseline;gap:8px;font-size:13px;color:#dbe3ec;margin-bottom:5px}
+.bulk-head .sub{font-size:11px;color:var(--dim);font-weight:400}
+.bulk-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+.group-tabs{display:flex;flex-wrap:wrap;gap:0;align-items:stretch;background:none;border:0}
+.group-tabs button{border:1px solid var(--line2);border-radius:4px;background:var(--panel2);padding:3px 10px;margin-right:4px;font-size:12px;cursor:pointer;color:var(--muted)}
+.group-tabs button.on{background:#202a24;color:#e6efe8;border-color:#3a4a3f}
+.group-tabs #btnStructOpen{margin-left:auto;background:transparent}
+.strat-cols{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start;min-height:0}
+@media (max-width:1200px){.strat-cols{grid-template-columns:1fr}}
+.strat-col{display:flex;flex-direction:column;gap:5px;min-width:0}
+.strat-col .col-h{display:flex;align-items:baseline;gap:6px;font-size:12px;font-weight:500;padding:2px 2px 4px;border-bottom:1px solid var(--line2)}
+.strat-col.buy .col-h{color:#e0a1a9}
+.strat-col.sell .col-h{color:#9db2c8}
+.strat-col .col-h .sub{font-size:11px;color:var(--dim);font-weight:400}
+#page-strategy #stratPanel .strat-card{margin-bottom:0}
+
+/* 성과 탭 */
+.perf-grid{display:grid;grid-template-columns:220px minmax(0,1fr);gap:4px;height:100%}
+.perf-side{display:flex;flex-direction:column}
+.perf-periods{display:flex;flex-wrap:wrap;gap:2px;padding:3px 5px;border-bottom:1px solid var(--line);border-radius:0;border-left:0;border-right:0;border-top:0}
+.perf-periods button{border:1px solid var(--line2);border-radius:3px;padding:1px 5px;font-size:10px;background:var(--panel2)}
+.perf-cards{display:flex;flex-direction:column;overflow:auto;flex:1;min-height:0}
+.pstat{display:flex;flex-direction:column;gap:1px;padding:5px 7px;border-bottom:1px solid #1e232b}
+.pstat i{font-style:normal;color:var(--muted);font-size:10px}
+.pstat b{font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+.pstat span{color:var(--dim);font-size:9.5px}
+.perf-main{display:flex;flex-direction:column;min-height:0}
+.perf-chart-box{flex:1;min-height:240px}
+
+/* ================= v2: 조건식 빌더 · 미리보기 차트 ================= */
+.rule-panel{margin-bottom:4px;flex:0 0 auto}
+.rule-grid{display:grid;grid-template-columns:minmax(560px,1.05fr) minmax(0,1fr);gap:9px;align-items:stretch}
+@media (max-width:1280px){.rule-grid{grid-template-columns:1fr}}
+.rule-editor{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rule-logic{display:flex;align-items:center;gap:5px}
+.rule-rows{display:flex;flex-direction:column;gap:3px;max-height:330px;overflow-y:auto;overflow-x:hidden;padding-right:2px}
+.rule-row{display:grid;grid-template-columns:12px 18px 40px minmax(120px,168px) minmax(0,1fr) 46px 30px 44px 18px;gap:3px;align-items:center;padding:2px 4px;border:1px solid var(--line);border-radius:4px;background:#11161c}
+.rule-off{height:22px;width:100%;min-width:0;padding:0 1px;font-size:10px;text-align:center}
+.rule-tf{height:22px;width:100%;min-width:0;padding:0 1px;font-size:10px}
+.rule-tf.base{color:#8b929b}
+.rule-tf.mixed{color:#e0c07a;border-color:#5c4d2c;background:#1d1a12;font-weight:500}
+.rule-row.off{opacity:.42}
+.rule-row select,.rule-row input{padding:1px 3px;font-size:10.5px;min-width:0;width:100%;height:22px}
+.rule-join{font-size:9px;font-weight:500;padding:1px 1px;text-align:center;background:#1a2230;color:#9fc0e6;border:1px solid #33465e;border-radius:3px;height:22px;line-height:18px}
+.rule-join.or{color:#e0b050;border-color:#5a4a22;background:#221d12}
+.rule-join.first{opacity:.35}
+.rule-tag{display:inline-flex;width:20px;height:20px;align-items:center;justify-content:center;border-radius:4px;background:#243142;color:#cfe0f5;font-weight:500;font-size:10.5px;border:1px solid #33465e}
+.rule-params{display:flex;gap:4px;align-items:center;min-width:0;flex-wrap:wrap;row-gap:3px}
+.rule-param{display:inline-flex;align-items:center;gap:2px;font-size:9.5px;color:var(--muted);white-space:nowrap;min-width:0}
+.rule-param + .rule-param{border-left:1px solid #242c36;padding-left:5px}
+.rule-param > span{color:#66707c;margin-left:1px}
+.rule-param input[type=number]{width:44px}
+.rule-row input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.rule-row input[type=number]::-webkit-outer-spin-button,.rule-row input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.rule-param input[type=time]{width:60px}
+.rule-param select{width:auto;max-width:96px;min-width:0}
+.rule-param select.p-op{width:42px;min-width:42px;max-width:42px;text-align-last:center}
+.rule-param select.p-sel{width:auto;max-width:96px}
+.rule-en{display:inline-flex;align-items:center;gap:0;font-size:9px;color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden}
+.rule-en input{width:10px;height:10px;margin:0}
+.rule-x{border:1px solid #4e2a31;background:#241a1d;color:#d4909c;border-radius:3px;font-size:10px;line-height:1;padding:0;cursor:pointer;height:20px;width:16px}
+.rule-move{display:inline-flex;gap:1px;flex:0 0 auto}
+.rule-move button{width:11px;height:17px;border:1px solid var(--line2);border-radius:2px;background:#12161b;color:#b6c0cc;font-size:7px;line-height:1;padding:0;cursor:pointer}
+.rule-move button:hover{color:#fff;border-color:#43566d}
+.rule-expr{display:flex;align-items:flex-start;gap:5px;min-width:0}
+.rule-expr label{font-size:11px;font-weight:500;color:var(--muted);white-space:nowrap;padding-top:6px}
+.rule-expr textarea{flex:1;min-width:0;min-height:46px;font-size:12px;padding:5px 6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.5;
+  white-space:pre-wrap;word-break:break-word;resize:vertical;max-height:160px;background:#0f1318;border:1px solid var(--line2);color:var(--text);border-radius:3px;outline:none}
+.rule-expr textarea:focus{border-color:var(--accent)}
+.rule-addbar{display:flex;gap:4px;align-items:center}
+.rule-addbar select{flex:1;min-width:0;height:23px;font-size:10.5px}
+.rule-note{font-size:9.5px;color:var(--dim);line-height:1.45}
+.rule-msg{font-size:10px;color:#86bfa8;margin-left:2px}
+.rule-msg.err{color:#d4909c}
+.rule-empty{color:var(--dim);font-size:10px;padding:8px 4px;text-align:center;border:1px dashed var(--line2);border-radius:4px}
+.prev-inds{display:flex;gap:3px;flex-wrap:wrap;min-height:16px}
+.prev-inds button{font-size:9.5px;font-weight:500;padding:1px 6px;border:1px solid var(--line2);border-radius:3px;background:#10151b;color:var(--muted);cursor:pointer;white-space:nowrap}
+.prev-inds button:hover{color:#fff;border-color:#43566d}
+.prev-inds button.on{background:#33465e;color:#fff;border-color:#4a6a8c}
+.prev-pane{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0}
+.prev-head{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.prev-head select{font-size:10.5px;padding:1px 4px;height:23px;max-width:190px}
+.prev-stats{display:flex;gap:4px;flex-wrap:wrap}
+.rv-stat{display:inline-flex;align-items:baseline;gap:4px;padding:2px 7px;border:1px solid var(--line2);border-radius:4px;background:#10151b;font-size:10px;color:var(--muted);white-space:nowrap}
+.rv-stat b{font-size:12px;color:var(--text);font-variant-numeric:tabular-nums}
+.rv-stat b.good{color:#86bfa8}
+.rv-stat b.bad{color:#d4909c}
+.prev-chart-box{position:relative;flex:1;min-height:340px;border:1px solid var(--line);border-radius:4px;background:#0c1017;overflow:hidden}
+.prev-chart-box canvas{display:block;width:100%;height:100%}
+.prev-tip{position:absolute;pointer-events:none;background:rgba(8,10,15,.97);border:1px solid #3a4453;border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;z-index:6;max-width:340px}
+.prev-hover{flex:0 0 auto;height:78px;overflow-y:auto;border:1px solid var(--line);border-radius:4px;background:#10151b;padding:4px 8px;font-size:12px;line-height:1.55;color:#d3d9e2}
+.prev-hover .ph-hint{color:#5f6875;font-size:9.5px;line-height:1.6;display:block}
+.prev-hover .row{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prev-hover b{color:#fff}
+.prev-hover .ok{color:#86bfa8}
+.prev-hover .no{color:#8d96a3}
+.prev-tip b{color:#fff}
+.prev-tip .ok{color:#86bfa8}
+.prev-tip .no{color:#8d96a3}
+.prev-tip .row{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:326px}
+.prev-legend{display:flex;gap:8px;flex-wrap:wrap;font-size:9.5px;color:var(--muted);min-height:14px}
+.prev-legend i{display:inline-block;width:10px;height:3px;border-radius:1px;margin-right:3px;vertical-align:middle}
+.prev-legend i.dash{background-image:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 5px)}
+
+/* ================= v2: 설정 탭 — 시세/분봉 자동 수집 스케줄 ================= */
+.collect-grid{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,0.98fr);gap:8px;max-width:1080px}
+@media (max-width:1280px){.collect-grid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1100px){.collect-grid{grid-template-columns:1fr}}
+.collect-box{background:#10141a;border:1px solid var(--line);border-radius:4px;padding:5px 7px}
+.collect-box .grp{font-size:10px;font-weight:500;color:#9fb4cc;margin-bottom:4px}
+.collect-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:3px 0}
+.collect-row label{font-size:10.5px;color:var(--muted)}
+.collect-row select,.collect-row input[type=time]{padding:1px 4px;font-size:11px;height:23px}
+.collect-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+/* 수집 진행률 바 (지금 즉시 수집 → 0.8초 간격 폴링) */
+.collect-prog{margin:4px 0 2px;padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:#0d1218}
+.collect-prog[hidden]{display:none}
+.cp-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:3px}
+.cp-top b{color:#dde2e8;font-weight:500}
+.cp-bar{position:relative;height:8px;border-radius:4px;background:#161d25;overflow:hidden}
+.cp-bar i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,#3f6b8e,#78a8d0);transition:width .25s ease}
+.cp-bar.run i{background:linear-gradient(90deg,#3f6b8e,#8fc0e2,#3f6b8e);background-size:200% 100%;animation:cppulse 1.2s linear infinite}
+@keyframes cppulse{0%{background-position:0 0}100%{background-position:-200% 0}}
+.cstat{background:#0d1218;border:1px solid var(--line);border-radius:4px;padding:3px 6px;min-width:0}
+.cstat i{display:block;font-style:normal;font-size:9.5px;color:var(--muted);white-space:nowrap}
+.cstat b{display:block;font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cstat span{display:block;font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cstat.wide{grid-column:span 3}
+.ws-chip{font-size:10px;font-weight:500;padding:1px 6px;border-radius:3px;border:1px solid var(--line2);background:#10141a;color:var(--muted);white-space:nowrap}
+.ws-chip.on{color:#dff0e6;border-color:#3c5c4c;background:#1c2f27}
+.ws-chip.off{color:#cbb47c;border-color:#4d4220;background:#221d12}
+
+/* ================= v2: 왼쪽 하단 전략 그룹 세로 탭 · 카드 편집/이동/복제 ================= */
+/* 폴더 탭 — 선택한 그룹 탭이 오른쪽 전략 공간을 품고 한 장으로 이어져 보이는 구조 */
+.strat-body-wrap{position:relative;display:flex;gap:0;flex:1;min-height:0;min-width:0;background:#0c1116}
+.strat-vtabs{display:flex;flex-direction:column;gap:3px;padding:0 0 0 2px;flex:0 0 56px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;position:relative;z-index:3;scrollbar-width:none}
+.strat-vtabs::-webkit-scrollbar{width:0;height:0}
+.strat-vtab{position:relative;display:flex;align-items:center;justify-content:center;min-height:34px;padding:3px 3px 3px 7px;margin-right:-1px;border:1px solid rgba(255,255,255,.06);border-right:0;border-radius:5px 0 0 5px;
+  background:#0f141a;color:#8b94a1;font-size:10.5px;font-weight:500;cursor:pointer;line-height:1.2;letter-spacing:0;white-space:normal;word-break:keep-all;text-align:center;
+  flex:0 0 auto;transition:background .12s,color .12s,border-color .12s}
+/* 왼쪽 가장자리 3px 인디케이터 — 상단 50%=부드러운 레드(매수 ON) · 하단 50%=부드러운 블루(매도 ON) */
+.strat-vtab::before{content:"";position:absolute;left:0;top:0;width:3px;height:100%;border-radius:5px 0 0 5px;background:rgba(255,255,255,.05)}
+.strat-vtab .vt-txt{max-height:2.5em;overflow:hidden;display:block;width:100%}
+/* 4상태 — 배경은 무광 다크로 통일하고 왼쪽 3px 바만 색을 바꾼다 (꺼진 쪽은 어두운 회색/투명) */
+.strat-vtab.full{background:#131a22;color:#e2e8ef;border-color:rgba(255,255,255,.09)}
+.strat-vtab.half.buy-on{background:#141a20;color:#dde3ea}
+.strat-vtab.half.sell-on{background:#121821;color:#dde3ea}
+.strat-vtab.off{background:#0c1116;color:#5f6873;border-color:rgba(255,255,255,.04)}
+.strat-vtab.full::before{background:linear-gradient(to bottom,rgba(212,106,116,.82) 0 50%,rgba(111,159,224,.82) 50% 100%)}
+.strat-vtab.half.buy-on::before{background:linear-gradient(to bottom,rgba(212,106,116,.82) 0 50%,rgba(255,255,255,.07) 50% 100%)}
+.strat-vtab.half.sell-on::before{background:linear-gradient(to bottom,rgba(255,255,255,.07) 0 50%,rgba(111,159,224,.82) 50% 100%)}
+.strat-vtab.off::before{background:rgba(255,255,255,.05)}
+.strat-vtab:hover{background:#182029;color:#c3cad4}
+/* 선택된 탭 안쪽 배경과 오른쪽 전략 패널 배경은 같은 은은한 연두빛 다크 톤 — 한 장의 폴더처럼 */
+.strat-vtab.active{z-index:2;background:#161e19;color:#eaf1ea;border-color:#2e3d31;border-right:0;box-shadow:none}
+.strat-vadd{width:22px;height:20px;border:1px dashed var(--line2);border-radius:3px;background:transparent;color:var(--muted);font-size:12px;line-height:1;cursor:pointer;padding:0;flex:0 0 auto}
+.strat-vadd:hover{color:#fff;border-color:#43566d}
+.strat-vbottom{margin-top:auto;display:flex;flex-direction:column;gap:2px;align-items:center;padding:3px 0 1px;flex:0 0 auto}
+.strat-vmng{width:22px;height:20px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:var(--muted);font-size:10px;line-height:1;padding:0;cursor:pointer;flex:0 0 auto}
+.strat-vmng:hover{color:#fff;border-color:#43566d}
+/* 오른쪽 전략 공간 — 탭이 품는 패널 (탭 쪽은 테두리 없이 탭과 이어짐) */
+.strat-sum{position:relative;z-index:1;flex:1;min-height:0;overflow-y:auto;padding:4px 5px 5px 7px;display:flex;flex-direction:column;gap:5px;overscroll-behavior:contain;background:#161e19;border:1px solid #2e3d31;border-radius:0 5px 5px 0}
+.strat-body-wrap[data-gstate="full"] .strat-sum{border-color:#33433a}
+.strat-body-wrap[data-gbuy="1"] .strat-sum{border-color:#33433a}
+/* 탭 색이 오른쪽 공간으로 3px 이어지는 연결띠 (선택 탭에만 표시) */
+.strat-join{display:none;position:absolute;top:0;left:0;width:3px;z-index:5;pointer-events:none;border-radius:0 2px 2px 0;box-shadow:none}
+.strat-join.full{background:linear-gradient(to bottom,rgba(212,106,116,.82) 0 50%,rgba(111,159,224,.82) 50% 100%)}
+.strat-join.half.buy-on{background:linear-gradient(to bottom,rgba(212,106,116,.82) 0 50%,rgba(255,255,255,.07) 50% 100%)}
+.strat-join.half.sell-on{background:linear-gradient(to bottom,rgba(255,255,255,.07) 0 50%,rgba(111,159,224,.82) 50% 100%)}
+.strat-join.off{background:rgba(255,255,255,.05)}
+/* 카드 = 전략 이름 한 줄 + 우상단 ON/OFF (수치 요약은 마우스를 올리면 툴팁으로) */
+.sc-top{display:flex;align-items:center;gap:3px;min-width:0;width:100%;min-height:19px}
+.sc-top b{flex:1 1 auto;min-width:0;font-size:10.5px;font-weight:500;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-ctl{display:none;align-items:center;gap:2px;margin-left:1px;flex:0 0 auto}
+.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}
+.sc-ctl button{height:16px;border:1px solid var(--line2);border-radius:2px;background:#12161b;color:#b6c0cc;font-size:8px;line-height:1;padding:0 3px;cursor:pointer;white-space:nowrap}
+.sc-ctl button:hover{color:#fff;border-color:#43566d}
+.sc-ctl button.del{color:#d4909c;border-color:#4e2a31}
+.sc-top .sc-en{display:inline-flex!important;align-items:center;flex:0 0 auto;margin-left:2px;font-size:8.5px;font-weight:600;border:1px solid #333a43;border-radius:3px;padding:0 5px;line-height:1.6;color:#8b929b;background:#12161b;cursor:pointer}
+.strat-card.on[data-side="buy"] .sc-en.on{color:#f0d7db;background:rgba(212,106,116,.16);border-color:rgba(212,106,116,.42)}
+.strat-card.on[data-side="sell"] .sc-en.on{color:#d3e2f2;background:rgba(111,159,224,.15);border-color:rgba(111,159,224,.4)}
+.strat-card.off .sc-en{color:#6f7885;background:#0e1319;border-color:#222a33}
+/* 실행 중(ON) 카드 = 사방 동일 색상의 평면 1px 테두리 + 무광 톤 (입체감·광택 없음) */
+.strat-card{cursor:pointer;padding:2px 6px;transition:background .12s,border-color .12s}
+.strat-card.on[data-side="buy"]{background:#1c1618;border-color:rgba(200,101,111,.40)}
+.strat-card.on[data-side="sell"]{background:#141b24;border-color:rgba(111,159,224,.38)}
+.strat-card.on .sc-top b{color:#e6ebf1}
+.strat-card.on[data-side="buy"] .sc-top b{color:#eedade}
+.strat-card.on[data-side="sell"] .sc-top b{color:#d8e3ef}
+.strat-card.off{opacity:.62;background:#0b0f14;border-color:#242c35}
+.strat-card.off .sc-top b{color:#7f8894}
+.strat-card:hover{background:#1a232e}
+.strat-card.on[data-side="buy"]:hover{background:#241b1e}
+.strat-card.on[data-side="sell"]:hover{background:#18212c}
+.strat-card.dragging{opacity:.45}
+.strat-card.drop-before{border-top-color:#9db2c8}
+.strat-card.drop-after{border-bottom-color:#9db2c8}
+.strat-vtab.dragging{opacity:.45}
+.strat-vtab.drop-here{border-color:#9db2c8}
+.strat-sec-h{white-space:nowrap;overflow:hidden}
+
+/* 조건 만족 O/X 패널 — 좌 매수 · 우 매도 2열, 높이 넉넉 */
+.prev-ox{display:grid;grid-template-columns:1fr 1fr;gap:8px;min-height:168px;max-height:260px;flex:0 0 auto}
+.ox-col{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line);border-radius:4px;background:#10151b;overflow:hidden}
+.ox-col.buy{border-color:#3a2b30}
+.ox-col.sell{border-color:#2a3747}
+.ox-h{display:flex;align-items:center;gap:8px;padding:3px 7px;font-size:12px;font-weight:500;border-bottom:1px solid var(--line);background:#12161b;flex:0 0 auto}
+.ox-col.buy .ox-h{color:#e0a1a9}
+.ox-col.sell .ox-h{color:#9db2c8}
+.ox-h span{font-size:11px;font-weight:500;color:var(--muted)}
+.ox-list{flex:1;min-height:0;overflow-y:auto;padding:3px 5px}
+.ox-row{display:grid;grid-template-columns:26px 18px minmax(0,1fr);gap:5px;align-items:baseline;padding:2px 0;border-bottom:1px solid #171d24;font-size:12px;line-height:1.4}
+.ox-row:last-child{border-bottom:0}
+.ox-row .tag{color:#8b929b;font-size:11px;font-weight:500;text-align:center}
+.ox-row .t{font-weight:500;text-align:center}
+.ox-row.ok .t{color:#86bfa8}
+.ox-row.no .t{color:#8d96a3}
+.ox-row .d{min-width:0;color:#c3cad4;word-break:break-all}
+.ox-row.no .d{color:#8b929b}
+/* 조건 만족 종목 리스트 */
+.rule-matches{display:flex;flex-direction:column;gap:4px;margin-top:2px;min-height:0;flex:1}
+.rule-matches .struct-h{padding-bottom:3px}
+.pm-list{display:flex;flex-direction:column;gap:3px;overflow-y:auto;max-height:280px;border:1px solid var(--line);border-radius:4px;background:#0f141a;padding:4px 5px}
+.pm-item{display:grid;grid-template-columns:18px minmax(0,1fr) 76px 62px 44px;gap:6px;align-items:center;padding:3px 5px;border-radius:4px;cursor:pointer;border:1px solid transparent}
+.pm-item:hover{background:#1b2330;border-color:var(--line2)}
+.pm-item.on{background:#1a2432;border-color:#33465e}
+.pm-item .nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.pm-item .cd{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.pm-item .px{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
+.pm-item .bp,.pm-item .sp{font-size:11px;text-align:center;font-weight:500}
+.pm-item .bp.hit{color:#86bfa8}
+.pm-item .sp.hit{color:#cbb47c}
+.pm-empty{padding:10px 8px;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}
+
+/* 조건 행 드래그 */
+.rule-row{cursor:grab}
+.rule-row.dragging{opacity:.45}
+.rule-row.drop-here{outline:1px dashed #7fb2e5;outline-offset:1px}
+.rule-row input,.rule-row select,.rule-row textarea{cursor:auto}
+.rule-grip{color:#5f6875;font-size:12px;text-align:center;letter-spacing:-1px;user-select:none}
+.rule-join1{width:40px;height:22px;border:1px solid #33465e;border-radius:3px;background:#1a2230;color:#9fc0e6;font-size:11px;font-weight:500;cursor:pointer;padding:0}
+.rule-join1.or{color:#f0d9a8;border-color:#5a4a22;background:#221d12}
+.rule-join2.first{opacity:.35}
+
+/* ================= v2.0.2: 전략 구조 편집 (팝업 없이 한 화면) ================= */
+#page-strategy>.panel#structurePanel{flex:1 1 auto}
+.struct-body{display:grid;grid-template-columns:250px minmax(0,1fr);gap:10px;align-items:start;padding:8px 10px}
+@media (max-width:1200px){.struct-body{grid-template-columns:1fr}}
+.struct-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.struct-h{font-size:12px;color:#c3cad4;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding-bottom:4px;border-bottom:1px solid var(--line2)}
+.struct-h .sub{font-size:11px;color:var(--dim)}
+.struct-group-list,.struct-strat-list{display:flex;flex-direction:column;gap:4px;min-height:40px}
+.struct-grow{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:5px 7px;cursor:grab}
+.struct-grow.on{border-color:#3f5346;background:#161e19}
+.struct-grow.dragging{opacity:.45}
+.struct-grow.drop-here{border-color:#9db2c8}
+.struct-grow input{flex:1;min-width:0;background:transparent;border:0;border-bottom:1px solid transparent;padding:2px 1px;font-size:12px}
+.struct-grow input:focus{border-bottom-color:var(--accent);background:#0f1318}
+.struct-grow .gbadge{font-size:11px;color:var(--dim);white-space:nowrap}
+.struct-grip{color:#5f6875;font-size:11px;letter-spacing:-1px;user-select:none}
+.struct-srow{display:grid;grid-template-columns:16px minmax(150px,300px) auto auto 46px;gap:8px;align-items:center;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:4px 7px;cursor:grab;justify-content:start}
+.struct-srow.buy{border-left:3px solid rgba(200,101,111,.55)}
+.struct-srow.sell{border-left:3px solid rgba(111,159,224,.55)}
+.struct-srow.dragging{opacity:.45}
+.struct-srow input.nm{width:100%;padding:3px 5px;font-size:12px}
+.struct-srow .grp-chips{display:flex;gap:3px;flex-wrap:wrap}
+.struct-chip{border:1px solid var(--line2);background:#0f1318;color:var(--muted);border-radius:3px;font-size:11px;padding:1px 7px;cursor:pointer;line-height:1.7}
+.struct-chip.on{background:#33465e;color:#fff;border-color:#43566d}
+.struct-srow .side-chips{display:flex;gap:3px}
+.struct-srow .del{border:1px solid #4e2a31;background:#241a1d;color:#d4909c;border-radius:3px;font-size:11px;padding:2px 6px;cursor:pointer}
+.struct-addrow{display:flex;gap:5px;align-items:center;flex-wrap:nowrap;margin-top:4px}
+.struct-addrow.wrap{flex-wrap:wrap}
+.struct-addrow input[type=text]{flex:1;min-width:120px;padding:4px 6px;font-size:12px}
+.struct-addrow .seg.mini{flex:0 0 auto}
+.struct-addrow .seg.mini button{flex:0 0 auto;white-space:nowrap;padding:4px 9px}
+.struct-addrow select{padding:3px 5px;font-size:12px;max-width:190px}
+.seg.mini{border-radius:3px}
+.seg.mini button{padding:4px 9px;font-size:11.5px}
+.struct-note{color:var(--dim);font-size:11px;line-height:1.5}
+
+/* ================= 글자 크기 3단계 통일 = 본문/표/카드/버튼 12px · 서브 설명 11px · 패널 제목 13px ================= */
+body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.pagetabs button,.tabs button,
+.list-head,.ret-list,.logbox,.ch-info,.cstat b,.al .v,.strat-card,.sc-top b,.strat-vtab,.f2 label,.f2 input,
+.key-row label,.key-row input,.rule-row,.rule-row select,.rule-row input,.pos-row,.pnl-row,.fill-row,.rel-row,
+.modal p,.modal h3,.panel .body,.btn.ghost,.btn.danger,.btn.primary{font-size:12px}
+.panel-head h2,.left-box-head h3,.brand .nm,.modal h3{font-size:13px}
+.sub,.panel-head .sub,.left-box-head .sub,.cstat i,.cstat span,.al .k,.keys-note,.setnote,.rule-note,.wlnote,
+.fine,.hint,.chart-legend,.ret-legend,.ind-bar,.ind-legend,.prev-hover,.ch-info .hint,.strat-hint,
+.list-head span,.ret-list-head span,.cstat i{font-size:11px}
+/* 아주 작은 배지/카운트는 보조 정보로만 11px */
+.sc-en,.sc-ctl button,.cnt,.subtabs button .cnt,.strat-vadd,.strat-vmng,.ws-chip,.pill,.clock{font-size:11px}
+.strat-sec-h .st-t{overflow:hidden;text-overflow:ellipsis}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="tb-row">
+    <div class="brand"><span class="nm">OTAKU TRADER</span> <span class="ver">v__VERSION__</span></div>
+    <div class="tabs" id="tabs" title="계좌 모드 — 고른 모드로 봇이 시작됩니다">
+      <button data-mode="dry" class="on" title="가상 연습 — 실제 주문 없이 원장에 모의 체결만 기록합니다">가상 연습</button>
+      <button data-mode="live" title="모의 매매 — 한국투자 모의투자 계좌로 실제 주문이 나갑니다">모의 매매</button>
+      <button data-mode="real" class="real" title="실전 매매 — 한국투자 실전 계좌로 실제 자금이 주문됩니다 (확인 팝업)">🔴 실전 매매</button>
+    </div>
+    <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
+    <div class="grow"></div>
+    <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 ON</button>
+    <div class="pill"><span class="dot" id="dot"></span><span id="botPill">확인 중…</span></div>
+    <div class="clock" id="clock"></div>
+  </div>
+  <div class="tb-row">
+    <div class="pagetabs" id="pagetabs">
+      <button data-page="main" class="on">메인</button>
+      <button data-page="strategy">전략</button>
+      <button data-page="settings">설정</button>
+    </div>
+    <div class="ctrls">
+      <span class="ctrlsub" id="ctrlSub">—</span>
+      <button class="btn primary xs" id="btnStart" title="지금 고른 모드로 봇을 시작합니다">시작</button>
+      <button class="btn xs" id="btnOnce" title="지금 한 번만 점검합니다">1회 점검</button>
+      <button class="btn danger xs" id="btnStop">중지</button>
+      <span class="sep"></span>
+      <button class="btn danger xs" id="btnKill" title="킬스위치를 켜고 봇을 즉시 멈춥니다">긴급 정지</button>
+      <button class="btn xs" id="btnResume" style="display:none" title="킬스위치를 끄면 다시 매수할 수 있습니다">재개</button>
+    </div>
+    <span class="grow"></span>
+  </div>
+</header>
+
+<main>
+<!-- 와이드 화면(1560px↑)에서만 보이는 왼쪽 세로 메뉴 레일 — 맨 위 오타쿠 로고, 그 아래 메뉴 -->
+<nav class="rail" id="rail" title="화면 이동">
+  <div class="rail-logo" title="OTAKU TRADER">
+    <svg viewBox="0 0 56 66" width="52" height="61" role="img" aria-label="오타쿠 트레이더">
+      <defs>
+        <linearGradient id="otkBeam" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#d46a74"/><stop offset="1" stop-color="#6f9fe0"/>
+        </linearGradient>
+      </defs>
+      <path d="M4 12h48l-5 7H9z" fill="url(#otkBeam)"/>
+      <rect x="12" y="19.5" width="32" height="3.2" rx="1" fill="#c2ccd8"/>
+      <rect x="13.5" y="24" width="5" height="34" rx="1" fill="#b8535f"/>
+      <rect x="37.5" y="24" width="5" height="34" rx="1" fill="#4f79ad"/>
+      <rect x="27" y="28" width="2" height="30" fill="#7b8697"/>
+      <rect x="22.5" y="33" width="11" height="13" rx="1" fill="#d46a74"/>
+      <rect x="22.5" y="48" width="11" height="6" rx="1" fill="#5f87b8"/>
+      <text x="28" y="64" text-anchor="middle" font-size="7.4" letter-spacing="1.1" fill="#8b929b" font-family="'Malgun Gothic','맑은 고딕',sans-serif">OTAKU</text>
+    </svg>
+  </div>
+  <button data-page="main" class="on"><span>메인</span></button>
+  <button data-page="strategy"><span>전략</span></button>
+  <button data-page="settings"><span>설정</span></button>
+</nav>
+<div class="pages">
+<div class="page" id="page-main">
+  <div class="hts-grid">
+
+    <!-- 좌측 컬럼: 관심종목(스윙 / 단타) — 매수 조건을 만족한 종목은 줄 배경으로 표시 -->
+    <aside class="col-left panel">
+      <div class="panel-head left-head">
+        <h2>관심종목</h2>
+        <span class="cnt" id="cntWl">0</span>
+        <span class="grow"></span>
+        <button class="btn ghost xs" id="btnAddSym" title="종목명을 한 글자만 쳐도 관련 종목이 뜹니다">+ 종목 추가</button>
+        <button class="btn ghost xs" id="btnReloadWl" title="관심종목 새로고침">↻</button>
+      </div>
+      <div class="wl-search" id="wlSearch" hidden>
+        <div class="wl-search-row">
+          <input type="text" id="wlQuery" placeholder="종목명 한 글자 (예: 삼성)" autocomplete="off" spellcheck="false">
+          <button class="btn ghost xs" id="btnWlClose" title="검색 닫기">닫기</button>
+        </div>
+        <div class="wl-results" id="wlResults"></div>
+        <div class="wlnote" id="wlSub">종목을 누르면 바로 추가됩니다 · 코드·시장 자동</div>
+      </div>
+      <div class="left-split">
+        <section class="left-box swing" id="swingBox">
+          <div class="left-box-head">
+            <h3>스윙</h3><span class="cnt" id="cntSwing">0</span>
+          </div>
+          <div class="list-head" id="leftHead"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
+          <div class="list-wrap" id="leftList"></div>
+        </section>
+        <section class="left-box scalp" id="scalpBox">
+          <div class="left-box-head">
+            <h3>단타</h3><span class="cnt" id="cntScalp">0</span>
+          </div>
+          <div class="list-head" id="scalpHead"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
+          <div class="list-wrap" id="scalpList"></div>
+        </section>
+      </div>
+      <!-- 와이드 화면(1560px↑)에서만 보이는 하단 전략 요약 -->
+      <section class="left-box left-strat" id="stratBox">
+        <div class="left-box-head">
+          <h3>매수·매도 전략</h3>
+          <span class="sub" id="stratSub">현재 적용</span>
+        </div>
+        <div class="strat-body-wrap" id="stratWrap">
+          <div class="strat-vtabs" id="stratVtabs" title="전략 그룹 탭 — 스윙/단타/추가 그룹 · 맨 아래 + · "></div>
+          <div class="strat-sum" id="stratSum"></div>
+          <span class="strat-join" id="stratJoin" aria-hidden="true"></span>
+        </div>
+      </section>
+    </aside>
+
+    <!-- 상단 가운데: 잔고·수익률 차트 + 기간 연동 리스트 -->
+    <section class="mid-row">
+        <section class="panel ret-panel">
+          <div class="panel-head ret-head">
+            <h2>잔고·수익률</h2>
+            <span class="grow"></span>
+            <div class="subtabs" id="retStrategy">
+              <button data-rs="all" class="on" title="전체 누적 + 스윙·단타 선을 겹쳐 보기">전체</button>
+              <button data-rs="swing" title="스윙 전략만">스윙</button>
+              <button data-rs="scalp" title="단타 전략만">단타</button>
+              <button data-rs="compare" title="전략별 누적선만 비교">비교</button>
+            </div>
+            <div class="subtabs" id="retPeriods">
+              <button data-rp="hourly">시간</button>
+              <button data-rp="daily" class="on">일</button>
+              <button data-rp="weekly">주</button>
+              <button data-rp="monthly">월</button>
+              <button data-rp="yearly">년</button>
+            </div>
+          </div>
+          <div class="ret-sum" id="retSum"></div>
+          <div class="ret-legend" id="retLegend"></div>
+          <div class="chart-box ret-chart-box">
+            <canvas id="retChart" height="200"></canvas>
+            <div class="ctip" id="rtip"></div>
+          </div>
+        </section>
+
+        <section class="panel mid-tables">
+          <div class="panel-head">
+            <div class="subtabs" id="midTabs">
+              <button data-rt="period" class="on" title="선택한 기간의 매매 건수·수익금액·수익률"><span id="retTabName">일자별</span></button>
+              <button data-rt="pos">보유종목 <span class="cnt" id="posSub"></span></button>
+              <button data-rt="pnl">종목별 실현손익 <span class="cnt" id="pnlSub"></span></button>
+              <button data-rt="fl">체결내역 <span class="cnt" id="fillSub"></span></button>
+            </div>
+            <span class="grow"></span>
+            <span class="right" id="posRight"></span>
+            <button class="btn ghost xs" id="btnLogRefresh" title="상태·로그 새로고침">↻</button>
+          </div>
+          <div class="dock-body" data-rt="period">
+            <div class="ret-list-head" id="retListHead">
+              <span>일자별</span><span>건수</span><span>수익금액</span><span>수익률</span>
+            </div>
+            <div class="ret-list" id="retList"></div>
+          </div>
+          <div class="dock-body" data-rt="pos" hidden>
+            <div class="table-wrap" id="posWrap"></div>
+          </div>
+          <div class="dock-body" data-rt="pnl" hidden>
+            <div class="table-wrap" id="pnlWrap"></div>
+          </div>
+          <div class="dock-body" data-rt="fl" hidden>
+            <div class="table-wrap" id="fillWrap"></div>
+          </div>
+        </section>
+    </section>
+
+    <!-- 하단 왼쪽+가운데 전체 폭: 주가 3단 차트 (RSI·캔들·거래대금) -->
+    <section class="panel chart-panel">
+      <div class="chart-head">
+        <span class="sym" id="chSym">차트</span>
+        <span class="px" id="chPx"></span>
+        <span class="meta" id="chMeta">보유종목·관심종목을 클릭하면 그 종목 차트가 열립니다</span>
+        <span id="chInv" class="meta inv"></span>
+        <span class="chctrl" id="chTf">
+          <button class="btn ghost xs" data-tf="1m">1분</button>
+          <button class="btn ghost xs" data-tf="5m">5분</button>
+          <button class="btn ghost xs" data-tf="15m">15분</button>
+          <button class="btn ghost xs on" data-tf="D">일봉</button>
+          <button class="btn ghost xs" data-tf="W">주봉</button>
+          <button class="btn ghost xs" data-tf="M">월봉</button>
+          <span class="sep"></span>
+          <span class="ch-search">
+            <input type="text" id="chQuery" placeholder="종목명·코드 검색" maxlength="40" autocomplete="off" spellcheck="false" title="관심종목에 없어도 한글 종목명 한 글자로 전체 KRX 종목을 찾아 차트를 엽니다">
+            <div class="ch-results" id="chResults" hidden></div>
+          </span>
+          <button class="btn xs" id="chLoad">열기</button>
+          <button class="btn ghost xs" id="chFit" title="전체 봉 보기">전체</button>
+        </span>
+      </div>
+      <div class="ind-bar">
+        <div class="ind-legend" id="indLegend"></div>
+        <span class="sep"></span>
+        <label><input type="checkbox" id="indEntry" checked>진입가</label>
+        <label><input type="checkbox" id="indCost" checked>평단·손절</label>
+        <label><input type="checkbox" id="indTrLine" checked> 100억 기준선</label>
+        <span class="sep"></span>
+        <label style="display:inline-flex;align-items:center;gap:4px">하단
+          <span class="seg mini" data-for="bottomMode" title="하단 패널에 거래대금(억) 또는 거래량을 표시">
+            <button data-v="value" class="on">거래대금(억)</button><button data-v="volume">거래량</button>
+          </span>
+          <input type="hidden" id="bottomMode" value="value">
+        </label>
+        <span class="grow"></span>
+        <button class="btn ghost xs" id="btnIndCfg" title="표시할 지표를 추가·삭제하고 기간·수치·색상을 바꿉니다">지표설정</button>
+      </div>
+      <div class="chart-box" id="chartBox">
+        <canvas id="chart" height="620"></canvas>
+        <div class="chart-empty" id="chartEmpty" hidden></div>
+      </div>
+      <div class="ch-info" id="chHover"><span class="hint">차트에 마우스를 올리면 그 봉의 시·고·저·종·등락률·거래대금·거래량이 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
+      <div class="toolbar chart-foot">
+        <span style="color:var(--dim);white-space:nowrap">표시 구간</span>
+        <input type="range" id="chScroll" min="0" max="0" value="0">
+        <span id="chRange" style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
+        <span style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap" id="chHint">휠 위 = 확대 · 휠 아래 = 축소 · 클릭 후 좌우 드래그 = 기간 이동</span>
+      </div>
+      <div class="chart-legend">
+        <span><i style="background:var(--green)"></i>▲ 매수 체결</span>
+        <span><i style="background:var(--amber)"></i>▼ 매도·익절·손절</span>
+        <span><i style="background:#5f87b8"></i>진입 지정가</span>
+        <span>RSI(14) 위 70 / 아래 30</span>
+        <span id="chSource" style="margin-left:auto"></span>
+      </div>
+    </section>
+
+    <!-- 우측 컬럼: (상) 실시간 로그 → (중) 10호가 호가 주문 → (하) 계좌 잔고 요약 -->
+    <aside class="col-right">
+      <!-- 우측 상단: 로그 (전체 / 매수·매도 / 시스템·에러) -->
+      <section class="panel log-panel">
+        <div class="panel-head">
+          <div class="subtabs" id="logTabs">
+            <button data-lg="all" class="on" title="매수·매도·시스템·에러 모든 로그를 시간 순서로">전체 <span class="cnt" id="lgAllCnt"></span></button>
+            <button data-lg="trade" title="매수·매도 체결만 시간 순서로">매수/매도 <span class="cnt" id="lgTradeCnt"></span></button>
+            <button data-lg="system" title="봇 감시·API 에러·킬스위치 등 시스템 로그">시스템/에러 <span class="cnt" id="lgSysCnt"></span></button>
+          </div>
+          <span class="grow"></span>
+          <span class="sub" id="logSub"></span>
+        </div>
+        <div class="logbox" id="logBox"></div>
+        <div class="toolbar">
+          <label><input type="checkbox" id="autoScroll" checked>자동 스크롤</label>
+          <span id="logCount"></span>
+          <button class="btn ghost xs" id="btnExportLogAnalysis" title="비니·뮤즈 분석용 매매·시장 리포트(JSON) 내보내기">분석 로그</button>
+          <span style="margin-left:auto"><span class="dot run" style="width:6px;height:6px"></span> 3초마다 갱신</span>
+        </div>
+      </section>
+
+      <!-- 우측 중단: 10호가 호가 주문창 (매도 10호가→1호가 · 현재가 · 매수 1호가→10호가) -->
+      <section class="panel order-panel" title="수동 매수 / 매도 — 10호가 클릭으로 지정가 주문">
+        <div class="panel-head">
+          <h2>호가 주문</h2>
+          <span class="grow"></span>
+          <span class="sub" id="ordMode"></span>
+        </div>
+        <div class="body order-body">
+          <div class="ob-top">
+            <div class="field ob-code">
+              <label>종목코드</label>
+              <input type="text" id="ordCode" placeholder="예: 005930" maxlength="6">
+            </div>
+            <span class="ob-src" id="obSrc">종목을 클릭하거나 코드를 입력하세요</span>
+            <button class="btn ghost xs" id="obRefresh" title="호가 새로고침">↻ 호가</button>
+          </div>
+          <div class="ob-wrap" id="obWrap">
+            <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
+            <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.</div></div>
+            <div class="ob-now-row" id="obNowRow">
+              <span class="ob-now-name" id="obNowName">—</span>
+              <b id="obNowPx">—</b>
+              <span class="ob-chg" id="obNowChg"></span>
+            </div>
+            <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
+            <div class="ob-rows" id="obBids"></div>
+          </div>
+          <div class="ticket">
+            <div class="field half">
+              <label>구분</label>
+              <div class="seg" id="ordSide">
+                <button data-side="buy" class="on buy">매수</button>
+                <button data-side="sell">매도</button>
+              </div>
+            </div>
+            <div class="field half">
+              <label>주문구분</label>
+              <div class="seg" id="ordType">
+                <button data-type="market" class="on mk">시장가</button>
+                <button data-type="limit">지정가</button>
+              </div>
+            </div>
+            <div class="field half">
+              <label>수량 (주) <b class="hold-chip" id="ordHold" hidden>보유 —주</b></label>
+              <input type="number" id="ordQty" min="1" step="1" placeholder="0">
+            </div>
+            <div class="field half">
+              <label>금액 (원) <span style="font-weight:400">· 수량 비우면 계산</span></label>
+              <input type="number" id="ordAmount" min="0" step="1000" placeholder="예: 2000000">
+            </div>
+            <div class="field full" id="ordPriceWrap" style="display:none">
+              <label>지정가 (원) <span style="font-weight:400">· 호가 행을 클릭하면 자동 입력</span></label>
+              <input type="number" id="ordPrice" min="1" step="1" placeholder="예: 10450">
+            </div>
+            <div class="calc">
+              <span>기준가 <b id="ordRef">—</b></span>
+              <span>예상금액 <b id="ordEst">—</b></span>
+              <span>보유 <b id="ordHeld">—</b></span>
+            </div>
+          </div>
+          <div class="ticket-foot">
+            <button class="btn xs" id="ordAll" style="flex:0 0 auto">전량</button>
+            <button class="btn buy xs" id="ordSubmit">매수 주문</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 우측 하단: 계좌 잔고 요약 카드 -->
+      <section class="panel acct-panel">
+        <div class="panel-head">
+          <h2>잔고</h2>
+          <span class="grow"></span>
+          <span class="sub" id="acct2Sub"></span>
+        </div>
+        <div class="acct2-grid" id="acct2"></div>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<div class="page" id="page-strategy" hidden>
+  <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
+    <button data-sub="rule" class="on" title="조건식 빌더 · 타점 차트">조건식 빌더 · 타점 차트</button>
+    <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
+    <button data-sub="structure" title="그룹·전략 구조 편집 — 한 화면에서 일괄 처리">전략 구조 편집</button>
+  </div>
+  <section class="panel rule-panel" id="rulePanel">
+    <div class="panel-head">
+      <h2>조건식 빌더 <span class="sub">영웅문 스타일 AND/OR · JSON 규칙 엔진이 그대로 평가</span></h2>
+      <span class="grow"></span>
+      <span class="sub" id="ruleFeeSub"></span>
+      <button class="btn ghost xs" id="btnRuleLoadDefault" title="기본 매수/매도 조건식 불러오기">기본값</button>
+      <button class="btn ghost xs" id="btnRuleReset" title="저장된 조건식으로 되돌리기">돌아가기</button>
+      <button class="btn primary xs" id="btnSaveRules">조건식 저장</button>
+      <span class="msg rule-msg" id="ruleMsg"></span>
+    </div>
+    <div class="body rule-grid">
+      <div class="rule-editor">
+        <div class="rule-logic">
+          <div class="subtabs" id="ruleSide">
+            <button data-side="buy" class="on">매수 조건식</button>
+            <button data-side="sell">매도 조건식</button>
+          </div>
+          <span class="sub" id="ruleSideSub"></span>
+        </div>
+        <div class="rule-rows" id="ruleRows"></div>
+        <div class="rule-addbar">
+          <select id="ruleAddKey" title="추가할 조건"></select>
+          <button class="btn xs" id="btnAddRule">+ 조건 추가</button>
+        </div>
+        <div class="rule-expr" title="괄호로 결합 순서를 직접 정할 수 있습니다">
+          <label for="ruleExpr">결합 수식</label>
+          <textarea id="ruleExpr" rows="2" placeholder="예: (A AND B) OR (C AND D) · 비우면 행의 AND/OR 순서대로"></textarea>
+          <button class="btn ghost xs" id="btnExprClear" title="수식 지우기 (행의 AND/OR 순서 사용)">비우기</button>
+        </div>
+        <div class="rule-note">행 사이 <b>AND / OR</b> 로 결합합니다 (AND 우선: A AND B OR C = (A AND B) OR C). 행 왼쪽 [A][B][C] 가 미리보기 툴팁의 O/X 표시와 1:1 대응합니다. 조건을 고치면 미리보기 차트가 바로 다시 계산됩니다.<br>행을 <b>마우스로 끌어</b> 순서를 바꿔도 결합수식 기호가 자동으로 따라갑니다. 각 행의 <b>봉 주기</b> 를 바꾸면 그 조건만 그 주기의 마지막 확정 봉에서 평가합니다.</div>
+        <div class="rule-matches">
+          <div class="struct-h">조건 만족 종목
+            <span class="sub">지금 조건식 · 종목을 누르면 그 종목 차트·타점으로 이동</span>
+            <span class="grow"></span>
+            <button class="btn ghost xs" id="btnScanRules" title="관심종목 전체를 지금 조건식으로 다시 검사">↻ 다시 검사</button>
+          </div>
+          <div class="pm-list" id="prevMatches"><div class="pm-empty">조건식이 준비되면 관심종목을 검사합니다.</div></div>
+        </div>
+      </div>
+      <div class="prev-pane">
+        <div class="prev-inds" id="prevInds" title="차트에 겹쳐 볼 보조지표 (조건식과 별개로 켜고 끕니다)"></div>
+        <div class="prev-head">
+          <span class="sub" style="color:#9fb4cc;font-weight:500">실시간 시뮬레이션 미리보기</span>
+          <select id="prevCode" title="테스트 종목"></select>
+          <select id="prevTf" title="봉 주기">
+            <option value="D">일봉</option>
+            <option value="5m">5분봉 (VWMA 50 등)</option>
+          </select>
+          <button class="btn xs" id="btnRunBacktest">시뮬레이션</button>
+          <span class="grow"></span>
+          <button class="btn ghost xs" id="btnExportAnalysis" title="비니·뮤즈 분석용 매매/시장 리포트 JSON 내보내기">분석 로그 내보내기</button>
+          <button class="btn ghost xs" id="btnExportAnalysisMd" title="마크다운(MD) 리포트 내보내기">MD 리포트</button>
+        </div>
+        <div class="prev-stats" id="prevStats"></div>
+        <div class="prev-chart-box" id="prevBox">
+          <canvas id="prevChart"></canvas>
+        </div>
+        <div class="prev-hover" id="prevHover"><span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·종가·등락률·거래대금이 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
+        <div class="prev-ox" id="prevOx">
+          <div class="ox-col buy"><div class="ox-h">매수 조건 <span id="oxBuyH"></span></div><div id="oxBuy" class="ox-list"></div></div>
+          <div class="ox-col sell"><div class="ox-h">매도 조건 <span id="oxSellH"></span></div><div id="oxSell" class="ox-list"></div></div>
+        </div>
+        <div class="prev-legend" id="prevLegend"></div>
+      </div>
+    </div>
+  </section>
+  <section class="panel" id="structurePanel" hidden>
+    <div class="panel-head">
+      <h2>전략 구조 편집 <span class="sub">그룹과 전략을 이 한 화면에서 추가·이름 변경·삭제·순서 이동</span></h2>
+      <span class="grow"></span>
+      <span class="msg rule-msg" id="structMsg"></span>
+      <button class="btn primary xs" id="btnSaveStructure">구조 저장</button>
+      <button class="btn ghost xs" id="btnReloadStructure">되돌리기</button>
+    </div>
+    <div class="body struct-body">
+      <div class="struct-col struct-groups">
+        <div class="struct-h">그룹 탭 <span class="sub">마우스로 끌어 올리고 내리면 순서가 바뀝니다</span></div>
+        <div class="struct-group-list" id="structGroupList"></div>
+        <div class="struct-addrow">
+          <input type="text" id="newGroupLabel" placeholder="새 그룹 이름 (예: 중장기)" maxlength="12">
+          <button class="btn xs" id="btnStructAddGroup">+ 그룹 추가</button>
+        </div>
+        <div class="struct-note">그룹을 지우면 그 안의 전략도 함께 지워집니다. 그룹은 최소 1개는 남깁니다.</div>
+      </div>
+      <div class="struct-col struct-strats">
+        <div class="struct-h">전략 <span class="sub">행을 끌어 순서 이동 · 그룹과 구분은 펼친 버튼으로 바로 선택</span></div>
+        <div class="struct-strat-list" id="structStratList"></div>
+        <div class="struct-addrow wrap">
+          <input type="text" id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="30">
+          <div class="seg mini" id="newStratSide"><button data-side="buy" class="on">매수</button><button data-side="sell">매도</button></div>
+          <div class="seg mini" id="newStratMode"><button data-mode="empty" class="on">빈 전략</button><button data-mode="copy">기존 복제</button></div>
+          <select id="newStratCopyFrom" title="복제할 기존 전략" hidden></select>
+          <button class="btn primary xs" id="btnStructAddStrat">+ 전략 추가</button>
+        </div>
+        <div class="struct-note">빈 전략은 매수·매도 조건만 새로 시작합니다 (숫자는 기본값). 구조를 저장한 뒤 [자금·호가·재매수·멀티 설정]에서 세부 값을 채우세요.</div>
+      </div>
+    </div>
+  </section>
+  <section class="panel" id="stratPanel">
+    <div class="panel-head">
+      <h2>자금 · 호가 · 재매수 · 멀티 설정 <span class="sub">전체 일괄 설정 + 그룹 탭별 매수/매도 설정</span></h2>
+      <span class="grow"></span>
+      <button class="btn ghost xs" id="btnExportCfg" title="전략 설정을 파일로 백업">전략 백업</button>
+      <button class="btn ghost xs" id="btnImportCfg" title="백업해 둔 전략 설정 불러오기">전략 불러오기</button>
+      <input type="file" id="fileCfg" accept=".json,application/json" style="display:none">
+    </div>
+    <div class="body strat-page-body">
+      <div id="bulkBox" class="bulk-box"></div>
+      <div class="subtabs group-tabs" id="stratGroupTabs"></div>
+      <div id="stratList" class="strat-cols"></div>
+    </div>
+    <div class="savebar right">
+      <span class="msg" id="stratMsg"></span>
+      <span class="grow"></span>
+      <button class="btn primary sm" id="btnSaveStrat">전략 저장</button>
+      <button class="btn ghost sm" id="btnReloadStrat">되돌리기</button>
+    </div>
+  </section>
+</div>
+
+<div class="page" id="page-settings" hidden>
+  <div class="subtabs pgsubtabs" data-page="settings" id="settingsSubtabs">
+    <button data-sub="keys" class="on" title="계좌 API 키">계좌 API 키</button>
+    <button data-sub="collect" title="데이터 수집 스케줄">데이터 수집 스케줄</button>
+    <button data-sub="money" title="계좌 전체 자금·안전">계좌 전체 자금·안전</button>
+  </div>
+  <section class="panel" id="keysPanel">
+    <div class="panel-head">
+      <h2>계좌 API 키 설정 <span class="sub">모의투자 3종 · 실전투자 3종 — 이 PC의 .kis_keys.json 에만 저장 (zip·git 제외)</span></h2>
+      <span class="grow"></span>
+      <span class="sub" id="keysFileSub"></span>
+    </div>
+    <div class="body">
+      <div class="keys-grid">
+        <div class="gbox">
+          <div class="grp">모의투자 키 (KIS_PAPER_*)</div>
+          <div class="key-row"><label for="keyPaperAppKey">App Key</label><input type="password" id="keyPaperAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stPaperAppKey">미등록</div>
+          <div class="key-row"><label for="keyPaperAppSecret">App Secret</label><input type="password" id="keyPaperAppSecret" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stPaperAppSecret">미등록</div>
+          <div class="key-row"><label for="keyPaperAccount">계좌번호</label><input type="text" id="keyPaperAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stPaperAccount">미등록</div>
+        </div>
+        <div class="gbox">
+          <div class="grp" style="color:#d4909c">실전투자 키 (KIS_REAL_*)</div>
+          <div class="key-row"><label for="keyRealAppKey">App Key</label><input type="password" id="keyRealAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stRealAppKey">미등록</div>
+          <div class="key-row"><label for="keyRealAppSecret">App Secret</label><input type="password" id="keyRealAppSecret" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stRealAppSecret">미등록</div>
+          <div class="key-row"><label for="keyRealAccount">계좌번호</label><input type="text" id="keyRealAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stRealAccount">미등록</div>
+        </div>
+      </div>
+      <p class="keys-note">입력한 키는 <b>.kis_keys.json</b>(이 PC 로컬 전용 · zip 제외)에 저장되고 환경변수보다 우선 적용됩니다. 저장된 값은 다시 화면에 보여 주지 않고 <b>등록됨(끝 4자리)</b> 만 표시합니다. 빈 칸은 그대로 두고, 새 값만 덮어씁니다.</p>
+    </div>
+    <div class="savebar">
+      <button class="btn primary sm" id="btnSaveKeys">키 저장</button>
+      <button class="btn ghost sm" id="btnReloadKeys">↻ 상태 다시 읽기</button>
+      <span class="msg" id="keysMsg"></span>
+    </div>
+  </section>
+  <section class="panel" id="collectPanel">
+    <div class="panel-head">
+      <h2>시세/분봉 자동 수집 스케줄 <span class="sub">로컬 SQLite(bars_daily·bars_minute) 캐시 — 장중 즉시 조회 · 일봉 최대 2,500봉</span></h2>
+      <span class="grow"></span>
+      <span class="ws-chip off" id="wsChip">실시간 웹소켓 확인 중…</span>
+    </div>
+    <div class="body">
+      <div class="collect-grid">
+        <div class="collect-box">
+          <div class="grp">수집 스케줄</div>
+          <div class="collect-row">
+            <label class="chk"><input type="checkbox" id="collectEnabled">자동 수집 ON</label>
+            <span class="seg mini" data-for="collectPreset" title="수집 시각 빠른 선택">
+              <button data-v="15:45" class="on">15:45</button><button data-v="20:10">20:10</button><button data-v="08:30">08:30</button><button data-v="custom">직접</button>
+            </span>
+            <input type="hidden" id="collectPreset" value="15:45">
+            <input type="time" id="collectTime" step="60" title="수집 시각 (HH:MM)">
+          </div>
+          <div class="collect-row">
+            <label>수집 범위</label>
+            <span class="seg mini" data-for="collectScope" title="수집 범위">
+              <button data-v="watchlist" class="on">관심종목</button><button data-v="all">전 종목</button>
+            </span>
+            <input type="hidden" id="collectScope" value="watchlist">
+            <button class="btn primary xs" id="btnCollectNow" title="지금 즉시 수집 (POST /api/collect_data)">지금 즉시 수집</button>
+            <span class="msg rule-msg" id="collectMsg"></span>
+          </div>
+          <div class="collect-prog" id="collectProg" hidden>
+            <div class="cp-top"><span><b id="collectProgTxt">0 / 0종목 · 0%</b></span><span id="collectProgCur"></span></div>
+            <div class="cp-bar" id="collectProgBar"><i id="collectProgFill"></i></div>
+          </div>
+          <p class="keys-note">공개 시세(네이버) 우선 + 한투 API 보완으로 전 종목 목록/일봉과 관심종목 분봉을 받아 로컬 캐시에 넣습니다. 모의·테스트 환경에서는 한투 모의 API/캐시로 안전하게 폴백합니다. 실행 중인 스케줄러가 매 분 확인해 켜 둔 시각(HH:MM)에 자동으로 수집합니다.</p>
+        </div>
+        <div class="collect-box">
+          <div class="grp">수집 상태 <span class="sub" id="collectNextSub"></span></div>
+          <div class="collect-stats" id="collectStats"><div class="cstat wide"><i>상태</i><b>불러오는 중…</b></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="panel" id="setPanel">
+    <div class="panel-head">
+      <h2>설정 <span class="sub">전체 상한(안전장치) · 전략 미설정 시 일괄 기본값</span></h2>
+      <span class="grow"></span>
+      <button class="btn ghost xs" id="btnExportWl" title="관심종목 목록(watchlist.json)을 파일로 백업">관심종목 백업</button>
+      <button class="btn ghost xs" id="btnImportWl" title="백업해 둔 관심종목 목록 불러오기">관심종목 불러오기</button>
+      <button class="btn ghost xs" id="btnExportCfg2" title="지금 설정·전략을 파일로 백업">설정 백업</button>
+      <button class="btn ghost xs" id="btnImportCfg2" title="백업해 둔 설정·전략 불러오기">설정 불러오기</button>
+    </div>
+    <div class="body" id="settingsForm"></div>
+    <div class="savebar">
+      <button class="btn primary sm" id="btnSaveSettings">설정 저장</button>
+      <button class="btn ghost sm" id="btnReloadSettings">되돌리기</button>
+      <span class="msg" id="setMsg"></span>
+    </div>
+  </section>
+</div>
+
+<div class="page" id="page-perf" hidden>
+  <div class="perf-grid">
+    <section class="panel perf-side">
+      <div class="panel-head"><h2>성과 · 수익률</h2><span class="sub" id="perfSub"></span></div>
+      <div class="perf-periods subtabs" id="perfPeriods">
+        <button data-p="hourly">시간별</button>
+        <button data-p="daily" class="on">일별</button>
+        <button data-p="weekly">주별</button>
+        <button data-p="monthly">월별</button>
+        <button data-p="yearly">년별</button>
+      </div>
+      <div class="perf-cards" id="perfCards"></div>
+    </section>
+    <section class="panel perf-main">
+      <div class="panel-head">
+        <h2>수익금액 · 자산 상승률</h2>
+        <span class="grow"></span>
+        <span class="sub">자산 상승률 = 누적 실현손익 ÷ 기준자금</span>
+      </div>
+      <div class="chart-box perf-chart-box">
+        <canvas id="perfChart" height="380"></canvas>
+        <div class="ctip" id="ptip"></div>
+      </div>
+      <div class="chart-legend">
+        <span><i style="background:var(--up)"></i>수익금액(원)</span>
+        <span><i style="background:#86bfa8"></i>누적 자산 상승률(%)</span>
+      </div>
+      <div class="perf-list-wrap">
+        <div class="ret-list-head" id="perfListHead">
+          <span>일자별</span><span>건수</span><span>수익금액</span><span>수익률</span>
+        </div>
+        <div class="ret-list" id="perfList"></div>
+      </div>
+    </section>
+  </div>
+</div>
+</main>
+
+<!-- 페이지 맨 아래 상태바 — 거래 기록 없음 같은 일반 안내는 상단 경고 배너 대신 여기에 조용히 표시 -->
+<footer class="statusbar" id="statusbar">
+  <div id="notices" class="notices"></div>
+  <span class="sbhint" id="ctrlHint"></span>
+  <span class="grow"></span>
+  <span class="foot">모의투자 전용 · 127.0.0.1 에서만 열립니다</span>
+</footer>
+
+<div class="mask" id="mask">
+  <div class="modal">
+    <h3 id="mTitle">확인</h3>
+    <p id="mBody"></p>
+    <div id="mExtra"></div>
+    <div class="row">
+      <button class="btn ghost" id="mCancel">취소</button>
+      <button class="btn" id="mOk">확인</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+window.__errs = [];
+window.addEventListener("error", e => { window.__errs.push(String(e.message)); });
+
+const MODES = {
+  dry:{label:"가상 연습",desc:"주문 없음",badge:"가상 연습",badgeCls:"dry"},
+  live:{label:"모의 매매",desc:"모의계좌 실제 주문",badge:"모의 매매",badgeCls:"paper"},
+  real:{label:"실전 매매",desc:"실전계좌 실제 주문 (실제 자금)",badge:"실전 매매",badgeCls:"real"}
+};
+let mode = localStorage.getItem("kisDashMode") || "dry";
+if (!MODES[mode]) mode = "dry";
+if (mode === "real") mode = "dry";      // 실전은 새로 열 때마다 확인 팝업을 다시 거쳐야 들어간다
+function confirmReal(title, body, okLabel, onOk){
+  ask(title || "실전 계좌 모드입니다",
+      body || "<b>실전 계좌 모드입니다. 실제 자금이 주문됩니다.</b> 계속하시겠습니까?<br><span style='color:#d4909c;font-size:11.5px'>주문·체결은 실제 자금으로 이루어지며 되돌릴 수 없습니다.</span>",
+      okLabel || "실전 계좌로 계속", onOk, "", "danger");
+}
+function updateModeBadge(){
+  const m = MODES[mode] || MODES.dry;
+  const b = $("modeBadge");
+  if (b){
+    b.textContent = m.badge; b.className = "mode-badge " + m.badgeCls;
+    b.dataset.tip = `지금 화면 계좌 모드: ${m.label} (${m.desc})`;
+    b.title = b.dataset.tip;
+  }
+  const rw = $("realWarn"); if (rw) rw.hidden = (mode !== "real");
+  document.body.classList.toggle("real-mode", mode === "real");
+  const sb = $("btnStart");
+  if (sb){
+    sb.classList.toggle("on", mode === "real");
+    sb.title = `${(MODES[mode]||MODES.dry).label} 모드로 봇을 시작합니다 — ${(MODES[mode]||MODES.dry).desc}`;
+    sb.className = "btn " + (mode === "real" ? "danger" : (mode === "live" ? "live" : "primary")) + " xs" + (mode === "real" ? " on" : "");
+  }
+  if (mode === "real"){
+    const h = $("ctrlHint");
+    if (h) h.textContent = "실전 계좌 모드 — 실제 자금이 주문됩니다. 주문·시작 전에 확인 팝업이 한 번 뜹니다.";
+  }
+}
+function setMode(next){
+  if (!MODES[next]) next = "dry";
+  mode = next;
+  localStorage.setItem("kisDashMode", mode);
+  updateModeBadge();
+  if (mode === "live" && !(state && state.available && state.available.live)){
+    toast("모의 매매 기록이 아직 없습니다. 봇을 '모의 매매'로 시작하면 쌓입니다.");
+  }
+  if (mode === "real" && !(state && state.available && state.available.real)){
+    toast("실전 매매 기록이 아직 없습니다. '실전 매매'로 시작하면 쌓입니다.");
+  }
+  refresh();
+  if (CH.symbol) loadChart(CH.symbol, true);
+  if (ORD.code) loadOrderbook(true);
+  RET.at = 0; loadReturns(true);
+}
+let state = null, timer = null;
+
+/* ---------- 유틸 ---------- */
+const $ = (id) => document.getElementById(id);
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+/* 짧은 선택지는 드롭다운 대신 펼친 버튼(.seg[data-for]) — 숨은 input 값과 동기화 */
+function bindSegSelects(root){
+  (root || document).querySelectorAll(".seg[data-for]").forEach(seg => {
+    const inp = document.getElementById(seg.dataset.for); if (!inp) return;
+    const sync = () => seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === inp.value));
+    seg.querySelectorAll("button").forEach(b => {
+      b.onclick = () => {
+        inp.value = b.dataset.v; sync();
+        inp.dispatchEvent(new Event("change", {bubbles: true}));
+      };
+    });
+    inp.addEventListener("change", sync);
+    sync();
+  });
+}
+bindSegSelects();
+function n(v, d=0){ if(v==null||v===""||isNaN(v)) return "—"; return Number(v).toLocaleString("ko-KR",{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function won(v){ return (v==null||v==="") ? "—" : n(v)+"원"; }
+function eok(v){ if(v==null||v==="") return "—"; return (Number(v)/1e8).toFixed(1)+"억"; }
+function pct(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+x.toFixed(2)+"%"; }
+function cls(v){ if(v==null||v==="") return "zero"; const x=Number(v); return x>0?"up":(x<0?"down":"zero"); }
+function signedWon(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+n(x)+"원"; }
+function toast(msg, bad){ const t=$("toast"); t.textContent=msg; t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, 4200); }
+function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleString("ko-KR",{hour12:false}); }
+/* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ---------- */
+const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null};
+function soundCtx(){
+  try{
+    if (!SND.ctx){
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      SND.ctx = new AC();
+    }
+    if (SND.ctx.state === "suspended") SND.ctx.resume();
+    return SND.ctx;
+  }catch(e){ return null; }
+}
+function sndTone(freq, at, dur, type, vol){
+  const c = soundCtx(); if (!c) return;
+  const t0 = c.currentTime + at;
+  const osc = c.createOscillator(), g = c.createGain();
+  osc.type = type || "sine"; osc.frequency.setValueAtTime(freq, t0);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol == null ? 0.16 : vol, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(c.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.03);
+}
+function playFillSound(side, reason){
+  if (!SND.on) return;
+  const r = String(reason || "");
+  if (side === "buy"){                       // 매수 체결 — 짧게 올라가는 두 음
+    sndTone(784, 0, 0.14, "triangle", 0.14);
+    sndTone(1046.5, 0.14, 0.18, "triangle", 0.13);
+    return;
+  }
+  const loss = /손절|트레일|청산|stoploss|stop/i.test(r) && !/익절/.test(r);
+  if (loss){                                  // 손절 · 청산 — 내려가는 낮은 두 음
+    sndTone(392, 0, 0.16, "sawtooth", 0.10);
+    sndTone(294, 0.16, 0.24, "sawtooth", 0.09);
+  } else {                                    // 익절 — 올라가는 세 음
+    sndTone(880, 0, 0.12, "sine", 0.16);
+    sndTone(1174.7, 0.12, 0.12, "sine", 0.15);
+    sndTone(1568, 0.24, 0.24, "sine", 0.14);
+  }
+}
+function paintSoundBtn(){
+  const b = $("btnSound"); if (!b) return;
+  b.textContent = SND.on ? "체결음 ON" : "체결음 OFF";
+  b.classList.toggle("on", SND.on);
+  b.setAttribute("aria-pressed", SND.on ? "true" : "false");
+  b.title = SND.on ? "체결 알림음 켜짐 — 누르면 끕니다 (매수·익절·손절 소리 구분)" : "체결 알림음 꺼짐 — 누르면 켭니다";
+}
+if ($("btnSound")) $("btnSound").onclick = () => {
+  SND.on = !SND.on;
+  localStorage.setItem("kisDashSound", SND.on ? "1" : "0");
+  paintSoundBtn();
+  if (SND.on){ soundCtx(); playFillSound("buy", ""); toast("체결 알림음을 켰습니다."); }
+  else toast("체결 알림음을 껐습니다.");
+};
+paintSoundBtn();
+function fillKeyOf(f){ return [f.ts, f.trade_date, f.code, f.side, f.qty, f.price].join("|"); }
+function watchFillSound(s){
+  const fills = (s.fills || []);
+  if (!fills.length) return;
+  const keys = fills.map(fillKeyOf);
+  if (!SND.seen){ SND.seen = new Set(keys); return; }      // 첫 화면 로딩은 조용히
+  const fresh = fills.filter(f => !SND.seen.has(fillKeyOf(f)));
+  keys.forEach(k => SND.seen.add(k));
+  if (!fresh.length || fresh.length > 6) return;
+  fresh.slice().reverse().forEach((f, i) => setTimeout(() => playFillSound(f.side, f.reason), i * 420));
+}
+setInterval(clock,1000); clock();
+
+/* ---------- 모달 ---------- */
+let modalOk = null;
+function ask(title, body, okLabel, onOk, extraHtml, okClass){
+  $("mTitle").textContent = title;
+  $("mBody").innerHTML = body;
+  $("mExtra").innerHTML = extraHtml || "";
+  $("mOk").textContent = okLabel || "확인";
+  $("mOk").className = "btn " + (okClass || "");
+  modalOk = onOk;
+  $("mask").classList.add("on");
+  const inp = $("mExtra").querySelector("input");
+  if (inp) setTimeout(()=>inp.focus(), 60);
+}
+function closeModal(){ $("mask").classList.remove("on"); modalOk=null; }
+$("mCancel").onclick = closeModal;
+$("mOk").onclick = () => { const f = modalOk; if (f && f() === false) return; closeModal(); };
+$("mask").onclick = (e) => { if (e.target === $("mask")) closeModal(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+/* ---------- API ---------- */
+async function api(path, opt){
+  const r = await fetch(path, Object.assign({headers:{"Content-Type":"application/json"}}, opt||{}));
+  let data = {};
+  try { data = await r.json(); } catch(e){}
+  if (!r.ok || data.ok === false) throw new Error(data.error || ("요청 실패 (HTTP "+r.status+")"));
+  return data;
+}
+
+/* ---------- 상단 요약 (카드 → 콤팩트 스트립) ---------- */
+function renderCards(s){
+  const c = s.cards, st = s.settings;
+  const host = $("cards");
+  if (!host) return;            // 상단 중복 수치는 걷어냈다 (카드·목록·잔고 패널로 통합)
+  const kv = (k,v,t) => `<span class="kv" title="${esc(t||"")}"><i>${k}</i><b>${v}</b></span>`;
+  host.innerHTML =
+    kv("오늘", s.today.date, s.plan.trade_date ? "계획 거래일 " + s.plan.trade_date : "계획 없음") +
+    kv("보유", `${c.positions}/${st.max_positions}`, "동시 최대 " + st.max_positions + "종목") +
+    kv("후보", `<span class="${c.candidates?"up":"zero"}">${c.candidates}</span>`, "판정 " + c.plan_total + " · 제외 " + c.excluded) +
+    kv("제외", c.excluded, "제외·차단 종목") +
+    kv("기준", `1회 ${n(st.budget_per_entry)}·손절 ${st.stop_loss_pct}%`, s.strategy + " · 진입 −" + st.entry_depth_pct + "% · 익절 " + st.ladder.map(x=>"+"+x[0]+"%").join("/"));
+  host.title = s.strategy;
+}
+
+function renderAccount(s){
+  const a = s.account || {}, st = s.settings, c = s.cards;
+  if (!$("acct")) return;        // 상단 계좌 수치는 우측 '계좌 잔고 요약'카드로 이동
+  const src = a.source || "—";
+  const staleNote = a.stale ? " · 갱신 지연" : (a.fetched_at ? " · " + String(a.fetched_at).slice(11,19) : "");
+  const stat = (k, v, title) => `<span class="stat" title="${esc(title||"")}"><i>${k}</i><b>${v}</b></span>`;
+  let html = "";
+  const isLiveAcct = (s.mode === "live" || s.mode === "real");
+  if (isLiveAcct){
+    html += stat("총자산", a.total==null ? "—" : `<span class="num ${cls((a.total||0)-(st.virtual_cash||0))}">${won(a.total)}</span>`, "예수금 + 주식평가");
+    html += stat("예수금", a.cash==null ? "—" : `<span class="num">${won(a.cash)}</span>`, src + staleNote);
+    html += stat("평가손익", a.unrealized==null ? "—" : `<span class="num ${cls(a.unrealized)}">${signedWon(a.unrealized)}</span>`, "보유 " + (a.holdings||0) + "종목 미실현");
+    html += stat("당일손익", `<span class="num ${cls(c.realized_today)}">${signedWon(c.realized_today)}</span>`, "당일 실현 · 매수 " + c.buys_today + " · 매도 " + c.sells_today);
+    html += `<button class="btn ghost xs" id="btnBal" title="잔고 새로고침">↻잔고</button>`;
+  } else {
+    html += stat("총자산", `<span class="num">${won(a.total)}</span>`, "예수금 + 주식평가 (주식평가 " + won(a.stock_value) + " · 보유 " + (a.holdings||0) + "종목)");
+    html += stat("예수금", `<span class="num">${won(a.cash)}</span>`, "가상 예수금 · 시작 " + won(a.start_cash || st.virtual_cash));
+    html += stat("평가손익", `<span class="num ${cls(a.unrealized)}">${signedWon(a.unrealized)}</span>`, "보유종목 미실현");
+    html += stat("당일손익", `<span class="num ${cls(c.realized_today)}">${signedWon(c.realized_today)}</span>`, "당일 실현 · 매수 " + c.buys_today + " · 매도 " + c.sells_today);
+    html += stat("누적실현", `<span class="num ${cls(c.realized_total)}">${signedWon(c.realized_total)}</span>`, "수수료·세금 " + n(c.fees_total) + "원");
+  }
+  $("acct").innerHTML = html;
+  const bb = $("btnBal");
+  if (bb) bb.onclick = async () => {
+    bb.disabled = true; bb.textContent = "조회 중…";
+    try{ await api("/api/balance?mode=live&refresh=1"); await refresh(); toast("잔고를 새로 조회했습니다."); }
+    catch(e){ toast(e.message, true); }
+    finally{ if(bb){ bb.disabled=false; bb.textContent="↻잔고"; } }
+  };
+}
+
+function renderAcctPanel(s){
+  const a = s.account || {}, c = s.cards;
+  const isLiveAcct = (s.mode === "live" || s.mode === "real");
+  const host = $("acct2"); if (!host) return;
+  const unreal = a.unrealized, sv = a.stock_value;
+  const cost = (sv != null && unreal != null) ? (sv - unreal) : null;
+  const ret = (cost && cost > 0) ? (unreal / cost * 100) : null;
+  // 일렬 리스트: 항목명(왼쪽) / 금액(오른쪽) · 자세한 설명은 마우스를 올리면 title 로
+  const row = (k, v, sub) => `<div class="al"${sub ? ` title="${esc(sub)}"` : ""}><span class="k">${k}</span><span class="v">${v}</span></div>`;
+  host.innerHTML =
+    row("예수금", a.cash == null ? "—" : `<span class="num">${won(a.cash)}</span>`, isLiveAcct ? (s.mode === "real" ? (a.stale ? "실전계좌 · 갱신 지연" : "실전계좌 한투 잔고") : (a.stale ? "모의계좌 · 갱신 지연" : "모의계좌 한투 잔고")) : "가상예수금") +
+    row("주식평가", sv == null ? "—" : `<span class="num">${won(sv)}</span>`, "보유 " + (a.holdings || 0) + "종목") +
+    row("총자산", a.total == null ? "—" : `<span class="num">${won(a.total)}</span>`, "예수금 + 주식평가") +
+    row("평가손익", unreal == null ? "—" : `<span class="num ${cls(unreal)}">${signedWon(unreal)}${ret == null ? "" : " · " + pct(ret)}</span>`, ret == null ? "" : "매입가 대비 " + pct(ret)) +
+    row("당일 실현손익", `<span class="num ${cls(c.realized_today)}">${signedWon(c.realized_today)}</span>`, "매수 " + c.buys_today + " · 매도 " + c.sells_today) +
+    row("누적 실현손익", `<span class="num ${cls(c.realized_total)}">${signedWon(c.realized_total)}</span>`, "수수료·세금 " + n(c.fees_total) + "원");
+  const sub = $("acct2Sub");
+  if (sub) sub.textContent = ((MODES[s.mode] || {}).label || s.mode_label) + (a.error ? " · " + String(a.error).slice(0, 30) : "");
+}
+
+/* ---------- 와이드 레이아웃 좌측 하단: 그룹 세로 탭(스윙/단타/추가 그룹) + 매수/매도 독립 전략 카드 ---------- */
+const GRADE = {swing: "스윙", scalp: "단타"};
+function stratGroupOf(st){
+  const g = String((st && st.group) || "").trim();
+  if (g && /^[a-z0-9_]{1,20}$/.test(g)) return g;
+  const id = String((st && st.id) || ""), nm = String((st && st.name) || "");
+  return (id.indexOf("scalp") === 0 || /단타/.test(nm)) ? "scalp" : "swing";
+}
+function stratSideOf(st){ return (st && st.side === "sell") ? "sell" : "buy"; }
+function stratGroups(){
+  const gs = (state && state.settings && state.settings.strategy_groups) || (state && state.settings && state.settings.strategy_groups) || [];
+  if (Array.isArray(gs) && gs.length)
+    return gs.map(g => ({id: String(g.id), label: String(g.label || g.id)}));
+  return [{id:"swing", label:"스윙"}, {id:"scalp", label:"단타"}];
+}
+function groupLabel(gid){ const g = stratGroups().find(x => x.id === gid); return g ? g.label : gid; }
+let stratGroup = localStorage.getItem("kisDashStratGroup") || "swing";
+function groupState(gid){
+  const list = (state && state.strategies) || [];
+  const mine = list.filter(st => stratGroupOf(st) === gid);
+  const buyOn = mine.some(st => stratSideOf(st) === "buy" && st.enabled !== false);
+  const sellOn = mine.some(st => stratSideOf(st) === "sell" && st.enabled !== false);
+  if (buyOn && sellOn) return {cls: "full", buyOn, sellOn};
+  if (buyOn) return {cls: "half buy-on", buyOn, sellOn};
+  if (sellOn) return {cls: "half sell-on", buyOn, sellOn};
+  return {cls: "off", buyOn, sellOn};
+}
+function stratMiniCard(st, side, gid){
+  const p = (st && st.params) || {}, tr = p.trail || {};
+  const on = st.enabled !== false, g = stratGroupOf(st);
+  // 카드는 이름 한 줄 + 우상단 ON/OFF 만 — 수치 요약은 마우스를 올렸을 때(title)만 보여 줍니다.
+  const sum = side === "buy"
+    ? [`거래량 ${n(p.volume_multiple == null ? 5 : p.volume_multiple, p.volume_multiple % 1 ? 1 : 0)}배`,
+       `상승 +${n(p.min_rise_pct == null ? 10 : p.min_rise_pct, 0)}%`,
+       `대금 ${n(Math.round((p.min_avg_tr_value || 0) / 1e8))}억↑`,
+       `진입 −${n(p.entry_depth_pct == null ? 3 : p.entry_depth_pct, 1)}%`,
+       `${won(st.budget_per_symbol)} × ${st.max_positions || 0}종목`,
+       `${st.session_start || "09:00"}~${st.session_end || "15:00"}`]
+    : [`익절 ${(p.ladder || []).map(x => `+${x[0]}% ${x[1]}%`).join(" → ") || "—"}`,
+       `트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}% / −${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}%`,
+       `손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""}`];
+  const tip = `${on ? "실행 중 (ON)" : "꺼짐 (OFF)"} — 클릭하면 ON/OFF · 드래그하면 순서 이동`;
+  return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + sum.join(" · "))}">` +
+    `<div class="sc-top"><b title="${esc(st.name || st.id)}">${esc(st.name || st.id)}</b>` +
+      `<span class="sc-ctl">` +
+        `<button data-act="edit" title="이름·그룹 편집 (전략 구조 편집)">수정</button>` +
+        `<button data-act="dup" title="복제 (다른 그룹으로도 복제)">복제</button>` +
+      `</span>` +
+      `<button class="sc-en${on ? " on" : ""}" data-act="toggle" title="${on ? "실행 중(ON) — 클릭하면 끕니다" : "꺼짐(OFF) — 클릭하면 켭니다"}" aria-pressed="${on ? "true" : "false"}">${on ? "ON" : "OFF"}</button>` +
+    `</div>` + `</div>`;
+}
+function renderStrategyTabs(){
+  const host = $("stratVtabs"); if (!host) return;
+  const groups = stratGroups();
+  if (!groups.some(g => g.id === stratGroup)) stratGroup = groups[0].id;
+  host.innerHTML = groups.map(g => {
+    const st = groupState(g.id);
+    const tip = `${g.label} — 매수 ${st.buyOn ? "ON" : "OFF"} · 매도 ${st.sellOn ? "ON" : "OFF"} (드래그하면 순서 이동)`;
+    return `<button class="strat-vtab ${st.cls}${g.id === stratGroup ? " active" : ""}" data-sg="${esc(g.id)}" draggable="true" title="${esc(tip)}"><span class="vt-txt">${esc(g.label)}</span></button>`;
+  }).join("") +
+    `<div class="strat-vbottom">` +
+      `<button class="strat-vadd" id="btnAddGroup" title="새 그룹 탭 추가 (예: 중장기)">+</button>` +
+      `<button class="strat-vmng" id="btnGroupManage" title="전략 구조 편집 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">편집</button>` +
+    `</div>`;
+  host.querySelectorAll(".strat-vtab").forEach(b => {
+    b.onclick = () => {
+      stratGroup = b.dataset.sg; localStorage.setItem("kisDashStratGroup", stratGroup); renderStrategySummary(state);
+    };
+    /* 그룹 탭도 마우스 드래그로 위아래 순서 이동 */
+    b.addEventListener("dragstart", ev => {
+      GDRAG.kind = "group"; GDRAG.id = b.dataset.sg;
+      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", b.dataset.sg); }catch(e){} }
+      b.classList.add("dragging");
+    });
+    b.addEventListener("dragover", ev => {
+      if (GDRAG.kind !== "group" || GDRAG.id === b.dataset.sg) return;
+      ev.preventDefault(); b.classList.add("drop-here");
+    });
+    b.addEventListener("dragleave", () => b.classList.remove("drop-here"));
+    b.addEventListener("drop", ev => {
+      ev.preventDefault(); b.classList.remove("drop-here");
+      if (GDRAG.kind !== "group" || !GDRAG.id || GDRAG.id === b.dataset.sg) return;
+      const gs = stratGroups().slice();
+      const from = gs.findIndex(g => g.id === GDRAG.id), to = gs.findIndex(g => g.id === b.dataset.sg);
+      if (from < 0 || to < 0) return;
+      const [mv] = gs.splice(from, 1);
+      gs.splice(to, 0, mv);
+      GDRAG.id = null;
+      saveGroups(gs, null, "그룹 탭 순서를 바꿨습니다.");
+    });
+    b.addEventListener("dragend", () => { b.classList.remove("dragging"); GDRAG.kind = ""; GDRAG.id = null; });
+  });
+  const add = host.querySelector("#btnAddGroup"); if (add) add.onclick = addGroupTab;
+  const mng = host.querySelector("#btnGroupManage"); if (mng) mng.onclick = openGroupManage;
+  // 폴더 탭: 선택한 그룹의 상태(매수/매도 ON)를 오른쪽 패널 테두리와 연결띠에 반영
+  const wrap = $("stratWrap");
+  if (wrap) {
+    const cs = groupState(stratGroup);
+    wrap.dataset.gstate = cs.cls.split(" ")[0];
+    wrap.dataset.gbuy = cs.buyOn ? "1" : "0";
+    wrap.dataset.gsell = cs.sellOn ? "1" : "0";
+  }
+  host.onscroll = positionStratJoin;
+  positionStratJoin();
+}
+/* 선택한 탭의 색을 오른쪽 공간으로 3px 이어 주는 연결띠 위치 계산 */
+function positionStratJoin(){
+  const wrap = $("stratWrap"), vt = $("stratVtabs"), jn = $("stratJoin");
+  if (!wrap || !vt || !jn) return;
+  const act = vt.querySelector(".strat-vtab.active");
+  const wr = wrap.getBoundingClientRect();
+  if (!act || !wr.width || !wr.height){ jn.style.display = "none"; return; }
+  const vr = vt.getBoundingClientRect(), ar = act.getBoundingClientRect();
+  const top = Math.max(0, Math.round(ar.top - wr.top));
+  const h = Math.min(Math.round(ar.height), Math.round(wr.height - top));
+  if (h <= 0){ jn.style.display = "none"; return; }
+  jn.style.display = "block";
+  jn.style.left = Math.round(vr.right - wr.left - 1) + "px";
+  jn.style.top = top + "px";
+  jn.style.height = h + "px";
+  jn.className = "strat-join " + (act.classList.contains("full") ? "full"
+    : act.classList.contains("off") ? "off"
+    : act.classList.contains("buy-on") ? "half buy-on" : "half sell-on");
+}
+if (typeof ResizeObserver !== "undefined" && !window.__stratJoinObs){
+  window.addEventListener("resize", positionStratJoin);
+  window.__stratJoinObs = new ResizeObserver(() => positionStratJoin());
+  requestAnimationFrame(() => { const w = $("stratWrap"); if (w) window.__stratJoinObs.observe(w); });
+}
+const GDRAG = {kind: "", id: null};
+function renderStrategySummary(s){
+  const host = $("stratSum"); if (!host) return;
+  const list = (s && s.strategies) || [];
+  renderStrategyTabs();
+  const groups = stratGroups(), gid = stratGroup, glabel = groupLabel(gid);
+  const block = (side) => {
+    const title = side === "buy" ? "매수 전략" : "매도 전략";
+    const mine = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === side);
+    return `<div class="strat-sec ${side}">` +
+      `<div class="strat-sec-h"><span class="st-t">${title}</span></div>` +
+      (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("")
+                   : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — 오른쪽 [편집]에서 추가하세요.</div>`) +
+      `</div>`;
+  };
+  host.innerHTML = block("buy") + block("sell") +
+    `<div class="strat-hint">카드를 누르면 ON/OFF · 드래그하면 순서 이동 · 마우스를 올리면 수정·복제</div>`;
+  host.querySelectorAll("[data-act]").forEach(el => {
+    const card = el.closest(".strat-card"); if (!card) return;
+    const sid = card.dataset.sid;
+    if (el.dataset.act === "toggle") el.onclick = (ev) => { ev.stopPropagation(); toggleStrategy(sid); };
+    if (el.dataset.act === "dup") el.onclick = (ev) => { ev.stopPropagation(); duplicateStrategy(sid); };
+    if (el.dataset.act === "edit") el.onclick = (ev) => { ev.stopPropagation(); editStrategy(sid); };
+    if (el.dataset.act === "del") el.onclick = (ev) => { ev.stopPropagation(); deleteStrategy(sid); };
+  });
+  host.querySelectorAll(".strat-card").forEach(card => {
+    card.onclick = (ev) => { if (ev.target.closest("button")) return; if (card.dataset.sid) toggleStrategy(card.dataset.sid); };
+    /* 카드도 드래그로 순서 이동 (같은 그룹·같은 매수/매도 안에서) */
+    card.addEventListener("dragstart", ev => {
+      GDRAG.kind = "card"; GDRAG.id = card.dataset.sid;
+      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", card.dataset.sid); }catch(e){} }
+      card.classList.add("dragging");
+      ev.stopPropagation();
+    });
+    card.addEventListener("dragover", ev => {
+      if (GDRAG.kind !== "card" || GDRAG.id === card.dataset.sid) return;
+      ev.preventDefault();
+    });
+    card.addEventListener("drop", ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (GDRAG.kind !== "card" || !GDRAG.id || GDRAG.id === card.dataset.sid) return;
+      const arr = strategiesPayload();
+      const from = arr.findIndex(x => x.id === GDRAG.id), to = arr.findIndex(x => x.id === card.dataset.sid);
+      if (from < 0 || to < 0) return;
+      const a = arr[from];
+      if (stratGroupOf(a) !== stratGroupOf(arr[to]) || stratSideOf(a) !== stratSideOf(arr[to])){ toast("같은 그룹·같은 구분 안에서만 옮길 수 있습니다 — 다른 그룹으로는 [편집]에서 옮기세요.", true); return; }
+      const [mv] = arr.splice(from, 1);
+      arr.splice(to, 0, mv);
+      GDRAG.id = null;
+      saveStrategies(arr, "전략 순서를 바꿨습니다.");
+    });
+    card.addEventListener("dragend", () => { card.classList.remove("dragging"); GDRAG.kind = ""; GDRAG.id = null; });
+  });
+  const sub = $("stratSub");
+  if (sub) sub.textContent = `${list.length}개 · ${glabel} · ` + ((s && s.bot && s.bot.running) ? "실행 중" : "현재 적용");
+}
+function strategiesPayload(){
+  return ((state && state.strategies) || []).map(st => JSON.parse(JSON.stringify(st)));
+}
+async function postSettings(body, okMsg){
+  const r = await api("/api/settings", {method:"POST", body: JSON.stringify(body)});
+  if (okMsg) toast(r.message || okMsg);
+  await refresh();
+  return r;
+}
+async function saveStrategies(list, okMsg){
+  try { await postSettings({strategies: list}, okMsg || "전략을 저장했습니다."); }
+  catch(e){ toast(e.message, true); }
+}
+async function saveGroups(groups, list, okMsg){
+  const body = {settings: {strategy_groups: groups}};
+  if (Array.isArray(list)) body.strategies = list;
+  try { await postSettings(body, okMsg || "그룹 탭을 저장했습니다."); }
+  catch(e){ toast(e.message, true); }
+}
+async function toggleStrategy(sid){
+  const list = strategiesPayload();
+  const st = list.find(x => x.id === sid); if (!st) return;
+  st.enabled = !(st.enabled !== false);
+  await saveStrategies(list, `${st.name}: ${st.enabled ? "ON" : "OFF"} 저장`);
+}
+function moveStrategy(sid, dir){
+  const list = strategiesPayload();
+  const st = list.find(x => x.id === sid); if (!st) return;
+  const same = list.filter(x => stratGroupOf(x) === stratGroupOf(st) && stratSideOf(x) === stratSideOf(st));
+  const k = same.findIndex(x => x.id === sid), j = dir === "up" ? k - 1 : k + 1;
+  if (j < 0 || j >= same.length){ toast("더 이상 이동할 수 없습니다."); return; }
+  const a = list.indexOf(same[k]), b = list.indexOf(same[j]);
+  [list[a], list[b]] = [list[b], list[a]];
+  saveStrategies(list, "순서를 바꿨습니다.");
+}
+function deleteStrategy(sid){
+  const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
+  if (((state && state.strategies) || []).length <= 1){ toast("전략이 최소 1개는 있어야 합니다.", true); return; }
+  ask("전략 삭제", `<b>${esc(st.name || sid)}</b> 전략을 목록에서 지웁니다.<br>` +
+      `<span style="color:#8b929b;font-size:12px">이미 쌓인 체결·손익 기록은 그대로 남습니다.</span>`,
+      "삭제", () => { saveStrategies(strategiesPayload().filter(x => x.id !== sid), "전략을 삭제했습니다."); }, "", "danger");
+}
+function groupOptionsHtml(selected){
+  return stratGroups().map(g => `<option value="${esc(g.id)}"${g.id === selected ? " selected" : ""}>${esc(g.label)}</option>`).join("");
+}
+function addStrategy(side, gid){
+  const sideNm = side === "buy" ? "매수" : "매도";
+  const cg = gid || stratGroup;
+  const list = strategiesPayload();
+  const inGrp = list.filter(x => stratGroupOf(x) === cg).length;
+  const defName = `${groupLabel(cg)} ${sideNm} 전략${inGrp ? " " + (inGrp + 1) : ""}`;
+  ask(`전략 추가 (${sideNm})`,
+    "새 전략을 만듭니다. 그룹을 고르면 그 그룹의 같은 구분 전략 조건을 복사해 시작합니다.",
+    "추가",
+    () => {
+      const nm = (($("newStratName") || {}).value || "").trim();
+      const grp = (($("newStratGroup") || {}).value || cg);
+      const name = (nm || defName).slice(0, 30);
+      const arr = strategiesPayload();
+      const tpl = arr.find(x => stratGroupOf(x) === grp && stratSideOf(x) === side) ||
+                  arr.find(x => stratSideOf(x) === side) || arr.find(x => stratGroupOf(x) === grp) || arr[0];
+      if (!tpl){ toast("복사할 기존 전략이 없습니다.", true); return false; }
+      const st = JSON.parse(JSON.stringify(tpl));
+      st.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
+      st.name = name; st.side = side; st.group = grp; st.supported = false; st.enabled = true;
+      arr.push(st);
+      saveStrategies(arr, `${name} 추가했습니다.`);
+    },
+    `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+       <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName" placeholder="예: ${esc(defName)}" maxlength="30" style="width:170px"></label>
+       <label style="font-size:12px;color:#8b929b">그룹<br><select id="newStratGroup">${groupOptionsHtml(cg)}</select></label>
+     </div>`, "primary");
+}
+function editStrategy(sid){
+  // 메인 왼쪽 카드의 [수정] → 전략 구조 편집 화면에서 그 전략 행으로 바로 이동
+  structOpen(sid);
+}
+function duplicateStrategy(sid){
+  const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
+  const arr = strategiesPayload();
+  const i = arr.findIndex(x => x.id === sid); if (i < 0) return;
+  const cp = JSON.parse(JSON.stringify(st));
+  cp.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
+  cp.name = String((st.name || sid) + " 복제").slice(0, 30);
+  cp.enabled = false;
+  arr.splice(i + 1, 0, cp);
+  saveStrategies(arr, `${cp.name} 복제했습니다.`);
+}
+function addGroupTab(){
+  const groups = stratGroups();
+  if (groups.length >= 8){ toast("그룹 탭은 최대 8개까지 만들 수 있습니다.", true); return; }
+  structOpen(null, {newGroup: true});
+}
+function openGroupManage(){ structOpen(); }
+
+/* ---------- 전략 구조 편집 — 그룹·전략을 팝업 없이 한 화면에서 ---------- */
+let structDraft = null, structFocus = null;
+const STRUCT_DRAG = {kind: "", id: null, to: ""};
+function structOpen(focusId, opts){
+  structDraft = {groups: stratGroups().map(g => ({id: g.id, label: g.label})),
+                 list: strategiesPayload(), side: ((opts && opts.side) || "buy"),
+                 mode: "empty", copyFrom: ""};
+  structFocus = focusId || null;
+  showPage("strategy");
+  showPageSub("strategy", "structure");
+  renderStructureEditor();
+  if (opts && opts.newGroup) setTimeout(() => { const i = $("newGroupLabel"); if (i) i.focus(); }, 80);
+  if (focusId) setTimeout(() => {
+    const el = document.querySelector(`#structStratList .struct-srow[data-id="${focusId}"]`);
+    if (el){ el.scrollIntoView({block: "center"}); el.classList.add("focus"); setTimeout(()=>el.classList.remove("focus"), 2000); }
+  }, 80);
+}
+function structCounts(gid){
+  const l = (structDraft && structDraft.list) || [];
+  return {n: l.filter(st => stratGroupOf(st) === gid).length,
+          on: l.filter(st => stratGroupOf(st) === gid && st.enabled !== false).length};
+}
+function renderStructureEditor(){
+  const d = structDraft; if (!d) return;
+  const gHost = $("structGroupList"), sHost = $("structStratList");
+  if (!gHost || !sHost) return;
+  gHost.innerHTML = d.groups.map(g => {
+    const c = structCounts(g.id);
+    return `<div class="struct-grow${g.id === stratGroup ? " on" : ""}" data-gid="${esc(g.id)}" draggable="true">
+      <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
+      <input type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" title="그룹 이름">
+      <span class="gbadge">${c.n}개 · ON ${c.on}</span>
+      <button class="del" data-gdel="${esc(g.id)}" title="이 그룹과 그 안의 전략 삭제">삭제</button>
+    </div>`;
+  }).join("");
+  sHost.innerHTML = d.list.map(st => {
+    const gid = stratGroupOf(st), side = stratSideOf(st), on = st.enabled !== false;
+    return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
+      <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
+      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="30">
+      <div class="side-chips"><div class="seg mini" data-sside="${esc(st.id)}">
+        <button data-side="buy" class="${side === "buy" ? "on buy" : ""}">매수</button>
+        <button data-side="sell" class="${side === "sell" ? "on sell" : ""}">매도</button></div></div>
+      <div class="grp-chips">${d.groups.map(g => `<button class="struct-chip${g.id === gid ? " on" : ""}" data-sset="${esc(st.id)}" data-gid="${esc(g.id)}" title="${esc(g.label)} 그룹으로 옮깁니다">${esc(g.label)}</button>`).join("")}</div>
+      <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
+    </div>`;
+  }).join("") || `<div class="strat-empty">전략이 없습니다.</div>`;
+  /* 그룹 이름 · 삭제 · 순서 */
+  gHost.querySelectorAll("[data-glabel]").forEach(inp => {
+    inp.onchange = () => {
+      const g = d.groups.find(x => x.id === inp.dataset.glabel); if (!g) return;
+      const label = (inp.value || "").trim().slice(0, 12);
+      if (!label){ inp.value = g.label; return; }
+      if (d.groups.some(x => x.id !== g.id && x.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); inp.value = g.label; return; }
+      g.label = label;
+    };
+  });
+  gHost.querySelectorAll("[data-gdel]").forEach(btn => {
+    btn.onclick = () => {
+      const gid = btn.dataset.gdel;
+      if (d.groups.length <= 1){ toast("그룹은 최소 1개를 남겨야 합니다.", true); return; }
+      const n = structCounts(gid).n;
+      ask("그룹 삭제", `<b>${esc(groupLabel(gid))}</b> 그룹과 그 안의 전략 <b>${n}개</b>를 함께 지웁니다.` +
+          `<br><span style="color:#8b929b;font-size:12px">[구조 저장]을 눌러야 반영됩니다.</span>`, "삭제", () => {
+        d.groups = d.groups.filter(x => x.id !== gid);
+        d.list = d.list.filter(st => stratGroupOf(st) !== gid);
+        if (stratGroup === gid) stratGroup = d.groups[0].id;
+        renderStructureEditor();
+      }, "", "danger");
+    };
+  });
+  gHost.querySelectorAll(".struct-grow").forEach(row => {
+    const gid = row.dataset.gid;
+    row.addEventListener("dragstart", ev => {
+      STRUCT_DRAG.kind = "g"; STRUCT_DRAG.id = gid;
+      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", gid); }catch(e){} }
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragover", ev => { if (STRUCT_DRAG.kind === "g" && STRUCT_DRAG.id !== gid){ ev.preventDefault(); row.classList.add("drop-here"); } });
+    row.addEventListener("dragleave", () => row.classList.remove("drop-here"));
+    row.addEventListener("drop", ev => {
+      ev.preventDefault(); row.classList.remove("drop-here");
+      if (STRUCT_DRAG.kind !== "g" || !STRUCT_DRAG.id || STRUCT_DRAG.id === gid) return;
+      const from = d.groups.findIndex(g => g.id === STRUCT_DRAG.id), to = d.groups.findIndex(g => g.id === gid);
+      if (from < 0 || to < 0) return;
+      const [mv] = d.groups.splice(from, 1); d.groups.splice(to, 0, mv);
+      STRUCT_DRAG.id = null;
+      renderStructureEditor();
+    });
+    row.addEventListener("dragend", () => { row.classList.remove("dragging"); STRUCT_DRAG.kind = ""; STRUCT_DRAG.id = null; });
+  });
+  /* 전략 이름 · 구분 · 그룹 · 삭제 · 순서 */
+  sHost.querySelectorAll("[data-sname]").forEach(inp => {
+    inp.onchange = () => { const st = d.list.find(x => x.id === inp.dataset.sname); if (st) st.name = (inp.value || "").trim().slice(0, 30) || st.name; };
+  });
+  sHost.querySelectorAll("[data-sside] button").forEach(btn => {
+    btn.onclick = () => {
+      const st = d.list.find(x => x.id === btn.parentElement.dataset.sside); if (!st) return;
+      st.side = btn.dataset.side;
+      renderStructureEditor();
+    };
+  });
+  sHost.querySelectorAll("[data-sset]").forEach(btn => {
+    btn.onclick = () => {
+      const st = d.list.find(x => x.id === btn.dataset.sset); if (!st) return;
+      st.group = btn.dataset.gid;
+      renderStructureEditor();
+    };
+  });
+  sHost.querySelectorAll("[data-sdel]").forEach(btn => {
+    btn.onclick = () => {
+      if (d.list.length <= 1){ toast("전략이 최소 1개는 있어야 합니다.", true); return; }
+      const st = d.list.find(x => x.id === btn.dataset.sdel);
+      ask("전략 삭제", `<b>${esc((st || {}).name || btn.dataset.sdel)}</b> 전략을 지웁니다. [구조 저장]을 눌러야 반영됩니다.`, "삭제", () => {
+        d.list = d.list.filter(x => x.id !== btn.dataset.sdel);
+        renderStructureEditor();
+      }, "", "danger");
+    };
+  });
+  sHost.querySelectorAll(".struct-srow").forEach(row => {
+    const sid = row.dataset.id;
+    row.addEventListener("dragstart", ev => {
+      if (ev.target && ev.target.tagName === "INPUT"){ ev.preventDefault(); return; }
+      STRUCT_DRAG.kind = "s"; STRUCT_DRAG.id = sid;
+      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", sid); }catch(e){} }
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragover", ev => { if (STRUCT_DRAG.kind === "s" && STRUCT_DRAG.id !== sid){ ev.preventDefault(); } });
+    row.addEventListener("drop", ev => {
+      ev.preventDefault();
+      if (STRUCT_DRAG.kind !== "s" || !STRUCT_DRAG.id || STRUCT_DRAG.id === sid) return;
+      const from = d.list.findIndex(x => x.id === STRUCT_DRAG.id), to = d.list.findIndex(x => x.id === sid);
+      if (from < 0 || to < 0) return;
+      const [mv] = d.list.splice(from, 1); d.list.splice(to, 0, mv);
+      STRUCT_DRAG.id = null;
+      renderStructureEditor();
+    });
+    row.addEventListener("dragend", () => { row.classList.remove("dragging"); STRUCT_DRAG.kind = ""; STRUCT_DRAG.id = null; });
+  });
+  /* 새 전략 추가줄 */
+  const sideBar = $("newStratSide"), modeBar = $("newStratMode"), copySel = $("newStratCopyFrom");
+  if (sideBar) sideBar.querySelectorAll("button").forEach(b => { b.onclick = () => {
+    d.side = b.dataset.side;
+    sideBar.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    if (b.dataset.side === "buy"){ b.classList.add("buy"); } 
+  }; });
+  if (modeBar) modeBar.querySelectorAll("button").forEach(b => { b.onclick = () => {
+    d.mode = b.dataset.mode;
+    modeBar.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    if (copySel) copySel.hidden = (d.mode !== "copy");
+  }; });
+  if (copySel){
+    copySel.innerHTML = d.list.map(st => `<option value="${esc(st.id)}">${esc(st.name || st.id)} (${groupLabel(stratGroupOf(st))} · ${stratSideOf(st) === "sell" ? "매도" : "매수"})</option>`).join("");
+    copySel.hidden = d.mode !== "copy";
+    copySel.onchange = () => { d.copyFrom = copySel.value; };
+  }
+  const msg = $("structMsg"); if (msg) msg.textContent = "";
+}
+function structAddGroup(){
+  const inp = $("newGroupLabel"); if (!inp || !structDraft) return;
+  const label = (inp.value || "").trim().slice(0, 12);
+  if (!label){ toast("그룹 이름을 적어 주세요.", true); return; }
+  if (structDraft.groups.length >= 8){ toast("그룹은 최대 8개입니다.", true); return; }
+  if (structDraft.groups.some(g => g.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); return; }
+  const gid = "g_" + Date.now().toString(36).slice(-6) + Math.floor(Math.random()*9);
+  structDraft.groups.push({id: gid, label});
+  inp.value = "";
+  renderStructureEditor();
+  toast(`'${label}' 그룹을 추가했습니다 — [구조 저장]을 누르면 반영됩니다.`);
+}
+function structAddStrat(){
+  const d = structDraft; if (!d) return;
+  const nameInp = $("newStratName"), copySel = $("newStratCopyFrom");
+  const gid = (d.list.filter(st => d.groups.some(g => g.id === stratGroupOf(st))).length ? stratGroup : d.groups[0].id);
+  const side = d.side || "buy";
+  const nm = ((nameInp || {}).value || "").trim().slice(0, 30) ||
+    `${groupLabel(gid)} ${side === "sell" ? "매도" : "매수"} 전략 ${d.list.filter(x => stratGroupOf(x) === gid && stratSideOf(x) === side).length + 1}`;
+  let st;
+  if (d.mode === "copy"){
+    const src = d.list.find(x => x.id === ((copySel || {}).value || "")) || d.list[0];
+    if (!src){ toast("복제할 전략이 없습니다.", true); return; }
+    st = JSON.parse(JSON.stringify(src));
+    st.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
+    st.name = nm; st.side = side; st.group = gid; st.enabled = false; st.supported = false;
+  } else {
+    st = {id: "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10),
+          name: nm, side, group: gid, enabled: false, supported: false, params: {}};
+  }
+  d.list.push(st);
+  if (nameInp) nameInp.value = "";
+  renderStructureEditor();
+  toast(`${nm} 칸을 추가했습니다 — [구조 저장]을 누르면 반영됩니다.`);
+}
+async function structSave(){
+  const d = structDraft; if (!d) return;
+  const labels = d.groups.map(g => g.label.trim());
+  if (labels.some(x => !x)){ toast("그룹 이름을 비울 수 없습니다.", true); return; }
+  if (new Set(labels).size !== labels.length){ toast("같은 이름의 그룹이 있습니다.", true); return; }
+  if (!d.list.length){ toast("전략이 최소 1개는 있어야 합니다.", true); return; }
+  const gids = d.groups.map(g => g.id);
+  const list = d.list.filter(st => gids.includes(stratGroupOf(st))).map(st => Object.assign({}, st, {group: stratGroupOf(st)}));
+  try{
+    await saveGroups(d.groups, list, "전략 구조를 저장했습니다.");
+    if ($("structMsg")) $("structMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
+    structDraft = null;
+    stratFocusId = null;
+    structOpen();
+  }catch(e){ toast(e.message, true); }
+}
+function groupAction(act){
+  const groups = stratGroups();
+  const idx = groups.findIndex(g => g.id === stratGroup);
+  if (idx < 0) return;
+  const cur = groups[idx];
+  if (act === "up" || act === "down"){
+    const j = act === "up" ? idx - 1 : idx + 1;
+    if (j < 0 || j >= groups.length){ toast("더 이상 이동할 수 없습니다."); return; }
+    const next = groups.slice(); [next[idx], next[j]] = [next[j], next[idx]];
+    saveGroups(next, null, "그룹 탭 순서를 바꿨습니다.");
+    return;
+  }
+  if (act === "edit"){ openGroupManage(); return; }
+  if (act === "del"){
+    if (groups.length <= 1){ toast("그룹 탭은 최소 1개를 유지해야 합니다.", true); return; }
+    const list = strategiesPayload();
+    const mine = list.filter(st => stratGroupOf(st) === cur.id);
+    const nextGroups = groups.filter(g => g.id !== cur.id);
+    const nextList = list.filter(st => stratGroupOf(st) !== cur.id);
+    ask("그룹 탭 삭제", `<b>${esc(cur.label)}</b> 그룹 탭을 삭제합니다.` +
+        (mine.length ? `<br><span style="color:#d4909c;font-size:12px">이 그룹의 전략 카드 ${mine.length}개도 함께 삭제됩니다.</span>` : "") +
+        (nextList.length ? "" : `<br><span style="color:#d4909c;font-size:12px">마지막 전략까지 삭제됩니다 — 최소 1개 전략은 남겨 주세요.</span>`),
+      "삭제",
+      () => {
+        if (!nextList.length){ toast("전략이 최소 1개는 있어야 합니다.", true); return false; }
+        stratGroup = nextGroups[0].id; localStorage.setItem("kisDashStratGroup", stratGroup);
+        saveGroups(nextGroups, nextList, `'${cur.label}'그룹 탭을 삭제했습니다.`);
+        return true;
+      }, "", "danger");
+  }
+}
+
+/* ---------- 표 ---------- */
+function renderPositions(s){
+  const rows = (s && s.positions) || [];
+  const ps = $("posSub"); if (ps) ps.textContent = rows.length ? rows.length : "0";
+  if ($("posRight")) $("posRight").textContent = "";
+  const wrap = $("posWrap"); if (!wrap) return;
+  if (!rows.length){
+    wrap.innerHTML = `<div class="empty">보유 종목이 없습니다.<br><b>봇이 후보를 매수하면 여기에 나타납니다.</b></div>`;
+    return;
+  }
+  wrap.innerHTML = rows.map(p => {
+    const op = p.opened_date ? p.opened_date.slice(4,6)+"."+p.opened_date.slice(6,8) : "—";
+    const peak = p.peak_price ? `${won(p.peak_price)} <i class="${cls(p.peak_ret)}">${pct(p.peak_ret)}</i>` : "—";
+    const low = p.low_price ? `${won(p.low_price)} <i class="${cls(p.low_ret)}">${pct(p.low_ret)}</i>` : "—";
+    const lad = `<div class="ladder">${(p.ladder_labels||[]).map((lb,i)=>`<span class="step ${p.ladder_flags && p.ladder_flags[i]?"done":""}" title="${esc(lb)} ${p.ladder_flags && p.ladder_flags[i]?"완료":"미완료"}">${esc(lb)}</span>`).join("")}</div>`;
+    return `<div class="pos-row clickable ${CH.symbol===p.code?"sel":""}" data-code="${esc(p.code)}">
+      <div class="pr-top">
+        <span class="name">${esc(p.name||"—")}</span>${stratBadge(p.strategy || rowStrategy(p.code, ""))}<span class="code">${esc(p.code)}</span>
+        <span class="ret ${cls(p.ret_pct)}">${pct(p.ret_pct)}</span>
+        <span class="pnl ${cls(p.pnl_amount)}">${p.pnl_amount==null?"—":signedWon(p.pnl_amount)}</span>
+      </div>
+      <div class="pr-mid">
+        <span>수량 <b>${n(p.qty)}</b></span>
+        <span>평단 <b>${won(p.avg_price)}</b></span>
+        <span>현재 <b>${p.current ? won(p.current) : "—"}</b></span>
+        <span>매수 <b>${op}</b>${p.held_days!=null?` <b>(${p.held_days}일)</b>`:""}</span>
+        <span>손절 <b>${p.stop_px ? won(p.stop_px) : "—"}</b></span>
+        ${p.add_count?`<span>추가매수 <b>${p.add_count}회</b></span>`:""}
+      </div>
+      <div class="pr-bot">
+        <span>최고 ${peak}</span><span>최저 ${low}</span>
+        ${lad}
+      </div>
+    </div>`;
+  }).join("");
+  wrap.querySelectorAll(".pos-row[data-code]").forEach(el=>{
+    el.onclick = () => selectSymbol(el.dataset.code);
+  });
+}
+
+function renderSettings(s){
+  const host = $("settings");
+  if (!host) return;          // 메인 탭에서는 빠지고  설정 탭이 대신한다
+  const st = s.settings, tr = st.trail || {};
+  const li = (k,v) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #1e242c">
+      <span style="color:var(--muted)">${k}</span><span class="num" style="text-align:right">${v}</span></div>`;
+  host.innerHTML =
+    li("1회 진입 금액", `<b>${won(st.budget_per_entry)}</b>`) +
+    li("동시 보유 최대", `<b>${st.max_positions}종목</b>`) +
+    li("확정돌파 거래량", `<b>${st.volume_multiple}배</b> (직전 20일 평균)`) +
+    li("확정돌파 상승률", `<b>${st.min_rise_pct}%↑</b> (최근 ${st.breakout_lookback_days}거래일)`) +
+    li("평균 거래대금 하한", `<b>${n(st.min_avg_tr_value/1e8)}억↑</b> (20일)`) +
+    li("진입 지정가", `전일 확정 볼린저 상단 −${st.entry_depth_pct}%`) +
+    li("익절 래더", st.ladder.map(x=>`+${x[0]}% ${x[1]}%`).join(" → ")) +
+    li("트레일링", `고점대비 −${tr.drop_low_pct}%(${tr.zone_low_pct}~${tr.zone_high_pct}%) / −${tr.drop_high_pct}%(${tr.zone_high_pct}%↑) · 종가판정`) +
+    li("손절", `${st.stop_loss_pct}% (장중 터치 시 즉시)`) +
+    li("감시 간격", `${st.poll_seconds}초`);
+}
+
+function statusBadge(r){
+  const s = r.status;
+  let c = "info";
+  if (s==="BOUGHT"||s==="ORDERED") c="ok";
+  else if (s==="BLOCKED"||s==="SKIP_CASH"||s==="ORDER_FAIL") c="bad";
+  else if (s==="BOUGHT_TODAY") c="warn";
+  return `<span class="badge ${c}">${esc(r.status_label||s||"—")}</span>`;
+}
+
+/* ---------- 좌측 패널: 매수후보 / 관심종목 ---------- */
+/* 관심종목 목록 — 매수 조건을 만족한 종목은 줄 배경(buyable)으로만 구분 */
+function leftStatusBadge(r, kind, pos){
+  if (kind === "q"){
+    if (r.status && !["PLANNED","ARMED"].includes(r.status)) return statusBadge(r);
+    return `<span class="badge ok">통과</span>`;
+  }
+  if (kind === "e") return `<span class="badge bad">제외</span>`;
+  return pos ? `<span class="badge ok">보유</span>` : `<span class="badge">관찰</span>`;
+}
+function leftPrice(code, r, pos){
+  if (CH.data && CH.data.code === code && CH.data.bars && CH.data.bars.length)
+    return {px: CH.data.bars[CH.data.bars.length-1].c, label:"현재"};
+  if (pos && pos.current) return {px: pos.current, label:"현재"};
+  if (r && r.limit_px) return {px: r.limit_px, label:"지정"};
+  return null;
+}
+/* ---------- 좌측 리스트용 현재가·등락률·거래대금 (서버 캐시 · 백그라운드 조회) ---------- */
+const LQ = {data: {}, at: 0, busy: false};
+async function loadQuotes(force){
+  if (LQ.busy) return;
+  if (!force && Date.now() - LQ.at < 20000) return;
+  const codes = new Set();
+  ((watchlist && watchlist.symbols) || []).forEach(x => codes.add(x.code));
+  ((state && state.plan && (state.plan.qualified || []).concat(state.plan.excluded || [])) || []).forEach(r => codes.add(r.code));
+  ((state && state.positions) || []).forEach(p => codes.add(p.code));
+  const list = [...codes].filter(Boolean).slice(0, 80);
+  if (!list.length) return;
+  LQ.busy = true; LQ.at = Date.now();
+  try{
+    const r = await api(`/api/quotes?mode=${mode}&codes=${list.join(",")}`);
+    LQ.data = Object.assign({}, LQ.data, r.quotes || {});
+    renderLeft();
+    const got = Object.keys(r.quotes || {}).length;
+    if (got < list.length && !LQ.retry){       // 서버가 백그라운드로 채우는 중 — 곧 다시 받는다
+      LQ.retry = setTimeout(() => { LQ.retry = null; LQ.at = 0; loadQuotes(true); }, 1600);
+    }
+  }catch(e){ /* 실패해도 지정가·평단으로 대체 표시 */ }
+  finally{ LQ.busy = false; }
+}
+/* 상한가(등락률 +29.5% 이상)면 종목명 옆에 왕관 아이콘만 (배경·테두리 박스 없음) */
+const LIMIT_UP_PCT = 29.5;
+function isLimitUp(chg){
+  const v = Number(chg);
+  return !isNaN(v) && v >= LIMIT_UP_PCT;
+}
+function limitUpBadge(chg, big){
+  return isLimitUp(chg) ? `<span class="lim-up${big ? " big" : ""}" title="상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다">👑</span>` : "";
+}
+/* 코스피=P / 코스닥=Q 1글자 배지 */
+function marketBadge(market){
+  const m = String(market || "").toUpperCase();
+  if (m === "KOSPI" || m === "유가" || m === "코스피") return `<span class="mk mk-p" title="코스피 (유가증권시장)">P</span>`;
+  if (m === "KOSDAQ" || m === "코스닥") return `<span class="mk mk-q" title="코스닥 (KOSDAQ)">Q</span>`;
+  return `<span class="mk mk-p" title="${esc(market || "시장 구분 없음")}">?</span>`;
+}
+function strategyMap(){
+  const m = {};
+  ((watchlist && watchlist.symbols) || []).forEach(sym => {
+    m[sym.code] = (sym.strategy === "scalp") ? "scalp" : "swing";
+  });
+  return m;
+}
+/* 매매현황·로그의 전략 구분 배지: [스윙] [단타] [수동] */
+const STRAT_LIB = {swing: ["스윙", "sb-sw"], scalp: ["단타", "sb-sc"], manual: ["수동", "sb-mn"]};
+function stratBadge(kind){
+  const x = STRAT_LIB[kind] || STRAT_LIB.swing;
+  return `<span class="sb ${x[1]}" title="매수 전략 구분">${x[0]}</span>`;
+}
+function rowStrategy(code, txt){
+  const t = String(txt || "");
+  if (/수동/.test(t)) return "manual";
+  const m = strategyMap();
+  return (code && m[code] === "scalp") ? "scalp" : "swing";
+}
+function logCode(body){
+  const m = /(?:^|[^0-9A-Za-z])([0-9]{6})(?![0-9A-Za-z])/.exec(String(body || ""));
+  return m ? m[1] : "";
+}
+function logStrategy(body){
+  const txt = String(body || "");
+  if (/수동/.test(txt)) return "manual";
+  const m = /(?:^|[^0-9A-Za-z])([0-9]{6})(?![0-9A-Za-z])/.exec(txt);
+  if (!m) return null;
+  const sm = strategyMap();
+  return (sm[m[1]] === "scalp") ? "scalp" : "swing";
+}
+function leftRowHtml(r, posMap){
+  const pos = posMap[r.code];
+  const p = leftPrice(r.code, r, pos);
+  const reason = r._kind === "e" ? (r.block_reason || r.note || "") : (r.note || "");
+  let badge;
+  if (pos && r._kind !== "q") badge = `<span class="badge ok">보유</span>`;
+  else if (r._kind === "q" || r._kind === "e") badge = leftStatusBadge(r, r._kind, pos);
+  else badge = "";
+  const q = LQ.data[r.code] || null;
+  const pxv = (q && q.price) ? q.price : (p ? p.px : null);
+  const priceLabel = (q && q.price) ? "현재" : (p ? p.label : "");
+  const chg = (q && q.change_pct != null) ? q.change_pct : null;
+  const trv = (q && q.tr_value) ? q.tr_value : (r.avg_tr || null);   // 당일 대금이 없으면 20일 평균 대금
+  const trTxt = trv ? (trv / 1e8 >= 100 ? Math.round(trv / 1e8).toLocaleString("ko-KR")
+                                          : (trv / 1e8).toFixed(1)) : "—";
+  const mult = r.breakout_mult != null ? Number(r.breakout_mult).toFixed(1) + "배" : "";
+  const tip = [r.name, r.code, r.market, mult ? "돌파 " + mult : "", reason, pos ? "보유 " + n(pos.qty) + "주" : ""]
+                .filter(Boolean).join(" · ");
+  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}" title="${esc(tip)}">
+      <div class="l-name">
+        <b>${marketBadge(r.market)}${esc(r.name || "—")}${limitUpBadge(chg)}</b>
+        <span>${badge}${mult ? `<em style="font-style:normal;color:#be9a6a">${mult}</em>` : ""}${reason ? `<em style="font-style:normal">· ${esc(String(reason).slice(0, 24))}</em>` : ""}</span>
+      </div>
+      <div class="l-px"><b>${pxv ? n(pxv) : "—"}</b><span>${priceLabel}</span></div>
+      <div class="l-chg ${chg == null ? "zero" : cls(chg)}">${chg == null ? "—" : pct(chg)}</div>
+      <div class="l-mult">${trTxt}억</div>
+      <button class="lx" data-del="${esc(r.code)}" title="관심종목 삭제">×</button>
+    </div>`;
+}
+function paintLeftBox(hostId, rows, posMap, emptyHtml){
+  const host = $(hostId);
+  if (!host) return;
+  if (!rows.length){ host.innerHTML = `<div class="empty">${emptyHtml}</div>`; return; }
+  host.innerHTML = rows.map(r => leftRowHtml(r, posMap)).join("");
+  host.querySelectorAll(".lrow").forEach(el => {
+    el.onclick = (e) => {
+      if (e.target && e.target.dataset && e.target.dataset.del) return;
+      CH.view = null;
+      selectSymbol(el.dataset.code);
+      document.querySelectorAll(".lrow").forEach(x => x.classList.toggle("sel", x.dataset.code === el.dataset.code));
+      renderPositions(state || {positions: []});
+    };
+  });
+  host.querySelectorAll("button[data-del]").forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const code = b.dataset.del;
+      ask("관심종목 삭제", `<b>${esc(code)}</b>를 watchlist.json 에서 뺍니다.<br><span style='color:#8b929b;font-size:11.5px'>보유 중인 종목을 빼도 봇은 계속 관리합니다(매도 규칙 유지).</span>`,
+        "삭제", async () => {
+          try{
+            const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code})});
+            toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();
+          }catch(err){ toast(err.message, true); return false; }
+        }, "", "danger");
+    };
+  });
+}
+function renderLeft(){
+  const s = state;
+  if (!s) return;
+  const q = (s.plan && s.plan.qualified) || [];
+  const ex = (s.plan && s.plan.excluded) || [];
+  const posMap = {}; (s.positions || []).forEach(p => { posMap[p.code] = p; });
+  const planMap = {}; q.concat(ex).forEach(r => { planMap[r.code] = r; });
+  const wl = (watchlist && watchlist.symbols) || [];
+  const strat = strategyMap();
+  const rows = [], seen = {};
+  wl.forEach(sym => {
+    const r = planMap[sym.code] || null;
+    seen[sym.code] = 1;
+    rows.push(Object.assign({}, r || {}, {
+      code: sym.code, name: sym.name || (r && r.name) || sym.code,
+      market: sym.market || (r && r.market) || "",
+      strategy: (sym.strategy === "scalp") ? "scalp" : "swing",
+      _kind: r ? (r.qualified ? "q" : "e") : "w", _wl: true
+    }));
+  });
+  (s.positions || []).forEach(p => {
+    if (!seen[p.code]) rows.push({code: p.code, name: p.name || p.code, market: "",
+      strategy: strat[p.code] || "swing", _kind: "w", _pos: true, _wl: true});
+  });
+  const swingRows = rows.filter(r => r.strategy !== "scalp");
+  const scalpRows = rows.filter(r => r.strategy === "scalp");
+  const setTxt = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  setTxt("cntWl", wl.length);
+  setTxt("cntSwing", swingRows.length);
+  setTxt("cntScalp", scalpRows.length);
+  const noWl = "관심종목이 비었습니다.<br><b>위 [+ 종목 추가]에서 종목명 한 글자를 치면 바로 추가됩니다.</b>";
+  paintLeftBox("leftList", swingRows, posMap, noWl);
+  loadQuotes();
+  paintLeftBox("scalpList", scalpRows, posMap, noWl);
+}
+
+function renderFills(s){
+  const rows = s.fills || [];
+  const fs = $("fillSub"); if (fs) fs.textContent = rows.length || "";
+  const wrap = $("fillWrap"); if (!wrap) return;
+  if (!rows.length){ wrap.innerHTML = `<div class="empty">체결 내역이 없습니다.</div>`; return; }
+  wrap.innerHTML = rows.map(f => {
+    const ts = (f.ts || "").replace("T", " ").slice(5,16);
+    return `<div class="fill-row" data-code="${esc(f.code)}" title="${esc(f.reason)}">
+      <div class="fr-top">
+        <span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span>
+        ${stratBadge(f.strategy || rowStrategy(f.code, f.reason))}
+        <b>${esc(f.name||"—")}</b><span class="code">${esc(f.code)}</span>
+        <span class="t">${esc(ts)}</span>
+      </div>
+      <div class="fr-mid">
+        <span>${n(f.qty)}주</span><span>${won(f.price)}</span><span>${won(f.amount)}</span>
+        <span class="${f.side==="sell"?cls(f.pnl):"zero"}"><b>${f.side==="sell"?signedWon(f.pnl):"—"}</b></span>
+      </div>
+      <div class="fr-reason">${esc(f.reason||"")}</div>
+    </div>`;
+  }).join("");
+  wrap.querySelectorAll(".fill-row[data-code]").forEach(el => {
+    el.onclick = () => selectSymbol(el.dataset.code);
+  });
+}
+
+function renderSymbolPnl(s){
+  const rows = (s && s.realized_by_symbol) || [];
+  const sub = $("pnlSub"); if (sub) sub.textContent = rows.length || 0;
+  const wrap = $("pnlWrap"); if (!wrap) return;
+  if (!rows.length){
+    wrap.innerHTML = `<div class="empty">매도 체결이 아직 없습니다.<br><b>매매를 마친 종목별 실현손익이 여기에 모입니다.</b></div>`;
+    return;
+  }
+  wrap.innerHTML = rows.map(r => `<div class="pnl-row" data-code="${esc(r.code)}">
+      <div class="pr-top">
+        <b>${esc(r.name || "—")}</b>${stratBadge(r.strategy || rowStrategy(r.code, ""))}<span class="code">${esc(r.code)}</span>
+        <span class="ret ${cls(r.ret_pct)}">${pct(r.ret_pct)}</span>
+        <span class="pnl ${cls(r.pnl)}">${signedWon(r.pnl)}</span>
+      </div>
+      <div class="pr-mid">
+        <span>매매 <b>${r.trades}건</b></span>
+        <span>승 <b class="up">${r.wins}</b>패 <b class="down">${r.losses}</b></span>
+        <span>매도 <b>${won(r.sell_amount)}</b></span>
+        <span>매입 <b>${won(r.invested)}</b></span>
+        <span>최근 <b>${esc(String(r.last_ts || "").replace("T", " ").slice(5, 10))}</b></span>
+      </div>
+    </div>`).join("");
+  wrap.querySelectorAll(".pnl-row[data-code]").forEach(el => { el.onclick = () => selectSymbol(el.dataset.code); });
+}
+
+/* ---------- 우측 하단 로그: [전체] [매수/매도] [시스템/에러] ---------- */
+const LOGW = {tab: localStorage.getItem("kisDashLogTab") || "all",
+              scroll: {all: 0, trade: 0, system: 0}, ready: false};
+function logParsed(line){
+  const m = /^\[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\]\s*([\s\S]*)$/.exec(line);
+  if (m) return {date: m[1], time: m[2], body: m[3]};
+  const m2 = /^\[?(\d{2}:\d{2}:\d{2})\]?\s*([\s\S]*)$/.exec(line);
+  if (m2) return {date: "", time: m2[1], body: m2[2]};
+  return {date: "", time: "", body: line};
+}
+function logKind(body){
+  if (/오류|실패|에러|Error|ERROR|Exception|Traceback|타임아웃|timeout|거부|중단/i.test(body)) return "err";
+  if (/킬스위치|경고|보류|차단|매수제외|중지|스캔|점검|대기/.test(body)) return "sys";
+  if (/매수|매도|체결|주문|익절|손절|청산|래더|트레일링/.test(body)) return "trade";
+  return "sys";
+}
+function logItems(s){
+  const lines = (((s && s.logs && s.logs.lines) || [])).map(l => {
+    const p = logParsed(String(l));
+    const body = p.body || "";
+    return {sort: (p.date || "").replace(/-/g, "") + (p.time || ""), time: p.time || "",
+            body: body, kind: logKind(body), fill: null,
+            // '전체'탭은 모든 로그를 시간순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
+            isFill: /^\s*[✔]?\s*(매수|매도)\s*체결/.test(body)};
+  });
+  const fills = ((s && s.fills) || []).map(f => {
+    const ts = String(f.ts || "").replace("T", " ");
+    return {sort: (ts.slice(0, 10) || "").replace(/-/g, "") + ts.slice(11, 19),
+            time: ts.slice(11, 19), body: "", kind: "trade", fill: f, isFill: true};
+  });
+  // 이미 체결 원장(fills)으로 들어오는 건은 로그 줄을 또 찍지 않게 같은 시각·종목코드로 한 번만
+  const fillKeys = new Set(fills.map(f => f.sort + "|" + (f.fill.code || "")));
+  const merged = lines.filter(x => !(x.isFill && fillKeys.has(x.sort + "|" + (logCode(x.body) || ""))))
+                     .concat(fills)
+                     .sort((a, b) => a.sort < b.sort ? -1 : (a.sort > b.sort ? 1 : 0));
+  return {lines, fills, all: merged};
+}
+function tlRow(it){
+  if (it.fill){
+    const f = it.fill;
+    const pnl = f.side === "sell" ? ` · <span class="${cls(f.pnl)}">${signedWon(f.pnl)}</span>` : "";
+    const knob = `<span class="badge ${f.side === "buy" ? "info" : "ok"}">${esc(f.side_label || (f.side === "buy" ? "매수" : "매도"))}</span> ` +
+      `${stratBadge(f.strategy || rowStrategy(f.code, f.reason))} ` +
+      ` <b>${esc(f.name || f.code || "")}</b> <span class="code">${esc(f.code || "")}</span>` +
+      ` ${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원${pnl}` +
+      (f.reason ? ` <span class="dim">· ${esc(f.reason)}</span>` : "");
+    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}" data-code="${esc(f.code || "")}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(it.time || "—")}</span><span class="tl-x">${knob}</span></div>`;
+  }
+  const lst = logStrategy(it.body);
+  const sb = lst ? stratBadge(lst) + " " : "";
+  const codeM = logCode(it.body);
+  return `<div class="tl-row ${it.kind}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>` +
+         `<span class="tl-t">${esc(it.time || "—")}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
+}
+function renderLogs(s){
+  const box = $("logBox"); if (!box) return;
+  const {lines, fills, all} = logItems(s);
+  const tab = LOGW.tab;
+  const stick = $("autoScroll").checked && (!LOGW.ready || box.scrollTop + box.clientHeight >= box.scrollHeight - 26);
+  const keepTop = LOGW.ready ? box.scrollTop : LOGW.scroll[tab];
+  const sysLines = lines.filter(x => x.kind !== "trade");
+  let html = "";
+  if (tab === "trade"){
+    const list = fills.slice().sort((a, b) => a.sort < b.sort ? -1 : (a.sort > b.sort ? 1 : 0));
+    html = list.length
+      ? list.map(tlRow).join("")
+      : `<div class="tl-empty">매수·매도 체결이 없습니다.<br><b>봇이 주문을 내면 여기에 시간순으로 쌓입니다.</b></div>`;
+  } else if (tab === "system"){
+    html = sysLines.length
+      ? sysLines.map(tlRow).join("")
+      : `<div class="tl-empty">시스템 로그가 없습니다.</div>`;
+  } else {
+    html = all.length
+      ? all.map(tlRow).join("")
+      : `<div class="tl-empty">로그가 없습니다.<br><b>봇을 시작하면 여기에 기록됩니다.</b></div>`;
+  }
+  box.innerHTML = html;
+  box.querySelectorAll(".tl-row[data-code]").forEach(el => {
+    el.onclick = () => { if (el.dataset.code) selectSymbol(el.dataset.code); };
+  });
+  box.scrollTop = stick ? box.scrollHeight : Math.min(keepTop, box.scrollHeight);
+  LOGW.scroll[tab] = box.scrollTop;
+  LOGW.ready = true;
+  const setCnt = (id, v) => { const el = $(id); if (el) el.textContent = v ? v : "0"; };
+  setCnt("lgAllCnt", all.length); setCnt("lgTradeCnt", fills.length); setCnt("lgSysCnt", sysLines.length);
+  $("logCount").textContent = (tab === "trade" ? fills.length : (tab === "system" ? sysLines.length : all.length)) + "줄";
+  $("logSub").textContent = s.logs && s.logs.file ? s.logs.file : "로그 없음";
+}
+function showLogTab(t){
+  const box = $("logBox");
+  if (box && LOGW.ready) LOGW.scroll[LOGW.tab] = box.scrollTop;
+  LOGW.tab = t; localStorage.setItem("kisDashLogTab", t);
+  LOGW.ready = false;
+  document.querySelectorAll("#logTabs button").forEach(b => b.classList.toggle("on", b.dataset.lg === t));
+  renderLogs(state || {});
+  if (box) box.scrollTop = LOGW.scroll[t] || 0;
+  LOGW.scroll[t] = box ? box.scrollTop : 0;
+}
+document.querySelectorAll("#logTabs button").forEach(b => { b.onclick = () => showLogTab(b.dataset.lg); });
+document.querySelectorAll("#logTabs button").forEach(b => b.classList.toggle("on", b.dataset.lg === LOGW.tab));
+
+function renderBot(s){
+  const b = s.bot;
+  $("dot").className = "dot" + (b.running ? " run" : "");
+  $("botPill").title = "봇 실행 상태";
+  $("botPill").textContent = b.running
+      ? `실행 중 · ${b.mode_label}${b.once?" (1회 점검)":""}`
+      : `중지`;
+  $("ctrlSub").textContent = b.running
+      ? `${b.mode_label} 실행 중${b.started_at?" · 시작 "+b.started_at:""}`
+      : (b.last_result ? "최근: "+b.last_result : "대기 중");
+  $("btnStart").disabled = b.running;
+  $("btnOnce").disabled = b.running;
+  $("btnStop").disabled = !b.running;
+  const ks = !!s.kill_switch;
+  const k = $("btnKill"), r2 = $("btnResume");
+  if (k) k.style.display = ks ? "none" : "";
+  if (r2) r2.style.display = ks ? "" : "none";
+  if (ks){
+    $("botPill").textContent = "킬스위치 작동 중 · 신규 매수 중단";
+    $("dot").className = "dot";
+  }
+  if (b.console && b.console.length && b.running){
+    $("ctrlHint").textContent = b.console[b.console.length-1].slice(0,160);
+  } else if (!b.running && b.last_exit_code !== null && b.last_exit_code !== undefined && b.last_exit_code !== 0){
+    $("ctrlHint").textContent = "마지막 실행이 비정상 종료되었습니다. 아래 로그를 확인해 주세요.";
+  }
+}
+
+function render(s){
+  state = s;
+  const a = s.available || {};
+  document.querySelectorAll("#tabs button").forEach(b=>{
+    b.classList.toggle("on", b.dataset.mode === mode);
+    b.classList.toggle("live", b.dataset.mode === "live");
+    const mTip = {dry:"가상 연습: 실제 주문 없이 원장에 모의 체결만 기록", live:"모의 매매: 모의투자 계좌로 실제 주문", real:"실전 매매: 실전 계좌로 실제 자금 주문"};
+    b.title = (mTip[b.dataset.mode] || "") + (a[b.dataset.mode] ? " · 기록 있음" : " · 기록 없음");
+  });
+  $("notices").innerHTML = (s.notices||[]).map(x=>`<div class="notice">${esc(x)}</div>`).join("");
+  renderBot(s); renderCards(s); renderAccount(s); renderPositions(s); renderSettings(s); renderStrategySummary(s);
+  renderLeft(); renderFills(s); renderSymbolPnl(s); renderAcctPanel(s); renderLogs(s); renderIndices(s);
+  watchFillSound(s);
+  paintBucketList("retList", "retListHead", RET.period, RET.data);
+  updateOrderForm();
+}
+
+/* ---------- 주문표 · 10호가 호가창 ---------- */
+const ORD = {side:"buy", type:"market", code:""};
+const OB = {code:"", data:null, at:0, busy:false, err:""};
+
+function orderRef(){
+  if (!state) return null;
+  const code = ORD.code;
+  const pos = (state.positions||[]).find(p=>p.code===code);
+  const plan = (state.plan.qualified||[]).concat(state.plan.excluded||[]).find(r=>r.code===code);
+  if (OB.data && OB.code===code && OB.data.price) return {price:OB.data.price, src:"호가 현재가", pos};
+  if (pos && pos.current) return {price:pos.current, src:"봇 마지막 확인가", pos};
+  if (CH.data && CH.data.code===code && CH.data.bars.length)
+    return {price:CH.data.bars[CH.data.bars.length-1].c, src:"최근 일봉 종가", pos};
+  if (plan && plan.limit_px) return {price:plan.limit_px, src:"진입 지정가", pos};
+  return {price:null, src:"기준가 없음", pos};
+}
+function updateObSel(){
+  const selPx = ORD.type === "limit" ? Number(($("ordPrice")||{}).value||0) : 0;
+  document.querySelectorAll("#obWrap .ob-row").forEach(x => {
+    x.classList.toggle("sel", !!selPx && Number(x.dataset.px) === selPx);
+  });
+}
+function updateOrderForm(){
+  $("ordCode").value = ORD.code || $("ordCode").value;
+  document.querySelectorAll("#ordSide button").forEach(b=>{
+    b.classList.toggle("on", b.dataset.side===ORD.side);
+    b.className = (b.dataset.side===ORD.side ? "on " : "") + b.dataset.side;
+  });
+  document.querySelectorAll("#ordType button").forEach(b=>{
+    b.classList.toggle("on", b.dataset.type===ORD.type);
+  });
+  $("ordPriceWrap").style.display = ORD.type==="limit" ? "flex" : "none";
+  $("ordSubmit").textContent = (ORD.side==="buy"?"매수":"매도") + "주문";
+  $("ordSubmit").className = "btn " + (ORD.side==="buy"?"buy":"sell");
+  $("ordMode").textContent = MODES[mode].label + " · " + (mode==="dry"?"모의 기록":(mode==="real"?"실전 주문":"실제 모의주문"));
+  const ref = orderRef();
+  $("ordRef").textContent = ref && ref.price ? won(ref.price)+" ("+ref.src+")" : "—";
+  const held = ref && ref.pos ? ref.pos.qty : 0;
+  $("ordHeld").textContent = ref && ref.pos ? held+"주" : "0주";
+  // 매도 탭에서는 보유 수량을 크고 분명하게 (칩 클릭·전량 버튼으로 바로 채우기)
+  const holdEl = $("ordHold"), allBtn = $("ordAll");
+  const sellPos = ORD.side === "sell" && ref && ref.pos;
+  if (holdEl){
+    holdEl.hidden = ORD.side !== "sell";
+    holdEl.classList.toggle("sell", !!sellPos);
+    holdEl.textContent = sellPos ? `보유 ${n(held)}주` : (ORD.side === "sell" ? "보유 0주" : "");
+    holdEl.title = sellPos ? `${ref.pos.name || ORD.code} 보유 ${n(held)}주 — 누르면 수량에 전량 입력`
+                           : "이 종목은 보유 수량이 없습니다";
+    holdEl.onclick = () => { if (sellPos){ $("ordQty").value = ref.pos.qty; updateOrderForm(); } };
+  }
+  if (allBtn){
+    allBtn.textContent = sellPos ? `전량 (${n(held)}주)` : "전량";
+    allBtn.classList.toggle("on", !!sellPos);
+  }
+  const qty = Number($("ordQty").value||0);
+  const price = ORD.type==="limit" ? Number($("ordPrice").value||0) : (ref?ref.price:0);
+  let estQty = qty;
+  if (!estQty){
+    const amt = Number($("ordAmount").value||0);
+    if (amt && price) estQty = Math.floor(amt/price);
+  }
+  $("ordEst").textContent = (price && estQty) ? won(price*estQty) : "—";
+  updateObSel();
+}
+
+/* ---------- 10호가 렌더 ---------- */
+function obRowHtml(x, side, maxQ, selPx){
+  const w = Math.max(2, Math.round((Number(x.qty)||0)/Math.max(1,maxQ)*100));
+  return `<div class="ob-row ${side}${selPx && Number(x.price)===selPx ? " sel" : ""}" data-side="${side}" data-px="${Number(x.price)||0}" data-lv="${x.level}" title="클릭하면 주문 단가에 입력됩니다 · ${n(x.price)}원">
+      <span class="ob-lv">${x.level}</span><span class="ob-px">${n(x.price)}</span>
+      <span class="ob-bars"><i style="width:${w}%"></i></span><span class="ob-qty">${n(x.qty)}</span></div>`;
+}
+function renderOrderbook(){
+  const hostA = $("obAsks"), hostB = $("obBids");
+  if (!hostA || !hostB) return;
+  const d = OB.data, code = (ORD.code||"").toUpperCase();
+  const nowName = $("obNowName"), nowPx = $("obNowPx"), nowChg = $("obNowChg");
+  const srcEl = $("obSrc"), askTot = $("obAskTot"), bidTot = $("obBidTot");
+  if (!d || OB.code !== code){
+    const msg = OB.err ? `호가를 불러오지 못했습니다.<br><b>${esc(OB.err)}</b>`
+                       : `종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.`;
+    hostA.innerHTML = `<div class="ob-empty">${msg}</div>`;
+    hostB.innerHTML = "";
+    if (nowName) nowName.textContent = "—";
+    if (nowPx) nowPx.textContent = "—";
+    if (nowChg){ nowChg.textContent = ""; nowChg.className = "ob-chg"; }
+    if (srcEl) srcEl.textContent = "종목을 클릭하거나 코드를 입력하세요";
+    if (askTot) askTot.textContent = ""; if (bidTot) bidTot.textContent = "";
+    return;
+  }
+  const asks = (d.asks||[]).slice().reverse();   // 매도 10호가 → 1호가
+  const bids = (d.bids||[]);                      // 매수 1호가 → 10호가
+  const maxQ = Math.max(1, ...(d.asks||[]).map(x=>Number(x.qty)||0), ...(d.bids||[]).map(x=>Number(x.qty)||0));
+  const selPx = ORD.type === "limit" ? Number($("ordPrice").value||0) : 0;
+  hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx)).join("");
+  hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx)).join("");
+  const nm = d.name || ((CH.data && CH.data.code===code) ? CH.data.name : "") || code;
+  if (nowName) nowName.textContent = nm;
+  if (nowPx) nowPx.textContent = d.price ? won(d.price) : "—";
+  if (nowChg){
+    const ch = d.change_pct;
+    nowChg.textContent = (ch==null||isNaN(ch)) ? "" : pct(ch);
+    nowChg.className = "ob-chg " + cls(ch);
+  }
+  if (srcEl){
+    let t = d.time ? String(d.time) : "";
+    if (t.length === 6) t = t.slice(0,2)+":"+t.slice(2,4)+":"+t.slice(4,6);
+    srcEl.textContent = (d.source_label || "호가") + (t ? " · " + t : "") + (d.note ? " · " + d.note : "");
+    srcEl.title = srcEl.textContent;
+  }
+  if (askTot) askTot.textContent = "합계 " + n(d.total_ask || 0) + "주";
+  if (bidTot) bidTot.textContent = "합계 " + n(d.total_bid || 0) + "주";
+  document.querySelectorAll("#obWrap .ob-row").forEach(el => {
+    el.onclick = () => {
+      const px = Number(el.dataset.px || 0);
+      if (!px) return;
+      ORD.type = "limit";                       // 시장가였어도 지정가로 전환
+      $("ordPrice").value = px;
+      updateOrderForm();
+      const ref = orderRef();
+      const heldTxt = ORD.side === "sell" ? ` · 보유 ${n(ref && ref.pos ? ref.pos.qty : 0)}주` : "";
+      toast(`${n(px)}원을 지정가로 넣었습니다${heldTxt}`);
+    };
+  });
+}
+let obSeq = 0;
+async function loadOrderbook(force){
+  const code = (ORD.code||"").trim().toUpperCase();
+  if (!/^[0-9A-Z]{6}$/.test(code)){ OB.code=""; OB.data=null; OB.err=""; renderOrderbook(); return; }
+  if (!force && OB.busy) return;
+  if (!force && OB.data && OB.code === code && Date.now() - OB.at < 3500) return;
+  OB.busy = true; const seq = ++obSeq;
+  try{
+    const r = await api(`/api/orderbook?code=${encodeURIComponent(code)}&mode=${mode}`);
+    if (seq !== obSeq) return;
+    OB.code = code; OB.data = r; OB.err = ""; OB.at = Date.now();
+  }catch(e){
+    if (seq !== obSeq) return;
+    OB.code = code; OB.data = null; OB.err = e.message; OB.at = Date.now();
+  }finally{
+    if (seq === obSeq){ OB.busy = false; renderOrderbook(); }
+  }
+}
+if ($("obRefresh")) $("obRefresh").onclick = () => { loadOrderbook(true); toast("호가를 새로 조회합니다."); };
+
+["ordQty","ordAmount","ordPrice"].forEach(id=>$(id).addEventListener("input", updateOrderForm));
+let obDebounce = null;
+$("ordCode").addEventListener("input", e=>{
+  ORD.code = e.target.value.trim().toUpperCase();
+  updateOrderForm();
+  renderOrderbook();
+  clearTimeout(obDebounce);
+  obDebounce = setTimeout(()=>loadOrderbook(true), 250);
+});
+document.querySelectorAll("#ordSide button").forEach(b=>{ b.onclick = ()=>{ ORD.side=b.dataset.side; updateOrderForm(); }; });
+document.querySelectorAll("#ordType button").forEach(b=>{ b.onclick = ()=>{ ORD.type=b.dataset.type; updateOrderForm(); }; });
+$("ordAll").onclick = ()=>{ const ref = orderRef(); if (ref&&ref.pos) { $("ordQty").value = ref.pos.qty; updateOrderForm(); toast(`보유 ${n(ref.pos.qty)}주를 수량에 넣었습니다.`); } else toast("보유 수량이 없습니다.", true); };
+
+$("ordSubmit").onclick = () => {
+  const code = ($("ordCode").value||"").trim().toUpperCase();
+  if (!/^[0-9A-Z]{6}$/.test(code)) { toast("종목코드 6자리를 넣어 주세요.", true); return; }
+  const side = ORD.side, type = ORD.type;
+  let qty = Number($("ordQty").value||0);
+  const amount = Number($("ordAmount").value||0);
+  const price = Number($("ordPrice").value||0);
+  const ref = orderRef();
+  const px = type==="limit" ? price : (ref?ref.price:0);
+  if (!qty && amount && px) qty = Math.floor(amount/px);
+  if (!qty) { toast("수량을 넣어 주세요 (금액으로 계산할 수 있습니다).", true); return; }
+  if (type==="limit" && !price) { toast("지정가를 넣어 주세요.", true); return; }
+  const amt = px ? px*qty : 0;
+  const nm = (CH.data && CH.data.code===code && CH.data.name) || code;
+  const summary = `<div class="sum">
+      <div class="r"><span>종목</span><span>${esc(nm)} (${esc(code)})</span></div>
+      <div class="r"><span>구분</span><span>${side==="buy"?"매수":"매도"} · ${type==="limit"?"지정가 "+won(price):"시장가"}</span></div>
+      <div class="r"><span>수량</span><span>${n(qty)}주</span></div>
+      <div class="r"><span>기준가</span><span>${px?won(px):"—"}</span></div>
+      <div class="r"><span>예상금액</span><span><b>${amt?won(amt):"—"}</b></span></div>
+    </div>`;
+  if (mode === "real"){
+    confirmReal("실전 주문 확인",
+      "<b style='color:#ffe1e4'>실전 계좌로 실제 주문이 나갑니다. 실제 자금으로 체결·정산됩니다.</b>" + summary,
+      "실전 주문 전송",
+      () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price, confirm_real:true}); });
+  } else if (mode === "live"){
+    ask("모의 매매 주문 확인",
+      "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b> 주문·체결은 실제로 일어납니다." + summary,
+      "주문 전송", () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price, confirm:"LIVE"}); }, "", "live");
+  } else {
+    ask("가상 연습 주문",
+      "실제 주문은 나가지 않고 <b>원장에 모의 체결만</b> 기록합니다." + summary,
+      "모의 기록", () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price}); }, "", "primary");
+  }
+};
+async function sendOrder(payload){
+  try{
+    const r = await api("/api/manual_order", {method:"POST", body:JSON.stringify(payload)});
+    toast(r.message || "처리했습니다.");
+    $("ordQty").value = ""; $("ordAmount").value = "";
+    await refresh();
+    if (CH.symbol) loadChart(CH.symbol, true);
+    loadOrderbook(true);
+  }catch(e){ toast(e.message, true); }
+}
+
+/* ---------- 차트 지표 (동적 목록 · localStorage) ---------- */
+const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, inds:null, series:{}, hoverVals:null};
+const IND_COLORS = ["#8b7cb4","#b79a52","#58a189","#bb8ba3","#b98b5e","#8f7bff","#5f9ea0","#c98a5a","#7f9cc7","#b06f8f","#a88a55","#6f9f7f"];
+const IND_TYPES = [
+  {v:"ma", label:"MA (단순이평)", mult:false},
+  {v:"ema", label:"EMA (지수이평)", mult:false},
+  {v:"vwma", label:"VWMA (거래량가중)", mult:false},
+  {v:"wma", label:"WMA (가중이평)", mult:false},
+  {v:"bb", label:"볼린저밴드 (BB)", mult:true},
+  {v:"env", label:"엔벨로프 (Envelope, %)", mult:true},
+  {v:"ichimoku", label:"일목균형표 (전환·기준선)", mult:false},
+  {v:"rsi", label:"RSI", mult:false},
+  {v:"tra", label:"거래대금 MA", mult:false}
+];
+function defaultInds(){
+  return [
+    {id:"bb0",   type:"bb",   period:10, mult:1, enabled:true, color:"#8b7cb4"},
+    {id:"ma1",   type:"ma",   period:5,  mult:1, enabled:true, color:"#b79a52"},
+    {id:"ma2",   type:"ma",   period:20, mult:1, enabled:true, color:"#58a189"},
+    {id:"ma3",   type:"ma",   period:60, mult:1, enabled:true, color:"#bb8ba3"},
+    {id:"vwma0", type:"vwma", period:50, mult:1, enabled:true, color:"#b98b5e"},
+    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#8f7bff"},
+    {id:"tra0",  type:"tra",  period:20, mult:1, enabled:true, color:"#b79a52"}
+  ];
+}
+function indTypeLabel(t){ const f = IND_TYPES.find(x=>x.v===t); return f ? f.label : t; }
+function indLabel(it){
+  const p = Number(it.period)||0, m = Number(it.mult)||1;
+  if (it.type === "bb") return `BB(${p},${m})`;
+  if (it.type === "env") return `ENV(${p},${m}%)`;
+  if (it.type === "ichimoku") return `일목(${p},${Math.max(2, Math.round(p*26/9))})`;
+  if (it.type === "tra") return `거래대금 MA${p}`;
+  if (it.type === "ma") return `MA ${p}`;
+  if (it.type === "ema") return `EMA ${p}`;
+  if (it.type === "vwma") return `VWMA(${p})`;
+  if (it.type === "wma") return `WMA ${p}`;
+  if (it.type === "rsi") return `RSI(${p})`;
+  return it.type;
+}
+function normalizeInd(it, i){
+  const t = (it && it.type) || "ma";
+  const f = IND_TYPES.find(x=>x.v===t) || IND_TYPES[0];
+  return {
+    id: String((it && it.id) || (t + "_" + Date.now() + "_" + i)),
+    type: f.v,
+    period: Math.max(1, Math.min(300, parseInt(it && it.period, 10) || 20)),
+    mult: Math.max(0.1, Math.min(50, parseFloat(it && it.mult) || (f.v === "env" ? 2 : 1))),
+    enabled: !it || it.enabled !== false,
+    color: (it && /^#[0-9a-fA-F]{6}$/.test(it.color || "")) ? it.color : IND_COLORS[i % IND_COLORS.length]
+  };
+}
+function loadInds(){
+  let arr = null;
+  try { arr = JSON.parse(localStorage.getItem("kisDashChartInds") || "null"); } catch(e){}
+  if (!Array.isArray(arr) || !arr.length) arr = defaultInds();
+  CH.inds = arr.map(normalizeInd);
+}
+function saveInds(){ localStorage.setItem("kisDashChartInds", JSON.stringify(CH.inds || [])); }
+function renderIndLegend(vals){
+  const host = $("indLegend"); if (!host) return;
+  const list = (CH.inds || []).filter(it => it.enabled);
+  if (!list.length){ host.innerHTML = `<span class="ind-empty">표시 중인 지표 없음 —  지표설정에서 추가·선택</span>`; return; }
+  host.innerHTML = list.map(it => {
+    const v = vals ? vals[it.id] : null;
+    return `<span class="ind-chip" data-ind="${esc(it.id)}" title="${esc(indTypeLabel(it.type))} · 클릭하면 끕니다"><i style="background:${it.color}"></i>${esc(indLabel(it))} <em>${v ? esc(v) : ""}</em></span>`;
+  }).join("");
+  host.querySelectorAll(".ind-chip").forEach(el => {
+    el.onclick = () => {
+      const it = (CH.inds || []).find(x => x.id === el.dataset.ind);
+      if (!it) return;
+      it.enabled = false; saveInds(); renderIndLegend(CH.hoverVals); drawChart();
+      toast(`${indLabel(it)} 표시를 껐습니다.  지표설정에서 다시 켤 수 있습니다.`);
+    };
+  });
+}
+function updateIndLegendVals(vals){
+  CH.hoverVals = vals;
+  document.querySelectorAll("#indLegend .ind-chip").forEach(el => {
+    const em = el.querySelector("em");
+    if (em) em.textContent = (vals && vals[el.dataset.ind]) ? vals[el.dataset.ind] : "";
+  });
+}
+
+/* ---------- 지표 계산 (클라이언트 · 임의 기간) ---------- */
+function _sma(arr, n){ const out = new Array(arr.length).fill(null); let s = 0; for (let i=0;i<arr.length;i++){ s += arr[i]; if (i>=n) s -= arr[i-n]; if (i>=n-1) out[i] = s/n; } return out; }
+function _ema(arr, n){ const out = new Array(arr.length).fill(null); const k = 2/(n+1); let prev = null; for (let i=0;i<arr.length;i++){ if (prev == null){ if (i === n-1){ let s = 0; for (let j=0;j<n;j++) s += arr[j]; prev = s/n; out[i] = prev; } } else { prev = arr[i]*k + prev*(1-k); out[i] = prev; } } return out; }
+function _wma(arr, n){ const out = new Array(arr.length).fill(null); const denom = n*(n+1)/2; for (let i=n-1;i<arr.length;i++){ let s = 0; for (let j=0;j<n;j++) s += arr[i-n+1+j]*(j+1); out[i] = s/denom; } return out; }
+function _vwma(closes, vols, n){ const out = new Array(closes.length).fill(null); let pv = 0, vv = 0; for (let i=0;i<closes.length;i++){ pv += closes[i]*vols[i]; vv += vols[i]; if (i>=n){ pv -= closes[i-n]*vols[i-n]; vv -= vols[i-n]; } if (i>=n-1 && vv>0) out[i] = pv/vv; } return out; }
+function _rsi(closes, n){ const out = new Array(closes.length).fill(null); if (closes.length <= n) return out; let g = 0, l = 0; for (let i=1;i<=n;i++){ const d = closes[i]-closes[i-1]; g += Math.max(d,0); l += Math.max(-d,0); } let ag = g/n, al = l/n; out[n] = al === 0 ? 100 : 100 - 100/(1+ag/al); for (let i=n+1;i<closes.length;i++){ const d = closes[i]-closes[i-1]; ag = (ag*(n-1)+Math.max(d,0))/n; al = (al*(n-1)+Math.max(-d,0))/n; out[i] = al === 0 ? 100 : 100 - 100/(1+ag/al); } return out; }
+function computeIndSeries(it, bars){
+  const closes = bars.map(b=>b.c), vols = bars.map(b=>b.v||0);
+  const n = Math.max(1, Math.min(300, Number(it.period)||1));
+  if (it.type === "ma") return {lines:[{arr:_sma(closes,n), color:it.color, width:1.2}]};
+  if (it.type === "ema") return {lines:[{arr:_ema(closes,n), color:it.color, width:1.2}]};
+  if (it.type === "vwma") return {lines:[{arr:_vwma(closes,vols,n), color:it.color, width:1.2}]};
+  if (it.type === "wma") return {lines:[{arr:_wma(closes,n), color:it.color, width:1.2}]};
+  if (it.type === "rsi") return {rsi:_rsi(closes,n), color:it.color};
+  if (it.type === "tra"){ const trs = bars.map(b=>b.t || b.c*b.v); return {tra:_sma(trs,n), color:it.color}; }
+  if (it.type === "bb"){
+    const mid = _sma(closes,n); const k = Number(it.mult)||2; const up = [], lo = [];
+    for (let i=0;i<closes.length;i++){
+      if (mid[i] == null){ up.push(null); lo.push(null); continue; }
+      let s = 0; for (let j=i-n+1;j<=i;j++){ const d = closes[j]-mid[i]; s += d*d; }
+      const sd = Math.sqrt(s/n); up.push(mid[i]+k*sd); lo.push(mid[i]-k*sd);
+    }
+    return {up, lo, mid, color:it.color};
+  }
+  if (it.type === "env"){
+    const mid = _sma(closes,n); const k = (Number(it.mult)||2)/100;
+    const up = mid.map(v=>v==null?null:v*(1+k)), lo = mid.map(v=>v==null?null:v*(1-k));
+    return {lines:[{arr:up,color:it.color,width:1.1,dash:[4,3]},{arr:lo,color:it.color,width:1.1,dash:[4,3]},{arr:mid,color:it.color,width:1.0,dash:[2,3]}], up, lo, mid};
+  }
+  if (it.type === "ichimoku"){
+    const midLine = p => { const out = new Array(bars.length).fill(null); for (let i=p-1;i<bars.length;i++){ let hi=-Infinity, lo=Infinity; for (let j=i-p+1;j<=i;j++){ if (bars[j].h>hi) hi=bars[j].h; if (bars[j].l<lo) lo=bars[j].l; } out[i]=(hi+lo)/2; } return out; };
+    const ten = midLine(n), base = midLine(Math.max(2, Math.round(n*26/9)));
+    return {lines:[{arr:ten,color:it.color,width:1.2},{arr:base,color:it.color,width:1.2,dash:[5,3]}], ten, base};
+  }
+  return {lines:[]};
+}
+function getIndSeries(it){
+  const bars = CH.data.bars;
+  const last = bars[bars.length-1] || {};
+  const key = [CH.symbol, CH.tf, bars.length, bars[0].d, last.d, it.id, it.type, it.period, it.mult].join("|");
+  if (!CH.series[key]) CH.series[key] = computeIndSeries(it, bars);
+  return CH.series[key];
+}
+function hexA(hex, a){
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(hex || "");
+  if (!m) return `rgba(139,124,180,${a})`;
+  const v = parseInt(m[1], 16);
+  return `rgba(${(v>>16)&255},${(v>>8)&255},${v&255},${a})`;
+}
+
+/* ---------- 차트 옵션 (라인 토글·하단 모드) ---------- */
+const IND_KEYS = {entry:"indEntry", cost:"indCost", trLine:"indTrLine"};
+function loadOpts(){
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem("kisDashChartOpts")||"null"); } catch(e){}
+  const def = {entry:true, cost:true, trLine:true, bottom:"value"};
+  o = Object.assign(def, o||{});
+  CH.opts = o;
+  Object.entries(IND_KEYS).forEach(([k,id])=>{ const el=$(id); if(el) el.checked = !!o[k]; });
+  if ($("bottomMode")) $("bottomMode").value = o.bottom || "value";
+  loadInds();
+  renderIndLegend();
+}
+function saveOpts(){
+  const o = CH.opts || {};
+  Object.entries(IND_KEYS).forEach(([k,id])=>{ const el=$(id); if(el) o[k]=el.checked; });
+  o.bottom = $("bottomMode") ? $("bottomMode").value : "value";
+  localStorage.setItem("kisDashChartOpts", JSON.stringify(o));
+  saveInds();
+  renderIndLegend(CH.hoverVals);
+  drawChart();
+}
+loadOpts();
+bindSegSelects();
+Object.values(IND_KEYS).forEach(id=>{ const el=$(id); if(el) el.onchange = saveOpts; });
+if ($("bottomMode")) $("bottomMode").onchange = saveOpts;
+
+/* ----------  지표설정 모달 (추가·삭제·기간·배수·색상) ---------- */
+function openIndCfg(){
+  const draft = JSON.parse(JSON.stringify(CH.inds || defaultInds()));
+  const typeOpts = sel => IND_TYPES.map(t => `<option value="${t.v}"${t.v===sel?" selected":""}>${esc(t.label)}</option>`).join("");
+  const addFormHtml = () => `<div class="indcfg-add">
+      <b>+ 지표 추가</b>
+      <select id="cfgAddType">${typeOpts("ma")}</select>
+      <label>기간 <input type="number" id="cfgAddPeriod" value="20" min="1" max="300"></label>
+      <label>배수/승수 <input type="number" id="cfgAddMult" value="2" step="0.1" min="0.1" max="50"></label>
+      <input type="color" id="cfgAddColor" value="#5f9ea0" title="색상">
+      <button type="button" class="btn primary xs" id="cfgAddBtn">+ 추가</button>
+    </div>`;
+  const listHtml = () => draft.map((it, i) => `<div class="indcfg-row" data-i="${i}">
+      <input type="checkbox" ${it.enabled ? "checked" : ""} data-f="enabled" title="표시">
+      <select data-f="type" title="종류">${typeOpts(it.type)}</select>
+      <label>기간 <input type="number" data-f="period" value="${it.period}" min="1" max="300"></label>
+      <label>배수 <input type="number" data-f="mult" value="${it.mult}" step="0.1" min="0.1" max="50"></label>
+      <input type="color" data-f="color" value="${it.color}" title="색상">
+      <button type="button" class="del" data-del="${i}" title="삭제">삭제</button>
+    </div>`).join("");
+  const bodyHtml = () => `<div class="modal ind-modal">
+      <div class="indcfg" id="cfgList">${listHtml()}</div>
+      <div id="cfgAddWrap">${addFormHtml()}</div>
+      <p style="color:#8b929b;font-size:10.5px;margin:5px 0 0">체크를 끄면 차트와 상단 범례에서 바로 숨겨집니다. 변경은 이 브라우저(localStorage)에 저장됩니다.</p>
+    </div>`;
+  const readDom = () => {
+    document.querySelectorAll("#cfgList .indcfg-row").forEach(row => {
+      const i = Number(row.dataset.i), it = draft[i]; if (!it) return;
+      const g = f => row.querySelector(`[data-f="${f}"]`);
+      it.enabled = g("enabled").checked;
+      it.type = g("type").value;
+      it.period = Math.max(1, Math.min(300, parseInt(g("period").value, 10) || it.period));
+      it.mult = Math.max(0.1, Math.min(50, parseFloat(g("mult").value) || it.mult));
+      it.color = g("color").value || it.color;
+    });
+  };
+  const rerender = () => {
+    const list = $("cfgList");
+    if (list) list.innerHTML = listHtml();
+    bind();
+  };
+  const bind = () => {
+    document.querySelectorAll("#cfgList .del").forEach(b => {
+      b.onclick = () => { readDom(); draft.splice(Number(b.dataset.del), 1); listHtml(); rerender(); };
+    });
+    const add = $("cfgAddBtn");
+    if (add) add.onclick = () => {
+      readDom();
+      const type = $("cfgAddType").value;
+      const period = Math.max(1, Math.min(300, parseInt($("cfgAddPeriod").value, 10) || 20));
+      const mult = Math.max(0.1, Math.min(50, parseFloat($("cfgAddMult").value) || (type==="env" ? 2 : 1)));
+      const color = $("cfgAddColor").value || IND_COLORS[draft.length % IND_COLORS.length];
+      draft.push({id: type + "_" + Date.now(), type, period, mult, enabled: true, color});
+      rerender();
+      toast(`${indTypeLabel(type)} (${period}) 지표를 추가했습니다.`);
+    };
+  };
+  CH._cfgRead = readDom;
+  ask("지표 설정",
+      "차트에 표시할 지표를 추가·삭제하고 기간·배수·색상을 바꿉니다. 추가한 지표는 상단 체크박스 줄에 기본 체크로 나타납니다.",
+      "적용",
+      () => {
+        readDom();
+        CH.inds = draft.map(normalizeInd);
+        saveInds();
+        renderIndLegend();
+        CH.series = {};
+        if (CH.symbol) loadChart(CH.symbol, true); else drawChart();
+      },
+      bodyHtml(), "primary");
+  bind();
+}
+if ($("btnIndCfg")) $("btnIndCfg").onclick = openIndCfg;
+
+function selectSymbol(code){
+  if (!code) return;
+  ORD.code = code;
+  $("ordCode").value = code;
+  loadChart(code, true);
+  updateOrderForm();
+  loadOrderbook(true);
+  const box = $("chartBox");
+  if (box.getBoundingClientRect().top < 0) box.scrollIntoView({behavior:"smooth", block:"center"});
+}
+async function loadChart(code, force){
+  try{
+    const days = 2500;
+    const r = await api(`/api/chart?code=${encodeURIComponent(code)}&mode=${mode}&days=${days}&tf=${CH.tf}`);
+    CH.data = r; CH.symbol = code; CH.view = null; CH.series = {}; CH.hoverVals = null;
+    { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
+    const chgHdr = r.bars.length > 1 && r.bars[r.bars.length-2].c
+        ? (r.bars[r.bars.length-1].c / r.bars[r.bars.length-2].c - 1) * 100 : 0;
+    $("chSym").innerHTML = esc(r.name||code) + limitUpBadge(chgHdr, true) + " ";
+    const tfName = {"1m":"1분봉","5m":"5분봉","15m":"15분봉","D":"일봉","W":"주봉","M":"월봉"}[CH.tf] || "일봉";
+    $("chMeta").textContent = `${code} · ${r.market||"—"} · ${tfName} ${r.bars.length}개 · 출처 ${r.source==="cache"?"로컬 캐시":(r.source==="cache(sqlite)"?"로컬 SQLite 수집본":(r.source==="mock"?"로컬 모의서버":"한투 모의투자"))}${r.fetched_at?" · "+r.fetched_at:""}${r.stale?" (갱신 실패, 이전 데이터)":""}`;
+    const last = r.bars[r.bars.length-1];
+    const prev = r.bars[r.bars.length-2] || last;
+    const chg = prev.c ? (last.c/prev.c-1)*100 : 0;
+    $("chPx").innerHTML = `<span class="${chg>0?"up":(chg<0?"down":"zero")}">${won(last.c)} (${pct(chg)})</span>`;
+    $("chSource").textContent = r.warn ? r.warn : "";
+    drawChart();
+    paintChartInfo(null);
+    updateOrderForm();                      // 좌측 종목 클릭 → 우측 호가 주문창 종목·현재가 동기화
+    renderPositions(state||{positions:[]});
+    loadInvestor(code);
+  }catch(e){
+    CH.data = null; CH.symbol = code;
+    $("chSym").textContent = code;
+    $("chMeta").textContent = "";
+    $("chPx").textContent = "";
+    { const ce = $("chartEmpty"); if (ce){ ce.hidden = false; ce.innerHTML = `차트를 열지 못했습니다.<br><b>${esc(e.message)}</b>`; } }
+    drawChart();
+    toast(e.message, true);
+  }
+}
+/* ---------- 차트 헤더 종목 검색 — 관심종목에 없어도 전체 KRX 종목을 이름으로 열기 ---------- */
+const CHS = {timer: null, seq: 0, items: [], sel: -1};
+function chCloseResults(){ const h = $("chResults"); if (h){ h.hidden = true; h.innerHTML = ""; } CHS.items = []; CHS.sel = -1; }
+function chPaint(items){
+  const h = $("chResults"); if (!h) return;
+  CHS.items = items || []; CHS.sel = -1;
+  if (!CHS.items.length){ h.innerHTML = `<div class="wl-empty">맞는 종목이 없습니다.</div>`; h.hidden = false; return; }
+  const have = new Set(((watchlist && watchlist.symbols) || []).map(s => s.code));
+  h.innerHTML = CHS.items.map((it, i) => `<div class="wl-item" data-i="${i}">
+      ${marketBadge(it.market)}<b>${esc(it.name || it.code)}</b><span class="cd">${esc(it.code)}</span>
+      <span class="add">${have.has(it.code) ? "관심종목" : "차트 열기"}</span></div>`).join("");
+  h.hidden = false;
+  h.querySelectorAll(".wl-item").forEach(el => { el.onclick = () => chOpen(CHS.items[Number(el.dataset.i)]); });
+}
+async function chSearch(q){
+  const seq = ++CHS.seq;
+  try{
+    const r = await api(`/api/symbol_search?q=${encodeURIComponent(q)}&limit=8`);
+    if (seq === CHS.seq) chPaint(r.items || []);
+  }catch(e){ if (seq === CHS.seq) chPaint([]); }
+}
+function chOpen(it){
+  if (!it || !it.code) return;
+  chCloseResults();
+  const q = $("chQuery"); if (q) q.value = `${it.name || ""} ${it.code}`.trim();
+  CH.view = null;
+  selectSymbol(it.code);
+}
+function chRun(){
+  const raw = (($("chQuery") || {}).value || "").trim();
+  if (!raw) return;
+  const m = /(\d{6}|[0-9A-Z]{6})/.exec(raw.toUpperCase());
+  if (m && raw.length <= 12){ chCloseResults(); CH.view = null; selectSymbol(m[1]); return; }
+  if (CHS.items.length) { chOpen(CHS.items[0]); return; }
+  chSearch(raw);
+}
+if ($("chLoad")) $("chLoad").onclick = chRun;
+if ($("chQuery")){
+  $("chQuery").addEventListener("input", () => {
+    const raw = ($("chQuery").value || "").trim();
+    clearTimeout(CHS.timer);
+    if (!raw){ chCloseResults(); return; }
+    if (/^[0-9A-Za-z]{6}$/.test(raw)){ chCloseResults(); return; }   // 코드 6자리는 Enter/열기로 바로
+    CHS.timer = setTimeout(() => chSearch(raw), 130);
+  });
+  $("chQuery").addEventListener("keydown", e => {
+    if (e.key === "Escape"){ chCloseResults(); return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp"){
+      if (!CHS.items.length) return;
+      e.preventDefault();
+      CHS.sel = (CHS.sel + (e.key === "ArrowDown" ? 1 : -1) + CHS.items.length) % CHS.items.length;
+      $("chResults").querySelectorAll(".wl-item").forEach((el, i) => el.classList.toggle("on", i === CHS.sel));
+      return;
+    }
+    if (e.key === "Enter"){ e.preventDefault(); if (CHS.sel >= 0 && CHS.items[CHS.sel]) chOpen(CHS.items[CHS.sel]); else chRun(); }
+  });
+  document.addEventListener("mousedown", ev => {
+    const box = document.querySelector(".ch-search");
+    if (box && !box.contains(ev.target)) chCloseResults();
+  });
+}
+$("chFit").onclick = () => { CH.view = CH.data && CH.data.bars ? {start: 0, count: CH.data.bars.length} : null; drawChart(); };
+document.querySelectorAll("#chTf button[data-tf]").forEach(b=>{
+  b.onclick = () => {
+    CH.tf = b.dataset.tf;
+    document.querySelectorAll("#chTf button[data-tf]").forEach(x=>x.classList.toggle("on", x.dataset.tf===CH.tf));
+    if (CH.symbol) loadChart(CH.symbol, true);
+  };
+});
+
+function signedQ(v){ if(v==null) return "—"; const x=Number(v); return (x>0?"+":"")+n(x)+"주"; }
+async function loadInvestor(code){
+  const box = $("chInv"); if(!box) return;
+  box.innerHTML = `<span style="color:#5f6875">수급 조회 중…</span>`;
+  try{
+    const r = await api(`/api/investor?code=${encodeURIComponent(code)}&days=20`);
+    const s5 = r.sum5 || {};
+    box.innerHTML = `외국인 5일 <b class="${cls(s5.foreign)}">${signedQ(s5.foreign)}</b> · `+
+      `기관 5일 <b class="${cls(s5.inst)}">${signedQ(s5.inst)}</b> `+
+      `<span style="color:#5f6875">(${r.source==="cache"?"캐시":(r.source==="mock"?"모의서버":"한투")}${r.stale?" · 갱신 실패":""})</span>`;
+  }catch(e){
+    box.innerHTML = `<span style="color:#5f6875">수급 없음 — ${esc(String(e.message).slice(0,70))}</span>`;
+  }
+}
+
+function px(v){ return (v==null||isNaN(v)) ? "—" : Number(v).toLocaleString("ko-KR"); }
+
+function drawChart(){
+  const cv = $("chart");
+  if (!cv) return;
+  const o = CH.opts || {}, d = CH.data;
+  const box = $("chartBox");
+  const W = Math.max(320, box.clientWidth - 12);
+  const H = Math.max(320, Math.round(box.clientHeight - 8));
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+  cv.style.width = W+"px"; cv.style.height = H+"px";
+  const g = cv.getContext("2d");
+  g.setTransform(dpr,0,0,dpr,0,0);
+  g.clearRect(0,0,W,H);
+  if (!d || !d.bars || !d.bars.length){
+    g.fillStyle = "#8b929b"; g.font = "13px sans-serif";
+    g.fillText("종목을 클릭하거나 코드를 넣어 차트를 여세요.", 20, 40);
+    return;
+  }
+  const allBars = d.bars, indFull = d.ind || {};
+  const total = allBars.length;
+  // 기본 = 화면 폭에 맞춰 220~260봉 · 휠/좌로 드래그로 수집된 전체 봉(최대 2,500봉 = 약 10년치)까지 확장
+  const plotW0 = Math.max(120, W - 4 - 78);
+  const defCount = Math.max(60, Math.min(total, Math.min(260, Math.max(200, Math.round(plotW0 / 4.2)))));
+  if (!CH.view) CH.view = {start: Math.max(0, total - defCount), count: defCount};
+  CH.view.count = Math.max(20, Math.min(total, Math.round(CH.view.count)));
+  CH.view.start = Math.max(0, Math.min(Math.round(CH.view.start), Math.max(0, total-CH.view.count)));
+  const vs = CH.view.start, vc = CH.view.count;
+  const bars = allBars.slice(vs, vs+vc);
+  const sl = $("chScroll");
+  if (sl){
+    sl.max = String(Math.max(0, total-vc));
+    if (document.activeElement !== sl) sl.value = String(vs);
+    $("chRange").textContent = `${vc}봉 표시 / 전체 ${total}봉`;
+  }
+  const ind = {};
+  Object.keys(indFull).forEach(k=>{ ind[k] = (indFull[k]||[]).slice(vs, vs+vc); });
+  const enabledInds = (CH.inds || []).filter(it => it.enabled);
+  const rsiInds = enabledInds.filter(it => it.type === "rsi");
+  const showRsi = rsiInds.length > 0;
+  const indData = {};
+  enabledInds.forEach(it => { indData[it.id] = getIndSeries(it); });
+  const slc = arr => (arr ? arr.slice(vs, vs+vc) : null);
+  const PL = 4, PR = 78, PT = 8, PB = 18;  const plotW = W - PL - PR;
+  // 캔버스 높이에 맞춰 3단(RSI·캔들·거래대금) 비율을 자동 조절
+  const gap = Math.max(4, Math.round(H * 0.018));
+  const rsiH = showRsi ? Math.max(34, Math.round(H * 0.13)) : 0;
+  const volH = Math.max(36, Math.round(H * 0.15));
+  const mainH = H - PT - PB - rsiH - volH - gap*(showRsi?3:2);
+  const panR = {x:PL, y:PT, w:plotW, h:rsiH};
+  const panM = {x:PL, y:PT + (showRsi?rsiH+gap:0), w:plotW, h:mainH};
+  const panV = {x:PL, y:panM.y + mainH + gap, w:plotW, h:volH};
+  const N = bars.length;
+  const slot = plotW / N;
+  // 봉 수가 많아 칸이 좁아지면 간격을 줄여 몸통 폭을 최대한 확보 (최소 2.6px · 최대 20px)
+  const bw = Math.max(2.6, Math.min(20, slot >= 4.5 ? slot*0.64 : slot*0.84));
+
+  const hi = Math.max(...bars.map(b=>b.h), ...(o.entry&&d.lines.entry?[d.lines.entry.price]:[]),
+                     ...(o.cost&&d.lines.avg?[d.lines.avg.price]:[]));
+  const lo = Math.min(...bars.map(b=>b.l), ...(o.cost&&d.lines.stop?[d.lines.stop.price]:[]));
+  const pad = (hi-lo)*0.06 || hi*0.02 || 1;
+  const yTop = hi + pad, yBot = Math.max(0, lo - pad);
+  const X = i => PL + slot*(i+0.5);
+  const Y = v => panM.y + panM.h - (v-yBot)/(yTop-yBot||1)*panM.h;
+
+  // ---- 배경/격자 (전략 가로선이 닿는 Y축 자리는 숫자를 비워 글자가 겹치지 않게)
+  g.fillStyle = "#111519";
+  [panR, panM, panV].forEach(p=>{ if(p.h>0) g.fillRect(p.x, p.y, p.w, p.h); });
+  g.strokeStyle = "#1e242c"; g.lineWidth = 1;
+  g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+  const guides = [];
+  const addGuide = (key, color, dash, kind) => {
+    const ln = d.lines && d.lines[key]; if (!ln || !ln.price) return;
+    guides.push({price: ln.price, color, dash, kind: kind || key, label: px(Math.round(ln.price))});
+  };
+  if (o.entry && d.lines.entry) addGuide("entry", "#7fa6d4", [5,4], "entry");
+  if (o.entry && d.lines.upper) addGuide("upper", "#8f9bb0", [2,3], "upper");
+  if (o.cost && d.lines.avg) addGuide("avg", "#86bfa8", [3,3], "avg");
+  if (o.cost && d.lines.stop) addGuide("stop", "#c8656f", [3,3], "stop");
+  if (o.cost) ["target1","target2","target3","target4"].forEach(k => addGuide(k, "#c9a86a", [2,4], "target"));
+  const lastClose0 = bars[N-1] ? bars[N-1].c : null;
+  const isNear = p => !!lastClose0 && Math.abs(p / lastClose0 - 1) <= 0.01;
+  const guideYs = guides.map(gv => Y(gv.price)).filter(y => y >= panM.y-1 && y <= panM.y+panM.h+1);
+  const gridN = 5;
+  for (let i=0;i<=gridN;i++){
+    const y = panM.y + panM.h*i/gridN;
+    g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke();
+    if (guideYs.some(gy => Math.abs(gy - y) < 9)) continue;
+    const v = yTop - (yTop-yBot)*i/gridN;
+    g.fillStyle = "#6f7885"; g.textAlign = "left";
+    g.fillText(px(Math.round(v)), panM.x+panM.w+6, y+4);
+  }
+
+  // ---- 볼린저
+  const line = (arr, color, width, dash) => {
+    g.save(); g.strokeStyle = color; g.lineWidth = width||1; g.globalAlpha = 0.65;
+    if (dash) g.setLineDash(dash);
+    g.beginPath();
+    let started = false;
+    arr.forEach((v,i)=>{
+      if (v==null || isNaN(v)) { started=false; return; }
+      const x=X(i), y=Y(v);
+      if (!started){ g.moveTo(x,y); started=true; } else g.lineTo(x,y);
+    });
+    g.stroke(); g.restore();
+  };
+  enabledInds.forEach(it => {
+    const s = indData[it.id];
+    if (!s || it.type === "rsi" || it.type === "tra") return;
+    if (it.type === "bb"){
+      const up = slc(s.up), lo = slc(s.lo);
+      if (!up || !lo) return;
+      g.save(); g.fillStyle = hexA(it.color, .06); g.beginPath();
+      let st = false;
+      up.forEach((v,i)=>{ if(v==null){ st=false; return; } const x=X(i), y=Y(v); if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y); });
+      for (let i=lo.length-1;i>=0;i--){ const v=lo[i]; if(v==null) continue; g.lineTo(X(i), Y(v)); }
+      g.closePath(); g.fill(); g.restore();
+      line(up, it.color, 1);
+      line(lo, it.color, 1);
+      return;
+    }
+    (s.lines || []).forEach(ln => line(slc(ln.arr), ln.color || it.color, 1, ln.dash));
+  });
+
+  // ---- 전략 가로선 + 우측 Y축 가격 (현재가 ±1% 이내면 색 강조 + 굵게 반짝임)
+  const lastClose = bars[N-1] ? bars[N-1].c : null;
+  const nearGuide = lastClose ? guides.some(gv => isNear(gv.price)) : false;
+  const blinkPhase = (Date.now() % 1100) / 1100;
+  const blinkA = nearGuide ? (0.62 + 0.38 * Math.abs(Math.sin(blinkPhase * Math.PI))) : 1;
+  const usedY = [];
+  const axisLabel = (price, color, dash, emphasize, withLine) => {
+    const y = Y(price);
+    if (y < panM.y-2 || y > panM.y+panM.h+2) return;
+    if (withLine){
+      g.save(); g.strokeStyle = color; g.lineWidth = 1; g.setLineDash(dash||[4,4]); g.globalAlpha = emphasize ? blinkA : 0.8;
+      g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
+    }
+    const ly = Math.round(y) + 4;
+    if (!emphasize && usedY.some(u => Math.abs(u - ly) < 12)) return;   // 글자가 겹치면 생략 (강조는 항상)
+    usedY.push(ly);
+    g.save();
+    g.font = (emphasize ? "600 " : "") + "11px ui-monospace,Menlo,monospace";
+    g.textAlign = "left";
+    g.globalAlpha = emphasize ? (0.55 + 0.45 * blinkA) : 0.92;
+    g.fillStyle = emphasize ? "#ffe6a8" : color;
+    g.fillText(px(Math.round(price)), panM.x+panM.w+6, ly);
+    g.restore();
+  };
+  guides.filter(gv => isNear(gv.price)).forEach(gv => axisLabel(gv.price, gv.color, gv.dash, true, true));
+  const baseGuides = guides.filter(gv => gv.kind !== "target");                 // 진입·평단·손절은 항상
+  const targetGuides = guides.filter(gv => gv.kind === "target")
+                             .sort((a, b) => Math.abs(a.price - (lastClose || 0)) - Math.abs(b.price - (lastClose || 0)))
+                             .slice(0, 1);                                     // 익절 목표는 가장 가까운 1개만
+  baseGuides.concat(targetGuides).filter(gv => !isNear(gv.price))
+    .forEach(gv => axisLabel(gv.price, gv.color, gv.dash, false, true));
+  guides.filter(gv => !isNear(gv.price) && !baseGuides.includes(gv) && !targetGuides.includes(gv)).forEach(gv => {
+    const y = Y(gv.price);
+    if (y < panM.y-2 || y > panM.y+panM.h+2) return;
+    g.save(); g.strokeStyle = gv.color; g.lineWidth = 1; g.setLineDash(gv.dash || [4,4]);
+    g.globalAlpha = 0.5; g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
+  });
+  if (nearGuide && !window.__guideBlinkT){
+    window.__guideBlinkT = setInterval(() => {
+      if (CH.data && CH.data.bars && CH.data.bars.length && page === "main") drawChart();
+    }, 480);
+  }
+
+  // ---- 캔들 (보조지표 선 뒤 레이어 · 양봉 #d46a74 / 음봉 #6691c4 · 몸통과 위아래 꼬리 또렷하게)
+  const bwp = Math.max(1, Math.round(bw));
+  bars.forEach((b,i)=>{
+    const up = b.c >= b.o;
+    const col = up ? "#d46a74" : "#6691c4";
+    const bx = Math.round(Math.round(X(i)) - bwp/2);
+    const wx = Math.round(bx + bwp/2) + 0.5;
+    const yH = Math.round(Y(b.h)), yL = Math.round(Y(b.l));
+    const yO = Math.round(Y(b.o)), yC = Math.round(Y(b.c));
+    const top = Math.min(yO,yC), bh = Math.max(1, Math.abs(yC-yO));
+    g.strokeStyle = col; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(wx, yH+0.5); g.lineTo(wx, yL+0.5); g.stroke();
+    g.fillStyle = col;
+    g.fillRect(bx, top, bwp, bh);
+  });
+
+  // ---- 타점 마커
+  const idxOf = dt => { const k = bars.findIndex(b=>b.d===dt); return k<0 ? null : k; };
+  const tri = (x, y, dir, color, size) => {
+    g.save(); g.fillStyle = color; g.beginPath();
+    if (dir > 0){ g.moveTo(x, y); g.lineTo(x-size, y+size*1.7); g.lineTo(x+size, y+size*1.7); }
+    else { g.moveTo(x, y); g.lineTo(x-size, y-size*1.7); g.lineTo(x+size, y-size*1.7); }
+    g.closePath(); g.fill(); g.restore();
+  };
+  (d.markers.buys||[]).forEach(m=>{
+    const i = idxOf(m.date); if (i==null) return;
+    const y = Y(bars[i].l) + 6;
+    tri(X(i), y, +1, "#58a189", 5.5);
+    g.fillStyle = "#58a189"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign="center";
+    if (slot > 9) g.fillText("매수", X(i), y+22);
+  });
+  (d.markers.sells||[]).forEach(m=>{
+    const i = idxOf(m.date); if (i==null) return;
+    const y = Y(bars[i].h) - 6;
+    tri(X(i), y, -1, "#b79a52", 5.5);
+    g.fillStyle = "#b79a52"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign="center";
+    if (slot > 9) g.fillText("매도", X(i), y-13);
+  });
+
+  // ---- 하단: 거래대금 / 거래량
+  const bottom = o.bottom === "volume" ? "volume" : "value";
+  const vals = bars.map(b=> bottom==="value" ? (b.t || b.c*b.v)/1e8 : b.v);
+  const maxV = Math.max(...vals, 1) * 1.12;
+  g.strokeStyle = "#1e242c";
+  g.beginPath(); g.moveTo(panV.x, panV.y); g.lineTo(panV.x+panV.w, panV.y); g.stroke();
+  g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
+  for (let i=0;i<3;i++){
+    const y = panV.y + panV.h*i/2;
+    if (i>0){ g.beginPath(); g.moveTo(panV.x,y); g.lineTo(panV.x+panV.w,y); g.stroke(); }
+    const v = maxV - maxV*i/2;
+    g.fillStyle = "#5f6d86";
+    g.fillText(bottom==="value" ? v.toFixed(0)+"억" : (v/1e4).toFixed(0)+"만", panV.x+panV.w+6, y+3);
+  }
+  const VY = v => panV.y + panV.h - (v/maxV)*panV.h;
+  bars.forEach((b,i)=>{
+    const up = b.c >= b.o;                       // 위 캔들과 같은 기준(양봉=붉은색, 음봉=파란색)
+    g.fillStyle = up ? "#d46a74" : "#6691c4";
+    const y = Math.round(VY(vals[i]));
+    g.fillRect(Math.round(Math.round(X(i)) - bwp/2), y, bwp, Math.max(1, Math.round(panV.y+panV.h-y)));
+  });
+  const vline = (arr, color, dash) => {
+    g.save(); g.strokeStyle = color; g.lineWidth = 1.2; if (dash) g.setLineDash(dash);
+    g.beginPath(); let st=false;
+    arr.forEach((v,i)=>{
+      if (v==null){ st=false; return; }
+      const vv = bottom==="value" ? v/1e8 : v;
+      const x=X(i), y=VY(vv);
+      if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y);
+    });
+    g.stroke(); g.restore();
+  };
+  if (bottom==="value"){
+    enabledInds.filter(it => it.type === "tra").forEach(it => {
+      const s = indData[it.id];
+      if (s && s.tra) vline(slc(s.tra), it.color, null);
+    });
+    if (o.trLine){
+      const lim = (d.params && d.params.min_avg_tr_value ? d.params.min_avg_tr_value : 1e10)/1e8;
+      if (lim < maxV){
+        const y = VY(lim);
+        g.save(); g.strokeStyle = "#d3d9e2"; g.setLineDash([5,4]); g.lineWidth = 1;
+        g.beginPath(); g.moveTo(panV.x, y); g.lineTo(panV.x+panV.w, y); g.stroke();
+        g.setLineDash([]); g.fillStyle = "#d3d9e2"; g.font="10.5px ui-monospace,Menlo,monospace";
+        g.textAlign="right"; const ly = (panV.y+panV.h - y < 18) ? y - 16 : y - 4;
+        g.fillText(px(lim)+"억 기준", panV.x+panV.w-3, ly);
+        g.restore();
+      }
+    }
+    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
+    g.fillText("거래대금", panV.x+4, panV.y+12);
+  } else {
+    if (enabledInds.some(it => it.type === "tra")) vline(_sma(bars.map(b=>b.v||0), 20), "#b79a52", null);
+    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
+    g.fillText("거래량", panV.x+4, panV.y+12);
+  }
+
+  // ---- RSI (13% 높이 · 체크된 RSI 지표들을 각자 기간·색으로)
+  if (showRsi){
+    const RY = v => panR.y + panR.h - (v/100)*panR.h;
+    g.fillStyle = "rgba(95,135,184,.06)"; g.fillRect(panR.x, RY(70), panR.w, RY(30)-RY(70));
+    [70,50,30].forEach(lv=>{
+      const y = RY(lv);
+      g.save(); g.strokeStyle = lv===50 ? "#1e242c" : "#3a2b3f";
+      if (lv!==50) g.setLineDash([3,3]);
+      g.beginPath(); g.moveTo(panR.x,y); g.lineTo(panR.x+panR.w,y); g.stroke(); g.restore();
+      g.fillStyle = "#6f7885"; g.font="9.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
+      g.fillText(String(lv), panR.x+panR.w+6, y+3);
+    });
+    rsiInds.forEach((it, k) => {
+      const s = indData[it.id]; if (!s) return;
+      const rr = slc(s.rsi) || [];
+      g.save(); g.strokeStyle = it.color; g.lineWidth = 1.1; g.beginPath();
+      let st = false;
+      rr.forEach((v,i)=>{
+        if (v==null){ st=false; return; }
+        const x=X(i), y=RY(v); if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y);
+      });
+      g.stroke(); g.restore();
+      const lastR = rr.filter(v=>v!=null).pop();
+      g.fillStyle = it.color; g.font="9.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
+      g.fillText(`RSI(${it.period})` + (lastR!=null ? " " + lastR.toFixed(1) : ""), panR.x+4 + k*86, panR.y+11);
+    });
+  }
+
+  // x축 날짜 (분봉이면 HH:MM)
+  g.fillStyle = "#5f6d86"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign="center";
+  const step = Math.max(1, Math.floor(N/8));
+  const fmtX = dt => dt.length >= 12 ? dt.slice(8,10)+":"+dt.slice(10,12)
+                                      : dt.slice(4,6)+"."+dt.slice(6,8);
+  for (let i=0;i<N;i+=step){
+    g.fillText(fmtX(bars[i].d), X(i), H-6);
+  }
+
+  // ---- 크로스헤어 (세로선 3패널 관통 + 가로선·가격표시)
+  if (CH.hover!=null && CH.hover>=0 && CH.hover<N){
+    const i = CH.hover, x = X(i), b = bars[i];
+    g.save(); g.strokeStyle = "rgba(220,230,250,.38)"; g.setLineDash([3,3]); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, showRsi ? panR.y : panM.y); g.lineTo(x, panV.y+panV.h); g.stroke();
+    if (CH.my != null && CH.my >= panM.y && CH.my <= panM.y+panM.h){
+      g.beginPath(); g.moveTo(panM.x, CH.my); g.lineTo(panM.x+panM.w, CH.my); g.stroke();
+      g.setLineDash([]);
+      const pv = yBot + (panM.y+panM.h-CH.my)/panM.h*(yTop-yBot);
+      // 우측 Y축 여백 안에 가격 + 등락률 텍스트만 (배경 박스 없음 · 캔들 영역 침범 0px)
+      const prevBar = (vs + i - 1 >= 0) ? allBars[vs + i - 1] : null;
+      const chgPct = (prevBar && prevBar.c) ? (pv / prevBar.c - 1) * 100 : null;
+      g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+      g.fillStyle = chgPct == null ? "#b9c4d1" : (chgPct >= 0 ? "#d4909c" : "#9db2c8");
+      g.fillText(px(Math.round(pv)), panM.x+panM.w+6, CH.my+2.5);
+      if (chgPct != null){
+        g.font = "10px ui-monospace,Menlo,monospace";
+        g.fillText(`${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%`, panM.x+panM.w+6, CH.my+13.5);
+      }
+    }
+    // x축 날짜 배지
+    const dlab = bars[i].d.length >= 12
+        ? bars[i].d.slice(0,4)+"-"+bars[i].d.slice(4,6)+"-"+bars[i].d.slice(6,8)+" "+bars[i].d.slice(8,10)+":"+bars[i].d.slice(10,12)
+        : bars[i].d.slice(0,4)+"-"+bars[i].d.slice(4,6)+"-"+bars[i].d.slice(6,8);
+    g.font = "11px ui-monospace,Menlo,monospace";
+    const dw = g.measureText(dlab).width + 14;
+    let dx0 = x - dw/2;
+    dx0 = Math.max(panM.x, Math.min(panM.x+panM.w-dw, dx0));
+    g.fillStyle = "#2a3644"; g.fillRect(dx0, panV.y+panV.h+2, dw, 18);
+    g.fillStyle = "#d3d9e2"; g.textAlign = "center";
+    g.fillText(dlab, dx0+dw/2, panV.y+panV.h+15);
+    g.setLineDash([]);
+    g.fillStyle = "#5f87b8"; g.beginPath(); g.arc(x, Y(b.c), 3, 0, Math.PI*2); g.fill();
+    g.restore();
+  }
+
+  // ---- 상단 범례에 현재(호버 중이면 그 봉, 아니면 마지막 봉) 지표값 표시
+  const vi = (CH.hover != null && CH.hover >= 0 && CH.hover < N) ? CH.hover : N - 1;
+  const valsNow = {};
+  enabledInds.forEach(it => {
+    const s = indData[it.id]; if (!s) return;
+    const gi = vs + vi;
+    if (it.type === "bb" || it.type === "env"){
+      const up = s.up ? s.up[gi] : null, lo = s.lo ? s.lo[gi] : null;
+      valsNow[it.id] = (up!=null || lo!=null) ? `상 ${up!=null ? n(Math.round(up)) : "—"} 하 ${lo!=null ? n(Math.round(lo)) : "—"}` : "";
+    } else if (it.type === "ichimoku"){
+      const t = s.ten[gi], b2 = s.base[gi];
+      valsNow[it.id] = (t!=null || b2!=null) ? `전 ${t!=null ? n(Math.round(t)) : "—"} 기 ${b2!=null ? n(Math.round(b2)) : "—"}` : "";
+    } else if (it.type === "rsi"){
+      const v = s.rsi[gi]; valsNow[it.id] = v!=null ? Number(v).toFixed(1) : "";
+    } else if (it.type === "tra"){
+      const v = s.tra ? s.tra[gi] : null; valsNow[it.id] = v!=null ? (v/1e8).toFixed(1)+"억" : "";
+    } else {
+      const ln = (s.lines||[])[0]; const v = ln && ln.arr ? ln.arr[gi] : null;
+      valsNow[it.id] = v!=null ? n(Math.round(v)) : "";
+    }
+  });
+  updateIndLegendVals(valsNow);
+}
+
+/* ---------- 크로스헤어 이벤트 ---------- */
+function chInfoBar(b, prev, tag){
+  if (!b) return "";
+  const chg = (prev && prev.c) ? (b.c/prev.c - 1) * 100 : null;
+  const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
+  const dd = b.d && b.d.length >= 12
+    ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}`
+    : `${(b.d||"").slice(0,4)}-${(b.d||"").slice(4,6)}-${(b.d||"").slice(6,8)}`;
+  const chgHtml = chg == null ? "" : ` <span class="${chg>=0?"up":"down"}">(${chg>=0?"+":""}${chg.toFixed(2)}%)</span>`;
+  return `<span class="dt">${esc(dd)}</span>${tag ? ` <span class="hint">${esc(tag)}</span>` : ""}` +
+    `<span class="k">시</span><span class="v">${px(b.o)}</span>` +
+    `<span class="k">고</span><span class="v">${px(b.h)}</span>` +
+    `<span class="k">저</span><span class="v">${px(b.l)}</span>` +
+    `<span class="k">종</span><span class="v">${px(b.c)}</span>${chgHtml}` +
+    `<span class="sep">·</span><span class="k">대금</span><span class="v">${eok(tv)}</span>` +
+    `<span class="sep">·</span><span class="k">거래량</span><span class="v">${px(b.v)}</span>`;
+}
+function paintChartInfo(idx){
+  const host = $("chHover"); if (!host) return;
+  const d = CH.data;
+  if (!d || !d.bars || !d.bars.length){
+    host.innerHTML = `<span class="hint">차트에 마우스를 올리면 그 봉의 시·고·저·종·등락률·거래대금·거래량이 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`;
+    return;
+  }
+  if (idx == null){                                  // 호버 없음 → 최근 봉 정보
+    const last = d.bars.length - 1;
+    host.innerHTML = chInfoBar(d.bars[last], d.bars[last-1], "최근 봉");
+    return;
+  }
+  host.innerHTML = chInfoBar(d.bars[idx], d.bars[idx-1], "");
+}
+function indTipHtml(idx){
+  const out = [];
+  (CH.inds || []).filter(it => it.enabled).forEach(it => {
+    const s = getIndSeries(it); if (!s) return;
+    const dot = `<i style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${it.color};margin-right:3px"></i>`;
+    const nm = `${dot}${esc(indLabel(it))}`;
+    if (it.type === "bb" || it.type === "env"){
+      const up = s.up ? s.up[idx] : null, lo = s.lo ? s.lo[idx] : null;
+      out.push(`<div class="r"><span>${nm}</span><span>${up!=null?px(Math.round(up)):"—"} / ${lo!=null?px(Math.round(lo)):"—"}</span></div>`);
+    } else if (it.type === "ichimoku"){
+      const t = s.ten[idx], b2 = s.base[idx];
+      out.push(`<div class="r"><span>${nm}</span><span>${t!=null?px(Math.round(t)):"—"} / ${b2!=null?px(Math.round(b2)):"—"}</span></div>`);
+    } else if (it.type === "rsi"){
+      const v = s.rsi[idx]; out.push(`<div class="r"><span>${nm}</span><span>${v!=null?Number(v).toFixed(1):"—"}</span></div>`);
+    } else if (it.type === "tra"){
+      const v = s.tra ? s.tra[idx] : null; out.push(`<div class="r"><span>${nm}</span><span>${v!=null?eok(v):"—"}</span></div>`);
+    } else {
+      const ln = (s.lines||[])[0]; const v = ln && ln.arr ? ln.arr[idx] : null;
+      out.push(`<div class="r"><span>${nm}</span><span>${v!=null?px(Math.round(v)):"—"}</span></div>`);
+    }
+  });
+  return out.join("");
+}
+(function bindChart(){
+  const cv = $("chart"), box = $("chartBox");
+  cv.addEventListener("wheel", ev=>{
+    if (!CH.data || !CH.data.bars || !CH.data.bars.length) return;
+    ev.preventDefault();
+    const total = CH.data.bars.length;
+    const v = CH.view || {start: 0, count: total};
+    if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)){        // 가로 커=좌우 이동
+      const slot = Math.max(2, (cv.clientWidth-82)/v.count);
+      const shift = Math.round((ev.deltaX>0?1:-1) * Math.max(1, Math.round(40/slot)));
+      CH.view = {start: Math.max(0, Math.min(Math.max(0,total-v.count), v.start+shift)), count: v.count};
+      drawChart(); return;
+    }
+    const factor = ev.deltaY > 0 ? 1.15 : 0.87;
+    const newCount = Math.max(20, Math.min(total, Math.round(v.count*factor)));
+    const rect = cv.getBoundingClientRect();
+    const rel = Math.min(1, Math.max(0, (ev.clientX-rect.left-4)/Math.max(1,(rect.width-82))));
+    const anchor = v.start + rel*v.count;
+    let start = Math.round(anchor - rel*newCount);
+    start = Math.max(0, Math.min(Math.max(0, total-newCount), start));
+    CH.view = {start, count: newCount};
+    drawChart();
+  }, {passive:false});
+  let drag = null;
+  cv.addEventListener("mousedown", ev=>{
+    if (!CH.data || ev.button !== 0) return;
+    if (!CH.view) CH.view = {start: 0, count: CH.data.bars.length};
+    drag = {x: ev.clientX, start: CH.view.start, count: CH.view.count, moved: false};
+    cv.style.cursor = "grabbing";
+    ev.preventDefault();
+  });
+  window.addEventListener("mousemove", ev=>{
+    if (!drag || !CH.view || !CH.data) return;
+    const total = CH.data.bars.length;
+    const rect = cv.getBoundingClientRect();
+    const plotW = Math.max(120, rect.width-82);
+    // 키움 영웅문과 동일: 클릭 + 좌우 드래그 = 기간 좌우 이동(과거 ↔ 최신 스크롤)
+    const slot = Math.max(2, plotW/drag.count);
+    const shift = Math.round(-(ev.clientX-drag.x)/slot);
+    if (Math.abs(ev.clientX-drag.x) > 2) drag.moved = true;
+    CH.view.count = drag.count;
+    CH.view.start = Math.max(0, Math.min(Math.max(0,total-drag.count), drag.start+shift));
+    drawChart();
+  });
+  window.addEventListener("mouseup", ()=>{ if(drag){ drag=null; cv.style.cursor="crosshair"; } });
+  cv.style.cursor = "crosshair";
+  const sl = $("chScroll");
+  if (sl) sl.addEventListener("input", ()=>{
+    if (!CH.view || !CH.data) return;
+    CH.view.start = Math.min(Number(sl.value), Math.max(0, CH.data.bars.length-CH.view.count));
+    drawChart();
+  });
+  cv.addEventListener("mousemove", ev=>{
+    const d = CH.data; if (!d || !d.bars || !d.bars.length) return;
+    const rect = cv.getBoundingClientRect();
+    const W = rect.width, PL = 4, PR = 78, plotW = W-PL-PR;
+    const v = CH.view || {start: 0, count: d.bars.length};
+    const slot = plotW/v.count;
+    const i = Math.floor((ev.clientX-rect.left-PL)/slot);
+    if (i<0 || i>=v.count){
+      if (CH.hover != null){ CH.hover=null; CH.my=null; paintChartInfo(null); drawChart(); }
+      return;
+    }
+    CH.hover = i;
+    CH.my = ev.clientY - rect.top;
+    paintChartInfo(v.start + i);
+    drawChart();
+  });
+  cv.addEventListener("mouseleave", ()=>{ CH.hover=null; CH.my=null; paintChartInfo(null); drawChart(); });
+  let rt=null;
+  window.addEventListener("resize", ()=>{ clearTimeout(rt); rt=setTimeout(drawChart, 120); });
+})();
+
+/* ---------- 관심종목 ---------- */
+let watchlist = null;
+async function loadWatchlist(){
+  try{
+    const r = await api("/api/watchlist");
+    watchlist = r;
+    const ws = $("wlSub");
+    if (ws) ws.textContent = `종목을 누르면 바로 추가됩니다 · 코드·시장 자동`;
+    renderLeft();
+  }catch(e){ if ($("wlSub")) $("wlSub").textContent = "관심종목을 불러오지 못했습니다"; toast(e.message, true); }
+}
+$("btnReloadWl").onclick = loadWatchlist;
+
+/* ---------- 종목 추가 — 이름 한 글자로 검색 → 클릭하면 즉시 추가 ---------- */
+const WLS = {timer: null, seq: 0, items: [], sel: -1, busy: false};
+function wlSearchOpen(open){
+  const box = $("wlSearch"); if (!box) return;
+  box.hidden = !open;
+  if (open){ const q = $("wlQuery"); if (q){ q.value = ""; q.focus(); } paintWlResults([], ""); }
+}
+function paintWlResults(items, q, msg){
+  const host = $("wlResults"); if (!host) return;
+  WLS.items = items || []; WLS.sel = -1;
+  if (msg){ host.innerHTML = `<div class="wl-empty">${esc(msg)}</div>`; return; }
+  if (!q){ host.innerHTML = `<div class="wl-empty">종목명을 한 글자만 쳐도 관련 종목이 바로 뜹니다.</div>`; return; }
+  if (!items.length){ host.innerHTML = `<div class="wl-empty">「${esc(q)}」와 맞는 종목이 없습니다.<br>종목명을 더 적어 보세요.</div>`; return; }
+  const have = new Set(((watchlist && watchlist.symbols) || []).map(s => s.code));
+  host.innerHTML = items.map((it, i) => `<div class="wl-item${i === 0 ? " on" : ""}" data-i="${i}" data-code="${esc(it.code)}">
+      ${marketBadge(it.market)}<b>${esc(it.name || it.code)}</b><span class="cd">${esc(it.code)}</span>
+      <span class="add${have.has(it.code) ? " have" : ""}">${have.has(it.code) ? "이미 있음" : "+ 추가"}</span>
+    </div>`).join("");
+  host.querySelectorAll(".wl-item").forEach(el => { el.onclick = () => addSearchedSymbol(WLS.items[Number(el.dataset.i)]); });
+}
+async function searchSymbols(q){
+  const seq = ++WLS.seq;
+  WLS.busy = true;
+  try{
+    const r = await api(`/api/symbol_search?q=${encodeURIComponent(q)}`);
+    if (seq !== WLS.seq) return;                     // 늦게 온 이전 검색 결과는 버린다
+    paintWlResults(r.items || [], q, (r.items || []).length ? "" : "");
+    if (($("wlResults") || {}).innerHTML === "" && r.hint) paintWlResults([], q, r.hint);
+  }catch(e){
+    if (seq === WLS.seq) paintWlResults([], q, "검색 실패: " + e.message);
+  }finally{ if (seq === WLS.seq) WLS.busy = false; }
+}
+function onWlQuery(){
+  const q = ($("wlQuery") || {}).value || "";
+  clearTimeout(WLS.timer);
+  const t = q.trim();
+  if (!t){ paintWlResults([], ""); return; }
+  WLS.timer = setTimeout(() => searchSymbols(t), 120);
+}
+async function addSearchedSymbol(it){
+  if (!it || !it.code) return;
+  try{
+    const r = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"add", code: it.code, name: it.name || "", market: it.market, strategy: it.strategy || "swing"})});
+    toast(r.message || `${it.name || it.code} 추가했습니다.`);
+    await loadWatchlist(); refresh();
+    const q = $("wlQuery"); if (q) q.value = "";
+    paintWlResults([], "");
+    if (q) q.focus();
+  }catch(e){ toast(e.message, true); }
+}
+if ($("btnAddSym")) $("btnAddSym").onclick = () => {
+  const box = $("wlSearch");
+  wlSearchOpen(box.hidden);
+};
+if ($("btnWlClose")) $("btnWlClose").onclick = () => wlSearchOpen(false);
+if ($("wlQuery")){
+  $("wlQuery").addEventListener("input", onWlQuery);
+  $("wlQuery").addEventListener("keydown", e => {
+    if (e.key === "Escape"){ wlSearchOpen(false); return; }
+    if (!WLS.items.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp"){
+      e.preventDefault();
+      WLS.sel = (WLS.sel + (e.key === "ArrowDown" ? 1 : -1) + WLS.items.length) % WLS.items.length;
+      const host = $("wlResults");
+      host.querySelectorAll(".wl-item").forEach((el, i) => el.classList.toggle("on", i === WLS.sel));
+      return;
+    }
+    if (e.key === "Enter"){ e.preventDefault(); addSearchedSymbol(WLS.items[WLS.sel < 0 ? 0 : WLS.sel]); }
+  });
+}
+/* 관심종목 파일 백업 · 불러오기 — 설정 탭으로 옴 */
+function watchlistExport(){
+  const a = document.createElement("a");
+  a.href = "/api/watchlist/export";
+  a.download = "watchlist_" + new Date().toISOString().slice(0,10).replace(/-/g,"") + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  toast("watchlist.json 을 내려받습니다.");
+}
+function watchlistImportFile(){
+  let inp = $("fileImport");
+  if (!inp){
+    inp = document.createElement("input");
+    inp.type = "file"; inp.id = "fileImport"; inp.accept = ".json,application/json"; inp.style.display = "none";
+    document.body.appendChild(inp);
+    inp.onchange = watchlistImportChange;
+  }
+  inp.click();
+}
+async function watchlistImportChange(e){
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); }
+  catch(err){ toast("JSON 파일을 읽지 못했습니다: " + err.message, true); return; }
+  const syms = Array.isArray(data) ? data : (data.symbols || data.watchlist || []);
+  if (!syms.length){ toast("가져올 종목(symbols)이 없습니다.", true); return; }
+  ask("관심종목 가져오기",
+    `<b>${esc(f.name)}</b> · ${syms.length}개 종목<br>` +
+    `<span style='color:#8b929b;font-size:12.5px'>같은 코드는 건너뜁니다. 기존 목록에 합칠지, 통째로 바꿀지 골라 주세요.</span>`,
+    "합치기(추가)", async () => {
+      try{
+        const r = await api("/api/watchlist/import", {method:"POST", body:JSON.stringify({data, mode:"merge"})});
+        toast(r.message); await loadWatchlist(); refresh();
+      }catch(err){ toast(err.message, true); return false; }
+    },
+    `<label style="display:flex;align-items:center;gap:8px;color:#c2c8d1;font-size:12.5px;margin-bottom:6px">
+       <input type="checkbox" id="impReplace">기존 목록을 지우고 이 파일로 바꾸기</label>`, "primary");
+  setTimeout(()=>{
+    const cb = $("impReplace");
+    if (cb) cb.onchange = () => {
+      if (!cb.checked) return;
+      ask("목록 바꾸기", `기존 관심종목을 모두 지우고 <b>${syms.length}개</b> 로 바꿉니다. 계속할까요?`, "바꾸기", async () => {
+        try{
+          const r = await api("/api/watchlist/import", {method:"POST", body:JSON.stringify({data, mode:"replace"})});
+          toast(r.message); await loadWatchlist(); refresh();
+        }catch(err){ toast(err.message, true); return false; }
+      }, "", "danger");
+    };
+  }, 40);
+}
+
+/* ---------- 제어 ---------- */
+async function control(action, extra){
+  try{
+    const r = await api("/api/control", {method:"POST", body:JSON.stringify(Object.assign({action}, extra||{}))});
+    toast(r.message || "완료했습니다.");
+    refresh();
+  }catch(e){ toast(e.message, true); }
+}
+$("btnStart").onclick = () => {
+  if (mode === "real"){
+    confirmReal("실전 자동매매 시작",
+      "<b>실전 계좌에서 자동매매를 시작합니다. 실제 자금이 주문됩니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전투자 키(KIS_REAL_*)로 매수·매도 주문이 나갑니다. 계속하시겠습니까?</span>",
+      "실전 시작", () => { control("start_real", {confirm_real:true}); });
+    return;
+  }
+  if (mode === "live"){
+    ask("모의 매매 시작",
+      "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b><br>실전 계좌는 구조적으로 호출할 수 없지만, 주문·체결은 실제로 일어납니다.",
+      "시작", () => {
+        const v = ($("liveConfirm")||{}).value || "";
+        if (v.trim().toUpperCase() !== "LIVE"){ toast("'LIVE'를 정확히 입력해 주세요.", true); return false; }
+        control("start_live", {confirm:"LIVE"});
+      },
+      `<label style="display:block;color:#8b929b;font-size:12.5px;margin-bottom:6px">계속하려면 <b>LIVE</b>를 입력하세요</label>
+       <input type="text" id="liveConfirm" placeholder="LIVE" autocomplete="off">`, "live");
+    return;
+  }
+  ask("가상 연습 시작",
+    "실제 주문을 내지 않고 <b>신호·시뮬레이션만</b> 기록합니다.<br>장 마감(15:30)까지 30초마다 점검합니다.",
+    "시작", () => { control("start_dry"); }, "", "primary");
+};
+$("btnStop").onclick = () => ask("봇 중지",
+  "실행 중인 봇을 중지합니다.<br><span style='color:#8b929b;font-size:12.5px'>진행 중이던 한 번의 점검은 끝나지 않을 수 있습니다. 기록은 그때까지 남습니다.</span>",
+  "중지", () => { control("stop"); }, "", "danger");
+$("btnOnce").onclick = () => {
+  const run = () => control("once", mode === "real" ? {mode, confirm_real:true} : {mode});
+  if (mode === "real"){
+    confirmReal("실전 1회 점검",
+      "<b>실전 계좌로 1회 점검·주문을 실행합니다. 실제 자금이 주문됩니다.</b> 계속하시겠습니까?",
+      "실전 점검 실행", run);
+    return;
+  }
+  ask("1회 즉시 점검",
+    `지금 한 번만 점검합니다 (<b>--once</b>, ${MODES[mode].label}).<br>장 시간이 아니면 계획만 계산하고 주문은 하지 않습니다.`,
+    "점검 시작", run, "", "primary");
+};
+$("btnLogRefresh").onclick = refresh;
+$("btnKill").onclick = () => ask("긴급 정지 (킬스위치)",
+  "<b>킬스위치를 켜고 실행 중인 봇을 즉시 멈춥니다.</b><br>"+
+  "<span style='color:#8b929b;font-size:12.5px'>이미 낸 주문과 보유 종목은 그대로 남습니다. "+
+  "다시 매매하려면 [킬스위치 재개] 후 [시작]을 눌러 주세요.</span>",
+  "긴급 정지", () => { control("kill"); }, "", "danger");
+$("btnResume").onclick = () => ask("킬스위치 재개",
+  "신규 매수를 다시 허용합니다. 봇은 별도로 [시작]을 눌러야 돌아갑니다.",
+  "재개", () => { control("resume"); }, "", "primary");
+
+/* ---------- 가운데 하단 서브탭 (보유종목 / 종목별 실현손익 / 체결내역) ---------- */
+let midTab = "period";
+function showMidTab(rt){
+  midTab = rt;
+  document.querySelectorAll("#midTabs button").forEach(b => b.classList.toggle("on", b.dataset.rt === rt));
+  document.querySelectorAll(".dock-body").forEach(el => { el.hidden = (el.dataset.rt !== rt); });
+  if (rt === "period") paintBucketList("retList", "retListHead", RET.period, RET.data);
+  if (rt === "pos") renderPositions(state || {positions: []});
+  if (rt === "pnl") renderSymbolPnl(state || {});
+  if (rt === "fl") renderFills(state || {});
+}
+document.querySelectorAll("#midTabs button").forEach(b => { b.onclick = () => showMidTab(b.dataset.rt); });
+
+/* ---------- 페이지 안 소탭 (전략 상세 / 설정 세부) ---------- */
+const PAGE_SUBS = {
+  strategy: {rule: ["rulePanel"], strat: ["stratPanel"], structure: ["structurePanel"]},
+  settings: {keys: ["keysPanel"], collect: ["collectPanel"], money: ["setPanel"]}
+};
+function showPageSub(pg, key){
+  const map = PAGE_SUBS[pg]; if (!map) return;
+  if (!map[key]) key = Object.keys(map)[0];
+  Object.keys(map).forEach(k => (map[k] || []).forEach(id => { const el = $(id); if (el) el.hidden = (k !== key); }));
+  document.querySelectorAll(`.pgsubtabs[data-page="${pg}"] button`).forEach(b => b.classList.toggle("on", b.dataset.sub === key));
+  try { localStorage.setItem("kisDashSub_" + pg, key); } catch(e){}
+  // 숨겨진 상태에서 그려진 캔버스는 폭이 0이므로, 보이는 순간 다시 그립니다.
+  if (pg === "strategy" && key === "rule" && typeof drawPrevChart === "function"){
+    requestAnimationFrame(() => { try { drawPrevChart(); } catch(e){} });
+  }
+  if (pg === "strategy" && key === "structure" && typeof renderStructureEditor === "function"){
+    if (!structDraft) structDraft = {groups: stratGroups().map(g => ({id: g.id, label: g.label})),
+                                     list: strategiesPayload(), side: "buy", mode: "empty", copyFrom: ""};
+    renderStructureEditor();
+  }
+}
+document.querySelectorAll(".pgsubtabs").forEach(bar => {
+  bar.querySelectorAll("button[data-sub]").forEach(b => { b.onclick = () => showPageSub(bar.dataset.page, b.dataset.sub); });
+});
+function restorePageSub(pg){ showPageSub(pg, localStorage.getItem("kisDashSub_" + pg) || Object.keys(PAGE_SUBS[pg] || {a:1})[0]); }
+
+/* ---------- 페이지 탭 ---------- */
+let page = localStorage.getItem("kisDashPage") || "main";
+if (!["main", "strategy", "settings"].includes(page)) page = "main";
+function showPage(p){
+  page = p; localStorage.setItem("kisDashPage", p);
+  document.querySelectorAll("#pagetabs button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
+  document.querySelectorAll("#rail button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
+  document.querySelectorAll(".page").forEach(el=>{ el.hidden = (el.id !== "page-"+p); });
+  if (p === "strategy"){ renderStrategyPage(); restorePageSub("strategy"); }
+  if (p === "settings"){ renderSettingsPage(); restorePageSub("settings"); }
+  if (p === "perf") loadPerformance(perfPeriod);
+  if (p === "main"){ drawChart(); drawReturns(); }
+}
+document.querySelectorAll("#pagetabs button").forEach(b=>{ b.onclick = ()=> showPage(b.dataset.page); });
+document.querySelectorAll("#rail button").forEach(b=>{ b.onclick = ()=> showPage(b.dataset.page); });
+
+/* ---------- 지수 배지 (상단에서는 걷어냄 · 지수 필터는 전략 탭에서 그대로 동작) ---------- */
+function renderIndices(s){
+  if (!$("idxbar")) return;
+  const idx = s.indices || {};
+  const one = (mk) => {
+    const d = idx[mk];
+    if (!d || d.error || d.last == null) return `<span class="idx na">${mk} 지수 · 조회 전</span>`;
+    const up = Number(d.change_pct) > 0;
+    const above = !!d.above_ma20;
+    return `<span class="idx"><b>${mk}</b> ${n(d.last,2)}
+      <span class="${cls(d.change_pct)}">${up?'▲':'▼'} ${pct(d.change_pct)}</span>
+      <span class="s">20일선 ${above?'위':'아래'}</span></span>`;
+  };
+  $("idxbar").innerHTML = one("KOSPI") + one("KOSDAQ");
+}
+
+/* ---------- 설정/전략 폼 도구 ---------- */
+function fld(k, label, val, unit, scale, type){
+  const v = (scale && scale !== 1 && val != null) ? (val/scale) : val;
+  return `<div class="f2"><label title="${label}">${label}${unit?` <span class="u">${unit}</span>`:""}</label>
+    <input type="${type||'number'}" data-k="${k}" data-scale="${scale||1}" ${type==='text'?'data-text="1"':''} step="any" value="${v==null?'':v}"></div>`;
+}
+function chk(k, label, on){
+  return `<label class="chk"><input type="checkbox" data-k="${k}" data-bool="1" ${on?"checked":""}> ${label}</label>`;
+}
+function collectFields(root){
+  const out = {};
+  root.querySelectorAll("[data-k]").forEach(el=>{
+    const k = el.dataset.k;
+    if (k.indexOf("ladder_") === 0 || k.indexOf("trail_") === 0) return;
+    if (el.dataset.bool) { out[k] = el.checked; return; }
+    const raw = (el.value||"").trim();
+    if (raw === "") return;
+    if (el.dataset.text) { out[k] = raw; return; }
+    const scale = Number(el.dataset.scale||1);
+    out[k] = Number(raw) * scale;
+  });
+  return out;
+}
+function ladderHtml(arr, pfx){
+  const rows = (arr||[]).concat([[0,0],[0,0],[0,0],[0,0]]).slice(0,4).map((r,i)=>`
+    ${fld(pfx+'ladder_p'+i, (i+1)+"단계 목표", r[0], "%", 1)}
+    ${fld(pfx+'ladder_f'+i, (i+1)+"단계 비중", r[1], "%", 1)}`).join("");
+  return `<div class="subgrp">익절 래더 4단계</div><div class="sgrid">${rows}</div>`;
+}
+function collectLadder(root, pfx){
+  const L = [];
+  for (let i=0;i<4;i++){
+    const p = root.querySelector(`[data-k="${pfx}ladder_p${i}"]`);
+    const f = root.querySelector(`[data-k="${pfx}ladder_f${i}"]`);
+    L.push([Number(p&&p.value||0), Number(f&&f.value||0)]);
+  }
+  return L;
+}
+function trailHtml(tr){
+  tr = tr || {};
+  return `<div class="subgrp">고점 트레일링 (종가 판정)</div><div class="sgrid">
+    ${fld('trail_zone_low_pct','트레일링 시작 수익률', tr.zone_low_pct, "%", 1)}
+    ${fld('trail_drop_low_pct','구간 A －하락폭', tr.drop_low_pct, "%", 1)}
+    ${fld('trail_zone_high_pct','구간 경계 수익률', tr.zone_high_pct, "%", 1)}
+    ${fld('trail_drop_high_pct','구간 B －하락폭', tr.drop_high_pct, "%", 1)}
+  </div>`;
+}
+function collectTrail(root){
+  const g = k => { const el = root.querySelector(`[data-k="${k}"]`); return el ? Number(el.value) : null; };
+  return {zone_low_pct: g('trail_zone_low_pct'), drop_low_pct: g('trail_drop_low_pct'),
+          zone_high_pct: g('trail_zone_high_pct'), drop_high_pct: g('trail_drop_high_pct')};
+}
+
+/* ---------- 설정 탭 ---------- */
+function renderSettingsPage(){
+  if (!state) return;
+  const st = state.settings || {};
+  $("settingsForm").innerHTML = `
+  <div class="gbgrid caps">
+    <div class="gbox">
+      <div class="grp">모든 전략 합산 전체 상한 <span class="gsub">(안전장치 · 계좌 전체 기준)</span></div>
+      <div class="sgrid">
+        ${fld('daily_loss_limit_krw','계좌 전체 일일 최대손실 한도 (0=제한 없음)', st.daily_loss_limit_krw, "원", 1)}
+        ${fld('budget_total','전체 총 매수 금액 한도 (0=무제한)', st.budget_total, "원", 1)}
+        ${fld('max_daily_buys','전체 일일 최대 매수 횟수 (0=무제한)', st.max_daily_buys, "회", 1)}
+        ${fld('max_positions','전체 최대 보유종목 수', st.max_positions, "종목", 1)}
+        ${fld('max_consecutive_losses','연속 손실 제한 (0=사용 안 함)', st.max_consecutive_losses, "회", 1)}
+      </div>
+      <div class="setnote">모든 전략을 <b>합쳐서</b> 계산하는 상한입니다. 이 선을 넘으면 그날 신규 매수를 멈춥니다.</div>
+    </div>
+    <div class="gbox">
+      <div class="grp">전략 개별 미설정 시 일괄 기본값</div>
+      <div class="sgrid">
+        ${fld('budget_per_entry','기본 1회 진입금액', st.budget_per_entry, "원", 1)}
+        ${fld('virtual_cash','DRY 가상예수금', st.virtual_cash, "원", 1)}
+        ${fld('poll_seconds','감시 간격', st.poll_seconds, "초", 1)}
+      </div>
+      <div class="setnote">전략 탭에서 전략별 값을 넣으면 그 값이 우선하고, 비어 있거나 <b>0</b> 이면 여기 기본값을 따릅니다.</div>
+    </div>
+  </div>`;
+  paintCollectScheduleForm();
+  loadCollectStatus();
+}
+$("btnSaveSettings").onclick = async () => {
+  const form = $("settingsForm");
+  const patch = collectFields(form);
+  // 익절·손절·청산 UI는 전략 탭으로 옮겼으니, 값이 화면에 없으면 기존 설정을 건드리지 않습니다.
+  if (form.querySelector('[data-k="ladder_p0"]')) patch.ladder = collectLadder(form, "");
+  if (form.querySelector('[data-k="trail_zone_low_pct"]')) patch.trail = collectTrail(form);
+  try{
+    const r = await api("/api/settings", {method:"POST", body:JSON.stringify({settings: patch})});
+    toast(r.message || "저장했습니다."); $("setMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
+    refresh(); renderSettingsPage();
+  }catch(e){ toast(e.message, true); $("setMsg").textContent = "저장 실패"; }
+};
+$("btnReloadSettings").onclick = () => { refresh(); renderSettingsPage(); toast("최신 값으로 되돌렸습니다."); };
+
+/* ----------  설정: 계좌 API 키 (원문은 서버가 내려주지 않고 상태만 표시) ---------- */
+const KEY_FIELDS = [
+  ["paper","app_key","keyPaperAppKey","stPaperAppKey"],
+  ["paper","app_secret","keyPaperAppSecret","stPaperAppSecret"],
+  ["paper","account","keyPaperAccount","stPaperAccount"],
+  ["real","app_key","keyRealAppKey","stRealAppKey"],
+  ["real","app_secret","keyRealAppSecret","stRealAppSecret"],
+  ["real","account","keyRealAccount","stRealAccount"]
+];
+function paintKeys(k, fileLabel){
+  if (!k) return;
+  KEY_FIELDS.forEach(([kd, field, inputId, stId]) => {
+    const r = (k[kd] || {})[field];
+    const txt = typeof r === "string" ? r : ((r && r.registered) ? "등록됨" : "미등록");
+    const el = $(stId);
+    if (el){
+      el.textContent = txt;
+      el.className = "key-status" + (txt === "미등록" ? " none" : "");
+    }
+    const inp = $(inputId);
+    if (inp){
+      inp.placeholder = (txt === "미등록") ? (field === "account" ? "예: 계좌번호 8-2자리" : "새 값 입력") : txt + " — 바꾸려면 새 값 입력";
+      inp.value = "";
+    }
+  });
+  const sub = $("keysFileSub");
+  if (sub) sub.textContent = (fileLabel ? fileLabel + " · " : "") + "값은 화면에 표시되지 않습니다";
+}
+async function loadKeys(){
+  try{
+    const r = await api("/api/keys");
+    paintKeys(r.keys, (r.file || ".kis_keys.json") + (r.exists ? "저장됨" : "없음"));
+  }catch(e){ const m = $("keysMsg"); if (m) m.textContent = "키 상태를 불러오지 못했습니다: " + e.message; }
+}
+if ($("btnReloadKeys")) $("btnReloadKeys").onclick = loadKeys;
+if ($("btnSaveKeys")) $("btnSaveKeys").onclick = async () => {
+  const body = {};
+  KEY_FIELDS.forEach(([kind, field, inputId]) => {
+    const el = $(inputId); if (!el) return;
+    const v = (el.value || "").trim();
+    if (!v) return;
+    (body[kind] = body[kind] || {})[field] = v;
+    el.value = "";
+  });
+  if (!Object.keys(body).length){ toast("저장할 새 키 값이 없습니다. 빈 칸은 그대로 둡니다.", true); return; }
+  try{
+    const r = await api("/api/keys", {method:"POST", body:JSON.stringify(body)});
+    toast(r.message || "키를 저장했습니다.");
+    if ($("keysMsg")) $("keysMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR") + " (값은 화면에 남지 않습니다)";
+    paintKeys(r.keys, ".kis_keys.json 저장됨");
+    refresh();
+  }catch(e){ toast(e.message, true); if ($("keysMsg")) $("keysMsg").textContent = "저장 실패: " + e.message; }
+};
+
+/* ---------- 전략 탭 ---------- */
+let stratDraft = null;
+let stratFocusId = null;   // 메인 카드 [수정]으로 들어올 때 강조할 전략
+function segField(k, label, opts, cur){
+  const v = String(cur == null ? "" : cur);
+  return `<div class="f2"><label>${label}</label>
+    <div class="seg mini" data-seg="${k}">${opts.map(([val, txt]) => `<button data-v="${esc(val)}" class="${v === val ? "on" : ""}">${txt}</button>`).join("")}</div>
+    <input type="hidden" data-k="${k}" data-text="1" value="${esc(v)}"></div>`;
+}
+function bindSegFields(root){
+  root.querySelectorAll(".seg[data-seg]").forEach(seg => {
+    const inp = root.querySelector(`input[data-k="${seg.dataset.seg}"]`);
+    seg.querySelectorAll("button").forEach(b => {
+      b.onclick = () => {
+        if (inp) inp.value = b.dataset.v;
+        seg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+        if (seg.dataset.seg === "p_order_type" || seg.dataset.seg === "p_split_unit" || seg.dataset.seg === "p_split_dir") {}
+      };
+    });
+  });
+}
+function stratHead(st, side){
+  const on = st.enabled !== false;
+  return `<div class="strat-head">
+    <input class="nm" data-k="name" data-text="1" value="${esc(st.name || st.id)}" maxlength="30" title="전략 이름">
+    <span class="badge ${side === "sell" ? "info" : "bad"}">${side === "sell" ? "매도" : "매수"}</span>
+    <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "봇 적용 중" : "준비 중"}</span>
+    <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
+    <span class="grow"></span>
+    <span class="sub">그룹·복제·삭제는 [전략 구조 편집]</span>
+  </div>`;
+}
+/* 매수 설정 카드 — 자금·횟수·운영시간·호가·멀티 */
+function stratBuyCard(st){
+  const p = st.params || {};
+  return `<div class="strat-card" data-id="${esc(st.id)}" data-side="buy" data-group="${esc(stratGroupOf(st))}" data-supported="${st.supported ? 1 : 0}">
+    ${stratHead(st, "buy")}
+    <div class="strat-body one">
+      <div class="gbox">
+        <div class="grp">자금 · 횟수 · 운영시간</div>
+        <div class="sgrid">
+          ${fld('budget_per_symbol','1회 진입금액(종목당)', st.budget_per_symbol, "원", 1)}
+          ${fld('budget_total','전략 총 매수 최대금액 (0=무제한)', st.budget_total, "원", 1)}
+          ${fld('max_positions','동시 보유 종목 수', st.max_positions, "종목", 1)}
+          ${fld('max_daily_buys','전략 일일 최대 매수횟수 (0=무제한)', st.max_daily_buys, "회", 1)}
+          ${fld('per_symbol_daily_buys','종목당 일일 매수횟수 (0=무제한)', st.per_symbol_daily_buys, "회", 1)}
+          ${fld('daily_loss_limit_pct','전략 일일 최대손실 한도', st.daily_loss_limit_pct, "%", 1)}
+          ${fld('session_start','매수 시작', st.session_start, "", 1, "time")}
+          ${fld('session_end','매수 종료', st.session_end, "", 1, "time")}
+        </div>
+        <div class="subgrp">호가 · 분할 주문(멀티)</div>
+        <div class="sgrid">
+          ${segField('p_order_type','주문 호가 방식', [["limit","지정가"],["market","시장가"]], p.order_type || "limit")}
+          ${fld('p_order_offset_ticks','호가 오프셋 (0=현재가)', p.order_offset_ticks, "호가", 1)}
+          ${fld('p_split_count','주문 횟수 (1=단일)', p.split_count, "회", 1)}
+          ${fld('p_split_gap_pct','가격 간격', p.split_gap_pct, "", 1)}
+          ${segField('p_split_unit','간격 단위', [["pct","%"],["tick","호가(틱)"]], p.split_unit || "pct")}
+          ${segField('p_split_dir','배치 방향', [["down","아래로"],["both","위아래"]], p.split_dir || "down")}
+        </div>
+        <div class="setnote">비어 있거나 <b>0</b> 인 칸(1회 진입금액·동시 보유종목·손실한도)은 설정 탭의 <b>계좌 전체 자금·안전</b> 일괄 기준을 따릅니다.</div>
+      </div>
+    </div>
+  </div>`;
+}
+/* 매도 설정 카드 — 익절·트레일·손절·재매수 */
+function stratSellCard(st){
+  const p = st.params || {}, tr = p.trail || {};
+  return `<div class="strat-card" data-id="${esc(st.id)}" data-side="sell" data-group="${esc(stratGroupOf(st))}" data-supported="${st.supported ? 1 : 0}">
+    ${stratHead(st, "sell")}
+    <div class="strat-body one">
+      <div class="gbox">
+        <div class="grp">익절 · 트레일링 · 손절</div>
+        ${ladderHtml(p.ladder, "p_")}
+        ${trailHtml(tr)}
+        <div class="subgrp">청산 · 리스크</div>
+        <div class="sgrid">
+          ${fld('p_stop_loss_pct','고정 손절', p.stop_loss_pct, "%", 1)}
+          ${fld('p_peak_drop_exit_pct','매수 후 고점대비 청산', p.peak_drop_exit_pct, "%", 1)}
+          ${fld('p_low_rebound_exit_pct','매수 후 최저점대비 반등 청산', p.low_rebound_exit_pct, "%", 1)}
+          ${fld('p_max_hold_days','최대 보유일수', p.max_hold_days, "일", 1)}
+          ${fld('p_max_consecutive_losses','연속 손실 제한', p.max_consecutive_losses, "회", 1)}
+        </div>
+        <div class="chkrow">${chk('p_close_at_close','당일 장마감 청산', p.close_at_close)}</div>
+      </div>
+      <div class="gbox">
+        <div class="grp">재매수 · 재진입 조건 <span class="gsub">0=제한없음</span></div>
+        <div class="chkrow">${chk('p_no_rebuy_after_stop','당일 손절 종목 재매수 금지', p.no_rebuy_after_stop)}</div>
+        <div class="sgrid">
+          ${fld('p_reentry_wait_minutes','매도 후 대기 시간', p.reentry_wait_minutes, "분", 1)}
+          ${fld('p_reentry_wait_bars','매도 후 경과 캔들 수', p.reentry_wait_bars, "봉", 1)}
+          ${fld('p_add_buy_drop_pct','보유 중 추가매수 기준', p.add_buy_drop_pct, "%", 1)}
+          ${fld('p_add_buy_max','추가매수 최대 횟수', p.add_buy_max, "회", 1)}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+/* 전체 일괄 설정 — 빈 칸은 전략별 값 유지, 채운 항목만 모든 전략에 복사 */
+function bulkBoxHtml(){
+  const num = (k, label, unit) => `<div class="f2"><label>${label}${unit ? ` <span class="u">${unit}</span>` : ""}</label><input type="number" step="any" data-bulk="${k}" placeholder="전략별 유지"></div>`;
+  return `<div class="bulk-head">전체 일괄 설정
+      <span class="sub">채운 항목만 모든 매수·매도 전략에 한 번에 적용합니다 (빈 칸은 그대로)</span>
+      <span class="grow"></span>
+      <button class="btn xs" id="btnBulkApply">모든 전략에 적용</button>
+    </div>
+    <div class="sgrid bulk-grid">
+      ${num('budget_per_symbol','1회 진입금액','원')}
+      ${num('max_positions','동시 보유종목','종목')}
+      ${num('max_daily_buys','일일 최대 매수','회')}
+      ${num('per_symbol_daily_buys','종목당 일일 매수','회')}
+      ${num('p_stop_loss_pct','고정 손절','%')}
+      ${num('p_order_offset_ticks','호가 오프셋','호가')}
+      ${num('p_split_count','주문 횟수','회')}
+      ${num('p_split_gap_pct','분할 가격 간격','')}
+      <div class="f2"><label>호가 방식</label>
+        <div class="seg mini" data-bulkseg="p_order_type"><button data-v="limit">지정가</button><button data-v="market">시장가</button></div></div>
+      <div class="f2"><label>분할 단위</label>
+        <div class="seg mini" data-bulkseg="p_split_unit"><button data-v="pct">%</button><button data-v="tick">호가(틱)</button></div></div>
+    </div>`;
+}
+function applyBulkToDraft(){
+  stratDraft = collectStrategies();
+  const box = $("bulkBox"); if (!box) return;
+  const vals = {};
+  box.querySelectorAll("[data-bulk]").forEach(el => {
+    const raw = String(el.value || "").trim();
+    if (raw !== "") vals[el.dataset.bulk] = Number(raw);
+  });
+  box.querySelectorAll("[data-bulkseg]").forEach(seg => {
+    const on = seg.querySelector("button.on");
+    if (on) vals[seg.dataset.bulkseg] = on.dataset.v;
+  });
+  const keys = Object.keys(vals);
+  if (!keys.length){ toast("적용할 값을 먼저 채워 주세요.", true); return; }
+  let n = 0;
+  stratDraft.forEach(st => {
+    st.params = st.params || {};
+    keys.forEach(k => {
+      if (k.indexOf("p_") === 0){ st.params[k.slice(2)] = vals[k]; }
+      else { st[k] = vals[k]; }
+    });
+    n += 1;
+  });
+  paintStrategies();
+  toast(`전략 ${n}개에 일괄 적용했습니다 — [전략 저장]을 눌러 반영하세요.`);
+}
+function renderStrategyPage(){
+  if (!state) return;
+  stratDraft = JSON.parse(JSON.stringify(state.strategies || []));
+  paintStrategies();
+  initRuleBuilder();
+}
+function paintStrategies(){
+  const list = stratDraft || [];
+  const groups = stratGroups();
+  if (!groups.some(g => g.id === stratGroup)) stratGroup = groups[0].id;
+  const bulk = $("bulkBox");
+  if (bulk){
+    bulk.innerHTML = bulkBoxHtml();
+    const ap = $("btnBulkApply"); if (ap) ap.onclick = applyBulkToDraft;
+    bulk.querySelectorAll("[data-bulkseg] button").forEach(b => {
+      b.onclick = () => b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    });
+  }
+  const tabs = $("stratGroupTabs");
+  if (tabs){
+    tabs.innerHTML = groups.map(g => {
+      const mine = list.filter(st => stratGroupOf(st) === g.id);
+      return `<button data-g="${esc(g.id)}" class="${g.id === stratGroup ? "on" : ""}">${esc(g.label)} <span class="cnt">${mine.length}</span></button>`;
+    }).join("") + `<button class="btn ghost xs" id="btnStructOpen" title="그룹·전략 추가·복제·삭제·그룹 이동">구조 편집</button>`;
+    tabs.querySelectorAll("button[data-g]").forEach(b => {
+      b.onclick = () => { stratDraft = collectStrategies(); stratGroup = b.dataset.g; localStorage.setItem("kisDashStratGroup", stratGroup); paintStrategies(); };
+    });
+    const so = $("btnStructOpen"); if (so) so.onclick = () => structOpen();
+  }
+  const gid = stratGroup, glabel = groupLabel(gid);
+  const buys = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === "buy");
+  const sells = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === "sell");
+  const host = $("stratList");
+  host.innerHTML =
+    `<div class="strat-col buy"><div class="col-h">매수 설정 <span class="sub">${esc(glabel)} · ${buys.length}개</span></div>` +
+      (buys.map(stratBuyCard).join("") || `<div class="empty">이 그룹에 매수 전략이 없습니다 — [구조 편집]에서 추가하세요.</div>`) + `</div>` +
+    `<div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(glabel)} · ${sells.length}개</span></div>` +
+      (sells.map(stratSellCard).join("") || `<div class="empty">이 그룹에 매도 전략이 없습니다 — [구조 편집]에서 추가하세요.</div>`) + `</div>`;
+  bindSegFields(host);
+  if (stratFocusId){
+    const el = host.querySelector(`.strat-card[data-id="${stratFocusId}"]`);
+    if (el){ el.classList.add("focus"); stratFocusId = null; }
+  }
+}
+function collectStrategies(){
+  return [...document.querySelectorAll("#stratList .strat-card")].map(card=>{
+    const base = collectFields(card);
+    const prev = (stratDraft || []).find(x => x.id === card.dataset.id) || {};
+    const params = Object.assign({}, prev.params || {});
+    Object.keys(base).forEach(k=>{
+      if (k.indexOf("p_") === 0){ params[k.slice(2)] = base[k]; delete base[k]; }
+    });
+    if (card.querySelector('[data-k="p_ladder_p0"]')) params.ladder = collectLadder(card, "p_");
+    if (card.querySelector('[data-k="trail_zone_low_pct"]')) params.trail = collectTrail(card);
+    const grpSel = card.querySelector("select[data-grp]");
+    return Object.assign({id: card.dataset.id, side: card.dataset.side || "buy",
+      group: (grpSel && grpSel.value) || card.dataset.group || "swing",
+      supported: card.dataset.supported === "1", params}, base);
+  });
+}
+$("btnSaveStrat").onclick = async () => {
+  const strategies = collectStrategies();
+  try{
+    const r = await api("/api/settings", {method:"POST", body:JSON.stringify({strategies})});
+    toast(r.message || "저장했습니다.");
+    $("stratMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
+    await refresh(); renderStrategyPage();
+  }catch(e){ toast(e.message, true); $("stratMsg").textContent = "저장 실패"; }
+};
+$("btnReloadStrat").onclick = () => { refresh().then(renderStrategyPage); toast("최신 값으로 되돌렸습니다."); };
+/* 구조 편집 버튼 */
+if ($("btnStructAddGroup")) $("btnStructAddGroup").onclick = structAddGroup;
+if ($("newGroupLabel")) $("newGroupLabel").addEventListener("keydown", e => { if (e.key === "Enter") structAddGroup(); });
+if ($("btnStructAddStrat")) $("btnStructAddStrat").onclick = structAddStrat;
+if ($("btnSaveStructure")) $("btnSaveStructure").onclick = structSave;
+if ($("btnReloadStructure")) $("btnReloadStructure").onclick = () => {
+  structDraft = null; structOpen(); toast("최신 구조로 되돌렸습니다.");
+};
+
+/* ---------- 조건식 빌더 (영웅문 스타일 AND/OR) + 실시간 시뮬레이션 미리보기 ---------- */
+const RULE = {catalog: null, byKey: null, rules: null, defaultRules: null, tfOptions: null, side: "buy", sim: null,
+              hover: null, code: "", tf: "D", busy: false, pending: false, dirty: false, timer: null,
+              loaded: false, feePct: 0.23, _geom: null};
+function ruleLetter(i){ let s = "", n = i; while (true){ s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; if (n < 0) break; } return s; }
+async function ensureRuleData(force){
+  if (RULE.catalog && !force) return true;
+  try{
+    const r = await api("/api/rules");
+    RULE.catalog = r.catalog || [];
+    RULE.byKey = {}; RULE.catalog.forEach(c => { RULE.byKey[c.key] = c; });
+    RULE.defaultRules = r.default_rules || null;
+    RULE.tfOptions = r.tf_options || null;
+    RULE.feePct = r.fee_pct != null ? r.fee_pct : 0.23;
+    if (!RULE.rules) RULE.rules = JSON.parse(JSON.stringify(r.rules || (state && state.settings && state.settings.rule_conditions) || {buy:{rows:[]}, sell:{rows:[]}}));
+    if ($("ruleFeeSub")) $("ruleFeeSub").textContent = "시뮬레이션 왕복비용 " + RULE.feePct + "%";
+    fillRuleAddSelect();
+    return true;
+  }catch(e){
+    if ($("ruleMsg")){ $("ruleMsg").textContent = "조건식 목록을 불러오지 못했습니다: " + e.message; $("ruleMsg").classList.add("err"); }
+    return false;
+  }
+}
+function fillRuleAddSelect(){
+  const sel = $("ruleAddKey"); if (!sel || !RULE.catalog) return;
+  const groups = {};
+  RULE.catalog.forEach(c => { (groups[c.group] = groups[c.group] || []).push(c); });
+  sel.innerHTML = Object.keys(groups).map(g => `<optgroup label="${esc(g)}">` + groups[g].map(c => `<option value="${esc(c.key)}">${esc(c.label)}</option>`).join("") + `</optgroup>`).join("");
+}
+function defaultParamsFor(key){
+  const spec = RULE.byKey && RULE.byKey[key]; const p = {};
+  if (spec) (spec.params || []).forEach(ps => { p[ps.k] = ps.def; });
+  return p;
+}
+/* 봉 주기(MTF) — 조건 행마다 기본/1분봉/5분봉/15분봉/일봉/주봉 선택 */
+const RULE_TF_FALLBACK = [["", "기본"], ["1m", "1분봉"], ["5m", "5분봉"], ["15m", "15분봉"], ["1d", "일봉"], ["1w", "주봉"]];
+function ruleTfList(){ return (RULE.tfOptions && RULE.tfOptions.options) || RULE_TF_FALLBACK; }
+function ruleTfLabel(v){ const f = ruleTfList().find(o => o[0] === (v || "")); return f ? f[1] : "기본"; }
+function chartTfLabel(v){
+  const m = {D: "일봉", W: "주봉", M: "월봉", "1m": "1분봉", "5m": "5분봉", "15m": "15분봉"};
+  return m[v] || (v ? String(v) + "봉" : "일봉");
+}
+function ruleTfOptionsHtml(cur){
+  const v = cur || "";
+  return ruleTfList().map(o => `<option value="${esc(o[0])}" ${o[0] === v ? "selected" : ""}>${esc(o[1])}</option>`).join("");
+}
+function ruleSideRows(side){ const s = side || RULE.side; return ((RULE.rules && RULE.rules[s]) || {}).rows || []; }
+function ruleSideBlock(side){ const s = side || RULE.side; RULE.rules = RULE.rules || {}; RULE.rules[s] = RULE.rules[s] || {rows: []}; RULE.rules[s].rows = RULE.rules[s].rows || []; return RULE.rules[s]; }
+function ruleParamHtml(spec, row, pi){
+  const p = row.params || {};
+  return (spec.params || []).map(ps => {
+    const v = p[ps.k] != null ? p[ps.k] : ps.def;
+    if (ps.type === "op") return `<label class="rule-param">${esc(ps.label)}<select class="p-op" data-ri="${pi}" data-pk="${ps.k}">${[ ">=", ">", "<=", "<", "==" ].map(op => `<option value="${op}" ${v === op ? "selected" : ""}>${op === ">=" ? "≥" : op === "<=" ? "≤" : op === "==" ? "=" : op}</option>`).join("")}</select></label>`;
+    if (ps.type === "select") return `<label class="rule-param">${esc(ps.label)}<select class="p-sel" data-ri="${pi}" data-pk="${ps.k}">${(ps.options || []).map(o => `<option value="${esc(o[0])}" ${v === o[0] ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>`;
+    if (ps.type === "time") return `<label class="rule-param">${esc(ps.label)}<input type="time" data-ri="${pi}" data-pk="${ps.k}" value="${esc(v)}"></label>`;
+    const step = ps.type === "int" ? "1" : (ps.step || "any");
+    return `<label class="rule-param">${esc(ps.label)}<input type="number" step="${step}" data-ri="${pi}" data-pk="${ps.k}" value="${esc(v)}">${ps.unit ? `<span>${esc(ps.unit)}</span>` : ""}</label>`;
+  }).join("");
+}
+function renderRuleEditor(){
+  if (!RULE.rules || !RULE.catalog) return;
+  const host = $("ruleRows"); if (!host) return;
+  const rows = ruleSideRows();
+  const sideName = RULE.side === "buy" ? "매수" : "매도";
+  const sub = $("ruleSideSub");
+  if (sub) sub.textContent = `${sideName} 조건 ${rows.length}개 · 켜진 조건 ${rows.filter(r => r.on !== false).length}개`;
+  if ($("ruleExpr")) $("ruleExpr").value = (ruleSideBlock().expr || "");
+  document.querySelectorAll("#ruleSide button").forEach(b => b.classList.toggle("on", b.dataset.side === RULE.side));
+  if (!rows.length){ host.innerHTML = `<div class="rule-empty">${sideName} 조건이 없습니다 — 아래 [+ 조건 추가]로 조건을 넣어 주세요.</div>`; return; }
+  host.innerHTML = rows.map((row, i) => {
+    const spec = RULE.byKey[row.key];
+    if (!spec) return "";
+    const on = row.on !== false;
+    const join = (row.join || "AND").toUpperCase();
+    const joinHtml = i === 0
+      ? `<span class="rule-join2 first" title="첫 조건"><button disabled>—</button></span>`
+      : `<button class="rule-join1 ${join === "OR" ? "or" : ""}" data-rj="${i}" title="앞 조건과의 결합 — 누르면 AND ↔ OR 로 바뀝니다">${join}</button>`;
+    return `<div class="rule-row${on ? "" : " off"}" data-ri="${i}" draggable="true">
+      <span class="rule-grip" title="마우스로 끌어 순서 이동">⋮⋮</span>
+      <span class="rule-tag" title="미리보기 툴팁의 [${ruleLetter(i)}] 표시">${ruleLetter(i)}</span>
+      ${joinHtml}
+      <select data-ri="${i}" data-rf="key" title="${esc(spec.desc || "")}">${RULE.catalog.map(c => `<option value="${esc(c.key)}" ${c.key === row.key ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
+      <div class="rule-params">${ruleParamHtml(spec, row, i)}</div>
+      <select class="rule-tf${row.tf ? " mixed" : " base"}" data-ri="${i}" data-rf="tf" title="이 조건을 평가할 봉 주기 — 기본은 위 차트 주기 그대로, 다른 주기를 고르면 그 주기의 마지막 확정 봉에서 평가합니다">${ruleTfOptionsHtml(row.tf)}</select>
+      <input class="rule-off" type="number" min="0" max="20" step="1" data-ri="${i}" data-rf="offset" value="${row.bar_offset || 0}" title="봉전 — 0=현재봉 · 1=1봉전 · 2=2봉전 (그 봉 기준으로 이 조건을 평가 · 주기를 골랐으면 그 주기의 봉 기준)">
+      <label class="rule-en" title="이 조건 켜기/끄기"><input type="checkbox" data-ri="${i}" data-rf="on" ${on ? "checked" : ""}> ${on ? "ON" : "OFF"}</label>
+      <button class="rule-x" data-ri="${i}" data-rf="del" title="조건 삭제">×</button>
+    </div>`;
+  }).join("");
+  /* AND ↔ OR 펼침 버튼 (누를 때마다 바뀜) */
+  host.querySelectorAll("button.rule-join1").forEach(b => {
+    b.onclick = () => {
+      readRuleRowsFromDom();
+      const row = ruleSideRows()[Number(b.dataset.rj)]; if (!row) return;
+      row.join = (String(row.join || "AND").toUpperCase() === "OR") ? "AND" : "OR";
+      RULE.dirty = true; renderRuleEditor(); scheduleBacktest(350);
+    };
+  });
+  /* 조건 행 드래그로 순서 변경 (A/B/C 자동 동기화) */
+  host.querySelectorAll(".rule-row").forEach(row => {
+    const i = Number(row.dataset.ri);
+    row.addEventListener("dragstart", ev => {
+      if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT" || ev.target.tagName === "TEXTAREA")){ ev.preventDefault(); return; }
+      RULE.drag = i;
+      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", String(i)); }catch(e){} }
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragover", ev => {
+      if (RULE.drag == null || RULE.drag === i) return;
+      ev.preventDefault(); row.classList.add("drop-here");
+    });
+    row.addEventListener("dragleave", () => row.classList.remove("drop-here"));
+    row.addEventListener("drop", ev => {
+      ev.preventDefault(); row.classList.remove("drop-here");
+      if (RULE.drag == null || RULE.drag === i) return;
+      const from = RULE.drag; RULE.drag = null;
+      moveRuleRowTo(from, i);
+    });
+    row.addEventListener("dragend", () => { row.classList.remove("dragging"); RULE.drag = null; });
+  });
+}
+function readRuleRowsFromDom(){
+  const rows = ruleSideRows();
+  document.querySelectorAll("#ruleRows [data-ri]").forEach(el => {
+    const i = Number(el.dataset.ri); const row = rows[i]; if (!row) return;
+    const rf = el.dataset.rf;
+    if (rf === "on"){ row.on = el.checked; return; }
+    if (rf === "offset"){ row.bar_offset = Math.max(0, Math.min(20, Math.round(Number(el.value) || 0))); return; }
+    if (rf === "tf"){ const v = String(el.value || "").trim(); if (v) row.tf = v; else delete row.tf; return; }
+    if (rf === "join"){ row.join = el.value; return; }
+    if (rf === "key"){ row.key = el.value; row.params = defaultParamsFor(el.value); return; }
+    if (el.dataset.pk && el.dataset.rf == null){
+      const spec = RULE.byKey[row.key]; const ps = ((spec && spec.params) || []).find(p => p.k === el.dataset.pk) || {};
+      if (ps.type === "select" || ps.type === "op" || ps.type === "time") row.params[el.dataset.pk] = el.value;
+      else row.params[el.dataset.pk] = Number(el.value);
+    }
+  });
+  rows.forEach((r, i) => { r.id = ruleLetter(i); if (i === 0) r.join = "AND"; });
+  // 결합 수식(괄호) 입력 — 비우면 행의 AND/OR 순서대로
+  const exEl = $("ruleExpr");
+  if (exEl){ const v = String(exEl.value || "").trim(); if (v) ruleSideBlock().expr = v; else delete ruleSideBlock().expr; }
+}
+function ruleLetterSwap(expr, map){
+  if (!expr) return expr;
+  return String(expr).replace(/[A-Za-z][A-Za-z0-9_]*/g, (w) => {
+    const u = w.toUpperCase();
+    return Object.prototype.hasOwnProperty.call(map, u) ? map[u] : w;
+  });
+}
+function moveRuleRowTo(i, j){
+  readRuleRowsFromDom();
+  const rows = ruleSideRows();
+  if (i === j || i < 0 || j < 0 || i >= rows.length || j >= rows.length) return;
+  const tagged = rows.map((r, k) => ({r, old: ruleLetter(k)}));
+  const [mv] = tagged.splice(i, 1);
+  tagged.splice(j, 0, mv);
+  tagged.forEach((t, k) => { t.r.id = ruleLetter(k); if (k === 0) t.r.join = "AND"; });
+  RULE.rules[RULE.side].rows = tagged.map(t => t.r);
+  const blk = ruleSideBlock();
+  if (blk.expr){
+    const map = {};
+    tagged.forEach((t, k) => { const nl = ruleLetter(k); if (t.old !== nl) map[t.old] = nl; });
+    blk.expr = ruleLetterSwap(blk.expr, map);
+  }
+  RULE.dirty = true;
+  renderRuleEditor(); runBacktest();
+}
+function moveRuleRowAt(i, dir){
+  moveRuleRowTo(i, i + dir);
+}
+function onRuleEditorChange(ev){
+  const el = ev.target; if (!el || el.dataset.ri == null) return;
+  const rf = el.dataset.rf;
+  readRuleRowsFromDom();
+  if (rf === "key" || rf === "on" || rf === "join" || rf === "tf") renderRuleEditor();
+  RULE.dirty = true;
+  if ($("ruleMsg")){ $("ruleMsg").textContent = "수정됨 — 미리보기 갱신 중…"; $("ruleMsg").classList.remove("err"); }
+  scheduleBacktest(450);
+}
+function deleteRuleRowAt(i){
+  readRuleRowsFromDom();
+  const rows = RULE.rules[RULE.side].rows || [];
+  if (i < 0 || i >= rows.length) return;
+  const blk = ruleSideBlock();
+  const oldLetters = rows.map((r, k) => ruleLetter(k));
+  rows.splice(i, 1);
+  rows.forEach((r, k) => { r.id = ruleLetter(k); if (k === 0) r.join = "AND"; });
+  if (blk.expr){
+    // 삭제한 조건이 수식에 있으면 수식을 비우고, 뒤쪽 기호는 한 칸씩 앞으로 당깁니다.
+    const toks = (String(blk.expr).match(/[A-Za-z][A-Za-z0-9_]*/g) || []).map(x => x.toUpperCase()).filter(x => x !== "AND" && x !== "OR");
+    if (toks.includes(oldLetters[i])){
+      delete blk.expr;
+      toast("삭제한 조건이 결합 수식에 있어 수식을 비웠습니다.", true);
+    } else {
+      const map = {};
+      for (let k = i + 1; k < oldLetters.length; k++) map[oldLetters[k]] = ruleLetter(k - 1);
+      blk.expr = ruleLetterSwap(blk.expr, map);
+    }
+  }
+  renderRuleEditor(); RULE.dirty = true; runBacktest();
+}
+function addRuleRow(){
+  if (!RULE.rules || !RULE.catalog) return;
+  readRuleRowsFromDom();
+  const key = ($("ruleAddKey") || {}).value; if (!key) return;
+  const block = RULE.rules[RULE.side] = RULE.rules[RULE.side] || {rows: []};
+  block.rows = block.rows || [];
+  if (block.rows.length >= 16){ toast("조건은 한 쪽당 최대 16개까지 넣을 수 있습니다.", true); return; }
+  block.rows.push({id: ruleLetter(block.rows.length), on: true, join: "AND", key, params: defaultParamsFor(key)});
+  renderRuleEditor(); RULE.dirty = true; scheduleBacktest(300);
+}
+function scheduleBacktest(ms){ clearTimeout(RULE.timer); RULE.timer = setTimeout(() => { runBacktest(); scheduleScan(400); }, ms || 600); }
+/* ---------- 조건 만족 O/X 패널 · 만족 종목 리스트 ---------- */
+function paintOxPanel(b){
+  const rowsHtml = items => (items || []).map(it => `<div class="ox-row ${it.ok ? "ok" : "no"}">
+      <span class="tag">${esc(it.id || "")}</span><span class="t">${it.ok ? "O" : "X"}</span>
+      <span class="d">${esc(it.text || "")}${it.tf ? ` <span style="color:#6f7885">[${esc(it.tf)}]</span>` : ""}</span></div>`).join("")
+    || `<div class="pm-empty">조건이 없습니다.</div>`;
+  const buy = $("oxBuy"), sell = $("oxSell");
+  if (buy) buy.innerHTML = rowsHtml(b && b.buy);
+  if (sell) sell.innerHTML = rowsHtml(b && b.sell);
+  const bh = $("oxBuyH"), sh = $("oxSellH");
+  if (bh) bh.innerHTML = b ? (b.buy_ok ? `<span style="color:#86bfa8">O 만족</span>` : `<span style="color:#8d96a3">X 불만족</span>`) + ` · ${esc(b.d || "")}` : "";
+  if (sh) sh.innerHTML = b ? (b.sell_ok ? `<span style="color:#cbb47c">O 만족</span>` : `<span style="color:#8d96a3">X 불만족</span>`) + ` · ${esc(b.d || "")}` : "";
+}
+let _scanTimer = null;
+function scheduleScan(ms){ clearTimeout(_scanTimer); _scanTimer = setTimeout(scanRuleMatches, ms || 1200); }
+async function scanRuleMatches(){
+  const host = $("prevMatches"); if (!host || !RULE.catalog) return;
+  try{ readRuleRowsFromDom(); }catch(e){}
+  host.innerHTML = `<div class="pm-empty">관심종목을 조건식으로 검사하는 중…</div>`;
+  try{
+    const r = await api("/api/rule_scan", {method:"POST", body: JSON.stringify({rules: RULE.rules})});
+    renderRuleMatches(r);
+  }catch(e){
+    host.innerHTML = `<div class="pm-empty">검사 실패: ${esc(e.message)}</div>`;
+  }
+}
+function renderRuleMatches(r){
+  const host = $("prevMatches"); if (!host) return;
+  const items = (r && r.items) || [];
+  if (!items.length){
+    host.innerHTML = `<div class="pm-empty">지금 조건을 만족하는 종목이 없습니다.${(r && r.notes && r.notes.length) ? "<br><span style=\"color:#6f7885\">" + esc(r.notes.join(" · ")) + "</span>" : ""}</div>`;
+    return;
+  }
+  const cur = ($("prevCode") || {}).value || "";
+  host.innerHTML = `<div class="pm-head">만족 ${items.length}종목 · 매수 ${r.buy_count || 0} · 매도 ${r.sell_count || 0}</div>` +
+    items.map(it => `<div class="pm-item${it.code === cur ? " on" : ""}" data-code="${esc(it.code)}" title="${esc(it.name)} ${esc(it.code)} — 누르면 이 종목 차트·타점으로 이동">
+      ${marketBadge(it.market)}<span class="nm">${esc(it.name)} <span class="cd">${esc(it.code)}</span></span>
+      <span class="px">${n(it.close)}</span>
+      <span class="bp ${it.ok_buy ? "hit" : ""}">${it.ok_buy ? "매수 O" : "매수 X"}</span>
+      <span class="sp ${it.ok_sell ? "hit" : ""}">${it.ok_sell ? "매도 O" : "매도 X"}</span>
+    </div>`).join("");
+  host.querySelectorAll(".pm-item").forEach(el => {
+    el.onclick = () => {
+      const code = el.dataset.code;
+      const sel = $("prevCode"); if (sel && [...sel.options].some(o => o.value === code)) sel.value = code;
+      localStorage.setItem("kisDashPrevCode", code);
+      RULE.view = null;
+      runBacktest();
+    };
+  });
+}
+function renderPrevStats(r){
+  const host = $("prevStats"); if (!host) return;
+  const st = r.stats || {};
+  const cls = v => v > 0 ? "good" : (v < 0 ? "bad" : "");
+  const sym = `${esc(r.name || r.code)} ${esc(r.code)} · ${esc(chartTfLabel(r.tf))} ${r.bar_count}봉`;
+  host.innerHTML =
+    `<span class="rv-stat" title="종목·주기·기간"> <b>${sym}</b></span>` +
+    `<span class="rv-stat" title="조건 행에 섞인 봉 주기 — 그 주기의 확정 봉으로 평가"> <b>${esc(chartTfLabel(r.tf))}</b> 차트${r.mtf && r.mtf.labels && r.mtf.labels.length ? " · 조건 " + esc(r.mtf.labels.join("+")) : ""}</span>` +
+    `<span class="rv-stat">예상 승률 <b class="${st.trades ? (st.win_rate >= 50 ? "good" : "bad") : ""}">${st.trades ? n(st.win_rate, 1) + "%" : "—"}</b></span>` +
+    `<span class="rv-stat">총수익률 <b class="${cls(st.total_return_pct)}">${st.trades ? (st.total_return_pct > 0 ? "+" : "") + n(st.total_return_pct, 2) + "%" : "—"}</b></span>` +
+    `<span class="rv-stat">거래건수 <b>${st.trades || 0}건</b><span style="color:var(--dim);font-size:9px">승 ${st.wins || 0}·패 ${st.losses || 0}</span></span>` +
+    `<span class="rv-stat">평균 <b class="${cls(st.avg_pnl_pct)}">${st.trades ? (st.avg_pnl_pct > 0 ? "+" : "") + n(st.avg_pnl_pct, 2) + "%" : "—"}</b></span>` +
+    `<span class="rv-stat">최대낙폭 <b>−${n(st.max_drawdown_pct || 0, 2)}%</b></span>` +
+    (st.open_position ? `<span class="rv-stat" title="기간 말 보유 중 — 평가손익 포함">보유중 <b>평가 포함</b></span>` : "") +
+    (r.warn ? `<span class="rv-stat" title="${esc(r.warn)}">${esc(String(r.warn).slice(0, 50))}</span>` : "") +
+    (Object.keys(r.data_notes || {}).length ? `<span class="rv-stat" title="${esc(Object.values(r.data_notes || {}).join(" / "))}">ℹ 데이터 안내</span>` : "");
+}
+function renderPrevLegend(r){
+  const host = $("prevLegend"); if (!host) return;
+  const lines = (r.lines || []).map(l => `<span><i class="${l.style === "dash" ? "dash" : ""}" style="background:${l.style === "dash" ? "transparent" : l.color};color:${l.color};border-top:${l.style === "dot" ? "1px dotted" : "0"}"></i>${esc(l.name)}</span>`).join("");
+  const nb = (((r.rules || {}).buy || {}).rows || []).filter(x => x.on !== false).length;
+  const ns = (((r.rules || {}).sell || {}).rows || []).filter(x => x.on !== false).length;
+  host.innerHTML = `<span style="color:#86bfa8">▲ 매수 타점</span><span style="color:#b79a52">▼ 매도 타점</span>` +
+    `<span>매수 ${nb}조건 · 매도 ${ns}조건</span>` + (lines ? `<span class="sep"></span>` + lines : "");
+}
+const PREV_IND_DEFS = [["ma5", "MA5"], ["ma20", "MA20"], ["ma60", "MA60"], ["bb20", "BB"], ["vwma50", "VWMA50"], ["rsi14", "RSI"]];
+function prevInds(){
+  let on = [];
+  try { on = JSON.parse(localStorage.getItem("kisDashPrevInds") || "[]") || []; } catch(e){ on = []; }
+  return PREV_IND_DEFS.filter(d => on.includes(d[0])).map(d => d[0]);
+}
+function renderPrevInds(){
+  const host = $("prevInds"); if (!host) return;
+  const on = prevInds();
+  host.innerHTML = PREV_IND_DEFS.map(d => `<button class="${on.includes(d[0]) ? "on" : ""}" data-ind="${d[0]}" title="${d[1]} 보조지표 겹쳐 보기">${d[1]}</button>`).join("");
+  host.querySelectorAll("button[data-ind]").forEach(b => { b.onclick = () => {
+    const cur = prevInds();
+    const k = b.dataset.ind;
+    const next = cur.includes(k) ? cur.filter(x => x !== k) : cur.concat([k]);
+    try { localStorage.setItem("kisDashPrevInds", JSON.stringify(next)); } catch(e){}
+    renderPrevInds();
+    runBacktest();
+  }; });
+}
+async function runBacktest(){
+  const ok = await ensureRuleData(); if (!ok) return;
+  readRuleRowsFromDom();
+  const sel = $("prevCode");
+  const code = (sel && sel.value) || RULE.code;
+  const tf = ($("prevTf") || {}).value || "D";
+  if (!code) return;
+  RULE.code = code; RULE.tf = tf;
+  if (RULE.busy){ RULE.pending = true; return; }
+  RULE.busy = true;
+  if ($("prevStats") && !RULE.sim) $("prevStats").innerHTML = `<span class="rv-stat">시뮬레이션 계산 중…</span>`;
+  try{
+    const r = await api("/api/strategy_backtest", {method:"POST", body: JSON.stringify({code, tf, rules: RULE.rules, inds: prevInds()})});
+    RULE.sim = r; RULE.hover = null; RULE.view = null;
+    renderPrevStats(r); renderPrevLegend(r); drawPrevChart();
+    if ($("ruleMsg") && RULE.dirty) $("ruleMsg").textContent = "미리보기 갱신됨 — 저장을 눌러 반영하세요";
+  }catch(e){
+    RULE.sim = null;
+    if ($("prevStats")) $("prevStats").innerHTML = `<span class="rv-stat">${esc(e.message)}</span>`;
+    if ($("prevLegend")) $("prevLegend").innerHTML = "";
+    paintOxPanel(null);
+    drawPrevChart();
+  }finally{
+    RULE.busy = false;
+    if (RULE.pending){ RULE.pending = false; runBacktest(); }
+  }
+}
+function drawPrevChart(){
+  const cv = $("prevChart"), box = $("prevBox"); if (!cv || !box) return;
+  const r = RULE.sim;
+  const W = Math.max(300, box.clientWidth - 2), H = Math.max(260, box.clientHeight - 2);
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  cv.style.width = W + "px"; cv.style.height = H + "px";
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  if (!r || !r.bars || !r.bars.length){
+    g.fillStyle = "#6f7885"; g.font = "12px sans-serif"; g.textAlign = "center";
+    g.fillText("종목과 조건식을 고르면 과거 봉에 바로 시뮬레이션합니다.", W / 2, H / 2);
+    RULE._geom = null; paintOxPanel(null); return;
+  }
+  const allBars = r.bars, totalAll = allBars.length;
+  const PL = 6, PR = 76, PT = 10, PB = 20;
+  const defCount = Math.max(40, Math.min(totalAll, Math.min(240, Math.round((W - 70) / 4.2))));
+  if (!RULE.view || RULE.view.total !== totalAll || RULE.view.sim !== (r.code || ""))
+    RULE.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
+  RULE.view.count = Math.max(20, Math.min(totalAll, Math.round(RULE.view.count)));
+  RULE.view.start = Math.max(0, Math.min(Math.round(RULE.view.start), Math.max(0, totalAll - RULE.view.count)));
+  const vs = RULE.view.start, N = RULE.view.count;
+  const bars = allBars.slice(vs, vs + N);
+  const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
+  const plotW = W - PL - PR, plotH = H - PT - PB - VOL_H - 6;
+  const slot = plotW / N;
+  const bw = Math.max(1.5, Math.min(11, slot >= 4 ? slot * 0.64 : slot * 0.82));
+  const lineVals = [];
+  const isRsiLine = l => /^RSI/i.test(l.name || "");
+  (r.lines || []).forEach(l => { if (isRsiLine(l)) return; (l.values || []).slice(vs, vs + N).forEach(v => { if (v != null) lineVals.push(v); }); });
+  let hi = Math.max(...bars.map(b => b.h), ...(lineVals.length ? lineVals : [-Infinity]));
+  let lo = Math.min(...bars.map(b => b.l), ...(lineVals.length ? lineVals : [Infinity]));
+  if (!isFinite(hi) || !isFinite(lo)) return;
+  const pad = (hi - lo) * 0.08 || hi * 0.02 || 1;
+  const yTop = hi + pad, yBot = Math.max(0, lo - pad);
+  const X = i => PL + slot * (i + 0.5);
+  const Y = v => PT + plotH - (v - yBot) / (yTop - yBot || 1) * plotH;
+  g.fillStyle = "#0c1017"; g.fillRect(PL, PT, plotW, plotH);
+  g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+  for (let k = 0; k <= 4; k++){
+    const y = PT + plotH * k / 4;
+    g.strokeStyle = "#1a2129"; g.beginPath(); g.moveTo(PL, y); g.lineTo(PL + plotW, y); g.stroke();
+    g.fillStyle = "#627086"; g.fillText(Math.round(yTop - (yTop - yBot) * k / 4).toLocaleString("ko-KR"), PL + plotW + 5, y + 3);
+  }
+  (r.lines || []).forEach(l => {
+    g.save(); g.strokeStyle = l.color; g.lineWidth = 1.1; g.globalAlpha = 0.9;
+    if (l.style === "dash") g.setLineDash([4, 3]);
+    if (l.style === "dot") g.setLineDash([1.5, 2.5]);
+    g.beginPath(); let started = false;
+    (l.values || []).slice(vs, vs + N).forEach((v, i) => { if (v == null || !isFinite(v)){ started = false; return; } const x = X(i), y = isRsiLine(l) ? (PT + plotH - (v / 100) * plotH) : Y(v); if (!started){ g.moveTo(x, y); started = true; } else g.lineTo(x, y); });
+    g.stroke(); g.restore();
+  });
+  bars.forEach((b, i) => {
+    const up = b.c >= b.o; const col = up ? "#d46a74" : "#6691c4";
+    const bx = Math.round(X(i) - bw / 2) + 0.5;
+    const yH = Math.round(Y(b.h)), yL = Math.round(Y(b.l)), yO = Math.round(Y(b.o)), yC = Math.round(Y(b.c));
+    g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.moveTo(bx + bw / 2, yH); g.lineTo(bx + bw / 2, yL); g.stroke();
+    g.fillStyle = col; g.fillRect(bx, Math.min(yO, yC), Math.max(1, bw), Math.max(1, Math.abs(yC - yO)));
+  });
+  (r.markers || []).forEach(m => {
+    const i = (m.i == null) ? null : m.i - vs; if (i == null || i < 0 || i >= N || !bars[i]) return;
+    const x = X(i);
+    if (m.side === "buy"){
+      const y = Y(bars[i].l) + 8;
+      g.fillStyle = "#58a189"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 5, y + 8); g.lineTo(x + 5, y + 8); g.closePath(); g.fill();
+      g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "center"; g.fillStyle = "#86bfa8";
+      if (slot > 7) g.fillText("매수", x, y + 19);
+    } else {
+      const y = Y(bars[i].h) - 8;
+      g.fillStyle = "#b79a52"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 5, y - 8); g.lineTo(x + 5, y - 8); g.closePath(); g.fill();
+      g.textAlign = "center"; g.fillStyle = "#d7bd7e"; g.font = "9px ui-monospace,Menlo,monospace";
+      if (slot > 7) g.fillText(m.pnl_pct != null ? ((m.pnl_pct > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "매도", x, y - 12);
+    }
+  });
+  g.fillStyle = "#627086"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
+  const step = Math.max(1, Math.floor(N / 7));
+  const fmtD = d => d.length >= 12 ? d.slice(8, 10) + ":" + d.slice(10, 12) : d.slice(4, 6) + "." + d.slice(6, 8);
+  for (let i = 0; i < N; i += step) g.fillText(fmtD(bars[i].d), X(i), H - 6);
+  const h = RULE.hover;
+  if (h != null && h >= vs && h < vs + N){
+    const x = X(h - vs); g.save(); g.strokeStyle = "rgba(220,230,250,.4)"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT + plotH); g.stroke(); g.restore();
+    g.fillStyle = "#5f87b8"; g.beginPath(); g.arc(x, Y(bars[h - vs].c), 3, 0, Math.PI * 2); g.fill();
+  }
+  // 십자선 가격 + 등락률 — 우측 Y축 여백에 가벼운 텍스트만 (배경 박스 없음)
+  if (h != null && h >= vs && h < vs + N && RULE.hoverY != null && RULE.hoverY >= PT && RULE.hoverY <= PT + plotH){
+    const hy = RULE.hoverY;
+    g.save(); g.strokeStyle = "rgba(220,230,250,.22)"; g.setLineDash([2, 3]);
+    g.beginPath(); g.moveTo(PL, hy); g.lineTo(PL + plotW, hy); g.stroke(); g.setLineDash([]);
+    const pv = yBot + (PT + plotH - hy) / plotH * (yTop - yBot);
+    const prevB = (h - 1 >= 0) ? allBars[h - 1] : null;
+    const chg = (prevB && prevB.c) ? (pv / prevB.c - 1) * 100 : null;
+    g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+    g.fillStyle = chg == null ? "#b9c4d1" : (chg >= 0 ? "#d4909c" : "#9db2c8");
+    g.fillText(Math.round(pv).toLocaleString("ko-KR") + (chg == null ? "" : ` ${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`), PL + plotW + 5, hy + 3.5);
+    g.restore();
+  }
+  RULE._geom = {W, H, PL, PT, plotW, plotH, slot, N, vs, X, Y, yTop, yBot};
+  try{ paintOxPanel((RULE.hover != null && r.bars[RULE.hover]) ? r.bars[RULE.hover] : r.bars[r.bars.length - 1]); }catch(e){}
+  // ---- 하단 거래대금 막대 (양봉 붉은 / 음봉 푸른 · 100억 기준선)
+  const volTop = PT + plotH + 6;
+  const tv = bars.map(b => (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0));
+  const tvMax = Math.max(...tv, 1);
+  const tvSorted = [...tv].sort((a, b) => a - b);
+  const scaleMax = Math.max(1, tvSorted[Math.min(tvSorted.length - 1, Math.floor(tvSorted.length * 0.97))] || tvMax);
+  g.fillStyle = "#0c1017"; g.fillRect(PL, volTop, plotW, VOL_H);
+  g.strokeStyle = "#151c24"; g.lineWidth = 1; g.beginPath(); g.moveTo(PL, volTop + .5); g.lineTo(PL + plotW, volTop + .5); g.stroke();
+  bars.forEach((b, i) => {
+    const area = VOL_H - 14;
+    const h = Math.min(area, Math.max(1, (tv[i] / scaleMax) * area));
+    const up = b.c >= b.o;
+    g.fillStyle = up ? "rgba(212,106,116,.78)" : "rgba(102,145,196,.78)";
+    g.fillRect(Math.round(X(i) - bw / 2), Math.round(volTop + VOL_H - h), Math.max(1, Math.round(bw)), Math.round(h));
+  });
+  const refV = 100 * 1e8;                                  // 100억 기준선
+  if (refV < scaleMax){
+    const yRef = volTop + VOL_H - (refV / scaleMax) * (VOL_H - 14);
+    g.save(); g.strokeStyle = "#c8a85a"; g.setLineDash([3, 3]); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(PL, yRef); g.lineTo(PL + plotW, yRef); g.stroke(); g.restore();
+    if (yRef > volTop + 18){
+      g.fillStyle = "#c8a85a"; g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+      g.fillText("100억", PL + 3, yRef - 3);
+    }
+  }
+  g.font = "9px ui-monospace,Menlo,monospace";
+  g.fillStyle = "#627086"; g.textAlign = "left";
+  g.fillText("거래대금", PL + 3, volTop + 10);
+  g.textAlign = "right";
+  g.fillText("최대 " + Math.round(tvMax / 1e8).toLocaleString("ko-KR") + "억", PL + plotW - 3, volTop + 10);
+}
+(async function initPrevChartEvents(){
+  const cv = $("prevChart"), info = $("prevHover"), box = $("prevBox");
+  if (!cv || !box || !info) return;
+  const hint = `<span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·종가·등락률·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`;
+  cv.addEventListener("mousemove", (ev) => {
+    const r = RULE.sim; if (!r || !r.bars || !r.bars.length) return;
+    const geo = RULE._geom; if (!geo) return;
+    if (RULE._drag){
+      const d0 = RULE._drag, total = r.bars.length;
+      const shift = Math.round(-(ev.clientX - d0.x) / Math.max(2, geo.slot));
+      RULE.view.count = d0.count;
+      RULE.view.start = Math.max(0, Math.min(Math.max(0, total - d0.count), d0.start + shift));
+      drawPrevChart(); return;
+    }
+    const rect = cv.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    let i = Math.floor((x - geo.PL) / geo.slot);
+    if (i < 0) i = 0; if (i >= geo.N) i = geo.N - 1;
+    RULE.hover = geo.vs + i; RULE.hoverY = y; drawPrevChart();
+    const b = r.bars[RULE.hover], prev = r.bars[RULE.hover - 1];
+    const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
+    const dd = b.d && b.d.length >= 12 ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}` : `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)}`;
+    const fmt = v => v == null ? "—" : Number(v).toLocaleString("ko-KR", {maximumFractionDigits: 2});
+    const evRow = (label, items, okAll, first) => `<div class="row" style="margin-top:${first ? 4 : 2}px"><b>${label} 조건식</b> <span class="${okAll ? "ok" : "no"}">${okAll ? "O 만족" : "X 불만족"}</span></div>` +
+      (items || []).map(it => `<div class="row"><span class="${it.ok ? "ok" : "no"}">[${esc(it.id)}] ${it.ok ? "O" : "X"}</span> ${esc(it.text)}</div>`).join("");
+    const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
+    const mk = (r.markers || []).find(m => m.i === RULE.hover);
+    const trd = mk ? (r.trades || []).find(t => (mk.side === "buy" ? t.entry_idx === RULE.hover : t.exit_idx === RULE.hover)) : null;
+    // 예상 수익금액: 현재 전략의 1회 진입금액으로 진입했다고 보고 계산 (수수료·세금 0.23% 반영)
+    let amt = null;
+    if (mk && mk.side === "sell" && trd && trd.entry_price){
+      const budget = Number(((state && state.settings && state.settings.budget_per_entry) || 0));
+      const qty = budget > 0 ? Math.floor(budget / trd.entry_price) : 0;
+      if (qty > 0) amt = Math.round((trd.exit_price - trd.entry_price) * qty - trd.exit_price * qty * 0.0023);
+    }
+    const mkRow = mk ? `<div class="row" style="font-weight:500;margin-bottom:2px;color:${mk.side === "buy" ? "#86bfa8" : "#d7bd7e"}">` +
+        `${mk.side === "buy" ? "▲ 매수 체결가" : "▼ 매도 체결가"} <b>${fmt(mk.price)}원</b>` +
+        (mk.side === "sell" && mk.pnl_pct != null ? ` · <span style="color:${mk.pnl_pct >= 0 ? "#d4909c" : "#9db2c8"}">${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%</span>` : "") +
+        (amt != null ? ` <span style="color:${amt >= 0 ? "#d4909c" : "#9db2c8"}">(${amt >= 0 ? "+" : "−"}${Math.abs(amt).toLocaleString("ko-KR")}원)</span>` : "") +
+        (trd && trd.reason ? ` <span style="color:#8b929b;font-weight:500">· ${esc(String(trd.reason).slice(0, 60))}</span>` : "") + `</div>` : "";
+    info.innerHTML = mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
+      `<div class="row">시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>`;
+  });
+  cv.addEventListener("mouseleave", () => { RULE.hover = null; RULE.hoverY = null; RULE._drag = null; info.innerHTML = hint; drawPrevChart(); });
+  /* 시뮬레이션 차트도 메인 차트와 동일 — 휠 위/아래 확대·축소, 클릭 후 좌우 드래그 기간 이동 */
+  cv.addEventListener("wheel", ev => {
+    const r = RULE.sim; if (!r || !r.bars || !r.bars.length) return;
+    ev.preventDefault();
+    const total = r.bars.length, v = RULE.view || {start: 0, count: total};
+    const factor = ev.deltaY > 0 ? 1.18 : 0.85;
+    const newCount = Math.max(20, Math.min(total, Math.round(v.count * factor)));
+    const rect = cv.getBoundingClientRect();
+    const rel = Math.min(1, Math.max(0, (ev.clientX - rect.left - 6) / Math.max(1, (rect.width - 82))));
+    const anchor = v.start + rel * v.count;
+    const start = Math.max(0, Math.min(Math.max(0, total - newCount), Math.round(anchor - rel * newCount)));
+    RULE.view = {start, count: newCount, total, sim: v.sim};
+    drawPrevChart();
+  }, {passive: false});
+  cv.addEventListener("mousedown", ev => {
+    const r = RULE.sim; if (!r || !r.bars || ev.button !== 0) return;
+    const v = RULE.view || {start: 0, count: r.bars.length};
+    RULE._drag = {x: ev.clientX, start: v.start, count: v.count};
+    cv.style.cursor = "grabbing"; ev.preventDefault();
+  });
+  window.addEventListener("mouseup", () => { if (RULE._drag){ RULE._drag = null; cv.style.cursor = "crosshair"; } });
+  cv.style.cursor = "crosshair";
+  window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(() => { if (page === "strategy") drawPrevChart(); }, 140); });
+})();
+async function populatePrevSymbols(){
+  const sel = $("prevCode"); if (!sel) return;
+  let syms = (watchlist && watchlist.symbols) || [];
+  if (!syms.length){ try { const w = await api("/api/watchlist"); watchlist = w; syms = w.symbols || []; } catch(e){} }
+  const want = sel.value || localStorage.getItem("kisDashPrevCode") || (syms[0] && syms[0].code) || "";
+  sel.innerHTML = syms.map(s => `<option value="${esc(s.code)}">${esc(s.name || s.code)} (${esc(s.code)})${s.strategy === "scalp" ? " · 단타" : ""}</option>`).join("") || `<option value="">종목 없음</option>`;
+  if (want && syms.some(s => s.code === want)) sel.value = want;
+  sel.onchange = () => { localStorage.setItem("kisDashPrevCode", sel.value); runBacktest(); };
+  const tfSel = $("prevTf");
+  if (tfSel){ tfSel.value = localStorage.getItem("kisDashPrevTf") || "D"; tfSel.onchange = () => { localStorage.setItem("kisDashPrevTf", tfSel.value); runBacktest(); }; }
+}
+async function initRuleBuilder(){
+  const ok = await ensureRuleData(); if (!ok) return;
+  if (!RULE.loaded){
+    RULE.loaded = true;
+    RULE.rules = JSON.parse(JSON.stringify((state && state.settings && state.settings.rule_conditions) || RULE.rules || {buy:{rows:[]}, sell:{rows:[]}}));
+  }
+  await populatePrevSymbols();
+  renderRuleEditor();
+  renderPrevInds();
+  const cur = ($("prevCode") || {}).value;
+  if (!RULE.sim || (cur && RULE.code !== cur)) runBacktest();
+  else { renderPrevStats(RULE.sim); renderPrevLegend(RULE.sim); drawPrevChart(); }
+  scheduleScan(500);
+}
+if ($("btnScanRules")) $("btnScanRules").onclick = () => scanRuleMatches();
+if ($("btnAddRule")) $("btnAddRule").onclick = addRuleRow;
+(function bindRuleEvents(){
+  const rowsHost = $("ruleRows");
+  if (rowsHost){
+    rowsHost.addEventListener("change", onRuleEditorChange);
+    rowsHost.addEventListener("click", (ev) => {
+      const mv = ev.target.closest('[data-rf="up"],[data-rf="down"]');
+      if (mv){ ev.preventDefault(); moveRuleRowAt(Number(mv.dataset.ri), mv.dataset.rf === "up" ? -1 : 1); return; }
+      const x = ev.target.closest('[data-rf="del"]');
+      if (x){ ev.preventDefault(); deleteRuleRowAt(Number(x.dataset.ri)); }
+    });
+  }
+  document.querySelectorAll("#ruleSide button").forEach(b => { b.onclick = () => {
+    if (!RULE.rules) return;
+    readRuleRowsFromDom(); RULE.side = b.dataset.side; renderRuleEditor();
+  }; });
+  if ($("btnRunBacktest")) $("btnRunBacktest").onclick = () => runBacktest();
+  if ($("ruleExpr")){
+    const applyExpr = () => { readRuleRowsFromDom(); RULE.dirty = true; renderRuleEditor(); runBacktest(); };
+    $("ruleExpr").addEventListener("change", applyExpr);
+    $("ruleExpr").addEventListener("keydown", (e) => { if (e.key === "Enter"){ e.preventDefault(); applyExpr(); } });
+  }
+  if ($("btnExprClear")) $("btnExprClear").onclick = () => { if ($("ruleExpr")) $("ruleExpr").value = ""; readRuleRowsFromDom(); RULE.dirty = true; renderRuleEditor(); runBacktest(); };
+  if ($("btnSaveRules")) $("btnSaveRules").onclick = async () => {
+    readRuleRowsFromDom();
+    try{
+      const r = await api("/api/settings", {method:"POST", body: JSON.stringify({settings: {rule_conditions: RULE.rules}})});
+      RULE.rules = JSON.parse(JSON.stringify((r.settings || {}).rule_conditions || RULE.rules));
+      RULE.dirty = false;
+      if ($("ruleMsg")){ $("ruleMsg").textContent = "조건식 저장 완료 · " + new Date().toLocaleTimeString("ko-KR"); $("ruleMsg").classList.remove("err"); }
+      toast("조건식을 저장했습니다. 미리보기·분석 리포트에 이 조건식이 쓰입니다.");
+      await refresh(); renderRuleEditor();
+    }catch(e){ if ($("ruleMsg")){ $("ruleMsg").textContent = "저장 실패: " + e.message; $("ruleMsg").classList.add("err"); } toast(e.message, true); }
+  };
+  if ($("btnRuleReset")) $("btnRuleReset").onclick = () => {
+    const saved = (state && state.settings && state.settings.rule_conditions) || {buy:{rows:[]}, sell:{rows:[]}};
+    RULE.rules = JSON.parse(JSON.stringify(saved)); RULE.dirty = false;
+    renderRuleEditor(); runBacktest(); toast("저장된 조건식으로 되돌렸습니다.");
+  };
+  if ($("btnRuleLoadDefault")) $("btnRuleLoadDefault").onclick = async () => {
+    const ok = await ensureRuleData(); if (!ok || !RULE.defaultRules) return;
+    RULE.rules = JSON.parse(JSON.stringify(RULE.defaultRules)); RULE.dirty = true;
+    renderRuleEditor(); runBacktest(); toast("기본 조건식을 불러왔습니다 — [조건식 저장]을 눌러야 반영됩니다.");
+  };
+})();
+function exportAnalysis(fmt){
+  const q = new URLSearchParams({format: fmt || "json"});
+  downloadUrl("/api/export_analysis?" + q.toString(), null);
+  toast("분석 로그 리포트를 내려받습니다" + ((fmt || "json") === "md" ? " (Markdown)" : " (JSON)"));
+}
+["btnExportAnalysis", "btnExportLogAnalysis"].forEach(id => { if ($(id)) $(id).onclick = () => exportAnalysis("json"); });
+if ($("btnExportAnalysisMd")) $("btnExportAnalysisMd").onclick = () => exportAnalysis("md");
+
+/* ----------  설정: 시세/분봉 자동 수집 스케줄 · 실시간 웹소켓 상태 ---------- */
+const COLLECT = {busy: false, busyRun: false, timer: null, postDone: false, everRunning: false};
+function paintCollectProgress(p, running){
+  const box = $("collectProg"); if (!box) return;
+  const on = !!running || COLLECT.busyRun;
+  if (!on){ box.hidden = true; return; }
+  const done = Number((p || {}).done_count || 0), total = Number((p || {}).total_count || 0);
+  const pctv = Math.max(0, Math.min(100, Number((p || {}).percent || 0)));
+  box.hidden = false;
+  if ($("collectProgBar")) $("collectProgBar").className = "cp-bar" + (running ? " run" : "");
+  if ($("collectProgFill")) $("collectProgFill").style.width = pctv + "%";
+  if ($("collectProgTxt")) $("collectProgTxt").textContent = `${done} / ${total}종목 · ${pctv}%`;
+  if ($("collectProgCur")) $("collectProgCur").textContent = (p || {}).phase || (running ? "수집 중" : "");
+}
+function stopCollectPolling(){ if (COLLECT.timer){ clearInterval(COLLECT.timer); COLLECT.timer = null; } }
+function finishCollect(msg){
+  stopCollectPolling();
+  COLLECT.busyRun = false; COLLECT.postDone = false; COLLECT.everRunning = false;
+  const btn = $("btnCollectNow");
+  if (btn){ btn.disabled = false; btn.textContent = "지금 즉시 수집"; }
+  const box = $("collectProg"); if (box) box.hidden = true;
+  if (msg && $("collectMsg")) $("collectMsg").textContent = msg;      // '수집 중…' → 완료 결과로 교체
+  loadCollectStatus();
+}
+function collectDoneMsg(r){
+  const last = (r && r.last) || {};
+  if (!last || !last.symbols_total) return "수집 완료";
+  return `${last.symbols_ok || 0}/${last.symbols_total || 0}종목 수집 완료 · 일봉 +${last.daily_new || 0}봉 · `
+    + `분봉 1m ${last.minute_1m_rows || 0}/5m ${last.minute_5m_rows || 0}봉 · ${last.duration_s || 0}초`;
+}
+function startCollectPolling(){
+  stopCollectPolling();
+  let idle = 0, ticks = 0;
+  COLLECT.timer = setInterval(async () => {
+    ticks += 1;
+    let r = null;
+    try { r = await api("/api/collect_status"); } catch(e){}
+    const running = !!(r && r.running);
+    if (r){ paintCollectStatus(r); paintCollectProgress(r.progress, running); }
+    if (running){ COLLECT.everRunning = true; idle = 0; } else { idle += 1; }
+    const stopped = !running && (COLLECT.postDone || (COLLECT.everRunning && idle >= 2));
+    if (stopped){
+      const msg = collectDoneMsg(r);
+      finishCollect(msg);
+      toast(msg);
+    } else if (ticks > 900){                         // 12분 넘게 걸리면 폴링만 멈춤
+      stopCollectPolling(); COLLECT.busyRun = false;
+      const btn = $("btnCollectNow"); if (btn){ btn.disabled = false; btn.textContent = "지금 즉시 수집"; }
+    }
+  }, 800);
+}
+function collectScheduleFromState(){
+  const sc = (state && state.settings && state.settings.collect_schedule) || {enabled: false, time: "15:45", scope: "watchlist"};
+  return {enabled: !!sc.enabled, time: sc.time || "15:45", scope: sc.scope === "all" ? "all" : "watchlist"};
+}
+function paintCollectScheduleForm(){
+  const sc = collectScheduleFromState();
+  const en = $("collectEnabled"), pr = $("collectPreset"), tm = $("collectTime"), sp = $("collectScope");
+  if (!en || !tm) return;
+  en.checked = !!sc.enabled; tm.value = sc.time;
+  if (sp) sp.value = sc.scope;
+  if (pr) pr.value = ["15:45", "20:10", "08:30"].includes(sc.time) ? sc.time : "custom";
+  bindSegSelects();                                   // 펼침 버튼(.seg) 표시도 값에 맞춰 동기화
+}
+function paintCollectStatus(r){
+  const host = $("collectStats"); if (!host) return;
+  const c = r.cache || {}, last = r.last || null, ws = r.ws || {};
+  const wsChip = $("wsChip");
+  if (wsChip){
+    if (ws.connected){ wsChip.className = "ws-chip on"; wsChip.textContent = ` 실시간 웹소켓 ${ws.tr_id || "H0STCNT0"} 연결됨 · ${ws.subscribed || 0}종목 · 틱 ${n(ws.ticks || 0)}`; }
+    else { wsChip.className = "ws-chip off"; wsChip.textContent = "실시간 웹소켓 미연결 — REST 폴링 폴백"; }
+    wsChip.title = ws.note || ws.last_error || "";
+  }
+  const stTxt = last ? (last.status === "ok" ? "수집 성공" : last.status === "partial" ? "부분 성공" : "수집 실패") : "아직 수집 기록 없음";
+  const stCol = last ? (last.status === "ok" ? "#86bfa8" : last.status === "partial" ? "#cbb47c" : "#d4909c") : "var(--dim)";
+  const cell = (k, v, sub) => `<div class="cstat"><i>${k}</i><b>${v}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`;
+  const lastInfo = last ? `${last.symbols_ok || 0}/${last.symbols_total || 0}종목 · ${last.duration_s || 0}초 · ${last.trigger === "schedule" ? "자동" : "수동"}` : "";
+  host.innerHTML =
+    `<div class="cstat wide"><i>최근 수집</i><b style="color:${stCol}">${esc(stTxt)}${(r.running || (r.progress && r.progress.running)) ? " · 수집 중…" : ""}</b><span>${esc(r.last_run_at || "—")}${lastInfo ? " · " + esc(lastInfo) : ""}${last && last.message ? " · " + esc(last.message) : ""}</span></div>` +
+    cell("일봉 캐시 (bars_daily)", `${n(c.daily_rows || 0)}봉`, `${c.daily_codes || 0}종목 · 최신 ${c.latest_daily_date || "—"}`) +
+    cell("분봉 캐시 (bars_minute)", `${n(c.minute_rows || 0)}봉`, `1m ${c.minute_codes || 0}종목 · 5m ${n(c.daily_5m_rows || 0)}봉`) +
+    cell("오늘 추가", last ? `일봉 +${last.daily_new || 0}` : "—", last ? `1분봉 ${last.minute_1m_rows || 0} · 5분봉 ${last.minute_5m_rows || 0}` : "") +
+    `<div class="cstat wide"><i>다음 예정 · 소스</i><b>${esc(r.next_run || "—")}</b><span>수집 소스: ${esc(r.source || "")} · ${esc(c.db || "bars_cache.db")} (${c.size_kb || 0} KB)${ws.last_error ? " · 웹소켓: " + esc(String(ws.last_error).slice(0, 60)) : ""}</span></div>`;
+  const next = $("collectNextSub");
+  if (next && r.schedule) next.textContent = `${r.schedule.enabled ? "ON" : "OFF"} · ${r.schedule.time} · ${r.schedule.scope === "all" ? "전 종목" : "관심종목"}`;
+  paintCollectProgress(r.progress, !!r.running);
+}
+async function loadCollectStatus(){
+  if (COLLECT.busy) return; COLLECT.busy = true;
+  try{ const r = await api("/api/collect_status"); paintCollectStatus(r); }
+  catch(e){ const host = $("collectStats"); if (host) host.innerHTML = `<div class="cstat wide"><i>상태</i><b style="color:#d4909c">${esc(e.message)}</b></div>`; }
+  finally{ COLLECT.busy = false; }
+}
+async function saveCollectSchedule(msg){
+  const en = $("collectEnabled"), tm = $("collectTime"), sp = $("collectScope");
+  if (!en || !tm) return;
+  const body = {settings: {collect_schedule: {enabled: en.checked, time: tm.value || "15:45", scope: (sp && sp.value) || "watchlist"}}};
+  try{
+    await api("/api/settings", {method:"POST", body: JSON.stringify(body)});
+    if ($("collectMsg")) $("collectMsg").textContent = msg || ("저장됨 · " + new Date().toLocaleTimeString("ko-KR"));
+    await refresh(); loadCollectStatus();
+  }catch(e){ toast(e.message, true); if ($("collectMsg")) $("collectMsg").textContent = "저장 실패: " + e.message; }
+}
+(function bindCollectEvents(){
+  if ($("collectPreset")) $("collectPreset").onchange = () => {
+    const v = $("collectPreset").value;
+    if (v !== "custom" && $("collectTime")){ $("collectTime").value = v; saveCollectSchedule("수집 시각 저장 — " + v); }
+  };
+  if ($("collectTime")) $("collectTime").onchange = () => {
+    const t = $("collectTime").value; if (!t) return;
+    if ($("collectPreset")) $("collectPreset").value = ["15:45", "20:10", "08:30"].includes(t) ? t : "custom";
+    bindSegSelects();
+    saveCollectSchedule("수집 시각 저장 — " + t);
+  };
+  if ($("collectEnabled")) $("collectEnabled").onchange = () => saveCollectSchedule($("collectEnabled").checked ? "자동 수집 ON 저장" : "자동 수집 OFF 저장");
+  if ($("collectScope")) $("collectScope").onchange = () => saveCollectSchedule("수집 범위 저장");
+  if ($("btnCollectNow")) $("btnCollectNow").onclick = async () => {
+    const btn = $("btnCollectNow"); if (COLLECT.busyRun) return;
+    COLLECT.busyRun = true; COLLECT.postDone = false; COLLECT.everRunning = false;
+    btn.disabled = true; btn.textContent = "수집 중…";
+    if ($("collectMsg")) $("collectMsg").textContent = "수집 중…";
+    paintCollectProgress({done_count: 0, total_count: 0, percent: 0, phase: "시작 중"}, true);
+    startCollectPolling();                          // 0.8초 간격 실시간 진행률
+    try{
+      const body = {scope: ($("collectScope") || {}).value || "watchlist"};
+      const r = await api("/api/collect_data", {method:"POST", body: JSON.stringify(body)});
+      COLLECT.postDone = true;
+      if (r && r.running){
+        if ($("collectMsg")) $("collectMsg").textContent = "수집 중… (종목이 많으면 조금 걸립니다)";
+      } else {
+        const msg = (r && r.message) || collectDoneMsg({last: (r || {}).result});
+        finishCollect(msg + " · " + new Date().toLocaleTimeString("ko-KR"));
+        toast(msg);
+      }
+    }catch(e){
+      finishCollect("수집 실패: " + e.message);
+      toast(e.message, true);
+    }
+  };
+})();
+
+/* ---------- 설정/전략 JSON 내보내기·가져오기 ---------- */
+function downloadUrl(url, name){
+  const a = document.createElement("a");
+  a.href = url; if (name) a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+if ($("btnExportWl")) $("btnExportWl").onclick = watchlistExport;
+if ($("btnImportWl")) $("btnImportWl").onclick = watchlistImportFile;
+["btnExportCfg","btnExportCfg2"].forEach(id=>{ if($(id)) $(id).onclick = () => {
+  downloadUrl("/api/strategies/export", "strategy_" + new Date().toISOString().slice(0,10).replace(/-/g,"") + ".json");
+  toast("전략·설정 JSON 을 내려받습니다.");
+}; });
+["btnImportCfg","btnImportCfg2"].forEach(id=>{ if($(id)) $(id).onclick = () => $("fileCfg").click(); });
+$("fileCfg").onchange = async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); }
+  catch(err){ toast("JSON 을 읽지 못했습니다: " + err.message, true); return; }
+  ask("전략·설정 가져오기",
+    `<b>${esc(f.name)}</b><br>이 파일의 설정과 전략으로 덮어씁니다. 지금 값을 <code>watchlist.json.backup.json</code>에 백업해 둡니다.`,
+    "가져오기", async () => {
+      try{
+        const r = await api("/api/strategies/import", {method:"POST", body:JSON.stringify({data})});
+        toast(r.message || "가져왔습니다."); await refresh();
+        renderStrategyPage(); renderSettingsPage();
+      }catch(err){ toast(err.message, true); return false; }
+    }, "", "primary");
+};
+
+/* ---------- 성과 탭 ---------- */
+/* 기간별 최소 슬롯 — 데이터가 적어도 막대가 두꺼워지지 않게
+   (시간별=당일 프리~애프터 08:00~20:00 13개 / 일별=한 달 30일 / 주별=24주 / 월별=3년 36개월 / 년별=5년) */
+const PERIOD_SLOTS = {hourly: 13, daily: 30, weekly: 24, monthly: 36, yearly: 5};
+function periodSlots(period, count){ return Math.max(Number(count) || 0, PERIOD_SLOTS[period] || 0, 1); }
+/* 버킷을 기간 축에 제대로 놓기 — 일별은 주말 간격, 월·년은 해당 칸에 */
+function bucketAxis(period, B){
+  const n = B.length;
+  const minSlots = PERIOD_SLOTS[period] || n;
+  if (!n) return {count: minSlots, pos: []};
+  let idx = null;
+  try{
+    const keys = B.map(b => String(b.key || b.label || ""));
+    if (period === "daily"){
+      const t = keys.map(k => Date.parse(k.slice(0, 10) + "T00:00:00"));
+      if (t.every(Number.isFinite)) idx = t.map(x => Math.round((t[n-1] - x) / 86400000));
+    } else if (period === "monthly"){
+      const t = keys.map(k => { const [y, m] = k.split("-"); return (+y) * 12 + (+m); });
+      if (t.every(Number.isFinite)) idx = t.map(x => t[n-1] - x);
+    } else if (period === "yearly"){
+      const t = keys.map(k => parseInt(k.slice(0, 4), 10));
+      if (t.every(Number.isFinite)) idx = t.map(x => t[n-1] - x);
+    } else if (period === "weekly"){
+      const t = keys.map(k => { const m = /(\d{4})-W(\d{1,2})/.exec(k); return m ? (+m[1]) * 53 + (+m[2]) : NaN; });
+      if (t.every(Number.isFinite)) idx = t.map(x => t[n-1] - x);
+    }
+  }catch(e){ idx = null; }
+  if (!idx || idx.some(x => !isFinite(x) || x < 0 || x > 4000)) idx = B.map((_, i) => n - 1 - i);
+  const span = Math.max(Math.max(...idx), Math.min(minSlots, n) - 1, 0);
+  return {count: span + 1, pos: idx.map(x => span - x)};
+}
+/* 기간 탭에 맞춘 옆 리스트 — 시간별=당일 종목별 / 일·주·월·년=기간별 건수·수익금액·수익률 */
+const PERIOD_LIST_TITLE = {hourly: "당일 종목별", daily: "일자별", weekly: "주별", monthly: "월별", yearly: "연도별"};
+function bucketRows(period, data){
+  if (period === "hourly"){
+    const fills = (state && state.fills) || [];
+    const lastDate = fills.reduce((a, f) => (f.trade_date || "") > a ? (f.trade_date || "") : a, "");
+    const map = new Map();
+    fills.forEach(f => {
+      if ((f.trade_date || "") !== lastDate) return;
+      const e = map.get(f.code) || {name: f.name || f.code, code: f.code, trades: 0, pnl: 0, sell: 0};
+      if (f.side === "sell"){
+        e.trades += 1; e.pnl += Number(f.pnl || 0); e.sell += Number(f.amount || 0);
+      }
+      map.set(f.code, e);
+    });
+    const fByCode = {};
+    fills.forEach(f => { if ((f.trade_date || "") === lastDate) fByCode[f.code] = f; });
+    return [...map.values()].filter(e => e.trades).map(e => {
+      const cost = e.sell - e.pnl;
+      const ff = fByCode[e.code] || {};
+      return {label: e.name, sub: e.code, trades: e.trades, pnl: e.pnl,
+              ret: cost > 0 ? e.pnl / cost * 100 : null,
+              strategy: ff.strategy || rowStrategy(e.code, "")};
+    }).sort((a, b) => b.pnl - a.pnl);
+  }
+  return ((data && data.buckets) || []).slice().reverse().map(b => ({
+    label: b.label, sub: "", trades: b.trades, pnl: b.pnl, ret: b.return_pct,
+    pnl_swing: b.pnl_swing || 0, pnl_scalp: b.pnl_scalp || 0
+  }));
+}
+function paintBucketList(listId, headId, period, data){
+  const host = $(listId); if (!host) return;
+  const head = $(headId);
+  const title = PERIOD_LIST_TITLE[period] || "기간별";
+  const tabName = $("retTabName");
+  if (tabName) tabName.textContent = title;
+  const rows = bucketRows(period, data);
+  if (period === "hourly"){
+    // 당일(시간별): 종목별 [스윙]/[단타]/[수동] 구분 + 건수·수익금액·수익률
+    if (head){
+      head.className = "ret-list-head";
+      head.innerHTML = `<span>${esc(title)}</span><span>건수</span><span>수익금액</span><span>수익률</span>`;
+    }
+    if (!rows.length){
+      host.innerHTML = `<div class="ret-empty">오늘 매매한 종목이 없습니다.</div>`;
+      return;
+    }
+    host.innerHTML = rows.map(r => `<div class="ret-row${r.sub ? " clickable" : ""}"${r.sub ? ` data-code="${esc(r.sub)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
+        <span class="rn"><b>${esc(r.label)}</b>${r.strategy ? stratBadge(r.strategy) : ""}${r.sub ? `<i>${esc(r.sub)}</i>` : ""}</span>
+        <span class="rc">${n(r.trades)}건</span>
+        <span class="rp ${cls(r.pnl)}">${signedWon(r.pnl)}</span>
+        <span class="rr ${cls(r.ret)}">${pct(r.ret)}</span>
+      </div>`).join("");
+    host.querySelectorAll(".ret-row[data-code]").forEach(el => {
+      el.onclick = () => selectSymbol(el.dataset.code);
+    });
+    return;
+  }
+  // 일별·주별·월별·년별: 기간마다 스윙 수익 · 단타 수익 · 총 수익금액 · 총 수익률
+  if (head){
+    head.className = "ret-list-head five";
+    head.innerHTML = `<span>${esc(title)}</span><span>스윙</span><span>단타</span><span>총 수익</span><span>수익률</span>`;
+  }
+  if (!rows.length){
+    host.innerHTML = `<div class="ret-empty">이 기간에 체결 기록이 없습니다.</div>`;
+    return;
+  }
+  host.innerHTML = rows.map(r => `<div class="ret-row five">
+      <span class="rn"><b>${esc(r.label)}</b><i>${n(r.trades)}건</i></span>
+      <span class="rp ${cls(r.pnl_swing)}">${signedWon(r.pnl_swing)}</span>
+      <span class="rp ${cls(r.pnl_scalp)}">${signedWon(r.pnl_scalp)}</span>
+      <span class="rp ${cls(r.pnl)}"><b>${signedWon(r.pnl)}</b></span>
+      <span class="rr ${cls(r.ret)}">${pct(r.ret)}</span>
+    </div>`).join("");
+}
+const PERF = {period: "daily", data: null, hover: null};
+let perfPeriod = "daily";
+async function loadPerformance(period){
+  perfPeriod = period || "daily";
+  PERF.period = perfPeriod;
+  document.querySelectorAll("#perfPeriods button").forEach(b=>b.classList.toggle("on", b.dataset.p===perfPeriod));
+  try{
+    const r = await api(`/api/performance?mode=${mode}&period=${perfPeriod}`);
+    PERF.data = r; drawPerf(); renderPerfCards(r);
+    paintBucketList("perfList", "perfListHead", perfPeriod, r);
+  }catch(e){ toast(e.message, true); }
+}
+document.querySelectorAll("#perfPeriods button").forEach(b=>{ b.onclick = ()=> loadPerformance(b.dataset.p); });
+function renderPerfCards(r){
+  const s = r.summary || {};
+  const lib = {hourly:"시간별", daily:"일별", weekly:"주별", monthly:"월별", yearly:"년별"};
+  $("perfSub").textContent = (lib[r.period]||"") + " · 기준자금 " + won(r.base_capital);
+  const item = (k,v,sub) => `<div class="pstat"><i>${k}</i><b>${v}</b><span>${sub||""}</span></div>`;
+  $("perfCards").innerHTML =
+    item("거래 건수", (s.trades||0)+"건", "매도 체결 기준 · 보유 중 제외") +
+    item("승률", (s.win_rate||0)+"%", `이길 ${s.wins||0} · 질 ${s.losses||0}`) +
+    item("총 수익금액", `<span class="${cls(s.pnl_total)}">${signedWon(s.pnl_total)}</span>`, "수수료·세금 "+n(s.fees)+'원')+
+    item("총 수익률", `<span class="${cls(s.return_pct)}">${pct(s.return_pct)}</span>`, "기준자금 대비") +
+    item("매매수익률", `<span class="${cls(s.trade_return_pct)}">${pct(s.trade_return_pct)}</span>`, "투입금액 "+won(s.invested));
+}
+function drawPerf(){
+  const cv = $("perfChart");
+  if (!cv) return;
+  const d = PERF.data;
+  const W = Math.max(320, cv.parentElement.clientWidth - 12), H = Math.max(260, cv.parentElement.clientHeight - 8);
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+  cv.style.width = W+"px"; cv.style.height = H+"px";
+  const g = cv.getContext("2d");
+  g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  if (!d || !(d.buckets||[]).length){
+    g.fillStyle = "#8b929b"; g.font = "13px sans-serif";
+    g.fillText("아직 체결 기록이 없습니다. 봇이 매매하면 여기에 쌓입니다.", 20, 40);
+    return;
+  }
+  const B = d.buckets, PL = 10, PR = 62, PT = 14, PB = 30;
+  const plotW = W-PL-PR, plotH = H-PT-PB;
+  const pnls = B.map(b=>b.pnl);
+  const hi = Math.max(0, ...pnls), lo = Math.min(0, ...pnls);
+  const maxAbs = Math.max(Math.abs(hi), Math.abs(lo)) || 1;
+  const zeroY = PT + plotH * (maxAbs / (2*maxAbs));
+  const Y = v => zeroY - (v / maxAbs) * (plotH/2 - 6);
+  const ax = bucketAxis(d.period || PERF.period, B);
+  const slot = plotW / ax.count;
+  const bw = Math.max(3, Math.min(18, slot*0.52));
+  const XB = i => PL + slot*(ax.pos[i] + 0.5);
+  // 격자
+  g.strokeStyle = "#1e242c"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign = "right";
+  [1, 0.5, 0, -0.5, -1].forEach(k=>{
+    const v = maxAbs*k, y = Y(v);
+    g.beginPath(); g.moveTo(PL, y); g.lineTo(PL+plotW, y); g.stroke();
+    g.fillStyle = "#5f6d86";
+    g.fillText(px(Math.round(v)), PL+plotW+56, y+3);
+  });
+  // 막대
+  B.forEach((b,i)=>{
+    const x = XB(i);
+    const y = Y(b.pnl);
+    const up = b.pnl >= 0;
+    g.fillStyle = up ? "rgba(200,101,111,.85)" : "rgba(95,135,184,.85)";
+    g.fillRect(x-bw/2, Math.min(y, zeroY), bw, Math.max(1, Math.abs(zeroY-y)));
+  });
+  // 누적 자산 상승률 라인
+  const maxPct = Math.max(0.5, ...B.map(b=>Math.abs(b.asset_pct)));
+  const AY = v => zeroY - (v/maxPct) * (plotH/2 - 6);
+  g.save(); g.strokeStyle = "#86bfa8"; g.lineWidth = 2; g.beginPath();
+  B.forEach((b,i)=>{
+    const x = XB(i), y = AY(b.asset_pct);
+    i ? g.lineTo(x,y) : g.moveTo(x,y);
+  });
+  g.stroke(); g.restore();
+  B.forEach((b,i)=>{
+    const x = XB(i), y = AY(b.asset_pct);
+    g.fillStyle = "#86bfa8"; g.beginPath(); g.arc(x, y, 2.6, 0, Math.PI*2); g.fill();
+  });
+  // x축
+  g.fillStyle = "#5f6d86"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
+  const step = Math.max(1, Math.ceil(74 / slot));
+  B.forEach((b,i)=>{ if (i%step===0) g.fillText(b.label, XB(i), H-10); });
+  // 오른쪽 축 라벨(수익률)
+  g.textAlign = "left"; g.fillStyle = "#86bfa8";
+  g.fillText("누적 " + (B[B.length-1].asset_pct) + "%", PL+plotW+6, PT+10);
+  // 호버
+  if (PERF.hover != null && B[PERF.hover]){
+    const b = B[PERF.hover], x = XB(PERF.hover);
+    g.save(); g.strokeStyle = "rgba(220,230,250,.3)"; g.setLineDash([3,3]);
+    g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT+plotH); g.stroke(); g.restore();
+  }
+}
+(function bindPerf(){
+  const cv = $("perfChart"), tip = $("ptip");
+  if (!cv) return;
+  cv.addEventListener("mousemove", ev=>{
+    const d = PERF.data; if (!d || !(d.buckets||[]).length) return;
+    const rect = cv.getBoundingClientRect();
+    const W = rect.width, PL = 10, PR = 62, plotW = W-PL-PR;
+    const ax = bucketAxis(d.period || PERF.period, d.buckets);
+    const slot = plotW/ax.count;
+    const i = ax.pos.indexOf(Math.floor((ev.clientX-rect.left-PL)/slot));
+    if (i < 0 || i >= d.buckets.length){ PERF.hover = null; tip.style.display="none"; drawPerf(); return; }
+    PERF.hover = i;
+    const b = d.buckets[i];
+    tip.innerHTML = `<b>${esc(b.label)}</b>
+      <div class="r"><span>거래</span><span>${b.trades}건 (승률 ${b.win_rate}%)</span></div>
+      <div class="r"><span>수익금액</span><span class="${cls(b.pnl)}">${signedWon(b.pnl)}</span></div>
+      <div class="r"><span>수익률</span><span>${pct(b.return_pct)}</span></div>
+      <div class="r"><span>누적</span><span>${signedWon(b.cum_pnl)} (${pct(b.asset_pct)})</span></div>`;
+    tip.style.display = "block";
+    const bw = tip.offsetWidth, bh = tip.offsetHeight;
+    let lx = ev.clientX - rect.left + 16, ly = ev.clientY - rect.top + 10;
+    if (lx + bw > W - 8) lx = ev.clientX - rect.left - bw - 14;
+    if (ly + bh > cv.clientHeight) ly = Math.max(4, cv.clientHeight - bh - 6);
+    tip.style.left = lx+"px"; tip.style.top = ly+"px";
+    drawPerf();
+  });
+  cv.addEventListener("mouseleave", ()=>{ PERF.hover=null; $("ptip").style.display="none"; drawPerf(); });
+  window.addEventListener("resize", ()=>{ if (!document.getElementById("page-perf").hidden) drawPerf(); });
+})();
+
+/* ---------- 가운데 상단: 실시간 잔고·수익률 미니 차트 (전체 누적 + 스윙·단타 겹쳐 보기) ---------- */
+const RET = {
+  period: localStorage.getItem("kisDashRetPeriod") || "daily",
+  strategy: localStorage.getItem("kisDashRetStrategy") || "all",
+  lines: (()=>{ try { return Object.assign({all:true, swing:true, scalp:true}, JSON.parse(localStorage.getItem("kisDashRetLines")||"{}")); } catch(e){ return {all:true, swing:true, scalp:true}; } })(),
+  data: null, hover: null, at: 0, busy: false
+};
+if (!["all","swing","scalp","compare"].includes(RET.strategy)) RET.strategy = "all";
+const RET_LIB = {hourly: "시간", daily: "일", weekly: "주", monthly: "월", yearly: "년"};
+const RET_COLORS = {all:"#86bfa8", swing:"#b79a52", scalp:"#8f7bff"};
+const RET_NAMES = {all:"전체 누적", swing:"스윙", scalp:"단타"};
+function retVisibleLines(){
+  if (RET.strategy === "swing") return ["swing"];
+  if (RET.strategy === "scalp") return ["scalp"];
+  return ["all","swing","scalp"].filter(k => RET.lines[k] !== false);
+}
+function retValOf(b, k){
+  return k === "all" ? (b.asset_pct || 0) : (k === "swing" ? (b.asset_pct_swing || 0) : (b.asset_pct_scalp || 0));
+}
+function renderRetLegend(){
+  const host = $("retLegend"); if (!host) return;
+  if (RET.strategy === "swing" || RET.strategy === "scalp"){
+    const k = RET.strategy;
+    host.innerHTML = `<span class="rl" style="cursor:default"><i style="background:${RET_COLORS[k]}"></i>${RET_NAMES[k]} 누적 수익률</span>` +
+      `<span style="color:#565f6b">${RET_NAMES[k]} 전략 체결만 집계</span>`;
+    return;
+  }
+  host.innerHTML = ["all","swing","scalp"].map(k => {
+    const on = RET.lines[k] !== false;
+    return `<span class="rl${on ? "" : " off"}${k === "all" ? "" : " dash"}" data-rl="${k}" title="클릭하면 '${RET_NAMES[k]}'선을 ${on ? "끄고" : "켜고"} 표시합니다"><i style="background:${RET_COLORS[k]}"></i>${RET_NAMES[k]}</span>`;
+  }).join("") + `<span style="color:#565f6b">선을 클릭해 켜기/끄기</span>`;
+  host.querySelectorAll(".rl[data-rl]").forEach(el => {
+    el.onclick = () => {
+      const k = el.dataset.rl;
+      RET.lines[k] = (RET.lines[k] === false);      // 켜짐 ↔ 꺼짐
+      localStorage.setItem("kisDashRetLines", JSON.stringify(RET.lines));
+      renderRetLegend(); drawReturns();
+    };
+  });
+}
+async function loadReturns(force){
+  if (RET.busy) return;
+  if (!force && Date.now() - RET.at < 12000) return;
+  RET.busy = true;
+  try{
+    const r = await api(`/api/performance?mode=${mode}&period=${RET.period}&strategy=${RET.strategy}`);
+    RET.data = r; RET.at = Date.now();
+    renderRetSummary(); renderRetLegend(); drawReturns();
+  }catch(e){ /* 성과 API 오류는 무시 */ }
+  finally{ RET.busy = false; }
+}
+function renderRetSummary(){
+  const host = $("retSum"); if (!host) return;
+  const d = RET.data, sm = (d && d.summary) || {};
+  const tag = (RET.strategy === "swing" || RET.strategy === "scalp") ? " · " + RET_NAMES[RET.strategy] : "";
+  host.innerHTML =
+    `<span>수익률${tag} <b class="${cls(sm.return_pct)}">${pct(sm.return_pct)}</b></span>` +
+    `<span>수익금액 <b class="${cls(sm.pnl_total)}">${signedWon(sm.pnl_total)}</b></span>` +
+    `<span>승률 <b>${n(sm.win_rate || 0)}%</b></span>`;
+  paintBucketList("retList", "retListHead", RET.period, RET.data);
+}
+function drawReturns(){
+  const cv = $("retChart"); if (!cv) return;
+  if (!cv.offsetParent) return;                        // 다른 탭에서는 건너뜀
+  const box = cv.parentElement;
+  const W = Math.max(150, box.clientWidth - 4), H = Math.max(80, box.clientHeight - 4);
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+  cv.style.width = W+"px"; cv.style.height = H+"px";
+  const g = cv.getContext("2d");
+  g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const d = RET.data, B = (d && d.buckets) || [], strat = RET.strategy;
+  if (!B.length){
+    g.fillStyle = "#8b929b"; g.font = "11px sans-serif"; g.textAlign = "center";
+    g.fillText("체결이 쌓이면 수익률 곡선이 그려집니다", W/2, H/2);
+    return;
+  }
+  const PL = 4, PR = 42, PT = 8, PB = 13;
+  const plotW = Math.max(20, W-PL-PR), plotH = Math.max(24, H-PT-PB);
+  const zeroY = PT + plotH/2;
+  const ax = bucketAxis(RET.period, B);
+  const slots = ax.count;
+  const slot = plotW / slots;
+  const bw = Math.max(2, Math.min(9, slot*0.5));
+  const XB = i => PL + slot*(ax.pos[i] + 0.5);
+  const pnlOf = b => strat === "swing" ? (b.pnl_swing || 0) : (strat === "scalp" ? (b.pnl_scalp || 0) : (b.pnl || 0));
+  const pnls = B.map(pnlOf);
+  const maxAbs = Math.max(1, Math.abs(Math.max(0, ...pnls)), Math.abs(Math.min(0, ...pnls)));
+  g.strokeStyle = "#1e242c"; g.lineWidth = 1;
+  [0.5, 0, -0.5].forEach(k => {
+    const y = zeroY - k*(plotH/2 - 3);
+    g.beginPath(); g.moveTo(PL, y); g.lineTo(PL+plotW, y); g.stroke();
+  });
+  if (strat !== "compare"){
+    B.forEach((b, i) => {
+      const v = pnlOf(b); if (!v) return;
+      const x = XB(i), y = zeroY - (v/maxAbs)*(plotH/2 - 3);
+      g.fillStyle = v >= 0 ? "rgba(200,101,111,.82)" : "rgba(95,135,184,.82)";
+      g.fillRect(x-bw/2, Math.min(y, zeroY), bw, Math.max(1, Math.abs(zeroY-y)));
+    });
+  }
+  // ---- 누적 수익률 선: 전체 + 스윙 + 단타를 겹쳐서(오버레이) 그린다
+  const lineKeys = retVisibleLines();
+  let maxPct = 0.4;
+  lineKeys.forEach(k => B.forEach(b => { maxPct = Math.max(maxPct, Math.abs(retValOf(b, k))); }));
+  const AY = v => zeroY - (v/maxPct)*(plotH/2 - 3);
+  lineKeys.forEach(k => {
+    g.save();
+    g.strokeStyle = RET_COLORS[k];
+    g.lineWidth = k === "all" ? 1.7 : 1.3;
+    if (k !== "all") g.setLineDash([4,3]);
+    g.beginPath();
+    B.forEach((b, i) => { const x = XB(i), y = AY(retValOf(b, k)); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+    g.restore();
+  });
+  // 오른쪽 축: 보이는 선의 마지막 값 (겹치지 않게 살짝 밀어서)
+  const lastB = B[B.length-1];
+  const labs = lineKeys.map(k => ({k, v: retValOf(lastB, k), y: AY(retValOf(lastB, k))}))
+                      .sort((a, b) => a.y - b.y);
+  let prevY = -99;
+  labs.forEach(L => {
+    let y = L.y + 3;
+    if (y - prevY < 9) y = prevY + 9;
+    prevY = y;
+    g.fillStyle = RET_COLORS[L.k]; g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+    g.fillText((L.v > 0 ? "+" : "") + L.v.toFixed(1) + "%", PL+plotW+3, y);
+  });
+  g.fillStyle = "#5f6d86";
+  // 슬롯이 좁으면 글자가 겹치므로 첫·마지막 라벨만 표시
+  const lab = (txt, x, align) => { g.textAlign = align || "center"; g.fillText(txt, x, H-3); };
+  g.font = "9px ui-monospace,Menlo,monospace";
+  lab(String(B[0].label || "").slice(-5), Math.max(PL+14, XB(0)), "center");
+  if (B.length > 1) lab(String(B[B.length-1].label || "").slice(-5), PL+plotW-2, "right");
+  else if (B.length === 1) lab(String(B[0].label || "").slice(-5), PL+plotW-2, "right");
+  if (RET.hover != null && B[RET.hover]){
+    const x = XB(RET.hover);
+    g.strokeStyle = "rgba(220,230,250,.3)"; g.setLineDash([3,3]);
+    g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT+plotH); g.stroke(); g.setLineDash([]);
+  }
+}
+(function bindRet(){
+  const cv = $("retChart"), tip = $("rtip");
+  if (!cv || !tip) return;
+  cv.addEventListener("mousemove", ev => {
+    const d = RET.data, B = (d && d.buckets) || [];
+    if (!B.length) return;
+    const rect = cv.getBoundingClientRect(), W = rect.width, PL = 4, PR = 42;
+    const ax = bucketAxis(RET.period, B);
+    const slot = (W-PL-PR)/ax.count;
+    const si = Math.floor((ev.clientX-rect.left-PL)/slot);
+    const i = ax.pos.indexOf(si);
+    if (i < 0 || i >= B.length){ RET.hover = null; tip.style.display = "none"; drawReturns(); return; }
+    RET.hover = i;
+    const b = B[i], strat = RET.strategy;
+    const bcap = (d.base_capital || 0) || 1;
+    const pnl = strat === "swing" ? (b.pnl_swing || 0) : (strat === "scalp" ? (b.pnl_scalp || 0) : (b.pnl || 0));
+    const cum = strat === "swing" ? (b.cum_pnl_swing || 0) : (strat === "scalp" ? (b.cum_pnl_scalp || 0) : (b.cum_pnl || 0));
+    const cumPct = strat === "swing" ? (b.asset_pct_swing || 0) : (strat === "scalp" ? (b.asset_pct_scalp || 0) : (b.asset_pct || 0));
+    const extra = (strat === "all" || strat === "compare")
+      ? `<div class="r"><span style="color:${RET_COLORS.swing}">● 스윙 누적</span><span>${pct(b.asset_pct_swing)}</span></div>` +
+        `<div class="r"><span style="color:${RET_COLORS.scalp}">● 단타 누적</span><span>${pct(b.asset_pct_scalp)}</span></div>`
+      : "";
+    tip.innerHTML = `<b>${esc(b.label)}</b>
+      <div class="r"><span>거래</span><span>${b.trades}건 (승률 ${b.win_rate}%)</span></div>
+      <div class="r"><span>수익금액</span><span class="${cls(pnl)}">${signedWon(pnl)}</span></div>
+      <div class="r"><span>수익률</span><span>${pct(pnl / bcap * 100)}</span></div>
+      <div class="r"><span>누적</span><span>${signedWon(cum)} (${pct(cumPct)}%)</span></div>` + extra;
+    tip.style.display = "block";
+    const bw = tip.offsetWidth, bh = tip.offsetHeight;
+    let lx = ev.clientX-rect.left+14, ly = ev.clientY-rect.top+10;
+    if (lx + bw > W - 6) lx = ev.clientX-rect.left-bw-12;
+    if (ly + bh > cv.clientHeight) ly = Math.max(3, cv.clientHeight-bh-4);
+    tip.style.left = lx+"px"; tip.style.top = ly+"px";
+    drawReturns();
+  });
+  cv.addEventListener("mouseleave", () => { RET.hover = null; tip.style.display = "none"; drawReturns(); });
+  window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(drawReturns, 140); });
+})();
+document.querySelectorAll("#retStrategy button").forEach(b => {
+  b.classList.toggle("on", b.dataset.rs === RET.strategy);
+  b.onclick = () => {
+    RET.strategy = b.dataset.rs;
+    localStorage.setItem("kisDashRetStrategy", RET.strategy);
+    RET.at = 0; RET.hover = null;
+    document.querySelectorAll("#retStrategy button").forEach(x => x.classList.toggle("on", x.dataset.rs === RET.strategy));
+    renderRetLegend(); drawReturns();
+    loadReturns(true);
+  };
+});
+document.querySelectorAll("#retPeriods button").forEach(b => {
+  b.classList.toggle("on", b.dataset.rp === RET.period);
+  b.onclick = () => {
+    RET.period = b.dataset.rp; localStorage.setItem("kisDashRetPeriod", RET.period); RET.at = 0; RET.hover = null;
+    document.querySelectorAll("#retPeriods button").forEach(x => x.classList.toggle("on", x.dataset.rp === RET.period));
+    loadReturns(true);
+  };
+});
+
+/* ---------- 상태 폴링 ---------- */
+async function refresh(){
+  try{
+    state = await api("/api/state?mode="+mode);
+    render(state);
+    loadReturns();
+    if (ORD.code && Date.now() - (OB.at||0) > 3500) loadOrderbook();
+    if (page === "settings"){ paintCollectScheduleForm(); loadCollectStatus(); }
+    if (page === "strategy" && !RULE.loaded) renderStrategyPage();
+  }catch(e){
+    $("botPill").textContent = "서버 연결 끊김";
+    $("dot").className = "dot";
+    toast("대시보드 서버와 연결이 끊겼습니다: "+e.message, true);
+  }finally{
+    clearTimeout(timer);
+    timer = setTimeout(refresh, document.hidden ? 10000 : 3000);
+  }
+}
+const MODE_TIPS = {
+  dry: "가상 연습: 실제 주문 없이 원장에 모의 체결만 기록합니다",
+  live: "모의 매매: 한국투자 모의투자 계좌로 실제 주문이 나갑니다",
+  real: "실전 매매: 한국투자 실전 계좌로 실제 자금이 주문됩니다"
+};
+document.querySelectorAll("#tabs button").forEach(b => { b.dataset.tip = MODE_TIPS[b.dataset.mode] || ""; });
+document.querySelectorAll("#tabs button").forEach(btn=>{
+  btn.onclick = () => {
+    const next = btn.dataset.mode;
+    if (next === "real" && mode !== "real"){
+      confirmReal("실전 계좌 모드 전환",
+        "<b>실전 계좌 모드입니다. 실제 자금이 주문됩니다.</b> 계속하시겠습니까?<br><span style='color:#d4909c;font-size:11.5px'>실전투자 키(KIS_REAL_*)로 주문합니다. 주문·체결은 실제 자금으로 이루어지며 되돌릴 수 없습니다.</span>",
+        "실전 모드로 전환", async () => {
+          try{
+            const r = await api("/api/control", {method:"POST", body:JSON.stringify({action:"select_real", confirm_real:true})});
+            setMode("real");
+            toast(r.message || "실전 계좌 모드로 전환했습니다. 실제 자금이 주문됩니다.");
+          }catch(e){ toast(e.message, true); return false; }
+        });
+      return;
+    }
+    setMode(next);
+  };
+});
+
+/* ---------- 시작 ---------- */
+if (window.ResizeObserver){
+  let roChartT = null, roPrevT = null;
+  const ro = new ResizeObserver(() => {
+    clearTimeout(roChartT); roChartT = setTimeout(() => { if (typeof drawChart === "function" && CH.data) drawChart(); }, 60);
+    clearTimeout(roPrevT); roPrevT = setTimeout(() => { if (page === "strategy" && RULE.sim) drawPrevChart(); }, 60);
+  });
+  if ($("chartBox")) ro.observe($("chartBox"));
+  if ($("prevBox")) ro.observe($("prevBox"));
+}
+document.addEventListener("DOMContentLoaded", ()=>{});
+showPage(page);
+updateModeBadge();
+refresh();
+loadWatchlist();
+loadReturns(true);
+loadKeys();
+</script>
+</body>
+</html>
+"""
+
+
+HTML = HTML.replace("__VERSION__", VERSION)
+
+
+# ---------------------------------------------------------------- HTTP
+class DashboardHandler(BaseHTTPRequestHandler):
+    server_version = "KisDashboard/" + VERSION
+    sys_version = ""
+    protocol_version = "HTTP/1.0"
+
+    @property
+    def cfg(self):
+        return self.server.cfg
+
+    def log_message(self, fmt, *args):
+        if self.cfg.get("verbose"):
+            sys.stderr.write("[%s] %s %s\n" % (now_str(), self.address_string(), fmt % args))
+
+    def _send(self, body: bytes, code=200, ctype="application/json; charset=utf-8", extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store, max-age=0")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, obj, code=200, extra=None):
+        self._send(json.dumps(obj, ensure_ascii=False).encode("utf-8"), code,
+                   "application/json; charset=utf-8", extra)
+
+    def _err(self, msg, code=400):
+        self._json({"ok": False, "error": msg}, code)
+
+    def _origin_ok(self):
+        """다른 사이트에서 로컬 대시보드를 조작하지 못하게 막는다."""
+        origin = self.headers.get("Origin") or ""
+        if not origin:
+            return True
+        host = urllib.parse.urlparse(origin).hostname or ""
+        return host in ("127.0.0.1", "localhost", "::1")
+
+    def _parse_json_body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None, "본문 길이가 올바르지 않습니다."
+        if length <= 0:
+            return {}, None
+        if length > MAX_BODY:
+            return None, "요청 본문이 너무 큽니다."
+        if "application/json" not in (self.headers.get("Content-Type") or ""):
+            return None, "Content-Type 은 application/json 이어야 합니다."
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None, "JSON 형식이 올바르지 않습니다."
+        if not isinstance(data, dict):
+            return None, "JSON 객체를 보내 주세요."
+        return data, None
+
+    # ---- GET
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path in ("/", "/index.html"):
+                self._send(HTML.encode("utf-8"), 200, "text/html; charset=utf-8")
+            elif path == "/api/health":
+                self._json({"ok": True, "service": "kis-paper-bot-dashboard",
+                            "version": VERSION, "port": self.server.server_port,
+                            "uptime_s": round(time.time() - self.server.started_at)})
+            elif path == "/api/state":
+                m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                if m not in MODE_META:
+                    return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+                self._json(build_state(self.cfg, m))
+            elif path == "/api/watchlist":
+                self._json(self._watchlist_payload())
+            elif path == "/api/symbol_search":
+                q = (qs.get("q", [""])[0] or "")[:40]
+                self._json(build_symbol_search(self.cfg, q, _int(qs.get("limit", ["24"])[0], 24)))
+            elif path == "/api/watchlist/export":
+                return self._export_watchlist()
+            elif path == "/api/settings":
+                doc, err = load_watchlist_doc(self.cfg["watchlist"])
+                if err:
+                    return self._err(err, 400)
+                settings = resolved_settings(doc)
+                self._json({"ok": True, "settings": flat_settings(settings),
+                            "strategies": strategies_from_doc(doc, settings),
+                            "spec": SETTING_SPEC, "keys": key_status(),
+                            "rule_catalog": rule_engine.catalog_payload() if rule_engine is not None else [],
+                            "collect_presets": ([{"time": t, "label": l} for t, l in data_collector.PRESETS]
+                                                if data_collector is not None else [])})
+            elif path == "/api/rules":
+                doc, _ = load_watchlist_doc(self.cfg["watchlist"])
+                settings = resolved_settings(doc) if doc else {}
+                self._json({"ok": True,
+                            "catalog": rule_engine.catalog_payload() if rule_engine is not None else [],
+                            "rules": safe_rules(settings.get("rule_conditions")),
+                            "default_rules": rule_engine.default_rules() if rule_engine is not None else {},
+                            "tf_options": rule_engine.tf_payload() if rule_engine is not None else {"options": [], "labels": {}},
+                            "fee_pct": round(getattr(rule_engine, "ROUND_TRIP_COST", 0.0023) * 100, 3)})
+            elif path == "/api/strategy_backtest":
+                self._err("이 주소는 POST 로만 사용합니다 (JSON: code, tf, rules).", 405)
+            elif path == "/api/collect_status":
+                self._json(build_collect_status(self.cfg))
+            elif path == "/api/ws_status":
+                self._json(build_ws_status(self.cfg))
+            elif path == "/api/collect_data":
+                self._err("이 주소는 POST 로만 사용합니다.", 405)
+            elif path == "/api/export_analysis":
+                text, fname, ctype = build_analysis_export(self.cfg, qs)
+                self._send(text.encode("utf-8"), 200, ctype,
+                           {"Content-Disposition": f'attachment; filename="{fname}"'})
+            elif path == "/api/keys":
+                keys_path = _kb.keys_file_path() if (_kb is not None and hasattr(_kb, "keys_file_path")) else ""
+                self._json({"ok": True, "keys": key_status(),
+                            "file": os.path.basename(keys_path) if keys_path else ".kis_keys.json",
+                            "exists": bool(keys_path and os.path.exists(keys_path))})
+            elif path == "/api/strategies/export":
+                return self._export_config()
+            elif path == "/api/investor":
+                code = (qs.get("code", [""])[0] or "").strip().upper()
+                if not CODE_RE.match(code):
+                    return self._err("종목코드는 영문·숫자 6자리여야 합니다.", 400)
+                days = max(3, min(60, _int(qs.get("days", ["20"])[0], 20)))
+                self._json(build_investor(self.cfg, code, days))
+            elif path == "/api/index":
+                self.cfg["market"].refresh_indices()
+                self._json({"ok": True, "indices": self.cfg["market"].indices()})
+            elif path == "/api/performance":
+                m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                if m not in MODE_META:
+                    return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+                self._json(build_performance(self.cfg, m, (qs.get("period", ["daily"])[0] or "daily").lower(),
+                                             (qs.get("strategy", ["all"])[0] or "all").lower()))
+            elif path in ("/api/chart", "/api/bars"):
+                code = (qs.get("code", [""])[0] or "").strip()
+                m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                days = qs.get("days", ["300"])[0]
+                tf = qs.get("tf", ["D"])[0]
+                self._json(build_chart(self.cfg, code, m, days, tf))
+            elif path == "/api/balance":
+                m = (qs.get("mode", ["live"])[0] or "").lower()
+                if m not in MODE_META:
+                    return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+                if (qs.get("refresh", [""])[0] in ("1", "true", "yes")):
+                    self.cfg["market"].refresh_balance(mode=m)
+                self._json({"ok": True, "mode": m,
+                            "balance": self.cfg["market"].balance_snapshot(m)})
+            elif path == "/api/quotes":
+                raw = (qs.get("codes", [""])[0] or "").split(",")
+                codes = []
+                for c in raw:
+                    c = c.strip().upper()
+                    if c and CODE_RE.match(c) and c not in codes:
+                        codes.append(c)
+                if not codes:
+                    return self._err("codes 에 종목코드를 쉼표로 넣어 주세요 (예: 005930,000660).", 400)
+                if len(codes) > 80:
+                    return self._err("한 번에 최대 80종목까지 조회합니다.", 400)
+                m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                kind = "real" if m == "real" else "paper"
+                got = self.cfg["market"].quotes(codes, kind=kind)
+                out = {}
+                for c in codes:
+                    q = got.get(c)
+                    if not q:
+                        continue
+                    px_ = _int(q.get("price"))
+                    vol = _int(q.get("volume"))
+                    out[c] = {"code": c, "name": q.get("name") or "",
+                              "price": px_, "prev_close": _int(q.get("prev_close")),
+                              "change_pct": round(_float(q.get("change_pct")), 2),
+                              "tr_value": round(px_ * vol) if px_ else 0}
+                self._json({"ok": True, "mode": m, "quotes": out, "asked": len(codes)})
+            elif path == "/api/orderbook":
+                code = (qs.get("code", [""])[0] or "").strip().upper()
+                if not CODE_RE.match(code):
+                    return self._err("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).", 400)
+                m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                if m not in MODE_META:
+                    return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+                ob = self.cfg["market"].orderbook(code, m)
+                doc, _ = load_watchlist_doc(self.cfg["watchlist"])
+                for s in normalize_symbols(doc):
+                    if s["code"] == code and s["name"]:
+                        ob["name"] = s["name"]      # 관심종목 이름을 우선 표시
+                        break
+                self._json(ob)
+            elif path in ("/api/control", "/api/manual_order"):
+                self._err("이 주소는 POST 로만 사용합니다.", 405)
+            else:
+                self._json({"ok": False, "error": "없는 주소입니다: " + path}, 404)
+        except MarketUnavailable as e:
+            self._err(str(e), 503)
+        except (ValueError, PermissionError) as e:
+            self._err(str(e), 400)
+        except Exception as e:                                  # 화면이 죽지 않게
+            self._err(f"서버 오류: {type(e).__name__}: {e}", 500)
+
+    # ---- POST
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if not self._origin_ok():
+            return self._err("허용되지 않은 출처입니다.", 403)
+        body, problem = self._parse_json_body()
+        if problem:
+            return self._err(problem, 400)
+        try:
+            if path == "/api/control":
+                return self._handle_control(body or {})
+            if path == "/api/watchlist":
+                return self._handle_watchlist(body or {})
+            if path == "/api/watchlist/import":
+                return self._handle_import(body or {})
+            if path == "/api/settings":
+                return self._handle_settings(body or {})
+            if path == "/api/strategies/import":
+                return self._handle_config_import(body or {})
+            if path == "/api/manual_order":
+                return self._handle_manual(body or {})
+            if path == "/api/keys":
+                return self._handle_keys(body or {})
+            if path == "/api/strategy_backtest":
+                return self._json(build_strategy_backtest(self.cfg, body or {}))
+            if path == "/api/rule_scan":
+                return self._json(build_rule_scan(self.cfg, body or {}))
+            if path == "/api/collect_data":
+                return self._json(run_collect_data(self.cfg, body or {}))
+            return self._json({"ok": False, "error": "없는 주소입니다: " + path}, 404)
+        except BotBusy as e:
+            self._err(str(e), 409)
+        except PermissionError as e:
+            self._err(str(e), 400)
+        except MarketUnavailable as e:
+            self._err(str(e), 503)
+        except (ValueError, RuntimeError) as e:
+            self._err(str(e), 400)
+        except Exception as e:
+            self._err(f"서버 오류: {type(e).__name__}: {e}", 500)
+
+    def do_OPTIONS(self):
+        self._err("허용하지 않는 메서드입니다.", 405)
+
+    def do_PUT(self):
+        self._err("허용하지 않는 메서드입니다.", 405)
+
+    def do_DELETE(self):
+        self._err("허용하지 않는 메서드입니다.", 405)
+
+    # ---- 설정·전략
+    def _export_config(self):
+        doc, err = load_watchlist_doc(self.cfg["watchlist"])
+        if err:
+            return self._err(err, 404)
+        settings = resolved_settings(doc)
+        payload = {"kind": "kis-paper-bot-strategy", "version": VERSION,
+                   "exported_at": now_str(),
+                   "settings": flat_settings(settings),
+                   "strategies": strategies_from_doc(doc, settings)}
+        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        name = f"strategy_{datetime.now():%Y%m%d_%H%M}.json"
+        self._send(body, 200, "application/json; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="{name}"'})
+
+    def _handle_config_import(self, body):
+        data = body.get("data")
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                return self._err("JSON 형식이 올바르지 않습니다.", 400)
+        if not isinstance(data, dict):
+            return self._err("가져올 JSON 이 필요합니다.", 400)
+        patch = data.get("settings") if isinstance(data.get("settings"), dict) else None
+        strategies = data.get("strategies") if isinstance(data.get("strategies"), list) else None
+        if patch is None and strategies is None:
+            return self._err("settings 또는 strategies 가 들어 있는 파일이어야 합니다.", 400)
+        if patch:
+            patch = {k: v for k, v in patch.items()
+                     if k in SETTING_SPEC or k in ("bollinger_period", "bollinger_k", "ladder",
+                                                   "trail", "close_at_close", "collect_schedule",
+                                                   "rule_conditions", "strategy_groups")}
+        doc, err = load_watchlist_doc(self.cfg["watchlist"])
+        if err:
+            return self._err(err, 400)
+        new_doc, errors = save_config(self.cfg["watchlist"], doc, patch, strategies)
+        if errors:
+            return self._err(" / ".join(errors), 400)
+        settings = resolved_settings(new_doc)
+        return self._json({"ok": True, "message": "전략·설정을 가져왔습니다.",
+                           "settings": flat_settings(settings),
+                           "strategies": strategies_from_doc(new_doc, settings)})
+
+    def _handle_settings(self, body):
+        doc, err = load_watchlist_doc(self.cfg["watchlist"])
+        if err:
+            return self._err(err, 400)
+        patch = body.get("settings") if isinstance(body.get("settings"), dict) else None
+        strategies = body.get("strategies") if isinstance(body.get("strategies"), list) else None
+        if patch is None and strategies is None:
+            return self._err("저장할 settings 또는 strategies 가 없습니다.", 400)
+        new_doc, errors = save_config(self.cfg["watchlist"], doc, patch, strategies)
+        if errors:
+            return self._err(" / ".join(errors), 400)
+        settings = resolved_settings(new_doc)
+        return self._json({"ok": True,
+                           "message": "저장했습니다. 다음 점검부터 적용됩니다 (실행 중인 봇은 재시작해야 반영).",
+                           "settings": flat_settings(settings),
+                           "strategies": strategies_from_doc(new_doc, settings)})
+
+    # ---- 관심종목
+    def _watchlist_payload(self):
+        path = self.cfg["watchlist"]
+        doc, err = load_watchlist_doc(path)
+        symbols = normalize_symbols(doc)
+        by = {"KOSPI": 0, "KOSDAQ": 0, "기타": 0}
+        by_strategy = {"swing": 0, "scalp": 0}
+        for s in symbols:
+            by[s.get("market") if s.get("market") in ("KOSPI", "KOSDAQ") else "기타"] += 1
+            by_strategy[normalize_symbol_strategy(s.get("strategy"))] += 1
+        return {"ok": True, "path": os.path.basename(path), "count": len(symbols),
+                "by_market": by, "by_strategy": by_strategy, "symbols": symbols,
+                "settings": doc.get("settings") or {}, "error": err}
+
+    def _export_watchlist(self):
+        path = self.cfg["watchlist"]
+        doc, err = load_watchlist_doc(path)
+        if err:
+            return self._err(err, 404)
+        body = json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
+        name = f"watchlist_{datetime.now():%Y%m%d}.json"
+        self._send(body, 200, "application/json; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="{name}"'})
+
+    def _handle_watchlist(self, body):
+        action = (body.get("action") or "").strip().lower()
+        path = self.cfg["watchlist"]
+        doc, err = load_watchlist_doc(path)
+        if err and action != "list":
+            return self._err(err + " (먼저 봇 폴더의 watchlist.json 을 확인해 주세요.)", 400)
+        if action == "list":
+            return self._json(self._watchlist_payload())
+        symbols = normalize_symbols(doc)
+
+        if action == "add":
+            sym, problem = validate_symbol(body.get("code"), body.get("name"), body.get("market"),
+                                           body.get("strategy"))
+            if problem:
+                return self._err(problem, 400)
+            if any(s["code"] == sym["code"] for s in symbols):
+                return self._err(f"{sym['code']} 는 이미 관심종목에 있습니다.", 409)
+            symbols.append(sym)
+            save_symbols(path, doc, symbols)
+            return self._json({"ok": True, "message": f"{sym['code']} {sym['name']} 를 추가했습니다.",
+                               "symbol": sym, "count": len(symbols)})
+
+        if action == "delete":
+            code = (body.get("code") or "").strip().upper()
+            if not CODE_RE.match(code):
+                return self._err("종목코드는 영문·숫자 6자리여야 합니다.", 400)
+            remain = [s for s in symbols if s["code"] != code]
+            if len(remain) == len(symbols):
+                return self._err(f"{code} 는 관심종목에 없습니다.", 404)
+            if not remain:
+                return self._err("관심종목이 0개가 되면 봇이 실행되지 않습니다. 최소 1종목은 남겨 주세요.", 400)
+            save_symbols(path, doc, remain)
+            return self._json({"ok": True, "message": f"{code} 를 삭제했습니다.", "count": len(remain)})
+
+        return self._err("action 은 add 또는 delete 여야 합니다.", 400)
+
+    def _handle_import(self, body):
+        path = self.cfg["watchlist"]
+        doc, err = load_watchlist_doc(path)
+        if err:
+            return self._err(err, 400)
+        data = body.get("data")
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                return self._err("JSON 형식이 올바르지 않습니다.", 400)
+        if isinstance(data, list):
+            data = {"symbols": data}
+        if not isinstance(data, dict):
+            return self._err("가져올 JSON(symbols 배열)이 필요합니다.", 400)
+        incoming = data.get("symbols") or data.get("watchlist") or []
+        if not isinstance(incoming, list) or not incoming:
+            return self._err("가져올 종목(symbols)이 없습니다.", 400)
+        mode = (body.get("mode") or "merge").strip().lower()
+        if mode not in ("merge", "replace"):
+            return self._err("mode 는 merge 또는 replace 입니다.", 400)
+
+        base = [] if mode == "replace" else normalize_symbols(doc)
+        seen = {s["code"] for s in base}
+        added, skipped = [], []
+        for raw in incoming:
+            if isinstance(raw, str):
+                raw = {"code": raw}
+            if not isinstance(raw, dict):
+                skipped.append("형식 오류")
+                continue
+            sym, problem = validate_symbol(raw.get("code"), raw.get("name"), raw.get("market"),
+                                           raw.get("strategy"))
+            if problem:
+                skipped.append(f"{raw.get('code')}: {problem}")
+                continue
+            if sym["code"] in seen:
+                skipped.append(f"{sym['code']}: 이미 있음")
+                continue
+            seen.add(sym["code"])
+            base.append(sym)
+            added.append(sym)
+        if not base:
+            return self._err("가져온 종목이 모두 형식에 맞지 않아 저장하지 않았습니다.", 400)
+        new_doc = dict(doc)
+        if isinstance(data.get("settings"), dict):
+            merged = dict(new_doc.get("settings") or {})
+            merged.update(data["settings"])
+            new_doc["settings"] = merged
+        save_symbols(path, new_doc, base)
+        return self._json({"ok": True, "count": len(base), "added": len(added),
+                           "skipped": skipped[:20],
+                           "message": f"{len(added)}종목을 가져왔습니다"
+                                      + (f" ({len(skipped)}건 건너뜀)" if skipped else "")
+                                      + f". 현재 {len(base)}종목."})
+
+    # ---- 수동 주문
+    def _handle_manual(self, body):
+        res = self.cfg["trader"].order(body)
+        return self._json(res)
+
+    # ---- API 키 저장 (값은 응답에 절대 포함하지 않는다)
+    def _handle_keys(self, body):
+        if _kb is None or not hasattr(_kb, "save_keys"):
+            return self._err("kis_bot.py 를 찾지 못해 키를 저장할 수 없습니다.", 500)
+        data = _kb.load_keys()
+        if not isinstance(data, dict):
+            data = {}
+        changed = []
+        for kind in ("paper", "real"):
+            inc = body.get(kind)
+            if not isinstance(inc, dict):
+                continue
+            cur = data.get(kind) if isinstance(data.get(kind), dict) else {}
+            cur = {k: str(v) for k, v in cur.items() if k in ("app_key", "app_secret", "account")}
+            for fld in ("app_key", "app_secret", "account"):
+                if fld not in inc:
+                    continue
+                val = inc.get(fld)
+                if val is None:
+                    cur.pop(fld, None)
+                    changed.append(f"{kind}.{fld}")
+                elif isinstance(val, str):
+                    s = val.strip()
+                    if not s:
+                        continue              # 빈 칸은 그대로 둔다
+                    if len(s) > 200 or any(ord(ch) < 32 for ch in s):
+                        return self._err("키 값에 쓸 수 없는 문자가 있습니다.", 400)
+                    cur[fld] = s
+                    changed.append(f"{kind}.{fld}")
+            if cur:
+                data[kind] = cur
+            elif kind in data:
+                data.pop(kind, None)
+        if not changed:
+            return self._err("저장할 키 값이 없습니다. 빈 칸은 그대로 둡니다.", 400)
+        try:
+            path = _kb.save_keys(data)
+        except OSError as e:
+            return self._err(f"키 파일을 저장하지 못했습니다: {e}", 500)
+        try:
+            self.cfg["market"].reset_api()
+        except Exception:
+            pass
+        return self._json({"ok": True,
+                           "message": f"키를 저장했습니다 ({len(changed)}개 항목 · {os.path.basename(path)}). 값은 화면·응답에 남지 않습니다.",
+                           "keys": key_status()})
+
+    # ---- 제어
+    def _handle_control(self, body):
+        action = (body.get("action") or "").strip().lower()
+        runner = self.cfg["runner"]
+        if action == "start_dry":
+            info = runner.start("dry", once=False)
+            return self._json({"ok": True, "message": f"DRY-RUN 을 시작했습니다 (PID {info['pid']}).",
+                               "bot": runner.status()})
+        if action == "start_live":
+            if (body.get("confirm") or "").strip().upper() != "LIVE":
+                return self._err("LIVE-PAPER 는 확인 문구('LIVE')가 있어야 시작합니다.", 400)
+            info = runner.start("live", once=False)
+            return self._json({"ok": True, "message": f"LIVE-PAPER 를 시작했습니다 (PID {info['pid']}).",
+                               "bot": runner.status()})
+        if action == "select_real":
+            if body.get("confirm_real") is not True:
+                return self._err("실전 모드 전환은 확인(confirm_real: true)이 있어야 합니다.", 400)
+            ks = key_status().get("real") or {}
+            warn = "" if ks.get("registered") else " (실전투자 키 미등록 —  설정 탭에서 먼저 저장해 주세요)"
+            return self._json({"ok": True, "mode": "real", "message":
+                               "실전 계좌 모드로 전환했습니다. 실제 자금이 주문됩니다." + warn})
+        if action == "start_real":
+            if body.get("confirm_real") is not True:
+                return self._err("LIVE-REAL 은 확인(confirm_real: true)이 있어야 시작합니다. 실제 자금이 주문됩니다.", 400)
+            info = runner.start("real", once=False)
+            return self._json({"ok": True, "message": f"실전 자동매매(LIVE-REAL)를 시작했습니다 (PID {info['pid']}). 실제 자금이 주문됩니다.",
+                               "bot": runner.status()})
+        if action == "once":
+            m = (body.get("mode") or self.cfg["default_mode"] or "dry").lower()
+            if m not in MODE_META:
+                return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+            if m == "real" and body.get("confirm_real") is not True:
+                return self._err("실전 1회 점검은 확인(confirm_real: true)이 있어야 합니다.", 400)
+            info = runner.start(m, once=True)
+            return self._json({"ok": True, "message": f"1회 점검을 시작했습니다 ({MODE_META[m]['label']}). "
+                                                      f"진행 상황은 로그에서 보입니다.",
+                               "bot": runner.status()})
+        if action == "stop":
+            res = runner.stop()
+            msg = (f"봇을 중지했습니다 (PID {', '.join(map(str, res['stopped']))})."
+                   if res["stopped"] else "실행 중인 봇이 없습니다.")
+            return self._json({"ok": True, "message": msg, "bot": runner.status()})
+        if action == "kill":
+            touched = set_kill_switch(self.cfg, True)
+            res = runner.stop()
+            msg = ("긴급 정지 — 킬스위치를 켜고 봇을 멈췄습니다. "
+                   "다시 매매하려면 [킬스위치 재개] 후 [시작]을 눌러 주세요.")
+            if not touched:
+                msg += " (아직 원장이 없어 킬스위치 기록은 생략)"
+            return self._json({"ok": True, "message": msg, "bot": runner.status(),
+                               "kill_switch": True, "stopped": res["stopped"]})
+        if action == "resume":
+            touched = set_kill_switch(self.cfg, False)
+            return self._json({"ok": True,
+                               "message": "킬스위치를 재개했습니다. 봇을 시작하면 다시 매매합니다.",
+                               "kill_switch": False, "touched": touched})
+        return self._err("action 은 start_dry / start_live / once / stop 중 하나여야 합니다.", 400)
+
+
+class DashboardServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, addr, handler, cfg):
+        self.cfg = cfg
+        self.started_at = time.time()
+        super().__init__(addr, handler)
+
+
+def bind_server(start_port=DEFAULT_PORT, cfg=None, host=HOST, tries=PORT_TRIES):
+    """start_port 부터 차례로 시도해 비어 있는 포트로 서버를 만든다."""
+    last = None
+    for port in range(start_port, start_port + tries):
+        try:
+            return DashboardServer((host, port), DashboardHandler, cfg)
+        except OSError as e:
+            last = e
+            continue
+    raise OSError(f"{start_port}~{start_port + tries - 1} 포트가 모두 사용 중입니다: {last}")
+
+
+def build_config(args):
+    data_dir = os.path.abspath(args.data_dir or HERE)
+    watchlist = os.path.abspath(args.watchlist) if args.watchlist else os.path.join(data_dir, "watchlist.json")
+    runner = BotRunner(data_dir, watchlist=watchlist if args.watchlist else None)
+    market = MarketData(data_dir, mock_base=args.mock_base)
+    cfg = {
+        "data_dir": data_dir,
+        "watchlist": watchlist,
+        "runner": runner,
+        "market": market,
+        "default_mode": args.mode,
+        "verbose": args.verbose,
+    }
+    cfg["trader"] = ManualTrader(cfg)
+    # ---- v2: 데이터 자동 수집 서비스 · 실시간 웹소켓 피드
+    if data_collector is not None:
+        def _symbols_getter():
+            d, _ = load_watchlist_doc(watchlist)
+            return normalize_symbols(d)
+
+        def _settings_getter():
+            d, _ = load_watchlist_doc(watchlist)
+            return resolved_settings(d)
+
+        cfg["collector"] = data_collector.CollectorService(
+            data_dir, _symbols_getter, _settings_getter,
+            api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
+    if ws_client is not None:
+        cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg))
+    return cfg
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="한투 모의투자 봇 — 로컬 웹 대시보드 (표준 라이브러리만 사용)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""예)
+  open_dashboard.bat                 기본: http://127.0.0.1:8765
+  python web_dashboard.py --port 9000
+  python web_dashboard.py --no-browser --data-dir _practice --mock-base http://127.0.0.1:18099
+""")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT,
+                    help=f"시작 포트 (기본 {DEFAULT_PORT}, 사용 중이면 다음 포트)")
+    ap.add_argument("--data-dir", default=None, help="DB/로그 폴더 (기본: 이 스크립트 폴더)")
+    ap.add_argument("--watchlist", default=None, help="watchlist.json 경로 (기본: 데이터 폴더)")
+    ap.add_argument("--mode", default="dry", choices=["dry", "live"], help="처음 열 화면 (기본 dry)")
+    ap.add_argument("--mock-base", default=None,
+                    help="연습용 로컬 모의서버 주소 (127.0.0.1만 허용, 예: http://127.0.0.1:18099)")
+    ap.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
+    ap.add_argument("--verbose", action="store_true", help="접속 로그 표시")
+    args = ap.parse_args(argv)
+
+    if not os.path.exists(KIS_BOT):
+        print(f"[오류] kis_bot.py 를 찾지 못했습니다: {KIS_BOT}")
+        print("       web_dashboard.py 와 같은 폴더에 두고 실행해 주세요.")
+        return 1
+
+    cfg = build_config(args)
+    try:
+        httpd = bind_server(args.port, cfg)
+    except OSError as e:
+        print(f"[오류] 서버를 열지 못했습니다: {e}")
+        return 1
+
+    port = httpd.server_port
+    url = f"http://{HOST}:{port}/"
+    print("=" * 70)
+    print("  OTAKU TRADER · 웹 대시보드")
+    print(f"주소       : {url}")
+    if port != args.port:
+        print(f"포트 안내  : {args.port} 가 사용 중이어서 {port} 로 열었습니다.")
+    print(f"데이터 폴더: {cfg['data_dir']}")
+    print(f"관심종목   : {cfg['watchlist']}")
+    if cfg["market"].mock_base:
+        print(f"시세 서버  : {cfg['market'].mock_base} (로컬 모의서버 · 실제 한투 아님)")
+    print("  - 이 창을 닫으면 대시보드가 꺼집니다 (봇은 별도 프로세스로 계속 돕니다).")
+    print("  - 브라우저가 자동으로 열리지 않으면 위 주소를 직접 여세요.")
+    print("=" * 70)
+
+    if not args.no_browser:
+        threading.Thread(target=lambda: (time.sleep(0.7), webbrowser.open(url)), daemon=True).start()
+
+    # ---- v2: 자동 수집 스케줄러 · 실시간 웹소켓(미연결 시 REST 폴링 폴백)
+    if cfg.get("collector") is not None:
+        def _collector_loop():
+            while True:
+                try:
+                    cfg["collector"].tick()
+                except Exception:
+                    pass
+                time.sleep(15)
+        threading.Thread(target=_collector_loop, daemon=True, name="collector-scheduler").start()
+    if cfg.get("feed") is not None:
+        threading.Thread(target=start_dashboard_ws_feed, args=(cfg,), daemon=True,
+                         name="ws-autostart").start()
+
+    try:
+        httpd.serve_forever(poll_interval=0.4)
+    except KeyboardInterrupt:
+        print("\n대시보드를 종료합니다.")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
