@@ -1,0 +1,49 @@
+name: OTAKU TRADER 자동 테스트
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Seoul
+      PYTHONIOENCODING: utf-8
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Python 3.12 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Playwright · Chromium 설치
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install playwright==1.66.0
+          python -m playwright install --with-deps chromium
+
+      - name: selftest_mock (78항목)
+        run: python selftest_mock.py
+
+      - name: selftest_dashboard (198항목)
+        run: python selftest_dashboard.py
+
+      - name: selftest_v2 (155항목)
+        run: python selftest_v2.py
+
+      - name: selftest_v202 (Playwright 60항목)
+        run: python selftest_v202.py
