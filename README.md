@@ -1,6 +1,6 @@
 # 🐙 OTAKU TRADER
 
-**한국투자증권(KIS) 모의투자 전용 자동매매 봇 & 로컬 웹 대시보드 (v2.0.2)**
+**한국투자증권(KIS) 모의투자 전용 자동매매 봇 & 로컬 웹 대시보드 (v2.0.3)**
 
 설치 없이 Python만으로 PC에서 바로 돌아가는 스윙/단타 자동매매 봇과 HTS 스타일 웹 대시보드입니다.
 앱키·계좌번호는 이 PC의 `.kis_keys.json`(또는 환경변수)에만 저장되며, 저장소에는 포함되지 않습니다.
@@ -15,6 +15,12 @@
 - **한국투자증권 모의투자(API)** 연동 — 시세 조회, 잔고, 주문(VTTC 계열) · 실전 도메인은 호출 불가로 고정
 - **시세/분봉 자동 수집 스케줄** (네이버 시세 + KIS API) · SQLite 캐시
 - **분석 리포트/로그 내보내기** · **자동 검증 스크립트** (`selftest_*.py`)
+- **v2.0.3 — 전 종목 2군 스캐너 → 1군 40종목 동적 편입/편출** · `rule_engine` ↔ `kis_bot` 연결
+- **v2.0.3 — D-NXT(애프터→프리마켓) 가상 체결** · `after_chg_min 1.5 / after_chg_max 15.0 / after_tv_ratio_min 0.05 / after_spread_max_bps 30 / after_ask1_qty_min 50 / after_scan_time "19:50"` · 실전 NXT 게이트 잠금(`allow_real_nxt: false`)
+- **v2.0.3 — 외부 접속 잠금**: admin / viewer 역할 분리 · 로그인 5회 실패 300초 차단 · 조건부 Secure 쿠키 · 원격 조회 로그 · `/api/bars/export`(1회 5000봉 상한)
+- **v2.0.3 — 야간 전 종목 백업 수집**(기본 20:30 · 이어받기 resume · 1m/5m/60m/1d · 공개 시세 속도 제한) · 수집 탭 진행률/수동 실행
+- **v2.0.3 — 영웅문 차트 X/Y축 드래그·더블클릭** · 전략 편집 필터 · 조건 만족 종목 필터 · 시뮬레이션 분봉 펼침 버튼
+- **업데이트_및_실행.bat**(설정·데이터 보존 코드 업데이트) · **원격접속_켜기.bat**(Cloudflare Tunnel)
 
 ## 미리보기
 
@@ -39,6 +45,12 @@ practice_local_mock.bat
 
 :: 2) 모의투자 키 입력 (한 번만)
 set_keys_windows.bat
+
+:: 3) GitHub 최신 코드로 업데이트하고 바로 실행 (설정·데이터 보존)
+업데이트_및_실행.bat
+
+:: 4) 외부(Cloudflare Tunnel) 접속 켜기 — 비밀번호 잠금 적용
+원격접속_켜기.bat
 ```
 
 ## 문서
@@ -60,7 +72,11 @@ set_keys_windows.bat
 | `mock_server.py` | 로컬 연습용 가짜 KIS 서버 |
 | `watchlist.json` / `holidays.json` | 관심종목 / 국내 휴장일 |
 | `*.bat` | Windows 실행 스크립트 |
+| `tier_manager.py` | 2군 스캐너 · 1군 40종목 동적 편입/편출 매니저 |
+| `nxt_strategy.py` | D-NXT 애프터→프리마켓 가상 체결 · 거래소/세션 게이트 |
+| `dash_auth.py` | 외부 접속 잠금(admin/viewer · 로그인 실패 차단 · 접근 로그) |
 | `selftest_*.py` | 자동 검증 스크립트 |
+| `업데이트_및_실행.bat` / `원격접속_켜기.bat` | Windows 업데이트 실행 / Cloudflare Tunnel 안내 |
 
 ## 안내
 

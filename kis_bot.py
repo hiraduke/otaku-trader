@@ -50,13 +50,31 @@ import os
 import sqlite3
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, time as dtime, timedelta
 
-VERSION = "1.0.0"
+try:                                   # v2.0.3: 전략 조건식 엔진 · 2군 스캐너 · NXT · 웹소켓
+    import rule_engine
+except Exception:                      # pragma: no cover
+    rule_engine = None
+try:
+    import tier_manager
+except Exception:                      # pragma: no cover
+    tier_manager = None
+try:
+    import nxt_strategy
+except Exception:                      # pragma: no cover
+    nxt_strategy = None
+try:
+    import ws_client
+except Exception:                      # pragma: no cover
+    ws_client = None
+
+VERSION = "2.0.3"
 
 # ---------------------------------------------------------------- 상수/안전장치
 PAPER_BASE = "https://openapivts.koreainvestment.com:29443"   # 모의투자 전용 도메인 (기본·고정)
@@ -1340,6 +1358,16 @@ def load_watchlist(path: str):
     return out, settings
 
 
+def load_watchlist_raw(path: str):
+    """watchlist.json 원본 딕셔너리 (전략 카드 목록 strategies 포함)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def load_holidays(path: str):
     if not os.path.exists(path):
         return set()
@@ -1468,6 +1496,356 @@ class Bot:
         self.api = None
         self._close_eval_done = False
         self._last_prices = {}
+        # ---- v2.0.3: 실시간 웹소켓·전략 조건식 연결·1군 편입 종목·D-NXT 게이트
+        self._tick_wake = threading.Event()
+        self._ws_px = {}
+        self._ws_log_at = {}
+        self.ws_feed = None
+        self.ws_state = {"connected": False, "ticks": 0, "error": ""}
+        raw_doc = load_watchlist_raw(args.watchlist)
+        self.strategies = [s for s in (raw_doc.get("strategies") or []) if isinstance(s, dict)]
+        self._merge_tier1()
+
+    # ---- v2.0.3: 1군(동적 편입 40종목) 합류 -------------------------------
+    def _merge_tier1(self):
+        """대시보드 2군 스캐너가 편입한 1군 종목(_dashboard/tier_state.json)을 감시 목록에 합친다."""
+        p = os.path.join(self.data_dir, "_dashboard", "tier_state.json")
+        if not os.path.exists(p):
+            return
+        try:
+            with open(p, encoding="utf-8") as f:
+                st = json.load(f)
+            tier1 = (st or {}).get("tier1") or {}
+        except (OSError, ValueError):
+            return
+        have = {s["code"] for s in self.watch}
+        if isinstance(tier1, dict):
+            items = [(c, (v or {})) for c, v in tier1.items()]
+        else:
+            items = [(str(v.get("code") or ""), v) for v in tier1 if isinstance(v, dict)]
+        added = 0
+        for code, meta in items:
+            code = str(code or "").strip().zfill(6)
+            if not code or code in have:
+                continue
+            self.watch.append({"code": code, "name": str((meta or {}).get("name") or ""),
+                               "market": "", "strategy": "swing", "tier1": True})
+            have.add(code)
+            added += 1
+        if added:
+            self.log(f"1군 동적 편입 종목 {added}개 합류 (tier_state.json)")
+
+    # ---- v2.0.3: 실시간 웹소켓 (ws_client) ------------------------------
+    def _start_ws(self):
+        if getattr(self.args, "no_ws", False):
+            self.ws_state["error"] = "--no-ws"
+            return
+        if ws_client is None:
+            self.ws_state["error"] = "ws_client 없음"
+            return
+        if getattr(self.args, "mock_base", None):
+            self.ws_state["error"] = "모의 테스트 서버 모드 — 웹소켓 미연결 (REST 폴링 폴백)"
+            return
+        try:
+            kind = "real" if self.mode == "REAL" else "paper"
+            key, secret, _acct = credentials(kind)
+            if not key or not secret:
+                self.ws_state["error"] = "키 미등록 — 웹소켓 미연결 (REST 폴링 폴백)"
+                return
+            base = REAL_BASE if self.mode == "REAL" else PAPER_BASE
+            approval = ws_client.issue_approval_key(key, secret, base, timeout=8.0)
+            codes = [s["code"] for s in self.watch][:getattr(ws_client, "MAX_SUBSCRIBE", 40)]
+            tr = getattr(ws_client, "TR_DOMESTIC", "H0STCNT0")
+            feed = ws_client.RealtimeFeed(paper=(self.mode != "REAL"), on_tick=self._on_ws_tick)
+            feed.start(approval, codes, tr_id=tr)
+            self.ws_feed = feed
+            self.ws_state["connected"] = True
+            self.log(f"실시간 웹소켓 연결 — {len(codes)}종목 체결 틱으로 즉시 깨움 ({tr})")
+        except Exception as e:
+            self.ws_state["error"] = str(e)[:120]
+            self.log(f"웹소켓 미연결 — REST 폴링 폴백: {str(e)[:100]}")
+
+    def _wake_targets(self, code):
+        """급변·목표가 근접 판정 — 보유 종목 평단·손절선, 계획 지정가."""
+        out = []
+        for p in (self.store.positions("OPEN") or []):
+            if p["code"] == code:
+                out += [float(p.get("avg_price") or 0), float(p.get("stop_px") or 0)]
+        return [x for x in out if x > 0]
+
+    def _on_ws_tick(self, tick):
+        """웹소켓 체결 틱: ±0.5% 급변 · 목표가 ±1% 근접 · 5초 경과 시 즉시 cycle 깨움 + 실시간 로그."""
+        try:
+            code = str((tick or {}).get("code") or "").upper()
+            px = float((tick or {}).get("price") or 0)
+            if not code or px <= 0:
+                return
+            now = time.time()
+            prev = self._ws_px.get(code)
+            self._ws_px[code] = (now, dict(tick))
+            self.ws_state["ticks"] = int(self.ws_state.get("ticks") or 0) + 1
+            wake = prev is None
+            if prev is not None:
+                ppx = float(prev[1].get("price") or 0)
+                if ppx > 0 and abs(px / ppx - 1) >= 0.005:
+                    wake = True                                   # ±0.5% 이상 변동
+                for tgt in self._wake_targets(code):
+                    if abs(px / tgt - 1) <= 0.01:
+                        wake = True                               # 목표가 ±1% 근접
+                if now - prev[0] >= 5.0:
+                    wake = True                                   # 5초 경과
+            if now - self._ws_log_at.get(code, 0) >= 10.0:
+                self._ws_log_at[code] = now
+                chg = float(tick.get("change_pct") or 0)
+                self.log(f"  · [실시간] {code} {px:,.0f}원 ({chg:+.2f}%) 체결")
+            if wake:
+                self._tick_wake.set()
+        except Exception:
+            pass
+
+    def _ws_price(self, code, max_age=20.0):
+        rec = self._ws_px.get(code)
+        if not rec:
+            return None
+        ts, tk = rec
+        if time.time() - ts > max_age:
+            return None
+        px = float(tk.get("price") or 0)
+        if px <= 0:
+            return None
+        return {"code": code, "name": "", "price": int(round(px)),
+                "open": int(round(float(tk.get("open") or px))),
+                "high": int(round(float(tk.get("high") or px))),
+                "low": int(round(float(tk.get("low") or px))),
+                "prev_close": int(round(px / (1 + float(tk.get("change_pct") or 0) / 100.0))),
+                "change_pct": float(tk.get("change_pct") or 0),
+                "volume": int(float(tk.get("acc_volume") or 0)), "ws": True}
+
+    def _stop_ws(self):
+        try:
+            if self.ws_feed is not None:
+                self.ws_feed.stop()
+        except Exception:
+            pass
+        self.ws_feed = None
+        self.ws_state["connected"] = False
+
+    # ---- v2.0.3: D-NXT · 거래소/세션 게이트 ---------------------------
+    def order_exchange(self, code, now=None):
+        if nxt_strategy is None:
+            return "KRX"
+        ncfg = nxt_strategy.normalize_nxt_config(self.cfg.get("nxt"))
+        return nxt_strategy.resolve_exchange(code, now or self.now_fn(), ncfg,
+                                             nxt_eligible=bool(self.cfg.get("nxt_eligible", True)))
+
+    def nxt_gate_ok(self, code):
+        """실전 NXT 게이트 — allow_real_nxt=false 이면 mode=REAL·exchange=NXT 주문을 원천 차단."""
+        if nxt_strategy is None:
+            return True
+        ex = self.order_exchange(code)
+        try:
+            nxt_strategy.real_nxt_gate(self.mode, ex, self.cfg.get("nxt"))
+            return True
+        except PermissionError as e:
+            self.log(f"  ⛔ {code} NXT 주문 차단: {e}")
+            return False
+
+    # ---- v2.0.3: rule_engine ↔ kis_bot 연결 ----------------------------
+    def _enabled_strategies(self, side):
+        out = []
+        for s in self.strategies:
+            if not isinstance(s, dict) or not s.get("enabled"):
+                continue
+            if str(s.get("side") or "buy").lower() != side:
+                continue
+            out.append(s)
+        return out
+
+    def _rule_rows(self, side):
+        if rule_engine is None:
+            return [], ""
+        rules = self.cfg.get("rule_conditions") or {}
+        block = rules.get(side) or {}
+        rows = [r for r in (block.get("rows") or []) if r.get("on", True) is not False]
+        return rows, block.get("expr") or ""
+
+    def _daily_bars_for(self, code, td):
+        try:
+            rows = self.ensure_api().daily(code)
+        except Exception:
+            return []
+        return [b for b in rows if str(b.get("date") or "") < td]
+
+    def eval_strategy_signals(self, prices: dict):
+        """켜진(ON) 전략 + 조건식(rule_engine.eval_rows)을 일봉에 평가해 매수·매도 신호를 만든다."""
+        out = {"buy": [], "sell": []}
+        if rule_engine is None:
+            return out
+        buy_strats = self._enabled_strategies("buy")
+        sell_strats = self._enabled_strategies("sell")
+        buy_rows, buy_expr = self._rule_rows("buy")
+        sell_rows, sell_expr = self._rule_rows("sell")
+        td = self.td()
+        names = {s["code"]: s.get("name") or "" for s in self.watch}
+        bar_cache = {}
+
+        def bars_of(code):
+            if code not in bar_cache:
+                bar_cache[code] = self._daily_bars_for(code, td)
+            return bar_cache[code]
+
+        if buy_strats and buy_rows:
+            for code in sorted(prices):
+                bars = bars_of(code)
+                if len(bars) < 5:
+                    continue
+                try:
+                    s = rule_engine.Series(bars)
+                    res = rule_engine.eval_rows(buy_rows, s, len(bars) - 1, pos=None, expr=buy_expr)
+                except Exception:
+                    continue
+                if res.get("ok"):
+                    items = res.get("items") or []
+                    rate = round(sum(1 for x in items if x.get("ok")) / max(1, len(items)), 3)
+                    st = buy_strats[0]
+                    out["buy"].append({"code": code, "name": names.get(code, ""),
+                                       "strategy": st.get("name") or st.get("id") or "전략",
+                                       "rate": rate})
+                    self.log(f"  ▲ 전략 매수 조건 충족 — {code} {names.get(code,'')} "
+                             f"[{st.get('name') or st.get('id')} · {sum(1 for x in items if x.get('ok'))}/{len(items)}]")
+        if sell_strats and sell_rows:
+            for p in self.open_positions():
+                code = p["code"]
+                bars = bars_of(code)
+                if len(bars) < 5:
+                    continue
+                pos = {"avg_price": float(p.get("avg_price") or 0), "qty": int(p.get("qty") or 0)}
+                try:
+                    s = rule_engine.Series(bars)
+                    res = rule_engine.eval_rows(sell_rows, s, len(bars) - 1, pos=pos, expr=sell_expr)
+                except Exception:
+                    continue
+                if res.get("ok"):
+                    st = sell_strats[0]
+                    out["sell"].append({"code": code, "name": p.get("name") or names.get(code, ""),
+                                        "strategy": st.get("name") or st.get("id") or "전략"})
+                    self.log(f"  ▼ 전략 매도 조건 충족 — {code} {p.get('name','')} "
+                             f"[{st.get('name') or st.get('id')}]")
+        return out
+
+    def try_rule_entries(self, prices: dict, signals: list):
+        """전략 조건 충족 종목 매수 (rule_engine ↔ kis_bot 연결 고리)."""
+        if not signals:
+            return
+        td = self.td()
+        now_t = self.now_fn().time()
+        if now_t < parse_hhmm(self.cfg["session"]["open"]) or now_t > parse_hhmm(self.cfg["session"]["entry_cutoff"]):
+            return
+        if self._entry_blocked_by_limits(td):
+            return
+        open_pos = {p["code"]: p for p in self.open_positions()}
+        pending_buys = [x for x in self.store.pending() if x["side"] == "buy"] if self.live_trading else []
+        slots = int(self.cfg["max_positions"]) - len(open_pos) - len(pending_buys)
+        if slots <= 0:
+            return
+        plan = {r["code"]: r for r in self.store.plan_rows(td)}
+        per_sym = int(self.cfg.get("per_symbol_daily_buys") or 0)
+        for sg in signals:
+            if slots <= 0:
+                break
+            code = sg["code"]
+            if code in open_pos or any(x["code"] == code for x in pending_buys):
+                continue
+            if per_sym > 0 and self.store.bought_today_count(td, code) >= per_sym:
+                continue
+            if bool(self.cfg.get("no_rebuy_after_stop", True)) and self.store.stopped_today(td, code):
+                continue
+            if not self.nxt_gate_ok(code):
+                continue
+            q = prices.get(code)
+            if not q:
+                continue
+            hard, soft = entry_block_reason(q, self.cfg)
+            if hard:
+                self.log(f"  ⊘ 매수제외 {code} {sg.get('name','')}: {hard}")
+                continue
+            if soft:
+                continue
+            px_now = int(q.get("price") or 0)
+            if px_now <= 0:
+                continue
+            row = plan.get(code) or {}
+            limit = int(row.get("limit_px") or px_now)
+            order_type = "market" if str(self.cfg.get("order_type") or "").lower() == "market" else "limit"
+            tick_off = int(self.cfg.get("order_offset_ticks") or 0)
+            if order_type == "limit" and tick_off:
+                limit = max(tick_size(limit), int(limit + tick_off * tick_size(limit)))
+            cash = int(self.api.balance()["cash"]) if self.live_trading else self.virtual_cash()
+            budget = min(int(self.cfg["budget_per_entry"]), max(0, int(cash * 0.98)))
+            steps = self.split_orders(budget, limit, order_type)
+            if not steps:
+                continue
+            name = sg.get("name") or row.get("name") or ""
+            reason = f"전략매수[{sg.get('strategy')}]"
+            if self.mode == "DRY":
+                low = q.get("low") or px_now
+                done = 0
+                for px, qy in steps:
+                    if order_type == "market":
+                        fpx = px_now
+                    elif low and low <= px:
+                        fpx = min(q.get("open") or px, px)
+                    else:
+                        continue
+                    self.fill_buy(code, name, qy, fpx, reason + "(시뮬레이션)", odno="SIM")
+                    done += 1
+                if done:
+                    if row:
+                        self.store.set_plan_status(td, code, "BOUGHT")
+                    self.journal.row("SIGNAL", trade_date=td, code=code, name=name, price=limit,
+                                     status="전략매수", note=reason)
+                    slots -= 1
+            else:
+                dvsn = "01" if order_type == "market" else "00"
+                sent_qty, last_odno = 0, ""
+                for px, qy in steps:
+                    try:
+                        resp = self.api.order_cash("buy", code, qy, px, dvsn)
+                    except KisError as e:
+                        self.log(f"  ! {code} 매수주문 실패: {e}")
+                        continue
+                    if not resp["ok"]:
+                        self.log(f"  ! {code} 매수주문 거절: {resp['msg_cd']} {resp['msg1']}")
+                        continue
+                    sent_qty += qy
+                    last_odno = resp["odno"]
+                    self.store.add_order(trade_date=td, code=code, name=name, side="buy", qty=qy,
+                                         price=px, ord_dvsn=dvsn, tr_id=resp["tr_id"],
+                                         odno=resp["odno"], status="SENT", note=reason)
+                    self.store.add_pending(code=code, side="buy", qty=qy, expect_price=px,
+                                           odno=resp["odno"], note=reason)
+                    self.journal.row("ORDER", trade_date=td, code=code, name=name, side="매수",
+                                     qty=qy, price=px, status="주문접수", odno=resp["odno"], note=reason)
+                if sent_qty:
+                    slots -= 1
+                    if row:
+                        self.store.set_plan_status(td, code, "ORDERED", odno=last_odno, ordered_qty=sent_qty)
+
+    def try_rule_sells(self, prices: dict, signals: list):
+        """전략 매도 조건 충족 보유 종목 시장가 청산."""
+        if not signals:
+            return
+        pos = {p["code"]: p for p in self.open_positions()}
+        for sg in signals:
+            p = pos.get(sg["code"])
+            if not p or int(p.get("qty") or 0) <= 0:
+                continue
+            if not self.nxt_gate_ok(p["code"]):
+                continue
+            q = prices.get(p["code"]) or {}
+            px = int(q.get("price") or 0) or int(round(float(p.get("avg_price") or 0)))
+            self.send_sell(p["code"], p.get("name") or sg.get("name") or "", int(p["qty"]), px,
+                           f"전략매도[{sg.get('strategy')}]")
 
     # ---- 준비 ---------------------------------------------------------
     def today(self) -> date:
@@ -1812,6 +2190,8 @@ class Bot:
                 break
             q = prices.get(r["code"])
             if not q or not r["limit_px"]:
+                continue
+            if not self.nxt_gate_ok(r["code"]):
                 continue
 
             # ── 상폐·거래정지·관리종목·투자위험 가드 (대표님 지시) ──────────────
@@ -2367,16 +2747,24 @@ class Bot:
         api = self.ensure_api()
         prices = {}
         for code in sorted(codes):
+            wp = self._ws_price(code)            # v2.0.3: 실시간 웹소켓 최신 체결가 우선
+            if wp is not None:
+                prices[code] = wp
+                continue
             try:
                 prices[code] = api.price(code)
             except KisError as e:
                 self.log(f"  ! {code} 현재가 실패: {e}")
         self._last_prices.update(prices)
+        sig = self.eval_strategy_signals(prices)   # ON 전략 × 조건식(rule_engine) 평가
 
         self.update_extremes(prices)
         self.check_stops(prices)
         self.try_entries(prices)
+        self.try_rule_entries(prices, sig.get("buy") or [])
         self.try_add_buys(prices)
+        if sig.get("sell"):
+            self.try_rule_sells(prices, sig["sell"])
         if self.cfg.get("intraday_exits") and not self._close_eval_done:
             # 옵션: 래더·트레일링을 장중에도 판정 (백테스트의 S1T 근사 — 권장하지 않음)
             self.close_evaluation(prices)
@@ -2426,19 +2814,25 @@ class Bot:
         # 장중 루프
         poll = max(5, int(self.cfg["poll_seconds"]))
         self.log(f"장중 감시 시작 (간격 {poll}초, 종료 {sess['close']})")
-        while True:
-            now = self.now_fn()
-            if now.time() > parse_hhmm(sess["close"]):
-                break
-            try:
-                self.cycle()
-            except KisError as e:
-                self.log(f"! 사이클 오류: {e}")
-            except Exception as e:                  # 한 번의 오류로 하루를 잃지 않는다
-                self.log(f"! 예상치 못한 오류: {type(e).__name__}: {e}")
-            if args.now:
-                break
-            time.sleep(poll)
+        self._start_ws()                   # v2.0.3: 실시간 웹소켓 — 틱이 오면 30초 대기 없이 즉시 cycle
+        try:
+            while True:
+                now = self.now_fn()
+                if now.time() > parse_hhmm(sess["close"]):
+                    break
+                try:
+                    self.cycle()
+                except KisError as e:
+                    self.log(f"! 사이클 오류: {e}")
+                except Exception as e:                  # 한 번의 오류로 하루를 잃지 않는다
+                    self.log(f"! 예상치 못한 오류: {type(e).__name__}: {e}")
+                if args.now:
+                    break
+                # v2.0.3: time.sleep(poll) 대신 이벤트 대기 — 급변·목표가 근접·5초 경과 시 즉시 깨움
+                self._tick_wake.wait(timeout=poll)
+                self._tick_wake.clear()
+        finally:
+            self._stop_ws()
         payload = self.write_reports(daily_row=True)
         self.print_summary(payload)
         self.log("오늘 장 마감 — 종료")
@@ -2539,6 +2933,7 @@ def parse_args(argv=None):
     p.add_argument("--intraday-exits", action="store_true",
                    help="래더·트레일링을 장중에도 판정 (기본은 종가 판정 — 백테스트와 동일)")
     p.add_argument("--quiet", action="store_true", help="화면 출력 최소화")
+    p.add_argument("--no-ws", action="store_true", help="실시간 웹소켓을 쓰지 않고 REST 폴링만 사용")
     args = p.parse_args(argv)
     if args.dry_run and args.live_paper:
         p.error("--dry-run 과 --live-paper 는 함께 쓸 수 없습니다")

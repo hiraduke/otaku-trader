@@ -216,7 +216,7 @@ def t2_상태():
     print("\n[2] /api/state — 카드·보유·후보·제외·체결·로그")
     st, s, _ = get("/api/state?mode=dry")
     ok = check("/api/state 200", st == 200 and s.get("ok"), f"http={st}")
-    check("모드 표기", s.get("mode") == "dry" and s.get("mode_label") == "DRY-RUN")
+    check("모드 표기 — 한글 라벨(가상 연습)", s.get("mode") == "dry" and s.get("mode_label") == "가상 연습")
     c = s.get("cards", {})
     check("카드: 보유 1종목", c.get("positions") == 1, str(c.get("positions")))
     check("카드: 오늘 후보 1종목", c.get("candidates") == 1, str(c.get("candidates")))

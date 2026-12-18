@@ -723,7 +723,7 @@ def integration():
                  "btnExportAnalysis", "btnExportAnalysisMd", "btnExportLogAnalysis",
                  "시세/분봉 자동 수집 스케줄", "collectEnabled", "collectPreset", "collectTime", "btnCollectNow",
                  "collectStats", "wsChip", "stratVtabs", "btnGroupManage", "sc-en", "sc-ctl",
-                 "전략 구조 편집", "structGroupList", "structStratList", "btnStructAddGroup", "btnStructAddStrat",
+                 "전략 편집", "structGroupList", "structStratList", "btnStructAddGroup", "btnStructAddStrat",
                  "빈 전략", "기존 복제", "prevOx", "btnScanRules", "rule-grip", "bulkBox", "chQuery", "btnSound",
                  "data-side=\"buy\""]
     check("v2 UI 요소 존재 (조건식 빌더·미리보기·수집 카드·그룹 탭·카드 도구·분석 버튼·구조 편집)",

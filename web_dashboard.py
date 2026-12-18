@@ -36,7 +36,7 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
     import rule_engine
@@ -54,6 +54,18 @@ try:
     import analysis_report
 except Exception:                                    # pragma: no cover
     analysis_report = None
+try:
+    import tier_manager
+except Exception:                                    # pragma: no cover
+    tier_manager = None
+try:
+    import nxt_strategy
+except Exception:                                    # pragma: no cover
+    nxt_strategy = None
+try:
+    import dash_auth
+except Exception:                                    # pragma: no cover
+    dash_auth = None
 KIS_BOT = os.path.join(HERE, "kis_bot.py")
 DEFAULT_PORT = 8765
 PORT_TRIES = 20
@@ -136,13 +148,13 @@ CREATE TABLE IF NOT EXISTS pending (
 
 MODE_META = {
     "dry": {"db": "trades_dryrun.db", "summary": "daily_summary_dryrun.json",
-            "label": "DRY-RUN", "desc": "주문 없음 · 시뮬레이션 기록",
+            "label": "가상 연습", "desc": "주문 없음 · 시뮬레이션 기록",
             "flag": "--dry-run", "cred": "paper", "real": False},
     "live": {"db": "trades.db", "summary": "daily_summary.json",
-             "label": "LIVE-PAPER", "desc": "모의계좌 실제 주문",
+             "label": "모의 매매", "desc": "모의계좌 실제 주문",
              "flag": "--live-paper", "cred": "paper", "real": False},
     "real": {"db": "trades_real.db", "summary": "daily_summary_real.json",
-             "label": "LIVE-REAL", "desc": "실전계좌 실제 주문 (실제 자금)",
+             "label": "실전 매매", "desc": "실전계좌 실제 주문 (실제 자금)",
              "flag": "--live-real", "cred": "real", "real": True},
 }
 
@@ -759,6 +771,36 @@ def apply_settings_patch(settings, patch):
         errs.extend(gerrs)
         if clean:
             out["strategy_groups"] = clean
+    # ---- v2.0.3: 2군 스캐너·1군 편입 설정 / D-NXT 설정 / 야간 전 종목 백업 설정
+    if "scanner" in patch and patch["scanner"] is not None:
+        if not isinstance(patch["scanner"], dict):
+            errs.append("스캐너 설정 형식이 올바르지 않습니다.")
+        elif tier_manager is not None:
+            try:
+                raw = patch["scanner"]
+                if "min_change_pct" in raw and _float(raw.get("min_change_pct"), 2.0) > _float(raw.get("max_change_pct"), 25.0):
+                    errs.append("스캐너 등락률 하한은 상한보다 클 수 없습니다.")
+                out["scanner"] = tier_manager.normalize_scanner_config(raw)
+            except Exception as e:
+                errs.append(f"스캐너 설정: {e}")
+    if "nxt" in patch and patch["nxt"] is not None:
+        if not isinstance(patch["nxt"], dict):
+            errs.append("NXT 설정 형식이 올바르지 않습니다.")
+        elif nxt_strategy is not None:
+            merged = dict(settings.get("nxt") or {})
+            merged.update(patch["nxt"])
+            merged["allow_real_nxt"] = False     # 실전 NXT 게이트 잠금은 설정으로 풀 수 없다 (대표님 승인 전)
+            out["nxt"] = nxt_strategy.normalize_nxt_config(merged)
+    if "nightly_backup" in patch and patch["nightly_backup"] is not None:
+        if not isinstance(patch["nightly_backup"], dict):
+            errs.append("야간 백업 설정 형식이 올바르지 않습니다.")
+        else:
+            raw = patch["nightly_backup"]
+            t = str(raw.get("time") if raw.get("time") is not None else "20:30").strip()
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+                errs.append("야간 백업 시각은 HH:MM (예: 20:30) 형식이어야 합니다.")
+            elif data_collector is not None:
+                out["nightly_backup"] = data_collector.normalize_nightly(raw)
     return out, errs
 
 
@@ -1037,6 +1079,12 @@ def flat_settings(settings):
     out["collect_schedule"] = safe_schedule(settings.get("collect_schedule"))
     out["rule_conditions"] = safe_rules(settings.get("rule_conditions"))
     out["strategy_groups"] = strategy_groups_from(settings)
+    out["scanner"] = (tier_manager.normalize_scanner_config(settings.get("scanner"))
+                      if tier_manager is not None else dict(settings.get("scanner") or {}))
+    out["nxt"] = (nxt_strategy.normalize_nxt_config(settings.get("nxt"))
+                  if nxt_strategy is not None else dict(settings.get("nxt") or {}))
+    out["nightly_backup"] = (data_collector.normalize_nightly(settings.get("nightly_backup"))
+                             if data_collector is not None else dict(settings.get("nightly_backup") or {}))
     return out
 
 
@@ -1568,17 +1616,43 @@ class MarketData:
                 fallback_note = "호가 응답이 비어 있어 현재가 기준으로 생성했습니다"
             except Exception as e:
                 fallback_note = f"호가 조회 실패({str(e)[:60]}) — 현재가 기준으로 생성했습니다"
-        # ---- 기준 현재가: API 현재가(짧은 캐시) → 로컬 기록
+        # ---- 기준 현재가: 웹소켓 최신 틱 캐시(실시간) → API 현재가(짧은 캐시) → 로컬 기록
+        #  v2.0.3: 오프라인·한투 호가 미지원이어도 실시간 현재가(WS 틱) 변동에 맞춰 호가가 움직인다.
         name, price, prev_close, change_pct = "", None, None, None
-        try:
-            q = self.price(code, kind=kind)
-            price = _float(q.get("price")) or None
-            name = q.get("name") or ""
-            prev_close = _float(q.get("prev_close")) or None
-            change_pct = q.get("change_pct")
-        except Exception:
-            pass
-        ref_src = "한투 현재가" if price else ""
+        ref_src = ""
+        with self._price_lock:
+            hit = self._price.get((code, kind))
+        if hit and _float((hit[1] or {}).get("price")) > 0:
+            age = time.time() - hit[0]
+            if age <= 10.0 or (hit[1] or {}).get("ws"):
+                q = hit[1]
+                price = _float(q.get("price")) or None
+                name = q.get("name") or ""
+                prev_close = _float(q.get("prev_close")) or None
+                change_pct = q.get("change_pct")
+                ref_src = ("실시간 웹소켓 현재가" if q.get("ws") else "한투 현재가") if price else ""
+        if price is None:
+            try:
+                q = self.price(code, max_age=3.0, kind=kind)
+                price = _float(q.get("price")) or None
+                name = q.get("name") or ""
+                prev_close = _float(q.get("prev_close")) or None
+                change_pct = q.get("change_pct")
+                ref_src = "한투 현재가" if price else ""
+            except Exception:
+                pass
+        if price is None:
+            # 오프라인이라도 마지막으로 받아 둔 현재가 캐시(있으면)를 우선 사용
+            try:
+                hit2 = self._price.get((code, kind))
+                if hit2 and _float((hit2[1] or {}).get("price")) > 0:
+                    price = _float(hit2[1].get("price"))
+                    name = hit2[1].get("name") or name
+                    prev_close = _float(hit2[1].get("prev_close")) or prev_close
+                    change_pct = hit2[1].get("change_pct")
+                    ref_src = "최근 현재가 캐시(오프라인)"
+            except Exception:
+                pass
         if price is None:
             price, ref_src = self._local_reference_price(code, mode)
         if not price:
@@ -1658,7 +1732,7 @@ def dry_account(db_file, settings, positions):
     unreal = sum(((p.get("current") or p.get("avg_price") or 0) - (p.get("avg_price") or 0)) * p.get("qty", 0)
                  for p in positions)
     return {
-        "source": "가상계좌 (DRY-RUN)", "cash": round(cash), "stock_value": round(stock_value),
+        "source": "가상계좌 (가상 연습)", "cash": round(cash), "stock_value": round(stock_value),
         "total": round(cash + stock_value), "unrealized": round(unreal),
         "fetched_at": now_str(), "stale": False, "error": "", "start_cash": start,
         "holdings": len(positions),
@@ -1786,6 +1860,13 @@ def _pid_alive(pid):
 
 class BotBusy(RuntimeError):
     pass
+
+
+def invalidate_scan_cache():
+    """봇 프로세스 스캔 캐시(3초 TTL)를 즉시 비운다 — 중지 직후 [시작] 버튼이 바로 활성화되게."""
+    with _SCAN_LOCK:
+        _SCAN_CACHE["at"] = 0.0
+        _SCAN_CACHE["rows"] = []
 
 
 class BotRunner:
@@ -1919,8 +2000,10 @@ class BotRunner:
         except OSError:
             pass
         self._fh = None
+        self.proc = None                       # v2.0.3: 종료된 프로세스 핸들 정리
+        invalidate_scan_cache()                # v2.0.3: 스캔 캐시 즉시 초기화 → 시작 버튼 즉시 활성
         self._save_runtime(last_exit_code=rc, last_result=msg,
-                           last_stopped_at=now_str(), once=once, mode=mode)
+                           last_stopped_at=now_str(), once=once, mode=mode, pid=None)
 
     # ---- 중지
     def stop(self, timeout=6.0):
@@ -1963,9 +2046,17 @@ class BotRunner:
                         os.kill(pid, signal.SIGKILL)
                     except OSError:
                         pass
-            if stopped:
-                self._save_runtime(last_stopped_at=now_str(), last_result="사용자가 중지했습니다",
-                                   once=False, pid=None)
+            # v2.0.3: 중지 즉시 시작 버튼이 활성화되게 프로세스 핸들·스캔 캐시를 바로 정리
+            self.proc = None
+            if self._fh:
+                try:
+                    self._fh.close()
+                except OSError:
+                    pass
+                self._fh = None
+            invalidate_scan_cache()
+            self._save_runtime(last_stopped_at=now_str(), last_result="사용자가 중지했습니다",
+                               once=False, pid=None)
             return {"stopped": stopped, "was_running": bool(stopped)}
 
 
@@ -2038,7 +2129,7 @@ class ManualTrader:
             raise ValueError("지정가는 1원 이상이어야 합니다.")
 
         if mode == "live" and (body.get("confirm") or "").strip().upper() != "LIVE":
-            raise PermissionError("LIVE-PAPER 주문은 확인 문구('LIVE')가 있어야 전송합니다.")
+            raise PermissionError("모의 매매 주문은 확인 문구('LIVE')가 있어야 전송합니다.")
         if mode == "real" and body.get("confirm_real") is not True:
             raise PermissionError("실전 주문은 확인(confirm_real: true)이 있어야 전송합니다. 실제 자금이 주문됩니다.")
 
@@ -2099,7 +2190,7 @@ class ManualTrader:
                 cash = dry_account(db_file, settings, [])["cash"]
                 if amount + fee > cash + 1:
                     raise ValueError(f"가상 예수금이 부족합니다 (필요 {int(amount + fee):,}원 / "
-                                     f"보유 {cash:,}원). DRY-RUN 가상계좌 기준입니다.")
+                                     f"보유 {cash:,}원). 가상 연습 가상계좌 기준입니다.")
                 reason = f"수동 매수(모의·대시보드{'·지정가 가정' if otype == 'limit' else ''})"
                 store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=qty,
                                price=price, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
@@ -2119,7 +2210,7 @@ class ManualTrader:
                 journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=qty,
                             price=price, amount=round(amount), fee=round(fee, 2),
                             status="체결", odno="MANUAL", reason=reason)
-                msg = (f"DRY-RUN 모의 매수 {qty}주 @ {price:,}원으로 기록했습니다. "
+                msg = (f"가상 연습 모의 매수 {qty}주 @ {price:,}원으로 기록했습니다. "
                        f"실제 주문은 나가지 않았습니다.")
                 fill = {"side": "buy", "qty": qty, "price": price, "amount": round(amount),
                         "pnl": 0, "reason": reason}
@@ -2145,7 +2236,7 @@ class ManualTrader:
                 journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=qty,
                             price=price, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
                             pnl=round(pnl, 2), status="체결", odno="MANUAL", reason=reason)
-                msg = (f"DRY-RUN 모의 매도 {qty}주 @ {price:,}원으로 기록했습니다 "
+                msg = (f"가상 연습 모의 매도 {qty}주 @ {price:,}원으로 기록했습니다 "
                        f"(실현손익 {round(pnl):,}원). 실제 주문은 나가지 않았습니다.")
                 fill = {"side": "sell", "qty": qty, "price": price, "amount": round(amount),
                         "pnl": round(pnl), "reason": reason}
@@ -2276,6 +2367,14 @@ def build_performance(cfg, mode, period="daily", strategy="all"):
         key, label = _bucket_key(f.get("ts") or "", str(f.get("trade_date") or ""), period)
         if key is None:
             continue
+        if period == "hourly":
+            # 프리마켓~애프터마켓(08:00~20:00) 13개 슬롯만 유지 — 장외 시각(시험 주문 등)은 축을 흔들지 않게 제외
+            try:
+                hh = int(str(key).split()[-1].split(":")[0])
+            except (ValueError, IndexError):
+                continue
+            if hh not in HOURLY_SLOTS:
+                continue
         b = buckets.get(key)
         if b is None:
             b = new_bucket(key, label)
@@ -2592,6 +2691,10 @@ def build_state(cfg, mode):
         "strategy_groups": strategy_groups_from(settings),
         "collect_schedule": safe_schedule(settings.get("collect_schedule")),
         "rule_conditions": safe_rules(settings.get("rule_conditions")),
+        "scanner": (tier_manager.normalize_scanner_config(settings.get("scanner"))
+                    if tier_manager is not None else dict(settings.get("scanner") or {})),
+        "nxt": (nxt_strategy.normalize_nxt_config(settings.get("nxt"))
+                if nxt_strategy is not None else dict(settings.get("nxt") or {})),
     }
     strategy = f"스윙 확정돌파 {vm:g}배 + {rise:g}%↑ + {tr / 1e8:,.0f}억↑"
 
@@ -4260,6 +4363,29 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
 /* 아주 작은 배지/카운트는 보조 정보로만 11px */
 .sc-en,.sc-ctl button,.cnt,.subtabs button .cnt,.strat-vadd,.strat-vmng,.ws-chip,.pill,.clock{font-size:11px}
 .strat-sec-h .st-t{overflow:hidden;text-overflow:ellipsis}
+
+/* ================= v2.0.3: 전 페이지 간격 표준화 · 고정 헤더 · 조건행 가독성 ================= */
+.topbar .tb-row{padding:8px 14px;min-height:42px}
+.panel-head{gap:6px;padding:5px 8px;min-height:29px}
+.left-box-head{gap:6px;padding:4px 7px;min-height:26px}
+.panel .body{padding:8px 10px}
+table th, th{position:sticky;top:0;z-index:2;background:#12161b}
+.table-wrap{overflow:auto;overscroll-behavior:contain}
+.rule-row{overflow:visible;row-gap:2px}
+.rule-row select,.rule-row input,.rule-row .rule-params{min-width:0}
+.rule-note>div,.struct-note,.keys-note>span,.setnote,.wlnote,.rule-matches .pm-empty{display:block;line-height:1.8;margin-top:2px}
+.keys-note>span:first-child{margin-top:0}
+.pm-list{max-height:280px;overflow:auto;overscroll-behavior:contain}
+.struct-grow.struct-all{cursor:pointer;background:#10161d}
+.struct-grow.struct-all.on{border-color:#3f5346;background:#161e19}
+.struct-grow .gbadge{color:#8fa4bd}
+.nightly-box{grid-column:1/-1}
+.collect-grid{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.ind-chip{cursor:default;display:inline-flex;align-items:center;gap:3px}
+.ind-chip input[type=checkbox]{width:11px;height:11px;margin:0;accent-color:var(--accent);cursor:pointer}
+.ind-chip .ind-name{cursor:pointer}
+.ind-chip .ind-name:hover{color:#e6edf6;text-decoration:underline}
+.rail-logo{padding:8px 0 10px}
 </style>
 </head>
 <body>
@@ -4300,21 +4426,12 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
 <main>
 <!-- 와이드 화면(1560px↑)에서만 보이는 왼쪽 세로 메뉴 레일 — 맨 위 오타쿠 로고, 그 아래 메뉴 -->
 <nav class="rail" id="rail" title="화면 이동">
-  <div class="rail-logo" title="OTAKU TRADER">
-    <svg viewBox="0 0 56 66" width="52" height="61" role="img" aria-label="오타쿠 트레이더">
-      <defs>
-        <linearGradient id="otkBeam" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#d46a74"/><stop offset="1" stop-color="#6f9fe0"/>
-        </linearGradient>
-      </defs>
-      <path d="M4 12h48l-5 7H9z" fill="url(#otkBeam)"/>
-      <rect x="12" y="19.5" width="32" height="3.2" rx="1" fill="#c2ccd8"/>
-      <rect x="13.5" y="24" width="5" height="34" rx="1" fill="#b8535f"/>
-      <rect x="37.5" y="24" width="5" height="34" rx="1" fill="#4f79ad"/>
-      <rect x="27" y="28" width="2" height="30" fill="#7b8697"/>
-      <rect x="22.5" y="33" width="11" height="13" rx="1" fill="#d46a74"/>
-      <rect x="22.5" y="48" width="11" height="6" rx="1" fill="#5f87b8"/>
-      <text x="28" y="64" text-anchor="middle" font-size="7.4" letter-spacing="1.1" fill="#8b929b" font-family="'Malgun Gothic','맑은 고딕',sans-serif">OTAKU</text>
+  <div class="rail-logo" title="Otaku TRADER">
+    <svg viewBox="0 0 56 78" width="50" height="70" role="img" aria-label="Otaku TRADER">
+      <circle cx="28" cy="31" r="21" fill="none" stroke="#e6ebf1" stroke-width="3.2"/>
+      <line x1="13" y1="45" x2="42" y2="16" stroke="#c9d1db" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="43" cy="15" r="5.2" fill="#ff4d2e"/>
+      <text x="28" y="71" text-anchor="middle" font-size="8.6" letter-spacing="0.4" fill="#e6ebf1" font-family="'Malgun Gothic','맑은 고딕',sans-serif">Otaku TRADER</text>
     </svg>
   </div>
   <button data-page="main" class="on"><span>메인</span></button>
@@ -4595,7 +4712,7 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
   <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
     <button data-sub="rule" class="on" title="조건식 빌더 · 타점 차트">조건식 빌더 · 타점 차트</button>
     <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
-    <button data-sub="structure" title="그룹·전략 구조 편집 — 한 화면에서 일괄 처리">전략 구조 편집</button>
+    <button data-sub="structure" title="그룹·전략 편집 — 한 화면에서 일괄 처리">전략 편집</button>
   </div>
   <section class="panel rule-panel" id="rulePanel">
     <div class="panel-head">
@@ -4626,7 +4743,13 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
           <textarea id="ruleExpr" rows="2" placeholder="예: (A AND B) OR (C AND D) · 비우면 행의 AND/OR 순서대로"></textarea>
           <button class="btn ghost xs" id="btnExprClear" title="수식 지우기 (행의 AND/OR 순서 사용)">비우기</button>
         </div>
-        <div class="rule-note">행 사이 <b>AND / OR</b> 로 결합합니다 (AND 우선: A AND B OR C = (A AND B) OR C). 행 왼쪽 [A][B][C] 가 미리보기 툴팁의 O/X 표시와 1:1 대응합니다. 조건을 고치면 미리보기 차트가 바로 다시 계산됩니다.<br>행을 <b>마우스로 끌어</b> 순서를 바꿔도 결합수식 기호가 자동으로 따라갑니다. 각 행의 <b>봉 주기</b> 를 바꾸면 그 조건만 그 주기의 마지막 확정 봉에서 평가합니다.</div>
+        <div class="rule-note">
+          <div>· 행 사이 <b>AND / OR</b> 로 결합합니다 (AND 우선: A AND B OR C = (A AND B) OR C).</div>
+          <div>· 행 왼쪽 [A][B][C] 가 미리보기 툴팁의 O/X 표시와 1:1 대응합니다.</div>
+          <div>· 조건을 고치면 미리보기 차트가 바로 다시 계산됩니다.</div>
+          <div>· 행을 <b>마우스로 끌어</b> 순서를 바꿔도 결합수식 기호가 자동으로 따라갑니다.</div>
+          <div>· 각 행의 <b>봉 주기</b> 를 바꾸면 그 조건만 그 주기의 마지막 확정 봉에서 평가합니다.</div>
+        </div>
         <div class="rule-matches">
           <div class="struct-h">조건 만족 종목
             <span class="sub">지금 조건식 · 종목을 누르면 그 종목 차트·타점으로 이동</span>
@@ -4641,10 +4764,9 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
         <div class="prev-head">
           <span class="sub" style="color:#9fb4cc;font-weight:500">실시간 시뮬레이션 미리보기</span>
           <select id="prevCode" title="테스트 종목"></select>
-          <select id="prevTf" title="봉 주기">
-            <option value="D">일봉</option>
-            <option value="5m">5분봉 (VWMA 50 등)</option>
-          </select>
+          <div class="subtabs" id="prevTfTabs" title="봉 주기 — 펼쳐진 버튼으로 바로 선택">
+            <button data-tf="1m">1분</button><button data-tf="5m">5분</button><button data-tf="15m">15분</button><button data-tf="D" class="on">일봉</button><button data-tf="W">주봉</button><button data-tf="M">월봉</button>
+          </div>
           <button class="btn xs" id="btnRunBacktest">시뮬레이션</button>
           <span class="grow"></span>
           <button class="btn ghost xs" id="btnExportAnalysis" title="비니·뮤즈 분석용 매매/시장 리포트 JSON 내보내기">분석 로그 내보내기</button>
@@ -4665,10 +4787,10 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
   </section>
   <section class="panel" id="structurePanel" hidden>
     <div class="panel-head">
-      <h2>전략 구조 편집 <span class="sub">그룹과 전략을 이 한 화면에서 추가·이름 변경·삭제·순서 이동</span></h2>
+      <h2>전략 편집 <span class="sub">그룹과 전략을 이 한 화면에서 추가·이름 변경·삭제·순서 이동</span></h2>
       <span class="grow"></span>
       <span class="msg rule-msg" id="structMsg"></span>
-      <button class="btn primary xs" id="btnSaveStructure">구조 저장</button>
+      <button class="btn primary xs" id="btnSaveStructure">저장</button>
       <button class="btn ghost xs" id="btnReloadStructure">되돌리기</button>
     </div>
     <div class="body struct-body">
@@ -4722,6 +4844,7 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
     <button data-sub="keys" class="on" title="계좌 API 키">계좌 API 키</button>
     <button data-sub="collect" title="데이터 수집 스케줄">데이터 수집 스케줄</button>
     <button data-sub="money" title="계좌 전체 자금·안전">계좌 전체 자금·안전</button>
+    <button data-sub="security" title="외부 접속 비밀번호 잠금 · 역할 분리">외부 접속 잠금</button>
   </div>
   <section class="panel" id="keysPanel">
     <div class="panel-head">
@@ -4795,6 +4918,61 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
           <div class="grp">수집 상태 <span class="sub" id="collectNextSub"></span></div>
           <div class="collect-stats" id="collectStats"><div class="cstat wide"><i>상태</i><b>불러오는 중…</b></div></div>
         </div>
+        <div class="collect-box nightly-box" id="nightlyBox">
+          <div class="grp">야간 전 종목 백업 수집 <span class="sub" id="nightlyNextSub"></span></div>
+          <div class="collect-row">
+            <label class="chk"><input type="checkbox" id="nightlyEnabled"> 야간 백업 ON</label>
+            <input type="time" id="nightlyTime" step="60" title="야간 백업 시각 (기본 20:30)">
+            <button class="btn primary xs" id="btnNightlyRun" title="지금 코스피·코스닥 전 종목 백업 수집을 시작합니다">지금 수동 실행</button>
+            <span class="msg rule-msg" id="nightlyMsg"></span>
+          </div>
+          <div class="collect-prog" id="nightlyProg" hidden>
+            <div class="cp-top"><span><b id="nightlyProgTxt">0 / 0종목 · 0%</b></span><span id="nightlyProgCur"></span></div>
+            <div class="cp-bar" id="nightlyProgBar"><i id="nightlyProgFill"></i></div>
+          </div>
+          <div class="collect-stats" id="nightlyStats"><div class="cstat wide"><i>상태</i><b>불러오는 중…</b></div></div>
+          <p class="keys-note">
+            <span>· 장 마감 후 매일 밤(기본 20:30 · 설정 가능) 코스피·코스닥 전 종목을 차례로 받아 로컬 DB에 누적 저장합니다.</span>
+            <span>· 일봉(1d)과 분봉(1m·5m·60m)을 공개 시세 서버 속도 제한(요청 간 딜레이 + UA 헤더)을 지켜 이어서(resume) 받습니다.</span>
+            <span>· 중간에 끊겨도 이미 받은 종목은 건너뛰고 다음 날 이어서 받습니다.</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="panel" id="secPanel" hidden>
+    <div class="panel-head">
+      <h2>외부 접속 잠금 <span class="sub">Cloudflare Tunnel 등 외부 접속은 비밀번호 필수 · viewer 조회 전용 분리 · 실패 5회 300초 차단</span></h2>
+      <span class="grow"></span>
+      <span class="sub" id="authRoleSub"></span>
+    </div>
+    <div class="body">
+      <div class="keys-grid">
+        <div class="gbox">
+          <div class="grp">운영자(admin) 비밀번호 — 주문·설정·계좌 모두 허용</div>
+          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"></div>
+          <div class="key-row"><label for="pwAdmin2">한 번 더</label><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"></div>
+          <button class="btn primary xs" id="btnSetAdminPw">admin 비밀번호 저장</button>
+          <div class="key-status none" id="stAdminPw">미설정</div>
+        </div>
+        <div class="gbox">
+          <div class="grp">조회 전용(viewer) 비밀번호 — 화면·차트·분봉 조회·백테스트만 허용</div>
+          <div class="key-row"><label for="pwViewer">새 비밀번호</label><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"></div>
+          <div class="key-row"><label for="pwViewer2">한 번 더</label><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"></div>
+          <button class="btn primary xs" id="btnSetViewerPw">viewer 비밀번호 저장</button>
+          <div class="key-status none" id="stViewerPw">미설정</div>
+        </div>
+      </div>
+      <p class="keys-note">
+        <span>· 이 PC(127.0.0.1)에서 프록시 헤더 없이 여는 화면은 로컬 통과(admin)입니다. 외부 주소로 들어오면 비밀번호 로그인을 거쳐야 합니다.</span>
+        <span>· 쿠키는 HTTPS(X-Forwarded-Proto=https)일 때만 Secure 로 붙습니다. 로컬 HTTP 와 겸용입니다.</span>
+        <span>· viewer 는 /api/state · /api/bars · /api/bars/export · /api/investor 등 조회만 가능하고 주문·설정·/api/performance 는 차단(403)됩니다.</span>
+        <span>· 로그인 5회 실패 시 300초 차단되며 원격 조회·로그인 기록은 _dashboard/access_log.jsonl 에 남습니다.</span>
+      </p>
+      <div class="savebar">
+        <button class="btn ghost sm" id="btnReloadAuth">↻ 상태 다시 읽기</button>
+        <button class="btn ghost sm" id="btnLogout">로그아웃</button>
+        <span class="msg" id="authMsg"></span>
       </div>
     </div>
   </section>
@@ -4859,7 +5037,7 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
   <div id="notices" class="notices"></div>
   <span class="sbhint" id="ctrlHint"></span>
   <span class="grow"></span>
-  <span class="foot">모의투자 전용 · 127.0.0.1 에서만 열립니다</span>
+  <span class="foot">모의투자 전용 · 로컬 우선 (외부 접속은 비밀번호 잠금)</span>
 </footer>
 
 <div class="mask" id="mask">
@@ -5168,7 +5346,7 @@ function stratMiniCard(st, side, gid){
   return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + sum.join(" · "))}">` +
     `<div class="sc-top"><b title="${esc(st.name || st.id)}">${esc(st.name || st.id)}</b>` +
       `<span class="sc-ctl">` +
-        `<button data-act="edit" title="이름·그룹 편집 (전략 구조 편집)">수정</button>` +
+        `<button data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
         `<button data-act="dup" title="복제 (다른 그룹으로도 복제)">복제</button>` +
       `</span>` +
       `<button class="sc-en${on ? " on" : ""}" data-act="toggle" title="${on ? "실행 중(ON) — 클릭하면 끕니다" : "꺼짐(OFF) — 클릭하면 켭니다"}" aria-pressed="${on ? "true" : "false"}">${on ? "ON" : "OFF"}</button>` +
@@ -5185,7 +5363,7 @@ function renderStrategyTabs(){
   }).join("") +
     `<div class="strat-vbottom">` +
       `<button class="strat-vadd" id="btnAddGroup" title="새 그룹 탭 추가 (예: 중장기)">+</button>` +
-      `<button class="strat-vmng" id="btnGroupManage" title="전략 구조 편집 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">편집</button>` +
+      `<button class="strat-vmng" id="btnGroupManage" title="전략 편집 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">편집</button>` +
     `</div>`;
   host.querySelectorAll(".strat-vtab").forEach(b => {
     b.onclick = () => {
@@ -5382,7 +5560,7 @@ function addStrategy(side, gid){
      </div>`, "primary");
 }
 function editStrategy(sid){
-  // 메인 왼쪽 카드의 [수정] → 전략 구조 편집 화면에서 그 전략 행으로 바로 이동
+  // 메인 왼쪽 카드의 [수정] → 전략 편집 화면에서 그 전략 행으로 바로 이동
   structOpen(sid);
 }
 function duplicateStrategy(sid){
@@ -5403,13 +5581,13 @@ function addGroupTab(){
 }
 function openGroupManage(){ structOpen(); }
 
-/* ---------- 전략 구조 편집 — 그룹·전략을 팝업 없이 한 화면에서 ---------- */
+/* ---------- 전략 편집 — 그룹·전략을 팝업 없이 한 화면에서 ---------- */
 let structDraft = null, structFocus = null;
 const STRUCT_DRAG = {kind: "", id: null, to: ""};
 function structOpen(focusId, opts){
   structDraft = {groups: stratGroups().map(g => ({id: g.id, label: g.label})),
                  list: strategiesPayload(), side: ((opts && opts.side) || "buy"),
-                 mode: "empty", copyFrom: ""};
+                 mode: "empty", copyFrom: "", filter: (opts && opts.filter) || "all"};
   structFocus = focusId || null;
   showPage("strategy");
   showPageSub("strategy", "structure");
@@ -5429,17 +5607,24 @@ function renderStructureEditor(){
   const d = structDraft; if (!d) return;
   const gHost = $("structGroupList"), sHost = $("structStratList");
   if (!gHost || !sHost) return;
-  gHost.innerHTML = d.groups.map(g => {
+  // v2.0.3: 그룹을 누르면 오른쪽 전략 목록을 그 그룹만 필터링 · [전체] 선택 시만 전체 노출
+  const allOn = !d.filter || d.filter === "all";
+  gHost.innerHTML = `<div class="struct-grow struct-all${allOn ? " on" : ""}" data-gfilter="all" title="전체 전략 보기">
+      <span class="struct-grip" style="visibility:hidden">⋮⋮</span><span style="flex:1;font-size:12px">전체</span>
+      <span class="gbadge">${d.list.length}개 · ON ${d.list.filter(x => x.enabled !== false).length}</span>
+    </div>` + d.groups.map(g => {
     const c = structCounts(g.id);
-    return `<div class="struct-grow${g.id === stratGroup ? " on" : ""}" data-gid="${esc(g.id)}" draggable="true">
+    const on = d.filter === g.id;
+    return `<div class="struct-grow${on ? " on" : ""}" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true">
       <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
       <input type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" title="그룹 이름">
       <span class="gbadge">${c.n}개 · ON ${c.on}</span>
       <button class="del" data-gdel="${esc(g.id)}" title="이 그룹과 그 안의 전략 삭제">삭제</button>
     </div>`;
   }).join("");
-  sHost.innerHTML = d.list.map(st => {
-    const gid = stratGroupOf(st), side = stratSideOf(st), on = st.enabled !== false;
+  const shownList = allOn ? d.list : d.list.filter(st => stratGroupOf(st) === d.filter);
+  if (allOn) sHost.innerHTML = d.list.map(st => {
+    const gid = stratGroupOf(st), side = stratSideOf(st);
     return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
       <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
       <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="30">
@@ -5450,6 +5635,27 @@ function renderStructureEditor(){
       <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
     </div>`;
   }).join("") || `<div class="strat-empty">전략이 없습니다.</div>`;
+  else sHost.innerHTML = shownList.map(st => {
+    const gid = stratGroupOf(st), side = stratSideOf(st);
+    return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
+      <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
+      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="30">
+      <div class="side-chips"><div class="seg mini" data-sside="${esc(st.id)}">
+        <button data-side="buy" class="${side === "buy" ? "on buy" : ""}">매수</button>
+        <button data-side="sell" class="${side === "sell" ? "on sell" : ""}">매도</button></div></div>
+      <div class="grp-chips">${d.groups.map(g => `<button class="struct-chip${g.id === gid ? " on" : ""}" data-sset="${esc(st.id)}" data-gid="${esc(g.id)}" title="${esc(g.label)} 그룹으로 옮깁니다">${esc(g.label)}</button>`).join("")}</div>
+      <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
+    </div>`;
+  }).join("") || `<div class="strat-empty">이 그룹에 전략이 없습니다.</div>`;
+  // 그룹 클릭 = 해당 그룹만 필터링 (입력칸·삭제 버튼 클릭은 제외)
+  gHost.querySelectorAll("[data-gfilter]").forEach(row => {
+    row.addEventListener("click", ev => {
+      if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "BUTTON")) return;
+      const fid = row.dataset.gfilter;
+      d.filter = (fid === "all") ? "all" : (d.filter === fid ? "all" : fid);
+      renderStructureEditor();
+    });
+  });
   /* 그룹 이름 · 삭제 · 순서 */
   gHost.querySelectorAll("[data-glabel]").forEach(inp => {
     inp.onchange = () => {
@@ -5466,7 +5672,7 @@ function renderStructureEditor(){
       if (d.groups.length <= 1){ toast("그룹은 최소 1개를 남겨야 합니다.", true); return; }
       const n = structCounts(gid).n;
       ask("그룹 삭제", `<b>${esc(groupLabel(gid))}</b> 그룹과 그 안의 전략 <b>${n}개</b>를 함께 지웁니다.` +
-          `<br><span style="color:#8b929b;font-size:12px">[구조 저장]을 눌러야 반영됩니다.</span>`, "삭제", () => {
+          `<br><span style="color:#8b929b;font-size:12px">[저장]을 눌러야 반영됩니다.</span>`, "삭제", () => {
         d.groups = d.groups.filter(x => x.id !== gid);
         d.list = d.list.filter(st => stratGroupOf(st) !== gid);
         if (stratGroup === gid) stratGroup = d.groups[0].id;
@@ -5516,7 +5722,7 @@ function renderStructureEditor(){
     btn.onclick = () => {
       if (d.list.length <= 1){ toast("전략이 최소 1개는 있어야 합니다.", true); return; }
       const st = d.list.find(x => x.id === btn.dataset.sdel);
-      ask("전략 삭제", `<b>${esc((st || {}).name || btn.dataset.sdel)}</b> 전략을 지웁니다. [구조 저장]을 눌러야 반영됩니다.`, "삭제", () => {
+      ask("전략 삭제", `<b>${esc((st || {}).name || btn.dataset.sdel)}</b> 전략을 지웁니다. [저장]을 눌러야 반영됩니다.`, "삭제", () => {
         d.list = d.list.filter(x => x.id !== btn.dataset.sdel);
         renderStructureEditor();
       }, "", "danger");
@@ -5571,12 +5777,13 @@ function structAddGroup(){
   structDraft.groups.push({id: gid, label});
   inp.value = "";
   renderStructureEditor();
-  toast(`'${label}' 그룹을 추가했습니다 — [구조 저장]을 누르면 반영됩니다.`);
+  toast(`'${label}' 그룹을 추가했습니다 — [저장]을 누르면 반영됩니다.`);
 }
 function structAddStrat(){
   const d = structDraft; if (!d) return;
   const nameInp = $("newStratName"), copySel = $("newStratCopyFrom");
-  const gid = (d.list.filter(st => d.groups.some(g => g.id === stratGroupOf(st))).length ? stratGroup : d.groups[0].id);
+  const gid = (d.filter && d.filter !== "all" && d.groups.some(g => g.id === d.filter)) ? d.filter
+    : (d.list.filter(st => d.groups.some(g => g.id === stratGroupOf(st))).length ? stratGroup : d.groups[0].id);
   const side = d.side || "buy";
   const nm = ((nameInp || {}).value || "").trim().slice(0, 30) ||
     `${groupLabel(gid)} ${side === "sell" ? "매도" : "매수"} 전략 ${d.list.filter(x => stratGroupOf(x) === gid && stratSideOf(x) === side).length + 1}`;
@@ -5594,7 +5801,7 @@ function structAddStrat(){
   d.list.push(st);
   if (nameInp) nameInp.value = "";
   renderStructureEditor();
-  toast(`${nm} 칸을 추가했습니다 — [구조 저장]을 누르면 반영됩니다.`);
+  toast(`${nm} 칸을 추가했습니다 — [저장]을 누르면 반영됩니다.`);
 }
 async function structSave(){
   const d = structDraft; if (!d) return;
@@ -6356,17 +6563,20 @@ function renderIndLegend(vals){
   const host = $("indLegend"); if (!host) return;
   const list = (CH.inds || []).filter(it => it.enabled);
   if (!list.length){ host.innerHTML = `<span class="ind-empty">표시 중인 지표 없음 —  지표설정에서 추가·선택</span>`; return; }
+  // v2.0.3: 체크박스 = 차트 표시 ON/OFF · 이름 클릭 = 지표 설정(편집) 으로 분리
   host.innerHTML = list.map(it => {
     const v = vals ? vals[it.id] : null;
-    return `<span class="ind-chip" data-ind="${esc(it.id)}" title="${esc(indTypeLabel(it.type))} · 클릭하면 끕니다"><i style="background:${it.color}"></i>${esc(indLabel(it))} <em>${v ? esc(v) : ""}</em></span>`;
+    return `<span class="ind-chip" data-ind="${esc(it.id)}"><input type="checkbox" checked title="차트에 표시" data-indchk="${esc(it.id)}"><i style="background:${it.color}"></i><span class="ind-name" title="${esc(indTypeLabel(it.type))} · 클릭하면 지표 설정에서 편집">${esc(indLabel(it))}</span> <em>${v ? esc(v) : ""}</em></span>`;
   }).join("");
-  host.querySelectorAll(".ind-chip").forEach(el => {
-    el.onclick = () => {
-      const it = (CH.inds || []).find(x => x.id === el.dataset.ind);
+  host.querySelectorAll("[data-indchk]").forEach(chk => {
+    chk.onchange = () => {
+      const it = (CH.inds || []).find(x => x.id === chk.dataset.indchk);
       if (!it) return;
-      it.enabled = false; saveInds(); renderIndLegend(CH.hoverVals); drawChart();
-      toast(`${indLabel(it)} 표시를 껐습니다.  지표설정에서 다시 켤 수 있습니다.`);
+      if (!chk.checked){ it.enabled = false; saveInds(); renderIndLegend(CH.hoverVals); drawChart(); toast(`${indLabel(it)} 표시를 껐습니다.  지표설정에서 다시 켤 수 있습니다.`); }
     };
+  });
+  host.querySelectorAll(".ind-name").forEach(el => {
+    el.onclick = () => { if (typeof openIndCfg === "function") openIndCfg(); };
   });
 }
 function updateIndLegendVals(vals){
@@ -6716,7 +6926,12 @@ function drawChart(){
                      ...(o.cost&&d.lines.avg?[d.lines.avg.price]:[]));
   const lo = Math.min(...bars.map(b=>b.l), ...(o.cost&&d.lines.stop?[d.lines.stop.price]:[]));
   const pad = (hi-lo)*0.06 || hi*0.02 || 1;
-  const yTop = hi + pad, yBot = Math.max(0, lo - pad);
+  // v2.0.3: 우측 Y축 세로 드래그 — 가격 세로 폭(CH.yScale) 확대·축소 · 더블클릭 자동 맞춤(1.0)
+  const ys = Math.max(0.3, Math.min(6, Number(CH.yScale || 1)));
+  const mid = (hi + lo) / 2;
+  const yTop0 = hi + pad, yBot0 = Math.max(0, lo - pad);
+  const yTop = Math.max(mid + 1e-9, mid + (yTop0 - mid) / ys);
+  const yBot = Math.max(0, mid - (mid - yBot0) / ys);
   const X = i => PL + slot*(i+0.5);
   const Y = v => panM.y + panM.h - (v-yBot)/(yTop-yBot||1)*panM.h;
 
@@ -7093,11 +7308,21 @@ function indTipHtml(idx){
     drawChart();
   }, {passive:false});
   let drag = null;
+  // v2.0.3 키움 영웅문 완전 동일화:
+  //   본문 클릭+좌우 드래그 = 기간 이동 · 하단 날짜(X)축 클릭+좌우 드래그 = 확대/축소(봉 수)
+  //   우측 가격(Y)축 클릭+상하 드래그 = 세로 폭 확대/축소(더블클릭 자동 맞춤) · Ctrl+드래그 = 확대/축소
   cv.addEventListener("mousedown", ev=>{
     if (!CH.data || ev.button !== 0) return;
     if (!CH.view) CH.view = {start: 0, count: CH.data.bars.length};
-    drag = {x: ev.clientX, start: CH.view.start, count: CH.view.count, moved: false};
-    cv.style.cursor = "grabbing";
+    const rect = cv.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    let kind = "pan";
+    if (mx >= rect.width - 78) kind = "yzoom";
+    else if (my >= rect.height - 24) kind = "xzoom";
+    else if (ev.ctrlKey || ev.metaKey) kind = "xzoom";
+    drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: CH.view.start, count: CH.view.count,
+            ys: Number(CH.yScale || 1), moved: false};
+    cv.style.cursor = kind === "pan" ? "grabbing" : (kind === "xzoom" ? "ew-resize" : "ns-resize");
     ev.preventDefault();
   });
   window.addEventListener("mousemove", ev=>{
@@ -7105,7 +7330,24 @@ function indTipHtml(idx){
     const total = CH.data.bars.length;
     const rect = cv.getBoundingClientRect();
     const plotW = Math.max(120, rect.width-82);
-    // 키움 영웅문과 동일: 클릭 + 좌우 드래그 = 기간 좌우 이동(과거 ↔ 최신 스크롤)
+    if (drag.kind === "yzoom"){
+      const dy = ev.clientY - drag.y;
+      if (Math.abs(dy) > 1) drag.moved = true;
+      CH.yScale = Math.max(0.3, Math.min(6, drag.ys * Math.exp(dy / 220)));
+      drawChart(); return;
+    }
+    if (drag.kind === "xzoom"){
+      const dx = ev.clientX - drag.x;
+      if (Math.abs(dx) > 1) drag.moved = true;
+      const newCount = Math.max(20, Math.min(total, Math.round(drag.count * Math.exp(-dx / 260))));
+      const rel = Math.min(1, Math.max(0, (drag.x - rect.left - 4) / plotW));
+      const anchor = drag.start + rel * drag.count;
+      const start = Math.round(anchor - rel * newCount);
+      CH.view.count = newCount;
+      CH.view.start = Math.max(0, Math.min(Math.max(0, total-newCount), start));
+      drawChart(); return;
+    }
+    // 본문 클릭 + 좌우 드래그 = 기간 좌우 이동(과거 ↔ 최신 스크롤)
     const slot = Math.max(2, plotW/drag.count);
     const shift = Math.round(-(ev.clientX-drag.x)/slot);
     if (Math.abs(ev.clientX-drag.x) > 2) drag.moved = true;
@@ -7114,6 +7356,10 @@ function indTipHtml(idx){
     drawChart();
   });
   window.addEventListener("mouseup", ()=>{ if(drag){ drag=null; cv.style.cursor="crosshair"; } });
+  cv.addEventListener("dblclick", ev=>{
+    const rect = cv.getBoundingClientRect();
+    if (ev.clientX - rect.left >= rect.width - 78){ CH.yScale = 1.0; drawChart(); }
+  });
   cv.style.cursor = "crosshair";
   const sl = $("chScroll");
   if (sl) sl.addEventListener("input", ()=>{
@@ -7349,7 +7595,7 @@ document.querySelectorAll("#midTabs button").forEach(b => { b.onclick = () => sh
 /* ---------- 페이지 안 소탭 (전략 상세 / 설정 세부) ---------- */
 const PAGE_SUBS = {
   strategy: {rule: ["rulePanel"], strat: ["stratPanel"], structure: ["structurePanel"]},
-  settings: {keys: ["keysPanel"], collect: ["collectPanel"], money: ["setPanel"]}
+  settings: {keys: ["keysPanel"], collect: ["collectPanel"], money: ["setPanel"], security: ["secPanel"]}
 };
 function showPageSub(pg, key){
   const map = PAGE_SUBS[pg]; if (!map) return;
@@ -7478,7 +7724,7 @@ function renderSettingsPage(){
       <div class="grp">전략 개별 미설정 시 일괄 기본값</div>
       <div class="sgrid">
         ${fld('budget_per_entry','기본 1회 진입금액', st.budget_per_entry, "원", 1)}
-        ${fld('virtual_cash','DRY 가상예수금', st.virtual_cash, "원", 1)}
+        ${fld('virtual_cash','가상 연습 예수금', st.virtual_cash, "원", 1)}
         ${fld('poll_seconds','감시 간격', st.poll_seconds, "초", 1)}
       </div>
       <div class="setnote">전략 탭에서 전략별 값을 넣으면 그 값이 우선하고, 비어 있거나 <b>0</b> 이면 여기 기본값을 따릅니다.</div>
@@ -7584,7 +7830,7 @@ function stratHead(st, side){
     <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "봇 적용 중" : "준비 중"}</span>
     <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
     <span class="grow"></span>
-    <span class="sub">그룹·복제·삭제는 [전략 구조 편집]</span>
+    <span class="sub">그룹·복제·삭제는 [전략 편집]</span>
   </div>`;
 }
 /* 매수 설정 카드 — 자금·횟수·운영시간·호가·멀티 */
@@ -8020,13 +8266,15 @@ async function scanRuleMatches(){
 }
 function renderRuleMatches(r){
   const host = $("prevMatches"); if (!host) return;
-  const items = (r && r.items) || [];
+  const all = (r && r.items) || [];
+  // v2.0.3: 매수 X · 매도 X 비해당 종목은 섞지 않고 실제 조건을 만족한 종목만 콤팩트하게 표시
+  const items = all.filter(it => it.ok_buy || it.ok_sell);
   if (!items.length){
     host.innerHTML = `<div class="pm-empty">지금 조건을 만족하는 종목이 없습니다.${(r && r.notes && r.notes.length) ? "<br><span style=\"color:#6f7885\">" + esc(r.notes.join(" · ")) + "</span>" : ""}</div>`;
     return;
   }
   const cur = ($("prevCode") || {}).value || "";
-  host.innerHTML = `<div class="pm-head">만족 ${items.length}종목 · 매수 ${r.buy_count || 0} · 매도 ${r.sell_count || 0}</div>` +
+  host.innerHTML = `<div class="pm-head">만족 ${items.length}종목 · 매수 ${items.filter(x => x.ok_buy).length} · 매도 ${items.filter(x => x.ok_sell).length}</div>` +
     items.map(it => `<div class="pm-item${it.code === cur ? " on" : ""}" data-code="${esc(it.code)}" title="${esc(it.name)} ${esc(it.code)} — 누르면 이 종목 차트·타점으로 이동">
       ${marketBadge(it.market)}<span class="nm">${esc(it.name)} <span class="cd">${esc(it.code)}</span></span>
       <span class="px">${n(it.close)}</span>
@@ -8092,7 +8340,7 @@ async function runBacktest(){
   readRuleRowsFromDom();
   const sel = $("prevCode");
   const code = (sel && sel.value) || RULE.code;
-  const tf = ($("prevTf") || {}).value || "D";
+  const tf = RULE.tf || "D";
   if (!code) return;
   RULE.code = code; RULE.tf = tf;
   if (RULE.busy){ RULE.pending = true; return; }
@@ -8100,7 +8348,7 @@ async function runBacktest(){
   if ($("prevStats") && !RULE.sim) $("prevStats").innerHTML = `<span class="rv-stat">시뮬레이션 계산 중…</span>`;
   try{
     const r = await api("/api/strategy_backtest", {method:"POST", body: JSON.stringify({code, tf, rules: RULE.rules, inds: prevInds()})});
-    RULE.sim = r; RULE.hover = null; RULE.view = null;
+    RULE.sim = r; RULE.hover = null; RULE.view = null; RULE.yScale = 1.0; RULE._markerLabels = [];
     renderPrevStats(r); renderPrevLegend(r); drawPrevChart();
     if ($("ruleMsg") && RULE.dirty) $("ruleMsg").textContent = "미리보기 갱신됨 — 저장을 눌러 반영하세요";
   }catch(e){
@@ -8147,7 +8395,12 @@ function drawPrevChart(){
   let lo = Math.min(...bars.map(b => b.l), ...(lineVals.length ? lineVals : [Infinity]));
   if (!isFinite(hi) || !isFinite(lo)) return;
   const pad = (hi - lo) * 0.08 || hi * 0.02 || 1;
-  const yTop = hi + pad, yBot = Math.max(0, lo - pad);
+  // v2.0.3: 시뮬레이션 차트도 Y축 세로 드래그(가격 세로 폭) · 더블클릭 자동 맞춤
+  const ys = Math.max(0.3, Math.min(6, Number(RULE.yScale || 1)));
+  const mid = (hi + lo) / 2;
+  const yTop0 = hi + pad, yBot0 = Math.max(0, lo - pad);
+  const yTop = Math.max(mid + 1e-9, mid + (yTop0 - mid) / ys);
+  const yBot = Math.max(0, mid - (mid - yBot0) / ys);
   const X = i => PL + slot * (i + 0.5);
   const Y = v => PT + plotH - (v - yBot) / (yTop - yBot || 1) * plotH;
   g.fillStyle = "#0c1017"; g.fillRect(PL, PT, plotW, plotH);
@@ -8172,6 +8425,8 @@ function drawPrevChart(){
     g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.moveTo(bx + bw / 2, yH); g.lineTo(bx + bw / 2, yL); g.stroke();
     g.fillStyle = col; g.fillRect(bx, Math.min(yO, yC), Math.max(1, bw), Math.max(1, Math.abs(yC - yO)));
   });
+  // v2.0.3: 겹치는 타점 점선 라벨은 계단식(labelY += idx*14)으로 분리해 서로 가리지 않게 배치
+  const labelPos = [];
   (r.markers || []).forEach(m => {
     const i = (m.i == null) ? null : m.i - vs; if (i == null || i < 0 || i >= N || !bars[i]) return;
     const x = X(i);
@@ -8179,14 +8434,20 @@ function drawPrevChart(){
       const y = Y(bars[i].l) + 8;
       g.fillStyle = "#58a189"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 5, y + 8); g.lineTo(x + 5, y + 8); g.closePath(); g.fill();
       g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "center"; g.fillStyle = "#86bfa8";
-      if (slot > 7) g.fillText("매수", x, y + 19);
+      let row = 0; while (labelPos.some(p => p.side === "buy" && Math.abs(p.x - x) < 26 && p.row === row)) row += 1;
+      const ly = y + 19 + row * 14;
+      if (slot > 7){ g.fillText("매수", x, ly); labelPos.push({side: "buy", x: Math.round(x), y: Math.round(ly), row, text: "매수"}); }
     } else {
       const y = Y(bars[i].h) - 8;
       g.fillStyle = "#b79a52"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 5, y - 8); g.lineTo(x + 5, y - 8); g.closePath(); g.fill();
       g.textAlign = "center"; g.fillStyle = "#d7bd7e"; g.font = "9px ui-monospace,Menlo,monospace";
-      if (slot > 7) g.fillText(m.pnl_pct != null ? ((m.pnl_pct > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "매도", x, y - 12);
+      const txt = m.pnl_pct != null ? ((m.pnl_pct > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "매도";
+      let row = 0; while (labelPos.some(p => p.side === "sell" && Math.abs(p.x - x) < 30 && p.row === row)) row += 1;
+      const ly = y - 12 - row * 14;
+      if (slot > 7){ g.fillText(txt, x, ly); labelPos.push({side: "sell", x: Math.round(x), y: Math.round(ly), row, text: txt}); }
     }
   });
+  RULE._markerLabels = labelPos;
   g.fillStyle = "#627086"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
   const step = Math.max(1, Math.floor(N / 7));
   const fmtD = d => d.length >= 12 ? d.slice(8, 10) + ":" + d.slice(10, 12) : d.slice(4, 6) + "." + d.slice(6, 8);
@@ -8251,6 +8512,20 @@ function drawPrevChart(){
     const geo = RULE._geom; if (!geo) return;
     if (RULE._drag){
       const d0 = RULE._drag, total = r.bars.length;
+      if (d0.kind === "yzoom"){
+        const dy = ev.clientY - d0.y;
+        RULE.yScale = Math.max(0.3, Math.min(6, d0.ys * Math.exp(dy / 200)));
+        drawPrevChart(); return;
+      }
+      if (d0.kind === "xzoom"){
+        const dx = ev.clientX - d0.x;
+        const newCount = Math.max(20, Math.min(total, Math.round(d0.count * Math.exp(-dx / 240))));
+        const rel = Math.min(1, Math.max(0, (d0.x - geo.rectLeft - geo.PL) / Math.max(1, geo.plotW)));
+        const anchor = d0.start + rel * d0.count;
+        const start = Math.max(0, Math.min(Math.max(0, total - newCount), Math.round(anchor - rel * newCount)));
+        RULE.view.count = newCount; RULE.view.start = start;
+        drawPrevChart(); return;
+      }
       const shift = Math.round(-(ev.clientX - d0.x) / Math.max(2, geo.slot));
       RULE.view.count = d0.count;
       RULE.view.start = Math.max(0, Math.min(Math.max(0, total - d0.count), d0.start + shift));
@@ -8303,10 +8578,22 @@ function drawPrevChart(){
   cv.addEventListener("mousedown", ev => {
     const r = RULE.sim; if (!r || !r.bars || ev.button !== 0) return;
     const v = RULE.view || {start: 0, count: r.bars.length};
-    RULE._drag = {x: ev.clientX, start: v.start, count: v.count};
-    cv.style.cursor = "grabbing"; ev.preventDefault();
+    const rect = cv.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    let kind = "pan";
+    if (mx >= rect.width - 76) kind = "yzoom";
+    else if (my >= rect.height - 20) kind = "xzoom";
+    else if (ev.ctrlKey || ev.metaKey) kind = "xzoom";
+    RULE._drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: v.start, count: v.count,
+                  ys: Number(RULE.yScale || 1), rectLeft: rect.left};
+    cv.style.cursor = kind === "pan" ? "grabbing" : (kind === "xzoom" ? "ew-resize" : "ns-resize");
+    ev.preventDefault();
   });
   window.addEventListener("mouseup", () => { if (RULE._drag){ RULE._drag = null; cv.style.cursor = "crosshair"; } });
+  cv.addEventListener("dblclick", ev => {
+    const rect = cv.getBoundingClientRect();
+    if (ev.clientX - rect.left >= rect.width - 76){ RULE.yScale = 1.0; drawPrevChart(); }
+  });
   cv.style.cursor = "crosshair";
   window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(() => { if (page === "strategy") drawPrevChart(); }, 140); });
 })();
@@ -8318,8 +8605,19 @@ async function populatePrevSymbols(){
   sel.innerHTML = syms.map(s => `<option value="${esc(s.code)}">${esc(s.name || s.code)} (${esc(s.code)})${s.strategy === "scalp" ? " · 단타" : ""}</option>`).join("") || `<option value="">종목 없음</option>`;
   if (want && syms.some(s => s.code === want)) sel.value = want;
   sel.onchange = () => { localStorage.setItem("kisDashPrevCode", sel.value); runBacktest(); };
-  const tfSel = $("prevTf");
-  if (tfSel){ tfSel.value = localStorage.getItem("kisDashPrevTf") || "D"; tfSel.onchange = () => { localStorage.setItem("kisDashPrevTf", tfSel.value); runBacktest(); }; }
+  RULE.tf = localStorage.getItem("kisDashPrevTf") || RULE.tf || "D";
+  if (!["1m", "5m", "15m", "D", "W", "M"].includes(RULE.tf)) RULE.tf = "D";
+  const tfTabs = $("prevTfTabs");
+  if (tfTabs){
+    tfTabs.querySelectorAll("button[data-tf]").forEach(b => {
+      b.classList.toggle("on", b.dataset.tf === RULE.tf);
+      b.onclick = () => {
+        RULE.tf = b.dataset.tf; localStorage.setItem("kisDashPrevTf", RULE.tf);
+        tfTabs.querySelectorAll("button[data-tf]").forEach(x => x.classList.toggle("on", x === b));
+        runBacktest();
+      };
+    });
+  }
 }
 async function initRuleBuilder(){
   const ok = await ensureRuleData(); if (!ok) return;
@@ -8990,14 +9288,129 @@ document.querySelectorAll("#retPeriods button").forEach(b => {
   };
 });
 
+/* ---------- v2.0.3: 야간 전 종목 백업 수집 (기본 20:30 · 진행률 · 수동 실행) ---------- */
+const NIGHTLY = {timer: null, busyRun: false, everRunning: false};
+function paintNightlyProgress(p, running){
+  const box = $("nightlyProg"); if (!box) return;
+  const on = !!running || NIGHTLY.busyRun;
+  if (!on){ box.hidden = true; return; }
+  const done = Number((p || {}).done_count || 0), total = Number((p || {}).total_count || 0);
+  const pctv = Math.max(0, Math.min(100, Number((p || {}).percent || 0)));
+  box.hidden = false;
+  if ($("nightlyProgBar")) $("nightlyProgBar").className = "cp-bar" + (running ? " run" : "");
+  if ($("nightlyProgFill")) $("nightlyProgFill").style.width = pctv + "%";
+  if ($("nightlyProgTxt")) $("nightlyProgTxt").textContent = `${done} / ${total}종목 · ${pctv}%`;
+  if ($("nightlyProgCur")) $("nightlyProgCur").textContent = (p || {}).phase || (running ? "수집 중" : "");
+}
+function paintNightlyStatus(r){
+  const host = $("nightlyStats"); if (!host) return;
+  const sch = r.schedule || {}, last = r.last || null, c = r.cache || {};
+  if ($("nightlyEnabled")) $("nightlyEnabled").checked = sch.enabled !== false;
+  if ($("nightlyTime") && document.activeElement !== $("nightlyTime")) $("nightlyTime").value = sch.time || "20:30";
+  const stTxt = last ? (last.ok === false ? "실패" : "완료") : "아직 기록 없음";
+  const stCol = last ? (last.ok === false ? "#d4909c" : "#86bfa8") : "var(--dim)";
+  host.innerHTML =
+    `<div class="cstat wide"><i>최근 야간 백업</i><b style="color:${stCol}">${esc(stTxt)}${r.running ? " · 수집 중…" : ""}</b><span>${esc(r.last_run_at || "—")}${last && last.message ? " · " + esc(last.message) : ""}</span></div>` +
+    `<div class="cstat"><i>다음 예정</i><b>${esc(r.next_run || "—")}</b><span>${sch.enabled !== false ? "ON" : "OFF"} · ${esc(sch.time || "20:30")} · 딜레이 ${sch.delay_sec == null ? 0.25 : sch.delay_sec}초</span></div>` +
+    `<div class="cstat"><i>오늘 이어받기</i><b>${n(r.resumed || 0)}종목</b><span>${r.date || "—"}</span></div>` +
+    `<div class="cstat"><i>캐시</i><b>일봉 ${n(c.daily_rows || 0)} · 60m ${n(c.minute_60m_rows || 0)}</b><span>1m/5m ${n(c.minute_rows || 0) + n(c.daily_5m_rows || 0)} · NXT ${n(c.nxt_rows || 0)} · ${c.size_kb || 0} KB</span></div>`;
+  const nx = $("nightlyNextSub");
+  if (nx) nx.textContent = `${sch.enabled !== false ? "ON" : "OFF"} · ${sch.time || "20:30"}`;
+  paintNightlyProgress(r.progress, !!r.running);
+}
+async function loadNightlyStatus(){
+  try { const r = await api("/api/nightly_status"); paintNightlyStatus(r); return r; }
+  catch(e){ const host = $("nightlyStats"); if (host) host.innerHTML = `<div class="cstat wide"><i>상태</i><b style="color:#d4909c">${esc(e.message)}</b></div>`; return null; }
+}
+function stopNightlyPolling(){ if (NIGHTLY.timer){ clearInterval(NIGHTLY.timer); NIGHTLY.timer = null; } }
+function startNightlyPolling(){
+  stopNightlyPolling();
+  NIGHTLY.timer = setInterval(async () => {
+    const r = await loadNightlyStatus();
+    if (!r) return;
+    if (r.running){ NIGHTLY.everRunning = true; return; }
+    stopNightlyPolling(); NIGHTLY.busyRun = false;
+    const btn = $("btnNightlyRun"); if (btn){ btn.disabled = false; btn.textContent = "지금 수동 실행"; }
+    if (NIGHTLY.everRunning || $("nightlyMsg")){
+      const last = r.last || {};
+      if ($("nightlyMsg")) $("nightlyMsg").textContent = (last.message || "야간 백업 완료") + " · " + new Date().toLocaleTimeString("ko-KR");
+      toast(last.message || "야간 백업 완료");
+    }
+  }, 1200);
+}
+async function saveNightly(msg){
+  const en = $("nightlyEnabled"), tm = $("nightlyTime"); if (!en || !tm) return;
+  try{
+    await api("/api/settings", {method:"POST", body: JSON.stringify({settings: {nightly_backup: {enabled: en.checked, time: tm.value || "20:30"}}})});
+    if ($("nightlyMsg")) $("nightlyMsg").textContent = msg || ("저장됨 · " + new Date().toLocaleTimeString("ko-KR"));
+    await refresh(); loadNightlyStatus();
+  }catch(e){ toast(e.message, true); if ($("nightlyMsg")) $("nightlyMsg").textContent = "저장 실패: " + e.message; }
+}
+(function bindNightlyEvents(){
+  if ($("nightlyEnabled")) $("nightlyEnabled").onchange = () => saveNightly($("nightlyEnabled").checked ? "야간 백업 ON 저장" : "야간 백업 OFF 저장");
+  if ($("nightlyTime")) $("nightlyTime").onchange = () => { const t = $("nightlyTime").value; if (t) saveNightly("야간 백업 시각 저장 — " + t); };
+  if ($("btnNightlyRun")) $("btnNightlyRun").onclick = async () => {
+    const btn = $("btnNightlyRun"); if (NIGHTLY.busyRun) return;
+    NIGHTLY.busyRun = true; NIGHTLY.everRunning = false;
+    btn.disabled = true; btn.textContent = "수집 중…";
+    if ($("nightlyMsg")) $("nightlyMsg").textContent = "야간 백업 시작…";
+    paintNightlyProgress({done_count: 0, total_count: 0, percent: 0, phase: "종목 목록 준비 중"}, true);
+    startNightlyPolling();
+    try{
+      const r = await api("/api/nightly_run", {method:"POST", body: JSON.stringify({})});
+      if ($("nightlyMsg")) $("nightlyMsg").textContent = "야간 백업 진행 중… (전 종목이라 시간이 걸립니다)";
+    }catch(e){
+      NIGHTLY.busyRun = false; btn.disabled = false; btn.textContent = "지금 수동 실행";
+      stopNightlyPolling(); toast(e.message, true); if ($("nightlyMsg")) $("nightlyMsg").textContent = "실패: " + e.message;
+    }
+  };
+})();
+
+/* ---------- v2.0.3: 외부 접속 잠금 (admin / viewer 비밀번호 · 역할 표시) ---------- */
+let authInfo = null;
+function paintAuthStatus(r){
+  authInfo = r || {};
+  const pw = authInfo.passwords || {};
+  if ($("stAdminPw")){ $("stAdminPw").textContent = pw.admin ? "설정됨" : "미설정"; $("stAdminPw").className = "key-status " + (pw.admin ? "ok" : "none"); }
+  if ($("stViewerPw")){ $("stViewerPw").textContent = pw.viewer ? "설정됨" : "미설정"; $("stViewerPw").className = "key-status " + (pw.viewer ? "ok" : "none"); }
+  const role = authInfo.role || "local";
+  const sub = $("authRoleSub");
+  if (sub) sub.textContent = `지금 권한 ${role}${authInfo.remote ? " · 외부 접속" : " · 로컬"}${authInfo.required ? " · 로그인 필요" : ""}`;
+}
+async function loadAuthStatus(){
+  try { const r = await api("/api/auth/status"); paintAuthStatus(r); return r; } catch(e){ return null; }
+}
+async function saveAuthPassword(role){
+  const id1 = role === "admin" ? "pwAdmin" : "pwViewer", id2 = role === "admin" ? "pwAdmin2" : "pwViewer2";
+  const a = ($(id1) || {}).value || "", b = ($(id2) || {}).value || "";
+  if (a.length < 4){ toast("비밀번호는 4자 이상이어야 합니다.", true); return; }
+  if (a !== b){ toast("두 입력칸의 비밀번호가 다릅니다.", true); return; }
+  try{
+    const r = await api("/api/auth/password", {method:"POST", body: JSON.stringify({role: role, password: a})});
+    if ($(id1)) $(id1).value = ""; if ($(id2)) $(id2).value = "";
+    if ($("authMsg")) $("authMsg").textContent = r.message || "저장했습니다.";
+    toast(r.message || "비밀번호를 저장했습니다.");
+    loadAuthStatus();
+  }catch(e){ toast(e.message, true); }
+}
+(function bindAuthEvents(){
+  if ($("btnSetAdminPw")) $("btnSetAdminPw").onclick = () => saveAuthPassword("admin");
+  if ($("btnSetViewerPw")) $("btnSetViewerPw").onclick = () => saveAuthPassword("viewer");
+  if ($("btnReloadAuth")) $("btnReloadAuth").onclick = () => loadAuthStatus().then(() => toast("인증 상태를 다시 읽었습니다."));
+  if ($("btnLogout")) $("btnLogout").onclick = async () => {
+    try{ await api("/api/auth/logout", {method:"POST", body: JSON.stringify({})}); toast("로그아웃했습니다."); setTimeout(() => location.reload(), 400); }
+    catch(e){ toast(e.message, true); }
+  };
+})();
+
 /* ---------- 상태 폴링 ---------- */
 async function refresh(){
   try{
     state = await api("/api/state?mode="+mode);
     render(state);
     loadReturns();
-    if (ORD.code && Date.now() - (OB.at||0) > 3500) loadOrderbook();
-    if (page === "settings"){ paintCollectScheduleForm(); loadCollectStatus(); }
+    if (ORD.code && Date.now() - (OB.at||0) > 2500) loadOrderbook();   // v2.0.3: 호가창 2.5초 주기로 살아 움직임
+    if (page === "settings"){ paintCollectScheduleForm(); loadCollectStatus(); if (typeof loadNightlyStatus === "function") loadNightlyStatus(); if (typeof loadAuthStatus === "function") loadAuthStatus(); }
     if (page === "strategy" && !RULE.loaded) renderStrategyPage();
   }catch(e){
     $("botPill").textContent = "서버 연결 끊김";
@@ -9050,6 +9463,7 @@ refresh();
 loadWatchlist();
 loadReturns(true);
 loadKeys();
+if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && r.role === "viewer") toast("조회 전용(viewer) 권한입니다 — 조회·백테스트만 가능합니다."); });
 </script>
 </body>
 </html>
@@ -9057,6 +9471,350 @@ loadKeys();
 
 
 HTML = HTML.replace("__VERSION__", VERSION)
+
+
+# ---------------------------------------------------------------- v2.0.3: 분봉 DB 읽기 전용 조회/내보내기
+export_max_bars = 5000
+EXPORT_MAX_BARS = 5000
+
+
+def _open_ro(db_path):
+    uri = "file:" + urllib.parse.quote(os.path.abspath(db_path)) + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True, timeout=5.0)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def _norm_tf_export(tf):
+    t = str(tf or "1m").strip().lower()
+    return {"1m": "1m", "m1": "1m", "1분": "1m", "1분봉": "1m",
+            "5m": "5m", "m5": "5m", "5분": "5m", "5분봉": "5m",
+            "15m": "15m", "m15": "15m", "15분": "15m",
+            "60m": "60m", "1h": "60m", "60분": "60m", "60min": "60m", "1시간": "60m",
+            "1d": "1d", "d": "1d", "day": "1d", "daily": "1d", "일": "1d", "일봉": "1d"}.get(t, "")
+
+
+def _digits_range(v, end=False):
+    d = re.sub(r"\D", "", str(v or ""))
+    if not d:
+        return ""
+    if len(d) == 8:
+        return d + ("2359" if end else "0000")
+    return d[:12]
+
+
+def _resample_minute_rows(rows, n):
+    """분봉 리샘플 (같은 날짜 안에서만 · N분 버킷 시작 시각). rows: 오래된→최신."""
+    out, cur_key, chunk = [], None, []
+
+    def flush():
+        if not chunk:
+            return
+        out.append({"d": chunk[0]["d"], "o": chunk[0]["o"], "h": max(x["h"] for x in chunk),
+                    "l": min(x["l"] for x in chunk), "c": chunk[-1]["c"],
+                    "v": sum(_float(x.get("v")) for x in chunk),
+                    "t": sum(_float(x.get("t")) for x in chunk)})
+
+    for r in rows:
+        d = str(r.get("d") or "")
+        if len(d) < 12:
+            continue
+        minute = int(d[8:10]) * 60 + int(d[10:12])
+        bucket = minute - (minute % int(n))
+        key = d[:8] + f"{bucket // 60:02d}{bucket % 60:02d}"
+        if cur_key is not None and key != cur_key:
+            flush()
+            chunk = []
+        cur_key = key
+        chunk.append(r)
+    flush()
+    return out
+
+
+def export_cached_bars(data_dir, code, tf="1m", limit=1000, date_from="", date_to=""):
+    """bars_cache.db 의 일봉·분봉을 읽기 전용(mode=ro)으로 조회한다.
+    1회 조회 상한 EXPORT_MAX_BARS(5000) 봉 · tf = 1m/5m/15m/60m/1d.
+    반환: {"ok", "code", "tf", "count", "limit", "max_limit", "bars":[{"d","o","h","l","c","v","t"}...]}
+    """
+    code = str(code or "").strip().upper()
+    if not CODE_RE.match(code):
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
+    tf = _norm_tf_export(tf)
+    if not tf:
+        raise ValueError("tf 는 1m, 5m, 15m, 60m, 1d 중 하나입니다.")
+    limit = max(1, min(EXPORT_MAX_BARS, _int(limit, 1000)))
+    data_dir = data_dir if str(data_dir).endswith(".db") else os.path.join(data_dir, "_dashboard", "bars_cache.db")
+    out = []
+    if os.path.exists(data_dir):
+        try:
+            con = _open_ro(data_dir)
+            try:
+                if tf == "1d":
+                    d_from, d_to = _digits_range(date_from, False)[:8], _digits_range(date_to, True)[:8]
+                    sql = "SELECT date AS d,o,h,l,c,v,t FROM bars_daily WHERE code=?"
+                    args = [code]
+                    if d_from:
+                        sql += " AND date>=?"; args.append(d_from)
+                    if d_to:
+                        sql += " AND date<=?"; args.append(d_to)
+                    sql += " ORDER BY date DESC LIMIT ?"; args.append(limit)
+                    out = [{"d": r["d"], "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"],
+                            "v": r["v"], "t": r["t"]} for r in con.execute(sql, args).fetchall()]
+                    out.reverse()
+                else:
+                    base_tf, mult = ("5m", 3) if tf == "15m" else (tf, 1)
+                    t_from, t_to = _digits_range(date_from, False), _digits_range(date_to, True)
+                    want = limit * mult if mult > 1 else limit
+                    want = min(EXPORT_MAX_BARS * mult, want)
+                    sql = "SELECT ts AS d,o,h,l,c,v,t FROM bars_minute WHERE code=? AND tf=?"
+                    args = [code, base_tf]
+                    if t_from:
+                        sql += " AND ts>=?"; args.append(t_from)
+                    if t_to:
+                        sql += " AND ts<=?"; args.append(t_to)
+                    sql += " ORDER BY ts DESC LIMIT ?"; args.append(want)
+                    out = [{"d": r["d"], "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"],
+                            "v": r["v"], "t": r["t"]} for r in con.execute(sql, args).fetchall()]
+                    out.reverse()
+                    if mult > 1:
+                        out = _resample_minute_rows(out, mult)[-limit:]
+            finally:
+                con.close()
+        except sqlite3.DatabaseError as e:
+            raise ValueError(f"bars_cache.db 를 읽지 못했습니다: {e}")
+    return {"ok": True, "code": code, "tf": tf, "count": len(out), "limit": limit,
+            "max_limit": EXPORT_MAX_BARS, "bars": out}
+
+
+def bars_export_csv(res):
+    """분봉/일봉 내보내기 결과 → CSV 문자열."""
+    lines = ["ts,open,high,low,close,volume,value"]
+    for b in res.get("bars") or []:
+        lines.append(",".join(str(x if x is not None else "") for x in
+                              (b.get("d"), b.get("o"), b.get("h"), b.get("l"), b.get("c"),
+                               b.get("v"), b.get("t"))))
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- v2.0.3: 2군 스캐너·1군 동적 편입
+def _collect_daily_scan(data_dir):
+    """bars_cache.db 일봉에서 (최근 등락률·평균 거래대금)을 뽑는다 (읽기 전용)."""
+    db = os.path.join(data_dir, "_dashboard", "bars_cache.db")
+    out = []
+    if not os.path.exists(db):
+        return out
+    try:
+        con = _open_ro(db)
+        try:
+            dates = [r[0] for r in con.execute(
+                "SELECT DISTINCT date FROM bars_daily ORDER BY date DESC LIMIT 21").fetchall()]
+            if len(dates) < 2:
+                return out
+            last, prev = dates[0], dates[1]
+            avg_from = dates[-1]
+            avg = {r[0]: r[1] for r in con.execute(
+                "SELECT code, AVG(t) FROM bars_daily WHERE date>=? GROUP BY code", (avg_from,)).fetchall()}
+            cur = {r[0]: dict(r) for r in con.execute(
+                "SELECT code, c, v, t FROM bars_daily WHERE date=?", (last,)).fetchall()}
+            prv = {r[0]: r[1] for r in con.execute(
+                "SELECT code, c FROM bars_daily WHERE date=?", (prev,)).fetchall()}
+            names = {}
+            try:
+                names = {r[0]: (r[1], r[2]) for r in con.execute("SELECT code, name, market FROM symbols")}
+            except sqlite3.DatabaseError:
+                pass
+            for code, row in cur.items():
+                pc = _float(prv.get(code))
+                if pc <= 0:
+                    continue
+                nm, mk = names.get(code, ("", ""))
+                out.append({"code": code, "name": nm, "market": mk, "price": _float(row["c"]),
+                            "change_pct": round((_float(row["c"]) / pc - 1) * 100, 2),
+                            "tr_value": _float(row["t"]), "avg_tr_value": _float(avg.get(code))})
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return []
+    return out
+
+
+def _eval_rule_rate(data_dir, code, settings):
+    """일봉 캐시로 현재 매수 조건식(rule_conditions.buy) 충족률을 계산한다."""
+    if rule_engine is None or data_collector is None:
+        return 0.0, None
+    rules = safe_rules(settings.get("rule_conditions"))
+    rows = [r for r in ((rules.get("buy") or {}).get("rows") or []) if r.get("on", True) is not False]
+    if not rows:
+        return 0.0, None
+    try:
+        bars = data_collector.get_daily_bars(data_dir, code, limit=300)
+        if len(bars) < 5:
+            return 0.0, None
+        s = rule_engine.Series(bars)
+        res = rule_engine.eval_rows(rows, s, len(bars) - 1, pos=None,
+                                    expr=(rules.get("buy") or {}).get("expr") or "")
+        items = res.get("items") or []
+        if not items:
+            return 0.0, None
+        rate = sum(1 for x in items if x.get("ok")) / len(items)
+        return round(rate, 4), bars[-1].get("c")
+    except Exception:
+        return 0.0, None
+
+
+def build_tier_scan(cfg, body=None):
+    """2군 스캔 → 켜진 매수 전략 기준 1군 동적 편입·편출. (POST /api/tier_scan)"""
+    if tier_manager is None:
+        raise RuntimeError("tier_manager.py 를 찾지 못했습니다.")
+    body = body if isinstance(body, dict) else {}
+    data_dir = cfg["data_dir"]
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    settings = resolved_settings(doc)
+    scfg = tier_manager.normalize_scanner_config(body.get("config") if isinstance(body.get("config"), dict)
+                                                  else settings.get("scanner"))
+    tm = cfg.get("tier")
+    if tm is None:
+        tm = tier_manager.TierManager(os.path.join(data_dir, "_dashboard", "tier_state.json"), scfg)
+        cfg["tier"] = tm
+    tm.configure(scfg)
+    # ---- 소스 구성: body.sources 가 있으면 그대로(시험/외부 스캐너 피드), 없으면 시세+일봉 DB
+    sources = body.get("sources") if isinstance(body.get("sources"), dict) else None
+    if sources is None:
+        symbols = normalize_symbols(doc)
+        quotes = {}
+        try:
+            quotes = cfg["market"].quotes([s["code"] for s in symbols], kind="paper") or {}
+        except Exception:
+            quotes = {}
+        tr_rows, chg_rows = [], []
+        for s in symbols:
+            q = quotes.get(s["code"])
+            if not q:
+                continue
+            px = _int(q.get("price"))
+            vol = _int(q.get("volume"))
+            row = {"code": s["code"], "name": s.get("name") or q.get("name") or "",
+                   "market": s.get("market") or "", "price": px,
+                   "change_pct": round(_float(q.get("change_pct")), 2),
+                   "tr_value": round(px * vol) if px else 0,
+                   "avg_tr_value": 0,
+                   "flags": sorted(tier_manager.classify_flags(s["code"], s.get("name") or "", s.get("market") or ""))}
+            tr_rows.append(row)
+            chg_rows.append(row)
+        daily_rows = _collect_daily_scan(data_dir)
+        sources = {"tr": tr_rows, "change": chg_rows, "popular": body.get("popular") or [],
+                   "daily": daily_rows}
+    scan = tier_manager.scan_tier2(sources, scfg, now=datetime.now())
+    tm.update_tier2(scan["rows"])
+    # ---- 1군 평가: 켜진(ON) 매수 전략만 기준. 점수 = 가중치 × 근접도 + 가중치 × 조건 충족률
+    strategies = strategies_from_doc(doc, settings) if doc else []
+    on_buy = [s for s in strategies if s.get("enabled") and (s.get("side") or "buy") == "buy"]
+    held = []
+    try:
+        rows = query(db_path_for(data_dir, body.get("mode") if body.get("mode") in MODE_META else "dry"),
+                     "SELECT code FROM positions WHERE status='OPEN'") or []
+        held = [r["code"] for r in rows if r.get("code")]
+    except Exception:
+        held = []
+    scores = {}
+    if on_buy:
+        targets = body.get("targets") if isinstance(body.get("targets"), dict) else {}
+        depth = _float(settings.get("entry_depth_pct"), 3.0)
+        max_eval = max(1, min(120, _int(body.get("eval_limit"), 80)))
+        for row in scan["rows"][:max_eval]:
+            code = row["code"]
+            rate, close = _eval_rule_rate(data_dir, code, settings)
+            px = _float(row.get("price")) or _float(close)
+            tgt = _float(targets.get(code))
+            if tgt <= 0:
+                # 목표 매수가: 볼린저 상단 × (1 - entry_depth_pct%) — 일봉 캐시가 있으면 그 값
+                if data_collector is not None and px > 0:
+                    bars = data_collector.get_daily_bars(data_dir, code, limit=60)
+                    if len(bars) >= 12:
+                        closes = [b["c"] for b in bars]
+                        bb = bollinger(closes, _int((settings.get("bollinger") or {}).get("period"), 10),
+                                       _float((settings.get("bollinger") or {}).get("k"), 1.0))
+                        if bb and bb[-1]:
+                            tgt = bb[-1] * (1 - depth / 100.0)
+            prox = tier_manager.proximity_score(px, tgt, scfg["proximity_max_gap_pct"]) if tgt > 0 else 0.0
+            scores[code] = {"name": row.get("name") or "", "price": px, "target_price": round(tgt, 2) if tgt else 0,
+                            "proximity": prox, "rule_rate": rate}
+    res = tm.select(scores, held_codes=held)
+    return {"ok": True, "scan": {k: scan.get(k) for k in ("scanned", "matched", "excluded", "sources", "asof")},
+            "tier2": scan["rows"][:60], "tier1": res["tier1"], "entered": res["entered"],
+            "exited": res["exited"], "locked": res["locked"], "count": res["count"],
+            "strategies_on": [s.get("name") for s in on_buy], "config": scfg}
+
+
+def build_tier_status(cfg):
+    if tier_manager is None:
+        return {"ok": False, "error": "tier_manager.py 없음"}
+    tm = cfg.get("tier")
+    if tm is None:
+        return {"ok": True, "tier1": [], "tier1_count": 0, "tier1_size": 40, "tier2_count": 0,
+                "tier2_top": [], "pending_promote": [], "updated_at": "",
+                "config": tier_manager.normalize_scanner_config(None)}
+    return tm.status()
+
+
+# ---------------------------------------------------------------- v2.0.3: D-NXT · 거래소/세션 게이트
+def _nxt_cfg(cfg, body=None):
+    body = body if isinstance(body, dict) else {}
+    if isinstance(body.get("config"), dict) and nxt_strategy is not None:
+        return nxt_strategy.normalize_nxt_config(body["config"])
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    settings = resolved_settings(doc)
+    if nxt_strategy is None:
+        return {}
+    return nxt_strategy.normalize_nxt_config(settings.get("nxt"))
+
+
+def build_nxt_status(cfg):
+    if nxt_strategy is None:
+        return {"ok": False, "error": "nxt_strategy.py 없음"}
+    ncfg = _nxt_cfg(cfg)
+    now = datetime.now()
+    return {"ok": True, "config": ncfg, "now": now.strftime("%H:%M"),
+            "session": nxt_strategy.session_of(now, ncfg),
+            "session_label": nxt_strategy.SESSION_LABEL.get(nxt_strategy.session_of(now, ncfg), ""),
+            "real_nxt_locked": not bool(ncfg.get("allow_real_nxt", False)),
+            "exchange_auto": nxt_strategy.resolve_exchange("000000", now, ncfg, nxt_eligible=True)}
+
+
+def build_nxt_eval(cfg, body):
+    if nxt_strategy is None:
+        raise RuntimeError("nxt_strategy.py 를 찾지 못했습니다.")
+    body = body if isinstance(body, dict) else {}
+    ncfg = _nxt_cfg(cfg, body)
+    action = str(body.get("action") or "status").strip().lower()
+    now = body.get("now") or datetime.now()
+    if action == "entry_filter":
+        ok, reasons, vals = nxt_strategy.after_entry_filter(body.get("row") or {}, ncfg, now)
+        return {"ok": True, "action": action, "pass": ok, "reasons": reasons, "values": vals, "config": ncfg}
+    if action == "virtual_fill":
+        res = nxt_strategy.virtual_fill(body.get("side") or "buy", body.get("limit_px") or 0,
+                                        body.get("book") or {}, body.get("session") or "after",
+                                        body.get("exchange") or "NXT", ncfg)
+        return dict(res, action=action)
+    if action == "simulate":
+        return dict(nxt_strategy.simulate_d_nxt(body.get("entry") or {}, ncfg), action=action)
+    if action == "resolve_exchange":
+        ex = nxt_strategy.resolve_exchange(body.get("code") or "000000", now, ncfg,
+                                           bool(body.get("nxt_eligible", True)))
+        return {"ok": True, "action": action, "exchange": ex, "session": nxt_strategy.session_of(now, ncfg)}
+    if action == "gate":
+        try:
+            nxt_strategy.real_nxt_gate(body.get("mode") or "DRY", body.get("exchange") or "NXT", ncfg)
+            return {"ok": True, "action": action, "allowed": True, "config": ncfg}
+        except PermissionError as e:
+            return {"ok": True, "action": action, "allowed": False, "error": str(e), "config": ncfg}
+    if action == "duplicate":
+        blocked, why = nxt_strategy.duplicate_signal_block(body.get("trade_date") or "",
+                                                            body.get("code") or "",
+                                                            body.get("signals") or [], ncfg)
+        return {"ok": True, "action": action, "blocked": blocked, "reason": why}
+    return {"ok": True, "action": "status", "config": ncfg, "session": nxt_strategy.session_of(now, ncfg)}
+
 
 
 # ---------------------------------------------------------------- HTTP
@@ -9087,6 +9845,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        try:
+            self._log_access(code)
+        except Exception:
+            pass
 
     def _json(self, obj, code=200, extra=None):
         self._send(json.dumps(obj, ensure_ascii=False).encode("utf-8"), code,
@@ -9095,13 +9857,80 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _err(self, msg, code=400):
         self._json({"ok": False, "error": msg}, code)
 
+    # ---- v2.0.3: 접속 인증·역할·로그
+    def _client_ip(self):
+        h = self.headers
+        for k in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"):
+            v = h.get(k)
+            if v and str(v).strip():
+                return str(v).split(",")[0].strip()
+        try:
+            return self.client_address[0]
+        except Exception:
+            return ""
+
+    def _is_remote(self):
+        auth = self.cfg.get("auth")
+        if auth is None:
+            return False
+        return auth.is_remote(self._client_ip(), self.headers)
+
+    def _current_role(self):
+        auth = self.cfg.get("auth")
+        if auth is None:
+            return "admin"
+        if not self._is_remote() and auth.local_bypass:
+            return "admin"
+        tok = auth.parse_cookie(self.headers.get("Cookie"))
+        return auth.verify_cookie_value(tok)
+
+    def _gate(self, method, path):
+        """인증·역할 게이트 — False 면 이미 응답을 보냈으니 라우터를 중단한다."""
+        auth = self.cfg.get("auth")
+        if auth is None:
+            self._role = "admin"
+            return True
+        if path in ("/api/auth/login", "/api/auth/status", "/api/health"):
+            self._role = self._current_role()
+            return True
+        role = self._current_role()
+        self._role = role
+        if role is None:
+            if method == "GET" and path in ("/", "/index.html"):
+                self._send(dash_auth.login_page_html().encode("utf-8"), 200, "text/html; charset=utf-8")
+                return False
+            self._json({"ok": False, "error": "로그인이 필요합니다.", "auth_required": True}, 401)
+            return False
+        if role == "viewer":
+            allowed = (path in dash_auth.VIEWER_GET_ALLOW) if method == "GET" else (path in dash_auth.VIEWER_POST_ALLOW)
+            if not allowed:
+                self._json({"ok": False, "role": "viewer",
+                            "error": "조회 전용(viewer) 권한으로는 쓸 수 없는 기능입니다. 운영자(admin)로 로그인해 주세요."}, 403)
+                return False
+        return True
+
+    def _log_access(self, code):
+        acc = self.cfg.get("access")
+        if acc is None:
+            return
+        remote = self._is_remote()
+        if not remote and int(code) not in (401, 403, 429):
+            return
+        path = urllib.parse.urlparse(getattr(self, "path", "") or "").path
+        acc.write({"ip": self._client_ip(), "method": getattr(self, "command", ""), "path": path,
+                   "role": getattr(self, "_role", None) or "anonymous", "status": int(code),
+                   "remote": bool(remote)})
+
     def _origin_ok(self):
-        """다른 사이트에서 로컬 대시보드를 조작하지 못하게 막는다."""
+        """다른 사이트에서 로컬 대시보드를 조작하지 못하게 막는다. (같은 호스트·터널 도메인은 허용)"""
         origin = self.headers.get("Origin") or ""
         if not origin:
             return True
         host = urllib.parse.urlparse(origin).hostname or ""
-        return host in ("127.0.0.1", "localhost", "::1")
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return True
+        req_host = (self.headers.get("Host") or "").split(":")[0].strip().lower()
+        return bool(req_host and host.lower() == req_host)
 
     def _parse_json_body(self):
         try:
@@ -9128,6 +9957,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+        self._role = None
+        if not self._gate("GET", path):
+            return
         try:
             if path in ("/", "/index.html"):
                 self._send(HTML.encode("utf-8"), 200, "text/html; charset=utf-8")
@@ -9171,6 +10003,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._err("이 주소는 POST 로만 사용합니다 (JSON: code, tf, rules).", 405)
             elif path == "/api/collect_status":
                 self._json(build_collect_status(self.cfg))
+            elif path == "/api/bars/export":
+                # v2.0.3: 원격 분봉 DB 조회 API — 읽기 전용 · 1회 최대 5000봉
+                code = (qs.get("code", [""])[0] or "").strip().upper()
+                tf = (qs.get("tf", ["1m"])[0] or "1m").strip()
+                limit = min(EXPORT_MAX_BARS, max(1, _int(qs.get("limit", ["1000"])[0], 1000)))
+                res = export_cached_bars(self.cfg["data_dir"], code, tf, limit,
+                                        qs.get("from", [""])[0], qs.get("to", [""])[0])
+                fmt = (qs.get("format", ["json"])[0] or "json").strip().lower()
+                if fmt == "csv":
+                    body = bars_export_csv(res).encode("utf-8-sig")
+                    self._send(body, 200, "text/csv; charset=utf-8",
+                               {"Content-Disposition": f'attachment; filename="bars_{res["code"]}_{res["tf"]}.csv"'})
+                else:
+                    self._json(res)
+            elif path == "/api/auth/status":
+                auth = self.cfg.get("auth")
+                if auth is None:
+                    self._json({"ok": True, "required": False, "authenticated": True, "role": "admin",
+                                "remote": False, "local_bypass": True, "passwords": {"admin": False, "viewer": False},
+                                "cookie_secure": False})
+                else:
+                    required = self._is_remote() or not auth.local_bypass
+                    role = self._current_role()
+                    self._json({"ok": True, "required": bool(required), "remote": bool(self._is_remote()),
+                                "local_bypass": bool(auth.local_bypass), "authenticated": bool(role),
+                                "role": role, "passwords": {"admin": auth.has_password("admin"),
+                                                            "viewer": auth.has_password("viewer")},
+                                "cookie_secure": bool(auth.is_https(self.headers))})
+            elif path == "/api/access_log":
+                acc = self.cfg.get("access")
+                logs = acc.tail(min(200, max(1, _int(qs.get("limit", ["50"])[0], 50)))) if acc is not None else []
+                self._json({"ok": True, "logs": logs, "viewer_allow": sorted(dash_auth.VIEWER_GET_ALLOW) if dash_auth else [],
+                            "viewer_post_allow": sorted(dash_auth.VIEWER_POST_ALLOW) if dash_auth else []})
+            elif path == "/api/tier_status":
+                self._json(build_tier_status(self.cfg))
+            elif path == "/api/nxt_status":
+                self._json(build_nxt_status(self.cfg))
+            elif path == "/api/nightly_status":
+                svc = self.cfg.get("nightly")
+                if svc is None:
+                    self._json({"ok": False, "error": "야간 백업 서비스가 없습니다."})
+                else:
+                    self._json(svc.status())
             elif path == "/api/ws_status":
                 self._json(build_ws_status(self.cfg))
             elif path == "/api/collect_data":
@@ -9271,10 +10146,38 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self._origin_ok():
             return self._err("허용되지 않은 출처입니다.", 403)
+        self._role = None
+        if not self._gate("POST", path):
+            return
+        if path == "/api/auth/login":
+            return self._handle_auth_login()
         body, problem = self._parse_json_body()
         if problem:
             return self._err(problem, 400)
         try:
+            if path == "/api/auth/logout":
+                auth = self.cfg.get("auth")
+                hdr = data_extra = None
+                if auth is not None:
+                    extra = {"Set-Cookie": auth.cookie_header("", max_age=0, secure=auth.is_https(self.headers))}
+                    return self._json({"ok": True, "message": "로그아웃했습니다."}, extra=extra)
+                return self._json({"ok": True, "message": "로그아웃했습니다."})
+            if path == "/api/auth/password":
+                return self._handle_auth_password(body or {})
+            if path == "/api/tier_scan":
+                return self._json(build_tier_scan(self.cfg, body or {}))
+            if path == "/api/nxt_eval":
+                return self._json(build_nxt_eval(self.cfg, body or {}))
+            if path == "/api/nightly_run":
+                svc = self.cfg.get("nightly")
+                if svc is None:
+                    return self._err("야간 백업 서비스가 없습니다.", 500)
+                return self._json(svc.start(trigger="manual", wait_timeout=float((body or {}).get("wait_timeout") or 0)))
+            if path == "/api/nightly_stop":
+                svc = self.cfg.get("nightly")
+                return self._json(svc.stop() if svc is not None else {"ok": False, "error": "서비스 없음"})
+            if path == "/api/auth/login":
+                return self._handle_auth_login()
             if path == "/api/control":
                 return self._handle_control(body or {})
             if path == "/api/watchlist":
@@ -9316,6 +10219,82 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self._err("허용하지 않는 메서드입니다.", 405)
 
+    # ---- v2.0.3: 로그인 / 로그아웃 / 비밀번호 설정
+    def _handle_auth_login(self):
+        auth = self.cfg.get("auth")
+        if auth is None:
+            return self._json({"ok": True, "role": "admin"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > 4096:
+            return self._err("요청이 너무 큽니다.", 400)
+        raw = self.rfile.read(length) if length > 0 else b""
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        password = ""
+        try:
+            if "application/json" in ctype:
+                data = json.loads(raw.decode("utf-8") or "{}")
+                password = str((data or {}).get("password") or "") if isinstance(data, dict) else ""
+            else:
+                form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"))
+                password = (form.get("password") or [""])[0]
+        except Exception:
+            password = ""
+        ip = self._client_ip()
+        wait = auth.blocked_for(ip)
+        if wait > 0:
+            self._log_auth_event("login_blocked", ip, {"wait_s": wait})
+            return self._json({"ok": False, "error": f"로그인 실패가 많아 잠겼습니다. {wait}초 후 다시 시도해 주세요."},
+                              429, extra={"Retry-After": str(wait)})
+        if not auth.has_any_password():
+            return self._json({"ok": False, "error": "아직 비밀번호가 없습니다. PC(로컬) 대시보드의 설정 탭 [외부 접속 잠금]에서 먼저 비밀번호를 정해 주세요."}, 401)
+        role = auth.check_password(password)
+        if not role:
+            r = auth.record_fail(ip)
+            self._log_auth_event("login_fail", ip, {"count": r.get("count")})
+            if r.get("blocked"):
+                return self._json({"ok": False, "error": "로그인 5회 실패 — 300초 동안 잠깁니다."}, 429,
+                                  extra={"Retry-After": "300"})
+            return self._json({"ok": False, "error": f"비밀번호가 맞지 않습니다. ({r.get('count')}/5회)"}, 401)
+        auth.reset_fail(ip)
+        secure = auth.is_https(self.headers)
+        val = auth.issue_cookie_value(role)
+        self._role = role
+        self._log_auth_event("login_ok", ip, {"role": role})
+        return self._json({"ok": True, "role": role, "message": "로그인했습니다."},
+                          extra={"Set-Cookie": auth.cookie_header(val, secure=secure)})
+
+    def _handle_auth_password(self, body):
+        auth = self.cfg.get("auth")
+        if auth is None:
+            return self._err("인증 모듈이 없습니다.", 500)
+        if self._current_role() != "admin":
+            return self._json({"ok": False, "error": "비밀번호 변경은 운영자(admin)만 할 수 있습니다."}, 403)
+        role = str(body.get("role") or "").strip().lower()
+        if role not in ("admin", "viewer"):
+            return self._err("role 은 admin 또는 viewer 입니다.", 400)
+        if body.get("clear") is True:
+            auth.clear_password(role)
+            return self._json({"ok": True, "message": f"{role} 비밀번호를 지웠습니다.",
+                               "passwords": {"admin": auth.has_password("admin"), "viewer": auth.has_password("viewer")}})
+        try:
+            auth.set_password(role, body.get("password"))
+        except ValueError as e:
+            return self._err(str(e), 400)
+        self._log_auth_event("password_set", self._client_ip(), {"role": role})
+        return self._json({"ok": True, "message": f"{role} 비밀번호를 저장했습니다.",
+                           "passwords": {"admin": auth.has_password("admin"), "viewer": auth.has_password("viewer")}})
+
+    def _log_auth_event(self, kind, ip, extra=None):
+        acc = self.cfg.get("access")
+        if acc is None:
+            return
+        rec = {"event": kind, "ip": ip, "remote": bool(self._is_remote())}
+        rec.update(extra or {})
+        acc.write(rec)
+
     # ---- 설정·전략
     def _export_config(self):
         doc, err = load_watchlist_doc(self.cfg["watchlist"])
@@ -9348,7 +10327,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             patch = {k: v for k, v in patch.items()
                      if k in SETTING_SPEC or k in ("bollinger_period", "bollinger_k", "ladder",
                                                    "trail", "close_at_close", "collect_schedule",
-                                                   "rule_conditions", "strategy_groups")}
+                                                   "rule_conditions", "strategy_groups", "scanner",
+                                                   "nxt", "nightly_backup")}
         doc, err = load_watchlist_doc(self.cfg["watchlist"])
         if err:
             return self._err(err, 400)
@@ -9551,13 +10531,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         runner = self.cfg["runner"]
         if action == "start_dry":
             info = runner.start("dry", once=False)
-            return self._json({"ok": True, "message": f"DRY-RUN 을 시작했습니다 (PID {info['pid']}).",
+            return self._json({"ok": True, "message": f"가상 연습을 시작했습니다 (PID {info['pid']}).",
                                "bot": runner.status()})
         if action == "start_live":
             if (body.get("confirm") or "").strip().upper() != "LIVE":
-                return self._err("LIVE-PAPER 는 확인 문구('LIVE')가 있어야 시작합니다.", 400)
+                return self._err("모의 매매는 확인 문구('LIVE')가 있어야 시작합니다.", 400)
             info = runner.start("live", once=False)
-            return self._json({"ok": True, "message": f"LIVE-PAPER 를 시작했습니다 (PID {info['pid']}).",
+            return self._json({"ok": True, "message": f"모의 매매를 시작했습니다 (PID {info['pid']}).",
                                "bot": runner.status()})
         if action == "select_real":
             if body.get("confirm_real") is not True:
@@ -9568,9 +10548,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                "실전 계좌 모드로 전환했습니다. 실제 자금이 주문됩니다." + warn})
         if action == "start_real":
             if body.get("confirm_real") is not True:
-                return self._err("LIVE-REAL 은 확인(confirm_real: true)이 있어야 시작합니다. 실제 자금이 주문됩니다.", 400)
+                return self._err("실전 매매는 확인(confirm_real: true)이 있어야 시작합니다. 실제 자금이 주문됩니다.", 400)
             info = runner.start("real", once=False)
-            return self._json({"ok": True, "message": f"실전 자동매매(LIVE-REAL)를 시작했습니다 (PID {info['pid']}). 실제 자금이 주문됩니다.",
+            return self._json({"ok": True, "message": f"실전 자동매매를 시작했습니다 (PID {info['pid']}). 실제 자금이 주문됩니다.",
                                "bot": runner.status()})
         if action == "once":
             m = (body.get("mode") or self.cfg["default_mode"] or "dry").lower()
@@ -9655,6 +10635,36 @@ def build_config(args):
             api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
     if ws_client is not None:
         cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg))
+    # ---- v2.0.3: 외부 접속 잠금 · 접근 로그 · 2군/1군 · 야간 백업 · NXT
+    dash_dir = os.path.join(data_dir, "_dashboard")
+    local_bypass = not bool(getattr(args, "no_local_bypass", False))
+    if os.environ.get("KIS_DASH_LOCAL_BYPASS", "").strip().lower() in ("0", "false", "no"):
+        local_bypass = False
+    if dash_auth is not None:
+        auth = dash_auth.AuthManager(os.path.join(dash_dir, "auth.json"), local_bypass=local_bypass)
+        for role, env_name in (("admin", "OTAKU_ADMIN_PASSWORD"), ("viewer", "OTAKU_VIEWER_PASSWORD")):
+            pw = os.environ.get(env_name, "").strip()
+            if pw and not auth.has_password(role):
+                try:
+                    auth.set_password(role, pw)
+                except ValueError:
+                    pass
+        cfg["auth"] = auth
+        cfg["access"] = dash_auth.AccessLog(os.path.join(dash_dir, "access_log.jsonl"))
+    if tier_manager is not None:
+        def _scanner_cfg_getter():
+            d, _ = load_watchlist_doc(watchlist)
+            return resolved_settings(d).get("scanner")
+        cfg["tier"] = tier_manager.TierManager(os.path.join(dash_dir, "tier_state.json"))
+        try:
+            cfg["tier"].configure(_scanner_cfg_getter())
+        except Exception:
+            pass
+    if data_collector is not None:
+        def _nightly_settings_getter():
+            d, _ = load_watchlist_doc(watchlist)
+            return resolved_settings(d)
+        cfg["nightly"] = data_collector.NightlyBackupService(data_dir, _nightly_settings_getter)
     return cfg
 
 
@@ -9676,6 +10686,8 @@ def main(argv=None):
                     help="연습용 로컬 모의서버 주소 (127.0.0.1만 허용, 예: http://127.0.0.1:18099)")
     ap.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
     ap.add_argument("--verbose", action="store_true", help="접속 로그 표시")
+    ap.add_argument("--no-local-bypass", action="store_true",
+                    help="이 PC(127.0.0.1)에서도 비밀번호 로그인을 요구 (기본은 로컬 통과)")
     args = ap.parse_args(argv)
 
     if not os.path.exists(KIS_BOT):
@@ -9721,6 +10733,15 @@ def main(argv=None):
     if cfg.get("feed") is not None:
         threading.Thread(target=start_dashboard_ws_feed, args=(cfg,), daemon=True,
                          name="ws-autostart").start()
+    if cfg.get("nightly") is not None:
+        def _nightly_loop():
+            while True:
+                try:
+                    cfg["nightly"].tick()
+                except Exception:
+                    pass
+                time.sleep(20)
+        threading.Thread(target=_nightly_loop, daemon=True, name="nightly-scheduler").start()
 
     try:
         httpd.serve_forever(poll_interval=0.4)
