@@ -19,6 +19,7 @@ echo ================================================================
 echo   OTAKU TRADER 업데이트 및 실행
 echo   - GitHub %REPO% (%BRANCH%) 최신 코드를 내려받아 반영합니다.
 echo   - 폴더 이름 규칙: otaku-trader 고정 — 버전은 화면 상단 #buildTag 빌드 배지로 확인
+echo   - 최종 실행은 open_dashboard.bat 하나만 호출 — 같은 창 크기(작업 영역) · 같은 --app 실행 인자
 echo   - 업데이트 전 _backup\^<시각^>-^<이전SHA^>\ 자동 백업 — 최근 10개 유지
 echo   - watchlist.json 은 Git 추적에서 분리 — 없을 때만 defaults\watchlist.example.json 템플릿으로 최초 생성
 echo   - 보존: settings.json / watchlist.json / .env / kis_keys*.json / runtime*.json / console*.log / data\
@@ -99,10 +100,14 @@ if %RC% GEQ 8 (
 echo [5/5] 대시보드를 실행합니다...
 rmdir /s /q "%TMPD%" >nul 2>nul
 
+rem #902: 최종 대시보드 실행은 open_dashboard.bat 하나로 통일 — 같은 창 크기(WorkingArea · --window-size/--window-position)와
+rem       같은 --app 실행 인자를 그대로 쓴다(브라우저 실행 줄을 이 파일에 따로 두지 않는다).
 if exist "%APP%open_dashboard.bat" (
   call "%APP%open_dashboard.bat"
-) else (
-  %PY% "%APP%web_dashboard.py"
+  endlocal
+  exit /b 0
 )
+echo [오류] open_dashboard.bat 이 없어 대시보드를 열 수 없습니다. GitHub 최신 ZIP 을 다시 내려받아 주세요.
+pause
 endlocal
-exit /b 0
+exit /b 1

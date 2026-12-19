@@ -176,6 +176,17 @@ ACCOUNT_KINDS = ("paper", "real")
 ACCOUNT_FIELDS = ("app_key", "app_secret", "account")
 
 
+def _acct_enabled(v, default=True):
+    """#910: 계좌 적용(활성) 여부 — 예전 파일에 없으면 True(기본 적용)로 호환."""
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    return str(v).strip().lower() not in ("", "0", "false", "no", "off", "n")
+
+
 def _clean_account(acc, idx=0, kind="paper"):
     """계좌 1건 정규화 — 값은 문자열, 빈 키는 버림. 원문은 저장 전용(화면에는 마스킹만)."""
     if not isinstance(acc, dict):
@@ -185,6 +196,7 @@ def _clean_account(acc, idx=0, kind="paper"):
     for f in ACCOUNT_FIELDS:
         v = acc.get(f)
         out[f] = str(v).strip()[:200] if isinstance(v, str) else ""
+    out["enabled"] = _acct_enabled(acc.get("enabled"), True)
     if not out["label"]:
         out["label"] = f"{'모의' if kind == 'paper' else '실전'} {idx + 1}"
     return out
@@ -230,6 +242,7 @@ def list_accounts(kind=None, base_dir=None, masked=True):
         rows = []
         for a in lst:
             row = {"id": a["id"], "label": a["label"], "active": a["id"] == active,
+                   "enabled": bool(a.get("enabled", True)),
                    "has_key": bool(a.get("app_key") and a.get("app_secret")),
                    "account": mask(a.get("account")), "app_key": mask(a.get("app_key")),
                    "app_secret": mask(a.get("app_secret"))}
@@ -304,6 +317,23 @@ def select_account(kind, account_id, base_dir=None):
         data["active"] = {}
     data["active"][kind] = want
     data[kind] = {f: row.get(f, "") for f in ACCOUNT_FIELDS}
+    save_keys(data, base_dir)
+    return row
+
+
+def set_account_enabled(kind, account_id, enabled, base_dir=None):
+    """#910: 계좌 1건의 적용(활성) 여부(enabled) 저장. 여러 계좌를 동시에 체크해 둘 수 있다."""
+    kind = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, kind)
+    want = str(account_id or "").strip()
+    row = next((a for a in lst if a["id"] == want), None)
+    if row is None:
+        raise ValueError("선택한 계좌를 찾을 수 없습니다.")
+    row["enabled"] = bool(enabled)
+    if not isinstance(data.get("accounts"), dict):
+        data["accounts"] = {}
+    data["accounts"][kind] = lst
     save_keys(data, base_dir)
     return row
 
@@ -3095,14 +3125,15 @@ class Bot:
             return self.print_status()
 
         now = self.now_fn()
+        day = now.date()
+        # #923: 주말·휴장일에는 구분선·모드 헤더를 찍지 않고 한 줄로만 알리고 끝낸다(반복 휴장일 출력 최소화)
+        if not is_trading_day(day, self.holidays) and not args.force:
+            self.log("주말·휴장일 — 거래일이 아니어서 오늘은 시작하지 않습니다 (테스트는 --force)")
+            return 0
         self.log("=" * 72)
         _mode_name = {"LIVE": "live-paper", "REAL": "live-real"}.get(self.mode, "dry-run")
         self.log(f"한투 모의투자 봇 v{VERSION} · 모드 {_mode_name}"
                  f" · {now:%Y-%m-%d %H:%M}")
-        day = now.date()
-        if not is_trading_day(day, self.holidays) and not args.force:
-            self.log(f"{day} 는 주말/휴장일입니다. (테스트는 --force)")
-            return 0
         sess = self.cfg["session"]
         if args.check:
             return self.run_check()

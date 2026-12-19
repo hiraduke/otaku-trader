@@ -447,6 +447,26 @@ def t_accounts_token(run_dir):
           len(accs) == 2 and all("끝 4자리" in (a.get("app_key") or "") for a in accs)
           and "PAPERKEYAAAA1111" not in json.dumps(j, ensure_ascii=False)
           and "PAPERSECRET" not in json.dumps(j, ensure_ascii=False), str(accs)[:140])
+    # --- #910 계좌 적용(enabled) 체크박스 저장 — 다중 허용 · 원문 비노출 유지
+    check("#910 계좌 목록 기본 enabled=True(기존 파일 호환)",
+          len(accs) == 2 and all(a.get("enabled") is True for a in accs), str([a.get("enabled") for a in accs]))
+    st, r_e, _ = jreq("/api/keys", {"action": "set_enabled", "kind": "paper", "id": id_b, "enabled": False})
+    check("#910 set_enabled False 저장 200 · enabled=false 반환", st == 200 and r_e.get("ok") and r_e.get("enabled") is False, str(r_e)[:120])
+    st, j2, _ = jreq("/api/keys")
+    accs2 = ((j2.get("accounts") or {}).get("paper") or {}).get("accounts") or []
+    en_map = {a["id"]: a.get("enabled") for a in accs2}
+    check("#910 계좌별 enabled 저장 반영(A True 유지 · B False) · 다중 체크 가능 구조",
+          en_map.get(id_a) is True and en_map.get(id_b) is False, str(en_map))
+    st, r_e2, _ = jreq("/api/keys", {"action": "set_enabled", "kind": "paper", "id": id_b, "enabled": True})
+    st2, j3, _ = jreq("/api/keys")
+    accs3 = ((j3.get("accounts") or {}).get("paper") or {}).get("accounts") or []
+    check("#910 set_enabled True 재체크 200 · 저장 반영",
+          st == 200 and r_e2.get("enabled") is True
+          and next((a.get("enabled") for a in accs3 if a["id"] == id_b), None) is True)
+    stx, rx, _ = jreq("/api/keys", {"action": "set_enabled", "kind": "paper", "id": "no_such_acct", "enabled": False})
+    check("#910 없는 계좌 set_enabled 404", stx == 404, str(stx))
+    check("#910 set_enabled 응답에도 키 원문 없음",
+          not any(t in json.dumps(r_e, ensure_ascii=False) for t in ("PAPERKEY", "PAPERSECRET")))
     st, r, _ = jreq("/api/keys", {"action": "select_account", "kind": "paper", "id": id_a})
     check("계좌 [사용] 선택 200", st == 200 and r.get("selected") == id_a, str(r.get("selected")))
     sys.path.insert(0, HERE)
@@ -530,6 +550,36 @@ def t_multiworker(run_dir):
         for p in (d1, d2):
             if p.poll() is None:
                 p.kill()
+    # --- #918 근거: 가상(dry)+모의(live)+실전(real) 세 워커 동시 실행 가능(독립 프로세스·슬롯별 runtime/console/db)
+    p3 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--live-real", "--confirm-real", "kis_bot.py"])
+    d1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+    d2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--live-paper", "kis_bot.py"])
+    try:
+        time.sleep(0.2)
+        r.workers["dry"].proc = d1; r.workers["live"].proc = d2; r.workers["real"].proc = p3
+        st3w = r.status()
+        check("#918 BotRunner 멀티워커 — 가상·모의·실전 3워커 동시 실행(running_modes 3개 · pids 3개)",
+              set(st3w["running_modes"]) == {"dry", "live", "real"} and len(st3w["pids"]) == 3
+              and all(st3w["workers"][m]["running"] for m in ("dry", "live", "real")), str(st3w["running_modes"]))
+        check("#918 워커별 DB·런타임·콘솔 파일 분리(모드별 기록 분리 근거)",
+              len({st3w["workers"][m]["db_file"] for m in ("dry", "live", "real")}) == 3
+              and len({st3w["workers"][m]["runtime_file"] for m in ("dry", "live", "real")}) == 3
+              and len({os.path.basename(r.workers[m].console) for m in ("dry", "live", "real")}) == 3
+              and all(os.path.basename(r.workers[m].console) == f"console_{m}.log" for m in ("dry", "live", "real")))
+        r.stop()
+    finally:
+        for p in (d1, d2, p3):
+            if p.poll() is None:
+                p.kill()
+    # --- #919 종료 이유(exit_reason·last_stopped_ts) 기록 확인
+    r3 = wd.BotRunner(os.path.join(tmp, "exitreason"))
+    r3._save_runtime("live", last_exit_code=1, last_result="비정상 종료 (코드 1)",
+                     exit_reason="[키 없음] KIS_PAPER_APP_KEY", last_stopped_ts=time.time(),
+                     last_stopped_at="2026-12-19 21:00:00", pid=None)
+    st3 = r3.status()
+    check("#919 워커 종료 이유(exit_reason · last_stopped_ts)가 상태(workers.live)에 포함",
+          st3["workers"]["live"]["exit_reason"] == "[키 없음] KIS_PAPER_APP_KEY"
+          and float(st3["workers"]["live"]["last_stopped_ts"]) > 0, str(st3["workers"]["live"].get("exit_reason")))
     # --- API 레벨: 같은 슬롯 중복 시작 409 · 다른 슬롯은 막지 않음 · select_real 은 멈추지 않음
     d3 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
     try:
@@ -707,6 +757,20 @@ def t_ui():
         pg.goto(BASE + "/", wait_until="networkidle")
         time.sleep(3.0)
 
+        # --- #901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음(매도/매수 칸 같은 높이로 채움)
+        ob1 = pg.evaluate("""(() => {
+            const w = document.getElementById('obWrap'), ask = document.getElementById('obAsks'), bid = document.getElementById('obBids');
+            const wr = w.getBoundingClientRect(), ar = ask.getBoundingClientRect(), br = bid.getBoundingClientRect();
+            return {idle: w.classList.contains('ob-idle'), wrapBottom: Math.round(wr.bottom), bidsBottom: Math.round(br.bottom),
+                    askH: Math.round(ar.height), bidH: Math.round(br.height),
+                    bidText: (bid.innerText || '').trim().slice(0, 60), askText: (ask.innerText || '').trim().slice(0, 40),
+                    gapBelowBids: Math.round(wr.bottom - br.bottom), wrapH: Math.round(wr.height)};
+        })()""")
+        check("#901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음 · 매도/매수 칸 같은 높이로 채움(.ob-idle)",
+              ob1["idle"] and ob1["gapBelowBids"] <= 2 and abs(ob1["askH"] - ob1["bidH"]) <= 2
+              and ob1["bidText"] != "" and ob1["askH"] > 40 and ob1["wrapH"] > 80,
+              str(ob1))
+
         # --- 9번 헤더 로고 슬롯 · 1줄 슬림 헤더 · 중앙 탭 · 우측 [시작][중지] + 체결음·상태·시계 · 14번 버튼 단순화
         top = pg.evaluate("""(() => {
             const bar = document.querySelector('.topbar');
@@ -728,7 +792,11 @@ def t_ui():
                 const r = x(id); return r ? Math.round(r.left) : -1; });
             const inBar = ['btnStart', 'btnStop', 'btnSound', 'botPill', 'clock'].every(id => {
                 const el = document.getElementById(id); return !!(el && bar.contains(el)); });
+            const tabsEl = document.getElementById('tabs');
+            const tabsR = tabsEl ? tabsEl.getBoundingClientRect() : null;
+            const padTop = parseFloat(getComputedStyle(bar).paddingTop) || 0;
             return {barH: Math.round(br.height), barW: Math.round(br.width), slot: !!slot,
+                    tabsRight: tabsR ? Math.round(tabsR.right) : -1, padTop,
                     slotL: sl ? Math.round(sl.left) : -1, slotH: sl ? Math.round(sl.height) : 0,
                     rows: document.querySelectorAll('.topbar .tb-row').length,
                     modeBtns, pgTabs, pgVis, order, inBar,
@@ -766,9 +834,90 @@ def t_ui():
         check("레일 버튼 클릭 → 설정·메인 화면 전환 + 활성 표시",
               rl1["on"] == ["settings"] and rl1["settings"] and rl1["main"] and rl2["on"] == ["main"] and rl2["main"],
               str(rl1) + " " + str(rl2))
-        check("우측 — [시작] [중지] 바로 뒤에 [체결음] [● 상태] [시계] 나란히 · 모두 상단 바 안",
+        check("#917 [시작][중지][체결음] 버튼 줄이 [실전 매매][비교] 바로 뒤에 붙음 · 헤더 위쪽 여백(padding-top ≥ 4px) 확대",
               top["inBar"] and top["order"][0] < top["order"][1] < top["order"][2] < top["order"][3] < top["order"][4]
-              and top["order"][0] > top["barW"] * 0.45, str(top["order"]))
+              and top["order"][0] >= top["tabsRight"] and top["order"][0] - top["tabsRight"] <= 60
+              and top["padTop"] >= 4 and 48 <= top["barH"] <= 60,
+              str({k: top[k] for k in ("order", "tabsRight", "padTop", "barH")}))
+        # --- #918·#919 모드 탭 — 실행 중 워커 .on 유지 · 늙은 폴링 응답 무시 · 조기 종료 이유 안내
+        wt = pg.evaluate("""(() => {
+            const orig = state;
+            const s = JSON.parse(JSON.stringify(orig));
+            s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:["dry","live"],
+                workers:{dry:{running:true,label:"가상 연습"}, live:{running:true,label:"모의 매매"}, real:{running:false,label:"실전 매매"}}});
+            render(s);
+            const q = m => document.querySelector(`#tabs button[data-mode="${m}"]`).classList.contains("on");
+            const r1 = {dry:q("dry"), live:q("live"), real:q("real")};
+            state = orig; render(orig);
+            return {r1, refreshGuard: /__refreshSeq/.test(String(refresh)) && /__seq !== __refreshSeq/.test(String(refresh)),
+                    hasAnnounce: typeof announceWorkerStops === "function", hasClientNotice: typeof pushClientNotice === "function"};
+        })()""")
+        check("#918·#919 가상+모의 동시 실행 상태에서 두 탭 모두 .on 유지(실전은 off)",
+              wt["r1"]["dry"] and wt["r1"]["live"] and not wt["r1"]["real"], str(wt["r1"]))
+        check("#919 폴링 경합 방지 — 늙은 /api/state 응답 무시(__refreshSeq) · 워커 종료 안내 함수",
+              wt["refreshGuard"] and wt["hasAnnounce"] and wt["hasClientNotice"], str(wt))
+        sto = pg.evaluate("""(() => { window.__toastLog = []; const o = window.toast;
+            window.toast = (m) => { window.__toastLog.push(String(m)); };
+            window.__runMap = {};
+            announceWorkerStops({bot:{workers:{live:{running:true,label:"모의 매매"}}}});
+            announceWorkerStops({bot:{workers:{live:{running:false,label:"모의 매매",exit_reason:"[키 없음] KIS_PAPER_APP_KEY",last_stopped_ts:Date.now()/1000 - 1}}}});
+            window.toast = o; window.__runMap = {}; return window.__toastLog.slice(); })()""")
+        check("#919 실행 중이던 워커가 멈추면 이유를 토스트로 명확히 안내",
+              any("모의 매매 워커가 종료되었습니다" in m and "[키 없음]" in m for m in sto), str(sto))
+
+        # --- #923·#924·#925 로그 표시 요약(구분선 제거·중복 휴장일 한 줄) · 날짜+시간 한 줄 · 굴림 9pt
+        lg = pg.evaluate("""(() => {
+            const raw = [
+              "[2026-12-19 17:49:55] ========================================================================",
+              "[2026-12-19 17:49:55] 한투 모의투자 봇 v2.0.4 · 모드 live-paper · 2026-12-19 17:49",
+              "[2026-12-19 17:49:55] 2026-12-19 는 주말/휴장일입니다. (테스트는 --force)",
+              "[2026-12-19 17:50:43] ========================================================================",
+              "[2026-12-19 17:50:43] 한투 모의투자 봇 v2.0.4 · 모드 dry-run · 2026-12-19 17:50",
+              "[2026-12-19 17:50:43] 2026-12-19 는 주말/휴장일입니다. (테스트는 --force)",
+              "[2026-12-19 17:51:30] ----------------------------------------------------------------",
+              "[2026-12-19 17:51:30] 2026-12-19 는 주말/휴장일입니다. (테스트는 --force)",
+              "[2026-12-19 17:51:41] ===== 2026-12-19 17:51:41 · 모의 매매 시작 =====",
+              "[2026-12-19 17:51:42] 매수 신호 059270 해성에어로보틱스",
+              "[2026-12-19 17:51:42] 매수 신호 059270 해성에어로보틱스"
+            ];
+            const cl = logCleanLines(raw);
+            const orig = state;
+            const s = JSON.parse(JSON.stringify(orig));
+            s.logs = {file: "bot_20261219.log", lines: raw};
+            renderLogs(s);
+            const box = document.getElementById("logBox");
+            const row = box.querySelector(".tl-row");
+            const cs = getComputedStyle(box);
+            const rcs = row ? getComputedStyle(row) : null;
+            const txt = [...box.querySelectorAll(".tl-row")].map(e => e.innerText.replace(/\\s+/g, " ").trim());
+            const wlEl = document.querySelector(".lrow .l-name b");
+            const wlRoot = document.querySelector(".lrow");
+            const out = {n: cl.length, bodies: cl.map(x => x.body), repeats: cl.map(x => x.repeat || 1),
+                         font: cs.fontFamily, size: cs.fontSize, ws: rcs ? rcs.whiteSpace : "",
+                         overflow: rcs ? rcs.overflowX : "", rows: txt,
+                         wlSize: wlEl ? getComputedStyle(wlEl).fontSize : "", wlRootSize: wlRoot ? getComputedStyle(wlRoot).fontSize : "",
+                         rowWeight: rcs ? rcs.fontWeight : "",
+                         boldInLog: [...box.querySelectorAll(".tl-row b, .tl-row strong, .tl-row .badge")].map(e => getComputedStyle(e).fontWeight),
+                         sepLeft: txt.filter(t => /={3,}|-{3,}|─{3,}/.test(t)).length};
+            state = orig; renderLogs(orig);
+            return out;
+        })()""")
+        check("#923 로그 표시 — 구분선(====·----) 제거 · 반복 주말/휴장일 문구 한 줄 요약(×N)",
+              lg["n"] <= 5 and lg["sepLeft"] == 0
+              and sum(1 for b in lg["bodies"] if "주말·휴장일" in b) == 1
+              and any("주말·휴장일" in b for b in lg["bodies"])
+              and max(lg["repeats"]) >= 3 and any("(×" in r for r in lg["rows"]),
+              str(lg)[:280])
+        check("#924 로그 한 줄 표시 — 날짜(MM-DD)+시간+핵심 요약 · .tl-row nowrap/ellipsis · 줄바꿈 없음",
+              lg["ws"] == "nowrap" and lg["overflow"] in ("hidden", "ellipsis")
+              and all(re.search(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}", r) for r in lg["rows"]),
+              str({k: lg[k] for k in ("ws", "overflow", "rows")})[:240])
+        check("#925·#927 로그 폰트 — 굴림(Gulim) 기준 · 관심종목 목록 종목명(11.5px=8.6pt)과 같은 크기 · 볼드 제외(font-weight 400)",
+              "굴림" in lg["font"] and "Gulim" in lg["font"]
+              and lg["size"] == lg["wlSize"] == "11.5px" and lg["wlRootSize"] == "12px"
+              and lg["rowWeight"] == "400" and all(w == "400" for w in lg["boldInLog"]),
+              str({k: lg[k] for k in ("font", "size", "wlSize", "wlRootSize", "rowWeight", "boldInLog")})[:240])
+
         check("중복 '가상 연습 실행 중' 배지(ctrlSub) 제거 · 1회 점검·긴급 정지·상태 다시 읽기 제거 · [시작·중지] 2버튼",
               not top["ctrlSub"] and top["start"] and top["stop"] and not top["once"] and not top["kill"]
               and not top["reloadKeys"] and not top["reloadAuth"] and top["resume"], str(top)[:140])
@@ -959,6 +1108,51 @@ def t_ui():
         t3 = [o["t"] for o in labs3]
         check("#847 분봉(3분) 차트 하단 x축은 기존 HH:MM 유지",
               len(t3) >= 2 and all(re.match(r"^\d{2}:\d{2}$", t) for t in t3), str(t3[:4]))
+
+        # --- #898 x축 라운드 피겨(분봉=정시/10·15·30분 · 일봉=월초/15일 · 주봉=월초 포함 주 · 월봉=격월/분기/연초)
+        bad3 = [t for t in t3 if int(t.split(":")[1]) not in (0, 10, 15, 20, 30, 40, 45, 50)]
+        check("#898 분봉(3분) x축 — 정시·10/15/30분 격자 라운드 피겨(12:16 같은 어중간 시각 없음)",
+              len(t3) >= 2 and not bad3, str(t3[:6]))
+        import datetime as _dt
+        d_labs = x847["D"][0]
+        d_days = [int(t[8:10]) for t in d_labs]
+        check("#898 일봉 x축 — 매월 1일(또는 1·15일) 경계 기준 라운드 날짜 · YYYY.MM.DD 유지",
+              len(d_labs) >= 2 and all((dd <= 7 or 15 <= dd <= 21) for dd in d_days) and x847["D"][1] == 0,
+              str(list(zip(d_labs, d_days))[:5]))
+
+        def _wk_has_first(s_):
+            dt_ = _dt.date(int(s_[:4]), int(s_[5:7]), int(s_[8:10]))
+            mon_ = dt_ - _dt.timedelta(days=dt_.weekday())
+            return any((mon_ + _dt.timedelta(days=k)).day == 1 for k in range(7))
+        w_labs = x847["W"][0]
+        check("#898 주봉 x축 — 그 주(월~일)에 월초(1일)가 포함된 첫 거래주 기준 · YYYY.MM.DD 유지",
+              len(w_labs) >= 2 and all(_wk_has_first(x_) for x_ in w_labs) and x847["W"][1] == 0, str(w_labs[:5]))
+        m_labs = x847["M"][0]
+        mms = [(int(x_[:4]) * 12 + int(x_[5:7])) for x_ in m_labs]
+        mdiffs_ = [b - a for a, b in zip(mms, mms[1:])]
+        check("#898 월봉 x축 — 매월/격월/분기초/연초 중 같은 간격의 라운드 월 · YYYY.MM 유지",
+              len(m_labs) >= 2 and mdiffs_ and len(set(mdiffs_)) == 1 and mdiffs_[0] in (1, 2, 3, 6, 12),
+              f"{m_labs[:5]} diffs={mdiffs_}")
+        syn = pg.evaluate("""(() => {
+            const bars = [];
+            for (let h = 9; h <= 15; h++) for (let m = 0; m < 60; m++) {
+                if (h === 15 && m > 30) break;
+                if (h === 12 && m === 0) continue;           // 12:00 봉 누락
+                bars.push({d: '20261219' + String(h).padStart(2,'0') + String(m).padStart(2,'0')});
+            }
+            const X = i => 10 + i * 5;                         // 1봉 5px
+            const ticks = rrAxisTicks(bars, '1m', X, 4, 32, 5, 2400);
+            const labels = ticks.map(t => t.text);
+            const i12 = ticks.findIndex(t => t.text === '12:00');
+            const near12 = i12 >= 0 ? bars[ticks[i12].i].d.slice(8,10) + ':' + bars[ticks[i12].i].d.slice(10,12) : '';
+            const gaps = ticks.slice(1).map((t, k) => Math.round(t.x - ticks[k].x));
+            return {labels: labels.slice(0, 10), n: ticks.length, i12, near12,
+                    minGap: gaps.length ? Math.min(...gaps) : 0, minPx: 32 + 12};
+        })()""")
+        bad_syn = [t_ for t_ in syn["labels"] if int(t_.split(":")[1]) not in (0, 10, 15, 20, 30, 40, 45, 50)]
+        check("#898 분봉 라운드 피겨 — 봉이 비어도 가장 가까운 실제 봉에 매핑 · 라벨 겹침 간격 보장",
+              syn["n"] >= 5 and syn["i12"] >= 0 and syn["near12"] in ("11:59", "12:01")
+              and not bad_syn and syn["minGap"] >= syn["minPx"], str(syn))
         pg.click('#chTf button[data-tf="D"]')
         time.sleep(2.0)
 
@@ -1084,6 +1278,94 @@ def t_ui():
         pg.evaluate("showPageSub('strategy','rule')"); time.sleep(0.6)
         pv10 = _prev()
         check("#866 타점차트 탭 이탈 → 복귀 후에도 차트 정상 렌더", _prev_ok(pv10), str(pv10)[:150])
+
+        # --- #903 전략 선택·반복 렌더 10회 후에도 타점차트 높이 완전 고정(캔버스 높이 피드백 루프 제거)
+        def _prev_heights():
+            return pg.evaluate("""(() => { const cv = document.getElementById('prevChart'), bx = document.getElementById('prevBox');
+                const r = cv.getBoundingClientRect(), br = bx.getBoundingClientRect();
+                return {h: +r.height.toFixed(2), ch: cv.clientHeight, box: +br.height.toFixed(2), boxCh: bx.clientHeight,
+                        styleH: cv.style.height, cssPos: getComputedStyle(cv).position}; })()""")
+        hh0 = _prev_heights()
+        for _i in range(10):
+            pg.evaluate("drawPrevChart()"); time.sleep(0.05)
+        hh1 = _prev_heights()
+        for _i in range(5):
+            pg.evaluate("initRuleBuilder()"); time.sleep(0.25)
+        hh2 = _prev_heights()
+        check("#903 타점차트 높이 고정 — 반복 렌더 10회 + 전략 다시 불러오기 5회 후 변화 0px (절대배치 캔버스)",
+              hh0["h"] == hh1["h"] == hh2["h"] and hh0["ch"] == hh1["ch"] == hh2["ch"]
+              and hh0["box"] == hh1["box"] == hh2["box"] and hh0["h"] > 100 and hh0["cssPos"] == "absolute",
+              f"{hh0} → {hh1} → {hh2}")
+
+        # --- #898 타점차트 라운드 피겨(일봉 월초·주봉 월초포함주·월봉 격월/분기/연초 · 분봉 정시/30분)
+        pl_w = None
+        pg.click('#prevTfTabs button[data-tf="W"]')
+        pg.wait_for_function("RULE.tf === 'W' && RULE.sim && RULE.sim.tf === 'W' && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
+        time.sleep(0.4)
+        pl_w = _prev_xlabels()
+        pg.click('#prevTfTabs button[data-tf="M"]')
+        pg.wait_for_function("RULE.tf === 'M' && RULE.sim && RULE.sim.tf === 'M' && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
+        time.sleep(0.4)
+        pl_mo = _prev_xlabels()
+        pl_1m = pl_m
+        bad_1m = [t_ for t_ in pl_1m if int(t_.split(":")[1]) not in (0, 10, 15, 20, 30, 40, 45, 50)]
+        check("#898 타점차트 분봉(1분) x축 — 정시·10/15/30분 라운드 피겨",
+              len(pl_1m) >= 2 and not bad_1m, str(pl_1m[:6]))
+        check("#898 타점차트 일봉 x축 — 월초/15일 라운드 날짜(YYYY.MM.DD)",
+              len(pl_d) >= 2 and all((int(t_[8:10]) <= 7 or 15 <= int(t_[8:10]) <= 21) for t_ in pl_d), str(pl_d[:5]))
+        check("#898 타점차트 주봉 x축 — 월초(1일) 포함 주 기준 · YYYY.MM.DD",
+              pl_w and len(pl_w) >= 2 and all(_wk_has_first(t_) for t_ in pl_w), str(pl_w[:5]))
+        mm_p = [(int(t_[:4]) * 12 + int(t_[5:7])) for t_ in pl_mo]
+        dm_p = [b - a for a, b in zip(mm_p, mm_p[1:])]
+        check("#898 타점차트 월봉 x축 — 같은 간격의 라운드 월(매월/격월/분기/연초) · YYYY.MM",
+              len(pl_mo) >= 2 and dm_p and len(set(dm_p)) == 1 and dm_p[0] in (1, 2, 3, 6, 12), f"{pl_mo[:5]} diffs={dm_p}")
+        pg.click('#prevTfTabs button[data-tf="D"]')
+        pg.wait_for_function("RULE.tf === 'D' && RULE.sim && RULE.sim.tf === 'D' && RULE._geom", timeout=15000)
+        time.sleep(0.3)
+
+        # --- #905·#906·#907 만족 종목 표(종목명만·좁은 칸) + 남는 공간 타점차트 폭 확대
+        try:
+            pg.evaluate("scanRuleMatches()")
+        except Exception:
+            pass
+        time.sleep(1.8)
+        pmx = pg.evaluate("""(() => {
+            const host = document.getElementById('prevMatches');
+            const items = [...host.querySelectorAll('.pm-item')];
+            const one = items[0];
+            const nm = one ? one.querySelector('.nm') : null;
+            const cs = one ? getComputedStyle(one) : null;
+            const ncs = nm ? getComputedStyle(nm) : null;
+            const grid = document.querySelector('.rule-grid'), ed = document.querySelector('.rule-editor'),
+                  pv = document.querySelector('.prev-pane'), pb = document.getElementById('prevBox');
+            return {n: items.length, texts: items.map(e => e.innerText.replace(/\\s+/g,' ').trim()),
+                    codes: items.map(e => e.dataset.code), cdChildren: host.querySelectorAll('.cd').length,
+                    nms: items.map(e => { const n_ = e.querySelector('.nm'); return n_ ? n_.innerText.trim() : ''; }),
+                    nmText: nm ? nm.innerText.trim() : '', nmW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
+                    nmScroll: nm ? nm.scrollWidth : 0, nmClient: nm ? nm.clientWidth : 0,
+                    padL: cs ? cs.paddingLeft : '', padR: cs ? cs.paddingRight : '', gap: cs ? cs.columnGap : '',
+                    nmTextOverflow: ncs ? ncs.textOverflow : '', itemW: one ? Math.round(one.getBoundingClientRect().width) : 0,
+                    gridW: Math.round(grid.getBoundingClientRect().width), edW: Math.round(ed.getBoundingClientRect().width),
+                    pvW: Math.round(pv.getBoundingClientRect().width), pbW: Math.round(pb.getBoundingClientRect().width),
+                    pbH: Math.round(pb.getBoundingClientRect().height)};
+        })()""")
+        code_re = re.compile(r"(?<!\d)\d{6}(?!\d)")
+        check("#905 만족 종목 표 — 종목명만 표시(6자리 종목코드 화면 제거 · data-code 내부값 유지)",
+              pmx["n"] >= 1 and pmx["cdChildren"] == 0
+              and all(not code_re.search(t) for t in pmx["texts"])
+              and all(code_re.fullmatch(c or "") for c in pmx["codes"])
+              and all(nm_ and (nm_ in t_) for nm_, t_ in zip(pmx["nms"], pmx["texts"])),
+              str({"n": pmx["n"], "texts": pmx["texts"][:2], "codes": pmx["codes"][:2], "nms": pmx["nms"][:2],
+                   "cd": pmx["cdChildren"]})[:220])
+        check("#906 만족 종목 표 — 종목명 칸이 글자 폭에 맞고(잘림 없음) 표 칸·여백이 좁음",
+              pmx["n"] >= 1 and pmx["nmScroll"] <= pmx["nmClient"] + 1
+              and pmx["nmW"] <= pmx["nmScroll"] + 24 and pmx["nmTextOverflow"] != "ellipsis"
+              and pmx["padL"] in ("1px", "2px", "3px", "4px") and pmx["itemW"] < pmx["edW"],
+              str({k: pmx[k] for k in ("nmW", "nmScroll", "nmClient", "padL", "padR", "gap", "itemW", "edW")}))
+        check("#907 남는 가로 공간을 타점차트 폭 확대로 — 타점차트 패널이 조건식 빌더보다 넓고(1680에서 850px+) 확대됨",
+              pmx["pvW"] > pmx["edW"] + 80 and pmx["pbW"] >= 850 and pmx["pbH"] >= 340,
+              str({k: pmx[k] for k in ("gridW", "edW", "pvW", "pbW", "pbH")}))
+
         bt = pg.evaluate("(() => { const el=document.getElementById('buildTag'); return el ? el.textContent.trim() : ''; })()")
         check("#859 상단 빌드 꼬리표 표시 유지", bool(bt) and "v2.0.4" in bt, bt[:70])
         pg.evaluate("showPage('main')")
@@ -1229,6 +1511,69 @@ def t_ui():
             saveBtns: !!document.getElementById('btnSavePaperAcct') && !!document.getElementById('btnSaveRealAcct'),
             reset: !!document.getElementById('btnTokenReset')}))()""")
         check("8번 복수 계좌 리스트·계좌 저장 버튼 · [토큰 초기화]", all(keys_ui.values()), str(keys_ui))
+
+        # --- #910 계좌 API 키 표 — 적용 체크박스 · 계좌 이름 · 종류(모의/실전) · 앱키(끝 4자리) · 관리(수정/삭제)
+        st_sv, r_sv, _ = jreq("/api/keys", {"action": "save_account", "select": False, "account": {
+            "kind": "paper", "label": "표검증 계좌", "app_key": "UITABLEKEYZZZZ9999",
+            "app_secret": "UITABLESECRETZZZZ9999", "account": "50000009-01"}})
+        tmp_id = ((r_sv.get("saved") or {}).get("id")) if isinstance(r_sv, dict) else None
+        pg.evaluate("loadKeys()"); time.sleep(1.2)
+        kt = pg.evaluate("""(() => {
+            const t = document.getElementById('acctTablePaper');
+            const ths = t ? [...t.querySelectorAll('thead th')].map(x => x.innerText.trim()) : [];
+            const trs = t ? [...t.querySelectorAll('tbody tr.acct-tr')] : [];
+            const rows = trs.map(tr => ({id: tr.dataset.id, kind: (tr.querySelector('.acct-kind')||{}).innerText || '',
+                name: (tr.querySelector('.acct-name')||{}).innerText || '',
+                key: (tr.querySelector('.acct-key')||{}).innerText || '',
+                secret: (tr.querySelector('.acct-secret')||{}).innerText || '',
+                chk: !!tr.querySelector('input.acct-en'),
+                chkOn: tr.querySelector('input.acct-en') ? tr.querySelector('input.acct-en').checked : null,
+                mgrBtns: [...tr.querySelectorAll('.c-mgr button')].map(b => b.innerText.trim()),
+                txt: tr.innerText.replace(/\\s+/g,' ').trim()}));
+            const raw = document.getElementById('keysPanel').innerHTML;
+            const saveBtns = [...document.querySelectorAll('#keysPanel button')].map(b => b.innerText.trim()).filter(x => x === "키 저장");
+            const trb = document.getElementById('btnTokenReset');
+            const nte = document.getElementById('tokenResetNote');
+            const tcs = trb ? getComputedStyle(trb) : null;
+            return {table: !!t, ths, rows, n: trs.length, saveBtns, legacySave: !!document.getElementById('btnSaveKeys'),
+                    token: trb ? {cls: trb.className, color: tcs.color, bg: tcs.backgroundColor, title: trb.title || "",
+                                  text: trb.innerText.trim(), note: nte ? nte.innerText.trim() : "",
+                                  noteShown: !!(nte && nte.getBoundingClientRect().width > 0)} : null,
+                    rawLeak: /UITABLEKEYZZZZ9999|UITABLESECRETZZZZ9999|PAPERKEYAAAA1111|PAPERSECRETAAAA1111/.test(raw)};
+        })()""")
+        check("#910·#913 계좌 API 키 목록 — 한 줄 표(thead: 선택·실행 구분·계좌 이름·계좌번호·API 키(끝4)·API 시크릿 키(끝4)·수정/삭제)",
+              kt["table"] and kt["ths"][:6] == ["선택", "실행 구분", "계좌 이름·계좌번호", "API 키(끝 4자리)",
+                                                "API 시크릿 키(끝 4자리)", "수정 / 삭제"], str(kt["ths"]))
+        trm = next((r_ for r_ in kt["rows"] if r_["id"] == tmp_id), None)
+        check("#910·#913 계좌 표 행 — 선택 체크박스·실행 구분(모의)·계좌 이름·계좌번호(마스킹)·API 키/시크릿 끝 4자리·수정/삭제 · 원문 비노출",
+              bool(trm) and trm["chk"] and trm["chkOn"] is True and trm["kind"] == "모의"
+              and "표검증 계좌" in trm["name"] and "등록됨(끝 4자리" in trm["name"]
+              and "등록됨(끝 4자리" in trm["key"] and "9999" in trm["key"]
+              and "등록됨(끝 4자리" in trm["secret"] and "9999" in trm["secret"]
+              and "수정" in trm["mgrBtns"] and "삭제" in trm["mgrBtns"] and not kt["rawLeak"], str(trm)[:240])
+        check("#913 중복 [키 저장] 버튼 제거 — 표 아래 저장 버튼 1개 동선(모의/실전 계좌 저장)만 유지",
+              not kt["legacySave"] and kt["saveBtns"] == []
+              and pg.evaluate("!!document.getElementById('btnSavePaperAcct') && !!document.getElementById('btnSaveRealAcct')"))
+        check("#914 [토큰 초기화] — 경고성 앰버 색(btn warn) · 툴팁/옆 안내 '평소에는 누르지 말고 … 1일 1회 발급 원칙'",
+              bool(kt["token"]) and "warn" in kt["token"]["cls"] and "평소에는 누르지" in kt["token"]["title"]
+              and "1일 1회 발급 원칙" in kt["token"]["title"] and kt["token"]["noteShown"]
+              and "평소에는 누르지" in kt["token"]["note"] and "1일 1회 발급 원칙" in kt["token"]["note"]
+              and kt["token"]["text"] == "토큰 초기화", str(kt["token"])[:200])
+        cb_sel = f'#acctTablePaper input.acct-en[data-id="{tmp_id}"]'
+        pg.click(cb_sel); time.sleep(1.2)
+        st_k, k_after, _ = jreq("/api/keys")
+        p_rows = ((k_after.get("accounts") or {}).get("paper") or {}).get("accounts") or []
+        en_after = next((a.get("enabled") for a in p_rows if a["id"] == tmp_id), None)
+        check("#910 체크박스 해제 → 해당 계좌 enabled=false 서버 저장", en_after is False, str(en_after))
+        pg.evaluate("loadKeys()"); time.sleep(0.8)
+        pg.click(cb_sel); time.sleep(1.2)
+        st_k2, k_after2, _ = jreq("/api/keys")
+        p_rows2 = ((k_after2.get("accounts") or {}).get("paper") or {}).get("accounts") or []
+        en_after2 = next((a.get("enabled") for a in p_rows2 if a["id"] == tmp_id), None)
+        check("#910 체크박스 재체크 → 해당 계좌 enabled=true 서버 저장", en_after2 is True, str(en_after2))
+        if tmp_id:
+            jreq("/api/keys", {"action": "delete_account", "kind": "paper", "id": tmp_id})
+            pg.evaluate("loadKeys()"); time.sleep(0.6)
         pg.evaluate("showPageSub('settings','security')")
         time.sleep(0.5)
         tun = pg.evaluate("""(() => ({start: !!document.getElementById('btnTunnelStart'), stop: !!document.getElementById('btnTunnelStop'),
@@ -1915,9 +2260,174 @@ def t_preserve_backup():
     check("#886/#892 README — 폴더명 otaku-trader 고정 · _backup 규칙 · watchlist 템플릿/추적 분리 · #buildTag · 비밀 백업 제외",
           "otaku-trader" in rm and "_backup/" in rm and "watchlist.example.json" in rm and "#buildTag" in rm
           and "dist_manifest.json" in rm and "백업으로도 복제하지 않습니다" in rm and "덮어씌워지지 않습니다" in rm)
+    _fi = ob.rfind("\n:open_fit\r\n")
+    fit_block = ob[_fi + 1:] if _fi >= 0 else ""
+    fit_launch = [ln for ln in fit_block.splitlines()
+                  if ln.strip().lower().startswith(("if exist", "start "))]
+    check("#898 open_dashboard.bat — WorkingArea 기반 --window-size/--window-position 우선 · 실패 시에만 --start-maximized 폴백",
+          "WorkingArea" in ob and ":open_fit" in ob
+          and "--window-size=%%c,%%d --window-position=%%a,%%b" in ob
+          and fit_launch and all("--start-maximized" not in ln for ln in fit_launch)
+          and "--app=%URL% %WINOPT%" in ob and ob.count("--start-maximized --app=%URL%") == 4)
+    no_direct = [ln.strip() for ln in upc.splitlines()
+                 if not ln.strip().lower().startswith("rem")
+                 and ("msedge" in ln or "chrome.exe" in ln or "--app=" in ln or "--window-size" in ln)]
+    check("#902 업데이트_및_실행.bat — 최종 실행은 open_dashboard.bat 하나만 호출(브라우저 실행 줄·창 인자 완전 일치)",
+          "call \"%APP%open_dashboard.bat\"" in upc and not no_direct
+          and "web_dashboard.py" not in upc and upc.count("call \"%APP%open_dashboard.bat\"") == 2,
+          str(no_direct[:2]))
+    _wdsrc = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#923·#924·#925 로그 요약 표시(구분선 제거·중복 휴장일 한 줄) · 굴림 9pt · 한 줄 nowrap · 봇 휴장일 로그 간결화",
+          "logCleanLines" in _wdsrc and 'font-family:"굴림", Gulim, "Malgun Gothic", monospace' in _wdsrc
+          and "font-size:9pt" in _wdsrc and "font-size:11.5px" in _wdsrc and "white-space:nowrap" in _wdsrc
+          and ".logbox .tl-row .tl-x b" in _wdsrc and "font-weight:400" in _wdsrc
+          and "주말·휴장일 — 거래일이 아니어서" in open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read())
+    check("#917·#918·#919 헤더 이동·폴링 경합 가드·워커 종료 이유(exit_reason) 반영",
+          'id="hdrCtrls"' in _wdsrc and "padding:6px 14px 0" in _wdsrc and "__refreshSeq" in _wdsrc
+          and "announceWorkerStops" in _wdsrc and "exit_reason" in _wdsrc
+          and "워커가 종료되었습니다" in _wdsrc and "pushClientNotice" in _wdsrc)
+    check("#910·#913·#914 계좌 API 키 표 — 모의/실전 공통 표 · set_enabled · enabled · 시크릿 열 · 중복 저장 버튼 제거 · 토큰 경고색",
+          "acctTable${kind === \"paper\" ? \"Paper\" : \"Real\"}" in _wdsrc and "set_enabled" in _wdsrc
+          and "set_account_enabled" in _wdsrc and "acct-en" in _wdsrc and "acct-secret" in _wdsrc
+          and 'id="btnSaveKeys"' not in _wdsrc and 'class="btn warn sm" id="btnTokenReset"' in _wdsrc
+          and "1일 1회 발급 원칙" in _wdsrc)
+    check("#901/#903 web_dashboard 반영 — 첫 화면 호가창 .ob-idle flex 균등 · 타점차트 캔버스 절대배치",
+          ".ob-wrap.ob-idle{display:flex;flex-direction:column}" in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+          and ".prev-chart-box canvas{position:absolute;" in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read())
     st, nj, _ = jreq("/api/nxt_status")
     check("#886 실전 주문 게이트 잠금 유지 — /api/nxt_status 실전 잠금(real_nxt_locked)",
           st == 200 and (nj.get("real_nxt_locked") is True or nj.get("ok") is True), str(nj)[:120])
+
+
+# ---------------------------------------------------------------- 5b. #919 워커 조기 종료 이유 화면 안내
+def t_worker_notice(run_dir):
+    print("\n[5b] #919 워커 조기 종료 이유 — 상태바 notices 안내")
+    p = os.path.join(run_dir, "_dashboard", "runtime_live.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    orig = None
+    if os.path.exists(p):
+        orig = open(p, encoding="utf-8").read()
+    cur = {}
+    try:
+        cur = json.loads(orig) if orig else {}
+    except Exception:
+        cur = {}
+    data = dict(cur)
+    data.update({"pid": None, "last_exit_code": 1, "last_result": "비정상 종료 (코드 1)",
+                 "exit_reason": "[키 없음] KIS_PAPER_APP_KEY", "last_stopped_ts": time.time(),
+                 "last_stopped_at": "2026-12-19 21:00:00"})
+    json.dump(data, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+    try:
+        st, j, _ = jreq("/api/state?mode=dry")
+        notes = j.get("notices") or []
+        w = ((j.get("bot") or {}).get("workers") or {}).get("live") or {}
+        check("#919 조기 종료 워커 이유를 상태바 notices에 명확히 안내(모의 매매 워커가 종료되었습니다 — 이유: [키 없음] ...)",
+              any("모의 매매 워커가 종료되었습니다" in x and "[키 없음]" in x for x in notes)
+              and w.get("exit_reason") == "[키 없음] KIS_PAPER_APP_KEY",
+              str([x for x in notes if "워커" in x])[:200])
+        check("#919 workers.live.exit_reason · last_stopped_ts 가 /api/state 응답에 포함",
+              w.get("exit_reason") == "[키 없음] KIS_PAPER_APP_KEY" and float(w.get("last_stopped_ts") or 0) > 0)
+    finally:
+        if orig is not None:
+            open(p, "w", encoding="utf-8").write(orig)
+        else:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------- 11. #898 옛 웹서버 포트 기반 자동 종료
+def t_port_cleanup():
+    print("\n[11] #898 업데이트 시 옛 Python 웹서버 자동 종료 — 포트 리스너 PID 기반(구버전 health·pid 없음)")
+    sys.path.insert(0, HERE)
+    import dashboard_updater as up
+    base = os.path.join(WORK, "portfix")
+    shutil.rmtree(base, ignore_errors=True)
+    srv_dir = os.path.join(base, "old", "otaku-trader")
+    os.makedirs(srv_dir, exist_ok=True)
+    fake_src = """#!/usr/bin/env python3
+import http.server, json, sys
+port = int(sys.argv[1]); mode = sys.argv[2]
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    def log_message(self, *a): pass
+    def _s(self, code, body=b"{}"):
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        p = self.path.split("?")[0]
+        if p == "/api/health":
+            if mode == "health-no-pid":
+                self._s(200, json.dumps({"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4"}).encode())
+            else:
+                self._s(404)
+        elif p == "/api/state":
+            self._s(200, json.dumps({"ok": True, "bot": {"running": False, "running_modes": []}}).encode())
+        else:
+            self._s(404)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try: self.rfile.read(n)
+        except Exception: pass
+        self._s(404)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+"""
+    fake_path = os.path.join(srv_dir, "web_dashboard.py")
+    open(fake_path, "w", encoding="utf-8").write(fake_src)
+    app = os.path.join(base, "app")
+    os.makedirs(app, exist_ok=True)
+    open(os.path.join(app, "web_dashboard.py"), "w", encoding="utf-8").write("new-dashboard")
+    local_hash = hashlib.sha256(open(os.path.join(app, "web_dashboard.py"), "rb").read()).hexdigest()
+    new_sha = "2" * 40
+    up.write_marker(app, new_sha, local_hash)
+    gh = _UpdFakeHTTP({"/commits/main": new_sha})
+    env_old = os.environ.get("OTAKU_UPDATE_API")
+    os.environ["OTAKU_UPDATE_API"] = f"http://127.0.0.1:{gh.port}/commits/main"
+    real_scan = up.scan_bot_processes_local
+
+    def start_fake(port, mode):
+        pr = subprocess.Popen([sys.executable, fake_path, str(port), mode],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(80):
+            try:
+                s_ = socket.create_connection(("127.0.0.1", port), timeout=0.3); s_.close(); return pr
+            except OSError:
+                time.sleep(0.1)
+        return pr
+
+    try:
+        up.scan_bot_processes_local = lambda: []
+        port1 = _upd_free_port()
+        p1 = start_fake(port1, "health-no-pid")
+        rep1 = up.Reporter(os.path.join(base, "rep1"))
+        rc1 = up.run_apply(app, port1, rep1)
+        try: p1.wait(timeout=6)
+        except Exception: p1.kill()
+        check("#898 구버전 /api/health(pid 필드 없음·shutdown 없음) → 포트 기반 PID 로 강제 종료 후 rc 12",
+              rc1 == 12 and p1.poll() is not None, f"rc={rc1} alive={p1.poll() is None}")
+        port2 = _upd_free_port()
+        p2 = start_fake(port2, "no-health")
+        rc2 = up.run_apply(app, port2, up.Reporter(os.path.join(base, "rep2")))
+        try: p2.wait(timeout=6)
+        except Exception: p2.kill()
+        check("#898 옛 서버가 /api/health 에 응답하지 않아도(404) 포트 리스너 PID 로 찾아 종료 → rc 12",
+              rc2 == 12 and p2.poll() is not None, f"rc={rc2} alive={p2.poll() is None}")
+        port3 = _upd_free_port()
+        p3 = start_fake(port3, "no-health")
+        up.scan_bot_processes_local = lambda: ["dry"]
+        rc3 = up.run_apply(app, port3, up.Reporter(os.path.join(base, "rep3")))
+        alive3 = p3.poll() is None
+        p3.terminate()
+        try: p3.wait(timeout=5)
+        except Exception: p3.kill()
+        check("#898 봇이 실행 중이면 옛 서버를 끄지 않고 rc 13(안내·보존 원칙 유지)",
+              rc3 == 13 and alive3, f"rc={rc3} alive={alive3}")
+    finally:
+        up.scan_bot_processes_local = real_scan
+        if env_old is None: os.environ.pop("OTAKU_UPDATE_API", None)
+        else: os.environ["OTAKU_UPDATE_API"] = env_old
+        gh.stop()
 
 
 def main():
@@ -1936,10 +2446,12 @@ def main():
         t_version_files()
         t_autoupdate(dash.pid)
         t_preserve_backup()
+        t_port_cleanup()
         t_chart_tf()
         t_perf_compare()
         t_accounts_token(run_dir)
         t_multiworker(run_dir)
+        t_worker_notice(run_dir)
         t_tunnel()
         t_remote_admin(run_dir)
         t_ui()

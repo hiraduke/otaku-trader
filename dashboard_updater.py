@@ -679,6 +679,18 @@ def wait_down(port, seconds=8.0):
     return get_health(port, 0.8) is None
 
 
+def wait_port_free(port, seconds=8.0):
+    """#898: 포트 리스너(web_dashboard.py)가 사라질 때까지 기다린다.
+    구버전 서버는 /api/health 가 없거나 응답 형식이 달라 get_health 로는 확인이 안 되므로
+    포트 기반 PID 조회(find_pid_on_port)를 직접 확인한다."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if find_pid_on_port(port) is None:
+            return True
+        time.sleep(0.25)
+    return find_pid_on_port(port) is None
+
+
 def server_bot_modes(port, timeout=8.0):
     """실행 중인 대시보드 API(/api/state) 에서 봇 실행 모드를 읽는다."""
     try:
@@ -835,9 +847,13 @@ def kill_pid(pid):
 
 
 def stop_dashboard(port, health, rep):
-    """옛 대시보드 서버만 정상 종료 → 안 되면 web_dashboard.py 프로세스로 확인한 뒤 종료."""
+    """옛 대시보드 서버만 정상 종료 → 안 되면 web_dashboard.py 프로세스로 확인한 뒤 종료.
+
+    #898: 구버전 /api/health 에 pid 필드가 없어도(또는 /api/health 자체가 없어도)
+    포트 리스너 PID(Get-NetTCPConnection/netstat · /proc/net/tcp) 로 찾아 확실히 종료한다.
+    """
     if request_shutdown(port):
-        if wait_down(port, 8.0):
+        if wait_down(port, 8.0) and wait_port_free(port, 4.0):
             return True
     pid = health.get("pid") if isinstance(health, dict) else None
     if not pid or "web_dashboard.py" not in _process_cmdline(pid):
@@ -845,9 +861,33 @@ def stop_dashboard(port, health, rep):
     if pid and "web_dashboard.py" in _process_cmdline(pid):
         rep(f"정상 종료 응답이 없어 대시보드 프로세스(PID {pid})를 종료합니다")
         kill_pid(pid)
-        return wait_down(port, 6.0)
+        return wait_down(port, 6.0) and wait_port_free(port, 4.0)
     rep("옛 대시보드 서버를 종료하지 못했습니다 (종료 응답 없음·프로세스 확인 실패) — 기존 서버를 그대로 엽니다")
     return False
+
+
+def stop_ports_listener(port, rep):
+    """#898: /api/health 가 응답하지 않는 옛 대시보드 프로세스가 포트를 점유 중이면 종료한다.
+    반환: (handled, rc) — handled=False 면 포트에 옛 대시보드 리스너가 없다는 뜻."""
+    pid = find_pid_on_port(port)
+    if not pid:
+        return False, 10
+    cmd = _process_cmdline(pid)
+    if "web_dashboard.py" not in cmd:
+        return False, 10
+    rep(f"대시보드 /api/health 응답이 없지만 포트 {port} 를 옛 대시보드 프로세스(PID {pid})가 점유 중입니다")
+    modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
+    if modes:
+        rep("실행 중인 봇이 있어 포트를 점유한 옛 대시보드 서버를 자동으로 끄지 않았습니다 "
+            f"(실행 중 모드: {', '.join(modes)}). 봇을 중지한 뒤 open_dashboard.bat 을 다시 실행하면 "
+            "새 빌드로 재시작됩니다. 지금은 옛 화면이 열립니다.")
+        return True, 13
+    rep("봇이 꺼져 있어 옛 대시보드 프로세스를 종료한 뒤 새 코드로 다시 시작합니다")
+    kill_pid(pid)
+    if wait_down(port, 6.0) and wait_port_free(port, 6.0):
+        return True, 12
+    rep("옛 대시보드 서버를 종료하지 못했습니다 (포트 응답 계속) — 기존 서버를 그대로 엽니다")
+    return True, 11
 
 
 # ---------------------------------------------------------------- 실행 흐름
@@ -975,6 +1015,10 @@ def run_apply(app_dir, port, rep, keep_bats=False):
         rep(f"최신 상태 — 커밋 {remote[:7]} · 내려받기 생략")
 
     if not health:
+        # #898: 구버전/무응답 옛 웹서버가 포트를 점유 중이면 포트 기반 PID 로 찾아 종료(봇 실행 중이면 보존·안내)
+        handled, rc = stop_ports_listener(port, rep)
+        if handled:
+            return rc
         rep("대시보드 서버가 꺼져 있습니다 — 새 코드로 시작합니다")
         return 10
     if server_matches(health, local_hash):

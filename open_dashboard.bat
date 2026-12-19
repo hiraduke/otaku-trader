@@ -162,8 +162,15 @@ if errorlevel 1 (
 )
 
 :openapp
-rem v2.0.4 보완(1번): 화면 작업 영역(작업 표시줄 제외)을 읽어 전용 앱 창이 작게/화면 밖에 뜨지 않게 크기·위치 폴백을 함께 넘긴다
-rem 일부 Windows/Edge·Chrome 에서 --app 창이 --start-maximized 를 무시하는 경우에도 --window-size·--window-position 으로 화면에 맞춰 연다
+rem ================================================================
+rem  #898·#902 창 크기: 작업 표시줄을 뺀 작업 영역(WorkingArea)을 읽어
+rem  --window-size=W,H --window-position=L,T 로 작업 영역 전체에 정확히 맞춰 연다.
+rem  · Chromium(Edge/Chrome)은 --start-maximized 와 --window-size 가 함께 오면 --window-size 를
+rem    무시하거나, 이전에 기억한 앱 창 상태(캐시된 창 크기·위치)로 뜨는 사례가 있다.
+rem    그래서 작업 영역을 읽었을 때는 --start-maximized 없이 --window-size/--window-position 만 넘긴다.
+rem  · 작업 영역을 읽지 못했을 때만 --start-maximized 와 --app 옵션으로 폴백한다.
+rem  · 업데이트_및_실행.bat 도 최종 실행은 이 파일(open_dashboard.bat) 하나만 호출한다(같은 창 크기·인자).
+rem ================================================================
 set "WINOPT="
 set "WINAREA="
 set "AREAFILE=%TEMP%\otaku_workarea_%RANDOM%%RANDOM%.txt"
@@ -175,9 +182,21 @@ set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 set "CHROME64=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
-if exist "%EDGE86%" start "" "%EDGE86%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
-if exist "%EDGE64%" start "" "%EDGE64%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
-if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
-if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
+if defined WINOPT goto :open_fit
+rem (폴백) 작업 영역을 읽지 못했을 때만 최대화로 연다
+if exist "%EDGE86%" start "" "%EDGE86%" --start-maximized --app=%URL% & exit /b 0
+if exist "%EDGE64%" start "" "%EDGE64%" --start-maximized --app=%URL% & exit /b 0
+if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% & exit /b 0
+if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% & exit /b 0
 start "" %URL%
 exit /b 0
+
+:open_fit
+rem 작업 영역 크기·위치로 고정 (--start-maximized 미사용 → 창 상태 캐시·플래그 충돌 회피)
+if exist "%EDGE86%" start "" "%EDGE86%" --app=%URL% %WINOPT% & exit /b 0
+if exist "%EDGE64%" start "" "%EDGE64%" --app=%URL% %WINOPT% & exit /b 0
+if exist "%CHROME64%" start "" "%CHROME64%" --app=%URL% %WINOPT% & exit /b 0
+if exist "%CHROME86%" start "" "%CHROME86%" --app=%URL% %WINOPT% & exit /b 0
+start "" %URL%
+exit /b 0
+

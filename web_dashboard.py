@@ -2049,7 +2049,9 @@ class BotRunner:
                 "once": bool(rt.get("once")) if running else False,
                 "last_exit_code": rt.get("last_exit_code"),
                 "last_result": rt.get("last_result") or "",
+                "exit_reason": rt.get("exit_reason") or "",
                 "last_stopped_at": rt.get("last_stopped_at") or "",
+                "last_stopped_ts": rt.get("last_stopped_ts"),
                 "console": tail, "console_file": os.path.basename(console_path),
                 "runtime_file": os.path.basename(w.runtime),
                 "db_file": MODE_META[m]["db"],
@@ -2148,7 +2150,9 @@ class BotRunner:
                 raise RuntimeError(f"봇을 실행하지 못했습니다: {e}")
             self._save_runtime(mode, pid=w.proc.pid, once=once,
                                started_at=now_str(), command=cmd, account_id=account_id or "",
-                               last_exit_code=None, last_result="실행 중")
+                               last_exit_code=None, last_result="실행 중",
+                               exit_reason="", last_stopped_ts=None, last_stopped_at="")
+            invalidate_scan_cache()
             threading.Thread(target=self._watch, args=(w, w.proc, mode, once),
                              daemon=True).start()
             return {"pid": w.proc.pid, "mode": mode, "once": once,
@@ -2164,10 +2168,30 @@ class BotRunner:
                 w._fh.close()
         except OSError:
             pass
-        w._fh = None
+        # #919: 워커가 곧바로 종료된 이유(주말/휴장일 · 키 없음 · API 오류 등)를 콘솔에서 뽑아 화면 안내에 쓴다
+        reason = ""
+        try:
+            _cpath = w.console if os.path.exists(w.console) else self.console
+            _lines = [ln.strip() for ln in tail_text(_cpath).splitlines() if ln.strip() and not ln.strip().startswith("====")]
+            _keys = ("[키 없음]", "[오류]", "Traceback", "휴장", "주말", "오류:", "Error", "EGW00")
+            for ln in reversed(_lines):
+                if any(k in ln for k in _keys):
+                    reason = ln[:200]
+                    break
+            if not reason and _lines:
+                reason = _lines[-1][:200]
+        except Exception:
+            reason = ""
+        if not reason:
+            reason = msg
+        try:
+            w._fh = None
+        except Exception:
+            pass
         w.proc = None                          # v2.0.3: 종료된 프로세스 핸들 정리
         invalidate_scan_cache()                # v2.0.3: 스캔 캐시 즉시 초기화 → 시작 버튼 즉시 활성
         self._save_runtime(mode, last_exit_code=rc, last_result=msg,
+                           exit_reason=reason, last_stopped_ts=time.time(),
                            last_stopped_at=now_str(), once=once, pid=None)
 
     # ---- 중지
@@ -2893,6 +2917,19 @@ def build_state(cfg, mode):
         notices.append("오늘 계획(plan)이 비어 있습니다 — 봇을 시작하면 관심종목 일봉을 받아 후보를 계산합니다.")
 
     bot = cfg["runner"].status()
+    # #919: 워커가 방금 종료되었으면(주말/휴장일 · 키 미등록 · 오류) 그 이유를 상태바 안내에 명확히 남긴다
+    try:
+        _nts = time.time()
+        for _wm in ("dry", "live", "real"):
+            _w = ((bot.get("workers") or {}).get(_wm)) or {}
+            if _w.get("running"):
+                continue
+            _ts = _w.get("last_stopped_ts")
+            if _w.get("last_exit_code") is not None and _ts and (_nts - float(_ts or 0)) <= 180:
+                _rs = _w.get("exit_reason") or _w.get("last_result") or f"종료 코드 {_w.get('last_exit_code')}"
+                notices.append(f"{_w.get('label') or _wm} 워커가 종료되었습니다 — 이유: {_rs} (다시 시작하려면 화면 상단 모드 버튼을 누르세요)")
+    except Exception:
+        pass
     indices = cfg["market"].indices()
     cfg["market"].request_index_refresh()
     vm = _float(settings.get("volume_multiple"), 5.0)
@@ -4325,6 +4362,11 @@ input::placeholder{color:#4f596a}
 .ob-top .field.ob-code{width:82px;flex:0 0 auto}
 .ob-top .ob-src{flex:1;min-width:0;color:var(--dim);font-size:9.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;padding-bottom:2px}
 .ob-wrap{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;border:1px solid var(--line2);border-radius:4px;background:#0c1017}
+/* #901: 종목 미선택(첫 화면)에는 매도호가·매수호가 칸을 같은 높이로 나눠 채워 매수호가 아래 빈 여백이 남지 않게 한다 */
+.ob-wrap.ob-idle{display:flex;flex-direction:column}
+.ob-wrap.ob-idle .ob-side-h,.ob-wrap.ob-idle .ob-now-row{flex:0 0 auto}
+.ob-wrap.ob-idle .ob-rows{flex:1 1 0;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ob-wrap.ob-idle .ob-empty{padding:6px 10px}
 .ob-side-h{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:2px 6px;font-size:9.5px;font-weight:500;letter-spacing:.1px;background:#12161b;border-bottom:1px solid var(--line)}
 .ob-side-h.ask{color:#8fb0d8}
 .ob-side-h.bid{color:#d69098}
@@ -4427,7 +4469,8 @@ tr.blocked td{color:#c8b0b8}
 .fr-reason{font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ---------- 로그 ---------- */
-.logbox{background:#0c0f13;padding:4px 6px;flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-all}
+/* #925: 로그 폰트 — 굴림 9pt 기준 한 줄에 들어가게 */
+.logbox{background:#0c0f13;padding:4px 6px;flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font-family:"굴림", Gulim, "Malgun Gothic", monospace;font-size:9pt;line-height:1.45;white-space:pre-wrap;word-break:break-all}
 .logbox .t{color:#565f6b}
 .logbox .err{color:#d4909c}
 .logbox .warn{color:#cbb47c}
@@ -4436,9 +4479,9 @@ tr.blocked td{color:#c8b0b8}
 .toolbar{display:flex;gap:5px;align-items:center;padding:2px 5px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;flex:0 0 auto}
 .toolbar label{display:flex;gap:4px;align-items:center;cursor:pointer}
 /* 타임라인 행 */
-.tl-row{display:flex;gap:4px;align-items:baseline;padding:1px 2px;border-bottom:1px solid #161a21;white-space:normal;word-break:normal;overflow-wrap:anywhere}
-.tl-row .tl-t{color:#565f6b;flex:0 0 auto;font-variant-numeric:tabular-nums}
-.tl-row .tl-x{flex:1;min-width:0;color:#b9c4d6}
+.tl-row{display:flex;gap:4px;align-items:baseline;padding:1px 2px;border-bottom:1px solid #161a21;white-space:nowrap;overflow:hidden;flex-wrap:nowrap;word-break:normal}
+.tl-row .tl-t{color:#565f6b;flex:0 0 auto;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:84px}
+.tl-row .tl-x{flex:1;min-width:0;color:#b9c4d6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal;overflow-wrap:normal}
 .tl-row .tl-x b{font-weight:500}
 .tl-row.sys .tl-x{color:#828b96}
 .tl-row.err .tl-x{color:#d4909c}
@@ -4548,7 +4591,8 @@ tr.blocked td{color:#c8b0b8}
 
 /* ================= v2: 조건식 빌더 · 미리보기 차트 ================= */
 .rule-panel{margin-bottom:4px;flex:0 0 auto}
-.rule-grid{display:grid;grid-template-columns:minmax(560px,1.05fr) minmax(0,1fr);gap:9px;align-items:stretch}
+/* #907: 만족 종목 표·여백을 줄여 남는 가로 공간을 타점차트(오른쪽) 폭 확대에 쓴다 */
+.rule-grid{display:grid;grid-template-columns:minmax(500px,0.86fr) minmax(0,1.14fr);gap:9px;align-items:stretch}
 @media (max-width:1280px){.rule-grid{grid-template-columns:1fr}}
 .rule-editor{display:flex;flex-direction:column;gap:4px;min-width:0}
 .rule-logic{display:flex;align-items:center;gap:5px}
@@ -4605,7 +4649,8 @@ tr.blocked td{color:#c8b0b8}
 .rv-stat b.good{color:#86bfa8}
 .rv-stat b.bad{color:#d4909c}
 .prev-chart-box{position:relative;flex:1;min-height:340px;border:1px solid var(--line);border-radius:4px;background:#0c1017;overflow:hidden}
-.prev-chart-box canvas{display:block;width:100%;height:100%}
+/* #903: 캔버스를 절대 배치로 빼서 drawPrevChart 가 캔버스 높이를 box.clientHeight 로 맞춰도 box 높이가 줄어드는 피드백 루프가 없게 한다 */
+.prev-chart-box canvas{position:absolute;left:0;top:0;display:block}
 .prev-tip{position:absolute;pointer-events:none;background:rgba(8,10,15,.97);border:1px solid #3a4453;border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;z-index:6;max-width:340px}
 .prev-hover{flex:0 0 auto;height:78px;overflow-y:auto;border:1px solid var(--line);border-radius:4px;background:#10151b;padding:4px 8px;font-size:12px;line-height:1.55;color:#d3d9e2}
 .prev-hover .ph-hint{color:#5f6875;font-size:9.5px;line-height:1.6;display:block}
@@ -4739,14 +4784,15 @@ tr.blocked td{color:#c8b0b8}
 /* 조건 만족 종목 리스트 */
 .rule-matches{display:flex;flex-direction:column;gap:4px;margin-top:2px;min-height:0;flex:1}
 .rule-matches .struct-h{padding-bottom:3px}
-.pm-list{display:flex;flex-direction:column;gap:3px;overflow-y:auto;max-height:280px;border:1px solid var(--line);border-radius:4px;background:#0f141a;padding:4px 5px}
-.pm-item{display:grid;grid-template-columns:18px minmax(0,1fr) 76px 62px 44px;gap:6px;align-items:center;padding:3px 5px;border-radius:4px;cursor:pointer;border:1px solid transparent}
+.pm-list{display:flex;flex-direction:column;gap:2px;overflow-y:auto;max-height:280px;border:1px solid var(--line);border-radius:4px;background:#0f141a;padding:3px 4px}
+/* #905·#906: 만족 종목 표 — 종목명만 표시(종목코드 화면 제거 · data-code 내부 유지), 칸 폭·여백을 글자에 맞게 좁힘 */
+.pm-head{font-size:11px;color:var(--muted);padding:0 2px}
+.pm-item{display:grid;grid-template-columns:max-content max-content max-content max-content max-content;column-gap:7px;align-items:center;justify-content:start;padding:1px 3px;border-radius:4px;cursor:pointer;border:1px solid transparent}
 .pm-item:hover{background:#1b2330;border-color:var(--line2)}
 .pm-item.on{background:#1a2432;border-color:#33465e}
-.pm-item .nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
-.pm-item .cd{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.pm-item .nm{min-width:0;white-space:nowrap;overflow:visible;text-overflow:clip;font-size:12px}
 .pm-item .px{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
-.pm-item .bp,.pm-item .sp{font-size:11px;text-align:center;font-weight:500}
+.pm-item .bp,.pm-item .sp{font-size:11px;text-align:center;font-weight:500;white-space:nowrap}
 .pm-item .bp.hit{color:#86bfa8}
 .pm-item .sp.hit{color:#cbb47c}
 .pm-empty{padding:10px 8px;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}
@@ -4807,6 +4853,12 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
 .key-row label,.key-row input,.rule-row,.rule-row select,.rule-row input,.pos-row,.pnl-row,.fill-row,.rel-row,
 .modal p,.modal h3,.panel .body,.btn.ghost,.btn.danger,.btn.primary{font-size:12px}
 .panel-head h2,.left-box-head h3,.brand .nm,.modal h3{font-size:13px}
+/* #925: 로그만 굴림 9pt 기준(위 공통 글자 크기 규칙 뒤에서 덮어쓴다) */
+.logbox{font-family:"굴림", Gulim, "Malgun Gothic", monospace;font-size:9pt}
+/* #927: 로그 글자 크기를 관심종목 목록 종목명(.lrow .l-name b = 11.5px = 8.625pt)과 같게 맞추고, 로그 안 볼드는 쓰지 않는다(font-weight 400) */
+.logbox{font-size:11.5px}
+.logbox .tl-row, .logbox .tl-row .tl-x b, .logbox .tl-row .tl-x .code, .logbox .tl-row .badge, .logbox .tl-row b{font-weight:400}
+.logbox .tl-row .tl-x .code{font-size:inherit}
 .sub,.panel-head .sub,.left-box-head .sub,.cstat i,.cstat span,.al .k,.keys-note,.setnote,.rule-note,.wlnote,
 .fine,.hint,.chart-legend,.ret-legend,.ind-bar,.ind-legend,.prev-hover,.ch-info .hint,.strat-hint,
 .list-head span,.ret-list-head span,.cstat i{font-size:11px}
@@ -4932,9 +4984,27 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .acct-row .lbl{font-weight:500;color:#dfe5ee}
 .acct-row .meta{color:var(--dim);font-size:10.5px}
 .acct-row .grow{flex:1}
+/* #910: 계좌 API 키 목록 표 — 적용(체크박스) · 계좌 이름 · 종류(모의/실전) · 앱키(끝 4자리) · 관리(수정/삭제) */
+.acct-table{width:100%;border-collapse:collapse;font-size:11px;margin:3px 0;table-layout:auto}
+.acct-table th{font-size:10px;font-weight:500;color:var(--muted);text-align:left;padding:3px 6px;border-bottom:1px solid var(--line2);white-space:nowrap;background:#12161b}
+.acct-table td{padding:3px 6px;border-bottom:1px solid #1a2129;vertical-align:middle;white-space:nowrap}
+.acct-table tr.on td{background:#151d19}
+.acct-table .c-chk{width:34px;text-align:center}
+.acct-table .c-chk input{width:13px;height:13px;cursor:pointer;accent-color:var(--accent)}
+.acct-table .c-mgr{text-align:right}
+.acct-table .c-mgr .btn{padding:1px 5px;font-size:10px;margin-left:2px}
+.acct-table .acct-key,.acct-table .acct-secret{color:var(--muted);font-variant-numeric:tabular-nums}
+.acct-table .acct-kind{color:var(--muted)}
+.acct-table .acct-acc{color:var(--dim);font-size:10.5px;font-variant-numeric:tabular-nums}
+.acct-empty{font-size:11px;color:var(--muted);padding:6px 4px}
+/* #914: 토큰 초기화 — 경고성 앰버 색 + 평소 사용 금지 안내 */
+.btn.warn{background:#241d12;border-color:#6b5626;color:#e0b050}
+.btn.warn:hover{background:#2e2415;border-color:#8a6f31;color:#f0c56a}
+.token-warn-note{font-size:10.5px;color:#d9b25f;margin-right:4px;line-height:1.35}
 .statusbar .foot{margin-left:6px}
 /* ================= v2.0.4 확정: 상단 1줄 슬림 헤더 (약 50px) ================= */
-.topbar.topbar1{display:flex;align-items:center;gap:8px;height:50px;min-height:50px;max-height:52px;padding:0 12px;overflow:hidden;flex-wrap:nowrap}
+/* #917: 헤더 위쪽 여백을 늘려 답답하지 않게(56px · padding-top 6px), [시작·중지·체결음]은 [비교] 바로 뒤 */
+.topbar.topbar1{display:flex;align-items:center;gap:8px;height:56px;min-height:56px;max-height:60px;padding:6px 14px 0;overflow:hidden;flex-wrap:nowrap}
 .topbar1 .hdr-slot{height:100%;border-right:1px solid var(--line2);padding:0 12px 0 0;min-width:0;gap:9px;background:transparent;flex:0 0 auto}
 .topbar1 .logo-mark{width:38px;height:38px;border:0;border-radius:0;background:transparent}
 .otk-logo-a2{display:block;filter:drop-shadow(0 3px 5px rgba(0,0,0,.55))}
@@ -4996,14 +5066,15 @@ button:disabled{cursor:not-allowed}
     <button data-mode="real" class="real" title="실전 매매 — 누르면 확인 후 시작 · 다시 누르면 중지 (실전 계좌 실제 자금 주문)">🔴 실전 매매</button>
     <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 — 다시 누르면 원래 화면으로 복귀">비교</button>
   </div>
-  <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
-  <span class="grow"></span>
-  <div class="ctrls">
+  <!-- #917: [시작][중지][체결음] 버튼 줄을 [실전 매매][비교] 바로 뒤에 붙인다 -->
+  <div class="ctrls" id="hdrCtrls">
     <button class="btn primary xs" id="btnStart" title="지금 고른 모드로 봇을 시작합니다">시작</button>
     <button class="btn danger xs" id="btnStop" title="지금 실행 중인 봇을 멈춥니다">중지</button>
     <button class="btn xs" id="btnResume" style="display:none" title="킬스위치를 끄면 다시 매수할 수 있습니다">재개</button>
   </div>
   <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 ON</button>
+  <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
+  <span class="grow"></span>
   <div class="pill" title="봇 실행 상태"><span class="dot" id="dot"></span><span id="botPill">확인 중…</span></div>
   <div class="clock" id="clock"></div>
   <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__">__BUILD_TAG__</div>
@@ -5255,7 +5326,7 @@ button:disabled{cursor:not-allowed}
             <span class="ob-src" id="obSrc">종목을 클릭하거나 코드를 입력하세요</span>
             <button class="btn ghost xs" id="obRefresh" title="호가 새로고침">↻ 호가</button>
           </div>
-          <div class="ob-wrap" id="obWrap">
+          <div class="ob-wrap ob-idle" id="obWrap">
             <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
             <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.</div></div>
             <div class="ob-now-row" id="obNowRow">
@@ -5264,7 +5335,7 @@ button:disabled{cursor:not-allowed}
               <span class="ob-chg" id="obNowChg"></span>
             </div>
             <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
-            <div class="ob-rows" id="obBids"></div>
+            <div class="ob-rows" id="obBids"><div class="ob-empty">매수 호가가 여기에 표시됩니다.</div></div>
           </div>
           <div class="ticket">
             <div class="field half">
@@ -5507,8 +5578,8 @@ button:disabled{cursor:not-allowed}
       </div>
     </div>
     <div class="savebar">
-      <button class="btn primary sm" id="btnSaveKeys">키 저장</button>
-      <button class="btn ghost sm" id="btnTokenReset" title="캐시된 접근토큰을 즉시 파기하고 다음 조회 때 새 키로 다시 발급합니다">토큰 초기화</button>
+      <span class="token-warn-note" id="tokenResetNote">평소에는 누르지 말고, 키를 바꿨거나 토큰이 꼬여 접속이 안 될 때만 사용 (1일 1회 발급 원칙)</span>
+      <button class="btn warn sm" id="btnTokenReset" title="평소에는 누르지 말고, 키를 바꿨거나 토큰이 꼬여 접속이 안 될 때만 사용 (1일 1회 발급 원칙) — 캐시된 접근토큰을 즉시 파기하고 다음 조회 때 새 키로 다시 발급합니다">토큰 초기화</button>
       <span class="msg" id="keysMsg"></span>
     </div>
   </section>
@@ -6827,19 +6898,63 @@ function logKind(body){
   if (/매수|매도|체결|주문|익절|손절|청산|래더|트레일링/.test(body)) return "trade";
   return "sys";
 }
+/* #923·#924·#925: 로그 표시용 요약 — 원본 파일은 그대로 두고 화면에 그릴 때만 정리한다.
+   구분선(==== · ---- · ────) 제거 · 반복 주말/휴장일·봇 시작 문구는 최신 1줄 + (×N) · 날짜(MM-DD)+시간+핵심 내용 한 줄 */
+function logCleanLines(rawLines){
+  const SEP = /^[\s=\-─━_~*·]+$/;
+  const MODE_NM = {"dry-run": "가상 연습", "live-paper": "모의 매매", "live-real": "실전 매매"};
+  const out = [], idxByKey = {};
+  (rawLines || []).forEach(raw => {
+    const p = logParsed(String(raw));
+    let date = p.date || "", time = p.time || "";
+    let body = (p.body || "").replace(/\s+/g, " ").trim();
+    if (!body) return;
+    if (body.length >= 3 && SEP.test(body)) return;                 // 구분선만 있는 줄은 버린다
+    const mb = /^=+\s*(.*?)\s*=+$/.exec(body);                      // ===== 2026-12-19 21:05:00 · 모의 매매 시작 =====
+    if (mb) body = mb[1].trim();
+    if (!body || (body.length >= 3 && SEP.test(body))) return;
+    const mt = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*[·|]\s*(.+)$/.exec(body);
+    if (mt){ date = date || mt[1]; time = time || mt[2]; body = mt[3].trim(); }
+    const mh = /^한투 모의투자 봇\s+v\S+\s*·\s*모드\s+(dry-run|live-paper|live-real)/.exec(body);
+    if (mh){ body = "봇 시작 — " + (MODE_NM[mh[1]] || mh[1]); }
+    else if (/주말|휴장일/.test(body)){
+      if (/^\d{4}-\d{2}-\d{2}/.test(body)) body = body.replace(/^\d{4}-\d{2}-\d{2}\s*(는|은)?\s*/, "");
+      body = body.replace(/\s*\(테스트는[^)]*\)\s*$/, "").trim();
+      if (/^주말[·\/]?\s*휴장일/.test(body)) body = "주말·휴장일 — 거래일이 아닙니다";
+    }
+    body = body.replace(/[\u200b-\u200d\ufeff]/g, "").replace(/\s+/g, " ").trim();
+    if (!body) return;
+    const quiet = /주말|휴장일|^봇 시작 —|^오늘 장 마감 — 종료/.test(body);
+    const nkey = body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>");
+    const key = quiet ? nkey : (nkey + "|" + date + "|" + time);
+    const it = {date: date, time: time, body: body, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
+    if (Object.prototype.hasOwnProperty.call(idxByKey, key)){
+      const prev = out[idxByKey[key]];
+      prev.repeat = (prev.repeat || 1) + 1;
+      prev.date = date || prev.date; prev.time = time || prev.time;
+      prev.sort = it.sort || prev.sort; prev.body = body;
+      return;
+    }
+    idxByKey[key] = out.length;
+    out.push(it);
+  });
+  return out;
+}
+function tlTimeLabel(it){
+  if (it.date) return String(it.date).slice(5) + " " + (it.time || "");
+  return it.time || "—";
+}
 function logItems(s){
-  const lines = (((s && s.logs && s.logs.lines) || [])).map(l => {
-    const p = logParsed(String(l));
-    const body = p.body || "";
-    return {sort: (p.date || "").replace(/-/g, "") + (p.time || ""), time: p.time || "",
-            body: body, kind: logKind(body), fill: null,
+  const lines = logCleanLines(((s && s.logs && s.logs.lines) || [])).map(it => {
+    const body = it.body + (it.repeat > 1 ? ` (×${it.repeat})` : "");
+    return {sort: it.sort, date: it.date, time: it.time, body: body, kind: logKind(it.body), fill: null,
             // '전체'탭은 모든 로그를 시간순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
             isFill: /^\s*[✔]?\s*(매수|매도)\s*체결/.test(body)};
   });
   const fills = ((s && s.fills) || []).map(f => {
     const ts = String(f.ts || "").replace("T", " ");
     return {sort: (ts.slice(0, 10) || "").replace(/-/g, "") + ts.slice(11, 19),
-            time: ts.slice(11, 19), body: "", kind: "trade", fill: f, isFill: true};
+            date: ts.slice(0, 10), time: ts.slice(11, 19), body: "", kind: "trade", fill: f, isFill: true};
   });
   // 이미 체결 원장(fills)으로 들어오는 건은 로그 줄을 또 찍지 않게 같은 시각·종목코드로 한 번만
   const fillKeys = new Set(fills.map(f => f.sort + "|" + (f.fill.code || "")));
@@ -6857,13 +6972,14 @@ function tlRow(it){
       ` <b>${esc(f.name || f.code || "")}</b> <span class="code">${esc(f.code || "")}</span>` +
       ` ${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원${pnl}` +
       (f.reason ? ` <span class="dim">· ${esc(f.reason)}</span>` : "");
-    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}" data-code="${esc(f.code || "")}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(it.time || "—")}</span><span class="tl-x">${knob}</span></div>`;
+    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}" data-code="${esc(f.code || "")}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${knob}</span></div>`;
   }
   const lst = logStrategy(it.body);
   const sb = lst ? stratBadge(lst) + " " : "";
   const codeM = logCode(it.body);
-  return `<div class="tl-row ${it.kind}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>` +
-         `<span class="tl-t">${esc(it.time || "—")}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
+  const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + (it.body || "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
+  return `<div class="tl-row ${it.kind}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} title="${esc(fullTitle.trim())}">` +
+         `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
 }
 function renderLogs(s){
   const box = $("logBox"); if (!box) return;
@@ -6964,14 +7080,38 @@ function renderBot(s){
   } else if (!b.running && b.last_exit_code !== null && b.last_exit_code !== undefined && b.last_exit_code !== 0){
     $("ctrlHint").textContent = "마지막 실행이 비정상 종료되었습니다. 아래 로그를 확인해 주세요.";
   }
+  /* #919: 방금 종료된 워커가 있으면 그 이유를 상태바에 그대로 표시 */
+  try{
+    const _stopW = Object.keys(ws).map(m => ws[m]).find(w => w && !w.running && w.exit_reason
+        && w.last_stopped_ts && (Date.now() / 1000 - Number(w.last_stopped_ts)) <= 300);
+    if (_stopW) $("ctrlHint").textContent = `${_stopW.label || "봇"} 워커 종료 — ${_stopW.exit_reason}`.slice(0,160);
+  }catch(e){}
 }
 
+function announceWorkerStops(s){
+  /* #919: 실행 중이던 워커가 방금 멈췄으면 이유를 토스트로 한 번 명확히 알린다 */
+  const ws = (s.bot && s.bot.workers) || {};
+  if (!window.__runMap) window.__runMap = {};
+  Object.keys(ws).forEach(m => {
+    const w = ws[m] || {};
+    const was = !!window.__runMap[m];
+    if (was && !w.running){
+      const rs = w.exit_reason || w.last_result || "";
+      const ts = Number(w.last_stopped_ts || 0);
+      const ago = ts ? (Date.now() / 1000 - ts) : 9999;
+      if (ago >= 0 && ago <= 30) toast(`${w.label || m} 워커가 종료되었습니다${rs ? " — " + rs : ""}`, true);
+    }
+    window.__runMap[m] = !!w.running;
+  });
+}
 function render(s){
   state = s;
   const a = s.available || {};
   paintTopModeButtons();
-  $("notices").innerHTML = (s.notices||[]).map(x=>`<div class="notice">${esc(x)}</div>`).join("");
-  renderBot(s); renderCards(s); renderAccount(s); renderPositions(s); renderSettings(s); renderStrategySummary(s);
+  const __cns = (typeof CLIENT_NOTICES !== "undefined" ? CLIENT_NOTICES : [])
+      .filter(x => Date.now() - x.at < 120000).map(x => "⚠ " + x.msg);
+  $("notices").innerHTML = __cns.concat(s.notices||[]).map(x=>`<div class="notice">${esc(x)}</div>`).join("");
+  renderBot(s); announceWorkerStops(s); renderCards(s); renderAccount(s); renderPositions(s); renderSettings(s); renderStrategySummary(s);
   // v2.0.4 (16번 · 연동 1원칙): 전략 그룹이 바뀌면 상단 잔고·수익률 버튼·그래프·표를 즉시 함께 갱신
   try {
     const gs = stratGroups();
@@ -7071,8 +7211,9 @@ function renderOrderbook(){
   if (!d || OB.code !== code){
     const msg = OB.err ? `호가를 불러오지 못했습니다.<br><b>${esc(OB.err)}</b>`
                        : `종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.`;
+    if ($("obWrap")) $("obWrap").classList.add("ob-idle");
     hostA.innerHTML = `<div class="ob-empty">${msg}</div>`;
-    hostB.innerHTML = "";
+    hostB.innerHTML = `<div class="ob-empty">${OB.err ? "매수 호가를 표시할 수 없습니다." : "매수 호가가 여기에 표시됩니다."}</div>`;
     if (nowName) nowName.textContent = "—";
     if (nowPx) nowPx.textContent = "—";
     if (nowChg){ nowChg.textContent = ""; nowChg.className = "ob-chg"; }
@@ -7084,6 +7225,7 @@ function renderOrderbook(){
   const bids = (d.bids||[]);                      // 매수 1호가 → 10호가
   const maxQ = Math.max(1, ...(d.asks||[]).map(x=>Number(x.qty)||0), ...(d.bids||[]).map(x=>Number(x.qty)||0));
   const selPx = ORD.type === "limit" ? Number($("ordPrice").value||0) : 0;
+  if ($("obWrap")) $("obWrap").classList.remove("ob-idle");
   hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx)).join("");
   hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx)).join("");
   const nm = d.name || ((CH.data && CH.data.code===code) ? CH.data.name : "") || code;
@@ -7621,6 +7763,169 @@ async function loadInvestor(code){
 
 function px(v){ return (v==null||isNaN(v)) ? "—" : Number(v).toLocaleString("ko-KR"); }
 
+/* ================= #898 x축 라운드 피겨 눈금 =================
+   분봉: 12:00·12:30 처럼 정시·30분·15분·10분 등 딱 떨어지는 시각 경계를 기준으로
+         실제 존재하는 가장 가까운 봉 위치에 매핑하고, 라벨 폭+여유 간격을 보장한다.
+   일봉: 매월 1일(폭에 따라 1·15일/분기초/반기초/연초) 경계 → 그 날짜 이상 첫 거래봉에 매핑, YYYY.MM.DD 유지.
+   주봉: 그 주(월~일) 안에 월초(1일)가 포함된 주(첫 거래주) 기준, YYYY.MM.DD 유지.
+   월봉: 1월·4월·7월·10월 등 분기초/반기초/연초(폭에 따라 매월·격월) 기준, YYYY.MM 유지. */
+function rrPad2(n){ return (n < 10 ? "0" : "") + n; }
+function rrYmd(d){
+  const y = +d.slice(0,4), m = +d.slice(4,6), dd = +d.slice(6,8);
+  const ms = Date.UTC(y, m - 1, dd);
+  return {y, m, dd, ms, dow: new Date(ms).getUTCDay()};
+}
+function rrAxisTicks(bars, tf, X, PL, labW, slot, W){
+  const out = [];
+  const N = (bars && bars.length) || 0;
+  if (!N || !bars[0] || !bars[0].d) return out;
+  const minPx = labW + 14;
+  const minGap = Math.max(1, Math.ceil(minPx / Math.max(slot, 0.01)));
+  const fill = idxs => {          // 오른쪽부터 그리며 픽셀 간격·가장자리 잘림 보장
+    const sorted = idxs.slice().sort((a, b) => b.i - a.i);
+    let lastX = Infinity;
+    for (const t of sorted){
+      const x = X(t.i);
+      if (x < PL + labW/2 + 1 || x > W - labW/2 - 1) continue;
+      if (lastX - x < labW + 12) continue;
+      out.push({i: t.i, x, text: t.text});
+      lastX = x;
+    }
+    return out.sort((a, b) => a.i - b.i);
+  };
+  const d0 = String(bars[N-1].d || "");
+  // ---------- 분봉: 정시·30분 등 라운드 경계 시각 ----------
+  if (d0.length >= 12 && /^\d+m$/.test(tf || "")){
+    const tfMin = parseInt(tf, 10) || 1;
+    const cand = [10, 15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
+    let step = cand.find(s => s % tfMin === 0 && s / tfMin >= minGap);
+    if (!step) step = Math.max(tfMin, Math.ceil(minGap * tfMin / 60) * 60);
+    const abs = bars.map(b => {
+      const d = String(b.d || "");
+      if (d.length < 12) return null;
+      const ms = Date.UTC(+d.slice(0,4), +d.slice(4,6) - 1, +d.slice(6,8));
+      return Math.floor(ms / 86400000) * 1440 + (+d.slice(8,10)) * 60 + (+d.slice(10,12));
+    });
+    if (abs.some(v => v == null)) return out;
+    const tol = Math.max(tfMin, Math.min(step * 0.5, 30));
+    let t = Math.floor(abs[N-1] / step) * step;
+    const minAbs = abs[0];
+    let j = N - 1;
+    const ticks = [];
+    while (t >= minAbs){
+      while (j >= 0 && abs[j] > t) j--;
+      let ci = -1;
+      if (j >= 0){
+        ci = j;
+        if (j + 1 < N && Math.abs(abs[j+1] - t) < Math.abs(abs[j] - t)) ci = j + 1;
+        if (Math.abs(abs[ci] - t) > tol) ci = -1;
+      }
+      if (ci >= 0){
+        const mod = ((t % 1440) + 1440) % 1440;
+        ticks.push({i: ci, text: rrPad2(Math.floor(mod / 60)) + ":" + rrPad2(mod % 60)});
+      }
+      t -= step;
+    }
+    return fill(ticks);
+  }
+  // ---------- 일봉: 매월 1일 / 1·15일 / 분기초 / 반기초 / 연초 ----------
+  if (d0.length === 8 && tf === "D"){
+    const first = bars[0].d.slice(0,8), last = d0.slice(0,8);
+    const schemeDefs = [
+      {months: () => true, days: [1, 15]},
+      {months: () => true, days: [1]},
+      {months: m => [1,4,7,10].indexOf(m) >= 0, days: [1]},
+      {months: m => [1,7].indexOf(m) >= 0, days: [1]},
+      {months: m => m === 1, days: [1]},
+    ];
+    const startY = +first.slice(0,4), startM = +first.slice(4,6);
+    const endY = +last.slice(0,4), endM = +last.slice(4,6);
+    const build = def => {
+      const ticks = [];
+      let y = startY, m = startM;
+      while (y < endY || (y === endY && m <= endM)){
+        if (def.months(m)){
+          for (const day of def.days){
+            const tgt = "" + y + rrPad2(m) + rrPad2(day);
+            if (tgt < first || tgt > last) continue;
+            let idx = -1;
+            for (let i = 0; i < N; i++){
+              const bd = String(bars[i].d).slice(0,8);
+              if (bd >= tgt){ if (bd.slice(0,6) === tgt.slice(0,6)) idx = i; break; }
+            }
+            if (idx >= 0 && !ticks.some(x => x.i === idx)){
+              const bd = String(bars[idx].d).slice(0,8);
+              ticks.push({i: idx, text: bd.slice(0,4) + "." + bd.slice(4,6) + "." + bd.slice(6,8)});
+            }
+          }
+        }
+        m++; if (m > 12){ m = 1; y++; }
+      }
+      return ticks.sort((a, b) => a.i - b.i);
+    };
+    const okGap = ts => ts.length >= 1 && (ts.length < 2 || ts.every((t, k) => k === 0 || (t.i - ts[k-1].i) >= minGap));
+    for (const def of schemeDefs){ const ts = build(def); if (okGap(ts)) return fill(ts); }
+    return out;
+  }
+  // ---------- 주봉: 월초(1일)가 포함된 주 = 그 달 첫 거래주 ----------
+  if (d0.length === 8 && tf === "W"){
+    const info = bars.map(b => rrYmd(String(b.d)));
+    const startMonths = info.map(bi => {
+      const monMs = bi.ms - ((bi.dow + 6) % 7) * 86400000;
+      let found = 0;
+      for (let k = 0; k < 7; k++){
+        const dt = new Date(monMs + k * 86400000);
+        if (dt.getUTCDate() === 1) found = dt.getUTCMonth() + 1;
+      }
+      return found;
+    });
+    const schemeDefs = [
+      {months: () => true},
+      {months: m => [1,4,7,10].indexOf(m) >= 0},
+      {months: m => [1,7].indexOf(m) >= 0},
+      {months: m => m === 1},
+    ];
+    const build = def => {
+      const ticks = [];
+      info.forEach((bi, i) => {
+        const mk = startMonths[i];
+        if (mk && def.months(mk)){
+          const d = String(bars[i].d);
+          ticks.push({i, text: d.slice(0,4) + "." + d.slice(4,6) + "." + d.slice(6,8)});
+        }
+      });
+      return ticks;
+    };
+    const okGap = ts => ts.length >= 1 && (ts.length < 2 || ts.every((t, k) => k === 0 || (t.i - ts[k-1].i) >= minGap));
+    for (const def of schemeDefs){ const ts = build(def); if (okGap(ts)) return fill(ts); }
+    return out;
+  }
+  // ---------- 월봉: 매월 / 격월 / 분기초 / 반기초 / 연초 ----------
+  if (d0.length === 8 && tf === "M"){
+    const months = bars.map(b => +String(b.d).slice(4,6));
+    const schemeDefs = [
+      m => true,
+      m => ((m - 1) % 2 === 0),
+      m => [1,4,7,10].indexOf(m) >= 0,
+      m => [1,7].indexOf(m) >= 0,
+      m => m === 1,
+    ];
+    const okGap = ts => ts.length >= 1 && (ts.length < 2 || ts.every((t, k) => k === 0 || (t.i - ts[k-1].i) >= minGap));
+    for (const pick of schemeDefs){
+      const ts = [];
+      months.forEach((m, i) => {
+        if (pick(m)){
+          const d = String(bars[i].d);
+          ts.push({i, text: d.slice(0,4) + "." + d.slice(4,6)});
+        }
+      });
+      if (okGap(ts)) return fill(ts);
+    }
+    return out;
+  }
+  return out;
+}
+
 function drawChart(){
   const cv = $("chart");
   if (!cv) return;
@@ -7948,19 +8253,24 @@ function drawChart(){
     });
   }
 
-  // x축 날짜 — v2.0.4 #847: 일봉·주봉·월봉은 년도 포함(YYYY.MM.DD · 월봉 YYYY.MM), 분봉은 기존 HH:MM 유지
-  g.fillStyle = "#5f6d86"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign="center";
+  // x축 날짜 — #898: 분봉은 정시·30분 등 라운드 피겨 시각, 일/주/월봉은 월초·분기초·연초 등 라운드 피겨(년도 유지: YYYY.MM.DD · 월봉 YYYY.MM)
+  g.fillStyle = "#5f6d86"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
   const tfX = (d.tf || CH.tf || "D");
   const fmtX = dt => dt.length >= 12 ? dt.slice(8,10)+":"+dt.slice(10,12)
                                       : (tfX === "M" ? dt.slice(0,4)+"."+dt.slice(4,6)
                                                      : dt.slice(0,4)+"."+dt.slice(4,6)+"."+dt.slice(6,8));
   const labW = g.measureText(fmtX(bars[N-1].d)).width;
-  // 글자 폭(년도 포함)에 맞춰 눈금 간격을 넓히고, 왼쪽 가장자리에서 잘리지 않게 오른쪽 끝부터 그린다
-  const step = Math.max(Math.max(1, Math.floor(N/8)), Math.ceil((labW + 14) / Math.max(slot, 0.01)));
-  for (let i=N-1;i>=0;i-=step){
-    const lx = X(i);
-    if (lx < PL + labW/2 + 1) break;
-    g.fillText(fmtX(bars[i].d), lx, H-6);
+  const rrTicks = rrAxisTicks(bars, tfX, X, PL, labW, slot, W);
+  if (rrTicks.length){
+    rrTicks.forEach(t => g.fillText(t.text, t.x, H-6));
+  } else {
+    // (폴백) 라운드 눈금을 만들 수 없는 특수 주기 — 기존 인덱스 간격 라벨
+    const step = Math.max(Math.max(1, Math.floor(N/8)), Math.ceil((labW + 14) / Math.max(slot, 0.01)));
+    for (let i=N-1;i>=0;i-=step){
+      const lx = X(i);
+      if (lx < PL + labW/2 + 1) break;
+      g.fillText(fmtX(bars[i].d), lx, H-6);
+    }
   }
 
   // ---- 크로스헤어 (세로선 3패널 관통 + 가로선·가격표시)
@@ -8360,13 +8670,31 @@ async function watchlistImportChange(e){
 }
 
 /* ---------- 제어 ---------- */
+/* #919: 시작 실패·워커 조기 종료 이유를 상태바 안내(#notices)에 잠시 고정 표시 */
+let CLIENT_NOTICES = [];
+function pushClientNotice(msg){
+  try{
+    const now = Date.now();
+    CLIENT_NOTICES = CLIENT_NOTICES.filter(x => now - x.at < 120000);
+    CLIENT_NOTICES.push({msg: String(msg || ""), at: now});
+    CLIENT_NOTICES = CLIENT_NOTICES.slice(-3);
+    const el = $("notices");
+    if (el){
+      const d = document.createElement("div"); d.className = "notice cnotice";
+      d.textContent = "⚠ " + String(msg || "");
+      el.insertBefore(d, el.firstChild);
+    }
+  }catch(e){}
+}
 async function control(action, extra){
   try{
     const r = await api("/api/control", {method:"POST", body:JSON.stringify(Object.assign({action}, extra||{}))});
     toast(r.message || "완료했습니다.");
+    if (r && r.bot && state){ state.bot = r.bot; try{ paintTopModeButtons(); renderBot(state); }catch(e){} }
     await refresh();
     return r;
-  }catch(e){ toast(e.message, true); return null; }
+  }catch(e){ window.__lastControlError = e.message; pushClientNotice(e.message); toast(e.message, true);
+    if ($("ctrlHint")) $("ctrlHint").textContent = String(e.message).slice(0,160); return null; }
 }
 $("btnStart").onclick = () => {
   if (mode === "real"){
@@ -8628,25 +8956,6 @@ if ($("btnTokenReset")) $("btnTokenReset").onclick = async () => {
     toast(r.message || "접근토큰을 초기화했습니다.");
     if ($("keysMsg")) $("keysMsg").textContent = "토큰 초기화 · " + new Date().toLocaleTimeString("ko-KR");
   }catch(e){ toast(e.message, true); }
-};
-if ($("btnSaveKeys")) $("btnSaveKeys").onclick = async () => {
-  const body = {};
-  KEY_FIELDS.forEach(([kind, field, inputId]) => {
-    const el = $(inputId); if (!el) return;
-    const v = (el.value || "").trim();
-    if (!v) return;
-    (body[kind] = body[kind] || {})[field] = v;
-    el.value = "";
-  });
-  if (!Object.keys(body).length){ toast("저장할 새 키 값이 없습니다. 빈 칸은 그대로 둡니다.", true); return; }
-  try{
-    const r = await api("/api/keys", {method:"POST", body:JSON.stringify(body)});
-    toast(r.message || "키를 저장했습니다.");
-    if ($("keysMsg")) $("keysMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR") + " (값은 화면에 남지 않습니다)";
-    paintKeys(r.keys, "키 보관함 저장됨");
-    loadKeys();
-    refresh();
-  }catch(e){ toast(e.message, true); if ($("keysMsg")) $("keysMsg").textContent = "저장 실패: " + e.message; }
 };
 
 /* ---------- 전략 탭 ---------- */
@@ -9123,8 +9432,8 @@ function renderRuleMatches(r){
   }
   const cur = ($("prevCode") || {}).value || "";
   host.innerHTML = `<div class="pm-head">만족 ${items.length}종목 · 매수 ${items.filter(x => x.ok_buy).length} · 매도 ${items.filter(x => x.ok_sell).length}</div>` +
-    items.map(it => `<div class="pm-item${it.code === cur ? " on" : ""}" data-code="${esc(it.code)}" title="${esc(it.name)} ${esc(it.code)} — 누르면 이 종목 차트·타점으로 이동">
-      ${marketBadge(it.market)}<span class="nm">${esc(it.name)} <span class="cd">${esc(it.code)}</span></span>
+    items.map(it => `<div class="pm-item${it.code === cur ? " on" : ""}" data-code="${esc(it.code)}" title="${esc(it.name)} — 누르면 이 종목 차트·타점으로 이동">
+      ${marketBadge(it.market)}<span class="nm">${esc(it.name)}</span>
       <span class="px">${n(it.close)}</span>
       <span class="bp ${it.ok_buy ? "hit" : ""}">${it.ok_buy ? "매수 O" : "매수 X"}</span>
       <span class="sp ${it.ok_sell ? "hit" : ""}">${it.ok_sell ? "매도 O" : "매도 X"}</span>
@@ -9303,16 +9612,21 @@ function drawPrevChart(){
   });
   RULE._markerLabels = labelPos;
   g.fillStyle = "#627086"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
-  // v2.0.4 #847: 일봉·주봉·월봉 하단 축에 년도 포함 (분봉은 기존 HH:MM 유지)
+  // v2.0.4 #847: 일봉·주봉·월봉 하단 축에 년도 포함 · #898: 분봉=정시/30분 등 · 일/주/월봉=월초/분기초/연초 등 라운드 피겨
   const tfP = (r.tf || RULE.tf || "D");
   const fmtD = d => d.length >= 12 ? d.slice(8, 10) + ":" + d.slice(10, 12)
       : (tfP === "M" ? d.slice(0, 4) + "." + d.slice(4, 6) : d.slice(0, 4) + "." + d.slice(4, 6) + "." + d.slice(6, 8));
   const labWP = g.measureText(fmtD(bars[bars.length - 1].d)).width;
-  const step = Math.max(Math.max(1, Math.floor(bars.length / 7)), Math.ceil((labWP + 12) / Math.max(slot, 0.01)));
-  for (let i = bars.length - 1; i >= 0; i -= step){
-    const lx = X(i);
-    if (lx < PL + labWP / 2 + 1) break;
-    g.fillText(fmtD(bars[i].d), lx, H - 6);
+  const rrTicksP = rrAxisTicks(bars, tfP, X, PL, labWP, slot, W);
+  if (rrTicksP.length){
+    rrTicksP.forEach(t => g.fillText(t.text, t.x, H - 6));
+  } else {
+    const step = Math.max(Math.max(1, Math.floor(bars.length / 7)), Math.ceil((labWP + 12) / Math.max(slot, 0.01)));
+    for (let i = bars.length - 1; i >= 0; i -= step){
+      const lx = X(i);
+      if (lx < PL + labWP / 2 + 1) break;
+      g.fillText(fmtD(bars[i].d), lx, H - 6);
+    }
   }
   const h = RULE.hover;
   if (h != null && h >= vs && h < vs + N){
@@ -10424,9 +10738,13 @@ async function saveAuthPassword(role){
 })();
 
 /* ---------- 상태 폴링 ---------- */
+let __refreshSeq = 0;      // #919: 늙은 /api/state 응답이 최신 상태를 덮어써 실행 중 버튼(.on)을 끄지 않게 요청 번호로 거른다
 async function refresh(){
+  const __seq = ++__refreshSeq;
   try{
-    state = await api("/api/state?mode="+mode);
+    const __s = await api("/api/state?mode="+mode);
+    if (__seq !== __refreshSeq) return;      // 더 최신 요청이 이미 반영됨 — 이 응답은 버린다
+    state = __s;
     render(state);
     loadReturns();
     if (ORD.code && Date.now() - (OB.at||0) > 2500) loadOrderbook();   // v2.0.3: 호가창 2.5초 주기로 살아 움직임
@@ -10493,11 +10811,13 @@ function startModeFromTab(next){
       "<b>실전 계좌에서 자동매매를 시작합니다. 실제 자금이 주문됩니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전투자 키로 매수·매도 주문이 나갑니다. 계속하시겠습니까?</span>",
       "실전 시작", () => {
         (async () => {
+          const __prev = mode;
           try{
             await api("/api/control", {method:"POST", body:JSON.stringify({action:"select_real", confirm_real:true})});
             setModeQuiet("real");
-            await control("start_real", {confirm_real:true});
-          }catch(e){ toast(e.message, true); }
+            const r = await control("start_real", {confirm_real:true});
+            if (!r) setModeQuiet(__prev);
+          }catch(e){ toast(e.message, true); pushClientNotice(e.message); setModeQuiet(__prev); }
         })();
       });
     return;
@@ -10508,14 +10828,23 @@ function startModeFromTab(next){
       "시작", () => {
         const v = ($("liveConfirm")||{}).value || "";
         if (v.trim().toUpperCase() !== "LIVE"){ toast("'LIVE'를 정확히 입력해 주세요.", true); return false; }
-        (async () => { setModeQuiet("live"); await control("start_live", {confirm:"LIVE"}); })();
+        (async () => {
+          const __prev = mode;
+          setModeQuiet("live");
+          const r = await control("start_live", {confirm:"LIVE"});
+          if (!r) setModeQuiet(__prev);          // 시작 실패(키 미등록 등) → 모드·탭 원상 복구 + 이유는 상태바에 남김
+        })();
       },
       `<label style="display:block;color:#8b929b;font-size:12.5px;margin-bottom:6px">계속하려면 <b>LIVE</b>를 입력하세요</label>
        <input type="text" id="liveConfirm" placeholder="LIVE" autocomplete="off">`, "live");
     return;
   }
-  setModeQuiet("dry");
-  control("start_dry");
+  (async () => {
+    const __prev = mode;
+    setModeQuiet("dry");
+    const r = await control("start_dry");
+    if (!r) setModeQuiet(__prev);
+  })();
 }
 document.querySelectorAll("#tabs button").forEach(btn=>{
   btn.onclick = async () => {
@@ -10725,26 +11054,43 @@ applyLeftStratH(LEFT_STRAT_H);
 let KEYS_EDIT = {paper: null, real: null};
 let KEYS_RAW = {accounts: {}, token_cache: {}};
 function acctRowHtml(kind, a){
-  const meta = `${a.account || ""} · ${a.app_key || ""}`;
-  return `<div class="acct-row${a.active ? " on" : ""}" data-id="${esc(a.id)}">
-    <span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer">${esc(a.label || a.id)}</span>
-    <span class="meta">${esc(meta)}</span><span class="grow"></span>
-    ${a.active ? `<span class="cand-tag t1">사용 중</span>` : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}">사용</button>`}
-    <button class="btn ghost xs" data-act="edit" data-kind="${kind}" data-id="${esc(a.id)}">수정</button>
-    <button class="btn ghost xs" data-act="del" data-kind="${kind}" data-id="${esc(a.id)}" title="이 계좌를 삭제합니다">삭제</button>
-  </div>`;
+  // #910·#913: 표 한 줄 — 선택(체크박스) · 실행 구분(모의/실전) · 계좌 이름·계좌번호 · API 키(끝 4자리) · API 시크릿 키(끝 4자리) · 수정/삭제
+  const kindLabel = kind === "real" ? "실전" : "모의";
+  const activeTag = a.active ? ` <span class="cand-tag t1">사용 중</span>` : "";
+  return `<tr class="acct-tr${a.active ? " on" : ""}" data-id="${esc(a.id)}" data-kind="${kind}">
+    <td class="c-chk"><input type="checkbox" class="acct-en" data-kind="${kind}" data-id="${esc(a.id)}" ${a.enabled !== false ? "checked" : ""} title="선택(체크박스) — 체크하면 이 계좌를 적용(활성) 목록에 포함합니다"></td>
+    <td class="acct-kind">${kindLabel}</td>
+    <td class="acct-name"><span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer;font-weight:500;color:#dfe5ee">${esc(a.label || a.id)}</span>${activeTag} <span class="acct-acc">${esc(a.account || "")}</span></td>
+    <td class="acct-key" title="API 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_key || "미등록")}</td>
+    <td class="acct-secret" title="API 시크릿 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_secret || "미등록")}</td>
+    <td class="c-mgr">${a.active ? "" : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}">사용</button>`}<button class="btn ghost xs" data-act="edit" data-kind="${kind}" data-id="${esc(a.id)}">수정</button><button class="btn ghost xs" data-act="del" data-kind="${kind}" data-id="${esc(a.id)}" title="이 계좌를 삭제합니다">삭제</button></td>
+  </tr>`;
 }
 function paintAcctList(kind, info){
   const host = $(kind === "paper" ? "acctListPaper" : "acctListReal"); if (!host) return;
   const rows = (info || {}).accounts || [];
   if (!rows.length){
-    host.innerHTML = `<div class="acct-row"><span class="meta">아직 저장된 계좌가 없습니다 — 아래에 키를 넣고 [계좌 저장]을 누르세요.</span></div>`;
+    host.innerHTML = `<div class="acct-empty">아직 저장된 계좌가 없습니다 — 아래에 키를 넣고 [계좌 저장]을 누르세요.</div>`;
     return;
   }
-  host.innerHTML = rows.map(a => acctRowHtml(kind, a)).join("");
-  host.querySelectorAll("button[data-act], .acct-row .lbl").forEach(el => {
-    el.onclick = async () => {
-      const row = el.closest(".acct-row"); const kind2 = el.dataset.kind || kind; const id = el.dataset.id || (row && row.dataset.id);
+  host.innerHTML = `<table class="acct-table" id="acctTable${kind === "paper" ? "Paper" : "Real"}">
+    <thead><tr><th class="c-chk" title="선택(체크박스) — 체크한 계좌가 적용(활성)됩니다">선택</th><th>실행 구분</th><th>계좌 이름·계좌번호</th><th>API 키(끝 4자리)</th><th>API 시크릿 키(끝 4자리)</th><th class="c-mgr">수정 / 삭제</th></tr></thead>
+    <tbody>${rows.map(a => acctRowHtml(kind, a)).join("")}</tbody></table>`;
+  host.querySelectorAll("input.acct-en").forEach(cb => {
+    cb.onchange = async () => {
+      const kind2 = cb.dataset.kind || kind, id = cb.dataset.id;
+      try{
+        const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"set_enabled", kind:kind2, id, enabled: !!cb.checked})});
+        toast(r.message || "계좌 적용 여부를 저장했습니다.");
+        loadKeys(); refresh();
+      }catch(e){ cb.checked = !cb.checked; toast(e.message, true); }
+    };
+  });
+  host.querySelectorAll("button[data-act], .acct-table .lbl").forEach(el => {
+    el.onclick = async (ev) => {
+      if (ev && ev.target && ev.target.tagName === "INPUT") return;
+      const row = el.closest("tr.acct-tr") || el.closest(".acct-row");
+      const kind2 = el.dataset.kind || kind; const id = el.dataset.id || (row && row.dataset.id);
       const act = el.dataset.act || "edit";
       if (act === "use"){
         try{ const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"select_account", kind:kind2, id})});
@@ -12123,6 +12469,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 pass
             return self._json({"ok": True, "remain": remain, "keys": key_status(),
                                "message": "계좌를 삭제했습니다." + (f" 남은 계좌 {remain}개." if remain else "")})
+        if action in ("set_enabled", "toggle_enabled", "enable_account"):
+            kind = "real" if str(body.get("kind") or "").strip().lower() == "real" else "paper"
+            en = body.get("enabled", True)
+            if isinstance(en, str):
+                en = en.strip().lower() not in ("", "0", "false", "no", "off", "n")
+            if not hasattr(_kb, "set_account_enabled"):
+                return self._err("계좌 적용 저장 기능을 찾지 못했습니다.", 500)
+            try:
+                row = _kb.set_account_enabled(kind, body.get("id"), bool(en))
+            except ValueError as e:
+                return self._err(str(e), 404)
+            return self._json({"ok": True, "id": row.get("id"), "enabled": bool(row.get("enabled")),
+                               "keys": key_status(),
+                               "message": f"{'실전' if kind == 'real' else '모의'} 계좌 '{row.get('label')}' 적용을 "
+                                          f"{'체크' if row.get('enabled') else '해제'}했습니다."})
         if action == "save_account" and isinstance(body.get("account"), dict):
             inc = body["account"]
             kind = str(inc.get("kind") or body.get("kind") or "paper").strip().lower()
