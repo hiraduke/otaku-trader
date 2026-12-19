@@ -178,25 +178,34 @@ powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $r=
 if exist "%AREAFILE%" set /p WINAREA=<"%AREAFILE%"
 if exist "%AREAFILE%" del "%AREAFILE%" >nul 2>nul
 if defined WINAREA for /f "tokens=1,2,3,4" %%a in ("%WINAREA%") do set "WINOPT=--window-size=%%c,%%d --window-position=%%a,%%b"
-set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
-set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 set "CHROME64=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+set "CHROMELOC=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
+set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
+set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+rem #945: 브라우저 우선순위 Chrome(chrome.exe) → Edge(msedge.exe) → 기본 브라우저 (설치 경로·LOCALAPPDATA·PATH 확인)
 if defined WINOPT goto :open_fit
 rem (폴백) 작업 영역을 읽지 못했을 때만 최대화로 연다
-if exist "%EDGE86%" start "" "%EDGE86%" --start-maximized --app=%URL% & exit /b 0
-if exist "%EDGE64%" start "" "%EDGE64%" --start-maximized --app=%URL% & exit /b 0
-if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% & exit /b 0
-if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% & exit /b 0
+if exist "%CHROME64%" (start "" "%CHROME64%" --start-maximized --app=%URL% & exit /b 0)
+if exist "%CHROME86%" (start "" "%CHROME86%" --start-maximized --app=%URL% & exit /b 0)
+if exist "%CHROMELOC%" (start "" "%CHROMELOC%" --start-maximized --app=%URL% & exit /b 0)
+for /f "delims=" %%i in ('where chrome.exe 2^>nul') do (start "" "%%i" --start-maximized --app=%URL% & exit /b 0)
+if exist "%EDGE64%" (start "" "%EDGE64%" --start-maximized --app=%URL% & exit /b 0)
+if exist "%EDGE86%" (start "" "%EDGE86%" --start-maximized --app=%URL% & exit /b 0)
+for /f "delims=" %%i in ('where msedge.exe 2^>nul') do (start "" "%%i" --start-maximized --app=%URL% & exit /b 0)
 start "" %URL%
 exit /b 0
 
 :open_fit
-rem 작업 영역 크기·위치로 고정 (--start-maximized 미사용 → 창 상태 캐시·플래그 충돌 회피)
-if exist "%EDGE86%" start "" "%EDGE86%" --app=%URL% %WINOPT% & exit /b 0
-if exist "%EDGE64%" start "" "%EDGE64%" --app=%URL% %WINOPT% & exit /b 0
-if exist "%CHROME64%" start "" "%CHROME64%" --app=%URL% %WINOPT% & exit /b 0
-if exist "%CHROME86%" start "" "%CHROME86%" --app=%URL% %WINOPT% & exit /b 0
+rem 작업 영역 크기·위치로 고정 (--start-maximized 미사용 → 창 상태 캐시·플래그 충돌 회피) · #945 Chrome → Edge → 기본
+if exist "%CHROME64%" (start "" "%CHROME64%" --app=%URL% %WINOPT% & exit /b 0)
+if exist "%CHROME86%" (start "" "%CHROME86%" --app=%URL% %WINOPT% & exit /b 0)
+if exist "%CHROMELOC%" (start "" "%CHROMELOC%" --app=%URL% %WINOPT% & exit /b 0)
+for /f "delims=" %%i in ('where chrome.exe 2^>nul') do (start "" "%%i" --app=%URL% %WINOPT% & exit /b 0)
+if exist "%EDGE64%" (start "" "%EDGE64%" --app=%URL% %WINOPT% & exit /b 0)
+if exist "%EDGE86%" (start "" "%EDGE86%" --app=%URL% %WINOPT% & exit /b 0)
+for /f "delims=" %%i in ('where msedge.exe 2^>nul') do (start "" "%%i" --app=%URL% %WINOPT% & exit /b 0)
 start "" %URL%
 exit /b 0
+
 

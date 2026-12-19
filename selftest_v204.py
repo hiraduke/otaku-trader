@@ -325,10 +325,17 @@ def t_version_files():
     check("open_dashboard.bat — pythonw 우선 · --no-console · 콘솔 창 숨김",
           "pythonw" in oc and "--no-console" in oc and "--no-browser" in oc, "")
     check("open_dashboard.bat — 전용 앱 창 모드(--app)", "--app=%URL%" in oc and "msedge" in oc)
-    check("open_dashboard.bat — 앱 창 최대화(--start-maximized) · Edge/Chrome 모두 적용 · CRLF 유지",
-          oc.count("--start-maximized --app=%URL%") == 4
+    check("open_dashboard.bat — 앱 창 최대화(--start-maximized) · Chrome 3경로+PATH·Edge 2경로+PATH 모두 적용 · CRLF 유지",
+          oc.count("--start-maximized --app=%URL%") == 7
           and all(k in oc for k in ("msedge", "chrome.exe"))
           and "\r\n" in oc and oc.count("\n") == oc.count("\r\n"), "")
+    _fit = oc[oc.find(":open_fit"):]
+    check("#945 open_dashboard.bat — 브라우저 우선순위 Chrome(chrome.exe) → Edge(msedge.exe) → 기본 브라우저 (LOCALAPPDATA·PATH 확인)",
+          oc.index("chrome.exe") < oc.index("msedge.exe")
+          and "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe" in oc
+          and "where chrome.exe" in oc and "where msedge.exe" in oc
+          and _fit.index("chrome.exe") < _fit.index("msedge.exe")
+          and 'start "" %URL%' in _fit, "")
     check("open_dashboard.bat — 예전 pause/콘솔 유지 제거", "\npause" not in oc.lower()
           and "%PY% web_dashboard.py" not in oc)
     # --- 서버 종료 버튼·API
@@ -869,6 +876,9 @@ def t_ui():
         lg = pg.evaluate("""(() => {
             const raw = [
               "[2026-12-19 17:49:55] ========================================================================",
+              "[2026-12-19 17:49:54] ==",
+              "[2026-12-19 17:49:54] ===",
+              "==",
               "[2026-12-19 17:49:55] 한투 모의투자 봇 v2.0.4 · 모드 live-paper · 2026-12-19 17:49",
               "[2026-12-19 17:49:55] 2026-12-19 는 주말/휴장일입니다. (테스트는 --force)",
               "[2026-12-19 17:50:43] ========================================================================",
@@ -898,12 +908,13 @@ def t_ui():
                          wlSize: wlEl ? getComputedStyle(wlEl).fontSize : "", wlRootSize: wlRoot ? getComputedStyle(wlRoot).fontSize : "",
                          rowWeight: rcs ? rcs.fontWeight : "",
                          boldInLog: [...box.querySelectorAll(".tl-row b, .tl-row strong, .tl-row .badge")].map(e => getComputedStyle(e).fontWeight),
-                         sepLeft: txt.filter(t => /={3,}|-{3,}|─{3,}/.test(t)).length};
+                         sepLeft: txt.filter(t => /={2,}|-{2,}|─{2,}/.test(t)).length,
+                         sepBodies: cl.map(x => x.body).filter(b => /^[\\s=\\-─━_~*·]+$/.test(b)).length};
             state = orig; renderLogs(orig);
             return out;
         })()""")
         check("#923 로그 표시 — 구분선(====·----) 제거 · 반복 주말/휴장일 문구 한 줄 요약(×N)",
-              lg["n"] <= 5 and lg["sepLeft"] == 0
+              lg["n"] <= 5 and lg["sepLeft"] == 0 and lg["sepBodies"] == 0
               and sum(1 for b in lg["bodies"] if "주말·휴장일" in b) == 1
               and any("주말·휴장일" in b for b in lg["bodies"])
               and max(lg["repeats"]) >= 3 and any("(×" in r for r in lg["rows"]),
@@ -935,6 +946,18 @@ def t_ui():
                     on, txt}; })()""")
         check("17번 실행 중 모드 전환 → 안내 팝업(다른 모드는 멈추지 않는다)",
               sw["wrapped"] and sw["on"] and "멈추지 않고" in sw["txt"] and "모의 매매" in sw["txt"], str(sw)[:140])
+
+        # --- #930 모의 매매 LIVE 입력 확인 모달 제거 · 실전 확인 팝업/게이트는 그대로
+        lv = pg.evaluate("""(() => ({
+            tabSrc: String(startModeFromTab), startSrc: String(document.getElementById('btnStart').onclick)
+        }))()""")
+        check("#930 모의 매매 클릭/시작 — LIVE 입력 확인 모달 없이 바로 start_live(confirm:'LIVE') 호출",
+              "liveConfirm" not in lv["tabSrc"] and "liveConfirm" not in lv["startSrc"]
+              and "ask(\"모의 매매 시작\"" not in lv["tabSrc"] and "ask(\"모의 매매 시작\"" not in lv["startSrc"]
+              and 'confirm:"LIVE"' in lv["tabSrc"] and 'confirm:"LIVE"' in lv["startSrc"], str(lv)[:160])
+        check("#930 실전 확인 팝업·confirm_real 게이트는 그대로 유지",
+              "confirmReal(" in lv["tabSrc"] and "confirm_real:true" in lv["tabSrc"]
+              and "confirmReal(" in lv["startSrc"] and "confirm_real:true" in lv["startSrc"])
 
         # --- 9번 확정 구조: 1줄 OTAKU TRADER 워드마크 · 2줄 MARKET TERMINAL · v2.0.4 (우측 배지 박스 제거)
         hdr = pg.evaluate("""(() => {
@@ -1274,7 +1297,7 @@ def t_ui():
         pv9 = _prev()
         check("#866 타점차트 일봉 복귀 후에도 차트 정상 렌더", _prev_ok(pv9), str(pv9)[:150])
         # 조건식 탭 이탈 → 복귀(다시 선택) 후에도 차트 유지
-        pg.evaluate("showPageSub('strategy','structure')"); time.sleep(0.4)
+        pg.evaluate("showPageSub('strategy','strat')"); time.sleep(0.4)
         pg.evaluate("showPageSub('strategy','rule')"); time.sleep(0.6)
         pv10 = _prev()
         check("#866 타점차트 탭 이탈 → 복귀 후에도 차트 정상 렌더", _prev_ok(pv10), str(pv10)[:150])
@@ -1412,6 +1435,67 @@ def t_ui():
         # --- 13번 경계선 드래그 · leftStratH 저장
         sp = pg.evaluate("(() => { const s=document.getElementById('leftSplitter'); const b=document.getElementById('stratBox'); const sr=s.getBoundingClientRect(), br=b.getBoundingClientRect(); return {sx:sr.x+sr.width/2, sy:sr.y+sr.height/2, bh:br.height, vis: getComputedStyle(s).display}; })()")
         check("13번 관심종목 ↔ 전략 경계선 표시(와이드)", sp["vis"] != "none" and sp["bh"] > 50, str(sp))
+        # --- #935·#936 매수·매도 전략 아래 [탭 설정] 잘림 없음 · 톱니 아이콘 + 가로 텍스트
+        gear = pg.evaluate("""(() => {
+            const m = document.getElementById('btnGroupManage'), b = document.getElementById('stratBox'), t = document.getElementById('stratVtabs');
+            if (!m || !b || !t) return null;
+            const mr = m.getBoundingClientRect(), br = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
+            const svg = m.querySelector('svg'), sp = m.querySelector('span');
+            const cs = getComputedStyle(m), sr = sp ? sp.getBoundingClientRect() : null;
+            return {txt: m.innerText.trim(), svg: !!svg, svgW: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+                    gapBottom: Math.round(br.bottom - mr.bottom), fits: mr.left >= tr.left - 1 && mr.right <= tr.right + 1,
+                    display: cs.display, ws: cs.whiteSpace, fs: cs.fontSize,
+                    hLine: !!sr && Math.abs((sr.top + sr.height / 2) - (mr.top + mr.height / 2)) < 4,
+                    stroke: svg ? svg.getAttribute('stroke') : ''};
+        })()""")
+        check("#935·#936 [탭 설정] 버튼이 아래쪽 여백으로 잘리지 않고 보임(톱니 SVG+가로 텍스트)",
+              bool(gear) and gear["txt"] == "탭 설정" and gear["svg"] and gear["svgW"] >= 9
+              and gear["gapBottom"] >= 4 and gear["fits"] and gear["ws"] == "nowrap"
+              and gear["display"] in ("flex", "inline-flex") and gear["hLine"] and gear["stroke"] == "currentColor", str(gear))
+        # --- #938·#939·#940·#941 전략 편집 탭 삭제 · ⚙ 탭 설정 작은 팝업 · 그룹 클릭=전환 / ✎=이름 변경
+        pg.click("#btnGroupManage"); time.sleep(0.5)
+        pop = pg.evaluate("""(() => {
+            const m = document.getElementById('tabSettingsMask'), p = document.getElementById('structurePanel');
+            const c = m.querySelector('.tabset-modal');
+            const mr = c.getBoundingClientRect(), pr = p ? p.getBoundingClientRect() : null;
+            const nav = [...document.querySelectorAll('#strategySubtabs button')].map(b => b.textContent.trim());
+            return {on: m.classList.contains('on'), w: Math.round(mr.width), h: Math.round(mr.height),
+                    pVis: !!(p && pr && pr.height > 80 && pr.width > 300),
+                    nav, title: document.getElementById('tabSettingsTitle').innerText.trim(), page,
+                    close: !!document.getElementById('btnCloseStructure')};
+        })()""")
+        check("#938 전략 편집 탭 삭제 · #939 ⚙ 탭 설정 → 작은 팝업(모달)으로 열림(전체 화면 이동 없음)",
+              "전략 편집" not in pop["nav"] and pop["on"] and pop["pVis"] and pop["close"]
+              and 600 <= pop["w"] <= 1100 and pop["h"] <= 940 and "탭 설정" in pop["title"] and pop["page"] == "main",
+              str(pop)[:180])
+        rows_all = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
+        pg.click('#structGroupList [data-gfilter="scalp"] .struct-glabel'); time.sleep(0.3)
+        f1 = pg.evaluate("""(() => ({n: document.querySelectorAll('#structStratList .struct-srow').length,
+            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length,
+            active: (document.activeElement || {}).tagName || '',
+            on: (document.querySelector('#structGroupList .struct-grow.on[data-gfilter]') || {dataset:{}}).dataset.gfilter}))()""")
+        check("#940·#944 그룹 이름 글자 단일 클릭 → 이름 수정/입력칸 모드 없이 그 그룹만 즉시 필터(행 전체 클릭 동작)",
+              f1["n"] < rows_all and f1["n"] >= 1 and f1["on"] == "scalp" and f1["inp"] == 0 and f1["active"] != "INPUT", str(f1))
+        pg.click('#structGroupList [data-gfilter="all"]'); time.sleep(0.3)
+        f1b = pg.evaluate("""(() => ({n: document.querySelectorAll('#structStratList .struct-srow').length,
+            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length,
+            active: (document.activeElement || {}).tagName || ''}))()""")
+        check("#944 [전체] 행 단일 클릭 → 전체 전략 전환만(입력칸·밑줄 편집 모드 없음)",
+              f1b["n"] == rows_all and f1b["inp"] == 0 and f1b["active"] != "INPUT", str(f1b))
+        pg.click('#structGroupList [data-gfilter="scalp"] .struct-glabel'); time.sleep(0.3)
+        pg.click('#structGroupList [data-gedit="scalp"]'); time.sleep(0.3)
+        ed = pg.evaluate("""(() => { const i=document.querySelector('#structGroupList input[data-glabel="scalp"]'); const s=i?getComputedStyle(i):null;
+            return {present: !!i, minW: s?s.minWidth:null, flex: s?s.flexGrow:null, n: document.querySelectorAll('#structStratList .struct-srow').length}; })()""")
+        check("#941 이름 변경은 분리된 ✎ 버튼 — 편집 입력칸 등장(필터 유지 · min-width:0 · flex:1)",
+              ed["present"] and ed["minW"] == "0px" and ed["flex"] in ("1", "1 1 0%") and ed["n"] == f1["n"], str(ed))
+        pg.fill('#structGroupList input[data-glabel="scalp"]', "단타X")
+        pg.press('#structGroupList input[data-glabel="scalp"]', "Enter"); time.sleep(0.3)
+        renamed = pg.evaluate("""(() => ({labels: [...document.querySelectorAll('#structGroupList .struct-glabel')].map(e=>e.textContent.trim()),
+            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length}))()""")
+        check("#941 ✎ 편집 입력칸에서 이름 변경(Enter) → 그룹 이름 갱신", "단타X" in renamed["labels"] and renamed["inp"] == 0, str(renamed))
+        pg.click("#btnCloseStructure"); time.sleep(0.3)
+        check("#939 탭 설정 팝업 [닫기] → 팝업 닫힘(페이지 유지)",
+              pg.evaluate("!document.getElementById('tabSettingsMask').classList.contains('on') && page === 'main'"))
         pg.mouse.move(sp["sx"], sp["sy"])
         pg.mouse.down()
         pg.mouse.move(sp["sx"], sp["sy"] - 80, steps=8)
@@ -1439,10 +1523,12 @@ def t_ui():
         # --- 상단 [비교] 탭 → 비교 화면 · 다시 계좌 탭 누르면 계좌 화면
         pg.click('#tabs button[data-mode="compare"]')
         time.sleep(2.0)
-        cmp_top = pg.evaluate("({uiCompare, rs: RET.strategy, on: [...document.querySelectorAll('#tabs button.on')].map(b=>b.dataset.mode), txt: document.getElementById('retCompare').innerText})")
+        cmp_top = pg.evaluate("({uiCompare, rs: RET.strategy, on: [...document.querySelectorAll('#tabs button.on')].map(b=>b.dataset.mode), txt: document.getElementById('retCompare').innerText, toast: document.getElementById('toast').textContent, toastOn: document.getElementById('toast').classList.contains('on')})")
         check("상단 [비교] 탭 → uiCompare · 가상/모의/실전 병렬 비교 표 표시",
               cmp_top["uiCompare"] is True and cmp_top["rs"] == "compare" and cmp_top["on"] == ["compare"]
               and all(k in cmp_top["txt"] for k in ("가상 연습", "모의 매매", "실전 매매")), str(cmp_top)[:120])
+        check("#930 비교 화면 열기 시 하단 토스트 안내 문구(가상 연습·모의·실전 비교 화면입니다) 없음",
+              not (cmp_top["toastOn"] and "가상 연습" in cmp_top["toast"]), str(cmp_top["toast"])[:100])
         pg.click('#tabs button[data-mode="dry"]')
         time.sleep(1.0)
         check("계좌 탭을 누르면 비교 화면에서 계좌 화면으로 복귀", pg.evaluate("uiCompare") is False
@@ -1455,6 +1541,12 @@ def t_ui():
         check("18번 [비교] → 가상 연습·모의 매매·실전 매매 병렬 비교 표",
               all(k in cmp_txt for k in ("가상 연습", "모의 매매", "실전 매매", "수익률", "승률", "실현손익")), cmp_txt[:140])
         check("18번 비교 — 시작 자본·수수료 기준 통일 안내", "시작 자본" in cmp_txt and "수수료" in cmp_txt)
+        check("#930 비교 화면 하단 '가상 연습·모의·실전...' 안내 문구 제거",
+              "가상 연습·모의·실전 모두 같은" not in cmp_txt and "비교합니다" not in cmp_txt, cmp_txt[-160:])
+        cmp_top_txt = pg.evaluate("document.getElementById('retSum').innerText + ' ' + document.getElementById('retLegend').innerText")
+        check("#932 비교 화면 위쪽 안내 문구 제거 — '수익률 곡선을 나란히 비교'·'가상 · 모의 · 실전 비교' 없음",
+              "곡선을 나란히 비교" not in cmp_top_txt and "가상 · 모의 · 실전 비교" not in cmp_top_txt
+              and all(k in cmp_top_txt for k in ("가상 연습", "모의 매매", "실전 매매")), cmp_top_txt[:120])
         pg.click('#retStrategy button[data-rs="all"]')
         time.sleep(1.0)
 
@@ -1796,9 +1888,9 @@ def t_autoupdate(dash_pid=None):
     # --- open_dashboard.bat / 업데이트_및_실행.bat 정적 검사
     ob = open(os.path.join(HERE, "open_dashboard.bat"), "rb").read()
     oc = ob.decode("utf-8")
-    check("open_dashboard.bat — CRLF · BOM 없음 · --start-maximized --app=%URL% 4곳 유지",
+    check("open_dashboard.bat — CRLF · BOM 없음 · --start-maximized --app=%URL% 7곳 유지",
           not ob.startswith(b"\xef\xbb\xbf") and ob.count(b"\n") == ob.count(b"\r\n")
-          and oc.count("--start-maximized --app=%URL%") == 4 and "msedge" in oc and "chrome.exe" in oc)
+          and oc.count("--start-maximized --app=%URL%") == 7 and "msedge" in oc and "chrome.exe" in oc)
     check("open_dashboard.bat — 항상 GitHub 점검(dashboard_updater --check/--apply) · 임시 인계(trampoline)로 자기 자신도 갱신 · 업데이터도 임시 사본으로 실행",
           "dashboard_updater.py" in oc and "--check --port" in oc and "--apply --port" in oc
           and "OTAKU_HANDOFF" in oc and 'start "" /b' in oc and "otaku_open_" in oc
@@ -2268,7 +2360,7 @@ def t_preserve_backup():
           "WorkingArea" in ob and ":open_fit" in ob
           and "--window-size=%%c,%%d --window-position=%%a,%%b" in ob
           and fit_launch and all("--start-maximized" not in ln for ln in fit_launch)
-          and "--app=%URL% %WINOPT%" in ob and ob.count("--start-maximized --app=%URL%") == 4)
+          and "--app=%URL% %WINOPT%" in ob and ob.count("--start-maximized --app=%URL%") == 7)
     no_direct = [ln.strip() for ln in upc.splitlines()
                  if not ln.strip().lower().startswith("rem")
                  and ("msedge" in ln or "chrome.exe" in ln or "--app=" in ln or "--window-size" in ln)]

@@ -4567,6 +4567,7 @@ tr.blocked td{color:#c8b0b8}
 .group-tabs button{border:1px solid var(--line2);border-radius:4px;background:var(--panel2);padding:3px 10px;margin-right:4px;font-size:12px;cursor:pointer;color:var(--muted)}
 .group-tabs button.on{background:#202a24;color:#e6efe8;border-color:#3a4a3f}
 .group-tabs #btnStructOpen{margin-left:auto;background:transparent}
+.group-tabs #btnStructOpen svg{width:11px;height:11px;vertical-align:-1px;margin-right:3px}
 .strat-cols{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start;min-height:0}
 @media (max-width:1200px){.strat-cols{grid-template-columns:1fr}}
 .strat-col{display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -4697,7 +4698,7 @@ tr.blocked td{color:#c8b0b8}
 /* ================= v2: 왼쪽 하단 전략 그룹 세로 탭 · 카드 편집/이동/복제 ================= */
 /* 폴더 탭 — 선택한 그룹 탭이 오른쪽 전략 공간을 품고 한 장으로 이어져 보이는 구조 */
 .strat-body-wrap{position:relative;display:flex;gap:0;flex:1;min-height:0;min-width:0;background:#0c1116}
-.strat-vtabs{display:flex;flex-direction:column;gap:3px;padding:0 0 0 2px;flex:0 0 56px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;position:relative;z-index:3;scrollbar-width:none}
+.strat-vtabs{display:flex;flex-direction:column;gap:3px;padding:0 0 7px 2px;flex:0 0 56px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;position:relative;z-index:3;scrollbar-width:none}
 .strat-vtabs::-webkit-scrollbar{width:0;height:0}
 .strat-vtab{position:relative;display:flex;align-items:center;justify-content:center;min-height:34px;padding:3px 3px 3px 7px;margin-right:-1px;border:1px solid rgba(255,255,255,.06);border-right:0;border-radius:5px 0 0 5px;
   background:#0f141a;color:#8b94a1;font-size:10.5px;font-weight:500;cursor:pointer;line-height:1.2;letter-spacing:0;white-space:normal;word-break:keep-all;text-align:center;
@@ -4720,7 +4721,8 @@ tr.blocked td{color:#c8b0b8}
 .strat-vadd{width:22px;height:20px;border:1px dashed var(--line2);border-radius:3px;background:transparent;color:var(--muted);font-size:12px;line-height:1;cursor:pointer;padding:0;flex:0 0 auto}
 .strat-vadd:hover{color:#fff;border-color:#43566d}
 .strat-vbottom{margin-top:auto;display:flex;flex-direction:column;gap:2px;align-items:center;padding:3px 0 1px;flex:0 0 auto}
-.strat-vmng{width:22px;height:20px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:var(--muted);font-size:10px;line-height:1;padding:0;cursor:pointer;flex:0 0 auto}
+.strat-vmng{width:52px;height:20px;display:inline-flex;align-items:center;justify-content:center;gap:2px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:var(--muted);font-size:9.5px;line-height:1;padding:0 2px;cursor:pointer;flex:0 0 auto;white-space:nowrap}
+.strat-vmng svg{display:block;width:11px;height:11px;flex:0 0 auto}
 .strat-vmng:hover{color:#fff;border-color:#43566d}
 /* 오른쪽 전략 공간 — 탭이 품는 패널 (탭 쪽은 테두리 없이 탭과 이어짐) */
 .strat-sum{position:relative;z-index:1;flex:1;min-height:0;overflow-y:auto;padding:4px 5px 5px 7px;display:flex;flex-direction:column;gap:5px;overscroll-behavior:contain;background:#161e19;border:1px solid #2e3d31;border-radius:0 5px 5px 0}
@@ -4807,8 +4809,14 @@ tr.blocked td{color:#c8b0b8}
 .rule-join1.or{color:#f0d9a8;border-color:#5a4a22;background:#221d12}
 .rule-join2.first{opacity:.35}
 
-/* ================= v2.0.2: 전략 구조 편집 (팝업 없이 한 화면) ================= */
-#page-strategy>.panel#structurePanel{flex:1 1 auto}
+/* ================= v2.0.2: 전략 구조 편집 (#938·#939: ⚙ 탭 설정 작은 팝업) ================= */
+.mask.tabset-mask{z-index:55}
+.modal.tabset-modal{max-width:1040px;width:min(1040px,94vw);max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.tabset-modal .tabset-head{border-radius:6px 6px 0 0;flex:0 0 auto}
+#structurePanel{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden}
+.tabset-modal .struct-body{overflow:auto;min-height:0;flex:1 1 auto;padding:10px 12px 14px;align-items:start}
+.tabset-modal #structurePanel input{margin-bottom:0;width:auto}
+.tabset-modal #structurePanel .struct-srow input.nm{width:100%}
 .struct-body{display:grid;grid-template-columns:250px minmax(0,1fr);gap:10px;align-items:start;padding:8px 10px}
 @media (max-width:1200px){.struct-body{grid-template-columns:1fr}}
 .struct-col{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -4824,6 +4832,11 @@ tr.blocked td{color:#c8b0b8}
 .struct-grow.drop-here{border-color:#9db2c8}
 .struct-grow input{flex:1;min-width:0;background:transparent;border:0;border-bottom:1px solid transparent;padding:2px 1px;font-size:12px}
 .struct-grow input:focus{border-bottom-color:var(--accent);background:#0f1318}
+/* #940·#941: 그룹 탐 전체 클릭 = 그룹 전환 · 이름 변경은 ✎ 버튼으로 분리 */
+.struct-grow .struct-glabel{flex:1;min-width:0;font-size:12px;color:#dbe3ec;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 1px;user-select:none}
+.struct-grow .gedit{border:1px solid var(--line2);background:#0f1318;color:var(--muted);border-radius:3px;font-size:11px;line-height:1;padding:2px 5px;cursor:pointer;flex:0 0 auto}
+.struct-grow .gedit:hover{color:#fff;border-color:#43566d}
+.struct-grow .del{border:1px solid #4e2a31;background:#241a1d;color:#d4909c;border-radius:3px;font-size:11px;padding:2px 6px;cursor:pointer;flex:0 0 auto}
 .struct-grow .gbadge{font-size:11px;color:var(--dim);white-space:nowrap}
 .struct-grip{color:#5f6875;font-size:11px;letter-spacing:-1px;user-select:none}
 .struct-srow{display:grid;grid-template-columns:16px minmax(110px,max-content) max-content max-content max-content;grid-column:1/-1;gap:0 7px;align-items:center;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:4px 7px;cursor:grab;justify-content:start;max-width:100%}
@@ -4863,7 +4876,7 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
 .fine,.hint,.chart-legend,.ret-legend,.ind-bar,.ind-legend,.prev-hover,.ch-info .hint,.strat-hint,
 .list-head span,.ret-list-head span,.cstat i{font-size:11px}
 /* 아주 작은 배지/카운트는 보조 정보로만 11px */
-.sc-en,.sc-ctl button,.cnt,.subtabs button .cnt,.strat-vadd,.strat-vmng,.ws-chip,.pill,.clock{font-size:11px}
+.sc-en,.sc-ctl button,.cnt,.subtabs button .cnt,.strat-vadd,.ws-chip,.pill,.clock{font-size:11px}
 .strat-sec-h .st-t{overflow:hidden;text-overflow:ellipsis}
 
 /* ================= v2.0.3: 전 페이지 간격 표준화 · 고정 헤더 · 조건행 가독성 ================= */
@@ -5404,7 +5417,6 @@ button:disabled{cursor:not-allowed}
   <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
     <button data-sub="rule" class="on" title="조건식 빌더 · 타점 차트">조건식 빌더 · 타점 차트</button>
     <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
-    <button data-sub="structure" title="그룹·전략 편집 — 한 화면에서 일괄 처리">전략 편집</button>
   </div>
   <section class="panel rule-panel" id="rulePanel">
     <div class="panel-head">
@@ -5474,38 +5486,6 @@ button:disabled{cursor:not-allowed}
           <div class="ox-col sell"><div class="ox-h">매도 조건 <span id="oxSellH"></span></div><div id="oxSell" class="ox-list"></div></div>
         </div>
         <div class="prev-legend" id="prevLegend"></div>
-      </div>
-    </div>
-  </section>
-  <section class="panel" id="structurePanel" hidden>
-    <div class="panel-head">
-      <h2>전략 편집 <span class="sub">그룹과 전략을 이 한 화면에서 추가·이름 변경·삭제·순서 이동</span></h2>
-      <span class="grow"></span>
-      <span class="msg rule-msg" id="structMsg"></span>
-      <button class="btn primary xs" id="btnSaveStructure">저장</button>
-      <button class="btn ghost xs" id="btnReloadStructure">되돌리기</button>
-    </div>
-    <div class="body struct-body">
-      <div class="struct-col struct-groups">
-        <div class="struct-h">그룹 탭 <span class="sub">마우스로 끌어 올리고 내리면 순서가 바뀝니다</span></div>
-        <div class="struct-group-list" id="structGroupList"></div>
-        <div class="struct-addrow">
-          <input type="text" id="newGroupLabel" placeholder="새 그룹 이름 (예: 중장기)" maxlength="12">
-          <button class="btn xs" id="btnStructAddGroup">+ 그룹 추가</button>
-        </div>
-        <div class="struct-note">그룹을 지우면 그 안의 전략도 함께 지워집니다. 그룹은 최소 1개는 남깁니다.</div>
-      </div>
-      <div class="struct-col struct-strats">
-        <div class="struct-h">전략 <span class="sub">행을 끌어 순서 이동 · 그룹과 구분은 펼친 버튼으로 바로 선택</span></div>
-        <div class="struct-strat-list" id="structStratList"></div>
-        <div class="struct-addrow wrap">
-          <input type="text" id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="30">
-          <div class="seg mini" id="newStratSide"><button data-side="buy" class="on">매수</button><button data-side="sell">매도</button></div>
-          <div class="seg mini" id="newStratMode"><button data-mode="empty" class="on">빈 전략</button><button data-mode="copy">기존 복제</button></div>
-          <select id="newStratCopyFrom" title="복제할 기존 전략" hidden></select>
-          <button class="btn primary xs" id="btnStructAddStrat">+ 전략 추가</button>
-        </div>
-        <div class="struct-note">빈 전략은 매수·매도 조건만 새로 시작합니다 (숫자는 기본값). 구조를 저장한 뒤 [자금·호가·재매수·멀티 설정]에서 세부 값을 채우세요.</div>
       </div>
     </div>
   </section>
@@ -5758,6 +5738,44 @@ button:disabled{cursor:not-allowed}
   <button class="btn ghost xs" id="btnServerStop" title="대시보드 서버를 안전하게 종료합니다 (봇은 계속 돕니다)">서버 종료</button>
 </footer>
 
+<div class="mask tabset-mask" id="tabSettingsMask" aria-hidden="true">
+  <div class="modal tabset-modal" role="dialog" aria-modal="true" aria-labelledby="tabSettingsTitle">
+    <div class="panel-head tabset-head">
+      <h2 id="tabSettingsTitle">⚙ 탭 설정 <span class="sub">그룹·전략 편집 — 그룹 탭을 누르면 오른쪽 전략이 그 그룹으로 바뀝니다</span></h2>
+      <span class="grow"></span>
+      <span class="msg rule-msg" id="structMsg"></span>
+      <button class="btn primary xs" id="btnSaveStructure">저장</button>
+      <button class="btn ghost xs" id="btnReloadStructure">되돌리기</button>
+      <button class="btn ghost xs" id="btnCloseStructure" title="탭 설정 닫기 (Esc) — 저장하지 않은 바뀜은 버려집니다">닫기</button>
+    </div>
+    <section id="structurePanel">
+      <div class="body struct-body">
+        <div class="struct-col struct-groups">
+          <div class="struct-h">그룹 탭 <span class="sub">클릭: 그 그룹만 보기 · ✎: 이름 변경 · 끌어서 순서 이동</span></div>
+          <div class="struct-group-list" id="structGroupList"></div>
+          <div class="struct-addrow">
+            <input type="text" id="newGroupLabel" placeholder="새 그룹 이름 (예: 중장기)" maxlength="12">
+            <button class="btn xs" id="btnStructAddGroup">+ 그룹 추가</button>
+          </div>
+          <div class="struct-note">그룹을 지우면 그 안의 전략도 함께 지워집니다. 그룹은 최소 1개는 남깁니다.</div>
+        </div>
+        <div class="struct-col struct-strats">
+          <div class="struct-h">전략 <span class="sub">행을 끌어 순서 이동 · 그룹과 구분은 펼친 버튼으로 바로 선택</span></div>
+          <div class="struct-strat-list" id="structStratList"></div>
+          <div class="struct-addrow wrap">
+            <input type="text" id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="30">
+            <div class="seg mini" id="newStratSide"><button data-side="buy" class="on">매수</button><button data-side="sell">매도</button></div>
+            <div class="seg mini" id="newStratMode"><button data-mode="empty" class="on">빈 전략</button><button data-mode="copy">기존 복제</button></div>
+            <select id="newStratCopyFrom" title="복제할 기존 전략" hidden></select>
+            <button class="btn primary xs" id="btnStructAddStrat">+ 전략 추가</button>
+          </div>
+          <div class="struct-note">빈 전략은 매수·매도 조건만 새로 시작합니다 (숫자는 기본값). 구조를 저장한 뒤 [자금·호가·재매수·멀티 설정]에서 세부 값을 채우세요.</div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
 <div class="mask" id="mask">
   <div class="modal">
     <h3 id="mTitle">확인</h3>
@@ -5791,6 +5809,8 @@ const MODES = {
   live:{label:"모의 매매",desc:"모의계좌 실제 주문",badge:"모의 매매",badgeCls:"paper"},
   real:{label:"실전 매매",desc:"실전계좌 실제 주문 (실제 자금)",badge:"실전 매매",badgeCls:"real"}
 };
+/* #936·#938: ⚙ 톱니 아이콘 (인라인 SVG · 기존 다크 UI 색상 currentColor) */
+const GEAR_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`;
 let mode = localStorage.getItem("kisDashMode") || "dry";
 let uiCompare = false;      // v2.0.4: 상단 [비교] 탭 — 가상·모의·실전 비교 화면 표시 중
 if (!MODES[mode]) mode = "dry";
@@ -6092,7 +6112,7 @@ function renderStrategyTabs(){
   }).join("") +
     `<div class="strat-vbottom">` +
       `<button class="strat-vadd" id="btnAddGroup" title="새 그룹 탭 추가 (예: 중장기)">+</button>` +
-      `<button class="strat-vmng" id="btnGroupManage" title="전략 편집 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">편집</button>` +
+      `<button class="strat-vmng" id="btnGroupManage" title="탭 설정 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">${GEAR_SVG}<span>탭 설정</span></button>` +
     `</div>`;
   host.querySelectorAll(".strat-vtab").forEach(b => {
     b.onclick = () => {
@@ -6171,7 +6191,7 @@ function renderStrategySummary(s){
     return `<div class="strat-sec ${side}">` +
       `<div class="strat-sec-h"><span class="st-t">${title}</span></div>` +
       (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("")
-                   : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — 오른쪽 [편집]에서 추가하세요.</div>`) +
+                   : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — 오른쪽 [탭 설정]에서 추가하세요.</div>`) +
       `</div>`;
   };
   host.innerHTML = block("buy") + block("sell") +
@@ -6204,7 +6224,7 @@ function renderStrategySummary(s){
       const from = arr.findIndex(x => x.id === GDRAG.id), to = arr.findIndex(x => x.id === card.dataset.sid);
       if (from < 0 || to < 0) return;
       const a = arr[from];
-      if (stratGroupOf(a) !== stratGroupOf(arr[to]) || stratSideOf(a) !== stratSideOf(arr[to])){ toast("같은 그룹·같은 구분 안에서만 옮길 수 있습니다 — 다른 그룹으로는 [편집]에서 옮기세요.", true); return; }
+      if (stratGroupOf(a) !== stratGroupOf(arr[to]) || stratSideOf(a) !== stratSideOf(arr[to])){ toast("같은 그룹·같은 구분 안에서만 옮길 수 있습니다 — 다른 그룹으로는 [탭 설정]에서 옮기세요.", true); return; }
       const [mv] = arr.splice(from, 1);
       arr.splice(to, 0, mv);
       GDRAG.id = null;
@@ -6310,22 +6330,28 @@ function addGroupTab(){
 }
 function openGroupManage(){ structOpen(); }
 
-/* ---------- 전략 편집 — 그룹·전략을 팝업 없이 한 화면에서 ---------- */
-let structDraft = null, structFocus = null;
+/* ---------- #938·#939: ⚙ 탭 설정 — 전략 편집을 작은 팝업(모달)으로 ---------- */
+let structDraft = null, structFocus = null, structEditGroup = null;
 const STRUCT_DRAG = {kind: "", id: null, to: ""};
 function structOpen(focusId, opts){
   structDraft = {groups: stratGroups().map(g => ({id: g.id, label: g.label})),
                  list: strategiesPayload(), side: ((opts && opts.side) || "buy"),
                  mode: "empty", copyFrom: "", filter: (opts && opts.filter) || "all"};
   structFocus = focusId || null;
-  showPage("strategy");
-  showPageSub("strategy", "structure");
+  structEditGroup = null;
+  const mask = $("tabSettingsMask");
+  if (mask){ mask.classList.add("on"); mask.setAttribute("aria-hidden", "false"); }
   renderStructureEditor();
   if (opts && opts.newGroup) setTimeout(() => { const i = $("newGroupLabel"); if (i) i.focus(); }, 80);
   if (focusId) setTimeout(() => {
     const el = document.querySelector(`#structStratList .struct-srow[data-id="${focusId}"]`);
     if (el){ el.scrollIntoView({block: "center"}); el.classList.add("focus"); setTimeout(()=>el.classList.remove("focus"), 2000); }
   }, 80);
+}
+function closeStructPopup(){
+  const mask = $("tabSettingsMask");
+  if (mask){ mask.classList.remove("on"); mask.setAttribute("aria-hidden", "true"); }
+  structDraft = null; structEditGroup = null; structFocus = null;
 }
 function structCounts(gid){
   const l = (structDraft && structDraft.list) || [];
@@ -6344,10 +6370,13 @@ function renderStructureEditor(){
     </div>` + d.groups.map(g => {
     const c = structCounts(g.id);
     const on = d.filter === g.id;
-    return `<div class="struct-grow${on ? " on" : ""}" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true">
+    const editing = structEditGroup === g.id;
+    return `<div class="struct-grow${on ? " on" : ""}" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true" title="클릭: 이 그룹만 보기 · ✎: 이름 변경">
       <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
-      <input type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" title="그룹 이름">
+      ${editing ? `<input type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" title="그룹 이름 (Enter 저장 · Esc 취소)">`
+                : `<span class="struct-glabel" data-gname="${esc(g.id)}">${esc(g.label)}</span>`}
       <span class="gbadge">${c.n}개 · ON ${c.on}</span>
+      <button class="gedit" data-gedit="${esc(g.id)}" title="그룹 이름 변경">✎</button>
       <button class="del" data-gdel="${esc(g.id)}" title="이 그룹과 그 안의 전략 삭제">삭제</button>
     </div>`;
   }).join("");
@@ -6376,25 +6405,46 @@ function renderStructureEditor(){
       <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
     </div>`;
   }).join("") || `<div class="strat-empty">이 그룹에 전략이 없습니다.</div>`;
-  // 그룹 클릭 = 해당 그룹만 필터링 (입력칸·삭제 버튼 클릭은 제외)
+  // #940·#941: 그룹 행 전체(글자 포함) 클릭 = 그 그룹만 보기 · 버튼(✎·삭제)과 편집 입력칸 클릭만 제외
   gHost.querySelectorAll("[data-gfilter]").forEach(row => {
     row.addEventListener("click", ev => {
-      if (ev.target && ev.target.closest && ev.target.closest("input, button")) return;
+      if (ev.target && ev.target.closest && ev.target.closest("button, input")) return;
       const fid = row.dataset.gfilter;
       d.filter = (fid === "all") ? "all" : (d.filter === fid ? "all" : fid);
+      structEditGroup = null;
       renderStructureEditor();
     });
   });
-  /* 그룹 이름 · 삭제 · 순서 */
-  gHost.querySelectorAll("[data-glabel]").forEach(inp => {
-    inp.onchange = () => {
-      const g = d.groups.find(x => x.id === inp.dataset.glabel); if (!g) return;
-      const label = (inp.value || "").trim().slice(0, 12);
-      if (!label){ inp.value = g.label; return; }
-      if (d.groups.some(x => x.id !== g.id && x.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); inp.value = g.label; return; }
-      g.label = label;
+  /* #941: 그룹 이름 변경은 별도 동작(✎ 버튼)으로 분리 — 클릭은 바로 그룹 전환 */
+  gHost.querySelectorAll("[data-gedit]").forEach(btn => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      structEditGroup = btn.dataset.gedit;
+      renderStructureEditor();
+      setTimeout(() => { const i = gHost.querySelector(`input[data-glabel="${structEditGroup}"]`); if (i){ i.focus(); i.select(); } }, 20);
     };
   });
+  gHost.querySelectorAll("input[data-glabel]").forEach(inp => {
+    const gid = inp.dataset.glabel;
+    inp.onclick = (ev) => ev.stopPropagation();
+    inp.onkeydown = (ev) => {
+      if (ev.key === "Enter"){ ev.preventDefault(); inp.blur(); }
+      else if (ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); structEditGroup = null; renderStructureEditor(); }
+    };
+    inp.onblur = () => {
+      if (structEditGroup !== gid) return;
+      const g = d.groups.find(x => x.id === gid);
+      const label = (inp.value || "").trim().slice(0, 12);
+      if (g && !label){ toast("그룹 이름을 비울 수 없습니다.", true); }
+      else if (g && label !== g.label){
+        if (d.groups.some(x => x.id !== gid && x.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); }
+        else g.label = label;
+      }
+      structEditGroup = null;
+      renderStructureEditor();
+    };
+  });
+  /* 그룹 삭제 · 순서 */
   gHost.querySelectorAll("[data-gdel]").forEach(btn => {
     btn.onclick = () => {
       const gid = btn.dataset.gdel;
@@ -6548,7 +6598,8 @@ async function structSave(){
     if ($("structMsg")) $("structMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
     structDraft = null;
     stratFocusId = null;
-    structOpen();
+    closeStructPopup();
+    if (page === "strategy"){ try { renderStrategyPage(); } catch(e){} }
   }catch(e){ toast(e.message, true); }
 }
 function groupAction(act){
@@ -6909,10 +6960,10 @@ function logCleanLines(rawLines){
     let date = p.date || "", time = p.time || "";
     let body = (p.body || "").replace(/\s+/g, " ").trim();
     if (!body) return;
-    if (body.length >= 3 && SEP.test(body)) return;                 // 구분선만 있는 줄은 버린다
+    if (body.length >= 2 && SEP.test(body)) return;                 // 구분선만 있는 줄(==, === 포함)은 버린다
     const mb = /^=+\s*(.*?)\s*=+$/.exec(body);                      // ===== 2026-12-19 21:05:00 · 모의 매매 시작 =====
     if (mb) body = mb[1].trim();
-    if (!body || (body.length >= 3 && SEP.test(body))) return;
+    if (!body || (body.length >= 2 && SEP.test(body))) return;
     const mt = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*[·|]\s*(.+)$/.exec(body);
     if (mt){ date = date || mt[1]; time = time || mt[2]; body = mt[3].trim(); }
     const mh = /^한투 모의투자 봇\s+v\S+\s*·\s*모드\s+(dry-run|live-paper|live-real)/.exec(body);
@@ -8704,15 +8755,8 @@ $("btnStart").onclick = () => {
     return;
   }
   if (mode === "live"){
-    ask("모의 매매 시작",
-      "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b><br>실전 계좌는 구조적으로 호출할 수 없지만, 주문·체결은 실제로 일어납니다.",
-      "시작", () => {
-        const v = ($("liveConfirm")||{}).value || "";
-        if (v.trim().toUpperCase() !== "LIVE"){ toast("'LIVE'를 정확히 입력해 주세요.", true); return false; }
-        control("start_live", {confirm:"LIVE"});
-      },
-      `<label style="display:block;color:#8b929b;font-size:12.5px;margin-bottom:6px">계속하려면 <b>LIVE</b>를 입력하세요</label>
-       <input type="text" id="liveConfirm" placeholder="LIVE" autocomplete="off">`, "live");
+    // #930: 모의 매매는 LIVE 입력 확인 모달 없이 바로 시작한다 (백엔드 confirm:"LIVE" 요구는 그대로 전달)
+    control("start_live", {confirm:"LIVE"});
     return;
   }
   ask("가상 연습 시작",
@@ -8744,7 +8788,7 @@ document.querySelectorAll("#midTabs button").forEach(b => { b.onclick = () => sh
 
 /* ---------- 페이지 안 소탭 (전략 상세 / 설정 세부) ---------- */
 const PAGE_SUBS = {
-  strategy: {rule: ["rulePanel"], strat: ["stratPanel"], structure: ["structurePanel"]},
+  strategy: {rule: ["rulePanel"], strat: ["stratPanel"]},
   settings: {keys: ["keysPanel"], collect: ["collectPanel"], money: ["setPanel"], security: ["secPanel"]}
 };
 function showPageSub(pg, key){
@@ -8756,11 +8800,6 @@ function showPageSub(pg, key){
   // 숨겨진 상태에서 그려진 캔버스는 폭이 0이므로, 보이는 순간 다시 그립니다.
   if (pg === "strategy" && key === "rule" && typeof drawPrevChart === "function"){
     requestAnimationFrame(() => { try { drawPrevChart(); } catch(e){} });
-  }
-  if (pg === "strategy" && key === "structure" && typeof renderStructureEditor === "function"){
-    if (!structDraft) structDraft = {groups: stratGroups().map(g => ({id: g.id, label: g.label})),
-                                     list: strategiesPayload(), side: "buy", mode: "empty", copyFrom: ""};
-    renderStructureEditor();
   }
 }
 document.querySelectorAll(".pgsubtabs").forEach(bar => {
@@ -8987,7 +9026,7 @@ function stratHead(st, side){
     <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "봇 적용 중" : "준비 중"}</span>
     <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
     <span class="grow"></span>
-    <span class="sub">그룹·복제·삭제는 [전략 편집]</span>
+    <span class="sub">그룹·복제·삭제는 [⚙ 탭 설정]</span>
   </div>`;
 }
 /* 매수 설정 카드 — 자금·횟수·운영시간·호가·멀티 */
@@ -9127,7 +9166,7 @@ function paintStrategies(){
     tabs.innerHTML = groups.map(g => {
       const mine = list.filter(st => stratGroupOf(st) === g.id);
       return `<button data-g="${esc(g.id)}" class="${g.id === stratGroup ? "on" : ""}">${esc(g.label)} <span class="cnt">${mine.length}</span></button>`;
-    }).join("") + `<button class="btn ghost xs" id="btnStructOpen" title="그룹·전략 추가·복제·삭제·그룹 이동">구조 편집</button>`;
+    }).join("") + `<button class="btn ghost xs" id="btnStructOpen" title="탭 설정 — 그룹·전략 추가·복제·삭제·그룹 이동">${GEAR_SVG}탭 설정</button>`;
     tabs.querySelectorAll("button[data-g]").forEach(b => {
       b.onclick = () => { stratDraft = collectStrategies(); stratGroup = b.dataset.g; localStorage.setItem("kisDashStratGroup", stratGroup); paintStrategies(); };
     });
@@ -9139,9 +9178,9 @@ function paintStrategies(){
   const host = $("stratList");
   host.innerHTML =
     `<div class="strat-col buy"><div class="col-h">매수 설정 <span class="sub">${esc(glabel)} · ${buys.length}개</span></div>` +
-      (buys.map(stratBuyCard).join("") || `<div class="empty">이 그룹에 매수 전략이 없습니다 — [구조 편집]에서 추가하세요.</div>`) + `</div>` +
+      (buys.map(stratBuyCard).join("") || `<div class="empty">이 그룹에 매수 전략이 없습니다 — [탭 설정]에서 추가하세요.</div>`) + `</div>` +
     `<div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(glabel)} · ${sells.length}개</span></div>` +
-      (sells.map(stratSellCard).join("") || `<div class="empty">이 그룹에 매도 전략이 없습니다 — [구조 편집]에서 추가하세요.</div>`) + `</div>`;
+      (sells.map(stratSellCard).join("") || `<div class="empty">이 그룹에 매도 전략이 없습니다 — [탭 설정]에서 추가하세요.</div>`) + `</div>`;
   bindSegFields(host);
   if (stratFocusId){
     const el = host.querySelector(`.strat-card[data-id="${stratFocusId}"]`);
@@ -9182,6 +9221,12 @@ if ($("btnSaveStructure")) $("btnSaveStructure").onclick = structSave;
 if ($("btnReloadStructure")) $("btnReloadStructure").onclick = () => {
   structDraft = null; structOpen(); toast("최신 구조로 되돌렸습니다.");
 };
+if ($("btnCloseStructure")) $("btnCloseStructure").onclick = closeStructPopup;
+if ($("tabSettingsMask")) $("tabSettingsMask").addEventListener("click", e => { if (e.target === $("tabSettingsMask")) closeStructPopup(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("mask").classList.contains("on")
+      && $("tabSettingsMask") && $("tabSettingsMask").classList.contains("on")) closeStructPopup();
+});
 
 /* ---------- 조건식 빌더 (영웅문 스타일 AND/OR) + 실시간 시뮬레이션 미리보기 ---------- */
 const RULE = {catalog: null, byKey: null, rules: null, defaultRules: null, tfOptions: null, side: "buy", sim: null,
@@ -10347,8 +10392,7 @@ function renderRetLegend(){
   const host = $("retLegend"); if (!host) return;
   if (RET.strategy === "compare"){
     host.innerHTML = ["dry","live","real"].map(m =>
-      `<span class="rl" style="cursor:default"><i style="background:${CMP.colors[m]}"></i>${CMP.labels[m]}</span>`).join("") +
-      `<span style="color:#565f6b">가상 연습 · 모의 · 실전 수익률 곡선을 나란히 비교</span>`;
+      `<span class="rl" style="cursor:default"><i style="background:${CMP.colors[m]}"></i>${CMP.labels[m]}</span>`).join("");
     return;
   }
   if (RET.strategy !== "all"){
@@ -10409,7 +10453,7 @@ function renderCompareTable(){
       `<td>${n(s.trades || 0)}건</td></tr>`;
   }).join("");
   host.innerHTML = `<table class="cmp-table"><thead><tr><th>계좌</th><th>수익률</th><th>승률</th><th>실현손익</th><th>체결</th></tr></thead><tbody>${rows}</tbody></table>` +
-    `<div class="cmp-note">${esc((d.fee_basis||{}).note || "")} · 시작 자본 ${won(d.base_capital || 0)} · 매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}% · 매도 수수료 ${(d.fee_basis||{}).sell_fee_pct}% + 세금 ${(d.fee_basis||{}).sell_tax_pct}%</div>`;
+    `<div class="cmp-note">시작 자본 ${won(d.base_capital || 0)} · 매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}% · 매도 수수료 ${(d.fee_basis||{}).sell_fee_pct}% + 세금 ${(d.fee_basis||{}).sell_tax_pct}%</div>`;
 }
 async function loadReturns(force){
   if (RET.busy) return;
@@ -10430,8 +10474,7 @@ function renderRetSummary(){
   const host = $("retSum"); if (!host) return;
   const d = RET.data, sm = (d && d.summary) || {};
   const tag = (RET.strategy !== "all" && RET.strategy !== "compare") ? " · " + esc(RET_NAMES[RET.strategy] || RET.strategy) : "";
-  host.innerHTML = (RET.strategy === "compare" ? `<span style="color:#8b929b">가상 · 모의 · 실전 비교</span>` : "") +
-    `<span>수익률${tag} <b class="${cls(sm.return_pct)}">${pct(sm.return_pct)}</b></span>` +
+  host.innerHTML = `<span>수익률${tag} <b class="${cls(sm.return_pct)}">${pct(sm.return_pct)}</b></span>` +
     `<span>수익금액 <b class="${cls(sm.pnl_total)}">${signedWon(sm.pnl_total)}</b></span>` +
     `<span>승률 <b>${n(sm.win_rate || 0)}%</b></span>`;
   paintBucketList("retList", "retListHead", RET.period, RET.data);
@@ -10780,7 +10823,6 @@ function openCompareView(){
   renderRetLegend(); RET.at = 0; RET.hover = null;
   loadReturns(true); drawReturns(); renderCompareTable();
   paintTopModeButtons();
-  toast("가상 연습 · 모의 · 실전 비교 화면입니다. [비교]를 다시 누르면 원래 화면으로 돌아갑니다.");
 }
 function closeCompareView(silent){
   if (!uiCompare && RET.strategy !== "compare") return;
@@ -10800,7 +10842,7 @@ function closeCompareView(silent){
 
 /* v2.0.4 보완(5번): 모드 탭 토글 — 꺼진 모드를 누르면 선택·밝게 + 그 모드 실행,
    실행 중인 모드를 다시 누르면 밝기 해제 + 그 모드 중지.
-   실전은 확인 팝업(confirm_real: true)을 그대로 거치고, 모의는 'LIVE' 확인 문구를 그대로 요구한다. */
+   실전은 확인 팝업(confirm_real: true)을 그대로 거치고, 모의는 #930부터 확인 모달 없이 바로 시작한다(백엔드 confirm:"LIVE" 전달은 유지). */
 function setModeQuiet(next){
   window.__modeSwitchQuiet = true;
   try{ setMode(next); } finally { window.__modeSwitchQuiet = false; }
@@ -10823,20 +10865,13 @@ function startModeFromTab(next){
     return;
   }
   if (next === "live"){
-    ask("모의 매매 시작",
-      "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b><br>실전 계좌는 구조적으로 호출할 수 없지만, 주문·체결은 실제로 일어납니다.",
-      "시작", () => {
-        const v = ($("liveConfirm")||{}).value || "";
-        if (v.trim().toUpperCase() !== "LIVE"){ toast("'LIVE'를 정확히 입력해 주세요.", true); return false; }
-        (async () => {
-          const __prev = mode;
-          setModeQuiet("live");
-          const r = await control("start_live", {confirm:"LIVE"});
-          if (!r) setModeQuiet(__prev);          // 시작 실패(키 미등록 등) → 모드·탭 원상 복구 + 이유는 상태바에 남김
-        })();
-      },
-      `<label style="display:block;color:#8b929b;font-size:12.5px;margin-bottom:6px">계속하려면 <b>LIVE</b>를 입력하세요</label>
-       <input type="text" id="liveConfirm" placeholder="LIVE" autocomplete="off">`, "live");
+    // #930: 모의 매매 탭 클릭 시 LIVE 입력 확인 모달 없이 바로 시작한다 (백엔드 confirm:"LIVE" 요구는 그대로 전달)
+    (async () => {
+      const __prev = mode;
+      setModeQuiet("live");
+      const r = await control("start_live", {confirm:"LIVE"});
+      if (!r) setModeQuiet(__prev);          // 시작 실패(키 미등록 등) → 모드·탭 원상 복구 + 이유는 상태바에 남김
+    })();
     return;
   }
   (async () => {

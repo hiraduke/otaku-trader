@@ -371,8 +371,8 @@ def run_checks(pg):
     check("선택 탭과 우측 패널 배경이 같은 톤", tone[0] == tone[1], str(tone))
     pg.click("#btnGroupManage")
     time.sleep(0.8)
-    check("구조 편집 화면 열림(팝업 아님)",
-          pg.evaluate("(() => { const p=document.getElementById('structurePanel'); return !!(p && !p.hidden && !document.getElementById('mask').classList.contains('on')); })()"))
+    check("#938·#939 ⚙ 탭 설정 클릭 → 전략 편집이 작은 팝업(모달)으로 열림(#tabSettingsMask.on · 확인창 #mask 아님)",
+          pg.evaluate("(() => { const m=document.getElementById('tabSettingsMask'), c=m?m.querySelector('.tabset-modal'):null, p=document.getElementById('structurePanel'); const r=c?c.getBoundingClientRect():null; return !!(m && m.classList.contains('on') && c && r.width < 1200 && r.height < 900 && p && p.getBoundingClientRect().height > 100 && !document.getElementById('mask').classList.contains('on')); })()"))
     pg.fill("#newGroupLabel", "검증그룹")
     pg.click("#btnStructAddGroup")
     time.sleep(0.4)
@@ -463,14 +463,23 @@ def run_checks(pg):
     check("한 글자 입력 → 종목 드롭다운", n >= 1, f"{n}건")
     if n:
         code = pg.evaluate("document.querySelector('#chResults .wl-item')?.innerText || ''")
+        sel_code = pg.evaluate("(CHS.items[0] || {}).code || ''")
         pg.click("#chResults .wl-item >> nth=0")
-        time.sleep(2.4)
+        # 모의서버 차트 생성 지연이 있어도 응답이 올 때까지 기다린다(고정 시간 의존 제거)
+        for _w in range(40):
+            _meta = pg.evaluate("document.getElementById('chMeta').textContent")
+            if sel_code and sel_code in _meta:
+                break
+            time.sleep(0.25)
         sym = pg.evaluate("document.getElementById('chSym').textContent")
         meta = pg.evaluate("document.getElementById('chMeta').textContent")
-        check("클릭하면 그 종목 차트가 열림(관심종목 무관)", "005930" in meta or "삼성" in sym, f"{code} → {sym} / {meta[:50]}")
+        check("클릭하면 그 종목 차트가 열림(관심종목 무관)", bool(sel_code) and sel_code in meta, f"{code} → {sym} / {meta[:50]}")
     pg.fill("#chQuery", "059270")
     pg.press("#chQuery", "Enter")
-    time.sleep(2.4)
+    for _w in range(40):
+        if "059270" in pg.evaluate("document.getElementById('chMeta').textContent"):
+            break
+        time.sleep(0.25)
     check("6자리 코드 입력도 호환", "059270" in pg.evaluate("document.getElementById('chMeta').textContent"),
           pg.evaluate("document.getElementById('chMeta').textContent")[:60])
 
