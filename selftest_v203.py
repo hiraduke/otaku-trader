@@ -538,6 +538,19 @@ def t_nxt():
                                                                            "after_tv_ratio_min", "after_spread_max_bps",
                                                                            "after_ask1_qty_min", "after_scan_time")}))
     check("allow_real_nxt 기본 False (실전 게이트 잠금)", cfg["allow_real_nxt"] is False)
+    # #980 · #1024 — after_chg_min > after_chg_max 역전 범위 보정
+    dflt = nx.normalize_nxt_config(None)
+    check("#980 기본값 불변 — after_chg_min 1.5 · after_chg_max 15.0 · allow_real_nxt False",
+          dflt["after_chg_min"] == 1.5 and dflt["after_chg_max"] == 15.0 and dflt["allow_real_nxt"] is False,
+          str({k: dflt[k] for k in ("after_chg_min", "after_chg_max", "allow_real_nxt")}))
+    rev = nx.normalize_nxt_config({"after_chg_min": 20.0, "after_chg_max": 5.0})
+    check("#980 역전 범위(20.0 > 5.0) → after_chg_max 를 after_chg_min(20.0) 으로 보정",
+          rev["after_chg_min"] == 20.0 and rev["after_chg_max"] == 20.0 and rev["allow_real_nxt"] is False,
+          str({k: rev[k] for k in ("after_chg_min", "after_chg_max")}))
+    nrm = nx.normalize_nxt_config({"after_chg_min": 2.0, "after_chg_max": 10.0})
+    check("#980 정상 범위(2.0~10.0) 는 변경 없음",
+          nrm["after_chg_min"] == 2.0 and nrm["after_chg_max"] == 10.0,
+          str({k: nrm[k] for k in ("after_chg_min", "after_chg_max")}))
     check("limit_only True · unfilled_fallback krx_open · session_priority D→D-NXT",
           cfg["limit_only"] is True and cfg["unfilled_fallback"] == "krx_open"
           and cfg["session_priority"] == ["D", "D-NXT"])

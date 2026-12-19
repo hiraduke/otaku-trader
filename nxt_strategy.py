@@ -82,6 +82,9 @@ def normalize_nxt_config(raw):
                       ("after_tv_ratio_min", 0.0, 100.0), ("after_spread_max_bps", 0.0, 1000.0)):
         if k in raw and raw[k] not in (None, ""):
             out[k] = round(_clamp(_f(raw[k], out[k]), lo, hi), 4)
+    # #980 · #1024 — after_chg_min > after_chg_max 역전 범위 보정 (상한을 하한까지 올린다)
+    if out["after_chg_min"] > out["after_chg_max"]:
+        out["after_chg_max"] = out["after_chg_min"]
     if "after_ask1_qty_min" in raw and raw["after_ask1_qty_min"] not in (None, ""):
         out["after_ask1_qty_min"] = max(0, int(_f(raw["after_ask1_qty_min"], 50)))
     st = _hhmm(raw.get("after_scan_time"))
