@@ -2823,7 +2823,7 @@ def build_state(cfg, mode):
         account = live_account(cfg, round(realized_today), mode)
 
     if not os.path.exists(db_file):
-        notices.append(f"{meta['db']} 기록이 아직 없습니다 — 이 모드로 봇을 한 번도 돌리지 않았습니다.")
+        notices.append(f"{meta['label']} 기록이 아직 없습니다 — 이 모드로 봇을 한 번도 돌리지 않았습니다.")
     elif not plan_rows:
         notices.append("오늘 계획(plan)이 비어 있습니다 — 봇을 시작하면 관심종목 일봉을 받아 후보를 계산합니다.")
 
@@ -4228,9 +4228,9 @@ input::placeholder{color:#4f596a}
 .chart-legend i{display:inline-block;width:9px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
 
 /* ---------- 우측 컬럼 ---------- */
-.col-right{grid-area:right;display:flex;flex-direction:column;gap:4px;min-height:0;max-height:100%;overflow:hidden}
-/* 우측 상단: 실시간 로그 (남는 높이를 채우고 내부 스크롤) */
-.log-panel{flex:1 1 0;min-height:150px}
+.col-right{grid-area:right;display:flex;flex-direction:column;gap:4px;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+/* 우측 상단: 실시간 로그 (남는 높이를 채우고 내부 스크롤 · 창이 줄면 먼저 유연하게 줄어든다) */
+.log-panel{flex:1 1 140px;min-height:110px}
 /* 우측 하단: 계좌 잔고 요약 카드 */
 .acct-panel{flex:0 0 auto}
 /* 잔고 — 작은 박스 대신 항목명(왼쪽) / 금액(오른쪽) 일렬 리스트 */
@@ -4246,7 +4246,7 @@ input::placeholder{color:#4f596a}
 .fltabs button{border:1px solid var(--line2);border-radius:3px;padding:1px 6px;font-size:10px}
 .fl-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .fl-body[hidden]{display:none!important}
-.order-panel{flex:1.75 1 0;min-height:392px}
+.order-panel{flex:1.75 0 245px;flex-shrink:0;min-height:392px}
 .order-panel .body{padding:4px 5px}
 .order-panel .order-body{display:flex;flex-direction:column;gap:3px;min-height:0;flex:1;overflow:hidden}
 .ob-top{display:flex;align-items:flex-end;gap:4px;flex:0 0 auto}
@@ -4815,7 +4815,7 @@ table th, th{position:sticky;top:0;z-index:2;background:#12161b}
 @media (min-width:1560px){ .left-splitter{display:flex} }
 body.split-dragging{cursor:ns-resize;user-select:none}
 /* 7번: 설정 4탭 카드·입력칸 폭 통일 + 세로 정렬 */
-.settings-stack{display:flex;flex-direction:column;gap:8px;max-width:780px;margin:0 auto}
+.settings-stack{display:flex;flex-direction:column;gap:8px;max-width:780px;margin:0}
 .settings-stack .gbox,.settings-stack .collect-box{width:100%;max-width:none;margin:0;box-sizing:border-box}
 .settings-stack .keys-grid{display:flex;flex-direction:column;gap:8px}
 .settings-stack .key-row{grid-template-columns:120px minmax(0,1fr);max-width:600px}
@@ -4861,15 +4861,9 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .topbar1 .wm-sub{font-size:9.5px;letter-spacing:1.05px;color:#7f8da8}
 .topbar1 .tabs{flex:0 0 auto}
 .topbar1 .tabs button{padding:3px 8px}
-.topbar1 .pagetabs{flex:0 0 auto}
 .topbar1 .ctrls{padding:1px 4px;gap:3px}
 .topbar1 .pill,.topbar1 .clock,.topbar1 #btnSound{flex:0 0 auto}
 .topbar1 .real-warn{flex:0 0 auto}
-@media (min-width:1560px){
-  /* 상단 1줄에 메인·전략·설정 탭이 함께 있으므로 왼쪽 레일은 숨긴다 */
-  .main-split .rail,main>.rail{display:none!important}
-  #pagetabs{display:flex}
-}
 </style>
 </head>
 <body>
@@ -4912,11 +4906,6 @@ body.split-dragging{cursor:ns-resize;user-select:none}
     <button data-mode="live" title="모의 매매 — 한국투자 모의투자 계좌로 실제 주문이 나갑니다">모의 매매</button>
     <button data-mode="real" class="real" title="실전 매매 — 한국투자 실전 계좌로 실제 자금이 주문됩니다 (확인 팝업)">🔴 실전 매매</button>
     <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면">비교</button>
-  </div>
-  <div class="pagetabs" id="pagetabs">
-    <button data-page="main" class="on">메인</button>
-    <button data-page="strategy">전략</button>
-    <button data-page="settings">설정</button>
   </div>
   <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
   <span class="grow"></span>

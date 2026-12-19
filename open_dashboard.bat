@@ -44,9 +44,9 @@ set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 set "CHROME64=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
-if exist "%EDGE86%" start "" "%EDGE86%" --app=%URL% & exit /b 0
-if exist "%EDGE64%" start "" "%EDGE64%" --app=%URL% & exit /b 0
-if exist "%CHROME64%" start "" "%CHROME64%" --app=%URL% & exit /b 0
-if exist "%CHROME86%" start "" "%CHROME86%" --app=%URL% & exit /b 0
+if exist "%EDGE86%" start "" "%EDGE86%" --start-maximized --app=%URL% & exit /b 0
+if exist "%EDGE64%" start "" "%EDGE64%" --start-maximized --app=%URL% & exit /b 0
+if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% & exit /b 0
+if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% & exit /b 0
 start "" %URL%
 exit /b 0

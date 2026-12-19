@@ -269,6 +269,41 @@ def t_version_files():
     check("HTML 상단 헤더 슬롯 — OTAKU TRADER 워드마크 + MARKET TERMINAL · v2.0.4 (우측 배지 박스 제거)",
           st == 200 and "OTAKU TRADER" in html and "MARKET TERMINAL · v2.0.4" in html
           and 'id="hdrVer"' in html and 'id="verBadge"' not in html and "ver-badge" not in html.split("</style>")[1])
+    # --- v2.0.4 핫픽스: 헤더 중앙 [메인·전략·설정] 제거 · 왼쪽 세로 레일 복구 · 설정 좌측 정렬 · DB 파일명 비노출
+    hdr_html = html.split("<header", 1)[1].split("</header>", 1)[0] if "<header" in html else ""
+    rail_html = html.split('id="rail"', 1)[1].split("</nav>", 1)[0] if 'id="rail"' in html else ""
+    check("HTML 헤더 — 메인·전략·설정 탭(pagetabs) 제거 · data-page 없음",
+          'class="pagetabs"' not in html and 'id="pagetabs"' not in html and "data-page=" not in hdr_html,
+          hdr_html[:100].replace("\n", " "))
+    check("HTML 왼쪽 세로 레일 — [메인][전략][설정] 버튼 순서대로 복구",
+          'id="rail"' in html and 'class="rail"' in html
+          and all(f'<button data-page="{p}"' in rail_html for p in ("main", "strategy", "settings"))
+          and rail_html.index('data-page="main"') < rail_html.index('data-page="strategy"') < rail_html.index('data-page="settings"'),
+          rail_html[:110].replace("\n", " "))
+    css_core = html.split("</style>")[0]
+    check("CSS 설정 스택 좌측 정렬(margin:0) · 와이드 레일 숨김 해제",
+          ".settings-stack{display:flex;flex-direction:column;gap:8px;max-width:780px;margin:0}" in css_core
+          and ".main-split .rail,main>.rail{display:none!important}" not in css_core
+          and ".main-split .rail,main>.rail{display:flex;" in css_core)
+    # --- 하단 안내문: DB 파일명 대신 모드 이름
+    run_dir = os.path.join(WORK, "run")
+    ok_n, det_n = True, []
+    for mode, dbn, expect in (("dry", "trades_dryrun.db", "가상 연습 기록이 아직 없습니다"),
+                              ("live", "trades.db", "모의 매매 기록이 아직 없습니다"),
+                              ("real", "trades_real.db", "실전 매매 기록이 아직 없습니다")):
+        pth = os.path.join(run_dir, dbn); bk = pth + ".notice_test"
+        existed = os.path.exists(pth)
+        if existed:
+            os.rename(pth, bk)
+        try:
+            stt, jj, _ = jreq("/api/state?mode=" + mode)
+            msg = " ".join(jj.get("notices") or [])
+            ok = stt == 200 and expect in msg and dbn not in msg and ".db" not in msg
+            ok_n = ok_n and ok; det_n.append((mode, ok, msg[:70]))
+        finally:
+            if existed and os.path.exists(bk):
+                os.rename(bk, pth)
+    check("하단 안내문 — DB 파일명 없이 '가상 연습/모의 매매/실전 매매 기록이 아직 없습니다'", ok_n, str(det_n)[:160])
     readme = open(os.path.join(HERE, "README.md"), encoding="utf-8").read()
     check("README 2.0.4 표기", "2.0.4" in readme)
     # --- 바로가기_설치.bat (2번)
@@ -280,10 +315,14 @@ def t_version_files():
           and "open_dashboard.bat" in sc and "WScript.Shell" in sc)
     # --- open_dashboard.bat (3번)
     op = os.path.join(HERE, "open_dashboard.bat")
-    oc = open(op, encoding="utf-8").read() if os.path.isfile(op) else ""
+    oc = open(op, encoding="utf-8", newline="").read() if os.path.isfile(op) else ""
     check("open_dashboard.bat — pythonw 우선 · --no-console · 콘솔 창 숨김",
-          "pythonw" in oc and "--no-console" in oc and "--hidden" in oc, "")
-    check("open_dashboard.bat — 전용 앱 창 모드(--app)", "--app=" in oc and "msedge" in oc)
+          "pythonw" in oc and "--no-console" in oc and "--no-browser" in oc, "")
+    check("open_dashboard.bat — 전용 앱 창 모드(--app)", "--app=%URL%" in oc and "msedge" in oc)
+    check("open_dashboard.bat — 앱 창 최대화(--start-maximized) · Edge/Chrome 모두 적용 · CRLF 유지",
+          oc.count("--start-maximized --app=%URL%") == 4
+          and all(k in oc for k in ("msedge", "chrome.exe"))
+          and "\r\n" in oc and oc.count("\n") == oc.count("\r\n"), "")
     check("open_dashboard.bat — 예전 pause/콘솔 유지 제거", "\npause" not in oc.lower()
           and "%PY% web_dashboard.py" not in oc)
     # --- 서버 종료 버튼·API
@@ -670,8 +709,15 @@ def t_ui():
             const slot = document.getElementById('hdrSlot');
             const sl = slot ? slot.getBoundingClientRect() : null;
             const modeBtns = [...document.querySelectorAll('#tabs button')].map(b => b.dataset.mode);
-            const pgTabs = [...document.querySelectorAll('#pagetabs button')].map(b => b.textContent.trim());
-            const pgVis = getComputedStyle(document.getElementById('pagetabs')).display;
+            const pgEl = document.getElementById('pagetabs');
+            const pgTabs = pgEl ? [...pgEl.querySelectorAll('button')].map(b => b.textContent.trim()) : [];
+            const pgVis = pgEl ? getComputedStyle(pgEl).display : 'absent';
+            const rail = document.getElementById('rail');
+            const rr = rail ? rail.getBoundingClientRect() : null;
+            const railBtns = rail ? [...rail.querySelectorAll('button')].map(b => b.textContent.trim()) : [];
+            const railVis = rail ? getComputedStyle(rail).display : 'none';
+            const railOn = rail ? [...rail.querySelectorAll('button.on')].map(b => b.dataset.page) : [];
+            const pagesEl = document.querySelector('.pages');
             const order = ['btnStart', 'btnStop', 'btnSound', 'botPill', 'clock'].map(id => {
                 const r = x(id); return r ? Math.round(r.left) : -1; });
             const inBar = ['btnStart', 'btnStop', 'btnSound', 'botPill', 'clock'].every(id => {
@@ -680,6 +726,10 @@ def t_ui():
                     slotL: sl ? Math.round(sl.left) : -1, slotH: sl ? Math.round(sl.height) : 0,
                     rows: document.querySelectorAll('.topbar .tb-row').length,
                     modeBtns, pgTabs, pgVis, order, inBar,
+                    railVis, railBtns, railOn, railW: rr ? Math.round(rr.width) : 0,
+                    railLeft: rr ? Math.round(rr.left) : -1,
+                    pagesLeft: pagesEl ? Math.round(pagesEl.getBoundingClientRect().left) : -1,
+                    inHeader: !!(pgEl && bar.contains(pgEl)),
                     resume: !!document.getElementById('btnResume'),
                     once: !!document.getElementById('btnOnce'), kill: !!document.getElementById('btnKill'),
                     reloadKeys: !!document.getElementById('btnReloadKeys'), reloadAuth: !!document.getElementById('btnReloadAuth'),
@@ -692,9 +742,24 @@ def t_ui():
               44 <= top["barH"] <= 60 and top["rows"] == 0, str(top["barH"]))
         check("맨 왼쪽 헤더 슬롯 — 로고 심볼 자리 + OTAKU TRADER(1줄) + MARKET TERMINAL · v2.0.4(2줄) · 사이드바 로고 제거",
               top["slot"] and top["slotL"] < 30 and top["slotH"] >= 40 and not top["railLogo"], str(top)[:120])
-        check("중앙 — 가상 연습 | 모의 매매 | 실전 매매 | 비교 + 메인 | 전략 | 설정 (1줄에 함께)",
+        check("헤더 — 가상 연습 | 모의 매매 | 실전 매매 | 비교 만 남기고 메인·전략·설정 탭 제거",
               top["modeBtns"] == ["dry", "live", "real", "compare"]
-              and top["pgTabs"] == ["메인", "전략", "설정"] and top["pgVis"] != "none", str(top["modeBtns"]) + str(top["pgTabs"]))
+              and not top["pgTabs"] and top["pgVis"] in ("absent", "none") and not top["inHeader"],
+              str(top["modeBtns"]) + " | " + str(top["pgTabs"]) + " | " + str(top["pgVis"]))
+        check("왼쪽 세로 레일 복구 — [메인][전략][설정] 와이드 화면에서 표시 · 페이지 영역 왼쪽",
+              top["railVis"] == "flex" and top["railBtns"] == ["메인", "전략", "설정"]
+              and top["railOn"] == ["main"] and 40 <= top["railW"] <= 90
+              and 0 <= top["railLeft"] < top["pagesLeft"],
+              str({k: top[k] for k in ("railVis", "railBtns", "railOn", "railW", "railLeft", "pagesLeft")}))
+        pg.click('#rail button[data-page="settings"]')
+        time.sleep(0.8)
+        rl1 = pg.evaluate("({on: [...document.querySelectorAll('#rail button.on')].map(b=>b.dataset.page), settings: !document.getElementById('page-settings').hidden, main: document.getElementById('page-main').hidden})")
+        pg.click('#rail button[data-page="main"]')
+        time.sleep(0.4)
+        rl2 = pg.evaluate("({on: [...document.querySelectorAll('#rail button.on')].map(b=>b.dataset.page), main: !document.getElementById('page-main').hidden})")
+        check("레일 버튼 클릭 → 설정·메인 화면 전환 + 활성 표시",
+              rl1["on"] == ["settings"] and rl1["settings"] and rl1["main"] and rl2["on"] == ["main"] and rl2["main"],
+              str(rl1) + " " + str(rl2))
         check("우측 — [시작] [중지] 바로 뒤에 [체결음] [● 상태] [시계] 나란히 · 모두 상단 바 안",
               top["inBar"] and top["order"][0] < top["order"][1] < top["order"][2] < top["order"][3] < top["order"][4]
               and top["order"][0] > top["barW"] * 0.45, str(top["order"]))
@@ -938,31 +1003,51 @@ def t_ui():
         pg.click('#retStrategy button[data-rs="all"]')
         time.sleep(1.0)
 
-        # --- 7번 설정 4탭 카드/입력칸 폭 통일 (세로 스택)
+        # --- 7번 설정 4탭 카드/입력칸 폭 통일 (세로 스택) + 좌측 정렬
         pg.evaluate("showPage('settings'); showPageSub('settings','keys')")
         time.sleep(1.2)
         w1 = pg.evaluate("""(() => { const b=[...document.querySelectorAll('#keysPanel .settings-stack .gbox')].map(x=>Math.round(x.getBoundingClientRect().width));
             const top = b.map((_,i)=>Math.round(document.querySelectorAll('#keysPanel .settings-stack .gbox')[i].getBoundingClientRect().top));
-            const st = document.querySelector('#keysPanel .settings-stack').getBoundingClientRect().width;
-            return {widths: b, tops: top, stack: Math.round(st)}; })()""")
+            const stEl = document.querySelector('#keysPanel .settings-stack');
+            const sr = stEl.getBoundingClientRect(), pr = document.getElementById('keysPanel').getBoundingClientRect();
+            return {widths: b, tops: top, stack: Math.round(sr.width), left: Math.round(sr.left),
+                    prLeft: Math.round(pr.left), prRight: Math.round(pr.right), ml: getComputedStyle(stEl).marginLeft}; })()""")
         check("7번 계좌 API 키 탭 — 카드 세로 정렬 · 폭 동일(스택 최대폭)",
               len(w1["widths"]) >= 2 and len(set(w1["widths"])) == 1 and w1["tops"][1] > w1["tops"][0]
               and w1["widths"][0] <= w1["stack"] + 1, str(w1))
+        def _left_ok(w):
+            lg, rg = w["left"] - w["prLeft"], w["prRight"] - (w["left"] + w["stack"])
+            return w["ml"] == "0px" and 0 <= lg <= 20 and rg > lg + 50
+        check("설정 좌측 정렬 — 계좌 API 키 탭(margin:0 · 왼쪽 붙임)", _left_ok(w1), str(w1))
         pg.evaluate("showPageSub('settings','money')")
         time.sleep(0.6)
         w2 = pg.evaluate("""(() => { const b=[...document.querySelectorAll('#setPanel .settings-stack .gbox')].map(x=>Math.round(x.getBoundingClientRect().width));
-            return {widths: b, n: b.length}; })()""")
+            const stEl = document.querySelector('#setPanel .settings-stack');
+            const sr = stEl.getBoundingClientRect(), pr = document.getElementById('setPanel').getBoundingClientRect();
+            return {widths: b, n: b.length, stack: Math.round(sr.width), left: Math.round(sr.left),
+                    prLeft: Math.round(pr.left), prRight: Math.round(pr.right), ml: getComputedStyle(stEl).marginLeft}; })()""")
         check("7번 자금·안전 탭 — 카드 세로 정렬 · 폭 동일", w2["n"] >= 3 and len(set(w2["widths"])) == 1, str(w2))
+        check("설정 좌측 정렬 — 계좌 전체 자금·안전 탭", _left_ok(w2), str(w2))
         pg.evaluate("showPageSub('settings','collect')")
         time.sleep(0.8)
         w3 = pg.evaluate("""(() => { const b=[...document.querySelectorAll('#collectPanel .collect-box')].map(x=>Math.round(x.getBoundingClientRect().width));
-            return {widths: b, n: b.length}; })()""")
+            const stEl = document.querySelector('#collectPanel .settings-stack');
+            const sr = stEl.getBoundingClientRect(), pr = document.getElementById('collectPanel').getBoundingClientRect();
+            const lefts = [...document.querySelectorAll('#collectPanel .collect-box')].map(x=>Math.round(x.getBoundingClientRect().left));
+            return {widths: b, n: b.length, lefts: lefts, stack: Math.round(sr.width), left: Math.round(sr.left),
+                    prLeft: Math.round(pr.left), prRight: Math.round(pr.right), ml: getComputedStyle(stEl).marginLeft}; })()""")
         check("7번 데이터 수집 탭 — 상단/하단 카드 폭 동일", w3["n"] >= 3 and len(set(w3["widths"])) == 1, str(w3))
+        check("설정 좌측 정렬 — 데이터 수집 스케줄 탭(카드 모두 같은 왼쪽 선)",
+              _left_ok(w3) and len(set(w3["lefts"])) == 1 and 0 <= w3["lefts"][0] - w3["prLeft"] <= 22, str(w3))
         pg.evaluate("showPageSub('settings','security')")
         time.sleep(0.5)
         w4 = pg.evaluate("""(() => { const b=[...document.querySelectorAll('#secPanel .settings-stack .gbox')].map(x=>Math.round(x.getBoundingClientRect().width));
-            return {widths: b, n: b.length}; })()""")
+            const stEl = document.querySelector('#secPanel .settings-stack');
+            const sr = stEl.getBoundingClientRect(), pr = document.getElementById('secPanel').getBoundingClientRect();
+            return {widths: b, n: b.length, stack: Math.round(sr.width), left: Math.round(sr.left),
+                    prLeft: Math.round(pr.left), prRight: Math.round(pr.right), ml: getComputedStyle(stEl).marginLeft}; })()""")
         check("7번 외부 접속 잠금 탭 — 카드 세로 정렬 · 폭 동일", w4["n"] >= 3 and len(set(w4["widths"])) == 1, str(w4))
+        check("설정 좌측 정렬 — 외부 접속 잠금 탭", _left_ok(w4), str(w4))
 
         # --- 8번 멀티 계좌 UI · 4번 터널 UI · 3번 서버 종료 버튼
         pg.evaluate("showPageSub('settings','keys')")
@@ -979,11 +1064,76 @@ def t_ui():
         check("4번 설정 → 외부 접속 잠금 탭 안 외부 접속 통로 UI", all([tun["start"], tun["stop"], tun["url"], tun["copy"]]), str(tun))
         check("3번 화면 [서버 종료] 버튼", pg.evaluate("!!document.getElementById('btnServerStop')"))
 
+        # --- 우측 사이드바 창 높이 축소 대응: 호가 주문 유지 + 스크롤로 매수호가·잔고까지
+        pg2 = browser.new_page(viewport={"width": 1680, "height": 1050}, locale="ko-KR")
+        try:
+            pg2.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            pg2.evaluate(f"selectSymbol('{CODE}')"); time.sleep(2.0)
+            def _side(vw, vh):
+                pg2.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.6)
+                return pg2.evaluate("""(() => {
+                    const q = s => document.querySelector(s);
+                    const cr=q('.col-right'), cs=getComputedStyle(cr), lp=q('.log-panel'), op=q('.order-panel'), obw=q('#obWrap');
+                    const ls=getComputedStyle(lp), os=getComputedStyle(op);
+                    const orow=q('#obBids .ob-row') || q('#obAsks .ob-row');
+                    const rs=orow?getComputedStyle(orow):null;
+                    const crr=cr.getBoundingClientRect();
+                    const sub=q('#ordSubmit').getBoundingClientRect();
+                    const lr=lp.getBoundingClientRect(), orr=op.getBoundingClientRect();
+                    const acctB=q('.acct-panel').getBoundingClientRect().bottom;
+                    cr.scrollTop = cr.scrollHeight;
+                    const acctAfter=q('.acct-panel').getBoundingClientRect().bottom;
+                    const res={vw:innerWidth, vh:innerHeight, ovY:cs.overflowY, minH:cs.minHeight,
+                        logFlex:ls.flex, logMin:ls.minHeight, logH:Math.round(lr.height),
+                        ordShrink:os.flexShrink, ordH:Math.round(orr.height),
+                        rowH:orow?Math.round(orow.getBoundingClientRect().height):0,
+                        rowFs:rs?parseFloat(rs.fontSize):0, askRows:q('#obAsks').querySelectorAll('.ob-row').length,
+                        bidRows:q('#obBids').querySelectorAll('.ob-row').length,
+                        obwScroll:[obw.scrollHeight, obw.clientHeight],
+                        submitIn: sub.bottom <= innerHeight && sub.top >= 0,
+                        acctFitBefore: acctB <= crr.bottom + 1, acctFitAfter: acctAfter <= crr.bottom + 1,
+                        scrollH: cr.scrollHeight, clientH: cr.clientHeight};
+                    cr.scrollTop = 0;
+                    return res;
+                })()""")
+            d = _side(1680, 1050)
+            check("우측 사이드바 CSS — overflow-y:auto · min-height:0 · 로그 flex 1 1 140px/min 110px · 호가 flex-shrink 0",
+                  d["ovY"] == "auto" and d["minH"] == "0px" and d["logFlex"] == "1 1 140px"
+                  and d["logMin"] == "110px" and d["ordShrink"] == "0", str(d)[:180])
+            check("기본 크기(1680×1050) — 호가 주문창 크기·10호가 행 높이/글씨 그대로 유지(492px · 17px · 10.5px)",
+                  d["ordH"] >= 480 and d["logH"] <= 300 and d["rowH"] == 17 and abs(d["rowFs"] - 10.5) < .01
+                  and d["askRows"] == 10 and d["bidRows"] == 10 and d["submitIn"], str(d)[:160])
+            d2 = _side(1440, 800)
+            check("1440×800 — 로그만 줄고 호가 주문 392px 유지 · 매수호가/매수주문 버튼·잔고까지 한 화면",
+                  d2["logH"] >= 110 and d2["logH"] < d["logH"] and d2["ordH"] >= 390 and d2["rowH"] == 17
+                  and d2["submitIn"] and d2["acctFitAfter"] and d2["acctFitBefore"], str(d2)[:160])
+            d3 = _side(1366, 768)
+            check("1366×768 — 사이드바 통째 스크롤로 잔고까지 접근 · 호가 주문 392px 그대로 · 매수호가 잘림 없음",
+                  d3["logH"] >= 110 and d3["ordH"] >= 390 and d3["rowH"] == 17 and d3["obwScroll"][0] > d3["obwScroll"][1]
+                  and d3["submitIn"] and d3["scrollH"] > d3["clientH"]
+                  and not d3["acctFitBefore"] and d3["acctFitAfter"]
+                  and d3["ovY"] == "auto", str(d3)[:170])
+        finally:
+            pg2.close()
+
         # --- 10번 내부 용어 비노출
         body_txt = pg.evaluate("document.body.innerText")
         bad_terms = [t for t in ("kis_bot.py", ".kis_keys.json", "Cloudflare", "reset_token", "KIS_PAPER", "KIS_REAL",
-                                 "watchlist.json", "access_log", "bars_cache.db", "_dashboard") if t in body_txt]
+                                 "watchlist.json", "access_log", "bars_cache.db", "_dashboard",
+                                 "trades_dryrun.db", "trades_real.db") if t in body_txt]
         check("10번 화면 글에 내부 파일명·개발자 용어 없음", not bad_terms, str(bad_terms))
+        def _bar_leak():
+            t = pg.evaluate("document.getElementById('statusbar').innerText")
+            return (t, [k for k in ("trades_dryrun.db", "trades_real.db", "trades.db") if k in t])
+        s_txt, s_leak = _bar_leak()
+        pg.evaluate("showPage('main')")
+        time.sleep(0.6)
+        m_txt, m_leak = _bar_leak()
+        check("하단 상태바 — 메인·설정 화면 모두 DB 파일명(trades*.db) 비노출",
+              not s_leak and not m_leak and ".db" not in s_txt and ".db" not in m_txt,
+              str(s_leak + m_leak) + " " + s_txt[:60])
+        pg.evaluate("showPage('settings')")
+        time.sleep(0.4)
         html_src = pg.content()
         check("10번 HTML 전체에도 kis_bot.py·.kis_keys.json·Cloudflare 문자열 없음",
               not any(t in html_src for t in ("kis_bot.py", ".kis_keys.json", "Cloudflare")))
