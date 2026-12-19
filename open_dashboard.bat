@@ -2,37 +2,57 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-title 한투 모의투자 봇 - 웹 대시보드
 
 rem ================================================================
-rem  더블클릭하면 로컬 웹 대시보드를 켜고 기본 브라우저로 엽니다.
-rem  - 주소: http://127.0.0.1:8765 (사용 중이면 다음 포트)
-rem  - 내 PC 안에서만 열립니다 (외부 접속 불가)
-rem  - 이 창을 닫으면 대시보드가 꺼집니다 (봇은 따로 계속 돕니다)
+rem  OTAKU TRADER · 대시보드 실행 (v2.0.4)
+rem   - 까만 콘솔 창을 남기지 않습니다: 이 bat 은 스스로 숨김 모드로 다시 떠서
+rem     pythonw.exe(무창)로 web_dashboard.py --no-console 을 띄웁니다.
+rem   - 브라우저 탭이 아니라 전용 앱 창 모드(--app)로 엽니다.
+rem   - 종료는 화면 오른쪽 아래 [서버 종료] 버튼으로 안전하게 합니다.
 rem ================================================================
+if not "%~1"=="--hidden" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -WindowStyle Hidden -FilePath '%~f0' -ArgumentList '--hidden'"
+    exit /b 0
+)
 
-where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")
-%PY% --version >nul 2>nul
-if errorlevel 1 (
-    echo.
-    echo [오류] Python 3 가 설치되어 있지 않습니다.
-    echo        https://www.python.org/downloads/ 에서 설치하고
-    echo        설치 첫 화면의 "Add python.exe to PATH" 를 꼭 체크하세요.
-    echo.
-    pause
+set "PORT=8765"
+set "URL=http://127.0.0.1:%PORT%/"
+
+rem 이미 대시보드가 떠 있으면 새로 띄우지 않고 앱 창만 연다
+powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%api/health' -TimeoutSec 2 | Out-Null; exit 0 } catch { exit 1 }"
+if not errorlevel 1 goto openapp
+
+rem pythonw.exe 우선 (콘솔 창 없음) → 없으면 python 으로 폴백
+set "PYW="
+where pyw >nul 2>nul && set "PYW=pyw -3"
+if not defined PYW (
+    where pythonw >nul 2>nul && set "PYW=pythonw"
+)
+if not defined PYW (
+    where py >nul 2>nul && set "PYW=py -3"
+)
+if not defined PYW (
+    where python >nul 2>nul && set "PYW=python"
+)
+if not defined PYW (
+    echo [오류] Python 3 가 설치되어 있지 않습니다. https://www.python.org/downloads/
     exit /b 1
 )
 
-echo ================================================================
-echo   한투 모의투자 봇 · 웹 대시보드
-echo   - 브라우저가 자동으로 열립니다. 안 열리면 표시된 주소를 직접 여세요.
-echo   - 이 창을 닫으면 대시보드가 꺼집니다.
-echo ================================================================
-echo.
+start "" %PYW% "%~dp0web_dashboard.py" --no-console --no-browser
 
-%PY% web_dashboard.py %*
+rem 서버가 응답할 때까지 잠시 기다린다 (최대 약 9초)
+powershell -NoProfile -Command "for($i=0;$i -lt 30;$i++){ try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%api/health' -TimeoutSec 1 | Out-Null; exit 0 } catch { Start-Sleep -Milliseconds 300 } }; exit 1"
 
-echo.
-echo 대시보드가 종료되었습니다.
-pause
+:openapp
+rem 전용 앱 창 모드 — Edge / Chrome 이 있으면 --app 창으로 연다
+set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
+set "CHROME64=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
+set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+if exist "%EDGE86%" start "" "%EDGE86%" --app=%URL% & exit /b 0
+if exist "%EDGE64%" start "" "%EDGE64%" --app=%URL% & exit /b 0
+if exist "%CHROME64%" start "" "%CHROME64%" --app=%URL% & exit /b 0
+if exist "%CHROME86%" start "" "%CHROME86%" --app=%URL% & exit /b 0
+start "" %URL%
 exit /b 0

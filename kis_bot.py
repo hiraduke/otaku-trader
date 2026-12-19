@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -74,7 +75,7 @@ try:
 except Exception:                      # pragma: no cover
     ws_client = None
 
-VERSION = "2.0.3"
+VERSION = "2.0.4"
 
 # ---------------------------------------------------------------- 상수/안전장치
 PAPER_BASE = "https://openapivts.koreainvestment.com:29443"   # 모의투자 전용 도메인 (기본·고정)
@@ -166,17 +167,264 @@ def save_keys(data, base_dir=None):
     return path
 
 
-def credentials(kind="paper", base_dir=None):
-    """(app_key, app_secret, account) — .kis_keys.json 이 환경변수보다 우선하고, 빈 칸은 환경변수로 보완."""
+# ---------------------------------------------------------------- v2.0.4 멀티 계좌 저장 리스트
+ACCOUNT_KINDS = ("paper", "real")
+ACCOUNT_FIELDS = ("app_key", "app_secret", "account")
+
+
+def _clean_account(acc, idx=0, kind="paper"):
+    """계좌 1건 정규화 — 값은 문자열, 빈 키는 버림. 원문은 저장 전용(화면에는 마스킹만)."""
+    if not isinstance(acc, dict):
+        return None
+    out = {"id": str(acc.get("id") or f"{kind}_{idx + 1}").strip()[:40],
+           "label": str(acc.get("label") or "").strip()[:30]}
+    for f in ACCOUNT_FIELDS:
+        v = acc.get(f)
+        out[f] = str(v).strip()[:200] if isinstance(v, str) else ""
+    if not out["label"]:
+        out["label"] = f"{'모의' if kind == 'paper' else '실전'} {idx + 1}"
+    return out
+
+
+def _accounts_lists(data, kind):
+    """data['accounts'][kind] 목록 — 없으면 legacy 최상위(pap/real) 항목에서 1개로 이관한다."""
+    accs = data.get("accounts")
+    if not isinstance(accs, dict):
+        accs = {}
+    cur = accs.get(kind)
+    cur = [x for x in cur if isinstance(x, dict)] if isinstance(cur, list) else []
+    if not cur:
+        legacy = data.get(kind) if isinstance(data.get(kind), dict) else {}
+        if legacy and (str(legacy.get("app_key") or "").strip() or str(legacy.get("account") or "").strip()):
+            cur = [{"id": f"{kind}_default",
+                    "label": "모의 1차" if kind == "paper" else "실전 1차",
+                    **{f: str(legacy.get(f) or "").strip() for f in ACCOUNT_FIELDS}}]
+    out = []
+    for i, a in enumerate(cur):
+        c = _clean_account(a, i, kind)
+        if c and (c.get("app_key") or c.get("account")):
+            out.append(c)
+    return out
+
+
+def list_accounts(kind=None, base_dir=None, masked=True):
+    """복수 계좌 목록. masked=True(기본)면 비밀값은 끝 4자리만 — 화면·API 응답용."""
+    data = load_keys(base_dir) or {}
+    kinds = [kind] if kind in ACCOUNT_KINDS else list(ACCOUNT_KINDS)
+
+    def mask(v):
+        s = str(v or "")
+        return (f"등록됨(끝 4자리 {s[-4:]})" if s else "미등록")
+
+    out = {}
+    for k in kinds:
+        lst = _accounts_lists(data, k)
+        active = ((data.get("active") or {}).get(k) or "").strip() if isinstance(data.get("active"), dict) else ""
+        ids = [a["id"] for a in lst]
+        if active not in ids:
+            active = ids[0] if ids else ""
+        rows = []
+        for a in lst:
+            row = {"id": a["id"], "label": a["label"], "active": a["id"] == active,
+                   "has_key": bool(a.get("app_key") and a.get("app_secret")),
+                   "account": mask(a.get("account")), "app_key": mask(a.get("app_key")),
+                   "app_secret": mask(a.get("app_secret"))}
+            rows.append(row)
+        out[k] = {"active": active, "accounts": rows}
+    return out[kind] if kind else out
+
+
+def accounts_raw(kind, base_dir=None):
+    """원문 포함 계좌 목록 (내부·저장용)."""
+    data = load_keys(base_dir) or {}
+    return _accounts_lists(data, kind)
+
+
+def save_account(kind, acc, base_dir=None, select=False):
+    """계좌 1건 추가/수정. acc['id'] 없거나 없으면 새 id 발급. (path, saved, active_id)"""
+    kind = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    if not isinstance(data.get("accounts"), dict):
+        data["accounts"] = {}
+    lst = _accounts_lists(data, kind)
+    cur_id = str((acc or {}).get("id") or "").strip()
+    row = None
+    for a in lst:
+        if cur_id and a["id"] == cur_id:
+            row = a
+            break
+    if row is None:
+        seq = 1
+        have = {a["id"] for a in lst}
+        while f"{kind}_{seq}" in have:
+            seq += 1
+        row = {"id": f"{kind}_{seq}", "label": "", "app_key": "", "app_secret": "", "account": ""}
+        lst.append(row)
+    idx = lst.index(row)
+    clean = _clean_account({**row, **(acc or {}), "id": row["id"]}, idx, kind)
+    for f in ("label", "app_key", "app_secret", "account"):
+        v = (acc or {}).get(f)
+        if isinstance(v, str) and v.strip():
+            clean[f] = v.strip()[:200]
+            if f == "label":
+                clean[f] = clean[f][:30]
+    lst[idx] = clean
+    data["accounts"][kind] = lst
+    if not isinstance(data.get("active"), dict):
+        data["active"] = {}
+    act = str(data["active"].get(kind) or "")
+    if select or not act or act not in {a["id"] for a in lst}:
+        data["active"][kind] = clean["id"]
+    # legacy 최상위 항목은 현재 선택 계좌와 맞춰 둔다 (기존 코드 호환)
+    active_id = data["active"][kind]
+    for a in lst:
+        if a["id"] == active_id:
+            data[kind] = {f: a.get(f, "") for f in ACCOUNT_FIELDS}
+            break
+    path = save_keys(data, base_dir)
+    return path, clean, active_id
+
+
+def select_account(kind, account_id, base_dir=None):
+    kind = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, kind)
+    want = str(account_id or "").strip()
+    row = next((a for a in lst if a["id"] == want), None)
+    if row is None:
+        raise ValueError("선택한 계좌를 찾을 수 없습니다.")
+    if not isinstance(data.get("accounts"), dict):
+        data["accounts"] = {}
+    data["accounts"][kind] = lst
+    if not isinstance(data.get("active"), dict):
+        data["active"] = {}
+    data["active"][kind] = want
+    data[kind] = {f: row.get(f, "") for f in ACCOUNT_FIELDS}
+    save_keys(data, base_dir)
+    return row
+
+
+def delete_account(kind, account_id, base_dir=None):
+    kind = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, kind)
+    remain = [a for a in lst if a["id"] != str(account_id or "").strip()]
+    if len(remain) == len(lst):
+        raise ValueError("삭제할 계좌가 없습니다.")
+    if not isinstance(data.get("accounts"), dict):
+        data["accounts"] = {}
+    data["accounts"][kind] = remain
+    if not isinstance(data.get("active"), dict):
+        data["active"] = {}
+    if data["active"].get(kind) == str(account_id or "").strip() or data["active"].get(kind) not in {a["id"] for a in remain}:
+        data["active"][kind] = remain[0]["id"] if remain else ""
+    if remain:
+        act = next(a for a in remain if a["id"] == data["active"][kind])
+        data[kind] = {f: act.get(f, "") for f in ACCOUNT_FIELDS}
+    else:
+        data.pop(kind, None)
+    save_keys(data, base_dir)
+    return len(remain)
+
+
+def credentials(kind="paper", base_dir=None, account_id=None):
+    """(app_key, app_secret, account) — 계좌 지정/활성 계좌 → legacy 항목 → 환경변수 순.
+    v2.0.4: accounts[paper|real] 복수 계좌 중 활성(또는 지정 account_id) 계좌를 먼저 쓴다."""
     k = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, k)
+    chosen = None
+    if lst:
+        want = str(account_id or "").strip()
+        if not want:
+            act = (data.get("active") or {}).get(k) if isinstance(data.get("active"), dict) else ""
+            want = str(act or "")
+        chosen = next((a for a in lst if a["id"] == want), None) or lst[0]
     ek, es, ea = KEY_ENV[k]
-    f = load_keys(base_dir).get(k) or {}
-    if not isinstance(f, dict):
-        f = {}
-    key = str(f.get("app_key") or "").strip() or os.environ.get(ek, "").strip()
-    secret = str(f.get("app_secret") or "").strip() or os.environ.get(es, "").strip()
-    account = str(f.get("account") or "").strip() or os.environ.get(ea, "").strip()
+    f = data.get(k) if isinstance(data.get(k), dict) else {}
+    if chosen is not None:
+        key = str(chosen.get("app_key") or "").strip()
+        secret = str(chosen.get("app_secret") or "").strip()
+        account = str(chosen.get("account") or "").strip()
+    else:
+        key = secret = account = ""
+    key = key or str(f.get("app_key") or "").strip() or os.environ.get(ek, "").strip()
+    secret = secret or str(f.get("app_secret") or "").strip() or os.environ.get(es, "").strip()
+    account = account or str(f.get("account") or "").strip() or os.environ.get(ea, "").strip()
     return key, secret, account
+
+
+# ---------------------------------------------------------------- v2.0.4 접근토큰 분리 캐시 (env, app_key_hash)
+TOKEN_CACHE_NAME = ".kis_token_cache.json"
+TOKEN_CACHE_ENV = "KIS_TOKEN_CACHE_FILE"
+
+
+def token_cache_path(base_dir=None):
+    p = os.environ.get(TOKEN_CACHE_ENV, "").strip()
+    if p:
+        return p
+    return os.path.join(base_dir or os.path.dirname(os.path.abspath(__file__)), TOKEN_CACHE_NAME)
+
+
+def app_key_hash(appkey):
+    """앱키 원문 대신 해시(16자)만 캐시 키에 쓴다 — 키가 바뀌면 토큰 캐시도 자동 분리."""
+    return hashlib.sha256(str(appkey or "").strip().encode("utf-8")).hexdigest()[:16]
+
+
+def token_cache_key(env, appkey):
+    e = "real" if str(env or "").lower() in ("real", "live-real", "live_real") else "paper"
+    return f"{e}:{app_key_hash(appkey)}"
+
+
+def load_token_cache(base_dir=None):
+    try:
+        with open(token_cache_path(base_dir), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_token_cache(data, base_dir=None):
+    path = token_cache_path(base_dir)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    except OSError:
+        pass
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data if isinstance(data, dict) else {}, f, ensure_ascii=False, indent=1)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return path
+
+
+def clear_token_cache(env=None, appkey=None, base_dir=None):
+    """공유 접근토큰 캐시를 즉시 파기한다. env/appkey 를 주면 그 키만 지운다. 지운 개수 반환."""
+    data = load_token_cache(base_dir)
+    if not data:
+        return 0
+    if env is not None and appkey is not None:
+        k = token_cache_key(env, appkey)
+        removed = 1 if data.pop(k, None) is not None else 0
+    elif env is not None:
+        e = "real" if str(env).lower() in ("real", "live-real", "live_real") else "paper"
+        gone = [k for k in data if k.startswith(e + ":")]
+        for k in gone:
+            data.pop(k, None)
+        removed = len(gone)
+    else:
+        removed = len(data)
+        data = {}
+    try:
+        save_token_cache(data, base_dir)
+    except OSError:
+        pass
+    return removed
+
 
 DEFAULT_SETTINGS = {
     "budget_per_entry": 2_000_000,      # 1회 진입 금액 상한 (원)
@@ -206,6 +454,7 @@ DEFAULT_SETTINGS = {
     },
     "poll_seconds": 30,
     "rate_limit_seconds": 0.75,         # 모의투자 API 유량 보호 (0.75초 간격)
+    "quote_source": "auto",             # v2.0.4: 시세·호가 조회 키 — auto(모드 따름) / paper / real_readonly(시세 조회 전용 실전키)
     "no_rebuy_same_day": True,          # 당일 동일 종목 재매수 금지
     "order_type": "limit",              # 주문 호가 방식: limit 지정가 / market 시장가
     "order_offset_ticks": 0,            # 지정가 호가 오프셋 (0=현재가, -1=한 호가 아래, +1=한 호가 위)
@@ -547,6 +796,9 @@ class KisApi:
         self._token_exp = None
         self._last_call = 0.0
         self.call_count = 0
+        # v2.0.4: 접근토큰을 (env, app_key_hash) 별로 분리 캐시한다 — 키를 바꾸면 새 토큰, 같은 키는 재사용
+        self.token_env = "real" if self.mode == "real" else "paper"
+        self._token_key = token_cache_key(self.token_env, self._appkey)
 
     # ---- 저수준 -------------------------------------------------------
     def _throttle(self):
@@ -594,6 +846,17 @@ class KisApi:
             if mc == "EGW00201" and attempt < 2:
                 time.sleep(1.5)
                 continue
+            if mc == "EGW00123" and attempt < 2:
+                # v2.0.4: 만료·폐기된 접근토큰 — 캐시를 즉시 버리고 새 토큰으로 한 번 더 시도
+                self.invalidate_token()
+                if tr_id is not None:
+                    try:
+                        self.issue_token(force=True)
+                        hdrs["authorization"] = f"Bearer {self._token}"
+                        continue
+                    except KisError:
+                        pass
+                break
             break
         return status, parsed
 
@@ -616,9 +879,39 @@ class KisApi:
         }
 
     # ---- 토큰 ---------------------------------------------------------
+    def invalidate_token(self) -> None:
+        """이 인스턴스의 메모리 토큰과 (env, app_key_hash) 공유 캐시를 즉시 파기한다."""
+        self._token = None
+        self._token_exp = None
+        try:
+            clear_token_cache(self.token_env, self._appkey)
+        except Exception:
+            pass
+
+    def _cached_token(self):
+        """공유 토큰 캐시에서 (env, app_key_hash) 항목이 아직 유효하면 꺼내 쓴다."""
+        try:
+            rec = load_token_cache().get(self._token_key)
+        except Exception:
+            rec = None
+        if not isinstance(rec, dict) or not rec.get("access_token"):
+            return None, None
+        try:
+            exp = datetime.strptime(str(rec.get("expires_at") or ""), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None, None
+        if datetime.now() >= exp:
+            return None, None
+        return str(rec["access_token"]), exp
+
     def issue_token(self, force: bool = False) -> str:
-        if self._token and not force and self._token_exp and datetime.now() < self._token_exp:
-            return self._token
+        if not force:
+            if self._token and self._token_exp and datetime.now() < self._token_exp:
+                return self._token
+            tok, exp = self._cached_token()
+            if tok:
+                self._token, self._token_exp = tok, exp
+                return tok
         status, parsed = self._http(
             "POST", "/oauth2/tokenP",
             headers={"content-type": "application/json; charset=utf-8"},
@@ -634,6 +927,14 @@ class KisApi:
             self._token_exp = datetime.strptime(exp, "%Y-%m-%d %H:%M:%S") - timedelta(minutes=10)
         except (TypeError, ValueError):
             self._token_exp = datetime.now() + timedelta(hours=6)
+        try:                                     # (env, app_key_hash) 별로 공유 캐시에 저장
+            cache = load_token_cache()
+            cache[self._token_key] = {"access_token": self._token,
+                                      "expires_at": self._token_exp.strftime("%Y-%m-%d %H:%M:%S"),
+                                      "env": self.token_env, "app_key_hash": app_key_hash(self._appkey)}
+            save_token_cache(cache)
+        except Exception:
+            pass
         return self._token
 
     # ---- 시세 ---------------------------------------------------------
@@ -1548,7 +1849,7 @@ class Bot:
             return
         try:
             kind = "real" if self.mode == "REAL" else "paper"
-            key, secret, _acct = credentials(kind)
+            key, secret, _acct = credentials(kind, account_id=getattr(self.args, "auth", None))
             if not key or not secret:
                 self.ws_state["error"] = "키 미등록 — 웹소켓 미연결 (REST 폴링 폴백)"
                 return
@@ -1859,7 +2160,8 @@ class Bot:
             return self.api
         real = (self.mode == "REAL")
         env_k, env_s, env_a = KEY_ENV["real" if real else "paper"]
-        key, secret, account = credentials("real" if real else "paper")
+        key, secret, account = credentials("real" if real else "paper",
+                                           account_id=getattr(self.args, "auth", None))
         missing = [n for n, v in ((env_k, key), (env_s, secret)) if not v]
         if need_account and not account:
             missing.append(env_a)
@@ -2922,6 +3224,7 @@ def parse_args(argv=None):
     p.add_argument("--watchlist", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                        "watchlist.json"))
     p.add_argument("--data-dir", default=None, help="DB/CSV 저장 폴더 (기본: 스크립트 폴더)")
+    p.add_argument("--auth", default=None, help="사용할 멀티 계좌 id (예: paper_2 · 비우면 활성 계좌)")
     p.add_argument("--mock-base", default=None, help="로컬 모의서버 주소 (127.0.0.1만 허용, 시험용)")
     p.add_argument("--now", default=None, help="시각 강제 (\"2026-12-16 10:05\", 시험용)")
     p.add_argument("--force", action="store_true", help="휴장일/장외에도 강제 실행 (시험용)")

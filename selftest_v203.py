@@ -185,18 +185,18 @@ def launch():
 
 # ---------------------------------------------------------------- 1. 버전
 def t_version():
-    print("\n[1] 버전 2.0.3 일관성")
+    print("\n[1] 버전 2.0.4 일관성")
     sys.path.insert(0, HERE)
     import web_dashboard as wd
     import kis_bot as kb
-    check("web_dashboard.VERSION == 2.0.3", wd.VERSION == "2.0.3", wd.VERSION)
-    check("kis_bot.VERSION == 2.0.3", kb.VERSION == "2.0.3", kb.VERSION)
+    check("web_dashboard.VERSION == 2.0.4", wd.VERSION == "2.0.4", wd.VERSION)
+    check("kis_bot.VERSION == 2.0.4", kb.VERSION == "2.0.4", kb.VERSION)
     st, j, _ = jreq("/api/health")
-    check("/api/health version 2.0.3", st == 200 and j.get("version") == "2.0.3", str(j)[:80])
+    check("/api/health version 2.0.4", st == 200 and j.get("version") == "2.0.4", str(j)[:80])
     st, raw, hdr = req("/")
-    check("HTML 상단 v2.0.3 표기", st == 200 and "v2.0.3" in raw.decode("utf-8", "replace"))
+    check("HTML 상단 v2.0.4 표기", st == 200 and "v2.0.4" in raw.decode("utf-8", "replace"))
     readme = open(os.path.join(HERE, "README.md"), encoding="utf-8").read()
-    check("README 제목 2.0.3", "v2.0.3" in readme or "2.0.3" in readme)
+    check("README 제목 2.0.4", "v2.0.4" in readme or "2.0.4" in readme)
     check("DRY-RUN 한글 라벨(가상 연습)", wd.MODE_META["dry"]["label"] == "가상 연습"
           and wd.MODE_META["live"]["label"] == "모의 매매" and wd.MODE_META["real"]["label"] == "실전 매매")
 
@@ -866,7 +866,7 @@ def t_bat():
 
 # ---------------------------------------------------------------- 10. UI (Playwright)
 def t_ui():
-    print("\n[10] UI v2.0.3 — 로고·차트 축 드래그·전략 편집·만족종목·시뮬 분봉 펼침 (Playwright)")
+    print("\n[10] UI — 헤더 로고 슬롯·차트 축 드래그·전략 편집·만족종목·시뮬 분봉 펼침 (Playwright)")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
@@ -887,12 +887,14 @@ def t_ui():
         pg.goto(BASE + "/", wait_until="networkidle")
         time.sleep(3.0)
 
-        # 1) 로고 · 영문 정리
-        logo = pg.evaluate("""(() => { const l=document.querySelector('.rail-logo svg'); return l ? {html: l.outerHTML, w: l.getBoundingClientRect().width, h: l.getBoundingClientRect().height} : null; })()""")
-        check("레일 로고 — Otaku 원+대각선+#ff4d2e 심볼 · Otaku TRADER 문구",
-              logo and "#ff4d2e" in logo["html"] and "<circle" in logo["html"] and "<line" in logo["html"]
-              and "Otaku TRADER" in logo["html"] and "otkBeam" not in logo["html"], str(logo and logo["html"][:80]))
-        check("레일 로고 크기 유지(≥40px)", logo and logo["w"] >= 40 and logo["h"] >= 40)
+        # 1) 로고 · 영문 정리 — v2.0.4 (9번): 사이드바 로고 제거 → 상단 바 맨 왼쪽 2줄 높이 헤더 슬롯으로 이동
+        logo = pg.evaluate("""(() => { const s=document.querySelector('#hdrSlot'); const r=s?s.getBoundingClientRect():null;
+            return {slot: !!s, rail: !!document.querySelector('.rail-logo'), w: r?r.width:0, h: r?r.height:0,
+                    top: r?r.top:0, bar: document.querySelector('.topbar').getBoundingClientRect().height}; })()""")
+        check("v2.0.4 로고 — 좌측 사이드바 로고 제거 · 상단 바 왼쪽 2줄 높이 헤더 슬롯 존재",
+              logo["slot"] and not logo["rail"] and logo["h"] >= 40, str(logo))
+        check("로고 슬롯 — 상단 바 맨 왼쪽 · 2줄 높이에 맞춤", logo["w"] >= 40 and logo["h"] <= logo["bar"] + 4
+              and logo["top"] >= 0, str(logo))
         top_text = pg.evaluate("document.querySelector('.topbar').innerText")
         check("상단에 DRY-RUN·LIVE-PAPER 영문 표기 없음", not any(k in top_text for k in ("DRY-RUN", "LIVE-PAPER", "LIVE-REAL")))
         foot = pg.evaluate("document.getElementById('statusbar').innerText")
@@ -942,7 +944,8 @@ def t_ui():
         pg.mouse.move(box["x"] + box["w"] * 0.3, box["y"] + box["h"] * 0.45, steps=8)
         pg.mouse.up()
         cnt3 = pg.evaluate("CH.view.count")
-        check("본문 클릭+좌우 드래그 → 기간 이동(봉 수 유지)", cnt3 == cnt2, f"{cnt2} → {cnt3}")
+        # v2.0.4 (1번): 좌클릭 드래그는 이제 기간 이동이 아니라 커서 중심 확대(왼쪽)/축소(오른쪽)
+        check("본문 좌클릭+좌우 드래그 → 커서 중심 확대/축소(봉 수 변경)", cnt3 != cnt2, f"{cnt2} → {cnt3}")
 
         # 3) 전략 편집 화면 — 이름·저장 버튼·그룹 필터
         pg.evaluate("showPage('strategy'); showPageSub('strategy','structure')")

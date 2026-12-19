@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-OTAKU TRADER v2.0.3 — 대시보드 외부 접속 잠금 (비밀번호 · 역할 분리 · 실패 차단 · 접근 로그)
+OTAKU TRADER v2.0.4 — 대시보드 외부 접속 잠금 (비밀번호 · 역할 분리 · 실패 차단 · 접근 로그)
 =============================================================================================
 매뉴얼 8번 · 비니 확정(#404):
   · 외부(Cloudflare Tunnel 등) 접속은 비밀번호 로그인(세션 쿠키) 필수.
@@ -326,7 +326,7 @@ button{{width:100%;background:#2f5d50;border:1px solid #3d7565;border-radius:4px
 </style></head><body>
 <form class="box" method="POST" action="/api/auth/login" id="f">
   <h1>OTAKU TRADER</h1>
-  <div class="sub">외부 접속 잠금 · 운영자(admin) 또는 조회 전용(viewer) 비밀번호를 넣어 주세요.<br>인증되면 대시보드로 이동합니다.</div>
+  <div class="sub">외부 접속 잠금 · 운영자 또는 조회 전용 비밀번호를 넣어 주세요.<br>인증되면 대시보드로 이동합니다.</div>
   {err}{nfo}
   <label for="pw">비밀번호</label>
   <input type="password" id="pw" name="password" autocomplete="current-password" autofocus>

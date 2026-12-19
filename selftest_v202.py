@@ -242,19 +242,22 @@ def run_checks(pg):
     check("전략 카드 사방 동일 1px 평면 테두리",
           card_border and len(set(card_border[:4])) == 1 and card_border[4] == "none", str(card_border))
 
-    # ---------------- 2. 레일 로고 · 상단/하단 상태바 ----------------
-    print("\n[2] 좌측 레일 로고 · 상단 상태바 · 하단 상태바")
+    # ---------------- 2. 헤더 로고 슬롯(v2.0.4: 상단 바 맨 왼쪽 2줄 높이) · 상단/하단 상태바 ----------------
+    print("\n[2] 헤더 로고 슬롯 · 상단 상태바 · 하단 상태바")
     logo = pg.evaluate("""(() => {
-        const l = document.querySelector('.rail-logo svg');
+        const l = document.querySelector('#hdrSlot');
         const b = document.querySelector('.rail button[data-page="main"]');
-        if (!l || !b) return null;
-        const lr = l.getBoundingClientRect(), br = b.getBoundingClientRect();
-        return {w: Math.round(lr.width), h: Math.round(lr.height), top: lr.top, btnTop: br.top};
+        if (!l) return null;
+        const lr = l.getBoundingClientRect(), br = b ? b.getBoundingClientRect() : null;
+        return {w: Math.round(lr.width), h: Math.round(lr.height), top: lr.top, btnTop: br ? br.top : null,
+                railLogo: !!document.querySelector('.rail-logo')};
     })()""")
-    check("레일 맨 위 오타쿠 SVG 로고(작지 않음)", logo and logo["w"] >= 40 and logo["h"] >= 40, str(logo))
-    check("메뉴가 로고 아래에 배치", logo and logo["btnTop"] > logo["top"] + logo["h"] * 0.6, str(logo))
-    row_h = pg.evaluate("document.querySelector('.tb-row').getBoundingClientRect().height")
-    check("상단 상태바 위아래 여백(행 높이 36px↑)", row_h >= 36, f"{row_h:.1f}px")
+    check("v2.0.4 헤더 로고 슬롯 — 상단 바 왼쪽에 2줄 높이로 배치(사이드바 로고 제거)",
+          logo and logo["w"] >= 40 and logo["h"] >= 40 and not logo["railLogo"], str(logo))
+    check("헤더 로고 슬롯이 맨 위(상단 바)에 배치", logo and logo["top"] < 80, str(logo))
+    row_h = pg.evaluate("document.querySelector('.topbar').getBoundingClientRect().height")
+    # v2.0.4 확정: 상단 바는 1줄 슬림 헤더(약 48~54px)
+    check("상단 1줄 슬림 헤더(44~60px)", 44 <= row_h <= 60, f"{row_h:.1f}px")
     top_text = pg.evaluate("document.querySelector('.topbar').innerText")
     check("상단에 DRY-RUN·PID·strategy 표기 없음",
           not any(k in top_text for k in ("DRY-RUN", "PID", "strategy", "trades_dryrun")), top_text[:90])
@@ -403,14 +406,18 @@ def run_checks(pg):
         time.sleep(0.15)
     time.sleep(0.5)
     rng2 = pg.evaluate("document.getElementById('chRange').textContent")
+    start1 = pg.evaluate("Number(document.getElementById('chScroll').value)")
+    start2 = pg.evaluate("Number(document.getElementById('chScroll').value)")
     n1, n2 = int(rng1.split("봉")[0].replace(",", "")), int(rng2.split("봉")[0].replace(",", ""))
-    check("휠 위 = 확대(봉 수 감소)", n2 < n1, f"{rng1} → {rng2}")
+    # v2.0.4 (1번): 휠 = 좌우 날짜 이동 (봉 수 유지·표시 시작 위치가 움직임)
+    check("v2.0.4 휠 = 좌우 날짜 이동(봉 수 유지)", n2 == n1, f"{rng1} → {rng2}")
     for _ in range(8):
         pg.mouse.wheel(0, 240)
         time.sleep(0.12)
     time.sleep(0.4)
     rng3 = pg.evaluate("document.getElementById('chRange').textContent")
-    check("휠 아래 = 축소(봉 수 증가)", int(rng3.split("봉")[0].replace(",", "")) > n2, f"{rng2} → {rng3}")
+    start3 = pg.evaluate("Number(document.getElementById('chScroll').value)")
+    check("휠 아래 = 최신 쪽으로 날짜 이동(시작 위치 증가)", start3 >= start2, f"{start2} → {start3}")
     pg.mouse.move(box["x"] + box["w"] * 0.6, box["y"] + box["h"] * 0.5)
     pg.mouse.down()
     pg.mouse.move(box["x"] + box["w"] * 0.3, box["y"] + box["h"] * 0.5, steps=8)
@@ -418,8 +425,9 @@ def run_checks(pg):
     time.sleep(0.6)
     rng4 = pg.evaluate("document.getElementById('chRange').textContent")
     start4 = pg.evaluate("Number(document.getElementById('chScroll').value)")
-    check("클릭+드래그 = 기간 좌우 이동(봉 수 유지·위치 이동)", rng4.split("/")[0].strip() == rng3.split("/")[0].strip(),
-          f"{rng3} → {rng4}")
+    # v2.0.4 (1번): 좌클릭 드래그(왼쪽) = 커서 중심 확대 → 봉 수 감소
+    check("v2.0.4 본문 좌클릭+드래그 = 커서 중심 확대/축소(봉 수 변경)",
+          rng4.split("/")[0].strip() != rng3.split("/")[0].strip(), f"{rng3} → {rng4}")
     check("드래그로 시작 위치가 바뀜", start4 >= 0)
     axis = pg.evaluate("""(() => {
         const cv = document.getElementById('chart');
