@@ -2081,7 +2081,7 @@ class BotRunner:
                     w._fh.close()
                     w._fh = None
                 raise RuntimeError(f"봇을 실행하지 못했습니다: {e}")
-            self._save_runtime(mode, pid=w.proc.pid, mode=mode, once=once,
+            self._save_runtime(mode, pid=w.proc.pid, once=once,
                                started_at=now_str(), command=cmd, account_id=account_id or "",
                                last_exit_code=None, last_result="실행 중")
             threading.Thread(target=self._watch, args=(w, w.proc, mode, once),
@@ -2103,7 +2103,7 @@ class BotRunner:
         w.proc = None                          # v2.0.3: 종료된 프로세스 핸들 정리
         invalidate_scan_cache()                # v2.0.3: 스캔 캐시 즉시 초기화 → 시작 버튼 즉시 활성
         self._save_runtime(mode, last_exit_code=rc, last_result=msg,
-                           last_stopped_at=now_str(), once=once, mode=mode, pid=None)
+                           last_stopped_at=now_str(), once=once, pid=None)
 
     # ---- 중지
     def stop(self, mode=None, timeout=6.0):
@@ -3879,13 +3879,18 @@ button,input,select{font-family:inherit;font-size:12px}
 .brand .nm{color:#e7edf5}
 .brand .ver{font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line2);border-radius:3px;padding:1px 5px}
 .sound-btn.on{color:#cfe6da;border-color:#2f4a3f;background:#16241e}
+/* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 버튼 — 꺼짐=어두운 패널색, 켜짐(.on)=밝은 강조색 */
 .tabs{display:flex;border:1px solid var(--line2);border-radius:4px;overflow:hidden;flex:0 0 auto}
-.tabs button{background:var(--panel2);border:0;color:var(--muted);padding:3px 8px;cursor:pointer;font-weight:500;font-size:11.5px;white-space:nowrap}
+.tabs button{background:var(--panel2);border:0;color:var(--muted);padding:3px 10px;cursor:pointer;font-weight:500;font-size:11.5px;white-space:nowrap;
+  display:inline-flex;align-items:center;justify-content:center;line-height:1.35;transition:background .12s,color .12s;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
+.tabs button:hover{background:#232b34;color:#dbe2ea}
 .tabs button + button{border-left:1px solid var(--line2)}
-.tabs button.on{background:var(--accent);color:#fff}
-.tabs button.on.live{background:var(--up)}
+.tabs button.on{background:var(--accent);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+.tabs button.on:hover{background:var(--accent);color:#fff}
+.tabs button.on.live{background:var(--up);color:#fff}
 .tabs button.real{color:#d4909c}
-.tabs button.on.real{background:#8a323d;color:#fff}
+.tabs button.on.real{background:#a03642;color:#fff}
+.tabs button:disabled{opacity:.45;cursor:not-allowed}
 .mode-badge{font-size:11px;font-weight:500;padding:2px 7px;border-radius:4px;border:1px solid var(--line2);background:#12161b;color:var(--muted);white-space:nowrap;letter-spacing:.2px}
 .mode-badge.dry{color:#9db2c8;border-color:#2c3c4e;background:#161d26}
 .mode-badge.paper{color:#cbb47c;border-color:#4d4220;background:#241f14}
@@ -3932,9 +3937,11 @@ body.real-mode .topbar{border-bottom-color:#8a323d}
 .idx.na{color:var(--muted);font-weight:600}
 
 /* ---------- 버튼 ---------- */
-.btn{border:1px solid var(--line2);background:var(--panel2);color:var(--text);padding:4px 8px;border-radius:4px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;line-height:1.1}
+.btn{border:1px solid var(--line2);background:var(--panel2);color:var(--text);padding:4px 8px;border-radius:4px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;line-height:1.1;
+  user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .btn:hover{filter:brightness(1.18)}
-.btn:active{transform:translateY(1px)}
+/* v2.0.4 보완(4번): :active 이동(translateY)을 없애 눌렀을 때 버튼이 커서 밑에서 빠지지 않고 전체가 클릭되게 */
+.btn:active{transform:none;filter:brightness(1.06)}
 .btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
 .btn.primary{background:var(--accent);border-color:transparent;color:#fff}
 .btn.live{background:var(--up);border-color:transparent;color:#fff}
@@ -4407,7 +4414,7 @@ tr.blocked td{color:#c8b0b8}
 .gbgrid.one{grid-template-columns:minmax(0,1fr)}
 .gbgrid.caps{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
 @media (max-width:1200px){.gbgrid.caps{grid-template-columns:minmax(0,1fr)}}
-.gbgrid.one .sgrid,.gbgrid.caps .sgrid{grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:5px 6px}
+.gbgrid.one .sgrid,.gbgrid.caps .sgrid{gap:5px 8px}
 .gbgrid.one .gbox,.gbgrid.caps .gbox{padding:6px 8px 7px}
 .gsub{font-style:normal;font-weight:600;font-size:9.5px;color:var(--dim);margin-left:4px}
 .setnote{margin-top:5px;padding-top:4px;border-top:1px dashed #1e2630;color:var(--dim);font-size:9.5px}
@@ -4416,11 +4423,13 @@ tr.blocked td{color:#c8b0b8}
 .grp{font-weight:500;font-size:11px;color:#9db2c8;margin:0 0 3px;padding-bottom:2px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:4px}
 .subgrp{font-weight:500;font-size:10px;color:var(--muted);margin:4px 0 2px}
 .subgrp:first-child{margin-top:0}
-.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:3px 4px}
+/* v2.0.4 보완(2·3번): 표 칸(라벨+입력) 폭을 글자 가로 폭에 맞춤 — 라벨은 줄임(…) 없이 한 줄 전체 표시, 칸은 내용 폭대로 흐르고 줄바꿈 */
+.sgrid{display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;gap:4px 7px}
+.sgrid>.f2{flex:0 0 auto;width:max-content;min-width:76px;max-width:100%}
 .f2{display:flex;flex-direction:column;gap:1px;min-width:0}
-.f2 label{color:var(--muted);font-size:9.5px;font-weight:500;display:flex;gap:3px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f2 label{color:var(--muted);font-size:9.5px;font-weight:500;display:flex;gap:3px;align-items:center;white-space:nowrap;overflow:visible;text-overflow:clip}
 .f2 label i{font-style:normal;font-size:9px;color:#5f6875;font-weight:600}
-.f2 input[type=text],.f2 input[type=number],.f2 select,.f2 input[type=time]{width:100%;padding:2px 4px;font-size:11px}
+.f2 input[type=text],.f2 input[type=number],.f2 select,.f2 input[type=time]{width:100%;min-width:76px;max-width:100%;padding:2px 4px;font-size:11px;field-sizing:content}
 .f2 .u{color:#5f6875;font-size:9px}
 .chkrow{display:flex;gap:3px;flex-wrap:wrap;margin-top:3px}
 .chk{display:inline-flex;align-items:center;gap:3px;font-size:10px;color:#c2c8d1;cursor:pointer;background:#0f1318;border:1px solid var(--line2);padding:1px 4px;border-radius:3px;white-space:nowrap}
@@ -4434,7 +4443,7 @@ tr.blocked td{color:#c8b0b8}
 .tag.soon{color:#cbb47c;border-color:#4d4220;background:#241f14}
 .strat-body{padding:4px 5px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-items:start}
 .strat-body.one{grid-template-columns:minmax(0,1fr)}
-.strat-body .sgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 5px}
+.strat-body .sgrid{gap:4px 7px}
 @media (max-width:1200px){.strat-body{grid-template-columns:1fr}}
 .savebar{display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:5px 8px;border-top:1px solid var(--line2);background:#12161b;position:sticky;bottom:0}
 .savebar.right{justify-content:flex-end}
@@ -4444,7 +4453,8 @@ tr.blocked td{color:#c8b0b8}
 .bulk-box{border:1px solid var(--line2);border-radius:5px;background:#10151b;padding:6px 8px 7px}
 .bulk-head{display:flex;align-items:baseline;gap:8px;font-size:13px;color:#dbe3ec;margin-bottom:5px}
 .bulk-head .sub{font-size:11px;color:var(--dim);font-weight:400}
-.bulk-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+.bulk-grid{gap:4px 8px}
+.bulk-grid>.f2{min-width:104px}
 .group-tabs{display:flex;flex-wrap:wrap;gap:0;align-items:stretch;background:none;border:0}
 .group-tabs button{border:1px solid var(--line2);border-radius:4px;background:var(--panel2);padding:3px 10px;margin-right:4px;font-size:12px;cursor:pointer;color:var(--muted)}
 .group-tabs button.on{background:#202a24;color:#e6efe8;border-color:#3a4a3f}
@@ -4693,7 +4703,10 @@ tr.blocked td{color:#c8b0b8}
 .struct-col{display:flex;flex-direction:column;gap:6px;min-width:0}
 .struct-h{font-size:12px;color:#c3cad4;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding-bottom:4px;border-bottom:1px solid var(--line2)}
 .struct-h .sub{font-size:11px;color:var(--dim)}
-.struct-group-list,.struct-strat-list{display:flex;flex-direction:column;gap:4px;min-height:40px}
+/* v2.0.4 보완(3번): 전략 편집 표 — 칸 폭을 글자 가로 폭에 맞추고 행 간 열 너비를 맞춘다(subgrid) */
+.struct-group-list{display:flex;flex-direction:column;gap:4px;min-height:40px}
+.struct-strat-list{display:grid;grid-template-columns:16px minmax(110px,max-content) max-content max-content max-content;column-gap:7px;row-gap:4px;justify-content:start;align-content:start;min-height:40px}
+.struct-strat-list>.strat-empty{grid-column:1/-1}
 .struct-grow{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:5px 7px;cursor:grab}
 .struct-grow.on{border-color:#3f5346;background:#161e19}
 .struct-grow.dragging{opacity:.45}
@@ -4702,12 +4715,13 @@ tr.blocked td{color:#c8b0b8}
 .struct-grow input:focus{border-bottom-color:var(--accent);background:#0f1318}
 .struct-grow .gbadge{font-size:11px;color:var(--dim);white-space:nowrap}
 .struct-grip{color:#5f6875;font-size:11px;letter-spacing:-1px;user-select:none}
-.struct-srow{display:grid;grid-template-columns:16px minmax(150px,300px) auto auto 46px;gap:8px;align-items:center;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:4px 7px;cursor:grab;justify-content:start}
+.struct-srow{display:grid;grid-template-columns:16px minmax(110px,max-content) max-content max-content max-content;grid-column:1/-1;gap:0 7px;align-items:center;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:4px 7px;cursor:grab;justify-content:start;max-width:100%}
+@supports (grid-template-columns:subgrid){.struct-srow{grid-template-columns:subgrid;column-gap:7px;row-gap:0}}
 .struct-srow.buy{border-left:3px solid rgba(200,101,111,.55)}
 .struct-srow.sell{border-left:3px solid rgba(111,159,224,.55)}
 .struct-srow.dragging{opacity:.45}
-.struct-srow input.nm{width:100%;padding:3px 5px;font-size:12px}
-.struct-srow .grp-chips{display:flex;gap:3px;flex-wrap:wrap}
+.struct-srow input.nm{width:100%;min-width:110px;max-width:340px;padding:3px 5px;font-size:12px;field-sizing:content}
+.struct-srow .grp-chips{display:flex;gap:3px;flex-wrap:wrap;max-width:360px}
 .struct-chip{border:1px solid var(--line2);background:#0f1318;color:var(--muted);border-radius:3px;font-size:11px;padding:1px 7px;cursor:pointer;line-height:1.7}
 .struct-chip.on{background:#33465e;color:#fff;border-color:#43566d}
 .struct-srow .side-chips{display:flex;gap:3px}
@@ -4827,10 +4841,11 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .settings-stack .gbox .sgrid{max-width:620px}
 .cards-col{display:flex;flex-direction:column;gap:8px}
 /* 18번: 비교 뷰 · 차트 타점 상세 */
-.ret-compare{display:block;padding:0 2px 2px}
+.ret-compare{display:block;padding:0 2px 2px;overflow-x:auto}
 .ret-compare.on{display:block}
-.cmp-table{width:100%;border-collapse:collapse;font-size:11px}
-.cmp-table th,.cmp-table td{padding:2px 5px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+/* v2.0.4 보완(3번): 비교 표도 칸 폭을 글자에 맞춤 — 100% 늘리지 않고 내용 폭대로(table-layout:auto) */
+.cmp-table{width:auto;max-width:100%;table-layout:auto;border-collapse:collapse;font-size:11px}
+.cmp-table th,.cmp-table td{padding:2px 7px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 .cmp-table th:first-child,.cmp-table td:first-child{text-align:left}
 .cmp-table th{color:var(--muted);font-weight:500;position:static;background:transparent}
 .cmp-note{color:var(--dim);font-size:10.5px;padding-top:3px}
@@ -4864,6 +4879,12 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .topbar1 .ctrls{padding:1px 4px;gap:3px}
 .topbar1 .pill,.topbar1 .clock,.topbar1 #btnSound{flex:0 0 auto}
 .topbar1 .real-warn{flex:0 0 auto}
+/* ================= v2.0.4 보완(4번): 버튼 전체가 클릭되게 ================= */
+/* 버튼 안 글자·배지·아이콘은 클릭을 통과시켜, 글자 위를 눌러도 항상 버튼 자체가 클릭된다 */
+button,.btn,[role="button"]{user-select:none;-webkit-user-select:none;-webkit-user-drag:none;touch-action:manipulation}
+button{cursor:pointer}
+button > *, button svg, button i, button span, .btn > *{pointer-events:none}
+button:disabled{cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -4901,11 +4922,11 @@ body.split-dragging{cursor:ns-resize;user-select:none}
       <button type="button" class="wm-sub" id="hdrVer" data-ver="v__VERSION__" title="버전 관리 히스토리 열기 (v__VERSION__)">MARKET TERMINAL · v__VERSION__</button>
     </span>
   </div>
-  <div class="tabs" id="tabs" title="계좌 모드 — 고른 모드로 봇이 시작됩니다">
-    <button data-mode="dry" class="on" title="가상 연습 — 실제 주문 없이 원장에 모의 체결만 기록합니다">가상 연습</button>
-    <button data-mode="live" title="모의 매매 — 한국투자 모의투자 계좌로 실제 주문이 나갑니다">모의 매매</button>
-    <button data-mode="real" class="real" title="실전 매매 — 한국투자 실전 계좌로 실제 자금이 주문됩니다 (확인 팝업)">🔴 실전 매매</button>
-    <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면">비교</button>
+  <div class="tabs" id="tabs" title="계좌 모드 토글 — 누르면 밝아지며 그 모드가 시작되고, 다시 누르면 중지됩니다">
+    <button data-mode="dry" title="가상 연습 — 누르면 시작 · 다시 누르면 중지 (실제 주문 없음)">가상 연습</button>
+    <button data-mode="live" title="모의 매매 — 누르면 시작 · 다시 누르면 중지 (한국투자 모의투자 계좌 주문)">모의 매매</button>
+    <button data-mode="real" class="real" title="실전 매매 — 누르면 확인 후 시작 · 다시 누르면 중지 (실전 계좌 실제 자금 주문)">🔴 실전 매매</button>
+    <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 — 다시 누르면 원래 화면으로 복귀">비교</button>
   </div>
   <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
   <span class="grow"></span>
@@ -5614,6 +5635,16 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 "use strict";
 window.__errs = [];
 window.addEventListener("error", e => { window.__errs.push(String(e.message)); });
+/* v2.0.4 보완(4번): 버튼·입력 위에서 시작한 마우스 동작은 드래그로 가로채지 않는다 (드래그 가능한 카드·행 안의 버튼이 잘 클릭되게) */
+window.__downTarget = null;
+document.addEventListener("mousedown", e => { window.__downTarget = e.target; }, true);
+document.addEventListener("pointerdown", e => { window.__downTarget = e.target; }, true);
+document.addEventListener("dragstart", e => {
+  const t = window.__downTarget;
+  if (t && t.closest && t.closest("button, a, input, select, textarea, label") && t.closest('[draggable="true"]') !== t){
+    e.preventDefault(); e.stopPropagation();
+  }
+}, true);
 
 const MODES = {
   dry:{label:"가상 연습",desc:"주문 없음",badge:"가상 연습",badgeCls:"dry"},
@@ -6208,7 +6239,7 @@ function renderStructureEditor(){
   // 그룹 클릭 = 해당 그룹만 필터링 (입력칸·삭제 버튼 클릭은 제외)
   gHost.querySelectorAll("[data-gfilter]").forEach(row => {
     row.addEventListener("click", ev => {
-      if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "BUTTON")) return;
+      if (ev.target && ev.target.closest && ev.target.closest("input, button")) return;
       const fid = row.dataset.gfilter;
       d.filter = (fid === "all") ? "all" : (d.filter === fid ? "all" : fid);
       renderStructureEditor();
@@ -6241,6 +6272,8 @@ function renderStructureEditor(){
   gHost.querySelectorAll(".struct-grow").forEach(row => {
     const gid = row.dataset.gid;
     row.addEventListener("dragstart", ev => {
+      const dt = window.__downTarget;
+      if (dt && dt.closest && dt.closest("button, input, select, textarea, label")){ ev.preventDefault(); return; }
       STRUCT_DRAG.kind = "g"; STRUCT_DRAG.id = gid;
       if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", gid); }catch(e){} }
       row.classList.add("dragging");
@@ -6289,7 +6322,8 @@ function renderStructureEditor(){
   sHost.querySelectorAll(".struct-srow").forEach(row => {
     const sid = row.dataset.id;
     row.addEventListener("dragstart", ev => {
-      if (ev.target && ev.target.tagName === "INPUT"){ ev.preventDefault(); return; }
+      const dt = window.__downTarget;
+      if (dt && dt.closest && dt.closest("button, input, select, textarea, label")){ ev.preventDefault(); return; }
       STRUCT_DRAG.kind = "s"; STRUCT_DRAG.id = sid;
       if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", sid); }catch(e){} }
       row.classList.add("dragging");
@@ -6600,7 +6634,7 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
   host.innerHTML = rows.map(r => leftRowHtml(r, posMap)).join("");
   host.querySelectorAll(".lrow").forEach(el => {
     el.onclick = (e) => {
-      if (e.target && e.target.dataset && e.target.dataset.del) return;
+      if (e.target && e.target.closest && e.target.closest("button, [data-del]")) return;
       CH.view = null;
       selectSymbol(el.dataset.code);
       document.querySelectorAll(".lrow").forEach(x => x.classList.toggle("sel", x.dataset.code === el.dataset.code));
@@ -6809,6 +6843,30 @@ function showLogTab(t){
 document.querySelectorAll("#logTabs button").forEach(b => { b.onclick = () => showLogTab(b.dataset.lg); });
 document.querySelectorAll("#logTabs button").forEach(b => b.classList.toggle("on", b.dataset.lg === LOGW.tab));
 
+/* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 — 실행 중인 모드(또는 비교 화면)가 밝은 .on 상태 */
+function modeIsRunning(m){
+  const b = (state && state.bot) || {};
+  const ws = b.workers || {};
+  if (ws[m] && ws[m].running) return true;
+  const rm = b.running_modes || (b.running && b.mode ? [b.mode] : []);
+  return rm.indexOf(m) >= 0;
+}
+function paintTopModeButtons(){
+  const a = (state && state.available) || {};
+  const mTip = {dry:"가상 연습: 실제 주문 없이 원장에 모의 체결만 기록", live:"모의 매매: 모의투자 계좌로 실제 주문", real:"실전 매매: 실전 계좌로 실제 자금 주문 (확인 팝업)"};
+  document.querySelectorAll("#tabs button").forEach(b=>{
+    const m = b.dataset.mode;
+    if (m === "compare"){
+      b.classList.toggle("on", !!uiCompare);
+      b.title = uiCompare ? "비교 화면 끄기 — 원래 화면으로 돌아가기" : "가상 연습 · 모의 · 실전 병렬 비교 화면 열기";
+      return;
+    }
+    b.classList.toggle("live", m === "live");
+    const run = modeIsRunning(m);
+    b.classList.toggle("on", !uiCompare && run);
+    b.title = (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
+  });
+}
 function renderBot(s){
   const b = s.bot;
   const ws = b.workers || {};
@@ -6842,17 +6900,7 @@ function renderBot(s){
 function render(s){
   state = s;
   const a = s.available || {};
-  document.querySelectorAll("#tabs button").forEach(b=>{
-    if (b.dataset.mode === "compare"){
-      b.classList.toggle("on", uiCompare);
-      b.title = "가상 연습 · 모의 · 실전 병렬 비교 화면";
-      return;
-    }
-    b.classList.toggle("on", b.dataset.mode === mode && !uiCompare);
-    b.classList.toggle("live", b.dataset.mode === "live");
-    const mTip = {dry:"가상 연습: 실제 주문 없이 원장에 모의 체결만 기록", live:"모의 매매: 모의투자 계좌로 실제 주문", real:"실전 매매: 실전 계좌로 실제 자금 주문"};
-    b.title = (mTip[b.dataset.mode] || "") + (a[b.dataset.mode] ? " · 기록 있음" : " · 기록 없음");
-  });
+  paintTopModeButtons();
   $("notices").innerHTML = (s.notices||[]).map(x=>`<div class="notice">${esc(x)}</div>`).join("");
   renderBot(s); renderCards(s); renderAccount(s); renderPositions(s); renderSettings(s); renderStrategySummary(s);
   // v2.0.4 (16번 · 연동 1원칙): 전략 그룹이 바뀌면 상단 잔고·수익률 버튼·그래프·표를 즉시 함께 갱신
@@ -8241,8 +8289,9 @@ async function control(action, extra){
   try{
     const r = await api("/api/control", {method:"POST", body:JSON.stringify(Object.assign({action}, extra||{}))});
     toast(r.message || "완료했습니다.");
-    refresh();
-  }catch(e){ toast(e.message, true); }
+    await refresh();
+    return r;
+  }catch(e){ toast(e.message, true); return null; }
 }
 $("btnStart").onclick = () => {
   if (mode === "real"){
@@ -9856,17 +9905,20 @@ function paintRetStrategyTabs(){
       host.querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.rs === RET.strategy));
       renderRetLegend(); drawReturns();
       loadReturns(true);
+      if (typeof paintTopModeButtons === "function") paintTopModeButtons();
     };
   });
 }
 function clearRetTabsBinding(){
   document.querySelectorAll("#retStrategy button").forEach(b => { b.onclick = () => {
     RET.strategy = b.dataset.rs;
+    uiCompare = (RET.strategy === "compare");
     localStorage.setItem("kisDashRetStrategy", RET.strategy);
     RET.at = 0; RET.hover = null;
     document.querySelectorAll("#retStrategy button").forEach(x => x.classList.toggle("on", x.dataset.rs === RET.strategy));
     renderRetLegend(); drawReturns();
     loadReturns(true);
+    if (typeof paintTopModeButtons === "function") paintTopModeButtons();
   }; });
 }
 clearRetTabsBinding();
@@ -10303,40 +10355,98 @@ const MODE_TIPS = {
   real: "실전 매매: 한국투자 실전 계좌로 실제 자금이 주문됩니다"
 };
 document.querySelectorAll("#tabs button").forEach(b => { b.dataset.tip = MODE_TIPS[b.dataset.mode] || ""; });
+
+/* v2.0.4 보완(6번): 상단 [비교] 토글 — 켜기 전 잔고·수익률 보기 상태와 페이지를 기억해 두고, 다시 누르면 원상복구 */
+let cmpPrevStrategy = null, cmpPrevPage = null;
+function openCompareView(){
+  if (uiCompare) return;
+  cmpPrevStrategy = (RET.strategy && RET.strategy !== "compare") ? RET.strategy : "all";
+  cmpPrevPage = page || "main";
+  uiCompare = true;
+  RET.strategy = "compare";
+  localStorage.setItem("kisDashRetStrategy", "compare");
+  showPage("main");
+  if (typeof paintRetStrategyTabs === "function") paintRetStrategyTabs();
+  renderRetLegend(); RET.at = 0; RET.hover = null;
+  loadReturns(true); drawReturns(); renderCompareTable();
+  paintTopModeButtons();
+  toast("가상 연습 · 모의 · 실전 비교 화면입니다. [비교]를 다시 누르면 원래 화면으로 돌아갑니다.");
+}
+function closeCompareView(silent){
+  if (!uiCompare && RET.strategy !== "compare") return;
+  uiCompare = false;
+  const back = (cmpPrevStrategy && cmpPrevStrategy !== "compare") ? cmpPrevStrategy : "all";
+  const backPage = cmpPrevPage || "main";
+  cmpPrevStrategy = null; cmpPrevPage = null;
+  RET.strategy = back;
+  localStorage.setItem("kisDashRetStrategy", back);
+  if (page !== backPage) showPage(backPage);
+  if (typeof paintRetStrategyTabs === "function") paintRetStrategyTabs();
+  renderRetLegend(); RET.at = 0; RET.hover = null;
+  loadReturns(true); drawReturns(); renderCompareTable();
+  paintTopModeButtons();
+  if (!silent) toast("비교 화면을 닫았습니다 — 원래 화면으로 돌아왔습니다.");
+}
+
+/* v2.0.4 보완(5번): 모드 탭 토글 — 꺼진 모드를 누르면 선택·밝게 + 그 모드 실행,
+   실행 중인 모드를 다시 누르면 밝기 해제 + 그 모드 중지.
+   실전은 확인 팝업(confirm_real: true)을 그대로 거치고, 모의는 'LIVE' 확인 문구를 그대로 요구한다. */
+function setModeQuiet(next){
+  window.__modeSwitchQuiet = true;
+  try{ setMode(next); } finally { window.__modeSwitchQuiet = false; }
+}
+function startModeFromTab(next){
+  if (next === "real"){
+    confirmReal("실전 자동매매 시작",
+      "<b>실전 계좌에서 자동매매를 시작합니다. 실제 자금이 주문됩니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전투자 키로 매수·매도 주문이 나갑니다. 계속하시겠습니까?</span>",
+      "실전 시작", () => {
+        (async () => {
+          try{
+            await api("/api/control", {method:"POST", body:JSON.stringify({action:"select_real", confirm_real:true})});
+            setModeQuiet("real");
+            await control("start_real", {confirm_real:true});
+          }catch(e){ toast(e.message, true); }
+        })();
+      });
+    return;
+  }
+  if (next === "live"){
+    ask("모의 매매 시작",
+      "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b><br>실전 계좌는 구조적으로 호출할 수 없지만, 주문·체결은 실제로 일어납니다.",
+      "시작", () => {
+        const v = ($("liveConfirm")||{}).value || "";
+        if (v.trim().toUpperCase() !== "LIVE"){ toast("'LIVE'를 정확히 입력해 주세요.", true); return false; }
+        (async () => { setModeQuiet("live"); await control("start_live", {confirm:"LIVE"}); })();
+      },
+      `<label style="display:block;color:#8b929b;font-size:12.5px;margin-bottom:6px">계속하려면 <b>LIVE</b>를 입력하세요</label>
+       <input type="text" id="liveConfirm" placeholder="LIVE" autocomplete="off">`, "live");
+    return;
+  }
+  setModeQuiet("dry");
+  control("start_dry");
+}
 document.querySelectorAll("#tabs button").forEach(btn=>{
-  btn.onclick = () => {
+  btn.onclick = async () => {
     const next = btn.dataset.mode;
     if (next === "compare"){
-      // v2.0.4: 상단 [비교] 탭 → 가상 연습 · 모의 · 실전 병렬 비교 화면
-      uiCompare = true;
-      RET.strategy = "compare"; localStorage.setItem("kisDashRetStrategy", "compare");
-      showPage("main");
-      if (typeof paintRetStrategyTabs === "function") paintRetStrategyTabs();
-      renderRetLegend(); RET.at = 0; loadReturns(true); drawReturns();
-      document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.mode === "compare"));
-      toast("가상 연습 · 모의 · 실전 비교 화면입니다. 계좌 화면으로 돌아가려면 [가상 연습]·[모의 매매]·[실전 매매]를 누르세요.");
+      if (uiCompare) closeCompareView();
+      else openCompareView();
       return;
     }
-    uiCompare = false;
-    if (RET.strategy === "compare"){                       // 비교 화면 → 계좌 화면 복귀
-      RET.strategy = "all"; localStorage.setItem("kisDashRetStrategy", "all");
-      if (typeof paintRetStrategyTabs === "function") paintRetStrategyTabs();
-      renderRetLegend(); RET.at = 0;
-      loadReturns(true); drawReturns();
-    }
-    if (next === "real" && mode !== "real"){
-      confirmReal("실전 계좌 모드 전환",
-        "<b>실전 계좌 모드입니다. 실제 자금이 주문됩니다.</b> 계속하시겠습니까?<br><span style='color:#d4909c;font-size:11.5px'>실전투자 키로 주문합니다. 주문·체결은 실제 자금으로 이루어지며 되돌릴 수 없습니다.</span>",
-        "실전 모드로 전환", async () => {
-          try{
-            const r = await api("/api/control", {method:"POST", body:JSON.stringify({action:"select_real", confirm_real:true})});
-            setMode("real");
-            toast(r.message || "실전 계좌 모드로 전환했습니다. 실제 자금이 주문됩니다.");
-          }catch(e){ toast(e.message, true); return false; }
-        });
+    // 비교 화면에서 계좌 탭을 누르면 비교를 닫고 그 계좌 화면으로 복귀 (시작/중지 없음)
+    if (uiCompare){
+      closeCompareView(true);
+      setMode(next);
+      paintTopModeButtons();
       return;
     }
-    setMode(next);
+    if (modeIsRunning(next)){
+      // 실행 중인 모드를 다시 선택 → 토글 OFF: 밝기 해제(상태 갱신) + 그 모드만 중지
+      await control("stop", {mode: next});
+      paintTopModeButtons();
+      return;
+    }
+    startModeFromTab(next);
   };
 });
 
@@ -10357,6 +10467,7 @@ const VER_HISTORY = [
     "모드 전환 즉시 전환(다른 모드 중지 없음) · 실행 중 전환 안내 · 접근토큰 (환경·앱키 해시) 분리 캐시 + [토큰 초기화]",
     "가상·모의·실전 [비교] 화면 확장 · 차트 타점 계좌별 색상/토글 · 체결가 차이·미체결 사유·당시 로그 · 시세 조회 전용 실전키 분리",
     "외부 원격 접속: 조회·가상/모의 제어 허용, 주문·실전 시작·키 변경·비밀번호 변경 차단(403 + 접속 기록)",
+    "v2.0.4 보완 — 앱 창 화면 크기 맞춤(작업 영역 크기·위치) · 전략/편집 표 칸 폭 글자 맞춤 · 버튼 전체 클릭 영역 · 상단 모드/비교 토글",
   ]},
   {v:"2.0.3", date:"2026-12-19", items:[
     "전 종목 2군 스캐너 → 1군 40종목 동적 편입·편출 · 매매 엔진 실시간 연결",
@@ -10625,6 +10736,7 @@ if (window.ResizeObserver){
 document.addEventListener("DOMContentLoaded", ()=>{});
 showPage(page);
 updateModeBadge();
+paintTopModeButtons();
 refresh();
 loadWatchlist();
 loadReturns(true);

@@ -132,14 +132,23 @@ if errorlevel 1 (
 )
 
 :openapp
+rem v2.0.4 보완(1번): 화면 작업 영역(작업 표시줄 제외)을 읽어 전용 앱 창이 작게/화면 밖에 뜨지 않게 크기·위치 폴백을 함께 넘긴다
+rem 일부 Windows/Edge·Chrome 에서 --app 창이 --start-maximized 를 무시하는 경우에도 --window-size·--window-position 으로 화면에 맞춰 연다
+set "WINOPT="
+set "WINAREA="
+set "AREAFILE=%TEMP%\otaku_workarea_%RANDOM%%RANDOM%.txt"
+powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $r=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; Set-Content -LiteralPath '%AREAFILE%' -Value (($r.Left, $r.Top, $r.Width, $r.Height) -join ' ') -Encoding ascii" >nul 2>nul
+if exist "%AREAFILE%" set /p WINAREA=<"%AREAFILE%"
+if exist "%AREAFILE%" del "%AREAFILE%" >nul 2>nul
+if defined WINAREA for /f "tokens=1,2,3,4" %%a in ("%WINAREA%") do set "WINOPT=--window-size=%%c,%%d --window-position=%%a,%%b"
 set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 set "CHROME64=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
-if exist "%EDGE86%" start "" "%EDGE86%" --start-maximized --app=%URL% & exit /b 0
-if exist "%EDGE64%" start "" "%EDGE64%" --start-maximized --app=%URL% & exit /b 0
-if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% & exit /b 0
-if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% & exit /b 0
+if exist "%EDGE86%" start "" "%EDGE86%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
+if exist "%EDGE64%" start "" "%EDGE64%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
+if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
+if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
 start "" %URL%
 exit /b 0
 
