@@ -3963,7 +3963,7 @@ b,strong{font-weight:600}
 h1,h2,h3,h4{font-weight:500}
 optgroup,option,summary,th{font-weight:500}
 html,body{margin:0;padding:0;height:100%}
-body{background:var(--bg);color:var(--text);font-family:'Malgun Gothic','맑은 고딕',-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;line-height:1.35;overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-variant-numeric:tabular-nums}
+body{background:var(--bg);color:var(--text);font-family:'Malgun Gothic','맑은 고딕',-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;line-height:1.35;overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-variant-numeric:tabular-nums;display:flex;flex-direction:column}
 button,input,select{font-family:inherit;font-size:12px}
 .num{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .up{color:var(--up)} .down{color:var(--down)} .zero{color:var(--muted)}
@@ -3974,7 +3974,7 @@ button,input,select{font-family:inherit;font-size:12px}
 ::-webkit-scrollbar-track{background:transparent}
 
 /* ---------- 상단 통합 바 (2줄) ---------- */
-.topbar{position:sticky;top:0;z-index:20;background:#101418;border-bottom:1px solid var(--line2)}
+.topbar{position:sticky;top:0;z-index:20;background:#101418;border-bottom:1px solid var(--line2);flex:0 0 auto}
 .tb-row{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:40px;flex-wrap:nowrap;overflow:hidden}
 .tb-row + .tb-row{border-top:1px solid var(--line);min-height:38px;padding-top:6px;padding-bottom:6px}
 .brand{font-weight:600;font-size:16px;letter-spacing:.7px;white-space:nowrap;display:flex;align-items:center;gap:7px;text-transform:uppercase}
@@ -4056,7 +4056,7 @@ body.real-mode .topbar{border-bottom-color:#8a323d}
 .btn.on{background:#33465e;color:#fff;border-color:#43566d}
 
 /* ---------- 본문 / 3단 HTS 그리드 ---------- */
-main{padding:5px 7px;height:calc(100vh - 52px - 25px);display:flex;gap:5px;min-width:0}
+main{padding:5px 7px;flex:1 1 0;min-height:0;display:flex;gap:5px;min-width:0}
 .pages{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:4px}
 .page{height:100%;min-height:0;flex:1 1 auto;min-width:0}
 .page[hidden]{display:none!important}
@@ -4075,7 +4075,7 @@ main{padding:5px 7px;height:calc(100vh - 52px - 25px);display:flex;gap:5px;min-w
 .hts-grid{display:grid;grid-template-columns:260px minmax(0,1fr) 328px;grid-template-rows:minmax(0,38.5fr) minmax(0,61.5fr);grid-template-areas:"left mid right" "chart chart right";gap:4px;flex:1;min-height:0}
 @media (max-width:1500px){.hts-grid{grid-template-columns:260px minmax(0,1fr) 328px}}
 @media (max-width:1280px){.hts-grid{grid-template-columns:240px minmax(0,1fr) 318px}}
-@media (max-width:1100px){body{overflow:auto} main{height:auto}.hts-grid{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"left" "mid" "chart" "right";height:auto}}
+@media (max-width:1100px){body{overflow:auto} main{height:auto;flex:0 0 auto;min-height:auto}.hts-grid{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"left" "mid" "chart" "right";height:auto}}
 /* ---------- 와이드(가로 1560px 이상): 왼쪽 관심종목을 상하 전체 높이로 → 그 아래 매수·매도 전략 요약 ---------- */
 @media (min-width:1560px){
   .hts-grid{grid-template-columns:276px minmax(0,1fr) 356px;

@@ -1758,6 +1758,32 @@ def t_ui():
               "geo.rectLeft" not in src and "d0.rectLeft" in src and "Number.isFinite(_sRaw)" in src
               and "Number.isFinite(start)" in src)
         check("12번 CH_STORE_KEYS · leftStratH 저장 코드", "kisDashLeftStratH" in src and "kisDashChTrLine" in src)
+        # --- v2.0.5 PR-B(F2): 상태바 하단 잘림 0px (1366×768 · 1600×900 · 1024×768 · 768×1024 · 390×844) ---
+        pg3 = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
+        try:
+            pg3.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            for vw, vh in ((1600, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844)):
+                pg3.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.7)
+                lay = pg3.evaluate("""(() => {
+                    const sb = document.getElementById('statusbar');
+                    return {docSH: document.documentElement.scrollHeight, innerH: innerHeight,
+                            sbBottom: sb.getBoundingClientRect().bottom};
+                })()""")
+                if vw >= 1101:
+                    # 1100px 초과: body 스크롤 없음 — 문서 높이가 뷰포트와 같거나 작아야 하고 상태바 하단이 화면 안에 들어와야 한다
+                    ok_clip = lay["docSH"] <= lay["innerH"] + 0.5 and lay["sbBottom"] <= lay["innerH"] + 0.5
+                    det = f"docSH {lay['docSH']} / innerH {lay['innerH']} · sbBottom {lay['sbBottom']:.1f}"
+                else:
+                    # 1100px 이하: body 가 세로 스크롤 — 맨 아래로 내렸을 때 상태바가 화면 안에 온전히 들어와야 한다
+                    pg3.evaluate("window.scrollTo(0, document.body.scrollHeight)"); time.sleep(0.4)
+                    sb2 = pg3.evaluate("document.getElementById('statusbar').getBoundingClientRect().bottom")
+                    pg3.evaluate("window.scrollTo(0, 0)"); time.sleep(0.3)
+                    ok_clip = sb2 <= lay["innerH"] + 0.5
+                    det = f"sbBottom(스크롤 끝) {sb2:.1f} / innerH {lay['innerH']}"
+                check(f"v2.0.5 PR-B 상태바 하단 잘림 없음 @ {vw}×{vh}", ok_clip, det)
+        finally:
+            pg3.close()
+
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try:
