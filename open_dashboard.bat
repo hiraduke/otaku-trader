@@ -8,12 +8,22 @@ rem   - 새 코드가 있으면 설정·DB·키를 보존한 채 코드만 덮�
 rem   - 옛 대시보드 서버가 떠 있고 실행 중인 매매 봇이 없으면 서버만 종료했다가 새 코드로 다시 켠다.
 rem   - 매매 봇이 실행 중이면 절대 끄지 않고 안내만 남긴다.
 rem   - 결과는 콘솔과 logs\update.log 에 항상 남긴다(실패 사유 포함, 조용히 건너뛰지 않음).
+rem   - #886: 업데이트 직전 _backup\<시각>-<이전SHA>\ 자동 백업 · 사용자 설정·데이터 절대 보존
+rem     (watchlist.json 은 Git 추적에서 분리 — 없을 때만 defaults\watchlist.example.json 으로 최초 생성)
+rem   - #886 폴더 이름 규칙: 표준은 otaku-trader 고정(버전 번호 없음) · 버전은 화면 상단 #buildTag 로 확인
 rem ================================================================
 if not defined OTAKU_APP_DIR set "OTAKU_APP_DIR=%~dp0"
 cd /d "%OTAKU_APP_DIR%"
 set "APP=%OTAKU_APP_DIR%"
 set "APPARG=%APP%"
 if "%APP:~-1%"=="\" set "APPARG=%APP:~0,-1%"
+
+rem ── #886 폴더 이름 규칙: 표준은 otaku-trader 고정 — 다르면 친절한 안내만 남기고 실행은 계속한다
+for %%I in ("%APPARG%") do set "APPNAME=%%~nxI"
+if /i "%APPNAME%"=="otaku-trader" goto :folder_name_ok
+echo [안내] 설치 폴더 이름이 표준 otaku-trader 가 아닙니다 — 현재: %APPNAME%
+echo        폴더 이름 규칙은 otaku-trader 고정이며 이름을 바꿔도 설정·데이터는 그대로 유지됩니다. 버전은 화면 상단 #buildTag 로 확인하세요.
+:folder_name_ok
 
 set "PORT=8765"
 set "BASEURL=http://127.0.0.1:%PORT%/"

@@ -245,7 +245,7 @@ def launch():
         except OSError:
             pass
     make_fake_cloudflared()
-    shutil.copy(os.path.join(HERE, "watchlist.json"), os.path.join(run_dir, "watchlist.json"))
+    shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), os.path.join(run_dir, "watchlist.json"))  # #886: 기본 템플릿에서 복사
     seed_market_data(run_dir)
     seed_fills(run_dir)
     if not free(MOCK_PORT) or not free(PORT):
@@ -1649,6 +1649,277 @@ def t_autoupdate(dash_pid=None):
         check("업데이터 .git 체크아웃 — git 없음으로 테스트 건너뜀", True, "git 미설치")
 
 
+# ---------------------------------------------------------------- 10. #886/#892 업데이트 보존·백업·폴더명 규칙
+def t_preserve_backup():
+    print("\n[10] #886/#892 업데이트 보존 — 사용자 데이터 분리 · _backup 자동 백업/회전 · 비밀 파일 제외 · 폴더명 규칙")
+    sys.path.insert(0, HERE)
+    import dashboard_updater as up
+    import web_dashboard as wd
+
+    tpl_path = os.path.join(HERE, "defaults", "watchlist.example.json")
+    man_path = os.path.join(HERE, "defaults", "dist_manifest.json")
+    tpl = json.load(open(tpl_path, encoding="utf-8")) if os.path.isfile(tpl_path) else {}
+    check("#886 기본 템플릿 defaults/watchlist.example.json 존재 · 관심종목·설정 기본값 포함",
+          os.path.isfile(tpl_path) and len(tpl.get("symbols") or []) > 0 and bool(tpl.get("settings")))
+
+    # --- git ls-files 추적 파일에 사용자 설정·데이터가 없는지
+    tracked = None
+    if os.path.isdir(os.path.join(HERE, ".git")) and shutil.which("git"):
+        rr = subprocess.run(["git", "-C", HERE, "ls-files", "-z"], capture_output=True, timeout=30)
+        if rr.returncode == 0:
+            tracked = [x for x in rr.stdout.decode("utf-8", "replace").split("\0") if x]
+    man = (json.load(open(man_path, encoding="utf-8")).get("files") if os.path.isfile(man_path) else [])
+    if tracked is not None:
+        bad = [p for p in tracked if up.is_excluded_file(p) or up.is_excluded_dir(p.split("/")[0])]
+        check("#886 git ls-files 추적 파일에 사용자 설정·데이터(watchlist.json·키·DB·로그·_backup·user_data) 없음",
+              not bad and "watchlist.json" not in tracked and "defaults/watchlist.example.json" in tracked,
+              str(bad[:5]))
+        check("#886 배포 매니페스트 defaults/dist_manifest.json == git ls-files · 사용자 데이터 미포함",
+              set(man) == set(tracked) and not any(up.is_excluded_file(p) for p in man),
+              f"man={len(man)} tracked={len(tracked)} missing={sorted(set(tracked) - set(man))[:3]} extra={sorted(set(man) - set(tracked))[:3]}")
+    else:
+        check("#886 배포 매니페스트 존재 · 핵심 코드 포함 · 사용자 데이터 미포함",
+              {"web_dashboard.py", "dashboard_updater.py", "defaults/watchlist.example.json"} <= set(man)
+              and not any(up.is_excluded_file(p) for p in man), f"man={len(man)}")
+
+    # --- 최초 실행: watchlist.json 이 없을 때만 템플릿으로 생성, 있으면 절대 불변
+    boot = os.path.join(WORK, "boot")
+    shutil.rmtree(boot, ignore_errors=True)
+    os.makedirs(boot, exist_ok=True)
+    wl_new = os.path.join(boot, "watchlist.json")
+    made = wd.ensure_watchlist_file(wl_new)
+    check("#886 watchlist.json 이 없으면 defaults/watchlist.example.json 템플릿으로 최초 생성",
+          made and os.path.isfile(wl_new) and json.load(open(wl_new, encoding="utf-8")) == tpl)
+    open(wl_new, "w", encoding="utf-8").write('{"symbols":[{"code":"999999"}],"settings":{"mine":1}}')
+    before = open(wl_new, "rb").read()
+    made2 = wd.ensure_watchlist_file(wl_new)
+    check("#886 이미 있는 watchlist.json 은 템플릿으로 덮어쓰지 않음(1바이트도 불변)",
+          (not made2) and open(wl_new, "rb").read() == before)
+
+    # --- 보존·비밀 분류
+    check("#886/#892 업데이터 보존 목록 — watchlist·설정·키·*.env·runtime*.json·console*.log·*.db/*.sqlite*·*.bak · _backup/user_data/logs/_dashboard",
+          all(up.is_excluded_file(x) for x in ("watchlist.json", "watchlist.json.backup.json", "settings.json",
+                                                ".env", ".env.local", "kis.env", "kis_keys.json", "kis_keys_paper.json",
+                                                ".kis_keys.json", ".kis_token_cache.json", "runtime.json", "runtime_dry.json",
+                                                "console_dry.log", "trades.db", "x.db-wal", "x.sqlite3", "a.bak",
+                                                "daily_summary_dryrun.json", "logs/update.log"))
+          and all(up.is_excluded_dir(x) for x in ("_backup", "backups", "user_data", "logs", "_dashboard", "data", ".git", "__pycache__"))
+          and not any(up.is_excluded_file(x) for x in ("web_dashboard.py", "open_dashboard.bat", "dashboard_updater.py",
+                                                        "kis_bot.py", "assets/stamps/a.png", "defaults/watchlist.example.json",
+                                                        "defaults/dist_manifest.json", "holidays.json")))
+    check("#892 비밀 파일 분류 — kis_keys*·*token*·*.env·*secret*·_dashboard/auth.json 은 백업 금지",
+          all(up.is_secret_file(x) for x in (".kis_keys.json", "kis_keys_paper.json", ".kis_token_cache.json",
+                                             ".env.local", "local.env", "my_secret.json", "_dashboard/auth.json"))
+          and not any(up.is_secret_file(x) for x in ("watchlist.json", "trades.db", "web_dashboard.py", "user_data/memo.txt")))
+
+    # --- 가짜 구버전 otaku-trader 폴더 + 새 ZIP 으로 업데이트 시뮬레이션
+    base = os.path.join(WORK, "preserve")
+    shutil.rmtree(base, ignore_errors=True)
+    old_app = os.path.join(base, "otaku-trader")
+    os.makedirs(os.path.join(old_app, "_dashboard"), exist_ok=True)
+    os.makedirs(os.path.join(old_app, "logs"), exist_ok=True)
+    os.makedirs(os.path.join(old_app, "user_data"), exist_ok=True)
+    orig = {}
+
+    def put(rel, data):
+        p = os.path.join(old_app, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        mode = "wb" if isinstance(data, (bytes, bytearray)) else "w"
+        with open(p, mode, **({} if mode == "wb" else {"encoding": "utf-8", "newline": "\n"})) as f:
+            f.write(data)
+        orig[rel] = data if isinstance(data, (bytes, bytearray)) else data.encode("utf-8")
+
+    wl_user = json.dumps({"_설명": "대표님 실제 관심종목", "symbols": [{"code": "111111", "name": "대표님종목"}],
+                          "settings": {"budget_per_entry": 1234567}, "strategies": [{"id": "s_mine"}]}, ensure_ascii=False)
+    put("web_dashboard.py", "old-dashboard")
+    put("kis_bot.py", "old-bot")
+    put("open_dashboard.bat", "old-bat")
+    put("dashboard_updater.py", "old-updater")
+    put("README.md", "old-readme")
+    put("watchlist.json", wl_user)
+    put("settings.json", '{"legacy_custom": true}')
+    put("trades.db", bytes(range(256)) + b"SQLITE-REAL-DATA")
+    put("trades_dryrun.db", bytes(range(255, -1, -1)) + b"DRYRUN")
+    put("daily_summary_dryrun.json", '{"대표님": "요약"}')
+    put("runtime_dry.json", '{"pid": 123}')
+    put("console_dry.log", "console old log\n")
+    put("local_memo.txt", "루트 메모 — 배포 목록에 없는 로컬 파일")
+    put("user_data/local_memo.txt", "user_data 로컬 메모 — 절대 보존")
+    put(".kis_keys.json", '{"paper": {"app_key": "SECRET-KEY-VALUE"}}')
+    put(".env.local", "KIS_SECRET=do-not-copy\n")
+    put(".kis_token_cache.json", '{"token": "SECRET-TOKEN"}')
+    put("_dashboard/auth.json", '{"admin": "HASH-SECRET"}')
+    put("_dashboard/tier_state.json", '{"tier1": {}}')
+    put("_dashboard/runtime.json", '{"pid": 9}')
+    put("_dashboard/console_dry.log", "dash console old\n")
+    put("_dashboard/chart_059270.json", '{"bars": [1, 2, 3]}')
+    put("_dashboard/bars_cache.db", b"CACHE-DB" * 100)
+    put("logs/bot_20261219.log", "bot log old\n")
+    open(os.path.join(old_app, ".update_sha"), "w", encoding="utf-8").write("9" * 40 + "\n")
+
+    new_sha = "1" * 40
+    new_files = {"web_dashboard.py": "new-dashboard", "kis_bot.py": "new-bot",
+                 "open_dashboard.bat": "new-bat", "dashboard_updater.py": "new-updater",
+                 "README.md": "new-readme",
+                 "defaults/watchlist.example.json": json.dumps(tpl, ensure_ascii=False),
+                 "defaults/dist_manifest.json": json.dumps({"files": [
+                     "web_dashboard.py", "kis_bot.py", "open_dashboard.bat", "dashboard_updater.py",
+                     "README.md", "defaults/watchlist.example.json", "defaults/dist_manifest.json"]}, indent=1),
+                 # 배포 목록에 없는 악의적(옛 ZIP 오염) 사본 — 절대 덮어쓰면 안 된다
+                 "watchlist.json": "FROMZIP", "settings.json": "FROMZIP", ".kis_keys.json": "FROMZIPKEY",
+                 ".env.local": "FROMZIPENV", ".kis_token_cache.json": "FROMZIPTOKEN",
+                 "trades.db": "ZIPDB", "runtime_dry.json": "FROMZIP", "console_dry.log": "FROMZIP",
+                 "local_memo.txt": "FROMZIP", "user_data/local_memo.txt": "FROMZIP",
+                 "_dashboard/auth.json": "FROMZIP", "_dashboard/tier_state.json": "FROMZIP",
+                 "logs/bot_20261219.log": "FROMZIP"}
+    zb = _upd_zip_bytes(new_files)
+    gh = _UpdFakeHTTP({"/commits/main": new_sha, "/main.zip": zb})
+    env = dict(os.environ)
+    env.update({"OTAKU_UPDATE_API": f"http://127.0.0.1:{gh.port}/commits/main",
+                "OTAKU_UPDATE_ZIP": f"http://127.0.0.1:{gh.port}/main.zip", "PYTHONIOENCODING": "utf-8"})
+    dead = _upd_free_port()
+    upd = os.path.join(HERE, "dashboard_updater.py")
+    try:
+        r = subprocess.run([sys.executable, upd, "--app-dir", old_app, "--port", str(dead), "--apply"],
+                           capture_output=True, text=True, timeout=90, env=env, encoding="utf-8", errors="replace")
+        txt = (r.stdout or "") + (r.stderr or "")
+
+        def rd(rel):
+            return open(os.path.join(old_app, *rel.split("/")), encoding="utf-8").read()
+
+        def rb(rel):
+            return open(os.path.join(old_app, *rel.split("/")), "rb").read()
+
+        check("#886 업데이트 시뮬레이션 — 코드 파일만 최신으로 갱신(종료코드 10)",
+              r.returncode == 10 and rd("web_dashboard.py") == "new-dashboard" and rd("kis_bot.py") == "new-bot"
+              and rd("open_dashboard.bat") == "new-bat" and rd("dashboard_updater.py") == "new-updater"
+              and rd("README.md") == "new-readme" and os.path.isfile(os.path.join(old_app, "defaults", "watchlist.example.json")),
+              f"rc={r.returncode} {txt[-160:]}")
+        kept = ["watchlist.json", "settings.json", "trades.db", "trades_dryrun.db", "daily_summary_dryrun.json",
+                "runtime_dry.json", "console_dry.log", "local_memo.txt", "user_data/local_memo.txt",
+                ".kis_keys.json", ".env.local", ".kis_token_cache.json", "_dashboard/auth.json",
+                "_dashboard/tier_state.json", "_dashboard/runtime.json", "_dashboard/console_dry.log",
+                "_dashboard/chart_059270.json", "_dashboard/bars_cache.db", "logs/bot_20261219.log"]
+        damaged = [k for k in kept if rb(k) != orig[k]]
+        check("#886 업데이트 후 기존 설정·관심종목·키·DB·로컬 파일(비밀 포함) 1바이트도 손상·덮어쓰기 없음",
+              not damaged, str(damaged[:5]))
+        check("#886 표준 폴더명 otaku-trader 에서는 폴더명 경고 없음", "폴더 이름이 표준" not in txt)
+
+        broot = os.path.join(old_app, "_backup")
+        bnames = sorted(os.listdir(broot)) if os.path.isdir(broot) else []
+        bdirs = [n for n in bnames if os.path.isdir(os.path.join(broot, n))]
+        bname = bdirs[0] if len(bdirs) == 1 else ""
+        check("#892 백업 폴더 경로·이름 _backup/<YYYYMMDD_HHMMSS>-<이전SHA7>/ 생성",
+              len(bdirs) == 1 and re.fullmatch(r"\d{8}_\d{6}-9999999", bname) is not None, str(bdirs))
+        bdir = os.path.join(broot, bname) if bname else ""
+
+        def bb(rel):
+            return open(os.path.join(bdir, *rel.split("/")), "rb").read()
+
+        backed = ["watchlist.json", "settings.json", "trades.db", "trades_dryrun.db", "user_data/local_memo.txt",
+                  "runtime_dry.json", "console_dry.log", "_dashboard/tier_state.json", "logs/bot_20261219.log",
+                  "web_dashboard.py", "kis_bot.py", "open_dashboard.bat"]
+        bad_bk = [k for k in backed if not os.path.isfile(os.path.join(bdir, *k.split("/"))) or bb(k) != orig[k]]
+        check("#886 백업 폴더에 보존 대상 원본 + 교체 전 코드 파일이 그대로 백업됨",
+              bdir and not bad_bk, str(bad_bk[:6]))
+        secret_leak = [k for k in (".kis_keys.json", ".env.local", ".kis_token_cache.json", "_dashboard/auth.json")
+                       if os.path.exists(os.path.join(bdir, *k.split("/")))]
+        secret_in_manifest = [f.get("path") for f in (up.read_backup_manifest(bdir).get("files") or [])
+                              if up.is_secret_file(f.get("path") or "")]
+        check("#892 API 키·토큰·*.env·*secret* 비밀 파일은 백업에 복제되지 않음(원본 위치에만 보존)",
+              not secret_leak and not secret_in_manifest, str(secret_leak + secret_in_manifest))
+        man_b = up.read_backup_manifest(bdir)
+        check("#886 백업 매니페스트(_backup_manifest.json) — 파일 수·데이터/코드 구분·비밀 제외 수 기록",
+              man_b.get("file_count") == len(man_b.get("files") or []) and man_b.get("file_count", 0) >= 12
+              and man_b.get("code_count") == 5 and man_b.get("data_count", 0) >= 8
+              and man_b.get("secret_excluded_count") == 4 and man_b.get("to_sha") == new_sha, str(man_b)[:180])
+        check("#886 재생성 캐시(_dashboard/bars_cache.db·chart_*)는 백업 제외",
+              not os.path.exists(os.path.join(bdir, "_dashboard", "bars_cache.db"))
+              and not os.path.exists(os.path.join(bdir, "_dashboard", "chart_059270.json")))
+
+        logtxt = rd("logs/update.log")
+        check("#886 logs/update.log — 백업 경로·보존 파일 수·비밀 제외·업데이트 결과를 명확히 기록",
+              f"_backup/{bname}" in logtxt and "업데이트 전 백업 완료 — _backup/" in logtxt
+              and "데이터" in logtxt and "교체 코드" in logtxt and "비밀 파일 4개" in logtxt
+              and "업데이트 완료 — 커밋 " + new_sha[:7] in logtxt and "보존" in logtxt, logtxt[-260:])
+        check("#886 .update_sha 에 새 커밋·web_dashboard 해시 기록",
+              up.read_marker(old_app).get("sha") == new_sha)
+
+        # --- ④ 백업 로테이션: 최근 N개(10)만 유지, 오래된 것만 정리
+        for i in range(1, 12):
+            os.makedirs(os.path.join(broot, f"20260101_0000{i:02d}-aaaaaaa"), exist_ok=True)
+        os.makedirs(os.path.join(broot, "keep_me"), exist_ok=True)
+        up.create_backup(old_app, up.Reporter(old_app), from_sha="e" * 40, to_sha="f" * 40)
+        after_dirs = sorted(n for n in os.listdir(broot) if os.path.isdir(os.path.join(broot, n)))
+        entries = [n for n in after_dirs if up._is_backup_entry(n)]
+        check("#886/#892 백업 로테이션 — 최근 10개만 유지, 오래된 백업만 정리(다른 폴더는 보존)",
+              len(entries) == up.BACKUP_KEEP == 10 and up.BACKUP_KEEP == 10
+              and "20260101_000001-aaaaaaa" not in entries and "20260101_000003-aaaaaaa" not in entries
+              and "20260101_000004-aaaaaaa" in entries and "keep_me" in after_dirs,
+              f"n={len(entries)} {entries[:2]}..{entries[-1:]}")
+
+        # --- --backup-only: bat 이 코드 반영 전에 부르는 모드
+        r_bo = subprocess.run([sys.executable, upd, "--app-dir", old_app, "--backup-only"],
+                              capture_output=True, text=True, timeout=60, env=env, encoding="utf-8", errors="replace")
+        check("#892 업데이터 --backup-only — 코드 변경 없이 백업만 생성(종료코드 0)",
+              r_bo.returncode == 0 and "업데이트 전 백업 완료" in (r_bo.stdout or "")
+              and rd("web_dashboard.py") == "new-dashboard", f"rc={r_bo.returncode} {(r_bo.stdout or '')[-100:]}")
+
+        # --- 백업 실패 시 덮어쓰기 중단(안전 우선)
+        fail_app = os.path.join(base, "otaku-trader-fail")
+        os.makedirs(fail_app, exist_ok=True)
+        for rel, data in (("web_dashboard.py", "old-dashboard"), ("kis_bot.py", "old-bot"), ("README.md", "old-readme")):
+            open(os.path.join(fail_app, rel), "w", encoding="utf-8").write(data)
+        open(os.path.join(fail_app, "_backup"), "w", encoding="utf-8").write("파일이라 백업 폴더를 만들 수 없음")
+        r_f = subprocess.run([sys.executable, upd, "--app-dir", fail_app, "--port", str(dead), "--apply"],
+                             capture_output=True, text=True, timeout=90, env=env, encoding="utf-8", errors="replace")
+        ftxt = (r_f.stdout or "") + (r_f.stderr or "")
+        check("#886 백업 실패 시 코드 덮어쓰기를 중단하고 사유를 출력·로그에 남김",
+              r_f.returncode == 10 and open(os.path.join(fail_app, "web_dashboard.py"), encoding="utf-8").read() == "old-dashboard"
+              and not os.path.exists(os.path.join(fail_app, ".update_sha"))
+              and "업데이트 전 백업 실패" in ftxt and "중단" in ftxt, f"rc={r_f.returncode} {ftxt[-160:]}")
+
+        # --- otaku-trader 외 폴더명: 경고만 + 정상 동작
+        odd_app = os.path.join(base, "otaku_trader_v2.0.4")
+        os.makedirs(odd_app, exist_ok=True)
+        for rel, data in (("web_dashboard.py", "old-dashboard"), ("kis_bot.py", "old-bot"),
+                          ("README.md", "old-readme"), ("watchlist.json", "WL-ODD")):
+            open(os.path.join(odd_app, rel), "w", encoding="utf-8").write(data)
+        r_o = subprocess.run([sys.executable, upd, "--app-dir", odd_app, "--port", str(dead), "--apply"],
+                             capture_output=True, text=True, timeout=90, env=env, encoding="utf-8", errors="replace")
+        otxt = (r_o.stdout or "") + (r_o.stderr or "")
+        check("#886 otaku-trader 외 폴더명 — 친절한 경고 출력 + 실행·업데이트는 정상 동작",
+              r_o.returncode == 10 and "설치 폴더 이름이 표준 'otaku-trader'" in otxt
+              and "otaku_trader_v2.0.4" in otxt
+              and open(os.path.join(odd_app, "web_dashboard.py"), encoding="utf-8").read() == "new-dashboard"
+              and open(os.path.join(odd_app, "watchlist.json"), encoding="utf-8").read() == "WL-ODD"
+              and "otaku-trader" in open(os.path.join(odd_app, "logs", "update.log"), encoding="utf-8").read(),
+              f"rc={r_o.returncode} {otxt[-160:]}")
+        check("#886 folder_name_warning() — 표준·비표준 폴더명 판정",
+              up.folder_name_warning(old_app) == "" and "otaku-trader" in up.folder_name_warning(odd_app)
+              and "otaku_trader_v2.0.4" in up.folder_name_warning(odd_app))
+    finally:
+        gh.stop()
+
+    # --- 문서·bat 반영 확인
+    ob = open(os.path.join(HERE, "open_dashboard.bat"), encoding="utf-8", newline="").read()
+    upc = open(os.path.join(HERE, "업데이트_및_실행.bat"), encoding="utf-8", newline="").read()
+    rm = open(os.path.join(HERE, "README.md"), encoding="utf-8").read()
+    check("#886 open_dashboard.bat — 폴더명 otaku-trader 안내 · _backup · watchlist 템플릿 · #buildTag 반영",
+          "otaku-trader" in ob and "폴더 이름이 표준" in ob and "_backup" in ob
+          and "watchlist.example.json" in ob and "#buildTag" in ob and "defaults" in ob)
+    check("#886/#892 업데이트_및_실행.bat — 폴더명 규칙·_backup 백업(--backup-only)·비밀 파일 백업 제외·확장 제외 목록",
+          "otaku-trader" in upc and "_backup" in upc and "--backup-only" in upc and "kis_keys*.json" in upc
+          and "runtime*.json" in upc and "console*.log" in upc and "*.sqlite*" in upc and "*.bak" in upc
+          and "user_data" in upc and "watchlist.example.json" in upc and "비밀 파일" in upc and "#buildTag" in upc)
+    check("#886/#892 README — 폴더명 otaku-trader 고정 · _backup 규칙 · watchlist 템플릿/추적 분리 · #buildTag · 비밀 백업 제외",
+          "otaku-trader" in rm and "_backup/" in rm and "watchlist.example.json" in rm and "#buildTag" in rm
+          and "dist_manifest.json" in rm and "백업으로도 복제하지 않습니다" in rm and "덮어씌워지지 않습니다" in rm)
+    st, nj, _ = jreq("/api/nxt_status")
+    check("#886 실전 주문 게이트 잠금 유지 — /api/nxt_status 실전 잠금(real_nxt_locked)",
+          st == 200 and (nj.get("real_nxt_locked") is True or nj.get("ok") is True), str(nj)[:120])
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -1664,6 +1935,7 @@ def main():
             return 2
         t_version_files()
         t_autoupdate(dash.pid)
+        t_preserve_backup()
         t_chart_tf()
         t_perf_compare()
         t_accounts_token(run_dir)

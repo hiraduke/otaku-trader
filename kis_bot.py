@@ -74,6 +74,10 @@ try:
     import ws_client
 except Exception:                      # pragma: no cover
     ws_client = None
+try:                                   # #886: watchlist.json 이 없을 때만 기본 템플릿으로 최초 생성
+    import watchlist_defaults
+except Exception:                      # pragma: no cover
+    watchlist_defaults = None
 
 VERSION = "2.0.4"
 
@@ -1636,6 +1640,9 @@ def load_config(args) -> dict:
 
 
 def load_watchlist(path: str):
+    if not os.path.exists(path) and watchlist_defaults is not None:
+        # #886: Git 추적에서 분리한 사용자 관심종목 파일 — 없을 때만 defaults/watchlist.example.json 으로 최초 생성
+        watchlist_defaults.ensure_watchlist_file(path, os.path.dirname(os.path.abspath(__file__)))
     if not os.path.exists(path):
         raise SystemExit(f"관심종목 파일이 없습니다: {path}")
     with open(path, encoding="utf-8") as f:

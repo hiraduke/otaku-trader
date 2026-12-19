@@ -439,4 +439,4 @@ Y축 전략선 가격, 1분/5분/주/월 전환, 종목명으로 차트 열기, 
 4. **중지 즉시 시작 · 실시간** — `BotRunner.stop()` 후 `_SCAN_CACHE` 즉시 초기화·`proc=None` 으로 시작 버튼이 바로 활성화. `kis_bot.py`는 `ws_client` 실시간 체결 틱(±0.5%·목표가 ±1%·5초 경과)으로 즉시 cycle 을 깨우고, 호가창은 2.5초 주기로 실시간 현재가에 맞춰 갱신됩니다.
 5. **야간 전 종목 백업 수집** — 매일 밤 20:30(설정 가능) 코스피·코스닥 전 종목 일봉·분봉(1m/5m/60m/1d)을 공개 시세 요청 간 딜레이를 지키며 이어서(resume) 누적 저장. 설정 → [데이터 수집 스케줄] 아래 카드에서 진행률 확인·수동 실행.
 6. **UI** — Otaku 원+대각선+`#ff4d2e` 로고, 차트 X/Y축 드래그·더블클릭 자동 맞춤, `전략 편집`/`저장` 명칭·그룹 필터, 조건 만족 종목 필터, 시뮬레이션 `1분/5분/15분/일봉/주봉/월봉` 펼침 버튼, 고정 표 헤더·설명문 `·` 개행.
-7. **Windows** — `업데이트_및_실행.bat`(GitHub 최신 main zip → `settings.json`·`.env`·`data/`·`_dashboard/`·DB 보존, 코드만 덮어쓰기 후 실행), `원격접속_켜기.bat`(Cloudflare Tunnel).
+7. **Windows** — `업데이트_및_실행.bat`(GitHub 최신 main zip → `settings.json`·`.env`·`data/`·`_dashboard/`·DB 보존, 코드만 덮어쓰기 후 실행), `원격접속_켜기.bat`(Cloudflare Tunnel). **#886·#892** — 설치 폴더명 `otaku-trader` 고정(버전은 상단 `#buildTag`), `watchlist.json` 은 Git 추적에서 분리하고 `defaults/watchlist.example.json` 템플릿으로만 최초 생성(ZIP 통째 덮어쓰기에도 보존), 코드 반영 직전 `_backup/<시각>-<이전SHA>/` 자동 백업(최근 10개 · API 키·토큰·`*.env`·`*secret*` 은 백업에도 복제 안 함) · `defaults/dist_manifest.json` 코드만 교체.

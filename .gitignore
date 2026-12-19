@@ -4,7 +4,26 @@ kis_keys*
 *secret*
 *token*
 .env*
+*.env
 config_local*
+
+# ── 사용자 설정·데이터·로컬 상태 (#886: Git 추적 금지 — 기본값은 defaults/ 템플릿으로만 배포) ──
+watchlist.json
+watchlist.json.*
+*.backup.json
+settings.json
+settings*.json
+runtime*.json
+console*.log
+daily_summary*.json
+backups/
+_backup/
+user_data/
+_dashboard/
+data/
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
 
 # ── 로컬 런타임 데이터/로그/DB ─────────────────────────────────────────
 *.db
@@ -14,6 +33,7 @@ config_local*
 *.sqlite*
 logs/
 *.log
+*.csv
 
 # ── 자동 테스트 산출물 ────────────────────────────────────────────────
 _selftest/

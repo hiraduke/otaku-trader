@@ -1336,6 +1336,11 @@ if __name__ == "__main__":
     ap.add_argument("--scope", default="watchlist", choices=["watchlist", "all"])
     ap.add_argument("--no-public", action="store_true", help="네이버 공개 시세를 쓰지 않음")
     a = ap.parse_args()
+    try:                       # #886: watchlist.json 이 없을 때만 기본 템플릿으로 최초 생성
+        import watchlist_defaults
+        watchlist_defaults.ensure_watchlist_file(a.watchlist, HERE)
+    except Exception:
+        pass
     doc = json.load(open(a.watchlist, encoding="utf-8"))
     syms = doc.get("symbols") or []
     out = collect_once(a.data_dir, syms, api_getter=None, use_public=not a.no_public, scope=a.scope)

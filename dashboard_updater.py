@@ -3,8 +3,15 @@
 """OTAKU TRADER 대시보드 자동 업데이트 도우미 (표준 라이브러리만 사용).
 
 `open_dashboard.bat` 이 실행할 때마다 이 스크립트를 불러 GitHub `hiraduke/otaku-trader` main 의
-최신 커밋을 확인한다. 새 코드가 있으면 내려받아 코드 파일만 안전하게 덮어쓰고(설정·DB·키·로그 보존),
+최신 커밋을 확인한다. 새 코드가 있으면 **반영 직전에 사용자 설정·데이터와 교체될 코드 파일을
+`_backup/<YYYYMMDD_HHMMSS>-<이전SHA7>/` 로 자동 백업**하고(최근 10개 유지, API 키·토큰·*.env·
+*secret* 같은 비밀 파일은 백업으로도 복제하지 않고 원본 위치에만 보존), 배포 매니페스트
+(`defaults/dist_manifest.json`)에 적힌 코드 파일만 안전하게 덮어쓴다(설정·DB·키·로그·관심종목 보존).
 이미 떠 있는 옛 대시보드 서버가 있으면 **실행 중인 매매 봇이 없을 때만** 종료시켜 새 코드로 다시 뜨게 한다.
+
+#886 폴더 이름 규칙: 표준 설치 폴더명은 `otaku-trader` 고정(버전 번호를 붙이지 않음)이며
+버전·커밋은 화면 상단 `#buildTag` 빌드 배지(와 버전 모달)로 확인한다. 다른 폴더명이면
+콘솔·`logs/update.log` 에 친절한 안내 경고만 남기고 실행을 막지는 않는다.
 
 종료 코드
   --check  : 0 = 최신·서버 정상(앱 창만 열면 됨) / 1 = 업데이트·서버 재시작 필요(인계 필요)
@@ -42,13 +49,34 @@ MARKER = ".update_sha"
 DASH = "web_dashboard.py"
 SERVICE = "kis-paper-bot-dashboard"
 
-# 내려받은 ZIP 에서 절대 덮어쓰지 않는 것들 (설정·DB·키·로그·개발/테스트 폴더)
-EXCLUDE_DIRS = {".git", "data", "_dashboard", "logs", "__pycache__"}
+# ---- #886 폴더명·백업 규칙 ---------------------------------------------------
+STANDARD_DIR_NAME = "otaku-trader"       # 표준 설치 폴더명 고정 (버전 번호를 붙이지 않음)
+VERSION_TAG_HINT = "#buildTag"            # 버전·커밋은 화면 상단 빌드 배지로 확인
+BACKUP_DIR = "_backup"                    # 업데이트 직전 백업: _backup/<YYYYMMDD_HHMMSS>-<이전SHA7>/
+BACKUP_KEEP = 10                          # 최근 N개만 유지, 오래된 백업만 정리
+BACKUP_MANIFEST = "_backup_manifest.json"
+DIST_MANIFEST_REL = "defaults/dist_manifest.json"
+WATCHLIST_TEMPLATE_REL = "defaults/watchlist.example.json"
+BACKUP_DIR_NAMES = ("_dashboard", "logs", "user_data", "data")
+
+# 내려받은 ZIP 에서 절대 덮어쓰지 않는 것들 (설정·DB·키·로그·로컬 상태·개발/테스트 폴더)
+EXCLUDE_DIRS = {".git", "data", "_dashboard", "logs", "backups", "_backup", "user_data",
+                "__pycache__", ".venv", "venv"}
 EXCLUDE_DIR_PREFIXES = ("_selftest",)
-EXCLUDE_FILES = {"settings.json", "watchlist.json", ".env", ".kis_keys.json", MARKER,
-                 ".kis_token_cache.json"}
-EXCLUDE_SUFFIXES = (".db", ".db-wal", ".db-shm", ".csv", ".log", ".pyc", ".pyo")
+EXCLUDE_FILES = {"settings.json", "watchlist.json", "watchlist.json.backup.json", ".env",
+                 ".kis_keys.json", MARKER, ".update_sha.tmp", ".kis_token_cache.json",
+                 "kis_token_cache.json", "runtime.json", "daily_report.csv"}
+EXCLUDE_FILE_PREFIXES = ("kis_keys", ".kis_keys", "kis_token_cache", ".kis_token_cache",
+                         "runtime", "console", "daily_summary", "settings", ".env")
+EXCLUDE_SUFFIXES = (".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3",
+                    ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".csv", ".log", ".pyc",
+                    ".pyo", ".bak", ".backup.json", ".env", ".otaku_tmp")
 KEEP_BAT_NAMES = ("open_dashboard.bat", "업데이트_및_실행.bat")
+
+# #892: API 키·토큰·비밀값 파일은 백업으로도 절대 복제하지 않는다 (원본 위치에서만 보존·제외)
+SECRET_NAME_PREFIXES = ("kis_keys", ".kis_keys", "kis_token_cache", ".kis_token_cache")
+SECRET_NAME_CONTAINS = ("secret", "token")
+SECRET_REL_PATHS = {"_dashboard/auth.json"}
 
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -139,16 +167,74 @@ def is_excluded_dir(name):
     return name in EXCLUDE_DIRS or name.startswith(EXCLUDE_DIR_PREFIXES)
 
 
+def _norm_rel(p):
+    p = str(p).replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    return p.lstrip("/")
+
+
 def is_excluded_file(rel_path):
     """ZIP 안 상대경로(/) 기준으로 덮어쓰지 않을 파일인지 판단한다."""
-    name = rel_path.rsplit("/", 1)[-1]
+    rel = str(rel_path).replace("\\", "/")
+    name = rel.rsplit("/", 1)[-1]
+    low = name.lower()
+    if name == "watchlist.example.json":        # 기본 템플릿은 코드처럼 갱신 대상
+        return False
     if name in EXCLUDE_FILES:
         return True
-    if name.startswith(".env."):
+    if name.startswith(".env.") or low.endswith(".env"):
         return True
-    if name.startswith("daily_summary") and name.endswith(".json"):
+    if low.startswith(EXCLUDE_FILE_PREFIXES):
         return True
-    return name.lower().endswith(EXCLUDE_SUFFIXES)
+    if low.startswith("watchlist") and low.endswith(".json"):
+        return True
+    return low.endswith(EXCLUDE_SUFFIXES)
+
+
+def is_secret_file(rel_path):
+    """#892: API 키·토큰·비밀값 파일 — 백업으로도 절대 복제하지 않는다(원본 위치에서만 보존)."""
+    rel = _norm_rel(rel_path)
+    name = rel.rsplit("/", 1)[-1].lower()
+    if rel.lower() in SECRET_REL_PATHS:
+        return True
+    if name.startswith(SECRET_NAME_PREFIXES):
+        return True
+    if any(t in name for t in SECRET_NAME_CONTAINS):
+        return True
+    return name.startswith(".env") or name.endswith(".env")
+
+
+def is_user_data_name(name):
+    """루트에 있는 사용자 설정·데이터·로컬 상태 파일인지 (백업 대상 판단)."""
+    low = str(name).lower()
+    if low == "watchlist.example.json":
+        return False
+    if low in ("watchlist.json", "watchlist.json.backup.json", "settings.json", "daily_report.csv"):
+        return True
+    if low.startswith(("watchlist", "kis_keys", ".kis_keys", "kis_token_cache", ".kis_token_cache",
+                       "runtime", "console", "daily_summary", "settings", ".env")):
+        return True
+    return low.endswith((".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3",
+                         ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".bak", ".backup.json",
+                         ".csv", ".env"))
+
+
+def folder_name_warning(app_dir):
+    """#886: 표준 폴더명은 `otaku-trader` 고정. 다르면 친절한 안내만 돌려준다(실행은 막지 않음)."""
+    name = os.path.basename(os.path.normpath(os.path.abspath(app_dir)))
+    if name.lower() == STANDARD_DIR_NAME:
+        return ""
+    return (f"설치 폴더 이름이 표준 '{STANDARD_DIR_NAME}' 과 다릅니다 (현재: '{name or '(폴더명 없음)'}'). "
+            f"폴더 이름 규칙은 '{STANDARD_DIR_NAME}' 고정이며 버전·커밋은 화면 상단 '{VERSION_TAG_HINT}' 빌드 배지로 확인합니다. "
+            "폴더 이름을 바꾸지 않아도 기존 설정·데이터는 그대로 보존되며 실행은 계속합니다.")
+
+
+def warn_folder_name(app_dir, rep):
+    msg = folder_name_warning(app_dir)
+    if msg:
+        rep("[안내] " + msg)
+    return msg
 
 
 # ---------------------------------------------------------------- 네트워크
@@ -257,9 +343,199 @@ def _replace_file(tmp, dst):
         pass
 
 
-def copy_code_files(src_root, app_dir, keep_bats=False):
-    """ZIP 안의 코드 파일 중 내용이 다른 것만 원자적으로 바꾼다. (changed, errors) 반환."""
-    changed, errors = [], []
+def _backup_skip_rel(rel):
+    """백업에서만 빼는 재생성 캐시(_dashboard 대용량 캐시) — 업데이트가 건드리지도 않는다."""
+    if rel.startswith("_dashboard/"):
+        base = rel.rsplit("/", 1)[-1]
+        if base.startswith("bars_cache.db"):
+            return True
+        if base.startswith(("chart_", "minute_", "investor_")) and base.endswith(".json"):
+            return True
+    return "/__pycache__/" in rel or rel.endswith((".pyc", ".pyo"))
+
+
+def _secret_files_present(app_dir):
+    out = []
+    try:
+        names = sorted(os.listdir(app_dir))
+    except OSError:
+        names = []
+    for name in names:
+        p = os.path.join(app_dir, name)
+        if os.path.isfile(p) and is_user_data_name(name) and is_secret_file(name):
+            out.append(name)
+    if os.path.isfile(os.path.join(app_dir, "_dashboard", "auth.json")):
+        out.append("_dashboard/auth.json")
+    return out
+
+
+def collect_backup_files(app_dir, extra_files=None):
+    """백업할 상대경로(/) 목록 — 사용자 설정·데이터 + 이번에 교체될 코드 파일.
+
+    #892: API 키·토큰·비밀값 파일(is_secret_file)은 절대 목록에 넣지 않는다(원본 위치에만 보존).
+    """
+    out, seen = [], set()
+    extra = [_norm_rel(x) for x in (extra_files or []) if str(x).strip()]
+
+    def add(rel):
+        rel = _norm_rel(rel)
+        if not rel or rel in seen or is_secret_file(rel):
+            return
+        top = rel.split("/", 1)[0]
+        if top in (".git", BACKUP_DIR, "backups", "__pycache__"):
+            return
+        if _backup_skip_rel(rel):
+            return
+        src = os.path.join(app_dir, *rel.split("/"))
+        if not os.path.isfile(src):
+            return
+        seen.add(rel)
+        out.append(rel)
+
+    try:
+        names = sorted(os.listdir(app_dir))
+    except OSError:
+        names = []
+    for name in names:
+        if os.path.isfile(os.path.join(app_dir, name)) and is_user_data_name(name):
+            add(name)
+    for dname in BACKUP_DIR_NAMES:
+        base = os.path.join(app_dir, dname)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", "backups", BACKUP_DIR))
+            rel_dir = os.path.relpath(dirpath, app_dir).replace("\\", "/")
+            for fn in sorted(filenames):
+                add(rel_dir + "/" + fn)
+    for rel in extra:
+        add(rel)
+    return sorted(out)
+
+
+def _backup_name(stamp, prev_sha):
+    short = (prev_sha or "").strip().lower()[:7]
+    if not re.fullmatch(r"[0-9a-f]{7}", short):
+        short = "unknown"
+    return f"{stamp}-{short}"
+
+
+def _is_backup_entry(name):
+    return bool(re.match(r"^\d{8}_\d{6}-[0-9A-Za-z._-]+$", name))
+
+
+def prune_old_backups(backup_root, rep=None, keep=None):
+    """`_backup/` 안에서 최근 keep 개만 남기고 오래된 백업 폴더만 정리한다."""
+    keep = BACKUP_KEEP if keep is None else keep
+    try:
+        names = sorted(n for n in os.listdir(backup_root)
+                       if _is_backup_entry(n) and os.path.isdir(os.path.join(backup_root, n)))
+    except OSError:
+        return []
+    victims = names[:-keep] if keep > 0 else names
+    removed = []
+    for n in victims:
+        try:
+            shutil.rmtree(os.path.join(backup_root, n))
+            removed.append(n)
+        except OSError as e:
+            if rep:
+                rep(f"오래된 백업 정리 실패 — {n} ({type(e).__name__}: {e})")
+    if removed and rep:
+        rep(f"오래된 백업 정리 — {len(removed)}개 삭제, 최근 {keep}개 유지 ({removed[0]} … {removed[-1]})")
+    return removed
+
+
+def create_backup(app_dir, rep, from_sha="", to_sha="", extra_files=None):
+    """#886/#892 업데이트 직전 백업 — `_backup/<YYYYMMDD_HHMMSS>-<이전SHA7>/`.
+
+    보존 대상(설정·관심종목·DB 등) + 이번에 교체될 코드 파일만 복사하고,
+    API 키·토큰·*.env·*secret* 비밀 파일은 절대 복제하지 않는다(원본 위치에서만 보존).
+    실패하면 UpdateError — 호출자는 코드 덮어쓰기를 중단해야 한다(안전 우선).
+    """
+    backup_root = os.path.join(app_dir, BACKUP_DIR)
+    tmp_dir = None
+    try:
+        os.makedirs(backup_root, exist_ok=True)
+        if not os.path.isdir(backup_root):
+            raise UpdateError(f"백업 폴더를 만들 수 없습니다: {backup_root}")
+        files = collect_backup_files(app_dir, extra_files)
+        secrets = _secret_files_present(app_dir)
+        tmp_dir = tempfile.mkdtemp(prefix=".tmp_backup_", dir=backup_root)
+        copied = []
+        for rel in files:
+            src = os.path.join(app_dir, *rel.split("/"))
+            dst = os.path.join(tmp_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            copied.append(rel)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        base = _backup_name(stamp, from_sha)
+        dest = os.path.join(backup_root, base)
+        n = 2
+        while os.path.exists(dest):
+            dest = os.path.join(backup_root, f"{base}_{n}")
+            n += 1
+        extra_set = {_norm_rel(x) for x in (extra_files or [])}
+        code_count = sum(1 for r in copied if r in extra_set)
+        data_count = len(copied) - code_count
+        manifest = {
+            "created_at": now_str(), "app_dir": app_dir,
+            "from_sha": from_sha or "", "to_sha": to_sha or "",
+            "file_count": len(copied), "data_count": data_count, "code_count": code_count,
+            "secret_excluded_count": len(secrets),
+            "files": [{"path": r, "size": os.path.getsize(os.path.join(tmp_dir, *r.split("/")))}
+                      for r in copied],
+        }
+        with open(os.path.join(tmp_dir, BACKUP_MANIFEST), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=1)
+        os.replace(tmp_dir, dest)
+        tmp_dir = None
+        rep(f"업데이트 전 백업 완료 — {BACKUP_DIR}/{os.path.basename(dest)} "
+            f"(데이터 {data_count}개 · 교체 코드 {code_count}개 보관 · "
+            f"비밀 파일 {len(secrets)}개는 백업 제외 · 원본 위치 유지)")
+    except UpdateError:
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    except OSError as e:
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise UpdateError(f"백업 생성 실패 ({type(e).__name__}: {e})") from e
+    prune_old_backups(backup_root, rep)
+    return dest
+
+
+def read_backup_manifest(backup_dir):
+    try:
+        with open(os.path.join(backup_dir, BACKUP_MANIFEST), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_dist_manifest(src_root):
+    """ZIP 안 `defaults/dist_manifest.json` 이 있으면 배포(교체) 대상 경로 집합을 돌려준다.
+
+    있으면 그 목록에 있는 코드 파일만 바꾸고, 목록에 없는 로컬 파일(메모·설정 등)은 절대 건드리지 않는다.
+    없으면(예전 형식 ZIP) None — 기존 제외 목록만으로 동작한다.
+    """
+    p = os.path.join(src_root, *DIST_MANIFEST_REL.split("/"))
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        files = d.get("files") if isinstance(d, dict) else d
+        if isinstance(files, list) and files:
+            return {_norm_rel(x) for x in files if str(x).strip()}
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _iter_source_files(src_root, keep_bats=False, allowed=None):
     for dirpath, dirnames, filenames in os.walk(src_root):
         dirnames[:] = [d for d in dirnames if not is_excluded_dir(d)]
         rel_dir = os.path.relpath(dirpath, src_root)
@@ -270,24 +546,43 @@ def copy_code_files(src_root, app_dir, keep_bats=False):
             rel = "/".join(parts + [fn])
             if is_excluded_file(rel):
                 continue
+            if allowed is not None and rel not in allowed and rel != DIST_MANIFEST_REL:
+                continue
             if keep_bats and fn in KEEP_BAT_NAMES:
                 continue
-            src = os.path.join(dirpath, fn)
-            dst = os.path.join(app_dir, *rel.split("/"))
+            yield rel, os.path.join(dirpath, fn)
+
+
+def planned_changes(src_root, app_dir, keep_bats=False, allowed=None):
+    """이번 반영으로 새로 쓰이거나 바뀔 파일 목록(반영 전 계산 — 백업 대상 산정용)."""
+    out = []
+    for rel, src in _iter_source_files(src_root, keep_bats=keep_bats, allowed=allowed):
+        dst = os.path.join(app_dir, *rel.split("/"))
+        if os.path.isfile(dst) and _same_file(src, dst):
+            continue
+        out.append(rel)
+    return out
+
+
+def copy_code_files(src_root, app_dir, keep_bats=False, allowed=None):
+    """ZIP 안의 코드 파일 중 내용이 다른 것만 원자적으로 바꾼다. (changed, errors) 반환."""
+    changed, errors = [], []
+    for rel, src in _iter_source_files(src_root, keep_bats=keep_bats, allowed=allowed):
+        dst = os.path.join(app_dir, *rel.split("/"))
+        tmp = dst + ".otaku_tmp"
+        try:
             if os.path.isfile(dst) and _same_file(src, dst):
                 continue
-            tmp = dst + ".otaku_tmp"
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, tmp)
+            _replace_file(tmp, dst)
+            changed.append(rel)
+        except OSError as e:
+            errors.append((rel, f"{type(e).__name__}: {e}"))
             try:
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                shutil.copyfile(src, tmp)
-                _replace_file(tmp, dst)
-                changed.append(rel)
-            except OSError as e:
-                errors.append((rel, f"{type(e).__name__}: {e}"))
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
+                os.remove(tmp)
+            except OSError:
+                pass
     return changed, errors
 
 
@@ -300,10 +595,11 @@ def _run_git(app_dir, args, timeout=25):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def try_git_update(app_dir, rep):
+def try_git_update(app_dir, rep, before_merge=None):
     """`.git` 개발 체크아웃은 git pull --ff-only 로만 안전하게 갱신한다.
 
     로컬 수정·충돌로 ff 병합이 안 되면 ZIP 으로 덮어쓰지 않고(작업물 보호) 사유를 알린다.
+    before_merge(changed_names) 는 ff 병합 직전에 한 번 불린다(업데이트 전 백업 용도).
     반환: (ok, already_latest, detail)
     """
     try:
@@ -317,6 +613,11 @@ def try_git_update(app_dir, rep):
         if origin.lower() == (head or "").lower():
             return True, True, f"이미 최신 커밋 {head[:7]}"
         rep(f".git 저장소 감지 — 새 커밋 {origin[:7]} 을 git pull --ff-only 로 반영합니다")
+        if before_merge is not None:
+            d = _run_git(app_dir, ["-c", "core.quotepath=false", "diff", "--name-only",
+                                   f"HEAD..origin/{BRANCH}"], timeout=20)
+            names = [ln.strip() for ln in (d.stdout or "").splitlines() if ln.strip()]
+            before_merge(names)
         r = _run_git(app_dir, ["merge", "--ff-only", f"origin/{BRANCH}"], timeout=40)
         if r.returncode != 0:
             msg = (r.stderr or r.stdout or "").strip().splitlines()
@@ -578,12 +879,22 @@ def run_check(app_dir, port, rep):
 
 
 def update_files(app_dir, remote, rep, keep_bats):
-    """반환: 'updated' | 'same' | 'failed'."""
+    """반환: 'updated' | 'same' | 'failed'.
+
+    #886: 실제 파일을 반영하기 직전에 반드시 `_backup/<시각>-<이전SHA>/` 백업을 만든다.
+    백업이 실패하면 코드를 절대 덮어쓰지 않는다(안전 우선).
+    """
+    marker = read_marker(app_dir)
+    prev_sha = marker.get("sha") or ""
     if os.path.isdir(os.path.join(app_dir, ".git")):
         if keep_bats:
             rep(".git 저장소 — 현재 실행 파일을 덮어쓰지 않는 안전 모드에서는 건너뜁니다")
             return "failed"
-        ok, already, detail = try_git_update(app_dir, rep)
+
+        def _before_merge(changed_names):
+            create_backup(app_dir, rep, from_sha=prev_sha, to_sha=remote, extra_files=changed_names)
+
+        ok, already, detail = try_git_update(app_dir, rep, before_merge=_before_merge)
         if not ok:
             return "failed"
         local_hash = sha256_file(os.path.join(app_dir, DASH))
@@ -605,13 +916,26 @@ def update_files(app_dir, remote, rep, keep_bats):
         rep(f"새 코드 다운로드 실패 — {e} · 기존 코드로 실행합니다")
         return "failed"
     tmp_dir = tempfile.mkdtemp(prefix="otaku_upd_")
+    backup_dir, backup_rel, backup_data = "", "", 0
     try:
         try:
             src_root = extract_zip(body, tmp_dir)
         except UpdateError as e:
             rep(f"{e} — 기존 코드로 실행합니다")
             return "failed"
-        changed, errors = copy_code_files(src_root, app_dir, keep_bats=keep_bats)
+        allowed = load_dist_manifest(src_root)
+        if allowed is not None:
+            rep(f"배포 매니페스트 기준 코드 파일만 반영합니다 — 목록 {len(allowed)}개 · 그 외 로컬 파일은 절대 건드리지 않음")
+        planned = planned_changes(src_root, app_dir, keep_bats=keep_bats, allowed=allowed)
+        extra = [r for r in planned if os.path.isfile(os.path.join(app_dir, *r.split("/")))]
+        try:
+            backup_dir = create_backup(app_dir, rep, from_sha=prev_sha, to_sha=remote, extra_files=extra)
+        except UpdateError as e:
+            rep(f"업데이트 전 백업 실패 — {e} · 코드 덮어쓰기를 중단하고 기존 코드로 실행합니다")
+            return "failed"
+        backup_rel = f"{BACKUP_DIR}/{os.path.basename(backup_dir)}"
+        backup_data = int(read_backup_manifest(backup_dir).get("data_count") or 0)
+        changed, errors = copy_code_files(src_root, app_dir, keep_bats=keep_bats, allowed=allowed)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     if errors:
@@ -622,9 +946,10 @@ def update_files(app_dir, remote, rep, keep_bats):
     write_marker(app_dir, remote, local_hash)
     if changed:
         shown = ", ".join(changed[:6]) + (" …" if len(changed) > 6 else "")
-        rep(f"업데이트 완료 — 커밋 {remote[:7]} 반영 (파일 {len(changed)}개 갱신: {shown})")
+        rep(f"업데이트 완료 — 커밋 {remote[:7]} 반영 (파일 {len(changed)}개 갱신: {shown})"
+            f" · 사용자 설정·데이터 {backup_data}개 보존 · 백업 {backup_rel}")
         return "updated"
-    rep(f"파일은 이미 최신입니다 — 커밋 {remote[:7]} (기록 갱신)")
+    rep(f"파일은 이미 최신입니다 — 커밋 {remote[:7]} (기록 갱신) · 백업 {backup_rel}")
     return "same"
 
 
@@ -679,14 +1004,24 @@ def main(argv=None):
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true", help="업데이트·재시작 필요 여부만 점검")
     g.add_argument("--apply", action="store_true", help="업데이트 반영·옛 서버 재시작 판단")
+    g.add_argument("--backup-only", action="store_true",
+                   help="코드 반영 없이 사용자 설정·데이터만 _backup/<시각>-<SHA>/ 로 백업")
     ap.add_argument("--keep-bats", action="store_true",
                     help="임시 인계 없이 실행 중일 때 .bat 파일은 덮어쓰지 않는다")
     args = ap.parse_args(argv)
     app_dir = os.path.abspath(args.app_dir or os.path.dirname(os.path.abspath(__file__)))
     rep = Reporter(app_dir)
+    warn_folder_name(app_dir, rep)          # #886: otaku-trader 외 폴더명이면 안내 경고만(실행은 계속)
     try:
         if args.check:
             return run_check(app_dir, args.port, rep)
+        if args.backup_only:
+            try:
+                create_backup(app_dir, rep, from_sha=read_marker(app_dir).get("sha") or "")
+            except UpdateError as e:
+                rep(f"백업 실패 — {e}")
+                return 1
+            return 0
         return run_apply(app_dir, args.port, rep, keep_bats=args.keep_bats)
     except Exception as e:                                    # 예상 밖 오류도 조용히 삼키지 않는다
         rep(f"업데이트 도구 오류 — {type(e).__name__}: {e}")

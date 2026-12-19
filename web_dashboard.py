@@ -108,7 +108,30 @@ try:
     import dash_auth
 except Exception:                                    # pragma: no cover
     dash_auth = None
+try:
+    import watchlist_defaults
+except Exception:                                    # pragma: no cover
+    watchlist_defaults = None
 KIS_BOT = os.path.join(HERE, "kis_bot.py")
+WATCHLIST_TEMPLATE = os.path.join(HERE, "defaults", "watchlist.example.json")
+
+
+def ensure_watchlist_file(path):
+    """#886: 실제 watchlist.json 이 없을 때만 defaults/watchlist.example.json 템플릿으로 최초 생성.
+    이미 있으면 절대 덮어쓰지 않는다. (생성했으면 True)"""
+    if watchlist_defaults is not None:
+        return watchlist_defaults.ensure_watchlist_file(path, HERE)
+    if not path or os.path.exists(path):
+        return False
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        if os.path.isfile(WATCHLIST_TEMPLATE):
+            shutil.copyfile(WATCHLIST_TEMPLATE, path)
+        else:
+            write_json_atomic(path, {"symbols": [], "settings": {}})
+        return True
+    except OSError:
+        return False
 DEFAULT_PORT = 8765
 PORT_TRIES = 20
 HOST = "127.0.0.1"                 # 로컬 전용 (외부에서 접속 불가)
@@ -12293,6 +12316,14 @@ def bind_server(start_port=DEFAULT_PORT, cfg=None, host=HOST, tries=PORT_TRIES):
 def build_config(args):
     data_dir = os.path.abspath(args.data_dir or HERE)
     watchlist = os.path.abspath(args.watchlist) if args.watchlist else os.path.join(data_dir, "watchlist.json")
+    # #886: 사용자 관심종목·설정 파일은 Git 추적에서 분리 — 없을 때만 템플릿으로 최초 생성하고,
+    #      이미 있으면 절대 건드리지 않는다(업데이트·ZIP 통째 덮어쓰기 보호).
+    if ensure_watchlist_file(watchlist):
+        try:
+            print("[안내] watchlist.json 이 없어 defaults/watchlist.example.json 템플릿으로 최초 생성했습니다: "
+                  + watchlist, flush=True)
+        except Exception:
+            pass
     runner = BotRunner(data_dir, watchlist=watchlist if args.watchlist else None)
     market = MarketData(data_dir, mock_base=args.mock_base)
     cfg = {

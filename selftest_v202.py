@@ -129,7 +129,7 @@ def launch():
     run_dir = os.path.join(WORK, "run")
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir, exist_ok=True)
-    shutil.copy(os.path.join(HERE, "watchlist.json"), os.path.join(run_dir, "watchlist.json"))
+    shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), os.path.join(run_dir, "watchlist.json"))  # #886: 기본 템플릿에서 복사
     seed_data(run_dir)
     if not free(MOCK_PORT) or not free(PORT):
         print("포트가 사용 중입니다:", PORT, MOCK_PORT)
