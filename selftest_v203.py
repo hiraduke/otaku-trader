@@ -801,15 +801,18 @@ def t_nightly():
     orig = dc.collect_nightly_once
     dc.collect_nightly_once = lambda *a, **k: {"ok": True, "done": 1, "skipped": 0, "failed": 0, "message": "stub",
                                                "finished_at": "2026-12-18 20:30:01", "daily_rows": 1, "m1": 1, "m5": 1, "m60": 1}
+    # 예약 실행 기록(last_scheduled_date)은 실제 오늘 날짜(datetime.now)로 남으므로 tick 도 오늘 날짜로 호출한다
+    # (하드코딩한 날짜로 부르면 실행 다음 날부터 already_ran 이 아니라 started 가 돌아와 실패)
+    tick_at = datetime.datetime.now().replace(hour=20, minute=30, second=0, microsecond=0)
     try:
-        r = svc.tick(datetime.datetime(2026, 12, 19, 20, 30))
+        r = svc.tick(tick_at)
         time.sleep(0.6)
         st2 = svc.status()
     finally:
         dc.collect_nightly_once = orig
     check("tick — 20:30 에 자동 시작 → 완료 상태 기록", r == "started" and not st2["running"]
           and (st2.get("last") or {}).get("message") == "stub", f"{r} {st2.get('last')}")
-    rc = svc.tick(datetime.datetime(2026, 12, 19, 20, 30))
+    rc = svc.tick(tick_at)
     check("tick — 같은 날 같은 시각 재실행 안 함", rc == "already_ran", rc)
 
     st, j, h = jreq("/api/nightly_status")
