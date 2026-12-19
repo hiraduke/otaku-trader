@@ -9207,9 +9207,12 @@ function drawPrevChart(){
     RULE.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
     RULE.follow = true;
   }
-  RULE.view.count = Math.max(20, Math.min(totalAll, Math.round(RULE.view.count)));
-  if (RULE.follow) RULE.view.start = Math.max(0, totalAll - RULE.view.count);
-  RULE.view.start = Math.max(0, Math.min(Math.round(RULE.view.start), Math.max(0, totalAll - RULE.view.count)));
+  // v2.0.4 #866: 드래그 계산이 어긋나도 뷰가 NaN·범위 밖이 되어 차트가 통째로 비지 않게 항상 유한한 정수로 보정
+  const _cRaw = Number(RULE.view.count), _sRaw = Number(RULE.view.start);
+  RULE.view.count = Math.max(20, Math.min(totalAll, Math.round(Number.isFinite(_cRaw) && _cRaw > 0 ? _cRaw : defCount)));
+  const _maxStart = Math.max(0, totalAll - RULE.view.count);
+  if (RULE.follow) RULE.view.start = _maxStart;
+  RULE.view.start = Math.max(0, Math.min(Math.round(Number.isFinite(_sRaw) ? _sRaw : _maxStart), _maxStart));
   const vs = RULE.view.start, N = RULE.view.count;
   const bars = allBars.slice(vs, vs + N);
   const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
@@ -9355,13 +9358,19 @@ function drawPrevChart(){
         drawPrevChart(); return;
       }
       // v2.0.4 (1번): 좌클릭 드래그 = 커서 중심 확대(왼쪽)/축소(오른쪽) — 메인 차트와 동일
+      // v2.0.4 #866: 기준 위치는 mousedown 때 잡아 둔 캔버스 왼쪽(d0.rectLeft). geo에 없는 rectLeft를 읽어
+      //  rel→anchor→start 가 NaN 이 되고 slice(0,0) 로 차트가 사라지던 문제 수정
       const dx = ev.clientX - d0.x;
       const newCount = Math.max(20, Math.min(total, Math.round(d0.count * Math.exp(dx / 240))));
-      const rel = Math.min(1, Math.max(0, (d0.x - geo.rectLeft - geo.PL) / Math.max(1, geo.plotW)));
+      const left = Number.isFinite(d0.rectLeft) ? d0.rectLeft : 0;
+      const rel = Math.min(1, Math.max(0, (d0.x - left - geo.PL) / Math.max(1, geo.plotW)));
       const anchor = d0.start + rel * d0.count;
-      const start = Math.max(0, Math.min(Math.max(0, total - newCount), Math.round(anchor - rel * newCount)));
+      const maxStart = Math.max(0, total - newCount);
+      let start = Math.round(anchor - rel * newCount);
+      if (!Number.isFinite(start)) start = maxStart;
+      start = Math.max(0, Math.min(maxStart, start));
       RULE.view.count = newCount; RULE.view.start = start;
-      RULE.follow = (start >= Math.max(0, total - newCount));
+      RULE.follow = (start >= maxStart);
       drawPrevChart(); return;
     }
     const rect = cv.getBoundingClientRect();
@@ -9393,7 +9402,7 @@ function drawPrevChart(){
     info.innerHTML = mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
       `<div class="row">시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>`;
   });
-  cv.addEventListener("mouseleave", () => { RULE.hover = null; RULE.hoverY = null; RULE._drag = null; info.innerHTML = hint; drawPrevChart(); });
+  cv.addEventListener("mouseleave", () => { RULE.hover = null; RULE.hoverY = null; if (RULE._drag){ RULE._drag = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; drawPrevChart(); });
   /* v2.0.4 (1번): 시뮬레이션 차트도 메인 차트와 동일 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소
      · 우측 가격축 상하 드래그 = 세로 폭 · 최신 끝에서 실시간 추종 복귀 */
   cv.addEventListener("wheel", ev => {

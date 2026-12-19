@@ -962,6 +962,133 @@ def t_ui():
         pg.click('#chTf button[data-tf="D"]')
         time.sleep(2.0)
 
+        # --- #866 조건식 빌더 · 타점차트 드래그 시 차트 사라짐 수정
+        pg.evaluate("showPage('strategy'); showPageSub('strategy','rule')")
+        pg.wait_for_function("typeof RULE !== 'undefined' && RULE.sim && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
+        time.sleep(0.5)
+        def _prev():
+            return pg.evaluate("""(() => {
+                const cv = document.getElementById('prevChart'), box = document.getElementById('prevBox');
+                const r = cv.getBoundingClientRect(), br = box.getBoundingClientRect();
+                let painted = 0;
+                try {
+                    const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+                    for (let i = 0; i < d.length; i += 4) if (d[i+3] > 0 && !(d[i]===12 && d[i+1]===16 && d[i+2]===23)) painted++;
+                } catch(e) { painted = -1; }
+                const v = RULE.view || {};
+                return {start: v.start, count: v.count, total: v.total, follow: RULE.follow,
+                        yScale: RULE.yScale, drag: RULE._drag ? RULE._drag.kind : null, painted,
+                        rect: {x: r.x, y: r.y, w: r.width, h: r.height},
+                        boxW: Math.round(br.width), boxH: Math.round(br.height),
+                        cvAttr: [cv.width, cv.height], cvDisp: getComputedStyle(cv).display,
+                        finite: Number.isFinite(v.start) && Number.isFinite(v.count),
+                        inRange: Number.isFinite(v.start) && v.start >= 0 && (v.start + v.count) <= Math.max(v.total || 0, 20)};
+            })()""")
+        def _prev_ok(s):
+            return (s["painted"] >= 2000 and s["finite"] and s["inRange"] and s["drag"] is None
+                    and s["cvDisp"] == "block" and s["cvAttr"][0] > 0 and s["cvAttr"][1] > 0
+                    and s["boxW"] > 300 and s["boxH"] >= 300)
+        pv0 = _prev()
+        check("#866 타점차트 초기 렌더 — 캔들·거래대금 표시", _prev_ok(pv0) and pv0["count"] > 20 and pv0["follow"] is True,
+              str(pv0)[:170])
+        cx, cy = pv0["rect"]["x"] + pv0["rect"]["w"] * 0.5, pv0["rect"]["y"] + pv0["rect"]["h"] * 0.45
+        # 왼쪽 드래그 = 확대(봉 수 감소) · 차트 유지
+        pg.mouse.move(cx, cy); pg.mouse.down()
+        pg.mouse.move(cx - 120, cy, steps=8)
+        pg.mouse.up(); time.sleep(0.3)
+        pv1 = _prev()
+        check("#866 타점차트 좌클릭 드래그(왼쪽) = 확대 · 차트 유지(NaN 없음)",
+              _prev_ok(pv1) and pv1["count"] < pv0["count"], f"{pv0['count']} → {pv1['count']} · {str(pv1)[:120]}")
+        # 오른쪽 드래그 = 축소(봉 수 증가) · 차트 유지
+        pg.mouse.move(cx, cy); pg.mouse.down()
+        pg.mouse.move(cx + 120, cy, steps=8)
+        pg.mouse.up(); time.sleep(0.3)
+        pv2 = _prev()
+        check("#866 타점차트 좌클릭 드래그(오른쪽) = 축소 · 차트 유지",
+              _prev_ok(pv2) and pv2["count"] > pv1["count"], f"{pv1['count']} → {pv2['count']} · {str(pv2)[:120]}")
+        # 끝까지 크게 드래그(오른쪽 = 전체 봉 / 왼쪽 = 최대 확대 20봉) · 차트 유지
+        x_l, x_r = pv0["rect"]["x"] + 10, pv0["rect"]["x"] + pv0["rect"]["w"] - 90
+        pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_r, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
+        pv3 = _prev()
+        check("#866 타점차트 오른쪽 끝까지 드래그 = 최대 축소(전체 봉) · 차트 유지",
+              _prev_ok(pv3) and pv3["count"] == pv3["total"] and pv3["start"] == 0,
+              f"count={pv3['count']} start={pv3['start']} total={pv3['total']} · {str(pv3)[:100]}")
+        pg.mouse.move(x_r, cy); pg.mouse.down(); pg.mouse.move(x_l, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
+        pv4 = _prev()
+        check("#866 타점차트 왼쪽 끝까지 드래그 = 최대 확대(20봉) · 차트 유지",
+              _prev_ok(pv4) and pv4["count"] == 20 and 0 <= pv4["start"] <= pv4["total"] - 20,
+              f"count={pv4['count']} start={pv4['start']} · {str(pv4)[:100]}")
+        # 캔버스 밖에서 놓기 → 드래그 해제, 차트 유지
+        pg.mouse.move(cx, cy); pg.mouse.down()
+        pg.mouse.move(cx, pv0["rect"]["y"] + pv0["rect"]["h"] + 150, steps=8)
+        pg.mouse.up(); time.sleep(0.3)
+        pv5 = _prev()
+        check("#866 타점차트를 캔버스 밖에서 놓아도 차트 유지 · 드래그 해제",
+              _prev_ok(pv5) and pv5["drag"] is None, str(pv5)[:150])
+        # 선택 해제(바깥 클릭) → 다시 선택(클릭) → 다시 드래그에도 차트 유지
+        hb = pg.evaluate("(() => { const r=document.getElementById('prevHover').getBoundingClientRect(); return {x:r.x+30,y:r.y+15}; })()")
+        pg.mouse.click(hb["x"], hb["y"]); time.sleep(0.2)
+        pv6a = _prev()
+        pg.mouse.click(cx, cy); time.sleep(0.2)
+        pv6b = _prev()
+        pg.mouse.move(cx - 100, cy); pg.mouse.down(); pg.mouse.move(cx + 100, cy, steps=8); pg.mouse.up(); time.sleep(0.3)
+        pv6c = _prev()
+        check("#866 타점차트 선택 해제 → 다시 선택·드래그에도 차트 유지",
+              _prev_ok(pv6a) and _prev_ok(pv6b) and _prev_ok(pv6c) and pv6c["count"] > pv6b["count"],
+              f"{pv6b['count']} → {pv6c['count']} · {str(pv6c)[:120]}")
+        # 우측 가격축 상하 드래그 = 세로 폭 · 더블클릭 자동 맞춤 · 차트 유지
+        yx = pv0["rect"]["x"] + pv0["rect"]["w"] - 40
+        ys0 = pv6c["yScale"]
+        pg.mouse.move(yx, cy); pg.mouse.down(); pg.mouse.move(yx, cy + 60, steps=6); pg.mouse.up(); time.sleep(0.3)
+        pv7 = _prev()
+        check("#866 타점차트 우측 가격축 상하 드래그 = 세로 폭 조절 · 차트 유지",
+              _prev_ok(pv7) and pv7["yScale"] > ys0, f"yScale {ys0} → {pv7['yScale']} · {str(pv7)[:100]}")
+        pg.mouse.dblclick(yx, cy); time.sleep(0.3)
+        pv8 = _prev()
+        check("#866 타점차트 우측 축 더블클릭 = 세로 폭 자동 맞춤(1.0) · 차트 유지",
+              _prev_ok(pv8) and abs(pv8["yScale"] - 1.0) < 1e-6, str(pv8)[:120])
+        # 기존 표기 유지 — 일봉 하단 축 년도(YYYY.MM.DD) / 분봉 HH:MM
+        pg.evaluate("""(() => {
+            if (window.__pcInstalled) return;
+            window.__pcInstalled = true;
+            const orig = CanvasRenderingContext2D.prototype.fillText;
+            CanvasRenderingContext2D.prototype.fillText = function(t, x, y, ...rest){
+                if (window.__pcCap && this.canvas && this.canvas.id === 'prevChart' && y > this.canvas.clientHeight - 12) window.__pcCap.push(String(t));
+                return orig.call(this, t, x, y, ...rest);
+            };
+        })()""")
+        def _prev_xlabels():
+            return pg.evaluate("(() => { window.__pcCap = []; drawPrevChart(); const o = window.__pcCap.slice(); window.__pcCap = null; return o; })()")
+        pl_d = _prev_xlabels()
+        check("#866 타점차트 일봉 하단 x축 년도 표기 유지(YYYY.MM.DD)",
+              len(pl_d) >= 2 and all(re.match(r"^\d{4}\.\d{2}\.\d{2}$", t) for t in pl_d), str(pl_d[:4]))
+        pg.click('#prevTfTabs button[data-tf="1m"]')
+        pg.wait_for_function("RULE.tf === '1m' && RULE.sim && RULE.sim.tf === '1m' && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
+        time.sleep(0.4)
+        pl_m = _prev_xlabels()
+        check("#866 타점차트 분봉 하단 x축 HH:MM 표기 유지",
+              len(pl_m) >= 2 and all(re.match(r"^\d{2}:\d{2}$", t) for t in pl_m), str(pl_m[:4]))
+        pm0 = _prev()
+        check("#866 타점차트 봉 주기 전환(1분) 후에도 차트 정상 렌더", _prev_ok(pm0), str(pm0)[:150])
+        pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.move(cx - 100, cy, steps=8); pg.mouse.up(); time.sleep(0.3)
+        pm1 = _prev()
+        check("#866 타점차트 1분봉에서도 드래그 후 차트 유지",
+              _prev_ok(pm1) and pm1["count"] != pm0["count"], f"{pm0['count']} → {pm1['count']} · {str(pm1)[:100]}")
+        pg.click('#prevTfTabs button[data-tf="D"]')
+        pg.wait_for_function("RULE.tf === 'D' && RULE.sim && RULE.sim.tf === 'D' && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
+        time.sleep(0.4)
+        pv9 = _prev()
+        check("#866 타점차트 일봉 복귀 후에도 차트 정상 렌더", _prev_ok(pv9), str(pv9)[:150])
+        # 조건식 탭 이탈 → 복귀(다시 선택) 후에도 차트 유지
+        pg.evaluate("showPageSub('strategy','structure')"); time.sleep(0.4)
+        pg.evaluate("showPageSub('strategy','rule')"); time.sleep(0.6)
+        pv10 = _prev()
+        check("#866 타점차트 탭 이탈 → 복귀 후에도 차트 정상 렌더", _prev_ok(pv10), str(pv10)[:150])
+        bt = pg.evaluate("(() => { const el=document.getElementById('buildTag'); return el ? el.textContent.trim() : ''; })()")
+        check("#859 상단 빌드 꼬리표 표시 유지", bool(bt) and "v2.0.4" in bt, bt[:70])
+        pg.evaluate("showPage('main')")
+        time.sleep(0.5)
+
         # --- 18번 타점 계좌별 토글 · 미체결 사유 · 체결가 차이
         toggles = pg.evaluate("[...document.querySelectorAll('#chModeToggles .ch-mode-btn')].map(b=>b.dataset.cm)")
         check("18번 차트 타점 계좌별 토글 버튼(가상·모의·실전)", toggles == ["dry", "live", "real"], str(toggles))
@@ -1190,6 +1317,9 @@ def t_ui():
               "usedAxis" in src and "Math.abs(u - ly) < 11" in src)
         check("1번 시뮬레이션 차트도 휠 날짜 이동·좌클릭 드래그 확대/축소 공통",
               'RULE.follow = (start >= maxStart)' in src and "Math.exp(dx / 240)" in src and 'let kind = "zoom";' in src)
+        check("#866 타점차트 드래그 기준좌표는 mousedown 캔버스 왼쪽(d0.rectLeft) · NaN 가드",
+              "geo.rectLeft" not in src and "d0.rectLeft" in src and "Number.isFinite(_sRaw)" in src
+              and "Number.isFinite(start)" in src)
         check("12번 CH_STORE_KEYS · leftStratH 저장 코드", "kisDashLeftStratH" in src and "kisDashChTrLine" in src)
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
