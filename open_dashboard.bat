@@ -1,133 +1,153 @@
 @echo off
 chcp 65001 >nul
-setlocal
-cd /d "%~dp0"
+setlocal EnableExtensions
+rem ================================================================
+rem  OTAKU TRADER · 대시보드 실행 + GitHub 자동 업데이트 (v2.0.4 보완)
+rem   - 실행할 때마다 GitHub hiraduke/otaku-trader main 최신 커밋을 확인한다.
+rem   - 새 코드가 있으면 설정·DB·키를 보존한 채 코드만 덮어쓴다(open_dashboard.bat 자신 포함).
+rem   - 옛 대시보드 서버가 떠 있고 실행 중인 매매 봇이 없으면 서버만 종료했다가 새 코드로 다시 켠다.
+rem   - 매매 봇이 실행 중이면 절대 끄지 않고 안내만 남긴다.
+rem   - 결과는 콘솔과 logs\update.log 에 항상 남긴다(실패 사유 포함, 조용히 건너뛰지 않음).
+rem ================================================================
+if not defined OTAKU_APP_DIR set "OTAKU_APP_DIR=%~dp0"
+cd /d "%OTAKU_APP_DIR%"
+set "APP=%OTAKU_APP_DIR%"
+set "APPARG=%APP%"
+if "%APP:~-1%"=="\" set "APPARG=%APP:~0,-1%"
 
 set "PORT=8765"
-set "URL=http://127.0.0.1:%PORT%/"
-set "APP=%~dp0"
+set "BASEURL=http://127.0.0.1:%PORT%/"
+set "URL=%BASEURL%"
 set "LOGDIR=%APP%logs"
 set "LOGFILE=%APP%logs\update.log"
 set "SHAFILE=%APP%.update_sha"
-set "SHAURL=https://api.github.com/repos/hiraduke/otaku-trader/commits/main"
-set "ZIPURL=https://github.com/hiraduke/otaku-trader/archive/refs/heads/main.zip"
+set "UPDATER=%APP%dashboard_updater.py"
 
-rem 이미 대시보드가 떠 있으면 자동 업데이트를 건너뛰고 앱 창만 연다
-powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%api/health' -TimeoutSec 2 | Out-Null; exit 0 } catch { exit 1 }"
-if not errorlevel 1 goto openapp
+rem ── 콘솔용 Python 찾기 (자동 업데이트 도우미 실행)
+set "PY="
+where py >nul 2>nul && set "PY=py -3"
+if not defined PY (
+    where python >nul 2>nul && set "PY=python"
+)
+if not defined PY (
+    echo [오류] Python 3 가 설치되어 있지 않습니다. https://www.python.org/downloads/
+        pause
+    exit /b 1
+)
 
-rem 자동 업데이트 건너뛰기: --no-update 인자 또는 OTAKU_NO_UPDATE=1 환경변수 (문제 해결·테스트용)
-if /i "%OTAKU_NO_UPDATE%"=="1" goto launch
-if /i "%~1"=="--no-update" goto launch
-if /i "%~2"=="--no-update" goto launch
-
-:upd_check_git
-rem .git 개발 체크아웃은 ZIP 덮어쓰기로 훼손하지 않는다
-if exist ".git" goto upd_skip_git
-
-call :upd_log "[자동 업데이트] 시작 — GitHub hiraduke/otaku-trader main 최신 커밋 확인 중"
-set "TMPD=%TEMP%\otaku_autoupdate_%RANDOM%%RANDOM%"
-mkdir "%TMPD%" >nul 2>nul
-if not exist "%TMPD%" goto upd_tmp_fail
-set "TMP_SHA=%TMPD%\sha.txt"
-set "ZIP=%TMPD%\main.zip"
-set "SRC=%TMPD%\src"
-
-rem GitHub API — 최신 커밋 SHA (Accept: application/vnd.github.sha · User-Agent: OTAKU-TRADER-Updater · TLS 1.2 · 4초 타임아웃)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '%SHAURL%' -Headers @{ 'Accept' = 'application/vnd.github.sha' } -UserAgent 'OTAKU-TRADER-Updater' -TimeoutSec 4 -OutFile '%TMP_SHA%'; $s = ([IO.File]::ReadAllText('%TMP_SHA%')).Trim(); if ($s -notmatch '^[0-9a-fA-F]{40}$') { exit 2 }; [IO.File]::WriteAllText('%TMP_SHA%', $s) } catch { exit 1 }"
-if errorlevel 1 goto upd_sha_fail
-
-set "REMOTE_SHA="
-for /f "usebackq delims=" %%S in ("%TMP_SHA%") do if not defined REMOTE_SHA set "REMOTE_SHA=%%S"
-if not defined REMOTE_SHA goto upd_sha_fail
-
-set "LOCAL_SHA="
-if exist "%SHAFILE%" for /f "usebackq delims=" %%L in ("%SHAFILE%") do if not defined LOCAL_SHA set "LOCAL_SHA=%%L"
-if /i "%REMOTE_SHA%"=="%LOCAL_SHA%" goto upd_latest
-
-call :upd_log "[자동 업데이트] 새 커밋 발견 (%REMOTE_SHA%) — 내려받는 중"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '%ZIPURL%' -OutFile '%ZIP%' -TimeoutSec 20 } catch { exit 1 }"
-if errorlevel 1 goto upd_dl_fail
-
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%SRC%' -Force } catch { exit 1 }"
-if errorlevel 1 goto upd_zip_fail
-
-set "NEWDIR="
-for /d %%D in ("%SRC%\otaku-trader-*") do set "NEWDIR=%%D"
-if not defined NEWDIR goto upd_nodir_fail
-
-rem 코드만 덮어쓰기 — 설정·DB·로그·키·개발/테스트 폴더 보존. .update_sha 와 실행 중인 open_dashboard.bat 도 제외
-robocopy "%NEWDIR%" "." /E /XF settings.json watchlist.json .env .env.* .kis_keys.json *.db *.db-wal *.db-shm *.csv daily_summary*.json *.log .update_sha open_dashboard.bat /XD .git data _dashboard logs _selftest _selftest_dashboard _selftest_v2 _selftest_v202 _selftest_v203 _selftest_v204 __pycache__ /NFL /NDL /NJH /NJS /NP >nul
-set "RC=%ERRORLEVEL%"
-if %RC% GEQ 8 goto upd_copy_fail
-
-echo %REMOTE_SHA%>"%SHAFILE%"
-call :upd_log "[자동 업데이트] 완료 — %REMOTE_SHA% 반영 (robocopy 코드 %RC%)"
-goto upd_cleanup
-
-:upd_latest
-call :upd_log "[자동 업데이트] 최신 상태 — 다운로드 생략 (%REMOTE_SHA%)"
-goto upd_cleanup
-
-:upd_skip_git
-call :upd_log "[자동 업데이트] .git 개발 체크아웃 감지 — 자동 업데이트 건너뛰고 실행"
-goto launch
-
-:upd_tmp_fail
-call :upd_log "[자동 업데이트] 임시 폴더를 만들지 못했습니다 — 기존 코드로 실행"
-goto launch
-
-:upd_sha_fail
-call :upd_log "[자동 업데이트] GitHub 최신 커밋 확인 실패 (오프라인/타임아웃/제한) — 기존 코드로 실행"
-goto upd_cleanup
-
-:upd_dl_fail
-call :upd_log "[자동 업데이트] 새 코드 다운로드 실패 (오프라인/타임아웃) — 기존 코드로 실행"
-goto upd_cleanup
-
-:upd_zip_fail
-call :upd_log "[자동 업데이트] 압축 해제 실패 — 기존 코드로 실행"
-goto upd_cleanup
-
-:upd_nodir_fail
-call :upd_log "[자동 업데이트] 압축 안에 otaku-trader 코드 폴더가 없습니다 — 기존 코드로 실행"
-goto upd_cleanup
-
-:upd_copy_fail
-call :upd_log "[자동 업데이트] 코드 복사 실패 (robocopy 코드 %RC%) — 기존 코드로 실행"
-goto upd_cleanup
-
-:upd_cleanup
-if defined TMPD if exist "%TMPD%" rmdir /s /q "%TMPD%" >nul 2>nul
-goto launch
-
-:launch
-rem pythonw.exe 우선 (콘솔 창 없음) → 없으면 python 으로 폴백
+rem ── 화면용 pythonw 찾기 (콘솔 창 없이 서버 실행)
 set "PYW="
 where pyw >nul 2>nul && set "PYW=pyw -3"
 if not defined PYW (
     where pythonw >nul 2>nul && set "PYW=pythonw"
 )
-if not defined PYW (
-    where py >nul 2>nul && set "PYW=py -3"
-)
-if not defined PYW (
-    where python >nul 2>nul && set "PYW=python"
-)
-if not defined PYW (
-    echo [오류] Python 3 가 설치되어 있지 않습니다. https://www.python.org/downloads/
-    pause
-    exit /b 1
-)
+if not defined PYW set "PYW=%PY%"
 
+rem ── 자동 업데이트 건너뛰기: --no-update 인자 또는 OTAKU_NO_UPDATE=1 (긴급 복구용)
+set "SKIP_UPD=0"
+if /i "%OTAKU_NO_UPDATE%"=="1" set "SKIP_UPD=1"
+if /i "%~1"=="--no-update" set "SKIP_UPD=1"
+if /i "%~2"=="--no-update" set "SKIP_UPD=1"
+if "%SKIP_UPD%"=="1" goto :skip_update
+
+if not exist "%UPDATER%" goto :updater_missing
+
+rem ── 임시 인계 사본(trampoline)에서 실행 중이면 곧바로 실제 반영 단계로 간다
+if defined OTAKU_HANDOFF goto :do_apply
+
+rem ── 1단계: 업데이트·서버 재시작 필요 여부 점검 (가볍게 확인만)
+%PY% "%UPDATER%" --check --port %PORT%
+set "CHK=%ERRORLEVEL%"
+if "%CHK%"=="1" goto :handoff
+if "%CHK%"=="0" goto :set_build_open
+if "%CHK%"=="3" goto :set_build_launch
+rem 점검 실패(오프라인 등) 또는 예상 밖 결과 → 헬스체크로 서버 상태만 보고 진행
+goto :health_fallback
+
+:handoff
+rem ── open_dashboard.bat 자신도 안전하게 새 파일로 덮어쓰기 위해
+rem    이 파일을 %TEMP% 로 복사한 사본에 실행을 넘긴다(원본은 곧바로 종료 → 덮어쓰기 안전).
+set "TMPBAT=%TEMP%\otaku_open_%RANDOM%%RANDOM%.bat"
+copy /y "%~f0" "%TMPBAT%" >nul 2>nul
+if errorlevel 1 goto :handoff_fail
+set "OTAKU_HANDOFF=1"
+start "" /b "%COMSPEC%" /d /c ""%TMPBAT%""
+exit /b 0
+
+:handoff_fail
+echo [자동 업데이트] 임시 인계 파일을 만들지 못해 현재 파일에서 직접 업데이트를 시도합니다.
+set "OPT_KEEP=--keep-bats"
+goto :apply_via_temp
+
+:do_apply
+rem ── 2단계: 실제 업데이트 반영 + 옛 서버 재시작 판단 (임시 인계 사본에서 실행 중)
+set "OPT_KEEP="
+
+:apply_via_temp
+rem 업데이터 자신도 새 버전으로 덮어쓸 수 있도록(윈도우 실행 중 파일 잠금 회피) 임시 사본으로 실행한다
+set "TMPUPD=%TEMP%\otaku_updater_%RANDOM%%RANDOM%.py"
+copy /y "%UPDATER%" "%TMPUPD%" >nul 2>nul
+if errorlevel 1 goto :apply_direct
+%PY% "%TMPUPD%" --app-dir "%APPARG%" --apply --port %PORT% %OPT_KEEP%
+set "RC=%ERRORLEVEL%"
+del /q "%TMPUPD%" >nul 2>nul
+goto :route_apply
+
+:apply_direct
+%PY% "%UPDATER%" --app-dir "%APPARG%" --apply --port %PORT% %OPT_KEEP%
+set "RC=%ERRORLEVEL%"
+goto :route_apply
+
+:route_apply
+if "%RC%"=="10" goto :set_build_launch
+if "%RC%"=="12" goto :set_build_launch
+if "%RC%"=="11" goto :set_build_open
+if "%RC%"=="13" goto :set_build_open
+goto :health_fallback
+
+:updater_missing
+echo [자동 업데이트] dashboard_updater.py 가 없어 자동 업데이트를 건너뜁니다 — GitHub 에서 최신 ZIP 을 다시 내려받아 주세요.
+goto :health_fallback
+
+:skip_update
+echo [자동 업데이트] 건너뜀 — --no-update / OTAKU_NO_UPDATE=1
+goto :health_fallback
+
+:health_fallback
+powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%BASEURL%api/health' -TimeoutSec 2 | Out-Null; exit 0 } catch { exit 1 }"
+if not errorlevel 1 goto :set_build_open
+goto :set_build_launch
+
+:set_build_launch
+call :read_build
+goto :launch
+
+:set_build_open
+call :read_build
+goto :openapp
+
+:read_build
+rem .update_sha 첫 줄(커밋 SHA)을 읽어 --app 주소에 ?v=빌드 꼬리표를 붙인다(브라우저 옛 캐시 방지)
+set "BUILD="
+if exist "%SHAFILE%" for /f "usebackq delims=" %%L in ("%SHAFILE%") do if not defined BUILD set "BUILD=%%L"
+if not defined BUILD goto :read_build_done
+for /f "delims=0123456789abcdefABCDEF" %%X in ("%BUILD%") do set "BUILD="
+if not defined BUILD goto :read_build_done
+set "BUILD=%BUILD:~0,7%"
+set "URL=%BASEURL%?v=%BUILD%"
+:read_build_done
+goto :eof
+
+:launch
+rem pythonw.exe 우선 (콘솔 창 없음) → 없으면 python 으로 폴백
 start "" %PYW% "web_dashboard.py" --no-console --no-browser
 
-rem 서버가 응답할 때까지 잠시 기다린다 (최대 약 9초)
-powershell -NoProfile -Command "for($i=0;$i -lt 30;$i++){ try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%api/health' -TimeoutSec 1 | Out-Null; exit 0 } catch { Start-Sleep -Milliseconds 300 } }; exit 1"
+rem 서버가 응답할 때까지 잠시 기다린다 (최대 약 12초)
+powershell -NoProfile -Command "for($i=0;$i -lt 40;$i++){ try { Invoke-WebRequest -UseBasicParsing -Uri '%BASEURL%api/health' -TimeoutSec 1 | Out-Null; exit 0 } catch { Start-Sleep -Milliseconds 300 } }; exit 1"
 if errorlevel 1 (
     echo [오류] 대시보드 서버가 시작되지 않았습니다. 아래 로그로 원인을 확인하세요:
     type "logs\console_dry.log" 2>nul
-    pause
+        pause
     exit /b 1
 )
 
@@ -151,12 +171,3 @@ if exist "%CHROME64%" start "" "%CHROME64%" --start-maximized --app=%URL% %WINOP
 if exist "%CHROME86%" start "" "%CHROME86%" --start-maximized --app=%URL% %WINOPT% & exit /b 0
 start "" %URL%
 exit /b 0
-
-:upd_log
-rem 사용법: call :upd_log "메시지" — logs\update.log 에 [시각] 메시지 한 줄 추가
-if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>nul
-set "TS="
-for /f "delims=" %%T in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"') do set "TS=%%T"
-if not defined TS set "TS=%DATE% %TIME%"
->>"%LOGFILE%" echo [%TS%] %~1
-goto :eof

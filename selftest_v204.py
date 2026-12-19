@@ -21,6 +21,9 @@ v2.0.4 에서 조립한 항목을 검증합니다.
 from __future__ import annotations
 
 import datetime
+import hashlib
+import http.server
+import io
 import json
 import os
 import random
@@ -31,9 +34,11 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DASH = os.path.join(HERE, "web_dashboard.py")
@@ -1198,6 +1203,322 @@ def t_ui():
             pass
 
 
+# ---------------------------------------------------------------- 9. 자동 업데이트·캐시 헤더·빌드 꼬리표
+def _upd_free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def _upd_zip_bytes(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr("otaku-trader-main/" + name, data)
+    return buf.getvalue()
+
+
+class _UpdFakeHTTP:
+    """테스트용 GitHub(mock) · 옛 대시보드(mock) HTTP 서버"""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls = []
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *a):
+                pass
+
+            def _send(self, body, ctype="application/json"):
+                if isinstance(body, (dict, list)):
+                    body = json.dumps(body).encode("utf-8")
+                elif isinstance(body, str):
+                    body = body.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                outer.calls.append(("GET", self.path))
+                path = self.path.split("?")[0]
+                if path in outer.routes:
+                    r = outer.routes[path]
+                    if callable(r):
+                        r = r(self.path)
+                    self._send(r)
+                else:
+                    self._send(b"not found", "text/plain")
+
+            def do_POST(self):
+                outer.calls.append(("POST", self.path))
+                ln = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(ln)
+                path = self.path.split("?")[0]
+                if path in outer.routes:
+                    r = outer.routes[path]
+                    if callable(r):
+                        r = r(self.path)
+                    self._send(r)
+                    if path == "/api/shutdown":
+                        threading.Thread(target=outer.stop, daemon=True).start()
+                else:
+                    self._send(b"not found", "text/plain")
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+
+    def stop(self):
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:
+            pass
+
+
+def t_autoupdate(dash_pid=None):
+    print("\n[9] 자동 업데이트 — 캐시 금지 헤더 · 빌드 꼬리표 · open_dashboard.bat/업데이터")
+    sys.path.insert(0, HERE)
+    import dashboard_updater as up
+
+    # --- HTTP 캐시 금지 헤더
+    st, raw, hdr = req("/api/health")
+    cc = hdr.get("Cache-Control") or hdr.get("cache-control") or ""
+    pr = hdr.get("Pragma") or hdr.get("pragma") or ""
+    ex = hdr.get("Expires") or hdr.get("expires") or ""
+    check("HTTP /api/health — Cache-Control no-store·no-cache·must-revalidate + Pragma no-cache + Expires 0",
+          st == 200 and all(k in cc for k in ("no-store", "no-cache", "must-revalidate"))
+          and pr == "no-cache" and ex == "0", f"{cc} | {pr} | {ex}")
+    st, raw, hdr = req("/")
+    cc2 = hdr.get("Cache-Control") or hdr.get("cache-control") or ""
+    check("HTTP / HTML — 캐시 금지 헤더 동일 적용",
+          st == 200 and "no-store" in cc2 and "must-revalidate" in cc2
+          and (hdr.get("Pragma") or hdr.get("pragma")) == "no-cache", cc2)
+
+    # --- /api/health 빌드 정보 (실행 중 서버가 어느 코드인지 구분)
+    local_hash = hashlib.sha256(open(DASH, "rb").read()).hexdigest()[:12]
+    st, j, _ = jreq("/api/health")
+    check("/api/health — pid·code_hash·build 꼬리표·started_at",
+          st == 200 and (dash_pid is None or j.get("pid") == dash_pid)
+          and j.get("code_hash") == local_hash
+          and str(j.get("build") or "").startswith("v2.0.4 · ") and bool(j.get("started_at")),
+          str({k: j.get(k) for k in ("pid", "code_hash", "build", "started_at")})[:140])
+    st, raw, _ = req("/")
+    html = raw.decode("utf-8", "replace")
+    check("HTML — 상단 빌드 꼬리표 #buildTag(v2.0.4 · 커밋/파일시각) · 버전 모달 빌드 정보 · 자리표시자 남김 없음",
+          'id="buildTag"' in html and str(j.get("build") or "@@") in html
+          and "빌드 " in html and "vbuild" in html
+          and not any(p in html for p in ("__BUILD_TAG__", "__BUILD_SHA__", "__BUILD_UPDATED__", "__CODE_HASH__")),
+          str(j.get("build"))[:80])
+
+    # --- open_dashboard.bat / 업데이트_및_실행.bat 정적 검사
+    ob = open(os.path.join(HERE, "open_dashboard.bat"), "rb").read()
+    oc = ob.decode("utf-8")
+    check("open_dashboard.bat — CRLF · BOM 없음 · --start-maximized --app=%URL% 4곳 유지",
+          not ob.startswith(b"\xef\xbb\xbf") and ob.count(b"\n") == ob.count(b"\r\n")
+          and oc.count("--start-maximized --app=%URL%") == 4 and "msedge" in oc and "chrome.exe" in oc)
+    check("open_dashboard.bat — 항상 GitHub 점검(dashboard_updater --check/--apply) · 임시 인계(trampoline)로 자기 자신도 갱신 · 업데이터도 임시 사본으로 실행",
+          "dashboard_updater.py" in oc and "--check --port" in oc and "--apply --port" in oc
+          and "OTAKU_HANDOFF" in oc and 'start "" /b' in oc and "otaku_open_" in oc
+          and "otaku_updater_" in oc and '--app-dir "%APPARG%"' in oc)
+    check("open_dashboard.bat — .git 스킵 제거 · 자기 자신 robocopy 제외 제거 · 요청별 ?v=빌드 꼬리표 · 실패 사유 출력",
+          "upd_skip_git" not in oc and "robocopy" not in oc and "%URL%api/health" not in oc
+          and "?v=%BUILD%" in oc and "echo [자동 업데이트]" in oc
+          and "--no-update" in oc and "--no-console" in oc and "--no-browser" in oc)
+    upb = open(os.path.join(HERE, "업데이트_및_실행.bat"), "rb").read()
+    upc = upb.decode("utf-8")
+    check("업데이트_및_실행.bat — 자기 자신은 robocopy 제외 · CRLF · BOM 없음 · 파괴 명령 없음",
+          "업데이트_및_실행.bat /XD" in upc and ".update_sha" in upc
+          and not upb.startswith(b"\xef\xbb\xbf") and upb.count(b"\n") == upb.count(b"\r\n"))
+
+    # --- 업데이터 단위 검사
+    base = os.path.join(WORK, "upd")
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base, exist_ok=True)
+    d0 = os.path.join(base, "marker")
+    os.makedirs(d0, exist_ok=True)
+    old_sha = "a" * 40
+    open(os.path.join(d0, ".update_sha"), "w", encoding="utf-8").write(old_sha + "\n")
+    m0 = up.read_marker(d0)
+    check("업데이터 — 예전 .update_sha(한 줄 SHA) 호환 읽기", m0["sha"] == old_sha and m0["web_sha256"] == "", str(m0))
+    up.write_marker(d0, "b" * 40, "c" * 64)
+    m1 = up.read_marker(d0)
+    check("업데이터 — .update_sha 새 형식(SHA·web_sha256·updated_at) 왕복",
+          m1["sha"] == "b" * 40 and m1["web_sha256"] == "c" * 64 and bool(m1["updated_at"]), str(m1))
+    check("업데이터 — 보존 제외 목록(설정·DB·키·로그·_dashboard·__pycache__·.git)",
+          all(up.is_excluded_file(x) for x in ("settings.json", "watchlist.json", ".env", ".env.local",
+                                                ".kis_keys.json", "trades.db", "x.db-wal", "a.csv",
+                                                "daily_summary_1.json", "logs/update.log", "x.pyc"))
+          and all(up.is_excluded_dir(x) for x in (".git", "data", "_dashboard", "logs", "__pycache__", "_selftest_v204"))
+          and not any(up.is_excluded_file(x) for x in ("web_dashboard.py", "open_dashboard.bat",
+                                                         "dashboard_updater.py", "kis_bot.py", "assets/stamps/a.png"))
+          and not up.is_excluded_dir("assets"))
+
+    # --- ZIP 업데이트 전체 흐름 (임시 앱 폴더 + 가짜 GitHub 서버)
+    new_sha = "1" * 40
+    new_hash_full = hashlib.sha256(b"new-dashboard").hexdigest()
+    zb = _upd_zip_bytes({"web_dashboard.py": "new-dashboard", "kis_bot.py": "old-bot",
+                         "open_dashboard.bat": "new-bat", "dashboard_updater.py": "new-updater",
+                         "README.md": "readme", "settings.json": "FROMZIP",
+                         "watchlist.json": "FROMZIP", "trades.db": "ZIPDB", "logs/update.log": "ZIPLOG"})
+    gh = _UpdFakeHTTP({"/commits/main": new_sha, "/main.zip": zb})
+    app_dir = os.path.join(base, "app")
+    os.makedirs(os.path.join(app_dir, "_dashboard"), exist_ok=True)
+    os.makedirs(os.path.join(app_dir, "logs"), exist_ok=True)
+    files = {"web_dashboard.py": "old-dashboard", "kis_bot.py": "old-bot", "open_dashboard.bat": "old-bat",
+             "settings.json": "KEEP", "watchlist.json": "WL", "trades.db": "DB",
+             "_dashboard/runtime.json": "RT", "logs/keep.log": "KEEPLOG"}
+    for k, v in files.items():
+        open(os.path.join(app_dir, *k.split("/")), "w", encoding="utf-8").write(v)
+    open(os.path.join(app_dir, ".update_sha"), "w", encoding="utf-8").write("9" * 40 + "\n")
+    env = dict(os.environ)
+    env.update({"OTAKU_UPDATE_API": f"http://127.0.0.1:{gh.port}/commits/main",
+                "OTAKU_UPDATE_ZIP": f"http://127.0.0.1:{gh.port}/main.zip",
+                "PYTHONIOENCODING": "utf-8"})
+    dead = _upd_free_port()
+    try:
+        r = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                            "--app-dir", app_dir, "--port", str(dead), "--apply"],
+                           capture_output=True, text=True, timeout=60, env=env,
+                           encoding="utf-8", errors="replace")
+        txt = (r.stdout or "") + (r.stderr or "")
+        def rd(rel):
+            return open(os.path.join(app_dir, *rel.split("/")), encoding="utf-8").read()
+        check("업데이터 --apply (ZIP) — 서버 없음 → 종료코드 10 · 코드 갱신(open_dashboard.bat 포함)",
+              r.returncode == 10 and rd("web_dashboard.py") == "new-dashboard"
+              and rd("open_dashboard.bat") == "new-bat" and rd("dashboard_updater.py") == "new-updater"
+              and rd("README.md") == "readme", f"rc={r.returncode} {txt[-120:]}")
+        check("업데이터 --apply (ZIP) — 설정·관심종목·DB·_dashboard·기존 로그는 보존",
+              rd("settings.json") == "KEEP" and rd("watchlist.json") == "WL" and rd("trades.db") == "DB"
+              and rd("_dashboard/runtime.json") == "RT" and rd("logs/keep.log") == "KEEPLOG")
+        mk = up.read_marker(app_dir)
+        check("업데이터 --apply (ZIP) — .update_sha 에 새 커밋·web_dashboard 해시 기록 · update.log 남김",
+              mk["sha"] == new_sha and mk["web_sha256"] == hashlib.sha256(b"new-dashboard").hexdigest()
+              and "업데이트 완료" in rd("logs/update.log") and "업데이트 완료" in txt, str(mk))
+        r2 = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                             "--app-dir", app_dir, "--port", str(dead), "--check"],
+                            capture_output=True, text=True, timeout=60, env=env,
+                            encoding="utf-8", errors="replace")
+        check("업데이터 --check — 최신 상태·서버 꺼짐 → 종료코드 3 · '최신 상태' 출력",
+              r2.returncode == 3 and "최신 상태" in (r2.stdout or ""), f"rc={r2.returncode} {r2.stdout[-100:]}")
+        open(os.path.join(app_dir, "web_dashboard.py"), "w", encoding="utf-8").write("tampered")
+        r3 = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                             "--app-dir", app_dir, "--port", str(dead), "--check"],
+                            capture_output=True, text=True, timeout=60, env=env,
+                            encoding="utf-8", errors="replace")
+        check("업데이터 --check — 로컬 파일이 기록과 다르면 복구 필요(종료코드 1)",
+              r3.returncode == 1, f"rc={r3.returncode}")
+        env_off = dict(env, OTAKU_UPDATE_API=f"http://127.0.0.1:{dead}/commits/main")
+        r4 = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                             "--app-dir", app_dir, "--port", str(dead), "--check"],
+                            capture_output=True, text=True, timeout=60, env=env_off,
+                            encoding="utf-8", errors="replace")
+        check("업데이터 --check — GitHub 확인 실패 시 사유를 출력하고 종료코드 2(조용히 삼키지 않음)",
+              r4.returncode == 2 and "확인 실패" in (r4.stdout or ""), f"rc={r4.returncode} {r4.stdout[-100:]}")
+    finally:
+        gh.stop()
+
+    # --- 떠 있는 옛 서버 처리 (가짜 대시보드 서버)
+    app2 = os.path.join(base, "app2")
+    os.makedirs(app2, exist_ok=True)
+    open(os.path.join(app2, "web_dashboard.py"), "w", encoding="utf-8").write("new-dashboard")
+    up.write_marker(app2, new_sha, new_hash_full)     # 코드·기록 모두 최신 상태로 맞춰 둔다
+    local_hash2 = new_hash_full[:12]
+    gh2 = _UpdFakeHTTP({"/commits/main": new_sha})
+    os.environ["OTAKU_UPDATE_API"] = f"http://127.0.0.1:{gh2.port}/commits/main"
+    real_scan = up.scan_bot_processes_local
+    try:
+        # 1) 옛 서버(코드 해시 없음)·봇 없음 → 정상 종료 후 종료코드 12
+        stop_flag = {"called": False}
+        routes = {"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4"},
+                  "/api/state": {"ok": True, "bot": {"running": False, "running_modes": []}},
+                  "/api/shutdown": lambda _p: (stop_flag.__setitem__("called", True) or {"ok": True})}
+        old_dash = _UpdFakeHTTP(routes)
+        up.scan_bot_processes_local = lambda: []
+        rc_old = up.run_apply(app2, old_dash.port, up.Reporter(app2))
+        up.wait_down(old_dash.port, 3.0)
+        check("업데이터 --apply — 옛 서버(해시 없음)·봇 없음 → /api/shutdown 후 종료코드 12(새 서버 시작)",
+              rc_old == 12 and stop_flag["called"], f"rc={rc_old} shutdown={stop_flag['called']}")
+        old_dash.stop()
+
+        # 2) 봇 실행 중(running_modes) → 서버를 끄지 않고 종료코드 13
+        stop_flag2 = {"called": False}
+        routes2 = {"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4"},
+                   "/api/state": {"ok": True, "bot": {"running": True, "running_modes": ["live"]}},
+                   "/api/shutdown": lambda _p: (stop_flag2.__setitem__("called", True) or {"ok": True})}
+        busy_dash = _UpdFakeHTTP(routes2)
+        up.scan_bot_processes_local = lambda: []
+        rc_busy = up.run_apply(app2, busy_dash.port, up.Reporter(app2))
+        time.sleep(0.3)
+        check("업데이터 --apply — 매매 봇 실행 중이면 옛 서버를 끄지 않고 종료코드 13(안내만)",
+              rc_busy == 13 and not stop_flag2["called"], f"rc={rc_busy} shutdown={stop_flag2['called']}")
+        busy_dash.stop()
+
+        # 3) 실행 중 서버가 이미 최신 코드 해시 → 종료코드 11 (재시작 안 함)
+        stop_flag3 = {"called": False}
+        routes3 = {"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4",
+                                 "code_hash": local_hash2},
+                   "/api/state": {"ok": True, "bot": {"running": False, "running_modes": []}},
+                   "/api/shutdown": lambda _p: (stop_flag3.__setitem__("called", True) or {"ok": True})}
+        cur_dash = _UpdFakeHTTP(routes3)
+        up.scan_bot_processes_local = lambda: []
+        rc_cur = up.run_apply(app2, cur_dash.port, up.Reporter(app2))
+        check("업데이터 --apply — 실행 중 서버가 이미 최신 코드 해시면 재시작 없이 종료코드 11",
+              rc_cur == 11 and not stop_flag3["called"], f"rc={rc_cur} shutdown={stop_flag3['called']}")
+        cur_dash.stop()
+    finally:
+        up.scan_bot_processes_local = real_scan
+        os.environ.pop("OTAKU_UPDATE_API", None)
+        gh2.stop()
+
+    # --- .git 개발 체크아웃도 건너뛰지 않고 git pull --ff-only 로 갱신 (git 있을 때)
+    git = shutil.which("git")
+    if git:
+        gr = os.path.join(base, "gitrepo")
+        os.makedirs(gr, exist_ok=True)
+        gcfg = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
+        def g(args, cwd=gr):
+            return subprocess.run([git] + args, cwd=cwd, capture_output=True, text=True, timeout=30)
+        g(["init", "-b", "main"])
+        open(os.path.join(gr, "a.txt"), "w", encoding="utf-8").write("v1")
+        g(["add", "a.txt"])
+        g(gcfg + ["commit", "-m", "v1"])
+        bare = os.path.join(base, "bare.git")
+        g(["clone", "--bare", gr, bare], cwd=base)
+        g(["remote", "add", "origin", bare])
+        wk = os.path.join(base, "work")
+        g(["clone", bare, wk], cwd=base)
+        open(os.path.join(wk, "a.txt"), "w", encoding="utf-8").write("v2")
+        g(["add", "a.txt"], cwd=wk)
+        g(gcfg + ["commit", "-m", "v2"], cwd=wk)
+        g(["push", "origin", "main"], cwd=wk)
+        ok_g, already_g, _ = up.try_git_update(gr, up.Reporter(gr))
+        after = open(os.path.join(gr, "a.txt"), encoding="utf-8").read()
+        check("업데이터 .git 체크아웃 — 건너뛰지 않고 git pull --ff-only 로 최신(v2) 반영",
+              ok_g and not already_g and after == "v2", f"{ok_g} {already_g} {after}")
+        ok2, already2, _ = up.try_git_update(gr, up.Reporter(gr))
+        check("업데이터 .git 체크아웃 — 이미 최신이면 already=True", ok2 and already2, f"{ok2} {already2}")
+        # 로컬 수정이 있으면 ff 병합을 거부하고 작업물을 덮어쓰지 않는다
+        open(os.path.join(gr, "a.txt"), "w", encoding="utf-8").write("local-edit")
+        open(os.path.join(wk, "a.txt"), "w", encoding="utf-8").write("v3")
+        g(["add", "a.txt"], cwd=wk)
+        g(gcfg + ["commit", "-m", "v3"], cwd=wk)
+        g(["push", "origin", "main"], cwd=wk)
+        ok3, already3, _ = up.try_git_update(gr, up.Reporter(gr))
+        keep = open(os.path.join(gr, "a.txt"), encoding="utf-8").read()
+        check("업데이터 .git 체크아웃 — 로컬 수정이 있으면 ff 병합 거부·작업물 보존(local-edit 유지)",
+              (not ok3) and keep == "local-edit", f"{ok3} {keep}")
+    else:
+        check("업데이터 .git 체크아웃 — git 없음으로 테스트 건너뜀", True, "git 미설치")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -1212,6 +1533,7 @@ def main():
             print("대시보드가 뜨지 않았습니다")
             return 2
         t_version_files()
+        t_autoupdate(dash.pid)
         t_chart_tf()
         t_perf_compare()
         t_accounts_token(run_dir)

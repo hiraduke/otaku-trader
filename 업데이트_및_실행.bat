@@ -27,6 +27,16 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+rem ── v2.0.4 보완: .git 개발 체크아웃은 조용히 건너뛰거나 ZIP 으로 덮어쓰지 않고 git pull --ff-only 로 안전하게 갱신한다
+if exist ".git" (
+  echo [안내] .git 개발 체크아웃이 감지되었습니다 — ZIP 덮어쓰기 대신 git pull --ff-only 로 안전하게 갱신합니다.
+  if exist "%APP%open_dashboard.bat" (
+    call "%APP%open_dashboard.bat"
+    endlocal
+    exit /b 0
+  )
+)
+
 
 mkdir "%TMPD%" >nul 2>nul
 echo [1/4] 최신 코드 내려받는 중...
@@ -57,7 +67,8 @@ if not defined NEWDIR (
 )
 
 echo [3/4] 코드만 덮어쓰기 (설정·데이터 보존)...
-robocopy "%NEWDIR%" "." /E /XF settings.json watchlist.json .env .env.* .kis_keys.json *.db *.db-wal *.db-shm *.csv daily_summary*.json *.log /XD .git data _dashboard logs _selftest _selftest_dashboard _selftest_v2 _selftest_v202 _selftest_v203 _selftest_v204 __pycache__ /NFL /NDL /NJH /NJS /NP >nul
+rem v2.0.4 보완: 실행 중인 이 배치 파일 자신은 덮어쓰지 않는다(open_dashboard.bat 은 새 버전으로 갱신)
+robocopy "%NEWDIR%" "." /E /XF settings.json watchlist.json .env .env.* .kis_keys.json *.db *.db-wal *.db-shm *.csv daily_summary*.json *.log .update_sha 업데이트_및_실행.bat /XD .git data _dashboard logs _selftest _selftest_dashboard _selftest_v2 _selftest_v202 _selftest_v203 _selftest_v204 __pycache__ /NFL /NDL /NJH /NJS /NP >nul
 set "RC=%ERRORLEVEL%"
 if %RC% GEQ 8 (
   echo [오류] 파일 복사 중 문제가 있었습니다 ^(robocopy 코드 %RC%^).

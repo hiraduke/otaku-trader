@@ -31,3 +31,8 @@ __pycache__/
 *.tmp
 _shot_*.png
 dashboard_preview_full.png
+
+# ── 자동 업데이트 기록(로컬) ────────────────────────────────────────────
+.update_sha
+.update_sha.tmp
+*.otaku_tmp

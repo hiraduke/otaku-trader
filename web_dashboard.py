@@ -38,6 +38,48 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "2.0.4"
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _read_update_marker():
+    """`.update_sha`(자동 업데이트가 남긴 커밋 기록)에서 빌드 정보를 읽는다."""
+    sha, updated = "", ""
+    try:
+        with open(os.path.join(HERE, ".update_sha"), "r", encoding="utf-8", errors="replace") as f:
+            for raw in f.read().splitlines():
+                ln = raw.strip()
+                if not ln:
+                    continue
+                if not sha and re.fullmatch(r"[0-9a-fA-F]{40}", ln):
+                    sha = ln.lower()
+                elif ln.lower().startswith("updated_at="):
+                    updated = ln.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return sha, updated
+
+
+def _web_dashboard_hash():
+    try:
+        h = hashlib.sha256()
+        with open(os.path.abspath(__file__), "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 16), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
+BUILD_SHA, BUILD_UPDATED_AT = _read_update_marker()
+try:
+    _WD_FILE_TIME = time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.abspath(__file__))))
+except OSError:
+    _WD_FILE_TIME = ""
+CODE_HASH = _web_dashboard_hash()[:12]      # /api/health code_hash — 실행 중 서버가 어느 코드인지 구분
+_BUILD_DATE = (BUILD_UPDATED_AT[5:10] if len(BUILD_UPDATED_AT) >= 10
+               else (_WD_FILE_TIME[:5] if _WD_FILE_TIME else ""))
+BUILD_TAG = (f"v{VERSION} · {BUILD_SHA[:7]}" + (f" · {_BUILD_DATE}" if _BUILD_DATE else "") if BUILD_SHA
+             else (f"v{VERSION} · 파일 {_WD_FILE_TIME}" if _WD_FILE_TIME else f"v{VERSION}"))
+BUILD_TIME_LABEL = BUILD_UPDATED_AT or _WD_FILE_TIME or "-"
 try:
     import rule_engine
 except Exception:                                    # pragma: no cover - 방어용
@@ -4795,6 +4837,7 @@ table th, th{position:sticky;top:0;z-index:2;background:#12161b}
 .ver-hist-item ul{margin:0;padding-left:16px;color:#b8c1cc;font-size:11.5px;line-height:1.65}
 .ver-hist-item .vdate{color:var(--dim);font-size:10.5px;margin-left:5px;font-weight:400}
 .modal .vhist{max-height:58vh;overflow:auto;text-align:left}
+.vbuild{color:#8b929b;font-size:11px}
 /* 11번: 상단 차트 바 2줄 분리 (1줄 종목·현재가·등락률·수급 / 2줄 시간봉 + 30~480분 + 검색) */
 .chart-head{flex-direction:column;align-items:stretch;gap:2px;padding:3px 6px 4px}
 .ch-row{display:flex;align-items:center;gap:6px;min-width:0}
@@ -4877,8 +4920,10 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .topbar1 .tabs{flex:0 0 auto}
 .topbar1 .tabs button{padding:3px 8px}
 .topbar1 .ctrls{padding:1px 4px;gap:3px}
-.topbar1 .pill,.topbar1 .clock,.topbar1 #btnSound{flex:0 0 auto}
+.topbar1 .pill,.topbar1 .clock,.topbar1 #btnSound,.topbar1 .build-tag{flex:0 0 auto}
 .topbar1 .real-warn{flex:0 0 auto}
+/* v2.0.4 보완: 지금 실행 중인 빌드 꼬리표(커밋 7자리) — 자동 업데이트 후 최신인지 한눈에 확인 */
+.topbar1 .build-tag{font:10px ui-monospace,Menlo,monospace;color:#7f8da8;border:1px solid var(--line2);border-radius:4px;padding:2px 5px;white-space:nowrap;letter-spacing:.2px;background:#10151b}
 /* ================= v2.0.4 보완(4번): 버튼 전체가 클릭되게 ================= */
 /* 버튼 안 글자·배지·아이콘은 클릭을 통과시켜, 글자 위를 눌러도 항상 버튼 자체가 클릭된다 */
 button,.btn,[role="button"]{user-select:none;-webkit-user-select:none;-webkit-user-drag:none;touch-action:manipulation}
@@ -4938,6 +4983,7 @@ button:disabled{cursor:not-allowed}
   <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 ON</button>
   <div class="pill" title="봇 실행 상태"><span class="dot" id="dot"></span><span id="botPill">확인 중…</span></div>
   <div class="clock" id="clock"></div>
+  <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__">__BUILD_TAG__</div>
 </header>
 
 <main>
@@ -10502,7 +10548,7 @@ function openVersionHistory(){
   const html = `<div class="vhist">` + VER_HISTORY.map(h =>
     `<div class="ver-hist-item"><h4>v${esc(h.v)}<span class="vdate">${esc(h.date)}</span></h4><ul>` +
     h.items.map(x => `<li>${esc(x)}</li>`).join("") + `</ul></div>`).join("") + `</div>`;
-  ask("버전 관리 히스토리", `OTAKU TRADER 변경 이력 — 현재 <b>v__VERSION__</b>`, "닫기", null, html, "primary");
+  ask("버전 관리 히스토리", `OTAKU TRADER 변경 이력 — 현재 <b>v__VERSION__</b><br><span class="vbuild">빌드 __BUILD_TAG__ · 커밋 __BUILD_SHA__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__</span>`, "닫기", null, html, "primary");
 }
 if ($("hdrVer")) $("hdrVer").onclick = (ev) => { if (ev) ev.stopPropagation(); openVersionHistory(); };
 if ($("hdrSlot")) $("hdrSlot").onclick = () => openVersionHistory();
@@ -10763,6 +10809,10 @@ if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && 
 
 
 HTML = HTML.replace("__VERSION__", VERSION)
+HTML = HTML.replace("__BUILD_TAG__", BUILD_TAG)
+HTML = HTML.replace("__BUILD_SHA__", (BUILD_SHA[:7] or "-"))
+HTML = HTML.replace("__BUILD_UPDATED__", BUILD_TIME_LABEL)
+HTML = HTML.replace("__CODE_HASH__", (CODE_HASH or "-"))
 
 
 # ---------------------------------------------------------------- v2.0.3: 분봉 DB 읽기 전용 조회/내보내기
@@ -11276,7 +11326,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store, max-age=0")
+        # HTML·API·정적 응답 모두 브라우저 캐시를 금지한다(자동 업데이트 후 옛 화면이 남지 않게)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (extra or {}).items():
@@ -11407,7 +11460,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/health":
                 self._json({"ok": True, "service": "kis-paper-bot-dashboard",
                             "version": VERSION, "port": self.server.server_port,
-                            "uptime_s": round(time.time() - self.server.started_at)})
+                            "uptime_s": round(time.time() - self.server.started_at),
+                            "pid": os.getpid(), "build": BUILD_TAG, "build_sha": BUILD_SHA[:7],
+                            "code_hash": CODE_HASH, "updated_at": BUILD_UPDATED_AT,
+                            "started_at": getattr(self.server, "started_iso", "")})
             elif path == "/api/state":
                 m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
                 if m not in MODE_META:
@@ -12209,6 +12265,7 @@ class DashboardServer(ThreadingHTTPServer):
     def __init__(self, addr, handler, cfg):
         self.cfg = cfg
         self.started_at = time.time()
+        self.started_iso = now_str()
         super().__init__(addr, handler)
 
 
