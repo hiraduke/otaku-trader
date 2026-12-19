@@ -7879,13 +7879,19 @@ function drawChart(){
     });
   }
 
-  // x축 날짜 (분봉이면 HH:MM)
+  // x축 날짜 — v2.0.4 #847: 일봉·주봉·월봉은 년도 포함(YYYY.MM.DD · 월봉 YYYY.MM), 분봉은 기존 HH:MM 유지
   g.fillStyle = "#5f6d86"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign="center";
-  const step = Math.max(1, Math.floor(N/8));
+  const tfX = (d.tf || CH.tf || "D");
   const fmtX = dt => dt.length >= 12 ? dt.slice(8,10)+":"+dt.slice(10,12)
-                                      : dt.slice(4,6)+"."+dt.slice(6,8);
-  for (let i=0;i<N;i+=step){
-    g.fillText(fmtX(bars[i].d), X(i), H-6);
+                                      : (tfX === "M" ? dt.slice(0,4)+"."+dt.slice(4,6)
+                                                     : dt.slice(0,4)+"."+dt.slice(4,6)+"."+dt.slice(6,8));
+  const labW = g.measureText(fmtX(bars[N-1].d)).width;
+  // 글자 폭(년도 포함)에 맞춰 눈금 간격을 넓히고, 왼쪽 가장자리에서 잘리지 않게 오른쪽 끝부터 그린다
+  const step = Math.max(Math.max(1, Math.floor(N/8)), Math.ceil((labW + 14) / Math.max(slot, 0.01)));
+  for (let i=N-1;i>=0;i-=step){
+    const lx = X(i);
+    if (lx < PL + labW/2 + 1) break;
+    g.fillText(fmtX(bars[i].d), lx, H-6);
   }
 
   // ---- 크로스헤어 (세로선 3패널 관통 + 가로선·가격표시)
@@ -9225,9 +9231,17 @@ function drawPrevChart(){
   });
   RULE._markerLabels = labelPos;
   g.fillStyle = "#627086"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
-  const step = Math.max(1, Math.floor(N / 7));
-  const fmtD = d => d.length >= 12 ? d.slice(8, 10) + ":" + d.slice(10, 12) : d.slice(4, 6) + "." + d.slice(6, 8);
-  for (let i = 0; i < N; i += step) g.fillText(fmtD(bars[i].d), X(i), H - 6);
+  // v2.0.4 #847: 일봉·주봉·월봉 하단 축에 년도 포함 (분봉은 기존 HH:MM 유지)
+  const tfP = (r.tf || RULE.tf || "D");
+  const fmtD = d => d.length >= 12 ? d.slice(8, 10) + ":" + d.slice(10, 12)
+      : (tfP === "M" ? d.slice(0, 4) + "." + d.slice(4, 6) : d.slice(0, 4) + "." + d.slice(4, 6) + "." + d.slice(6, 8));
+  const labWP = g.measureText(fmtD(bars[bars.length - 1].d)).width;
+  const step = Math.max(Math.max(1, Math.floor(bars.length / 7)), Math.ceil((labWP + 12) / Math.max(slot, 0.01)));
+  for (let i = bars.length - 1; i >= 0; i -= step){
+    const lx = X(i);
+    if (lx < PL + labWP / 2 + 1) break;
+    g.fillText(fmtD(bars[i].d), lx, H - 6);
+  }
   const h = RULE.hover;
   if (h != null && h >= vs && h < vs + N){
     const x = X(h - vs); g.save(); g.strokeStyle = "rgba(220,230,250,.4)"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT + plotH); g.stroke(); g.restore();

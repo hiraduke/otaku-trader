@@ -24,6 +24,7 @@ import datetime
 import json
 import os
 import random
+import re
 import shutil
 import socket
 import sqlite3
@@ -913,6 +914,46 @@ def t_ui():
         time.sleep(2.5)
         check("11번 3분봉 버튼 → CH.tf=3m · localStorage 저장", pg.evaluate("localStorage.getItem('kisDashChTf')") == "3m"
               and pg.evaluate("CH.tf") == "3m", pg.evaluate("document.getElementById('chMeta').textContent")[:60])
+        pg.click('#chTf button[data-tf="D"]')
+        time.sleep(2.0)
+
+        # --- #847 차트 하단 x축 년도 표시 — 일봉·주봉·월봉(년도 포함) · 분봉은 HH:MM 유지
+        pg.evaluate("""(() => {
+            if (window.__xcapInstalled) return;
+            window.__xcapInstalled = true;
+            const orig = CanvasRenderingContext2D.prototype.fillText;
+            CanvasRenderingContext2D.prototype.fillText = function(t, x, y, ...rest){
+                if (window.__xcap && this.canvas && y > this.canvas.clientHeight - 12) {
+                    const s = String(t);
+                    window.__xcap.push({t: s, x: x, w: this.measureText(s).width, cw: this.canvas.clientWidth});
+                }
+                return orig.call(this, t, x, y, ...rest);
+            };
+        })()""")
+        def _xlabels():
+            return pg.evaluate("""(() => { window.__xcap = []; drawChart(); const o = window.__xcap.slice();
+                window.__xcap = null; o.sort((a, b) => a.x - b.x); return o; })()""")
+        x847 = {}
+        for tf_, nm_ in (("D", "일봉"), ("W", "주봉"), ("M", "월봉")):
+            pg.click(f'#chTf button[data-tf="{tf_}"]')
+            time.sleep(2.4)
+            labs = _xlabels()
+            txts = [o["t"] for o in labs]
+            ov = sum(1 for a, b in zip(labs, labs[1:]) if (b["x"] - b["w"]/2) < (a["x"] + a["w"]/2) - 0.5)
+            clip = [o["t"] for o in labs if o["x"] - o["w"]/2 < -0.5 or o["x"] + o["w"]/2 > o["cw"] + 0.5]
+            x847[tf_] = (txts, ov, clip)
+        for tf_, nm_ in (("D", "일봉"), ("W", "주봉"), ("M", "월봉")):
+            txts, ov, clip = x847[tf_]
+            pat = re.compile(r"^\d{4}\.\d{2}\.\d{2}$" if tf_ in ("D", "W") else r"^\d{4}\.\d{2}$")
+            check(f"#847 {nm_} 차트 하단 x축에 년도 표시 · 겹침/잘림 없음",
+                  len(txts) >= 2 and all(pat.match(t) for t in txts) and ov == 0 and not clip,
+                  f"{txts[:4]} ov={ov} clip={clip}")
+        pg.click('#chTf button[data-tf="3m"]')
+        time.sleep(2.6)
+        labs3 = _xlabels()
+        t3 = [o["t"] for o in labs3]
+        check("#847 분봉(3분) 차트 하단 x축은 기존 HH:MM 유지",
+              len(t3) >= 2 and all(re.match(r"^\d{2}:\d{2}$", t) for t in t3), str(t3[:4]))
         pg.click('#chTf button[data-tf="D"]')
         time.sleep(2.0)
 
