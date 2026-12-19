@@ -4149,6 +4149,29 @@ main{padding:5px 7px;flex:1 1 0;min-height:0;display:flex;gap:5px;min-width:0}
 .main-split{display:flex;gap:4px;flex:1;min-height:0;min-width:0}
 .main-split>.hts-grid{flex:1;min-width:0}
 .rail{display:none}
+/* ---------- v2.0.5 PR-C(F1): 1560px 미만 화면에서도 페이지 이동 가능 ----------
+   · 1101~1559px: 왼쪽 세로 레일(와이드 레일 축소판 · 세로 공간 차지 없음)
+   · 1100px 이하: 본문 위 가로 메뉴 막대 [메인][전략][설정] · 스크롤해도 헤더 아래에 붙어 있음 */
+@media (min-width:1101px) and (max-width:1559px){
+  .rail,main>.rail{display:flex;flex-direction:column;gap:3px;width:56px;flex:0 0 56px;
+    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 4px;min-height:0}
+  .rail button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    background:transparent;border:0;border-radius:5px;color:var(--muted);font-size:12px;
+    padding:15px 0;cursor:pointer;line-height:1.2;white-space:nowrap;letter-spacing:.2px}
+  .rail button:hover{background:#1b212a;color:#c3cad4}
+  .rail button.on{background:#33465e;color:#fff}
+}
+@media (max-width:1100px){
+  main{flex-direction:column}
+  .rail,main>.rail{display:flex;flex-direction:row;align-items:center;gap:4px;flex:0 0 auto;
+    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 5px;
+    position:sticky;top:56px;z-index:19}
+  .rail button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:30px;min-width:64px;
+    background:transparent;border:1px solid transparent;border-radius:5px;color:var(--muted);font-size:12px;font-weight:500;
+    padding:5px 12px;cursor:pointer;line-height:1.2;white-space:nowrap;letter-spacing:.2px}
+  .rail button:hover{background:#1b212a;color:#c3cad4}
+  .rail button.on{background:#33465e;color:#fff;border-color:#43566d}
+}
 .strat-sum{flex:1;min-height:0;overflow-y:auto;padding:4px 5px;display:flex;flex-direction:column;gap:5px;overscroll-behavior:contain}
 .strat-sec{display:flex;flex-direction:column;gap:3px}
 .strat-sec-h{display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:500;line-height:1.5;color:#c3cad4;padding:0 1px}

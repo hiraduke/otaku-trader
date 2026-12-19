@@ -1784,6 +1784,53 @@ def t_ui():
         finally:
             pg3.close()
 
+        # --- v2.0.5 PR-C(F1): 1560px 미만 페이지 이동 수단 — 왼쪽 세로 레일(1101px↑) · 본문 위 가로 메뉴(1100px↓) ---
+        pg4 = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
+        try:
+            pg4.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            for vw, vh in ((1600, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844)):
+                pg4.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.7)
+                lay = pg4.evaluate("""(() => {
+                    const rail = document.getElementById('rail');
+                    const rr = rail ? rail.getBoundingClientRect() : null;
+                    const pages = document.querySelector('.pages');
+                    const pr = pages ? pages.getBoundingClientRect() : null;
+                    const rcs = rail ? getComputedStyle(rail) : null;
+                    return {innerW: innerWidth, railVis: rcs ? rcs.display : 'none', railDir: rcs ? rcs.flexDirection : '',
+                            railW: rr ? Math.round(rr.width) : 0, railH: rr ? Math.round(rr.height) : 0,
+                            railLeft: rr ? Math.round(rr.left) : -1, pagesLeft: pr ? Math.round(pr.left) : -1,
+                            mainDir: getComputedStyle(document.querySelector('main')).flexDirection};
+                })()""")
+                btns = pg4.evaluate("""(() => [...document.querySelectorAll('#rail button')].map(b => {
+                    const q = b.getBoundingClientRect();
+                    return {p: b.dataset.page, t: b.textContent.trim(), l: Math.round(q.left), r: Math.round(q.right),
+                            w: Math.round(q.width), h: Math.round(q.height)}; }))()""")
+                in_view = (len(btns) == 3 and [b["t"] for b in btns] == ["메인", "전략", "설정"]
+                           and all(b["l"] >= 0 and b["r"] <= lay["innerW"] and b["h"] >= 24 and b["w"] >= 40 for b in btns))
+                if vw >= 1101:
+                    # 1560px↑ 와이드 세로 레일 · 1101~1559px 축소 세로 레일(같은 왼쪽 자리)
+                    ok_form = (lay["railVis"] == "flex" and lay["railDir"] == "column"
+                               and 40 <= lay["railW"] <= 90 and lay["railLeft"] < lay["pagesLeft"])
+                else:
+                    # 1100px↓ 본문 위 가로 메뉴 막대 · 스크롤 끝에서도 헤더 아래에 붙어 보임
+                    pg4.evaluate("window.scrollTo(0, document.body.scrollHeight)"); time.sleep(0.4)
+                    sticky = pg4.evaluate("(() => { const r = document.getElementById('rail').getBoundingClientRect(); return {t: Math.round(r.top), b: Math.round(r.bottom)}; })()")
+                    pg4.evaluate("window.scrollTo(0, 0)"); time.sleep(0.3)
+                    ok_form = (lay["railVis"] == "flex" and lay["railDir"] == "row" and lay["mainDir"] == "column"
+                               and lay["railW"] >= vw - 40 and lay["railH"] <= 48
+                               and 0 <= sticky["t"] and sticky["b"] <= vh)
+                states = []
+                for target in ("strategy", "settings", "main"):
+                    pg4.click(f'#rail button[data-page="{target}"]', timeout=3000); time.sleep(0.6)
+                    states.append(pg4.evaluate(f"""(() => ({{on: [...document.querySelectorAll('#rail button.on')].map(b => b.dataset.page),
+                        vis: !document.getElementById('page-{target}').hidden}}))()"""))
+                ok_nav = ok_form and in_view and all(s["on"] == [t] and s["vis"] for s, t in zip(states, ("strategy", "settings", "main")))
+                check(f"v2.0.5 PR-C 페이지 이동([전략]→[설정]→[메인]) 가능 @ {vw}×{vh}", ok_nav,
+                      str({"form": ok_form, "inView": in_view, "rail": [lay["railVis"], lay["railDir"], lay["railW"], lay["railH"]],
+                           "btn0": btns[0] if btns else None, "states": states})[:240])
+        finally:
+            pg4.close()
+
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try:
