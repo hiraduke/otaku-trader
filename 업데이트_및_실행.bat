@@ -57,7 +57,7 @@ if not defined NEWDIR (
 )
 
 echo [3/4] 코드만 덮어쓰기 (설정·데이터 보존)...
-robocopy "%NEWDIR%" "%APP%" /E /XF settings.json watchlist.json .env .env.* .kis_keys.json *.db *.db-wal *.db-shm *.csv daily_summary*.json *.log /XD .git data _dashboard logs _selftest _selftest_dashboard _selftest_v2 _selftest_v202 _selftest_v203 __pycache__ /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%NEWDIR%" "." /E /XF settings.json watchlist.json .env .env.* .kis_keys.json *.db *.db-wal *.db-shm *.csv daily_summary*.json *.log /XD .git data _dashboard logs _selftest _selftest_dashboard _selftest_v2 _selftest_v202 _selftest_v203 _selftest_v204 __pycache__ /NFL /NDL /NJH /NJS /NP >nul
 set "RC=%ERRORLEVEL%"
 if %RC% GEQ 8 (
   echo [오류] 파일 복사 중 문제가 있었습니다 ^(robocopy 코드 %RC%^).
