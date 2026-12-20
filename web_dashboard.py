@@ -5175,6 +5175,7 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 /* #910: 계좌 API 키 목록 표 — 적용(체크박스) · 계좌 이름 · 종류(모의/실전) · 앱키(끝 4자리) · 관리(수정/삭제) */
 /* #910·#1293·#1657: 계좌 표 — 공통 표 스타일(.dt: 바깥 박스+가로 라인만 · 문자 좌측/숫자 우측) + 글자에 맞춘 칸 폭(width:max-content, table-layout:auto) */
 .acct-table{width:max-content;max-width:100%;table-layout:auto;margin:0}
+table.acct-table.dt{width:max-content;table-layout:auto}
 .acct-table th{padding:4px 7px}
 .acct-table td{padding:5px 7px;color:#dbe2ea}
 .acct-table tr.on td{background:#1a2c23}
