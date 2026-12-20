@@ -79,7 +79,7 @@ try:                                   # #886: watchlist.json 이 없을 때만 
 except Exception:                      # pragma: no cover
     watchlist_defaults = None
 
-VERSION = "2.0.4"
+VERSION = "2.0.5"
 
 # ---------------------------------------------------------------- 상수/안전장치
 PAPER_BASE = "https://openapivts.koreainvestment.com:29443"   # 모의투자 전용 도메인 (기본·고정)
@@ -87,12 +87,14 @@ REAL_BASE = "https://openapi.koreainvestment.com:9443"        # 실전투자 도
 
 TR_BUY_PAPER = "VTTC0802U"       # 모의투자 주식 매수 주문
 TR_SELL_PAPER = "VTTC0801U"      # 모의투자 주식 매도 주문
+TR_CANCEL_PAPER = "VTTC0013U"    # 모의투자 주식주문 정정취소(취소, 신 TR; 구 VTTC0803U)
 TR_BALANCE_PAPER = "VTTC8434R"   # 모의투자 주식 잔고 조회
 TR_FILLS_PAPER = "VTTC8001R"     # 모의투자 주식일별주문체결조회
 TR_PSBL_PAPER = "VTTC8908R"      # 모의투자 주식매수가능금액조회
 # 실전투자 전용 TR — mode="real" 에서만 허용된다
 TR_BUY_REAL = "TTTC0012U"        # 실전 주식 매수 주문
 TR_SELL_REAL = "TTTC0011U"       # 실전 주식 매도 주문
+TR_CANCEL_REAL = "TTTC0013U"      # 실전 주식주문 정정취소(취소)
 TR_BALANCE_REAL = "TTTC8434R"    # 실전 주식 잔고 조회
 TR_FILLS_REAL = "TTTC0081R"      # 실전 주식일별주문체결조회
 TR_PSBL_REAL = "TTTC8908R"       # 실전 주식매수가능금액조회
@@ -105,7 +107,7 @@ TR_INDEX_PRICE = "FHPUP02100000"  # 업종·지수 현재가 (조회 전용)
 TR_ORDERBOOK = "FHKST01010200"     # 주식현재가 호가/예상체결 (조회 전용 · 10단계 호가)
 
 ALLOWED_TR_IDS = frozenset({
-    TR_BUY_PAPER, TR_SELL_PAPER, TR_BALANCE_PAPER, TR_FILLS_PAPER, TR_PSBL_PAPER,
+    TR_BUY_PAPER, TR_SELL_PAPER, TR_CANCEL_PAPER, TR_BALANCE_PAPER, TR_FILLS_PAPER, TR_PSBL_PAPER,
     TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR,
     TR_INDEX_DAILY, TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK,
 })
@@ -113,7 +115,7 @@ ALLOWED_TR_IDS = frozenset({
 # 실전 모드에서 허용하는 TR — 실전 매매 5종 + 조회용 시세 TR(모의/실전 공통)
 REAL_QUOTE_TR_IDS = frozenset({TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR, TR_INDEX_DAILY,
                                TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK})
-REAL_ALLOWED_TR_IDS = frozenset({TR_BUY_REAL, TR_SELL_REAL, TR_BALANCE_REAL,
+REAL_ALLOWED_TR_IDS = frozenset({TR_BUY_REAL, TR_SELL_REAL, TR_CANCEL_REAL, TR_BALANCE_REAL,
                                  TR_FILLS_REAL, TR_PSBL_REAL}) | REAL_QUOTE_TR_IDS
 
 # 지수 코드 (한투 업종 구분코드)
@@ -487,6 +489,7 @@ DEFAULT_SETTINGS = {
         "close": "15:30",
     },
     "poll_seconds": 30,
+    "pending_timeout_minutes": 30,       # 미체결 지정가 주문 자동 취소 기준(분) — pending 고착으로 슬롯·예수금 잠식 방지
     "rate_limit_seconds": 0.75,         # 모의투자 API 유량 보호 (0.75초 간격)
     "quote_source": "auto",             # v2.0.4: 시세·호가 조회 키 — auto(모드 따름) / paper / real_readonly(시세 조회 전용 실전키)
     "no_rebuy_same_day": True,          # 당일 동일 종목 재매수 금지
@@ -841,7 +844,7 @@ class KisApi:
             time.sleep(self.rate_limit - gap)
         self._last_call = time.monotonic()
 
-    def _http(self, method, path, headers=None, params=None, body=None, tr_id=None):
+    def _http(self, method, path, headers=None, params=None, body=None, tr_id=None, retry=True):
         if tr_id is not None:
             if self.mode == "real":
                 assert_real_tr(tr_id)
@@ -877,10 +880,10 @@ class KisApi:
             except ValueError:
                 parsed = None
             mc, _ = self._msg(parsed)
-            if mc == "EGW00201" and attempt < 2:
+            if mc == "EGW00201" and attempt < 2 and retry:
                 time.sleep(1.5)
                 continue
-            if mc == "EGW00123" and attempt < 2:
+            if mc == "EGW00123" and retry and attempt < 2:
                 # v2.0.4: 만료·폐기된 접근토큰 — 캐시를 즉시 버리고 새 토큰으로 한 번 더 시도
                 self.invalidate_token()
                 if tr_id is not None:
@@ -891,6 +894,14 @@ class KisApi:
                     except KisError:
                         pass
                 break
+            if mc == "EGW00123" and not retry:
+                # 주문 POST 는 맹목 재전송 금지 — 토큰만 새로 받아 두고 실패를 그대로 돌려준다
+                self.invalidate_token()
+                if tr_id is not None:
+                    try:
+                        self.issue_token(force=True)
+                    except KisError:
+                        pass
             break
         return status, parsed
 
@@ -1332,9 +1343,10 @@ class KisApi:
         }
         headers = self._headers(tr_id)
         headers["hashkey"] = self._hashkey(body)
+        # 주문 POST 는 EGW00201·EGW00123 에서도 자동 재전송하지 않는다 (중복 주문 방지)
         status, parsed = self._http(
             "POST", "/uapi/domestic-stock/v1/trading/order-cash",
-            headers=headers, body=body, tr_id=tr_id,
+            headers=headers, body=body, tr_id=tr_id, retry=False,
         )
         c, m = self._msg(parsed)
         ok = status == 200 and isinstance(parsed, dict) and str(parsed.get("rt_cd")) == "0"
@@ -1344,6 +1356,38 @@ class KisApi:
             "odno": str(out.get("ODNO") or ""), "tr_id": tr_id,
             "ord_orgno": str(out.get("KRX_FWDG_ORD_ORGNO") or ""),
         }
+
+    def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "") -> dict:
+        """주식주문 정정취소(취소) — 미체결 주문의 잔량을 취소한다.
+
+        모의(paper) VTTC0013U / 실전(real) TTTC0013U. 주문과 마찬가지로 자동 재전송하지 않는다.
+        """
+        if not odno:
+            raise ValueError("odno")
+        if self.mode == "real":
+            tr_id = TR_CANCEL_REAL
+            assert_real_tr(tr_id)
+        else:
+            tr_id = TR_CANCEL_PAPER
+            assert_paper_tr(tr_id)
+        body = {
+            "CANO": self.cano, "ACNT_PRDT_CD": self.prdt,
+            "KRX_FWDG_ORD_ORGNO": str(ord_orgno or ""),
+            "ORGN_ODNO": str(odno), "ORD_DVSN": "00", "RVSE_CNCL_DVSN_CD": "02",
+            "ORD_QTY": "0", "ORD_UNPR": "0", "QTY_ALL_ORD_YN": "Y",
+            "EXCG_ID_DVSN_CD": "KRX",
+        }
+        headers = self._headers(tr_id)
+        headers["hashkey"] = self._hashkey(body)
+        status, parsed = self._http(
+            "POST", "/uapi/domestic-stock/v1/trading/order-rvsecncl",
+            headers=headers, body=body, tr_id=tr_id, retry=False,
+        )
+        c, m = self._msg(parsed)
+        ok = status == 200 and isinstance(parsed, dict) and str(parsed.get("rt_cd")) == "0"
+        out = (parsed or {}).get("output") or {} if isinstance(parsed, dict) else {}
+        return {"ok": ok, "http": status, "msg_cd": c, "msg1": m,
+                "odno": str(out.get("ODNO") or ""), "tr_id": tr_id}
 
     # ---- 체결내역 · 주문가능금액 (실전 TTTC0081R / TTTC8908R, 모의 VTTC8001R / VTTC8908R) ----
     def daily_fills(self, start_date: str, end_date: str, code: str = "") -> list:
@@ -1436,7 +1480,7 @@ CREATE TABLE IF NOT EXISTS positions (
     code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL,
     opened_date TEXT, peak_close REAL, stop_px REAL,
     ladder_done TEXT, status TEXT, updated_at TEXT,
-    peak_price REAL, low_price REAL, add_count INTEGER);
+    peak_price REAL, low_price REAL, add_count INTEGER, origin TEXT);
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
     code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
@@ -1447,8 +1491,8 @@ CREATE TABLE IF NOT EXISTS fills (
     amount REAL, fee REAL, tax REAL, pnl REAL,
     reason TEXT, odno TEXT, mode TEXT);
 CREATE TABLE IF NOT EXISTS pending (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, code TEXT, side TEXT,
-    qty INTEGER, expect_price REAL, odno TEXT, note TEXT);
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, side TEXT,
+    qty INTEGER, expect_price REAL, odno TEXT, note TEXT, ord_orgno TEXT);
 """
 
 
@@ -1468,12 +1512,20 @@ class Store:
             cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(positions)")}
         except sqlite3.Error:
             return
-        for name, decl in (("peak_price", "REAL"), ("low_price", "REAL"), ("add_count", "INTEGER")):
+        for name, decl in (("peak_price", "REAL"), ("low_price", "REAL"),
+                           ("add_count", "INTEGER"), ("origin", "TEXT")):
             if name not in cols:
                 try:
                     self.conn.execute(f"ALTER TABLE positions ADD COLUMN {name} {decl}")
                 except sqlite3.Error:
                     pass
+        try:
+            pcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(pending)")}
+            for name, decl in (("trade_date", "TEXT"), ("ord_orgno", "TEXT")):
+                if name not in pcols:
+                    self.conn.execute(f"ALTER TABLE pending ADD COLUMN {name} {decl}")
+        except sqlite3.Error:
+            pass
 
     # meta
     def get_meta(self, key, default=None):
@@ -1536,18 +1588,19 @@ class Store:
         p.setdefault("peak_price", p.get("avg_price") or 0)
         p.setdefault("low_price", p.get("avg_price") or 0)
         p.setdefault("add_count", 0)
+        p.setdefault("origin", "entry")
         self.conn.execute(
             """INSERT INTO positions(code,name,qty,avg_price,opened_date,peak_close,stop_px,
-                                     ladder_done,status,updated_at,peak_price,low_price,add_count)
+                                     ladder_done,status,updated_at,peak_price,low_price,add_count,origin)
                VALUES(:code,:name,:qty,:avg_price,:opened_date,:peak_close,:stop_px,
-                      :ladder_done,:status,:updated_at,:peak_price,:low_price,:add_count)
+                      :ladder_done,:status,:updated_at,:peak_price,:low_price,:add_count,:origin)
                ON CONFLICT(code) DO UPDATE SET
                  name=excluded.name, qty=excluded.qty, avg_price=excluded.avg_price,
                  opened_date=excluded.opened_date, peak_close=excluded.peak_close,
                  stop_px=excluded.stop_px, ladder_done=excluded.ladder_done,
                  status=excluded.status, updated_at=excluded.updated_at,
                  peak_price=excluded.peak_price, low_price=excluded.low_price,
-                 add_count=excluded.add_count""", p)
+                 add_count=excluded.add_count, origin=excluded.origin""", p)
         self.conn.commit()
 
     # orders / fills / pending
@@ -1607,9 +1660,17 @@ class Store:
 
     def add_pending(self, **kw):
         kw.setdefault("ts", datetime.now().isoformat(timespec="seconds"))
+        kw.setdefault("trade_date", "")
+        kw.setdefault("ord_orgno", "")
         self.conn.execute(
-            "INSERT INTO pending(ts,code,side,qty,expect_price,odno,note) "
-            "VALUES(:ts,:code,:side,:qty,:expect_price,:odno,:note)", kw)
+            "INSERT INTO pending(ts,trade_date,code,side,qty,expect_price,odno,note,ord_orgno) "
+            "VALUES(:ts,:trade_date,:code,:side,:qty,:expect_price,:odno,:note,:ord_orgno)", kw)
+        self.conn.commit()
+
+    def set_order_status(self, odno, status):
+        if not odno:
+            return
+        self.conn.execute("UPDATE orders SET status=? WHERE odno=?", (status, odno))
         self.conn.commit()
 
     def clear_pending(self, code=None, side=None):
@@ -1619,6 +1680,12 @@ class Store:
             self.conn.execute("DELETE FROM pending WHERE code=?", (code,))
         else:
             self.conn.execute("DELETE FROM pending")
+        self.conn.commit()
+
+    def clear_pending_odno(self, odno):
+        if not odno:
+            return
+        self.conn.execute("DELETE FROM pending WHERE odno=?", (str(odno),))
         self.conn.commit()
 
 
@@ -1838,6 +1905,8 @@ class Bot:
         self._tick_wake = threading.Event()
         self._ws_px = {}
         self._ws_log_at = {}
+        self._ws_last_wake = 0.0
+        self._last_cycle_at = 0.0
         self.ws_feed = None
         self.ws_state = {"connected": False, "ticks": 0, "error": ""}
         raw_doc = load_watchlist_raw(args.watchlist)
@@ -1895,11 +1964,23 @@ class Bot:
             codes = [s["code"] for s in self.watch][:getattr(ws_client, "MAX_SUBSCRIBE", 40)]
             tr = getattr(ws_client, "TR_DOMESTIC", "H0STCNT0")
             feed = ws_client.RealtimeFeed(paper=(self.mode != "REAL"), on_tick=self._on_ws_tick)
-            feed.start(approval, codes, tr_id=tr)
+            st = feed.start(approval, codes, tr_id=tr) or {}
+            if not st.get("connected"):
+                err = str(st.get("last_error") or "연결 실패")
+                try:
+                    feed.stop()
+                except Exception:
+                    pass
+                self.ws_state["connected"] = False
+                self.ws_state["error"] = err[:120]
+                self.log(f"웹소켓 미연결 — REST 폴링 폴백: {err[:100]}")
+                return
             self.ws_feed = feed
             self.ws_state["connected"] = True
+            self.ws_state["error"] = ""
             self.log(f"실시간 웹소켓 연결 — {len(codes)}종목 체결 틱으로 즉시 깨움 ({tr})")
         except Exception as e:
+            self.ws_state["connected"] = False
             self.ws_state["error"] = str(e)[:120]
             self.log(f"웹소켓 미연결 — REST 폴링 폴백: {str(e)[:100]}")
 
@@ -1911,8 +1992,20 @@ class Bot:
                 out += [float(p.get("avg_price") or 0), float(p.get("stop_px") or 0)]
         return [x for x in out if x > 0]
 
+    def _ws_stop_breached(self, code, px):
+        for p in (self.store.positions("OPEN") or []):
+            if p["code"] == code:
+                stop = float(p.get("stop_px") or 0)
+                if stop > 0 and px <= stop:
+                    return True
+        return False
+
     def _on_ws_tick(self, tick):
-        """웹소켓 체결 틱: ±0.5% 급변 · 목표가 ±1% 근접 · 5초 경과 시 즉시 cycle 깨움 + 실시간 로그."""
+        """웹소켓 체결 틱: 유의미한 변화(±0.5% 급변 · 손절선 이탈 · 목표가 근접 새 진입)에만 cycle 깨움.
+
+        정상 틱마다 깨우면 30초 폴링 대기가 무력화된다 — 기준은 같은 종목의 직전 틱이 아니라
+        마지막 wake/cycle 이후 쿨다운으로 두고, 시간 경과만으로는 깨우지 않는다.
+        """
         try:
             code = str((tick or {}).get("code") or "").upper()
             px = float((tick or {}).get("price") or 0)
@@ -1922,21 +2015,34 @@ class Bot:
             prev = self._ws_px.get(code)
             self._ws_px[code] = (now, dict(tick))
             self.ws_state["ticks"] = int(self.ws_state.get("ticks") or 0) + 1
-            wake = prev is None
-            if prev is not None:
+            try:
+                poll = max(5.0, float(self.cfg.get("poll_seconds") or 30))
+            except (TypeError, ValueError):
+                poll = 30.0
+            wake_gap = max(2.0, min(10.0, poll / 3.0))
+            quiet_since = max(float(getattr(self, "_ws_last_wake", 0.0) or 0.0),
+                              float(getattr(self, "_last_cycle_at", 0.0) or 0.0))
+            can_wake = quiet_since <= 0 or (now - quiet_since) >= wake_gap
+            targets = self._wake_targets(code)
+            near_now = any(abs(px / t - 1) <= 0.01 for t in targets)
+            wake = False
+            if prev is None:
+                wake = can_wake                                   # 첫 틱 — 최근 cycle/wake 직후가 아니면 한 번
+            else:
                 ppx = float(prev[1].get("price") or 0)
                 if ppx > 0 and abs(px / ppx - 1) >= 0.005:
                     wake = True                                   # ±0.5% 이상 변동
-                for tgt in self._wake_targets(code):
-                    if abs(px / tgt - 1) <= 0.01:
-                        wake = True                               # 목표가 ±1% 근접
-                if now - prev[0] >= 5.0:
-                    wake = True                                   # 5초 경과
+                if self._ws_stop_breached(code, px) and can_wake:
+                    wake = True                                   # 손절선 이탈
+                prev_near = ppx > 0 and any(abs(ppx / t - 1) <= 0.01 for t in targets)
+                if near_now and not prev_near and can_wake:
+                    wake = True                                   # 목표가 ±1% 근접에 새로 진입(쿨다운 내 반복 깨움 방지)
             if now - self._ws_log_at.get(code, 0) >= 10.0:
                 self._ws_log_at[code] = now
                 chg = float(tick.get("change_pct") or 0)
                 self.log(f"  · [실시간] {code} {px:,.0f}원 ({chg:+.2f}%) 체결")
             if wake:
+                self._ws_last_wake = now
                 self._tick_wake.set()
         except Exception:
             pass
@@ -2014,6 +2120,65 @@ class Bot:
             return []
         return [b for b in rows if str(b.get("date") or "") < td]
 
+    def _with_today_bar(self, bars, td, q):
+        """일봉 목록 끝에 당일 진행 중인 봉을 현재가로 반영한다.
+
+        실제 시세(시·고·저 포함)가 올 때만 합성한다 — 테스트처럼 현재가만 넘어오는
+        최소 시세에서는 기존 일봉 평가를 그대로 둔다.
+        """
+        out = [dict(b) for b in (bars or []) if isinstance(b, dict)]
+        if not out or not isinstance(q, dict):
+            return out
+        px = float(q.get("price") or 0)
+        if px <= 0:
+            return out
+        last_d = str(out[-1].get("date") or "")
+        if last_d == td:
+            b = out[-1]
+            o = float(b.get("o") or px)
+            h = max(float(b.get("h") or px), px)
+            l = float(b.get("l") or px)
+            l = min(l, px) if l > 0 else px
+            b.update({"o": o, "h": h, "l": l, "c": px})
+            v = float(q.get("volume") or 0)
+            if v > 0:
+                b["v"] = v
+            return out
+        if last_d and last_d > td:
+            return out
+        if not any(q.get(k) for k in ("open", "high", "low")):
+            return out
+        o = float(q.get("open") or px)
+        h = max(float(q.get("high") or px), px)
+        l = float(q.get("low") or px)
+        l = min(l, px) if l > 0 else px
+        out.append({"date": td, "o": o, "h": h, "l": l, "c": px,
+                    "v": float(q.get("volume") or 0)})
+        return out
+
+    def _sell_eval_pos(self, p, bars, td="", cur_px=0.0):
+        """매도 조건식(rule_engine)에 넘길 보유 정보 — 평단·고점·저점·진입 봉 인덱스."""
+        avg = float(p.get("avg_price") or 0)
+        entry = float(p.get("entry_px") or avg or 0)
+        tried = [x for x in (avg, float(p.get("peak_price") or 0), float(cur_px or 0)) if x > 0]
+        lows = [x for x in (avg, float(p.get("low_price") or 0), float(cur_px or 0)) if x > 0]
+        peak = max(tried) if tried else 0.0
+        low = min(lows) if lows else 0.0
+        i = max(0, len(bars) - 1)
+        opened = str(p.get("opened_date") or "")
+        entry_idx = None
+        if opened and len(opened) == 8:
+            for j, b in enumerate(bars):
+                d = str((b or {}).get("date") or "")
+                if len(d) >= 8 and d[:8] >= opened:
+                    entry_idx = j
+                    break
+        if entry_idx is None:
+            entry_idx = i if (not opened or opened == td) else 0
+        entry_idx = max(0, min(int(entry_idx), i))
+        return {"avg_price": avg, "qty": int(p.get("qty") or 0), "entry_px": entry,
+                "peak": peak, "low": low, "entry_idx": entry_idx}
+
     def eval_strategy_signals(self, prices: dict):
         """켜진(ON) 전략 + 조건식(rule_engine.eval_rows)을 일봉에 평가해 매수·매도 신호를 만든다."""
         out = {"buy": [], "sell": []}
@@ -2029,7 +2194,8 @@ class Bot:
 
         def bars_of(code):
             if code not in bar_cache:
-                bar_cache[code] = self._daily_bars_for(code, td)
+                bars = list(self._daily_bars_for(code, td) or [])
+                bar_cache[code] = self._with_today_bar(bars, td, prices.get(code) or {})
             return bar_cache[code]
 
         if buy_strats and buy_rows:
@@ -2039,7 +2205,9 @@ class Bot:
                     continue
                 try:
                     s = rule_engine.Series(bars)
-                    res = rule_engine.eval_rows(buy_rows, s, len(bars) - 1, pos=None, expr=buy_expr)
+                    mtf = rule_engine.MtfContext(s, {"1d": bars}, base_tf="1d")
+                    res = rule_engine.eval_rows(buy_rows, s, len(bars) - 1, pos=None,
+                                                expr=buy_expr, mtf=mtf)
                 except Exception:
                     continue
                 if res.get("ok"):
@@ -2057,10 +2225,13 @@ class Bot:
                 bars = bars_of(code)
                 if len(bars) < 5:
                     continue
-                pos = {"avg_price": float(p.get("avg_price") or 0), "qty": int(p.get("qty") or 0)}
+                q = prices.get(code) or {}
+                pos = self._sell_eval_pos(p, bars, td=td, cur_px=float(q.get("price") or 0))
                 try:
                     s = rule_engine.Series(bars)
-                    res = rule_engine.eval_rows(sell_rows, s, len(bars) - 1, pos=pos, expr=sell_expr)
+                    mtf = rule_engine.MtfContext(s, {"1d": bars}, base_tf="1d")
+                    res = rule_engine.eval_rows(sell_rows, s, len(bars) - 1, pos=pos,
+                                                expr=sell_expr, mtf=mtf)
                 except Exception:
                     continue
                 if res.get("ok"):
@@ -2093,6 +2264,9 @@ class Bot:
                 break
             code = sg["code"]
             if code in open_pos or any(x["code"] == code for x in pending_buys):
+                continue
+            if self.store.get_meta(f"rule_entry_attempt:{td}:{code}"):
+                self.log(f"  … {code} 오늘 이미 전략매수 주문을 시도한 종목 — 중복 주문을 막습니다")
                 continue
             if per_sym > 0 and self.store.bought_today_count(td, code) >= per_sym:
                 continue
@@ -2145,6 +2319,9 @@ class Bot:
                     slots -= 1
             else:
                 dvsn = "01" if order_type == "market" else "00"
+                # 첫 주문을 시도하기 전에 당일 시도 표시 — 실패·예외·응답 유실 뒤에도 같은 신호로 재주문하지 않는다
+                self.store.set_meta(f"rule_entry_attempt:{td}:{code}",
+                                    self.now_fn().isoformat(timespec="seconds"))
                 sent_qty, last_odno = 0, ""
                 for px, qy in steps:
                     try:
@@ -2160,8 +2337,10 @@ class Bot:
                     self.store.add_order(trade_date=td, code=code, name=name, side="buy", qty=qy,
                                          price=px, ord_dvsn=dvsn, tr_id=resp["tr_id"],
                                          odno=resp["odno"], status="SENT", note=reason)
-                    self.store.add_pending(code=code, side="buy", qty=qy, expect_price=px,
-                                           odno=resp["odno"], note=reason)
+                    self.store.add_pending(code=code, trade_date=td, side="buy", qty=qy,
+                                           expect_price=px, odno=resp["odno"], note=reason,
+                                           ord_orgno=resp.get("ord_orgno", ""),
+                                           ts=self.now_fn().isoformat(timespec="seconds"))
                     self.journal.row("ORDER", trade_date=td, code=code, name=name, side="매수",
                                      qty=qy, price=px, status="주문접수", odno=resp["odno"], note=reason)
                 if sent_qty:
@@ -2601,8 +2780,10 @@ class Bot:
                     self.store.add_order(trade_date=td, code=r["code"], name=r["name"], side="buy",
                                          qty=qy, price=px, ord_dvsn=dvsn, tr_id=resp["tr_id"],
                                          odno=resp["odno"], status="SENT", note=note_txt)
-                    self.store.add_pending(code=r["code"], side="buy", qty=qy,
-                                           expect_price=px, odno=resp["odno"], note=note_txt)
+                    self.store.add_pending(code=r["code"], trade_date=td, side="buy", qty=qy,
+                                           expect_price=px, odno=resp["odno"], note=note_txt,
+                                           ord_orgno=resp.get("ord_orgno", ""),
+                                           ts=self.now_fn().isoformat(timespec="seconds"))
                     self.journal.row("ORDER", trade_date=td, code=r["code"], name=r["name"],
                                      side="매수", qty=qy, price=px, status="주문접수",
                                      odno=resp["odno"],
@@ -2657,19 +2838,23 @@ class Bot:
                             price=price, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
                             reason=reason, odno=odno, mode=self.mode)
         pos = self.store.get_position(code) or {}
-        cur_qty = int(pos.get("qty") or 0)
-        cur_avg = float(pos.get("avg_price") or 0)
+        pos_open = pos.get("status") == "OPEN"
+        cur_qty = int(pos.get("qty") or 0) if pos_open else 0
+        cur_avg = float(pos.get("avg_price") or 0) if pos_open else 0
         new_qty = cur_qty + qty
         new_avg = (cur_avg * cur_qty + price * qty) / new_qty if new_qty else price
+        opened = (pos.get("opened_date") if pos_open else "") or td
+        origin = (pos.get("origin") if pos_open else "") or "entry"
         self.store.save_position({
             "code": code, "name": name or pos.get("name", ""), "qty": new_qty,
-            "avg_price": round(new_avg, 4), "opened_date": pos.get("opened_date") or td,
-            "peak_close": max(float(pos.get("peak_close") or 0), new_avg),
+            "avg_price": round(new_avg, 4), "opened_date": opened,
+            "peak_close": max(float(pos.get("peak_close") or 0) if pos_open else 0, new_avg),
             "stop_px": floor_tick(new_avg * (1 + float(self.cfg["stop_loss_pct"]) / 100.0)),
-            "ladder_done": pos.get("ladder_done") or "[]", "status": "OPEN",
-            "peak_price": max(float(pos.get("peak_price") or 0), price),
+            "ladder_done": (pos.get("ladder_done") if pos_open else "") or "[]", "status": "OPEN",
+            "peak_price": max(float(pos.get("peak_price") or 0) if pos_open else 0, price),
             "low_price": min(float(pos.get("low_price") or 0) or price, price),
             "add_count": int(pos.get("add_count") or 0) + (1 if is_add else 0),
+            "origin": origin,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         })
         self.journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=qty,
@@ -2721,8 +2906,10 @@ class Bot:
         self.store.add_order(trade_date=td, code=code, name=name, side="sell", qty=qty,
                              price=price, ord_dvsn="01", tr_id=resp["tr_id"],
                              odno=resp["odno"], status="SENT", note=reason)
-        self.store.add_pending(code=code, side="sell", qty=qty, expect_price=price,
-                               odno=resp["odno"], note=reason)
+        self.store.add_pending(code=code, trade_date=td, side="sell", qty=qty, expect_price=price,
+                               odno=resp["odno"], note=reason,
+                               ord_orgno=resp.get("ord_orgno", ""),
+                               ts=self.now_fn().isoformat(timespec="seconds"))
         self.journal.row("ORDER", trade_date=td, code=code, name=name, side="매도", qty=qty,
                          price=price, status="주문접수", odno=resp["odno"],
                          note=f"{reason} · 시장가")
@@ -2746,7 +2933,7 @@ class Bot:
                 self.store.save_position(p)
 
     def try_add_buys(self, prices: dict):
-        """평단 대비 -N% 추가매수 (설정에서 켴 때만 동작)."""
+        """평단 대비 -N% 추가매수 (설정에서 켤 때만 동작)."""
         drop = float(self.cfg.get("add_buy_drop_pct") or 0)
         max_add = int(self.cfg.get("add_buy_max") or 0)
         if drop <= 0 or max_add <= 0 or not bool(self.cfg.get("strategy_enabled", True)):
@@ -2756,10 +2943,22 @@ class Bot:
            now_t > parse_hhmm(self.cfg["session"]["entry_cutoff"]):
             return
         td = self.td()
+        # 킬스위치·일일 손실 한도·일일 최대 매수·연속 손실 한도는 추가매수에도 똑같이 적용한다
+        if self._entry_blocked_by_limits(td):
+            return
+        pending_all = self.store.pending() if self.live_trading else []
         for p in self.open_positions():
-            if int(p.get("add_count") or 0) >= max_add:
+            add_n = int(p.get("add_count") or 0)
+            if add_n >= max_add:
                 continue
-            q = prices.get(p["code"]) or {}
+            code = p["code"]
+            if any(x["code"] == code for x in pending_all):
+                self.log(f"  … {code} 미체결 주문이 있어 추가매수를 건너뜁니다")
+                continue
+            if self.store.get_meta(f"add_buy_attempt:{td}:{code}:{add_n + 1}"):
+                self.log(f"  … {code} 오늘 이 회차 추가매수 주문을 이미 시도했습니다 — 중복 주문을 막습니다")
+                continue
+            q = prices.get(code) or {}
             px = int(q.get("price") or 0)
             avg = float(p.get("avg_price") or 0)
             if px <= 0 or avg <= 0:
@@ -2768,36 +2967,41 @@ class Bot:
                 continue
             hard, soft = entry_block_reason(q, self.cfg)
             if hard:
-                self.log(f"  ⊘ 추가매수 제외 {p['code']} {p['name']}: {hard}")
+                self.log(f"  ⊘ 추가매수 제외 {code} {p['name']}: {hard}")
                 continue
             cash = int(self.api.balance()["cash"]) if self.live_trading else self.virtual_cash()
             budget = min(int(self.cfg["budget_per_entry"]), max(0, int(cash * 0.98)))
             qty = int(budget // max(1, px))
             if qty < 1:
                 continue
-            reason = f"추가매수(평단 -{drop:.1f}% · {int(p.get('add_count') or 0) + 1}/{max_add}회)"
+            reason = f"추가매수(평단 -{drop:.1f}% · {add_n + 1}/{max_add}회)"
             if self.mode == "DRY":
-                self.fill_buy(p["code"], p["name"], qty, px, reason + " 시뮬레이션",
+                self.fill_buy(code, p["name"], qty, px, reason + " 시뮬레이션",
                               odno="SIM", is_add=True)
             else:
+                self.store.set_meta(f"add_buy_attempt:{td}:{code}:{add_n + 1}",
+                                    self.now_fn().isoformat(timespec="seconds"))
                 try:
-                    resp = self.api.order_cash("buy", p["code"], qty, px, "01")
+                    resp = self.api.order_cash("buy", code, qty, px, "01")
                 except KisError as e:
-                    self.log(f"  ! {p['code']} 추가매수 주문 실패: {e}")
+                    self.log(f"  ! {code} 추가매수 주문 실패: {e}")
                     continue
                 if not resp["ok"]:
-                    self.log(f"  ! {p['code']} 추가매수 거절: {resp['msg_cd']} {resp['msg1']}")
+                    self.log(f"  ! {code} 추가매수 거절: {resp['msg_cd']} {resp['msg1']}")
                     continue
-                self.store.add_order(trade_date=td, code=p["code"], name=p["name"], side="buy",
+                self.store.add_order(trade_date=td, code=code, name=p["name"], side="buy",
                                      qty=qty, price=px, ord_dvsn="01", tr_id=resp["tr_id"],
                                      odno=resp["odno"], status="SENT", note=reason)
-                self.store.add_pending(code=p["code"], side="buy", qty=qty, expect_price=px,
-                                       odno=resp["odno"], note=reason)
-                cur = self.store.get_position(p["code"])
+                self.store.add_pending(code=code, trade_date=td, side="buy", qty=qty,
+                                       expect_price=px, odno=resp["odno"], note=reason,
+                                       ord_orgno=resp.get("ord_orgno", ""),
+                                       ts=self.now_fn().isoformat(timespec="seconds"))
+                cur = self.store.get_position(code)
                 if cur:
                     cur["add_count"] = int(cur.get("add_count") or 0) + 1
                     self.store.save_position(cur)
-                self.log(f"  → 추가매수주문 {p['code']} {qty}주 시장가 ({reason}, {resp['odno']})")
+                pending_all.append({"code": code, "side": "buy"})
+                self.log(f"  → 추가매수주문 {code} {qty}주 시장가 ({reason}, {resp['odno']})")
 
     def check_stops(self, prices: dict):
         for p in self.open_positions():
@@ -2926,28 +3130,41 @@ class Bot:
             pos = self.store.get_position(code)
             if not pos or pos["status"] != "OPEN":
                 avg = h["avg_price"] or h["price"]
-                self.store.save_position({
-                    "code": code, "name": h["name"], "qty": h["qty"], "avg_price": avg,
-                    "opened_date": td, "peak_close": max(avg, h["price"]),
-                    "stop_px": floor_tick(avg * (1 + float(self.cfg["stop_loss_pct"]) / 100.0)),
-                    "ladder_done": "[]", "status": "OPEN",
-                    "updated_at": datetime.now().isoformat(timespec="seconds")})
                 pend = [x for x in self.store.pending() if x["code"] == code and x["side"] == "buy"]
-                reason = "진입(모의주문 체결)"
+                odno = str(pend[0].get("odno") or "") if pend else ""
                 if pend:
-                    reason = f"진입(모의주문 {pend[0]['odno']})"
+                    # 우리가 낸 주문이 체결된 신규 진입
+                    opened_date = td
+                    origin = "strategy"
+                    reason = f"진입({'실전주문' if self.mode == 'REAL' else '모의주문'} {odno})"
                     self.store.clear_pending(code, "buy")
                     self.store.set_plan_status(td, code, "BOUGHT")
-                self.store.add_fill(trade_date=td, code=code, name=h["name"], side="buy",
-                                    qty=h["qty"], price=avg, amount=h["qty"] * avg,
-                                    fee=round(h["qty"] * avg * BUY_FEE, 2), tax=0.0, pnl=0.0,
-                                    reason=reason, odno=(pend[0]["odno"] if pend else ""),
-                                    mode="LIVE")
-                self.journal.row("FILL", trade_date=td, code=code, name=h["name"], side="매수",
-                                 qty=h["qty"], price=round(avg), amount=round(h["qty"] * avg),
-                                 status="체결", odno=(pend[0]["odno"] if pend else ""),
-                                 reason=reason)
-                self.log(f"  ✔ 매수체결(잔고확인) {code} {h['name']} {h['qty']}주 @ {comma(avg)}원")
+                else:
+                    # 기존·수동 보유 — 오늘 신규 진입(fill·bought_today_count)으로 둔갑시키지 않는다
+                    opened_date = ""
+                    origin = "external"
+                    reason = "기존 보유 동기화(외부)"
+                self.store.save_position({
+                    "code": code, "name": h["name"], "qty": h["qty"], "avg_price": avg,
+                    "opened_date": opened_date, "peak_close": max(avg, h["price"]),
+                    "stop_px": floor_tick(avg * (1 + float(self.cfg["stop_loss_pct"]) / 100.0)),
+                    "ladder_done": "[]", "status": "OPEN", "origin": origin,
+                    "peak_price": max(avg, h["price"]),
+                    "low_price": min(avg, h["price"]) if h["price"] else avg,
+                    "add_count": 0,
+                    "updated_at": datetime.now().isoformat(timespec="seconds")})
+                if pend:
+                    self.store.add_fill(trade_date=td, code=code, name=h["name"], side="buy",
+                                        qty=h["qty"], price=avg, amount=h["qty"] * avg,
+                                        fee=round(h["qty"] * avg * BUY_FEE, 2), tax=0.0, pnl=0.0,
+                                        reason=reason, odno=odno, mode=self.mode)
+                    self.journal.row("FILL", trade_date=td, code=code, name=h["name"], side="매수",
+                                     qty=h["qty"], price=round(avg), amount=round(h["qty"] * avg),
+                                     status="체결", odno=odno, reason=reason)
+                    self.log(f"  ✔ 매수체결(잔고확인) {code} {h['name']} {h['qty']}주 @ {comma(avg)}원")
+                else:
+                    self.log(f"  · 기존 보유 동기화(외부) {code} {h['name']} {h['qty']}주 @ {comma(avg)}원"
+                             f" — 오늘 신규 진입 아님(opened_date 미상·당일 매수 횟수 제외)")
             else:
                 if pos["qty"] != h["qty"]:
                     delta = int(pos["qty"]) - int(h["qty"])
@@ -2964,7 +3181,7 @@ class Bot:
                                             fee=round(fee, 2), tax=round(tax, 2),
                                             pnl=round((price - avg0) * delta - fee - tax, 2),
                                             reason=(pend[0]["note"] if pend else "부분 청산"),
-                                            odno=(pend[0]["odno"] if pend else ""), mode="LIVE")
+                                            odno=(pend[0]["odno"] if pend else ""), mode=self.mode)
                         self.journal.row("FILL", trade_date=td, code=code, name=h["name"],
                                          side="매도", qty=delta, price=round(price),
                                          amount=round(delta * price), status="체결",
@@ -2990,7 +3207,7 @@ class Bot:
                                         pnl=round((price - float(p["avg_price"])) * qty
                                                   - qty * price * (SELL_FEE + SELL_TAX), 2),
                                         reason=(pend[0]["note"] if pend else "청산"),
-                                        odno=(pend[0]["odno"] if pend else ""), mode="LIVE")
+                                        odno=(pend[0]["odno"] if pend else ""), mode=self.mode)
                     self.journal.row("FILL", trade_date=td, code=p["code"], name=p["name"],
                                      side="매도", qty=qty, price=round(price),
                                      amount=round(qty * price), status="체결",
@@ -2998,6 +3215,98 @@ class Bot:
                                      reason=(pend[0]["note"] if pend else "청산"))
                 p.update(qty=0, status="CLOSED", updated_at=datetime.now().isoformat(timespec="seconds"))
                 self.store.save_position(p)
+
+    def _fill_seen_for_odno(self, code, odno):
+        """오늘 체결내역(또는 로컬 fills)에서 주문번호의 체결 수량 합계를 확인한다."""
+        if not odno:
+            return 0
+        total = 0
+        td = self.td()
+        try:
+            for f in (self.store.fills(td) or []):
+                if str(f.get("odno") or "") == str(odno) and int(f.get("qty") or 0) > 0:
+                    total += int(f.get("qty") or 0)
+        except Exception:
+            pass
+        if total > 0:
+            return total
+        if self.api is not None:
+            try:
+                for r in (self.api.daily_fills(td, td, code) or []):
+                    if str(r.get("odno") or "") == str(odno) and int(r.get("qty") or 0) > 0:
+                        total += int(r.get("qty") or 0)
+            except Exception:
+                pass
+        return total
+
+    def expire_pending(self, force=False):
+        """장기 미체결 매수 주문을 자동 취소·만료 정리해 pending 고착과 슬롯·예수금 잠식을 막는다.
+
+        통일 정책:
+        1) 전일(trade_date != today) 잔류 pending 은 즉시 만료 정리한다.
+        2) 당일 장중 30분(pending_timeout_minutes) 타임아웃에서는 부분체결 주문(체결수량 > 0)을 제외한다.
+        3) 15:20 마감(force=True) 시에는 남은 미체결을 강제 취소하며, 취소 거절 시 pending 을 유지해 다음 주기에 재시도한다.
+        """
+        rows = [x for x in self.store.pending() if x.get("side") == "buy"]
+        if not rows:
+            return
+        try:
+            timeout_min = float(self.cfg.get("pending_timeout_minutes", 30) or 0)
+        except (TypeError, ValueError):
+            timeout_min = 30.0
+        now = self.now_fn()
+        td = self.td()
+        for x in rows:
+            code, side = str(x.get("code") or ""), str(x.get("side") or "buy")
+            odno = str(x.get("odno") or "")
+            qty = int(x.get("qty") or 0)
+            row_td = str(x.get("trade_date") or "")
+            if row_td and row_td != td:
+                if odno:
+                    self.store.clear_pending_odno(odno)
+                    self.store.set_order_status(odno, "EXPIRED")
+                else:
+                    self.store.clear_pending(code, side)
+                self.log(f"  · 전일 미체결 만료 정리 {code} {qty}주 (주문일 {row_td}, 주문번호 {odno or '없음'})")
+                continue
+            ts_txt = str(x.get("ts") or "")
+            try:
+                ts = datetime.fromisoformat(ts_txt)
+            except ValueError:
+                ts = None
+            age_min = (now - ts).total_seconds() / 60.0 if ts else 1e9
+            if not force and (timeout_min <= 0 or age_min < timeout_min):
+                continue
+            if not force and odno and self._fill_seen_for_odno(code, odno) > 0:
+                self.log(f"  · 부분체결 주문은 30분 타임아웃에서 제외 {code} (주문번호 {odno})")
+                continue
+            why = "장 마감 정리" if force else f"미체결 {int(age_min)}분 경과"
+            if not odno or not self.live_trading or self.api is None:
+                self.store.clear_pending(code, side)
+                self.log(f"  · 미체결 주문 만료 정리 {code} {qty}주 ({why}, 주문번호 {odno or '없음'})")
+                continue
+            try:
+                resp = self.api.cancel_order(code, odno, qty, str(x.get("ord_orgno") or ""))
+            except KisError as e:
+                self.log(f"  ! {code} 미체결 취소 실패 — 다음 주기에 다시 시도합니다: {e}")
+                continue
+            except Exception as e:
+                self.log(f"  ! {code} 미체결 취소 오류: {type(e).__name__}: {e}")
+                continue
+            if resp.get("ok"):
+                self.store.clear_pending_odno(odno)
+                self.store.set_order_status(odno, "CANCELED")
+                self.store.set_plan_status(td, code, "CANCELED")
+                self.log(f"  · 미체결 주문 취소 {code} {qty}주 ({why}, 주문번호 {odno})")
+            else:
+                filled_qty = self._fill_seen_for_odno(code, odno)
+                if filled_qty >= qty and qty > 0:
+                    self.store.clear_pending_odno(odno)
+                    self.store.set_order_status(odno, "FILLED")
+                    self.log(f"  · 미체결 취소 대상이 이미 전량 체결됨 — pending 정리 {code} ({odno})")
+                else:
+                    self.log(f"  ! {code} 미체결 취소 거절: {resp.get('msg_cd')} {resp.get('msg1')} "
+                             f"(주문번호 {odno}, 다음 주기 재시도)")
 
     # ---- 오늘 요약 -----------------------------------------------------
     def write_reports(self, daily_row=False):
@@ -3072,6 +3381,7 @@ class Bot:
     # ---- 한 바퀴 --------------------------------------------------------
     def cycle(self):
         td = self.td()
+        self._last_cycle_at = time.time()
         self.ensure_plan()
         codes = set()
         for r in self.store.plan_rows(td, only_qualified=True):
@@ -3080,6 +3390,9 @@ class Bot:
         for p in self.open_positions():
             codes.add(p["code"])
         if not codes:
+            if self.live_trading:
+                self.sync_live()
+                self.expire_pending()
             self.write_reports()
             return
 
@@ -3095,9 +3408,9 @@ class Bot:
             except KisError as e:
                 self.log(f"  ! {code} 현재가 실패: {e}")
         self._last_prices.update(prices)
+        self.update_extremes(prices)
         sig = self.eval_strategy_signals(prices)   # ON 전략 × 조건식(rule_engine) 평가
 
-        self.update_extremes(prices)
         self.check_stops(prices)
         self.try_entries(prices)
         self.try_rule_entries(prices, sig.get("buy") or [])
@@ -3108,12 +3421,14 @@ class Bot:
             # 옵션: 래더·트레일링을 장중에도 판정 (백테스트의 S1T 근사 — 권장하지 않음)
             self.close_evaluation(prices)
         self.sync_live()
+        self.expire_pending()
 
         now_t = self.now_fn().time()
         if now_t >= parse_hhmm(self.cfg["session"]["close_eval"]) and not self._close_eval_done:
             self.log("종가 판정(래더·트레일링) 실행")
             self.close_evaluation(prices)
             self.sync_live()
+            self.expire_pending(force=True)
             self._close_eval_done = True
             self.write_reports()
         self.write_reports()

@@ -36,6 +36,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -44,6 +45,10 @@ REPO = "hiraduke/otaku-trader"
 BRANCH = "main"
 DEFAULT_API = f"https://api.github.com/repos/{REPO}/commits/{BRANCH}"
 DEFAULT_ZIP = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
+# 업데이트 주소 허용 범위 — 공식 GitHub(https) 또는 자동 테스트용 로컬 모의서버만 허용
+OFFICIAL_UPDATE_HOSTS = frozenset({"github.com", "api.github.com", "codeload.github.com",
+                                   "objects.githubusercontent.com", "raw.githubusercontent.com"})
+LOOPBACK_UPDATE_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 USER_AGENT = "OTAKU-TRADER-Updater"
 MARKER = ".update_sha"
 DASH = "web_dashboard.py"
@@ -253,8 +258,24 @@ def _local_get(url, timeout=2.0):
     return _request(url, None, timeout, opener=_NO_PROXY)
 
 
+def validate_update_url(url):
+    """업데이트 주소가 공식 GitHub(https) 또는 로컬 모의서버인지 검사한다."""
+    try:
+        p = urllib.parse.urlparse(str(url or ""))
+    except Exception as e:
+        raise UpdateError(f"업데이트 주소 형식이 올바르지 않습니다 ({type(e).__name__})") from e
+    host = (p.hostname or "").lower()
+    if p.scheme == "https" and host in OFFICIAL_UPDATE_HOSTS:
+        return url
+    if p.scheme in ("http", "https") and host in LOOPBACK_UPDATE_HOSTS:
+        return url
+    raise UpdateError(
+        f"허용되지 않은 업데이트 주소입니다 ({p.scheme or '?'}://{host or '?'}"
+        + (f":{p.port}" if p.port else "") + ")")
+
+
 def fetch_remote_sha(api_url=None, timeout=4):
-    url = api_url or os.environ.get("OTAKU_UPDATE_API") or DEFAULT_API
+    url = validate_update_url(api_url or os.environ.get("OTAKU_UPDATE_API") or DEFAULT_API)
     try:
         st, body = _request(url, {"Accept": "application/vnd.github.sha"}, timeout)
     except urllib.error.HTTPError as e:
@@ -268,7 +289,7 @@ def fetch_remote_sha(api_url=None, timeout=4):
 
 
 def download_zip(zip_url=None, timeout=30):
-    url = zip_url or os.environ.get("OTAKU_UPDATE_ZIP") or DEFAULT_ZIP
+    url = validate_update_url(zip_url or os.environ.get("OTAKU_UPDATE_ZIP") or DEFAULT_ZIP)
     try:
         st, body = _request(url, None, timeout)
     except urllib.error.HTTPError as e:
@@ -536,6 +557,63 @@ def load_dist_manifest(src_root):
     except (OSError, ValueError):
         return None
     return None
+
+
+def verify_dist_manifest(src_root):
+    """ZIP 안 `dist_manifest.json` 의 파일별 SHA-256 을 검증한다.
+
+    반환: (state, detail, allowed)
+      state = "ok"     파일별 SHA-256 이 모두 일치 → allowed 경로 집합
+      state = "legacy" 해시 목록 없는 구형 매니페스트/매니페스트 없음 → allowed(또는 None)
+      state = "fail"   무결성 손상·변조·안전하지 않은 경로 → 반드시 반영 중단
+    """
+    p = os.path.join(src_root, *DIST_MANIFEST_REL.split("/"))
+    if not os.path.isfile(p):
+        return "legacy", "배포 매니페스트 없음(구형 ZIP) — 파일 목록 검증 없음", None
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        return "fail", f"배포 매니페스트를 읽지 못했습니다 ({type(e).__name__})", None
+    if not isinstance(d, dict):
+        return "fail", "배포 매니페스트 형식이 올바르지 않습니다", None
+    files = d.get("files")
+    if not isinstance(files, list) or not files or not all(isinstance(x, str) and x.strip() for x in files):
+        return "fail", "배포 매니페스트의 files 목록이 올바르지 않습니다", None
+    allowed = set()
+    for x in files:
+        rel = _norm_rel(x)
+        parts = PurePosixPath(rel).parts
+        if not rel or rel.startswith("/") or ".." in parts:
+            return "fail", f"배포 매니페스트에 안전하지 않은 경로가 있습니다 ({str(x)[:60]})", None
+        allowed.add(rel)
+    hashes = d.get("sha256")
+    if not isinstance(hashes, dict) or not hashes:
+        missing = [r for r in sorted(allowed)
+                   if not os.path.isfile(os.path.join(src_root, *r.split("/")))]
+        if missing:
+            return "fail", f"배포 매니페스트에 적힌 파일이 ZIP 안에 없습니다 ({', '.join(missing[:3])})", None
+        return "legacy", "구형 배포 매니페스트(해시 목록 없음) — 파일 존재만 확인", allowed
+    checked, problems = 0, []
+    for rel in sorted(allowed):
+        if rel == DIST_MANIFEST_REL:
+            continue
+        want = str(hashes.get(rel) or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", want):
+            problems.append(f"{rel} 해시 누락")
+            continue
+        fp = os.path.join(src_root, *rel.split("/"))
+        if not os.path.isfile(fp):
+            problems.append(f"{rel} 파일 없음")
+            continue
+        if sha256_file(fp) != want:
+            problems.append(f"{rel} SHA-256 불일치")
+            continue
+        checked += 1
+    if problems:
+        more = f" 외 {len(problems) - 4}건" if len(problems) > 4 else ""
+        return "fail", f"무결성 검증 실패 — {', '.join(problems[:4])}{more}", None
+    return "ok", f"파일 {checked}개 SHA-256 일치", allowed
 
 
 def _iter_source_files(src_root, keep_bats=False, allowed=None):
@@ -1195,7 +1273,15 @@ def update_files(app_dir, remote, rep, keep_bats):
         except UpdateError as e:
             rep(f"{e} — 기존 코드로 실행합니다")
             return "failed"
-        allowed = load_dist_manifest(src_root)
+        state, detail, allowed_v = verify_dist_manifest(src_root)
+        if state == "fail":
+            rep(f"업데이트 무결성 검증 실패 — {detail} · 기존 코드로 실행합니다")
+            return "failed"
+        if state == "legacy":
+            rep(f"{detail} — 구형 배포본으로 계속 진행합니다")
+        else:
+            rep(f"배포 매니페스트 무결성 확인 — {detail}")
+        allowed = allowed_v if allowed_v is not None else load_dist_manifest(src_root)
         if allowed is not None:
             rep(f"배포 매니페스트 기준 코드 파일만 반영합니다 — 목록 {len(allowed)}개 · 그 외 로컬 파일은 절대 건드리지 않음")
         planned = planned_changes(src_root, app_dir, keep_bats=keep_bats, allowed=allowed)

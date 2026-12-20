@@ -36,7 +36,7 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.0.4"
+VERSION = "2.0.5"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -11463,6 +11463,14 @@ document.querySelectorAll("#tabs button").forEach(btn=>{
 
 /* ---------- 6번: 버전 관리 히스토리 (상단 버전 배지 클릭) ---------- */
 const VER_HISTORY = [
+  {v:"2.0.5", date:"2026-12-20", items:[
+    "매매 안전 6건 보완 — 매도 조건식 평가(멀티타임프레임·평단·고점·저점·보유봉수) 정상화",
+    "추가매수에도 킬스위치·일일 손실 한도·일일 최대 매수·연속 손실 한도 적용",
+    "기존·수동 보유 종목이 오늘 신규 진입으로 둔갑하지 않게 외부 보유로 구분 동기화 (실전 모드 기록 구분)",
+    "미체결 지정가 주문 자동 취소·만료 정리 + 주문 POST 자동 재전송 금지·중복 주문 가드",
+    "웹소켓 틱은 유의미한 변화에만 깨우도록 쿨다운 보완 · 연결 실패 상태 표시·재연결 횟수 제한 수정",
+    "업데이트 ZIP 배포 매니페스트 파일별 SHA-256·허용 주소 검증 · 버전 2.0.5 일관성",
+  ]},
   {v:"2.0.4", date:"2026-12-19", items:[
     "차트 조작 개편 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소 (메인·시뮬 공통, 최신 끝 실시간 추종 복귀)",
     "상단 차트 바 2줄 분리 · 1·3·5·10·15분 + 30~480분 드롭다운 + 종목 검색",
