@@ -3076,6 +3076,15 @@ def t_preserve_backup():
               {"web_dashboard.py", "dashboard_updater.py", "defaults/watchlist.example.json"} <= set(man)
               and not any(up.is_excluded_file(p) for p in man), f"man={len(man)}")
 
+    # --- 배포 매니페스트 SHA-256 이 실제 저장소 파일과 모두 일치하는지(무결성 검증)
+    man_doc = json.load(open(man_path, encoding="utf-8")) if os.path.isfile(man_path) else {}
+    man_sha = man_doc.get("sha256")
+    man_no_self = set(man) - {"defaults/dist_manifest.json"}
+    st_man, det_man, _ = up.verify_dist_manifest(HERE)
+    check("#886 배포 매니페스트 SHA-256 == 실제 파일 해시 (전 파일 일치 · 불일치 시 자동 업데이트 차단)",
+          st_man == "ok" and isinstance(man_sha, dict) and set(man_sha) == man_no_self,
+          f"{det_man} · sha256={len(man_sha) if isinstance(man_sha, dict) else 0} files_no_self={len(man_no_self)}")
+
     # --- 최초 실행: watchlist.json 이 없을 때만 템플릿으로 생성, 있으면 절대 불변
     boot = os.path.join(WORK, "boot")
     shutil.rmtree(boot, ignore_errors=True)

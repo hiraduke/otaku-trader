@@ -25,6 +25,29 @@ jobs:
       - name: 저장소 체크아웃
         uses: actions/checkout@v4
 
+      - name: 배포 매니페스트 검증 (defaults/dist_manifest.json SHA-256 · 파일 목록 == git ls-files)
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys
+          sys.path.insert(0, ".")
+          import dashboard_updater as up
+
+          man = json.load(open("defaults/dist_manifest.json", encoding="utf-8"))
+          files = man.get("files") or []
+          tracked = [x for x in subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8", "replace").split("\0") if x]
+          problems = []
+          if set(files) != set(tracked):
+              problems.append("files != git ls-files (missing=%s, extra=%s)" % (
+                  sorted(set(tracked) - set(files))[:5], sorted(set(files) - set(tracked))[:5]))
+          state, detail, _ = up.verify_dist_manifest(".")
+          if state != "ok":
+              problems.append("verify_dist_manifest=%s: %s" % (state, detail))
+          if problems:
+              print("\n".join(problems))
+              raise SystemExit("배포 매니페스트 검증 실패 — defaults/dist_manifest.json의 files·sha256을 최신 파일 기준으로 갱신하세요")
+          print("배포 매니페스트 검증 통과 —", detail)
+          PY
+
       - name: Python 3.12 설치
         uses: actions/setup-python@v5
         with:
