@@ -603,7 +603,7 @@ def resolved_settings(doc):
     return base
 
 
-# ---------------------------------------------------------------- v2.0.5 PR E: allow_real_nxt 재귀 보호
+# ---------------------------------------------------------------- v2.0.5 PR E·F: allow_real_nxt 재귀 보호
 ALLOW_REAL_NXT_KEY = "allow_real_nxt"
 #: 관심종목 가져오기의 settings 병합에서 허용하는 일반 설정 키 (보호 키 덮어쓰기 방지)
 IMPORT_SETTINGS_SAFE_KEYS = frozenset(DEFAULT_SETTINGS.keys()) | frozenset({
@@ -630,6 +630,23 @@ def find_allow_real_nxt_path(obj, prefix=""):
             if nested is not None:
                 return nested
     return None
+
+
+def sanitize_allow_real_nxt(obj):
+    """모든 깊이의 allow_real_nxt 값을 False 로 강제한 깊은 사본을 돌려준다."""
+    if isinstance(obj, dict):
+        out = {}
+        for key, value in obj.items():
+            if str(key).strip().lower() == ALLOW_REAL_NXT_KEY:
+                out[key] = False
+            else:
+                out[key] = sanitize_allow_real_nxt(value)
+        return out
+    if isinstance(obj, list):
+        return [sanitize_allow_real_nxt(x) for x in obj]
+    if isinstance(obj, tuple):
+        return tuple(sanitize_allow_real_nxt(x) for x in obj)
+    return obj
 
 
 # ---------------------------------------------------------------- 설정·전략 모델
@@ -1307,6 +1324,8 @@ def save_config(path, doc, settings_patch=None, strategies=None):
             st = st2
         merged.append(st)
     new_doc["strategies"] = merged
+    # v2.0.5 PR F: 어느 깊이에 있든 allow_real_nxt=true 는 저장되지 않는다
+    new_doc = sanitize_allow_real_nxt(new_doc)
     save_symbols(path, new_doc, normalize_symbols(new_doc))
     return new_doc, []
 
@@ -11835,13 +11854,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _is_remote(self):
         auth = self.cfg.get("auth")
         if auth is None:
-            return False
+            # v2.0.5 PR F: dash_auth 를 불러오지 못하면 로컬·세션을 검증할 수 없으므로
+            # fail-closed — 모든 요청을 원격으로 간주한다.
+            return True
         return auth.is_remote(self._client_ip(), self.headers)
 
     def _current_role(self):
         auth = self.cfg.get("auth")
         if auth is None:
-            return "admin"
+            # v2.0.5 PR F: 인증 모듈이 없으면 admin 을 부여하지 않는다 (fail-closed).
+            return None
         if not self._is_remote() and auth.local_bypass:
             return "admin"
         tok = auth.parse_cookie(self.headers.get("Cookie"))
@@ -11851,8 +11873,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
         """인증·역할 게이트 — False 면 이미 응답을 보냈으니 라우터를 중단한다."""
         auth = self.cfg.get("auth")
         if auth is None:
-            self._role = "admin"
-            return True
+            # v2.0.5 PR F: dash_auth 부재 시 fail-closed. 헬스·인증상태만 응답하고
+            # 나머지 요청(로컬 포함)은 503 으로 거부한다.
+            self._role = None
+            if path == "/api/health":
+                return True
+            if path == "/api/auth/status":
+                return True
+            if path == "/api/auth/login":
+                return True
+            if method == "GET" and path in ("/", "/index.html"):
+                page = ("<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
+                        "<title>OTAKU TRADER · 인증 모듈 오류</title></head><body>"
+                        "<h1>OTAKU TRADER</h1><p>인증 모듈(dash_auth)을 불러오지 못해 "
+                        "대시보드 접속을 차단했습니다. (fail-closed)</p></body></html>")
+                self._send(page.encode("utf-8"), 503, "text/html; charset=utf-8")
+                return False
+            self._json({"ok": False, "auth_unavailable": True, "auth_required": True,
+                        "error": "인증 모듈(dash_auth)을 불러오지 못해 요청을 거부했습니다. (fail-closed)"}, 503)
+            return False
         if path in ("/api/auth/login", "/api/auth/status", "/api/health"):
             self._role = self._current_role()
             return True
@@ -12026,8 +12065,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/auth/status":
                 auth = self.cfg.get("auth")
                 if auth is None:
-                    self._json({"ok": True, "required": False, "authenticated": True, "role": "admin",
-                                "remote": False, "local_bypass": True, "passwords": {"admin": False, "viewer": False},
+                    # v2.0.5 PR F: fail-closed — 인증 모듈이 없으면 미인증 상태로 보고
+                    self._json({"ok": True, "required": True, "authenticated": False, "role": None,
+                                "remote": True, "local_bypass": False, "auth_unavailable": True,
+                                "passwords": {"admin": False, "viewer": False},
                                 "cookie_secure": False})
                 else:
                     required = self._is_remote() or not auth.local_bypass
@@ -12278,7 +12319,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _handle_auth_login(self):
         auth = self.cfg.get("auth")
         if auth is None:
-            return self._json({"ok": True, "role": "admin"})
+            # v2.0.5 PR F: fail-closed — 인증 모듈 없이 admin 을 발급하지 않는다
+            return self._json({"ok": False, "auth_unavailable": True,
+                               "error": "인증 모듈(dash_auth)을 사용할 수 없어 로그인할 수 없습니다."}, 503)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -12324,7 +12367,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _handle_auth_password(self, body):
         auth = self.cfg.get("auth")
         if auth is None:
-            return self._err("인증 모듈이 없습니다.", 500)
+            return self._json({"ok": False, "auth_unavailable": True,
+                               "error": "인증 모듈(dash_auth)을 사용할 수 없습니다."}, 503)
         if self._is_remote():
             return self._deny_remote("비밀번호 변경")
         if self._current_role() != "admin":
@@ -12536,13 +12580,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._err("가져온 종목이 모두 형식에 맞지 않아 저장하지 않았습니다.", 400)
         new_doc = dict(doc)
         if isinstance(data.get("settings"), dict):
-            # v2.0.5 PR E: 가져오기 settings 를 원문 병합하지 않는다 —
-            #   보호 키(allow_real_nxt)는 거부하고, 허용된 설정 키만 반영한다.
-            bad_path = find_allow_real_nxt_path(data["settings"])
-            if bad_path is not None:
-                return self._err(f"허용되지 않는 설정 키입니다: {bad_path} (실전 NXT 잠금은 가져오기로 바꿀 수 없습니다).", 400)
+            # v2.0.5 PR E·F: 가져오기 settings 를 원문 병합하지 않는다 —
+            #   허용된 설정 키만 반영하고, allow_real_nxt 는 어느 깊이든 False 로 강제.
+            incoming_settings = sanitize_allow_real_nxt(data["settings"])
             merged = dict(new_doc.get("settings") or {})
-            for key, value in data["settings"].items():
+            for key, value in incoming_settings.items():
                 if key not in IMPORT_SETTINGS_SAFE_KEYS:
                     continue
                 if key == "nxt":
@@ -12551,7 +12593,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             {**(merged.get("nxt") or {}), **value})
                     continue
                 merged[key] = value
-            new_doc["settings"] = merged
+            new_doc["settings"] = sanitize_allow_real_nxt(merged)
+        new_doc = sanitize_allow_real_nxt(new_doc)
         save_symbols(path, new_doc, base)
         return self._json({"ok": True, "count": len(base), "added": len(added),
                            "skipped": skipped[:20],
@@ -12868,6 +12911,11 @@ def build_config(args):
     local_bypass = not bool(getattr(args, "no_local_bypass", False))
     if os.environ.get("KIS_DASH_LOCAL_BYPASS", "").strip().lower() in ("0", "false", "no"):
         local_bypass = False
+    if dash_auth is None:
+        # v2.0.5 PR F: fail-closed — 인증 모듈이 없으면 cfg["auth"]=None 이고
+        #   _is_remote()=True, _current_role()=None, _gate()=503 으로 거부된다.
+        print("[경고] dash_auth 모듈을 불러오지 못했습니다 — 외부 접속 잠금 불가로 모든 요청을 거부(fail-closed)합니다.",
+              flush=True)
     if dash_auth is not None:
         auth = dash_auth.AuthManager(os.path.join(dash_dir, "auth.json"), local_bypass=local_bypass)
         for role, env_name in (("admin", "OTAKU_ADMIN_PASSWORD"), ("viewer", "OTAKU_VIEWER_PASSWORD")):

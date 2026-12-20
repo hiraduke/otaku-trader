@@ -805,11 +805,157 @@ def t_remote_guard(run_dir):
     check("PR E 원격 watchlist/import 403 · remote_blocked", st == 403 and j.get("remote_blocked") is True, str(st))
     st, j, _ = jreq("/api/settings", {"settings": {"scanner": {"x": [{"allow_real_nxt": True}]}}}, headers=ah)
     check("PR E 원격 settings 리스트 깊은 중첩 allow_real_nxt 403", st == 403 and j.get("remote_blocked") is True, str(st))
+    # --- 로컬: 재귀 sanitizer · import/patch 강제 false (PR F)
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    sample = {"a": {"allow_real_nxt": True}, "b": [{"c": {"allow_real_nxt": True}}], "ok": 1}
+    cleaned = wd.sanitize_allow_real_nxt(sample)
+    check("PR F sanitize_allow_real_nxt — 깊은 dict·list 의 true 를 전부 false 로(원본 불변)",
+          cleaned["a"]["allow_real_nxt"] is False and cleaned["b"][0]["c"]["allow_real_nxt"] is False
+          and sample["a"]["allow_real_nxt"] is True
+          and wd.find_allow_real_nxt_path(sample) == "a.allow_real_nxt", str(cleaned))
+    wl_path = os.path.join(run_dir, "watchlist.json")
+
+    def _has_true(obj):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k).lower() == "allow_real_nxt" and v is True:
+                    return True
+                if _has_true(v):
+                    return True
+        elif isinstance(obj, list):
+            return any(_has_true(x) for x in obj)
+        return False
+
+    st, j, _ = jreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}})
+    disk = json.load(open(wl_path, encoding="utf-8"))
+    check("PR F 로컬 settings nxt.allow_real_nxt=true → 저장 후 항상 false",
+          st == 200 and not _has_true(disk) and (disk.get("settings", {}).get("nxt") or {}).get("allow_real_nxt") is False,
+          f"st={st} nxt={disk.get('settings', {}).get('nxt')}")
+    st, j, _ = jreq("/api/strategies/import", {"data": {"settings": {"nxt": {"allow_real_nxt": True}, "poll_seconds": 30}}})
+    disk = json.load(open(wl_path, encoding="utf-8"))
+    check("PR F 로컬 strategies/import 중첩 allow_real_nxt=true → 200 후 false 로 저장",
+          st == 200 and j.get("ok") and not _has_true(disk), f"st={st} err={str(j.get('error'))[:60]}")
+    st, wl, _ = jreq("/api/watchlist")
+    treat = next((x for x in (wl.get("symbols") or []) if x.get("code") == CODE), None)
+    if treat is None:
+        jreq("/api/watchlist", {"action": "add", "code": CODE, "name": "해성", "market": "KOSDAQ"})
+    st, j, _ = jreq("/api/watchlist/import", {"mode": "merge", "data": {
+        "symbols": [{"code": CODE, "name": "해성", "market": "KOSDAQ"}],
+        "settings": {"nxt": {"allow_real_nxt": True}, "attacker_key_xyz": 1}}})
+    disk = json.load(open(wl_path, encoding="utf-8"))
+    check("PR F 로컬 watchlist/import — allow_real_nxt=true 강제 false · 미허용 설정 키 원문 병합 차단",
+          st == 200 and not _has_true(disk)
+          and "attacker_key_xyz" not in (disk.get("settings") or {})
+          and (disk.get("settings", {}).get("nxt") or {}).get("allow_real_nxt") is False,
+          f"st={st} keys={sorted((disk.get('settings') or {}).keys())[:11]}")
     st, j, _ = jreq("/api/manual_order", {"mode": "dry", "code": CODE, "side": "buy", "qty": 1}, headers=ah)
     st2, j2, _ = jreq("/api/control", {"action": "resume"}, headers=ah)
     st3, j3, _ = jreq("/api/auth/password", {"role": "admin", "password": "x"}, headers=ah)
     check("PR E 기존 원격 차단 유지 — manual_order·resume·비밀번호 변경 403",
           st == 403 and st2 == 403 and st3 == 403, f"{st}/{st2}/{st3}")
+
+
+def t_dash_auth_fail_closed():
+    print("\n[7-3] v2.0.5 PR F — dash_auth import 실패 시 fail-closed (하위 프로세스)")
+    tmp = os.path.join(WORK, "failclosed")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    script = r'''
+import sys, os, json, threading, types, socket, importlib.abc, urllib.request, urllib.error
+sys.path.insert(0, os.getcwd())
+class _BlockDashAuth(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "dash_auth":
+            raise ImportError("simulated dash_auth import failure")
+        return None
+sys.meta_path.insert(0, _BlockDashAuth())
+sys.modules.pop("dash_auth", None)
+import web_dashboard as wd
+out = {"dash_auth_is_none": wd.dash_auth is None}
+class Fake:
+    cfg = {"auth": None}
+    headers = {}
+    def _client_ip(self):
+        return "127.0.0.1"
+    _is_remote = wd.DashboardHandler._is_remote
+    _current_role = wd.DashboardHandler._current_role
+f = Fake()
+out["is_remote_local"] = f._is_remote()
+out["role"] = f._current_role()
+try:
+    import remote_guard as rg
+    d = rg.check_remote_access("POST", "/api/settings", f._current_role(),
+                               {"settings": {"poll_seconds": 30}}, is_remote=f._is_remote())
+    out["guard_blocked"] = (d.allowed is False)
+except Exception:
+    out["guard_blocked"] = False
+tmp = os.path.join(os.getcwd(), "_selftest_v204", "failclosed")
+args = types.SimpleNamespace(data_dir=tmp, watchlist=os.path.join(tmp, "watchlist.json"),
+                             mock_base=None, mode="dry", verbose=False, no_local_bypass=False)
+cfg = wd.build_config(args)
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+httpd = wd.bind_server(port, cfg, tries=1)
+threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+base = f"http://127.0.0.1:{port}"
+def req(path, data=None):
+    h = {}; body = None
+    if data is not None:
+        body = json.dumps(data).encode(); h["Content-Type"] = "application/json"
+    r = urllib.request.Request(base + path, data=body, headers=h, method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+def jreq(path, data=None):
+    st, raw = req(path, data)
+    try:
+        return st, json.loads(raw)
+    except Exception:
+        return st, {"_raw": raw[:120]}
+out["health"] = jreq("/api/health")[0]
+st, j = jreq("/api/auth/status")
+out["auth_status"] = {"st": st, "required": j.get("required"), "authenticated": j.get("authenticated"),
+                      "role": j.get("role"), "auth_unavailable": j.get("auth_unavailable")}
+out["state"] = jreq("/api/state?mode=dry")[0]
+out["settings_post"] = jreq("/api/settings", {"settings": {"poll_seconds": 30}})[0]
+out["control_post"] = jreq("/api/control", {"action": "stop"})[0]
+st, j = jreq("/api/auth/login", {"password": "x"})
+out["login"] = {"st": st, "ok": j.get("ok")}
+out["root"] = req("/")[0]
+httpd.shutdown(); httpd.server_close()
+print(json.dumps(out, ensure_ascii=False))
+'''
+    env = dict(ENV)
+    try:
+        rr = subprocess.run([sys.executable, "-c", script], cwd=HERE, env=env,
+                            capture_output=True, text=True, timeout=120)
+        lines = [ln for ln in (rr.stdout or "").splitlines() if ln.strip().startswith("{")]
+        out = json.loads(lines[-1]) if lines else {}
+        if not out:
+            print("  (stderr):", (rr.stderr or "")[-400:])
+    except Exception as e:
+        out = {}
+        print("  fail-closed 하위 프로세스 오류:", str(e)[:200])
+    check("PR F dash_auth import 실패 → wd.dash_auth is None · _is_remote() True (로컬 포함)",
+          out.get("dash_auth_is_none") is True and out.get("is_remote_local") is True,
+          f"{out.get('dash_auth_is_none')}/{out.get('is_remote_local')}")
+    check("PR F dash_auth 부재 → _current_role() None (admin 부여 안 함) · 가드도 차단",
+          out.get("role") in (None, "") and out.get("guard_blocked") is True,
+          f"role={out.get('role')!r} guard={out.get('guard_blocked')}")
+    ast = out.get("auth_status") or {}
+    check("PR F /api/auth/status — required True · authenticated False · 여전히 200 진단",
+          out.get("health") == 200 and ast.get("st") == 200 and ast.get("required") is True
+          and ast.get("authenticated") is False and not ast.get("role") and ast.get("auth_unavailable") is True,
+          str(ast))
+    check("PR F 민감 요청 전부 거부 — GET state·POST settings·POST control·POST login·GET / (503)",
+          out.get("state") == 503 and out.get("settings_post") == 503 and out.get("control_post") == 503
+          and (out.get("login") or {}).get("st") == 503 and (out.get("login") or {}).get("ok") is False
+          and out.get("root") == 503,
+          f"state={out.get('state')} settings={out.get('settings_post')} control={out.get('control_post')} login={out.get('login')} root={out.get('root')}")
+    check("PR F /api/health 는 200 유지 — 자동 업데이트 서버 감지 가능",
+          out.get("health") == 200, str(out.get("health")))
 
 
 # ---------------------------------------------------------------- 8. UI (Playwright)
@@ -2691,6 +2837,7 @@ def main():
         t_tunnel()
         t_remote_admin(run_dir)
         t_remote_guard(run_dir)
+        t_dash_auth_fail_closed()
         t_ui()
     finally:
         for pr in (dash, mock):
