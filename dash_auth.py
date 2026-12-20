@@ -34,6 +34,13 @@ SESSION_TTL_SEC = 12 * 3600
 PBKDF2_ITER = 120_000
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 PROXY_HEADERS = ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "CF-Ray")
+# 실전매매 로컬 PC 한정 허용(#1341·#1355·#1384): 프록시(터널) 경유를 가리기 위한 헤더 전체 목록
+LOCAL_DIRECT_PROXY_HEADERS = PROXY_HEADERS + (
+    "CF-Visitor", "CF-IPCountry", "CF-WARP-TAG-ID", "CF-EW-VIA", "True-Client-IP",
+    "Forwarded", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Server", "Via",
+)
+# 로컬 PC 직접 접속으로 인정하는 Host 헤더 이름 (터널 도메인·외부 도메인은 불인정)
+LOCAL_DIRECT_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 # 조회 전용(viewer) 허용 목록
 VIEWER_GET_ALLOW = {
@@ -288,6 +295,46 @@ class AuthManager:
             if v and str(v).strip():
                 return True
         return str(client_ip or "") not in LOOPBACK
+
+    @staticmethod
+    def is_local_direct(peer_ip, headers, host=None):
+        """대표님 로컬 PC 직접 접속만 True (실전매매 로컬 한정 해제 게이트).
+
+        · 실제 연결 peer 가 loopback(127.0.0.1 / ::1) 이어야 한다.
+        · CF-Connecting-IP · X-Forwarded-For · CF-Ray 등 프록시(터널) 헤더가 하나라도 있으면 False.
+        · Host 헤더가 127.0.0.1 / localhost / ::1 (포트 허용) 이어야 한다 — trycloudflare 등 외부 도메인은 False.
+        · 판단에 필요한 값이 없거나 모듈을 쓸 수 없으면 False (fail-closed).
+        """
+        try:
+            text = str(peer_ip or "").strip().lower()
+            if text.startswith("[") and "]" in text:
+                text = text[1:text.index("]")]
+            elif text.count(":") == 1 and "." in text:
+                text = text.split(":", 1)[0]
+            if text.startswith("::ffff:"):
+                text = text[7:]
+            if text not in ("127.0.0.1", "::1"):
+                return False
+            if headers is not None:
+                for h in LOCAL_DIRECT_PROXY_HEADERS:
+                    try:
+                        v = headers.get(h)
+                    except Exception:
+                        v = None
+                    if v and str(v).strip():
+                        return False
+            raw_host = str(host or "").strip().lower()
+            if not raw_host:
+                return False
+            if raw_host.startswith("[") and "]" in raw_host:
+                name = raw_host[1:raw_host.index("]")]
+            elif raw_host.count(":") == 1:
+                name = raw_host.split(":", 1)[0]
+            else:
+                name = raw_host
+            return name.rstrip(".") in LOCAL_DIRECT_HOSTS
+        except Exception:
+            return False
 
     @staticmethod
     def is_https(headers):

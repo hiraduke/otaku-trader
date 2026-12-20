@@ -783,8 +783,12 @@ def safe_schedule(raw):
     return d
 
 
-def apply_settings_patch(settings, patch):
-    """대시보드에서 온 평면 dict 를 검증해 settings 에 적용한다. (새 settings, 오류목록)"""
+def apply_settings_patch(settings, patch, trust_real=False):
+    """대시보드에서 온 평면 dict 를 검증해 settings 에 적용한다. (새 settings, 오류목록)
+
+    trust_real: 대표님 로컬 PC 직접 접속에서 confirm_real 확인을 거친 요청만 True.
+    True 일 때만 실전 NXT 게이트(nxt.allow_real_nxt) 값을 보존한다. 그 외에는 항상 False 로 잠근다.
+    """
     out = json.loads(json.dumps(settings, ensure_ascii=False))   # 깊은 복사
     errs = []
     for key in ("budget_per_entry", "max_positions", "daily_loss_limit_pct", "budget_total",
@@ -918,8 +922,11 @@ def apply_settings_patch(settings, patch):
         elif nxt_strategy is not None:
             merged = dict(settings.get("nxt") or {})
             merged.update(patch["nxt"])
-            merged["allow_real_nxt"] = False     # 실전 NXT 게이트 잠금은 설정으로 풀 수 없다 (대표님 승인 전)
-            out["nxt"] = nxt_strategy.normalize_nxt_config(merged)
+            # v2.0.6 (#1341·#1355·#1384): 실전 NXT 게이트 — 로컬 PC 직접 접속 + confirm_real 로 허용된
+            # 저장(trust_real)에서만 true 가능. 외부 터널·무확인 요청은 항상 False 로 잠근다.
+            allow = bool(trust_real and merged.get("allow_real_nxt") is True)
+            merged["allow_real_nxt"] = allow
+            out["nxt"] = nxt_strategy.normalize_nxt_config(merged, allow_real=allow)
     if "nightly_backup" in patch and patch["nightly_backup"] is not None:
         if not isinstance(patch["nightly_backup"], dict):
             errs.append("야간 백업 설정 형식이 올바르지 않습니다.")
@@ -1213,7 +1220,7 @@ def flat_settings(settings):
     out["strategy_groups"] = strategy_groups_from(settings)
     out["scanner"] = (tier_manager.normalize_scanner_config(settings.get("scanner"))
                       if tier_manager is not None else dict(settings.get("scanner") or {}))
-    out["nxt"] = (nxt_strategy.normalize_nxt_config(settings.get("nxt"))
+    out["nxt"] = (nxt_strategy.normalize_nxt_config(settings.get("nxt"), allow_real=True)
                   if nxt_strategy is not None else dict(settings.get("nxt") or {}))
     out["nightly_backup"] = (data_collector.normalize_nightly(settings.get("nightly_backup"))
                              if data_collector is not None else dict(settings.get("nightly_backup") or {}))
@@ -1279,12 +1286,12 @@ def swing_to_settings(settings, st):
     return out, errs
 
 
-def save_config(path, doc, settings_patch=None, strategies=None):
+def save_config(path, doc, settings_patch=None, strategies=None, trust_real=False):
     """설정·전략을 검증해 watchlist.json 에 함께 저장한다. (새 문서, 오류리스트)"""
     settings = resolved_settings(doc)
     errors = []
     if settings_patch:
-        settings, errs = apply_settings_patch(settings, settings_patch)
+        settings, errs = apply_settings_patch(settings, settings_patch, trust_real=trust_real)
         errors += errs
     clean = None
     if strategies is not None:
@@ -1324,8 +1331,14 @@ def save_config(path, doc, settings_patch=None, strategies=None):
             st = st2
         merged.append(st)
     new_doc["strategies"] = merged
-    # v2.0.5 PR F: 어느 깊이에 있든 allow_real_nxt=true 는 저장되지 않는다
+    # v2.0.5 PR F: 어느 깊이에 있든 allow_real_nxt=true 는 저장되지 않는다.
+    # v2.0.6 (#1341·#1355·#1384): 단, 로컬 PC 직접 접속 + confirm_real 로 허용된 저장(trust_real)에서
+    #   nxt.allow_real_nxt 가 명시적으로 true 인 경우에만 그 한 곳을 보존한다.
+    _nxt_block = new_doc.get("settings", {}).get("nxt") if isinstance(new_doc.get("settings"), dict) else None
+    nxt_allow = bool(trust_real and isinstance(_nxt_block, dict) and _nxt_block.get("allow_real_nxt") is True)
     new_doc = sanitize_allow_real_nxt(new_doc)
+    if nxt_allow:
+        new_doc["settings"]["nxt"]["allow_real_nxt"] = True
     save_symbols(path, new_doc, normalize_symbols(new_doc))
     return new_doc, []
 
@@ -2823,7 +2836,7 @@ def build_comparison(cfg, period="daily"):
 
 
 # ---------------------------------------------------------------- 상태 조립
-def build_state(cfg, mode):
+def build_state(cfg, mode, local_direct=False):
     data_dir = cfg["data_dir"]
     meta = MODE_META[mode]
     today = datetime.now().date()
@@ -3081,7 +3094,7 @@ def build_state(cfg, mode):
         "rule_conditions": safe_rules(settings.get("rule_conditions")),
         "scanner": (tier_manager.normalize_scanner_config(settings.get("scanner"))
                     if tier_manager is not None else dict(settings.get("scanner") or {})),
-        "nxt": (nxt_strategy.normalize_nxt_config(settings.get("nxt"))
+        "nxt": (nxt_strategy.normalize_nxt_config(settings.get("nxt"), allow_real=True)
                 if nxt_strategy is not None else dict(settings.get("nxt") or {})),
     }
     strategy = f"스윙 확정돌파 {vm:g}배 + {rise:g}%↑ + {tr / 1e8:,.0f}억↑"
@@ -3114,6 +3127,8 @@ def build_state(cfg, mode):
                       "scalp": sum(1 for s in symbols if s.get("strategy") == "scalp")},
         "keys": key_status(),
         "notices": notices,
+        # v2.0.6 (#1341·#1355·#1384): 실전매매는 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널은 잠금
+        "real_trade_local": bool(local_direct),
     }
 
 
@@ -5330,7 +5345,7 @@ button:disabled{cursor:not-allowed}
   <div class="tabs" id="tabs" title="계좌 모드 토글 — 가상 연습·모의 매매·실전 매매는 각각 독립 실행/중지됩니다">
     <button data-mode="dry" title="가상 연습 — 누르면 시작 · 다시 누르면 중지 (실제 주문 없음)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">가상 연습</span></button>
     <button data-mode="live" title="모의 매매 — 누르면 시작 · 다시 누르면 중지 (한국투자 모의투자 계좌 주문)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">모의 매매</span></button>
-    <button data-mode="real" class="real locked" title="🔒 실전 매매 잠금 — 대표님 본 앱 승인 전까지 실제 주문이 나가지 않습니다"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">실전 매매</span></button>
+    <button data-mode="real" class="real locked" title="🔒 실전 매매 잠금 — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 접속에서는 실제 주문이 나가지 않습니다"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">실전 매매</span></button>
     <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 — 다시 누르면 원래 화면으로 복귀">비교</button>
   </div>
   <!-- #917: [시작][중지][체결음] 버튼 줄을 [실전 매매][비교] 바로 뒤에 붙인다 -->
@@ -6071,15 +6086,19 @@ let mode = localStorage.getItem("kisDashMode") || "dry";
 let uiCompare = false;      // v2.0.4: 상단 [비교] 탭 — 가상·모의·실전 비교 화면 표시 중
 if (!MODES[mode]) mode = "dry";
 if (mode === "real") mode = "dry";      // 실전은 새로 열 때마다 확인 팝업을 다시 거쳐야 들어간다
-/* #1332~#1338: 실전 주문 게이트 잠금 — 대표님의 본 앱 직접 승인 전까지 절대 해제하지 않는다.
-   서버 allow_real_nxt:false · confirm_real · real_nxt_locked · remote_guard.py · dash_auth.py fail-closed 는 그대로 유지.
-   잠금 중에는 실전매매 버튼을 눌러도 start_real 을 보내지 않고 실제 주문이 나가지 않는다. */
-const REAL_GATE_LOCKED = true;
-function realGateIsLocked(){ return REAL_GATE_LOCKED === true; }
+/* v2.0.6 (#1341·#1355·#1384): 실전매매는 대표님 로컬 PC(127.0.0.1 직접 접속)에서만 허용한다.
+   서버가 /api/state 의 real_trade_local(true=로컬 직접 접속)로 알려 줄 때만 열리고, 외부 터널(trycloudflare)에서는 잠금 유지.
+   초기값은 잠금(fail-closed). confirm_real 확인 팝업 · 중지/킬 스위치 · 키 원문 비노출은 그대로 유지한다. */
+let REAL_TRADE_LOCAL = false;
+function setRealTradeLocal(v){
+  REAL_TRADE_LOCAL = (v === true);
+  try { paintTopModeButtons(); } catch(e){}
+}
+function realGateIsLocked(){ return REAL_TRADE_LOCAL !== true; }
 function showRealLockNotice(){
   ask("🔒 실전 매매 잠금",
-      "<b>실전 매매는 잠금 상태입니다.</b> 실제 주문이 나가지 않습니다.<br>" +
-      "<span style='color:#8b929b;font-size:12px'>대표님의 본 앱 직접 승인 전까지 실전 워커는 실행되지 않고 실전 주문도 전송되지 않습니다.<br>" +
+      "<b>실전 매매는 이 접속에서는 잠금 상태입니다.</b> 실제 주문이 나가지 않습니다.<br>" +
+      "<span style='color:#8b929b;font-size:12px'>실전 매매는 대표님 로컬 PC(127.0.0.1 직접 접속)에서만 가능하고, 외부 터널 접속에서는 잠깁니다.<br>" +
       "가상 연습·모의 매매는 각자 버튼을 눌러 동시에 실행할 수 있고, 다시 누르면 그 모드만 중지됩니다.</span>",
       "확인", null, "", "primary");
 }
@@ -7415,7 +7434,7 @@ function paintTopModeButtons(){
       const locked = realGateIsLocked() && !run;
       b.classList.toggle("locked", locked);
       b.title = locked
-        ? "🔒 실전 매매 잠금 — 대표님 본 앱 승인 전까지 실제 주문이 나가지 않습니다"
+        ? "🔒 실전 매매 잠금 — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 접속에서는 실제 주문이 나가지 않습니다"
         : (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 확인 후 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
       return;
     }
@@ -7478,6 +7497,7 @@ function announceWorkerStops(s){
 }
 function render(s){
   state = s;
+  if (typeof setRealTradeLocal === "function") setRealTradeLocal(!!(s && s.real_trade_local === true));
   const a = s.available || {};
   paintTopModeButtons();
   const __cns = (typeof CLIENT_NOTICES !== "undefined" ? CLIENT_NOTICES : [])
@@ -12081,12 +12101,12 @@ def build_tier_status(cfg):
 def _nxt_cfg(cfg, body=None):
     body = body if isinstance(body, dict) else {}
     if isinstance(body.get("config"), dict) and nxt_strategy is not None:
-        return nxt_strategy.normalize_nxt_config(body["config"])
+        return nxt_strategy.normalize_nxt_config(body["config"], allow_real=True)
     doc, _ = load_watchlist_doc(cfg["watchlist"])
     settings = resolved_settings(doc)
     if nxt_strategy is None:
         return {}
-    return nxt_strategy.normalize_nxt_config(settings.get("nxt"))
+    return nxt_strategy.normalize_nxt_config(settings.get("nxt"), allow_real=True)
 
 
 def build_nxt_status(cfg):
@@ -12349,6 +12369,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return True
         return auth.is_remote(self._client_ip(), self.headers)
 
+    def _is_local_direct(self):
+        """v2.0.6 (#1341·#1355·#1384): 대표님 로컬 PC 직접 접속 여부 — 실전매매 로컬 한정 해제 게이트.
+
+        peer 가 loopback 이고 프록시(터널) 헤더가 없으며 Host 가 로컬(127.0.0.1/localhost/::1)일 때만 True.
+        dash_auth 를 쓸 수 없으면 False (fail-closed). 외부 터널(trycloudflare)에서는 항상 False.
+        """
+        auth = self.cfg.get("auth")
+        if auth is None or not hasattr(auth, "is_local_direct"):
+            return False
+        try:
+            peer = self.client_address[0] if getattr(self, "client_address", None) else ""
+        except Exception:
+            peer = ""
+        try:
+            host = self.headers.get("Host") if self.headers is not None else ""
+            return bool(auth.is_local_direct(peer, self.headers, host))
+        except Exception:
+            return False
+
     def _current_role(self):
         auth = self.cfg.get("auth")
         if auth is None:
@@ -12506,7 +12545,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
                 if m not in MODE_META:
                     return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
-                self._json(build_state(self.cfg, m))
+                self._json(build_state(self.cfg, m, local_direct=self._is_local_direct()))
             elif path == "/api/watchlist":
                 self._json(self._watchlist_payload())
             elif path == "/api/symbol_search":
@@ -12564,6 +12603,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     required = self._is_remote() or not auth.local_bypass
                     role = self._current_role()
                     self._json({"ok": True, "required": bool(required), "remote": bool(self._is_remote()),
+                                "local_direct": bool(self._is_local_direct()),
+                                "real_trade_local": bool(self._is_local_direct()),
                                 "local_bypass": bool(auth.local_bypass), "authenticated": bool(role),
                                 "role": role, "passwords": {"admin": auth.has_password("admin"),
                                                             "viewer": auth.has_password("viewer")},
@@ -12759,8 +12800,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/control":
                 act = str((body or {}).get("action") or "").strip().lower()
                 m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
-                if self._is_remote() and (act == "start_real" or (act == "once" and m_real) or act == "resume"):
-                    return self._deny_remote("실전 시작·재개")
+                if act == "start_real" or (act == "once" and m_real) or act == "resume":
+                    if not self._is_local_direct():
+                        return self._deny_remote("실전 시작·재개")
                 return self._handle_control(body or {})
             if path == "/api/watchlist":
                 return self._handle_watchlist(body or {})
@@ -12771,7 +12813,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/strategies/import":
                 return self._handle_config_import(body or {})
             if path == "/api/manual_order":
-                if self._is_remote():
+                # v2.0.6 (#1341·#1355·#1384): 수동 주문은 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단
+                if not self._is_local_direct():
                     return self._deny_remote("수동 주문")
                 return self._handle_manual(body or {})
             if path == "/api/keys":
@@ -12945,17 +12988,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if err:
             return self._err(err, 400)
         patch = body.get("settings") if isinstance(body.get("settings"), dict) else None
-        if self._is_remote():
-            # v2.0.5 PR E: 중첩·리스트 포함 어느 깊이의 allow_real_nxt 도 차단
-            guarded_path = find_allow_real_nxt_path(body.get("settings"))
-            if guarded_path is None:
-                guarded_path = find_allow_real_nxt_path(body.get("strategies"))
-            if guarded_path is not None:
-                return self._deny_remote(f"실전 야간(NXT) 허용 변경({guarded_path})")
         strategies = body.get("strategies") if isinstance(body.get("strategies"), list) else None
+        # v2.0.5 PR E: 중첩·리스트 포함 어느 깊이의 allow_real_nxt 도 외부 접속에서는 차단
+        # v2.0.6 (#1341·#1355·#1384): 로컬 PC 직접 접속에서만 confirm_real 확인을 거쳐 변경 허용
+        guarded_path = find_allow_real_nxt_path(patch)
+        if guarded_path is None:
+            guarded_path = find_allow_real_nxt_path(strategies)
+        local_direct = self._is_local_direct()
+        if guarded_path is not None and not local_direct:
+            return self._deny_remote(f"실전 야간(NXT) 허용 변경({guarded_path})")
         if patch is None and strategies is None:
             return self._err("저장할 settings 또는 strategies 가 없습니다.", 400)
-        new_doc, errors = save_config(self.cfg["watchlist"], doc, patch, strategies)
+        if guarded_path is not None:
+            trust_real = bool(local_direct and body.get("confirm_real") is True)
+        else:
+            # 건드리지 않는 저장은 기존 저장값(로컬에서 켜 둔 경우)을 그대로 유지한다
+            stored = doc.get("settings") if isinstance(doc.get("settings"), dict) else {}
+            stored_nxt = stored.get("nxt") if isinstance(stored.get("nxt"), dict) else {}
+            trust_real = bool(stored_nxt.get("allow_real_nxt") is True)
+        new_doc, errors = save_config(self.cfg["watchlist"], doc, patch, strategies, trust_real=trust_real)
         if errors:
             return self._err(" / ".join(errors), 400)
         settings = resolved_settings(new_doc)

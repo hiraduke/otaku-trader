@@ -978,6 +978,244 @@ print(json.dumps(out, ensure_ascii=False))
           out.get("health") == 200, str(out.get("health")))
 
 
+# ---------------------------------------------------------------- 7-4. v2.0.6 (#1341·#1355·#1384) 실전매매 로컬 PC 한정 해제
+def t_real_local_unlock(run_dir):
+    print("\n[7-4] #1341·#1355·#1384 실전매매 로컬 PC 직접 접속만 허용 · 외부 터널(remote_guard) 차단")
+    ip = "203.0.113.40"
+    st, j, hdr = jreq("/api/auth/login", {"password": ADMIN_PW}, headers=remote_headers(ip=ip))
+    ack, _ = cookie_from(hdr)
+    rh = remote_headers(ip=ip, cookie=ack)
+    check("v2.0.6 로컬 /api/auth/status — local_direct=True · real_trade_local=True",
+          st == 200 and j.get("role") == "admin"
+          and jreq("/api/auth/status")[1].get("local_direct") is True
+          and jreq("/api/auth/status")[1].get("real_trade_local") is True)
+    st_l, jl, _ = jreq("/api/state?mode=dry")
+    st_r, jr, _ = jreq("/api/state?mode=dry", headers=rh)
+    check("v2.0.6 로컬 /api/state real_trade_local=True · 외부 터널(CF-Connecting-IP) 요청 real_trade_local=False",
+          st_l == 200 and jl.get("real_trade_local") is True
+          and st_r == 200 and jr.get("real_trade_local") is False,
+          f"{jl.get('real_trade_local')}/{jr.get('real_trade_local')}")
+    st_h, jh, _ = jreq("/api/state?mode=dry", headers={"Host": "otaku-test-tunnel.trycloudflare.com"})
+    check("v2.0.6 Host 가 trycloudflare 인 요청은 프록시 헤더가 없어도 로컬 직접 접속 아님(real_trade_local=False)",
+          st_h == 200 and jh.get("real_trade_local") is False, str(jh.get("real_trade_local")))
+    st, j, _ = jreq("/api/auth/status", headers=rh)
+    check("v2.0.6 원격 /api/auth/status — remote=True · local_direct=False · real_trade_local=False",
+          j.get("remote") is True and j.get("local_direct") is False and j.get("real_trade_local") is False, str(j)[:160])
+    st, j, _ = jreq("/api/nxt_status")
+    check("v2.0.6 실전 NXT 게이트 기본 잠금 — 로컬 /api/nxt_status real_nxt_locked=True (allow_real_nxt=false)",
+          st == 200 and j.get("real_nxt_locked") is True and (j.get("config") or {}).get("allow_real_nxt") is False)
+    for label, path, body in (
+        ("start_real", "/api/control", {"action": "start_real", "confirm_real": True}),
+        ("once(real)", "/api/control", {"action": "once", "mode": "real", "confirm_real": True}),
+        ("resume", "/api/control", {"action": "resume"}),
+        ("manual_order(real)", "/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "type": "market", "confirm_real": True}),
+        ("settings allow_real_nxt", "/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True}),
+    ):
+        st, j, _ = jreq(path, body, headers=rh)
+        check(f"v2.0.6 외부 터널(CF-Connecting-IP admin) {label} 403 차단 · remote_blocked",
+              st == 403 and j.get("remote_blocked") is True, f"{st} {j.get('reason_code')}")
+    for label, hdrs in (
+        ("CF-Connecting-IP:127.0.0.1", {"CF-Connecting-IP": "127.0.0.1", "Cookie": ack}),
+        ("X-Forwarded-For:127.0.0.1", {"X-Forwarded-For": "127.0.0.1", "Cookie": ack}),
+        ("X-Real-IP:127.0.0.1", {"X-Real-IP": "127.0.0.1", "Cookie": ack}),
+    ):
+        st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True}, headers=hdrs)
+        check(f"v2.0.6 프록시 헤더 위장({label}) start_real 403 차단(프록시 헤더가 있으면 터널 취급)",
+              st in (401, 403) and j.get("ok") is not True, f"{st}")
+    hh = {"Host": "otaku-test-tunnel.trycloudflare.com", "Cookie": ack}
+    st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True}, headers=hh)
+    st2, j2, _ = jreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "type": "market", "confirm_real": True}, headers=hh)
+    check("v2.0.6 Host=trycloudflare(프록시 헤더 없음) start_real·manual_order 403 차단(local_direct 게이트)",
+          st == 403 and j.get("remote_blocked") is True and st2 == 403 and j2.get("remote_blocked") is True, f"{st}/{st2}")
+    st, j, _ = jreq("/api/control", {"action": "start_real"})
+    st2, j2, _ = jreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "type": "market"})
+    check("v2.0.6 로컬 직접 접속도 confirm_real 없이 start_real 400 · 실전 수동주문 400 (주문 전 확인 유지)",
+          st == 400 and st2 == 400 and "confirm_real" in (j.get("error") or "") and "confirm_real" in (j2.get("error") or ""),
+          f"{st}/{st2}")
+    st, j, _ = jreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}})
+    st2, nj, _ = jreq("/api/nxt_status")
+    check("v2.0.6 로컬이라도 confirm_real 없는 allow_real_nxt=true 는 잠금 유지(false) · real_nxt_locked=True",
+          st == 200 and ((j.get("settings") or {}).get("nxt") or {}).get("allow_real_nxt") is False
+          and nj.get("real_nxt_locked") is True,
+          str(((j.get("settings") or {}).get("nxt") or {}).get("allow_real_nxt")))
+    blob = json.dumps([jl, jreq("/api/keys")[1], jreq("/api/settings")[1], jreq("/api/state?mode=real")[1],
+                       jreq("/api/auth/status")[1], jreq("/api/nxt_status")[1], jr], ensure_ascii=False)
+    check("v2.0.6 응답 어디에도 API 키·시크릿 원문 없음(로컬·원격 state/keys/settings/nxt_status/auth)",
+          "MOCKKEY" not in blob and "MOCKSECRET" not in blob and ".kis_keys" not in blob)
+
+
+def t_real_local_gate():
+    print("\n[7-5] #1341·#1355·#1384 로컬 PC 실전 토글·실행·주문 허용 · 터널 차단 (격리 하위 프로세스 · 가짜 runner/시세)")
+    script = r"""
+import sys, os, json, types, socket, threading, urllib.request, urllib.error, tempfile
+sys.path.insert(0, os.getcwd())
+import web_dashboard as wd
+tmp = tempfile.mkdtemp(prefix="realgate_")
+args = types.SimpleNamespace(data_dir=tmp, watchlist=os.path.join(tmp, "watchlist.json"),
+                             mock_base=None, mode="dry", verbose=False, no_local_bypass=False)
+cfg = wd.build_config(args)
+calls = {"start": [], "stop": []}
+class FakeRunner:
+    def start(self, mode, once=False, account_id=None):
+        calls["start"].append({"mode": mode, "once": once}); return {"pid": 4242, "mode": mode, "once": once}
+    def stop(self, mode=None, remember=True):
+        calls["stop"].append(mode); return {"stopped": [], "modes": []}
+    def clear_restore_modes(self): pass
+    def status(self):
+        return {"running": False, "running_modes": [], "pids": [],
+                "workers": {m: {"running": False, "label": m} for m in ("dry","live","real")}, "restore_modes": []}
+class FakeApi:
+    def __init__(self): self.orders = []
+    def order_cash(self, side, code, qty, px, dvsn):
+        self.orders.append([side, code, qty, px, dvsn]); return {"ok": True, "odno": "0000000001", "tr_id": "TTTC0802U"}
+class FakeMarket:
+    mock_base = None
+    def __init__(self): self.fapi = FakeApi()
+    def api(self, kind="paper"): return self.fapi
+    def price(self, code): return {"price": 10000, "name": "테스트"}
+    def reset_api(self): pass
+mk = FakeMarket()
+cfg["runner"] = FakeRunner()
+cfg["market"] = mk
+cfg["trader"] = wd.ManualTrader(cfg)
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+httpd = wd.bind_server(port, cfg, tries=1)
+threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+base = "http://127.0.0.1:%d" % port
+def req(path, data=None, headers=None):
+    h = dict(headers or {}); body = None
+    if data is not None:
+        body = json.dumps(data).encode(); h.setdefault("Content-Type", "application/json")
+    r = urllib.request.Request(base + path, data=body, headers=h, method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace"), dict(resp.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace"), dict(e.headers)
+def jreq(path, data=None, headers=None):
+    st, raw, hdr = req(path, data, headers)
+    try:
+        return st, json.loads(raw), hdr
+    except Exception:
+        return st, {"_raw": raw[:160]}, hdr
+out = {}
+jreq("/api/auth/password", {"role": "admin", "password": "Abcd-admin-1234"})
+st, j, hdr = jreq("/api/auth/login", {"password": "Abcd-admin-1234"}, headers={"CF-Connecting-IP": "203.0.113.50"})
+ck = (hdr.get("Set-Cookie") or hdr.get("set-cookie") or "").split(";")[0].strip()
+rh = {"CF-Connecting-IP": "203.0.113.50", "Cookie": ck}
+th = {"Host": "abc.trycloudflare.com"}
+st, j, _ = jreq("/api/auth/status")
+out["local_auth"] = {"st": st, "local_direct": j.get("local_direct"), "real_trade_local": j.get("real_trade_local")}
+st, j, _ = jreq("/api/auth/status", headers=rh)
+out["remote_auth"] = {"st": st, "local_direct": j.get("local_direct"), "real_trade_local": j.get("real_trade_local"), "remote": j.get("remote")}
+st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True})
+out["local_start_real"] = {"st": st, "ok": j.get("ok"), "msg": j.get("message")}
+st, j, _ = jreq("/api/control", {"action": "start_real"})
+out["local_start_real_no_confirm"] = {"st": st, "ok": j.get("ok"), "err": j.get("error")}
+out["starts_after_local"] = list(calls["start"])
+st, j, _ = jreq("/api/control", {"action": "once", "mode": "real", "confirm_real": True})
+out["local_once_real"] = {"st": st, "ok": j.get("ok")}
+st, j, _ = jreq("/api/control", {"action": "resume"})
+out["local_resume"] = {"st": st, "ok": j.get("ok")}
+st, j, _ = jreq("/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1, "type": "market", "confirm_real": True})
+out["local_manual_real"] = {"st": st, "ok": j.get("ok"), "msg": j.get("message")}
+out["orders_after_local"] = list(mk.fapi.orders)
+st, j, _ = jreq("/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1, "type": "market"})
+out["local_manual_no_confirm"] = {"st": st, "ok": j.get("ok"), "err": j.get("error")}
+out["orders_after_no_confirm"] = list(mk.fapi.orders)
+before_starts = len(calls["start"]); before_orders = len(mk.fapi.orders)
+st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True}, headers=rh)
+out["remote_start_real"] = {"st": st, "remote_blocked": j.get("remote_blocked"), "code": j.get("reason_code")}
+st, j, _ = jreq("/api/control", {"action": "once", "mode": "real", "confirm_real": True}, headers=rh)
+out["remote_once_real"] = {"st": st, "remote_blocked": j.get("remote_blocked"), "code": j.get("reason_code")}
+st, j, _ = jreq("/api/control", {"action": "resume"}, headers=rh)
+out["remote_resume"] = {"st": st, "remote_blocked": j.get("remote_blocked"), "code": j.get("reason_code")}
+st, j, _ = jreq("/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1, "type": "market", "confirm_real": True}, headers=rh)
+out["remote_manual_real"] = {"st": st, "remote_blocked": j.get("remote_blocked"), "code": j.get("reason_code")}
+st, j, _ = jreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True}, headers=rh)
+out["remote_allow_nxt"] = {"st": st, "remote_blocked": j.get("remote_blocked"), "code": j.get("reason_code")}
+st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True}, headers={"CF-Connecting-IP": "127.0.0.1", "Cookie": ck})
+out["spoof_cf_start_real"] = {"st": st, "ok": j.get("ok")}
+st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True}, headers={"X-Forwarded-For": "127.0.0.1", "Cookie": ck})
+out["spoof_xff_start_real"] = {"st": st, "ok": j.get("ok")}
+st, j, _ = jreq("/api/control", {"action": "start_real", "confirm_real": True}, headers=th)
+out["tunnel_host_start_real"] = {"st": st, "remote_blocked": j.get("remote_blocked")}
+st, j, _ = jreq("/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1, "type": "market", "confirm_real": True}, headers=th)
+out["tunnel_host_manual"] = {"st": st, "remote_blocked": j.get("remote_blocked")}
+st, j, _ = jreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True}, headers=th)
+out["tunnel_host_allow_nxt"] = {"st": st, "remote_blocked": j.get("remote_blocked")}
+st, j, _ = jreq("/api/nxt_status")
+out["nxt_locked_after_tunnel"] = j.get("real_nxt_locked")
+out["starts_after_remote"] = len(calls["start"]) - before_starts
+out["orders_after_remote"] = len(mk.fapi.orders) - before_orders
+st, j, _ = jreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}})
+out["local_allow_nxt_no_confirm"] = {"st": st, "value": ((j.get("settings") or {}).get("nxt") or {}).get("allow_real_nxt")}
+st, j, _ = jreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True})
+out["local_allow_nxt_confirm"] = {"st": st, "value": ((j.get("settings") or {}).get("nxt") or {}).get("allow_real_nxt")}
+st, js, _ = jreq("/api/nxt_status")
+out["nxt_status_local_after_enable"] = {"locked": js.get("real_nxt_locked"), "allow": (js.get("config") or {}).get("allow_real_nxt")}
+st, jg, _ = jreq("/api/nxt_eval", {"action": "gate", "mode": "REAL", "exchange": "NXT"})
+out["nxt_gate_after_enable"] = {"st": st, "allowed": jg.get("allowed")}
+digest = json.dumps([js, jg, jreq("/api/auth/status")[1]], ensure_ascii=False)
+out["secret_leak"] = ("MOCKKEY" in digest or "MOCKSECRET" in digest)
+httpd.shutdown(); httpd.server_close()
+print(json.dumps({"ok": True, **out}, ensure_ascii=False))
+"""
+    out = {}
+    try:
+        rr = subprocess.run([sys.executable, "-c", script], cwd=HERE, env=dict(ENV),
+                            capture_output=True, text=True, timeout=120)
+        lines = [ln for ln in (rr.stdout or "").splitlines() if ln.strip().startswith("{")]
+        out = json.loads(lines[-1]) if lines else {}
+        if not out:
+            print("  (stderr):", (rr.stderr or "")[-400:])
+    except Exception as e:
+        print("  실전 로컬 게이트 하위 프로세스 오류:", str(e)[:200])
+    la = out.get("local_auth") or {}
+    ra = out.get("remote_auth") or {}
+    check("v2.0.6 로컬 직접 접속 식별 — /api/auth/status local_direct·real_trade_local True · CF 헤더 원격은 둘 다 False",
+          la.get("local_direct") is True and la.get("real_trade_local") is True
+          and ra.get("local_direct") is False and ra.get("real_trade_local") is False and ra.get("remote") is True,
+          f"{la} / {ra}")
+    ls = out.get("local_start_real") or {}
+    lnc = out.get("local_start_real_no_confirm") or {}
+    starts = out.get("starts_after_local") or []
+    check("v2.0.6 로컬 직접 접속 start_real(confirm_real:true) 200 → 실전 워커 독립 실행(start real) · confirm_real 없으면 400 미실행",
+          ls.get("st") == 200 and ls.get("ok") is True and starts == [{"mode": "real", "once": False}]
+          and lnc.get("st") == 400 and "confirm_real" in (lnc.get("err") or ""),
+          f"start={ls.get('st')} no_confirm={lnc.get('st')} starts={starts}")
+    check("v2.0.6 로컬 직접 접속 once(real)·resume(킬스위치 재개) 허용 200 (중지/킬 스위치 유지)",
+          (out.get("local_once_real") or {}).get("st") == 200 and (out.get("local_once_real") or {}).get("ok") is True
+          and (out.get("local_resume") or {}).get("st") == 200 and (out.get("local_resume") or {}).get("ok") is True)
+    lm = out.get("local_manual_real") or {}
+    lm2 = out.get("local_manual_no_confirm") or {}
+    check("v2.0.6 로컬 직접 접속 실전 수동주문(confirm_real:true) 200 · 주문 전송됨 / confirm_real 없으면 400 미전송",
+          lm.get("st") == 200 and lm.get("ok") is True
+          and (out.get("orders_after_local") or []) == [["buy", "005930", 1, 0, "01"]]
+          and lm2.get("st") == 400 and (out.get("orders_after_no_confirm") or []) == [["buy", "005930", 1, 0, "01"]],
+          f"order={lm.get('st')} no_confirm={lm2.get('st')} orders={out.get('orders_after_local')}")
+    blocked_items = ("remote_start_real", "remote_once_real", "remote_resume", "remote_manual_real", "remote_allow_nxt",
+                     "tunnel_host_start_real", "tunnel_host_manual", "tunnel_host_allow_nxt")
+    bad = [k for k in blocked_items if (out.get(k) or {}).get("st") != 403 or (out.get(k) or {}).get("remote_blocked") is not True]
+    check("v2.0.6 외부 터널(CF-Connecting-IP admin·Host trycloudflare) 실전 시작·1회·재개·수동주문·allow_real_nxt 전부 403 remote_blocked",
+          not bad, f"{bad} " + str({k: out.get(k) for k in bad[:3]})[:200])
+    check("v2.0.6 터널 차단 중 실전 워커 실행 0 · 실전 주문 0 · NXT 게이트 잠금 유지",
+          out.get("starts_after_remote") == 0 and out.get("orders_after_remote") == 0
+          and out.get("nxt_locked_after_tunnel") is True,
+          f"starts={out.get('starts_after_remote')} orders={out.get('orders_after_remote')} locked={out.get('nxt_locked_after_tunnel')}")
+    check("v2.0.6 프록시 헤더 위장(CF-Connecting-IP/X-Forwarded-For 127.0.0.1) start_real 403 차단",
+          (out.get("spoof_cf_start_real") or {}).get("st") in (401, 403) and (out.get("spoof_cf_start_real") or {}).get("ok") is not True
+          and (out.get("spoof_xff_start_real") or {}).get("st") in (401, 403) and (out.get("spoof_xff_start_real") or {}).get("ok") is not True,
+          f"{out.get('spoof_cf_start_real')} {out.get('spoof_xff_start_real')}")
+    check("v2.0.6 로컬 NXT 실전 게이트 — confirm_real 있는 로컬 요청만 true 저장·real_nxt_locked False·gate allowed",
+          (out.get("local_allow_nxt_no_confirm") or {}).get("value") is False
+          and (out.get("local_allow_nxt_confirm") or {}).get("value") is True
+          and (out.get("nxt_status_local_after_enable") or {}).get("locked") is False
+          and (out.get("nxt_gate_after_enable") or {}).get("allowed") is True,
+          str(out.get("nxt_status_local_after_enable")))
+    check("v2.0.6 하위 프로세스 응답에도 API 키·시크릿 원문 없음", out.get("secret_leak") is False)
+
+
 # ---------------------------------------------------------------- 8. UI (Playwright)
 def t_ui():
     print("\n[8] UI v2.0.4 — 차트 바 2줄·휠/드래그·기준선 입력·후보종목 창·경계선·비교·버전·설정 폭")
@@ -3197,8 +3435,11 @@ def t_restore_1359():
           stn == 200 and jn.get("real_nxt_locked") is True
           and (jn.get("config") or {}).get("allow_real_nxt") is False, str(jn.get("real_nxt_locked")))
     src_nospace = src.replace(" ", "")
-    check("#1332~#1338 클라이언트 실전 잠금 REAL_GATE_LOCKED=true · 잠금 고지 팝업 · start_real 호출 전 차단",
-          "constREAL_GATE_LOCKED=true;" in src_nospace and "functionshowRealLockNotice(" in src_nospace
+    check("#1341·#1355·#1384 클라이언트 실전 게이트 — 초기 잠금(fail-closed) · 서버 real_trade_local 일 때만 해제 · 확인 팝업/잠금 고지 유지",
+          "letREAL_TRADE_LOCAL=false;" in src_nospace and "functionsetRealTradeLocal(" in src_nospace
+          and "functionrealGateIsLocked(){returnREAL_TRADE_LOCAL!==true;}" in src_nospace
+          and "setRealTradeLocal(!!(s&&s.real_trade_local===true))" in src_nospace
+          and "functionshowRealLockNotice(" in src_nospace
           and 'if(next==="real"&&realGateIsLocked()){showRealLockNotice();return;}' in src_nospace
           and "if(realGateIsLocked()){showRealLockNotice();return;}" in src_nospace)
     check("#1332~#1333 3개 모드 버튼 모두 .dot 녹색불 + .on 배경색 스타일 · 실전 잠금 표시 CSS",
@@ -3414,7 +3655,8 @@ def t_ui_1359():
                         bg: cs.backgroundColor, color: cs.color, title: b.title};
             };
             const r = {dry: info('dry'), live: info('live'), real: info('real'),
-                       lockedFlag: (typeof REAL_GATE_LOCKED !== 'undefined') ? REAL_GATE_LOCKED : null};
+                       localFlag: (typeof REAL_TRADE_LOCAL !== 'undefined') ? REAL_TRADE_LOCAL : null,
+                       stateLocal: !!(state && state.real_trade_local)};
             state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260));
             return r;
         })()""")
@@ -3426,9 +3668,19 @@ def t_ui_1359():
               and btn["dry"]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)")
               and btn["live"]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)")
               and btn["dry"]["bg"] != btn["live"]["bg"], str(btn)[:260])
-        check("#1332~#1338 실전매매 버튼 — 잠금 상태 명확 표시(.locked · 잠금 안내 툴팁) · REAL_GATE_LOCKED=true",
-              btn["real"]["locked"] and btn["lockedFlag"] is True and "잠금" in btn["real"]["title"]
+        check("#1341·#1355·#1384 실전매매 버튼 — 로컬 PC 직접 접속(real_trade_local=true)에서 잠금 해제(.locked 없음 · 확인 후 시작 툴팁)",
+              (not btn["real"]["locked"]) and btn["localFlag"] is True and btn["stateLocal"] is True
+              and "잠금" not in btn["real"]["title"] and "확인" in btn["real"]["title"]
               and not btn["real"]["dotRun"], str(btn["real"]))
+        lockbtn = pg.evaluate("""(async () => {
+            setRealTradeLocal(false);
+            const b = document.querySelector('#tabs button[data-mode="real"]');
+            const r = {locked: b.classList.contains('locked'), title: b.title, flag: REAL_TRADE_LOCAL};
+            setRealTradeLocal(true);
+            return r;
+        })()""")
+        check("#1341·#1355·#1384 외부 터널 상태(real_trade_local=false)면 실전매매 버튼 잠금 표시(.locked · 툴팁 '잠금')",
+              lockbtn["locked"] and lockbtn["flag"] is False and "잠금" in lockbtn["title"], str(lockbtn))
         btn3 = pg.evaluate("""(async () => {
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live','real'],
@@ -3460,14 +3712,15 @@ def t_ui_1359():
             window.control = async (a, x) => { calls.push(['control', a, x || null]); return {ok:true, message:'stub'}; };
             window.api = async (u, o) => { if (String(u).includes('/api/control')) { calls.push(['api', JSON.parse((o && o.body) || '{}').action]); } return {ok:true}; };
             closeModal();
+            setRealTradeLocal(false);
             document.querySelector('#tabs button[data-mode="real"]').click();
             await new Promise(r => setTimeout(r, 60));
             const on = document.getElementById('mask').classList.contains('on');
             const txt = document.getElementById('mBody').innerText;
-            window.control = origCtl; window.api = origApi; closeModal();
+            window.control = origCtl; window.api = origApi; closeModal(); setRealTradeLocal(true);
             return {on, txt, calls};
         })()""")
-        check("#1332~#1338 잠금 중 실전매매 버튼 클릭 → start_real·select_real 호출 없이 잠금 안내 팝업만 표시",
+        check("#1341·#1355·#1384 외부 터널(잠금) 중 실전매매 버튼 클릭 → start_real·select_real 호출 없이 잠금 안내 팝업만 표시",
               lock["on"] and "잠금" in lock["txt"] and "실제 주문이 나가지 않습니다" in lock["txt"]
               and not any(("start_real" in str(c) or "select_real" in str(c)) for c in lock["calls"]), str(lock)[:220])
 
@@ -3503,9 +3756,11 @@ def t_ui_1359():
             s3.bot = Object.assign({}, s3.bot || {}, {running:false, running_modes:[], restore_modes:['dry','live','real'],
                 workers:{dry:{running:false}, live:{running:false}, real:{running:false}}});
             state = s3; renderBot(s3); paintTopModeButtons();
+            setRealTradeLocal(false);       // 외부 터널(잠금) UI — 실전은 복원에서 건너뛴다
             document.getElementById('btnStart').click();
             await new Promise(r => setTimeout(r, 150));
             const restore3 = calls.slice();
+            setRealTradeLocal(true);
             window.control = origCtl; window.api = origApi; window.refresh = origRefresh;
             return {stopAsk, stopTxt, afterStop, startDisabled, restore2, restore3,
                     saveSrc: String(restoreSavedModes)};
@@ -3517,9 +3772,47 @@ def t_ui_1359():
               flow["startDisabled"] is False
               and [c[0] for c in flow["restore2"]] == ["start_dry", "start_live", "clear_restore"]
               and flow["restore2"][1][1] == {"confirm": "LIVE"}, str(flow["restore2"])[:220])
-        check("#1335·#1336·#1338 [시작] 버튼 — 3개 조합이어도 실전은 잠금이라 건너뛰고 가상·모의만 복원(start_real 호출 0)",
+        check("#1335·#1336·#1338 [시작] 버튼 — 외부 터널(잠금) UI에서는 3개 조합이어도 실전은 건너뛰고 가상·모의만 복원(start_real 호출 0)",
               [c[0] for c in flow["restore3"] if c[0] != "clear_restore"] == ["start_dry", "start_live"]
               and not any(c[0] == "start_real" for c in flow["restore3"]), str(flow["restore3"])[:220])
+
+        flow2 = pg.evaluate("""(async () => {
+            const calls = []; const origCtl = window.control; const origApi = window.api; const origRefresh = window.refresh;
+            window.control = async (a, x) => { calls.push([a, x || null]); return {ok:true, message:'stub', bot: state && state.bot}; };
+            window.api = async (u, o) => { const bd = (o && o.body) || '';
+                if (String(bd).includes('select_real')) calls.push(['api:select_real', JSON.parse(bd)]);
+                if (String(bd).includes('clear_restore')) calls.push(['clear_restore']);
+                return {ok:true}; };
+            window.refresh = async () => {};
+            closeModal();
+            setRealTradeLocal(true);        // 로컬 PC 직접 접속(해제) UI
+            const s3 = JSON.parse(JSON.stringify(state));
+            s3.real_trade_local = true;
+            s3.bot = Object.assign({}, s3.bot || {}, {running:false, running_modes:[], restore_modes:['dry','live','real'],
+                workers:{dry:{running:false}, live:{running:false}, real:{running:false}}});
+            state = s3; renderBot(s3); paintTopModeButtons();
+            calls.length = 0;
+            document.getElementById('btnStart').click();
+            await new Promise(r => setTimeout(r, 120));
+            const modalOn = document.getElementById('mask').classList.contains('on');
+            const modalTxt = document.getElementById('mBody').innerText;
+            const beforeOk = calls.slice();
+            document.getElementById('mOk').click();
+            await new Promise(r => setTimeout(r, 180));
+            const afterOk = calls.slice();
+            window.control = origCtl; window.api = origApi; window.refresh = origRefresh; closeModal();
+            try { mode = 'dry'; localStorage.setItem('kisDashMode', 'dry'); updateModeBadge(); } catch(e){}
+            return {modalOn, modalTxt, beforeOk, afterOk};
+        })()""")
+        check("#1341·#1355·#1384 [시작] 3개 조합 복원 — 로컬 해제 상태에선 실전을 확인 팝업으로 먼저 묻고 확인 전에는 select_real·start_real 을 보내지 않는다",
+              flow2["modalOn"] and "실전" in flow2["modalTxt"] and "실제 자금" in flow2["modalTxt"]
+              and [c[0] for c in flow2["beforeOk"]] == ["start_dry", "start_live", "clear_restore"]
+              and not any(("start_real" in str(c) or "select_real" in str(c)) for c in flow2["beforeOk"]),
+              str(flow2)[:300])
+        check("#1341·#1355·#1384 실전 확인 팝업 [확인] → select_real(confirm_real:true) → start_real(confirm_real:true) 로 독립 실행",
+              any(c[0] == "api:select_real" and c[1].get("confirm_real") is True for c in flow2["afterOk"])
+              and any(c[0] == "start_real" and c[1] == {"confirm_real": True} for c in flow2["afterOk"]),
+              str(flow2["afterOk"])[:300])
 
         narrow = []
         for vw, vh in ((1366, 768), (768, 1024), (390, 844)):
@@ -3584,6 +3877,8 @@ def main():
         t_tunnel()
         t_remote_admin(run_dir)
         t_remote_guard(run_dir)
+        t_real_local_unlock(run_dir)
+        t_real_local_gate()
         t_dash_auth_fail_closed()
         t_restore_1359()
         t_ui()

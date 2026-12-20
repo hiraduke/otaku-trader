@@ -11,7 +11,7 @@ OTAKU TRADER v2.0.3 — D-NXT (애프터마켓 종가배팅 → 익일 프리마
   · 청산: 익일 프리마켓(08:00~08:50) — 프리·애프터는 지정가 전용(매수=매도1호가 · 매도=매수1호가),
           미체결 시 unfilled_fallback (krx_open | krx_0915 | cancel) 별도 집계
   · 모의/DRY-RUN: 실주문 없이 가상 체결 로그만 (정규 D 와 분리 집계 · 같은 종목·같은 날 중복 신호 차단)
-  · 실전 NXT 게이트: allow_real_nxt=False 기본 잠금 — 대표님 승인 전까지 mode==REAL·exchange==NXT 주문 차단
+  · 실전 NXT 게이트: allow_real_nxt=False 기본 잠금 — 대표님 로컬 PC 직접 접속에서 confirm_real 확인으로만 허용(#1341·#1355·#1384)
 표준 라이브러리만 사용합니다.
 """
 from __future__ import annotations
@@ -61,7 +61,13 @@ def _hhmm(v):
     return ""
 
 
-def normalize_nxt_config(raw):
+def normalize_nxt_config(raw, allow_real=False):
+    """NXT 설정 정규화.
+
+    allow_real 기본값 False — 저장 전 정규화(설정 입력)에서는 allow_real_nxt 를 항상 False 로 잠근다(fail-closed).
+    대표님 로컬 PC 직접 접속에서 확인(confirm_real)을 거쳐 저장한 값·그 저장값을 읽는 쪽만 allow_real=True 로
+    호출해 raw 의 명시적 True 를 보존한다. 외부 터널에서는 쓰기 경로 자체가 403 으로 막힌다.
+    """
     out = {"exchange": "AUTO", "sessions": {k: list(v) for k, v in DEFAULT_NXT["sessions"].items()},
            "after_chg_min": 1.5, "after_chg_max": 15.0, "after_tv_ratio_min": 0.05,
            "after_spread_max_bps": 30, "after_ask1_qty_min": 50, "after_scan_time": "19:50",
@@ -96,16 +102,15 @@ def normalize_nxt_config(raw):
         pr = [str(x).strip() for x in raw["session_priority"] if str(x).strip()]
         if pr:
             out["session_priority"] = pr
-    # 실전 NXT 잠금은 설정 파일에서도 명시적으로 true 를 넣지 않는 한 항상 False 유지
-    # 실전 NXT 게이트 잠금은 설정으로 풀 수 없다 (대표님 승인 전) — 항상 False 유지
-    out["allow_real_nxt"] = False
+    # 기본은 항상 False (대표님 승인 전 잠금). allow_real=True 로 읽을 때만 저장된 명시적 True 를 보존한다.
+    out["allow_real_nxt"] = bool(allow_real and raw.get("allow_real_nxt") is True)
     out["limit_only"] = True
     return out
 
 
 def session_of(now, cfg=None):
     """'HH:MM' 또는 datetime → pre / regular / after / closed."""
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     hm = _hhmm(now)
     if not hm:
         return "closed"
@@ -118,7 +123,7 @@ def session_of(now, cfg=None):
 
 def resolve_exchange(code, now, cfg=None, nxt_eligible=True):
     """AUTO 거래소 선택 — nxt_eligible 종목이면서 프리·애프터 시간대면 NXT, 그 외 KRX."""
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     if cfg["exchange"] == "KRX":
         return "KRX"
     if cfg["exchange"] == "NXT":
@@ -134,7 +139,7 @@ def after_entry_filter(row, cfg=None, now=None):
 
     row: {after_chg|change_pct, after_tv_ratio, spread_bps, ask1_qty, scan_time(선택)}
     """
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     row = row if isinstance(row, dict) else {}
     reasons, values = [], {}
     chg = _f(row.get("after_chg") if row.get("after_chg") not in (None, "") else row.get("change_pct"))
@@ -190,7 +195,7 @@ def virtual_fill(side, intended_limit_px, book, session="after", exchange="NXT",
     반환 로그 필드: intended_limit_px · assumed_fill_px · unfilled_reason · spread_bps · limit_only ·
                    session · exchange · fallback_action
     """
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     side = "sell" if str(side).lower() == "sell" else "buy"
     ask1, ask1_qty, bid1, bid1_qty = _book_top(book)
     sp = spread_bps(ask1, bid1)
@@ -225,11 +230,11 @@ def virtual_fill(side, intended_limit_px, book, session="after", exchange="NXT",
 
 def real_nxt_gate(mode, exchange, cfg=None):
     """실전 NXT 주문 게이트. allow_real_nxt=false 면 mode==REAL·exchange==NXT 주문을 원천 차단."""
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     if str(mode or "").upper() == "REAL" and str(exchange or "").upper() == "NXT":
         if not cfg.get("allow_real_nxt", False):
             raise PermissionError(
-                "실전 NXT 주문은 대표님 승인 전까지 잠겨 있습니다 (allow_real_nxt=false). "
+                "실전 NXT 주문은 잠겨 있습니다 (allow_real_nxt=false). 대표님 로컬 PC 직접 접속에서만 허용됩니다. "
                 "모의/DRY-RUN 가상 체결만 허용됩니다.")
     return True
 
@@ -240,7 +245,7 @@ def duplicate_signal_block(trade_date, code, existing_signals, cfg=None):
     existing_signals: [{"trade_date","code","session"}...]
     반환: (blocked: bool, reason: str)
     """
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     priority = cfg["session_priority"]
     td, cd = str(trade_date), str(code).upper()
     has_d = any(str(s.get("trade_date")) == td and str(s.get("code")).upper() == cd
@@ -252,7 +257,7 @@ def duplicate_signal_block(trade_date, code, existing_signals, cfg=None):
 
 def simulate_d_nxt(entry, cfg=None):
     """애프터 진입 → 익일 프리 청산 가상 체결 1건 (정규 D 와 분리 집계용 로그)."""
-    cfg = normalize_nxt_config(cfg)
+    cfg = normalize_nxt_config(cfg, allow_real=True)
     entry = entry if isinstance(entry, dict) else {}
     log = {"ok": True, "strategy": "D-NXT", "separate_from_D": True, "virtual": True,
            "krx_close": _f(entry.get("krx_close")), "after_chg": _f(entry.get("after_chg")),

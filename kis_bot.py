@@ -1972,7 +1972,7 @@ class Bot:
     def order_exchange(self, code, now=None):
         if nxt_strategy is None:
             return "KRX"
-        ncfg = nxt_strategy.normalize_nxt_config(self.cfg.get("nxt"))
+        ncfg = nxt_strategy.normalize_nxt_config(self.cfg.get("nxt"), allow_real=True)
         return nxt_strategy.resolve_exchange(code, now or self.now_fn(), ncfg,
                                              nxt_eligible=bool(self.cfg.get("nxt_eligible", True)))
 
