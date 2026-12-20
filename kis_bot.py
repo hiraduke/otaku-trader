@@ -3217,20 +3217,36 @@ class Bot:
                 self.store.save_position(p)
 
     def _fill_seen_for_odno(self, code, odno):
-        """오늘 체결내역에서 주문번호가 체결됐는지 확인한다 (취소 거절 시 이미 체결 여부 판별)."""
+        """오늘 체결내역(또는 로컬 fills)에서 주문번호의 체결 수량 합계를 확인한다."""
         if not odno:
-            return False
+            return 0
+        total = 0
+        td = self.td()
         try:
-            td = self.td()
-            for r in (self.api.daily_fills(td, td, code) or []):
-                if str(r.get("odno") or "") == str(odno) and int(r.get("qty") or 0) > 0:
-                    return True
+            for f in (self.store.fills(td) or []):
+                if str(f.get("odno") or "") == str(odno) and int(f.get("qty") or 0) > 0:
+                    total += int(f.get("qty") or 0)
         except Exception:
-            return False
-        return False
+            pass
+        if total > 0:
+            return total
+        if self.api is not None:
+            try:
+                for r in (self.api.daily_fills(td, td, code) or []):
+                    if str(r.get("odno") or "") == str(odno) and int(r.get("qty") or 0) > 0:
+                        total += int(r.get("qty") or 0)
+            except Exception:
+                pass
+        return total
 
     def expire_pending(self, force=False):
-        """장기 미체결 매수 주문을 자동 취소·만료 정리해 pending 고착과 슬롯·예수금 잠식을 막는다."""
+        """장기 미체결 매수 주문을 자동 취소·만료 정리해 pending 고착과 슬롯·예수금 잠식을 막는다.
+
+        통일 정책:
+        1) 전일(trade_date != today) 잔류 pending 은 즉시 만료 정리한다.
+        2) 당일 장중 30분(pending_timeout_minutes) 타임아웃에서는 부분체결 주문(체결수량 > 0)을 제외한다.
+        3) 15:20 마감(force=True) 시에는 남은 미체결을 강제 취소하며, 취소 거절 시 pending 을 유지해 다음 주기에 재시도한다.
+        """
         rows = [x for x in self.store.pending() if x.get("side") == "buy"]
         if not rows:
             return
@@ -3239,7 +3255,20 @@ class Bot:
         except (TypeError, ValueError):
             timeout_min = 30.0
         now = self.now_fn()
+        td = self.td()
         for x in rows:
+            code, side = str(x.get("code") or ""), str(x.get("side") or "buy")
+            odno = str(x.get("odno") or "")
+            qty = int(x.get("qty") or 0)
+            row_td = str(x.get("trade_date") or "")
+            if row_td and row_td != td:
+                if odno:
+                    self.store.clear_pending_odno(odno)
+                    self.store.set_order_status(odno, "EXPIRED")
+                else:
+                    self.store.clear_pending(code, side)
+                self.log(f"  · 전일 미체결 만료 정리 {code} {qty}주 (주문일 {row_td}, 주문번호 {odno or '없음'})")
+                continue
             ts_txt = str(x.get("ts") or "")
             try:
                 ts = datetime.fromisoformat(ts_txt)
@@ -3248,9 +3277,9 @@ class Bot:
             age_min = (now - ts).total_seconds() / 60.0 if ts else 1e9
             if not force and (timeout_min <= 0 or age_min < timeout_min):
                 continue
-            code, side = str(x.get("code") or ""), str(x.get("side") or "buy")
-            odno = str(x.get("odno") or "")
-            qty = int(x.get("qty") or 0)
+            if not force and odno and self._fill_seen_for_odno(code, odno) > 0:
+                self.log(f"  · 부분체결 주문은 30분 타임아웃에서 제외 {code} (주문번호 {odno})")
+                continue
             why = "장 마감 정리" if force else f"미체결 {int(age_min)}분 경과"
             if not odno or not self.live_trading or self.api is None:
                 self.store.clear_pending(code, side)
@@ -3267,15 +3296,17 @@ class Bot:
             if resp.get("ok"):
                 self.store.clear_pending_odno(odno)
                 self.store.set_order_status(odno, "CANCELED")
-                self.store.set_plan_status(self.td(), code, "CANCELED")
+                self.store.set_plan_status(td, code, "CANCELED")
                 self.log(f"  · 미체결 주문 취소 {code} {qty}주 ({why}, 주문번호 {odno})")
-            elif self._fill_seen_for_odno(code, odno):
-                self.store.clear_pending_odno(odno)
-                self.store.set_order_status(odno, "FILLED")
-                self.log(f"  · 미체결 취소 대상이 이미 체결됨 — pending 정리 {code} ({odno})")
             else:
-                self.log(f"  ! {code} 미체결 취소 거절: {resp.get('msg_cd')} {resp.get('msg1')} "
-                         f"(주문번호 {odno}, 다음 주기 재시도)")
+                filled_qty = self._fill_seen_for_odno(code, odno)
+                if filled_qty >= qty and qty > 0:
+                    self.store.clear_pending_odno(odno)
+                    self.store.set_order_status(odno, "FILLED")
+                    self.log(f"  · 미체결 취소 대상이 이미 전량 체결됨 — pending 정리 {code} ({odno})")
+                else:
+                    self.log(f"  ! {code} 미체결 취소 거절: {resp.get('msg_cd')} {resp.get('msg1')} "
+                             f"(주문번호 {odno}, 다음 주기 재시도)")
 
     # ---- 오늘 요약 -----------------------------------------------------
     def write_reports(self, daily_row=False):

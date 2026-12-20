@@ -1298,6 +1298,34 @@ def unit_bugfix_6():
     check("④ 취소된 주문 상태 CANCELED 기록", row_ord and row_ord["status"] == "CANCELED",
           str(dict(row_ord)) if row_ord else "none")
 
+    # 전일 미체결 즉시 만료 + 부분체결 30분 타임아웃 제외 + 취소 거절 시 다음 주기 재시도 유지
+    b5.api.cancel_calls.clear()
+    b5.store.add_order(trade_date="20200101", code="035420", name="NAVER", side="buy", qty=1,
+                       price=200000, ord_dvsn="00", tr_id="VTTC0802U", odno="125",
+                       status="SENT", note="전일 주문")
+    b5.store.add_pending(code="035420", trade_date="20200101", side="buy", qty=1, expect_price=200000,
+                         odno="125", note="전일 주문", ord_orgno="00950",
+                         ts=(now_dt - _td(days=1)).isoformat(timespec="seconds"))
+    b5.store.add_pending(code="005930", trade_date=b5.td(), side="buy", qty=4, expect_price=10000,
+                         odno="126", note="부분체결 주문", ord_orgno="00950",
+                         ts=(now_dt - _td(minutes=45)).isoformat(timespec="seconds"))
+    b5.store.add_fill(trade_date=b5.td(), code="005930", name="삼성전자", side="buy", qty=2,
+                      price=10000, amount=20000, fee=0, tax=0, pnl=0, reason="부분체결",
+                      odno="126", mode="LIVE")
+    b5.expire_pending()
+    row_prev = b5.store.conn.execute("SELECT status FROM orders WHERE odno='125'").fetchone()
+    left_partial = {x["odno"] for x in b5.store.pending()}
+    check("④ 전일 미체결 즉시 EXPIRED · 부분체결 주문은 30분 타임아웃 제외",
+          row_prev and row_prev["status"] == "EXPIRED" and left_partial == {"126"} and not b5.api.cancel_calls,
+          f"prev={dict(row_prev) if row_prev else None} left={left_partial} calls={b5.api.cancel_calls}")
+
+    orig_cancel = b5.api.cancel_order
+    b5.api.cancel_order = lambda code, odno, qty=0, ord_orgno="": {"ok": False, "msg_cd": "APBK0918", "msg1": "장종료 취소불가"}
+    b5.expire_pending(force=True)
+    left_reject = {x["odno"] for x in b5.store.pending()}
+    b5.api.cancel_order = orig_cancel
+    check("④ 취소 거절 시 pending 유지해 다음 주기 재시도", left_reject == {"126"}, str(left_reject))
+
     # 주문 POST _http 재시도 금지 — EGW00201 응답에도 1회만 전송
     counts = {"order": 0}
     class _H(http.server.BaseHTTPRequestHandler):
