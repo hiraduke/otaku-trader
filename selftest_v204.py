@@ -2048,6 +2048,80 @@ def t_ui():
         finally:
             pg4.close()
 
+        # --- v2.0.5 PR-D(F3·F4): 5개 뷰포트 가로 넘침 0 · 헤더 핵심 버튼 가시·클릭 가능 · 내부 그리드 1열 ---
+        pg5 = browser.new_page(viewport={"width": 390, "height": 844}, locale="ko-KR")
+        try:
+            pg5.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.2)
+            for vw, vh in ((390, 844), (768, 1024), (1024, 768), (1366, 768), (1600, 900)):
+                pg5.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.6)
+                for page_name in ("main", "strategy", "settings"):
+                    pg5.evaluate(f"showPage('{page_name}')"); time.sleep(0.5)
+                    pg5.evaluate("window.scrollTo(0, 0)"); time.sleep(0.2)
+                    lay = pg5.evaluate("""(() => {
+                        const q = s => document.querySelector(s);
+                        const vis = el => { if (!el) return false; const cs = getComputedStyle(el), b = el.getBoundingClientRect();
+                            return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; };
+                        const box = el => { const b = el.getBoundingClientRect(); return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+                        const clk = el => { if (!el) return false; const b = el.getBoundingClientRect();
+                            const e = document.elementFromPoint(Math.round((b.left + b.right) / 2), Math.round((b.top + b.bottom) / 2));
+                            return !!(e && (e === el || el.contains(e) || (e.closest && e.closest('button') === el))); };
+                        const nTracks = v => { v = (v || '').trim(); if (!v || v === 'none') return 0;
+                            let dep = 0, n = 1, prevSp = false;
+                            for (const ch of v){ if (ch === '(') dep++; else if (ch === ')') dep--;
+                                else if (/\\s/.test(ch) && dep === 0){ if (!prevSp) n++; prevSp = true; continue; } prevSp = false; }
+                            return n; };
+                        const hdr = q('.topbar.topbar1');
+                        const tabs = [...document.querySelectorAll('#tabs button')];
+                        return {
+                          vw: innerWidth, vh: innerHeight,
+                          docSW: document.documentElement.scrollWidth, bodySW: document.body.scrollWidth,
+                          hdrSW: hdr.scrollWidth, hdrCW: hdr.clientWidth, hdrH: Math.round(hdr.getBoundingClientRect().height),
+                          tabs: tabs.map(b => ({name: b.textContent.trim(), vis: vis(b), ck: clk(b), ...box(b)})),
+                          start: {vis: vis(q('#btnStart')), ck: clk(q('#btnStart')), ...box(q('#btnStart'))},
+                          stop: {vis: vis(q('#btnStop')), ck: clk(q('#btnStop')), ...box(q('#btnStop'))},
+                          sound: {vis: vis(q('#btnSound')), ck: clk(q('#btnSound')), ...box(q('#btnSound'))},
+                          pill: {vis: vis(q('.topbar1 .pill')), ...box(q('.topbar1 .pill'))},
+                          rail: [...document.querySelectorAll('#rail button')].map(b => ({vis: vis(b), ck: clk(b), ...box(b)})),
+                          midCols: nTracks(getComputedStyle(q('.mid-row')).gridTemplateColumns),
+                          midW: Math.round(q('.mid-row').getBoundingClientRect().width),
+                          perfCols: q('.perf-grid') ? nTracks(getComputedStyle(q('.perf-grid')).gridTemplateColumns) : -1,
+                        };
+                    })()""")
+                    def _in(b):
+                        return b["vis"] and b["l"] >= -1 and b["r"] <= lay["vw"] + 1
+                    hdr_ok = (lay["docSW"] <= lay["vw"] + 1 and lay["bodySW"] <= lay["vw"] + 1
+                              and lay["hdrSW"] <= lay["hdrCW"] + 1
+                              and len(lay["tabs"]) == 4
+                              and [t["name"] for t in lay["tabs"]] == ["가상 연습", "모의 매매", "🔴 실전 매매", "비교"]
+                              and all(_in(t) and t["ck"] and t["h"] >= 20 for t in lay["tabs"])
+                              and _in(lay["start"]) and lay["start"]["ck"] and _in(lay["stop"]) and lay["stop"]["ck"]
+                              and _in(lay["sound"]) and lay["sound"]["ck"] and _in(lay["pill"])
+                              and len(lay["rail"]) == 3 and all(_in(r) and r["ck"] and r["h"] >= 24 for r in lay["rail"]))
+                    if vw <= 1100:
+                        grid_ok = (lay["midCols"] == 1 and lay["midW"] >= lay["vw"] - 24 and lay["perfCols"] in (-1, 1))
+                    else:
+                        grid_ok = (lay["midCols"] == 2)  # 데스크톱 2열 유지
+                    check(f"v2.0.5 PR-D 반응형 — 가로 넘침 0 · 헤더/레일 버튼 가시·클릭 · 그리드 @ {vw}×{vh} {page_name}",
+                          hdr_ok and (grid_ok if page_name == "main" else True),
+                          str({"docSW": lay["docSW"], "bodySW": lay["bodySW"], "hdr": [lay["hdrSW"], lay["hdrCW"]],
+                               "tabs": [(t["l"], t["r"], t["h"], t["ck"]) for t in lay["tabs"]],
+                               "start": [lay["start"]["r"], lay["start"]["h"]], "stop": [lay["stop"]["r"], lay["stop"]["h"]],
+                               "sound": [lay["sound"]["r"], lay["sound"]["h"]], "pill": lay["pill"]["r"],
+                               "rail": [(r["l"], r["r"], r["h"], r["ck"]) for r in lay["rail"]],
+                               "mid": [lay["midCols"], lay["midW"]], "perf": lay["perfCols"]})[:300])
+                if vw == 390:
+                    pg5.evaluate("showPage('strategy'); showPageSub('strategy','rule')"); time.sleep(0.5)
+                    pg5.evaluate("window.scrollTo(0, 0)"); time.sleep(0.2)
+                    rb = pg5.evaluate("""(() => ['btnRuleLoadDefault','btnRuleReset','btnSaveRules'].map(id => {
+                        const el = document.getElementById(id), b = el.getBoundingClientRect();
+                        return {id, l: Math.round(b.left), r: Math.round(b.right), w: Math.round(b.width), h: Math.round(b.height),
+                                vis: getComputedStyle(el).display !== 'none'}; }))()""")
+                    check("v2.0.5 PR-D 390px 전략 화면 규칙 버튼 3개(#btnRuleLoadDefault·#btnRuleReset·#btnSaveRules) 뷰포트 내부",
+                          len(rb) == 3 and all(b["vis"] and b["l"] >= 0 and b["r"] <= 390 and b["h"] >= 16 for b in rb), str(rb)[:240])
+                    pg5.evaluate("showPage('main')"); time.sleep(0.3)
+        finally:
+            pg5.close()
+
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try:

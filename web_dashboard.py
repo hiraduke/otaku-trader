@@ -4970,7 +4970,7 @@ table th, th{position:sticky;top:0;z-index:2;background:#12161b}
 .struct-grow.struct-all.on{border-color:#3f5346;background:#161e19}
 .struct-grow .gbadge{color:#8fa4bd}
 .nightly-box{grid-column:1/-1}
-.collect-grid{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.collect-grid{grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
 .ind-chip{cursor:default;display:inline-flex;align-items:center;gap:3px}
 .ind-chip input[type=checkbox]{width:11px;height:11px;margin:0;accent-color:var(--accent);cursor:pointer}
 .ind-chip .ind-name{cursor:pointer}
@@ -5111,6 +5111,78 @@ button,.btn,[role="button"]{user-select:none;-webkit-user-select:none;-webkit-us
 button{cursor:pointer}
 button > *, button svg, button i, button span, .btn > *{pointer-events:none}
 button:disabled{cursor:not-allowed}
+/* ================= v2.0.5 PR-D: 반응형 레이아웃 (F3·F4 — 태블릿 1024/768 · 폰 390) ================= */
+/* 패널 헤더 — 공간이 모자라면 줄바꿈해 넘침 0 (데스크톱은 여유가 있어 1줄 그대로) */
+.panel-head{flex-wrap:wrap;row-gap:2px}
+.panel-head h2{min-width:0;max-width:100%;overflow:hidden}
+.panel-head .sub{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
+.panel-head .right{margin-left:auto}
+.pgsubtabs{flex-wrap:wrap;overflow:visible}
+/* collect-grid — 뒤쪽 auto-fit 규칙이 미디어 쿼리를 덮어쓰지 않게 */
+.collect-grid{grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+@media (max-width:1280px){.collect-grid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1100px){.collect-grid{grid-template-columns:1fr}}
+@media (max-width:1100px){
+  /* F4: 상단 가운데(잔고·수익률 + 매매현황) · 성과 그리드를 1열로 접는다 */
+  .mid-row{grid-template-columns:minmax(0,1fr)}
+  .perf-grid{grid-template-columns:minmax(0,1fr)}
+  .perf-chart-box{min-height:220px}
+  /* F3: 헤더 — 우선순위 낮은 시계부터 숨김 · 간격 축소 */
+  .topbar1 #clock{display:none}
+  .topbar.topbar1{padding:6px 10px 0;gap:6px}
+}
+@media (max-width:960px){
+  /* F3: 빌드 꼬리표·헤더 부제 숨김, 워드마크 축소 — 모드 탭·시작/중지·체결음·상태는 유지 */
+  .topbar1 #buildTag{display:none}
+  .topbar1 .wm-sub{display:none}
+  .topbar1 .hdr-slot{padding:0 8px 0 0;gap:7px}
+  .topbar1 .wm{font-size:13px;letter-spacing:.6px}
+  .topbar1 .tabs button{padding:4px 6px}
+  .topbar1 .ctrls{padding:1px 3px}
+}
+@media (max-width:768px){
+  .topbar.topbar1{gap:5px;padding:6px 8px 0}
+  .topbar1 .tabs button{padding:4px 5px}
+  .topbar1 .logo-mark{width:30px;height:30px}
+  .topbar1 .otk-logo-a2{width:30px;height:30px}
+  /* 차트 상단 2줄 바 — 시간봉 버튼·검색이 넘치면 줄바꿈 */
+  .ch-row1{min-width:0}
+  .chart-head .meta{max-width:100%;min-width:0;flex:1 1 auto}
+  .ch-row2{flex-wrap:wrap;row-gap:4px}
+  .ch-row2 .chctrl{flex-wrap:wrap;row-gap:4px;max-width:100%}
+  .ch-row .ch-search{margin-left:0}
+  .ch-row .ch-search input{width:min(150px,100%)}
+  .ch-results{width:min(264px,calc(100vw - 20px))}
+  .seg-sel{min-width:0;max-width:100%}
+  .cand-panel{width:min(320px,92vw)}
+  .rule-addbar{flex-wrap:wrap}
+  .chart-foot{flex-wrap:wrap;row-gap:2px}
+  .chart-foot #chHint{white-space:normal;flex:1 1 100%;overflow-wrap:anywhere;line-height:1.35}
+}
+@media (max-width:560px){
+  /* 설정 — 키 입력 행·상태 문구 1열 스택, 왼쪽 여백 제거 */
+  .settings-stack .key-row,.key-row{grid-template-columns:minmax(0,1fr);max-width:none}
+  .settings-stack .key-row input{max-width:none}
+  .settings-stack .key-status,.key-status{margin-left:0}
+  .collect-stats{grid-template-columns:minmax(0,1fr)}
+  .cand-panel{width:min(320px,100vw)}
+  .wl-search-row{flex-wrap:wrap}
+}
+@media (max-width:480px){
+  /* F3: 폰 — 헤더를 2줄로 정리(1줄: 로고+모드 탭 / 2줄: 시작·중지·체결음·상태) */
+  .topbar.topbar1{flex-wrap:wrap;height:auto;min-height:0;max-height:none;padding:5px 8px 6px;row-gap:5px;column-gap:6px;overflow:hidden}
+  .topbar1 .hdr-slot{height:auto;border-right:0;padding:0;flex:0 0 auto}
+  .topbar1 .hdr-slot .wm-wrap{display:none}
+  .topbar1 .wm{font-size:12px;letter-spacing:.3px}
+  .topbar1 .tabs{flex:0 1 auto;min-width:0}
+  .topbar1 .tabs button{padding:4px 4px}
+  .topbar1 .grow{display:none}
+  .topbar1 .pill{margin-left:auto}
+  /* 본문 위 가로 메뉴는 2줄 헤더 바로 아래에 붙는다 */
+  main>.rail{top:88px}
+  .modal{padding:12px}
+  .mask{padding:10px}
+}
 </style>
 </head>
 <body>
