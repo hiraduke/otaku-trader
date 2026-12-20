@@ -1928,7 +1928,7 @@ def t_ui():
         _wd_dt = open(DASH, encoding="utf-8").read()
         _dt_css = _wd_dt.split("/* ================= #1652·#1657·#1659: 대시보드 공통 표 스타일(.dt)")[1].split("th,td{padding:2px 4px")[0] if "#1652·#1657·#1659: 대시보드 공통 표 스타일(.dt)" in _wd_dt else ""
         check("#1657·#1659 공통 표 스타일(.dt) — 세로 구분선 없이 바깥 박스+행 가로 라인(border-collapse:collapse) · 문자 좌측 · 숫자 우측(tabular-nums) · 만족/계좌/비교 표가 같은 클래스 사용",
-              ".dt{width:100%;border-collapse:collapse;" in _dt_css
+              "table.dt{width:100%;border-collapse:collapse;" in _dt_css
               and "border:1px solid #3d4a5b}" in _dt_css
               and ".dt th,.dt td{padding:4px 7px;border:0;border-bottom:1px solid #27313d;text-align:left;" in _dt_css
               and ".dt th.num,.dt td.num{text-align:right;font-variant-numeric:tabular-nums}" in _dt_css

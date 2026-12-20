@@ -4558,7 +4558,7 @@ table{width:100%;border-collapse:collapse;font-size:11px}
    대표님 지정: 세로 구분선(border-left/right) 없이 바깥 박스 라인 + 행 간 가로 라인(border-bottom)만 ·
    문자 열은 좌측 정렬 · 숫자 열은 우측 정렬(숫자 폰트 tabular-nums) · 스크롤 시 헤더 sticky.
    조건 만족 종목(.pm-table) · 저장된 계좌(.acct-table) · 비교 표(.cmp-table)가 이 클래스를 함께 쓴다. */
-.dt{width:100%;border-collapse:collapse;border-spacing:0;table-layout:fixed;font-size:11px;background:#0e1318;border:1px solid #3d4a5b}
+table.dt{width:100%;border-collapse:collapse;border-spacing:0;table-layout:fixed;font-size:11px;background:#0e1318;border:1px solid #3d4a5b}
 .dt th,.dt td{padding:4px 7px;border:0;border-bottom:1px solid #27313d;text-align:left;vertical-align:middle;white-space:nowrap}
 .dt thead th{position:sticky;top:0;z-index:2;font-size:10px;font-weight:600;color:#c3cedb;background:#1c2531;border-bottom:1px solid #3d4a5b}
 .dt tbody tr:last-child td{border-bottom:0}
