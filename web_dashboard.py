@@ -36,7 +36,7 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.0.4"
+VERSION = "2.0.5"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS plan (
 CREATE TABLE IF NOT EXISTS positions (
     code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL,
     opened_date TEXT, peak_close REAL, stop_px REAL,
-    ladder_done TEXT, status TEXT, updated_at TEXT);
+    ladder_done TEXT, status TEXT, updated_at TEXT, origin TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
     code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
@@ -211,7 +211,7 @@ CREATE TABLE IF NOT EXISTS fills (
     amount REAL, fee REAL, tax REAL, pnl REAL,
     reason TEXT, odno TEXT, mode TEXT);
 CREATE TABLE IF NOT EXISTS pending (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, code TEXT, side TEXT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, side TEXT,
     qty INTEGER, expect_price REAL, odno TEXT, note TEXT);
 """
 
@@ -11463,6 +11463,11 @@ document.querySelectorAll("#tabs button").forEach(btn=>{
 
 /* ---------- 6번: 버전 관리 히스토리 (상단 버전 배지 클릭) ---------- */
 const VER_HISTORY = [
+  {v:"2.0.5", date:"2026-12-20", items:[
+    "#1499 실전 치명 버그 6건 — 조건식 매도 규칙(pos·mtf) 정상 평가 · 추가매수 킬스위치 검사 · 기존/수동 보유는 가짜 진입 없이 external 로 동기화 · 주문 POST 재전송 금지·취소 도우미·전일 pending 만료·중복 주문 방지 · 웹소켓 틱 전역 쿨다운·연결 상태 정확 표시·비재귀 재연결 · 업데이트 선택적 SHA256 검증",
+    "v2.0.5 PR A~G — 로드맵 정리 · 좁은 화면 페이지 이동 · 반응형 레이아웃(1024/768/390) · 터치 친화 UI·차트 핀치 줌 · 원격 접근 허용목록 가드(remote_guard) · dash_auth fail-closed · allow_real_nxt 재귀 새니타이저",
+    "앱 모드 마감 — 커서 모니터 작업 영역 맞춤 · Chrome → Edge → 기본 브라우저 폴백 안내 · 로컬 PC(127.0.0.1)에서만 실전매매 해제 · 외부 터널은 차단 유지",
+  ]},
   {v:"2.0.4", date:"2026-12-19", items:[
     "차트 조작 개편 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소 (메인·시뮬 공통, 최신 끝 실시간 추종 복귀)",
     "상단 차트 바 2줄 분리 · 1·3·5·10·15분 + 30~480분 드롭다운 + 종목 검색",

@@ -79,7 +79,7 @@ try:                                   # #886: watchlist.json 이 없을 때만 
 except Exception:                      # pragma: no cover
     watchlist_defaults = None
 
-VERSION = "2.0.4"
+VERSION = "2.0.5"
 
 # #1499 ①: 웹소켓 틱으로 cycle 을 깨울 수 있는 전역 최소 간격(초).
 # 보유 평단·손절가 ±1% 근처의 반복 체결 틱이 30초 poll 대기를 무력화하지 않게 한다.
