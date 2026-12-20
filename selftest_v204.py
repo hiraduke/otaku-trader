@@ -324,20 +324,22 @@ def t_version_files():
     oc = open(op, encoding="utf-8", newline="").read() if os.path.isfile(op) else ""
     check("open_dashboard.bat — pythonw 우선 · --no-console · 콘솔 창 숨김",
           "pythonw" in oc and "--no-console" in oc and "--no-browser" in oc, "")
-    check("open_dashboard.bat — 전용 앱 창 모드(--app)", "--app=%URL%" in oc and "msedge" in oc)
-    check("open_dashboard.bat — 앱 창 최대화(--start-maximized) · Chrome 3경로+PATH·Edge 2경로+PATH 모두 적용 · CRLF 유지",
-          oc.count("--start-maximized --app=%URL%") == 7
-          and all(k in oc for k in ("msedge", "chrome.exe"))
+    _oact = [ln.strip() for ln in oc.splitlines() if not ln.strip().lower().startswith("rem")]
+    check("#1643 open_dashboard.bat — 브라우저 열기는 공용 함수(--open-url) 하나로 통일 · Chrome/Edge --app·--window-size 직접 실행 제거 · CRLF 유지",
+          '--open-url "%URL%"' in oc and oc.count('--open-url "%URL%"') == 1
+          and not any(("chrome.exe" in ln or "msedge" in ln or "--app=" in ln or "--window-size" in ln
+                       or "--start-maximized" in ln or "--window-position" in ln) for ln in _oact)
           and "\r\n" in oc and oc.count("\n") == oc.count("\r\n"), "")
-    _fit = oc[oc.find(":open_fit"):]
-    check("#945 open_dashboard.bat — 브라우저 우선순위 Chrome(chrome.exe) → Edge(msedge.exe) → 기본 브라우저 (LOCALAPPDATA·PATH 확인)",
-          oc.index("chrome.exe") < oc.index("msedge.exe")
-          and "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe" in oc
-          and "where chrome.exe" in oc and "where msedge.exe" in oc
-          and _fit.index("chrome.exe") < _fit.index("msedge.exe")
-          and 'start "" %URL%' in _fit, "")
-    check("open_dashboard.bat — 예전 pause/콘솔 유지 제거", "\npause" not in oc.lower()
-          and "%PY% web_dashboard.py" not in oc)
+    _wd0 = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    _ob_fn = _wd0.split("def open_dashboard_browser(url):")[1].split("def main(")[0] if "def open_dashboard_browser(url):" in _wd0 else ""
+    check("#1643 web_dashboard.py — 열기 함수 open_dashboard_browser 한 곳(webbrowser.open) · 직접 실행과 --open-url 배치가 같은 함수 사용",
+          bool(_ob_fn) and "webbrowser.open(url)" in _ob_fn
+          and _wd0.count("webbrowser.open(") == 1
+          and "open_dashboard_browser(args.open_url)" in _wd0
+          and "open_dashboard_browser(url)" in _wd0.replace("def open_dashboard_browser(url):", ""), "")
+    check("open_dashboard.bat — 예전 pause/콘솔 유지 제거 · 서버는 pythonw 로만 실행",
+          "\npause" not in oc.lower()
+          and 'start "" %PYW% "web_dashboard.py" --no-console --no-browser' in oc)
     # --- 서버 종료 버튼·API
     check("화면 [서버 종료] 버튼 · /api/shutdown 라우트",
           'id="btnServerStop"' in html and "/api/shutdown" in html and hasattr(wd, "TunnelRunner"))
@@ -1846,17 +1848,34 @@ def t_ui():
             const items = [...host.querySelectorAll('.pm-item')];
             const one = items[0];
             const nm = one ? one.querySelector('.nm') : null;
-            const cs = one ? getComputedStyle(one) : null;
             const ncs = nm ? getComputedStyle(nm) : null;
+            const tbl = document.getElementById('pmTable');
+            const ths = tbl ? [...tbl.querySelectorAll('thead th')] : [];
+            const tcs = tbl ? getComputedStyle(tbl) : null;
+            const wrapCs = getComputedStyle(host);
+            const tds = one ? [...one.querySelectorAll('td')] : [];
+            const tdCs = tds.map(x => getComputedStyle(x));
             const grid = document.querySelector('.rule-grid'), ed = document.querySelector('.rule-editor'),
                   pv = document.querySelector('.prev-pane'), pb = document.getElementById('prevBox');
             return {n: items.length, texts: items.map(e => e.innerText.replace(/\\s+/g,' ').trim()),
                     codes: items.map(e => e.dataset.code), cdChildren: host.querySelectorAll('.cd').length,
-                    nms: items.map(e => { const n_ = e.querySelector('.nm'); return n_ ? n_.innerText.trim() : ''; }),
-                    nmText: nm ? nm.innerText.trim() : '', nmW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
+                    nms: items.map(e => { const n_ = e.querySelector('.nm'); return n_ ? n_.innerText.replace(/\\s+/g,' ').trim() : ''; }),
+                    nmText: nm ? nm.innerText.replace(/\\s+/g,' ').trim() : '', nmW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
                     nmScroll: nm ? nm.scrollWidth : 0, nmClient: nm ? nm.clientWidth : 0,
-                    padL: cs ? cs.paddingLeft : '', padR: cs ? cs.paddingRight : '', gap: cs ? cs.columnGap : '',
-                    nmTextOverflow: ncs ? ncs.textOverflow : '', itemW: one ? Math.round(one.getBoundingClientRect().width) : 0,
+                    padL: ncs ? ncs.paddingLeft : '', padR: ncs ? ncs.paddingRight : '',
+                    nmTextOverflow: ncs ? ncs.textOverflow : '', nmAlign: ncs ? ncs.textAlign : '',
+                    itemW: one ? Math.round(one.getBoundingClientRect().width) : 0,
+                    headers: ths.map(t => t.innerText.trim()), thAlign: ths.map(t => getComputedStyle(t).textAlign),
+                    thPos: ths.map(t => getComputedStyle(t).position), thTop: ths.map(t => getComputedStyle(t).top),
+                    thBg: ths[0] ? getComputedStyle(ths[0]).backgroundColor : '',
+                    tblLayout: tcs ? tcs.tableLayout : '', tblCollapse: tcs ? tcs.borderCollapse : '',
+                    tblBorderT: tcs ? tcs.borderTopWidth : '', tblBorderL: tcs ? tcs.borderLeftWidth : '',
+                    thBorderL: ths[0] ? getComputedStyle(ths[0]).borderLeftWidth : '',
+                    tdBorderL: tds[0] ? tdCs[0].borderLeftWidth : '', tdBorderR: tds[0] ? tdCs[0].borderRightWidth : '',
+                    tdBorderB: tds[0] ? tdCs[0].borderBottomWidth : '',
+                    tdAlign: tdCs.map(c => c.textAlign), pxTab: tds[1] ? tdCs[1].fontVariantNumeric : '',
+                    tdWidths: tds.map(x => Math.round(x.getBoundingClientRect().width)),
+                    maxH: wrapCs.maxHeight, wrapOy: wrapCs.overflowY, wrapMaxPx: parseFloat(wrapCs.maxHeight) || 0,
                     gridW: Math.round(grid.getBoundingClientRect().width), edW: Math.round(ed.getBoundingClientRect().width),
                     pvW: Math.round(pv.getBoundingClientRect().width), pbW: Math.round(pb.getBoundingClientRect().width),
                     pbH: Math.round(pb.getBoundingClientRect().height)};
@@ -1869,14 +1888,81 @@ def t_ui():
               and all(nm_ and (nm_ in t_) for nm_, t_ in zip(pmx["nms"], pmx["texts"])),
               str({"n": pmx["n"], "texts": pmx["texts"][:2], "codes": pmx["codes"][:2], "nms": pmx["nms"][:2],
                    "cd": pmx["cdChildren"]})[:220])
-        check("#906 만족 종목 표 — 종목명 칸이 글자 폭에 맞고(잘림 없음) 표 칸·여백이 좁음",
-              pmx["n"] >= 1 and pmx["nmScroll"] <= pmx["nmClient"] + 1
-              and pmx["nmW"] <= pmx["nmScroll"] + 24 and pmx["nmTextOverflow"] != "ellipsis"
-              and pmx["padL"] in ("1px", "2px", "3px", "4px") and pmx["itemW"] < pmx["edW"],
-              str({k: pmx[k] for k in ("nmW", "nmScroll", "nmClient", "padL", "padR", "gap", "itemW", "edW")}))
+        check("#1652·#1656 조건 만족 종목 표 — 헤더 4열(종목명|현재가|매수|매도) · table-layout:fixed + 열별 폭 · 스크롤 시 헤더 sticky",
+              pmx["headers"] == ["종목명", "현재가", "매수", "매도"]
+              and pmx["tblLayout"] == "fixed" and len(pmx["tdWidths"]) == 4
+              and pmx["tdWidths"][0] > pmx["tdWidths"][1] and all(pmx["tdWidths"][i] > 0 for i in range(4))
+              and all(p == "sticky" for p in pmx["thPos"]) and all(tp == "0px" for tp in pmx["thTop"])
+              and pmx["wrapOy"] in ("auto", "scroll") and 0 < pmx["wrapMaxPx"] <= 240 and pmx["thBg"] != "rgba(0, 0, 0, 0)",
+              str({k: pmx[k] for k in ("headers", "tblLayout", "tdWidths", "thPos", "thTop", "maxH", "wrapOy", "thBg")}))
+        check("#906·#1657 만족 종목 표 — 종목명 잘림 없음 · 문자(종목명) 좌측 정렬 · 현재가/매수/매도 우측 정렬(tabular-nums) · 세로 구분선 없음",
+              pmx["nmScroll"] <= pmx["nmClient"] + 1 and pmx["nmTextOverflow"] != "ellipsis"
+              and pmx["nmAlign"] == "left" and pmx["thAlign"] == ["left", "right", "right", "right"]
+              and pmx["tdAlign"] == ["left", "right", "right", "right"]
+              and "tabular-nums" in pmx["pxTab"] and pmx["itemW"] < pmx["edW"]
+              and pmx["tblCollapse"] == "collapse" and pmx["tblBorderT"] == "1px" and pmx["tblBorderL"] == "1px"
+              and pmx["thBorderL"] == "0px" and pmx["tdBorderL"] == "0px" and pmx["tdBorderR"] == "0px"
+              and pmx["tdBorderB"] == "1px",
+              str({k: pmx[k] for k in ("nmW", "nmScroll", "nmClient", "nmAlign", "thAlign", "tdAlign", "pxTab",
+                                        "tblCollapse", "tblBorderT", "thBorderL", "tdBorderL", "tdBorderR", "tdBorderB", "itemW", "edW")}))
         check("#907 남는 가로 공간을 타점차트 폭 확대로 — 타점차트 패널이 조건식 빌더보다 넓고(1680에서 850px+) 확대됨",
               pmx["pvW"] > pmx["edW"] + 80 and pmx["pbW"] >= 850 and pmx["pbH"] >= 340,
               str({k: pmx[k] for k in ("gridW", "edW", "pvW", "pbW", "pbH")}))
+
+        # --- #1652·#1656 만족 종목 0건 — 빈 상태 문구 한 줄(빈 공간 과도하게 남지 않음)
+        # 빈 상태는 같은 JS 실행 안에서 바로 그리고 측정한다(뒤이어 도는 자동 재검사와 경합하지 않게).
+        pme = pg.evaluate("""(() => { renderRuleMatches({items: []}); const host = document.getElementById('prevMatches');
+            const tbl = document.getElementById('pmTable'); const er = host.querySelector('.empty-row');
+            const hd = host.querySelector('.pm-head');
+            return {rows: host.querySelectorAll('.pm-item').length, empty: er ? er.innerText.trim() : '',
+                    colspan: er ? (er.querySelector('td')||{}).colSpan : 0, headLine: hd ? hd.innerText.trim() : '',
+                    h: tbl ? Math.round(tbl.getBoundingClientRect().height) : -1,
+                    headers: [...host.querySelectorAll('thead th')].map(t => t.innerText.trim())}; })()""")
+        check("#1652·#1656 만족 종목 0건 — 헤더는 유지하고 빈 상태 문구 한 줄만 표시(빈 공간 없음)",
+              pme["rows"] == 0 and "지금 조건을 만족하는 종목이 없습니다" in pme["empty"] and pme["colspan"] == 4
+              and pme["headLine"] == "" and pme["headers"] == ["종목명", "현재가", "매수", "매도"]
+              and 20 <= pme["h"] <= 90, str(pme))
+        pg.evaluate("scanRuleMatches()"); time.sleep(1.8)
+
+        # --- #1657·#1659 대시보드 공통 표 스타일(.dt) 정적 검증
+        _wd_dt = open(DASH, encoding="utf-8").read()
+        _dt_css = _wd_dt.split("/* ================= #1652·#1657·#1659: 대시보드 공통 표 스타일(.dt)")[1].split("th,td{padding:2px 4px")[0] if "#1652·#1657·#1659: 대시보드 공통 표 스타일(.dt)" in _wd_dt else ""
+        check("#1657·#1659 공통 표 스타일(.dt) — 세로 구분선 없이 바깥 박스+행 가로 라인(border-collapse:collapse) · 문자 좌측 · 숫자 우측(tabular-nums) · 만족/계좌/비교 표가 같은 클래스 사용",
+              "table.dt{width:100%;border-collapse:collapse;" in _dt_css
+              and "border:1px solid #3d4a5b}" in _dt_css
+              and ".dt th,.dt td{padding:4px 7px;border:0;border-bottom:1px solid #27313d;text-align:left;" in _dt_css
+              and ".dt th.num,.dt td.num{text-align:right;font-variant-numeric:tabular-nums}" in _dt_css
+              and "border-left:" not in _dt_css and "border-right:" not in _dt_css
+              and 'class="dt pm-table"' in _wd_dt and 'class="acct-table dt"' in _wd_dt
+              and 'class="dt cmp-table"' in _wd_dt, "")
+
+        # --- #1648 전략 탭 우측 타점 차트 세로 높이만 확대 (가로 폭·좌측 빌더 폭 유지 · 아래 여백 활용 · resize 재렌더링)
+        def _ly1648():
+            return pg.evaluate("""(() => { const panel=document.getElementById('rulePanel'), grid=document.querySelector('.rule-grid'),
+                ed=document.querySelector('.rule-editor'), pv=document.querySelector('.prev-pane'), pb=document.getElementById('prevBox'), cv=document.getElementById('prevChart');
+                const pr=panel.getBoundingClientRect(), gr=grid.getBoundingClientRect(), er=ed.getBoundingClientRect(),
+                      pvr=pv.getBoundingClientRect(), pbr=pb.getBoundingClientRect(), cvr=cv.getBoundingClientRect();
+                return {panelBottom:Math.round(pr.bottom), gridBottom:Math.round(gr.bottom), gapBelow:Math.round(pr.bottom-gr.bottom),
+                        edW:Math.round(er.width), pvW:Math.round(pvr.width), pbW:Math.round(pbr.width), pbH:Math.round(pbr.height),
+                        cvH:Math.round(cvr.height), cvW:Math.round(cvr.width), boxH:Math.round(pbr.height)}; })()""")
+        ly0 = _ly1648()
+        check("#1648 전략 탭 — 빌더 패널 본문이 남는 세로 높이를 채우고 우측 타점 차트 세로만 확대(가로 폭·좌측 빌더 폭 유지)",
+              ly0["gapBelow"] <= 16 and ly0["pbH"] >= 480 and ly0["cvH"] >= 470
+              and ly0["edW"] == pmx["edW"] and ly0["pvW"] == pmx["pvW"] and ly0["pbW"] == pmx["pbW"]
+              and abs(ly0["cvH"] - (ly0["boxH"] - 2)) <= 3,
+              str({**ly0, "baseEdW": pmx["edW"], "basePvW": pmx["pvW"], "basePbW": pmx["pbW"]}))
+        pg.set_viewport_size({"width": 1680, "height": 800}); time.sleep(0.8)
+        ly1 = _ly1648()
+        check("#1648 타점 차트 창 높이 변경(resize) — 캔버스 높이가 박스 높이를 따라 줄어 재렌더링됨 · 폭 유지",
+              ly1["pbH"] < ly0["pbH"] and abs(ly1["cvH"] - (ly1["boxH"] - 2)) <= 3
+              and ly1["edW"] == ly0["edW"] and ly1["pbW"] == ly0["pbW"],
+              f"{ly0['pbH']}→{ly1['pbH']} · {ly0['cvH']}→{ly1['cvH']} · box {ly1['boxH']}")
+        pg.set_viewport_size({"width": 1680, "height": 1050}); time.sleep(0.8)
+        ly2 = _ly1648()
+        check("#1648 타점 차트 창 높이 복원 — 세로 높이 원복 · 가로 폭 유지",
+              abs(ly2["pbH"] - ly0["pbH"]) <= 2 and abs(ly2["cvH"] - (ly2["boxH"] - 2)) <= 3
+              and ly2["edW"] == ly0["edW"] and ly2["pbW"] == ly0["pbW"],
+              f"{ly1['pbH']}→{ly2['pbH']}")
 
         bt = pg.evaluate("(() => { const el=document.getElementById('buildTag'); return el ? el.textContent.trim() : ''; })()")
         check("#859 상단 빌드 꼬리표 표시 유지", bool(bt) and "v2.0.5" in bt, bt[:70])
@@ -2243,6 +2329,33 @@ def t_ui():
               and "등록됨(끝 4자리" in kt2["secretText"] and "끝 4자리 9999" in kt2["secretText"]
               and "표검증 계좌" in kt2["nameText"] and "등록됨(끝 4자리" in kt2["nameText"],
               str({k: kt2[k] for k in ("keyText", "secretText", "nameText", "listLeak")}))
+        # --- #1657·#1659 계좌 표·비교 표도 공통 표 스타일(.dt) — 세로 구분선 없이 바깥 박스+가로 라인, 문자 좌측·숫자 우측
+        dt_all = pg.evaluate(r"""(() => {
+            const info = t => { if (!t) return null; const cs = getComputedStyle(t), th = t.querySelector('th'), tr = t.querySelector('tbody tr'),
+                tds = tr ? [...tr.querySelectorAll('td')] : [];
+                return {cls: t.className, layout: cs.tableLayout, collapse: cs.borderCollapse, borderT: cs.borderTopWidth,
+                        thPos: th ? getComputedStyle(th).position : '', thAlign: th ? getComputedStyle(th).textAlign : '',
+                        thAligns: [...t.querySelectorAll('th')].map(x => getComputedStyle(x).textAlign),
+                        tdL: tds[0] ? getComputedStyle(tds[0]).borderLeftWidth : '', tdR: tds[0] ? getComputedStyle(tds[0]).borderRightWidth : '',
+                        tdAligns: tds.map(x => getComputedStyle(x).textAlign),
+                        numRight: tds.length > 1 ? getComputedStyle(tds[1]).textAlign : ''};
+            };
+            return {acct: info(document.getElementById('acctTablePaper')), cmp: info(document.querySelector('.cmp-table'))};
+        })()""")
+        _a = dt_all.get("acct") or {}
+        _c = dt_all.get("cmp") or {}
+        check("#1657·#1659 계좌 표(.acct-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 1px · sticky 헤더 · 문자 좌측 정렬",
+              bool(_a) and "dt" in (_a.get("cls") or "").split() and _a.get("collapse") == "collapse"
+              and _a.get("borderT") == "1px" and _a.get("thPos") == "sticky"
+              and (_a.get("thAligns") or []) == ["center", "left", "left", "left", "left", "right"]
+              and _a.get("tdL") == "0px" and _a.get("tdR") == "0px"
+              and (_a.get("tdAligns") or []) == ["center", "left", "left", "left", "left", "right"], str(_a))
+        check("#1657·#1659 비교 표(.cmp-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 · 문자(첫 열) 좌측 · 숫자 열 우측",
+              bool(_c) and "dt" in (_c.get("cls") or "").split() and _c.get("collapse") == "collapse"
+              and _c.get("borderT") == "1px" and _c.get("tdL") == "0px" and _c.get("tdR") == "0px"
+              and (_c.get("thAligns") or []) == ["left", "right", "right", "right", "right"]
+              and (_c.get("tdAligns") or ["", ""])[0] == "left" and (_c.get("tdAligns") or ["", ""])[1] == "right"
+              and _c.get("numRight") == "right", str(_c))
         check("#914 [토큰 초기화] — 경고성 앰버 색(btn warn) · 툴팁/옆 안내 '평소에는 누르지 말고 … 1일 1회 발급 원칙'",
               bool(kt["token"]) and "warn" in kt["token"]["cls"] and "평소에는 누르지" in kt["token"]["title"]
               and "1일 1회 발급 원칙" in kt["token"]["title"] and kt["token"]["noteShown"]
@@ -2719,9 +2832,9 @@ def t_autoupdate(dash_pid=None):
     # --- open_dashboard.bat / 업데이트_및_실행.bat 정적 검사
     ob = open(os.path.join(HERE, "open_dashboard.bat"), "rb").read()
     oc = ob.decode("utf-8")
-    check("open_dashboard.bat — CRLF · BOM 없음 · --start-maximized --app=%URL% 7곳 유지",
+    check("open_dashboard.bat — CRLF · BOM 없음 · #1643 공용 열기(--open-url)로 통일(Chrome/Edge 직접 실행 줄 없음)",
           not ob.startswith(b"\xef\xbb\xbf") and ob.count(b"\n") == ob.count(b"\r\n")
-          and oc.count("--start-maximized --app=%URL%") == 7 and "msedge" in oc and "chrome.exe" in oc)
+          and '--open-url "%URL%"' in oc and "--app=%URL%" not in oc and "--start-maximized" not in oc)
     check("open_dashboard.bat — 항상 GitHub 점검(dashboard_updater --check/--apply) · 임시 인계(trampoline)로 자기 자신도 갱신 · 업데이터도 임시 사본으로 실행",
           "dashboard_updater.py" in oc and "--check --port" in oc and "--apply --port" in oc
           and "OTAKU_HANDOFF" in oc and 'start "" /b' in oc and "otaku_open_" in oc
@@ -3183,24 +3296,20 @@ def t_preserve_backup():
     check("#886/#892 README — 폴더명 otaku-trader 고정 · _backup 규칙 · watchlist 템플릿/추적 분리 · #buildTag · 비밀 백업 제외",
           "otaku-trader" in rm and "_backup/" in rm and "watchlist.example.json" in rm and "#buildTag" in rm
           and "dist_manifest.json" in rm and "백업으로도 복제하지 않습니다" in rm and "덮어씌워지지 않습니다" in rm)
-    _fi = ob.rfind("\n:open_fit\r\n")
-    fit_block = ob[_fi + 1:] if _fi >= 0 else ""
-    fit_launch = [ln for ln in fit_block.splitlines()
-                  if ln.strip().lower().startswith(("if exist", "start "))]
-    check("#898 open_dashboard.bat — WorkingArea 기반 --window-size/--window-position 우선 · 실패 시에만 --start-maximized 폴백",
-          "WorkingArea" in ob and ":open_fit" in ob
-          and "--window-size=%%c,%%d --window-position=%%a,%%b" in ob
-          and fit_launch and all("--start-maximized" not in ln for ln in fit_launch)
-          and "--app=%URL% %WINOPT%" in ob and ob.count("--start-maximized --app=%URL%") == 7)
-    check("PR G open_dashboard.bat — 커서가 있는 모니터 WorkingArea(Screen.FromPoint·Cursor.Position) 우선 · 실패 시 PrimaryScreen 폴백(예외 안전)",
-          "System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea" in ob
-          and "System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea" in ob
-          and ob.index("FromPoint") < ob.index("PrimaryScreen.WorkingArea")
-          and "try {" in ob and "catch" in ob and "Add-Type -AssemblyName System.Drawing" in ob, "")
-    check("PR G open_dashboard.bat — Chrome/Edge 없음 기본 브라우저 폴백 안내(콘솔·logs\\update.log) · 전용 프로필(--user-data-dir) 미변경",
-          ob.count("Chrome/Edge가 없어 기본 브라우저 탭으로 열립니다 — 전용 앱 창을 쓰려면 Chrome 또는 Edge 설치를 권장합니다.") == 2
-          and ":open_default" in ob and '>>"%LOGFILE%" echo' in ob
-          and 'start "" %URL%' in ob and "--user-data-dir" not in ob, "")
+    _ob_act = [ln.strip() for ln in ob.splitlines() if not ln.strip().lower().startswith("rem")]
+    check("#1643 open_dashboard.bat — :openapp 은 공용 열기 한 줄(%PY% web_dashboard.py --open-url \"%URL%\") · Chrome/Edge --app·--window-size·--start-maximized 직접 실행 완전 제거",
+          ":openapp" in ob and '%PY% "web_dashboard.py" --open-url "%URL%"' in ob
+          and ob.count('%PY% "web_dashboard.py" --open-url') == 1
+          and not any(("chrome.exe" in ln or "msedge" in ln or "--app=" in ln or "--window-size" in ln
+                       or "--start-maximized" in ln or "--window-position" in ln) for ln in _ob_act), "")
+    _wd_open = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    _open_fn = _wd_open.split("def open_dashboard_browser(url):")[1].split("def main(")[0] if "def open_dashboard_browser(url):" in _wd_open else ""
+    check("#1643·#1648 창 크기·방식 단일 참조 — bat 은 창 옵션을 따로 갖지 않고 web_dashboard.py 열기 함수(기본 브라우저 webbrowser.open)만 쓴다",
+          bool(_open_fn) and "webbrowser.open(url)" in _open_fn
+          and _wd_open.count("webbrowser.open(") == 1
+          and "open_dashboard_browser(args.open_url)" in _wd_open
+          and "open_dashboard_browser(url)" in _wd_open.replace("def open_dashboard_browser(url):", "")
+          and "--user-data-dir" not in ob, "")
     no_direct = [ln.strip() for ln in upc.splitlines()
                  if not ln.strip().lower().startswith("rem")
                  and ("msedge" in ln or "chrome.exe" in ln or "--app=" in ln or "--window-size" in ln)]

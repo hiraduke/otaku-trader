@@ -19,7 +19,7 @@ echo ================================================================
 echo   OTAKU TRADER 업데이트 및 실행
 echo   - GitHub %REPO% (%BRANCH%) 최신 코드를 내려받아 반영합니다.
 echo   - 폴더 이름 규칙: otaku-trader 고정 — 버전은 화면 상단 #buildTag 빌드 배지로 확인
-echo   - 최종 실행은 open_dashboard.bat 하나만 호출 — 같은 창 크기(작업 영역) · 같은 --app 실행 인자
+echo   - 최종 실행은 open_dashboard.bat 하나만 호출 — 같은 브라우저 열기 경로 · 같은 창 크기
 echo   - 업데이트 전 _backup\^<시각^>-^<이전SHA^>\ 자동 백업 — 최근 10개 유지
 echo   - watchlist.json 은 Git 추적에서 분리 — 없을 때만 defaults\watchlist.example.json 템플릿으로 최초 생성
 echo   - 보존: settings.json / watchlist.json / .env / kis_keys*.json / runtime*.json / console*.log / data\
@@ -106,8 +106,8 @@ if %RC% GEQ 8 (
 echo [5/5] 대시보드를 실행합니다...
 rmdir /s /q "%TMPD%" >nul 2>nul
 
-rem #902: 최종 대시보드 실행은 open_dashboard.bat 하나로 통일 — 같은 창 크기(WorkingArea · --window-size/--window-position)와
-rem       같은 --app 실행 인자를 그대로 쓴다(브라우저 실행 줄을 이 파일에 따로 두지 않는다).
+rem #902·#1643: 최종 대시보드 실행은 open_dashboard.bat 하나로 통일 — 브라우저 열기 경로·창 크기·방식을 이 파일에 따로 두지 않는다
+rem       (open_dashboard.bat 이 공용 열기 함수 하나로 직접 실행과 같은 창 크기·방식으로 연다).
 if exist "%APP%open_dashboard.bat" (
   call "%APP%open_dashboard.bat"
   endlocal
