@@ -517,6 +517,26 @@ def t_accounts_token(run_dir):
     check("kis_bot — EGW00123 토큰 만료 시 캐시 파기·재발급 재시도", "EGW00123" in src and "invalidate_token" in src)
     # 레거시 키 복원 (이후 테스트용)
     jreq("/api/keys", {"action": "delete_account", "kind": "paper", "id": id_a})
+    # --- #1293 데이터 형태 점검: 예전 단일 계좌 형식(.kis_keys.json 최상위 paper/real 만 있는 파일)도 저장 계좌 목록으로 보여야 함
+    leg_path = os.path.join(WORK, "legacy_keys_1293.json")
+    with open(leg_path, "w", encoding="utf-8") as _f:
+        json.dump({"paper": {"app_key": "LEGACYKEY1111AAAA", "app_secret": "LEGACYSEC1111BBBB", "account": "50001111-01"},
+                   "real": {"app_key": "LEGACYKEY2222CCCC", "app_secret": "LEGACYSEC2222DDDD", "account": "50002222-01"}}, _f)
+    _old_kf = os.environ.get("KIS_KEYS_FILE")
+    os.environ["KIS_KEYS_FILE"] = leg_path
+    try:
+        leg = kb.list_accounts()
+    finally:
+        if _old_kf is not None:
+            os.environ["KIS_KEYS_FILE"] = _old_kf
+        else:
+            os.environ.pop("KIS_KEYS_FILE", None)
+    lp = ((leg.get("paper") or {}).get("accounts") or [])
+    lr = ((leg.get("real") or {}).get("accounts") or [])
+    check("#1293 예전 단일 계좌 키 파일(최상위 paper/real)도 저장 계좌 목록에 1개씩 표시 · 끝 4자리 마스킹",
+          len(lp) == 1 and len(lr) == 1 and lp[0].get("label") == "모의 1차" and lr[0].get("label") == "실전 1차"
+          and "끝 4자리 AAAA" in lp[0].get("app_key", "") and "끝 4자리 CCCC" in lr[0].get("app_key", "")
+          and "LEGACYKEY1111AAAA" not in json.dumps(leg, ensure_ascii=False), str(lp)[:140])
     jreq("/api/keys", {"paper": {"app_key": "MOCKKEY", "app_secret": "MOCKSECRET", "account": "50123456-01"}})
 
 
@@ -1917,6 +1937,74 @@ def t_ui():
         check("#913 중복 [키 저장] 버튼 제거 — 표 아래 저장 버튼 1개 동선(모의/실전 계좌 저장)만 유지",
               not kt["legacySave"] and kt["saveBtns"] == []
               and pg.evaluate("!!document.getElementById('btnSavePaperAcct') && !!document.getElementById('btnSaveRealAcct')"))
+        # --- #1293 저장된 계좌 API 키 목록 — 제목·개수 배지·뚜렷한 테두리/대비로 보이게, 글자에 맞는 칸 폭, 입력칸 축소
+        kt2 = pg.evaluate("""(tmpId) => {
+            const host = document.getElementById('acctListPaper');
+            const head = host.querySelector('.acct-list-head');
+            const t = document.getElementById('acctTablePaper');
+            const g = host.closest('.gbox');
+            const trs = [...t.querySelectorAll('tbody tr.acct-tr')];
+            const tr = t.querySelector('tbody tr[data-id="' + tmpId + '"]') || trs[0];
+            const cs = el => getComputedStyle(el);
+            const lum = c => { const m = (c || '').match(/[\\d.]+/g) || [0,0,0];
+                const v = m.slice(0,3).map(x => { x = (+x)/255; return x <= .03928 ? x/12.92 : Math.pow((x+.055)/1.055, 2.4); });
+                return .2126*v[0] + .7152*v[1] + .0722*v[2]; };
+            const ratio = (a, b) => { const la = lum(a), lb = lum(b); return Math.round(((Math.max(la,lb)+.05)/(Math.min(la,lb)+.05))*100)/100; };
+            const tdKey = tr.querySelector('.acct-key'), tdNm = tr.querySelector('.acct-name .lbl');
+            const rawBg = cs(tr.querySelector('td')).backgroundColor;
+            const rowBg = (rawBg === 'rgba(0, 0, 0, 0)' || rawBg === 'transparent') ? cs(t).backgroundColor : rawBg;
+            const tds = [...tr.querySelectorAll('td')].map(x => Math.round(x.getBoundingClientRect().width));
+            const krow = document.getElementById('keyPaperAppKey').closest('.key-row');
+            const inpKey = document.getElementById('keyPaperAppKey').getBoundingClientRect();
+            const inpLabel = document.getElementById('keyPaperLabel').getBoundingClientRect();
+            const inpAcct = document.getElementById('keyPaperAccount').getBoundingClientRect();
+            return {head: head ? head.innerText.replace(/\\s+/g,' ').trim() : '',
+                count: head ? ((head.querySelector('.acct-count')||{}).innerText || '') : '',
+                rows: trs.length, onRows: trs.filter(x => x.classList.contains('on')).length,
+                headTop: head ? Math.round(head.getBoundingClientRect().top) : -1,
+                tblTop: Math.round(t.getBoundingClientRect().top),
+                formTop: Math.round(krow.getBoundingClientRect().top),
+                tblW: Math.round(t.getBoundingClientRect().width), gboxW: Math.round(g.getBoundingClientRect().width),
+                tblH: Math.round(t.getBoundingClientRect().height), rowH: Math.round(tr.getBoundingClientRect().height),
+                borderW: cs(t).borderTopWidth, borderStyle: cs(t).borderTopStyle,
+                csWidth: cs(t).width, tblLayout: cs(t).tableLayout,
+                thBg: cs(t.querySelector('th')).backgroundColor, tableBg: cs(t).backgroundColor,
+                thFs: parseFloat(cs(t.querySelector('th')).fontSize), tdFs: parseFloat(cs(tr.querySelector('td')).fontSize),
+                tds, keyText: tdKey.innerText, secretText: tr.querySelector('.acct-secret').innerText,
+                nameText: tr.querySelector('.acct-name').innerText,
+                contrastKey: ratio(cs(tdKey).color, rowBg), contrastName: ratio(cs(tdNm).color, rowBg),
+                listLeak: /UITABLEKEYZZZZ9999|UITABLESECRETZZZZ9999/.test(host.innerHTML),
+                inpKeyW: Math.round(inpKey.width), inpLabelW: Math.round(inpLabel.width), inpAcctW: Math.round(inpAcct.width),
+                keyRowW: Math.round(krow.getBoundingClientRect().width),
+                labelColW: Math.round(krow.querySelector('label').getBoundingClientRect().width)};
+        }""", tmp_id)
+        check("#1293 저장된 계좌 목록이 제목·개수 배지와 함께 표(입력칸 위)로 뚜렷이 보임 — 테두리·머리글 배경·행 높이·높은 글자 대비",
+              kt2["rows"] >= 2 and kt2["onRows"] == 1 and "저장된 모의투자 계좌 목록" in kt2["head"]
+              and kt2["count"] == f"{kt2['rows']}개"
+              and kt2["headTop"] < kt2["tblTop"] < kt2["formTop"]
+              and kt2["tblH"] >= 44 and kt2["rowH"] >= 28
+              and kt2["borderW"] == "1px" and kt2["borderStyle"] == "solid"
+              and kt2["thBg"] != kt2["tableBg"]
+              and kt2["contrastKey"] >= 4.5 and kt2["contrastName"] >= 4.5
+              and kt2["thFs"] >= 10 and kt2["tdFs"] >= 11,
+              str(kt2)[:260])
+        _src1293 = open(DASH, encoding="utf-8").read()
+        check("#1293 저장된 계좌 표 — width:max-content(100% 늘림 없음)·글자에 맞는 칸 폭 · 입력칸 축소(키 320px·이름/계좌번호 200px·라벨 72px)",
+              ".acct-table{width:max-content;" in _src1293
+              and ".acct-table{width:100%" not in _src1293
+              and ".settings-stack .key-row input{max-width:320px}" in _src1293
+              and ".settings-stack .key-row input.short{max-width:200px}" in _src1293
+              and kt2["tblLayout"] == "auto"
+              and kt2["tblW"] < kt2["gboxW"] - 60 and max(kt2["tds"]) <= 240
+              and kt2["tds"][0] <= 40 and kt2["tds"][-1] <= 140
+              and 200 <= kt2["inpKeyW"] <= 340 and kt2["inpLabelW"] <= 210 and kt2["inpAcctW"] <= 210
+              and kt2["labelColW"] <= 72,
+              str({k: kt2[k] for k in ("tblW", "gboxW", "csWidth", "tds", "inpKeyW", "inpLabelW", "inpAcctW", "labelColW")}))
+        check("#1293 계좌 목록·입력칸에 키 원문 비노출 — 저장 계좌는 끝 4자리 마스킹만 표시",
+              not kt2["listLeak"] and "등록됨(끝 4자리" in kt2["keyText"] and "끝 4자리 9999" in kt2["keyText"]
+              and "등록됨(끝 4자리" in kt2["secretText"] and "끝 4자리 9999" in kt2["secretText"]
+              and "표검증 계좌" in kt2["nameText"] and "등록됨(끝 4자리" in kt2["nameText"],
+              str({k: kt2[k] for k in ("keyText", "secretText", "nameText", "listLeak")}))
         check("#914 [토큰 초기화] — 경고성 앰버 색(btn warn) · 툴팁/옆 안내 '평소에는 누르지 말고 … 1일 1회 발급 원칙'",
               bool(kt["token"]) and "warn" in kt["token"]["cls"] and "평소에는 누르지" in kt["token"]["title"]
               and "1일 1회 발급 원칙" in kt["token"]["title"] and kt["token"]["noteShown"]

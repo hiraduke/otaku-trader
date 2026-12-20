@@ -5046,9 +5046,11 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .settings-stack{display:flex;flex-direction:column;gap:8px;max-width:780px;margin:0}
 .settings-stack .gbox,.settings-stack .collect-box{width:100%;max-width:none;margin:0;box-sizing:border-box}
 .settings-stack .keys-grid{display:flex;flex-direction:column;gap:8px}
-.settings-stack .key-row{grid-template-columns:120px minmax(0,1fr);max-width:600px}
-.settings-stack .key-row input{max-width:460px}
-.settings-stack .key-status{margin-left:124px}
+/* #1293: 입력칸 폭을 글자·내용에 맞춤 — 라벨 칸 72px(글자 폭), 키 입력 320px, 계좌 이름·계좌번호 200px */
+.settings-stack .key-row{grid-template-columns:72px minmax(0,1fr);gap:3px 6px;max-width:none}
+.settings-stack .key-row input{max-width:320px}
+.settings-stack .key-row input.short{max-width:200px}
+.settings-stack .key-status{margin-left:78px}
 .settings-stack .collect-grid{display:flex;flex-direction:column;gap:8px}
 .settings-stack .collect-box,.settings-stack .nightly-box{width:100%}
 .settings-stack .gbgrid{display:flex;flex-direction:column;gap:8px;grid-template-columns:none}
@@ -5074,25 +5076,36 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .tunnel-box{display:flex;flex-direction:column;gap:6px}
 .tunnel-url{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#cfe6da;background:#0e1318;border:1px solid var(--line2);border-radius:4px;padding:4px 7px;min-height:24px;word-break:break-all}
 /* 8번: 멀티 계좌 리스트 */
-.acct-list{display:flex;flex-direction:column;gap:3px;margin:3px 0}
+/* #1293: 저장된 계좌 목록 — 뚜렷한 테두리·머리글·행 구분선, 글자에 맞춘 칸 폭(width:max-content) */
+.acct-list{display:flex;flex-direction:column;gap:4px;margin:3px 0 6px;max-width:100%;overflow-x:auto}
 .acct-row{display:flex;align-items:center;gap:5px;padding:3px 5px;border:1px solid var(--line2);border-radius:4px;background:#0f1318;font-size:11px}
 .acct-row.on{border-color:#3f5346;background:#151d19}
 .acct-row .lbl{font-weight:500;color:#dfe5ee}
 .acct-row .meta{color:var(--dim);font-size:10.5px}
 .acct-row .grow{flex:1}
+.acct-list-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;font-weight:600;color:#e8eef5;line-height:1.5}
+.acct-list-head .acct-count{font-size:10px;font-weight:600;color:#0c1410;background:#7fb59b;border-radius:3px;padding:0 5px;line-height:1.65}
+.acct-list-head .sub{font-size:10px;font-weight:400}
 /* #910: 계좌 API 키 목록 표 — 적용(체크박스) · 계좌 이름 · 종류(모의/실전) · 앱키(끝 4자리) · 관리(수정/삭제) */
-.acct-table{width:100%;border-collapse:collapse;font-size:11px;margin:3px 0;table-layout:auto}
-.acct-table th{font-size:10px;font-weight:500;color:var(--muted);text-align:left;padding:3px 6px;border-bottom:1px solid var(--line2);white-space:nowrap;background:#12161b}
-.acct-table td{padding:3px 6px;border-bottom:1px solid #1a2129;vertical-align:middle;white-space:nowrap}
-.acct-table tr.on td{background:#151d19}
+.acct-table{width:max-content;max-width:100%;border-collapse:separate;border-spacing:0;font-size:11px;margin:0;table-layout:auto;border:1px solid #3d4a5b;border-radius:4px;background:#0e1318}
+.acct-table th{font-size:10px;font-weight:600;color:#c3cedb;text-align:left;padding:4px 7px;border-bottom:1px solid #3d4a5b;white-space:nowrap;background:#1c2531}
+.acct-table td{padding:5px 7px;border-bottom:1px solid #27313d;vertical-align:middle;white-space:nowrap;color:#dbe2ea}
+.acct-table tr:last-child td{border-bottom:0}
+.acct-table thead th:first-child{border-top-left-radius:3px}
+.acct-table thead th:last-child{border-top-right-radius:3px}
+.acct-table tbody tr:last-child td:first-child{border-bottom-left-radius:3px}
+.acct-table tbody tr:last-child td:last-child{border-bottom-right-radius:3px}
+.acct-table tr.on td{background:#1a2c23}
+.acct-table tbody tr:not(.on):hover td{background:#161d26}
 .acct-table .c-chk{width:34px;text-align:center}
-.acct-table .c-chk input{width:13px;height:13px;cursor:pointer;accent-color:var(--accent)}
+.acct-table .c-chk input{width:14px;height:14px;cursor:pointer;accent-color:var(--accent)}
 .acct-table .c-mgr{text-align:right}
-.acct-table .c-mgr .btn{padding:1px 5px;font-size:10px;margin-left:2px}
-.acct-table .acct-key,.acct-table .acct-secret{color:var(--muted);font-variant-numeric:tabular-nums}
-.acct-table .acct-kind{color:var(--muted)}
-.acct-table .acct-acc{color:var(--dim);font-size:10.5px;font-variant-numeric:tabular-nums}
-.acct-empty{font-size:11px;color:var(--muted);padding:6px 4px}
+.acct-table .c-mgr .btn{padding:1px 6px;font-size:10px;margin-left:3px}
+.acct-table .acct-name .lbl{font-weight:600;color:#f4f8fc;font-size:11.5px}
+.acct-table .acct-key,.acct-table .acct-secret{color:#e4ebf2;font-variant-numeric:tabular-nums}
+.acct-table .acct-kind{color:#becad8}
+.acct-table .acct-acc{color:#96a6b8;font-size:10.5px;font-variant-numeric:tabular-nums}
+.acct-empty{font-size:11px;color:#9aa4af;padding:8px 9px;border:1px dashed #3a4656;border-radius:4px;background:#0e1318}
 /* #914: 토큰 초기화 — 경고성 앰버 색 + 평소 사용 금지 안내 */
 .btn.warn{background:#241d12;border-color:#6b5626;color:#e0b050}
 .btn.warn:hover{background:#2e2415;border-color:#8a6f31;color:#f0c56a}
@@ -5169,7 +5182,7 @@ button:disabled{cursor:not-allowed}
 @media (max-width:560px){
   /* 설정 — 키 입력 행·상태 문구 1열 스택, 왼쪽 여백 제거 */
   .settings-stack .key-row,.key-row{grid-template-columns:minmax(0,1fr);max-width:none}
-  .settings-stack .key-row input{max-width:none}
+  .settings-stack .key-row input,.settings-stack .key-row input.short{max-width:none}
   .settings-stack .key-status,.key-status{margin-left:0}
   .collect-stats{grid-template-columns:minmax(0,1fr)}
   .wl-search-row{flex-wrap:wrap}
@@ -5721,24 +5734,24 @@ button:disabled{cursor:not-allowed}
         <div class="gbox">
           <div class="grp">모의투자 계좌 <span class="sub">한국투자 모의투자 — 여러 계좌를 저장하고 [사용]으로 골라 실행</span></div>
           <div class="acct-list" id="acctListPaper"></div>
-          <div class="key-row"><label for="keyPaperLabel">계좌 이름</label><input type="text" id="keyPaperLabel" placeholder="예: 모의 1차" maxlength="30" autocomplete="off"></div>
+          <div class="key-row"><label for="keyPaperLabel">계좌 이름</label><input type="text" class="short" id="keyPaperLabel" placeholder="예: 모의 1차" maxlength="30" autocomplete="off"></div>
           <div class="key-row"><label for="keyPaperAppKey">App Key</label><input type="password" id="keyPaperAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAppKey">미등록</div>
           <div class="key-row"><label for="keyPaperAppSecret">App Secret</label><input type="password" id="keyPaperAppSecret" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAppSecret">미등록</div>
-          <div class="key-row"><label for="keyPaperAccount">계좌번호</label><input type="text" id="keyPaperAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
+          <div class="key-row"><label for="keyPaperAccount">계좌번호</label><input type="text" class="short" id="keyPaperAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAccount">미등록</div>
           <div class="savebar"><button class="btn primary xs" id="btnSavePaperAcct">모의 계좌 저장</button><button class="btn ghost xs" id="btnNewPaperAcct">새 계좌로 추가</button><span class="msg" id="paperAcctMsg"></span></div>
         </div>
         <div class="gbox">
           <div class="grp" style="color:#d4909c">실전투자 계좌 <span class="sub">실전 매매 + 시세 조회 전용 실전키 — 여러 계좌를 저장하고 [사용]으로 골라 실행</span></div>
           <div class="acct-list" id="acctListReal"></div>
-          <div class="key-row"><label for="keyRealLabel">계좌 이름</label><input type="text" id="keyRealLabel" placeholder="예: 실전 1차" maxlength="30" autocomplete="off"></div>
+          <div class="key-row"><label for="keyRealLabel">계좌 이름</label><input type="text" class="short" id="keyRealLabel" placeholder="예: 실전 1차" maxlength="30" autocomplete="off"></div>
           <div class="key-row"><label for="keyRealAppKey">App Key</label><input type="password" id="keyRealAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAppKey">미등록</div>
           <div class="key-row"><label for="keyRealAppSecret">App Secret</label><input type="password" id="keyRealAppSecret" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAppSecret">미등록</div>
-          <div class="key-row"><label for="keyRealAccount">계좌번호</label><input type="text" id="keyRealAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
+          <div class="key-row"><label for="keyRealAccount">계좌번호</label><input type="text" class="short" id="keyRealAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAccount">미등록</div>
           <div class="savebar"><button class="btn primary xs" id="btnSaveRealAcct">실전 계좌 저장</button><button class="btn ghost xs" id="btnNewRealAcct">새 계좌로 추가</button><span class="msg" id="realAcctMsg"></span></div>
         </div>
@@ -9329,7 +9342,7 @@ function paintKeys(k, fileLabel){
     }
     const inp = $(inputId);
     if (inp){
-      inp.placeholder = (txt === "미등록") ? (field === "account" ? "예: 계좌번호 8-2자리" : "새 값 입력") : txt + " — 바꾸려면 새 값 입력";
+      inp.placeholder = (txt === "미등록") ? (field === "account" ? "예: 계좌번호 8-2자리" : "새 값 입력") : "바꾸려면 새 값 입력";
       inp.value = "";
     }
   });
@@ -11526,11 +11539,17 @@ function acctRowHtml(kind, a){
 function paintAcctList(kind, info){
   const host = $(kind === "paper" ? "acctListPaper" : "acctListReal"); if (!host) return;
   const rows = (info || {}).accounts || [];
+  const kindLabel = kind === "real" ? "실전투자" : "모의투자";
+  const saveLabel = kind === "real" ? "실전 계좌 저장" : "모의 계좌 저장";
+  // #1293: 저장된 계좌가 한눈에 보이도록 목록 제목·개수 배지를 먼저 두고, 표는 글자 폭에 맞춰 그린다
+  const head = `<div class="acct-list-head"><b>저장된 ${kindLabel} 계좌 목록</b> <span class="acct-count">${rows.length}개</span>`
+    + (rows.length ? ` <span class="sub">체크로 적용을 켜고 [사용]으로 실행 계좌를 고릅니다 · 키·계좌번호는 끝 4자리만 표시</span>` : ``)
+    + `</div>`;
   if (!rows.length){
-    host.innerHTML = `<div class="acct-empty">아직 저장된 계좌가 없습니다 — 아래에 키를 넣고 [계좌 저장]을 누르세요.</div>`;
+    host.innerHTML = head + `<div class="acct-empty">아직 저장된 계좌가 없습니다 — 아래에 키를 넣고 [${saveLabel}]을 누르면 이 목록에 바로 표시됩니다.</div>`;
     return;
   }
-  host.innerHTML = `<table class="acct-table" id="acctTable${kind === "paper" ? "Paper" : "Real"}">
+  host.innerHTML = head + `<table class="acct-table" id="acctTable${kind === "paper" ? "Paper" : "Real"}">
     <thead><tr><th class="c-chk" title="선택(체크박스) — 체크한 계좌가 적용(활성)됩니다">선택</th><th>실행 구분</th><th>계좌 이름·계좌번호</th><th>API 키(끝 4자리)</th><th>API 시크릿 키(끝 4자리)</th><th class="c-mgr">수정 / 삭제</th></tr></thead>
     <tbody>${rows.map(a => acctRowHtml(kind, a)).join("")}</tbody></table>`;
   host.querySelectorAll("input.acct-en").forEach(cb => {
