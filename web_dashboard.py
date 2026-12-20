@@ -4554,6 +4554,17 @@ input::placeholder{color:#4f596a}
 
 /* ---------- 표 ---------- */
 table{width:100%;border-collapse:collapse;font-size:11px}
+/* ================= #1652·#1657·#1659: 대시보드 공통 표 스타일(.dt) =================
+   대표님 지정: 세로 구분선(border-left/right) 없이 바깥 박스 라인 + 행 간 가로 라인(border-bottom)만 ·
+   문자 열은 좌측 정렬 · 숫자 열은 우측 정렬(숫자 폰트 tabular-nums) · 스크롤 시 헤더 sticky.
+   조건 만족 종목(.pm-table) · 저장된 계좌(.acct-table) · 비교 표(.cmp-table)가 이 클래스를 함께 쓴다. */
+.dt{width:100%;border-collapse:collapse;border-spacing:0;table-layout:fixed;font-size:11px;background:#0e1318;border:1px solid #3d4a5b}
+.dt th,.dt td{padding:4px 7px;border:0;border-bottom:1px solid #27313d;text-align:left;vertical-align:middle;white-space:nowrap}
+.dt thead th{position:sticky;top:0;z-index:2;font-size:10px;font-weight:600;color:#c3cedb;background:#1c2531;border-bottom:1px solid #3d4a5b}
+.dt tbody tr:last-child td{border-bottom:0}
+.dt th.num,.dt td.num{text-align:right;font-variant-numeric:tabular-nums}
+.dt tbody tr:hover td{background:#161d26}
+.dt .empty-row td{text-align:center;color:var(--muted);font-size:11.5px;padding:9px 8px;white-space:normal;border-bottom:0}
 th,td{padding:2px 4px;text-align:right;white-space:nowrap;border-bottom:1px solid #1e232b}
 th{position:sticky;top:0;background:#12161b;color:var(--dim);font-size:9.5px;font-weight:500;z-index:1;border-bottom:1px solid var(--line)}
 td.l,th.l{text-align:left}
@@ -4723,10 +4734,14 @@ tr.blocked td{color:#c8b0b8}
 
 /* ================= v2: 조건식 빌더 · 미리보기 차트 ================= */
 .rule-panel{margin-bottom:4px;flex:0 0 auto}
+/* #905·#906: 만족 종목 표 — 종목명만 표시(종목코드 화면 제거 · data-code 내부 유지), 칸 폭·여백을 글자에 맞게 좁힘 */
+/* #1652·#1656·#1657·#1659: 조건 만족 종목 표 — 헤더(종목명|현재가|매수|매도) · table-layout:fixed 열별 폭 ·
+   스크롤 시 헤더 sticky · max-height로 빈 공간 축소 · 0건이면 빈 상태 한 줄 · 공통 표 스타일(.dt) 사용 */
 /* #907: 만족 종목 표·여백을 줄여 남는 가로 공간을 타점차트(오른쪽) 폭 확대에 쓴다 */
-.rule-grid{display:grid;grid-template-columns:minmax(500px,0.86fr) minmax(0,1.14fr);gap:9px;align-items:stretch}
-@media (max-width:1280px){.rule-grid{grid-template-columns:1fr}}
-.rule-editor{display:flex;flex-direction:column;gap:4px;min-width:0}
+/* #1648: 가로 폭·열 비율은 그대로 두고, 본문이 조건식 패널의 남는 세로 높이를 채워 우측 타점 차트(prev-chart-box flex:1)만 세로로 커지게 한다 */
+.rule-grid{display:grid;grid-template-columns:minmax(500px,0.86fr) minmax(0,1.14fr);grid-template-rows:minmax(0,1fr);gap:9px;align-items:stretch;flex:1 1 auto;min-height:0}
+@media (max-width:1280px){.rule-grid{grid-template-columns:1fr;grid-template-rows:auto auto;flex:0 0 auto}}
+.rule-editor{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .rule-logic{display:flex;align-items:center;gap:5px}
 .rule-rows{display:flex;flex-direction:column;gap:3px;max-height:330px;overflow-y:auto;overflow-x:hidden;padding-right:2px}
 .rule-row{display:grid;grid-template-columns:12px 18px 40px minmax(120px,168px) minmax(0,1fr) 46px 30px 44px 18px;gap:3px;align-items:center;padding:2px 4px;border:1px solid var(--line);border-radius:4px;background:#11161c}
@@ -4772,7 +4787,7 @@ tr.blocked td{color:#c8b0b8}
 .prev-inds button{font-size:9.5px;font-weight:500;padding:1px 6px;border:1px solid var(--line2);border-radius:3px;background:#10151b;color:var(--muted);cursor:pointer;white-space:nowrap}
 .prev-inds button:hover{color:#fff;border-color:#43566d}
 .prev-inds button.on{background:#33465e;color:#fff;border-color:#4a6a8c}
-.prev-pane{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0}
+.prev-pane{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .prev-head{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .prev-head select{font-size:10.5px;padding:1px 4px;height:23px;max-width:190px}
 .prev-stats{display:flex;gap:4px;flex-wrap:wrap}
@@ -4920,20 +4935,26 @@ tr.blocked td{color:#c8b0b8}
 .ox-row.no .t{color:#8d96a3}
 .ox-row .d{min-width:0;color:#c3cad4;word-break:break-all}
 .ox-row.no .d{color:#8b929b}
-/* 조건 만족 종목 리스트 */
+/* 조건 만족 종목 리스트 — #1652·#1656·#1657·#1659: 공통 표(.dt) + 헤더 sticky + 4열 고정 폭 + 빈 상태 한 줄 */
 .rule-matches{display:flex;flex-direction:column;gap:4px;margin-top:2px;min-height:0;flex:1}
 .rule-matches .struct-h{padding-bottom:3px}
-.pm-list{display:flex;flex-direction:column;gap:2px;overflow-y:auto;max-height:280px;border:1px solid var(--line);border-radius:4px;background:#0f141a;padding:3px 4px}
-/* #905·#906: 만족 종목 표 — 종목명만 표시(종목코드 화면 제거 · data-code 내부 유지), 칸 폭·여백을 글자에 맞게 좁힘 */
-.pm-head{font-size:11px;color:var(--muted);padding:0 2px}
-.pm-item{display:grid;grid-template-columns:max-content max-content max-content max-content max-content;column-gap:7px;align-items:center;justify-content:start;padding:1px 3px;border-radius:4px;cursor:pointer;border:1px solid transparent}
-.pm-item:hover{background:#1b2330;border-color:var(--line2)}
-.pm-item.on{background:#1a2432;border-color:#33465e}
-.pm-item .nm{min-width:0;white-space:nowrap;overflow:visible;text-overflow:clip;font-size:12px}
-.pm-item .px{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
-.pm-item .bp,.pm-item .sp{font-size:11px;text-align:center;font-weight:500;white-space:nowrap}
-.pm-item .bp.hit{color:#86bfa8}
-.pm-item .sp.hit{color:#cbb47c}
+.pm-list{display:block;overflow-y:auto;overflow-x:hidden;max-height:220px;border:0;border-radius:4px;background:transparent;padding:0}
+.pm-head{font-size:11px;color:var(--muted);padding:2px 2px 4px}
+.pm-table .c-nm{width:46%}
+.pm-table .c-px{width:22%}
+.pm-table .c-bp{width:16%}
+.pm-table .c-sp{width:16%}
+.pm-table thead th{padding:4px 6px}
+.pm-table tbody td{padding:3px 6px;font-size:11.5px}
+.pm-table tr.pm-item{cursor:pointer}
+.pm-table tr.pm-item.on td{background:#1a2432}
+.pm-table tr.pm-item:hover td{background:#1b2330}
+.pm-table td.nm{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:clip;font-size:12px}
+.pm-table td.nm .mk{margin-right:4px}
+.pm-table td.px{font-size:12px;font-variant-numeric:tabular-nums}
+.pm-table td.bp,.pm-table td.sp{font-size:11px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pm-table td.bp.hit{color:#86bfa8}
+.pm-table td.sp.hit{color:#cbb47c}
 .pm-empty{padding:10px 8px;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}
 
 /* 조건 행 드래그 */
@@ -5038,7 +5059,7 @@ table th, th{position:sticky;top:0;z-index:2;background:#12161b}
 .rule-row select,.rule-row input,.rule-row .rule-params{min-width:0}
 .rule-note>div,.struct-note,.keys-note>span,.setnote,.wlnote,.rule-matches .pm-empty{display:block;line-height:1.8;margin-top:2px}
 .keys-note>span:first-child{margin-top:0}
-.pm-list{max-height:280px;overflow:auto;overscroll-behavior:contain}
+.pm-list{max-height:220px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .struct-grow.struct-all{cursor:pointer;background:#10161d}
 .struct-grow.struct-all.on{border-color:#3f5346;background:#161e19}
 .struct-grow .gbadge{color:#8fa4bd}
@@ -5126,10 +5147,9 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .ret-compare{display:block;padding:0 2px 2px;overflow-x:auto}
 .ret-compare.on{display:block}
 /* v2.0.4 보완(3번): 비교 표도 칸 폭을 글자에 맞춤 — 100% 늘리지 않고 내용 폭대로(table-layout:auto) */
-.cmp-table{width:auto;max-width:100%;table-layout:auto;border-collapse:collapse;font-size:11px}
-.cmp-table th,.cmp-table td{padding:2px 7px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-.cmp-table th:first-child,.cmp-table td:first-child{text-align:left}
-.cmp-table th{color:var(--muted);font-weight:500;position:static;background:transparent}
+/* #1657: 비교 표도 공통 표(.dt) 기준 — 바깥 박스+가로 라인만 · 문자(첫 열) 좌측 · 숫자 열 우측(tabular-nums) */
+.cmp-table{width:auto;max-width:100%;table-layout:auto;font-size:11px}
+.cmp-table th,.cmp-table td{padding:2px 7px}
 .cmp-note{color:var(--dim);font-size:10.5px;padding-top:3px}
 .ch-mode-toggles{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .ch-mode-btn{border:1px solid var(--line2);border-radius:3px;background:#0f1318;color:var(--muted);font-size:10px;padding:0 5px;cursor:pointer;line-height:1.6}
@@ -5153,14 +5173,10 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .acct-list-head .acct-count{font-size:10px;font-weight:600;color:#0c1410;background:#7fb59b;border-radius:3px;padding:0 5px;line-height:1.65}
 .acct-list-head .sub{font-size:10px;font-weight:400}
 /* #910: 계좌 API 키 목록 표 — 적용(체크박스) · 계좌 이름 · 종류(모의/실전) · 앱키(끝 4자리) · 관리(수정/삭제) */
-.acct-table{width:max-content;max-width:100%;border-collapse:separate;border-spacing:0;font-size:11px;margin:0;table-layout:auto;border:1px solid #3d4a5b;border-radius:4px;background:#0e1318}
-.acct-table th{font-size:10px;font-weight:600;color:#c3cedb;text-align:left;padding:4px 7px;border-bottom:1px solid #3d4a5b;white-space:nowrap;background:#1c2531}
-.acct-table td{padding:5px 7px;border-bottom:1px solid #27313d;vertical-align:middle;white-space:nowrap;color:#dbe2ea}
-.acct-table tr:last-child td{border-bottom:0}
-.acct-table thead th:first-child{border-top-left-radius:3px}
-.acct-table thead th:last-child{border-top-right-radius:3px}
-.acct-table tbody tr:last-child td:first-child{border-bottom-left-radius:3px}
-.acct-table tbody tr:last-child td:last-child{border-bottom-right-radius:3px}
+/* #910·#1293·#1657: 계좌 표 — 공통 표 스타일(.dt: 바깥 박스+가로 라인만 · 문자 좌측/숫자 우측) + 글자에 맞춘 칸 폭(width:max-content, table-layout:auto) */
+.acct-table{width:max-content;max-width:100%;table-layout:auto;margin:0}
+.acct-table th{padding:4px 7px}
+.acct-table td{padding:5px 7px;color:#dbe2ea}
 .acct-table tr.on td{background:#1a2c23}
 .acct-table tbody tr:not(.on):hover td{background:#161d26}
 .acct-table .c-chk{width:34px;text-align:center}
@@ -9986,18 +10002,25 @@ function renderRuleMatches(r){
   const all = (r && r.items) || [];
   // v2.0.3: 매수 X · 매도 X 비해당 종목은 섞지 않고 실제 조건을 만족한 종목만 콤팩트하게 표시
   const items = all.filter(it => it.ok_buy || it.ok_sell);
+  // #1652·#1656·#1657·#1659: 공통 표(.dt) + 헤더 4열(종목명|현재가|매수|매도) + table-layout:fixed 열별 폭
+  const pmCols = `<colgroup><col class="c-nm"><col class="c-px"><col class="c-bp"><col class="c-sp"></colgroup>`;
+  const pmHead = `<thead><tr><th class="txt">종목명</th><th class="num">현재가</th><th class="num">매수</th><th class="num">매도</th></tr></thead>`;
   if (!items.length){
-    host.innerHTML = `<div class="pm-empty">지금 조건을 만족하는 종목이 없습니다.${(r && r.notes && r.notes.length) ? "<br><span style=\"color:#6f7885\">" + esc(r.notes.join(" · ")) + "</span>" : ""}</div>`;
+    // #1656: 행이 0건이면 빈 공간 없이 빈 상태 문구 한 줄만(헤더 열은 그대로 보여 준다)
+    const note = (r && r.notes && r.notes.length) ? " · " + esc(r.notes.join(" · ")) : "";
+    host.innerHTML = `<table class="dt pm-table" id="pmTable">${pmCols}${pmHead}` +
+      `<tbody><tr class="empty-row"><td colspan="4">지금 조건을 만족하는 종목이 없습니다${note}</td></tr></tbody></table>`;
     return;
   }
   const cur = ($("prevCode") || {}).value || "";
   host.innerHTML = `<div class="pm-head">만족 ${items.length}종목 · 매수 ${items.filter(x => x.ok_buy).length} · 매도 ${items.filter(x => x.ok_sell).length}</div>` +
-    items.map(it => `<div class="pm-item${it.code === cur ? " on" : ""}" data-code="${esc(it.code)}" title="${esc(it.name)} — 누르면 이 종목 차트·타점으로 이동">
-      ${marketBadge(it.market)}<span class="nm">${esc(it.name)}</span>
-      <span class="px">${n(it.close)}</span>
-      <span class="bp ${it.ok_buy ? "hit" : ""}">${it.ok_buy ? "매수 O" : "매수 X"}</span>
-      <span class="sp ${it.ok_sell ? "hit" : ""}">${it.ok_sell ? "매도 O" : "매도 X"}</span>
-    </div>`).join("");
+    `<table class="dt pm-table" id="pmTable">${pmCols}${pmHead}<tbody>` +
+    items.map(it => `<tr class="pm-item${it.code === cur ? " on" : ""}" data-code="${esc(it.code)}" title="${esc(it.name)} — 누르면 이 종목 차트·타점으로 이동">
+      <td class="nm txt">${marketBadge(it.market)}<span class="nm-t">${esc(it.name)}</span></td>
+      <td class="px num">${n(it.close)}</td>
+      <td class="bp num ${it.ok_buy ? "hit" : ""}">${it.ok_buy ? "매수 O" : "매수 X"}</td>
+      <td class="sp num ${it.ok_sell ? "hit" : ""}">${it.ok_sell ? "매도 O" : "매도 X"}</td>
+    </tr>`).join("") + `</tbody></table>`;
   host.querySelectorAll(".pm-item").forEach(el => {
     el.onclick = () => {
       const code = el.dataset.code;
@@ -10155,18 +10178,18 @@ function drawPrevChart(){
     const x = X(i);
     if (m.side === "buy"){
       const y = Y(bars[i].l) + 8;
-      g.fillStyle = "#58a189"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 5, y + 8); g.lineTo(x + 5, y + 8); g.closePath(); g.fill();
-      g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "center"; g.fillStyle = "#86bfa8";
-      let row = 0; while (labelPos.some(p => p.side === "buy" && Math.abs(p.x - x) < 26 && p.row === row)) row += 1;
-      const ly = y + 19 + row * 14;
+      g.fillStyle = "#58a189"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y + 9); g.lineTo(x + 6, y + 9); g.closePath(); g.fill();
+      g.font = "10px ui-monospace,Menlo,monospace"; g.textAlign = "center"; g.fillStyle = "#86bfa8";
+      let row = 0; while (labelPos.some(p => p.side === "buy" && Math.abs(p.x - x) < 30 && p.row === row)) row += 1;
+      const ly = y + 21 + row * 15;
       if (slot > 7){ g.fillText("매수", x, ly); labelPos.push({side: "buy", x: Math.round(x), y: Math.round(ly), row, text: "매수"}); }
     } else {
       const y = Y(bars[i].h) - 8;
-      g.fillStyle = "#b79a52"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 5, y - 8); g.lineTo(x + 5, y - 8); g.closePath(); g.fill();
-      g.textAlign = "center"; g.fillStyle = "#d7bd7e"; g.font = "9px ui-monospace,Menlo,monospace";
+      g.fillStyle = "#b79a52"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y - 9); g.lineTo(x + 6, y - 9); g.closePath(); g.fill();
+      g.textAlign = "center"; g.fillStyle = "#d7bd7e"; g.font = "10px ui-monospace,Menlo,monospace";
       const txt = m.pnl_pct != null ? ((m.pnl_pct > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "매도";
-      let row = 0; while (labelPos.some(p => p.side === "sell" && Math.abs(p.x - x) < 30 && p.row === row)) row += 1;
-      const ly = y - 12 - row * 14;
+      let row = 0; while (labelPos.some(p => p.side === "sell" && Math.abs(p.x - x) < 34 && p.row === row)) row += 1;
+      const ly = y - 13 - row * 15;
       if (slot > 7){ g.fillText(txt, x, ly); labelPos.push({side: "sell", x: Math.round(x), y: Math.round(ly), row, text: txt}); }
     }
   });
@@ -10986,24 +11009,24 @@ function renderCompareTable(){
     if (!rd || !gs || !gs.length){ host.innerHTML = ""; return; }
     const rows = gs.map(g => {
       const sm = bs[g.id] || {};
-      return `<tr><td>${esc(g.label)}</td><td class="${cls(sm.return_pct)}">${pct(sm.return_pct || 0)}</td>` +
-        `<td>${sm.trades ? n(sm.win_rate || 0, 1) + "%" : "—"}</td>` +
-        `<td class="${cls(sm.pnl_total)}">${signedWon(sm.pnl_total || 0)}</td><td>${n(sm.trades || 0)}건</td></tr>`;
+      return `<tr><td class="txt">${esc(g.label)}</td><td class="num ${cls(sm.return_pct)}">${pct(sm.return_pct || 0)}</td>` +
+        `<td class="num">${sm.trades ? n(sm.win_rate || 0, 1) + "%" : "—"}</td>` +
+        `<td class="num ${cls(sm.pnl_total)}">${signedWon(sm.pnl_total || 0)}</td><td class="num">${n(sm.trades || 0)}건</td></tr>`;
     }).join("");
-    host.innerHTML = `<table class="cmp-table"><thead><tr><th>전략 그룹</th><th>수익률</th><th>승률</th><th>실현손익</th><th>체결</th></tr></thead><tbody>${rows}</tbody></table>`;
+    host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">전략 그룹</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>`;
     return;
   }
   const d = CMP.data; if (!d){ host.innerHTML = `<div class="cmp-note">비교 자료를 불러오는 중…</div>`; return; }
   const modes = d.modes || [];
   const rows = modes.map(m => {
     const s = m.summary || {};
-    return `<tr><td>${esc(m.label)}${m.account_label ? ` <span style="color:#5f6b78">· ${esc(m.account_label)}</span>` : ""}</td>` +
-      `<td class="${cls(s.return_pct)}">${pct(s.return_pct)}</td>` +
-      `<td>${s.trades ? n(s.win_rate || 0, 1) + "%" : "—"}</td>` +
-      `<td class="${cls(s.pnl_total)}">${signedWon(s.pnl_total || 0)}</td>` +
-      `<td>${n(s.trades || 0)}건</td></tr>`;
+    return `<tr><td class="txt">${esc(m.label)}${m.account_label ? ` <span style="color:#5f6b78">· ${esc(m.account_label)}</span>` : ""}</td>` +
+      `<td class="num ${cls(s.return_pct)}">${pct(s.return_pct)}</td>` +
+      `<td class="num">${s.trades ? n(s.win_rate || 0, 1) + "%" : "—"}</td>` +
+      `<td class="num ${cls(s.pnl_total)}">${signedWon(s.pnl_total || 0)}</td>` +
+      `<td class="num">${n(s.trades || 0)}건</td></tr>`;
   }).join("");
-  host.innerHTML = `<table class="cmp-table"><thead><tr><th>계좌</th><th>수익률</th><th>승률</th><th>실현손익</th><th>체결</th></tr></thead><tbody>${rows}</tbody></table>` +
+  host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">계좌</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>` +
     `<div class="cmp-note">시작 자본 ${won(d.base_capital || 0)} · 매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}% · 매도 수수료 ${(d.fee_basis||{}).sell_fee_pct}% + 세금 ${(d.fee_basis||{}).sell_tax_pct}%</div>`;
 }
 async function loadReturns(force){
@@ -11693,7 +11716,7 @@ function paintAcctList(kind, info){
     host.innerHTML = head + `<div class="acct-empty">아직 저장된 계좌가 없습니다 — 아래에 키를 넣고 [${saveLabel}]을 누르면 이 목록에 바로 표시됩니다.</div>`;
     return;
   }
-  host.innerHTML = head + `<table class="acct-table" id="acctTable${kind === "paper" ? "Paper" : "Real"}">
+  host.innerHTML = head + `<table class="acct-table dt" id="acctTable${kind === "paper" ? "Paper" : "Real"}">
     <thead><tr><th class="c-chk" title="선택(체크박스) — 체크한 계좌가 적용(활성)됩니다">선택</th><th>실행 구분</th><th>계좌 이름·계좌번호</th><th>API 키(끝 4자리)</th><th>API 시크릿 키(끝 4자리)</th><th class="c-mgr">수정 / 삭제</th></tr></thead>
     <tbody>${rows.map(a => acctRowHtml(kind, a)).join("")}</tbody></table>`;
   host.querySelectorAll("input.acct-en").forEach(cb => {
@@ -13494,6 +13517,22 @@ def build_config(args):
     return cfg
 
 
+# ── #1643: 대시보드 브라우저 열기 — 단일 진입점 ────────────────────────────────
+# web_dashboard.py 직접 실행과 open_dashboard.bat · 업데이트_및_실행.bat(→ open_dashboard.bat)이
+# 모두 이 함수 하나로 브라우저를 연다. 예전 .bat 은 Chrome/Edge 를 --app + 작업 영역 전체 크기
+# (--window-size/--window-position)로 직접 띄워, 직접 실행(webbrowser.open 기본 창)보다 창이
+# 훨씬 높고 크게 열렸다. 창 옵션을 바꿀 때는 이 함수 한 곳만 고치면 세 실행 경로가 함께 바뀐다.
+BROWSER_OPEN_URL_FLAG = "--open-url"
+
+
+def open_dashboard_browser(url):
+    """대시보드 URL 을 기본 브라우저로 연다 — 직접 실행·배치 파일 공용 단일 경로."""
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="한투 모의투자 봇 — 로컬 웹 대시보드 (표준 라이브러리만 사용)",
@@ -13517,7 +13556,14 @@ def main(argv=None):
     ap.add_argument("--no-console", action="store_true",
                     help="콘솔 창 없이 조용히 실행 (open_dashboard.bat 이 pythonw.exe 로 띄울 때 사용)")
     ap.add_argument("--no-open", action="store_true", help="브라우저 자동 열기 안 함 (별칭)")
+    ap.add_argument(BROWSER_OPEN_URL_FLAG, dest="open_url", default=None, metavar="URL",
+                    help="서버를 띄우지 않고 이 대시보드 주소를 기본 브라우저로 열고 종료 "
+                         "(open_dashboard.bat 이 직접 실행과 같은 방식으로 열 때 사용)")
     args = ap.parse_args(argv)
+
+    # #1643: 배치 파일은 이 경로로만 브라우저를 연다 — 직접 실행의 자동 열기와 같은 함수.
+    if args.open_url:
+        return 0 if open_dashboard_browser(args.open_url) else 1
 
     if not os.path.exists(KIS_BOT):
         print(f"[오류] kis_bot.py 를 찾지 못했습니다: {KIS_BOT}")
@@ -13551,7 +13597,7 @@ def main(argv=None):
     print("=" * 70)
 
     if not args.no_browser and not getattr(args, "no_open", False):
-        threading.Thread(target=lambda: (time.sleep(0.7), webbrowser.open(url)), daemon=True).start()
+        threading.Thread(target=lambda: (time.sleep(0.7), open_dashboard_browser(url)), daemon=True).start()
 
     # ---- v2: 자동 수집 스케줄러 · 실시간 웹소켓(미연결 시 REST 폴링 폴백)
     if cfg.get("collector") is not None:

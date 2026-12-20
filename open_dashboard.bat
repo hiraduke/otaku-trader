@@ -137,7 +137,7 @@ call :read_build
 goto :openapp
 
 :read_build
-rem .update_sha 첫 줄(커밋 SHA)을 읽어 --app 주소에 ?v=빌드 꼬리표를 붙인다(브라우저 옛 캐시 방지)
+rem .update_sha 첫 줄(커밋 SHA)을 읽어 대시보드 주소에 ?v=빌드 꼬리표를 붙인다(브라우저 옛 캐시 방지)
 set "BUILD="
 if exist "%SHAFILE%" for /f "usebackq delims=" %%L in ("%SHAFILE%") do if not defined BUILD set "BUILD=%%L"
 if not defined BUILD goto :read_build_done
@@ -166,56 +166,11 @@ if errorlevel 1 (
 
 :openapp
 rem ================================================================
-rem  #898·#902·PR G 창 크기: 작업 표시줄을 뺀 작업 영역(WorkingArea)을 읽어
-rem  --window-size=W,H --window-position=L,T 로 작업 영역 전체에 정확히 맞춰 연다.
-rem  · PR G: 현재 마우스 커서가 있는 모니터의 작업 영역(Screen.FromPoint(Cursor.Position))을 우선 읽고,
-rem    실패하거나 읽지 못하면 주 모니터(PrimaryScreen)로 폴백한다(예외 안전 처리).
-rem  · Chromium(Edge/Chrome)은 --start-maximized 와 --window-size 가 함께 오면 --window-size 를
-rem    무시하거나, 이전에 기억한 앱 창 상태(캐시된 창 크기·위치)로 뜨는 사례가 있다.
-rem    그래서 작업 영역을 읽었을 때는 --start-maximized 없이 --window-size/--window-position 만 넘긴다.
-rem  · 작업 영역을 읽지 못했을 때만 --start-maximized 와 --app 옵션으로 폴백한다.
-rem  · 업데이트_및_실행.bat 도 최종 실행은 이 파일(open_dashboard.bat) 하나만 호출한다(같은 창 크기·인자).
+rem  #1643: 창 크기·방식 통일 — 브라우저 열기는 web_dashboard.py 의 한 곳(open_dashboard_browser)만 쓴다.
+rem   · web_dashboard.py 직접 실행과 open_dashboard.bat · 업데이트_및_실행.bat(→ 이 파일) 모두 같은 함수로 열린다.
+rem   · 예전에는 이 파일이 Chrome/Edge 를 --app + 작업 영역 전체 크기(--window-size/--window-position)로
+rem     직접 띄워, 직접 실행(기본 브라우저 창)보다 훨씬 높고 크게 열렸다. 그 직접 실행 줄은 제거했다.
+rem   · 창 크기·방식·옵션을 바꿀 때는 web_dashboard.py 의 open_dashboard_browser 한 곳만 고치면 된다.
 rem ================================================================
-set "WINOPT="
-set "WINAREA="
-set "AREAFILE=%TEMP%\otaku_workarea_%RANDOM%%RANDOM%.txt"
-rem PR G: 마우스 커서가 있는 모니터의 작업 영역을 우선 읽고, 실패하면 주 모니터(PrimaryScreen)로 폴백한다(예외 안전)
-powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $r=$null; try { $r=[System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea } catch { $r=$null }; if ($null -eq $r) { try { $r=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea } catch { $r=$null } }; if ($null -ne $r) { Set-Content -LiteralPath '%AREAFILE%' -Value (($r.Left, $r.Top, $r.Width, $r.Height) -join ' ') -Encoding ascii }" >nul 2>nul
-if exist "%AREAFILE%" set /p WINAREA=<"%AREAFILE%"
-if exist "%AREAFILE%" del "%AREAFILE%" >nul 2>nul
-if defined WINAREA for /f "tokens=1,2,3,4" %%a in ("%WINAREA%") do set "WINOPT=--window-size=%%c,%%d --window-position=%%a,%%b"
-set "CHROME64=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
-set "CHROME86=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
-set "CHROMELOC=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
-set "EDGE64=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
-set "EDGE86=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
-rem #945: 브라우저 우선순위 Chrome(chrome.exe) → Edge(msedge.exe) → 기본 브라우저 (설치 경로·LOCALAPPDATA·PATH 확인)
-if defined WINOPT goto :open_fit
-rem (폴백) 작업 영역을 읽지 못했을 때만 최대화로 연다
-if exist "%CHROME64%" (start "" "%CHROME64%" --start-maximized --app=%URL% & exit /b 0)
-if exist "%CHROME86%" (start "" "%CHROME86%" --start-maximized --app=%URL% & exit /b 0)
-if exist "%CHROMELOC%" (start "" "%CHROMELOC%" --start-maximized --app=%URL% & exit /b 0)
-for /f "delims=" %%i in ('where chrome.exe 2^>nul') do (start "" "%%i" --start-maximized --app=%URL% & exit /b 0)
-if exist "%EDGE64%" (start "" "%EDGE64%" --start-maximized --app=%URL% & exit /b 0)
-if exist "%EDGE86%" (start "" "%EDGE86%" --start-maximized --app=%URL% & exit /b 0)
-for /f "delims=" %%i in ('where msedge.exe 2^>nul') do (start "" "%%i" --start-maximized --app=%URL% & exit /b 0)
-goto :open_default
-
-:open_fit
-rem 작업 영역 크기·위치로 고정 (--start-maximized 미사용 → 창 상태 캐시·플래그 충돌 회피) · #945 Chrome → Edge → 기본
-if exist "%CHROME64%" (start "" "%CHROME64%" --app=%URL% %WINOPT% & exit /b 0)
-if exist "%CHROME86%" (start "" "%CHROME86%" --app=%URL% %WINOPT% & exit /b 0)
-if exist "%CHROMELOC%" (start "" "%CHROMELOC%" --app=%URL% %WINOPT% & exit /b 0)
-for /f "delims=" %%i in ('where chrome.exe 2^>nul') do (start "" "%%i" --app=%URL% %WINOPT% & exit /b 0)
-if exist "%EDGE64%" (start "" "%EDGE64%" --app=%URL% %WINOPT% & exit /b 0)
-if exist "%EDGE86%" (start "" "%EDGE86%" --app=%URL% %WINOPT% & exit /b 0)
-for /f "delims=" %%i in ('where msedge.exe 2^>nul') do (start "" "%%i" --app=%URL% %WINOPT% & exit /b 0)
-goto :open_default
-
-:open_default
-rem PR G: Chrome·Edge가 모두 없어 기본 브라우저 탭으로 열 때 안내(콘솔 + logs\update.log)
-echo [안내] Chrome/Edge가 없어 기본 브라우저 탭으로 열립니다 — 전용 앱 창을 쓰려면 Chrome 또는 Edge 설치를 권장합니다.
-if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>nul
->>"%LOGFILE%" echo [안내] Chrome/Edge가 없어 기본 브라우저 탭으로 열립니다 — 전용 앱 창을 쓰려면 Chrome 또는 Edge 설치를 권장합니다.
-start "" %URL%
+%PY% "web_dashboard.py" --open-url "%URL%"
 exit /b 0
