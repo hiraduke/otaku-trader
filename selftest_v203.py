@@ -185,18 +185,18 @@ def launch():
 
 # ---------------------------------------------------------------- 1. 버전
 def t_version():
-    print("\n[1] 버전 2.0.4 일관성")
+    print("\n[1] 버전 2.0.5 일관성")
     sys.path.insert(0, HERE)
     import web_dashboard as wd
     import kis_bot as kb
-    check("web_dashboard.VERSION == 2.0.4", wd.VERSION == "2.0.4", wd.VERSION)
-    check("kis_bot.VERSION == 2.0.4", kb.VERSION == "2.0.4", kb.VERSION)
+    check("web_dashboard.VERSION == 2.0.5", wd.VERSION == "2.0.5", wd.VERSION)
+    check("kis_bot.VERSION == 2.0.5", kb.VERSION == "2.0.5", kb.VERSION)
     st, j, _ = jreq("/api/health")
-    check("/api/health version 2.0.4", st == 200 and j.get("version") == "2.0.4", str(j)[:80])
+    check("/api/health version 2.0.5", st == 200 and j.get("version") == "2.0.5", str(j)[:80])
     st, raw, hdr = req("/")
-    check("HTML 상단 v2.0.4 표기", st == 200 and "v2.0.4" in raw.decode("utf-8", "replace"))
+    check("HTML 상단 v2.0.5 표기", st == 200 and "v2.0.5" in raw.decode("utf-8", "replace"))
     readme = open(os.path.join(HERE, "README.md"), encoding="utf-8").read()
-    check("README 제목 2.0.4", "v2.0.4" in readme or "2.0.4" in readme)
+    check("README 제목 2.0.5", "v2.0.5" in readme or "2.0.5" in readme)
     check("DRY-RUN 한글 라벨(가상 연습)", wd.MODE_META["dry"]["label"] == "가상 연습"
           and wd.MODE_META["live"]["label"] == "모의 매매" and wd.MODE_META["real"]["label"] == "실전 매매")
 

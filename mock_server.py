@@ -309,6 +309,10 @@ class Handler(BaseHTTPRequestHandler):
             self._order(body)
             return
 
+        if path.endswith("/trading/order-rvsecncl"):
+            self._cancel(body)
+            return
+
         self._err(404, "404", "not found")
 
     def _order(self, body):
@@ -367,6 +371,38 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
                          "output": {"KRX_FWDG_ORD_ORGNO": "00950", "ODNO": odno,
                                     "ORD_T_NO": odno, "ISU_NO": code}})
+
+    def _cancel(self, body):
+        """모의서버 정정취소 — 미체결 주문을 찾아 취소 처리한다 (VTTC0803U / TTTC0013U)."""
+        tr_id = self.headers.get("tr_id", "")
+        if tr_id not in ("VTTC0803U", "TTTC0013U"):
+            self._err(400, "EGW00121", f"지원하지 않는 TR_ID({tr_id})")
+            return
+        if not self._auth_ok():
+            self._err(401, "EGW00123", "인증 실패")
+            return
+        if self.headers.get("hashkey") in (None, ""):
+            self._err(400, "EGW00202", "hashkey 누락")
+            return
+        orgno = str(body.get("ORGN_ODNO") or "")
+        with STATE_LOCK:
+            hit = None
+            for o in STATE.orders:
+                if str(o.get("odno") or "") == orgno:
+                    hit = o
+                    break
+            if hit is None:
+                STATE.calls.append({"m": "POST", "p": "order-rvsecncl", "tr_id": tr_id,
+                                    "odno": orgno, "canceled": False})
+                self._err(200, "APBK0918", "주문번호를 찾을 수 없습니다")
+                return
+            hit["canceled"] = True
+            STATE.calls.append({"m": "POST", "p": "order-rvsecncl", "tr_id": tr_id,
+                                "odno": orgno, "canceled": True})
+            new_odno = f"{len(STATE.orders) + 1:010d}"
+        self._send(200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
+                         "output": {"KRX_FWDG_ORD_ORGNO": "00950", "ODNO": new_odno,
+                                    "ORGN_ODNO": orgno}})
 
     # ---------------------------------------------------------------- GET
     def do_GET(self):

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-OTAKU TRADER v2.0.4 — 자동 검증 (기능 + HTTP 보안 + Playwright UI)
+OTAKU TRADER v2.0.5 — 자동 검증 (기능 + HTTP 보안 + Playwright UI)
 ================================================================================
-v2.0.4 에서 조립한 항목을 검증합니다.
-  · 버전 2.0.4 일관성 · 바로가기_설치.bat / open_dashboard.bat(콘솔 숨김·전용 앱 창)
+v2.0.5 에서 조립한 항목을 검증합니다.
+  · 버전 2.0.5 일관성 · 바로가기_설치.bat / open_dashboard.bat(콘솔 숨김·전용 앱 창)
   · [1·11·12] 차트 조작(휠 날짜 이동·좌클릭 드래그 커서 중심 확대/축소·실시간 추종) · 상단 차트 바 2줄 ·
                 3·10분봉 + 30~480분 드롭다운 · 거래대금 기준선 억 단위 입력 · localStorage 영구 유지
   · [13·15] 관심종목 ↔ 전략 경계선 드래그(leftStratH 저장) · 후보종목 슬라이드 창(/api/tier_status)
@@ -262,18 +262,18 @@ def launch():
 
 # ---------------------------------------------------------------- 1. 버전 · 파일
 def t_version_files():
-    print("\n[1] 버전 2.0.4 일관성 · 바로가기/콘솔 숨김 파일")
+    print("\n[1] 버전 2.0.5 일관성 · 바로가기/콘솔 숨김 파일")
     sys.path.insert(0, HERE)
     import web_dashboard as wd
     import kis_bot as kb
-    check("web_dashboard.VERSION == 2.0.4", wd.VERSION == "2.0.4", wd.VERSION)
-    check("kis_bot.VERSION == 2.0.4", kb.VERSION == "2.0.4", kb.VERSION)
+    check("web_dashboard.VERSION == 2.0.5", wd.VERSION == "2.0.5", wd.VERSION)
+    check("kis_bot.VERSION == 2.0.5", kb.VERSION == "2.0.5", kb.VERSION)
     st, j, _ = jreq("/api/health")
-    check("/api/health version 2.0.4", st == 200 and j.get("version") == "2.0.4", str(j)[:80])
+    check("/api/health version 2.0.5", st == 200 and j.get("version") == "2.0.5", str(j)[:80])
     st, raw, _ = req("/")
     html = raw.decode("utf-8", "replace")
-    check("HTML 상단 헤더 슬롯 — OTAKU TRADER 워드마크 + MARKET TERMINAL · v2.0.4 (우측 배지 박스 제거)",
-          st == 200 and "OTAKU TRADER" in html and "MARKET TERMINAL · v2.0.4" in html
+    check("HTML 상단 헤더 슬롯 — OTAKU TRADER 워드마크 + MARKET TERMINAL · v2.0.5 (우측 배지 박스 제거)",
+          st == 200 and "OTAKU TRADER" in html and "MARKET TERMINAL · v2.0.5" in html
           and 'id="hdrVer"' in html and 'id="verBadge"' not in html and "ver-badge" not in html.split("</style>")[1])
     # --- v2.0.4 핫픽스: 헤더 중앙 [메인·전략·설정] 제거 · 왼쪽 세로 레일 복구 · 설정 좌측 정렬 · DB 파일명 비노출
     hdr_html = html.split("<header", 1)[1].split("</header>", 1)[0] if "<header" in html else ""
@@ -311,7 +311,7 @@ def t_version_files():
                 os.rename(bk, pth)
     check("하단 안내문 — DB 파일명 없이 '가상 연습/모의 매매/실전 매매 기록이 아직 없습니다'", ok_n, str(det_n)[:160])
     readme = open(os.path.join(HERE, "README.md"), encoding="utf-8").read()
-    check("README 2.0.4 표기", "2.0.4" in readme)
+    check("README 2.0.5 표기", "2.0.5" in readme)
     # --- 바로가기_설치.bat (2번)
     sp = os.path.join(HERE, "바로가기_설치.bat")
     check("바로가기_설치.bat 존재", os.path.isfile(sp))
@@ -1218,7 +1218,7 @@ print(json.dumps({"ok": True, **out}, ensure_ascii=False))
 
 # ---------------------------------------------------------------- 8. UI (Playwright)
 def t_ui():
-    print("\n[8] UI v2.0.4 — 차트 바 2줄·휠/드래그·기준선 입력·후보종목 창·경계선·비교·버전·설정 폭")
+    print("\n[8] UI v2.0.5 — 차트 바 2줄·휠/드래그·기준선 입력·후보종목 창·경계선·비교·버전·설정 폭")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
@@ -1296,7 +1296,7 @@ def t_ui():
         })()""")
         check("상단 1줄 슬림 헤더(약 48~54px · 2줄 tb-row 없음)",
               44 <= top["barH"] <= 60 and top["rows"] == 0, str(top["barH"]))
-        check("맨 왼쪽 헤더 슬롯 — 로고 심볼 자리 + OTAKU TRADER(1줄) + MARKET TERMINAL · v2.0.4(2줄) · 사이드바 로고 제거",
+        check("맨 왼쪽 헤더 슬롯 — 로고 심볼 자리 + OTAKU TRADER(1줄) + MARKET TERMINAL · v2.0.5(2줄) · 사이드바 로고 제거",
               top["slot"] and top["slotL"] < 30 and top["slotH"] >= 40 and not top["railLogo"], str(top)[:120])
         check("헤더 — 가상 연습 | 모의 매매 | 실전 매매 | 비교 만 남기고 메인·전략·설정 탭 제거",
               top["modeBtns"] == ["dry", "live", "real", "compare"]
@@ -1464,8 +1464,8 @@ def t_ui():
         })()""")
         check("9번 헤더 슬롯 1줄 — OTAKU TRADER 굵은 워드마크",
               hdr["wm"] == "OTAKU TRADER" and hdr["wmWeight"] >= 600 and hdr["wmSize"] >= 15, str(hdr)[:130])
-        check("9번 헤더 슬롯 2줄 — MARKET TERMINAL · v2.0.4 작은 서브(워드마크 아래)",
-              hdr["sub"] == "MARKET TERMINAL · v2.0.4" and hdr["subTop"] and hdr["subSize"] <= 12
+        check("9번 헤더 슬롯 2줄 — MARKET TERMINAL · v2.0.5 작은 서브(워드마크 아래)",
+              hdr["sub"] == "MARKET TERMINAL · v2.0.5" and hdr["subTop"] and hdr["subSize"] <= 12
               and hdr["subSize"] < hdr["wmSize"], str(hdr)[:130])
         check("9번 로고 심볼 자리 + 우측 버전 배지 박스 제거", hdr["mark"] and not hdr["badge"] and hdr["slotH"] >= 44,
               str({k: hdr[k] for k in ("mark", "badge", "slotH")}))
@@ -1879,7 +1879,7 @@ def t_ui():
               str({k: pmx[k] for k in ("gridW", "edW", "pvW", "pbW", "pbH")}))
 
         bt = pg.evaluate("(() => { const el=document.getElementById('buildTag'); return el ? el.textContent.trim() : ''; })()")
-        check("#859 상단 빌드 꼬리표 표시 유지", bool(bt) and "v2.0.4" in bt, bt[:70])
+        check("#859 상단 빌드 꼬리표 표시 유지", bool(bt) and "v2.0.5" in bt, bt[:70])
         pg.evaluate("showPage('main')")
         time.sleep(0.5)
 
@@ -2706,11 +2706,11 @@ def t_autoupdate(dash_pid=None):
     check("/api/health — pid·code_hash·build 꼬리표·started_at",
           st == 200 and (dash_pid is None or j.get("pid") == dash_pid)
           and j.get("code_hash") == local_hash
-          and str(j.get("build") or "").startswith("v2.0.4 · ") and bool(j.get("started_at")),
+          and str(j.get("build") or "").startswith("v2.0.5 · ") and bool(j.get("started_at")),
           str({k: j.get(k) for k in ("pid", "code_hash", "build", "started_at")})[:140])
     st, raw, _ = req("/")
     html = raw.decode("utf-8", "replace")
-    check("HTML — 상단 빌드 꼬리표 #buildTag(v2.0.4 · 커밋/파일시각) · 버전 모달 빌드 정보 · 자리표시자 남김 없음",
+    check("HTML — 상단 빌드 꼬리표 #buildTag(v2.0.5 · 커밋/파일시각) · 버전 모달 빌드 정보 · 자리표시자 남김 없음",
           'id="buildTag"' in html and str(j.get("build") or "@@") in html
           and "빌드 " in html and "vbuild" in html
           and not any(p in html for p in ("__BUILD_TAG__", "__BUILD_SHA__", "__BUILD_UPDATED__", "__CODE_HASH__")),

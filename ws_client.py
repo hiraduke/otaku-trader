@@ -586,32 +586,44 @@ class KisRealtimeClient:
                 with self._lock:
                     self._stats["connected"] = False
                     self._stats["last_error"] = str(e)
-                break
+                if not self._reconnect():
+                    break
+                continue
             except Exception as e:
                 with self._lock:
                     self._stats["connected"] = False
                     self._stats["last_error"] = f"{type(e).__name__}: {e}"
-                break
-        # ---- 재연결 (제한 횟수) — 실패하면 멈추고 REST 폴링 폴백
-        if not self._stop:
-            self._reconnect()
+                if not self._reconnect():
+                    break
+                continue
+        with self._lock:
+            if self._stop:
+                self._stats["connected"] = False
 
     def _reconnect(self):
-        for attempt in range(1, self.max_reconnects + 1):
+        """끊긴 연결을 max_reconnects 횟수 안에서 다시 연결한다 (재귀 없음). 성공 시 True."""
+        try:
+            limit = int(self.max_reconnects)
+        except (TypeError, ValueError):
+            limit = 0
+        for attempt in range(1, max(0, limit) + 1):
             if self._stop:
-                return
+                return False
             time.sleep(min(10, 2 * attempt))
+            if self._stop:
+                return False
             try:
                 self._connect()
                 with self._lock:
                     self._stats["reconnects"] += 1
-                self._recv_loop()
-                return
+                return True
             except Exception as e:
                 with self._lock:
+                    self._stats["connected"] = False
                     self._stats["last_error"] = f"재연결 실패({attempt}): {str(e)[:80]}"
         with self._lock:
             self._stats["connected"] = False
+        return False
 
     def _handle(self, raw):
         try:
