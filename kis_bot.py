@@ -87,7 +87,7 @@ REAL_BASE = "https://openapi.koreainvestment.com:9443"        # 실전투자 도
 
 TR_BUY_PAPER = "VTTC0802U"       # 모의투자 주식 매수 주문
 TR_SELL_PAPER = "VTTC0801U"      # 모의투자 주식 매도 주문
-TR_CANCEL_PAPER = "VTTC0803U"    # 모의투자 주식주문 정정취소(취소)
+TR_CANCEL_PAPER = "VTTC0013U"    # 모의투자 주식주문 정정취소(취소, 신 TR; 구 VTTC0803U)
 TR_BALANCE_PAPER = "VTTC8434R"   # 모의투자 주식 잔고 조회
 TR_FILLS_PAPER = "VTTC8001R"     # 모의투자 주식일별주문체결조회
 TR_PSBL_PAPER = "VTTC8908R"      # 모의투자 주식매수가능금액조회
@@ -1360,7 +1360,7 @@ class KisApi:
     def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "") -> dict:
         """주식주문 정정취소(취소) — 미체결 주문의 잔량을 취소한다.
 
-        모의(paper) VTTC0803U / 실전(real) TTTC0013U. 주문과 마찬가지로 자동 재전송하지 않는다.
+        모의(paper) VTTC0013U / 실전(real) TTTC0013U. 주문과 마찬가지로 자동 재전송하지 않는다.
         """
         if not odno:
             raise ValueError("odno")
@@ -1375,6 +1375,7 @@ class KisApi:
             "KRX_FWDG_ORD_ORGNO": str(ord_orgno or ""),
             "ORGN_ODNO": str(odno), "ORD_DVSN": "00", "RVSE_CNCL_DVSN_CD": "02",
             "ORD_QTY": "0", "ORD_UNPR": "0", "QTY_ALL_ORD_YN": "Y",
+            "EXCG_ID_DVSN_CD": "KRX",
         }
         headers = self._headers(tr_id)
         headers["hashkey"] = self._hashkey(body)

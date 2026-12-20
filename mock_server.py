@@ -373,9 +373,9 @@ class Handler(BaseHTTPRequestHandler):
                                     "ORD_T_NO": odno, "ISU_NO": code}})
 
     def _cancel(self, body):
-        """모의서버 정정취소 — 미체결 주문을 찾아 취소 처리한다 (VTTC0803U / TTTC0013U)."""
+        """모의서버 정정취소 — 미체결 주문을 찾아 취소 처리한다 (VTTC0013U / VTTC0803U / TTTC0013U)."""
         tr_id = self.headers.get("tr_id", "")
-        if tr_id not in ("VTTC0803U", "TTTC0013U"):
+        if tr_id not in ("VTTC0013U", "VTTC0803U", "TTTC0013U"):
             self._err(400, "EGW00121", f"지원하지 않는 TR_ID({tr_id})")
             return
         if not self._auth_ok():
