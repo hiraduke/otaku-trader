@@ -109,10 +109,22 @@ set "RC=%ERRORLEVEL%"
 goto :route_apply
 
 :route_apply
-if "%RC%"=="10" goto :set_build_launch
-if "%RC%"=="12" goto :set_build_launch
-if "%RC%"=="11" goto :set_build_open
-if "%RC%"=="13" goto :set_build_open
+rem #1772: 임시 인계 사본은 업데이트 전의 옛 배치 내용이라 :openapp 이 Chrome/Edge --app 큰 창을 띄울 수 있다.
+rem   업데이트가 끝났으면(10/11/12/13) 폴더에 새로 반영된 open_dashboard.bat 을 --no-update 로 다시 불러
+rem   새 열기 경로(web_dashboard.py --open-url → 기본 브라우저 webbrowser.open 일반 창)로 연다.
+if "%RC%"=="10" goto :delegate_updated_bat
+if "%RC%"=="12" goto :delegate_updated_bat
+if "%RC%"=="11" goto :delegate_updated_bat
+if "%RC%"=="13" goto :delegate_updated_bat
+goto :health_fallback
+
+:delegate_updated_bat
+rem OTAKU_HANDOFF 를 지우지 않으면 새 배치가 다시 :do_apply(업데이트 반영)로 들어가므로 반드시 비운다.
+set "OTAKU_HANDOFF="
+if exist "%APP%open_dashboard.bat" (
+    call "%APP%open_dashboard.bat" --no-update
+    exit /b 0
+)
 goto :health_fallback
 
 :updater_missing

@@ -7294,7 +7294,8 @@ function logKind(body){
   return "sys";
 }
 /* #923·#924·#925: 로그 표시용 요약 — 원본 파일은 그대로 두고 화면에 그릴 때만 정리한다.
-   구분선(==== · ---- · ────) 제거 · 반복 주말/휴장일·봇 시작 문구는 최신 1줄 + (×N) · 날짜(MM-DD)+시간+핵심 내용 한 줄 */
+   구분선(==== · ---- · ────) 제거 · 반복 주말/휴장일·봇 시작 문구는 최신 1줄 · 날짜(MM-DD)+시간+핵심 내용 한 줄
+   #1779: 반복 횟수 (×N) 표기는 뺀다 — 발생 시각과 안내 문구만 깔끔히 표시 */
 function logCleanLines(rawLines){
   const SEP = /^[\s=\-─━_~*·]+$/;
   const MODE_NM = {"dry-run": "가상 연습", "live-paper": "모의 매매", "live-real": "실전 매매"};
@@ -7341,7 +7342,8 @@ function tlTimeLabel(it){
 }
 function logItems(s){
   const lines = logCleanLines(((s && s.logs && s.logs.lines) || [])).map(it => {
-    const body = it.body + (it.repeat > 1 ? ` (×${it.repeat})` : "");
+    // #1779: (×12) 같은 중복 횟수 표기 없이 최신 발생 시각·안내 문구만 표시한다
+    const body = it.body;
     return {sort: it.sort, date: it.date, time: it.time, body: body, kind: logKind(it.body), fill: null,
             // '전체'탭은 모든 로그를 시간순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
             isFill: /^\s*[✔]?\s*(매수|매도)\s*체결/.test(body)};
@@ -10058,6 +10060,10 @@ function renderPrevLegend(r){
     `<span>매수 ${nb}조건 · 매도 ${ns}조건</span>` + (lines ? `<span class="sep"></span>` + lines : "");
 }
 const PREV_IND_DEFS = [["ma5", "MA5"], ["ma20", "MA20"], ["ma60", "MA60"], ["bb20", "BB"], ["vwma50", "VWMA50"], ["rsi14", "RSI"]];
+/* #1776-1: 타점 차트 우측 여백 — 현재가+등락률 태그(예: "1,234,567 -4.18%")가 가격축 숫자와 겹치거나 오른쪽 끝에서 잘리지 않을 폭 */
+const PREV_CHART_PL = 6, PREV_CHART_PR = 132;
+/* #1776-2: 최대 확대 시에도 봉 몸통(최대 11px) 대비 간격 비율이 과하게 넓어지지 않도록 차트 폭에 맞춘 최소 표시 봉 수 */
+function prevMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 17) || 20); }
 function prevInds(){
   let on = [];
   try { on = JSON.parse(localStorage.getItem("kisDashPrevInds") || "[]") || []; } catch(e){ on = []; }
@@ -10117,15 +10123,17 @@ function drawPrevChart(){
     RULE._geom = null; paintOxPanel(null); return;
   }
   const allBars = r.bars, totalAll = allBars.length;
-  const PL = 6, PR = 76, PT = 10, PB = 20;
+  const PL = PREV_CHART_PL, PR = PREV_CHART_PR, PT = 10, PB = 20;
   const defCount = Math.max(40, Math.min(totalAll, Math.min(240, Math.round((W - 70) / 4.2))));
   if (!RULE.view || RULE.view.total !== totalAll || RULE.view.sim !== (r.code || "")){
     RULE.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
     RULE.follow = true;
   }
   // v2.0.4 #866: 드래그 계산이 어긋나도 뷰가 NaN·범위 밖이 되어 차트가 통째로 비지 않게 항상 유한한 정수로 보정
+  // #1776-2: 최대 확대(최소 표시 봉 수)는 차트 폭에 맞춰 정해 봉 간격이 몸통 크기에 비해 과하게 넓어지지 않게 한다
   const _cRaw = Number(RULE.view.count), _sRaw = Number(RULE.view.start);
-  RULE.view.count = Math.max(20, Math.min(totalAll, Math.round(Number.isFinite(_cRaw) && _cRaw > 0 ? _cRaw : defCount)));
+  const minCount = Math.min(totalAll, prevMinBars(W - PL - PR));
+  RULE.view.count = Math.max(minCount, Math.min(totalAll, Math.round(Number.isFinite(_cRaw) && _cRaw > 0 ? _cRaw : defCount)));
   const _maxStart = Math.max(0, totalAll - RULE.view.count);
   if (RULE.follow) RULE.view.start = _maxStart;
   RULE.view.start = Math.max(0, Math.min(Math.round(Number.isFinite(_sRaw) ? _sRaw : _maxStart), _maxStart));
@@ -10134,7 +10142,7 @@ function drawPrevChart(){
   const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
   const plotW = W - PL - PR, plotH = H - PT - PB - VOL_H - 6;
   const slot = plotW / N;
-  const bw = Math.max(1.5, Math.min(11, slot >= 4 ? slot * 0.64 : slot * 0.82));
+  const bw = Math.max(1.5, Math.min(11, slot >= 4 ? slot * 0.64 : slot * 0.82));   // #1776-2: 몸통 최대 크기(11px)는 유지
   const lineVals = [];
   const isRsiLine = l => /^RSI/i.test(l.name || "");
   (r.lines || []).forEach(l => { if (isRsiLine(l)) return; (l.values || []).slice(vs, vs + N).forEach(v => { if (v != null) lineVals.push(v); }); });
@@ -10217,7 +10225,7 @@ function drawPrevChart(){
     const x = X(h - vs); g.save(); g.strokeStyle = "rgba(220,230,250,.4)"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT + plotH); g.stroke(); g.restore();
     g.fillStyle = "#5f87b8"; g.beginPath(); g.arc(x, Y(bars[h - vs].c), 3, 0, Math.PI * 2); g.fill();
   }
-  // 십자선 가격 + 등락률 — 우측 Y축 여백에 가벼운 텍스트만 (배경 박스 없음)
+  // 십자선 가격 + 등락률 — #1776-1: 우측 가격축 여백 안에 작은 배경 태그로 그려 가격축 숫자와 겹치거나 오른쪽 끝에서 잘리지 않게 한다
   if (h != null && h >= vs && h < vs + N && RULE.hoverY != null && RULE.hoverY >= PT && RULE.hoverY <= PT + plotH){
     const hy = RULE.hoverY;
     g.save(); g.strokeStyle = "rgba(220,230,250,.22)"; g.setLineDash([2, 3]);
@@ -10225,12 +10233,18 @@ function drawPrevChart(){
     const pv = yBot + (PT + plotH - hy) / plotH * (yTop - yBot);
     const prevB = (h - 1 >= 0) ? allBars[h - 1] : null;
     const chg = (prevB && prevB.c) ? (pv / prevB.c - 1) * 100 : null;
+    const tagTxt = Math.round(pv).toLocaleString("ko-KR") + (chg == null ? "" : ` ${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`);
     g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+    const tagW = Math.min(PR - 4, Math.ceil(g.measureText(tagTxt).width) + 8);
+    const tx = PL + plotW + 3, ty = Math.max(PT, Math.min(PT + plotH - 17, hy - 8));
+    g.fillStyle = "rgba(12,16,23,.94)"; g.fillRect(tx, ty, tagW, 17);
+    g.strokeStyle = chg == null ? "#43566d" : (chg >= 0 ? "#6b3f47" : "#3d5068"); g.lineWidth = 1;
+    g.strokeRect(tx + 0.5, ty + 0.5, tagW - 1, 16);
     g.fillStyle = chg == null ? "#b9c4d1" : (chg >= 0 ? "#d4909c" : "#9db2c8");
-    g.fillText(Math.round(pv).toLocaleString("ko-KR") + (chg == null ? "" : ` ${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`), PL + plotW + 5, hy + 3.5);
+    g.fillText(tagTxt, tx + 4, ty + 12);
     g.restore();
   }
-  RULE._geom = {W, H, PL, PT, plotW, plotH, slot, N, vs, X, Y, yTop, yBot};
+  RULE._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot};
   try{ paintOxPanel((RULE.hover != null && r.bars[RULE.hover]) ? r.bars[RULE.hover] : r.bars[r.bars.length - 1]); }catch(e){}
   // ---- 하단 거래대금 막대 (양봉 붉은 / 음봉 푸른 · 100억 기준선)
   const volTop = PT + plotH + 6;
@@ -10282,7 +10296,8 @@ function drawPrevChart(){
       // v2.0.4 #866: 기준 위치는 mousedown 때 잡아 둔 캔버스 왼쪽(d0.rectLeft). geo에 없는 rectLeft를 읽어
       //  rel→anchor→start 가 NaN 이 되고 slice(0,0) 로 차트가 사라지던 문제 수정
       const dx = ev.clientX - d0.x;
-      const newCount = Math.max(20, Math.min(total, Math.round(d0.count * Math.exp(dx / 240))));
+      const minC = Math.min(total, prevMinBars(geo.plotW));
+      const newCount = Math.max(minC, Math.min(total, Math.round(d0.count * Math.exp(dx / 240))));
       const left = Number.isFinite(d0.rectLeft) ? d0.rectLeft : 0;
       const rel = Math.min(1, Math.max(0, (d0.x - left - geo.PL) / Math.max(1, geo.plotW)));
       const anchor = d0.start + rel * d0.count;
@@ -10330,7 +10345,7 @@ function drawPrevChart(){
     const r = RULE.sim; if (!r || !r.bars || !r.bars.length) return;
     ev.preventDefault();
     const total = r.bars.length, v = RULE.view || {start: 0, count: total};
-    const slot = Math.max(2, ((cv.clientWidth || 600) - 82) / v.count);
+    const slot = Math.max(2, ((cv.clientWidth || 600) - PREV_CHART_PL - PREV_CHART_PR) / v.count);
     const raw = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
     if (!raw) return;
     const mag = Math.max(1, Math.min(12, Math.round(Math.abs(raw) / 100) || 1));
@@ -10347,7 +10362,7 @@ function drawPrevChart(){
     const rect = cv.getBoundingClientRect();
     const mx = ev.clientX - rect.left;
     let kind = "zoom";
-    if (mx >= rect.width - 76) kind = "yzoom";
+    if (mx >= rect.width - PREV_CHART_PR) kind = "yzoom";
     RULE._drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: v.start, count: v.count,
                   ys: Number(RULE.yScale || 1), rectLeft: rect.left, moved: false};
     cv.style.cursor = kind === "zoom" ? "ew-resize" : "ns-resize";
@@ -10356,7 +10371,7 @@ function drawPrevChart(){
   window.addEventListener("mouseup", () => { if (RULE._drag){ RULE._drag = null; cv.style.cursor = "crosshair"; } });
   cv.addEventListener("dblclick", ev => {
     const rect = cv.getBoundingClientRect();
-    if (ev.clientX - rect.left >= rect.width - 76){ RULE.yScale = 1.0; drawPrevChart(); }
+    if (ev.clientX - rect.left >= rect.width - PREV_CHART_PR){ RULE.yScale = 1.0; drawPrevChart(); }
   });
   cv.style.cursor = "crosshair";
   window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(() => { if (page === "strategy") drawPrevChart(); }, 140); });
@@ -10375,7 +10390,8 @@ function drawPrevChart(){
     set: (start, count) => {
       const r = RULE.sim; if (!r || !r.bars) return;
       const total = r.bars.length;
-      const nc = Math.max(Math.min(20, total), Math.min(total, Math.round(Number(count) || total)));
+      const minC = Math.min(total, prevMinBars((RULE._geom && RULE._geom.plotW) || 600));
+      const nc = Math.max(minC, Math.min(total, Math.round(Number(count) || total)));
       let ns = Math.round(Number(start) || 0);
       if (!isFinite(ns)) ns = Math.max(0, total - nc);
       ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
