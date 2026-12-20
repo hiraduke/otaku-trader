@@ -1404,11 +1404,13 @@ def t_ui():
             state = orig; renderLogs(orig);
             return out;
         })()""")
-        check("#923 로그 표시 — 구분선(====·----) 제거 · 반복 주말/휴장일 문구 한 줄 요약(×N)",
+        check("#923·#1779 로그 표시 — 구분선(====·----) 제거 · 반복 주말/휴장일 문구는 최신 시각 1줄 · 중복 횟수(×(N)) 표기 제거",
               lg["n"] <= 5 and lg["sepLeft"] == 0 and lg["sepBodies"] == 0
               and sum(1 for b in lg["bodies"] if "주말·휴장일" in b) == 1
               and any("주말·휴장일" in b for b in lg["bodies"])
-              and max(lg["repeats"]) >= 3 and any("(×" in r for r in lg["rows"]),
+              and max(lg["repeats"]) >= 3
+              and not any("(×" in r or "×)" in r for r in lg["rows"])
+              and any("17:51:30" in r and "주말·휴장일 — 거래일이 아닙니다" in r for r in lg["rows"]),
               str(lg)[:280])
         check("#924 로그 한 줄 표시 — 날짜(MM-DD)+시간+핵심 요약 · .tl-row nowrap/ellipsis · 줄바꿈 없음",
               lg["ws"] == "nowrap" and lg["overflow"] in ("hidden", "ellipsis")
@@ -1683,12 +1685,18 @@ def t_ui():
                     const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
                     for (let i = 0; i < d.length; i += 4) if (d[i+3] > 0 && !(d[i]===12 && d[i+1]===16 && d[i+2]===23)) painted++;
                 } catch(e) { painted = -1; }
-                const v = RULE.view || {};
+                const v = RULE.view || {}, geo = RULE._geom || {};
+                const g2 = cv.getContext('2d'); const of = g2.font;
+                g2.font = "11px ui-monospace,Menlo,monospace";
+                const labelW = Math.ceil(g2.measureText("1,234,567 -4.18%").width);
+                g2.font = of;
                 return {start: v.start, count: v.count, total: v.total, follow: RULE.follow,
                         yScale: RULE.yScale, drag: RULE._drag ? RULE._drag.kind : null, painted,
                         rect: {x: r.x, y: r.y, w: r.width, h: r.height},
                         boxW: Math.round(br.width), boxH: Math.round(br.height),
                         cvAttr: [cv.width, cv.height], cvDisp: getComputedStyle(cv).display,
+                        minCount: geo.minCount || 0, bw: geo.bw || 0, PR: geo.PR || 0,
+                        slot: geo.slot || 0, plotW: geo.plotW || 0, PL: geo.PL || 0, labelW: labelW,
                         finite: Number.isFinite(v.start) && Number.isFinite(v.count),
                         inRange: Number.isFinite(v.start) && v.start >= 0 && (v.start + v.count) <= Math.max(v.total || 0, 20)};
             })()""")
@@ -1699,6 +1707,9 @@ def t_ui():
         pv0 = _prev()
         check("#866 타점차트 초기 렌더 — 캔들·거래대금 표시", _prev_ok(pv0) and pv0["count"] > 20 and pv0["follow"] is True,
               str(pv0)[:170])
+        check("#1776-1 타점차트 우측 가격축 여백 — 현재가+등락률 태그 폭(1,234,567 -4.18%) 이상 확보 · 가격축 숫자와 겹치지 않게 배경 태그",
+              pv0["PR"] >= 116 and pv0["plotW"] > 200 and pv0["labelW"] + 8 <= pv0["PR"] and pv0["PR"] == 132,
+              f"PR={pv0['PR']} labelW={pv0['labelW']} plotW={pv0['plotW']}")
         cx, cy = pv0["rect"]["x"] + pv0["rect"]["w"] * 0.5, pv0["rect"]["y"] + pv0["rect"]["h"] * 0.45
         # 왼쪽 드래그 = 확대(봉 수 감소) · 차트 유지
         pg.mouse.move(cx, cy); pg.mouse.down()
@@ -1715,7 +1726,7 @@ def t_ui():
         check("#866 타점차트 좌클릭 드래그(오른쪽) = 축소 · 차트 유지",
               _prev_ok(pv2) and pv2["count"] > pv1["count"], f"{pv1['count']} → {pv2['count']} · {str(pv2)[:120]}")
         # 끝까지 크게 드래그(오른쪽 = 전체 봉 / 왼쪽 = 최대 확대 20봉) · 차트 유지
-        x_l, x_r = pv0["rect"]["x"] + 10, pv0["rect"]["x"] + pv0["rect"]["w"] - 90
+        x_l, x_r = pv0["rect"]["x"] + pv0["PL"] + 12, pv0["rect"]["x"] + pv0["PL"] + pv0["plotW"] - 12
         pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_r, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
         pv3 = _prev()
         check("#866 타점차트 오른쪽 끝까지 드래그 = 최대 축소(전체 봉) · 차트 유지",
@@ -1723,9 +1734,11 @@ def t_ui():
               f"count={pv3['count']} start={pv3['start']} total={pv3['total']} · {str(pv3)[:100]}")
         pg.mouse.move(x_r, cy); pg.mouse.down(); pg.mouse.move(x_l, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
         pv4 = _prev()
-        check("#866 타점차트 왼쪽 끝까지 드래그 = 최대 확대(20봉) · 차트 유지",
-              _prev_ok(pv4) and pv4["count"] == 20 and 0 <= pv4["start"] <= pv4["total"] - 20,
-              f"count={pv4['count']} start={pv4['start']} · {str(pv4)[:100]}")
+        check("#866·#1776-2 타점차트 왼쪽 끝까지 드래그 = 최대 확대(차트 폭 기준 최소 봉 수) · 몸통 최대 11px 유지 · 봉 간격 비율 정상 · 차트 유지",
+              _prev_ok(pv4) and pv4["count"] == pv4["minCount"] and pv4["minCount"] >= 20
+              and 0 <= pv4["start"] <= pv4["total"] - pv4["count"]
+              and pv4["bw"] <= 11.01 and pv4["slot"] <= pv4["bw"] / 0.6,
+              f"count={pv4['count']} minCount={pv4['minCount']} start={pv4['start']} slot={pv4['slot']:.2f} bw={pv4['bw']:.2f} · {str(pv4)[:100]}")
         # 캔버스 밖에서 놓기 → 드래그 해제, 차트 유지
         pg.mouse.move(cx, cy); pg.mouse.down()
         pg.mouse.move(cx, pv0["rect"]["y"] + pv0["rect"]["h"] + 150, steps=8)
@@ -3310,6 +3323,10 @@ def t_preserve_backup():
           and "open_dashboard_browser(args.open_url)" in _wd_open
           and "open_dashboard_browser(url)" in _wd_open.replace("def open_dashboard_browser(url):", "")
           and "--user-data-dir" not in ob, "")
+    check("#1772 업데이트 직후 새 배치로 인계 — 임시 인계 사본이 옛 Chrome/Edge --app 창을 열지 않도록 :delegate_updated_bat → call \"%APP%open_dashboard.bat\" --no-update · OTAKU_HANDOFF 초기화",
+          ":delegate_updated_bat" in ob and 'call "%APP%open_dashboard.bat" --no-update' in ob
+          and 'set "OTAKU_HANDOFF="' in ob
+          and "webbrowser.open(url)" in _open_fn and "webbrowser_open" not in _wd_open, "")
     no_direct = [ln.strip() for ln in upc.splitlines()
                  if not ln.strip().lower().startswith("rem")
                  and ("msedge" in ln or "chrome.exe" in ln or "--app=" in ln or "--window-size" in ln)]
@@ -3832,6 +3849,75 @@ def t_ui_1359():
         check("#1341·#1355·#1384 외부 터널(잠금) 중 실전매매 버튼 클릭 → start_real·select_real 호출 없이 잠금 안내 팝업만 표시",
               lock["on"] and "잠금" in lock["txt"] and "실제 주문이 나가지 않습니다" in lock["txt"]
               and not any(("start_real" in str(c) or "select_real" in str(c)) for c in lock["calls"]), str(lock)[:220])
+
+        poll_keep = pg.evaluate("""(async () => {
+            const origApi = window.api, origControl = window.control;
+            const origState = state, origMode = mode;
+            const base = JSON.parse(JSON.stringify(origState));
+            const mkW = (liveRunning, liveExtra) => ({
+                dry: {running: false, label: '가상 연습'},
+                live: Object.assign({running: liveRunning, label: '모의 매매'}, liveExtra || {}),
+                real: {running: false, label: '실전 매매'}});
+            const runningState = JSON.parse(JSON.stringify(base));
+            runningState.real_trade_local = true;
+            runningState.bot = Object.assign({}, runningState.bot || {}, {
+                running: true, running_modes: ['live'], restore_modes: [], workers: mkW(true)});
+            const stoppedState = JSON.parse(JSON.stringify(runningState));
+            stoppedState.bot = Object.assign({}, stoppedState.bot, {
+                running: false, running_modes: [],
+                workers: mkW(false, {exit_reason: '주말·휴장일 — 거래일이 아닙니다',
+                                     last_stopped_ts: Date.now() / 1000, last_stopped_at: '2026-12-20 23:57:00'})});
+            let pollState = 'running', polls = 0; const ctlCalls = [];
+            state = JSON.parse(JSON.stringify(base));
+            state.bot = Object.assign({}, state.bot || {}, {running: false, running_modes: [], workers: mkW(false)});
+            render(state);
+            window.api = async (u, o) => {
+                const url = String(u || '');
+                if (url.includes('/api/control')) {
+                    const bd = JSON.parse((o && o.body) || '{}');
+                    ctlCalls.push([bd.action, bd.confirm || null]);
+                    return {ok: true, message: '모의 매매를 시작했습니다.', bot: runningState.bot};
+                }
+                if (url.includes('/api/state')) {
+                    polls += 1;
+                    return JSON.parse(JSON.stringify(pollState === 'running' ? runningState : stoppedState));
+                }
+                return origApi(u, o);
+            };
+            const btn = document.querySelector('#tabs button[data-mode="live"]');
+            btn.click();
+            for (let i = 0; i < 80 && (polls < 2 || ctlCalls.length < 1); i++) await new Promise(r => setTimeout(r, 25));
+            await new Promise(r => setTimeout(r, 80));
+            const afterStart = {polls: polls, calls: ctlCalls.slice(),
+                on: btn.classList.contains('on'), dotRun: btn.querySelector('.dot').classList.contains('run'),
+                title: btn.title, mode: mode};
+            pollState = 'stopped';
+            await refresh();
+            await new Promise(r => setTimeout(r, 40));
+            const toastEl = document.getElementById('toast');
+            const afterHolidayPoll = {polls: polls,
+                on: btn.classList.contains('on'), dotRun: btn.querySelector('.dot').classList.contains('run'),
+                notice: ((document.getElementById('notices') || {}).innerText || ''),
+                hint: ((document.getElementById('ctrlHint') || {}).textContent || ''),
+                toast: toastEl ? String(toastEl.textContent || '') : ''};
+            clearTimeout(timer);
+            window.api = origApi; window.control = origControl;
+            state = origState; mode = origMode; localStorage.setItem('kisDashMode', mode); updateModeBadge();
+            render(state);
+            await refresh();
+            return {afterStart, afterHolidayPoll};
+        })()""")
+        check("#1777 모의 매매 버튼 — 클릭 직후·3초 폴링(/api/state) 뒤에도 실행 중 상태(.on·녹색불) 유지(폴링 덮어쓰기 없음)",
+              poll_keep["afterStart"]["on"] and poll_keep["afterStart"]["dotRun"]
+              and poll_keep["afterStart"]["mode"] == "live"
+              and any(c[0] == "start_live" and c[1] == "LIVE" for c in poll_keep["afterStart"]["calls"])
+              and poll_keep["afterStart"]["polls"] >= 2, str(poll_keep["afterStart"])[:240])
+        check("#1777 원인 — 휴장일 자동 종료(worker.running=false · exit_reason '주말·휴장일')가 폴링에 오면 버튼이 꺼지고 종료 이유를 안내(정상 반영)",
+              (not poll_keep["afterHolidayPoll"]["on"]) and (not poll_keep["afterHolidayPoll"]["dotRun"])
+              and ("주말" in poll_keep["afterHolidayPoll"]["notice"] or "휴장" in poll_keep["afterHolidayPoll"]["notice"]
+                   or "주말" in poll_keep["afterHolidayPoll"]["hint"] or "휴장" in poll_keep["afterHolidayPoll"]["hint"]
+                   or "주말" in poll_keep["afterHolidayPoll"]["toast"] or "휴장" in poll_keep["afterHolidayPoll"]["toast"]),
+              str(poll_keep["afterHolidayPoll"])[:280])
 
         flow = pg.evaluate("""(async () => {
             const calls = []; const origCtl = window.control; const origApi = window.api; const origRefresh = window.refresh;
