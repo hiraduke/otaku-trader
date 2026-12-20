@@ -57,7 +57,7 @@
     "원격접속_켜기.bat"
   ],
   "sha256": {
-    ".github/workflows/selftest.yml": "98ce95fd607428d3fc2ea6aa6eb7ad5cf053a39e3831a078ff10472c88f755f7",
+    ".github/workflows/selftest.yml": "1d82d3fc3bb74b8cc2bbb5c8ca03ecdc565d6471bc1a4c652512174ee8cf51a7",
     ".gitignore": "75f2649d82ee528ac0ead1e8bca421eeb64c179b7373902bc6ce3acde42bf408",
     "OTAKU_TRADER_레이아웃_설계_매뉴얼.md": "c8286404cb1daa2961c9e58f4c681722dde8623fbca5846e84011d0dbc3ef08d",
     "OTAKU_TRADER_설계명세서.md": "f463be683e2f943c571c8db5efd4cf35b6dee9ab95933b39a6e2e99dc2a29d3a",
@@ -101,7 +101,7 @@
     "selftest_v2.py": "70372a3dbe8a48d2152fb1b34619498f8b3f013e2cffef251da7e88fb27c31c4",
     "selftest_v202.py": "4e8d7524e2acaf619f56fe94c2582b4a7cf4bfec428d0610804bcd2a0d71124a",
     "selftest_v203.py": "3c7668629d25c0cf6a19e4347f4c741aca1bcdec41d56eb1451496478a1cae90",
-    "selftest_v204.py": "8ad79777cf12890d2f062a1b665a0cd218f0552357dea939b0c1d1a46da4e613",
+    "selftest_v204.py": "4855882f0c1ff282302f887ce5d85bfb0e70dfd59f138b9e0160b861c573e9a0",
     "set_keys_windows.bat": "54925013696f9e6eab3ad1816c338e48e84f4ce7ed0272f3a9328e75ac63318a",
     "tier_manager.py": "b8ac1b81ef442d8e92acb29e0c1378452b93efe894ff8f8fe61c6f2a88ac69f4",
     "watchlist_defaults.py": "23d07b73c27049ab4e270667444142d958870f71936a1c40fbcbb1021109043a",
