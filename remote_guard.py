@@ -1,0 +1,704 @@
+"""OTAKU TRADER v2.0.5 — Remote Access Security Guard (PR E·F).
+
+Reconciled from ``otaku-portal/guards/remote_guard_v204.py`` against the real
+routes in ``web_dashboard.py``.
+
+Policy
+------
+* Local requests (``is_remote=False``, i.e. loopback without proxy headers) are
+  delegated to the normal authentication layer — unchanged local behaviour.
+* Remote requests are evaluated with an explicit allowlist (default deny).
+* Public remote endpoints (before login):
+    GET  /api/health, GET /api/auth/status
+    POST /api/auth/login
+* Remote viewer allowlist mirrors ``dash_auth.VIEWER_GET_ALLOW`` /
+  ``dash_auth.VIEWER_POST_ALLOW``.
+* Remote admin read-only surface mirrors the dashboard's GET routes needed by
+  the remote UI (balance, performance, compare, chart, quotes, ...).
+* Remote admin POST surface is limited to:
+    /api/auth/logout, /api/watchlist, /api/strategy_backtest, /api/rule_scan,
+    /api/control (action matrix), /api/settings (without ``allow_real_nxt``).
+* Explicitly blocked for ALL remote callers (viewer and admin):
+    POST /api/tunnel/start, /api/tunnel/stop
+    POST /api/strategies/import, /api/watchlist/import
+    POST /api/nightly_run, /api/nightly_stop
+    POST /api/collect_data, /api/tier_scan, /api/nxt_eval
+    POST /api/shutdown, /api/manual_order
+    POST/PUT/PATCH/DELETE /api/keys*  (GET /api/keys status-only allowed)
+    /api/auth/password
+    POST /api/control with start_real / resume / once(mode=real) / unknown
+    POST /api/settings whose payload contains ``allow_real_nxt`` at ANY depth
+* Anything else remote is denied (HTTP 403) with a structured audit record.
+
+The module is pure standard library and imports nothing from the dashboard.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import posixpath
+import re
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Optional
+from urllib.parse import unquote, urlsplit
+
+POLICY_VERSION = "OTAKU TRADER v2.0.5 security (PR E·F)"
+
+# ---------------------------------------------------------------------------
+# Allowlists
+# ---------------------------------------------------------------------------
+
+#: Remote endpoints allowed before authentication (login page / health).
+REMOTE_PUBLIC_GET_ALLOWLIST = frozenset({"/api/health", "/api/auth/status"})
+REMOTE_PUBLIC_POST_ALLOWLIST = frozenset({"/api/auth/login"})
+
+#: Remote viewer GET allowlist — mirrors dash_auth.VIEWER_GET_ALLOW.
+REMOTE_VIEWER_GET_ALLOWLIST = frozenset(
+    {
+        "/",
+        "/index.html",
+        "/api/health",
+        "/api/state",
+        "/api/chart",
+        "/api/bars",
+        "/api/bars/export",
+        "/api/orderbook",
+        "/api/quotes",
+        "/api/index",
+        "/api/investor",
+        "/api/symbol_search",
+        "/api/rules",
+        "/api/collect_status",
+        "/api/ws_status",
+        "/api/auth/status",
+        "/api/watchlist",
+        "/api/nightly_status",
+    }
+)
+
+#: Remote viewer POST allowlist — mirrors dash_auth.VIEWER_POST_ALLOW.
+REMOTE_VIEWER_POST_ALLOWLIST = frozenset(
+    {
+        "/api/strategy_backtest",
+        "/api/rule_scan",
+        "/api/auth/logout",
+        "/api/auth/login",
+    }
+)
+
+#: Remote admin read-only GET allowlist (all safe read routes in do_GET).
+REMOTE_ADMIN_GET_ALLOWLIST = frozenset(
+    {
+        "/",
+        "/index.html",
+        "/api/health",
+        "/api/auth/status",
+        "/api/state",
+        "/api/watchlist",
+        "/api/watchlist/export",
+        "/api/symbol_search",
+        "/api/settings",
+        "/api/rules",
+        "/api/collect_status",
+        "/api/bars/export",
+        "/api/access_log",
+        "/api/tier_status",
+        "/api/tunnel/status",
+        "/api/nxt_status",
+        "/api/nightly_status",
+        "/api/ws_status",
+        "/api/export_analysis",
+        "/api/keys",
+        "/api/strategies/export",
+        "/api/investor",
+        "/api/index",
+        "/api/performance",
+        "/api/compare",
+        "/api/fill_context",
+        "/api/chart",
+        "/api/bars",
+        "/api/balance",
+        "/api/quotes",
+        "/api/orderbook",
+    }
+)
+
+#: Remote admin POST allowlist besides /api/control and /api/settings (handled
+#: with their own payload checks below).
+REMOTE_ADMIN_POST_ALLOWLIST = frozenset(
+    {
+        "/api/auth/logout",
+        "/api/watchlist",
+        "/api/strategy_backtest",
+        "/api/rule_scan",
+    }
+)
+
+#: Explicitly blocked remote POST endpoints (all roles).
+REMOTE_BLOCKED_POST_ENDPOINTS = {
+    "/api/tunnel/start": "remote_tunnel_control_blocked",
+    "/api/tunnel/stop": "remote_tunnel_control_blocked",
+    "/api/strategies/import": "remote_import_blocked",
+    "/api/watchlist/import": "remote_import_blocked",
+    "/api/nightly_run": "remote_backend_task_blocked",
+    "/api/nightly_stop": "remote_backend_task_blocked",
+    "/api/collect_data": "remote_backend_task_blocked",
+    "/api/tier_scan": "remote_backend_task_blocked",
+    "/api/nxt_eval": "remote_backend_task_blocked",
+    "/api/shutdown": "remote_shutdown_blocked",
+}
+
+#: POST /api/control actions allowed from a remote admin session.
+REMOTE_CONTROL_ALLOWED_ACTIONS = frozenset(
+    {
+        "select_real",  # view-mode switch only
+        "start_dry",
+        "start_live",
+        "stop",
+        "kill",
+    }
+)
+
+#: POST /api/control actions explicitly blocked from remote sessions.
+REMOTE_CONTROL_BLOCKED_ACTIONS = frozenset({"start_real", "resume"})
+
+REMOTE_CONTROL_ONCE_ACTION = "once"
+REMOTE_CONTROL_REAL_MODE = "real"
+
+#: Setting key that must never be changed from a remote session.
+REAL_NXT_SETTING_KEY = "allow_real_nxt"
+
+#: Fields stripped from GET /api/keys remotely (status-only response).
+KEYS_RESPONSE_REDACT_FIELDS = ("file",)
+
+_KEYS_SENSITIVE_FIELD_NAMES = frozenset(
+    {
+        "file",
+        "path",
+        "file_path",
+        "key_file",
+        "key_path",
+        "secret",
+        "secret_key",
+        "app_secret",
+        "api_secret",
+        "password",
+    }
+)
+
+# ---------------------------------------------------------------------------
+# Reason codes
+# ---------------------------------------------------------------------------
+
+REASON_LOCAL_DELEGATE = "local_delegate"
+REASON_PUBLIC_LOGIN = "remote_public_login"
+REASON_PUBLIC_STATUS = "remote_public_status"
+REASON_REMOTE_READ_ALLOWED = "remote_read_allowed"
+REASON_REMOTE_VIEWER_ALLOWED = "remote_viewer_allowed"
+REASON_REMOTE_CONTROL_ALLOWED = "remote_control_allowed"
+REASON_REMOTE_SETTINGS_ALLOWED = "remote_settings_allowed"
+REASON_REMOTE_POST_ALLOWED = "remote_post_allowed"
+
+REASON_REMOTE_AUTH_REQUIRED = "remote_auth_required"
+REASON_REMOTE_ADMIN_ONLY = "remote_admin_only"
+REASON_MANUAL_ORDER_BLOCKED = "remote_manual_order_blocked"
+REASON_CONTROL_ACTION_BLOCKED = "remote_control_action_blocked"
+REASON_CONTROL_ONCE_REAL_BLOCKED = "remote_control_once_real_blocked"
+REASON_CONTROL_ACTION_NOT_ALLOWED = "remote_control_action_not_allowed"
+REASON_KEYS_WRITE_BLOCKED = "remote_keys_write_blocked"
+REASON_ALLOW_REAL_NXT_BLOCKED = "remote_allow_real_nxt_blocked"
+REASON_PASSWORD_CHANGE_BLOCKED = "remote_password_change_blocked"
+REASON_TUNNEL_BLOCKED = "remote_tunnel_control_blocked"
+REASON_IMPORT_BLOCKED = "remote_import_blocked"
+REASON_BACKEND_TASK_BLOCKED = "remote_backend_task_blocked"
+REASON_SHUTDOWN_BLOCKED = "remote_shutdown_blocked"
+REASON_ENDPOINT_NOT_ALLOWED = "remote_endpoint_not_allowed"
+REASON_GUARD_UNAVAILABLE = "remote_guard_unavailable"
+
+_REASON_TEXT_KO = {
+    REASON_LOCAL_DELEGATE: "로컬(127.0.0.1) 요청이므로 일반 인증에 위임합니다.",
+    REASON_PUBLIC_LOGIN: "외부 접속 로그인 요청입니다.",
+    REASON_PUBLIC_STATUS: "외부 접속 상태·헬스 조회입니다.",
+    REASON_REMOTE_READ_ALLOWED: "외부 접속 admin 허용 조회 엔드포인트입니다.",
+    REASON_REMOTE_VIEWER_ALLOWED: "외부 접속 viewer 허용 조회·백테스트 엔드포인트입니다.",
+    REASON_REMOTE_CONTROL_ALLOWED: "외부 접속 admin 허용 제어 동작입니다.",
+    REASON_REMOTE_SETTINGS_ALLOWED: "실전 NXT 허용 플래그를 포함하지 않은 설정 변경입니다.",
+    REASON_REMOTE_POST_ALLOWED: "외부 접속 admin 허용 쓰기 엔드포인트입니다.",
+    REASON_REMOTE_AUTH_REQUIRED: "외부 접속은 로그인과 역할 확인이 필요합니다.",
+    REASON_REMOTE_ADMIN_ONLY: "외부 접속에서 이 역할에는 허용되지 않는 엔드포인트입니다.",
+    REASON_MANUAL_ORDER_BLOCKED: "외부 접속에서는 수동 주문이 모든 모드에서 차단됩니다.",
+    REASON_CONTROL_ACTION_BLOCKED: "외부 접속에서는 start_real/resume 제어 동작이 차단됩니다.",
+    REASON_CONTROL_ONCE_REAL_BLOCKED: "외부 접속에서는 실전(real) 모드 once 실행이 차단됩니다.",
+    REASON_CONTROL_ACTION_NOT_ALLOWED: "외부 접속 허용 목록에 없는 제어 동작입니다.",
+    REASON_KEYS_WRITE_BLOCKED: "외부 접속에서는 API 키 쓰기·덮어쓰기·삭제가 차단됩니다.",
+    REASON_ALLOW_REAL_NXT_BLOCKED: "외부 접속에서는 allow_real_nxt 설정 변경이 차단됩니다.",
+    REASON_PASSWORD_CHANGE_BLOCKED: "외부 접속에서는 비밀번호 변경이 차단됩니다.",
+    REASON_TUNNEL_BLOCKED: "외부 접속에서는 외부 접속 통로(터널)를 켜거나 끌 수 없습니다.",
+    REASON_IMPORT_BLOCKED: "외부 접속에서는 설정·관심종목 가져오기가 차단됩니다.",
+    REASON_BACKEND_TASK_BLOCKED: "외부 접속에서는 수집·스캔·평가·야간 백업 실행이 차단됩니다.",
+    REASON_SHUTDOWN_BLOCKED: "외부 접속에서는 서버를 종료할 수 없습니다.",
+    REASON_ENDPOINT_NOT_ALLOWED: "외부 접속 허용 목록에 없는 메서드/엔드포인트입니다.",
+    REASON_GUARD_UNAVAILABLE: "원격 접근 가드를 사용할 수 없어 외부 요청을 거부합니다.",
+}
+
+_HTTP_OK = 200
+_HTTP_FORBIDDEN = 403
+
+
+# ---------------------------------------------------------------------------
+# Decision object
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GuardDecision:
+    """Result of :func:`check_remote_access`."""
+
+    allowed: bool
+    status_code: int
+    reason_code: str
+    reason: str
+    method: str
+    path: str
+    role: Optional[str]
+    is_remote: bool
+    audit: Mapping[str, Any] = field(default_factory=dict)
+    redact_response_fields: tuple = ()
+
+    def __bool__(self) -> bool:  # pragma: no cover - trivial
+        return self.allowed
+
+    def to_dict(self) -> dict:
+        return {
+            "allowed": self.allowed,
+            "status_code": self.status_code,
+            "reason_code": self.reason_code,
+            "reason": self.reason,
+            "method": self.method,
+            "path": self.path,
+            "role": self.role,
+            "is_remote": self.is_remote,
+            "redact_response_fields": list(self.redact_response_fields),
+            "audit": dict(self.audit),
+        }
+
+    def http_error(self) -> dict:
+        """JSON body to send when ``allowed`` is False (HTTP 403)."""
+        return {
+            "detail": self.reason,
+            "error": "forbidden_remote_action",
+            "reason_code": self.reason_code,
+            "audit": dict(self.audit),
+        }
+
+
+class RemoteAccessDenied(Exception):
+    """Raised by :func:`enforce_remote_access` when the guard blocks a request."""
+
+    def __init__(self, decision: GuardDecision) -> None:
+        super().__init__(f"{decision.reason_code}: {decision.reason}")
+        self.decision = decision
+        self.status_code = decision.status_code
+        self.audit = dict(decision.audit)
+
+
+# ---------------------------------------------------------------------------
+# Normalization helpers
+# ---------------------------------------------------------------------------
+
+
+def _normalize_method(method: Any) -> str:
+    return str(method or "").strip().upper()
+
+
+def _normalize_path(path: Any) -> str:
+    """Normalize a request path for allowlist/blocklist matching."""
+    raw = str(path or "").strip()
+    if "://" in raw:
+        p = urlsplit(raw).path or "/"
+    else:
+        p = raw.split("?", 1)[0].split("#", 1)[0] or "/"
+    for _ in range(2):
+        decoded = unquote(p)
+        if decoded == p:
+            break
+        p = decoded
+    p = re.sub(r"/{2,}", "/", p)
+    if not p.startswith("/"):
+        p = "/" + p
+    p = posixpath.normpath(p)
+    if not p.startswith("/"):
+        p = "/" + p
+    if len(p) > 1:
+        p = p.rstrip("/")
+    return p or "/"
+
+
+def _as_payload_dict(body: Any) -> dict:
+    """Best-effort conversion of a request body into a dict."""
+    if body is None:
+        return {}
+    if isinstance(body, Mapping):
+        return dict(body)
+    if isinstance(body, (bytes, bytearray)):
+        try:
+            body = body.decode("utf-8", errors="replace")
+        except Exception:
+            return {}
+    if isinstance(body, str):
+        text = body.strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            return {}
+        return dict(parsed) if isinstance(parsed, Mapping) else {}
+    return {}
+
+
+def _normalize_str(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        v = value.strip().lower()
+        return v or None
+    return str(value).strip().lower() or None
+
+
+def _extract_control_mode(payload: Mapping[str, Any]) -> Optional[str]:
+    """Read the control ``mode`` from top level or ``params.mode``."""
+    mode = _normalize_str(payload.get("mode"))
+    if mode is not None:
+        return mode
+    params = payload.get("params")
+    if isinstance(params, Mapping):
+        nested = _normalize_str(params.get("mode"))
+        if nested is not None:
+            return nested
+    return None
+
+
+def find_key_path(obj: Any, target_key: str = REAL_NXT_SETTING_KEY, prefix: str = "") -> Optional[str]:
+    """Recursively search for ``target_key`` in dicts/lists.
+
+    Returns the dotted path of the first match (e.g. ``nxt.allow_real_nxt``
+    or ``params[0].allow_real_nxt``) or ``None``.
+    """
+    if isinstance(obj, Mapping):
+        for key, value in obj.items():
+            key_str = str(key)
+            path = f"{prefix}.{key_str}" if prefix else key_str
+            if key_str == target_key:
+                return path
+            nested = find_key_path(value, target_key, path)
+            if nested is not None:
+                return nested
+    elif isinstance(obj, (list, tuple)):
+        for index, item in enumerate(obj):
+            path = f"{prefix}[{index}]" if prefix else f"[{index}]"
+            nested = find_key_path(item, target_key, path)
+            if nested is not None:
+                return nested
+    return None
+
+
+# Backwards-compatible private alias.
+_find_key_path = find_key_path
+
+
+def sanitize_allow_real_nxt(obj: Any) -> Any:
+    """Return a deep copy with every ``allow_real_nxt`` value forced to False."""
+    if isinstance(obj, Mapping):
+        out = {}
+        for key, value in obj.items():
+            if str(key).strip().lower() == REAL_NXT_SETTING_KEY:
+                out[key] = False
+            else:
+                out[key] = sanitize_allow_real_nxt(value)
+        return out
+    if isinstance(obj, list):
+        return [sanitize_allow_real_nxt(item) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(sanitize_allow_real_nxt(item) for item in obj)
+    return obj
+
+
+# ---------------------------------------------------------------------------
+# Decision builders
+# ---------------------------------------------------------------------------
+
+
+def _make_decision(
+    *,
+    allowed: bool,
+    reason_code: str,
+    method: str,
+    path: str,
+    role: Optional[str],
+    is_remote: bool,
+    extra_audit: Optional[Mapping[str, Any]] = None,
+    redact_response_fields: tuple = (),
+) -> GuardDecision:
+    status_code = _HTTP_OK if allowed else _HTTP_FORBIDDEN
+    reason = _REASON_TEXT_KO.get(reason_code, reason_code)
+    audit: dict[str, Any] = {
+        "event": "remote_access_guard",
+        "policy": POLICY_VERSION,
+        "allowed": allowed,
+        "http_status": status_code,
+        "reason_code": reason_code,
+        "reason": reason,
+        "method": method,
+        "path": path,
+        "role": role,
+        "is_remote": is_remote,
+    }
+    if extra_audit:
+        for key, value in extra_audit.items():
+            if value is not None:
+                audit[key] = value
+    return GuardDecision(
+        allowed=allowed,
+        status_code=status_code,
+        reason_code=reason_code,
+        reason=reason,
+        method=method,
+        path=path,
+        role=role,
+        is_remote=is_remote,
+        audit=audit,
+        redact_response_fields=tuple(redact_response_fields),
+    )
+
+
+def _allow(reason_code, *, method, path, role, is_remote, extra_audit=None, redact_response_fields=()):
+    return _make_decision(
+        allowed=True, reason_code=reason_code, method=method, path=path, role=role,
+        is_remote=is_remote, extra_audit=extra_audit, redact_response_fields=redact_response_fields,
+    )
+
+
+def _block(reason_code, *, method, path, role, is_remote, extra_audit=None):
+    return _make_decision(
+        allowed=False, reason_code=reason_code, method=method, path=path, role=role,
+        is_remote=is_remote, extra_audit=extra_audit,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public guard
+# ---------------------------------------------------------------------------
+
+
+def check_remote_access(
+    method: Any,
+    path: Any,
+    role: Any,
+    body: Any = None,
+    is_remote: bool = True,
+) -> GuardDecision:
+    """Check whether a request is permitted under the v2.0.5 remote policy."""
+    m = _normalize_method(method)
+    p = _normalize_path(path)
+    r = _normalize_str(role)
+    remote = bool(is_remote)
+
+    # 1) Local requests are delegated to normal auth — local behaviour unchanged.
+    if not remote:
+        return _allow(REASON_LOCAL_DELEGATE, method=m, path=p, role=r, is_remote=False)
+
+    # 2) Public remote endpoints (login / health / auth status).
+    if m == "GET" and p in REMOTE_PUBLIC_GET_ALLOWLIST:
+        code = REASON_PUBLIC_STATUS
+        return _allow(code, method=m, path=p, role=r, is_remote=True)
+    if m == "POST" and p in REMOTE_PUBLIC_POST_ALLOWLIST:
+        return _allow(REASON_PUBLIC_LOGIN, method=m, path=p, role=r, is_remote=True)
+
+    # 3) Unknown/unauthenticated remote caller: fail-closed.
+    if r not in ("admin", "viewer"):
+        return _block(REASON_REMOTE_AUTH_REQUIRED, method=m, path=p, role=r, is_remote=True)
+
+    payload = _as_payload_dict(body)
+
+    # 4) Explicit remote blocks (checked for viewer and admin alike).
+    if p == "/api/manual_order":
+        mode = _extract_control_mode(payload)
+        return _block(
+            REASON_MANUAL_ORDER_BLOCKED, method=m, path=p, role=r, is_remote=True,
+            extra_audit={"action": "manual_order", "mode": mode},
+        )
+
+    if p == "/api/auth/password":
+        return _block(REASON_PASSWORD_CHANGE_BLOCKED, method=m, path=p, role=r, is_remote=True)
+
+    if p == "/api/keys" or p.startswith("/api/keys/"):
+        if m == "GET" and p == "/api/keys" and r == "admin":
+            return _allow(
+                REASON_REMOTE_READ_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"status_only": True},
+                redact_response_fields=KEYS_RESPONSE_REDACT_FIELDS,
+            )
+        return _block(REASON_KEYS_WRITE_BLOCKED, method=m, path=p, role=r, is_remote=True)
+
+    if m == "POST" and p in REMOTE_BLOCKED_POST_ENDPOINTS:
+        code = REMOTE_BLOCKED_POST_ENDPOINTS[p]
+        extra: dict[str, Any] = {}
+        if code == REASON_IMPORT_BLOCKED:
+            setting_path = find_key_path(payload, REAL_NXT_SETTING_KEY)
+            if setting_path is not None:
+                extra["setting"] = REAL_NXT_SETTING_KEY
+                extra["setting_path"] = setting_path
+        return _block(code, method=m, path=p, role=r, is_remote=True, extra_audit=extra)
+
+    # 5) POST /api/settings — allow only admin and only without allow_real_nxt
+    #    at any nesting depth. Viewer falls through to the viewer check below.
+    if p == "/api/settings" and m == "POST":
+        setting_path = find_key_path(payload, REAL_NXT_SETTING_KEY)
+        if setting_path is not None:
+            return _block(
+                REASON_ALLOW_REAL_NXT_BLOCKED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"setting": REAL_NXT_SETTING_KEY, "setting_path": setting_path},
+            )
+        if r == "admin":
+            return _allow(
+                REASON_REMOTE_SETTINGS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+            )
+
+    # 6) POST /api/control action matrix (admin only).
+    if p == "/api/control" and m == "POST":
+        action = _normalize_str(payload.get("action"))
+        mode = _extract_control_mode(payload)
+        if action == REMOTE_CONTROL_ONCE_ACTION:
+            if mode == REMOTE_CONTROL_REAL_MODE:
+                return _block(
+                    REASON_CONTROL_ONCE_REAL_BLOCKED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit={"action": action, "mode": mode},
+                )
+            if r == "admin":
+                return _allow(
+                    REASON_REMOTE_CONTROL_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit={"action": action, "mode": mode},
+                )
+            return _block(REASON_REMOTE_ADMIN_ONLY, method=m, path=p, role=r, is_remote=True,
+                          extra_audit={"action": action, "mode": mode})
+        if action in REMOTE_CONTROL_ALLOWED_ACTIONS:
+            extra = {"action": action}
+            if action == "select_real":
+                extra["view_mode_switch_only"] = True
+            if r == "admin":
+                return _allow(
+                    REASON_REMOTE_CONTROL_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit=extra,
+                )
+            return _block(REASON_REMOTE_ADMIN_ONLY, method=m, path=p, role=r, is_remote=True,
+                          extra_audit=extra)
+        if action in REMOTE_CONTROL_BLOCKED_ACTIONS:
+            return _block(
+                REASON_CONTROL_ACTION_BLOCKED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"action": action, "mode": mode},
+            )
+        return _block(
+            REASON_CONTROL_ACTION_NOT_ALLOWED, method=m, path=p, role=r, is_remote=True,
+            extra_audit={"action": action, "mode": mode},
+        )
+
+    # 7) Viewer allowlist (read-only + backtest/rule_scan).
+    if r == "viewer":
+        if m == "GET" and p in REMOTE_VIEWER_GET_ALLOWLIST:
+            return _allow(REASON_REMOTE_VIEWER_ALLOWED, method=m, path=p, role=r, is_remote=True)
+        if m == "POST" and p in REMOTE_VIEWER_POST_ALLOWLIST:
+            return _allow(REASON_REMOTE_VIEWER_ALLOWED, method=m, path=p, role=r, is_remote=True)
+        return _block(REASON_REMOTE_ADMIN_ONLY, method=m, path=p, role=r, is_remote=True)
+
+    # 8) Admin GET allowlist.
+    if m == "GET" and p in REMOTE_ADMIN_GET_ALLOWLIST:
+        return _allow(REASON_REMOTE_READ_ALLOWED, method=m, path=p, role=r, is_remote=True)
+
+    # 9) Admin POST allowlist.
+    if m == "POST" and p in REMOTE_ADMIN_POST_ALLOWLIST:
+        return _allow(REASON_REMOTE_POST_ALLOWED, method=m, path=p, role=r, is_remote=True)
+
+    # 10) Default deny — fail-closed.
+    return _block(REASON_ENDPOINT_NOT_ALLOWED, method=m, path=p, role=r, is_remote=True)
+
+
+def guard_unavailable_decision(method: Any, path: Any, role: Any, is_remote: bool = True) -> GuardDecision:
+    """Fail-closed decision used when the guard module itself cannot load."""
+    m = _normalize_method(method)
+    p = _normalize_path(path)
+    r = _normalize_str(role)
+    if not is_remote:
+        return _allow(REASON_LOCAL_DELEGATE, method=m, path=p, role=r, is_remote=False)
+    return _block(REASON_GUARD_UNAVAILABLE, method=m, path=p, role=r, is_remote=True)
+
+
+def enforce_remote_access(method, path, role, body=None, is_remote=True) -> GuardDecision:
+    """Like :func:`check_remote_access`, but raises :class:`RemoteAccessDenied`."""
+    decision = check_remote_access(method, path, role, body=body, is_remote=is_remote)
+    if not decision.allowed:
+        raise RemoteAccessDenied(decision)
+    return decision
+
+
+# ---------------------------------------------------------------------------
+# Helpers for callers
+# ---------------------------------------------------------------------------
+
+
+def is_remote_ip(client_ip: Optional[str]) -> bool:
+    """Return True when ``client_ip`` is NOT loopback (fail-closed)."""
+    if not client_ip:
+        return True
+    text = str(client_ip).strip()
+    if text.startswith("[") and "]" in text:
+        text = text[1 : text.index("]")]
+    elif text.count(":") == 1 and "." in text:
+        text = text.split(":", 1)[0]
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return True  # unknown -> treat as remote (fail-closed)
+    return not addr.is_loopback
+
+
+def sanitize_remote_keys_payload(payload: Any) -> Any:
+    """Strip sensitive broker-key filename/path/secret fields for remote GET."""
+    if isinstance(payload, Mapping):
+        cleaned: dict = {}
+        for key, value in payload.items():
+            key_str = str(key)
+            if key_str in _KEYS_SENSITIVE_FIELD_NAMES:
+                continue
+            cleaned[key] = sanitize_remote_keys_payload(value)
+        return cleaned
+    if isinstance(payload, list):
+        return [sanitize_remote_keys_payload(item) for item in payload]
+    if isinstance(payload, tuple):
+        return tuple(sanitize_remote_keys_payload(item) for item in payload)
+    return payload
+
+
+__all__ = [
+    "POLICY_VERSION",
+    "REMOTE_PUBLIC_GET_ALLOWLIST",
+    "REMOTE_PUBLIC_POST_ALLOWLIST",
+    "REMOTE_VIEWER_GET_ALLOWLIST",
+    "REMOTE_VIEWER_POST_ALLOWLIST",
+    "REMOTE_ADMIN_GET_ALLOWLIST",
+    "REMOTE_ADMIN_POST_ALLOWLIST",
+    "REMOTE_BLOCKED_POST_ENDPOINTS",
+    "REMOTE_CONTROL_ALLOWED_ACTIONS",
+    "REMOTE_CONTROL_BLOCKED_ACTIONS",
+    "KEYS_RESPONSE_REDACT_FIELDS",
+    "GuardDecision",
+    "RemoteAccessDenied",
+    "check_remote_access",
+    "guard_unavailable_decision",
+    "enforce_remote_access",
+    "find_key_path",
+    "sanitize_allow_real_nxt",
+    "is_remote_ip",
+    "sanitize_remote_keys_payload",
+]

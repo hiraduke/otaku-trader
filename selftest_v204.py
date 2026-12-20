@@ -741,6 +741,77 @@ def t_remote_admin(run_dir):
     check("로컬 resume 은 그대로 허용 200", st == 200 and j.get("ok"))
 
 
+# ---------------------------------------------------------------- 7-2. v2.0.5 PR E 원격 가드
+
+def t_remote_guard(run_dir):
+    print("\n[7-2] v2.0.5 PR E — 원격 허용목록 가드 · 위험 엔드포인트 차단 · allow_real_nxt 재귀 보호")
+    ip = "203.0.113.30"
+    st, j, hdr = jreq("/api/auth/login", {"password": ADMIN_PW}, headers=remote_headers(ip=ip))
+    ack, _ = cookie_from(hdr)
+    ah = remote_headers(ip=ip, cookie=ack)
+    check("PR E 원격 admin 재로그인 200", st == 200 and j.get("role") == "admin", str(st))
+    # --- 허용: 읽기 전용 경로 유지
+    st, raw, _ = req("/", headers=ah)
+    check("PR E 원격 admin / 화면 200", st == 200 and "<html" in raw.decode("utf-8", "replace").lower(), str(st))
+    st, j, _ = jreq("/api/health", headers=ah)
+    check("PR E 원격 admin /api/health 200 (버전·빌드태그)", st == 200 and j.get("ok") and bool(j.get("build")), str(st))
+    st, j, _ = jreq("/api/compare?period=daily", headers=ah)
+    check("PR E 원격 admin /api/compare 200", st == 200 and j.get("ok"), str(st))
+    st, j, _ = jreq(f"/api/chart?code={CODE}&mode=dry&days=60&tf=D", headers=ah)
+    check("PR E 원격 admin /api/chart 200", st == 200 and j.get("ok"), str(st))
+    # --- viewer 원격 로그인·읽기 전용 유지
+    st, j, _ = jreq("/api/auth/password", {"role": "viewer", "password": "View-guard-5678"})
+    check("PR E 로컬에서 viewer 비밀번호 설정 200", st == 200 and j.get("ok"), str(st))
+    vip = "203.0.113.31"
+    st, j, hdr = jreq("/api/auth/login", {"password": "View-guard-5678"}, headers=remote_headers(ip=vip))
+    vck, _ = cookie_from(hdr)
+    vh = remote_headers(ip=vip, cookie=vck)
+    check("PR E 원격 viewer 로그인 200", st == 200 and j.get("role") == "viewer", str(st))
+    st, raw, _ = req("/", headers=vh)
+    check("PR E 원격 viewer / 화면 200", st == 200 and "login" not in raw.decode("utf-8", "replace").lower()[:200], str(st))
+    st, j, _ = jreq(f"/api/chart?code={CODE}&mode=dry&days=60&tf=D", headers=vh)
+    check("PR E 원격 viewer /api/chart 200", st == 200 and j.get("ok"), str(st))
+    st, j, _ = jreq("/api/state?mode=dry", headers=vh)
+    check("PR E 원격 viewer /api/state 200", st == 200 and j.get("ok"), str(st))
+    # --- 위험 엔드포인트: admin·viewer 모두 403
+    danger = [
+        ("/api/tunnel/start", {}),
+        ("/api/tunnel/stop", {}),
+        ("/api/strategies/import", {"data": {"settings": {"nxt": {"allow_real_nxt": True}}}}),
+        ("/api/watchlist/import", {"data": {"symbols": [{"code": CODE, "name": "해성", "market": "KOSDAQ"}],
+                                      "settings": {"nxt": {"allow_real_nxt": True}}}}),
+        ("/api/nightly_run", {}),
+        ("/api/nightly_stop", {}),
+        ("/api/collect_data", {"scope": "watchlist"}),
+        ("/api/tier_scan", {}),
+        ("/api/nxt_eval", {"action": "gate", "mode": "REAL", "exchange": "NXT"}),
+    ]
+    for label, headers in (("admin", ah), ("viewer", vh)):
+        bad = []
+        for path, body in danger:
+            st, j, _ = jreq(path, body, headers=headers, timeout=40)
+            if st != 403:
+                bad.append((path, st))
+        check(f"PR E 원격 {label} 위험 9종 엔드포인트 전부 403 차단", not bad, str(bad)[:160])
+    st, j, _ = jreq("/api/tunnel/status", headers=ah)
+    check("PR E 원격 터널 시작 차단 후 실제 터널 꺼짐 유지", st == 200 and j.get("running") is False, str(j.get("running")))
+    st, j, _ = jreq("/api/strategies/import", {"data": {"settings": {"nxt": {"allow_real_nxt": True}}}}, headers=ah)
+    check("PR E 원격 strategies/import 중첩 allow_real_nxt 403 · remote_blocked · 사유기록",
+          st == 403 and j.get("remote_blocked") is True
+          and j.get("reason_code") in ("remote_import_blocked", "remote_allow_real_nxt_blocked")
+          and "allow_real_nxt" in json.dumps(j.get("audit") or {}, ensure_ascii=False),
+          str(j.get("reason_code")))
+    st, j, _ = jreq("/api/watchlist/import", {"data": {"symbols": [{"code": CODE}], "settings": {"nxt": {"allow_real_nxt": True}}}}, headers=ah)
+    check("PR E 원격 watchlist/import 403 · remote_blocked", st == 403 and j.get("remote_blocked") is True, str(st))
+    st, j, _ = jreq("/api/settings", {"settings": {"scanner": {"x": [{"allow_real_nxt": True}]}}}, headers=ah)
+    check("PR E 원격 settings 리스트 깊은 중첩 allow_real_nxt 403", st == 403 and j.get("remote_blocked") is True, str(st))
+    st, j, _ = jreq("/api/manual_order", {"mode": "dry", "code": CODE, "side": "buy", "qty": 1}, headers=ah)
+    st2, j2, _ = jreq("/api/control", {"action": "resume"}, headers=ah)
+    st3, j3, _ = jreq("/api/auth/password", {"role": "admin", "password": "x"}, headers=ah)
+    check("PR E 기존 원격 차단 유지 — manual_order·resume·비밀번호 변경 403",
+          st == 403 and st2 == 403 and st3 == 403, f"{st}/{st2}/{st3}")
+
+
 # ---------------------------------------------------------------- 8. UI (Playwright)
 def t_ui():
     print("\n[8] UI v2.0.4 — 차트 바 2줄·휠/드래그·기준선 입력·후보종목 창·경계선·비교·버전·설정 폭")
@@ -2619,6 +2690,7 @@ def main():
         t_worker_notice(run_dir)
         t_tunnel()
         t_remote_admin(run_dir)
+        t_remote_guard(run_dir)
         t_ui()
     finally:
         for pr in (dash, mock):

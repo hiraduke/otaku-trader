@@ -37,6 +37,7 @@
     "nxt_strategy.py",
     "open_dashboard.bat",
     "practice_local_mock.bat",
+    "remote_guard.py",
     "rule_engine.py",
     "run_paper_live_windows.bat",
     "run_paper_windows.bat",

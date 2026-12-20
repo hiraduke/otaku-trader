@@ -109,6 +109,10 @@ try:
 except Exception:                                    # pragma: no cover
     dash_auth = None
 try:
+    import remote_guard                                # v2.0.5 PR E: 외부 접속 허용목록 가드
+except Exception:                                    # pragma: no cover
+    remote_guard = None
+try:
     import watchlist_defaults
 except Exception:                                    # pragma: no cover
     watchlist_defaults = None
@@ -597,6 +601,35 @@ def resolved_settings(doc):
         return _kb._merge(base, over or {})
     base.update(over or {})
     return base
+
+
+# ---------------------------------------------------------------- v2.0.5 PR E: allow_real_nxt 재귀 보호
+ALLOW_REAL_NXT_KEY = "allow_real_nxt"
+#: 관심종목 가져오기의 settings 병합에서 허용하는 일반 설정 키 (보호 키 덮어쓰기 방지)
+IMPORT_SETTINGS_SAFE_KEYS = frozenset(DEFAULT_SETTINGS.keys()) | frozenset({
+    "collect_schedule", "rule_conditions", "strategy_groups", "scanner",
+    "nxt", "nightly_backup", "strategy_enabled",
+})
+
+
+def find_allow_real_nxt_path(obj, prefix=""):
+    """dict/list 를 재귀 탐색해 allow_real_nxt 키가 있으면 경로를 돌려준다."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            key_str = str(key)
+            path = f"{prefix}.{key_str}" if prefix else key_str
+            if key_str.lower() == ALLOW_REAL_NXT_KEY:
+                return path
+            nested = find_allow_real_nxt_path(value, path)
+            if nested is not None:
+                return nested
+    elif isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            path = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
+            nested = find_allow_real_nxt_path(item, path)
+            if nested is not None:
+                return nested
+    return None
 
 
 # ---------------------------------------------------------------- 설정·전략 모델
@@ -11839,6 +11872,44 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return False
         return True
 
+    def _remote_guard(self, method, path, body=None):
+        """v2.0.5 PR E: 외부(원격) 요청 허용목록 가드. False 면 이미 403 응답을 보냈다."""
+        if not self._is_remote():
+            return True
+        role = getattr(self, "_role", None)
+        if remote_guard is None:
+            # fail-closed: 가드 모듈을 불러오지 못하면 외부 요청 전부 거부
+            class _Unavailable:
+                allowed = False
+                status_code = 403
+                reason = "원격 접근 가드를 사용할 수 없어 외부 요청을 거부합니다."
+                reason_code = "remote_guard_unavailable"
+                audit = {}
+                def http_error(self):
+                    return {"error": "forbidden_remote_action", "detail": self.reason,
+                            "reason_code": self.reason_code}
+            return self._deny_guard(_Unavailable())
+        decision = remote_guard.check_remote_access(method, path, role, body=body, is_remote=True)
+        if decision.allowed:
+            return True
+        return self._deny_guard(decision)
+
+    def _deny_guard(self, decision):
+        """원격 가드 403 응답 + 접근 기록(access_log.jsonl) — remote_blocked 호환."""
+        reason = str(getattr(decision, "reason", "") or "")
+        self._log_auth_event("remote_blocked", self._client_ip(),
+                             {"what": reason,
+                              "reason_code": str(getattr(decision, "reason_code", "") or ""),
+                              "method": getattr(self, "command", ""),
+                              "path": urllib.parse.urlparse(getattr(self, "path", "") or "").path})
+        body = decision.http_error() if hasattr(decision, "http_error") else {}
+        body = dict(body or {})
+        body["ok"] = False
+        body["remote_blocked"] = True
+        code = int(getattr(decision, "status_code", 403) or 403)
+        self._json(body, code)
+        return False
+
     def _log_access(self, code):
         acc = self.cfg.get("access")
         if acc is None:
@@ -11889,6 +11960,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
         self._role = None
         if not self._gate("GET", path):
+            return
+        if not self._remote_guard("GET", path):
             return
         try:
             if path in ("/", "/index.html"):
@@ -12104,7 +12177,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._handle_auth_login()
         body, problem = self._parse_json_body()
         if problem:
+            if not self._remote_guard("POST", path, {}):
+                return
             return self._err(problem, 400)
+        if not self._remote_guard("POST", path, body):
+            return
         try:
             if path == "/api/auth/logout":
                 auth = self.cfg.get("auth")
@@ -12334,10 +12411,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if err:
             return self._err(err, 400)
         patch = body.get("settings") if isinstance(body.get("settings"), dict) else None
-        if self._is_remote() and isinstance(patch, dict):
-            nxt = patch.get("nxt")
-            if isinstance(nxt, dict) and "allow_real_nxt" in nxt:
-                return self._deny_remote("실전 야간(NXT) 허용 변경")
+        if self._is_remote():
+            # v2.0.5 PR E: 중첩·리스트 포함 어느 깊이의 allow_real_nxt 도 차단
+            guarded_path = find_allow_real_nxt_path(body.get("settings"))
+            if guarded_path is None:
+                guarded_path = find_allow_real_nxt_path(body.get("strategies"))
+            if guarded_path is not None:
+                return self._deny_remote(f"실전 야간(NXT) 허용 변경({guarded_path})")
         strategies = body.get("strategies") if isinstance(body.get("strategies"), list) else None
         if patch is None and strategies is None:
             return self._err("저장할 settings 또는 strategies 가 없습니다.", 400)
@@ -12456,8 +12536,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._err("가져온 종목이 모두 형식에 맞지 않아 저장하지 않았습니다.", 400)
         new_doc = dict(doc)
         if isinstance(data.get("settings"), dict):
+            # v2.0.5 PR E: 가져오기 settings 를 원문 병합하지 않는다 —
+            #   보호 키(allow_real_nxt)는 거부하고, 허용된 설정 키만 반영한다.
+            bad_path = find_allow_real_nxt_path(data["settings"])
+            if bad_path is not None:
+                return self._err(f"허용되지 않는 설정 키입니다: {bad_path} (실전 NXT 잠금은 가져오기로 바꿀 수 없습니다).", 400)
             merged = dict(new_doc.get("settings") or {})
-            merged.update(data["settings"])
+            for key, value in data["settings"].items():
+                if key not in IMPORT_SETTINGS_SAFE_KEYS:
+                    continue
+                if key == "nxt":
+                    if isinstance(value, dict) and nxt_strategy is not None:
+                        merged["nxt"] = nxt_strategy.normalize_nxt_config(
+                            {**(merged.get("nxt") or {}), **value})
+                    continue
+                merged[key] = value
             new_doc["settings"] = merged
         save_symbols(path, new_doc, base)
         return self._json({"ok": True, "count": len(base), "added": len(added),
