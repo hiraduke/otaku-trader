@@ -1049,6 +1049,20 @@ def t_ui():
               and top["railOn"] == ["main"] and 40 <= top["railW"] <= 90
               and 0 <= top["railLeft"] < top["pagesLeft"],
               str({k: top[k] for k in ("railVis", "railBtns", "railOn", "railW", "railLeft", "pagesLeft")}))
+        hdr_att = pg.evaluate("""(() => {
+            const x = id => { const el = document.getElementById(id); const r = el ? el.getBoundingClientRect() : null;
+                return r ? {l: Math.round(r.left), r: Math.round(r.right)} : null; };
+            const pl = document.querySelector('.topbar1 .pill');
+            const pr = pl ? pl.getBoundingClientRect() : null;
+            return {sound: x('btnSound'), pill: pr ? {l: Math.round(pr.left), r: Math.round(pr.right)} : null,
+                    clock: x('clock'), tag: x('buildTag'), grow: !!document.querySelector('.topbar1 .grow')};
+        })()""")
+        check("#1284 상단 헤더 — 실행 상태·시계·빌드 꼬리표가 [체결음] 버튼 바로 옆에 밀착(가운데 빈 여백 제거)",
+              bool(hdr_att["sound"] and hdr_att["pill"] and hdr_att["clock"] and hdr_att["tag"])
+              and not hdr_att["grow"]
+              and 0 <= hdr_att["pill"]["l"] - hdr_att["sound"]["r"] <= 16
+              and 0 <= hdr_att["clock"]["l"] - hdr_att["pill"]["r"] <= 16
+              and 0 <= hdr_att["tag"]["l"] - hdr_att["clock"]["r"] <= 16, str(hdr_att))
         pg.click('#rail button[data-page="settings"]')
         time.sleep(0.8)
         rl1 = pg.evaluate("({on: [...document.querySelectorAll('#rail button.on')].map(b=>b.dataset.page), settings: !document.getElementById('page-settings').hidden, main: document.getElementById('page-main').hidden})")
@@ -1638,6 +1652,22 @@ def t_ui():
         check("15번 관심종목 옆 [후보종목] 버튼 → 오른쪽 슬라이드 창 열림",
               cand["open"] and cand["inHead"] and "마지막 갱신" in cand["meta"], str(cand)[:120])
         check("15번 창 상단 마지막 갱신 시각 · ◀ 접기 버튼", "◀ 접기" in cand["btn"] and "마지막 갱신" in cand["meta"])
+        cand_layout = pg.evaluate("""(() => {
+            const p = document.getElementById('candPanel'), b = document.querySelector('.col-left');
+            const pr = p.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const inner = p.querySelector('.cand-inner');
+            const ir = inner ? inner.getBoundingClientRect() : null;
+            return {l: Math.round(pr.left), r: Math.round(pr.right), t: Math.round(pr.top), b: Math.round(pr.bottom),
+                    w: Math.round(pr.width), h: Math.round(pr.height),
+                    bl: Math.round(br.right), bt: Math.round(br.top), bb: Math.round(br.bottom),
+                    innerW: ir ? Math.round(ir.width) : 0, vw: innerWidth};
+        })()""")
+        check("#1283 후보종목 창 — 관심종목 박스 오른쪽 옆에 붙어 우측으로 펼침(화면 오른쪽 끝 고정 아님) · 내용 폭에 맞춘 좁은 창",
+              abs(cand_layout["l"] - cand_layout["bl"]) <= 2
+              and cand_layout["t"] == cand_layout["bt"] and cand_layout["b"] == cand_layout["bb"]
+              and cand_layout["r"] <= cand_layout["vw"] - 100
+              and 240 <= cand_layout["w"] <= 320
+              and 0 < cand_layout["innerW"] <= cand_layout["w"] - 1, str(cand_layout))
         # 갱신 실패 시 이전 목록 유지 (프론트 함수 단위)
         kept = pg.evaluate("""(async () => { const before = CAND.lastOk && CAND.lastOk.updated_at;
             const orig = window.api; window.api = async () => { throw new Error('boom'); };
@@ -1685,6 +1715,30 @@ def t_ui():
               "전략 편집" not in pop["nav"] and pop["on"] and pop["pVis"] and pop["close"]
               and 600 <= pop["w"] <= 1100 and pop["h"] <= 940 and "탭 설정" in pop["title"] and pop["page"] == "main",
               str(pop)[:180])
+        tab_layout = pg.evaluate("""(() => {
+            const m = document.getElementById('tabSettingsMask');
+            const c = m.querySelector('.tabset-modal'), sb = document.getElementById('stratBox');
+            const mr = c.getBoundingClientRect(), sr = sb.getBoundingClientRect();
+            const body = c.querySelector('.struct-body').getBoundingClientRect();
+            const grp = c.querySelector('.struct-col.struct-groups').getBoundingClientRect();
+            const nm = document.getElementById('newStratName').getBoundingClientRect();
+            const add = document.getElementById('newStratName').closest('.struct-addrow').getBoundingClientRect();
+            return {ml: Math.round(mr.left), mr: Math.round(mr.right), mt: Math.round(mr.top), mb: Math.round(mr.bottom),
+                    mw: Math.round(mr.width), mh: Math.round(mr.height),
+                    sl: Math.round(sr.left), sr: Math.round(sr.right), sb: Math.round(sr.bottom), st: Math.round(sr.top),
+                    bodyR: Math.round(body.right), grpW: Math.round(grp.width),
+                    nmW: Math.round(nm.width), addR: Math.round(add.right), vw: innerWidth, vh: innerHeight};
+        })()""")
+        check("#1286 탭 설정 — 매수·매도 전략 박스 오른쪽 옆에서 우측으로 펼침 · 화면 안 클램프(상태바 안 덮음)",
+              abs(tab_layout["ml"] - tab_layout["sr"]) <= 2
+              and tab_layout["ml"] > tab_layout["vw"] * 0.15 and tab_layout["mr"] <= tab_layout["vw"] - 6
+              and tab_layout["mt"] >= 0 and tab_layout["mb"] <= tab_layout["vh"] - 6
+              and tab_layout["mb"] <= tab_layout["sb"] + 2, str(tab_layout))
+        check("#1288~#1290 탭 설정 — 우측 빈 공간 없음: 창이 내용 폭(fit-content)에 맞고 전략 이름·새 전략 칸이 늘어나지 않음",
+              600 <= tab_layout["mw"] <= 880 and tab_layout["mh"] <= 600
+              and tab_layout["mr"] - tab_layout["bodyR"] <= 12
+              and tab_layout["mr"] - tab_layout["addR"] <= 12
+              and tab_layout["grpW"] <= 230 and tab_layout["nmW"] <= 180, str(tab_layout))
         rows_all = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
         pg.click('#structGroupList [data-gfilter="scalp"] .struct-glabel'); time.sleep(0.3)
         f1 = pg.evaluate("""(() => ({n: document.querySelectorAll('#structStratList .struct-srow').length,

@@ -4884,22 +4884,27 @@ tr.blocked td{color:#c8b0b8}
 .rule-join1.or{color:#f0d9a8;border-color:#5a4a22;background:#221d12}
 .rule-join2.first{opacity:.35}
 
-/* ================= v2.0.2: 전략 구조 편집 (#938·#939: ⚙ 탭 설정 작은 팝업) ================= */
-.mask.tabset-mask{z-index:55}
-.modal.tabset-modal{max-width:1040px;width:min(1040px,94vw);max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+/* ================= v2.0.2: 전략 구조 편집 (#938·#939: ⚙ 탭 설정 팝업) ================= */
+/* #1286~#1290: 탭 설정은 매수·매도 전략 박스 오른쪽 옆에서 우측으로 펼쳐지고, 글자에 맞게 창·칸 폭을 줄인다 */
+.mask.tabset-mask{z-index:55;display:none;background:transparent;padding:0}
+.mask.tabset-mask.on{display:block}
+.modal.tabset-modal{position:fixed;left:0;top:0;margin:0;width:fit-content;max-width:min(880px,calc(100vw - 12px));max-height:calc(100vh - 12px);padding:0;display:flex;flex-direction:column;overflow:hidden;border-color:#43566d}
+.mask.tabset-mask.on .tabset-modal{animation:tabsetSlide .2s ease-out}
+@keyframes tabsetSlide{from{opacity:.25;transform:translateX(-18px)}to{opacity:1;transform:none}}
 .tabset-modal .tabset-head{border-radius:6px 6px 0 0;flex:0 0 auto}
 #structurePanel{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden}
-.tabset-modal .struct-body{overflow:auto;min-height:0;flex:1 1 auto;padding:10px 12px 14px;align-items:start}
+.tabset-modal .struct-body{overflow:auto;min-height:0;flex:1 1 auto;padding:6px 8px 10px;align-items:start}
 .tabset-modal #structurePanel input{margin-bottom:0;width:auto}
-.tabset-modal #structurePanel .struct-srow input.nm{width:100%}
-.struct-body{display:grid;grid-template-columns:250px minmax(0,1fr);gap:10px;align-items:start;padding:8px 10px}
-@media (max-width:1200px){.struct-body{grid-template-columns:1fr}}
+.tabset-modal #structurePanel .struct-srow input.nm{width:auto;min-width:96px}
+.struct-body{display:grid;grid-template-columns:max-content max-content;gap:10px;align-items:start;justify-content:start;padding:6px 8px 10px}
+@media (max-width:1200px){.struct-body{grid-template-columns:max-content}}
 .struct-col{display:flex;flex-direction:column;gap:6px;min-width:0}
-.struct-h{font-size:12px;color:#c3cad4;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding-bottom:4px;border-bottom:1px solid var(--line2)}
-.struct-h .sub{font-size:11px;color:var(--dim)}
+.struct-col.struct-groups{width:220px;max-width:42vw}
+.struct-h{font-size:12px;color:#c3cad4;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:baseline;padding-bottom:4px;border-bottom:1px solid var(--line2)}
+.struct-h .sub{font-size:11px;color:var(--dim);white-space:normal;line-height:1.35;max-width:100%}
 /* v2.0.4 보완(3번): 전략 편집 표 — 칸 폭을 글자 가로 폭에 맞추고 행 간 열 너비를 맞춘다(subgrid) */
 .struct-group-list{display:flex;flex-direction:column;gap:4px;min-height:40px}
-.struct-strat-list{display:grid;grid-template-columns:16px minmax(110px,max-content) max-content max-content max-content;column-gap:7px;row-gap:4px;justify-content:start;align-content:start;min-height:40px}
+.struct-strat-list{display:grid;grid-template-columns:16px minmax(90px,max-content) max-content max-content max-content;column-gap:6px;row-gap:4px;justify-content:start;align-content:start;min-height:40px}
 .struct-strat-list>.strat-empty{grid-column:1/-1}
 .struct-grow{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:5px 7px;cursor:grab}
 .struct-grow.on{border-color:#3f5346;background:#161e19}
@@ -4914,26 +4919,28 @@ tr.blocked td{color:#c8b0b8}
 .struct-grow .del{border:1px solid #4e2a31;background:#241a1d;color:#d4909c;border-radius:3px;font-size:11px;padding:2px 6px;cursor:pointer;flex:0 0 auto}
 .struct-grow .gbadge{font-size:11px;color:var(--dim);white-space:nowrap}
 .struct-grip{color:#5f6875;font-size:11px;letter-spacing:-1px;user-select:none}
-.struct-srow{display:grid;grid-template-columns:16px minmax(110px,max-content) max-content max-content max-content;grid-column:1/-1;gap:0 7px;align-items:center;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:4px 7px;cursor:grab;justify-content:start;max-width:100%}
-@supports (grid-template-columns:subgrid){.struct-srow{grid-template-columns:subgrid;column-gap:7px;row-gap:0}}
+.struct-srow{display:grid;grid-template-columns:16px minmax(90px,max-content) max-content max-content max-content;grid-column:1/-1;gap:0 6px;align-items:center;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:3px 6px;cursor:grab;justify-content:start;max-width:100%}
+@supports (grid-template-columns:subgrid){.struct-srow{grid-template-columns:subgrid;column-gap:6px;row-gap:0}}
 .struct-srow.buy{border-left:3px solid rgba(200,101,111,.55)}
 .struct-srow.sell{border-left:3px solid rgba(111,159,224,.55)}
 .struct-srow.dragging{opacity:.45}
-.struct-srow input.nm{width:100%;min-width:110px;max-width:340px;padding:3px 5px;font-size:12px;field-sizing:content}
-.struct-srow .grp-chips{display:flex;gap:3px;flex-wrap:wrap;max-width:360px}
+.struct-srow input.nm{width:auto;min-width:96px;max-width:300px;padding:2px 4px;font-size:12px;field-sizing:content}
+.struct-srow .grp-chips{display:flex;gap:3px;flex-wrap:wrap;max-width:260px}
 .struct-chip{border:1px solid var(--line2);background:#0f1318;color:var(--muted);border-radius:3px;font-size:11px;padding:1px 7px;cursor:pointer;line-height:1.7}
 .struct-chip.on{background:#33465e;color:#fff;border-color:#43566d}
 .struct-srow .side-chips{display:flex;gap:3px}
 .struct-srow .del{border:1px solid #4e2a31;background:#241a1d;color:#d4909c;border-radius:3px;font-size:11px;padding:2px 6px;cursor:pointer}
-.struct-addrow{display:flex;gap:5px;align-items:center;flex-wrap:nowrap;margin-top:4px}
-.struct-addrow.wrap{flex-wrap:wrap}
-.struct-addrow input[type=text]{flex:1;min-width:120px;padding:4px 6px;font-size:12px}
+.struct-addrow{display:flex;gap:5px;align-items:center;flex-wrap:nowrap;margin-top:4px;max-width:max-content}
+.struct-addrow.wrap{flex-wrap:wrap;max-width:540px}
+.struct-addrow input[type=text]{flex:0 0 auto;min-width:96px;max-width:230px;padding:3px 6px;font-size:12px;field-sizing:content}
+.struct-addrow #newGroupLabel{width:150px}
+.struct-addrow #newStratName{width:160px}
 .struct-addrow .seg.mini{flex:0 0 auto}
 .struct-addrow .seg.mini button{flex:0 0 auto;white-space:nowrap;padding:4px 9px}
 .struct-addrow select{padding:3px 5px;font-size:12px;max-width:190px}
 .seg.mini{border-radius:3px}
 .seg.mini button{padding:4px 9px;font-size:11.5px}
-.struct-note{color:var(--dim);font-size:11px;line-height:1.5}
+.struct-note{color:var(--dim);font-size:11px;line-height:1.5;max-width:450px}
 
 /* ================= 글자 크기 3단계 통일 = 본문/표/카드/버튼 12px · 서브 설명 11px · 패널 제목 13px ================= */
 body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.pagetabs button,.tabs button,
@@ -5011,20 +5018,21 @@ table th, th{position:sticky;top:0;z-index:2;background:#12161b}
 .ch-row .ch-search{margin-left:auto}
 .ch-row .ch-search input{width:150px}
 .ch-tr-line{width:52px;padding:1px 4px;font-size:11px;text-align:right}
-/* 15번: 후보종목 오른쪽 슬라이드 창 */
-.cand-panel{position:fixed;top:86px;right:0;bottom:26px;width:320px;z-index:40;background:#12171d;border:1px solid var(--line2);border-radius:6px 0 0 6px;box-shadow:-8px 0 24px rgba(0,0,0,.45);display:flex;flex-direction:column;transform:translateX(104%);transition:transform .22s ease;visibility:hidden}
-.cand-panel.open{transform:translateX(0);visibility:visible}
-.cand-head{display:flex;align-items:center;gap:5px;padding:6px 8px;border-bottom:1px solid var(--line2);background:var(--panel2)}
-.cand-head h2{margin:0;font-size:13px;font-weight:500;white-space:nowrap}
-.cand-meta{padding:5px 8px;font-size:11px;color:var(--muted);display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line)}
+/* 15번: 후보종목 슬라이드 창 — 관심종목 박스 오른쪽 옆에 붙어 오른쪽으로 펼쳐진다 (화면 오른쪽 끝 고정 아님) */
+.cand-panel{position:fixed;left:0;top:0;width:0;height:0;z-index:40;background:#12171d;border:1px solid var(--line2);border-left:0;border-radius:0 6px 6px 0;box-shadow:6px 0 20px rgba(0,0,0,.4);overflow:hidden;visibility:hidden;pointer-events:none;transition:width .22s ease,visibility 0s linear .22s}
+.cand-panel.open{width:var(--cand-w,300px);visibility:visible;pointer-events:auto;transition:width .22s ease,visibility 0s}
+.cand-inner{width:calc(var(--cand-w,300px) - 1px);height:100%;display:flex;flex-direction:column;min-height:0}
+.cand-head{display:flex;align-items:center;gap:5px;padding:5px 6px;border-bottom:1px solid var(--line2);background:var(--panel2)}
+.cand-head h2{margin:0;font-size:13px;font-weight:500;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cand-meta{padding:4px 6px;font-size:10.5px;color:var(--muted);display:flex;gap:4px 6px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
 .cand-meta b{color:#dde2e8;font-weight:500}
-.cand-body{flex:1;min-height:0;overflow:auto;padding:2px 8px 8px;font-size:11px;color:var(--muted)}
-.cand-row{display:grid;grid-template-columns:1fr auto;gap:2px 6px;padding:5px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.cand-body{flex:1;min-height:0;overflow:auto;padding:2px 6px 6px;font-size:11px;color:var(--muted)}
+.cand-row{display:grid;grid-template-columns:1fr auto;gap:1px 5px;padding:4px 3px;border-bottom:1px solid var(--line);cursor:pointer}
 .cand-row:hover{background:#1b2330}
 .cand-row .nm{font-weight:500;color:#e3e9f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cand-row .cd{color:var(--dim);font-size:10.5px;margin-left:4px}
 .cand-row .sc{color:#cbb47c;font-variant-numeric:tabular-nums;white-space:nowrap}
-.cand-row .why{grid-column:1/-1;color:#8b929b;font-size:10.5px;line-height:1.45}
+.cand-row .why{grid-column:1/-1;color:#8b929b;font-size:10px;line-height:1.4}
 .cand-tag{display:inline-block;font-size:9.5px;border:1px solid var(--line2);border-radius:3px;padding:0 4px;margin-right:3px;color:#9db2c8}
 .cand-tag.t1{color:#86bfa8;border-color:#2c564c}
 /* 13번: 관심종목 ↔ 전략 경계선 (드래그 조절 · leftStratH 저장) */
@@ -5154,7 +5162,6 @@ button:disabled{cursor:not-allowed}
   .ch-row .ch-search input{width:min(150px,100%)}
   .ch-results{width:min(264px,calc(100vw - 20px))}
   .seg-sel{min-width:0;max-width:100%}
-  .cand-panel{width:min(320px,92vw)}
   .rule-addbar{flex-wrap:wrap}
   .chart-foot{flex-wrap:wrap;row-gap:2px}
   .chart-foot #chHint{white-space:normal;flex:1 1 100%;overflow-wrap:anywhere;line-height:1.35}
@@ -5165,7 +5172,6 @@ button:disabled{cursor:not-allowed}
   .settings-stack .key-row input{max-width:none}
   .settings-stack .key-status,.key-status{margin-left:0}
   .collect-stats{grid-template-columns:minmax(0,1fr)}
-  .cand-panel{width:min(320px,100vw)}
   .wl-search-row{flex-wrap:wrap}
 }
 @media (max-width:480px){
@@ -5177,7 +5183,7 @@ button:disabled{cursor:not-allowed}
   .topbar1 .tabs{flex:0 1 auto;min-width:0}
   .topbar1 .tabs button{padding:4px 4px}
   .topbar1 .grow{display:none}
-  .topbar1 .pill{margin-left:auto}
+  .topbar1 .pill{margin-left:0}
   /* 본문 위 가로 메뉴는 2줄 헤더 바로 아래에 붙는다 */
   main>.rail{top:88px}
   .modal{padding:12px}
@@ -5271,7 +5277,7 @@ button:disabled{cursor:not-allowed}
   </div>
   <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 ON</button>
   <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
-  <span class="grow"></span>
+  <!-- #1284: 실행 상태·시계·빌드 꼬리표를 [체결음] 버튼 바로 옆에 붙인다 (가운데 빈 여백으로 밀어내지 않음) -->
   <div class="pill" title="봇 실행 상태"><span class="dot" id="dot"></span><span id="botPill">확인 중…</span></div>
   <div class="clock" id="clock"></div>
   <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__">__BUILD_TAG__</div>
@@ -5587,13 +5593,15 @@ button:disabled{cursor:not-allowed}
   </div>
   <!-- v2.0.4 (15번): 후보종목(2군) 오른쪽 슬라이드 창 — 관심종목 옆 [후보종목] 버튼으로 열고 [◀ 접기]로 닫는다 -->
   <aside class="cand-panel" id="candPanel" aria-label="후보종목 (2군 스캔)">
-    <div class="cand-head">
-      <h2>후보종목 <span class="sub">2군 스캔 · 1군 편입 현황</span></h2>
-      <span class="grow"></span>
-      <button class="btn ghost xs" id="btnCandClose" title="후보종목 창을 접습니다">◀ 접기</button>
+    <div class="cand-inner">
+      <div class="cand-head">
+        <h2>후보종목 <span class="sub">2군 스캔 · 1군 편입 현황</span></h2>
+        <span class="grow"></span>
+        <button class="btn ghost xs" id="btnCandClose" title="후보종목 창을 접습니다">◀ 접기</button>
+      </div>
+      <div class="cand-meta" id="candMeta">마지막 갱신 —</div>
+      <div class="cand-body" id="candBody"><div class="wl-empty">아직 불러오지 않았습니다.</div></div>
     </div>
-    <div class="cand-meta" id="candMeta">마지막 갱신 —</div>
-    <div class="cand-body" id="candBody"><div class="wl-empty">아직 불러오지 않았습니다.</div></div>
   </aside>
 </div>
 
@@ -6526,12 +6534,44 @@ function structOpen(focusId, opts){
   const mask = $("tabSettingsMask");
   if (mask){ mask.classList.add("on"); mask.setAttribute("aria-hidden", "false"); }
   renderStructureEditor();
+  placeTabsetModal();
   if (opts && opts.newGroup) setTimeout(() => { const i = $("newGroupLabel"); if (i) i.focus(); }, 80);
   if (focusId) setTimeout(() => {
     const el = document.querySelector(`#structStratList .struct-srow[data-id="${focusId}"]`);
     if (el){ el.scrollIntoView({block: "center"}); el.classList.add("focus"); setTimeout(()=>el.classList.remove("focus"), 2000); }
   }, 80);
 }
+/* #1286~#1290: 탭 설정 창을 매수·매도 전략 박스 오른쪽 옆에 붙여 우측으로 펼친다 (화면 안으로 클램프) */
+function placeTabsetModal(){
+  const mask = $("tabSettingsMask"); if (!mask) return;
+  const box = mask.querySelector(".tabset-modal"); if (!box) return;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const br = box.getBoundingClientRect();
+  const w = br.width || 320, h = br.height || 200;
+  let left = Math.max(6, Math.round((vw - w) / 2));
+  let top = Math.max(6, Math.round((vh - h) / 2));
+  const strat = $("stratBox"), pgMain = $("page-main");
+  const mainShown = !pgMain || !pgMain.hidden;
+  if (mainShown && strat){
+    const sr = strat.getBoundingClientRect();
+    if (sr.width > 0 && sr.height > 0){
+      left = Math.round(sr.right);
+      top = Math.round(sr.top);
+      // 전략 박스 윗선부터 아래로 넘치면 박스 아랫선에 맞춘다 (상태바를 덮지 않게)
+      if (top + h > sr.bottom + 4 && sr.bottom - h >= 6) top = Math.round(sr.bottom - h);
+    }
+  }
+  left = Math.min(left, vw - w - 6);
+  left = Math.max(6, left);
+  top = Math.min(top, vh - h - 6);
+  top = Math.max(6, top);
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+}
+window.addEventListener("resize", () => {
+  const mask = $("tabSettingsMask");
+  if (mask && mask.classList.contains("on")) placeTabsetModal();
+});
 function closeStructPopup(){
   const mask = $("tabSettingsMask");
   if (mask){ mask.classList.remove("on"); mask.setAttribute("aria-hidden", "true"); }
@@ -11400,9 +11440,35 @@ async function loadTierStatus(){
     return null;
   }
 }
+function placeCandPanel(){
+  const p = $("candPanel"); if (!p) return;
+  const box = document.querySelector(".col-left");
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let left = 6, top = 60, h = vh - 90, w = 300;
+  if (box){
+    const r = box.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0){
+      left = Math.round(r.right);
+      top = Math.round(r.top);
+      h = Math.round(r.height);
+    }
+  }
+  if (left + w > vw - 6){          // 좁은 화면: 관심종목 오른쪽이 화면 밖이면 창 안으로 맞춘다
+    w = Math.max(240, Math.min(w, vw - 12));
+    left = Math.max(6, vw - w - 6);
+  } else {
+    w = Math.max(240, Math.min(w, vw - left - 6));
+  }
+  p.style.left = left + "px";
+  p.style.top = top + "px";
+  p.style.height = Math.max(160, Math.min(h, vh - top - 6)) + "px";
+  p.style.setProperty("--cand-w", Math.round(w) + "px");
+}
+window.addEventListener("resize", placeCandPanel);
 function setCandPanel(open){
   const p = $("candPanel"); if (!p) return;
   CAND.open = !!open;
+  if (CAND.open) placeCandPanel();
   p.classList.toggle("open", CAND.open);
   if ($("btnCand")) $("btnCand").classList.toggle("on", CAND.open);
   if (CAND.open){
