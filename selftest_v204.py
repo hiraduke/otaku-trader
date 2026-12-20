@@ -1910,16 +1910,18 @@ def t_ui():
               str({k: pmx[k] for k in ("gridW", "edW", "pvW", "pbW", "pbH")}))
 
         # --- #1652·#1656 만족 종목 0건 — 빈 상태 문구 한 줄(빈 공간 과도하게 남지 않음)
-        pg.evaluate("renderRuleMatches({items: []})"); time.sleep(0.2)
-        pme = pg.evaluate("""(() => { const host = document.getElementById('prevMatches');
+        # 빈 상태는 같은 JS 실행 안에서 바로 그리고 측정한다(뒤이어 도는 자동 재검사와 경합하지 않게).
+        pme = pg.evaluate("""(() => { renderRuleMatches({items: []}); const host = document.getElementById('prevMatches');
             const tbl = document.getElementById('pmTable'); const er = host.querySelector('.empty-row');
+            const hd = host.querySelector('.pm-head');
             return {rows: host.querySelectorAll('.pm-item').length, empty: er ? er.innerText.trim() : '',
-                    colspan: er ? (er.querySelector('td')||{}).colSpan : 0,
+                    colspan: er ? (er.querySelector('td')||{}).colSpan : 0, headLine: hd ? hd.innerText.trim() : '',
                     h: tbl ? Math.round(tbl.getBoundingClientRect().height) : -1,
                     headers: [...host.querySelectorAll('thead th')].map(t => t.innerText.trim())}; })()""")
         check("#1652·#1656 만족 종목 0건 — 헤더는 유지하고 빈 상태 문구 한 줄만 표시(빈 공간 없음)",
               pme["rows"] == 0 and "지금 조건을 만족하는 종목이 없습니다" in pme["empty"] and pme["colspan"] == 4
-              and pme["headers"] == ["종목명", "현재가", "매수", "매도"] and 20 <= pme["h"] <= 90, str(pme))
+              and pme["headLine"] == "" and pme["headers"] == ["종목명", "현재가", "매수", "매도"]
+              and 20 <= pme["h"] <= 90, str(pme))
         pg.evaluate("scanRuleMatches()"); time.sleep(1.8)
 
         # --- #1657·#1659 대시보드 공통 표 스타일(.dt) 정적 검증
