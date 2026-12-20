@@ -2812,6 +2812,15 @@ def t_preserve_backup():
           and "--window-size=%%c,%%d --window-position=%%a,%%b" in ob
           and fit_launch and all("--start-maximized" not in ln for ln in fit_launch)
           and "--app=%URL% %WINOPT%" in ob and ob.count("--start-maximized --app=%URL%") == 7)
+    check("PR G open_dashboard.bat — 커서가 있는 모니터 WorkingArea(Screen.FromPoint·Cursor.Position) 우선 · 실패 시 PrimaryScreen 폴백(예외 안전)",
+          "System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea" in ob
+          and "System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea" in ob
+          and ob.index("FromPoint") < ob.index("PrimaryScreen.WorkingArea")
+          and "try {" in ob and "catch" in ob and "Add-Type -AssemblyName System.Drawing" in ob, "")
+    check("PR G open_dashboard.bat — Chrome/Edge 없음 기본 브라우저 폴백 안내(콘솔·logs\\update.log) · 전용 프로필(--user-data-dir) 미변경",
+          ob.count("Chrome/Edge가 없어 기본 브라우저 탭으로 열립니다 — 전용 앱 창을 쓰려면 Chrome 또는 Edge 설치를 권장합니다.") == 2
+          and ":open_default" in ob and '>>"%LOGFILE%" echo' in ob
+          and 'start "" %URL%' in ob and "--user-data-dir" not in ob, "")
     no_direct = [ln.strip() for ln in upc.splitlines()
                  if not ln.strip().lower().startswith("rem")
                  and ("msedge" in ln or "chrome.exe" in ln or "--app=" in ln or "--window-size" in ln)]
