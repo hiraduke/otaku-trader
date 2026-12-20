@@ -2036,6 +2036,8 @@ class BotRunner:
         self.console = os.path.join(self.dir, "console.log")
         self._lock = threading.Lock()
         os.makedirs(self.dir, exist_ok=True)
+        # #1335·#1336: [중지] 직전에 실행 중이던 모드 조합 ([시작]으로 그대로 복원)
+        self.restore_path = os.path.join(self.dir, "last_running_modes.json")
         self.workers = {m: BotWorker(m, self.dir) for m in self.MODES}
 
     # ---- 기존 단일 슬롯 호환 (dry 슬롯을 가리킨다)
@@ -2061,6 +2063,28 @@ class BotRunner:
             write_json_atomic(self.runtime, data)          # 기존 경로에도 미러
         except OSError:
             pass
+
+    # ---- #1335·#1336·#1338: [중지] 직전 실행 모드 조합 저장·복원
+    def _load_restore_modes(self):
+        data = read_json(self.restore_path, {}) or {}
+        modes = data.get("modes") if isinstance(data, dict) else data
+        if not isinstance(modes, list):
+            return []
+        return [m for m in self.MODES if m in modes]
+
+    def _save_restore_modes(self, modes):
+        keep = [m for m in self.MODES if m in set(modes or [])]
+        try:
+            if keep:
+                write_json_atomic(self.restore_path, {"modes": keep, "saved_at": now_str()})
+            elif os.path.exists(self.restore_path):
+                os.remove(self.restore_path)
+        except OSError:
+            pass
+        return keep
+
+    def clear_restore_modes(self):
+        return self._save_restore_modes([])
 
     def _scan_modes(self):
         """실행 중 봇 프로세스 → {pid: mode}."""
@@ -2122,6 +2146,7 @@ class BotRunner:
         return {
             "running": bool(running_modes),
             "running_modes": running_modes,
+            "restore_modes": self._load_restore_modes(),   # #1335·#1336: [중지] 직전 조합
             "mode": rep,
             "mode_label": MODE_META.get(rep or "dry")["label"] if rep else "",
             "pids": all_pids,
@@ -2247,8 +2272,12 @@ class BotRunner:
                            last_stopped_at=now_str(), once=once, pid=None)
 
     # ---- 중지
-    def stop(self, mode=None, timeout=6.0):
-        """mode 를 주면 그 워커만, 비우면 실행 중인 모든 워커를 멈춘다."""
+    def stop(self, mode=None, timeout=6.0, remember=True):
+        """mode 를 주면 그 워커만, 비우면 실행 중인 모든 워커를 멈춘다.
+
+        #1335·#1336: mode 없이 전체를 멈출 때(수동 강제 정지 [중지])는
+        중지 직전 실행 중이던 모드 조합을 저장해 [시작]이 그대로 복원할 수 있게 한다.
+        """
         with self._lock:
             targets_modes = [mode] if mode in self.workers else list(self.MODES)
             stopped, stopped_modes = [], []
@@ -2322,6 +2351,9 @@ class BotRunner:
             if not stopped_modes:
                 self._save_runtime(None, last_stopped_at=now_str(), last_result="사용자가 중지했습니다",
                                    once=False, pid=None)
+            # #1335·#1336: 전체 중지([중지]) 직전 실행 조합 저장 → [시작] 시 그대로 복원
+            if mode not in self.workers and remember and stopped_modes:
+                self._save_restore_modes(stopped_modes)
             invalidate_scan_cache()
             return {"stopped": stopped, "was_running": bool(stopped), "modes": stopped_modes}
 
@@ -4039,11 +4071,20 @@ button,input,select{font-family:inherit;font-size:12px}
   display:inline-flex;align-items:center;justify-content:center;line-height:1.35;transition:background .12s,color .12s;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .tabs button:hover{background:#232b34;color:#dbe2ea}
 .tabs button + button{border-left:1px solid var(--line2)}
-.tabs button.on{background:var(--accent);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
-.tabs button.on:hover{background:var(--accent);color:#fff}
+/* #1332~#1333: 세 버튼 모두 실행 중 = 녹색불(.dot.run) + 뚜렷한 배경색(모의매매 스타일) 통일 */
+.tabs button .dot{width:6px;height:6px;margin-right:4px;flex:0 0 auto}
+.tabs button.on{background:#2f6a5b;color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(255,255,255,.24)}
+.tabs button.on:hover{background:#357565;color:#fff}
+.tabs button.on .dot{background:var(--green);box-shadow:0 0 5px rgba(88,220,160,.95);animation:pulse 1.7s infinite}
 .tabs button.on.live{background:var(--up);color:#fff}
+.tabs button.on.live:hover{background:var(--up);color:#fff}
 .tabs button.real{color:#d4909c}
+.tabs button.real .dot{background:#c8656f}
 .tabs button.on.real{background:#a03642;color:#fff}
+.tabs button.on.real:hover{background:#a03642;color:#fff}
+.tabs button.on.real .dot{background:var(--green)}
+.tabs button.locked .dot{background:#a03642;opacity:.85}
+.tabs button.locked::after{content:"🔒";font-size:9px;line-height:1;margin-left:3px}
 .tabs button:disabled{opacity:.45;cursor:not-allowed}
 .mode-badge{font-size:11px;font-weight:500;padding:2px 7px;border-radius:4px;border:1px solid var(--line2);background:#12161b;color:var(--muted);white-space:nowrap;letter-spacing:.2px}
 .mode-badge.dry{color:#9db2c8;border-color:#2c3c4e;background:#161d26}
@@ -4117,7 +4158,7 @@ main{padding:5px 7px;flex:1 1 0;min-height:0;display:flex;gap:5px;min-width:0}
 #page-strategy,#page-settings{display:flex;flex-direction:column;gap:4px;min-height:0}
 #page-strategy>.panel{flex:1 1 auto;min-height:0;margin-bottom:0}
 #page-settings>.panel{flex:0 0 auto;min-height:0;margin-bottom:0}
-#stratList{overflow-y:auto;max-height:100%}
+#stratList{overflow-y:auto;max-height:100%;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .strat-card.focus{outline:2px solid #7fb2e5;outline-offset:1px;box-shadow:0 0 0 3px rgba(127,178,229,.2)}
 .seg-sel{background:#0f1318;border:1px solid var(--line2);color:#fff;font-weight:500;font-size:12px;padding:2px 5px;border-radius:3px;min-width:180px}
 .pgsubtabs button{padding:3px 10px;font-size:11px;font-weight:500}
@@ -4632,13 +4673,13 @@ tr.blocked td{color:#c8b0b8}
 .savebar.right{justify-content:flex-end}
 .savebar .msg{color:var(--muted);font-size:11px}
 /* ---------- 자금·호가·재매수·멀티 설정 (전체 일괄 + 그룹 탭 좌 매수 / 우 매도) ---------- */
-.strat-page-body{display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto}
+.strat-page-body{display:flex;flex-direction:column;gap:6px;min-height:0;max-height:100%;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .bulk-box{border:1px solid var(--line2);border-radius:5px;background:#10151b;padding:6px 8px 7px}
 .bulk-head{display:flex;align-items:baseline;gap:8px;font-size:13px;color:#dbe3ec;margin-bottom:5px}
 .bulk-head .sub{font-size:11px;color:var(--dim);font-weight:400}
 .bulk-grid{gap:4px 8px}
 .bulk-grid>.f2{min-width:104px}
-.group-tabs{display:flex;flex-wrap:wrap;gap:0;align-items:stretch;background:none;border:0}
+.group-tabs{display:flex;flex-wrap:wrap;gap:0;align-items:stretch;background:none;border:0;max-height:84px;overflow-y:auto;overflow-x:hidden;padding-right:2px;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .group-tabs button{border:1px solid var(--line2);border-radius:4px;background:var(--panel2);padding:3px 10px;margin-right:4px;font-size:12px;cursor:pointer;color:var(--muted)}
 .group-tabs button.on{background:#202a24;color:#e6efe8;border-color:#3a4a3f}
 .group-tabs #btnStructOpen{margin-left:auto;background:transparent}
@@ -4773,8 +4814,11 @@ tr.blocked td{color:#c8b0b8}
 /* ================= v2: 왼쪽 하단 전략 그룹 세로 탭 · 카드 편집/이동/복제 ================= */
 /* 폴더 탭 — 선택한 그룹 탭이 오른쪽 전략 공간을 품고 한 장으로 이어져 보이는 구조 */
 .strat-body-wrap{position:relative;display:flex;gap:0;flex:1;min-height:0;min-width:0;background:#0c1116}
-.strat-vtabs{display:flex;flex-direction:column;gap:3px;padding:0 0 7px 2px;flex:0 0 56px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;position:relative;z-index:3;scrollbar-width:none}
-.strat-vtabs::-webkit-scrollbar{width:0;height:0}
+/* #1324~#1327: 탭 메뉴는 고정 높이 안에서 세로 스크롤 — 스크롤바를 숨기지 않고 보여 준다 */
+.strat-vtabs{display:flex;flex-direction:column;gap:3px;padding:0 0 7px 2px;flex:0 0 64px;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;position:relative;z-index:3;scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.strat-vtabs::-webkit-scrollbar{width:6px;height:0}
+.strat-vtabs::-webkit-scrollbar-thumb{background:#46566a;border-radius:4px}
+.strat-vtabs::-webkit-scrollbar-track{background:transparent}
 .strat-vtab{position:relative;display:flex;align-items:center;justify-content:center;min-height:34px;padding:3px 3px 3px 7px;margin-right:-1px;border:1px solid rgba(255,255,255,.06);border-right:0;border-radius:5px 0 0 5px;
   background:#0f141a;color:#8b94a1;font-size:10.5px;font-weight:500;cursor:pointer;line-height:1.2;letter-spacing:0;white-space:normal;word-break:keep-all;text-align:center;
   flex:0 0 auto;transition:background .12s,color .12s,border-color .12s}
@@ -4800,7 +4844,10 @@ tr.blocked td{color:#c8b0b8}
 .strat-vmng svg{display:block;width:11px;height:11px;flex:0 0 auto}
 .strat-vmng:hover{color:#fff;border-color:#43566d}
 /* 오른쪽 전략 공간 — 탭이 품는 패널 (탭 쪽은 테두리 없이 탭과 이어짐) */
-.strat-sum{position:relative;z-index:1;flex:1;min-height:0;overflow-y:auto;padding:4px 5px 5px 7px;display:flex;flex-direction:column;gap:5px;overscroll-behavior:contain;background:#161e19;border:1px solid #2e3d31;border-radius:0 5px 5px 0}
+.strat-sum{position:relative;z-index:1;flex:1;min-height:0;max-height:100%;overflow-y:auto;padding:4px 5px 5px 7px;display:flex;flex-direction:column;gap:5px;overscroll-behavior:contain;background:#161e19;border:1px solid #2e3d31;border-radius:0 5px 5px 0;scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.strat-sum::-webkit-scrollbar{width:7px;height:0}
+.strat-sum::-webkit-scrollbar-thumb{background:#46566a;border-radius:4px}
+.strat-sum::-webkit-scrollbar-track{background:transparent}
 .strat-body-wrap[data-gstate="full"] .strat-sum{border-color:#33433a}
 .strat-body-wrap[data-gbuy="1"] .strat-sum{border-color:#33433a}
 /* 탭 색이 오른쪽 공간으로 3px 이어지는 연결띠 (선택 탭에만 표시) */
@@ -4893,7 +4940,7 @@ tr.blocked td{color:#c8b0b8}
 @keyframes tabsetSlide{from{opacity:.25;transform:translateX(-18px)}to{opacity:1;transform:none}}
 .tabset-modal .tabset-head{border-radius:6px 6px 0 0;flex:0 0 auto}
 #structurePanel{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden}
-.tabset-modal .struct-body{overflow:auto;min-height:0;flex:1 1 auto;padding:6px 8px 10px;align-items:start}
+.tabset-modal .struct-body{overflow-y:auto;overflow-x:hidden;min-height:0;max-height:calc(100vh - 110px);flex:1 1 auto;padding:6px 8px 10px;align-items:start;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .tabset-modal #structurePanel input{margin-bottom:0;width:auto}
 .tabset-modal #structurePanel .struct-srow input.nm{width:auto;min-width:96px}
 .struct-body{display:grid;grid-template-columns:max-content max-content;gap:10px;align-items:start;justify-content:start;padding:6px 8px 10px}
@@ -4903,8 +4950,12 @@ tr.blocked td{color:#c8b0b8}
 .struct-h{font-size:12px;color:#c3cad4;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:baseline;padding-bottom:4px;border-bottom:1px solid var(--line2)}
 .struct-h .sub{font-size:11px;color:var(--dim);white-space:normal;line-height:1.35;max-width:100%}
 /* v2.0.4 보완(3번): 전략 편집 표 — 칸 폭을 글자 가로 폭에 맞추고 행 간 열 너비를 맞춘다(subgrid) */
-.struct-group-list{display:flex;flex-direction:column;gap:4px;min-height:40px}
-.struct-strat-list{display:grid;grid-template-columns:16px minmax(90px,max-content) max-content max-content max-content;column-gap:6px;row-gap:4px;justify-content:start;align-content:start;min-height:40px}
+/* #1324~#1327: 탭 설정 목록(그룹 탭·전략) 도 항목이 늘어나면 박스 높이를 고정하고 세로 스크롤바를 보여 준다 */
+.struct-group-list{display:flex;flex-direction:column;gap:4px;min-height:40px;max-height:220px;overflow-y:auto;overflow-x:hidden;padding-right:2px;scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.struct-strat-list{display:grid;grid-template-columns:16px minmax(90px,max-content) max-content max-content max-content;column-gap:6px;row-gap:4px;justify-content:start;align-content:start;min-height:40px;max-height:300px;overflow-y:auto;overflow-x:hidden;padding-right:2px;scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.struct-group-list::-webkit-scrollbar,.struct-strat-list::-webkit-scrollbar,.strat-page-body::-webkit-scrollbar,#stratList::-webkit-scrollbar,.group-tabs::-webkit-scrollbar{width:7px;height:0}
+.struct-group-list::-webkit-scrollbar-thumb,.struct-strat-list::-webkit-scrollbar-thumb,.strat-page-body::-webkit-scrollbar-thumb,#stratList::-webkit-scrollbar-thumb,.group-tabs::-webkit-scrollbar-thumb{background:#46566a;border-radius:4px}
+.struct-group-list::-webkit-scrollbar-track,.struct-strat-list::-webkit-scrollbar-track,.strat-page-body::-webkit-scrollbar-track,#stratList::-webkit-scrollbar-track,.group-tabs::-webkit-scrollbar-track{background:transparent}
 .struct-strat-list>.strat-empty{grid-column:1/-1}
 .struct-grow{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:5px;background:#12161b;padding:5px 7px;cursor:grab}
 .struct-grow.on{border-color:#3f5346;background:#161e19}
@@ -5276,10 +5327,10 @@ button:disabled{cursor:not-allowed}
       <button type="button" class="wm-sub" id="hdrVer" data-ver="v__VERSION__" title="버전 관리 히스토리 열기 (v__VERSION__)">MARKET TERMINAL · v__VERSION__</button>
     </span>
   </div>
-  <div class="tabs" id="tabs" title="계좌 모드 토글 — 누르면 밝아지며 그 모드가 시작되고, 다시 누르면 중지됩니다">
-    <button data-mode="dry" title="가상 연습 — 누르면 시작 · 다시 누르면 중지 (실제 주문 없음)">가상 연습</button>
-    <button data-mode="live" title="모의 매매 — 누르면 시작 · 다시 누르면 중지 (한국투자 모의투자 계좌 주문)">모의 매매</button>
-    <button data-mode="real" class="real" title="실전 매매 — 누르면 확인 후 시작 · 다시 누르면 중지 (실전 계좌 실제 자금 주문)">🔴 실전 매매</button>
+  <div class="tabs" id="tabs" title="계좌 모드 토글 — 가상 연습·모의 매매·실전 매매는 각각 독립 실행/중지됩니다">
+    <button data-mode="dry" title="가상 연습 — 누르면 시작 · 다시 누르면 중지 (실제 주문 없음)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">가상 연습</span></button>
+    <button data-mode="live" title="모의 매매 — 누르면 시작 · 다시 누르면 중지 (한국투자 모의투자 계좌 주문)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">모의 매매</span></button>
+    <button data-mode="real" class="real locked" title="🔒 실전 매매 잠금 — 대표님 본 앱 승인 전까지 실제 주문이 나가지 않습니다"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">실전 매매</span></button>
     <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 — 다시 누르면 원래 화면으로 복귀">비교</button>
   </div>
   <!-- #917: [시작][중지][체결음] 버튼 줄을 [실전 매매][비교] 바로 뒤에 붙인다 -->
@@ -6020,6 +6071,18 @@ let mode = localStorage.getItem("kisDashMode") || "dry";
 let uiCompare = false;      // v2.0.4: 상단 [비교] 탭 — 가상·모의·실전 비교 화면 표시 중
 if (!MODES[mode]) mode = "dry";
 if (mode === "real") mode = "dry";      // 실전은 새로 열 때마다 확인 팝업을 다시 거쳐야 들어간다
+/* #1332~#1338: 실전 주문 게이트 잠금 — 대표님의 본 앱 직접 승인 전까지 절대 해제하지 않는다.
+   서버 allow_real_nxt:false · confirm_real · real_nxt_locked · remote_guard.py · dash_auth.py fail-closed 는 그대로 유지.
+   잠금 중에는 실전매매 버튼을 눌러도 start_real 을 보내지 않고 실제 주문이 나가지 않는다. */
+const REAL_GATE_LOCKED = true;
+function realGateIsLocked(){ return REAL_GATE_LOCKED === true; }
+function showRealLockNotice(){
+  ask("🔒 실전 매매 잠금",
+      "<b>실전 매매는 잠금 상태입니다.</b> 실제 주문이 나가지 않습니다.<br>" +
+      "<span style='color:#8b929b;font-size:12px'>대표님의 본 앱 직접 승인 전까지 실전 워커는 실행되지 않고 실전 주문도 전송되지 않습니다.<br>" +
+      "가상 연습·모의 매매는 각자 버튼을 눌러 동시에 실행할 수 있고, 다시 누르면 그 모드만 중지됩니다.</span>",
+      "확인", null, "", "primary");
+}
 function confirmReal(title, body, okLabel, onOk){
   ask(title || "실전 계좌 모드입니다",
       body || "<b>실전 계좌 모드입니다. 실제 자금이 주문됩니다.</b> 계속하시겠습니까?<br><span style='color:#d4909c;font-size:11.5px'>주문·체결은 실제 자금으로 이루어지며 되돌릴 수 없습니다.</span>",
@@ -6359,6 +6422,7 @@ function renderStrategyTabs(){
   }
   host.onscroll = positionStratJoin;
   positionStratJoin();
+  refreshTabsetPlacement();
 }
 /* 선택한 탭의 색을 오른쪽 공간으로 3px 이어 주는 연결띠 위치 계산 */
 function positionStratJoin(){
@@ -6439,6 +6503,7 @@ function renderStrategySummary(s){
   });
   const sub = $("stratSub");
   if (sub) sub.textContent = `${list.length}개 · ${glabel} · ` + ((s && s.bot && s.bot.running) ? "실행 중" : "현재 적용");
+  refreshTabsetPlacement();
 }
 function strategiesPayload(){
   return ((state && state.strategies) || []).map(st => JSON.parse(JSON.stringify(st)));
@@ -6585,6 +6650,11 @@ window.addEventListener("resize", () => {
   const mask = $("tabSettingsMask");
   if (mask && mask.classList.contains("on")) placeTabsetModal();
 });
+/* #1324~#1327: 탭 설정 목록의 항목 추가·삭제·토글·높이 변화 뒤 팝업 위치를 박스 오른쪽에 다시 맞춘다 */
+function refreshTabsetPlacement(){
+  const mask = $("tabSettingsMask");
+  if (mask && mask.classList.contains("on")) { try { placeTabsetModal(); } catch(e){} }
+}
 function closeStructPopup(){
   const mask = $("tabSettingsMask");
   if (mask){ mask.classList.remove("on"); mask.setAttribute("aria-hidden", "true"); }
@@ -6785,6 +6855,7 @@ function renderStructureEditor(){
     copySel.onchange = () => { d.copyFrom = copySel.value; };
   }
   const msg = $("structMsg"); if (msg) msg.textContent = "";
+  refreshTabsetPlacement();   // #1324~#1327: 항목 추가·삭제·토글 뒤에도 패널 위치를 박스 오른쪽에 다시 맞춘다
 }
 function structAddGroup(){
   const inp = $("newGroupLabel"); if (!inp || !structDraft) return;
@@ -7336,7 +7407,18 @@ function paintTopModeButtons(){
     }
     b.classList.toggle("live", m === "live");
     const run = modeIsRunning(m);
-    b.classList.toggle("on", !uiCompare && run);
+    const on = !uiCompare && run;
+    b.classList.toggle("on", on);
+    const dot = b.querySelector(".dot");
+    if (dot) dot.classList.toggle("run", run);
+    if (m === "real"){
+      const locked = realGateIsLocked() && !run;
+      b.classList.toggle("locked", locked);
+      b.title = locked
+        ? "🔒 실전 매매 잠금 — 대표님 본 앱 승인 전까지 실제 주문이 나가지 않습니다"
+        : (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 확인 후 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
+      return;
+    }
     b.title = (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
   });
 }
@@ -7354,7 +7436,9 @@ function renderBot(s){
       ? `${runModes.map(lblOf).join(" · ")} 실행 중${b.started_at?" · 시작 "+b.started_at:""}`
       : (b.last_result ? "최근: "+b.last_result : "대기 중");
   const curW = ws[mode] || {};
-  $("btnStart").disabled = !!curW.running;
+  /* #1335·#1336: [중지]로 저장된 직전 조합이 있으면 [시작]으로 복원할 수 있게 버튼을 연다 */
+  const savedRestore = savedRestoreModes();
+  $("btnStart").disabled = !!curW.running && !savedRestore.some(m => !modeIsRunning(m));
   $("btnStop").disabled = !b.running;
   const ks = !!s.kill_switch;
   const r2 = $("btnResume");
@@ -9120,8 +9204,44 @@ async function control(action, extra){
   }catch(e){ window.__lastControlError = e.message; pushClientNotice(e.message); toast(e.message, true);
     if ($("ctrlHint")) $("ctrlHint").textContent = String(e.message).slice(0,160); return null; }
 }
+/* #1335·#1336·#1338: [중지]로 실행 중이던 모드 조합을 서버(_dashboard/last_running_modes.json)에 저장하고,
+   [시작]을 누르면 그 조합 그대로(1개→1개, 2개→2개, 3개→3개) 다시 실행한다. */
+function savedRestoreModes(){
+  const b = (state && state.bot) || {};
+  const rm = Array.isArray(b.restore_modes) ? b.restore_modes : [];
+  return ["dry", "live", "real"].filter(m => rm.indexOf(m) >= 0);
+}
+async function restoreSavedModes(modes){
+  const list = (modes || savedRestoreModes()).filter(m => MODES[m]);
+  if (!list.length) return false;
+  const todo = list.filter(m => !modeIsRunning(m));
+  if (!todo.length){ toast("직전 실행 조합이 이미 실행 중입니다."); return true; }
+  const started = [], skipped = [];
+  for (const m of todo){
+    if (m === "real"){
+      if (realGateIsLocked()){ skipped.push(m); continue; }   // 실전 게이트 잠금 중에는 절대 실행하지 않는다
+      startModeFromTab("real");
+      continue;
+    }
+    const r = (m === "live") ? await control("start_live", {confirm:"LIVE"}) : await control("start_dry");
+    if (r) started.push(m);
+  }
+  if (started.length){
+    try{ await api("/api/control", {method:"POST", body: JSON.stringify({action:"clear_restore"})}); }catch(e){}
+    await refresh();
+    toast("직전 실행 조합을 복원했습니다: " + started.map(m => MODES[m].label).join(" · "));
+  }
+  if (skipped.length){
+    pushClientNotice("실전 매매는 잠금 상태라 직전 조합 복원에서 건너뛰었습니다 (실제 주문 없음).");
+    toast("실전 매매는 잠금 상태라 건너뛰었습니다.", true);
+  }
+  return true;
+}
 $("btnStart").onclick = () => {
+  const saved = savedRestoreModes();
+  if (saved.length){ restoreSavedModes(saved); return; }
   if (mode === "real"){
+    if (realGateIsLocked()){ showRealLockNotice(); return; }
     confirmReal("실전 자동매매 시작",
       "<b>실전 계좌에서 자동매매를 시작합니다. 실제 자금이 주문됩니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전투자 키로 매수·매도 주문이 나갑니다. 계속하시겠습니까?</span>",
       "실전 시작", () => { control("start_real", {confirm_real:true}); });
@@ -9136,9 +9256,10 @@ $("btnStart").onclick = () => {
     "실제 주문을 내지 않고 <b>신호·시뮬레이션만</b> 기록합니다.<br>장 마감(15:30)까지 30초마다 점검합니다.",
     "시작", () => { control("start_dry"); }, "", "primary");
 };
-$("btnStop").onclick = () => ask("봇 중지",
-  "실행 중인 봇을 중지합니다.<br><span style='color:#8b929b;font-size:12.5px'>진행 중이던 한 번의 점검은 끝나지 않을 수 있습니다. 기록은 그때까지 남습니다.</span>",
-  "중지", () => { control("stop"); }, "", "danger");
+$("btnStop").onclick = () => ask("봇 전체 중지 (수동 강제 정지)",
+  "지금 실행 중인 매매를 <b>모두</b> 중지합니다 (가상 연습·모의 매매·실전 매매 — 1개든 2개든 3개든).<br>" +
+  "<span style='color:#8b929b;font-size:12.5px'>중지 직전에 실행 중이던 모드 조합을 기억해 두었다가 [시작]을 누르면 그대로 다시 실행합니다. 진행 중이던 한 번의 점검은 끝나지 않을 수 있습니다.</span>",
+  "전체 중지", () => { control("stop"); }, "", "danger");
 /* v2.0.4 (14번): 상단 제어는 [시작] · [중지] 2버튼으로 통일 — 1회 점검·긴급 정지 버튼은 화면에서 제거.
    백엔드 /api/control 의 kill·once API 와 btnResume 복구 경로는 그대로 남겨 둔다. */
 if ($("btnLogRefresh")) $("btnLogRefresh").onclick = refresh;
@@ -9559,6 +9680,7 @@ function paintStrategies(){
     const el = host.querySelector(`.strat-card[data-id="${stratFocusId}"]`);
     if (el){ el.classList.add("focus"); stratFocusId = null; }
   }
+  refreshTabsetPlacement();
 }
 function collectStrategies(){
   return [...document.querySelectorAll("#stratList .strat-card")].map(card=>{
@@ -11258,6 +11380,7 @@ function setModeQuiet(next){
 }
 function startModeFromTab(next){
   if (next === "real"){
+    if (realGateIsLocked()){ showRealLockNotice(); return; }   // #1332~#1338: 실전 게이트 잠금 유지
     confirmReal("실전 자동매매 시작",
       "<b>실전 계좌에서 자동매매를 시작합니다. 실제 자금이 주문됩니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전투자 키로 매수·매도 주문이 나갑니다. 계속하시겠습니까?</span>",
       "실전 시작", () => {
@@ -11311,6 +11434,7 @@ document.querySelectorAll("#tabs button").forEach(btn=>{
       paintTopModeButtons();
       return;
     }
+    if (next === "real" && realGateIsLocked()){ showRealLockNotice(); return; }
     startModeFromTab(next);
   };
 });
@@ -13152,12 +13276,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         acct = str(body.get("account_id") or body.get("account") or "").strip() or None
         if action == "start_dry":
             info = runner.start("dry", once=False, account_id=acct)
+            runner.clear_restore_modes()
             return self._json({"ok": True, "message": f"가상 연습을 시작했습니다 (PID {info['pid']}).",
                                "bot": runner.status()})
         if action == "start_live":
             if (body.get("confirm") or "").strip().upper() != "LIVE":
                 return self._err("모의 매매는 확인 문구('LIVE')가 있어야 시작합니다.", 400)
             info = runner.start("live", once=False, account_id=acct)
+            runner.clear_restore_modes()
             return self._json({"ok": True, "message": f"모의 매매를 시작했습니다 (PID {info['pid']}).",
                                "bot": runner.status()})
         if action == "select_real":
@@ -13171,6 +13297,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if body.get("confirm_real") is not True:
                 return self._err("실전 매매는 확인(confirm_real: true)이 있어야 시작합니다. 실제 자금이 주문됩니다.", 400)
             info = runner.start("real", once=False, account_id=acct)
+            runner.clear_restore_modes()
             return self._json({"ok": True, "message": f"실전 자동매매를 시작했습니다 (PID {info['pid']}). 실제 자금이 주문됩니다.",
                                "bot": runner.status()})
         if action == "once":
@@ -13191,12 +13318,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if res["stopped"]:
                 lbl = (" · ".join(MODE_META[x]["label"] for x in (res.get("modes") or [])) or "봇")
                 msg = f"{lbl}을(를) 중지했습니다 (PID {', '.join(map(str, res['stopped']))})."
+                saved = [] if m else runner.status().get("restore_modes") or []
+                if saved:
+                    msg += f" [시작]을 누르면 직전 조합({ ' · '.join(MODE_META[x]['label'] for x in saved) })으로 다시 실행합니다."
             else:
                 msg = "실행 중인 봇이 없습니다."
             return self._json({"ok": True, "message": msg, "bot": runner.status()})
+        if action == "clear_restore":
+            runner.clear_restore_modes()
+            return self._json({"ok": True, "message": "직전 실행 조합을 비웠습니다.", "bot": runner.status()})
         if action == "kill":
             touched = set_kill_switch(self.cfg, True)
-            res = runner.stop()
+            res = runner.stop(remember=False)
             msg = ("긴급 정지 — 킬스위치를 켜고 실행 중인 봇을 모두 멈췄습니다. "
                    "다시 매매하려면 [재개] 후 [시작]을 눌러 주세요.")
             if not touched:
@@ -13208,7 +13341,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return self._json({"ok": True,
                                "message": "킬스위치를 재개했습니다. 봇을 시작하면 다시 매매합니다.",
                                "kill_switch": False, "touched": touched})
-        return self._err("action 은 start_dry / start_live / start_real / select_real / once / stop / kill / resume 중 하나여야 합니다.", 400)
+        return self._err("action 은 start_dry / start_live / start_real / select_real / once / stop / kill / resume / clear_restore 중 하나여야 합니다.", 400)
 
 
 class DashboardServer(ThreadingHTTPServer):

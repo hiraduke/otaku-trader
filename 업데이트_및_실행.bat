@@ -85,6 +85,12 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem #1339·#1340: 코드를 덮어쓰기 전에 실행 중인 옛 대시보드 서버(python)를 안전하게 먼저 정리한다
+rem  · 포트 8765 리스너 + 다른 경로/포트에 남은 이 앱의 대시보드 서버만 종료(타 앱의 무관한 python.exe 는 건드리지 않음)
+rem  · 매매 봇(kis_bot.py)이 실행 중이면 종료하지 않고 안내만 남긴다(종료코드 13)
+echo [3.5/5] 실행 중인 옛 대시보드 서버(python) 정리...
+%PY% "%APP%dashboard_updater.py" --app-dir "%APPARG%" --stop-old --port 8765
+
 echo [4/5] 코드만 덮어쓰기 (설정·데이터 보존)...
 rem v2.0.4 보완: 실행 중인 이 배치 파일 자신은 덮어쓰지 않는다(open_dashboard.bat 은 새 버전으로 갱신)
 rem #886/#892: watchlist.json·설정·키·토큰·런타임·DB·sqlite·로그·백업 폴더는 절대 덮어쓰지 않는다

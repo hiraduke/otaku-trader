@@ -2234,7 +2234,7 @@ def t_ui():
                     hdr_ok = (lay["docSW"] <= lay["vw"] + 1 and lay["bodySW"] <= lay["vw"] + 1
                               and lay["hdrSW"] <= lay["hdrCW"] + 1
                               and len(lay["tabs"]) == 4
-                              and [t["name"] for t in lay["tabs"]] == ["가상 연습", "모의 매매", "🔴 실전 매매", "비교"]
+                              and [t["name"] for t in lay["tabs"]] == ["가상 연습", "모의 매매", "실전 매매", "비교"]
                               and all(_in(t) and t["ck"] and t["h"] >= 20 for t in lay["tabs"])
                               and _in(lay["start"]) and lay["start"]["ck"] and _in(lay["stop"]) and lay["stop"]["ck"]
                               and _in(lay["sound"]) and lay["sound"]["ck"] and _in(lay["pill"])
@@ -3124,6 +3124,440 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         gh.stop()
 
 
+# ---------------------------------------------------------------- #1359: 3버튼 독립 토글·복원 · 자동 종료 · 스크롤바
+def t_restore_1359():
+    print("\n[12] #1332~#1338 3버튼 독립 토글 · [중지] 일괄 킬 · 직전 조합 저장·복원 · 실전 게이트 잠금 유지")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    tmp = os.path.join(WORK, "restore1359")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    r = wd.BotRunner(tmp)
+    check("#1332 3모드(가상·모의·실전) 워커 슬롯 · restore_path(_dashboard/last_running_modes.json)",
+          set(r.workers.keys()) == {"dry", "live", "real"}
+          and os.path.basename(r.restore_path) == "last_running_modes.json", r.restore_path)
+    procs = []
+    try:
+        d1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+        d2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--live-paper", "kis_bot.py"])
+        procs += [d1, d2]
+        time.sleep(0.2)
+        r.workers["dry"].proc = d1
+        r.workers["live"].proc = d2
+        st = r.status()
+        check("#1335·#1336 가상+모의 실행 상태 — running_modes 2개 · 복원 목록은 비어 있음",
+              st.get("restore_modes") == [] and set(st.get("running_modes") or []) == {"dry", "live"})
+        r.stop()
+        st2 = r.status()
+        restore_file = json.load(open(r.restore_path, encoding="utf-8"))
+        check("#1335·#1336 [중지](전체 중지) → 실행 중이던 2개 모드 모두 종료 + restore_modes ['dry','live'] 파일 저장",
+              not st2["running"] and st2.get("restore_modes") == ["dry", "live"]
+              and restore_file.get("modes") == ["dry", "live"], f"modes={st2.get('restore_modes')} file={restore_file}")
+        r2 = wd.BotRunner(tmp)
+        check("#1335·#1336 새로고침·서버 재시작에도 복원 목록 유지(같은 _dashboard 파일을 다시 읽음)",
+              r2.status().get("restore_modes") == ["dry", "live"])
+        r2.clear_restore_modes()
+        check("[시작] 복원 뒤 clear_restore_modes() → 저장 목록 비움", r2.status().get("restore_modes") == [])
+        d3 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--live-paper", "kis_bot.py"])
+        procs.append(d3); time.sleep(0.2)
+        r2.workers["live"].proc = d3
+        r2.stop("live")
+        check("#1332·#1333 개별 모드 중지 stop('live') 는 복원 목록을 저장하지 않는다",
+              r2.status().get("restore_modes") == [])
+        d4 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+        d5 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--live-paper", "kis_bot.py"])
+        d6 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--live-real", "--confirm-real", "kis_bot.py"])
+        procs += [d4, d5, d6]; time.sleep(0.2)
+        r2.workers["dry"].proc = d4; r2.workers["live"].proc = d5; r2.workers["real"].proc = d6
+        r2.stop()
+        check("#1335·#1336 3개 모두 실행 중 [중지] → ['dry','live','real'] 3개 전부 저장",
+              r2.status().get("restore_modes") == ["dry", "live", "real"], str(r2.status().get("restore_modes")))
+        r2.clear_restore_modes()
+        d7 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+        procs.append(d7); time.sleep(0.2)
+        r2.workers["dry"].proc = d7
+        r2.stop(remember=False)
+        check("#1335 kill(긴급 정지)는 복원 목록을 저장하지 않는다(수동 [중지] 전용)",
+              r2.status().get("restore_modes") == [])
+    finally:
+        for p in procs:
+            try:
+                if p.poll() is None:
+                    p.kill()
+            except Exception:
+                pass
+    src = open(DASH, encoding="utf-8").read()
+    st, j, _ = jreq("/api/control", {"action": "start_real"})
+    check("#1332~#1338 실전매매 서버 게이트 유지 — confirm_real 없이 start_real 400 거부(변경 없음)",
+          st == 400 and not j.get("ok"), f"{st} {j.get('error')}")
+    st2, j2, _ = jreq("/api/control", {"action": "start_real"}, headers=remote_headers())
+    check("#1332~#1338 실전매매 원격(외부 접속) start_real 403 차단 유지", st2 in (401, 403), f"{st2}")
+    stn, jn, _ = jreq("/api/nxt_status")
+    check("#1332~#1338 실전 NXT 게이트 잠금 유지 — allow_real_nxt=false · real_nxt_locked=true",
+          stn == 200 and jn.get("real_nxt_locked") is True
+          and (jn.get("config") or {}).get("allow_real_nxt") is False, str(jn.get("real_nxt_locked")))
+    src_nospace = src.replace(" ", "")
+    check("#1332~#1338 클라이언트 실전 잠금 REAL_GATE_LOCKED=true · 잠금 고지 팝업 · start_real 호출 전 차단",
+          "constREAL_GATE_LOCKED=true;" in src_nospace and "functionshowRealLockNotice(" in src_nospace
+          and 'if(next==="real"&&realGateIsLocked()){showRealLockNotice();return;}' in src_nospace
+          and "if(realGateIsLocked()){showRealLockNotice();return;}" in src_nospace)
+    check("#1332~#1333 3개 모드 버튼 모두 .dot 녹색불 + .on 배경색 스타일 · 실전 잠금 표시 CSS",
+          ".tabsbutton.on.dot{background:var(--green)" in src_nospace
+          and ".tabsbutton.on.real.dot{background:var(--green)}" in src_nospace
+          and ".tabsbutton.on.live{background:var(--up)" in src_nospace
+          and ".tabsbutton.locked::after" in src_nospace)
+
+
+def t_stray_1359():
+    print("\n[13] #1339·#1340 업데이트 전 python(web_dashboard.py) 자동 종료 — 다른 경로/포트 잔류 프로세스 포함")
+    sys.path.insert(0, HERE)
+    import dashboard_updater as up
+    ob = open(os.path.join(HERE, "open_dashboard.bat"), "rb").read()
+    oc = ob.decode("utf-8")
+    ub = open(os.path.join(HERE, "업데이트_및_실행.bat"), "rb").read()
+    uc = ub.decode("utf-8")
+    check("#1339 open_dashboard.bat — :launch 전에 --stop-old 로 옛 대시보드 정리 · CRLF 유지",
+          "--stop-old --port %PORT%" in oc
+          and ob.count(b"\n") == ob.count(b"\r\n") and not ob.startswith(b"\xef\xbb\xbf"))
+    check("#1339 업데이트_및_실행.bat — 코드 덮어쓰기(4/5) 전에 --stop-old 실행 · CRLF 유지 · web_dashboard.py 문자열 없음",
+          "--stop-old --port 8765" in uc and uc.index("--stop-old") < uc.index("[4/5] 코드만 덮어쓰기")
+          and ub.count(b"\n") == ub.count(b"\r\n") and not ub.startswith(b"\xef\xbb\xbf")
+          and "web_dashboard.py" not in uc)
+    app = os.path.join(WORK, "stray1359", "app")
+    shutil.rmtree(os.path.dirname(app), ignore_errors=True)
+    os.makedirs(app, exist_ok=True)
+    cases = [
+        ("다른 포트 8766 의 web_dashboard.py", "python.exe web_dashboard.py --port 8766", {}, True),
+        ("앱 폴더 경로가 들어간 web_dashboard.py", f'python.exe "{app}{os.sep}web_dashboard.py"', {}, True),
+        ("앱 폴더 cwd에서 상대 실행한 web_dashboard.py", "pythonw.exe web_dashboard.py --no-console --no-browser", {"cwd": app}, True),
+        ("타 앱 python other_app.py --port 8766 → 무시", "python.exe other_app.py --port 8766", {}, False),
+        ("타 경로 web_dashboard.py --port 9999 → 무시", "python.exe C:\\other_app\\web_dashboard.py --port 9999", {}, False),
+        ("kis_bot.py + web_dashboard.py 문자열 → 무시", "python.exe web_dashboard.py kis_bot.py --dry-run", {}, False),
+    ]
+    bad = []
+    for name, cmd, kw, want in cases:
+        got = up.is_app_dashboard_cmdline(cmd, app_dir=app, port=8765, **kw)
+        if got != want:
+            bad.append((name, want, got))
+    check("#1339·#1340 명령행 판별 — web_dashboard.py + 앱 폴더/기본 포트 범위만 이 앱 대시보드로 인식(타 앱 python·타 포트 web_dashboard 무시)",
+          not bad, str(bad))
+    real_scan = up.scan_bot_processes_local
+    ps = []
+    try:
+        def _spawn(args, cwd=None):
+            return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"] + args, cwd=cwd)
+        fake_port = _spawn(["web_dashboard.py", "--port", "8766"], cwd="/tmp")
+        fake_app = _spawn([os.path.join(app, "web_dashboard.py"), "--no-console"], cwd="/tmp")
+        fake_rel = _spawn(["web_dashboard.py", "--no-console"], cwd=app)
+        fake_other = _spawn(["other_app.py", "--port", "8766"], cwd="/tmp")
+        fake_otherpath = _spawn(["/tmp/other_app/web_dashboard.py", "--port", "9999"], cwd="/tmp")
+        ps = [fake_port, fake_app, fake_rel, fake_other, fake_otherpath]
+        time.sleep(0.3)
+        up.scan_bot_processes_local = lambda: []
+        found = {p for p, _ in up.scan_dashboard_processes(app, 8765)}
+        check("#1339·#1340 실제 프로세스 스캔 — 다른 포트(8766)·앱 폴더 경로·앱 폴더 cwd 상대 실행의 web_dashboard.py 를 찾는다",
+              {fake_port.pid, fake_app.pid, fake_rel.pid} <= found, f"found={found}")
+        up.scan_bot_processes_local = lambda: ["dry"]
+        kept = up.stop_stray_dashboards(app, 8765, up.Reporter(app))
+        time.sleep(0.4)
+        check("#1339·#1340 매매 봇 실행 중이면 잔류 대시보드를 절대 끄지 않는다(안내만)",
+              kept == [] and all(p.poll() is None for p in ps[:3]), f"kept={kept}")
+        up.scan_bot_processes_local = lambda: []
+        killed = up.stop_stray_dashboards(app, 8765, up.Reporter(app))
+        time.sleep(0.6)
+        alive = [p.poll() is None for p in ps]
+        check("#1339·#1340 봇이 없으면 이 앱의 web_dashboard.py 잔류 3개만 종료하고 타 앱 python 은 그대로 둔다",
+              {fake_port.pid, fake_app.pid, fake_rel.pid} <= set(killed)
+              and not any(alive[:3]) and alive[3] and alive[4], f"killed={killed} alive={alive}")
+        up.scan_bot_processes_local = lambda: ["live"]
+        rc_busy = up.run_stop_old(app, _upd_free_port(), up.Reporter(app))
+        up.scan_bot_processes_local = lambda: []
+        rc_free = up.run_stop_old(app, _upd_free_port(), up.Reporter(app))
+        check("#1339 run_stop_old — 봇 실행 중이면 13(보존 안내) · 없으면 0",
+              rc_busy == 13 and rc_free == 0, f"{rc_busy}/{rc_free}")
+    finally:
+        up.scan_bot_processes_local = real_scan
+        for p in ps:
+            try:
+                if p.poll() is None:
+                    p.kill()
+            except Exception:
+                pass
+
+
+def t_ui_1359():
+    print("\n[8-2] #1324~#1327·#1332~#1338 탭 메뉴·전략 스크롤바 · 3버튼 토글/중지/복원 (Playwright UI)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    shot_dir = "/workspace/otaku-portal/review_1359"
+    try:
+        os.makedirs(shot_dir, exist_ok=True)
+    except OSError:
+        shot_dir = os.path.join(WORK, "shots_1359")
+        os.makedirs(shot_dir, exist_ok=True)
+    pg = browser.new_page(viewport={"width": 1680, "height": 1050}, locale="ko-KR")
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.on("console", lambda m: errors.append("console:" + m.text)
+          if m.type == "error" and "Failed to load resource" not in m.text else None)
+    orig = None
+    try:
+        pg.goto(BASE + "/", wait_until="networkidle")
+        time.sleep(2.5)
+        orig = pg.evaluate("(() => ({groups: state.settings.strategy_groups, strategies: state.strategies}))()")
+        pg.evaluate("""(async () => {
+            const st = await api('/api/state?mode=dry');
+            const baseS = (st.strategies || [])[0] || {name:'기본', side:'buy', group:'g1359_0', supported:false, enabled:true, params:{}};
+            const gs = [];
+            for (let i = 0; i < 8; i++) gs.push({id: 'g1359_' + i, label: '그룹' + (i + 1)});
+            const ss = [];
+            for (let i = 0; i < 18; i++) {
+                const c = JSON.parse(JSON.stringify(baseS));
+                c.id = 'st1359_' + i; c.name = '전략 ' + (i + 1);
+                c.side = (i % 2 === 0) ? 'buy' : 'sell'; c.group = 'g1359_0'; c.enabled = true; c.supported = false;
+                ss.push(c);
+            }
+            await api('/api/settings', {method:'POST', body: JSON.stringify({settings:{strategy_groups: gs}, strategies: ss})});
+            localStorage.setItem('kisDashStratGroup', 'g1359_0');
+            await refresh();
+        })()""")
+        time.sleep(1.0)
+        pg.evaluate("stratGroup='g1359_0'; renderStrategySummary(state);")
+        time.sleep(0.4)
+        sb = pg.evaluate("""(async () => {
+            const box = document.getElementById('stratBox');
+            box.style.height = '220px';
+            await new Promise(r => setTimeout(r, 120));
+            const vt = document.getElementById('stratVtabs'), sm = document.getElementById('stratSum'), wrap = document.getElementById('stratWrap');
+            const cs = el => getComputedStyle(el);
+            return {vt: {oy: cs(vt).overflowY, sw: cs(vt).scrollbarWidth,
+                         ch: Math.round(vt.clientHeight), sh: vt.scrollHeight,
+                         h: Math.round(vt.getBoundingClientRect().height), wh: Math.round(wrap.getBoundingClientRect().height),
+                         mh: cs(vt).maxHeight, tabs: document.querySelectorAll('#stratVtabs .strat-vtab').length},
+                    sm: {oy: cs(sm).overflowY, sw: cs(sm).scrollbarWidth, ch: Math.round(sm.clientHeight), sh: sm.scrollHeight,
+                         h: Math.round(sm.getBoundingClientRect().height), wh: Math.round(wrap.getBoundingClientRect().height),
+                         mh: cs(sm).maxHeight}};
+        })()""")
+        check("#1324~#1326 탭 메뉴(.strat-vtabs) — 고정 높이(max-height·overflow-y:auto) + 세로 스크롤바(보임: scrollbar-width:thin, 8개에서 스크롤 발생)",
+              sb["vt"]["oy"] == "auto" and sb["vt"]["sw"] == "thin" and sb["vt"]["mh"] != "none"
+              and sb["vt"]["sh"] > sb["vt"]["ch"] and sb["vt"]["tabs"] >= 8
+              and sb["vt"]["h"] <= sb["vt"]["wh"] + 1, str(sb["vt"]))
+        check("#1327 매매전략 영역(.strat-sum) — 고정 높이 안에서 세로 스크롤바 · 박스 높이를 넘지 않음",
+              sb["sm"]["oy"] == "auto" and sb["sm"]["sw"] == "thin" and sb["sm"]["sh"] > sb["sm"]["ch"]
+              and sb["sm"]["h"] <= sb["sm"]["wh"] + 1, str(sb["sm"]))
+        pg.screenshot(path=os.path.join(shot_dir, "1359_1_main_scrollbar.png"))
+        pg.evaluate("document.getElementById('stratBox').style.height = ''")
+        time.sleep(0.2)
+        pg.click("#btnGroupManage")
+        time.sleep(0.5)
+        ts = pg.evaluate("""(() => {
+            const m = document.getElementById('tabSettingsMask'), box = m.querySelector('.tabset-modal');
+            const gl = document.getElementById('structGroupList'), sl = document.getElementById('structStratList');
+            const body = box.querySelector('.struct-body');
+            const sb = document.getElementById('stratBox').getBoundingClientRect();
+            const br = box.getBoundingClientRect(), cs = el => getComputedStyle(el);
+            return {on: m.classList.contains('on'), left: Math.round(br.left), right: Math.round(br.right),
+                    bottom: Math.round(br.bottom), top: Math.round(br.top), vw: innerWidth, vh: innerHeight,
+                    sbRight: Math.round(sb.right), sbBottom: Math.round(sb.bottom),
+                    gl: {oy: cs(gl).overflowY, mh: cs(gl).maxHeight, ch: gl.clientHeight, sh: gl.scrollHeight, sw: cs(gl).scrollbarWidth, n: gl.children.length},
+                    sl: {oy: cs(sl).overflowY, mh: cs(sl).maxHeight, ch: sl.clientHeight, sh: sl.scrollHeight, sw: cs(sl).scrollbarWidth, n: sl.children.length},
+                    body: {oy: cs(body).overflowY, ch: body.clientHeight, sh: body.scrollHeight, mh: cs(body).maxHeight}};
+        })()""")
+        check("#1324~#1326 탭 설정 그룹 탭 목록(#structGroupList) — 고정 높이 + 세로 스크롤바(보임: thin, 8개에서 스크롤)",
+              ts["on"] and ts["gl"]["oy"] == "auto" and ts["gl"]["mh"] != "none"
+              and ts["gl"]["sh"] > ts["gl"]["ch"] and ts["gl"]["sw"] == "thin"
+              and ts["gl"]["n"] >= 9, str(ts["gl"]))
+        check("#1327 탭 설정 매매전략 목록(#structStratList) — 고정 높이 + 세로 스크롤바(보임: thin, 18개에서 스크롤)",
+              ts["sl"]["oy"] == "auto" and ts["sl"]["mh"] != "none"
+              and ts["sl"]["sh"] > ts["sl"]["ch"] and ts["sl"]["sw"] == "thin"
+              and ts["sl"]["n"] >= 18, str(ts["sl"]))
+        check("#1324~#1327 탭 설정 목록이 늘어나도 팝업은 전략 박스 오른쪽·화면 안에 유지(placeTabsetModal 재호출)",
+              abs(ts["left"] - ts["sbRight"]) <= 2 and ts["bottom"] <= ts["sbBottom"] + 2
+              and ts["bottom"] <= ts["vh"] - 6 and ts["right"] <= ts["vw"] - 6,
+              str({k: ts[k] for k in ("left", "sbRight", "bottom", "sbBottom", "top", "vh")}))
+        pg.click('#structGroupList [data-gfilter="g1359_1"] .struct-glabel')
+        time.sleep(0.35)
+        pos2 = pg.evaluate("""(() => { const b = document.querySelector('#tabSettingsMask .tabset-modal').getBoundingClientRect();
+            const sb = document.getElementById('stratBox').getBoundingClientRect();
+            return {left: Math.round(b.left), sbRight: Math.round(sb.right), bottom: Math.round(b.bottom), sbBottom: Math.round(sb.bottom), on: document.getElementById('tabSettingsMask').classList.contains('on')}; })()""")
+        check("#1324~#1327 탭 설정 필터(토글) 뒤에도 placeTabsetModal 재호출로 박스 오른쪽 위치 유지",
+              pos2["on"] and abs(pos2["left"] - pos2["sbRight"]) <= 2
+              and pos2["bottom"] <= pos2["sbBottom"] + 2, str(pos2))
+        pg.click('#structGroupList [data-gfilter="all"]')
+        time.sleep(0.3)
+        pg.screenshot(path=os.path.join(shot_dir, "1359_2_tabsettings_scroll.png"))
+        pg.click("#btnCloseStructure")
+        time.sleep(0.3)
+
+        btn = pg.evaluate("""(async () => {
+            const orig = state;
+            const s = JSON.parse(JSON.stringify(orig));
+            s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'], restore_modes:[],
+                workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
+            state = s; render(s);
+            await new Promise(r => setTimeout(r, 260));
+            const info = m => {
+                const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
+                const d = b.querySelector('.dot');
+                const cs = getComputedStyle(b), ds = getComputedStyle(d);
+                return {on: b.classList.contains('on'), locked: b.classList.contains('locked'),
+                        dotRun: d.classList.contains('run'), dotBg: ds.backgroundColor,
+                        bg: cs.backgroundColor, color: cs.color, title: b.title};
+            };
+            const r = {dry: info('dry'), live: info('live'), real: info('real'),
+                       lockedFlag: (typeof REAL_GATE_LOCKED !== 'undefined') ? REAL_GATE_LOCKED : null};
+            state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260));
+            return r;
+        })()""")
+        green = "rgb(88, 161, 137)"
+        check("#1332~#1333 가상+모의 동시 실행 — 두 버튼 모두 .on + 녹색불(.dot.run, --green) + 뚜렷한 배경색",
+              btn["dry"]["on"] and btn["live"]["on"] and not btn["real"]["on"]
+              and btn["dry"]["dotRun"] and btn["live"]["dotRun"]
+              and btn["dry"]["dotBg"] == green and btn["live"]["dotBg"] == green
+              and btn["dry"]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)")
+              and btn["live"]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)")
+              and btn["dry"]["bg"] != btn["live"]["bg"], str(btn)[:260])
+        check("#1332~#1338 실전매매 버튼 — 잠금 상태 명확 표시(.locked · 잠금 안내 툴팁) · REAL_GATE_LOCKED=true",
+              btn["real"]["locked"] and btn["lockedFlag"] is True and "잠금" in btn["real"]["title"]
+              and not btn["real"]["dotRun"], str(btn["real"]))
+        btn3 = pg.evaluate("""(async () => {
+            const orig = state; const s = JSON.parse(JSON.stringify(orig));
+            s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live','real'],
+                workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:true,label:'실전 매매'}}});
+            state = s; render(s);
+            await new Promise(r => setTimeout(r, 260));
+            const info = m => { const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
+                return {on: b.classList.contains('on'), dotRun: b.querySelector('.dot').classList.contains('run'),
+                        dotBg: getComputedStyle(b.querySelector('.dot')).backgroundColor, bg: getComputedStyle(b).backgroundColor,
+                        locked: b.classList.contains('locked')}; };
+            const r = {dry: info('dry'), live: info('live'), real: info('real')};
+            state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260)); return r;
+        })()""")
+        check("#1333 3개 모두 실행 중 — 세 버튼 전부 녹색불 + 뚜렷한 배경색(모의매매 스타일) 통일",
+              all(btn3[m]["on"] and btn3[m]["dotRun"] and btn3[m]["dotBg"] == green
+                  and btn3[m]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)") for m in ("dry", "live", "real"))
+              and not any(btn3[m]["locked"] for m in ("dry", "live", "real")), str(btn3)[:260])
+        pg.evaluate("""(() => { const s = JSON.parse(JSON.stringify(state));
+            s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
+              workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
+            state = s; render(s); })()""")
+        time.sleep(0.3)
+        pg.locator("#tabs").screenshot(path=os.path.join(shot_dir, "1359_3_three_buttons.png"))
+        pg.evaluate("refresh()")
+        time.sleep(0.8)
+
+        lock = pg.evaluate("""(async () => {
+            const calls = []; const origCtl = window.control; const origApi = window.api;
+            window.control = async (a, x) => { calls.push(['control', a, x || null]); return {ok:true, message:'stub'}; };
+            window.api = async (u, o) => { if (String(u).includes('/api/control')) { calls.push(['api', JSON.parse((o && o.body) || '{}').action]); } return {ok:true}; };
+            closeModal();
+            document.querySelector('#tabs button[data-mode="real"]').click();
+            await new Promise(r => setTimeout(r, 60));
+            const on = document.getElementById('mask').classList.contains('on');
+            const txt = document.getElementById('mBody').innerText;
+            window.control = origCtl; window.api = origApi; closeModal();
+            return {on, txt, calls};
+        })()""")
+        check("#1332~#1338 잠금 중 실전매매 버튼 클릭 → start_real·select_real 호출 없이 잠금 안내 팝업만 표시",
+              lock["on"] and "잠금" in lock["txt"] and "실제 주문이 나가지 않습니다" in lock["txt"]
+              and not any(("start_real" in str(c) or "select_real" in str(c)) for c in lock["calls"]), str(lock)[:220])
+
+        flow = pg.evaluate("""(async () => {
+            const calls = []; const origCtl = window.control; const origApi = window.api; const origRefresh = window.refresh;
+            window.control = async (a, x) => { calls.push([a, x || null]); return {ok:true, message:'stub', bot: state && state.bot}; };
+            window.api = async (u, o) => { const bd = (o && o.body) || ''; if (String(bd).includes('clear_restore')) calls.push(['clear_restore']); return {ok:true}; };
+            window.refresh = async () => {};
+            closeModal();
+            // [중지] 는 실행 중 버튼일 때만 활성 — 가상+모의 실행 상태로 렌더
+            const sr = JSON.parse(JSON.stringify(state));
+            sr.bot = Object.assign({}, sr.bot || {}, {running:true, running_modes:['dry','live'],
+                workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
+            state = sr; renderBot(sr); paintTopModeButtons();
+            document.getElementById('btnStop').click();
+            await new Promise(r => setTimeout(r, 30));
+            const stopAsk = document.getElementById('mask').classList.contains('on');
+            const stopTxt = document.getElementById('mBody').innerText;
+            document.getElementById('mOk').click();
+            await new Promise(r => setTimeout(r, 40));
+            const afterStop = calls.slice();
+            calls.length = 0;
+            const s = JSON.parse(JSON.stringify(state));
+            s.bot = Object.assign({}, s.bot || {}, {running:false, running_modes:[], restore_modes:['dry','live'],
+                workers:{dry:{running:false,label:'가상 연습'}, live:{running:false,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
+            state = s; renderBot(s); paintTopModeButtons();
+            const startDisabled = document.getElementById('btnStart').disabled;
+            document.getElementById('btnStart').click();
+            await new Promise(r => setTimeout(r, 150));
+            const restore2 = calls.slice();
+            calls.length = 0;
+            const s3 = JSON.parse(JSON.stringify(state));
+            s3.bot = Object.assign({}, s3.bot || {}, {running:false, running_modes:[], restore_modes:['dry','live','real'],
+                workers:{dry:{running:false}, live:{running:false}, real:{running:false}}});
+            state = s3; renderBot(s3); paintTopModeButtons();
+            document.getElementById('btnStart').click();
+            await new Promise(r => setTimeout(r, 150));
+            const restore3 = calls.slice();
+            window.control = origCtl; window.api = origApi; window.refresh = origRefresh;
+            return {stopAsk, stopTxt, afterStop, startDisabled, restore2, restore3,
+                    saveSrc: String(restoreSavedModes)};
+        })()""")
+        check("#1334 [중지] 버튼 — 수동 강제 정지 안내(모두 중지) + 모든 모드를 한 번에 킬(control('stop') 모드 인자 없음)",
+              flow["stopAsk"] and "모두" in flow["stopTxt"] and "모드 조합" in flow["stopTxt"]
+              and any(c[0] == "stop" and c[1] is None for c in flow["afterStop"]), str(flow["afterStop"])[:180])
+        check("#1335·#1336·#1338 [시작] 버튼 — 저장된 직전 조합 [dry, live] 그대로 재실행(start_dry → start_live 순서, confirm:'LIVE') + 복원 후 clear_restore",
+              flow["startDisabled"] is False
+              and [c[0] for c in flow["restore2"]] == ["start_dry", "start_live", "clear_restore"]
+              and flow["restore2"][1][1] == {"confirm": "LIVE"}, str(flow["restore2"])[:220])
+        check("#1335·#1336·#1338 [시작] 버튼 — 3개 조합이어도 실전은 잠금이라 건너뛰고 가상·모의만 복원(start_real 호출 0)",
+              [c[0] for c in flow["restore3"] if c[0] != "clear_restore"] == ["start_dry", "start_live"]
+              and not any(c[0] == "start_real" for c in flow["restore3"]), str(flow["restore3"])[:220])
+
+        narrow = []
+        for vw, vh in ((1366, 768), (768, 1024), (390, 844)):
+            pg.set_viewport_size({"width": vw, "height": vh})
+            time.sleep(0.4)
+            pg.evaluate("showPage('strategy'); showPageSub('strategy','strat');")
+            time.sleep(0.4)
+            r = pg.evaluate("""(() => {
+                const gt = document.getElementById('stratGroupTabs');
+                const cs = getComputedStyle(gt);
+                return {docSW: document.documentElement.scrollWidth, bodySW: document.body.scrollWidth, vw: innerWidth,
+                        gtH: Math.round(gt.getBoundingClientRect().height), gtMh: cs.maxHeight, gtOy: cs.overflowY,
+                        gtSh: gt.scrollHeight, gtCh: gt.clientHeight};
+            })()""")
+            narrow.append((vw, r))
+            pg.evaluate("showPage('main'); window.scrollTo(0,0)")
+        check("#1324~#1327 좁은 화면(1366·768·390) 가로 넘침 0 · 전략 그룹 탭 줄 고정 높이 + 세로 스크롤",
+              all(x[1]["docSW"] <= x[0] + 1 and x[1]["gtOy"] == "auto" and 0 < x[1]["gtH"] <= 86 for x in narrow),
+              str(narrow)[:300])
+    finally:
+        if orig:
+            try:
+                pg.evaluate("""(async (orig) => {
+                    await api('/api/settings', {method:'POST', body: JSON.stringify({settings:{strategy_groups: orig.groups}, strategies: orig.strategies})});
+                })()""", orig)
+            except Exception:
+                pass
+        check("#1359 브라우저 콘솔·페이지 오류 없음(UI)", not errors, str(errors)[:200])
+        try:
+            pg.close()
+        except Exception:
+            pass
+        try:
+            browser.close(); p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -3141,6 +3575,7 @@ def main():
         t_autoupdate(dash.pid)
         t_preserve_backup()
         t_port_cleanup()
+        t_stray_1359()
         t_chart_tf()
         t_perf_compare()
         t_accounts_token(run_dir)
@@ -3150,7 +3585,9 @@ def main():
         t_remote_admin(run_dir)
         t_remote_guard(run_dir)
         t_dash_auth_fail_closed()
+        t_restore_1359()
         t_ui()
+        t_ui_1359()
     finally:
         for pr in (dash, mock):
             try:

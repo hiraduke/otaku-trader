@@ -149,6 +149,9 @@ set "URL=%BASEURL%?v=%BUILD%"
 goto :eof
 
 :launch
+rem #1339·#1340: 새 서버를 띄우기 전에 남아 있는 이 앱의 옛 python(web_dashboard.py) 프로세스를 한 번 더 정리한다
+rem  · 포트 8765 + 다른 경로/포트의 web_dashboard.py 만 종료(타 앱 python.exe 는 건드리지 않음) · 봇 실행 중이면 보존
+if exist "%UPDATER%" %PY% "%UPDATER%" --app-dir "%APPARG%" --stop-old --port %PORT% >nul 2>nul
 rem pythonw.exe 우선 (콘솔 창 없음) → 없으면 python 으로 폴백
 start "" %PYW% "web_dashboard.py" --no-console --no-browser
 

@@ -48,6 +48,9 @@ USER_AGENT = "OTAKU-TRADER-Updater"
 MARKER = ".update_sha"
 DASH = "web_dashboard.py"
 SERVICE = "kis-paper-bot-dashboard"
+# #1339·#1340: 이 앱 대시보드가 쓰는 기본 포트 범위 — web_dashboard.bind_server 가 8765 부터 PORT_TRIES(20)개를 차례로 시도한다
+DASH_PORT_MIN = 8765
+DASH_PORT_TRIES = 20
 
 # ---- #886 폴더명·백업 규칙 ---------------------------------------------------
 STANDARD_DIR_NAME = "otaku-trader"       # 표준 설치 폴더명 고정 (버전 번호를 붙이지 않음)
@@ -774,6 +777,228 @@ def _process_cmdline(pid):
         return ""
 
 
+# ---------------------------------------------------------------- #1339·#1340: 남아 있는 이 앱 대시보드 프로세스 정리
+def _norm_win_path(p):
+    return os.path.normpath(str(p or "")).replace("/", "\\").rstrip("\\").lower()
+
+
+def is_app_dashboard_cmdline(cmd, app_dir=None, port=None, cwd=None, listen_pids=None, pid=None):
+    """명령행이 이 앱의 web_dashboard.py 인지 판단한다 (타 앱의 무관한 python.exe 는 절대 건드리지 않는다).
+
+    기준: 명령행에 web_dashboard.py 가 있고 kis_bot.py 가 아닐 것 + 아래 중 하나
+      · 앱 폴더 경로가 명령행에 들어 있음
+      · --port 가 지정 포트이거나 이 앱 기본 포트 범위(8765~8784)
+      · (POSIX) 프로세스 cwd 가 앱 폴더
+      · 이 앱 포트 범위를 LISTEN 중인 프로세스
+    """
+    c = str(cmd or "")
+    cl = c.lower().replace("/", "\\")
+    if "web_dashboard.py" not in cl or "kis_bot.py" in cl:
+        return False
+    m = re.search(r"--port[=\s]+(\d+)", cl)
+    pv = None
+    if m:
+        try:
+            pv = int(m.group(1))
+        except ValueError:
+            pv = None
+    if port is not None and pv == int(port):
+        return True
+    if app_dir and _norm_win_path(app_dir) and _norm_win_path(app_dir) in cl:
+        return True
+    if pv is not None and DASH_PORT_MIN <= pv < DASH_PORT_MIN + DASH_PORT_TRIES:
+        return True
+    if cwd and app_dir:
+        try:
+            if _norm_win_path(cwd) == _norm_win_path(app_dir):
+                return True
+        except Exception:
+            pass
+    if pid is not None and listen_pids and int(pid) in set(listen_pids):
+        return True
+    return False
+
+
+def _posix_listen_pids(port_lo, port_hi):
+    """POSIX: 지정 포트 범위에서 LISTEN 중인 소켓을 가진 프로세스 PID 집합."""
+    inodes = set()
+    for fn in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(fn, encoding="utf-8", errors="replace") as f:
+                next(f, None)
+                for line in f:
+                    parts = line.split()
+                    if len(parts) > 9 and parts[3] == "0A":
+                        try:
+                            pt = int(parts[1].rsplit(":", 1)[-1], 16)
+                        except ValueError:
+                            continue
+                        if port_lo <= pt < port_hi:
+                            inodes.add(parts[9])
+        except OSError:
+            continue
+    if not inodes:
+        return set()
+    out = set()
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        pids = []
+    for pid in pids:
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                try:
+                    tgt = os.readlink(f"/proc/{pid}/fd/{fd}")
+                except OSError:
+                    continue
+                if tgt.startswith("socket:[") and tgt[8:-1] in inodes:
+                    out.add(int(pid))
+                    break
+        except OSError:
+            continue
+    return out
+
+
+def scan_dashboard_processes(app_dir=None, port=None):
+    """이 앱의 web_dashboard.py 프로세스 [(pid, cmdline)] — 다른 경로/포트의 잔류 프로세스 포함.
+
+    자기 자신·kis_bot.py·타 앱 python.exe 는 제외한다.
+    """
+    me = os.getpid()
+    rows, listen_pids = [], set()
+    if os.name == "nt":
+        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*web_dashboard.py*' } | "
+              "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                                 capture_output=True, text=True, timeout=12,
+                                 encoding="utf-8", errors="replace",
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for line in (out.stdout or "").splitlines():
+                if "|" in line:
+                    pid, cmd = line.split("|", 1)
+                    rows.append((pid.strip(), cmd.strip(), None))
+        except (OSError, subprocess.SubprocessError):
+            pass
+        ps2 = ("Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | "
+               f"Where-Object {{ $_.LocalPort -ge {DASH_PORT_MIN} -and $_.LocalPort -lt {DASH_PORT_MIN + DASH_PORT_TRIES} }} | "
+               "ForEach-Object { $_.OwningProcess }")
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps2],
+                                 capture_output=True, text=True, timeout=12,
+                                 encoding="utf-8", errors="replace",
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for tok in (out.stdout or "").split():
+                if tok.strip().isdigit():
+                    listen_pids.add(int(tok.strip()))
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if not listen_pids:                       # Get-NetTCPConnection 이 없는 예전 윈도우 → netstat 폴백
+            try:
+                out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                                     timeout=10, encoding="utf-8", errors="replace",
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                for line in (out.stdout or "").splitlines():
+                    parts = line.split()
+                    if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[3].upper() == "LISTENING" and parts[4].isdigit():
+                        try:
+                            pt = int(parts[1].rsplit(":", 1)[-1])
+                        except ValueError:
+                            continue
+                        if DASH_PORT_MIN <= pt < DASH_PORT_MIN + DASH_PORT_TRIES:
+                            listen_pids.add(int(parts[4]))
+            except (OSError, subprocess.SubprocessError):
+                pass
+    else:
+        try:
+            pids = [p for p in os.listdir("/proc") if p.isdigit()]
+        except OSError:
+            pids = []
+        for pid in pids:
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    cmd = " ".join(x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x)
+            except OSError:
+                continue
+            if not cmd:
+                continue
+            cwd = None
+            try:
+                cwd = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                pass
+            rows.append((pid, cmd, cwd))
+        listen_pids = _posix_listen_pids(DASH_PORT_MIN, DASH_PORT_MIN + DASH_PORT_TRIES)
+    out = []
+    for pid, cmd, cwd in rows:
+        try:
+            ipid = int(pid)
+        except Exception:
+            continue
+        if ipid == me:
+            continue
+        if not is_app_dashboard_cmdline(cmd, app_dir=app_dir, port=port, cwd=cwd,
+                                        listen_pids=listen_pids, pid=ipid):
+            continue
+        out.append((ipid, cmd))
+    return out
+
+
+def _pid_alive(pid):
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if os.name == "nt":
+        try:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True,
+                                 text=True, timeout=6, encoding="utf-8", errors="replace",
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return str(pid) in (out.stdout or "")
+        except (OSError, subprocess.SubprocessError):
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def stop_stray_dashboards(app_dir, port, rep, exclude_pids=(), respect_bots=True):
+    """#1339·#1340: 다른 경로/포트에서 남아 있는 이 앱의 web_dashboard.py 프로세스를 정리한다.
+
+    봇이 실행 중이면 절대 끄지 않고 안내만 남긴다. 반환: 종료한 PID 목록.
+    """
+    ex = {int(p) for p in (exclude_pids or ()) if str(p).isdigit()}
+    strays = [(pid, cmd) for pid, cmd in scan_dashboard_processes(app_dir, port) if pid not in ex]
+    if not strays:
+        return []
+    if respect_bots:
+        modes = sorted(set(scan_bot_processes_local()))
+        if modes:
+            rep("실행 중인 봇이 있어 남아 있는 옛 대시보드 프로세스는 자동으로 끄지 않았습니다 "
+                f"(PID {', '.join(str(p) for p, _ in strays)} · 실행 중 모드: {', '.join(modes)})")
+            return []
+    killed = []
+    for pid, cmd in strays:
+        rep(f"남아 있는 이 앱의 대시보드 프로세스(PID {pid})를 종료합니다 — {cmd[:140]}")
+        if kill_pid(pid):
+            killed.append(pid)
+    deadline = time.time() + 4.0
+    while time.time() < deadline and any(_pid_alive(pid) for pid in killed):
+        time.sleep(0.2)
+    for pid in [p for p in killed if _pid_alive(p)]:
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                               timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                os.kill(pid, signal.SIGKILL)
+        except Exception:
+            pass
+    return killed
+
+
 def find_pid_on_port(port):
     """포트를 LISTEN 중인 프로세스가 web_dashboard.py 인지 확인하고 PID 를 돌려준다."""
     if os.name == "nt":
@@ -902,6 +1127,13 @@ def run_check(app_dir, port, rep):
         rep(f"GitHub 최신 커밋 확인 실패 — {e} · 기존 코드로 실행합니다")
         return 2
     if remote == marker["sha"] and marker_fresh:
+        keep_pid = None
+        if isinstance(health, dict) and str(health.get("pid") or "").isdigit():
+            keep_pid = int(health.get("pid"))
+        strays = [p for p, _ in scan_dashboard_processes(app_dir, port) if p != keep_pid]
+        if strays:
+            rep(f"남아 있는 옛 대시보드 프로세스(PID {', '.join(map(str, strays))})가 있어 정리 단계로 진행합니다")
+            return 1
         if health and not server_matches(health, local_hash):
             rep(f"코드는 최신({remote[:7]})이지만 실행 중인 서버가 옛 빌드({health_label(health)})입니다 — 재시작이 필요합니다")
             return 1
@@ -1018,10 +1250,15 @@ def run_apply(app_dir, port, rep, keep_bats=False):
         # #898: 구버전/무응답 옛 웹서버가 포트를 점유 중이면 포트 기반 PID 로 찾아 종료(봇 실행 중이면 보존·안내)
         handled, rc = stop_ports_listener(port, rep)
         if handled:
+            if rc == 12:      # 옛 서버를 끄고 새로 시작하는 길 — 다른 포트/경로의 잔류 대시보드도 같이 정리
+                stop_stray_dashboards(app_dir, port, rep)
             return rc
+        stop_stray_dashboards(app_dir, port, rep)     # #1339·#1340: 다른 경로/포트의 잔류 web_dashboard.py 정리
         rep("대시보드 서버가 꺼져 있습니다 — 새 코드로 시작합니다")
         return 10
+    keep_pid = health.get("pid") if isinstance(health, dict) else None
     if server_matches(health, local_hash):
+        stop_stray_dashboards(app_dir, port, rep, exclude_pids=[keep_pid] if str(keep_pid or "").isdigit() else [])
         rep(f"실행 중인 대시보드 서버가 최신 빌드입니다 ({health_label(health)}) — 그대로 엽니다")
         return 11
     modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
@@ -1032,8 +1269,44 @@ def run_apply(app_dir, port, rep, keep_bats=False):
         return 13
     rep(f"실행 중인 옛 대시보드 서버({health_label(health)})가 있고 봇이 없어 — 종료 후 새 코드로 다시 시작합니다")
     if stop_dashboard(port, health, rep):
+        stop_stray_dashboards(app_dir, port, rep, exclude_pids=[keep_pid] if str(keep_pid or "").isdigit() else [])
         return 12
     return 11
+
+
+def run_stop_old(app_dir, port, rep):
+    """#1339·#1340: 업데이트 파일을 덮어쓰기 전에 이 앱의 옛 대시보드(python web_dashboard.py)를 안전하게 종료한다.
+
+    · 봇이 실행 중이면 절대 끄지 않는다(종료코드 13).
+    · 기본 포트 8765 리스너 뿐 아니라 다른 경로/포트에서 남아 있는 이 앱의 web_dashboard.py 도 정리한다.
+    · 타 앱의 무관한 python.exe 는 명령행 web_dashboard.py + 앱 폴더/포트 기준이 아니면 건드리지 않는다.
+    반환: 0 = 정리 완료(또는 없음) / 11 = 종료하지 못함 / 13 = 봇 실행 중 보존.
+    """
+    modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
+    if modes:
+        rep("실행 중인 봇이 있어 옛 대시보드 서버를 자동으로 끄지 않았습니다 "
+            f"(실행 중 모드: {', '.join(modes)}). 봇을 중지한 뒤 다시 실행해 주세요.")
+        return 13
+    health = get_health(port)
+    did = False
+    if health:
+        if not stop_dashboard(port, health, rep):
+            return 11
+        did = True
+    else:
+        handled, rc = stop_ports_listener(port, rep)
+        if handled and rc == 13:
+            return 13
+        if handled and rc == 11:
+            return 11
+        if handled:
+            did = True
+    strays = stop_stray_dashboards(app_dir, port, rep)
+    if strays:
+        did = True
+    rep("업데이트 전 옛 대시보드(python web_dashboard.py) 프로세스를 정리했습니다" if did
+        else "정리할 옛 대시보드 프로세스가 없습니다")
+    return 0
 
 
 def main(argv=None):
@@ -1050,6 +1323,8 @@ def main(argv=None):
     g.add_argument("--apply", action="store_true", help="업데이트 반영·옛 서버 재시작 판단")
     g.add_argument("--backup-only", action="store_true",
                    help="코드 반영 없이 사용자 설정·데이터만 _backup/<시각>-<SHA>/ 로 백업")
+    g.add_argument("--stop-old", action="store_true",
+                   help="#1339·#1340: 업데이트 파일을 덮어쓰기 전에 이 앱의 옛 대시보드(python web_dashboard.py)를 안전하게 종료")
     ap.add_argument("--keep-bats", action="store_true",
                     help="임시 인계 없이 실행 중일 때 .bat 파일은 덮어쓰지 않는다")
     args = ap.parse_args(argv)
@@ -1059,6 +1334,8 @@ def main(argv=None):
     try:
         if args.check:
             return run_check(app_dir, args.port, rep)
+        if args.stop_old:
+            return run_stop_old(app_dir, args.port, rep)
         if args.backup_only:
             try:
                 create_backup(app_dir, rep, from_sha=read_marker(app_dir).get("sha") or "")
