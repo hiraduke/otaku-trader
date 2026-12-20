@@ -5183,6 +5183,43 @@ button:disabled{cursor:not-allowed}
   .modal{padding:12px}
   .mask{padding:10px}
 }
+/* ================= v2.0.5 PR-D2: 터치 친화 UI · 차트 터치 캔버스 ================= */
+#chart,#prevChart{touch-action:none}
+[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);
+  background:#0b0e13;border:1px solid #3a4453;color:#dfe5ee;font-size:11px;font-weight:500;line-height:1.4;
+  padding:4px 7px;border-radius:4px;white-space:nowrap;z-index:60;pointer-events:none}
+[data-tip]:focus-visible::before{content:"";position:absolute;left:50%;top:calc(100% + 2px);transform:translateX(-50%);
+  border:4px solid transparent;border-bottom-color:#3a4453;z-index:61;pointer-events:none}
+.ctrls [data-tip]:focus-visible::after{white-space:normal;min-width:190px;max-width:280px;text-align:center}
+@media (hover:none),(pointer:coarse){
+  /* 터치 환경: hover 전용 툴팁은 눌린 채 남지 않게 숨기고 포커스로만 표시 */
+  [data-tip]:hover::after,[data-tip]:hover::before{display:none}
+  [data-tip]:focus-visible::after{display:block}
+  /* hover 로만 보이던 카드 제어 버튼·삭제 버튼을 터치에서도 항상 노출 */
+  .strat-card .sc-ctl{display:inline-flex}
+  .lrow .lx{display:block;width:22px;height:22px;line-height:18px;font-size:13px}
+  .lrow:hover .lx{display:block}
+  .ind-bar input[type=checkbox]{width:16px;height:16px}
+  .chk input{width:14px;height:14px}
+  .acct-table .c-chk input{width:18px;height:18px}
+  .rule-x{width:24px;height:28px}
+  .rule-move button{width:18px;height:26px;font-size:9px}
+  .sc-top .sc-en{min-height:26px}
+  .strat-vtab{min-height:40px}
+}
+@media (max-width:768px),(hover:none) and (pointer:coarse){
+  /* 좁은 화면·터치: 작은 버튼 최소 32px 터치 영역 · 간격 확보 */
+  .btn.xs{min-height:32px;min-width:32px;padding:5px 8px}
+  .btn.sm{min-height:32px;padding:5px 9px}
+  .tabs button,.subtabs button,.pgsubtabs button,.pagetabs button{min-height:32px;padding:4px 9px}
+  .topbar1 .tabs button{padding:4px 5px}
+  .ch-mode-btn,.prev-inds button,.group-tabs button{min-height:30px;padding:4px 8px}
+  .ind-chip{min-height:26px}
+  input[type=checkbox]{width:15px;height:15px}
+  .ticket-foot .btn{min-height:36px}
+  .ordSubmit,.btn.buy,.btn.sell{min-height:36px}
+  .rail button{min-height:36px}
+}
 </style>
 </head>
 <body>
@@ -8637,6 +8674,117 @@ async function showMarkerDetail(m){
       (orders.length ? "\n· " + orders.map(esc).join("\n· ") : "");
   }catch(e){ const lg=$("mkLogs"); if (lg) lg.textContent = "로그를 불러오지 못했습니다: " + e.message; }
 }
+/* v2.0.5 PR-D2: 차트 캔버스 터치 조작 — 1손가락 좌우 팬(스크롤) · 2손가락 핀치 줌
+   기존 마우스 휠·드래그 동작은 그대로 두고 터치 이벤트만 추가한다. NaN·범위 보정 내장. */
+function bindChartTouch(cv, o){
+  if (!cv || cv.__touchBound) return;
+  cv.__touchBound = true;
+  cv.style.touchAction = "none";
+  let T = null;
+  const fin = v => (typeof v === "number" && isFinite(v));
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const dist2 = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+  const midX = (ts, rect) => ((ts[0].clientX + ts[1].clientX) / 2) - rect.left;
+  const safeState = () => {
+    const st = o.state();
+    if (!st) return null;
+    const total = Math.round(Number(st.total) || 0);
+    if (!fin(total) || total <= 0) return null;
+    const mc = Math.min(o.minCount || 10, total);
+    let count = Math.round(Number(st.count) || total);
+    if (!fin(count)) count = total;
+    count = clamp(count, mc, total);
+    let start = Math.round(Number(st.start) || 0);
+    if (!fin(start)) start = Math.max(0, total - count);
+    start = clamp(start, 0, Math.max(0, total - count));
+    return {total: total, count: count, start: start, mc: mc};
+  };
+  const apply = (start, count) => {
+    const st = safeState(); if (!st) return;
+    const nc = clamp(Math.round(Number(count) || st.total), st.mc, st.total);
+    let ns = Math.round(Number(start) || 0);
+    if (!fin(ns)) ns = Math.max(0, st.total - nc);
+    ns = clamp(ns, 0, Math.max(0, st.total - nc));
+    T.cur = {start: ns, count: nc};
+    o.set(ns, nc);
+  };
+  const anchorAt = (x, rect, st) => {
+    const px = x - rect.left;
+    const rel = clamp((px - o.left(rect)) / Math.max(1, o.plotW(rect)), 0, 1);
+    return {rel: rel, anchor: st.start + rel * st.count};
+  };
+  cv.addEventListener("touchstart", ev => {
+    if (!o.hasData()) return;
+    const ts = ev.touches;
+    if (!ts || !ts.length) return;
+    const st = safeState(); if (!st) return;
+    ev.preventDefault();
+    const rect = cv.getBoundingClientRect();
+    if (ts.length >= 2){
+      const an = anchorAt(midX(ts, rect), rect, st);
+      T = {mode: "pinch", dist: dist2(ts[0], ts[1]), rel: an.rel, anchor: an.anchor,
+           cur: {start: st.start, count: st.count}, moved: true, t0: Date.now()};
+    } else {
+      T = {mode: "pan", x: ts[0].clientX, y: ts[0].clientY,
+           base: st.start, cur: {start: st.start, count: st.count}, moved: false, t0: Date.now()};
+    }
+  }, {passive: false});
+  cv.addEventListener("touchmove", ev => {
+    if (!T || !o.hasData()) return;
+    const ts = ev.touches;
+    if (!ts || !ts.length) return;
+    const st = safeState(); if (!st) return;
+    ev.preventDefault();
+    const rect = cv.getBoundingClientRect();
+    if (ts.length >= 2){
+      const d = dist2(ts[0], ts[1]);
+      let rel, anchor, d0;
+      if (T.mode === "pinch"){
+        rel = T.rel; anchor = T.anchor; d0 = T.dist;
+      } else {
+        const an = anchorAt(midX(ts, rect), rect, st);
+        rel = an.rel; anchor = an.anchor; d0 = d;   // 팬 도중 두 손가락이 새로 닿은 경우
+      }
+      const nc = clamp(Math.round(T.cur.count * (d0 / d)), st.mc, st.total);
+      let ns = Math.round(anchor - rel * nc);
+      if (!fin(ns)) ns = Math.max(0, st.total - nc);
+      ns = clamp(ns, 0, Math.max(0, st.total - nc));
+      T = {mode: "pinch", dist: d, rel: rel, anchor: anchor, cur: {start: ns, count: nc}, moved: true, t0: T.t0};
+      apply(ns, nc);
+      return;
+    }
+    if (T.mode !== "pan"){
+      T = {mode: "pan", x: ts[0].clientX, y: ts[0].clientY, base: T.cur.start,
+           cur: {start: T.cur.start, count: T.cur.count}, moved: true, t0: T.t0};
+      return;
+    }
+    const dx = ts[0].clientX - T.x;
+    const dy = ts[0].clientY - T.y;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) T.moved = true;
+    const slot = Math.max(2, o.plotW(rect) / Math.max(1, T.cur.count));
+    const shift = Math.round(-dx / slot);
+    const maxStart = Math.max(0, st.total - T.cur.count);
+    const ns = clamp(T.base + shift, 0, maxStart);
+    apply(ns, T.cur.count);
+  }, {passive: false});
+  const end = ev => {
+    if (!T) return;
+    const ts = ev.touches;
+    if (ts && ts.length === 1){
+      const st = safeState();
+      T = st ? {mode: "pan", x: ts[0].clientX, y: ts[0].clientY, base: st.start,
+                cur: {start: st.start, count: st.count}, moved: true, t0: T.t0}
+             : null;
+      return;
+    }
+    const wasTap = !T.moved && (Date.now() - T.t0) < 400;
+    const tapX = ev.changedTouches && ev.changedTouches[0] ? ev.changedTouches[0].clientX : null;
+    T = null;
+    if (wasTap && tapX != null && o.onTap){ try { o.onTap(tapX); } catch(e){} }
+  };
+  cv.addEventListener("touchend", end);
+  cv.addEventListener("touchcancel", () => { T = null; });
+}
 (function bindChart(){
   const cv = $("chart"), box = $("chartBox");
   // v2.0.4 (1번): 마우스 휠 = 좌우 날짜 이동 (과거 ↔ 최신). 최신 끝에 닿으면 실시간 추종 복귀.
@@ -8730,6 +8878,31 @@ async function showMarkerDetail(m){
   cv.addEventListener("mouseleave", ()=>{ CH.hover=null; CH.my=null; paintChartInfo(null); drawChart(); });
   let rt=null;
   window.addEventListener("resize", ()=>{ clearTimeout(rt); rt=setTimeout(drawChart, 120); });
+  // v2.0.5 PR-D2: 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌 · 탭 = 타점 상세
+  bindChartTouch(cv, {
+    hasData: () => !!(CH.data && CH.data.bars && CH.data.bars.length),
+    state: () => {
+      const d = CH.data; if (!d || !d.bars) return null;
+      const total = d.bars.length;
+      const v = CH.view || {start: 0, count: total};
+      return {total: total, start: v.start, count: v.count};
+    },
+    left: () => 4,
+    plotW: rect => Math.max(120, rect.width - 82),
+    minCount: 20,
+    set: (start, count) => {
+      const d = CH.data; if (!d || !d.bars) return;
+      const total = d.bars.length;
+      const nc = Math.max(Math.min(20, total), Math.min(total, Math.round(Number(count) || total)));
+      let ns = Math.round(Number(start) || 0);
+      if (!isFinite(ns)) ns = Math.max(0, total - nc);
+      ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
+      CH.view = {start: ns, count: nc, total: total};
+      CH.follow = (ns >= Math.max(0, total - nc));
+      drawChart();
+    },
+    onTap: x => { try { chPickMarker({clientX: x}); } catch(e){} },
+  });
 })();
 
 /* ---------- 관심종목 ---------- */
@@ -9968,6 +10141,42 @@ function drawPrevChart(){
   });
   cv.style.cursor = "crosshair";
   window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(() => { if (page === "strategy") drawPrevChart(); }, 140); });
+  // v2.0.5 PR-D2: 시뮬 차트 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌 · 탭 = 봉 호버
+  bindChartTouch(cv, {
+    hasData: () => !!(RULE.sim && RULE.sim.bars && RULE.sim.bars.length),
+    state: () => {
+      const r = RULE.sim; if (!r || !r.bars) return null;
+      const total = r.bars.length;
+      const v = RULE.view || {start: 0, count: total};
+      return {total: total, start: v.start, count: v.count};
+    },
+    left: () => { const g = RULE._geom; return g ? g.PL : 4; },
+    plotW: rect => { const g = RULE._geom; return (g && g.plotW > 0) ? g.plotW : Math.max(120, rect.width - 86); },
+    minCount: 20,
+    set: (start, count) => {
+      const r = RULE.sim; if (!r || !r.bars) return;
+      const total = r.bars.length;
+      const nc = Math.max(Math.min(20, total), Math.min(total, Math.round(Number(count) || total)));
+      let ns = Math.round(Number(start) || 0);
+      if (!isFinite(ns)) ns = Math.max(0, total - nc);
+      ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
+      const sim = (RULE.view && RULE.view.sim !== undefined) ? RULE.view.sim : undefined;
+      RULE.view = {start: ns, count: nc, total: total};
+      if (sim !== undefined) RULE.view.sim = sim;
+      RULE.follow = (ns >= Math.max(0, total - nc));
+      drawPrevChart();
+    },
+    onTap: x => {
+      const r = RULE.sim, geo = RULE._geom;
+      if (!r || !geo || !r.bars || !r.bars.length) return;
+      const rect = cv.getBoundingClientRect();
+      let i = Math.floor((x - rect.left - geo.PL) / Math.max(1, geo.slot));
+      if (!isFinite(i)) i = 0;
+      i = Math.max(0, Math.min(geo.N - 1, i));
+      RULE.hover = geo.vs + i;
+      drawPrevChart();
+    },
+  });
 })();
 async function populatePrevSymbols(){
   const sel = $("prevCode"); if (!sel) return;

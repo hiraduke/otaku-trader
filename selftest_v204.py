@@ -2122,6 +2122,93 @@ def t_ui():
         finally:
             pg5.close()
 
+        # --- v2.0.5 PR-D2: 터치 UI CSS · 터치 핸들러 등록 · 차트 터치 디스패치(1손가락 팬 + 2손가락 핀치) 오류 0 ---
+        src2 = open(DASH, encoding="utf-8").read()
+        check("v2.0.5 PR-D2 터치 핸들러 등록 — bindChartTouch(touchstart/touchmove/touchend/touchcancel · pinch) · #chart/#prevChart touch-action:none",
+              "function bindChartTouch(" in src2 and 'addEventListener("touchstart"' in src2
+              and 'addEventListener("touchmove"' in src2 and 'addEventListener("touchend"' in src2
+              and 'addEventListener("touchcancel"' in src2 and 'mode: "pinch"' in src2
+              and "#chart,#prevChart{touch-action:none}" in src2
+              and src2.count("bindChartTouch(cv, {") >= 2)
+        check("v2.0.5 PR-D2 터치 UI CSS — .btn.xs 최소 32px 터치 영역 · hover 대체(pointer:coarse) · [data-tip]:focus-visible",
+              "@media (hover:none),(pointer:coarse)" in src2 and ".btn.xs{min-height:32px" in src2
+              and "[data-tip]:focus-visible::after" in src2 and ".strat-card .sc-ctl{display:inline-flex}" in src2
+              and "minmax(min(320px,100%),1fr)" in src2)
+        pg6 = browser.new_page(viewport={"width": 390, "height": 844}, locale="ko-KR", has_touch=True)
+        try:
+            terrs = []
+            pg6.on("pageerror", lambda e: terrs.append(str(e)))
+            pg6.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.2)
+            pg6.evaluate(f"selectSymbol('{CODE}')")
+            pg6.wait_for_function("typeof CH !== 'undefined' && CH.data && CH.data.bars && CH.data.bars.length > 0", timeout=15000)
+            time.sleep(0.5)
+            pg6.evaluate("document.getElementById('chart').scrollIntoView({block:'center'})"); time.sleep(0.2)
+            mt = pg6.evaluate("""(() => {
+                const cv = document.getElementById('chart');
+                const rect = cv.getBoundingClientRect();
+                const mk = (id, x, y) => new Touch({identifier: id, target: cv, clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y});
+                const ev = (type, ts) => cv.dispatchEvent(new TouchEvent(type, {touches: ts, targetTouches: ts, changedTouches: ts, bubbles: true, cancelable: true}));
+                const y = rect.top + rect.height / 2, x0 = rect.left + rect.width * 0.5;
+                const snap = () => ({start: CH.view ? CH.view.start : null, count: CH.view ? CH.view.count : null, total: CH.data.bars.length});
+                CH.view = {start: 50, count: 100, total: CH.data.bars.length}; CH.follow = false; drawChart();
+                const b0 = snap(); let e1 = null, e2 = null;
+                try {
+                  ev('touchstart', [mk(1, x0, y)]);
+                  ev('touchmove', [mk(1, x0 - 60, y)]);
+                  ev('touchend', []);
+                } catch (e) { e1 = String(e); }
+                const b1 = snap();
+                try {
+                  ev('touchstart', [mk(1, x0 - 30, y), mk(2, x0 + 30, y)]);
+                  ev('touchmove', [mk(1, x0 - 60, y), mk(2, x0 + 60, y)]);
+                  ev('touchmove', [mk(1, x0 - 90, y), mk(2, x0 + 90, y)]);
+                  ev('touchend', []);
+                } catch (e) { e2 = String(e); }
+                const b2 = snap();
+                return {e1, e2, b0, b1, b2, bound: !!cv.__touchBound, ta: getComputedStyle(cv).touchAction,
+                        finite: Number.isFinite(b2.start) && Number.isFinite(b2.count) && b2.count >= 20 && b2.start >= 0};
+            })()""")
+            check("v2.0.5 PR-D2 메인 차트 터치 — 1손가락 좌우 팬(start 증가) · 2손가락 핀치 줌(count 감소) · 오류 0 · NaN 0",
+                  mt["e1"] is None and mt["e2"] is None and mt["bound"] and mt["ta"] == "none"
+                  and mt["b1"]["start"] > mt["b0"]["start"] and mt["b1"]["count"] == mt["b0"]["count"]
+                  and mt["b2"]["count"] < mt["b1"]["count"] and mt["finite"], str(mt)[:260])
+            pg6.evaluate("showPage('strategy'); showPageSub('strategy','rule')")
+            pg6.wait_for_function("typeof RULE !== 'undefined' && RULE.sim && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
+            time.sleep(0.5)
+            pt = pg6.evaluate("""(() => {
+                const cv = document.getElementById('prevChart');
+                const rect = cv.getBoundingClientRect();
+                const mk = (id, x, y) => new Touch({identifier: id, target: cv, clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y});
+                const ev = (type, ts) => cv.dispatchEvent(new TouchEvent(type, {touches: ts, targetTouches: ts, changedTouches: ts, bubbles: true, cancelable: true}));
+                const y = rect.top + rect.height / 2, x0 = rect.left + rect.width * 0.5;
+                const total = RULE.sim.bars.length;
+                const snap = () => ({start: RULE.view ? RULE.view.start : null, count: RULE.view ? RULE.view.count : null, total: total});
+                RULE.view = {start: 50, count: Math.min(60, total), total: total, sim: RULE.sim.code}; RULE.follow = false; drawPrevChart();
+                const b0 = snap(); let e1 = null, e2 = null;
+                try {
+                  ev('touchstart', [mk(1, x0, y)]);
+                  ev('touchmove', [mk(1, x0 + 50, y)]);
+                  ev('touchend', []);
+                } catch (e) { e1 = String(e); }
+                const b1 = snap();
+                try {
+                  ev('touchstart', [mk(1, x0 - 30, y), mk(2, x0 + 30, y)]);
+                  ev('touchmove', [mk(1, x0 - 60, y), mk(2, x0 + 60, y)]);
+                  ev('touchmove', [mk(1, x0 - 90, y), mk(2, x0 + 90, y)]);
+                  ev('touchend', []);
+                } catch (e) { e2 = String(e); }
+                const b2 = snap();
+                return {e1, e2, b0, b1, b2, bound: !!cv.__touchBound, ta: getComputedStyle(cv).touchAction,
+                        finite: Number.isFinite(b2.start) && Number.isFinite(b2.count) && b2.count >= 20 && b2.start >= 0};
+            })()""")
+            check("v2.0.5 PR-D2 타점차트 터치 — 1손가락 좌우 팬(start 감소=과거) · 2손가락 핀치 줌(count 감소) · 오류 0 · NaN 0",
+                  pt["e1"] is None and pt["e2"] is None and pt["bound"] and pt["ta"] == "none"
+                  and pt["b1"]["start"] < pt["b0"]["start"] and pt["b1"]["count"] == pt["b0"]["count"]
+                  and pt["b2"]["count"] < pt["b1"]["count"] and pt["finite"], str(pt)[:260])
+            check("v2.0.5 PR-D2 터치 페이지 오류 0건", not terrs, str(terrs[:2])[:160])
+        finally:
+            pg6.close()
+
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try:
