@@ -185,18 +185,20 @@ def launch():
 
 # ---------------------------------------------------------------- 1. 버전
 def t_version():
-    print("\n[1] 버전 2.0.4 일관성")
+    print("\n[1] 버전 2.0.5 일관성")
     sys.path.insert(0, HERE)
     import web_dashboard as wd
     import kis_bot as kb
-    check("web_dashboard.VERSION == 2.0.4", wd.VERSION == "2.0.4", wd.VERSION)
-    check("kis_bot.VERSION == 2.0.4", kb.VERSION == "2.0.4", kb.VERSION)
+    check("web_dashboard.VERSION == 2.0.5", wd.VERSION == "2.0.5", wd.VERSION)
+    check("kis_bot.VERSION == 2.0.5", kb.VERSION == "2.0.5", kb.VERSION)
     st, j, _ = jreq("/api/health")
-    check("/api/health version 2.0.4", st == 200 and j.get("version") == "2.0.4", str(j)[:80])
+    check("/api/health version 2.0.5", st == 200 and j.get("version") == "2.0.5", str(j)[:80])
     st, raw, hdr = req("/")
-    check("HTML 상단 v2.0.4 표기", st == 200 and "v2.0.4" in raw.decode("utf-8", "replace"))
+    html = raw.decode("utf-8", "replace")
+    check("HTML 상단 v2.0.5 표기 · 버전 히스토리 2.0.5 포함", st == 200 and "v2.0.5" in html
+          and 'v:"2.0.5"' in html and "MARKET TERMINAL · v2.0.5" in html)
     readme = open(os.path.join(HERE, "README.md"), encoding="utf-8").read()
-    check("README 제목 2.0.4", "v2.0.4" in readme or "2.0.4" in readme)
+    check("README 제목 2.0.5", "v2.0.5" in readme or "2.0.5" in readme)
     check("DRY-RUN 한글 라벨(가상 연습)", wd.MODE_META["dry"]["label"] == "가상 연습"
           and wd.MODE_META["live"]["label"] == "모의 매매" and wd.MODE_META["real"]["label"] == "실전 매매")
 
@@ -691,8 +693,9 @@ def t_stop_and_live(run_dir):
           (ob1.get("note") or "")[:70])
     src = open(DASH, encoding="utf-8").read()
     check("호가창 2.5초 주기 폴링(프론트)", "> 2500) loadOrderbook()" in src)
-    check("kis_bot 웹소켓 틱 콜백 — ±0.5%·목표 ±1%·5초 경과 시 즉시 깨움",
-          "abs(px / ppx - 1) >= 0.005" in open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read())
+    check("kis_bot 웹소켓 틱 콜백 — ±0.5% 급변 시 깨움(전역 쿨다운 포함)",
+          "abs(px / ppx - 1) >= 0.005" in open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read()
+          and "WS_WAKE_COOLDOWN" in open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read())
 
     # --- Bot._on_ws_tick 단위 검사
     import kis_bot as kb
@@ -706,16 +709,27 @@ def t_stop_and_live(run_dir):
                             intraday_exits=False, quiet=True, no_ws=True)
     bot = kb.Bot(ns)
     bot._tick_wake.clear()
+    bot._ws_last_wake = 0.0
     bot._on_ws_tick({"code": CODE, "price": 10000, "change_pct": 1.0})
     w1 = bot._tick_wake.is_set()
     bot._tick_wake.clear()
     bot._on_ws_tick({"code": CODE, "price": 10000, "change_pct": 1.0})
     w2 = bot._tick_wake.is_set()
+    bot._ws_last_wake = time.time() - kb.WS_WAKE_COOLDOWN - 1      # 쿨다운 경과 시점
     bot._on_ws_tick({"code": CODE, "price": 10060, "change_pct": 1.6})
     w3 = bot._tick_wake.is_set()
-    check("첫 틱 즉시 깨움 · 같은 가격 반복은 대기 · ±0.5% 급변에 깨움", w1 is True and w2 is False and w3 is True,
+    check("첫 틱 즉시 깨움 · 같은 가격 반복은 대기 · 쿨다운 후 ±0.5% 급변에 깨움", w1 is True and w2 is False and w3 is True,
           f"{w1}/{w2}/{w3}")
-    check("웹소켓 틱 카운트·최신가 캐시", bot.ws_state["ticks"] == 3 and bot._ws_price(CODE)["price"] == 10060)
+    # #1499 ①: 전역 쿨다운 — 깼던 직후(10초 안)의 반복 급변 틱은 다시 깨우지 않는다
+    bot._tick_wake.clear()
+    bot._on_ws_tick({"code": CODE, "price": 10120, "change_pct": 2.2})
+    w4 = bot._tick_wake.is_set()
+    bot._ws_last_wake = time.time() - kb.WS_WAKE_COOLDOWN - 1
+    bot._on_ws_tick({"code": CODE, "price": 10190, "change_pct": 2.9})
+    w5 = bot._tick_wake.is_set()
+    check("#1499 ① WS 틱 전역 쿨다운 — 깨움 직후 반복 급변은 대기, 쿨다운 경과 후에만 깨움",
+          w4 is False and w5 is True, f"{w4}/{w5}")
+    check("웹소켓 틱 카운트·최신가 캐시", bot.ws_state["ticks"] == 5 and bot._ws_price(CODE)["price"] == 10190)
     logs = open(bot.log_path, encoding="utf-8").read()
     check("실시간 로그 기록 ([실시간] 체결)", "[실시간]" in logs and CODE in logs)
 
@@ -1098,6 +1112,426 @@ def t_ui():
             pass
 
 
+# ---------------------------------------------------------------- 9. #1499 6건 버그 회귀
+def _v203_mk_bot(tmp, *, live_paper=False, live_real=False, settings=None, strategies=None,
+                 symbols=None, now="2026-12-19 10:00"):
+    import argparse
+    import kis_bot as kb
+    symbols = symbols or [{"code": "059270", "name": "해성", "market": "KOSDAQ", "strategy": "swing"}]
+    wl = {"symbols": symbols, "settings": settings or {}, "strategies": strategies or []}
+    os.makedirs(tmp, exist_ok=True)
+    wp = os.path.join(tmp, "watchlist.json")
+    with open(wp, "w", encoding="utf-8") as f:
+        json.dump(wl, f, ensure_ascii=False)
+    ns = argparse.Namespace(dry_run=not (live_paper or live_real), live_paper=live_paper,
+                            live_real=live_real, confirm_real=live_real, once=False, scan_only=False,
+                            status=False, check=False, watchlist=wp, data_dir=tmp, mock_base=None,
+                            now=now, force=True, refresh_plan=False, budget=None, max_positions=None,
+                            interval=None, rate_limit=0.0, intraday_exits=False, quiet=True, no_ws=True)
+    return kb.Bot(ns)
+
+
+class _FakeApi:
+    def __init__(self, holdings=None, cash=10_000_000, order_resp=None, order_err=None, fills=None):
+        self.holdings = holdings or []
+        self.cash = cash
+        self.order_resp = order_resp or {"ok": True, "http": 200, "msg_cd": "MCA00000",
+                                         "msg1": "정상처리 되었습니다.", "odno": "0000000001",
+                                         "tr_id": "VTTC0802U", "ord_orgno": "00950"}
+        self.order_err = order_err
+        self.fills = fills or []
+        self.orders = []
+        self.fill_calls = []
+
+    def balance(self):
+        return {"holdings": list(self.holdings), "cash": self.cash, "stock_value": 0,
+                "total_value": self.cash, "pnl_amount": 0}
+
+    def order_cash(self, side, code, qty, price, dvsn="00"):
+        self.orders.append({"side": side, "code": code, "qty": qty, "price": price, "dvsn": dvsn})
+        if self.order_err is not None:
+            raise self.order_err
+        return dict(self.order_resp)
+
+    def daily_fills(self, start_date, end_date, code=""):
+        self.fill_calls.append((start_date, end_date, code))
+        return [dict(x) for x in self.fills]
+
+    def minute(self, code):
+        return []
+
+
+def _v203_hist_bars():
+    """2026-11-02 ~ 2026-12-18 평일 35봉 · 완만 상승(주봉 MA 위) 일봉."""
+    import datetime as _dt
+    bars = []
+    d = _dt.date(2026, 11, 2)
+    end = _dt.date(2026, 12, 18)
+    c = 8000.0
+    while d <= end:
+        if d.weekday() < 5:
+            c = round(c * 1.006, 2)
+            bars.append({"date": d.strftime("%Y%m%d"), "o": round(c * 0.997, 2),
+                         "h": round(c * 1.004, 2), "l": round(c * 0.994, 2), "c": c,
+                         "v": 500000 + len(bars) * 1000})
+        d += _dt.timedelta(days=1)
+    return bars
+
+
+def t_1499():
+    print("\n[12] #1499 6건 버그 회귀 — 매도규칙·킬스위치·보유편입·미체결·WS·업데이트")
+    import hashlib as _hl
+    import io
+    import sqlite3
+    import urllib.error
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    import rule_engine as re_
+    import ws_client as wsc
+    import dashboard_updater as up
+
+    tmp = tempfile.mkdtemp(prefix="reg1499_")
+
+    # ---- ② 조건식 봇 연결: mtf(주봉) · 완전한 매도 pos(entry_px/peak/low/entry_idx) ----
+    bars = _v203_hist_bars()
+    buy_rows = [
+        {"on": True, "join": "AND", "key": "change_pct", "params": {"op": ">=", "value": -50.0}},
+        {"on": True, "join": "AND", "key": "ma_above", "params": {"op": ">=", "period": 3}, "tf": "1w"},
+    ]
+    sell_rows = [
+        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}},
+        {"on": True, "join": "OR", "key": "pnl_pct", "params": {"op": "<=", "value": -4.0}},
+        {"on": True, "join": "OR", "key": "high_drop_pct", "params": {"op": "<=", "value": -3.0}},
+    ]
+    strategies = [
+        {"id": "s_buy", "name": "매수전략", "enabled": True, "side": "buy", "group": "swing"},
+        {"id": "s_sell", "name": "매도전략", "enabled": True, "side": "sell", "group": "swing"},
+    ]
+    b1 = _v203_mk_bot(os.path.join(tmp, "b1"), strategies=strategies,
+                      settings={"rule_conditions": {"buy": {"rows": buy_rows}, "sell": {"rows": sell_rows}}})
+    b1._daily_bars_for = lambda code, td: bars
+    sig_buy = b1.eval_strategy_signals({"059270": {"price": bars[-1]["c"]}})
+    check("#1499 ② MTF — 주봉(1w) 지정 조건이 매수 신호에 정상 평가(mtf 전달)",
+          len(sig_buy["buy"]) == 1 and sig_buy["buy"][0]["code"] == "059270", str(sig_buy)[:140])
+    s_t = re_.Series(bars, tf="1d")
+    mtf5 = b1._mtf_context("059270", s_t, bars, b1.td(), need_intraday=True)
+    r5 = re_.eval_rows([{"on": True, "key": "ma_above", "params": {"op": ">=", "period": 5}, "tf": "5m"}],
+                       s_t, len(bars) - 1, mtf=mtf5)
+    check("#1499 ② 분봉 데이터가 없으면 5분봉 조건은 '[5분봉 데이터 없음]' 으로 X(예외 없음)",
+          r5["ok"] is False and "5분봉 데이터 없음" in (r5["items"][0]["text"] or ""),
+          str(r5["items"][0])[:120])
+
+    def set_pos(peak=10000.0, low=10000.0, opened="20261210", avg=10000.0):
+        b1.store.save_position({"code": "059270", "name": "해성", "qty": 10, "avg_price": avg,
+                                "opened_date": opened, "peak_close": peak, "stop_px": round(avg * 0.96),
+                                "ladder_done": "[]", "status": "OPEN", "peak_price": peak,
+                                "low_price": low, "add_count": 0, "origin": "bot",
+                                "updated_at": "2026-12-19T09:00:00"})
+
+    def price_ctx(px):
+        return {"059270": {"price": px, "open": px, "high": px, "low": px, "volume": 100000}}
+
+    def sell_sig(px, rows, peak=10000.0):
+        b1.cfg["rule_conditions"] = {"buy": {"rows": []}, "sell": {"rows": rows}}
+        set_pos(peak=peak)
+        return b1.eval_strategy_signals(price_ctx(px))["sell"]
+
+    row_a = [{"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}}]
+    row_b = [{"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": "<=", "value": -4.0}}]
+    row_c = [{"on": True, "join": "AND", "key": "high_drop_pct", "params": {"op": "<=", "value": -3.0}}]
+    check("#1499 ② 매도규칙 pnl_pct >= 7 — 실제 eval_strategy_signals 에서 발동(미달 시 0)",
+          bool(sell_sig(10750, row_a)) and not sell_sig(10300, row_a), "")
+    check("#1499 ② 매도규칙 pnl_pct <= -4 — 실제 eval_strategy_signals 에서 발동(미달 시 0)",
+          bool(sell_sig(9580, row_b)) and not sell_sig(9700, row_b), "")
+    check("#1499 ② 매도규칙 high_drop_pct <= -3 — 현재가 반영으로 발동(고점 10400 · 현재 10000)",
+          bool(sell_sig(10000, row_c, peak=10400.0)) and not sell_sig(10850, row_c, peak=10400.0), "")
+    b1.cfg["rule_conditions"] = {"buy": {"rows": []}, "sell": {"rows": sell_rows}}
+    set_pos()
+    sig_def = b1.eval_strategy_signals(price_ctx(10750))["sell"]
+    check("#1499 ② 기본 매도 3행 세트(≥+7 / ≤-4 / 고점대비 ≤-3) 가 매도 신호를 만듦",
+          len(sig_def) == 1 and sig_def[0]["code"] == "059270", str(sig_def)[:120])
+    row_hold = [{"on": True, "join": "AND", "key": "hold_bars", "params": {"op": ">=", "value": 5}}]
+    check("#1499 ② 보유 pos entry_idx 채움 — hold_bars 조건 평가 가능", bool(sell_sig(10000, row_hold)), "")
+    pos_chk = b1._signal_pos(b1.store.get_position("059270"),
+                             bars + [{"date": b1.td(), "o": 10000, "h": 10000, "l": 10000, "c": 10000, "v": 1}],
+                             {"price": 10000})
+    check("#1499 ② 매도 pos 필드 — entry_px·avg_price·peak·low·entry_idx 모두 채움",
+          pos_chk.get("entry_px") == 10000.0 and pos_chk.get("avg_price") == 10000.0
+          and pos_chk.get("peak") == 10000.0 and pos_chk.get("low") == 10000.0
+          and 0 < int(pos_chk.get("entry_idx") or 0) < len(bars), str(pos_chk)[:140])
+
+    # ---- ⑤ 추가매수 킬스위치 · 일일 손실 한도 ----
+    b2 = _v203_mk_bot(os.path.join(tmp, "b2"), settings={"add_buy_drop_pct": 2.0, "add_buy_max": 2})
+    b2.store.save_position({"code": "059270", "name": "해성", "qty": 10, "avg_price": 10000.0,
+                            "opened_date": "20261210", "peak_close": 10000.0, "stop_px": 9600.0,
+                            "ladder_done": "[]", "status": "OPEN", "peak_price": 10000.0,
+                            "low_price": 10000.0, "add_count": 0, "origin": "bot",
+                            "updated_at": "2026-12-19T09:00:00"})
+    q2 = {"059270": {"code": "059270", "name": "해성", "price": 9700, "open": 9750, "high": 9800,
+                     "low": 9680, "volume": 100000, "temp_stop_yn": "N", "mang_issu_yn": "N",
+                     "status_code": "00", "market_warn_code": "00", "delisting_yn": "N"}}
+    b2.store.set_meta("kill_switch", "1")
+    n0 = len(b2.store.fills())
+    b2.try_add_buys(q2)
+    log2 = open(b2.log_path, encoding="utf-8").read()
+    check("#1499 ⑤ 추가매수 킬스위치 — kill_switch=1 이면 추가매수 주문 0건 · 사유 로그",
+          len(b2.store.fills()) == n0 and "킬스위치" in log2, f"fills={len(b2.store.fills())}")
+    b2.store.set_meta("kill_switch", "0")
+    b2.try_add_buys(q2)
+    n1 = len(b2.store.fills())
+    check("#1499 ⑤ 대조 — 킬스위치 해제 시 같은 조건에서 추가매수 1건 발생",
+          n1 == n0 + 1, f"fills={n1}")
+    b2.cfg["daily_loss_limit_krw"] = 1000
+    b2.store.add_fill(trade_date=b2.td(), code="000660", name="SK", side="sell", qty=1, price=1000,
+                      amount=1000, fee=0.0, tax=0.0, pnl=-2000.0, reason="손절", odno="T", mode="DRY")
+    n2 = len(b2.store.fills())
+    b2.try_add_buys(q2)
+    check("#1499 ⑤ 일일 손실 한도 도달 시에도 추가매수 중단", len(b2.store.fills()) == n2,
+          f"fills={len(b2.store.fills())} (before={n2})")
+
+    # ---- ③ 기존 보유 자동 편입 — pending 일치(REAL) vs 외부 보유(가짜 fill 금지) ----
+    b3 = _v203_mk_bot(os.path.join(tmp, "b3_real"), live_real=True)
+    td3 = b3.td()
+    b3.api = _FakeApi(holdings=[{"code": "005930", "name": "삼성전자", "qty": 5,
+                                 "avg_price": 70000.0, "price": 71000.0}])
+    b3.store.add_pending(trade_date=td3, code="005930", side="buy", qty=5, expect_price=70000.0,
+                         odno="0000000099", note="지정가 진입")
+    b3.sync_live()
+    fills3 = b3.store.fills(td3)
+    pos3 = b3.store.get_position("005930") or {}
+    check("#1499 ③ pending 매수 일치 보유 편입 — REAL 모드가 mode=REAL 로 기록(LIVE 하드코딩 금지)",
+          len(fills3) == 1 and fills3[0]["mode"] == "REAL" and fills3[0]["side"] == "buy"
+          and pos3.get("origin") == "bot" and pos3.get("opened_date") == td3
+          and not b3.store.pending(), str(fills3)[:140])
+    b3.store.conn.execute("DELETE FROM fills")
+    b3.store.conn.commit()
+    b3.store.save_position({**pos3, "status": "CLOSED", "qty": 0})
+    b3.api = _FakeApi(holdings=[{"code": "000660", "name": "SK하이닉스", "qty": 3,
+                                 "avg_price": 150000.0, "price": 152000.0}])
+    b3.sync_live()
+    p3b = b3.store.get_position("000660") or {}
+    check("#1499 ③ 봇 주문 없는 기존/수동 보유 — origin=external · opened_date 비움 · 가짜 체결 0 · 당일 매수횟수 0",
+          p3b.get("origin") == "external" and p3b.get("opened_date") == ""
+          and not b3.store.fills(td3) and b3.store.bought_today_count(td3, "000660") == 0
+          and p3b.get("status") == "OPEN" and p3b.get("qty") == 3, str(p3b)[:150])
+    b3l = _v203_mk_bot(os.path.join(tmp, "b3_live"), live_paper=True)
+    b3l.api = _FakeApi(holdings=[{"code": "005930", "name": "삼성전자", "qty": 2,
+                                  "avg_price": 70000.0, "price": 70500.0}])
+    b3l.sync_live()
+    check("#1499 ③ LIVE 모드 외부 보유 — '진입(모의주문 체결)' 가짜 fill 없음",
+          not b3l.store.fills(b3l.td())
+          and (b3l.store.get_position("005930") or {}).get("origin") == "external")
+    legacy = os.path.join(tmp, "legacy.db")
+    conl = sqlite3.connect(legacy)
+    conl.executescript("""
+        CREATE TABLE positions (code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL,
+            opened_date TEXT, peak_close REAL, stop_px REAL, ladder_done TEXT, status TEXT, updated_at TEXT);
+        CREATE TABLE pending (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, code TEXT, side TEXT,
+            qty INTEGER, expect_price REAL, odno TEXT, note TEXT);
+    """)
+    conl.commit(); conl.close()
+    st_leg = kb.Store(legacy)
+    pcols = {r[1] for r in st_leg.conn.execute("PRAGMA table_info(positions)")}
+    qcols = {r[1] for r in st_leg.conn.execute("PRAGMA table_info(pending)")}
+    check("#1499 ③④ 예전 DB 마이그레이션 — positions.origin · pending.trade_date 자동 추가",
+          "origin" in pcols and "trade_date" in qcols, f"{sorted(pcols)} / {sorted(qcols)}")
+
+    # ---- ④ 주문 POST 재전송 금지 · 취소 도우미 · pending 중복/만료 ----
+    api = kb.KisApi("k", "s", "50000000-01", base="http://127.0.0.1:1", rate_limit=0.0, mode="paper")
+    calls4 = {"n": 0}
+
+    def _fake_urlopen(req, timeout=None, context=None):
+        calls4["n"] += 1
+        body = json.dumps({"msg_cd": "EGW00201", "msg1": "초당 거래건수를 초과하였습니다"}).encode("utf-8")
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(body))
+
+    real_urlopen, real_sleep = kb.urllib.request.urlopen, kb.time.sleep
+    kb.urllib.request.urlopen = _fake_urlopen
+    kb.time.sleep = lambda s: None
+    try:
+        st_get, _ = api._http("GET", "/test", tr_id=None)
+        n_get = calls4["n"]
+        calls4["n"] = 0
+        st_post, parsed_post = api._http("POST", "/uapi/domestic-stock/v1/trading/order-cash",
+                                         headers={"tr_id": kb.TR_BUY_PAPER}, body={},
+                                         tr_id=kb.TR_BUY_PAPER, order_post=True)
+        n_post = calls4["n"]
+    finally:
+        kb.urllib.request.urlopen, kb.time.sleep = real_urlopen, real_sleep
+    check("#1499 ④ 조회는 EGW00201 재시도(3회) · 주문 POST(order_post=True)는 재전송 0회(1회만)",
+          n_get == 3 and n_post == 1 and st_post == 429
+          and (parsed_post or {}).get("msg_cd") == "EGW00201", f"get={n_get} post={n_post} st={st_post}")
+
+    api_p = kb.KisApi("k", "s", "50000000-01", base="http://127.0.0.1:1", rate_limit=0.0, mode="paper")
+    api_p._token = "T"
+    rec4 = {}
+
+    def _stub_http4(method, path, headers=None, params=None, body=None, tr_id=None, order_post=False):
+        rec4.update({"method": method, "path": path, "body": dict(body or {}), "tr_id": tr_id,
+                     "order_post": order_post})
+        return 200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리", "output": {"ODNO": "0000000100"}}
+
+    api_p._hashkey = lambda body: "HASH123"
+    api_p._http = _stub_http4
+    res_c = api_p.cancel_order("005930", qty=0, odno="0000000001", all_qty=True)
+    api_r = kb.KisApi("k", "s", "50000000-01", base=kb.REAL_BASE, rate_limit=0.0, mode="real")
+    api_r._token = "T"
+    api_r._hashkey = lambda body: "HASH123"
+    api_r._http = _stub_http4
+    res_cr = api_r.cancel_order("005930", qty=0, odno="0000000002", all_qty=True)
+    check("#1499 ④ cancel_order — 모의 VTTC0013U / 실전 TTTC0013U · 취소(02) · order_post 재전송 금지",
+          res_c["ok"] and res_c["tr_id"] == "VTTC0013U" and res_cr["tr_id"] == "TTTC0013U"
+          and rec4["path"].endswith("/trading/order-rvsecncl")
+          and rec4["body"].get("RVSE_CNCL_DVSN_CD") == "02"
+          and rec4["body"].get("ORGN_ODNO") == "0000000002"
+          and rec4["body"].get("QTY_ALL_ORD_YN") == "Y" and rec4["order_post"] is True,
+          str(rec4)[:160])
+
+    b4 = _v203_mk_bot(os.path.join(tmp, "b4"), live_paper=True,
+                      settings={"add_buy_drop_pct": 2.0, "add_buy_max": 2})
+    b4.api = _FakeApi(holdings=[], cash=10_000_000)
+    td4 = b4.td()
+    pos4 = {"code": "059270", "name": "해성", "qty": 10, "avg_price": 10000.0,
+            "opened_date": "20261210", "peak_close": 10000.0, "stop_px": 9600.0,
+            "ladder_done": "[]", "status": "OPEN", "peak_price": 10000.0,
+            "low_price": 10000.0, "add_count": 0, "origin": "bot",
+            "updated_at": "2026-12-19T09:00:00"}
+    b4.store.save_position(dict(pos4))
+    b4.store.add_pending(trade_date=td4, code="059270", side="buy", qty=10, expect_price=9750.0,
+                         odno="0000000001", note="지정가 진입")
+    b4.try_add_buys(q2)
+    check("#1499 ④ 같은 종목 pending 매수주문이 있으면 try_add_buys 중복 주문 0건",
+          len(b4.api.orders) == 0 and len(b4.store.pending()) == 1, f"orders={len(b4.api.orders)}")
+    b4.store.clear_pending()
+    b4.store.add_pending(trade_date="20261218", code="059270", side="buy", qty=10, expect_price=9750.0,
+                         odno="0000000002", note="어제 지정가")
+    b4.try_add_buys(q2)
+    pend4 = b4.store.pending()
+    check("#1499 ④ 전일 pending 만료 정리 후 추가매수 진행 · 오늘 pending 으로 교체",
+          len(b4.api.orders) == 1 and len(pend4) == 1 and pend4[0].get("trade_date") == td4
+          and pend4[0].get("side") == "buy", str(pend4)[:140])
+    b4.store.add_pending(code="000660", side="buy", qty=1, expect_price=100.0, odno="X",
+                         note="옛 행", ts="2026-12-17T10:00:00")
+    removed4 = b4.store.expire_stale_pending(td4)
+    check("#1499 ④ trade_date 없는 옛 pending 도 ts 날짜로 만료 정리",
+          any(r["code"] == "000660" for r in removed4)
+          and not any(x["code"] == "000660" for x in b4.store.pending()), str(removed4)[:120])
+
+    b4b = _v203_mk_bot(os.path.join(tmp, "b4b"), live_paper=True,
+                       settings={"add_buy_drop_pct": 2.0, "add_buy_max": 2})
+    b4b.api = _FakeApi(holdings=[], cash=10_000_000, order_err=kb.KisError("매수주문", 0, "", "타임아웃"))
+    b4b.store.save_position(dict(pos4))
+    b4b.try_add_buys(q2)
+    pend4b = b4b.store.pending()
+    check("#1499 ④ 주문 결과 미확인(네트워크) → pending 잠금 + daily_fills 확인",
+          len(b4b.api.fill_calls) == 1 and len(pend4b) == 1 and pend4b[0].get("odno") == ""
+          and "결과미확인" in (pend4b[0].get("note") or ""), str(pend4b)[:140])
+    b4b.api.order_err = None
+    b4b.try_add_buys(q2)
+    check("#1499 ④ 결과 미확인 잠금(pending) 이 남아 있는 동안 재주문 0건",
+          len(b4b.api.orders) == 1 and len(b4b.store.pending()) == 1, f"orders={len(b4b.api.orders)}")
+
+    # ---- ① WS 틱 전역 쿨다운(이미 [7]에서 단위 확인) · _start_ws 상태 · 비재귀 재연결 ----
+    b5 = _v203_mk_bot(os.path.join(tmp, "b5"), settings={})
+
+    class _FakeFeed:
+        def __init__(self, *a, **kw):
+            self.stopped = False
+
+        def start(self, *a, **kw):
+            return {"connected": False, "last_error": "모의 연결 거부"}
+
+        def stop(self):
+            self.stopped = True
+
+    class _FakeWsMod:
+        MAX_SUBSCRIBE = 40
+        TR_DOMESTIC = "H0STCNT0"
+        RealtimeFeed = _FakeFeed
+
+        @staticmethod
+        def issue_approval_key(*a, **kw):
+            return "APPROVAL"
+
+    real_ws, real_cred = kb.ws_client, kb.credentials
+    kb.ws_client, kb.credentials = _FakeWsMod, (lambda *a, **kw: ("k", "s", "50000000-01"))
+    try:
+        b5.args.no_ws = False
+        b5.args.mock_base = None
+        b5._start_ws()
+    finally:
+        kb.ws_client, kb.credentials = real_ws, real_cred
+    check("#1499 ① _start_ws — feed.start() 가 connected False 면 ws_state['connected']=False 유지(오표시 금지)",
+          b5.ws_state["connected"] is False and "모의 연결 거부" in (b5.ws_state.get("error") or "")
+          and b5.ws_feed is None, str(b5.ws_state)[:140])
+
+    class _ClosedWs:
+        def __init__(self):
+            self.calls = 0
+
+        def recv_text(self, timeout=None):
+            self.calls += 1
+            raise wsc.WsClosed("closed")
+
+        def close(self):
+            pass
+
+    cli = wsc.KisRealtimeClient("APPROVAL", paper=True, max_reconnects=2)
+    reconn = {"n": 0}
+
+    def _fake_connect():
+        reconn["n"] += 1
+        cli._ws = _ClosedWs()
+
+    cli._connect = _fake_connect
+    cli._ws = _ClosedWs()
+    real_sleep2 = wsc.time.sleep
+    wsc.time.sleep = lambda s: None
+    try:
+        cli._recv_loop()
+    finally:
+        wsc.time.sleep = real_sleep2
+    ws_src = open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
+    check("#1499 ① ws_client 재연결 — 재귀 없이 max_reconnects(2) 회 제한 후 종료",
+          reconn["n"] == 2 and cli.status()["connected"] is False
+          and cli.status()["reconnects"] == 2 and "self._recv_loop()" not in ws_src,
+          f"connect={reconn['n']} reconnects={cli.status()['reconnects']}")
+
+    # ---- ⑥ 업데이트 선택적 SHA256 검증 + 신뢰 경계 문서 ----
+    body_t = b"PK" + b"x" * 300
+    good = _hl.sha256(body_t).hexdigest()
+    dg = up.verify_zip_sha256(body_t, expected=good)
+    bad_ok = False
+    try:
+        up.verify_zip_sha256(body_t, expected="0" * 64)
+    except up.UpdateError:
+        bad_ok = True
+    check("#1499 ⑥ verify_zip_sha256 — 일치 통과 · 불일치 차단 · 미지정 통과(기존 업데이트 불변)",
+          dg == good and bad_ok and up.verify_zip_sha256(body_t, expected="") == good)
+    msrc = os.path.join(tmp, "msrc")
+    os.makedirs(os.path.join(msrc, "defaults"), exist_ok=True)
+    open(os.path.join(msrc, "a.py"), "w", encoding="utf-8").write("print('hi')\n")
+    man = {"files": ["a.py", "defaults/dist_manifest.json"],
+           "sha256": {"a.py": _hl.sha256(b"print('hi')\n").hexdigest()}}
+    open(os.path.join(msrc, "defaults", "dist_manifest.json"), "w", encoding="utf-8").write(json.dumps(man))
+    n_ok = up.verify_dist_manifest_hashes(msrc, allowed={"a.py", "defaults/dist_manifest.json"})
+    open(os.path.join(msrc, "a.py"), "w", encoding="utf-8").write("print('tampered')\n")
+    tamper_ok = False
+    try:
+        up.verify_dist_manifest_hashes(msrc, allowed={"a.py", "defaults/dist_manifest.json"})
+    except up.UpdateError:
+        tamper_ok = True
+    open(os.path.join(msrc, "a.py"), "w", encoding="utf-8").write("print('hi')\n")
+    open(os.path.join(msrc, "defaults", "dist_manifest.json"), "w", encoding="utf-8").write(
+        json.dumps({"files": ["a.py"]}))
+    n_none = up.verify_dist_manifest_hashes(msrc, allowed={"a.py"})
+    check("#1499 ⑥ dist_manifest 선택 sha256 — 일치 통과·변조 차단·항목 없으면 0(기존 동작 유지)",
+          n_ok == 1 and tamper_ok and n_none == 0, f"{n_ok}/{tamper_ok}/{n_none}")
+    up_src = open(os.path.join(HERE, "dashboard_updater.py"), encoding="utf-8").read()
+    check("#1499 ⑥ 업데이트 신뢰 경계 주석 — GitHub HTTPS 의존·서명 연결 자리 문서화",
+          "업데이트 신뢰 경계" in up_src and "OTAKU_UPDATE_ZIP_SHA256" in up_src)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -1118,6 +1552,7 @@ def main():
         t_tier_api()
         t_nxt()
         t_stop_and_live(run_dir)
+        t_1499()
         t_nightly()
         t_bat()
         t_ui()

@@ -575,41 +575,48 @@ class KisRealtimeClient:
         return self.status()
 
     def _recv_loop(self):
+        """수신 루프 (#1499 ①): 끊기면 같은 루프 안에서 max_reconnects 횟수까지만 다시 연결한다.
+
+        예전에는 _reconnect 가 _recv_loop 를 재귀 호출해 끊길 때마다 재연결 예산이 새로 생겨
+        max_reconnects 제한이 무력했다. 재연결 횟수는 이 클라이언트 전체에서 누적 제한한다.
+        """
+        attempts = 0
         while not self._stop:
             try:
+                if self._ws is None:
+                    raise WsError("웹소켓 연결 없음")
                 raw = self._ws.recv_text(timeout=1.0)
                 if raw is not None:
                     self._handle(raw)
+                continue
             except WsTimeout:
                 continue
             except WsClosed as e:
                 with self._lock:
                     self._stats["connected"] = False
                     self._stats["last_error"] = str(e)
-                break
             except Exception as e:
                 with self._lock:
                     self._stats["connected"] = False
                     self._stats["last_error"] = f"{type(e).__name__}: {e}"
-                break
-        # ---- 재연결 (제한 횟수) — 실패하면 멈추고 REST 폴링 폴백
-        if not self._stop:
-            self._reconnect()
-
-    def _reconnect(self):
-        for attempt in range(1, self.max_reconnects + 1):
             if self._stop:
-                return
-            time.sleep(min(10, 2 * attempt))
-            try:
-                self._connect()
-                with self._lock:
-                    self._stats["reconnects"] += 1
-                self._recv_loop()
-                return
-            except Exception as e:
-                with self._lock:
-                    self._stats["last_error"] = f"재연결 실패({attempt}): {str(e)[:80]}"
+                break
+            # ---- 재연결 (제한 횟수, 재귀 없이 이 루프에서 계속) — 실패하면 멈추고 REST 폴링 폴백
+            reconnected = False
+            while attempts < self.max_reconnects and not self._stop:
+                attempts += 1
+                time.sleep(min(10, 2 * attempts))
+                try:
+                    self._connect()
+                    with self._lock:
+                        self._stats["reconnects"] += 1
+                    reconnected = True
+                    break
+                except Exception as e:
+                    with self._lock:
+                        self._stats["last_error"] = f"재연결 실패({attempts}): {str(e)[:80]}"
+            if not reconnected:
+                break
         with self._lock:
             self._stats["connected"] = False
 

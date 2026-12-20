@@ -62,6 +62,22 @@ DIST_MANIFEST_REL = "defaults/dist_manifest.json"
 WATCHLIST_TEMPLATE_REL = "defaults/watchlist.example.json"
 BACKUP_DIR_NAMES = ("_dashboard", "logs", "user_data", "data")
 
+# ---- 업데이트 신뢰 경계 (보안 메모 · #1499 ⑥) -------------------------------
+# 지금 자동 업데이트의 신뢰는 ① GitHub HTTPS(api.github.com / github.com)와
+# ② `hiraduke/otaku-trader` 저장소 권한(계정·2FA)에만 의존한다. 검증 항목은
+# HTTP 200 · 응답 커밋 SHA(40자 hex) · ZIP 매직 `PK` · ZIP 경로 안전성 ·
+# ZIP 안 `defaults/dist_manifest.json` 의 파일 허용목록뿐이며, 암호학적 서명이나
+# 체크섬 고정은 아직 없다. 따라서 GitHub 계정/저장소가 침해되면 악성 코드가 그대로
+# 반영될 수 있다. 기존 자동 업데이트를 깨지 않도록 아래 보강은 모두 ‘선택’ 이다:
+#   1) ZIP SHA256 고정 — 환경변수 OTAKU_UPDATE_ZIP_SHA256(또는 verify_zip_sha256 의
+#      expected 인자)이 있으면 내려받은 ZIP 바이트 해시와 대조해 다르면 반영하지 않는다.
+#   2) 파일별 SHA256 — dist_manifest.json 에 "sha256": {경로: 64자 hex} 를 넣으면
+#      반영 직전 추출 파일마다 해시를 대조하고 하나라도 다르면 반영하지 않는다
+#      (verify_dist_manifest_hashes). 항목이 없으면 0을 돌려주고 기존처럼 동작한다.
+#   3) 서명된 릴리즈 — dist_manifest.json 에 "signature"(base64)·"key_id" 를 넣고,
+#      공개키(예: OTAKU_UPDATE_PUBKEY)로 manifest 서명을 먼저 검증한 뒤 2)의 파일
+#      해시를 적용하는 자리다. 공개키·서명이 없으면 지금과 같은 HTTPS 신뢰 경계로 동작한다.
+
 # 내려받은 ZIP 에서 절대 덮어쓰지 않는 것들 (설정·DB·키·로그·로컬 상태·개발/테스트 폴더)
 EXCLUDE_DIRS = {".git", "data", "_dashboard", "logs", "backups", "_backup", "user_data",
                 "__pycache__", ".venv", "venv"}
@@ -277,7 +293,54 @@ def download_zip(zip_url=None, timeout=30):
         raise UpdateError(f"코드 ZIP 다운로드 실패 ({type(e).__name__}: {e})") from e
     if st != 200 or len(body) < 200 or not body.startswith(b"PK"):
         raise UpdateError("내려받은 파일이 올바른 ZIP 이 아닙니다")
+    verify_zip_sha256(body)              # OTAKU_UPDATE_ZIP_SHA256 이 있으면 고정 해시와 대조 (#1499 ⑥)
     return body
+
+
+def verify_zip_sha256(body, expected=None):
+    """내려받은 ZIP 바이트의 SHA256 을 대조한다 (#1499 ⑥).
+
+    expected(또는 환경변수 OTAKU_UPDATE_ZIP_SHA256)가 비어 있으면 통과시키고 실제 해시만 돌려준다.
+    고정값이 있는데 다르면 UpdateError — 호출자는 반영하지 않고 기존 코드로 실행한다.
+    """
+    digest = hashlib.sha256(body or b"").hexdigest()
+    exp = str(expected if expected is not None
+              else (os.environ.get("OTAKU_UPDATE_ZIP_SHA256") or "")).strip().lower()
+    if exp and digest != exp:
+        raise UpdateError(f"내려받은 ZIP SHA256 불일치 (받음 {digest[:16]}… / 기대 {exp[:16]}…)")
+    return digest
+
+
+def verify_dist_manifest_hashes(src_root, allowed=None):
+    """dist_manifest.json 의 선택 항목 "sha256": {경로: 64자 hex} 로 추출 파일 해시를 대조한다 (#1499 ⑥).
+
+    항목이 없으면 0을 돌려주고 아무것도 하지 않는다(기존 자동 업데이트 그대로 동작).
+    하나라도 빠지거나 다르면 UpdateError — 반영 전에 중단한다.
+    """
+    p = os.path.join(src_root, *DIST_MANIFEST_REL.split("/"))
+    if not os.path.isfile(p):
+        return 0
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    hashes = d.get("sha256") if isinstance(d, dict) else None
+    if not isinstance(hashes, dict) or not hashes:
+        return 0
+    checked = 0
+    for rel, exp in hashes.items():
+        rel_n = _norm_rel(rel)
+        exp_n = str(exp or "").strip().lower()
+        if not rel_n or not re.fullmatch(r"[0-9a-f]{64}", exp_n):
+            raise UpdateError(f"배포 매니페스트 해시 형식 오류: {rel_n or '?'}")
+        if allowed is not None and rel_n not in allowed and rel_n != DIST_MANIFEST_REL:
+            raise UpdateError(f"배포 매니페스트 해시 목록에 허용되지 않은 경로: {rel_n}")
+        actual = sha256_file(os.path.join(src_root, *rel_n.split("/")))
+        if not actual or actual.lower() != exp_n:
+            raise UpdateError(f"파일 SHA256 불일치: {rel_n}")
+        checked += 1
+    return checked
 
 
 def extract_zip(body, dest_dir):
@@ -1198,6 +1261,13 @@ def update_files(app_dir, remote, rep, keep_bats):
         allowed = load_dist_manifest(src_root)
         if allowed is not None:
             rep(f"배포 매니페스트 기준 코드 파일만 반영합니다 — 목록 {len(allowed)}개 · 그 외 로컬 파일은 절대 건드리지 않음")
+        try:
+            hash_checked = verify_dist_manifest_hashes(src_root, allowed)
+            if hash_checked:
+                rep(f"배포 매니페스트 파일 해시(SHA256) {hash_checked}개 검증 통과")
+        except UpdateError as e:
+            rep(f"배포 파일 해시 검증 실패 — {e} · 기존 코드로 실행합니다")
+            return "failed"
         planned = planned_changes(src_root, app_dir, keep_bats=keep_bats, allowed=allowed)
         extra = [r for r in planned if os.path.isfile(os.path.join(app_dir, *r.split("/")))]
         try:
