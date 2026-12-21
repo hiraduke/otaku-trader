@@ -1440,6 +1440,220 @@ def unit_bugfix_6():
     check("⑥ ZIP 추출 후 manifest SHA-256 검증 ok", st_z == "ok", det_z)
 
 
+def unit_exit_2353():
+    print("\n[7] #2353·#2358·#2362·#2363 종료·상태 회귀 — 스캔 자기오인 · shutdown · UI 문구 · JS 문법")
+    import re as _re
+    import tempfile as _tempfile
+    import dashboard_updater as up
+    check("#2362 스캔 명령행 자기오인 차단 (web_dashboard)",
+          wd._scan_cmd_noise("powershell -NoProfile -Command Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' }")
+          and not wd._scan_cmd_noise("C:\\Python\\pythonw.exe kis_bot.py --dry-run --watchlist w.json"))
+    check("#2362 스캔 명령행 자기오인 차단 (dashboard_updater)",
+          up._scan_cmd_noise("powershell -Command Get-CimInstance Win32_Process -like '*kis_bot.py*'")
+          and not up._scan_cmd_noise("python.exe kis_bot.py --live-paper"))
+    check("#2362·#2363 표시 이름 필터 — PowerShell/pwsh 프로세스는 스캔 대상에서 제외",
+          "powershell|pwsh|cmd|wmic" in open(DASH, encoding="utf-8").read()
+          and "powershell|pwsh" in open(os.path.join(HERE, "dashboard_updater.py"), encoding="utf-8").read())
+
+    class _H:
+        def __init__(self): self.c = []
+        def shutdown(self): self.c.append("shutdown")
+        def server_close(self): self.c.append("close")
+
+    class _R:
+        def __init__(self): self.calls = []
+        def stop(self, **kw): self.calls.append(kw); return {"stopped": [123], "modes": ["dry"], "aux_stopped": []}
+
+    class _T:
+        def __init__(self): self.stopd = False
+        def stop(self): self.stopd = True; return {"ok": True}
+
+    h, r, t = _H(), _R(), _T()
+    wd.shutdown_dashboard({"runner": r, "tunnel": t}, h, stop_bots=True, force_exit=False)
+    check("#2353·#2366 shutdown_dashboard(stop_bots=True) — 하위 봇·터널 정지 후 HTTP 서버 종료",
+          r.calls == [{"remember": False}] and t.stopd and h.c == ["shutdown", "close"],
+          f"{r.calls} {t.stopd} {h.c}")
+    h2, r2, t2 = _H(), _R(), _T()
+    wd.shutdown_dashboard({"runner": r2, "tunnel": t2}, h2, stop_bots=False, force_exit=False)
+    check("#2166-1 shutdown_dashboard(stop_bots=False) — 봇 유지 · 서버만 종료(업데이트 보존)",
+          r2.calls == [] and h2.c == ["shutdown", "close"])
+
+    src = open(DASH, encoding="utf-8").read()
+    check("#2358·#2366 [중지]·[서버 종료] 한 줄 종료 상태 문구 · stop_bots:true 전달",
+          "종료 중 → 모의·실전·가상 연습 모두 종료됨" in src
+          and "모의·실전·가상 연습 모두 종료됨" in src
+          and "stop_bots:true" in src)
+    check("#2353 /api/shutdown 기본 stop_bots=True · 업데이터 유예 종료는 stop_bots False 전송",
+          'payload.get("stop_bots", True) is not False' in src
+          and 'json.dumps({"stop_bots": False})' in open(os.path.join(HERE, "dashboard_updater.py"), encoding="utf-8").read())
+    check("#2353·#2362 runtime stale pid 정리(_reconcile_stale_runtime) · 프로세스 트리 종료(_kill_process_tree)",
+          "def _reconcile_stale_runtime" in src and "self._reconcile_stale_runtime()" in src
+          and "def _kill_process_tree" in src and "def scan_aux_processes" in src)
+    up_src = open(os.path.join(HERE, "dashboard_updater.py"), encoding="utf-8").read()
+    check("#2353 업데이터 — 가상 연습·연습용 모의서버만 정리(모의·실전 보존) · kill_pid 종료 확인",
+          "def stop_practice_processes" in up_src and 'if mode != "dry":' in up_src
+          and "def kill_pid" in up_src and "_pid_alive(pid)" in up_src)
+
+    # #2363: 대시보드가 서빙하는 <script> 전체를 JS 파서로 검증 (node 있으면 문법 검사, 없으면 Playwright 테스트가 대체)
+    scripts = _re.findall(r"<script>(.*?)</script>", wd.HTML, _re.S)
+    node = shutil.which("node")
+    if node and scripts:
+        td = _tempfile.mkdtemp(prefix="jscheck_")
+        try:
+            p = os.path.join(td, "page.js")
+            open(p, "w", encoding="utf-8").write("\n;\n".join(scripts))
+            rr = subprocess.run([node, "--check", p], capture_output=True, text=True, timeout=30)
+            check("#2363 대시보드 JS 전체 문법 검사(node --check) — 문법 오류 없음",
+                  rr.returncode == 0, (rr.stderr or "")[:160])
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+    else:
+        check("#2363 JS 문법 검사 node 없음 — Playwright UI 테스트(selftest_v202) 페이지 오류 0으로 대체 확인", bool(scripts))
+
+    # ---- #2370·#2378-1 웹소켓 1세션 공유 점유 + 수신 스레드 생존 ----
+    import ws_client as wsc
+    _key = "TEST_APP_KEY_2370"
+    ok1, _info1, tok1 = wsc.claim_ws_session(_key, role="dashboard")
+    ok2, _info2, tok2 = wsc.claim_ws_session(_key, role="dashboard")
+    check("#2370 같은 앱키 웹소켓 세션 점유 — 같은 프로세스 재진입 허용 · 토큰 발급",
+          ok1 and ok2 and bool(tok1) and bool(tok2))
+    wsc.release_ws_session(_key, tok1)
+    wsc.release_ws_session(_key, tok2)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+    try:
+        pth = wsc._ws_session_path(_key)
+        json.dump({"pid": other.pid, "role": "dashboard", "ts": time.time(), "token": "other"},
+                  open(pth, "w", encoding="utf-8"))
+        refused, info, _tok = wsc.claim_ws_session(_key, role="dashboard")
+        okb, _ib, tokb = wsc.claim_ws_session(_key, role="bot", steal_from=("dashboard",))
+        cur = wsc.read_ws_session(_key)
+        check("#2370·#2378-1 다른 프로세스(dashboard) 점유 중 — dashboard 는 거절(중복 WS 10053 방지) · bot 은 양보받아 점유",
+              (not refused) and okb and cur and cur.get("token") == tokb and cur.get("role") == "bot",
+              f"refused={refused} okb={okb} cur={cur and cur.get('role')}")
+        wsc.release_ws_session(_key, tokb)
+    finally:
+        if other.poll() is None:
+            other.kill()
+    class _BadWS:
+        def recv_text(self, timeout=1.0):
+            raise OSError(10053, "WinError 10053 소프트웨어에 의해 접속이 중단되었습니다")
+        def close(self):
+            pass
+    cl = wsc.KisRealtimeClient("DUMMY", max_reconnects=0)
+    cl._codes = ["005930"]
+    cl._ws = _BadWS()
+    th = threading.Thread(target=cl._recv_loop, daemon=True)
+    th.start()
+    time.sleep(0.8)
+    alive_after = th.is_alive()
+    st_err = cl.status().get("last_error", "")
+    cl._stop = True
+    th.join(timeout=3.0)
+    check("#2370·#2378-1 WinError 10053 예외에도 WS 수신 스레드가 죽지 않고 REST 폴백 대기 루프 유지",
+          alive_after and (not cl.status().get("connected")) and ("10053" in st_err or "OSError" in st_err),
+          f"alive={alive_after} err={st_err[:60]}")
+
+    # ---- #2373·#2374 · #2376-1·#2377 · #2378-2·#2378-3 · #2379 정적/단위 회귀 ----
+    check("#2376-1·#2377 로그 시간 — 오늘 HH:MM:SS · 지난 날짜 MM-DD HH:MM:SS 분기(tlTimeLabel)",
+          "if (d === today) return tm" in src and 'return d.slice(5) + " " + tm' in src)
+    check("#2378-2 매도 규칙 전략 supported True — '전략 사용' 체크 시 '준비 중' 배지 잔류 수정",
+          wd.default_sell_strategy("swing").get("supported") is True
+          and wd.normalize_strategy({"id": "swing_sell", "side": "sell", "group": "swing", "supported": False}).get("supported") is True)
+    check("#2378-3 데이터 수집 캐시 1m/5m 사이 '/' 구분자 표기",
+          "1m/5m ${n(c.minute_rows || 0)} / ${n(c.daily_5m_rows || 0)}" in src)
+    check("#2379 차트 3곳 봉 간격 비율 0.82 — 메인·거래대금 공통 bw · 타점차트 bw · prevMinBars /13",
+          "const bw = Math.max(2.6, Math.min(20, slot * 0.82));" in src
+          and "const bw = Math.max(1.5, Math.min(11, slot * 0.82));" in src
+          and "prevMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 13) || 20); }" in src)
+    check("#2373·#2374 관심종목 부분 갱신(leftStructSig) · 호스트 이벤트 위임 · 선택 유지",
+          "function leftStructSig" in src and "host.dataset.delegated" in src and "host.dataset.sig === sig" in src
+          and 'el.classList.toggle("sel", CH.symbol === r.code)' in src)
+
+    # ---- #2382·#2384·#2386 실시간 체결창(tape) ----
+    cfg_t = {"market": None}
+    t1 = wd.record_tape_tick(cfg_t, {"code": "005930", "time": "110001", "price": 70000, "volume": 10,
+                                    "ask": 70000, "bid": 69900, "acc_volume": 1000, "acc_value": 70000000,
+                                    "change_pct": 1.2})
+    t2 = wd.record_tape_tick(cfg_t, {"code": "005930", "time": "110002", "price": 69900, "volume": 30,
+                                    "ask": 70000, "bid": 69900, "acc_volume": 1030, "acc_value": 72000000,
+                                    "change_pct": 1.2})
+    tp = wd.build_tape(cfg_t, "005930", 0)
+    tp2 = wd.build_tape(cfg_t, "005930", t1["seq"])
+    check("#2382·#2384·#2386 실시간 체결창 — 최신 체결 맨 위 · 매수(빨강)/매도(파랑) 구분 · 누적거래량·체결강도 요약",
+          t1["side"] == "buy" and t2["side"] == "sell"
+          and [x["seq"] for x in tp["ticks"]] == [t2["seq"], t1["seq"]]
+          and len(tp2["ticks"]) == 1 and tp2["summary"]["acc_volume"] == 1030
+          and tp2["summary"]["strength"] == 33.3, str(tp2["summary"])[:100])
+
+    # ---- #2387·#2388 내 주문(수동·봇) 진행 상태 — odno 병합 · 접수/부분체결/전량체결/거부/취소 · 수동/봇 태그 ----
+    import tempfile as _tf
+    _mdir = _tf.mkdtemp(prefix="myord2353_")
+    _mdb = wd.db_path_for(_mdir, "live")
+    _con = sqlite3.connect(_mdb)
+    _con.executescript(wd.SCHEMA_SQL)
+    _td = time.strftime("%Y%m%d")
+    _con.executemany(
+        "INSERT INTO orders(ts,trade_date,code,name,side,qty,price,ord_dvsn,tr_id,odno,status,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [("2026-12-21T11:00:01", _td, "005930", "삼성전자", "buy", 100, 70000, "00", "TTTC0802U", "OD1", "SENT", "수동 매수(대시보드)"),
+         ("2026-12-21T11:00:05", _td, "005930", "삼성전자", "buy", 100, 70000, "00", "TTTC0802U", "OD1", "SENT", "수동 매수(대시보드)"),
+         ("2026-12-21T11:01:00", _td, "000660", "SK하이닉스", "buy", 10, 200000, "00", "TTTC0802U", "OD2", "SENT", "수동 매수(대시보드)"),
+         ("2026-12-21T11:02:00", _td, "035420", "NAVER", "buy", 5, 200000, "00", "TTTC0802U", "OD3", "SENT", "수동 매수(대시보드)"),
+         ("2026-12-21T11:03:00", _td, "035720", "카카오", "sell", 7, 50000, "00", "TTTC0802U", "OD4", "SENT", "진입 전략 매도"),
+         ("2026-12-21T11:04:00", _td, "005380", "현대차", "buy", 3, 250000, "00", "TTTC0802U", "OD5", "SENT", "수동 매수(대시보드)"),
+         ])
+    _con.executemany(
+        "INSERT INTO fills(ts,trade_date,code,name,side,qty,price,amount,fee,tax,pnl,reason,odno,mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [("2026-12-21T11:00:30", _td, "005930", "삼성전자", "buy", 40, 70000, 2800000, 0, 0, 0, "수동", "OD1", "LIVE"),
+         ("2026-12-21T11:01:30", _td, "000660", "SK하이닉스", "buy", 10, 200000, 2000000, 0, 0, 0, "수동", "OD2", "LIVE"),
+         ])
+    _con.execute("UPDATE orders SET status='거부', note='수동 매수 · 주문 거부' WHERE odno='OD3'")
+    _con.execute("UPDATE orders SET status='취소', note='수동 매수 · 취소' WHERE odno='OD4'")
+    _con.execute("UPDATE orders SET status='SENT', note='진입 전략 매수' WHERE odno='OD5'")
+    _con.commit(); _con.close()
+    mo = wd.build_my_orders({"data_dir": _mdir}, "live")
+    by = {o["odno_key"]: o for o in mo["orders"]}
+    check("#2387·#2388 내 주문 진행 상태 — 주문번호 병합 · 접수/부분체결/전량체결/거부/취소 · 누적수량/잔량 · 수동/봇 태그",
+          len([o for o in mo["orders"] if o["odno_key"] == "OD1"]) == 1
+          and by["OD1"]["status"] == "부분체결" and by["OD1"]["filled"] == 40 and by["OD1"]["remaining"] == 60
+          and by["OD1"]["source"] == "manual"
+          and by["OD2"]["status"] == "전량체결" and by["OD2"]["filled"] == 10 and by["OD2"]["remaining"] == 0
+          and by["OD3"]["status"] == "거부" and by["OD4"]["status"] == "취소"
+          and by["OD5"]["status"] == "접수" and by["OD5"]["source"] == "bot",
+          str({k: (v["status"], v["filled"], v["remaining"], v["source"]) for k, v in by.items()}))
+    shutil.rmtree(_mdir, ignore_errors=True)
+
+    # ---- #2389·#2390·#2391·#2392 오늘 장중 일봉(진행 중 봉) — KRX 정규장 기준, NXT 미혼입 ----
+    class _Mkt:
+        mock_base = None
+        def __init__(self, q): self.q = q
+        def cached_quote(self, code, max_age=120.0, kind="paper"): return dict(self.q) if self.q else None
+        def price(self, code, max_age=15, kind="paper"): return dict(self.q)
+    _td2 = time.strftime("%Y%m%d")
+    cfg_d = {"market": _Mkt(None)}
+    check("#2389·#2390 오늘 데이터가 없으면 과거 일봉만 유지(과거 일봉을 오늘 봉으로 만들지 않음)",
+          wd._today_live_daily_bar(cfg_d, "005930") is None)
+    cfg_d2 = {"market": _Mkt({"open": 70000, "high": 71000, "low": 69500, "price": 70500, "volume": 123456,
+                               "ws": True, "change_pct": 1.5})}
+    tb = wd._today_live_daily_bar(cfg_d2, "005930")
+    check("#2389·#2390 장중 WS 현재가가 있으면 오늘 일봉 생성 — 시·고·저·종·거래량 · KRX 정규장 기준",
+          tb and tb["d"] == _td2 and tb["o"] == 70000 and tb["h"] == 71000 and tb["l"] == 69500
+          and tb["c"] == 70500 and tb["v"] == 123456 and tb.get("live") and tb.get("src") == "kis_ws_quote",
+          str(tb))
+    # NXT/애프터 분봉(bars_nxt_minute)은 쓰지 않고 09:00~15:30 정규장 1분봉만 반영되는지
+    cfg_d3 = {"market": _Mkt(None), "_ws_minutes": {"005930": {"ts": _td2 + "1520", "o": 70000, "h": 70100,
+                                                                   "l": 69900, "c": 70050, "v": 500}}}
+    tb3 = wd._today_live_daily_bar(cfg_d3, "005930")
+    cfg_d4 = {"market": _Mkt(None), "_ws_minutes": {"005930": {"ts": _td2 + "1620", "o": 70000, "h": 70100,
+                                                                   "l": 69900, "c": 70050, "v": 500}}}
+    tb4 = wd._today_live_daily_bar(cfg_d4, "005930")
+    check("#2391·#2392 오늘 봉 기준 일관성 — 정규장(15:30) 분봉만 사용 · NXT 애프터 시간대(16:20) 분봉은 제외",
+          tb3 is not None and tb3["src"] == "krx_minute" and tb3["o"] == 70000 and tb3["c"] == 70050
+          and tb4 is None, str((tb3, tb4))[:120])
+    check("#2391·#2392 일봉 출처 표시 — 차트 응답에 KRX 정규장 기준·오늘 봉 출처 명시",
+          '"market_basis": "KRX 정규장 일봉"' in src and '"live_today_src"' in src)
+
+
+
 def main():
     print(f"작업 폴더: {WORK}")
     os.makedirs(WORK, exist_ok=True)
@@ -1447,6 +1661,7 @@ def main():
     unit_ws()
     unit_collector()
     unit_bugfix_6()
+    unit_exit_2353()
 
     run = os.path.join(WORK, "run")
     shutil.rmtree(run, ignore_errors=True)

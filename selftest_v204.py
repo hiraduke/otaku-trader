@@ -1877,6 +1877,9 @@ def t_ui():
               and 0 <= pv4["start"] <= pv4["total"] - pv4["count"]
               and pv4["bw"] <= 11.01 and pv4["slot"] <= pv4["bw"] / 0.6,
               f"count={pv4['count']} minCount={pv4['minCount']} start={pv4['start']} slot={pv4['slot']:.2f} bw={pv4['bw']:.2f} · {str(pv4)[:100]}")
+        _pr_ratio = (pv4["bw"] / pv4["slot"]) if pv4.get("slot") else 0
+        check("#2379 타점차트 최대 확대 — 봉 몸통/칸 비율 0.80~0.85 (거래대금 패널 동일 비율)",
+              0.80 <= _pr_ratio <= 0.85, f"bw/slot={_pr_ratio:.3f} slot={pv4.get('slot'):.2f} bw={pv4.get('bw'):.2f}")
         # 캔버스 밖에서 놓기 → 드래그 해제, 차트 유지
         pg.mouse.move(cx, cy); pg.mouse.down()
         pg.mouse.move(cx, pv0["rect"]["y"] + pv0["rect"]["h"] + 150, steps=8)
@@ -2888,6 +2891,7 @@ class _UpdFakeHTTP:
     def __init__(self, routes):
         self.routes = routes
         self.calls = []
+        self.bodies = []
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -2921,7 +2925,7 @@ class _UpdFakeHTTP:
             def do_POST(self):
                 outer.calls.append(("POST", self.path))
                 ln = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(ln)
+                outer.bodies.append(self.rfile.read(ln))
                 path = self.path.split("?")[0]
                 if path in outer.routes:
                     r = outer.routes[path]
@@ -4482,6 +4486,165 @@ def t_kis_throttle_ws():
         srv.shutdown(); srv.server_close()
 
 
+def t_exit_2353(run_dir):
+    print("\n[14] #2353·#2358·#2362·#2363 종료 버그 회귀 — 가상 연습·mock_server·서버 종료·상태 판정")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import dashboard_updater as up
+    tmp = os.path.join(WORK, "exit2353")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+
+    # --- 1) 개별 중지(dry): 가상 연습+연습용 mock_server 종료 · 모의 매매는 계속
+    dry = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--dry-run", "kis_bot.py"])
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--live-paper", "kis_bot.py"])
+    mockp = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "mock_server.py", "--port", "18099"])
+    ps_fake = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "powershell",
+                                "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' }"])
+    procs = [dry, live, mockp, ps_fake]
+    try:
+        time.sleep(0.3)
+        scan = wd.scan_bot_processes(use_cache=False)
+        scan_pids = {r[0]: r[1] for r in scan}
+        check("#2362·#2363 PowerShell 스캔 명령행을 포함한 프로세스는 가상 연습 봇으로 스캔되지 않는다",
+              ps_fake.pid not in scan_pids and scan_pids.get(dry.pid) == "dry" and scan_pids.get(live.pid) == "live",
+              f"ps_in={ps_fake.pid in scan_pids} dry={scan_pids.get(dry.pid)} live={scan_pids.get(live.pid)}")
+        aux = wd.scan_aux_processes()
+        check("#2353 연습용 모의서버(mock_server.py --port 18099) 스캔 대상",
+              mockp.pid in {p for p, _k, _c in aux}, str([(p, k) for p, k, _ in aux])[:80])
+        r = wd.BotRunner(tmp)
+        r.workers["live"].proc = live             # 모의 매매는 이 서버가 띄운 핸들
+        r._save_runtime("dry", pid=dry.pid, started_at="2026-12-21 11:00:00", once=False, last_result="실행 중")
+        res_d = r.stop("dry")
+        try: dry.wait(timeout=2)
+        except Exception: pass
+        try: mockp.wait(timeout=2)
+        except Exception: pass
+        check("#2353 stop('dry') → 가상 연습(dry)·연습용 모의서버 종료, 모의 매매(live)는 계속",
+              dry.pid in (res_d.get("stopped") or []) and dry.poll() is not None
+              and mockp.pid in (res_d.get("aux_stopped") or []) and mockp.poll() is not None
+              and live.poll() is None and r.status()["workers"]["live"]["running"],
+              f"stopped={res_d.get('stopped')} aux={res_d.get('aux_stopped')} live={live.poll()}")
+        # --- 2) 전체 [중지]: 남은 live + 새 dry 모두 종료 · 복원 조합 저장 · runtime/mirror 정리
+        dry2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--dry-run", "kis_bot.py"])
+        procs.append(dry2)
+        time.sleep(0.25)
+        r._save_runtime("dry", pid=dry2.pid, started_at="2026-12-21 11:00:00", once=False, last_result="실행 중")
+        res_all = r.stop()
+        try: live.wait(timeout=2)
+        except Exception: pass
+        try: dry2.wait(timeout=2)
+        except Exception: pass
+        st_after = r.status()
+        rt_dry = json.load(open(r.workers["dry"].runtime, encoding="utf-8"))
+        restore = json.load(open(r.restore_path, encoding="utf-8"))
+        mirror = json.load(open(r.runtime, encoding="utf-8"))
+        check("#2353·#2358 [중지] 전체 → 가상 연습·모의 매매 모두 종료 · running False · [시작] 복원 조합 저장",
+              live.pid in (res_all.get("stopped") or []) and dry2.pid in (res_all.get("stopped") or [])
+              and live.poll() is not None and dry2.poll() is not None
+              and not st_after["running"] and set(restore.get("modes") or []) >= {"dry", "live"}
+              and rt_dry.get("pid") is None and "중지" in (rt_dry.get("last_result") or "")
+              and mirror.get("pid") is None,
+              f"stopped={res_all.get('stopped')} running={st_after['running']} restore={restore}")
+        check("#2362 PowerShell 스캔 자기오인 프로세스는 [중지] 대상에도 없다", ps_fake.poll() is None)
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                try: p.kill()
+                except Exception: pass
+
+    # --- 3) stale runtime 정리 (#2362)
+    tmp2 = os.path.join(tmp, "stale")
+    os.makedirs(os.path.join(tmp2, "_dashboard"), exist_ok=True)
+    json.dump({"pid": 999999, "started_at": "2026-12-21 11:00:00", "once": False, "last_result": "실행 중"},
+              open(os.path.join(tmp2, "_dashboard", "runtime_dry.json"), "w", encoding="utf-8"))
+    r2 = wd.BotRunner(tmp2)
+    rt2 = json.load(open(os.path.join(tmp2, "_dashboard", "runtime_dry.json"), encoding="utf-8"))
+    check("#2362 서버 기동 시 stale runtime_dry.json 정리 — pid=None · running False(첫 화면 실행 중 오판 방지)",
+          rt2.get("pid") is None and not r2.status()["running"], str(rt2)[:90])
+
+    # --- 4) 업데이터: 가상 연습·mock_server 만 정리(모의·실전 보존), request_shutdown stop_bots false
+    dry3 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--dry-run", "kis_bot.py"])
+    real3 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--live-real", "--confirm-real", "kis_bot.py"])
+    mock3 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "mock_server.py", "--port", "18099"])
+    try:
+        time.sleep(0.3)
+        killed = up.stop_practice_processes()
+        try: dry3.wait(timeout=2)
+        except Exception: pass
+        try: mock3.wait(timeout=2)
+        except Exception: pass
+        check("#2353 업데이터 stop_practice_processes — 가상 연습(dry)·연습용 mock_server 정리, 실전 매매(real)는 보존",
+              dry3.pid in {p for p, _ in (killed or [])} and mock3.pid in {p for p, _ in (killed or [])}
+              and dry3.poll() is not None and mock3.poll() is not None and real3.poll() is None,
+              f"killed={killed} real_alive={real3.poll() is None}")
+    finally:
+        for p in (dry3, real3, mock3):
+            if p.poll() is None:
+                try: p.kill()
+                except Exception: pass
+    fake = _UpdFakeHTTP({"/api/shutdown": {"ok": True, "message": "종료"}})
+    try:
+        up.request_shutdown(fake.port)
+        body = (fake.bodies[-1] if fake.bodies else b"").decode("utf-8", "replace")
+        check("#2166-1 업데이터 request_shutdown — stop_bots:false 로 봇을 유지한 채 옛 서버만 유예 종료",
+              '"stop_bots"' in body and "false" in body, body[:80])
+    finally:
+        fake.stop()
+
+    # --- 5) 실제 대시보드 /api/shutdown 종단 — true면 서버·가상 연습 함께 종료, false면 봇 유지
+    wl_template = os.path.join(HERE, "defaults", "watchlist.example.json")
+    def _iso_dash(tag):
+        d = os.path.join(tmp, "iso_" + tag)
+        os.makedirs(d, exist_ok=True)
+        shutil.copy(wl_template, os.path.join(d, "watchlist.json"))
+        port = _upd_free_port()
+        pr = subprocess.Popen([sys.executable, os.path.join(HERE, "web_dashboard.py"), "--port", str(port),
+                               "--data-dir", d, "--watchlist", os.path.join(d, "watchlist.json"),
+                               "--no-browser"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(120):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=0.5); break
+            except Exception: time.sleep(0.1)
+        return pr, port, d
+    iso1 = iso2 = b1 = b2 = None
+    try:
+        iso1, port1, d1 = _iso_dash("true")
+        b1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--dry-run", "kis_bot.py"])
+        time.sleep(0.8)
+        req = urllib.request.Request(f"http://127.0.0.1:{port1}/api/shutdown",
+                                     data=json.dumps({"stop_bots": True}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=8) as rsp:
+            j = json.loads(rsp.read().decode())
+        try: iso1.wait(timeout=12)
+        except Exception: pass
+        try: b1.wait(timeout=3)
+        except Exception: pass
+        check("#2353·#2366 [서버 종료](stop_bots:true) → 응답 ok · 대시보드 서버 프로세스 종료 · 가상 연습 프로세스도 함께 종료",
+              j.get("ok") and j.get("stop_bots") is True and iso1.poll() is not None and b1.poll() is not None,
+              f"ok={j.get('ok')} dash={iso1.poll()} bot={b1.poll()}")
+        iso2, port2, d2 = _iso_dash("false")
+        b2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(40)", "--dry-run", "kis_bot.py"])
+        time.sleep(0.8)
+        req = urllib.request.Request(f"http://127.0.0.1:{port2}/api/shutdown",
+                                     data=json.dumps({"stop_bots": False}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=8) as rsp:
+            j2 = json.loads(rsp.read().decode())
+        try: iso2.wait(timeout=12)
+        except Exception: pass
+        check("#2166-1 업데이트 유예 종료(stop_bots:false) → 서버만 종료, 실행 중 봇은 유지",
+              j2.get("ok") and j2.get("stop_bots") is False and iso2.poll() is not None and b2.poll() is None,
+              f"ok={j2.get('ok')} dash={iso2.poll()} bot={b2.poll()}")
+    finally:
+        for pr in (iso1, iso2, b1, b2):
+            if pr is not None and pr.poll() is None:
+                try: pr.kill()
+                except Exception: pass
+
+
 def argparse_ns(watchlist, data_dir, live_paper=False):
     import argparse
     os.makedirs(data_dir, exist_ok=True)
@@ -4523,6 +4686,7 @@ def main():
         t_real_local_gate()
         t_dash_auth_fail_closed()
         t_restore_1359()
+        t_exit_2353(run_dir)
         t_ui()
         t_ui_1359()
     finally:

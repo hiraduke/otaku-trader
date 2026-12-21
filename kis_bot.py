@@ -2103,11 +2103,20 @@ class Bot:
                 self.ws_state["error"] = "키 미등록 — 웹소켓 미연결 (REST 폴링 폴백)"
                 return
             base = REAL_BASE if self.mode == "REAL" else PAPER_BASE
+            # 이전 피드가 남아 있으면 정리(재시도 시 누적 방지)
+            if self.ws_feed is not None:
+                try:
+                    self.ws_feed.stop()
+                except Exception:
+                    pass
+                self.ws_feed = None
             approval = ws_client.issue_approval_key(key, secret, base, timeout=8.0)
             codes = [s["code"] for s in self.watch][:getattr(ws_client, "MAX_SUBSCRIBE", 40)]
             tr = getattr(ws_client, "TR_DOMESTIC", "H0STCNT0")
             feed = ws_client.RealtimeFeed(paper=(self.mode != "REAL"), on_tick=self._on_ws_tick)
-            st = feed.start(approval, codes, tr_id=tr) or {}
+            # #2370·#2378-1: 같은 앱키로 대시보드 WS 가 이미 연결돼 있으면 1세션 제한으로 WinError 10053 이 난다.
+            #   프로세스 간 세션 점유로 1개만 허용하고, 봇은 대시보드(dashboard) 점유를 가져올 수 있다.
+            st = feed.start(approval, codes, tr_id=tr, owner_key=key, role="bot", steal_from=("dashboard",)) or {}
             if not st.get("connected"):
                 err = str(st.get("last_error") or "연결 실패")
                 try:
@@ -2126,6 +2135,48 @@ class Bot:
             self.ws_state["connected"] = False
             self.ws_state["error"] = str(e)[:120]
             self.log(f"웹소켓 미연결 — REST 폴링 폴백: {str(e)[:100]}")
+
+    def _ws_keepalive(self):
+        """#2370·#2378-1: 웹소켓이 끊겨도 REST 폴링 감시 루프가 계속 돌도록 상태 동기화·재시도·주기 로그.
+
+        - 피드의 실제 상태(connected)를 ws_state 에 반영해 "연결됨"으로 잘못 남지 않게 한다.
+        - 피드 자체가 없으면(세션 양보·초기 연결 실패) 60초마다 재시도를 시도한다.
+        - 미연결 상태에서는 120초마다 한 줄 REST 폴백 감시 로그를 남긴다.
+        """
+        try:
+            now = time.time()
+            feed = self.ws_feed
+            connected = False
+            err = ""
+            if feed is not None:
+                try:
+                    st = feed.status() or {}
+                    connected = bool(st.get("connected"))
+                    err = str(st.get("last_error") or "")
+                except Exception:
+                    connected = False
+            if feed is not None:
+                self.ws_state["connected"] = connected
+                if not connected and err:
+                    self.ws_state["error"] = err[:120]
+            if (not connected and feed is None and not getattr(self.args, "no_ws", False)
+                    and not getattr(self.args, "mock_base", None)):
+                if now - float(getattr(self, "_ws_retry_at", 0.0) or 0.0) >= 60.0:
+                    self._ws_retry_at = now
+                    try:
+                        self._start_ws()
+                    except Exception as e:
+                        self.ws_state["error"] = str(e)[:120]
+            if not self.ws_state.get("connected"):
+                if now - float(getattr(self, "_ws_fallback_log_at", 0.0) or 0.0) >= 120.0:
+                    self._ws_fallback_log_at = now
+                    try:
+                        poll = max(5, int(self.cfg.get("poll_seconds") or 30))
+                    except Exception:
+                        poll = 30
+                    self.log(f"REST 폴링 폴백 감시 중 — 간격 {poll}초 · 웹소켓 미연결({str(self.ws_state.get('error') or '대기')[:80]})")
+        except Exception:
+            pass
 
     def _wake_targets(self, code):
         """급변·목표가 근접 판정 — 보유 종목 평단·손절선, 계획 지정가."""
@@ -3633,8 +3684,16 @@ class Bot:
                     self.log(f"! 예상치 못한 오류: {type(e).__name__}: {e}")
                 if args.now:
                     break
+                # #2370·#2378-1: 웹소켓 상태 동기화·REST 폴백 주기 로그·재시도(예외가 루프를 죽이지 않게)
+                try:
+                    self._ws_keepalive()
+                except Exception:
+                    pass
                 # v2.0.3: time.sleep(poll) 대신 이벤트 대기 — 급변·목표가 근접·5초 경과 시 즉시 깨움
-                self._tick_wake.wait(timeout=poll)
+                try:
+                    self._tick_wake.wait(timeout=poll)
+                except Exception:
+                    time.sleep(min(poll, 5))
                 self._tick_wake.clear()
         finally:
             self._stop_ws()

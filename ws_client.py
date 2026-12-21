@@ -21,9 +21,11 @@ import select
 import socket
 import ssl
 import struct
+import tempfile
 import threading
 import time
 import urllib.request
+import uuid
 from datetime import datetime
 
 WS_HOST = "ops.koreainvestment.com"
@@ -51,6 +53,150 @@ class WsClosed(WsError):
 
 class WsProtocolError(WsError):
     pass
+
+
+# ------------------------------------------------------------------ #2370·#2378-1: 앱키당 웹소켓 1세션 공유 점유
+# 대시보드와 매매 봇이 같은 한투 앱키로 웹소켓을 동시에 열면 한투 1세션 제한으로
+# 한쪽이 WinError 10053(소프트웨어 접속 중단)으로 끊긴다. 프로세스 간 점유 파일로
+# 같은 앱키의 웹소켓 연결을 1개만 허용하고, 나머지는 REST 폴링으로 전환한다.
+def _ws_session_path(owner_key):
+    safe = hashlib.sha256(str(owner_key or "").encode("utf-8")).hexdigest()[:16]
+    return os.path.join(tempfile.gettempdir(), f"otaku_ws_session_{safe}.json")
+
+
+def _ws_pid_alive(pid):
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not h:
+                return False
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(h)
+            return bool(ok) and code.value == 259      # STILL_ACTIVE
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            st = f.read().decode("utf-8", "replace")
+        rp = st.rfind(")")
+        if rp >= 0 and len(st) > rp + 2 and st[rp + 2] == "Z":
+            return False
+    except OSError:
+        pass
+    return True
+
+
+def _ws_session_lock(path, timeout=1.0):
+    lock = path + ".lock"
+    end = time.time() + timeout
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                if time.time() - os.stat(lock).st_mtime > 5.0:
+                    os.remove(lock)
+                    continue
+            except OSError:
+                continue
+            if time.time() >= end:
+                return False
+            time.sleep(0.01)
+        except OSError:
+            return False
+
+
+def _ws_session_unlock(path):
+    try:
+        os.remove(path + ".lock")
+    except OSError:
+        pass
+
+
+def read_ws_session(owner_key, stale_s=45.0):
+    """지금 웹소켓 세션을 점유 중인 다른 프로세스 정보(없으면 None)."""
+    path = _ws_session_path(owner_key)
+    try:
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        if not isinstance(info, dict):
+            return None
+        age = time.time() - float(info.get("ts") or 0)
+        if age > stale_s:
+            return None
+        if not _ws_pid_alive(info.get("pid")):
+            return None
+        return info
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def claim_ws_session(owner_key, role="client", steal_from=(), stale_s=45.0):
+    """같은 앱키의 웹소켓 세션을 이 프로세스가 점유한다. 반환: (ok, info, token)."""
+    path = _ws_session_path(owner_key)
+    got = _ws_session_lock(path)
+    try:
+        cur = read_ws_session(owner_key, stale_s=stale_s)
+        if cur is not None and int(cur.get("pid") or 0) != os.getpid():
+            if str(cur.get("role") or "") not in tuple(steal_from or ()):
+                return False, cur, None
+        token = uuid.uuid4().hex
+        info = {"pid": os.getpid(), "role": str(role or "client"), "ts": time.time(), "token": token}
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(info, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+        return True, info, token
+    finally:
+        if got:
+            _ws_session_unlock(path)
+
+
+def heartbeat_ws_session(owner_key, token):
+    if not token:
+        return False
+    path = _ws_session_path(owner_key)
+    try:
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        if not isinstance(info, dict) or info.get("token") != token:
+            return False
+        info["ts"] = time.time()
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(info, f)
+        os.replace(path + ".tmp", path)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def release_ws_session(owner_key, token):
+    if not token:
+        return
+    path = _ws_session_path(owner_key)
+    try:
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        if isinstance(info, dict) and info.get("token") == token:
+            os.remove(path)
+    except (OSError, ValueError, TypeError):
+        pass
 
 
 # ------------------------------------------------------------------ 순수 파이썬 AES-256-CBC
@@ -495,7 +641,7 @@ class KisRealtimeClient:
     """한투 실시간 체결가 구독 클라이언트 (최대 41종목)."""
 
     def __init__(self, approval_key, paper=True, tr_id=TR_DOMESTIC, on_tick=None, log=None,
-                 host=None, port=None, max_reconnects=2):
+                 host=None, port=None, max_reconnects=2, owner_key=None, role="client", steal_from=()):
         self.approval_key = approval_key
         self.paper = bool(paper)
         self.tr_id = tr_id if tr_id in SUPPORTED_TR else TR_DOMESTIC
@@ -504,6 +650,10 @@ class KisRealtimeClient:
         self.host = host or WS_HOST
         self.port = int(port or (WS_PORT_PAPER if paper else WS_PORT_REAL))
         self.max_reconnects = max_reconnects
+        self._owner_key = str(owner_key or approval_key or "")
+        self._role = str(role or "client")
+        self._steal_from = tuple(steal_from or ())
+        self._claim_token = None
         self._codes = []
         self._ws = None
         self._thread = None
@@ -540,15 +690,35 @@ class KisRealtimeClient:
         ws = PureWebSocket(self.host, self.port, path="/", timeout=10.0)
         ws.connect()
         self._ws = ws
-        for i, code in enumerate(self._codes):
-            self._send_subscribe(code, "1")
-            time.sleep(0.04)
+        try:
+            for i, code in enumerate(self._codes):
+                self._send_subscribe(code, "1")
+                time.sleep(0.04)
+        except Exception:
+            try:
+                ws.close()
+            except Exception:
+                pass
+            self._ws = None
+            raise
         with self._lock:
             self._stats["connected"] = True
             self._stats["connected_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self._stats["subscribed"] = len(self._codes)
             self._stats["last_error"] = ""
         self._log(f"웹소켓 연결: {self.url()} · {self.tr_id} · {len(self._codes)}종목 구독")
+
+    def _heartbeat(self):
+        if self._claim_token:
+            heartbeat_ws_session(self._owner_key, self._claim_token)
+
+    def _owns(self):
+        if not self._claim_token:
+            return True
+        cur = read_ws_session(self._owner_key, stale_s=120.0)
+        if cur is None:
+            return heartbeat_ws_session(self._owner_key, self._claim_token) or False
+        return cur.get("token") == self._claim_token
 
     def start(self, codes):
         # #2166-2: 인자 codes 를 빈 리스트로 덮어써 버려 항상 "구독할 종목코드가 없습니다" 로 실패하던 버그 수정
@@ -565,41 +735,86 @@ class KisRealtimeClient:
         self._codes = clean
         self._stop = False
         self._stats["started"] = True
+        # #2370·#2378-1: 같은 앱키로 다른 프로세스(대시보드 등)가 웹소켓을 쓰고 있으면 중복 연결하지 않고 REST 폴백
+        ok, info, token = claim_ws_session(self._owner_key, role=self._role, steal_from=self._steal_from)
+        if not ok:
+            msg = (f"다른 프로세스({info.get('role', '?')} PID {info.get('pid', '?')})가 웹소켓 세션 사용 중 "
+                   "— REST 폴링 폴백")
+            self._stats["connected"] = False
+            self._stats["last_error"] = msg
+            raise WsError(msg)
+        self._claim_token = token
         try:
             self._connect()                    # 첫 연결은 동기로 — 실패를 호출자가 바로 알 수 있게
         except Exception as e:
             self._stats["connected"] = False
             self._stats["last_error"] = str(e) or type(e).__name__
+            release_ws_session(self._owner_key, self._claim_token)
+            self._claim_token = None
             raise
         self._thread = threading.Thread(target=self._recv_loop, daemon=True, name="kis-ws-recv")
         self._thread.start()
         return self.status()
 
     def _recv_loop(self):
+        """#2370·#2378-1: 어떤 예외에도 수신 스레드가 죽지 않는다 — 끊기면 재연결, 실패하면 REST 폴백 대기 루프."""
+        last_hb = 0.0
         while not self._stop:
             try:
+                now = time.time()
+                if now - last_hb >= 5.0:
+                    last_hb = now
+                    self._heartbeat()
+                    if not self._owns():
+                        with self._lock:
+                            self._stats["connected"] = False
+                            self._stats["last_error"] = "다른 프로세스가 웹소켓 세션을 가져감 — REST 폴링 폴백"
+                        self._stop = True
+                        break
+                if self._ws is None:
+                    raise WsClosed("웹소켓 연결 없음")
                 raw = self._ws.recv_text(timeout=1.0)
                 if raw is not None:
                     self._handle(raw)
             except WsTimeout:
                 continue
-            except WsClosed as e:
-                with self._lock:
-                    self._stats["connected"] = False
-                    self._stats["last_error"] = str(e)
-                if not self._reconnect():
-                    break
-                continue
             except Exception as e:
                 with self._lock:
                     self._stats["connected"] = False
-                    self._stats["last_error"] = f"{type(e).__name__}: {e}"
-                if not self._reconnect():
+                    self._stats["last_error"] = f"{type(e).__name__}: {e}"[:200]
+                try:
+                    if self._ws is not None:
+                        self._ws.close()
+                except Exception:
+                    pass
+                self._ws = None
+                if self._stop:
                     break
-                continue
+                try:
+                    if self._reconnect():
+                        continue
+                except Exception as e2:
+                    with self._lock:
+                        self._stats["last_error"] = f"재연결 오류: {type(e2).__name__}: {str(e2)[:80]}"
+                # 재연결 실패 → 스레드를 끝내지 않고 REST 폴백을 유지하며 주기적으로 다시 시도
+                with self._lock:
+                    self._stats["connected"] = False
+                self._log(f"웹소켓 재연결 실패 — REST 폴링 폴백 유지 ({self._stats.get('last_error', '')[:80]})")
+                waited = 0.0
+                while not self._stop and waited < 30.0:
+                    try:
+                        self._heartbeat()
+                    except Exception:
+                        pass
+                    time.sleep(1.0)
+                    waited += 1.0
         with self._lock:
             if self._stop:
                 self._stats["connected"] = False
+        try:
+            release_ws_session(self._owner_key, self._claim_token)
+        except Exception:
+            pass
 
     def _reconnect(self):
         """끊긴 연결을 max_reconnects 횟수 안에서 다시 연결한다 (재귀 없음). 성공 시 True."""
@@ -614,6 +829,7 @@ class KisRealtimeClient:
             if self._stop:
                 return False
             try:
+                self._heartbeat()
                 self._connect()
                 with self._lock:
                     self._stats["reconnects"] += 1
@@ -672,6 +888,11 @@ class KisRealtimeClient:
         t = self._thread
         if t and t.is_alive() and t is not threading.current_thread():
             t.join(timeout=2.0)
+        try:
+            release_ws_session(self._owner_key, self._claim_token)
+        except Exception:
+            pass
+        self._claim_token = None
         with self._lock:
             self._stats["connected"] = False
             self._stats["started"] = False
@@ -700,13 +921,14 @@ class RealtimeFeed:
                        "last_error": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
                        "fallback": "REST 폴링", "url": "", "reconnects": 0}
 
-    def start(self, approval_key, codes, tr_id=TR_DOMESTIC):
+    def start(self, approval_key, codes, tr_id=TR_DOMESTIC, owner_key=None, role="dashboard", steal_from=()):
         def _cb(tick):
             self._state["ticks"] = self._state.get("ticks", 0) + 1
             self._state["last_tick_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             if self.on_tick:
                 self.on_tick(tick)
-        client = KisRealtimeClient(approval_key, paper=self.paper, tr_id=tr_id, on_tick=_cb)
+        client = KisRealtimeClient(approval_key, paper=self.paper, tr_id=tr_id, on_tick=_cb,
+                                   owner_key=owner_key, role=role, steal_from=steal_from)
         self._state["started"] = True
         self._state["url"] = client.url()
         self._state["tr_id"] = tr_id
