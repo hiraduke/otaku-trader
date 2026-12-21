@@ -2412,13 +2412,13 @@ def t_ui():
             const sr = stEl.getBoundingClientRect(), pr = document.getElementById('keysPanel').getBoundingClientRect();
             return {widths: b, tops: top, stack: Math.round(sr.width), left: Math.round(sr.left),
                     prLeft: Math.round(pr.left), prRight: Math.round(pr.right), ml: getComputedStyle(stEl).marginLeft}; })()""")
-        check("7번 계좌 API 키 탭 — 카드 세로 정렬 · 폭 동일(스택 최대폭)",
-              len(w1["widths"]) >= 2 and len(set(w1["widths"])) == 1 and w1["tops"][1] > w1["tops"][0]
-              and w1["widths"][0] <= w1["stack"] + 1, str(w1))
+        check("7번·#2936·#2941-10 계좌 API 키 탭 — 모의(좌)·실전(우) 2열 배치 · 두 카드 폭 동일 · 같은 줄 시작 · 스택이 패널 안에 들어옴",
+              len(w1["widths"]) >= 2 and len(set(w1["widths"])) == 1 and abs(w1["tops"][1] - w1["tops"][0]) <= 2
+              and w1["stack"] <= w1["prRight"] - w1["prLeft"] + 1, str(w1))
         def _left_ok(w):
             lg, rg = w["left"] - w["prLeft"], w["prRight"] - (w["left"] + w["stack"])
-            return w["ml"] == "0px" and 0 <= lg <= 20 and rg > lg + 50
-        check("설정 좌측 정렬 — 계좌 API 키 탭(margin:0 · 왼쪽 붙임)", _left_ok(w1), str(w1))
+            return w["ml"] == "0px" and 0 <= lg <= 20 and rg >= -2
+        check("설정 좌측 정렬 — 계좌 API 키 탭(margin:0 · 왼쪽 붙임 · 2열 전체 폭 사용)", _left_ok(w1), str(w1))
         pg.evaluate("showPageSub('settings','money')")
         time.sleep(0.6)
         w2 = pg.evaluate("""(() => { const b=[...document.querySelectorAll('#setPanel .settings-stack .gbox')].map(x=>Math.round(x.getBoundingClientRect().width));
@@ -5372,6 +5372,62 @@ def t_ux_upgrade():
         check("#2678+ 체결내역 표 칸 겹침 방지 — 고정 열 폭(colgroup 8열) · 모든 셀 nowrap+overflow:hidden+ellipsis · 칸 경계 겹침 0 · 표가 영역 안에 들어옴",
               fill_tbl["n"] >= 16 and fill_tbl["n"] % 8 == 0 and fill_tbl["cols"] == 8 and fill_tbl["allEllipsis"] and not fill_tbl["overlaps"]
               and fill_tbl["tableFits"], str(fill_tbl)[:320])
+        # --- #2951~#2957 RSI 70↑ 과매수(앰버) · 30↓ 과매도(시안) 채움 + 지표 설정에서 기준값 변경
+        rsi_cfg = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            showPage('main'); await wait(120);
+            openIndCfg(); await wait(180);
+            const up = document.getElementById('cfgRsiUp'), lo = document.getElementById('cfgRsiLo');
+            const def = {up: up ? up.value : '', lo: lo ? lo.value : '', has: !!(up && lo)};
+            if (up) up.value = '65'; if (lo) lo.value = '35';
+            const mOk = document.getElementById('mOk'); if (mOk) mOk.click(); await wait(500);
+            const lv = JSON.parse(JSON.stringify(CH.rsiLevels || {}));
+            const ls = localStorage.getItem('kisDashRsiLevels');
+            localStorage.removeItem('kisDashRsiLevels'); CH.rsiLevels = {upper: 70, lower: 30};
+            showPage('main'); drawChart();
+            return {def, lv, ls};
+        })()""")
+        check("#2951~#2957 RSI 과매수(기준선 초과) 앰버/주황 반투명 채움 · 과매도(기준선 미만) 시안/인디고 반투명 채움 · 모드 색(초록/파랑/빨강)과 구분",
+              "rgba(245,158,11," in src and "rgba(34,211,238," in src
+              and "v > rUp" in src and "v < rLo" in src and "RY(Math.min(100, v))" in src and "RY(Math.max(0, v))" in src
+              and src.count("g.fillRect(bx, y1, bwR, Math.max(0, y0 - y1))") >= 2, "")
+        check("#2954·#2955·#2956 지표 설정에서 RSI 기준값(기본 70/30) 확인·변경 → CH.rsiLevels·localStorage 반영",
+              rsi_cfg["def"]["has"] and rsi_cfg["def"]["up"] == "70" and rsi_cfg["def"]["lo"] == "30"
+              and rsi_cfg["lv"].get("upper") == 65 and rsi_cfg["lv"].get("lower") == 35
+              and rsi_cfg["ls"] is not None and "cfgRsiUp" in src and "cfgRsiLo" in src, str(rsi_cfg)[:260])
+        # --- #2935·#2939·#2941-10·#2943 단타 종목 추가 · #2936·#2941-9·#2941-10 설정 계좌 API 키 2열
+        final_ui = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            showPage('main'); await wait(100);
+            const scalpBtn = document.getElementById('btnAddScalp');
+            const scalpInHead = !!(scalpBtn && scalpBtn.closest('#scalpBox .left-box-head'));
+            if (scalpBtn) scalpBtn.click(); await wait(120);
+            const wsOpen = !document.getElementById('wlSearch').hidden;
+            const wsStrategy = (typeof WLS !== 'undefined') ? WLS.strategy : '';
+            const wsSub = (document.getElementById('wlSub') || {}).textContent || '';
+            wlSearchOpen(false);
+            // 설정 → 계좌 API 키 2열 배치 (모의 좌 · 실전 우)
+            showPage('settings'); showPageSub('settings', 'keys'); await wait(200);
+            const stack = document.getElementById('acctListPaper').closest('.settings-stack');
+            const pg1 = document.getElementById('acctListPaper').closest('.gbox');
+            const rg1 = document.getElementById('acctListReal').closest('.gbox');
+            const a = pg1.getBoundingClientRect(), b = rg1.getBoundingClientRect();
+            const keys = {left: Math.round(a.left), right: Math.round(b.left), sameRow: Math.abs(a.top - b.top) <= 2,
+                          sideBySide: a.right <= b.left + 1, cols: getComputedStyle(stack).gridTemplateColumns,
+                          keysCss: getComputedStyle(stack).display};
+            showPage('main');
+            return {scalpBtn: !!scalpBtn, scalpInHead, wsOpen, wsStrategy, wsSub, keys};
+        })()""")
+        check("#2935·#2939·#2941-10·#2943 단타 영역 헤더에 + 추가 버튼 — 누르면 검색창이 단타 모드로 열리고 추가 시 strategy=scalp 로 등록",
+              final_ui["scalpBtn"] and final_ui["scalpInHead"] and final_ui["wsOpen"]
+              and final_ui["wsStrategy"] == "scalp" and "단타" in (final_ui["wsSub"] or "")
+              and 'id="btnAddScalp"' in html and 'wlSearchOpen(true, "scalp")' in src and "strategy: WLS.strategy" in src,
+              str(final_ui)[:300])
+        check("#2936·#2941-9·#2941-10·#2929 설정 → 계좌 API 키 2열 배치 — 모의 계좌(좌) · 실전 계좌(우) 나란히 같은 줄 · keys-cols grid 2열",
+              final_ui["keys"]["keysCss"] == "grid" and final_ui["keys"]["sameRow"] and final_ui["keys"]["sideBySide"]
+              and final_ui["keys"]["left"] < final_ui["keys"]["right"]
+              and '.settings-stack.keys-cols{display:grid;grid-template-columns:repeat(2' in src and 'settings-stack keys-cols' in html,
+              str(final_ui["keys"])[:280])
         check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
     finally:
         try:
