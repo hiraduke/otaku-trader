@@ -2551,17 +2551,16 @@ def t_ui():
               and kt2["thFs"] >= 10 and kt2["tdFs"] >= 11,
               str(kt2)[:260])
         _src1293 = open(DASH, encoding="utf-8").read()
-        check("#1293 저장된 계좌 표 — width:max-content(100% 늘림 없음)·글자에 맞는 칸 폭 · 입력칸 축소(키 320px·이름/계좌번호 200px·라벨 72px)",
+        check("#1293·#3273 저장된 계좌 표 — 카드 폭에 맞춘 고정 열 폭(table-layout:fixed · 가로 넘침 없음) · 입력칸은 라벨 옆 가용 폭을 꽉 채우는 통일 폭(우측 어색한 여백 없음)",
               ".acct-table{width:max-content;" in _src1293
-              and ".acct-table{width:100%" not in _src1293
-              and ".settings-stack .key-row input{max-width:320px}" in _src1293
-              and ".settings-stack .key-row input.short{max-width:200px}" in _src1293
-              and kt2["tblLayout"] == "auto"
-              and kt2["tblW"] < kt2["gboxW"] - 60 and max(kt2["tds"]) <= 240
+              and ".settings-stack.keys-cols .acct-table{width:100%;max-width:100%;table-layout:fixed}" in _src1293
+              and ".settings-stack.keys-cols .key-row input{width:100%;max-width:none" in _src1293
+              and kt2["tblLayout"] == "fixed"
+              and kt2["tblW"] <= kt2["gboxW"] - 10 and max(kt2["tds"]) <= 400
               and kt2["tds"][0] <= 40 and kt2["tds"][-1] <= 140
-              and 200 <= kt2["inpKeyW"] <= 340 and kt2["inpLabelW"] <= 210 and kt2["inpAcctW"] <= 210
-              and kt2["labelColW"] <= 72,
-              str({k: kt2[k] for k in ("tblW", "gboxW", "csWidth", "tds", "inpKeyW", "inpLabelW", "inpAcctW", "labelColW")}))
+              and kt2["inpKeyW"] >= 300 and kt2["inpKeyW"] == kt2["inpLabelW"] == kt2["inpAcctW"]
+              and kt2["labelColW"] <= 80,
+              str({k: kt2[k] for k in ("tblW", "gboxW", "csWidth", "tds", "inpKeyW", "inpLabelW", "inpAcctW", "labelColW", "tblLayout")}))
         check("#1293 계좌 목록·입력칸에 키 원문 비노출 — 저장 계좌는 끝 4자리 마스킹만 표시",
               not kt2["listLeak"] and "등록됨(끝 4자리" in kt2["keyText"] and "끝 4자리 9999" in kt2["keyText"]
               and "등록됨(끝 4자리" in kt2["secretText"] and "끝 4자리 9999" in kt2["secretText"]
@@ -5369,8 +5368,8 @@ def t_ux_upgrade():
             renderFills({fills: origFills}); showMidTab('period');
             return res;
         })()""")
-        check("#2678+ 체결내역 표 칸 겹침 방지 — 고정 열 폭(colgroup 8열) · 모든 셀 nowrap+overflow:hidden+ellipsis · 칸 경계 겹침 0 · 표가 영역 안에 들어옴",
-              fill_tbl["n"] >= 16 and fill_tbl["n"] % 8 == 0 and fill_tbl["cols"] == 8 and fill_tbl["allEllipsis"] and not fill_tbl["overlaps"]
+        check("#2678+ 체결내역 표 칸 겹침 방지 — 고정 열 폭(colgroup 9열, 모드 배지 칸 포함) · 모든 셀 nowrap+overflow:hidden+ellipsis · 칸 경계 겹침 0 · 표가 영역 안에 들어옴",
+              fill_tbl["n"] >= 18 and fill_tbl["n"] % 9 == 0 and fill_tbl["cols"] == 9 and fill_tbl["allEllipsis"] and not fill_tbl["overlaps"]
               and fill_tbl["tableFits"], str(fill_tbl)[:320])
         # --- #2951~#2957 RSI 70↑ 과매수(앰버) · 30↓ 과매도(시안) 채움 + 지표 설정에서 기준값 변경
         rsi_cfg = pg.evaluate("""(async () => {
@@ -5387,10 +5386,11 @@ def t_ux_upgrade():
             showPage('main'); drawChart();
             return {def, lv, ls};
         })()""")
-        check("#2951~#2957 RSI 과매수(기준선 초과) 앰버/주황 반투명 채움 · 과매도(기준선 미만) 시안/인디고 반투명 채움 · 모드 색(초록/파랑/빨강)과 구분",
-              "rgba(245,158,11," in src and "rgba(34,211,238," in src
-              and "v > rUp" in src and "v < rLo" in src and "RY(Math.min(100, v))" in src and "RY(Math.max(0, v))" in src
-              and src.count("g.fillRect(bx, y1, bwR, Math.max(0, y0 - y1))") >= 2, "")
+        check("#3265·#3277 RSI 채움 — 막대 사각형 대신 보간 곡선과 70/30 기준선 사이 다각형(zoneFill·lineTo)만 채워 선 밖으로 넘지 않음 · 밝은 앰버/시안",
+              "rgba(255,184,48," in src and "rgba(56,226,255," in src
+              and "const zoneFill = (condFn, baseVal, fillStyle)" in src and "g.moveTo(xs, baseY)" in src
+              and "v > rUp" in src and "v < rLo" in src
+              and "g.fillRect(bx, y1, bwR" not in src and "g.fillRect(bx, y1, bwR, Math.max(0, y0 - y1))" not in src, "")
         check("#2954·#2955·#2956 지표 설정에서 RSI 기준값(기본 70/30) 확인·변경 → CH.rsiLevels·localStorage 반영",
               rsi_cfg["def"]["has"] and rsi_cfg["def"]["up"] == "70" and rsi_cfg["def"]["lo"] == "30"
               and rsi_cfg["lv"].get("upper") == 65 and rsi_cfg["lv"].get("lower") == 35
@@ -5429,6 +5429,270 @@ def t_ux_upgrade():
               and '.settings-stack.keys-cols{display:grid;grid-template-columns:repeat(2' in src and 'settings-stack keys-cols' in html,
               str(final_ui["keys"])[:280])
         check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
+
+        # ================= 1차 통합(화면·차트·하단메뉴) + 대표님 #3265~#3277 =================
+        # --- 코드+전략 키 분리 (#3205·#3207·#3209) — 같은 종목도 스윙·단타 따로 등록/삭제
+        wp = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const post = async (body) => { const r = await fetch('/api/watchlist', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+                let j = {}; try { j = await r.json(); } catch(e){} return {st: r.status, msg: j.message || j.error || ''}; };
+            const before = await post({action:'add', code:'900001', name:'테스트스윙', market:'KOSDAQ', strategy:'swing'});
+            const dup = await post({action:'add', code:'900001', name:'테스트스윙', market:'KOSDAQ', strategy:'swing'});
+            const other = await post({action:'add', code:'900001', name:'테스트단타', market:'KOSDAQ', strategy:'scalp'});
+            const dl1 = await post({action:'delete', code:'900001', strategy:'scalp'});
+            const dl2 = await post({action:'delete', code:'900001', strategy:'swing'});
+            await wait(80); await loadWatchlist();
+            return {before, dup, other, dl1, dl2};
+        })()""")
+        check("#3205·#3207 코드+전략 키 분리 — 같은 종목 스윙 등록 후 같은 전략 재등록 409 · 다른 전략(단타)은 200 등록 · 전략 지정 삭제는 그 항목만 삭제",
+              wp["before"]["st"] == 200 and wp["dup"]["st"] == 409 and wp["other"]["st"] == 200
+              and wp["dl1"]["st"] == 200 and wp["dl2"]["st"] == 200, str(wp)[:300])
+        # --- 표 모드 배지·필터 · 잔고 카드 계좌 선택 · 로그 4탭/새 로그 알림
+        tui = pg.evaluate("""(() => {
+            const orig = state, oF = TBLF.mode, oA = ACCTM;
+            const s = JSON.parse(JSON.stringify(orig));
+            s.tables_by_mode = {
+              dry: {positions:[{code:'005930', name:'삼성전자', strategy:'swing', qty:10, avg_price:70000, opened_date:'20261218', stop_px:68000}], fills:[{ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'}], realized_by_symbol:[{code:'005930', name:'삼성전자', strategy:'swing', trades:1, wins:1, losses:0, ret_pct:1.2, pnl:1200}]},
+              live: {positions:[], fills:[{ts:'2026-12-21T11:00:00', code:'000660', name:'SK하이닉스', side:'sell', side_label:'매도', strategy:'swing', qty:5, price:180000, amount:900000, pnl:-500, reason:'손절'}], realized_by_symbol:[{code:'000660', name:'SK하이닉스', strategy:'swing', trades:1, wins:0, losses:1, ret_pct:-0.5, pnl:-500}]},
+              real: {positions:[], fills:[], realized_by_symbol:[]}
+            };
+            s.mode = 'dry';
+            state = s; setTblFilter('all'); renderPositions(s); renderFills(s); renderSymbolPnl(s);
+            const nAll = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length, pnl: document.querySelectorAll('#pnlTable tbody tr').length};
+            const chips = [...document.querySelectorAll('#fillWrap .mode-chip')].map(x => x.className);
+            const filterTxt = (document.getElementById('tblFilterNow')||{}).textContent;
+            setTblFilter('live');
+            const nLive = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length,
+                           pnl: document.querySelectorAll('#pnlTable tbody tr').length,
+                           rows: [...document.querySelectorAll('#fillTable tbody tr')].map(r => r.innerText.replace(/\\s+/g,' ').trim()),
+                           ls: localStorage.getItem('kisDashTableMode'), filterTxt: (document.getElementById('tblFilterNow')||{}).textContent};
+            setTblFilter('all');
+            // 잔고 카드 — 상단 모드와 독립으로 가상/모의/실전 선택 (localStorage 유지)
+            const s2 = JSON.parse(JSON.stringify(s));
+            s2.mode = 'dry';
+            s2.accounts_by_mode = {dry:{cash:111, stock_value:222, total:333, unrealized:4, realized_today:5, realized_total:6, holdings:1},
+                                   live:{cash:777, stock_value:888, total:1665, unrealized:9, realized_today:10, realized_total:11, holdings:2},
+                                   real:{cash:1, stock_value:2, total:3, unrealized:0, realized_today:0, realized_total:0, holdings:0}};
+            state = s2; renderAcctPanel(s2);
+            const beforeTxt = document.getElementById('acct2').innerText.replace(/\\s+/g,' ');
+            const liveBtn = document.querySelector('#acctModeTabs button[data-am=\"live\"]'); if (liveBtn) liveBtn.click();
+            const afterTxt = document.getElementById('acct2').innerText.replace(/\\s+/g,' ');
+            const lsA = localStorage.getItem('kisDashAcctMode');
+            const onTab = [...document.querySelectorAll('#acctModeTabs button.on')].map(b => b.dataset.am);
+            // 로그 4탭 + 조건 분류 + 새 로그 알림
+            const tabs = [...document.querySelectorAll('#logTabs button')].map(b => b.textContent.replace(/\\s*\\d+$/,'').trim());
+            const kinds = [logKind('신호 판정 완료: 후보 2/38종목'), logKind('매수체결 059270 190주'), logKind('잔고조회 실패'), logKind('봇 감시 대기')];
+            const origS = state; const ss = JSON.parse(JSON.stringify(orig)); ss.fills = []; ss.logs = {file:'x.log', lines: []};
+            for (let i=0;i<60;i++) ss.logs.lines.push(`[2026-12-21 09:${String(i%60).padStart(2,'0')}:00] 신호 판정 완료: 후보 ${i}`);
+            showLogTab('cond'); LOGW.mode = 'all'; state = ss; renderLogs(ss);
+            const condTabN = document.querySelectorAll('#logBox .tl-row').length;
+            const box = document.getElementById('logBox'); box.scrollTop = 140; LOGW.ready = true; renderLogs(ss);
+            ss.logs.lines.push('[2026-12-21 09:59:59] 신호 판정 완료: 새 조건');
+            state = ss; renderLogs(ss);
+            const nlBtn = document.getElementById('btnNewLogs');
+            const newTxt = nlBtn ? nlBtn.textContent : ''; const newHidden = nlBtn ? nlBtn.hidden : null;
+            if (nlBtn) nlBtn.click();
+            const afterClick = {top: box.scrollTop, hidden: nlBtn ? nlBtn.hidden : null, auto: document.getElementById('autoScroll').checked};
+            // 원복
+            state = orig; TBLF.mode = oF; ACCTM = oA; try { localStorage.removeItem('kisDashAcctMode'); } catch(e){}
+            try { localStorage.setItem('kisDashTableMode', oF); } catch(e){}
+            showLogTab('all'); showLogMode('all'); renderAcctPanel(orig); paintTblFilter(); renderLogs(orig);
+            return {nAll, chips, filterTxt, nLive, beforeTxt, afterTxt, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
+        })()""")
+        check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 '지금 필터: ○○' 표시 · localStorage 저장",
+              tui["nAll"]["fill"] == 2 and tui["nAll"]["pnl"] == 2 and tui["nAll"]["pos"] == 1
+              and "mode-dry" in " ".join(tui["chips"]) and "mode-live" in " ".join(tui["chips"])
+              and tui["filterTxt"] == "지금 필터: 전체"
+              and tui["nLive"]["pos"] == 1 and tui["nLive"]["fill"] == 1 and tui["nLive"]["pnl"] == 1
+              and all("모의 매매" in r for r in tui["nLive"]["rows"])
+              and tui["nLive"]["ls"] == "live" and "모의" in tui["nLive"]["filterTxt"], str(tui)[:360])
+        check("§14-8 잔고 카드 제목 자리 가상/모의/실전 선택 — 상단 모드(dry)와 따로 '모의' 계좌 잔고를 표시 · localStorage(kisDashAcctMode) 저장",
+              "111원" in tui["beforeTxt"] and "777원" in tui["afterTxt"] and "모의" in tui["afterTxt"]
+              and tui["lsA"] == "live" and tui["onTab"] == ["live"]
+              and 'id="acctModeTabs"' in html and 'data-am="dry"' in html and 'data-am="real"' in html, str(tui)[:260])
+        check("로그 4탭(전체/체결/조건/시스템) + 조건 로그 분류 + 자동 스크롤 정지 시 '새 로그 N개' 버튼 → 누르면 맨 위로·자동 스크롤 복귀",
+              tui["tabs"] == ["전체", "체결", "조건", "시스템"] and tui["kinds"] == ["cond", "trade", "err", "sys"]
+              and tui["condTabN"] >= 1 and tui["newHidden"] is False and "새 로그" in tui["newTxt"]
+              and tui["afterClick"]["top"] == 0 and tui["afterClick"]["hidden"] is True and tui["afterClick"]["auto"] is True
+              and 'id="btnNewLogs"' in html and 'id="autoScroll"' in html, str(tui)[:300])
+        # --- 차트: 타점 색·말풍선 열·전략 체크박스·지표 설정(분봉 체크·볼린저 상/중/하단·근접 강조) · 캔들 꼬리 중심 · 주문/호가 폭 기억
+        cui = pg.evaluate("""(() => {
+            const orig = CH.data, ov = CH.view, om = CH.modes, os = CH.strats, oi = CH.inds, oo = CH.opts, otf = CH.tf;
+            const s = JSON.parse(JSON.stringify(orig));
+            const bars = s.bars; const k = Math.max(0, bars.length - 8); const d1 = bars[k].d;
+            s.markers = s.markers || {};
+            s.markers.by_mode = {dry:{buys:[{date:d1, ts:'2026-12-17T14:56:00', price:bars[k].c, qty:1, reason:'단타 5분봉 돌파매수', mode:'dry', strategy:'scalp', order_qty:10, filled_qty:4, remain_qty:6}], sells:[], unfilled:[]},
+                                 live:{buys:[{date:d1, ts:'2026-12-17T14:56:00', price:bars[k].c, qty:2, reason:'스윙 진입', mode:'live', strategy:'swing', order_qty:2, filled_qty:2, remain_qty:0}], sells:[], unfilled:[]}, real:{buys:[], sells:[], unfilled:[]}};
+            CH.data = s; CH.view = {start: Math.max(0, bars.length - 60), count: Math.min(60, bars.length), total: bars.length}; CH.modes = {dry:true, live:true, real:true}; CH.strats = {};
+            showPage('main'); drawChart();
+            renderChStratFilter();
+            const csf = [...document.querySelectorAll('#chStratList .csf-item')].map(x => x.textContent.trim());
+            const g = CH._geom; const idx = {}; const vb = CH.data.bars.slice(CH.view.start, CH.view.start + CH.view.count); vb.forEach((b,i)=>idx[b.d]=i);
+            const hit = markerHitTest(g.xFor(idx[d1]), g.yFor(bars[k].c));
+            if (hit) { CH.hoverMarker = hit; paintMarkerBubble(hit); }
+            const bub = document.getElementById('chMarkerBubble');
+            const bubTxt = bub ? bub.innerText.replace(/\\s+/g,' ').trim() : '';
+            const bubCols = bub ? [...bub.querySelectorAll('thead th')].map(t=>t.textContent.trim()) : [];
+            const bubCls = bub ? bub.className : '';
+            // 전략 체크박스 끄기 → 그 전략 타점 숨김
+            CH.strats.scalp = false; try { localStorage.setItem('kisDashChartStrats', JSON.stringify(CH.strats)); } catch(e){}
+            const hit2 = markerHitTest(g.xFor(idx[d1]), g.yFor(bars[k].c));
+            const hit2Mode = hit2 ? hit2.mode : '';
+            const lsStrats = localStorage.getItem('kisDashChartStrats');
+            CH.strats = {}; try { localStorage.setItem('kisDashChartStrats', '{}'); } catch(e){}
+            CH.hoverMarker = null; paintMarkerBubble(null);
+            // 지표 설정 모달 — 분봉별 체크·볼린저 상/중/하단 3선 각각 색·굵기·선 모양·근접 강조
+            CH.inds = (CH.inds || []).slice();
+            openIndCfg();
+            const itemN = document.querySelectorAll('#cfgList .indcfg-item').length;
+            const tfBoxes = [...document.querySelectorAll('#cfgList .indcfg-item[data-i="0"] input[data-tf]')].map(c => c.dataset.tf);
+            const bbSel = [...document.querySelectorAll('#cfgList .indcfg-item')].findIndex(x => /볼린저/.test(x.textContent));
+            const bbItem = document.querySelector(`#cfgList .indcfg-item[data-i="${bbSel}"]`); if (bbItem) bbItem.click();
+            const det = document.getElementById('cfgDetail');
+            const lineRows = [...det.querySelectorAll('.ir-line')].map(r => r.dataset.line);
+            const nearInput = !!det.querySelector('[data-if="nearPct"]');
+            const nameHead = (det.querySelector('.ir-head')||{}).textContent || '';
+            // 상단선 색·굵기·실선/점선 바꿔 저장
+            const upRow = det.querySelector('.ir-line[data-line="up"]');
+            if (upRow){ const c = upRow.querySelector('[data-lf="color"]'); if (c) c.value = '#d8b25a'; const w = upRow.querySelector('[data-lf="width"]'); if (w) w.value = '2.5'; const l = upRow.querySelector('[data-lf="line"]'); if (l) l.value = 'dash'; }
+            const mOk = document.getElementById('mOk'); if (mOk) mOk.click();
+            const saved = JSON.parse(localStorage.getItem('kisDashChartInds') || '[]');
+            const bb = saved.find(x => x.type === 'bb') || {};
+            // 저장 실패 시 원복
+            CH.data = orig; CH.view = ov; CH.modes = om; CH.strats = os; CH.inds = oi; CH.opts = oo; CH.tf = otf; try { localStorage.setItem('kisDashChartInds', JSON.stringify(oi)); localStorage.setItem('kisDashChartStrats', JSON.stringify(os || {})); } catch(e){}
+            drawChart();
+            return {csf, hit: !!hit, bubTxt, bubCols, bubCls, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
+                    bbLine: bb && bb.lines ? bb.lines.up : null, bbMid: bb && bb.lines ? !!bb.lines.mid : false};
+        })()""")
+        check("#3216·#3217 차트 체결 말풍선 — 제목 매수(빨강)·열 시각|조건|체결가|주문|체결|남음 · 일부 체결 '남음 N' · 전략명·모드 배지 · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage)",
+              cui["hit"] and cui["bubCls"] == "ch-marker-bubble buy" and cui["bubCols"] == ["시각", "조건", "체결가", "주문", "체결", "남음"]
+              and "남음 6" in cui["bubTxt"] and "단타" in cui["bubTxt"] and "가상 연습" in cui["bubTxt"]
+              and len(cui["csf"]) >= 2 and any("단타" in x for x in cui["csf"])
+              and cui["hit2Mode"] == "live" and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
+              and "#ff5d6c" in src and "#5c9dff" in src and "setLineDash([3,3])" in src, str(cui)[:340])
+        check("#3223·#3225·#3231 지표 설정 모달 — 지표별 1분봉/5분봉/일봉 체크 · 볼린저 상/중/하단 3선 각각 표시·색·굵기·실선/점선/파선 · 자동 이름 '볼린저 밴드 (…)' · 근접 강조 입력 · localStorage 저장",
+              cui["itemN"] >= 5 and cui["tfBoxes"] == ["m1", "m5", "D"] and cui["lineRows"] == ["up", "mid", "lo"]
+              and cui["nearInput"] and "볼린저 밴드 (" in cui["nameHead"]
+              and cui["bbMid"] and cui["bbLine"] and cui["bbLine"].get("color") == "#d8b25a"
+              and float(cui["bbLine"].get("width")) == 2.5 and cui["bbLine"].get("line") == "dash"
+              and "indTfBucket" in src and "indVisibleAt" in src and "근접 강조" in src, str(cui)[:340])
+        check("#3267 캔들 꼬리 정중앙 — 심지 x=floor(x)+0.5, 몸통 좌우를 심지 중심에 대칭으로 계산 · #3277 RSI 힌트 '아래 미만=시안 채움'",
+              "const bodyGeom = i =>" in src and "Math.floor(X(i)) + 0.5" in src
+              and "const x0 = Math.round(cx - bw / 2), x1 = Math.round(cx + bw / 2)" in src
+              and "아래 미만=시안 채움" in src and "아래 이하=시안 채움" not in src, "")
+        # --- #3252 주문(좌)·10호가(우) · 1280 매수주문 버튼 유지 · 폭/위치 localStorage 유지
+        ord = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const oPct = ORDS.obPct, oSwap = ORDS.swap;
+            const lsOldW = localStorage.getItem('kisDashOrdObW'), lsOldS = localStorage.getItem('kisDashOrdSwap');
+            const wrap = document.querySelector('.order-cols');
+            const tk = document.querySelector('.order-cols > .ticket'), ob = document.getElementById('obWrap');
+            const a = tk.getBoundingClientRect(), b = ob.getBoundingClientRect();
+            const sub = document.getElementById('ordSubmit').getBoundingClientRect();
+            const leftFirst = a.right <= b.left + 4;
+            // 폭 설정 — setOrdObPct 로 바꿔 저장(새로고침 유지용 localStorage) · 위치 맞바꾸기 버튼
+            setOrdObPct(36);
+            const lsW = localStorage.getItem('kisDashOrdObW'), obBasis = ob.style.flexBasis;
+            const sw = document.getElementById('btnOrdSwap'); if (sw) sw.click();
+            const dir = getComputedStyle(wrap).flexDirection; const lsS = localStorage.getItem('kisDashOrdSwap');
+            if (sw) sw.click();
+            // 원복
+            setOrdObPct(oPct); ORDS.swap = oSwap; applyOrdLayout();
+            try { if (lsOldW == null) localStorage.removeItem('kisDashOrdObW'); else localStorage.setItem('kisDashOrdObW', lsOldW);
+                  if (lsOldS == null) localStorage.removeItem('kisDashOrdSwap'); else localStorage.setItem('kisDashOrdSwap', lsOldS); } catch(e){}
+            return {leftFirst, ticketW: Math.round(a.width), obW: Math.round(b.width), subW: Math.round(sub.width), subTxt: document.getElementById('ordSubmit').textContent.trim(),
+                    subVis: sub.width > 40 && sub.height > 12, dir, lsW, lsS, obBasis, splitter: !!document.getElementById('ordSplit'), swapBtn: !!document.getElementById('btnOrdSwap')};
+        })()""")
+        check("#3252 우측 중단 — 수동주문(좌) | 10호가(우, 폭 축소) · 매수주문 버튼 보임 · 호가 폭/위치 맞바꾸기 localStorage 유지",
+              ord["leftFirst"] and ord["splitter"] and ord["swapBtn"] and ord["subVis"] and ord["subTxt"] in ("매수주문", "매수 주문")
+              and ord["dir"] == "row-reverse" and ord["lsS"] == "1" and ord["lsW"] == "36" and ord["obBasis"] == "36%"
+              and "order-cols" in src and "kisDashOrdObW" in src and "kisDashOrdSwap" in src, str(ord)[:300])
+        # --- #3274·#3275 스윙↔단타 양방향 전환 — 전략 화면 그룹 탭 · 잔고·수익률 전략 탭 · 좌측 전략 그룹 탭에서 아래 표가 사라지지 않는다
+        sw2 = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const origGroup = stratGroup;
+            showPage('strategy'); await wait(400);
+            const gbtn = (g) => document.querySelector(`#stratGroupTabs button[data-g="${g}"]`);
+            const out = {steps: []};
+            const snapS = () => ({cards: document.querySelectorAll('#stratList .strat-card').length, group: stratGroup,
+                                  tabOn: (document.querySelector('#stratGroupTabs button.on')||{}).dataset ? document.querySelector('#stratGroupTabs button.on').dataset.g : ''});
+            if (gbtn('scalp')) { gbtn('scalp').click(); await wait(150); out.steps.push(snapS()); }
+            if (gbtn('swing')) { gbtn('swing').click(); await wait(150); out.steps.push(snapS()); }
+            if (gbtn('scalp')) { gbtn('scalp').click(); await wait(150); out.steps.push(snapS()); }
+            if (gbtn('swing')) { gbtn('swing').click(); await wait(150); out.steps.push(snapS()); }
+            out.expectSwing = ((state.strategies||[]).filter(s => stratGroupOf(s) === 'swing').length);
+            out.expectScalp = ((state.strategies||[]).filter(s => stratGroupOf(s) === 'scalp').length);
+            showPage('main'); await wait(300);
+            const rb = (k) => document.querySelector(`#retStrategy button[data-rs="${k}"]`);
+            const snapR = () => ({hasTable: !!document.querySelector('#retList table'), rows: document.querySelectorAll('#retList tbody tr').length, strat: RET.strategy});
+            rb('swing').click(); await wait(500); out.retSwing = snapR();
+            rb('scalp').click(); await wait(500); out.retScalp = snapR();
+            rb('swing').click(); await wait(500); out.retSwing2 = snapR();
+            rb('all').click(); await wait(300); out.retAll = snapR();
+            const vt = document.querySelector(`#stratVtabs .strat-vtab[data-sg="scalp"]`); if (vt) { vt.click(); await wait(150); }
+            out.vtScalp = snapR();
+            const vt2 = document.querySelector('#stratVtabs .strat-vtab[data-sg="swing"]'); if (vt2) { vt2.click(); await wait(150); }
+            out.vtSwing = snapR();
+            stratGroup = origGroup;
+            return out;
+        })()""")
+        st_sw = sw2.get("steps") or []
+        check("#3274·#3275 스윙↔단타 양방향 전환 — 전략 화면 그룹 탭(스윙→단타→스윙→단타→스윙)에서 카드가 사라지지 않음",
+              len(st_sw) == 4 and all(s["cards"] > 0 for s in st_sw)
+              and st_sw[0]["group"] == "scalp" and st_sw[1]["group"] == "swing"
+              and st_sw[1]["cards"] == sw2["expectSwing"] and st_sw[2]["cards"] == sw2["expectScalp"]
+              and "stratDraftGroup" in src and "keep.concat(fresh)" in src, str(sw2)[:300])
+        check("#3274·#3275 잔고·수익률 스윙↔단타 전환·좌측 전략 그룹 탭 전환에서도 일자별 표 유지(양방향 · 사라짐 0)",
+              all(x["hasTable"] for x in (sw2["retSwing"], sw2["retScalp"], sw2["retSwing2"], sw2["retAll"], sw2["vtScalp"], sw2["vtSwing"]))
+              and sw2["retSwing"]["strat"] == "swing" and sw2["retScalp"]["strat"] == "scalp" and sw2["retSwing2"]["strat"] == "swing", str(sw2)[:300])
+        # --- #3316·#3317 차트 ? 도움말 클릭 열기/닫기 · RSI 기준값 동적 · 범례 위 구분선
+        hint = pg.evaluate("""(() => {
+            const tip = document.getElementById('chHintTip'), pop = document.getElementById('chHintPop');
+            if (!tip || !pop) return {missing: true};
+            const before = pop.hidden;
+            tip.click(); const open1 = !pop.hidden; const t1 = pop.textContent; const exp1 = tip.getAttribute('aria-expanded');
+            tip.click(); const closed = pop.hidden; const exp0 = tip.getAttribute('aria-expanded');
+            const o = CH.rsiLevels; CH.rsiLevels = {upper: 65, lower: 35}; paintChHint();
+            const t2 = pop.textContent; CH.rsiLevels = o; paintChHint();
+            const lg = document.getElementById('chartLegend');
+            const bd = getComputedStyle(lg).borderTopWidth + ' ' + getComputedStyle(lg).borderTopStyle;
+            return {before, open1, closed, t1, t2, exp1, exp0, bd, tag: tip.tagName, popShownOnTitle: pop.textContent.length > 40};
+        })()""")
+        check("#3316·#3317 ? 도움말 버튼 — 클릭하면 열리고 다시 클릭하면 닫힘(aria-expanded 전환) · 문구의 RSI 기준값은 현재 지표 설정값(70/30 → 65/35)을 읽어 표시 · 범례 위 1px 구분선",
+              not hint.get("missing") and hint["before"] is True and hint["open1"] is True and hint["closed"] is True
+              and hint["exp1"] == "true" and hint["exp0"] == "false"
+              and "위 70 / 아래 30" in hint["t1"] and "위 65 / 아래 35" in hint["t2"]
+              and hint["tag"] == "BUTTON" and hint["bd"] == "1px solid"
+              and "function chHintText()" in src and "CH_HINT.pinned" in src, str(hint)[:320])
+        # --- #3273 설정 2열 키 카드 — 실전 카드 상단 색 띠·실전 배지 · 표가 카드 폭 안에(가로 넘침 0) · 입력칸 폭 통일
+        setu = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            showPage('settings'); showPageSub('settings', 'keys'); await wait(350);
+            // 저장된 계좌가 없으면 측정용으로 한 줄 그려 폭을 잰다 (저장 직후 원래 목록으로 복원)
+            if (!document.getElementById('acctTableReal')) paintAcctList('real', {accounts:[{id:'t_measure', label:'실전 1차', account:'50000000-01', app_key:'등록됨(끝 4자리 1234)', app_secret:'등록됨(끝 4자리 5678)', active:true, enabled:true}]});
+            const real = document.querySelector('#acctListReal').closest('.gbox');
+            const paper = document.querySelector('#acctListPaper').closest('.gbox');
+            const flag = real.querySelector('.real-flag');
+            const rt = document.getElementById('acctTableReal');
+            const rr = real.getBoundingClientRect();
+            const tblR = rt ? rt.getBoundingClientRect() : null;
+            const bg = getComputedStyle(real).borderTopColor;
+            const inW = document.querySelector('#keyRealAppKey').getBoundingClientRect().width;
+            const nmW = document.querySelector('#keyRealLabel').getBoundingClientRect().width;
+            const res = {flag: flag ? flag.textContent.trim() : '', hasPaperFlag: !!paper.querySelector('.paper-flag'), borderTop: bg,
+                         tblOverflow: rt ? (rt.scrollWidth > rt.clientWidth + 1) : null,
+                         tblInBox: tblR ? (tblR.right <= rr.right + 1 && tblR.left >= rr.left - 1) : null,
+                         tblLayout: rt ? getComputedStyle(rt).tableLayout : '',
+                         inW: Math.round(inW), nmW: Math.round(nmW)};
+            try { await loadKeys(); } catch(e){}
+            showPage('main');
+            return res;
+        })()""")
+        check("#3273·#3209 설정 2열 — 실전 카드 '실전' 배지 + 상단 빨강 색 띠 · 저장 계좌 표가 카드 폭 안에 들어옴(가로 넘침 0) · 입력칸 폭 통일(가용 폭 꽉 채움)",
+              setu["flag"] == "실전" and setu["hasPaperFlag"] and setu["tblInBox"] and setu["tblOverflow"] is False
+              and setu["tblLayout"] == "fixed" and setu["inW"] == setu["nmW"] and setu["inW"] >= 300
+              and ".gbox-real" in src and ".real-flag" in src and "table-layout:fixed" in src, str(setu)[:300])
+
     finally:
         try:
             browser.close()

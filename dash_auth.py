@@ -127,12 +127,33 @@ def verify_password(password, rec):
 
 
 class AccessLog:
-    """원격 조회 로그 — _dashboard/access_log.jsonl 에 한 줄씩 추가 (최근 1000줄만 유지)."""
+    """접속·조회 로그 — _dashboard/access_log.jsonl 에 한 줄씩 추가한다.
 
-    def __init__(self, path=None, max_lines=1000):
+    #3283: 영구 보관 — 오래된 기록을 지우거나 상한으로 자르지 않는다(기존 로그 보존 + 새 접속 추가).
+    tail() 는 최신 기록이 맨 앞에 오도록(접속시간 내림차순) 돌려준다.
+    """
+
+    def __init__(self, path=None, max_lines=1000, seq_base=0):
         self.path = path
-        self.max_lines = max_lines
+        self.max_lines = max_lines          # 호환용 인자 — 영구 보관이라 상한으로 자르지 않는다
         self._lock = threading.Lock()
+        self._seq = None
+        self._seq_base = int(seq_base or 0)
+
+    def _line_count(self):
+        try:
+            if self.path and os.path.exists(self.path):
+                with open(self.path, encoding="utf-8") as f:
+                    return sum(1 for ln in f if ln.strip())
+        except OSError:
+            pass
+        return 0
+
+    def _next_seq(self):
+        if self._seq is None:
+            self._seq = self._line_count()
+        self._seq += 1
+        return self._seq_base + self._seq
 
     def write(self, entry):
         if not self.path:
@@ -142,37 +163,47 @@ class AccessLog:
         try:
             with self._lock:
                 os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                if "seq" not in rec:
+                    rec["seq"] = self._next_seq()
                 line = json.dumps(rec, ensure_ascii=False)
                 with open(self.path, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
-                # 줄 수가 너무 많아지면 오래된 것부터 정리
-                try:
-                    with open(self.path, encoding="utf-8") as f:
-                        lines = f.readlines()
-                    if len(lines) > self.max_lines + 200:
-                        with open(self.path + ".tmp", "w", encoding="utf-8") as f:
-                            f.writelines(lines[-self.max_lines:])
-                        os.replace(self.path + ".tmp", self.path)
-                except OSError:
-                    pass
         except OSError:
             pass
 
     def tail(self, n=50):
+        """최근 n건을 최신순(접속시간 내림차순 · 같은 초는 기록 번호 seq 내림차순)으로 돌려준다."""
         if not self.path or not os.path.exists(self.path):
             return []
         try:
             with open(self.path, encoding="utf-8") as f:
-                lines = f.readlines()[-int(n):]
-            out = []
-            for ln in lines:
+                lines = f.readlines()
+            parsed = []
+            for idx, ln in enumerate(lines, 1):
                 try:
-                    out.append(json.loads(ln))
+                    rec = json.loads(ln)
                 except ValueError:
-                    pass
-            return out
+                    continue
+                if isinstance(rec, dict):
+                    rec.setdefault("seq", self._seq_base + idx)
+                    parsed.append(rec)
+            parsed.sort(key=lambda r: (str(r.get("ts") or ""), int(r.get("seq") or 0)), reverse=True)
+            return parsed[:int(n)] if n else parsed
         except OSError:
             return []
+
+    def tail_all(self):
+        """전체 기록을 최신순(내림차순)으로 돌려준다 (영구 보관)."""
+        return self.tail(0)
+
+    def page(self, offset=0, limit=20):
+        """페이징 — (rows, total, has_more). offset 만큼 건어뛴 뒤 limit 건 (최신순)."""
+        all_rows = self.tail(0)
+        total = len(all_rows)
+        off = max(0, int(offset or 0))
+        lim = max(1, int(limit or 20))
+        rows = all_rows[off:off + lim]
+        return rows, total, (off + len(rows)) < total
 
 
 class SessionStore:
@@ -200,7 +231,8 @@ class SessionStore:
                     out = [r for r in rows if isinstance(r, dict) and r.get("sid")]
             except (OSError, ValueError):
                 out = []
-        self.sessions = out[-self.max_records:]
+        # #3283: 접속 기록 영구 보관 — 상한으로 잘라 버리지 않는다
+        self.sessions = out
 
     def _save(self):
         if not self.path:
@@ -240,6 +272,7 @@ class SessionStore:
             sid = secrets.token_hex(9)
             rec = {
                 "sid": sid,
+                "seq": max([int(r.get("seq") or 0) for r in self.sessions] or [0]) + 1,
                 "role": role,
                 "name": clean_visitor_name(name),
                 "client_id": clean_client_id(client_id) or ("c_" + secrets.token_hex(8)),
@@ -257,8 +290,7 @@ class SessionStore:
                 "active": True,
             }
             self.sessions.append(rec)
-            if len(self.sessions) > self.max_records:
-                self.sessions = self.sessions[-self.max_records:]
+            # #3283: 접속 기록은 영구 보관 — 오래된 세션을 지우지 않는다
             self._save()
             return dict(rec)
 
@@ -330,7 +362,7 @@ class SessionStore:
         with self._lock:
             self.purge_expired(now)
             rows = list(self.sessions)
-        rows.sort(key=lambda r: (float(r.get("started_ts") or 0), r.get("sid") or ""), reverse=True)
+        rows.sort(key=lambda r: (float(r.get("started_ts") or 0), int(r.get("seq") or 0), r.get("sid") or ""), reverse=True)
         out = []
         for r in rows[:max(1, int(limit or 200))]:
             active = r.get("active") is not False
@@ -338,6 +370,7 @@ class SessionStore:
             tag = "#" + (cid[-4:] if len(cid) >= 4 else cid) if cid else "—"
             out.append({
                 "sid": r.get("sid") or "",
+                "seq": int(r.get("seq") or 0),
                 "role": r.get("role") or "",
                 "name": r.get("name") or "",
                 "client_id": cid,
@@ -353,6 +386,18 @@ class SessionStore:
                 "status": "접속 중" if active else "종료",
             })
         return out
+
+    def page(self, limit=20, offset=0, now=None):
+        """#3301~#3304 페이징 — 최신순 접속 기록을 offset 건어뛴 뒤 limit 건. (rows, total, has_more)."""
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            self.purge_expired(now)
+            all_rows = self.list(limit=max(1, len(self.sessions) or 1), now=now)
+        total = len(all_rows)
+        off = max(0, int(offset or 0))
+        lim = max(1, int(limit or 20))
+        rows = all_rows[off:off + lim]
+        return rows, total, (off + len(rows)) < total
 
 
 class AuthManager:
@@ -653,15 +698,33 @@ class AuthManager:
         self.activity.write(entry)
         return entry
 
-    def activity_for(self, sid="", limit=200):
-        rows = self.activity.tail(self.activity.max_lines)
+    def activity_for(self, sid="", limit=200, offset=0):
+        """세부 행위 로그 — 최신순(내림차순 · 같은 초는 seq 내림차순)으로 offset 건어뛴 뒤 limit 건 (#3283·#3301~)."""
+        rows = self.activity.tail(0)
         sid = str(sid or "")
         if sid:
             rows = [r for r in rows if r.get("sid") == sid]
         try:
-            return rows[-max(1, int(limit or 200)):]
+            off = max(0, int(offset or 0))
+            lim = max(1, int(limit or 200))
         except (TypeError, ValueError):
-            return rows[-200:]
+            off, lim = 0, 200
+        return rows[off:off + lim]
+
+    def activity_page(self, sid="", limit=20, offset=0):
+        """#3301~#3304 페이징 — (actions, total, has_more)."""
+        rows = self.activity.tail(0)
+        sid = str(sid or "")
+        if sid:
+            rows = [r for r in rows if r.get("sid") == sid]
+        total = len(rows)
+        try:
+            off = max(0, int(offset or 0))
+            lim = max(1, int(limit or 20))
+        except (TypeError, ValueError):
+            off, lim = 0, 20
+        part = rows[off:off + lim]
+        return part, total, (off + len(part)) < total
 
     # ---- 로그인 실패 차단 (IP별 5회 → 300초)
     def blocked_for(self, ip, now=None):

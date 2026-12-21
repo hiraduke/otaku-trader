@@ -138,19 +138,72 @@ def t_dash_auth():
                           detail="password=LEAK-PW-789 token: LEAK-TOK-999 접수", ip="10.0.0.12", now=t0 + 601)
         acts = c.activity_for(l3["sid"], limit=50)
         act_file = open(os.path.join(d, "auth3_activity_log.jsonl"), encoding="utf-8").read()
-        check("세부 행위 로그 기록 — 접속자·시간·화면·누른 버튼·종목",
-              len(acts) == 2 and acts[0]["action"] == "order_click" and acts[0]["name"] == "종료사람"
-              and acts[0]["screen"] == "메인 · 호가 주문" and "매수 주문 버튼 클릭" in acts[0]["button"]
-              and acts[0]["symbol"] == "005930" and bool(acts[0]["ts"])
-              and acts[1]["action"] == "order_send" and "주문 전송" in acts[1]["button"],
+        # #3283: 행위 로그는 최신순(내림차순) — 나중에 남긴 order_send 가 acts[0]
+        check("세부 행위 로그 기록 — 접속자·시간·화면·누른 버튼·종목 · 최신순(내림차순)",
+              len(acts) == 2 and acts[0]["action"] == "order_send" and "주문 전송" in acts[0]["button"]
+              and acts[1]["action"] == "order_click" and acts[1]["name"] == "종료사람"
+              and acts[1]["screen"] == "메인 · 호가 주문" and "매수 주문 버튼 클릭" in acts[1]["button"]
+              and acts[1]["symbol"] == "005930" and bool(acts[1]["ts"]),
               json.dumps(acts[0], ensure_ascii=False)[:160])
         check("행위 로그에 비밀번호·토큰 등 인증 정보 절대 미기록",
               "LEAK-PW" not in act_file and "LEAK-TOK" not in act_file
               and "LEAK-PW" not in json.dumps(acts, ensure_ascii=False)
-              and "password=***" in acts[1].get("detail", ""),
-              acts[1].get("detail", ""))
+              and "password=***" in acts[0].get("detail", ""),
+              acts[0].get("detail", ""))
         check("다른 세션의 행위 로그는 섞이지 않음(세션 id 필터)",
               c.activity_for(l1["sid"], limit=50) == [], "")
+
+        # #3283 접속·행위 로그 영구 보관 · 최신 접속시간이 맨 위(내림차순)
+        for i in range(60):
+            c.record_activity(l3["sid"], screen="메인", action="click", button=f"버튼 {i}", now=t0 + 700 + i)
+        full = c.activity_for(l3["sid"], limit=1000)
+        al = da.AccessLog(os.path.join(d, "big_access.jsonl"), max_lines=10)
+        for i in range(40):
+            al.write({"event": "access", "ts": f"2026-12-21T10:{i:02d}:00", "ip": "1.1.1.1", "n": i})
+        _al_lines = open(al.path, encoding="utf-8").read().strip().split("\n")
+        _al_tail = al.tail(5)
+        _al_all = al.tail(0)
+        check("#3283 접속 로그 영구 보관 — 상한(max_lines)을 넘어도 오래된 기록을 지우지 않음 · tail() 는 최신순(접속시간 내림차순)",
+              len(_al_lines) == 40 and len(_al_all) == 40
+              and [x["n"] for x in _al_tail] == [39, 38, 37, 36, 35]
+              and _al_all[0]["n"] == 39 and _al_all[-1]["n"] == 0,
+              f"lines={len(_al_lines)} tail={[x['n'] for x in _al_tail]}")
+        check("#3283 세부 행위 로그 최신순(내림차순) — 가장 최근 기록이 맨 앞 · 전부 보관",
+              len(full) == 62 and full[0]["button"] == "버튼 59" and full[1]["button"] == "버튼 58"
+              and full[-1]["action"] == "order_click",
+              str([x.get("button") for x in full[:3]]))
+
+        # #3301~#3304 접속 로그 페이지 — 최근 20건 + 더보기(20건씩) · has_more/total · 같은 초는 seq 보조 기준
+        al2 = da.AccessLog(os.path.join(d, "page_access.jsonl"))
+        for i in range(45):
+            al2.write({"event": "access", "ts": "2026-12-21T10:00:00" if i < 3 else f"2026-12-21T10:{i:02d}:00", "ip": "1.1.1.1", "n": i})
+        p0 = al2.page(offset=0, limit=20)
+        p1 = al2.page(offset=20, limit=20)
+        p2 = al2.page(offset=40, limit=20)
+        check("#3301~#3304 접속 로그 페이지 — 최신순 20건 · total/has_more · 더보기 20건씩 추가 · 남은 건 없으면 has_more False · 영구 보관(45건 전부)",
+              len(p0[0]) == 20 and p0[1] == 45 and p0[2] is True
+              and len(p1[0]) == 20 and p1[1] == 45 and p1[2] is True
+              and len(p2[0]) == 5 and p2[1] == 45 and p2[2] is False
+              and [x["n"] for x in p0[0][:4]] == [44, 43, 42, 41]
+              and [x["n"] for x in p2[0]] == [4, 3, 2, 1, 0],
+              f"p0={len(p0[0])},{p0[1]},{p0[2]} p2={len(p2[0])},{p2[1]},{p2[2]}")
+        check("#3301~#3304 같은 초 기록은 기록 번호(seq) 내림차순 보조 기준으로 순서 고정 · seq 생략 레코드에도 번호 채움",
+              all(isinstance(x.get("seq"), int) and x["seq"] > 0 for x in p2[0])
+              and [x["seq"] for x in al2.tail(3)] == sorted([x["seq"] for x in al2.tail(3)], reverse=True)
+              and len({x["seq"] for x in al2.tail(0)}) == 45,
+              str([(x.get("n"), x.get("seq")) for x in al2.tail(3)]))
+        c.set_max_sessions(0)
+        for i in range(22):
+            c.login(f"접속자{i:02d}", "Abcd-admin-1234", f"10.1.0.{i+1}", client_id=f"c_page{i:04d}", now=t0 + 2000 + i)
+        sp0 = c.sessions.page(limit=20, offset=0, now=t0 + 3000)
+        sp1 = c.sessions.page(limit=20, offset=20, now=t0 + 3000)
+        sp_all = c.sessions.list(limit=9999, now=t0 + 3000)
+        check("#3301~#3304 로그인 현황 페이지 — 최신순(내림차순) 20건 · offset 20 나머지 · total/has_more · seq 필드 포함 · 상한에 잘리지 않음",
+              len(sp0[0]) == 20 and sp1[1] == 25 and sp1[2] is False and len(sp1[0]) == 5
+              and sp0[0][0]["name"] == "접속자21" and sp0[0][1]["name"] == "접속자20"
+              and all("seq" in x for x in sp0[0]) and len(sp_all) == sp1[1]
+              and all(int(sp_all[i].get("seq") or 0) >= int(sp_all[i+1].get("seq") or 0) for i in range(len(sp_all)-1)),
+              f"p0={len(sp0[0])}/{sp0[1]}/{sp0[2]} p1={len(sp1[0])}/{sp1[1]}/{sp1[2]} first={sp0[0][0]['name']}")
 
         # 7) 세션 영속 저장 — 새 AuthManager 가 세션·끊긴 시간 유지
         c2 = da.AuthManager(os.path.join(d, "auth3.json"), local_bypass=False)
@@ -316,6 +369,49 @@ def t_chart_boundary_and_ui():
           'id="authMaxSessions"' in src and 'id="authSessionsTable"' in src
           and all(h in src for h in ("접속시간</th>", "이름</th>", "IP</th>", "MAC</th>", "세션이 끊긴 시간</th>"))
           and 'id="authActivityTable"' in src and "openAuthActivity" in src, "")
+    # #3281·#3283 외부 접속 잠금 2열 배치 · 접속 로그 표 우측 수직 스크롤바 · 최신순
+    check("#3281 외부 접속 잠금 2열 배치 — 왼쪽(외부 접속 통로 + 동시 접속/로그인 현황·행위 로그 표) · 오른쪽(운영자/조회 전용 비밀번호 + 안내 + 로그아웃)",
+          'class="settings-stack keys-cols sec-cols"' in src and 'class="sec-col sec-left"' in src and 'class="sec-col sec-right"' in src
+          and "#secPanel .settings-stack.sec-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)" in src
+          and src.index('class="sec-col sec-left"') < src.index('id="authSessionsBox"') < src.index('class="sec-col sec-right"')
+          and src.index('class="sec-col sec-right"') < src.index('id="pwAdmin"') < src.index('id="btnLogout"')
+          and src.index('id="btnTunnelStart"') < src.index('class="sec-col sec-right"'), "")
+    check("#3283 접속 로그 표 우측 수직 스크롤바(max-height + overflow-y:auto · 스크롤바 색 · sticky 머리줄) · 행위 로그 최신순(역순 재정렬 제거)",
+          ".auth-table-wrap{max-height:260px;overflow-y:auto" in src and "scrollbar-gutter:stable" in src
+          and ".auth-table-wrap::-webkit-scrollbar{" in src
+          and ".auth-table-wrap table thead th{position:sticky;top:0" in src
+          and ".slice().reverse()" not in src.split("async function loadAuthActivity")[1].split("async function")[0]
+          and "영구 보관" in _read("dash_auth.py") and "최신순" in _read("dash_auth.py"), "")
+    check("#3301~#3304 접속 로그 UI — 처음 20건 · 하단 [더보기] 버튼(20건씩 추가 · 남은 건 없으면 hidden) · 운영자 전용 API(offset/limit·total·has_more) · 삭제 버튼 없음",
+          'id="btnAuthSessionsMore"' in src and 'id="btnAuthActivityMore"' in src and "hidden" in src.split('id="btnAuthSessionsMore"')[1][:40]
+          and "const AUTH_PAGE = {size: 20," in src and "loadAuthSessions(true)" in src and "loadAuthActivity(AUTH_SEL_SID, true)" in src
+          and "&limit=${AUTH_PAGE.size}&offset=${off}" in src
+          and "auth.sessions.page(limit=limit, offset=offset)" in src and "auth.activity_page(sid, limit=limit, offset=offset)" in src
+          and '"total": total, "has_more": has_more' in src
+          and "auth.sessions.page" in src and "로그인 기록을 삭제" not in src and "delete_session" not in src, "")
+    check("#3281 1280px 이하 1열 전환 — 운영자/조회 전용 비밀번호 카드(sec-right)가 접속 로그 표(sec-left) 위로 (CSS order)",
+          "@media (max-width:1280px){#secPanel .settings-stack.sec-cols{grid-template-columns:1fr}" in src
+          and "#secPanel .sec-right{order:1}#secPanel .sec-left{order:2}" in src, "")
+    check("#3306·#3307 로그인 현황 표 — MAC · 세션이 끊긴 시간 열 가운데 정렬(ctr) · 긴 값 1줄 + title 툴팁 · '접속 중' 표시 유지",
+          '<th class="ctr" data-sort="mac">MAC</th>' in src and '<th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th>' in src
+          and '<td class="ctr auth-mac"' in src and '<td class="ctr auth-ended"' in src
+          and "#authSessionsTable th.ctr,#authSessionsTable td.ctr{text-align:center}" in src
+          and "#authSessionsTable td.auth-mac,#authSessionsTable td.auth-ended{white-space:nowrap;overflow:hidden;text-overflow:ellipsis" in src
+          and '접속 중</span>' in src and 'title="${esc(s.active ? "접속 중"' in src, "")
+    check("#3310~#3313 범례를 차트 위(당일 종목별 표 아래·차트 바로 위)로 이동 · RSI/미체결 안내 상시 문구 제거 → ? 도움말로만",
+          'class="chart-legend legend-top"' in src
+          and src.index('class="chart-legend legend-top"') < src.index('<div class="chart-box" id="chartBox">')
+          and '<span>RSI(14) 위 70 / 아래 30</span>' not in src
+          and '타점에 마우스를 올리면 말풍선 · 누르면 체결가 차이·사유·당시 로그</span>' not in src.split('chSource')[0]
+          and 'id="chHintPop"' in src and 'id="chHintTip"' in src
+          and '.chart-legend.legend-top{' in src, "")
+    check("#3316·#3317 ? 도움말을 마우스 오버·클릭으로 열고 닫기 · RSI 기준값은 현재 지표 설정값(CH.rsiLevels · 기본 70/30)을 읽어 표시 · 범례 위에 얇은 구분선",
+          "function chHintText(){" in src and "CH.rsiLevels.upper)) || 70" in src and "CH.rsiLevels.lower)) || 30" in src
+          and "tip.onclick = (ev) => { ev.stopPropagation(); CH_HINT.pinned = !CH_HINT.pinned; chHintShow(CH_HINT.pinned); }" in src
+          and "tip.onmouseenter = () => chHintShow(true);" in src
+          and "RSI(${per}) 위 ${up} / 아래 ${lo}" in src
+          and '.chart-legend.legend-top{flex:0 0 auto;padding:2px 5px 2px;border:0;border-top:1px solid var(--line2);margin-top:1px}' in src
+          and '.ch-help-pop{' in src and "paintChHint" in src, "")
 
     # rrAxisTicks 분봉 날짜 경계 — 실제 JS 실행 (노드가 있으면)
     node = None
