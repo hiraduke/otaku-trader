@@ -6124,6 +6124,11 @@ th,table th,.dt th,.dt thead th,.dt th.num{text-align:center}
 .dt th,.dt td{padding:6px 9px}
 .acct-table td{padding:6px 6px}
 .acct-table th{padding:6px 6px}
+/* #1293 저장된 계좌 표 — 작은 화면·다른 폰트 환경에서도 상자 폭 안에 들어오게 촘촘히 */
+.acct-table{font-size:12px}
+.acct-table th,.acct-table td{padding:5px 4px;font-size:12px}
+.acct-table .acct-name .lbl{font-size:12px}
+.acct-table .acct-name .meta,.acct-table .acct-name small{font-size:11px}
 /* #2450 로그 시간 칸 — 오늘 HH:MM:SS 에 빈 공간이 남지 않게 고정 최소폭 제거 */
 .tl-row .tl-t{min-width:0;width:auto;flex:0 0 auto;margin-right:7px;color:#6f7885;font-variant-numeric:tabular-nums}
 /* #2451 로그 모드 표시 — 네모 박스 배지 대신 작은 색점(●) 하나 */
