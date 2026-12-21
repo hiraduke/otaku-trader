@@ -21,17 +21,70 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import threading
 import time
 from datetime import datetime
 
 COOKIE_NAME = "otk_session"
+CLIENT_COOKIE = "otk_client"
 ROLES = ("admin", "viewer")
 FAIL_MAX = 5
 FAIL_WINDOW_SEC = 300          # 5회 실패 시 차단 시간
 SESSION_TTL_SEC = 12 * 3600
 PBKDF2_ITER = 120_000
+DEFAULT_MAX_SESSIONS = 10      # 동시 접속 인원 기본 상한 (0 = 제한 없음)
+MAX_NAME_LEN = 20
+MAX_UA_LEN = 180
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+_SENSITIVE_DETAIL_RE = re.compile(r"(?i)(password|passwd|pass|token|secret|cookie|authorization|session)\s*[:=]\s*\S+")
+_SENSITIVE_KEY_RE = re.compile(r"(?i)(pass|pw|token|secret|cookie|authorization|session|apikey|app_key|app_secret)")
+
+
+def _iso_from_ts(ts):
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return _now_iso()
+
+
+def clean_visitor_name(value):
+    """로그인 이름 — 제어문자 제거·공백 정리·길이 제한. 비면 빈 문자열."""
+    s = str(value or "")
+    s = re.sub(r"[\x00-\x1f\x7f]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:MAX_NAME_LEN]
+
+
+def clean_client_id(value):
+    s = str(value or "").strip()
+    return s if CLIENT_ID_RE.fullmatch(s) else ""
+
+
+def sanitize_activity_detail(detail):
+    """행위 로그 detail 에 비밀번호·토큰·쿠키 같은 인증 값이 절대 들어가지 않게 정리한다."""
+    if detail is None:
+        return ""
+    if isinstance(detail, dict):
+        clean = {}
+        for k, v in detail.items():
+            ks = str(k)
+            if _SENSITIVE_KEY_RE.search(ks):
+                continue
+            if isinstance(v, (dict, list, tuple)):
+                clean[ks] = json.loads(sanitize_activity_detail(json.dumps(v, ensure_ascii=False)) or "null")
+            else:
+                clean[ks] = sanitize_activity_detail(v)
+        try:
+            return json.dumps(clean, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return ""
+    s = str(detail)
+    s = _SENSITIVE_DETAIL_RE.sub(lambda m: m.group(1) + "=***", s)
+    s = re.sub(r"[\x00-\x1f\x7f]", " ", s)
+    return s.strip()[:240]
+
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 PROXY_HEADERS = ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "CF-Ray")
 # 실전매매 로컬 PC 한정 허용(#1341·#1355·#1384): 프록시(터널) 경유를 가리기 위한 헤더 전체 목록
@@ -49,7 +102,8 @@ VIEWER_GET_ALLOW = {
     "/api/symbol_search", "/api/rules", "/api/collect_status", "/api/ws_status",
     "/api/auth/status", "/api/watchlist", "/api/nightly_status",
 }
-VIEWER_POST_ALLOW = {"/api/strategy_backtest", "/api/rule_scan", "/api/auth/logout", "/api/auth/login"}
+VIEWER_POST_ALLOW = {"/api/strategy_backtest", "/api/rule_scan", "/api/auth/logout", "/api/auth/login",
+                     "/api/auth/activity"}
 
 
 def _now_iso():
@@ -121,15 +175,207 @@ class AccessLog:
             return []
 
 
+class SessionStore:
+    """로그인 세션(접속자 이름·브라우저 표식·접속시간·세션이 끊긴 시간) 보관.
+
+    _dashboard/sessions.json 에 영속 저장해 서버 재시작 뒤에도 "세션이 끊긴 시간"이 남는다.
+    만료된 세션은 조회·로그인·검증 시점에 만료 시각을 "세션이 끊긴 시간"으로 확정한다.
+    """
+
+    def __init__(self, path=None, max_records=500):
+        self.path = path
+        self.max_records = max(1, int(max_records or 500))
+        self._lock = threading.RLock()
+        self.sessions = []
+        self._load()
+
+    def _load(self):
+        out = []
+        if self.path and os.path.exists(self.path):
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    doc = json.load(f)
+                rows = doc.get("sessions") if isinstance(doc, dict) else doc
+                if isinstance(rows, list):
+                    out = [r for r in rows if isinstance(r, dict) and r.get("sid")]
+            except (OSError, ValueError):
+                out = []
+        self.sessions = out[-self.max_records:]
+
+    def _save(self):
+        if not self.path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"sessions": self.sessions}, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def purge_expired(self, now=None):
+        now = time.time() if now is None else float(now)
+        changed = False
+        with self._lock:
+            for rec in self.sessions:
+                if rec.get("active") is False:
+                    continue
+                exp = float(rec.get("expires_ts") or 0)
+                if exp <= now:
+                    rec["active"] = False
+                    rec["ended_ts"] = exp
+                    rec["ended_at"] = _iso_from_ts(exp)
+                    rec["end_reason"] = rec.get("end_reason") or "expired"
+                    changed = True
+            if changed:
+                self._save()
+        return changed
+
+    def start(self, role, name, client_id, ip="", ua="", ttl=SESSION_TTL_SEC, now=None):
+        now = time.time() if now is None else float(now)
+        exp = now + int(ttl)
+        with self._lock:
+            self.purge_expired(now)
+            sid = secrets.token_hex(9)
+            rec = {
+                "sid": sid,
+                "role": role,
+                "name": clean_visitor_name(name),
+                "client_id": clean_client_id(client_id) or ("c_" + secrets.token_hex(8)),
+                "ip": str(ip or ""),
+                "mac": "—",
+                "ua": str(ua or "")[:MAX_UA_LEN],
+                "started_ts": now,
+                "started_at": _iso_from_ts(now),
+                "last_seen_ts": now,
+                "last_seen": _iso_from_ts(now),
+                "expires_ts": exp,
+                "ended_ts": None,
+                "ended_at": "",
+                "end_reason": "",
+                "active": True,
+            }
+            self.sessions.append(rec)
+            if len(self.sessions) > self.max_records:
+                self.sessions = self.sessions[-self.max_records:]
+            self._save()
+            return dict(rec)
+
+    def get(self, sid):
+        if not sid:
+            return None
+        with self._lock:
+            for rec in self.sessions:
+                if rec.get("sid") == sid:
+                    return rec
+        return None
+
+    def touch(self, sid, now=None):
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            rec = self.get(sid)
+            if rec and rec.get("active") is not False:
+                rec["last_seen_ts"] = now
+                rec["last_seen"] = _iso_from_ts(now)
+
+    def end(self, sid, reason="logout", now=None, end_ts=None):
+        now = time.time() if now is None else float(now)
+        ts = float(end_ts) if end_ts is not None else now
+        with self._lock:
+            rec = self.get(sid)
+            if not rec:
+                return None
+            if rec.get("active") is not False:
+                rec["active"] = False
+                rec["ended_ts"] = ts
+                rec["ended_at"] = _iso_from_ts(ts)
+                rec["end_reason"] = str(reason or "logout")
+                self._save()
+            return dict(rec)
+
+    def replace_client(self, client_id, now=None, reason="replaced"):
+        """같은 브라우저 표식의 이전 활성 세션을 종료한다(새 탭 재로그인으로 인원이 묶이지 않게)."""
+        cid = clean_client_id(client_id)
+        if not cid:
+            return []
+        ended = []
+        with self._lock:
+            for rec in self.sessions:
+                if rec.get("client_id") == cid and rec.get("active") is not False:
+                    r = self.end(rec["sid"], reason=reason, now=now)
+                    if r:
+                        ended.append(r)
+        return ended
+
+    def active_count(self, now=None):
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            self.purge_expired(now)
+            return sum(1 for r in self.sessions if r.get("active") is not False)
+
+    def end_all(self, reason="session_end", now=None):
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            for rec in self.sessions:
+                if rec.get("active") is not False:
+                    rec["active"] = False
+                    rec["ended_ts"] = now
+                    rec["ended_at"] = _iso_from_ts(now)
+                    rec["end_reason"] = reason
+            self._save()
+
+    def list(self, limit=200, now=None):
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            self.purge_expired(now)
+            rows = list(self.sessions)
+        rows.sort(key=lambda r: (float(r.get("started_ts") or 0), r.get("sid") or ""), reverse=True)
+        out = []
+        for r in rows[:max(1, int(limit or 200))]:
+            active = r.get("active") is not False
+            cid = str(r.get("client_id") or "")
+            tag = "#" + (cid[-4:] if len(cid) >= 4 else cid) if cid else "—"
+            out.append({
+                "sid": r.get("sid") or "",
+                "role": r.get("role") or "",
+                "name": r.get("name") or "",
+                "client_id": cid,
+                "client_tag": tag,
+                "ip": r.get("ip") or "",
+                "mac": "—",
+                "ua": r.get("ua") or "",
+                "started_at": r.get("started_at") or "",
+                "last_seen": r.get("last_seen") or "",
+                "ended_at": r.get("ended_at") or "",
+                "end_reason": r.get("end_reason") or "",
+                "active": bool(active),
+                "status": "접속 중" if active else "종료",
+            })
+        return out
+
+
 class AuthManager:
-    """비밀번호 저장(해시) · 세션 쿠키(HMAC) · 실패 차단."""
+    """비밀번호 저장(해시) · 세션 쿠키(HMAC) · 실패 차단 · 접속 세션/행위 로그."""
 
     def __init__(self, state_path, local_bypass=True):
         self.state_path = state_path
         self.local_bypass = bool(local_bypass)
         self._lock = threading.RLock()
         self._fails = {}          # ip -> {"times": [epoch...], "until": epoch}
-        self.state = {"secret": "", "admin": None, "viewer": None, "updated_at": ""}
+        self.state = {"secret": "", "admin": None, "viewer": None, "updated_at": "",
+                      "max_sessions": DEFAULT_MAX_SESSIONS}
+        base_dir = os.path.dirname(state_path) if state_path else ""
+        def _side(default_name):
+            if not base_dir:
+                return None
+            bn = os.path.basename(state_path)
+            if bn == "auth.json":
+                return os.path.join(base_dir, default_name)
+            stem = os.path.splitext(bn)[0] or "auth"
+            return os.path.join(base_dir, stem + "_" + default_name)
+        self.sessions = SessionStore(_side("sessions.json"))
+        self.activity = AccessLog(_side("activity_log.jsonl"), max_lines=5000)
         self._load()
 
     # ---- 상태 파일
@@ -143,14 +389,40 @@ class AuthManager:
                 st = None
         if not isinstance(st, dict):
             st = {}
+        try:
+            mx = int(st.get("max_sessions"))
+        except (TypeError, ValueError):
+            mx = DEFAULT_MAX_SESSIONS
+        mx = max(0, min(100, mx))
         self.state = {
             "secret": str(st.get("secret") or secrets.token_hex(32)),
             "admin": st.get("admin") if isinstance(st.get("admin"), dict) else None,
             "viewer": st.get("viewer") if isinstance(st.get("viewer"), dict) else None,
             "updated_at": st.get("updated_at") or "",
+            "max_sessions": mx,
         }
-        if not st.get("secret"):
+        if not st.get("secret") or "max_sessions" not in st:
             self._save()
+
+    # ---- 동시 접속 인원 제한 설정
+    def get_max_sessions(self):
+        try:
+            return max(0, min(100, int(self.state.get("max_sessions", DEFAULT_MAX_SESSIONS))))
+        except (TypeError, ValueError):
+            return DEFAULT_MAX_SESSIONS
+
+    def set_max_sessions(self, value):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("동시 접속 인원은 0~100 사이 숫자여야 합니다.")
+        if n < 0 or n > 100:
+            raise ValueError("동시 접속 인원은 0~100 사이 숫자여야 합니다.")
+        with self._lock:
+            self.state["max_sessions"] = n
+            self.state["updated_at"] = _now_iso()
+            self._save()
+        return n
 
     def _save(self):
         if not self.state_path:
@@ -209,35 +481,102 @@ class AuthManager:
                 return role
         return None
 
-    # ---- 세션 쿠키 (HMAC-SHA256)
+    # ---- 세션 쿠키 (HMAC-SHA256, 세션 id 포함)
     def _sign(self, payload):
         key = self.state["secret"].encode("utf-8")
         return hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
-    def issue_cookie_value(self, role, ttl=SESSION_TTL_SEC, now=None):
+    def issue_cookie_value(self, role, ttl=SESSION_TTL_SEC, now=None, sid=""):
         now = int(time.time() if now is None else now)
         exp = now + int(ttl)
-        payload = f"{role}.{exp}"
+        payload = f"{role}.{sid}.{exp}" if sid else f"{role}.{exp}"
         sig = self._sign(payload)
         raw = f"{payload}.{sig}".encode("utf-8")
         return base64.urlsafe_b64encode(raw).decode("ascii")
 
-    def verify_cookie_value(self, value, now=None):
+    def parse_cookie_token(self, value, now=None, allow_expired=False):
+        """쿠키 값 → {role, sid, exp, legacy} (서명·만료만 확인, 세션 존재는 별도 확인)."""
         if not value:
             return None
         try:
             raw = base64.urlsafe_b64decode(str(value).encode("ascii")).decode("utf-8")
-            role, exp_s, sig = raw.rsplit(".", 2)
+            parts = raw.split(".")
+            if len(parts) == 4:
+                role, sid, exp_s, sig = parts
+                payload = f"{role}.{sid}.{exp_s}"
+                legacy = False
+            elif len(parts) == 3:
+                role, exp_s, sig = parts
+                sid = ""
+                payload = f"{role}.{exp_s}"
+                legacy = True
+            else:
+                return None
             if role not in ROLES:
                 return None
-            payload = f"{role}.{exp_s}"
             if not hmac.compare_digest(sig, self._sign(payload)):
                 return None
-            if int(exp_s) < int(time.time() if now is None else now):
+            exp = int(exp_s)
+            expired = exp < int(time.time() if now is None else now)
+            if expired and not allow_expired:
                 return None
-            return role
+            return {"role": role, "sid": sid, "exp": exp, "legacy": legacy, "expired": expired}
         except Exception:
             return None
+
+    def _expire_session_for_token(self, info, now):
+        sid = (info or {}).get("sid") or ""
+        if sid:
+            rec = self.sessions.get(sid)
+            if rec and rec.get("active") is not False:
+                exp = float(rec.get("expires_ts") or info.get("exp") or now)
+                self.sessions.end(sid, "expired", now=now, end_ts=exp)
+        return None
+
+    def verify_cookie_value(self, value, now=None):
+        now = time.time() if now is None else float(now)
+        info = self.parse_cookie_token(value, now, allow_expired=True)
+        if not info:
+            return None
+        if info.get("expired"):
+            return self._expire_session_for_token(info, now)
+        sid = info.get("sid") or ""
+        if sid:
+            with self._lock:
+                rec = self.sessions.get(sid)
+                if not rec or rec.get("role") != info["role"]:
+                    return None
+                if rec.get("active") is False:
+                    return None
+                exp = float(rec.get("expires_ts") or info.get("exp") or 0)
+                if exp <= now:
+                    self.sessions.end(sid, "expired", now=now, end_ts=exp)
+                    return None
+                self.sessions.touch(sid, now)
+            return info["role"]
+        return info["role"]
+
+    def session_for_cookie(self, value, now=None):
+        """유효한 로그인 세션이면 세션 레코드(sid·name 등)를 돌려준다."""
+        now = time.time() if now is None else float(now)
+        info = self.parse_cookie_token(value, now, allow_expired=True)
+        if not info:
+            return None
+        if info.get("expired"):
+            self._expire_session_for_token(info, now)
+            return None
+        if not info.get("sid"):
+            return None
+        with self._lock:
+            rec = self.sessions.get(info["sid"])
+            if not rec or rec.get("active") is False or rec.get("role") != info["role"]:
+                return None
+            exp = float(rec.get("expires_ts") or info.get("exp") or 0)
+            if exp <= now:
+                self.sessions.end(rec["sid"], "expired", now=now, end_ts=exp)
+                return None
+            self.sessions.touch(rec["sid"], now)
+            return dict(rec)
 
     def cookie_header(self, value, max_age=SESSION_TTL_SEC, secure=False):
         parts = [f"{COOKIE_NAME}={value}", "Path=/", "HttpOnly", "SameSite=Lax",
@@ -245,6 +584,84 @@ class AuthManager:
         if secure:
             parts.append("Secure")
         return "; ".join(parts)
+
+    def client_cookie_header(self, value, max_age=365 * 24 * 3600, secure=False):
+        parts = [f"{CLIENT_COOKIE}={value}", "Path=/", "HttpOnly", "SameSite=Lax",
+                 f"Max-Age={int(max_age)}"]
+        if secure:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    # ---- 로그인(이름 필수 · 동시 접속 인원 제한 · 세션 생성)
+    def login(self, visitor_name, password, ip, client_id="", user_agent="", now=None):
+        now = time.time() if now is None else float(now)
+        name = clean_visitor_name(visitor_name)
+        if not name:
+            return {"ok": False, "status": 400, "reason": "name_required",
+                    "error": "이름을 입력해 주세요."}
+        wait = self.blocked_for(ip, now)
+        if wait > 0:
+            return {"ok": False, "status": 429, "reason": "blocked", "wait_s": wait,
+                    "error": f"로그인 실패가 많아 잠겼습니다. {wait}초 후 다시 시도해 주세요."}
+        if not self.has_any_password():
+            return {"ok": False, "status": 401, "reason": "no_password",
+                    "error": "아직 비밀번호가 없습니다. PC(로컬) 대시보드의 설정 탭 [외부 접속 잠금]에서 먼저 비밀번호를 정해 주세요."}
+        role = self.check_password(password)
+        if not role:
+            r = self.record_fail(ip, now)
+            if r.get("blocked"):
+                return {"ok": False, "status": 429, "reason": "password_blocked", "wait_s": FAIL_WINDOW_SEC,
+                        "error": "로그인 5회 실패 — 300초 동안 잠깁니다."}
+            return {"ok": False, "status": 401, "reason": "bad_password", "count": r.get("count"),
+                    "error": f"비밀번호가 맞지 않습니다. ({r.get('count')}/{FAIL_MAX}회)"}
+        self.reset_fail(ip)
+        cid = clean_client_id(client_id) or ("c_" + secrets.token_hex(8))
+        with self._lock:
+            self.sessions.purge_expired(now)
+            self.sessions.replace_client(cid, now=now)
+            mx = self.get_max_sessions()
+            if mx > 0 and self.sessions.active_count(now) >= mx:
+                return {"ok": False, "status": 429, "reason": "session_limit", "max_sessions": mx,
+                        "active_count": self.sessions.active_count(now), "client_id": cid, "name": name,
+                        "error": f"동시 접속 인원 제한(최대 {mx}명)을 초과해 지금은 접속할 수 없습니다. 잠시 후 다시 시도해 주세요."}
+            rec = self.sessions.start(role, name, cid, ip=ip, ua=user_agent, ttl=SESSION_TTL_SEC, now=now)
+        return {"ok": True, "status": 200, "role": role, "sid": rec["sid"], "name": name,
+                "client_id": rec["client_id"], "record": rec}
+
+    def logout(self, sid, now=None):
+        return self.sessions.end(sid, "logout", now=now)
+
+    # ---- 세부 행위 로그(접속자·시간·화면·누른 버튼·종목) — 인증 정보는 남기지 않는다
+    def record_activity(self, sid, screen="", action="", button="", symbol="", detail="", ip="", now=None):
+        sid = str(sid or "")
+        rec = self.sessions.get(sid) if sid else None
+        entry = {
+            "event": "activity",
+            "ts": _iso_from_ts(time.time() if now is None else now),
+            "sid": sid,
+            "name": (rec or {}).get("name") or "",
+            "role": (rec or {}).get("role") or "",
+            "ip": str(ip or (rec or {}).get("ip") or ""),
+            "screen": str(screen or "")[:60],
+            "action": str(action or "")[:30],
+            "button": str(button or "")[:80],
+            "symbol": str(symbol or "").upper()[:20],
+        }
+        det = sanitize_activity_detail(detail)
+        if det:
+            entry["detail"] = det
+        self.activity.write(entry)
+        return entry
+
+    def activity_for(self, sid="", limit=200):
+        rows = self.activity.tail(self.activity.max_lines)
+        sid = str(sid or "")
+        if sid:
+            rows = [r for r in rows if r.get("sid") == sid]
+        try:
+            return rows[-max(1, int(limit or 200)):]
+        except (TypeError, ValueError):
+            return rows[-200:]
 
     # ---- 로그인 실패 차단 (IP별 5회 → 300초)
     def blocked_for(self, ip, now=None):
@@ -353,10 +770,11 @@ class AuthManager:
         return ""
 
 
-def login_page_html(error="", info=""):
-    """외부 접속 로그인 화면 (외부 CDN·스크립트 없음)."""
+def login_page_html(error="", info="", visitor_name=""):
+    """외부 접속 로그인 화면 — 이름 입력 필수 · 외부 CDN·스크립트 없음."""
     err = f'<div class="err">{html.escape(error)}</div>' if error else ""
     nfo = f'<div class="info">{html.escape(info)}</div>' if info else ""
+    name_val = html.escape(clean_visitor_name(visitor_name))
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OTAKU TRADER · 로그인</title>
@@ -373,24 +791,35 @@ button{{width:100%;background:#2f5d50;border:1px solid #3d7565;border-radius:4px
 </style></head><body>
 <form class="box" method="POST" action="/api/auth/login" id="f">
   <h1>OTAKU TRADER</h1>
-  <div class="sub">외부 접속 잠금 · 운영자 또는 조회 전용 비밀번호를 넣어 주세요.<br>인증되면 대시보드로 이동합니다.</div>
+  <div class="sub">외부 접속 잠금 · 이름과 비밀번호를 넣어 주세요.<br>인증되면 대시보드로 이동합니다.</div>
   {err}{nfo}
+  <label for="nm">이름</label>
+  <input type="text" id="nm" name="visitor_name" placeholder="예: 홍길동" maxlength="20" autocomplete="name" value="{name_val}" autofocus required>
   <label for="pw">비밀번호</label>
-  <input type="password" id="pw" name="password" autocomplete="current-password" autofocus>
+  <input type="password" id="pw" name="password" autocomplete="current-password">
   <button type="submit">로그인</button>
 </form>
 <script>
-document.getElementById('f').addEventListener('submit', async function(ev){{
-  ev.preventDefault();
-  var pw = document.getElementById('pw').value;
-  try{{
-    var r = await fetch('/api/auth/login', {{method:'POST', headers:{{'Content-Type':'application/json'}},
-      body: JSON.stringify({{password: pw}})}});
-    var d = await r.json();
-    if (d && d.ok){{ location.href = '/'; return; }}
-    document.querySelector('.box').insertAdjacentHTML('afterbegin',
-      '<div class="err">' + (d && d.error ? d.error : '로그인 실패') + '</div>');
-  }}catch(e){{ alert('서버 연결 실패: ' + e.message); }}
-}});
+(function(){{
+  var form = document.getElementById('f'), nmEl = document.getElementById('nm'), pwEl = document.getElementById('pw');
+  function showErr(msg){{
+    var old = form.querySelector('.err.js-err'); if (old) old.remove();
+    var d = document.createElement('div'); d.className = 'err js-err'; d.textContent = msg || '로그인 실패';
+    form.insertBefore(d, form.firstChild);
+  }}
+  form.addEventListener('submit', async function(ev){{
+    ev.preventDefault();
+    var nm = (nmEl.value || '').trim(), pw = pwEl.value || '';
+    if (!nm){{ showErr('이름을 입력해 주세요.'); nmEl.focus(); return; }}
+    if (!pw){{ showErr('비밀번호를 입력해 주세요.'); pwEl.focus(); return; }}
+    try{{
+      var r = await fetch('/api/auth/login', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+        body: JSON.stringify({{visitor_name: nm, password: pw}})}});
+      var d = await r.json();
+      if (d && d.ok){{ location.href = '/'; return; }}
+      showErr(d && d.error ? d.error : '로그인하지 못했습니다. 이름과 비밀번호를 확인해 주세요.');
+    }}catch(e){{ alert('서버 연결 실패: ' + e.message); }}
+  }});
+}})();
 </script>
 </body></html>"""

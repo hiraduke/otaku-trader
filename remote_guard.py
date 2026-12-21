@@ -84,6 +84,7 @@ REMOTE_VIEWER_POST_ALLOWLIST = frozenset(
         "/api/rule_scan",
         "/api/auth/logout",
         "/api/auth/login",
+        "/api/auth/activity",
     }
 )
 
@@ -94,6 +95,8 @@ REMOTE_ADMIN_GET_ALLOWLIST = frozenset(
         "/index.html",
         "/api/health",
         "/api/auth/status",
+        "/api/auth/sessions",
+        "/api/auth/activity",
         "/api/state",
         "/api/watchlist",
         "/api/watchlist/export",
@@ -129,6 +132,7 @@ REMOTE_ADMIN_GET_ALLOWLIST = frozenset(
 REMOTE_ADMIN_POST_ALLOWLIST = frozenset(
     {
         "/api/auth/logout",
+        "/api/auth/activity",
         "/api/watchlist",
         "/api/strategy_backtest",
         "/api/rule_scan",
