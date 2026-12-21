@@ -2465,7 +2465,7 @@ def t_ui():
         pg.evaluate("loadKeys()"); time.sleep(1.2)
         kt = pg.evaluate("""(() => {
             const t = document.getElementById('acctTablePaper');
-            const ths = t ? [...t.querySelectorAll('thead th')].map(x => x.innerText.trim()) : [];
+            const ths = t ? [...t.querySelectorAll('thead th')].map(x => x.innerText.replace(/\\s+/g, ' ').trim()) : [];
             const trs = t ? [...t.querySelectorAll('tbody tr.acct-tr')] : [];
             const rows = trs.map(tr => ({id: tr.dataset.id, kind: (tr.querySelector('.acct-kind')||{}).innerText || '',
                 name: (tr.querySelector('.acct-name')||{}).innerText || '',
@@ -2486,9 +2486,9 @@ def t_ui():
                                   noteShown: !!(nte && nte.getBoundingClientRect().width > 0)} : null,
                     rawLeak: /UITABLEKEYZZZZ9999|UITABLESECRETZZZZ9999|PAPERKEYAAAA1111|PAPERSECRETAAAA1111/.test(raw)};
         })()""")
-        check("#910·#913 계좌 API 키 목록 — 한 줄 표(thead: 선택·실행 구분·계좌 이름·계좌번호·API 키(끝4)·API 시크릿 키(끝4)·수정/삭제)",
-              kt["table"] and kt["ths"][:6] == ["선택", "실행 구분", "계좌 이름·계좌번호", "API 키(끝 4자리)",
-                                                "API 시크릿 키(끝 4자리)", "수정 / 삭제"], str(kt["ths"]))
+        check("#910·#913·#3377 계좌 API 키 목록 — 한 줄 표(thead: 주문 대상·실행 구분·계좌 이름·계좌번호·API 키(끝4)·API 시크릿 키(끝4)·기본 조회·주문·수정/삭제)",
+              kt["table"] and kt["ths"][:7] == ["주문 대상", "실행 구분", "계좌 이름·계좌번호", "API 키(끝 4자리)",
+                                                 "API 시크릿 키(끝 4자리)", "기본 조회·주문", "수정 / 삭제"], str(kt["ths"]))
         trm = next((r_ for r_ in kt["rows"] if r_["id"] == tmp_id), None)
         check("#910·#913 계좌 표 행 — 선택 체크박스·실행 구분(모의)·계좌 이름·계좌번호(마스킹)·API 키/시크릿 끝 4자리·수정/삭제 · 원문 비노출",
               bool(trm) and trm["chk"] and trm["chkOn"] is True and trm["kind"] == "모의"
@@ -2543,7 +2543,7 @@ def t_ui():
         check("#1293 저장된 계좌 목록이 제목·개수 배지와 함께 표(입력칸 위)로 뚜렷이 보임 — 테두리·머리글 배경·행 높이·높은 글자 대비",
               kt2["rows"] >= 2 and kt2["onRows"] == 1 and "저장된 모의투자 계좌 목록" in kt2["head"]
               and kt2["count"] == f"{kt2['rows']}개"
-              and kt2["headTop"] < kt2["tblTop"] < kt2["formTop"]
+              and kt2["formTop"] < kt2["headTop"] < kt2["tblTop"]
               and kt2["tblH"] >= 44 and kt2["rowH"] >= 28
               and kt2["borderW"] == "1px" and kt2["borderStyle"] == "solid"
               and kt2["thBg"] != kt2["tableBg"]
@@ -2556,8 +2556,9 @@ def t_ui():
               and ".settings-stack.keys-cols .acct-table{width:100%;max-width:100%;table-layout:fixed}" in _src1293
               and ".settings-stack.keys-cols .key-row input{width:100%;max-width:none" in _src1293
               and kt2["tblLayout"] == "fixed"
-              and kt2["tblW"] <= kt2["gboxW"] - 10 and max(kt2["tds"]) <= 400
-              and kt2["tds"][0] <= 40 and kt2["tds"][-1] <= 140
+              and kt2["tblW"] <= kt2["gboxW"] - 10 and max(kt2["tds"]) <= 620
+              and kt2["tds"][0] <= 90 and kt2["tds"][-1] <= 90
+              and sum(kt2["tds"]) <= kt2["tblW"] + 2
               and kt2["inpKeyW"] >= 300 and kt2["inpKeyW"] == kt2["inpLabelW"] == kt2["inpAcctW"]
               and kt2["labelColW"] <= 80,
               str({k: kt2[k] for k in ("tblW", "gboxW", "csWidth", "tds", "inpKeyW", "inpLabelW", "inpAcctW", "labelColW", "tblLayout")}))
@@ -2584,9 +2585,9 @@ def t_ui():
         check("#1657·#1659·#2221·#2223 계좌 표(.acct-table)도 공통 표 스타일(.dt) — 모든 th 중앙 · 짧은 구분/액션 td(선택·실행 구분·수정/삭제) 중앙 · 문자 좌측",
               bool(_a) and "dt" in (_a.get("cls") or "").split() and _a.get("collapse") == "collapse"
               and _a.get("borderT") == "1px" and _a.get("thPos") == "sticky"
-              and (_a.get("thAligns") or []) == ["center"] * 6
+              and (_a.get("thAligns") or []) == ["center"] * 7
               and _a.get("tdL") == "0px" and _a.get("tdR") == "0px"
-              and (_a.get("tdAligns") or []) == ["center", "center", "left", "left", "left", "center"], str(_a))
+              and (_a.get("tdAligns") or []) == ["center", "center", "left", "left", "left", "center", "center"], str(_a))
         check("#1657·#1659 비교 표(.cmp-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 · 문자(첫 열) 좌측 · 숫자 열 우측",
               bool(_c) and "dt" in (_c.get("cls") or "").split() and _c.get("collapse") == "collapse"
               and _c.get("borderT") == "1px" and _c.get("tdL") == "0px" and _c.get("tdR") == "0px"
@@ -2939,6 +2940,86 @@ def t_ui():
             check("v2.0.5 PR-D2 터치 페이지 오류 0건", not terrs, str(terrs[:2])[:160])
         finally:
             pg6.close()
+
+        # --- #3615~: A안 문구 + 1560px 미만 전략 메뉴 접기/열기 드로어 ---
+        pg7 = browser.new_page(viewport={"width": 1280, "height": 800}, locale="ko-KR")
+        p7errs = []
+        pg7.on("pageerror", lambda e: p7errs.append(str(e)))
+        try:
+            pg7.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            closed = pg7.evaluate("""(() => {
+                const btn = document.getElementById('btnStratMenu'), box = document.getElementById('stratBox');
+                const br = btn ? btn.getBoundingClientRect() : null;
+                const chips = [...document.querySelectorAll('#stratMenuChips .smb-chip')].map(c => ({t: c.innerText.trim(), off: c.classList.contains('off'), vis: c.getBoundingClientRect().width > 0}));
+                return {vis: !!btn && getComputedStyle(btn).display !== 'none' && br.width > 0 && br.height > 0,
+                        txt: btn ? btn.innerText.replace(/\\s+/g, ' ') : '', aria: btn ? btn.getAttribute('aria-expanded') : null,
+                        chips: chips, boxDisp: getComputedStyle(box).display, open: document.body.classList.contains('strat-drawer-open'),
+                        scrollW: btn ? btn.scrollWidth : 0, clientW: btn ? btn.clientWidth : 0};
+            })()""")
+            check("#3615~ 1280 닫힘 — 좌측 상단 [전략 메뉴] 버튼 보임 · 매수/매도 상태 배지 · #stratBox 접힘",
+                  closed["vis"] and "전략 메뉴" in closed["txt"] and closed["aria"] == "false"
+                  and closed["boxDisp"] == "none" and not closed["open"] and len(closed["chips"]) == 2
+                  and all(c["vis"] for c in closed["chips"]) and closed["scrollW"] <= closed["clientW"] + 1, str(closed)[:240])
+            pg7.evaluate("localStorage.setItem('kisDashStratSideOff', JSON.stringify({'swing:buy':true,'swing:sell':true})); STRAT_SIDE_OFF = {'swing:buy':true,'swing:sell':true}; renderStrategySummary(state);")
+            time.sleep(0.4)
+            off_chips = pg7.evaluate("""(() => ({chips: [...document.querySelectorAll('#stratMenuChips .smb-chip')].map(c => ({t: c.innerText.trim(), off: c.classList.contains('off'), vis: c.getBoundingClientRect().width > 0})),
+                boxDisp: getComputedStyle(document.getElementById('stratBox')).display}))()""")
+            check("#3617·#3621 1280 드로어 닫힘 상태 — 버튼에 '매수 꺼짐'·'매도 꺼짐' 표시(점·배지) 보임",
+                  len(off_chips["chips"]) == 2 and off_chips["chips"][0]["t"] == "매수 꺼짐" and off_chips["chips"][1]["t"] == "매도 꺼짐"
+                  and all(c["off"] and c["vis"] for c in off_chips["chips"]) and off_chips["boxDisp"] == "none", str(off_chips)[:200])
+            pg7.evaluate("localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state);"); time.sleep(0.3)
+            pg7.click("#btnStratMenu"); time.sleep(0.5)
+            opened = pg7.evaluate("""(() => {
+                const box = document.getElementById('stratBox'), r = box.getBoundingClientRect();
+                const hit = (el) => { if (!el) return false; const b = el.getBoundingClientRect();
+                    const e = document.elementFromPoint(Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2));
+                    return !!(e && (e === el || el.contains(e))); };
+                const sw = [...document.querySelectorAll('#stratHeadCtl button.sh-sw')];
+                const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+                return {open: document.body.classList.contains('strat-drawer-open'), disp: getComputedStyle(box).display,
+                        pos: getComputedStyle(box).position, l: Math.round(r.left), t: Math.round(r.top),
+                        w: Math.round(r.width), h: Math.round(r.height), vw: innerWidth, vh: innerHeight,
+                        swN: sw.length, swHit: sw.every(hit), cardN: cards.length,
+                        cardHit: cards.length ? hit(cards[0].querySelector('.sc-en')) : false,
+                        closeVis: !!document.getElementById('btnStratClose') && getComputedStyle(document.getElementById('btnStratClose')).display !== 'none'};
+            })()""")
+            check("#3601·#3603 1280 [전략 메뉴] 열림 — #stratBox 좌측 드로어(fixed·왼쪽 0·화면 안) · 매수/매도 토글·카드 ON/OFF 클릭 가능 · 닫기 버튼",
+                  opened["open"] and opened["disp"] == "flex" and opened["pos"] == "fixed"
+                  and opened["l"] == 0 and abs(opened["w"] - 440) <= 1 and opened["h"] == opened["vh"]
+                  and opened["swN"] == 2 and opened["swHit"] and opened["cardN"] >= 1 and opened["cardHit"]
+                  and opened["closeVis"], str(opened)[:240])
+            pg7.mouse.click(1100, 400); time.sleep(0.4)
+            closed2 = pg7.evaluate("({open: document.body.classList.contains('strat-drawer-open'), aria: document.getElementById('btnStratMenu').getAttribute('aria-expanded')})")
+            check("#3615~ 1280 바깥 클릭 → 전략 메뉴 드로어 접힘", (not closed2["open"]) and closed2["aria"] == "false", str(closed2))
+            pg7.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.6)
+            wide = pg7.evaluate("""(() => { const btn = document.getElementById('btnStratMenu'), box = document.getElementById('stratBox'), r = box.getBoundingClientRect();
+                return {btnDisp: getComputedStyle(btn).display, boxDisp: getComputedStyle(box).display,
+                        boxPos: getComputedStyle(box).position, l: Math.round(r.left), w: Math.round(r.width)};
+            })()""")
+            check("#3615~ 1920 — [전략 메뉴] 버튼 숨김 · #stratBox 기존 3단 레이아웃 유지(static·좌측 컬럼 안)",
+                  wide["btnDisp"] == "none" and wide["boxDisp"] == "flex" and wide["boxPos"] == "static"
+                  and wide["l"] > 0 and 250 <= wide["w"] <= 320, str(wide))
+            pg7.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+            pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.5)
+            a_off = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
+                return {dim: sec ? sec.classList.contains('dim') : false, sub: sec ? sec.querySelector('.sub').innerText : '',
+                        note: sec && sec.querySelector('.strat-off-note') ? sec.querySelector('.strat-off-note').innerText : '',
+                        toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
+            check("#3607~#3621 A안 — 상단 매수 OFF 시 음영 배너 '화면 표시만 꺼짐 · 봇은 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · 토스트 · localStorage 저장",
+                  a_off["dim"] and "화면 표시만 꺼짐 · 봇은 계속 동작" in a_off["sub"]
+                  and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in a_off["note"]
+                  and "실제 주문은 멈추지 않습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
+                  and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:240])
+            pg7.evaluate("window.__origHARA = hasActiveRealAccount; hasActiveRealAccount = () => true;")
+            pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.4)
+            dlg = pg7.evaluate("({on: document.getElementById('mask').classList.contains('on'), body: document.getElementById('mBody').innerText})")
+            check("#3613·#3621 A안 ON 확인창 — '이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.'",
+                  dlg["on"] and "이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in dlg["body"], str(dlg)[:240])
+            pg7.click("#mCancel"); time.sleep(0.2)
+            pg7.evaluate("hasActiveRealAccount = window.__origHARA; try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+            check("#3615~ 1280 드로어 페이지 오류 0건", not p7errs, str(p7errs[:2])[:160])
+        finally:
+            pg7.close()
 
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
@@ -5461,11 +5542,13 @@ def t_ux_upgrade():
             const nAll = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length, pnl: document.querySelectorAll('#pnlTable tbody tr').length};
             const chips = [...document.querySelectorAll('#fillWrap .mode-chip')].map(x => x.className);
             const filterTxt = (document.getElementById('tblFilterNow')||{}).textContent;
+            const filterTitle = (document.getElementById('tblFilterNow')||{}).title || '';
             setTblFilter('live');
             const nLive = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length,
                            pnl: document.querySelectorAll('#pnlTable tbody tr').length,
                            rows: [...document.querySelectorAll('#fillTable tbody tr')].map(r => r.innerText.replace(/\\s+/g,' ').trim()),
-                           ls: localStorage.getItem('kisDashTableMode'), filterTxt: (document.getElementById('tblFilterNow')||{}).textContent};
+                           ls: localStorage.getItem('kisDashTableMode'), filterTxt: (document.getElementById('tblFilterNow')||{}).textContent,
+                           onBtn: (document.querySelector('#tblModeFilter button.on')||{}).dataset ? document.querySelector('#tblModeFilter button.on').dataset.tm : ''};
             setTblFilter('all');
             // 잔고 카드 — 상단 모드와 독립으로 가상/모의/실전 선택 (localStorage 유지)
             const s2 = JSON.parse(JSON.stringify(s));
@@ -5497,15 +5580,16 @@ def t_ux_upgrade():
             state = orig; TBLF.mode = oF; ACCTM = oA; try { localStorage.removeItem('kisDashAcctMode'); } catch(e){}
             try { localStorage.setItem('kisDashTableMode', oF); } catch(e){}
             showLogTab('all'); showLogMode('all'); renderAcctPanel(orig); paintTblFilter(); renderLogs(orig);
-            return {nAll, chips, filterTxt, nLive, beforeTxt, afterTxt, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
+            return {nAll, chips, filterTxt, filterTitle, nLive, beforeTxt, afterTxt, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
         })()""")
-        check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 '지금 필터: ○○' 표시 · localStorage 저장",
+        check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `표시: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
               tui["nAll"]["fill"] == 2 and tui["nAll"]["pnl"] == 2 and tui["nAll"]["pos"] == 1
               and "mode-dry" in " ".join(tui["chips"]) and "mode-live" in " ".join(tui["chips"])
-              and tui["filterTxt"] == "지금 필터: 전체"
+              and tui["filterTxt"] == "표시: 전체 계좌" and "지금 필터" not in tui["filterTxt"]
               and tui["nLive"]["pos"] == 1 and tui["nLive"]["fill"] == 1 and tui["nLive"]["pnl"] == 1
               and all("모의 매매" in r for r in tui["nLive"]["rows"])
-              and tui["nLive"]["ls"] == "live" and "모의" in tui["nLive"]["filterTxt"], str(tui)[:360])
+              and tui["nLive"]["ls"] == "live" and tui["nLive"]["filterTxt"] == "표시: 모의 내역만" and tui["nLive"]["onBtn"] == "live"
+              and "지금 필터" not in src and tui["filterTitle"] == "선택한 계좌 구분의 내역만 아래 표에 표시", str(tui)[:360])
         check("§14-8 잔고 카드 제목 자리 가상/모의/실전 선택 — 상단 모드(dry)와 따로 '모의' 계좌 잔고를 표시 · localStorage(kisDashAcctMode) 저장",
               "111원" in tui["beforeTxt"] and "777원" in tui["afterTxt"] and "모의" in tui["afterTxt"]
               and tui["lsA"] == "live" and tui["onTab"] == ["live"]
@@ -5692,6 +5776,307 @@ def t_ux_upgrade():
               setu["flag"] == "실전" and setu["hasPaperFlag"] and setu["tblInBox"] and setu["tblOverflow"] is False
               and setu["tblLayout"] == "fixed" and setu["inW"] == setu["nmW"] and setu["inW"] >= 300
               and ".gbox-real" in src and ".real-flag" in src and "table-layout:fixed" in src, str(setu)[:300])
+
+        # ================= 후속 PR(#3373~#3426) — 선택 버튼 채움·계좌 표 3열·종목 코드 제거·매매 로그 순서·최대 폭·화면 폭/배율·최소 글자 12px =================
+        # (1) .seg 버튼 전체 면적 채움 + 1280×800 라벨 잘림·매수주문 버튼 보임
+        pg.set_viewport_size({"width": 1280, "height": 800}); time.sleep(0.8)
+        segt = pg.evaluate("""(() => {
+            const out = {vw: innerWidth, vh: innerHeight};
+            const segInfo = id => {
+              const s = document.getElementById(id); if (!s) return null;
+              const bs = [...s.querySelectorAll('button')];
+              const cs = getComputedStyle(s);
+              return {display: cs.display, ai: cs.alignItems, minH: cs.minHeight,
+                btns: bs.map(b => { const c = getComputedStyle(b), r = b.getBoundingClientRect();
+                  return {t: b.innerText.trim(), cls: b.className, h: Math.round(r.height), minH: c.minHeight, disp: c.display,
+                          bg: c.backgroundColor, lh: c.lineHeight}; }) };
+            };
+            const orig = {side: ORD.side, type: ORD.type};
+            const states = {};
+            for (const side of ['buy', 'sell']) for (const type of ['market', 'limit']) {
+              ORD.side = side; ORD.type = type; updateOrderForm();
+              const onB = [...document.getElementById('ordSide').querySelectorAll('button')].find(b => b.classList.contains('on'));
+              const onT = [...document.getElementById('ordType').querySelectorAll('button')].find(b => b.classList.contains('on'));
+              states[side + '/' + type] = {sideCls: onB.className, sideBg: getComputedStyle(onB).backgroundColor, sideH: Math.round(onB.getBoundingClientRect().height),
+                typeCls: onT.className, typeBg: getComputedStyle(onT).backgroundColor, typeH: Math.round(onT.getBoundingClientRect().height)};
+            }
+            ORD.side = orig.side; ORD.type = orig.type; updateOrderForm();
+            const lab = [...document.querySelectorAll('.ticket .field label')].find(x => x.innerText.includes('금액 (원)'));
+            const lr = lab.getBoundingClientRect(); const tk = document.querySelector('.order-cols > .ticket').getBoundingClientRect();
+            const sb = document.getElementById('ordSubmit'); const sub = sb.getBoundingClientRect();
+            const el = document.elementFromPoint(sub.left + sub.width / 2, sub.top + sub.height / 2);
+            return Object.assign(out, {side: segInfo('ordSide'), type: segInfo('ordType'), states,
+              lab: {txt: lab.innerText.replace(/\\s+/g, ' ').trim(), clipped: lab.scrollWidth > lab.clientWidth + 1, leftOk: lr.left >= tk.left - 1, w: Math.round(lr.width), sw: lab.scrollWidth, cw: lab.clientWidth},
+              sub: {txt: sb.innerText.trim(), visible: sub.bottom <= innerHeight && sub.top >= 0, w: Math.round(sub.width), h: Math.round(sub.height),
+                    onTop: !!(el && (el.id === 'ordSubmit' || (el.closest && el.closest('#ordSubmit'))))}});
+        })()""")
+        _sd = segt["side"]; _st = segt["type"]
+        check("#3373~#3378·#3381·#3388 선택 버튼(.seg) 전체 면적 채움 — .seg display:flex/align-items:stretch · 버튼 display:flex·min-height 24px·line-height 고정 · 매수/매도·시장가/지정가 4개 버튼 모두 선택 배경 불투명·같은 높이",
+              bool(_sd) and bool(_st) and _sd["display"] == "flex" and _sd["ai"] == "stretch" and _st["display"] == "flex" and _st["ai"] == "stretch"
+              and all(b["h"] >= 24 and b["disp"] == "flex" and b["minH"] == "24px" and b["lh"] != "normal" for b in _sd["btns"] + _st["btns"])
+              and _sd["btns"][0]["h"] == _sd["btns"][1]["h"] == _st["btns"][0]["h"] == _st["btns"][1]["h"] == 24
+              and all(v["sideBg"] not in ("rgba(0, 0, 0, 0)", "transparent") and v["typeBg"] not in ("rgba(0, 0, 0, 0)", "transparent")
+                      and v["sideH"] == v["typeH"] >= 24 for v in segt["states"].values())
+              and ".seg{display:flex;align-items:stretch;min-height:24px;" in src and ".seg button.on.mk{background:#33415a" in src
+              and ".mk{display:inline-block;width:11px" not in src, str(segt)[:320])
+        check("#3373~#3378·#3406 1280×800 — `금액 (원) · 수량 비우면 계산` 라벨 잘림 없음(줄바꿈 허용) · 매수주문 버튼 보이고 가리지 않음(최상위 클릭 대상)",
+              segt["lab"]["clipped"] is False and segt["lab"]["leftOk"] and "금액 (원)" in segt["lab"]["txt"] and "수량 비우면 계산" in segt["lab"]["txt"]
+              and segt["sub"]["visible"] and segt["sub"]["onTop"] and segt["sub"]["w"] >= 80 and segt["sub"]["h"] >= 24, str({k: segt[k] for k in ("lab", "sub")})[:260])
+
+        # (2) 계좌 표 3열 분리 — 주문 대상 / 기본 조회·주문 / 수정·삭제 + 안내 + 실전 추가 체크 확인창·마지막 실전 해제 차단
+        pg.evaluate("showPage('settings'); showPageSub('settings', 'keys')"); time.sleep(0.5)
+        acct_t = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const rows = [
+              {id:'t_real_a', label:'실전 A', account:'50000001-01', app_key:'등록됨(끝 4자리 1111)', app_secret:'등록됨(끝 4자리 2222)', active:true, enabled:true},
+              {id:'t_real_b', label:'실전 B', account:'50000002-01', app_key:'등록됨(끝 4자리 3333)', app_secret:'등록됨(끝 4자리 4444)', active:false, enabled:false}];
+            const host = document.getElementById('acctListReal');
+            paintAcctList('real', {accounts: rows}); await wait(80);
+            const ths = [...host.querySelectorAll('thead th')].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
+            const trs = [...host.querySelectorAll('tbody tr.acct-tr')];
+            const info = trs.map(tr => { const tds = [...tr.querySelectorAll('td')];
+              return {n: tds.length, target: tds[0].innerText.replace(/\\s+/g, ' ').trim(), chk: !!tds[0].querySelector('input.acct-en'), chkOn: tds[0].querySelector('input.acct-en').checked,
+                      base: tds[5].innerText.replace(/\\s+/g, ' ').trim(), baseBtn: !!tds[5].querySelector('button[data-act="use"]'), baseBadge: !!tds[5].querySelector('.cand-tag'),
+                      mgr: [...tds[6].querySelectorAll('button')].map(b => b.innerText.trim()), mgrActs: [...tds[6].querySelectorAll('button')].map(b => b.dataset.act),
+                      nameHasTag: /기본 사용 중|사용 중/.test(tds[2].innerText)}; });
+            const note = host.querySelector('.acct-note'); const noteTxt = note ? note.innerText.replace(/\\s+/g, ' ').trim() : '';
+            const cbB = host.querySelector('input.acct-en[data-id="t_real_b"]'); cbB.click(); await wait(120);
+            const maskOn = document.getElementById('mask').classList.contains('on');
+            const modalTxt = document.getElementById('mBody').innerText.replace(/\\s+/g, ' ').trim();
+            document.getElementById('mCancel').click(); await wait(60);
+            const cbBAfterCancel = host.querySelector('input.acct-en[data-id="t_real_b"]').checked;
+            document.getElementById('toast').textContent = '';
+            const cbA = host.querySelector('input.acct-en[data-id="t_real_a"]'); cbA.click(); await wait(150);
+            const toastTxt = document.getElementById('toast').textContent;
+            const cbAStill = host.querySelector('input.acct-en[data-id="t_real_a"]').checked;
+            try { await loadKeys(); } catch(e){}
+            return {info, noteTxt, maskOn, modalTxt, cbBAfterCancel, toastTxt, cbAStill, ths};
+        })()""")
+        _ai = acct_t["info"]
+        check("#3359~#3362·#3377·#3381·#3388 계좌 표 3열 분리 — `주문 대상`(체크+포함/제외) · `기본 조회·주문`(기본 사용 중 배지/기본 지정 버튼) · 맨 오른쪽 `수정/삭제`는 수정·삭제만(사용 버튼 없음)",
+              len(_ai) == 2 and _ai[0]["n"] == 7 and _ai[0]["chk"] and _ai[0]["target"] == "포함" and _ai[1]["target"] == "제외"
+              and _ai[0]["base"] == "기본 사용 중" and _ai[0]["baseBadge"] and not _ai[0]["baseBtn"]
+              and _ai[1]["base"] == "기본 지정" and _ai[1]["baseBtn"] and not _ai[1]["baseBadge"]
+              and _ai[0]["mgr"] == ["수정", "삭제"] and _ai[1]["mgr"] == ["수정", "삭제"]
+              and all(r["mgrActs"] == ["edit", "del"] and not r["nameHasTag"] for r in _ai)
+              and acct_t["ths"][0] == "주문 대상" and acct_t["ths"][5] == "기본 조회·주문" and acct_t["ths"][6] == "수정 / 삭제", str(acct_t)[:320])
+        check("#3381·#3388·#3408 기본 조회 계좌 체크 해제 안내 1줄 · 실전 계좌 추가 체크 시 확인창(`실전 계좌 2개에서 동시에 주문이 나갑니다. 계속할까요?`) · 마지막 실전 계좌 해제 차단",
+              "기본 조회 계좌는 체크 해제 시 주문 대상에서는 제외되지만 잔고·시세·호가 기본 조회 기준은 유지됩니다" in acct_t["noteTxt"]
+              and acct_t["maskOn"] and "실전 계좌 2개에서 동시에 주문이 나갑니다. 계속할까요?" in acct_t["modalTxt"] and acct_t["cbBAfterCancel"] is False
+              and acct_t["cbAStill"] is True and "마지막 실전 계좌" in acct_t["toastTxt"]
+              and "실전 계좌 ${nReal}개에서 동시에 주문이 나갑니다. 계속할까요?" in src
+              and ".acct-note" in src, str({k: acct_t[k] for k in ("noteTxt", "modalTxt", "toastTxt", "cbBAfterCancel", "cbAStill")})[:320])
+        lay = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const host = document.getElementById('acctListReal');
+            const kw = document.getElementById('keyRealLabel').closest('.key-row');
+            const save = document.getElementById('btnSaveRealAcct').closest('.savebar');
+            const rows = Array.from({length: 14}, (_, i) => ({id:'t_m'+i, label:'실전 계좌 '+(i+1), account:'5000000'+i+'-01', app_key:'등록됨(끝 4자리 A00'+i+')', app_secret:'등록됨(끝 4자리 B00'+i+')', active:i===0, enabled:i!==2}));
+            await wait(200);
+            paintAcctList('real', {accounts: rows});
+            const scrollable0 = host.scrollHeight > host.clientHeight + 1, nRows0 = host.querySelectorAll('tr.acct-tr').length;
+            const listHead = host.querySelector('.acct-list-head');
+            const inputTop = kw.getBoundingClientRect().top, saveBot = save.getBoundingClientRect().bottom;
+            const headTop = listHead ? listHead.getBoundingClientRect().top : -1;
+            const listR = host.getBoundingClientRect(), cs = getComputedStyle(host);
+            const inpBefore = document.getElementById('keyRealLabel').getBoundingClientRect().top;
+            const hBefore = Math.round(listR.height);
+            const lbl = host.querySelector('tr.acct-tr .lbl'); if (lbl) lbl.click();
+            const inpAfter = document.getElementById('keyRealLabel').getBoundingClientRect().top;
+            const hAfter = Math.round(host.getBoundingClientRect().height);
+            const cols = [...host.querySelectorAll('thead th')].map(x => ({t: x.innerText.replace(/\\s+/g, ' ').trim(), cw: x.clientWidth, sw: x.scrollWidth}));
+            const cellClips = [...host.querySelectorAll('tbody td')].filter(td => td.scrollWidth > td.clientWidth + 1).map(td => td.className + ':' + td.innerText.slice(0, 16));
+            try { await loadKeys(); } catch(e){}
+            return {inputTop: Math.round(inputTop), saveBot: Math.round(saveBot), headTop: Math.round(headTop), listTop: Math.round(listR.top),
+                    listH: Math.round(listR.height), maxH: cs.maxHeight, ovY: cs.overflowY, scrollable: scrollable0, nRows: nRows0,
+                    inpBefore: Math.round(inpBefore), inpAfter: Math.round(inpAfter), hBefore, hAfter, cols, cellClips: cellClips.slice(0, 5)};
+        })()""")
+        check("#3497~#3506 계좌 설정 순서 — 입력 칸·저장 버튼(위) → 저장된 계좌 목록(아래) · 목록은 고정 높이(최대 196px) 내부 수직 스크롤 · 행 클릭해도 입력 칸 안 밀림 · 열 머리글/셀 `...` 잘림 없음",
+              lay["inputTop"] < lay["saveBot"] and lay["saveBot"] < lay["listTop"] <= lay["headTop"] and lay["headTop"] < lay["listTop"] + 30
+              and lay["maxH"] == "196px" and lay["ovY"] == "auto" and lay["scrollable"] is True and lay["nRows"] == 14 and lay["listH"] <= 198
+              and lay["inpBefore"] == lay["inpAfter"] and lay["hBefore"] == lay["hAfter"]
+              and all(c["sw"] <= c["cw"] + 1 for c in lay["cols"]) and lay["cellClips"] == []
+              and ".settings-stack.keys-cols .acct-list{overflow-x:hidden;overflow-y:auto;max-height:196px" in src
+              and "@media (max-width:1560px){.settings-stack.keys-cols{grid-template-columns:1fr}}" in src,
+              str({k: lay[k] for k in ("inputTop", "saveBot", "headTop", "listTop", "maxH", "ovY", "scrollable", "inpBefore", "inpAfter", "cellClips", "cols")})[:360])
+        pg.evaluate("showPage('strategy')"); time.sleep(0.7)
+        badge = pg.evaluate("""(() => {
+            const f = document.querySelector('#stratList .strat-card.focus'); const b = f ? f.querySelector('.sc-sel-badge') : null;
+            const others = [...document.querySelectorAll('#stratList .strat-card:not(.focus) .sc-sel-badge')].length;
+            const out = {nFocus: document.querySelectorAll('#stratList .strat-card.focus').length, hasBadge: !!b, txt: b ? b.innerText.trim() : '', others,
+                         outline: f ? getComputedStyle(f).outlineStyle + ' ' + getComputedStyle(f).outlineWidth : '', title: b ? b.title : ''};
+            return out;
+        })()""")
+        check("#3487·#3488·#3502 선택된 전략 카드 — 테두리와 함께 `선택됨` 배지 표시(다른 카드에는 없음)",
+              badge["nFocus"] == 1 and badge["hasBadge"] and badge["txt"] == "선택됨" and badge["others"] == 0
+              and badge["outline"] != "none 0px" and ".sc-sel-badge{" in src and "sb.textContent = \"선택됨\"" in src, str(badge))
+        pg.evaluate("showPage('main')"); time.sleep(0.3)
+
+        # (3) 화면·로그 종목 코드 표시 제거 + 내부 data-code 유지 + 행위 로그 표시만 마스킹
+        codet = pg.evaluate("""(() => {
+            const fake = {mode:'dry', settings:{ladder:[[2,0.3],[4,0.4]]},
+              positions:[{code:'005930', name:'삼성전자', strategy:'swing', qty:10, avg_price:70000, current:71000, opened_date:'20261218', held_days:2, stop_px:68000, ladder_labels:['+2%','+4%'], ladder_flags:[false,false]}],
+              fills:[{ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'},
+                     {ts:'2026-12-21T11:00:00', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', qty:10, price:74000, amount:740000, pnl:38587, reason:'익절'}],
+              realized_by_symbol:[{code:'005930', name:'삼성전자', strategy:'swing', trades:1, wins:1, losses:0, ret_pct:5.4, pnl:38587}],
+              logs:{file:'bot_x.log', lines:[]}};
+            renderPositions(fake); renderFills(fake); renderSymbolPnl(fake);
+            const posTxt = document.getElementById('posWrap').innerText;
+            const fillTxt = document.getElementById('fillWrap').innerText;
+            const pnlTxt = document.getElementById('pnlWrap').innerText;
+            const posEl = document.querySelector('#posWrap .pos-tr');
+            const posData = posEl ? posEl.dataset.code : '';
+            const s = {fills: fake.fills, logs: {file:'bot_x.log', lines:['[2026-12-21 09:12:00]   ✔ 매수체결 005930 삼성전자 10주 @ 70,000원', '[2026-12-21 13:37:35]   ✔ 매도체결 420610 인텔리릭스 5주 @ 20,000원']}};
+            showLogTab('all'); showLogMode('all'); renderLogs(s);
+            const box = document.getElementById('logBox');
+            const rows = [...box.querySelectorAll('.tl-row')];
+            const logTxt = rows.map(r => r.innerText).join(' | ');
+            const logTitles = rows.map(r => r.title || '').join(' | ');
+            const codeClickKeep = rows.filter(r => r.dataset.code).map(r => r.dataset.code);
+            const keepRows = (typeof AUTH_PAGE !== 'undefined' && AUTH_PAGE.act) ? AUTH_PAGE.act.rows : null;
+            if (typeof renderAuthActivity === 'function') {
+              AUTH_PAGE.act.rows = [{ts:'2026-12-21 10:00:00', seq:1, name:'테스터', screen:'메인', action:'order_click', button:'매수 버튼 클릭 005930', detail:'종목 005930 420610', symbol:'005930'}];
+              AUTH_PAGE.act.hasMore = false; AUTH_PAGE.act.total = 1; renderAuthActivity();
+            }
+            const actTxt = (document.getElementById('authActivityBody') || {}).innerText || '';
+            const actTitles = [...document.querySelectorAll('#authActivityBody tr[title]')].map(tr => tr.title).join(' | ');
+            if (keepRows) AUTH_PAGE.act.rows = keepRows;
+            const maskOut = {a: maskCodes('매수체결 005930 삼성전자'), b: maskCodes('삼성전자(005930)'), c: maskCodes('005930,000660')};
+            showLogTab('all'); renderLogs(state || {}); renderPositions(state || {positions: []}); renderFills(state || {}); renderSymbolPnl(state || {});
+            return {posTxt, fillTxt, pnlTxt, posData, logTxt, logTitles, codeClickKeep, actTxt, actTitles, maskOut};
+        })()""")
+        check("#3394~#3396·#3397·#3414 화면·로그 종목 코드 표시 제거 — 보유종목·체결내역·종목별 손익·매매 로그·원문 로그·행위 로그 표시와 툴팁에 6자리 코드 없음 · 내부 data-code·클릭 식별 유지",
+              all("005930" not in x and "420610" not in x for x in (codet["posTxt"], codet["fillTxt"], codet["pnlTxt"], codet["logTxt"], codet["logTitles"], codet["actTxt"], codet["actTitles"]))
+              and codet["posData"] == "005930" and codet["codeClickKeep"].count("005930") >= 1
+              and codet["maskOut"]["a"] == "매수체결 삼성전자" and codet["maskOut"]["b"] == "삼성전자" and codet["maskOut"]["c"] == ""
+              and "function maskCodes(" in src, str({k: codet[k] for k in ("posData", "codeClickKeep", "maskOut")})[:260])
+        pref = pg.evaluate("""(() => {
+            const fake = {mode:'dry', settings:{ladder:[[2,0.3]]}, positions:[{code:'005935', name:'삼성전자우 (우)', strategy:'swing', qty:1, avg_price:70000, current:71000, opened_date:'20261218', held_days:1, stop_px:68000, ladder_labels:['+2%'], ladder_flags:[false]}], fills:[], realized_by_symbol:[]};
+            renderPositions(fake);
+            const t = document.getElementById('posWrap').innerText;
+            renderPositions(state || {positions: []});
+            return t;
+        })()""")
+        check("#3414 우선주 `(우)` 표기 유지 — 코드 없이도 종목명에 (우)가 남아 같은 이름 종목과 구분 가능", "삼성전자우 (우)" in pref and "005935" not in pref, pref[:80])
+
+        # (4) 매매 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략(매수 줄 매수전략·— · 매도 줄 매도전략·부호/색)
+        lgo = pg.evaluate("""(() => {
+            const s = {fills: [
+                {ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'},
+                {ts:'2026-12-21T11:00:00', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'scalp', qty:10, price:74000, amount:740000, pnl:38587, reason:'익절'},
+                {ts:'2026-12-21T12:00:00', code:'000660', name:'SK하이닉스', side:'sell', side_label:'매도', strategy:'manual', qty:1, price:200000, amount:200000, pnl:-3000, reason:'수동 손절'}],
+              logs:{file:'bot_x.log', lines:[]}};
+            showLogTab('trade'); showLogMode('all'); renderLogs(s);
+            const rows = [...document.querySelectorAll('#logBox .tl-row.fill')];
+            const out = rows.map(r => ({cls: [...r.children].map(c => c.className.split(' ')[0]),
+                time: (r.querySelector('.tl-t') || {}).innerText || '', name: (r.querySelector('.tl-name') || {}).innerText || '',
+                ret: (r.querySelector('.tl-ret') || {}).innerText || '', retCls: (r.querySelector('.tl-ret') || {}).className || '',
+                pnl: (r.querySelector('.tl-pnl') || {}).innerText || '', pnlCls: (r.querySelector('.tl-pnl') || {}).className || '',
+                strat: ((r.querySelector('.tl-strat') || {}).innerText || '').replace(/\\s+/g, ' ').trim(), txt: r.innerText.replace(/\\s+/g, ' ').trim(), title: r.title}));
+            showLogTab('all'); showLogMode('all'); renderLogs(state || {});
+            return out;
+        })()""")
+        _buy = next((r for r in lgo if "매수전략" in r["strat"]), None)
+        _scalp = next((r for r in lgo if "단타 매도전략" in r["strat"]), None)
+        _manual = next((r for r in lgo if "수동 매도전략" in r["strat"]), None)
+        check("#3398·#3403~#3405·#3409 매수·매도 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략 · 매수 줄 수익률·수익금액 `—`(0%·공백 혼용 없음) · 매수전략/매도전략 표시",
+              len(lgo) == 3 and all(r["cls"][:6] == ["tl-t", "tl-side", "tl-name", "tl-ret", "tl-pnl", "tl-strat"] for r in lgo)
+              and bool(_buy) and bool(_scalp) and bool(_manual)
+              and _buy["name"] == "삼성전자" and _buy["ret"] == "—" and _buy["pnl"] == "—" and "zero" in _buy["retCls"] and "zero" in _buy["pnlCls"]
+              and _buy["strat"] == "스윙 매수전략" and _buy["ret"] != "0%"
+              and _scalp["ret"] == "+5.50%" and _scalp["pnl"] == "+38,587원" and "up" in _scalp["retCls"] and "up" in _scalp["pnlCls"] and _scalp["strat"] == "단타 매도전략"
+              and _manual["ret"] == "-1.48%" and _manual["pnl"] == "-3,000원" and "down" in _manual["retCls"] and "down" in _manual["pnlCls"] and _manual["strat"] == "수동 매도전략"
+              and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:360])
+
+        logm = pg.evaluate("""(() => {
+            const s = {fills:[{ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'}], logs:{file:'bot_20261221.log', lines:[]}};
+            showLogTab('trade'); showLogMode('all'); renderLogs(s);
+            const row = document.querySelector('#logBox .tl-row.fill'); const t = row.querySelector('.tl-t');
+            const rr = row.getBoundingClientRect(), tr = t.getBoundingClientRect();
+            const cs = getComputedStyle(row);
+            const sub = document.getElementById('logSub');
+            const out = {padL: parseFloat(cs.paddingLeft), tGap: Math.round(tr.left - rr.left), tW: Math.round(tr.width), tClip: t.scrollWidth > t.clientWidth + 1,
+                         tTxt: t.innerText.trim(), subTxt: sub.innerText.trim(), subTitle: sub.title};
+            showLogTab('all'); renderLogs(state || {});
+            return out;
+        })()""")
+        check("#3473·#3474·#3479 로그 `시각` 열 좌측 가림 없음 — 행 padding-left 9px·시각 칸 60px 고정·글자 잘림 없음 · 로그 파일명은 `오늘 기록` 표시 + 툴팁에만(bot_파일명 비노출)",
+              logm["padL"] >= 8 and logm["tGap"] >= 8 and logm["tW"] >= 56 and logm["tClip"] is False
+              and logm["tTxt"].endswith("10:00:00") and logm["subTxt"] == "" and "bot_20261221.log" not in logm["subTxt"] and "bot_20261221.log" in logm["subTitle"]
+              and ".logbox .tl-row,.logbox .tl-row.fill{padding-left:9px}" in src and ".tl-row.fill .tl-t{flex:0 0 auto;min-width:60px;width:auto" in src, str(logm))
+
+        # (4-2) #3463~#3466·#3471·#3474·#3476·#3479 상단 표 탭 여유·숫자 폭 고정 — 네 모드 전환·개수 증가에도 `내 주문` 탭 X좌표 0px 이동 · 1280에서도 탭 이름 잘림/줄바꿈 없음
+        mids = pg.evaluate("""(() => {
+            const ids = ['posSub','pnlSub','fillSub','myOrdSub'];
+            const orig = {}; ids.forEach(id => { const el = document.getElementById(id); orig[id] = el ? el.textContent : ''; });
+            const oF = TBLF.mode;
+            const ordX = () => document.querySelector('#midTabs button[data-rt="ord"]').getBoundingClientRect().left;
+            const set = o => ids.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = o[id] || ''; });
+            const xs = {};
+            for (const m of ['all','dry','live','real']) { setTblFilter(m); xs[m] = ordX(); }
+            set({posSub: midCntText(0), pnlSub: midCntText(0), fillSub: midCntText(0), myOrdSub: midCntText(0)}); const a = ordX();
+            set({posSub: midCntText(1), pnlSub: midCntText(1), fillSub: midCntText(1), myOrdSub: midCntText(1)}); const b = ordX();
+            set({posSub: midCntText(12), pnlSub: midCntText(40), fillSub: midCntText(99), myOrdSub: midCntText(99)}); const c = ordX();
+            set({posSub: midCntText(123), pnlSub: midCntText(999), fillSub: midCntText(100), myOrdSub: midCntText(7)}); const d = ordX();
+            const cap = {a: midCntText(0), b: midCntText(99), c: midCntText(100), d: midCntText(1234)};
+            set(orig); setTblFilter(oF);
+            const cs = getComputedStyle(document.getElementById('posSub'));
+            const btns = [...document.querySelectorAll('#midTabs button')].map(b => { const r = b.getBoundingClientRect();
+              return {t: b.innerText.replace(/\\s+/g, ' ').trim(), w: Math.round(r.width), sw: b.scrollWidth, cw: b.clientWidth, h: Math.round(r.height), ws: getComputedStyle(b).whiteSpace, r: Math.round(r.right)}; });
+            const panel = document.querySelector('.mid-tables').getBoundingClientRect();
+            return {xs, a, b, c, d, cap, diff: Math.max(...[a,b,c,d, ...Object.values(xs)].map(x => Math.abs(x - a))),
+                    tabular: cs.fontVariantNumeric, disp: cs.display, minW: cs.minWidth, ta: cs.textAlign, btns, panelR: Math.round(panel.right), panelW: Math.round(panel.width)};
+        })()""")
+        check("#3463~#3466·#3471·#3474·#3476·#3479 상단 표 탭 — 네 모드(전체/가상/모의/실전)와 개수(0→99→100·123 등) 변화에도 `내 주문` 탭 X좌표 0px 이동 · 개수 `99+` 상한 · .cnt min-width 26px·tabular-nums·우측 정렬",
+              mids["diff"] == 0 and mids["a"] > 0 and mids["minW"] == "26px" and mids["disp"] in ("inline-block", "block")
+              and mids["ta"] == "right" and "tabular-nums" in mids["tabular"]
+              and mids["cap"] == {"a": "0", "b": "99", "c": "99+", "d": "99+"}
+              and all(b["sw"] <= b["cw"] + 1 and b["h"] <= 34 and b["ws"] == "nowrap" and b["r"] <= mids["panelR"] + 1 for b in mids["btns"])
+              and all(b["t"] for b in mids["btns"]) and len(mids["btns"]) == 5
+              and "#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right" in src
+              and "#midTabs{flex-wrap:wrap" in src
+              and "function midCntText(" in src, str(mids)[:360])
+
+        # (5) 본문 최대 폭 2160px 가운데 정렬 · 설정 맨 아래 화면 폭/높이/배율 한 줄(실시간 갱신) · 최소 글자 12px
+        pg.set_viewport_size({"width": 3840, "height": 1600}); time.sleep(0.5)
+        w3840 = pg.evaluate("""(() => { const m = document.querySelector('main').getBoundingClientRect(); return {w: Math.round(m.width), l: Math.round(m.left), r: Math.round(m.right), vw: innerWidth}; })()""")
+        pg.set_viewport_size({"width": 2560, "height": 1600}); time.sleep(0.5)
+        w2560 = pg.evaluate("""(() => { const m = document.querySelector('main').getBoundingClientRect(); return {w: Math.round(m.width), l: Math.round(m.left), r: Math.round(m.right), vw: innerWidth}; })()""")
+        pg.set_viewport_size({"width": 2160, "height": 1600}); time.sleep(0.5)
+        w2160 = pg.evaluate("""(() => { const m = document.querySelector('main').getBoundingClientRect(); return {w: Math.round(m.width), l: Math.round(m.left), r: Math.round(m.right), vw: innerWidth}; })()""")
+        check("#3421~#3426·#3446 본문 최대 폭 2160px 가운데 정렬 — 3840·2560은 좌우 여백 유지(2160 고정·가운데) · 2160은 꽉 참 · 전체 화면에 억지로 늘리지 않음",
+              w3840["w"] == 2160 and w3840["l"] == 840 and w3840["r"] == 3000
+              and w2560["w"] == 2160 and w2560["l"] == 200 and w2560["r"] == 2360
+              and w2160["w"] == 2160 and w2160["l"] == 0
+              and "main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}" in src, str([w3840, w2560, w2160])[:260])
+        pg.evaluate("showPage('settings'); showPageSub('settings', 'keys')"); time.sleep(0.4)
+        vp1 = pg.evaluate("""(() => { const el = document.getElementById('settingsViewportInfo'); if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return {txt: el.innerText.trim(), inSettings: !!el.closest('#page-settings'), isLast: el.parentElement && el.parentElement.id === 'page-settings' && el.parentElement.lastElementChild === el,
+                    y: Math.round(r.bottom), h: Math.round(r.height)}; })()""")
+        pg.set_viewport_size({"width": 1600, "height": 900}); time.sleep(0.5)
+        vp2 = pg.evaluate("document.getElementById('settingsViewportInfo') ? document.getElementById('settingsViewportInfo').innerText.trim() : ''")
+        vp_exp = f"현재 화면 폭 1600px · 높이 900px · 배율 {round(pg.evaluate('(window.devicePixelRatio||1)*100'))}%"
+        check("#3424·#3426 설정 화면 맨 아래 `현재 화면 폭 ○px · 높이 ○px · 배율 ○%` 한 줄 · 창 크기/배율 변경 시 실시간 갱신",
+              bool(vp1) and vp1["inSettings"] and vp1["isLast"] and vp1["h"] >= 12
+              and vp1["txt"].startswith("현재 화면 폭 2160px · 높이 1600px · 배율 ") and vp1["txt"].endswith("%")
+              and vp2 == vp_exp and "paintViewportInfo" in src and 'window.addEventListener("resize", paintViewportInfo)' in src, str({k: vp1 for k in ("txt", "inSettings", "isLast", "h")}) + " / " + vp2)
+        pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.5)
+        pg.evaluate("showPage('main')"); time.sleep(0.4)
+        smallf = pg.evaluate("""(() => {
+            const bad = [];
+            for (const el of document.querySelectorAll('body *')) {
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+              const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) continue;
+              if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+              const fs = parseFloat(cs.fontSize);
+              if (fs < 12) bad.push((el.className || el.tagName) + '@' + fs + ':' + (el.innerText || '').trim().slice(0, 12));
+            }
+            return bad.slice(0, 8);
+        })()""")
+        check("#3424·#3426 최소 글자 크기 12px — 메인 화면 모든 보이는 글자가 12px 이상(3840에서도 글자를 줄이지 않음)",
+              smallf == [], str(smallf)[:220])
 
     finally:
         try:

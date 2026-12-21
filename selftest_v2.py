@@ -853,6 +853,12 @@ def integration():
     check("5분봉 조건식 지표선 VWMA20 포함", any(l["name"] == "VWMA20" for l in bt5.get("lines") or []),
           str([l["name"] for l in bt5.get("lines") or []])[:80])
     check("5분봉 봉별 조건 O/X 응답", len((bt5.get("bars") or [{}])[-1].get("buy") or []) == 2)
+    # ---- 15분봉 백테스트 (#3484~#3486): 15m 이 수집 캐시(5m×3 또는 1m×15)에서 리샘플돼야 한다 — 이전에는 실시간 1분 캐시만 15개씩 묶어 2봉만 냈음
+    st, bt15, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "15m", "rules": rules_5m})
+    check("POST /api/strategy_backtest (15분봉 · 수집 캐시 리샘플) 200 — 과거 봉을 채움(2봉 버그 회귀 방지)",
+          st == 200 and bt15.get("ok") and bt15.get("tf") == "15m" and bt15.get("source") == "cache(sqlite)"
+          and 10 <= bt15.get("bar_count", 0) <= 150 and bt15.get("bar_count", 0) <= max(2, bt5.get("bar_count") or 0),
+          f"15m={bt15.get('bar_count')} 5m={bt5.get('bar_count')} source={bt15.get('source')} err={str(bt15.get('error'))[:60]}")
 
     # ---- 조건 행별 봉 주기(MTF) — 저장·불러오기 · 일봉 차트에 [주봉]/[5분봉] 조건 · 데이터 없음 안내
     mtf_rules = {"buy": {"rows": [

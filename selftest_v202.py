@@ -470,20 +470,21 @@ def run_checks(pg):
         # 모의서버 차트 생성 지연이 있어도 응답이 올 때까지 기다린다(고정 시간 의존 제거)
         for _w in range(40):
             _meta = pg.evaluate("document.getElementById('chMeta').textContent")
-            if sel_code and sel_code in _meta:
+            _sym = pg.evaluate("document.getElementById('chSym').textContent")
+            if sel_code and _meta and _sym and _sym not in ("—", "차트", "종목"):
                 break
             time.sleep(0.25)
         sym = pg.evaluate("document.getElementById('chSym').textContent")
         meta = pg.evaluate("document.getElementById('chMeta').textContent")
-        check("클릭하면 그 종목 차트가 열림(관심종목 무관)", bool(sel_code) and sel_code in meta, f"{code} → {sym} / {meta[:50]}")
+        check("클릭하면 그 종목 차트가 열림(관심종목 무관)", bool(sel_code) and bool(sym) and sym not in ("—", "차트", "종목") and bool(meta) and sel_code not in meta, f"{code} → {sym} / {meta[:50]}")
     pg.fill("#chQuery", "059270")
     pg.press("#chQuery", "Enter")
     for _w in range(40):
-        if "059270" in pg.evaluate("document.getElementById('chMeta').textContent"):
+        if "해성에어로보틱스" in pg.evaluate("document.getElementById('chSym').textContent"):
             break
         time.sleep(0.25)
-    check("6자리 코드 입력도 호환", "059270" in pg.evaluate("document.getElementById('chMeta').textContent"),
-          pg.evaluate("document.getElementById('chMeta').textContent")[:60])
+    check("6자리 코드 입력도 호환", "해성에어로보틱스" in pg.evaluate("document.getElementById('chSym').textContent") and "059270" not in pg.evaluate("document.getElementById('chMeta').textContent"),
+          pg.evaluate("document.getElementById('chSym').textContent + ' / ' + document.getElementById('chMeta').textContent")[:80])
 
     # ---------------- 8. 시뮬레이션 O/X 2열 + 만족 종목 ----------------
     print("\n[8] 시뮬레이션 — O/X 2열 · 조건 만족 종목")
