@@ -2052,6 +2052,12 @@ class Bot:
         self._last_cycle_at = 0.0
         self.ws_feed = None
         self.ws_state = {"connected": False, "ticks": 0, "error": ""}
+        # #2460: 단일 WS 허브 틱 공유 — 이 봇은 허브가 보낸 공유 틱을 읽는 스레드를 별도로 돌린다
+        self._shared_thread = None
+        self._shared_stop = False
+        self._shared_writer = None
+        self._hub_feed = False
+        self._ws_from_shared = False
         raw_doc = load_watchlist_raw(args.watchlist)
         self.strategies = [s for s in (raw_doc.get("strategies") or []) if isinstance(s, dict)]
         self._merge_tier1()
@@ -2085,25 +2091,146 @@ class Bot:
         if added:
             self.log(f"1군 동적 편입 종목 {added}개 합류 (tier_state.json)")
 
-    # ---- v2.0.3: 실시간 웹소켓 (ws_client) ------------------------------
+    # ---- v2.0.3: 실시간 웹소켓 (ws_client) — #2460 단일 허브 틱 공유 ------------------
+    def _ws_public_error(self, msg):
+        """#2455: 화면에는 쉬운 한글만 보여 주고, 원본 오류 코드는 [코드: ...] 로 남겨 툴팁·추적에 보존한다."""
+        raw = str(msg or "").strip()
+        code = ""
+        m = re.search(r"(WinError\s*\d+|\[?\d{4,5}\]?|EGW\d+|ETIMEDOUT|timeout)", raw, re.I)
+        if m:
+            code = m.group(1)
+        return ("실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)"
+                + (f" [코드: {code}]" if code else ""))
+
+    def _ws_note_failure(self, msg):
+        """#2452·#2455: 같은 실패를 매 주기 반복 기록하지 않는다 — 최초 1회만 쉬운 한글로, 같은 사유는 30분에 1번."""
+        try:
+            now = time.time()
+            line = self._ws_public_error(msg)
+            sig = re.sub(r"\d+", "#", line)[:100]
+            same = (getattr(self, "_ws_fail_sig", None) == sig)
+            last = float(getattr(self, "_ws_fail_log_at", 0.0) or 0.0)
+            if same and (now - last) < 1800.0:
+                self.ws_state["error"] = line[:140]
+                return
+            self._ws_fail_sig = sig
+            self._ws_fail_log_at = now
+            self.log(line[:180])
+        except Exception:
+            pass
+
+    def _start_shared_tick_watch(self):
+        """#2460: 대시보드(또는 단일 허브)가 공유 파일로 내보내는 실시간 체결 틱을 읽어 즉시 깨운다."""
+        if ws_client is None or self._shared_thread is not None:
+            return
+        self._shared_stop = False
+        if not isinstance(getattr(self, "_shared_last_ts", None), dict):
+            self._shared_last_ts = {}
+
+        def _loop():
+            was_fresh = False
+            while not self._shared_stop:
+                try:
+                    doc = None
+                    if hasattr(ws_client, "read_shared_ticks"):
+                        doc = ws_client.read_shared_ticks(max_age=getattr(ws_client, "SHARED_TICKS_MAX_AGE", 20.0))
+                    if doc and not self._hub_feed:
+                        got = False
+                        events = doc.get("events") if isinstance(doc.get("events"), list) else None
+                        if events:
+                            # #2460: 이벤트 스트림(seq)으로 누락·중복 없이 전달 — 폴링 사이 여러 틱도 순서대로 받는다
+                            last_seq = int(getattr(self, "_shared_last_seq", 0) or 0)
+                            max_seq = max([int((e or {}).get("seq") or 0) for e in events] + [0])
+                            if last_seq > max_seq + 50:      # 허브 재시작으로 seq 가 초기화됨
+                                last_seq = 0
+                            for ev in events:
+                                if not isinstance(ev, dict):
+                                    continue
+                                sq = int(ev.get("seq") or 0)
+                                if sq <= last_seq:
+                                    continue
+                                last_seq = sq
+                                got = True
+                                self._ws_from_shared = True
+                                try:
+                                    self._on_ws_tick(dict(ev))
+                                finally:
+                                    self._ws_from_shared = False
+                            self._shared_last_seq = last_seq
+                        else:
+                            ticks = doc.get("ticks") or {}
+                            for code, tk in list(ticks.items()):
+                                if not isinstance(tk, dict):
+                                    continue
+                                ts = float(tk.get("ts") or 0)
+                                if ts <= float(self._shared_last_ts.get(code, 0.0)):
+                                    continue
+                                self._shared_last_ts[code] = ts
+                                got = True
+                                self._ws_from_shared = True
+                                try:
+                                    self._on_ws_tick(dict(tk))
+                                finally:
+                                    self._ws_from_shared = False
+                        if got or not self.ws_state.get("connected"):
+                            self.ws_state["connected"] = True
+                            self.ws_state["source"] = "shared"
+                            self.ws_state["error"] = ""
+                        if not was_fresh:
+                            self.log("실시간 시세 공유 연결 — 대시보드 1세션 틱을 가상·모의·실전이 함께 씁니다")
+                        was_fresh = True
+                    else:
+                        if was_fresh:
+                            was_fresh = False
+                            self.ws_state["connected"] = False
+                            self.ws_state["source"] = "rest"
+                            self._ws_note_failure("공유 틱 끊김 — 30초 조회로 폴백")
+                        elif not self._hub_feed and self.ws_state.get("connected") and self.ws_state.get("source") == "shared":
+                            self.ws_state["connected"] = False
+                except Exception:
+                    pass
+                time.sleep(0.25)
+
+        self._shared_thread = threading.Thread(target=_loop, daemon=True, name="kis-shared-ticks")
+        self._shared_thread.start()
+
     def _start_ws(self):
         if getattr(self.args, "no_ws", False):
             self.ws_state["error"] = "--no-ws"
             return
         if ws_client is None:
-            self.ws_state["error"] = "ws_client 없음"
+            self.ws_state["error"] = "실시간 시세 모듈 없음 — 30초 조회로 감시합니다"
             return
         if getattr(self.args, "mock_base", None):
-            self.ws_state["error"] = "모의 테스트 서버 모드 — 웹소켓 미연결 (REST 폴링 폴백)"
+            self.ws_state["error"] = "모의 테스트 서버 모드 — 실시간 시세 대신 30초 조회로 감시합니다"
             return
+        if self._shared_thread is None:
+            self._start_shared_tick_watch()
+        # #2460: 이미 대시보드(또는 다른 허브)가 공유 틱을 보내고 있으면 내가 WS를 열지 않는다 (1세션 유지)
+        doc = None
+        try:
+            if hasattr(ws_client, "read_shared_ticks"):
+                doc = ws_client.read_shared_ticks(max_age=getattr(ws_client, "SHARED_TICKS_MAX_AGE", 20.0))
+        except Exception:
+            doc = None
+        if doc:
+            self.ws_state["connected"] = True
+            self.ws_state["source"] = "shared"
+            self.ws_state["error"] = ""
+            return
+        if self.ws_feed is not None:
+            return
+        now = time.time()
+        if now - float(getattr(self, "_hub_tried_at", 0.0) or 0.0) < 10.0:
+            return
+        self._hub_tried_at = now
         try:
             kind = "real" if self.mode == "REAL" else "paper"
             key, secret, _acct = credentials(kind, account_id=getattr(self.args, "auth", None))
             if not key or not secret:
-                self.ws_state["error"] = "키 미등록 — 웹소켓 미연결 (REST 폴링 폴백)"
+                self.ws_state["error"] = "키 미등록 — 30초 조회로 감시 중"
                 return
             base = REAL_BASE if self.mode == "REAL" else PAPER_BASE
-            # 이전 피드가 남아 있으면 정리(재시도 시 누적 방지)
             if self.ws_feed is not None:
                 try:
                     self.ws_feed.stop()
@@ -2114,9 +2241,8 @@ class Bot:
             codes = [s["code"] for s in self.watch][:getattr(ws_client, "MAX_SUBSCRIBE", 40)]
             tr = getattr(ws_client, "TR_DOMESTIC", "H0STCNT0")
             feed = ws_client.RealtimeFeed(paper=(self.mode != "REAL"), on_tick=self._on_ws_tick)
-            # #2370·#2378-1: 같은 앱키로 대시보드 WS 가 이미 연결돼 있으면 1세션 제한으로 WinError 10053 이 난다.
-            #   프로세스 간 세션 점유로 1개만 허용하고, 봇은 대시보드(dashboard) 점유를 가져올 수 있다.
-            st = feed.start(approval, codes, tr_id=tr, owner_key=key, role="bot", steal_from=("dashboard",)) or {}
+            # #2460: 대시보드가 허브면 양보하고 공유 틱을 읽는다 · 대시보드가 없을 때만 이 봇이 허브가 된다
+            st = feed.start(approval, codes, tr_id=tr, owner_key=key, role="bot", steal_from=()) or {}
             if not st.get("connected"):
                 err = str(st.get("last_error") or "연결 실패")
                 try:
@@ -2125,26 +2251,41 @@ class Bot:
                     pass
                 self.ws_state["connected"] = False
                 self.ws_state["error"] = err[:120]
-                self.log(f"웹소켓 미연결 — REST 폴링 폴백: {err[:100]}")
+                self._ws_note_failure(err)
                 return
             self.ws_feed = feed
+            self._hub_feed = True
             self.ws_state["connected"] = True
+            self.ws_state["source"] = "hub"
+            self.ws_state["hub"] = True
             self.ws_state["error"] = ""
-            self.log(f"실시간 웹소켓 연결 — {len(codes)}종목 체결 틱으로 즉시 깨움 ({tr})")
+            self._ws_fail_sig = None
+            self._ws_fail_log_at = 0.0
+            if hasattr(ws_client, "SharedTickWriter"):
+                try:
+                    self._shared_writer = ws_client.SharedTickWriter()
+                except Exception:
+                    self._shared_writer = None
+            self.log(f"실시간 시세 허브 연결 — {len(codes)}종목 체결 틱을 가상·모의·실전이 함께 씁니다 ({tr})")
         except Exception as e:
             self.ws_state["connected"] = False
             self.ws_state["error"] = str(e)[:120]
-            self.log(f"웹소켓 미연결 — REST 폴링 폴백: {str(e)[:100]}")
+            self._ws_note_failure(str(e))
 
     def _ws_keepalive(self):
-        """#2370·#2378-1: 웹소켓이 끊겨도 REST 폴링 감시 루프가 계속 돌도록 상태 동기화·재시도·주기 로그.
+        """#2370·#2460: 웹소켓이 끊겨도 REST 폴링 감시 루프가 계속 돌도록 상태 동기화·재시도·주기 안내.
 
-        - 피드의 실제 상태(connected)를 ws_state 에 반영해 "연결됨"으로 잘못 남지 않게 한다.
-        - 피드 자체가 없으면(세션 양보·초기 연결 실패) 60초마다 재시도를 시도한다.
-        - 미연결 상태에서는 120초마다 한 줄 REST 폴백 감시 로그를 남긴다.
+        - 공유 틱(대시보드 1세션)이 살아 있으면 connected=True · 아니면 30초 조회 폴백을 유지한다.
+        - 같은 실패 안내는 최초 1회만 남기고 30분에 한 번만 조용히 반복한다 (#2452·#2455).
         """
         try:
             now = time.time()
+            shared = None
+            try:
+                if ws_client is not None and hasattr(ws_client, "read_shared_ticks"):
+                    shared = ws_client.read_shared_ticks(max_age=getattr(ws_client, "SHARED_TICKS_MAX_AGE", 20.0))
+            except Exception:
+                shared = None
             feed = self.ws_feed
             connected = False
             err = ""
@@ -2155,12 +2296,18 @@ class Bot:
                     err = str(st.get("last_error") or "")
                 except Exception:
                     connected = False
-            if feed is not None:
-                self.ws_state["connected"] = connected
-                if not connected and err:
+            if connected:
+                self.ws_state["connected"] = True
+                self.ws_state["source"] = "hub"
+            elif shared:
+                self.ws_state["connected"] = True
+                self.ws_state["source"] = "shared"
+            else:
+                self.ws_state["connected"] = False
+                if err:
                     self.ws_state["error"] = err[:120]
-            if (not connected and feed is None and not getattr(self.args, "no_ws", False)
-                    and not getattr(self.args, "mock_base", None)):
+            if (not self.ws_state.get("connected") and self._shared_thread is None
+                    and not getattr(self.args, "no_ws", False) and not getattr(self.args, "mock_base", None)):
                 if now - float(getattr(self, "_ws_retry_at", 0.0) or 0.0) >= 60.0:
                     self._ws_retry_at = now
                     try:
@@ -2168,13 +2315,9 @@ class Bot:
                     except Exception as e:
                         self.ws_state["error"] = str(e)[:120]
             if not self.ws_state.get("connected"):
-                if now - float(getattr(self, "_ws_fallback_log_at", 0.0) or 0.0) >= 120.0:
+                if now - float(getattr(self, "_ws_fallback_log_at", 0.0) or 0.0) >= 1800.0:
                     self._ws_fallback_log_at = now
-                    try:
-                        poll = max(5, int(self.cfg.get("poll_seconds") or 30))
-                    except Exception:
-                        poll = 30
-                    self.log(f"REST 폴링 폴백 감시 중 — 간격 {poll}초 · 웹소켓 미연결({str(self.ws_state.get('error') or '대기')[:80]})")
+                    self._ws_note_failure(self.ws_state.get("error") or "연결 대기")
         except Exception:
             pass
 
@@ -2199,7 +2342,14 @@ class Bot:
 
         정상 틱마다 깨우면 30초 폴링 대기가 무력화된다 — 기준은 같은 종목의 직전 틱이 아니라
         마지막 wake/cycle 이후 쿨다운으로 두고, 시간 경과만으로는 깨우지 않는다.
+        #2460: 이 봇이 허브면 받은 틱을 공유 파일로 내보내 다른 모드 봇도 함께 깨운다.
         """
+        try:
+            w = self._shared_writer
+            if w is not None and not self._ws_from_shared:
+                w.push(tick)
+        except Exception:
+            pass
         try:
             code = str((tick or {}).get("code") or "").upper()
             px = float((tick or {}).get("price") or 0)
@@ -2265,6 +2415,14 @@ class Bot:
                 self.ws_feed.stop()
         except Exception:
             pass
+        try:
+            if self._shared_writer is not None:
+                self._shared_writer.close()
+        except Exception:
+            pass
+        self._shared_stop = True
+        self._shared_writer = None
+        self._hub_feed = False
         self.ws_feed = None
         self.ws_state["connected"] = False
 

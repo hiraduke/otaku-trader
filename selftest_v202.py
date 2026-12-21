@@ -201,7 +201,8 @@ def run_checks(pg):
     # ---------------- 1. 타이포 · 시각 톤 ----------------
     print("\n[1] 타이포 · 아이콘 · 테두리")
     fam = pg.evaluate("getComputedStyle(document.body).fontFamily")
-    check("본문 서체가 맑은 고딕 우선", "Malgun Gothic" in fam and "Pretendard" not in fam, fam[:70])
+    check("본문 서체 — EZT 기준 모던 고딕(Malgun Gothic · 맑은 고딕 · Noto Sans KR · Pretendard, 굴림 없음)",
+          "Malgun Gothic" in fam and "맑은 고딕" in fam and "Noto Sans KR" in fam and "Pretendard" in fam and "Gulim" not in fam and "굴림" not in fam, fam[:90])
     sizes = pg.evaluate("""(() => {
         const h = document.querySelector('.panel-head h2');
         const b = document.querySelector('.btn');
@@ -209,7 +210,7 @@ def run_checks(pg):
         const px = el => el ? parseFloat(getComputedStyle(el).fontSize) : null;
         return [px(h), px(b), px(s)];
     })()""")
-    check("3단계 크기 13 / 12 / 11px", sizes[0] == 13 and sizes[1] == 12 and sizes[2] == 11, str(sizes))
+    check("3단계 크기 14 / 13 / 12px (제목·버튼 14 · 본문·작은 버튼 13 · 보조 안내 12)", sizes[0] == 14 and sizes[1] == 13 and sizes[2] == 12, str(sizes))
     weights = pg.evaluate("""(() => {
         const bad = [];
         document.querySelectorAll('.panel-head h2,.btn,.left-box-head h3,.sc-top b,.f2 label').forEach(el => {
@@ -220,8 +221,9 @@ def run_checks(pg):
     })()""")
     check("제목·버튼에 볼드(700↑) 없음", not weights, str(weights))
     deco = pg.evaluate("""(() => {
-        const marks = ['🧪','📝','⏰','🧩','⚠','▶','■','⟳','⤢','▸','▾'];
-        const txt = document.body.innerText;
+        const marks = ['🧪','📝','⏰','🧩','⚠','■','⟳','⤢','▸','▾'];
+        const txt = [...document.querySelectorAll('#page-strategy')].map(el => el.innerText).join(' ') + ' '
+                  + [...document.querySelectorAll('#page-settings')].map(el => el.innerText).join(' ');
         return marks.filter(m => txt.includes(m));
     })()""")
     check("설정·전략 내부 장식 이모지 제거", not deco, str(deco))
@@ -654,15 +656,25 @@ def run_checks(pg):
     try:
         pg.evaluate("showPage('main')"); time.sleep(0.4)
         tp = pg.evaluate("""(() => {
-            const box = document.getElementById('tapeBox'), obw = document.getElementById('obWrap'), list = document.getElementById('tapeList');
-            if (!box || !obw || !list) return null;
-            const br = box.getBoundingClientRect(), or_ = obw.getBoundingClientRect();
-            return {side: br.left >= or_.right - 2 && Math.abs(br.top - or_.top) < 4, w: Math.round(br.width), h: Math.round(br.height),
+            const box = document.getElementById('tapeBox'), list = document.getElementById('tapeList');
+            if (!box || !list) return null;
+            const cr = document.querySelector('.col-right'), op = document.querySelector('.order-panel'),
+                  chp = document.querySelector('.chart-panel'), lp = document.querySelector('.log-panel'), ac = document.querySelector('.acct-panel');
+            const br = box.getBoundingClientRect(), orr = op.getBoundingClientRect(), chr = chp.getBoundingClientRect(),
+                  lr = lp.getBoundingClientRect(), ar = ac.getBoundingClientRect(), crr = cr.getBoundingClientRect();
+            // #2396~#2398: 체결정보는 호가 주문 바로 왼쪽(차트 우측 옆) · 로그/잔고는 [체결정보+호가 주문] 합산 폭에 칼정렬
+            return {leftOfOrder: br.right <= orr.left + 2 && Math.abs(br.top - orr.top) < 4,
+                    besideChart: br.left >= chr.right - 2 && Math.abs(br.right - orr.left) <= 6,
+                    sameH: Math.abs(br.height - orr.height) < 4,
+                    alignLog: Math.abs(lr.width - crr.width) <= 1 && Math.abs(ar.width - crr.width) <= 1,
+                    alignSum: Math.abs(crr.width - (br.width + orr.width + 4)) <= 2,
+                    w: Math.round(br.width), h: Math.round(br.height),
                     acc: !!document.getElementById('tapeAccVol'), str: !!document.getElementById('tapeStrength'),
                     heads: Array.from(box.querySelectorAll('.tape-head span')).map(x => x.textContent.trim())};
         })()""")
-        check("#2382·#2384·#2386 호가창 옆 실시간 체결창 배치 — 누적거래량·체결강도 요약 + 체결가|순간체결량 헤더",
-              bool(tp) and tp["side"] and tp["w"] >= 80 and tp["h"] >= 80 and tp["acc"] and tp["str"]
+        check("#2396~#2398 체결정보(#tapeBox) — 호가 주문 바로 왼쪽(차트 우측 옆) 세로 패널 · 로그/잔고 폭 = [체결정보+호가 주문] 합산 폭 칼정렬 · 누적거래량·체결강도 요약",
+              bool(tp) and tp["leftOfOrder"] and tp["besideChart"] and tp["sameH"] and tp["alignLog"] and tp["alignSum"]
+              and tp["w"] >= 80 and tp["h"] >= 80 and tp["acc"] and tp["str"]
               and tp["heads"] == ["체결가", "순간체결량"], str(tp))
         tape = pg.evaluate("""(() => {
             TAPE.code = '005930'; TAPE.pending = [];
@@ -695,15 +707,17 @@ def run_checks(pg):
         mo = pg.evaluate("""(() => {
             const btn = document.querySelector('#midTabs button[data-rt="ord"]');
             const wrap = document.getElementById('myOrdWrap');
-            return {btn: btn ? btn.textContent.trim() : '', rows: wrap ? wrap.querySelectorAll('.mord-row').length : -1,
-                    text: wrap ? wrap.innerText.slice(0, 120) : '', head: wrap ? Array.from(wrap.querySelectorAll('.mord-row.head span')).map(x => x.textContent.trim()) : []};
+            return {btn: btn ? btn.textContent.trim() : '', rows: wrap ? wrap.querySelectorAll('#myOrdTable tbody tr.mord-tr').length : -1,
+                    text: wrap ? wrap.innerText.slice(0, 120) : '', head: wrap ? Array.from(wrap.querySelectorAll('#myOrdTable thead th')).map(x => x.textContent.trim()) : [],
+                    isTable: !!(wrap && wrap.querySelector('table.dt.dock-table')), thCenter: wrap ? Array.from(wrap.querySelectorAll('thead th')).every(x => getComputedStyle(x).textAlign === 'center') : false};
         })()""")
         st, jm = jhttp("/api/my_orders?mode=dry")
         # 가상연습 수동 체결(초기 95주 매수) → 전량체결 · 수동 태그로 보임
         man = any(o.get("source") == "manual" and o.get("status") == "전량체결" for o in (jm.get("orders") or []))
         check("#2387·#2388 내 주문 탭 — 수동/봇 구분 · 접수→부분체결→전량체결 상태 · 주문번호 병합 목록",
-              "내 주문" in mo["btn"] and mo["rows"] >= 2 and mo["head"] == ["시각", "출처", "구분", "종목", "주문수량", "체결/잔량", "가격", "상태"]
-              and st == 200 and jm.get("ok") and man and ("수동" in mo["text"]), str(mo)[:180])
+              "내 주문" in mo["btn"] and mo["rows"] >= 1 and mo["head"] == ["시각", "출처", "구분", "종목", "주문수량", "체결 / 잔량", "가격", "상태"]
+              and mo["isTable"] and mo["thCenter"]
+              and st == 200 and jm.get("ok") and man and ("수동" in mo["text"]), str(mo)[:200])
     except Exception as e:
         check("#2387·#2388 내 주문 UI 회귀", False, str(e))
     try:

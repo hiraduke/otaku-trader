@@ -199,6 +199,125 @@ def release_ws_session(owner_key, token):
         pass
 
 
+# ------------------------------------------------------------------ #2460: 단일 웹소켓 틱 공유
+# 한투 H0STCNT0 은 1세션만 연결해 두고(대시보드 또는 단일 허브), 받은 체결 틱을
+# 로컬 파일로 공유해 가상·모의·실전 3개 봇이 각자 WS를 열지 않고 같은 실시간 틱을 읽는다.
+SHARED_TICKS_FILE = os.path.join(tempfile.gettempdir(), "otaku_ws_ticks.json")
+SHARED_TICKS_MAX_AGE = 20.0
+
+
+def shared_ticks_path():
+    return SHARED_TICKS_FILE
+
+
+def _write_shared_json(path, obj):
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def read_shared_ticks(max_age=SHARED_TICKS_MAX_AGE):
+    """허브가 기록한 최신 공유 틱 문서(최근 max_age 초 이내) — 없거나 오래됐으면 None."""
+    try:
+        with open(SHARED_TICKS_FILE, encoding="utf-8") as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict):
+            return None
+        age = time.time() - float(doc.get("updated") or 0)
+        if age > float(max_age):
+            return None
+        if not isinstance(doc.get("ticks"), dict):
+            return None
+        return doc
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def shared_tick_feed_status(max_age=SHARED_TICKS_MAX_AGE):
+    try:
+        with open(SHARED_TICKS_FILE, encoding="utf-8") as f:
+            doc = json.load(f)
+        age = max(0.0, time.time() - float(doc.get("updated") or 0))
+        return {"file": SHARED_TICKS_FILE, "age": round(age, 1), "seq": int(doc.get("seq") or 0),
+                "codes": len(doc.get("ticks") or {}), "available": age <= float(max_age)}
+    except Exception:
+        return {"file": SHARED_TICKS_FILE, "age": None, "seq": 0, "codes": 0, "available": False}
+
+
+class SharedTickWriter:
+    """단일 WS 허브가 받은 체결 틱을 로컬 파일로 공유한다 — 3개 모드 봇은 같은 틱을 읽어 즉시 깨는다."""
+
+    def __init__(self, path=None, flush_interval=0.4):
+        self.path = path or SHARED_TICKS_FILE
+        self.flush_interval = float(flush_interval)
+        self._lock = threading.Lock()
+        self._ticks = {}
+        self._events = []
+        self._seq = 0
+        self._dirty = False
+        self._last_flush = 0.0
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                doc = json.load(f)
+            self._seq = int((doc or {}).get("seq") or 0)
+        except Exception:
+            pass
+
+    def push(self, tick):
+        try:
+            code = str((tick or {}).get("code") or "").upper()
+            px = float((tick or {}).get("price") or 0)
+            if not code or px <= 0:
+                return
+            now = time.time()
+            with self._lock:
+                self._seq += 1
+                ev = {
+                    "code": code, "price": px,
+                    "change_pct": float((tick or {}).get("change_pct") or 0),
+                    "volume": float((tick or {}).get("volume") or 0),
+                    "acc_volume": float((tick or {}).get("acc_volume") or 0),
+                    "time": str((tick or {}).get("time") or ""),
+                    "ts": now, "seq": self._seq,
+                }
+                self._ticks[code] = ev
+                self._events.append(ev)
+                if len(self._events) > 500:
+                    self._events = self._events[-500:]
+                self._dirty = True
+                if now - self._last_flush < self.flush_interval:
+                    return
+                self._flush_locked(now)
+        except Exception:
+            pass
+
+    def _flush_locked(self, now=None):
+        try:
+            if not self._dirty:
+                return
+            now = time.time() if now is None else now
+            _write_shared_json(self.path, {"updated": now, "seq": self._seq,
+                                          "ticks": dict(self._ticks), "events": list(self._events)})
+            self._dirty = False
+            self._last_flush = now
+        except Exception:
+            pass
+
+    def flush(self):
+        with self._lock:
+            self._flush_locked()
+
+    def close(self):
+        try:
+            self.flush()
+        except Exception:
+            pass
+
+
 # ------------------------------------------------------------------ 순수 파이썬 AES-256-CBC
 def _gf_mul(a, b):
     p = 0
