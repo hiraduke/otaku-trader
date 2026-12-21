@@ -3804,7 +3804,6 @@ class Bot:
         if not is_trading_day(day, self.holidays) and not args.force:
             self.log("주말·휴장일 — 거래일이 아니어서 오늘은 시작하지 않습니다 (테스트는 --force)")
             return 0
-        self.log("=" * 72)
         _mode_name = {"LIVE": "live-paper", "REAL": "live-real"}.get(self.mode, "dry-run")
         self.log(f"한투 모의투자 봇 v{VERSION} · 모드 {_mode_name}"
                  f" · {now:%Y-%m-%d %H:%M}")
@@ -3863,7 +3862,7 @@ class Bot:
     # ---- 출력 -----------------------------------------------------------
     def run_check(self):
         api = self.ensure_api()
-        print("\n=== 한투 모의투자 연결 점검 ===")
+        print("\n한투 모의투자 연결 점검")
         print(f"서버      : {api.base}")
         print(f"계좌      : ********-{api.prdt or '--'}")
         api.issue_token()
@@ -3885,8 +3884,7 @@ class Bot:
 
     def print_summary(self, payload):
         t = payload["오늘"]
-        print("\n" + "=" * 72)
-        print(f"요약 · {payload['거래일']} · {payload['모드']}")
+        print(f"\n요약 · {payload['거래일']} · {payload['모드']}")
         print(f"  신호 {t['신호수']}건 · 매수 {t['매수체결']}건 · 매도 {t['매도체결']}건 "
               f"· 실현손익 {comma(t['실현손익'])}원")
         if payload["보유종목"]:
@@ -3895,12 +3893,11 @@ class Bot:
                 print(f"    {p['종목코드']} {p['종목명']} {p['수량']}주 @ {comma(p['평단가'])} "
                       f"(현재 {comma(p['현재가'])} · {p['수익률%']:+.2f}%)")
         print(f"  기록: {self.journal.csv_path}")
-        print(f"        {self.journal.json_path}")
-        print("=" * 72 + "\n")
+        print(f"        {self.journal.json_path}\n")
 
     def print_status(self):
         td = self.td()
-        print(f"\n=== 모의투자 봇 상태 · {td} · {'live-paper' if self.mode=='LIVE' else ('live-real' if self.mode=='REAL' else 'dry-run')} ===")
+        print(f"\n모의투자 봇 상태 · {td} · {'live-paper' if self.mode=='LIVE' else ('live-real' if self.mode=='REAL' else 'dry-run')}")
         plan = self.store.plan_rows(td)
         q = [r for r in plan if r["qualified"]]
         print(f"[계획] 후보 {len(q)}/{len(plan) or 0}종목")
