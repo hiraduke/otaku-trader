@@ -3929,6 +3929,15 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
         if pos.get("stop_px"):
             lines["stop"] = {"price": _float(pos["stop_px"]),
                              "label": f"손절 {_int(pos['stop_px']):,}원"}
+        # #2468: 분할 매수 다중 라벨 — 같은 모드의 최근 매수 체결(최대 2건)을 1차/2차 진입선으로
+        _bm = by_mode.get(mode, {}).get("buys", [])
+        if _bm:
+            _recent = _bm[-2:]
+            for _i, _b in enumerate(_recent):
+                if _float(_b.get("price")) > 0:
+                    _lb = "1차 진입" if len(_recent) == 1 else ("1차 진입" if _i == 0 else "2차 진입")
+                    lines[f"entry{_i + 1}"] = {"price": _float(_b.get("price")), "label": _lb,
+                                                "entry": True, "date": _b.get("date")}
         # 익절 목표가(래더) — 우측 Y축에 함께 표시
         avg_px = _float(pos.get("avg_price"))
         for i, lv in enumerate((settings.get("ladder") or [])[:4]):
@@ -3939,7 +3948,7 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             if avg_px > 0 and lvl > 0:
                 px_t = int(round(avg_px * (1 + lvl / 100.0)))
                 lines[f"target{i + 1}"] = {"price": px_t,
-                                           "label": f"익절 +{lvl:g}%", "target": True}
+                                           "label": f"+{lvl:g}%", "target": True}
 
     return {
         "ok": True, "code": code, "name": name, "market": (symbols.get(code) or {}).get("market", ""),
@@ -4141,11 +4150,27 @@ def build_my_orders(cfg, mode="dry", limit=30):
 
 
 def _ws_tick_callback(cfg):
-    """웹소켓 체결 틱 → 현재가 캐시 갱신 + 1분봉 조립(분이 바뀌면 bars_minute 에 저장)."""
+    """웹소켓 체결 틱 → 현재가 캐시 갱신 + 1분봉 조립(분이 바뀌면 bars_minute 에 저장).
+
+    #2460: 이 대시보드가 단일 WS 허브(1세션)가 되어 받은 틱을 공유 파일로 내보낸다 —
+    가상·모의·실전 3개 봇이 각자 WS를 열지 않고 같은 실시간 틱을 읽는다.
+    """
     market = cfg.get("market")
     data_dir = cfg.get("data_dir")
+    writer = cfg.get("tick_writer")
+    if writer is None and ws_client is not None and hasattr(ws_client, "SharedTickWriter"):
+        try:
+            writer = ws_client.SharedTickWriter()
+            cfg["tick_writer"] = writer
+        except Exception:
+            writer = None
 
     def on_tick(tick):
+        try:
+            if writer is not None:
+                writer.push(tick)
+        except Exception:
+            pass
         try:
             if market is not None:
                 market.apply_tick(tick)
@@ -4233,6 +4258,10 @@ def build_ws_status(cfg):
     st["port"] = ws_client.WS_PORT_PAPER if (cfg.get("default_mode") != "real") else ws_client.WS_PORT_REAL if ws_client else 0
     st["note"] = ("연결됨 — 틱 수신 즉시 전략·분봉·손절/익절 평가를 깨웁니다" if st.get("connected")
                   else "미연결 — 기존 REST 폴링으로 자동 폴백 중")
+    try:
+        st["shared_ticks"] = ws_client.shared_tick_feed_status() if ws_client is not None else None
+    except Exception:
+        st["shared_ticks"] = None
     return st
 
 
@@ -5214,8 +5243,8 @@ tr.blocked td{color:#c8b0b8}
 .fr-reason{font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ---------- 로그 ---------- */
-/* #925: 로그 폰트 — 굴림 9pt 기준 한 줄에 들어가게 */
-.logbox{background:#0c0f13;padding:4px 6px;flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font-family:"굴림", Gulim, "Malgun Gothic", monospace;font-size:9pt;line-height:1.45;white-space:pre-wrap;word-break:break-all}
+/* #925 → #2414: 로그 폰트 — 굴림 폐기, EZT 모던 고딕 13px 400 */
+.logbox{background:#0c0f13;padding:4px 6px;flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
 .logbox .t{color:#565f6b}
 .logbox .err{color:#d4909c}
 .logbox .warn{color:#cbb47c}
@@ -5657,10 +5686,10 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
 .key-row label,.key-row input,.rule-row,.rule-row select,.rule-row input,.pos-row,.pnl-row,.fill-row,.rel-row,
 .modal p,.modal h3,.panel .body,.btn.ghost,.btn.danger,.btn.primary{font-size:12px}
 .panel-head h2,.left-box-head h3,.brand .nm,.modal h3{font-size:13px}
-/* #925: 로그만 굴림 9pt 기준(위 공통 글자 크기 규칙 뒤에서 덮어쓴다) */
-.logbox{font-family:"굴림", Gulim, "Malgun Gothic", monospace;font-size:9pt}
-/* #927: 로그 글자 크기를 관심종목 목록 종목명(.lrow .l-name b = 11.5px = 8.625pt)과 같게 맞추고, 로그 안 볼드는 쓰지 않는다(font-weight 400) */
-.logbox{font-size:11.5px}
+/* #925 → #2414: 로그 모던 고딕 13px 400 (굴림 폐기) */
+.logbox{font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;font-size:13px}
+/* #927 → #2414: 로그 글자 크기를 관심종목 목록 종목명(.lrow .l-name b = 13px)과 같게 맞추고, 로그 안 볼드는 쓰지 않는다(font-weight 400) */
+.logbox{font-size:13px}
 .logbox .tl-row, .logbox .tl-row .tl-x b, .logbox .tl-row .tl-x .code, .logbox .tl-row .badge, .logbox .tl-row b{font-weight:400}
 .logbox .tl-row .tl-x .code{font-size:inherit}
 .sub,.panel-head .sub,.left-box-head .sub,.cstat i,.cstat span,.al .k,.keys-note,.setnote,.rule-note,.wlnote,
@@ -5944,6 +5973,236 @@ button:disabled{cursor:not-allowed}
   .ordSubmit,.btn.buy,.btn.sell{min-height:36px}
   .rail button{min-height:36px}
 }
+/* ================= v2.0.5 UX 고도화 — EZT 기준 폰트·박스·색감 · 체결정보 패널 · 영웅문 차트 조작 · 표 중앙정렬 ================= */
+:root{
+  --line:rgba(255,255,255,.055); --line2:rgba(255,255,255,.10);
+  --muted:#8f97a3; --dim:#67707c; --accent:#6a8fb8;
+  --amber:#d9a45b; --amber-line:#6b5228; --amber-bg:#241d12; --amber-text:#e6b874;
+  --ezt-border:rgba(255,255,255,.10);
+}
+/* (4) 굴림 금지 · 얇은 모던 고딕 400 · 위계(제목·버튼 14 / 본문 13 / 보조 12) */
+html,body,button,input,select,textarea,option,.logbox,.rule-expr textarea,.tunnel-url,.build-tag{
+  font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;
+}
+body{font-size:13px;font-weight:400;line-height:1.45;letter-spacing:0}
+b,strong{font-weight:500}
+h1,h2,h3,h4,optgroup,option,summary,th{font-weight:400}
+button,input,select,textarea{font-size:13px}
+body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.pagetabs button,.tabs button,
+.list-head,.ret-list,.logbox,.ch-info,.cstat b,.al .v,.strat-card,.sc-top b,.strat-vtab,.f2 label,.f2 input,
+.key-row label,.key-row input,.rule-row,.rule-row select,.rule-row input,.pos-row,.pnl-row,.fill-row,.rel-row,
+.modal h3,.panel .body,.btn.ghost,.btn.danger,.btn.primary,table,.dt th,.dt td,th,td,
+.lrow .l-name b,.lrow .l-px b,.ob-row,.tape-row,.mord-row,.cand-body{font-size:13px}
+.panel-head h2,.left-box-head h3,.cand-head h2,.modal h3,.bulk-head,.chart-head .sym,h2,h3{font-size:14px}
+.btn{font-size:14px}
+.btn.xs,.btn.sm{font-size:13px}
+.tabs button{font-size:14px}
+.subtabs button,.pgsubtabs button,.pagetabs button,.seg button,.ch-mode-btn{font-size:12.5px}
+.sub,.panel-head .sub,.left-box-head .sub,.cstat i,.cstat span,.al .k,.keys-note,.setnote,.rule-note,.wlnote,
+.fine,.hint,.chart-legend,.ret-legend,.ind-bar,.ind-legend,.prev-hover,.ch-info .hint,.strat-hint,
+.list-head span,.ret-list-head span,.panel-head .right,.stat i,.kv i,.tunnel-url,.vbuild,
+.f2 label,.key-row label,.field label,.ob-src,.tape-sum span,.tape-head,.mord-row.head,
+.tape-title,.logbox .t,.ch-info .k,.modal p{font-size:12px;color:var(--muted)}
+/* 로그 — 굴림 제거 · 모던 고딕 13px · 400 */
+.logbox{font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;font-size:13px;line-height:1.55;padding:6px 9px;background:#0d1115}
+.logbox .tl-row, .logbox .tl-row .tl-x b, .logbox .tl-row .tl-x .code, .logbox .tl-row .badge, .logbox .tl-row b{font-weight:400}
+/* 숫자 칸 — 시세·호가·체결창·잔고 tabular-nums */
+.num,.lrow .l-px b,.lrow .l-chg,.lrow .l-mult,.ob-wrap,.ob-row,.ob-now-row,.tape-box,.tape-sum b,.tape-row,.tape-row b,
+.acct2-grid,.al .v,.ch-info,.ch-info .v,.cstat b,.ret-list,.perf-list,.mord-row,.dt td.num,.rv-stat b,.pstat b,.lrow{font-variant-numeric:tabular-nums}
+/* EZT 박스·버튼 — 차분한 무채색 다크 · 1px 테두리 · 넉넉한 padding · 절제된 라운드 */
+.panel,.left-box,.gbox,.collect-box,.bulk-box,.rule-row,.strat-card,.modal,.tape-box,.acct-list-head,.tunnel-url{border-radius:8px}
+.panel{background:var(--panel);border:1px solid var(--ezt-border)}
+.panel-head{padding:8px 12px;min-height:36px;background:var(--panel2)}
+.panel .body{padding:10px 12px}
+.left-box-head{padding:6px 10px;min-height:31px}
+.list-head,.lrow{padding:5px 8px;grid-template-columns:minmax(0,1fr) 58px 54px 56px}
+.lrow{min-height:34px}
+.btn{padding:6px 12px;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);font-weight:400}
+.btn:hover{filter:brightness(1.12);border-color:#3a4655}
+.btn.xs{padding:4px 9px;border-radius:5px}
+.btn.sm{padding:5px 10px;border-radius:6px}
+.btn.primary{background:#3d6189;border-color:#557ca9;color:#f0f5fb}
+.btn.ghost{background:#151b22}
+.btn.danger{background:#231c12;border-color:var(--amber-line);color:var(--amber-text)}
+.btn.warn{background:#241d12;border-color:#6b5626;color:var(--amber-text)}
+.btn.live{background:#8f3f48;border-color:#a85862;color:#fff}
+input[type=text],input[type=number],input[type=time],input[type=password],select{padding:5px 8px;border-radius:5px;border:1px solid var(--line2);background:#10151b}
+.field input,.field select{padding:5px 7px;font-size:13px}
+/* (2) 상단 헤더 — 봇 시작/중지 · 서버 재시작/종료 구분 */
+.topbar.topbar1{gap:8px}
+.topbar1 .ctrls{padding:2px 5px;gap:4px;border:1px solid var(--line2);border-radius:8px;background:#11161c}
+.topbar1 .ctrls .btn.xs{padding:4px 10px;font-size:13px}
+.srv-ctrls{margin-left:auto;display:flex;align-items:center;gap:5px;padding:2px 4px 2px 12px;border-left:1px solid var(--line2);flex:0 0 auto}
+.srv-ctrls .srv-btn{font-size:13px;padding:4px 10px;background:#151b22;border-color:var(--line2);color:#c9d2dd}
+.srv-ctrls .srv-btn.danger{border-color:var(--amber-line);color:var(--amber-text);background:#231c12}
+.srv-ctrls .srv-btn:hover{border-color:#4b5a6d;color:#fff}
+/* (3) 모드 버튼 — 다크 배경 유지 + ● 불릿 점등 + 테두리만 모드색 + 은은한 네온 글로우 */
+.tabs{display:flex;gap:4px;border:0;background:transparent;overflow:visible;border-radius:0}
+.tabs button{background:#141a20;border:1px solid var(--line2);border-radius:6px;color:#aeb8c4;padding:5px 10px;font-size:14px;font-weight:400;
+  display:inline-flex;align-items:center;justify-content:center;line-height:1.3;transition:background .12s,color .12s,border-color .12s,box-shadow .12s}
+.tabs button + button{border-left:1px solid var(--line2)}
+.tabs button:hover{background:#1a222b;color:#dbe2ea;border-color:#2c3744}
+.tabs button .dot{width:auto;height:auto;margin-right:5px;border-radius:0;background:none!important;color:#4f5b6a;font-size:11px;line-height:1;
+  display:inline-flex;align-items:center;animation:none!important;box-shadow:none}
+.tabs button .dot::before{content:"●";line-height:1}
+.tabs button.on{background:#161d24;color:#eef3f9;border-color:#4c637d;box-shadow:0 0 9px rgba(91,127,168,.25)}
+.tabs button.on:hover{background:#1a232c;color:#fff;border-color:#5a7694}
+.tabs button.dry{color:#a9c4b8}
+.tabs button.live{color:#a9bfd9}
+.tabs button.real{color:#d3b3b7}
+.tabs button.dry.on{background:#131e19;border-color:#3f9d77;color:#dff3e9;box-shadow:0 0 9px rgba(79,185,140,.30),inset 0 0 0 1px rgba(79,185,140,.16)}
+.tabs button.live.on{background:#121b26;border-color:#4c86cf;color:#dde9f8;box-shadow:0 0 9px rgba(91,143,216,.30),inset 0 0 0 1px rgba(91,143,216,.16)}
+.tabs button.real.on{background:#211518;border-color:#c4626d;color:#f6dfe2;box-shadow:0 0 9px rgba(200,101,111,.30),inset 0 0 0 1px rgba(200,101,111,.16)}
+.tabs button.dry.on:hover{background:#15231d}
+.tabs button.live.on:hover{background:#14202c}
+.tabs button.real.on:hover{background:#25181c}
+.tabs button.dry.on .dot{background:none;color:#63e0ae;text-shadow:0 0 6px rgba(99,224,174,.95);animation:none}
+.tabs button.live.on .dot{background:none;color:#7fb6ff;text-shadow:0 0 6px rgba(127,182,255,.95);animation:none}
+.tabs button.real.on .dot{background:none;color:#ff8d99;text-shadow:0 0 6px rgba(255,141,153,.95);animation:none}
+.tabs button.locked .dot{background:none;color:#8a5a5f;opacity:.85}
+.tabs button.locked::after{content:"🔒";font-size:9px;line-height:1;margin-left:3px}
+/* (4) 경고성 멘트·알림 배지 — 쨍한 빨강 대신 차분한 앰버(오렌지) */
+.real-warn{color:var(--amber-text);background:var(--amber-bg);border:1px solid var(--amber-line)}
+body.real-mode .topbar{border-bottom-color:var(--amber-line)}
+.badge.warn,.badge.bad{color:var(--amber-text);border-color:var(--amber-line);background:var(--amber-bg)}
+#toast.bad,#toast.bad{border-color:var(--amber-line);background:var(--amber-bg);color:var(--amber-text)}
+.logbox .err,.tl-row.err .tl-x,.rule-msg.err{color:#d9a45b}
+.mord-st.reject{background:#2a2114;color:var(--amber-text);border:1px solid var(--amber-line)}
+.warn-line{display:block;margin-top:5px;padding:6px 8px;border:1px solid var(--amber-line);border-radius:6px;background:var(--amber-bg);color:var(--amber-text);font-size:12.5px;line-height:1.5}
+/* (1) 우측 3단 — 체결정보(왼쪽) + 호가 주문(오른쪽) 나란히 · 로그/잔고는 합산 폭에 칼정렬 · (5) 좌측 사이드바 확대 */
+.hts-grid{grid-template-columns:284px minmax(0,1fr) 460px}
+@media (max-width:1500px){.hts-grid{grid-template-columns:284px minmax(0,1fr) 460px}}
+@media (max-width:1280px){.hts-grid{grid-template-columns:258px minmax(0,1fr) 434px}}
+@media (min-width:1560px){.hts-grid{grid-template-columns:306px minmax(0,1fr) 488px}}
+@media (max-width:1500px){.mid-row{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}}
+@media (max-width:1280px){.mid-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media (max-width:1100px){.mid-row{grid-template-columns:minmax(0,1fr)}}
+.ret-compare .cmp-table{table-layout:auto;width:max-content;min-width:100%;max-width:none}
+.ret-compare .cmp-table th,.ret-compare .cmp-table td{padding:4px 8px}
+@media (max-width:1100px){body{overflow:auto} main{height:auto;flex:0 0 auto;min-height:auto}.hts-grid{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"left" "mid" "chart" "right";height:auto}}
+.right-mid{display:flex;gap:4px;align-items:stretch;flex:1.75 0 245px;min-height:392px;min-width:0}
+.right-mid>.order-panel{flex:1 1 auto;min-width:0;min-height:0;flex-shrink:1}
+.right-mid>.tape-panel#tapeBox{flex:0 0 128px;width:128px;min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:8px;background:#0f141a;overflow:hidden}
+@media (max-width:1280px){.right-mid>.tape-panel#tapeBox{flex-basis:112px;width:112px}}
+.tape-title{flex:0 0 auto;padding:6px 8px;font-size:12px;color:#9fb0c4;letter-spacing:.4px;border-bottom:1px solid var(--line2);background:#12181f}
+.tape-box{font-size:12.5px}
+.tape-sum{padding:6px 8px;gap:2px}
+.tape-sum>div{line-height:18px}
+.tape-head{padding:4px 8px;font-size:12px}
+.tape-row{height:20px;line-height:20px;padding:0 8px;grid-template-columns:1.2fr .9fr;font-size:12.5px;border-bottom:1px solid #11161d}
+.tape-row b{font-weight:500}
+.tape-row.buy,.tape-row.buy b{color:#d4909c}
+.tape-row.sell,.tape-row.sell b{color:#9db2c8}
+.tape-tag{display:inline-block;padding:0 4px;margin-left:3px;border-radius:3px;font-size:10px;line-height:15px;font-weight:400}
+.tape-tag.manual,.mord-tag.manual{background:#1d2c3d;color:#8fc1ff;border:1px solid #2f4f73}
+.tape-tag.bot,.mord-tag.bot{background:#2a2440;color:#c4b1ff;border:1px solid #4b3f78}
+.ob-row{height:19px;font-size:12.5px;grid-template-columns:22px 62px 1fr 54px}
+.al .v{font-size:13px}
+.acct2-grid{padding:2px 8px 3px}
+.al{padding:2.5px 0}
+.acct-panel .panel-head{padding:5px 10px;min-height:30px}
+/* (5) 전략 카드·버튼 위아래 여백 확대 */
+.left-split{gap:6px;padding:5px 6px}
+.strat-sum{gap:7px;padding:7px 8px 8px 8px}
+.strat-vtab{min-height:42px;padding:6px 4px 6px 8px;font-size:12.5px}
+.strat-card{padding:6px 8px;gap:2px}
+.strat-card .sc-top{min-height:24px}
+.strat-card .sc-en{padding:2px 7px;font-size:11.5px}
+.strat-grp{padding:6px 8px}
+.strat-row{padding:3px 0;font-size:12px;line-height:1.6}
+.strat-sec{gap:6px}
+.strat-grp-h{margin-top:4px}
+/* (6) 차트 하단 컨트롤 버튼 */
+.ch-ctlgrp{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
+.ch-ctlgrp .btn{min-width:30px;padding:3px 8px;font-size:13px;line-height:1.2}
+.ch-drag-help{font-size:12px;color:var(--muted);white-space:nowrap;padding:2px 7px;border:1px solid var(--line2);border-radius:5px;background:#11161c}
+.chart-foot{flex-wrap:wrap;row-gap:3px}
+/* (7) 표 — 모든 <th> 중앙 정렬 · 짧은 구분/액션 <td> 중앙 정렬 */
+th,table th,.dt th,.dt thead th,.dt th.num{text-align:center}
+.dt td.ctr,.acct-table td.acct-kind,.acct-table td.c-mgr,.acct-table td.c-chk,.pm-table td.bp,.pm-table td.sp{text-align:center}
+.acct-table .c-mgr{text-align:center}
+.dt th,.dt td{padding:6px 9px}
+.acct-table td{padding:6px 6px}
+.acct-table th{padding:6px 6px}
+/* #1293 저장된 계좌 표 — 작은 화면·다른 폰트 환경에서도 상자 폭 안에 들어오게 촘촘히 */
+.acct-table{font-size:12px}
+.acct-table th,.acct-table td{padding:5px 4px;font-size:12px}
+.acct-table .acct-name .lbl{font-size:12px}
+.acct-table .acct-name .meta,.acct-table .acct-name small{font-size:11px}
+/* #2450 로그 시간 칸 — 오늘 HH:MM:SS 에 빈 공간이 남지 않게 고정 최소폭 제거 */
+.tl-row .tl-t{min-width:0;width:auto;flex:0 0 auto;margin-right:7px;color:#6f7885;font-variant-numeric:tabular-nums}
+/* #2451 로그 모드 표시 — 네모 박스 배지 대신 작은 색점(●) 하나 */
+.tl-row .mb-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:middle;flex:0 0 auto}
+.tl-row .mb-dot.mb-dry{background:#58a189;box-shadow:0 0 4px rgba(88,161,137,.55)}
+.tl-row .mb-dot.mb-live{background:#5f87b8;box-shadow:0 0 4px rgba(95,135,184,.55)}
+.tl-row .mb-dot.mb-real{background:#c8656f;box-shadow:0 0 4px rgba(200,101,111,.55)}
+/* (7) 외부 접속 잠금 — 비밀번호 입력 보기/숨기기 토글 */
+.pw-field{display:flex;align-items:center;gap:5px;min-width:0}
+.pw-field input{flex:1;min-width:0;max-width:320px}
+.pw-eye{flex:0 0 auto;white-space:nowrap;color:#b9c4d1}
+.pw-eye[hidden]{display:none}
+.pw-eye.on{border-color:#557ca9;color:#eaf2fb}
+/* #2457·#2458·#2459 하단 잔고·수익률 탭 전체 통일 표 형식 + 쉬운 한글 로그 */
+.mb-real-txt{display:inline-block;font-size:11px;font-weight:400;color:#f0bfc4;margin-right:3px;line-height:1.2}
+table.dt.dock-table{font-size:12.5px;background:#0e1318}
+table.dt.dock-table thead th{font-size:12px;padding:6px 7px}
+table.dt.dock-table tbody td{padding:6px 7px;vertical-align:middle}
+table.dt.dock-table tbody tr.clickable{cursor:pointer}
+table.dt.dock-table tbody tr.clickable:hover td{background:#1b2330}
+table.dt.dock-table tbody tr.sel td{background:#1e2733}
+table.dt.dock-table td.c-ctr,table.dt.dock-table th.c-ctr{text-align:center}
+table.dt.dock-table td.l{text-align:left}
+.ret-list-head[hidden]{display:none}
+.mode-chip{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11.5px;border:1px solid var(--line2)}
+.mode-chip.mode-dry{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
+.mode-chip.mode-live{color:#c2d9f5;border-color:#2f5590;background:#111f33}
+.mode-chip.mode-real{color:#f2cdd1;border-color:#8a3f49;background:#2a1418}
+.pos-basis{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.pos-basis b{color:var(--text);font-weight:500}
+.logbox .tl-row{cursor:default}
+/* #2469 상단 WS 연결 상태 한 칸 */
+.hdr-ws{flex:0 0 auto;font-size:11.5px;padding:2px 7px;border-radius:5px;white-space:nowrap;border:1px solid var(--line2);line-height:1.35}
+.hdr-ws.on{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
+.hdr-ws.off{color:#d9b27a;border-color:#6f5730;background:#241c11}
+/* 반응형 헤더 — 서버 버튼 추가 후에도 가로 넘침 0 */
+@media (max-width:1400px){
+  .topbar1 #clock{display:none}
+  .topbar1 #buildTag{display:none}
+  .topbar.topbar1{gap:6px;padding-left:10px;padding-right:10px}
+  .topbar1 .hdr-slot{padding-right:8px}
+  .hdr-ws{font-size:11px;padding:2px 6px}
+}
+@media (max-width:1200px){
+  .topbar1 #buildTag{display:none}
+  .topbar1 .tabs button{padding:4px 7px;font-size:13.5px}
+  .topbar1 .ctrls .btn.xs{padding:4px 8px}
+  .srv-ctrls{gap:4px;padding-left:9px}
+  .srv-ctrls .srv-btn{padding:4px 8px;font-size:12.5px}
+}
+@media (max-width:1100px){
+  .hdr-ws{display:none}
+  .topbar1 .tabs button{padding:4px 6px;font-size:13px}
+  .topbar1 .ctrls .btn.xs{padding:4px 7px}
+  .srv-ctrls{gap:4px;padding-left:8px}
+  .srv-ctrls .srv-btn{padding:4px 7px;font-size:12.5px}
+}
+@media (max-width:900px){
+  .topbar.topbar1{flex-wrap:wrap;height:auto;min-height:56px;max-height:none;padding-bottom:6px;row-gap:4px;overflow:visible}
+  .topbar1 .hdr-slot .wm-wrap{display:none}
+  .srv-ctrls{margin-left:auto;border-left:0;padding-left:0}
+  main>.rail{top:97px}
+}
+@media (max-width:768px){
+  .topbar1 .tabs{gap:3px}
+  .topbar1 .tabs button{padding:4px 5px;font-size:12.5px}
+  .srv-ctrls .srv-btn{padding:4px 6px;font-size:12px}
+  .ch-ctlgrp .btn{padding:3px 6px;font-size:12px}
+}
+@media (max-width:480px){
+  .topbar.topbar1{padding:5px 8px 6px;row-gap:5px}
+  main>.rail{top:96px}
+  .srv-ctrls{flex:0 0 auto}
+}
 </style>
 </head>
 <body>
@@ -5989,8 +6248,8 @@ button:disabled{cursor:not-allowed}
   </div>
   <!-- #917: [시작][중지][체결음] 버튼 줄을 [실전 매매][비교] 바로 뒤에 붙인다 -->
   <div class="ctrls" id="hdrCtrls">
-    <button class="btn primary xs" id="btnStart" title="지금 고른 모드로 봇을 시작합니다">시작</button>
-    <button class="btn danger xs" id="btnStop" title="지금 실행 중인 봇을 멈춥니다">중지</button>
+    <button class="btn primary xs" id="btnStart" title="지금 고른 모드로 봇을 시작합니다 (봇 시작)">봇 시작</button>
+    <button class="btn danger xs" id="btnStop" title="지금 실행 중인 봇을 멈춥니다 (봇 중지 · 서버는 계속)">봇 중지</button>
     <button class="btn xs" id="btnResume" style="display:none" title="킬스위치를 끄면 다시 매수할 수 있습니다">재개</button>
   </div>
   <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 ON</button>
@@ -5999,6 +6258,13 @@ button:disabled{cursor:not-allowed}
   <div class="pill" title="봇 실행 상태"><span class="dot" id="dot"></span><span id="botPill">확인 중…</span></div>
   <div class="clock" id="clock"></div>
   <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__">__BUILD_TAG__</div>
+  <!-- #2469: 상단 WS 연결 상태 한 칸 — 실시간 연결 정상 / 30초 조회로 전환 -->
+  <span class="ws-chip off hdr-ws" id="hdrWsChip" title="실시간 시세 연결 상태">30초 조회로 전환</span>
+  <!-- #2400·#2211: 서버 제어는 상단 헤더 오른쪽 끝 · [봇 시작·봇 중지]와 떨어뜨려 오클릭 방지 -->
+  <div class="srv-ctrls" id="srvCtrls" role="group" aria-label="서버 제어">
+    <button class="btn xs srv-btn" id="btnServerRestart" title="대시보드 서버를 다시 시작합니다 — 실전·모의·가상 연습 봇도 함께 멈춥니다">서버 재시작</button>
+    <button class="btn xs srv-btn danger" id="btnServerStop" title="대시보드 서버를 종료합니다 — 실전·모의·가상 연습 봇도 함께 멈춥니다">서버 종료</button>
+  </div>
 </header>
 
 <main>
@@ -6193,10 +6459,19 @@ button:disabled{cursor:not-allowed}
       <div class="ch-info" id="chHover"><span class="hint">차트에 마우스를 올리면 그 봉의 시·고·저·종·등락률·거래대금·거래량이 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
       <div class="ch-marker-pop" id="chMarkerBox" hidden></div>
       <div class="toolbar chart-foot">
+        <!-- #2429~#2431: 차트 하단 컨트롤 버튼 — 확대/축소/좌우 이동/전체 초기화 -->
+        <span class="ch-ctlgrp" id="chCtlBtns" role="group" aria-label="차트 조작">
+          <button class="btn ghost xs" id="chZoomIn" title="확대 (+)">+</button>
+          <button class="btn ghost xs" id="chZoomOut" title="축소 (-)">−</button>
+          <button class="btn ghost xs" id="chPanLeft" title="왼쪽(과거)으로 이동">◀</button>
+          <button class="btn ghost xs" id="chPanRight" title="오른쪽(최신)으로 이동">▶</button>
+          <button class="btn ghost xs" id="chReset" title="전체 봉 보기 · 초기화">전체</button>
+        </span>
+        <span class="ch-drag-help" id="chDragHelp" title="영웅문 방식 — 차트 위에서 왼쪽 버튼으로 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소 · 휠 = 좌우 날짜 이동">드래그 → 확대 · ← 축소</span>
         <span style="color:var(--dim);white-space:nowrap">표시 구간</span>
         <input type="range" id="chScroll" min="0" max="0" value="0">
         <span id="chRange" style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
-        <span style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 그 자리 중심 확대(왼쪽)/축소(오른쪽) · 우측 가격축 상하 드래그 = 세로 폭</span>
+        <span style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭</span>
       </div>
       <div class="chart-legend">
         <span class="ch-mode-toggles" id="chModeToggles" title="계좌 모드별 매수(▲)·매도(▼)·미체결(◇) 타점을 켜고 끕니다">
@@ -6242,83 +6517,86 @@ button:disabled{cursor:not-allowed}
         </div>
       </section>
 
-      <!-- 우측 중단: 10호가 호가 주문창 (매도 10호가→1호가 · 현재가 · 매수 1호가→10호가) -->
-      <section class="panel order-panel" title="수동 매수 / 매도 — 10호가 클릭으로 지정가 주문">
-        <div class="panel-head">
-          <h2>호가 주문</h2>
-          <span class="grow"></span>
-          <span class="sub" id="ordMode"></span>
-        </div>
-        <div class="body order-body">
-          <div class="ob-top">
-            <div class="field ob-code">
-              <label>종목코드</label>
-              <input type="text" id="ordCode" placeholder="예: 005930" maxlength="6">
-            </div>
-            <span class="ob-src" id="obSrc">종목을 클릭하거나 코드를 입력하세요</span>
-            <button class="btn ghost xs" id="obRefresh" title="호가 새로고침">↻ 호가</button>
+      <!-- 우측 중단(#2396~#2398): 체결정보(왼쪽·차트 우측 옆) + 10호가 호가 주문(오른쪽) 나란히 · 로그/잔고는 두 박스 합산 폭에 칼정렬 -->
+      <div class="right-mid" id="rightMid">
+        <!-- 체결정보: 누적거래량·체결강도 요약 + 체결가|순간체결량 실시간 틱 -->
+        <section class="panel tape-box tape-panel" id="tapeBox" title="체결정보 — 실시간 체결: 매수 체결 빨강 · 매도 체결 파랑 · 최신 체결이 맨 위">
+          <div class="tape-title">체결정보</div>
+          <div class="tape-sum">
+            <div><span>누적거래량</span><b id="tapeAccVol">—</b></div>
+            <div><span>체결강도</span><b id="tapeStrength">—</b></div>
           </div>
-          <div class="ob-flex">
-            <div class="ob-wrap ob-idle" id="obWrap">
-              <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
-              <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.</div></div>
-              <div class="ob-now-row" id="obNowRow">
-                <span class="ob-now-name" id="obNowName">—</span>
-                <b id="obNowPx">—</b>
-                <span class="ob-chg" id="obNowChg"></span>
-              </div>
-              <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
-              <div class="ob-rows" id="obBids"><div class="ob-empty">매수 호가가 여기에 표시됩니다.</div></div>
-            </div>
-            <!-- #2382·#2384·#2386: 호가창 옆 실시간 체결창 — 누적거래량·체결강도 요약 + 체결가|순간체결량 -->
-            <div class="tape-box" id="tapeBox" title="실시간 체결 — 매수 체결 빨강 · 매도 체결 파랑 · 최신 체결이 맨 위">
-              <div class="tape-sum">
-                <div><span>누적거래량</span><b id="tapeAccVol">—</b></div>
-                <div><span>체결강도</span><b id="tapeStrength">—</b></div>
-              </div>
-              <div class="tape-head"><span>체결가</span><span>순간체결량</span></div>
-              <div class="tape-list" id="tapeList"><div class="tape-empty">체결 대기</div></div>
-            </div>
+          <div class="tape-head"><span>체결가</span><span>순간체결량</span></div>
+          <div class="tape-list" id="tapeList"><div class="tape-empty">체결 대기</div></div>
+        </section>
+        <section class="panel order-panel" title="수동 매수 / 매도 — 10호가 클릭으로 지정가 주문">
+          <div class="panel-head">
+            <h2>호가 주문</h2>
+            <span class="grow"></span>
+            <span class="sub" id="ordMode"></span>
           </div>
-          <div class="ticket">
-            <div class="field half">
-              <label>구분</label>
-              <div class="seg" id="ordSide">
-                <button data-side="buy" class="on buy">매수</button>
-                <button data-side="sell">매도</button>
+          <div class="body order-body">
+            <div class="ob-top">
+              <div class="field ob-code">
+                <label>종목코드</label>
+                <input type="text" id="ordCode" placeholder="예: 005930" maxlength="6">
+              </div>
+              <span class="ob-src" id="obSrc">종목을 클릭하거나 코드를 입력하세요</span>
+              <button class="btn ghost xs" id="obRefresh" title="호가 새로고침">↻ 호가</button>
+            </div>
+            <div class="ob-flex">
+              <div class="ob-wrap ob-idle" id="obWrap">
+                <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
+                <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.</div></div>
+                <div class="ob-now-row" id="obNowRow">
+                  <span class="ob-now-name" id="obNowName">—</span>
+                  <b id="obNowPx">—</b>
+                  <span class="ob-chg" id="obNowChg"></span>
+                </div>
+                <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
+                <div class="ob-rows" id="obBids"><div class="ob-empty">매수 호가가 여기에 표시됩니다.</div></div>
               </div>
             </div>
-            <div class="field half">
-              <label>주문구분</label>
-              <div class="seg" id="ordType">
-                <button data-type="market" class="on mk">시장가</button>
-                <button data-type="limit">지정가</button>
+            <div class="ticket">
+              <div class="field half">
+                <label>구분</label>
+                <div class="seg" id="ordSide">
+                  <button data-side="buy" class="on buy">매수</button>
+                  <button data-side="sell">매도</button>
+                </div>
+              </div>
+              <div class="field half">
+                <label>주문구분</label>
+                <div class="seg" id="ordType">
+                  <button data-type="market" class="on mk">시장가</button>
+                  <button data-type="limit">지정가</button>
+                </div>
+              </div>
+              <div class="field half">
+                <label>수량 (주) <b class="hold-chip" id="ordHold" hidden>보유 —주</b></label>
+                <input type="number" id="ordQty" min="1" step="1" placeholder="0">
+              </div>
+              <div class="field half">
+                <label>금액 (원) <span style="font-weight:400">· 수량 비우면 계산</span></label>
+                <input type="number" id="ordAmount" min="0" step="1000" placeholder="예: 2000000">
+              </div>
+              <div class="field full" id="ordPriceWrap" style="display:none">
+                <label>지정가 (원) <span style="font-weight:400">· 호가 행을 클릭하면 자동 입력</span></label>
+                <input type="number" id="ordPrice" min="1" step="1" placeholder="예: 10450">
+              </div>
+              <div class="calc">
+                <span>기준가 <b id="ordRef">—</b></span>
+                <span>예상금액 <b id="ordEst">—</b></span>
+                <span>보유 <b id="ordHeld">—</b></span>
               </div>
             </div>
-            <div class="field half">
-              <label>수량 (주) <b class="hold-chip" id="ordHold" hidden>보유 —주</b></label>
-              <input type="number" id="ordQty" min="1" step="1" placeholder="0">
-            </div>
-            <div class="field half">
-              <label>금액 (원) <span style="font-weight:400">· 수량 비우면 계산</span></label>
-              <input type="number" id="ordAmount" min="0" step="1000" placeholder="예: 2000000">
-            </div>
-            <div class="field full" id="ordPriceWrap" style="display:none">
-              <label>지정가 (원) <span style="font-weight:400">· 호가 행을 클릭하면 자동 입력</span></label>
-              <input type="number" id="ordPrice" min="1" step="1" placeholder="예: 10450">
-            </div>
-            <div class="calc">
-              <span>기준가 <b id="ordRef">—</b></span>
-              <span>예상금액 <b id="ordEst">—</b></span>
-              <span>보유 <b id="ordHeld">—</b></span>
+            <div class="ticket-foot">
+              <button class="btn xs" id="ordAll" style="flex:0 0 auto">전량</button>
+              <button class="btn buy xs" id="ordSubmit">매수 주문</button>
             </div>
           </div>
-          <div class="ticket-foot">
-            <button class="btn xs" id="ordAll" style="flex:0 0 auto">전량</button>
-            <button class="btn buy xs" id="ordSubmit">매수 주문</button>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       <!-- 우측 하단: 계좌 잔고 요약 카드 -->
       <section class="panel acct-panel">
@@ -6581,15 +6859,15 @@ button:disabled{cursor:not-allowed}
         </div>
         <div class="gbox">
           <div class="grp">운영자 비밀번호 — 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</div>
-          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"></div>
-          <div class="key-row"><label for="pwAdmin2">한 번 더</label><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"></div>
+          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><div class="pw-field"><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
+          <div class="key-row"><label for="pwAdmin2">한 번 더</label><div class="pw-field"><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
           <button class="btn primary xs" id="btnSetAdminPw">운영자 비밀번호 저장</button>
           <div class="key-status none" id="stAdminPw">미설정</div>
         </div>
         <div class="gbox">
           <div class="grp">조회 전용 비밀번호 — 화면·차트·분봉 조회·백테스트만 허용</div>
-          <div class="key-row"><label for="pwViewer">새 비밀번호</label><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"></div>
-          <div class="key-row"><label for="pwViewer2">한 번 더</label><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"></div>
+          <div class="key-row"><label for="pwViewer">새 비밀번호</label><div class="pw-field"><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
+          <div class="key-row"><label for="pwViewer2">한 번 더</label><div class="pw-field"><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
           <button class="btn primary xs" id="btnSetViewerPw">조회 전용 비밀번호 저장</button>
           <div class="key-status none" id="stViewerPw">미설정</div>
         </div>
@@ -6667,7 +6945,6 @@ button:disabled{cursor:not-allowed}
   <span class="sbhint" id="ctrlHint"></span>
   <span class="grow"></span>
   <span class="foot">모의투자 전용 · 로컬 우선 (외부 접속은 비밀번호 잠금)</span>
-  <button class="btn ghost xs" id="btnServerStop" title="대시보드 서버를 안전하게 종료합니다 (봇은 계속 돕니다)">서버 종료</button>
 </footer>
 
 <div class="mask tabset-mask" id="tabSettingsMask" aria-hidden="true">
@@ -7624,40 +7901,36 @@ function groupAction(act){
 
 /* ---------- 표 ---------- */
 function renderPositions(s){
+  // #2458·#2459: 보유종목도 다른 탭과 같은 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측) — 지연가(현재 ○○원) 제거, 진입 정보만 간결하게
   const rows = (s && s.positions) || [];
   const ps = $("posSub"); if (ps) ps.textContent = rows.length ? rows.length : "0";
   if ($("posRight")) $("posRight").textContent = "";
   const wrap = $("posWrap"); if (!wrap) return;
+  const head = `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="c-ctr">매수일</th><th>손절 / 익절 기준</th></tr></thead>`;
   if (!rows.length){
-    wrap.innerHTML = `<div class="empty">보유 종목이 없습니다.<br><b>봇이 후보를 매수하면 여기에 나타납니다.</b></div>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody><tr class="empty-row"><td colspan="7">보유 종목이 없습니다 — 봇이 후보를 매수하면 여기에 나타납니다.</td></tr></tbody></table>`;
     return;
   }
-  wrap.innerHTML = rows.map(p => {
-    const op = p.opened_date ? p.opened_date.slice(4,6)+"."+p.opened_date.slice(6,8) : "—";
-    const peak = p.peak_price ? `${won(p.peak_price)} <i class="${cls(p.peak_ret)}">${pct(p.peak_ret)}</i>` : "—";
-    const low = p.low_price ? `${won(p.low_price)} <i class="${cls(p.low_ret)}">${pct(p.low_ret)}</i>` : "—";
-    const lad = `<div class="ladder">${(p.ladder_labels||[]).map((lb,i)=>`<span class="step ${p.ladder_flags && p.ladder_flags[i]?"done":""}" title="${esc(lb)} ${p.ladder_flags && p.ladder_flags[i]?"완료":"미완료"}">${esc(lb)}</span>`).join("")}</div>`;
-    return `<div class="pos-row clickable ${CH.symbol===p.code?"sel":""}" data-code="${esc(p.code)}">
-      <div class="pr-top">
-        <span class="name">${esc(p.name||"—")}</span>${stratBadge(p.strategy || rowStrategy(p.code, ""))}<span class="code">${esc(p.code)}</span>
-        <span class="ret ${cls(p.ret_pct)}">${pct(p.ret_pct)}</span>
-        <span class="pnl ${cls(p.pnl_amount)}">${p.pnl_amount==null?"—":signedWon(p.pnl_amount)}</span>
-      </div>
-      <div class="pr-mid">
-        <span>수량 <b>${n(p.qty)}</b></span>
-        <span>평단 <b>${won(p.avg_price)}</b></span>
-        <span>현재 <b>${p.current ? won(p.current) : "—"}</b></span>
-        <span>매수 <b>${op}</b>${p.held_days!=null?` <b>(${p.held_days}일)</b>`:""}</span>
-        <span>손절 <b>${p.stop_px ? won(p.stop_px) : "—"}</b></span>
-        ${p.add_count?`<span>추가매수 <b>${p.add_count}회</b></span>`:""}
-      </div>
-      <div class="pr-bot">
-        <span>최고 ${peak}</span><span>최저 ${low}</span>
-        ${lad}
-      </div>
-    </div>`;
-  }).join("");
-  wrap.querySelectorAll(".pos-row[data-code]").forEach(el=>{
+  const md = String((s.mode || mode || "dry"));
+  const mLbl = (MODES[md] || {}).label || md;
+  const op = p => p.opened_date ? p.opened_date.slice(4,6)+"."+p.opened_date.slice(6,8) : "—";
+  const stdLadder = ((s.settings || {}).ladder || []).map(x => "+" + x[0] + "%").join(" ");
+  const basis = p => {
+    const labs = (p.ladder_labels || []).map((lb, i) => `<span class="step ${p.ladder_flags && p.ladder_flags[i] ? "done" : ""}" title="${esc(lb)} ${p.ladder_flags && p.ladder_flags[i] ? "완료" : "미완료"}">${esc(lb)}</span>`).join(" ");
+    return `<span class="pos-basis"><span class="pb-stop">손절 <b>${p.stop_px ? won(p.stop_px) : "—"}</b></span>`
+      + ((labs || stdLadder) ? `<span class="ladder">${labs || esc(stdLadder)}</span>` : "") + `</span>`;
+  };
+  wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
+    <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}">
+      <td class="c-ctr"><span class="mode-chip mode-${esc(md)}">${esc(mLbl)}</span></td>
+      <td class="l pos-name"><b>${esc(p.name||"—")}</b> <span class="code">${esc(p.code)}</span></td>
+      <td class="c-ctr">${stratBadge(p.strategy || rowStrategy(p.code, ""))}</td>
+      <td class="num">${n(p.qty)}주</td>
+      <td class="num">${won(p.avg_price)}</td>
+      <td class="c-ctr">${op(p)}${p.held_days!=null?` <span class="dim">(${p.held_days}일)</span>`:""}</td>
+      <td class="l">${basis(p)}</td>
+    </tr>`).join("") + `</tbody></table>`;
+  wrap.querySelectorAll(".pos-tr[data-code]").forEach(el=>{
     el.onclick = () => selectSymbol(el.dataset.code);
   });
 }
@@ -7921,27 +8194,29 @@ function renderLeft(){
 }
 
 function renderFills(s){
+  // #2458·#2459: 체결내역도 통일 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측)
   const rows = s.fills || [];
   const fs = $("fillSub"); if (fs) fs.textContent = rows.length || "";
   const wrap = $("fillWrap"); if (!wrap) return;
-  if (!rows.length){ wrap.innerHTML = `<div class="empty">체결 내역이 없습니다.</div>`; return; }
-  wrap.innerHTML = rows.map(f => {
+  const head = `<thead><tr><th class="c-ctr">시각</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
+  if (!rows.length){
+    wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${head}<tbody><tr class="empty-row"><td colspan="8">체결 내역이 없습니다.</td></tr></tbody></table>`;
+    return;
+  }
+  wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${head}<tbody>` + rows.map(f => {
     const ts = (f.ts || "").replace("T", " ").slice(5,16);
-    return `<div class="fill-row" data-code="${esc(f.code)}" title="${esc(f.reason)}">
-      <div class="fr-top">
-        <span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span>
-        ${stratBadge(f.strategy || rowStrategy(f.code, f.reason))}
-        <b>${esc(f.name||"—")}</b><span class="code">${esc(f.code)}</span>
-        <span class="t">${esc(ts)}</span>
-      </div>
-      <div class="fr-mid">
-        <span>${n(f.qty)}주</span><span>${won(f.price)}</span><span>${won(f.amount)}</span>
-        <span class="${f.side==="sell"?cls(f.pnl):"zero"}"><b>${f.side==="sell"?signedWon(f.pnl):"—"}</b></span>
-      </div>
-      <div class="fr-reason">${esc(f.reason||"")}</div>
-    </div>`;
-  }).join("");
-  wrap.querySelectorAll(".fill-row[data-code]").forEach(el => {
+    return `<tr class="fill-tr clickable" data-code="${esc(f.code)}" title="${esc(f.reason)}">
+      <td class="c-ctr">${esc(ts)}</td>
+      <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
+      <td class="l"><b>${esc(f.name||"—")}</b> <span class="code">${esc(f.code)}</span></td>
+      <td class="c-ctr">${stratBadge(f.strategy || rowStrategy(f.code, f.reason))}</td>
+      <td class="num">${n(f.qty)}주</td>
+      <td class="num">${won(f.price)}</td>
+      <td class="num">${won(f.amount)}</td>
+      <td class="num ${f.side==="sell"?cls(f.pnl):"zero"}">${f.side==="sell"?signedWon(f.pnl):"—"}</td>
+    </tr>`;
+  }).join("") + `</tbody></table>`;
+  wrap.querySelectorAll(".fill-tr[data-code]").forEach(el => {
     el.onclick = () => selectSymbol(el.dataset.code);
   });
 }
@@ -7950,25 +8225,21 @@ function renderSymbolPnl(s){
   const rows = (s && s.realized_by_symbol) || [];
   const sub = $("pnlSub"); if (sub) sub.textContent = rows.length || 0;
   const wrap = $("pnlWrap"); if (!wrap) return;
+  const head = `<thead><tr><th>종목</th><th class="c-ctr">전략</th><th class="num">매매</th><th class="c-ctr">승 / 패</th><th class="num">수익률</th><th class="num">실현손익</th></tr></thead>`;
   if (!rows.length){
-    wrap.innerHTML = `<div class="empty">매도 체결이 아직 없습니다.<br><b>매매를 마친 종목별 실현손익이 여기에 모입니다.</b></div>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody><tr class="empty-row"><td colspan="6">매도 체결이 아직 없습니다 — 매매를 마친 종목별 실현손익이 여기에 모입니다.</td></tr></tbody></table>`;
     return;
   }
-  wrap.innerHTML = rows.map(r => `<div class="pnl-row" data-code="${esc(r.code)}">
-      <div class="pr-top">
-        <b>${esc(r.name || "—")}</b>${stratBadge(r.strategy || rowStrategy(r.code, ""))}<span class="code">${esc(r.code)}</span>
-        <span class="ret ${cls(r.ret_pct)}">${pct(r.ret_pct)}</span>
-        <span class="pnl ${cls(r.pnl)}">${signedWon(r.pnl)}</span>
-      </div>
-      <div class="pr-mid">
-        <span>매매 <b>${r.trades}건</b></span>
-        <span>승 <b class="up">${r.wins}</b>패 <b class="down">${r.losses}</b></span>
-        <span>매도 <b>${won(r.sell_amount)}</b></span>
-        <span>매입 <b>${won(r.invested)}</b></span>
-        <span>최근 <b>${esc(String(r.last_ts || "").replace("T", " ").slice(5, 10))}</b></span>
-      </div>
-    </div>`).join("");
-  wrap.querySelectorAll(".pnl-row[data-code]").forEach(el => { el.onclick = () => selectSymbol(el.dataset.code); });
+  wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody>` + rows.map(r => `
+    <tr class="pnl-tr clickable" data-code="${esc(r.code)}">
+      <td class="l"><b>${esc(r.name || "—")}</b> <span class="code">${esc(r.code)}</span></td>
+      <td class="c-ctr">${stratBadge(r.strategy || rowStrategy(r.code, ""))}</td>
+      <td class="num">${r.trades}건</td>
+      <td class="c-ctr"><b class="up">${r.wins}</b> / <b class="down">${r.losses}</b></td>
+      <td class="num ${cls(r.ret_pct)}">${pct(r.ret_pct)}</td>
+      <td class="num ${cls(r.pnl)}">${signedWon(r.pnl)}</td>
+    </tr>`).join("") + `</tbody></table>`;
+  wrap.querySelectorAll(".pnl-tr[data-code]").forEach(el => { el.onclick = () => selectSymbol(el.dataset.code); });
 }
 
 /* ---------- 우측 하단 로그: [전체] [매수/매도] [시스템/에러] ---------- */
@@ -8025,15 +8296,25 @@ function logCleanLines(rawLines){
     }
     body = body.replace(/[\u200b-\u200d\ufeff]/g, "").replace(/\s+/g, " ").trim();
     if (!body) return;
+    // #2455·#2456: 개발 용어는 쉬운 한글로 순화하고, 원본 오류 코드/상세는 detail 에 보존해 title 툴팁으로 남긴다
+    let detail = "";
+    const mcode = /\[(?:코드|상세):\s*([^\]]+)\]\s*$/.exec(body);
+    if (mcode){ detail = mcode[1].trim(); body = body.slice(0, mcode.index).trim(); }
+    if (/웹소켓 미연결|REST 폴링 폴백/.test(body)){
+      const mw = /(WinError\s*\d+|\[?\d{4,5}\]?|EGW\d+)/i.exec(body);
+      if (mw && !detail) detail = mw[1];
+      body = "실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)";
+    }
     const quiet = /주말|휴장일|^봇 시작 —|^오늘 장 마감 — 종료/.test(body);
     const nkey = (mode || "-") + "|" + body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>");
     const key = quiet ? nkey : (nkey + "|" + date + "|" + time);
-    const it = {date: date, time: time, body: body, mode: mode, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
+    const it = {date: date, time: time, body: body, mode: mode, detail: detail, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
     if (Object.prototype.hasOwnProperty.call(idxByKey, key)){
       const prev = out[idxByKey[key]];
       prev.repeat = (prev.repeat || 1) + 1;
       prev.date = date || prev.date; prev.time = time || prev.time;
       prev.sort = it.sort || prev.sort; prev.body = body; prev.mode = mode || prev.mode;
+      prev.detail = detail || prev.detail;
       return;
     }
     idxByKey[key] = out.length;
@@ -8062,7 +8343,7 @@ function logItems(s){
   const lines = logCleanLines(((s && s.logs && s.logs.lines) || [])).map((it, i) => {
     // #1779: (×12) 같은 중복 횟수 표기 없이 최신 발생 시각·안내 문구만 표시한다
     const body = it.body;
-    return {sort: it.sort, date: it.date, time: it.time, body: body, mode: it.mode || "", kind: logKind(it.body), fill: null, seq: i,
+    return {sort: it.sort, date: it.date, time: it.time, body: body, mode: it.mode || "", detail: it.detail || "", kind: logKind(it.body), fill: null, seq: i,
             // '전체'탭은 모든 로그를 최신순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
             isFill: /^\s*[✔]?\s*(매수|매도)\s*체결/.test(body)};
   });
@@ -8081,10 +8362,12 @@ function logItems(s){
   return {lines, fills, all: merged};
 }
 function modeBadge(m){
+  // #2451·#2455: 색깔 점(●) 하나 + title 툴팁 · 실전 로그는 점 옆에 '실전' 글자를 남겨 가상·모의와 혼동되지 않게 한다
   if (!m) return "";
-  const x = {dry: ["가상", "mb-dry"], live: ["모의", "mb-live"], real: ["실전", "mb-real"]}[m];
+  const x = {dry: ["가상", "가상 연습 로그 (초록 점)"], live: ["모의", "모의 매매 로그 (파랑 점)"], real: ["실전", "실전 매매 로그 (빨강 점)"]}[m];
   if (!x) return "";
-  return `<span class="mb ${x[1]}" title="실행 모드: ${x[0]}">${x[0]}</span>`;
+  return `<span class="mb-dot mb-${m}" title="${x[1]}" aria-label="${x[1]}"></span>`
+       + (m === "real" ? ` <span class="mb-real-txt" title="실전 매매 로그">실전</span>` : "");
 }
 function tlRow(it){
   if (it.fill){
@@ -8101,7 +8384,8 @@ function tlRow(it){
   const lst = logStrategy(it.body);
   const sb = modeBadge(it.mode) + (lst ? stratBadge(lst) + " " : "");
   const codeM = logCode(it.body);
-  const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + (it.body || "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
+  const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + (it.body || "")
+                  + (it.detail ? " · 상세: " + it.detail : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
   return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} title="${esc(fullTitle.trim())}">` +
          `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
 }
@@ -8178,7 +8462,10 @@ document.querySelectorAll("#logModeTabs button").forEach(b => {
   b.onclick = () => showLogMode(b.dataset.lm);
 });
 
-/* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 — 실행 중인 모드(또는 비교 화면)가 밝은 .on 상태 */
+/* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 — 실행 중인 모드(또는 비교 화면)가 .on 상태
+   v2.0.5 UX(#2402·#2405·#2408): 배경은 차분한 다크 톤 유지 + ● 불릿·테두리만 모드색 + 활성 글자 병기 */
+const MODE_IDLE_LABEL = {dry:"가상 연습", live:"모의 매매", real:"실전 매매", compare:"비교"};
+const MODE_RUN_LABEL = {dry:"가상 가동 중", live:"모의 가동 중", real:"실전 가동 중"};
 function modeIsRunning(m){
   const b = (state && state.bot) || {};
   const ws = b.workers || {};
@@ -8191,8 +8478,10 @@ function paintTopModeButtons(){
   const mTip = {dry:"가상 연습: 실제 주문 없이 원장에 모의 체결만 기록", live:"모의 매매: 모의투자 계좌로 실제 주문", real:"실전 매매: 실전 계좌로 실제 자금 주문 (확인 팝업)"};
   document.querySelectorAll("#tabs button").forEach(b=>{
     const m = b.dataset.mode;
+    const lbl = b.querySelector(".tb-lbl");
     if (m === "compare"){
       b.classList.toggle("on", !!uiCompare);
+      if (lbl) lbl.textContent = MODE_IDLE_LABEL.compare;
       b.title = uiCompare ? "비교 화면 끄기 — 원래 화면으로 돌아가기" : "가상 연습 · 모의 · 실전 병렬 비교 화면 열기";
       return;
     }
@@ -8202,6 +8491,8 @@ function paintTopModeButtons(){
     const run = modeIsRunning(m);
     const on = !uiCompare && run;
     b.classList.toggle("on", on);
+    if (lbl) lbl.textContent = run ? (MODE_RUN_LABEL[m] || ((MODE_IDLE_LABEL[m] || m) + " 가동 중")) : (MODE_IDLE_LABEL[m] || lbl.textContent);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
     const dot = b.querySelector(".dot");
     if (dot) dot.classList.toggle("run", run);
     if (m === "real"){
@@ -8589,10 +8880,11 @@ function renderIndLegend(vals){
   const host = $("indLegend"); if (!host) return;
   const list = (CH.inds || []).filter(it => it.enabled);
   if (!list.length){ host.innerHTML = `<span class="ind-empty">표시 중인 지표 없음 —  지표설정에서 추가·선택</span>`; return; }
-  // v2.0.3: 체크박스 = 차트 표시 ON/OFF · 이름 클릭 = 지표 설정(편집) 으로 분리
+  // v2.0.3·#2465: 체크박스 = 차트 표시 ON/OFF · 이름 클릭 = 지표 설정(편집) 으로 분리 · 이평선(MA/EMA/WMA/VWMA) 끝값 숫자는 표시하지 않는다
   host.innerHTML = list.map(it => {
     const v = vals ? vals[it.id] : null;
-    return `<span class="ind-chip" data-ind="${esc(it.id)}"><input type="checkbox" checked title="차트에 표시" data-indchk="${esc(it.id)}"><i style="background:${it.color}"></i><span class="ind-name" title="${esc(indTypeLabel(it.type))} · 클릭하면 지표 설정에서 편집">${esc(indLabel(it))}</span> <em>${v ? esc(v) : ""}</em></span>`;
+    const noVal = ["ma","ema","wma","vwma"].includes(it.type);
+    return `<span class="ind-chip" data-ind="${esc(it.id)}"><input type="checkbox" checked title="차트에 표시" data-indchk="${esc(it.id)}"><i style="background:${it.color}"></i><span class="ind-name" title="${esc(indTypeLabel(it.type))} · 클릭하면 지표 설정에서 편집">${esc(indLabel(it))}</span>${noVal ? "" : ` <em>${v ? esc(v) : ""}</em>`}</span>`;
   }).join("");
   host.querySelectorAll("[data-indchk]").forEach(chk => {
     chk.onchange = () => {
@@ -8908,7 +9200,12 @@ if ($("chQuery")){
     if (box && !box.contains(ev.target)) chCloseResults();
   });
 }
-$("chFit").onclick = () => { CH.view = CH.data && CH.data.bars ? {start: 0, count: CH.data.bars.length} : null; CH.follow = true; drawChart(); };
+$("chFit").onclick = () => { chartResetView(); };
+if ($("chReset")) $("chReset").onclick = () => { chartResetView(); };
+if ($("chZoomIn")) $("chZoomIn").onclick = () => { chartZoom(0.8, 0.5); };
+if ($("chZoomOut")) $("chZoomOut").onclick = () => { chartZoom(1.25, 0.5); };
+if ($("chPanLeft")) $("chPanLeft").onclick = () => { chartPan(-1); };
+if ($("chPanRight")) $("chPanRight").onclick = () => { chartPan(1); };
 document.querySelectorAll("#chTf button[data-tf]").forEach(b=>{
   b.onclick = () => {
     CH.tf = b.dataset.tf;
@@ -9109,6 +9406,86 @@ function rrAxisTicks(bars, tf, X, PL, labW, slot, W){
 /* #2166: 최대 확대 시 슬롯 간격 대비 몸통이 너무 좁아 듬성듬성 벌어지지 않도록
    차트 폭에 맞춘 최소 표시 봉 수(슬롯 최대 24px · 몸통 최대 20px의 64% 비율 유지) */
 function mainMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 24) || 20); }
+/* #2429~#2431: 영웅문 스타일 차트 조작 — 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소 · 하단 +/−/◀/▶/전체 */
+function chartViewState(){
+  const cv = $("chart"), d = CH.data;
+  if (!cv || !d || !d.bars || !d.bars.length) return null;
+  const rect = cv.getBoundingClientRect();
+  const plotW = Math.max(120, rect.width - 82);
+  const total = d.bars.length;
+  if (!CH.view) CH.view = {start: 0, count: total};
+  return {cv: cv, rect: rect, plotW: plotW, total: total, minCount: Math.min(total, mainMinBars(plotW))};
+}
+function chartSetView(start, count, opts){
+  const st = chartViewState(); if (!st) return;
+  const o = opts || {};
+  const nc = Math.max(st.minCount, Math.min(st.total, Math.round(count)));
+  let ns = Math.round(Number(start) || 0);
+  ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+  CH.view = {start: ns, count: nc, total: st.total};
+  CH.follow = (o.follow != null) ? !!o.follow : (ns >= Math.max(0, st.total - nc));
+  CH.selBox = null;
+  drawChart();
+}
+function chartZoom(factor, anchorRel){
+  const st = chartViewState(); if (!st) return;
+  const v = CH.view;
+  const rel = anchorRel == null ? 0.5 : Math.max(0, Math.min(1, anchorRel));
+  const nc = Math.max(st.minCount, Math.min(st.total, Math.round(v.count * factor)));
+  if (nc === v.count) return;
+  const anchor = v.start + rel * v.count;
+  let ns = Math.round(anchor - rel * nc);
+  ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+  chartSetView(ns, nc, {follow: (ns >= Math.max(0, st.total - nc))});
+}
+function chartPan(dir){
+  const st = chartViewState(); if (!st) return;
+  const v = CH.view;
+  const step = Math.max(1, Math.round(v.count * 0.15));
+  const maxStart = Math.max(0, st.total - v.count);
+  const ns = Math.max(0, Math.min(maxStart, v.start + dir * step));
+  chartSetView(ns, v.count, {follow: (ns >= maxStart)});
+}
+function chartResetView(){
+  const d = CH.data;
+  CH.view = (d && d.bars && d.bars.length) ? {start: 0, count: d.bars.length} : null;
+  CH.follow = true; CH.yScale = 1; CH.selBox = null;
+  drawChart();
+}
+function applyChartDragZoom(d0, ev){
+  const st = chartViewState(); if (!st) return;
+  const v0 = CH.view;
+  const dx = ev.clientX - d0.x;
+  if (!dx){ drawChart(); return; }
+  if (dx > 0){
+    // 오른쪽 드래그 = 반투명 박스로 선택한 구간으로 확대
+    const sb = d0.selBox || CH.selBox;
+    if (!sb){ drawChart(); return; }
+    const plotX0 = Math.max(0, Math.min(st.plotW, Math.min(sb.x0, sb.x1) - 4));
+    const plotX1 = Math.max(0, Math.min(st.plotW, Math.max(sb.x0, sb.x1) - 4));
+    const rel0 = plotX0 / st.plotW, rel1 = plotX1 / st.plotW;
+    if (rel1 - rel0 < 0.002){ drawChart(); return; }
+    let ns = v0.start + Math.floor(rel0 * v0.count);
+    let nc = Math.max(1, Math.ceil((rel1 - rel0) * v0.count));
+    if (nc < st.minCount){ const mid = ns + nc / 2; nc = st.minCount; ns = Math.round(mid - nc / 2); }
+    ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+    CH.view = {start: ns, count: nc, total: st.total};
+    CH.follow = (ns + nc >= st.total);
+  } else {
+    // 왼쪽 드래그 = 축소 — 드래그 시작 지점 봉을 기준으로
+    const rel = Math.max(0, Math.min(1, (d0.x - d0.rectLeft - 4) / st.plotW));
+    const ratio = Math.max(0.02, Math.abs(dx) / st.plotW);
+    const nc = Math.max(st.minCount, Math.min(st.total, Math.round(v0.count * Math.exp(ratio * 1.8))));
+    if (nc <= v0.count){ drawChart(); return; }
+    const anchor = v0.start + rel * v0.count;
+    let ns = Math.round(anchor - rel * nc);
+    ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+    CH.view = {start: ns, count: nc, total: st.total};
+    CH.follow = (ns >= Math.max(0, st.total - nc));
+  }
+  CH.selBox = null;
+  drawChart();
+}
 function drawChart(){
   const cv = $("chart");
   if (!cv) return;
@@ -9130,7 +9507,7 @@ function drawChart(){
   const allBars = d.bars, indFull = d.ind || {};
   const total = allBars.length;
   // 기본 = 화면 폭에 맞춰 220~260봉 · 휠/좌로 드래그로 수집된 전체 봉(최대 2,500봉 = 약 10년치)까지 확장
-  const plotW0 = Math.max(120, W - 4 - 78);
+  const plotW0 = Math.max(120, W - 4 - 124);
   const defCount = Math.max(60, Math.min(total, Math.min(260, Math.max(200, Math.round(plotW0 / 4.2)))));
   if (!CH.view){ CH.view = {start: Math.max(0, total - defCount), count: defCount}; CH.follow = true; }
   const minMainCount = Math.min(total, mainMinBars(plotW0));
@@ -9153,7 +9530,8 @@ function drawChart(){
   const indData = {};
   enabledInds.forEach(it => { indData[it.id] = getIndSeries(it); });
   const slc = arr => (arr ? arr.slice(vs, vs+vc) : null);
-  const PL = 4, PR = 78, PT = 8, PB = 18;  const plotW = W - PL - PR;
+  // #2465·#2468: 우측 가격축 너비(124px) 확보 — 숫자 뒤 여백에 (익절)/(진입)/(평단)/(손절) 라벨 표시
+  const PL = 4, PR = 124, PT = 8, PB = 18;  const plotW = W - PL - PR;
   // 캔버스 높이에 맞춰 3단(RSI·캔들·거래대금) 비율을 자동 조절
   const gap = Math.max(4, Math.round(H * 0.018));
   const rsiH = showRsi ? Math.max(34, Math.round(H * 0.13)) : 0;
@@ -9166,9 +9544,10 @@ function drawChart(){
   const slot = plotW / N;
   // #2379: 확대 시 몸통/칸 비율 0.80~0.85 유지 (최대 확대 slot≈24px → 19.7px = 0.82)
   const bw = Math.max(2.6, Math.min(20, slot * 0.82));
-  CH._geom = {slot, bw, plotW, N};
+  CH._geom = {slot, bw, plotW, N, panM, panV, panR, PL, PR, W, H};
 
   const hi = Math.max(...bars.map(b=>b.h), ...(o.entry&&d.lines.entry?[d.lines.entry.price]:[]),
+                     ...(o.cost&&d.lines.target1?[d.lines.target1.price]:[]),
                      ...(o.cost&&d.lines.avg?[d.lines.avg.price]:[]));
   const lo = Math.min(...bars.map(b=>b.l), ...(o.cost&&d.lines.stop?[d.lines.stop.price]:[]));
   const pad = (hi-lo)*0.06 || hi*0.02 || 1;
@@ -9187,15 +9566,26 @@ function drawChart(){
   g.strokeStyle = "#1e242c"; g.lineWidth = 1;
   g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
   const guides = [];
-  const addGuide = (key, color, dash, kind) => {
+  const GUIDE_SUFFIX = {entry: "진입", upper: "상단", avg: "평단", stop: "손절", target: "익절"};
+  const addGuide = (key, color, dash, kind, suffix) => {
     const ln = d.lines && d.lines[key]; if (!ln || !ln.price) return;
-    guides.push({price: ln.price, color, dash, kind: kind || key, label: px(Math.round(ln.price))});
+    guides.push({price: ln.price, color, dash, kind: kind || key, suffix: suffix || GUIDE_SUFFIX[kind || key] || "",
+                 label: ln.label || ""});
   };
-  if (o.entry && d.lines.entry) addGuide("entry", "#7fa6d4", [5,4], "entry");
-  if (o.entry && d.lines.upper) addGuide("upper", "#8f9bb0", [2,3], "upper");
-  if (o.cost && d.lines.avg) addGuide("avg", "#86bfa8", [3,3], "avg");
-  if (o.cost && d.lines.stop) addGuide("stop", "#c8656f", [3,3], "stop");
-  if (o.cost) ["target1","target2","target3","target4"].forEach(k => addGuide(k, "#c9a86a", [2,4], "target"));
+  if (o.entry && d.lines.entry) addGuide("entry", "#7fa6d4", [5,4], "entry", "진입");
+  if (o.entry && d.lines.upper) addGuide("upper", "#8f9bb0", [2,3], "upper", "상단");
+  // #2468: 분할 매수 다중 라벨 — (1차 진입) / (2차 진입)
+  ["entry1", "entry2"].forEach((k, i) => {
+    if (d.lines && d.lines[k]) addGuide(k, i === 0 ? "#7fa6d4" : "#6f97c4", [5,4], "entry", (i === 0 ? "1차" : "2차") + " 진입");
+  });
+  if (o.cost && d.lines.avg) addGuide("avg", "#86bfa8", [3,3], "avg", "평단");
+  if (o.cost && d.lines.stop) addGuide("stop", "#c8656f", [3,3], "stop", "손절");
+  if (o.cost) ["target1","target2","target3","target4"].forEach(k => {
+    const ln = d.lines && d.lines[k]; if (!ln || !ln.price) return;
+    const mp = /([+-]?[\d.]+)\s*%/.exec(ln.label || "");
+    const pctTxt = mp ? ("+" + mp[1].replace(/^\+/, "") + "%") : "";
+    addGuide(k, "#c9a86a", [2,4], "target", (pctTxt ? pctTxt + " " : "") + "익절");
+  });
   const lastClose0 = bars[N-1] ? bars[N-1].c : null;
   const isNear = p => !!lastClose0 && Math.abs(p / lastClose0 - 1) <= 0.01;
   const guideYs = guides.map(gv => Y(gv.price)).filter(y => y >= panM.y-1 && y <= panM.y+panM.h+1);
@@ -9250,31 +9640,45 @@ function drawChart(){
   const blinkPhase = (Date.now() % 1100) / 1100;
   const blinkA = nearGuide ? (0.62 + 0.38 * Math.abs(Math.sin(blinkPhase * Math.PI))) : 1;
   const usedY = usedAxis;
-  const axisLabel = (price, color, dash, emphasize, withLine) => {
+  const axisLabel = (gv, emphasize, withLine) => {
+    const price = gv.price, color = gv.color, dash = gv.dash;
     const y = Y(price);
     if (y < panM.y-2 || y > panM.y+panM.h+2) return;
     if (withLine){
       g.save(); g.strokeStyle = color; g.lineWidth = 1; g.setLineDash(dash||[4,4]); g.globalAlpha = emphasize ? blinkA : 0.8;
       g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
     }
-    const ly = Math.round(y) + 4;
-    if (!emphasize && usedY.some(u => Math.abs(u - ly) < 12)) return;   // 글자가 겹치면 생략 (강조는 항상)
+    let ly = Math.round(y) + 4;
+    // #2468 충돌 회피(세로 오프셋): 가까운 라벨끼리 위/아래로 비켜 그린다
+    const collides = v => usedY.some(u => Math.abs(u - v) < 12);
+    if (collides(ly)){
+      const dir = ly > panM.y + panM.h / 2 ? -1 : 1;
+      let shifted = ly, found = false;
+      for (let k = 1; k <= 4 && !found; k++){
+        for (const sg of [dir, -dir]){
+          const cand = ly + sg * 12 * k;
+          if (cand >= panM.y + 8 && cand <= panM.y + panM.h + 2 && !collides(cand)){ shifted = cand; found = true; break; }
+        }
+      }
+      if (!found && !emphasize) return;
+      ly = shifted;
+    }
     usedY.push(ly);
     g.save();
     g.font = (emphasize ? "600 " : "") + "11px ui-monospace,Menlo,monospace";
     g.textAlign = "left";
     g.globalAlpha = emphasize ? (0.55 + 0.45 * blinkA) : 0.92;
     g.fillStyle = emphasize ? "#ffe6a8" : color;
-    g.fillText(px(Math.round(price)), panM.x+panM.w+6, ly);
+    g.fillText(px(Math.round(price)) + (gv.suffix ? ` (${gv.suffix})` : ""), panM.x+panM.w+6, ly);
     g.restore();
   };
-  guides.filter(gv => isNear(gv.price)).forEach(gv => axisLabel(gv.price, gv.color, gv.dash, true, true));
+  guides.filter(gv => isNear(gv.price)).forEach(gv => axisLabel(gv, true, true));
   const baseGuides = guides.filter(gv => gv.kind !== "target");                 // 진입·평단·손절은 항상
   const targetGuides = guides.filter(gv => gv.kind === "target")
                              .sort((a, b) => Math.abs(a.price - (lastClose || 0)) - Math.abs(b.price - (lastClose || 0)))
                              .slice(0, 1);                                     // 익절 목표는 가장 가까운 1개만
   baseGuides.concat(targetGuides).filter(gv => !isNear(gv.price))
-    .forEach(gv => axisLabel(gv.price, gv.color, gv.dash, false, true));
+    .forEach(gv => axisLabel(gv, false, true));
   guides.filter(gv => !isNear(gv.price) && !baseGuides.includes(gv) && !targetGuides.includes(gv)).forEach(gv => {
     const y = Y(gv.price);
     if (y < panM.y-2 || y > panM.y+panM.h+2) return;
@@ -9516,6 +9920,31 @@ function drawChart(){
       valsNow[it.id] = v!=null ? n(Math.round(v)) : "";
     }
   });
+  // ---- 영웅문식 드래그 선택 영역(반투명 박스) — 오른쪽 드래그 중 실시간 표시
+  if (CH.selBox){
+    const sb = CH.selBox;
+    const sx0 = Math.max(panM.x, Math.min(panM.x + panM.w, Math.min(sb.x0, sb.x1)));
+    const sx1 = Math.max(panM.x, Math.min(panM.x + panM.w, Math.max(sb.x0, sb.x1)));
+    if (sx1 - sx0 > 1){
+      g.save();
+      g.fillStyle = "rgba(107,143,184,.22)";
+      g.fillRect(sx0, panM.y, sx1 - sx0, panM.h);
+      g.strokeStyle = "rgba(143,180,220,.88)"; g.lineWidth = 1; g.setLineDash([]);
+      g.strokeRect(sx0 + 0.5, panM.y + 0.5, Math.max(0, sx1 - sx0 - 1), panM.h - 1);
+      if (panV.h > 0){ g.fillStyle = "rgba(107,143,184,.14)"; g.fillRect(sx0, panV.y, sx1 - sx0, panV.h); }
+      const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
+      const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
+      if (i1 >= i0){
+        const lab = `${i1 - i0 + 1}봉 확대`;
+        g.font = "11px \"Malgun Gothic\",sans-serif"; g.textAlign = "center";
+        const tw = g.measureText(lab).width + 12;
+        const lx = Math.max(panM.x + tw/2, Math.min(panM.x + panM.w - tw/2, (sx0 + sx1) / 2));
+        g.fillStyle = "rgba(16,22,30,.92)"; g.fillRect(lx - tw/2, panM.y + 4, tw, 18);
+        g.fillStyle = "#cfe0f2"; g.fillText(lab, lx, panM.y + 17);
+      }
+      g.restore();
+    }
+  }
   updateIndLegendVals(valsNow);
 }
 
@@ -9757,45 +10186,51 @@ function bindChartTouch(cv, o){
     drawChart();
   }, {passive:false});
   let drag = null;
-  // v2.0.4 (1번): 좌클릭 + 드래그 = 마우스 커서 중심 봉 폭 확대(왼쪽 드래그)/축소(오른쪽 드래그)
+  // #2429~#2431: 영웅문식 좌클릭 드래그 — 오른쪽 = 반투명 영역 박스 실시간 표시 → 뗄 때 그 구간 확대 / 왼쪽 = 축소
+  //  · (기존 "왼쪽 확대/오른쪽 축소" 실시간 간격 조절 방식은 폐기 · 마우스 휠 좌우 날짜 이동은 현행 유지)
   //  · 우측 가격(Y)축 클릭 + 상하 드래그 = 세로 폭 확대·축소 · 더블클릭 = 자동 맞춤
   cv.addEventListener("mousedown", ev=>{
     if (!CH.data || ev.button !== 0) return;
     if (!CH.view) CH.view = {start: 0, count: CH.data.bars.length};
     const rect = cv.getBoundingClientRect();
     const mx = ev.clientX - rect.left;
-    let kind = "zoom";
+    let kind = "select";
     if (mx >= rect.width - 78) kind = "yzoom";
     drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: CH.view.start, count: CH.view.count,
-            ys: Number(CH.yScale || 1), moved: false};
-    cv.style.cursor = kind === "zoom" ? "ew-resize" : "ns-resize";
+            ys: Number(CH.yScale || 1), moved: false, rectLeft: rect.left, dir: 0, selBox: null};
+    CH.selBox = null;
+    cv.style.cursor = kind === "select" ? "crosshair" : "ns-resize";
     ev.preventDefault();
   });
   window.addEventListener("mousemove", ev=>{
     if (!drag || !CH.view || !CH.data) return;
-    const total = CH.data.bars.length;
     const rect = cv.getBoundingClientRect();
-    const plotW = Math.max(120, rect.width-82);
     if (drag.kind === "yzoom"){
       const dy = ev.clientY - drag.y;
       if (Math.abs(dy) > 1) drag.moved = true;
       CH.yScale = Math.max(0.3, Math.min(6, drag.ys * Math.exp(dy / 220)));
       drawChart(); return;
     }
-    // 좌클릭 드래그: 왼쪽(dx<0)=확대(봉 수 감소) · 오른쪽(dx>0)=축소(봉 수 증가), 커서 아래 봉 고정(anchor)
     const dx = ev.clientX - drag.x;
-    if (Math.abs(dx) > 1) drag.moved = true;
-    const newCount = Math.max(mainMinBars(plotW), Math.min(total, Math.round(drag.count * Math.exp(dx / 260))));
-    const rel = Math.min(1, Math.max(0, (drag.x - rect.left - 4) / plotW));
-    const anchor = drag.start + rel * drag.count;
-    let start = Math.round(anchor - rel * newCount);
-    start = Math.max(0, Math.min(Math.max(0, total-newCount), start));
-    CH.view = {start, count: newCount, total};
-    CH.follow = (start >= Math.max(0, total-newCount));
+    if (Math.abs(dx) <= 4) return;               // 작은 흔들림은 클릭(타점 선택)으로 본다
+    drag.moved = true;
+    drag.dir = dx > 0 ? 1 : -1;
+    if (dx > 0){
+      const x0 = Math.max(4, Math.min(rect.width - 78, drag.x - rect.left));
+      const x1 = Math.max(4, Math.min(rect.width - 78, ev.clientX - rect.left));
+      drag.selBox = {x0: x0, x1: Math.max(x0, x1)};
+      CH.selBox = drag.selBox;
+    } else {
+      drag.selBox = null; CH.selBox = null;       // 왼쪽 드래그 = 축소(선택 박스 없음)
+    }
     drawChart();
   });
   window.addEventListener("mouseup", ev=>{
-    if (drag){ const d0 = drag; drag = null; cv.style.cursor = "crosshair"; if (!d0.moved) chPickMarker(ev); }
+    if (!drag) return;
+    const d0 = drag; drag = null; cv.style.cursor = "crosshair";
+    if (d0.kind === "yzoom") return;
+    if (!d0.moved){ CH.selBox = null; chPickMarker(ev); drawChart(); return; }
+    applyChartDragZoom(d0, ev);
   });
   cv.addEventListener("dblclick", ev=>{
     const rect = cv.getBoundingClientRect();
@@ -10123,8 +10558,13 @@ function flushTapePaint(){
   items.forEach(t => {
     const row = document.createElement("div");
     row.className = "tape-row " + (t.side === "buy" ? "buy" : "sell");
-    row.title = `${t.t || ""} · ${t.side === "buy" ? "매수" : "매도"} 체결 · ${tapeQty(t.qty)}주`;
+    const srcTxt = (t.source === "manual" || t.source === "bot") ? (t.source === "manual" ? "수동" : "봇") : "";
+    row.title = `${t.t || ""} · ${t.side === "buy" ? "매수" : "매도"} 체결 · ${tapeQty(t.qty)}주` + (srcTxt ? ` · ${srcTxt}` : "");
     const p = document.createElement("span"); p.textContent = n(Math.round(Number(t.price) || 0));
+    if (srcTxt){
+      // #2398: 체결정보 수동/봇 구분 색·태그 — 호가 주문 줄(.mord-tag)과 같은 규칙
+      const tg = document.createElement("em"); tg.className = "tape-tag " + t.source; tg.style.fontStyle = "normal"; tg.textContent = srcTxt; p.appendChild(tg);
+    }
     const q = document.createElement("b"); q.textContent = tapeQty(t.qty);
     row.appendChild(p); row.appendChild(q);
     frag.appendChild(row);
@@ -10178,18 +10618,19 @@ function renderMyOrders(data){
   const wrap = $("myOrdWrap"); if (!wrap) return;
   if (data) MYORD.data = data;
   const rows = ((MYORD.data || {}).orders) || [];
+  const head = `<thead><tr><th class="c-ctr">시각</th><th class="c-ctr">출처</th><th class="c-ctr">구분</th><th>종목</th><th class="num">주문수량</th><th class="num">체결 / 잔량</th><th class="num">가격</th><th class="c-ctr">상태</th></tr></thead>`;
   const cnt = $("myOrdSub"); if (cnt) cnt.textContent = rows.length || "";
-  if (!rows.length){ wrap.innerHTML = `<div class="empty">오늘 내 주문이 없습니다.</div>`; return; }
-  wrap.innerHTML = `<div class="mord-row head"><span>시각</span><span>출처</span><span>구분</span><span>종목</span><span>주문수량</span><span>체결/잔량</span><span>가격</span><span>상태</span></div>` +
+  if (!rows.length){ wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody><tr class="empty-row"><td colspan="8">오늘 내 주문이 없습니다.</td></tr></tbody></table>`; return; }
+  wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody>` +
     rows.map(o => {
       const ts = String(o.ts || "").replace("T", " ").slice(11, 19) || String(o.trade_date || "").slice(4, 8);
       const src = o.source === "manual" ? `<span class="mord-tag manual">수동</span>` : `<span class="mord-tag bot">봇</span>`;
-      const side = o.side === "buy" ? `<span style="color:#ff6b7a">매수</span>` : `<span style="color:#5c9dff">매도</span>`;
+      const side = o.side === "buy" ? `<span style="color:#d4909c">매수</span>` : `<span style="color:#9db2c8">매도</span>`;
       const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
       const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
       const tip = [o.odno ? "주문번호 " + o.odno : "", o.note || "", o.fail_text || ""].filter(Boolean).join(" · ");
-      return `<div class="mord-row" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(tip)}"><span>${esc(ts)}</span><span>${src}</span><span>${side}</span><span>${esc(o.name || o.code || "")}</span><span>${n(o.qty)}주</span><span>${fillTxt}</span><span>${n(Math.round(o.price || 0))}</span><span>${st}</span></div>`;
-    }).join("");
+      return `<tr class="mord-tr" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(tip)}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || o.code || "")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
+    }).join("") + `</tbody></table>`;
 }
 async function loadMyOrders(){
   const md = (state && state.mode) || "dry";
@@ -11626,49 +12067,38 @@ function bucketRows(period, data){
   }));
 }
 function paintBucketList(listId, headId, period, data){
+  // #2458·#2459: 하단 탭 전체 통일 표 형식 — 일자별/당일 종목별도 <th> 제목 줄이 있는 table.dt 로 그린다
   const host = $(listId); if (!host) return;
   const head = $(headId);
+  if (head) head.hidden = true;
   const title = PERIOD_LIST_TITLE[period] || "기간별";
   const tabName = $("retTabName");
   if (tabName) tabName.textContent = title;
   const rows = bucketRows(period, data);
   if (period === "hourly"){
-    // 당일(시간별): 종목별 [스윙]/[단타]/[수동] 구분 + 건수·수익금액·수익률
-    if (head){
-      head.className = "ret-list-head";
-      head.innerHTML = `<span>${esc(title)}</span><span>건수</span><span>수익금액</span><span>수익률</span>`;
-    }
-    if (!rows.length){
-      host.innerHTML = `<div class="ret-empty">오늘 매매한 종목이 없습니다.</div>`;
-      return;
-    }
-    host.innerHTML = rows.map(r => `<div class="ret-row${r.sub ? " clickable" : ""}"${r.sub ? ` data-code="${esc(r.sub)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
-        <span class="rn"><b>${esc(r.label)}</b>${r.strategy ? stratBadge(r.strategy) : ""}${r.sub ? `<i>${esc(r.sub)}</i>` : ""}</span>
-        <span class="rc">${n(r.trades)}건</span>
-        <span class="rp ${cls(r.pnl)}">${signedWon(r.pnl)}</span>
-        <span class="rr ${cls(r.ret)}">${pct(r.ret)}</span>
-      </div>`).join("");
-    host.querySelectorAll(".ret-row[data-code]").forEach(el => {
-      el.onclick = () => selectSymbol(el.dataset.code);
-    });
+    const th = `<thead><tr><th>${esc(title)}</th><th class="c-ctr">전략</th><th class="num">건수</th><th class="num">수익금액</th><th class="num">수익률</th></tr></thead>`;
+    if (!rows.length){ host.innerHTML = `<table class="dt dock-table" id="retTable">${th}<tbody><tr class="empty-row"><td colspan="5">오늘 매매한 종목이 없습니다.</td></tr></tbody></table>`; return; }
+    host.innerHTML = `<table class="dt dock-table" id="retTable">${th}<tbody>` + rows.map(r => `
+      <tr class="ret-tr${r.sub ? " clickable" : ""}"${r.sub ? ` data-code="${esc(r.sub)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
+        <td class="l"><b>${esc(r.label)}</b>${r.sub ? ` <span class="code">${esc(r.sub)}</span>` : ""}</td>
+        <td class="c-ctr">${r.strategy ? stratBadge(r.strategy) : "—"}</td>
+        <td class="num">${n(r.trades)}건</td>
+        <td class="num ${cls(r.pnl)}">${signedWon(r.pnl)}</td>
+        <td class="num ${cls(r.ret)}">${pct(r.ret)}</td>
+      </tr>`).join("") + `</tbody></table>`;
+    host.querySelectorAll(".ret-tr[data-code]").forEach(el => { el.onclick = () => selectSymbol(el.dataset.code); });
     return;
   }
-  // 일별·주별·월별·년별: 기간마다 스윙 수익 · 단타 수익 · 총 수익금액 · 총 수익률
-  if (head){
-    head.className = "ret-list-head five";
-    head.innerHTML = `<span>${esc(title)}</span><span>스윙</span><span>단타</span><span>총 수익</span><span>수익률</span>`;
-  }
-  if (!rows.length){
-    host.innerHTML = `<div class="ret-empty">이 기간에 체결 기록이 없습니다.</div>`;
-    return;
-  }
-  host.innerHTML = rows.map(r => `<div class="ret-row five">
-      <span class="rn"><b>${esc(r.label)}</b><i>${n(r.trades)}건</i></span>
-      <span class="rp ${cls(r.pnl_swing)}">${signedWon(r.pnl_swing)}</span>
-      <span class="rp ${cls(r.pnl_scalp)}">${signedWon(r.pnl_scalp)}</span>
-      <span class="rp ${cls(r.pnl)}"><b>${signedWon(r.pnl)}</b></span>
-      <span class="rr ${cls(r.ret)}">${pct(r.ret)}</span>
-    </div>`).join("");
+  const th5 = `<thead><tr><th>${esc(title)}</th><th class="num">스윙</th><th class="num">단타</th><th class="num">총 수익</th><th class="num">수익률</th></tr></thead>`;
+  if (!rows.length){ host.innerHTML = `<table class="dt dock-table" id="retTable">${th5}<tbody><tr class="empty-row"><td colspan="5">이 기간에 체결 기록이 없습니다.</td></tr></tbody></table>`; return; }
+  host.innerHTML = `<table class="dt dock-table" id="retTable">${th5}<tbody>` + rows.map(r => `
+    <tr class="ret-tr">
+      <td class="l"><b>${esc(r.label)}</b> <span class="dim">${n(r.trades)}건</span></td>
+      <td class="num ${cls(r.pnl_swing)}">${signedWon(r.pnl_swing)}</td>
+      <td class="num ${cls(r.pnl_scalp)}">${signedWon(r.pnl_scalp)}</td>
+      <td class="num ${cls(r.pnl)}"><b>${signedWon(r.pnl)}</b></td>
+      <td class="num ${cls(r.ret)}">${pct(r.ret)}</td>
+    </tr>`).join("") + `</tbody></table>`;
 }
 const PERF = {period: "daily", data: null, hover: null};
 let perfPeriod = "daily";
@@ -12233,6 +12663,15 @@ function paintAuthStatus(r){
   const role = authInfo.role || "local";
   const sub = $("authRoleSub");
   if (sub) sub.textContent = `지금 권한 ${role}${authInfo.remote ? " · 외부 접속" : " · 로컬"}${authInfo.required ? " · 로그인 필요" : ""}`;
+  // #2217: 보기/숨기기 토글은 로컬 PC(127.0.0.1) 직접 접속 또는 운영자(admin)에게만 노출 — 조회 전용·외부 비인증은 숨김
+  const canEye = !!(authInfo && (authInfo.local_direct === true || authInfo.role === "admin"));
+  document.querySelectorAll(".pw-eye").forEach(btn => {
+    btn.hidden = !canEye;
+    const inp = $(btn.dataset.pw);
+    if (!canEye && inp && inp.type === "text"){
+      inp.type = "password"; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); btn.textContent = "👁️ 보기";
+    }
+  });
 }
 async function loadAuthStatus(){
   try { const r = await api("/api/auth/status"); paintAuthStatus(r); return r; } catch(e){ return null; }
@@ -12253,6 +12692,17 @@ async function saveAuthPassword(role){
 (function bindAuthEvents(){
   if ($("btnSetAdminPw")) $("btnSetAdminPw").onclick = () => saveAuthPassword("admin");
   if ($("btnSetViewerPw")) $("btnSetViewerPw").onclick = () => saveAuthPassword("viewer");
+  // #2217: 비밀번호 입력 칸 👁️ 보기/숨기기 토글 — 저장은 단방향 해시(dash_auth.py 그대로) · 입력 중인 칸만 보여 준다
+  document.querySelectorAll(".pw-eye").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const inp = $(btn.dataset.pw); if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      btn.classList.toggle("on", show);
+      btn.setAttribute("aria-pressed", show ? "true" : "false");
+      btn.textContent = show ? "🙈 숨기기" : "👁️ 보기";
+    });
+  });
   if ($("btnReloadAuth")) $("btnReloadAuth").onclick = () => loadAuthStatus().then(() => toast("인증 상태를 다시 읽었습니다."));
   if ($("btnLogout")) $("btnLogout").onclick = async () => {
     try{ await api("/api/auth/logout", {method:"POST", body: JSON.stringify({})}); toast("로그아웃했습니다."); setTimeout(() => location.reload(), 400); }
@@ -12445,9 +12895,24 @@ function openVersionHistory(){
 if ($("hdrVer")) $("hdrVer").onclick = (ev) => { if (ev) ev.stopPropagation(); openVersionHistory(); };
 if ($("hdrSlot")) $("hdrSlot").onclick = () => openVersionHistory();
 
-/* ---------- 3번: 서버 종료 버튼 ---------- */
+/* ---------- 3번·#2400·#2211: 서버 종료 / 서버 재시작 버튼 — 상단 헤더 오른쪽 끝 · 오클릭 방지 확인창 · 영향 범위 1줄 ---------- */
+function runningModesInfo(){
+  const b = (state && state.bot) || {};
+  const ws = b.workers || {};
+  const rm = b.running_modes || (b.running && b.mode ? [b.mode] : []);
+  const out = [];
+  ["dry", "live", "real"].forEach(m => {
+    if ((ws[m] && ws[m].running) || rm.indexOf(m) >= 0) out.push((MODE_IDLE_LABEL || {})[m] || ({dry:"가상 연습", live:"모의 매매", real:"실전 매매"}[m]) || m);
+  });
+  return {count: out.length, labels: out};
+}
+function srvImpactLine(){
+  const ri = runningModesInfo();
+  const cur = ri.count ? `지금 실행 중인 봇 ${ri.count}개 (${ri.labels.join(" · ")})` : "지금 실행 중인 봇 없음";
+  return `<span class="warn-line">실전·모의·가상 연습 봇도 함께 멈춥니다. ${cur}.</span>`;
+}
 if ($("btnServerStop")) $("btnServerStop").onclick = () => ask("서버 종료",
-  "대시보드 서버를 종료합니다.<br><span style='color:#8b929b;font-size:12px'>실행 중인 봇(가상 연습·모의 매매·실전 매매)과 연습용 모의서버도 함께 중지합니다. 다시 열려면 바탕화면의 OTAKU TRADER 바로가기를 누르세요.</span>",
+  "대시보드 서버를 종료합니다.<br><span style='color:#8b929b;font-size:12px'>다시 열려면 바탕화면의 OTAKU TRADER 바로가기를 누르세요.</span>" + srvImpactLine(),
   "서버 종료", async () => {
     window.__serverShutdown = true;
     window.__stopBanner = {text:"종료 중…", hint:"종료 중 — 모의·실전·가상 연습 모두 종료하고 대시보드 서버를 내리는 중…", at:Date.now(), keep:true};
@@ -12457,6 +12922,32 @@ if ($("btnServerStop")) $("btnServerStop").onclick = () => ask("서버 종료",
     catch(e){ toast(e.message, true); }
     clearTimeout(timer); timer = setTimeout(()=>{}, 3600000);
     $("dot").className = "dot";
+  }, "", "danger");
+if ($("btnServerRestart")) $("btnServerRestart").onclick = () => ask("서버 재시작",
+  "대시보드 서버를 다시 시작합니다.<br><span style='color:#8b929b;font-size:12px'>잠시 후 화면이 자동으로 새로고침됩니다.</span>" + srvImpactLine(),
+  "서버 재시작", async () => {
+    window.__serverRestarting = true;
+    let oldPid = null, oldStarted = "";
+    try{ const h = await api("/api/health"); oldPid = h.pid; oldStarted = h.started_at || ""; }catch(e){}
+    try{
+      const r = await api("/api/restart", {method:"POST", body:JSON.stringify({stop_bots:true})});
+      toast(r.message || "서버를 다시 시작합니다…");
+    }catch(e){ toast(e.message, true); window.__serverRestarting = false; return; }
+    try{ if ($("botPill")) $("botPill").textContent = "서버 재시작 중…"; if ($("dot")) $("dot").className = "dot"; }catch(e){}
+    clearTimeout(timer); timer = setTimeout(()=>{}, 3600000);
+    let tries = 0, sawDown = false;
+    const iv = setInterval(async () => {
+      tries++;
+      try{
+        const resp = await fetch("/api/health", {cache: "no-store"});
+        if (resp.ok){
+          const j = await resp.json();
+          const changed = (oldPid != null && j.pid !== oldPid) || (oldStarted && j.started_at && j.started_at !== oldStarted);
+          if (changed || (sawDown && tries > 2)){ clearInterval(iv); location.reload(); return; }
+        } else sawDown = true;
+      }catch(e){ sawDown = true; }
+      if (tries > 90){ clearInterval(iv); toast("서버 재시작 후 연결을 기다리는 중입니다. 잠시 후 새로고침(F5)해 주세요.", true); }
+    }, 500);
   }, "", "danger");
 
 /* ---------- 4번: 설정 → 외부 접속 잠금 탭 안의 외부 접속 통로(TunnelRunner) ---------- */
@@ -12619,12 +13110,12 @@ function acctRowHtml(kind, a){
   const kindLabel = kind === "real" ? "실전" : "모의";
   const activeTag = a.active ? ` <span class="cand-tag t1">사용 중</span>` : "";
   return `<tr class="acct-tr${a.active ? " on" : ""}" data-id="${esc(a.id)}" data-kind="${kind}">
-    <td class="c-chk"><input type="checkbox" class="acct-en" data-kind="${kind}" data-id="${esc(a.id)}" ${a.enabled !== false ? "checked" : ""} title="선택(체크박스) — 체크하면 이 계좌를 적용(활성) 목록에 포함합니다"></td>
-    <td class="acct-kind">${kindLabel}</td>
+    <td class="c-chk ctr"><input type="checkbox" class="acct-en" data-kind="${kind}" data-id="${esc(a.id)}" ${a.enabled !== false ? "checked" : ""} title="선택(체크박스) — 체크하면 이 계좌를 적용(활성) 목록에 포함합니다"></td>
+    <td class="acct-kind ctr">${kindLabel}</td>
     <td class="acct-name"><span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer;font-weight:500;color:#dfe5ee">${esc(a.label || a.id)}</span>${activeTag} <span class="acct-acc">${esc(a.account || "")}</span></td>
     <td class="acct-key" title="API 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_key || "미등록")}</td>
     <td class="acct-secret" title="API 시크릿 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_secret || "미등록")}</td>
-    <td class="c-mgr">${a.active ? "" : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}">사용</button>`}<button class="btn ghost xs" data-act="edit" data-kind="${kind}" data-id="${esc(a.id)}">수정</button><button class="btn ghost xs" data-act="del" data-kind="${kind}" data-id="${esc(a.id)}" title="이 계좌를 삭제합니다">삭제</button></td>
+    <td class="c-mgr ctr">${a.active ? "" : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}">사용</button>`}<button class="btn ghost xs" data-act="edit" data-kind="${kind}" data-id="${esc(a.id)}">수정</button><button class="btn ghost xs" data-act="del" data-kind="${kind}" data-id="${esc(a.id)}" title="이 계좌를 삭제합니다">삭제</button></td>
   </tr>`;
 }
 function paintAcctList(kind, info){
@@ -12742,6 +13233,25 @@ document.addEventListener("DOMContentLoaded", ()=>{});
 showPage(page);
 updateModeBadge();
 paintTopModeButtons();
+refreshWsChip();
+setInterval(refreshWsChip, 5000);
+async function refreshWsChip(){
+  const el = $("hdrWsChip"); if (!el) return;
+  try{
+    const w = await api("/api/ws_status") || {};
+    const sh = w.shared_ticks || {};
+    const ok = !!w.connected || !!sh.available;
+    if (ok){
+      el.className = "ws-chip on hdr-ws";
+      el.textContent = "실시간 연결 정상";
+      el.title = "실시간 시세 1세션 허브 틱 공유 중" + (sh.codes ? ` · 공유 틱 ${sh.codes}종목` : "") + (sh.age != null ? ` · ${sh.age}초 전 수신` : "");
+    } else {
+      el.className = "ws-chip off hdr-ws";
+      el.textContent = "30초 조회로 전환";
+      el.title = "실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)" + (w.last_error ? ` [상세: ${w.last_error}]` : "");
+    }
+  }catch(e){ /* 상태 조회 실패 시 이전 표시 유지 */ }
+}
 refresh();
 loadWatchlist();
 loadReturns(true);
@@ -13749,6 +14259,28 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             pass
                     threading.Thread(target=_go, daemon=True).start()
                 return
+            if path == "/api/restart":
+                # #2211·#2400: [서버 재시작] — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단
+                if self._is_remote():
+                    return self._deny_remote("서버 재시작")
+                payload = body if isinstance(body, dict) else {}
+                stop_bots = payload.get("stop_bots", True) is not False
+                cb = self.cfg.get("restart")
+                if not cb:
+                    return self._err("서버 재시작 기능을 사용할 수 없습니다.", 500)
+                msg = ("실행 중인 봇도 함께 중지하고 대시보드 서버를 다시 시작합니다." if stop_bots
+                       else "대시보드 서버만 다시 시작합니다(실행 중인 봇은 유지).")
+                self._json({"ok": True, "message": msg, "restarting": True, "stop_bots": bool(stop_bots)})
+                def _go_restart():
+                    time.sleep(0.35)      # 응답이 클라이언트에 전달될 시간을 준다
+                    try:
+                        cb(stop_bots=stop_bots)
+                    except TypeError:
+                        cb()
+                    except Exception:
+                        pass
+                threading.Thread(target=_go_restart, daemon=True).start()
+                return
             if path == "/api/tier_scan":
                 return self._json(build_tier_scan(self.cfg, body or {}))
             if path == "/api/nxt_eval":
@@ -14400,6 +14932,12 @@ def shutdown_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
             pass
     finally:
         try:
+            tw = cfg.get("tick_writer")
+            if tw is not None:
+                tw.close()
+        except Exception:
+            pass
+        try:
             httpd.shutdown()
         except Exception:
             pass
@@ -14428,6 +14966,106 @@ class DashboardServer(ThreadingHTTPServer):
         self.started_at = time.time()
         self.started_iso = now_str()
         super().__init__(addr, handler)
+
+
+def _restart_command(argv=None, port=None):
+    """#2211: [서버 재시작] 명령 — 원래 인자 유지 + 실제 포트 고정 + 브라우저 새 창 없음."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    cleaned, i = [], 0
+    while i < len(args):
+        a = str(args[i])
+        if a == BROWSER_OPEN_URL_FLAG:
+            i += 2
+            continue
+        if a.startswith(BROWSER_OPEN_URL_FLAG + "="):
+            i += 1
+            continue
+        if a == "--port":
+            i += 2
+            continue
+        if a.startswith("--port="):
+            i += 1
+            continue
+        if a in ("--no-browser", "--no-open"):
+            i += 1
+            continue
+        cleaned.append(a)
+        i += 1
+    if port:
+        cleaned += ["--port", str(port)]
+    cleaned.append("--no-browser")     # 이미 열린 화면이 새로고침되므로 새 브라우저 창은 열지 않는다
+    return [sys.executable, os.path.abspath(__file__)] + cleaned
+
+
+def restart_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
+    """#2211: [서버 재시작] 버튼의 백엔드 — 봇(선택)과 서버를 정리한 뒤 같은 설정으로 새 서버를 띄운다.
+
+    · stop_bots=True 이면 실행 중인 봇·연습 모의서버·터널·시세 피드를 모두 정리한다(영향 범위 1줄 안내와 일치).
+    · 응답이 클라이언트에 전달된 뒤 별도 스레드에서 불리며, 소켓을 닫은 뒤 새 프로세스를 띄우고 종료한다.
+    """
+    port = cfg.get("port") or getattr(httpd, "server_port", None)
+    cmd = cfg.get("restart_cmd") or _restart_command(port=port)
+    try:
+        if stop_bots:
+            runner = cfg.get("runner")
+            if runner is not None:
+                try:
+                    runner.stop(remember=False)
+                except Exception:
+                    pass
+        try:
+            t = cfg.get("tunnel")
+            if t is not None:
+                t.stop()
+        except Exception:
+            pass
+        try:
+            f = cfg.get("feed")
+            if f is not None and hasattr(f, "stop"):
+                f.stop()
+        except Exception:
+            pass
+    finally:
+        try:
+            tw = cfg.get("tick_writer")
+            if tw is not None:
+                tw.close()
+        except Exception:
+            pass
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
+        try:
+            httpd.server_close()
+        except Exception:
+            pass
+        spawn_err = None
+        try:
+            kwargs = {"cwd": HERE, "close_fds": True,
+                      "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            if os.name == "nt":
+                kwargs["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                                          | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            else:
+                kwargs["start_new_session"] = True
+            subprocess.Popen(cmd, **kwargs)
+        except Exception as e:
+            spawn_err = e
+            try:
+                print("[오류] 서버 재시작 실패:", e, flush=True)
+            except Exception:
+                pass
+        if force_exit:
+            try:
+                sys.stdout.flush()
+                sys.stderr.flush()
+            except Exception:
+                pass
+            try:
+                os._exit(0 if spawn_err is None else 1)
+            except Exception:
+                pass
 
 
 def bind_server(start_port=DEFAULT_PORT, cfg=None, host=HOST, tries=PORT_TRIES):
@@ -14581,6 +15219,8 @@ def main(argv=None):
     port = httpd.server_port
     cfg["port"] = port
     cfg["shutdown"] = lambda stop_bots=True: shutdown_dashboard(cfg, httpd, stop_bots=stop_bots)
+    cfg["restart_cmd"] = _restart_command(argv if argv is not None else sys.argv[1:], port=port)
+    cfg["restart"] = lambda stop_bots=True: restart_dashboard(cfg, httpd, stop_bots=stop_bots)
     if cfg.get("tunnel") is not None:
         cfg["tunnel"].port = port
     url = f"http://{HOST}:{port}/"

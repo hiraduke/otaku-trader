@@ -66,6 +66,11 @@ os.environ["KIS_TOKEN_CACHE_FILE"] = ENV["KIS_TOKEN_CACHE_FILE"]
 results = []
 
 
+def _rgb3(v):
+    import re as _re0
+    return [int(x) for x in _re0.findall(r"\d+", str(v))[:3]]
+
+
 def check(name, ok, detail=""):
     results.append((name, bool(ok), detail))
     print(("  PASS  " if ok else "  FAIL  ") + name + (f"  · {detail}" if detail else ""))
@@ -738,9 +743,11 @@ def t_remote_admin(run_dir):
     # --- 차단 403: 비밀번호 변경
     st, j, _ = jreq("/api/auth/password", {"role": "admin", "password": "NewPass-9999"}, headers=rh)
     check("원격 admin 비밀번호 변경 403 차단", st == 403, str(st))
-    # --- 차단 403: 서버 종료
+    # --- 차단 403: 서버 종료 · 서버 재시작(#2211)
     st, j, _ = jreq("/api/shutdown", {}, headers=rh)
     check("원격 admin /api/shutdown 403 차단", st == 403, str(st))
+    st, j, _ = jreq("/api/restart", {}, headers=rh)
+    check("#2211·#2400 원격 admin /api/restart(서버 재시작) 403 차단(remote_blocked)", st == 403 and j.get("remote_blocked") is True, str(st))
     # --- access_log.jsonl 기록
     acc_path = os.path.join(run_dir, "_dashboard", "access_log.jsonl")
     recs = []
@@ -1420,9 +1427,9 @@ def t_ui():
         check("#2192·#2197 로그 최신순 정렬 — 최신 로그가 항상 맨 위(시간 내림차순)",
               _lg_times == sorted(_lg_times, reverse=True) and _lg_times and _lg_times[0] == "17:51:42",
               str(lg["rows"])[:220])
-        check("#925·#927 로그 폰트 — 굴림(Gulim) 기준 · 관심종목 목록 종목명(11.5px=8.6pt)과 같은 크기 · 볼드 제외(font-weight 400)",
-              "굴림" in lg["font"] and "Gulim" in lg["font"]
-              and lg["size"] == lg["wlSize"] == "11.5px" and lg["wlRootSize"] == "12px"
+        check("#925·#927·#2414 로그 폰트 — 굴림 제거 · EZT 모던 고딕(Malgun Gothic) 400 · 관심종목 종목명(13px)과 같은 크기",
+              "Malgun Gothic" in lg["font"] and "굴림" not in lg["font"] and "Gulim" not in lg["font"]
+              and lg["size"] == lg["wlSize"] == "13px" and lg["wlRootSize"] == "13px"
               and lg["rowWeight"] == "400" and all(w == "400" for w in lg["boldInLog"]),
               str({k: lg[k] for k in ("font", "size", "wlSize", "wlRootSize", "rowWeight", "boldInLog")})[:240])
         # --- #2174 모드 색 배지(가상=초록 · 모의=파랑 · 실전=빨강) + 왼쪽 포인트 라인 + 버튼 배경색 구분
@@ -1440,10 +1447,15 @@ def t_ui():
             const box = document.getElementById("logBox");
             const rows = [...box.querySelectorAll(".tl-row")];
             const info = rows.map(r => {
-              const el = r.querySelector(".mb");
+              const el = r.querySelector(".mb-dot");
               const cs = el ? getComputedStyle(el) : null;
-              return {cls: r.className, mb: el ? el.textContent : "", mbCls: el ? el.className : "",
-                      bg: cs ? cs.backgroundColor : "", fg: cs ? cs.color : "",
+              const boxBadge = r.querySelector(".mb");
+              const realTxt = r.querySelector(".mb-real-txt");
+              return {cls: r.className, mb: el ? (el.getAttribute("title") || "") : "",
+                      mbCls: el ? el.className : "", dotTxt: el ? el.textContent : "none",
+                      dotBg: cs ? cs.backgroundColor : "", dotColor: cs ? cs.color : "",
+                      dotW: el ? Math.round(el.getBoundingClientRect().width) : 0,
+                      boxBadge: !!boxBadge, realTxt: realTxt ? realTxt.textContent : "",
                       fw: cs ? cs.fontWeight : "", shadow: getComputedStyle(r).boxShadow,
                       text: r.innerText.replace(/\\s+/g, " ").trim()};
             });
@@ -1461,18 +1473,23 @@ def t_ui():
             return {info, tabs, rowCount: rows.length};
         })()""")
         _mi = mb["info"]
-        _mb_by = {x["mb"]: x for x in _mi}
-        _mcolors = {"가상": [20, 48, 38], "모의": [18, 42, 69], "실전": [58, 20, 24]}
+        _mb_by = {}
+        for x in _mi:
+            for k, cls in (("가상", "mb-dry"), ("모의", "mb-live"), ("실전", "mb-real")):
+                if cls in (x["mbCls"] or ""): _mb_by[k] = x
+        _mcolors = {"가상": [88, 161, 137], "모의": [95, 135, 184], "실전": [200, 101, 111]}
         _tabs = {k: [int(x) for x in re.findall(r"\d+", v)][:3] for k, v in (mb.get("tabs") or {}).items()}
-        check("#2174 우측 로그 모드 배지 — 가상(초록)·모의(파랑)·실전(빨강) 배지 + 줄 왼쪽 포인트 색 + 본문에서 태그 제거 (최신순이라 실전·모의·가상 순)",
-              len(_mi) == 3
-              and [x["mb"] for x in _mi] == ["실전", "모의", "가상"]
-              and all(k in _mb_by for k in ("가상", "모의", "실전"))
-              and "mb-dry" in _mb_by["가상"]["mbCls"] and "mb-live" in _mb_by["모의"]["mbCls"] and "mb-real" in _mb_by["실전"]["mbCls"]
+        check("#2451·#2455 우측 로그 모드 표시 — 네모 박스 배지 제거 · title 툴팁이 있는 색점(●) 하나 (가상 초록·모의 파랑·실전 빨강) · 실전 로그만 점 옆에 '실전' 글자",
+              len(_mi) == 3 and list(_mb_by.keys()) == ["실전", "모의", "가상"]
+              and all("mb-dot" in _mb_by[k]["mbCls"] for k in ("가상", "모의", "실전"))
+              and all(_mb_by[k]["dotTxt"] == "" and not _mb_by[k]["boxBadge"] for k in ("가상", "모의", "실전"))
+              and all(4 <= _mb_by[k]["dotW"] <= 10 for k in ("가상", "모의", "실전"))
+              and all([int(v) for v in re.findall(r"\d+", _mb_by[k]["dotBg"])[:3]] == _mcolors[k] for k in _mcolors)
+              and all(_mb_by[k]["mb"] and ("로그" in _mb_by[k]["mb"]) for k in ("가상", "모의", "실전"))
+              and _mb_by["실전"]["realTxt"] == "실전" and _mb_by["가상"]["realTxt"] == "" and _mb_by["모의"]["realTxt"] == ""
               and "mode-dry" in _mb_by["가상"]["cls"] and "mode-live" in _mb_by["모의"]["cls"] and "mode-real" in _mb_by["실전"]["cls"]
               and all(x["fw"] == "400" for x in _mi)
               and all(x["shadow"] and x["shadow"] != "none" for x in _mi)
-              and all([int(v) for v in re.findall(r"\d+", _mb_by[k]["bg"])[:3]] == _mcolors[k] for k in _mcolors)
               and all("[가상]" not in x["text"] and "[모의]" not in x["text"] and "[실전]" not in x["text"] for x in _mi),
               str(mb)[:360])
         check("#2174 상단 3모드 버튼 배경색 — 가상=초록(g 최대) · 모의=파랑(b 최대) · 실전=빨강(r 최대) 서로 다른 색",
@@ -1498,7 +1515,10 @@ def t_ui():
             const out = {};
             for (const m of ["all", "dry", "live", "real"]) {
               showLogMode(m);
-              out[m] = [...document.querySelectorAll("#logBox .tl-row")].map(r => r.innerText.replace(/\\s+/g, " ").trim());
+              out[m] = [...document.querySelectorAll("#logBox .tl-row")].map(r => {
+                const d = r.querySelector(".mb-dot");
+                return (d ? "[" + (d.getAttribute("title") || "") + "] " : "") + r.innerText.replace(/\\s+/g, " ").trim();
+              });
             }
             const styles = {};
             [...document.querySelectorAll("#logModeTabs button")].forEach(b => {
@@ -1550,14 +1570,15 @@ def t_ui():
             const stickTop = box.scrollTop;
             showLogMode(\"dry\"); state = s2; renderLogs(s2);
             const dryFirst = rowTexts()[0] || \"\";
+            const dryDot = (() => { const r = document.getElementById('logBox').querySelector('.tl-row'); const d = r ? r.querySelector('.mb-dot') : null; return d ? d.className : ''; })();
             showLogMode(\"all\"); showLogTab(oTab || \"all\"); state = orig; renderLogs(orig);
-            return {first, before, afterScroll, firstAfter, stickTop, dryFirst, sh, ch, n: rowTexts().length};
+            return {first, before, afterScroll, firstAfter, stickTop, dryFirst, dryDot, sh, ch, n: rowTexts().length};
         })()""")
         check("#2192·#2197 로그 새 로그가 맨 위(최신순) · 새 로그 도착 시에도 내려본 스크롤 위치 유지(강제 맨 위 튀었음 0) · 최상단이면 맨 위 고정 · 필터와 함께 동작",
               "로그 79" in sc["first"] and "로그 0" not in sc["first"]
               and sc["sh"] > sc["ch"] and sc["before"] == 120
               and "새 로그 도착" in sc["firstAfter"] and sc["afterScroll"] > 120
-              and sc["stickTop"] == 0 and "가상" in sc["dryFirst"] and "새 로그" not in sc["dryFirst"],
+              and sc["stickTop"] == 0 and "mb-dry" in sc["dryDot"] and "새 로그" not in sc["dryFirst"],
               str(sc)[:300])
 
         check("중복 '가상 연습 실행 중' 배지(ctrlSub) 제거 · 1회 점검·긴급 정지·상태 다시 읽기 제거 · [시작·중지] 2버튼",
@@ -1687,26 +1708,63 @@ def t_ui():
         time.sleep(0.3)
         v2 = pg.evaluate("({start: CH.view.start, count: CH.view.count, follow: CH.follow, maxStart: CH.data.bars.length - CH.view.count})")
         check("최신 끝에서 실시간 추종 복귀(follow=True)", v2["follow"] is True and v2["start"] == v2["maxStart"], str(v2))
-        # 좌클릭 드래그 왼쪽 = 커서 중심 확대
-        c0 = pg.evaluate("CH.view.count")
-        anchor_x = box["x"] + box["w"] * 0.6
-        pg.mouse.move(anchor_x, box["y"] + box["h"] * 0.45)
+        # #2429~#2431 영웅문식 좌클릭 드래그 — 오른쪽 = 반투명 박스 실시간 → 뗄 때 그 구간 확대 / 왼쪽 = 축소
+        pg.evaluate("chartResetView()")
+        time.sleep(0.3)
+        z0 = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, slot: CH._geom.slot, bw: CH._geom.bw, ratio: CH._geom.bw / CH._geom.slot}))()")
+        x_a = box["x"] + box["w"] * 0.32
+        x_b = box["x"] + box["w"] * 0.62
+        y_mid = box["y"] + box["h"] * 0.45
+        pg.mouse.move(x_a, y_mid)
         pg.mouse.down()
-        pg.mouse.move(anchor_x - 120, box["y"] + box["h"] * 0.45, steps=8)
+        pg.mouse.move(x_b, y_mid, steps=8)
+        time.sleep(0.2)
+        sel = pg.evaluate("(() => ({box: CH.selBox ? {x0: CH.selBox.x0, x1: CH.selBox.x1} : null, count: CH.view.count}))()")
         pg.mouse.up()
         time.sleep(0.4)
-        c1 = pg.evaluate("CH.view.count")
-        check("1번 좌클릭 드래그(왼쪽) = 확대(봉 수 감소)", c1 < c0, f"{c0} → {c1}")
-        # 오른쪽 드래그 = 축소
-        pg.mouse.move(anchor_x, box["y"] + box["h"] * 0.45)
+        z1 = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, slot: CH._geom.slot, bw: CH._geom.bw, ratio: CH._geom.bw / CH._geom.slot, selBox: CH.selBox}))()")
+        check("#2429·#2430 오른쪽 드래그 = 반투명 영역 박스 실시간 표시(드래그 중 뷰 유지) → 놓으면 선택 구간으로 확대(봉 수 감소)",
+              sel["box"] is not None and sel["box"]["x1"] > sel["box"]["x0"] and sel["count"] == z0["count"]
+              and z1["count"] < z0["count"] and z1["selBox"] is None
+              and z1["start"] >= z0["start"] and z1["start"] + z1["count"] <= z0["start"] + z0["count"],
+              f"{z0} → sel={sel} → {z1}")
+        check("#2451(가이드 2) 드래그 확대 시 Y축·봉 두께 재계산 — 봉 수 감소만큼 slot·몸통 커지고 비율(0.80~0.85) 유지",
+              z1["slot"] > z0["slot"] and z1["bw"] > z0["bw"] and 0.80 <= z1["ratio"] <= 0.85,
+              f"slot {z0['slot']:.2f}→{z1['slot']:.2f} bw {z0['bw']:.2f}→{z1['bw']:.2f} ratio {z1['ratio']:.3f}")
+        # 왼쪽 드래그 = 축소 (선택 박스 없음)
+        x_c = box["x"] + box["w"] * 0.85
+        pg.mouse.move(x_c, y_mid)
         pg.mouse.down()
-        pg.mouse.move(anchor_x + 120, box["y"] + box["h"] * 0.45, steps=8)
+        pg.mouse.move(x_c - 140, y_mid, steps=8)
+        time.sleep(0.15)
+        left_sel = pg.evaluate("CH.selBox")
         pg.mouse.up()
         time.sleep(0.4)
-        c2 = pg.evaluate("CH.view.count")
-        check("1번 좌클릭 드래그(오른쪽) = 축소(봉 수 증가)", c2 > c1, f"{c1} → {c2}")
+        z2 = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, follow: CH.follow}))()")
+        check("#2429·#2430 왼쪽 드래그 = 축소(봉 수 증가 · 선택 박스 없음 · 기존 실시간 간격 조절 방식 폐기)",
+              left_sel is None and z2["count"] > z1["count"], f"{z1['count']} → {z2}")
+        # 하단 컨트롤 버튼: + 확대 / - 축소 / ◀ ▶ 이동 / 전체 초기화
+        pg.click("#chZoomIn"); time.sleep(0.25)
+        c_in = pg.evaluate("CH.view.count")
+        pg.click("#chZoomOut"); time.sleep(0.25)
+        c_out = pg.evaluate("({count: CH.view.count, start: CH.view.start})")
+        pg.click("#chPanLeft"); time.sleep(0.25)
+        p_l = pg.evaluate("({count: CH.view.count, start: CH.view.start})")
+        pg.click("#chPanRight"); time.sleep(0.25)
+        p_r = pg.evaluate("({count: CH.view.count, start: CH.view.start})")
+        pg.evaluate("CH.yScale = 2.2; drawChart()")
+        pg.click("#chReset"); time.sleep(0.35)
+        zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow, ys: CH.yScale, slot: CH._geom.slot, ratio: CH._geom.bw / CH._geom.slot}))()")
+        check("#2431 차트 하단 컨트롤 버튼 — + 확대(count↓) / - 축소(count↑) / ◀ 과거로 / ▶ 최신으로 / 전체 초기화(전체 봉·yScale 1·비율 복귀)",
+              c_in < z2["count"] and c_out["count"] > c_in and p_l["start"] < c_out["start"] and p_r["start"] > p_l["start"]
+              and zr["count"] == zr["total"] and zr["start"] == 0 and zr["follow"] is True and abs(zr["ys"] - 1.0) < 1e-6
+              and abs(zr["ratio"] - z0["ratio"]) < 0.02,
+              f"in={c_in} out={c_out} L={p_l} R={p_r} reset={zr}")
+        controls = pg.evaluate("(() => ({btns: ['chZoomIn','chZoomOut','chPanLeft','chPanRight','chReset'].map(id => !!document.getElementById(id)), help: (document.getElementById('chDragHelp')||{}).textContent || ''}))()")
+        check("#2431 드래그 조작 안내를 하단 컨트롤 옆에 표기(오른쪽 드래그 확대 / 왼쪽 드래그 축소) · 버튼 5개",
+              all(controls["btns"]) and "확대" in controls["help"] and "축소" in controls["help"], str(controls))
         hint = pg.evaluate("document.getElementById('chHint').textContent")
-        check("차트 하단 안내 문구 새 조작에 맞게 동기화", "휠" in hint and "날짜 이동" in hint and "좌클릭 드래그" in hint, hint[:70])
+        check("차트 하단 안내 문구 새 조작에 맞게 동기화", "휠" in hint and "날짜 이동" in hint and "좌클릭 드래그" in hint and "확대" in hint and "축소" in hint, hint[:90])
 
         # --- 12번 거래대금 기준선 억 단위 입력 즉시 반영 + localStorage 유지
         tr0 = pg.evaluate("CH.opts.trLineValue")
@@ -2051,8 +2109,8 @@ def t_ui():
               str({k: pmx[k] for k in ("headers", "tblLayout", "tdWidths", "thPos", "thTop", "maxH", "wrapOy", "thBg")}))
         check("#906·#1657 만족 종목 표 — 종목명 잘림 없음 · 문자(종목명) 좌측 정렬 · 현재가/매수/매도 우측 정렬(tabular-nums) · 세로 구분선 없음",
               pmx["nmScroll"] <= pmx["nmClient"] + 1 and pmx["nmTextOverflow"] != "ellipsis"
-              and pmx["nmAlign"] == "left" and pmx["thAlign"] == ["left", "right", "right", "right"]
-              and pmx["tdAlign"] == ["left", "right", "right", "right"]
+              and pmx["nmAlign"] == "left" and pmx["thAlign"] == ["center", "center", "center", "center"]
+              and pmx["tdAlign"] == ["left", "right", "center", "center"]
               and "tabular-nums" in pmx["pxTab"] and pmx["itemW"] < pmx["edW"]
               and pmx["tblCollapse"] == "collapse" and pmx["tblBorderT"] == "1px" and pmx["tblBorderL"] == "1px"
               and pmx["thBorderL"] == "0px" and pmx["tdBorderL"] == "0px" and pmx["tdBorderR"] == "0px"
@@ -2498,16 +2556,16 @@ def t_ui():
         })()""")
         _a = dt_all.get("acct") or {}
         _c = dt_all.get("cmp") or {}
-        check("#1657·#1659 계좌 표(.acct-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 1px · sticky 헤더 · 문자 좌측 정렬",
+        check("#1657·#1659·#2221·#2223 계좌 표(.acct-table)도 공통 표 스타일(.dt) — 모든 th 중앙 · 짧은 구분/액션 td(선택·실행 구분·수정/삭제) 중앙 · 문자 좌측",
               bool(_a) and "dt" in (_a.get("cls") or "").split() and _a.get("collapse") == "collapse"
               and _a.get("borderT") == "1px" and _a.get("thPos") == "sticky"
-              and (_a.get("thAligns") or []) == ["center", "left", "left", "left", "left", "right"]
+              and (_a.get("thAligns") or []) == ["center"] * 6
               and _a.get("tdL") == "0px" and _a.get("tdR") == "0px"
-              and (_a.get("tdAligns") or []) == ["center", "left", "left", "left", "left", "right"], str(_a))
+              and (_a.get("tdAligns") or []) == ["center", "center", "left", "left", "left", "center"], str(_a))
         check("#1657·#1659 비교 표(.cmp-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 · 문자(첫 열) 좌측 · 숫자 열 우측",
               bool(_c) and "dt" in (_c.get("cls") or "").split() and _c.get("collapse") == "collapse"
               and _c.get("borderT") == "1px" and _c.get("tdL") == "0px" and _c.get("tdR") == "0px"
-              and (_c.get("thAligns") or []) == ["left", "right", "right", "right", "right"]
+              and (_c.get("thAligns") or []) == ["center"] * 5
               and (_c.get("tdAligns") or ["", ""])[0] == "left" and (_c.get("tdAligns") or ["", ""])[1] == "right"
               and _c.get("numRight") == "right", str(_c))
         check("#914 [토큰 초기화] — 경고성 앰버 색(btn warn) · 툴팁/옆 안내 '평소에는 누르지 말고 … 1일 1회 발급 원칙'",
@@ -2571,19 +2629,19 @@ def t_ui():
                     return res;
                 })()""")
             d = _side(1680, 1050)
-            check("우측 사이드바 CSS — overflow-y:auto · min-height:0 · 로그 flex 1 1 140px/min 110px · 호가 flex-shrink 0",
+            check("우측 사이드바 CSS — overflow-y:auto · min-height:0 · 로그 flex 1 1 140px/min 110px · 중단 우측 열(체결정보+호가 주문)이 호가 주문 높이를 유지",
                   d["ovY"] == "auto" and d["minH"] == "0px" and d["logFlex"] == "1 1 140px"
-                  and d["logMin"] == "110px" and d["ordShrink"] == "0", str(d)[:180])
-            check("기본 크기(1680×1050) — 호가 주문창 크기·10호가 행 높이/글씨 그대로 유지(492px · 17px · 10.5px)",
-                  d["ordH"] >= 480 and d["logH"] <= 300 and d["rowH"] == 17 and abs(d["rowFs"] - 10.5) < .01
+                  and d["logMin"] == "110px" and d["ordH"] >= 390, str(d)[:180])
+            check("기본 크기(1680×1050) — 호가 주문창 넉넉한 높이·10호가 행 19px/12.5px(EZT 기준 13px 본문) · 매수호가·매수주문 버튼 한 화면",
+                  d["ordH"] >= 440 and d["logH"] <= 320 and 17 <= d["rowH"] <= 22 and 12 <= d["rowFs"] <= 13.5
                   and d["askRows"] == 10 and d["bidRows"] == 10 and d["submitIn"], str(d)[:160])
             d2 = _side(1440, 800)
             check("1440×800 — 로그만 줄고 호가 주문 392px 유지 · 매수호가/매수주문 버튼·잔고까지 한 화면",
-                  d2["logH"] >= 110 and d2["logH"] < d["logH"] and d2["ordH"] >= 390 and d2["rowH"] == 17
+                  d2["logH"] >= 110 and d2["logH"] < d["logH"] and d2["ordH"] >= 390 and 17 <= d2["rowH"] <= 22
                   and d2["submitIn"] and d2["acctFitAfter"] and d2["acctFitBefore"], str(d2)[:160])
             d3 = _side(1366, 768)
             check("1366×768 — 사이드바 통째 스크롤로 잔고까지 접근 · 호가 주문 392px 그대로 · 매수호가 잘림 없음",
-                  d3["logH"] >= 110 and d3["ordH"] >= 390 and d3["rowH"] == 17 and d3["obwScroll"][0] > d3["obwScroll"][1]
+                  d3["logH"] >= 110 and d3["ordH"] >= 390 and 17 <= d3["rowH"] <= 22 and d3["obwScroll"][0] > d3["obwScroll"][1]
                   and d3["submitIn"] and d3["scrollH"] > d3["clientH"]
                   and not d3["acctFitBefore"] and d3["acctFitAfter"]
                   and d3["ovY"] == "auto", str(d3)[:170])
@@ -3524,9 +3582,9 @@ def t_preserve_backup():
           and "web_dashboard.py" not in upc and upc.count("call \"%APP%open_dashboard.bat\"") == 2,
           str(no_direct[:2]))
     _wdsrc = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#923·#924·#925 로그 요약 표시(구분선 제거·중복 휴장일 한 줄) · 굴림 9pt · 한 줄 nowrap · 봇 휴장일 로그 간결화",
-          "logCleanLines" in _wdsrc and 'font-family:"굴림", Gulim, "Malgun Gothic", monospace' in _wdsrc
-          and "font-size:9pt" in _wdsrc and "font-size:11.5px" in _wdsrc and "white-space:nowrap" in _wdsrc
+    check("#923·#924·#925·#2414 로그 요약 표시(구분선 제거·중복 휴장일 한 줄) · 굴림 제거(EZT 모던 고딕 13px 400) · 한 줄 nowrap · 봇 휴장일 로그 간결화",
+          "logCleanLines" in _wdsrc and 'Malgun Gothic' in _wdsrc and 'font-family:"굴림"' not in _wdsrc
+          and "font-size:9pt" not in _wdsrc and "font-size:13px;line-height:1.55" in _wdsrc and "white-space:nowrap" in _wdsrc
           and ".logbox .tl-row .tl-x b" in _wdsrc and "font-weight:400" in _wdsrc
           and "주말·휴장일 — 거래일이 아니어서" in open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read())
     check("#917·#918·#919 헤더 이동·폴링 경합 가드·워커 종료 이유(exit_reason) 반영",
@@ -3970,9 +4028,12 @@ def t_ui_1359():
                 const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
                 const d = b.querySelector('.dot');
                 const cs = getComputedStyle(b), ds = getComputedStyle(d);
+                const lbl = b.querySelector('.tb-lbl');
                 return {on: b.classList.contains('on'), locked: b.classList.contains('locked'),
-                        dotRun: d.classList.contains('run'), dotBg: ds.backgroundColor,
-                        bg: cs.backgroundColor, color: cs.color, title: b.title};
+                        dotRun: d.classList.contains('run'), dotBg: ds.backgroundColor, dotFg: ds.color,
+                        dotGlow: ds.textShadow || ds.boxShadow, border: cs.borderTopColor,
+                        bg: cs.backgroundColor, color: cs.color, title: b.title,
+                        lbl: lbl ? lbl.textContent : ''};
             };
             const r = {dry: info('dry'), live: info('live'), real: info('real'),
                        localFlag: (typeof REAL_TRADE_LOCAL !== 'undefined') ? REAL_TRADE_LOCAL : null,
@@ -3980,13 +4041,13 @@ def t_ui_1359():
             state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260));
             return r;
         })()""")
-        green = "rgb(88, 161, 137)"
-        check("#1332~#1333·#2174 가상+모의 동시 실행 — 두 버튼 모두 .on · 가상=초록 배경(#2f6a5b) · 모의=파랑 배경(#1f5f9e) · 점등(.dot.run)",
+        check("#1332~#1333·#2402·#2405 가상+모의 동시 실행 — 두 버튼 모두 .on · 배경은 차분한 다크 톤 유지(전체 색칠 금지) · ● 불릿 점등(.dot.run) · 활성 글자 '가상 가동 중/모의 가동 중'",
               btn["dry"]["on"] and btn["live"]["on"] and not btn["real"]["on"]
               and btn["dry"]["dotRun"] and btn["live"]["dotRun"]
-              and btn["dry"]["dotBg"] == green and btn["live"]["dotBg"] == "rgb(159, 208, 255)"
-              and btn["dry"]["bg"] == "rgb(47, 106, 91)" and btn["live"]["bg"] == "rgb(31, 95, 158)"
-              and btn["dry"]["bg"] != btn["live"]["bg"], str(btn)[:260])
+              and btn["dry"]["dotBg"] == "rgba(0, 0, 0, 0)" and btn["live"]["dotBg"] == "rgba(0, 0, 0, 0)"
+              and max(_rgb3(btn["dry"]["bg"])) <= 40 and max(_rgb3(btn["live"]["bg"])) <= 45
+              and btn["dry"]["bg"] != btn["live"]["bg"]
+              and btn["dry"]["lbl"] == "가상 가동 중" and btn["live"]["lbl"] == "모의 가동 중", str(btn)[:300])
         check("#1341·#1355·#1384 실전매매 버튼 — 로컬 PC 직접 접속(real_trade_local=true)에서 잠금 해제(.locked 없음 · 확인 후 시작 툴팁)",
               (not btn["real"]["locked"]) and btn["localFlag"] is True and btn["stateLocal"] is True
               and "잠금" not in btn["real"]["title"] and "확인" in btn["real"]["title"]
@@ -4007,17 +4068,23 @@ def t_ui_1359():
             state = s; render(s);
             await new Promise(r => setTimeout(r, 260));
             const info = m => { const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
+                const cs = getComputedStyle(b), ds = getComputedStyle(b.querySelector('.dot'));
                 return {on: b.classList.contains('on'), dotRun: b.querySelector('.dot').classList.contains('run'),
-                        dotBg: getComputedStyle(b.querySelector('.dot')).backgroundColor, bg: getComputedStyle(b).backgroundColor,
-                        locked: b.classList.contains('locked')}; };
+                        dotBg: ds.backgroundColor, dotFg: ds.color, dotGlow: ds.textShadow || ds.boxShadow,
+                        border: cs.borderTopColor, bg: cs.backgroundColor, locked: b.classList.contains('locked'),
+                        lbl: (b.querySelector('.tb-lbl') || {}).textContent || ''}; };
             const r = {dry: info('dry'), live: info('live'), real: info('real')};
             state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260)); return r;
         })()""")
-        check("#1333·#2174 3개 모두 실행 중 — 가상=초록(#2f6a5b) · 모의=파랑(#1f5f9e) · 실전=빨강(#a03642) 배경 구분 + 점등(.dot.run)",
+        check("#1333·#2402·#2405·#2406 3개 모두 실행 중 — 다크 배경 유지 + 테두리만 모드색(가상 초록·모의 파랑·실전 빨강) + 은은한 네온 글로우 + ● 불릿·활성 글자",
               all(btn3[m]["on"] and btn3[m]["dotRun"] for m in ("dry", "live", "real"))
-              and btn3["dry"]["bg"] == "rgb(47, 106, 91)" and btn3["live"]["bg"] == "rgb(31, 95, 158)"
-              and btn3["real"]["bg"] == "rgb(160, 54, 66)"
-              and not any(btn3[m]["locked"] for m in ("dry", "live", "real")), str(btn3)[:260])
+              and all(max(_rgb3(btn3[m]["bg"])) <= 45 for m in ("dry", "live", "real"))
+              and _rgb3(btn3["dry"]["border"])[1] > max(_rgb3(btn3["dry"]["border"])[0], _rgb3(btn3["dry"]["border"])[2])
+              and _rgb3(btn3["live"]["border"])[2] > max(_rgb3(btn3["live"]["border"])[0], _rgb3(btn3["live"]["border"])[1])
+              and _rgb3(btn3["real"]["border"])[0] > max(_rgb3(btn3["real"]["border"])[1], _rgb3(btn3["real"]["border"])[2])
+              and all(btn3[m]["dotGlow"] and btn3[m]["dotGlow"] != "none" for m in ("dry", "live", "real"))
+              and btn3["dry"]["lbl"] == "가상 가동 중" and btn3["live"]["lbl"] == "모의 가동 중" and btn3["real"]["lbl"] == "실전 가동 중"
+              and not any(btn3[m]["locked"] for m in ("dry", "live", "real")), str(btn3)[:340])
         pg.evaluate("""(() => { const s = JSON.parse(JSON.stringify(state));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
               workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
@@ -4301,12 +4368,14 @@ def t_kis_throttle_ws():
             args = argparse_ns(wp, tmp, live_paper=True)
             bot = kb.Bot(args)
             sent.clear()
+            try: os.remove(wsc.SHARED_TICKS_FILE)
+            except OSError: pass
             bot._start_ws()
             subs2 = [json.loads(x)["body"]["input"]["tr_key"] for x in sent]
             lg = open(bot.log_path, encoding="utf-8").read()
-            check("#2166-2 Bot._start_ws — 관심종목 2개를 웹소켓 구독으로 전달하고 연결 로그 기록",
+            check("#2166-2·#2460 Bot._start_ws — 대시보드 허브가 없을 때만 허브로 관심종목 2개 구독 + 3모드 공유 로그 기록",
                   bot.ws_state.get("connected") is True and subs2 == ["294570", "420610"]
-                  and "실시간 웹소켓 연결 — 2종목" in lg, f"{bot.ws_state} subs={subs2}")
+                  and "실시간 시세 허브 연결 — 2종목" in lg and "가상·모의·실전이 함께" in lg, f"{bot.ws_state} subs={subs2}")
             check("#2174 로그 모드 표식 — 모의(LIVE) 로그 줄에 [모의] 태그",
                   "[모의]" in lg and kb.LOG_MODE_TAG == {"DRY": "[가상]", "LIVE": "[모의]", "REAL": "[실전]"},
                   lg.splitlines()[-1][:80] if lg.strip() else "")
@@ -4655,6 +4724,382 @@ def argparse_ns(watchlist, data_dir, live_paper=False):
                               intraday_exits=False, force=True, refresh_plan=False)
 
 
+
+def t_ux_upgrade():
+    print("\n[15] v2.0.5 UX 고도화 — 체결정보 패널·상단 서버 버튼·모드 버튼 활성 스타일·EZT 기준·영웅문 차트·표 중앙정렬·비밀번호 토글·로그 표시")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import kis_bot as kb
+    src = open(DASH, encoding="utf-8").read()
+    ksrc = open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read()
+    st, raw, _ = req("/")
+    html = raw.decode("utf-8", "replace")
+    head_html = html.split("</header>", 1)[0]
+    foot_html = html.split('<footer class="statusbar"', 1)[1].split("</footer>", 1)[0] if '<footer class="statusbar"' in html else ""
+    check("#2414·#2417 EZT 폰트 — 굴림 금지 · Malgun Gothic·맑은 고딕·Noto Sans KR·Pretendard 순 OCR 기본 font-weight 400",
+          'font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif' in html
+          and "font-size:13px;font-weight:400" in html and 'font-family:"굴림"' not in html,
+          "")
+    check("#2400 헤더 배치 — 상단 헤더 오른쪽 끝에 [서버 재시작]·[서버 종료] 나란히 · 하단 푸터의 서버 종료 제거 · 봇 시작/봇 중지 라벨",
+          'id="btnServerRestart"' in head_html and 'id="btnServerStop"' in head_html
+          and "id=\"btnServerStop\"" not in foot_html and 'id="srvCtrls"' in head_html
+          and '>서버 재시작</button>' in head_html and '>서버 종료</button>' in head_html
+          and '>봇 시작</button>' in head_html and '>봇 중지</button>' in head_html,
+          "")
+    check("#2211 /api/restart 라우트 · restart_dashboard · _restart_command(원래 인자 유지·실제 포트 고정·--no-browser)",
+          'path == "/api/restart"' in src and "def restart_dashboard(" in src and "cfg[\"restart\"]" in src
+          and '"/api/restart"' in html and 'id="btnServerRestart"' in html)
+    cmd = wd._restart_command(["--port", "9999", "--data-dir", "/x/data", "--no-browser"], port=8766)
+    check("#2211 _restart_command — 기존 포트 인자 교체 + 실제 포트 고정 + --no-browser 중복 없음",
+          cmd[0] == sys.executable and cmd[-4:] == ["--data-dir", "/x/data", "--port", "8766", "--no-browser"][-4:]
+          and cmd.count("--no-browser") == 1 and "9999" not in cmd and "--port" in cmd, str(cmd))
+    # #2452 반복 로그 도배 방지 — 같은 WinError 10053 은 최초 1회만 안내
+    check("#2452·#2455 봇 WS 실패 반복 로그 — 같은 사유 최초 1회만 쉬운 한글로 기록 + 원본 코드 보존 · 조용히 30초 조회 감시",
+          "def _ws_note_failure(" in ksrc and "_ws_note_failure(err)" in ksrc and "1800.0" in ksrc
+          and "실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)" in ksrc
+          and "def _ws_public_error(" in ksrc and "[코드: " in ksrc)
+    fb = kb.Bot.__new__(kb.Bot)
+    fb.out = []
+    fb.ws_state = {}
+    fb.log = lambda m: fb.out.append(str(m))
+    kb.Bot._ws_note_failure(fb, "WinError 10053 연결이 중단되었습니다")
+    kb.Bot._ws_note_failure(fb, "WinError 10053 연결이 중단되었습니다")
+    kb.Bot._ws_note_failure(fb, "WinError 10053 연결이 중단되었습니다")
+    logs = fb.out
+    n_once = len(logs)
+    kb.Bot._ws_note_failure(fb, "다른 오류: timeout")
+    check("#2452·#2455 같은 실패 반복(3회) → 로그 1줄만 · 쉬운 한글 + [코드: WinError 10053] 보존 · 사유가 바뀌면 1줄 추가",
+          n_once == 1 and len(logs) == 2 and "실시간 시세 연결 대기" in logs[0] and "30초 조회" in logs[0]
+          and "[코드: WinError 10053]" in logs[0] and "timeout" in logs[1], str(logs)[:200])
+    # #2460 단일 WS 틱 공유 — 허브 틱 파일 기록/읽기 · 봇은 허브가 있으면 WS를 열지 않고 공유 틱으로 실시간 감시
+    import ws_client as _wsc
+    _tf = os.path.join(WORK, "shared_ticks_test.json")
+    _wr = _wsc.SharedTickWriter(path=_tf, flush_interval=0)
+    _wr.push({"code": "005930", "price": 70100, "change_pct": 1.2, "volume": 10})
+    _wr.flush()
+    _doc_t = json.load(open(_tf, encoding="utf-8"))
+    check("#2460 SharedTickWriter — 허브 틱을 로컬 공유 파일로 기록(가상·모의·실전 공통 1세션)",
+          _doc_t.get("seq", 0) >= 1 and (_doc_t.get("ticks") or {}).get("005930", {}).get("price") == 70100
+          and "class SharedTickWriter" in open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
+          and "def read_shared_ticks" in open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read())
+    _orig_shared = _wsc.SHARED_TICKS_FILE
+    try:
+        _wsc.SHARED_TICKS_FILE = _tf
+        _wr2 = _wsc.SharedTickWriter(path=_tf, flush_interval=0)
+        _wr2.push({"code": "005930", "price": 70200, "change_pct": 1.5, "volume": 5}); _wr2.flush()
+        _rd = _wsc.read_shared_ticks(max_age=20.0)
+        _args = argparse_ns(os.path.join(WORK, "run", "watchlist.json"), os.path.join(WORK, "run"), live_paper=True)
+        _b = kb.Bot(_args)
+        _b.ws_feed = None
+        _b._shared_thread = None
+        _b._start_shared_tick_watch()
+        _b._start_ws()
+        time.sleep(0.6)
+        _shared_ok = (_rd and _rd["ticks"]["005930"]["price"] == 70200 and _b.ws_state.get("connected") is True
+                      and _b.ws_state.get("source") == "shared" and int(_b.ws_state.get("ticks") or 0) >= 1)
+        _b._stop_ws()
+        check("#2460 봇 — 대시보드 허브 공유 틱이 살아 있으면 자체 WS 연결 없이 source=shared 로 connected · 틱을 받아 실시간 감시",
+              bool(_shared_ok), str(_b.ws_state)[:160])
+    finally:
+        _wsc.SHARED_TICKS_FILE = _orig_shared
+        try: os.remove(_tf)
+        except OSError: pass
+
+    # ---------------- Playwright UI ----------------
+    try:
+        from playwright.sync_api import sync_playwright
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", str(e)[:120])
+        return
+    pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    try:
+        pg.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.2)
+        pg.evaluate(f"selectSymbol('{CODE}')"); time.sleep(2.0)
+        # --- (1) 레이아웃: 체결정보 + 호가 주문 · 로그/잔고 합산 폭 칼정렬 · 1920/1280 실측
+        meas = {}
+        for vw, vh in ((1920, 1080), (1280, 1024)):
+            pg.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.8)
+            meas[vw] = pg.evaluate("""(() => {
+                const q = s => document.querySelector(s);
+                const r = el => el.getBoundingClientRect();
+                const tape = r(q('#tapeBox')), order = r(q('.order-panel')), chart = r(q('.chart-panel')),
+                      log = r(q('.log-panel')), acct = r(q('.acct-panel')), cr = r(q('.col-right'));
+                return {chartW: Math.round(chart.width), tapeW: Math.round(tape.width), orderW: Math.round(order.width),
+                        logW: Math.round(log.width), acctW: Math.round(acct.width), crW: Math.round(cr.width),
+                        tapeLeftOfOrder: tape.right <= order.left + 2 && Math.abs(tape.top - order.top) < 4,
+                        besideChart: tape.left >= chart.right - 2,
+                        alignLog: Math.abs(log.width - cr.width) <= 1 && Math.abs(acct.width - cr.width) <= 1,
+                        alignSum: Math.abs(cr.width - (tape.width + order.width + 4)) <= 2,
+                        orderKept: (innerWidth >= 1560 && Math.abs(order.width - 356) <= 1) || (innerWidth <= 1280 && Math.abs(order.width - 318) <= 1),
+                        hdrOverflow: q('.topbar').scrollWidth <= q('.topbar').clientWidth + 1,
+                        docOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
+                        leftW: Math.round(r(q('.col-left')).width)};
+            })()""")
+        m19, m12 = meas[1920], meas[1280]
+        check("#2396~#2398 1920px — 체결정보(128px)+호가 주문(356px) 나란히 · 로그·잔고 488px 합산 폭 칼정렬 · 차트 남는 폭 1033px(캔버스 1019px)",
+              m19["tapeLeftOfOrder"] and m19["besideChart"] and m19["alignLog"] and m19["alignSum"] and m19["orderKept"]
+              and m19["tapeW"] == 128 and m19["crW"] == 488 and m19["chartW"] >= 1000 and m19["hdrOverflow"] and m19["docOverflow"], str(m19))
+        check("#2396~#2398 1280px(작은 화면) — 체결정보(112px)+호가 주문(318px) · 로그·잔고 434px 칼정렬 · 차트 남는 폭 767px(캔버스 753px) · 한 박스만 삐져나오지 않음",
+              m12["tapeLeftOfOrder"] and m12["besideChart"] and m12["alignLog"] and m12["alignSum"] and m12["orderKept"]
+              and m12["tapeW"] == 112 and m12["crW"] == 434 and m12["chartW"] >= 740 and m12["hdrOverflow"] and m12["docOverflow"], str(m12))
+        check("#2409·#2410 좌측 사이드바 확대(맨 왼쪽 세로 레일 유지) — 1920 306px · 1280 258px(이전 276/240) · 레일 그대로",
+              m19["leftW"] >= 300 and m12["leftW"] >= 250
+              and pg.evaluate("getComputedStyle(document.getElementById('rail')).display") == "flex")
+        pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.5)
+        # --- (2) 상단 헤더 서버 버튼 — 간격·확인창·영향 범위 1줄
+        hdr = pg.evaluate("""(() => {
+            const r = id => document.getElementById(id).getBoundingClientRect();
+            const st = r('btnStop'), sr = r('btnServerRestart'), ss = r('btnServerStop'), bar = document.querySelector('.topbar').getBoundingClientRect();
+            return {gap: Math.round(sr.left - st.right), rightEnd: Math.round(bar.right - ss.right),
+                    inHeader: document.querySelector('.topbar').contains(document.getElementById('btnServerStop')) && document.querySelector('.topbar').contains(document.getElementById('btnServerRestart')),
+                    footerHas: !!document.querySelector('#statusbar #btnServerStop'),
+                    startTxt: document.getElementById('btnStart').textContent.trim(), stopTxt: document.getElementById('btnStop').textContent.trim(),
+                    restartTxt: document.getElementById('btnServerRestart').textContent.trim(), stopSrvTxt: document.getElementById('btnServerStop').textContent.trim()};
+        })()""")
+        check("#2400·#2408 서버 버튼이 헤더 오른쪽 끝 · [봇 중지]와 충분히 떨어짐(120px+) · [서버 재시작][서버 종료] 나란히 · 라벨 구분",
+              hdr["inHeader"] and not hdr["footerHas"] and hdr["gap"] >= 120 and hdr["rightEnd"] <= 20
+              and hdr["startTxt"] == "봇 시작" and hdr["stopTxt"] == "봇 중지"
+              and hdr["restartTxt"] == "서버 재시작" and hdr["stopSrvTxt"] == "서버 종료", str(hdr))
+        mods = pg.evaluate("""(async () => {
+            const orig = state; const s = JSON.parse(JSON.stringify(orig));
+            s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
+                workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
+            state = s; renderBot(s); paintTopModeButtons();
+            const out = {};
+            for (const id of ['btnServerStop','btnServerRestart']) {
+                document.getElementById(id).click(); await new Promise(r => setTimeout(r, 40));
+                out[id] = {on: document.getElementById('mask').classList.contains('on'), txt: document.getElementById('mBody').innerText};
+                closeModal();
+            }
+            state = orig; render(orig);
+            return out;
+        })()""")
+        check("#2400·#2408·#2220 [서버 종료]·[서버 재시작] 오클릭 방지 확인창 + 영향 범위 1줄('실전·모의·가상 연습 봇도 함께 멈춥니다') + 실행 중 모드 수(2개) 표시",
+              mods["btnServerStop"]["on"] and mods["btnServerRestart"]["on"]
+              and "실전·모의·가상 연습 봇도 함께 멈춥니다" in mods["btnServerStop"]["txt"]
+              and "실전·모의·가상 연습 봇도 함께 멈춥니다" in mods["btnServerRestart"]["txt"]
+              and "2개" in mods["btnServerStop"]["txt"] and "2개" in mods["btnServerRestart"]["txt"]
+              and "새로고침" in mods["btnServerRestart"]["txt"], str(mods)[:300])
+        # --- (3) 모드 버튼 활성 스타일
+        mode_ui = pg.evaluate("""(async () => {
+            const orig = state; const s = JSON.parse(JSON.stringify(orig));
+            s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live','real'],
+                workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:true,label:'실전 매매'}}});
+            state = s; renderBot(s); paintTopModeButtons();
+            await new Promise(r => setTimeout(r, 120));
+            const info = m => { const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
+                const cs = getComputedStyle(b), ds = getComputedStyle(b.querySelector('.dot'));
+                return {bg: cs.backgroundColor, border: cs.borderTopColor, glow: cs.boxShadow, dotFg: ds.color, dotShadow: ds.textShadow,
+                        lbl: b.querySelector('.tb-lbl').textContent, on: b.classList.contains('on')}; };
+            const r = {dry: info('dry'), live: info('live'), real: info('real')};
+            state = orig; render(orig); paintTopModeButtons();
+            return r;
+        })()""")
+        check("#2402·#2405·#2408 활성 모드 버튼 — 배경 전체 색칠 금지(다크 톤) + ● 불릿·테두리만 모드색(초록/파랑/빨강) + 은은한 네온 글로우 + 활성 글자",
+              all(mode_ui[m]["on"] and max(_rgb3(mode_ui[m]["bg"])) <= 45 for m in ("dry", "live", "real"))
+              and _rgb3(mode_ui["dry"]["border"])[1] > max(_rgb3(mode_ui["dry"]["border"])[0], _rgb3(mode_ui["dry"]["border"])[2])
+              and _rgb3(mode_ui["live"]["border"])[2] > max(_rgb3(mode_ui["live"]["border"])[0], _rgb3(mode_ui["live"]["border"])[1])
+              and _rgb3(mode_ui["real"]["border"])[0] > max(_rgb3(mode_ui["real"]["border"])[1], _rgb3(mode_ui["real"]["border"])[2])
+              and all("glow" in mode_ui[m] and mode_ui[m]["glow"] not in ("", "none") for m in ("dry", "live", "real"))
+              and all(mode_ui[m]["dotShadow"] not in ("", "none") for m in ("dry", "live", "real"))
+              and mode_ui["dry"]["lbl"] == "가상 가동 중" and mode_ui["live"]["lbl"] == "모의 가동 중" and mode_ui["real"]["lbl"] == "실전 가동 중",
+              str(mode_ui)[:320])
+        # --- (4) EZT 위계·숫자·경고 앰버
+        ezt = pg.evaluate("""(() => {
+            const cs = el => el ? getComputedStyle(el) : null;
+            const h2 = cs(document.querySelector('.panel-head h2')), sub = cs(document.querySelector('.sub'));
+            const body = cs(document.body);
+            const numEl = document.querySelector('#chartBody, .al .v') || document.querySelector('.num');
+            const isTab = el => el ? cs(el).fontVariantNumeric : '';
+            return {fam: body.fontFamily, fw: body.fontWeight, fs: body.fontSize, h2Size: h2 ? h2.fontSize : '', subSize: sub ? sub.fontSize : '',
+                    numTab: isTab(document.querySelector('.al .v')), tapeTab: isTab(document.getElementById('tapeBox')),
+                    obTab: isTab(document.querySelector('#obWrap')), dtTab: isTab(document.querySelector('.cmp-table td.num')),
+                    panelRadius: cs(document.querySelector('.panel')).borderRadius,
+                    panelBorder: cs(document.querySelector('.panel')).borderTopWidth,
+                    headPad: cs(document.querySelector('.panel-head')).padding,
+                    btnPad: cs(document.getElementById('btnStart')).padding,
+                    dangerColor: cs(document.getElementById('btnServerStop')).color,
+                    dangerBg: cs(document.getElementById('btnServerStop')).backgroundColor,
+                    warnColor: cs(document.getElementById('realWarn')).color, warnBg: cs(document.getElementById('realWarn')).backgroundColor,
+                    cardPad: cs(document.querySelector('.strat-card')).paddingTop,
+                    vtabH: Math.round(document.querySelector('.strat-vtab').getBoundingClientRect().height)};
+        })()""")
+        check("#2414~#2419 EZT 기준 — 기본 400·13px, 제목 14px, 보조 12px 차분한 회색, 숫자 칸 tabular-nums(호가·체결·잔고·표)",
+              ezt["fam"].startswith('"Malgun Gothic"') and "Noto Sans KR" in ezt["fam"] and "Pretendard" in ezt["fam"]
+              and ezt["fw"] == "400" and ezt["fs"] == "13px" and ezt["h2Size"] == "14px" and ezt["subSize"] == "12px"
+              and ezt["numTab"] == "tabular-nums" and ezt["tapeTab"] == "tabular-nums" and ezt["obTab"] == "tabular-nums" and ezt["dtTab"] == "tabular-nums",
+              str(ezt)[:300])
+        check("#2415·#2417·#2412·#2416 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·넉넉한 padding · 경고 멘트·위험 버튼은 차분한 앰버 톤",
+              ezt["panelRadius"] == "8px" and ezt["panelBorder"] == "1px"
+              and float(ezt["headPad"].split()[1].replace("px", "")) >= 10
+              and float(ezt["cardPad"].replace("px", "")) >= 5 and ezt["vtabH"] >= 40
+              and _rgb3(ezt["warnColor"])[0] > _rgb3(ezt["warnColor"])[2] + 40
+              and _rgb3(ezt["warnBg"])[0] > _rgb3(ezt["warnBg"])[2]
+              and _rgb3(ezt["dangerColor"])[0] > _rgb3(ezt["dangerColor"])[2] + 20
+              and _rgb3(ezt["dangerBg"])[0] > _rgb3(ezt["dangerBg"])[2], str(ezt)[:300])
+        # --- (7) 표 th 중앙 + 짧은 td 중앙 · 비밀번호 보기 토글
+        tbl = pg.evaluate("""(() => {
+            const ths = [...document.querySelectorAll('#page-main table th')];
+            const al = [...document.querySelectorAll('#page-main .dt th')];
+            return {mainThNonCenter: ths.filter(t => getComputedStyle(t).textAlign !== 'center').length, n: ths.length,
+                    dtThNonCenter: al.filter(t => getComputedStyle(t).textAlign !== 'center').length};
+        })()""")
+        check("#2221 대시보드 모든 표 <th> 중앙 정렬", tbl["n"] >= 4 and tbl["mainThNonCenter"] == 0 and tbl["dtThNonCenter"] == 0, str(tbl))
+        pg.evaluate("showPage('settings'); showPageSub('settings','security')"); time.sleep(0.6)
+        pg.evaluate("loadAuthStatus()"); time.sleep(0.6)
+        pw = pg.evaluate("""(() => {
+            const inp = document.getElementById('pwAdmin'), btn = document.querySelector('.pw-eye[data-pw="pwAdmin"]');
+            const r = {hasBtn: !!btn, hiddenLocal: btn ? btn.hidden : null, type0: inp.type, txt0: btn ? btn.textContent : ''};
+            if (btn){ btn.click(); }
+            r.type1 = inp.type; r.txt1 = btn ? btn.textContent : ''; r.press1 = btn ? btn.getAttribute('aria-pressed') : '';
+            if (btn){ btn.click(); }
+            r.type2 = inp.type; r.txt2 = btn ? btn.textContent : '';
+            paintAuthStatus({remote:true, role:'viewer', local_direct:false, passwords:{admin:true, viewer:true}});
+            r.hiddenViewerRemote = document.querySelector('.pw-eye[data-pw="pwAdmin"]').hidden;
+            return r;
+        })()""")
+        check("#2217·#2220 설정 → 외부 접속 잠금 비밀번호 입력칸 👁️ 보기/숨기기 토글 — 로컬 직접 접속·운영자만 노출 · 조회 전용/외부에서는 숨김 · dash_auth 단방향 해시 유지",
+              pw["hasBtn"] and pw["hiddenLocal"] is False and pw["type0"] == "password" and "👁" in pw["txt0"]
+              and pw["type1"] == "text" and "숨기기" in pw["txt1"] and pw["press1"] == "true"
+              and pw["type2"] == "password" and "보기" in pw["txt2"] and pw["hiddenViewerRemote"] is True
+              and open(os.path.join(HERE, "dash_auth.py"), encoding="utf-8").read().count("pbkdf2") >= 1,
+              str(pw)[:260])
+        pg.evaluate("loadAuthStatus()")
+        pg.evaluate("showPage('main')"); time.sleep(0.5)
+        # --- #2450·#2451 로그 시간 칸 빈 공간 제거 · 모드 색점만
+        lg2 = pg.evaluate("""(() => {
+            const orig = state; const s = JSON.parse(JSON.stringify(orig));
+            const now = new Date();
+            const ymd = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0');
+            s.logs = {file:'bot_now.log', lines:[`[${ymd} 10:11:12] [가상] 신호 판정 완료`, `[${ymd} 10:11:13] [모의] 새 로그`, `[${ymd} 10:11:14] [실전] 실전 로그`]};
+            s.fills = [];
+            renderLogs(s); showLogTab('all'); showLogMode('all');
+            const box = document.getElementById('logBox'); renderLogs(s);
+            const row = box.querySelector('.tl-row'); const t = row.querySelector('.tl-t');
+            const x = row.querySelector('.tl-x');
+            const out = {tWidth: Math.round(t.getBoundingClientRect().width), tTxt: t.textContent, gap: Math.round(x.getBoundingClientRect().left - t.getBoundingClientRect().right),
+                         dots: [...box.querySelectorAll('.mb-dot')].length, boxBadges: box.querySelectorAll('.mb').length,
+                         rowText: row.innerText};
+            state = orig; renderLogs(orig);
+            return out;
+        })()""")
+        check("#2450 오늘 로그(HH:MM:SS) 시간 칸 고정 최소폭 제거 — 빈 공간 없이 폭이 글자에 맞음(80px 이하 · 바로 뒤 본문)",
+              len(lg2["tTxt"]) == 8 and lg2["tTxt"].count(":") == 2 and lg2["tWidth"] <= 56 and lg2["gap"] <= 12, str(lg2))
+        check("#2451 로그 모드 — 네모 박스 배지 0개 · 작은 색점(.mb-dot)만 표시",
+              lg2["dots"] == 3 and lg2["boxBadges"] == 0 and "[가상]" not in lg2["rowText"] and "[모의]" not in lg2["rowText"], str(lg2))
+        # --- #2455·#2456 로그 쉬운 한글 순화 + 코드 보존 툴팁 · #2458·#2459 하단 탭 통일 표 형식
+        lgn = pg.evaluate("""(() => {
+            const orig = state; const s = JSON.parse(JSON.stringify(orig));
+            s.logs = {file: 'bot_plain.log', lines: ['[2026-12-21 10:00:00] [가상] 웹소켓 미연결 — REST 폴링 폴백: OSError: [WinError 10053] 연결 중단']};
+            s.fills = [];
+            showLogTab('all'); showLogMode('all'); renderLogs(s);
+            const row = document.querySelector('#logBox .tl-row');
+            const out = {text: row ? row.querySelector('.tl-x').innerText.trim() : '', title: row ? row.title : '',
+                         dotTitle: row && row.querySelector('.mb-dot') ? row.querySelector('.mb-dot').title : '',
+                         leak: row ? /웹소켓|REST|10053/.test(row.querySelector('.tl-x').innerText) : true};
+            state = orig; renderLogs(orig);
+            return out;
+        })()""")
+        check("#2455·#2456 로그 쉬운 한글 순화 — '실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)' · 원본 코드(WinError 10053)는 title 툴팁에 보존 · 점에도 title",
+              "실시간 시세 연결 대기 — 30초 조회로 감시 중" in lgn["text"] and lgn["leak"] is False
+              and "WinError 10053" in lgn["title"] and "가상" in lgn["dotTitle"], str(lgn)[:220])
+        dock = pg.evaluate("""(async () => {
+            const fake = {mode: 'dry', settings: {ladder: [[2,0.3],[4,0.4]]}, positions: [{code:'005930', name:'삼성전자', strategy:'swing', qty:10, avg_price:70000,
+                current:71000, opened_date:'20261218', held_days:2, stop_px:68000, ladder_labels:['+2%','+4%'], ladder_flags:[false,false]}]};
+            renderPositions(fake);
+            const pos = document.getElementById('posWrap');
+            const pt = pos.querySelector('table.dt.dock-table');
+            const posOut = {th: pt ? [...pt.querySelectorAll('thead th')].map(x=>x.innerText.trim()) : [],
+                thCenter: pt ? [...pt.querySelectorAll('thead th')].every(x => getComputedStyle(x).textAlign === 'center') : false,
+                tdAlign: pt ? [...pt.querySelectorAll('tbody tr:first-child td')].map(x=>getComputedStyle(x).textAlign) : [],
+                hasCurrent: /현재[ ]*[0-9,]+원/.test(pos.innerText), txt: pos.innerText.slice(0, 200)};
+            renderPositions(state || {});
+            const tabs = {};
+            for (const t of ['period','pos','pnl','fl','ord']) {
+                showMidTab(t); await new Promise(r => setTimeout(r, 120));
+                const wrap = document.querySelector('.dock-body:not([hidden])');
+                const tb = wrap ? wrap.querySelector('table.dt.dock-table') : null;
+                tabs[t] = {table: !!tb, ths: tb ? tb.querySelectorAll('thead th').length : 0,
+                           thCenter: tb ? [...tb.querySelectorAll('thead th')].every(x => getComputedStyle(x).textAlign === 'center') : false};
+            }
+            showMidTab('period');
+            return {pos: posOut, tabs: tabs};
+        })()""")
+        check("#2458·#2459 보유종목 — 통일 표 형식(th 중앙) · 지연가 '현재 ○○원' 제거 · 모드·종목·전략·수량·평단·매수일·손절/익절 기준만",
+              dock["pos"]["th"] == ["모드", "종목", "전략", "수량", "평단", "매수일", "손절 / 익절 기준"]
+              and dock["pos"]["thCenter"] and not dock["pos"]["hasCurrent"]
+              and dock["pos"]["tdAlign"][0] == "center" and dock["pos"]["tdAlign"][2] == "center"
+              and dock["pos"]["tdAlign"][3] == "right" and dock["pos"]["tdAlign"][4] == "right", str(dock["pos"])[:260])
+        check("#2458·#2459 하단 잔고·수익률 탭 전체 통일 표 형식 — 일자별·보유종목·종목별 실현손익·체결내역·내 주문 모두 <table> + <th> 중앙 제목 줄",
+              all(dock["tabs"][t]["table"] and dock["tabs"][t]["ths"] >= 5 and dock["tabs"][t]["thCenter"] for t in ("period", "pos", "pnl", "fl", "ord")),
+              str(dock["tabs"])[:200])
+        # --- #2465·#2467·#2468 우측 가격축 라벨 (익절)/(진입)/(평단)/(손절) + 다중 진입 + 충돌 회피 + 이평 끝값 제거 · #2469 상단 WS 상태 칸
+        glb = pg.evaluate("""(() => {
+            const orig = CH.data, oo = CH.opts;
+            const lc = orig.bars[orig.bars.length-1].c;
+            CH.data = Object.assign({}, orig, {lines: {
+                entry1: {price: Math.round(lc*0.96), label: '1차 진입'}, entry2: {price: Math.round(lc*0.962), label: '2차 진입'},
+                avg: {price: Math.round(lc*0.965), label: '평단'}, stop: {price: Math.round(lc*0.90), label: '손절'},
+                target1: {price: Math.round(lc*1.07), label: '+7%'}}});
+            CH.opts = Object.assign({}, oo, {entry: true, cost: true});
+            const cv = document.getElementById('chart'); const ctx = cv.getContext('2d');
+            const calls = []; const ofn = ctx.fillText.bind(ctx);
+            ctx.fillText = (t, x, y) => { calls.push({t: String(t), x: Math.round(x), y: Math.round(y)}); return ofn(t, x, y); };
+            drawChart();
+            ctx.fillText = ofn;
+            CH.data = orig; CH.opts = oo; drawChart();
+            const pr = (CH._geom || {}).PR || 0;
+            const labels = calls.filter(c => c.t.includes('(')).map(c => c.t);
+            const ems = [...document.querySelectorAll('#indLegend .ind-chip')].map(c => ({name: (c.querySelector('.ind-name')||{}).textContent||'',
+                em: c.querySelector('em') ? c.querySelector('em').textContent : null}));
+            const maEms = ems.filter(e => /^(MA|EMA|WMA|VWMA)/.test(e.name));
+            return {pr: pr, labels: labels, ys: calls.filter(c => c.t.includes('(')).map(c => c.y),
+                    maEms: maEms, allEms: ems.filter(e => e.em !== null).length};
+        })()""")
+        _need = ["(1차 진입)", "(2차 진입)", "(평단)", "(손절)", "(+7% 익절)"]
+        check("#2465·#2467·#2468 차트 우측 가격축(124px) 숫자 뒤에 (1차 진입)/(2차 진입)/(평단)/(손절)/(+7% 익절) 표시 · 가까운 라벨 세로 오프셋 충돌 회피",
+              glb["pr"] == 124 and all(any(nd in t for t in glb["labels"]) for nd in _need)
+              and len(set(glb["ys"])) >= len(_need) - 1
+              and all(d >= 12 for i, d in enumerate(sorted(glb["ys"])) for d in ([d - sorted(glb["ys"])[i-1]] if i else []) if d >= 0),
+              str(glb)[:320])
+        check("#2465 이평선(MA/EMA/WMA/VWMA) 끝값 숫자는 범례에서 제거 — 다른 지표 값 표시는 유지",
+              len(glb["maEms"]) >= 1 and all(e["em"] is None for e in glb["maEms"]) and glb["allEms"] >= 1,
+              str(glb["maEms"])[:160] + " / ems=" + str(glb["allEms"]))
+        wsc_ui = pg.evaluate("""(async () => {
+            const origApi = window.api; const el = document.getElementById('hdrWsChip');
+            if (!el) return {missing: true};
+            const out = {inHeader: !!document.querySelector('.topbar1 #hdrWsChip'), initial: el.textContent};
+            window.api = async (u) => (String(u).includes('/api/ws_status') ? {connected: true, shared_ticks: {available: true, codes: 40, age: 1}} : origApi(u));
+            await refreshWsChip(); out.on = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = async (u) => (String(u).includes('/api/ws_status') ? {connected: false, shared_ticks: {available: false}, last_error: '대기'} : origApi(u));
+            await refreshWsChip(); out.off = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = origApi; await refreshWsChip();
+            return out;
+        })()""")
+        check("#2469 상단 WS 연결 상태 한 칸 — 실시간 연결 정상 / 30초 조회로 전환 두 상태 표시 + title 에 공유 틱·상세",
+              wsc_ui.get("inHeader") and wsc_ui["on"]["txt"] == "실시간 연결 정상" and "on" in wsc_ui["on"]["cls"]
+              and wsc_ui["off"]["txt"] == "30초 조회로 전환" and "off" in wsc_ui["off"]["cls"]
+              and "허브" in wsc_ui["on"]["title"] and "30초 조회" in wsc_ui["off"]["title"], str(wsc_ui)[:220])
+        check("#2429·#2430·#2431 차트 조작 — 휠 날짜 이동 유지 · 오른쪽 드래그 박스 확대/왼쪽 드래그 축소 · 하단 +−◀▶전체 버튼 · 드래그 안내",
+              all(x in src for x in ("chartZoom(", "chartPan(", "chartResetView(", "applyChartDragZoom(", "CH.selBox"))
+              and all(x in html for x in ('id="chZoomIn"', 'id="chZoomOut"', 'id="chPanLeft"', 'id="chPanRight"', 'id="chReset"', 'id="chDragHelp"'))
+              and "휠 = 좌우 날짜 이동" in html and "오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소" in html)
+        check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
+    finally:
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -4688,6 +5133,7 @@ def main():
         t_restore_1359()
         t_exit_2353(run_dir)
         t_ui()
+        t_ux_upgrade()
         t_ui_1359()
     finally:
         for pr in (dash, mock):

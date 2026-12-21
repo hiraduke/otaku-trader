@@ -759,8 +759,9 @@ def t_stop_and_live(run_dir):
     bot._ws_keepalive()
     bot._ws_keepalive()    # 2회 연속 호출해도 예외 없이 동작
     logs2 = open(bot.log_path, encoding="utf-8").read()
-    check("#2370·#2378-1 WS 끊김 뒤 REST 폴백 감시 상태 로그(간격·미연결 이유) 남김 · 예외로 루프 중단 없음",
-          "REST 폴링 폴백 감시 중" in logs2 and "10053" in logs2, logs2[-160:].replace("\n", " | "))
+    check("#2370·#2378-1·#2455 WS 끊김 뒤 쉬운 한글 안내('실시간 시세 연결 대기 — 30초 조회로 감시 중') + 원본 코드(WinError 10053) 보존 · 예외로 루프 중단 없음",
+          "실시간 시세 연결 대기 — 30초 조회로 감시 중" in logs2 and "WinError 10053" in logs2 and "[코드: WinError 10053]" in logs2,
+          logs2[-200:].replace("\n", " | "))
     check("#2370·#2378-1 ws_client.py — 프로세스 간 1세션 점유(claim/read/release) · 수신 루프 예외 생존 구조",
           all(x in open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
               for x in ("def claim_ws_session", "def heartbeat_ws_session", "def release_ws_session",
