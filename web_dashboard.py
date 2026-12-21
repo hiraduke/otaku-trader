@@ -6865,6 +6865,39 @@ body{background:var(--bg-outer)}
 .strat-card.on:hover{background:#25405a!important}
 .strat-card.off,.strat-card.off[data-side="buy"],.strat-card.off[data-side="sell"]{background:#141b23!important;border-color:#283440!important;opacity:.78}
 .strat-sec.dim .strat-sec-h .sub{color:#9db4c8}
+/* #3615~: A안 — 상단 매수/매도 토글 OFF는 '화면 표시만 끄는 것'임을 문구·안내 배너로 명확히 (봇 주문은 계속 동작 · 이 브라우저만) */
+.strat-sec.dim{opacity:1;filter:none}
+.strat-sec.dim .strat-card{opacity:.5;filter:saturate(.35);background:var(--bg-card)!important;border-color:var(--bd-card)!important}
+.strat-sec.dim .strat-sec-h{white-space:normal;overflow:visible;align-items:flex-start}
+.strat-sec.dim .strat-sec-h .st-t{display:flex;flex-direction:column;align-items:flex-start;gap:2px;color:#9aa7b6;min-width:0}
+.strat-sec.dim .strat-sec-h .st-add{opacity:.55}
+.strat-sec.dim .strat-sec-h .sub{display:block;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.35;color:#ffd98a;font-weight:600;font-size:12px}
+.strat-off-note{margin:0 0 2px;padding:3px 6px;border:1px solid #6d5320;border-radius:4px;background:#2a2110;color:#ffe4a8;font-size:12px;font-weight:500;line-height:1.4;white-space:normal;word-break:keep-all}
+/* #3615~: 1560px 미만 — 좌측 상단 [전략 메뉴] 버튼으로 #stratBox 를 좌측 드로어로 열고 닫는다 (1560px 이상 3단 레이아웃·#stratBox 좌표/크기는 그대로) */
+.strat-menu-btn,.strat-drawer-close,.strat-backdrop{display:none}
+@media (max-width:1559.98px){
+  .strat-menu-btn{display:flex;align-items:center;flex-wrap:wrap;gap:4px;row-gap:2px;width:100%;flex:0 0 auto;padding:5px 6px;border:0;border-bottom:1px solid var(--bd-panel);background:#141c26;color:#dbe7f4;font-size:12px;font-weight:600;cursor:pointer;text-align:left;letter-spacing:.1px}
+  .strat-menu-btn:hover{background:#1b2735}
+  .strat-menu-btn.on{background:#1f3347;color:#fff;border-bottom-color:var(--bd-active)}
+  .strat-menu-btn .smb-mid{display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;row-gap:2px;gap:4px;margin-left:auto;flex:0 1 auto}
+  .strat-menu-btn .smb-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 4px;border:1px solid var(--bd-card);border-radius:999px;background:var(--bg-card);color:#b9cfe4;font-size:12px;font-weight:500;line-height:1.35;white-space:nowrap}
+  .strat-menu-btn .smb-chip .smb-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#6ea7dd;flex:0 0 auto}
+  .strat-menu-btn .smb-chip.buy{color:#e2b8bd;border-color:#5a3d42}
+  .strat-menu-btn .smb-chip.buy .smb-dot{background:#d48a94}
+  .strat-menu-btn .smb-chip.off{background:#2a2110;border-color:#6d5320;color:#ffe4a8;font-weight:600}
+  .strat-menu-btn .smb-chip.off .smb-dot{background:#e0b050}
+  .strat-menu-btn .smb-state{color:#9db4c8;font-weight:500;font-size:12px;white-space:nowrap}
+  .strat-menu-btn.on .smb-state{color:#cfe6fb}
+  body.strat-drawer-open{overflow:hidden}
+  body.strat-drawer-open .strat-backdrop{display:block;position:fixed;inset:0;background:rgba(4,7,12,.58);z-index:890}
+  body.strat-drawer-open #stratBox{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:min(440px,94vw);height:100vh!important;max-height:100vh!important;min-height:0;flex:0 0 auto!important;z-index:900;margin:0;border:1px solid var(--bd-active);border-radius:0 8px 8px 0;box-shadow:10px 0 30px rgba(0,0,0,.65);background:var(--bg-panel);overflow:hidden}
+  body.strat-drawer-open #stratBox .left-box-head{min-height:32px;padding:0 6px;gap:8px;flex-wrap:wrap;row-gap:2px}
+  body.strat-drawer-open #stratBox .strat-body-wrap{flex:1;min-height:0}
+  .strat-drawer-close{display:inline-flex;align-items:center;justify-content:center;order:9;margin-left:2px;padding:2px 8px;border:1px solid var(--bd-card);border-radius:4px;background:#18202a;color:#dbe7f4;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+  .strat-drawer-close:hover{background:#233040;border-color:var(--bd-active);color:#fff}
+  body.strat-drawer-open #toast{z-index:960}
+  body.strat-drawer-open .mask{z-index:950}
+}
 </style>
 </head>
 <body>
@@ -6928,6 +6961,8 @@ body{background:var(--bg-outer)}
     <button class="btn xs srv-btn danger" id="btnServerStop" title="대시보드 서버를 종료합니다 — 실전·모의·가상 연습 봇도 함께 멈춥니다">서버 종료</button>
   </div>
 </header>
+<!-- #3615~: 1560px 미만 전략 메뉴 드로어 뒤 배경(바깥 클릭 시 접힘) -->
+<div class="strat-backdrop" id="stratBackdrop" aria-hidden="true"></div>
 
 <main>
 <!-- 와이드 화면(1560px↑)에서만 보이는 왼쪽 세로 메뉴 레일 — 맨 위 오타쿠 로고, 그 아래 메뉴 -->
@@ -6943,6 +6978,8 @@ body{background:var(--bg-outer)}
 
     <!-- 좌측 컬럼: 관심종목(스윙 / 단타) — 매수 조건을 만족한 종목은 줄 배경으로 표시 -->
     <aside class="col-left panel">
+      <!-- #3615~: 1560px 미만에서만 보이는 좌측 상단 [전략 메뉴] 열기/접기 버튼 -->
+      <button type="button" class="strat-menu-btn" id="btnStratMenu" aria-controls="stratBox" aria-expanded="false" title="전략 메뉴 열기 — 매수·매도 화면 표시 토글, 카드 ON/OFF, 수정·복사·삭제"><span class="smb-t">☰ 전략 메뉴</span><span class="smb-mid" id="stratMenuChips" aria-live="polite"></span><span class="smb-state" id="stratMenuState">열기 ▾</span></button>
       <div class="panel-head left-head">
         <h2>관심종목</h2>
         <span class="cnt" id="cntWl">0</span>
@@ -6984,6 +7021,7 @@ body{background:var(--bg-outer)}
         <div class="left-box-head">
           <h3>전략</h3>
           <span class="sub" id="stratSub"></span>
+          <button type="button" class="strat-drawer-close" id="btnStratClose" title="전략 메뉴 접기">닫기 ✕</button>
         </div>
         <div class="strat-body-wrap" id="stratWrap">
           <div class="strat-vtabs" id="stratVtabs" title="전략 그룹 탭 — 스윙/단타/추가 그룹 · 맨 아래 + · "></div>
@@ -8121,31 +8159,43 @@ function paintStratSideToggle(){
   const el = document.querySelector("#stratHeadCtl"); if (!el) return;
   const gid = stratGroup, glabel = groupLabel(gid);
   const sw = (side, on, label) => `<span class="sh-tg${on ? " on" : " off"}" data-ss="${side}"><span class="sh-lbl">${label}</span>` +
-    `<button type="button" class="sh-sw${on ? " on" : ""}" data-ss="${side}" role="switch" aria-checked="${on ? "true" : "false"}" title="${esc(glabel)} ${label} 조건 ${on ? "켜짐 — 클릭하면 이 그룹의 " + label + " 조건을 멈춥니다(개별 카드 설정은 유지)" : "꺼짐 — 클릭하면 이 그룹의 " + label + " 조건을 다시 켭니다"}"><span class="sh-state">${on ? "ON" : "OFF"}</span><span class="sh-knob"></span></button></span>`;
+    `<button type="button" class="sh-sw${on ? " on" : ""}" data-ss="${side}" role="switch" aria-checked="${on ? "true" : "false"}" title="${esc(glabel)} ${label} 화면 표시 ${on ? "켜짐 — 클릭하면 이 브라우저에서 " + label + " 조건 표시만 끕니다 (봇 주문은 계속 동작 · 개별 카드 설정은 유지)" : "꺼짐 — 클릭하면 이 브라우저에서 " + label + " 조건 표시를 다시 켭니다 (봇 주문은 계속 동작)"}"><span class="sh-state">${on ? "ON" : "OFF"}</span><span class="sh-knob"></span></button></span>`;
   el.innerHTML = `<span class="sh-group" title="현재 전략 그룹">${esc(glabel)}</span>` + sw("buy", !isSideOff(gid, "buy"), "매수") + sw("sell", !isSideOff(gid, "sell"), "매도");
   el.querySelectorAll("button.sh-sw").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); toggleStrategySide(gid, b.dataset.ss); }; });
   const wrap = document.querySelector("#stratWrap"); if (wrap) wrap.dataset.side = stratSide;
 }
 async function toggleStrategySide(gid, side){
   const lbl = side === "buy" ? "매수" : "매도";
-  // #3552: 끌 때는 확인 없이 즉시 음영 정지 — 개별 카드 ON/OFF 값은 건드리지 않는다
+  // #3615~: 끌 때는 확인 없이 즉시 음영 정지 — 화면 표시만 끄는 것이며 봇 주문은 계속 동작한다 (개별 카드 ON/OFF 값은 건드리지 않는다 · 이 브라우저에만 저장)
   if (!isSideOff(gid, side)){
     setSideOff(gid, side, true);
-    toast(`${groupLabel(gid)} ${lbl} 조건을 멈췄습니다 — 개별 카드 설정은 그대로 보존됩니다.`);
+    toast(`${groupLabel(gid)} ${lbl} 화면 표시만 꺼짐 · 봇은 계속 동작 — 이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.`);
     if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
     return;
   }
-  // #3563: 다시 켤 때만 실전 계좌 활성 여부를 묻는다
+  // #3563·#3615~: 다시 켤 때만 실전 계좌 활성 여부를 묻는다 — 화면 표시 토글이며 값은 이 브라우저(PC별 localStorage)에만 저장된다는 점을 문구로 맞춘다
   const doOn = () => {
     setSideOff(gid, side, false);
     if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
   };
   if (hasActiveRealAccount()){
-    ask("실전 계좌 주문 확인", `<b>실전 계좌에서 주문이 나갑니다.</b><br><span style="color:#8b929b;font-size:12px">${esc(groupLabel(gid))} ${lbl} 조건을 다시 켜면 실전 계좌로 주문이 나갈 수 있습니다. 계속할까요?</span>`,
+    ask("전략 화면 표시 다시 켜기 (실전 계좌 활성)", `<b>${esc(groupLabel(gid))} ${lbl} 조건 표시를 이 브라우저에서 다시 켭니다.</b><br><span style="color:#8b929b;font-size:12px">이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.</span>`,
       "켜기", async () => { doOn(); return true; }, "", "danger");
     return;
   }
   doOn();
+}
+/* #3615~: 1560px 미만 [전략 메뉴] 버튼에 현재 그룹 매수/매도 화면 표시 상태(켜짐/꺼짐) 배지 — 드로어를 접어 두어도 꺼짐 상태가 보이게 */
+function paintStratMenuChips(){
+  const host = $("stratMenuChips"); if (!host) return;
+  const gid = stratGroup;
+  const one = (side, label) => {
+    const off = isSideOff(gid, side);
+    return `<span class="smb-chip ${side}${off ? " off" : ""}" data-mside="${side}"><i class="smb-dot" aria-hidden="true"></i>${label} ${off ? "꺼짐" : "켜짐"}</span>`;
+  };
+  host.innerHTML = one("buy", "매수") + one("sell", "매도");
+  const btn = $("btnStratMenu");
+  if (btn) btn.title = `${groupLabel(gid)} 매수 ${isSideOff(gid, "buy") ? "꺼짐" : "켜짐"} · 매도 ${isSideOff(gid, "sell") ? "꺼짐" : "켜짐"} — 전략 메뉴 열기/접기 (화면 표시 토글 · 실제 주문은 멈추지 않습니다)`;
 }
 function groupState(gid){
   const list = (state && state.strategies) || [];
@@ -8269,16 +8319,22 @@ function renderStrategySummary(s){
   renderStrategyTabs();
   try { if ($("stratPick")) renderStrategyPicker(); } catch(e){}   // #2542: 전략 탭 헤더 드롭다운 동기화
   ensureStratSideToggle(); paintStratSideToggle();
+  paintStratMenuChips();
   const groups = stratGroups(), gid = stratGroup, glabel = groupLabel(gid);
   const block = (side) => {
     const title = side === "buy" ? "매수 조건" : "매도 조건";
     const mine = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === side);
     const onCnt = mine.filter(st => st.enabled !== false).length;
     const sideOn = !isSideOff(gid, side);
-    const subTxt = sideOn ? `${onCnt}/${mine.length}` : `${side === "buy" ? "매수" : "매도"} 꺼짐 · ${mine.length}개 멈춤`;
+    // #3615~: A안 — 상단 토글 OFF 는 화면 표시만 끄는 것 (봇 주문은 계속 동작 · 이 브라우저에만 적용)
+    const offBanner = "화면 표시만 꺼짐 · 봇은 계속 동작";
+    const offNotice = "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.";
+    const subTxt = sideOn ? `${onCnt}/${mine.length}` : offBanner;
+    const subTitle = sideOn ? "켜진 규칙 / 전체 규칙" : offNotice;
     return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}" data-side-sec="${side}">` +
-      `<div class="strat-sec-h"><span class="st-t">${title} <span class="sub" title="켜진 규칙 / 전체 규칙">${subTxt}</span></span>` +
+      `<div class="strat-sec-h"><span class="st-t">${title} <span class="sub" title="${esc(subTitle)}">${subTxt}</span></span>` +
         `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 규칙 카드 추가">+ 추가</button></div>` +
+      (sideOn ? "" : `<div class="strat-off-note" role="status">${offNotice}</div>`) +
       (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("")
                    : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — [+ 추가]로 만드세요.</div>`) +
       `</div>`;
@@ -12144,6 +12200,7 @@ let page = localStorage.getItem("kisDashPage") || "main";
 if (!["main", "strategy", "settings"].includes(page)) page = "main";
 function showPage(p){
   page = p; localStorage.setItem("kisDashPage", p);
+  if (p !== "main" && typeof setStratDrawer === "function") setStratDrawer(false);   // #3615~: 다른 화면으로 가면 전략 메뉴 드로어를 접는다
   try { logUiAction("screen", "화면: " + p, {screen: p}); } catch(e){}
   document.querySelectorAll("#pagetabs button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
   document.querySelectorAll("#rail button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
@@ -14974,6 +15031,37 @@ function setCandPanel(open){
 }
 if ($("btnCand")) $("btnCand").onclick = () => setCandPanel(!CAND.open);
 if ($("btnCandClose")) $("btnCandClose").onclick = () => setCandPanel(false);
+
+/* ---------- #3615~: 1560px 미만 전략 메뉴 접기/열기 — 좌측 상단 [전략 메뉴] 버튼 → #stratBox 좌측 드로어 ---------- */
+const STRAT_DRAWER_MQ = (typeof window.matchMedia === "function") ? window.matchMedia("(max-width:1559.98px)") : null;
+function stratDrawerAvailable(){ return !STRAT_DRAWER_MQ || STRAT_DRAWER_MQ.matches; }
+function setStratDrawer(open){
+  const on = !!open && stratDrawerAvailable();
+  document.body.classList.toggle("strat-drawer-open", on);
+  const btn = $("btnStratMenu");
+  if (btn){
+    btn.setAttribute("aria-expanded", on ? "true" : "false");
+    btn.classList.toggle("on", on);
+    const st = $("stratMenuState"); if (st) st.textContent = on ? "닫기 ✕" : "열기 ▾";
+  }
+  const bd = $("stratBackdrop"); if (bd) bd.setAttribute("aria-hidden", on ? "false" : "true");
+  if (on){ try { if (typeof renderStrategySummary === "function") renderStrategySummary((typeof state !== "undefined" && state) || {}); } catch(e){} }
+  if (typeof positionStratJoin === "function") requestAnimationFrame(positionStratJoin);
+}
+if ($("btnStratMenu")) $("btnStratMenu").onclick = () => setStratDrawer(!document.body.classList.contains("strat-drawer-open"));
+if ($("btnStratClose")) $("btnStratClose").onclick = () => setStratDrawer(false);
+if ($("stratBackdrop")) $("stratBackdrop").onclick = () => setStratDrawer(false);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !document.body.classList.contains("strat-drawer-open")) return;
+  const m = $("mask"); if (m && m.classList.contains("on")) return;   // 확인창이 먼저 열려 있으면 그 창만 닫는다
+  setStratDrawer(false);
+});
+if (STRAT_DRAWER_MQ){
+  const onMqChange = () => { if (!STRAT_DRAWER_MQ.matches) setStratDrawer(false); if (typeof positionStratJoin === "function") positionStratJoin(); };
+  if (STRAT_DRAWER_MQ.addEventListener) STRAT_DRAWER_MQ.addEventListener("change", onMqChange);
+  else if (STRAT_DRAWER_MQ.addListener) STRAT_DRAWER_MQ.addListener(onMqChange);
+}
+window.addEventListener("resize", () => { if (!stratDrawerAvailable() && document.body.classList.contains("strat-drawer-open")) setStratDrawer(false); });
 
 /* ---------- 13번: 관심종목 ↔ 전략 영역 경계선 드래그 조절 (leftStratH 저장) ---------- */
 let LEFT_STRAT_H = Number(localStorage.getItem("kisDashLeftStratH") || 0) || null;

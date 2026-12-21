@@ -530,13 +530,33 @@ def t_ui_polish_static():
           and src.index('id="btnSavePaperAcct"') < src.index('id="acctListPaper"')
           and ".sc-sel-badge{" in src and 'sb.textContent = "선택됨"' in src
           and "#3484" in src and "_minute_tf_base(mins)" in src.split("def build_strategy_backtest")[1].split("def build_collect_status")[0]
-          and "function toggleStrategySide(" in src and "개 멈춤" in src
+          and "function toggleStrategySide(" in src
           and ".strat-head-ctl{" in src and ".sh-sw.on{background:#2c7a54" in src
           and '.strat-card.on,.strat-card.on[data-side="buy"],.strat-card.on[data-side="sell"]{background:#1b4a35!important' in src
           and "bg-outer" in src and "sc-drag" in src and "sc-sw-knob" in src
-          and "kisDashStratSideOff" in src and "실전 계좌에서 주문이 나갑니다" in src and "isSideOff(" in src
+          and "kisDashStratSideOff" in src and "isSideOff(" in src
           and "#1d3245!important" in src and "#2a5f7a" in src and ".sc-sw-txt{" in src and ".sh-state{" in src
           and ".lim-up,.lim-up.big{font-size:12px!important}" in src, "")
+    check("A안 (#3607~#3621 뮤즈 부장 확정 문구) — 끌 때 표시 '화면 표시만 꺼짐 · 봇은 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · ON 확인창 '이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.' · localStorage 유지",
+          "function toggleStrategySide(" in src
+          and "화면 표시만 꺼짐 · 봇은 계속 동작" in src
+          and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in src
+          and "이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
+          and "개 멈춤" not in src
+          and "실전 계좌에서 주문이 나갑니다" not in src
+          and "실전 계좌로 주문이 나갈 수 있습니다" not in src
+          and 'class="strat-off-note" role="status"' in src
+          and "kisDashStratSideOff" in src and "isSideOff(" in src, "")
+    check("#3601·#3603 1560px 미만 전략 메뉴 접기/열기 — 좌측 상단 [전략 메뉴] 버튼 · 닫힘 상태 매수/매도 꺼짐 배지 · #stratBox 좌측 드로어 · 바깥 클릭/닫기 버튼/Esc 접힘 · 1560px↑ 기존 3단 레이아웃 유지",
+          'id="btnStratMenu"' in src and "전략 메뉴" in src
+          and 'id="stratMenuChips"' in src and "function paintStratMenuChips(" in src
+          and '? "꺼짐" : "켜짐"' in src
+          and 'id="btnStratClose"' in src and 'id="stratBackdrop"' in src
+          and "function setStratDrawer(" in src and "@media (max-width:1559.98px)" in src
+          and "body.strat-drawer-open #stratBox{display:flex" in src
+          and "body.strat-drawer-open .strat-backdrop" in src
+          and ".strat-menu-btn,.strat-drawer-close,.strat-backdrop{display:none}" in src
+          and "min-width:1560px" in src, "")
 
 
 def main():

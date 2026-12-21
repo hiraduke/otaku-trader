@@ -2941,6 +2941,86 @@ def t_ui():
         finally:
             pg6.close()
 
+        # --- #3615~: A안 문구 + 1560px 미만 전략 메뉴 접기/열기 드로어 ---
+        pg7 = browser.new_page(viewport={"width": 1280, "height": 800}, locale="ko-KR")
+        p7errs = []
+        pg7.on("pageerror", lambda e: p7errs.append(str(e)))
+        try:
+            pg7.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            closed = pg7.evaluate("""(() => {
+                const btn = document.getElementById('btnStratMenu'), box = document.getElementById('stratBox');
+                const br = btn ? btn.getBoundingClientRect() : null;
+                const chips = [...document.querySelectorAll('#stratMenuChips .smb-chip')].map(c => ({t: c.innerText.trim(), off: c.classList.contains('off'), vis: c.getBoundingClientRect().width > 0}));
+                return {vis: !!btn && getComputedStyle(btn).display !== 'none' && br.width > 0 && br.height > 0,
+                        txt: btn ? btn.innerText.replace(/\\s+/g, ' ') : '', aria: btn ? btn.getAttribute('aria-expanded') : null,
+                        chips: chips, boxDisp: getComputedStyle(box).display, open: document.body.classList.contains('strat-drawer-open'),
+                        scrollW: btn ? btn.scrollWidth : 0, clientW: btn ? btn.clientWidth : 0};
+            })()""")
+            check("#3615~ 1280 닫힘 — 좌측 상단 [전략 메뉴] 버튼 보임 · 매수/매도 상태 배지 · #stratBox 접힘",
+                  closed["vis"] and "전략 메뉴" in closed["txt"] and closed["aria"] == "false"
+                  and closed["boxDisp"] == "none" and not closed["open"] and len(closed["chips"]) == 2
+                  and all(c["vis"] for c in closed["chips"]) and closed["scrollW"] <= closed["clientW"] + 1, str(closed)[:240])
+            pg7.evaluate("localStorage.setItem('kisDashStratSideOff', JSON.stringify({'swing:buy':true,'swing:sell':true})); STRAT_SIDE_OFF = {'swing:buy':true,'swing:sell':true}; renderStrategySummary(state);")
+            time.sleep(0.4)
+            off_chips = pg7.evaluate("""(() => ({chips: [...document.querySelectorAll('#stratMenuChips .smb-chip')].map(c => ({t: c.innerText.trim(), off: c.classList.contains('off'), vis: c.getBoundingClientRect().width > 0})),
+                boxDisp: getComputedStyle(document.getElementById('stratBox')).display}))()""")
+            check("#3617·#3621 1280 드로어 닫힘 상태 — 버튼에 '매수 꺼짐'·'매도 꺼짐' 표시(점·배지) 보임",
+                  len(off_chips["chips"]) == 2 and off_chips["chips"][0]["t"] == "매수 꺼짐" and off_chips["chips"][1]["t"] == "매도 꺼짐"
+                  and all(c["off"] and c["vis"] for c in off_chips["chips"]) and off_chips["boxDisp"] == "none", str(off_chips)[:200])
+            pg7.evaluate("localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state);"); time.sleep(0.3)
+            pg7.click("#btnStratMenu"); time.sleep(0.5)
+            opened = pg7.evaluate("""(() => {
+                const box = document.getElementById('stratBox'), r = box.getBoundingClientRect();
+                const hit = (el) => { if (!el) return false; const b = el.getBoundingClientRect();
+                    const e = document.elementFromPoint(Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2));
+                    return !!(e && (e === el || el.contains(e))); };
+                const sw = [...document.querySelectorAll('#stratHeadCtl button.sh-sw')];
+                const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+                return {open: document.body.classList.contains('strat-drawer-open'), disp: getComputedStyle(box).display,
+                        pos: getComputedStyle(box).position, l: Math.round(r.left), t: Math.round(r.top),
+                        w: Math.round(r.width), h: Math.round(r.height), vw: innerWidth, vh: innerHeight,
+                        swN: sw.length, swHit: sw.every(hit), cardN: cards.length,
+                        cardHit: cards.length ? hit(cards[0].querySelector('.sc-en')) : false,
+                        closeVis: !!document.getElementById('btnStratClose') && getComputedStyle(document.getElementById('btnStratClose')).display !== 'none'};
+            })()""")
+            check("#3601·#3603 1280 [전략 메뉴] 열림 — #stratBox 좌측 드로어(fixed·왼쪽 0·화면 안) · 매수/매도 토글·카드 ON/OFF 클릭 가능 · 닫기 버튼",
+                  opened["open"] and opened["disp"] == "flex" and opened["pos"] == "fixed"
+                  and opened["l"] == 0 and abs(opened["w"] - 440) <= 1 and opened["h"] == opened["vh"]
+                  and opened["swN"] == 2 and opened["swHit"] and opened["cardN"] >= 1 and opened["cardHit"]
+                  and opened["closeVis"], str(opened)[:240])
+            pg7.mouse.click(1100, 400); time.sleep(0.4)
+            closed2 = pg7.evaluate("({open: document.body.classList.contains('strat-drawer-open'), aria: document.getElementById('btnStratMenu').getAttribute('aria-expanded')})")
+            check("#3615~ 1280 바깥 클릭 → 전략 메뉴 드로어 접힘", (not closed2["open"]) and closed2["aria"] == "false", str(closed2))
+            pg7.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.6)
+            wide = pg7.evaluate("""(() => { const btn = document.getElementById('btnStratMenu'), box = document.getElementById('stratBox'), r = box.getBoundingClientRect();
+                return {btnDisp: getComputedStyle(btn).display, boxDisp: getComputedStyle(box).display,
+                        boxPos: getComputedStyle(box).position, l: Math.round(r.left), w: Math.round(r.width)};
+            })()""")
+            check("#3615~ 1920 — [전략 메뉴] 버튼 숨김 · #stratBox 기존 3단 레이아웃 유지(static·좌측 컬럼 안)",
+                  wide["btnDisp"] == "none" and wide["boxDisp"] == "flex" and wide["boxPos"] == "static"
+                  and wide["l"] > 0 and 250 <= wide["w"] <= 320, str(wide))
+            pg7.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+            pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.5)
+            a_off = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
+                return {dim: sec ? sec.classList.contains('dim') : false, sub: sec ? sec.querySelector('.sub').innerText : '',
+                        note: sec && sec.querySelector('.strat-off-note') ? sec.querySelector('.strat-off-note').innerText : '',
+                        toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
+            check("#3607~#3621 A안 — 상단 매수 OFF 시 음영 배너 '화면 표시만 꺼짐 · 봇은 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · 토스트 · localStorage 저장",
+                  a_off["dim"] and "화면 표시만 꺼짐 · 봇은 계속 동작" in a_off["sub"]
+                  and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in a_off["note"]
+                  and "실제 주문은 멈추지 않습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
+                  and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:240])
+            pg7.evaluate("window.__origHARA = hasActiveRealAccount; hasActiveRealAccount = () => true;")
+            pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.4)
+            dlg = pg7.evaluate("({on: document.getElementById('mask').classList.contains('on'), body: document.getElementById('mBody').innerText})")
+            check("#3613·#3621 A안 ON 확인창 — '이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.'",
+                  dlg["on"] and "이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in dlg["body"], str(dlg)[:240])
+            pg7.click("#mCancel"); time.sleep(0.2)
+            pg7.evaluate("hasActiveRealAccount = window.__origHARA; try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+            check("#3615~ 1280 드로어 페이지 오류 0건", not p7errs, str(p7errs[:2])[:160])
+        finally:
+            pg7.close()
+
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try:
