@@ -514,7 +514,7 @@ def validate_symbol(code, name, market, strategy=None):
     if code.isdigit() and len(code) < 6:
         code = code.zfill(6)
     if not CODE_RE.match(code):
-        return None, "종목코드는 영문·숫자 6자리여야 합니다 (예: 005930)."
+        return None, "종목코드는 영문·숫자 6자리여야 합니다."
     name = (name or "").strip()
     if len(name) > 40:
         return None, "종목명은 40자 이내로 적어 주세요."
@@ -2718,7 +2718,7 @@ class ManualTrader:
         if code.isdigit() and len(code) < 6:
             code = code.zfill(6)
         if not CODE_RE.match(code):
-            raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+            raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
         otype = (body.get("type") or "market").strip().lower()
         if otype not in ("market", "limit"):
             raise ValueError("주문구분은 market(시장가) 또는 limit(지정가)입니다.")
@@ -3650,6 +3650,10 @@ def _fast_chart_bars(cfg, code, tf):
                 base_tf, mul = _minute_tf_base(mins)
                 raw_rows = data_collector.get_minute_bars(data_dir, code, tf=base_tf,
                                                            limit=min(60000, 2500 * max(1, mul)))
+                if len(raw_rows) < 2 and base_tf != "1m":
+                    # #3484: 5m 행이 비어 있으면 1m 에서 직접 묶는다(15분=15개·30분=30개)
+                    raw_rows = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=min(60000, 2500 * max(1, mins)))
+                    base_tf, mul = "1m", mins
                 sql_bars = resample_bars(raw_rows, mul) if mul > 1 else raw_rows
             else:
                 sql_bars = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS)
@@ -3875,7 +3879,7 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
     """차트 데이터. bars_cache.db 에 있으면 네트워크 없이 즉시 반환한다."""
     code = (code or "").strip().upper()
     if not CODE_RE.match(code):
-        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
     if mode not in MODE_META:
         raise ValueError("mode 는 dry, live, real 중 하나여야 합니다.")
     days = max(30, min(2500, _int(days, 300)))
@@ -4144,7 +4148,7 @@ def build_tape(cfg, code, since=0):
     """실시간 체결창 데이터 — 종목별 최근 틱(seq > since) + 누적거래량·체결강도 요약."""
     code = str(code or "").strip().upper()
     if not CODE_RE.match(code):
-        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
     since = _int(since, 0)
     with _TAPE_LOCK:
         store = cfg.get("_tape") or {}
@@ -4455,7 +4459,7 @@ def build_strategy_backtest(cfg, body):
         raise RuntimeError("rule_engine.py 를 찾지 못했습니다.")
     code = str(body.get("code") or "").strip().upper()
     if not CODE_RE.match(code):
-        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
     tf = str(body.get("tf") or "D").strip()
     if tf not in ("D", "W", "M", "1m", "5m", "15m"):
         raise ValueError("tf 는 D/5m/1m/15m/W/M 중 하나입니다.")
@@ -4471,13 +4475,24 @@ def build_strategy_backtest(cfg, body):
     market = (symbols.get(code) or {}).get("market") or ""
     source, warn, fetched_at, stale, bars = "cache", "", "", False, []
     if tf in ("1m", "5m", "15m"):
-        if data_collector is not None and tf in ("1m", "5m"):
-            bars = data_collector.get_minute_bars(cfg["data_dir"], code, tf=tf, limit=2500)
-            source = "cache(sqlite)"
+        # #3484~#3486: 15분봉도 1분봉에서 리샘플해 과거 300봉을 채운다 — 이전에는 수집 DB 를 건너뛰고 실시간 1분 캐시(며칠 전 1봉)만 리샘플해 2봉만 나왔다
+        if data_collector is not None:
+            mins = {"1m": 1, "5m": 5, "15m": 15}.get(tf, 1)
+            base_tf, mul = _minute_tf_base(mins)
+            raw_rows = data_collector.get_minute_bars(cfg["data_dir"], code, tf=base_tf, limit=min(60000, 2500 * max(1, mul)))
+            if len(raw_rows) < 2 and base_tf != "1m":
+                raw_rows = data_collector.get_minute_bars(cfg["data_dir"], code, tf="1m", limit=min(60000, 2500 * mins))
+                base_tf, mul = "1m", mins
+            if len(raw_rows) >= 2:
+                bars = resample_bars(raw_rows, mul) if mul > 1 else raw_rows
+                source = "cache(sqlite)"
         if len(bars) < 30:
             try:
-                got, src, at, stale, warn = cfg["market"].minute_bars(code, tf)
-                if got:
+                got, src, at, stale, warn = cfg["market"].minute_bars(code, "1m" if tf == "15m" else tf)
+                if tf == "15m" and got:
+                    got = resample_bars(got, 15)
+                # 수집 캐시에 이미 있는 봉보다 적으면(예: 15분봉 2봉) 그대로 덮지 않고 캐시를 유지한다
+                if got and (not bars or len(got) > len(bars)):
                     bars, source, fetched_at = got, src, at
                 elif not bars:
                     raise MarketUnavailable(f"{code} {tf} 분봉 데이터가 없습니다.")
@@ -4886,6 +4901,8 @@ body.real-mode .topbar{border-bottom-color:#8a323d}
 
 /* ---------- 본문 / 3단 HTS 그리드 ---------- */
 main{padding:5px 7px;flex:1 1 0;min-height:0;display:flex;gap:5px;min-width:0}
+/* #3421~#3426·#3446: 전체 화면에 억지로 맞추지 않고 본문 최대 폭 2160px — 2160에서 꽉 차고 2560·3840에서는 좌우 여백 유지 */
+main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .pages{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:4px}
 .page{height:100%;min-height:0;flex:1 1 auto;min-width:0}
 .page[hidden]{display:none!important}
@@ -5070,9 +5087,10 @@ main{padding:5px 7px;flex:1 1 0;min-height:0;display:flex;gap:5px;min-width:0}
 .lim-up{display:inline-block;margin-left:2px;padding:0;border:0;background:none;color:inherit;
   font-size:9px;line-height:1.3;vertical-align:middle;letter-spacing:0;filter:drop-shadow(0 0 2px rgba(255,196,96,.35))}
 .lim-up.big{font-size:11px;margin-left:4px}
-.mk{display:inline-block;width:11px;height:11px;line-height:11px;text-align:center;font-size:8px;font-weight:500;border-radius:2px;margin-right:3px;vertical-align:middle}
-.mk-p{background:#22303f;color:#8fb6de;border:1px solid #33475c}
-.mk-q{background:#2a2338;color:#c3a8e8;border:1px solid #453a5c}
+/* #3373~#3378: 시장 배지 전용 클래스(.mkt) — 선택 버튼의 .on.mk(시장가)와 클래스가 겹치지 않게 분리 */
+.mkt{display:inline-block;width:11px;height:11px;line-height:11px;text-align:center;font-size:8px;font-weight:500;border-radius:2px;margin-right:3px;vertical-align:middle}
+.mkt-p{background:#22303f;color:#8fb6de;border:1px solid #33475c}
+.mkt-q{background:#2a2338;color:#c3a8e8;border:1px solid #453a5c}
 .lrow .l-st{text-align:right}
 .lrow .lx{display:none;position:absolute;right:1px;top:1px;background:#241a1d;border:1px solid #4e2a31;color:#d4909c;width:14px;height:14px;line-height:11px;font-size:11px;padding:0;border-radius:2px;cursor:pointer;z-index:2}
 .lrow:hover .lx{display:block}
@@ -5287,11 +5305,13 @@ input::placeholder{color:#4f596a}
 .field{display:flex;flex-direction:column;gap:1px;min-width:0}
 .field label{color:var(--muted);font-size:9.5px;font-weight:500;white-space:nowrap}
 .field input,.field select{width:100%;padding:3px 5px;font-size:11.5px}
-.seg{display:flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
-.seg button{flex:1;background:#0f1318;border:0;color:var(--muted);padding:3px 6px;font-weight:500;cursor:pointer;font-size:11px;white-space:nowrap}
-.seg button.on{color:#fff}
-.seg button.on.buy{background:var(--up)}
-.seg button.on.sell{background:var(--down)}
+/* #3373~#3378·#3381·#3388: 선택 버튼(.seg) 전체 면적 채움 — 버튼 높이·줄높이를 고정하고 선택 상태 배경이 100% 채워지게 */
+.seg{display:flex;align-items:stretch;min-height:24px;border:1px solid var(--line2);border-radius:3px;overflow:hidden;background:#0f1318}
+.seg button{flex:1 1 0;display:flex;align-items:center;justify-content:center;min-height:24px;background:#0f1318;background-clip:border-box;border:0;color:var(--muted);padding:3px 6px;font-weight:500;cursor:pointer;font-size:11px;line-height:1.25;white-space:nowrap}
+.seg button + button{border-left:1px solid var(--line2)}
+.seg button.on{background:#33465e;color:#fff}
+.seg button.on.buy{background:var(--up);color:#fff}
+.seg button.on.sell{background:var(--down);color:#fff}
 .seg button.on.mk{background:#33415a;color:#fff}
 .calc{grid-column:span 4;background:#0f1318;border:1px solid var(--line);border-radius:3px;padding:2px 6px;font-size:10px;color:var(--muted);display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
 .calc b{color:var(--text);font-weight:500}
@@ -5410,6 +5430,20 @@ tr.blocked td{color:#c8b0b8}
 .tl-row.fill.sell .tl-x b{color:#85a4c6}
 .tl-row .tl-x .code{font-size:9px}
 .tl-row .tl-x .dim{color:#6f7885}
+/* #3398·#3403~#3405·#3409: 매수·매도 로그 열 순서 — 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략 */
+.tl-row.fill{align-items:center;gap:5px;padding:2px 3px}
+.tl-row.fill .tl-t{flex:0 0 54px;width:54px;min-width:0;margin-right:0}
+.tl-row.fill .tl-side{flex:0 0 auto;display:inline-flex;align-items:center;gap:2px}
+.tl-row.fill .tl-side .badge{padding:0 4px}
+.tl-row.fill .tl-name{flex:0 1 118px;min-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e8eef5}
+.tl-row.fill.buy .tl-name{color:#e6c3ca}
+.tl-row.fill.sell .tl-name{color:#c8dcf2}
+.tl-row.fill .tl-ret{flex:0 0 54px;text-align:right;font-variant-numeric:tabular-nums}
+.tl-row.fill .tl-pnl{flex:0 0 78px;text-align:right;font-variant-numeric:tabular-nums}
+.tl-row.fill .tl-strat{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px}
+.tl-row.fill .tl-slab{font-style:normal;font-size:10.5px;color:#8b96a6;white-space:nowrap}
+.tl-row.fill .tl-detail{flex:1 1 40px;min-width:0;color:#6f7885;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:1500px){.tl-row.fill .tl-detail{display:none}.tl-row.fill .tl-name{flex:1 1 auto}}
 .tl-empty{padding:14px 10px;text-align:center;color:var(--muted);line-height:1.6}
 .tl-empty b{color:var(--text)}
 /* .log-panel flex 규칙은 우측 컬럼 정의(위)에서 상단 배치에 맞게 지정한다 */
@@ -5924,7 +5958,7 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .settings-stack.keys-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;max-width:none;width:100%}
 .settings-stack.keys-cols .gbox{min-width:0;width:auto}
 .settings-stack.keys-cols .keys-note{grid-column:1/-1}
-@media (max-width:900px){.settings-stack.keys-cols{grid-template-columns:1fr}}
+@media (max-width:1560px){.settings-stack.keys-cols{grid-template-columns:1fr}}
 .settings-stack .gbox .sgrid{max-width:620px}
 .cards-col{display:flex;flex-direction:column;gap:8px}
 /* 18번: 비교 뷰 · 차트 타점 상세 */
@@ -6505,7 +6539,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .mid-tables .panel-head .subtabs{flex-wrap:wrap}
 .ret-panel .ret-head{gap:3px}
 .ret-panel .ret-head .subtabs button{padding:2px 5px}
-/* (2) 표 모드 필터 + 지금 필터 표시 */
+/* (2) 표 모드 필터 + `표시:` 라벨 */
 .tbl-filter{display:inline-flex;align-items:center;gap:5px;min-width:0}
 .tbl-filter-now{font-size:11.5px;color:#9fb0c4;white-space:nowrap;border:1px solid var(--line2);border-radius:4px;padding:1px 6px;background:#0f1318}
 .tbl-filter-now b{color:#e6edf5;font-weight:400}
@@ -6582,10 +6616,14 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .indcfg-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:5px}
 /* (8) 우측 중단 #3252 — 수동주문(좌) | 10호가(폭 축소, 우) · 매수주문 버튼 최우선 유지 */
 .order-panel .ob-flex.order-cols{display:flex;gap:4px;flex:1;min-height:0;min-width:0;overflow:hidden}
-.order-cols>.ticket{flex:1 1 auto;min-width:118px;display:flex;flex-direction:column;gap:3px;overflow-y:auto;overscroll-behavior:contain;padding-right:1px}
+.order-cols>.ticket{flex:1 1 auto;min-width:118px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;overscroll-behavior:contain;padding-right:1px}
 .order-cols>.ticket .half,.order-cols>.ticket .full{grid-column:auto}
-.order-cols>.ticket .field{min-width:0}
+.order-cols>.ticket .field{min-width:0;gap:2px}
+/* #3373~#3378·#3406: 좁은 폭에서도 `금액 (원) · 수량 비우면 계산` 라벨이 잘리지 않게 줄바꿈 허용 */
+.order-cols>.ticket .field label{white-space:normal;line-height:1.25;overflow:visible;text-overflow:clip;word-break:keep-all;font-size:11px}
+.lbl-sub{font-weight:400}
 .order-cols>.ticket .field input{width:100%;min-width:0}
+.order-cols>.ticket .seg{border-radius:3px}
 .order-cols>.ticket .seg button{padding:2px 4px;font-size:11.5px}
 .order-cols>.ticket .calc{grid-column:auto;flex-wrap:wrap;gap:1px 6px;font-size:10.5px;padding:2px 5px;line-height:1.45}
 .order-cols>.ticket .ticket-foot{display:flex;gap:3px;margin-top:2px;position:sticky;bottom:0;background:var(--panel);padding-top:2px}
@@ -6646,18 +6684,31 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .real-flag,.paper-flag{display:inline-block;margin-right:2px;padding:0 5px;border-radius:3px;font-size:11px;line-height:1.5;vertical-align:middle;flex:0 0 auto}
 .real-flag{border:1px solid #8a3f49;background:#2a1418;color:#f2cdd1}
 .paper-flag{border:1px solid #2f6b57;background:#12241d;color:#bfe6d3}
-.settings-stack.keys-cols .acct-list{overflow-x:hidden;margin:3px 0 7px}
+/* #3497~#3506: 입력 칸(위) → 저장된 계좌 목록(아래) · 목록은 고정 높이(최대 196px) 안에서 내부 수직 스크롤 — 계좌가 늘어도 입력 칸·버튼을 밀지 않는다 */
+.settings-stack.keys-cols .acct-list{overflow-x:hidden;overflow-y:auto;max-height:196px;overscroll-behavior:contain;margin:8px 0 2px;padding-top:2px;border-top:1px solid var(--line)}
 .settings-stack.keys-cols .acct-list-head{gap:5px;line-height:1.5}
 .settings-stack.keys-cols .acct-list-head .sub{display:block;width:100%;line-height:1.4}
 .settings-stack.keys-cols .acct-table{width:100%;max-width:100%;table-layout:fixed}
 .settings-stack.keys-cols .acct-table th,.settings-stack.keys-cols .acct-table td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:4px 4px;font-size:12px}
-.settings-stack.keys-cols .acct-table th{line-height:1.35}
-.settings-stack.keys-cols .acct-table th:nth-child(1),.settings-stack.keys-cols .acct-table td:nth-child(1){width:28px;padding-left:2px;padding-right:2px}
-.settings-stack.keys-cols .acct-table th:nth-child(2),.settings-stack.keys-cols .acct-table td:nth-child(2){width:52px}
-.settings-stack.keys-cols .acct-table th:nth-child(4),.settings-stack.keys-cols .acct-table td:nth-child(4),
-.settings-stack.keys-cols .acct-table th:nth-child(5),.settings-stack.keys-cols .acct-table td:nth-child(5){width:22%}
-.settings-stack.keys-cols .acct-table th:nth-child(6),.settings-stack.keys-cols .acct-table td:nth-child(6){width:96px;padding-left:2px;padding-right:2px}
+.settings-stack.keys-cols .acct-table th{line-height:1.2;white-space:normal;overflow:visible;word-break:keep-all}
+/* #3359~#3362·#3377·#3381·#3388: 7열 — 주문 대상(체크+포함/제외) · 실행 구분 · 계좌 · API 키 · API 시크릿 · 기본 조회·주문 · 수정/삭제 */
+.settings-stack.keys-cols .acct-table th:nth-child(1),.settings-stack.keys-cols .acct-table td:nth-child(1){width:88px;padding-left:2px;padding-right:2px}
+.settings-stack.keys-cols .acct-table th:nth-child(2),.settings-stack.keys-cols .acct-table td:nth-child(2){width:54px;padding-left:2px;padding-right:2px}
+.settings-stack.keys-cols .acct-table th:nth-child(4),.settings-stack.keys-cols .acct-table td:nth-child(4){width:160px}
+.settings-stack.keys-cols .acct-table th:nth-child(5),.settings-stack.keys-cols .acct-table td:nth-child(5){width:160px}
+.settings-stack.keys-cols .acct-table th:nth-child(6),.settings-stack.keys-cols .acct-table td:nth-child(6){width:96px;padding-left:3px;padding-right:3px}
+.settings-stack.keys-cols .acct-table th:nth-child(7),.settings-stack.keys-cols .acct-table td:nth-child(7){width:86px;padding-left:2px;padding-right:2px}
+.settings-stack.keys-cols .acct-table .c-target{display:table-cell}
+.settings-stack.keys-cols .acct-table .acct-target-lbl{display:inline-flex;align-items:center;gap:3px;cursor:pointer;white-space:nowrap}
+.settings-stack.keys-cols .acct-table .acct-target-lbl input.acct-en{width:13px;height:13px;margin:0;flex:0 0 auto}
+.settings-stack.keys-cols .acct-table .acct-target-txt{font-size:11px;font-weight:500;line-height:1.3}
+.settings-stack.keys-cols .acct-table .acct-target-txt.on{color:#86bfa8}
+.settings-stack.keys-cols .acct-table .acct-target-txt.off{color:#8b929b}
+.settings-stack.keys-cols .acct-table .acct-base .btn{padding:1px 4px;font-size:10px;white-space:nowrap}
+.settings-stack.keys-cols .acct-table .acct-base .cand-tag{font-size:10px;margin:0;white-space:nowrap}
 .settings-stack.keys-cols .acct-table .c-mgr .btn{padding:1px 4px;font-size:10px;margin-left:2px}
+.settings-stack.keys-cols .acct-table .c-mgr .btn:first-child{margin-left:0}
+.settings-stack.keys-cols .acct-note{margin:4px 0 2px;font-size:11px;line-height:1.45;color:#9aa4af;white-space:normal;word-break:keep-all}
 .settings-stack.keys-cols .acct-table .acct-name{display:table-cell}
 .settings-stack.keys-cols .acct-table .acct-name .acct-acc{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 .settings-stack.keys-cols .key-row{grid-template-columns:76px minmax(0,1fr);gap:6px;margin:3px 0}
@@ -6665,10 +6716,155 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .settings-stack.keys-cols .key-row input.short{max-width:none}
 .settings-stack.keys-cols .key-status{margin:0 0 3px 82px}
 .settings-stack.keys-cols .savebar{margin-top:4px;gap:5px;flex-wrap:wrap}
-@media (max-width:1280px){.settings-stack.keys-cols .acct-table th,.settings-stack.keys-cols .acct-table td{padding:4px 3px;font-size:11.5px}
-  .settings-stack.keys-cols .acct-table th:nth-child(6),.settings-stack.keys-cols .acct-table td:nth-child(6){width:88px}
-  .settings-stack.keys-cols .acct-table th:nth-child(2),.settings-stack.keys-cols .acct-table td:nth-child(2){width:46px}}
+@media (max-width:1280px){.settings-stack.keys-cols .acct-table th,.settings-stack.keys-cols .acct-table td{padding:4px 3px;font-size:12px}}
 .ch-marker-bubble .cb-mode.mode-chip{line-height:1.45}
+/* #3421~#3426·#3446: 설정 화면 맨 아래 — 현재 화면 폭·높이·배율 한 줄 */
+.settings-vpinfo{margin:6px 2px 2px;padding:5px 9px;border:1px solid var(--line2);border-radius:5px;background:#10151b;color:#aab6c6;font-size:12px;line-height:1.4;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* #3420·#3426: 1280×800처럼 세로가 낮은 화면에서는 로그 표가 2줄 이상 보이게 최소 높이를 확보(오른쪽 컬럼은 세로 스크롤) */
+@media (max-width:1300px) and (max-height:820px){.log-panel{min-height:168px}}
+/* #3424·#3426: 최소 글자 크기 12px — 주요 표시·배지·로그 글자가 12px 아래로 내려가지 않게 올림 */
+.seg button,.seg button.on,.seg button.on.buy,.seg button.on.sell,.seg button.on.mk{font-size:12px}
+.order-cols>.ticket .field label{font-size:12px}
+.tl-row.fill .tl-slab{font-size:12px}
+.tl-row.fill .tl-detail{font-size:12px}
+.tl-row.fill .tl-name{font-size:13px}
+.tl-row.fill .tl-ret,.tl-row.fill .tl-pnl{font-size:12.5px}
+.tl-row.fill .badge{font-size:12px}
+.settings-stack.keys-cols .acct-note{font-size:12px}
+.settings-stack.keys-cols .acct-table .acct-target-txt{font-size:12px}
+.settings-stack.keys-cols .acct-table .acct-base .btn,.settings-stack.keys-cols .acct-table .c-mgr .btn{font-size:12px}
+.settings-stack.keys-cols .acct-table .acct-base .cand-tag{font-size:12px}
+.ch-marker-pop{font-size:12px}
+.ch-marker-bubble .cb-strat,.ch-marker-bubble th,.ch-marker-bubble td{font-size:12px}
+/* #3424·#3426: 최소 글자 크기 12px — 3840에서도 본문·라벨·배지·로그 글자가 12px 아래로 내려가지 않게 */
+.wm-sub{font-size:12px}
+.build-tag{font-size:12px}
+.mkt{width:15px;height:15px;line-height:13px;font-size:12px}
+.empty,.empty b,.wl-empty,.wl-empty b,.ret-empty,.strat-empty,.ind-empty,.tl-empty,.tl-empty b{font-size:12px}
+.sb,.badge,.mode-chip,.cand-tag{font-size:12px}
+.foot,.statusbar .foot,.statusbar .notice,.statusbar .sbhint{font-size:12px}
+.field label,.hold-chip{font-size:12px}
+.order-cols>.ticket .seg button,.seg.mini button{font-size:12px}
+.order-cols>.ticket .calc,.order-cols>.ticket .calc b{font-size:12px}
+.order-cols>.ob-wrap .ob-side-h,.order-cols>.ob-wrap .ob-now-row .ob-now-chg,.order-cols>.ob-wrap .ob-now-row .ob-chg{font-size:12px}
+.ob-src,.ob-empty,.ob-now-row .ob-now-name,.ob-row .ob-qty,.ob-row .ob-lv,.ch-hint-sr,.ch-scroll-lbl{font-size:12px}
+.strat-side-toggle button,.strat-vadd,.st-add,.sc-en,.strat-card .sc-en,.sc-mok,.strat-hint,.strat-sec-h .btn,.tbl-filter-now,.tbl-filter-now b,.csf-item{font-size:12px}
+.strat-vmng{width:auto;min-width:52px;padding:0 5px;font-size:12px}
+.order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px}
+.topbar1 .wm-sub{font-size:12px!important}
+.topbar1 .build-tag{font-size:12px!important}
+.lrow .l-name span.mkt{width:15px;height:15px;line-height:13px;font-size:12px!important}
+.strat-sec .strat-sec-h .st-add{font-size:12px!important}
+.strat-card .sc-mok,.strat-card .sc-mok b{font-size:12px!important}
+.ob-top .ob-src{font-size:12px!important}
+.toolbar{font-size:12px}
+/* #3463~#3466·#3471·#3474·#3476·#3479: 상단 표 탭 숫자 폭 고정 + 탭 칸 여유 — 가상/모의/실전 전환·개수 변화에도 `내 주문` 탭 X좌표 0px 이동 */
+#midTabs{flex-wrap:wrap;row-gap:2px;min-width:0;max-width:100%;flex:0 1 auto;overflow:visible}
+#midTabs button{flex:0 0 auto;white-space:nowrap;padding-left:8px;padding-right:8px;min-height:24px;display:inline-flex;align-items:center;font-size:12.5px}
+#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right;flex:0 0 auto;font-size:12px}
+.lim-up,.lim-up.big{font-size:12px!important}
+/* #3473·#3474·#3479: 로그 `시각` 열 좌측 여유 — 좌측 모드 색선(border/box-shadow) 바로 옆에 시각 첫 글자가 붙거나 잘리지 않게 */
+.logbox .tl-row,.logbox .tl-row.fill{padding-left:9px}
+.tl-row.fill .tl-t{flex:0 0 auto;min-width:60px;width:auto;font-size:12.5px;padding-left:1px;white-space:nowrap}
+/* #3487·#3488·#3502: 선택된 전략 카드 `선택됨` 배지 */
+.sc-sel-badge{display:inline-flex;align-items:center;flex:0 0 auto;margin-right:4px;padding:0 6px;border-radius:3px;font-size:12px;font-weight:500;line-height:1.5;color:#062e28;background:#5eead4;border:1px solid #99f6e4;white-space:nowrap;letter-spacing:.1px}
+/* #3507~#3509 자체 검수: 메인 글자 잘림·넓이 보정 */
+.tl-row.fill{gap:3px}
+.tl-row.fill .tl-t{min-width:56px}
+.tl-row.fill .tl-name{flex:1 1 auto;min-width:0;font-size:12px}
+.tl-row.fill .tl-ret{flex:0 0 46px;font-size:12px}
+.tl-row.fill .tl-pnl{flex:0 0 66px;font-size:12px}
+.tl-row.fill .tl-side .badge{padding:0 2px}
+.tl-row.fill .tl-strat{gap:2px}
+.tl-row.fill .tl-detail{display:none}
+.lrow .l-name{min-width:0}
+.lrow .l-name b{white-space:normal;line-height:1.25;word-break:keep-all;overflow:visible;text-overflow:clip}
+.ret-row.five,.ret-list-head.five{grid-template-columns:minmax(0,1fr) minmax(0,.45fr) minmax(0,.45fr) minmax(70px,.95fr) minmax(0,.6fr)}
+.struct-h,.rule-matches .sub,.strat-hint{white-space:normal;word-break:keep-all;line-height:1.35;overflow:visible;text-overflow:clip}
+.strat-hint{font-size:12px}
+.strat-pick-info{white-space:normal;word-break:keep-all;line-height:1.3;overflow:visible;text-overflow:clip}
+/* #3507~#3509 자체 검수: 전략·설정 화면 최소 글자 12px */
+.u,.gsub,.subgrp,.rule-tag,.rule-en,.rule-x,.rule-join1,.rule-param,.rule-param span,.rule-expr label,.rv-stat,.ph-hint,#prevInds button,.acct-count,.acct-acc,.paper-flag,.real-flag,.key-status,.tag,.chk,.chkrow label,.grp,.grp .sub,.panel-head .sub,.bulk-head .sub,.col-h .sub,.struct-h .sub,.acct-list-head,.acct-list-head b,.acct-list-head .sub,.collect-row,.collect-row *,#wsChip,#tunnelMsg,.rule-row,.rule-row input,.rule-row select,.rule-row button,.sgrid label,.sgrid label span,.f2 label,.f2 label span,.strat-head .tag,.strat-head .chk,.col-h,.gbox .grp,.gbox .subgrp,.savebar,.empty-row,#tokenResetNote,#authSessionsTable td{font-size:12px!important}
+@media (max-width:1300px){.mid-tables .dock-body[data-rt="period"]{overflow-x:auto;overflow-y:auto} #retTable{min-width:320px}}
+/* #3515~#3525·#3533: 바깥 배경 < 패널 < 카드/활성 카드 3단 명도차 + 또렷한 1px 테두리 — CSS 변수 하나로 통일 */
+:root{--bg-outer:#090c10;--bg-panel:#10151b;--bg-card:#18202a;--bg-card-active:#232f3d;--bd-panel:#283442;--bd-card:#344253;--bd-active:#4a6079}
+body{background:var(--bg-outer)}
+.panel,.left-box,.gbox,.collect-box,.bulk-box,.rule-row,.modal,.tape-box,.acct-list-head,.tunnel-url{background:var(--bg-panel);border-color:var(--bd-panel);border-style:solid;border-width:1px}
+.strat-card,.cstat,.collect-prog,.ox-col,.strat-sum,.strat-body-wrap,.acct-list,.rule-editor,.prev-pane{background:var(--bg-card);border-color:var(--bd-card)}
+.strat-card{border-width:1px;border-style:solid}
+.strat-card.on{background:var(--bg-card-active);border-color:var(--bd-active)}
+.strat-card.on[data-side="buy"]{background:#2b1d22!important;border-color:#6e414a!important}
+.strat-card.on[data-side="sell"]{background:#1a2738!important;border-color:#456180!important}
+.strat-card.off{background:var(--bg-card)!important;border-color:var(--bd-card)!important;opacity:.74}
+.strat-card:hover{background:#212c39!important}
+/* #3519~#3521·#3532·#3534: 하단 왼쪽 세로 탭을 왼쪽 끝에 밀착·슬림화해 오른쪽 전략 카드 공간을 넓힌다 */
+.strat-vtabs{flex:0 0 60px;padding:0 0 6px 0;gap:2px}
+.strat-vtab{min-height:32px;padding:3px 2px;font-size:12px;border-radius:4px 0 0 4px}
+.strat-vadd{width:20px;margin:0 auto}
+.strat-vmng{width:58px!important;min-width:58px!important;padding:0 2px!important}
+.strat-sum{padding:4px 5px 5px 4px;background:var(--bg-card);border-color:var(--bd-card)}
+/* #3526~#3533: 카드 = ⠿ 핸들 + 이름만 · 알약형 토글 스위치(ON 초록 / OFF 어두움) · hover 시에만 수정·복사·× */
+.sc-drag{flex:0 0 auto;color:#72808f;font-size:12px;line-height:1;cursor:grab;padding-right:2px;user-select:none}
+.strat-card .sc-top{gap:4px;min-height:22px}
+.strat-card .sc-top b{font-size:12.5px}
+.strat-card .sc-mok{display:none!important}
+@media (hover:hover),(pointer:fine){.strat-card .sc-top{position:relative}.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%);z-index:2;background:var(--bg-card);padding:1px 0 1px 4px;border-radius:4px}.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex;gap:3px;align-items:center}}
+.strat-card .sc-ctl button{height:20px;min-width:24px;padding:0 5px;font-size:12px;line-height:1;border-radius:4px}
+.strat-card .sc-ctl button.del{min-width:20px;padding:0 4px;font-size:12px}
+.strat-card .sc-top .sc-en{position:relative;width:36px;height:20px;min-height:20px;padding:0!important;border-radius:999px;background:#1b232d!important;border:1px solid #34414f!important;display:inline-flex!important;align-items:center;flex:0 0 auto;margin-left:2px;cursor:pointer}
+.strat-card .sc-top .sc-en .sc-sw-knob{width:12px;height:12px;border-radius:50%;background:#8190a1;margin-left:3px;transition:margin .12s,background .12s}
+.strat-card .sc-top .sc-en.on{background:#2c7a54!important;border-color:#55d6a6!important}
+.strat-card .sc-top .sc-en.on .sc-sw-knob{background:#f2fff9;margin-left:19px}
+.strat-card .sc-top .sc-en:not(.on) .sc-sw-knob{margin-left:3px}
+/* #3540~#3552 최종 확정: 좌측 메뉴박스 왼쪽 밀착·확장, 상단 매수/매도 토글 헤더, 한 목록 매수 조건+매도 조건, 초록 ON 카드 */
+.left-strat{padding-left:0;padding-right:0}
+.strat-vtabs{flex:0 0 64px;padding:0 0 6px 0}
+.strat-vtabs::-webkit-scrollbar{width:6px}
+.strat-vmng{width:52px!important;min-width:52px!important;padding:0 2px!important}
+.strat-vtabs .strat-vmng span{display:inline!important}
+.strat-sum{padding:4px 6px 5px 6px;background:var(--bg-card);border-color:var(--bd-card);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#5a6a7e transparent}
+.strat-sum::-webkit-scrollbar{width:8px}
+.strat-sum::-webkit-scrollbar-thumb{background:#5a6a7e;border-radius:4px}
+#stratBox .left-box-head{padding:0 4px;gap:6px;flex-wrap:nowrap}
+#stratBox .left-box-head h3{flex:0 0 auto;white-space:nowrap;font-size:13px}
+.strat-head-ctl{display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}
+.sh-group{font-size:12px;padding:1px 7px;border:1px solid var(--bd-card);border-radius:4px;background:var(--bg-card);color:#e3eaf2;white-space:nowrap}
+.sh-tg{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#d3dce6;white-space:nowrap}
+.sh-tg.off .sh-lbl{color:#6f7c8c}
+.sh-sw{position:relative;width:32px;height:18px;min-height:18px;padding:0;border-radius:999px;border:1px solid #34414f;background:#1b232d;cursor:pointer;flex:0 0 auto}
+.sh-sw .sh-knob{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#8190a1;transition:left .12s,background .12s}
+.sh-sw.on{background:#2c7a54;border-color:#55d6a6}
+.sh-sw.on .sh-knob{left:15px;background:#f2fff9}
+.strat-sec{display:flex;flex-direction:column;gap:4px}
+.strat-sec + .strat-sec{margin-top:6px;padding-top:6px;border-top:1px solid var(--bd-card)}
+.strat-sec-h .st-t{font-size:12px;color:#dce5ef;font-weight:500}
+.strat-sec.dim{opacity:.5;filter:saturate(.35)}
+.strat-sec.dim .strat-card{background:var(--bg-card)!important;border-color:var(--bd-card)!important}
+.strat-sec.dim .strat-sec-h .sub{color:#c9a45b}
+.strat-card.on,.strat-card.on[data-side="buy"],.strat-card.on[data-side="sell"]{background:#1b4a35!important;border-color:#3f8f68!important}
+.strat-card.on .sc-top b{color:#eafaf1!important}
+.strat-card.off,.strat-card.off[data-side="buy"],.strat-card.off[data-side="sell"]{background:#161d26!important;border-color:#2c3846!important;opacity:.85}
+.strat-vtab.active{z-index:2;background:var(--bg-card)!important;color:#eaf1ea;border-color:#2e3d31;border-right:0;box-shadow:none}
+.strat-card.on:hover{background:#215a40!important}
+/* #3555~#3563 최종 색상: EZTP 초록 대신 OTAKU TRADER 슬레이트·블루·틸 톤으로 통일 — ON/OFF/음영 3상태는 명도차 + ON/OFF 글자로 구분 */
+.sh-sw{width:52px;height:20px;min-height:20px;border-radius:999px;background:#161d26;border-color:#33414f}
+.sh-state{position:absolute;right:6px;top:50%;transform:translateY(-50%);font-size:12px;line-height:1;color:#8fa0b2;pointer-events:none;letter-spacing:.2px}
+.sh-sw .sh-knob{top:2px;left:2px;width:14px;height:14px;background:#788899}
+.sh-sw.on{background:#2a5f7a;border-color:#5aa7c7}
+.sh-sw.on .sh-state{left:6px;right:auto;color:#e6f5ff}
+.sh-sw.on .sh-knob{left:34px;background:#f2fbff}
+.sh-tg.on .sh-lbl{color:#cfe3f2}
+.strat-card .sc-top .sc-en{width:52px;height:22px;min-height:22px;border-radius:999px;background:#161d26!important;border:1px solid #33414f!important;position:relative}
+.sc-sw-txt{position:absolute;right:6px;top:50%;transform:translateY(-50%);font-size:12px;line-height:1;color:#8fa0b2;pointer-events:none;letter-spacing:.2px}
+.strat-card .sc-top .sc-en.on{background:#2a5f7a!important;border-color:#5aa7c7!important}
+.strat-card .sc-top .sc-en.on .sc-sw-txt{left:6px;right:auto;color:#e6f5ff}
+.strat-card .sc-top .sc-en .sc-sw-knob{position:absolute;left:3px;top:3px;margin-left:0!important;width:14px;height:14px;background:#788899;transition:left .12s,background .12s}
+.strat-card .sc-top .sc-en.on .sc-sw-knob{left:33px;margin-left:0!important;background:#f2fbff}
+.strat-card.on,.strat-card.on[data-side="buy"],.strat-card.on[data-side="sell"]{background:#1d3245!important;border-color:#3d6d8f!important}
+.strat-card.on .sc-top b{color:#e7f1f9!important}
+.strat-card.on:hover{background:#25405a!important}
+.strat-card.off,.strat-card.off[data-side="buy"],.strat-card.off[data-side="sell"]{background:#141b23!important;border-color:#283440!important;opacity:.78}
+.strat-sec.dim .strat-sec-h .sub{color:#9db4c8}
 </style>
 </head>
 <body>
@@ -6786,8 +6982,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
       <!-- 와이드 화면(1560px↑)에서만 보이는 하단 전략 요약 -->
       <section class="left-box left-strat" id="stratBox">
         <div class="left-box-head">
-          <h3>매수·매도 전략</h3>
-          <span class="sub" id="stratSub">현재 적용</span>
+          <h3>전략</h3>
+          <span class="sub" id="stratSub"></span>
         </div>
         <div class="strat-body-wrap" id="stratWrap">
           <div class="strat-vtabs" id="stratVtabs" title="전략 그룹 탭 — 스윙/단타/추가 그룹 · 맨 아래 + · "></div>
@@ -6837,8 +7033,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
               <button data-rt="ord" title="내 주문(수동·봇) 진행 상태 — 접수 → 부분체결 → 전량체결 · 주문번호 기준 병합">내 주문 <span class="cnt" id="myOrdSub"></span></button>
             </div>
             <span class="grow"></span>
-            <span class="tbl-filter" id="tblFilterWrap" title="보유종목·종목별 실현손익·체결내역 표에 보여 줄 계좌 모드 — 전체로 두면 세 모드가 한 표에 모드 배지로 구분되어 나톰니다">
-              <span class="tbl-filter-now" id="tblFilterNow">지금 필터: 전체</span>
+            <span class="tbl-filter" id="tblFilterWrap" title="표 범위 — 선택한 계좌 구분의 내역만 아래 표에 표시 (전체·가상·모의·실전)">
+              <span class="tbl-filter-now" id="tblFilterNow" title="선택한 계좌 구분의 내역만 아래 표에 표시">표시: 전체 계좌</span>
               <span class="seg mini tbl-mode-seg" id="tblModeFilter" role="group" aria-label="표 모드 필터">
                 <button type="button" data-tm="all" class="on" title="가상·모의·실전 세 모드를 한 표에">전체</button>
                 <button type="button" data-tm="dry" title="가상 연습만">가상</button>
@@ -6877,7 +7073,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
         <div class="ch-row ch-row1">
           <span class="sym" id="chSym">차트</span>
           <span class="px" id="chPx"></span>
-          <span class="meta" id="chMeta">보유종목·관심종목을 클릭하면 그 종목 차트가 열립니다</span>
+          <span class="meta" id="chMeta">종목을 클릭하면 차트가 열립니다</span>
           <span id="chInv" class="meta inv"></span>
         </div>
         <div class="ch-row ch-row2">
@@ -6964,7 +7160,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
           <button class="btn ghost xs" id="chReset" title="전체 봉 보기 · 초기화">전체</button>
         </span>
         <span class="ch-drag-help" id="chDragHelp" title="영웅문 방식 — 차트 위에서 왼쪽 버튼으로 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소 · 휠 = 좌우 날짜 이동">드래그 → 확대 · ← 축소</span>
-        <span style="color:var(--dim);white-space:nowrap">표시 구간</span>
+        <span class="ch-scroll-lbl" style="color:var(--dim);white-space:nowrap">표시 구간</span>
         <input type="range" id="chScroll" min="0" max="0" value="0">
         <span id="chRange" style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
         <button type="button" class="ch-help-tip" id="chHintTip" title="차트 조작 도움말" aria-label="차트 조작 도움말" aria-expanded="false">?</button>
@@ -7030,9 +7226,9 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
             <div class="ob-top">
               <div class="field ob-code">
                 <label>종목코드</label>
-                <input type="text" id="ordCode" placeholder="예: 005930" maxlength="6">
+                <input type="text" id="ordCode" placeholder="6자리 코드" maxlength="6">
               </div>
-              <span class="ob-src" id="obSrc">종목을 클릭하거나 코드를 입력하세요</span>
+              <span class="ob-src" id="obSrc">종목 클릭 또는 코드 입력</span>
               <button class="btn ghost xs" id="obRefresh" title="호가 새로고침">↻ 호가</button>
             </div>
             <div class="ob-flex order-cols">
@@ -7052,7 +7248,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
                   </div>
                 </div>
                 <div class="field half">
-                  <label>금액 (원) <span style="font-weight:400">· 수량 비우면 계산</span></label>
+                  <label>금액 (원) <span class="lbl-sub">· 수량 비우면 계산</span></label>
                   <input type="number" id="ordAmount" min="0" step="1000" placeholder="예: 2000000">
                 </div>
                 <div class="field half">
@@ -7248,8 +7444,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
     <div class="body">
       <div class="settings-stack keys-cols">
         <div class="gbox gbox-paper">
-          <div class="grp"><span class="paper-flag">모의</span>모의투자 계좌 <span class="sub">한국투자 모의투자 — 여러 계좌를 저장하고 [사용]으로 골라 실행</span></div>
-          <div class="acct-list" id="acctListPaper"></div>
+          <div class="grp"><span class="paper-flag">모의</span>모의투자 계좌 <span class="sub">한국투자 모의투자 — 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
           <div class="key-row"><label for="keyPaperLabel">계좌 이름</label><input type="text" class="short" id="keyPaperLabel" placeholder="예: 모의 1차" maxlength="30" autocomplete="off"></div>
           <div class="key-row"><label for="keyPaperAppKey">App Key</label><input type="password" id="keyPaperAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAppKey">미등록</div>
@@ -7258,10 +7453,10 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
           <div class="key-row"><label for="keyPaperAccount">계좌번호</label><input type="text" class="short" id="keyPaperAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAccount">미등록</div>
           <div class="savebar"><button class="btn primary xs" id="btnSavePaperAcct">모의 계좌 저장</button><button class="btn ghost xs" id="btnNewPaperAcct">새 계좌로 추가</button><span class="msg" id="paperAcctMsg"></span></div>
+          <div class="acct-list" id="acctListPaper"></div>
         </div>
         <div class="gbox gbox-real">
-          <div class="grp"><span class="real-flag">실전</span>실전투자 계좌 <span class="sub">실전 매매 + 시세 조회 전용 실전키 — 여러 계좌를 저장하고 [사용]으로 골라 실행</span></div>
-          <div class="acct-list" id="acctListReal"></div>
+          <div class="grp"><span class="real-flag">실전</span>실전투자 계좌 <span class="sub">실전 매매 + 시세 조회 전용 실전키 — 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
           <div class="key-row"><label for="keyRealLabel">계좌 이름</label><input type="text" class="short" id="keyRealLabel" placeholder="예: 실전 1차" maxlength="30" autocomplete="off"></div>
           <div class="key-row"><label for="keyRealAppKey">App Key</label><input type="password" id="keyRealAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAppKey">미등록</div>
@@ -7270,11 +7465,12 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
           <div class="key-row"><label for="keyRealAccount">계좌번호</label><input type="text" class="short" id="keyRealAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAccount">미등록</div>
           <div class="savebar"><button class="btn primary xs" id="btnSaveRealAcct">실전 계좌 저장</button><button class="btn ghost xs" id="btnNewRealAcct">새 계좌로 추가</button><span class="msg" id="realAcctMsg"></span></div>
+          <div class="acct-list" id="acctListReal"></div>
         </div>
         <p class="keys-note">
           <span>· 입력한 키는 이 PC의 키 보관함에만 저장되고(외부로 나가지 않음) 환경변수보다 우선 적용됩니다. 저장된 원문은 다시 화면에 보여 주지 않고 <b>등록됨(끝 4자리)</b>만 표시합니다.</span>
           <span>· 계좌를 저장하면 캐시된 접근토큰을 즉시 폐기해 재시작 없이 새 키로 바로 토큰을 발급받습니다.</span>
-          <span>· 같은 이름·다른 이름으로 여러 계좌를 등록해 [사용]으로 바꿔 가며 가상 연습·모의·실전을 동시에 실행할 수 있습니다.</span>
+          <span>· 같은 이름·다른 이름으로 여러 계좌를 등록해 체크(주문 대상)·[기본 지정](기본 조회·주문 계좌)으로 바꿔 가며 가상 연습·모의·실전을 동시에 실행할 수 있습니다.</span>
         </p>
       </div>
     </div>
@@ -7451,6 +7647,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
       <span class="msg" id="setMsg"></span>
     </div>
   </section>
+  <!-- #3424·#3426: 설정 화면 맨 아래 — 현재 화면 폭·높이·배율 한 줄 (창 크기·배율 변경 시 실시간 갱신) -->
+  <div class="settings-vpinfo" id="settingsViewportInfo" title="현재 브라우저 창 폭·높이·화면 배율 — 모니터를 옮기거나 창 크기를 바꾸면 바로 갱신됩니다">현재 화면 폭 — · 높이 — · 배율 —</div>
 </div>
 
 <div class="page" id="page-perf" hidden>
@@ -7897,24 +8095,63 @@ let stratGroup = localStorage.getItem("kisDashStratGroup") || "swing";
 let stratSide = localStorage.getItem("kisDashStratSide") === "sell" ? "sell" : "buy";
 function ensureStratSideToggle(){
   const head = document.querySelector("#stratBox .left-box-head"); if (!head) return;
-  if (head.querySelector("#stratSideToggle")) return;
-  const tg = document.createElement("span");
-  tg.className = "strat-side-toggle"; tg.id = "stratSideToggle"; tg.setAttribute("role", "group"); tg.setAttribute("aria-label", "매수/매도 전략 토글");
-  tg.innerHTML = `<button type="button" data-ss="buy" title="매수 전략 규칙 카드 보기">매수</button><button type="button" data-ss="sell" title="매도 전략 규칙 카드 보기">매도</button>`;
-  const sub = head.querySelector("#stratSub");
-  head.insertBefore(tg, sub || null);
-  tg.querySelectorAll("button").forEach(b => { b.onclick = () => { stratSide = b.dataset.ss === "sell" ? "sell" : "buy"; try { localStorage.setItem("kisDashStratSide", stratSide); } catch(e){} renderStrategySummary(state || {}); }; });
+  head.querySelectorAll("#stratSideToggle").forEach(el => el.remove());
+  const hsub = head.querySelector("#stratSub"); if (hsub) hsub.textContent = "";
+  if (!head.querySelector("#stratHeadCtl")){
+    const tg = document.createElement("span"); tg.className = "strat-head-ctl"; tg.id = "stratHeadCtl"; tg.setAttribute("role", "group"); tg.setAttribute("aria-label", "현재 그룹과 매수·매도 조건 토글");
+    head.appendChild(tg);
+  }
+}
+/* #3543·#3552·#3555~#3563: 그룹별 매수/매도 상단 토글 상태(비파괴) — 개별 카드 enabled 를 건드리지 않고 localStorage 에 보존 */
+let STRAT_SIDE_OFF = (() => { try { const o = JSON.parse(localStorage.getItem("kisDashStratSideOff") || "{}") || {}; return (o && typeof o === "object") ? o : {}; } catch(e){ return {}; } })();
+function isSideOff(gid, side){ return !!STRAT_SIDE_OFF[(gid || "") + ":" + side]; }
+function setSideOff(gid, side, off){
+  const k = (gid || "") + ":" + side;
+  if (off) STRAT_SIDE_OFF[k] = true; else delete STRAT_SIDE_OFF[k];
+  try { localStorage.setItem("kisDashStratSideOff", JSON.stringify(STRAT_SIDE_OFF)); } catch(e){}
+}
+function hasActiveRealAccount(){
+  try {
+    const accs = (KEYS_RAW && KEYS_RAW.accounts && KEYS_RAW.accounts.real) || [];
+    if (Array.isArray(accs) && accs.length) return accs.some(a => a.enabled !== false);
+  } catch(e){}
+  return !!(state && state.available && state.available.real);
 }
 function paintStratSideToggle(){
-  const tg = document.querySelector("#stratSideToggle"); if (!tg) return;
-  tg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.ss === (stratSide === "sell" ? "sell" : "buy")));
+  const el = document.querySelector("#stratHeadCtl"); if (!el) return;
+  const gid = stratGroup, glabel = groupLabel(gid);
+  const sw = (side, on, label) => `<span class="sh-tg${on ? " on" : " off"}" data-ss="${side}"><span class="sh-lbl">${label}</span>` +
+    `<button type="button" class="sh-sw${on ? " on" : ""}" data-ss="${side}" role="switch" aria-checked="${on ? "true" : "false"}" title="${esc(glabel)} ${label} 조건 ${on ? "켜짐 — 클릭하면 이 그룹의 " + label + " 조건을 멈춥니다(개별 카드 설정은 유지)" : "꺼짐 — 클릭하면 이 그룹의 " + label + " 조건을 다시 켭니다"}"><span class="sh-state">${on ? "ON" : "OFF"}</span><span class="sh-knob"></span></button></span>`;
+  el.innerHTML = `<span class="sh-group" title="현재 전략 그룹">${esc(glabel)}</span>` + sw("buy", !isSideOff(gid, "buy"), "매수") + sw("sell", !isSideOff(gid, "sell"), "매도");
+  el.querySelectorAll("button.sh-sw").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); toggleStrategySide(gid, b.dataset.ss); }; });
   const wrap = document.querySelector("#stratWrap"); if (wrap) wrap.dataset.side = stratSide;
+}
+async function toggleStrategySide(gid, side){
+  const lbl = side === "buy" ? "매수" : "매도";
+  // #3552: 끌 때는 확인 없이 즉시 음영 정지 — 개별 카드 ON/OFF 값은 건드리지 않는다
+  if (!isSideOff(gid, side)){
+    setSideOff(gid, side, true);
+    toast(`${groupLabel(gid)} ${lbl} 조건을 멈췄습니다 — 개별 카드 설정은 그대로 보존됩니다.`);
+    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
+    return;
+  }
+  // #3563: 다시 켤 때만 실전 계좌 활성 여부를 묻는다
+  const doOn = () => {
+    setSideOff(gid, side, false);
+    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
+  };
+  if (hasActiveRealAccount()){
+    ask("실전 계좌 주문 확인", `<b>실전 계좌에서 주문이 나갑니다.</b><br><span style="color:#8b929b;font-size:12px">${esc(groupLabel(gid))} ${lbl} 조건을 다시 켜면 실전 계좌로 주문이 나갈 수 있습니다. 계속할까요?</span>`,
+      "켜기", async () => { doOn(); return true; }, "", "danger");
+    return;
+  }
+  doOn();
 }
 function groupState(gid){
   const list = (state && state.strategies) || [];
   const mine = list.filter(st => stratGroupOf(st) === gid);
-  const buyOn = mine.some(st => stratSideOf(st) === "buy" && st.enabled !== false);
-  const sellOn = mine.some(st => stratSideOf(st) === "sell" && st.enabled !== false);
+  const buyOn = !isSideOff(gid, "buy") && mine.some(st => stratSideOf(st) === "buy" && st.enabled !== false);
+  const sellOn = !isSideOff(gid, "sell") && mine.some(st => stratSideOf(st) === "sell" && st.enabled !== false);
   if (buyOn && sellOn) return {cls: "full", buyOn, sellOn};
   if (buyOn) return {cls: "half buy-on", buyOn, sellOn};
   if (sellOn) return {cls: "half sell-on", buyOn, sellOn};
@@ -7935,16 +8172,16 @@ function stratMiniCard(st, side, gid){
        `트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}% / −${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}%`,
        `손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""}`];
   const tip = `${on ? "실행 중 (ON)" : "꺼짐 (OFF)"} — 클릭하면 ON/OFF · 드래그하면 순서 이동`;
-  const mok = `${st.budget_per_symbol != null ? won(st.budget_per_symbol) : "—"}${side === "buy" ? " × " + (st.max_positions || 0) + "종목" : ""}`;
+  /* #3526~#3533: 카드에는 ⠿ 핸들 + 이름만 · 오른쪽 알약형 토글 스위치(ON 초록/OFF 어두움) · 수정·복사·삭제(×)는 hover 시 토글 왼쪽에만 */
   return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + sum.join(" · "))}">` +
-    `<div class="sc-top"><b title="${esc(st.name || st.id)}">${esc(st.name || st.id)}</b>` +
+    `<div class="sc-top"><span class="sc-drag" aria-hidden="true" title="끌어서 순서 이동">⠿</span><b title="${esc((st.name || st.id) + " · " + sum.join(" · "))}">${esc(st.name || st.id)}</b>` +
       `<span class="sc-ctl">` +
         `<button data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
-        `<button data-act="dup" title="복제 (다른 그룹으로도 복제)">복제</button>` +
+        `<button data-act="dup" title="복제 (다른 그룹으로도 복제)">복사</button>` +
+        `<button class="del" data-act="del" title="이 전략 삭제">×</button>` +
       `</span>` +
-      `<button class="sc-en${on ? " on" : ""}" data-act="toggle" title="${on ? "실행 중(ON) — 클릭하면 끕니다" : "꺼짐(OFF) — 클릭하면 켭니다"}" aria-pressed="${on ? "true" : "false"}">${on ? "ON" : "OFF"}</button>` +
-    `</div>` +
-    `<div class="sc-mok" title="몫 — 1회 진입금액${side === "buy" ? " × 동시 보유 종목 수" : ""}">몫 <b>${mok}</b></div>` + `</div>`;
+      `<button class="sc-en${on ? " on" : ""}" data-act="toggle" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(st.name || st.id)} 실행 ${on ? "켜짐" : "꺼짐"}" title="${on ? "실행 중(ON) — 클릭하면 끕니다" : "꺼짐(OFF) — 클릭하면 켜집니다"}"><span class="sc-sw-txt">${on ? "ON" : "OFF"}</span><span class="sc-sw-knob"></span></button>` +
+    `</div></div>`;
 }
 function renderStrategyTabs(){
   const host = $("stratVtabs"); if (!host) return;
@@ -8033,20 +8270,21 @@ function renderStrategySummary(s){
   try { if ($("stratPick")) renderStrategyPicker(); } catch(e){}   // #2542: 전략 탭 헤더 드롭다운 동기화
   ensureStratSideToggle(); paintStratSideToggle();
   const groups = stratGroups(), gid = stratGroup, glabel = groupLabel(gid);
-  const sideNow = stratSide === "sell" ? "sell" : "buy";
   const block = (side) => {
-    const title = side === "buy" ? "매수 전략" : "매도 전략";
+    const title = side === "buy" ? "매수 조건" : "매도 조건";
     const mine = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === side);
     const onCnt = mine.filter(st => st.enabled !== false).length;
-    return `<div class="strat-sec ${side}">` +
-      `<div class="strat-sec-h"><span class="st-t">${title} <span class="sub" title="켜진 규칙 / 전체 규칙">${onCnt}/${mine.length}</span></span>` +
+    const sideOn = !isSideOff(gid, side);
+    const subTxt = sideOn ? `${onCnt}/${mine.length}` : `${side === "buy" ? "매수" : "매도"} 꺼짐 · ${mine.length}개 멈춤`;
+    return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}" data-side-sec="${side}">` +
+      `<div class="strat-sec-h"><span class="st-t">${title} <span class="sub" title="켜진 규칙 / 전체 규칙">${subTxt}</span></span>` +
         `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 규칙 카드 추가">+ 추가</button></div>` +
       (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("")
                    : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — [+ 추가]로 만드세요.</div>`) +
       `</div>`;
   };
-  host.innerHTML = block(sideNow) +
-    `<div class="strat-hint">카드를 누르면 ON/OFF · 드래그하면 순서 이동 · 마우스를 올리면 수정·복제 · 몫 = 1회 진입금액</div>`;
+  host.innerHTML = block("buy") + block("sell") +
+    `<div class="strat-hint">카드 클릭 ON/OFF · 드래그 순서 이동 · 마우스 올리면 수정·복사·삭제 · 몫=1회 진입금액</div>`;
   host.querySelectorAll("[data-add-side]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); addStrategy(b.dataset.addSide, stratGroup); }; });
   host.querySelectorAll("[data-act]").forEach(el => {
     const card = el.closest(".strat-card"); if (!card) return;
@@ -8085,7 +8323,7 @@ function renderStrategySummary(s){
     card.addEventListener("dragend", () => { card.classList.remove("dragging"); GDRAG.kind = ""; GDRAG.id = null; });
   });
   const sub = $("stratSub");
-  if (sub) sub.textContent = `${list.length}개 · ${glabel} · ` + ((s && s.bot && s.bot.running) ? "실행 중" : "현재 적용");
+  if (sub){ sub.textContent = ""; }
   refreshTabsetPlacement();
 }
 function strategiesPayload(){
@@ -8539,7 +8777,7 @@ function normMode(m){ const t = String(m || "").toLowerCase(); if (t === "real" 
 function modeChipLabel(m){ return (MODES[normMode(m)] || {}).label || normMode(m); }
 /* §14 모드 필터 — 보유종목·종목별 실현손익·체결내역 세 표가 함께 쓰는 필터 (초기 전체 · localStorage 유지) */
 const TBLF = {mode: (() => { try { const v = localStorage.getItem("kisDashTableMode"); return ["all","dry","live","real"].includes(v) ? v : "all"; } catch(e){ return "all"; } })()};
-const TBLF_LABEL = {all:"전체", dry:"가상", live:"모의", real:"실전"};
+const TBLF_LABEL = {all:"전체 계좌", dry:"가상 내역만", live:"모의 내역만", real:"실전 내역만"};
 function tblRowsFor(s, kind){
   const tbm = (s && s.tables_by_mode) || null;
   const active = normMode((s && s.mode) || (typeof mode !== "undefined" ? mode : "dry"));
@@ -8558,8 +8796,9 @@ function tblRowsFor(s, kind){
 }
 function paintTblFilter(){
   document.querySelectorAll("#tblModeFilter button").forEach(b => b.classList.toggle("on", b.dataset.tm === TBLF.mode));
+  /* #3468·#3476·#3479: `표시: 모의 내역만` 처럼 바로 읽히는 문구 — 전체는 `표시: 전체 계좌` */
   const now = $("tblFilterNow");
-  if (now) now.innerHTML = `지금 필터: <b>${TBLF_LABEL[TBLF.mode] || "전체"}</b>`;
+  if (now) now.textContent = "표시: " + (TBLF_LABEL[TBLF.mode] || "전체 계좌");
 }
 function setTblFilter(m){
   TBLF.mode = ["all","dry","live","real"].includes(m) ? m : "all";
@@ -8569,11 +8808,13 @@ function setTblFilter(m){
 }
 document.querySelectorAll("#tblModeFilter button").forEach(b => { b.onclick = () => setTblFilter(b.dataset.tm); });
 paintTblFilter();
+/* #3465·#3474·#3476·#3479: 상단 표 탭 개수 표기 — 99 이상은 99+ 상한(폭 고정 유지) */
+function midCntText(v){ const n = Number(v) || 0; return n > 99 ? "99+" : String(n); }
 
 function renderPositions(s){
   // #2458·#2459: 보유종목도 다른 탭과 같은 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측) — 지연가(현재 ○○원) 제거, 진입 정보만 간결하게
   const rows = tblRowsFor(s, "positions");
-  const ps = $("posSub"); if (ps) ps.textContent = rows.length ? rows.length : "0";
+  const ps = $("posSub"); if (ps) ps.textContent = midCntText(rows.length);
   if ($("posRight")) $("posRight").textContent = "";
   const wrap = $("posWrap"); if (!wrap) return;
   const head = `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="c-ctr">매수일</th><th>손절 / 익절 기준</th></tr></thead>`;
@@ -8592,7 +8833,7 @@ function renderPositions(s){
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipLabel(p.mode || md))}</span></td>
-      <td class="l pos-name"><b>${esc(p.name||"—")}</b> <span class="code">${esc(p.code)}</span></td>
+      <td class="l pos-name"><b>${esc(p.name||"—")}</b></td>
       <td class="c-ctr">${stratBadge(p.strategy || rowStrategy(p.code, ""))}</td>
       <td class="num">${n(p.qty)}주</td>
       <td class="num">${won(p.avg_price)}</td>
@@ -8684,9 +8925,9 @@ function limitUpBadge(chg, big){
 /* 코스피=P / 코스닥=Q 1글자 배지 */
 function marketBadge(market){
   const m = String(market || "").toUpperCase();
-  if (m === "KOSPI" || m === "유가" || m === "코스피") return `<span class="mk mk-p" title="코스피 (유가증권시장)">P</span>`;
-  if (m === "KOSDAQ" || m === "코스닥") return `<span class="mk mk-q" title="코스닥 (KOSDAQ)">Q</span>`;
-  return `<span class="mk mk-p" title="${esc(market || "시장 구분 없음")}">?</span>`;
+  if (m === "KOSPI" || m === "유가" || m === "코스피") return `<span class="mkt mkt-p" title="코스피 (유가증권시장)">P</span>`;
+  if (m === "KOSDAQ" || m === "코스닥") return `<span class="mkt mkt-q" title="코스닥 (KOSDAQ)">Q</span>`;
+  return `<span class="mkt mkt-p" title="${esc(market || "시장 구분 없음")}">?</span>`;
 }
 function strategyMap(){
   const m = {};
@@ -8710,6 +8951,18 @@ function rowStrategy(code, txt){
 function logCode(body){
   const m = /(?:^|[^0-9A-Za-z])([0-9]{6})(?![0-9A-Za-z])/.exec(String(body || ""));
   return m ? m[1] : "";
+}
+/* #3394~#3397·#3414: 화면 표시용 종목 코드 가리기 — 저장·계산·data-code 등 내부 값은 그대로 두고 보이는 글자에서만 6자리 종목 코드 토큰을 뺍니다 */
+function maskCodes(text){
+  let s = String(text == null ? "" : text);
+  s = s.replace(/\(\s*[0-9]{6}\s*\)/g, "");
+  s = s.replace(/(^|[^0-9A-Za-z])([0-9]{6})(?=$|[^0-9A-Za-z])/g, (m, pre) => pre);
+  return s.replace(/[ \t]{2,}/g, " ").replace(/\s+([·,])/g, "$1").replace(/^[\s,·]+|[\s,·]+$/g, "");
+}
+function fillRetPct(f){
+  if (!f || f.side !== "sell") return null;
+  const pnl = Number(f.pnl) || 0, amt = Number(f.amount) || 0, inv = amt - pnl;
+  return inv > 0 ? (pnl / inv * 100) : 0;
 }
 function logStrategy(body){
   const txt = String(body || "");
@@ -8770,7 +9023,8 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
         const code = del.dataset.del;
         const delStrat = del.dataset.strat || "";
         const delLbl = delStrat === "scalp" ? "단타" : (delStrat === "swing" ? "스윙" : "");
-        ask("관심종목 삭제", `<b>${esc(code)}</b>${delLbl ? ` <span style="color:#8b929b">(${delLbl})</span>` : ""}를 관심종목에서 뺍니다.<br><span style='color:#8b929b;font-size:11.5px'>보유 중인 종목을 빼도 봇은 계속 관리합니다(매도 규칙 유지).</span>`,
+        const delName = (rows.find(x => x.code === code) || {}).name || "이 종목";
+        ask("관심종목 삭제", `<b>${esc(delName)}</b>${delLbl ? ` <span style="color:#8b929b">(${delLbl})</span>` : ""}를 관심종목에서 뺍니다.<br><span style='color:#8b929b;font-size:11.5px'>보유 중인 종목을 빼도 봇은 계속 관리합니다(매도 규칙 유지).</span>`,
           "삭제", async () => {
             try{
               const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});
@@ -8861,7 +9115,7 @@ function renderLeft(){
 function renderFills(s){
   // #2458·#2459: 체결내역도 통일 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측) · §14 모드 칸(색 배지) + 모드 필터
   const rows = tblRowsFor(s, "fills");
-  const fs = $("fillSub"); if (fs) fs.textContent = rows.length || "";
+  const fs = $("fillSub"); if (fs) fs.textContent = midCntText(rows.length);
   const wrap = $("fillWrap"); if (!wrap) return;
   const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">시각</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
   // 체결내역 열 폭 — 모드·시각·종목·전략·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
@@ -8878,7 +9132,7 @@ function renderFills(s){
       <td class="c-ctr"><span class="mode-chip mode-${esc(fmd(f))}">${esc(modeChipLabel(fmd(f)))}</span></td>
       <td class="c-ctr" title="${esc(fullTs)}">${esc(ts)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
-      <td class="l"><b>${esc(f.name||"—")}</b> <span class="code">${esc(f.code)}</span></td>
+      <td class="l"><b>${esc(f.name||"—")}</b></td>
       <td class="c-ctr">${stratBadge(f.strategy || rowStrategy(f.code, f.reason))}</td>
       <td class="num">${n(f.qty)}주</td>
       <td class="num">${won(f.price)}</td>
@@ -8896,7 +9150,7 @@ function renderFills(s){
 function renderSymbolPnl(s){
   // §14 종목별 실현손익 — 모드 칸(색 배지) + 모드 필터 · 같은 종목·전략을 모드별로 나란히 비교
   const rows = tblRowsFor(s, "realized_by_symbol");
-  const sub = $("pnlSub"); if (sub) sub.textContent = rows.length || 0;
+  const sub = $("pnlSub"); if (sub) sub.textContent = midCntText(rows.length);
   const wrap = $("pnlWrap"); if (!wrap) return;
   const head = `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">매매</th><th class="c-ctr">승 / 패</th><th class="num">수익률</th><th class="num">실현손익</th></tr></thead>`;
   if (!rows.length){
@@ -8907,7 +9161,7 @@ function renderSymbolPnl(s){
   wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody>` + rows.map(r => `
     <tr class="pnl-tr clickable" data-code="${esc(r.code)}" data-mode="${esc(pmd(r))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(pmd(r))}">${esc(modeChipLabel(pmd(r)))}</span></td>
-      <td class="l"><b>${esc(r.name || "—")}</b> <span class="code">${esc(r.code)}</span></td>
+      <td class="l"><b>${esc(r.name || "—")}</b></td>
       <td class="c-ctr">${stratBadge(r.strategy || rowStrategy(r.code, ""))}</td>
       <td class="num">${r.trades}건</td>
       <td class="c-ctr"><b class="up">${r.wins}</b> / <b class="down">${r.losses}</b></td>
@@ -9055,22 +9309,38 @@ function modeBadge(m){
 function tlRow(it){
   if (it.fill){
     const f = it.fill;
-    const pnl = f.side === "sell" ? ` · <span class="${cls(f.pnl)}">${signedWon(f.pnl)}</span>` : "";
-    const knob = modeBadge(it.mode) +
-      `<span class="badge ${f.side === "buy" ? "info" : "ok"}">${esc(f.side_label || (f.side === "buy" ? "매수" : "매도"))}</span> ` +
-      `${stratBadge(f.strategy || rowStrategy(f.code, f.reason))} ` +
-      ` <b>${esc(f.name || f.code || "")}</b> <span class="code">${esc(f.code || "")}</span>` +
-      ` ${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원${pnl}` +
-      (f.reason ? ` <span class="dim">· ${esc(f.reason)}</span>` : "");
-    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}${it.mode ? " mode-" + it.mode : ""}" data-code="${esc(f.code || "")}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc((f.side_label || "") + " " + (f.name || f.code || "") + " " + (f.reason || ""))}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${knob}</span></div>`;
+    const isSell = f.side === "sell";
+    const ret = fillRetPct(f);
+    const retTxt = isSell ? pct(ret) : "—";
+    const pnlTxt = isSell ? signedWon(f.pnl) : "—";
+    const retCls = isSell ? cls(ret) : "zero";
+    const pnlCls = isSell ? cls(f.pnl) : "zero";
+    const strat = f.strategy || rowStrategy(f.code, f.reason);
+    const sLab = isSell ? "매도전략" : "매수전략";
+    const sName = strat === "scalp" ? "단타" : (strat === "manual" ? "수동" : "스윙");
+    const sideLbl = f.side_label || (isSell ? "매도" : "매수");
+    const name = f.name || "—";
+    const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원` + (f.reason ? ` · ${f.reason}` : "");
+    const tip = `${tlTimeLabel(it)} · ${sideLbl} · ${name} · ${retTxt} · ${pnlTxt} · ${sLab} ${sName} · ${detail} · 클릭하면 이 종목 차트로 바뀝니다`;
+    /* #3398·#3403~#3405·#3409: 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략(매수 줄=매수전략, 매도 줄=매도전략) */
+    return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}" data-code="${esc(f.code || "")}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
+      `<span class="tl-t">${esc(tlTimeLabel(it))}</span>` +
+      `<span class="tl-side">${modeBadge(it.mode)}<span class="badge ${isSell ? "ok" : "info"}">${esc(sideLbl)}</span></span>` +
+      `<b class="tl-name">${esc(name)}</b>` +
+      `<span class="tl-ret num ${retCls}">${esc(retTxt)}</span>` +
+      `<span class="tl-pnl num ${pnlCls}">${esc(pnlTxt)}</span>` +
+      `<span class="tl-strat">${stratBadge(strat)}<em class="tl-slab">${sLab}</em></span>` +
+      `<span class="tl-detail">${esc(detail)}</span></div>`;
   }
   const lst = logStrategy(it.body);
   const sb = modeBadge(it.mode) + (lst ? stratBadge(lst) + " " : "");
   const codeM = logCode(it.body);
-  const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + (it.body || "")
-                  + (it.detail ? " · 상세: " + it.detail : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
-  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(it.body || "")}" title="${esc(fullTitle.trim())}">` +
-         `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
+  const bodyShow = maskCodes(it.body || "");
+  const detailShow = it.detail ? maskCodes(it.detail) : "";
+  const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + bodyShow
+                  + (detailShow ? " · 상세: " + detailShow : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
+  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(bodyShow)}" title="${esc(fullTitle.trim())}">` +
+         `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(bodyShow)}</span></div>`;
 }
 function paintNewLogsBtn(){
   const b = $("btnNewLogs"); if (!b) return;
@@ -9146,7 +9416,11 @@ function renderLogs(s){
   const setCnt = (id, v) => { const el = $(id); if (el) el.textContent = v ? v : "0"; };
   setCnt("lgAllCnt", all.length); setCnt("lgTradeCnt", fills.length); setCnt("lgCondCnt", condLines.length); setCnt("lgSysCnt", sysLines.length);
   $("logCount").textContent = tabTotal + "줄";
-  $("logSub").textContent = s.logs && s.logs.file ? s.logs.file : "로그 없음";
+  /* #3481~#3483·#3489·#3510: 개발용 파일명(bot_YYYYMMDD.log)은 일반 화면에 보이지 않게 아예 빼고 title 툴팁에만 남긴다 — 실제 로그 저장은 그대로 */
+  const lsub = $("logSub");
+  if (lsub){ const f = s.logs && s.logs.file ? s.logs.file : "";
+    if (f){ lsub.textContent = ""; lsub.title = "로그 파일: " + f; }
+    else { lsub.textContent = "로그 없음"; lsub.title = ""; } }
 }
 function showLogTab(t){
   const box = $("logBox");
@@ -9361,7 +9635,7 @@ function updateOrderForm(){
     holdEl.hidden = ORD.side !== "sell";
     holdEl.classList.toggle("sell", !!sellPos);
     holdEl.textContent = sellPos ? `보유 ${n(held)}주` : (ORD.side === "sell" ? "보유 0주" : "");
-    holdEl.title = sellPos ? `${ref.pos.name || ORD.code} 보유 ${n(held)}주 — 누르면 수량에 전량 입력`
+    holdEl.title = sellPos ? `${ref.pos.name || "보유 종목"} 보유 ${n(held)}주 — 누르면 수량에 전량 입력`
                            : "이 종목은 보유 수량이 없습니다";
     holdEl.onclick = () => { if (sellPos){ $("ordQty").value = ref.pos.qty; updateOrderForm(); } };
   }
@@ -9488,12 +9762,12 @@ $("ordSubmit").onclick = () => {
   if (!qty) { toast("수량을 넣어 주세요 (금액으로 계산할 수 있습니다).", true); return; }
   if (type==="limit" && !price) { toast("지정가를 넣어 주세요.", true); return; }
   const amt = px ? px*qty : 0;
-  const nm = (CH.data && CH.data.code===code && CH.data.name) || code;
+  const nm = (CH.data && CH.data.code===code && CH.data.name) || "종목";
   // #2816~#2823: 매수/매도 버튼 클릭 기록 (실제 주문 전송은 서버 /api/manual_order 에서 따로 기록)
   logUiAction("order_click", `${side==="buy"?"매수":"매도"} 주문 버튼 클릭`, {symbol: code, screen: "메인 · 호가 주문",
     detail: `${type==="limit"?"지정가":"시장가"} ${qty}주 · ${mode==="real"?"실전":mode==="live"?"모의":"가상"}`});
   const summary = `<div class="sum">
-      <div class="r"><span>종목</span><span>${esc(nm)} (${esc(code)})</span></div>
+      <div class="r"><span>종목</span><span>${esc(nm)}</span></div>
       <div class="r"><span>구분</span><span>${side==="buy"?"매수":"매도"} · ${type==="limit"?"지정가 "+won(price):"시장가"}</span></div>
       <div class="r"><span>수량</span><span>${n(qty)}주</span></div>
       <div class="r"><span>기준가</span><span>${px?won(px):"—"}</span></div>
@@ -10043,9 +10317,9 @@ async function loadChart(code, force){
     { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
     const chgHdr = r.bars.length > 1 && r.bars[r.bars.length-2].c
         ? (r.bars[r.bars.length-1].c / r.bars[r.bars.length-2].c - 1) * 100 : 0;
-    $("chSym").innerHTML = esc(r.name||code) + limitUpBadge(chgHdr, true) + " ";
+    $("chSym").innerHTML = esc(r.name || "종목") + limitUpBadge(chgHdr, true) + " ";
     const tfName = tfNameOf(CH.tf);
-    $("chMeta").textContent = `${code} · ${r.market||"—"} · ${tfName} ${r.bars.length}개 · 출처 ${r.source==="cache"?"로컬 캐시":(r.source==="cache(sqlite)"?"로컬 수집본":(r.source==="mock"?"로컬 모의서버":"한투 모의투자"))}${r.fetched_at?" · "+r.fetched_at:""}${r.stale?" (갱신 실패, 이전 데이터)":""}`;
+    $("chMeta").textContent = `${r.market||"—"} · ${tfName} ${r.bars.length}개 · 출처 ${r.source==="cache"?"로컬 캐시":(r.source==="cache(sqlite)"?"로컬 수집본":(r.source==="mock"?"로컬 모의서버":"한투 모의투자"))}${r.fetched_at?" · "+r.fetched_at:""}${r.stale?" (갱신 실패, 이전 데이터)":""}`;
     const last = r.bars[r.bars.length-1];
     const prev = r.bars[r.bars.length-2] || last;
     const chg = prev.c ? (last.c/prev.c-1)*100 : 0;
@@ -10058,7 +10332,7 @@ async function loadChart(code, force){
     loadInvestor(code);
   }catch(e){
     CH.data = null; CH.symbol = code;
-    $("chSym").textContent = code;
+    $("chSym").textContent = "차트";
     $("chMeta").textContent = "";
     $("chPx").textContent = "";
     { const ce = $("chartEmpty"); if (ce){ ce.hidden = false; ce.innerHTML = `차트를 열지 못했습니다.<br><b>${esc(e.message)}</b>`; } }
@@ -10075,7 +10349,7 @@ function chPaint(items){
   if (!CHS.items.length){ h.innerHTML = `<div class="wl-empty">맞는 종목이 없습니다.</div>`; h.hidden = false; return; }
   const have = new Set(((watchlist && watchlist.symbols) || []).map(s => s.code));
   h.innerHTML = CHS.items.map((it, i) => `<div class="wl-item" data-i="${i}">
-      ${marketBadge(it.market)}<b>${esc(it.name || it.code)}</b><span class="cd">${esc(it.code)}</span>
+      ${marketBadge(it.market)}<b>${esc(it.name || "—")}</b>
       <span class="add">${have.has(it.code) ? "관심종목" : "차트 열기"}</span></div>`).join("");
   h.hidden = false;
   h.querySelectorAll(".wl-item").forEach(el => { el.onclick = () => chOpen(CHS.items[Number(el.dataset.i)]); });
@@ -10090,7 +10364,7 @@ async function chSearch(q){
 function chOpen(it){
   if (!it || !it.code) return;
   chCloseResults();
-  const q = $("chQuery"); if (q) q.value = `${it.name || ""} ${it.code}`.trim();
+  const q = $("chQuery"); if (q) q.value = `${it.name || ""}`.trim();
   CH.view = null;
   selectSymbol(it.code);
 }
@@ -11498,7 +11772,7 @@ function paintWlResults(items, q, msg){
   if (!items.length){ host.innerHTML = `<div class="wl-empty">「${esc(q)}」와 맞는 종목이 없습니다.<br>종목명을 더 적어 보세요.</div>`; return; }
   const have = new Set(((watchlist && watchlist.symbols) || []).map(s => s.code));
   host.innerHTML = items.map((it, i) => `<div class="wl-item${i === 0 ? " on" : ""}" data-i="${i}" data-code="${esc(it.code)}">
-      ${marketBadge(it.market)}<b>${esc(it.name || it.code)}</b><span class="cd">${esc(it.code)}</span>
+      ${marketBadge(it.market)}<b>${esc(it.name || "—")}</b>
       <span class="add${have.has(it.code) ? " have" : ""}">${have.has(it.code) ? "이미 있음" : "+ 추가"}</span>
     </div>`).join("");
   host.querySelectorAll(".wl-item").forEach(el => { el.onclick = () => addSearchedSymbol(WLS.items[Number(el.dataset.i)]); });
@@ -11526,7 +11800,7 @@ async function addSearchedSymbol(it){
   if (!it || !it.code) return;
   try{
     const r = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"add", code: it.code, name: it.name || "", market: it.market, strategy: WLS.strategy || it.strategy || "swing"})});
-    toast(r.message || `${it.name || it.code} 추가했습니다.`);
+    toast(r.message || `${it.name || "종목"} 추가했습니다.`);
     await loadWatchlist(); refresh();
     const q = $("wlQuery"); if (q) q.value = "";
     paintWlResults([], "");
@@ -11799,7 +12073,7 @@ function renderMyOrders(data){
   if (data) MYORD.data = data;
   const rows = ((MYORD.data || {}).orders) || [];
   const head = `<thead><tr><th class="c-ctr">시각</th><th class="c-ctr">출처</th><th class="c-ctr">구분</th><th>종목</th><th class="num">주문수량</th><th class="num">체결 / 잔량</th><th class="num">가격</th><th class="c-ctr">상태</th></tr></thead>`;
-  const cnt = $("myOrdSub"); if (cnt) cnt.textContent = rows.length || "";
+  const cnt = $("myOrdSub"); if (cnt) cnt.textContent = midCntText(rows.length);
   if (!rows.length){ wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody><tr class="empty-row"><td colspan="8">오늘 내 주문이 없습니다.</td></tr></tbody></table>`; return; }
   wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody>` +
     rows.map(o => {
@@ -11809,7 +12083,7 @@ function renderMyOrders(data){
       const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
       const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
       const tip = [o.odno ? "주문번호 " + o.odno : "", o.note || "", o.fail_text || ""].filter(Boolean).join(" · ");
-      return `<tr class="mord-tr" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(tip)}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || o.code || "")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
+      return `<tr class="mord-tr" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "—")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
     }).join("") + `</tbody></table>`;
 }
 async function loadMyOrders(){
@@ -11856,6 +12130,16 @@ document.querySelectorAll(".pgsubtabs").forEach(bar => {
 function restorePageSub(pg){ showPageSub(pg, localStorage.getItem("kisDashSub_" + pg) || Object.keys(PAGE_SUBS[pg] || {a:1})[0]); }
 
 /* ---------- 페이지 탭 ---------- */
+/* #3424·#3426: 설정 화면 맨 아래 현재 화면 폭·높이·배율 한 줄 — 창 크기/배율 변경 시 실시간 갱신 */
+function paintViewportInfo(){
+  const el = $("settingsViewportInfo"); if (!el) return;
+  const w = window.innerWidth, h = window.innerHeight;
+  const scale = Math.round((window.devicePixelRatio || 1) * 100);
+  el.textContent = `현재 화면 폭 ${w}px · 높이 ${h}px · 배율 ${scale}%`;
+}
+paintViewportInfo();
+window.addEventListener("resize", paintViewportInfo);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", paintViewportInfo);
 let page = localStorage.getItem("kisDashPage") || "main";
 if (!["main", "strategy", "settings"].includes(page)) page = "main";
 function showPage(p){
@@ -11865,7 +12149,7 @@ function showPage(p){
   document.querySelectorAll("#rail button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
   document.querySelectorAll(".page").forEach(el=>{ el.hidden = (el.id !== "page-"+p); });
   if (p === "strategy"){ renderStrategyPage(); restorePageSub("strategy"); }
-  if (p === "settings"){ renderSettingsPage(); restorePageSub("settings"); }
+  if (p === "settings"){ renderSettingsPage(); restorePageSub("settings"); if (typeof paintViewportInfo === "function") paintViewportInfo(); }
   if (p === "perf") loadPerformance(perfPeriod);
   if (p === "main"){ drawChart(); drawReturns(); }
 }
@@ -12245,7 +12529,16 @@ function paintStrategies(){
   bindSegFields(host);
   const focusSid = stratFocusId || RULE.strategyId;
   const focusEl = focusSid ? host.querySelector(`.strat-card[data-id="${focusSid}"]`) : null;
-  if (focusEl) focusEl.classList.add("focus");
+  if (focusEl){
+    focusEl.classList.add("focus");
+    /* #3487·#3488·#3502: 지금 편집 중인 전략 카드는 테두리만이 아니라 `선택됨` 배지로 한눈에 보이게 */
+    if (!focusEl.querySelector(".sc-sel-badge")){
+      const sb = document.createElement("span"); sb.className = "sc-sel-badge"; sb.textContent = "선택됨";
+      sb.title = "지금 편집 중인 전략 카드입니다";
+      const top = focusEl.querySelector(".sc-top");
+      if (top) top.insertBefore(sb, top.firstChild); else focusEl.appendChild(sb);
+    }
+  }
   if (stratFocusId && focusEl) stratFocusId = null;
   refreshTabsetPlacement();
 }
@@ -12670,7 +12963,7 @@ function renderPrevStats(r){
   const host = $("prevStats"); if (!host) return;
   const st = r.stats || {};
   const cls = v => v > 0 ? "good" : (v < 0 ? "bad" : "");
-  const sym = `${esc(r.name || r.code)} ${esc(r.code)} · ${esc(chartTfLabel(r.tf))} ${r.bar_count}봉`;
+  const sym = `${esc(r.name || "—")} · ${esc(chartTfLabel(r.tf))} ${r.bar_count}봉`;
   host.innerHTML =
     `<span class="rv-stat" title="종목·주기·기간"> <b>${sym}</b></span>` +
     `<span class="rv-stat" title="조건 행에 섞인 봉 주기 — 그 주기의 확정 봉으로 평가"> <b>${esc(chartTfLabel(r.tf))}</b> 차트${r.mtf && r.mtf.labels && r.mtf.labels.length ? " · 조건 " + esc(r.mtf.labels.join("+")) : ""}</span>` +
@@ -13123,7 +13416,7 @@ async function populatePrevSymbols(){
   let syms = (watchlist && watchlist.symbols) || [];
   if (!syms.length){ try { const w = await api("/api/watchlist"); watchlist = w; syms = w.symbols || []; } catch(e){} }
   const want = sel.value || localStorage.getItem("kisDashPrevCode") || (syms[0] && syms[0].code) || "";
-  sel.innerHTML = syms.map(s => `<option value="${esc(s.code)}">${esc(s.name || s.code)} (${esc(s.code)})${s.strategy === "scalp" ? " · 단타" : ""}</option>`).join("") || `<option value="">종목 없음</option>`;
+  sel.innerHTML = syms.map(s => `<option value="${esc(s.code)}">${esc(s.name || "종목")}${s.strategy === "scalp" ? " · 단타" : ""}</option>`).join("") || `<option value="">종목 없음</option>`;
   if (want && syms.some(s => s.code === want)) sel.value = want;
   sel.onchange = () => { localStorage.setItem("kisDashPrevCode", sel.value); runBacktest(); };
   RULE.tf = localStorage.getItem("kisDashPrevTf") || RULE.tf || "D";
@@ -13516,7 +13809,7 @@ function bucketRows(period, data){
     const map = new Map();
     fills.forEach(f => {
       if ((f.trade_date || "") !== lastDate) return;
-      const e = map.get(f.code) || {name: f.name || f.code, code: f.code, trades: 0, pnl: 0, sell: 0};
+      const e = map.get(f.code) || {name: f.name || "—", code: f.code, trades: 0, pnl: 0, sell: 0};
       if (f.side === "sell"){
         e.trades += 1; e.pnl += Number(f.pnl || 0); e.sell += Number(f.amount || 0);
       }
@@ -13527,7 +13820,7 @@ function bucketRows(period, data){
     return [...map.values()].filter(e => e.trades).map(e => {
       const cost = e.sell - e.pnl;
       const ff = fByCode[e.code] || {};
-      return {label: e.name, sub: e.code, trades: e.trades, pnl: e.pnl,
+      return {label: e.name, sub: "", code: e.code, trades: e.trades, pnl: e.pnl,
               ret: cost > 0 ? e.pnl / cost * 100 : null,
               strategy: ff.strategy || rowStrategy(e.code, "")};
     }).sort((a, b) => b.pnl - a.pnl);
@@ -13550,8 +13843,8 @@ function paintBucketList(listId, headId, period, data){
     const th = `<thead><tr><th>${esc(title)}</th><th class="c-ctr">전략</th><th class="num">건수</th><th class="num">수익금액</th><th class="num">수익률</th></tr></thead>`;
     if (!rows.length){ host.innerHTML = `<table class="dt dock-table" id="retTable">${th}<tbody><tr class="empty-row"><td colspan="5">오늘 매매한 종목이 없습니다.</td></tr></tbody></table>`; return; }
     host.innerHTML = `<table class="dt dock-table" id="retTable">${th}<tbody>` + rows.map(r => `
-      <tr class="ret-tr${r.sub ? " clickable" : ""}"${r.sub ? ` data-code="${esc(r.sub)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
-        <td class="l"><b>${esc(r.label)}</b>${r.sub ? ` <span class="code">${esc(r.sub)}</span>` : ""}</td>
+      <tr class="ret-tr${r.code ? " clickable" : ""}"${r.code ? ` data-code="${esc(r.code)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
+        <td class="l"><b>${esc(r.label)}</b></td>
         <td class="c-ctr">${r.strategy ? stratBadge(r.strategy) : "—"}</td>
         <td class="num">${n(r.trades)}건</td>
         <td class="num ${cls(r.pnl)}">${signedWon(r.pnl)}</td>
@@ -14237,12 +14530,14 @@ function renderAuthActivity(){
   if (cnt) cnt.textContent = rows.length ? `${rows.length} / ${AUTH_PAGE.act.total}건 표시 · 영구 보관 · 최신순` : "";
   if (!rows.length){ body.innerHTML = `<tr class="empty-row"><td colspan="5">이 접속자의 세부 행위 기록이 아직 없습니다.</td></tr>`; return; }
   body.innerHTML = rows.map(e => {
-    const btn = esc(e.button || e.action || "—");
+    /* #3394~#3397·#3414: 접속·행위 로그 원본은 그대로 두고 화면 표시에서만 종목 코드 토큰을 가립니다 */
+    const btn = esc(maskCodes(e.button || e.action || "—"));
     const head = authActLabel(e);
-    const detail = e.detail ? ` <span style="color:#8f9aa7">· ${esc(e.detail)}</span>` : "";
-    return `<tr data-sort-ts="${esc(e.ts || "")}" data-seq="${esc(String(e.seq || ""))}" title="${esc((e.screen || "") + " · " + (e.button || "") + (e.detail ? " · " + e.detail : ""))}">
+    const detail = e.detail ? ` <span style="color:#8f9aa7">· ${esc(maskCodes(e.detail))}</span>` : "";
+    const symShow = e.symbol ? maskCodes(String(e.symbol).trim()) : "";
+    return `<tr data-sort-ts="${esc(e.ts || "")}" data-seq="${esc(String(e.seq || ""))}" title="${esc(maskCodes((e.screen || "") + " · " + (e.button || "") + (e.detail ? " · " + e.detail : "")))}">
         <td>${esc(e.ts || "—")}</td><td>${esc(e.name || "—")}</td><td>${esc(e.screen || "—")}</td>
-        <td><b>${esc(head)}</b> · ${btn}${detail}</td><td>${esc(e.symbol || "—")}</td></tr>`;
+        <td><b>${esc(head)}</b> · ${btn}${detail}</td><td>${esc(symShow || "—")}</td></tr>`;
   }).join("");
   try { if (typeof tsortApplyKey === "function") tsortApplyKey("auth_activity"); } catch(e){}
 }
@@ -14712,16 +15007,20 @@ applyLeftStratH(LEFT_STRAT_H);
 let KEYS_EDIT = {paper: null, real: null};
 let KEYS_RAW = {accounts: {}, token_cache: {}};
 function acctRowHtml(kind, a){
-  // #910·#913: 표 한 줄 — 선택(체크박스) · 실행 구분(모의/실전) · 계좌 이름·계좌번호 · API 키(끝 4자리) · API 시크릿 키(끝 4자리) · 수정/삭제
+  // #3359~#3362·#3377·#3381·#3388·#3408: 주문 대상(체크+포함/제외) · 기본 조회·주문(기본 사용 중/기본 지정) · 수정/삭제(맨 오른쪽, 수정·삭제만)
   const kindLabel = kind === "real" ? "실전" : "모의";
-  const activeTag = a.active ? ` <span class="cand-tag t1">사용 중</span>` : "";
+  const on = a.enabled !== false;
+  const baseCell = a.active
+    ? `<span class="cand-tag t1 acct-base-on" title="잔고·시세·호가 기본 조회와 계좌 미지정 주문의 기준 계좌입니다">기본 사용 중</span>`
+    : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}" title="잔고·시세·호가 기본 조회와 계좌 미지정 주문의 기준 계좌로 지정합니다">기본 지정</button>`;
   return `<tr class="acct-tr${a.active ? " on" : ""}" data-id="${esc(a.id)}" data-kind="${kind}">
-    <td class="c-chk ctr"><input type="checkbox" class="acct-en" data-kind="${kind}" data-id="${esc(a.id)}" ${a.enabled !== false ? "checked" : ""} title="선택(체크박스) — 체크하면 이 계좌를 적용(활성) 목록에 포함합니다"></td>
+    <td class="c-chk c-target ctr"><label class="acct-target-lbl"><input type="checkbox" class="acct-en" data-kind="${kind}" data-id="${esc(a.id)}" ${on ? "checked" : ""} title="주문 대상 — 체크하면 이 계좌가 주문 대상에 포함됩니다(복수 체크 시 동시 주문)"><span class="acct-target-txt ${on ? "on" : "off"}">${on ? "포함" : "제외"}</span></label></td>
     <td class="acct-kind ctr">${kindLabel}</td>
-    <td class="acct-name"><span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer;font-weight:500;color:#dfe5ee">${esc(a.label || a.id)}</span>${activeTag} <span class="acct-acc">${esc(a.account || "")}</span></td>
+    <td class="acct-name"><span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer;font-weight:500;color:#dfe5ee">${esc(a.label || a.id)}</span> <span class="acct-acc">${esc(a.account || "")}</span></td>
     <td class="acct-key" title="API 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_key || "미등록")}</td>
     <td class="acct-secret" title="API 시크릿 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_secret || "미등록")}</td>
-    <td class="c-mgr ctr">${a.active ? "" : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}">사용</button>`}<button class="btn ghost xs" data-act="edit" data-kind="${kind}" data-id="${esc(a.id)}">수정</button><button class="btn ghost xs" data-act="del" data-kind="${kind}" data-id="${esc(a.id)}" title="이 계좌를 삭제합니다">삭제</button></td>
+    <td class="acct-base ctr">${baseCell}</td>
+    <td class="c-mgr ctr"><button class="btn ghost xs" data-act="edit" data-kind="${kind}" data-id="${esc(a.id)}">수정</button><button class="btn ghost xs" data-act="del" data-kind="${kind}" data-id="${esc(a.id)}" title="이 계좌를 삭제합니다">삭제</button></td>
   </tr>`;
 }
 function paintAcctList(kind, info){
@@ -14731,18 +15030,43 @@ function paintAcctList(kind, info){
   const saveLabel = kind === "real" ? "실전 계좌 저장" : "모의 계좌 저장";
   // #1293: 저장된 계좌가 한눈에 보이도록 목록 제목·개수 배지를 먼저 두고, 표는 글자 폭에 맞춰 그린다
   const head = `<div class="acct-list-head"><b>저장된 ${kindLabel} 계좌 목록</b> <span class="acct-count">${rows.length}개</span>`
-    + (rows.length ? ` <span class="sub">체크로 적용을 켜고 [사용]으로 실행 계좌를 고릅니다 · 키·계좌번호는 끝 4자리만 표시</span>` : ``)
+    + (rows.length ? ` <span class="sub">체크=주문 대상(복수 체크 시 동시 주문) · [기본 지정]=기본 조회·주문 계좌 · 키·계좌번호는 끝 4자리만 표시</span>` : ``)
     + `</div>`;
   if (!rows.length){
     host.innerHTML = head + `<div class="acct-empty">아직 저장된 계좌가 없습니다 — 아래에 키를 넣고 [${saveLabel}]을 누르면 이 목록에 바로 표시됩니다.</div>`;
     return;
   }
   host.innerHTML = head + `<table class="acct-table dt" id="acctTable${kind === "paper" ? "Paper" : "Real"}">
-    <thead><tr><th class="c-chk" title="선택(체크박스) — 체크한 계좌가 적용(활성)됩니다">선택</th><th>실행 구분</th><th>계좌 이름·계좌번호</th><th>API 키(끝 4자리)</th><th>API 시크릿 키(끝 4자리)</th><th class="c-mgr">수정 / 삭제</th></tr></thead>
-    <tbody>${rows.map(a => acctRowHtml(kind, a)).join("")}</tbody></table>`;
+    <thead><tr><th class="c-chk c-target" title="주문 대상 — 체크한 계좌가 주문 대상에 포함됩니다(여러 계좌를 체크하면 동시에 주문)">주문 대상</th><th>실행 구분</th><th>계좌 이름·계좌번호</th><th title="API 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">API 키(끝 4자리)</th><th title="API 시크릿 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">API 시크릿 키(끝 4자리)</th><th class="c-base" title="기본 조회·주문 — 잔고·시세·호가 기본 조회와 계좌 미지정 주문의 기준 계좌">기본 조회·주문</th><th class="c-mgr">수정 / 삭제</th></tr></thead>
+    <tbody>${rows.map(a => acctRowHtml(kind, a)).join("")}</tbody></table>`
+    + `<div class="acct-note">기본 조회 계좌는 체크 해제 시 주문 대상에서는 제외되지만 잔고·시세·호가 기본 조회 기준은 유지됩니다.</div>`;
   host.querySelectorAll("input.acct-en").forEach(cb => {
     cb.onchange = async () => {
       const kind2 = cb.dataset.kind || kind, id = cb.dataset.id;
+      const row = rows.find(x => x.id === id) || {};
+      const rowLbl = row.label || id;
+      const enabledOthers = rows.filter(x => x.id !== id && x.enabled !== false).length;
+      // #3408·#3377: 실전 계좌를 추가로 체크하면 동시 주문 확인창 한 번 · 마지막 실전 계좌 해제는 막는다
+      if (kind2 === "real"){
+        if (cb.checked && enabledOthers >= 1){
+          const nReal = enabledOthers + 1;
+          cb.checked = false;
+          ask("실전 계좌 동시 주문", `<b>실전 계좌 ${nReal}개에서 동시에 주문이 나갑니다. 계속할까요?</b><br><span style="color:#8b929b;font-size:12px">${esc(rowLbl)} 계좌가 주문 대상에 추가됩니다.</span>`,
+            "계속", async () => {
+              try{
+                const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"set_enabled", kind:kind2, id, enabled:true})});
+                toast(r.message || "실전 계좌를 주문 대상에 포함했습니다.");
+                loadKeys(); refresh(); return true;
+              }catch(e){ toast(e.message, true); loadKeys(); return false; }
+            }, "", "primary");
+          return;
+        }
+        if (!cb.checked && enabledOthers === 0){
+          cb.checked = true;
+          toast("마지막 실전 계좌는 주문 대상에서 해제할 수 없습니다. 실전 계좌가 하나 이상 포함되어야 합니다.", true);
+          return;
+        }
+      }
       try{
         const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"set_enabled", kind:kind2, id, enabled: !!cb.checked})});
         toast(r.message || "계좌 적용 여부를 저장했습니다.");
@@ -14790,6 +15114,7 @@ async function saveAcct(kind){
     if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
     ["Label","AppKey","AppSecret","Account"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
     KEYS_EDIT[kind] = null;
+    const nextEl = $("key"+pfx+"Label"); if (nextEl) try { nextEl.focus(); } catch(e){}
     loadKeys(); refresh();
   }catch(e){ toast(e.message, true); if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "저장 실패: " + e.message; }
 }
@@ -14800,6 +15125,7 @@ function resetAcctForm(kind){
   KEYS_EDIT[kind] = null;
   ["Label","AppKey","AppSecret","Account"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
   if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "새 계좌로 저장합니다 — 이름과 키를 넣고 [계좌 저장]을 누르세요.";
+  const nx = $("key"+pfx+"Label"); if (nx) try { nx.focus(); } catch(e){}
 }
 if ($("btnNewPaperAcct")) $("btnNewPaperAcct").onclick = () => resetAcctForm("paper");
 if ($("btnNewRealAcct")) $("btnNewRealAcct").onclick = () => resetAcctForm("real");
@@ -16193,7 +16519,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if c and CODE_RE.match(c) and c not in codes:
                         codes.append(c)
                 if not codes:
-                    return self._err("codes 에 종목코드를 쉼표로 넣어 주세요 (예: 005930,000660).", 400)
+                    return self._err("codes 에 종목코드를 쉼표로 여러 개 넣어 주세요.", 400)
                 if len(codes) > 80:
                     return self._err("한 번에 최대 80종목까지 조회합니다.", 400)
                 m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
@@ -16215,7 +16541,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/orderbook":
                 code = (qs.get("code", [""])[0] or "").strip().upper()
                 if not CODE_RE.match(code):
-                    return self._err("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).", 400)
+                    return self._err("종목코드는 영문·숫자 6자리여야 합니다.", 400)
                 m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
                 if m not in MODE_META:
                     return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
@@ -16683,7 +17009,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._err(f"{sym['code']} 는 이미 관심종목({_sl})에 있습니다.", 409)
             symbols.append(sym)
             save_symbols(path, doc, symbols)
-            return self._json({"ok": True, "message": f"{sym['code']} {sym['name']} 를 추가했습니다.",
+            return self._json({"ok": True, "message": f"{sym['name']} 를 추가했습니다.",
                                "symbol": sym, "count": len(symbols)})
 
         if action == "delete":
@@ -16698,12 +17024,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                           and normalize_symbol_strategy(s.get("strategy")) == _st)]
             else:
                 remain = [s for s in symbols if s["code"] != code]
+            del_name = next((s.get("name") or "" for s in symbols if s.get("code") == code), "")
             if len(remain) == len(symbols):
-                return self._err(f"{code} 는 관심종목에 없습니다.", 404)
+                return self._err("관심종목에 없는 종목입니다.", 404)
             if not remain:
                 return self._err("관심종목이 0개가 되면 봇이 실행되지 않습니다. 최소 1종목은 남겨 주세요.", 400)
             save_symbols(path, doc, remain)
-            return self._json({"ok": True, "message": f"{code} 를 삭제했습니다.", "count": len(remain)})
+            return self._json({"ok": True, "message": f"{del_name or '종목'} 를 삭제했습니다.", "count": len(remain)})
 
         return self._err("action 은 add 또는 delete 여야 합니다.", 400)
 

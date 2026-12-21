@@ -479,10 +479,71 @@ console.log(JSON.stringify(ticks.map(t => t.text)));
         print("  SKIP  Node 없음 — rrAxisTicks JS 실행 생략")
 
 
+def t_ui_polish_static():
+    print("\n[후속 PR] UI 보완 — 선택 버튼 채움·계좌 표 3열·종목 코드 제거·매매 로그 순서·최대 폭·표 탭 고정")
+    src = _read("web_dashboard.py")
+    check("선택 버튼(.seg) 전체 채움 — .seg display:flex·align-items:stretch·min-height 24px · .on/.on.buy/.on.sell/.on.mk 배경 · 시장 배지 .mkt 분리",
+          ".seg{display:flex;align-items:stretch;min-height:24px;" in src
+          and ".seg button.on{background:#33465e;color:#fff}" in src
+          and ".seg button.on.buy{background:var(--up);color:#fff}" in src
+          and ".seg button.on.sell{background:var(--down);color:#fff}" in src
+          and ".seg button.on.mk{background:#33415a;color:#fff}" in src
+          and ".mkt{display:inline-block" in src and ".mk{display:inline-block;width:11px" not in src
+          and "lbl-sub" in src and "white-space:normal;line-height:1.25" in src, "")
+    check("계좌 표 3열 분리 — 주문 대상(포함/제외) · 기본 조회·주문(기본 사용 중/기본 지정) · 수정/삭제(수정·삭제만) · 기본 조회 안내 1줄 · 실전 추가 체크 확인창·마지막 실전 해제 차단",
+          "주문 대상</th>" in src and "기본 조회·주문</th>" in src and "수정 / 삭제</th>" in src
+          and ">${on ? \"포함\" : \"제외\"}</span>" in src
+          and "기본 사용 중</span>" in src and ">기본 지정</button>" in src
+          and "기본 조회 계좌는 체크 해제 시 주문 대상에서는 제외되지만 잔고·시세·호가 기본 조회 기준은 유지됩니다." in src
+          and "실전 계좌 ${nReal}개에서 동시에 주문이 나갑니다. 계속할까요?" in src
+          and "마지막 실전 계좌는 주문 대상에서 해제할 수 없습니다" in src, "")
+    check("종목 코드 표시 제거 — maskCodes·fillRetPct · 표/로그에서 <span class=\"code\"> 제거 · 내부 data-code 유지 · 행위 로그는 표시만 마스킹",
+          "function maskCodes(" in src and "function fillRetPct(" in src
+          and '<b>${esc(p.name||"—")}</b></td>' in src
+          and 'class="l"><b>${esc(f.name||"—")}</b></td>' in src
+          and 'class="l"><b>${esc(r.name || "—")}</b></td>' in src
+          and '<span class="code">' not in src
+          and "data-code=\"${esc(p.code)}\"" in src and "data-code=\"${esc(f.code)}\"" in src
+          and "const symShow = e.symbol ? maskCodes(String(e.symbol).trim()) : \"\";" in src, "")
+    check("매매 로그 열 순서 — 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략(매수전략/매도전략) · 매수 줄 — · 매도 줄 부호·색",
+          'class="tl-name"' in src and 'class="tl-ret num ' in src and 'class="tl-pnl num ' in src
+          and 'const sLab = isSell ? "매도전략" : "매수전략";' in src
+          and 'const retTxt = isSell ? pct(ret) : "—";' in src and 'const pnlTxt = isSell ? signedWon(f.pnl) : "—";' in src
+          and ".tl-row.fill .tl-slab{font-size:12px}" in src, "")
+    check("본문 최대 폭 2160px 가운데 정렬 · 설정 맨 아래 화면 폭/높이/배율 한 줄(실시간 갱신) · 최소 글자 12px · 상단 표 탭 숫자 폭 고정·`99+` 상한 · `표시: ○○ 내역만` 문구 · 로그 시각 여유·파일명 `오늘 기록`",
+          "main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}" in src
+          and 'id="settingsViewportInfo"' in src and "function paintViewportInfo()" in src
+          and "현재 화면 폭 ${w}px · 높이 ${h}px · 배율 ${scale}%" in src
+          and 'window.addEventListener("resize", paintViewportInfo)' in src
+          and "#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right" in src
+          and "function midCntText(" in src and 'return n > 99 ? "99+" : String(n);' in src
+          and 'const TBLF_LABEL = {all:"전체 계좌", dry:"가상 내역만", live:"모의 내역만", real:"실전 내역만"};' in src
+          and 'id="tblFilterNow" title="선택한 계좌 구분의 내역만 아래 표에 표시">표시: 전체 계좌</span>' in src
+          and "지금 필터" not in src
+          and ".logbox .tl-row,.logbox .tl-row.fill{padding-left:9px}" in src
+          and ".tl-row.fill .tl-t{flex:0 0 auto;min-width:60px;width:auto" in src
+          and 'if (f){ lsub.textContent = ""; lsub.title = "로그 파일: " + f; }' in src
+          and "오늘 기록" not in src
+          and '.acct-list{overflow-x:hidden;overflow-y:auto;max-height:196px' in src
+          and '@media (max-width:1560px){.settings-stack.keys-cols{grid-template-columns:1fr}}' in src
+          and src.index('id="btnSaveRealAcct"') < src.index('id="acctListReal"')
+          and src.index('id="btnSavePaperAcct"') < src.index('id="acctListPaper"')
+          and ".sc-sel-badge{" in src and 'sb.textContent = "선택됨"' in src
+          and "#3484" in src and "_minute_tf_base(mins)" in src.split("def build_strategy_backtest")[1].split("def build_collect_status")[0]
+          and "function toggleStrategySide(" in src and "개 멈춤" in src
+          and ".strat-head-ctl{" in src and ".sh-sw.on{background:#2c7a54" in src
+          and '.strat-card.on,.strat-card.on[data-side="buy"],.strat-card.on[data-side="sell"]{background:#1b4a35!important' in src
+          and "bg-outer" in src and "sc-drag" in src and "sc-sw-knob" in src
+          and "kisDashStratSideOff" in src and "실전 계좌에서 주문이 나갑니다" in src and "isSideOff(" in src
+          and "#1d3245!important" in src and "#2a5f7a" in src and ".sc-sw-txt{" in src and ".sh-state{" in src
+          and ".lim-up,.lim-up.big{font-size:12px!important}" in src, "")
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
     t_chart_boundary_and_ui()
+    t_ui_polish_static()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
