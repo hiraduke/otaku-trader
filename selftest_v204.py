@@ -1625,8 +1625,8 @@ def t_ui():
                     mark: !!mark, badge: !!document.getElementById('verBadge') || !!document.querySelector('.ver-badge'),
                     subTop: sub && wm ? (sub.getBoundingClientRect().top > wm.getBoundingClientRect().top) : false};
         })()""")
-        check("9번 헤더 슬롯 1줄 — OTAKU TRADER 굵은 워드마크",
-              hdr["wm"] == "OTAKU TRADER" and hdr["wmWeight"] >= 600 and hdr["wmSize"] >= 15, str(hdr)[:130])
+        check("9번 헤더 슬롯 1줄 — OTAKU TRADER 워드마크(전체 볼드 제거로 굵기 400)",
+              hdr["wm"] == "OTAKU TRADER" and hdr["wmWeight"] == 400 and hdr["wmSize"] >= 15, str(hdr)[:130])
         check("9번 헤더 슬롯 2줄 — MARKET TERMINAL · v2.0.5 작은 서브(워드마크 아래)",
               hdr["sub"] == "MARKET TERMINAL · v2.0.5" and hdr["subTop"] and hdr["subSize"] <= 12
               and hdr["subSize"] < hdr["wmSize"], str(hdr)[:130])
@@ -4933,10 +4933,10 @@ def t_ux_upgrade():
               and ezt["fw"] == "400" and ezt["fs"] == "13px" and ezt["h2Size"] == "14px" and ezt["subSize"] == "12px"
               and ezt["numTab"] == "tabular-nums" and ezt["tapeTab"] == "tabular-nums" and ezt["obTab"] == "tabular-nums" and ezt["dtTab"] == "tabular-nums",
               str(ezt)[:300])
-        check("#2415·#2417·#2412·#2416 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·넉넉한 padding · 경고 멘트·위험 버튼은 차분한 앰버 톤",
+        check("#2415·#2417·#2412·#2416 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·여백 축소 배치 · 경고 멘트·위험 버튼은 차분한 앰버 톤",
               ezt["panelRadius"] == "8px" and ezt["panelBorder"] == "1px"
-              and float(ezt["headPad"].split()[1].replace("px", "")) >= 10
-              and float(ezt["cardPad"].replace("px", "")) >= 5 and ezt["vtabH"] >= 40
+              and float(ezt["headPad"].split()[1].replace("px", "")) >= 6
+              and float(ezt["cardPad"].replace("px", "")) >= 3 and ezt["vtabH"] >= 32
               and _rgb3(ezt["warnColor"])[0] > _rgb3(ezt["warnColor"])[2] + 40
               and _rgb3(ezt["warnBg"])[0] > _rgb3(ezt["warnBg"])[2]
               and _rgb3(ezt["dangerColor"])[0] > _rgb3(ezt["dangerColor"])[2] + 20
@@ -5167,6 +5167,143 @@ def t_ux_upgrade():
               and after_edit["stSide"] == card["side"] and after_edit["sideOn"] == card["side"]
               and after_edit["stratGroup"] == after_edit["stGroup"]
               and card["group"] in after_edit["groupTab"] and after_edit["focus"], str(after_edit)[:280])
+        # --- (17) #2591~#2604 대표님 실기 피드백 4건 — 구분선 제거 · 폰트 통일 · 관심종목 잘림/말풍선 정리
+        sep_bat = [open(os.path.join(HERE, fn), encoding="utf-8").read() for fn in ("set_keys_windows.bat", "바로가기_설치.bat")]
+        check("#2591·#2592 화면 출력 '====' 구분선 완전 제거 — 봇 시작·요약·상태·대시보드 콘솔·배치 출력",
+              '"=" * 72' not in ksrc and "=== 한투 모의투자 연결 점검" not in ksrc and "=== 모의투자 봇 상태" not in ksrc
+              and 'print("=" * 70)' not in src and 'f"\n===== {now_str()}' not in src
+              and 'w._fh.write(f"===== {now_str()}' not in src and " · 봇 시작 — " in src
+              and all("echo ====" not in b and "echo ==" not in b for b in sep_bat))
+        sep_fn = pg.evaluate("""(() => {
+            const raw = ["2026-12-21 14:50:00 · 봇 시작 — 모의 매매",
+                         "[2026-12-19 17:51:41] ===== 2026-12-19 17:51:41 · 모의 매매 시작 =====",
+                         "================ ================"];
+            const cl = logCleanLines(raw);
+            return {bodies: cl.map(x => x.body), sep: cl.filter(x => /={2,}/.test(x.body)).length};
+        })()""")
+        check("#2591·#2592 새 봇 시작 로그('시각 · 봇 시작 — 모드')가 한 줄로 표시 · '====' 줄은 어떤 형식이든 화면에 나오지 않음",
+              sep_fn["sep"] == 0 and any(b == "봇 시작 — 모의 매매" for b in sep_fn["bodies"])
+              and all("==" not in b for b in sep_fn["bodies"]), str(sep_fn)[:220])
+        fnt = pg.evaluate("""(() => {
+            const sels = ['.lrow .l-name b', '.lrow .l-px b', '.lrow .l-chg', '.lrow .l-mult',
+                          '.ch-info .v', '.cstat b', '.al .v', '.ind-chip', '.ret-sum', '.num', '.logbox .tl-row', '.strat-topbar .sub'];
+            const out = [];
+            sels.forEach(s => { const el = document.querySelector(s); if (!el) return;
+                const cs = getComputedStyle(el);
+                out.push({s, fam: cs.fontFamily, size: parseFloat(cs.fontSize), weight: parseInt(cs.fontWeight, 10) || 0});
+            });
+            const body = getComputedStyle(document.body);
+            const badW = [];
+            document.querySelectorAll('body *').forEach(el => {
+                const w = parseInt(getComputedStyle(el).fontWeight, 10) || 0;
+                if (w >= 500) badW.push((el.id || el.className || el.tagName) + ':' + w);
+            });
+            return {els: out, bodyFam: body.fontFamily, bodySize: body.fontSize, bodyW: body.fontWeight,
+                    badW: badW.slice(0, 6), badWN: badW.length};
+        })()""")
+        _must13 = {'.lrow .l-name b', '.lrow .l-px b', '.lrow .l-chg', '.lrow .l-mult', '.ch-info .v', '.cstat b', '.al .v', '.logbox .tl-row'}
+        _have13 = {e["s"] for e in fnt["els"] if e["s"] in _must13 and e["size"] == 13.0}
+        check("#2596~#2599·#2631 화면 전체 글꼴·크기 통일 — 왼쪽·가운데·오른쪽 같은 항목 모두 같은 모던 고딕(모노스페이스 없음) · 본문·숫자·로그 13px · 보조 12px",
+              fnt["bodyFam"].startswith('"Malgun Gothic"') and "Noto Sans KR" in fnt["bodyFam"] and "Pretendard" in fnt["bodyFam"]
+              and fnt["bodySize"] == "13px" and fnt["bodyW"] == "400" and len(fnt["els"]) >= 6
+              and all("Malgun Gothic" in e["fam"] and "monospace" not in e["fam"] and "Menlo" not in e["fam"] and "Consolas" not in e["fam"]
+                      and e["size"] in (12.0, 13.0, 14.0) and e["weight"] == 400 for e in fnt["els"])
+              and len(_have13) >= 7
+              and "html,body,button,input,select,textarea,option,table,th,td,optgroup,.num" in src,
+              str(fnt)[:320] + f" must13={sorted(_have13)}")
+        check("#2611~#2613 전체 볼드 제거 — 화면 모든 요소(로고·헤더·탭·버튼·카드·표 포함) font-weight 400 통일",
+              fnt["badWN"] == 0 and "*,*::before,*::after{font-weight:400 !important}" in src
+              and '(emphasize ? "600 " : "")' not in src, str(fnt["badW"]) + f" n={fnt['badWN']}")
+        pg.evaluate("showPage('main')")
+        time.sleep(0.6)
+        wl_fb = pg.evaluate("""(() => {
+            const origState = state, origWl = watchlist;
+            const wl = {symbols:[{code:'059270', name:'해성에어로보틱스', market:'KOSDAQ', strategy:'swing'},
+                                  {code:'000660', name:'SK하이닉스', market:'KOSPI', strategy:'swing'}]};
+            const s = JSON.parse(JSON.stringify(origState));
+            s.plan = {qualified: [{code:'000660', name:'SK하이닉스', market:'KOSPI', qualified:true, strategy:'swing',
+                                   note:'확정돌파 20261211 · 거래량 7.5배 · 상승 +12.2% · 평균거래대금 128억',
+                                   breakout_mult: 7.5, breakout_ret: 12.2, avg_tr: 12.8e9, tr_ok: true, status:'PLANNED'}],
+                      excluded: [{code:'059270', name:'해성에어로보틱스', market:'KOSDAQ', qualified:false, strategy:'swing',
+                                   note:'최근 5거래일 내 확정 돌파 없음 (평균 거래대금 10억)',
+                                   block_reason:'최근 5거래일 내 확정 돌파 없음 (평균 거래대금 10억)', avg_tr: 1.0e9}]};
+            state = s; watchlist = wl; renderLeft();
+            const rows = [...document.querySelectorAll('#leftList .lrow')].map(el => {
+                const pb = el.querySelector('.l-px b'), b = el.querySelector('.l-name b');
+                const rr = el.getBoundingClientRect();
+                const nameDiv = el.querySelector('.l-name');
+                return {code: el.dataset.code, title: el.getAttribute('title'),
+                        subN: el.querySelectorAll('.l-name > span, .l-sub, .l-sub-t').length,
+                        pxSpanN: el.querySelectorAll('.l-px span').length,
+                        nameLines: nameDiv ? Math.round(nameDiv.getBoundingClientRect().height / Math.max(1, parseFloat(getComputedStyle(b).lineHeight) || 17)) : 0,
+                        text: el.innerText.replace(/\\s+/g,' ').trim(),
+                        pBottomOk: pb ? (pb.getBoundingClientRect().bottom <= rr.bottom + 0.5 && pb.getBoundingClientRect().top >= rr.top) : null,
+                        rowH: Math.round(rr.height), rowOverflow: el.scrollHeight <= el.clientHeight + 1,
+                        nameFont: b ? getComputedStyle(b).fontSize : '',
+                        pxFont: pb ? getComputedStyle(pb).fontSize : '',
+                        chgFont: getComputedStyle(el.querySelector('.l-chg')).fontSize};
+            });
+            state = origState; watchlist = origWl; renderLeft();
+            return rows;
+        })()""")
+        check("#2607·#2608·#2633·#2634 관심종목 — 행 말풍선(title) 제거 · 종목명 아래 보조 줄 제거(1줄) · 가격 아래 '현재' 글자 제거(숫자만) · 같은 13px · 잘림 없음",
+              len(wl_fb) == 2
+              and all(r["title"] is None for r in wl_fb) and all(r["subN"] == 0 for r in wl_fb)
+              and all(r["pxSpanN"] == 0 and "현재" not in r["text"] and "지정" not in r["text"] for r in wl_fb)
+              and all("확정 돌파" not in r["text"] and "5거래일" not in r["text"] and "거래대금" not in r["text"] for r in wl_fb)
+              and any(r["code"] == "059270" and "해성에어로보틱스" in r["text"] and "10,874" in r["text"] for r in wl_fb)
+              and all(r["pBottomOk"] and r["rowOverflow"] for r in wl_fb)
+              and all(r["nameFont"] == r["pxFont"] == r["chgFont"] == "13px" for r in wl_fb), str(wl_fb)[:360])
+        dens = pg.evaluate("""(() => {
+            const px = v => parseFloat(v) || 0, cs = el => el ? getComputedStyle(el) : null;
+            const ph = cs(document.querySelector('.panel-head')), sc = cs(document.querySelector('.strat-card')),
+                  mn = cs(document.querySelector('main')), hg = cs(document.querySelector('.hts-grid'));
+            return {phT: px(ph.paddingTop), phL: px(ph.paddingLeft), scT: px(sc ? sc.paddingTop : 0),
+                    mnT: px(mn.paddingTop), mnL: px(mn.paddingLeft), gap: px(hg ? hg.gap : 0)};
+        })()""")
+        _lr_h = max([r["rowH"] for r in wl_fb] or [0])
+        check("#2616·#2617 칸·패널 여백 축소 — 패널 헤더 5px/8px · 카드 4px · 메인 바깥 3px/4px · 칸 간격 3px · 관심종목 줄 30px",
+              dens["phT"] <= 6 and dens["phL"] <= 9 and dens["scT"] <= 4 and dens["mnT"] <= 4
+              and dens["mnL"] <= 5 and dens["gap"] <= 4 and 26 <= _lr_h <= 36, str(dens) + f" lrH={_lr_h}")
+        mcol = pg.evaluate("""(() => {
+            const rgb = s => (s.match(/\\d+/g) || []).map(Number);
+            const sw = {};
+            document.querySelectorAll('#chModeToggles .ch-mode-btn').forEach(b => {
+                const i = b.querySelector('i'), cs = getComputedStyle(b);
+                sw[b.dataset.cm] = {bg: i ? getComputedStyle(i).backgroundColor : '', btnBg: cs.backgroundColor, btnBd: cs.borderTopColor};
+            });
+            const top = m => {
+                const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
+                const old = b.className, otr = b.style.transition;
+                b.style.transition = 'none';
+                b.classList.remove('locked'); b.classList.add(m); b.classList.add('on');
+                const cs = getComputedStyle(b.querySelector('.dot')), bs = getComputedStyle(b);
+                const r = {dot: cs.color, border: bs.borderTopColor, bg: bs.backgroundColor};
+                b.className = old; b.style.transition = otr; return r;
+            };
+            const logB = m => getComputedStyle(document.querySelector(`#logModeTabs button[data-lm="${m}"]`)).color;
+            const toRgb = c => { const d = document.createElement('div'); d.style.color = c; document.body.appendChild(d); const s = getComputedStyle(d).color; d.remove(); return s; };
+            const chRgb = (typeof CH_MODE_COLORS !== 'undefined') ? {dry: toRgb(CH_MODE_COLORS.dry), live: toRgb(CH_MODE_COLORS.live), real: toRgb(CH_MODE_COLORS.real)} : null;
+            const cmpRgb = (typeof CMP !== 'undefined' && CMP && CMP.colors) ? {dry: toRgb(CMP.colors.dry), live: toRgb(CMP.colors.live), real: toRgb(CMP.colors.real)} : null;
+            return {sw, topDry: top('dry').dot, topLive: top('live').dot, topReal: top('real').dot,
+                    topBdry: top('dry').border, topBlive: top('live').border, topBreal: top('real').border,
+                    logDry: logB('dry'), logLive: logB('live'), logReal: logB('real'),
+                    chColors: chRgb, cmpColors: cmpRgb,
+                    htmlYellow: /data-cm="live"[^>]*background:#d7bd7e/.test(document.documentElement.outerHTML)};
+        })()""")
+        _is_g = lambda s: len(_rgb3(s)) >= 3 and _rgb3(s)[1] > max(_rgb3(s)[0], _rgb3(s)[2])
+        _is_b = lambda s: len(_rgb3(s)) >= 3 and _rgb3(s)[2] > max(_rgb3(s)[0], _rgb3(s)[1])
+        _is_r = lambda s: len(_rgb3(s)) >= 3 and _rgb3(s)[0] > max(_rgb3(s)[1], _rgb3(s)[2])
+        check("#2618·#2620·#2622·#2623 모드 색상 100% 통일 — 차트 범례·차트 타점·상단 버튼·로그 필터 모두 가상=초록 · 모의=파랑 · 실전=빨강",
+              _is_g(mcol["sw"]["dry"]["bg"]) and _is_b(mcol["sw"]["live"]["bg"]) and _is_r(mcol["sw"]["real"]["bg"])
+              and mcol["chColors"] and mcol["cmpColors"]
+              and _is_g(mcol["chColors"]["dry"]) and _is_b(mcol["chColors"]["live"]) and _is_r(mcol["chColors"]["real"])
+              and _is_b(mcol["cmpColors"]["live"])
+              and _is_g(mcol["topDry"]) and _is_b(mcol["topLive"]) and _is_r(mcol["topReal"])
+              and _is_g(mcol["topBdry"]) and _is_b(mcol["topBlive"]) and _is_r(mcol["topBreal"])
+              and _is_g(mcol["logDry"]) and _is_b(mcol["logLive"]) and _is_r(mcol["logReal"])
+              and '#d7bd7e' not in mcol["sw"]["live"]["bg"],
+              str(mcol)[:300])
         check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
     finally:
         try:

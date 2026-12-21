@@ -2442,8 +2442,8 @@ class BotRunner:
                 cmd += ["--watchlist", self.watchlist]
             if account_id:
                 cmd += ["--auth", str(account_id)]
-            banner = (f"\n===== {now_str()} · {MODE_META[mode]['label']}"
-                      f"{' · 1회 점검' if once else ''} 시작 =====\n")
+            banner = (f"\n{now_str()} · 봇 시작 — {MODE_META[mode]['label']}"
+                      f"{' · 1회 점검' if once else ''}\n")
             try:
                 os.makedirs(self.dir, exist_ok=True)
                 w.stop_requested = False
@@ -2474,7 +2474,7 @@ class BotRunner:
         msg = ("정상 종료" if rc == 0 else f"비정상 종료 (코드 {rc})")
         try:
             if w._fh:
-                w._fh.write(f"===== {now_str()} · 종료: {msg} =====\n")
+                w._fh.write(f"{now_str()} · 종료: {msg}\n")
                 w._fh.close()
         except OSError:
             pass
@@ -6213,6 +6213,78 @@ table.dt.dock-table td.l{text-align:left}
   main>.rail{top:96px}
   .srv-ctrls{flex:0 0 auto}
 }
+/* ================= 대표님 실기 피드백(#2596~#2623): 모던 고딕 통일 · 전체 볼드 제거 · 여백 축소 · 모드 색상 통일 ================= */
+html,body,button,input,select,textarea,option,table,th,td,optgroup,.num,.ch-info .v,.ctip .r span:last-child,
+.ch-marker-pop .lg,.rule-expr textarea,.tunnel-url,.build-tag{
+  font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;
+}
+body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
+/* #2611~#2613 전체 볼드 제거 — 강조 없이 모든 글자 굵기 400 */
+*,*::before,*::after{font-weight:400 !important}
+.num,.ch-info .v,.ctip .r span:last-child,.ch-marker-pop .lg{font-variant-numeric:tabular-nums}
+/* #2607·#2608·#2633·#2634 관심종목 — 말풍선 없음 · 종목명 1줄만 · 가격 아래 '현재' 글자 없이 숫자만 */
+.list-head{font-size:12px;padding:4px 6px}
+.list-head span{font-size:12px}
+.lrow{min-height:30px;padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
+.lrow .l-name{line-height:1.35;min-width:0}
+.lrow .l-name b{font-size:13px;line-height:1.35}
+.lrow .l-px{line-height:1.2}
+.lrow .l-chg{line-height:1.2}
+.lrow .l-mult{line-height:1.2;color:#9aa3af}
+/* 왼쪽·가운데 보조 글자 — 9~11px 잔글씨를 우측 패널 기준으로 올림 */
+.left-box-head .sub,.left-box-head .cnt,.wl-empty,.wl-item .cd,.wl-item .add,.wlnote,.notice,
+.ret-sum,.ret-list-head,.ret-empty,.chart-head .meta,.cstat i,.cstat span,.stat i,.kv i,
+.strat-sec-h,.strat-grp-h,.strat-hint,.strat-empty,.subtabs button .cnt,.ind-empty,.addbox summary,
+.addform input,.addform select,.chctrl input,.clock,.ctrlsub,.hint,.pill,.mode-badge,.real-warn,.idx{font-size:12px}
+.ret-sum b{font-size:13px}
+.ret-row{font-size:13px;line-height:1.35}
+.ret-row .rn b{font-size:13px}
+.ret-row .rn i{font-size:11px}
+.ind-bar,.ind-bar select,.indcfg-row,.indcfg-row input[type=number],.indcfg-add{font-size:12px}
+.ind-chip{font-size:12px;line-height:1.5}
+.sb{font-size:11px}
+.strat-sec-h b,.strat-sec-h .btn{font-size:11.5px}
+.strat-row{font-size:12.5px}
+.idx .s{font-size:11px}
+.dt thead th{font-size:12px;color:var(--muted)}
+/* #2616·#2617 칸·패널 여백 축소 — 한 화면에 더 촘촘하게 (글자 잘림·겹침 없음) */
+main{padding:3px 4px}
+.pages{gap:3px}
+#page-main{gap:2px}
+.hts-grid{gap:3px}
+.panel-head{padding:5px 8px;min-height:30px}
+.panel .body{padding:6px 8px}
+.left-box-head{padding:4px 8px;min-height:26px}
+.left-split{gap:4px;padding:4px}
+.strat-sum{gap:4px;padding:4px 5px}
+.strat-card{padding:4px 6px;gap:1px}
+.strat-vtab{min-height:36px;padding:4px 3px 4px 6px}
+.btn{padding:4px 8px}
+.btn.xs{padding:3px 7px}
+.btn.sm{padding:4px 8px}
+.dt th,.dt td{padding:4px 6px}
+table.dt.dock-table thead th,table.dt.dock-table tbody td{padding:4px 6px}
+.rule-row{padding:3px 5px}
+/* #2618·#2620·#2622·#2623 모드 색상 통일 — 가상=초록 · 모의=파랑 · 실전=빨강 */
+.ch-mode-btn[data-cm="dry"]{color:#7ff0c2;border-color:#2f7a5e;background:#12241d}
+.ch-mode-btn[data-cm="live"]{color:#8fc6ff;border-color:#2f63a0;background:#101f33}
+.ch-mode-btn[data-cm="real"]{color:#ff9da8;border-color:#963c48;background:#2a1115}
+.ch-mode-btn.on[data-cm="dry"]{background:#1f7a55;color:#fff;border-color:#4fd3a2}
+.ch-mode-btn.on[data-cm="live"]{background:#1f5f9e;color:#fff;border-color:#62a4ec}
+.ch-mode-btn.on[data-cm="real"]{background:#a03642;color:#fff;border-color:#e57b88}
+.mode-badge.paper{color:#8fc6ff;border-color:#2f63a0;background:#101f33}
+/* #2631 폰트 사이즈 통일 — 좌·중·우 세 창 같은 항목 같은 크기: 본문·숫자·버튼·탭 13px / 표 헤더·보조 라벨 12px */
+body,button,input,select,textarea,option,
+.btn,.tabs button,.subtabs button,.pgsubtabs button,.pagetabs button,.seg button,.ch-mode-btn,
+.logbox,.tape-box,.tape-row,.tape-row b,.ob-row,.ob-now-row,.mord-row,
+.al .v,.cstat b,.ch-info,.ch-info .v,.ret-row,.ret-row .rn b,.num,.dt td,.dt td.num,
+.lrow .l-name b,.lrow .l-px b,.lrow .l-chg,.lrow .l-mult{font-size:13px}
+table.dt.dock-table{font-size:13px}
+table.dt.dock-table thead th,.dt th,.dt thead th,.tape-head,.tape-title,
+.sub,.panel-head .sub,.left-box-head .sub,.cstat i,.cstat span,.stat i,.kv i,.ind-bar,.ind-chip,.ret-sum,.chart-head .meta{font-size:12px}
+.hdr-ws,.mode-chip,.pos-basis,.al .k{font-size:12px}
+.tl-row .tl-x .code{font-size:12px}
+.tape-tag,.mord-tag{font-size:11px}
 </style>
 </head>
 <body>
@@ -6485,9 +6557,9 @@ table.dt.dock-table td.l{text-align:left}
       </div>
       <div class="chart-legend">
         <span class="ch-mode-toggles" id="chModeToggles" title="계좌 모드별 매수(▲)·매도(▼)·미체결(◇) 타점을 켜고 끕니다">
-          <button class="ch-mode-btn on" data-cm="dry"><i style="background:#86bfa8"></i>가상</button>
-          <button class="ch-mode-btn on" data-cm="live"><i style="background:#d7bd7e"></i>모의</button>
-          <button class="ch-mode-btn on" data-cm="real"><i style="background:#d46a74"></i>실전</button>
+          <button class="ch-mode-btn on" data-cm="dry"><i style="background:#63e0ae"></i>가상</button>
+          <button class="ch-mode-btn on" data-cm="live"><i style="background:#7fb6ff"></i>모의</button>
+          <button class="ch-mode-btn on" data-cm="real"><i style="background:#ff8d99"></i>실전</button>
         </span>
         <span><i style="background:var(--green)"></i>▲ 매수 체결</span>
         <span><i style="background:var(--amber)"></i>▼ 매도·익절·손절</span>
@@ -8101,24 +8173,16 @@ function leftStructSig(r, posMap){
           r.breakout_mult == null ? "" : r.breakout_mult,
           String(reason).slice(0, 60), pos ? pos.qty : ""].join("\u2021");
 }
+/* #2607·#2608: 관심종목 행은 말풍선(툴팁) 없이 종목명 1줄만 — 종목명 아래 보조 줄(제외·돌파·평균 거래대금 등)도 넣지 않는다 */
 function leftRowHtml(r, posMap){
   const pos = posMap[r.code];
   const v = leftRowValues(r, posMap);
-  const {pxv, priceLabel, chg, trTxt} = v;
-  const reason = r._kind === "e" ? (r.block_reason || r.note || "") : (r.note || "");
-  let badge;
-  if (pos && r._kind !== "q") badge = `<span class="badge ok">보유</span>`;
-  else if (r._kind === "q" || r._kind === "e") badge = leftStatusBadge(r, r._kind, pos);
-  else badge = "";
-  const mult = r.breakout_mult != null ? Number(r.breakout_mult).toFixed(1) + "배" : "";
-  const tip = [r.name, r.code, r.market, mult ? "돌파 " + mult : "", reason, pos ? "보유 " + n(pos.qty) + "주" : ""]
-                .filter(Boolean).join(" · ");
-  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}" title="${esc(tip)}">
+  const {pxv, chg, trTxt} = v;
+  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}">
       <div class="l-name">
         <b>${marketBadge(r.market)}${esc(r.name || "—")}${limitUpBadge(chg)}</b>
-        <span>${badge}${mult ? `<em style="font-style:normal;color:#be9a6a">${mult}</em>` : ""}${reason ? `<em style="font-style:normal">· ${esc(String(reason).slice(0, 24))}</em>` : ""}</span>
       </div>
-      <div class="l-px"><b>${pxv ? n(pxv) : "—"}</b><span>${priceLabel}</span></div>
+      <div class="l-px"><b>${pxv ? n(pxv) : "—"}</b></div>
       <div class="l-chg ${chg == null ? "zero" : cls(chg)}">${chg == null ? "—" : pct(chg)}</div>
       <div class="l-mult">${trTxt}억</div>
       <button class="lx" data-del="${esc(r.code)}" title="관심종목 삭제">×</button>
@@ -8841,7 +8905,7 @@ const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, in
   follow:true,            // v2.0.4 (1번): 최신 끝에서 실시간 추종 복귀
   modes:{dry:true, live:true, real:true},   // v2.0.4 (18번): 계좌별 타점 표시 토글
   marker:null};
-const CH_MODE_COLORS = {dry:"#86bfa8", live:"#d7bd7e", real:"#d46a74"};
+const CH_MODE_COLORS = {dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"};
 const CH_MODE_LABELS = {dry:"가상 연습", live:"모의 매매", real:"실전 매매"};
 try { const mm = JSON.parse(localStorage.getItem("kisDashMarkerModes")||"null"); if (mm && typeof mm === "object") CH.modes = Object.assign(CH.modes, mm); } catch(e){}
 
@@ -9693,7 +9757,7 @@ function drawChart(){
     }
     usedY.push(ly);
     g.save();
-    g.font = (emphasize ? "600 " : "") + "11px ui-monospace,Menlo,monospace";
+    g.font = "11px ui-monospace,Menlo,monospace";
     g.textAlign = "left";
     g.globalAlpha = emphasize ? (0.55 + 0.45 * blinkA) : 0.92;
     g.fillStyle = emphasize ? "#ffe6a8" : color;
@@ -12360,7 +12424,7 @@ const RET_LIB = {hourly: "시간", daily: "일", weekly: "주", monthly: "월", 
 const RET_COLORS = {all:"#86bfa8", swing:"#b79a52", scalp:"#8f7bff"};
 const RET_NAMES = {all:"전체 누적", swing:"스윙", scalp:"단타"};
 const RET_PALETTE = ["#b79a52","#8f7bff","#5f9ea0","#c98a5a","#7f9cc7","#b06f8f","#a88a55","#6f9f7f"];
-const CMP = {data:null, at:0, busy:false, colors:{dry:"#86bfa8", live:"#d7bd7e", real:"#d46a74"}, labels:{dry:"가상 연습", live:"모의 매매", real:"실전 매매"}};
+const CMP = {data:null, at:0, busy:false, colors:{dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"}, labels:{dry:"가상 연습", live:"모의 매매", real:"실전 매매"}};
 /* v2.0.4 (16번 · 연동 1원칙): 전략 그룹이 추가·삭제되면 상단 잔고·수익률 버튼·그래프·표를 함께 갱신 */
 function syncRetGroups(){
   const gs = stratGroups();
@@ -15347,7 +15411,6 @@ def main(argv=None):
     if cfg.get("tunnel") is not None:
         cfg["tunnel"].port = port
     url = f"http://{HOST}:{port}/"
-    print("=" * 70)
     print("  OTAKU TRADER · 웹 대시보드")
     print(f"주소       : {url}")
     if port != args.port:
@@ -15358,7 +15421,6 @@ def main(argv=None):
         print(f"시세 서버  : {cfg['market'].mock_base} (로컬 모의서버 · 실제 한투 아님)")
     print("  - 이 창을 닫으면 대시보드가 꺼집니다 (봇은 별도 프로세스로 계속 돕니다).")
     print("  - 브라우저가 자동으로 열리지 않으면 위 주소를 직접 여세요.")
-    print("=" * 70)
 
     if not args.no_browser and not getattr(args, "no_open", False):
         threading.Thread(target=lambda: (time.sleep(0.7), open_dashboard_browser(url)), daemon=True).start()
