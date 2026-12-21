@@ -12135,6 +12135,8 @@ function drawPrevChart(){
       if (rel1 - rel0 < 0.002){ RULE.selBox = null; drawPrevChart(); return; }
       let ns = v0.start + Math.floor(rel0 * v0.count);
       let nc = Math.max(1, Math.ceil((rel1 - rel0) * v0.count));
+      // 거의 전체 구간을 선택하면 현재 구간 전체로 스냅
+      if (rel1 - rel0 >= 0.99){ ns = v0.start; nc = v0.count; }
       if (nc < minC){ const mid = ns + nc / 2; nc = minC; ns = Math.round(mid - nc / 2); }
       ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
       RULE.view = {start: ns, count: nc, total: total, sim: v0.sim};

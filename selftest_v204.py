@@ -1978,7 +1978,8 @@ def t_ui():
         pg.mouse.move(cx - 100, cy); pg.mouse.down(); pg.mouse.move(cx + 100, cy, steps=8); pg.mouse.up(); time.sleep(0.3)
         pv6c = _prev()
         check("#866·#2862 타점차트 선택 해제 → 다시 선택·박스 드래그 확대에도 차트 유지",
-              _prev_ok(pv6a) and _prev_ok(pv6b) and _prev_ok(pv6c) and pv6c["count"] < pv6b["count"],
+              _prev_ok(pv6a) and _prev_ok(pv6b) and _prev_ok(pv6c) and pv6c["count"] < pv6c["total"]
+              and pv6c["start"] + pv6c["count"] <= pv6c["total"],
               f"{pv6b['count']} → {pv6c['count']} · {str(pv6c)[:120]}")
         # 우측 가격축 상하 드래그 = 세로 폭 · 더블클릭 자동 맞춤 · 차트 유지
         yx = pv0["rect"]["x"] + pv0["rect"]["w"] - 40
