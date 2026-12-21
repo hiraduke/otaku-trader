@@ -1075,7 +1075,8 @@ def default_sell_strategy(group):
     st = json.loads(json.dumps(base, ensure_ascii=False))
     st.update({"id": "scalp_sell" if g == "scalp" else "swing_sell",
                "name": "단타 매도 규칙" if g == "scalp" else "스윙 매도 규칙",
-               "supported": False, "enabled": True, "side": "sell", "group": g})
+               # #2378-2: 매도 규칙 전략은 봇이 _enabled_strategies('sell') 로 실제 적용한다 — '준비 중'으로 남기지 않는다
+               "supported": True, "enabled": True, "side": "sell", "group": g})
     return st
 
 
@@ -1099,6 +1100,8 @@ def normalize_strategy(s):
     out["enabled"] = bool(s.get("enabled", base.get("enabled", False)))
     out["side"] = "sell" if str(s.get("side") or "").strip().lower() == "sell" else "buy"
     out["group"] = grp
+    if out["side"] == "sell":
+        out["supported"] = True      # #2378-2: 매도 규칙(스윙·단타 매도)은 봇이 적용한다
     for k in ("budget_total", "budget_per_symbol", "max_daily_buys", "max_positions"):
         out[k] = _int(s.get(k), base.get(k, 0))
     out["daily_loss_limit_pct"] = round(_float(s.get("daily_loss_limit_pct"), base.get("daily_loss_limit_pct", 0.0)), 2)
@@ -1519,6 +1522,17 @@ class MarketData:
                 return bars[-days:], "cache", fetched_at, True, msg
             raise MarketUnavailable(f"일봉을 가져오지 못했습니다: {msg}")
 
+    def cached_quote(self, code, max_age=120.0, kind="paper"):
+        """네트워크 없이 최근 캐시된 현재가(WS 틱·REST 조회)만 반환한다."""
+        try:
+            with self._price_lock:
+                hit = self._price.get((str(code or "").upper(), kind))
+            if not hit or time.time() - hit[0] > max_age:
+                return None
+            return dict(hit[1] or {})
+        except Exception:
+            return None
+
     # ---- 현재가 (짧은 캐시)
     def price(self, code, max_age=15, kind="paper"):
         now = time.time()
@@ -1934,36 +1948,87 @@ def _scan_posix():
     return rows
 
 
-def _scan_windows():
-    rows = []
+def _decode_proc_bytes(raw):
+    """프로세스 명령 출력(bytes)을 안전하게 문자열로 — UTF-8/cp949 혼재로 UnicodeDecodeError 가 나지 않게."""
+    if not raw:
+        return ""
+    if len(raw) >= 2 and raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return raw.decode("utf-16")
+        except (UnicodeDecodeError, LookupError):
+            pass
+    for enc in ("utf-8", "cp949", "mbcs"):
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def _run_powershell(ps, timeout=12):
+    """PowerShell -Command 실행 → 표준출력 문자열. 실패·인코딩 오류에도 예외 대신 빈 문자열."""
     try:
         out = subprocess.run(
-            ["wmic", "process", "where", "name like '%python%'",
-             "get", "ProcessId,CommandLine", "/format:csv"],
-            capture_output=True, text=True, timeout=8,
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            capture_output=True, timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for line in (out.stdout or "").splitlines():
-            line = line.strip()
-            if not line or line.lower().startswith("node,"):
-                continue
-            parts = line.split(",")
-            if len(parts) >= 3 and parts[-1].strip().isdigit():
-                rows.append((int(parts[-1].strip()), ",".join(parts[1:-1])))
     except (OSError, subprocess.SubprocessError):
-        pass
+        return ""
+    return _decode_proc_bytes(out.stdout or "")
+
+
+def _scan_cmd_noise(cmd):
+    """프로세스 *스캔 명령*(powershell -Command ... Where-Object ...)의 명령행인지.
+
+    #2362·#2363: 구버전 폴백 PowerShell 명령 `... -like '*kis_bot.py*'` 은 **자기 자신의 명령행**에도
+    'kis_bot.py' 문자열이 들어 있어 스스로를 가상 연습 봇(PID=PowerShell)으로 오인했다.
+    그 결과 봇이 전혀 없어도 '실행 중 · 가상 연습'으로 보이고, [중지]는 이미 끝난 PowerShell만 죽여
+    상태가 그대로 남았다. 스캔 명령행은 절대 봇·모의서버로 취급하지 않는다.
+    """
+    low = str(cmd or "").lower()
+    return ("powershell" in low or "pwsh" in low or "get-ciminstance" in low
+            or "where-object" in low or "win32_process" in low or "-command" in low)
+
+
+def _scan_windows():
+    """Windows: python/pythonw 등으로 실행 중인 봇·대시보드·연습 서버 프로세스 [(pid, cmdline)].
+
+    - Windows 11 24H2 부터 WMIC 가 기본 제거라 PowerShell CIM(Win32_Process, UTF-8)을 먼저 쓴다.
+    - PowerShell 이 막힌 PC 는 wmic CSV 로 폴백한다(csv 모듈로 따옴표·쉼표 처리, 바이트 직접 디코딩).
+    - text=True 기본 인코딩(cp949/UTF-8 불일치)으로 스캔 전체가 UnicodeDecodeError 로 죽지 않게
+      어떤 경우든 빈 목록으로 돌려준다.
+    - #2362: PowerShell/pwsh 자신의 프로세스는 스캔 대상에서 제외해 자기 자신을 봇으로 오인하지 않는다.
+    """
+    rows = []
+    ps = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+          "$ErrorActionPreference='SilentlyContinue';"
+          "Get-CimInstance Win32_Process | "
+          "Where-Object { $_.Name -notmatch '^(powershell|pwsh|cmd|wmic)\\.exe$' -and "
+          "$_.CommandLine -match 'kis_bot\\.py|web_dashboard\\.py|mock_server\\.py' } | "
+          "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
+    for line in (_run_powershell(ps) or "").splitlines():
+        line = line.strip()
+        if "|" in line:
+            pid, cmd = line.split("|", 1)
+            if pid.strip().isdigit() and not _scan_cmd_noise(cmd):
+                rows.append((int(pid.strip()), cmd.strip()))
     if rows:
         return rows
     try:
-        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' } | "
-              "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                             capture_output=True, text=True, timeout=10,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for line in (out.stdout or "").splitlines():
-            if "|" in line:
-                pid, cmd = line.split("|", 1)
-                if pid.strip().isdigit():
-                    rows.append((int(pid.strip()), cmd.strip()))
+        import csv
+        import io
+        out = subprocess.run(
+            ["wmic", "process", "where", "name like '%python%'",
+             "get", "ProcessId,CommandLine", "/format:csv"],
+            capture_output=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        text = _decode_proc_bytes(out.stdout or "")
+        for parts in csv.reader(io.StringIO(text)):
+            parts = [p.strip() for p in parts]
+            if len(parts) >= 3 and parts[-1].isdigit() and parts[0].lower() != "node":
+                cmd = ",".join(parts[1:-1])
+                if not _scan_cmd_noise(cmd):
+                    rows.append((int(parts[-1]), cmd))
     except (OSError, subprocess.SubprocessError):
         pass
     return rows
@@ -1981,9 +2046,10 @@ def scan_bot_processes(use_cache=True):
     for pid, cmd in raw:
         if pid == me:
             continue
-        if "kis_bot.py" not in cmd or "web_dashboard.py" in cmd:
+        low = str(cmd or "").lower()
+        if _scan_cmd_noise(low) or "kis_bot.py" not in low or "web_dashboard.py" in low:
             continue
-        md = "real" if "--live-real" in cmd else ("live" if "--live-paper" in cmd else "dry")
+        md = "real" if "--live-real" in low else ("live" if "--live-paper" in low else "dry")
         rows.append((pid, md, cmd))
     with _SCAN_LOCK:
         _SCAN_CACHE["at"] = now
@@ -1991,22 +2057,140 @@ def scan_bot_processes(use_cache=True):
     return list(rows)
 
 
+def _is_practice_mock_cmd(cmd):
+    """practice_local_mock.bat 이 띄우는 연습용 로컬 모의서버(mock_server.py, 기본 18099)인지.
+
+    대시보드가 --mock-base 로 쓰는 다른 포트의 모의서버는 시세 공급원이므로 건드리지 않는다.
+    """
+    low = str(cmd or "").lower()
+    if _scan_cmd_noise(low) or "mock_server.py" not in low or "web_dashboard.py" in low or "kis_bot.py" in low:
+        return False
+    m = re.search(r"--port[=\s]+(\d+)", low)
+    return (m.group(1) == "18099") if m else True
+
+
+def scan_aux_processes():
+    """가상 연습 보조 프로세스(연습용 mock_server.py) [(pid, kind, cmdline)] — 대시보드 자신은 제외."""
+    raw = _scan_windows() if os.name == "nt" else _scan_posix()
+    me = os.getpid()
+    rows = []
+    for pid, cmd in raw:
+        if pid == me:
+            continue
+        if _is_practice_mock_cmd(cmd):
+            rows.append((pid, "mock", cmd))
+    return rows
+
+
 def _pid_alive(pid):
     if not pid:
         return False
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
     if os.name == "nt":
         try:
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                                 capture_output=True, text=True, timeout=8,
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+                                 capture_output=True, timeout=8,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return str(pid) in (out.stdout or "")
+            txt = _decode_proc_bytes(out.stdout or "")
+            # CSV: "pythonw.exe","1234",... / 없으면 안내 문구(숫자 없음)
+            return re.search(rf'(?:^|[,\s"]){pid}(?:[,\s"]|$)', txt) is not None
         except (OSError, subprocess.SubprocessError):
             return False
+    # POSIX: 좀비(Z)는 이미 죽은 프로세스로 본다
     try:
-        os.kill(int(pid), 0)
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            st = f.read().decode("utf-8", "replace")
+        rp = st.rfind(")")
+        if rp >= 0 and len(st) > rp + 2 and st[rp + 2] == "Z":
+            return False
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
         return True
     except OSError:
         return False
+
+
+def _pid_cmdline(pid):
+    """PID 의 명령행(확인 가능할 때). 실패하면 빈 문자열."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return ""
+    if pid <= 0:
+        return ""
+    if os.name == "nt":
+        ps = ("$ErrorActionPreference='SilentlyContinue';"
+              f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine")
+        return (_run_powershell(ps, timeout=8) or "").strip()
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return " ".join(x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x)
+    except OSError:
+        return ""
+
+
+def _kill_process_tree(pid, timeout=8.0):
+    """PID 와 하위 프로세스 트리를 확실히 종료한다. 실제로 죽은 것을 확인했을 때만 True.
+
+    Windows: taskkill /T /F(System32 절대경로 우선) → 종료 확인 폴링 → 남으면 /F 재시도·os.kill 폴백.
+    종료 확인 없이 '성공'으로 기록하던 기존 동작 때문에 죽지 않은 가상 연습이 실행 중으로 남았다.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    if os.name == "nt":
+        tk = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+        base = tk if os.path.exists(tk) else "taskkill"
+        for args in (["/PID", str(pid), "/T", "/F"], ["/PID", str(pid), "/F"]):
+            try:
+                subprocess.run([base] + args, capture_output=True, timeout=10,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.SubprocessError):
+                pass
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if not _pid_alive(pid):
+                    return True
+                time.sleep(0.15)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            if not _pid_alive(pid):
+                return True
+            time.sleep(0.15)
+        return not _pid_alive(pid)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    deadline = time.time() + min(timeout, 4.0)
+    while time.time() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not _pid_alive(pid)
 
 
 class BotBusy(RuntimeError):
@@ -2029,6 +2213,7 @@ class BotWorker:
         self.console = os.path.join(base_dir, f"console_{mode}.log")
         self.proc = None
         self._fh = None
+        self.stop_requested = False      # 사용자가 [중지] 로 멈춘 것과 비정상 종료를 구분(_watch 기록 경합 방지)
 
 
 class BotRunner:
@@ -2053,6 +2238,39 @@ class BotRunner:
         # #1335·#1336: [중지] 직전에 실행 중이던 모드 조합 ([시작]으로 그대로 복원)
         self.restore_path = os.path.join(self.dir, "last_running_modes.json")
         self.workers = {m: BotWorker(m, self.dir) for m in self.MODES}
+        # #2362: 서버 기동 시 이전 실행의 runtime_*.json 에 남은 stale pid / 상태를 실제 프로세스 기준으로 정리
+        try:
+            self._reconcile_stale_runtime()
+        except Exception:
+            pass
+
+    def _reconcile_stale_runtime(self):
+        """#2362: 상태 파일(runtime_*.json)의 pid 를 그대로 믿지 않고 실제 프로세스 존재·명령행으로 판정한다.
+
+        - 살아 있는 kis_bot.py 프로세스가 아니면 pid·once 를 지우고 종료 상태로 정리한다.
+        - 그래야 서버 재기동 직후 봇이 없는데도 '실행 중 · 가상 연습'과 [시작] 비활성으로 남지 않는다.
+        """
+        for m in self.MODES:
+            rt = self._runtime(m)
+            pid = rt.get("pid")
+            if not pid:
+                continue
+            try:
+                pid = int(pid)
+            except (TypeError, ValueError):
+                pid = 0
+            cmd = str(_pid_cmdline(pid) or "").lower() if pid > 0 else ""
+            if cmd and "kis_bot.py" in cmd and "web_dashboard.py" not in cmd:
+                continue      # 실제로 살아 있는 봇 — 유지
+            self._save_runtime(m, pid=None, once=False, last_exit_code=rt.get("last_exit_code"),
+                               last_result=rt.get("last_result") or "이전 실행 종료 — 상태 정리",
+                               last_stopped_at=now_str(), last_stopped_ts=time.time())
+        # legacy 미러에도 stale pid 가 남지 않게
+        try:
+            if self._runtime(None).get("pid"):
+                self._save_runtime(None, pid=None, once=False)
+        except Exception:
+            pass
 
     # ---- 기존 단일 슬롯 호환 (dry 슬롯을 가리킨다)
     @property
@@ -2228,6 +2446,7 @@ class BotRunner:
                       f"{' · 1회 점검' if once else ''} 시작 =====\n")
             try:
                 os.makedirs(self.dir, exist_ok=True)
+                w.stop_requested = False
                 w._fh = open(w.console, "a", encoding="utf-8")
                 w._fh.write(banner)
                 w._fh.flush()
@@ -2279,6 +2498,18 @@ class BotRunner:
             w._fh = None
         except Exception:
             pass
+        if getattr(w, "stop_requested", False):
+            # 사용자가 [중지]·[서버 종료] 로 멈춘 경우 — 비정상 종료 문구로 덮어쓰지 않는다
+            w.stop_requested = False
+            try:
+                w.proc = None
+            except Exception:
+                pass
+            invalidate_scan_cache()
+            self._save_runtime(mode, last_exit_code=rc, last_result="사용자가 중지했습니다",
+                               exit_reason="", last_stopped_ts=time.time(),
+                               last_stopped_at=now_str(), once=once, pid=None)
+            return
         w.proc = None                          # v2.0.3: 종료된 프로세스 핸들 정리
         invalidate_scan_cache()                # v2.0.3: 스캔 캐시 즉시 초기화 → 시작 버튼 즉시 활성
         self._save_runtime(mode, last_exit_code=rc, last_result=msg,
@@ -2291,64 +2522,90 @@ class BotRunner:
 
         #1335·#1336: mode 없이 전체를 멈출 때(수동 강제 정지 [중지])는
         중지 직전 실행 중이던 모드 조합을 저장해 [시작]이 그대로 복원할 수 있게 한다.
+        #2353: Windows 에서 이전 서버가 띄운(핸들이 없는) 가상 연습 봇도 놓치지 않게
+         ① 프로세스 스캔 ② 런타임 파일의 pid 교차 확인 ③ 이 서버의 Popen 핸들 셋을 모두 모은 뒤,
+         taskkill /T /F 로 PID 트리를 끊고 실제 종료를 확인한 PID 만 기록한다.
+         가상 연습(전체·dry) 중지에는 연습용 mock_server.py 프로세스도 함께 정리한다.
         """
         with self._lock:
             targets_modes = [mode] if mode in self.workers else list(self.MODES)
-            stopped, stopped_modes = [], []
             scanned = scan_bot_processes(use_cache=False)
-            targets = set()
+            by_mode = {m: set() for m in targets_modes}
             for r in scanned:
                 try:
                     pid, mm = int(r[0]), str(r[1] or "dry")
                 except Exception:
                     continue
-                if mode not in self.workers or mm == mode:
-                    targets.add(pid)
+                if mm in by_mode:
+                    by_mode[mm].add(pid)
             procs = {}
             for m in targets_modes:
                 w = self.workers[m]
-                if w.proc and w.proc.poll() is None:
-                    targets.add(w.proc.pid)
-                    procs[m] = w.proc
-            for pid in sorted(targets):
-                if pid == os.getpid():
+                proc = getattr(w, "proc", None)
+                if proc is not None:
+                    try:
+                        alive = proc.poll() is None
+                    except Exception:
+                        alive = False
+                    if alive:
+                        by_mode[m].add(int(proc.pid))
+                        procs[m] = proc
+            # 런타임 파일에 기록된 pid 교차 확인 — 스캔이 놓친(또는 다른 서버가 띄운) 가상 연습 봇도 대상에 넣는다
+            for m in targets_modes:
+                try:
+                    rt_pid = self._runtime(m).get("pid")
+                except Exception:
+                    rt_pid = None
+                if not rt_pid:
                     continue
-                if os.name == "nt":
-                    try:
-                        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                                       capture_output=True, timeout=10,
-                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                try:
+                    rt_pid = int(rt_pid)
+                except (TypeError, ValueError):
+                    continue
+                if rt_pid in by_mode[m]:
+                    continue
+                cmd = str(_pid_cmdline(rt_pid) or "").lower()
+                if cmd and "kis_bot.py" in cmd and "web_dashboard.py" not in cmd:
+                    by_mode[m].add(rt_pid)
+            # 이 서버의 워커는 사용자가 중지했다고 표시(_watch 가 '비정상 종료'로 덮어쓰지 않게)
+            for m in targets_modes:
+                try:
+                    self.workers[m].stop_requested = True
+                except Exception:
+                    pass
+            stopped = []
+            for m in targets_modes:
+                for pid in sorted(by_mode[m]):
+                    if pid == os.getpid():
+                        continue
+                    if _kill_process_tree(pid, timeout=timeout):
                         stopped.append(pid)
-                    except (OSError, subprocess.SubprocessError):
-                        pass
-                else:
-                    try:
-                        os.kill(pid, signal.SIGTERM)
-                        stopped.append(pid)
-                    except OSError:
-                        pass
             for proc in procs.values():
                 try:
-                    proc.wait(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-            if os.name != "nt":
-                deadline = time.time() + 3.0
-                while time.time() < deadline:
-                    alive = [p for p in stopped if _pid_alive(p)]
-                    if not alive:
-                        break
-                    time.sleep(0.2)
-                for pid in [p for p in stopped if _pid_alive(p)]:
+                    proc.wait(timeout=max(1.0, min(timeout, 3.0)))
+                except (subprocess.TimeoutExpired, OSError):
                     try:
-                        os.kill(pid, signal.SIGKILL)
-                    except OSError:
+                        proc.kill()
+                    except Exception:
                         pass
+            # 가상 연습(전체·dry)에는 연습용 로컬 모의서버(mock_server.py)도 함께 종료
+            aux_stopped = []
+            if mode is None or mode == "dry":
+                try:
+                    aux_rows = scan_aux_processes()
+                except Exception:
+                    aux_rows = []
+                for apid, _kind, _cmd in aux_rows:
+                    try:
+                        if _kill_process_tree(int(apid), timeout=timeout):
+                            aux_stopped.append(int(apid))
+                    except (TypeError, ValueError):
+                        continue
+            stopped_modes = []
             for m in targets_modes:
                 w = self.workers[m]
-                if w.proc and (w.proc.poll() is not None or w.proc.pid not in targets):
-                    pass
-                if w.proc is None and w._fh is None and m not in procs:
+                had = sorted(p for p in by_mode[m] if p in stopped)
+                if not (had or m in procs or w.proc is not None or w._fh is not None):
                     continue
                 w.proc = None
                 if w._fh:
@@ -2357,19 +2614,31 @@ class BotRunner:
                     except OSError:
                         pass
                     w._fh = None
-                if m in procs or any((r[1] or "dry") == m for r in scanned if int(r[0]) in stopped):
+                if had:
                     stopped_modes.append(m)
                     self._save_runtime(m, last_stopped_at=now_str(), last_result="사용자가 중지했습니다",
+                                       exit_reason="", last_stopped_ts=time.time(),
                                        once=False, pid=None)
+                else:
+                    # 이 서버가 띄운 핸들은 있었지만 이미 죽어 있던 워커 — pid 만 정리
+                    self._save_runtime(m, pid=None, once=False)
+                try:
+                    w.stop_requested = False
+                except Exception:
+                    pass
             # legacy 미러(runtime.json)도 항상 갱신
             if not stopped_modes:
                 self._save_runtime(None, last_stopped_at=now_str(), last_result="사용자가 중지했습니다",
-                                   once=False, pid=None)
+                                   exit_reason="", once=False, pid=None)
+            else:
+                # 방금 끝난 모드가 아닌 다른 모드의 pid 가 미러에 남지 않게
+                self._save_runtime(None, pid=None)
             # #1335·#1336: 전체 중지([중지]) 직전 실행 조합 저장 → [시작] 시 그대로 복원
             if mode not in self.workers and remember and stopped_modes:
                 self._save_restore_modes(stopped_modes)
             invalidate_scan_cache()
-            return {"stopped": stopped, "was_running": bool(stopped), "modes": stopped_modes}
+            return {"stopped": stopped, "was_running": bool(stopped), "modes": stopped_modes,
+                    "aux_stopped": aux_stopped}
 
 
 # ---------------------------------------------------------------- 수동 주문
@@ -3424,6 +3693,92 @@ def build_fill_context(cfg, mode, code="", date="", ts="", window=90):
             "logs": logs[-25:]}
 
 
+def _krx_session_now(now=None):
+    """KRX 정규장 시간대(평일 09:00~15:30)."""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return False
+    hm = now.hour * 100 + now.minute
+    return 900 <= hm <= 1530
+
+
+def _today_live_daily_bar(cfg, code):
+    """#2389·#2390: 장중 오늘 일봉(진행 중 봉)을 현재가·오늘 1분봉(정규장)·WS 틱으로 만든다.
+
+    기준은 일봉과 같은 KRX 정규장(09:00~15:30)이다 — NXT 프리·애프터 분봉(bars_nxt_minute)은 섞지 않는다.
+    오늘 데이터(오늘 정규장 1분봉·WS 현재 분봉·WS 캐시 현재가)가 확인될 때만 만들고 과거 데이터만 있으면 None.
+    OHLC 는 한 출처로 통일한다 — KIS 현재가(시·고·저)가 있으면 그것으로, 없으면 오늘 정규장 분봉으로만.
+    """
+    td = datetime.now().strftime("%Y%m%d")
+    market = cfg.get("market")
+    if market is None:
+        return None
+    mins = []
+    try:
+        if data_collector is not None and cfg.get("data_dir"):
+            rows = data_collector.get_minute_bars(cfg["data_dir"], code, tf="1m", limit=600)
+            mins = [b for b in rows if str(b.get("d") or "")[:8] == td
+                    and "0900" <= str(b.get("d") or "")[8:12] <= "1530"]
+    except Exception:
+        mins = []
+    ws_cur = None
+    try:
+        with _WS_MIN_LOCK:
+            cur = (cfg.get("_ws_minutes") or {}).get(code)
+        if cur and str(cur.get("ts") or "")[:8] == td and "0900" <= str(cur.get("ts"))[8:12] <= "1530":
+            ws_cur = dict(cur)
+    except Exception:
+        ws_cur = None
+    quote = None
+    try:
+        quote = market.cached_quote(code, max_age=180.0)
+    except Exception:
+        quote = None
+    is_mock = bool(getattr(market, "mock_base", None))
+    if quote is None and not is_mock and _krx_session_now():
+        try:
+            quote = market.price(code, max_age=30)
+        except Exception:
+            quote = None
+    ws_quote = bool(quote and quote.get("ws"))
+    if not mins and ws_cur is None and not ws_quote:
+        return None
+    if quote and _float(quote.get("open")) > 0 and _float(quote.get("high")) > 0 \
+            and _float(quote.get("low")) > 0 and _float(quote.get("price")) > 0:
+        o, h, l, c = (_float(quote.get("open")), _float(quote.get("high")),
+                      _float(quote.get("low")), _float(quote.get("price")))
+        if ws_cur:
+            h = max(h, _float(ws_cur.get("h")) or 0.0)
+            l0 = _float(ws_cur.get("l")) or 0.0
+            if l0 > 0:
+                l = min(l, l0)
+            c = _float(ws_cur.get("c")) or c
+        src = "kis_ws_quote" if ws_quote else "kis_quote"
+    else:
+        allm = list(mins) + ([ws_cur] if ws_cur else [])
+        if not allm:
+            return None
+        allm.sort(key=lambda b: str(b.get("d") or ""))
+        cs = [x for x in (_float(b.get("c")) for b in allm) if x > 0]
+        if not cs:
+            return None
+        o = _float(allm[0].get("o")) or cs[0]
+        c = cs[-1]
+        h = max([_float(b.get("h")) or _float(b.get("c")) for b in allm] + [c])
+        ls = [x for x in ((_float(b.get("l")) or _float(b.get("c"))) for b in allm) if x > 0]
+        l = min(ls + [c]) if ls else c
+        src = "krx_minute"
+    v = _float(quote.get("volume")) if quote else 0.0
+    if v <= 0:
+        seen_min = {str(b.get("d")) for b in mins}
+        v = sum(_float(b.get("v")) for b in mins)
+        if ws_cur and str(ws_cur.get("ts")) not in seen_min:
+            v += _float(ws_cur.get("v"))
+    t = c * v
+    return {"d": td, "o": round(o, 4), "h": round(h, 4), "l": round(l, 4), "c": round(c, 4),
+            "v": round(v, 2), "t": round(t, 2), "live": True, "src": src}
+
+
 def build_chart(cfg, code, mode, days=300, tf="D"):
     """차트 데이터. bars_cache.db 에 있으면 네트워크 없이 즉시 반환한다."""
     code = (code or "").strip().upper()
@@ -3460,6 +3815,31 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
         full = resample_daily(daily, tf) if tf in ("W", "M") else daily
     if not full:
         raise MarketUnavailable(f"{code} 봉 데이터가 없습니다.")
+    live_today = None
+    if tf in ("D", "W", "M"):
+        # #2389·#2390: 장중에는 아직 마감되지 않은 오늘 일봉을 현재가·오늘 1분봉(KRX 정규장)으로 붙인다
+        try:
+            live_today = _today_live_daily_bar(cfg, code)
+        except Exception:
+            live_today = None
+        if live_today:
+            td_live = live_today["d"]
+            full = [b for b in full if str(b.get("d") or "") < td_live] + [live_today]
+            if tf in ("W", "M"):
+                full = resample_daily(full, tf)
+    elif tf == "1m":
+        # #2389·#2390: 1분봉 차트에도 지금 진행 중인 WS 분봉을 붙여 오늘 장중 흐름이 끊기지 않게 한다
+        try:
+            with _WS_MIN_LOCK:
+                cur = dict((cfg.get("_ws_minutes") or {}).get(code) or {})
+            ts = str(cur.get("ts") or "")
+            if ts and (not full or ts > str(full[-1].get("d") or "")):
+                c_ = _float(cur.get("c"))
+                v_ = _float(cur.get("v"))
+                full = list(full) + [{"d": ts, "o": _float(cur.get("o")) or c_, "h": _float(cur.get("h")) or c_,
+                                      "l": _float(cur.get("l")) or c_, "c": c_, "v": v_, "t": c_ * v_}]
+        except Exception:
+            pass
     full = full[-(days * 3 if tf in ("W", "M") else days):]
     ind_full = compute_indicators(full, settings)
     offset = max(0, len(full) - days)
@@ -3564,6 +3944,8 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
     return {
         "ok": True, "code": code, "name": name, "market": (symbols.get(code) or {}).get("market", ""),
         "source": source, "fetched_at": fetched_at, "stale": stale, "warn": warn,
+        "market_basis": "KRX 정규장 일봉", "live_today": bool(live_today),
+        "live_today_src": (live_today or {}).get("src") or "",
         "tf": tf, "bars": bars, "ind": ind,
         "markers": {"buys": buys, "sells": sells, "unfilled": unfilled, "by_mode": by_mode},
         "lines": lines,
@@ -3581,6 +3963,183 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
 _WS_MIN_LOCK = threading.Lock()
 
 
+# ---------------------------------------------------------------- #2382·#2384·#2386: 실시간 체결창(tape)
+_TAPE_LOCK = threading.Lock()
+TAPE_MAX = 120
+
+
+def _tape_side(tick, prev_px=None):
+    """체결 방향 추정 — 매수 체결(buy, 빨강) / 매도 체결(sell, 파랑).
+
+    H0STCNT0 에는 체결구분 필드가 없어 ① 현재가 ≥ 매도호가 → 매수, ② 현재가 ≤ 매수호가 → 매도,
+    ③ 호가가 없으면 직전 체결가 대비 상승 → 매수 / 하락 → 매도 로 추정한다.
+    """
+    px = _float((tick or {}).get("price"))
+    ask = _float((tick or {}).get("ask"))
+    bid = _float((tick or {}).get("bid"))
+    if px > 0 and ask > 0 and px >= ask:
+        return "buy"
+    if px > 0 and bid > 0 and px <= bid:
+        return "sell"
+    if prev_px and px:
+        return "buy" if px >= prev_px else "sell"
+    return "buy" if _float((tick or {}).get("change_sign")) == 2 or _float((tick or {}).get("change_pct")) >= 0 else "sell"
+
+
+def record_tape_tick(cfg, tick):
+    """웹소켓 체결 틱을 종목별 링버퍼(최근 120건)와 누적 요약(체결강도)에 기록한다."""
+    code = str((tick or {}).get("code") or "").upper()
+    px = _float((tick or {}).get("price"))
+    qty = _float((tick or {}).get("volume"))
+    if not code or px <= 0:
+        return None
+    with _TAPE_LOCK:
+        store = cfg.setdefault("_tape", {"seq": 0, "ticks": {}, "sum": {}})
+        ticks = store["ticks"].setdefault(code, [])
+        sm = store["sum"].setdefault(code, {"buy_vol": 0.0, "sell_vol": 0.0})
+        prev = _float(ticks[0].get("price")) if ticks else None
+        side = _tape_side(tick, prev_px=prev)
+        if side == "buy":
+            sm["buy_vol"] = _float(sm.get("buy_vol")) + qty
+        else:
+            sm["sell_vol"] = _float(sm.get("sell_vol")) + qty
+        store["seq"] = int(store.get("seq") or 0) + 1
+        item = {"seq": store["seq"], "t": str(tick.get("time") or ""), "price": px, "qty": qty,
+                "side": side, "acc_volume": _float(tick.get("acc_volume")),
+                "acc_value": _float(tick.get("acc_value")),
+                "change_pct": _float(tick.get("change_pct"))}
+        ticks.insert(0, item)
+        del ticks[TAPE_MAX:]
+        return item
+
+
+def build_tape(cfg, code, since=0):
+    """실시간 체결창 데이터 — 종목별 최근 틱(seq > since) + 누적거래량·체결강도 요약."""
+    code = str(code or "").strip().upper()
+    if not CODE_RE.match(code):
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다 (예: 005930).")
+    since = _int(since, 0)
+    with _TAPE_LOCK:
+        store = cfg.get("_tape") or {}
+        seq = int(store.get("seq") or 0)
+        all_ticks = list((store.get("ticks") or {}).get(code) or [])
+        sm = dict((store.get("sum") or {}).get(code) or {})
+    fresh = [t for t in all_ticks if int(t.get("seq") or 0) > since][:80]
+    buy_v = _float(sm.get("buy_vol"))
+    sell_v = _float(sm.get("sell_vol"))
+    strength = round(buy_v / sell_v * 100.0, 1) if sell_v > 0 else (100.0 if buy_v > 0 else 0.0)
+    latest = all_ticks[0] if all_ticks else {}
+    quote = None
+    try:
+        quote = cfg["market"].cached_quote(code)
+    except Exception:
+        quote = None
+    acc_vol = _float(latest.get("acc_volume")) or _float((quote or {}).get("volume"))
+    acc_val = _float(latest.get("acc_value"))
+    px = _float(latest.get("price")) or _float((quote or {}).get("price"))
+    chg = latest.get("change_pct")
+    if chg is None:
+        chg = _float((quote or {}).get("change_pct"))
+    return {"ok": True, "code": code, "seq": seq, "connected": bool(cfg.get("feed") and cfg["feed"].status().get("connected")),
+            "summary": {"price": px, "change_pct": _float(chg), "acc_volume": acc_vol, "acc_value": acc_val,
+                        "strength": strength, "buy_vol": buy_v, "sell_vol": sell_v, "tick_count": len(all_ticks)},
+            "ticks": [{"seq": t.get("seq"), "t": t.get("t"), "price": t.get("price"), "qty": t.get("qty"),
+                       "side": t.get("side")} for t in fresh]}
+
+
+# ---------------------------------------------------------------- #2387·#2388: 내 주문(수동·봇) 진행 상태
+_MYORD_RECONCILE_AT = {}
+
+
+def _order_source(o):
+    """주문 출처 — 수동(대시보드) / 봇."""
+    note = str((o or {}).get("note") or "")
+    if note.startswith("수동") or "대시보드" in note:
+        return "manual"
+    return "bot"
+
+
+def build_my_orders(cfg, mode="dry", limit=30):
+    """내 주문(수동/봇) 진행 상태 — 주문번호(odno) 기준 병합, 접수 → 부분체결 → 전량체결.
+
+    · 브로커 응답으로 저장된 orders.odno 를 기준으로 하고, 체결(fills.odno)을 합산해 누적 체결수량·잔량을 계산한다.
+    · 낙관적 갱신 없이 DB(원장) 기준이며, 봇이 잔고·서류 동기화로 기록한 체결만 반영한다.
+    · 수동 가상연습은 즉시 원장 기록이므로 전량체결·수동 태그로 보인다.
+    """
+    if mode not in MODE_META:
+        raise ValueError("mode 는 dry, live, real 중 하나여야 합니다.")
+    limit = max(1, min(200, _int(limit, 30)))
+    db_file = db_path_for(cfg["data_dir"], mode)
+    td = datetime.now().strftime("%Y%m%d")
+    rows = query(db_file, "SELECT * FROM orders ORDER BY id DESC LIMIT 200") or []
+    fills = query(db_file, "SELECT odno, code, side, qty, price, ts, trade_date FROM fills "
+                          "ORDER BY id DESC LIMIT 300") or []
+    filled_by_odno = {}
+    for f in fills:
+        od = str(f.get("odno") or "")
+        if od and od not in ("SIM", "MANUAL"):
+            filled_by_odno[od] = filled_by_odno.get(od, 0.0) + _float(f.get("qty"))
+    merged = {}
+    order_ids = []
+    for o in rows:                      # 최신이 먼저 — 같은 odno 는 최신 행만 유지(정정 시 최신 주문이 기준)
+        od = str(o.get("odno") or "") or f"ROW{o.get('id')}"
+        if od in merged:
+            continue
+        merged[od] = o
+        order_ids.append(od)
+    out = []
+    for od in order_ids[:limit]:
+        o = merged[od]
+        qty = _int(o.get("qty"))
+        note = str(o.get("note") or "")
+        raw_st = str(o.get("status") or "").strip()
+        filled = int(filled_by_odno.get(str(o.get("odno") or ""), 0)) if str(o.get("odno") or "") not in ("", "SIM", "MANUAL") else 0
+        st_low = (raw_st + " " + note).lower()
+        if any(k in st_low for k in ("취소", "cancel")):
+            status = "취소"
+        elif any(k in st_low for k in ("거부", "reject", "fail", "오류", "error")):
+            status = "거부"
+        elif any(k in st_low for k in ("정정", "modify")) and filled < qty:
+            status = "정정"
+        elif filled >= qty > 0 or raw_st in ("체결", "FILLED", "filled", "전량체결"):
+            status = "전량체결"
+            filled = filled if filled > 0 else qty
+        elif filled > 0 or raw_st in ("부분체결", "PARTIAL"):
+            status = "부분체결"
+        else:
+            status = "접수"
+        if filled <= 0 and status == "전량체결":
+            filled = qty
+        remain = max(0, qty - filled)
+        out.append({"odno": str(o.get("odno") or ""), "ts": o.get("ts") or "", "trade_date": o.get("trade_date") or "",
+                    "code": o.get("code") or "", "name": o.get("name") or "", "side": o.get("side") or "",
+                    "price": _float(o.get("price")), "qty": qty, "filled": filled, "remaining": remain,
+                    "status": status, "raw_status": raw_st, "source": _order_source(o), "note": note,
+                    "fail_text": (fail_reason_text(note + " " + raw_st) if status == "거부" else ""),
+                    "mode": mode, "odno_key": od})
+    # 가상연습 수동 체결(odno=MANUAL)은 orders 행이 없으므로 원장 체결에서 전량체결 주문으로 만든다
+    if mode == "dry":
+        seen_manual = set()
+        for f in fills:
+            if str(f.get("odno") or "") != "MANUAL" or str(f.get("trade_date") or "") != td:
+                continue
+            key = (f.get("ts") or "", f.get("code") or "", f.get("side") or "")
+            if key in seen_manual:
+                continue
+            seen_manual.add(key)
+            ts = str(f.get("ts") or "").replace("T", " ")
+            out.append({"odno": "MANUAL", "ts": ts, "trade_date": td, "code": f.get("code") or "",
+                        "name": f.get("name") or "", "side": f.get("side") or "",
+                        "price": _float(f.get("price")), "qty": _int(f.get("qty")), "filled": _int(f.get("qty")),
+                        "remaining": 0, "status": "전량체결", "raw_status": "체결", "source": "manual",
+                        "note": f.get("reason") or "", "fail_text": "", "mode": mode, "odno_key": "MANUAL"})
+            if len(out) >= limit + 20:
+                break
+    out.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+    return {"ok": True, "mode": mode, "count": len(out), "orders": out[:limit],
+            "basis": "broker_response+ledger_fills", "updated_at": now_str()}
+
+
 def _ws_tick_callback(cfg):
     """웹소켓 체결 틱 → 현재가 캐시 갱신 + 1분봉 조립(분이 바뀌면 bars_minute 에 저장)."""
     market = cfg.get("market")
@@ -3590,6 +4149,10 @@ def _ws_tick_callback(cfg):
         try:
             if market is not None:
                 market.apply_tick(tick)
+        except Exception:
+            pass
+        try:
+            record_tape_tick(cfg, tick)      # #2382·#2384·#2386: 실시간 체결창 버퍼
         except Exception:
             pass
         try:
@@ -3650,7 +4213,9 @@ def start_dashboard_ws_feed(cfg):
             feed.note_error("관심종목이 없어 웹소켓 구독을 시작하지 않았습니다")
             return None
         approval = ws_client.issue_approval_key(key, secret, base, timeout=8.0)
-        feed.start(approval, codes[:ws_client.MAX_SUBSCRIBE], tr_id=ws_client.TR_DOMESTIC)
+        # #2370: 대시보드 피드는 봇보다 낮은 우선순위 — 봇이 먼저 쓰면 점유를 뺏지 않는다
+        feed.start(approval, codes[:ws_client.MAX_SUBSCRIBE], tr_id=ws_client.TR_DOMESTIC,
+                   owner_key=key, role="dashboard")
     except Exception as e:
         feed.note_error(f"웹소켓 연결 실패: {str(e)[:120]} — REST 폴링 폴백")
     return feed.status()
@@ -4502,6 +5067,35 @@ input::placeholder{color:#4f596a}
 .ob-top .field.ob-code{width:82px;flex:0 0 auto}
 .ob-top .ob-src{flex:1;min-width:0;color:var(--dim);font-size:9.5px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;padding-bottom:2px}
 .ob-wrap{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;border:1px solid var(--line2);border-radius:4px;background:#0c1017}
+/* #2382·#2384·#2386: 호가창 옆 실시간 체결창 */
+.ob-flex{display:flex;gap:3px;flex:1;min-height:0;min-width:0}
+.ob-flex>.ob-wrap{flex:1;min-width:0;min-height:0}
+.tape-box{flex:0 0 100px;display:flex;flex-direction:column;min-height:0;border:1px solid var(--line2);border-radius:4px;background:#0c1017;overflow:hidden;font-size:9.5px;font-variant-numeric:tabular-nums}
+.tape-sum{flex:0 0 auto;display:flex;flex-direction:column;gap:1px;padding:3px 5px;border-bottom:1px solid var(--line2);background:#10151c}
+.tape-sum>div{display:flex;justify-content:space-between;gap:3px;line-height:13px}
+.tape-sum span{color:#7f8da8}
+.tape-sum b{color:#e4ebf2;font-weight:600}
+.tape-head{flex:0 0 auto;display:flex;justify-content:space-between;padding:2px 5px;color:#7f8da8;border-bottom:1px solid #141a21;background:#0b0f15}
+.tape-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.tape-row{display:grid;grid-template-columns:1fr 1fr;gap:3px;height:15px;line-height:15px;padding:0 5px;border-bottom:1px solid #11161d;white-space:nowrap}
+.tape-row b{text-align:right;font-weight:600}
+.tape-row.buy,.tape-row.buy b{color:#ff6b7a}
+.tape-row.sell,.tape-row.sell b{color:#5c9dff}
+.tape-empty{color:#6f7885;text-align:center;padding:10px 4px}
+/* #2387·#2388: 내 주문(수동·봇) 진행 상태 */
+.mord-row{display:grid;grid-template-columns:62px 46px 34px minmax(0,1fr) 62px 72px 58px 66px;gap:3px;align-items:center;padding:2px 5px;border-bottom:1px solid #141a21;font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mord-row>span{overflow:hidden;text-overflow:ellipsis}
+.mord-row.head{color:#7f8da8;background:#0b0f15;font-size:10px}
+.mord-tag{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;line-height:14px}
+.mord-tag.manual{background:#1d2c3d;color:#8fc1ff;border:1px solid #2f4f73}
+.mord-tag.bot{background:#2a2440;color:#c4b1ff;border:1px solid #4b3f78}
+.mord-st{padding:0 4px;border-radius:3px;line-height:14px;display:inline-block}
+.mord-st.recv{background:#1b222c;color:#a9b7c8}
+.mord-st.partial{background:#2a2412;color:#e0b050}
+.mord-st.filled{background:#132a20;color:#6cd3a3}
+.mord-st.reject{background:#31171b;color:#ff8a95}
+.mord-st.cancel{background:#20242b;color:#9aa4af}
+.mord-st.modify{background:#1d2b3a;color:#8ab6e8}
 /* #901: 종목 미선택(첫 화면)에는 매도호가·매수호가 칸을 같은 높이로 나눠 채워 매수호가 아래 빈 여백이 남지 않게 한다 */
 .ob-wrap.ob-idle{display:flex;flex-direction:column}
 .ob-wrap.ob-idle .ob-side-h,.ob-wrap.ob-idle .ob-now-row{flex:0 0 auto}
@@ -5506,6 +6100,7 @@ button:disabled{cursor:not-allowed}
               <button data-rt="pos">보유종목 <span class="cnt" id="posSub"></span></button>
               <button data-rt="pnl">종목별 실현손익 <span class="cnt" id="pnlSub"></span></button>
               <button data-rt="fl">체결내역 <span class="cnt" id="fillSub"></span></button>
+              <button data-rt="ord" title="내 주문(수동·봇) 진행 상태 — 접수 → 부분체결 → 전량체결 · 주문번호 기준 병합">내 주문 <span class="cnt" id="myOrdSub"></span></button>
             </div>
             <span class="grow"></span>
             <span class="right" id="posRight"></span>
@@ -5525,6 +6120,9 @@ button:disabled{cursor:not-allowed}
           </div>
           <div class="dock-body" data-rt="fl" hidden>
             <div class="table-wrap" id="fillWrap"></div>
+          </div>
+          <div class="dock-body" data-rt="ord" hidden>
+            <div class="table-wrap" id="myOrdWrap"></div>
           </div>
         </section>
     </section>
@@ -5660,16 +6258,27 @@ button:disabled{cursor:not-allowed}
             <span class="ob-src" id="obSrc">종목을 클릭하거나 코드를 입력하세요</span>
             <button class="btn ghost xs" id="obRefresh" title="호가 새로고침">↻ 호가</button>
           </div>
-          <div class="ob-wrap ob-idle" id="obWrap">
-            <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
-            <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.</div></div>
-            <div class="ob-now-row" id="obNowRow">
-              <span class="ob-now-name" id="obNowName">—</span>
-              <b id="obNowPx">—</b>
-              <span class="ob-chg" id="obNowChg"></span>
+          <div class="ob-flex">
+            <div class="ob-wrap ob-idle" id="obWrap">
+              <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
+              <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 클릭하거나 종목코드를 입력하면 <b>10호가</b>가 표시됩니다.</div></div>
+              <div class="ob-now-row" id="obNowRow">
+                <span class="ob-now-name" id="obNowName">—</span>
+                <b id="obNowPx">—</b>
+                <span class="ob-chg" id="obNowChg"></span>
+              </div>
+              <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
+              <div class="ob-rows" id="obBids"><div class="ob-empty">매수 호가가 여기에 표시됩니다.</div></div>
             </div>
-            <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
-            <div class="ob-rows" id="obBids"><div class="ob-empty">매수 호가가 여기에 표시됩니다.</div></div>
+            <!-- #2382·#2384·#2386: 호가창 옆 실시간 체결창 — 누적거래량·체결강도 요약 + 체결가|순간체결량 -->
+            <div class="tape-box" id="tapeBox" title="실시간 체결 — 매수 체결 빨강 · 매도 체결 파랑 · 최신 체결이 맨 위">
+              <div class="tape-sum">
+                <div><span>누적거래량</span><b id="tapeAccVol">—</b></div>
+                <div><span>체결강도</span><b id="tapeStrength">—</b></div>
+              </div>
+              <div class="tape-head"><span>체결가</span><span>순간체결량</span></div>
+              <div class="tape-list" id="tapeList"><div class="tape-empty">체결 대기</div></div>
+            </div>
           </div>
           <div class="ticket">
             <div class="field half">
@@ -7168,14 +7777,9 @@ function logStrategy(body){
   const sm = strategyMap();
   return (sm[m[1]] === "scalp") ? "scalp" : "swing";
 }
-function leftRowHtml(r, posMap){
+function leftRowValues(r, posMap){
   const pos = posMap[r.code];
   const p = leftPrice(r.code, r, pos);
-  const reason = r._kind === "e" ? (r.block_reason || r.note || "") : (r.note || "");
-  let badge;
-  if (pos && r._kind !== "q") badge = `<span class="badge ok">보유</span>`;
-  else if (r._kind === "q" || r._kind === "e") badge = leftStatusBadge(r, r._kind, pos);
-  else badge = "";
   const q = LQ.data[r.code] || null;
   const pxv = (q && q.price) ? q.price : (p ? p.px : null);
   const priceLabel = (q && q.price) ? "현재" : (p ? p.label : "");
@@ -7183,6 +7787,28 @@ function leftRowHtml(r, posMap){
   const trv = (q && q.tr_value) ? q.tr_value : (r.avg_tr || null);   // 당일 대금이 없으면 20일 평균 대금
   const trTxt = trv ? (trv / 1e8 >= 100 ? Math.round(trv / 1e8).toLocaleString("ko-KR")
                                           : (trv / 1e8).toFixed(1)) : "—";
+  return {pxv, priceLabel, chg, trTxt};
+}
+/* #2373·#2374: 3초 갱신마다 왼쪽 관심종목 DOM 을 통째로 갈아엎지 않기 위한 구조 서명(종목·상태·배지·사유 등) */
+function leftStructSig(r, posMap){
+  const pos = posMap[r.code];
+  let badge = "";
+  if (pos && r._kind !== "q") badge = "ok";
+  else if (r._kind === "q" || r._kind === "e") badge = "st:" + leftStatusBadge(r, r._kind, pos);
+  const reason = r._kind === "e" ? (r.block_reason || r.note || "") : (r.note || "");
+  return [r.code, r.name || "", r.market || "", r.strategy || "", r._kind || "", badge,
+          r.breakout_mult == null ? "" : r.breakout_mult,
+          String(reason).slice(0, 60), pos ? pos.qty : ""].join("\u2021");
+}
+function leftRowHtml(r, posMap){
+  const pos = posMap[r.code];
+  const v = leftRowValues(r, posMap);
+  const {pxv, priceLabel, chg, trTxt} = v;
+  const reason = r._kind === "e" ? (r.block_reason || r.note || "") : (r.note || "");
+  let badge;
+  if (pos && r._kind !== "q") badge = `<span class="badge ok">보유</span>`;
+  else if (r._kind === "q" || r._kind === "e") badge = leftStatusBadge(r, r._kind, pos);
+  else badge = "";
   const mult = r.breakout_mult != null ? Number(r.breakout_mult).toFixed(1) + "배" : "";
   const tip = [r.name, r.code, r.market, mult ? "돌파 " + mult : "", reason, pos ? "보유 " + n(pos.qty) + "주" : ""]
                 .filter(Boolean).join(" · ");
@@ -7200,30 +7826,63 @@ function leftRowHtml(r, posMap){
 function paintLeftBox(hostId, rows, posMap, emptyHtml){
   const host = $(hostId);
   if (!host) return;
-  if (!rows.length){ host.innerHTML = `<div class="empty">${emptyHtml}</div>`; return; }
-  host.innerHTML = rows.map(r => leftRowHtml(r, posMap)).join("");
-  host.querySelectorAll(".lrow").forEach(el => {
-    el.onclick = (e) => {
-      if (e.target && e.target.closest && e.target.closest("button, [data-del]")) return;
+  /* #2373·#2374: 이벤트 위임은 호스트에 1번만 — 내부 HTML 이 갱신돼도 클릭이 유지되고 클릭이 씹히지 않는다 */
+  if (!host.dataset.delegated){
+    host.dataset.delegated = "1";
+    host.addEventListener("click", (e) => {
+      const del = (e.target && e.target.closest) ? e.target.closest("button[data-del]") : null;
+      if (del && host.contains(del)){
+        e.stopPropagation();
+        const code = del.dataset.del;
+        ask("관심종목 삭제", `<b>${esc(code)}</b>를 관심종목에서 뺍니다.<br><span style='color:#8b929b;font-size:11.5px'>보유 중인 종목을 빼도 봇은 계속 관리합니다(매도 규칙 유지).</span>`,
+          "삭제", async () => {
+            try{
+              const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code})});
+              toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();
+            }catch(err){ toast(err.message, true); return false; }
+          }, "", "danger");
+        return;
+      }
+      const el = (e.target && e.target.closest) ? e.target.closest(".lrow") : null;
+      if (!el || !host.contains(el)) return;
       CH.view = null;
       selectSymbol(el.dataset.code);
       document.querySelectorAll(".lrow").forEach(x => x.classList.toggle("sel", x.dataset.code === el.dataset.code));
       renderPositions(state || {positions: []});
-    };
-  });
-  host.querySelectorAll("button[data-del]").forEach(b => {
-    b.onclick = (e) => {
-      e.stopPropagation();
-      const code = b.dataset.del;
-      ask("관심종목 삭제", `<b>${esc(code)}</b>를 관심종목에서 뺍니다.<br><span style='color:#8b929b;font-size:11.5px'>보유 중인 종목을 빼도 봇은 계속 관리합니다(매도 규칙 유지).</span>`,
-        "삭제", async () => {
-          try{
-            const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code})});
-            toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();
-          }catch(err){ toast(err.message, true); return false; }
-        }, "", "danger");
-    };
-  });
+    });
+  }
+  const sig = rows.length ? rows.map(r => leftStructSig(r, posMap)).join("\u2022") : ("empty:" + emptyHtml);
+  if (!rows.length){
+    if (host.dataset.sig !== sig){ host.innerHTML = `<div class="empty">${emptyHtml}</div>`; host.dataset.sig = sig; }
+    return;
+  }
+  const cur = host.querySelectorAll(".lrow");
+  /* 구성·배지가 같으면 DOM 을 유지하고 변하는 값(현재가·등락률·대금·상한가·선택)만 자리 갱신 */
+  if (host.dataset.sig === sig && cur.length === rows.length){
+    rows.forEach((r, i) => {
+      const el = cur[i];
+      if (!el || el.dataset.code !== r.code) return;
+      const v = leftRowValues(r, posMap);
+      const pb = el.querySelector(".l-px b"); if (pb) pb.textContent = v.pxv ? n(v.pxv) : "—";
+      const ps = el.querySelector(".l-px span"); if (ps) ps.textContent = v.priceLabel;
+      const chgEl = el.querySelector(".l-chg");
+      if (chgEl){ chgEl.className = "l-chg " + (v.chg == null ? "zero" : cls(v.chg)); chgEl.textContent = v.chg == null ? "—" : pct(v.chg); }
+      const tm = el.querySelector(".l-mult"); if (tm) tm.textContent = v.trTxt + "억";
+      const nm = el.querySelector(".l-name b");
+      if (nm){
+        const oldLim = nm.querySelector(".lim-up");
+        const wantLim = isLimitUp(v.chg);
+        if (wantLim && !oldLim){
+          const sp = document.createElement("span"); sp.className = "lim-up";
+          sp.title = "상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다"; sp.textContent = "👑"; nm.appendChild(sp);
+        } else if (!wantLim && oldLim) oldLim.remove();
+      }
+      el.classList.toggle("sel", CH.symbol === r.code);
+    });
+    return;
+  }
+  host.innerHTML = rows.map(r => leftRowHtml(r, posMap)).join("");
+  host.dataset.sig = sig;
 }
 function renderLeft(){
   const s = state;
@@ -7383,8 +8042,16 @@ function logCleanLines(rawLines){
   return out;
 }
 function tlTimeLabel(it){
-  if (it.date) return String(it.date).slice(5) + " " + (it.time || "");
-  return it.time || "—";
+  /* #2376-1·#2377: 오늘 로그는 HH:MM:SS, 지난 날짜 로그는 MM-DD HH:MM:SS */
+  const tm = it.time || "";
+  const d = it.date ? String(it.date) : "";
+  if (d){
+    const now = new Date();
+    const today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+    if (d === today) return tm || "—";
+    return d.slice(5) + " " + tm;
+  }
+  return tm || "—";
 }
 /* #2192·#2197: 우측 로그는 최신이 항상 맨 위 — 시각 내림차순, 같은 시각이면 나중에 추가된 항목이 위 */
 function logNewestCmp(a, b){
@@ -7584,6 +8251,19 @@ function renderBot(s){
         && w.last_stopped_ts && (Date.now() / 1000 - Number(w.last_stopped_ts)) <= 300);
     if (_stopW) $("ctrlHint").textContent = `${_stopW.label || "봇"} 워커 종료 — ${_stopW.exit_reason}`.slice(0,160);
   }catch(e){}
+  /* #2358·#2366: [중지]·[서버 종료] 직후 한 줄 종료 상태를 잠시 고정 표시 — 종료 중 → 모두 종료됨 */
+  try{
+    const sb = window.__stopBanner;
+    if (sb){
+      const fresh = sb.keep || (Date.now() - sb.at) < 15000;
+      if (!fresh) window.__stopBanner = null;
+      else if (b.running && sb.allowRunning !== true) window.__stopBanner = null;
+      else {
+        $("botPill").textContent = sb.text;
+        if ($("ctrlHint")) $("ctrlHint").textContent = sb.hint;
+      }
+    }
+  }catch(e){}
 }
 
 function announceWorkerStops(s){
@@ -7597,7 +8277,8 @@ function announceWorkerStops(s){
       const rs = w.exit_reason || w.last_result || "";
       const ts = Number(w.last_stopped_ts || 0);
       const ago = ts ? (Date.now() / 1000 - ts) : 9999;
-      if (ago >= 0 && ago <= 30) toast(`${w.label || m} 워커가 종료되었습니다${rs ? " — " + rs : ""}`, true);
+      const userStop = !w.exit_reason && String(w.last_result || "").indexOf("사용자가 중지") >= 0;
+      if (ago >= 0 && ago <= 30 && !userStop) toast(`${w.label || m} 워커가 종료되었습니다${rs ? " — " + rs : ""}`, true);
     }
     window.__runMap[m] = !!w.running;
   });
@@ -8483,8 +9164,9 @@ function drawChart(){
   const panV = {x:PL, y:panM.y + mainH + gap, w:plotW, h:volH};
   const N = bars.length;
   const slot = plotW / N;
-  // 봉 수가 많아 칸이 좁아지면 간격을 줄여 몸통 폭을 최대한 확보 (최소 2.6px · 최대 20px)
-  const bw = Math.max(2.6, Math.min(20, slot >= 4.5 ? slot*0.64 : slot*0.84));
+  // #2379: 확대 시 몸통/칸 비율 0.80~0.85 유지 (최대 확대 slot≈24px → 19.7px = 0.82)
+  const bw = Math.max(2.6, Math.min(20, slot * 0.82));
+  CH._geom = {slot, bw, plotW, N};
 
   const hi = Math.max(...bars.map(b=>b.h), ...(o.entry&&d.lines.entry?[d.lines.entry.price]:[]),
                      ...(o.cost&&d.lines.avg?[d.lines.avg.price]:[]));
@@ -8607,6 +9289,7 @@ function drawChart(){
 
   // ---- 캔들 (보조지표 선 뒤 레이어 · 양봉 #d46a74 / 음봉 #6691c4 · 몸통과 위아래 꼬리 또렷하게)
   const bwp = Math.max(1, Math.round(bw));
+  if (CH._geom) CH._geom.bwp = bwp;
   bars.forEach((b,i)=>{
     const up = b.c >= b.o;
     const col = up ? "#d46a74" : "#6691c4";
@@ -9392,7 +10075,18 @@ $("btnStart").onclick = () => {
 $("btnStop").onclick = () => ask("봇 전체 중지 (수동 강제 정지)",
   "지금 실행 중인 매매를 <b>모두</b> 중지합니다 (가상 연습·모의 매매·실전 매매 — 1개든 2개든 3개든).<br>" +
   "<span style='color:#8b929b;font-size:12.5px'>중지 직전에 실행 중이던 모드 조합을 기억해 두었다가 [시작]을 누르면 그대로 다시 실행합니다. 진행 중이던 한 번의 점검은 끝나지 않을 수 있습니다.</span>",
-  "전체 중지", () => { control("stop"); }, "", "danger");
+  "전체 중지", async () => {
+    /* #2358·#2366: 종료 중 → 모의·실전·가상 연습 모두 종료됨 한 줄 상태 */
+    window.__stopBanner = {text:"종료 중…", hint:"종료 중 — 모의·실전·가상 연습 봇을 모두 중지하는 중…", at:Date.now(), allowRunning:true};
+    try{ $("botPill").textContent = "종료 중…"; if ($("ctrlHint")) $("ctrlHint").textContent = window.__stopBanner.hint; }catch(e){}
+    const r = await control("stop");
+    const left = !!(r && r.bot && r.bot.running);
+    window.__stopBanner = left
+      ? {text:"일부 봇 아직 실행 중 — 다시 [중지]", hint:"종료 중 → 일부 봇이 아직 실행 중입니다 — [중지]를 한 번 더 눌러 주세요.", at:Date.now(), allowRunning:true}
+      : {text:"모의·실전·가상 연습 모두 종료됨", hint:"종료 중 → 모의·실전·가상 연습 모두 종료됨", at:Date.now()};
+    try{ if (state && state.bot) renderBot(state); }catch(e){}
+    return r;
+  }, "", "danger");
 /* v2.0.4 (14번): 상단 제어는 [시작] · [중지] 2버튼으로 통일 — 1회 점검·긴급 정지 버튼은 화면에서 제거.
    백엔드 /api/control 의 kill·once API 와 btnResume 복구 경로는 그대로 남겨 둔다. */
 if ($("btnLogRefresh")) $("btnLogRefresh").onclick = refresh;
@@ -9410,8 +10104,108 @@ function showMidTab(rt){
   if (rt === "pos") renderPositions(state || {positions: []});
   if (rt === "pnl") renderSymbolPnl(state || {});
   if (rt === "fl") renderFills(state || {});
+  if (rt === "ord") { renderMyOrders(); loadMyOrders(); }
 }
 document.querySelectorAll("#midTabs button").forEach(b => { b.onclick = () => showMidTab(b.dataset.rt); });
+
+/* ---------- #2382·#2384·#2386: 실시간 체결창(호가창 옆) — H0STCNT0 웹소켓 틱 버퍼 250ms 폴링 + 150ms 배치 상한 ---------- */
+const TAPE = {code:"", seq:0, pending:[], timer:null, lastPaint:0, started:false};
+function tapeQty(v){ return n(Math.round(Number(v) || 0)); }
+function flushTapePaint(){
+  const box = $("tapeList"); if (!box) return;
+  TAPE.lastPaint = Date.now();
+  const items = TAPE.pending.splice(0, 120);
+  if (!items.length) return;
+  if (box.querySelector(".tape-empty")) box.innerHTML = "";
+  const keepScroll = box.scrollTop > 4;          // 위로 올려 옛 체결을 보고 있으면 최상단 고정 해제
+  const prevH = box.scrollHeight;
+  const frag = document.createDocumentFragment();
+  items.forEach(t => {
+    const row = document.createElement("div");
+    row.className = "tape-row " + (t.side === "buy" ? "buy" : "sell");
+    row.title = `${t.t || ""} · ${t.side === "buy" ? "매수" : "매도"} 체결 · ${tapeQty(t.qty)}주`;
+    const p = document.createElement("span"); p.textContent = n(Math.round(Number(t.price) || 0));
+    const q = document.createElement("b"); q.textContent = tapeQty(t.qty);
+    row.appendChild(p); row.appendChild(q);
+    frag.appendChild(row);
+  });
+  box.insertBefore(frag, box.firstChild);
+  while (box.children.length > 90) box.removeChild(box.lastChild);
+  if (keepScroll) box.scrollTop = box.scrollTop + (box.scrollHeight - prevH);
+  else box.scrollTop = 0;
+}
+function scheduleTapePaint(){
+  if (TAPE.timer) return;
+  const wait = Math.max(0, 150 - (Date.now() - TAPE.lastPaint));   // 틱 폭주 대비 갱신 상한(150ms 배치)
+  TAPE.timer = setTimeout(() => { TAPE.timer = null; flushTapePaint(); }, wait);
+}
+async function loadTape(){
+  const box = $("tapeList"); if (!box) return;
+  const code = String(CH.symbol || (($("ordCode") && $("ordCode").value) || "")).trim().toUpperCase();
+  if (!/^[0-9A-Z]{6}$/.test(code)){
+    if (TAPE.code){
+      TAPE.code = ""; TAPE.seq = 0; TAPE.pending = [];
+      box.innerHTML = `<div class="tape-empty">종목을 선택하세요</div>`;
+      if ($("tapeAccVol")) $("tapeAccVol").textContent = "—";
+      if ($("tapeStrength")) $("tapeStrength").textContent = "—";
+    }
+    return;
+  }
+  if (code !== TAPE.code){
+    TAPE.code = code; TAPE.seq = 0; TAPE.pending = [];
+    box.innerHTML = `<div class="tape-empty">체결 대기</div>`;
+  }
+  try{
+    const r = await api(`/api/tape?code=${encodeURIComponent(code)}&since=${TAPE.seq}`);
+    if (code !== TAPE.code) return;
+    const sm = r.summary || {};
+    if ($("tapeAccVol")) $("tapeAccVol").textContent = sm.acc_volume ? n(Math.round(sm.acc_volume)) : "—";
+    if ($("tapeStrength")) $("tapeStrength").textContent = sm.tick_count ? (Number(sm.strength || 0).toFixed(1) + "%") : "—";
+    if (typeof r.seq === "number") TAPE.seq = Math.max(TAPE.seq, r.seq);
+    if (r.ticks && r.ticks.length){ TAPE.pending.push(...r.ticks); scheduleTapePaint(); }
+  }catch(e){}
+}
+function startTapePoll(){
+  if (TAPE.started) return;
+  TAPE.started = true;
+  setInterval(() => { try { if (document.visibilityState === "visible" && !$("page-main").hidden) loadTape(); } catch(e){} }, 250);
+}
+
+/* ---------- #2387·#2388: 내 주문(수동·봇) 진행 상태 — 주문번호 기준 병합 · 접수 → 부분체결 → 전량체결 ---------- */
+const MYORD = {data:null, started:false};
+function mordStCls(st){ return {"접수":"recv","부분체결":"partial","전량체결":"filled","거부":"reject","취소":"cancel","정정":"modify"}[st] || "recv"; }
+function renderMyOrders(data){
+  const wrap = $("myOrdWrap"); if (!wrap) return;
+  if (data) MYORD.data = data;
+  const rows = ((MYORD.data || {}).orders) || [];
+  const cnt = $("myOrdSub"); if (cnt) cnt.textContent = rows.length || "";
+  if (!rows.length){ wrap.innerHTML = `<div class="empty">오늘 내 주문이 없습니다.</div>`; return; }
+  wrap.innerHTML = `<div class="mord-row head"><span>시각</span><span>출처</span><span>구분</span><span>종목</span><span>주문수량</span><span>체결/잔량</span><span>가격</span><span>상태</span></div>` +
+    rows.map(o => {
+      const ts = String(o.ts || "").replace("T", " ").slice(11, 19) || String(o.trade_date || "").slice(4, 8);
+      const src = o.source === "manual" ? `<span class="mord-tag manual">수동</span>` : `<span class="mord-tag bot">봇</span>`;
+      const side = o.side === "buy" ? `<span style="color:#ff6b7a">매수</span>` : `<span style="color:#5c9dff">매도</span>`;
+      const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
+      const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
+      const tip = [o.odno ? "주문번호 " + o.odno : "", o.note || "", o.fail_text || ""].filter(Boolean).join(" · ");
+      return `<div class="mord-row" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(tip)}"><span>${esc(ts)}</span><span>${src}</span><span>${side}</span><span>${esc(o.name || o.code || "")}</span><span>${n(o.qty)}주</span><span>${fillTxt}</span><span>${n(Math.round(o.price || 0))}</span><span>${st}</span></div>`;
+    }).join("");
+}
+async function loadMyOrders(){
+  const md = (state && state.mode) || "dry";
+  try{
+    const r = await api(`/api/my_orders?mode=${encodeURIComponent(md)}`);
+    if (md !== ((state && state.mode) || "dry")) return;
+    renderMyOrders(r);
+  }catch(e){}
+}
+function startMyOrdersPoll(){
+  if (MYORD.started) return;
+  MYORD.started = true;
+  setInterval(() => { try { if (document.visibilityState === "visible") loadMyOrders(); } catch(e){} }, 1500);
+}
+try { startTapePoll(); startMyOrdersPoll(); loadMyOrders(); } catch(e){}
+
 
 /* ---------- 페이지 안 소탭 (전략 상세 / 설정 세부) ---------- */
 const PAGE_SUBS = {
@@ -10157,7 +10951,7 @@ const PREV_IND_DEFS = [["ma5", "MA5"], ["ma20", "MA20"], ["ma60", "MA60"], ["bb2
 /* #1776-1: 타점 차트 우측 여백 — 현재가+등락률 태그(예: "1,234,567 -4.18%")가 가격축 숫자와 겹치거나 오른쪽 끝에서 잘리지 않을 폭 */
 const PREV_CHART_PL = 6, PREV_CHART_PR = 132;
 /* #1776-2: 최대 확대 시에도 봉 몸통(최대 11px) 대비 간격 비율이 과하게 넓어지지 않도록 차트 폭에 맞춘 최소 표시 봉 수 */
-function prevMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 17) || 20); }
+function prevMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 13) || 20); }
 function prevInds(){
   let on = [];
   try { on = JSON.parse(localStorage.getItem("kisDashPrevInds") || "[]") || []; } catch(e){ on = []; }
@@ -10236,7 +11030,8 @@ function drawPrevChart(){
   const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
   const plotW = W - PL - PR, plotH = H - PT - PB - VOL_H - 6;
   const slot = plotW / N;
-  const bw = Math.max(1.5, Math.min(11, slot >= 4 ? slot * 0.64 : slot * 0.82));   // #1776-2: 몸통 최대 크기(11px)는 유지
+  // #2379: 확대 시 몸통/칸 비율 0.80~0.85 (최대 확대 slot≈13px · 몸통 최대 11px → 0.81~0.82)
+  const bw = Math.max(1.5, Math.min(11, slot * 0.82));   // #1776-2: 몸통 최대 크기(11px)는 유지
   const lineVals = [];
   const isRsiLine = l => /^RSI/i.test(l.name || "");
   (r.lines || []).forEach(l => { if (isRsiLine(l)) return; (l.values || []).slice(vs, vs + N).forEach(v => { if (v != null) lineVals.push(v); }); });
@@ -11374,7 +12169,7 @@ function paintNightlyStatus(r){
     `<div class="cstat wide"><i>최근 야간 백업</i><b style="color:${stCol}">${esc(stTxt)}${r.running ? " · 수집 중…" : ""}</b><span>${esc(r.last_run_at || "—")}${last && last.message ? " · " + esc(last.message) : ""}</span></div>` +
     `<div class="cstat"><i>다음 예정</i><b>${esc(r.next_run || "—")}</b><span>${sch.enabled !== false ? "ON" : "OFF"} · ${esc(sch.time || "20:30")} · 딜레이 ${sch.delay_sec == null ? 0.25 : sch.delay_sec}초</span></div>` +
     `<div class="cstat"><i>오늘 이어받기</i><b>${n(r.resumed || 0)}종목</b><span>${r.date || "—"}</span></div>` +
-    `<div class="cstat"><i>캐시</i><b>일봉 ${n(c.daily_rows || 0)} · 60m ${n(c.minute_60m_rows || 0)}</b><span>1m/5m ${n(c.minute_rows || 0) + n(c.daily_5m_rows || 0)} · NXT ${n(c.nxt_rows || 0)} · ${c.size_kb || 0} KB</span></div>`;
+    `<div class="cstat"><i>캐시</i><b>일봉 ${n(c.daily_rows || 0)} · 60m ${n(c.minute_60m_rows || 0)}</b><span>1m/5m ${n(c.minute_rows || 0)} / ${n(c.daily_5m_rows || 0)} · NXT ${n(c.nxt_rows || 0)} · ${c.size_kb || 0} KB</span></div>`;
   const nx = $("nightlyNextSub");
   if (nx) nx.textContent = `${sch.enabled !== false ? "ON" : "OFF"} · ${sch.time || "20:30"}`;
   paintNightlyProgress(r.progress, !!r.running);
@@ -11479,9 +12274,15 @@ async function refresh(){
     if (page === "settings"){ paintCollectScheduleForm(); loadCollectStatus(); if (typeof loadNightlyStatus === "function") loadNightlyStatus(); if (typeof loadAuthStatus === "function") loadAuthStatus(); if (typeof loadTunnelStatus === "function") loadTunnelStatus(); }
     if (page === "strategy" && !RULE.loaded) renderStrategyPage();
   }catch(e){
-    $("botPill").textContent = "서버 연결 끊김";
-    $("dot").className = "dot";
-    toast("대시보드 서버와 연결이 끊겼습니다: "+e.message, true);
+    if (window.__serverShutdown){
+      $("botPill").textContent = "모의·실전·가상 연습 모두 종료됨";
+      if ($("ctrlHint")) $("ctrlHint").textContent = "종료 중 → 모의·실전·가상 연습 모두 종료됨 · 대시보드 서버 종료됨";
+      $("dot").className = "dot";
+    } else {
+      $("botPill").textContent = "서버 연결 끊김";
+      $("dot").className = "dot";
+      toast("대시보드 서버와 연결이 끊겼습니다: "+e.message, true);
+    }
   }finally{
     clearTimeout(timer);
     timer = setTimeout(refresh, document.hidden ? 10000 : 3000);
@@ -11646,12 +12447,16 @@ if ($("hdrSlot")) $("hdrSlot").onclick = () => openVersionHistory();
 
 /* ---------- 3번: 서버 종료 버튼 ---------- */
 if ($("btnServerStop")) $("btnServerStop").onclick = () => ask("서버 종료",
-  "대시보드 서버를 안전하게 종료합니다.<br><span style='color:#8b929b;font-size:12px'>실행 중인 봇은 별도 프로세스라 계속 돕니다. 다시 열려면 바탕화면의 OTAKU TRADER 바로가기를 누르세요.</span>",
+  "대시보드 서버를 종료합니다.<br><span style='color:#8b929b;font-size:12px'>실행 중인 봇(가상 연습·모의 매매·실전 매매)과 연습용 모의서버도 함께 중지합니다. 다시 열려면 바탕화면의 OTAKU TRADER 바로가기를 누르세요.</span>",
   "서버 종료", async () => {
-    try{ const r = await api("/api/shutdown", {method:"POST", body:"{}"}); toast(r.message || "서버를 종료했습니다."); }
+    window.__serverShutdown = true;
+    window.__stopBanner = {text:"종료 중…", hint:"종료 중 — 모의·실전·가상 연습 모두 종료하고 대시보드 서버를 내리는 중…", at:Date.now(), keep:true};
+    try{ $("botPill").textContent = "종료 중…"; if ($("ctrlHint")) $("ctrlHint").textContent = window.__stopBanner.hint; }catch(e){}
+    try{ const r = await api("/api/shutdown", {method:"POST", body:JSON.stringify({stop_bots:true})}); toast(r.message || "서버를 종료했습니다.");
+         $("botPill").textContent = "모의·실전·가상 연습 모두 종료됨"; if ($("ctrlHint")) $("ctrlHint").textContent = "종료 중 → 모의·실전·가상 연습 모두 종료됨 · 대시보드 서버 종료됨"; }
     catch(e){ toast(e.message, true); }
     clearTimeout(timer); timer = setTimeout(()=>{}, 3600000);
-    $("botPill").textContent = "대시보드 서버 종료됨"; $("dot").className = "dot";
+    $("dot").className = "dot";
   }, "", "danger");
 
 /* ---------- 4번: 설정 → 외부 접속 잠금 탭 안의 외부 접속 통로(TunnelRunner) ---------- */
@@ -12825,6 +13630,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self.cfg["market"].refresh_balance(mode=m)
                 self._json({"ok": True, "mode": m,
                             "balance": self.cfg["market"].balance_snapshot(m)})
+            elif path == "/api/tape":
+                self._json(build_tape(self.cfg, qs.get("code", [""])[0], qs.get("since", ["0"])[0]))
+            elif path == "/api/my_orders":
+                m_ = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                self._json(build_my_orders(self.cfg, m_, _int(qs.get("limit", ["30"])[0], 30)))
             elif path == "/api/quotes":
                 raw = (qs.get("codes", [""])[0] or "").split(",")
                 codes = []
@@ -12920,10 +13730,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/shutdown":
                 if self._is_remote():
                     return self._deny_remote("서버 종료")
+                # #2353: 기본은 [서버 종료] 버튼과 같이 하위 봇·연습 모의서버까지 함께 종료한다.
+                #   업데이트 도구가 옛 서버만 내리고 봇을 유지할 때는 {"stop_bots": false} 를 보낸다.
+                payload = body if isinstance(body, dict) else {}
+                stop_bots = payload.get("stop_bots", True) is not False
                 cb = self.cfg.get("shutdown")
-                self._json({"ok": True, "message": "대시보드 서버를 안전하게 종료합니다."})
+                msg = ("실행 중인 봇도 함께 중지하고 대시보드 서버를 종료합니다." if stop_bots
+                       else "대시보드 서버만 종료합니다(실행 중인 봇은 유지).")
+                self._json({"ok": True, "message": msg, "stop_bots": bool(stop_bots)})
                 if cb:
-                    threading.Thread(target=cb, daemon=True).start()
+                    def _go():
+                        time.sleep(0.35)      # 응답이 클라이언트에 전달될 시간을 준다
+                        try:
+                            cb(stop_bots=stop_bots)
+                        except TypeError:
+                            cb()
+                        except Exception:
+                            pass
+                    threading.Thread(target=_go, daemon=True).start()
                 return
             if path == "/api/tier_scan":
                 return self._json(build_tier_scan(self.cfg, body or {}))
@@ -13508,15 +14332,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if m is not None and m not in MODE_META:
                 return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
             res = runner.stop(m) if m else runner.stop()
+            aux = res.get("aux_stopped") or []
             if res["stopped"]:
                 lbl = (" · ".join(MODE_META[x]["label"] for x in (res.get("modes") or [])) or "봇")
                 msg = f"{lbl}을(를) 중지했습니다 (PID {', '.join(map(str, res['stopped']))})."
+                if aux:
+                    msg += f" 연습용 모의서버도 종료했습니다 (PID {', '.join(map(str, aux))})."
                 saved = [] if m else runner.status().get("restore_modes") or []
                 if saved:
                     msg += f" [시작]을 누르면 직전 조합({ ' · '.join(MODE_META[x]['label'] for x in saved) })으로 다시 실행합니다."
+            elif aux:
+                msg = f"연습용 모의서버를 종료했습니다 (PID {', '.join(map(str, aux))})."
             else:
                 msg = "실행 중인 봇이 없습니다."
-            return self._json({"ok": True, "message": msg, "bot": runner.status()})
+            st_bot = runner.status()
+            if st_bot.get("running"):
+                left = [MODE_META[x]["label"] for x in (st_bot.get("running_modes") or [])]
+                msg += f" (⚠ {', '.join(left)} 프로세스가 아직 살아 있습니다 — 잠시 후 다시 [중지]를 눌러 주세요.)"
+            return self._json({"ok": True, "message": msg, "bot": st_bot})
         if action == "clear_restore":
             runner.clear_restore_modes()
             return self._json({"ok": True, "message": "직전 실행 조합을 비웠습니다.", "bot": runner.status()})
@@ -13535,6 +14368,55 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                "message": "킬스위치를 재개했습니다. 봇을 시작하면 다시 매매합니다.",
                                "kill_switch": False, "touched": touched})
         return self._err("action 은 start_dry / start_live / start_real / select_real / once / stop / kill / resume / clear_restore 중 하나여야 합니다.", 400)
+
+
+def shutdown_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
+    """#2353: 대시보드 서버를 확실히 종료한다 — [서버 종료] 버튼의 백엔드.
+
+    stop_bots=True 이면 하위 봇(가상 연습·모의·실전)과 연습용 모의서버, 외부 접속 통로까지 정리한다.
+    업데이트 도구가 옛 서버만 교체할 때는 stop_bots=False 로 호출해 봇을 유지한다(#2166-1).
+    응답이 나간 뒤 별도 스레드에서 불리며, 마지막에 os._exit(0) 로 남은 스레드·핸들 때문에
+    프로세스가 안 끝나는 경우까지 막아 self 프로세스의 child 고아화·서버 잔류를 없앤다.
+    """
+    try:
+        if stop_bots:
+            runner = cfg.get("runner")
+            if runner is not None:
+                try:
+                    runner.stop(remember=False)
+                except Exception:
+                    pass
+        try:
+            t = cfg.get("tunnel")
+            if t is not None:
+                t.stop()
+        except Exception:
+            pass
+        try:
+            f = cfg.get("feed")
+            if f is not None and hasattr(f, "stop"):
+                f.stop()
+        except Exception:
+            pass
+    finally:
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
+        try:
+            httpd.server_close()
+        except Exception:
+            pass
+        if force_exit:
+            try:
+                sys.stdout.flush()
+                sys.stderr.flush()
+            except Exception:
+                pass
+            try:
+                os._exit(0)
+            except Exception:
+                pass
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -13698,7 +14580,7 @@ def main(argv=None):
 
     port = httpd.server_port
     cfg["port"] = port
-    cfg["shutdown"] = httpd.shutdown
+    cfg["shutdown"] = lambda stop_bots=True: shutdown_dashboard(cfg, httpd, stop_bots=stop_bots)
     if cfg.get("tunnel") is not None:
         cfg["tunnel"].port = port
     url = f"http://{HOST}:{port}/"

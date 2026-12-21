@@ -584,6 +584,43 @@ def t8_제어_안전():
     srv.server_close()
     s.close()
     check("127.0.0.1 고정 바인딩", wd.HOST == "127.0.0.1")
+    # ---- #2353·#2358·#2362·#2363 종료·상태 회귀 ----
+    import tempfile
+    td = tempfile.mkdtemp(prefix="exit2353_")
+    try:
+        ddir = os.path.join(td, "_dashboard")
+        os.makedirs(ddir, exist_ok=True)
+        json.dump({"pid": 999999, "started_at": "2026-12-21 11:00:00", "once": False, "last_result": "실행 중"},
+                  open(os.path.join(ddir, "runtime_dry.json"), "w", encoding="utf-8"))
+        r_stale = wd.BotRunner(td)
+        rt_stale = json.load(open(os.path.join(ddir, "runtime_dry.json"), encoding="utf-8"))
+        st_stale = r_stale.status()
+        check("#2362 서버 기동 시 stale runtime_dry.json(없는 PID) 정리 — running False · pid=None",
+              rt_stale.get("pid") is None and not st_stale["running"]
+              and not st_stale["workers"]["dry"]["running"], str(rt_stale)[:100])
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+        try:
+            time.sleep(0.25)
+            json.dump({"pid": live.pid, "started_at": "2026-12-21 11:00:00", "once": False, "last_result": "실행 중"},
+                      open(os.path.join(ddir, "runtime_dry.json"), "w", encoding="utf-8"))
+            wd.invalidate_scan_cache()
+            r_live = wd.BotRunner(td)
+            st_live = r_live.status()
+            rt_live = json.load(open(os.path.join(ddir, "runtime_dry.json"), encoding="utf-8"))
+            check("#2362 실제로 살아 있는 kis_bot.py PID 는 유지 — running True 판정",
+                  rt_live.get("pid") == live.pid and st_live["running"] and "dry" in st_live["running_modes"],
+                  str(st_live.get("running_modes")))
+        finally:
+            if live.poll() is None:
+                live.kill()
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    check("#2362 PowerShell/WMIC 스캔 명령행 자기오인 차단",
+          wd._scan_cmd_noise("powershell -NoProfile -Command Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' }")
+          and not wd._scan_cmd_noise("pythonw.exe kis_bot.py --dry-run"))
+    check("#2353 연습용 mock_server 판별 — 18099 만 대상(다른 포트 시세 서버 보호)",
+          wd._is_practice_mock_cmd("python mock_server.py --port 18099")
+          and not wd._is_practice_mock_cmd("python mock_server.py --port 18194"))
 
 
 def t9_호가():

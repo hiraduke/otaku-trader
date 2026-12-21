@@ -678,6 +678,38 @@ def t_stop_and_live(run_dir):
         if dummy.poll() is None:
             dummy.kill()
 
+    # #2353: 프로세스 스캔이 놓쳐도 runtime_*.json 의 살아있는 가상 연습 PID 를 교차 확인해 종료
+    fake_rt = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+    try:
+        time.sleep(0.25)
+        r_rt = wd.BotRunner(os.path.join(tmp, "rt_cross"))
+        r_rt._save_runtime("dry", pid=fake_rt.pid, started_at="2026-12-21 11:00:00", once=False, last_result="실행 중")
+        orig_scan = wd.scan_bot_processes
+        wd.scan_bot_processes = lambda *a, **k: []        # 스캔이 놓친 상태를 강제
+        try:
+            res_rt = r_rt.stop()
+        finally:
+            wd.scan_bot_processes = orig_scan
+        try:
+            fake_rt.wait(timeout=2)
+        except Exception:
+            pass
+        rtx = json.load(open(r_rt.workers["dry"].runtime, encoding="utf-8"))
+        check("#2353 스캔이 놓쳐도 runtime 의 살아있는 PID(가상 연습)를 교차 확인해 종료 · runtime pid=None",
+              fake_rt.pid in (res_rt.get("stopped") or []) and fake_rt.poll() is not None
+              and rtx.get("pid") is None and "중지" in (rtx.get("last_result") or ""),
+              str(res_rt)[:120])
+    finally:
+        if fake_rt.poll() is None:
+            fake_rt.kill()
+    src_stop = open(DASH, encoding="utf-8").read()
+    check("#2358·#2366 [중지]·[서버 종료] 한 줄 종료 상태 문구(종료 중 → 모의·실전·가상 연습 모두 종료됨)",
+          "종료 중 → 모의·실전·가상 연습 모두 종료됨" in src_stop
+          and "모의·실전·가상 연습 모두 종료됨" in src_stop)
+    check("#2353 /api/shutdown 기본 stop_bots=True · 프로세스 트리 종료 helper(_kill_process_tree) 사용",
+          'payload.get("stop_bots", True) is not False' in src_stop
+          and "_kill_process_tree(pid" in src_stop and "scan_aux_processes()" in src_stop)
+
     # --- MarketData.orderbook: 실시간 현재가(웹소켓 틱) 연동
     md = wd.MarketData(tmp)
     md.apply_tick({"code": CODE, "price": 12340, "change_pct": 2.5, "acc_volume": 1000})
@@ -718,6 +750,21 @@ def t_stop_and_live(run_dir):
     check("웹소켓 틱 카운트·최신가 캐시", bot.ws_state["ticks"] == 3 and bot._ws_price(CODE)["price"] == 10060)
     logs = open(bot.log_path, encoding="utf-8").read()
     check("실시간 로그 기록 ([실시간] 체결)", "[실시간]" in logs and CODE in logs)
+    # #2370·#2378-1: WS 가 끊긴 상태에서도 REST 폴백 감시 루프가 계속 돌고 주기 상태 로그를 남긴다
+    bot.args.mock_base = "http://127.0.0.1:18099"      # 네트워크 시도 없이 폴백 경로만 검증
+    bot.ws_feed = None
+    bot.ws_state["connected"] = False
+    bot.ws_state["error"] = "OSError: [WinError 10053] 소프트웨어에 의해 접속이 중단되었습니다"
+    bot._ws_fallback_log_at = 0.0
+    bot._ws_keepalive()
+    bot._ws_keepalive()    # 2회 연속 호출해도 예외 없이 동작
+    logs2 = open(bot.log_path, encoding="utf-8").read()
+    check("#2370·#2378-1 WS 끊김 뒤 REST 폴백 감시 상태 로그(간격·미연결 이유) 남김 · 예외로 루프 중단 없음",
+          "REST 폴링 폴백 감시 중" in logs2 and "10053" in logs2, logs2[-160:].replace("\n", " | "))
+    check("#2370·#2378-1 ws_client.py — 프로세스 간 1세션 점유(claim/read/release) · 수신 루프 예외 생존 구조",
+          all(x in open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
+              for x in ("def claim_ws_session", "def heartbeat_ws_session", "def release_ws_session",
+                        "REST 폴링 폴백 유지")))
 
 
 # ---------------------------------------------------------------- 8. 야간 백업 수집기
@@ -878,6 +925,12 @@ def t_bat():
     check("원격접속.bat — 대시보드 자동 확인·비밀번호 잠금 안내", "/api/health" in rm and "비밀번호" in rm
           and "open_dashboard.bat" in rm)
     check("원격접속.bat — 괄호 블록 짝 균형", paren_balance(rm) == 0, str(paren_balance(rm)))
+    ob = open(os.path.join(HERE, "open_dashboard.bat"), "rb").read().decode("utf-8")
+    check("#2353 open_dashboard.bat — :launch 에서 --stop-old 뒤 포트 응답 시 중복 기동 방지 · 가상 연습 정리 안내",
+          "--stop-old --port %PORT%" in ob and "goto :set_build_open" in ob
+          and "가상 연습(dry)" in ob)
+    check("#2353 업데이트_및_실행.bat — --stop-old(3.5/5) 가 가상 연습·mock_server 정리 · 모의·실전 봇 보존",
+          "가상 연습(dry)" in up and "mock_server" in up and "모의·실전 매매 봇" in up)
 
 
 # ---------------------------------------------------------------- 10. UI (Playwright)

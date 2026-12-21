@@ -550,6 +550,172 @@ def run_checks(pg):
     })()""")
     check("매수주문 버튼 아래 3줄 설명문 제거", not fine["fine"] and not fine["text"], str(fine))
 
+    # ---------------- 11. #2353·#2358·#2362·#2363 종료·상태 UI 회귀 ----------------
+    print("\n[11] #2353·#2358·#2362·#2363 종료·상태 UI 회귀 — 가상 연습 중지 · 한 줄 종료 상태")
+    pg.evaluate("showPage('main')")
+    time.sleep(0.8)
+    fresh = pg.evaluate("""(() => ({pill: document.getElementById('botPill').textContent,
+        start: document.getElementById('btnStart').disabled,
+        stop: document.getElementById('btnStop').disabled}))()""")
+    check("#2362 봇이 없을 때 첫 화면 — '실행 중' 표기 없음 · [시작] 활성 · [중지] 비활성",
+          "실행 중" not in fresh["pill"] and fresh["start"] is False and fresh["stop"] is True, str(fresh))
+    fake1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--dry-run", "kis_bot.py"])
+    try:
+        pg.wait_for_function("document.getElementById('botPill').textContent.includes('실행 중 · 가상 연습')", timeout=15000)
+        check("#2353·#2363 가상 연습 실행 중 — [시작] 비활성 · [중지] 활성 · 상단 탭 lit",
+              pg.eval_on_selector("#btnStart", "e=>e.disabled") is True
+              and pg.eval_on_selector("#btnStop", "e=>e.disabled") is False
+              and pg.evaluate("document.querySelector('#tabs button[data-mode=\"dry\"]').classList.contains('on')") is True)
+        # [가상 연습] 탭(실행 중)을 누르면 그 모드만 중지 (#2363 무반응 회귀)
+        pg.click("#tabs button[data-mode='dry']")
+        pg.wait_for_function("!document.getElementById('botPill').textContent.includes('실행 중')", timeout=12000)
+        time.sleep(0.5)
+        check("#2363 [가상 연습] 버튼(실행 중) 클릭 → 가상 연습 중지 동작",
+              fake1.poll() is not None and pg.eval_on_selector("#btnStart", "e=>e.disabled") is False,
+              f"poll={fake1.poll()}")
+    finally:
+        if fake1.poll() is None:
+            fake1.kill()
+    fake2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--dry-run", "kis_bot.py"])
+    try:
+        pg.wait_for_function("document.getElementById('botPill').textContent.includes('실행 중 · 가상 연습')", timeout=15000)
+        pg.click("#btnStop")
+        pg.wait_for_timeout(350)
+        pg.click("#mOk")
+        pg.wait_for_function("document.getElementById('botPill').textContent.includes('모의·실전·가상 연습 모두 종료됨')", timeout=15000)
+        pg.wait_for_function("!document.getElementById('btnStart').disabled", timeout=8000)
+        hint = pg.evaluate("document.getElementById('ctrlHint').textContent")
+        pill = pg.eval_on_selector("#botPill", "e=>e.textContent")
+        check("#2358·#2366 [중지] → '모의·실전·가상 연습 모두 종료됨' 한 줄 표시 · [시작] 재활성 · 프로세스 실제 종료",
+              "모의·실전·가상 연습 모두 종료됨" in pill and "종료 중 → 모의·실전·가상 연습 모두 종료됨" in hint
+              and fake2.poll() is not None and pg.eval_on_selector("#btnStart", "e=>e.disabled") is False,
+              f"pill={pill} hint={hint}")
+    finally:
+        if fake2.poll() is None:
+            fake2.kill()
+
+    # ---------------- 12. #2373·#2374 · #2376-1·#2377 · #2378-2 · #2379 UI 회귀 ----------------
+    print("\n[12] #2373·#2374 · #2376·#2377 · #2378·#2379 UI 회귀 — 관심종목 클릭 · 로그 시간 · 매도 배지 · 차트 비율")
+    tt = pg.evaluate("""(() => {
+        const d = new Date();
+        const t = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+        return {today: tlTimeLabel({date: t, time: '11:36:45'}), old: tlTimeLabel({date: '2026-12-20', time: '11:36:45'}),
+                none: tlTimeLabel({time: '09:00:01'})};
+    })()""")
+    check("#2376-1·#2377 로그 시간 — 오늘 11:36:45(시간만) · 지난 날 12-20 11:36:45 · 날짜 없음 시간만",
+          tt["today"] == "11:36:45" and tt["old"] == "12-20 11:36:45" and tt["none"] == "09:00:01", str(tt))
+    try:
+        pg.evaluate("showPage('main')"); time.sleep(0.5)
+        wl = pg.evaluate("""(() => { const el = document.querySelector('#leftList .lrow'); if (!el) return null;
+            window.__wlRow = el; return {code: el.dataset.code, n: document.querySelectorAll('#leftList .lrow').length}; })()""")
+        if wl:
+            time.sleep(3.6)
+            wl_same = pg.evaluate("(() => { const el = document.querySelector('#leftList .lrow'); return !!el && el === window.__wlRow; })()")
+            pg.click("#leftList .lrow >> nth=0")
+            time.sleep(0.7)
+            sel_code = pg.evaluate("(typeof CH !== 'undefined' && CH.symbol) || ''")
+            check("#2373·#2374 관심종목 3초 갱신에도 DOM 유지(클릭 씹힘 없음) · 클릭 즉시 선택·호가창 반영",
+                  wl_same and sel_code == wl["code"], f"same={wl_same} sel={sel_code} want={wl['code']}")
+        else:
+            check("#2373·#2374 관심종목 목록 존재", False, "empty")
+    except Exception as e:
+        check("#2373·#2374 관심종목 클릭 회귀", False, str(e))
+    try:
+        pg.evaluate("""(async () => {
+            const st = await api('/api/state?mode=dry');
+            const plotW0 = Math.max(120, Math.max(320, document.getElementById('chartBox').clientWidth - 12) - 4 - 78);
+            const mc = mainMinBars(plotW0);
+            CH.follow = false; CH.view = {start: 0, count: mc}; drawChart();
+        })()""")
+        time.sleep(0.8)
+        rg = pg.evaluate("(() => { const g = CH._geom || {}; return {slot: g.slot, bw: g.bw, bwp: g.bwp}; })()")
+        r1 = (rg.get("bw") or 0) / (rg.get("slot") or 1)
+        r2 = (rg.get("bwp") or 0) / (rg.get("slot") or 1)
+        check("#2379 메인 가격·거래대금 차트 최대 확대 — 몸통/칸 비율 0.80~0.85",
+              0.80 <= r1 <= 0.85 and 0.80 <= r2 <= 0.85, f"bw/slot={r1:.3f} bwp/slot={r2:.3f} geom={rg}")
+        pg.evaluate("CH.follow = true; CH.view = null; drawChart();")
+    except Exception as e:
+        check("#2379 메인 차트 비율 회귀", False, str(e))
+    try:
+        pg.evaluate("showPage('strategy'); showPageSub('strategy','strat')"); time.sleep(1.2)
+        pg.evaluate("(() => { try { stratGroup='swing'; renderStrategySummary(state); } catch(e){} })()")
+        time.sleep(0.5)
+        tags = pg.evaluate("Array.from(document.querySelectorAll('.strat-card[data-id=\"swing_sell\"] .tag')).map(x=>x.textContent.trim())")
+        st, js = jhttp("/api/settings")
+        s_sell = next((x for x in ((js or {}).get("strategies") or []) if x.get("id") == "swing_sell"), {})
+        check("#2378-2 스윙 매도 규칙 — supported True · 전략 사용 체크 시 배지 '봇 적용 중'(준비 중 아님)",
+              s_sell.get("supported") is True and (not tags or all(t == "봇 적용 중" for t in tags)),
+              f"supported={s_sell.get('supported')} tags={tags}")
+    except Exception as e:
+        check("#2378-2 스윙 매도 규칙 배지 회귀", False, str(e))
+
+    # ---------------- 13. #2382~#2392 UI 회귀 ----------------
+    print("\n[13] #2382~#2392 UI 회귀 — 실시간 체결창 · 내 주문 · 일봉 기준")
+    try:
+        pg.evaluate("showPage('main')"); time.sleep(0.4)
+        tp = pg.evaluate("""(() => {
+            const box = document.getElementById('tapeBox'), obw = document.getElementById('obWrap'), list = document.getElementById('tapeList');
+            if (!box || !obw || !list) return null;
+            const br = box.getBoundingClientRect(), or_ = obw.getBoundingClientRect();
+            return {side: br.left >= or_.right - 2 && Math.abs(br.top - or_.top) < 4, w: Math.round(br.width), h: Math.round(br.height),
+                    acc: !!document.getElementById('tapeAccVol'), str: !!document.getElementById('tapeStrength'),
+                    heads: Array.from(box.querySelectorAll('.tape-head span')).map(x => x.textContent.trim())};
+        })()""")
+        check("#2382·#2384·#2386 호가창 옆 실시간 체결창 배치 — 누적거래량·체결강도 요약 + 체결가|순간체결량 헤더",
+              bool(tp) and tp["side"] and tp["w"] >= 80 and tp["h"] >= 80 and tp["acc"] and tp["str"]
+              and tp["heads"] == ["체결가", "순간체결량"], str(tp))
+        tape = pg.evaluate("""(() => {
+            TAPE.code = '005930'; TAPE.pending = [];
+            const list = document.getElementById('tapeList'); list.innerHTML = '';
+            const box = document.getElementById('tapeList');
+            TAPE.pending.push({seq: 2, t: '110002', price: 69900, qty: 30, side: 'sell'});
+            TAPE.pending.push({seq: 1, t: '110001', price: 70000, qty: 10, side: 'buy'});
+            flushTapePaint();
+            const rows = Array.from(list.querySelectorAll('.tape-row'));
+            const top = rows[0] || null;
+            const colors = rows.map(r => getComputedStyle(r.querySelector('b')).color);
+            // 스크롤을 위로(=아래로 스크롤) 올려 둔 상태에서 새 체결이 와도 최상단으로 튀지 않는다
+            for (let i = 0; i < 20; i++) TAPE.pending.push({seq: 10 + i, t: '1101' + i, price: 70000 + i, qty: 1, side: 'buy'});
+            flushTapePaint();
+            list.scrollTop = 30; const before = list.scrollTop;
+            TAPE.pending.push({seq: 99, t: '110200', price: 70100, qty: 5, side: 'buy'});
+            flushTapePaint();
+            const after = list.scrollTop;
+            return {n: rows.length, topCls: top ? top.className : '', topTxt: top ? top.innerText.replace(/\\s+/g, ' ') : '',
+                    colors, before, after, topAfter: (list.querySelector('.tape-row') || {}).className || ''};
+        })()""")
+        check("#2382·#2384·#2386 체결창 — 최신 체결 맨 위 · 매수 빨강/매도 파랑 · 스크롤 올려 볼 때 자동 최상단 고정 해제",
+              tape["n"] == 2 and "sell" in tape["topCls"] and "69,900" in tape["topTxt"] and "30" in tape["topTxt"]
+              and len(set(tape["colors"])) == 2 and tape["after"] > tape["before"] and "buy" in tape["topAfter"],
+              str(tape)[:220])
+    except Exception as e:
+        check("#2382~#2386 체결창 UI 회귀", False, str(e))
+    try:
+        pg.evaluate("showMidTab('ord')"); time.sleep(0.8)
+        mo = pg.evaluate("""(() => {
+            const btn = document.querySelector('#midTabs button[data-rt="ord"]');
+            const wrap = document.getElementById('myOrdWrap');
+            return {btn: btn ? btn.textContent.trim() : '', rows: wrap ? wrap.querySelectorAll('.mord-row').length : -1,
+                    text: wrap ? wrap.innerText.slice(0, 120) : '', head: wrap ? Array.from(wrap.querySelectorAll('.mord-row.head span')).map(x => x.textContent.trim()) : []};
+        })()""")
+        st, jm = jhttp("/api/my_orders?mode=dry")
+        # 가상연습 수동 체결(초기 95주 매수) → 전량체결 · 수동 태그로 보임
+        man = any(o.get("source") == "manual" and o.get("status") == "전량체결" for o in (jm.get("orders") or []))
+        check("#2387·#2388 내 주문 탭 — 수동/봇 구분 · 접수→부분체결→전량체결 상태 · 주문번호 병합 목록",
+              "내 주문" in mo["btn"] and mo["rows"] >= 2 and mo["head"] == ["시각", "출처", "구분", "종목", "주문수량", "체결/잔량", "가격", "상태"]
+              and st == 200 and jm.get("ok") and man and ("수동" in mo["text"]), str(mo)[:180])
+    except Exception as e:
+        check("#2387·#2388 내 주문 UI 회귀", False, str(e))
+    try:
+        import json as _json, urllib.request as _ur
+        with _ur.urlopen(BASE + "/api/chart?code=%s&mode=dry" % CODE, timeout=10) as rr:
+            ch = _json.loads(rr.read().decode("utf-8"))
+        check("#2391·#2392 차트 응답 — 일봉 기준 KRX 정규장 명시 · 모의(과거 데이터)에서는 오늘 봉을 지어내지 않음",
+              ch.get("market_basis") == "KRX 정규장 일봉" and ch.get("live_today") is False,
+              str({k: ch.get(k) for k in ("market_basis", "live_today", "live_today_src", "source")}))
+    except Exception as e:
+        check("#2391·#2392 차트 기준 확인 회귀", False, str(e))
+
 
 if __name__ == "__main__":
     sys.exit(main())

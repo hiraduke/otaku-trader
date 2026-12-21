@@ -87,8 +87,9 @@ if errorlevel 1 (
 
 rem #1339·#1340: 코드를 덮어쓰기 전에 실행 중인 옛 대시보드 서버(python)를 안전하게 먼저 정리한다
 rem  · 포트 8765 리스너 + 다른 경로/포트에 남은 이 앱의 대시보드 서버만 종료(타 앱의 무관한 python.exe 는 건드리지 않음)
-rem  · 매매 봇(kis_bot.py)이 실행 중이면 종료하지 않고 안내만 남긴다(종료코드 13)
+rem  · 모의·실전 매매 봇(kis_bot.py)이 실행 중이면 종료하지 않고 안내만 남긴다(종료코드 13) · 가상 연습·mock_server 는 정리
 echo [3.5/5] 실행 중인 옛 대시보드 서버(python) 정리...
+rem #2353: --stop-old 가 가상 연습(dry) 봇·연습용 모의서버 잔류는 먼저 정리하고, 모의·실전 매매 봇은 보존한다.
 %PY% "%APP%dashboard_updater.py" --app-dir "%APPARG%" --stop-old --port 8765
 
 echo [4/5] 코드만 덮어쓰기 (설정·데이터 보존)...

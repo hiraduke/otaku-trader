@@ -741,10 +741,13 @@ def health_label(health):
 def request_shutdown(port, timeout=3.0):
     """대시보드에 유예 종료(/api/shutdown)를 요청한다 — HTTP 서버만 내려가고 봇 프로세스는 유지된다.
 
+    #2353: 새 서버의 /api/shutdown 은 기본적으로 하위 봇까지 함께 내리므로,
+    업데이트 교체 시에는 {"stop_bots": false} 를 보내 실행 중인 봇(가상·모의·실전)을 유지한다(#2166-1).
+    구버전 서버는 본문을 무시하고 HTTP 서버만 내린다.
     응답이 200 이고 JSON {ok: true} 일 때만 성공으로 본다(엔드포인트가 없는 옛 서버의 404 텍스트 등은 실패).
     """
     try:
-        data = b"{}"
+        data = json.dumps({"stop_bots": False}).encode("utf-8")
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/shutdown", data=data, method="POST",
             headers={"Content-Type": "application/json", "User-Agent": USER_AGENT,
@@ -799,6 +802,13 @@ def server_bot_modes(port, timeout=8.0):
         return []
 
 
+def _scan_cmd_noise(cmd):
+    """프로세스 스캔 명령(PowerShell -Command ...)의 명령행 — 봇·대시보드로 오인하지 않는다(#2362)."""
+    low = str(cmd or "").lower()
+    return ("powershell" in low or "pwsh" in low or "get-ciminstance" in low
+            or "where-object" in low or "win32_process" in low or "-command" in low)
+
+
 def _parse_bot_rows(rows):
     out = []
     me = os.getpid()
@@ -807,44 +817,133 @@ def _parse_bot_rows(rows):
             pid = int(pid)
         except Exception:
             continue
-        if pid == me or "kis_bot.py" not in cmd or "web_dashboard.py" in cmd:
+        low = str(cmd or "").lower()
+        if pid == me or _scan_cmd_noise(low) or "kis_bot.py" not in low or "web_dashboard.py" in low:
             continue
-        mode = "real" if "--live-real" in cmd else ("live" if "--live-paper" in cmd else "dry")
+        mode = "real" if "--live-real" in low else ("live" if "--live-paper" in low else "dry")
         out.append((pid, mode))
     return out
 
 
-def scan_bot_processes_local():
-    """서버 버전과 무관하게 이 PC 에서 kis_bot.py 가 돌고 있는지 확인한다."""
+def _decode_proc_bytes(raw):
+    """프로세스 명령 출력(bytes)을 안전하게 문자열로 — UTF-8/cp949 혼재로 UnicodeDecodeError 방지."""
+    if not raw:
+        return ""
+    if len(raw) >= 2 and raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return raw.decode("utf-16")
+        except (UnicodeDecodeError, LookupError):
+            pass
+    for enc in ("utf-8", "cp949", "mbcs"):
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def _ps_output(ps, timeout=12):
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            capture_output=True, timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return _decode_proc_bytes(out.stdout or "")
+
+
+def _scan_proc_rows():
+    """kis_bot.py / mock_server.py / web_dashboard.py 프로세스의 (pid_str, cmdline) 목록."""
     rows = []
     if os.name == "nt":
-        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' } | "
+        ps = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+              "$ErrorActionPreference='SilentlyContinue';"
+              "Get-CimInstance Win32_Process | "
+              "Where-Object { $_.CommandLine -match 'kis_bot\\.py|mock_server\\.py|web_dashboard\\.py' } | "
               "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
+        for line in _ps_output(ps).splitlines():
+            if "|" in line:
+                pid, cmd = line.split("|", 1)
+                rows.append((pid.strip(), cmd.strip()))
+        return rows
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        pids = []
+    for pid in pids:
         try:
-            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                                 capture_output=True, text=True, timeout=12,
-                                 encoding="utf-8", errors="replace",
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            for line in (out.stdout or "").splitlines():
-                if "|" in line:
-                    pid, cmd = line.split("|", 1)
-                    rows.append((pid.strip(), cmd.strip()))
-        except (OSError, subprocess.SubprocessError):
-            pass
-    else:
-        try:
-            pids = [p for p in os.listdir("/proc") if p.isdigit()]
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmd = " ".join(x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x)
         except OSError:
-            pids = []
-        for pid in pids:
-            try:
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    cmd = " ".join(x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x)
-            except OSError:
-                continue
-            if cmd:
-                rows.append((pid, cmd))
-    return sorted({m for _, m in _parse_bot_rows(rows)})
+            continue
+        if cmd:
+            rows.append((pid, cmd))
+    return rows
+
+
+def scan_bot_processes_detailed():
+    """이 PC 의 kis_bot.py 프로세스 [(pid, mode)] — mode: dry/live/real."""
+    return _parse_bot_rows(_scan_proc_rows())
+
+
+def scan_bot_processes_local():
+    """서버 버전과 무관하게 이 PC 에서 kis_bot.py 가 돌고 있는지 확인한다."""
+    return sorted({m for _, m in scan_bot_processes_detailed()})
+
+
+def scan_mock_server_processes():
+    """가상 연습용 로컬 모의서버(practice_local_mock.bat — mock_server.py 기본 18099) 프로세스 pid 목록.
+
+    대시보드가 --mock-base 로 연결하는 다른 포트의 모의서버는 시세 공급원이므로 건드리지 않는다.
+    """
+    out = []
+    me = str(os.getpid())
+    for pid, cmd in _scan_proc_rows():
+        low = str(cmd or "").lower()
+        if pid == me:
+            continue
+        if _scan_cmd_noise(low) or "mock_server.py" not in low or "web_dashboard.py" in low or "kis_bot.py" in low:
+            continue
+        m = re.search(r"--port[=\s]+(\d+)", low)
+        if m and m.group(1) != "18099":
+            continue
+        try:
+            out.append(int(pid))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def stop_practice_processes(app_dir=None, rep=None):
+    """#2353: 가상 연습(dry) 봇과 연습용 mock_server.py 만 종료한다.
+
+    모의 매매(live)·실전 매매(real) 봇은 절대 건드리지 않는다(실주문 보호).
+    배치 재실행 시 남아 있던 가상 연습·모의서버가 옛 대시보드 서버 교체를 막지 않게 한다.
+    반환: 종료한 [(pid, kind)] 목록.
+    """
+    killed = []
+    for pid, mode in scan_bot_processes_detailed():
+        if mode != "dry":
+            continue
+        if kill_pid(pid):
+            killed.append((int(pid), "dry"))
+    for pid in scan_mock_server_processes():
+        if kill_pid(pid):
+            killed.append((int(pid), "mock"))
+    if killed and rep is not None:
+        rep("가상 연습·연습용 모의서버 잔류 프로세스를 정리했습니다 — PID "
+            + ", ".join(f"{p}({k})" for p, k in killed))
+    return killed
+
+
+def _effective_bot_modes(port, practice_cleaned=False):
+    """실제로 살아 있는 봇 모드 — 가상 연습을 방금 정리했으면 서버의 3초 스캔 캐시에 남은 dry 는 무시한다."""
+    local = set(scan_bot_processes_local())
+    modes = set(server_bot_modes(port)) | local
+    if practice_cleaned and "dry" not in local:
+        modes.discard("dry")
+    return sorted(m for m in modes if m)
 
 
 def _process_cmdline(pid):
@@ -956,19 +1055,17 @@ def scan_dashboard_processes(app_dir=None, port=None):
     me = os.getpid()
     rows, listen_pids = [], set()
     if os.name == "nt":
-        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*web_dashboard.py*' } | "
+        ps = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+              "$ErrorActionPreference='SilentlyContinue';"
+              "Get-CimInstance Win32_Process | "
+              "Where-Object { $_.Name -notmatch '^(powershell|pwsh)\\.exe$' -and "
+              "$_.CommandLine -match 'web_dashboard\\.py' } | "
               "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }")
-        try:
-            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                                 capture_output=True, text=True, timeout=12,
-                                 encoding="utf-8", errors="replace",
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            for line in (out.stdout or "").splitlines():
-                if "|" in line:
-                    pid, cmd = line.split("|", 1)
+        for line in _ps_output(ps).splitlines():
+            if "|" in line:
+                pid, cmd = line.split("|", 1)
+                if not _scan_cmd_noise(cmd):
                     rows.append((pid.strip(), cmd.strip(), None))
-        except (OSError, subprocess.SubprocessError):
-            pass
         ps2 = ("Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | "
                f"Where-Object {{ $_.LocalPort -ge {DASH_PORT_MIN} -and $_.LocalPort -lt {DASH_PORT_MIN + DASH_PORT_TRIES} }} | "
                "ForEach-Object { $_.OwningProcess }")
@@ -1038,14 +1135,25 @@ def _pid_alive(pid):
         pid = int(pid)
     except Exception:
         return False
+    if pid <= 0:
+        return False
     if os.name == "nt":
         try:
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True,
-                                 text=True, timeout=6, encoding="utf-8", errors="replace",
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return str(pid) in (out.stdout or "")
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True,
+                                 timeout=6, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            txt = _decode_proc_bytes(out.stdout or "")
+            return re.search(rf'(?:^|[,\s"]){pid}(?:[,\s"]|$)', txt) is not None
         except (OSError, subprocess.SubprocessError):
             return False
+    # POSIX: 좀비(Z)는 이미 죽은 프로세스로 본다
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            st = f.read().decode("utf-8", "replace")
+        rp = st.rfind(")")
+        if rp >= 0 and len(st) > rp + 2 and st[rp + 2] == "Z":
+            return False
+    except OSError:
+        pass
     try:
         os.kill(pid, 0)
         return True
@@ -1148,16 +1256,49 @@ def find_pid_on_port(port):
 
 
 def kill_pid(pid):
+    """PID 와 하위 프로세스 트리를 종료한다(taskkill /T /F). 실제로 죽은 것을 확인했을 때만 True."""
     pid = int(pid)
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
-                           timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        else:
-            os.kill(pid, signal.SIGTERM)
-        return True
-    except (OSError, subprocess.SubprocessError):
+    if pid <= 0 or pid == os.getpid():
         return False
+    if os.name == "nt":
+        tk = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+        base = tk if os.path.exists(tk) else "taskkill"
+        for args in (["/PID", str(pid), "/T", "/F"], ["/PID", str(pid), "/F"]):
+            try:
+                subprocess.run([base] + args, capture_output=True,
+                               timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.SubprocessError):
+                pass
+            end = time.time() + 4.0
+            while time.time() < end:
+                if not _pid_alive(pid):
+                    return True
+                time.sleep(0.1)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.3)
+        return not _pid_alive(pid)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    end = time.time() + 3.0
+    while time.time() < end:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    end = time.time() + 2.0
+    while time.time() < end:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not _pid_alive(pid)
 
 
 def stop_dashboard(port, health, rep):
@@ -1190,7 +1331,8 @@ def stop_ports_listener(port, rep):
     if "web_dashboard.py" not in cmd:
         return False, 10
     rep(f"대시보드 /api/health 응답이 없지만 포트 {port} 를 옛 대시보드 프로세스(PID {pid})가 점유 중입니다")
-    modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
+    cleaned = bool(stop_practice_processes(rep=rep))
+    modes = _effective_bot_modes(port, practice_cleaned=cleaned)
     if modes:
         rep("실행 중인 봇이 있어 포트를 점유한 옛 대시보드 서버를 자동으로 끄지 않았습니다 "
             f"(실행 중 모드: {', '.join(modes)}). 봇을 중지한 뒤 open_dashboard.bat 을 다시 실행하면 "
@@ -1343,6 +1485,10 @@ def run_apply(app_dir, port, rep, keep_bats=False):
     else:
         rep(f"최신 상태 — 커밋 {remote[:7]} · 내려받기 생략")
 
+    # #2353: 배치 재실행 시 남아 있던 가상 연습(dry) 봇·연습용 모의서버만 먼저 정리한다.
+    #        모의·실전 매매 봇은 절대 건드리지 않는다(실주문 보호).
+    practice_cleaned = bool(stop_practice_processes(app_dir, rep))
+
     if not health:
         # #898: 구버전/무응답 옛 웹서버가 포트를 점유 중이면 포트 기반 PID 로 찾아 종료(봇 실행 중이면 보존·안내)
         handled, rc = stop_ports_listener(port, rep)
@@ -1358,7 +1504,7 @@ def run_apply(app_dir, port, rep, keep_bats=False):
         stop_stray_dashboards(app_dir, port, rep, exclude_pids=[keep_pid] if str(keep_pid or "").isdigit() else [])
         rep(f"실행 중인 대시보드 서버가 최신 빌드입니다 ({health_label(health)}) — 그대로 엽니다")
         return 11
-    modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
+    modes = _effective_bot_modes(port, practice_cleaned=practice_cleaned)
     if modes:
         # #2166-1: 봇 프로세스는 절대 건드리지 않는다. HTTP 대시보드 서버만 유예 종료(/api/shutdown)로
         # 내려 새 코드로 다시 시작할 수 있으면 그렇게 하고(종료코드 12), 안 되면 옛 서버·옛 화면을 유지한다(13).
@@ -1393,7 +1539,7 @@ def run_stop_old(app_dir, port, rep):
     · 타 앱의 무관한 python.exe 는 명령행 web_dashboard.py + 앱 폴더/포트 기준이 아니면 건드리지 않는다.
     반환: 0 = 정리 완료(또는 없음) / 11 = 종료하지 못함 / 13 = 봇 실행 중 보존.
     """
-    modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
+    modes = _effective_bot_modes(port, practice_cleaned=bool(stop_practice_processes(app_dir, rep)))
     if modes:
         rep("실행 중인 봇이 있어 옛 대시보드 서버를 자동으로 끄지 않았습니다 "
             f"(실행 중 모드: {', '.join(modes)}). 봇을 중지한 뒤 다시 실행해 주세요.")

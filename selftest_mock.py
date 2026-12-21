@@ -442,6 +442,34 @@ def t9_호가_실전TR():
         check("실전 모드에서 외부 주소 차단", True)
 
 
+def t10_종료_보조():
+    print("\n[10] #2353·#2362 종료 보조 — 가상 연습·연습용 모의서버 판별 · 스캔 자기오인 방지")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    check("#2362 PowerShell 스캔 명령행을 가상 연습 봇으로 오인하지 않음",
+          wd._scan_cmd_noise("powershell -NoProfile -Command Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*kis_bot.py*' }")
+          and not wd._scan_cmd_noise("C:\\Python\\pythonw.exe kis_bot.py --dry-run --watchlist w.json"))
+    check("#2353 _pid_alive — 현재 프로세스 살아 있음 · 없는 PID 는 죽음",
+          wd._pid_alive(os.getpid()) and not wd._pid_alive(999999))
+    check("#2353 연습용 모의서버 판별 — 기본 18099·--port 없음만 대상, 대시보드 시세용 다른 포트는 제외",
+          wd._is_practice_mock_cmd("python mock_server.py --port 18099")
+          and wd._is_practice_mock_cmd("python mock_server.py")
+          and not wd._is_practice_mock_cmd("python mock_server.py --port 18194"))
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dry-run", "kis_bot.py"])
+    try:
+        time.sleep(0.2)
+        ok = wd._kill_process_tree(p.pid, timeout=3.0)
+        try:
+            p.wait(timeout=2)
+        except Exception:
+            pass
+        check("#2353 _kill_process_tree — 자식 프로세스 트리를 실제로 종료하고 종료 확인 후 True",
+              ok and p.poll() is not None, f"ok={ok} poll={p.poll()}")
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true", help="검증 산출물 폴더 유지")
@@ -472,6 +500,7 @@ def main():
         t7_주문가드_한도()
         t8_거래대금_단위()
         t9_호가_실전TR()
+        t10_종료_보조()
     finally:
         proc.terminate()
         try:
