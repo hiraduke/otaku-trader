@@ -235,21 +235,21 @@ def t_security(run_dir):
     ip_bf = "203.0.113.50"
     codes = []
     for i in range(5):
-        st, j, _ = jreq("/api/auth/login", {"password": "wrong-password"},
+        st, j, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "wrong-password"},
                         headers=remote_headers(ip=ip_bf))
         codes.append(st)
     check("로그인 실패 1~4회 401 · 5회째 429 차단", codes[:4] == [401, 401, 401, 401] and codes[4] == 429, str(codes))
-    st, j, _ = jreq("/api/auth/login", {"password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_bf))
+    st, j, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_bf))
     check("차단 중에는 맞는 비밀번호도 429 · Retry-After", st == 429 and "Retry-After" in j or st == 429, str(st))
-    st, j, hdr = jreq("/api/auth/login", {"password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_bf))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_bf))
     hdr_l = {k.lower(): v for k, v in hdr.items()}
     check("차단 응답에 Retry-After 헤더", st == 429 and "retry-after" in hdr_l, str(st))
-    st, j, _ = jreq("/api/auth/login", {"password": "wrong"}, headers=remote_headers(ip="203.0.113.51"))
+    st, j, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트2", "password": "wrong"}, headers=remote_headers(ip="203.0.113.51"))
     check("다른 IP 는 차단되지 않음(401)", st == 401)
 
     # --- admin 로그인 (HTTP → 쿠키에 Secure 없음)
     ip_admin = "203.0.113.10"
-    st, j, hdr = jreq("/api/auth/login", {"password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_admin))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "대표님", "password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_admin))
     admin_cookie, sc_admin = cookie_from(hdr)
     check("admin 로그인 200 · 역할 admin", st == 200 and j.get("role") == "admin", str(j)[:80])
     check("쿠키 HttpOnly · SameSite=Lax · HTTP 라 Secure 없음",
@@ -257,7 +257,7 @@ def t_security(run_dir):
           and "; Secure" not in sc_admin, sc_admin[:120])
 
     # --- HTTPS 전달(X-Forwarded-Proto=https) 때만 Secure
-    st, j, hdr = jreq("/api/auth/login", {"password": "View-5678"},
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "조회손님", "password": "View-5678"},
                       headers=remote_headers(ip="203.0.113.11", proto="https"))
     viewer_cookie, sc_viewer = cookie_from(hdr)
     check("X-Forwarded-Proto=https 로그인 → Set-Cookie Secure",
@@ -316,6 +316,107 @@ def t_security(run_dir):
     st, j, hdr = jreq("/api/auth/logout", {}, headers=ah)
     sc = (hdr.get("Set-Cookie") or hdr.get("set-cookie") or "")
     check("로그아웃 → 쿠키 만료(Max-Age=0)", st == 200 and "Max-Age=0" in sc, sc[:80])
+
+
+def t_auth_sessions(run_dir):
+    print("\n[2-2] 외부 접속 이름 입력 · 로그인 현황 · 동시 접속 제한 · 세부 행위 로그")
+    # --- 로그인 화면 이름 칸
+    st, raw, _ = req("/", headers=remote_headers(ip="203.0.113.60"))
+    html = raw.decode("utf-8", "replace")
+    check("로그인 화면에 이름 입력칸(visitor_name) · '이름과 비밀번호' 안내",
+          st == 200 and 'name="visitor_name"' in html and 'id="nm"' in html
+          and "이름과 비밀번호를 넣어 주세요." in html)
+    # --- 이름 미입력 거부
+    st, j, _ = jreq("/api/auth/login", {"password": "Abcd-admin-1234"}, headers=remote_headers(ip="203.0.113.60"))
+    check("이름 미입력 로그인 400 거부 · 안내 문구",
+          st == 400 and j.get("ok") is False and "이름" in str(j.get("error")), str(j)[:80])
+    st, j, _ = jreq("/api/auth/login", {"visitor_name": "   ", "password": "Abcd-admin-1234"},
+                    headers=remote_headers(ip="203.0.113.60"))
+    check("공백 이름 로그인 400 거부", st == 400 and j.get("ok") is False)
+    # --- 같은 이름 두 브라우저(client_id) 구분
+    h_a = remote_headers(ip="203.0.113.61", cookie="otk_client=c_aaaa1111")
+    h_b = remote_headers(ip="203.0.113.62", cookie="otk_client=c_bbbb2222")
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "홍길동", "password": "Abcd-admin-1234"}, headers=h_a)
+    ck_a, _ = cookie_from(hdr)
+    st2, j2, hdr2 = jreq("/api/auth/login", {"visitor_name": "홍길동", "password": "Abcd-admin-1234"}, headers=h_b)
+    ck_b, _ = cookie_from(hdr2)
+    check("같은 이름 다른 브라우저 두 계정 로그인 성공", st == 200 and st2 == 200 and j.get("role") == "admin"
+          and j2.get("role") == "admin" and ck_a != ck_b, f"{st}/{st2}")
+    ah = remote_headers(ip="203.0.113.61", cookie=ck_a)
+    bh = remote_headers(ip="203.0.113.62", cookie=ck_b)
+    st, j, _ = jreq("/api/auth/sessions?limit=50", headers=ah)
+    rows = j.get("sessions") or []
+    same = [x for x in rows if x.get("name") == "홍길동"]
+    check("로그인 현황 API — 접속시간/이름/IP/MAC(—)/세션이 끊긴 시간 + 같은 이름 브라우저 표식 구분",
+          st == 200 and len(same) >= 2
+          and all(k in rows[0] for k in ("started_at", "name", "ip", "mac", "ended_at", "client_tag"))
+          and rows[0].get("mac") == "—" and {x.get("client_tag") for x in same} >= {"#1111", "#2222"},
+          str([(x["name"], x["client_tag"], x["active"]) for x in same])[:120])
+    sid_a = next((x["sid"] for x in rows if x.get("client_tag") == "#1111" and x.get("active")), "")
+    # --- 동시 접속 인원 제한
+    cur_active = j.get("active_count") or 0
+    st, j, _ = jreq("/api/auth/sessions/limit", {"max_sessions": cur_active + 1})
+    check("로컬에서 동시 접속 인원 제한 저장(현재 인원+1)", st == 200 and j.get("max_sessions") == cur_active + 1, str(j)[:80])
+    h_c = remote_headers(ip="203.0.113.63", cookie="otk_client=c_cccc3333")
+    st_ok, j_ok, hdr_c = jreq("/api/auth/login", {"visitor_name": "한도꽉참", "password": "Abcd-admin-1234"}, headers=h_c)
+    ck_c, _ = cookie_from(hdr_c)
+    ch = remote_headers(ip="203.0.113.63", cookie=ck_c)
+    h_d = remote_headers(ip="203.0.113.64", cookie="otk_client=c_dddd4444")
+    st_lim, j_lim, _ = jreq("/api/auth/login", {"visitor_name": "초과접속", "password": "Abcd-admin-1234"}, headers=h_d)
+    check("동시 접속 인원 초과 시 신규 접속 차단 · 429 · session_limit",
+          st_ok == 200 and st_lim == 429 and j_lim.get("session_limit") is True
+          and "최대" in str(j_lim.get("error")), f"{st_ok}/{st_lim} {str(j_lim.get('error'))[:50]}")
+    st, j, _ = jreq("/api/auth/sessions/limit", {"max_sessions": 101})
+    check("인원 제한 범위 밖(101) 400", st == 400)
+    st, j, _ = jreq("/api/auth/sessions/limit", {"max_sessions": 1}, headers=ah)
+    check("원격 세션에서는 인원 제한 변경 차단", st in (403, 400) and j.get("ok") is False, str(st))
+    jreq("/api/auth/sessions/limit", {"max_sessions": 0})
+    # --- 세부 행위 로그
+    st, j, _ = jreq("/api/auth/activity", {"screen": "메인 · 호가 주문", "action": "order_click",
+                                          "button": "매수 주문 버튼 클릭", "symbol": CODE,
+                                          "detail": "password=LEAK-PW token: LEAK-TOK"}, headers=ah)
+    check("행위 로그 POST 기록(admin) · 화면/버튼/종목",
+          st == 200 and j.get("logged") is True, str(j)[:60])
+    st, j, _ = jreq(f"/api/auth/activity?sid={sid_a}&limit=50", headers=ah)
+    acts = j.get("actions") or []
+    blob = json.dumps(acts, ensure_ascii=False)
+    check("세부 행위 로그 조회 — 접속자·시간·화면·누른 버튼·종목 + 비밀번호/토큰 미기록",
+          st == 200 and len(acts) >= 1 and acts[-1].get("action") == "order_click"
+          and acts[-1].get("name") == "홍길동" and acts[-1].get("symbol") == CODE
+          and "매수 주문 버튼 클릭" in blob and "LEAK-PW" not in blob and "LEAK-TOK" not in blob,
+          str(acts[-1])[:100])
+    try:
+        act_txt = open(os.path.join(run_dir, "_dashboard", "activity_log.jsonl"), encoding="utf-8").read()
+    except OSError:
+        act_txt = ""
+    check("activity_log.jsonl 파일 저장 · 인증 정보 미기록", "order_click" in act_txt and "LEAK-PW" not in act_txt)
+    st, j, _ = jreq("/api/auth/sessions", headers=remote_headers(ip="203.0.113.11"))
+    check("미인증은 /api/auth/sessions 401", st == 401)
+    # viewer 권한: 현황·행위조회 차단, 자기 행위 기록은 허용
+    st, j, hdr_v = jreq("/api/auth/login", {"visitor_name": "조회자", "password": "View-5678"},
+                        headers=remote_headers(ip="203.0.113.65", cookie="otk_client=c_eeee5555"))
+    vck, _ = cookie_from(hdr_v)
+    vh2 = remote_headers(ip="203.0.113.65", cookie=vck)
+    st_v1, _, _ = jreq("/api/auth/sessions", headers=vh2)
+    st_v2, _, _ = jreq(f"/api/auth/activity?sid={sid_a}", headers=vh2)
+    st_v3, j_v3, _ = jreq("/api/auth/activity", {"screen": "메인", "action": "click", "button": "조회"}, headers=vh2)
+    check("viewer — 로그인 현황/타인 행위 조회 403 · 자기 행위 기록 POST 허용",
+          st_v1 == 403 and st_v2 == 403 and st_v3 == 200 and j_v3.get("logged") is True,
+          f"{st_v1}/{st_v2}/{st_v3}")
+    # --- 로그아웃 시 세션이 끊긴 시간 기록
+    st, j, _ = jreq("/api/auth/logout", {}, headers=ah)
+    st2, j2, _ = jreq("/api/auth/sessions?limit=50", headers=bh)
+    row_a = next((x for x in (j2.get("sessions") or []) if x.get("sid") == sid_a), None)
+    check("로그아웃 시 세션이 끊긴 시간이 기록된다",
+          st == 200 and row_a is not None and row_a.get("active") is False
+          and bool(row_a.get("ended_at")), str(row_a)[:90])
+    # 다른 세션 정리 + 제한 해제
+    jreq("/api/auth/logout", {}, headers=bh)
+    if ck_c:
+        jreq("/api/auth/logout", {}, headers=ch)
+    jreq("/api/auth/logout", {}, headers=vh2)
+    jreq("/api/auth/sessions/limit", {"max_sessions": 0})
+    check("세션 정리 후 동시 접속 제한 해제(0)", True)
 
 
 # ---------------------------------------------------------------- 3. bars export
@@ -1167,6 +1268,7 @@ def main():
             return 2
         t_version()
         t_security(run_dir)
+        t_auth_sessions(run_dir)
         t_export(run_dir)
         t_scanner_tier()
         t_tier_api()

@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -1124,6 +1125,9 @@ def normalize_strategy(s):
     params["split_dir"] = "both" if str(params.get("split_dir") or "").lower() == "both" else "down"
     params["split_unit"] = "tick" if str(params.get("split_unit") or "").lower() == "tick" else "pct"
     out["params"] = params
+    # #2857·#2860·#2864: 전략별 조건식(매수/매도 규칙)을 전략 객체에 함께 보관한다
+    if isinstance(s.get("rule_conditions"), dict):
+        out["rule_conditions"] = safe_rules(s.get("rule_conditions"))
     return out
 
 
@@ -1135,21 +1139,27 @@ def strategies_from_doc(doc, settings):
     if stored and has_side:
         # v2 이후: 저장된 전략 목록을 그대로 존중 (카드 삭제·순서·그룹 이동이 그대로 유지)
         out = [normalize_strategy(s) for s in stored]
-        return [x for x in out if x["group"] in gids]
-    # 초기 상태/구버전(v1) 저장본: 기본 세트(스윙·단타 · 매수/매도) 위에 저장된 전략을 얹는다
-    out = []
-    if "swing" in gids:
-        out.append(swing_strategy(settings))
-    stored_norm = [normalize_strategy(s) for s in stored if s.get("id") != "swing_breakout"]
-    stored_norm = [x for x in stored_norm if x["group"] in gids]
-    if "scalp" in gids and not any(x["id"] == "scalp_v2" for x in stored_norm):
-        out.append(default_scalp())
-    out.extend(stored_norm)
-    have = {x["id"] for x in out}
-    for gid, sid in (("swing", "swing_sell"), ("scalp", "scalp_sell")):
-        if gid in gids and sid not in have:
-            out.append(default_sell_strategy(gid))
-            have.add(sid)
+        out = [x for x in out if x["group"] in gids]
+    else:
+        # 초기 상태/구버전(v1) 저장본: 기본 세트(스윙·단타 · 매수/매도) 위에 저장된 전략을 얹는다
+        out = []
+        if "swing" in gids:
+            out.append(swing_strategy(settings))
+        stored_norm = [normalize_strategy(s) for s in stored if s.get("id") != "swing_breakout"]
+        stored_norm = [x for x in stored_norm if x["group"] in gids]
+        if "scalp" in gids and not any(x["id"] == "scalp_v2" for x in stored_norm):
+            out.append(default_scalp())
+        out.extend(stored_norm)
+        have = {x["id"] for x in out}
+        for gid, sid in (("swing", "swing_sell"), ("scalp", "scalp_sell")):
+            if gid in gids and sid not in have:
+                out.append(default_sell_strategy(gid))
+                have.add(sid)
+    # 전략별 조건식이 없으면 지금 전역 조건식을 기본값으로 채워 편집 화면에서 불러올 수 있게 한다
+    base_rules = json.loads(json.dumps(safe_rules((settings or {}).get("rule_conditions")), ensure_ascii=False))
+    for x in out:
+        if not isinstance(x.get("rule_conditions"), dict):
+            x["rule_conditions"] = json.loads(json.dumps(base_rules, ensure_ascii=False))
     return out
 
 
@@ -1193,6 +1203,11 @@ def validate_strategies(incoming, errors):
         p = st["params"]
         if not (1 <= len(p.get("ladder") or []) <= 4):
             errors.append(f"{st['name']}: 익절 단계는 1~4단계입니다.")
+        if isinstance(raw.get("rule_conditions"), dict) and rule_engine is not None:
+            try:
+                st["rule_conditions"] = rule_engine.normalize_rules(raw["rule_conditions"], strict=True)
+            except ValueError as e:
+                errors.append(f"{st['name']}: 조건식: {e}")
         if st["id"] == "swing_breakout":
             swing = st
         clean.append(st)
@@ -1331,6 +1346,8 @@ def save_config(path, doc, settings_patch=None, strategies=None, trust_real=Fals
             st2["enabled"] = bool(en)
             # 카드에 적힌 전략 전용 params(분할 매수·재매수·호가 등)를 그대로 유지
             st2["params"] = {**(st2.get("params") or {}), **(st.get("params") or {})}
+            if isinstance(st.get("rule_conditions"), dict):
+                st2["rule_conditions"] = st["rule_conditions"]
             st = st2
         merged.append(st)
     new_doc["strategies"] = merged
@@ -6293,6 +6310,53 @@ table.dt.dock-table thead th,.dt th,.dt thead th,.tape-head,.tape-title,
 /* 체결내역·보유종목 등 하단 표 — 칸 겹침 방지(고정 레이아웃 + 말줄임) */
 table.dt th,table.dt td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
+/* #2882·#2885 지표 바 고정 — 마우스에 따라 숫자 폭이 바뀌어도 진입가·평단·손절 체크가 밀리지 않게 */
+.ind-bar{flex-wrap:nowrap;overflow:hidden}
+.ind-legend{flex:1 1 0;min-width:0;flex-wrap:nowrap;overflow:hidden}
+.ind-legend .ind-chip{flex:0 0 auto}
+.ind-legend .ind-chip em{display:inline-block;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ind-legend .ind-chip[data-it="bb"] em,.ind-legend .ind-chip[data-it="env"] em{min-width:132px}
+.ind-legend .ind-chip[data-it="ichimoku"] em{min-width:100px}
+.ind-legend .ind-chip[data-it="rsi"] em{min-width:38px}
+.ind-legend .ind-chip[data-it="tra"] em{min-width:46px}
+.ind-bar>label,.ind-bar>.sep,.ind-bar>.grow,.ind-bar>.btn{flex:0 0 auto}
+@media (max-width:1200px){.ind-bar{flex-wrap:wrap}}
+/* #2912·#2919 관심종목 스크롤바 자리 고정 — 거래대금 숫자·머리글 가림 방지 */
+.left-box .list-wrap{scrollbar-gutter:stable}
+.left-box .list-head{padding-right:15px}
+/* #2891~#2911 공통 3단 다중 우선순위 정렬 */
+.sortable-h{cursor:pointer;user-select:none;position:relative}
+.sortable-h:hover{color:#e6edf6}
+.sortable-h.sorted-h{color:#d6e6f8;background:rgba(91,127,168,.18);box-shadow:inset 0 -2px 0 #6b98c9}
+.sort-badge{font-size:10px;color:#a9cdf0;margin-left:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.log-head{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:4px;padding:2px 8px;background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:11px;flex:0 0 auto}
+.log-head span:nth-child(n+2){text-align:left}
+/* 외부 접속 로그인 현황 · 세부 행위 로그 */
+.auth-table-wrap{max-height:210px;overflow:auto;border:1px solid var(--line2);border-radius:4px;background:#0c1017}
+.auth-table-wrap table{margin:0}
+#authSessionsBody tr{cursor:pointer}
+#authSessionsBody tr.sel{background:#1e2a3a;box-shadow:inset 3px 0 0 #6b98c9}
+.auth-cid{display:inline-block;margin-left:4px;padding:0 4px;border:1px solid var(--line2);border-radius:3px;font-size:10px;color:#8fb6de;font-variant-numeric:tabular-nums}
+.auth-activity{margin-top:6px}
+/* #2889·#2912 하단 상태바 1줄 고정 — 차트 범례·잔고 가림 방지 */
+.statusbar{height:26px;max-height:26px;padding:2px 10px;flex-wrap:nowrap}
+.statusbar .notices{display:flex!important;flex-direction:row!important;flex-wrap:nowrap;align-items:center;gap:10px;max-width:72%;overflow:hidden}
+.statusbar .notice{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.statusbar .sbhint{min-width:0;flex:0 1 auto}
+@media (min-width:1101px){main{overflow:hidden}}
+.ch-hint-sr{position:absolute!important;width:1px;height:1px;padding:0!important;margin:-1px;overflow:hidden!important;clip:rect(0,0,0,0);white-space:nowrap!important;border:0}
+.ch-help-tip{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border:1px solid var(--line2);border-radius:5px;background:#11161c;color:#9db2c8;font-size:12px;cursor:help}
+.chart-foot{gap:4px}
+/* 우측 하단 잔고 — 맨 아랫줄까지 여유 */
+.acct-panel{flex:0 0 auto;padding-bottom:2px}
+.acct2-grid{padding:1px 8px 4px}
+.al{padding:2px 0;line-height:1.35}
+.acct-panel .panel-head{min-height:27px;padding:4px 9px}
+.col-right{padding-bottom:2px}
+/* #2912·#2919 RSI 패널 접기/높이 조절 핸들 */
+.rsi-handle{position:absolute;height:7px;z-index:6;cursor:ns-resize;background:linear-gradient(transparent,rgba(91,127,168,.18),transparent);border-top:1px solid rgba(120,160,205,.35);display:none}
+.rsi-handle:hover,.rsi-handle.drag{background:rgba(91,127,168,.32)}
+.rsi-handle[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -6392,14 +6456,14 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
           <div class="left-box-head">
             <h3>스윙</h3><span class="cnt" id="cntSwing">0</span>
           </div>
-          <div class="list-head" id="leftHead"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
+          <div class="list-head" id="leftHead" data-sort-key="watchlist" data-sort-target="leftList"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
           <div class="list-wrap" id="leftList"></div>
         </section>
         <section class="left-box scalp" id="scalpBox">
           <div class="left-box-head">
             <h3>단타</h3><span class="cnt" id="cntScalp">0</span>
           </div>
-          <div class="list-head" id="scalpHead"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
+          <div class="list-head" id="scalpHead" data-sort-key="watchlist_scalp" data-sort-target="scalpList"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
           <div class="list-wrap" id="scalpList"></div>
         </section>
       </div>
@@ -6530,8 +6594,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
         <span class="sep"></span>
         <label><input type="checkbox" id="indEntry" checked>진입가</label>
         <label><input type="checkbox" id="indCost" checked>평단·손절</label>
-        <label title="거래대금 기준선 — 억 단위로 직접 입력하면 차트에 바로 반영됩니다"><input type="checkbox" id="indTrLine" checked> 거래대금 기준
-          <input type="number" class="ch-tr-line" id="chTrLine" min="1" max="100000" step="1" value="100" title="거래대금 기준선 (억 단위)">억</label>
+        <label title="거래대금 기준 (억)"><input type="checkbox" id="indTrLine" checked> 거래대금 기준
+          <input type="number" class="ch-tr-line" id="chTrLine" min="1" max="100000" step="1" value="100" title="거래대금 기준 (억)">억</label>
         <span class="sep"></span>
         <label style="display:inline-flex;align-items:center;gap:4px">하단
           <span class="seg mini" data-for="bottomMode" title="하단 패널에 거래대금(억) 또는 거래량을 표시">
@@ -6540,10 +6604,12 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
           <input type="hidden" id="bottomMode" value="value">
         </label>
         <span class="grow"></span>
+        <button class="btn ghost xs" id="btnRsiToggle" title="차트 위 RSI 패널 접기/펼치기 — 접힌 상태는 저장됩니다">RSI 접기</button>
         <button class="btn ghost xs" id="btnIndCfg" title="표시할 지표를 추가·삭제하고 기간·수치·색상을 바꿉니다">지표설정</button>
       </div>
       <div class="chart-box" id="chartBox">
         <canvas id="chart" height="620"></canvas>
+        <div class="rsi-handle" id="rsiHandle" hidden title="위아래로 끌어 RSI 패널 높이 조절 (더블클릭: 기본 높이)"></div>
         <div class="chart-empty" id="chartEmpty" hidden></div>
       </div>
       <div class="ch-info" id="chHover"><span class="hint">차트에 마우스를 올리면 그 봉의 시·고·저·종·등락률·거래대금·거래량이 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
@@ -6561,7 +6627,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
         <span style="color:var(--dim);white-space:nowrap">표시 구간</span>
         <input type="range" id="chScroll" min="0" max="0" value="0">
         <span id="chRange" style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
-        <span style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭</span>
+        <span class="ch-help-tip" id="chHintTip" title="휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭" aria-label="차트 조작 도움말">?</span>
+        <span class="ch-hint-sr" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭</span>
       </div>
       <div class="chart-legend">
         <span class="ch-mode-toggles" id="chModeToggles" title="계좌 모드별 매수(▲)·매도(▼)·미체결(◇) 타점을 켜고 끕니다">
@@ -6598,6 +6665,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
           <button data-lm="live" title="모의 매매 로그만 보기">모의</button>
           <button data-lm="real" title="실전 매매 로그만 보기">실전</button>
         </div>
+        <div class="list-head log-head" id="logHead" data-sort-key="log" data-sort-target="logBox"><span>시각</span><span>내용</span></div>
         <div class="logbox" id="logBox"></div>
         <div class="toolbar">
           <label><input type="checkbox" id="autoScroll" checked>자동 스크롤</label>
@@ -6725,6 +6793,13 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
       <select id="stratPick" aria-label="편집할 매수·매도 전략 선택"></select>
     </label>
     <span class="strat-pick-info sub" id="stratPickInfo"></span>
+    <span class="grow"></span>
+    <span class="strat-crud" id="stratCrud">
+      <button class="btn ghost xs" id="btnStratNew" title="새 전략과 조건식 만들기">+ 새 전략</button>
+      <button class="btn ghost xs" id="btnStratCopy" title="선택한 전략과 조건식 복사">복사</button>
+      <button class="btn ghost xs" id="btnStratRename" title="선택한 전략 이름 바꾸기">이름</button>
+      <button class="btn ghost xs" id="btnStratDelete" title="선택한 전략 삭제">삭제</button>
+    </span>
   </div>
   <section class="panel rule-panel" id="rulePanel">
     <div class="panel-head">
@@ -6954,6 +7029,35 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
             <button class="btn ghost xs" id="btnTunnelCopy" title="외부 접속 주소를 복사합니다">복사</button>
           </div>
           <p class="keys-note"><span>· 외부 주소가 만들어지면 화면 위 알림과 로그에 자동으로 표시됩니다. 외부 주소로 들어오면 비밀번호 로그인 화면이 먼저 뜹니다.</span></p>
+        </div>
+        <div class="gbox" id="authSessionsBox">
+          <div class="grp">동시 접속 인원 제한 <span class="sub">외부 접속을 동시에 열어 둘 수 있는 최대 인원 (0 = 제한 없음)</span></div>
+          <div class="collect-row">
+            <label for="authMaxSessions">최대 인원</label>
+            <input type="number" id="authMaxSessions" min="0" max="100" step="1" value="10" style="width:84px">
+            <button class="btn primary xs" id="btnSaveMaxSessions" title="동시 접속 인원 제한을 저장합니다">한도 저장</button>
+            <span class="pill"><span class="dot" id="authActiveDot"></span><span id="authActiveCount">현재 0명 접속</span></span>
+            <span class="msg rule-msg" id="authMaxMsg"></span>
+          </div>
+          <div class="grp" style="margin-top:6px">로그인 현황 <span class="sub">줄을 누르면 그 접속자의 세부 행위 로그(화면·누른 버튼·주문 전송·종목)를 봅니다</span>
+            <span class="grow"></span>
+            <button class="btn ghost xs" id="btnAuthSessionsRefresh" title="로그인 현황 새로고침">↻</button>
+          </div>
+          <div class="table-wrap auth-table-wrap">
+            <table class="dt sortable" id="authSessionsTable" data-sort-key="auth_sessions">
+              <thead><tr><th data-sort="started_at">접속시간</th><th data-sort="name">이름</th><th data-sort="ip">IP</th><th data-sort="mac">MAC</th><th data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
+              <tbody id="authSessionsBody"><tr class="empty-row"><td colspan="5">로그인 현황을 불러오는 중…</td></tr></tbody>
+            </table>
+          </div>
+          <div id="authActivityBox" class="auth-activity" hidden>
+            <div class="grp" id="authActivityHead">세부 행위 로그</div>
+            <div class="table-wrap auth-table-wrap">
+              <table class="dt sortable" id="authActivityTable" data-sort-key="auth_activity">
+                <thead><tr><th data-sort="ts">시간</th><th data-sort="name">접속자</th><th data-sort="screen">화면</th><th data-sort="action_label">누른 버튼 / 동작</th><th data-sort="symbol">종목</th></tr></thead>
+                <tbody id="authActivityBody"><tr class="empty-row"><td colspan="5">접속자 줄을 누르면 여기에 표시됩니다.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
         </div>
         <div class="gbox">
           <div class="grp">운영자 비밀번호 — 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</div>
@@ -7305,6 +7409,29 @@ async function api(path, opt){
   try { data = await r.json(); } catch(e){}
   if (!r.ok || data.ok === false) throw new Error(data.error || ("요청 실패 (HTTP "+r.status+")"));
   return data;
+}
+
+/* ---------- 외부 접속 세부 행위 로그 — 화면·누른 버튼·종목 기록 (인증 정보는 보내지 않음) ---------- */
+let currentSub = "";
+function screenLabel(){
+  try{
+    if (page === "strategy") return "전략 · " + (currentSub === "strat" ? "자금·호가 설정" : "조건식 빌더");
+    if (page === "settings") return "설정 · " + ({keys:"계좌 API 키", collect:"데이터 수집", money:"계좌 전체 자금", security:"외부 접속 잠금"}[currentSub] || currentSub || "");
+    if (page === "perf") return "성과";
+    return "메인";
+  }catch(e){ return ""; }
+}
+function logUiAction(action, button, opts){
+  try{
+    const o = opts || {};
+    const sym = String(o.symbol || (typeof CH !== "undefined" && CH && CH.symbol) || (typeof ORD !== "undefined" && ORD && ORD.code) || "").slice(0, 20);
+    const body = {screen: String(o.screen || screenLabel()).slice(0, 60),
+                  action: String(action || "click").slice(0, 30),
+                  button: String(button || "").replace(/\s+/g, " ").trim().slice(0, 80),
+                  symbol: sym, detail: String(o.detail || "").slice(0, 200)};
+    fetch("/api/auth/activity", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify(body), keepalive: true}).catch(()=>{});
+  }catch(e){}
 }
 
 /* ---------- 상단 요약 (카드 → 콤팩트 스트립) ---------- */
@@ -8232,8 +8359,10 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
   const cur = host.querySelectorAll(".lrow");
   /* 구성·배지가 같으면 DOM 을 유지하고 변하는 값(현재가·등락률·대금·상한가·선택)만 자리 갱신 */
   if (host.dataset.sig === sig && cur.length === rows.length){
+    // #2891 정렬로 DOM 순서가 바뀌어도 코드로 찾아 값을 갱신한다
+    const byCode = {}; cur.forEach(el => { if (el && el.dataset.code) byCode[el.dataset.code] = el; });
     rows.forEach((r, i) => {
-      const el = cur[i];
+      const el = byCode[r.code] || cur[i];
       if (!el || el.dataset.code !== r.code) return;
       const v = leftRowValues(r, posMap);
       const pb = el.querySelector(".l-px b"); if (pb) pb.textContent = v.pxv ? n(v.pxv) : "—";
@@ -8410,7 +8539,12 @@ function logCleanLines(rawLines){
       if (mw && !detail) detail = mw[1];
       body = "실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)";
     }
-    const quiet = /주말|휴장일|^봇 시작 —|^오늘 장 마감 — 종료/.test(body);
+    // #2842~#2844·#2853~#2855: 우측 상단 로그 — 연결 안내는 한 줄 요약만 보이고 원문·상세는 말풍선(title)으로
+    if (/^실시간 시세 (?:공유|허브) 연결/.test(body)){
+      if (!detail) detail = body;
+      body = "실시간 시세 연결됨";
+    }
+    const quiet = /주말|휴장일|^봇 시작 —|^오늘 장 마감 — 종료|^실시간 시세 연결(?:됨| 대기)/.test(body);
     const nkey = (mode || "-") + "|" + body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>");
     const key = quiet ? nkey : (nkey + "|" + date + "|" + time);
     const it = {date: date, time: time, body: body, mode: mode, detail: detail, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
@@ -8484,14 +8618,14 @@ function tlRow(it){
       ` <b>${esc(f.name || f.code || "")}</b> <span class="code">${esc(f.code || "")}</span>` +
       ` ${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원${pnl}` +
       (f.reason ? ` <span class="dim">· ${esc(f.reason)}</span>` : "");
-    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}${it.mode ? " mode-" + it.mode : ""}" data-code="${esc(f.code || "")}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${knob}</span></div>`;
+    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}${it.mode ? " mode-" + it.mode : ""}" data-code="${esc(f.code || "")}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc((f.side_label || "") + " " + (f.name || f.code || "") + " " + (f.reason || ""))}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${knob}</span></div>`;
   }
   const lst = logStrategy(it.body);
   const sb = modeBadge(it.mode) + (lst ? stratBadge(lst) + " " : "");
   const codeM = logCode(it.body);
   const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + (it.body || "")
                   + (it.detail ? " · 상세: " + it.detail : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
-  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} title="${esc(fullTitle.trim())}">` +
+  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(it.body || "")}" title="${esc(fullTitle.trim())}">` +
          `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
 }
 function renderLogs(s){
@@ -8880,6 +9014,9 @@ $("ordSubmit").onclick = () => {
   if (type==="limit" && !price) { toast("지정가를 넣어 주세요.", true); return; }
   const amt = px ? px*qty : 0;
   const nm = (CH.data && CH.data.code===code && CH.data.name) || code;
+  // #2816~#2823: 매수/매도 버튼 클릭 기록 (실제 주문 전송은 서버 /api/manual_order 에서 따로 기록)
+  logUiAction("order_click", `${side==="buy"?"매수":"매도"} 주문 버튼 클릭`, {symbol: code, screen: "메인 · 호가 주문",
+    detail: `${type==="limit"?"지정가":"시장가"} ${qty}주 · ${mode==="real"?"실전":mode==="live"?"모의":"가상"}`});
   const summary = `<div class="sum">
       <div class="r"><span>종목</span><span>${esc(nm)} (${esc(code)})</span></div>
       <div class="r"><span>구분</span><span>${side==="buy"?"매수":"매도"} · ${type==="limit"?"지정가 "+won(price):"시장가"}</span></div>
@@ -8917,6 +9054,9 @@ async function sendOrder(payload){
 const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, inds:null, series:{}, hoverVals:null,
   follow:true,            // v2.0.4 (1번): 최신 끝에서 실시간 추종 복귀
   modes:{dry:true, live:true, real:true},   // v2.0.4 (18번): 계좌별 타점 표시 토글
+  // #2912·#2919: RSI 패널 접기 상태·높이 비율 (화면별 localStorage 유지 · 드래그 핸들로 높이 조절)
+  rsiCollapsed: (()=>{ try{ return localStorage.getItem("kisDashRsiCollapsed") === "1"; }catch(e){ return false; } })(),
+  rsiFrac: (()=>{ try{ const v = parseFloat(localStorage.getItem("kisDashRsiFrac")); return (isFinite(v) && v >= 0.06 && v <= 0.32) ? v : 0.13; }catch(e){ return 0.13; } })(),
   marker:null};
 const CH_MODE_COLORS = {dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"};
 /* #2677·#2678: 차트 매도 타점(▼) 옆에 표시할 짧은 매도 사유 — 손절·익절·수동 등 */
@@ -9418,7 +9558,38 @@ function rrAxisTicks(bars, tf, X, PL, labW, slot, W){
       }
       t -= step;
     }
-    return fill(ticks);
+    // #2849·#2876·#2889: 일자가 바뀌는 경계 봉은 MM/DD HH:MM — 날짜 경계를 우선 배치해 겹쳐도 날짜는 보이게.
+    const dayTicks = [];
+    for (let i = 0; i < N; i++){
+      const d = String(bars[i].d || "");
+      if (d.length < 12) continue;
+      const day = d.slice(0, 8);
+      const prev = i > 0 ? String(bars[i-1].d || "").slice(0, 8) : String(bars.prevDate || "").slice(0, 8);
+      if (day !== prev){
+        dayTicks.push({i: i, text: d.slice(4, 6) + "/" + d.slice(6, 8) + " " + d.slice(8, 10) + ":" + d.slice(10, 12), wide: true});
+      }
+    }
+    const plainW = Math.max(labW || 32, 24);
+    const wideW = plainW * 2.15 + 6;
+    const placed = [];
+    const tryPlace = t => {
+      const w = t.wide ? wideW : plainW;
+      const rawX = X(t.i);
+      // 가장자리 경계 봉의 날짜 라벨은 잘리지 않게 차트 안쪽으로 살짝 당겨 배치한다
+      if (rawX < PL - 2 || rawX > W + 2) return false;
+      const x = Math.max(PL + w / 2 + 1, Math.min(W - w / 2 - 1, rawX));
+      if (x > W - w / 2 - 1 || x < PL + w / 2 + 1) return false;
+      for (const p of placed){
+        if (Math.abs(p.x - x) < (w + p.w) / 2 + 12) return false;
+      }
+      placed.push({i: t.i, x: x, text: t.text, w: w});
+      return true;
+    };
+    dayTicks.slice().sort((a, b) => b.i - a.i).forEach(tryPlace);
+    ticks.slice().sort((a, b) => b.i - a.i).forEach(t => {
+      if (!placed.some(p => p.i === t.i)) tryPlace(t);
+    });
+    return placed.sort((a, b) => a.i - b.i).map(p => ({i: p.i, x: p.x, text: p.text}));
   }
   // ---------- 일봉: 매월 1일 / 1·15일 / 분기초 / 반기초 / 연초 ----------
   if (d0.length === 8 && tf === "D"){
@@ -9631,6 +9802,7 @@ function drawChart(){
   CH.view.start = Math.max(0, Math.min(Math.round(CH.view.start), Math.max(0, total-CH.view.count)));
   const vs = CH.view.start, vc = CH.view.count;
   const bars = allBars.slice(vs, vs+vc);
+  bars.prevDate = (vs > 0 && allBars[vs-1]) ? allBars[vs-1].d : "";
   const sl = $("chScroll");
   if (sl){
     sl.max = String(Math.max(0, total-vc));
@@ -9641,7 +9813,7 @@ function drawChart(){
   Object.keys(indFull).forEach(k=>{ ind[k] = (indFull[k]||[]).slice(vs, vs+vc); });
   const enabledInds = (CH.inds || []).filter(it => it.enabled);
   const rsiInds = enabledInds.filter(it => it.type === "rsi");
-  const showRsi = rsiInds.length > 0;
+  const showRsi = rsiInds.length > 0 && !CH.rsiCollapsed;
   const indData = {};
   enabledInds.forEach(it => { indData[it.id] = getIndSeries(it); });
   const slc = arr => (arr ? arr.slice(vs, vs+vc) : null);
@@ -9649,12 +9821,25 @@ function drawChart(){
   const PL = 4, PR = 124, PT = 8, PB = 18;  const plotW = W - PL - PR;
   // 캔버스 높이에 맞춰 3단(RSI·캔들·거래대금) 비율을 자동 조절
   const gap = Math.max(4, Math.round(H * 0.018));
-  const rsiH = showRsi ? Math.max(34, Math.round(H * 0.13)) : 0;
+  const rsiFrac = Math.max(0.06, Math.min(0.32, Number(CH.rsiFrac) || 0.13));
+  const rsiH = showRsi ? Math.max(34, Math.round(H * rsiFrac)) : 0;
   const volH = Math.max(36, Math.round(H * 0.15));
   const mainH = H - PT - PB - rsiH - volH - gap*(showRsi?3:2);
   const panR = {x:PL, y:PT, w:plotW, h:rsiH};
   const panM = {x:PL, y:PT + (showRsi?rsiH+gap:0), w:plotW, h:mainH};
   const panV = {x:PL, y:panM.y + mainH + gap, w:plotW, h:volH};
+  // #2912·#2919: RSI 패널 경계 드래그 핸들 위치 갱신
+  { const rh = $("rsiHandle");
+    if (rh){
+      if (showRsi){ rh.hidden = false; rh.style.left = panR.x + "px"; rh.style.width = panR.w + "px";
+        rh.style.top = Math.max(0, panR.y + panR.h - 3) + "px"; }
+      else { rh.hidden = true; rh.classList.remove("drag"); }
+    }
+    const rt = $("btnRsiToggle");
+    if (rt){ rt.textContent = CH.rsiCollapsed ? "RSI 펴기" : "RSI 접기";
+      rt.classList.toggle("on", !!CH.rsiCollapsed);
+      rt.title = CH.rsiCollapsed ? "접힌 RSI 패널 펴기 — 접힌 상태는 저장됩니다" : "차트 위 RSI 패널 접기 — 접힌 상태는 저장됩니다"; }
+  }
   const N = bars.length;
   const slot = plotW / N;
   // #2379: 확대 시 몸통/칸 비율 0.80~0.85 유지 (최대 확대 slot≈24px → 19.7px = 0.82)
@@ -9763,21 +9948,9 @@ function drawChart(){
       g.save(); g.strokeStyle = color; g.lineWidth = 1; g.setLineDash(dash||[4,4]); g.globalAlpha = emphasize ? blinkA : 0.8;
       g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
     }
-    let ly = Math.round(y) + 4;
-    // #2468 충돌 회피(세로 오프셋): 가까운 라벨끼리 위/아래로 비켜 그린다
-    const collides = v => usedY.some(u => Math.abs(u - v) < 12);
-    if (collides(ly)){
-      const dir = ly > panM.y + panM.h / 2 ? -1 : 1;
-      let shifted = ly, found = false;
-      for (let k = 1; k <= 4 && !found; k++){
-        for (const sg of [dir, -dir]){
-          const cand = ly + sg * 12 * k;
-          if (cand >= panM.y + 8 && cand <= panM.y + panM.h + 2 && !collides(cand)){ shifted = cand; found = true; break; }
-        }
-      }
-      if (!found && !emphasize) return;
-      ly = shifted;
-    }
+    // #2882·#2885·#2886: 진입가·평단·손절 라벨은 가격 위치(Y)에 고정한다.
+    //   마우스 이동·다른 라벨 충돌로 위치를 옮기거나 숨기지 않는다 (크로스헤어 가격은 별도 레이어).
+    const ly = Math.max(panM.y + 9, Math.min(panM.y + panM.h - 1, Math.round(y) + 4));
     usedY.push(ly);
     g.save();
     g.font = "11px ui-monospace,Menlo,monospace";
@@ -9988,16 +10161,19 @@ function drawChart(){
       g.beginPath(); g.moveTo(panM.x, CH.my); g.lineTo(panM.x+panM.w, CH.my); g.stroke();
       g.setLineDash([]);
       const pv = yBot + (panM.y+panM.h-CH.my)/panM.h*(yTop-yBot);
-      // 우측 Y축 여백 안에 가격 + 등락률 텍스트만 (배경 박스 없음 · 캔들 영역 침범 0px)
+      // #2882·#2886: 크로스헤어 가격은 우측 축 라벨(진입가·평단·손절)과 다른 레이어로 —
+      //   축 라벨을 덮지 않도록 차트 영역 안쪽 작은 태그로 띄운다.
       const prevBar = (vs + i - 1 >= 0) ? allBars[vs + i - 1] : null;
       const chgPct = (prevBar && prevBar.c) ? (pv / prevBar.c - 1) * 100 : null;
+      const tagTxt = px(Math.round(pv)) + (chgPct == null ? "" : ` ${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%`);
       g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+      const tw = Math.ceil(g.measureText(tagTxt).width) + 10;
+      const tx = Math.max(panM.x + 2, panM.x + panM.w - tw - 4);
+      const ty = Math.max(panM.y + 2, Math.min(panM.y + panM.h - 18, CH.my - 9));
+      g.fillStyle = "rgba(12,16,23,.92)"; g.fillRect(tx, ty, tw, 17);
+      g.strokeStyle = "#3d5068"; g.lineWidth = 1; g.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 16);
       g.fillStyle = chgPct == null ? "#b9c4d1" : (chgPct >= 0 ? "#d4909c" : "#9db2c8");
-      g.fillText(px(Math.round(pv)), panM.x+panM.w+6, CH.my+2.5);
-      if (chgPct != null){
-        g.font = "10px ui-monospace,Menlo,monospace";
-        g.fillText(`${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%`, panM.x+panM.w+6, CH.my+13.5);
-      }
+      g.fillText(tagTxt, tx + 5, ty + 12);
     }
     // x축 날짜 배지
     const dlab = bars[i].d.length >= 12
@@ -10331,6 +10507,16 @@ function bindChartTouch(cv, o){
     if (Math.abs(dx) <= 4) return;               // 작은 흔들림은 클릭(타점 선택)으로 본다
     drag.moved = true;
     drag.dir = dx > 0 ? 1 : -1;
+    if (dx < 0){
+      // #2828~#2831: 이미 전체 축소된 상태(더 축소 불가)에서 왼쪽 드래그 — 선택 박스 잔상 안 남김
+      const _total = (CH.data.bars || []).length;
+      const _v = CH.view || {start: 0, count: _total};
+      if (_v.count >= _total && _v.start <= 0){
+        drag.selBox = null;
+        if (CH.selBox){ CH.selBox = null; drawChart(); }
+        return;
+      }
+    }
     const x0 = Math.max(4, Math.min(rect.width - 78, drag.x - rect.left));
     const x1 = Math.max(4, Math.min(rect.width - 78, ev.clientX - rect.left));
     // #2672~#2676: 오른쪽 드래그(확대)뿐 아니라 왼쪽 드래그(축소) 중에도 같은 반투명 박스 표시
@@ -10769,6 +10955,7 @@ const PAGE_SUBS = {
 function showPageSub(pg, key){
   const map = PAGE_SUBS[pg]; if (!map) return;
   if (!map[key]) key = Object.keys(map)[0];
+  if (pg === (typeof page !== "undefined" ? page : pg)) currentSub = key;
   Object.keys(map).forEach(k => (map[k] || []).forEach(id => { const el = $(id); if (el) el.hidden = (k !== key); }));
   document.querySelectorAll(`.pgsubtabs[data-page="${pg}"] button`).forEach(b => b.classList.toggle("on", b.dataset.sub === key));
   try { localStorage.setItem("kisDashSub_" + pg, key); } catch(e){}
@@ -10776,6 +10963,11 @@ function showPageSub(pg, key){
   if (pg === "strategy" && key === "rule" && typeof drawPrevChart === "function"){
     requestAnimationFrame(() => { try { drawPrevChart(); } catch(e){} });
   }
+  if (pg === "settings" && key === "security"){
+    try { if (typeof loadAuthStatus === "function") loadAuthStatus(); } catch(e){}
+    try { if (typeof loadAuthSessions === "function") loadAuthSessions(); } catch(e){}
+  }
+  try { if (typeof logUiAction === "function") logUiAction("screen", "화면: " + screenLabel(), {screen: screenLabel()}); } catch(e){}
 }
 document.querySelectorAll(".pgsubtabs").forEach(bar => {
   bar.querySelectorAll("button[data-sub]").forEach(b => { b.onclick = () => showPageSub(bar.dataset.page, b.dataset.sub); });
@@ -10787,6 +10979,7 @@ let page = localStorage.getItem("kisDashPage") || "main";
 if (!["main", "strategy", "settings"].includes(page)) page = "main";
 function showPage(p){
   page = p; localStorage.setItem("kisDashPage", p);
+  try { logUiAction("screen", "화면: " + p, {screen: p}); } catch(e){}
   document.querySelectorAll("#pagetabs button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
   document.querySelectorAll("#rail button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
   document.querySelectorAll(".page").forEach(el=>{ el.hidden = (el.id !== "page-"+p); });
@@ -11209,7 +11402,7 @@ document.addEventListener("keydown", e => {
 /* ---------- 조건식 빌더 (영웅문 스타일 AND/OR) + 실시간 시뮬레이션 미리보기 ---------- */
 const RULE = {catalog: null, byKey: null, rules: null, defaultRules: null, tfOptions: null, side: "buy", sim: null,
               hover: null, code: "", tf: "D", busy: false, pending: false, dirty: false, timer: null,
-              loaded: false, feePct: 0.23, _geom: null, follow: true, strategyId: "", pickSig: ""};
+              loaded: false, feePct: 0.23, _geom: null, follow: true, strategyId: "", pickSig: "", selBox: null};
 /* ---------- #2542: 전략 탭 헤더 — 매수·매도 전략 선택 드롭다운 ---------- */
 function strategyPickLabel(st){
   const sideNm = stratSideOf(st) === "sell" ? "매도" : "매수";
@@ -11268,12 +11461,20 @@ function syncStrategyPickerToSide(side){
   paintStrategyPickInfo(pick);
   if (page === "strategy" && stratDraft && $("stratList") && $("stratList").children.length) paintStrategies();
 }
+function strategyRulesOf(st){
+  const fallback = (state && state.settings && state.settings.rule_conditions) || RULE.rules || {buy:{rows:[]}, sell:{rows:[]}};
+  const src = (st && st.rule_conditions && typeof st.rule_conditions === "object") ? st.rule_conditions : fallback;
+  return JSON.parse(JSON.stringify(src));
+}
 function applyStrategyPick(sid, opts){
   const st = strategyById(sid); if (!st) return false;
   RULE.strategyId = sid;
   const side = stratSideOf(st), gid = stratGroupOf(st);
   if (RULE.rules){ try { readRuleRowsFromDom(); } catch(e){} }
   RULE.side = side;
+  // #2857·#2860·#2864: 선택한 전략의 조건식을 불러온다 (목록에서 선택 → 수정 → 저장)
+  RULE.rules = strategyRulesOf(st);
+  RULE.dirty = false;
   if (RULE.rules && RULE.catalog) renderRuleEditor();
   stratFocusId = sid;
   const groupChanged = (stratGroup !== gid);
@@ -11663,6 +11864,7 @@ function drawPrevChart(){
   if (!RULE.view || RULE.view.total !== totalAll || RULE.view.sim !== (r.code || "")){
     RULE.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
     RULE.follow = true;
+    RULE.selBox = null;
   }
   // v2.0.4 #866: 드래그 계산이 어긋나도 뷰가 NaN·범위 밖이 되어 차트가 통째로 비지 않게 항상 유한한 정수로 보정
   // #1776-2: 최대 확대(최소 표시 봉 수)는 차트 폭에 맞춰 정해 봉 간격이 몸통 크기에 비해 과하게 넓어지지 않게 한다
@@ -11674,6 +11876,7 @@ function drawPrevChart(){
   RULE.view.start = Math.max(0, Math.min(Math.round(Number.isFinite(_sRaw) ? _sRaw : _maxStart), _maxStart));
   const vs = RULE.view.start, N = RULE.view.count;
   const bars = allBars.slice(vs, vs + N);
+  bars.prevDate = (vs > 0 && allBars[vs-1]) ? allBars[vs-1].d : "";
   const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
   const plotW = W - PL - PR, plotH = H - PT - PB - VOL_H - 6;
   const slot = plotW / N;
@@ -11780,6 +11983,29 @@ function drawPrevChart(){
     g.fillText(tagTxt, tx + 4, ty + 12);
     g.restore();
   }
+  // #2862 타점 차트 — 메인 차트와 같은 반투명 드래그 선택 박스(오른쪽=확대 / 왼쪽=축소)
+  if (RULE.selBox){
+    const sb = RULE.selBox;
+    const sx0 = Math.max(PL, Math.min(PL + plotW, Math.min(sb.x0, sb.x1)));
+    const sx1 = Math.max(PL, Math.min(PL + plotW, Math.max(sb.x0, sb.x1)));
+    if (sx1 - sx0 > 1){
+      g.save();
+      g.fillStyle = "rgba(107,143,184,.22)"; g.fillRect(sx0, PT, sx1 - sx0, plotH);
+      g.strokeStyle = "rgba(143,180,220,.88)"; g.lineWidth = 1; g.setLineDash([]);
+      g.strokeRect(sx0 + 0.5, PT + 0.5, Math.max(0, sx1 - sx0 - 1), plotH - 1);
+      const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
+      const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
+      if (i1 >= i0 || sb.dir === -1){
+        const lab = (sb.dir === -1) ? "축소" : `${i1 - i0 + 1}봉 확대`;
+        g.font = "11px \"Malgun Gothic\",sans-serif"; g.textAlign = "center";
+        const tw = g.measureText(lab).width + 12;
+        const lx = Math.max(PL + tw / 2, Math.min(PL + plotW - tw / 2, (sx0 + sx1) / 2));
+        g.fillStyle = "rgba(16,22,30,.92)"; g.fillRect(lx - tw / 2, PT + 4, tw, 18);
+        g.fillStyle = "#cfe0f2"; g.fillText(lab, lx, PT + 17);
+      }
+      g.restore();
+    }
+  }
   RULE._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot};
   try{ paintOxPanel((RULE.hover != null && r.bars[RULE.hover]) ? r.bars[RULE.hover] : r.bars[r.bars.length - 1]); }catch(e){}
   // ---- 하단 거래대금 막대 (양봉 붉은 / 음봉 푸른 · 100억 기준선)
@@ -11828,21 +12054,25 @@ function drawPrevChart(){
         RULE.yScale = Math.max(0.3, Math.min(6, d0.ys * Math.exp(dy / 200)));
         drawPrevChart(); return;
       }
-      // v2.0.4 (1번): 좌클릭 드래그 = 커서 중심 확대(왼쪽)/축소(오른쪽) — 메인 차트와 동일
-      // v2.0.4 #866: 기준 위치는 mousedown 때 잡아 둔 캔버스 왼쪽(d0.rectLeft). geo에 없는 rectLeft를 읽어
-      //  rel→anchor→start 가 NaN 이 되고 slice(0,0) 로 차트가 사라지던 문제 수정
+      // #2862·#2884: 타점 차트도 메인 차트와 동일 — 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소
       const dx = ev.clientX - d0.x;
-      const minC = Math.min(total, prevMinBars(geo.plotW));
-      const newCount = Math.max(minC, Math.min(total, Math.round(d0.count * Math.exp(dx / 240))));
-      const left = Number.isFinite(d0.rectLeft) ? d0.rectLeft : 0;
-      const rel = Math.min(1, Math.max(0, (d0.x - left - geo.PL) / Math.max(1, geo.plotW)));
-      const anchor = d0.start + rel * d0.count;
-      const maxStart = Math.max(0, total - newCount);
-      let start = Math.round(anchor - rel * newCount);
-      if (!Number.isFinite(start)) start = maxStart;
-      start = Math.max(0, Math.min(maxStart, start));
-      RULE.view.count = newCount; RULE.view.start = start;
-      RULE.follow = (start >= maxStart);
+      if (Math.abs(dx) <= 4) return;
+      d0.moved = true;
+      d0.dir = dx > 0 ? 1 : -1;
+      if (dx < 0){
+        // 이미 전체 축소된 상태(더 축소 불가)에서는 선택 박스(잔상)를 표시하지 않는다
+        const v0 = RULE.view || {start: 0, count: total};
+        if (v0.count >= total && v0.start <= 0){
+          d0.selBox = null;
+          if (RULE.selBox){ RULE.selBox = null; drawPrevChart(); }
+          return;
+        }
+      }
+      const rect = cv.getBoundingClientRect();
+      const x0 = Math.max(geo.PL, Math.min(geo.PL + geo.plotW, d0.x - rect.left));
+      const x1 = Math.max(geo.PL, Math.min(geo.PL + geo.plotW, ev.clientX - rect.left));
+      d0.selBox = {x0: Math.min(x0, x1), x1: Math.max(x0, x1), dir: dx > 0 ? 1 : -1};
+      RULE.selBox = d0.selBox;
       drawPrevChart(); return;
     }
     const rect = cv.getBoundingClientRect();
@@ -11874,7 +12104,7 @@ function drawPrevChart(){
     info.innerHTML = mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
       `<div class="row">시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>`;
   });
-  cv.addEventListener("mouseleave", () => { RULE.hover = null; RULE.hoverY = null; if (RULE._drag){ RULE._drag = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; drawPrevChart(); });
+  cv.addEventListener("mouseleave", () => { RULE.hover = null; RULE.hoverY = null; if (RULE._drag){ RULE._drag = null; RULE.selBox = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; drawPrevChart(); });
   /* v2.0.4 (1번): 시뮬레이션 차트도 메인 차트와 동일 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소
      · 우측 가격축 상하 드래그 = 세로 폭 · 최신 끝에서 실시간 추종 복귀 */
   cv.addEventListener("wheel", ev => {
@@ -11892,19 +12122,60 @@ function drawPrevChart(){
     RULE.follow = (start >= maxStart);
     drawPrevChart();
   }, {passive: false});
+  function applyPrevDragZoom(d0, ev){
+    const r = RULE.sim, geo = RULE._geom; if (!r || !r.bars || !geo) return;
+    const total = r.bars.length, v0 = RULE.view || {start: 0, count: total};
+    const dx = ev.clientX - d0.x;
+    const minC = Math.min(total, prevMinBars(geo.plotW));
+    if (d0.kind === "select" && dx > 0){
+      const sb = d0.selBox;
+      if (!sb){ RULE.selBox = null; drawPrevChart(); return; }
+      const rel0 = Math.max(0, Math.min(1, (Math.min(sb.x0, sb.x1) - geo.PL) / geo.plotW));
+      const rel1 = Math.max(0, Math.min(1, (Math.max(sb.x0, sb.x1) - geo.PL) / geo.plotW));
+      if (rel1 - rel0 < 0.002){ RULE.selBox = null; drawPrevChart(); return; }
+      let ns = v0.start + Math.floor(rel0 * v0.count);
+      let nc = Math.max(1, Math.ceil((rel1 - rel0) * v0.count));
+      if (nc < minC){ const mid = ns + nc / 2; nc = minC; ns = Math.round(mid - nc / 2); }
+      ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
+      RULE.view = {start: ns, count: nc, total: total, sim: v0.sim};
+      RULE.follow = (ns + nc >= total);
+    } else if (dx < 0){
+      if (v0.count >= total){ RULE.selBox = null; drawPrevChart(); return; }
+      const left = Number.isFinite(d0.rectLeft) ? d0.rectLeft : 0;
+      const rel = Math.max(0, Math.min(1, (d0.x - left - geo.PL) / Math.max(1, geo.plotW)));
+      const ratio = Math.max(0.02, Math.abs(dx) / Math.max(1, geo.plotW));
+      const nc = Math.max(minC, Math.min(total, Math.round(v0.count * Math.exp(ratio * 1.8))));
+      if (nc <= v0.count){ RULE.selBox = null; drawPrevChart(); return; }
+      const anchor = v0.start + rel * v0.count;
+      let ns = Math.round(anchor - rel * nc);
+      if (!Number.isFinite(ns)) ns = Math.max(0, total - nc);
+      ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
+      RULE.view = {start: ns, count: nc, total: total, sim: v0.sim};
+      RULE.follow = (ns >= Math.max(0, total - nc));
+    }
+    RULE.selBox = null;
+    drawPrevChart();
+  }
   cv.addEventListener("mousedown", ev => {
     const r = RULE.sim; if (!r || !r.bars || ev.button !== 0) return;
     const v = RULE.view || {start: 0, count: r.bars.length};
     const rect = cv.getBoundingClientRect();
     const mx = ev.clientX - rect.left;
-    let kind = "zoom";
+    let kind = "select";
     if (mx >= rect.width - PREV_CHART_PR) kind = "yzoom";
     RULE._drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: v.start, count: v.count,
-                  ys: Number(RULE.yScale || 1), rectLeft: rect.left, moved: false};
-    cv.style.cursor = kind === "zoom" ? "ew-resize" : "ns-resize";
+                  ys: Number(RULE.yScale || 1), rectLeft: rect.left, moved: false, dir: 0, selBox: null};
+    RULE.selBox = null;
+    cv.style.cursor = kind === "select" ? "crosshair" : "ns-resize";
     ev.preventDefault();
   });
-  window.addEventListener("mouseup", () => { if (RULE._drag){ RULE._drag = null; cv.style.cursor = "crosshair"; } });
+  window.addEventListener("mouseup", ev => {
+    if (!RULE._drag) return;
+    const d0 = RULE._drag; RULE._drag = null; cv.style.cursor = "crosshair";
+    if (d0.kind === "yzoom") return;
+    if (!d0.moved){ RULE.selBox = null; drawPrevChart(); return; }
+    applyPrevDragZoom(d0, ev);
+  });
   cv.addEventListener("dblclick", ev => {
     const rect = cv.getBoundingClientRect();
     if (ev.clientX - rect.left >= rect.width - PREV_CHART_PR){ RULE.yScale = 1.0; drawPrevChart(); }
@@ -11975,7 +12246,10 @@ async function initRuleBuilder(){
   const ok = await ensureRuleData(); if (!ok) return;
   if (!RULE.loaded){
     RULE.loaded = true;
-    RULE.rules = JSON.parse(JSON.stringify((state && state.settings && state.settings.rule_conditions) || RULE.rules || {buy:{rows:[]}, sell:{rows:[]}}));
+    const list = (state && state.strategies) || [];
+    const pick = list.find(x => x.id === RULE.strategyId) || (typeof strategyPickOrdered === "function" ? strategyPickOrdered()[0] : null) || list[0];
+    if (pick){ RULE.strategyId = pick.id; RULE.side = stratSideOf(pick); RULE.rules = strategyRulesOf(pick); }
+    else RULE.rules = JSON.parse(JSON.stringify((state && state.settings && state.settings.rule_conditions) || RULE.rules || {buy:{rows:[]}, sell:{rows:[]}}));
   }
   await populatePrevSymbols();
   renderRuleEditor();
@@ -11985,6 +12259,91 @@ async function initRuleBuilder(){
   else { renderPrevStats(RULE.sim); renderPrevLegend(RULE.sim); drawPrevChart(); }
   scheduleScan(500);
 }
+/* ---------- #2857·#2860·#2864 조건식 빌더 화면 전략/조건식 CRUD ---------- */
+function curStrategy(){
+  const list = (state && state.strategies) || [];
+  return list.find(x => x.id === RULE.strategyId) || list[0] || null;
+}
+async function persistStrategyCrud(list, selectId, msg){
+  try{
+    const r = await api("/api/settings", {method:"POST", body: JSON.stringify({strategies: list, strategy_id: selectId || ""})});
+    toast(r.message || msg || "저장했습니다.");
+    await refresh();
+    if (selectId) RULE.strategyId = selectId;
+    if (page === "strategy") renderStrategyPage();
+    if (selectId) applyStrategyPick(selectId, {backtest: true});
+    return true;
+  }catch(e){ toast(e.message, true); return false; }
+}
+function newStrategyFlow(){
+  const cur = curStrategy();
+  const cg = cur ? stratGroupOf(cur) : stratGroup;
+  const side = cur ? stratSideOf(cur) : (RULE.side || "buy");
+  const defName = `${groupLabel(cg)} ${side === "sell" ? "매도" : "매수"} 전략`;
+  ask("새 전략 만들기", "만들어진 전략 목록에 새 전략을 추가합니다. 지금 보고 있는 조건식을 함께 복사해 시작합니다.", "만들기", async () => {
+    const nm = (($("newStratName2") || {}).value || "").trim().slice(0, 30) || defName;
+    const sd = (($("newStratSide2") || {}).value || side) === "sell" ? "sell" : "buy";
+    const grp = (($("newStratGroup2") || {}).value || cg);
+    const list = strategiesPayload();
+    const tpl = list.find(x => stratSideOf(x) === sd) || list[0] || {};
+    const st = JSON.parse(JSON.stringify(tpl || {params:{}}));
+    st.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
+    st.name = nm; st.side = sd; st.group = grp; st.enabled = false;
+    st.supported = (sd === "sell");
+    st.rule_conditions = JSON.parse(JSON.stringify(RULE.rules || {buy:{rows:[]}, sell:{rows:[]}}));
+    list.push(st);
+    RULE.side = sd;
+    return await persistStrategyCrud(list, st.id, `${nm} 전략을 만들었습니다.`);
+  }, `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+       <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName2" placeholder="예: ${esc(defName)}" maxlength="30" style="width:180px"></label>
+       <label style="font-size:12px;color:#8b929b">구분<br><select id="newStratSide2"><option value="buy"${side==="buy"?" selected":""}>매수</option><option value="sell"${side==="sell"?" selected":""}>매도</option></select></label>
+       <label style="font-size:12px;color:#8b929b">그룹<br><select id="newStratGroup2">${groupOptionsHtml(cg)}</select></label>
+     </div>`, "primary");
+}
+async function copyStrategyFlow(){
+  const cur = curStrategy(); if (!cur){ toast("복사할 전략이 없습니다.", true); return; }
+  const list = strategiesPayload();
+  const i = list.findIndex(x => x.id === cur.id); if (i < 0) return;
+  try { readRuleRowsFromDom(); } catch(e){}
+  const cp = JSON.parse(JSON.stringify(cur));
+  cp.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
+  cp.name = String((cur.name || cur.id) + " 복사").slice(0, 30);
+  cp.enabled = false;
+  cp.rule_conditions = JSON.parse(JSON.stringify(RULE.rules || cp.rule_conditions || {buy:{rows:[]}, sell:{rows:[]}}));
+  list.splice(i + 1, 0, cp);
+  RULE.strategyId = cp.id;
+  await persistStrategyCrud(list, cp.id, `${cp.name} 전략을 복사했습니다.`);
+}
+function renameStrategyFlow(){
+  const cur = curStrategy(); if (!cur){ toast("이름을 바꿀 전략이 없습니다.", true); return; }
+  ask("전략 이름 바꾸기", "<b>" + esc(cur.name || cur.id) + "</b> 의 이름을 새로 정합니다.", "이름 저장", async () => {
+    const nm = (($("renameStratName") || {}).value || "").trim().slice(0, 30);
+    if (!nm){ toast("이름을 입력해 주세요.", true); return false; }
+    const list = strategiesPayload();
+    const hit = list.find(x => x.id === cur.id); if (!hit){ toast("전략을 찾지 못했습니다.", true); return false; }
+    try { readRuleRowsFromDom(); } catch(e){}
+    hit.name = nm;
+    hit.rule_conditions = JSON.parse(JSON.stringify(RULE.rules || hit.rule_conditions || {buy:{rows:[]}, sell:{rows:[]}}));
+    return await persistStrategyCrud(list, cur.id, `이름을 '${nm}' 로 바꿨습니다.`);
+  }, `<label style="font-size:12px;color:#8b929b">새 이름<br><input type="text" id="renameStratName" value="${esc(cur.name || cur.id)}" maxlength="30" style="width:220px"></label>`, "primary");
+}
+function deleteStrategyFlow(){
+  const cur = curStrategy(); if (!cur){ toast("삭제할 전략이 없습니다.", true); return; }
+  const list = strategiesPayload();
+  if (list.length <= 1){ toast("전략이 최소 1개는 있어야 합니다.", true); return; }
+  ask("전략 삭제", `<b>${esc(cur.name || cur.id)}</b> 전략과 그 조건식을 삭제합니다.<br>` +
+      `<span style="color:#8b929b;font-size:12px">이미 쌓인 체결·손익 기록은 그대로 남습니다.</span>`, "삭제", async () => {
+    const arr = strategiesPayload().filter(x => x.id !== cur.id);
+    if (!arr.length){ toast("전략이 최소 1개는 있어야 합니다.", true); return false; }
+    const next = arr.find(x => stratGroupOf(x) === stratGroupOf(cur) && stratSideOf(x) === stratSideOf(cur)) || arr[0];
+    RULE.strategyId = next.id; RULE.side = stratSideOf(next);
+    return await persistStrategyCrud(arr, next.id, "전략을 삭제했습니다.");
+  }, "", "danger");
+}
+if ($("btnStratNew")) $("btnStratNew").onclick = () => newStrategyFlow();
+if ($("btnStratCopy")) $("btnStratCopy").onclick = () => copyStrategyFlow();
+if ($("btnStratRename")) $("btnStratRename").onclick = () => renameStrategyFlow();
+if ($("btnStratDelete")) $("btnStratDelete").onclick = () => deleteStrategyFlow();
 if ($("btnScanRules")) $("btnScanRules").onclick = () => scanRuleMatches();
 if ($("btnAddRule")) $("btnAddRule").onclick = addRuleRow;
 (function bindRuleEvents(){
@@ -12013,17 +12372,23 @@ if ($("btnAddRule")) $("btnAddRule").onclick = addRuleRow;
   if ($("btnExprClear")) $("btnExprClear").onclick = () => { if ($("ruleExpr")) $("ruleExpr").value = ""; readRuleRowsFromDom(); RULE.dirty = true; renderRuleEditor(); runBacktest(); };
   if ($("btnSaveRules")) $("btnSaveRules").onclick = async () => {
     readRuleRowsFromDom();
+    const sid = RULE.strategyId;
+    const list = ((state && state.strategies) || []).map(st => JSON.parse(JSON.stringify(st)));
+    const hit = list.find(x => x.id === sid);
+    if (hit) hit.rule_conditions = JSON.parse(JSON.stringify(RULE.rules));
     try{
-      const r = await api("/api/settings", {method:"POST", body: JSON.stringify({settings: {rule_conditions: RULE.rules}})});
-      RULE.rules = JSON.parse(JSON.stringify((r.settings || {}).rule_conditions || RULE.rules));
+      const r = await api("/api/settings", {method:"POST", body: JSON.stringify({settings: {rule_conditions: RULE.rules}, strategies: list, strategy_id: sid})});
+      RULE.rules = JSON.parse(JSON.stringify((hit && hit.rule_conditions) || (r.settings || {}).rule_conditions || RULE.rules));
       RULE.dirty = false;
-      if ($("ruleMsg")){ $("ruleMsg").textContent = "조건식 저장 완료 · " + new Date().toLocaleTimeString("ko-KR"); $("ruleMsg").classList.remove("err"); }
+      if ($("ruleMsg")){ $("ruleMsg").textContent = "조건식 저장 완료" + (hit ? " · " + (hit.name || sid) : "") + " · " + new Date().toLocaleTimeString("ko-KR"); $("ruleMsg").classList.remove("err"); }
       toast("조건식을 저장했습니다. 미리보기·분석 리포트에 이 조건식이 쓰입니다.");
-      await refresh(); renderRuleEditor();
+      await refresh();
+      if (page === "strategy") { try { renderStrategyPage(); } catch(e){} } else renderRuleEditor();
     }catch(e){ if ($("ruleMsg")){ $("ruleMsg").textContent = "저장 실패: " + e.message; $("ruleMsg").classList.add("err"); } toast(e.message, true); }
   };
   if ($("btnRuleReset")) $("btnRuleReset").onclick = () => {
-    const saved = (state && state.settings && state.settings.rule_conditions) || {buy:{rows:[]}, sell:{rows:[]}};
+    const cur = curStrategy();
+    const saved = (cur && cur.rule_conditions) || (state && state.settings && state.settings.rule_conditions) || {buy:{rows:[]}, sell:{rows:[]}};
     RULE.rules = JSON.parse(JSON.stringify(saved)); RULE.dirty = false;
     renderRuleEditor(); runBacktest(); toast("저장된 조건식으로 되돌렸습니다.");
   };
@@ -12871,6 +13236,11 @@ function paintAuthStatus(r){
   const role = authInfo.role || "local";
   const sub = $("authRoleSub");
   if (sub) sub.textContent = `지금 권한 ${role}${authInfo.remote ? " · 외부 접속" : " · 로컬"}${authInfo.required ? " · 로그인 필요" : ""}`;
+  if ($("authMaxSessions") && authInfo.max_sessions != null && document.activeElement !== $("authMaxSessions"))
+    $("authMaxSessions").value = String(authInfo.max_sessions);
+  if ($("authActiveCount") && authInfo.active_sessions != null)
+    $("authActiveCount").textContent = `현재 ${authInfo.active_sessions}명 접속` + (authInfo.max_sessions ? ` / 최대 ${authInfo.max_sessions}명` : " · 제한 없음");
+  if ($("authActiveDot")) $("authActiveDot").className = "dot" + (authInfo.active_sessions ? " run" : "");
   // #2217: 보기/숨기기 토글은 로컬 PC(127.0.0.1) 직접 접속 또는 운영자(admin)에게만 노출 — 조회 전용·외부 비인증은 숨김
   const canEye = !!(authInfo && (authInfo.local_direct === true || authInfo.role === "admin"));
   document.querySelectorAll(".pw-eye").forEach(btn => {
@@ -12883,6 +13253,86 @@ function paintAuthStatus(r){
 }
 async function loadAuthStatus(){
   try { const r = await api("/api/auth/status"); paintAuthStatus(r); return r; } catch(e){ return null; }
+}
+let AUTH_SESS = [], AUTH_SEL_SID = "";
+function authActLabel(e){
+  const act = String(e.action || "");
+  if (act === "order_send") return "주문 전송";
+  if (act === "order_click") return "주문 버튼 클릭";
+  if (act === "control") return "제어";
+  if (act === "settings_save") return "저장";
+  if (act === "watchlist") return "관심종목";
+  if (act === "screen") return "화면 이동";
+  return act || "동작";
+}
+function paintAuthSessions(r){
+  AUTH_SESS = (r && r.sessions) || [];
+  const body = $("authSessionsBody"); if (!body) return;
+  if ($("authMaxSessions") && r && r.max_sessions != null && document.activeElement !== $("authMaxSessions"))
+    $("authMaxSessions").value = String(r.max_sessions);
+  if ($("authActiveCount") && r)
+    $("authActiveCount").textContent = `현재 ${r.active_count || 0}명 접속` + (r.max_sessions ? ` / 최대 ${r.max_sessions}명` : " · 제한 없음");
+  if ($("authActiveDot")) $("authActiveDot").className = "dot" + ((r && r.active_count) ? " run" : "");
+  if (!AUTH_SESS.length){
+    body.innerHTML = `<tr class="empty-row"><td colspan="5">로그인 기록이 없습니다.</td></tr>`;
+    return;
+  }
+  const nameCount = {}; AUTH_SESS.forEach(s => { nameCount[s.name] = (nameCount[s.name] || 0) + 1; });
+  body.innerHTML = AUTH_SESS.map(s => {
+    const same = nameCount[s.name] > 1;
+    const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : esc(s.ended_at || "—");
+    return `<tr data-sid="${esc(s.sid)}" class="${s.sid === AUTH_SEL_SID ? "sel" : ""}" title="${esc(s.role || "")} · 브라우저 ${esc(s.client_id || "")}${same ? " · 같은 이름 " + nameCount[s.name] + "명" : ""}">
+      <td>${esc(s.started_at || "—")}</td>
+      <td>${esc(s.name || "—")} <span class="auth-cid" title="같은 이름 구분용 브라우저 표식">${esc(s.client_tag || "—")}</span>${same ? ` <span class="sb sb-mn" title="같은 이름으로 동시 접속한 사람이 ${nameCount[s.name]}명입니다 — 브라우저 표식으로 구분">동명 ${nameCount[s.name]}</span>` : ""}</td>
+      <td>${esc(s.ip || "—")}</td>
+      <td>${esc(s.mac || "—")}</td>
+      <td>${ended}</td>
+    </tr>`;
+  }).join("");
+  body.querySelectorAll("tr[data-sid]").forEach(tr => { tr.onclick = () => openAuthActivity(tr.dataset.sid); });
+  // 공통 정렬 상태가 있으면 즉시 적용 (#2891~#2911)
+  try { if (typeof tsortApplyKey === "function") tsortApplyKey("auth_sessions"); } catch(e){}
+}
+async function loadAuthSessions(){
+  try { const r = await api("/api/auth/sessions?limit=200"); paintAuthSessions(r); return r; }
+  catch(e){ const b = $("authSessionsBody"); if (b) b.innerHTML = `<tr class="empty-row"><td colspan="5">${esc(e.message)}</td></tr>`; return null; }
+}
+function openAuthActivity(sid){
+  AUTH_SEL_SID = sid || "";
+  document.querySelectorAll("#authSessionsBody tr[data-sid]").forEach(tr => tr.classList.toggle("sel", tr.dataset.sid === AUTH_SEL_SID));
+  const s = AUTH_SESS.find(x => x.sid === AUTH_SEL_SID) || {};
+  if ($("authActivityHead")) $("authActivityHead").textContent = `세부 행위 로그 — ${s.name || "접속자"} (${s.ip || "IP 없음"} · ${s.started_at || ""})`;
+  const box = $("authActivityBox"); if (box) box.hidden = false;
+  loadAuthActivity(sid);
+}
+async function loadAuthActivity(sid){
+  const body = $("authActivityBody"); if (!body) return;
+  body.innerHTML = `<tr class="empty-row"><td colspan="5">불러오는 중…</td></tr>`;
+  try{
+    const r = await api(`/api/auth/activity?sid=${encodeURIComponent(sid || "")}&limit=200`);
+    const rows = (r.actions || []).slice().reverse();
+    if (!rows.length){ body.innerHTML = `<tr class="empty-row"><td colspan="5">이 접속자의 세부 행위 기록이 아직 없습니다.</td></tr>`; return; }
+    body.innerHTML = rows.map(e => {
+      const btn = esc(e.button || e.action || "—");
+      const head = authActLabel(e);
+      const detail = e.detail ? ` <span style="color:#8f9aa7">· ${esc(e.detail)}</span>` : "";
+      return `<tr data-sort-ts="${esc(e.ts || "")}" title="${esc((e.screen || "") + " · " + (e.button || "") + (e.detail ? " · " + e.detail : ""))}">
+        <td>${esc(e.ts || "—")}</td><td>${esc(e.name || "—")}</td><td>${esc(e.screen || "—")}</td>
+        <td><b>${esc(head)}</b> · ${btn}${detail}</td><td>${esc(e.symbol || "—")}</td></tr>`;
+    }).join("");
+    try { if (typeof tsortApplyKey === "function") tsortApplyKey("auth_activity"); } catch(e){}
+  }catch(e){ body.innerHTML = `<tr class="empty-row"><td colspan="5">${esc(e.message)}</td></tr>`; }
+}
+async function saveAuthMaxSessions(){
+  const inp = $("authMaxSessions"); if (!inp) return;
+  const val = Number(inp.value);
+  if (!isFinite(val) || val < 0 || val > 100){ toast("동시 접속 인원은 0~100 사이 숫자여야 합니다.", true); return; }
+  try{
+    const r = await api("/api/auth/sessions/limit", {method:"POST", body: JSON.stringify({max_sessions: val})});
+    if ($("authMaxMsg")) $("authMaxMsg").textContent = r.message || "저장했습니다.";
+    toast(r.message || "저장했습니다.");
+    loadAuthStatus(); loadAuthSessions();
+  }catch(e){ toast(e.message, true); if ($("authMaxMsg")) $("authMaxMsg").textContent = "저장 실패: " + e.message; }
 }
 async function saveAuthPassword(role){
   const id1 = role === "admin" ? "pwAdmin" : "pwViewer", id2 = role === "admin" ? "pwAdmin2" : "pwViewer2";
@@ -12912,6 +13362,8 @@ async function saveAuthPassword(role){
     });
   });
   if ($("btnReloadAuth")) $("btnReloadAuth").onclick = () => loadAuthStatus().then(() => toast("인증 상태를 다시 읽었습니다."));
+  if ($("btnSaveMaxSessions")) $("btnSaveMaxSessions").onclick = () => saveAuthMaxSessions();
+  if ($("btnAuthSessionsRefresh")) $("btnAuthSessionsRefresh").onclick = () => { loadAuthSessions(); toast("로그인 현황을 새로고침했습니다."); };
   if ($("btnLogout")) $("btnLogout").onclick = async () => {
     try{ await api("/api/auth/logout", {method:"POST", body: JSON.stringify({})}); toast("로그아웃했습니다."); setTimeout(() => location.reload(), 400); }
     catch(e){ toast(e.message, true); }
@@ -13452,7 +13904,7 @@ async function refreshWsChip(){
     if (ok){
       el.className = "ws-chip on hdr-ws";
       el.textContent = "실시간 연결 정상";
-      el.title = "실시간 시세 1세션 허브 틱 공유 중" + (sh.codes ? ` · 공유 틱 ${sh.codes}종목` : "") + (sh.age != null ? ` · ${sh.age}초 전 수신` : "");
+      el.title = "실시간 시세 1세션 허브 연결 중" + (sh.codes ? ` · ${sh.codes}종목 수신` : "") + (sh.age != null ? ` · ${sh.age}초 전 수신` : "");
     } else {
       el.className = "ws-chip off hdr-ws";
       el.textContent = "30초 조회로 전환";
@@ -13460,6 +13912,279 @@ async function refreshWsChip(){
     }
   }catch(e){ /* 상태 조회 실패 시 이전 표시 유지 */ }
 }
+/* ---------- #2912·#2919 RSI 패널 접기/높이 조절 핸들 ---------- */
+(function bindRsiPanel(){
+  const btn = $("btnRsiToggle");
+  if (btn) btn.onclick = () => {
+    CH.rsiCollapsed = !CH.rsiCollapsed;
+    try { localStorage.setItem("kisDashRsiCollapsed", CH.rsiCollapsed ? "1" : "0"); } catch(e){}
+    drawChart();
+    logUiAction("click", CH.rsiCollapsed ? "RSI 패널 접기" : "RSI 패널 펴기", {});
+  };
+  const rh = $("rsiHandle");
+  if (rh){
+    let drag = null;
+    const onMove = ev => {
+      if (!drag) return;
+      const dy = ev.clientY - drag.y;
+      const frac = Math.max(0.06, Math.min(0.32, drag.frac + dy / drag.H));
+      CH.rsiFrac = Math.round(frac * 1000) / 1000;
+      try { localStorage.setItem("kisDashRsiFrac", String(CH.rsiFrac)); } catch(e){}
+      drawChart();
+    };
+    const onUp = () => {
+      if (!drag) return;
+      drag = null; rh.classList.remove("drag");
+      window.removeEventListener("pointermove", onMove);
+      logUiAction("click", "RSI 패널 높이 조절", {detail: String(CH.rsiFrac)});
+    };
+    rh.addEventListener("pointerdown", ev => {
+      if (!CH.data || CH.rsiCollapsed) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const box = $("chartBox"); const H = Math.max(1, box ? box.clientHeight : 1);
+      drag = {y: ev.clientY, frac: Number(CH.rsiFrac) || 0.13, H: H};
+      rh.classList.add("drag");
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp, {once: true});
+    });
+    rh.addEventListener("dblclick", ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      CH.rsiFrac = 0.13; try { localStorage.setItem("kisDashRsiFrac", "0.13"); } catch(e){}
+      drawChart();
+    });
+  }
+})();
+
+/* ---------- #2891~#2911 공통 3단 다중 우선순위 정렬 (표 머리글 있는 화면 전체) ---------- */
+const TSORT = {specs:{}, obs:null, applying:false, timer:null};
+try { TSORT.specs = JSON.parse(localStorage.getItem("kisDashSortSpecs") || "{}") || {}; } catch(e){ TSORT.specs = {}; }
+const SORT_RANK_MARKS = ["①", "②", "③"];
+function tsortSave(){ try { localStorage.setItem("kisDashSortSpecs", JSON.stringify(TSORT.specs)); } catch(e){} }
+function tsortKey(el){
+  if (el.dataset && el.dataset.sortKey) return el.dataset.sortKey;
+  if (el.id){ el.dataset.sortKey = el.id; return el.id; }
+  const p = el.closest ? el.closest("[id]") : null;
+  const heads = el.querySelectorAll ? [...el.querySelectorAll("thead th")] : [];
+  const sig = heads.map(c => c.textContent.trim()).join("|") || "tbl";
+  const k = (p && p.id ? p.id + "_" : "") + "t_" + sig.replace(/\s+/g, "_").slice(0, 36);
+  el.dataset.sortKey = k; return k;
+}
+function tsortSpec(key){ return Array.isArray(TSORT.specs[key]) ? TSORT.specs[key] : []; }
+function tsortPaintHeader(cell, key, col){
+  const spec = tsortSpec(key);
+  const pos = spec.findIndex(s => String(s.col) === String(col));
+  const curBadge = cell.querySelector(".sort-badge");
+  if (pos < 0){
+    if (curBadge) curBadge.remove();
+    cell.classList.remove("sorted-h");
+    cell.removeAttribute("aria-sort");
+    return;
+  }
+  const want = (SORT_RANK_MARKS[pos] || String(pos + 1)) + (spec[pos].dir === "desc" ? "▼" : "▲");
+  if (!cell.dataset.sortBase) cell.dataset.sortBase = cell.textContent.trim();
+  if (curBadge){
+    if (curBadge.textContent !== want) curBadge.textContent = want;
+  } else {
+    if (cell.textContent !== cell.dataset.sortBase) cell.textContent = cell.dataset.sortBase;
+    const b = document.createElement("span"); b.className = "sort-badge"; b.textContent = want;
+    cell.appendChild(b);
+  }
+  cell.classList.add("sorted-h");
+  cell.setAttribute("aria-sort", spec[pos].dir === "desc" ? "descending" : "ascending");
+}
+function tsortDecorateCell(cell, idx, key){
+  // 배지가 이미 붙어 있는 머리글은 원래 글자(dataset.sortBase)를 보존한다
+  if (!cell.dataset.sortBase){
+    const had = cell.querySelector(".sort-badge");
+    if (had) had.remove();
+    cell.dataset.sortBase = cell.textContent.trim();
+  }
+  if (cell.dataset.sortCol !== String(idx)) cell.dataset.sortCol = String(idx);
+  if (cell.tabIndex !== 0) cell.tabIndex = 0;
+  if (!cell.classList.contains("sortable-h")) cell.classList.add("sortable-h");
+  if (cell.dataset.sortTip !== "1"){
+    cell.dataset.sortTip = "1";
+    cell.title = (cell.title ? cell.title + " · " : "") + "클릭: 오름차순 ▲ → 내림차순 ▼ → 해제 (우선순위 최대 3열 · ①②③)";
+  }
+  tsortPaintHeader(cell, key, idx);
+}
+function tsortDecorateAll(){
+  document.querySelectorAll("table").forEach(tbl => {
+    const thead = tbl.querySelector("thead"); if (!thead) return;
+    const ths = [...thead.querySelectorAll("th")]; if (!ths.length) return;
+    if (!ths.some(th => (th.dataset.sortBase || th.textContent).trim())) return;
+    const key = tsortKey(tbl); tbl.dataset.sortKey = key;
+    ths.forEach((th, i) => tsortDecorateCell(th, i, key));
+  });
+  document.querySelectorAll(".list-head, .ret-list-head").forEach(head => {
+    if (head.classList.contains("acct-list-head")) return;
+    const spans = [...head.children].filter(el => el.tagName === "SPAN");
+    if (!spans.length) return;
+    const key = tsortKey(head); head.dataset.sortKey = key;
+    spans.forEach((sp, i) => tsortDecorateCell(sp, i, key));
+  });
+}
+function tsortParseNum(s){
+  if (s == null) return null;
+  const str = String(s).trim();
+  if (!str || str === "—" || str === "-") return null;
+  const dm = /^(\d{4})[-.](\d{1,2})[-.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(str);
+  if (dm) return Date.UTC(+dm[1], +dm[2]-1, +dm[3], +(dm[4]||0), +(dm[5]||0), +(dm[6]||0));
+  const ymd = /^(\d{4})(\d{2})(\d{2})(?:\s*(\d{2}):?(\d{2})?(?::?(\d{2}))?)?$/.exec(str);
+  if (ymd) return Date.UTC(+ymd[1], +ymd[2]-1, +ymd[3], +(ymd[4]||0), +(ymd[5]||0), +(ymd[6]||0));
+  const md = /^(\d{1,2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(str);
+  if (md) return ((+md[1])*31 + (+md[2]))*86400 + (+md[3])*3600 + (+md[4])*60 + (+(md[5]||0));
+  const hm = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(str);
+  if (hm) return (+hm[1])*3600 + (+hm[2])*60 + (+(hm[3]||0));
+  let t = str.replace(/[,\s원주건명일%]/g, "").replace(/[−–]/g, "-").replace(/[▲▼]/g, "").replace(/^\+/, "");
+  let mult = 1;
+  if (/억$/.test(t)){ mult = 1e8; t = t.slice(0, -1); }
+  else if (/만$/.test(t)){ mult = 1e4; t = t.slice(0, -1); }
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(t)){
+    const v = parseFloat(t) * mult;
+    return mult > 1 ? Math.round(v / 1e3) * 1e3 : v;
+  }
+  return null;
+}
+function tsortRowCells(row){
+  if (row.classList && row.classList.contains("lrow")) return [...row.children].filter(c => !c.classList.contains("lx"));
+  return [...row.children];
+}
+function tsortRowVal(row, col){
+  if (row.classList && row.classList.contains("tl-row")){
+    return String(col) === "0" ? (row.dataset.sortTime || "") : (row.dataset.sortBody || "");
+  }
+  const cells = tsortRowCells(row);
+  const cell = cells[Number(col)];
+  if (!cell) return "";
+  if (cell.dataset && cell.dataset.sortValue != null) return cell.dataset.sortValue;
+  const tr = cell.closest && cell.closest("tr");
+  if (tr && tr.dataset.sortTs && Number(col) === 0) return tr.dataset.sortTs;
+  return (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim();
+}
+function tsortCompareVals(a, b){
+  const ea = (a === "" || a === "—"), eb = (b === "" || b === "—");
+  if (ea && eb) return 0;
+  if (ea) return 1;
+  if (eb) return -1;
+  const na = tsortParseNum(a), nb = tsortParseNum(b);
+  if (na != null && nb != null && isFinite(na) && isFinite(nb)) return na < nb ? -1 : (na > nb ? 1 : 0);
+  return String(a).localeCompare(String(b), "ko", {numeric:true});
+}
+function tsortAppendInOrder(parent, sorted, empties){
+  const cur = [...parent.children];
+  const want = sorted.concat(empties || []);
+  if (cur.length === want.length && cur.every((el, i) => el === want[i])) return;
+  TSORT.applying = true;
+  want.forEach(el => parent.appendChild(el));
+  TSORT.applying = false;
+}
+function tsortRowsOfTable(tbl){
+  const tb = tbl.querySelector("tbody"); if (!tb) return null;
+  const rows = [...tb.children].filter(r => r.tagName === "TR" && !r.classList.contains("empty-row") && !r.querySelector("td[colspan]"));
+  const empties = [...tb.children].filter(r => !rows.includes(r));
+  rows.forEach((r, i) => { if (r.dataset.naturalOrder == null) r.dataset.naturalOrder = String(i); });
+  return {tb: tb, rows: rows, empties: empties};
+}
+function tsortRowsOfGrid(box){
+  const rows = [...box.children].filter(el => el.classList && (el.classList.contains("lrow") || el.classList.contains("tl-row") || el.classList.contains("ret-row")));
+  rows.forEach((r, i) => { if (r.dataset.naturalOrder == null) r.dataset.naturalOrder = String(i); });
+  return {tb: box, rows: rows, empties: [...box.children].filter(el => !rows.includes(el))};
+}
+function tsortApplyToContainer(container, key, isTable){
+  const info = isTable ? tsortRowsOfTable(container) : tsortRowsOfGrid(container);
+  if (!info || info.rows.length < 2) return;
+  const spec = tsortSpec(key);
+  if (!spec.length){
+    info.rows.sort((a, b) => Number(a.dataset.naturalOrder || 0) - Number(b.dataset.naturalOrder || 0));
+  } else {
+    info.rows.sort((ra, rb) => {
+      for (const s of spec){
+        const cmp = tsortCompareVals(tsortRowVal(ra, s.col), tsortRowVal(rb, s.col));
+        if (cmp !== 0) return s.dir === "desc" ? -cmp : cmp;
+      }
+      return Number(ra.dataset.naturalOrder || 0) - Number(rb.dataset.naturalOrder || 0);
+    });
+  }
+  tsortAppendInOrder(info.tb, info.rows, info.empties);
+}
+function tsortApplyKey(key, redecorate){
+  if (redecorate !== false) tsortDecorateAll();
+  document.querySelectorAll("table").forEach(tbl => {
+    if (tbl.dataset.sortKey === key) tsortApplyToContainer(tbl, key, true);
+  });
+  document.querySelectorAll("[data-sort-key]").forEach(el => {
+    if (el.dataset.sortKey !== key || el.tagName === "TABLE") return;
+    const tid = el.dataset.sortTarget;
+    const box = tid ? $(tid) : (el.nextElementSibling || null);
+    if (box) tsortApplyToContainer(box, key, false);
+  });
+}
+function tsortToggle(key, col){
+  const list = tsortSpec(key).slice();
+  const i = list.findIndex(s => String(s.col) === String(col));
+  if (i < 0){
+    if (list.length >= 3){ toast("정렬은 최대 3개 열까지입니다. 먼저 한 열을 해제해 주세요.", true); return; }
+    list.push({col: String(col), dir: "asc"});
+  } else if (list[i].dir === "asc"){
+    list[i] = {col: String(col), dir: "desc"};
+  } else {
+    list.splice(i, 1);
+  }
+  TSORT.specs[key] = list; tsortSave();
+  tsortApplyKey(key);
+}
+function tsortTick(){
+  if (TSORT.applying) return;
+  tsortDecorateAll();
+  Object.keys(TSORT.specs).forEach(k => { if (tsortSpec(k).length) tsortApplyKey(k, false); });
+}
+(function bindTableSort(){
+  document.addEventListener("click", ev => {
+    const hs = ev.target && ev.target.closest ? ev.target.closest("th.sortable-h, .list-head > span.sortable-h, .ret-list-head > span.sortable-h") : null;
+    if (!hs) return;
+    const host = hs.closest("table, .list-head, .ret-list-head"); if (!host || !host.dataset.sortKey) return;
+    tsortToggle(host.dataset.sortKey, hs.dataset.sortCol);
+    ev.preventDefault(); ev.stopPropagation();
+  }, true);
+  document.addEventListener("keydown", ev => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const hs = ev.target && ev.target.closest ? ev.target.closest("th.sortable-h, .list-head > span.sortable-h, .ret-list-head > span.sortable-h") : null;
+    if (!hs) return;
+    const host = hs.closest("table, .list-head, .ret-list-head"); if (!host || !host.dataset.sortKey) return;
+    tsortToggle(host.dataset.sortKey, hs.dataset.sortCol);
+    ev.preventDefault(); ev.stopPropagation();
+  }, true);
+  setTimeout(() => {
+    tsortTick();
+    Object.keys(TSORT.specs).forEach(k => { if (tsortSpec(k).length) tsortApplyKey(k, false); });
+    if (window.MutationObserver && !TSORT.obs){
+      TSORT.obs = new MutationObserver(() => {
+        if (TSORT.applying || TSORT.timer) return;
+        TSORT.timer = setTimeout(() => { TSORT.timer = null; tsortTick(); }, 40);
+      });
+      TSORT.obs.observe(document.body, {childList: true, subtree: true});
+    }
+  }, 0);
+})();
+
+/* ---------- #2816~#2823 화면에서 누른 버튼 기록 (값·비밀번호는 보내지 않음) ---------- */
+(function bindActivityClicks(){
+  let lastTxt = "", lastAt = 0;
+  document.addEventListener("click", ev => {
+    const el = ev.target && ev.target.closest ? ev.target.closest("button, a[data-page], .pm-item, .lrow, .tl-row") : null;
+    if (!el || el.id === "ordSubmit") return;
+    if (el.closest && el.closest("#mask")) return;   // 확인 모달 버튼은 별도 기록하지 않음
+    const inner = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const txt = inner || el.getAttribute("aria-label") || el.getAttribute("title") || el.id || "";
+    if (!txt) return;
+    const now = Date.now();
+    if (txt === lastTxt && now - lastAt < 400) return;
+    lastTxt = txt; lastAt = now;
+    logUiAction("click", txt, {});
+  }, true);
+})();
+
 refresh();
 loadWatchlist();
 loadReturns(true);
@@ -13995,7 +14720,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Expires", "0")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        for k, v in (extra or {}).items():
+        items = extra.items() if isinstance(extra, dict) else (extra or [])
+        for k, v in items:
             self.send_header(k, v)
         self.end_headers()
         try:
@@ -14093,7 +14819,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self._role = role
         if role is None:
             if method == "GET" and path in ("/", "/index.html"):
-                self._send(dash_auth.login_page_html().encode("utf-8"), 200, "text/html; charset=utf-8")
+                cid, is_new = self._get_or_make_client_id()
+                extra = None
+                if is_new:
+                    extra = {"Set-Cookie": auth.client_cookie_header(cid, secure=auth.is_https(self.headers))}
+                self._send(dash_auth.login_page_html().encode("utf-8"), 200, "text/html; charset=utf-8", extra)
                 return False
             self._json({"ok": False, "error": "로그인이 필요합니다.", "auth_required": True}, 401)
             return False
@@ -14142,6 +14872,40 @@ class DashboardHandler(BaseHTTPRequestHandler):
         code = int(getattr(decision, "status_code", 403) or 403)
         self._json(body, code)
         return False
+
+    def _get_or_make_client_id(self):
+        """브라우저별 식별 표식(otk_client 쿠키) — 같은 이름 중복 접속 구분용."""
+        auth = self.cfg.get("auth")
+        raw = auth.parse_cookie(self.headers.get("Cookie"), dash_auth.CLIENT_COOKIE) if auth is not None else ""
+        cid = dash_auth.clean_client_id(raw)
+        if cid:
+            return cid, False
+        return "c_" + secrets.token_hex(8), True
+
+    def _activity_sid(self):
+        """요청 쿠키의 로그인 세션 id (로컬 통과처럼 세션 없는 요청은 빈 문자열)."""
+        auth = self.cfg.get("auth")
+        if auth is None:
+            return ""
+        try:
+            tok = auth.parse_cookie(self.headers.get("Cookie"))
+            info = auth.parse_cookie_token(tok)
+            return (info or {}).get("sid") or ""
+        except Exception:
+            return ""
+
+    def _log_activity(self, action, button="", symbol="", detail="", screen=""):
+        auth = self.cfg.get("auth")
+        if auth is None:
+            return
+        sid = self._activity_sid()
+        if not sid:
+            return
+        try:
+            auth.record_activity(sid, screen=screen, action=action, button=button, symbol=symbol,
+                                 detail=detail, ip=self._client_ip())
+        except Exception:
+            pass
 
     def _log_access(self, code):
         acc = self.cfg.get("access")
@@ -14263,6 +15027,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._json({"ok": True, "required": True, "authenticated": False, "role": None,
                                 "remote": True, "local_bypass": False, "auth_unavailable": True,
                                 "passwords": {"admin": False, "viewer": False},
+                                "max_sessions": 0, "active_sessions": 0,
                                 "cookie_secure": False})
                 else:
                     required = self._is_remote() or not auth.local_bypass
@@ -14273,7 +15038,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                 "local_bypass": bool(auth.local_bypass), "authenticated": bool(role),
                                 "role": role, "passwords": {"admin": auth.has_password("admin"),
                                                             "viewer": auth.has_password("viewer")},
+                                "max_sessions": auth.get_max_sessions(),
+                                "active_sessions": auth.sessions.active_count(),
                                 "cookie_secure": bool(auth.is_https(self.headers))})
+            elif path == "/api/auth/sessions":
+                auth = self.cfg.get("auth")
+                if auth is None:
+                    return self._json({"ok": False, "auth_unavailable": True,
+                                       "error": "인원·세션 기능을 사용할 수 없습니다."}, 503)
+                if getattr(self, "_role", None) != "admin":
+                    return self._json({"ok": False, "error": "운영자만 볼 수 있습니다."}, 403)
+                limit = min(500, max(1, _int(qs.get("limit", ["200"])[0], 200)))
+                rows = auth.sessions.list(limit=limit)
+                self._json({"ok": True, "sessions": rows, "count": len(rows),
+                            "active_count": auth.sessions.active_count(),
+                            "max_sessions": auth.get_max_sessions()})
+            elif path == "/api/auth/activity":
+                auth = self.cfg.get("auth")
+                if auth is None:
+                    return self._json({"ok": False, "auth_unavailable": True,
+                                       "error": "세부 행위 로그를 사용할 수 없습니다."}, 503)
+                if getattr(self, "_role", None) != "admin":
+                    return self._json({"ok": False, "error": "운영자만 볼 수 있습니다."}, 403)
+                sid = (qs.get("sid", [""])[0] or "").strip()
+                limit = min(1000, max(1, _int(qs.get("limit", ["200"])[0], 200)))
+                self._json({"ok": True, "sid": sid, "actions": auth.activity_for(sid, limit=limit)})
             elif path == "/api/access_log":
                 acc = self.cfg.get("access")
                 logs = acc.tail(min(200, max(1, _int(qs.get("limit", ["50"])[0], 50)))) if acc is not None else []
@@ -14427,13 +15216,51 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/auth/logout":
                 auth = self.cfg.get("auth")
-                hdr = data_extra = None
                 if auth is not None:
+                    sid = self._activity_sid()
+                    rec = auth.logout(sid) if sid else None
+                    self._log_auth_event("logout", self._client_ip(),
+                                         {"sid": sid, "name": (rec or {}).get("name") or ""})
                     extra = {"Set-Cookie": auth.cookie_header("", max_age=0, secure=auth.is_https(self.headers))}
                     return self._json({"ok": True, "message": "로그아웃했습니다."}, extra=extra)
                 return self._json({"ok": True, "message": "로그아웃했습니다."})
             if path == "/api/auth/password":
                 return self._handle_auth_password(body or {})
+            if path == "/api/auth/sessions/limit":
+                auth = self.cfg.get("auth")
+                if auth is None:
+                    return self._json({"ok": False, "auth_unavailable": True,
+                                       "error": "인원 제한 기능을 사용할 수 없습니다."}, 503)
+                if self._is_remote():
+                    return self._deny_remote("동시 접속 인원 설정")
+                if self._current_role() != "admin":
+                    return self._json({"ok": False, "error": "운영자만 바꿀 수 있습니다."}, 403)
+                try:
+                    mx = auth.set_max_sessions((body or {}).get("max_sessions"))
+                except ValueError as e:
+                    return self._err(str(e), 400)
+                self._log_auth_event("max_sessions_set", self._client_ip(),
+                                     {"max_sessions": mx, "active_count": auth.sessions.active_count()})
+                return self._json({"ok": True, "max_sessions": mx,
+                                   "active_count": auth.sessions.active_count(),
+                                   "message": (f"동시 접속 인원을 최대 {mx}명으로 저장했습니다." if mx > 0
+                                               else "동시 접속 인원 제한을 해제했습니다.")})
+            if path == "/api/auth/activity":
+                auth = self.cfg.get("auth")
+                sid = self._activity_sid()
+                if auth is None or not sid:
+                    return self._json({"ok": True, "logged": False})
+                b = body or {}
+                entry = auth.record_activity(
+                    sid,
+                    screen=str(b.get("screen") or "")[:60],
+                    action=str(b.get("action") or "click")[:30],
+                    button=str(b.get("button") or "")[:80],
+                    symbol=str(b.get("symbol") or "")[:20],
+                    detail=b.get("detail") if isinstance(b.get("detail"), (str, dict)) else "",
+                    ip=self._client_ip(),
+                )
+                return self._json({"ok": True, "logged": True, "ts": entry.get("ts")})
             if path == "/api/tunnel/start":
                 t = self.cfg.get("tunnel")
                 if t is None:
@@ -14570,37 +15397,59 @@ class DashboardHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length > 0 else b""
         ctype = (self.headers.get("Content-Type") or "").lower()
         password = ""
+        visitor_name = ""
         try:
             if "application/json" in ctype:
                 data = json.loads(raw.decode("utf-8") or "{}")
-                password = str((data or {}).get("password") or "") if isinstance(data, dict) else ""
+                if isinstance(data, dict):
+                    password = str(data.get("password") or "")
+                    visitor_name = str(data.get("visitor_name") or data.get("name") or "")
             else:
                 form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"))
                 password = (form.get("password") or [""])[0]
+                visitor_name = (form.get("visitor_name") or form.get("name") or [""])[0]
         except Exception:
             password = ""
+            visitor_name = ""
         ip = self._client_ip()
-        wait = auth.blocked_for(ip)
-        if wait > 0:
-            self._log_auth_event("login_blocked", ip, {"wait_s": wait})
-            return self._json({"ok": False, "error": f"로그인 실패가 많아 잠겼습니다. {wait}초 후 다시 시도해 주세요."},
-                              429, extra={"Retry-After": str(wait)})
-        if not auth.has_any_password():
-            return self._json({"ok": False, "error": "아직 비밀번호가 없습니다. PC(로컬) 대시보드의 설정 탭 [외부 접속 잠금]에서 먼저 비밀번호를 정해 주세요."}, 401)
-        role = auth.check_password(password)
-        if not role:
-            r = auth.record_fail(ip)
-            self._log_auth_event("login_fail", ip, {"count": r.get("count")})
-            if r.get("blocked"):
-                return self._json({"ok": False, "error": "로그인 5회 실패 — 300초 동안 잠깁니다."}, 429,
-                                  extra={"Retry-After": "300"})
-            return self._json({"ok": False, "error": f"비밀번호가 맞지 않습니다. ({r.get('count')}/5회)"}, 401)
-        auth.reset_fail(ip)
+        cid, new_client = self._get_or_make_client_id()
+        res = auth.login(visitor_name, password, ip, client_id=cid,
+                         user_agent=self.headers.get("User-Agent") or "")
+        if not res.get("ok"):
+            reason = res.get("reason") or "login_fail"
+            clean_nm = dash_auth.clean_visitor_name(visitor_name)
+            if reason == "name_required":
+                self._log_auth_event("login_reject", ip, {"reason": "name_required"})
+                return self._json({"ok": False, "error": res.get("error") or "이름을 입력해 주세요."}, 400)
+            if reason == "blocked":
+                self._log_auth_event("login_blocked", ip, {"wait_s": res.get("wait_s")})
+                return self._json({"ok": False, "error": res.get("error")},
+                                  429, extra={"Retry-After": str(res.get("wait_s") or 0)})
+            if reason == "no_password":
+                return self._json({"ok": False, "error": res.get("error")}, 401)
+            if reason == "session_limit":
+                self._log_auth_event("login_limit", ip, {"reason": "session_limit", "name": clean_nm,
+                                                          "max_sessions": res.get("max_sessions"),
+                                                          "active_count": res.get("active_count")})
+                return self._json({"ok": False, "error": res.get("error"),
+                                   "session_limit": True, "max_sessions": res.get("max_sessions")}, 429)
+            # 비밀번호 불일치
+            self._log_auth_event("login_fail", ip, {"count": res.get("count")})
+            if reason == "password_blocked":
+                return self._json({"ok": False, "error": res.get("error")}, 429,
+                                  extra={"Retry-After": str(res.get("wait_s") or 300)})
+            return self._json({"ok": False, "error": res.get("error")}, 401)
         secure = auth.is_https(self.headers)
-        val = auth.issue_cookie_value(role)
+        role = res.get("role")
+        rec = res.get("record") or {}
+        val = auth.issue_cookie_value(role, now=rec.get("started_ts"), sid=res.get("sid"))
         self._role = role
-        self._log_auth_event("login_ok", ip, {"role": role})
-        return self._json({"ok": True, "role": role, "message": "로그인했습니다."},
+        self._log_auth_event("login_ok", ip, {"role": role, "name": res.get("name"),
+                                              "sid": res.get("sid"), "client_id": res.get("client_id")})
+        # 브라우저 표식 쿠키(otk_client)는 로그인 화면 GET 응답에서 발급한다 — 로그인 응답은 세션 쿠키 하나만 보낸다
+        return self._json({"ok": True, "role": role, "name": res.get("name"),
+                           "client_id": res.get("client_id"),
+                           "message": "로그인했습니다."},
                           extra={"Set-Cookie": auth.cookie_header(val, secure=secure)})
 
     def _handle_auth_password(self, body):
@@ -14716,6 +15565,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if errors:
             return self._err(" / ".join(errors), 400)
         settings = resolved_settings(new_doc)
+        parts = []
+        if isinstance(patch, dict) and "rule_conditions" in patch:
+            parts.append("조건식 저장")
+        if strategies is not None:
+            parts.append("전략 목록 저장")
+        if not parts:
+            parts.append("설정 저장")
+        if strategies is not None:
+            cur = ""
+            try:
+                b_sid = str((body.get("strategy_id") or "")).strip()
+                hit = next((s for s in strategies_from_doc(new_doc, settings) if s.get("id") == b_sid), None)
+                if hit:
+                    cur = str(hit.get("name") or "")
+            except Exception:
+                cur = ""
+            if cur:
+                parts.append(f"({cur})")
+        self._log_activity("settings_save", button=" · ".join(parts),
+                           screen="전략 · 조건식/전략 저장", detail="ok")
         return self._json({"ok": True,
                            "message": "저장했습니다. 다음 점검부터 적용됩니다 (실행 중인 봇은 재시작해야 반영).",
                            "settings": flat_settings(settings),
@@ -14747,6 +15616,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _handle_watchlist(self, body):
         action = (body.get("action") or "").strip().lower()
+        _wl_lbl = {"add": "관심종목 추가", "delete": "관심종목 삭제", "update": "관심종목 수정",
+                   "order": "관심종목 순서 변경"}.get(action, "관심종목 " + action)
+        self._log_activity("watchlist", button=_wl_lbl, symbol=str((body or {}).get("code") or ""),
+                           screen="관심종목", detail="")
         path = self.cfg["watchlist"]
         doc, err = load_watchlist_doc(path)
         if err and action != "list":
@@ -14851,7 +15724,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     # ---- 수동 주문
     def _handle_manual(self, body):
-        res = self.cfg["trader"].order(body)
+        side = str((body or {}).get("side") or "").strip().lower()
+        side_lbl = "매도" if side == "sell" else "매수"
+        code = str((body or {}).get("code") or "").strip().upper()
+        mode_lbl = {"dry": "가상", "live": "모의", "real": "실전"}.get(str((body or {}).get("mode") or "").lower(), "")
+        qty = (body or {}).get("qty")
+        try:
+            res = self.cfg["trader"].order(body)
+        except Exception as e:
+            self._log_activity("order_send", button=f"{side_lbl} 주문 전송 실패", symbol=code,
+                               screen="메인 · 호가 주문", detail=f"{mode_lbl} {type(e).__name__}")
+            raise
+        ok = bool((res or {}).get("ok"))
+        self._log_activity("order_send", button=f"{side_lbl} 주문 전송" + (" 성공" if ok else " 거부"),
+                           symbol=code, screen="메인 · 호가 주문",
+                           detail=f"{mode_lbl} {qty}주 · " + ("접수" if ok else str((res or {}).get("error") or "실패")[:80]))
         return self._json(res)
 
     def _quote_kind(self, mode):
@@ -15029,6 +15916,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
     # ---- 제어 (v2.0.4: 모드별 독립 워커 — 다른 모드를 멈추지 않고 동시 실행·전환)
     def _handle_control(self, body):
         action = (body.get("action") or "").strip().lower()
+        _act_lbl = {"start_dry": "가상 연습 시작", "start_live": "모의 매매 시작", "start_real": "실전 매매 시작",
+                    "stop": "봇 중지", "kill": "긴급 정지", "resume": "재개", "once": "1회 점검",
+                    "select_real": "실전 화면 전환", "clear_restore": "복원 목록 지우기"}.get(action, action)
+        self._log_activity("control", button=_act_lbl, screen="메인 · 봇 제어",
+                           detail=str((body or {}).get("mode") or ""))
         runner = self.cfg["runner"]
         acct = str(body.get("account_id") or body.get("account") or "").strip() or None
         if action == "start_dry":
@@ -15140,6 +16032,12 @@ def shutdown_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
             pass
     finally:
         try:
+            auth = cfg.get("auth")
+            if auth is not None:
+                auth.sessions.end_all("session_end")
+        except Exception:
+            pass
+        try:
             tw = cfg.get("tick_writer")
             if tw is not None:
                 tw.close()
@@ -15234,6 +16132,12 @@ def restart_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
         except Exception:
             pass
     finally:
+        try:
+            auth = cfg.get("auth")
+            if auth is not None:
+                auth.sessions.end_all("session_end")
+        except Exception:
+            pass
         try:
             tw = cfg.get("tick_writer")
             if tw is not None:
@@ -15474,6 +16378,12 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\n대시보드를 종료합니다.")
     finally:
+        try:
+            auth = cfg.get("auth")
+            if auth is not None:
+                auth.sessions.end_all("session_end")
+        except Exception:
+            pass
         httpd.shutdown()
         httpd.server_close()
     return 0

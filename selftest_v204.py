@@ -682,7 +682,7 @@ def t_remote_admin(run_dir):
     st, j, _ = jreq("/api/auth/password", {"role": "admin", "password": ADMIN_PW})
     check("로컬에서 운영자 비밀번호 설정 200", st == 200 and j.get("ok"))
     ip = "203.0.113.20"
-    st, j, hdr = jreq("/api/auth/login", {"password": ADMIN_PW}, headers=remote_headers(ip=ip))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "원격운영자", "password": ADMIN_PW}, headers=remote_headers(ip=ip))
     ck, _ = cookie_from(hdr)
     check("외부 admin 로그인 200", st == 200 and j.get("role") == "admin")
     rh = remote_headers(ip=ip, cookie=ck)
@@ -775,7 +775,7 @@ def t_remote_admin(run_dir):
 def t_remote_guard(run_dir):
     print("\n[7-2] v2.0.5 PR E — 원격 허용목록 가드 · 위험 엔드포인트 차단 · allow_real_nxt 재귀 보호")
     ip = "203.0.113.30"
-    st, j, hdr = jreq("/api/auth/login", {"password": ADMIN_PW}, headers=remote_headers(ip=ip))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "원격운영자", "password": ADMIN_PW}, headers=remote_headers(ip=ip))
     ack, _ = cookie_from(hdr)
     ah = remote_headers(ip=ip, cookie=ack)
     check("PR E 원격 admin 재로그인 200", st == 200 and j.get("role") == "admin", str(st))
@@ -792,7 +792,7 @@ def t_remote_guard(run_dir):
     st, j, _ = jreq("/api/auth/password", {"role": "viewer", "password": "View-guard-5678"})
     check("PR E 로컬에서 viewer 비밀번호 설정 200", st == 200 and j.get("ok"), str(st))
     vip = "203.0.113.31"
-    st, j, hdr = jreq("/api/auth/login", {"password": "View-guard-5678"}, headers=remote_headers(ip=vip))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "조회검수", "password": "View-guard-5678"}, headers=remote_headers(ip=vip))
     vck, _ = cookie_from(hdr)
     vh = remote_headers(ip=vip, cookie=vck)
     check("PR E 원격 viewer 로그인 200", st == 200 and j.get("role") == "viewer", str(st))
@@ -991,7 +991,7 @@ print(json.dumps(out, ensure_ascii=False))
 def t_real_local_unlock(run_dir):
     print("\n[7-4] #1341·#1355·#1384 실전매매 로컬 PC 직접 접속만 허용 · 외부 터널(remote_guard) 차단")
     ip = "203.0.113.40"
-    st, j, hdr = jreq("/api/auth/login", {"password": ADMIN_PW}, headers=remote_headers(ip=ip))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "로컬해제검증", "password": ADMIN_PW}, headers=remote_headers(ip=ip))
     ack, _ = cookie_from(hdr)
     rh = remote_headers(ip=ip, cookie=ack)
     check("v2.0.6 로컬 /api/auth/status — local_direct=True · real_trade_local=True",
@@ -1109,7 +1109,7 @@ def jreq(path, data=None, headers=None):
         return st, {"_raw": raw[:160]}, hdr
 out = {}
 jreq("/api/auth/password", {"role": "admin", "password": "Abcd-admin-1234"})
-st, j, hdr = jreq("/api/auth/login", {"password": "Abcd-admin-1234"}, headers={"CF-Connecting-IP": "203.0.113.50"})
+st, j, hdr = jreq("/api/auth/login", {"visitor_name": "식별검증", "password": "Abcd-admin-1234"}, headers={"CF-Connecting-IP": "203.0.113.50"})
 ck = (hdr.get("Set-Cookie") or hdr.get("set-cookie") or "").split(";")[0].strip()
 rh = {"CF-Connecting-IP": "203.0.113.50", "Cookie": ck}
 th = {"Host": "abc.trycloudflare.com"}
@@ -1825,11 +1825,12 @@ def t_ui():
         time.sleep(2.6)
         labs3 = _xlabels()
         t3 = [o["t"] for o in labs3]
-        check("#847 분봉(3분) 차트 하단 x축은 기존 HH:MM 유지",
-              len(t3) >= 2 and all(re.match(r"^\d{2}:\d{2}$", t) for t in t3), str(t3[:4]))
+        check("#847·#2876 분봉(3분) x축 — 일반 눈금 HH:MM · 날짜 경계 봉은 MM/DD HH:MM",
+              len(t3) >= 2 and all(re.match(r"^(\d{2}/\d{2} \d{2}:\d{2}|\d{2}:\d{2})$", t) for t in t3)
+              and any(re.match(r"^\d{2}:\d{2}$", t) for t in t3), str(t3[:5]))
 
         # --- #898 x축 라운드 피겨(분봉=정시/10·15·30분 · 일봉=월초/15일 · 주봉=월초 포함 주 · 월봉=격월/분기/연초)
-        bad3 = [t for t in t3 if int(t.split(":")[1]) not in (0, 10, 15, 20, 30, 40, 45, 50)]
+        bad3 = [t for t in t3 if re.match(r"^\d{2}:\d{2}$", t) and int(t.split(":")[1]) not in (0, 10, 15, 20, 30, 40, 45, 50)]
         check("#898 분봉(3분) x축 — 정시·10/15/30분 격자 라운드 피겨(12:16 같은 어중간 시각 없음)",
               len(t3) >= 2 and not bad3, str(t3[:6]))
         import datetime as _dt
@@ -1895,6 +1896,7 @@ def t_ui():
                 g2.font = of;
                 return {start: v.start, count: v.count, total: v.total, follow: RULE.follow,
                         yScale: RULE.yScale, drag: RULE._drag ? RULE._drag.kind : null, painted,
+                        selBox: RULE.selBox ? 1 : 0,
                         rect: {x: r.x, y: r.y, w: r.width, h: r.height},
                         boxW: Math.round(br.width), boxH: Math.round(br.height),
                         cvAttr: [cv.width, cv.height], cvDisp: getComputedStyle(cv).display,
@@ -1914,30 +1916,44 @@ def t_ui():
               pv0["PR"] >= 116 and pv0["plotW"] > 200 and pv0["labelW"] + 8 <= pv0["PR"] and pv0["PR"] == 132,
               f"PR={pv0['PR']} labelW={pv0['labelW']} plotW={pv0['plotW']}")
         cx, cy = pv0["rect"]["x"] + pv0["rect"]["w"] * 0.5, pv0["rect"]["y"] + pv0["rect"]["h"] * 0.45
-        # 왼쪽 드래그 = 확대(봉 수 감소) · 차트 유지
+        x_l, x_r = pv0["rect"]["x"] + pv0["PL"] + 12, pv0["rect"]["x"] + pv0["PL"] + pv0["plotW"] - 12
+        # 전체 축소 상태로 맞춘 뒤 — 왼쪽 드래그는 더 축소할 수 없으므로 변화·선택박스 잔상 없음 (#2828~#2831·#2862)
+        pg.evaluate("(() => { const r=RULE.sim; const total=r.bars.length; RULE.view={start:0,count:total,total:total,sim:(RULE.view||{}).sim}; RULE.follow=true; RULE.selBox=null; drawPrevChart(); })()")
+        pv0b = _prev()
         pg.mouse.move(cx, cy); pg.mouse.down()
         pg.mouse.move(cx - 120, cy, steps=8)
         pg.mouse.up(); time.sleep(0.3)
         pv1 = _prev()
-        check("#866 타점차트 좌클릭 드래그(왼쪽) = 확대 · 차트 유지(NaN 없음)",
-              _prev_ok(pv1) and pv1["count"] < pv0["count"], f"{pv0['count']} → {pv1['count']} · {str(pv1)[:120]}")
-        # 오른쪽 드래그 = 축소(봉 수 증가) · 차트 유지
-        pg.mouse.move(cx, cy); pg.mouse.down()
-        pg.mouse.move(cx + 120, cy, steps=8)
+        check("#2828·#2862 타점차트 전체 축소 상태에서 왼쪽 드래그 — 잔상 없음 · 봉 수 유지 · 차트 유지",
+              _prev_ok(pv1) and pv1["count"] == pv0b["count"] and pv1["start"] == 0 and pv1["selBox"] == 0,
+              f"{pv0b['count']} → {pv1['count']} selBox={pv1['selBox']} · {str(pv1)[:100]}")
+        # 오른쪽 드래그 = 반투명 박스 구간 확대(봉 수 감소) · 차트 유지
+        pg.mouse.move(cx - 60, cy); pg.mouse.down()
+        pg.mouse.move(cx + 60, cy, steps=8)
         pg.mouse.up(); time.sleep(0.3)
         pv2 = _prev()
-        check("#866 타점차트 좌클릭 드래그(오른쪽) = 축소 · 차트 유지",
-              _prev_ok(pv2) and pv2["count"] > pv1["count"], f"{pv1['count']} → {pv2['count']} · {str(pv2)[:120]}")
-        # 끝까지 크게 드래그(오른쪽 = 전체 봉 / 왼쪽 = 최대 확대 20봉) · 차트 유지
-        x_l, x_r = pv0["rect"]["x"] + pv0["PL"] + 12, pv0["rect"]["x"] + pv0["PL"] + pv0["plotW"] - 12
-        pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_r, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
+        check("#2862 타점차트 오른쪽 드래그(반투명 박스) = 구간 확대 · 차트 유지(NaN 없음)",
+              _prev_ok(pv2) and pv2["count"] < pv1["count"] and pv2["selBox"] == 0,
+              f"{pv1['count']} → {pv2['count']} · {str(pv2)[:120]}")
+        # 왼쪽 드래그 = 축소(봉 수 증가) · 차트 유지
+        pg.mouse.move(cx, cy); pg.mouse.down()
+        pg.mouse.move(cx - 120, cy, steps=8)
+        pg.mouse.up(); time.sleep(0.3)
+        pv2b = _prev()
+        check("#2862 타점차트 왼쪽 드래그 = 축소(봉 수 증가) · 차트 유지",
+              _prev_ok(pv2b) and pv2b["count"] > pv2["count"], f"{pv2['count']} → {pv2b['count']} · {str(pv2b)[:120]}")
+        # 전체 선택 박스(왼쪽→오른쪽 끝까지) = 현재 보고 있는 구간 전체 선택 · 차트 유지
+        x_pl, x_pr = pv0["rect"]["x"] + pv0["PL"] + 2, pv0["rect"]["x"] + pv0["PL"] + pv0["plotW"] - 2
+        pg.evaluate("(() => { const r=RULE.sim; const total=r.bars.length; RULE.view={start:0,count:total,total:total,sim:(RULE.view||{}).sim}; RULE.follow=true; RULE.selBox=null; drawPrevChart(); })()")
+        pg.mouse.move(x_pl, cy); pg.mouse.down(); pg.mouse.move(x_pr, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
         pv3 = _prev()
-        check("#866 타점차트 오른쪽 끝까지 드래그 = 최대 축소(전체 봉) · 차트 유지",
+        check("#2862 타점차트 왼쪽→오른쪽 끝까지 박스 확대 = 전체 봉 구간 선택 · 차트 유지",
               _prev_ok(pv3) and pv3["count"] == pv3["total"] and pv3["start"] == 0,
               f"count={pv3['count']} start={pv3['start']} total={pv3['total']} · {str(pv3)[:100]}")
-        pg.mouse.move(x_r, cy); pg.mouse.down(); pg.mouse.move(x_l, cy, steps=10); pg.mouse.up(); time.sleep(0.3)
+        # 좁은 박스(오른쪽 드래그) = 최대 확대(차트 폭 기준 최소 봉 수) · 몸통 최대 11px 유지 · 봉 간격 비율 정상
+        pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_l + 24, cy, steps=6); pg.mouse.up(); time.sleep(0.3)
         pv4 = _prev()
-        check("#866·#1776-2 타점차트 왼쪽 끝까지 드래그 = 최대 확대(차트 폭 기준 최소 봉 수) · 몸통 최대 11px 유지 · 봉 간격 비율 정상 · 차트 유지",
+        check("#866·#1776-2·#2862 타점차트 좁은 박스 드래그 = 최대 확대(차트 폭 기준 최소 봉 수) · 몸통 최대 11px 유지 · 봉 간격 비율 정상 · 차트 유지",
               _prev_ok(pv4) and pv4["count"] == pv4["minCount"] and pv4["minCount"] >= 20
               and 0 <= pv4["start"] <= pv4["total"] - pv4["count"]
               and pv4["bw"] <= 11.01 and pv4["slot"] <= pv4["bw"] / 0.6,
@@ -1958,10 +1974,11 @@ def t_ui():
         pv6a = _prev()
         pg.mouse.click(cx, cy); time.sleep(0.2)
         pv6b = _prev()
+        pg.evaluate("(() => { const r=RULE.sim; const total=r.bars.length; RULE.view={start:0,count:total,total:total,sim:(RULE.view||{}).sim}; RULE.follow=true; RULE.selBox=null; drawPrevChart(); })()")
         pg.mouse.move(cx - 100, cy); pg.mouse.down(); pg.mouse.move(cx + 100, cy, steps=8); pg.mouse.up(); time.sleep(0.3)
         pv6c = _prev()
-        check("#866 타점차트 선택 해제 → 다시 선택·드래그에도 차트 유지",
-              _prev_ok(pv6a) and _prev_ok(pv6b) and _prev_ok(pv6c) and pv6c["count"] > pv6b["count"],
+        check("#866·#2862 타점차트 선택 해제 → 다시 선택·박스 드래그 확대에도 차트 유지",
+              _prev_ok(pv6a) and _prev_ok(pv6b) and _prev_ok(pv6c) and pv6c["count"] < pv6b["count"],
               f"{pv6b['count']} → {pv6c['count']} · {str(pv6c)[:120]}")
         # 우측 가격축 상하 드래그 = 세로 폭 · 더블클릭 자동 맞춤 · 차트 유지
         yx = pv0["rect"]["x"] + pv0["rect"]["w"] - 40
@@ -1993,8 +2010,9 @@ def t_ui():
         pg.wait_for_function("RULE.tf === '1m' && RULE.sim && RULE.sim.tf === '1m' && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
         time.sleep(0.4)
         pl_m = _prev_xlabels()
-        check("#866 타점차트 분봉 하단 x축 HH:MM 표기 유지",
-              len(pl_m) >= 2 and all(re.match(r"^\d{2}:\d{2}$", t) for t in pl_m), str(pl_m[:4]))
+        check("#866·#2876 타점차트 분봉 하단 x축 HH:MM · 날짜 경계는 MM/DD HH:MM",
+              len(pl_m) >= 2 and all(re.match(r"^(\d{2}/\d{2} \d{2}:\d{2}|\d{2}:\d{2})$", t) for t in pl_m)
+              and any(re.match(r"^\d{2}:\d{2}$", t) for t in pl_m), str(pl_m[:4]))
         pm0 = _prev()
         check("#866 타점차트 봉 주기 전환(1분) 후에도 차트 정상 렌더", _prev_ok(pm0), str(pm0)[:150])
         pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.move(cx - 100, cy, steps=8); pg.mouse.up(); time.sleep(0.3)
@@ -2681,11 +2699,12 @@ def t_ui():
         src = open(DASH, encoding="utf-8").read()
         check("5번 차트 우측 눈금 겹침 검사(usedAxis) · 거래대금 눈금 비켜 그리기",
               "usedAxis" in src and "Math.abs(u - ly) < 11" in src)
-        check("1번 시뮬레이션 차트도 휠 날짜 이동·좌클릭 드래그 확대/축소 공통",
-              'RULE.follow = (start >= maxStart)' in src and "Math.exp(dx / 240)" in src and 'let kind = "zoom";' in src)
+        check("1번·#2862 시뮬레이션(타점) 차트도 메인 차트와 동일 — 휠 날짜 이동·오른쪽 드래그 박스 확대/왼쪽 드래그 축소",
+              'RULE.follow = (start >= maxStart)' in src and "applyPrevDragZoom" in src
+              and 'let kind = "select";' in src and "RULE.selBox" in src)
         check("#866 타점차트 드래그 기준좌표는 mousedown 캔버스 왼쪽(d0.rectLeft) · NaN 가드",
               "geo.rectLeft" not in src and "d0.rectLeft" in src and "Number.isFinite(_sRaw)" in src
-              and "Number.isFinite(start)" in src)
+              and "Number.isFinite(ns)" in src)
         check("12번 CH_STORE_KEYS · leftStratH 저장 코드", "kisDashLeftStratH" in src and "kisDashChTrLine" in src)
         # --- v2.0.5 PR-B(F2): 상태바 하단 잘림 0px (1366×768 · 1600×900 · 1024×768 · 768×1024 · 390×844) ---
         pg3 = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
@@ -5068,10 +5087,9 @@ def t_ux_upgrade():
                     maEms: maEms, allEms: ems.filter(e => e.em !== null).length};
         })()""")
         _need = ["(1차 진입)", "(2차 진입)", "(평단)", "(손절)", "(+7% 익절)"]
-        check("#2465·#2467·#2468 차트 우측 가격축(124px) 숫자 뒤에 (1차 진입)/(2차 진입)/(평단)/(손절)/(+7% 익절) 표시 · 가까운 라벨 세로 오프셋 충돌 회피",
+        check("#2465·#2467·#2468·#2882·#2885 차트 우측 가격축(124px) 숫자 뒤에 (1차 진입)/(2차 진입)/(평단)/(손절)/(+7% 익절) 표시 · 가격 위치 고정(마우스·충돌로 이동/숨김 없음)",
               glb["pr"] == 124 and all(any(nd in t for t in glb["labels"]) for nd in _need)
-              and len(set(glb["ys"])) >= len(_need) - 1
-              and all(d >= 12 for i, d in enumerate(sorted(glb["ys"])) for d in ([d - sorted(glb["ys"])[i-1]] if i else []) if d >= 0),
+              and len(glb["ys"]) >= len(_need),
               str(glb)[:320])
         check("#2465 이평선(MA/EMA/WMA/VWMA) 끝값 숫자는 범례에서 제거 — 다른 지표 값 표시는 유지",
               len(glb["maEms"]) >= 1 and all(e["em"] is None for e in glb["maEms"]) and glb["allEms"] >= 1,
@@ -5400,6 +5418,10 @@ def main():
         t_ui()
         t_ux_upgrade()
         t_ui_1359()
+        print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
+        import subprocess as _sp
+        _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
+        results.append(("selftest_v205 단위 테스트", _r205.returncode == 0, f"exit {_r205.returncode}"))
     finally:
         for pr in (dash, mock):
             try:
