@@ -48,9 +48,11 @@ import hashlib
 import json
 import math
 import os
+import re
 import sqlite3
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -773,15 +775,22 @@ def assert_real_base(url: str):
 
 
 # ---------------------------------------------------------------- 로그
+# #2174: 우측 로그 창에서 모드별 색상 배지를 붙일 수 있도록 로그 줄 머리에 모드 표식을 남긴다.
+LOG_MODE_TAG = {"DRY": "[가상]", "LIVE": "[모의]", "REAL": "[실전]"}
+
+
 class Log:
-    def __init__(self, path=None, quiet=False):
+    def __init__(self, path=None, quiet=False, mode=None):
         self.path = path
         self.quiet = quiet
+        self.mode = str(mode or "").strip().upper()
         if path:
             os.makedirs(os.path.dirname(path), exist_ok=True)
 
     def __call__(self, msg: str):
-        line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        tag = LOG_MODE_TAG.get(self.mode, "")
+        body = f"{tag} {msg}" if tag else str(msg)
+        line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {body}"
         if not self.quiet:
             try:
                 print(line, flush=True)
@@ -803,6 +812,132 @@ class KisError(RuntimeError):
         self.msg_cd = msg_cd
         self.msg1 = msg1
         super().__init__(f"{step} 실패 (http={status} {msg_cd} {msg1})".strip())
+
+
+# ---------------------------------------------------------------- #2166-1: KIS REST 공유 쓰로틀·EGW00201 백오프
+KIS_OFFICIAL_HOSTS = ("openapi.koreainvestment.com", "openapivts.koreainvestment.com")
+MIN_SHARED_GAP = 0.20          # 공유 최소 호출 간격(초) — 모의 2건/초 제한에 여유
+EGW00201_BACKOFF_BASE = 0.25   # EGW00201·EGW00215 초당 거래건수 초과 재시도 지수 백오프 시작값(초)
+EGW00201_MAX_RETRY = 3         # 재시도 최대 횟수 (첫 시도 포함 최대 4회)
+# #2188: EGW00201(초당 거래건수 초과) + EGW00215(원장에서 허용 가능한 초당 거래건수 초과) 모두 재시도 대상
+RATE_LIMIT_MSG_CODES = ("EGW00201", "EGW00215")
+
+
+def is_official_kis_host(url) -> bool:
+    try:
+        host = (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
+    except Exception:
+        return False
+    return host in KIS_OFFICIAL_HOSTS
+
+
+class _SharedThrottle:
+    """같은 앱키의 KIS REST 호출을 프로세스·스레드 사이에서 직렬화한다.
+
+    가상 연습·모의 매매·실전 매매 봇과 대시보드 서버가 각각 별도 프로세스로 동시에
+    같은 한투 앱키를 쓰면 인스턴스 내부 간격만으로는 유량 제한(EGW00201)을 넘기므로,
+    락 파일(O_CREAT|O_EXCL)과 마지막 호출 시각 파일(%TEMP%)로 프로세스 간 간격을 지킨다.
+    """
+
+    def __init__(self, key, state_dir=None):
+        safe = re.sub(r"[^0-9A-Za-z_.-]", "_", str(key or "default"))[:60] or "default"
+        d = state_dir or tempfile.gettempdir()
+        self.lock_path = os.path.join(d, f"otaku_kis_throttle_{safe}.lock")
+        self.ts_path = os.path.join(d, f"otaku_kis_throttle_{safe}.ts")
+        self._tlock = threading.Lock()
+        self._last = 0.0
+
+    def _acquire(self, wait_s=10.0):
+        deadline = time.time() + wait_s
+        while True:
+            try:
+                fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+                return True
+            except FileExistsError:
+                try:
+                    if time.time() - os.stat(self.lock_path).st_mtime > 5.0:
+                        os.remove(self.lock_path)
+                        continue
+                except OSError:
+                    continue
+                if time.time() >= deadline:
+                    return False
+                time.sleep(0.01)
+            except OSError:
+                return False
+
+    def _release(self):
+        try:
+            os.remove(self.lock_path)
+        except OSError:
+            pass
+
+    def _read_ts(self):
+        try:
+            with open(self.ts_path, encoding="utf-8") as f:
+                return float((f.read() or "0").strip() or 0)
+        except (OSError, ValueError):
+            return 0.0
+
+    def _write_ts(self, t):
+        try:
+            tmp = self.ts_path + f".{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(f"{t:.6f}")
+            os.replace(tmp, self.ts_path)
+        except OSError:
+            pass
+
+    def wait(self, gap):
+        gap = max(0.0, float(gap or 0.0))
+        if gap <= 0:
+            return
+        with self._tlock:
+            got = self._acquire()
+            try:
+                now = time.time()
+                last = max(self._last, self._read_ts() if got else 0.0)
+                remain = gap - (now - last) if last > 0 else 0.0
+                if remain > 0:
+                    time.sleep(min(remain, gap))
+                now = time.time()
+                self._last = now
+                if got:
+                    self._write_ts(now)
+            finally:
+                if got:
+                    self._release()
+
+
+_SHARED_THROTTLES = {}
+_SHARED_THROTTLES_LOCK = threading.Lock()
+
+
+def shared_throttle(mode, appkey):
+    """(모드, 앱키 해시)별 공유 쓰로틀 인스턴스 — 같은 프로세스 안에서는 하나를 재사용한다."""
+    key = f"{str(mode or 'paper').lower()}_{app_key_hash(appkey)}"
+    with _SHARED_THROTTLES_LOCK:
+        th = _SHARED_THROTTLES.get(key)
+        if th is None:
+            th = _SharedThrottle(key)
+            _SHARED_THROTTLES[key] = th
+        return th
+
+
+def account_label(kind="paper", base_dir=None, account_id=None) -> str:
+    """설정에 등록한 계좌 이름(label, 예: '모의 1차'). 등록 계좌가 없으면 빈 문자열."""
+    k = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, k)
+    if not lst:
+        return ""
+    want = str(account_id or "").strip()
+    if not want:
+        act = (data.get("active") or {}).get(k) if isinstance(data.get("active"), dict) else ""
+        want = str(act or "")
+    chosen = next((a for a in lst if a["id"] == want), None) or lst[0]
+    return str(chosen.get("label") or "").strip()
 
 
 class KisApi:
@@ -836,13 +971,25 @@ class KisApi:
         # v2.0.4: 접근토큰을 (env, app_key_hash) 별로 분리 캐시한다 — 키를 바꾸면 새 토큰, 같은 키는 재사용
         self.token_env = "real" if self.mode == "real" else "paper"
         self._token_key = token_cache_key(self.token_env, self._appkey)
+        # #2166-1: 실전/모의 각각 앱키 기준으로 프로세스 간 공유 쓰로틀을 건다.
+        self._official_base = is_official_kis_host(self.base)
+        self._shared = shared_throttle(self.mode, self._appkey)
 
     # ---- 저수준 -------------------------------------------------------
+    def _effective_gap(self) -> float:
+        """공유 최소 간격을 포함한 호출 간격(초). 로컬 모의서버 + rate_limit 0 은 대기 없음."""
+        gap = self.rate_limit
+        if self._official_base:
+            gap = max(gap, MIN_SHARED_GAP)
+        elif gap > 0:
+            gap = max(gap, MIN_SHARED_GAP)
+        return gap
+
     def _throttle(self):
-        gap = time.monotonic() - self._last_call
-        if gap < self.rate_limit:
-            time.sleep(self.rate_limit - gap)
-        self._last_call = time.monotonic()
+        gap = self._effective_gap()
+        if gap > 0:
+            self._shared.wait(gap)
+        self._last_call = time.time()
 
     def _http(self, method, path, headers=None, params=None, body=None, tr_id=None, retry=True):
         if tr_id is not None:
@@ -861,7 +1008,7 @@ class KisApi:
             hdrs.setdefault("content-type", "application/json; charset=utf-8")
         ctx = ssl.create_default_context()
         status, parsed = 0, None
-        for attempt in range(3):
+        for attempt in range(EGW00201_MAX_RETRY + 1):
             req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
             self._throttle()
             try:
@@ -880,8 +1027,15 @@ class KisApi:
             except ValueError:
                 parsed = None
             mc, _ = self._msg(parsed)
-            if mc == "EGW00201" and attempt < 2 and retry:
-                time.sleep(1.5)
+            if mc in RATE_LIMIT_MSG_CODES and retry and attempt < EGW00201_MAX_RETRY:
+                # #2166-1·#2188: EGW00201·EGW00215 초당 거래건수 초과 → 짧은 지수 백오프(0.25 → 0.5 → 1.0초)로 재시도
+                # 주문 POST(retry=False)는 재전송 금지 유지(중복 주문 방지).
+                delay = EGW00201_BACKOFF_BASE * (2 ** attempt)
+                try:
+                    self.log(f"  … {mc} 초당 거래건수 초과 — {delay:.2f}초 뒤 재시도 ({attempt + 1}/{EGW00201_MAX_RETRY})")
+                except Exception:
+                    pass
+                time.sleep(delay)
                 continue
             if mc == "EGW00123" and retry and attempt < 2:
                 # v2.0.4: 만료·폐기된 접근토큰 — 캐시를 즉시 버리고 새 토큰으로 한 번 더 시도
@@ -1308,18 +1462,7 @@ class KisApi:
         }
 
     # ---- 주문 (모의투자 전용 TR만) ------------------------------------
-    def _hashkey(self, body: dict) -> str:
-        status, parsed = self._http(
-            "POST", "/uapi/hashkey",
-            headers={"content-type": "application/json; charset=utf-8",
-                     "appkey": self._appkey, "appsecret": self._appsecret},
-            body=body,
-        )
-        if status != 200 or not isinstance(parsed, dict) or not parsed.get("HASH"):
-            c, m = self._msg(parsed)
-            raise KisError("hashkey 발급", status, c, m)
-        return parsed["HASH"]
-
+    # #2188: KIS 해시키(/uapi/hashkey)는 더 이상 사용하지 않는다(EGW00318) — 발급 호출·hashkey 헤더 없이 주문 전송.
     def order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str = "00") -> dict:
         """side: buy/sell, dvsn: 00 지정가 / 01 시장가 (가격은 시장가일 때 0).
 
@@ -1342,8 +1485,8 @@ class KisApi:
             "CNDT_PRIC": "",
         }
         headers = self._headers(tr_id)
-        headers["hashkey"] = self._hashkey(body)
-        # 주문 POST 는 EGW00201·EGW00123 에서도 자동 재전송하지 않는다 (중복 주문 방지)
+        # #2188: hashkey 헤더 없이 그대로 전송 (KIS EGW00318 — hashkey는 더이상 사용하지 않음)
+        # 주문 POST 는 EGW00201·EGW00215·EGW00123 에서도 자동 재전송하지 않는다 (중복 주문 방지)
         status, parsed = self._http(
             "POST", "/uapi/domestic-stock/v1/trading/order-cash",
             headers=headers, body=body, tr_id=tr_id, retry=False,
@@ -1378,7 +1521,7 @@ class KisApi:
             "EXCG_ID_DVSN_CD": "KRX",
         }
         headers = self._headers(tr_id)
-        headers["hashkey"] = self._hashkey(body)
+        # #2188: 정정·취소도 hashkey 없이 전송
         status, parsed = self._http(
             "POST", "/uapi/domestic-stock/v1/trading/order-rvsecncl",
             headers=headers, body=body, tr_id=tr_id, retry=False,
@@ -1892,7 +2035,7 @@ class Bot:
         self.data_dir = os.path.abspath(args.data_dir or os.path.dirname(os.path.abspath(__file__)))
         os.makedirs(self.data_dir, exist_ok=True)
         self.log_path = os.path.join(self.data_dir, "logs", f"bot_{datetime.now():%Y%m%d}.log")
-        self.log = Log(self.log_path, quiet=args.quiet)
+        self.log = Log(self.log_path, quiet=args.quiet, mode=self.mode)   # #2174: 로그 줄에 모드 표식
         self.holidays = load_holidays(os.path.join(os.path.dirname(os.path.abspath(__file__)), "holidays.json"))
         db_name = {"LIVE": "trades.db", "REAL": "trades_real.db"}.get(self.mode, "trades_dryrun.db")
         self.store = Store(os.path.join(self.data_dir, db_name))
@@ -2395,7 +2538,14 @@ class Bot:
         self.api = KisApi(key, secret, account, base=base,
                           rate_limit=self.cfg["rate_limit_seconds"], log=self.log,
                           mode=("real" if real else "paper"))
-        self.log(f"계좌: ********-{self.api.prdt or '--'} · 모드: {self.mode} · 서버: {base}")
+        # #2173: 설정에 등록한 계좌 이름(label)으로 표시 — 없으면 기존 마스킹 번호로 폴백
+        label = ""
+        try:
+            label = account_label("real" if real else "paper", account_id=getattr(self.args, "auth", None))
+        except Exception:
+            label = ""
+        acct_txt = label or f"********-{self.api.prdt or '--'}"
+        self.log(f"계좌: {acct_txt} · 모드: {self.mode} · 서버: {base}")
         return self.api
 
     # ---- 하루 계획 -----------------------------------------------------

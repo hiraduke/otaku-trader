@@ -739,6 +739,10 @@ def health_label(health):
 
 
 def request_shutdown(port, timeout=3.0):
+    """대시보드에 유예 종료(/api/shutdown)를 요청한다 — HTTP 서버만 내려가고 봇 프로세스는 유지된다.
+
+    응답이 200 이고 JSON {ok: true} 일 때만 성공으로 본다(엔드포인트가 없는 옛 서버의 404 텍스트 등은 실패).
+    """
     try:
         data = b"{}"
         req = urllib.request.Request(
@@ -746,7 +750,14 @@ def request_shutdown(port, timeout=3.0):
             headers={"Content-Type": "application/json", "User-Agent": USER_AGENT,
                      "Origin": f"http://127.0.0.1:{port}"})
         with _NO_PROXY.open(req, timeout=timeout) as r:
-            return r.status == 200
+            if r.status != 200:
+                return False
+            raw = r.read(4096)
+        try:
+            j = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            return False
+        return isinstance(j, dict) and bool(j.get("ok")) and not j.get("error")
     except Exception:
         return False
 
@@ -1349,9 +1360,23 @@ def run_apply(app_dir, port, rep, keep_bats=False):
         return 11
     modes = sorted(set(server_bot_modes(port)) | set(scan_bot_processes_local()))
     if modes:
+        # #2166-1: 봇 프로세스는 절대 건드리지 않는다. HTTP 대시보드 서버만 유예 종료(/api/shutdown)로
+        # 내려 새 코드로 다시 시작할 수 있으면 그렇게 하고(종료코드 12), 안 되면 옛 서버·옛 화면을 유지한다(13).
+        rep(f"실행 중인 봇({', '.join(modes)})은 그대로 두고 옛 대시보드 서버({health_label(health)})만 "
+            f"유예 종료(/api/shutdown) 후 새 코드({str(remote or '')[:7]})로 재시작할 수 있는지 확인합니다")
+        if request_shutdown(port) and wait_down(port, 8.0) and wait_port_free(port, 4.0):
+            after = sorted(set(scan_bot_processes_local()))
+            if after:
+                rep(f"대시보드 서버만 내렸습니다 — 실행 중인 봇({', '.join(after)})은 그대로 유지 중 · "
+                    "새 코드로 대시보드 서버를 다시 시작합니다")
+            else:
+                rep("대시보드 서버를 내렸습니다 — 봇 프로세스는 대시보드와 별도라 유지됩니다 · "
+                    "새 코드로 대시보드 서버를 다시 시작합니다")
+            return 12
         rep("실행 중인 봇이 있어 옛 대시보드 서버를 자동으로 끄지 않았습니다 "
-            f"(실행 중 모드: {', '.join(modes)}). 봇을 중지한 뒤 open_dashboard.bat 을 다시 실행하면 "
-            "새 빌드로 재시작됩니다. 지금은 옛 화면이 열립니다.")
+            f"(실행 중 모드: {', '.join(modes)} · 옛 빌드 {health_label(health)} · 적용된 새 코드 {str(remote or '')[:7]})")
+        rep("새 코드는 디스크에 반영됐습니다 — 봇은 계속 돕니다. 상단 [중지]로 봇을 모두 멈춘 뒤 "
+            "open_dashboard.bat 을 다시 실행하면 새 빌드로 대시보드가 재시작됩니다. 지금은 옛 화면이 열립니다.")
         return 13
     rep(f"실행 중인 옛 대시보드 서버({health_label(health)})가 있고 봇이 없어 — 종료 후 새 코드로 다시 시작합니다")
     if stop_dashboard(port, health, rep):
@@ -1395,6 +1420,12 @@ def run_stop_old(app_dir, port, rep):
     return 0
 
 
+def running_sha(port):
+    """지금 응답 중인 대시보드 서버의 build_sha(7자). 서버가 없으면 빈 문자열."""
+    h = get_health(port, 1.0)
+    return str((h or {}).get("build_sha") or "").strip().lower()
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1411,9 +1442,18 @@ def main(argv=None):
                    help="코드 반영 없이 사용자 설정·데이터만 _backup/<시각>-<SHA>/ 로 백업")
     g.add_argument("--stop-old", action="store_true",
                    help="#1339·#1340: 업데이트 파일을 덮어쓰기 전에 이 앱의 옛 대시보드(python web_dashboard.py)를 안전하게 종료")
+    g.add_argument("--running-sha", action="store_true",
+                   help="실행 중인 대시보드 서버의 build_sha 만 출력 (open_dashboard.bat 주소 꼬리표용)")
     ap.add_argument("--keep-bats", action="store_true",
                     help="임시 인계 없이 실행 중일 때 .bat 파일은 덮어쓰지 않는다")
     args = ap.parse_args(argv)
+    if args.running_sha:
+        # 주소창 ?v= 꼬리표가 실제로 열리는 서버 빌드와 어긋나지 않게 — 로그·경고 없이 값만 출력한다.
+        try:
+            print(running_sha(args.port))
+        except Exception:
+            print("")
+        return 0
     app_dir = os.path.abspath(args.app_dir or os.path.dirname(os.path.abspath(__file__)))
     rep = Reporter(app_dir)
     warn_folder_name(app_dir, rep)          # #886: otaku-trader 외 폴더명이면 안내 경고만(실행은 계속)

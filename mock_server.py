@@ -6,7 +6,7 @@ kis_bot.py 검증용 **로컬 모의 KIS 서버** (실제 한국투자증권 서
 실제 한투 모의투자 API와 같은 주소·헤더·응답 모양을 흉내 냅니다.
 
   POST /oauth2/tokenP                       접근토큰 발급
-  POST /uapi/hashkey                        주문 해시키
+  POST /uapi/hashkey                        (폐기됨) #2188: KIS EGW00318 — hashkey는 더이상 사용하지 않음
   GET  /uapi/domestic-stock/v1/quotations/inquire-price              현재가
   GET  /uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn  호가(10단계)
   GET  /uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice  일봉
@@ -280,8 +280,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/uapi/hashkey":
-            STATE.calls.append({"m": "POST", "p": path})
-            self._send(200, {"HASH": "MOCKHASH" + str(len(json.dumps(body)))})
+            # #2188: 최신 KIS 사양과 같게 — hashkey 발급은 폐기됐다(EGW00318). 호출하면 주문 전에 실패한다.
+            STATE.calls.append({"m": "POST", "p": path, "rejected": True})
+            self._err(500, "EGW00318", "Hashkey는 더이상 사용하지 않습니다. 해당 값 없이 주문 처리가능합니다.")
             return
 
         if path == "/__mock/price":
@@ -328,9 +329,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth_ok():
             self._err(401, "EGW00123", "인증 실패")
             return
-        if self.headers.get("hashkey") in (None, ""):
-            self._err(400, "EGW00202", "hashkey 누락")
-            return
+        # #2188: hashkey 헤더는 이제 요구하지도, 보내지도 않는다 (KIS EGW00318)
         side = "buy" if tr_id in ("VTTC0802U", "TTTC0012U") else "sell"
         code = str(body.get("PDNO") or "")
         qty = _num(body.get("ORD_QTY"))
@@ -381,9 +380,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth_ok():
             self._err(401, "EGW00123", "인증 실패")
             return
-        if self.headers.get("hashkey") in (None, ""):
-            self._err(400, "EGW00202", "hashkey 누락")
-            return
+        # #2188: 정정·취소도 hashkey 헤더 없이 처리
         orgno = str(body.get("ORGN_ODNO") or "")
         with STATE_LOCK:
             hit = None
