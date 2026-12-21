@@ -7430,7 +7430,7 @@ function logUiAction(action, button, opts){
                   button: String(button || "").replace(/\s+/g, " ").trim().slice(0, 80),
                   symbol: sym, detail: String(o.detail || "").slice(0, 200)};
     fetch("/api/auth/activity", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify(body), keepalive: true}).catch(()=>{});
+      body: JSON.stringify(body)}).then(r => r.text()).catch(()=>{});
   }catch(e){}
 }
 
