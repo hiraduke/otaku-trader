@@ -5088,6 +5088,85 @@ def t_ux_upgrade():
               all(x in src for x in ("chartZoom(", "chartPan(", "chartResetView(", "applyChartDragZoom(", "CH.selBox"))
               and all(x in html for x in ('id="chZoomIn"', 'id="chZoomOut"', 'id="chPanLeft"', 'id="chPanRight"', 'id="chReset"', 'id="chDragHelp"'))
               and "휠 = 좌우 날짜 이동" in html and "오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소" in html)
+        # --- (16) #2542 전략 탭 헤더 — 매수·매도 전략 선택 드롭다운 · 카드 [수정] → 전략 탭 이동
+        check("#2542 전략 탭 헤더에 전략 선택 드롭다운 배치 — #stratTopbar 안 #strategySubtabs 옆 #stratPick · [매수/매도 · 그룹] 전략명 라벨",
+              'id="stratTopbar"' in html and 'id="stratPick"' in html and 'id="stratPickInfo"' in html
+              and ".strat-topbar{" in src and "#stratPick{" in src
+              and "function strategyPickLabel(" in src and "function applyStrategyPick(" in src
+              and "function syncStrategyPickerToSide(" in src and "function renderStrategyPicker(" in src
+              and "[${sideNm} · ${groupLabel(stratGroupOf(st))}] ${st.name || st.id}" in src
+              and "structOpen(sid); return;" in src)
+        pg.evaluate("showPage('strategy'); showPageSub('strategy','rule')")
+        time.sleep(1.2)
+        pick = pg.evaluate("""(() => {
+            const sel = document.getElementById('stratPick');
+            const opts = sel ? [...sel.options].map(o => ({v: o.value, t: o.textContent})) : [];
+            const list = (state && state.strategies) || [];
+            const exp = list.map(st => ({id: st.id, t: `[${(st.side === 'sell' ? '매도' : '매수')} · ${groupLabel(stratGroupOf(st))}] ${st.name || st.id}`}));
+            const byId = Object.fromEntries(opts.map(o => [o.v, o.t]));
+            return {exists: !!sel, n: opts.length, nStrat: list.length,
+                    allMatch: exp.every(e => byId[e.id] === e.t),
+                    sample: opts.slice(0, 6).map(o => o.t),
+                    inTopbar: !!(sel && sel.closest('#stratTopbar')), disabled: sel ? sel.disabled : null,
+                    info: (document.getElementById('stratPickInfo') || {}).textContent || ''};
+        })()""")
+        check("#2542 드롭다운에 모든 전략 표시 — [매수/매도 · 그룹] 전략명 형식 · 전략 수와 항목 수 일치 · 요약 정보줄",
+              pick["exists"] and pick["inTopbar"] and not pick["disabled"]
+              and pick["n"] == pick["nStrat"] and pick["nStrat"] >= 1 and pick["allMatch"] and bool(pick["info"]),
+              str(pick["sample"]) + f" n={pick['n']}/{pick['nStrat']}")
+        sell_id = pg.evaluate("(() => { const s=(state.strategies||[]).find(x=>x.side==='sell'); return s?s.id:''; })()")
+        buy_id = pg.evaluate("(() => { const s=(state.strategies||[]).find(x=>x.side==='buy'); return s?s.id:''; })()")
+        pg.select_option("#stratPick", sell_id)
+        time.sleep(0.5)
+        sel_sell = pg.evaluate("""(() => ({
+            side: RULE.side, pick: document.getElementById('stratPick').value,
+            btns: [...document.querySelectorAll('#ruleSide button')].map(b => [b.dataset.side, b.classList.contains('on')]),
+            sub: (document.getElementById('ruleSideSub') || {}).textContent || '',
+            msg: (document.getElementById('ruleMsg') || {}).textContent || ''}))()""")
+        check("#2542 드롭다운에서 매도 전략 선택 → 매도 조건식 탭 전환 · 선택 유지 · 안내줄 갱신",
+              bool(sell_id) and sel_sell["side"] == "sell" and sel_sell["pick"] == sell_id
+              and any(s == "sell" and on for s, on in sel_sell["btns"])
+              and sel_sell["sub"].startswith("매도 조건") and "불러옴" in sel_sell["msg"], str(sel_sell)[:240])
+        pg.select_option("#stratPick", buy_id)
+        time.sleep(0.5)
+        sel_buy = pg.evaluate("""(() => ({side: RULE.side, pick: document.getElementById('stratPick').value,
+            buyOn: document.querySelector('#ruleSide button[data-side="buy"]').classList.contains('on'),
+            sub: (document.getElementById('ruleSideSub') || {}).textContent || ''}))()""")
+        check("#2542 드롭다운에서 매수 전략 선택 → 매수 조건식 탭 전환",
+              bool(buy_id) and sel_buy["side"] == "buy" and sel_buy["pick"] == buy_id and sel_buy["buyOn"]
+              and sel_buy["sub"].startswith("매수 조건"), str(sel_buy)[:200])
+        pg.click('#ruleSide button[data-side="sell"]')
+        time.sleep(0.4)
+        side_sync = pg.evaluate("""(() => { const s = (state.strategies||[]).find(x=>x.id===document.getElementById('stratPick').value);
+            return {side: RULE.side, optSide: s ? s.side : '', pick: document.getElementById('stratPick').value}; })()""")
+        check("#2542 매도 조건식 탭 클릭 → 드롭다운도 매도 전략으로 동기화",
+              side_sync["side"] == "sell" and side_sync["optSide"] == "sell", str(side_sync))
+        pg.evaluate("showPage('main')")
+        time.sleep(0.8)
+        card = pg.evaluate("""(() => { const c = document.querySelector('#stratSum .strat-card');
+            if (!c) return null; const sid = c.dataset.sid;
+            const st = (state.strategies||[]).find(x=>x.id===sid) || {};
+            c.querySelector('[data-act="edit"]').click();
+            return {sid, side: c.dataset.side, group: groupLabel(stratGroupOf(st))}; })()""")
+        time.sleep(0.9)
+        after_edit = pg.evaluate("""(() => {
+            const sid = document.getElementById('stratPick').value;
+            const st = (state.strategies||[]).find(x=>x.id===sid) || {};
+            const card = document.querySelector(`#stratList .strat-card[data-id="${sid}"]`);
+            const onb = document.querySelector('#ruleSide button.on');
+            return {page, ruleHidden: document.getElementById('rulePanel').hidden,
+                    substate: !document.getElementById('stratPanel').hidden,
+                    pick: sid, side: RULE.side, stSide: st.side || '', stGroup: stratGroupOf(st),
+                    stratGroup, focus: !!(card && card.classList.contains('focus')),
+                    groupTab: (document.querySelector('#stratGroupTabs button.on') || {}).textContent || '',
+                    sideOn: onb ? onb.dataset.side : ''};
+        })()""")
+        check("#2542 메인 카드 [수정] 클릭 → 전략 탭 조건식 빌더로 이동 · 그 전략이 드롭다운에 선택 · 조건식 탭/그룹 탭/카드 강조 일치",
+              bool(card) and after_edit["page"] == "strategy" and not after_edit["ruleHidden"] and not after_edit["substate"]
+              and after_edit["pick"] == card["sid"] and after_edit["side"] == card["side"]
+              and after_edit["stSide"] == card["side"] and after_edit["sideOn"] == card["side"]
+              and after_edit["stratGroup"] == after_edit["stGroup"]
+              and card["group"] in after_edit["groupTab"] and after_edit["focus"], str(after_edit)[:280])
         check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
     finally:
         try:

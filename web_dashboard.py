@@ -4780,6 +4780,16 @@ main{padding:5px 7px;flex:1 1 0;min-height:0;display:flex;gap:5px;min-width:0}
 .strat-card.focus{outline:2px solid #7fb2e5;outline-offset:1px;box-shadow:0 0 0 3px rgba(127,178,229,.2)}
 .seg-sel{background:#0f1318;border:1px solid var(--line2);color:#fff;font-weight:500;font-size:12px;padding:2px 5px;border-radius:3px;min-width:180px}
 .pgsubtabs button{padding:3px 10px;font-size:11px;font-weight:500}
+/* #2542: 전략 탭 헤더 — 편집할 매수·매도 전략을 고르는 드롭다운 */
+.strat-topbar{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-width:0;flex-wrap:wrap}
+.strat-topbar .pgsubtabs{margin:0}
+.strat-pick{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);border-radius:7px;background:#10151b;padding:3px 9px;min-width:0;max-width:100%;flex:0 1 auto;cursor:pointer}
+.strat-pick:focus-within{border-color:#557ca9;box-shadow:0 0 0 2px rgba(106,143,184,.22)}
+.strat-pick-t{color:var(--muted);font-size:12px;white-space:nowrap}
+#stratPick{background:transparent;border:0;color:#e6ebf1;font-size:13px;font-weight:500;padding:2px 0;min-width:230px;max-width:340px;cursor:pointer;outline:none;text-overflow:ellipsis}
+#stratPick option{background:#121821;color:#dfe5ee}
+.strat-pick-info{min-width:0;flex:1 1 140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:768px){#stratPick{min-width:0;max-width:100%;flex:1 1 100%}.strat-pick{flex:1 1 100%}}
 #page-main{display:flex;flex-direction:column;gap:3px;height:100%}
 .notices{display:flex;flex-direction:column;gap:3px;flex:0 0 auto}
 .notice{padding:2px 7px;border-radius:3px;background:#1a2130;border:1px solid var(--line);color:#c2c8d1;font-size:10.5px}
@@ -6624,9 +6634,17 @@ table.dt.dock-table td.l{text-align:left}
 </div>
 
 <div class="page" id="page-strategy" hidden>
-  <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
-    <button data-sub="rule" class="on" title="조건식 빌더 · 타점 차트">조건식 빌더 · 타점 차트</button>
-    <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
+  <div class="strat-topbar" id="stratTopbar">
+    <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
+      <button data-sub="rule" class="on" title="조건식 빌더 · 타점 차트">조건식 빌더 · 타점 차트</button>
+      <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
+    </div>
+    <span class="grow"></span>
+    <label class="strat-pick" for="stratPick" title="편집할 매수·매도 전략을 고르면 그 전략의 조건식과 설정을 바로 불러옵니다">
+      <span class="strat-pick-t">편집 전략</span>
+      <select id="stratPick" aria-label="편집할 매수·매도 전략 선택"></select>
+    </label>
+    <span class="strat-pick-info sub" id="stratPickInfo"></span>
   </div>
   <section class="panel rule-panel" id="rulePanel">
     <div class="panel-head">
@@ -7410,6 +7428,7 @@ function renderStrategySummary(s){
   const host = $("stratSum"); if (!host) return;
   const list = (s && s.strategies) || [];
   renderStrategyTabs();
+  try { if ($("stratPick")) renderStrategyPicker(); } catch(e){}   // #2542: 전략 탭 헤더 드롭다운 동기화
   const groups = stratGroups(), gid = stratGroup, glabel = groupLabel(gid);
   const block = (side) => {
     const title = side === "buy" ? "매수 전략" : "매도 전략";
@@ -7536,8 +7555,17 @@ function addStrategy(side, gid){
      </div>`, "primary");
 }
 function editStrategy(sid){
-  // 메인 왼쪽 카드의 [수정] → 전략 편집 화면에서 그 전략 행으로 바로 이동
-  structOpen(sid);
+  // #2542: 메인 왼쪽 카드의 [수정] → 전략 탭(조건식 빌더)으로 이동하고 그 전략을 드롭다운에서 선택
+  const st = ((state && state.strategies) || []).find(x => x.id === sid);
+  if (!st){ structOpen(sid); return; }
+  RULE.strategyId = sid;
+  RULE.side = stratSideOf(st);
+  stratGroup = stratGroupOf(st);
+  try { localStorage.setItem("kisDashStratGroup", stratGroup); } catch(e){}
+  stratFocusId = sid;
+  showPage("strategy");
+  showPageSub("strategy", "rule");
+  applyStrategyPick(sid, {backtest: true});
 }
 function duplicateStrategy(sid){
   const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
@@ -11008,6 +11036,8 @@ function applyBulkToDraft(){
 function renderStrategyPage(){
   if (!state) return;
   stratDraft = JSON.parse(JSON.stringify(state.strategies || []));
+  bindStrategyPicker();
+  renderStrategyPicker();
   paintStrategies();
   initRuleBuilder();
 }
@@ -11044,10 +11074,10 @@ function paintStrategies(){
     `<div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(glabel)} · ${sells.length}개</span></div>` +
       (sells.map(stratSellCard).join("") || `<div class="empty">이 그룹에 매도 전략이 없습니다 — [탭 설정]에서 추가하세요.</div>`) + `</div>`;
   bindSegFields(host);
-  if (stratFocusId){
-    const el = host.querySelector(`.strat-card[data-id="${stratFocusId}"]`);
-    if (el){ el.classList.add("focus"); stratFocusId = null; }
-  }
+  const focusSid = stratFocusId || RULE.strategyId;
+  const focusEl = focusSid ? host.querySelector(`.strat-card[data-id="${focusSid}"]`) : null;
+  if (focusEl) focusEl.classList.add("focus");
+  if (stratFocusId && focusEl) stratFocusId = null;
   refreshTabsetPlacement();
 }
 function collectStrategies(){
@@ -11094,7 +11124,98 @@ document.addEventListener("keydown", e => {
 /* ---------- 조건식 빌더 (영웅문 스타일 AND/OR) + 실시간 시뮬레이션 미리보기 ---------- */
 const RULE = {catalog: null, byKey: null, rules: null, defaultRules: null, tfOptions: null, side: "buy", sim: null,
               hover: null, code: "", tf: "D", busy: false, pending: false, dirty: false, timer: null,
-              loaded: false, feePct: 0.23, _geom: null, follow: true};
+              loaded: false, feePct: 0.23, _geom: null, follow: true, strategyId: "", pickSig: ""};
+/* ---------- #2542: 전략 탭 헤더 — 매수·매도 전략 선택 드롭다운 ---------- */
+function strategyPickLabel(st){
+  const sideNm = stratSideOf(st) === "sell" ? "매도" : "매수";
+  return `[${sideNm} · ${groupLabel(stratGroupOf(st))}] ${st.name || st.id}`;
+}
+function strategyById(sid){
+  return ((state && state.strategies) || []).find(x => x.id === sid) || null;
+}
+function strategyPickSummary(st){
+  if (!st) return "";
+  const p = st.params || {}, tr = p.trail || {};
+  const on = st.enabled !== false ? "ON" : "OFF";
+  if (stratSideOf(st) === "sell"){
+    const lad = (p.ladder || []).map(x => `+${n(x[0])}% ${n(x[1])}%`).join(" → ") || "—";
+    return `익절 ${lad} · 트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}%/−${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}% · 손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""} · ${on}`;
+  }
+  return `거래량 ${n(p.volume_multiple == null ? 5 : p.volume_multiple, p.volume_multiple % 1 ? 1 : 0)}배 · 상승 +${n(p.min_rise_pct == null ? 10 : p.min_rise_pct, 0)}% · 대금 ${n(Math.round((p.min_avg_tr_value || 0) / 1e8))}억↑ · 진입 −${n(p.entry_depth_pct == null ? 3 : p.entry_depth_pct, 1)}% · ${won(st.budget_per_symbol)}×${st.max_positions || 0}종목 · ${st.session_start || "09:00"}~${st.session_end || "15:00"} · ${on}`;
+}
+function paintStrategyPickInfo(st){
+  const el = $("stratPickInfo"); if (!el) return;
+  if (!st){ el.textContent = ""; el.title = ""; return; }
+  const txt = strategyPickSummary(st);
+  el.textContent = txt; el.title = txt;
+}
+function strategyPickOrdered(){
+  const list = (state && state.strategies) || [];
+  const gorder = stratGroups().map(g => g.id);
+  return list.map((st, i) => ({st, i})).sort((a, b) =>
+    (gorder.indexOf(stratGroupOf(a.st)) - gorder.indexOf(stratGroupOf(b.st)))
+    || ((stratSideOf(a.st) === "sell" ? 1 : 0) - (stratSideOf(b.st) === "sell" ? 1 : 0))
+    || (a.i - b.i)).map(x => x.st);
+}
+function renderStrategyPicker(){
+  const sel = $("stratPick"); if (!sel) return null;
+  const ordered = strategyPickOrdered();
+  if (!ordered.length){ sel.innerHTML = `<option value="">전략 없음</option>`; sel.disabled = true; return null; }
+  sel.disabled = false;
+  if (!ordered.some(st => st.id === RULE.strategyId)) RULE.strategyId = ordered[0].id;
+  const sig = ordered.map(st => `${st.id}|${strategyPickLabel(st)}`).join("\n");
+  if (RULE.pickSig !== sig){
+    RULE.pickSig = sig;
+    sel.innerHTML = ordered.map(st => `<option value="${esc(st.id)}"${st.id === RULE.strategyId ? " selected" : ""}>${esc(strategyPickLabel(st))}</option>`).join("");
+  }
+  sel.value = RULE.strategyId;
+  paintStrategyPickInfo(strategyById(RULE.strategyId));
+  return strategyById(RULE.strategyId);
+}
+function syncStrategyPickerToSide(side){
+  const cur = strategyById(RULE.strategyId);
+  if (!cur || stratSideOf(cur) === side) return;
+  const gid = stratGroupOf(cur), list = (state && state.strategies) || [];
+  const pick = list.find(st => stratSideOf(st) === side && stratGroupOf(st) === gid) || list.find(st => stratSideOf(st) === side);
+  if (!pick) return;
+  RULE.strategyId = pick.id; stratFocusId = pick.id;
+  const sel = $("stratPick"); if (sel) sel.value = pick.id;
+  paintStrategyPickInfo(pick);
+  if (page === "strategy" && stratDraft && $("stratList") && $("stratList").children.length) paintStrategies();
+}
+function applyStrategyPick(sid, opts){
+  const st = strategyById(sid); if (!st) return false;
+  RULE.strategyId = sid;
+  const side = stratSideOf(st), gid = stratGroupOf(st);
+  if (RULE.rules){ try { readRuleRowsFromDom(); } catch(e){} }
+  RULE.side = side;
+  if (RULE.rules && RULE.catalog) renderRuleEditor();
+  stratFocusId = sid;
+  const groupChanged = (stratGroup !== gid);
+  if (groupChanged){
+    if (page === "strategy" && stratDraft && $("stratList") && $("stratList").children.length) stratDraft = collectStrategies();
+    stratGroup = gid;
+    try { localStorage.setItem("kisDashStratGroup", gid); } catch(e){}
+  }
+  if (page === "strategy" && stratDraft && $("stratList") && $("stratList").children.length) paintStrategies();
+  else if (groupChanged && state && $("stratSum")) renderStrategySummary(state);
+  const sel = $("stratPick"); if (sel) sel.value = sid;
+  paintStrategyPickInfo(st);
+  if (opts && opts.backtest && RULE.rules){ try { runBacktest(); scheduleScan(500); } catch(e){} }
+  return true;
+}
+function bindStrategyPicker(){
+  const sel = $("stratPick"); if (!sel || sel.dataset.bound === "1") return;
+  sel.dataset.bound = "1";
+  sel.addEventListener("change", () => {
+    const sid = sel.value; if (!sid) return;
+    if (applyStrategyPick(sid, {backtest: true}) && $("ruleMsg")){
+      const st = strategyById(sid);
+      $("ruleMsg").textContent = (st ? strategyPickLabel(st) : "") + " 불러옴";
+      $("ruleMsg").classList.remove("err");
+    }
+  });
+}
 function ruleLetter(i){ let s = "", n = i; while (true){ s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; if (n < 0) break; } return s; }
 async function ensureRuleData(force){
   if (RULE.catalog && !force) return true;
@@ -11794,7 +11915,9 @@ if ($("btnAddRule")) $("btnAddRule").onclick = addRuleRow;
   }
   document.querySelectorAll("#ruleSide button").forEach(b => { b.onclick = () => {
     if (!RULE.rules) return;
-    readRuleRowsFromDom(); RULE.side = b.dataset.side; renderRuleEditor();
+    readRuleRowsFromDom(); RULE.side = b.dataset.side;
+    syncStrategyPickerToSide(RULE.side);
+    renderRuleEditor();
   }; });
   if ($("btnRunBacktest")) $("btnRunBacktest").onclick = () => runBacktest();
   if ($("ruleExpr")){
