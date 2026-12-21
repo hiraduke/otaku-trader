@@ -6285,6 +6285,11 @@ table.dt.dock-table thead th,.dt th,.dt thead th,.tape-head,.tape-title,
 .hdr-ws,.mode-chip,.pos-basis,.al .k{font-size:12px}
 .tl-row .tl-x .code{font-size:12px}
 .tape-tag,.mord-tag{font-size:11px}
+/* 설정 탭 계좌 표는 #1293 촘촘한 칸 폭 유지(12px) — CI 폰트 환경에서도 상자 폭 안에 수용 */
+.acct-table,.acct-table th,.acct-table td{font-size:12px}
+.acct-table th,.acct-table td{padding:5px 4px}
+.acct-table .acct-name .lbl{font-size:12px}
+.acct-table .acct-name .meta,.acct-table .acct-name small{font-size:11px}
 </style>
 </head>
 <body>
