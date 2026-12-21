@@ -5819,6 +5819,11 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .settings-stack .collect-grid{display:flex;flex-direction:column;gap:8px}
 .settings-stack .collect-box,.settings-stack .nightly-box{width:100%}
 .settings-stack .gbgrid{display:flex;flex-direction:column;gap:8px;grid-template-columns:none}
+/* #2936·#2941-9·#2941-10 설정 계좌 API 키 — 모의(좌)·실전(우) 2열 배치 */
+.settings-stack.keys-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;max-width:none;width:100%}
+.settings-stack.keys-cols .gbox{min-width:0;width:auto}
+.settings-stack.keys-cols .keys-note{grid-column:1/-1}
+@media (max-width:900px){.settings-stack.keys-cols{grid-template-columns:1fr}}
 .settings-stack .gbox .sgrid{max-width:620px}
 .cards-col{display:flex;flex-direction:column;gap:8px}
 /* 18번: 비교 뷰 · 차트 타점 상세 */
@@ -6462,6 +6467,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
         <section class="left-box scalp" id="scalpBox">
           <div class="left-box-head">
             <h3>단타</h3><span class="cnt" id="cntScalp">0</span>
+            <span class="grow"></span>
+            <button class="btn ghost xs" id="btnAddScalp" title="단타 종목 추가 — 검색 결과를 누르면 단타(strategy=scalp)로 들어갑니다">+ 추가</button>
           </div>
           <div class="list-head" id="scalpHead" data-sort-key="watchlist_scalp" data-sort-target="scalpList"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
           <div class="list-wrap" id="scalpList"></div>
@@ -6908,7 +6915,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
       <span class="sub" id="keysFileSub"></span>
     </div>
     <div class="body">
-      <div class="settings-stack">
+      <div class="settings-stack keys-cols">
         <div class="gbox">
           <div class="grp">모의투자 계좌 <span class="sub">한국투자 모의투자 — 여러 계좌를 저장하고 [사용]으로 골라 실행</span></div>
           <div class="acct-list" id="acctListPaper"></div>
@@ -9057,6 +9064,8 @@ const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, in
   // #2912·#2919: RSI 패널 접기 상태·높이 비율 (화면별 localStorage 유지 · 드래그 핸들로 높이 조절)
   rsiCollapsed: (()=>{ try{ return localStorage.getItem("kisDashRsiCollapsed") === "1"; }catch(e){ return false; } })(),
   rsiFrac: (()=>{ try{ const v = parseFloat(localStorage.getItem("kisDashRsiFrac")); return (isFinite(v) && v >= 0.06 && v <= 0.32) ? v : 0.13; }catch(e){ return 0.13; } })(),
+  // #2951~#2957: RSI 과매수(위)/과매도(아래) 기준선 — 기본 70/30 · 지표 설정에서 변경 · localStorage 유지
+  rsiLevels: (() => { try { const o = JSON.parse(localStorage.getItem("kisDashRsiLevels") || "null") || {}; const up = Number(o.upper), lo = Number(o.lower); return {upper: (up > 50 && up < 100) ? up : 70, lower: (lo > 0 && lo < 50) ? lo : 30}; } catch(e){ return {upper: 70, lower: 30}; } })(),
   marker:null};
 const CH_MODE_COLORS = {dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"};
 /* #2677·#2678: 차트 매도 타점(▼) 옆에 표시할 짧은 매도 사유 — 손절·익절·수동 등 */
@@ -9294,6 +9303,12 @@ function openIndCfg(){
   const bodyHtml = () => `<div class="modal ind-modal">
       <div class="indcfg" id="cfgList">${listHtml()}</div>
       <div id="cfgAddWrap">${addFormHtml()}</div>
+      <div class="indcfg-rsi" style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <b>RSI 기준선</b>
+        <label>과매수(위) <input type="number" id="cfgRsiUp" value="${(CH.rsiLevels||{}).upper || 70}" min="51" max="99" style="width:64px"></label>
+        <label>과매도(아래) <input type="number" id="cfgRsiLo" value="${(CH.rsiLevels||{}).lower || 30}" min="1" max="49" style="width:64px"></label>
+        <span style="color:#8b929b;font-size:10.5px">위 초과=주황 채움 · 아래 이하=시안 채움</span>
+      </div>
       <p style="color:#8b929b;font-size:10.5px;margin:5px 0 0">체크를 끄면 차트와 상단 범례에서 바로 숨겨집니다. 변경은 이 브라우저(localStorage)에 저장됩니다.</p>
     </div>`;
   const readDom = () => {
@@ -9336,6 +9351,11 @@ function openIndCfg(){
         readDom();
         CH.inds = draft.map(normalizeInd);
         saveInds();
+        // #2951~#2957 RSI 70↑/30↓ 기준값 변경 저장
+        const upV = Math.max(51, Math.min(99, parseInt(($("cfgRsiUp") || {}).value, 10) || 70));
+        const loV = Math.max(1, Math.min(49, parseInt(($("cfgRsiLo") || {}).value, 10) || 30));
+        CH.rsiLevels = {upper: upV, lower: loV};
+        try { localStorage.setItem("kisDashRsiLevels", JSON.stringify(CH.rsiLevels)); } catch(e){}
         renderIndLegend();
         CH.series = {};
         if (CH.symbol) loadChart(CH.symbol, true); else drawChart();
@@ -10107,10 +10127,11 @@ function drawChart(){
   // ---- RSI (13% 높이 · 체크된 RSI 지표들을 각자 기간·색으로)
   if (showRsi){
     const RY = v => panR.y + panR.h - (v/100)*panR.h;
-    g.fillStyle = "rgba(95,135,184,.06)"; g.fillRect(panR.x, RY(70), panR.w, RY(30)-RY(70));
-    [70,50,30].forEach(lv=>{
+    const rUp = (CH.rsiLevels && CH.rsiLevels.upper) || 70, rLo = (CH.rsiLevels && CH.rsiLevels.lower) || 30;
+    g.fillStyle = "rgba(95,135,184,.06)"; g.fillRect(panR.x, RY(rUp), panR.w, RY(rLo)-RY(rUp));
+    [rUp, 50, rLo].forEach(lv=>{
       const y = RY(lv);
-      g.save(); g.strokeStyle = lv===50 ? "#1e242c" : "#3a2b3f";
+      g.save(); g.strokeStyle = lv===50 ? "#1e242c" : (lv===rUp ? "#7a5a26" : "#245c66");
       if (lv!==50) g.setLineDash([3,3]);
       g.beginPath(); g.moveTo(panR.x,y); g.lineTo(panR.x+panR.w,y); g.stroke(); g.restore();
       g.fillStyle = "#6f7885"; g.font="9.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
@@ -10119,6 +10140,15 @@ function drawChart(){
     rsiInds.forEach((it, k) => {
       const s = indData[it.id]; if (!s) return;
       const rr = slc(s.rsi) || [];
+      // #2951~#2957 RSI 과매수(위 기준선 초과) = 주황/앰버 반투명 · 과매도(아래 기준선 미만) = 시안/인디고 반투명 채움
+      const bwR = Math.max(1, slot);
+      rr.forEach((v, i) => {
+        if (v == null) return;
+        const bx = X(i) - bwR / 2;
+        //  위(과매수)는 y1=값(화면 위쪽)·y0=기준선(아래쪽), 아래(과매도)는 y1=기준선(위쪽)·y0=값(아래쪽) → 항상 y1 에서 아래로 y0-y1 만큼 채운다
+        if (v > rUp){ const y0 = RY(rUp), y1 = RY(Math.min(100, v)); g.fillStyle = "rgba(245,158,11,.28)"; g.fillRect(bx, y1, bwR, Math.max(0, y0 - y1)); }
+        else if (v < rLo){ const y0 = RY(Math.max(0, v)), y1 = RY(rLo); g.fillStyle = "rgba(34,211,238,.26)"; g.fillRect(bx, y1, bwR, Math.max(0, y0 - y1)); }
+      });
       g.save(); g.strokeStyle = it.color; g.lineWidth = 1.1; g.beginPath();
       let st = false;
       rr.forEach((v,i)=>{
@@ -10606,10 +10636,13 @@ async function loadWatchlist(){
 $("btnReloadWl").onclick = loadWatchlist;
 
 /* ---------- 종목 추가 — 이름 한 글자로 검색 → 클릭하면 즉시 추가 ---------- */
-const WLS = {timer: null, seq: 0, items: [], sel: -1, busy: false};
-function wlSearchOpen(open){
+const WLS = {timer: null, seq: 0, items: [], sel: -1, busy: false, strategy: "swing"};
+function wlSearchOpen(open, strategy){
   const box = $("wlSearch"); if (!box) return;
+  if (open) WLS.strategy = (strategy === "scalp") ? "scalp" : "swing";
   box.hidden = !open;
+  const sub = $("wlSub");
+  if (sub) sub.textContent = (WLS.strategy === "scalp" ? "단타 종목" : "스윙 종목") + " — 종목을 누르면 바로 추가됩니다 · 코드·시장 자동";
   if (open){ const q = $("wlQuery"); if (q){ q.value = ""; q.focus(); } paintWlResults([], ""); }
 }
 function paintWlResults(items, q, msg){
@@ -10647,7 +10680,7 @@ function onWlQuery(){
 async function addSearchedSymbol(it){
   if (!it || !it.code) return;
   try{
-    const r = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"add", code: it.code, name: it.name || "", market: it.market, strategy: it.strategy || "swing"})});
+    const r = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"add", code: it.code, name: it.name || "", market: it.market, strategy: WLS.strategy || it.strategy || "swing"})});
     toast(r.message || `${it.name || it.code} 추가했습니다.`);
     await loadWatchlist(); refresh();
     const q = $("wlQuery"); if (q) q.value = "";
@@ -10657,7 +10690,10 @@ async function addSearchedSymbol(it){
 }
 if ($("btnAddSym")) $("btnAddSym").onclick = () => {
   const box = $("wlSearch");
-  wlSearchOpen(box.hidden);
+  wlSearchOpen(box.hidden, "swing");
+};
+if ($("btnAddScalp")) $("btnAddScalp").onclick = () => {
+  wlSearchOpen(true, "scalp");
 };
 if ($("btnWlClose")) $("btnWlClose").onclick = () => wlSearchOpen(false);
 if ($("wlQuery")){
