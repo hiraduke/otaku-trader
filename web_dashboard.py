@@ -1411,8 +1411,9 @@ class MarketData:
                 raise MarketUnavailable("매매 실행 엔진을 찾지 못해 시세를 부를 수 없습니다.")
             base = self.mock_base or (REAL_BASE if real else PAPER_BASE)
             try:
+                # #2166-1: 로컬 모의서버(mock_base)는 한투 유량 제한 대상이 아니므로 대기 없이 호출한다.
                 api = _kb.KisApi(key, secret, account, base=base,
-                                 rate_limit=float(DEFAULT_SETTINGS.get("rate_limit_seconds", 0.75)),
+                                 rate_limit=(0.0 if self.mock_base else float(DEFAULT_SETTINGS.get("rate_limit_seconds", 0.75))),
                                  log=_kb.Log(), mode=("real" if real else "paper"))
             except Exception as e:
                 raise MarketUnavailable(f"한투 API 준비 실패: {e}")
@@ -4086,18 +4087,26 @@ button,input,select{font-family:inherit;font-size:12px}
   display:inline-flex;align-items:center;justify-content:center;line-height:1.35;transition:background .12s,color .12s;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .tabs button:hover{background:#232b34;color:#dbe2ea}
 .tabs button + button{border-left:1px solid var(--line2)}
-/* #1332~#1333: 세 버튼 모두 실행 중 = 녹색불(.dot.run) + 뚜렷한 배경색(모의매매 스타일) 통일 */
+/* #1332~#1333: 세 버튼 모두 실행 중 = 뚜렷한 배경색 통일
+   #2174: 가상 연습=초록 · 모의 매매=파랑 · 실전 매매=빨강 으로 3모드 색을 확실히 구분한다. */
 .tabs button .dot{width:6px;height:6px;margin-right:4px;flex:0 0 auto}
 .tabs button.on{background:#2f6a5b;color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(255,255,255,.24)}
 .tabs button.on:hover{background:#357565;color:#fff}
-.tabs button.on .dot{background:var(--green);box-shadow:0 0 5px rgba(88,220,160,.95);animation:pulse 1.7s infinite}
-.tabs button.on.live{background:var(--up);color:#fff}
-.tabs button.on.live:hover{background:var(--up);color:#fff}
-.tabs button.real{color:#d4909c}
+.tabs button.on .dot{background:#7df0c0;box-shadow:0 0 5px rgba(88,220,160,.95);animation:pulse 1.7s infinite}
+.tabs button.dry{color:#8fd6b8}
+.tabs button.dry .dot{background:#58a189}
+.tabs button.dry.on{background:#2f6a5b;color:#fff}
+.tabs button.dry.on:hover{background:#357565;color:#fff}
+.tabs button.live{color:#9cc6f2}
+.tabs button.live .dot{background:#5f87b8}
+.tabs button.on.live{background:#1f5f9e;color:#fff}
+.tabs button.on.live:hover{background:#246db3;color:#fff}
+.tabs button.on.live .dot{background:#9fd0ff;box-shadow:0 0 5px rgba(120,180,255,.95)}
+.tabs button.real{color:#e39aa3}
 .tabs button.real .dot{background:#c8656f}
 .tabs button.on.real{background:#a03642;color:#fff}
 .tabs button.on.real:hover{background:#a03642;color:#fff}
-.tabs button.on.real .dot{background:var(--green)}
+.tabs button.on.real .dot{background:#ffb0ba;box-shadow:0 0 5px rgba(255,130,150,.95)}
 .tabs button.locked .dot{background:#a03642;opacity:.85}
 .tabs button.locked::after{content:"🔒";font-size:9px;line-height:1;margin-left:3px}
 .tabs button:disabled{opacity:.45;cursor:not-allowed}
@@ -4627,6 +4636,25 @@ tr.blocked td{color:#c8b0b8}
 .tl-row .tl-x b{font-weight:500}
 .tl-row.sys .tl-x{color:#828b96}
 .tl-row.err .tl-x{color:#d4909c}
+/* #2174: 우측 로그 줄 모드 색상 배지(가상=초록 · 모의=파랑 · 실전=빨강) + 왼쪽 포인트 라인 */
+.tl-row .mb{display:inline-block;font-size:9px;font-weight:400;line-height:1.55;padding:0 4px;border-radius:3px;border:1px solid;white-space:nowrap;vertical-align:middle;letter-spacing:.1px;margin-right:3px}
+.tl-row .mb-dry{color:#9ff0cf;border-color:#2a6a52;background:#143026}
+.tl-row .mb-live{color:#b7d8ff;border-color:#2c5b8f;background:#122a45}
+.tl-row .mb-real{color:#ffc0c7;border-color:#8f3641;background:#3a1418}
+.tl-row.mode-dry{box-shadow:inset 2px 0 0 #58a189}
+.tl-row.mode-live{box-shadow:inset 2px 0 0 #4f8fda}
+.tl-row.mode-real{box-shadow:inset 2px 0 0 #d95a68}
+/* #2177·#2189: 로그 상단 모드별 필터 — 다크 배경 대비 선명한 색(가상 초록 · 모의 파랑 · 실전 빨강) */
+.log-mode-tabs{display:flex;align-items:center;gap:3px;flex:0 0 auto;padding:3px 5px 3px;border-bottom:1px solid var(--line);background:#12161b}
+.log-mode-tabs button{background:#161c24;border:1px solid var(--line2);border-radius:3px;padding:1px 8px;font-size:10.5px;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap;line-height:1.5}
+.log-mode-tabs button[data-lm="all"]{color:#dde5ef;border-color:#3a4a5e}
+.log-mode-tabs button[data-lm="dry"]{color:#7ff0c2;border-color:#2f7a5e;background:#12241d}
+.log-mode-tabs button[data-lm="live"]{color:#8fc6ff;border-color:#2f63a0;background:#101f33}
+.log-mode-tabs button[data-lm="real"]{color:#ff9da8;border-color:#963c48;background:#2a1115}
+.log-mode-tabs button.on[data-lm="all"]{background:#33465e;color:#fff;border-color:#56708f}
+.log-mode-tabs button.on[data-lm="dry"]{background:#1f7a55;color:#fff;border-color:#4fd3a2}
+.log-mode-tabs button.on[data-lm="live"]{background:#1f5f9e;color:#fff;border-color:#62a4ec}
+.log-mode-tabs button.on[data-lm="real"]{background:#a03642;color:#fff;border-color:#e57b88}
 .tl-row.fill.buy .tl-x b{color:#d4909c}
 .tl-row.fill.sell .tl-x b{color:#85a4c6}
 .tl-row .tl-x .code{font-size:9px}
@@ -5599,6 +5627,13 @@ button:disabled{cursor:not-allowed}
           </div>
           <span class="grow"></span>
           <span class="sub" id="logSub"></span>
+        </div>
+        <!-- #2177·#2189: 모드별 로그 필터 — 모두 / 가상(초록) / 모의(파랑) / 실전(빨강) -->
+        <div class="subtabs log-mode-tabs" id="logModeTabs">
+          <button data-lm="all" class="on" title="가상·모의·실전 모든 모드의 로그를 보여 줍니다">모두</button>
+          <button data-lm="dry" title="가상 연습 로그만 보기">가상</button>
+          <button data-lm="live" title="모의 매매 로그만 보기">모의</button>
+          <button data-lm="real" title="실전 매매 로그만 보기">실전</button>
         </div>
         <div class="logbox" id="logBox"></div>
         <div class="toolbar">
@@ -7279,6 +7314,7 @@ function renderSymbolPnl(s){
 
 /* ---------- 우측 하단 로그: [전체] [매수/매도] [시스템/에러] ---------- */
 const LOGW = {tab: localStorage.getItem("kisDashLogTab") || "all",
+              mode: localStorage.getItem("kisDashLogMode") || "all",
               scroll: {all: 0, trade: 0, system: 0}, ready: false};
 function logParsed(line){
   const m = /^\[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\]\s*([\s\S]*)$/.exec(line);
@@ -7309,10 +7345,20 @@ function logCleanLines(rawLines){
     const mb = /^=+\s*(.*?)\s*=+$/.exec(body);                      // ===== 2026-12-19 21:05:00 · 모의 매매 시작 =====
     if (mb) body = mb[1].trim();
     if (!body || (body.length >= 2 && SEP.test(body))) return;
+    // #2174: 로그 줄 머리 모드 표식([가상]/[모의]/[실전]) → 모드 색 배지
+    let mode = "";
+    const mmode = /^\[(가상|모의|실전)\]\s*/.exec(body);
+    if (mmode){
+      mode = mmode[1] === "가상" ? "dry" : (mmode[1] === "모의" ? "live" : "real");
+      body = body.slice(mmode[0].length).trim();
+    }
     const mt = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*[·|]\s*(.+)$/.exec(body);
     if (mt){ date = date || mt[1]; time = time || mt[2]; body = mt[3].trim(); }
     const mh = /^한투 모의투자 봇\s+v\S+\s*·\s*모드\s+(dry-run|live-paper|live-real)/.exec(body);
-    if (mh){ body = "봇 시작 — " + (MODE_NM[mh[1]] || mh[1]); }
+    if (mh){
+      if (!mode) mode = mh[1] === "dry-run" ? "dry" : (mh[1] === "live-paper" ? "live" : "real");
+      body = "봇 시작 — " + (MODE_NM[mh[1]] || mh[1]);
+    }
     else if (/주말|휴장일/.test(body)){
       if (/^\d{4}-\d{2}-\d{2}/.test(body)) body = body.replace(/^\d{4}-\d{2}-\d{2}\s*(는|은)?\s*/, "");
       body = body.replace(/\s*\(테스트는[^)]*\)\s*$/, "").trim();
@@ -7321,14 +7367,14 @@ function logCleanLines(rawLines){
     body = body.replace(/[\u200b-\u200d\ufeff]/g, "").replace(/\s+/g, " ").trim();
     if (!body) return;
     const quiet = /주말|휴장일|^봇 시작 —|^오늘 장 마감 — 종료/.test(body);
-    const nkey = body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>");
+    const nkey = (mode || "-") + "|" + body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>");
     const key = quiet ? nkey : (nkey + "|" + date + "|" + time);
-    const it = {date: date, time: time, body: body, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
+    const it = {date: date, time: time, body: body, mode: mode, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
     if (Object.prototype.hasOwnProperty.call(idxByKey, key)){
       const prev = out[idxByKey[key]];
       prev.repeat = (prev.repeat || 1) + 1;
       prev.date = date || prev.date; prev.time = time || prev.time;
-      prev.sort = it.sort || prev.sort; prev.body = body;
+      prev.sort = it.sort || prev.sort; prev.body = body; prev.mode = mode || prev.mode;
       return;
     }
     idxByKey[key] = out.length;
@@ -7340,57 +7386,80 @@ function tlTimeLabel(it){
   if (it.date) return String(it.date).slice(5) + " " + (it.time || "");
   return it.time || "—";
 }
+/* #2192·#2197: 우측 로그는 최신이 항상 맨 위 — 시각 내림차순, 같은 시각이면 나중에 추가된 항목이 위 */
+function logNewestCmp(a, b){
+  if (a.sort !== b.sort) return a.sort < b.sort ? 1 : -1;
+  return (b.seq || 0) - (a.seq || 0);
+}
 function logItems(s){
-  const lines = logCleanLines(((s && s.logs && s.logs.lines) || [])).map(it => {
+  const lines = logCleanLines(((s && s.logs && s.logs.lines) || [])).map((it, i) => {
     // #1779: (×12) 같은 중복 횟수 표기 없이 최신 발생 시각·안내 문구만 표시한다
     const body = it.body;
-    return {sort: it.sort, date: it.date, time: it.time, body: body, kind: logKind(it.body), fill: null,
-            // '전체'탭은 모든 로그를 시간순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
+    return {sort: it.sort, date: it.date, time: it.time, body: body, mode: it.mode || "", kind: logKind(it.body), fill: null, seq: i,
+            // '전체'탭은 모든 로그를 최신순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
             isFill: /^\s*[✔]?\s*(매수|매도)\s*체결/.test(body)};
   });
-  const fills = ((s && s.fills) || []).map(f => {
+  const fills = ((s && s.fills) || []).map((f, i) => {
     const ts = String(f.ts || "").replace("T", " ");
+    const fm = String(f.mode || "").toLowerCase();
     return {sort: (ts.slice(0, 10) || "").replace(/-/g, "") + ts.slice(11, 19),
-            date: ts.slice(0, 10), time: ts.slice(11, 19), body: "", kind: "trade", fill: f, isFill: true};
+            date: ts.slice(0, 10), time: ts.slice(11, 19), body: "", kind: "trade", fill: f, isFill: true, seq: 1000000 + i,
+            mode: (fm === "real") ? "real" : (fm === "live" ? "live" : ((fm === "dry" || fm === "dryrun" || fm === "dry-run") ? "dry" : ""))};
   });
   // 이미 체결 원장(fills)으로 들어오는 건은 로그 줄을 또 찍지 않게 같은 시각·종목코드로 한 번만
   const fillKeys = new Set(fills.map(f => f.sort + "|" + (f.fill.code || "")));
   const merged = lines.filter(x => !(x.isFill && fillKeys.has(x.sort + "|" + (logCode(x.body) || ""))))
                      .concat(fills)
-                     .sort((a, b) => a.sort < b.sort ? -1 : (a.sort > b.sort ? 1 : 0));
+                     .sort(logNewestCmp);
   return {lines, fills, all: merged};
+}
+function modeBadge(m){
+  if (!m) return "";
+  const x = {dry: ["가상", "mb-dry"], live: ["모의", "mb-live"], real: ["실전", "mb-real"]}[m];
+  if (!x) return "";
+  return `<span class="mb ${x[1]}" title="실행 모드: ${x[0]}">${x[0]}</span>`;
 }
 function tlRow(it){
   if (it.fill){
     const f = it.fill;
     const pnl = f.side === "sell" ? ` · <span class="${cls(f.pnl)}">${signedWon(f.pnl)}</span>` : "";
-    const knob = `<span class="badge ${f.side === "buy" ? "info" : "ok"}">${esc(f.side_label || (f.side === "buy" ? "매수" : "매도"))}</span> ` +
+    const knob = modeBadge(it.mode) +
+      `<span class="badge ${f.side === "buy" ? "info" : "ok"}">${esc(f.side_label || (f.side === "buy" ? "매수" : "매도"))}</span> ` +
       `${stratBadge(f.strategy || rowStrategy(f.code, f.reason))} ` +
       ` <b>${esc(f.name || f.code || "")}</b> <span class="code">${esc(f.code || "")}</span>` +
       ` ${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원${pnl}` +
       (f.reason ? ` <span class="dim">· ${esc(f.reason)}</span>` : "");
-    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}" data-code="${esc(f.code || "")}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${knob}</span></div>`;
+    return `<div class="tl-row fill clickable ${f.side === "buy" ? "buy" : "sell"}${it.mode ? " mode-" + it.mode : ""}" data-code="${esc(f.code || "")}" title="클릭하면 이 종목 차트로 바뀝니다"><span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${knob}</span></div>`;
   }
   const lst = logStrategy(it.body);
-  const sb = lst ? stratBadge(lst) + " " : "";
+  const sb = modeBadge(it.mode) + (lst ? stratBadge(lst) + " " : "");
   const codeM = logCode(it.body);
   const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + (it.body || "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
-  return `<div class="tl-row ${it.kind}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} title="${esc(fullTitle.trim())}">` +
+  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} title="${esc(fullTitle.trim())}">` +
          `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(it.body)}</span></div>`;
 }
 function renderLogs(s){
   const box = $("logBox"); if (!box) return;
-  const {lines, fills, all} = logItems(s);
+  let {lines, fills, all} = logItems(s);
+  // #2177·#2189: 모드별 필터(모두 | 가상 | 모의 | 실전) — 해당 모드 줄만 남긴다
+  const _lm = ["all", "dry", "live", "real"].includes(LOGW.mode) ? LOGW.mode : "all";
+  if (_lm !== "all"){
+    const _pick = arr => arr.filter(x => x.mode === _lm);
+    lines = _pick(lines); fills = _pick(fills); all = _pick(all);
+  }
   const tab = LOGW.tab;
-  const stick = $("autoScroll").checked && (!LOGW.ready || box.scrollTop + box.clientHeight >= box.scrollHeight - 26);
-  const keepTop = LOGW.ready ? box.scrollTop : LOGW.scroll[tab];
-  const sysLines = lines.filter(x => x.kind !== "trade");
+  // #2192·#2197: 최신이 맨 위. 자동 스크롤은 '최상단 근처'일 때만 맨 위(0)를 유지하고,
+  //   사용자가 과거 로그를 보려고 아래로 스크롤한 상태면 같은 위치의 옛 로그가 보이도록 위치를 보정한다.
+  const stick = $("autoScroll").checked && (!LOGW.ready || box.scrollTop <= 26);
+  const keepTop = LOGW.ready ? box.scrollTop : (LOGW.scroll[tab] || 0);
+  const oldSH = box.scrollHeight;
+  const sysLines = lines.filter(x => x.kind !== "trade").sort(logNewestCmp);
   let html = "";
   if (tab === "trade"){
-    const list = fills.slice().sort((a, b) => a.sort < b.sort ? -1 : (a.sort > b.sort ? 1 : 0));
+    const list = fills.slice().sort(logNewestCmp);
     html = list.length
       ? list.map(tlRow).join("")
-      : `<div class="tl-empty">매수·매도 체결이 없습니다.<br><b>봇이 주문을 내면 여기에 시간순으로 쌓입니다.</b></div>`;
+      : `<div class="tl-empty">매수·매도 체결이 없습니다.<br><b>봇이 주문을 내면 여기에 최신순으로 쌓입니다.</b></div>`;
   } else if (tab === "system"){
     html = sysLines.length
       ? sysLines.map(tlRow).join("")
@@ -7404,7 +7473,11 @@ function renderLogs(s){
   box.querySelectorAll(".tl-row[data-code]").forEach(el => {
     el.onclick = () => { if (el.dataset.code) selectSymbol(el.dataset.code); };
   });
-  box.scrollTop = stick ? box.scrollHeight : Math.min(keepTop, box.scrollHeight);
+  if (stick) box.scrollTop = 0;
+  else {
+    const delta = box.scrollHeight - oldSH;      // 위에 새 줄이 끼어든 만큼 내려 같은 옛 로그를 유지
+    box.scrollTop = Math.max(0, keepTop + (delta > 0 ? delta : 0));
+  }
   LOGW.scroll[tab] = box.scrollTop;
   LOGW.ready = true;
   const setCnt = (id, v) => { const el = $(id); if (el) el.textContent = v ? v : "0"; };
@@ -7424,6 +7497,19 @@ function showLogTab(t){
 }
 document.querySelectorAll("#logTabs button").forEach(b => { b.onclick = () => showLogTab(b.dataset.lg); });
 document.querySelectorAll("#logTabs button").forEach(b => b.classList.toggle("on", b.dataset.lg === LOGW.tab));
+/* #2177·#2189: 모드별 필터 버튼 */
+function showLogMode(m){
+  LOGW.mode = ["all", "dry", "live", "real"].includes(m) ? m : "all";
+  try { localStorage.setItem("kisDashLogMode", LOGW.mode); } catch(e){}
+  document.querySelectorAll("#logModeTabs button").forEach(b => b.classList.toggle("on", b.dataset.lm === LOGW.mode));
+  LOGW.ready = false;
+  renderLogs(state || {});
+}
+document.querySelectorAll("#logModeTabs button").forEach(b => {
+  if (!["all", "dry", "live", "real"].includes(LOGW.mode)) LOGW.mode = "all";
+  b.classList.toggle("on", b.dataset.lm === (LOGW.mode || "all"));
+  b.onclick = () => showLogMode(b.dataset.lm);
+});
 
 /* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 — 실행 중인 모드(또는 비교 화면)가 밝은 .on 상태 */
 function modeIsRunning(m){
@@ -7443,7 +7529,9 @@ function paintTopModeButtons(){
       b.title = uiCompare ? "비교 화면 끄기 — 원래 화면으로 돌아가기" : "가상 연습 · 모의 · 실전 병렬 비교 화면 열기";
       return;
     }
+    b.classList.toggle("dry", m === "dry");
     b.classList.toggle("live", m === "live");
+    b.classList.toggle("real", m === "real");
     const run = modeIsRunning(m);
     const on = !uiCompare && run;
     b.classList.toggle("on", on);
@@ -8337,6 +8425,9 @@ function rrAxisTicks(bars, tf, X, PL, labW, slot, W){
   return out;
 }
 
+/* #2166: 최대 확대 시 슬롯 간격 대비 몸통이 너무 좁아 듬성듬성 벌어지지 않도록
+   차트 폭에 맞춘 최소 표시 봉 수(슬롯 최대 24px · 몸통 최대 20px의 64% 비율 유지) */
+function mainMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 24) || 20); }
 function drawChart(){
   const cv = $("chart");
   if (!cv) return;
@@ -8361,7 +8452,8 @@ function drawChart(){
   const plotW0 = Math.max(120, W - 4 - 78);
   const defCount = Math.max(60, Math.min(total, Math.min(260, Math.max(200, Math.round(plotW0 / 4.2)))));
   if (!CH.view){ CH.view = {start: Math.max(0, total - defCount), count: defCount}; CH.follow = true; }
-  CH.view.count = Math.max(20, Math.min(total, Math.round(CH.view.count)));
+  const minMainCount = Math.min(total, mainMinBars(plotW0));
+  CH.view.count = Math.max(minMainCount, Math.min(total, Math.round(CH.view.count)));
   if (CH.follow) CH.view.start = Math.max(0, total - CH.view.count);   // v2.0.4 (1번): 최신 끝 실시간 추종
   CH.view.start = Math.max(0, Math.min(Math.round(CH.view.start), Math.max(0, total-CH.view.count)));
   const vs = CH.view.start, vc = CH.view.count;
@@ -8861,12 +8953,13 @@ function bindChartTouch(cv, o){
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const dist2 = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
   const midX = (ts, rect) => ((ts[0].clientX + ts[1].clientX) / 2) - rect.left;
-  const safeState = () => {
+  const safeState = (rect) => {
     const st = o.state();
     if (!st) return null;
     const total = Math.round(Number(st.total) || 0);
     if (!fin(total) || total <= 0) return null;
-    const mc = Math.min(o.minCount || 10, total);
+    const mr = (typeof o.minCount === "function") ? o.minCount(rect || cv.getBoundingClientRect()) : (o.minCount || 10);
+    const mc = Math.min(mr || 10, total);
     let count = Math.round(Number(st.count) || total);
     if (!fin(count)) count = total;
     count = clamp(count, mc, total);
@@ -8893,9 +8986,9 @@ function bindChartTouch(cv, o){
     if (!o.hasData()) return;
     const ts = ev.touches;
     if (!ts || !ts.length) return;
-    const st = safeState(); if (!st) return;
-    ev.preventDefault();
     const rect = cv.getBoundingClientRect();
+    const st = safeState(rect); if (!st) return;
+    ev.preventDefault();
     if (ts.length >= 2){
       const an = anchorAt(midX(ts, rect), rect, st);
       T = {mode: "pinch", dist: dist2(ts[0], ts[1]), rel: an.rel, anchor: an.anchor,
@@ -8909,9 +9002,9 @@ function bindChartTouch(cv, o){
     if (!T || !o.hasData()) return;
     const ts = ev.touches;
     if (!ts || !ts.length) return;
-    const st = safeState(); if (!st) return;
-    ev.preventDefault();
     const rect = cv.getBoundingClientRect();
+    const st = safeState(rect); if (!st) return;
+    ev.preventDefault();
     if (ts.length >= 2){
       const d = dist2(ts[0], ts[1]);
       let rel, anchor, d0;
@@ -9009,7 +9102,7 @@ function bindChartTouch(cv, o){
     // 좌클릭 드래그: 왼쪽(dx<0)=확대(봉 수 감소) · 오른쪽(dx>0)=축소(봉 수 증가), 커서 아래 봉 고정(anchor)
     const dx = ev.clientX - drag.x;
     if (Math.abs(dx) > 1) drag.moved = true;
-    const newCount = Math.max(20, Math.min(total, Math.round(drag.count * Math.exp(dx / 260))));
+    const newCount = Math.max(mainMinBars(plotW), Math.min(total, Math.round(drag.count * Math.exp(dx / 260))));
     const rel = Math.min(1, Math.max(0, (drag.x - rect.left - 4) / plotW));
     const anchor = drag.start + rel * drag.count;
     let start = Math.round(anchor - rel * newCount);
@@ -9065,11 +9158,12 @@ function bindChartTouch(cv, o){
     },
     left: () => 4,
     plotW: rect => Math.max(120, rect.width - 82),
-    minCount: 20,
+    minCount: rect => mainMinBars(Math.max(120, rect.width - 82)),
     set: (start, count) => {
       const d = CH.data; if (!d || !d.bars) return;
       const total = d.bars.length;
-      const nc = Math.max(Math.min(20, total), Math.min(total, Math.round(Number(count) || total)));
+      const mc = Math.min(total, mainMinBars(Math.max(120, cv.getBoundingClientRect().width - 82)));
+      const nc = Math.max(mc, Math.min(total, Math.round(Number(count) || total)));
       let ns = Math.round(Number(start) || 0);
       if (!isFinite(ns)) ns = Math.max(0, total - nc);
       ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
@@ -10386,7 +10480,7 @@ function drawPrevChart(){
     },
     left: () => { const g = RULE._geom; return g ? g.PL : 4; },
     plotW: rect => { const g = RULE._geom; return (g && g.plotW > 0) ? g.plotW : Math.max(120, rect.width - 86); },
-    minCount: 20,
+    minCount: rect => prevMinBars((RULE._geom && RULE._geom.plotW) || Math.max(120, rect.width - PREV_CHART_PL - PREV_CHART_PR)),
     set: (start, count) => {
       const r = RULE.sim; if (!r || !r.bars) return;
       const total = r.bars.length;

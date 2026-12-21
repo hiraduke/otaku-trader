@@ -551,17 +551,18 @@ class KisRealtimeClient:
         self._log(f"웹소켓 연결: {self.url()} · {self.tr_id} · {len(self._codes)}종목 구독")
 
     def start(self, codes):
-        codes = []
+        # #2166-2: 인자 codes 를 빈 리스트로 덮어써 버려 항상 "구독할 종목코드가 없습니다" 로 실패하던 버그 수정
+        clean = []
         for c in codes or []:
             c = str(c).strip().upper()
-            if c and c not in codes:
-                codes.append(c)
-        codes = codes[:MAX_SUBSCRIBE]
-        if not codes:
+            if c and c not in clean:
+                clean.append(c)
+        clean = clean[:MAX_SUBSCRIBE]
+        if not clean:
             raise WsError("구독할 종목코드가 없습니다.")
         if self._thread and self._thread.is_alive():
             return self.status()
-        self._codes = codes
+        self._codes = clean
         self._stop = False
         self._stats["started"] = True
         try:

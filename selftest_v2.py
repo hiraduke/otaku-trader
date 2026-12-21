@@ -1327,7 +1327,7 @@ def unit_bugfix_6():
     check("④ 취소 거절 시 pending 유지해 다음 주기 재시도", left_reject == {"126"}, str(left_reject))
 
     # 주문 POST _http 재시도 금지 — EGW00201 응답에도 1회만 전송
-    counts = {"order": 0}
+    counts = {"order": 0, "hash": 0}
     class _H(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
         def log_message(self, *a):
@@ -1341,7 +1341,8 @@ def unit_bugfix_6():
             if ln:
                 self.rfile.read(ln)
             if self.path.endswith("/uapi/hashkey"):
-                self._send({"HASH": "H"})
+                counts["hash"] += 1
+                self._send({"rt_cd": "1", "msg_cd": "EGW00318", "msg1": "Hashkey는 더이상 사용하지 않습니다."})
             elif self.path.endswith("/trading/order-cash"):
                 counts["order"] += 1
                 self._send({"rt_cd": "1", "msg_cd": "EGW00201", "msg1": "초당 거래건수 초과"})
@@ -1356,6 +1357,8 @@ def unit_bugfix_6():
         resp = api.order_cash("buy", "005930", 1, 10000, "00")
         check("④ 주문 POST 자동 재시도 금지 — EGW00201 에서도 1회만 전송(중복 주문 방지)",
               resp["ok"] is False and counts["order"] == 1, f"count={counts['order']} {resp}")
+        check("#2188 주문 전 hashkey 발급 호출 없음 — /uapi/hashkey 호출 0회",
+              counts["hash"] == 0, f"hash={counts['hash']}")
     finally:
         srv.shutdown(); srv.server_close()
 

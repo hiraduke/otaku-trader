@@ -149,9 +149,14 @@ call :read_build
 goto :openapp
 
 :read_build
-rem .update_sha 첫 줄(커밋 SHA)을 읽어 대시보드 주소에 ?v=빌드 꼬리표를 붙인다(브라우저 옛 캐시 방지)
+rem 실행 중인 서버가 있으면 그 서버의 실제 build_sha 를 우선 읽는다 — 디스크의 .update_sha(새 코드)를 붙여
+rem 주소창만 새 버전처럼 보이는 불일치를 막는다. 서버가 없을 때만 .update_sha 첫 줄을 쓴다.
 set "BUILD="
-if exist "%SHAFILE%" for /f "usebackq delims=" %%L in ("%SHAFILE%") do if not defined BUILD set "BUILD=%%L"
+if exist "%UPDATER%" for /f "usebackq delims=" %%L in (`%PY% "%UPDATER%" --running-sha --port %PORT% 2^>nul`) do if not defined BUILD set "BUILD=%%L"
+if defined BUILD goto :read_build_hex
+if not exist "%SHAFILE%" goto :read_build_done
+for /f "usebackq delims=" %%L in ("%SHAFILE%") do if not defined BUILD set "BUILD=%%L"
+:read_build_hex
 if not defined BUILD goto :read_build_done
 for /f "delims=0123456789abcdefABCDEF" %%X in ("%BUILD%") do set "BUILD="
 if not defined BUILD goto :read_build_done

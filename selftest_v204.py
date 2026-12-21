@@ -1416,11 +1416,149 @@ def t_ui():
               lg["ws"] == "nowrap" and lg["overflow"] in ("hidden", "ellipsis")
               and all(re.search(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}", r) for r in lg["rows"]),
               str({k: lg[k] for k in ("ws", "overflow", "rows")})[:240])
+        _lg_times = [(re.search(r"(\d{2}:\d{2}:\d{2})", r).group(1) if re.search(r"(\d{2}:\d{2}:\d{2})", r) else "") for r in lg["rows"]]
+        check("#2192·#2197 로그 최신순 정렬 — 최신 로그가 항상 맨 위(시간 내림차순)",
+              _lg_times == sorted(_lg_times, reverse=True) and _lg_times and _lg_times[0] == "17:51:42",
+              str(lg["rows"])[:220])
         check("#925·#927 로그 폰트 — 굴림(Gulim) 기준 · 관심종목 목록 종목명(11.5px=8.6pt)과 같은 크기 · 볼드 제외(font-weight 400)",
               "굴림" in lg["font"] and "Gulim" in lg["font"]
               and lg["size"] == lg["wlSize"] == "11.5px" and lg["wlRootSize"] == "12px"
               and lg["rowWeight"] == "400" and all(w == "400" for w in lg["boldInLog"]),
               str({k: lg[k] for k in ("font", "size", "wlSize", "wlRootSize", "rowWeight", "boldInLog")})[:240])
+        # --- #2174 모드 색 배지(가상=초록 · 모의=파랑 · 실전=빨강) + 왼쪽 포인트 라인 + 버튼 배경색 구분
+        mb = pg.evaluate("""(() => {
+            const raw = [
+              "[2026-12-21 08:40:14] [가상] 신호 판정 완료: 후보 2/38종목",
+              "[2026-12-21 08:40:14] [모의] 신호 판정 완료: 후보 2/38종목",
+              "[2026-12-21 08:40:14] [실전] ! 잔고조회 실패: 잔고조회 실패 (http=500 EGW00201)"
+            ];
+            const orig = state;
+            const s = JSON.parse(JSON.stringify(orig));
+            s.logs = {file: "bot_20261221.log", lines: raw};
+            s.fills = [];
+            renderLogs(s);
+            const box = document.getElementById("logBox");
+            const rows = [...box.querySelectorAll(".tl-row")];
+            const info = rows.map(r => {
+              const el = r.querySelector(".mb");
+              const cs = el ? getComputedStyle(el) : null;
+              return {cls: r.className, mb: el ? el.textContent : "", mbCls: el ? el.className : "",
+                      bg: cs ? cs.backgroundColor : "", fg: cs ? cs.color : "",
+                      fw: cs ? cs.fontWeight : "", shadow: getComputedStyle(r).boxShadow,
+                      text: r.innerText.replace(/\\s+/g, " ").trim()};
+            });
+            state = orig; renderLogs(orig);
+            const rgb = s => (s.match(/\\d+/g) || []).map(Number);
+            const tabs = {};
+            for (const m of ["dry", "live", "real"]) {
+              const b = document.querySelector(`#tabs button[data-mode="${m}"]`);
+              const old = b.className;
+              b.style.transition = "none";   // 배경 transition(.12s) 중간값이 아니라 최종색을 즉시 읽는다
+              b.classList.remove("on"); b.classList.add(m); b.classList.add("on");
+              tabs[m] = getComputedStyle(b).backgroundColor;
+              b.className = old; b.style.transition = "";
+            }
+            return {info, tabs, rowCount: rows.length};
+        })()""")
+        _mi = mb["info"]
+        _mb_by = {x["mb"]: x for x in _mi}
+        _mcolors = {"가상": [20, 48, 38], "모의": [18, 42, 69], "실전": [58, 20, 24]}
+        _tabs = {k: [int(x) for x in re.findall(r"\d+", v)][:3] for k, v in (mb.get("tabs") or {}).items()}
+        check("#2174 우측 로그 모드 배지 — 가상(초록)·모의(파랑)·실전(빨강) 배지 + 줄 왼쪽 포인트 색 + 본문에서 태그 제거 (최신순이라 실전·모의·가상 순)",
+              len(_mi) == 3
+              and [x["mb"] for x in _mi] == ["실전", "모의", "가상"]
+              and all(k in _mb_by for k in ("가상", "모의", "실전"))
+              and "mb-dry" in _mb_by["가상"]["mbCls"] and "mb-live" in _mb_by["모의"]["mbCls"] and "mb-real" in _mb_by["실전"]["mbCls"]
+              and "mode-dry" in _mb_by["가상"]["cls"] and "mode-live" in _mb_by["모의"]["cls"] and "mode-real" in _mb_by["실전"]["cls"]
+              and all(x["fw"] == "400" for x in _mi)
+              and all(x["shadow"] and x["shadow"] != "none" for x in _mi)
+              and all([int(v) for v in re.findall(r"\d+", _mb_by[k]["bg"])[:3]] == _mcolors[k] for k in _mcolors)
+              and all("[가상]" not in x["text"] and "[모의]" not in x["text"] and "[실전]" not in x["text"] for x in _mi),
+              str(mb)[:360])
+        check("#2174 상단 3모드 버튼 배경색 — 가상=초록(g 최대) · 모의=파랑(b 최대) · 실전=빨강(r 최대) 서로 다른 색",
+              len(_tabs) == 3
+              and _tabs["dry"][1] > max(_tabs["dry"][0], _tabs["dry"][2])
+              and _tabs["live"][2] > max(_tabs["live"][0], _tabs["live"][1])
+              and _tabs["real"][0] > max(_tabs["real"][1], _tabs["real"][2])
+              and len({tuple(v) for v in _tabs.values()}) == 3, str(_tabs))
+        # --- #2177·#2189 우측 로그 상단 모드별 필터 [모두 | 가상 | 모의 | 실전]
+        lmf = pg.evaluate("""(() => {
+            const orig = state, oMode = LOGW.mode, oTab = LOGW.tab;
+            const raw = [
+              "[2026-12-21 08:40:14] [가상] 신호 판정 완료: 후보 2/38종목",
+              "[2026-12-21 08:40:14] [모의] 신호 판정 완료: 후보 2/38종목",
+              "[2026-12-21 08:40:14] [실전] ! 잔고조회 실패: 잔고조회 실패 (http=500 EGW00221)"
+            ];
+            const s = JSON.parse(JSON.stringify(orig));
+            s.logs = {file: "bot_20261221.log", lines: raw};
+            s.fills = [];
+            state = s;
+            showLogTab("all");
+            const labels = [...document.querySelectorAll("#logModeTabs button")].map(b => b.textContent.trim());
+            const out = {};
+            for (const m of ["all", "dry", "live", "real"]) {
+              showLogMode(m);
+              out[m] = [...document.querySelectorAll("#logBox .tl-row")].map(r => r.innerText.replace(/\\s+/g, " ").trim());
+            }
+            const styles = {};
+            [...document.querySelectorAll("#logModeTabs button")].forEach(b => {
+              const old = b.className;
+              b.classList.add("on");
+              const cs = getComputedStyle(b);
+              styles[b.dataset.lm] = {bg: cs.backgroundColor, fg: cs.color};
+              b.className = old;
+            });
+            showLogMode(oMode || "all"); showLogTab(oTab || "all");
+            state = orig; renderLogs(orig);
+            return {labels, out, styles, hasFn: typeof showLogMode === "function"};
+        })()""")
+        _ls = {k: [int(x) for x in re.findall(r"\d+", v["bg"])][:3] for k, v in (lmf.get("styles") or {}).items()}
+        _lo = lmf.get("out") or {}
+        check("#2177·#2189 로그 모드 필터 — 상단 [모두|가상|모의|실전] 버튼 · 각 버튼 선택 시 해당 모드 줄만 표시",
+              lmf.get("hasFn") and lmf.get("labels") == ["모두", "가상", "모의", "실전"]
+              and len(_lo.get("all") or []) == 3
+              and len(_lo.get("dry") or []) == 1 and "가상" in (_lo["dry"][0] if _lo.get("dry") else "")
+              and len(_lo.get("live") or []) == 1 and "모의" in (_lo["live"][0] if _lo.get("live") else "")
+              and len(_lo.get("real") or []) == 1 and "실전" in (_lo["real"][0] if _lo.get("real") else "")
+              and "가상" not in (_lo.get("real") or [""])[0] and "모의" not in (_lo.get("dry") or [""])[0],
+              str(lmf)[:340])
+        check("#2177·#2189 로그 모드 필터 선택 색 — 다크 배경 대비 선명한 가상=초록 · 모의=파랑 · 실전=빨강",
+              len(_ls) == 4
+              and _ls["dry"][1] > max(_ls["dry"][0], _ls["dry"][2])
+              and _ls["live"][2] > max(_ls["live"][0], _ls["live"][1])
+              and _ls["real"][0] > max(_ls["real"][1], _ls["real"][2])
+              and len({tuple(v) for v in _ls.values()}) >= 4, str(_ls))
+        # --- #2192·#2197 최신순 상단 정렬 + 새 로그가 와도 과거 로그 스크롤 위치 유지 · 모드 필터와 함께 동작
+        sc = pg.evaluate("""(() => {
+            const orig = state, oTab = LOGW.tab, oMode = LOGW.mode;
+            const lines = [];
+            for (let i = 0; i < 80; i++) lines.push(`[2026-12-21 09:${String(Math.floor(i / 60)).padStart(2, \"0\")}:${String(i % 60).padStart(2, \"0\")}] [${i % 2 ? \"모의\" : \"가상\"}] 로그 ${i}`);
+            const s = JSON.parse(JSON.stringify(orig)); s.logs = {file: \"bot_20261221.log\", lines}; s.fills = [];
+            showLogTab(\"all\"); showLogMode(\"all\"); state = s; renderLogs(s);
+            const box = document.getElementById(\"logBox\");
+            const rowTexts = () => [...box.querySelectorAll(\".tl-row\")].map(r => r.innerText.replace(/\\s+/g, \" \").trim());
+            const first = rowTexts()[0] || \"\";
+            const sh = box.scrollHeight, ch = box.clientHeight;
+            box.scrollTop = 120;
+            const before = box.scrollTop;
+            const s2 = JSON.parse(JSON.stringify(s));
+            s2.logs.lines.push(\"[2026-12-21 09:59:59] [모의] 새 로그 도착\");
+            state = s2; renderLogs(s2);
+            const firstAfter = rowTexts()[0] || \"\";
+            const afterScroll = box.scrollTop;
+            box.scrollTop = 0; state = s2; renderLogs(s2);
+            const stickTop = box.scrollTop;
+            showLogMode(\"dry\"); state = s2; renderLogs(s2);
+            const dryFirst = rowTexts()[0] || \"\";
+            showLogMode(\"all\"); showLogTab(oTab || \"all\"); state = orig; renderLogs(orig);
+            return {first, before, afterScroll, firstAfter, stickTop, dryFirst, sh, ch, n: rowTexts().length};
+        })()""")
+        check("#2192·#2197 로그 새 로그가 맨 위(최신순) · 새 로그 도착 시에도 내려본 스크롤 위치 유지(강제 맨 위 튀었음 0) · 최상단이면 맨 위 고정 · 필터와 함께 동작",
+              "로그 79" in sc["first"] and "로그 0" not in sc["first"]
+              and sc["sh"] > sc["ch"] and sc["before"] == 120
+              and "새 로그 도착" in sc["firstAfter"] and sc["afterScroll"] > 120
+              and sc["stickTop"] == 0 and "가상" in sc["dryFirst"] and "새 로그" not in sc["dryFirst"],
+              str(sc)[:300])
 
         check("중복 '가상 연습 실행 중' 배지(ctrlSub) 제거 · 1회 점검·긴급 정지·상태 다시 읽기 제거 · [시작·중지] 2버튼",
               not top["ctrlSub"] and top["start"] and top["stop"] and not top["once"] and not top["kill"]
@@ -2790,7 +2928,7 @@ class _UpdFakeHTTP:
                     if callable(r):
                         r = r(self.path)
                     self._send(r)
-                    if path == "/api/shutdown":
+                    if path == "/api/shutdown" and isinstance(r, dict) and r.get("ok"):
                         threading.Thread(target=outer.stop, daemon=True).start()
                 else:
                     self._send(b"not found", "text/plain")
@@ -2856,6 +2994,10 @@ def t_autoupdate(dash_pid=None):
           "upd_skip_git" not in oc and "robocopy" not in oc and "%URL%api/health" not in oc
           and "?v=%BUILD%" in oc and "echo [자동 업데이트]" in oc
           and "--no-update" in oc and "--no-console" in oc and "--no-browser" in oc)
+    check("#2166-1 open_dashboard.bat — 주소 꼬리표는 실행 중인 서버의 실제 build_sha(--running-sha) 우선 · 서버가 없을 때만 .update_sha 폴백 · CRLF 유지",
+          "--running-sha --port %PORT%" in oc and ":read_build_hex" in oc
+          and oc.index("--running-sha") < oc.index("%SHAFILE%")
+          and ob.count(b"\n") == ob.count(b"\r\n") and not ob.startswith(b"\xef\xbb\xbf"))
     upb = open(os.path.join(HERE, "업데이트_및_실행.bat"), "rb").read()
     upc = upb.decode("utf-8")
     check("업데이트_및_실행.bat — 자기 자신은 robocopy 제외 · CRLF · BOM 없음 · 파괴 명령 없음",
@@ -2972,18 +3114,52 @@ def t_autoupdate(dash_pid=None):
               rc_old == 12 and stop_flag["called"], f"rc={rc_old} shutdown={stop_flag['called']}")
         old_dash.stop()
 
-        # 2) 봇 실행 중(running_modes) → 서버를 끄지 않고 종료코드 13
+        # 2) 봇 실행 중(running_modes) + /api/shutdown 지원 → 봇은 그대로 두고 HTTP 서버만 유예 종료 → 종료코드 12
         stop_flag2 = {"called": False}
-        routes2 = {"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4"},
+        routes2 = {"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4",
+                                 "build": "v2.0.5 · 20cab35 · 12-20", "build_sha": "20cab35"},
                    "/api/state": {"ok": True, "bot": {"running": True, "running_modes": ["live"]}},
-                   "/api/shutdown": lambda _p: (stop_flag2.__setitem__("called", True) or {"ok": True})}
+                   "/api/shutdown": lambda _p: (stop_flag2.__setitem__("called", True) or {"ok": True, "message": "종료"})}
         busy_dash = _UpdFakeHTTP(routes2)
-        up.scan_bot_processes_local = lambda: []
+        bots_alive = {"modes": ["live", "real"]}
+        up.scan_bot_processes_local = lambda: list(bots_alive["modes"])
         rc_busy = up.run_apply(app2, busy_dash.port, up.Reporter(app2))
         time.sleep(0.3)
-        check("업데이터 --apply — 매매 봇 실행 중이면 옛 서버를 끄지 않고 종료코드 13(안내만)",
-              rc_busy == 13 and not stop_flag2["called"], f"rc={rc_busy} shutdown={stop_flag2['called']}")
+        check("#2166-1 업데이터 --apply — 매매 봇 실행 중: 봇은 건드리지 않고 /api/shutdown 으로 대시보드 서버만 유예 종료 → 종료코드 12(새 코드로 재시작)",
+              rc_busy == 12 and stop_flag2["called"] and bots_alive["modes"] == ["live", "real"],
+              f"rc={rc_busy} shutdown={stop_flag2['called']} bots={bots_alive['modes']}")
         busy_dash.stop()
+
+        # 2-b) 봇 실행 중 + /api/shutdown 미지원/거절 → 옛 서버를 끄지 않고 종료코드 13 (안내만)
+        stop_flag2b = {"called": False}
+        routes2b = {"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.4",
+                                  "build": "v2.0.5 · 20cab35 · 12-20", "build_sha": "20cab35"},
+                    "/api/state": {"ok": True, "bot": {"running": True, "running_modes": ["live"]}},
+                    "/api/shutdown": lambda _p: (stop_flag2b.__setitem__("called", True) or {"ok": False, "error": "unsupported"})}
+        busy_dash2 = _UpdFakeHTTP(routes2b)
+        up.scan_bot_processes_local = lambda: ["live"]
+        rc_busy2 = up.run_apply(app2, busy_dash2.port, up.Reporter(app2))
+        alive2 = busy_dash2.calls and ("POST", "/api/shutdown") in busy_dash2.calls
+        check("#2166-1 업데이터 --apply — 봇 실행 중이고 유예 종료를 거절/미지원하면 옛 서버를 끄지 않고 종료코드 13(안내만)",
+              rc_busy2 == 13 and alive2, f"rc={rc_busy2} calls={busy_dash2.calls[-2:]}")
+        busy_dash2.stop()
+
+        # 2-c) --running-sha — 실행 중인 서버의 실제 build_sha 만 출력 · 서버 없으면 빈 줄
+        sha_dash = _UpdFakeHTTP({"/api/health": {"ok": True, "service": "kis-paper-bot-dashboard", "version": "2.0.5",
+                                                "build": "v2.0.5 · 42462f1 · 12-21", "build_sha": "42462f1"}})
+        try:
+            rr = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                                 "--running-sha", "--port", str(sha_dash.port)],
+                                capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+            rr_none = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                                      "--running-sha", "--port", str(_upd_free_port())],
+                                     capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+            check("#2166-1 업데이터 --running-sha — 실행 중 서버 build_sha 출력 · 서버 없으면 빈 출력",
+                  rr.returncode == 0 and (rr.stdout or "").strip() == "42462f1"
+                  and rr_none.returncode == 0 and not (rr_none.stdout or "").strip(),
+                  f"{rr.returncode}:{(rr.stdout or '')[:40]} / {rr_none.returncode}:{(rr_none.stdout or '')[:40]}")
+        finally:
+            sha_dash.stop()
 
         # 3) 실행 중 서버가 이미 최신 코드 해시 → 종료코드 11 (재시작 안 함)
         stop_flag3 = {"called": False}
@@ -3577,11 +3753,16 @@ def t_restore_1359():
           and "functionshowRealLockNotice(" in src_nospace
           and 'if(next==="real"&&realGateIsLocked()){showRealLockNotice();return;}' in src_nospace
           and "if(realGateIsLocked()){showRealLockNotice();return;}" in src_nospace)
-    check("#1332~#1333 3개 모드 버튼 모두 .dot 녹색불 + .on 배경색 스타일 · 실전 잠금 표시 CSS",
-          ".tabsbutton.on.dot{background:var(--green)" in src_nospace
-          and ".tabsbutton.on.real.dot{background:var(--green)}" in src_nospace
-          and ".tabsbutton.on.live{background:var(--up)" in src_nospace
-          and ".tabsbutton.locked::after" in src_nospace)
+    # #2174: 가상 연습(초록) · 모의 매매(파랑) · 실전 매매(빨강) — 3모드 버튼 색을 확실히 구분
+    check("#1332~#1333·#2174 3개 모드 버튼 색 통일 — 가상 연습=초록(.dry.on #2f6a5b) · 모의 매매=파랑(.live.on #1f5f9e) · 실전 매매=빨강(.real.on #a03642) · 잠금 표시 CSS",
+          ".tabsbutton.on{background:#2f6a5b" in src_nospace
+          and ".tabsbutton.dry.on{background:#2f6a5b;color:#fff}" in src_nospace
+          and ".tabsbutton.on.live{background:#1f5f9e;color:#fff}" in src_nospace
+          and ".tabsbutton.on.live:hover{background:#246db3;color:#fff}" in src_nospace
+          and ".tabsbutton.on.real{background:#a03642;color:#fff}" in src_nospace
+          and "var(--up)" not in src_nospace.split(".tabsbutton.on.live{")[1].split("}")[0]
+          and ".tabsbutton.locked::after" in src_nospace
+          and "b.classList.toggle(\"dry\", m === \"dry\")" in src)
 
 
 def t_stray_1359():
@@ -3796,12 +3977,11 @@ def t_ui_1359():
             return r;
         })()""")
         green = "rgb(88, 161, 137)"
-        check("#1332~#1333 가상+모의 동시 실행 — 두 버튼 모두 .on + 녹색불(.dot.run, --green) + 뚜렷한 배경색",
+        check("#1332~#1333·#2174 가상+모의 동시 실행 — 두 버튼 모두 .on · 가상=초록 배경(#2f6a5b) · 모의=파랑 배경(#1f5f9e) · 점등(.dot.run)",
               btn["dry"]["on"] and btn["live"]["on"] and not btn["real"]["on"]
               and btn["dry"]["dotRun"] and btn["live"]["dotRun"]
-              and btn["dry"]["dotBg"] == green and btn["live"]["dotBg"] == green
-              and btn["dry"]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)")
-              and btn["live"]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)")
+              and btn["dry"]["dotBg"] == green and btn["live"]["dotBg"] == "rgb(159, 208, 255)"
+              and btn["dry"]["bg"] == "rgb(47, 106, 91)" and btn["live"]["bg"] == "rgb(31, 95, 158)"
               and btn["dry"]["bg"] != btn["live"]["bg"], str(btn)[:260])
         check("#1341·#1355·#1384 실전매매 버튼 — 로컬 PC 직접 접속(real_trade_local=true)에서 잠금 해제(.locked 없음 · 확인 후 시작 툴팁)",
               (not btn["real"]["locked"]) and btn["localFlag"] is True and btn["stateLocal"] is True
@@ -3829,9 +4009,10 @@ def t_ui_1359():
             const r = {dry: info('dry'), live: info('live'), real: info('real')};
             state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260)); return r;
         })()""")
-        check("#1333 3개 모두 실행 중 — 세 버튼 전부 녹색불 + 뚜렷한 배경색(모의매매 스타일) 통일",
-              all(btn3[m]["on"] and btn3[m]["dotRun"] and btn3[m]["dotBg"] == green
-                  and btn3[m]["bg"] not in ("rgba(0, 0, 0, 0)", "rgb(26, 31, 37)") for m in ("dry", "live", "real"))
+        check("#1333·#2174 3개 모두 실행 중 — 가상=초록(#2f6a5b) · 모의=파랑(#1f5f9e) · 실전=빨강(#a03642) 배경 구분 + 점등(.dot.run)",
+              all(btn3[m]["on"] and btn3[m]["dotRun"] for m in ("dry", "live", "real"))
+              and btn3["dry"]["bg"] == "rgb(47, 106, 91)" and btn3["live"]["bg"] == "rgb(31, 95, 158)"
+              and btn3["real"]["bg"] == "rgb(160, 54, 66)"
               and not any(btn3[m]["locked"] for m in ("dry", "live", "real")), str(btn3)[:260])
         pg.evaluate("""(() => { const s = JSON.parse(JSON.stringify(state));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
@@ -4055,6 +4236,262 @@ def t_ui_1359():
             pass
 
 
+def t_kis_throttle_ws():
+    print("\n[9-2] #2166-1 KIS REST 공유 쓰로틀·EGW00201 백오프 · #2166-2 웹소켓 구독 · #2173 계좌 이름 · #2174 로그 모드 표식")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    import ws_client as wsc
+    tmp = os.path.join(WORK, "throttle_ws")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+
+    # --- (a) #2166-2 ws_client: 인자 codes 를 빈 리스트로 덮어쓰던 버그 회귀
+    sent = []
+
+    class _FakeWS:
+        def __init__(self, *a, **k):
+            pass
+        def connect(self):
+            pass
+        def send_text(self, t):
+            sent.append(t)
+        def recv_text(self, timeout=1.0):
+            time.sleep(0.03)
+            raise wsc.WsTimeout()
+        def close(self):
+            pass
+
+    orig_ws = wsc.PureWebSocket
+    orig_appr = wsc.issue_approval_key
+    orig_cred = kb.credentials
+    wsc.PureWebSocket = _FakeWS
+    wsc.issue_approval_key = lambda *a, **k: "APPROVAL"
+    feed = None
+    bot = None
+    try:
+        feed = wsc.RealtimeFeed(paper=True, on_tick=None)
+        st = feed.start("APPROVAL", [" 059270 ", "466100", "059270", ""], tr_id=wsc.TR_DOMESTIC)
+        subs = [json.loads(x)["body"]["input"]["tr_key"] for x in sent]
+        check("#2166-2 ws_client.start — 종목코드가 있으면 실제로 구독을 보낸다(공백 정리·중복 제거 · '구독할 종목코드가 없습니다' 오류 없음)",
+              st.get("connected") is True and subs == ["059270", "466100"] and st.get("subscribed") == 2,
+              f"connected={st.get('connected')} subs={subs} err={st.get('last_error')}")
+        feed.stop()
+        feed2 = wsc.RealtimeFeed(paper=True, on_tick=None)
+        st2 = feed2.start("APPROVAL", ["", "  "], tr_id=wsc.TR_DOMESTIC)
+        check("#2166-2 ws_client.start — 정말 빈 목록일 때만 '구독할 종목코드가 없습니다' 오류",
+              st2.get("connected") is False and "구독할 종목코드가 없습니다" in (st2.get("last_error") or ""),
+              str(st2.get("last_error")))
+        # --- Bot._start_ws 경로: 관심종목 2개가 실제로 구독 목록으로 전달되고 연결 로그가 남는다
+        wl = {"symbols": [{"code": "294570", "name": "쿠콘", "market": "KOSDAQ", "strategy": "swing"},
+                          {"code": "420610", "name": "인텔리빅스", "market": "KOSDAQ", "strategy": "swing"}], "settings": {}}
+        wp = os.path.join(tmp, "watchlist.json")
+        json.dump(wl, open(wp, "w", encoding="utf-8"), ensure_ascii=False)
+        old_keys = os.environ.get("KIS_KEYS_FILE")
+        os.environ["KIS_KEYS_FILE"] = os.path.join(tmp, ".kis_keys.json")
+        try:
+            kb.save_account("paper", {"label": "모의 1차", "app_key": "KEYP", "app_secret": "SECP", "account": "50123456-01"})
+            kb.save_account("real", {"label": "실전 1차", "app_key": "KEYR", "app_secret": "SECR", "account": "50000001-01"})
+            check("#2173 account_label — 등록 계좌 이름(모의 1차 · 실전 1차)",
+                  kb.account_label("paper") == "모의 1차" and kb.account_label("real") == "실전 1차",
+                  f"{kb.account_label('paper')} / {kb.account_label('real')}")
+            args = argparse_ns(wp, tmp, live_paper=True)
+            bot = kb.Bot(args)
+            sent.clear()
+            bot._start_ws()
+            subs2 = [json.loads(x)["body"]["input"]["tr_key"] for x in sent]
+            lg = open(bot.log_path, encoding="utf-8").read()
+            check("#2166-2 Bot._start_ws — 관심종목 2개를 웹소켓 구독으로 전달하고 연결 로그 기록",
+                  bot.ws_state.get("connected") is True and subs2 == ["294570", "420610"]
+                  and "실시간 웹소켓 연결 — 2종목" in lg, f"{bot.ws_state} subs={subs2}")
+            check("#2174 로그 모드 표식 — 모의(LIVE) 로그 줄에 [모의] 태그",
+                  "[모의]" in lg and kb.LOG_MODE_TAG == {"DRY": "[가상]", "LIVE": "[모의]", "REAL": "[실전]"},
+                  lg.splitlines()[-1][:80] if lg.strip() else "")
+            bot._stop_ws()
+            bot = None
+            # #2173 봇 시작 로그 — 마스킹 계좌번호 대신 등록한 계좌 이름
+            d_args = argparse_ns(wp, os.path.join(tmp, "dry"), live_paper=False)
+            b_dry = kb.Bot(d_args)
+            b_dry.ensure_api()
+            lgd = open(b_dry.log_path, encoding="utf-8").read()
+            check("#2173 봇 시작 로그 — '계좌: 모의 1차' (마스킹 번호 **** 없음) + 모드 표식 [가상]",
+                  "계좌: 모의 1차" in lgd and "********-" not in lgd and "[가상]" in lgd,
+                  " | ".join(lgd.splitlines())[:180])
+            # 등록 계좌가 없고 환경변수만 있으면 기존 마스킹 표기로 폴백
+            os.environ["KIS_KEYS_FILE"] = os.path.join(tmp, "no_keys.json")
+            os.environ["KIS_PAPER_APP_KEY"], os.environ["KIS_PAPER_APP_SECRET"] = "ENVKEY", "ENVSEC"
+            os.environ["KIS_PAPER_ACCOUNT"] = "50123456-01"
+            d_args2 = argparse_ns(wp, os.path.join(tmp, "dry2"), live_paper=False)
+            b_dry2 = kb.Bot(d_args2)
+            b_dry2.ensure_api()
+            lgd2 = open(b_dry2.log_path, encoding="utf-8").read()
+            check("#2173 계좌 이름이 없을 때만 기존 마스킹 표기로 폴백",
+                  "계좌: ********-01" in lgd2, " | ".join(lgd2.splitlines())[:160])
+        finally:
+            if old_keys is None:
+                os.environ.pop("KIS_KEYS_FILE", None)
+            else:
+                os.environ["KIS_KEYS_FILE"] = old_keys
+            for ek in ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT"):
+                os.environ.pop(ek, None)
+    finally:
+        try:
+            if feed is not None:
+                feed.stop()
+            if bot is not None:
+                bot._stop_ws()
+        except Exception:
+            pass
+        wsc.PureWebSocket = orig_ws
+        wsc.issue_approval_key = orig_appr
+        kb.credentials = orig_cred
+
+    # --- (b) #2166-1·#2188 EGW00201·EGW00215 짧은 지수 백오프 재시도 + KisApi 공유 쓰로틀 + hashkey 제거
+    state = {"fail": 2, "reqs": [], "code": "EGW00201", "posts": []}
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+        def log_message(self, *a):
+            pass
+        def _send(self, obj):
+            b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        def do_POST(self):
+            ln = int(self.headers.get("Content-Length") or 0)
+            if ln:
+                self.rfile.read(ln)
+            state["posts"].append((self.path, self.headers.get("hashkey")))
+            if self.path.endswith("/uapi/hashkey"):
+                self._send({"rt_cd": "1", "msg_cd": "EGW00318",
+                            "msg1": "Hashkey는 더이상 사용하지 않습니다. 해당 값 없이 주문 처리가능합니다."})
+            elif self.path.endswith("/trading/order-cash"):
+                self._send({"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
+                            "output": {"ODNO": "0000000001", "KRX_FWDG_ORD_ORGNO": "00950"}})
+            elif self.path.endswith("/trading/order-rvsecncl"):
+                self._send({"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
+                            "output": {"ODNO": "0000000002"}})
+            else:
+                self._send({"rt_cd": "1", "msg_cd": "404", "msg1": "nf"})
+        def do_GET(self):
+            now = time.time()
+            state["reqs"].append((now, self.path))
+            if len(state["reqs"]) <= state["fail"]:
+                self._send({"rt_cd": "1", "msg_cd": state["code"], "msg1": "초당 거래건수 초과"})
+            else:
+                self._send({"rt_cd": "0", "msg1": "정상", "output": {"hts_kor_isnm": "테스트", "stck_prpr": "10000",
+                                                                     "stck_oprc": "9900", "stck_hgpr": "10100",
+                                                                     "stck_lwpr": "9800", "stck_prdy_clpr": "9850",
+                                                                     "acml_vol": "1000", "prdy_ctrt": "1.5"}})
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        logp = os.path.join(tmp, "egw.log")
+        api = kb.KisApi("EGW_KEY_A", "s", "50123456-01", base=base, rate_limit=0.0,
+                        log=kb.Log(logp, quiet=True))
+        api._token = "T"
+        q = api.price("005930")
+        ts_ = [t for t, _ in state["reqs"]]
+        gaps = [ts_[k + 1] - ts_[k] for k in range(len(ts_) - 1)]
+        elog = open(logp, encoding="utf-8").read()
+        check("#2166-1 EGW00201 — 실패 응답 뒤 지수 백오프(짧게)로 재시도해 성공 · 재시도 로그 기록",
+              q.get("price") == 10000 and len(ts_) == 3 and len(gaps) == 2
+              and gaps[0] >= 0.20 and gaps[1] >= 0.42 and gaps[1] > gaps[0] * 1.4
+              and "EGW00201" in elog,
+              f"attempts={len(ts_)} gaps={[round(g, 2) for g in gaps]} price={q.get('price')}")
+
+        # #2188: EGW00215(원장에서 허용 가능한 초당 거래건수 초과)도 EGW00201과 같은 백오프 재시도 대상
+        state["reqs"].clear(); state["fail"] = 1; state["code"] = "EGW00215"
+        api2 = kb.KisApi("EGW_KEY_215", "s", "50123456-01", base=base, rate_limit=0.0, log=kb.Log(quiet=True))
+        api2._token = "T"
+        q2 = api2.price("005930")
+        ts2 = [t for t, _ in state["reqs"]]
+        check("#2188 EGW00215 — EGW00201과 같이 지수 백오프로 재시도해 성공",
+              q2.get("price") == 10000 and len(ts2) == 2 and (ts2[1] - ts2[0]) >= 0.20,
+              f"attempts={len(ts2)} gap={(ts2[1] - ts2[0]) if len(ts2) == 2 else None}")
+        state["code"] = "EGW00201"; state["fail"] = 0
+
+        # #2188: 주문·정정취소 전에 /uapi/hashkey 발급 호출 제거 · hashkey 헤더 없이 주문 전송
+        state["posts"].clear()
+        api_o = kb.KisApi("ORDER_KEY_2188", "s", "50123456-01", base=base, rate_limit=0.0, log=kb.Log(quiet=True))
+        api_o._token = "T"
+        ro = api_o.order_cash("buy", "294570", 1, 10000, "00")
+        rc_ = api_o.cancel_order("294570", "0000000001", 1, "00950")
+        posts = list(state["posts"])
+        check("#2188 주문·취소 — /uapi/hashkey 발급 호출 없음·hashkey 헤더 없음·바로 주문 전송(모의 TR)",
+              ro.get("ok") is True and rc_.get("ok") is True and ro.get("odno") == "0000000001"
+              and [p for p, _ in posts] == ["/uapi/domestic-stock/v1/trading/order-cash",
+                                              "/uapi/domestic-stock/v1/trading/order-rvsecncl"]
+              and all(h is None for _, h in posts),
+              f"{posts} ro={ro.get('msg_cd')} rc={rc_.get('msg_cd')}")
+        _kb_src = open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read()
+        _mk_src = open(os.path.join(HERE, "mock_server.py"), encoding="utf-8").read()
+        _kb_active = "\n".join(l.split("#", 1)[0] for l in _kb_src.splitlines())
+        check("#2188 hashkey 발급 API 제거 — kis_bot.py 실행 코드에 /uapi/hashkey·_hashkey·hashkey 헤더 없음 · mock_server는 최신 KIS 사양(EGW00318)으로 거절",
+              "/uapi/hashkey" not in _kb_active and "_hashkey" not in _kb_active
+              and "hashkey" not in _kb_active
+              and "EGW00318" in _mk_src and "hashkey 누락" not in _mk_src,
+              "kis_bot active hashkey=%d" % _kb_active.count("hashkey"))
+
+        # 항상 EGW00201 → 최대 4회(첫 시도 + 3회 재시도) 뒤 KisError — 백오프만 짧게 줄여 빠르게 검증
+        kb_base0 = kb.EGW00201_BACKOFF_BASE
+        kb.EGW00201_BACKOFF_BASE = 0.02
+        try:
+            api_f = kb.KisApi("EGW_KEY_FAIL", "s", "50123456-01", base=base, rate_limit=0.0, log=kb.Log(quiet=True))
+            api_f._token = "T"
+            state["code"] = "EGW00201"
+            state["fail"] = 99
+            state["reqs"].clear()
+            err_cd = ""
+            try:
+                api_f.price("005930")
+            except kb.KisError as e:
+                err_cd = e.msg_cd
+            check("#2166-1 EGW00201 지속 — 첫 시도 포함 최대 4회(재시도 3회) 후 KisError(EGW00201) 돌려준다",
+                  err_cd == "EGW00201" and len(state["reqs"]) == 4,
+                  f"cd={err_cd} attempts={len(state['reqs'])}")
+        finally:
+            kb.EGW00201_BACKOFF_BASE = kb_base0
+            state["fail"] = 0
+
+        # 공유 쓰로틀: 같은 앱키 두 인스턴스(모의 봇 2개 프로세스 대용)의 호출 간격 ≥ rate_limit · 다른 앱키는 영향 없음
+        state["reqs"].clear()
+        a1 = kb.KisApi("SHARE_KEY_1", "s", "50123456-01", base=base, rate_limit=0.30, log=kb.Log(quiet=True))
+        a2 = kb.KisApi("SHARE_KEY_1", "s", "50123456-01", base=base, rate_limit=0.30, log=kb.Log(quiet=True))
+        a1._token = a2._token = "T"
+        check("#2166-1 KisApi 공유 쓰로틀 — 같은 앱키 인스턴스가 같은 공유 쓰로틀을 공유한다", a1._shared is a2._shared)
+        a1.price("005930")
+        a2.price("005930")
+        sh_t = [t for t, _ in state["reqs"]]
+        check("#2166-1 공유 쓰로틀 — 같은 앱키 두 인스턴스 호출 간격이 rate_limit(0.30초) 이상으로 유지된다",
+              len(sh_t) == 2 and (sh_t[1] - sh_t[0]) >= 0.25, f"gap={sh_t[1] - sh_t[0]:.3f}" if len(sh_t) == 2 else str(len(sh_t)))
+        a3 = kb.KisApi("SHARE_KEY_2", "s", "50123456-01", base=base, rate_limit=0.30, log=kb.Log(quiet=True))
+        a3._token = "T"
+        t0 = time.time()
+        a3.price("005930")
+        check("#2166-1 공유 쓰로틀 — 다른 앱키는 같은 간격을 기다리지 않는다",
+              (time.time() - t0) < 0.25, f"elapsed={time.time() - t0:.3f}")
+        check("#2166-1 공유 쓰로틀 — 최소 간격 하한(0.20초): rate_limit 0.05 → 0.20 · 공식 KIS 도메인은 rate_limit 0 이어도 0.20",
+              a1._effective_gap() == 0.30
+              and kb.KisApi("K1", "s", base=base, rate_limit=0.05)._effective_gap() == 0.20
+              and kb.KisApi("K2", "s", base="https://openapivts.koreainvestment.com:29443", rate_limit=0.0)._effective_gap() == 0.20)
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def argparse_ns(watchlist, data_dir, live_paper=False):
+    import argparse
+    os.makedirs(data_dir, exist_ok=True)
+    return argparse.Namespace(dry_run=not live_paper, live_paper=live_paper, live_real=False, confirm_real=False,
+                              once=False, scan_only=False, status=False, check=False, watchlist=watchlist,
+                              data_dir=data_dir, mock_base=None, now="2026-12-21 08:40", auth=None, no_ws=False,
+                              quiet=True, budget=None, max_positions=None, interval=None, rate_limit=None,
+                              intraday_exits=False, force=True, refresh_plan=False)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -4073,6 +4510,7 @@ def main():
         t_preserve_backup()
         t_port_cleanup()
         t_stray_1359()
+        t_kis_throttle_ws()
         t_chart_tf()
         t_perf_compare()
         t_accounts_token(run_dir)
