@@ -1731,18 +1731,25 @@ def t_ui():
         check("#2451(가이드 2) 드래그 확대 시 Y축·봉 두께 재계산 — 봉 수 감소만큼 slot·몸통 커지고 비율(0.80~0.85) 유지",
               z1["slot"] > z0["slot"] and z1["bw"] > z0["bw"] and 0.80 <= z1["ratio"] <= 0.85,
               f"slot {z0['slot']:.2f}→{z1['slot']:.2f} bw {z0['bw']:.2f}→{z1['bw']:.2f} ratio {z1['ratio']:.3f}")
-        # 왼쪽 드래그 = 축소 (선택 박스 없음)
+        # 왼쪽 드래그 = 축소 (#2675·#2676: 드래그 중에도 오른쪽과 같은 반투명 박스 + '축소' 안내)
         x_c = box["x"] + box["w"] * 0.85
         pg.mouse.move(x_c, y_mid)
         pg.mouse.down()
         pg.mouse.move(x_c - 140, y_mid, steps=8)
         time.sleep(0.15)
-        left_sel = pg.evaluate("CH.selBox")
+        left_sel = pg.evaluate("""(() => { const b = CH.selBox ? {x0: CH.selBox.x0, x1: CH.selBox.x1, dir: CH.selBox.dir} : null;
+            let texts = [];
+            if (b) { const cv = document.getElementById('chart'), ctx = cv.getContext('2d'); const orig = ctx.fillText;
+              ctx.fillText = (t, x, y) => { texts.push(String(t)); return orig.call(ctx, t, x, y); }; drawChart(); delete ctx.fillText; }
+            return {box: b, texts}; })()""")
         pg.mouse.up()
         time.sleep(0.4)
-        z2 = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, follow: CH.follow}))()")
-        check("#2429·#2430 왼쪽 드래그 = 축소(봉 수 증가 · 선택 박스 없음 · 기존 실시간 간격 조절 방식 폐기)",
-              left_sel is None and z2["count"] > z1["count"], f"{z1['count']} → {z2}")
+        z2 = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, follow: CH.follow, selBox: CH.selBox}))()")
+        check("#2429·#2430·#2675·#2676 왼쪽 드래그 = 축소(봉 수 증가) · 드래그 중 오른쪽과 같은 반투명 박스 + '축소' 안내 표시 · 놓으면 박스 지움",
+              left_sel["box"] is not None and left_sel["box"]["x1"] > left_sel["box"]["x0"]
+              and left_sel["box"]["dir"] == -1 and "축소" in left_sel["texts"]
+              and z2["count"] > z1["count"] and z2["selBox"] is None,
+              f"{z1['count']} → {z2} sel={left_sel['box']} texts={left_sel['texts'][-3:]}")
         # 하단 컨트롤 버튼: + 확대 / - 축소 / ◀ ▶ 이동 / 전체 초기화
         pg.click("#chZoomIn"); time.sleep(0.25)
         c_in = pg.evaluate("CH.view.count")
@@ -5304,6 +5311,48 @@ def t_ux_upgrade():
               and _is_g(mcol["logDry"]) and _is_b(mcol["logLive"]) and _is_r(mcol["logReal"])
               and '#d7bd7e' not in mcol["sw"]["live"]["bg"],
               str(mcol)[:300])
+        sell_lbl = pg.evaluate("""(() => {
+            const orig = CH.data, ov = CH.view, om = CH.modes;
+            const s = JSON.parse(JSON.stringify(orig));
+            const bars = s.bars; const k = Math.max(0, bars.length - 12); const d1 = bars[k].d;
+            s.markers = s.markers || {};
+            s.markers.by_mode = {dry:{buys:[], sells:[], unfilled:[]},
+                                 live:{buys:[], sells:[{date:d1, price:bars[k].h, qty:1, reason:'손절 -4% 이탈', mode:'live'}], unfilled:[]},
+                                 real:{buys:[], sells:[], unfilled:[]}};
+            CH.data = s; CH.view = {start: Math.max(0, bars.length - 60), count: Math.min(60, bars.length), total: bars.length};
+            CH.modes = {dry:true, live:true, real:true};
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const calls = []; const ofn = ctx.fillText;
+            ctx.fillText = (t, x, y) => { calls.push(String(t)); return ofn.call(ctx, t, x, y); };
+            drawChart(); delete ctx.fillText;
+            const lbls = calls.filter(t => /손절|익절|수동|매도|청산/.test(t));
+            const fns = [sellMarkerLabel({reason:'손절 -4% 이탈'}), sellMarkerLabel({reason:'익절 +7%'}), sellMarkerLabel({reason:'수동 매도'})];
+            CH.data = orig; CH.view = ov; CH.modes = om; drawChart();
+            return {labels: lbls, fns};
+        })()""")
+        check("#2677·#2678 차트 매도 타점(▼) 옆에 매도 사유(손절·익절·수동) 표시 — '매도' 대신 '손절' 라벨",
+              "손절" in sell_lbl["labels"] and sell_lbl["fns"] == ["손절", "익절", "수동"], str(sell_lbl)[:220])
+        fill_tbl = pg.evaluate("""(() => {
+            const origFills = (state && state.fills) || [];
+            const f = {fills:[
+              {ts:'2026-12-21T13:36:35', trade_date:'20261221', code:'294570', name:'쿠콘', side:'sell', side_label:'매도', strategy:'swing', qty:59, price:32100, amount:1893900, pnl:-83722, reason:'손절 -4% 이탈'},
+              {ts:'2026-12-21T10:20:00', trade_date:'20261221', code:'059270', name:'해성에어로보틱스', side:'buy', side_label:'매수', strategy:'scalp', qty:100, price:10700, amount:1070000, pnl:0, reason:'전략매수'}]};
+            renderFills(f); showMidTab('fl');
+            const tbl = document.getElementById('fillTable'), wrap = document.getElementById('fillWrap');
+            const cells = [...tbl.querySelectorAll('tbody td')];
+            const out = cells.map(c => { const cs = getComputedStyle(c); return {txt:c.innerText.trim(), ov:cs.overflow, to:cs.textOverflow, ws:cs.whiteSpace}; });
+            const overlaps = [];
+            [...tbl.querySelectorAll('tbody tr')].forEach(tr => { const rs=[...tr.children].map(td=>td.getBoundingClientRect());
+              for (let i=1;i<rs.length;i++) if (rs[i].left < rs[i-1].right - 0.5) overlaps.push(i); });
+            const res = {n: out.length, allEllipsis: out.every(c => c.ov === 'hidden' && c.to === 'ellipsis' && c.ws === 'nowrap'),
+                         overlaps, tableFits: tbl.scrollWidth <= wrap.clientWidth + 1, cols: tbl.querySelectorAll('colgroup col').length,
+                         txt: out.map(c=>c.txt).slice(0,8)};
+            renderFills({fills: origFills}); showMidTab('period');
+            return res;
+        })()""")
+        check("#2678+ 체결내역 표 칸 겹침 방지 — 고정 열 폭(colgroup 8열) · 모든 셀 nowrap+overflow:hidden+ellipsis · 칸 경계 겹침 0 · 표가 영역 안에 들어옴",
+              fill_tbl["n"] >= 16 and fill_tbl["n"] % 8 == 0 and fill_tbl["cols"] == 8 and fill_tbl["allEllipsis"] and not fill_tbl["overlaps"]
+              and fill_tbl["tableFits"], str(fill_tbl)[:320])
         check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
     finally:
         try:

@@ -6263,7 +6263,7 @@ main{padding:3px 4px}
 .btn.xs{padding:3px 7px}
 .btn.sm{padding:4px 8px}
 .dt th,.dt td{padding:4px 6px}
-table.dt.dock-table thead th,table.dt.dock-table tbody td{padding:4px 6px}
+table.dt.dock-table thead th,table.dt.dock-table tbody td{padding:3px 4px}
 .rule-row{padding:3px 5px}
 /* #2618·#2620·#2622·#2623 모드 색상 통일 — 가상=초록 · 모의=파랑 · 실전=빨강 */
 .ch-mode-btn[data-cm="dry"]{color:#7ff0c2;border-color:#2f7a5e;background:#12241d}
@@ -6290,6 +6290,9 @@ table.dt.dock-table thead th,.dt th,.dt thead th,.tape-head,.tape-title,
 .acct-table th,.acct-table td{padding:5px 4px}
 .acct-table .acct-name .lbl{font-size:12px}
 .acct-table .acct-name .meta,.acct-table .acct-name small{font-size:11px}
+/* 체결내역·보유종목 등 하단 표 — 칸 겹침 방지(고정 레이아웃 + 말줄임) */
+table.dt th,table.dt td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 </style>
 </head>
 <body>
@@ -8296,14 +8299,17 @@ function renderFills(s){
   const fs = $("fillSub"); if (fs) fs.textContent = rows.length || "";
   const wrap = $("fillWrap"); if (!wrap) return;
   const head = `<thead><tr><th class="c-ctr">시각</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
+  // 체결내역 열 폭 — 시각은 HH:MM, 종목·전략·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
+  const cols = `<colgroup><col style="width:12%"><col style="width:8%"><col style="width:24%"><col style="width:8%"><col style="width:9%"><col style="width:13%"><col style="width:15%"><col style="width:11%"></colgroup>`;
   if (!rows.length){
-    wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${head}<tbody><tr class="empty-row"><td colspan="8">체결 내역이 없습니다.</td></tr></tbody></table>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="8">체결 내역이 없습니다.</td></tr></tbody></table>`;
     return;
   }
-  wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${head}<tbody>` + rows.map(f => {
-    const ts = (f.ts || "").replace("T", " ").slice(5,16);
+  wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody>` + rows.map(f => {
+    const fullTs = String(f.ts || "").replace("T", " ");
+    const ts = fullTs.length >= 16 ? fullTs.slice(11, 16) : fullTs.slice(5, 16);
     return `<tr class="fill-tr clickable" data-code="${esc(f.code)}" title="${esc(f.reason)}">
-      <td class="c-ctr">${esc(ts)}</td>
+      <td class="c-ctr" title="${esc(fullTs)}">${esc(ts)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
       <td class="l"><b>${esc(f.name||"—")}</b> <span class="code">${esc(f.code)}</span></td>
       <td class="c-ctr">${stratBadge(f.strategy || rowStrategy(f.code, f.reason))}</td>
@@ -8313,6 +8319,8 @@ function renderFills(s){
       <td class="num ${f.side==="sell"?cls(f.pnl):"zero"}">${f.side==="sell"?signedWon(f.pnl):"—"}</td>
     </tr>`;
   }).join("") + `</tbody></table>`;
+  const tbl = wrap.querySelector("#fillTable");
+  if (tbl) tbl.querySelectorAll("tbody td").forEach(td => { if (!td.title) td.title = td.innerText.trim(); });
   wrap.querySelectorAll(".fill-tr[data-code]").forEach(el => {
     el.onclick = () => selectSymbol(el.dataset.code);
   });
@@ -8911,6 +8919,16 @@ const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, in
   modes:{dry:true, live:true, real:true},   // v2.0.4 (18번): 계좌별 타점 표시 토글
   marker:null};
 const CH_MODE_COLORS = {dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"};
+/* #2677·#2678: 차트 매도 타점(▼) 옆에 표시할 짧은 매도 사유 — 손절·익절·수동 등 */
+function sellMarkerLabel(m){
+  const t = String((m && m.reason) || "").trim();
+  if (/수동/.test(t)) return "수동";
+  if (/손절/.test(t)) return "손절";
+  if (/익절|래더|트레일|고점|목표/.test(t)) return "익절";
+  if (/종가|마감|청산/.test(t)) return "청산";
+  if (t && t.length <= 6) return t;
+  return "매도";
+}
 const CH_MODE_LABELS = {dry:"가상 연습", live:"모의 매매", real:"실전 매매"};
 try { const mm = JSON.parse(localStorage.getItem("kisDashMarkerModes")||"null"); if (mm && typeof mm === "object") CH.modes = Object.assign(CH.modes, mm); } catch(e){}
 
@@ -9836,8 +9854,9 @@ function drawChart(){
       const cnt = ((mm.sells||[]).filter(x=>x.date===m.date)).length;
       const xoff = ((mm.sells||[]).filter(x=>x.date===m.date).indexOf(m)) - (cnt-1)/2;
       tri(X(i) + xoff*6, y, -1, col, 5.2);
-      g.fillStyle = col; g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign="center";
-      if (slot > 9) g.fillText("매도", X(i) + xoff*6, y-12);
+      const rl = sellMarkerLabel(m);
+      g.fillStyle = col; g.font = "10px ui-monospace,Menlo,monospace"; g.textAlign="center";
+      if (slot > 9) g.fillText(rl, X(i) + xoff*6, y-12);
     });
     (mm.unfilled||[]).forEach(m=>{
       const i = idxOf(m.date); if (i==null) return;
@@ -10017,7 +10036,7 @@ function drawChart(){
       valsNow[it.id] = v!=null ? n(Math.round(v)) : "";
     }
   });
-  // ---- 영웅문식 드래그 선택 영역(반투명 박스) — 오른쪽 드래그 중 실시간 표시
+  // ---- 영웅문식 드래그 선택 영역(반투명 박스) — 오른쪽 드래그=확대 / 왼쪽 드래그=축소 둘 다 실시간 표시
   if (CH.selBox){
     const sb = CH.selBox;
     const sx0 = Math.max(panM.x, Math.min(panM.x + panM.w, Math.min(sb.x0, sb.x1)));
@@ -10031,8 +10050,8 @@ function drawChart(){
       if (panV.h > 0){ g.fillStyle = "rgba(107,143,184,.14)"; g.fillRect(sx0, panV.y, sx1 - sx0, panV.h); }
       const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
-      if (i1 >= i0){
-        const lab = `${i1 - i0 + 1}봉 확대`;
+      if (i1 >= i0 || sb.dir === -1){
+        const lab = (sb.dir === -1) ? "축소" : `${i1 - i0 + 1}봉 확대`;
         g.font = "11px \"Malgun Gothic\",sans-serif"; g.textAlign = "center";
         const tw = g.measureText(lab).width + 12;
         const lx = Math.max(panM.x + tw/2, Math.min(panM.x + panM.w - tw/2, (sx0 + sx1) / 2));
@@ -10312,14 +10331,11 @@ function bindChartTouch(cv, o){
     if (Math.abs(dx) <= 4) return;               // 작은 흔들림은 클릭(타점 선택)으로 본다
     drag.moved = true;
     drag.dir = dx > 0 ? 1 : -1;
-    if (dx > 0){
-      const x0 = Math.max(4, Math.min(rect.width - 78, drag.x - rect.left));
-      const x1 = Math.max(4, Math.min(rect.width - 78, ev.clientX - rect.left));
-      drag.selBox = {x0: x0, x1: Math.max(x0, x1)};
-      CH.selBox = drag.selBox;
-    } else {
-      drag.selBox = null; CH.selBox = null;       // 왼쪽 드래그 = 축소(선택 박스 없음)
-    }
+    const x0 = Math.max(4, Math.min(rect.width - 78, drag.x - rect.left));
+    const x1 = Math.max(4, Math.min(rect.width - 78, ev.clientX - rect.left));
+    // #2672~#2676: 오른쪽 드래그(확대)뿐 아니라 왼쪽 드래그(축소) 중에도 같은 반투명 박스 표시
+    drag.selBox = {x0: Math.min(x0, x1), x1: Math.max(x0, x1), dir: dx > 0 ? 1 : -1};
+    CH.selBox = drag.selBox;
     drawChart();
   });
   window.addEventListener("mouseup", ev=>{
