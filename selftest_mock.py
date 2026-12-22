@@ -470,6 +470,264 @@ def t10_종료_보조():
             p.kill()
 
 
+def _corp_watchlist(path, syms, **settings):
+    doc = {"symbols": [{"code": c, "name": n, "market": "KOSDAQ"} for c, n in syms],
+           "settings": settings}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+
+
+def _seed_position(db_path, **kw):
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    p = {"code": kw.get("code"), "name": kw.get("name") or "시험종목", "qty": 10,
+         "avg_price": 10000.0, "opened_date": TD, "peak_close": 10500.0, "stop_px": 9600,
+         "ladder_done": "[]", "status": "OPEN", "updated_at": "2026-12-16T09:30:00",
+         "peak_price": 10500.0, "low_price": 9900.0, "add_count": 0, "origin": "entry"}
+    p.update(kw)
+    store = kb.Store(db_path)
+    store.save_position(p)
+    store.conn.close()
+
+
+def _corp_holds(data_dir, live=False):
+    con = db(data_dir, live)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in con.execute("SELECT * FROM corp_action_hold")]
+    except sqlite3.Error:
+        rows = []
+    con.close()
+    return {str(r["code"]): r for r in rows}
+
+
+def _pos(data_dir, code, live=False):
+    for p in positions(data_dir, live):
+        if p["code"] == code:
+            return p
+    return {}
+
+
+def t11_권리보류_갭하락():
+    print("\n[13] 권리 이벤트(-30% 초과 갭) — 보유 A만 보류(손절·추가매수 차단), 보유 B는 정상 손절")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    http("/__mock/reset", {})
+    A, B, C = "111111", "222222", "333333"
+    d = fresh_dir("08_corp_guard")
+    wl = os.path.join(d, "watchlist.json")
+    _corp_watchlist(wl, [(A, "권리A"), (B, "정상B"), (C, "미보유C")],
+                    add_buy_drop_pct=3.0, add_buy_max=2, stop_loss_pct=-4.0)
+    dbp = os.path.join(d, "trades_dryrun.db")
+    _seed_position(dbp, code=A, name="권리A", qty=100, avg_price=10000.0, peak_close=10500.0,
+                   stop_px=9600, ladder_done="[0]", peak_price=10500.0, low_price=9900.0)
+    _seed_position(dbp, code=B, name="정상B", qty=50, avg_price=10000.0, peak_close=10100.0,
+                   stop_px=9600, ladder_done="[]", peak_price=10100.0, low_price=9800.0)
+    mock_price(code=A, price=6500, open=6500, low=6400, high=6600, prev_close=10000)
+    mock_price(code=B, price=9500, open=10000, low=9400, high=10100, prev_close=10000)
+    mock_price(code=C, price=6000, open=6000, low=5900, high=6100, prev_close=10000)
+    rc, out = run_bot(d, "--watchlist", wl)
+    check("봇 정상 종료", rc == 0, f"rc={rc}")
+    check("A 권리 이벤트 의심·보류 등록 로그", "권리 이벤트 의심" in out and "corp_action_hold 등록" in out)
+    holds = _corp_holds(d)
+    h = holds.get(A) or {}
+    check("보유 A만 corp_action_hold 등록", list(holds) == [A] and h.get("status") == "HOLD",
+          f"보류={list(holds)}")
+    check("A 등록값: 기준가 전일종가·갭 약 -35%·평단/수량 기록",
+          abs(float(h.get("gap_pct") or 0) + 35.0) < 0.01 and float(h.get("base_close") or 0) == 10000.0
+          and float(h.get("base_avg") or 0) == 10000.0 and int(h.get("base_qty") or 0) == 100,
+          f"gap={h.get('gap_pct')} base_close={h.get('base_close')}")
+    check("미보유 C(-40% 갭)는 예외등록 미발생", C not in holds, str(list(holds)))
+    f = fills(d)
+    check("A 손절 차단 — A 매도 체결 없음", not [x for x in f if x["code"] == A and x["side"] == "sell"])
+    check("A 추가매수 차단(-35% 하락에도 매수 없음)", not [x for x in f if x["code"] == A and x["side"] == "buy"])
+    bs = [x for x in f if x["code"] == B and x["side"] == "sell"]
+    check("보유 B는 정상 손절 매도 1건", len(bs) == 1 and "손절" in (bs[0].get("reason") or ""),
+          f"{len(bs)}건 {bs[0].get('reason') if bs else ''}")
+    pa = _pos(d, A)
+    check("A 보유 유지(qty 100·손절가 9,600 그대로)",
+          pa.get("status") == "OPEN" and int(pa.get("qty") or 0) == 100 and float(pa.get("stop_px") or 0) == 9600,
+          f"qty={pa.get('qty')} stop={pa.get('stop_px')}")
+    check("보류 경고 1줄 — '권리 확인 중 111111'·손절·추가매수 건너뜀",
+          "권리 확인 중 111111" in out and "손절 건너뜁니다" in out and "추가매수 건너뜁니다" in out)
+
+    print("\n[13-2] 장 마감 종가 판정(15:20) — 보류 A는 래더·트레일링 매도도 건너뜀")
+    rc, out = run_bot(d, "--watchlist", wl, now="2026-12-16 15:21")
+    f = fills(d)
+    check("보류 A는 종가 판정에서도 매도 없음", rc == 0
+          and not [x for x in f if x["code"] == A and x["side"] == "sell"]
+          and "래더·트레일링 매도 건너뜁니다" in out, f"rc={rc}")
+    check("A 보유·보류 유지", int((_pos(d, A)).get("qty") or 0) == 100 and (_corp_holds(d).get(A) or {}).get("status") == "HOLD")
+
+    print("\n[13-3] 미보유 종목 -30% 초과 갭은 감지해도 등록하지 않음(단위 확인)")
+    from datetime import datetime as _dt
+    d2 = fresh_dir("08_corp_guard_unit")
+    dbp2 = os.path.join(d2, "trades_dryrun.db")
+    _seed_position(dbp2, code=A, name="권리A", qty=100, avg_price=10000.0, stop_px=9600)
+    bot = kb.Bot.__new__(kb.Bot)
+    bot.mode = "DRY"
+    bot.data_dir = d2
+    bot.cfg = kb._merge(kb.DEFAULT_SETTINGS, {})
+    bot.store = kb.Store(dbp2)
+    bot.log = kb.Log(os.path.join(d2, "bot.log"), quiet=True)
+    bot.now_fn = lambda: _dt(2026, 12, 16, 10, 5)
+    bot._corp_logged = set()
+    bot.check_corp_action_events({A: {"price": 6500, "prev_close": 10000},
+                                  C: {"price": 6000, "prev_close": 10000}})
+    hh = {r["code"] for r in bot.store.corp_action_holds("HOLD")}
+    check("보유 A만 등록·미보유 C는 미등록(같은 가격에도)", hh == {A}, str(hh))
+
+    print("\n[13-4] 수동 해제 release_corp_action_hold — 해제 후 같은 이벤트 재등록 방지")
+    ok_rel = kb.release_corp_action_hold(A, db_path=dbp)
+    check("수동 해제 도우미 True 반환", ok_rel is True)
+    check("보류 상태 RELEASED 전환", (_corp_holds(d).get(A) or {}).get("status") == "RELEASED")
+    check("보류 중 아닌 종목 재해제 시 False", kb.release_corp_action_hold(A, db_path=dbp) is False)
+    rc, out = run_bot(d, "--watchlist", wl, now="2026-12-16 15:25")
+    check("수동 해제한 같은 이벤트는 자동 재등록하지 않음",
+          rc == 0 and (_corp_holds(d).get(A) or {}).get("status") == "RELEASED",
+          str((_corp_holds(d).get(A) or {}).get("status")))
+
+
+def t12_권리보류_자동해제():
+    print("\n[14] 권리 보류 자동 해제 — 잔고 평단/수량 변경 + 일봉캐시 무효화·수정주가 재수집 + 재계산")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    import data_collector as dc
+    http("/__mock/reset", {})
+    A = "444444"
+    d = fresh_dir("09_corp_release")
+    wl = os.path.join(d, "watchlist.json")
+    _corp_watchlist(wl, [(A, "분할A")], stop_loss_pct=-4.0)
+    dbp = os.path.join(d, "trades.db")
+    _seed_position(dbp, code=A, name="분할A", qty=10, avg_price=10000.0, peak_close=10500.0,
+                   stop_px=9600, ladder_done="[0]", peak_price=10500.0, low_price=9900.0)
+    store = kb.Store(dbp)
+    store.register_corp_action_hold(A, "분할A", 10000.0, 10, 10000.0, -35.0,
+                                    "전일종가 10,000원 대비 -35.00% 갭", hold_date=TD)
+    store.conn.close()
+    # 일봉 캐시에 권리 전(낡은) 일봉이 남아 있다고 가정
+    dbp_cache = os.path.join(d, "_dashboard", "bars_cache.db")
+    dc.ensure_schema(dbp_cache)
+    dc.save_daily_bars(dbp_cache, A, [{"date": "20261215", "o": 10000, "h": 10100,
+                                       "l": 9900, "c": 10000, "v": 1000}], source="stale")
+    http("/__mock/holding", {"code": A, "qty": 20, "avg": 6750})
+    mock_price(code=A, price=6500, open=6550, low=6450, high=6600, prev_close=6750)
+    rc, out = run_bot(d, "--watchlist", wl, "--live-paper")
+    check("봇 정상 종료", rc == 0, f"rc={rc}")
+    check("① 잔고 평단·수량 변경 반영 로그", "권리 확인 ①" in out and "10,000→6,750" in out and "10→20주" in out)
+    check("② 일봉 캐시 무효화·수정주가 재수집 로그", "권리 확인 ②" in out and "무효화 후 수정주가 재수집" in out)
+    check("③ 새 평단 기준 재계산 로그", "권리 확인 ③" in out and "래더 초기화" in out)
+    check("자동 해제 로그", "권리 보류 자동 해제" in out and "정상 매매 재개" in out)
+    h = _corp_holds(d, live=True).get(A) or {}
+    check("보류 상태 RELEASED · 3단계 모두 기록",
+          h.get("status") == "RELEASED" and int(h.get("bal_ok") or 0) == 1
+          and int(h.get("daily_ok") or 0) == 1 and int(h.get("recalc_ok") or 0) == 1,
+          f"status={h.get('status')} steps={h.get('bal_ok')}/{h.get('daily_ok')}/{h.get('recalc_ok')}")
+    check("① 잔고 평단·수량 기록", float(h.get("bal_avg") or 0) == 6750.0 and int(h.get("bal_qty") or 0) == 20)
+    p = _pos(d, A, live=True)
+    check("③ 새 평단 기준 stop_px 재계산", float(p.get("stop_px") or 0) == float(kb.floor_tick(6750 * 0.96)),
+          f"stop={p.get('stop_px')} 기대={kb.floor_tick(6750 * 0.96)}")
+    check("③ peak_close 새 평단 기준 재계산(비율 0.675)", abs(float(p.get("peak_close") or 0) - 7087.5) < 0.01,
+          f"peak_close={p.get('peak_close')}")
+    check("③ ladder_done 초기화·평단/수량 반영",
+          (p.get("ladder_done") or "") == "[]" and float(p.get("avg_price") or 0) == 6750.0
+          and int(p.get("qty") or 0) == 20, f"ladder={p.get('ladder_done')} avg={p.get('avg_price')}")
+    st = http("/__mock/state")
+    daily_calls = [c for c in st.get("calls", []) if c.get("p") == "daily" and c.get("code") == A]
+    check("수정주가 재수집 — daily 호출 2회 이상, 전부 FID_ORG_ADJ_PRC=0",
+          len(daily_calls) >= 2 and all(str(c.get("adj")) == "0" for c in daily_calls),
+          f"daily_calls={len(daily_calls)} adj={[c.get('adj') for c in daily_calls]}")
+    con = sqlite3.connect(dbp_cache)
+    con.row_factory = sqlite3.Row
+    crow = [dict(r) for r in con.execute("SELECT * FROM bars_daily WHERE code=?", (A,))]
+    con.close()
+    check("② 낡은 일봉 캐시 삭제 후 수정주가로 캐시 재저장",
+          bool(crow) and all(r.get("source") == "corp_action" for r in crow),
+          f"rows={len(crow)} sources={sorted({r.get('source') for r in crow})}")
+
+    print("\n[14-2] 자동 해제 후 정상 매매 복귀 — 새 손절가(6,480) 이탈 시 손절 매도")
+    mock_price(code=A, price=6400, open=6450, low=6350, high=6460, prev_close=6750)
+    rc, out = run_bot(d, "--watchlist", wl, "--live-paper", now="2026-12-16 10:35")
+    st = http("/__mock/state")
+    sells = [o for o in st.get("orders", []) if o.get("code") == A and o.get("side") == "sell"]
+    fs = [x for x in fills(d, live=True) if x["code"] == A and x["side"] == "sell"]
+    check("자동 해제 후 정상 손절 매도 실행", rc == 0 and len(sells) >= 1 and any("손절" in (x.get("reason") or "") for x in fs),
+          f"orders={len(sells)} fills={len(fs)}")
+
+
+def t13_권리보류_미완료_유지():
+    print("\n[15] 자동 해제 3종 중 하나라도 미완료 → 보류 유지 · 가상매매는 자동 해제 안 함")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    from datetime import datetime as _dt
+
+    class _FakeApi:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.calls = 0
+
+        def daily(self, code, days=140, end=None):
+            self.calls += 1
+            if self.fail:
+                raise kb.KisError(f"일봉({code})", 500, "EGW", "시험 실패")
+            return [{"date": "20261215", "o": 6750, "h": 6800, "l": 6700, "c": 6750, "v": 1000}]
+
+    A = "555555"
+    d = fresh_dir("10_corp_keep")
+    dbp = os.path.join(d, "trades.db")
+    _seed_position(dbp, code=A, name="미완료A", qty=10, avg_price=10000.0, peak_close=10500.0,
+                   stop_px=9600, ladder_done="[0]", peak_price=10500.0, low_price=9900.0)
+    store = kb.Store(dbp)
+    store.register_corp_action_hold(A, "미완료A", 10000.0, 10, 10000.0, -35.0, "시험", hold_date=TD)
+    bot = kb.Bot.__new__(kb.Bot)
+    bot.mode = "LIVE"
+    bot.live_trading = True
+    bot.data_dir = d
+    bot.cfg = kb._merge(kb.DEFAULT_SETTINGS, {"stop_loss_pct": -4.0})
+    bot.store = store
+    bot.log = kb.Log(os.path.join(d, "bot.log"), quiet=True)
+    bot.now_fn = lambda: _dt(2026, 12, 16, 10, 5)
+    bot._corp_logged = set()
+    bot.api = _FakeApi(fail=True)
+
+    bot._maintain_corp_action_holds({A: {"qty": 10, "avg_price": 10000.0}}, TD)
+    h = store.get_corp_action_hold(A)
+    check("① 잔고 평단·수량 변화 없음 → 보류 유지",
+          h.get("status") == "HOLD" and int(h.get("bal_ok") or 0) == 0)
+
+    bot._maintain_corp_action_holds({A: {"qty": 20, "avg_price": 6750.0}}, TD)
+    h = store.get_corp_action_hold(A)
+    p = store.get_position(A)
+    check("① 충족·② 수정주가 재수집 실패 → 보류 유지(①만 기록)",
+          h.get("status") == "HOLD" and int(h.get("bal_ok") or 0) == 1 and int(h.get("daily_ok") or 0) == 0,
+          f"status={h.get('status')} bal={h.get('bal_ok')} daily={h.get('daily_ok')}")
+    check("② 미완료 상태에서는 평단·손절·래더를 바꾸지 않음",
+          float(p.get("avg_price") or 0) == 10000.0 and float(p.get("stop_px") or 0) == 9600
+          and (p.get("ladder_done") or "") == "[0]", f"avg={p.get('avg_price')} stop={p.get('stop_px')}")
+
+    bot.api = _FakeApi(fail=False)
+    bot._maintain_corp_action_holds({A: {"qty": 20, "avg_price": 6750.0}}, TD)
+    h = store.get_corp_action_hold(A)
+    p = store.get_position(A)
+    check("②③까지 완료 → 자동 해제",
+          h.get("status") == "RELEASED" and int(h.get("daily_ok") or 0) == 1 and int(h.get("recalc_ok") or 0) == 1,
+          f"status={h.get('status')} steps={h.get('bal_ok')}/{h.get('daily_ok')}/{h.get('recalc_ok')}")
+    check("해제 시 새 평단 기준 재계산",
+          abs(float(p.get("stop_px") or 0) - float(kb.floor_tick(6750 * 0.96))) <= 1
+          and (p.get("ladder_done") or "") == "[]", f"stop={p.get('stop_px')}")
+
+    # 가상매매(증권사 잔고 없음) — 평단·수량이 바뀌어도 자동 해제하지 않는다
+    B = "666666"
+    dbp2 = os.path.join(d, "trades_dryrun.db")
+    _seed_position(dbp2, code=B, name="가상B", qty=10, avg_price=10000.0, stop_px=9600)
+    bot.store = kb.Store(dbp2)
+    bot.store.register_corp_action_hold(B, "가상B", 10000.0, 10, 10000.0, -35.0, "시험", hold_date=TD)
+    bot._maintain_corp_action_holds({}, TD)
+    hb = bot.store.get_corp_action_hold(B)
+    check("가상매매(잔고 없음) — 자동 해제하지 않고 보류 유지", hb.get("status") == "HOLD"
+          and int(hb.get("bal_ok") or 0) == 0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true", help="검증 산출물 폴더 유지")
@@ -501,6 +759,9 @@ def main():
         t8_거래대금_단위()
         t9_호가_실전TR()
         t10_종료_보조()
+        t11_권리보류_갭하락()
+        t12_권리보류_자동해제()
+        t13_권리보류_미완료_유지()
     finally:
         proc.terminate()
         try:

@@ -306,6 +306,23 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True})
             return
 
+        if path == "/__mock/holding":
+            # 시험용: 증권사 잔고의 보유 종목(수량·평단)을 직접 세운다 (권리 이벤트 정비 검증)
+            with STATE_LOCK:
+                code = str(body.get("code") or "").strip()
+                if not re.fullmatch(r"\d{6}", code):
+                    self._err(400, "EGW00201", "종목코드 오류")
+                    return
+                qty = _num(body.get("qty"))
+                avg = float(body.get("avg") or 0)
+                if qty <= 0:
+                    STATE.positions.pop(code, None)
+                else:
+                    STATE.positions[code] = {"qty": qty, "avg": avg}
+                STATE.calls.append({"m": "POST", "p": path, "code": code, "qty": qty, "avg": avg})
+            self._send(200, {"ok": True, "positions": STATE.positions})
+            return
+
         if path.endswith("/trading/order-cash"):
             self._order(body)
             return
@@ -431,7 +448,8 @@ class Handler(BaseHTTPRequestHandler):
                      "stck_lwpr": str(b["l"]), "stck_clpr": str(b["c"]),
                      "acml_vol": str(b["v"]), "acml_tr_pbmn": str(b["v"] * b["c"])}
                     for b in STATE.bars_for(code) if d1 <= b["date"] <= d2]
-            STATE.calls.append({"m": "GET", "p": "daily", "code": code})
+            STATE.calls.append({"m": "GET", "p": "daily", "code": code,
+                                "adj": q.get("FID_ORG_ADJ_PRC", "")})
             self._send(200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
                              "output1": {"hts_kor_isnm": f"모의종목{code[-3:]}"},
                              "output2": rows})

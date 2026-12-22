@@ -3170,6 +3170,8 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of):
     if not os.path.exists(db_file):
         return []
     pos_rows = query(db_file, "SELECT * FROM positions WHERE status='OPEN' ORDER BY opened_date, code") or []
+    ca_holds = {str(r.get("code")): r for r in (
+        query(db_file, "SELECT code, gap_pct, reason FROM corp_action_hold WHERE status='HOLD'") or [])}
     positions = []
     for p in pos_rows:
         avg = _float(p.get("avg_price"))
@@ -3198,6 +3200,9 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of):
             "ladder_flags": ladder_flags(p.get("ladder_done"), len(ladder_cfg)),
             "ladder_labels": ladder_labels,
             "strategy": strategy_of.get(p["code"], "swing"),
+            "corp_action_hold": bool(ca_holds.get(str(p["code"]))),
+            "corp_action_gap_pct": (ca_holds.get(str(p["code"])) or {}).get("gap_pct"),
+            "corp_action_reason": (ca_holds.get(str(p["code"])) or {}).get("reason") or "",
         })
     return positions
 
@@ -6498,6 +6503,10 @@ tr.mord-tr.clickable:hover td{background:#1b2330}
 #posTable .pos-basis .ladder{flex-wrap:nowrap;row-gap:0;gap:2px;min-width:0}
 #posTable .pos-basis .step{padding:0 2px;min-width:0;font-size:9px}
 #posTable .pb-stop{white-space:nowrap}
+/* 권리 이벤트(액면분할·권리락) 보류 배지·수동 해제 — 보류 중인 종목에만 표시 */
+.ca-badge{display:inline-block;margin-left:4px;padding:0 5px;border-radius:3px;font-size:9px;font-weight:700;line-height:15px;vertical-align:1px;background:#5a2a1a;color:#ffb38a;border:1px solid #b4532a;white-space:nowrap}
+.ca-rel{margin-left:4px;padding:0 5px;height:16px;line-height:14px;font-size:9px;border-radius:3px;border:1px solid #b4532a;background:#2a1a12;color:#ffb38a;cursor:pointer;vertical-align:1px}
+.ca-rel:hover{background:#3c2318}
 table.dt.dock-table tbody tr.sel td{background:#1e2733}
 table.dt.dock-table td.c-ctr,table.dt.dock-table th.c-ctr{text-align:center}
 table.dt.dock-table td.l{text-align:left}
@@ -9241,10 +9250,19 @@ function renderPositions(s){
     return `<span class="pos-basis"><span class="pb-stop">손절 <b>${p.stop_px ? won(p.stop_px) : "—"}</b></span>`
       + ((labs || stdLadder) ? `<span class="ladder">${labs || esc(stdLadder)}</span>` : "") + `</span>`;
   };
+  /* 권리 이벤트 보류 종목에만 배지·수동 해제 버튼 (보류가 아니면 기존과 완전히 동일) */
+  const caBadge = p => p.corp_action_hold
+    ? ` <span class="ca-badge" title="권리 이벤트(액면분할·권리락 등) 의심${p.corp_action_gap_pct != null ? ` · ${esc(p.corp_action_gap_pct)}%` : ""}${p.corp_action_reason ? " · " + esc(p.corp_action_reason) : ""} — 이 종목만 자동 손절·추가매수·매도 보류 중">권리 확인 중</span>`
+      + `<button class="ca-rel" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
+    : "";
+  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 */
+  const nameCell = p => p.corp_action_hold
+    ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${caBadge(p)}</td>`
+    : `<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>`;
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipLabel(p.mode || md))}</span></td>
-      <td class="l pos-name"><b>${esc(p.name||"—")}</b></td>
+      ${nameCell(p)}
       <td class="c-ctr">${stratBadge(p.strategy || rowStrategy(p.code, ""))}</td>
       <td class="num">${n(p.qty)}주</td>
       <td class="num">${won(p.avg_price)}</td>
@@ -9253,6 +9271,17 @@ function renderPositions(s){
     </tr>`).join("") + `</tbody></table>`;
   wrap.querySelectorAll(".pos-tr[data-code]").forEach(el=>{
     el.onclick = () => selectSymbol(el.dataset.code);
+  });
+  wrap.querySelectorAll(".ca-rel").forEach(btn=>{
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!confirm(btn.dataset.code + " 종목의 권리 보류를 해제하고 정상 매매로 돌리시겠습니까?")) return;
+      try{
+        const r = await api("/api/corp_action_hold/release", {method:"POST", body: JSON.stringify({mode: btn.dataset.mode, code: btn.dataset.code})});
+        toast(r.message || "권리 보류를 해제했습니다.");
+        await refresh();
+      }catch(e){ toast(e.message || "권리 보류 해제에 실패했습니다.", true); }
+    };
   });
 }
 
@@ -17662,6 +17691,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if not self._is_local_direct():
                     return self._deny_remote("수동 주문")
                 return self._handle_manual(body or {})
+            if path == "/api/corp_action_hold/release":
+                # 권리 보류 해제는 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단(원격 가드 목록 무변경)
+                if not self._is_local_direct():
+                    return self._deny_remote("권리 보류 해제")
+                return self._handle_corp_action_release(body or {})
             if path == "/api/keys":
                 if self._is_remote() and getattr(self, "_role", None) == "admin":
                     return self._deny_remote("계좌 키 변경")
@@ -18047,6 +18081,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                       + f". 현재 {len(base)}종목."})
 
     # ---- 수동 주문
+    def _handle_corp_action_release(self, body):
+        """v2.0.5: 권리 이벤트 보류 종목 수동 해제 — 보류 중인 종목만 정상 매매로 복귀시킨다."""
+        if _kb is None or not hasattr(_kb, "release_corp_action_hold"):
+            return self._err("매매 실행 엔진을 찾지 못해 권리 보류를 해제할 수 없습니다.", 500)
+        mode = str((body or {}).get("mode") or self.cfg.get("default_mode") or "dry").strip().lower()
+        if mode not in MODE_META:
+            return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+        code = str((body or {}).get("code") or "").strip().upper()
+        if not re.fullmatch(r"[0-9A-Z]{6}", code):
+            return self._err("종목코드가 올바르지 않습니다.", 400)
+        db_file = db_path_for(self.cfg["data_dir"], mode)
+        if not os.path.exists(db_file):
+            return self._json({"ok": False, "error": "이 모드의 기록이 없습니다."}, 404)
+        released = _kb.release_corp_action_hold(code, db_path=db_file, reason="수동 해제(대시보드)")
+        if not released:
+            return self._json({"ok": False, "error": f"{code} 종목은 권리 확인 보류 중이 아닙니다."}, 404)
+        self._log_activity("corp_action_release", button="권리 예외 해제", symbol=code,
+                           screen="메인 · 보유종목", detail=f"{mode} 수동 해제")
+        return self._json({"ok": True, "code": code, "mode": mode,
+                           "message": f"{code} 권리 보류를 수동 해제했습니다. 정상 매매로 복귀합니다."})
+
     def _handle_manual(self, body):
         side = str((body or {}).get("side") or "").strip().lower()
         side_lbl = "매도" if side == "sell" else "매수"

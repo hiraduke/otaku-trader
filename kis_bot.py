@@ -133,6 +133,11 @@ SELL_TAX = 0.0020      # 매도 세금(거래세+농특세)
 MIN_AVG_TR_VALUE = 10_000_000_000
 AVG_TR_DAYS = 20
 
+# ---- 권리 이벤트(액면분할·권리락·무상증자 등) 안전장치 ----------------------
+# 보유 종목이 기준가 대비 -30%(일일 가격제한폭) 초과 갭 하락하면 그 종목만 자동 보류한다.
+CORP_ACTION_GAP_PCT = -30.0     # pct < -30.0 이면 권리 이벤트 의심
+CORP_ACTION_AVG_EPS = 0.001     # 잔고 평단 변경 판정 허용 오차(상대값)
+
 SECRET_ENV_KEYS = ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT",
                    "KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET", "KIS_REAL_ACCOUNT")
 
@@ -1636,6 +1641,13 @@ CREATE TABLE IF NOT EXISTS fills (
 CREATE TABLE IF NOT EXISTS pending (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, side TEXT,
     qty INTEGER, expect_price REAL, odno TEXT, note TEXT, ord_orgno TEXT);
+CREATE TABLE IF NOT EXISTS corp_action_hold (
+    code TEXT PRIMARY KEY, name TEXT, status TEXT, hold_date TEXT,
+    base_avg REAL, base_qty INTEGER, base_close REAL, gap_pct REAL, reason TEXT,
+    bal_ok INTEGER DEFAULT 0, bal_avg REAL, bal_qty INTEGER,
+    daily_ok INTEGER DEFAULT 0, daily_at TEXT DEFAULT '',
+    recalc_ok INTEGER DEFAULT 0,
+    held_at TEXT, released_at TEXT, release_reason TEXT, updated_at TEXT);
 """
 
 
@@ -1798,6 +1810,69 @@ class Store:
             "ORDER BY id DESC LIMIT 1", (trade_date, code)).fetchone()
         return (r["ts"] if r else "") or ""
 
+    # ---- 권리 이벤트 보류(corp_action_hold) ---------------------------
+    def corp_action_holds(self, status="HOLD"):
+        sql, args = "SELECT * FROM corp_action_hold", ()
+        if status:
+            sql += " WHERE status=?"
+            args = (status,)
+        return [dict(r) for r in self.conn.execute(sql + " ORDER BY hold_date, code", args)]
+
+    def get_corp_action_hold(self, code):
+        r = self.conn.execute("SELECT * FROM corp_action_hold WHERE code=?", (code,)).fetchone()
+        return dict(r) if r else None
+
+    def is_corp_action_held(self, code):
+        r = self.conn.execute(
+            "SELECT 1 FROM corp_action_hold WHERE code=? AND status='HOLD'", (code,)).fetchone()
+        return r is not None
+
+    def register_corp_action_hold(self, code, name="", base_avg=0.0, base_qty=0,
+                                  base_close=0.0, gap_pct=0.0, reason="", hold_date=""):
+        """권리 이벤트 의심 종목을 보류 등록한다(자동 해제 3단계 상태는 0으로 초기화)."""
+        now = datetime.now().isoformat(timespec="seconds")
+        hd = str(hold_date or date.today().strftime("%Y%m%d"))
+        self.conn.execute(
+            """INSERT INTO corp_action_hold(code,name,status,hold_date,base_avg,base_qty,
+                                             base_close,gap_pct,reason,bal_ok,bal_avg,bal_qty,
+                                             daily_ok,daily_at,recalc_ok,held_at,released_at,
+                                             release_reason,updated_at)
+               VALUES(?,?,'HOLD',?,?,?,?,?,?, 0,NULL,NULL, 0,'', 0, ?,NULL,'',?)
+               ON CONFLICT(code) DO UPDATE SET
+                 name=excluded.name, status='HOLD', hold_date=excluded.hold_date,
+                 base_avg=excluded.base_avg, base_qty=excluded.base_qty,
+                 base_close=excluded.base_close, gap_pct=excluded.gap_pct,
+                 reason=excluded.reason, bal_ok=0, bal_avg=NULL, bal_qty=NULL,
+                 daily_ok=0, daily_at='', recalc_ok=0, held_at=excluded.held_at,
+                 released_at=NULL, release_reason='', updated_at=excluded.updated_at""",
+            (code, name or "", hd, float(base_avg or 0), int(base_qty or 0),
+             float(base_close or 0), float(gap_pct or 0), reason or "", now, now))
+        self.conn.commit()
+
+    def update_corp_action_hold(self, code, **fields):
+        allowed = {"name", "hold_date", "base_avg", "base_qty", "base_close", "gap_pct",
+                   "reason", "bal_ok", "bal_avg", "bal_qty", "daily_ok", "daily_at", "recalc_ok"}
+        kv = {k: v for k, v in fields.items() if k in allowed}
+        if not kv:
+            return
+        kv["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        sets = ", ".join(f"{k}=?" for k in kv)
+        self.conn.execute(f"UPDATE corp_action_hold SET {sets} WHERE code=?",
+                          list(kv.values()) + [code])
+        self.conn.commit()
+
+    def release_corp_action_hold(self, code, reason="수동 해제"):
+        """보류 중인 종목을 해제한다(정상 매매 복귀). 보류 중이 아니면 False."""
+        row = self.get_corp_action_hold(code)
+        if not row or row.get("status") != "HOLD":
+            return False
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            "UPDATE corp_action_hold SET status='RELEASED', released_at=?, release_reason=?,"
+            " updated_at=? WHERE code=?", (now, reason or "", now, code))
+        self.conn.commit()
+        return True
+
     def pending(self):
         return [dict(r) for r in self.conn.execute("SELECT * FROM pending ORDER BY id")]
 
@@ -1830,6 +1905,91 @@ class Store:
             return
         self.conn.execute("DELETE FROM pending WHERE odno=?", (str(odno),))
         self.conn.commit()
+
+
+# ---------------------------------------------------------------- 권리 이벤트 보류 도우미
+def invalidate_daily_cache(data_dir, code):
+    """종목 일봉 캐시를 무효화한다 — data_collector 의 bars_daily(bars_cache.db) 행과
+    대시보드 chart_{code}.json 파일을 지운다. 지운 항목 수를 돌려준다."""
+    removed = 0
+    code = str(code or "").strip()
+    if not data_dir or not code:
+        return 0
+    dash = os.path.join(str(data_dir), "_dashboard")
+    dbp = os.path.join(dash, "bars_cache.db")
+    if os.path.isfile(dbp):
+        try:
+            con = sqlite3.connect(dbp)
+            try:
+                cur = con.execute("DELETE FROM bars_daily WHERE UPPER(code)=?", (code.upper(),))
+                removed += max(0, int(cur.rowcount or 0))
+                con.commit()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+    for fn in (f"chart_{code}.json", f"chart_{code.upper()}.json"):
+        p = os.path.join(dash, fn)
+        if os.path.isfile(p):
+            try:
+                os.remove(p)
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def save_daily_cache(data_dir, code, bars):
+    """수정주가로 다시 받은 일봉을 bars_cache.db 에 되돌려 넣는다(캐시 DB 가 있을 때만)."""
+    code = str(code or "").strip().upper()
+    dbp = os.path.join(str(data_dir or ""), "_dashboard", "bars_cache.db")
+    if not bars or not os.path.isfile(dbp):
+        return 0
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rows = []
+    for b in bars:
+        d = str(b.get("date") or "").strip()
+        if len(d) != 8:
+            continue
+        c = float(b.get("c") or 0)
+        if c <= 0:
+            continue
+        v = float(b.get("v") or 0)
+        t = float(b.get("t") or 0) or c * v
+        rows.append((code, d, float(b.get("o") or c), float(b.get("h") or c),
+                     float(b.get("l") or c), c, v, t, "corp_action", now))
+    if not rows:
+        return 0
+    try:
+        con = sqlite3.connect(dbp)
+        try:
+            con.executemany(
+                "INSERT OR REPLACE INTO bars_daily (code,date,o,h,l,c,v,t,source,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+            con.commit()
+            return len(rows)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return 0
+
+
+def release_corp_action_hold(code, db_path=None, reason="수동 해제"):
+    """권리 이벤트 보류를 수동으로 해제한다(정상 매매 복귀). 해제했으면 True.
+
+    db_path 를 생략하면 스크립트 폴더의 가상매매 DB(trades_dryrun.db)를 쓴다.
+    증권사 잔고가 없는 가상매매나 자동 정비가 실패한 경우 이 도우미로 해제한다.
+    """
+    code = str(code or "").strip()
+    path = db_path or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "trades_dryrun.db")
+    if not code or not os.path.exists(path):
+        return False
+    store = Store(path)
+    try:
+        return store.release_corp_action_hold(code, reason=reason)
+    finally:
+        store.conn.close()
 
 
 # ---------------------------------------------------------------- 기록(CSV/JSON)
@@ -2044,6 +2204,7 @@ class Bot:
         self.api = None
         self._close_eval_done = False
         self._last_prices = {}
+        self._corp_logged = set()
         # ---- v2.0.3: 실시간 웹소켓·전략 조건식 연결·1군 편입 종목·D-NXT 게이트
         self._tick_wake = threading.Event()
         self._ws_px = {}
@@ -2709,6 +2870,9 @@ class Bot:
             p = pos.get(sg["code"])
             if not p or int(p.get("qty") or 0) <= 0:
                 continue
+            if self._corp_held(p["code"]):
+                self._corp_log_skip(p["code"], p.get("name") or sg.get("name") or "", "전략매도")
+                continue
             if not self.nxt_gate_ok(p["code"]):
                 continue
             q = prices.get(p["code"]) or {}
@@ -2912,6 +3076,147 @@ class Bot:
     # ---- 보유/현금 -----------------------------------------------------
     def open_positions(self):
         return self.store.positions("OPEN")
+
+    # ---- 권리 이벤트(액면분할·권리락 등) 보류 ---------------------------
+    def _corp_held(self, code):
+        try:
+            return self.store.is_corp_action_held(code)
+        except Exception:
+            return False
+
+    def _corp_log_skip(self, code, name, action):
+        """한 사이클에 같은 종목·동작 경고를 한 번만 남긴다."""
+        seen = getattr(self, "_corp_logged", None)
+        if seen is None:
+            seen = self._corp_logged = set()
+        key = (code, action)
+        if key in seen:
+            return
+        seen.add(key)
+        self.log(f"  ⚠ 권리 확인 중 {code} {name} — {action} 건너뜁니다(보류)")
+
+    def _corp_ref_price(self, p, q):
+        """권리 이벤트 판정 기준가 — 직전 종가 우선, 없으면 직전 일봉 종가·로컬 평단/고점 기록가."""
+        ref = float((q or {}).get("prev_close") or 0)
+        if ref > 0:
+            return ref, "전일종가"
+        try:
+            bars = self._daily_bars_for(p["code"], self.td())
+            if bars:
+                c = float(bars[-1].get("c") or 0)
+                if c > 0:
+                    return c, "직전일봉종가"
+        except Exception:
+            pass
+        for key, label in (("peak_close", "고점종가"), ("avg_price", "평단")):
+            v = float(p.get(key) or 0)
+            if v > 0:
+                return v, label
+        return 0.0, ""
+
+    def check_corp_action_events(self, prices: dict):
+        """보유 종목(qty>0)이 기준가 대비 -30% 초과 갭 하락하면 해당 종목만 corp_action_hold 에 등록한다.
+
+        미보유 종목은 대상이 아니다. 이미 보류 중이면 경고 1줄만 남긴다.
+        """
+        td = self.td()
+        for p in self.open_positions():
+            code = p["code"]
+            if int(p.get("qty") or 0) <= 0:
+                continue
+            q = prices.get(code) or {}
+            px = float(q.get("price") or 0)
+            if px <= 0:
+                continue
+            name = p.get("name") or ""
+            if self._corp_held(code):
+                self._corp_log_skip(code, name, "자동 손절·추가매수·래더 매도")
+                continue
+            ref, ref_src = self._corp_ref_price(p, q)
+            if ref <= 0:
+                continue
+            gap = (px / ref - 1.0) * 100.0
+            if gap >= CORP_ACTION_GAP_PCT:
+                continue
+            prev = self.store.get_corp_action_hold(code)
+            if prev and prev.get("status") == "RELEASED" and str(prev.get("hold_date") or "") == td \
+                    and abs(float(prev.get("base_close") or 0) - ref) <= max(1.0, ref * 0.05):
+                continue      # 같은 이벤트를 오늘 이미 해제함 — 재등록하지 않는다
+            self.store.register_corp_action_hold(
+                code, name, float(p.get("avg_price") or 0), int(p.get("qty") or 0), ref,
+                round(gap, 2), f"{ref_src} {comma(ref)}원 대비 {gap:+.2f}% 갭", hold_date=td)
+            self.log(f"  ⚠ 권리 이벤트 의심 — {code} {name} {ref_src} {comma(ref)}원 대비 {gap:+.2f}% "
+                     f"갭 하락 → corp_action_hold 등록 (이 종목만 자동 손절·추가매수·래더 매도 보류)")
+
+    def _maintain_corp_action_holds(self, live, td):
+        """보류 종목 자동 해제 3종: ①잔고 평단·수량 변경 ②일봉 캐시 무효화+수정주가 재수집 ③새 평단 기준 재계산.
+
+        모두 충족할 때만 해제한다. 증권사 잔고가 없거나(가상매매) 하나라도 실패하면 보류 유지.
+        """
+        for h in self.store.corp_action_holds("HOLD"):
+            code = h["code"]
+            bh = (live or {}).get(code)
+            if not bh:
+                continue      # 가상매매·잔고 없음 → 자동 해제하지 않음
+            pos = self.store.get_position(code)
+            if not pos or pos.get("status") != "OPEN" or int(pos.get("qty") or 0) <= 0:
+                continue
+            base_avg = float(h.get("base_avg") or 0)
+            base_qty = int(h.get("base_qty") or 0)
+            new_avg = float(bh.get("avg_price") or 0)
+            new_qty = int(bh.get("qty") or 0)
+            if new_avg <= 0 or new_qty <= 0:
+                continue
+            changed = (abs(new_avg - base_avg) > CORP_ACTION_AVG_EPS * max(1.0, base_avg)
+                       or new_qty != base_qty)
+            if not changed:
+                continue      # ① 잔고 평단·수량 변경 없음 → 보류 유지
+            # ① 증권사 잔고에서 평단·수량 변경 반영 확인
+            if not int(h.get("bal_ok") or 0) or float(h.get("bal_avg") or 0) != new_avg \
+                    or int(h.get("bal_qty") or 0) != new_qty:
+                self.store.update_corp_action_hold(code, bal_ok=1, bal_avg=new_avg, bal_qty=new_qty)
+                self.log(f"  · 권리 확인 ① {code} 잔고 평단·수량 변경 반영 — 평단 {comma(base_avg)}→{comma(new_avg)}원"
+                         f" · 수량 {base_qty}→{new_qty}주")
+                h = self.store.get_corp_action_hold(code) or h
+            # ② 일봉 캐시 무효화 후 수정주가(FID_ORG_ADJ_PRC="0") 재수집
+            if not int(h.get("daily_ok") or 0):
+                try:
+                    removed = invalidate_daily_cache(self.data_dir, code)
+                    bars = self.ensure_api().daily(code)      # KisApi.daily 는 FID_ORG_ADJ_PRC="0"(수정주가)
+                    if not bars:
+                        raise KisError(f"수정주가 재수집({code})", 0, "", "일봉이 비어 있습니다")
+                    saved = save_daily_cache(self.data_dir, code, bars)
+                    self.store.update_corp_action_hold(
+                        code, daily_ok=1, daily_at=datetime.now().isoformat(timespec="seconds"))
+                    self.log(f"  · 권리 확인 ② {code} 일봉 캐시 {removed}건 무효화 후 수정주가 재수집 "
+                             f"{len(bars)}건(캐시 {saved}건)")
+                    h = self.store.get_corp_action_hold(code) or h
+                except Exception as e:
+                    self.log(f"  ! 권리 확인 ② {code} 수정주가 재수집 실패 — 보류 유지: {e}")
+            # ③ 새 평단 기준 stop_px·peak_close·ladder_done 재계산
+            if int(h.get("daily_ok") or 0) and not int(h.get("recalc_ok") or 0):
+                try:
+                    ratio = (new_avg / base_avg) if (new_avg > 0 and base_avg > 0) else 1.0
+                    old_peak = float(pos.get("peak_close") or 0)
+                    peak = round(old_peak * ratio, 2) if (ratio > 0 and old_peak > 0) else round(new_avg, 2)
+                    if peak <= 0:
+                        peak = round(new_avg, 2)
+                    stop_px = floor_tick(new_avg * (1 + float(self.cfg["stop_loss_pct"]) / 100.0))
+                    pos.update(avg_price=round(new_avg, 4), qty=new_qty, stop_px=stop_px,
+                               peak_close=peak, ladder_done="[]",
+                               updated_at=datetime.now().isoformat(timespec="seconds"))
+                    self.store.save_position(pos)
+                    self.store.update_corp_action_hold(code, recalc_ok=1)
+                    self.log(f"  · 권리 확인 ③ {code} 새 평단 {comma(new_avg)}원 기준 재계산 — "
+                             f"손절 {comma(stop_px)}원 · 고점종가 {comma(peak)}원 · 래더 초기화")
+                    h = self.store.get_corp_action_hold(code) or h
+                except Exception as e:
+                    self.log(f"  ! 권리 확인 ③ {code} 재계산 실패 — 보류 유지: {e}")
+            # 3가지 모두 충족 → 자동 해제
+            if int(h.get("bal_ok") or 0) and int(h.get("daily_ok") or 0) and int(h.get("recalc_ok") or 0):
+                self.store.release_corp_action_hold(code, reason="자동 해제(잔고·수정주가·재계산 3종 완료)")
+                self.log(f"  ✔ 권리 보류 자동 해제 — {code} {pos.get('name','')} 새 평단 "
+                         f"{comma(new_avg)}원 기준으로 정상 매매 재개")
 
     def virtual_cash(self) -> int:
         start = int(self.cfg["virtual_cash"])
@@ -3278,6 +3583,8 @@ class Bot:
     def update_extremes(self, prices: dict):
         """보유 종목의 매수 후 최고가·최저가를 갱신한다 (대시보드 표시·청산 기준)."""
         for p in self.open_positions():
+            if self._corp_held(p["code"]):
+                continue      # 권리 확인 중 — 갭 하락 가격으로 고점·저점을 오염시키지 않는다
             q = prices.get(p["code"]) or {}
             px = q.get("price") or 0
             if px <= 0:
@@ -3311,6 +3618,9 @@ class Bot:
             if add_n >= max_add:
                 continue
             code = p["code"]
+            if self._corp_held(code):
+                self._corp_log_skip(code, p.get("name") or "", "추가매수")
+                continue
             if any(x["code"] == code for x in pending_all):
                 self.log(f"  … {code} 미체결 주문이 있어 추가매수를 건너뜁니다")
                 continue
@@ -3364,6 +3674,9 @@ class Bot:
 
     def check_stops(self, prices: dict):
         for p in self.open_positions():
+            if self._corp_held(p["code"]):
+                self._corp_log_skip(p["code"], p.get("name") or "", "손절")
+                continue
             q = prices.get(p["code"])
             if not q:
                 continue
@@ -3382,6 +3695,9 @@ class Bot:
         """장 마감 직전(기본 15:20): 봉 종가 판정으로 래더·트레일링을 적용한다."""
         td = self.td()
         for p in self.open_positions():
+            if self._corp_held(p["code"]):
+                self._corp_log_skip(p["code"], p.get("name") or "", "래더·트레일링 매도")
+                continue
             q = prices.get(p["code"])
             if not q:
                 continue
@@ -3485,6 +3801,8 @@ class Bot:
             return
         td = self.td()
         live = {h["code"]: h for h in bal["holdings"]}
+        # 권리 이벤트 보류 종목 — 잔고 평단·수량 / 수정주가 재수집 / 재계산 3종이 모두 끝나면 자동 해제
+        self._maintain_corp_action_holds(live, td)
         for code, h in live.items():
             pos = self.store.get_position(code)
             if not pos or pos["status"] != "OPEN":
@@ -3525,6 +3843,9 @@ class Bot:
                     self.log(f"  · 기존 보유 동기화(외부) {code} {h['name']} {h['qty']}주 @ {comma(avg)}원"
                              f" — 오늘 신규 진입 아님(opened_date 미상·당일 매수 횟수 제외)")
             else:
+                if self.store.is_corp_action_held(code):
+                    # 권리 확인 중 종목의 잔고 수량·평단 변화(분·병합 등)를 매매 체결로 오인하지 않는다
+                    continue
                 if pos["qty"] != h["qty"]:
                     delta = int(pos["qty"]) - int(h["qty"])
                     if delta > 0:
@@ -3767,6 +4088,8 @@ class Bot:
             except KisError as e:
                 self.log(f"  ! {code} 현재가 실패: {e}")
         self._last_prices.update(prices)
+        self._corp_logged = set()
+        self.check_corp_action_events(prices)       # 권리 이벤트(-30% 초과 갭) 의심 종목 자동 보류
         self.update_extremes(prices)
         sig = self.eval_strategy_signals(prices)   # ON 전략 × 조건식(rule_engine) 평가
 
