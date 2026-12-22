@@ -972,6 +972,135 @@ def t15_전략명_일시_구DB():
           st == 200 and all(x.get("corp_action_hold") is False for x in (s2.get("positions") or [])), f"http={st}")
 
 
+def t16_전략편집1단계():
+    print("\n[16] 전략 편집 1단계 — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 사양 · 범위 검증(한국어 오류)")
+    st, s, _ = get("/api/settings")
+    check("GET /api/settings — 전략 편집 사양(strategy_edit) 제공",
+          st == 200 and isinstance(s.get("strategy_edit"), dict)
+          and len(s["strategy_edit"].get("fields") or []) >= 10
+          and "trail" in s["strategy_edit"] and "ladder" in s["strategy_edit"]
+          and "toggles" in s["strategy_edit"] and "times" in s["strategy_edit"],
+          f"fields={len((s.get('strategy_edit') or {}).get('fields') or [])}")
+    check("GET /api/settings — 초기화 기준 기본값(strategy_defaults) 제공",
+          isinstance(s.get("strategy_defaults"), dict)
+          and "swing" in s["strategy_defaults"] and "scalp" in s["strategy_defaults"]
+          and s["strategy_defaults"]["swing"].get("name") == "스윙 확정돌파"
+          and "stop_loss_pct" in (s["strategy_defaults"]["swing"].get("params") or {}),
+          str(list((s.get("strategy_defaults") or {}).keys())))
+    spec_fields = (s.get("strategy_edit") or {}).get("fields") or []
+    keys = [f.get("key") for f in spec_fields]
+    check("전략 편집 필드 — 진입·손절·익절·최대 보유·분할 등 기존 스키마 항목 포함",
+          all(k in keys for k in ("entry_depth_pct", "stop_loss_pct", "max_positions", "split_count",
+                                  "split_gap_pct", "max_hold_days", "budget_per_symbol")))
+
+    strs = json.loads(json.dumps(s.get("strategies") or [], ensure_ascii=False))
+    swing = next(x for x in strs if x["id"] == "swing_breakout")
+    swing["name"] = "스윙 확정돌파 편집"
+    swing["enabled"] = True
+    swing["budget_per_symbol"] = 1_800_000
+    swing["max_positions"] = 4
+    swing["max_daily_buys"] = 5
+    swing["session_start"] = "09:05"
+    swing["session_end"] = "14:55"
+    p = swing["params"]
+    p["stop_loss_pct"] = -5.5
+    p["entry_depth_pct"] = 4.5
+    p["volume_multiple"] = 6.0
+    p["min_rise_pct"] = 12.0
+    p["breakout_lookback_days"] = 4
+    p["min_avg_tr_value"] = 12_000_000_000
+    p["max_hold_days"] = 10
+    p["peak_drop_exit_pct"] = 8.0
+    p["split_count"] = 3
+    p["split_gap_pct"] = 1.5
+    p["split_dir"] = "both"
+    p["ladder"] = [[8.0, 50], [13.0, 50], [19.0, 50], [26.0, 100]]
+    p["trail"] = {"zone_low_pct": 8.0, "zone_high_pct": 13.0, "drop_low_pct": 2.5, "drop_high_pct": 3.5}
+    p["close_at_close"] = False
+    p["no_rebuy_after_stop"] = True
+    st, r, _ = post("/api/settings", {"strategies": strs, "strategy_id": "swing_breakout"})
+    check("전략 편집 저장 200 (이름·사용 여부·기본 파라미터)", st == 200 and r.get("ok"), str(r.get("error"))[:120])
+    st, s2, _ = get("/api/settings")
+    sw2 = next((x for x in (s2.get("strategies") or []) if x["id"] == "swing_breakout"), {})
+    p2 = sw2.get("params") or {}
+    check("저장 후 다시 불러오기 — 이름·사용 여부 유지",
+          sw2.get("name") == "스윙 확정돌파 편집" and sw2.get("enabled") is True,
+          f"{sw2.get('name')} enabled={sw2.get('enabled')}")
+    check("저장 후 다시 불러오기 — 기본 파라미터 유지(손절·할인율·거래량·상승률·보유일)",
+          p2.get("stop_loss_pct") == -5.5 and p2.get("entry_depth_pct") == 4.5
+          and p2.get("volume_multiple") == 6.0 and p2.get("min_rise_pct") == 12.0
+          and p2.get("max_hold_days") == 10 and p2.get("breakout_lookback_days") == 4,
+          str({k: p2.get(k) for k in ("stop_loss_pct", "entry_depth_pct", "volume_multiple", "min_rise_pct", "max_hold_days")}))
+    check("저장 후 다시 불러오기 — 익절 래더·트레일링 유지",
+          p2.get("ladder") == [[8.0, 50], [13.0, 50], [19.0, 50], [26.0, 100]]
+          and (p2.get("trail") or {}).get("zone_high_pct") == 13.0 and (p2.get("trail") or {}).get("drop_low_pct") == 2.5,
+          str(p2.get("ladder")))
+    check("저장 후 다시 불러오기 — 최대 보유·분할(횟수·간격·방향) 유지",
+          sw2.get("max_positions") == 4 and sw2.get("budget_per_symbol") == 1_800_000
+          and p2.get("split_count") == 3 and p2.get("split_gap_pct") == 1.5
+          and p2.get("split_dir") == "both" and len(p2.get("split_buys") or []) == 3,
+          str({k: p2.get(k) for k in ("split_count", "split_gap_pct", "split_dir")}) + f" split_buys={p2.get('split_buys')}")
+    check("저장 후 다시 불러오기 — 운영 시간 유지(09:05~14:55)",
+          sw2.get("session_start") == "09:05" and sw2.get("session_end") == "14:55")
+    wl = json.load(open(os.path.join(WORK, "run", "watchlist.json"), encoding="utf-8"))
+    wsw = next((x for x in (wl.get("strategies") or []) if x.get("id") == "swing_breakout"), {})
+    check("watchlist.json 파일에 실제 저장(새로고침·재시작 후에도 유지)",
+          wsw.get("name") == "스윙 확정돌파 편집"
+          and (wsw.get("params") or {}).get("stop_loss_pct") == -5.5
+          and (wl.get("settings") or {}).get("stop_loss_pct") == -5.5
+          and (wl.get("settings") or {}).get("entry_depth_pct") == 4.5,
+          f"file stop_loss={(wsw.get('params') or {}).get('stop_loss_pct')} settings.stop_loss={(wl.get('settings') or {}).get('stop_loss_pct')}")
+
+    def bad(msg, mutate):
+        arr = json.loads(json.dumps(strs, ensure_ascii=False))
+        mutate(next(x for x in arr if x["id"] == "swing_breakout"))
+        stx, rx, _ = post("/api/settings", {"strategies": arr})
+        return stx == 400 and msg in (rx.get("error") or ""), stx, str(rx.get("error"))[:100]
+
+    ok, stx, err = bad("고정 손절", lambda x: x["params"].__setitem__("stop_loss_pct", 5))
+    check("잘못된 값 저장 차단 — 고정 손절 +5% (한국어 오류)", ok, f"http={stx} {err}")
+    ok, stx, err = bad("진입 지정가 할인율", lambda x: x["params"].__setitem__("entry_depth_pct", 99))
+    check("잘못된 값 저장 차단 — 진입 지정가 할인율 99%", ok, f"http={stx} {err}")
+    ok, stx, err = bad("거래량 배수", lambda x: x["params"].__setitem__("volume_multiple", 0))
+    check("잘못된 값 저장 차단 — 거래량 배수 0배", ok, f"http={stx} {err}")
+    ok, stx, err = bad("분할 주문 횟수", lambda x: x["params"].__setitem__("split_count", 9))
+    check("잘못된 값 저장 차단 — 분할 주문 횟수 9회", ok, f"http={stx} {err}")
+    ok, stx, err = bad("익절 2단계 목표는 앞 단계보다 커야", lambda x: x["params"].__setitem__("ladder", [[13.0, 50], [8.0, 50], [19.0, 50], [26.0, 100]]))
+    check("잘못된 값 저장 차단 — 익절 래더 목표 내림차순", ok, f"http={stx} {err}")
+    ok, stx, err = bad("익절 1단계 비중", lambda x: x["params"].__setitem__("ladder", [[8.0, 0], [13.0, 50], [19.0, 50], [26.0, 100]]))
+    check("잘못된 값 저장 차단 — 익절 비중 0%", ok, f"http={stx} {err}")
+    ok, stx, err = bad("트레일링 구간 경계", lambda x: x["params"].__setitem__("trail", {"zone_low_pct": 10.0, "zone_high_pct": 5.0, "drop_low_pct": 2.5, "drop_high_pct": 3.5}))
+    check("잘못된 값 저장 차단 — 트레일링 경계가 시작보다 낮음", ok, f"http={stx} {err}")
+    ok, stx, err = bad("전략 이름을 입력해 주세요", lambda x: x.__setitem__("name", "   "))
+    check("잘못된 값 저장 차단 — 빈 전략 이름", ok, f"http={stx} {err}")
+    ok, stx, err = bad("최대 보유 종목 수", lambda x: x.__setitem__("max_positions", 99999))
+    check("잘못된 값 저장 차단 — 최대 보유 종목 수 99999", ok, f"http={stx} {err}")
+    st, s3, _ = get("/api/settings")
+    sw3 = next(x for x in (s3.get("strategies") or []) if x["id"] == "swing_breakout")
+    check("거부된 저장은 기존 저장값을 바꾸지 않는다",
+          sw3.get("name") == "스윙 확정돌파 편집" and (sw3.get("params") or {}).get("stop_loss_pct") == -5.5,
+          f"{sw3.get('name')} stop_loss={(sw3.get('params') or {}).get('stop_loss_pct')}")
+    # 기본값으로 초기화한 값(그룹 기본)도 그대로 저장된다
+    arr = json.loads(json.dumps(strs, ensure_ascii=False))
+    sw = next(x for x in arr if x["id"] == "swing_breakout")
+    d = s.get("strategy_defaults", {}).get("swing", {})
+    sw["name"] = d.get("name")
+    sw["budget_per_symbol"] = d.get("budget_per_symbol")
+    sw["max_positions"] = d.get("max_positions")
+    sw["max_daily_buys"] = d.get("max_daily_buys")
+    sw["session_start"] = d.get("session_start")
+    sw["session_end"] = d.get("session_end")
+    sw["params"] = json.loads(json.dumps(d.get("params") or {}, ensure_ascii=False))
+    st, r, _ = post("/api/settings", {"strategies": arr, "strategy_id": "swing_breakout"})
+    st2, s4, _ = get("/api/settings")
+    sw4 = next(x for x in (s4.get("strategies") or []) if x["id"] == "swing_breakout")
+    check("기본값으로 초기화 — 그룹 기본값 저장 성공",
+          st == 200 and r.get("ok") and sw4.get("name") == "스윙 확정돌파"
+          and (sw4.get("params") or {}).get("stop_loss_pct") == -4.0
+          and (sw4.get("params") or {}).get("ladder") == d.get("params", {}).get("ladder"),
+          f"name={sw4.get('name')} stop_loss={(sw4.get('params') or {}).get('stop_loss_pct')}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -1015,6 +1144,7 @@ def main():
         t13_권리보류()
         t14_잔고오류로그()
         t15_전략명_일시_구DB()
+        t16_전략편집1단계()
     finally:
         dash.terminate()
         mock.terminate()

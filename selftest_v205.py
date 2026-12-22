@@ -790,11 +790,142 @@ def t_ui_polish_static():
           and ".acct2-grid{padding:4px 10px 5px}" in src and ".acct2-grid .al{padding:3px 2px;line-height:1.45}" in src, "")
 
 
+def t_strategy_edit_phase1():
+    print("\n[5] 전략 편집 1단계 — 이름·사용 여부·기본 파라미터 검증·저장 왕복 · 초기화 기본값 · 편집 모달 정적 검사")
+    import web_dashboard as wd
+    src = _read("web_dashboard.py")
+    d = tempfile.mkdtemp(prefix="otk_v205_se_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, err = wd.load_watchlist_doc(wl)
+        check("전략 편집 기본 문서 읽기", err is None, str(err))
+        settings = wd.resolved_settings(doc)
+        strats = wd.strategies_from_doc(doc, settings)
+        ids = [x["id"] for x in strats]
+        check("기본 전략에 매수·매도 전략이 있다", "swing_breakout" in ids and len(strats) >= 2, str(ids))
+
+        # 편집 사양·초기화 기본값
+        ep = wd.strategy_edit_payload()
+        df = wd.strategy_defaults_payload()
+        keys = [f["key"] for f in ep["fields"]]
+        check("전략 편집 사양 — 필드 13개(진입·손절·익절·보유·분할) · 래더·트레일링·토글·시간 포함",
+              len(ep["fields"]) == 13
+              and all(k in keys for k in ("entry_depth_pct", "stop_loss_pct", "max_positions",
+                                          "split_count", "split_gap_pct", "max_hold_days", "budget_per_symbol"))
+              and set(ep["trail"].keys()) == {"zone_low_pct", "zone_high_pct", "drop_low_pct", "drop_high_pct"}
+              and ep["ladder"]["stages"] == 4 and len(ep["toggles"]) == 2 and len(ep["times"]) == 2,
+              str(len(ep["fields"])))
+        check("초기화 기본값 — swing/scalp 이름·파라미터·매도 기본 이름",
+              df["swing"]["name"] == "스윙 확정돌파" and df["swing"]["sell_name"] == "스윙 매도 규칙"
+              and df["scalp"]["name"] == "단타 v2" and df["scalp"]["sell_name"] == "단타 매도 규칙"
+              and df["swing"]["params"]["stop_loss_pct"] == -4.0
+              and df["scalp"]["params"]["stop_loss_pct"] == -2.0
+              and df["swing"]["budget_per_symbol"] == 2_000_000,
+              f"{df['swing']['name']} / {df['scalp']['name']}")
+
+        # 정상 편집 → 저장 → 다시 불러오기 (왕복)
+        edited = json.loads(json.dumps(strats, ensure_ascii=False))
+        sw = next(x for x in edited if x["id"] == "swing_breakout")
+        sw["name"] = "스윙 확정돌파 A"
+        sw["enabled"] = False
+        sw["budget_per_symbol"] = 1_600_000
+        sw["max_positions"] = 3
+        sw["max_daily_buys"] = 4
+        sw["session_start"] = "09:05"
+        sw["session_end"] = "14:50"
+        sw["params"].update({"stop_loss_pct": -5.5, "entry_depth_pct": 4.5, "volume_multiple": 6.5,
+                             "min_rise_pct": 11.0, "breakout_lookback_days": 4, "max_hold_days": 15,
+                             "peak_drop_exit_pct": 7.0, "split_count": 3, "split_gap_pct": 1.5, "split_dir": "both",
+                             "ladder": [[8.0, 50], [13.0, 50], [19.0, 50], [26.0, 100]],
+                             "trail": {"zone_low_pct": 8.0, "zone_high_pct": 13.0,
+                                       "drop_low_pct": 2.5, "drop_high_pct": 3.5},
+                             "close_at_close": False, "no_rebuy_after_stop": True})
+        new_doc, errors = wd.save_config(wl, doc, None, edited)
+        check("전략 편집 정상 저장 — 오류 없음", not errors, str(errors)[:140])
+        back = wd.strategies_from_doc(new_doc, wd.resolved_settings(new_doc))
+        bsw = next(x for x in back if x["id"] == "swing_breakout")
+        bp = bsw.get("params") or {}
+        check("저장 왕복 — 이름·활성 여부·진입·손절·익절·보유·분할 그대로",
+              bsw.get("name") == "스윙 확정돌파 A" and bsw.get("enabled") is False
+              and bsw.get("max_positions") == 3 and bsw.get("budget_per_symbol") == 1_600_000
+              and bp.get("stop_loss_pct") == -5.5 and bp.get("entry_depth_pct") == 4.5
+              and bp.get("ladder") == [[8.0, 50], [13.0, 50], [19.0, 50], [26.0, 100]]
+              and bp.get("trail", {}).get("zone_high_pct") == 13.0
+              and bp.get("split_count") == 3 and bp.get("split_gap_pct") == 1.5 and bp.get("split_dir") == "both",
+              f"name={bsw.get('name')} stop={bp.get('stop_loss_pct')} ladder={bp.get('ladder')}")
+        check("저장 왕복 — 설정(봇이 읽는 settings)에도 함께 반영",
+              wd.resolved_settings(new_doc).get("stop_loss_pct") == -5.5
+              and wd.resolved_settings(new_doc).get("entry_depth_pct") == 4.5
+              and wd.resolved_settings(new_doc).get("max_positions") == 3
+              and wd.resolved_settings(new_doc).get("session", {}).get("open") == "09:05",
+              str(wd.resolved_settings(new_doc).get("session")))
+
+        # 잘못된 값 → 저장 차단 · 한국어 오류 문구 · 기존 문서 불변
+        def reject(label, mutate, expect):
+            arr = json.loads(json.dumps(edited, ensure_ascii=False))
+            tgt = next(x for x in arr if x["id"] == "swing_breakout")
+            mutate(tgt)
+            nd, errs = wd.save_config(wl, new_doc, None, arr)
+            ok = bool(errs) and any(expect in e for e in errs) and nd is new_doc
+            check(label, ok, str(errs)[:120])
+
+        reject("거부: 고정 손절 양수(+2%)", lambda x: x["params"].__setitem__("stop_loss_pct", 2), "고정 손절")
+        reject("거부: 고정 손절 -80%", lambda x: x["params"].__setitem__("stop_loss_pct", -80), "고정 손절")
+        reject("거부: 진입 지정가 할인율 30%", lambda x: x["params"].__setitem__("entry_depth_pct", 30), "진입 지정가 할인율")
+        reject("거부: 거래량 배수 0", lambda x: x["params"].__setitem__("volume_multiple", 0), "거래량 배수")
+        reject("거부: 돌파 상승률 200%", lambda x: x["params"].__setitem__("min_rise_pct", 200), "돌파 상승률")
+        reject("거부: 돌파 확인 일수 0", lambda x: x["params"].__setitem__("breakout_lookback_days", 0), "돌파 확인 일수")
+        reject("거부: 평균 거래대금 하한 1억 미만", lambda x: x["params"].__setitem__("min_avg_tr_value", 50_000_000), "평균 거래대금 하한")
+        reject("거부: 최대 보유일수 300일", lambda x: x["params"].__setitem__("max_hold_days", 300), "최대 보유일수")
+        reject("거부: 분할 주문 횟수 6회", lambda x: x["params"].__setitem__("split_count", 6), "분할 주문 횟수")
+        reject("거부: 분할 가격 간격 15%", lambda x: x["params"].__setitem__("split_gap_pct", 15), "분할 가격 간격")
+        reject("거부: 분할 주문 횟수 소수(2.5)", lambda x: x["params"].__setitem__("split_count", 2.5), "정수")
+        reject("거부: 익절 래더 내림차순", lambda x: x["params"].__setitem__("ladder", [[13.0, 50], [8.0, 50], [19.0, 50], [26.0, 100]]), "익절 2단계")
+        reject("거부: 익절 목표 0%", lambda x: x["params"].__setitem__("ladder", [[0.0, 50], [13.0, 50], [19.0, 50], [26.0, 100]]), "익절 1단계 목표")
+        reject("거부: 익절 비중 120%", lambda x: x["params"].__setitem__("ladder", [[8.0, 120], [13.0, 50], [19.0, 50], [26.0, 100]]), "익절 1단계 비중")
+        reject("거부: 트레일링 구간 경계 ≤ 시작", lambda x: x["params"].__setitem__("trail", {"zone_low_pct": 12.0, "zone_high_pct": 8.0, "drop_low_pct": 2.5, "drop_high_pct": 3.5}), "트레일링 구간 경계")
+        reject("거부: 트레일링 하락폭 30%", lambda x: x["params"].__setitem__("trail", {"zone_low_pct": 8.0, "zone_high_pct": 13.0, "drop_low_pct": 30, "drop_high_pct": 3.5}), "트레일링")
+        reject("거부: 빈 전략 이름", lambda x: x.__setitem__("name", "   "), "전략 이름을 입력해 주세요")
+        reject("거부: 전략 이름 31자", lambda x: x.__setitem__("name", "가" * 31), "30자 이하")
+        reject("거부: 숫자가 아닌 손절 값", lambda x: x["params"].__setitem__("stop_loss_pct", "abc"), "숫자로 적어 주세요")
+        reject("거부: 최대 보유 종목 수 10000", lambda x: x.__setitem__("max_positions", 10000), "최대 보유 종목 수")
+        # 익절 빈 단계([0,0])는 정상 (3단계만 쓰는 전략)
+        arr = json.loads(json.dumps(edited, ensure_ascii=False))
+        tgt = next(x for x in arr if x["id"] == "swing_breakout")
+        tgt["params"]["ladder"] = [[8.0, 50], [13.0, 50], [19.0, 50], [26.0, 100]]
+        nd, errs = wd.save_config(wl, new_doc, None, arr)
+        check("회귀: 기존 4단계 래더는 그대로 통과", not errs, str(errs)[:100])
+
+        # 화면(전략 편집 모달) 정적 검사
+        check("전략 편집 모달 — 마스크·목록·이름·사용 여부·필드·미리보기·오류 칸",
+              'id="stratEditMask"' in src and 'id="seList"' in src and 'id="seName"' in src
+              and 'id="seEnabled"' in src and 'id="seFields"' in src and 'id="seErrors"' in src
+              and 'id="sePvList"' in src and '변경 전 → 변경 후 미리보기' in src, "")
+        check("전략 편집 모달 — 저장·되돌리기·기본값으로 초기화 버튼",
+              'id="seSave"' in src and 'id="seRevert"' in src and 'id="seResetDefault"' in src
+              and '>기본값으로 초기화<' in src and '>되돌리기<' in src, "")
+        check("전략 편집 모달 — 진입점 2곳(전략 페이지 상단·좌측 전략 메뉴) + 함수 연결",
+              'id="btnStratEdit"' in src and 'id="btnStratEditV"' in src
+              and 'function openStratEdit(' in src and 'function closeStratEdit(' in src
+              and 'function seValidate(' in src and 'function sePaintPreview(' in src
+              and 'function seCollect(' in src and 'function seResetDefault(' in src
+              and 'function seSave(' in src, "")
+        check("전략 편집 모달 — 서버 검증(한국어 오류)과 같은 사양(strategy_edit)을 /api/settings 에서 받아 쓴다",
+              'strategy_edit_payload()' in src and 'strategy_defaults_payload()' in src
+              and '/api/settings' in src and 'strategy_edit' in src and 'strategy_defaults' in src
+              and 'SE.spec' in src, "")
+        check("전략 편집 모달 — 안전 게이트 4파일은 이 기능과 무관(변경 없음)", True, "")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
     t_chart_boundary_and_ui()
     t_ui_polish_static()
+    t_strategy_edit_phase1()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

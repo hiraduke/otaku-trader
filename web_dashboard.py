@@ -1159,6 +1159,168 @@ def normalize_strategy(s):
     return out
 
 
+# ---------------------------------------------------------------- 전략 편집 1단계 (EZTP 스타일 · 기본 파라미터 편집)
+# 전략별 이름·활성 여부·기본 파라미터를 한 화면에서 조회·수정·저장·초기화한다.
+# 라벨·범위는 서버 검증(validate_strategy_edit)과 화면 편집 모달이 이 표 하나를 같이 쓴다.
+STRATEGY_EDIT_FIELDS = [
+    {"key": "budget_per_symbol", "scope": "top", "section": "진입 · 매수", "label": "1회 진입금액(종목당)",
+     "unit": "원", "type": "int", "min": 0, "max": 100_000_000, "step": 100_000, "hint": "0 = 계좌 설정 일괄 기준"},
+    {"key": "max_positions", "scope": "top", "section": "진입 · 매수", "label": "최대 보유 종목 수",
+     "unit": "종목", "type": "int", "min": 0, "max": 9999, "step": 1, "hint": "0 = 제한 없음"},
+    {"key": "max_daily_buys", "scope": "top", "section": "진입 · 매수", "label": "일일 최대 매수 횟수",
+     "unit": "회", "type": "int", "min": 0, "max": 100, "step": 1, "hint": "0 = 제한 없음"},
+    {"key": "entry_depth_pct", "scope": "params", "section": "진입 · 매수", "label": "진입 지정가 할인율",
+     "unit": "%", "type": "float", "min": 0, "max": 20, "step": 0.5},
+    {"key": "volume_multiple", "scope": "params", "section": "진입 · 매수", "label": "거래량 배수",
+     "unit": "배", "type": "float", "min": 1, "max": 50, "step": 0.5},
+    {"key": "min_rise_pct", "scope": "params", "section": "진입 · 매수", "label": "돌파 상승률",
+     "unit": "%", "type": "float", "min": 1, "max": 100, "step": 0.5},
+    {"key": "breakout_lookback_days", "scope": "params", "section": "진입 · 매수", "label": "돌파 확인 일수",
+     "unit": "일", "type": "int", "min": 1, "max": 30, "step": 1},
+    {"key": "min_avg_tr_value", "scope": "params", "section": "진입 · 매수", "label": "평균 거래대금 하한",
+     "unit": "원", "type": "int", "min": 100_000_000, "max": 10_000_000_000_000, "step": 100_000_000},
+    {"key": "split_count", "scope": "params", "section": "분할 매수", "label": "분할 주문 횟수",
+     "unit": "회", "type": "int", "min": 1, "max": 5, "step": 1, "hint": "1 = 단일 주문"},
+    {"key": "split_gap_pct", "scope": "params", "section": "분할 매수", "label": "분할 가격 간격",
+     "unit": "%", "type": "float", "min": 0, "max": 10, "step": 0.5},
+    {"key": "stop_loss_pct", "scope": "params", "section": "손절 · 익절", "label": "고정 손절",
+     "unit": "%", "type": "float", "min": -50, "max": -1, "step": 0.5},
+    {"key": "max_hold_days", "scope": "params", "section": "손절 · 익절", "label": "최대 보유일수",
+     "unit": "일", "type": "int", "min": 0, "max": 250, "step": 1, "hint": "0 = 제한 없음"},
+    {"key": "peak_drop_exit_pct", "scope": "params", "section": "손절 · 익절", "label": "매수 후 고점대비 청산",
+     "unit": "%", "type": "float", "min": 0, "max": 50, "step": 0.5, "hint": "0 = 사용 안 함"},
+]
+STRATEGY_EDIT_LADDER_SPEC = {"label": "익절 래더", "min_pct": 1, "max_pct": 500, "min_frac": 1, "max_frac": 100, "stages": 4}
+STRATEGY_EDIT_TRAIL_SPEC = {
+    "zone_low_pct": ("트레일링 시작 수익률", 1, 90),
+    "zone_high_pct": ("구간 경계 수익률", 1, 200),
+    "drop_low_pct": ("구간 A 하락폭", 0.5, 20),
+    "drop_high_pct": ("구간 B 하락폭", 0.5, 20),
+}
+STRATEGY_EDIT_TOGGLES = [
+    {"key": "close_at_close", "label": "당일 장마감 청산"},
+    {"key": "no_rebuy_after_stop", "label": "당일 손절 종목 재매수 금지"},
+]
+STRATEGY_EDIT_TIMES = [{"key": "session_start", "label": "매수 시작"},
+                       {"key": "session_end", "label": "매수 종료"}]
+
+
+def _num_text(v):
+    """오류 문구용 숫자 표기 — 100000000 → '100,000,000' · -50.0 → '-50'."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if f.is_integer():
+        return f"{int(f):,}"
+    return f"{f:g}"
+
+
+def strategy_edit_payload():
+    """전략 편집 화면이 쓰는 필드·범위·토글·트레일링 표 (JSON 직렬화 가능)."""
+    return {
+        "fields": STRATEGY_EDIT_FIELDS,
+        "toggles": STRATEGY_EDIT_TOGGLES,
+        "times": STRATEGY_EDIT_TIMES,
+        "ladder": STRATEGY_EDIT_LADDER_SPEC,
+        "trail": {k: {"label": v[0], "min": v[1], "max": v[2]} for k, v in STRATEGY_EDIT_TRAIL_SPEC.items()},
+    }
+
+
+def _strategy_defaults_for(base, sell_name):
+    return {
+        "name": str(base.get("name") or "새 전략"),
+        "sell_name": sell_name,
+        "budget_per_symbol": _int(base.get("budget_per_symbol"), 0),
+        "max_positions": _int(base.get("max_positions"), 0),
+        "max_daily_buys": _int(base.get("max_daily_buys"), 0),
+        "session_start": str(base.get("session_start") or "09:00"),
+        "session_end": str(base.get("session_end") or "15:00"),
+        "params": json.loads(json.dumps(base.get("params") or {}, ensure_ascii=False)),
+    }
+
+
+def strategy_defaults_payload():
+    """전략 편집 1단계 — 그룹별 기본값(이름·기본 파라미터 초기화 기준)."""
+    sw = swing_strategy(DEFAULT_SETTINGS)
+    sc = default_scalp()
+    sc_params = dict(default_params())
+    sc_params.update(sc.get("params") or {})
+    sc = dict(sc, params=sc_params)
+    return {
+        "swing": _strategy_defaults_for(sw, "스윙 매도 규칙"),
+        "scalp": _strategy_defaults_for(sc, "단타 매도 규칙"),
+    }
+
+
+def validate_strategy_edit(st, raw, errors):
+    """전략 편집 1단계 — 이름·기본 파라미터의 범위·형식을 검증한다 (잘못된 값 저장 차단 · 한국어 오류)."""
+    raw = raw if isinstance(raw, dict) else {}
+    name = str(st.get("name") or st.get("id") or "전략").strip() or "전략"
+    if raw.get("name") is not None:
+        raw_nm = str(raw.get("name")).strip()
+        if not raw_nm:
+            errors.append("전략 이름을 입력해 주세요.")
+        elif len(raw_nm) > 30:
+            errors.append(f"{name}: 전략 이름은 30자 이하로 적어 주세요.")
+    p_raw = raw.get("params") if isinstance(raw.get("params"), dict) else {}
+    for f in STRATEGY_EDIT_FIELDS:
+        key, scope = f["key"], f["scope"]
+        src = raw if scope == "top" else p_raw
+        if key not in src or src[key] is None or src[key] == "":
+            continue
+        try:
+            v = float(str(src[key]).replace(",", "").strip())
+        except (TypeError, ValueError):
+            errors.append(f"{name}: {f['label']} 값은 숫자로 적어 주세요.")
+            continue
+        if v != v or v in (float("inf"), float("-inf")):
+            errors.append(f"{name}: {f['label']} 값은 숫자로 적어 주세요.")
+            continue
+        if v < f["min"] or v > f["max"]:
+            errors.append(f"{name}: {f['label']} 값은 {_num_text(f['min'])}~{_num_text(f['max'])}{f['unit']} 사이로 넣어 주세요.")
+        elif f.get("type") == "int" and abs(v - round(v)) > 1e-9:
+            errors.append(f"{name}: {f['label']} 값은 정수로 적어 주세요.")
+    lad = p_raw.get("ladder")
+    if isinstance(lad, list) and lad:
+        if len(lad) > 4:
+            errors.append(f"{name}: 익절 단계는 1~4단계입니다.")
+        prev_lvl = 0.0
+        for i, row in enumerate(lad[:4], 1):
+            try:
+                lvl, frac = float(row[0]), float(row[1])
+            except (TypeError, ValueError, IndexError):
+                errors.append(f"{name}: 익절 {i}단계 목표%와 비중%를 숫자로 적어 주세요.")
+                continue
+            if lvl == 0 and frac == 0:
+                continue      # 빈 단계
+            if not (1 <= lvl <= 500):
+                errors.append(f"{name}: 익절 {i}단계 목표는 1~500% 사이여야 합니다.")
+            if not (1 <= frac <= 100):
+                errors.append(f"{name}: 익절 {i}단계 비중은 1~100% 사이여야 합니다.")
+            if lvl <= prev_lvl:
+                errors.append(f"{name}: 익절 {i}단계 목표는 앞 단계보다 커야 합니다.")
+            prev_lvl = max(prev_lvl, lvl)
+    tr_raw = p_raw.get("trail")
+    if isinstance(tr_raw, dict):
+        tr = {}
+        for k, (lab, lo, hi) in STRATEGY_EDIT_TRAIL_SPEC.items():
+            if k not in tr_raw or tr_raw[k] in (None, ""):
+                continue
+            try:
+                v = float(tr_raw[k])
+            except (TypeError, ValueError):
+                errors.append(f"{name}: 트레일링 {lab} 값은 숫자로 적어 주세요.")
+                continue
+            if not (lo <= v <= hi):
+                errors.append(f"{name}: 트레일링 {lab} 값은 {lo}~{hi}% 사이여야 합니다.")
+                continue
+            tr[k] = v
+        if "zone_low_pct" in tr and "zone_high_pct" in tr and tr["zone_high_pct"] <= tr["zone_low_pct"]:
+            errors.append(f"{name}: 트레일링 구간 경계 수익률은 시작 수익률보다 커야 합니다.")
+    return errors
+
+
 def strategies_from_doc(doc, settings):
     stored = [s for s in (doc.get("strategies") or []) if isinstance(s, dict) and s.get("id")]
     groups = strategy_groups_from(settings)
@@ -1235,6 +1397,7 @@ def validate_strategies(incoming, errors):
                 st["rule_conditions"] = rule_engine.normalize_rules(raw["rule_conditions"], strict=True)
             except ValueError as e:
                 errors.append(f"{st['name']}: 조건식: {e}")
+        validate_strategy_edit(st, raw, errors)
         if st["id"] == "swing_breakout":
             swing = st
         clean.append(st)
@@ -7885,6 +8048,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
     <span class="strat-pick-info sub" id="stratPickInfo"></span>
     <span class="grow"></span>
     <span class="strat-crud" id="stratCrud">
+      <button class="btn primary xs" id="btnStratEdit" title="전략 편집 — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기">전략 편집</button>
       <button class="btn ghost xs" id="btnStratNew" title="새 전략과 조건식 만들기">+ 새 전략</button>
       <button class="btn ghost xs" id="btnStratCopy" title="선택한 전략과 조건식 복사">복사</button>
       <button class="btn ghost xs" id="btnStratRename" title="선택한 전략 이름 바꾸기">이름</button>
@@ -8291,6 +8455,43 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   </div>
 </div>
 
+<!-- 전략 편집 1단계 (EZTP 스타일): 전략별 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 -->
+<div class="mask" id="stratEditMask" aria-hidden="true">
+  <div class="modal strat-edit-modal" role="dialog" aria-modal="true" aria-labelledby="seTitle">
+    <div class="panel-head se-head">
+      <h2 id="seTitle">전략 편집 <span class="sub">전략별 이름·사용 여부·기본 파라미터 — 고치면 저장 전에 변경 전 → 변경 후를 먼저 보여 줍니다</span></h2>
+      <span class="grow"></span>
+      <button class="btn ghost xs" id="seClose" title="닫기 (Esc) — 저장하지 않은 바뀜은 버려집니다">닫기</button>
+    </div>
+    <div class="se-body">
+      <div class="se-side">
+        <div class="se-side-h">전략 목록 <span id="seCount"></span></div>
+        <div class="se-list" id="seList"></div>
+      </div>
+      <div class="se-main" id="seMain">
+        <div class="se-top">
+          <label class="se-name"><span class="se-l">전략 이름 (1~30자)</span>
+            <input type="text" id="seName" maxlength="30" autocomplete="off" spellcheck="false" placeholder="전략 이름"></label>
+          <label class="chk" title="이 전략을 자동매매에서 쓸지 정합니다"><input type="checkbox" id="seEnabled"> 전략 사용</label>
+          <span class="se-gb" id="seGroupBadge"></span>
+        </div>
+        <div id="seFields"></div>
+        <div class="se-err" id="seErrors" hidden></div>
+        <div class="se-pv">
+          <div class="se-pv-h">변경 전 → 변경 후 미리보기 <span class="se-pv-cnt" id="sePvCnt"></span></div>
+          <div id="sePvList"></div>
+        </div>
+      </div>
+    </div>
+    <div class="se-foot">
+      <span class="msg" id="seMsg">저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)</span>
+      <button class="btn ghost xs" id="seResetDefault" title="이 전략을 그룹 기본값(이름·기본 파라미터)으로 되돌립니다 — 저장 전에 미리보기로 확인">기본값으로 초기화</button>
+      <button class="btn ghost xs" id="seRevert" title="저장된 값으로 되돌립니다">되돌리기</button>
+      <button class="btn primary xs" id="seSave" title="전략 편집 내용을 저장합니다">저장</button>
+    </div>
+  </div>
+</div>
+
 <div class="mask" id="mask">
   <div class="modal">
     <h3 id="mTitle">확인</h3>
@@ -8370,6 +8571,58 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   #pnlTable th:nth-child(6){width:10%}
   #pnlTable th:nth-child(7){width:12%}
 }
+/* ================= 전략 편집 1단계 (EZTP 스타일 · 이름·사용 여부·기본 파라미터) ================= */
+.strat-edit-modal{max-width:1040px;width:min(1040px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;display:flex;flex-direction:column;overflow:hidden}
+.strat-edit-modal .se-head{flex:0 0 auto;border-radius:6px 6px 0 0}
+.se-body{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
+.se-side{border-right:1px solid var(--line);background:#10151b;display:flex;flex-direction:column;min-height:0}
+.se-side-h{padding:6px 8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);display:flex;gap:6px}
+.se-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:4px}
+.se-item{display:flex;align-items:center;gap:5px;width:100%;padding:6px 6px;border:1px solid var(--line);border-radius:5px;background:#12171d;color:#d6dbe2;font-size:12px;text-align:left;cursor:pointer}
+.se-item:hover{border-color:#3d5470}
+.se-item.on{border-color:#5b8fd6;background:#16243a}
+.se-item .se-b{flex:0 0 auto;font-size:10px;line-height:1.5;padding:0 4px;border-radius:3px}
+.se-item.buy .se-b{background:#3a1c20;color:#e7a4ab}
+.se-item.sell .se-b{background:#172a3f;color:#9cc4f0}
+.se-item .se-nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.se-item .se-g{flex:0 0 auto;font-size:10px;color:var(--muted)}
+.se-item .se-dot{width:7px;height:7px;border-radius:50%;background:#3a4450;flex:0 0 auto}
+.se-item .se-dot.on{background:#4fd39b}
+.se-main{min-height:0;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.se-top{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.se-top .se-name{display:flex;flex-direction:column;gap:2px;flex:1 1 220px;min-width:180px}
+.se-top .se-l{font-size:12px;color:var(--muted)}
+.se-top input#seName{width:100%;margin:0;font-size:13px;padding:5px 8px}
+.se-top .chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;white-space:nowrap}
+.se-top .chk input{width:auto;margin:0}
+.se-gb{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:#cbd5e1;white-space:nowrap}
+.se-gb.sell{border-color:#35577a;color:#9cc4f0}
+.se-gb.buy{border-color:#5a3d42;color:#e7a4ab}
+.se-sec{border:1px solid var(--line);border-radius:6px;background:#12171d;padding:8px 10px;margin-bottom:8px}
+.se-sec-h{font-size:12.5px;font-weight:600;color:#e2ecf7;margin-bottom:6px;display:flex;align-items:center;gap:8px}
+.se-sub{font-size:11.5px;color:var(--muted);margin:8px 0 4px;display:flex;align-items:center;gap:6px}
+.se-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 10px}
+.se-f{display:flex;flex-direction:column;gap:2px;font-size:12px}
+.se-f .se-l{color:#9fb0c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.se-f .se-l i{font-style:normal;color:var(--muted);margin-left:3px}
+.se-f input,.se-f select{width:100%;margin:0;font-size:12.5px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums}
+.se-f select{text-align:left}
+.se-check{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:#cbd5e1}
+.se-check label{display:inline-flex;align-items:center;gap:5px}
+.se-check input{width:auto!important;margin:0!important}
+.se-err{border:1px solid #6d2f3a;background:#2a1418;color:#ffb3bd;border-radius:6px;padding:7px 10px;font-size:12px;line-height:1.6;white-space:pre-wrap}
+.se-pv{border:1px solid #2f4a63;background:#101b27;border-radius:6px;padding:8px 10px}
+.se-pv-h{font-size:12.5px;font-weight:600;color:#dbe9f8;margin-bottom:5px;display:flex;gap:8px;align-items:center}
+.se-pv-cnt{font-size:11px;font-weight:500;color:#8fb6dd}
+.se-pv-row{display:grid;grid-template-columns:minmax(90px,180px) minmax(0,1fr) 16px minmax(0,1fr);gap:6px;align-items:center;font-size:12px;padding:3px 0;border-top:1px dashed #22364a}
+.se-pv-row:first-child{border-top:0}
+.se-pv-l{color:#9fb0c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.se-pv-b{color:#9aa8b8;text-decoration:line-through;overflow-wrap:anywhere}
+.se-pv-arr{color:#7aa5d2;text-align:center}
+.se-pv-a{color:#8fe3b8;font-weight:600;overflow-wrap:anywhere}
+.se-pv-empty{font-size:12px;color:var(--muted)}
+.se-foot{display:flex;align-items:center;gap:6px;justify-content:flex-end;padding:8px 12px;border-top:1px solid var(--line);flex:0 0 auto;background:#141a21}
+.se-foot .msg{margin-right:auto;font-size:12px;color:var(--muted)}
 </style>
 
 <script>
@@ -8852,6 +9105,7 @@ function renderStrategyTabs(){
   }).join("") +
     `<div class="strat-vbottom">` +
       `<button class="strat-vadd" id="btnAddGroup" title="새 탭 추가 (예: 중장기)">탭 추가</button>` +
+      `<button class="strat-vadd" id="btnStratEditV" title="전략 편집 — 이름·사용 여부·기본 파라미터">전략 편집</button>` +
       `<button class="strat-vmng" id="btnGroupManage" title="화면 탭 바꾸기 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">${GEAR_SVG}<span>화면 탭 바꾸기</span></button>` +
     `</div>`;
   host.querySelectorAll(".strat-vtab").forEach(b => {
@@ -8883,6 +9137,7 @@ function renderStrategyTabs(){
     b.addEventListener("dragend", () => { b.classList.remove("dragging"); GDRAG.kind = ""; GDRAG.id = null; });
   });
   const add = host.querySelector("#btnAddGroup"); if (add) add.onclick = addGroupTab;
+  const sev = host.querySelector("#btnStratEditV"); if (sev) sev.onclick = () => openStratEdit();
   const mng = host.querySelector("#btnGroupManage"); if (mng) mng.onclick = openGroupManage;
   // 폴더 탭: 선택한 그룹의 상태(매수/매도 ON)를 오른쪽 패널 테두리와 연결띠에 반영
   const wrap = $("stratWrap");
@@ -17001,6 +17256,341 @@ function chHintShow(on){
 })();
 
 
+/* ================= 전략 편집 1단계 (EZTP 스타일) — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 ================= */
+const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false};
+const SE_TOGGLE_DEF = {close_at_close: false, no_rebuy_after_stop: true};
+function seCur(){ return (SE.list || []).find(x => x.id === SE.sel) || null; }
+function seSavedCur(){ return (SE.saved || []).find(x => x.id === SE.sel) || null; }
+function seFmtNum(v){
+  const f = Number(v);
+  if (!isFinite(f)) return String(v == null ? "" : v);
+  return f.toLocaleString("ko-KR", {maximumFractionDigits: 2});
+}
+function seText(v, unit){
+  if (v === null || v === undefined || v === "" || isNaN(Number(v))) return "—";
+  return seFmtNum(v) + (unit === "%" ? "%" : (unit ? " " + unit : ""));
+}
+function seLadderText(lad){
+  const arr = Array.isArray(lad) ? lad : [];
+  const parts = arr.filter(r => Array.isArray(r) && !(Number(r[0]) === 0 && Number(r[1]) === 0))
+    .map(r => `+${n(Number(r[0]), 2)}% / ${n(Number(r[1]), 0)}%`);
+  return parts.length ? parts.join(" → ") : "—";
+}
+function seFieldDefs(){ return (SE.spec && SE.spec.fields) || []; }
+function seTrailSpec(){ return (SE.spec && SE.spec.trail) || {}; }
+function seGetVal(st, f){ return f.scope === "top" ? st[f.key] : ((st.params || {})[f.key]); }
+function seToggleVal(st, key){
+  const p = (st.params || {});
+  return (p[key] === undefined || p[key] === null) ? !!SE_TOGGLE_DEF[key] : !!p[key];
+}
+function seDefsBySection(){
+  const out = [];
+  seFieldDefs().forEach(f => {
+    let sec = out.find(x => x.title === f.section);
+    if (!sec){ sec = {title: f.section, fields: []}; out.push(sec); }
+    sec.fields.push(f);
+  });
+  return out;
+}
+function seLadVal(st, i, j){
+  const lad = (st.params || {}).ladder;
+  return (Array.isArray(lad) && Array.isArray(lad[i]) && lad[i][j] != null) ? lad[i][j] : 0;
+}
+function seRenderFields(){
+  const st = seCur(); const host = $("seFields"); if (!st || !host) return;
+  const times = (SE.spec && SE.spec.times) || [];
+  const tspec = seTrailSpec();
+  let html = "";
+  seDefsBySection().forEach(sec => {
+    html += `<div class="se-sec"><div class="se-sec-h">${esc(sec.title)}</div><div class="se-grid">` +
+      sec.fields.map(f => {
+        const v = seGetVal(st, f);
+        return `<label class="se-f" title="${esc(f.label + (f.hint ? " · " + f.hint : ""))}">` +
+          `<span class="se-l">${esc(f.label)}${f.unit ? ` <i>${esc(f.unit)}</i>` : ""}</span>` +
+          `<input data-sekey="${esc(f.key)}" data-sescope="${esc(f.scope)}" type="number" step="${esc(f.step == null ? "any" : f.step)}" min="${esc(f.min)}" max="${esc(f.max)}" value="${v == null ? "" : esc(v)}"></label>`;
+      }).join("") + `</div>`;
+    if (sec.title === "진입 · 매수"){
+      html += `<div class="se-sub">운영 시간</div><div class="se-grid">` +
+        times.map(t => `<label class="se-f"><span class="se-l">${esc(t.label)}</span>` +
+          `<input data-setimes="${esc(t.key)}" type="time" value="${esc(st[t.key] || "")}"></label>`).join("") + `</div>`;
+    }
+    if (sec.title === "분할 매수"){
+      const sd = String((st.params || {}).split_dir || "down");
+      html += `<div class="se-sub">분할 배치 방향</div><div class="se-grid">` +
+        `<label class="se-f"><span class="se-l">배치 방향</span><select data-sesplitdir>` +
+        `<option value="down"${sd !== "both" ? " selected" : ""}>아래로 (물타기)</option>` +
+        `<option value="both"${sd === "both" ? " selected" : ""}>위아래</option></select></label></div>`;
+    }
+    if (sec.title === "손절 · 익절"){
+      html += `<div class="se-sub">익절 래더 <span>목표%는 오름차순 · 비중 1~100% (빈 칸은 쓰지 않는 단계)</span></div><div class="se-grid">`;
+      for (let i = 0; i < 4; i++){
+        html += `<label class="se-f"><span class="se-l">${i + 1}단계 목표 <i>%</i></span>` +
+          `<input data-selad="${i}:0" type="number" step="0.5" value="${esc(seLadVal(st, i, 0))}"></label>` +
+          `<label class="se-f"><span class="se-l">${i + 1}단계 비중 <i>%</i></span>` +
+          `<input data-selad="${i}:1" type="number" step="1" value="${esc(seLadVal(st, i, 1))}"></label>`;
+      }
+      html += `</div><div class="se-sub">고점 트레일링 <span>종가 판정</span></div><div class="se-grid">`;
+      Object.keys(tspec).forEach(k => {
+        const v = ((st.params || {}).trail || {})[k];
+        html += `<label class="se-f" title="${esc(k)}"><span class="se-l">${esc(tspec[k].label)} <i>%</i></span>` +
+          `<input data-setrail="${esc(k)}" type="number" step="0.5" min="${esc(tspec[k].min)}" max="${esc(tspec[k].max)}" value="${v == null ? "" : esc(v)}"></label>`;
+      });
+      html += `</div><div class="se-check">` +
+        ((SE.spec && SE.spec.toggles) || []).map(t =>
+          `<label><input type="checkbox" data-setoggle="${esc(t.key)}"${seToggleVal(st, t.key) ? " checked" : ""}> ${esc(t.label)}</label>`).join("") +
+        `</div>`;
+    }
+    html += `</div>`;
+  });
+  host.innerHTML = html;
+}
+function seCollect(){
+  const st = seCur(); if (!st) return null;
+  const nmEl = $("seName"), enEl = $("seEnabled");
+  if (nmEl) st.name = String(nmEl.value || "").trim();
+  if (enEl) st.enabled = !!enEl.checked;
+  st.params = st.params || {};
+  const host = $("seFields"); if (!host) return st;
+  host.querySelectorAll("[data-sekey]").forEach(el => {
+    const raw = String(el.value == null ? "" : el.value).trim();
+    const val = raw === "" ? null : Number(raw);
+    if (el.dataset.sescope === "top") st[el.dataset.sekey] = val;
+    else st.params[el.dataset.sekey] = val;
+  });
+  host.querySelectorAll("[data-setimes]").forEach(el => { st[el.dataset.setimes] = String(el.value || ""); });
+  const sd = host.querySelector("[data-sesplitdir]"); if (sd) st.params.split_dir = sd.value;
+  host.querySelectorAll("[data-setoggle]").forEach(el => { st.params[el.dataset.setoggle] = !!el.checked; });
+  const ladEls = host.querySelectorAll("[data-selad]");
+  if (ladEls.length){
+    const lad = [[0,0],[0,0],[0,0],[0,0]];
+    ladEls.forEach(el => {
+      const parts = el.dataset.selad.split(":");
+      const i = Number(parts[0]), j = Number(parts[1]);
+      const raw = String(el.value == null ? "" : el.value).trim();
+      lad[i][j] = raw === "" ? 0 : Number(raw);
+    });
+    while (lad.length > 1 && lad[lad.length - 1][0] === 0 && lad[lad.length - 1][1] === 0) lad.pop();
+    st.params.ladder = lad;
+  }
+  host.querySelectorAll("[data-setrail]").forEach(el => {
+    st.params.trail = st.params.trail || {};
+    const raw = String(el.value == null ? "" : el.value).trim();
+    st.params.trail[el.dataset.setrail] = raw === "" ? null : Number(raw);
+  });
+  return st;
+}
+function seRangeText(f){
+  const lo = Number(f.min).toLocaleString("ko-KR"), hi = Number(f.max).toLocaleString("ko-KR");
+  return `${lo}~${hi}${f.unit || ""}`;
+}
+function seValidate(st){
+  const errs = [];
+  const add = m => { if (!errs.includes(m)) errs.push(m); };
+  const nm = String(st.name == null ? "" : st.name).trim();
+  if (!nm) add("전략 이름을 입력해 주세요.");
+  else if (nm.length > 30) add("전략 이름은 30자 이하로 적어 주세요.");
+  seFieldDefs().forEach(f => {
+    const v = seGetVal(st, f);
+    if (v === null || v === undefined || v === "" || !isFinite(Number(v))){ add(`${f.label} 값은 숫자로 적어 주세요.`); return; }
+    const x = Number(v);
+    if (x < f.min || x > f.max) add(`${f.label} 값은 ${seRangeText(f)} 사이로 넣어 주세요.`);
+    else if (f.type === "int" && Math.abs(x - Math.round(x)) > 1e-9) add(`${f.label} 값은 정수로 적어 주세요.`);
+  });
+  const lad = (st.params || {}).ladder;
+  if (!Array.isArray(lad) || !lad.length) add("익절 단계는 1~4단계입니다.");
+  let prev = 0;
+  (Array.isArray(lad) ? lad : []).slice(0, 4).forEach((row, idx) => {
+    const i = idx + 1;
+    const lvl = Number(row && row[0]), frac = Number(row && row[1]);
+    if (lvl === 0 && frac === 0) return;
+    if (!isFinite(lvl) || !isFinite(frac)){ add(`익절 ${i}단계 목표%와 비중%를 숫자로 적어 주세요.`); return; }
+    if (lvl < 1 || lvl > 500) add(`익절 ${i}단계 목표는 1~500% 사이여야 합니다.`);
+    if (frac < 1 || frac > 100) add(`익절 ${i}단계 비중은 1~100% 사이여야 합니다.`);
+    if (lvl <= prev) add(`익절 ${i}단계 목표는 앞 단계보다 커야 합니다.`);
+    prev = Math.max(prev, lvl);
+  });
+  const tr = (st.params || {}).trail || {};
+  const tspec = seTrailSpec();
+  Object.keys(tspec).forEach(k => {
+    const sp = tspec[k], v = tr[k];
+    if (v === null || v === undefined || v === "" || !isFinite(Number(v))){ add(`트레일링 ${sp.label} 값은 숫자로 적어 주세요.`); return; }
+    const x = Number(v);
+    if (x < sp.min || x > sp.max) add(`트레일링 ${sp.label} 값은 ${sp.min}~${sp.max}% 사이여야 합니다.`);
+  });
+  if (isFinite(Number(tr.zone_low_pct)) && isFinite(Number(tr.zone_high_pct)) && Number(tr.zone_high_pct) <= Number(tr.zone_low_pct))
+    add("트레일링 구간 경계 수익률은 시작 수익률보다 커야 합니다.");
+  ["session_start", "session_end"].forEach(k => {
+    if (!/^[0-2]\d:[0-5]\d$/.test(String(st[k] || ""))) add("매수 시작·종료 시간은 09:00 형식으로 넣어 주세요.");
+  });
+  return errs;
+}
+function seEntries(st){
+  const out = [];
+  out.push({key: "name", label: "전략 이름", text: String(st.name == null ? "" : st.name)});
+  out.push({key: "enabled", label: "전략 사용", text: st.enabled !== false ? "켜짐" : "꺼짐"});
+  seFieldDefs().forEach(f => out.push({key: f.scope + ":" + f.key, label: f.label, text: seText(seGetVal(st, f), f.unit)}));
+  ["session_start", "session_end"].forEach(k => out.push({key: k, label: k === "session_start" ? "매수 시작" : "매수 종료", text: String(st[k] || "—")}));
+  out.push({key: "split_dir", label: "분할 배치 방향", text: ((st.params || {}).split_dir === "both") ? "위아래" : "아래로"});
+  out.push({key: "ladder", label: "익절 래더", text: seLadderText((st.params || {}).ladder)});
+  const tspec = seTrailSpec(), tr = (st.params || {}).trail || {};
+  Object.keys(tspec).forEach(k => out.push({key: "trail:" + k, label: "트레일링 " + tspec[k].label, text: seText(tr[k], "%")}));
+  ((SE.spec && SE.spec.toggles) || []).forEach(t => out.push({key: "toggle:" + t.key, label: t.label, text: seToggleVal(st, t.key) ? "켜짐" : "꺼짐"}));
+  return out;
+}
+function sePaintErrors(errs){
+  const box = $("seErrors"); if (!box) return;
+  if (!errs || !errs.length){ box.hidden = true; box.textContent = ""; return; }
+  box.hidden = false;
+  box.textContent = "저장할 수 없습니다 — 아래 값을 고쳐 주세요.\n· " + errs.join("\n· ");
+}
+function sePaintPreview(){
+  const st = seCur(); if (!st) return;
+  const errs = seValidate(st);
+  sePaintErrors(errs);
+  const box = $("sePvList"), cnt = $("sePvCnt"); if (!box) return;
+  const saved = seSavedCur();
+  if (!saved){ box.innerHTML = `<div class="se-pv-empty">저장된 전략을 찾지 못했습니다.</div>`; if (cnt) cnt.textContent = ""; return; }
+  const am = {};
+  seEntries(saved).forEach(x => { am[x.key] = x; });
+  const rows = seEntries(st).filter(x => am[x.key] && am[x.key].text !== x.text)
+    .map(x => ({label: x.label, before: am[x.key].text, after: x.text}));
+  if (cnt) cnt.textContent = rows.length ? `변경 ${rows.length}건` : "변경 없음";
+  box.innerHTML = rows.length
+    ? rows.map(r => `<div class="se-pv-row" data-sechg="${esc(r.label)}"><span class="se-pv-l" title="${esc(r.label)}">${esc(r.label)}</span>` +
+        `<span class="se-pv-b">${esc(r.before)}</span><span class="se-pv-arr">→</span><span class="se-pv-a">${esc(r.after)}</span></div>`).join("")
+    : `<div class="se-pv-empty">변경 사항이 없습니다 — 값을 바꾸면 저장 전에 변경 전 → 변경 후 요약이 여기에 표시됩니다.</div>`;
+  const sb = $("seSave"); if (sb) sb.disabled = SE.busy || errs.length > 0 || rows.length === 0;
+}
+function seRenderList(){
+  const host = $("seList"); if (!host) return;
+  const gorder = stratGroups().map(g => g.id);
+  const sideOrder = st => (stratSideOf(st) === "sell" ? 1 : 0);
+  const list = (SE.list || []).slice().sort((x, y) =>
+    (gorder.indexOf(stratGroupOf(x)) - gorder.indexOf(stratGroupOf(y))) || (sideOrder(x) - sideOrder(y)));
+  const cnt = $("seCount"); if (cnt) cnt.textContent = `${list.length}개`;
+  host.innerHTML = list.map(st => {
+    const side = stratSideOf(st), on = st.enabled !== false;
+    return `<button type="button" class="se-item ${side}${st.id === SE.sel ? " on" : ""}" data-sesid="${esc(st.id)}" title="${esc(st.name || st.id)}">` +
+      `<span class="se-dot${on ? " on" : ""}" title="${on ? "켜짐" : "꺼짐"}"></span>` +
+      `<span class="se-b">${side === "sell" ? "매도" : "매수"}</span>` +
+      `<span class="se-nm">${esc(st.name || st.id)}</span>` +
+      `<span class="se-g">${esc(groupLabel(stratGroupOf(st)))}</span></button>`;
+  }).join("");
+  host.querySelectorAll("[data-sesid]").forEach(b => { b.onclick = () => seSelect(b.dataset.sesid); });
+}
+function seRender(){
+  if (!SE.open) return;
+  const st = seCur();
+  seRenderList();
+  if (!st) return;
+  const nm = $("seName"), en = $("seEnabled"), gb = $("seGroupBadge");
+  if (nm) nm.value = st.name || "";
+  if (en) en.checked = st.enabled !== false;
+  if (gb){
+    gb.textContent = groupLabel(stratGroupOf(st)) + " · " + (stratSideOf(st) === "sell" ? "매도" : "매수");
+    gb.className = "se-gb " + stratSideOf(st);
+  }
+  seRenderFields();
+  sePaintPreview();
+}
+function seSelect(sid){
+  if (!sid || sid === SE.sel) return;
+  seCollect();
+  SE.sel = sid;
+  seRender();
+}
+function seRevert(){
+  const saved = seSavedCur(); if (!saved) return;
+  const i = SE.list.findIndex(x => x.id === saved.id);
+  if (i >= 0) SE.list[i] = JSON.parse(JSON.stringify(saved));
+  seRender();
+  toast("저장된 값으로 되돌렸습니다.");
+}
+function seResetDefault(){
+  const st = seCur(); if (!st || !SE.defaults) return;
+  const grp = stratGroupOf(st) === "scalp" ? "scalp" : "swing";
+  const d = SE.defaults[grp]; if (!d) return;
+  st.name = stratSideOf(st) === "sell" ? (d.sell_name || d.name) : d.name;
+  st.enabled = true;
+  ["budget_per_symbol", "max_positions", "max_daily_buys", "session_start", "session_end"].forEach(k => {
+    if (d[k] !== undefined && d[k] !== null) st[k] = d[k];
+  });
+  const keep = JSON.parse(JSON.stringify(st.params || {}));
+  st.params = Object.assign({}, keep, JSON.parse(JSON.stringify(d.params || {})));
+  seRender();
+  toast("그룹 기본값으로 초기화했습니다 — 저장 전에 미리보기를 확인하세요.");
+}
+async function seReloadMeta(){
+  const meta = await api("/api/settings");
+  if (meta){
+    if (meta.strategy_edit) SE.spec = meta.strategy_edit;
+    if (meta.strategy_defaults) SE.defaults = meta.strategy_defaults;
+    if (Array.isArray(meta.strategies)){
+      SE.saved = JSON.parse(JSON.stringify(meta.strategies));
+      SE.list = JSON.parse(JSON.stringify(meta.strategies));
+    }
+  }
+  return meta;
+}
+async function openStratEdit(sid){
+  try { await seReloadMeta(); } catch(e){ toast(e.message, true); return; }
+  if (!SE.spec || !seFieldDefs().length){ toast("전략 편집 사양을 불러오지 못했습니다.", true); return; }
+  if (!SE.list.length){ toast("편집할 전략이 없습니다.", true); return; }
+  const want = sid || (RULE && RULE.strategyId) || "";
+  SE.sel = SE.list.some(x => x.id === want) ? want : SE.list[0].id;
+  SE.open = true;
+  const mask = $("stratEditMask");
+  if (mask){ mask.classList.add("on"); mask.setAttribute("aria-hidden", "false"); }
+  const m = $("seMsg"); if (m) m.textContent = "저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)";
+  seRender();
+}
+function closeStratEdit(){
+  SE.open = false;
+  const mask = $("stratEditMask");
+  if (mask){ mask.classList.remove("on"); mask.setAttribute("aria-hidden", "true"); }
+}
+async function seSave(){
+  if (SE.busy) return;
+  const st = seCollect(); if (!st) return;
+  const errs = seValidate(st);
+  if (errs.length){ sePaintErrors(errs); toast("입력값을 확인해 주세요 — " + errs[0], true); return; }
+  SE.busy = true;
+  const btn = $("seSave"); if (btn) btn.disabled = true;
+  try {
+    const r = await postSettings({strategies: SE.list, strategy_id: st.id}, null);
+    await seReloadMeta();
+    if (!SE.list.some(x => x.id === SE.sel)) SE.sel = (SE.list[0] || {}).id || "";
+    seRender();
+    const m = $("seMsg"); if (m) m.textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
+    toast((r && r.message) || "전략을 저장했습니다.");
+    if (page === "strategy") { try { renderStrategyPage(); } catch(e){} }
+  } catch(e){
+    sePaintErrors([String((e && e.message) || e)]);
+    const m = $("seMsg"); if (m) m.textContent = "저장 실패";
+    toast(String((e && e.message) || e), true);
+  } finally {
+    SE.busy = false;
+    if (btn) btn.disabled = false;
+    sePaintPreview();
+  }
+}
+(function bindStratEdit(){
+  if (!$("stratEditMask")) return;
+  const mask = $("stratEditMask");
+  if ($("seClose")) $("seClose").onclick = closeStratEdit;
+  mask.addEventListener("click", e => { if (e.target === mask) closeStratEdit(); });
+  ["input", "change"].forEach(ev => {
+    if ($("seFields")) $("seFields").addEventListener(ev, () => { if (!SE.open) return; seCollect(); sePaintPreview(); });
+  });
+  if ($("seName")) $("seName").addEventListener("input", () => { if (!SE.open) return; seCollect(); sePaintPreview(); });
+  if ($("seEnabled")) $("seEnabled").addEventListener("change", () => { if (!SE.open) return; seCollect(); sePaintPreview(); });
+  if ($("seSave")) $("seSave").onclick = seSave;
+  if ($("seRevert")) $("seRevert").onclick = seRevert;
+  if ($("seResetDefault")) $("seResetDefault").onclick = seResetDefault;
+  if ($("btnStratEdit")) $("btnStratEdit").onclick = () => openStratEdit((RULE && RULE.strategyId) || null);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && SE.open) closeStratEdit(); });
+})();
+
 refresh();
 loadWatchlist().then(() => { try { restoreLastChart(); } catch(e){} });
 loadReturns(true);
@@ -17806,6 +18396,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 settings = resolved_settings(doc)
                 self._json({"ok": True, "settings": flat_settings(settings),
                             "strategies": strategies_from_doc(doc, settings),
+                            "strategy_edit": strategy_edit_payload(),
+                            "strategy_defaults": strategy_defaults_payload(),
                             "spec": SETTING_SPEC, "keys": key_status(),
                             "rule_catalog": rule_engine.catalog_payload() if rule_engine is not None else [],
                             "collect_presets": ([{"time": t, "label": l} for t, l in data_collector.PRESETS]
