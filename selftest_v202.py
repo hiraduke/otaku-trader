@@ -284,8 +284,8 @@ def run_checks(pg):
         b.click();
         return {before, after, restored: [b.textContent, localStorage.getItem('kisDashSound')]};
     })()""")
-    check("체결음 버튼 ON/OFF 토글 + 저장", "OFF" in snd["after"][0] and snd["after"][1] == "0"
-          and "ON" in snd["restored"][0], str(snd))
+    check("체결음 버튼 켜짐/꺼짐 전환 + 저장", "꺼짐" in snd["after"][0] and snd["after"][1] == "0"
+          and "켜짐" in snd["restored"][0], str(snd))
     check("Web Audio 기반(외부 파일 없음)", pg.evaluate("!!(window.AudioContext||window.webkitAudioContext)"))
 
     # ---------------- 4. 관심종목 ----------------
@@ -646,8 +646,8 @@ def run_checks(pg):
         tags = pg.evaluate("Array.from(document.querySelectorAll('.strat-card[data-id=\"swing_sell\"] .tag')).map(x=>x.textContent.trim())")
         st, js = jhttp("/api/settings")
         s_sell = next((x for x in ((js or {}).get("strategies") or []) if x.get("id") == "swing_sell"), {})
-        check("#2378-2 스윙 매도 규칙 — supported True · 전략 사용 체크 시 배지 '봇 적용 중'(준비 중 아님)",
-              s_sell.get("supported") is True and (not tags or all(t == "봇 적용 중" for t in tags)),
+        check("#2378-2 스윙 매도 규칙 — supported True · 전략 사용 체크 시 배지 '자동매매 적용 중'(준비 중 아님)",
+              s_sell.get("supported") is True and (not tags or all(t == "자동매매 적용 중" for t in tags)),
               f"supported={s_sell.get('supported')} tags={tags}")
     except Exception as e:
         check("#2378-2 스윙 매도 규칙 배지 회귀", False, str(e))

@@ -1031,7 +1031,7 @@ CATALOG = [
      "desc": "종가가 최근 N봉 최고가 이상", "params": [{"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 2, "max": 240}],
      "eval": _ev_new_high, "lines": []},
     # --- 거래량·거래대금
-    {"key": "volume_multiple", "label": "기간 평균 거래량 대비 배수", "group": "거래량·거래대금",
+    {"key": "volume_multiple", "label": "평균 거래량 대비 배수", "group": "거래량·거래대금",
      "desc": "거래량 ÷ 직전 N봉 평균 거래량 (기간 5/10/20/60 등 직접 지정)", "params": [_op_param(),
                                                      {"k": "value", "label": "배수", "type": "num", "def": 5.0, "unit": "배", "step": 0.5},
                                                      {"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 1, "max": 240}],
