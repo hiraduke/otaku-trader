@@ -224,6 +224,76 @@ def _raises(auth_manager, value):
         return True
 
 
+def t_staff_access_unit():
+    print("\n[1-2] staff_access — #4918 1회용 초대 · 허용목록 기간 검사 · 삭제 즉시 차단 · 읽기 전용 5종 로그")
+    import staff_access as sa
+    d = tempfile.mkdtemp(prefix="otk_v205_staff_")
+    try:
+        path = os.path.join(d, "staff_access.json")
+        st = sa.StaffAccessStore(path)
+        t0 = 1_800_000_000.0
+        ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+        inv = st.create_invite("직원하나", now=t0)
+        check("초대 링크 생성 — 이름·1회용 경로 조각(질의문자열 없음) · 토큰은 해시로만 저장",
+              inv.get("ok") and inv["invite"]["name"] == "직원하나" and inv["invite_path"].startswith("/staff-invite/")
+              and "?" not in inv["invite_path"] and len(inv["token"]) >= 16
+              and inv["token"] not in open(path, encoding="utf-8").read(), inv["invite_path"][:28])
+        r1 = st.open_invite(inv["token"], ip="203.0.113.10", ua=ua, now=t0 + 1)
+        r2 = st.open_invite(inv["token"], ip="203.0.113.10", ua=ua, now=t0 + 2)
+        check("1회용 초대 링크 — 첫 열기 승인 대기 등록(이름·IP·시각·기기) · 두 번째 열기 차단(410 used)",
+              r1.get("ok") and r1["request"]["status"] == "pending" and r1["request"]["ip"] == "203.0.113.10"
+              and r1["request"]["device"] == "Chrome · Windows" and r1["request"]["requested_at"]
+              and r2.get("ok") is False and r2.get("status") == 410 and r2.get("reason") == "used", str(r2)[:80])
+        check("승인 전에는 세션 쿠키 검증 불통과(프로그램 접근 불가) · 대기 신청은 pending 으로 조회",
+              st.verify_session("any-cookie", now=t0 + 3)["ok"] is False
+              and (st.pending_for(r1["pending_token"]) or {}).get("status") == "pending")
+        bad = st.approve(r1["request"]["id"], sa.fmt_ts(t0), sa.fmt_ts(t0 - 1), now=t0 + 3)
+        ap = st.approve(r1["request"]["id"], sa.fmt_ts(t0 - 60), sa.fmt_ts(t0 + 3600), now=t0 + 3)
+        alw = ap.get("entry") or {}
+        check("대표 승인 검증(종료<=시작 400) · 승인 즉시 허용목록 추가(from~to·유효)",
+              bad.get("ok") is False and bad.get("status") == 400 and ap.get("ok")
+              and alw.get("name") == "직원하나" and alw.get("from") == sa.fmt_ts(t0 - 60)
+              and alw.get("to") == sa.fmt_ts(t0 + 3600) and alw.get("state") == "active", str(bad)[:80])
+        p1 = st.poll_status(pending_token=r1["pending_token"], now=t0 + 4)
+        tok = p1.get("session_token") or ""
+        p2 = st.poll_status(pending_token=r1["pending_token"], now=t0 + 5)
+        check("승인된 브라우저에 쿠키 1회 발급(원문은 응답 dict 에만 · 공개 overview 에는 없음)",
+              p1.get("status") == "approved" and bool(tok) and not p2.get("session_token")
+              and tok not in json.dumps(st.overview(now=t0 + 5), ensure_ascii=False), tok[:6])
+        v1 = st.check_session_for_gate(tok, ip="198.51.100.9", now=t0 + 10)
+        v2 = st.verify_session(tok, now=t0 + 3601)
+        v3 = st.verify_session(tok, now=t0 - 120)
+        check("서버 허용목록 기간 검사 — 기간 안 + IP 변경 허용 · now>to 만료 · now<from 시작 전",
+              v1.get("ok") is True and v2.get("ok") is False and v2.get("reason") == "expired"
+              and v3.get("ok") is False and v3.get("reason") == "before", f"{v2.get('reason')}/{v3.get('reason')}")
+        raw = open(path, encoding="utf-8").read()
+        check("저장 파일에 세션 쿠키·대기 토큰·초대 토큰 원문이 남지 않음(해시만 보관)",
+              tok not in raw and r1["pending_token"] not in raw and inv["token"] not in raw
+              and "token_hash" in raw and "session_hash" in raw)
+        dl = st.delete_allowlist(alw.get("id"), now=t0 + 20)
+        v4 = st.verify_session(tok, now=t0 + 21)
+        ov = st.overview(now=t0 + 21)
+        check("허용목록 삭제 즉시 무효화(deleted) · 별도 차단 상태 없음 · 공개 응답에 해시 필드 없음",
+              dl.get("ok") and v4.get("ok") is False and v4.get("reason") == "deleted"
+              and not ov.get("allowlist") and "session_hash" not in json.dumps(ov, ensure_ascii=False)
+              and "token_hash" not in json.dumps(ov, ensure_ascii=False), str(v4)[:80])
+        v5 = st.check_session_for_gate(tok, ip="198.51.100.9", now=t0 + 22)
+        evs = [l["event"] for l in st.logs()]
+        logtxt = json.dumps(st.logs(), ensure_ascii=False) + json.dumps(ov, ensure_ascii=False)
+        check("읽기 전용 접속로그 — 신청·승인·삭제·접속 성공·접속 실패 5종 자동 기록 · 이름·시각·IP · 원문 비노출",
+              all(e in evs for e in sa.EVENTS) and all(l.get("ts") and l.get("name") for l in st.logs())
+              and v5.get("ok") is False and v5.get("name") == "직원하나"
+              and tok not in logtxt and inv["token"] not in logtxt and r1["pending_token"] not in logtxt,
+              str(sorted(set(evs))))
+        st2 = sa.StaffAccessStore(path)
+        check("재시작(재로드) 후에도 대기·허용목록·접속로그 유지 · 로그는 append-only(수정/삭제 API 없음)",
+              len(st2.logs()) == len(st.logs()) and len(st2.overview(now=t0 + 30)["requests"]) == 1
+              and not any("log" in n and ("delete" in n or "update" in n or "clear" in n) for n in dir(st2) if not n.startswith("__")),
+              f"logs={len(st2.logs())}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 # ---------------------------------------------------------------- 2. 전략/조건식 CRUD 단위
 def t_strategy_rule_crud():
     print("\n[2] 전략/조건식 CRUD — 불러오기 · 선택 · 수정 · 저장 · 새로 만들기 · 복사 · 삭제")
@@ -876,6 +946,23 @@ def t_ui_polish_static():
           'row("계좌"' not in src and "화면과 따로" not in src
           and 'acct2Sub' in src and "row(\"예수금\", a.cash == null" in src
           and ".acct2-grid{padding:4px 10px 5px}" in src and ".acct2-grid .al{padding:3px 2px;line-height:1.45}" in src, "")
+    # --- #4918·#4920·#4924 직원 접속 인증 통합 UI · 복수 순위 정렬 정적 검사 ---
+    check("#4918 직원 접속 인증 — 기존 접속관리 좌우 2단 안에 1회용 초대·승인 대기·허용목록·읽기 전용 접속로그 통합(중복 화면 없음)",
+          all(x in src for x in ('id="staffInviteBox"', 'id="staffPendingBox"', 'id="staffAllowBox"', 'id="staffLogBox"',
+                                 'id="btnStaffInviteCreate"', 'id="staffInviteLinkRow"', 'id="btnStaffRefresh"'))
+          and src.index('id="authSessionsBox"') < src.index('id="staffInviteBox"') < src.index('class="sec-col sec-right"')
+          and 'data-staff-approve' in src and 'data-staff-delete' in src
+          and '접속로그는 읽기 전용입니다' in src and 'data-staff-log-delete' not in src, "")
+    check("#4920·#4924 허용목록·접속로그 표 — data-sort-rank=ko · 클릭 순서대로 1순위·2순위·3순위 배지 · 항목별 ▲/▼ · 해제·정렬 초기화",
+          'id="staffAllowTable" data-sort-key="staff_allowlist" data-sort-rank="ko"' in src
+          and 'id="staffLogTable" data-sort-key="staff_access_log" data-sort-rank="ko"' in src
+          and 'data-sort-reset="staff_allowlist"' in src and 'data-sort-reset="staff_access_log"' in src
+          and 'function tsortReset(key)' in src and 'String(pos + 1) + "순위 "' in src
+          and 'tsortHostStyle(key) === "ko" ? 8 : 3' in src and 'tsortToggle(host.dataset.sortKey, hs.dataset.sortCol)' in src, "")
+    check("#4918 기존 로그인 현황 표에 기기·브라우저·종료 사유 표시 통합(#4295~#4311) — MAC·세션이 끊긴 시간 헤더 유지",
+          'data-sort="ua">기기·브라우저</th>' in src and 'authDeviceLabel' in src and 'authEndReasonLabel' in src
+          and 'data-sort="mac">MAC</th>' in src and 'data-sort="ended_at">세션이 끊긴 시간</th>' in src
+          and 'class="ctr auth-dev"' in src, "")
 
 
 def t_strategy_edit_phase1():
@@ -2330,6 +2417,7 @@ console.log(JSON.stringify(out));
 
 def main():
     t_dash_auth()
+    t_staff_access_unit()
     t_strategy_rule_crud()
     t_chart_boundary_and_ui()
     t_chart_symbol_name_fallback()

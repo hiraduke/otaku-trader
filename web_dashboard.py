@@ -144,6 +144,10 @@ try:
 except Exception:                                    # pragma: no cover
     remote_guard = None
 try:
+    import staff_access                                # #4918 직원 접속 인증(1회용 초대·허용목록·기간 검사·읽기 전용 접속로그)
+except Exception:                                    # pragma: no cover
+    staff_access = None
+try:
     import watchlist_defaults
 except Exception:                                    # pragma: no cover
     watchlist_defaults = None
@@ -8448,6 +8452,24 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 #authSessionsTable th.ctr,#authSessionsTable td.ctr{text-align:center}
 #authSessionsTable td.auth-mac,#authSessionsTable td.auth-ended{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
 #authSessionsTable td.auth-ended span{white-space:nowrap}
+/* #4918 직원 접속 인증 — 승인 대기 · 허용목록 · 읽기 전용 접속로그 (좌우 2단 왼쪽 열) */
+.staff-sort-hint{font-size:10.5px;color:#8fa3b8;white-space:nowrap}
+#staffAllowTable th,#staffLogTable th,#staffPendingTable th{white-space:nowrap}
+#staffAllowTable td,#staffLogTable td,#staffPendingTable td{font-size:12px;vertical-align:middle}
+#staffAllowTable th.no-sort,#staffPendingTable th.no-sort{cursor:default}
+.staff-approve-cell{display:flex;flex-wrap:wrap;gap:2px;align-items:center}
+.staff-approve-cell input[type=datetime-local]{font-size:11px;padding:1px 3px;background:#0e1318;border:1px solid #2b3644;border-radius:3px;color:#d8dee6;min-width:0;width:146px}
+.staff-state{display:inline-block;padding:0 5px;border-radius:8px;font-size:10.5px;border:1px solid #2b3644;color:#b9c5d2}
+.staff-state.active{color:#9ff0cf;border-color:#2a6a52;background:#143026}
+.staff-state.expired{color:#e39aa4;border-color:#6a3a44;background:#2a171c}
+.staff-state.before{color:#e6d19a;border-color:#6a5a2a;background:#2a2414}
+.staff-event{display:inline-block;padding:0 5px;border-radius:8px;font-size:10.5px;border:1px solid #2b3644}
+.staff-event.ev-신청{color:#8fb7d9}
+.staff-event.ev-승인{color:#9ff0cf;border-color:#2a6a52}
+.staff-event.ev-삭제{color:#e39aa4;border-color:#6a3a44}
+.staff-event.ev-접속성공{color:#9ff0cf}
+.staff-event.ev-접속실패{color:#e39aa4}
+.auth-reason{font-size:10.5px;color:#9aa5b1}
 /* #3310~#3313 범례를 차트 위(지표바 아래·차트 바로 위)로 이동 — 차트 하단 공간 확보 · #3317 위쪽 전략·지표 줄과 얇은 구분선으로 구분 */
 .chart-legend.legend-top{flex:0 0 auto;padding:2px 5px 2px;border:0;border-top:1px solid var(--line2);margin-top:1px}
 /* #3316 차트 ? 도움말 — 마우스 오버·클릭으로 열고 닫기 (고정 팝오버) */
@@ -10036,7 +10058,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   </section>
   <section class="panel" id="secPanel" hidden>
     <div class="panel-head">
-      <h2>접속관리 <span class="sub">외부 접속 통로 켜고 끄기 · 비밀번호 필수 · 조회 전용 분리 · 실패 5회 300초 차단</span></h2>
+      <h2>접속관리 <span class="sub">외부 접속 통로 · 직원 1회용 초대·승인 대기·허용목록·기간 검사·읽기 전용 접속로그 · 비밀번호 필수</span></h2>
       <span class="grow"></span>
       <span class="sub" id="authRoleSub"></span>
     </div>
@@ -10073,8 +10095,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           </div>
           <div class="table-wrap auth-table-wrap">
             <table class="dt sortable" id="authSessionsTable" data-sort-key="auth_sessions">
-              <thead><tr><th data-sort="started_at">접속시간</th><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac">MAC</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
-              <tbody id="authSessionsBody"><tr class="empty-row"><td colspan="5">로그인 현황을 불러오는 중…</td></tr></tbody>
+              <thead><tr><th data-sort="started_at">접속시간</th><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac">MAC</th><th class="ctr" data-sort="ua">기기·브라우저</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
+              <tbody id="authSessionsBody"><tr class="empty-row"><td colspan="6">로그인 현황을 불러오는 중…</td></tr></tbody>
             </table>
           </div>
           <div class="auth-more-row">
@@ -10093,6 +10115,64 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <button type="button" class="btn ghost xs" id="btnAuthActivityMore" hidden title="최근 20건을 더 불러옵니다">더보기</button>
               <span class="sub" id="authActivityCount"></span>
             </div>
+          </div>
+        </div>
+        <div class="gbox" id="staffInviteBox">
+          <div class="grp">직원 접속 인증 · 1회용 초대 링크 <span class="sub">직원별 1회용 링크를 만들고, 링크를 열면 승인 대기로 등록됩니다 (링크 원문은 만든 직후 한 번만 표시)</span></div>
+          <div class="collect-row">
+            <label for="staffInviteName">직원 이름</label>
+            <input type="text" id="staffInviteName" maxlength="20" placeholder="예: 벼리" autocomplete="off" style="width:130px">
+            <button class="btn primary xs" id="btnStaffInviteCreate" title="이 직원에게 1회용 초대 링크를 만듭니다">초대 링크 만들기</button>
+            <span class="msg rule-msg" id="staffInviteMsg"></span>
+          </div>
+          <div class="collect-row" id="staffInviteLinkRow" hidden>
+            <label for="staffInviteLink">1회용 링크</label>
+            <input type="text" id="staffInviteLink" readonly autocomplete="off" spellcheck="false" style="flex:1;min-width:0">
+            <button class="btn ghost xs" id="btnStaffInviteCopy" title="1회용 초대 링크를 복사합니다">복사</button>
+          </div>
+          <p class="keys-note"><span>· 링크를 연다고 바로 들어가지는 않습니다. 열면 승인 대기로 표시되고, 대표님이 시작~종료 일시를 정해 승인해야 그 브라우저에 쿠키가 발급됩니다.</span>
+            <span>· 외부 접속 통로가 켜져 있으면 그 외부 주소로 링크를 만듭니다. 링크는 1회용이라 두 번째로 열면 차단되고, 인증 키를 주소 뒤 ?… 에 붙이지 않으며 쿠키 원문은 화면·로그에 표시하지 않습니다.</span></p>
+        </div>
+        <div class="gbox" id="staffPendingBox">
+          <div class="grp">승인 대기 <span class="sub" id="staffPendingCount">0건</span>
+            <span class="grow"></span>
+            <button class="btn ghost xs" id="btnStaffRefresh" title="직원 접속 인증 현황 새로고침">↻</button>
+          </div>
+          <div class="table-wrap auth-table-wrap">
+            <table class="dt sortable" id="staffPendingTable" data-sort-key="staff_pending" data-sort-rank="ko">
+              <thead><tr><th data-sort="name">이름</th><th data-sort="ip">신청 IP</th><th data-sort="requested_at">신청 시각</th><th data-sort="device">기기·브라우저</th><th class="no-sort" data-nosort="1">승인 (시작 ~ 종료)</th></tr></thead>
+              <tbody id="staffPendingBody"><tr class="empty-row"><td colspan="5">승인 대기 중인 신청이 없습니다.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="gbox" id="staffAllowBox">
+          <div class="grp">허용목록 <span class="sub">기간 안에서만 접속 · 삭제하면 즉시 차단 (별도 차단 상태 없음) · IP는 참고 기록만</span>
+            <span class="grow"></span>
+            <span class="staff-sort-hint">열 제목 클릭: 1순위 ▲ → ▼ → 해제</span>
+            <button class="btn ghost xs" id="btnStaffAllowReset" data-sort-reset="staff_allowlist" title="허용목록 정렬을 모두 해제합니다">정렬 초기화</button>
+          </div>
+          <div class="table-wrap auth-table-wrap">
+            <table class="dt sortable" id="staffAllowTable" data-sort-key="staff_allowlist" data-sort-rank="ko">
+              <thead><tr>
+                <th data-sort="name">이름</th><th data-sort="from">시작</th><th data-sort="to">종료</th><th data-sort="state">상태</th>
+                <th data-sort="ip">IP (참고)</th><th data-sort="device">기기·브라우저</th><th data-sort="approved_at">승인 시각</th>
+                <th class="ctr no-sort" data-nosort="1">관리</th>
+              </tr></thead>
+              <tbody id="staffAllowBody"><tr class="empty-row"><td colspan="8">허용된 직원이 없습니다.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="gbox" id="staffLogBox">
+          <div class="grp">접속로그 <span class="sub">읽기 전용 — 신청·승인·삭제·접속 성공·접속 실패 자동 기록 (수정·삭제 불가)</span>
+            <span class="grow"></span>
+            <span class="staff-sort-hint">열 제목 클릭: 1순위 ▲ → ▼ → 해제</span>
+            <button class="btn ghost xs" id="btnStaffLogReset" data-sort-reset="staff_access_log" title="접속로그 정렬을 모두 해제합니다">정렬 초기화</button>
+          </div>
+          <div class="table-wrap auth-table-wrap">
+            <table class="dt sortable" id="staffLogTable" data-sort-key="staff_access_log" data-sort-rank="ko">
+              <thead><tr><th data-sort="ts">시각</th><th data-sort="event">구분</th><th data-sort="name">이름</th><th data-sort="ip">IP</th><th data-sort="detail">내용</th></tr></thead>
+              <tbody id="staffLogBody"><tr class="empty-row"><td colspan="5">접속 기록이 없습니다.</td></tr></tbody>
+            </table>
           </div>
         </div>
         </div>
@@ -16139,6 +16219,7 @@ function showPageSub(pg, key){
   if (pg === "settings" && key === "security"){
     try { if (typeof loadAuthStatus === "function") loadAuthStatus(); } catch(e){}
     try { if (typeof loadAuthSessions === "function") loadAuthSessions(); } catch(e){}
+    try { if (typeof loadStaffAccess === "function") loadStaffAccess(); } catch(e){}
   }
   if (pg === "settings" && key === "collect"){
     // #4928~#4934 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 — 자료받기 탭을 열 때 불러온다
@@ -18908,6 +18989,33 @@ function authActLabel(e){
   if (act === "screen") return "화면 이동";
   return act || "동작";
 }
+function authDeviceLabel(ua){
+  const low = String(ua || "").toLowerCase();
+  if (!low.trim()) return "—";
+  let os = "기타 OS";
+  if (low.includes("android")) os = "Android";
+  else if (low.includes("iphone")) os = "iPhone";
+  else if (low.includes("ipad")) os = "iPad";
+  else if (low.includes("windows")) os = "Windows";
+  else if (low.includes("macintosh") || low.includes("mac os")) os = "macOS";
+  else if (low.includes("linux")) os = "Linux";
+  let br = "기타 브라우저";
+  if (/edg\/|edga\/|edgios\//.test(low)) br = "Edge";
+  else if (low.includes("whale")) br = "Whale";
+  else if (low.includes("opr/") || low.includes("opera")) br = "Opera";
+  else if (low.includes("firefox/") || low.includes("fxios/")) br = "Firefox";
+  else if (low.includes("crios/") || low.includes("chrome/") || low.includes("chromium/")) br = "Chrome";
+  else if (low.includes("safari/")) br = "Safari";
+  return `${br} · ${os}`;
+}
+function authEndReasonLabel(reason){
+  const r = String(reason || "").toLowerCase();
+  if (r === "logout") return "로그아웃";
+  if (r === "replaced") return "새 로그인으로 교체";
+  if (r === "expired") return "만료";
+  if (r === "session_end") return "세션 종료";
+  return reason || "—";
+}
 function paintAuthSessions(r, append){
   const rows = (r && r.sessions) || [];
   if (append){
@@ -18929,19 +19037,23 @@ function paintAuthSessions(r, append){
   const cnt = $("authSessionsCount");
   if (cnt) cnt.textContent = AUTH_SESS.length ? `${AUTH_SESS.length} / ${AUTH_PAGE.sess.total}건 표시 · 영구 보관 · 최신순` : "";
   if (!AUTH_SESS.length){
-    body.innerHTML = `<tr class="empty-row"><td colspan="5">로그인 기록이 없습니다.</td></tr>`;
+    body.innerHTML = `<tr class="empty-row"><td colspan="6">로그인 기록이 없습니다.</td></tr>`;
     return;
   }
   /* #3813: 동명 배지는 지금 접속 중(active)인 세션만 기준으로 센다 — 이미 끊긴 과거 세션까지 합치지 않음 */
+  /* #4295~#4311 통합: 종료 시각/사유 · 기기·브라우저 표시 (종료 사유는 끊긴 시간 옆에 병기) */
   const nameCount = {}; AUTH_SESS.forEach(s => { if (s.active) nameCount[s.name] = (nameCount[s.name] || 0) + 1; });
   body.innerHTML = AUTH_SESS.map(s => {
     const same = !!(s.active && nameCount[s.name] > 1);
-    const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : esc(s.ended_at || "—");
+    const reasonTxt = !s.active && s.end_reason ? ` <span class="auth-reason" title="종료 사유">· ${esc(authEndReasonLabel(s.end_reason))}</span>` : "";
+    const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : `${esc(s.ended_at || "—")}${reasonTxt}`;
+    const endedTitle = s.active ? "접속 중" : ((s.ended_at || "—") + (s.end_reason ? " · " + authEndReasonLabel(s.end_reason) : ""));
     return `<tr data-sid="${esc(s.sid)}" data-seq="${esc(String(s.seq || ""))}" class="${s.sid === AUTH_SEL_SID ? "sel" : ""}" title="${esc(s.role || "")} · 브라우저 ${esc(s.client_id || "")}${same ? " · 같은 이름 " + nameCount[s.name] + "명" : ""}">
       <td>${esc(s.started_at || "—")}</td>
       <td>${esc(s.name || "—")} <span class="auth-cid" title="같은 이름 구분용 브라우저 표식">${esc(s.client_tag || "—")}</span>${same ? ` <span class="sb sb-mn" title="같은 이름으로 동시 접속한 사람이 ${nameCount[s.name]}명입니다 — 브라우저 표식으로 구분">동명 ${nameCount[s.name]}</span>` : ""}</td>
       <td>${esc(s.ip || "—")}</td>
       <td class="ctr auth-mac" title="${esc(s.mac || "—")}">${esc(s.mac || "—")}</td>
+      <td class="ctr auth-dev" title="${esc(s.ua || "—")}">${esc(authDeviceLabel(s.ua))}</td>
       <td class="ctr auth-ended" title="${esc(s.active ? "접속 중" : (s.ended_at || "—"))}">${ended}</td>
     </tr>`;
   }).join("");
@@ -18958,7 +19070,7 @@ async function loadAuthSessions(more){
     paintAuthSessions(r, !!more);
     return r;
   }
-  catch(e){ const b = $("authSessionsBody"); if (b) b.innerHTML = `<tr class="empty-row"><td colspan="5">${esc(e.message)}</td></tr>`; return null; }
+  catch(e){ const b = $("authSessionsBody"); if (b) b.innerHTML = `<tr class="empty-row"><td colspan="6">${esc(e.message)}</td></tr>`; return null; }
   finally { AUTH_PAGE.sess.loading = false; }
 }
 if ($("btnAuthSessionsMore")) $("btnAuthSessionsMore").onclick = () => loadAuthSessions(true);
@@ -19126,6 +19238,148 @@ async function saveAuthPassword(role){
   };
 })();
 
+/* ---------- #4918 직원 접속 인증 — 1회용 초대 · 승인 대기 · 허용목록 · 읽기 전용 접속로그 (설정 → 접속관리) ---------- */
+const STAFF_ACC = {data: null, draft: {}, busy: false};
+function staffLocalInput(ms){
+  const d = new Date(ms);
+  const p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function staffDraftFor(req){
+  if (!STAFF_ACC.draft[req.id]){
+    const now = Date.now();
+    STAFF_ACC.draft[req.id] = {from: staffLocalInput(now - (now % 60000)), to: staffLocalInput(now + 24*3600*1000)};
+  }
+  return STAFF_ACC.draft[req.id];
+}
+function paintStaffAccess(r){
+  if (!r || !r.ok) return;
+  STAFF_ACC.data = r;
+  const pbody = $("staffPendingBody"), abody = $("staffAllowBody"), lbody = $("staffLogBody");
+  const pending = r.pending || [];
+  if ($("staffPendingCount")) $("staffPendingCount").textContent = `${pending.length}건 · 링크 ${(r.invites||[]).filter(x => x.used).length}/${(r.invites||[]).length} 사용`;
+  const editing = !!(pbody && document.activeElement && /INPUT|BUTTON/.test(document.activeElement.tagName) && pbody.contains(document.activeElement));
+  if (pbody && !editing){
+    if (!pending.length) pbody.innerHTML = `<tr class="empty-row"><td colspan="5">승인 대기 중인 신청이 없습니다.</td></tr>`;
+    else pbody.innerHTML = pending.map(p => {
+      const d = staffDraftFor(p);
+      return `<tr data-req="${esc(p.id)}">
+        <td>${esc(p.name || "—")}</td>
+        <td>${esc(p.ip || "—")}</td>
+        <td data-sort-value="${esc(p.requested_at || "")}">${esc(p.requested_at || "—")}</td>
+        <td title="${esc(p.ua || "—")}">${esc(p.device || "—")}</td>
+        <td class="staff-approve-cell no-sort">
+          <input type="datetime-local" class="staff-from" data-req="${esc(p.id)}" value="${esc(d.from)}" title="승인 시작 일시(from)">
+          <span>~</span>
+          <input type="datetime-local" class="staff-to" data-req="${esc(p.id)}" value="${esc(d.to)}" title="승인 종료 일시(to)">
+          <button class="btn primary xs" data-staff-approve="${esc(p.id)}" title="이 기간으로 승인해 허용목록에 추가하고 이 브라우저에 쿠키를 발급합니다">승인</button>
+        </td></tr>`;
+    }).join("");
+    try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_pending"); } catch(e){}
+  }
+  const allow = r.allowlist || [];
+  if (abody){
+    if (!allow.length) abody.innerHTML = `<tr class="empty-row"><td colspan="8">허용된 직원이 없습니다.</td></tr>`;
+    else abody.innerHTML = allow.map(a => `<tr data-alw="${esc(a.id)}">
+        <td>${esc(a.name || "—")}</td>
+        <td data-sort-value="${esc(a.from || "")}">${esc(a.from || "—")}</td>
+        <td data-sort-value="${esc(a.to || "")}">${esc(a.to || "—")}</td>
+        <td><span class="staff-state ${esc(a.state || "")}">${esc(a.state_label || "—")}</span></td>
+        <td title="${esc(a.ip || "—")}">${esc(a.last_ip || a.ip || "—")}</td>
+        <td title="${esc(a.ua || "—")}">${esc(a.device || "—")}</td>
+        <td data-sort-value="${esc(a.approved_at || "")}">${esc(a.approved_at || "—")}</td>
+        <td class="ctr"><button class="btn ghost xs" data-staff-delete="${esc(a.id)}" title="허용목록에서 삭제 — 즉시 차단되며 별도 차단 상태는 두지 않습니다">삭제</button></td>
+      </tr>`).join("");
+    try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_allowlist"); } catch(e){}
+  }
+  const logs = r.logs || [];
+  if (lbody){
+    if (!logs.length) lbody.innerHTML = `<tr class="empty-row"><td colspan="5">접속 기록이 없습니다.</td></tr>`;
+    else lbody.innerHTML = logs.map(l => {
+      const ev = String(l.event || "").replace(/\s+/g, "");
+      return `<tr data-seq="${esc(String(l.seq || ""))}">
+        <td data-sort-value="${esc(l.ts || "")}">${esc(l.ts || "—")}</td>
+        <td data-sort-value="${esc(l.event || "")}"><span class="staff-event ev-${esc(ev)}">${esc(l.event || "—")}</span></td>
+        <td>${esc(l.name || "—")}</td>
+        <td>${esc(l.ip || "—")}</td>
+        <td title="${esc(l.detail || "")}">${esc(l.detail || "—")}</td>
+      </tr>`;
+    }).join("");
+    try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_access_log"); } catch(e){}
+  }
+}
+async function loadStaffAccess(){
+  if (STAFF_ACC.busy) return null;
+  STAFF_ACC.busy = true;
+  try { const r = await api("/api/staff_access"); paintStaffAccess(r); return r; }
+  catch(e){ return null; }
+  finally { STAFF_ACC.busy = false; }
+}
+async function createStaffInvite(){
+  const inp = $("staffInviteName"); const name = ((inp && inp.value) || "").trim();
+  if (!name){ toast("직원 이름을 입력해 주세요.", true); return; }
+  try{
+    const r = await api("/api/staff_access/invite", {method:"POST", body: JSON.stringify({name})});
+    if (!r || !r.ok) throw new Error((r && r.error) || "초대 링크를 만들지 못했습니다.");
+    const tunUrl = (typeof TUNNEL !== "undefined" && TUNNEL.url) ? String(TUNNEL.url).replace(/\/+$/, "") : "";
+    const pathOnly = r.path || "";
+    const url = tunUrl ? (tunUrl + pathOnly) : (r.invite_url || pathOnly);
+    const row = $("staffInviteLinkRow"), link = $("staffInviteLink"), msg = $("staffInviteMsg");
+    if (link) link.value = url;
+    if (row) row.hidden = false;
+    if (msg) msg.textContent = `${(r.invite && r.invite.name) || name} · 1회용 링크를 만들었습니다 (원문은 지금 한 번만 표시)`;
+    if (inp) inp.value = "";
+    toast("1회용 초대 링크를 만들었습니다.");
+    loadStaffAccess();
+  }catch(e){ toast(e.message || "초대 링크를 만들지 못했습니다.", true); }
+}
+async function approveStaffRequest(reqId){
+  const d = STAFF_ACC.draft[reqId] || {};
+  const fromEl = document.querySelector('.staff-from[data-req="' + reqId + '"]');
+  const toEl = document.querySelector('.staff-to[data-req="' + reqId + '"]');
+  const from = (fromEl && fromEl.value) || d.from || "";
+  const to = (toEl && toEl.value) || d.to || "";
+  if (!from || !to){ toast("시작 일시와 종료 일시를 입력해 주세요.", true); return; }
+  try{
+    const r = await api("/api/staff_access/approve", {method:"POST", body: JSON.stringify({request_id: reqId, from, to})});
+    if (!r || !r.ok) throw new Error((r && r.error) || "승인하지 못했습니다.");
+    delete STAFF_ACC.draft[reqId];
+    toast(`승인했습니다 — 허용목록에 추가되었습니다 (${r.entry.from} ~ ${r.entry.to})`);
+    loadStaffAccess(); loadAuthSessions();
+  }catch(e){ toast(e.message || "승인하지 못했습니다.", true); }
+}
+async function deleteStaffAllow(entryId){
+  try{
+    const r = await api("/api/staff_access/delete", {method:"POST", body: JSON.stringify({id: entryId})});
+    if (!r || !r.ok) throw new Error((r && r.error) || "삭제하지 못했습니다.");
+    toast(`허용목록에서 삭제했습니다 — ${r.name || ""} 즉시 차단됩니다.`);
+    loadStaffAccess();
+  }catch(e){ toast(e.message || "삭제하지 못했습니다.", true); }
+}
+(function bindStaffAccessEvents(){
+  if ($("btnStaffInviteCreate")) $("btnStaffInviteCreate").onclick = () => createStaffInvite();
+  if ($("btnStaffInviteCopy")) $("btnStaffInviteCopy").onclick = async () => {
+    const link = $("staffInviteLink"); if (!link || !link.value) return;
+    try { await navigator.clipboard.writeText(link.value); toast("초대 링크를 복사했습니다."); }
+    catch(e){ link.select(); try { document.execCommand("copy"); toast("초대 링크를 복사했습니다."); } catch(e2){ toast("복사하지 못했습니다 — 링크를 직접 선택해 복사해 주세요.", true); } }
+  };
+  if ($("btnStaffRefresh")) $("btnStaffRefresh").onclick = () => { loadStaffAccess(); toast("직원 접속 인증 현황을 새로고침했습니다."); };
+  document.addEventListener("input", ev => {
+    const el = ev.target;
+    if (el && el.classList && (el.classList.contains("staff-from") || el.classList.contains("staff-to"))){
+      const id = el.dataset.req; if (!id) return;
+      const d = STAFF_ACC.draft[id] || (STAFF_ACC.draft[id] = {});
+      d[el.classList.contains("staff-from") ? "from" : "to"] = el.value;
+    }
+  }, true);
+  document.addEventListener("click", ev => {
+    const ap = ev.target && ev.target.closest ? ev.target.closest("[data-staff-approve]") : null;
+    if (ap){ ev.preventDefault(); approveStaffRequest(ap.dataset.staffApprove); return; }
+    const dl = ev.target && ev.target.closest ? ev.target.closest("[data-staff-delete]") : null;
+    if (dl){ ev.preventDefault(); deleteStaffAllow(dl.dataset.staffDelete); return; }
+  }, true);
+})();
+
 /* ---------- 상태 폴링 ---------- */
 let __refreshSeq = 0;      // #919: 늙은 /api/state 응답이 최신 상태를 덮어써 실행 중 버튼(.on)을 끄지 않게 요청 번호로 거른다
 async function refresh(){
@@ -19138,6 +19392,7 @@ async function refresh(){
     loadReturns();
     if (ORD.code && Date.now() - (OB.at||0) > 2500) loadOrderbook();   // v2.0.3: 호가창 2.5초 주기로 살아 움직임
     if (page === "settings"){ paintCollectScheduleForm(); loadCollectStatus(); if (typeof loadNightlyStatus === "function") loadNightlyStatus(); if (typeof loadAuthStatus === "function") loadAuthStatus(); if (typeof loadTunnelStatus === "function") loadTunnelStatus();
+      try { const sp = $("secPanel"); if (sp && !sp.hidden && typeof loadStaffAccess === "function") loadStaffAccess(); } catch(e){}
       // #3868: 설정 화면을 state 도착 전에 먼저 열어 빈 입력칸으로 남지 않도록 — 비어 있으면 다시 그린다
       try { const sf = $("settingsForm"); if (sf && !sf.children.length && typeof renderSettingsPage === "function") renderSettingsPage(); } catch(e){} }
     if (page === "strategy" && !RULE.loaded) renderStrategyPage();
@@ -23749,7 +24004,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception:
             return False
 
-    def _current_role(self):
+    def _dash_role(self):
+        """기존 dash_auth 비밀번호 로그인·로컬 통과 역할. 직원 접속 인증(#4918)과 구분한다."""
         auth = self.cfg.get("auth")
         if auth is None:
             # v2.0.5 PR F: 인증 모듈이 없으면 admin 을 부여하지 않는다 (fail-closed).
@@ -23758,6 +24014,34 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return "admin"
         tok = auth.parse_cookie(self.headers.get("Cookie"))
         return auth.verify_cookie_value(tok)
+
+    def _current_role(self):
+        # dash_auth 비밀번호 로그인·로컬 통과 역할 (PR F: 인증 모듈이 없으면 admin 을 부여하지 않는다 — fail-closed)
+        auth = self.cfg.get("auth")
+        role = None
+        if auth is not None:
+            if not self._is_remote() and auth.local_bypass:
+                role = "admin"
+            else:
+                tok = auth.parse_cookie(self.headers.get("Cookie"))
+                role = auth.verify_cookie_value(tok)
+        if role:
+            return role
+        # #4918 직원 접속 인증: 승인된 직원 브라우저 쿠키는 서버 허용목록·기간을 매 요청 검사해 조회 전용(viewer)으로 통과
+        sa = self.cfg.get("staff_access")
+        if sa is not None and staff_access is not None:
+            stok = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.COOKIE_NAME)
+            if stok and sa.verify_session(stok).get("ok"):
+                return "viewer"
+        return None
+
+    @staticmethod
+    def _pending_name(sa, pending_token):
+        try:
+            req = sa.pending_for(pending_token) if (sa is not None and pending_token) else None
+            return (req or {}).get("name") or ""
+        except Exception:
+            return ""
 
     def _gate(self, method, path):
         """인증·역할 게이트 — False 면 이미 응답을 보냈으니 라우터를 중단한다."""
@@ -23785,9 +24069,42 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path in ("/api/auth/login", "/api/auth/status", "/api/health"):
             self._role = self._current_role()
             return True
+        dash_role = self._dash_role()
         role = self._current_role()
         self._role = role
+        # #4918 직원 접속 인증 — 허용목록·기간 검사(매 요청)·승인 대기 차단·삭제 즉시 차단·접속 성공/실패 로그
+        sa = self.cfg.get("staff_access")
+        staff_checked = None
+        if dash_role is None and sa is not None and staff_access is not None:
+            staff_token = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.COOKIE_NAME)
+            pending_token = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.PENDING_COOKIE)
+            if staff_token:
+                staff_checked = sa.check_session_for_gate(staff_token, ip=self._client_ip(),
+                                                          fallback_name=self._pending_name(sa, pending_token))
+            elif pending_token:
+                req = sa.pending_for(pending_token)
+                if req is not None and req.get("status") == "pending":
+                    staff_checked = {"ok": False, "reason": "pending", "pending": req,
+                                     "name": req.get("name") or ""}
         if role is None:
+            if staff_checked is not None and not staff_checked.get("ok"):
+                if staff_checked.get("reason") == "pending" and staff_checked.get("pending"):
+                    sa.log_blocked_pending(staff_checked["pending"], ip=self._client_ip())
+                    if method == "GET" and path in ("/", "/index.html"):
+                        page = staff_access.pending_page_html(staff_checked["pending"])
+                        self._send(page.encode("utf-8"), 403, "text/html; charset=utf-8")
+                        return False
+                    self._json({"ok": False, "pending": True, "staff_access_pending": True,
+                                "error": staff_access.block_message("pending")}, 403)
+                    return False
+                reason = staff_checked.get("reason") or "deleted"
+                if method == "GET" and path in ("/", "/index.html"):
+                    page = staff_access.blocked_page_html(reason, staff_checked.get("name") or "")
+                    self._send(page.encode("utf-8"), 403, "text/html; charset=utf-8")
+                    return False
+                self._json({"ok": False, "staff_access_blocked": True, "reason": reason,
+                            "error": staff_access.block_message(reason)}, 403)
+                return False
             if method == "GET" and path in ("/", "/index.html"):
                 cid, is_new = self._get_or_make_client_id()
                 extra = None
@@ -23886,6 +24203,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not remote and int(code) not in (401, 403, 429):
             return
         path = urllib.parse.urlparse(getattr(self, "path", "") or "").path
+        if staff_access is not None and path.startswith(staff_access.INVITE_PATH_PREFIX):
+            path = staff_access.INVITE_PATH_PREFIX + "[redacted]"      # #4918 1회용 초대 토큰을 접근 기록에 남기지 않는다
         acc.write({"ip": self._client_ip(), "method": getattr(self, "command", ""), "path": path,
                    "role": getattr(self, "_role", None) or "anonymous", "status": int(code),
                    "remote": bool(remote)})
@@ -23921,12 +24240,84 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return None, "JSON 객체를 보내 주세요."
         return data, None
 
+    def _is_https_req(self):
+        auth = self.cfg.get("auth")
+        if auth is not None and hasattr(auth, "is_https"):
+            try:
+                return bool(auth.is_https(self.headers))
+            except Exception:
+                pass
+        try:
+            return str(self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https"
+        except Exception:
+            return False
+
+    def _staff_public_get(self, path):
+        """#4918 로그인 전 직원 온보딩 공개 경로 — 1회용 초대 열기 · 승인 대기 · 상태 확인(쿠키만 사용).
+        토큰은 경로 조각으로만 받고(질의문자열 금지) 쿠키 원문·토큰은 응답 본문에 싣지 않는다."""
+        if staff_access is None:
+            return False
+        sa = self.cfg.get("staff_access")
+        if sa is None:
+            return False
+        secure = self._is_https_req()
+        if path.startswith(staff_access.INVITE_PATH_PREFIX):
+            token = path[len(staff_access.INVITE_PATH_PREFIX):].strip("/")
+            res = sa.open_invite(token, ip=self._client_ip(), ua=self.headers.get("User-Agent") or "")
+            if res.get("ok"):
+                ck = staff_access.cookie_header(staff_access.PENDING_COOKIE, res["pending_token"],
+                                                staff_access.PENDING_COOKIE_MAX_AGE, secure=secure)
+                page = staff_access.pending_page_html(res["request"])
+                self._send(page.encode("utf-8"), 200, "text/html; charset=utf-8", {"Set-Cookie": ck})
+            else:
+                page = staff_access.simple_page_html("초대 링크", res.get("error") or "사용할 수 없는 초대 링크입니다.")
+                self._send(page.encode("utf-8"), int(res.get("status") or 400), "text/html; charset=utf-8")
+            return True
+        if path == staff_access.PENDING_PAGE_PATH:
+            ptok = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.PENDING_COOKIE)
+            req = sa.pending_for(ptok) if ptok else None
+            if req is None:
+                page = staff_access.simple_page_html("승인 대기", "초대 링크로 다시 들어와 주세요.")
+                self._send(page.encode("utf-8"), 400, "text/html; charset=utf-8")
+                return True
+            res = sa.poll_status(pending_token=ptok, staff_token="", ip=self._client_ip(),
+                                 ua=self.headers.get("User-Agent") or "")
+            if res.get("status") == "pending":
+                page = staff_access.pending_page_html(req)
+                self._send(page.encode("utf-8"), 200, "text/html; charset=utf-8")
+            elif res.get("status") == "approved" and res.get("session_token"):
+                ck = staff_access.cookie_header(staff_access.COOKIE_NAME, res["session_token"],
+                                                staff_access.STAFF_COOKIE_MAX_AGE, secure=secure)
+                self._send(b"", 302, "text/html; charset=utf-8", {"Set-Cookie": ck, "Location": "/"})
+            elif res.get("status") == "approved":
+                self._send(b"", 302, "text/html; charset=utf-8", {"Location": "/"})
+            else:
+                reason = res.get("reason") or "deleted"
+                page = staff_access.blocked_page_html(reason, res.get("name") or req.get("name") or "")
+                self._send(page.encode("utf-8"), 403, "text/html; charset=utf-8")
+            return True
+        if path == staff_access.STATUS_PATH:
+            stok = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.COOKIE_NAME)
+            ptok = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.PENDING_COOKIE)
+            res = sa.poll_status(pending_token=ptok, staff_token=stok, ip=self._client_ip(),
+                                 ua=self.headers.get("User-Agent") or "")
+            session_token = res.pop("session_token", "")
+            extra = None
+            if session_token:
+                extra = {"Set-Cookie": staff_access.cookie_header(staff_access.COOKIE_NAME, session_token,
+                                                                  staff_access.STAFF_COOKIE_MAX_AGE, secure=secure)}
+            self._json(res, 200, extra=extra)
+            return True
+        return False
+
     # ---- GET
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         self._role = None
+        if self._staff_public_get(path):
+            return
         if not self._gate("GET", path):
             return
         if not self._remote_guard("GET", path):
@@ -24021,7 +24412,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     required = self._is_remote() or not auth.local_bypass
                     role = self._current_role()
-                    self._json({"ok": True, "required": bool(required), "remote": bool(self._is_remote()),
+                    staff_meta = {}
+                    sa = self.cfg.get("staff_access")
+                    if sa is not None and staff_access is not None:
+                        stok = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.COOKIE_NAME)
+                        if stok:
+                            vr = sa.verify_session(stok)
+                            if vr.get("ok"):
+                                e = vr.get("entry") or {}
+                                staff_meta = {"staff": True, "staff_name": e.get("name") or "",
+                                              "staff_from": e.get("from") or "", "staff_to": e.get("to") or ""}
+                    payload = {"ok": True, "required": bool(required), "remote": bool(self._is_remote()),
                                 "local_direct": bool(self._is_local_direct()),
                                 "real_trade_local": bool(self._is_local_direct()),
                                 "local_bypass": bool(auth.local_bypass), "authenticated": bool(role),
@@ -24029,7 +24430,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                                             "viewer": auth.has_password("viewer")},
                                 "max_sessions": auth.get_max_sessions(),
                                 "active_sessions": auth.sessions.active_count(),
-                                "cookie_secure": bool(auth.is_https(self.headers))})
+                                "cookie_secure": bool(auth.is_https(self.headers))}
+                    payload.update(staff_meta)
+                    self._json(payload)
             elif path == "/api/auth/sessions":
                 auth = self.cfg.get("auth")
                 if auth is None:
@@ -24057,6 +24460,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 actions, total, has_more = auth.activity_page(sid, limit=limit, offset=offset)
                 self._json({"ok": True, "sid": sid, "actions": actions, "total": total, "has_more": has_more,
                             "offset": offset, "limit": limit})
+            elif path in ("/api/staff_access", "/api/staff_access/logs"):
+                sa = self.cfg.get("staff_access")
+                if sa is None:
+                    return self._json({"ok": False, "staff_access_unavailable": True,
+                                       "error": "직원 접속 인증 기능을 사용할 수 없습니다."}, 503)
+                if getattr(self, "_role", None) != "admin":
+                    return self._json({"ok": False, "error": "운영자만 볼 수 있습니다."}, 403)
+                if path == "/api/staff_access/logs":
+                    self._json({"ok": True, "logs": sa.logs(), "read_only": True,
+                                "events": list(staff_access.EVENTS)})
+                else:
+                    self._json(sa.overview())
             elif path == "/api/access_log":
                 acc = self.cfg.get("access")
                 _alim = _int(qs.get("limit", ["20"])[0], 20)
@@ -24313,6 +24728,37 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     ip=self._client_ip(),
                 )
                 return self._json({"ok": True, "logged": True, "ts": entry.get("ts")})
+            if path.startswith("/api/staff_access/log"):
+                # #4918 접속로그는 읽기 전용 — 수정·삭제 API 를 두지 않는다
+                return self._json({"ok": False, "read_only": True,
+                                   "error": "접속로그는 읽기 전용입니다 — 수정·삭제할 수 없습니다."}, 405)
+            if path in ("/api/staff_access/invite", "/api/staff_access/approve", "/api/staff_access/delete"):
+                sa = self.cfg.get("staff_access")
+                if sa is None:
+                    return self._json({"ok": False, "staff_access_unavailable": True,
+                                       "error": "직원 접속 인증 기능을 사용할 수 없습니다."}, 503)
+                if getattr(self, "_role", None) != "admin":
+                    return self._json({"ok": False, "error": "운영자만 할 수 있습니다."}, 403)
+                b = body or {}
+                if path.endswith("/invite"):
+                    res = sa.create_invite(b.get("name"))
+                    if not res.get("ok"):
+                        return self._json(res, int(res.get("status") or 400))
+                    path_only = res.get("invite_path") or ""
+                    host = (self.headers.get("Host") or "").strip()
+                    scheme = "https" if self._is_https_req() else "http"
+                    res["invite_url"] = (f"{scheme}://{host}{path_only}" if host else path_only)
+                    res["path"] = path_only
+                elif path.endswith("/approve"):
+                    res = sa.approve(b.get("request_id") or b.get("id"), b.get("from"), b.get("to"))
+                    if not res.get("ok"):
+                        return self._json(res, int(res.get("status") or 400))
+                else:
+                    res = sa.delete_allowlist(b.get("id") or b.get("entry_id"))
+                    if not res.get("ok"):
+                        return self._json(res, int(res.get("status") or 400))
+                self._log_auth_event("staff_access_" + path.rsplit("/", 1)[-1], self._client_ip(), {})
+                return self._json(res)
             if path == "/api/tunnel/start":
                 t = self.cfg.get("tunnel")
                 if t is None:
@@ -25446,6 +25892,8 @@ def build_config(args):
                     pass
         cfg["auth"] = auth
         cfg["access"] = dash_auth.AccessLog(os.path.join(dash_dir, "access_log.jsonl"))
+    if staff_access is not None:
+        cfg["staff_access"] = staff_access.StaffAccessStore(os.path.join(dash_dir, "staff_access.json"))
     if tier_manager is not None:
         def _scanner_cfg_getter():
             d, _ = load_watchlist_doc(watchlist)
