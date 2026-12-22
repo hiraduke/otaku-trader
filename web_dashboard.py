@@ -654,8 +654,9 @@ def sanitize_allow_real_nxt(obj):
 SETTING_SPEC = {
     "budget_per_entry": {"label": "1회 진입금액", "unit": "원", "type": "int",
                          "min": 100_000, "max": 100_000_000, "step": 100_000},
+    # #4038·#4040: 20종목 하드 제한 해제 — 대표님이 입력한 값 그대로 저장(0 = 제한 없음, 상한 없음)
     "max_positions": {"label": "최대 보유종목 수", "unit": "종목", "type": "int",
-                      "min": 1, "max": 20, "step": 1},
+                      "min": 0, "max": None, "step": 1},
     "daily_loss_limit_pct": {"label": "일일 손실 한도", "unit": "%", "type": "float",
                              "min": 0, "max": 50, "step": 0.5},
     "daily_loss_limit_krw": {"label": "계좌 전체 일일 최대손실 한도", "unit": "원", "type": "int",
@@ -715,10 +716,36 @@ def _coerce(key, raw, errors):
         errors.append(f"{spec['label']}: 숫자로 적어 주세요.")
         return None
     v = int(round(v)) if spec["type"] == "int" else round(v, 4)
-    if v < spec["min"] or v > spec["max"]:
-        errors.append(f"{spec['label']}: {spec['min']:,}~{spec['max']:,}{spec['unit']} 사이로 넣어 주세요.")
+    vmin, vmax = spec.get("min"), spec.get("max")
+    if (vmin is not None and v < vmin) or (vmax is not None and v > vmax):
+        if vmax is None:
+            errors.append(f"{spec['label']}: {vmin:,}{spec['unit']} 이상으로 넣어 주세요.")
+        else:
+            errors.append(f"{spec['label']}: {vmin:,}~{vmax:,}{spec['unit']} 사이로 넣어 주세요.")
         return None
     return v
+
+
+# #4038·#4040: 보유종목 최대 수 제한 해제 — 한투 API 가 보유 종목 수를 제한하지 않고,
+#   실시간 시세 구독만 ws_client.MAX_SUBSCRIBE(41종목) 슬롯 한도가 있다. 넘는 수를 입력해도
+#   저장은 그대로 하고 경고 문구만 보여 준다. 설정 0 = 제한 없음 → 봇에는 실질 상한을 넘긴다.
+WS_SUBSCRIBE_LIMIT = int(getattr(ws_client, "MAX_SUBSCRIBE", 41) or 41) if ws_client is not None else 41
+UNLIMITED_MAX_POSITIONS = 9999
+
+
+def max_positions_warning(settings):
+    """보유종목 최대 수가 실시간 구독 슬롯 한도를 넘을 때 보여 줄 경고 한 줄 (저장은 막지 않는다)."""
+    mp = _int((settings or {}).get("max_positions"), 0)
+    if mp > WS_SUBSCRIBE_LIMIT:
+        return (f"보유종목 최대 수 {mp:,}종목 — 한투 실시간 웹소켓 구독 한도({WS_SUBSCRIBE_LIMIT}종목)를 넘습니다. "
+                "저장은 되었지만 한도를 넘는 종목은 실시간 시세 대신 REST 폴링으로 전환될 수 있어 반영이 늦습니다.")
+    return ""
+
+
+def broad_slot_limit(settings):
+    """자동매매에 넘길 최대 보유종목 수 — 설정 0(제한 없음)이면 실질 상한을 돌려준다."""
+    mp = _int((settings or {}).get("max_positions"), 5)
+    return mp if mp > 0 else UNLIMITED_MAX_POSITIONS
 
 
 def default_groups():
@@ -1196,8 +1223,7 @@ def validate_strategies(incoming, errors):
         for k in ("session_start", "session_end"):
             if not re.fullmatch(r"[0-2]\d:[0-5]\d", str(raw.get(k) or st[k])):
                 errors.append(f"{st['name']}: 시간은 09:00 형식으로 넣어 주세요.")
-        if st["max_positions"] < 0 or st["max_positions"] > 20:
-            errors.append(f"{st['name']}: 동시 보유 종목 수는 0(일괄 기준)~20 종목입니다.")
+        # #4040: 동시 보유 종목 수 상한(20) 제거 — 0(일괄 기준) 이상이면 입력값 그대로 허용
         if st["max_daily_buys"] > 100:
             errors.append(f"{st['name']}: 일일 최대 매수 횟수는 100회 이하입니다.")
         p = st["params"]
@@ -2459,6 +2485,14 @@ class BotRunner:
                 cmd += ["--watchlist", self.watchlist]
             if account_id:
                 cmd += ["--auth", str(account_id)]
+            # #4040: 설정 '보유종목 최대 수' 가 0(제한 없음)일 때 — kis_bot.py 원문(0 = 슬롯 0)은 그대로 두고
+            #   대시보드가 시작 명령에 실질 상한(--max-positions)을 넘긴다.
+            try:
+                _wdoc, _ = load_watchlist_doc(self.watchlist)
+                if _int(resolved_settings(_wdoc).get("max_positions"), 5) <= 0:
+                    cmd += ["--max-positions", str(UNLIMITED_MAX_POSITIONS)]
+            except Exception:
+                pass
             banner = (f"\n{now_str()} · 자동매매 시작 — {MODE_META[mode]['label']}"
                       f"{' · 1회 점검' if once else ''}\n")
             try:
@@ -3981,23 +4015,67 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             return _st_of.get(code, "swing")
 
         b_, s_ = [], []
+        # #4083·#4092: 삼각형 포인트 툴팁용 — 같은 전략 매수 몫(FIFO)과 매도를 짝지어
+        #   매수 금액·매수 수량·매도 수익률을 계산한다. 몫 기록 없는 수동·외부 매도는
+        #   그때 남은 주식의 합산 평단으로 계산하고 estimated=True ('추정') 로 구분한다.
+        _lots = {}                  # strategy -> [[qty, price], ...]
+        _tot = {"qty": 0.0, "cost": 0.0}
+
+        def _consume_lot(strategy, qty):
+            arr = _lots.setdefault(strategy, [])
+            remain, used_qty, used_cost = float(qty), 0.0, 0.0
+            while remain > 0 and arr:
+                lot_qty, lot_px = arr[0]
+                take = min(remain, lot_qty)
+                used_qty += take; used_cost += take * lot_px
+                remain -= take; lot_qty -= take
+                if lot_qty <= 0: arr.pop(0)
+                else: arr[0] = [lot_qty, lot_px]
+            return used_qty, used_cost
+
         for f in rows:
             d = str(f.get("trade_date") or "")
-            if not d or d < first:
-                continue
             _od = str(f.get("odno") or "")
+            _side = str(f.get("side") or "")
             _oq = ord_qty.get(_od) or _int(f.get("qty"))
             _fq = filled_by_odno.get(_od, _int(f.get("qty"))) if _od else _int(f.get("qty"))
-            item = {"date": d, "price": _float(f.get("price")), "qty": _int(f.get("qty")),
+            _px = _float(f.get("price")); _qty = _int(f.get("qty"))
+            _strat = _strat_of_reason(f.get("reason"))
+            item = {"date": d, "price": _px, "qty": _qty,
                     "reason": f.get("reason") or "", "ts": f.get("ts") or "",
                     "odno": _od, "mode": m,
-                    "strategy": _strat_of_reason(f.get("reason")),
-                    "order_qty": _oq, "filled_qty": _fq, "remain_qty": max(0, _oq - _fq)}
-            (b_ if f.get("side") == "buy" else s_).append(item)
-        for items in (b_, s_):
-            for it in items:
-                if it["date"] not in dates:
-                    it["date"] = last
+                    "strategy": _strat,
+                    "order_qty": _oq, "filled_qty": _fq, "remain_qty": max(0, _oq - _fq),
+                    "buy_amount": None, "buy_qty": None, "profit_pct": None, "estimated": False}
+            if _side == "buy":
+                item["buy_amount"] = int(round(_px * _qty)); item["buy_qty"] = _qty
+            elif _qty > 0 and _px > 0:
+                uq, uc = _consume_lot(_strat, _qty)
+                if uq >= _qty and uc > 0:
+                    _avg = uc / uq
+                    item["buy_amount"] = int(round(uc)); item["buy_qty"] = int(round(uq))
+                    item["profit_pct"] = round((_px / _avg - 1.0) * 100.0, 2) if _avg > 0 else None
+                else:
+                    # 몫 기록 없는 수동·외부 매도 — 그때 남은 주식의 합산 평단 기준 (추정)
+                    _avg_all = (_tot["cost"] / _tot["qty"]) if _tot["qty"] > 0 else 0.0
+                    item["estimated"] = True
+                    item["buy_qty"] = _qty
+                    if _avg_all > 0:
+                        item["buy_amount"] = int(round(_avg_all * _qty))
+                        item["profit_pct"] = round((_px / _avg_all - 1.0) * 100.0, 2)
+            # 보유 잔량·평단 추적 (이후 매도 추정용)
+            if _side == "buy" and _qty > 0:
+                _lots.setdefault(_strat, []).append([_qty, _px])
+                _tot["qty"] += _qty; _tot["cost"] += _px * _qty
+            elif _side != "buy" and _qty > 0:
+                _avg_now = (_tot["cost"] / _tot["qty"]) if _tot["qty"] > 0 else 0.0
+                _tot["qty"] = max(0.0, _tot["qty"] - _qty)
+                _tot["cost"] = _avg_now * _tot["qty"]
+            if not d or d < first:
+                continue
+            if d not in dates:
+                item["date"] = last
+            (b_ if _side == "buy" else s_).append(item)
         # 미체결·실패 주문 → 사유(호가 부족 40070000 · 유량 제한 EGW00201 등)를 사람 말로
         ords = query(mdb, "SELECT ts, trade_date, side, qty, price, status, note, odno FROM orders "
                           "WHERE code=? ORDER BY id", (code,)) or []
@@ -4835,7 +4913,7 @@ button,input,select{font-family:inherit;font-size:12px}
 .tabs button.on.real:hover{background:#a03642;color:#fff}
 .tabs button.on.real .dot{background:#ffb0ba;box-shadow:0 0 5px rgba(255,130,150,.95)}
 .tabs button.locked .dot{background:#a03642;opacity:.85}
-.tabs button.locked::after{content:"🔒";font-size:9px;line-height:1;margin-left:3px}
+.tabs button.locked::after{content:"잠금";font-size:9.5px;line-height:1;margin-left:3px;letter-spacing:0;color:#b48b8f}
 .tabs button:disabled{opacity:.45;cursor:not-allowed}
 .mode-badge{font-size:11px;font-weight:500;padding:2px 7px;border-radius:4px;border:1px solid var(--line2);background:#12161b;color:var(--muted);white-space:nowrap;letter-spacing:.2px}
 .mode-badge.dry{color:#9db2c8;border-color:#2c3c4e;background:#161d26}
@@ -5504,6 +5582,12 @@ tr.blocked td{color:#c8b0b8}
 .ch-info .ch-tr.unfilled b{color:#cbb47c}
 .ch-info .ch-tr .tm{color:#8b929b}
 .ch-info .ch-tr .why{color:#8b929b}
+/* #4077~#4092 삼각형 포인트 안내 — OHLC 없이 매수·매도 정보 줄만 + 건수 배지 */
+.ch-info .ch-trades.mk-point{align-items:flex-start;gap:2px;padding-top:0;border-top:0}
+.ch-info .ch-tr-badge{display:inline-block;padding:0 6px;border:1px solid var(--line2);border-radius:999px;background:#1b2430;color:#cfe0f2;font-size:11px;line-height:1.5;flex:0 0 auto}
+.ch-info .ch-tr .est{color:#e0b57a}
+.ch-info .ch-tr b.up{color:#d4909c}
+.ch-info .ch-tr b.down{color:#9db2c8}
 #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 #toast.bad{border-color:#4e2a31;background:#241a1d;color:#e0b3bb}
 .foot{color:#4c5566;font-size:11px;text-align:right;padding:0;flex:0 0 auto}
@@ -5827,7 +5911,7 @@ tr.blocked td{color:#c8b0b8}
 .rule-join1.or{color:#f0d9a8;border-color:#5a4a22;background:#221d12}
 .rule-join2.first{opacity:.35}
 
-/* ================= v2.0.2: 전략 구조 편집 (#938·#939: ⚙ 탭 설정 팝업) ================= */
+/* ================= v2.0.2: 전략 구조 편집 (#938·#939: 탭 설정 팝업) ================= */
 /* #1286~#1290: 탭 설정은 매수·매도 전략 박스 오른쪽 옆에서 우측으로 펼쳐지고, 글자에 맞게 창·칸 폭을 줄인다 */
 .mask.tabset-mask{z-index:55;display:none;background:transparent;padding:0}
 .mask.tabset-mask.on{display:block}
@@ -5859,7 +5943,7 @@ tr.blocked td{color:#c8b0b8}
 .struct-grow.drop-here{border-color:#9db2c8}
 .struct-grow input{flex:1;min-width:0;background:transparent;border:0;border-bottom:1px solid transparent;padding:2px 1px;font-size:12px}
 .struct-grow input:focus{border-bottom-color:var(--accent);background:#0f1318}
-/* #940·#941: 그룹 탐 전체 클릭 = 그룹 전환 · 이름 변경은 ✎ 버튼으로 분리 */
+/* #940·#941: 그룹 탐 전체 클릭 = 그룹 전환 · 이름 변경은 별도 버튼으로 분리 */
 .struct-grow .struct-glabel{flex:1;min-width:0;font-size:12px;color:#dbe3ec;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 1px;user-select:none}
 .struct-grow .gedit{border:1px solid var(--line2);background:#0f1318;color:var(--muted);border-radius:3px;font-size:11px;line-height:1;padding:2px 5px;cursor:pointer;flex:0 0 auto}
 .struct-grow .gedit:hover{color:#fff;border-color:#43566d}
@@ -6250,6 +6334,33 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .srv-ctrls .srv-btn{font-size:13px;padding:4px 10px;background:#151b22;border-color:var(--line2);color:#c9d2dd}
 .srv-ctrls .srv-btn.danger{border-color:var(--amber-line);color:var(--amber-text);background:#231c12}
 .srv-ctrls .srv-btn:hover{border-color:#4b5a6d;color:#fff}
+/* #4036: 모드 버튼 옆 [전체 가동]·[전체 중지] */
+.all-ctrls{display:flex;align-items:center;gap:4px;padding:2px 5px;border:1px solid var(--line2);border-radius:8px;background:#11161c;flex:0 0 auto}
+.all-ctrls .btn.xs{padding:4px 10px;font-size:13px}
+.all-ctrls .btn.primary{background:#1c3a33;border-color:#2f7a5e;color:#dff3e9}
+.all-ctrls .btn.primary:hover{background:#22483f;color:#fff}
+.all-ctrls .btn.danger{background:#231c12;border-color:var(--amber-line);color:var(--amber-text)}
+.all-ctrls .btn.danger:hover{background:#2c2415;color:#ffe1b0}
+.all-ctrls .btn[disabled],.all-ctrls .btn[aria-disabled="true"]{opacity:.55;cursor:progress}
+/* #4056·#4072: 좌측 세로 메뉴 하단 구분 영역 — 버전 정보 · 다시 켜기 · 끄기 (오클릭 방지 구분선·여백) */
+.rail .rail-bottom{display:flex;flex-direction:column;gap:3px;margin-top:auto;padding-top:8px;border-top:1px solid var(--line2);flex:0 0 auto}
+.rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:0;border-radius:5px;background:transparent;cursor:pointer;line-height:1.2;white-space:nowrap}
+.rail .rail-bottom button.rail-ver{color:#b9cfe4}
+.rail .rail-bottom button.rail-restart{color:#c9d2dd}
+.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:var(--amber-bg)}
+.rail .rail-bottom button:hover{background:#1b212a;color:#fff}
+.rail .rail-bottom button.rail-stop:hover{background:#33260f;color:#ffe1b0}
+.topbar1 .hdr-slot{cursor:pointer}
+.settings-vpinfo.settings-build{color:#8f9db0}
+@media (max-width:1200px){
+  .all-ctrls{padding:2px 4px;gap:3px}
+  .all-ctrls .btn.xs{padding:4px 7px;font-size:12.5px}
+}
+@media (max-width:1100px){
+  .all-ctrls .btn.xs{padding:4px 6px;font-size:12px}
+  .rail .rail-bottom{flex-direction:row;align-items:center;margin-top:0;margin-left:auto;padding-top:0;padding-left:6px;border-top:0;border-left:1px solid var(--line2);gap:3px}
+  .rail .rail-bottom button{flex-direction:row;padding:4px 6px;min-width:0;min-height:28px;font-size:11px;gap:3px}
+}
 /* (3) 모드 버튼 — 다크 배경 유지 + ● 불릿 점등 + 테두리만 모드색 + 은은한 네온 글로우 */
 .tabs{display:flex;gap:4px;border:0;background:transparent;overflow:visible;border-radius:0}
 .tabs button{background:#141a20;border:1px solid var(--line2);border-radius:6px;color:#aeb8c4;padding:5px 10px;font-size:14px;font-weight:400;
@@ -6274,7 +6385,7 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .tabs button.live.on .dot{background:none;color:#7fb6ff;text-shadow:0 0 6px rgba(127,182,255,.95);animation:none}
 .tabs button.real.on .dot{background:none;color:#ff8d99;text-shadow:0 0 6px rgba(255,141,153,.95);animation:none}
 .tabs button.locked .dot{background:none;color:#8a5a5f;opacity:.85}
-.tabs button.locked::after{content:"🔒";font-size:9px;line-height:1;margin-left:3px}
+.tabs button.locked::after{content:"잠금";font-size:9.5px;line-height:1;margin-left:3px;letter-spacing:0;color:#b48b8f}
 /* (4) 경고성 멘트·알림 배지 — 쨍한 빨강 대신 차분한 앰버(오렌지) */
 .real-warn{color:var(--amber-text);background:var(--amber-bg);border:1px solid var(--amber-line)}
 body.real-mode .topbar{border-bottom-color:var(--amber-line)}
@@ -6365,16 +6476,28 @@ table.dt.dock-table tbody tr.clickable{cursor:pointer}
 table.dt.dock-table tbody tr.clickable:hover td{background:#1b2330}
 tr.mord-tr.clickable{cursor:pointer}
 tr.mord-tr.clickable:hover td{background:#1b2330}
-/* #3963·#3964·#3966: 보유종목 탭줄 한 줄 유지(↻ 둘째 줄 밀림 방지) · 손절/익절 기준 칩 줄바꿈으로 끝 잘림 방지 */
+/* #3963·#3964·#3966: 보유종목 탭줄 한 줄 유지(↻ 둘째 줄 밀림 방지) · #4099: 종목 열 확대 · 손절/익절 기준 한 줄 */
 .mid-tables>.panel-head{flex-wrap:nowrap;gap:4px;padding:2px 5px;min-width:0}
 .mid-tables>.panel-head .subtabs{flex-wrap:nowrap;flex:0 1 auto;min-width:0;overflow:hidden}
 .mid-tables #midTabs button{padding:1px 5px;font-size:12px;white-space:nowrap}
 .mid-tables .tbl-filter{display:inline-flex;align-items:center;gap:3px;min-width:0;flex:0 0 auto}
 .mid-tables .tbl-filter-now{font-size:12px;white-space:nowrap}
-.mid-tables .tbl-mode-seg button{padding:1px 4px;font-size:12px}
+.mid-tables .tbl-mode-seg button{padding:1px 5px;font-size:12px}
 .mid-tables #btnLogRefresh{flex:0 0 auto}
-#posTable td:last-child,#posTable th:last-child{white-space:normal}
-.pos-basis .ladder{flex-wrap:wrap;row-gap:2px}
+#posTable{table-layout:fixed;width:100%}
+#posTable .pc-mode{width:46px}
+#posTable .pc-strat{width:36px}
+#posTable .pc-qty{width:46px}
+#posTable .pc-avg{width:58px}
+#posTable .pc-date{width:58px}
+#posTable .pc-basis{width:38%}
+#posTable thead th,#posTable tbody td{padding-left:4px;padding-right:4px}
+#posTable td.pos-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#posTable td:last-child,#posTable th:last-child{white-space:nowrap;overflow:hidden}
+#posTable .pos-basis{flex-wrap:nowrap;gap:4px;max-width:100%}
+#posTable .pos-basis .ladder{flex-wrap:nowrap;row-gap:0;gap:2px;min-width:0}
+#posTable .pos-basis .step{padding:0 2px;min-width:0;font-size:9px}
+#posTable .pb-stop{white-space:nowrap}
 table.dt.dock-table tbody tr.sel td{background:#1e2733}
 table.dt.dock-table td.c-ctr,table.dt.dock-table th.c-ctr{text-align:center}
 table.dt.dock-table td.l{text-align:left}
@@ -6980,13 +7103,111 @@ body{background:var(--bg-outer)}
   body.strat-drawer-open #toast{z-index:960}
   body.strat-drawer-open .mask{z-index:950}
 }
+/* ================= v2.0.5 PR #15 (#4107·#4111·#4112·#4113·#4118·#4119·#4120·#4121) 최종 디자인 보완 ================= */
+/* 1) 상단 바 [전체][가상][모의][실전] 토글 — 부분 켜짐(2/3) 표시 + [비교] 버튼 */
+.tabs button .all-cnt{display:inline-flex;align-items:center;justify-content:center;margin-left:4px;padding:0 5px;border:1px solid #5d7793;border-radius:999px;background:#223246;color:#dbe7f4;font-size:10px;line-height:1.5;letter-spacing:0}
+.tabs button .all-cnt[hidden]{display:none}
+.tabs button.part{border-style:dashed;border-color:#5d83ab;background:#16222f;color:#d6e5f5}
+.tabs button.part .dot{color:#e0b050;text-shadow:0 0 5px rgba(224,176,80,.8)}
+.tabs button.pending{border-color:#6f8299;background:#1a2430;color:#c8d6e6}
+.tabs button.locked::after{content:"잠금";font-size:9.5px;line-height:1;margin-left:3px;letter-spacing:0;color:#b48b8f}
+.cmp-toggle{flex:0 0 auto;padding:3px 10px;font-size:13px;background:#141a20;border:1px solid var(--line2);border-radius:6px;color:#aeb8c4}
+.cmp-toggle:hover{background:#1a222b;color:#dbe2ea;border-color:#2c3744}
+.cmp-toggle.on{background:#1b2c40;border-color:#5b82ad;color:#eef3f9;box-shadow:0 0 9px rgba(91,127,168,.25)}
+/* 2) 좌측 세로 메뉴 단색 선 아이콘 (16px · stroke currentColor) */
+.rail button svg,.smb-t svg.ic,.rail .rail-bottom button svg{width:16px;height:16px;flex:0 0 auto;display:block;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.smb-t{display:inline-flex;align-items:center;gap:5px}
+.smb-t svg.ic{width:14px;height:14px}
+.rail .rail-bottom button{padding:9px 0;font-size:12px}
+.lim-up{padding:0 3px;border:1px solid #6b5324;border-radius:3px;background:#2a2112;color:#f0c069;font-size:9.5px;line-height:1.45;filter:none}
+.struct-grow .gedit{padding:2px 6px;font-size:11px;white-space:nowrap}
+/* 3) 하위 탭 가독성 (#4120·#4121) — 미선택 탭 영역 살짝 연한 톤 · 선택 탭 밝은 배경/강조선 · 호버 표시 */
+.subtabs{border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;overflow:hidden}
+.subtabs button{background:#1b232e;color:#9fb0c3;padding:5px 12px;min-height:28px;font-weight:500;position:relative;transition:background .12s,color .12s}
+.subtabs button:hover{background:#273545;color:#e8eff7}
+.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:inset 0 -2px 0 #7fb6ff}
+.subtabs button + button{border-left:1px solid #31424f}
+.subtabs .cnt{color:#8fa3b8}
+.subtabs button.on .cnt{color:#cfe2f7}
+.subtabs.pgsubtabs{margin:0 0 6px;padding:2px;gap:3px;background:#1f2935;border-radius:8px}
+.subtabs.pgsubtabs button{padding:8px 16px;border:1px solid transparent;border-radius:6px;background:#1b232e}
+.subtabs.pgsubtabs button + button{border-left:1px solid transparent}
+.subtabs.pgsubtabs button:hover{background:#263444;color:#fff;border-color:#3c5068}
+.subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:inset 0 -2px 0 #7fb6ff;color:#fff}
+.subtabs.group-tabs{overflow-x:hidden;overflow-y:auto}
+/* 4) 전체 화면 세로 간격·행간 여유 (#4119) */
+body{line-height:1.55}
+.panel .body{padding:9px 11px}
+.settings-stack{gap:12px}
+.settings-stack .gbox{padding:11px 13px}
+.settings-stack .grp{margin-bottom:6px}
+.sgrid{gap:9px 10px}
+.gbgrid.caps .sgrid,.gbgrid.one .sgrid{gap:9px 10px}
+.f2{gap:4px}
+.f2 label{line-height:1.5}
+.f2 input[type=text],.f2 input[type=number],.f2 select,.f2 input[type=time]{padding:5px 7px}
+.key-row{padding:4px 0;row-gap:4px;margin:4px 0}
+.key-row label{line-height:1.5}
+.btn{padding:5px 10px;line-height:1.45}
+.btn.xs{padding:4px 9px}
+.btn.sm{padding:6px 11px}
+.pw-field{display:flex;align-items:center;gap:6px}
+.savebar{gap:8px;padding-top:8px;padding-bottom:8px}
+.setnote{line-height:1.6;margin-top:6px}
+.panel-head{padding-top:6px;padding-bottom:6px}
+table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;padding-bottom:6px}
+#posTable thead th,#posTable tbody td{padding:5px 4px}
+.rule-row{padding:5px 7px;row-gap:4px}
+.modal p{line-height:1.65}
+.ret-panel .ret-head .subtabs button{padding:4px 8px}
+/* #1648 전략 탭 타점 차트 세로 높이 확보 — 미리보기 머리줄은 항목이 많아 CI(우분투) 글꼴에서도 한 줄에 들어가게
+   봉 주기 탭·버튼·통계 칩만 컴팩트하게(다른 화면의 하위 탭 크기·색은 그대로) */
+.prev-head{gap:3px}
+.prev-head .subtabs button{padding:2px 6px;min-height:22px;font-size:10.5px;line-height:1.4}
+.prev-head .btn.xs{padding:3px 7px;font-size:11.5px;line-height:1.4}
+.prev-stats{gap:2px 3px}
+.rv-stat{padding:1px 5px;gap:3px;font-size:9.5px}
+.rv-stat b{font-size:11px}
+@media (max-width:1100px){
+  .subtabs.pgsubtabs button{padding:7px 12px}
+}
+/* 5) 입력칸 크기 맞춤 & 가로 여백 축소 (#4124·#4125) · 눈 아이콘 초단순화 (#4132·#4134·#4135) */
+.pw-eye{display:inline-flex;align-items:center;gap:4px}
+.pw-eye svg.eye-ic,.eye-ic{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto;display:block}
+.settings-stack .key-row input{max-width:300px}
+.settings-stack .key-row input.short{max-width:150px}
+.settings-stack.keys-cols .key-row input{width:100%;max-width:300px;padding:5px 7px}
+.settings-stack.keys-cols .key-row input.short{max-width:150px}
+.settings-stack.keys-cols .key-row input#keyPaperAccount,.settings-stack.keys-cols .key-row input#keyRealAccount{max-width:140px}
+#keyPaperAccount,#keyRealAccount{max-width:140px;letter-spacing:.2px}
+.pw-field input{max-width:260px}
+.settings-stack .gbox{padding:10px 10px}
+.settings-stack.keys-cols .gbox{padding:9px 9px 10px}
+.settings-stack.keys-cols .acct-table th,.settings-stack.keys-cols .acct-table td{padding:4px 3px}
+.settings-stack.keys-cols .acct-table th:nth-child(1),.settings-stack.keys-cols .acct-table td:nth-child(1){width:74px}
+.panel .body{padding:9px 9px}
+.acct-table th,.acct-table td{padding-left:4px;padding-right:4px}
+.keys-grid{gap:6px}
+/* 6) #4157·#4161 계좌 요약 카드 — 왼쪽 라벨 여백·행간 여유 · 단계 표시 문구 정리(예수금 값은 변경 없음) */
+.acct2-grid{padding:4px 10px 5px}
+.acct2-grid .al{padding:3px 2px;line-height:1.45}
+.acct2-grid .al .k{padding-left:2px}
+/* 7) 좁은 화면(≤1100px) 가로 메뉴 막대 — 메뉴 3개 + 하단 메뉴 3개가 한 줄에 다 들어가게 */
+@media (max-width:1100px){
+  .rail{gap:3px;padding:4px 6px;flex-wrap:nowrap}
+  .rail button{min-width:0;flex:1 1 0;padding:4px 4px;font-size:11.5px;white-space:nowrap}
+  .rail .rail-bottom{flex-direction:row;margin-top:0;margin-left:4px;padding:0 0 0 5px;border-top:0;border-left:1px solid var(--line2);flex:0 0 auto;gap:3px}
+  .rail .rail-bottom button{flex:1 1 0;min-width:46px;min-height:30px;padding:4px 5px}
+  .rail button svg,.rail .rail-bottom button svg{width:14px;height:14px}
+}
 </style>
 </head>
 <body>
 
 <header class="topbar topbar1">
   <!-- v2.0.4 (9번 확정 · 1줄 슬림 헤더): 왼쪽 로고 심볼(추후 확정 SVG/PNG) + OTAKU TRADER 워드마크 + MARKET TERMINAL · v2.0.4 -->
-  <div class="hdr-slot" id="hdrSlot" title="OTAKU TRADER · 버전 관리 히스토리 열기">
+  <!-- #4072: 로고 클릭은 기본 동작(메인 화면 이동) — 버전 관리 히스토리는 왼쪽 세로 메뉴 하단 [버전 정보]로 분리 -->
+  <div class="hdr-slot" id="hdrSlot" title="OTAKU TRADER · 메인 화면으로" role="button" tabindex="0">
     <span class="logo-mark" id="logoMark" aria-hidden="true">
       <img id="logoImg" alt="OTAKU TRADER 로고" hidden>
       <!-- 9번 최종 로고 A2 확정: 열린 O 아크 + 둥근 캔들 3개(짧음·중간·김, 심지 포함) + 민트 그라데이션 + 은은한 드롭섀도우 -->
@@ -7014,35 +7235,34 @@ body{background:var(--bg-outer)}
     </span>
     <span class="wm-wrap" id="logoSlot" aria-label="OTAKU TRADER MARKET TERMINAL">
       <span class="wm" id="wmTitle">OTAKU TRADER</span>
-      <button type="button" class="wm-sub" id="hdrVer" data-ver="v__VERSION__" title="버전 관리 히스토리 열기 (v__VERSION__)">MARKET TERMINAL · v__VERSION__</button>
+      <button type="button" class="wm-sub" id="hdrVer" data-ver="v__VERSION__" title="OTAKU TRADER v__VERSION__ — 메인 화면으로">MARKET TERMINAL · v__VERSION__</button>
     </span>
   </div>
-  <div class="tabs" id="tabs" title="계좌 모드 선택 — 가상 연습·모의 매매·실전 매매는 각각 독립 실행/중지됩니다">
-    <button data-mode="dry" title="가상 연습 — 누르면 시작 · 다시 누르면 중지 (실제 주문 없음)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">가상 연습</span></button>
-    <button data-mode="live" title="모의 매매 — 누르면 시작 · 다시 누르면 중지 (한국투자 모의투자 계좌 주문)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">모의 매매</span></button>
-    <button data-mode="real" class="real locked" title="🔒 실전 매매 잠금 — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 접속에서는 실제 주문이 나가지 않습니다"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">실전 매매</span></button>
-    <button data-mode="compare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 — 다시 누르면 원래 화면으로 복귀">비교</button>
+  <div class="tabs" id="tabs" title="계좌 모드 토글 — 누르면 시작 · 다시 누르면 중지 (가상 연습·모의 매매·실전 매매 각각 독립)">
+    <!-- #4107·#4111: [전체] [가상] [모의] [실전] 토글 4버튼 — [전체]는 하나라도 꺼져 있으면 모두 ON, 모두 켜져 있으면 모두 OFF -->
+    <button data-mode="all" title="전체 토글 — 꺼진 허용 모드를 모두 켜거나, 모두 켜져 있으면 모두 중지"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">전체</span><span class="all-cnt" id="allCnt" hidden></span></button>
+    <button data-mode="dry" title="가상 — 누르면 시작 · 다시 누르면 중지 (실제 주문 없음)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">가상</span></button>
+    <button data-mode="live" title="모의 — 누르면 시작 · 다시 누르면 중지 (한국투자 모의투자 계좌 주문)"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">모의</span></button>
+    <button data-mode="real" class="real locked" title="실전 매매 잠금 — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 접속에서는 실제 주문이 나가지 않습니다"><span class="dot" aria-hidden="true"></span><span class="tb-lbl">실전</span></button>
   </div>
-  <!-- #917: [시작][중지][체결음] 버튼 줄을 [실전 매매][비교] 바로 뒤에 붙인다 -->
+  <button type="button" class="btn xs cmp-toggle" id="btnCompare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 열기">비교</button>
+  <!-- #4105: 기존 [자동매매 시작]·[자동매매 멈추기] 버튼은 상단 바에서 제거(모드 개별 토글 + [전체 가동]·[전체 중지]로 단순화) — 기존 스크립트 호환용 숨김 자리는 헤더 아래 #runStateHost -->
+  <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 켜짐</button>
+  <!-- #4050·#4051: [실전 계좌 — 실제 자금이 주문됩니다] 경고 배지와 [● 실행 중 · 가상 연습] 중복 배지는 상단 바에서 제거 -->
+  <div class="clock" id="clock"></div>
+  <!-- #4048: 상단 빌드 꼬리표는 버전만 — 커밋 해시·날짜는 설정 하단과 [버전 정보] 팝업으로 이동 -->
+  <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__ — 자세한 버전 정보는 왼쪽 [버전 정보]·설정 화면 하단">v__VERSION__</div>
+  <!-- #2469: 상단 WS 연결 상태 한 칸 — 실시간 연결 정상 / 30초 조회로 전환 -->
+  <span class="ws-chip off hdr-ws" id="hdrWsChip" title="실시간 시세 연결 상태">30초 조회로 전환</span>
+</header>
+<!-- 상단 바에서 뺀 상태 표시·기존 제어 버튼(숨김 자리 — 기존 스크립트가 #dot·#botPill·#btnStart·#btnStop 을 그대로 쓴다) · 서버 제어 버튼은 왼쪽 세로 메뉴 하단 #rail 로 이동 -->
+<div id="runStateHost" hidden aria-hidden="true"><span class="dot" id="dot"></span><span id="botPill"></span>
   <div class="ctrls" id="hdrCtrls">
     <button class="btn primary xs" id="btnStart" title="지금 고른 모드로 자동매매를 시작합니다 (자동매매 시작)">자동매매 시작</button>
     <button class="btn danger xs" id="btnStop" title="지금 실행 중인 자동매매를 멈춥니다 (자동매매 멈추기 · 프로그램은 계속)">자동매매 멈추기</button>
-    <button class="btn xs" id="btnResume" style="display:none" title="킬스위치를 끄면 다시 매수할 수 있습니다">재개</button>
+    <button class="btn xs" id="btnResume" title="킬스위치를 끄면 다시 매수할 수 있습니다">재개</button>
   </div>
-  <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 켜짐</button>
-  <span class="real-warn" id="realWarn" hidden>실전 계좌 — 실제 자금이 주문됩니다</span>
-  <!-- #1284: 실행 상태·시계·빌드 꼬리표를 [체결음] 버튼 바로 옆에 붙인다 (가운데 빈 여백으로 밀어내지 않음) -->
-  <div class="pill" title="자동매매 실행 상태"><span class="dot" id="dot"></span><span id="botPill">확인 중…</span></div>
-  <div class="clock" id="clock"></div>
-  <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__">__BUILD_TAG__</div>
-  <!-- #2469: 상단 WS 연결 상태 한 칸 — 실시간 연결 정상 / 30초 조회로 전환 -->
-  <span class="ws-chip off hdr-ws" id="hdrWsChip" title="실시간 시세 연결 상태">30초 조회로 전환</span>
-  <!-- #2400·#2211: 서버 제어는 상단 헤더 오른쪽 끝 · [봇 시작·봇 중지]와 떨어뜨려 오클릭 방지 -->
-  <div class="srv-ctrls" id="srvCtrls" role="group" aria-label="서버 제어">
-    <button class="btn xs srv-btn" id="btnServerRestart" title="프로그램을 다시 시작합니다 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다">프로그램 다시 켜기</button>
-    <button class="btn xs srv-btn danger" id="btnServerStop" title="프로그램을 종료합니다 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다">프로그램 끄기</button>
-  </div>
-</header>
+</div>
 <!-- #3615~: 1560px 미만 전략 메뉴 드로어 뒤 배경(바깥 클릭 시 접힘) -->
 <div class="strat-backdrop" id="stratBackdrop" aria-hidden="true"></div>
 
@@ -7050,9 +7270,16 @@ body{background:var(--bg-outer)}
 <!-- 와이드 화면(1560px↑)에서만 보이는 왼쪽 세로 메뉴 레일 — 맨 위 오타쿠 로고, 그 아래 메뉴 -->
 <nav class="rail" id="rail" title="화면 이동">
   <!-- v2.0.4 (9번): 좌측 사이드바 상단 로고 제거 → 상단 바 맨 왼쪽 헤더 슬롯(#hdrSlot)으로 이동 -->
-  <button data-page="main" class="on"><span>메인</span></button>
-  <button data-page="strategy"><span>전략</span></button>
-  <button data-page="settings"><span>설정</span></button>
+  <!-- #4112: 각 메뉴 앞에 심플한 단색 선 아이콘(inline SVG 16px, stroke currentColor) -->
+  <button data-page="main" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg><span>메인</span></button>
+  <button data-page="strategy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>전략</span></button>
+  <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/></svg><span>설정</span></button>
+  <!-- #4072: 버전 정보/업데이트 내역 메뉴를 로고 클릭에서 떼어 내 좌측 세로 메뉴 하단으로 · #4056: 프로그램 다시 켜기/끄기도 여기 하단 구분 영역 -->
+  <div class="rail-bottom" id="railBottom" role="group" aria-label="버전 정보 · 프로그램 다시 켜기/끄기">
+    <button type="button" class="rail-ver" id="railVersion" title="버전 정보 / 업데이트 내역 — OTAKU TRADER v__VERSION__"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5h.01"/></svg><span>버전 정보</span></button>
+    <button type="button" class="rail-restart" id="btnServerRestart" title="프로그램 다시 켜기 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>다시 켜기</span></button>
+    <button type="button" class="rail-stop" id="btnServerStop" title="프로그램 끄기 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.8a9 9 0 1 0 11.4 0"/></svg><span>끄기</span></button>
+  </div>
 </nav>
 <div class="pages">
 <div class="page" id="page-main">
@@ -7061,7 +7288,7 @@ body{background:var(--bg-outer)}
     <!-- 좌측 컬럼: 관심종목(스윙 / 단타) — 매수 조건을 만족한 종목은 줄 배경으로 표시 -->
     <aside class="col-left panel">
       <!-- #3615~: 1560px 미만에서만 보이는 좌측 상단 [전략 메뉴] 열기/접기 버튼 -->
-      <button type="button" class="strat-menu-btn" id="btnStratMenu" aria-controls="stratBox" aria-expanded="false" title="전략 메뉴 열기 — 매수·매도 화면 표시 켜기·끄기, 카드 켜짐·꺼짐, 수정·복사·삭제"><span class="smb-t">☰ 전략 메뉴</span><span class="smb-mid" id="stratMenuChips" aria-live="polite"></span><span class="smb-state" id="stratMenuState">열기 ▾</span></button>
+      <button type="button" class="strat-menu-btn" id="btnStratMenu" aria-controls="stratBox" aria-expanded="false" title="전략 메뉴 열기 — 매수·매도 화면 표시 켜기·끄기, 카드 켜짐·꺼짐, 수정·복사·삭제"><span class="smb-t"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>전략 메뉴</span><span class="smb-mid" id="stratMenuChips" aria-live="polite"></span><span class="smb-state" id="stratMenuState">열기 ▾</span></button>
       <div class="panel-head left-head">
         <h2>관심종목</h2>
         <span class="cnt" id="cntWl">0</span>
@@ -7104,7 +7331,7 @@ body{background:var(--bg-outer)}
         <div class="left-box-head">
           <h3>전략</h3>
           <span class="sub" id="stratSub"></span>
-          <button type="button" class="strat-drawer-close" id="btnStratClose" title="전략 메뉴 접기">닫기 ✕</button>
+          <button type="button" class="strat-drawer-close" id="btnStratClose" title="전략 메뉴 접기">닫기</button>
         </div>
         <div class="strat-body-wrap" id="stratWrap">
           <div class="strat-vtabs" id="stratVtabs" title="전략 그룹 탭 — 스윙/단타/추가 그룹 · 맨 아래 + · "></div>
@@ -7155,7 +7382,7 @@ body{background:var(--bg-outer)}
             </div>
             <span class="grow"></span>
             <span class="tbl-filter" id="tblFilterWrap" title="표 범위 — 선택한 계좌 구분의 내역만 아래 표에 표시 (전체·가상·모의·실전)">
-              <span class="tbl-filter-now" id="tblFilterNow" title="선택한 계좌 구분의 내역만 아래 표에 표시">지금 보는 계좌: 전체</span>
+              <!-- #4099: [전체][가상][모의][실전] 버튼만 — 필터 문구 중복 표시 제거 -->
               <span class="seg mini tbl-mode-seg" id="tblModeFilter" role="group" aria-label="표 모드 필터">
                 <button type="button" data-tm="all" class="on" title="가상·모의·실전 세 모드를 한 표에">전체</button>
                 <button type="button" data-tm="dry" title="가상 연습만">가상</button>
@@ -7729,15 +7956,15 @@ body{background:var(--bg-outer)}
         <div class="sec-col sec-right">
         <div class="gbox">
           <div class="grp">운영자 비밀번호 — 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</div>
-          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><div class="pw-field"><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
-          <div class="key-row"><label for="pwAdmin2">한 번 더</label><div class="pw-field"><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
+          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><div class="pw-field"><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
+          <div class="key-row"><label for="pwAdmin2">한 번 더</label><div class="pw-field"><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
           <button class="btn primary xs" id="btnSetAdminPw">운영자 비밀번호 저장</button>
           <div class="key-status none" id="stAdminPw">미설정</div>
         </div>
         <div class="gbox">
           <div class="grp">조회 전용 비밀번호 — 화면·차트·분봉 조회·백테스트만 허용</div>
-          <div class="key-row"><label for="pwViewer">새 비밀번호</label><div class="pw-field"><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
-          <div class="key-row"><label for="pwViewer2">한 번 더</label><div class="pw-field"><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false">👁️ 보기</button></div></div>
+          <div class="key-row"><label for="pwViewer">새 비밀번호</label><div class="pw-field"><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
+          <div class="key-row"><label for="pwViewer2">한 번 더</label><div class="pw-field"><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
           <button class="btn primary xs" id="btnSetViewerPw">조회 전용 비밀번호 저장</button>
           <div class="key-status none" id="stViewerPw">미설정</div>
         </div>
@@ -7770,6 +7997,8 @@ body{background:var(--bg-outer)}
       <span class="msg" id="setMsg"></span>
     </div>
   </section>
+  <!-- #4048: 상단 바에서 옮긴 버전·빌드 정보 -->
+  <div class="settings-vpinfo settings-build" id="settingsBuildInfo" title="지금 실행 중인 OTAKU TRADER 버전·빌드 정보">OTAKU TRADER __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__</div>
   <!-- #3424·#3426: 설정 화면 맨 아래 — 현재 화면 폭·높이·배율 한 줄 (창 크기·배율 변경 시 실시간 갱신) -->
   <div class="settings-vpinfo" id="settingsViewportInfo" title="현재 브라우저 창 폭·높이·화면 배율 — 모니터를 옮기거나 창 크기를 바꾸면 바로 갱신됩니다">현재 화면 폭 — · 높이 — · 배율 —</div>
 </div>
@@ -7823,7 +8052,7 @@ body{background:var(--bg-outer)}
 <div class="mask tabset-mask" id="tabSettingsMask" aria-hidden="true">
   <div class="modal tabset-modal" role="dialog" aria-modal="true" aria-labelledby="tabSettingsTitle">
     <div class="panel-head tabset-head">
-      <h2 id="tabSettingsTitle">⚙ 화면 탭 바꾸기 <span class="sub">그룹·전략 편집 — 그룹 탭을 누르면 오른쪽 전략이 그 그룹으로 바뀝니다</span></h2>
+      <h2 id="tabSettingsTitle">화면 탭 바꾸기 <span class="sub">그룹·전략 편집 — 그룹 탭을 누르면 오른쪽 전략이 그 그룹으로 바뀝니다</span></h2>
       <span class="grow"></span>
       <span class="msg rule-msg" id="structMsg"></span>
       <button class="btn primary xs" id="btnSaveStructure">저장</button>
@@ -7833,7 +8062,7 @@ body{background:var(--bg-outer)}
     <section id="structurePanel">
       <div class="body struct-body">
         <div class="struct-col struct-groups">
-          <div class="struct-h">그룹 탭 <span class="sub">클릭: 그 그룹만 보기 · ✎: 이름 변경 · 끌어서 순서 이동</span></div>
+          <div class="struct-h">그룹 탭 <span class="sub">클릭: 그 그룹만 보기 · 이름 변경 버튼 · 끌어서 순서 이동</span></div>
           <div class="struct-group-list" id="structGroupList"></div>
           <div class="struct-addrow">
             <input type="text" id="newGroupLabel" placeholder="새 그룹 이름 (예: 중장기)" maxlength="12">
@@ -7892,7 +8121,7 @@ const MODES = {
   live:{label:"모의 매매",desc:"모의계좌 실제 주문",badge:"모의 매매",badgeCls:"paper"},
   real:{label:"실전 매매",desc:"실전계좌 실제 주문 (실제 자금)",badge:"실전 매매",badgeCls:"real"}
 };
-/* #936·#938: ⚙ 톱니 아이콘 (인라인 SVG · 기존 다크 UI 색상 currentColor) */
+/* #936·#938: 톱니 아이콘 (인라인 SVG · 기존 다크 UI 색상 currentColor) */
 const GEAR_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`;
 let mode = localStorage.getItem("kisDashMode") || "dry";
 let uiCompare = false;      // v2.0.4: 상단 [비교] 탭 — 가상·모의·실전 비교 화면 표시 중
@@ -7907,8 +8136,22 @@ function setRealTradeLocal(v){
   try { paintTopModeButtons(); } catch(e){}
 }
 function realGateIsLocked(){ return REAL_TRADE_LOCAL !== true; }
+/* #4035·#4107: 가동 버튼 낙관적 표시 — 누른 즉시 '기동 중…'/'중지 중…' + 중복 클릭 방지(disabled/aria-disabled).
+   값: false | "start" | "stop". 서버 응답(기동 확인)이 끝나면 해제하고, 15초 뒤에는 스스로 풀린다. */
+const RUN_PENDING = {dry:false, live:false, real:false, all:false, start:false, stop:false};
+let RUN_PENDING_TIMER = null;
+function runBusy(){ return Object.keys(RUN_PENDING).some(k => !!RUN_PENDING[k]); }
+function setRunPending(key, on, kind){
+  if (key) RUN_PENDING[key] = on ? (kind || "start") : false;
+  clearTimeout(RUN_PENDING_TIMER);
+  if (runBusy()) RUN_PENDING_TIMER = setTimeout(() => {
+    Object.keys(RUN_PENDING).forEach(k => { RUN_PENDING[k] = false; });
+    try { paintTopModeButtons(); } catch(e){}
+  }, 15000);
+  try { paintTopModeButtons(); } catch(e){}
+}
 function showRealLockNotice(){
-  ask("🔒 실전 매매 잠금 — 지금은 시작하지 않았습니다",
+  ask("실전 매매 잠금 — 지금은 시작하지 않았습니다",
       "<b>실전 매매는 이 접속에서는 잠금 상태입니다.</b> 지금은 시작하지 않았고 실제 주문이 나가지 않습니다.<br>" +
       "<span style='color:#8b929b;font-size:12px'>실전 매매는 대표님 로컬 PC(127.0.0.1 직접 접속)에서만 가능하고, 외부 주소(trycloudflare 등)로 들어오면 잠깁니다.<br>" +
       "대표님 로컬 PC에서 127.0.0.1 주소로 접속해 [실전 매매] → [실전 시작]을 누르면 확인창을 거쳐 시작됩니다.<br>" +
@@ -7928,7 +8171,6 @@ function updateModeBadge(){
     b.dataset.tip = `지금 화면 계좌 모드: ${m.label} (${m.desc})`;
     b.title = b.dataset.tip;
   }
-  const rw = $("realWarn"); if (rw) rw.hidden = (mode !== "real");
   document.body.classList.toggle("real-mode", mode === "real");
   const sb = $("btnStart");
   if (sb){
@@ -8117,7 +8359,7 @@ function renderCards(s){
   const kv = (k,v,t) => `<span class="kv" title="${esc(t||"")}"><i>${k}</i><b>${v}</b></span>`;
   host.innerHTML =
     kv("오늘", s.today.date, s.plan.trade_date ? "계획 거래일 " + s.plan.trade_date : "계획 없음") +
-    kv("보유", `${c.positions}/${st.max_positions}`, "동시 최대 " + st.max_positions + "종목") +
+    kv("보유", `${c.positions}/${st.max_positions > 0 ? st.max_positions : "제한 없음"}`, "동시 최대 " + (st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음")) +
     kv("후보", `<span class="${c.candidates?"up":"zero"}">${c.candidates}</span>`, "판정 " + c.plan_total + " · 제외 " + c.excluded) +
     kv("제외", c.excluded, "제외·차단 종목") +
     kv("기준", `1회 ${n(st.budget_per_entry)}·손절 ${st.stop_loss_pct}%`, s.strategy + " · 진입 −" + st.entry_depth_pct + "% · 익절 " + st.ladder.map(x=>"+"+x[0]+"%").join("/"));
@@ -8186,10 +8428,11 @@ function renderAcctPanel(s){
     row("총자산", a.total == null ? "—" : `<span class="num">${won(a.total)}</span>`, "예수금 + 주식평가") +
     row("평가손익", unreal == null ? "—" : `<span class="num ${cls(unreal)}">${signedWon(unreal)}${ret == null ? "" : " · " + pct(ret)}</span>`, ret == null ? "" : "매입가 대비 " + pct(ret)) +
     row("당일 실현손익", rt == null ? "—" : `<span class="num ${cls(rt)}">${signedWon(rt)}</span>`, buys != null ? "매수 " + buys + " · 매도 " + sells : "") +
-    row("누적 실현손익", rtot == null ? "—" : `<span class="num ${cls(rtot)}">${signedWon(rtot)}</span>`, fees != null ? "수수료·세금 " + n(fees) + "원" : "") +
-    row("계좌", `<span class="mode-chip mode-${esc(showM)}">${esc(modeChipLabel(showM))}</span>`, ACCTM ? "화면 모드와 따로 고른 잔고 계좌 (이 PC 브라우저에 저장)" : "화면 모드를 따라갑니다 — 위 가상/모의/실전을 누르면 따로 고정됩니다");
+    row("누적 실현손익", rtot == null ? "—" : `<span class="num ${cls(rtot)}">${signedWon(rtot)}</span>`, fees != null ? "수수료·세금 " + n(fees) + "원" : "");
+    /* #4161: 맨 아래 `계좌 | [모의 매매]` 행 삭제(위 가상·모의·실전 선택 버튼과 중복) */
   const sub = $("acct2Sub");
-  if (sub) sub.textContent = ((MODES[showM] || {}).label || showM) + (ACCTM && ACCTM !== scrM ? " · 화면과 따로" : "") + (a.error ? " · " + String(a.error).slice(0, 24) : "");
+  // #4157: 어려운 부가 문구 제거 — 위 가상/모의/실전 버튼으로 고른 잔고 계좌 이름만 보여 준다
+  if (sub) sub.textContent = ((MODES[showM] || {}).label || showM) + (a.error ? " · " + String(a.error).slice(0, 24) : "");
   paintAcctModeTabs(s);
 }
 document.querySelectorAll("#acctModeTabs button").forEach(b => {
@@ -8304,7 +8547,7 @@ function stratMiniCard(st, side, gid){
        `상승 +${n(p.min_rise_pct == null ? 10 : p.min_rise_pct, 0)}%`,
        `대금 ${n(Math.round((p.min_avg_tr_value || 0) / 1e8))}억↑`,
        `진입 −${n(p.entry_depth_pct == null ? 3 : p.entry_depth_pct, 1)}%`,
-       `${won(st.budget_per_symbol)} × ${st.max_positions || 0}종목`,
+       `${won(st.budget_per_symbol)} × ${st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음"}`,
        `${st.session_start || "09:00"}~${st.session_end || "15:00"}`]
     : [`익절 ${(p.ladder || []).map(x => `+${x[0]}% ${x[1]}%`).join(" → ") || "—"}`,
        `트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}% / −${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}%`,
@@ -8574,7 +8817,7 @@ function addGroupTab(){
 }
 function openGroupManage(){ structOpen(); }
 
-/* ---------- #938·#939: ⚙ 탭 설정 — 전략 편집을 작은 팝업(모달)으로 ---------- */
+/* ---------- #938·#939: 탭 설정 — 전략 편집을 작은 팝업(모달)으로 ---------- */
 let structDraft = null, structFocus = null, structEditGroup = null;
 const STRUCT_DRAG = {kind: "", id: null, to: ""};
 function structOpen(focusId, opts){
@@ -8652,12 +8895,12 @@ function renderStructureEditor(){
     const c = structCounts(g.id);
     const on = d.filter === g.id;
     const editing = structEditGroup === g.id;
-    return `<div class="struct-grow${on ? " on" : ""}" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true" title="클릭: 이 그룹만 보기 · ✎: 이름 변경">
+    return `<div class="struct-grow${on ? " on" : ""}" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true" title="클릭: 이 그룹만 보기 · 이름 변경 버튼: 이름 변경">
       <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
       ${editing ? `<input type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" title="그룹 이름 (Enter 저장 · Esc 취소)">`
                 : `<span class="struct-glabel" data-gname="${esc(g.id)}">${esc(g.label)}</span>`}
       <span class="gbadge">${c.n}개 · ON ${c.on}</span>
-      <button class="gedit" data-gedit="${esc(g.id)}" title="그룹 이름 변경">✎</button>
+      <button class="gedit" data-gedit="${esc(g.id)}" title="그룹 이름 변경">이름 변경</button>
       <button class="del" data-gdel="${esc(g.id)}" title="이 그룹과 그 안의 전략 삭제">삭제</button>
     </div>`;
   }).join("");
@@ -8686,7 +8929,7 @@ function renderStructureEditor(){
       <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
     </div>`;
   }).join("") || `<div class="strat-empty">이 그룹에 전략이 없습니다.</div>`;
-  // #940·#941: 그룹 행 전체(글자 포함) 클릭 = 그 그룹만 보기 · 버튼(✎·삭제)과 편집 입력칸 클릭만 제외
+  // #940·#941: 그룹 행 전체(글자 포함) 클릭 = 그 그룹만 보기 · 버튼(이름 변경·삭제)과 편집 입력칸 클릭만 제외
   gHost.querySelectorAll("[data-gfilter]").forEach(row => {
     row.addEventListener("click", ev => {
       if (ev.target && ev.target.closest && ev.target.closest("button, input")) return;
@@ -8696,7 +8939,7 @@ function renderStructureEditor(){
       renderStructureEditor();
     });
   });
-  /* #941: 그룹 이름 변경은 별도 동작(✎ 버튼)으로 분리 — 클릭은 바로 그룹 전환 */
+  /* #941: 그룹 이름 변경은 별도 동작(이름 변경 버튼)으로 분리 — 클릭은 바로 그룹 전환 */
   gHost.querySelectorAll("[data-gedit]").forEach(btn => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
@@ -8940,9 +9183,7 @@ function tblRowsFor(s, kind){
 }
 function paintTblFilter(){
   document.querySelectorAll("#tblModeFilter button").forEach(b => b.classList.toggle("on", b.dataset.tm === TBLF.mode));
-  /* #3468·#3476·#3479: `지금 보는 계좌: 모의 내역만` 처럼 바로 읽히는 문구 — 전체는 `지금 보는 계좌: 전체` (#3816 사용자 용어) */
-  const now = $("tblFilterNow");
-  if (now) now.textContent = "지금 보는 계좌: " + (TBLF_LABEL[TBLF.mode] || "전체");
+  /* #4099: 필터 중복 문구 제거 — 선택 상태는 [전체][가상][모의][실전] 버튼의 .on 으로만 보여 준다. */
 }
 function setTblFilter(m){
   TBLF.mode = ["all","dry","live","real"].includes(m) ? m : "all";
@@ -8961,7 +9202,9 @@ function renderPositions(s){
   const ps = $("posSub"); if (ps) ps.textContent = midCntText(rows.length);
   if ($("posRight")) $("posRight").textContent = "";
   const wrap = $("posWrap"); if (!wrap) return;
-  const head = `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="c-ctr">매수일</th><th>손절 / 익절 기준</th></tr></thead>`;
+  /* #4099: 종목 열 폭 확대 · 수량/평단 여백 조절 · 손절/익절 기준 한 줄 — 고정 열 너비 + 남는 폭은 종목·기준이 나눠 갖는다 */
+  const head = `<colgroup><col class="pc-mode"><col class="pc-name"><col class="pc-strat"><col class="pc-qty"><col class="pc-avg"><col class="pc-date"><col class="pc-basis"></colgroup>` +
+    `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="c-ctr">매수일</th><th>손절 / 익절 기준</th></tr></thead>`;
   if (!rows.length){
     wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody><tr class="empty-row"><td colspan="7">보유 종목이 없습니다 — 자동매매가 후보를 매수하면 여기에 나타납니다.</td></tr></tbody></table>`;
     return;
@@ -8997,7 +9240,7 @@ function renderSettings(s){
       <span style="color:var(--muted)">${k}</span><span class="num" style="text-align:right">${v}</span></div>`;
   host.innerHTML =
     li("1회 진입 금액", `<b>${won(st.budget_per_entry)}</b>`) +
-    li("동시 보유 최대", `<b>${st.max_positions}종목</b>`) +
+    li("동시 보유 최대", `<b>${st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음"}</b>`) +
     li("확정돌파 거래량", `<b>${st.volume_multiple}배</b> (직전 20일 평균)`) +
     li("확정돌파 상승률", `<b>${st.min_rise_pct}%↑</b> (최근 ${st.breakout_lookback_days}거래일)`) +
     li("평균 거래대금 하한", `<b>${n(st.min_avg_tr_value/1e8)}억↑</b> (20일)`) +
@@ -9080,7 +9323,7 @@ function isLimitUp(chg){
   return !isNaN(v) && v >= LIMIT_UP_PCT;
 }
 function limitUpBadge(chg, big){
-  return isLimitUp(chg) ? `<span class="lim-up${big ? " big" : ""}" title="상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다">👑</span>` : "";
+  return isLimitUp(chg) ? `<span class="lim-up${big ? " big" : ""}" title="상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다">상한</span>` : "";
 }
 /* 코스피=P / 코스닥=Q 1글자 배지 */
 function marketBadge(market){
@@ -9234,7 +9477,7 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
         const wantLim = isLimitUp(v.chg);
         if (wantLim && !oldLim){
           const sp = document.createElement("span"); sp.className = "lim-up";
-          sp.title = "상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다"; sp.textContent = "👑"; nm.appendChild(sp);
+          sp.title = "상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다"; sp.textContent = "상한"; nm.appendChild(sp);
         } else if (!wantLim && oldLim) oldLim.remove();
       }
       el.classList.toggle("sel", CH.symbol === r.code);
@@ -9457,7 +9700,7 @@ function logItems(s){
     const body = it.body;
     return {sort: it.sort, date: it.date, time: it.time, body: body, mode: it.mode || "", detail: it.detail || "", kind: logKind(it.body), fill: null, seq: i,
             // '전체'탭은 모든 로그를 최신순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
-            isFill: /^\s*[✔]?\s*(매수|매도)\s*체결/.test(body)};
+            isFill: /^\s*[\u2714]?\s*(매수|매도)\s*체결/.test(body)};
   });
   const fills = ((s && s.fills) || []).map((f, i) => {
     const ts = String(f.ts || "").replace("T", " ");
@@ -9626,8 +9869,9 @@ document.querySelectorAll("#logModeTabs button").forEach(b => {
 
 /* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 — 실행 중인 모드(또는 비교 화면)가 .on 상태
    v2.0.5 UX(#2402·#2405·#2408): 배경은 차분한 다크 톤 유지 + ● 불릿·테두리만 모드색 + 활성 글자 병기 */
-const MODE_IDLE_LABEL = {dry:"가상 연습", live:"모의 매매", real:"실전 매매", compare:"비교"};
+const MODE_IDLE_LABEL = {all:"전체", dry:"가상", live:"모의", real:"실전", compare:"비교"};
 const MODE_RUN_LABEL = {dry:"가상 가동 중", live:"모의 가동 중", real:"실전 가동 중"};
+function allowedAllModes(){ return realGateIsLocked() ? ["dry", "live"] : ["dry", "live", "real"]; }
 function modeIsRunning(m){
   const b = (state && state.bot) || {};
   const ws = b.workers || {};
@@ -9637,36 +9881,75 @@ function modeIsRunning(m){
 }
 function paintTopModeButtons(){
   const a = (state && state.available) || {};
-  const mTip = {dry:"가상 연습: 실제 주문 없이 원장에 모의 체결만 기록", live:"모의 매매: 모의투자 계좌로 실제 주문", real:"실전 매매: 실전 계좌로 실제 자금 주문 (확인 팝업)"};
+  const mTip = {dry:"가상: 실제 주문 없이 원장에 모의 체결만 기록", live:"모의: 모의투자 계좌로 실제 주문", real:"실전: 실전 계좌로 실제 자금 주문 (확인 팝업)"};
+  const busyAll = !!(RUN_PENDING.all || RUN_PENDING.start || RUN_PENDING.stop || RUN_PENDING.dry || RUN_PENDING.live || RUN_PENDING.real);
   document.querySelectorAll("#tabs button").forEach(b=>{
     const m = b.dataset.mode;
     const lbl = b.querySelector(".tb-lbl");
-    if (m === "compare"){
-      b.classList.toggle("on", !!uiCompare);
-      if (lbl) lbl.textContent = MODE_IDLE_LABEL.compare;
-      b.title = uiCompare ? "비교 화면 끄기 — 원래 화면으로 돌아가기" : "가상 연습 · 모의 · 실전 병렬 비교 화면 열기";
+    if (m === "all"){
+      // #4107·#4111: [전체] 토글 — 허용 모드가 모두 켜지면 ON, 일부만 켜지면 부분 표시(2/3), 하나도 아니면 OFF
+      const allowed = allowedAllModes();
+      const runs = allowed.filter(modeIsRunning);
+      const allOn = allowed.length > 0 && runs.length === allowed.length;
+      const part = runs.length > 0 && !allOn;
+      const pending = RUN_PENDING.all || "";
+      b.classList.toggle("on", allOn);
+      b.classList.toggle("part", part);
+      b.classList.toggle("pending", !!pending);
+      if (lbl) lbl.textContent = pending ? (pending === "stop" ? "중지 중…" : "기동 중…") : "전체";
+      const cnt = b.querySelector(".all-cnt");
+      if (cnt){ cnt.hidden = !part || !!pending; cnt.textContent = part ? `${runs.length}/${allowed.length}` : ""; }
+      const lock = !!pending || busyAll;
+      b.disabled = !!lock;
+      b.setAttribute("aria-disabled", lock ? "true" : "false");
+      b.setAttribute("aria-pressed", allOn ? "true" : "false");
+      const dot = b.querySelector(".dot");
+      if (dot) dot.classList.toggle("run", allOn);
+      if (!pending) b.title = allOn
+        ? `전체 토글 — 허용 모드(${allowed.map(x => MODES[x].label).join("·")})가 모두 켜져 있습니다 · 누르면 모두 중지`
+        : (part ? `${allowed.length}개 중 ${runs.length}개만 켜짐 (${runs.map(x => MODES[x].label).join("·")}) · 누르면 나머지도 켜기`
+                : `전체 토글 — 누르면 ${allowed.map(x => MODES[x].label).join("·")} 모두 가동` + (realGateIsLocked() ? " (외부 접속이라 실전은 잠금)" : ""));
       return;
     }
     b.classList.toggle("dry", m === "dry");
     b.classList.toggle("live", m === "live");
     b.classList.toggle("real", m === "real");
     const run = modeIsRunning(m);
+    const pending = RUN_PENDING[m] || "";
     const on = !uiCompare && run;
     b.classList.toggle("on", on);
-    if (lbl) lbl.textContent = run ? (MODE_RUN_LABEL[m] || ((MODE_IDLE_LABEL[m] || m) + " 가동 중")) : (MODE_IDLE_LABEL[m] || lbl.textContent);
+    b.classList.toggle("pending", !!pending);
+    if (lbl) lbl.textContent = pending ? (pending === "stop" ? "중지 중…" : "기동 중…") : (run ? (MODE_RUN_LABEL[m] || ((MODE_IDLE_LABEL[m] || m) + " 가동 중")) : (MODE_IDLE_LABEL[m] || lbl.textContent));
     b.setAttribute("aria-pressed", on ? "true" : "false");
+    // #4035: 응답을 기다리는 동안 같은 버튼·다른 가동 버튼 중복 클릭 방지
+    const lock = !!pending || busyAll;
+    b.disabled = !!lock;
+    b.setAttribute("aria-disabled", lock ? "true" : "false");
+    if (pending) b.title = (pending === "stop" ? "중지 중…" : "기동 중…") + " 잠시만 기다려 주세요";
     const dot = b.querySelector(".dot");
     if (dot) dot.classList.toggle("run", run);
     if (m === "real"){
       const locked = realGateIsLocked() && !run;
       b.classList.toggle("locked", locked);
-      b.title = locked
-        ? "🔒 실전 매매 잠금 — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 접속에서는 실제 주문이 나가지 않습니다"
+      if (!pending) b.title = locked
+        ? "실전 매매 잠금 — 대표님 로컬 PC 직접 접속에서만 허용 · 외부 접속에서는 실제 주문이 나가지 않습니다"
         : (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 확인 후 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
       return;
     }
-    b.title = (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
+    if (!pending) b.title = (mTip[m] || "") + (run ? " · 실행 중 (다시 누르면 중지)" : " · 누르면 시작") + (a[m] ? " · 기록 있음" : " · 기록 없음");
   });
+  const cb = $("btnCompare");
+  if (cb){
+    cb.classList.toggle("on", !!uiCompare);
+    cb.title = uiCompare ? "비교 화면 끄기 — 원래 화면으로 돌아가기" : "가상 연습 · 모의 · 실전 병렬 비교 화면 열기";
+  }
+  const bs = $("btnStart");
+  if (bs){
+    const pend = !!(RUN_PENDING.start || RUN_PENDING[mode] || RUN_PENDING.all);
+    bs.textContent = pend ? "시작하는 중…" : "자동매매 시작";
+    bs.disabled = pend;
+    if (!pend) bs.setAttribute("aria-disabled", bs.classList.contains("is-disabled") ? "true" : "false");
+  }
 }
 function renderBot(s){
   const b = s.bot;
@@ -9687,11 +9970,11 @@ function renderBot(s){
   /* #3972: [시작]을 disabled 로 막으면 클릭해도 아무 반응이 없다 — 모양은 흐리게 두되 클릭하면 이유를 알려 준다 */
   const _startBlocked = !!curW.running && !savedRestore.some(m => !modeIsRunning(m));
   const _sb = $("btnStart");
-  _sb.disabled = false;
+  _sb.disabled = !!(RUN_PENDING.start || RUN_PENDING.all || RUN_PENDING[mode]);
   _sb.classList.toggle("is-disabled", _startBlocked);
-  _sb.setAttribute("aria-disabled", _startBlocked ? "true" : "false");
+  _sb.setAttribute("aria-disabled", (_startBlocked || _sb.disabled) ? "true" : "false");
   if (_startBlocked) _sb.title = `이미 ${curW.label || (MODES[mode]||{}).label || mode} 자동매매가 실행 중입니다 — 멈추려면 [자동매매 멈추기]를 누르세요`;
-  $("btnStop").disabled = !b.running;
+  $("btnStop").disabled = !b.running || !!RUN_PENDING.stop;
   const ks = !!s.kill_switch;
   const r2 = $("btnResume");
   if (r2) r2.style.display = ks ? "" : "none";
@@ -9748,7 +10031,7 @@ function render(s){
   const a = s.available || {};
   paintTopModeButtons();
   const __cns = (typeof CLIENT_NOTICES !== "undefined" ? CLIENT_NOTICES : [])
-      .filter(x => Date.now() - x.at < 120000).map(x => "⚠ " + x.msg);
+      .filter(x => Date.now() - x.at < 120000).map(x => x.msg);
   $("notices").innerHTML = __cns.concat(s.notices||[]).map(x=>`<div class="notice">${esc(x)}</div>`).join("");
   renderBot(s); announceWorkerStops(s); renderCards(s); renderAccount(s); renderPositions(s); renderSettings(s); renderStrategySummary(s);
   // v2.0.4 (16번 · 연동 1원칙): 전략 그룹이 바뀌면 상단 잔고·수익률 버튼·그래프·표를 즉시 함께 갱신
@@ -10524,11 +10807,35 @@ function selectSymbol(code){
   const box = $("chartBox");
   if (box.getBoundingClientRect().top < 0) box.scrollIntoView({behavior:"smooth", block:"center"});
 }
+/* #4094: 시작 시 최근 조회 차트 자동 복원 — 마지막 종목·봉 주기를 localStorage 에 저장했다가 자동으로 연다.
+   저장 기록이 없으면(첫 실행) 관심종목 첫 번째 종목을 기본으로 연다. */
+async function restoreLastChart(){
+  if (CH.symbol) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("kisDashLastChart") || "null"); } catch(e){}
+  const savedCode = String((saved && saved.code) || "").trim().toUpperCase();
+  const savedTf = String((saved && saved.tf) || localStorage.getItem("kisDashChTf") || CH.tf || "D");
+  if (/^(\d{1,3}m|D|W|M)$/.test(savedTf)){ CH.tf = savedTf; try { paintChTfButtons(); } catch(e){} }
+  let code = /^[0-9A-Z]{6}$/.test(savedCode) ? savedCode : "";
+  if (!code){
+    if (!watchlist){ try { await loadWatchlist(); } catch(e){} }
+    const syms = (watchlist && watchlist.symbols) || [];
+    const first = syms.find(s => s && /^[0-9A-Z]{6}$/i.test(String(s.code || "")));
+    code = first ? String(first.code).toUpperCase() : "";
+  }
+  if (!code || CH.symbol) return;
+  await loadChart(code, true);
+}
+const CH_LOAD = {seq: 0};
 async function loadChart(code, force){
+  const __loadSeq = ++CH_LOAD.seq;
   try{
     const days = 2500;
     const r = await api(`/api/chart?code=${encodeURIComponent(code)}&mode=${mode}&days=${days}&tf=${CH.tf}`);
+    if (__loadSeq !== CH_LOAD.seq) return;          // 더 최신에 요청한 종목이 이미 있으면 이 응답은 버린다
     CH.data = r; CH.symbol = code; CH.view = null; CH.follow = true; CH.series = {}; CH.hoverVals = null;
+    // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원
+    try { localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
     if ($("chMarkerBox")) $("chMarkerBox").hidden = true;
     { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
     const chgHdr = r.bars.length > 1 && r.bars[r.bars.length-2].c
@@ -11249,8 +11556,13 @@ function drawChart(){
       drawDot(x, yDot, MK_SELL, dim);
       g.save(); g.globalAlpha = dim; tri(x, sellTriY, -1, MK_SELL, 5.2); g.restore();
       const rl = sellMarkerLabel(m);
-      g.save(); g.globalAlpha = dim; g.fillStyle = MK_SELL; g.font = "10px ui-monospace,Menlo,monospace"; g.textAlign = "center";
-      if (slot > 9) g.fillText(rl, x, sellTriY + 17);
+      g.save(); g.globalAlpha = dim; g.fillStyle = MK_SELL;
+      // #4092 점검: '익절'이 '약절'처럼 보이지 않게 한글 글꼴·크기를 분명히 하고 어두운 외곽선을 덧그린다
+      g.font = "11px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
+      if (slot > 9){
+        g.strokeStyle = "rgba(8,12,18,.9)"; g.lineWidth = 2.4; g.lineJoin = "round"; g.strokeText(rl, x, sellTriY + 17);
+        g.fillText(rl, x, sellTriY + 17);
+      }
       g.restore();
       if (chHoverMk && chHoverMk.date === m.date && chHoverMk.side === "sell" && chHoverMk.mode === mkMode && chHoverMk.price === m.price){
         g.save(); g.strokeStyle = "#ffffff"; g.lineWidth = 1.2; g.beginPath(); g.arc(x, yDot, 5.8, 0, Math.PI*2); g.stroke(); g.restore();
@@ -11525,7 +11837,10 @@ function chInfoBar(b, prev, tag){
     `<span class="sep">·</span><span class="k">대금</span><span class="v">${eok(tv)}</span>` +
     `<span class="sep">·</span><span class="k">거래량</span><span class="v">${px(b.v)}</span>`;
 }
-/* #3959·#3960: 마우스 올린 봉의 매수/매도 체결 내역 — 봉 어느 위치에 올려도 같이 보이게 호버 정보창에 내역 추가 */
+/* #4077~#4092: 차트 타점 안내 — 봉(캔들)과 삼각형 포인트를 분리한다.
+   · 봉 호버: 날짜·시·고·저·종·대금·거래량 줄만 (OHLC)
+   · 삼각형 포인트 호버: OHLC 줄 없이 그 포인트의 매수·매도 정보 줄만, 한 봉 복수 건은 복수 줄 + 건수 배지
+   · 연결 점선 호버: 매수·매도 정보 줄 없음 (markerHitTest 가 점선 중간은 잡지 않는다) */
 function chBarTrades(date){
   const d = CH.data || {}; const mk = (d.markers && d.markers.by_mode) || {};
   const out = [];
@@ -11543,25 +11858,55 @@ function chBarTrades(date){
   out.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
   return out;
 }
-function chTradeRowHtml(t){
+function chMarkerPointRows(h){
+  const d = CH.data || {}; const mk = (d.markers && d.markers.by_mode) || {};
+  const key = h.side === "sell" ? "sells" : "buys";
+  const out = [];
+  Object.keys(mk).forEach(m => {
+    if (CH.modes && CH.modes[m] === false) return;
+    ((mk[m] || {})[key] || []).forEach(it => {
+      if (CH.strats && CH.strats[it.strategy || "swing"] === false) return;
+      if (it.date !== h.date) return;
+      out.push(Object.assign({_mode: m, _side: h.side}, it));
+    });
+  });
+  out.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
+  return out;
+}
+function chMarkerTsText(ts){
+  const t = String(ts || "").replace("T", " ");
+  if (t.length >= 16) return t.slice(11, 16);
+  if (t.length >= 12) return t.slice(8, 10) + ":" + t.slice(10, 12);
+  return t;
+}
+function chMarkerLineHtml(t){
+  const isSell = t._side === "sell";
   const modeLbl = (MODES[t._mode] || {}).label || t._mode || "";
-  const stName = (t.strategy === "manual") ? "수동" : (t.strategy === "scalp" ? "단타" : "스윙");
-  const sideTxt = t._side === "buy" ? "▲ 매수" : (t._side === "sell" ? "▼ 매도" : "◇ 미체결");
-  const tstr = String(t.ts || "").replace("T", " ");
-  const tm = tstr.length >= 16 ? tstr.slice(11, 16) : (tstr.length >= 12 ? tstr.slice(8, 10) + ":" + tstr.slice(10, 12) : "");
-  const qty = t.qty != null ? t.qty : t.order_qty;
-  const cond = String(t.reason || "").trim();
-  return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span> <span class="cb-strat">${esc(stName)}</span>` +
+  const tm = chMarkerTsText(t.ts);
+  const stratLabel = (t.strategy === "manual") ? "수동" : (t.strategy === "scalp" ? "단타" : "스윙");
+  const stratName = String(t.reason || "").trim() || stratLabel;
+  const qty = (t.buy_qty != null) ? Number(t.buy_qty) : (t.qty != null ? Number(t.qty) : Number(t.order_qty || 0));
+  const amt = (t.buy_amount != null) ? Number(t.buy_amount) : (Number(t.price || 0) * (t.qty != null ? Number(t.qty) : qty));
+  const sideTxt = isSell ? "▼ 매도" : "▲ 매수";
+  let tail;
+  if (isSell){
+    const p = (t.profit_pct != null && isFinite(Number(t.profit_pct))) ? Number(t.profit_pct) : null;
+    const prof = (p == null) ? "—" : `<b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>`;
+    tail = `매도 수익률 ${prof}${t.estimated ? ' <span class="est">(추정)</span>' : ""} · 전략명 ${esc(stratName)}`;
+  } else {
+    tail = `매수 전략 ${esc(stratName)}`;
+  }
+  return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span>` +
     (tm ? ` <span class="tm">${esc(tm)}</span>` : "") +
-    (t.price ? ` <b>${px(Math.round(t.price))}원</b>` : "") +
-    (qty != null ? ` × ${px(qty)}주` : "") +
-    (cond ? ` <span class="why">· ${esc(cond.slice(0, 40))}</span>` : "") + `</span>`;
+    ` · 매수 금액 <b>${px(Math.round(amt))}원</b> · 매수 수량 <b>${px(qty)}주</b> · ` + tail + `</span>`;
 }
-function chTradesHtml(date){
-  const tr = chBarTrades(date);
-  return tr.length ? `<span class="ch-trades">${tr.map(chTradeRowHtml).join("")}</span>` : "";
+function chMarkerPointHtml(h){
+  const rows = chMarkerPointRows(h);
+  if (!rows.length) return "";
+  const sideWord = h.side === "sell" ? "매도" : "매수";
+  return `<span class="ch-trades mk-point"><span class="ch-tr-badge">${sideWord} ${rows.length}건</span>${rows.map(chMarkerLineHtml).join("")}</span>`;
 }
-function paintChartInfo(idx){
+function paintChartInfo(idx, hm){
   const host = $("chHover"); if (!host) return;
   const d = CH.data;
   if (!d || !d.bars || !d.bars.length){
@@ -11569,13 +11914,19 @@ function paintChartInfo(idx){
     return;
   }
   host.hidden = false;
-  if (idx == null){                                  // 호버 없음 → 최근 봉 정보
+  // #4078·#4079: 삼각형 포인트를 호버했을 때는 매수·매도 정보 줄만 (OHLC 줄 제외)
+  if (hm && (hm.side === "buy" || hm.side === "sell")){
+    const html = chMarkerPointHtml(hm);
+    if (html){ host.classList.add("mk-only"); host.innerHTML = html; return; }
+  }
+  host.classList.remove("mk-only");
+  if (idx == null){                                  // 호버 없음 → 최근 봉 정보 (OHLC만)
     const last = d.bars.length - 1;
-    host.innerHTML = chInfoBar(d.bars[last], d.bars[last-1], "최근 봉") + chTradesHtml(d.bars[last].d);
+    host.innerHTML = chInfoBar(d.bars[last], d.bars[last-1], "최근 봉");
     return;
   }
   const b = d.bars[idx];
-  host.innerHTML = chInfoBar(b, d.bars[idx-1], "") + chTradesHtml(b.d);
+  host.innerHTML = chInfoBar(b, d.bars[idx-1], "");
 }
 function indTipHtml(idx){
   const out = [];
@@ -11600,25 +11951,30 @@ function indTipHtml(idx){
   });
   return out.join("");
 }
-/* ---------- #3216·#3217 타점 말풍선 (마우스를 올린 쪽만 · 같은 캔들 매수·매도 겹쳤을 때 반대 쪽은 흐리게) ---------- */
+/* ---------- #3216·#3217·#4079 타점 말풍선 — 삼각형 포인트 자체에 올렸을 때만 잡는다 (연결 점선 중간은 제외) ---------- */
 function markerHitTest(mx, my){
   const g = CH._geom, d = CH.data; if (!g || !d || !d.bars) return null;
   const v = CH.view || {start: 0, count: d.bars.length};
   const bars = d.bars.slice(v.start, v.start + v.count);
   const idxOf = {}; bars.forEach((b, i) => { idxOf[b.d] = i; });
   const mk = (d.markers && d.markers.by_mode) || {};
+  const buyTriY = g.panM.y + g.panM.h - 7, sellTriY = g.panM.y + 7;   // drawChart 의 삼각형 위치와 동일
+  const hitX = Math.max(8, g.slot * 0.55);
   let best = null, bd = 1e9;
   Object.keys(mk).forEach(m => {
     if (CH.modes && CH.modes[m] === false) return;
     const mm = mk[m] || {};
-    [["buys", "buy"], ["sells", "sell"]].forEach(([k, side]) => {
-      (mm[k] || []).forEach(it => {
-        if (CH.strats && CH.strats[it.strategy || "swing"] === false) return;
+    [["buys", "buy", 1], ["sells", "sell", -1]].forEach(([k, side, dir]) => {
+      const list = (mm[k] || []).filter(it => !(CH.strats && CH.strats[it.strategy || "swing"] === false));
+      list.forEach(it => {
         const i = idxOf[it.date]; if (i == null) return;
-        const x = g.xFor(i), y = g.yFor((it.price && it.price > 0) ? it.price : bars[i].c);
-        if (Math.abs(mx - x) > Math.max(9, g.slot * 0.6) || Math.abs(my - y) > 18) return;
-        const dist = Math.abs(my - y) * 10 + Math.abs(mx - x);
-        if (dist < bd){ bd = dist; best = Object.assign({side, kind: k, mode: m, _x: x, _y: y, idx: i}, it); }
+        const same = list.filter(x => x.date === it.date);
+        const xoff = same.length > 1 ? (same.indexOf(it) - (same.length - 1) / 2) * 5 : 0;
+        const x = g.xFor(i) + xoff;
+        const triY = dir > 0 ? buyTriY : sellTriY;
+        if (Math.abs(mx - x) > hitX || Math.abs(my - triY) > 10) return;   // #4079: 삼각형 포인트 자체만
+        const dist = Math.abs(my - triY) * 10 + Math.abs(mx - x);
+        if (dist < bd){ bd = dist; best = Object.assign({side, kind: k, mode: m, _x: x, _y: triY, idx: i}, it); }
       });
     });
   });
@@ -11960,11 +12316,12 @@ function bindChartTouch(cv, o){
     }
     CH.hover = i;
     CH.my = ev.clientY - rect.top;
-    paintChartInfo(v.start + i);
-    positionChartInfo(ev);
     const hm = (typeof markerHitTest === "function") ? markerHitTest(ev.clientX - rect.left, CH.my) : null;
     CH.hoverMarker = hm;
-    paintMarkerBubble(hm);
+    // #4078·#4079: 삼각형 포인트 위에서는 OHLC 대신 매수·매도 정보 줄만 · 연결 점선 위에서는 해당 없음
+    paintChartInfo(v.start + i, hm);
+    positionChartInfo(ev);
+    paintMarkerBubble(null);
     drawChart();
   });
   cv.addEventListener("mouseleave", ()=>{ CH.hover=null; CH.my=null; CH.hoverMarker=null; paintMarkerBubble(null); paintChartInfo(null); drawChart(); });
@@ -12151,7 +12508,7 @@ function pushClientNotice(msg){
     const el = $("notices");
     if (el){
       const d = document.createElement("div"); d.className = "notice cnotice";
-      d.textContent = "⚠ " + String(msg || "");
+      d.textContent = String(msg || "");
       el.insertBefore(d, el.firstChild);
     }
   }catch(e){}
@@ -12199,6 +12556,13 @@ async function restoreSavedModes(modes){
   }
   return true;
 }
+/* #4105: 상단 바의 기존 [자동매매 시작]·[자동매매 멈추기]는 숨김 자리(#runStateHost)로 옮겼다 — 동작은 그대로 유지
+   (개별 모드 토글 버튼과 [전체 가동]·[전체 중지]로 단순화한 화면에는 보이지 않는다) */
+function withStartPending(key, fn){
+  if (runBusy()) return null;
+  setRunPending(key, true);
+  return Promise.resolve().then(fn).finally(() => setRunPending(key, false));
+}
 $("btnStart").onclick = () => {
   // #3972: 이미 그 모드가 실행 중이면 침묵하지 말고 이유를 알려 준다
   const curW = (state && state.bot && state.bot.workers && state.bot.workers[mode]) || {};
@@ -12214,33 +12578,116 @@ $("btnStart").onclick = () => {
     if (realGateIsLocked()){ showRealLockNotice(); return; }
     confirmReal("실전 자동매매 시작",
       "<b>실전 계좌에서 자동매매를 시작합니다. 실제 자금이 주문됩니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전투자 키로 매수·매도 주문이 나갑니다. 계속하시겠습니까?</span>",
-      "실전 시작", () => { control("start_real", {confirm_real:true}); });
+      "실전 시작", () => { withStartPending("start", async () => { await control("start_real", {confirm_real:true}); }); });
     return;
   }
   if (mode === "live"){
     // #930: 모의 매매는 LIVE 입력 확인 모달 없이 바로 시작한다 (백엔드 confirm:"LIVE" 요구는 그대로 전달)
-    control("start_live", {confirm:"LIVE"});
+    withStartPending("start", async () => { await control("start_live", {confirm:"LIVE"}); });
     return;
   }
   ask("가상 연습 시작",
     "실제 주문을 내지 않고 <b>신호·시뮬레이션만</b> 기록합니다.<br>장 마감(15:30)까지 30초마다 점검합니다.",
-    "시작", () => { control("start_dry"); }, "", "primary");
+    "시작", () => { withStartPending("start", async () => { await control("start_dry"); }); }, "", "primary");
 };
-$("btnStop").onclick = () => ask("자동매매 전체 중지 (수동 강제 정지)",
-  "지금 실행 중인 매매를 <b>모두</b> 중지합니다 (가상 연습·모의 매매·실전 매매 — 1개든 2개든 3개든).<br>" +
-  "<span style='color:#8b929b;font-size:12.5px'>중지 직전에 실행 중이던 모드 조합을 기억해 두었다가 [시작]을 누르면 그대로 다시 실행합니다. 진행 중이던 한 번의 점검은 끝나지 않을 수 있습니다.</span>",
-  "전체 중지", async () => {
-    /* #2358·#2366: 종료 중 → 모의·실전·가상 연습 모두 종료됨 한 줄 상태 */
-    window.__stopBanner = {text:"종료 중…", hint:"종료 중 — 모의·실전·가상 연습 자동매매를 모두 중지하는 중…", at:Date.now(), allowRunning:true};
-    try{ $("botPill").textContent = "종료 중…"; if ($("ctrlHint")) $("ctrlHint").textContent = window.__stopBanner.hint; }catch(e){}
-    const r = await control("stop");
-    const left = !!(r && r.bot && r.bot.running);
-    window.__stopBanner = left
-      ? {text:"일부 자동매매 아직 실행 중 — 다시 [중지]", hint:"종료 중 → 일부 자동매매가 아직 실행 중입니다 — [중지]를 한 번 더 눌러 주세요.", at:Date.now(), allowRunning:true}
-      : {text:"모의·실전·가상 연습 모두 종료됨", hint:"종료 중 → 모의·실전·가상 연습 모두 종료됨", at:Date.now()};
-    try{ if (state && state.bot) renderBot(state); }catch(e){}
-    return r;
-  }, "", "danger");
+function confirmStopAll(){
+  const realRunning = modeIsRunning("real");
+  const realWarn = realRunning
+    ? "<br><span style='color:#e3a3ab;font-size:12px'>주의 — 실전 매매가 실행 중입니다. 중지하면 자동 손절·익절 기준도 함께 멈춥니다.</span>"
+    : "";
+  ask("자동매매 전체 중지 (수동 강제 정지)",
+    "지금 실행 중인 매매를 <b>모두</b> 중지합니다 (가상 연습·모의 매매·실전 매매 — 1개든 2개든 3개든).<br>" +
+    "<span style='color:#8b929b;font-size:12.5px'>중지 직전에 실행 중이던 모드 조합을 기억해 두었다가 [시작]을 누르면 그대로 다시 실행합니다. 진행 중이던 한 번의 점검은 끝나지 않을 수 있습니다.</span>" + realWarn,
+    "전체 중지", async () => {
+      /* #2358·#2366: 종료 중 → 모의·실전·가상 연습 모두 종료됨 한 줄 상태 */
+      window.__stopBanner = {text:"종료 중…", hint:"종료 중 — 모의·실전·가상 연습 자동매매를 모두 중지하는 중…", at:Date.now(), allowRunning:true};
+      setRunPending("stop", true);
+      let r = null;
+      try{
+        try{ $("botPill").textContent = "종료 중…"; if ($("ctrlHint")) $("ctrlHint").textContent = window.__stopBanner.hint; }catch(e){}
+        r = await control("stop");
+        const left = !!(r && r.bot && r.bot.running);
+        window.__stopBanner = left
+          ? {text:"일부 자동매매 아직 실행 중 — 다시 [중지]", hint:"종료 중 → 일부 자동매매가 아직 실행 중입니다 — [중지]를 한 번 더 눌러 주세요.", at:Date.now(), allowRunning:true}
+          : {text:"모의·실전·가상 연습 모두 종료됨", hint:"종료 중 → 모의·실전·가상 연습 모두 종료됨", at:Date.now()};
+      } finally {
+        setRunPending("stop", false);
+      }
+      try{ if (state && state.bot) renderBot(state); }catch(e){}
+      return r;
+    }, "", "danger");
+}
+$("btnStop").onclick = () => confirmStopAll();
+
+/* #4107·#4111: [전체] 토글 — 하나라도 꺼져 있으면 꺼진 허용 모드까지 모두 ON,
+   허용 모드가 이미 모두 켜져 있으면 모두 OFF(실전 가동 중이면 잠절 확인창).
+   허용 모드: 로컬 PC(실전 허용) = 가상+모의+실전 · 외부 터널 = 가상+모의만(실전 잠금 유지 + 사유 안내) */
+function toggleAllModes(){
+  if (runBusy()) return;
+  const allowed = allowedAllModes();
+  const running = allowed.filter(modeIsRunning);
+  const allOn = allowed.length > 0 && running.length === allowed.length;
+  if (allOn){
+    const doStop = async () => {
+      setRunPending("all", true, "stop");
+      try{
+        await control("stop");
+        try{ if (state && state.bot) renderBot(state); }catch(e){}
+      } finally { setRunPending("all", false); }
+    };
+    if (modeIsRunning("real")){
+      ask("전체 끄기 — 실전 매매 포함 모두 중지",
+        "<b>실전 매매를 포함해 실행 중인 자동매매를 모두 끕니다.</b><br>" +
+        "<span style='color:#e3a3ab;font-size:12px'>중지하면 자동 손절·익절 기준도 함께 멈춰 보유 종목의 손절이 걸리지 않습니다.</span><br>" +
+        "<span style='color:#8b929b;font-size:12px'>계속하시겠습니까?</span>",
+        "전체 끄기", () => { doStop(); }, "", "danger");
+      return;
+    }
+    doStop();
+    return;
+  }
+  const locked = realGateIsLocked();
+  const todo = allowed.filter(m => !modeIsRunning(m));
+  if (!todo.length) return;
+  const runStart = async () => {
+    setRunPending("all", true, "start");
+    const lines = [], fails = [];
+    for (const m of todo){
+      try{
+        if (m === "real"){
+          await api("/api/control", {method:"POST", body:JSON.stringify({action:"select_real", confirm_real:true})});
+          await api("/api/control", {method:"POST", body:JSON.stringify({action:"start_real", confirm_real:true})});
+          lines.push("실전 매매 시작됨");
+        } else if (m === "live"){
+          await api("/api/control", {method:"POST", body:JSON.stringify({action:"start_live", confirm:"LIVE"})});
+          lines.push("모의 매매 시작됨");
+        } else {
+          await api("/api/control", {method:"POST", body:JSON.stringify({action:"start_dry"})});
+          lines.push("가상 연습 시작됨");
+        }
+      }catch(e){
+        lines.push(`${MODES[m].label} 실패 — ${e.message}`);
+        fails.push(`${MODES[m].label}: ${e.message}`);
+      }
+    }
+    try{ await refresh(); }catch(e){}
+    setRunPending("all", false);
+    const ts = new Date().toLocaleTimeString("ko-KR", {hour12:false});
+    const head = locked
+      ? "실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다."
+      : "전체 가동 —";
+    const msg = `${head} ${lines.join(" · ")} (${ts})`;
+    toast(msg, fails.length > 0);
+    if ($("ctrlHint")) $("ctrlHint").textContent = lines.join(" · ").slice(0, 200);
+  };
+  if (todo.includes("real")){
+    confirmReal("전체 가동 — 가상·모의·실전 모두 시작",
+      "<b>가상 연습·모의 매매·실전 매매를 한 번에 가동합니다.</b><br><span style='color:#d4909c;font-size:11.5px'>실전 매매는 실전 계좌로 실제 자금이 주문됩니다. 계속하시겠습니까?</span>",
+      "전체 가동", () => { runStart(); });
+    return;
+  }
+  runStart();
+}
 /* v2.0.4 (14번): 상단 제어는 [시작] · [중지] 2버튼으로 통일 — 1회 점검·긴급 정지 버튼은 화면에서 제거.
    백엔드 /api/control 의 kill·once API 와 btnResume 복구 경로는 그대로 남겨 둔다. */
 if ($("btnLogRefresh")) $("btnLogRefresh").onclick = refresh;
@@ -12509,9 +12956,12 @@ function renderSettingsPage(){
         ${fld('daily_loss_limit_krw','계좌 전체 일일 최대손실 한도 (0=제한 없음)', st.daily_loss_limit_krw, "원", 1)}
         ${fld('budget_total','전체 총 매수 금액 한도 (0=무제한)', st.budget_total, "원", 1)}
         ${fld('max_daily_buys','전체 일일 최대 매수 횟수 (0=무제한)', st.max_daily_buys, "회", 1)}
-        ${fld('max_positions','전체 최대 보유종목 수', st.max_positions, "종목", 1)}
+        ${fld('max_positions','전체 최대 보유종목 수 (0=제한 없음)', st.max_positions, "종목", 1)}
         ${fld('max_consecutive_losses','연속 손실 제한 (0=사용 안 함)', st.max_consecutive_losses, "회", 1)}
       </div>
+      <!-- #4040: 20종목 하드 제한 해제 — 입력값 그대로 저장, 실시간 구독 한도(41종목) 초과 시에만 경고 -->
+      <div class="setnote" id="maxPosNote">보유종목 최대 수는 대표님이 입력한 값 그대로 저장됩니다. <b>0</b>을 넣으면 제한 없음입니다.</div>
+      <div class="warn-line" id="maxPosWarn" hidden></div>
       <div class="setnote">모든 전략을 <b>합쳐서</b> 계산하는 상한입니다. 이 선을 넘으면 그날 신규 매수를 멈춥니다.</div>
     </div>
     <div class="gbox">
@@ -12538,6 +12988,25 @@ function renderSettingsPage(){
   </div>`;
   paintCollectScheduleForm();
   loadCollectStatus();
+  paintMaxPosWarn();
+  const mpInp = $("settingsForm") ? $("settingsForm").querySelector('[data-k="max_positions"]') : null;
+  if (mpInp) mpInp.addEventListener("input", paintMaxPosWarn);
+}
+/* #4040: 보유종목 최대 수가 한투 실시간 웹소켓 구독 슬롯 한도(41종목)를 넘을 때 — 저장을 막지 않고 경고 문구만 */
+function maxPosWarningText(v){
+  const lim = (typeof WS_SUB_LIMIT !== "undefined") ? WS_SUB_LIMIT : 41;
+  if (!(v > lim)) return "";
+  return `보유종목 최대 수 ${n(v)}종목 — 한투 실시간 웹소켓 구독 한도(${lim}종목)를 넘습니다. 저장은 그대로 되지만 ${lim}종목을 넘는 종목은 실시간 시세 대신 REST 폴링으로 전환되어 반영이 늦을 수 있습니다.`;
+}
+const WS_SUB_LIMIT = 41;
+function paintMaxPosWarn(){
+  const el = $("maxPosWarn"); if (!el) return;
+  const inp = $("settingsForm") ? $("settingsForm").querySelector('[data-k="max_positions"]') : null;
+  const v = inp ? Number(inp.value) : 0;
+  const msg = maxPosWarningText(isFinite(v) ? v : 0);
+  el.textContent = msg;
+  el.hidden = !msg;
+  if (inp){ inp.title = (v === 0) ? "0 = 제한 없음" : ((v > WS_SUB_LIMIT) ? "한투 실시간 구독 한도(41종목) 초과 — 저장은 되지만 경고" : ""); }
 }
 $("btnSaveSettings").onclick = async () => {
   const form = $("settingsForm");
@@ -12547,7 +13016,10 @@ $("btnSaveSettings").onclick = async () => {
   if (form.querySelector('[data-k="trail_zone_low_pct"]')) patch.trail = collectTrail(form);
   try{
     const r = await api("/api/settings", {method:"POST", body:JSON.stringify({settings: patch})});
-    toast(r.message || "저장했습니다."); $("setMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
+    const warns = (r && Array.isArray(r.warnings)) ? r.warnings : [];
+    if (warns.length) toast(warns[0], true);
+    else toast(r.message || "저장했습니다.");
+    $("setMsg").textContent = (warns.length ? "저장 완료 · 경고 있음 · " : "저장 완료 · ") + new Date().toLocaleTimeString("ko-KR");
     refresh(); renderSettingsPage();
   }catch(e){ toast(e.message, true); $("setMsg").textContent = "저장 실패"; }
 };
@@ -12632,7 +13104,7 @@ function stratHead(st, side){
     <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "자동매매 적용 중" : "준비 중"}</span>
     <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
     <span class="grow"></span>
-    <span class="sub">그룹·복제·삭제는 [⚙ 화면 탭 바꾸기]</span>
+    <span class="sub">그룹·복제·삭제는 [화면 탭 바꾸기]</span>
   </div>`;
 }
 /* 매수 설정 카드 — 자금·횟수·운영시간·호가·멀티 */
@@ -12880,7 +13352,7 @@ function strategyPickSummary(st){
     const lad = (p.ladder || []).map(x => `+${n(x[0])}% ${n(x[1])}%`).join(" → ") || "—";
     return `익절 ${lad} · 트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}%/−${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}% · 손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""} · ${on}`;
   }
-  return `거래량 ${n(p.volume_multiple == null ? 5 : p.volume_multiple, p.volume_multiple % 1 ? 1 : 0)}배 · 상승 +${n(p.min_rise_pct == null ? 10 : p.min_rise_pct, 0)}% · 대금 ${n(Math.round((p.min_avg_tr_value || 0) / 1e8))}억↑ · 진입 −${n(p.entry_depth_pct == null ? 3 : p.entry_depth_pct, 1)}% · ${won(st.budget_per_symbol)}×${st.max_positions || 0}종목 · ${st.session_start || "09:00"}~${st.session_end || "15:00"} · ${on}`;
+  return `거래량 ${n(p.volume_multiple == null ? 5 : p.volume_multiple, p.volume_multiple % 1 ? 1 : 0)}배 · 상승 +${n(p.min_rise_pct == null ? 10 : p.min_rise_pct, 0)}% · 대금 ${n(Math.round((p.min_avg_tr_value || 0) / 1e8))}억↑ · 진입 −${n(p.entry_depth_pct == null ? 3 : p.entry_depth_pct, 1)}% · ${won(st.budget_per_symbol)}×${st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음"} · ${st.session_start || "09:00"}~${st.session_end || "15:00"} · ${on}`;
 }
 function paintStrategyPickInfo(st){
   const el = $("stratPickInfo"); if (!el) return;
@@ -14718,7 +15190,7 @@ function paintAuthStatus(r){
     btn.hidden = !canEye;
     const inp = $(btn.dataset.pw);
     if (!canEye && inp && inp.type === "text"){
-      inp.type = "password"; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); btn.textContent = "👁️ 보기";
+      inp.type = "password"; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); const _et = btn.querySelector(".pw-eye-t"); if (_et) _et.textContent = "보기";
     }
   });
 }
@@ -14930,7 +15402,7 @@ async function saveAuthPassword(role){
 (function bindAuthEvents(){
   if ($("btnSetAdminPw")) $("btnSetAdminPw").onclick = () => saveAuthPassword("admin");
   if ($("btnSetViewerPw")) $("btnSetViewerPw").onclick = () => saveAuthPassword("viewer");
-  // #2217: 비밀번호 입력 칸 👁️ 보기/숨기기 토글 — 저장은 단방향 해시(dash_auth.py 그대로) · 입력 중인 칸만 보여 준다
+  // #2217: 비밀번호 입력 칸 보기/숨기기 토글 (단색 텍스트 — 컬러 이모지 제거) — 저장은 단방향 해시(dash_auth.py 그대로) · 입력 중인 칸만 보여 준다
   document.querySelectorAll(".pw-eye").forEach(btn => {
     btn.addEventListener("click", () => {
       const inp = $(btn.dataset.pw); if (!inp) return;
@@ -14938,7 +15410,7 @@ async function saveAuthPassword(role){
       inp.type = show ? "text" : "password";
       btn.classList.toggle("on", show);
       btn.setAttribute("aria-pressed", show ? "true" : "false");
-      btn.textContent = show ? "🙈 숨기기" : "👁️ 보기";
+      const _et = btn.querySelector(".pw-eye-t"); if (_et) _et.textContent = show ? "숨기기" : "보기";
     });
   });
   if ($("btnReloadAuth")) $("btnReloadAuth").onclick = () => loadAuthStatus().then(() => toast("인증 상태를 다시 읽었습니다."));
@@ -15026,6 +15498,7 @@ function setModeQuiet(next){
   try{ setMode(next); } finally { window.__modeSwitchQuiet = false; }
 }
 function startModeFromTab(next){
+  if (runBusy()) return;                      // #4035: 응답을 기다리는 중 중복 클릭 방지
   if (next === "real"){
     if (realGateIsLocked()){ showRealLockNotice(); return; }   // #1332~#1338: 실전 게이트 잠금 유지
     confirmReal("실전 자동매매 시작",
@@ -15033,12 +15506,14 @@ function startModeFromTab(next){
       "실전 시작", () => {
         (async () => {
           const __prev = mode;
+          setRunPending("real", true);         // #4035: 누른 즉시 '기동 중…' + 중복 클릭 방지
           try{
             await api("/api/control", {method:"POST", body:JSON.stringify({action:"select_real", confirm_real:true})});
             setModeQuiet("real");
             const r = await control("start_real", {confirm_real:true});
             if (!r) setModeQuiet(__prev);
           }catch(e){ toast(e.message, true); pushClientNotice(e.message); setModeQuiet(__prev); }
+          finally { setRunPending("real", false); }
         })();
       });
     return;
@@ -15047,27 +15522,30 @@ function startModeFromTab(next){
     // #930: 모의 매매 탭 클릭 시 LIVE 입력 확인 모달 없이 바로 시작한다 (백엔드 confirm:"LIVE" 요구는 그대로 전달)
     (async () => {
       const __prev = mode;
+      setRunPending("live", true);
       setModeQuiet("live");
-      const r = await control("start_live", {confirm:"LIVE"});
-      if (!r) setModeQuiet(__prev);          // 시작 실패(키 미등록 등) → 모드·탭 원상 복구 + 이유는 상태바에 남김
+      try{
+        const r = await control("start_live", {confirm:"LIVE"});
+        if (!r) setModeQuiet(__prev);          // 시작 실패(키 미등록 등) → 모드·탭 원상 복구 + 이유는 상태바에 남김
+      } finally { setRunPending("live", false); }
     })();
     return;
   }
   (async () => {
     const __prev = mode;
+    setRunPending("dry", true);
     setModeQuiet("dry");
-    const r = await control("start_dry");
-    if (!r) setModeQuiet(__prev);
+    try{
+      const r = await control("start_dry");
+      if (!r) setModeQuiet(__prev);
+    } finally { setRunPending("dry", false); }
   })();
 }
 document.querySelectorAll("#tabs button").forEach(btn=>{
   btn.onclick = async () => {
     const next = btn.dataset.mode;
-    if (next === "compare"){
-      if (uiCompare) closeCompareView();
-      else openCompareView();
-      return;
-    }
+    if (next === "all"){ toggleAllModes(); return; }      // #4107·#4111: [전체] 토글
+    if (runBusy()) return;                     // #4035: 가동 응답 대기 중 중복 클릭 방지
     // 비교 화면에서 계좌 탭을 누르면 비교를 닫고 그 계좌 화면으로 복귀 (시작/중지 없음)
     if (uiCompare){
       closeCompareView(true);
@@ -15077,7 +15555,8 @@ document.querySelectorAll("#tabs button").forEach(btn=>{
     }
     if (modeIsRunning(next)){
       // 실행 중인 모드를 다시 선택 → 토글 OFF: 밝기 해제(상태 갱신) + 그 모드만 중지
-      await control("stop", {mode: next});
+      setRunPending(next, true, "stop");
+      try{ await control("stop", {mode: next}); } finally { setRunPending(next, false); }
       paintTopModeButtons();
       return;
     }
@@ -15085,10 +15564,14 @@ document.querySelectorAll("#tabs button").forEach(btn=>{
     startModeFromTab(next);
   };
 });
+if ($("btnCompare")) $("btnCompare").onclick = () => {
+  if (uiCompare) closeCompareView();
+  else openCompareView();
+};
 
 /* ================= v2.0.4 기능 ================= */
 
-/* ---------- 6번: 버전 관리 히스토리 (상단 버전 배지 클릭) ---------- */
+/* ---------- 6번: 버전 정보 · 업데이트 내역 (#4072 — 로고 클릭에서 떼어 내 좌측 세로 메뉴 하단 [버전 정보]로 분리) ---------- */
 const VER_HISTORY = [
   {v:"2.0.5", date:"2026-12-20", items:[
     "매매 안전 6건 보완 — 매도 조건식 평가(멀티타임프레임·평단·고점·저점·보유봉수) 정상화",
@@ -15132,12 +15615,17 @@ function openVersionHistory(){
   const html = `<div class="vhist">` + VER_HISTORY.map(h =>
     `<div class="ver-hist-item"><h4>v${esc(h.v)} <span class="vdate">${esc(h.date)}</span></h4><ul>` +
     h.items.map(x => `<li>${esc(x)}</li>`).join("") + `</ul></div>`).join("") + `</div>`;
-  ask("버전 관리 히스토리", `OTAKU TRADER 변경 이력 — 현재 <b>v__VERSION__</b> <br><span class="vbuild">빌드 __BUILD_TAG__ · 커밋 __BUILD_SHA__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__</span>`, "닫기", null, html, "primary");
+  ask("버전 정보 · 업데이트 내역", `OTAKU TRADER 변경 이력 — 현재 <b>v__VERSION__</b> <br><span class="vbuild">빌드 __BUILD_TAG__ · 커밋 __BUILD_SHA__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__</span>`, "닫기", null, html, "primary");
 }
-if ($("hdrVer")) $("hdrVer").onclick = (ev) => { if (ev) ev.stopPropagation(); openVersionHistory(); };
-if ($("hdrSlot")) $("hdrSlot").onclick = () => openVersionHistory();
+// #4072: 로고(워드마크) 클릭은 기본 동작 — 메인 화면 이동. 버전 정보는 왼쪽 세로 메뉴 하단 [버전 정보] 버튼.
+if ($("hdrVer")) $("hdrVer").onclick = (ev) => { if (ev) ev.stopPropagation(); showPage("main"); };
+if ($("hdrSlot")){
+  $("hdrSlot").onclick = () => showPage("main");
+  $("hdrSlot").onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); showPage("main"); } };
+}
+if ($("railVersion")) $("railVersion").onclick = () => openVersionHistory();
 
-/* ---------- 3번·#2400·#2211: 서버 종료 / 서버 재시작 버튼 — 상단 헤더 오른쪽 끝 · 오클릭 방지 확인창 · 영향 범위 1줄 ---------- */
+/* ---------- 3번·#2400·#2211·#4056: 서버 종료 / 서버 재시작 버튼 — 좌측 세로 메뉴 하단(#railBottom) · 오클릭 방지 확인창 · 영향 범위 1줄 ---------- */
 function runningModesInfo(){
   const b = (state && state.bot) || {};
   const ws = b.workers || {};
@@ -15326,7 +15814,7 @@ function setStratDrawer(open){
   if (btn){
     btn.setAttribute("aria-expanded", on ? "true" : "false");
     btn.classList.toggle("on", on);
-    const st = $("stratMenuState"); if (st) st.textContent = on ? "닫기 ✕" : "열기 ▾";
+    const st = $("stratMenuState"); if (st) st.textContent = on ? "닫기" : "열기 ▾";
   }
   const bd = $("stratBackdrop"); if (bd) bd.setAttribute("aria-hidden", on ? "false" : "true");
   if (on){ try { if (typeof renderStrategySummary === "function") renderStrategySummary((typeof state !== "undefined" && state) || {}); } catch(e){} }
@@ -15914,7 +16402,7 @@ function chHintShow(on){
 
 
 refresh();
-loadWatchlist();
+loadWatchlist().then(() => { try { restoreLastChart(); } catch(e){} });
 loadReturns(true);
 loadKeys();
 if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && r.role === "viewer") toast("조회 전용 권한입니다 — 조회·백테스트만 가능합니다."); });
@@ -17379,6 +17867,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                            screen="전략 · 조건식/전략 저장", detail="ok")
         return self._json({"ok": True,
                            "message": "저장했습니다. 다음 자동매매 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작해야 반영).",
+                           "warnings": [w for w in [max_positions_warning(settings)] if w],
                            "settings": flat_settings(settings),
                            "strategies": strategies_from_doc(new_doc, settings)})
 
@@ -17783,7 +18272,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             st_bot = runner.status()
             if st_bot.get("running"):
                 left = [MODE_META[x]["label"] for x in (st_bot.get("running_modes") or [])]
-                msg += f" (⚠ {', '.join(left)} 프로세스가 아직 살아 있습니다 — 잠시 후 다시 [중지]를 눌러 주세요.)"
+                msg += f" (주의: {', '.join(left)} 프로세스가 아직 살아 있습니다 — 잠시 후 다시 [중지]를 눌러 주세요.)"
             return self._json({"ok": True, "message": msg, "bot": st_bot})
         if action == "clear_restore":
             runner.clear_restore_modes()

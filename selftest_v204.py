@@ -1262,7 +1262,7 @@ def t_ui():
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.on("console", lambda m: errors.append("console:" + m.text)
               if m.type == "error" and "Failed to load resource" not in m.text else None)
-        pg.goto(BASE + "/", wait_until="networkidle")
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
         time.sleep(3.0)
 
         # --- #901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음(매도/매수 칸 같은 높이로 채움)
@@ -1318,34 +1318,40 @@ def t_ui():
                     ctrlSub: !!document.getElementById('ctrlSub'),
                     railLogo: !!document.querySelector('.rail-logo'),
                     start: !!document.getElementById('btnStart'), stop: !!document.getElementById('btnStop'),
+                    cmpBtn: !!document.getElementById('btnCompare'),
+                    cmpRight: (() => { const c = document.getElementById('btnCompare'); const r = c ? c.getBoundingClientRect() : null; return r ? Math.round(r.right) : -1; })(),
                     barText: bar.innerText};
         })()""")
         check("상단 1줄 슬림 헤더(약 48~54px · 2줄 tb-row 없음)",
               44 <= top["barH"] <= 60 and top["rows"] == 0, str(top["barH"]))
         check("맨 왼쪽 헤더 슬롯 — 로고 심볼 자리 + OTAKU TRADER(1줄) + MARKET TERMINAL · v2.0.5(2줄) · 사이드바 로고 제거",
               top["slot"] and top["slotL"] < 30 and top["slotH"] >= 40 and not top["railLogo"], str(top)[:120])
-        check("헤더 — 가상 연습 | 모의 매매 | 실전 매매 | 비교 만 남기고 메인·전략·설정 탭 제거",
-              top["modeBtns"] == ["dry", "live", "real", "compare"]
+        check("#4105·#4107 헤더 — [전체][가상][모의][실전] 토글 4버튼(+비교 버튼 분리)만 남기고 메인·전략·설정 탭 제거",
+              top["modeBtns"] == ["all", "dry", "live", "real"] and top["cmpBtn"]
               and not top["pgTabs"] and top["pgVis"] in ("absent", "none") and not top["inHeader"],
               str(top["modeBtns"]) + " | " + str(top["pgTabs"]) + " | " + str(top["pgVis"]))
-        check("왼쪽 세로 레일 복구 — [메인][전략][설정] 와이드 화면에서 표시 · 페이지 영역 왼쪽",
-              top["railVis"] == "flex" and top["railBtns"] == ["메인", "전략", "설정"]
+        check("왼쪽 세로 레일 복구 — [메인][전략][설정] + 하단 [버전 정보][다시 켜기][끄기](#4056·#4072) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
+              top["railVis"] == "flex" and top["railBtns"] == ["메인", "전략", "설정", "버전 정보", "다시 켜기", "끄기"]
               and top["railOn"] == ["main"] and 40 <= top["railW"] <= 90
               and 0 <= top["railLeft"] < top["pagesLeft"],
               str({k: top[k] for k in ("railVis", "railBtns", "railOn", "railW", "railLeft", "pagesLeft")}))
         hdr_att = pg.evaluate("""(() => {
             const x = id => { const el = document.getElementById(id); const r = el ? el.getBoundingClientRect() : null;
                 return r ? {l: Math.round(r.left), r: Math.round(r.right)} : null; };
-            const pl = document.querySelector('.topbar1 .pill');
-            const pr = pl ? pl.getBoundingClientRect() : null;
-            return {sound: x('btnSound'), pill: pr ? {l: Math.round(pr.left), r: Math.round(pr.right)} : null,
-                    clock: x('clock'), tag: x('buildTag'), grow: !!document.querySelector('.topbar1 .grow')};
+            const bar = document.querySelector('.topbar.topbar1');
+            const inBar = id => { const el = document.getElementById(id); return !!(el && bar.contains(el)); };
+            return {sound: x('btnSound'), clock: x('clock'), tag: x('buildTag'), ws: x('hdrWsChip'),
+                    grow: !!document.querySelector('.topbar1 .grow'),
+                    pill: !!document.querySelector('.topbar1 .pill'), realWarn: !!document.getElementById('realWarn'),
+                    startInBar: inBar('btnStart'), stopInBar: inBar('btnStop'), srvInBar: inBar('btnServerStop'),
+                    buildTxt: (document.getElementById('buildTag')||{}).textContent || '', barText: bar.innerText};
         })()""")
-        check("#1284 상단 헤더 — 실행 상태·시계·빌드 꼬리표가 [체결음] 버튼 바로 옆에 밀착(가운데 빈 여백 제거)",
-              bool(hdr_att["sound"] and hdr_att["pill"] and hdr_att["clock"] and hdr_att["tag"])
-              and not hdr_att["grow"]
-              and 0 <= hdr_att["pill"]["l"] - hdr_att["sound"]["r"] <= 16
-              and 0 <= hdr_att["clock"]["l"] - hdr_att["pill"]["r"] <= 16
+        check("#4048·#4050·#4051·#4105 상단 바 정리 — [실전 계좌] 경고·'실행 중' 중복 배지 제거 · 빌드 꼬리표 버전만(해시·날짜 없음) · 시작/중지·서버 버튼 없음 · [체결음] 옆 시계·빌드",
+              (not hdr_att["pill"]) and (not hdr_att["realWarn"]) and (not hdr_att["startInBar"]) and (not hdr_att["stopInBar"]) and (not hdr_att["srvInBar"])
+              and hdr_att["buildTxt"].strip() == "v2.0.5" and "a485f42" not in hdr_att["barText"] and "12-22" not in hdr_att["barText"]
+              and "실전 계좌 — 실제 자금이 주문됩니다" not in hdr_att["barText"] and "실행 중 ·" not in hdr_att["barText"]
+              and bool(hdr_att["sound"] and hdr_att["clock"] and hdr_att["tag"] and hdr_att["ws"]) and not hdr_att["grow"]
+              and 0 <= hdr_att["clock"]["l"] - hdr_att["sound"]["r"] <= 16
               and 0 <= hdr_att["tag"]["l"] - hdr_att["clock"]["r"] <= 16, str(hdr_att))
         pg.click('#rail button[data-page="settings"]')
         time.sleep(0.8)
@@ -1356,11 +1362,11 @@ def t_ui():
         check("레일 버튼 클릭 → 설정·메인 화면 전환 + 활성 표시",
               rl1["on"] == ["settings"] and rl1["settings"] and rl1["main"] and rl2["on"] == ["main"] and rl2["main"],
               str(rl1) + " " + str(rl2))
-        check("#917 [시작][중지][체결음] 버튼 줄이 [실전 매매][비교] 바로 뒤에 붙음 · 헤더 위쪽 여백(padding-top ≥ 4px) 확대",
-              top["inBar"] and top["order"][0] < top["order"][1] < top["order"][2] < top["order"][3] < top["order"][4]
-              and top["order"][0] >= top["tabsRight"] and top["order"][0] - top["tabsRight"] <= 60
+        check("#4107·#917 모드 토글([전체][가상][모의][실전]) 바로 뒤에 [비교]·[체결음] 버튼이 붙음 · 헤더 위쪽 여백(padding-top ≥ 4px) 확대",
+              top["cmpBtn"] and top["order"][2] >= top["tabsRight"] and top["order"][2] - top["tabsRight"] <= 70
+              and top["cmpRight"] <= top["order"][2] + 1
               and top["padTop"] >= 4 and 48 <= top["barH"] <= 60,
-              str({k: top[k] for k in ("order", "tabsRight", "padTop", "barH")}))
+              str({k: top[k] for k in ("cmpRight", "order", "tabsRight", "padTop", "barH")}))
         # --- #918·#919 모드 탭 — 실행 중 워커 .on 유지 · 늙은 폴링 응답 무시 · 조기 종료 이유 안내
         wt = pg.evaluate("""(() => {
             const orig = state;
@@ -1673,12 +1679,19 @@ def t_ui():
         check("9번 최종 로고 A2 — 은은한 드롭섀도우 · 워드마크 화이트·자간 · 서브 #7f8da8",
               a2["drop"] and a2["wmDrop"] and a2["wmColor"] == "rgb(244, 247, 251)"
               and a2["subColor"] == "rgb(127, 141, 168)" and a2["subLs"] >= 0.8 and a2["wmLs"] >= 1.0, str(a2)[:140])
-        pg.click("#hdrVer")
-        time.sleep(0.4)
+        pg.evaluate("showPage('settings'); showPageSub('settings','keys')"); time.sleep(0.5)
+        pg.click("#hdrSlot"); time.sleep(0.5)
+        hdr_click = pg.evaluate("({page: (typeof page !== 'undefined') ? page : '', modal: document.getElementById('mask').classList.contains('on')})")
+        check("#4072 로고 클릭은 기본 동작(메인 화면 이동) — 버전 관리 히스토리 모달이 열리지 않음",
+              hdr_click["page"] == "main" and not hdr_click["modal"], str(hdr_click))
+        pg.click("#railVersion"); time.sleep(0.5)
         hist = pg.evaluate("document.getElementById('mExtra').innerText")
-        check("2줄 서브(v2.0.4) 클릭 → 버전 관리 히스토리(v2.0.4~2.0.1) 모달",
+        check("#4072 좌측 세로 메뉴 하단 [버전 정보] 클릭 → 버전 정보·업데이트 내역(v2.0.4~2.0.1 · 빌드/커밋 정보) 모달",
               "2.0.4" in hist and "2.0.3" in hist and "2.0.1" in hist and "v2.0.4" in hist)
-        pg.evaluate("closeModal()")
+        vbody2 = pg.evaluate("document.getElementById('mBody').innerText")
+        check("#4048 버전 정보 팝업에 빌드·커밋·코드 해시 정보가 보인다", "빌드" in vbody2 and "커밋" in vbody2, vbody2[:120])
+        pg.evaluate("closeModal()"); time.sleep(0.2)
+        pg.evaluate("showPage('main')"); time.sleep(0.4)
 
         # --- 11번 상단 차트 바 2줄
         ch = pg.evaluate("""(() => {
@@ -1694,7 +1707,7 @@ def t_ui():
                     r2_ok: inRow(rows[1], 'chQuery') && inRow(rows[1], 'chTf')};
         })()""")
         check("차트 바 2줄 분리 — 1줄 종목·현재가·등락률·수급 / 2줄 시간봉+검색",
-              ch["n"] == 2 and ch["r1_ok"] and ch["r2_ok"] and "차트" in ch["r1"], str(ch)[:140])
+              ch["n"] == 2 and ch["r1_ok"] and ch["r2_ok"] and (ch["r1"] or "").strip() != "", str(ch)[:140])
         check("2줄 — 1·3·5·10·15분 + 일·주·월 버튼 8개",
               ch["btns"] == ["1m", "3m", "5m", "10m", "15m", "D", "W", "M"], str(ch["btns"]))
         check("2줄 — 30~480분 드롭다운(9단계)",
@@ -2391,11 +2404,11 @@ def t_ui():
               and "중기" not in pg.evaluate("document.getElementById('retCompare').innerText"), str(rs2))
 
         # --- 상단 [비교] 탭 → 비교 화면 · 다시 계좌 탭 누르면 계좌 화면
-        pg.click('#tabs button[data-mode="compare"]')
+        pg.click('#btnCompare')
         time.sleep(2.0)
-        cmp_top = pg.evaluate("({uiCompare, rs: RET.strategy, on: [...document.querySelectorAll('#tabs button.on')].map(b=>b.dataset.mode), txt: document.getElementById('retCompare').innerText, toast: document.getElementById('toast').textContent, toastOn: document.getElementById('toast').classList.contains('on')})")
-        check("상단 [비교] 탭 → uiCompare · 가상/모의/실전 병렬 비교 표 표시",
-              cmp_top["uiCompare"] is True and cmp_top["rs"] == "compare" and cmp_top["on"] == ["compare"]
+        cmp_top = pg.evaluate("({uiCompare, rs: RET.strategy, on: [...document.querySelectorAll('#tabs button.on')].map(b=>b.dataset.mode), cmpOn: document.getElementById('btnCompare').classList.contains('on'), txt: document.getElementById('retCompare').innerText, toast: document.getElementById('toast').textContent, toastOn: document.getElementById('toast').classList.contains('on')})")
+        check("상단 [비교] 버튼 → uiCompare · 가상/모의/실전 병렬 비교 표 표시",
+              cmp_top["uiCompare"] is True and cmp_top["rs"] == "compare" and cmp_top["cmpOn"] and cmp_top["on"] == []
               and all(k in cmp_top["txt"] for k in ("가상 연습", "모의 매매", "실전 매매")), str(cmp_top)[:120])
         check("#930 비교 화면 열기 시 하단 토스트 안내 문구(가상 연습·모의·실전 비교 화면입니다) 없음",
               not (cmp_top["toastOn"] and "가상 연습" in cmp_top["toast"]), str(cmp_top["toast"])[:100])
@@ -2568,15 +2581,17 @@ def t_ui():
               and kt2["thFs"] >= 10 and kt2["tdFs"] >= 11,
               str(kt2)[:260])
         _src1293 = open(DASH, encoding="utf-8").read()
-        check("#1293·#3273 저장된 계좌 표 — 카드 폭에 맞춘 고정 열 폭(table-layout:fixed · 가로 넘침 없음) · 입력칸은 라벨 옆 가용 폭을 꽉 채우는 통일 폭(우측 어색한 여백 없음)",
+        check("#1293·#3273·#4124·#4125 저장된 계좌 표 — 카드 폭 고정 열 폭(table-layout:fixed · 가로 넘침 없음) · 입력칸은 실제 값 길이에 맞는 max-width(이름 150 · 키 300 · 계좌번호 140px로 8~10자리+하이픈 전부 보임 · 카드 끝까지 늘어나지 않음)",
               ".acct-table{width:max-content;" in _src1293
               and ".settings-stack.keys-cols .acct-table{width:100%;max-width:100%;table-layout:fixed}" in _src1293
-              and ".settings-stack.keys-cols .key-row input{width:100%;max-width:none" in _src1293
+              and ".settings-stack.keys-cols .key-row input{width:100%;max-width:300px" in _src1293
+              and "#keyPaperAccount,#keyRealAccount{max-width:140px" in _src1293
               and kt2["tblLayout"] == "fixed"
               and kt2["tblW"] <= kt2["gboxW"] - 10 and max(kt2["tds"]) <= 620
               and kt2["tds"][0] <= 90 and kt2["tds"][-1] <= 90
               and sum(kt2["tds"]) <= kt2["tblW"] + 2
-              and kt2["inpKeyW"] >= 300 and kt2["inpKeyW"] == kt2["inpLabelW"] == kt2["inpAcctW"]
+              and 250 <= kt2["inpKeyW"] <= 320 and 120 <= kt2["inpLabelW"] <= 170 and 110 <= kt2["inpAcctW"] <= 150
+              and kt2["inpKeyW"] < kt2["gboxW"] - 100
               and kt2["labelColW"] <= 80,
               str({k: kt2[k] for k in ("tblW", "gboxW", "csWidth", "tds", "inpKeyW", "inpLabelW", "inpAcctW", "labelColW", "tblLayout")}))
         check("#1293 계좌 목록·입력칸에 키 원문 비노출 — 저장 계좌는 끝 4자리 마스킹만 표시",
@@ -2642,7 +2657,7 @@ def t_ui():
         # --- 우측 사이드바 창 높이 축소 대응: 호가 주문 유지 + 스크롤로 매수호가·잔고까지
         pg2 = browser.new_page(viewport={"width": 1680, "height": 1050}, locale="ko-KR")
         try:
-            pg2.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            pg2.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.0)
             pg2.evaluate(f"selectSymbol('{CODE}')"); time.sleep(2.0)
             def _side(vw, vh):
                 pg2.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.6)
@@ -2727,7 +2742,7 @@ def t_ui():
         # --- v2.0.5 PR-B(F2): 상태바 하단 잘림 0px (1366×768 · 1600×900 · 1024×768 · 768×1024 · 390×844) ---
         pg3 = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
         try:
-            pg3.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            pg3.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.0)
             for vw, vh in ((1600, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844)):
                 pg3.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.7)
                 lay = pg3.evaluate("""(() => {
@@ -2753,7 +2768,7 @@ def t_ui():
         # --- v2.0.5 PR-C(F1): 1560px 미만 페이지 이동 수단 — 왼쪽 세로 레일(1101px↑) · 본문 위 가로 메뉴(1100px↓) ---
         pg4 = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
         try:
-            pg4.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            pg4.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.0)
             for vw, vh in ((1600, 900), (1366, 768), (1024, 768), (768, 1024), (390, 844)):
                 pg4.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.7)
                 lay = pg4.evaluate("""(() => {
@@ -2771,7 +2786,7 @@ def t_ui():
                     const q = b.getBoundingClientRect();
                     return {p: b.dataset.page, t: b.textContent.trim(), l: Math.round(q.left), r: Math.round(q.right),
                             w: Math.round(q.width), h: Math.round(q.height)}; }))()""")
-                in_view = (len(btns) == 3 and [b["t"] for b in btns] == ["메인", "전략", "설정"]
+                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "전략", "설정", "버전 정보", "다시 켜기", "끄기"]
                            and all(b["l"] >= 0 and b["r"] <= lay["innerW"] and b["h"] >= 24 and b["w"] >= 40 for b in btns))
                 if vw >= 1101:
                     # 1560px↑ 와이드 세로 레일 · 1101~1559px 축소 세로 레일(같은 왼쪽 자리)
@@ -2800,7 +2815,7 @@ def t_ui():
         # --- v2.0.5 PR-D(F3·F4): 5개 뷰포트 가로 넘침 0 · 헤더 핵심 버튼 가시·클릭 가능 · 내부 그리드 1열 ---
         pg5 = browser.new_page(viewport={"width": 390, "height": 844}, locale="ko-KR")
         try:
-            pg5.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.2)
+            pg5.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.2)
             for vw, vh in ((390, 844), (768, 1024), (1024, 768), (1366, 768), (1600, 900)):
                 pg5.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.6)
                 for page_name in ("main", "strategy", "settings"):
@@ -2810,7 +2825,7 @@ def t_ui():
                         const q = s => document.querySelector(s);
                         const vis = el => { if (!el) return false; const cs = getComputedStyle(el), b = el.getBoundingClientRect();
                             return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 0 && b.height > 0; };
-                        const box = el => { const b = el.getBoundingClientRect(); return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+                        const box = el => { if (!el) return {l: -1, r: -1, t: -1, b: -1, w: 0, h: 0}; const b = el.getBoundingClientRect(); return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
                         const clk = el => { if (!el) return false; const b = el.getBoundingClientRect();
                             const e = document.elementFromPoint(Math.round((b.left + b.right) / 2), Math.round((b.top + b.bottom) / 2));
                             return !!(e && (e === el || el.contains(e) || (e.closest && e.closest('button') === el))); };
@@ -2830,6 +2845,7 @@ def t_ui():
                           stop: {vis: vis(q('#btnStop')), ck: clk(q('#btnStop')), ...box(q('#btnStop'))},
                           sound: {vis: vis(q('#btnSound')), ck: clk(q('#btnSound')), ...box(q('#btnSound'))},
                           pill: {vis: vis(q('.topbar1 .pill')), ...box(q('.topbar1 .pill'))},
+                          cmp: {vis: vis(q('#btnCompare')), ck: clk(q('#btnCompare')), ...box(q('#btnCompare'))},
                           rail: [...document.querySelectorAll('#rail button')].map(b => ({vis: vis(b), ck: clk(b), ...box(b)})),
                           midCols: nTracks(getComputedStyle(q('.mid-row')).gridTemplateColumns),
                           midW: Math.round(q('.mid-row').getBoundingClientRect().width),
@@ -2841,11 +2857,12 @@ def t_ui():
                     hdr_ok = (lay["docSW"] <= lay["vw"] + 1 and lay["bodySW"] <= lay["vw"] + 1
                               and lay["hdrSW"] <= lay["hdrCW"] + 1
                               and len(lay["tabs"]) == 4
-                              and [t["name"] for t in lay["tabs"]] == ["가상 연습", "모의 매매", "실전 매매", "비교"]
+                              and [t["name"] for t in lay["tabs"]] == ["전체", "가상", "모의", "실전"]
                               and all(_in(t) and t["ck"] and t["h"] >= 20 for t in lay["tabs"])
-                              and _in(lay["start"]) and lay["start"]["ck"] and _in(lay["stop"]) and lay["stop"]["ck"]
-                              and _in(lay["sound"]) and lay["sound"]["ck"] and _in(lay["pill"])
-                              and len(lay["rail"]) == 3 and all(_in(r) and r["ck"] and r["h"] >= 24 for r in lay["rail"]))
+                              and _in(lay["cmp"]) and lay["cmp"]["ck"]
+                              and (not lay["start"]["vis"]) and (not lay["stop"]["vis"]) and (not lay["pill"]["vis"])
+                              and _in(lay["sound"]) and lay["sound"]["ck"]
+                              and len(lay["rail"]) == 6 and all(_in(r) and r["ck"] and r["h"] >= 24 for r in lay["rail"]))
                     if vw <= 1100:
                         grid_ok = (lay["midCols"] == 1 and lay["midW"] >= lay["vw"] - 24 and lay["perfCols"] in (-1, 1))
                     else:
@@ -2887,7 +2904,7 @@ def t_ui():
         try:
             terrs = []
             pg6.on("pageerror", lambda e: terrs.append(str(e)))
-            pg6.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.2)
+            pg6.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.2)
             pg6.evaluate(f"selectSymbol('{CODE}')")
             pg6.wait_for_function("typeof CH !== 'undefined' && CH.data && CH.data.bars && CH.data.bars.length > 0", timeout=15000)
             time.sleep(0.5)
@@ -2963,7 +2980,7 @@ def t_ui():
         p7errs = []
         pg7.on("pageerror", lambda e: p7errs.append(str(e)))
         try:
-            pg7.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.0)
+            pg7.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.0)
             closed = pg7.evaluate("""(() => {
                 const btn = document.getElementById('btnStratMenu'), box = document.getElementById('stratBox');
                 const br = btn ? btn.getBoundingClientRect() : null;
@@ -4054,7 +4071,7 @@ def t_ui_1359():
           if m.type == "error" and "Failed to load resource" not in m.text else None)
     orig = None
     try:
-        pg.goto(BASE + "/", wait_until="networkidle")
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
         time.sleep(2.5)
         orig = pg.evaluate("(() => ({groups: state.settings.strategy_groups, strategies: state.strategies}))()")
         pg.evaluate("""(async () => {
@@ -4864,11 +4881,15 @@ def t_ux_upgrade():
           'font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif' in html
           and "font-size:13px;font-weight:400" in html and 'font-family:"굴림"' not in html,
           "")
-    check("#2400 헤더 배치 — 상단 헤더 오른쪽 끝에 [프로그램 다시 켜기]·[프로그램 끄기] 나란히 · 하단 푸터의 서버 종료 제거 · 자동매매 시작/멈추기 라벨",
-          'id="btnServerRestart"' in head_html and 'id="btnServerStop"' in head_html
-          and "id=\"btnServerStop\"" not in foot_html and 'id="srvCtrls"' in head_html
-          and '>프로그램 다시 켜기</button>' in head_html and '>프로그램 끄기</button>' in head_html
-          and '>자동매매 시작</button>' in head_html and '>자동매매 멈추기</button>' in head_html,
+    check("#2400·#4056·#4072·#4107 헤더에서 서버 버튼을 좌측 세로 메뉴 하단 구분 영역(#railBottom)으로 이동 — [버전 정보][다시 켜기][끄기] 세로 배치 · 상단 바에는 [전체][가상][모의][실전] 토글+[비교]만(시작·중지·서버 버튼 없음) · 하단 푸터 서버 종료 없음",
+          'id="railBottom"' in html and 'id="btnServerRestart"' in html and 'id="btnServerStop"' in html and 'id="railVersion"' in html
+          and 'id="btnServerRestart"' not in head_html and 'id="btnServerStop"' not in head_html and 'id="btnStart"' not in head_html
+          and 'id="btnStop"' not in head_html and 'id="srvCtrls"' not in head_html
+          and "id=\"btnServerStop\"" not in foot_html
+          and '<span>다시 켜기</span></button>' in html and '<span>끄기</span></button>' in html
+          and '<span>버전 정보</span></button>' in html and '버전 정보 · 업데이트 내역' in html
+          and '>자동매매 시작</button>' in html and '>자동매매 멈추기</button>' in html
+          and 'id="runStateHost" hidden' in html and '>전체</span>' in html and '>가상</span>' in html and '>모의</span>' in html and '>실전</span>' in html,
           "")
     check("#2211 /api/restart 라우트 · restart_dashboard · _restart_command(원래 인자 유지·실제 포트 고정·--no-browser)",
           'path == "/api/restart"' in src and "def restart_dashboard(" in src and "cfg[\"restart\"]" in src
@@ -4941,7 +4962,7 @@ def t_ux_upgrade():
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     try:
-        pg.goto(BASE + "/", wait_until="networkidle"); time.sleep(2.2)
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.2)
         pg.evaluate(f"selectSymbol('{CODE}')"); time.sleep(2.0)
         # --- (1) 레이아웃: 체결정보 + 호가 주문 · 로그/잔고 합산 폭 칼정렬 · 1920/1280 실측
         meas = {}
@@ -4976,18 +4997,28 @@ def t_ux_upgrade():
         pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.5)
         # --- (2) 상단 헤더 서버 버튼 — 간격·확인창·영향 범위 1줄
         hdr = pg.evaluate("""(() => {
-            const r = id => document.getElementById(id).getBoundingClientRect();
-            const st = r('btnStop'), sr = r('btnServerRestart'), ss = r('btnServerStop'), bar = document.querySelector('.topbar').getBoundingClientRect();
-            return {gap: Math.round(sr.left - st.right), rightEnd: Math.round(bar.right - ss.right),
-                    inHeader: document.querySelector('.topbar').contains(document.getElementById('btnServerStop')) && document.querySelector('.topbar').contains(document.getElementById('btnServerRestart')),
+            const rail = document.getElementById('rail');
+            const rb = document.getElementById('railBottom');
+            const ver = document.getElementById('railVersion').getBoundingClientRect();
+            const sr = document.getElementById('btnServerRestart').getBoundingClientRect(), ss = document.getElementById('btnServerStop').getBoundingClientRect();
+            const rr = rail.getBoundingClientRect();
+            const cs = el => getComputedStyle(el);
+            return {inRail: rail.contains(document.getElementById('btnServerStop')) && rail.contains(document.getElementById('btnServerRestart')),
+                    inHeader: document.querySelector('.topbar').contains(document.getElementById('btnServerStop')),
+                    inBottom: !!(rb && rb.contains(document.getElementById('btnServerStop')) && rb.contains(document.getElementById('btnServerRestart')) && rb.contains(document.getElementById('railVersion'))),
+                    orderOk: ver.bottom <= sr.top + 1 && sr.left <= ss.left && sr.top <= ss.top + 1,
+                    divider: parseFloat(cs(rb).borderTopWidth) >= 1,
+                    bottomAtRailEnd: Math.abs(rr.bottom - ss.bottom) <= 12,
                     footerHas: !!document.querySelector('#statusbar #btnServerStop'),
-                    startTxt: document.getElementById('btnStart').textContent.trim(), stopTxt: document.getElementById('btnStop').textContent.trim(),
-                    restartTxt: document.getElementById('btnServerRestart').textContent.trim(), stopSrvTxt: document.getElementById('btnServerStop').textContent.trim()};
+                    stopColor: cs(document.getElementById('btnServerStop')).color, stopBg: cs(document.getElementById('btnServerStop')).backgroundColor,
+                    restartColor: cs(document.getElementById('btnServerRestart')).color, verTxt: document.getElementById('railVersion').innerText.trim(),
+                    restartTxt: document.getElementById('btnServerRestart').innerText.trim(), stopSrvTxt: document.getElementById('btnServerStop').innerText.trim(),
+                    icons: [...rail.querySelectorAll('button')].map(b => !!b.querySelector('svg'))};
         })()""")
-        check("#2400·#2408 서버 버튼이 헤더 오른쪽 끝 · [자동매매 멈추기]와 충분히 떨어짐(120px+) · [프로그램 다시 켜기][프로그램 끄기] 나란히 · 라벨 구분",
-              hdr["inHeader"] and not hdr["footerHas"] and hdr["gap"] >= 120 and hdr["rightEnd"] <= 20
-              and hdr["startTxt"] == "자동매매 시작" and hdr["stopTxt"] == "자동매매 멈추기"
-              and hdr["restartTxt"] == "프로그램 다시 켜기" and hdr["stopSrvTxt"] == "프로그램 끄기", str(hdr))
+        check("#4056·#4072·#4112 서버 버튼·버전 정보가 헤더에서 빠져 좌측 세로 메뉴 하단 구분 영역에 세로로 [버전 정보][다시 켜기][끄기] · 구분선·여백 · 전 메뉴 단색 선 아이콘",
+              hdr["inRail"] and (not hdr["inHeader"]) and hdr["inBottom"] and hdr["orderOk"] and hdr["divider"] and hdr["bottomAtRailEnd"]
+              and not hdr["footerHas"] and hdr["verTxt"] == "버전 정보" and hdr["restartTxt"] == "다시 켜기" and hdr["stopSrvTxt"] == "끄기"
+              and all(hdr["icons"]), str(hdr)[:300])
         mods = pg.evaluate("""(async () => {
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
@@ -5048,7 +5079,7 @@ def t_ux_upgrade():
                     btnPad: cs(document.getElementById('btnStart')).padding,
                     dangerColor: cs(document.getElementById('btnServerStop')).color,
                     dangerBg: cs(document.getElementById('btnServerStop')).backgroundColor,
-                    warnColor: cs(document.getElementById('realWarn')).color, warnBg: cs(document.getElementById('realWarn')).backgroundColor,
+                    warnColor: cs(document.getElementById('btnServerStop')).color, warnBg: cs(document.getElementById('btnServerStop')).backgroundColor,
                     cardPad: cs(document.querySelector('.strat-card')).paddingTop,
                     vtabH: Math.round(document.querySelector('.strat-vtab').getBoundingClientRect().height)};
         })()""")
@@ -5077,7 +5108,10 @@ def t_ux_upgrade():
         pg.evaluate("loadAuthStatus()"); time.sleep(0.6)
         pw = pg.evaluate("""(() => {
             const inp = document.getElementById('pwAdmin'), btn = document.querySelector('.pw-eye[data-pw="pwAdmin"]');
-            const r = {hasBtn: !!btn, hiddenLocal: btn ? btn.hidden : null, type0: inp.type, txt0: btn ? btn.textContent : ''};
+            const svg = btn ? btn.querySelector('svg') : null;
+            const r = {hasBtn: !!btn, hiddenLocal: btn ? btn.hidden : null, type0: inp.type, txt0: btn ? btn.textContent : '',
+                       svg: !!svg, svgPaths: svg ? svg.querySelectorAll('path').length : 0, svgCircles: svg ? svg.querySelectorAll('circle').length : 0,
+                       svgStroke: svg ? getComputedStyle(svg).strokeWidth : '', svgW: svg ? Math.round(svg.getBoundingClientRect().width) : 0};
             if (btn){ btn.click(); }
             r.type1 = inp.type; r.txt1 = btn ? btn.textContent : ''; r.press1 = btn ? btn.getAttribute('aria-pressed') : '';
             if (btn){ btn.click(); }
@@ -5086,12 +5120,13 @@ def t_ux_upgrade():
             r.hiddenViewerRemote = document.querySelector('.pw-eye[data-pw="pwAdmin"]').hidden;
             return r;
         })()""")
-        check("#2217·#2220 설정 → 외부 접속 잠금 비밀번호 입력칸 👁️ 보기/숨기기 토글 — 로컬 직접 접속·운영자만 노출 · 조회 전용/외부에서는 숨김 · dash_auth 단방향 해시 유지",
-              pw["hasBtn"] and pw["hiddenLocal"] is False and pw["type0"] == "password" and "👁" in pw["txt0"]
+        check("#2217·#2220·#4132·#4134·#4135 설정 → 외부 접속 잠금 비밀번호 입력칸 '보기/숨기기' 토글(컬러 이모지 제거 · 눈꺼풀 곡선 1개+동공 점 1개 초단순 선 아이콘 1.5px) — 로컬 직접 접속·운영자만 노출 · 조회 전용/외부 숨김 · dash_auth 단방향 해시",
+              pw["hasBtn"] and pw["hiddenLocal"] is False and pw["type0"] == "password" and "보기" in pw["txt0"] and "👁" not in pw["txt0"]
+              and pw["svg"] and pw["svgPaths"] == 1 and pw["svgCircles"] == 1 and pw["svgStroke"] == "1.5px" and 16 <= pw["svgW"] <= 18
               and pw["type1"] == "text" and "숨기기" in pw["txt1"] and pw["press1"] == "true"
               and pw["type2"] == "password" and "보기" in pw["txt2"] and pw["hiddenViewerRemote"] is True
               and open(os.path.join(HERE, "dash_auth.py"), encoding="utf-8").read().count("pbkdf2") >= 1,
-              str(pw)[:260])
+              str(pw)[:320])
         pg.evaluate("loadAuthStatus()")
         pg.evaluate("showPage('main')"); time.sleep(0.5)
         # --- #2450·#2451 로그 시간 칸 빈 공간 제거 · 모드 색점만
@@ -5640,14 +5675,34 @@ def t_ux_upgrade():
             // 2) #3959·#3960 차트 호버 체결 내역 + 우측 가격축 비침범
             const oCH = JSON.parse(JSON.stringify(CH.data));
             const day = '20261222';
-            CH.data = {bars: [{d: day, o: 100, h: 110, l: 95, c: 105, v: 1000, t: 1e8}, {d: '20261219', o: 90, h: 100, l: 85, c: 95, v: 900, t: 9e7}],
-              markers: {by_mode: {dry: {buys: [{date: day, ts: '2026-12-22T09:21:00', price: 101, qty: 10, strategy: 'swing', reason: '스윙 확정돌파', mode: 'dry'}], sells: [], unfilled: []},
+            CH.data = {bars: [{d: day, o: 100, h: 110, l: 95, c: 105, v: 1000, t: 1e8}, {d: '20261219', o: 90, h: 100, l: 85, c: 95, v: 900, t: 9e7}], tf: 'D', lines: {},
+              markers: {by_mode: {dry: {buys: [{date: day, ts: '2026-12-22T09:21:00', price: 101, qty: 10, strategy: 'swing', reason: '스윙 확정돌파', mode: 'dry', buy_amount: 1010, buy_qty: 10},
+                {date: day, ts: '2026-12-22T09:25:00', price: 102, qty: 5, strategy: 'scalp', reason: '단타 돌파', mode: 'dry', buy_amount: 510, buy_qty: 5}],
+                sells: [{date: day, ts: '2026-12-22T09:35:00', price: 120, qty: 5, strategy: 'swing', reason: '익절', mode: 'dry', buy_amount: 505, buy_qty: 5, profit_pct: 18.81, estimated: false}], unfilled: []},
                 live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}}}};
-            CH.modes = {dry: true, live: true, real: true}; CH.strats = {};
+            CH.modes = {dry: true, live: true, real: true}; CH.strats = {}; CH.view = {start: 0, count: 2};
+            drawChart();
             paintChartInfo(0);
             const hv = document.getElementById('chHover');
             out.hoverTxt = hv ? hv.innerText : '';
             out.hoverHidden = hv ? hv.hidden : true;
+            out.barHoverHasTrade = /▲ 매수|▼ 매도/.test(out.hoverTxt);
+            const g = CH._geom;
+            const x0 = g.xFor(0), buyTriY = g.panM.y + g.panM.h - 7, sellTriY = g.panM.y + 7;
+            out.lineMidHit = !!markerHitTest(x0, Math.round((g.yFor(101) + buyTriY) / 2));
+            const hb = markerHitTest(x0, buyTriY);
+            out.triHitBuy = !!(hb && hb.side === 'buy');
+            paintChartInfo(0, hb);
+            out.mkBuyTxt = hv ? hv.innerText : '';
+            out.mkBuyHasOHLC = /거래량/.test(out.mkBuyTxt) || /· 시 /.test(out.mkBuyTxt);
+            out.mkBuyRows = document.querySelectorAll('#chHover .ch-tr').length;
+            const hs = markerHitTest(x0, sellTriY);
+            out.triHitSell = !!(hs && hs.side === 'sell');
+            paintChartInfo(0, hs);
+            out.mkSellTxt = hv ? hv.innerText : '';
+            out.mkSellHasOHLC = /거래량/.test(out.mkSellTxt);
+            out.mkBadge = (document.querySelector('#chHover .ch-tr-badge')||{}).textContent || '';
+            out.mkRows = document.querySelectorAll('#chHover .ch-tr').length;
             const box = document.getElementById('chartBox');
             if (box){
               const br = box.getBoundingClientRect();
@@ -5655,7 +5710,7 @@ def t_ux_upgrade():
               const hr = hv.getBoundingClientRect();
               out.hoverAxisGap = Math.round(br.right - hr.right);
             }
-            CH.data = oCH; paintChartInfo(null);
+            CH.view = null; CH.data = oCH; paintChartInfo(null);
             // 3) #3963·#3964·#3966 내 주문 행 전체 클릭
             const oSym = window.selectSymbol;
             window.selectSymbol = (c) => { window.__selCode = c; };
@@ -5724,10 +5779,15 @@ def t_ux_upgrade():
         })()""")
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"], str(pr14b)[:300])
-        check("#3959·#3960 차트 호버 체결 — 봉 호버 정보에 OHLC와 함께 '▲ 매수 가상 연습 스윙 09:21 101원 × 10주 · 스윙 확정돌파' · 우측 가격축 최소 82px 비워 둠",
-              (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and "▲ 매수" in pr14b["hoverTxt"] and "가상 연습" in pr14b["hoverTxt"]
-              and "101원" in pr14b["hoverTxt"] and "10주" in pr14b["hoverTxt"] and "스윙 확정돌파" in pr14b["hoverTxt"]
-              and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:400])
+        check("#3959·#3960 → #4077~#4092 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 삼각형 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·매수 금액·매수 수량·매수 전략) · 매도 줄(매수 금액·매수 수량·매도 수익률·전략명) · 연결 점선 중간은 미적중 · 우측 가격축 ≥82px",
+              (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
+              and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
+              and (not pr14b.get("mkBuyHasOHLC")) and (not pr14b.get("mkSellHasOHLC"))
+              and "매수 2건" in pr14b.get("mkBuyTxt", "") and "09:21" in pr14b.get("mkBuyTxt", "") and "09:25" in pr14b.get("mkBuyTxt", "")
+              and "1,010원" in pr14b.get("mkBuyTxt", "") and "10주" in pr14b.get("mkBuyTxt", "") and "매수 전략 스윙 확정돌파" in pr14b.get("mkBuyTxt", "")
+              and "매도 수익률" in pr14b.get("mkSellTxt", "") and "+18.81%" in pr14b.get("mkSellTxt", "") and "전략명 익절" in pr14b.get("mkSellTxt", "")
+              and pr14b.get("mkBuyRows") == 2 and pr14b.get("mkRows") == 1 and "매도 1건" in pr14b.get("mkBadge", "")
+              and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:520])
         check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · 래더 칩 잘림 없음",
               pr14b["mordClickable"] and pr14b["mordSel"] == "005930" and pr14b["midOneLine"] and pr14b["ladderFits"],
               str({k: pr14b.get(k) for k in ("mordClickable","mordSel","midOneLine","ladderFits","midGeo")})[:400])
@@ -5777,6 +5837,8 @@ def t_ux_upgrade():
             const chips = [...document.querySelectorAll('#fillWrap .mode-chip')].map(x => x.className);
             const filterTxt = (document.getElementById('tblFilterNow')||{}).textContent;
             const filterTitle = (document.getElementById('tblFilterNow')||{}).title || '';
+            const filterNowEl = !!document.getElementById('tblFilterNow');
+            const onAll = (document.querySelector('#tblModeFilter button.on')||{}).dataset ? document.querySelector('#tblModeFilter button.on').dataset.tm : '';
             setTblFilter('live');
             const nLive = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length,
                            pnl: document.querySelectorAll('#pnlTable tbody tr').length,
@@ -5794,6 +5856,9 @@ def t_ux_upgrade():
             const beforeTxt = document.getElementById('acct2').innerText.replace(/\\s+/g,' ');
             const liveBtn = document.querySelector('#acctModeTabs button[data-am=\"live\"]'); if (liveBtn) liveBtn.click();
             const afterTxt = document.getElementById('acct2').innerText.replace(/\\s+/g,' ');
+            const afterSub = (document.getElementById('acct2Sub') || {}).textContent || '';
+            const acctRowCount = document.querySelectorAll('#acct2 .al').length;
+            const acctLastK = (document.querySelector('#acct2 .al:last-child .k') || {}).textContent || '';
             const lsA = localStorage.getItem('kisDashAcctMode');
             const onTab = [...document.querySelectorAll('#acctModeTabs button.on')].map(b => b.dataset.am);
             // 로그 4탭 + 조건 분류 + 새 로그 알림
@@ -5814,18 +5879,19 @@ def t_ux_upgrade():
             state = orig; TBLF.mode = oF; ACCTM = oA; try { localStorage.removeItem('kisDashAcctMode'); } catch(e){}
             try { localStorage.setItem('kisDashTableMode', oF); } catch(e){}
             showLogTab('all'); showLogMode('all'); renderAcctPanel(orig); paintTblFilter(); renderLogs(orig);
-            return {nAll, chips, filterTxt, filterTitle, nLive, beforeTxt, afterTxt, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
+            return {nAll, chips, filterTxt, filterTitle, filterNowEl, onAll, nLive, beforeTxt, afterTxt, afterSub, acctRowCount, acctLastK, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
         })()""")
         check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `지금 보는 계좌: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
               tui["nAll"]["fill"] == 2 and tui["nAll"]["pnl"] == 2 and tui["nAll"]["pos"] == 1
               and "mode-dry" in " ".join(tui["chips"]) and "mode-live" in " ".join(tui["chips"])
-              and tui["filterTxt"] == "지금 보는 계좌: 전체" and "지금 필터" not in tui["filterTxt"]
+              and (not tui["filterNowEl"]) and "tblFilterNow" not in src and tui["onAll"] == "all"
               and tui["nLive"]["pos"] == 1 and tui["nLive"]["fill"] == 1 and tui["nLive"]["pnl"] == 1
               and all("모의 매매" in r for r in tui["nLive"]["rows"])
-              and tui["nLive"]["ls"] == "live" and tui["nLive"]["filterTxt"] == "지금 보는 계좌: 모의 내역만" and tui["nLive"]["onBtn"] == "live"
-              and "지금 필터" not in src and tui["filterTitle"] == "선택한 계좌 구분의 내역만 아래 표에 표시", str(tui)[:360])
+              and tui["nLive"]["ls"] == "live" and tui["nLive"]["onBtn"] == "live"
+              and "지금 보는 계좌:" not in src, str(tui)[:360])
         check("§14-8 잔고 카드 제목 자리 가상/모의/실전 선택 — 상단 모드(dry)와 따로 '모의' 계좌 잔고를 표시 · localStorage(kisDashAcctMode) 저장",
-              "111원" in tui["beforeTxt"] and "777원" in tui["afterTxt"] and "모의" in tui["afterTxt"]
+              "111원" in tui["beforeTxt"] and "777원" in tui["afterTxt"] and "모의" in tui["afterSub"] and "화면과 따로" not in tui["afterSub"]
+              and tui.get("acctLastK") == "누적 실현손익" and "계좌" != tui.get("acctLastK")
               and tui["lsA"] == "live" and tui["onTab"] == ["live"]
               and 'id="acctModeTabs"' in html and 'data-am="dry"' in html and 'data-am="real"' in html, str(tui)[:260])
         check("로그 4탭(전체/체결/조건/시스템) + 조건 로그 분류 + 자동 스크롤 정지 시 '새 로그 N개' 버튼 → 누르면 맨 위로·자동 스크롤 복귀",
@@ -5846,19 +5912,24 @@ def t_ux_upgrade():
             renderChStratFilter();
             const csf = [...document.querySelectorAll('#chStratList .csf-item')].map(x => x.textContent.trim());
             const g = CH._geom; const idx = {}; const vb = CH.data.bars.slice(CH.view.start, CH.view.start + CH.view.count); vb.forEach((b,i)=>idx[b.d]=i);
-            const hit = markerHitTest(g.xFor(idx[d1]), g.yFor(bars[k].c));
-            if (hit) { CH.hoverMarker = hit; paintMarkerBubble(hit); }
+            const i1 = idx[d1], x1 = g.xFor(i1), buyTriY = g.panM.y + g.panM.h - 7;
+            // #4079 연결 점선 중간은 타점 미적중
+            const lineMid = markerHitTest(x1, Math.round((g.yFor(bars[k].c) + buyTriY) / 2));
+            const hit = markerHitTest(x1, buyTriY);
+            const hv2 = document.getElementById('chHover');
+            if (hit){ CH.hoverMarker = hit; paintChartInfo(CH.view.start + i1, hit); paintMarkerBubble(null); }
             const bub = document.getElementById('chMarkerBubble');
-            const bubTxt = bub ? bub.innerText.replace(/\\s+/g,' ').trim() : '';
-            const bubCols = bub ? [...bub.querySelectorAll('thead th')].map(t=>t.textContent.trim()) : [];
-            const bubCls = bub ? bub.className : '';
+            const bubHidden = bub ? !!bub.hidden : true;
+            const tipTxt = hv2 ? hv2.innerText.replace(/\\s+/g,' ').trim() : '';
+            const tipCls = hv2 ? hv2.className : '';
+            const tipRows = hv2 ? hv2.querySelectorAll('.ch-tr').length : 0;
             // 전략 체크박스 끄기 → 그 전략 타점 숨김
             CH.strats.scalp = false; try { localStorage.setItem('kisDashChartStrats', JSON.stringify(CH.strats)); } catch(e){}
-            const hit2 = markerHitTest(g.xFor(idx[d1]), g.yFor(bars[k].c));
+            const hit2 = markerHitTest(x1, buyTriY);
             const hit2Mode = hit2 ? hit2.mode : '';
             const lsStrats = localStorage.getItem('kisDashChartStrats');
             CH.strats = {}; try { localStorage.setItem('kisDashChartStrats', '{}'); } catch(e){}
-            CH.hoverMarker = null; paintMarkerBubble(null);
+            CH.hoverMarker = null; paintMarkerBubble(null); paintChartInfo(null);
             // 지표 설정 모달 — 분봉별 체크·볼린저 상/중/하단 3선 각각 색·굵기·선 모양·근접 강조
             CH.inds = (CH.inds || []).slice();
             openIndCfg();
@@ -5879,12 +5950,15 @@ def t_ux_upgrade():
             // 저장 실패 시 원복
             CH.data = orig; CH.view = ov; CH.modes = om; CH.strats = os; CH.inds = oi; CH.opts = oo; CH.tf = otf; try { localStorage.setItem('kisDashChartInds', JSON.stringify(oi)); localStorage.setItem('kisDashChartStrats', JSON.stringify(os || {})); } catch(e){}
             drawChart();
-            return {csf, hit: !!hit, bubTxt, bubCols, bubCls, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
+            return {csf, hit: !!hit, hitMode: hit ? hit.mode : '', lineMid: !!lineMid, bubHidden, tipTxt, tipCls, tipRows, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
                     bbLine: bb && bb.lines ? bb.lines.up : null, bbMid: bb && bb.lines ? !!bb.lines.mid : false};
         })()""")
-        check("#3216·#3217 차트 체결 말풍선 — 제목 매수(빨강)·열 시각|조건|체결가|주문|체결|남음 · 일부 체결 '남음 N' · 전략명·모드 배지 · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage)",
-              cui["hit"] and cui["bubCls"] == "ch-marker-bubble buy" and cui["bubCols"] == ["시각", "조건", "체결가", "주문", "체결", "남음"]
-              and "남음 6" in cui["bubTxt"] and "단타" in cui["bubTxt"] and "가상 연습" in cui["bubTxt"]
+        check("#3216·#3217 → #4077~#4092 차트 타점 안내 — 삼각형 포인트 자체에 올렸을 때만 매수/매도 줄(복수 건은 여러 줄) · 연결 점선 중간은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
+              cui["hit"] and cui.get("hitMode") == "dry" and cui.get("tipRows") == 2 and "mk-only" in (cui.get("tipCls") or "")
+              and "가상 연습" in (cui.get("tipTxt") or "") and "모의 매매" in (cui.get("tipTxt") or "")
+              and "▲ 매수" in (cui.get("tipTxt") or "") and "14:56" in (cui.get("tipTxt") or "") and "단타 5분봉 돌파매수" in (cui.get("tipTxt") or "")
+              and "매수 금액" in (cui.get("tipTxt") or "") and "매수 수량" in (cui.get("tipTxt") or "")
+              and not cui.get("lineMid") and cui.get("bubHidden") is True
               and len(cui["csf"]) >= 2 and any("단타" in x for x in cui["csf"])
               and cui["hit2Mode"] == "live" and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
               and "#ff5d6c" in src and "#5c9dff" in src and "setLineDash([3,3])" in src, str(cui)[:340])
@@ -6006,9 +6080,9 @@ def t_ux_upgrade():
             showPage('main');
             return res;
         })()""")
-        check("#3273·#3209 설정 2열 — 실전 카드 '실전' 배지 + 상단 빨강 색 띠 · 저장 계좌 표가 카드 폭 안에 들어옴(가로 넘침 0) · 입력칸 폭 통일(가용 폭 꽉 채움)",
+        check("#3273·#3209·#4124 설정 2열 — 실전 카드 '실전' 배지 + 상단 빨강 색 띠 · 저장 계좌 표가 카드 폭 안에 들어옴(가로 넘침 0) · 입력칸은 값 길이에 맞는 max-width(키 300 · 이름 150px, 카드 끝까지 늘어나지 않음)",
               setu["flag"] == "실전" and setu["hasPaperFlag"] and setu["tblInBox"] and setu["tblOverflow"] is False
-              and setu["tblLayout"] == "fixed" and setu["inW"] == setu["nmW"] and setu["inW"] >= 300
+              and setu["tblLayout"] == "fixed" and 250 <= setu["inW"] <= 320 and 120 <= setu["nmW"] <= 170
               and ".gbox-real" in src and ".real-flag" in src and "table-layout:fixed" in src, str(setu)[:300])
 
         # ================= 후속 PR(#3373~#3426) — 선택 버튼 채움·계좌 표 3열·종목 코드 제거·매매 로그 순서·최대 폭·화면 폭/배율·최소 글자 12px =================
@@ -6311,6 +6385,171 @@ def t_ux_upgrade():
         })()""")
         check("#3424·#3426 최소 글자 크기 12px — 메인 화면 모든 보이는 글자가 12px 이상(3840에서도 글자를 줄이지 않음)",
               smallf == [], str(smallf)[:220])
+
+        # (6) PR #15 — 상단 [전체][가상][모의][실전] 4버튼 토글 · 좌측 하단 메뉴 · 한도 해제 · 표/아이콘/간격/탭 (#4035~#4135)
+        pg.evaluate("showPage('main')"); time.sleep(0.4)
+        pr15t = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const orig = state;
+            const q = m => document.querySelector(`#tabs button[data-mode="${m}"]`);
+            const txt = el => el ? el.innerText.replace(/\\s+/g, ' ').trim() : '';
+            const mk = (modes, local) => { const s = JSON.parse(JSON.stringify(orig));
+              s.real_trade_local = local;
+              s.bot = Object.assign({}, s.bot || {}, {running: modes.length > 0, running_modes: modes,
+                workers: {dry:{running:modes.includes('dry'), label:'가상 연습'}, live:{running:modes.includes('live'), label:'모의 매매'}, real:{running:modes.includes('real'), label:'실전 매매'}}});
+              return s; };
+            const out = {};
+            setRealTradeLocal(true);
+            state = mk(['dry'], true); renderBot(state); paintTopModeButtons();
+            out.part1 = {cls: q('all').className, txt: txt(q('all')), cnt: (document.getElementById('allCnt')||{}).textContent, title: q('all').title};
+            state = mk(['dry','live'], true); renderBot(state); paintTopModeButtons();
+            out.part2 = {txt: txt(q('all')), cnt: (document.getElementById('allCnt')||{}).textContent};
+            state = mk(['dry','live','real'], true); renderBot(state); paintTopModeButtons();
+            out.full = {cls: q('all').className, txt: txt(q('all')), pressed: q('all').getAttribute('aria-pressed'), cntHidden: document.getElementById('allCnt').hidden};
+            setRunPending('dry', true, 'start');
+            out.pend = {txt: txt(q('dry')), dis: q('dry').disabled, aria: q('dry').getAttribute('aria-disabled'), allDis: q('all').disabled};
+            setRunPending('dry', false);
+            setRunPending('dry', true, 'stop'); out.pendStop = txt(q('dry')); setRunPending('dry', false);
+            setRealTradeLocal(false); state = mk([], false); renderBot(state); paintTopModeButtons();
+            out.ext = {realCls: q('real').className, after: getComputedStyle(q('real'), '::after').content, realTitle: q('real').title, allTitle: q('all').title};
+            state = mk(['dry'], false); renderBot(state); paintTopModeButtons();
+            out.extPart = {txt: txt(q('all')), cnt: (document.getElementById('allCnt')||{}).textContent};
+            const inBar = el => !!(el && el.closest('.topbar'));
+            out.barBtns = {start: inBar(document.getElementById('btnStart')), stop: inBar(document.getElementById('btnStop')), pill: !!document.querySelector('.topbar .pill'), sound: txt(document.getElementById('btnSound'))};
+            state = orig; setRealTradeLocal(!!(orig && orig.real_trade_local === true)); renderBot(orig); paintTopModeButtons();
+            return out;
+        })()""")
+        check("#4107·#4111·#4116 상단 4버튼 토글 — 일부만 켜짐 [전체]에 1/3·2/3 배지+점선 테두리 · 모두 켜짐 .on aria-pressed=true · 누른 즉시 '기동 중…'/'중지 중…'+disabled/aria-disabled+다른 토글 잠금 · 외부 터널 실전 '잠금' 표시(이모지 없음)·전체 제목에 실전 잠금 사유",
+              ("part" in (pr15t["part1"]["cls"] or "")) and pr15t["part1"]["cnt"] == "1/3" and "1/3" in pr15t["part1"]["txt"]
+              and pr15t["part2"]["cnt"] == "2/3" and "2/3" in pr15t["part2"]["txt"]
+              and "on" in (pr15t["full"]["cls"] or "") and pr15t["full"]["pressed"] == "true" and pr15t["full"]["cntHidden"] is True
+              and pr15t["pend"]["txt"] == "기동 중…" and pr15t["pend"]["dis"] is True and pr15t["pend"]["aria"] == "true" and pr15t["pend"]["allDis"] is True
+              and pr15t["pendStop"] == "중지 중…"
+              and "locked" in (pr15t["ext"]["realCls"] or "") and "잠금" in pr15t["ext"]["after"] and "🔒" not in pr15t["ext"]["after"]
+              and "실전 매매 잠금" in pr15t["ext"]["realTitle"] and "외부 접속이라 실전은 잠금" in pr15t["ext"]["allTitle"]
+              and pr15t["extPart"]["cnt"] == "1/2"
+              and (not pr15t["barBtns"]["start"]) and (not pr15t["barBtns"]["stop"]) and (not pr15t["barBtns"]["pill"]) and "체결음" in pr15t["barBtns"]["sound"],
+              str(pr15t)[:420])
+        pr15seq = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const origApi = window.api, origRefresh = window.refresh; const calls = [];
+            window.api = async (u, o) => { const bd = JSON.parse((o && o.body) || '{}'); if (u === '/api/control') calls.push(bd.action || 'other'); return {ok:true}; };
+            window.refresh = async () => {};
+            const origState = state;
+            const mk = (modes) => { const s = JSON.parse(JSON.stringify(origState));
+              s.bot = Object.assign({}, s.bot || {}, {running: !!modes.length, running_modes: modes,
+                workers: {dry:{running:modes.includes('dry'), label:'가상 연습'}, live:{running:modes.includes('live'), label:'모의 매매'}, real:{running:modes.includes('real'), label:'실전 매매'}}});
+              return s; };
+            const out = {};
+            setRealTradeLocal(false);
+            state = mk([]); renderBot(state); paintTopModeButtons(); closeModal();
+            q = document.querySelector('#tabs button[data-mode="all"]'); q.click(); await wait(200);
+            out.extStart = calls.slice(); calls.length = 0;
+            out.extToast = (document.getElementById('toast') || {}).textContent || '';
+            state = mk(['dry','live']); renderBot(state); paintTopModeButtons();
+            q.click(); await wait(200);
+            out.extStop = calls.slice(); calls.length = 0;
+            setRealTradeLocal(true); closeModal();
+            state = mk(['dry']); renderBot(state); paintTopModeButtons();
+            q.click(); await wait(120);
+            out.localModal = {on: document.getElementById('mask').classList.contains('on'), txt: document.getElementById('mBody').innerText.replace(/\\s+/g, ' ')};
+            document.getElementById('mOk').click(); await wait(250);
+            out.localStart = calls.slice(); calls.length = 0;
+            state = mk(['dry','live','real']); renderBot(state); paintTopModeButtons();
+            q.click(); await wait(120);
+            out.offModal = {on: document.getElementById('mask').classList.contains('on'), txt: document.getElementById('mBody').innerText.replace(/\\s+/g, ' ')};
+            document.getElementById('mOk').click(); await wait(220);
+            out.localStop = calls.slice(); calls.length = 0;
+            window.api = origApi; window.refresh = origRefresh; closeModal();
+            state = origState; renderBot(state); paintTopModeButtons();
+            return out;
+        })()""")
+        check("#4107·#4111 [전체] 동작 — 외부 터널: 가상+모의만 시작 후 '실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다.' 안내 · 모두 켜지면 모두 중지 · 로컬: 일부만 켜짐(dry)에서 누르면 확인창 후 남은 모의·실전 시작 · 모두 켜짐(실전 포함)에서 누르면 '손절이 걸리지 않습니다' 확인창 후 모두 중지",
+              pr15seq["extStart"] == ["start_dry", "start_live"]
+              and "실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다." in pr15seq["extToast"]
+              and pr15seq["extStop"] == ["stop"]
+              and pr15seq["localModal"]["on"] and "실전 매매는 실전 계좌로 실제 자금이 주문됩니다" in pr15seq["localModal"]["txt"]
+              and pr15seq["localStart"] == ["start_live", "select_real", "start_real"]
+              and pr15seq["offModal"]["on"] and "손절이 걸리지 않습니다" in pr15seq["offModal"]["txt"]
+              and pr15seq["localStop"] == ["stop"], str(pr15seq)[:420])
+        # 설정 — 보유종목 최대 수 20 초과 경고(저장은 그대로) · 0=제한 없음
+        pg.evaluate("showPage('settings'); showPageSub('settings','money')"); time.sleep(0.8)
+        pr15s = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const inp = document.querySelector('#settingsForm [data-k="max_positions"]');
+            if (!inp) return {err: 'no max_positions'};
+            const warn = document.getElementById('maxPosWarn');
+            const label = (inp.closest('.f2').querySelector('label') || {}).textContent || '';
+            const note = (document.getElementById('maxPosNote') || {}).textContent || '';
+            inp.value = '50'; inp.dispatchEvent(new Event('input', {bubbles:true}));
+            const w50 = {hid: warn.hidden, txt: warn.textContent};
+            inp.value = '0'; inp.dispatchEvent(new Event('input', {bubbles:true}));
+            const w0 = {hid: warn.hidden, txt: warn.textContent};
+            inp.value = '50'; inp.dispatchEvent(new Event('input', {bubbles:true}));
+            document.getElementById('btnSaveSettings').click();
+            await wait(1400);
+            const st = await api('/api/settings');
+            const mp = (st.settings && st.settings.max_positions != null) ? st.settings.max_positions : st.max_positions;
+            return {w50, w0, label, note, savedMp: mp, setMsg: (document.getElementById('setMsg') || {}).textContent || '', toastTxt: (document.getElementById('toast') || {}).textContent || ''};
+        })()""")
+        check("#4038·#4040 설정 '보유종목 최대 수' — 20 하드 제한 해제(라벨 0=제한 없음) · 50 입력 시 저장을 막지 않고 41종목(WS 구독 한도) 초과 경고 문구만 표시 · 0=제한 없음이면 경고 없음 · 입력값 그대로 서버 저장",
+              "err" not in pr15s and pr15s["w50"]["hid"] is False and "41" in pr15s["w50"]["txt"] and "저장은" in pr15s["w50"]["txt"]
+              and pr15s["w0"]["hid"] is True and pr15s["label"].endswith("0=제한 없음) 종목") and "0" in pr15s["note"]
+              and pr15s["savedMp"] == 50 and "경고" in pr15s["setMsg"], str(pr15s)[:360])
+        # 보유종목 표 — 종목 열 확대·래더 한 줄·중복 필터 문구 제거
+        pos15 = pg.evaluate("""(() => {
+            const oState = state;
+            showMidTab('pos'); showPage('main');
+            renderPositions({mode:'dry', settings:{ladder:[[7,1],[12,2],[18,3],[25,4]]}, tables_by_mode:{dry:{positions:[
+              {code:'059270', name:'해성에어로보틱스', strategy:'swing', qty:87, avg_price:21400, opened_date:'20261222', held_days:0, mode:'dry', stop_px:20500, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[true,false,false,false]},
+              {code:'005930', name:'삼성전자', strategy:'scalp', qty:10, avg_price:70000, opened_date:'20261222', held_days:0, mode:'dry', stop_px:67000, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[false,false,false,false]}], pnl:[], fills:[]}}});
+            const nm = document.querySelector('#posTable .pos-name');
+            const lad = document.querySelector('#posTable .pos-tr .ladder') || document.querySelector('#posTable .ladder');
+            const steps = lad ? [...lad.querySelectorAll('.step')] : [];
+            const tops = steps.map(s => Math.round(s.getBoundingClientRect().top));
+            const lastTd = steps.length ? steps[steps.length-1].closest('td') : null;
+            const cols = document.querySelectorAll('#posTable colgroup col').length;
+            const mt = document.getElementById('midTabs'), rf = document.getElementById('btnLogRefresh');
+            const r = {hasCols: cols === 7, nameW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
+                       nameFits: nm ? nm.scrollWidth <= nm.clientWidth + 1 : false,
+                       ladderOne: tops.length === 4 && new Set(tops).size === 1,
+                       stepFit: steps.length && lastTd ? steps[steps.length-1].getBoundingClientRect().right <= lastTd.getBoundingClientRect().right + 1 : false,
+                       noFilterTxt: !document.getElementById('tblFilterNow') && !/지금 보는 계좌/.test(document.getElementById('tblFilterWrap').innerText),
+                       midOne: !!(mt && rf && Math.abs(mt.getBoundingClientRect().top - rf.getBoundingClientRect().top) < 12)};
+            state = oState; renderPositions(oState || {positions: []});
+            return r;
+        })()""")
+        check("#4099 보유종목 표 — 종목 열 확대(해성에어로보틱스 잘림 없음) · 손절/익절 래더 칩 한 줄 유지(칸 안 수용) · '지금 보는 계좌' 중복 문구 제거(버튼만) · 상단 표 탭 줄 한 줄",
+              pos15["hasCols"] and pos15["nameFits"] and pos15["ladderOne"] and pos15["stepFit"] and pos15["noFilterTxt"] and pos15["midOne"], str(pos15)[:320])
+        # 하위 탭 가독성 + 화면 노출 글자에 컬러 이모지 0건
+        pg.evaluate("showPage('settings'); showPageSub('settings','keys')"); time.sleep(0.6)
+        pr15c = pg.evaluate("""(() => {
+            const bars = [...document.querySelectorAll('.pgsubtabs')];
+            const onB = document.querySelector('#settingsSubtabs button.on'), offB = document.querySelectorAll('#settingsSubtabs button:not(.on)')[0];
+            const cs = el => getComputedStyle(el);
+            const names = [...document.querySelectorAll('#settingsSubtabs button')].map(b => b.textContent.trim());
+            const re = new RegExp("[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{2B00}-\\u{2BFF}]", "u");
+            const hits = [];
+            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let n; while ((n = w.nextNode())) {
+              const el = n.parentElement; if (!el || el.offsetParent === null) continue;
+              const t = (n.nodeValue || '').trim(); if (t && re.test(t)) hits.push(t.slice(0, 20));
+            }
+            return {n: bars.length, names, onBg: cs(onB).backgroundColor, offBg: cs(offB).backgroundColor,
+                    onPad: cs(onB).paddingTop + ' ' + cs(onB).paddingLeft, offPad: cs(offB).paddingTop + ' ' + cs(offB).paddingLeft,
+                    onShadow: cs(onB).boxShadow,
+                    bodyLH: cs(document.body).lineHeight, hits: hits.slice(0, 5)};
+        })()""")
+        check("#4120·#4121·#4119·#4113 설정 등 하위 탭 — 미선택 탭 연한 톤 배경·선택 탭 밝은 배경+하단 강조선+테두리 · 패딩 확대 · 호버 규칙 · 본문 행간 여유 · 화면에 컬러 이모지 0건",
+              pr15c["n"] >= 2 and pr15c["onBg"] != pr15c["offBg"] and "inset" in pr15c["onShadow"]
+              and pr15c["offPad"] != "0px 0px" and ".subtabs button:hover{" in src and pr15c["bodyLH"] != "normal"
+              and not pr15c["hits"], str(pr15c)[:320])
+        # 최근 조회 차트 자동 복원 — 저장된 종목·봉 주기로 다시 열기 (#4094)
+        pg.evaluate("try { localStorage.setItem('kisDashLastChart', JSON.stringify({code: '005930', tf: '5m', at: Date.now()})); localStorage.setItem('kisDashChTf', '5m'); } catch(e){}")
+        pg.reload(wait_until="domcontentloaded"); time.sleep(3.0)
+        rest15 = pg.evaluate("({sym: (typeof CH !== 'undefined' && CH.symbol) || '', tf: (typeof CH !== 'undefined' && CH.tf) || '', last: localStorage.getItem('kisDashLastChart'), tfBtn: (document.querySelector('#chTf button.on')||{}).dataset ? document.querySelector('#chTf button.on').dataset.tf : ''})")
+        check("#4094 시작 시 최근 조회 차트 자동 복원 — 저장한 종목(005930)·봉 주기(5m)로 다시 열림 · 첫 실행은 관심종목 첫 종목",
+              rest15["sym"] == "005930" and rest15["tf"] == "5m" and rest15["tfBtn"] == "5m", str(rest15)[:220])
 
     finally:
         try:
