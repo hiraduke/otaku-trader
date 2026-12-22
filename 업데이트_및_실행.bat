@@ -20,6 +20,8 @@ echo   OTAKU TRADER 업데이트 및 실행
 echo   - GitHub %REPO% (%BRANCH%) 최신 코드를 내려받아 반영합니다.
 echo   - 폴더 이름 규칙: otaku-trader 고정 — 버전은 화면 상단 #buildTag 빌드 배지로 확인
 echo   - 최종 실행은 open_dashboard.bat 하나만 호출 — 같은 브라우저 열기 경로 · 같은 창 크기
+echo   - 브라우저는 Google Chrome 우선 · 일반 창 — 미설치 시 기본 브라우저로 열고 1줄 안내
+echo   - 장 중 평일 09:00~15:30 에는 확인 후 진행 — 업데이트 중 자동 주문이 잠깐 멈춥니다
 echo   - 업데이트 전 _backup\^<시각^>-^<이전SHA^>\ 자동 백업 — 최근 10개 유지
 echo   - watchlist.json 은 Git 추적에서 분리 — 없을 때만 defaults\watchlist.example.json 템플릿으로 최초 생성
 echo   - 보존: settings.json / watchlist.json / .env / kis_keys*.json / runtime*.json / console*.log / data\
@@ -35,6 +37,51 @@ if errorlevel 1 (
   echo [오류] Python 3 가 필요합니다. https://www.python.org/downloads/ 에서 설치하세요.
   pause
   exit /b 1
+)
+
+rem ── #3824·#4199·#4221: 원클릭 업데이트 사전 확인 — 장 중(평일 09:00~15:30) 보호 · 가동 중(실전/모의) 확인
+set "PF_MARKET=0"
+set "PF_SERVER=0"
+set "PF_BUSY=0"
+set "PF_LABEL=-"
+set "PF_BOTS="
+set "PF_REAL=0"
+for /f "usebackq tokens=1,* delims==" %%A in (`%PY% "%APP%dashboard_updater.py" --app-dir "%APPARG%" --preflight --port 8765 2^>nul`) do set "PF_%%A=%%B"
+set "BOTSTXT=%PF_BOTS%"
+if defined PF_BOTS (
+  set "BOTSTXT=!BOTSTXT:real=실전!"
+  set "BOTSTXT=!BOTSTXT:live=모의!"
+  set "BOTSTXT=!BOTSTXT:dry=가상!"
+  set "BOTSTXT=!BOTSTXT:,=, !"
+)
+if "%PF_SERVER%"=="1" echo [사전 확인] 대시보드 서버 실행 중 · 빌드 %PF_LABEL% · 가동 중인 자동매매: %BOTSTXT%
+if "%PF_SERVER%"=="0" if "%PF_BUSY%"=="1" echo [사전 확인] 포트 8765 에 응답 없는 옛 대시보드 서버가 떠 있습니다 — 안전하게 정리합니다.
+if "%PF_SERVER%"=="0" if "%PF_BUSY%"=="0" echo [사전 확인] 대시보드 서버 꺼져 있음 · 가동 중인 자동매매: %BOTSTXT%
+if "%PF_REAL%"=="1" echo [가동 중] 실전 자동매매가 실행 중입니다 — 업데이트 중 자동 주문이 잠깐 멈출 수 있습니다.
+
+rem #3824·#4221: 장 중(평일 09:00~15:30) 또는 가동 중 자동매매가 있으면 확인 후 진행 — N 이면 업데이트를 취소한다
+if "%PF_MARKET%"=="1" (
+  echo.
+  echo ================================================================
+  echo   [장 중 보호] 지금은 장 중입니다. 평일 09:00~15:30 에는 자동 주문이 돌 수 있습니다.
+  echo   업데이트를 위해 대시보드 서버를 다시 시작하는 동안 자동 주문이 잠깐 멈춥니다.
+  echo ================================================================
+  set /p "ANS=장 중(09:00~15:30)입니다. 업데이트 중 자동 주문이 잠깐 멈춥니다. 계속할까요? (Y/N) "
+  if /i not "!ANS!"=="Y" (
+    echo [안내] 업데이트를 취소했습니다. 장 마감 후에 다시 실행해 주세요.
+    pause
+    endlocal
+    exit /b 0
+  )
+) else if not "%PF_BOTS%"=="" (
+  echo.
+  set /p "ANS2=가동 중인 자동매매가 있습니다. 업데이트 중 자동 주문이 잠깐 멈춥니다. 계속할까요? (Y/N) "
+  if /i not "!ANS2!"=="Y" (
+    echo [안내] 업데이트를 취소했습니다. 가동 중인 자동매매는 그대로 유지됩니다.
+    pause
+    endlocal
+    exit /b 0
+  )
 )
 rem ── v2.0.4 보완: .git 개발 체크아웃은 조용히 건너뛰거나 ZIP 으로 덮어쓰지 않고 git pull --ff-only 로 안전하게 갱신한다
 if exist ".git" (
@@ -91,6 +138,9 @@ rem  · 모의·실전 매매 봇(kis_bot.py)이 실행 중이면 종료하지 �
 echo [3.5/5] 실행 중인 옛 대시보드 서버(python) 정리...
 rem #2353: --stop-old 가 가상 연습(dry) 봇·연습용 모의서버 잔류는 먼저 정리하고, 모의·실전 매매 봇은 보존한다.
 %PY% "%APP%dashboard_updater.py" --app-dir "%APPARG%" --stop-old --port 8765
+set "STOPRC=%ERRORLEVEL%"
+if "%STOPRC%"=="13" echo [안내] 실행 중인 매매 봇이 있어 옛 대시보드 서버는 유지합니다 — 새 코드 반영 뒤 자동으로 다시 엽니다.
+if "%STOPRC%"=="11" echo [안내] 옛 대시보드 서버를 자동으로 정리하지 못했습니다 — 다음 단계에서 다시 정리합니다.
 
 echo [4/5] 코드만 덮어쓰기 (설정·데이터 보존)...
 rem v2.0.4 보완: 실행 중인 이 배치 파일 자신은 덮어쓰지 않는다(open_dashboard.bat 은 새 버전으로 갱신)

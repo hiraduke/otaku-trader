@@ -39,6 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 REPO = "hiraduke/otaku-trader"
@@ -1566,6 +1567,78 @@ def run_stop_old(app_dir, port, rep):
     return 0
 
 
+# ---- #3824·#4221: 원클릭 업데이트 사전 확인 — 장 중(평일 09:00~15:30) 보호 · 가동 중 봇 안내 ----
+MARKET_HOLIDAYS_REL = "holidays.json"
+MARKET_OPEN_HM = 900      # 09:00 장 시작
+MARKET_CLOSE_HM = 1530    # 15:30 장 마감(15:30 부터는 장 중 아님)
+
+
+def load_market_holidays(app_dir):
+    """holidays.json 의 KRX 휴장일(YYYY-MM-DD) 집합 — 파일이 없거나 깨져 있으면 빈 집합."""
+    try:
+        with open(os.path.join(app_dir, MARKET_HOLIDAYS_REL), "r", encoding="utf-8") as f:
+            j = json.load(f)
+        if not isinstance(j, dict):
+            return set()
+        return {str(x).strip() for x in (j.get("holidays") or []) if str(x).strip()}
+    except Exception:
+        return set()
+
+
+def is_market_hours(now=None, holidays=None):
+    """평일 09:00~15:30(KRX 휴장일 제외)인지 — 장 중 보호 확인용(#3824·#4221)."""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return False
+    if holidays and now.strftime("%Y-%m-%d") in holidays:
+        return False
+    hm = now.hour * 100 + now.minute
+    return MARKET_OPEN_HM <= hm < MARKET_CLOSE_HM
+
+
+def preflight_status(app_dir, port, now=None):
+    """원클릭 업데이트 시작 전 상태 — 장 중 여부·서버·가동 중인 봇 모드(#3824·#4199·#4221).
+
+    반환 값은 모두 ASCII — 배치 파일 for /f 가 KEY=VALUE 로 읽기 쉽게 맞춘다.
+      MARKET = 1 이면 장 중(평일 09:00~15:30, 휴장일 제외)
+      SERVER = 1 이면 대시보드 /api/health 응답 중 · BUSY = 1 이면 응답 없이 8765 를 점유한 옛 서버
+      BOTS   = 가동 중인 자동매매 모드(csv: dry/live/real) · REAL = 1 이면 실전 가동 중
+    """
+    holidays = load_market_holidays(app_dir)
+    health = get_health(port, 1.0)
+    try:
+        modes = set(scan_bot_processes_local())
+    except Exception:
+        modes = set()
+    if health:
+        try:
+            modes |= set(server_bot_modes(port, 1.5))
+        except Exception:
+            pass
+    port_busy = False
+    if not health:
+        try:
+            port_busy = find_pid_on_port(port) is not None
+        except Exception:
+            port_busy = False
+    label = "-"
+    if health:
+        label = re.sub(r"[^0-9A-Za-z._-]", "", health_label(health)) or "-"
+    return {
+        "MARKET": "1" if is_market_hours(now, holidays) else "0",
+        "SERVER": "1" if health else "0",
+        "BUSY": "1" if port_busy else "0",
+        "LABEL": label[:40],
+        "BOTS": ",".join(sorted(modes)),
+        "REAL": "1" if "real" in modes else "0",
+    }
+
+
+def preflight_lines(app_dir, port, now=None):
+    """배치 파일이 for /f 로 읽는 KEY=VALUE 줄 목록(#3824·#4221)."""
+    return [f"{k}={v}" for k, v in preflight_status(app_dir, port, now).items()]
+
+
 def running_sha(port):
     """지금 응답 중인 대시보드 서버의 build_sha(7자). 서버가 없으면 빈 문자열."""
     h = get_health(port, 1.0)
@@ -1590,6 +1663,8 @@ def main(argv=None):
                    help="#1339·#1340: 업데이트 파일을 덮어쓰기 전에 이 앱의 옛 대시보드(python web_dashboard.py)를 안전하게 종료")
     g.add_argument("--running-sha", action="store_true",
                    help="실행 중인 대시보드 서버의 build_sha 만 출력 (open_dashboard.bat 주소 꼬리표용)")
+    g.add_argument("--preflight", action="store_true",
+                   help="#3824·#4221: 원클릭 업데이트 사전 확인 — 장 중(MARKET)·서버(SERVER·BUSY)·가동 중 봇(BOTS·REAL) KEY=VALUE 출력")
     ap.add_argument("--keep-bats", action="store_true",
                     help="임시 인계 없이 실행 중일 때 .bat 파일은 덮어쓰지 않는다")
     args = ap.parse_args(argv)
@@ -1599,6 +1674,13 @@ def main(argv=None):
             print(running_sha(args.port))
         except Exception:
             print("")
+        return 0
+    if args.preflight:
+        # 원클릭 업데이트 실행 파일이 장 중 보호·가동 중 안내를 정할 때 읽는 KEY=VALUE (#3824·#4221).
+        # Reporter 를 만들지 않아 logs\update.log 에 잡음을 남기지 않는다.
+        for line in preflight_lines(os.path.abspath(args.app_dir or os.path.dirname(os.path.abspath(__file__))),
+                                    args.port):
+            print(line)
         return 0
     app_dir = os.path.abspath(args.app_dir or os.path.dirname(os.path.abspath(__file__)))
     rep = Reporter(app_dir)

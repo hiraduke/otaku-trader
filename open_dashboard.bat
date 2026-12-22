@@ -192,6 +192,7 @@ rem   · web_dashboard.py 직접 실행과 open_dashboard.bat · 업데이트_�
 rem   · 예전에는 이 파일이 Chrome/Edge 를 --app + 작업 영역 전체 크기(--window-size/--window-position)로
 rem     직접 띄워, 직접 실행(기본 브라우저 창)보다 훨씬 높고 크게 열렸다. 그 직접 실행 줄은 제거했다.
 rem   · 창 크기·방식·옵션을 바꿀 때는 web_dashboard.py 의 open_dashboard_browser 한 곳만 고치면 된다.
+rem   · #4199: 그 함수가 Google Chrome 우선(일반 창 --new-window) → 없으면 시스템 기본 브라우저 폴백 + 1줄 안내로 연다.
 rem ================================================================
 %PY% "web_dashboard.py" --open-url "%URL%"
 exit /b 0
