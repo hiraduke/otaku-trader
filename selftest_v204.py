@@ -1446,9 +1446,11 @@ def t_ui():
               and not any("(×" in r or "×)" in r for r in lg["rows"])
               and any("17:51:30" in r and "주말·휴장일 — 거래일이 아닙니다" in r for r in lg["rows"]),
               str(lg)[:280])
-        check("#924 로그 한 줄 표시 — 날짜(MM-DD)+시간+핵심 요약 · .tl-row nowrap/ellipsis · 줄바꿈 없음",
+        check("#924·#4947·#4949·#4952 로그 한 줄 표시 — 날짜가 바뀌는 첫 줄은 날짜(MM-DD)+시간 2줄(추출 시 한 줄)·같은 날짜 나머지 줄은 시간만 · .tl-row nowrap/ellipsis · 줄바꿈 없음",
               lg["ws"] == "nowrap" and lg["overflow"] in ("hidden", "ellipsis")
-              and all(re.search(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}", r) for r in lg["rows"]),
+              and bool(re.search(r"^\d{2}-\d{2} \d{2}:\d{2}:\d{2}", lg["rows"][0] if lg["rows"] else ""))
+              and all(re.match(r"^(\d{2}-\d{2} )?\d{2}:\d{2}:\d{2}", r) for r in lg["rows"])
+              and sum(1 for r in lg["rows"] if re.match(r"^\d{2}-\d{2} ", r)) == 2,
               str({k: lg[k] for k in ("ws", "overflow", "rows")})[:240])
         _lg_times = [(re.search(r"(\d{2}:\d{2}:\d{2})", r).group(1) if re.search(r"(\d{2}:\d{2}:\d{2})", r) else "") for r in lg["rows"]]
         check("#2192·#2197 로그 최신순 정렬 — 최신 로그가 항상 맨 위(시간 내림차순)",
@@ -1474,16 +1476,13 @@ def t_ui():
             const box = document.getElementById("logBox");
             const rows = [...box.querySelectorAll(".tl-row")];
             const info = rows.map(r => {
-              const el = r.querySelector(".mb-dot");
-              const cs = el ? getComputedStyle(el) : null;
+              const cs = getComputedStyle(r);
               const boxBadge = r.querySelector(".mb");
               const realTxt = r.querySelector(".mb-real-txt");
-              return {cls: r.className, mb: el ? (el.getAttribute("title") || "") : "",
-                      mbCls: el ? el.className : "", dotTxt: el ? el.textContent : "none",
-                      dotBg: cs ? cs.backgroundColor : "", dotColor: cs ? cs.color : "",
-                      dotW: el ? Math.round(el.getBoundingClientRect().width) : 0,
+              return {cls: r.className, dots: r.querySelectorAll(".mb-dot").length,
                       boxBadge: !!boxBadge, realTxt: realTxt ? realTxt.textContent : "",
-                      fw: cs ? cs.fontWeight : "", shadow: getComputedStyle(r).boxShadow,
+                      realTitle: realTxt ? (realTxt.getAttribute("title") || "") : "",
+                      fw: cs.fontWeight, shadow: cs.boxShadow,
                       text: r.innerText.replace(/\\s+/g, " ").trim()};
             });
             state = orig; renderLogs(orig);
@@ -1502,21 +1501,17 @@ def t_ui():
         _mi = mb["info"]
         _mb_by = {}
         for x in _mi:
-            for k, cls in (("가상", "mb-dry"), ("모의", "mb-live"), ("실전", "mb-real")):
-                if cls in (x["mbCls"] or ""): _mb_by[k] = x
-        _mcolors = {"가상": [88, 161, 137], "모의": [95, 135, 184], "실전": [200, 101, 111]}
+            for k, cls in (("가상", "mode-dry"), ("모의", "mode-live"), ("실전", "mode-real")):
+                if cls in (x["cls"] or ""): _mb_by[k] = x
+        _mcolors = {"가상": [88, 161, 137], "모의": [79, 143, 218], "실전": [217, 90, 104]}
         _tabs = {k: [int(x) for x in re.findall(r"\d+", v)][:3] for k, v in (mb.get("tabs") or {}).items()}
-        check("#2451·#2455 우측 로그 모드 표시 — 네모 박스 배지 제거 · title 툴팁이 있는 색점(●) 하나 (가상 초록·모의 파랑·실전 빨강) · 실전 로그만 점 옆에 '실전' 글자",
-              len(_mi) == 3 and list(_mb_by.keys()) == ["실전", "모의", "가상"]
-              and all("mb-dot" in _mb_by[k]["mbCls"] for k in ("가상", "모의", "실전"))
-              and all(_mb_by[k]["dotTxt"] == "" and not _mb_by[k]["boxBadge"] for k in ("가상", "모의", "실전"))
-              and all(4 <= _mb_by[k]["dotW"] <= 10 for k in ("가상", "모의", "실전"))
-              and all([int(v) for v in re.findall(r"\d+", _mb_by[k]["dotBg"])[:3]] == _mcolors[k] for k in _mcolors)
-              and all(_mb_by[k]["mb"] and ("로그" in _mb_by[k]["mb"]) for k in ("가상", "모의", "실전"))
-              and _mb_by["실전"]["realTxt"] == "실전" and _mb_by["가상"]["realTxt"] == "" and _mb_by["모의"]["realTxt"] == ""
-              and "mode-dry" in _mb_by["가상"]["cls"] and "mode-live" in _mb_by["모의"]["cls"] and "mode-real" in _mb_by["실전"]["cls"]
+        check("#4944~#4946 우측 로그 모드 표시 — 색점(●) 불릿 제거(.mb-dot 0개) · 행 왼쪽 색깔 세로바(box-shadow inset)가 모드별 색(가상 초록·모의 파랑·실전 빨강)으로 구분 · 실전 로그만 '실전' 글자",
+              len(_mi) == 3 and set(_mb_by.keys()) == {"모의", "실전", "가상"}
+              and all(_mb_by[k]["dots"] == 0 and not _mb_by[k]["boxBadge"] for k in ("가상", "모의", "실전"))
+              and all("inset" in (_mb_by[k]["shadow"] or "") and [int(v) for v in re.findall(r"\d+", _mb_by[k]["shadow"])[:3]] == _mcolors[k] for k in _mcolors)
+              and _mb_by["실전"]["realTxt"] == "실전" and "실전" in _mb_by["실전"]["realTitle"]
+              and _mb_by["가상"]["realTxt"] == "" and _mb_by["모의"]["realTxt"] == ""
               and all(x["fw"] == "400" for x in _mi)
-              and all(x["shadow"] and x["shadow"] != "none" for x in _mi)
               and all("[가상]" not in x["text"] and "[모의]" not in x["text"] and "[실전]" not in x["text"] for x in _mi),
               str(mb)[:360])
         check("#2174 상단 3모드 버튼 배경색 — 가상=초록(g 최대) · 모의=파랑(b 최대) · 실전=빨강(r 최대) 서로 다른 색",
@@ -1542,10 +1537,7 @@ def t_ui():
             const out = {};
             for (const m of ["all", "dry", "live", "real"]) {
               showLogMode(m);
-              out[m] = [...document.querySelectorAll("#logBox .tl-row")].map(r => {
-                const d = r.querySelector(".mb-dot");
-                return (d ? "[" + (d.getAttribute("title") || "") + "] " : "") + r.innerText.replace(/\\s+/g, " ").trim();
-              });
+              out[m] = [...document.querySelectorAll("#logBox .tl-row")].map(r => ({cls: r.className, dots: r.querySelectorAll(".mb-dot").length, text: r.innerText.replace(/\\s+/g, " ").trim()}));
             }
             const styles = {};
             [...document.querySelectorAll("#logModeTabs button")].forEach(b => {
@@ -1561,13 +1553,14 @@ def t_ui():
         })()""")
         _ls = {k: [int(x) for x in re.findall(r"\d+", v["bg"])][:3] for k, v in (lmf.get("styles") or {}).items()}
         _lo = lmf.get("out") or {}
-        check("#2177·#2189 로그 모드 필터 — 상단 [모두|가상|모의|실전] 버튼 · 각 버튼 선택 시 해당 모드 줄만 표시",
+        check("#2177·#2189 로그 모드 필터 — 상단 [모두|가상|모의|실전] 버튼 · 각 버튼 선택 시 해당 모드 줄만 표시 · #4944~#4946 색점 불릿 없이 행 왼쪽 세로바(mode 클래스)로 구분",
               lmf.get("hasFn") and lmf.get("labels") == ["모두", "가상", "모의", "실전"]
               and len(_lo.get("all") or []) == 3
-              and len(_lo.get("dry") or []) == 1 and "가상" in (_lo["dry"][0] if _lo.get("dry") else "")
-              and len(_lo.get("live") or []) == 1 and "모의" in (_lo["live"][0] if _lo.get("live") else "")
-              and len(_lo.get("real") or []) == 1 and "실전" in (_lo["real"][0] if _lo.get("real") else "")
-              and "가상" not in (_lo.get("real") or [""])[0] and "모의" not in (_lo.get("dry") or [""])[0],
+              and len(_lo.get("dry") or []) == 1 and "mode-dry" in (_lo["dry"][0]["cls"] if _lo.get("dry") else "")
+              and len(_lo.get("live") or []) == 1 and "mode-live" in (_lo["live"][0]["cls"] if _lo.get("live") else "")
+              and len(_lo.get("real") or []) == 1 and "mode-real" in (_lo["real"][0]["cls"] if _lo.get("real") else "") and "실전" in (_lo["real"][0]["text"] if _lo.get("real") else "")
+              and all(r["dots"] == 0 for m in ("all", "dry", "live", "real") for r in (_lo.get(m) or []))
+              and "mode-dry" not in (_lo.get("real") or [{"cls": ""}])[0]["cls"] and "mode-live" not in (_lo.get("dry") or [{"cls": ""}])[0]["cls"],
               str(lmf)[:340])
         check("#2177·#2189 로그 모드 필터 선택 색 — 다크 배경 대비 선명한 가상=초록 · 모의=파랑 · 실전=빨강",
               len(_ls) == 4
@@ -1597,15 +1590,17 @@ def t_ui():
             const stickTop = box.scrollTop;
             showLogMode(\"dry\"); state = s2; renderLogs(s2);
             const dryFirst = rowTexts()[0] || \"\";
-            const dryDot = (() => { const r = document.getElementById('logBox').querySelector('.tl-row'); const d = r ? r.querySelector('.mb-dot') : null; return d ? d.className : ''; })();
+            const dryRow = document.getElementById('logBox').querySelector('.tl-row');
+            const dryBar = dryRow ? {cls: dryRow.className, dots: dryRow.querySelectorAll('.mb-dot').length, shadow: getComputedStyle(dryRow).boxShadow} : {cls: '', dots: -1, shadow: ''};
             showLogMode(\"all\"); showLogTab(oTab || \"all\"); state = orig; renderLogs(orig);
-            return {first, before, afterScroll, firstAfter, stickTop, dryFirst, dryDot, sh, ch, n: rowTexts().length};
+            return {first, before, afterScroll, firstAfter, stickTop, dryFirst, dryBar, sh, ch, n: rowTexts().length};
         })()""")
         check("#2192·#2197 로그 새 로그가 맨 위(최신순) · 새 로그 도착 시에도 내려본 스크롤 위치 유지(강제 맨 위 튀었음 0) · 최상단이면 맨 위 고정 · 필터와 함께 동작",
               "로그 79" in sc["first"] and "로그 0" not in sc["first"]
               and sc["sh"] > sc["ch"] and sc["before"] == 120
               and "새 로그 도착" in sc["firstAfter"] and sc["afterScroll"] > 120
-              and sc["stickTop"] == 0 and "mb-dry" in sc["dryDot"] and "새 로그" not in sc["dryFirst"],
+              and sc["stickTop"] == 0 and "mode-dry" in sc["dryBar"]["cls"] and sc["dryBar"]["dots"] == 0
+              and sc["dryBar"]["shadow"] != "none" and "새 로그" not in sc["dryFirst"],
               str(sc)[:300])
 
         check("중복 '가상 연습 실행 중' 배지(ctrlSub) 제거 · 1회 점검·긴급 정지·상태 다시 읽기 제거 · [시작·중지] 2버튼",
@@ -1796,9 +1791,9 @@ def t_ui():
         pg.evaluate("CH.yScale = 2.2; drawChart()")
         pg.click("#chReset"); time.sleep(0.35)
         zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow, ys: CH.yScale, slot: CH._geom.slot, ratio: CH._geom.bw / CH._geom.slot}))()")
-        check("#2431 차트 하단 컨트롤 버튼 — + 확대(count↓) / - 축소(count↑) / ◀ 과거로 / ▶ 최신으로 / 전체 초기화(전체 봉·yScale 1·비율 복귀)",
+        check("#2431 차트 하단 컨트롤 버튼 — + 확대(count↓) / - 축소(count↑) / ◀ 과거로 / ▶ 최신으로 / 전체 초기화(#4993~#4994 지표 여유 봉 확보 후 전체 봉·yScale 1·비율 복귀)",
               c_in < z2["count"] and c_out["count"] > c_in and p_l["start"] < c_out["start"] and p_r["start"] > p_l["start"]
-              and zr["count"] == zr["total"] and zr["start"] == 0 and zr["follow"] is True and abs(zr["ys"] - 1.0) < 1e-6
+              and zr["count"] == zr["total"] - zr["start"] and 0 < zr["start"] <= 120 and zr["follow"] is True and abs(zr["ys"] - 1.0) < 1e-6
               and abs(zr["ratio"] - z0["ratio"]) < 0.02,
               f"in={c_in} out={c_out} L={p_l} R={p_r} reset={zr}")
         controls = pg.evaluate("(() => ({btns: ['chZoomIn','chZoomOut','chPanLeft','chPanRight','chReset'].map(id => !!document.getElementById(id)), help: (document.getElementById('chDragHelp')||{}).textContent || ''}))()")
@@ -5146,16 +5141,26 @@ def t_ux_upgrade():
             const box = document.getElementById('logBox'); renderLogs(s);
             const row = box.querySelector('.tl-row'); const t = row.querySelector('.tl-t');
             const x = row.querySelector('.tl-x');
-            const out = {tWidth: Math.round(t.getBoundingClientRect().width), tTxt: t.textContent, gap: Math.round(x.getBoundingClientRect().left - t.getBoundingClientRect().right),
+            const rows = [...box.querySelectorAll('.tl-row')];
+            const t2 = rows[1] ? rows[1].querySelector('.tl-t') : null;
+            const out = {tWidth: Math.round(t.getBoundingClientRect().width), tH: Math.round(t.getBoundingClientRect().height),
+                         tTxt: t.textContent, tD: (t.querySelector('.tl-d') || {}).textContent || '', tTt: (t.querySelector('.tl-tt') || {}).textContent || '',
+                         tParts: t.querySelectorAll('.tl-d,.tl-tt').length, t2Txt: t2 ? t2.textContent.trim() : '', t2HasDate: !!(t2 && t2.querySelector('.tl-d')),
+                         t2H: t2 ? Math.round(t2.getBoundingClientRect().height) : 0, mmdd: ymd.slice(5), rowCls: row.className,
+                         gap: Math.round(x.getBoundingClientRect().left - t.getBoundingClientRect().right),
                          dots: [...box.querySelectorAll('.mb-dot')].length, boxBadges: box.querySelectorAll('.mb').length,
+                         bars: [...box.querySelectorAll('.tl-row')].filter(r => { const s = getComputedStyle(r).boxShadow; return s && s !== 'none' && s.includes('inset'); }).length,
                          rowText: row.innerText};
             state = orig; renderLogs(orig);
             return out;
         })()""")
-        check("#2450 오늘 로그(HH:MM:SS) 시간 칸 고정 최소폭 제거 — 빈 공간 없이 폭이 글자에 맞음(80px 이하 · 바로 뒤 본문)",
-              len(lg2["tTxt"]) == 8 and lg2["tTxt"].count(":") == 2 and lg2["tWidth"] <= 56 and lg2["gap"] <= 12, str(lg2))
-        check("#2451 로그 모드 — 네모 박스 배지 0개 · 작은 색점(.mb-dot)만 표시",
-              lg2["dots"] == 3 and lg2["boxBadges"] == 0 and "[가상]" not in lg2["rowText"] and "[모의]" not in lg2["rowText"], str(lg2))
+        check("#2450 로그 시간 칸 최소폭 제거 — 같은 날짜 두 번째 줄은 HH:MM:SS 시간만 · 폭이 글자에 맞음(58px 이하) · 바로 뒤 본문",
+              len(lg2["t2Txt"]) == 8 and lg2["t2Txt"].count(":") == 2 and lg2["tWidth"] <= 58 and lg2["gap"] <= 12, str(lg2))
+        check("#4947·#4949·#4952 우측 로그 일시 — 날짜가 바뀌는 첫 줄만 날짜(위 MM-DD)·시간(아래 HH:MM:SS) 2줄 세로 표시 · 같은 날짜의 나머지 줄은 시간만 1줄",
+              lg2["tD"] == lg2["mmdd"] and lg2["tTt"] == "10:11:14" and lg2["tParts"] == 2 and lg2["tH"] >= 26
+              and "date-start" in lg2["rowCls"] and lg2["t2HasDate"] is False and lg2["t2Txt"] == "10:11:13" and lg2["t2H"] < lg2["tH"], str(lg2)[:360])
+        check("#4944~#4946 로그 모드 — 네모 박스 배지 0개 · 색점(.mb-dot) 0개(불릿 제거) · 행 왼쪽 색깔 세로바 3줄 모두 유지",
+              lg2["dots"] == 0 and lg2["boxBadges"] == 0 and lg2["bars"] == 3 and "[가상]" not in lg2["rowText"] and "[모의]" not in lg2["rowText"], str(lg2))
         # --- #2455·#2456 로그 쉬운 한글 순화 + 코드 보존 툴팁 · #2458·#2459 하단 탭 통일 표 형식
         lgn = pg.evaluate("""(() => {
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
@@ -5164,14 +5169,14 @@ def t_ux_upgrade():
             showLogTab('all'); showLogMode('all'); renderLogs(s);
             const row = document.querySelector('#logBox .tl-row');
             const out = {text: row ? row.querySelector('.tl-x').innerText.trim() : '', title: row ? row.title : '',
-                         dotTitle: row && row.querySelector('.mb-dot') ? row.querySelector('.mb-dot').title : '',
+                         cls: row ? row.className : '', dots: row ? row.querySelectorAll('.mb-dot').length : -1,
                          leak: row ? /웹소켓|REST|10053/.test(row.querySelector('.tl-x').innerText) : true};
             state = orig; renderLogs(orig);
             return out;
         })()""")
-        check("#2455·#2456 로그 쉬운 한글 순화 — '실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)' · 원본 코드(WinError 10053)는 title 툴팁에 보존 · 점에도 title",
+        check("#2455·#2456 로그 쉬운 한글 순화 — '실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)' · 원본 코드(WinError 10053)는 title 툴팁에 보존 · #4944~#4946 색점 불릿 없이 왼쪽 세로바(mode-dry)로 모드 표시",
               "실시간 시세 연결 대기 — 30초 조회로 감시 중" in lgn["text"] and lgn["leak"] is False
-              and "WinError 10053" in lgn["title"] and "가상" in lgn["dotTitle"], str(lgn)[:220])
+              and "WinError 10053" in lgn["title"] and "mode-dry" in lgn["cls"] and lgn["dots"] == 0, str(lgn)[:220])
         dock = pg.evaluate("""(async () => {
             const fake = {mode: 'dry', settings: {ladder: [[2,0.3],[4,0.4]]}, positions: [{code:'005930', name:'삼성전자', strategy:'swing', qty:10, avg_price:70000,
                 current:71000, opened_date:'20261218', held_days:2, stop_px:68000, ladder_labels:['+2%','+4%'], ladder_flags:[false,false]}]};
@@ -5679,8 +5684,8 @@ def t_ux_upgrade():
                     hintTxt: hint ? hint.innerText.replace(/\s+/g, ' ').trim() : '',
                     hasMong: !!hint && hint.innerText.includes('몫')};
         })()""")
-        check("#3807·#3813·#3817 실물 보완 런타임 — 관심종목 Q/P 시장 배지 폭 15px 균일(찌그러짐 0) · 빈 차트 마우스 오버 안내 숨김 · 전략 메뉴 하단 '몫=1회 진입금액' 제거",
-              pr14["all15"] and pr14["hvHiddenEmpty"] and not pr14["hasMong"], str(pr14)[:300])
+        check("#3807·#3813·#3817 실물 보완 런타임 — [#5011~#5017 관심종목 행 Q/P 시장 배지 제거] · 빈 차트 마우스 오버 안내 숨김 · 전략 메뉴 하단 '몫=1회 진입금액' 제거",
+              pr14["mktW"] == [] and pr14["hvHiddenEmpty"] and not pr14["hasMong"], str(pr14)[:300])
         # --- #3848~#3861 실시간 접속자·전역 입장 토스트 + #3868·#3870 추가 보완 런타임 검사 ---
         conn_rt = pg.evaluate(r"""(() => {
             const host = document.getElementById('connToasts'); if (host) host.innerHTML = '';
@@ -7271,6 +7276,282 @@ def t_ui_polish_1800():
               bool(_p) and _p["ov"] == "hidden" and _p["to"] == "ellipsis" and _p["ws"] == "nowrap" and _p["disp"] == "inline-block"
               and "손절 -4% 이탈(시뮬레이션)" in _p["title"] and _p["inTd"],
               str(_p))
+        # #4936~#4938 계좌 설정 입력 자릿수 고정 · #4939~#4940 명칭 변경 · #4944~#4946 로그 불릿 제거
+        pg.evaluate("showPage('settings'); showPageSub('settings','money')"); time.sleep(0.9)
+        lim = pg.evaluate(r"""(() => {
+            const form = document.getElementById('settingsForm');
+            if (!form) return {err: 'no settingsForm'};
+            const exp = {daily_loss_limit_krw: 12, budget_total: 12, budget_per_entry: 12, virtual_cash: 12,
+                         poll_seconds: 4, max_daily_buys: 5, max_positions: 5, max_consecutive_losses: 5};
+            const out = {fields: {}};
+            const labels = [...form.querySelectorAll('.f2 label')].map(l => l.textContent.replace(/\s+/g, ' ').trim());
+            out.labelVC = labels.find(t => t.includes('예수금')) || '';
+            const inputs = [...form.querySelectorAll('input[data-k]')];
+            const before = {};
+            inputs.forEach(el => { const r = el.getBoundingClientRect(); before[el.dataset.k] = {w: r.width, left: r.left}; });
+            for (const k in exp) {
+              const el = form.querySelector(`input[data-k="${k}"]`);
+              if (!el) { out.fields[k] = {err: 'missing'}; continue; }
+              el.focus();
+              el.value = '9'.repeat(exp[k] + 5) + 'abc';
+              el.dispatchEvent(new Event('input', {bubbles: true}));
+              const r = el.getBoundingClientRect();
+              const cs = getComputedStyle(el);
+              out.fields[k] = {val: el.value, len: el.value.length, md: el.dataset.maxdigits, type: el.type, im: el.inputMode,
+                               w: r.width, wBefore: before[k].w, sw: el.scrollWidth, cw: el.clientWidth, fit: el.scrollWidth <= el.clientWidth + 1,
+                               parsed: collectFields(form)[k], title: ((el.closest('.f2').querySelector('label') || {}).textContent || '').trim(),
+                               ta: cs.textAlign, fsc: cs.fieldSizing};
+              if (k === 'budget_per_entry') {
+                el.value = '0000123abc45'; el.dispatchEvent(new Event('input', {bubbles: true}));
+                out.fields[k].stripVal = el.value;
+              }
+            }
+            inputs.forEach(el => { const r = el.getBoundingClientRect(); const b = before[el.dataset.k]; if (b) { b.wAfter = r.width; b.leftAfter = r.left; } });
+            out.shift = inputs.filter(el => before[el.dataset.k] && (Math.abs(before[el.dataset.k].wAfter - before[el.dataset.k].w) > 0.5 || Math.abs(before[el.dataset.k].leftAfter - before[el.dataset.k].left) > 0.5)).map(el => el.dataset.k);
+            out.maxPosWarn = (() => { const w = document.getElementById('maxPosWarn'); return w ? !w.hidden : null; })();
+            renderSettingsPage();
+            return out;
+        })()""")
+        _lf = lim.get("fields") or {}
+        _lexp = {"daily_loss_limit_krw": 12, "budget_total": 12, "budget_per_entry": 12, "virtual_cash": 12,
+                 "poll_seconds": 4, "max_daily_buys": 5, "max_positions": 5, "max_consecutive_losses": 5}
+        check("#4936~#4938 계좌 설정 입력 자릿수 고정 — 금액 12자리(일일 최대손실·총 매수 한도·1회 진입금액·최대 매수가능 예수금) · 초 4자리(감시 간격) · 횟수·종목수 5자리 · 숫자만 남기고 초과 자릿수 잘림 · 숫자 파싱 유지",
+              "err" not in lim and all(k in _lf and "err" not in _lf[k] and _lf[k]["md"] == str(n) and _lf[k]["len"] == n
+                                      and _lf[k]["val"] == "9" * n and _lf[k]["type"] == "text" and _lf[k]["im"] == "numeric"
+                                      and _lf[k]["parsed"] == int("9" * n) for k, n in _lexp.items())
+              and _lf["budget_per_entry"].get("stripVal") == "12345" and lim.get("maxPosWarn") is True,
+              str(lim)[:420])
+        check("#4936~#4938 계좌 설정 칸 밀림 방지 — 최대 자릿수 입력 전후 입력 칸 너비·좌표 변화 0px · 숫자가 칸 안에 잘리지 않고 들어감(field-sizing fixed · 우측 정렬)",
+              lim.get("shift") == [] and all("err" not in _lf[k] and _lf[k]["fit"] and abs(_lf[k]["w"] - _lf[k]["wBefore"]) <= 0.5
+                                          and _lf[k]["fsc"] == "fixed" and _lf[k]["ta"] == "right" for k in _lexp),
+              str({"shift": lim.get("shift"), "w": {k: _lf.get(k) for k in list(_lexp)[:3]}})[:320])
+        check("#4939~#4940 계좌 설정 명칭 변경 — `가상 연습 예수금` → `최대 매수가능 예수금`",
+              "최대 매수가능 예수금" in lim.get("labelVC", "") and "가상 연습 예수금" not in lim.get("labelVC", ""), str(lim.get("labelVC"))[:120])
+        pg.evaluate("showPage('main')"); time.sleep(0.5)
+        lgdot = pg.evaluate(r"""(() => {
+            const orig = state, oTab = LOGW.tab, oMode = LOGW.mode;
+            const s = JSON.parse(JSON.stringify(orig));
+            s.logs = {file:'bot_x.log', lines:['[2026-12-22 10:00:00] [가상] 가상 로그', '[2026-12-22 10:00:01] [모의] 모의 로그', '[2026-12-22 10:00:02] [실전] 실전 로그', '[2026-12-21 09:00:00] [가상] 어제 로그']};
+            s.fills = [{ts:'2026-12-22T10:01:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:1, price:70000, amount:70000, pnl:0, reason:'진입', mode:'dry'}];
+            showLogTab('all'); showLogMode('all'); renderLogs(s);
+            const box = document.getElementById('logBox');
+            const rows = [...box.querySelectorAll('.tl-row')];
+            const out = {dots: box.querySelectorAll('.mb-dot').length, rows: rows.length,
+                         bars: rows.filter(r => { const sh = getComputedStyle(r).boxShadow; return sh && sh !== 'none' && sh.includes('inset'); }).length,
+                         realTxt: [...box.querySelectorAll('.mb-real-txt')].map(x => x.textContent),
+                         dates: [...box.querySelectorAll('.tl-d')].map(x => x.textContent),
+                         dateRows: rows.filter(r => r.classList.contains('date-start')).length,
+                         dateFirstTxt: (rows[0].querySelector('.tl-t') || {}).textContent || '',
+                         sameDayTxt: (rows[1].querySelector('.tl-t') || {}).textContent || '',
+                         xText: (box.querySelector('.tl-row .tl-x') || {}).innerText || '',
+                         fillSide: (box.querySelector('.tl-row.fill .tl-side') || {}).innerText || ''};
+            showLogTab(oTab || 'all'); showLogMode(oMode || 'all'); state = orig; renderLogs(orig);
+            return out;
+        })()""")
+        check("#4944~#4946 우측 로그 동그라미 색 불릿 제거 — 일반 로그 4줄+체결 1줄 모드 색점(.mb-dot) 0개 · 모든 줄 왼쪽 색깔 세로바 유지 · 실전 글자만 남김",
+              lgdot["rows"] == 5 and lgdot["dots"] == 0 and lgdot["bars"] == 5 and lgdot["realTxt"] == ["실전"]
+              and not lgdot["xText"].strip().startswith("●") and "●" not in lgdot["fillSide"] and "매수" in lgdot["fillSide"], str(lgdot)[:320])
+        check("#4947·#4949·#4952 우측 로그 일시 날짜 경계 — 날짜가 바뀌는 첫 행(첫 줄·12-21 첫 줄) 2행만 날짜+시간 · 같은 날짜 나머지는 시간만",
+              lgdot["dates"] == ["12-22", "12-21"] and lgdot["dateRows"] == 2 and lgdot["dateFirstTxt"].startswith("12-22") and "10:01:00" in lgdot["dateFirstTxt"]
+              and lgdot["sameDayTxt"] == "10:00:02", str(lgdot)[:320])
+        # #4953·#4954 · #4956·#4957 · #4958~#4960 차트 상단 이동·RSI 버튼 자동 숨김
+        chr = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const R = el => { const r = el.getBoundingClientRect(); return {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)}; };
+            const leg = q('#chartLegend'), csf = q('#chStratFilter');
+            const legendKids = [...leg.children].map(c => c.id || c.className || (c.textContent || '').trim().slice(0, 8));
+            const cfg = q('#btnIndCfg'), chip = q('#indLegend .ind-chip');
+            const cfgR = R(cfg), chipR = chip ? R(chip) : null, csfR = R(csf);
+            const ent = [...leg.children].find(c => c.tagName === 'SPAN' && (c.textContent || '').includes('진입 지정가'));
+            const entR = ent ? R(ent) : null;
+            const rt = q('#btnRsiToggle'), rh = q('#rsiHandle');
+            const rsiChip = [...document.querySelectorAll('#indLegend .ind-chip')].find(c => { const it = (CH.inds || []).find(x => x.id === c.dataset.ind); return it && it.type === 'rsi'; });
+            const chipAdj = !!(rsiChip && rsiChip.nextElementSibling === rt);
+            const rsiChipR = rsiChip ? R(rsiChip) : null, rtR = R(rt);
+            const expTxt = rt.textContent.trim(), expSvg = !!rt.querySelector('svg.rsi-chev');
+            rt.click(); const colTxt = rt.textContent.trim(), colSvg = !!rt.querySelector('svg.rsi-chev');
+            rt.click(); const backTxt = rt.textContent.trim(), collapsedBack = !!CH.rsiCollapsed;
+            const hv = q('#chHover'), hcs = getComputedStyle(hv);
+            const hover = {us: hcs.userSelect || '', pe: hcs.pointerEvents || '', wus: hcs.getPropertyValue('-webkit-user-select') || ''};
+            const orig = JSON.parse(JSON.stringify(CH.inds));
+            CH.inds = orig.map(i => i.type === 'rsi' ? Object.assign({}, i, {enabled: false}) : i);
+            renderIndLegend(); drawChart();
+            const noRsi = {btnHidden: rt.hidden, btnDisp: getComputedStyle(rt).display, btnW: Math.round(rt.getBoundingClientRect().width), handleHidden: rh.hidden,
+                           rsiH: (CH._geom && CH._geom.panR) ? CH._geom.panR.h : -1};
+            CH.inds = orig; renderIndLegend(); drawChart();
+            const rsiChip2 = [...document.querySelectorAll('#indLegend .ind-chip')].find(c => { const it = (CH.inds || []).find(x => x.id === c.dataset.ind); return it && it.type === 'rsi'; });
+            const yesRsi = {btnHidden: rt.hidden, btnDisp: getComputedStyle(rt).display, txt: rt.textContent.trim(), handleHidden: rh.hidden,
+                            rsiH: (CH._geom && CH._geom.panR) ? CH._geom.panR.h : -1,
+                            afterChip: !!(rsiChip2 && rsiChip2.nextElementSibling === rt)};
+            return {csfInLegend: csf.parentElement.id == 'chartLegend', legendKids, csfAfterEntry: entR ? csfR.x >= entR.x + entR.w - 1 : false,
+                    csfSameRow: entR ? Math.abs(csfR.y - entR.y) <= 12 : false, csfRightOfEntry: entR ? csfR.x > entR.x : false,
+                    cfgLeftOfChip: chipR ? (cfgR.x + cfgR.w <= chipR.x + 1) : false, cfgSameRow: chipR ? Math.abs(cfgR.y - chipR.y) <= 12 : false,
+                    cfgRect: cfgR, chipRect: chipR, noRsi, yesRsi, chipAdj, rsiChipR, rtR, expTxt, expSvg, colTxt, colSvg, backTxt, collapsedBack, hover};
+        })()""")
+        check("#4953·#4954 차트 상단 '전략' 체크 줄을 범례 줄로 이동 — #chartLegend 안 진입 지정가 바로 뒤 · 같은 줄 오른쪽",
+              chr.get("csfInLegend") and "지정가" in " ".join(chr.get("legendKids", [])) and chr.get("csfAfterEntry") and chr.get("csfSameRow") and chr.get("csfRightOfEntry")
+              and chr.get("legendKids", [])[-1] == "chSource", str(chr)[:320])
+        check("#4956·#4957 지표설정 버튼을 지표 체크 줄 맨 왼쪽으로 이동 — BB 지표칩 앞·같은 줄",
+              chr.get("cfgLeftOfChip") and chr.get("cfgSameRow"), str({"cfg": chr.get("cfgRect"), "chip": chr.get("chipRect")})[:260])
+        check("#4958~#4960 RSI 지표가 없으면 RSI 접기 버튼·드래그 핸들·RSI 영역 숨김 · RSI 지표를 다시 켜면 자동으로 다시 표시",
+              chr["noRsi"]["btnHidden"] is True and chr["noRsi"]["btnDisp"] == "none" and chr["noRsi"]["btnW"] == 0 and chr["noRsi"]["handleHidden"] is True
+              and chr["noRsi"]["rsiH"] == 0 and chr["yesRsi"]["btnHidden"] is False and chr["yesRsi"]["btnDisp"] != "none"
+              and chr["yesRsi"]["txt"] in ("접기", "펼치기") and chr["yesRsi"]["handleHidden"] is False and chr["yesRsi"]["rsiH"] > 0
+              and chr["yesRsi"]["afterChip"] is True,
+              str({"noRsi": chr.get("noRsi"), "yesRsi": chr.get("yesRsi")})[:320])
+        check("#4965·#4967 RSI 접기 버튼 단순화 — RSI 글자 없이 '접기/펼치기'+얇은 꺾쇠 SVG · RSI 지표 체크박스 바로 옆 · 누르면 문구·아이콘 전환",
+              chr["expTxt"] == "접기" and chr["colTxt"] == "펼치기" and chr["backTxt"] == "접기" and "RSI" not in chr["expTxt"] + chr["colTxt"]
+              and chr["expSvg"] and chr["colSvg"] and chr["collapsedBack"] is False and chr["chipAdj"] is True
+              and abs(chr["rtR"]["y"] - chr["rsiChipR"]["y"]) <= 8 and chr["rtR"]["x"] >= chr["rsiChipR"]["x"] + chr["rsiChipR"]["w"] - 1,
+              str({k: chr.get(k) for k in ("expTxt", "colTxt", "expSvg", "chipAdj", "rsiChipR", "rtR")})[:320])
+        check("#4969~#4973 차트 캔들 정보 박스(호버 OHLC) 텍스트 선택 파란 배경 방지 — user-select:none · -webkit-user-select:none · pointer-events:none",
+              chr["hover"]["us"] == "none" and chr["hover"]["pe"] == "none" and chr["hover"]["wus"] == "none"
+              and re.search(r"\.ch-info\.ch-info-float\{[^}]*user-select:none", open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()) is not None,
+              str(chr.get("hover"))[:220])
+        # #4978·#4981 모든 지표 선 굵기 하한 0.3 · 0.1 단위 입력 · 실제 캔버스 lineWidth 0.3 렌더
+        lw = pg.evaluate(r"""(() => {
+            const orig = JSON.parse(JSON.stringify(CH.inds));
+            const out = {};
+            out.norm = normalizeInd({type:'ma', width:0.1}).width;
+            out.normLine = normalizeInd({type:'bb', lines:{up:{width:0.1}}}).lines.up.width;
+            CH.inds = orig.map(i => { const x = Object.assign({}, i); if (x.type === 'rsi') x.width = 0.3;
+              if (x.type === 'ma') x.width = 0.3;
+              if (x.lines) { x.lines = JSON.parse(JSON.stringify(x.lines)); Object.keys(x.lines).forEach(k => { x.lines[k].width = 0.3; }); }
+              return x; });
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const ws = []; const ostroke = ctx.stroke;
+            ctx.stroke = function(){ try { ws.push(Number(this.lineWidth)); } catch(e){} return ostroke.call(this); };
+            try { drawChart(); } finally { ctx.stroke = ostroke; }
+            out.strokes = [...new Set(ws)].sort((a,b)=>a-b);
+            out.has03 = ws.some(w => Math.abs(w - 0.3) < 0.001);
+            // 지표 설정 모달 입력칸 min 0.3 · step 0.1 + 0.3 저장
+            const oi = localStorage.getItem('kisDashChartInds');
+            openIndCfg();
+            const wInps = [...document.querySelectorAll('#cfgDetail input[data-if="width"], #cfgDetail input[data-lf="width"]')];
+            out.modal = wInps.slice(0, 3).map(el => ({min: el.min, max: el.max, step: el.step, tag: el.tagName, type: el.type}));
+            const bbSel = [...document.querySelectorAll('#cfgList .indcfg-item')].findIndex(x => /볼린저/.test(x.textContent));
+            const bbItem = document.querySelector(`#cfgList .indcfg-item[data-i="${bbSel}"]`); if (bbItem) bbItem.click();
+            const upW = document.querySelector('#cfgDetail [data-lf="width"]');
+            if (upW) { upW.value = '0.3'; upW.dispatchEvent(new Event('input', {bubbles:true})); }
+            const mOk = document.getElementById('mOk'); if (mOk) mOk.click();
+            const saved = JSON.parse(localStorage.getItem('kisDashChartInds') || '[]');
+            const bb = saved.find(x => x.type === 'bb') || {};
+            out.savedW = bb.lines && bb.lines.up ? bb.lines.up.width : null;
+            CH.inds = orig; drawChart(); if (oi == null) localStorage.removeItem('kisDashChartInds'); else localStorage.setItem('kisDashChartInds', oi);
+            try { renderIndLegend(); } catch(e){}
+            return out;
+        })()""")
+        check("#4978·#4981 모든 지표 선 굵기 하한 0.8 → 0.3 — 지표 설정 모달 number 입력(min 0.3 · max 4 · step 0.1) · normalizeInd/읽기 클램프 0.3 · 0.3 저장 · 실제 캔버스 lineWidth 0.3 렌더 (RSI·MA·BB 공통)",
+              abs(lw["norm"] - 0.3) < 1e-9 and abs(lw["normLine"] - 0.3) < 1e-9 and lw["has03"] is True
+              and len(lw["modal"]) >= 1 and all(m["min"] == "0.3" and m["max"] == "4" and m["step"] == "0.1" and m["type"] == "number" for m in lw["modal"])
+              and lw["savedW"] == 0.3 and "0.3, Math.min(4" in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read(),
+              str(lw)[:360])
+        # #4985~#4988 차트 열기 버튼 — 첫 일치 종목 바로 열기 · 전체 버튼 명칭 `전체 봉`
+        chopen = pg.evaluate(r"""(async () => {
+            const q = document.getElementById('chQuery'), oApi = window.api, oSel = window.selectSymbol, oq = q.value;
+            const calls = {api: [], sel: []};
+            window.api = async (u) => { calls.api.push(String(u)); if (String(u).startsWith('/api/symbol_search')) return {items: [{code:'000660', name:'SK하이닉스', market:'KOSPI'}]}; return {}; };
+            window.selectSymbol = (c) => { calls.sel.push(c); };
+            CHS.items = []; CHS.sel = -1; CHS.q = ''; chCloseResults();
+            q.value = 'sk하이닉스'; await chRun();
+            const r1 = {api: calls.api.slice(), sel: calls.sel.slice()};
+            calls.api.length = 0; calls.sel.length = 0;
+            CHS.items = [{code:'A00001', name:'x'}, {code:'B00002', name:'y'}]; CHS.q = 'sk하이닉스'; CHS.sel = 1;
+            q.value = 'SK하이닉스'; await chRun();
+            const r2 = {api: calls.api.slice(), sel: calls.sel.slice()};
+            // Enter 조회만 남았는지 — 키다운 Enter → chRun 경로
+            calls.api.length = 0; calls.sel.length = 0; chCloseResults(); q.value = 'sk하이닉스';
+            q.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            await new Promise(r => setTimeout(r, 120));
+            const rEnter = {api: calls.api.slice(), sel: calls.sel.slice()};
+            const tfSel = document.getElementById('chTfMin'), f15 = document.querySelector('#chTf button[data-tf="15m"]');
+            const q12 = {after15: !!(f15 && f15.nextElementSibling === tfSel), firstOpt: tfSel ? tfSel.options[0].textContent.trim() : '', val: tfSel ? tfSel.value : ''};
+            const fs = el => el ? parseFloat(getComputedStyle(el).fontSize) : 0;
+            const q14 = {sym: fs(document.getElementById('chSym')), px: fs(document.getElementById('chPx'))};
+            window.api = oApi; window.selectSymbol = oSel; q.value = oq; chCloseResults();
+            return {r1, r2, rEnter, q12, q14, noLoadBtn: !document.getElementById('chLoad'), fitTxt: document.getElementById('chFit').textContent.trim(), fitTitle: document.getElementById('chFit').title};
+        })()""")
+        check("#4985~#4988·#4995~#5000 차트 종목 검색 — `열기` 버튼 제거(엔터 조회만) · Enter/조회는 입력 종목명(대소문자 무관 sk하이닉스) 즉시 조회해 첫 일치 종목 바로 열기 · 목록에서 고른 항목(CHS.sel) 우선 · `전체` 버튼 → `전체 봉` 명확화",
+              chopen["r1"]["api"] and "q=sk" in chopen["r1"]["api"][0] and chopen["r1"]["sel"] == ["000660"]
+              and chopen["r2"]["api"] == [] and chopen["r2"]["sel"] == ["B00002"]
+              and chopen["rEnter"]["api"] and "q=sk" in chopen["rEnter"]["api"][0] and chopen["rEnter"]["sel"] == ["000660"]
+              and chopen["noLoadBtn"] is True and chopen["fitTxt"] == "전체 봉" and "전체 봉 보기" in chopen["fitTitle"]
+              and 'id="chLoad"' not in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+              and "nl, ql = name.lower(), q.lower()" in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read(),
+              str(chopen)[:320])
+        check("#4992 분봉 드롭다운을 `15분` 버튼 바로 옆(오른쪽)으로 이동 · 기본 문구 `30~480 선택`",
+              chopen["q12"]["after15"] and chopen["q12"]["firstOpt"] == "30~480 선택" and chopen["q12"]["val"] == "", str(chopen.get("q12"))[:160])
+        check("#5001~#5004 차트 상단 종목명·단가 글자 크기 확대 — 종목명 17px · 단가·등락률 16px(이전 14px·12.5px보다 큼) · 위치 이동 없음",
+              chopen["q14"]["sym"] >= 16.5 and chopen["q14"]["px"] >= 15.5, str(chopen.get("q14"))[:120])
+        # #4993~#4994 지표 라인 왼쪽 빈 구간 없이 — 여유 봉 확보·서버 여유 봉 포함
+        warm = pg.evaluate(r"""(() => {
+            const o = {data: CH.data, view: CH.view, inds: CH.inds, sym: CH.symbol, tf: CH.tf};
+            const ob = (CH.data && CH.data.bars) || [];
+            if (ob.length < 120) return {skip: true, n: ob.length};
+            const bars = ob.slice(-160).map(b => Object.assign({}, b));
+            CH.data = Object.assign({}, CH.data, {bars}); CH.view = null;
+            CH.inds = [{id:'ma60t', type:'ma', period:60, enabled:true, color:'#ffffff', tfs:{m1:true, m5:true, D:true}}];
+            drawChart();
+            const v1 = {start: CH.view.start, count: CH.view.count, total: bars.length};
+            const ma = computeIndSeries(CH.inds[0], CH.data.bars).lines[0].arr;
+            const leftVal = ma[v1.start];
+            const leadNulls = ma.slice(v1.start, v1.start + v1.count).findIndex(v => v != null);
+            chartResetView();
+            const v2 = {start: CH.view.start, count: CH.view.count, total: bars.length};
+            CH.data = o.data; CH.view = o.view; CH.inds = o.inds; CH.symbol = o.sym; CH.tf = o.tf; drawChart(); renderIndLegend();
+            return {v1, v2, leftVal, leadNulls, warm: chartWarmupBars([{type:'ma',period:60}])};
+        })()""")
+        check("#4993~#4994 지표 라인 왼쪽 빈 구간 없이 — 활성 지표 최대 기간(MA60→60봉)만큼 앞 여유 봉을 확보해 화면 시작을 맞춤 · 기본 보기·전체 봉 모두 화면 왼쪽 첫 값부터 지표 표시",
+              warm.get("skip") is not True and warm["warm"] == 60 and warm["v1"]["start"] >= 60
+              and warm["v1"]["count"] == warm["v1"]["total"] - warm["v1"]["start"]
+              and warm["leftVal"] is not None and warm["leadNulls"] == 0
+              and warm["v2"]["start"] >= 60 and warm["v2"]["count"] == warm["v2"]["total"] - warm["v2"]["start"],
+              str(warm)[:300])
+        cpad = json.loads(urllib.request.urlopen(BASE + "/api/chart?code=059270&mode=dry&days=100&tf=D", timeout=15).read().decode("utf-8"))
+        _cb = cpad.get("bars") or []
+        _ci = cpad.get("ind") or {}
+        check("#4993~#4994 서버 차트 응답 — 화면 표시 봉(days=100)보다 앞쪽 여유 봉(최대 120봉)을 함께 돌려줘 표시 구간 첫 봉부터 지표 값이 채워짐(계산 기간 이전 봉은 그대로 None)",
+              len(_cb) >= 200 and len(_ci.get("rsi") or []) == len(_cb) and _ci["rsi"][len(_cb) - 100] is not None and _ci["rsi"][0] is None,
+              str({"bars": len(_cb), "rsiAtStart": _ci.get("rsi", [None])[len(_cb)-100] if len(_cb) >= 100 else None})[:160])
+        # #5011~#5017 관심종목 행 — Q/P 배지 제거 · 평소 × 숨김 · 호버 시 대금 칸 위 `삭제` 버튼
+        pg.evaluate("showPage('main')"); time.sleep(0.4)
+        wlrest = pg.evaluate(r"""(() => {
+            const rows = [...document.querySelectorAll('#leftList .lrow')];
+            if (!rows.length) return {n: 0};
+            const del = rows[0].querySelector('.lx'); const cs = del ? getComputedStyle(del) : null;
+            const head = document.querySelector('#leftHead');
+            const hspans = head ? [...head.querySelectorAll('span')] : [];
+            const hcs = hspans.map(s => getComputedStyle(s).textAlign);
+            return {n: rows.length, mkt: document.querySelectorAll('#leftList .lrow .mkt').length, mktTxt: [...document.querySelectorAll('#leftList .lrow .l-name b')].map(b => b.textContent.slice(0, 2)).join(','),
+                    delTxt: del ? del.textContent.trim() : '', disp: cs ? cs.display : '', w: del ? Math.round(del.getBoundingClientRect().width) : 0,
+                    headerTexts: hspans.map(s => s.textContent.trim()), headerAlign: hcs,
+                    headGrid: head ? getComputedStyle(head).gridTemplateColumns : '', rowGrid: rows[0] ? getComputedStyle(rows[0]).gridTemplateColumns : '',
+                    multTxt: (rows[0].querySelector('.l-mult') || {}).textContent || ''};
+        })()""")
+        pg.hover("#leftList .lrow"); time.sleep(0.35)
+        wlhov = pg.evaluate(r"""(() => {
+            const r0 = document.querySelector('#leftList .lrow');
+            const del = r0.querySelector('.lx'); const mult = r0.querySelector('.l-mult');
+            if (!del) return {missing: true};
+            const cs = getComputedStyle(del); const dr = del.getBoundingClientRect(), mr = mult.getBoundingClientRect(), rr = r0.getBoundingClientRect();
+            return {disp: cs.display, vis: dr.width > 0 && dr.height > 0, txt: del.textContent.trim(),
+                    leftOfRight: dr.left < mr.right, rightInRow: dr.right >= mr.right - 6 && dr.right <= rr.right + 1,
+                    inRowY: dr.top >= rr.top - 1 && dr.bottom <= rr.bottom + 1, w: Math.round(dr.width), h: Math.round(dr.height), rowH: Math.round(rr.height)};
+        })()""")
+        pg.click("#leftList .lrow .lx"); time.sleep(0.35)
+        wlmodal = pg.evaluate("({on: document.getElementById('mask').classList.contains('on'), title: document.getElementById('mTitle').textContent, body: document.getElementById('mBody').innerText})")
+        pg.click("#mCancel"); time.sleep(0.25)
+        check("#5011~#5017 관심종목 행 — Q/P 시장 배지 제거(행에 .mkt 0개) · 평소에는 삭제 버튼 숨김(대금 숫자 가림 0) · 마우스 오버한 행에만 작은 `삭제` 버튼이 우측 대금 칸 위를 덮음 · 클릭하면 삭제 확인창(차트 선택과 안 겹침)",
+              wlrest.get("n", 0) >= 1 and wlrest["mkt"] == 0 and wlrest["delTxt"] == "삭제" and wlrest["disp"] == "none" and wlrest["w"] == 0
+              and wlhov.get("vis") is True and wlhov["disp"] != "none" and wlhov["txt"] == "삭제" and wlhov["leftOfRight"] and wlhov["rightInRow"] and wlhov["inRowY"]
+              and wlhov["h"] <= wlhov["rowH"] and wlmodal["on"] is True and wlmodal["title"] == "관심종목 삭제" and wlmodal["body"].strip() != "",
+              str({"rest": wlrest, "hov": wlhov, "modal": wlmodal})[:340])
+        _hg = (wlrest.get("headGrid") or "").split()
+        _rg = (wlrest.get("rowGrid") or "").split()
+        check("#5019~#5021 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 54/52/48px 일치)",
+              wlrest.get("headerTexts") == ["종목", "현재가", "전일대비", "대금"] and wlrest.get("headerAlign") == ["center", "center", "center", "center"]
+              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["54px", "52px", "48px"],
+              str({"t": wlrest.get("headerTexts"), "a": wlrest.get("headerAlign"), "hg": _hg, "rg": _rg})[:220])
         # 1280px: 로그 탭 줄·가운데 필터 줄(두 줄로 접힌 탭 아래 줄)을 잔고·수익률 '시간·일·주·월·년' 줄에 맞춤
         pg.set_viewport_size({"width": 1280, "height": 1024}); time.sleep(0.8)
         a1280 = pg.evaluate(r"""(() => {

@@ -143,6 +143,7 @@ HOST = "127.0.0.1"                 # 로컬 전용 (외부에서 접속 불가)
 MAX_BODY = 256 * 1024
 LOG_TAIL_BYTES = 200_000
 CHART_BARS = 2500                  # 차트 캐시에 담아 두는 일봉 수 (약 10년치 · 화면에서 최대 2,500봉까지 줌아웃)
+CHART_LOOKBACK_PAD = 120           # #4993~#4994 지표 계산용 앞쪽 여유 봉(최대 120봉) — 화면 왼쪽 끝부터 지표가 끊기지 않게
 CHART_CACHE_HOURS = 6.0            # 이 시간 안의 캐시는 API를 다시 부르지 않는다
 BALANCE_MAX_AGE = 120              # 잔고 스냅샷을 '최신'으로 볼 시간(초)
 
@@ -3820,14 +3821,14 @@ def _fast_chart_bars(cfg, code, tf):
                 mins = tf_minutes(tf) or 1
                 base_tf, mul = _minute_tf_base(mins)
                 raw_rows = data_collector.get_minute_bars(data_dir, code, tf=base_tf,
-                                                           limit=min(60000, 2500 * max(1, mul)))
+                                                           limit=min(60000, (2500 + CHART_LOOKBACK_PAD) * max(1, mul)))
                 if len(raw_rows) < 2 and base_tf != "1m":
                     # #3484: 5m 행이 비어 있으면 1m 에서 직접 묶는다(15분=15개·30분=30개)
-                    raw_rows = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=min(60000, 2500 * max(1, mins)))
+                    raw_rows = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=min(60000, (2500 + CHART_LOOKBACK_PAD) * max(1, mins)))
                     base_tf, mul = "1m", mins
                 sql_bars = resample_bars(raw_rows, mul) if mul > 1 else raw_rows
             else:
-                sql_bars = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS)
+                sql_bars = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS + CHART_LOOKBACK_PAD)
                 if tf in ("W", "M"):
                     sql_bars = resample_daily(sql_bars, tf)
         except Exception:
@@ -4110,11 +4111,13 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                                       "l": _float(cur.get("l")) or c_, "c": c_, "v": v_, "t": c_ * v_}]
         except Exception:
             pass
-    full = full[-(days * 3 if tf in ("W", "M") else days):]
+    keep_days = days + CHART_LOOKBACK_PAD
+    full = full[-(keep_days * 3 if tf in ("W", "M") else keep_days):]
+    # #4993~#4994: 화면 표시 봉(days)보다 앞쪽 여유 봉(CHART_LOOKBACK_PAD)까지 포함해 지표를 계산하고 함께 돌려준다
+    #   → 클라이언트가 이미 로드된 앞 여유 봉으로 지표를 계산해 왼쪽 끝부터 끊기지 않게 그린다
     ind_full = compute_indicators(full, settings)
-    offset = max(0, len(full) - days)
-    bars = full[offset:]
-    ind = {k: v[offset:] for k, v in ind_full.items()}
+    bars = full
+    ind = ind_full
 
     db_file = db_path_for(cfg["data_dir"], mode)
     name = (symbols.get(code) or {}).get("name") or ""
@@ -4963,12 +4966,13 @@ def build_symbol_search(cfg, q, limit=24):
     def score(it):
         name = str(it.get("name") or "")
         code = it["code"]
-        if name == q or code == up:
+        nl, ql = name.lower(), q.lower()          # #4985~#4988: 영문 종목명 대소문자 무관 검색 (sk하이닉스 → SK하이닉스)
+        if name == q or nl == ql or code == up:
             return (0, len(name), name)
-        if name.startswith(q):
+        if name.startswith(q) or nl.startswith(ql):
             return (1, len(name), name)
-        if q in name:
-            return (2, name.index(q), name)
+        if q in name or ql in nl:
+            return (2, nl.index(ql), name)
         if code.startswith(up):
             return (3, len(code), name)
         return None
@@ -5290,7 +5294,8 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .left-box .list-wrap{flex:1;min-height:0}
 .list-head,.lrow{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 46px;align-items:center;gap:2px;padding:2px 5px}
 .list-head{background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px;font-weight:500;flex:0 0 auto}
-.list-head span:nth-child(n+2){text-align:right}
+/* #5019~#5021: 관심종목 열 머리(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 열 너비는 아래 데이터 행과 같은 그리드 */
+.list-head span{text-align:center}
 .list-wrap{flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .ret-row.clickable{cursor:pointer}
 .ret-row.clickable:hover{background:#1e2733}
@@ -5318,8 +5323,10 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .mkt-p{background:#22303f;color:#8fb6de;border:1px solid #33475c}
 .mkt-q{background:#2a2338;color:#c3a8e8;border:1px solid #453a5c}
 .lrow .l-st{text-align:right}
-.lrow .lx{display:none;position:absolute;right:1px;top:1px;background:#241a1d;border:1px solid #4e2a31;color:#d4909c;width:14px;height:14px;line-height:11px;font-size:11px;padding:0;border-radius:2px;cursor:pointer;z-index:2}
-.lrow:hover .lx{display:block}
+/* #5011~#5017: 평소에는 숨기고 — 마우스 오버한 행의 오른쪽 `대금` 칸 위만 깔끔하게 덮는 작은 `삭제` 버튼 */
+.lrow .lx{display:none;position:absolute;right:2px;top:50%;transform:translateY(-50%);height:22px;padding:0 7px;background:#2a1518;border:1px solid #5a2a31;color:#e0a0a8;font-size:11px;font-weight:500;line-height:20px;border-radius:3px;cursor:pointer;z-index:2;white-space:nowrap}
+.lrow:hover .lx,.lrow:focus-within .lx{display:inline-flex;align-items:center;justify-content:center}
+.lrow .lx:hover{background:#3a1c20;border-color:#7a3b45;color:#fff}
 .addbox{flex:0 0 auto;border-top:1px solid var(--line2);background:#12161b;padding:2px 5px 4px}
 .addbox summary{cursor:pointer;color:var(--muted);font-size:10.5px;font-weight:500;padding:1px 0;list-style:none}
 .addbox summary::-webkit-details-marker{display:none}
@@ -6394,10 +6401,8 @@ button:disabled{cursor:not-allowed}
   /* 터치 환경: hover 전용 툴팁은 눌린 채 남지 않게 숨기고 포커스로만 표시 */
   [data-tip]:hover::after,[data-tip]:hover::before{display:none}
   [data-tip]:focus-visible::after{display:block}
-  /* hover 로만 보이던 카드 제어 버튼·삭제 버튼을 터치에서도 항상 노출 */
+  /* hover 로만 보이던 카드 제어 버튼은 터치에서도 항상 노출 (관심종목 삭제 버튼 #5011~#5017 은 hover 전용 유지) */
   .strat-card .sc-ctl{display:inline-flex}
-  .lrow .lx{display:block;width:22px;height:22px;line-height:18px;font-size:13px}
-  .lrow:hover .lx{display:block}
   .ind-bar input[type=checkbox]{width:16px;height:16px}
   .chk input{width:14px;height:14px}
   .acct-table .c-chk input{width:18px;height:18px}
@@ -6604,11 +6609,7 @@ th,table th,.dt th,.dt thead th,.dt th.num{text-align:center}
 .acct-table .acct-name .meta,.acct-table .acct-name small{font-size:11px}
 /* #2450 로그 시간 칸 — 오늘 HH:MM:SS 에 빈 공간이 남지 않게 고정 최소폭 제거 */
 .tl-row .tl-t{min-width:0;width:auto;flex:0 0 auto;margin-right:7px;color:#6f7885;font-variant-numeric:tabular-nums}
-/* #2451 로그 모드 표시 — 네모 박스 배지 대신 작은 색점(●) 하나 */
-.tl-row .mb-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:middle;flex:0 0 auto}
-.tl-row .mb-dot.mb-dry{background:#58a189;box-shadow:0 0 4px rgba(88,161,137,.55)}
-.tl-row .mb-dot.mb-live{background:#5f87b8;box-shadow:0 0 4px rgba(95,135,184,.55)}
-.tl-row .mb-dot.mb-real{background:#c8656f;box-shadow:0 0 4px rgba(200,101,111,.55)}
+/* #2451 로그 모드 표시 — #4944~#4946 색점(●) 불릿 제거(행 왼쪽 색깔 세로바가 모드를 구분) */
 /* (7) 외부 접속 잠금 — 비밀번호 입력 보기/숨기기 토글 */
 .pw-field{display:flex;align-items:center;gap:5px;min-width:0}
 .pw-field input{flex:1;min-width:0;max-width:320px}
@@ -6724,6 +6725,8 @@ body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
 /* #2607·#2608·#2633·#2634 관심종목 — 말풍선 없음 · 종목명 1줄만 · 가격 아래 '현재' 글자 없이 숫자만 */
 .list-head{font-size:12px;padding:4px 6px}
 .list-head span{font-size:12px}
+/* #5019~#5021 관심종목 헤더 칸 너비·패딩은 아래 데이터 행과 같은 그리드 */
+.list-head{padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
 .lrow{min-height:30px;padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
 .lrow .l-name{line-height:1.35;min-width:0}
 .lrow .l-name b{font-size:13px;line-height:1.35}
@@ -6925,7 +6928,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .csf-item i{width:8px;height:8px;border-radius:50%;display:inline-block}
 .csf-item.off{opacity:.5}
 /* (6) 반투명 캔들 정보창 — 차트 위에 떠서 마우스를 따라 움직인다 (불투명도 .88 · 1px 테두리) */
-.ch-info.ch-info-float{position:absolute;left:8px;top:8px;z-index:6;pointer-events:none;border:1px solid rgba(160,180,210,.30);border-radius:5px;background:rgba(13,17,23,.88);max-width:calc(100% - 150px);min-height:0;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:2px 7px;flex:0 0 auto}
+.ch-info.ch-info-float{position:absolute;left:8px;top:8px;z-index:6;pointer-events:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.30);border-radius:5px;background:rgba(13,17,23,.88);max-width:calc(100% - 150px);min-height:0;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:2px 7px;flex:0 0 auto}
 .ch-info.ch-info-float .hint{color:#8b96a6}
 /* #3813·#3817: 차트 미선택(빈 차트) 상태에서는 마우스 오버 안내 박스를 숨겨 아래 안내문과 겹치지 않게 */
 .ch-info.ch-info-float[hidden]{display:none}
@@ -7630,11 +7633,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <button class="btn ghost xs" data-tf="5m" title="5분봉">5분</button>
             <button class="btn ghost xs" data-tf="10m" title="10분봉">10분</button>
             <button class="btn ghost xs" data-tf="15m" title="15분봉">15분</button>
-            <button class="btn ghost xs on" data-tf="D" title="일봉">일</button>
-            <button class="btn ghost xs" data-tf="W" title="주봉">주</button>
-            <button class="btn ghost xs" data-tf="M" title="월봉">월</button>
+            <!-- #4992 분봉 드롭다운을 15분 버튼 바로 옆으로 이동 -->
             <select class="ch-tf-min" id="chTfMin" title="분봉 간격 선택 (30~480분)">
-              <option value="">30~480분</option>
+              <option value="">30~480 선택</option>
               <option value="30m">30분</option>
               <option value="60m">60분</option>
               <option value="90m">90분</option>
@@ -7645,23 +7646,25 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <option value="360m">360분</option>
               <option value="480m">480분</option>
             </select>
+            <button class="btn ghost xs on" data-tf="D" title="일봉">일</button>
+            <button class="btn ghost xs" data-tf="W" title="주봉">주</button>
+            <button class="btn ghost xs" data-tf="M" title="월봉">월</button>
             <span class="sep"></span>
             <span class="ch-search">
               <input type="text" id="chQuery" placeholder="종목명·코드 검색" maxlength="40" autocomplete="off" spellcheck="false" title="관심종목에 없어도 한글 종목명 한 글자로 전체 KRX 종목을 찾아 차트를 엽니다">
               <div class="ch-results" id="chResults" hidden></div>
             </span>
-            <button class="btn xs" id="chLoad">열기</button>
-            <button class="btn ghost xs" id="chFit" title="전체 봉 보기">전체</button>
+            <button class="btn ghost xs" id="chFit" title="전체 봉 보기 — 확대·이동 초기화">전체 봉</button>
           </span>
         </div>
       </div>
-      <div class="ch-strat-filter" id="chStratFilter" title="전략별 체크박스 — 체크를 끄면 그 전략의 매수·매도 타점이 차트에서 숨겨집니다">
-        <span class="csf-t">전략</span>
-        <span class="csf-list" id="chStratList"></span>
-        <button type="button" class="btn ghost xs" id="btnChStratToggle" title="모든 전략 체크박스 켜기/끄기">전체 끄기</button>
-      </div>
       <div class="ind-bar">
-        <div class="ind-legend" id="indLegend"></div>
+        <div class="ind-toprow">
+          <button class="btn ghost xs" id="btnIndCfg" title="표시할 지표를 추가·삭제하고 기간·수치·색상을 바꿉니다">지표설정</button>
+          <div class="ind-legend" id="indLegend"></div>
+          <!-- #4965·#4967: RSI 체크박스 옆 아이콘 버튼(RSI 글자 없이 접기/펼치기) · RSI 지표 없으면 hidden -->
+          <button class="btn ghost xs rsi-toggle" id="btnRsiToggle" title="RSI 패널 접기 — 접힌 상태는 저장됩니다" aria-label="RSI 패널 접기">접기</button>
+        </div>
         <span class="sep"></span>
         <label><input type="checkbox" id="indEntry" checked>진입가</label>
         <label><input type="checkbox" id="indCost" checked>평단·손절</label>
@@ -7675,8 +7678,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <input type="hidden" id="bottomMode" value="value">
         </label>
         <span class="grow"></span>
-        <button class="btn ghost xs" id="btnRsiToggle" title="차트 위 RSI 패널 접기/펼치기 — 접힌 상태는 저장됩니다">RSI 접기</button>
-        <button class="btn ghost xs" id="btnIndCfg" title="표시할 지표를 추가·삭제하고 기간·수치·색상을 바꿉니다">지표설정</button>
       </div>
       <div class="chart-legend legend-top" id="chartLegend">
         <span class="ch-mode-toggles" id="chModeToggles" title="계좌 모드별 매수(▲)·매도(▼)·미체결(◇) 타점을 켜고 끕니다">
@@ -7687,6 +7688,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <span><i style="background:#ff5d6c"></i>▲ 매수 체결(빨강 점)</span>
         <span><i style="background:#5c9dff"></i>▼ 매도 체결(파랑 점)</span>
         <span><i style="background:#5f87b8"></i>진입 지정가</span>
+        <!-- #4953·#4954 상단 '전략' 체크 줄을 범례 줄(진입 지정가 뒤)로 이동 -->
+        <div class="ch-strat-filter" id="chStratFilter" title="전략별 체크박스 — 체크를 끄면 그 전략의 매수·매도 타점이 차트에서 숨겨집니다">
+          <span class="csf-t">전략</span>
+          <span class="csf-list" id="chStratList"></span>
+          <button type="button" class="btn ghost xs" id="btnChStratToggle" title="모든 전략 체크박스 켜기/끄기">전체 끄기</button>
+        </div>
         <span id="chSource" style="margin-left:auto"></span>
       </div>
       <div class="chart-box" id="chartBox">
@@ -8299,6 +8306,26 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 <div class="conn-toasts" id="connToasts" aria-live="polite"></div>
 
 <style id="ui100-polish">
+/* #5001~#5004 차트 상단 종목명·단가·등락률 글자를 한 단계 크고 뚜렷하게 (위치 이동은 보류 — CSS 크기만) */
+.chart-head .sym{font-size:17px;font-weight:600}
+.chart-head .px{font-size:16px;font-weight:600}
+/* #4965·#4967 RSI 접기/펼치기 아이콘 버튼 — RSI 지표 체크박스 바로 옆 · RSI 글자 없이 접기/펼치기만 */
+.rsi-toggle{padding:0 5px;min-height:20px;height:20px;font-size:12px;line-height:1;gap:2px;flex:0 0 auto}
+.rsi-toggle .rsi-chev{flex:0 0 auto;display:block}
+/* #4947·#4949·#4952 우측 로그 일시 칸 — 날짜가 바뀌는 첫 줄만 날짜(위 MM-DD)·시간(아래 HH:MM:SS) 2줄 */
+.logbox .tl-row .tl-t{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2;white-space:nowrap}
+.logbox .tl-row .tl-t .tl-d{display:block;font-size:12px;line-height:1.15;color:#6f7885}
+.logbox .tl-row .tl-t .tl-tt{display:block;line-height:1.2}
+.logbox .tl-row.date-start{align-items:center}
+/* #4953·#4954 차트 상단 '전략' 체크 줄을 범례 줄(진입 지정가 뒤)로 이동 */
+.chart-legend.legend-top{align-items:center}
+.chart-legend .ch-strat-filter{padding:0;border:0;background:transparent;flex:0 0 auto;gap:4px}
+/* #4956·#4957 지표설정 버튼을 지표 체크 줄 맨 왼쪽(BB 앞)으로 이동 */
+.ind-toprow{display:flex;align-items:flex-start;gap:6px;flex:1 1 100%;min-width:0}
+.ind-toprow>.btn{flex:0 0 auto}
+.ind-toprow>.ind-legend{flex:1 1 0}
+/* #4936~#4938 계좌 설정 입력 자릿수 고정 — 최대 자릿수를 입력해도 칸 너비가 그대로라 옆 칸이 밀리지 않는다 */
+.sgrid .f2 input[data-maxdigits]{field-sizing:fixed;width:calc(var(--mdw,6) * 1ch + 24px);min-width:0;max-width:100%;text-align:right;font-variant-numeric:tabular-nums}
 /* #4821·#4825 100% 배율 가독성·탭 줄맞춤·라벨 간격 후속 보완 */
 /* 1) 상단 4개 패널 헤더 — 내용을 위 기준선에 고정해 잔고·수익률 '시간·일·주·월·년' 줄에 가운데·우측 탭 줄을 나란히 맞춘다 */
 .ret-panel>.ret-head,.col-left>.panel-head{align-items:flex-start}
@@ -9718,12 +9745,12 @@ function leftRowHtml(r, posMap){
   const {pxv, chg, trTxt} = v;
   return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}" data-px="${pxv || ""}">
       <div class="l-name">
-        <b>${marketBadge(r.market)}${esc(r.name || "—")}${limitUpBadge(chg)}</b>
+        <b>${esc(r.name || "—")}${limitUpBadge(chg)}</b>
       </div>
       <div class="l-px"><b>${pxv ? n(pxv) : "—"}</b></div>
       <div class="l-chg ${chg == null ? "zero" : cls(chg)}">${chg == null ? "—" : pct(chg)}</div>
       <div class="l-mult">${trTxt}억</div>
-      <button class="lx" data-del="${esc(r.code)}" data-strat="${esc(r.strategy === "scalp" ? "scalp" : "swing")}" title="관심종목 삭제">×</button>
+      <button class="lx" data-del="${esc(r.code)}" data-strat="${esc(r.strategy === "scalp" ? "scalp" : "swing")}" title="관심종목 삭제">삭제</button>
     </div>`;
 }
 function paintLeftBox(hostId, rows, posMap, emptyHtml){
@@ -9996,7 +10023,7 @@ function logCleanLines(rawLines){
   return out;
 }
 function tlTimeLabel(it){
-  /* #2376-1·#2377: 오늘 로그는 HH:MM:SS, 지난 날짜 로그는 MM-DD HH:MM:SS */
+  /* #2376-1·#2377: 오늘 로그는 HH:MM:SS, 지난 날짜 로그는 MM-DD HH:MM:SS (툴팁용 — 표 칸은 tlTimeCell 이 날짜 경계 줄만 2줄로 그린다) */
   const tm = it.time || "";
   const d = it.date ? String(it.date) : "";
   if (d){
@@ -10006,6 +10033,18 @@ function tlTimeLabel(it){
     return d.slice(5) + " " + tm;
   }
   return tm || "—";
+}
+/* #4947·#4949·#4952: 표 칸 일시 — 날짜가 바뀌는 첫 줄만 날짜(위 MM-DD)·시간(아래 HH:MM:SS) 2줄, 같은 날짜의 나머지 줄은 시간만 */
+function tlTimeCell(it, showDate){
+  const tm = esc(it.time || "—");
+  const d = it.date ? String(it.date) : "";
+  if (showDate && d) return `<span class="tl-d">${esc(d.slice(5))}</span><span class="tl-tt">${tm}</span>`;
+  return `<span class="tl-tt">${tm}</span>`;
+}
+function tlDateKey(it){ return String((it && it.date) || ""); }
+function tlRowWithDate(it, i, arr){
+  const prev = (i > 0 && arr) ? arr[i - 1] : null;
+  return tlRow(it, i === 0 || !prev || tlDateKey(prev) !== tlDateKey(it));
 }
 /* #2192·#2197: 우측 로그는 최신이 항상 맨 위 — 시각 내림차순, 같은 시각이면 나중에 추가된 항목이 위 */
 function logNewestCmp(a, b){
@@ -10035,14 +10074,15 @@ function logItems(s){
   return {lines, fills, all: merged};
 }
 function modeBadge(m){
-  // #2451·#2455: 색깔 점(●) 하나 + title 툴팁 · 실전 로그는 점 옆에 '실전' 글자를 남겨 가상·모의와 혼동되지 않게 한다
+  // #2451·#2455 → #4944~#4946: 내용 앞 색깔 동그라미 불릿 제거 — 행 왼쪽 색깔 세로바(mode-dry/live/real)가 모드를 구분한다.
+  // 실전 로그만 '실전' 글자를 남겨 가상·모의와 혼동되지 않게 한다.
   if (!m) return "";
-  const x = {dry: ["가상", "가상 연습 로그 (초록 점)"], live: ["모의", "모의 매매 로그 (파랑 점)"], real: ["실전", "실전 매매 로그 (빨강 점)"]}[m];
+  const x = {dry: ["가상", "가상 연습 로그"], live: ["모의", "모의 매매 로그"], real: ["실전", "실전 매매 로그"]}[m];
   if (!x) return "";
-  return `<span class="mb-dot mb-${m}" title="${x[1]}" aria-label="${x[1]}"></span>`
-       + (m === "real" ? ` <span class="mb-real-txt" title="실전 매매 로그">실전</span>` : "");
+  return m === "real" ? `<span class="mb-real-txt" title="${x[1]}">실전</span>` : "";
 }
-function tlRow(it){
+function tlRow(it, showDate){
+  const dateCls = (showDate && it.date) ? " date-start" : "";
   if (it.fill){
     const f = it.fill;
     const isSell = f.side === "sell";
@@ -10060,8 +10100,8 @@ function tlRow(it){
     const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원` + (f.reason ? ` · ${f.reason}` : "");
     const tip = `${tlTimeLabel(it)} · ${sideLbl} · ${name} · ${retTxt} · ${pnlTxt} · ${sLab} ${sName} · ${detail} · 클릭하면 이 종목 차트로 바뀝니다`;
     /* #3398·#3403~#3405·#3409: 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략(매수 줄=매수전략, 매도 줄=매도전략) */
-    return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}" data-code="${esc(f.code || "")}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
-      `<span class="tl-t">${esc(tlTimeLabel(it))}</span>` +
+    return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}${dateCls}" data-code="${esc(f.code || "")}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
+      `<span class="tl-t">${tlTimeCell(it, showDate)}</span>` +
       `<span class="tl-side">${modeBadge(it.mode)}<span class="badge ${isSell ? "ok" : "info"}">${esc(sideLbl)}</span></span>` +
       `<b class="tl-name">${esc(name)}</b>` +
       `<span class="tl-ret num ${retCls}">${esc(retTxt)}</span>` +
@@ -10077,8 +10117,8 @@ function tlRow(it){
   const detailShow = it.detail ? maskCodes(it.detail) : "";
   const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + bodyShow
                   + (detailShow ? " · 상세: " + detailShow : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
-  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(bodyShow)}" title="${esc(fullTitle.trim())}">` +
-         `<span class="tl-t">${esc(tlTimeLabel(it))}</span><span class="tl-x">${sb}${esc(bodyShow)}</span></div>`;
+  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}${dateCls}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(bodyShow)}" title="${esc(fullTitle.trim())}">` +
+         `<span class="tl-t">${tlTimeCell(it, showDate)}</span><span class="tl-x">${sb}${esc(bodyShow)}</span></div>`;
 }
 function paintNewLogsBtn(){
   const b = $("btnNewLogs"); if (!b) return;
@@ -10120,19 +10160,19 @@ function renderLogs(s){
   if (tab === "trade"){
     const list = fills.slice().sort(logNewestCmp);
     html = list.length
-      ? list.map(tlRow).join("")
+      ? list.map(tlRowWithDate).join("")
       : `<div class="tl-empty">매수·매도 체결이 없습니다.<br><b>자동매매가 주문을 내면 여기에 최신순으로 쌓입니다.</b></div>`;
   } else if (tab === "cond"){
     html = condLines.length
-      ? condLines.map(tlRow).join("")
+      ? condLines.map(tlRowWithDate).join("")
       : `<div class="tl-empty">조건·신호 로그가 없습니다.<br><b>자동매매가 조건을 판정하면 여기에 쌓입니다.</b></div>`;
   } else if (tab === "system"){
     html = sysLines.length
-      ? sysLines.map(tlRow).join("")
+      ? sysLines.map(tlRowWithDate).join("")
       : `<div class="tl-empty">시스템 로그가 없습니다.</div>`;
   } else {
     html = all.length
-      ? all.map(tlRow).join("")
+      ? all.map(tlRowWithDate).join("")
       : `<div class="tl-empty">로그가 없습니다.<br><b>자동매매를 시작하면 여기에 기록됩니다.</b></div>`;
   }
   box.innerHTML = html;
@@ -10812,7 +10852,7 @@ function normalizeInd(it, i){
     mult: Math.max(0.1, Math.min(50, parseFloat(it && it.mult) || (f.v === "env" ? 2 : 1))),
     enabled: !it || it.enabled !== false,
     color: (it && /^#[0-9a-fA-F]{6}$/.test(it.color || "")) ? it.color : IND_COLORS[i % IND_COLORS.length],
-    width: Math.max(0.5, Math.min(4, parseFloat(it && it.width) || 1.2)),
+    width: Math.max(0.3, Math.min(4, parseFloat(it && it.width) || 1.2)),
     line: (it && ["solid","dash","dot"].includes(it.line)) ? it.line : "solid",
     nearPct: Math.max(0, Math.min(10, parseFloat(it && it.nearPct) || 0)),
     tfs: Object.assign({m1: true, m5: true, D: true}, (it && it.tfs && typeof it.tfs === "object") ? it.tfs : {})
@@ -10826,7 +10866,7 @@ function normalizeInd(it, i){
       out.lines[k] = {
         show: d.show !== false,
         color: /^#[0-9a-fA-F]{6}$/.test(d.color || "") ? d.color : out.color,
-        width: Math.max(0.5, Math.min(4, parseFloat(d.width) || (k === "mid" ? 1.1 : 1.2))),
+        width: Math.max(0.3, Math.min(4, parseFloat(d.width) || (k === "mid" ? 1.1 : 1.2))),
         line: ["solid","dash","dot"].includes(d.line) ? d.line : "solid"
       };
     });
@@ -10844,6 +10884,9 @@ function loadInds(){
 function saveInds(){ localStorage.setItem("kisDashChartInds", JSON.stringify(CH.inds || [])); }
 function renderIndLegend(vals){
   const host = $("indLegend"); if (!host) return;
+  /* #4965·#4967: 다시 그리기 전에 RSI 접기/펼치기 버튼을 밖으로 빼 둔다(innerHTML 로 지워지지 않게) */
+  const rt = $("btnRsiToggle");
+  if (rt && rt.parentElement === host && host.parentElement) host.parentElement.insertBefore(rt, host.nextSibling);
   const _tf = CH.tf || (CH.data && CH.data.tf) || "D";
   const list = (CH.inds || []).filter(it => it.enabled && indVisibleAt(it, _tf));
   if (!list.length){ host.innerHTML = `<span class="ind-empty">표시 중인 지표 없음 —  지표설정에서 추가·선택</span>`; return; }
@@ -10853,6 +10896,11 @@ function renderIndLegend(vals){
     const noVal = ["ma","ema","wma","vwma"].includes(it.type);
     return `<span class="ind-chip" data-ind="${esc(it.id)}"><input type="checkbox" checked title="차트에 표시" data-indchk="${esc(it.id)}"><i style="background:${it.color}"></i><span class="ind-name" title="${esc(indTypeLabel(it.type))} · 클릭하면 지표 설정에서 편집">${esc(indLabel(it))}</span>${noVal ? "" : ` <em>${v ? esc(v) : ""}</em>`}</span>`;
   }).join("");
+  /* #4965·#4967: RSI 지표 체크박스 바로 옆에 접기/펼치기 아이콘 버튼을 둔다 */
+  if (rt){
+    const rsiChips = [...host.querySelectorAll(".ind-chip")].filter(c => { const it = list.find(x => x.id === c.dataset.ind); return it && it.type === "rsi"; });
+    if (rsiChips.length) rsiChips[rsiChips.length - 1].insertAdjacentElement("afterend", rt);
+  }
   host.querySelectorAll("[data-indchk]").forEach(chk => {
     chk.onchange = () => {
       const it = (CH.inds || []).find(x => x.id === chk.dataset.indchk);
@@ -10988,7 +11036,8 @@ function openIndCfg(){
   let sel = Math.max(0, Math.min(draft.length - 1, Number(window.__indSel) || 0));
   const typeOpts = s => IND_TYPES.map(t => `<option value="${t.v}"${t.v===s?" selected":""}>${esc(t.label)}</option>`).join("");
   const styleOpts = v => [["solid","실선"],["dash","점선"],["dot","파선"]].map(([k,l]) => `<option value="${k}"${v===k?" selected":""}>${l}</option>`).join("");
-  const widthOpts = v => [0.8,1,1.2,1.5,2,2.5,3].map(w => `<option value="${w}"${Number(v)===w?" selected":""}>${w}</option>`).join("");
+  /* #4978·#4981: 선 굵기 최소 0.8 → 0.3 · 0.1 단위 입력(모든 지표 공통) */
+  const widthInput = (attr, tag, v, ttl) => `<input type="number" ${attr}="${tag}"${ttl ? ` title="${ttl}"` : ""} min="0.3" max="4" step="0.1" value="${v}">`;
   const lineNames = it => it.type === "ichimoku" ? [["ten","전환선"],["base","기준선"]] : [["up","상단선"],["mid","중심선"],["lo","하단선"]];
   const listHtml = () => draft.map((it, i) => `<div class="indcfg-item${i === sel ? " sel" : ""}" data-i="${i}">
       <div class="ii-top">
@@ -11010,11 +11059,11 @@ function openIndCfg(){
           <input type="checkbox" data-lf="show" ${L.show !== false ? "checked" : ""} title="${nm} 표시">
           <b>${nm}</b>
           <input type="color" data-lf="color" value="${esc(L.color || it.color)}" title="${nm} 색상">
-          <select data-lf="width" title="${nm} 굵기">${widthOpts(L.width || 1.2)}</select>
+          ${widthInput('data-lf','width', L.width || 1.2, `${nm} 굵기`)}
           <select data-lf="line" title="${nm} 선 모양">${styleOpts(L.line || "solid")}</select>
         </div>`;
     }).join("")) : `<div class="ir-row">
-        <label>선 굵기 <select data-if="width">${widthOpts(it.width || 1.2)}</select></label>
+        <label>선 굵기 ${widthInput('data-if','width', it.width || 1.2)}</label>
         <label>선 모양 <select data-if="line">${styleOpts(it.line || "solid")}</select></label>
       </div>`;
     return `<div class="ir-head" title="지표 종류·기간·배수로 자동 이름">${esc(indLongName(it))}</div>
@@ -11067,7 +11116,7 @@ function openIndCfg(){
     if (g("type")) it.type = g("type").value;
     if (g("period")) it.period = Math.max(1, Math.min(300, parseInt(g("period").value, 10) || it.period));
     if (g("mult")) it.mult = Math.max(0.1, Math.min(50, parseFloat(g("mult").value) || it.mult));
-    if (g("width")) it.width = Math.max(0.5, Math.min(4, parseFloat(g("width").value) || it.width));
+    if (g("width")) it.width = Math.max(0.3, Math.min(4, parseFloat(g("width").value) || it.width));
     if (g("line")) it.line = g("line").value || it.line;
     if (g("nearPct")) it.nearPct = Math.max(0, Math.min(10, parseFloat(g("nearPct").value) || 0));
     if (g("color")) it.color = g("color").value || it.color;
@@ -11077,7 +11126,7 @@ function openIndCfg(){
       const f = n => row.querySelector(`[data-lf="${n}"]`);
       it.lines[k].show = f("show") ? f("show").checked : true;
       if (f("color")) it.lines[k].color = f("color").value || it.lines[k].color;
-      if (f("width")) it.lines[k].width = Math.max(0.5, Math.min(4, parseFloat(f("width").value) || it.lines[k].width));
+      if (f("width")) it.lines[k].width = Math.max(0.3, Math.min(4, parseFloat(f("width").value) || it.lines[k].width));
       if (f("line")) it.lines[k].line = f("line").value || it.lines[k].line;
     });
   };
@@ -11246,8 +11295,8 @@ async function loadChart(code, force){
   }
 }
 /* ---------- 차트 헤더 종목 검색 — 관심종목에 없어도 전체 KRX 종목을 이름으로 열기 ---------- */
-const CHS = {timer: null, seq: 0, items: [], sel: -1};
-function chCloseResults(){ const h = $("chResults"); if (h){ h.hidden = true; h.innerHTML = ""; } CHS.items = []; CHS.sel = -1; }
+const CHS = {timer: null, seq: 0, items: [], sel: -1, q: ""};
+function chCloseResults(){ const h = $("chResults"); if (h){ h.hidden = true; h.innerHTML = ""; } CHS.items = []; CHS.sel = -1; CHS.q = ""; }
 function chPaint(items){
   const h = $("chResults"); if (!h) return;
   CHS.items = items || []; CHS.sel = -1;
@@ -11263,8 +11312,9 @@ async function chSearch(q){
   const seq = ++CHS.seq;
   try{
     const r = await api(`/api/symbol_search?q=${encodeURIComponent(q)}&limit=8`);
-    if (seq === CHS.seq) chPaint(r.items || []);
-  }catch(e){ if (seq === CHS.seq) chPaint([]); }
+    if (seq === CHS.seq){ chPaint(r.items || []); CHS.q = String(q || "").toLowerCase(); }
+    return r.items || [];
+  }catch(e){ if (seq === CHS.seq) chPaint([]); return []; }
 }
 function chOpen(it){
   if (!it || !it.code) return;
@@ -11273,15 +11323,20 @@ function chOpen(it){
   CH.view = null;
   selectSymbol(it.code);
 }
-function chRun(){
+async function chRun(){
   const raw = (($("chQuery") || {}).value || "").trim();
   if (!raw) return;
   const m = /(\d{6}|[0-9A-Z]{6})/.exec(raw.toUpperCase());
   if (m && raw.length <= 12){ chCloseResults(); CH.view = null; selectSymbol(m[1]); return; }
-  if (CHS.items.length) { chOpen(CHS.items[0]); return; }
-  chSearch(raw);
+  /* #4985~#4988: 열기 버튼 — 입력값을 대소문자 무관하게 즉시 조회해 첫 일치(또는 목록에서 고른 항목) 종목을 바로 연다 */
+  clearTimeout(CHS.timer);
+  const key = raw.toLowerCase();
+  let items = (CHS.items && CHS.q === key) ? CHS.items : null;
+  if (!items || !items.length){ items = await chSearch(raw); }
+  if (!items || !items.length) return;
+  const pick = (CHS.sel >= 0 && CHS.items[CHS.sel]) ? CHS.items[CHS.sel] : CHS.items[0];
+  chOpen(pick || items[0]);
 }
-if ($("chLoad")) $("chLoad").onclick = chRun;
 if ($("chQuery")){
   $("chQuery").addEventListener("input", () => {
     const raw = ($("chQuery").value || "").trim();
@@ -11543,6 +11598,26 @@ function rrAxisTicks(bars, tf, X, PL, labW, slot, W){
 /* #2166: 최대 확대 시 슬롯 간격 대비 몸통이 너무 좁아 듬성듬성 벌어지지 않도록
    차트 폭에 맞춘 최소 표시 봉 수(슬롯 최대 24px · 몸통 최대 20px의 64% 비율 유지) */
 function mainMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 24) || 20); }
+/* #4993~#4994: 활성 지표의 최대 계산 기간(앞쪽 여유 봉, 최대 120봉) — 그만큼 앞을 확보해 왼쪽 끝부터 지표가 끊기지 않게 그린다 */
+function chartWarmupBars(inds){
+  let need = 0;
+  (inds || []).forEach(it => {
+    const n = Math.max(1, Math.min(300, Number(it.period) || 1));
+    let k = 0;
+    if (it.type === "ichimoku") k = Math.max(n, Math.max(2, Math.round(n * 26 / 9)));
+    else if (["ma","ema","vwma","wma","rsi","bb","env"].includes(it.type)) k = n;
+    if (k > need) need = k;
+  });
+  return Math.min(120, need);
+}
+function chartWarmupStart(total, minCount){
+  try{
+    const d = CH.data || {}; const tf = CH.tf || (d.tf || "D");
+    const inds = (CH.inds || []).filter(it => it.enabled && indVisibleAt(it, tf));
+    const warm = chartWarmupBars(inds);
+    return Math.max(0, Math.min(Math.max(0, total - Math.max(1, minCount)), warm));
+  }catch(e){ return 0; }
+}
 /* #2429~#2431: 영웅문 스타일 차트 조작 — 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소 · 하단 +/−/◀/▶/전체 */
 function chartViewState(){
   const cv = $("chart"), d = CH.data;
@@ -11559,6 +11634,7 @@ function chartSetView(start, count, opts){
   const nc = Math.max(st.minCount, Math.min(st.total, Math.round(count)));
   let ns = Math.round(Number(start) || 0);
   ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+  { const ws = chartWarmupStart(st.total, st.minCount); if (ws > 0 && ns < ws) ns = Math.min(ws, Math.max(0, st.total - nc)); }
   CH.view = {start: ns, count: nc, total: st.total};
   CH.follow = (o.follow != null) ? !!o.follow : (ns >= Math.max(0, st.total - nc));
   CH.selBox = null;
@@ -11585,7 +11661,13 @@ function chartPan(dir){
 }
 function chartResetView(){
   const d = CH.data;
-  CH.view = (d && d.bars && d.bars.length) ? {start: 0, count: d.bars.length} : null;
+  if (d && d.bars && d.bars.length){
+    const st = chartViewState();
+    const total = d.bars.length, minCount = st ? st.minCount : 1;
+    /* #4993~#4994: 전체 봉 보기에서도 앞쪽 지표 계산 기간(여유 봉)은 확보해 왼쪽 빈 구간 없이 그린다 */
+    const ws = Math.min(chartWarmupStart(total, minCount), Math.max(0, total - minCount));
+    CH.view = {start: ws, count: Math.max(minCount, total - ws)};
+  } else CH.view = null;
   CH.follow = true; CH.yScale = 1; CH.selBox = null;
   drawChart();
 }
@@ -11606,6 +11688,7 @@ function applyChartDragZoom(d0, ev){
     let nc = Math.max(1, Math.ceil((rel1 - rel0) * v0.count));
     if (nc < st.minCount){ const mid = ns + nc / 2; nc = st.minCount; ns = Math.round(mid - nc / 2); }
     ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+    { const ws = chartWarmupStart(st.total, st.minCount); if (ws > 0 && ns < ws) ns = Math.min(ws, Math.max(0, st.total - nc)); }
     CH.view = {start: ns, count: nc, total: st.total};
     CH.follow = (ns + nc >= st.total);
   } else {
@@ -11617,6 +11700,7 @@ function applyChartDragZoom(d0, ev){
     const anchor = v0.start + rel * v0.count;
     let ns = Math.round(anchor - rel * nc);
     ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+    { const ws = chartWarmupStart(st.total, st.minCount); if (ws > 0 && ns < ws) ns = Math.min(ws, Math.max(0, st.total - nc)); }
     CH.view = {start: ns, count: nc, total: st.total};
     CH.follow = (ns >= Math.max(0, st.total - nc));
   }
@@ -11711,8 +11795,16 @@ function drawChart(){
   // 기본 = 화면 폭에 맞춰 220~260봉 · 휠/좌로 드래그로 수집된 전체 봉(최대 2,500봉 = 약 10년치)까지 확장
   const plotW0 = Math.max(120, W - 4 - 124);
   const defCount = Math.max(60, Math.min(total, Math.min(260, Math.max(200, Math.round(plotW0 / 4.2)))));
-  if (!CH.view){ CH.view = {start: Math.max(0, total - defCount), count: defCount}; CH.follow = true; }
   const minMainCount = Math.min(total, mainMinBars(plotW0));
+  /* #4993~#4994: 처음 보여 줄 때도 앞쪽 여유 봉(활성 지표 최대 기간)만큼은 건너뛰고 보여 왼쪽 빈 구간을 없앤다 */
+  const _tfNow0 = CH.tf || (d.tf || "D");
+  const _enabled0 = (CH.inds || []).filter(it => it.enabled && indVisibleAt(it, _tfNow0));
+  const _warm0 = Math.min(Math.max(0, total - minMainCount), chartWarmupBars(_enabled0));
+  if (!CH.view){
+    let c0 = Math.min(defCount, total);
+    if (total - c0 < _warm0) c0 = Math.max(minMainCount, total - _warm0);
+    CH.view = {start: Math.max(0, total - c0), count: c0}; CH.follow = true;
+  }
   CH.view.count = Math.max(minMainCount, Math.min(total, Math.round(CH.view.count)));
   if (CH.follow) CH.view.start = Math.max(0, total - CH.view.count);   // v2.0.4 (1번): 최신 끝 실시간 추종
   CH.view.start = Math.max(0, Math.min(Math.round(CH.view.start), Math.max(0, total-CH.view.count)));
@@ -11753,9 +11845,15 @@ function drawChart(){
       else { rh.hidden = true; rh.classList.remove("drag"); }
     }
     const rt = $("btnRsiToggle");
-    if (rt){ rt.textContent = CH.rsiCollapsed ? "RSI 펴기" : "RSI 접기";
+    if (rt){ rt.hidden = rsiInds.length === 0;
+      /* #4965·#4967: RSI 글자 없이 접기/펼치기 + 얇은 꺾쇠 아이콘 */
+      const chev = CH.rsiCollapsed
+        ? '<path d="M3 1.5 L7 5 L3 8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
+        : '<path d="M1.5 3 L5 7 L8.5 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>';
+      rt.innerHTML = `<span>${CH.rsiCollapsed ? "펼치기" : "접기"}</span><svg class="rsi-chev" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true">${chev}</svg>`;
       rt.classList.toggle("on", !!CH.rsiCollapsed);
-      rt.title = CH.rsiCollapsed ? "접힌 RSI 패널 펴기 — 접힌 상태는 저장됩니다" : "차트 위 RSI 패널 접기 — 접힌 상태는 저장됩니다"; }
+      rt.title = CH.rsiCollapsed ? "RSI 패널 펼치기 — 접힌 상태는 저장됩니다" : "RSI 패널 접기 — 접힌 상태는 저장됩니다";
+      rt.setAttribute("aria-label", CH.rsiCollapsed ? "RSI 패널 펼치기" : "RSI 패널 접기"); }
   }
   const N = bars.length;
   const slot = plotW / N;
@@ -12168,7 +12266,7 @@ function drawChart(){
       };
       zoneFill(v => v > rUp, rUp, "rgba(255,184,48,.46)");      // 과매수 — 밝은 앰버
       zoneFill(v => v < rLo, rLo, "rgba(56,226,255,.36)");      // 과매도 — 밝은 시안
-      g.save(); g.strokeStyle = it.color; g.lineWidth = Math.max(1.1, Number(it.width) || 1.1); g.beginPath();
+      g.save(); g.strokeStyle = it.color; g.lineWidth = Math.max(0.3, Number(it.width) || 1.1); g.beginPath();
       let st = false;
       rr.forEach((v,i)=>{
         if (v==null){ st=false; return; }
@@ -12765,6 +12863,7 @@ function bindChartTouch(cv, o){
     if (!CH.view || !CH.data) return;
     const maxStart = Math.max(0, CH.data.bars.length - CH.view.count);
     CH.view.start = Math.min(Number(sl.value), maxStart);
+    { const st = chartViewState(); const ws = chartWarmupStart(CH.data.bars.length, st ? st.minCount : 1); if (ws > 0 && CH.view.start < ws) CH.view.start = Math.min(ws, maxStart); }
     CH.follow = (CH.view.start >= maxStart);
     drawChart();
   });
@@ -13358,11 +13457,36 @@ function renderIndices(s){
 }
 
 /* ---------- 설정/전략 폼 도구 ---------- */
-function fld(k, label, val, unit, scale, type){
+function fld(k, label, val, unit, scale, type, maxdigits){
   const v = (scale && scale !== 1 && val != null) ? (val/scale) : val;
+  /* #4936~#4938: maxdigits 를 주면 숫자 전용 칸(text + inputmode=numeric)으로 그리고 자릿수·칸 너비를 고정한다 */
+  if (maxdigits){
+    return `<div class="f2"><label title="${label}">${label}${unit?` <span class="u">${unit}</span>`:""}</label>
+    <input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-k="${k}" data-scale="${scale||1}" data-maxdigits="${maxdigits}" maxlength="${maxdigits}" style="--mdw:${maxdigits}" value="${v==null?'':v}"></div>`;
+  }
   return `<div class="f2"><label title="${label}">${label}${unit?` <span class="u">${unit}</span>`:""}</label>
     <input type="${type||'number'}" data-k="${k}" data-scale="${scale||1}" ${type==='text'?'data-text="1"':''} step="any" value="${v==null?'':v}"></div>`;
 }
+/* #4936~#4938: data-maxdigits 칸은 숫자만·최대 자릿수까지만 남긴다(input·붙여넣기 모두 input 이벤트로 처리, 캡처 단계라 다른 input 처리보다 먼저) */
+function enforceMaxDigits(el){
+  const md = parseInt(el.dataset.maxdigits || "0", 10);
+  if (!(md > 0)) return;
+  const old = el.value || "";
+  const pos = (typeof el.selectionStart === "number") ? el.selectionStart : old.length;
+  const digitsBefore = old.slice(0, pos).replace(/[^0-9]/g, "").length;
+  let v = old.replace(/[^0-9]/g, "");
+  if (v.length > md) v = v.slice(0, md);
+  if (v.length > 1) v = v.replace(/^0+(?=\d)/, "");
+  if (v === old) return;
+  el.value = v;
+  if (document.activeElement === el){
+    try { const p = Math.min(v.length, Math.max(0, digitsBefore)); el.setSelectionRange(p, p); } catch(e){}
+  }
+}
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (el && el.matches && el.matches("input[data-maxdigits]")) enforceMaxDigits(el);
+}, true);
 function chk(k, label, on){
   return `<label class="chk"><input type="checkbox" data-k="${k}" data-bool="1" ${on?"checked":""}> ${label}</label>`;
 }
@@ -13419,11 +13543,11 @@ function renderSettingsPage(){
     <div class="gbox">
       <div class="grp">모든 전략 합산 전체 상한 <span class="gsub">(안전장치 · 계좌 전체 기준)</span></div>
       <div class="sgrid">
-        ${fld('daily_loss_limit_krw','계좌 전체 일일 최대손실 한도 (0=제한 없음)', st.daily_loss_limit_krw, "원", 1)}
-        ${fld('budget_total','전체 총 매수 금액 한도 (0=무제한)', st.budget_total, "원", 1)}
-        ${fld('max_daily_buys','전체 일일 최대 매수 횟수 (0=무제한)', st.max_daily_buys, "회", 1)}
-        ${fld('max_positions','전체 최대 보유종목 수 (0=제한 없음)', st.max_positions, "종목", 1)}
-        ${fld('max_consecutive_losses','연속 손실 제한 (0=사용 안 함)', st.max_consecutive_losses, "회", 1)}
+        ${fld('daily_loss_limit_krw','계좌 전체 일일 최대손실 한도 (0=제한 없음)', st.daily_loss_limit_krw, "원", 1, null, 12)}
+        ${fld('budget_total','전체 총 매수 금액 한도 (0=무제한)', st.budget_total, "원", 1, null, 12)}
+        ${fld('max_daily_buys','전체 일일 최대 매수 횟수 (0=무제한)', st.max_daily_buys, "회", 1, null, 5)}
+        ${fld('max_positions','전체 최대 보유종목 수 (0=제한 없음)', st.max_positions, "종목", 1, null, 5)}
+        ${fld('max_consecutive_losses','연속 손실 제한 (0=사용 안 함)', st.max_consecutive_losses, "회", 1, null, 5)}
       </div>
       <!-- #4040: 20종목 하드 제한 해제 — 입력값 그대로 저장, 실시간 구독 한도(41종목) 초과 시에만 경고 -->
       <div class="setnote" id="maxPosNote">보유종목 최대 수는 대표님이 입력한 값 그대로 저장됩니다. <b>0</b>을 넣으면 제한 없음입니다.</div>
@@ -13433,9 +13557,9 @@ function renderSettingsPage(){
     <div class="gbox">
       <div class="grp">전략 개별 미설정 시 일괄 기본값</div>
       <div class="sgrid">
-        ${fld('budget_per_entry','기본 1회 진입금액', st.budget_per_entry, "원", 1)}
-        ${fld('virtual_cash','가상 연습 예수금', st.virtual_cash, "원", 1)}
-        ${fld('poll_seconds','감시 간격', st.poll_seconds, "초", 1)}
+        ${fld('budget_per_entry','기본 1회 진입금액', st.budget_per_entry, "원", 1, null, 12)}
+        ${fld('virtual_cash','최대 매수가능 예수금', st.virtual_cash, "원", 1, null, 12)}
+        ${fld('poll_seconds','감시 간격', st.poll_seconds, "초", 1, null, 4)}
       </div>
       <div class="setnote">전략 탭에서 전략별 값을 넣으면 그 값이 우선하고, 비어 있거나 <b>0</b> 이면 여기 기본값을 따릅니다.</div>
     </div>
