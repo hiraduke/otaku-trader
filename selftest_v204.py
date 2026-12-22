@@ -6562,6 +6562,126 @@ def t_ux_upgrade():
             pass
 
 
+# ---------------------------------------------------------------- #3824·#4199·#4221 원클릭 업데이터
+def t_oneclick_3824():
+    print("\n[1b] #3824·#4199·#4221 원클릭 업데이트 — 장 중 보호·가동 중 확인·Chrome 우선/기본 브라우저 폴백")
+    import contextlib
+    sys.path.insert(0, HERE)
+    import dashboard_updater as up
+    import web_dashboard as wd
+
+    ub = open(os.path.join(HERE, "업데이트_및_실행.bat"), "rb").read()
+    uc = ub.decode("utf-8")
+    check("#3824·#4221 업데이트_및_실행.bat — 장 중(09:00~15:30) 경고·확인 프롬프트(Y/N) · N 이면 취소",
+          "장 중(09:00~15:30)입니다. 업데이트 중 자동 주문이 잠깐 멈춥니다. 계속할까요? (Y/N)" in uc
+          and 'set /p "ANS=' in uc and 'if /i not "!ANS!"=="Y"' in uc
+          and "장 마감 후에 다시 실행해 주세요" in uc)
+    check("#3824·#4221 업데이트_및_실행.bat — 사전 확인(--preflight)으로 장 중·서버·가동 중 자동매매 확인 · 실전/가동 중 확인 문구",
+          "--preflight --port 8765" in uc and "PF_MARKET" in uc and "PF_BOTS" in uc and "PF_REAL" in uc
+          and "실전 자동매매가 실행 중입니다" in uc
+          and 'if /i not "!ANS2!"=="Y"' in uc and "계속할까요? (Y/N)" in uc)
+    check("#3824·#4199 업데이트_및_실행.bat — 옛 8765 서버 정리(--stop-old) 결과 안내 · Chrome 우선 안내 · 최종 실행은 open_dashboard.bat 하나 · CRLF",
+          "--stop-old --port 8765" in uc and 'set "STOPRC=%ERRORLEVEL%"' in uc
+          and "Chrome 우선" in uc and uc.count('call "%APP%open_dashboard.bat"') == 2
+          and ub.count(b"\n") == ub.count(b"\r\n") and not ub.startswith(b"\xef\xbb\xbf"))
+
+    from datetime import datetime as _dt
+    check("#3824 is_market_hours — 평일 09:00~15:30 만 장 중(09:00 포함·15:30 제외·주말 제외)",
+          up.is_market_hours(_dt(2026, 12, 21, 9, 0)) is True
+          and up.is_market_hours(_dt(2026, 12, 21, 10, 0)) is True
+          and up.is_market_hours(_dt(2026, 12, 21, 15, 29)) is True
+          and up.is_market_hours(_dt(2026, 12, 21, 8, 59)) is False
+          and up.is_market_hours(_dt(2026, 12, 21, 15, 30)) is False
+          and up.is_market_hours(_dt(2026, 12, 19, 10, 0)) is False)
+    hol = up.load_market_holidays(HERE)
+    check("#3824 휴장일(holidays.json) — 장 중 판정에서 제외 · 파일 없으면 빈 집합",
+          "2026-12-25" in hol and up.is_market_hours(_dt(2026, 12, 25, 10, 0), hol) is False
+          and up.load_market_holidays(os.path.join(WORK, "no_such_dir")) == set())
+    pf = up.preflight_status(HERE, 18499, now=_dt(2026, 12, 21, 10, 0))
+    check("#3824·#4221 preflight_status — ASCII KEY=VALUE · 서버 없음 0 · 장 중 MARKET=1",
+          isinstance(pf, dict) and set(("MARKET", "SERVER", "BUSY", "LABEL", "BOTS", "REAL")) <= set(pf)
+          and pf["MARKET"] == "1" and pf["SERVER"] == "0" and pf["REAL"] == "0"
+          and all(str(v).isascii() for v in pf.values()), str(pf))
+    check("#3824 preflight_lines — 배치 for /f 가 읽을 KEY=VALUE 줄 목록(장 외 MARKET=0)",
+          up.preflight_lines(HERE, 18499, now=_dt(2026, 12, 21, 15, 30))[0:1] == ["MARKET=0"]
+          and all("=" in ln and ln.isascii() for ln in up.preflight_lines(HERE, 18499, now=_dt(2026, 12, 21, 15, 30))))
+    _pfout = subprocess.run([sys.executable, os.path.join(HERE, "dashboard_updater.py"),
+                             "--app-dir", HERE, "--preflight", "--port", "18499"],
+                            cwd=HERE, capture_output=True, text=True, timeout=30)
+    check("#3824 dashboard_updater.py --preflight CLI — MARKET·SERVER·BUSY·LABEL·BOTS·REAL 출력",
+          _pfout.returncode == 0 and "MARKET=" in _pfout.stdout and "SERVER=0" in _pfout.stdout
+          and "BOTS=" in _pfout.stdout and "REAL=" in _pfout.stdout, str(_pfout.stdout)[:120])
+
+    # --- web_dashboard.open_dashboard_browser — Chrome 우선 + 기본 브라우저 폴백 1줄 안내 (#4199)
+    _orig = (wd.find_chrome_browser, wd.subprocess.Popen, wd.webbrowser.open, wd._chrome_candidates)
+    state = {"popen": [], "web": []}
+    try:
+        wd.find_chrome_browser = lambda: r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        wd.subprocess.Popen = lambda args, **kw: (state["popen"].append((list(args), kw)), object())[1]
+        wd.webbrowser.open = lambda url: (state["web"].append(url), True)[1]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = wd.open_dashboard_browser("http://127.0.0.1:8765/?v=abc1234")
+        check("#4199 Chrome 설치 시 — Chrome 우선 일반 창(--new-window · --app/--window-size 없음) · 기본 브라우저 안 부름",
+              ok is True and len(state["popen"]) == 1 and not state["web"]
+              and state["popen"][0][0][0].endswith("chrome.exe")
+              and state["popen"][0][0][1:] == ["--new-window", "http://127.0.0.1:8765/?v=abc1234"]
+              and "--app" not in " ".join(state["popen"][0][0])
+              and "--window-size" not in " ".join(state["popen"][0][0])
+              and out.getvalue().strip() == "", str(state["popen"])[:140])
+
+        state["popen"].clear(); state["web"].clear()
+        wd.find_chrome_browser = lambda: ""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = wd.open_dashboard_browser("http://127.0.0.1:8765/")
+        check("#4199 Chrome 미설치 — 시스템 기본 브라우저(webbrowser)로 폴백 + 콘솔 1줄 안내",
+              ok is True and not state["popen"] and state["web"] == ["http://127.0.0.1:8765/"]
+              and out.getvalue().strip() == "Chrome을 찾지 못해 기본 브라우저로 열었습니다.", out.getvalue().strip())
+
+        state["popen"].clear(); state["web"].clear()
+        wd.find_chrome_browser = lambda: "/usr/bin/chrome"
+        def _boom(*a, **k):
+            raise OSError("chrome launch failed")
+        wd.subprocess.Popen = _boom
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = wd.open_dashboard_browser("http://127.0.0.1:8765/")
+        check("#4199 Chrome 실행 실패 시에도 기본 브라우저로 폴백 + 1줄 안내",
+              ok is True and state["web"] == ["http://127.0.0.1:8765/"]
+              and out.getvalue().strip() == "Chrome을 찾지 못해 기본 브라우저로 열었습니다.")
+    finally:
+        wd.find_chrome_browser, wd.subprocess.Popen, wd.webbrowser.open, wd._chrome_candidates = _orig
+
+    try:
+        wd._chrome_candidates = lambda: ["/no/such/chrome", os.path.join(HERE, "README.md")]
+        found = wd.find_chrome_browser()
+        wd._chrome_candidates = lambda: ["/no/such/chrome"]
+        none_found = wd.find_chrome_browser()
+    finally:
+        wd._chrome_candidates = _orig[3]
+    check("#4199 find_chrome_browser — 실제 존재하는 후보만 고르고 없으면 빈 문자열",
+          found == os.path.join(HERE, "README.md") and none_found == "")
+
+    _wd_src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#4199 web_dashboard.py — Chrome 후보(Program Files·LOCALAPPDATA chrome.exe) + PATH(where chrome = shutil.which) · 폴백 안내 상수",
+          'CHROME_FALLBACK_NOTICE = "Chrome을 찾지 못해 기본 브라우저로 열었습니다."' in _wd_src
+          and "def find_chrome_browser" in _wd_src and "shutil.which" in _wd_src
+          and '"Google", "Chrome", "Application", "chrome.exe"' in _wd_src
+          and "PROGRAMFILES" in _wd_src and "LOCALAPPDATA" in _wd_src
+          and 'subprocess.Popen([chrome, "--new-window", url]' in _wd_src)
+
+    _orig_odb = wd.open_dashboard_browser
+    try:
+        wd.open_dashboard_browser = lambda url: url == "http://127.0.0.1:8765/"
+        rc0 = wd.main(["--open-url", "http://127.0.0.1:8765/"])
+        rc1 = wd.main(["--open-url", "http://127.0.0.1:8766/"])
+    finally:
+        wd.open_dashboard_browser = _orig_odb
+    check("#4199 web_dashboard.py --open-url — 공용 열기 함수의 결과를 종료 코드로 반환(성공 0·실패 1)",
+          rc0 == 0 and rc1 == 1)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -6576,6 +6696,7 @@ def main():
             print("대시보드가 뜨지 않았습니다")
             return 2
         t_version_files()
+        t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()
         t_port_cleanup()

@@ -18563,13 +18563,56 @@ def build_config(args):
 # ── #1643: 대시보드 브라우저 열기 — 단일 진입점 ────────────────────────────────
 # web_dashboard.py 직접 실행과 open_dashboard.bat · 업데이트_및_실행.bat(→ open_dashboard.bat)이
 # 모두 이 함수 하나로 브라우저를 연다. 예전 .bat 은 Chrome/Edge 를 --app + 작업 영역 전체 크기
-# (--window-size/--window-position)로 직접 띄워, 직접 실행(webbrowser.open 기본 창)보다 창이
+# (--window-size/--window-position)로 직접 띄워, 직접 실행(기본 브라우저 창)보다 창이
 # 훨씬 높고 크게 열렸다. 창 옵션을 바꿀 때는 이 함수 한 곳만 고치면 세 실행 경로가 함께 바뀐다.
+#   #4199: Google Chrome 우선 실행(일반 창, --new-window) — chrome.exe 표준 설치 경로와
+#          PATH(where chrome = shutil.which)에서 찾고, 없으면 시스템 기본 브라우저로 폴백하며
+#          콘솔에 1줄 안내를 남긴다.
 BROWSER_OPEN_URL_FLAG = "--open-url"
+CHROME_FALLBACK_NOTICE = "Chrome을 찾지 못해 기본 브라우저로 열었습니다."
+
+
+def _chrome_candidates():
+    """#4199: Chrome 실행 파일 후보 — Windows 표준 설치 경로와 PATH(where chrome / which chrome)."""
+    out = []
+    if os.name == "nt":
+        for env_name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base = os.environ.get(env_name)
+            if base:
+                out.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+    for name in ("chrome.exe", "chrome", "google-chrome", "google-chrome-stable",
+                 "chromium", "chromium-browser"):
+        try:
+            found = shutil.which(name)
+        except Exception:
+            found = None
+        if found:
+            out.append(found)
+    return out
+
+
+def find_chrome_browser():
+    """#4199: Chrome 실행 파일 경로 — 표준 경로 우선, PATH(where chrome) 보조, 없으면 빈 문자열."""
+    for path in _chrome_candidates():
+        if path and os.path.isfile(path):
+            return path
+    return ""
 
 
 def open_dashboard_browser(url):
-    """대시보드 URL 을 기본 브라우저로 연다 — 직접 실행·배치 파일 공용 단일 경로."""
+    """대시보드 URL 을 연다 — Chrome 우선(일반 창), 미설치 시 기본 브라우저 폴백 + 1줄 안내(#4199)."""
+    chrome = find_chrome_browser()
+    if chrome:
+        try:
+            subprocess.Popen([chrome, "--new-window", url],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except Exception:
+            pass
+    try:
+        print(CHROME_FALLBACK_NOTICE)
+    except Exception:
+        pass
     try:
         return bool(webbrowser.open(url))
     except Exception:
