@@ -1448,10 +1448,10 @@ class MarketData:
             if not key or not secret:
                 if real:
                     raise MarketUnavailable(
-                        "실전투자 키가 없습니다.  설정 탭의 증권사 연결 열쇠에서 "
+                        "실전투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
                         "실전투자 키를 저장하면 실전 시세·호가를 조회합니다.")
                 raise MarketUnavailable(
-                    "한투 모의투자 키가 없습니다.  설정 탭의 증권사 연결 열쇠에서 "
+                    "한투 모의투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
                     "한 번 저장하면 차트·잔고가 실제 모의투자 데이터로 채워집니다.")
             if _kb is None:
                 raise MarketUnavailable("매매 실행 엔진을 찾지 못해 시세를 부를 수 없습니다.")
@@ -2454,12 +2454,12 @@ class BotRunner:
         if key and secret:
             if mode in ("live", "real") and not account:
                 nm = "실전계좌번호" if real else "모의계좌번호"
-                return (f"{nm}가 없습니다.  설정 탭의 증권사 연결 열쇠에서 저장해 주세요.")
+                return (f"{nm}가 없습니다.  설정 탭의 증권사 API 관리에서 저장해 주세요.")
             return None
         if real:
-            return ("실전투자 키가 없습니다.  설정 탭의 증권사 연결 열쇠에서 "
+            return ("실전투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
                     "실전투자 키를 저장한 뒤 다시 시도해 주세요.")
-        return ("모의투자 키가 없습니다.  설정 탭의 증권사 연결 열쇠에서 "
+        return ("모의투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
                 "키를 저장한 뒤 다시 시도해 주세요.")
 
     def start(self, mode, once=False, force=False, account_id=None):
@@ -6649,7 +6649,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ind-legend .ind-chip[data-it="bb"] em,.ind-legend .ind-chip[data-it="env"] em{min-width:132px}
 .ind-legend .ind-chip[data-it="ichimoku"] em{min-width:100px}
 .ind-legend .ind-chip[data-it="rsi"] em{min-width:38px}
-.ind-legend .ind-chip[data-it="tra"] em{min-width:46px}
 .ind-bar>label,.ind-bar>.sep,.ind-bar>.grow,.ind-bar>.btn{flex:0 0 auto}
 @media (max-width:1200px){.ind-bar{flex-wrap:wrap}}
 /* #2912·#2919 관심종목 스크롤바 자리 고정 — 거래대금 숫자·머리글 가림 방지 */
@@ -6658,7 +6657,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 /* #2891~#2911 공통 3단 다중 우선순위 정렬 */
 .sortable-h{cursor:pointer;user-select:none;position:relative}
 .sortable-h:hover{color:#e6edf6}
-.sortable-h.sorted-h{color:#d6e6f8;background:rgba(91,127,168,.18);box-shadow:inset 0 -2px 0 #6b98c9}
+.sortable-h.sorted-h{color:#d6e6f8;background:rgba(91,127,168,.18);box-shadow:none;border-bottom:1px solid #6b98c9}
 .sort-badge{font-size:10px;color:#a9cdf0;margin-left:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .log-head{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:4px;padding:2px 8px;background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:11px;flex:0 0 auto}
 .log-head span:nth-child(n+2){text-align:left}
@@ -7125,7 +7124,7 @@ body{background:var(--bg-outer)}
 .subtabs{border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;overflow:hidden}
 .subtabs button{background:#1b232e;color:#9fb0c3;padding:5px 12px;min-height:28px;font-weight:500;position:relative;transition:background .12s,color .12s}
 .subtabs button:hover{background:#273545;color:#e8eff7}
-.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:inset 0 -2px 0 #7fb6ff}
+.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}
 .subtabs button + button{border-left:1px solid #31424f}
 .subtabs .cnt{color:#8fa3b8}
 .subtabs button.on .cnt{color:#cfe2f7}
@@ -7133,7 +7132,7 @@ body{background:var(--bg-outer)}
 .subtabs.pgsubtabs button{padding:8px 16px;border:1px solid transparent;border-radius:6px;background:#1b232e}
 .subtabs.pgsubtabs button + button{border-left:1px solid transparent}
 .subtabs.pgsubtabs button:hover{background:#263444;color:#fff;border-color:#3c5068}
-.subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:inset 0 -2px 0 #7fb6ff;color:#fff}
+.subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:none;color:#fff}
 .subtabs.group-tabs{overflow-x:hidden;overflow-y:auto}
 /* 4) 전체 화면 세로 간격·행간 여유 (#4119) */
 body{line-height:1.55}
@@ -7200,6 +7199,32 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
   .rail .rail-bottom button{flex:1 1 0;min-width:46px;min-height:30px;padding:4px 5px}
   .rail button svg,.rail .rail-bottom button svg{width:14px;height:14px}
 }
+/* ================= v2.0.5 PR #17 (#4269·#4283·#4288·#4291·#4312·#4313·#4316·#4317) 하위 탭 플랫 강조선 · 상단 바 버튼 통일 ================= */
+/* 1) #4269·#4312-2·#4313 전 화면 탭/버튼 — 두꺼운 파란 입체선(box-shadow inset·굵은 border-bottom) 제거 · 평평한 1px 선 통일 */
+.subtabs button{border-bottom:1px solid transparent}
+.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}
+.subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:none;color:#fff}
+/* 2) #4288-1·#4312-1 [전체] 토글 — 허용 모드가 모두 ON일 때만 초록 불빛 ON · 하나라도 OFF면 회색 OFF */
+.tabs button[data-mode="all"]{color:#aeb8c4}
+.tabs button[data-mode="all"] .dot{color:#4f5b6a;text-shadow:none}
+.tabs button[data-mode="all"].on{background:#12241d;border-color:#3f9d77;color:#dff3e9;box-shadow:none}
+.tabs button[data-mode="all"].on:hover{background:#152c23;border-color:#4fb98a;color:#fff}
+.tabs button[data-mode="all"].on .dot{background:none;color:#63e0ae;text-shadow:0 0 6px rgba(99,224,174,.95)}
+/* 3) #4288-2·#4291 상단 바 버튼 높이 통일(32px) · 글자↔테두리 여백 확대 · 비슷한 그룹끼리 폭 정렬 */
+.topbar1 #tabs button,.topbar1 #btnCompare,.topbar1 #btnSound{height:32px;min-height:32px;display:inline-flex;align-items:center;justify-content:center;line-height:1;border-radius:6px;font-size:13px;flex:0 0 auto}
+.topbar1 #tabs button{min-width:68px;padding:0 14px}
+.topbar1 #btnCompare{min-width:52px;padding:0 12px}
+.topbar1 #btnSound{min-width:104px;padding:0 14px}
+/* 4) #4316·#4317 메인 하단 3개 패널 헤더 칼정렬 — 좌측(잔고·수익률) 헤더 기준
+      헤더 padding·탭 버튼 높이를 같은 기준값(위 6px · 버튼 28px · 탭 줄 30px)으로 맞추고, 헤더 높이는 JS(syncBottomPanelHeads)가 좌측 높이에 맞춰 통일한다 */
+.mid-tables>.panel-head,.log-panel>.panel-head{align-items:flex-start}
+.mid-tables>.panel-head{padding:6px 8px}
+@media (max-width:1280px){.mid-tables>.panel-head{padding:6px 5px 2px}}
+.mid-tables #midTabs button,#midTabs button{min-height:28px}
+/* 탭 버튼 높이를 28px로 고정(글꼴 환경에 따라 29px로 커지지 않게) — 위·아래 여백을 같은 값으로 */
+.ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button{height:28px;padding-top:3px;padding-bottom:3px}
+/* 5) #4412·#4417 메인 4개 패널(관심종목 · 잔고·수익률 · 일지·체결 · 현황) 헤더 하단 구분선 — 동일한 1px 플랫 기준으로 통일 */
+.col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head{border-bottom:1px solid var(--line2);box-shadow:none}
 </style>
 </head>
 <body>
@@ -7250,8 +7275,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
   <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 켜짐</button>
   <!-- #4050·#4051: [실전 계좌 — 실제 자금이 주문됩니다] 경고 배지와 [● 실행 중 · 가상 연습] 중복 배지는 상단 바에서 제거 -->
   <div class="clock" id="clock"></div>
-  <!-- #4048: 상단 빌드 꼬리표는 버전만 — 커밋 해시·날짜는 설정 하단과 [버전 정보] 팝업으로 이동 -->
-  <div class="build-tag" id="buildTag" title="지금 실행 중인 빌드: __BUILD_TAG__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__ — 자세한 버전 정보는 왼쪽 [버전 정보]·설정 화면 하단">v__VERSION__</div>
+  <!-- #4288-3: 날짜 옆 중복 [v2.0.5] 배지 제거 — 버전은 좌측 로고 밑 MARKET TERMINAL · v2.0.5 와 [버전 정보]·설정 하단에만 표시 -->
   <!-- #2469: 상단 WS 연결 상태 한 칸 — 실시간 연결 정상 / 30초 조회로 전환 -->
   <span class="ws-chip off hdr-ws" id="hdrWsChip" title="실시간 시세 연결 상태">30초 조회로 전환</span>
 </header>
@@ -7780,14 +7804,14 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 
 <div class="page" id="page-settings" hidden>
   <div class="subtabs pgsubtabs" data-page="settings" id="settingsSubtabs">
-    <button data-sub="keys" class="on" title="증권사 연결 열쇠 — 남에게 보여주면 안 됨">증권사 연결 열쇠</button>
-    <button data-sub="collect" title="시세 가져오는 시간">시세 가져오는 시간</button>
-    <button data-sub="money" title="전체 돈과 안전장치">전체 돈과 안전장치</button>
-    <button data-sub="security" title="밖에서 들어올 때 비밀번호">밖에서 들어올 때 비밀번호</button>
+    <button data-sub="keys" class="on" title="증권사 API 관리 — 남에게 보여주면 안 됨">증권사 API 관리</button>
+    <button data-sub="collect" title="자료받기">자료받기</button>
+    <button data-sub="money" title="계좌 설정">계좌 설정</button>
+    <button data-sub="security" title="접속관리">접속관리</button>
   </div>
   <section class="panel" id="keysPanel">
     <div class="panel-head">
-      <h2>증권사 연결 열쇠 <span class="sub">복수 모의·실전 계좌를 등록하고 골라 씁니다 — 키 원문은 이 PC 보관함에만 저장되고 화면에는 끝 4자리만 표시 · 남에게 보여주면 안 됩니다</span></h2>
+      <h2>증권사 API 관리 <span class="sub">복수 모의·실전 계좌를 등록하고 골라 씁니다 — 키 원문은 이 PC 보관함에만 저장되고 화면에는 끝 4자리만 표시 · 남에게 보여주면 안 됩니다</span></h2>
       <span class="grow"></span>
       <span class="sub" id="keysFileSub"></span>
     </div>
@@ -7832,7 +7856,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
   </section>
   <section class="panel" id="collectPanel">
     <div class="panel-head">
-      <h2>시세 가져오는 시간 <span class="sub">이 PC 시세 보관함(일봉·분봉) — 장중 즉시 조회 · 일봉 최대 2,500봉</span></h2>
+      <h2>자료받기 <span class="sub">이 PC 시세 보관함(일봉·분봉) — 장중 즉시 조회 · 일봉 최대 2,500봉</span></h2>
       <span class="grow"></span>
       <span class="ws-chip off" id="wsChip">실시간 웹소켓 확인 중…</span>
     </div>
@@ -7893,7 +7917,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
   </section>
   <section class="panel" id="secPanel" hidden>
     <div class="panel-head">
-      <h2>밖에서 들어올 때 비밀번호 <span class="sub">외부 접속 통로 켜고 끄기 · 비밀번호 필수 · 조회 전용 분리 · 실패 5회 300초 차단</span></h2>
+      <h2>접속관리 <span class="sub">외부 접속 통로 켜고 끄기 · 비밀번호 필수 · 조회 전용 분리 · 실패 5회 300초 차단</span></h2>
       <span class="grow"></span>
       <span class="sub" id="authRoleSub"></span>
     </div>
@@ -7983,7 +8007,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
   </section>
   <section class="panel" id="setPanel">
     <div class="panel-head">
-      <h2>전체 돈과 안전장치 <span class="sub">전체 상한(안전장치) · 전략 미설정 시 일괄 기본값 · 시세 조회 키</span></h2>
+      <h2>계좌 설정 <span class="sub">전체 상한(안전장치) · 전략 미설정 시 일괄 기본값 · 시세 조회 키</span></h2>
       <span class="grow"></span>
       <button class="btn ghost xs" id="btnExportWl" title="관심종목 목록을 파일로 백업">관심종목 백업</button>
       <button class="btn ghost xs" id="btnImportWl" title="백업해 둔 관심종목 목록 불러오기">관심종목 불러오기</button>
@@ -8333,7 +8357,7 @@ let currentSub = "";
 function screenLabel(){
   try{
     if (page === "strategy") return "전략 · " + (currentSub === "strat" ? "자금·호가 설정" : "조건식 빌더");
-    if (page === "settings") return "설정 · " + ({keys:"증권사 연결 열쇠", collect:"시세 가져오는 시간", money:"전체 돈과 안전장치", security:"밖에서 들어올 때 비밀번호"}[currentSub] || currentSub || "");
+    if (page === "settings") return "설정 · " + ({keys:"증권사 API 관리", collect:"자료받기", money:"계좌 설정", security:"접속관리"}[currentSub] || currentSub || "");
     if (page === "perf") return "성과";
     return "메인";
   }catch(e){ return ""; }
@@ -9890,7 +9914,8 @@ function paintTopModeButtons(){
       // #4107·#4111: [전체] 토글 — 허용 모드가 모두 켜지면 ON, 일부만 켜지면 부분 표시(2/3), 하나도 아니면 OFF
       const allowed = allowedAllModes();
       const runs = allowed.filter(modeIsRunning);
-      const allOn = allowed.length > 0 && runs.length === allowed.length;
+      // #4312-1: 허용 모드가 "모두" 가동 중일 때만 ON · 하나라도 꺼져 있으면 OFF(부분 켜짐은 part)
+      const allOn = allowed.length > 0 && allowed.every(m => modeIsRunning(m));
       const part = runs.length > 0 && !allOn;
       const pending = RUN_PENDING.all || "";
       b.classList.toggle("on", allOn);
@@ -10051,7 +10076,26 @@ function render(s){
   watchFillSound(s);
   paintBucketList("retList", "retListHead", RET.period, RET.data);
   updateOrderForm();
+  try { syncBottomPanelHeads(); } catch(e){}
 }
+
+/* #4316·#4317: 메인 화면 하단(좌측 잔고·수익률 · 가운데 표 탭 · 우측 로그 탭) 3개 패널 헤더 높이 칼정렬
+   — 3개 헤더의 경계선(panel-head border-bottom)과 탭 줄이 같은 수평선에 오도록 높이를 통일한다(기준: 좌측 잔고·수익률).
+   #4412·#4417: 관심종목 헤더도 같은 줄에 세워 4개 패널 헤더의 1px 하단 구분선이 한 수평선에 오도록 한다. */
+function syncBottomPanelHeads(){
+  const left = document.querySelector('.col-left > .panel-head');
+  const ret = document.querySelector('.ret-panel .ret-head');
+  const mid = document.querySelector('.mid-tables > .panel-head');
+  const log = document.querySelector('.log-panel > .panel-head');
+  if (!left || !ret || !mid || !log) return;
+  [left, ret, mid, log].forEach(el => { el.style.minHeight = ''; });
+  if (window.innerWidth <= 1100) return;   // 1열 스택(좁은 화면)에서는 각자 자연 높이
+  const hs = [left, ret, mid, log].map(el => el.offsetHeight);
+  const h = Math.max.apply(null, hs);
+  if (!(h > 0)) return;
+  [left, ret, mid, log].forEach(el => { if (el.offsetHeight < h) el.style.minHeight = h + 'px'; });
+}
+window.addEventListener("resize", () => { clearTimeout(window.__bphT); window.__bphT = setTimeout(syncBottomPanelHeads, 90); });
 
 /* ---------- 주문표 · 10호가 호가창 ---------- */
 const ORD = {side:"buy", type:"market", code:""};
@@ -10089,10 +10133,10 @@ function ordExecInfo(){
   if (m === "dry"){ modeTxt = "가상 연습 (실제 돈 아님)"; cls = "mode-dry"; }
   else if (m === "live"){
     modeTxt = "모의 매매"; cls = "mode-live";
-    if (!hasAcct || !act.has_key) blockMsg = "모의 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 연결 열쇠에서 모의투자 계좌를 먼저 저장·선택해 주세요.";
+    if (!hasAcct || !act.has_key) blockMsg = "모의 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 모의투자 계좌를 먼저 저장·선택해 주세요.";
   } else {
     modeTxt = "실전 매매 (실제 돈)"; cls = "mode-real";
-    if (!hasAcct || !act.has_key) blockMsg = "실전 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 연결 열쇠에서 실전 계좌를 먼저 저장·선택해 주세요.";
+    if (!hasAcct || !act.has_key) blockMsg = "실전 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 실전 계좌를 먼저 저장·선택해 주세요.";
   }
   const acctTxt = hasAcct ? `${acctLabel || "계좌"}${acctNo ? " · " + acctNo : ""}` : (m === "dry" ? "가상 원장 (계좌 불필요)" : "지정된 계좌 없음");
   return {m, modeTxt, cls, acctTxt, blockMsg, hasAcct, keyOk};
@@ -10374,7 +10418,6 @@ function indLongName(it){
   if (it.type === "vwma") return `거래량가중 VWMA (${p})`;
   if (it.type === "wma") return `가중이평 WMA (${p})`;
   if (it.type === "rsi") return `RSI (${p})`;
-  if (it.type === "tra") return `거래대금 MA (${p})`;
   return indLabel(it);
 }
 /* #2677·#2678: 차트 매도 타점(▼) 옆에 표시할 짧은 매도 사유 — 손절·익절·수동 등 */
@@ -10403,8 +10446,7 @@ const IND_TYPES = [
   {v:"bb", label:"볼린저밴드 (BB)", mult:true},
   {v:"env", label:"엔벨로프 (Envelope, %)", mult:true},
   {v:"ichimoku", label:"일목균형표 (전환·기준선)", mult:false},
-  {v:"rsi", label:"RSI", mult:false},
-  {v:"tra", label:"거래대금 MA", mult:false}
+  {v:"rsi", label:"RSI", mult:false}
 ];
 function defaultInds(){
   return [
@@ -10414,8 +10456,7 @@ function defaultInds(){
     {id:"ma2",   type:"ma",   period:20, mult:1, enabled:true, color:"#8fae8b"},
     {id:"ma3",   type:"ma",   period:60, mult:1, enabled:true, color:"#b5839b"},
     {id:"vwma0", type:"vwma", period:50, mult:1, enabled:true, color:"#c0866a"},
-    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#a98bd0"},
-    {id:"tra0",  type:"tra",  period:20, mult:1, enabled:true, color:"#c9a86a"}
+    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#a98bd0"}
   ];
 }
 function indTypeLabel(t){ const f = IND_TYPES.find(x=>x.v===t); return f ? f.label : t; }
@@ -10424,7 +10465,6 @@ function indLabel(it){
   if (it.type === "bb") return `BB(${p},${m})`;
   if (it.type === "env") return `ENV(${p},${m}%)`;
   if (it.type === "ichimoku") return `일목(${p},${Math.max(2, Math.round(p*26/9))})`;
-  if (it.type === "tra") return `거래대금 MA${p}`;
   if (it.type === "ma") return `MA ${p}`;
   if (it.type === "ema") return `EMA ${p}`;
   if (it.type === "vwma") return `VWMA(${p})`;
@@ -10466,6 +10506,8 @@ function normalizeInd(it, i){
 function loadInds(){
   let arr = null;
   try { arr = JSON.parse(localStorage.getItem("kisDashChartInds") || "null"); } catch(e){}
+  // #4401·#4402: 거래대금 차트 이평라인(tra) 제거 — 저장된 옛 항목도 조용히 버린다(MA로 바꿔 그리지 않음)
+  if (Array.isArray(arr)) arr = arr.filter(x => x && x.type !== "tra");
   if (!Array.isArray(arr) || !arr.length) arr = defaultInds();
   CH.inds = arr.map(normalizeInd);
 }
@@ -10514,7 +10556,6 @@ function computeIndSeries(it, bars){
   if (it.type === "vwma") return {lines:[{arr:_vwma(closes,vols,n), color:it.color, width:1.2}]};
   if (it.type === "wma") return {lines:[{arr:_wma(closes,n), color:it.color, width:1.2}]};
   if (it.type === "rsi") return {rsi:_rsi(closes,n), color:it.color};
-  if (it.type === "tra"){ const trs = bars.map(b=>b.t || b.c*b.v); return {tra:_sma(trs,n), color:it.color}; }
   if (it.type === "bb"){
     const mid = _sma(closes,n); const k = Number(it.mult)||2; const up = [], lo = [];
     for (let i=0;i<closes.length;i++){
@@ -10647,6 +10688,9 @@ function openIndCfg(){
         <label>선 모양 <select data-if="line">${styleOpts(it.line || "solid")}</select></label>
       </div>`;
     return `<div class="ir-head" title="지표 종류·기간·배수로 자동 이름">${esc(indLongName(it))}</div>
+      <div class="ir-row" title="체크를 끄면 이 지표를 차트와 상단 범례에서 숨깁니다 — 꺼 둔 지표도 여기서 바로 다시 켤 수 있습니다">
+        <label><input type="checkbox" data-if="enabled" ${it.enabled !== false ? "checked" : ""}> 차트에 표시</label>
+      </div>
       <div class="ir-row">
         <label>종류 <select data-if="type">${typeOpts(it.type)}</select></label>
         <label>기간 <input type="number" data-if="period" value="${it.period}" min="1" max="300"></label>
@@ -10689,6 +10733,7 @@ function openIndCfg(){
   const readDetailDom = () => {
     const root = $("cfgDetail"), it = draft[sel]; if (!root || !it) return;
     const g = f => root.querySelector(`[data-if="${f}"]`);
+    if (g("enabled")) it.enabled = g("enabled").checked;
     if (g("type")) it.type = g("type").value;
     if (g("period")) it.period = Math.max(1, Math.min(300, parseInt(g("period").value, 10) || it.period));
     if (g("mult")) it.mult = Math.max(0.1, Math.min(50, parseFloat(g("mult").value) || it.mult));
@@ -10771,7 +10816,14 @@ function openIndCfg(){
       "적용",
       () => {
         readListDom(); readDetailDom();
-        draft.forEach((it, i) => { draft[i] = normalizeInd(it, i); draft[i].enabled = CH.inds && CH.inds[i] ? CH.inds[i].enabled !== false : true; });
+        // #4417·#4439: 배열 인덱스(i)가 아니라 지표 id로 기존 표시 상태(enabled)를 유지한다 —
+        //   꺼 둔 지표가 있는 상태에서 새 지표를 추가해도 인덱스가 밀려 새 지표가 꺼지지 않는다.
+        //   새로 추가한 지표(id가 기존 CH.inds에 없음)는 항상 차트에 표시(enabled:true)로 저장한다.
+        const prevById = new Map((CH.inds || []).map(x => [x.id, x.enabled !== false]));
+        draft.forEach((it, i) => {
+          draft[i] = normalizeInd(it, i);
+          draft[i].enabled = prevById.has(draft[i].id) ? draft[i].enabled !== false : true;
+        });
         CH.inds = draft.map(normalizeInd);
         saveInds();
         // #2951~#2957 RSI 70↑/30↓ 기준값 변경 저장
@@ -11399,7 +11451,7 @@ function drawChart(){
   };
   enabledInds.forEach(it => {
     const s = indData[it.id];
-    if (!s || it.type === "rsi" || it.type === "tra") return;
+    if (!s || it.type === "rsi") return;
     const L = it.lines || {};
     if (it.type === "bb"){
       const up = slc(s.up), lo = slc(s.lo), mid = slc(s.mid);
@@ -11606,22 +11658,7 @@ function drawChart(){
     const y = Math.round(VY(vals[i]));
     g.fillRect(bodyGeom(i).x0, y, bodyGeom(i).w, Math.max(1, Math.round(panV.y+panV.h-y)));
   });
-  const vline = (arr, color, dash) => {
-    g.save(); g.strokeStyle = color; g.lineWidth = 1.2; if (dash) g.setLineDash(dash);
-    g.beginPath(); let st=false;
-    arr.forEach((v,i)=>{
-      if (v==null){ st=false; return; }
-      const vv = bottom==="value" ? v/1e8 : v;
-      const x=X(i), y=VY(vv);
-      if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y);
-    });
-    g.stroke(); g.restore();
-  };
   if (bottom==="value"){
-    enabledInds.filter(it => it.type === "tra").forEach(it => {
-      const s = indData[it.id];
-      if (s && s.tra) vline(slc(s.tra), it.color, null);
-    });
     if (o.trLine){
       // v2.0.4 (12번): 거래대금 기준선 — 억 단위 사용자 입력값(trLineValue)을 즉시 반영
       const lim = Number(o.trLineValue != null ? o.trLineValue : 100);
@@ -11638,7 +11675,6 @@ function drawChart(){
     g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
     g.fillText("거래대금", panV.x+4, panV.y+12);
   } else {
-    if (enabledInds.some(it => it.type === "tra")) vline(_sma(bars.map(b=>b.v||0), 20), "#b79a52", null);
     g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
     g.fillText("거래량", panV.x+4, panV.y+12);
   }
@@ -11785,8 +11821,6 @@ function drawChart(){
       valsNow[it.id] = (t!=null || b2!=null) ? `전 ${t!=null ? n(Math.round(t)) : "—"} 기 ${b2!=null ? n(Math.round(b2)) : "—"}` : "";
     } else if (it.type === "rsi"){
       const v = s.rsi[gi]; valsNow[it.id] = v!=null ? Number(v).toFixed(1) : "";
-    } else if (it.type === "tra"){
-      const v = s.tra ? s.tra[gi] : null; valsNow[it.id] = v!=null ? (v/1e8).toFixed(1)+"억" : "";
     } else {
       const ln = (s.lines||[])[0]; const v = ln && ln.arr ? ln.arr[gi] : null;
       valsNow[it.id] = v!=null ? n(Math.round(v)) : "";
@@ -11942,8 +11976,6 @@ function indTipHtml(idx){
       out.push(`<div class="r"><span>${nm}</span><span>${t!=null?px(Math.round(t)):"—"} / ${b2!=null?px(Math.round(b2)):"—"}</span></div>`);
     } else if (it.type === "rsi"){
       const v = s.rsi[idx]; out.push(`<div class="r"><span>${nm}</span><span>${v!=null?Number(v).toFixed(1):"—"}</span></div>`);
-    } else if (it.type === "tra"){
-      const v = s.tra ? s.tra[idx] : null; out.push(`<div class="r"><span>${nm}</span><span>${v!=null?eok(v):"—"}</span></div>`);
     } else {
       const ln = (s.lines||[])[0]; const v = ln && ln.arr ? ln.arr[idx] : null;
       out.push(`<div class="r"><span>${nm}</span><span>${v!=null?px(Math.round(v)):"—"}</span></div>`);
@@ -12870,7 +12902,7 @@ function showPage(p){
   if (p === "strategy"){ renderStrategyPage(); restorePageSub("strategy"); }
   if (p === "settings"){ renderSettingsPage(); restorePageSub("settings"); if (typeof paintViewportInfo === "function") paintViewportInfo(); }
   if (p === "perf") loadPerformance(perfPeriod);
-  if (p === "main"){ drawChart(); drawReturns(); }
+  if (p === "main"){ drawChart(); drawReturns(); try { syncBottomPanelHeads(); } catch(e){} }
 }
 document.querySelectorAll("#pagetabs button").forEach(b=>{ b.onclick = ()=> showPage(b.dataset.page); });
 document.querySelectorAll("#rail button").forEach(b=>{ b.onclick = ()=> showPage(b.dataset.page); });
@@ -13134,7 +13166,7 @@ function stratBuyCard(st){
           ${segField('p_split_unit','간격 단위', [["pct","%"],["tick","호가(틱)"]], p.split_unit || "pct")}
           ${segField('p_split_dir','배치 방향', [["down","아래로"],["both","위아래"]], p.split_dir || "down")}
         </div>
-        <div class="setnote">비어 있거나 <b>0</b> 인 칸(1회 진입금액·동시 보유종목·손실한도)은 설정 탭의 <b>전체 돈과 안전장치</b> 일괄 기준을 따릅니다.</div>
+        <div class="setnote">비어 있거나 <b>0</b> 인 칸(1회 진입금액·동시 보유종목·손실한도)은 설정 탭의 <b>계좌 설정</b> 일괄 기준을 따릅니다.</div>
       </div>
     </div>
   </div>`;
@@ -15300,7 +15332,7 @@ async function connPollOnce(){
   try{
     const r = await api("/api/auth/sessions?limit=50&offset=0");
     connApplySessions(r);
-    // 설정 > 밖에서 들어올 때 비밀번호 화면을 보고 있으면 목록도 새로고침 없이 갱신
+    // 설정 > 접속관리 화면을 보고 있으면 목록도 새로고침 없이 갱신
     try {
       const sec = $("secPanel");
       if (page === "settings" && sec && !sec.hidden && AUTH_SESS.length <= AUTH_PAGE.size) loadAuthSessions(false);
@@ -15599,7 +15631,7 @@ const VER_HISTORY = [
   {v:"2.0.3", date:"2026-12-19", items:[
     "전 종목 2군 스캐너 → 1군 40종목 동적 편입·편출 · 매매 엔진 실시간 연결",
     "D-NXT(애프터→프리마켓) 가상 체결 · 실전 NXT 게이트 잠금",
-    "외부 접속 잠금(운영자/조회 전용) · 로그인 5회 실패 300초 차단 · 분봉 DB 읽기 전용 내보내기",
+    "접속관리(운영자/조회 전용) · 로그인 5회 실패 300초 차단 · 분봉 DB 읽기 전용 내보내기",
     "야간 전 종목 백업 수집 · 실시간 웹소켓 틱 · 오프라인 호가 연동",
     "차트 X/Y축 드래그·더블클릭 · 전략 편집 필터 · 조건 만족 종목 필터 · 시뮬레이션 분봉 펼침",
   ]},

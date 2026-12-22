@@ -198,7 +198,7 @@ def t1_화면():
     check("모드 탭 한글 표기(가상 연습·모의 매매·실전 매매)",
           all(k in html for k in ('data-mode="dry"', 'data-mode="live"', 'data-mode="real"',
                                   "가상 연습", "모의 매매", "data-tip")))
-    check("API 키 설정 카드 UI", all(k in html for k in ("증권사 연결 열쇠", "btnSavePaperAcct", "btnSaveRealAcct", "btnTokenReset", "keyRealAppKey", "stPaperAppKey"))
+    check("API 키 설정 카드 UI", all(k in html for k in ("증권사 API 관리", "btnSavePaperAcct", "btnSaveRealAcct", "btnTokenReset", "keyRealAppKey", "stPaperAppKey"))
           and 'id="btnSaveKeys"' not in html)
     check("#913·#914 키 화면 — 중복 [키 저장] 버튼 제거 · [토큰 초기화] 경고색(btn warn) · 평소 사용 금지 안내",
           'class="btn warn sm" id="btnTokenReset"' in html and "평소에는 누르지 말고" in html

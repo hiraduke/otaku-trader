@@ -721,7 +721,7 @@ def integration():
     check("HTML 200", st == 200 and "text/html" in hdr.get("Content-Type", ""))
     need_html = ["조건식 빌더", "영웅문 스타일", "ruleRows", "prevChart", "prevHover", "btnRunBacktest",
                  "btnExportAnalysis", "btnExportAnalysisMd", "btnExportLogAnalysis",
-                 "시세 가져오는 시간", "collectEnabled", "collectPreset", "collectTime", "btnCollectNow",
+                 "자료받기", "collectEnabled", "collectPreset", "collectTime", "btnCollectNow",
                  "collectStats", "wsChip", "stratVtabs", "btnGroupManage", "sc-en", "sc-ctl",
                  "전략 편집", "structGroupList", "structStratList", "btnStructAddGroup", "btnStructAddStrat",
                  "빈 전략", "기존 복제", "prevOx", "btnScanRules", "rule-grip", "bulkBox", "chQuery", "btnSound",

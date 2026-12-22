@@ -1340,19 +1340,23 @@ def t_ui():
                 return r ? {l: Math.round(r.left), r: Math.round(r.right)} : null; };
             const bar = document.querySelector('.topbar.topbar1');
             const inBar = id => { const el = document.getElementById(id); return !!(el && bar.contains(el)); };
-            return {sound: x('btnSound'), clock: x('clock'), tag: x('buildTag'), ws: x('hdrWsChip'),
+            return {sound: x('btnSound'), clock: x('clock'), ws: x('hdrWsChip'),
                     grow: !!document.querySelector('.topbar1 .grow'),
                     pill: !!document.querySelector('.topbar1 .pill'), realWarn: !!document.getElementById('realWarn'),
                     startInBar: inBar('btnStart'), stopInBar: inBar('btnStop'), srvInBar: inBar('btnServerStop'),
-                    buildTxt: (document.getElementById('buildTag')||{}).textContent || '', barText: bar.innerText};
+                    tagGone: !document.getElementById('buildTag') && !bar.querySelector('.build-tag'),
+                    hdrVerTxt: (document.getElementById('hdrVer')||{}).textContent ? document.getElementById('hdrVer').textContent.trim() : '',
+                    barText: bar.innerText};
         })()""")
-        check("#4048·#4050·#4051·#4105 상단 바 정리 — [실전 계좌] 경고·'실행 중' 중복 배지 제거 · 빌드 꼬리표 버전만(해시·날짜 없음) · 시작/중지·서버 버튼 없음 · [체결음] 옆 시계·빌드",
+        check("#4048·#4050·#4051·#4105·#4288-3 상단 바 정리 — [실전 계좌] 경고·'실행 중' 중복 배지 제거 · 날짜 옆 중복 [v2.0.5] 배지 제거(좌측 로고 밑 MARKET TERMINAL · v2.0.5 한 곳만) · 시작/중지·서버 버튼 없음 · [체결음] 옆 시계",
               (not hdr_att["pill"]) and (not hdr_att["realWarn"]) and (not hdr_att["startInBar"]) and (not hdr_att["stopInBar"]) and (not hdr_att["srvInBar"])
-              and hdr_att["buildTxt"].strip() == "v2.0.5" and "a485f42" not in hdr_att["barText"] and "12-22" not in hdr_att["barText"]
+              and hdr_att["tagGone"] and hdr_att["hdrVerTxt"] == "MARKET TERMINAL · v2.0.5"
+              and hdr_att["barText"].upper().count("V2.0.5") == 1
+              and "a485f42" not in hdr_att["barText"] and "12-22" not in hdr_att["barText"]
               and "실전 계좌 — 실제 자금이 주문됩니다" not in hdr_att["barText"] and "실행 중 ·" not in hdr_att["barText"]
-              and bool(hdr_att["sound"] and hdr_att["clock"] and hdr_att["tag"] and hdr_att["ws"]) and not hdr_att["grow"]
+              and bool(hdr_att["sound"] and hdr_att["clock"] and hdr_att["ws"]) and not hdr_att["grow"]
               and 0 <= hdr_att["clock"]["l"] - hdr_att["sound"]["r"] <= 16
-              and 0 <= hdr_att["tag"]["l"] - hdr_att["clock"]["r"] <= 16, str(hdr_att))
+              and 0 <= hdr_att["ws"]["l"] - hdr_att["clock"]["r"] <= 20, str(hdr_att))
         pg.click('#rail button[data-page="settings"]')
         time.sleep(0.8)
         rl1 = pg.evaluate("({on: [...document.querySelectorAll('#rail button.on')].map(b=>b.dataset.page), settings: !document.getElementById('page-settings').hidden, main: document.getElementById('page-main').hidden})")
@@ -2232,8 +2236,9 @@ def t_ui():
               and ly2["edW"] == ly0["edW"] and ly2["pbW"] == ly0["pbW"],
               f"{ly1['pbH']}→{ly2['pbH']}")
 
-        bt = pg.evaluate("(() => { const el=document.getElementById('buildTag'); return el ? el.textContent.trim() : ''; })()")
-        check("#859 상단 빌드 꼬리표 표시 유지", bool(bt) and "v2.0.5" in bt, bt[:70])
+        bt = pg.evaluate("(() => { const bar=document.querySelector('.topbar.topbar1'); const el=document.getElementById('buildTag'); const hv=document.getElementById('hdrVer'); return {tag: !!el, inBar: !!(bar && bar.querySelector('.build-tag')), ver: hv ? hv.textContent.trim() : '', verCount: bar ? (bar.innerText.toUpperCase().split('V2.0.5').length - 1) : 0}; })()")
+        check("#4288-3 날짜 옆 중복 [v2.0.5] 배지 제거 — 상단 바 버전 표시는 좌측 로고 밑 MARKET TERMINAL · v2.0.5 한 곳만",
+              (not bt["tag"]) and (not bt["inBar"]) and bt["ver"] == "MARKET TERMINAL · v2.0.5" and bt["verCount"] == 1, str(bt))
         pg.evaluate("showPage('main')")
         time.sleep(0.5)
 
@@ -3177,8 +3182,8 @@ def t_autoupdate(dash_pid=None):
           str({k: j.get(k) for k in ("pid", "code_hash", "build", "started_at")})[:140])
     st, raw, _ = req("/")
     html = raw.decode("utf-8", "replace")
-    check("HTML — 상단 빌드 꼬리표 #buildTag(v2.0.5 · 커밋/파일시각) · 버전 모달 빌드 정보 · 자리표시자 남김 없음",
-          'id="buildTag"' in html and str(j.get("build") or "@@") in html
+    check("HTML — 상단 바의 날짜 옆 중복 빌드 배지 제거(#4288-3) · 설정 하단 빌드 정보(#settingsBuildInfo) · 버전 모달 빌드 정보 · 자리표시자 남김 없음",
+          'id="buildTag"' not in html and 'id="settingsBuildInfo"' in html and str(j.get("build")) in html
           and "빌드 " in html and "vbuild" in html
           and not any(p in html for p in ("__BUILD_TAG__", "__BUILD_SHA__", "__BUILD_UPDATED__", "__CODE_HASH__")),
           str(j.get("build"))[:80])
@@ -5649,7 +5654,7 @@ def t_ux_upgrade():
                     cl: cl.length ? {body: cl[0].body, detail: cl[0].detail} : null};
         })()""")
         check("#3868 계좌 전체 자금·안전 빈 화면 복구 — 탭 진입·주기 갱신 때 입력칸 재생성 · 더보기 전체 표시 중 숨김(has_more true 때만 보임) · 동명 배지 지금 접속 중만",
-              extra_rt["n1"] >= 8 and extra_rt["n2"] >= 8 and "전체 돈과 안전장치" in extra_rt["h2"] and extra_rt["moreHidden"] and extra_rt["moreShown"] and not extra_rt["mong"], str(extra_rt)[:300])
+              extra_rt["n1"] >= 8 and extra_rt["n2"] >= 8 and "계좌 설정" in extra_rt["h2"] and extra_rt["moreHidden"] and extra_rt["moreShown"] and not extra_rt["mong"], str(extra_rt)[:300])
         check("#3868 버전 관리 히스토리 — 읽기 전용 모달 [취소] 숨김 · 'v2.0.5 2026-12-20'·'현재 v2.0.5 빌드' 띄어쓰기",
               extra_rt["cancelHidden"] and "v2.0.5 2026-12-20" in extra_rt["vextra"] and "현재 v2.0.5빌드" not in extra_rt["vbody"], str(extra_rt)[:300])
         check("#3868 수집 라벨 혼선 — '자동 수집 사용'·'야간 백업 사용' 중립 라벨 + 상태 배지(켜짐/꺼짐)",
@@ -6430,6 +6435,177 @@ def t_ux_upgrade():
               and pr15t["extPart"]["cnt"] == "1/2"
               and (not pr15t["barBtns"]["start"]) and (not pr15t["barBtns"]["stop"]) and (not pr15t["barBtns"]["pill"]) and "체결음" in pr15t["barBtns"]["sound"],
               str(pr15t)[:420])
+        # (6-1) PR #17 — #4288-1·#4312-1 [전체] 토글 불빛 · #4288-2·#4291 상단 바 버튼 높이·여백 통일 · #4269·#4312-2·#4313 하위 탭 평랕 1px 선 · #4283 설정 탭 이름 · #4316·#4317 하단 3개 패널 헤더 칼정렬
+        pr17t = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const orig = state;
+            const q = m => document.querySelector(`#tabs button[data-mode="${m}"]`);
+            const mk = (modes) => { const s = JSON.parse(JSON.stringify(orig)); s.real_trade_local = true;
+              s.bot = Object.assign({}, s.bot || {}, {running: modes.length > 0, running_modes: modes,
+                workers:{dry:{running:modes.includes('dry'),label:'가상 연습'}, live:{running:modes.includes('live'),label:'모의 매매'}, real:{running:modes.includes('real'),label:'실전 매매'}}});
+              return s; };
+            const rgbSum = v => (String(v).match(/\\d+/g) || []).slice(0,3).reduce((a,b) => a + Number(b), 0);
+            const snap = async (modes) => {
+              setRealTradeLocal(true); state = mk(modes); renderBot(state); paintTopModeButtons();
+              await wait(240);
+              const all = q('all'), dot = all.querySelector('.dot'), cs = getComputedStyle(all), dcs = getComputedStyle(dot);
+              return {cls: all.className, pressed: all.getAttribute('aria-pressed'), txt: all.innerText.trim(),
+                      dotColor: dcs.color, dotSum: rgbSum(dcs.color), dotShadow: dcs.textShadow,
+                      borderCol: cs.borderTopColor, bg: cs.backgroundColor, cnt: (document.getElementById('allCnt')||{}).textContent || ''};
+            };
+            const out = {};
+            out.off = await snap([]);
+            out.one = await snap(['dry']);
+            out.two = await snap(['dry','live']);
+            out.all = await snap(['dry','live','real']);
+            window.__pr17orig = orig;
+            return out;
+        })()""")
+        check("#4288-1·#4312-1 [전체] 토글 불빛 — 3모드 모두 OFF면 회색 OFF(초록 아님 · .on 없음) · 하나만/둘만 켜지면 부분 표시(1/3·2/3) · 3모드 모두 ON일 때만 .on+aria-pressed=true+초록 불빛",
+              "on" not in (pr17t["off"]["cls"] or "").split() and "part" not in (pr17t["off"]["cls"] or "").split()
+              and pr17t["off"]["pressed"] == "false" and pr17t["off"]["dotSum"] <= 350 and pr17t["off"]["bg"] != "rgb(18, 36, 29)"
+              and "part" in (pr17t["one"]["cls"] or "").split() and "on" not in (pr17t["one"]["cls"] or "").split()
+              and pr17t["one"]["pressed"] == "false" and pr17t["one"]["cnt"] == "1/3"
+              and "part" in (pr17t["two"]["cls"] or "").split() and "on" not in (pr17t["two"]["cls"] or "").split()
+              and pr17t["two"]["cnt"] == "2/3"
+              and "on" in (pr17t["all"]["cls"] or "").split() and pr17t["all"]["pressed"] == "true"
+              and pr17t["all"]["dotSum"] >= 400 and "none" not in (pr17t["all"]["dotShadow"] or "")
+              and pr17t["all"]["borderCol"] == "rgb(63, 157, 119)" and pr17t["all"]["bg"] == "rgb(18, 36, 29)", str(pr17t)[:420])
+        pg.evaluate("(() => { state = window.__pr17orig; delete window.__pr17orig; setRealTradeLocal(!!(state && state.real_trade_local === true)); renderBot(state); paintTopModeButtons(); })()")
+        _js17bar = """(() => {
+            const box = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+              return {h: Math.round(r.height), w: Math.round(r.width), top: Math.round(r.top), padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight)}; };
+            const tabs = [...document.querySelectorAll('#tabs button')];
+            const cmp = document.getElementById('btnCompare'), snd = document.getElementById('btnSound');
+            const hdr = document.querySelector('.topbar.topbar1');
+            return {tabs: tabs.map(box), cmp: box(cmp), sound: box(snd), hdrH: Math.round(hdr.getBoundingClientRect().height),
+                    hdrSW: hdr.scrollWidth, hdrCW: hdr.clientWidth, vw: innerWidth};
+        })()"""
+        _js17panels = """(() => {
+            const q = s => document.querySelector(s);
+            const box = el => { const b = el.getBoundingClientRect(); return {t: Math.round(b.top), b: Math.round(b.bottom), h: Math.round(b.height)}; };
+            const lh0 = q('.col-left > .panel-head');
+            const rh = q('.ret-panel .ret-head'), mh = q('.mid-tables > .panel-head'), lh = q('.log-panel > .panel-head');
+            const on = el => { const c = getComputedStyle(el); return c.boxShadow + '|' + c.borderBottomWidth + '|' + c.borderBottomStyle; };
+            const bb = el => { const c = getComputedStyle(el); return c.borderBottomWidth + ' ' + c.borderBottomStyle + ' ' + c.borderBottomColor; };
+            return {left: box(lh0), ret: box(rh), mid: box(mh), log: box(lh),
+                    bb: [lh0, rh, mh, lh].map(bb),
+                    btns: [q('#retStrategy button'), q('#midTabs button'), q('#logTabs button')].map(b => Math.round(b.getBoundingClientRect().height)),
+                    flat: [q('#retStrategy button.on'), q('#midTabs button.on'), q('#logTabs button.on')].map(on)};
+        })()"""
+        for _vw in (1920, 1280):
+            pg.set_viewport_size({"width": _vw, "height": 1024}); time.sleep(0.8)
+            pr17g = pg.evaluate(_js17bar)
+            _hs = [x["h"] for x in pr17g["tabs"]] + [pr17g["cmp"]["h"], pr17g["sound"]["h"]]
+            _ws = [x["w"] for x in pr17g["tabs"]]
+            check(f"#4288-2·#4291 상단 바 버튼 통일 @ {_vw} — 모드 4버튼·[비교]·[체결음을] 높이 동일(≥30px) · 글자↔테두리 좌우 여백 ≥12px · 모드 4버튼 폭 정렬 · 한 줄(줄바꿈 없음)로 넘침 없음",
+                  len(set(_hs)) == 1 and _hs[0] >= 30
+                  and all(x["padL"] >= 12 and x["padR"] >= 12 for x in pr17g["tabs"]) and pr17g["cmp"]["padL"] >= 12 and pr17g["sound"]["padL"] >= 14
+                  and len(set(_ws)) == 1 and pr17g["hdrH"] <= 60 and pr17g["hdrSW"] <= pr17g["hdrCW"] + 1
+                  and len(set([x["top"] for x in pr17g["tabs"]] + [pr17g["cmp"]["top"], pr17g["sound"]["top"]])) == 1,
+                  str(pr17g)[:420])
+            pr17p = pg.evaluate(_js17panels)
+            check(f"#4316·#4317 메인 하단 3개 패널 헤더 칼정렬 @ {_vw} — 잔고·수익률/표 탭/로그 탭 헤더 높이·아래 수평선 동일(좌측 기준) · 탭 버튼 높이 동일 · 우측 두 탭줄의 첫 번째 상단선이 좌측과 같은 높이",
+                  pr17p["ret"]["t"] == pr17p["mid"]["t"] == pr17p["log"]["t"]
+                  and pr17p["ret"]["h"] == pr17p["mid"]["h"] == pr17p["log"]["h"]
+                  and pr17p["ret"]["b"] == pr17p["mid"]["b"] == pr17p["log"]["b"]
+                  and len(set(pr17p["btns"])) == 1 and 26 <= pr17p["btns"][0] <= 30,
+                  str(pr17p)[:300])
+            check(f"#4412·#4417 메인 4패널 헤더 하단 1px 구분선 통일 @ {_vw} — 관심종목·잔고·수익률·일지·체결·현황 헤더 높이 동일 · 4헤더 모두 동일한 1px 플랫 border-bottom(입체 그림자 없음) · 1920에서는 네 헤더의 하단 구분선이 같은 수평선에 정렬(1280은 관심종목 위 전략 메뉴 버튼 줄이 있어 3패널 줄과 별도)",
+                  pr17p["left"]["h"] == pr17p["ret"]["h"] == pr17p["mid"]["h"] == pr17p["log"]["h"]
+                  and len(set(pr17p["bb"])) == 1 and pr17p["bb"][0].startswith("1px solid ")
+                  and all(x == "none|1px|solid" for x in pr17p["flat"])
+                  and (_vw != 1920 or (pr17p["left"]["t"] == pr17p["ret"]["t"] == pr17p["mid"]["t"] == pr17p["log"]["t"]
+                                       and pr17p["left"]["b"] == pr17p["ret"]["b"] == pr17p["mid"]["b"] == pr17p["log"]["b"])),
+                  str({k: pr17p[k] for k in ("left", "ret", "mid", "log", "bb")})[:360])
+            check(f"#4269·#4312-2·#4313 탭 줄 플랫 1px @ {_vw} — 잔고·수익률 / 표 탭 / 로그 탭 선택 탭 모두 입체 box-shadow 없이 평평한 1px border-bottom",
+                  all(x == "none|1px|solid" for x in pr17p["flat"]), str(pr17p["flat"])[:200])
+        pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.8)
+        # --- #4417·#4439 재현 테스트: 기존 지표가 꺼짐(enabled:false)인 상태에서 '지표 설정' → 새 볼린저밴드(BB) 추가 → [적용] 즉시 표시
+        bb_repro = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const origInds = JSON.parse(JSON.stringify(CH.inds || []));
+            const origLS = localStorage.getItem('kisDashChartInds');
+            const origSel = window.__indSel;
+            showPage('main'); await wait(150);
+            CH.inds = JSON.parse(JSON.stringify(origInds));
+            if (CH.inds.length < 5) return {err: 'inds<5', n: CH.inds.length};
+            // 인덱스 0과 4를 꺼 둔다 — 예전 코드는 [적용] 때 draft[i].enabled 를 CH.inds[i] 에서 가져와
+            //   두 개를 삭제한 뒤 새로 추가한 지표(인덱스 4에 안착)가 꺼진 old[4] 상태를 물려받아 숨겨졌다.
+            CH.inds[0].enabled = false; CH.inds[4].enabled = false;
+            const offId = CH.inds[4].id;
+            saveInds(); renderIndLegend(); drawChart();
+            window.__indSel = 0;
+            openIndCfg(); await wait(80);
+            const totalBefore = document.querySelectorAll('#cfgList .indcfg-item').length;
+            const delBtn = () => document.querySelector('#cfgList .ii-x[data-del="0"]');
+            if (delBtn()) delBtn().click(); await wait(40);
+            if (delBtn()) delBtn().click(); await wait(40);
+            const afterDel = document.querySelectorAll('#cfgList .indcfg-item').length;
+            // 남은 목록 인덱스 2 = 원래 old[4] (꺼 둔 지표) — 모달 '차트에 표시' 체크가 꺼져 있어야 한다
+            const offRow = document.querySelector('#cfgList .indcfg-item[data-i="2"]'); if (offRow) offRow.click(); await wait(40);
+            const chkEl1 = document.querySelector('#cfgDetail input[data-if="enabled"]');
+            const chkOff = chkEl1 ? chkEl1.checked : null;
+            // 새 볼린저밴드(BB) 추가 — 새로 추가한 지표는 체크된 상태(enabled:true)
+            document.getElementById('cfgAddType').value = 'bb';
+            document.getElementById('cfgAddPeriod').value = '20';
+            document.getElementById('cfgAddMult').value = '2';
+            document.getElementById('cfgAddBtn').click(); await wait(40);
+            const chkEl2 = document.querySelector('#cfgDetail input[data-if="enabled"]');
+            const chkNew = chkEl2 ? chkEl2.checked : null;
+            const newHead = (document.querySelector('#cfgDetail .ir-head') || {}).textContent || '';
+            document.getElementById('mOk').click(); await wait(300);
+            const last = CH.inds[CH.inds.length - 1] || {};
+            const legendTxt = (document.getElementById('indLegend') || {}).innerText || '';
+            const saved = JSON.parse(localStorage.getItem('kisDashChartInds') || '[]');
+            const savedLast = saved[saved.length - 1] || {};
+            const offAfter = CH.inds.find(x => x.id === offId) || {};
+            // 2차: 모달에서 꺼진 지표(old[4], 적용 후 인덱스 2)를 '차트에 표시' 체크로 다시 켠다
+            window.__indSel = 0;
+            openIndCfg(); await wait(80);
+            const offRow2 = document.querySelector('#cfgList .indcfg-item[data-i="2"]'); if (offRow2) offRow2.click(); await wait(40);
+            const chkEl3 = document.querySelector('#cfgDetail input[data-if="enabled"]');
+            const chkOff2 = chkEl3 ? chkEl3.checked : null;
+            if (chkEl3) { chkEl3.checked = true; chkEl3.dispatchEvent(new Event('change', {bubbles:true})); }
+            document.getElementById('mOk').click(); await wait(250);
+            const reOn = (CH.inds.find(x => x.id === offId) || {}).enabled === true;
+            // 원복
+            CH.inds = origInds;
+            try { if (origLS == null) localStorage.removeItem('kisDashChartInds'); else localStorage.setItem('kisDashChartInds', origLS); } catch(e){}
+            if (origSel === undefined) { try { delete window.__indSel; } catch(e){} } else window.__indSel = origSel;
+            renderIndLegend(); CH.series = {}; if (CH.symbol) loadChart(CH.symbol, true); else drawChart();
+            return {totalBefore, afterDel, chkOff, chkNew, newHead, lastType: last.type, lastEnabled: last.enabled,
+                    lastPeriod: last.period, lastMult: last.mult, legendTxt, savedLastEnabled: savedLast.enabled,
+                    savedLastType: savedLast.type, offAfterEnabled: offAfter.enabled, chkOff2, reOn, origN: origInds.length};
+        })()""")
+        check("#4417·#4439 재현 — 기존 지표 2개가 꺼진(enabled:false) 상태에서 '지표 설정' → 삭제 뒤 새 볼린저밴드(BB) 추가 → [적용] 즉시 enabled:true·범례 BB(20,2) 표시(삭제·재추가 없이) · 꺼 둔 기존 지표는 id로 상태 유지 · 모달 '차트에 표시' 체크로 꺼진 지표 다시 켜기",
+              "err" not in bb_repro and bb_repro["origN"] >= 5 and bb_repro["afterDel"] == bb_repro["totalBefore"] - 2
+              and bb_repro["chkOff"] is False and bb_repro["chkNew"] is True
+              and bb_repro["lastType"] == "bb" and bb_repro["lastEnabled"] is True
+              and bb_repro["lastPeriod"] == 20 and bb_repro["lastMult"] == 2
+              and "BB(20,2)" in bb_repro["legendTxt"] and "표시 중인 지표 없음" not in bb_repro["legendTxt"]
+              and bb_repro["savedLastEnabled"] is True and bb_repro["savedLastType"] == "bb"
+              and bb_repro["offAfterEnabled"] is False
+              and bb_repro["chkOff2"] is False and bb_repro["reOn"] is True
+              and "prevById" in src and 'data-if="enabled"' in src and '차트에 표시' in src,
+              str(bb_repro)[:420])
+        pg.evaluate("showPage('settings'); showPageSub('settings','collect')"); time.sleep(0.5)
+        pr17s = pg.evaluate("""(() => {
+            const names = [...document.querySelectorAll('#settingsSubtabs button')].map(b => b.innerText.trim());
+            const on = document.querySelector('#settingsSubtabs button.on'); const cs = getComputedStyle(on);
+            return {names, txt: on.innerText.trim(), bb: cs.borderTopWidth + ' ' + cs.borderTopStyle + ' ' + cs.borderTopColor,
+                    bs: cs.boxShadow, h: Math.round(on.getBoundingClientRect().height), h2: document.querySelector('#collectPanel h2').innerText.trim()};
+        })()""")
+        check("#4283·#4275·#4278·#4279 설정 탭 최종 4종 이름 — 증권사 API 관리 · 자료받기 · 계좌 설정 · 접속관리 (섹션 제목도 동일)",
+              pr17s["names"] == ["증권사 API 관리", "자료받기", "계좌 설정", "접속관리"] and pr17s["txt"] == "자료받기"
+              and pr17s["h2"].startswith("자료받기"), str(pr17s)[:200])
+        check("#4269·#4312-2·#4313 설정 하위 탭 선택 표시 평랕 — 두꺼운 입체 box-shadow 없음 · 깔끔한 1px 테두리(#527ba6)만",
+              pr17s["bb"] == "1px solid rgb(82, 123, 166)" and pr17s["bs"] == "none", str(pr17s)[:200])
+        pg.evaluate("showPage('strategy')"); time.sleep(0.5)
+        pr17st = pg.evaluate("""(() => { const on = document.querySelector('#strategySubtabs button.on'); const cs = getComputedStyle(on); return {txt: on.innerText.trim(), bb: cs.borderBottomWidth + ' ' + cs.borderBottomColor, bs: cs.boxShadow}; })()""")
+        check("#4269·#4312-2·#4313 전 화면 하위 탭 공통 — 전략 화면 하위 탭도 입체 box-shadow 없이 평평한 1px 테두리 선",
+              pr17st["bb"] in ("1px rgb(127, 182, 255)", "1px rgb(82, 123, 166)") and pr17st["bs"] == "none", str(pr17st)[:200])
+        pg.evaluate("showPage('main')"); time.sleep(0.4)
         pr15seq = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const origApi = window.api, origRefresh = window.refresh; const calls = [];
@@ -6537,11 +6713,12 @@ def t_ux_upgrade():
             }
             return {n: bars.length, names, onBg: cs(onB).backgroundColor, offBg: cs(offB).backgroundColor,
                     onPad: cs(onB).paddingTop + ' ' + cs(onB).paddingLeft, offPad: cs(offB).paddingTop + ' ' + cs(offB).paddingLeft,
-                    onShadow: cs(onB).boxShadow,
+                    onShadow: cs(onB).boxShadow, onBorder: cs(onB).borderTopWidth + ' ' + cs(onB).borderTopColor,
                     bodyLH: cs(document.body).lineHeight, hits: hits.slice(0, 5)};
         })()""")
-        check("#4120·#4121·#4119·#4113 설정 등 하위 탭 — 미선택 탭 연한 톤 배경·선택 탭 밝은 배경+하단 강조선+테두리 · 패딩 확대 · 호버 규칙 · 본문 행간 여유 · 화면에 컬러 이모지 0건",
-              pr15c["n"] >= 2 and pr15c["onBg"] != pr15c["offBg"] and "inset" in pr15c["onShadow"]
+        check("#4120·#4121·#4119·#4113·#4269·#4313 설정 등 하위 탭 — 미선택 탭 연한 톤 배경·선택 탭 밝은 배경+평평한 1px 테두리(입체 box-shadow 없음) · 패딩 확대 · 호버 규칙 · 본문 행간 여유 · 화면에 컬러 이모지 0건",
+              pr15c["n"] >= 2 and pr15c["onBg"] != pr15c["offBg"] and pr15c["onShadow"] == "none"
+              and pr15c["onBorder"] == "1px rgb(82, 123, 166)"
               and pr15c["offPad"] != "0px 0px" and ".subtabs button:hover{" in src and pr15c["bodyLH"] != "normal"
               and not pr15c["hits"], str(pr15c)[:320])
         # 최근 조회 차트 자동 복원 — 저장된 종목·봉 주기로 다시 열기 (#4094)

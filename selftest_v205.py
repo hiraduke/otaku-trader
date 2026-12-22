@@ -575,11 +575,19 @@ def t_ui_polish_static():
           and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 마우스 올리면 수정·복사·삭제" in src
           and ">탭 추가</button>" in src and "<span>화면 탭 바꾸기</span>" in src
           and 'id="tabSettingsTitle">화면 탭 바꾸기' in src and "⚙" not in src, "")
-    check("#3816 사용자 용어 — 지금 보는 계좌: 전체 · 설정 탭 4종(증권사 연결 열쇠/시세 가져오는 시간/전체 돈과 안전장치/밖에서 들어올 때 비밀번호) · 켜짐·꺼짐 상태 표시",
-          '>증권사 연결 열쇠</button>' in src and '>시세 가져오는 시간</button>' in src
-          and '>전체 돈과 안전장치</button>' in src and '>밖에서 들어올 때 비밀번호</button>' in src
+    check("#3816·#4283 사용자 용어 — 지금 보는 계좌: 전체 · 설정 탭 4종(#4283 최종: 증권사 API 관리/자료받기/계좌 설정/접속관리) · 켜짐·꺼짐 상태 표시",
+          '>증권사 API 관리</button>' in src and '>자료받기</button>' in src
+          and '>계좌 설정</button>' in src and '>접속관리</button>' in src
+          and '>증권사 연결 열쇠</button>' not in src and '>시세 가져오는 시간</button>' not in src
+          and '>전체 돈과 안전장치</button>' not in src and '>밖에서 들어올 때 비밀번호</button>' not in src
           and '<span class="sh-state">${on ? "켜짐" : "꺼짐"}</span>' in src
           and '<span class="sc-sw-txt">${on ? "켜짐" : "꺼짐"}</span>' in src, "")
+    check("#4283·#4275·#4278·#4279 설정 4탭 이름이 탭·섹션 제목·화면 안내에 일관 적용",
+          '<button data-sub="keys" class="on" title="증권사 API 관리' in src and '<h2>증권사 API 관리 ' in src
+          and '<h2>자료받기 ' in src and '<h2>계좌 설정 ' in src and '<h2>접속관리 ' in src
+          and '{keys:"증권사 API 관리", collect:"자료받기", money:"계좌 설정", security:"접속관리"}' in src
+          and '설정 탭의 <b>계좌 설정</b> 일괄 기준' in src
+          and '설정 > 증권사 API 관리에서' in src and '설정 탭의 증권사 API 관리에서' in src, "")
     check("#3812·#3813·#3817 우기 지적 — 로그인 화면 '주세요. 인증되면' 띄어쓰기(web_dashboard 서빙 시 보정 · dash_auth 0줄 유지) · 조건 드롭다운 라벨 축약+칸 확장 · 계좌 표 '실행 구분' 한 줄 고정",
           'replace("주세요.<br>인증되면", "주세요. <br>인증되면")' in src
           and '"label": "평균 거래량 대비 배수"' in _read("rule_engine.py")
@@ -666,7 +674,26 @@ def t_ui_polish_static():
           and 'id="allCnt"' in src and "function toggleAllModes(" in src and "function allowedAllModes(" in src
           and "실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다." in src
           and "손절이 걸리지 않습니다" in src and ".tabs button.part{" in src
-          and 'id="buildTag"' in src and '>v__VERSION__</div>' in src and 'id="settingsBuildInfo"' in src, "")
+          and 'id="buildTag"' not in src and 'id="settingsBuildInfo"' in src, "")
+    check("#4269·#4312-2·#4313 전 화면 하위 탭 선택 표시 플랫 — 두꺼운 입체선(box-shadow inset·굵은 border-bottom) 제거 · 평평한 1px 선 통일",
+          "inset 0 -2px 0 #7fb6ff" not in src
+          and ".subtabs button{border-bottom:1px solid transparent}" in src
+          and ".subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}" in src
+          and ".subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:none;color:#fff}" in src
+          and "border-bottom:2px solid #7fb6ff" not in src, "")
+    check("#4288-1·#4288-2·#4291·#4288-3·#4312-1·#4316·#4317 상단 바·하단 패널 — [전체] 모두 ON일 때만 초록 점등(허용 모드 every) · 버튼 높이 32px 통일·여백 확대 · 날짜 옆 중복 [v2.0.5] 배지 제거 · 하단 3개 패널 헤더 칼정렬",
+          '.tabs button[data-mode="all"].on{background:#12241d;border-color:#3f9d77;color:#dff3e9;box-shadow:none}' in src
+          and '.tabs button[data-mode="all"].on .dot{background:none;color:#63e0ae;text-shadow:0 0 6px rgba(99,224,174,.95)}' in src
+          and 'allowed.every(m => modeIsRunning(m))' in src
+          and 'topbar1 #tabs button,.topbar1 #btnCompare,.topbar1 #btnSound{height:32px;min-height:32px;' in src
+          and '.topbar1 #tabs button{min-width:68px;padding:0 14px}' in src
+          and '.topbar1 #btnCompare{min-width:52px;padding:0 12px}' in src
+          and '.topbar1 #btnSound{min-width:104px;padding:0 14px}' in src
+          and 'MARKET TERMINAL · v__VERSION__' in src and '>v__VERSION__</div>' not in src
+          and '.mid-tables>.panel-head,.log-panel>.panel-head{align-items:flex-start}' in src
+          and '.mid-tables>.panel-head{padding:6px 8px}' in src
+          and '.mid-tables #midTabs button,#midTabs button{min-height:28px}' in src
+          and 'function syncBottomPanelHeads()' in src and 'try { syncBottomPanelHeads(); } catch(e){}' in src, "")
     check("#4056·#4072·#4112·#4113·#4118·#4132·#4134 좌측 세로 메뉴 하단 [버전 정보][다시 켜기][끄기] + 단색 선 아이콘(SVG stroke currentColor) · 로고 클릭은 메인 이동 · 버전 정보 팝업 · 컬러 이모지 전면 제거(👁 보기 포함) · 눈 아이콘 초단순(곡선 1+동점 1, 1.5px)",
           'id="railBottom"' in src and 'id="railVersion"' in src and 'onclick = () => openVersionHistory()' in src.replace("$(", "")
           and 'id="hdrSlot"' in src and "버전 정보 · 업데이트 내역" in src
@@ -677,8 +704,9 @@ def t_ui_polish_static():
           and ".pw-eye svg.eye-ic,.eye-ic{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.5" in src
           and "👁" not in src and "🙈" not in src and "🔒" not in src and "⚙" not in src and "✎" not in src
           and "👑" not in src and "☰" not in src and "⚠" not in src and "✕" not in src, "")
-    check("#4119·#4120·#4121·#4124·#4125·#4135 세로 간격·행간 여유 · 하위 탭 가독성(미선택 연한 톤 배경·선택 강조선·테두리·호버) · 입력칸 내용 길이 맞춤(max-width) · 계좌번호 자리수 유지 · 카드 가로 여백 축소",
-          "/* 3) 하위 탭 가독성 (#4120·#4121)" in src and ".subtabs button:hover{" in src and "inset 0 -2px 0 #7fb6ff" in src
+    check("#4119·#4120·#4121·#4124·#4125·#4135 세로 간격·행간 여유 · 하위 탭 가독성(미선택 연한 톤 배경·#4269 플랫 1px 선·테두리·호버) · 입력칸 내용 길이 맞춤(max-width) · 계좌번호 자리수 유지 · 카드 가로 여백 축소",
+          "/* 3) 하위 탭 가독성 (#4120·#4121)" in src and ".subtabs button:hover{" in src
+          and ".subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}" in src
           and ".subtabs.pgsubtabs button{padding:8px 16px" in src and "body{line-height:1.55}" in src
           and ".settings-stack.keys-cols .key-row input{width:100%;max-width:300px" in src
           and "#keyPaperAccount,#keyRealAccount{max-width:140px" in src and ".pw-field input{max-width:260px}" in src, "")
