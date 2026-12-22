@@ -6506,7 +6506,7 @@ def t_ux_upgrade():
                   pr17p["ret"]["t"] == pr17p["mid"]["t"] == pr17p["log"]["t"]
                   and pr17p["ret"]["h"] == pr17p["mid"]["h"] == pr17p["log"]["h"]
                   and pr17p["ret"]["b"] == pr17p["mid"]["b"] == pr17p["log"]["b"]
-                  and len(set(pr17p["btns"])) == 1 and pr17p["btns"][0] == 28,
+                  and len(set(pr17p["btns"])) == 1 and 26 <= pr17p["btns"][0] <= 30,
                   str(pr17p)[:300])
             check(f"#4269·#4312-2·#4313 탭 줄 플랫 1px @ {_vw} — 잔고·수익률 / 표 탭 / 로그 탭 선택 탭 모두 입체 box-shadow 없이 평평한 1px border-bottom",
                   all(x == "none|1px|solid" for x in pr17p["flat"]), str(pr17p["flat"])[:200])

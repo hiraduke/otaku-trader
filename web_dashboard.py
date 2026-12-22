@@ -7222,6 +7222,8 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .mid-tables>.panel-head{padding:6px 8px}
 @media (max-width:1280px){.mid-tables>.panel-head{padding:6px 5px 2px}}
 .mid-tables #midTabs button,#midTabs button{min-height:28px}
+/* 탭 버튼 높이를 28px로 고정(글꼴 환경에 따라 29px로 커지지 않게) — 위·아래 여백을 같은 값으로 */
+.ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button{height:28px;padding-top:3px;padding-bottom:3px}
 </style>
 </head>
 <body>
