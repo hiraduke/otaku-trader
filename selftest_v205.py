@@ -660,6 +660,14 @@ def t_ui_polish_static():
           and "#4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다" in src and 'data-name="${esc(p.name || "")}"' in src
           and "def _corp_action_holds(db_file):" in src and "def _strategy_name_for(item, side=None, group=\"\", catalog=None):" in src
           and "SELECT 1 FROM sqlite_master WHERE type='table' AND name='corp_action_hold' LIMIT 1" in src, "")
+    check("#4768 PR #20 비차단 3건 — 툴팁·표 머리 `일시` 통일(차트 타점 툴팁·체결내역/내 주문/타점 말풍선) · 전략명 없는 옛 기록 폴백 `이전 기록`(서버·JS) · `.sb-name` 말줄임 CSS",
+          '<th class="c-ctr">일시</th>' in src and "<th>일시</th>" in src
+          and '<th class="c-ctr">시각</th>' not in src and "<th>시각</th>" not in src
+          and "일시 ${esc(tm)}" in src
+          and '_STRAT_LEGACY_NAME = "이전 기록"' in src and 'const STRAT_LEGACY_NAME = "이전 기록";' in src
+          and "return _STRAT_LEGACY_NAME" in src and "return STRAT_LEGACY_NAME;" in src
+          and ".sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in src
+          and "table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" in src, "")
     check("#3963·#3964·#3966 행 전체 클릭 — 내 주문(.mord-tr)에도 data-code·onclick selectSymbol · cursor/hover · 보유종목 탭줄 한 줄(nowrap) · 래더 칩 flex-wrap",
           'class="mord-tr clickable" data-code="${esc(o.code || "")}"' in src
           and 'wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]")' in src

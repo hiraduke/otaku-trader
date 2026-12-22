@@ -716,7 +716,7 @@ def run_checks(pg):
         # 가상연습 수동 체결(초기 95주 매수) → 전량체결 · 수동 태그로 보임
         man = any(o.get("source") == "manual" and o.get("status") == "전량체결" for o in (jm.get("orders") or []))
         check("#2387·#2388 내 주문 탭 — 수동/봇 구분 · 접수→부분체결→전량체결 상태 · 주문번호 병합 목록",
-              "내 주문" in mo["btn"] and mo["rows"] >= 1 and mo["head"] == ["시각", "출처", "구분", "종목", "주문수량", "체결 / 잔량", "가격", "상태"]
+              "내 주문" in mo["btn"] and mo["rows"] >= 1 and mo["head"] == ["일시", "출처", "구분", "종목", "주문수량", "체결 / 잔량", "가격", "상태"]
               and mo["isTable"] and mo["thCenter"]
               and st == 200 and jm.get("ok") and man and ("수동" in mo["text"]), str(mo)[:200])
     except Exception as e:

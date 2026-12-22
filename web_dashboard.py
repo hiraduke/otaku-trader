@@ -3227,9 +3227,15 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalo
         elif last_ret.get(str(p["code"])) is not None:
             ret = _float(last_ret.get(str(p["code"])), 0.0)
         _grp = "scalp" if strategy_of.get(p["code"]) == "scalp" else "swing"
-        _lb = (query(db_file, "SELECT reason FROM fills WHERE code=? AND side='buy' ORDER BY id DESC LIMIT 1",
-                     (p["code"],)) or [None])[0]
-        _sname = _strategy_name_for({"reason": (_lb or {}).get("reason") or ""}, "buy", _grp, catalog)
+        # #4768: 최근 매수가 추가매수처럼 전략명 없는 기록이어도, 같은 종목 매수 기록 중 실제 전략명이 있는 것을 먼저 쓴다
+        _breasons = query(db_file, "SELECT reason FROM fills WHERE code=? AND side='buy' ORDER BY id DESC LIMIT 20",
+                          (p["code"],)) or []
+        _sname = _STRAT_LEGACY_NAME
+        for _bf in _breasons:
+            _cand = _strategy_name_for({"reason": _bf.get("reason") or ""}, "buy", _grp, catalog)
+            if _cand and _cand != _STRAT_LEGACY_NAME:
+                _sname = _cand
+                break
         positions.append({
             "code": p["code"], "name": p.get("name") or "",
             "qty": _int(p.get("qty")), "avg_price": avg,
@@ -3267,6 +3273,8 @@ def _fill_strategy_of(f, strategy_of):
 # #4626~#4633·#4638: 전략명 자리에는 탭 이름(스윙/단타)이 아니라 실제 매수·매도 전략 이름을 표시한다.
 _STRAT_TAG_RE = re.compile(r"전략(?:매수|매도)\s*\[\s*([^\[\]]+?)\s*\]")
 _STRAT_TAB_KEYS = {"swing", "scalp", "manual", "buy", "sell"}
+# #4768 PR #20 비차단 3건: 전략명이 기록되지 않은 옛 체결·주문은 현재 설정의 전략명으로 단정하지 않고 이 표기로 둔다.
+_STRAT_LEGACY_NAME = "이전 기록"
 
 
 def _strategy_catalog(strategies):
@@ -3299,7 +3307,8 @@ def _strategy_name_for(item, side=None, group="", catalog=None):
     · `전략매수[이름]`·`전략매도[이름]` 이 기록돼 있으면 거래 당시 전략명을 그대로 쓴다.
     · 탭 이름(swing/scalp/manual)이나 임시 문구(`진입(시뮬레이션)` 등)는 전략명 자리에 넣지 않는다.
     · 수동 기록은 `수동 매수`/`수동 매도`, 전략명이 없는 매도(손절·익절 등)는 기존 사유 문구로 폴백한다.
-    · 전략명이 없는 과거 매수(기본 확정돌파 진입 등)는 설정의 매수 전략 이름으로 폴백한다.
+    · 전략명이 기록되지 않은 옛 체결·주문(진입(시뮬레이션)·추가매수·전략매수[swing] 등)은
+      설정의 현재 전략명으로 단정하지 않고 `이전 기록`으로 표시한다(#4768).
     """
     it = item if isinstance(item, dict) else {}
     reason = str(it.get("reason") or it.get("note") or "").strip()
@@ -3318,14 +3327,12 @@ def _strategy_name_for(item, side=None, group="", catalog=None):
     if "수동" in reason or "외부" in reason:
         return "수동 매도" if is_sell else "수동 매수"
     if is_sell:
-        return ("" if tagged_bad else reason) or "수동 매도"
+        return ("" if tagged_bad else reason) or _STRAT_LEGACY_NAME
     # 매수: 사유가 임시 문구(진입(...)·추가매수(...))가 아니면 그 자체가 기록된 전략명
     if not tagged_bad and reason and not any(k in reason for k in ("시뮬레이션", "주문", "진입", "추가매수")):
         return reason
-    nm = catalog.get("default_name")("buy", group) if catalog else ""
-    if nm:
-        return nm
-    return "기본 매수 전략"
+    # #4768: 전략명이 기록되지 않은 옛 매수 체결·주문 — 현재 설정의 매수 전략명으로 단정하지 않는다
+    return _STRAT_LEGACY_NAME
 
 
 def _fill_view(f, strategy_of, catalog=None):
@@ -4127,7 +4134,7 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
         mdb = db_path_for(cfg["data_dir"], m)
         rows = query(mdb, "SELECT trade_date, ts, side, qty, price, reason, odno FROM fills "
                           "WHERE code=? ORDER BY id", (code,)) or []
-        # #3216·#3217 말풍선 열(시각|조건|체결가|주문|체결|남음) — 주문 수량·부분체결 남은 수량·전략 구분
+        # #3216·#3217 → #4768 말풍선 열(일시|조건|체결가|주문|체결|남음) — 주문 수량·부분체결 남은 수량·전략 구분
         ord_rows = query(mdb, "SELECT odno, qty FROM orders WHERE code=? ORDER BY id", (code,)) or []
         ord_qty = {}
         for od in ord_rows:
@@ -7391,7 +7398,9 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .logbox .tl-row .tl-x{text-align:center}
 .logbox .tl-row.fill .tl-t,.logbox .tl-row.fill .tl-name,.logbox .tl-row.fill .tl-ret,.logbox .tl-row.fill .tl-pnl{text-align:center}
 .logbox .tl-row.fill .tl-side,.logbox .tl-row.fill .tl-strat{justify-content:center}
-.sb-name{max-width:120px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+/* 5) #4768 PR #20 비차단 3건: `.sb-name` 말줄임 — 긴 전략명이 칸·줄을 넘지 않게 「…」로 자른다 */
+.sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -9572,15 +9581,8 @@ function stratNameFromReason(reason, isSell){
   if (/수동/.test(t) || /외부/.test(t)) return isSell ? "수동 매도" : "수동 매수";
   return "";
 }
-function configuredStrategyName(side, group){
-  const list = (typeof state !== "undefined" && state && Array.isArray(state.strategies)) ? state.strategies : [];
-  const sd = side === "sell" ? "sell" : "buy";
-  const g = String(group || "").toLowerCase();
-  const pool = list.filter(st => st && String(st.side || "buy").toLowerCase() === sd && String(st.name || "").trim());
-  const on = pool.filter(st => st.enabled);
-  const pick = (g && on.find(st => String(st.group || "").toLowerCase() === g)) || on[0] || pool[0];
-  return pick ? String(pick.name).trim() : "";
-}
+/* #4768 PR #20 비차단 3건: 전략명이 기록되지 않은 옛 체결·주문은 설정의 현재 매수전략명으로 단정하지 않고 「이전 기록」으로 둔다 */
+const STRAT_LEGACY_NAME = "이전 기록";
 function strategyNameFor(it, side, group){
   const o = (it && typeof it === "object") ? it : {};
   const isSell = String(side || o.side || "buy").toLowerCase() === "sell";
@@ -9590,17 +9592,16 @@ function strategyNameFor(it, side, group){
   const fromR = stratNameFromReason(reason, isSell);
   if (fromR) return fromR;
   const badTag = /전략(?:매수|매도)\s*\[\s*(?:swing|scalp|manual|buy|sell)\s*\]/i.test(reason);
-  if (isSell) return (badTag ? "" : reason) || "수동 매도";
+  if (isSell) return (badTag ? "" : reason) || STRAT_LEGACY_NAME;
   if (!badTag && reason && !/시뮬레이션|주문|진입|추가매수/.test(reason)) return reason;
-  const grp = group || ((o.strategy && o.strategy !== "manual") ? o.strategy : "swing");
-  const cfg = configuredStrategyName("buy", grp);
-  if (cfg) return cfg;
-  return "기본 매수 전략";
+  return STRAT_LEGACY_NAME;
 }
 function stratChip(kind, name, title){
   const x = STRAT_LIB[kind] || STRAT_LIB.swing;
   const nm = String(name || "").trim();
-  return `<span class="sb ${x[1]} sb-name" title="${esc(title || nm || x[0])}">${esc(nm || x[0])}</span>`;
+  // #4768: `.sb-name` 말줄임으로 잘려도 툴팁에는 전체 이름이 보이게 한다
+  const tip = nm ? (title ? title + " · " + nm : nm) : (title || x[0]);
+  return `<span class="sb ${x[1]} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
 }
 function logStratName(body){
   const t = String(body || "");
@@ -9795,8 +9796,8 @@ function renderFills(s){
   const rows = tblRowsFor(s, "fills");
   const fs = $("fillSub"); if (fs) fs.textContent = midCntText(rows.length);
   const wrap = $("fillWrap"); if (!wrap) return;
-  const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">시각</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
-  // 체결내역 열 폭 — 모드·시각·종목·전략·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
+  const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
+  // 체결내역 열 폭 — 모드·일시·종목·전략·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
   const cols = `<colgroup><col style="width:10%"><col style="width:10%"><col style="width:7%"><col style="width:22%"><col style="width:8%"><col style="width:8%"><col style="width:12%"><col style="width:14%"><col style="width:9%"></colgroup>`;
   if (!rows.length){
     wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="9">체결 내역이 없습니다.</td></tr></tbody></table>`;
@@ -12264,14 +12265,14 @@ function chMarkerLineHtml(t){
   /* #4626~#4633·#4638: 탭 이름(스윙/단타)·임시 문구(진입(시뮬레이션)) 대신 실제 매수·매도 전략 이름 */
   const stratName = strategyNameFor(t, t._side, t.strategy || "swing");
   const sideTxt = isSell ? "▼ 매도" : "▲ 매수";
-  /* #4627: 매수 금액·매수 수량은 아래 보유종목 표와 겹쳐 빼고 — 시각 · 전략명 · 체결가만 남긴다 */
+  /* #4627 → #4768: 매수 금액·매수 수량은 아래 보유종목 표와 겹쳐 빼고 — 일시 · 전략명 · 체결가만 남긴다 */
   let tail = `<span class="ch-strat">${esc(stratName)}</span> · 체결가 <b>${px(Math.round(Number(t.price || 0)))}원</b>`;
   if (isSell){
     const p = (t.profit_pct != null && isFinite(Number(t.profit_pct))) ? Number(t.profit_pct) : null;
     if (p != null) tail += ` · 수익률 <b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>${t.estimated ? ' <span class="est">(추정)</span>' : ""}`;
   }
   return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span>` +
-    (tm ? ` <span class="tm">${esc(tm)}</span>` : "") +
+    (tm ? ` <span class="tm">일시 ${esc(tm)}</span>` : "") +
     ` · ` + tail + `</span>`;
 }
 function chMarkerPointHtml(h){
@@ -12394,7 +12395,7 @@ function paintMarkerBubble(h){
   const dstr = String(h.ts || h.date || "").replace("T", " ");
   box.className = "ch-marker-bubble " + (isBuy ? "buy" : "sell");
   box.innerHTML = `<div class="cb-title"><b>${isBuy ? "매수" : "매도"}</b><span>${esc(dstr)}</span></div>
-    <table><thead><tr><th>시각</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th></tr></thead><tbody>${body}</tbody></table>`;
+    <table><thead><tr><th>일시</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th></tr></thead><tbody>${body}</tbody></table>`;
   box.hidden = false;
   // 위치 — 차트 안쪽 가장자리로 반전
   const g = CH._geom; if (!g) return;
@@ -13162,7 +13163,7 @@ function renderMyOrders(data){
   const wrap = $("myOrdWrap"); if (!wrap) return;
   if (data) MYORD.data = data;
   const rows = ((MYORD.data || {}).orders) || [];
-  const head = `<thead><tr><th class="c-ctr">시각</th><th class="c-ctr">출처</th><th class="c-ctr">구분</th><th>종목</th><th class="num">주문수량</th><th class="num">체결 / 잔량</th><th class="num">가격</th><th class="c-ctr">상태</th></tr></thead>`;
+  const head = `<thead><tr><th class="c-ctr">일시</th><th class="c-ctr">출처</th><th class="c-ctr">구분</th><th>종목</th><th class="num">주문수량</th><th class="num">체결 / 잔량</th><th class="num">가격</th><th class="c-ctr">상태</th></tr></thead>`;
   const cnt = $("myOrdSub"); if (cnt) cnt.textContent = midCntText(rows.length);
   if (!rows.length){ wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody><tr class="empty-row"><td colspan="8">오늘 내 주문이 없습니다.</td></tr></tbody></table>`; return; }
   wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody>` +
