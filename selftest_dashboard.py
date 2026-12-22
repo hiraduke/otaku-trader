@@ -935,10 +935,12 @@ def t15_전략명_일시_구DB():
     html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
     check("#4638 확인창 종목명 우선 — data-name 부착·dataset.name 사용",
           'data-name="${esc(p.name || "")}"' in html and 'const nm = String(btn.dataset.name || "").trim();' in html)
-    check("#4640·#4641 로그 표 머리 `일시` + 헤더·셀 가운데 정렬 CSS",
+    check("#4640·#4641 → #4901·#4902 로그 표 머리 `일시` + 일시는 가운데, 내용은 왼쪽 정렬 CSS",
           "<span>일시</span><span>내용</span>" in html
-          and ".log-head span,.log-head span:nth-child(n+2){text-align:center}" in html
-          and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:center}" in html)
+          and ".log-head span,.log-head span:first-child{text-align:center}" in html
+          and ".log-head span:nth-child(n+2){text-align:left}" in html
+          and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:left}" in html
+          and ".logbox .tl-row .tl-x{text-align:center}" not in html)
     check("#4768 툴팁·표 머리 `시각` → `일시` 통일 — 체결내역·내 주문·타점 말풍선 헤더 `일시` · 차트 타점 툴팁 `일시 HH:MM` · 남은 `시각` 헤더 없음",
           html.count('<th class="c-ctr">일시</th>') >= 2 and "<th>일시</th>" in html
           and '<th class="c-ctr">시각</th>' not in html and "<th>시각</th>" not in html
