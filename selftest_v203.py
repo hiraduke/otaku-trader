@@ -1239,8 +1239,8 @@ def t_ui():
         sec = pg.evaluate("""(() => ({panel: !document.getElementById('secPanel').hidden, admin: !!document.getElementById('pwAdmin'),
              viewer: !!document.getElementById('pwViewer'), st: (document.getElementById('stAdminPw')||{}).textContent,
              role: (document.getElementById('authRoleSub')||{}).textContent}))()""")
-        check("설정 — 외부 접속 잠금 탭(admin/viewer 비밀번호 · 설정됨 표시)",
-              sec["panel"] and sec["admin"] and sec["viewer"] and sec["st"] == "설정됨" and "admin" in (sec["role"] or ""), str(sec)[:120])
+        check("설정 — 외부 접속 잠금 탭(admin/viewer 비밀번호 · 제목 옆 '● 비밀번호 설정 완료' 배지)",
+              sec["panel"] and sec["admin"] and sec["viewer"] and sec["st"] == "● 비밀번호 설정 완료" and "admin" in (sec["role"] or ""), str(sec)[:120])
         check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try:
