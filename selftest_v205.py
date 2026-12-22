@@ -331,8 +331,8 @@ def t_chart_boundary_and_ui():
           "function applyPrevDragZoom" in src and "v0.count >= total && v0.start <= 0" in src
           and 'let kind = "select";' in src and "RULE.selBox" in src, "")
     # 진입가·평단·손절 라벨 — 기본은 가격 위치(Y) 그대로, 겹치면 통합·14px 밀어내기(#4589~#4591) + 지표 바 고정
-    check("진입가·평단·손절 라벨 — 기본은 가격 위치(Y)에 그리고 같은 가격은 통합(평단·진입)·겹치는 라벨은 최소 14px 위/아래로 밀어 표시(#4589~#4591) · 크로스헤어 가격은 별도 레이어",
-          "chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 14)" in src
+    check("진입가·평단·손절 라벨 — 기본은 가격 위치(Y)에 그리고 같은 가격은 통합(평단·진입)·겹치는 라벨은 최소 20px 위/아래로 밀어 표시(#4589~#4591·#4825) · 크로스헤어 가격은 별도 레이어",
+          "chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 20)" in src
           and "chartGuideGroups(guides)" in src
           and "if (!found && !emphasize) return;" not in src
           and "크로스헤어 가격은 우측 축 라벨" in src, "")
@@ -755,9 +755,9 @@ def t_ui_polish_static():
           and 'self._bal_last_try = {"live": 0.0, "real": 0.0}' in src and 'self._bal_err_log = {}' in src
           and 'String(a.error).slice(0, 30)' not in src and 'String(a.error).slice(0, 24)' not in src
           and 'sub.title = errTxt ? ("잔고조회 실패 상세: " + errTxt) : "";' in src, "")
-    check("#4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 도우미 — 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 14px(chartAxisLabelLayout) · 모든 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 점선 패턴 단일([4,3]) · 손절/익절 1% 근접 반짝임+타이머 정리",
+    check("#4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 도우미 — 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 20px(chartAxisLabelLayout) · 모든 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 점선 패턴 단일([4,3]) · 손절/익절 1% 근접 반짝임+타이머 정리",
           'const CHART_GUIDE_DASH = [4, 3];' in src and 'function chartGuideGroups(guides){' in src and 'function chartAxisLabelLayout(items, fixed, top, bot, gap){' in src
-          and 'chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 14)' in src
+          and 'chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 20)' in src
           and 'const guideGroups = chartGuideGroups(guides);' in src
           and 'sufs.includes("진입") ? sufs.filter(s => !/^[12]차 진입$/.test(s)) : sufs' in src
           and 'const isNearPx = p => !!lastClose0 && Number(p) > 0 && Math.abs(lastClose0 - Number(p)) / Number(p) <= 0.01;' in src

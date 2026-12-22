@@ -7495,7 +7495,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <button class="btn ghost xs cand-btn" id="btnCand" title="2군 후보종목 · 1군 편입 현황을 오른쪽 슬라이드 창으로 봅니다">후보종목</button>
         <span class="grow"></span>
         <button class="btn ghost xs" id="btnAddSym" title="종목명을 한 글자만 쳐도 관련 종목이 뜹니다">+ 종목 추가</button>
-        <button class="btn ghost xs" id="btnReloadWl" title="관심종목 새로고침">↻</button>
       </div>
       <div class="wl-live-row" id="wlLiveRow" hidden><span class="wl-live wait" id="wlLiveNote"></span></div>
       <div class="wl-search" id="wlSearch" hidden>
@@ -8298,6 +8297,53 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 </div>
 <div id="toast"></div>
 <div class="conn-toasts" id="connToasts" aria-live="polite"></div>
+
+<style id="ui100-polish">
+/* #4821·#4825 100% 배율 가독성·탭 줄맞춤·라벨 간격 후속 보완 */
+/* 1) 상단 4개 패널 헤더 — 내용을 위 기준선에 고정해 잔고·수익률 '시간·일·주·월·년' 줄에 가운데·우측 탭 줄을 나란히 맞춘다 */
+.ret-panel>.ret-head,.col-left>.panel-head{align-items:flex-start}
+/* 우측 로그 탭 줄은 잔고·수익률 둘째 줄(시간·일·주·월·년) 높이에 맞춰 아래로 정렬(세로 위치는 syncBottomPanelHeads가 맞춘다) */
+.log-panel>.panel-head{align-items:flex-end}
+/* 2) 로그 표 기본 글자 13px */
+.logbox .tl-row.fill .tl-t{font-size:13px}
+.logbox .tl-row.fill .tl-name{font-size:13px}
+.logbox .tl-row.fill .tl-detail{font-size:12px}
+.logbox .tl-row.fill .tl-slab{font-size:12px}
+.logbox .tl-row.fill .tl-ret,.logbox .tl-row.fill .tl-pnl{font-size:13px}
+.logbox .tl-row .tl-x .code{font-size:12px}
+.log-head{font-size:12.5px}
+/* 3) 호가 칸·실시간 체결 13px */
+.ob-row,.order-cols>.ob-wrap .ob-row{font-size:13px;height:20px}
+.ob-row .ob-qty{font-size:13px}
+.ob-row .ob-lv{font-size:12px}
+.ob-side-h,.order-cols>.ob-wrap .ob-side-h{font-size:12.5px}
+.order-cols>.ob-wrap .ob-now-row b{font-size:13px}
+.order-cols>.ob-wrap .ob-now-row .ob-now-name{font-size:12.5px}
+.order-cols>.ob-wrap .ob-now-row .ob-now-chg,.order-cols>.ob-wrap .ob-now-row .ob-chg{font-size:12.5px}
+.order-cols>.ob-wrap .ob-row{grid-template-columns:11px minmax(0,1fr) minmax(34px,.6fr) auto;gap:2px;padding:0 2px}
+.tape-box,.tape-row,.tape-row b{font-size:13px}
+.tape-head{font-size:12.5px}
+.tape-sum{font-size:12.5px}
+/* 4) 하단 표 기본 13px · 머리줄 12.5px */
+table.dt.dock-table{font-size:13px}
+table.dt.dock-table td,.dt td{font-size:13px}
+table.dt.dock-table thead th,.dt thead th{font-size:12px}
+/* 5) 전략 칩 말줄임(…) — 잘려도 title 툴팁에 전체 문구 */
+.sb-name{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pnlTable th,#pnlTable td{padding-left:4px;padding-right:4px}
+/* 종목별 실현손익 — 넓은 화면에서는 칸 폭을 최소 조정해 전략명이 가능한 한 덜 잘리게(전략 26%·종목 22%) */
+@media (min-width:1501px){
+  #pnlTable{table-layout:fixed;width:100%}
+  #pnlTable th:nth-child(1){width:13%}
+  #pnlTable th:nth-child(2){width:22%}
+  #pnlTable th:nth-child(3){width:26%}
+  #pnlTable th:nth-child(4){width:8%}
+  #pnlTable th:nth-child(5){width:9%}
+  #pnlTable th:nth-child(6){width:10%}
+  #pnlTable th:nth-child(7){width:12%}
+}
+</style>
 
 <script>
 "use strict";
@@ -9848,6 +9894,11 @@ function renderSymbolPnl(s){
       <td class="num ${cls(r.pnl)}">${signedWon(r.pnl)}</td>
     </tr>`).join("") + `</tbody></table>`;
   wrap.querySelectorAll(".pnl-tr[data-code]").forEach(el => { el.onclick = () => selectSymbol(el.dataset.code); });
+  // #4825: 전략 칸이 좁아 말줄임(…)으로 잘려도 툴팁(title)에는 전체 전략명이 보이게 한다
+  wrap.querySelectorAll(".pnl-tr .sb-name").forEach(el => {
+    const nm = String(el.textContent || "").trim();
+    if (nm) el.title = "매도 전략 · " + nm;
+  });
 }
 
 /* ---------- 우측 하단 로그: [전체] [매수/매도] [시스템/에러] ---------- */
@@ -10334,11 +10385,45 @@ function syncBottomPanelHeads(){
   const log = document.querySelector('.log-panel > .panel-head');
   if (!left || !ret || !mid || !log) return;
   [left, ret, mid, log].forEach(el => { el.style.minHeight = ''; });
+  mid.style.alignItems = ''; mid.style.alignContent = ''; mid.style.paddingTop = ''; mid.style.paddingBottom = '';
+  log.style.paddingTop = ''; log.style.paddingBottom = '';
   if (window.innerWidth <= 1100) return;   // 1열 스택(좁은 화면)에서는 각자 자연 높이
-  const hs = [left, ret, mid, log].map(el => el.offsetHeight);
-  const h = Math.max.apply(null, hs);
-  if (!(h > 0)) return;
-  [left, ret, mid, log].forEach(el => { if (el.offsetHeight < h) el.style.minHeight = h + 'px'; });
+  const sizeHeads = () => {
+    const hs = [left, ret, mid, log].map(el => el.offsetHeight);
+    const h = Math.max.apply(null, hs);
+    if (h > 0) [left, ret, mid, log].forEach(el => { if (el.offsetHeight < h) el.style.minHeight = h + 'px'; });
+    return h;
+  };
+  sizeHeads();
+  /* #4821·#4825: 잔고·수익률 '시간·일·주·월·년' 줄(retPeriods) 높이에 가운데 표 탭/필터 줄과 우측 로그 탭 줄을\n     나란히 수평 정렬(1920·1280 실측 <= 2px). 가운데 탭이 두 줄로 접힐 때는 필터 줄을 기준 줄에 맞춘다. */
+  const rp = document.getElementById('retPeriods');
+  const mt = document.getElementById('midTabs'), lf = document.getElementById('tblFilterWrap'), lt = document.getElementById('logTabs');
+  if (rp && mt && lf && lt){
+    const retTop = rp.getBoundingClientRect().top;
+    const oneLine = Math.abs(lf.getBoundingClientRect().top - mt.getBoundingClientRect().top) < 8;   // 탭과 필터가 같은 줄
+    mid.style.alignContent = 'flex-start';
+    if (!oneLine){
+      mid.style.alignItems = 'flex-start';
+      const d = retTop - lf.getBoundingClientRect().top;
+      if (Math.abs(d) >= 0.5){
+        const pt = parseFloat(getComputedStyle(mid).paddingTop) || 0;
+        mid.style.paddingTop = Math.max(0, pt + d) + 'px';
+      }
+    } else {
+      mid.style.alignItems = 'flex-end';
+      const d = retTop - mt.getBoundingClientRect().top;
+      if (Math.abs(d) >= 0.5){
+        const pb = parseFloat(getComputedStyle(mid).paddingBottom) || 0;
+        mid.style.paddingBottom = Math.max(0, pb - d) + 'px';
+      }
+    }
+    const dl = retTop - lt.getBoundingClientRect().top;
+    if (Math.abs(dl) >= 0.5){
+      const pb = parseFloat(getComputedStyle(log).paddingBottom) || 0;
+      log.style.paddingBottom = Math.max(0, pb - dl) + 'px';
+    }
+    sizeHeads();
+  }
 }
 window.addEventListener("resize", () => { clearTimeout(window.__bphT); window.__bphT = setTimeout(syncBottomPanelHeads, 90); });
 
@@ -11697,7 +11782,7 @@ function drawChart(){
   g.fillStyle = "#111519";
   [panR, panM, panV].forEach(p=>{ if(p.h>0) g.fillRect(p.x, p.y, p.w, p.h); });
   g.strokeStyle = "#1e242c"; g.lineWidth = 1;
-  g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+  g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
   const guides = [];
   const GUIDE_SUFFIX = {entry: "진입", upper: "상단", avg: "평단", stop: "손절", target: "익절"};
   const addGuide = (key, color, kind, suffix) => {
@@ -11737,9 +11822,9 @@ function drawChart(){
   for (let i=0;i<=gridN;i++){
     const y = panM.y + panM.h*i/gridN;
     g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke();
-    if (guideYs.some(gy => Math.abs(gy - y) < 9)) continue;
+    if (guideYs.some(gy => Math.abs(gy - y) < 12)) continue;
     const ly = Math.round(y) + 4;
-    if (usedAxis.some(u => Math.abs(u - ly) < 11)) continue;
+    if (usedAxis.some(u => Math.abs(u - ly) < 15)) continue;
     usedAxis.push(ly);
     const v = yTop - (yTop-yBot)*i/gridN;
     g.fillStyle = "#6f7885"; g.textAlign = "left";
@@ -11834,7 +11919,7 @@ function drawChart(){
       text: px(Math.round(grp.price)) + (grp.suffix ? ` (${grp.suffix})` : ""),
     });
   });
-  const _axisYs = chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 14);
+  const _axisYs = chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 20);
   _axisLabels.forEach((lb, i) => {
     const ly = _axisYs[i];
     usedAxis.push(ly);
@@ -11844,11 +11929,14 @@ function drawChart(){
       g.beginPath(); g.moveTo(panM.x + panM.w, lb.rawY); g.lineTo(panM.x + panM.w + 4, ly - 3); g.stroke(); g.restore();
     }
     g.save();
-    let _fs = 11;
+    let _fs = 13;
     g.font = `${_fs}px ui-monospace,Menlo,monospace`;
     g.textAlign = "left";
-    // 라벨이 우측 축 폭(124px)을 넘으면 글자가 잘리지 않게 조금씩 줄인다
-    while (_fs > 8 && g.measureText(lb.text).width > Math.max(60, PR - 8)){
+    // 라벨이 우측 축 폭(124px)을 넘으면 글자가 잘리지 않게 조금씩 줄인다 — 기본 13px → 최소 12px 유지
+    while (_fs > 12 && g.measureText(lb.text).width > PR - 6){
+      _fs -= 0.5; g.font = `${_fs}px ui-monospace,Menlo,monospace`;
+    }
+    while (_fs > 8 && g.measureText(lb.text).width > PR - 2){
       _fs -= 0.5; g.font = `${_fs}px ui-monospace,Menlo,monospace`;
     }
     g.globalAlpha = lb.near ? blinkA : 0.92;
@@ -11955,10 +12043,10 @@ function drawChart(){
       const rl = sellMarkerLabel(m);
       g.save(); g.globalAlpha = dim; g.fillStyle = MK_SELL;
       // #4092 점검: '익절'이 '약절'처럼 보이지 않게 한글 글꼴·크기를 분명히 하고 어두운 외곽선을 덧그린다
-      g.font = "11px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
+      g.font = "12.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
       if (slot > 9){
-        g.strokeStyle = "rgba(8,12,18,.9)"; g.lineWidth = 2.4; g.lineJoin = "round"; g.strokeText(rl, x, sellTriY + 17);
-        g.fillText(rl, x, sellTriY + 17);
+        g.strokeStyle = "rgba(8,12,18,.9)"; g.lineWidth = 2.4; g.lineJoin = "round"; g.strokeText(rl, x, sellTriY + 19);
+        g.fillText(rl, x, sellTriY + 19);
       }
       g.restore();
       if (chHoverMk && chHoverMk.date === m.date && chHoverMk.side === "sell" && chHoverMk.mode === mkMode && chHoverMk.price === m.price){
@@ -11982,16 +12070,16 @@ function drawChart(){
   const maxV = Math.max(...vals, 1) * 1.12;
   g.strokeStyle = "#1e242c";
   g.beginPath(); g.moveTo(panV.x, panV.y); g.lineTo(panV.x+panV.w, panV.y); g.stroke();
-  g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
+  g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
   for (let i=0;i<3;i++){
     const y = panV.y + panV.h*i/2;
     if (i>0){ g.beginPath(); g.moveTo(panV.x,y); g.lineTo(panV.x+panV.w,y); g.stroke(); }
     const v = maxV - maxV*i/2;
     // v2.0.4 (5번): 바로 위 가격 눈금·다른 거래대금 눈금과 겹치면 아래로 살짝 비켜 그린다 (겹치면 생략)
     let ly = Math.round(y) + 3;
-    if (usedAxis.some(u => Math.abs(u - ly) < 11)) ly = Math.round(y) + 3 + 12;
+    if (usedAxis.some(u => Math.abs(u - ly) < 15)) ly = Math.round(y) + 3 + 15;
     if (ly > panV.y + panV.h + 8) continue;
-    if (usedAxis.some(u => Math.abs(u - ly) < 11)) continue;
+    if (usedAxis.some(u => Math.abs(u - ly) < 15)) continue;
     usedAxis.push(ly);
     g.fillStyle = "#5f6d86";
     g.fillText(bottom==="value" ? v.toFixed(0)+"억" : (v/1e4).toFixed(0)+"만", panV.x+panV.w+6, ly);
@@ -12011,17 +12099,17 @@ function drawChart(){
         const y = VY(lim);
         g.save(); g.strokeStyle = "#d3d9e2"; g.setLineDash([5,4]); g.lineWidth = 1;
         g.beginPath(); g.moveTo(panV.x, y); g.lineTo(panV.x+panV.w, y); g.stroke();
-        g.setLineDash([]); g.fillStyle = "#d3d9e2"; g.font="10.5px ui-monospace,Menlo,monospace";
-        g.textAlign="right"; const ly = (panV.y+panV.h - y < 18) ? y - 16 : y - 4;
+        g.setLineDash([]); g.fillStyle = "#d3d9e2"; g.font="12.5px ui-monospace,Menlo,monospace";
+        g.textAlign="right"; const ly = (panV.y+panV.h - y < 22) ? y - 19 : y - 5;
         g.fillText(px(lim)+"억 기준", panV.x+panV.w-3, ly);
         g.restore();
       }
     }
-    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
-    g.fillText("거래대금", panV.x+4, panV.y+12);
+    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="12.5px sans-serif";
+    g.fillText("거래대금", panV.x+4, panV.y+15);
   } else {
-    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
-    g.fillText("거래량", panV.x+4, panV.y+12);
+    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="12.5px sans-serif";
+    g.fillText("거래량", panV.x+4, panV.y+15);
   }
 
   // ---- RSI (13% 높이 · 체크된 RSI 지표들을 각자 기간·색으로)
@@ -12034,8 +12122,8 @@ function drawChart(){
       g.save(); g.strokeStyle = lv===50 ? "#1e242c" : (lv===rUp ? "#7a5a26" : "#245c66");
       if (lv!==50) g.setLineDash([3,3]);
       g.beginPath(); g.moveTo(panR.x,y); g.lineTo(panR.x+panR.w,y); g.stroke(); g.restore();
-      g.fillStyle = "#6f7885"; g.font="9.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
-      g.fillText(String(lv), panR.x+panR.w+6, y+3);
+      g.fillStyle = "#6f7885"; g.font="12px ui-monospace,Menlo,monospace"; g.textAlign="left";
+      g.fillText(String(lv), panR.x+panR.w+6, y+4);
     });
     rsiInds.forEach((it, k) => {
       const s = indData[it.id]; if (!s) return;
@@ -12088,13 +12176,13 @@ function drawChart(){
       });
       g.stroke(); g.restore();
       const lastR = rr.filter(v=>v!=null).pop();
-      g.fillStyle = it.color; g.font="9.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
-      g.fillText(`RSI(${it.period})` + (lastR!=null ? " " + lastR.toFixed(1) : ""), panR.x+4 + k*86, panR.y+11);
+      g.fillStyle = it.color; g.font="12px ui-monospace,Menlo,monospace"; g.textAlign="left";
+      g.fillText(`RSI(${it.period})` + (lastR!=null ? " " + lastR.toFixed(1) : ""), panR.x+4 + k*104, panR.y+14);
     });
   }
 
   // x축 날짜 — #898: 분봉은 정시·30분 등 라운드 피겨 시각, 일/주/월봉은 월초·분기초·연초 등 라운드 피겨(년도 유지: YYYY.MM.DD · 월봉 YYYY.MM)
-  g.fillStyle = "#5f6d86"; g.font = "10.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
+  g.fillStyle = "#5f6d86"; g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
   const tfX = (d.tf || CH.tf || "D");
   const fmtX = dt => dt.length >= 12 ? dt.slice(4,6)+"/"+dt.slice(6,8)+" "+dt.slice(8,10)+":"+dt.slice(10,12)
                                       : (tfX === "M" ? dt.slice(0,4)+"."+dt.slice(4,6)
@@ -12127,26 +12215,26 @@ function drawChart(){
       const prevBar = (vs + i - 1 >= 0) ? allBars[vs + i - 1] : null;
       const chgPct = (prevBar && prevBar.c) ? (pv / prevBar.c - 1) * 100 : null;
       const tagTxt = px(Math.round(pv)) + (chgPct == null ? "" : ` ${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%`);
-      g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+      g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
       const tw = Math.ceil(g.measureText(tagTxt).width) + 10;
       const tx = Math.max(panM.x + 2, panM.x + panM.w - tw - 4);
-      const ty = Math.max(panM.y + 2, Math.min(panM.y + panM.h - 18, CH.my - 9));
-      g.fillStyle = "rgba(12,16,23,.92)"; g.fillRect(tx, ty, tw, 17);
-      g.strokeStyle = "#3d5068"; g.lineWidth = 1; g.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 16);
+      const ty = Math.max(panM.y + 2, Math.min(panM.y + panM.h - 20, CH.my - 10));
+      g.fillStyle = "rgba(12,16,23,.92)"; g.fillRect(tx, ty, tw, 19);
+      g.strokeStyle = "#3d5068"; g.lineWidth = 1; g.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 18);
       g.fillStyle = chgPct == null ? "#b9c4d1" : (chgPct >= 0 ? "#d4909c" : "#9db2c8");
-      g.fillText(tagTxt, tx + 5, ty + 12);
+      g.fillText(tagTxt, tx + 5, ty + 13.5);
     }
     // x축 날짜 배지
     const dlab = bars[i].d.length >= 12
         ? bars[i].d.slice(0,4)+"-"+bars[i].d.slice(4,6)+"-"+bars[i].d.slice(6,8)+" "+bars[i].d.slice(8,10)+":"+bars[i].d.slice(10,12)
         : bars[i].d.slice(0,4)+"-"+bars[i].d.slice(4,6)+"-"+bars[i].d.slice(6,8);
-    g.font = "11px ui-monospace,Menlo,monospace";
+    g.font = "12.5px ui-monospace,Menlo,monospace";
     const dw = g.measureText(dlab).width + 14;
     let dx0 = x - dw/2;
     dx0 = Math.max(panM.x, Math.min(panM.x+panM.w-dw, dx0));
-    g.fillStyle = "#2a3644"; g.fillRect(dx0, panV.y+panV.h+2, dw, 18);
+    g.fillStyle = "#2a3644"; g.fillRect(dx0, panV.y+panV.h+2, dw, 20);
     g.fillStyle = "#d3d9e2"; g.textAlign = "center";
-    g.fillText(dlab, dx0+dw/2, panV.y+panV.h+15);
+    g.fillText(dlab, dx0+dw/2, panV.y+panV.h+16);
     g.setLineDash([]);
     g.fillStyle = "#5f87b8"; g.beginPath(); g.arc(x, Y(b.c), 3, 0, Math.PI*2); g.fill();
     g.restore();
@@ -12187,11 +12275,11 @@ function drawChart(){
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
       if (i1 >= i0 || sb.dir === -1){
         const lab = (sb.dir === -1) ? "축소" : `${i1 - i0 + 1}봉 확대`;
-        g.font = "11px \"Malgun Gothic\",sans-serif"; g.textAlign = "center";
+        g.font = "12.5px \"Malgun Gothic\",sans-serif"; g.textAlign = "center";
         const tw = g.measureText(lab).width + 12;
         const lx = Math.max(panM.x + tw/2, Math.min(panM.x + panM.w - tw/2, (sx0 + sx1) / 2));
-        g.fillStyle = "rgba(16,22,30,.92)"; g.fillRect(lx - tw/2, panM.y + 4, tw, 18);
-        g.fillStyle = "#cfe0f2"; g.fillText(lab, lx, panM.y + 17);
+        g.fillStyle = "rgba(16,22,30,.92)"; g.fillRect(lx - tw/2, panM.y + 4, tw, 21);
+        g.fillStyle = "#cfe0f2"; g.fillText(lab, lx, panM.y + 19);
       }
       g.restore();
     }
@@ -12745,7 +12833,6 @@ async function loadWatchlist(){
     renderLeft();
   }catch(e){ if ($("wlSub")) $("wlSub").textContent = "관심종목을 불러오지 못했습니다"; toast(e.message, true); }
 }
-$("btnReloadWl").onclick = loadWatchlist;
 
 /* ---------- 종목 추가 — 이름 한 글자로 검색 → 클릭하면 즉시 추가 ---------- */
 const WLS = {timer: null, seq: 0, items: [], sel: -1, busy: false, strategy: "swing"};
@@ -15287,14 +15374,14 @@ function renderRetSummary(){
 /* v2.0.4 (18번): 가상 연습 · 모의 · 실전 수익률 곡선 병렬 비교 차트 */
 function drawCompareChart(g, W, H){
   const d = CMP.data; const modes = (d && d.modes) || [];
-  const PL = 4, PR = 46, PT = 8, PB = 13;
+  const PL = 4, PR = 56, PT = 8, PB = 16;
   const plotW = Math.max(20, W-PL-PR), plotH = Math.max(24, H-PT-PB);
   const zeroY = PT + plotH/2;
   const keys = [];
   modes.forEach(m => (m.buckets||[]).forEach(b => { if (!keys.includes(b.key)) keys.push(b.key); }));
   keys.sort();
   if (!keys.length){
-    g.fillStyle = "#8b929b"; g.font = "11px sans-serif"; g.textAlign = "center";
+    g.fillStyle = "#8b929b"; g.font = "12px sans-serif"; g.textAlign = "center";
     g.fillText("비교할 체결이 아직 없습니다", W/2, H/2);
     return;
   }
@@ -15327,12 +15414,12 @@ function drawCompareChart(g, W, H){
                     .filter(Boolean).sort((a,b)=>a.y-b.y);
   let prevY = -99;
   labs.forEach(L => {
-    let y = L.y + 3; if (y - prevY < 9) y = prevY + 9; prevY = y;
-    g.fillStyle = CMP.colors[L.m]; g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+    let y = L.y + 4; if (y - prevY < 16) y = prevY + 16; prevY = y;
+    g.fillStyle = CMP.colors[L.m]; g.font = "12px ui-monospace,Menlo,monospace"; g.textAlign = "left";
     g.fillText((L.v>0?"+":"") + L.v.toFixed(1) + "%", PL+plotW+3, y);
   });
-  g.fillStyle = "#5f6d86"; g.font = "9px ui-monospace,Menlo,monospace";
-  g.textAlign = "center"; g.fillText(String(firstLabel).slice(-5), Math.max(PL+14, X(0)), H-3);
+  g.fillStyle = "#5f6d86"; g.font = "12px ui-monospace,Menlo,monospace";
+  g.textAlign = "center"; g.fillText(String(firstLabel).slice(-5), Math.max(PL+18, X(0)), H-3);
   g.textAlign = "right"; g.fillText(String(lastLabel).slice(-5), PL+plotW-2, H-3);
 }
 function drawReturns(){
@@ -15353,11 +15440,11 @@ function drawReturns(){
   }
   const B = (d && d.buckets) || [];
   if (!B.length){
-    g.fillStyle = "#8b929b"; g.font = "11px sans-serif"; g.textAlign = "center";
+    g.fillStyle = "#8b929b"; g.font = "12px sans-serif"; g.textAlign = "center";
     g.fillText("체결이 쌓이면 수익률 곡선이 그려집니다", W/2, H/2);
     return;
   }
-  const PL = 4, PR = 42, PT = 8, PB = 13;
+  const PL = 4, PR = 50, PT = 8, PB = 16;
   const plotW = Math.max(20, W-PL-PR), plotH = Math.max(24, H-PT-PB);
   const zeroY = PT + plotH/2;
   const ax = bucketAxis(RET.period, B);
@@ -15402,17 +15489,17 @@ function drawReturns(){
                       .sort((a, b) => a.y - b.y);
   let prevY = -99;
   labs.forEach(L => {
-    let y = L.y + 3;
-    if (y - prevY < 9) y = prevY + 9;
+    let y = L.y + 4;
+    if (y - prevY < 16) y = prevY + 16;
     prevY = y;
-    g.fillStyle = RET_COLORS[L.k]; g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+    g.fillStyle = RET_COLORS[L.k]; g.font = "12px ui-monospace,Menlo,monospace"; g.textAlign = "left";
     g.fillText((L.v > 0 ? "+" : "") + L.v.toFixed(1) + "%", PL+plotW+3, y);
   });
   g.fillStyle = "#5f6d86";
   // 슬롯이 좁으면 글자가 겹치므로 첫·마지막 라벨만 표시
   const lab = (txt, x, align) => { g.textAlign = align || "center"; g.fillText(txt, x, H-3); };
-  g.font = "9px ui-monospace,Menlo,monospace";
-  lab(String(B[0].label || "").slice(-5), Math.max(PL+14, XB(0)), "center");
+  g.font = "12px ui-monospace,Menlo,monospace";
+  lab(String(B[0].label || "").slice(-5), Math.max(PL+18, XB(0)), "center");
   if (B.length > 1) lab(String(B[B.length-1].label || "").slice(-5), PL+plotW-2, "right");
   else if (B.length === 1) lab(String(B[0].label || "").slice(-5), PL+plotW-2, "right");
   if (RET.hover != null && B[RET.hover]){
@@ -15427,7 +15514,7 @@ function drawReturns(){
   cv.addEventListener("mousemove", ev => {
     const d = RET.data, B = (d && d.buckets) || [];
     if (!B.length) return;
-    const rect = cv.getBoundingClientRect(), W = rect.width, PL = 4, PR = 42;
+    const rect = cv.getBoundingClientRect(), W = rect.width, PL = 4, PR = 50;
     const ax = bucketAxis(RET.period, B);
     const slot = (W-PL-PR)/ax.count;
     const si = Math.floor((ev.clientX-rect.left-PL)/slot);
