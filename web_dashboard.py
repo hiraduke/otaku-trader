@@ -7160,6 +7160,14 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .rule-row{padding:5px 7px;row-gap:4px}
 .modal p{line-height:1.65}
 .ret-panel .ret-head .subtabs button{padding:4px 8px}
+/* #1648 전략 탭 타점 차트 세로 높이 확보 — 미리보기 머리줄은 항목이 많아 CI(우분투) 글꼴에서도 한 줄에 들어가게
+   봉 주기 탭·버튼·통계 칩만 컴팩트하게(다른 화면의 하위 탭 크기·색은 그대로) */
+.prev-head{gap:3px}
+.prev-head .subtabs button{padding:2px 6px;min-height:22px;font-size:10.5px;line-height:1.4}
+.prev-head .btn.xs{padding:3px 7px;font-size:11.5px;line-height:1.4}
+.prev-stats{gap:2px 3px}
+.rv-stat{padding:1px 5px;gap:3px;font-size:9.5px}
+.rv-stat b{font-size:11px}
 @media (max-width:1100px){
   .subtabs.pgsubtabs button{padding:7px 12px}
 }
