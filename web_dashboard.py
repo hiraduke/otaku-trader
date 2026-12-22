@@ -6649,7 +6649,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ind-legend .ind-chip[data-it="bb"] em,.ind-legend .ind-chip[data-it="env"] em{min-width:132px}
 .ind-legend .ind-chip[data-it="ichimoku"] em{min-width:100px}
 .ind-legend .ind-chip[data-it="rsi"] em{min-width:38px}
-.ind-legend .ind-chip[data-it="tra"] em{min-width:46px}
 .ind-bar>label,.ind-bar>.sep,.ind-bar>.grow,.ind-bar>.btn{flex:0 0 auto}
 @media (max-width:1200px){.ind-bar{flex-wrap:wrap}}
 /* #2912·#2919 관심종목 스크롤바 자리 고정 — 거래대금 숫자·머리글 가림 방지 */
@@ -6658,7 +6657,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 /* #2891~#2911 공통 3단 다중 우선순위 정렬 */
 .sortable-h{cursor:pointer;user-select:none;position:relative}
 .sortable-h:hover{color:#e6edf6}
-.sortable-h.sorted-h{color:#d6e6f8;background:rgba(91,127,168,.18);box-shadow:inset 0 -2px 0 #6b98c9}
+.sortable-h.sorted-h{color:#d6e6f8;background:rgba(91,127,168,.18);box-shadow:none;border-bottom:1px solid #6b98c9}
 .sort-badge{font-size:10px;color:#a9cdf0;margin-left:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .log-head{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:4px;padding:2px 8px;background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:11px;flex:0 0 auto}
 .log-head span:nth-child(n+2){text-align:left}
@@ -10415,7 +10414,6 @@ function indLongName(it){
   if (it.type === "vwma") return `거래량가중 VWMA (${p})`;
   if (it.type === "wma") return `가중이평 WMA (${p})`;
   if (it.type === "rsi") return `RSI (${p})`;
-  if (it.type === "tra") return `거래대금 MA (${p})`;
   return indLabel(it);
 }
 /* #2677·#2678: 차트 매도 타점(▼) 옆에 표시할 짧은 매도 사유 — 손절·익절·수동 등 */
@@ -10444,8 +10442,7 @@ const IND_TYPES = [
   {v:"bb", label:"볼린저밴드 (BB)", mult:true},
   {v:"env", label:"엔벨로프 (Envelope, %)", mult:true},
   {v:"ichimoku", label:"일목균형표 (전환·기준선)", mult:false},
-  {v:"rsi", label:"RSI", mult:false},
-  {v:"tra", label:"거래대금 MA", mult:false}
+  {v:"rsi", label:"RSI", mult:false}
 ];
 function defaultInds(){
   return [
@@ -10455,8 +10452,7 @@ function defaultInds(){
     {id:"ma2",   type:"ma",   period:20, mult:1, enabled:true, color:"#8fae8b"},
     {id:"ma3",   type:"ma",   period:60, mult:1, enabled:true, color:"#b5839b"},
     {id:"vwma0", type:"vwma", period:50, mult:1, enabled:true, color:"#c0866a"},
-    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#a98bd0"},
-    {id:"tra0",  type:"tra",  period:20, mult:1, enabled:true, color:"#c9a86a"}
+    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#a98bd0"}
   ];
 }
 function indTypeLabel(t){ const f = IND_TYPES.find(x=>x.v===t); return f ? f.label : t; }
@@ -10465,7 +10461,6 @@ function indLabel(it){
   if (it.type === "bb") return `BB(${p},${m})`;
   if (it.type === "env") return `ENV(${p},${m}%)`;
   if (it.type === "ichimoku") return `일목(${p},${Math.max(2, Math.round(p*26/9))})`;
-  if (it.type === "tra") return `거래대금 MA${p}`;
   if (it.type === "ma") return `MA ${p}`;
   if (it.type === "ema") return `EMA ${p}`;
   if (it.type === "vwma") return `VWMA(${p})`;
@@ -10507,6 +10502,8 @@ function normalizeInd(it, i){
 function loadInds(){
   let arr = null;
   try { arr = JSON.parse(localStorage.getItem("kisDashChartInds") || "null"); } catch(e){}
+  // #4401·#4402: 거래대금 차트 이평라인(tra) 제거 — 저장된 옛 항목도 조용히 버린다(MA로 바꿔 그리지 않음)
+  if (Array.isArray(arr)) arr = arr.filter(x => x && x.type !== "tra");
   if (!Array.isArray(arr) || !arr.length) arr = defaultInds();
   CH.inds = arr.map(normalizeInd);
 }
@@ -10555,7 +10552,6 @@ function computeIndSeries(it, bars){
   if (it.type === "vwma") return {lines:[{arr:_vwma(closes,vols,n), color:it.color, width:1.2}]};
   if (it.type === "wma") return {lines:[{arr:_wma(closes,n), color:it.color, width:1.2}]};
   if (it.type === "rsi") return {rsi:_rsi(closes,n), color:it.color};
-  if (it.type === "tra"){ const trs = bars.map(b=>b.t || b.c*b.v); return {tra:_sma(trs,n), color:it.color}; }
   if (it.type === "bb"){
     const mid = _sma(closes,n); const k = Number(it.mult)||2; const up = [], lo = [];
     for (let i=0;i<closes.length;i++){
@@ -11440,7 +11436,7 @@ function drawChart(){
   };
   enabledInds.forEach(it => {
     const s = indData[it.id];
-    if (!s || it.type === "rsi" || it.type === "tra") return;
+    if (!s || it.type === "rsi") return;
     const L = it.lines || {};
     if (it.type === "bb"){
       const up = slc(s.up), lo = slc(s.lo), mid = slc(s.mid);
@@ -11647,22 +11643,7 @@ function drawChart(){
     const y = Math.round(VY(vals[i]));
     g.fillRect(bodyGeom(i).x0, y, bodyGeom(i).w, Math.max(1, Math.round(panV.y+panV.h-y)));
   });
-  const vline = (arr, color, dash) => {
-    g.save(); g.strokeStyle = color; g.lineWidth = 1.2; if (dash) g.setLineDash(dash);
-    g.beginPath(); let st=false;
-    arr.forEach((v,i)=>{
-      if (v==null){ st=false; return; }
-      const vv = bottom==="value" ? v/1e8 : v;
-      const x=X(i), y=VY(vv);
-      if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y);
-    });
-    g.stroke(); g.restore();
-  };
   if (bottom==="value"){
-    enabledInds.filter(it => it.type === "tra").forEach(it => {
-      const s = indData[it.id];
-      if (s && s.tra) vline(slc(s.tra), it.color, null);
-    });
     if (o.trLine){
       // v2.0.4 (12번): 거래대금 기준선 — 억 단위 사용자 입력값(trLineValue)을 즉시 반영
       const lim = Number(o.trLineValue != null ? o.trLineValue : 100);
@@ -11679,7 +11660,6 @@ function drawChart(){
     g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
     g.fillText("거래대금", panV.x+4, panV.y+12);
   } else {
-    if (enabledInds.some(it => it.type === "tra")) vline(_sma(bars.map(b=>b.v||0), 20), "#b79a52", null);
     g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="10.5px sans-serif";
     g.fillText("거래량", panV.x+4, panV.y+12);
   }
@@ -11826,8 +11806,6 @@ function drawChart(){
       valsNow[it.id] = (t!=null || b2!=null) ? `전 ${t!=null ? n(Math.round(t)) : "—"} 기 ${b2!=null ? n(Math.round(b2)) : "—"}` : "";
     } else if (it.type === "rsi"){
       const v = s.rsi[gi]; valsNow[it.id] = v!=null ? Number(v).toFixed(1) : "";
-    } else if (it.type === "tra"){
-      const v = s.tra ? s.tra[gi] : null; valsNow[it.id] = v!=null ? (v/1e8).toFixed(1)+"억" : "";
     } else {
       const ln = (s.lines||[])[0]; const v = ln && ln.arr ? ln.arr[gi] : null;
       valsNow[it.id] = v!=null ? n(Math.round(v)) : "";
@@ -11983,8 +11961,6 @@ function indTipHtml(idx){
       out.push(`<div class="r"><span>${nm}</span><span>${t!=null?px(Math.round(t)):"—"} / ${b2!=null?px(Math.round(b2)):"—"}</span></div>`);
     } else if (it.type === "rsi"){
       const v = s.rsi[idx]; out.push(`<div class="r"><span>${nm}</span><span>${v!=null?Number(v).toFixed(1):"—"}</span></div>`);
-    } else if (it.type === "tra"){
-      const v = s.tra ? s.tra[idx] : null; out.push(`<div class="r"><span>${nm}</span><span>${v!=null?eok(v):"—"}</span></div>`);
     } else {
       const ln = (s.lines||[])[0]; const v = ln && ln.arr ? ln.arr[idx] : null;
       out.push(`<div class="r"><span>${nm}</span><span>${v!=null?px(Math.round(v)):"—"}</span></div>`);
@@ -15640,7 +15616,7 @@ const VER_HISTORY = [
   {v:"2.0.3", date:"2026-12-19", items:[
     "전 종목 2군 스캐너 → 1군 40종목 동적 편입·편출 · 매매 엔진 실시간 연결",
     "D-NXT(애프터→프리마켓) 가상 체결 · 실전 NXT 게이트 잠금",
-    "외부 접속 잠금(운영자/조회 전용) · 로그인 5회 실패 300초 차단 · 분봉 DB 읽기 전용 내보내기",
+    "접속관리(운영자/조회 전용) · 로그인 5회 실패 300초 차단 · 분봉 DB 읽기 전용 내보내기",
     "야간 전 종목 백업 수집 · 실시간 웹소켓 틱 · 오프라인 호가 연동",
     "차트 X/Y축 드래그·더블클릭 · 전략 편집 필터 · 조건 만족 종목 필터 · 시뮬레이션 분봉 펼침",
   ]},
