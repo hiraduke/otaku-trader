@@ -6377,11 +6377,11 @@ def t_ux_upgrade():
         _buy = next((r for r in lgo if "매수전략" in r["strat"]), None)
         _scalp = next((r for r in lgo if "매도전략" in r["strat"] and "익절" in r["strat"]), None)
         _manual = next((r for r in lgo if "매도전략" in r["strat"] and "수동" in r["strat"]), None)
-        check("#3398·#3403~#3405·#3409 → #4626~#4633·#4638 매수·매도 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략 · 매수 줄 수익률·수익금액 `—`(0%·공백 혼용 없음) · 매수전략/매도전략 자리에 실제 전략명(탭 이름 스윙/단타 아님)",
+        check("#3398·#3403~#3405·#3409 → #4626~#4633·#4638 매수·매도 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략 · 매수 줄 수익률·수익금액 `—`(0%·공백 혼용 없음) · 매수전략/매도전략 자리에 실제 전략명(탭 이름 스윙/단타 아님 · 전략명 없는 진입 기록은 이전 기록)",
               len(lgo) == 3 and all(r["cls"][:6] == ["tl-t", "tl-side", "tl-name", "tl-ret", "tl-pnl", "tl-strat"] for r in lgo)
               and bool(_buy) and bool(_scalp) and bool(_manual)
               and _buy["name"] == "삼성전자" and _buy["ret"] == "—" and _buy["pnl"] == "—" and "zero" in _buy["retCls"] and "zero" in _buy["pnlCls"]
-              and _buy["strat"] == "매수전략 스윙 확정돌파" and _buy["ret"] != "0%"
+              and _buy["strat"] == "매수전략 이전 기록" and _buy["ret"] != "0%"
               and _scalp["ret"] == "+5.50%" and _scalp["pnl"] == "+38,587원" and "up" in _scalp["retCls"] and "up" in _scalp["pnlCls"] and _scalp["strat"] == "매도전략 익절"
               and _manual["ret"] == "-1.48%" and _manual["pnl"] == "-3,000원" and "down" in _manual["retCls"] and "down" in _manual["pnlCls"] and _manual["strat"] == "매도전략 수동 매도"
               and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:360])
@@ -6412,14 +6412,32 @@ def t_ux_upgrade():
               ruleSell: strategyNameFor({reason:'전략매도[이평선 이탈 매도]'}, 'sell', 'swing'),
               manual: strategyNameFor({reason:'수동 손절'}, 'sell', 'swing'),
               entryFallback: strategyNameFor({reason:'진입(시뮬레이션)'}, 'buy', 'swing'),
+              addFallback: strategyNameFor({reason:'추가매수(평단 -3.0% · 1/2회)'}, 'buy', 'swing'),
+              emptySell: strategyNameFor({reason:''}, 'sell', 'swing'),
             };
+            out.markerLine = chMarkerLineHtml({_side:'buy', _mode:'dry', ts:'2026-12-22T10:00:00', price:70000, reason:'전략매수[RSI 돌파 매수]', strategy_name:'RSI 돌파 매수', strategy:'swing'});
+            out.markerLineLegacy = chMarkerLineHtml({_side:'buy', _mode:'dry', ts:'2026-12-22T10:00:00', price:70000, reason:'진입(시뮬레이션)', strategy:'swing'});
+            const prevMid = midTab;
+            showMidTab('fl');
+            renderFills({fills:[{ts:'2026-12-22T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:1, price:70000, amount:70000, pnl:0, reason:'전략매수[아주 긴 이름의 매수 전략 테스트]', strategy_name:'아주 긴 이름의 매수 전략 테스트'}], realized_by_symbol:[]});
+            out.fillHead = [...document.querySelectorAll('#fillTable thead th')].map(x => x.innerText.trim());
+            out.sbName = (() => { const el = document.querySelector('#fillTable .sb-name'); if (!el) return null; const td = el.closest('td'); const cs = getComputedStyle(el); return {ov: cs.overflow, to: cs.textOverflow, ws: cs.whiteSpace, disp: cs.display, clip: el.scrollWidth > el.clientWidth, fits: el.getBoundingClientRect().right <= td.getBoundingClientRect().right + 1, title: el.title}; })();
+            showMidTab(prevMid || 'pos');
+            const oOrd = MYORD.data;
+            renderMyOrders({orders: []});
+            out.myOrdHead = [...document.querySelectorAll('#myOrdTable thead th')].map(x => x.innerText.trim());
+            if (oOrd) renderMyOrders(oOrd); else loadMyOrders();
+            try { paintMarkerBubble({side:'buy', date:'20261222', ts:'2026-12-22T10:00:00', price:70000, mode:'dry', _x:200, _y:200}); } catch(e) {}
+            out.bubbleHead = [...document.querySelectorAll('#chMarkerBubble thead th')].map(x => x.innerText.trim());
+            paintMarkerBubble(null);
             showLogTab('all'); showLogMode('all'); renderLogs(state || {});
+            renderFills(state || {});
             return out;
         })()""")
-        check("#4626~#4633·#4638 전략명 표기(JS) — 탭 이름 대신 실제 매수·매도 전략명(전략매수/매도[이름]·수동 매도·진입(시뮬레이션)→설정 매수 전략명) · 전략매수[swing] 같은 탭 키 배제 · 체결내역 전략 칸·로그 줄 반영",
+        check("#4626~#4633·#4638·#4768 전략명 표기(JS) — 탭 이름 대신 실제 매수·매도 전략명(전략매수/매도[이름]·수동 매도) · 전략명 없는 옛 기록(진입(시뮬레이션)·추가매수·전략매수[swing])은 설정 전략명으로 단정하지 않고 「이전 기록」 · 체결내역 전략 칸·로그 줄 반영",
               newui["fn"]["ruleBuy"] == "RSI 돌파 매수" and newui["fn"]["ruleSell"] == "이평선 이탈 매도"
-              and newui["fn"]["manual"] == "수동 매도" and newui["fn"]["entryFallback"] == "스윙 확정돌파"
-              and newui["fn"]["tabNameNotUsed"] not in ("swing", "스윙", "단타", "scalp", "manual")
+              and newui["fn"]["manual"] == "수동 매도" and newui["fn"]["entryFallback"] == "이전 기록"
+              and newui["fn"]["tabNameNotUsed"] == "이전 기록" and newui["fn"]["addFallback"] == "이전 기록" and newui["fn"]["emptySell"] == "이전 기록"
               and newui["fillStrat"] == ["매도전략 이평선 이탈 매도", "매수전략 RSI 돌파 매수"]
               and "이평선 이탈 매도" in newui["fillTitle"] and newui["fillsCell"] == "RSI 돌파 매수"
               and "커스텀 매수" in newui["sysStrat"], str(newui)[:420])
@@ -6427,6 +6445,14 @@ def t_ux_upgrade():
               newui["headTxt"] == ["일시", "내용"] and newui["headAlign"] == ["center", "center"]
               and newui["fillTimeAlign"] == "center" and newui["xAlign"] == "center",
               str({k: newui.get(k) for k in ("headTxt", "headAlign", "fillTimeAlign", "xAlign")})[:260])
+        check("#4768 PR #20 비차단 3건 — 차트 타점 툴팁 `일시 HH:MM`(시각 없음) · 옛 기록은 「이전 기록」 · 체결내역·내 주문·타점 말풍선 머리 `일시` · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
+              "일시 10:00" in newui["markerLine"] and "시각" not in newui["markerLine"] and "RSI 돌파 매수" in newui["markerLine"]
+              and "일시 10:00" in newui["markerLineLegacy"] and "이전 기록" in newui["markerLineLegacy"]
+              and newui["fillHead"][1] == "일시" and newui["myOrdHead"][0] == "일시" and newui["bubbleHead"][0] == "일시"
+              and bool(newui.get("sbName")) and newui["sbName"]["ov"] == "hidden" and newui["sbName"]["to"] == "ellipsis"
+              and newui["sbName"]["ws"] == "nowrap" and newui["sbName"]["disp"] == "inline-block"
+              and newui["sbName"]["clip"] and newui["sbName"]["fits"] and "아주 긴 이름의 매수 전략 테스트" in newui["sbName"]["title"],
+              str(newui)[:520])
 
         logm = pg.evaluate("""(() => {
             const s = {fills:[{ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'}], logs:{file:'bot_20261221.log', lines:[]}};

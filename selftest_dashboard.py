@@ -878,7 +878,7 @@ def t14_잔고오류로그():
 
 
 def t15_전략명_일시_구DB():
-    print("\n[14] #4626~#4633·#4638·#4640~#4641 전략명 표기·로그 일시 중앙 정렬·PR #18 비차단 2건")
+    print("\n[14] #4626~#4633·#4638·#4640~#4641·#4768 전략명 표기·로그 일시 중앙 정렬·PR #18 비차단 2건·PR #20 비차단 3건")
     sys.path.insert(0, HERE)
     import web_dashboard as wd
     run_dir = os.path.join(WORK, "run")
@@ -894,25 +894,30 @@ def t15_전략명_일시_구DB():
     nm_manual = wd._strategy_name_for({"reason": "수동 손절"}, "sell", "swing", catalog)
     nm_given = wd._strategy_name_for({"reason": "진입(시뮬레이션)", "strategy_name": "내가 바꾼 전략"}, "buy", "swing", catalog)
     nm_sell_stop = wd._strategy_name_for({"reason": "손절 -4% 이탈"}, "sell", "swing", catalog)
-    check("#4626~#4633·#4638 서버 전략명 해석 — 진입(시뮬레이션)→실제 매수전략명(스윙 확정돌파) · 전략매수/매도[이름] 추출 · 탭 이름(swing) 배제 · 수동→수동 매도 · 손절 등은 기존 사유 폴백",
-          nm_buy == "스윙 확정돌파" and nm_buy_rule == "RSI 돌파 매수" and nm_sell_rule == "이평선 이탈 매도"
-          and nm_tab == "스윙 확정돌파" and nm_manual == "수동 매도" and nm_given == "내가 바꾼 전략"
-          and nm_sell_stop == "손절 -4% 이탈",
-          str([nm_buy, nm_buy_rule, nm_sell_rule, nm_tab, nm_manual, nm_given, nm_sell_stop]))
+    nm_add = wd._strategy_name_for({"reason": "추가매수(평단 -3.0% · 1/2회)"}, "buy", "swing", catalog)
+    nm_bad_sell = wd._strategy_name_for({"reason": "전략매도[swing]"}, "sell", "swing", catalog)
+    nm_empty_buy = wd._strategy_name_for({"reason": ""}, "buy", "swing", catalog)
+    nm_empty_sell = wd._strategy_name_for({"reason": ""}, "sell", "swing", catalog)
+    check("#4626~#4633·#4638·#4768 서버 전략명 해석 — 전략매수/매도[이름] 추출 · 진입(시뮬레이션)·추가매수·전략매수[swing] 같은 옛 기록은 설정 전략명으로 단정하지 않고 「이전 기록」 · 수동→수동 매도 · 손절 등은 기존 사유 폴백",
+          nm_buy == "이전 기록" and nm_buy_rule == "RSI 돌파 매수" and nm_sell_rule == "이평선 이탈 매도"
+          and nm_tab == "이전 기록" and nm_manual == "수동 매도" and nm_given == "내가 바꾼 전략"
+          and nm_sell_stop == "손절 -4% 이탈" and nm_add == "이전 기록" and nm_bad_sell == "이전 기록"
+          and nm_empty_buy == "이전 기록" and nm_empty_sell == "이전 기록",
+          str([nm_buy, nm_buy_rule, nm_sell_rule, nm_tab, nm_manual, nm_given, nm_sell_stop, nm_add, nm_bad_sell, nm_empty_buy, nm_empty_sell]))
 
     st, s, _ = get("/api/state?mode=dry")
     fills = s.get("fills") or []
     all_f = (s.get("tables_by_mode") or {}).get("dry", {}).get("fills") or []
     ps = s.get("positions") or []
-    check("/api/state — 체결 fills[].strategy_name: 진입(시뮬레이션)→스윙 확정돌파 · 익절 +7%→익절 +7% · 수동 체결→수동 매수/매도 (탭 이름 없음)",
+    check("/api/state — 체결 fills[].strategy_name: 진입(시뮬레이션)→이전 기록 · 익절 +7%→익절 +7% · 수동 체결→수동 매수/매도 (탭 이름 없음)",
           st == 200 and bool(fills) and all(f.get("strategy_name") for f in fills)
-          and any(f.get("reason") == "진입(시뮬레이션)" and f.get("strategy_name") == "스윙 확정돌파" for f in fills)
+          and any(f.get("reason") == "진입(시뮬레이션)" and f.get("strategy_name") == "이전 기록" for f in fills)
           and any("익절" in (f.get("reason") or "") and f.get("strategy_name") == f.get("reason") for f in fills)
           and all(f.get("strategy_name") not in ("스윙", "단타", "swing", "scalp") for f in fills)
           and all(x.get("strategy_name") for x in all_f) and len(all_f) >= len(fills),
           str([(f.get("reason"), f.get("strategy_name")) for f in fills[:6]])[:260])
-    check("/api/state positions[].strategy_name — 보유종목 전략 칸도 실제 매수 전략명(스윙 확정돌파)",
-          bool(ps) and all(p.get("strategy_name") == "스윙 확정돌파" for p in ps),
+    check("/api/state positions[].strategy_name — 전략명 없는 옛 매수 기록은 「이전 기록」 (설정 기본 전략명으로 단정하지 않음)",
+          bool(ps) and all(p.get("strategy_name") == "이전 기록" for p in ps),
           str([(p.get("code"), p.get("strategy_name")) for p in ps][:4]))
     check("#4638 realized_by_symbol.strategy_names — 매도 전략명 목록 포함",
           all(isinstance(r.get("strategy_names"), list) and r.get("strategy_names") for r in (s.get("realized_by_symbol") or [])),
@@ -921,8 +926,8 @@ def t15_전략명_일시_구DB():
     st, c, _ = get(f"/api/chart?code={CODE}&mode=dry&days=120")
     buys = ((c.get("markers") or {}).get("buys") or [])
     sells = ((c.get("markers") or {}).get("sells") or [])
-    check("/api/chart 마커에 strategy_name — 매수 마커 진입(시뮬레이션)→스윙 확정돌파 · 매도 마커 익절 +7%→익절 +7% (탭 이름 배제)",
-          st == 200 and bool(buys) and buys[0].get("strategy_name") == "스윙 확정돌파"
+    check("/api/chart 마커에 strategy_name — 매수 마커 진입(시뮬레이션)→이전 기록 · 매도 마커 익절 +7%→익절 +7% (탭 이름 배제)",
+          st == 200 and bool(buys) and buys[0].get("strategy_name") == "이전 기록"
           and bool(sells) and sells[0].get("strategy_name") == sells[0].get("reason")
           and all(x.get("strategy_name") not in ("스윙", "단타", "swing", "scalp") for x in buys + sells),
           str([(x.get("reason"), x.get("strategy_name")) for x in (buys[:2] + sells[:2])])[:260])
@@ -934,6 +939,14 @@ def t15_전략명_일시_구DB():
           "<span>일시</span><span>내용</span>" in html
           and ".log-head span,.log-head span:nth-child(n+2){text-align:center}" in html
           and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:center}" in html)
+    check("#4768 툴팁·표 머리 `시각` → `일시` 통일 — 체결내역·내 주문·타점 말풍선 헤더 `일시` · 차트 타점 툴팁 `일시 HH:MM` · 남은 `시각` 헤더 없음",
+          html.count('<th class="c-ctr">일시</th>') >= 2 and "<th>일시</th>" in html
+          and '<th class="c-ctr">시각</th>' not in html and "<th>시각</th>" not in html
+          and '일시 ${esc(tm)}' in html)
+    check("#4768 `.sb-name` 말줄임 CSS — inline-block·max-width·overflow hidden·text-overflow ellipsis·white-space nowrap + 표 칸 안에서 100% 폭 제한",
+          ".sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in html
+          and "table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" in html
+          and 'const STRAT_LEGACY_NAME = "이전 기록";' in html and "return (badTag ? \"\" : reason) || STRAT_LEGACY_NAME;" in html)
 
     dbp = os.path.join(run_dir, "trades_dryrun.db")
     olddb = os.path.join(WORK, "old_no_corp.db")
