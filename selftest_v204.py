@@ -6484,9 +6484,12 @@ def t_ux_upgrade():
         _js17panels = """(() => {
             const q = s => document.querySelector(s);
             const box = el => { const b = el.getBoundingClientRect(); return {t: Math.round(b.top), b: Math.round(b.bottom), h: Math.round(b.height)}; };
+            const lh0 = q('.col-left > .panel-head');
             const rh = q('.ret-panel .ret-head'), mh = q('.mid-tables > .panel-head'), lh = q('.log-panel > .panel-head');
             const on = el => { const c = getComputedStyle(el); return c.boxShadow + '|' + c.borderBottomWidth + '|' + c.borderBottomStyle; };
-            return {ret: box(rh), mid: box(mh), log: box(lh),
+            const bb = el => { const c = getComputedStyle(el); return c.borderBottomWidth + ' ' + c.borderBottomStyle + ' ' + c.borderBottomColor; };
+            return {left: box(lh0), ret: box(rh), mid: box(mh), log: box(lh),
+                    bb: [lh0, rh, mh, lh].map(bb),
                     btns: [q('#retStrategy button'), q('#midTabs button'), q('#logTabs button')].map(b => Math.round(b.getBoundingClientRect().height)),
                     flat: [q('#retStrategy button.on'), q('#midTabs button.on'), q('#logTabs button.on')].map(on)};
         })()"""
@@ -6508,9 +6511,84 @@ def t_ux_upgrade():
                   and pr17p["ret"]["b"] == pr17p["mid"]["b"] == pr17p["log"]["b"]
                   and len(set(pr17p["btns"])) == 1 and 26 <= pr17p["btns"][0] <= 30,
                   str(pr17p)[:300])
+            check(f"#4412·#4417 메인 4패널 헤더 하단 1px 구분선 통일 @ {_vw} — 관심종목·잔고·수익률·일지·체결·현황 헤더 높이 동일 · 4헤더 모두 동일한 1px 플랫 border-bottom(입체 그림자 없음) · 1920에서는 네 헤더의 하단 구분선이 같은 수평선에 정렬(1280은 관심종목 위 전략 메뉴 버튼 줄이 있어 3패널 줄과 별도)",
+                  pr17p["left"]["h"] == pr17p["ret"]["h"] == pr17p["mid"]["h"] == pr17p["log"]["h"]
+                  and len(set(pr17p["bb"])) == 1 and pr17p["bb"][0].startswith("1px solid ")
+                  and all(x == "none|1px|solid" for x in pr17p["flat"])
+                  and (_vw != 1920 or (pr17p["left"]["t"] == pr17p["ret"]["t"] == pr17p["mid"]["t"] == pr17p["log"]["t"]
+                                       and pr17p["left"]["b"] == pr17p["ret"]["b"] == pr17p["mid"]["b"] == pr17p["log"]["b"])),
+                  str({k: pr17p[k] for k in ("left", "ret", "mid", "log", "bb")})[:360])
             check(f"#4269·#4312-2·#4313 탭 줄 플랫 1px @ {_vw} — 잔고·수익률 / 표 탭 / 로그 탭 선택 탭 모두 입체 box-shadow 없이 평평한 1px border-bottom",
                   all(x == "none|1px|solid" for x in pr17p["flat"]), str(pr17p["flat"])[:200])
         pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.8)
+        # --- #4417·#4439 재현 테스트: 기존 지표가 꺼짐(enabled:false)인 상태에서 '지표 설정' → 새 볼린저밴드(BB) 추가 → [적용] 즉시 표시
+        bb_repro = pg.evaluate("""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const origInds = JSON.parse(JSON.stringify(CH.inds || []));
+            const origLS = localStorage.getItem('kisDashChartInds');
+            const origSel = window.__indSel;
+            showPage('main'); await wait(150);
+            CH.inds = JSON.parse(JSON.stringify(origInds));
+            if (CH.inds.length < 5) return {err: 'inds<5', n: CH.inds.length};
+            // 인덱스 0과 4를 꺼 둔다 — 예전 코드는 [적용] 때 draft[i].enabled 를 CH.inds[i] 에서 가져와
+            //   두 개를 삭제한 뒤 새로 추가한 지표(인덱스 4에 안착)가 꺼진 old[4] 상태를 물려받아 숨겨졌다.
+            CH.inds[0].enabled = false; CH.inds[4].enabled = false;
+            const offId = CH.inds[4].id;
+            saveInds(); renderIndLegend(); drawChart();
+            window.__indSel = 0;
+            openIndCfg(); await wait(80);
+            const totalBefore = document.querySelectorAll('#cfgList .indcfg-item').length;
+            const delBtn = () => document.querySelector('#cfgList .ii-x[data-del="0"]');
+            if (delBtn()) delBtn().click(); await wait(40);
+            if (delBtn()) delBtn().click(); await wait(40);
+            const afterDel = document.querySelectorAll('#cfgList .indcfg-item').length;
+            // 남은 목록 인덱스 2 = 원래 old[4] (꺼 둔 지표) — 모달 '차트에 표시' 체크가 꺼져 있어야 한다
+            const offRow = document.querySelector('#cfgList .indcfg-item[data-i="2"]'); if (offRow) offRow.click(); await wait(40);
+            const chkEl1 = document.querySelector('#cfgDetail input[data-if="enabled"]');
+            const chkOff = chkEl1 ? chkEl1.checked : null;
+            // 새 볼린저밴드(BB) 추가 — 새로 추가한 지표는 체크된 상태(enabled:true)
+            document.getElementById('cfgAddType').value = 'bb';
+            document.getElementById('cfgAddPeriod').value = '20';
+            document.getElementById('cfgAddMult').value = '2';
+            document.getElementById('cfgAddBtn').click(); await wait(40);
+            const chkEl2 = document.querySelector('#cfgDetail input[data-if="enabled"]');
+            const chkNew = chkEl2 ? chkEl2.checked : null;
+            const newHead = (document.querySelector('#cfgDetail .ir-head') || {}).textContent || '';
+            document.getElementById('mOk').click(); await wait(300);
+            const last = CH.inds[CH.inds.length - 1] || {};
+            const legendTxt = (document.getElementById('indLegend') || {}).innerText || '';
+            const saved = JSON.parse(localStorage.getItem('kisDashChartInds') || '[]');
+            const savedLast = saved[saved.length - 1] || {};
+            const offAfter = CH.inds.find(x => x.id === offId) || {};
+            // 2차: 모달에서 꺼진 지표(old[4], 적용 후 인덱스 2)를 '차트에 표시' 체크로 다시 켠다
+            window.__indSel = 0;
+            openIndCfg(); await wait(80);
+            const offRow2 = document.querySelector('#cfgList .indcfg-item[data-i="2"]'); if (offRow2) offRow2.click(); await wait(40);
+            const chkEl3 = document.querySelector('#cfgDetail input[data-if="enabled"]');
+            const chkOff2 = chkEl3 ? chkEl3.checked : null;
+            if (chkEl3) { chkEl3.checked = true; chkEl3.dispatchEvent(new Event('change', {bubbles:true})); }
+            document.getElementById('mOk').click(); await wait(250);
+            const reOn = (CH.inds.find(x => x.id === offId) || {}).enabled === true;
+            // 원복
+            CH.inds = origInds;
+            try { if (origLS == null) localStorage.removeItem('kisDashChartInds'); else localStorage.setItem('kisDashChartInds', origLS); } catch(e){}
+            if (origSel === undefined) { try { delete window.__indSel; } catch(e){} } else window.__indSel = origSel;
+            renderIndLegend(); CH.series = {}; if (CH.symbol) loadChart(CH.symbol, true); else drawChart();
+            return {totalBefore, afterDel, chkOff, chkNew, newHead, lastType: last.type, lastEnabled: last.enabled,
+                    lastPeriod: last.period, lastMult: last.mult, legendTxt, savedLastEnabled: savedLast.enabled,
+                    savedLastType: savedLast.type, offAfterEnabled: offAfter.enabled, chkOff2, reOn, origN: origInds.length};
+        })()""")
+        check("#4417·#4439 재현 — 기존 지표 2개가 꺼진(enabled:false) 상태에서 '지표 설정' → 삭제 뒤 새 볼린저밴드(BB) 추가 → [적용] 즉시 enabled:true·범례 BB(20,2) 표시(삭제·재추가 없이) · 꺼 둔 기존 지표는 id로 상태 유지 · 모달 '차트에 표시' 체크로 꺼진 지표 다시 켜기",
+              "err" not in bb_repro and bb_repro["origN"] >= 5 and bb_repro["afterDel"] == bb_repro["totalBefore"] - 2
+              and bb_repro["chkOff"] is False and bb_repro["chkNew"] is True
+              and bb_repro["lastType"] == "bb" and bb_repro["lastEnabled"] is True
+              and bb_repro["lastPeriod"] == 20 and bb_repro["lastMult"] == 2
+              and "BB(20,2)" in bb_repro["legendTxt"] and "표시 중인 지표 없음" not in bb_repro["legendTxt"]
+              and bb_repro["savedLastEnabled"] is True and bb_repro["savedLastType"] == "bb"
+              and bb_repro["offAfterEnabled"] is False
+              and bb_repro["chkOff2"] is False and bb_repro["reOn"] is True
+              and "prevById" in src and 'data-if="enabled"' in src and '차트에 표시' in src,
+              str(bb_repro)[:420])
         pg.evaluate("showPage('settings'); showPageSub('settings','collect')"); time.sleep(0.5)
         pr17s = pg.evaluate("""(() => {
             const names = [...document.querySelectorAll('#settingsSubtabs button')].map(b => b.innerText.trim());

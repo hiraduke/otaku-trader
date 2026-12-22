@@ -7223,6 +7223,8 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .mid-tables #midTabs button,#midTabs button{min-height:28px}
 /* 탭 버튼 높이를 28px로 고정(글꼴 환경에 따라 29px로 커지지 않게) — 위·아래 여백을 같은 값으로 */
 .ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button{height:28px;padding-top:3px;padding-bottom:3px}
+/* 5) #4412·#4417 메인 4개 패널(관심종목 · 잔고·수익률 · 일지·체결 · 현황) 헤더 하단 구분선 — 동일한 1px 플랫 기준으로 통일 */
+.col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head{border-bottom:1px solid var(--line2);box-shadow:none}
 </style>
 </head>
 <body>
@@ -10078,18 +10080,20 @@ function render(s){
 }
 
 /* #4316·#4317: 메인 화면 하단(좌측 잔고·수익률 · 가운데 표 탭 · 우측 로그 탭) 3개 패널 헤더 높이 칼정렬
-   — 3개 헤더의 경계선(panel-head border-bottom)과 탭 줄이 같은 수평선에 오도록 높이를 통일한다(기준: 좌측 잔고·수익률). */
+   — 3개 헤더의 경계선(panel-head border-bottom)과 탭 줄이 같은 수평선에 오도록 높이를 통일한다(기준: 좌측 잔고·수익률).
+   #4412·#4417: 관심종목 헤더도 같은 줄에 세워 4개 패널 헤더의 1px 하단 구분선이 한 수평선에 오도록 한다. */
 function syncBottomPanelHeads(){
+  const left = document.querySelector('.col-left > .panel-head');
   const ret = document.querySelector('.ret-panel .ret-head');
   const mid = document.querySelector('.mid-tables > .panel-head');
   const log = document.querySelector('.log-panel > .panel-head');
-  if (!ret || !mid || !log) return;
-  [ret, mid, log].forEach(el => { el.style.minHeight = ''; });
+  if (!left || !ret || !mid || !log) return;
+  [left, ret, mid, log].forEach(el => { el.style.minHeight = ''; });
   if (window.innerWidth <= 1100) return;   // 1열 스택(좁은 화면)에서는 각자 자연 높이
-  const hs = [ret, mid, log].map(el => el.offsetHeight);
+  const hs = [left, ret, mid, log].map(el => el.offsetHeight);
   const h = Math.max.apply(null, hs);
   if (!(h > 0)) return;
-  [ret, mid, log].forEach(el => { if (el.offsetHeight < h) el.style.minHeight = h + 'px'; });
+  [left, ret, mid, log].forEach(el => { if (el.offsetHeight < h) el.style.minHeight = h + 'px'; });
 }
 window.addEventListener("resize", () => { clearTimeout(window.__bphT); window.__bphT = setTimeout(syncBottomPanelHeads, 90); });
 
@@ -10684,6 +10688,9 @@ function openIndCfg(){
         <label>선 모양 <select data-if="line">${styleOpts(it.line || "solid")}</select></label>
       </div>`;
     return `<div class="ir-head" title="지표 종류·기간·배수로 자동 이름">${esc(indLongName(it))}</div>
+      <div class="ir-row" title="체크를 끄면 이 지표를 차트와 상단 범례에서 숨깁니다 — 꺼 둔 지표도 여기서 바로 다시 켤 수 있습니다">
+        <label><input type="checkbox" data-if="enabled" ${it.enabled !== false ? "checked" : ""}> 차트에 표시</label>
+      </div>
       <div class="ir-row">
         <label>종류 <select data-if="type">${typeOpts(it.type)}</select></label>
         <label>기간 <input type="number" data-if="period" value="${it.period}" min="1" max="300"></label>
@@ -10726,6 +10733,7 @@ function openIndCfg(){
   const readDetailDom = () => {
     const root = $("cfgDetail"), it = draft[sel]; if (!root || !it) return;
     const g = f => root.querySelector(`[data-if="${f}"]`);
+    if (g("enabled")) it.enabled = g("enabled").checked;
     if (g("type")) it.type = g("type").value;
     if (g("period")) it.period = Math.max(1, Math.min(300, parseInt(g("period").value, 10) || it.period));
     if (g("mult")) it.mult = Math.max(0.1, Math.min(50, parseFloat(g("mult").value) || it.mult));
@@ -10808,7 +10816,14 @@ function openIndCfg(){
       "적용",
       () => {
         readListDom(); readDetailDom();
-        draft.forEach((it, i) => { draft[i] = normalizeInd(it, i); draft[i].enabled = CH.inds && CH.inds[i] ? CH.inds[i].enabled !== false : true; });
+        // #4417·#4439: 배열 인덱스(i)가 아니라 지표 id로 기존 표시 상태(enabled)를 유지한다 —
+        //   꺼 둔 지표가 있는 상태에서 새 지표를 추가해도 인덱스가 밀려 새 지표가 꺼지지 않는다.
+        //   새로 추가한 지표(id가 기존 CH.inds에 없음)는 항상 차트에 표시(enabled:true)로 저장한다.
+        const prevById = new Map((CH.inds || []).map(x => [x.id, x.enabled !== false]));
+        draft.forEach((it, i) => {
+          draft[i] = normalizeInd(it, i);
+          draft[i].enabled = prevById.has(draft[i].id) ? draft[i].enabled !== false : true;
+        });
         CH.inds = draft.map(normalizeInd);
         saveInds();
         // #2951~#2957 RSI 70↑/30↓ 기준값 변경 저장
