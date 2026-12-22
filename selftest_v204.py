@@ -2736,8 +2736,8 @@ def t_ui():
 
         # --- 5번 눈금 겹침 방지 코드 (우측 눈금 충돌 검사)
         src = open(DASH, encoding="utf-8").read()
-        check("5번 차트 우측 눈금 겹침 검사(usedAxis) · 거래대금 눈금 비켜 그리기",
-              "usedAxis" in src and "Math.abs(u - ly) < 11" in src)
+        check("5번 차트 우측 눈금 겹침 검사(usedAxis) · 거래대금 눈금 비켜 그리기(#4825 12.5px 눈금 기준 15px 간격)",
+              "usedAxis" in src and "Math.abs(u - ly) < 15" in src)
         check("1번·#2862 시뮬레이션(타점) 차트도 메인 차트와 동일 — 휠 날짜 이동·오른쪽 드래그 박스 확대/왼쪽 드래그 축소",
               'RULE.follow = (start >= maxStart)' in src and "applyPrevDragZoom" in src
               and 'let kind = "select";' in src and "RULE.selBox" in src)
@@ -5284,14 +5284,14 @@ def t_ux_upgrade():
             const hg = chartGuideGroups([{price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '진입'},
                                          {price: 21400, color: '#86bfa8', kind: 'avg', suffix: '평단'},
                                          {price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '1차 진입'}]);
-            const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 14);
+            const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 20);
             return {labels, ys, minGap, inCanvas, merged, nearLabel, farLabel, guideDash, nearTimer, farTimer,
                     stopNear, stopTimer, stopFarTimer,
                     helperMerge: hg.length === 1 ? hg[0].suffix : '', lay,
                     dashConst: JSON.stringify(CHART_GUIDE_DASH)};
         })()""")
-        check("#4589~#4591·#4593~#4595·#4597 차트 우측 라벨 — 같은 가격은 '평단·진입'으로 통합 · 모든 익절 래더에 (+N% 익절) · 손절에 (-4% 손절) · 겹치면 최소 14px 위/아래로 밀어 캔버스 안에 유지",
-              glb2["minGap"] >= 14 and glb2["inCanvas"]
+        check("#4589~#4591·#4593~#4595·#4597·#4825 차트 우측 라벨 — 같은 가격은 '평단·진입'으로 통합 · 모든 익절 래더에 (+N% 익절) · 손절에 (-4% 손절) · 겹치면 최소 20px 위/아래로 밀어 캔버스 안에 유지",
+              glb2["minGap"] >= 20 and glb2["inCanvas"]
               and any("평단·진입" in t for t in glb2["labels"])
               and sum(1 for t in glb2["labels"] if "익절)" in t) >= 3
               and any("+7% 익절)" in t for t in glb2["labels"])
@@ -5299,7 +5299,7 @@ def t_ux_upgrade():
               and any("+18% 익절)" in t for t in glb2["labels"])
               and any("-4% 손절)" in t for t in glb2["labels"])
               and glb2["helperMerge"] == "평단·진입"
-              and glb2["lay"] == [100, 114, 128],
+              and glb2["lay"] == [100, 120, 140],
               str(glb2)[:420])
         check("#4603·#4604·#4605·#4611 차트 — 전략 기준선 점선 패턴 하나([4,3])로 통일 · 현재가가 손절/익절선 1% 이내면 라벨 반짝임(익절 밝은 노랑 #ffe6a8 · 손절 밝은 빨강 #ff8f9a · alpha 0.55~1.0 로 사라지지 않음 · 1초 주기) · 벗어나면 멈추고 타이머 정리",
               glb2["dashConst"] == "[4,3]" and glb2["guideDash"] >= 4
@@ -7203,6 +7203,90 @@ def t_ui_polish_1800():
         check("#4606·#4607 비교 표 아래 '시작 자본 · 수수료 · 세금' 캡션 줄 제거 — 시작 자본/수수료/세금 문구를 그리는 cmp-note 없음",
               '시작 자본 ${won(d.base_capital || 0)}' not in _wd_hover and 'cmp-note">비교 자료를 불러오는 중…' in _wd_hover
               and '매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}%' not in _wd_hover, "")
+        # ===== #4821·#4825 100% 배율 가독성·탭 줄맞춤·전략 칸 말줄임·가격 라벨 20px =====
+        ui100 = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const R = el => el ? Math.round(el.getBoundingClientRect().top * 10) / 10 : null;
+            const out = {};
+            try { showPage('main'); showMidTab('period'); } catch(e){}
+            out.btnReloadWl = !!q('#btnReloadWl');
+            out.reloadText = /btnReloadWl/.test(document.documentElement.innerHTML);
+            const tops = () => ({ ret: R(q('#retPeriods button')), mid: R(q('#midTabs button')), log: R(q('#logTabs button')), filter: R(q('#tblFilterWrap')), retBox: R(q('#retPeriods')), midBox: R(q('#midTabs')), logBox: R(q('#logTabs')) });
+            try { syncBottomPanelHeads(); } catch(e){}
+            out.a1920 = tops();
+            const fs = s => { const el = q(s); return el ? parseFloat(getComputedStyle(el).fontSize) : 0; };
+            const host = q('#obAsks') || q('#obBids') || document.body;
+            const probe = document.createElement('div'); probe.className = 'ob-row';
+            probe.innerHTML = '<span class="ob-lv">1</span><span class="ob-px">1</span><span class="ob-qty">1</span>';
+            probe.style.position = 'absolute'; probe.style.left = '-9999px'; host.appendChild(probe);
+            const obEl = probe.querySelector('.ob-px'), obQtyEl = probe.querySelector('.ob-qty');
+            out.fonts = { tlName: fs('.tl-row.fill .tl-name'), tlT: fs('.tl-row.fill .tl-t'), tlRet: fs('.tl-row.fill .tl-ret'), ob: parseFloat(getComputedStyle(probe).fontSize), obPx: parseFloat(getComputedStyle(obEl).fontSize), obQty: parseFloat(getComputedStyle(obQtyEl).fontSize), dt: fs('table.dt.dock-table td'), dtTh: fs('table.dt.dock-table thead th'), logHead: fs('.log-head') };
+            probe.remove();
+            const origData = CH.data, origOpts = CH.opts;
+            const lc = origData.bars[origData.bars.length - 1].c;
+            CH.opts = Object.assign({}, origOpts, {entry: true, cost: true});
+            CH.data = Object.assign({}, origData, {lines: {
+              avg: {price: Math.round(lc * 0.977), label: '평단'},
+              entry1: {price: Math.round(lc * 0.978), label: '1차 진입'},
+              stop: {price: Math.round(lc * 0.95), label: '손절', pct: -4.0},
+              target1: {price: Math.round(lc * 1.07), label: '+7%'},
+              target2: {price: Math.round(lc * 1.12), label: '+12%'}}});
+            const cv = document.getElementById('chart'); const ctx = cv.getContext('2d');
+            const oc = ctx.fillText.bind(ctx); const calls = [];
+            ctx.fillText = function(t, x, y) { calls.push({t: String(t), x: Math.round(x), y: +Number(y).toFixed(1), font: ctx.font}); return oc(t, x, y); };
+            drawChart();
+            ctx.fillText = oc;
+            const gl = calls.filter(c => c.t.includes('(') && !/^RSI\(/.test(c.t));
+            const gy = gl.map(c => c.y).sort((a, b) => a - b);
+            let mg = 999; for (let i = 1; i < gy.length; i++) mg = Math.min(mg, gy[i] - gy[i - 1]);
+            const axis = calls.find(c => /^[\d,]+$/.test(c.t) && c.font.includes('monospace'));
+            const time = calls.find(c => /\d{4}\.\d{2}\.\d{2}/.test(c.t));
+            out.chart = {pr: CH._geom.PR, minGap: mg, guideFonts: gl.map(c => parseFloat(c.font)), axisFont: axis ? parseFloat(axis.font) : 0, timeFont: time ? parseFloat(time.font) : 0};
+            showMidTab('pnl'); TBLF.mode = 'all';
+            renderSymbolPnl({mode: 'dry', realized_by_symbol: [{mode: 'dry', code: '294570', name: '쿠콘', strategy: 'swing', strategy_names: ['손절 -4% 이탈(시뮬레이션)'], trades: 1, wins: 0, losses: 1, ret_pct: -4.23, pnl: -83722}]});
+            const chip = q('#pnlTable .pnl-tr .sb-name');
+            const td = chip ? chip.closest('td') : null;
+            out.pnl = chip ? {sw: chip.scrollWidth, cw: chip.clientWidth, ov: getComputedStyle(chip).overflow, to: getComputedStyle(chip).textOverflow, ws: getComputedStyle(chip).whiteSpace, disp: getComputedStyle(chip).display, title: chip.title, inTd: chip.getBoundingClientRect().right <= td.getBoundingClientRect().right + 1} : null;
+            CH.data = origData; CH.opts = origOpts; drawChart();
+            showMidTab('period');
+            return out;
+        })()""")
+        _a = ui100["a1920"]
+        check("#4821 관심종목 헤더 — 줄바꿈되던 ↻ 새로고침 버튼 제거(버튼·JS 참조 모두 없음)",
+              ui100["btnReloadWl"] is False and ui100["reloadText"] is False and "btnReloadWl" not in _wd_hover,
+              str({k: ui100[k] for k in ("btnReloadWl", "reloadText")}))
+        check("#4821 상단 3패널 탭 줄 수평 맞춤 @ 1920 — 잔고·수익률 '시간·일·주·월·년' 줄과 가운데 탭/필터 줄·우측 로그 탭 줄의 top 차이 <= 2px",
+              all(abs(_a["mid"] - _a["ret"]) <= 2 and abs(_a["log"] - _a["ret"]) <= 2 and abs(_a["filter"] - _a["retBox"]) <= 2 for _ in [0])
+              and abs(_a["midBox"] - _a["retBox"]) <= 2 and abs(_a["logBox"] - _a["retBox"]) <= 2, str(_a))
+        _f = ui100["fonts"]
+        check("#4814~#4818·#4825 100% 배율 기본 글자 12~13px대 — 로그 표 13px · 호가 칸 13px · 하단 표 13px(머리 12px) · 로그 머리 12.5px",
+              all(12 <= _f[k] <= 13.5 for k in ("tlName", "tlT", "tlRet", "ob", "obPx", "obQty", "dt", "dtTh", "logHead"))
+              and _f["tlName"] == 13 and _f["ob"] == 13 and _f["obPx"] == 13 and _f["dt"] == 13, str(_f))
+        _c = ui100["chart"]
+        check("#4822·#4825 차트 축 글자 12~13px대 · 가까운 가격선 라벨 충돌 회피 최소 세로 간격 >= 20px · 우측 가격축 폭 124px 유지",
+              _c["pr"] == 124 and _c["minGap"] >= 20 and _c["guideFonts"] and all(12 <= g <= 13.5 for g in _c["guideFonts"])
+              and _c["axisFont"] >= 12 and _c["axisFont"] <= 13.5 and _c["timeFont"] >= 12 and _c["timeFont"] <= 13.5, str(_c))
+        _p = ui100["pnl"]
+        check("#4825 종목별 실현손익 잘림 점검 — 전략 칸 말줄임(text-overflow:ellipsis·nowrap·overflow:hidden) · title 툴팁에 전체 문구 · 칸 넘침 없음",
+              bool(_p) and _p["ov"] == "hidden" and _p["to"] == "ellipsis" and _p["ws"] == "nowrap" and _p["disp"] == "inline-block"
+              and "손절 -4% 이탈(시뮬레이션)" in _p["title"] and _p["inTd"],
+              str(_p))
+        # 1280px: 로그 탭 줄·가운데 필터 줄(두 줄로 접힌 탭 아래 줄)을 잔고·수익률 '시간·일·주·월·년' 줄에 맞춤
+        pg.set_viewport_size({"width": 1280, "height": 1024}); time.sleep(0.8)
+        a1280 = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const R = el => el ? Math.round(el.getBoundingClientRect().top * 10) / 10 : null;
+            try { syncBottomPanelHeads(); } catch(e){}
+            const mt = q('#midTabs');
+            return {ret: R(q('#retPeriods button')), log: R(q('#logTabs button')), filter: R(q('#tblFilterWrap')), retBox: R(q('#retPeriods')),
+                    midWrap: mt.offsetHeight > 34, logBox: R(q('#logTabs')),
+                    heads: ['.col-left > .panel-head', '.ret-panel .ret-head', '.mid-tables > .panel-head', '.log-panel > .panel-head'].map(s => Math.round(q(s).getBoundingClientRect().height))};
+        })()""")
+        check("#4821 상단 3패널 탭 줄 수평 맞춤 @ 1280 — 로그 탭 줄·가운데 필터 줄(가운데 탭은 두 줄로 접힘)의 top 차이 <= 2px · 4개 패널 헤더 높이 동일 유지",
+              abs(a1280["log"] - a1280["ret"]) <= 2 and abs(a1280["filter"] - a1280["retBox"]) <= 2
+              and len(set(a1280["heads"])) == 1, str(a1280))
+        pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.8)
+        pg.evaluate("try { syncBottomPanelHeads(); } catch(e){}")
         check("18:00 UI 보완 브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
     finally:
         try: browser.close()
