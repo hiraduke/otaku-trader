@@ -1055,7 +1055,7 @@ def t_ui():
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.on("console", lambda m: errors.append("console:" + m.text)
               if m.type == "error" and "Failed to load resource" not in m.text else None)
-        pg.goto(BASE + "/", wait_until="networkidle")
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
         time.sleep(3.0)
 
         # 1) 로고 · 영문 정리 — v2.0.4 (9번): 사이드바 로고 제거 → 상단 바 맨 왼쪽 2줄 높이 헤더 슬롯으로 이동

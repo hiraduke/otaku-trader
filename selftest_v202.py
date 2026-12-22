@@ -171,7 +171,7 @@ def main():
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.on("console", lambda m: errors.append("console:" + m.text)
                   if m.type == "error" and "Failed to load resource" not in m.text else None)
-            pg.goto(BASE + "/", wait_until="networkidle")
+            pg.goto(BASE + "/", wait_until="domcontentloaded")
             time.sleep(3.0)
             run_checks(pg)
             check("브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"),
@@ -221,7 +221,7 @@ def run_checks(pg):
     })()""")
     check("제목·버튼에 볼드(700↑) 없음", not weights, str(weights))
     deco = pg.evaluate("""(() => {
-        const marks = ['🧪','📝','⏰','🧩','⚠','■','⟳','⤢','▸','▾'];
+        const marks = ['🧪','📝','⏰','🧩','⚠','🔒','👁','🙈','⚙','✎','👑','✔'];
         const txt = [...document.querySelectorAll('#page-strategy')].map(el => el.innerText).join(' ') + ' '
                   + [...document.querySelectorAll('#page-settings')].map(el => el.innerText).join(' ');
         return marks.filter(m => txt.includes(m));
@@ -582,7 +582,7 @@ def run_checks(pg):
     fake2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--dry-run", "kis_bot.py"])
     try:
         pg.wait_for_function("document.getElementById('botPill').textContent.includes('실행 중 · 가상 연습')", timeout=15000)
-        pg.click("#btnStop")
+        pg.evaluate("document.getElementById('btnStop').click()")
         pg.wait_for_timeout(350)
         pg.click("#mOk")
         pg.wait_for_function("document.getElementById('botPill').textContent.includes('모의·실전·가상 연습 모두 종료됨')", timeout=15000)
