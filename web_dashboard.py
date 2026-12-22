@@ -5294,7 +5294,8 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .left-box .list-wrap{flex:1;min-height:0}
 .list-head,.lrow{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 46px;align-items:center;gap:2px;padding:2px 5px}
 .list-head{background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px;font-weight:500;flex:0 0 auto}
-.list-head span:nth-child(n+2){text-align:right}
+/* #5019~#5021: 관심종목 열 머리(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 열 너비는 아래 데이터 행과 같은 그리드 */
+.list-head span{text-align:center}
 .list-wrap{flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .ret-row.clickable{cursor:pointer}
 .ret-row.clickable:hover{background:#1e2733}
@@ -6724,6 +6725,8 @@ body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
 /* #2607·#2608·#2633·#2634 관심종목 — 말풍선 없음 · 종목명 1줄만 · 가격 아래 '현재' 글자 없이 숫자만 */
 .list-head{font-size:12px;padding:4px 6px}
 .list-head span{font-size:12px}
+/* #5019~#5021 관심종목 헤더 칸 너비·패딩은 아래 데이터 행과 같은 그리드 */
+.list-head{padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
 .lrow{min-height:30px;padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
 .lrow .l-name{line-height:1.35;min-width:0}
 .lrow .l-name b{font-size:13px;line-height:1.35}

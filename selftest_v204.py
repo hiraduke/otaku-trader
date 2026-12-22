@@ -7519,8 +7519,13 @@ def t_ui_polish_1800():
             const rows = [...document.querySelectorAll('#leftList .lrow')];
             if (!rows.length) return {n: 0};
             const del = rows[0].querySelector('.lx'); const cs = del ? getComputedStyle(del) : null;
+            const head = document.querySelector('#leftHead');
+            const hspans = head ? [...head.querySelectorAll('span')] : [];
+            const hcs = hspans.map(s => getComputedStyle(s).textAlign);
             return {n: rows.length, mkt: document.querySelectorAll('#leftList .lrow .mkt').length, mktTxt: [...document.querySelectorAll('#leftList .lrow .l-name b')].map(b => b.textContent.slice(0, 2)).join(','),
                     delTxt: del ? del.textContent.trim() : '', disp: cs ? cs.display : '', w: del ? Math.round(del.getBoundingClientRect().width) : 0,
+                    headerTexts: hspans.map(s => s.textContent.trim()), headerAlign: hcs,
+                    headGrid: head ? getComputedStyle(head).gridTemplateColumns : '', rowGrid: rows[0] ? getComputedStyle(rows[0]).gridTemplateColumns : '',
                     multTxt: (rows[0].querySelector('.l-mult') || {}).textContent || ''};
         })()""")
         pg.hover("#leftList .lrow"); time.sleep(0.35)
@@ -7541,6 +7546,12 @@ def t_ui_polish_1800():
               and wlhov.get("vis") is True and wlhov["disp"] != "none" and wlhov["txt"] == "삭제" and wlhov["leftOfRight"] and wlhov["rightInRow"] and wlhov["inRowY"]
               and wlhov["h"] <= wlhov["rowH"] and wlmodal["on"] is True and wlmodal["title"] == "관심종목 삭제" and wlmodal["body"].strip() != "",
               str({"rest": wlrest, "hov": wlhov, "modal": wlmodal})[:340])
+        _hg = (wlrest.get("headGrid") or "").split()
+        _rg = (wlrest.get("rowGrid") or "").split()
+        check("#5019~#5021 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 54/52/48px 일치)",
+              wlrest.get("headerTexts") == ["종목", "현재가", "전일대비", "대금"] and wlrest.get("headerAlign") == ["center", "center", "center", "center"]
+              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["54px", "52px", "48px"],
+              str({"t": wlrest.get("headerTexts"), "a": wlrest.get("headerAlign"), "hg": _hg, "rg": _rg})[:220])
         # 1280px: 로그 탭 줄·가운데 필터 줄(두 줄로 접힌 탭 아래 줄)을 잔고·수익률 '시간·일·주·월·년' 줄에 맞춤
         pg.set_viewport_size({"width": 1280, "height": 1024}); time.sleep(0.8)
         a1280 = pg.evaluate(r"""(() => {
