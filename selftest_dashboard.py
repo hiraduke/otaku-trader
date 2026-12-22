@@ -1247,6 +1247,190 @@ def t17_전략편집2단계():
     check("버전 이력은 최근 20개까지만 보관", len(h6) <= 20, f"n={len(h6)}")
 
 
+def t18_전략편집3단계():
+    print("\n[18] 전략 편집 3단계 — 주문 설정 2단(계정 공통 + 전략별 매수/매도) · KRX 호가단위 예시 · 가상/모의 주문 미리 테스트(읽기 전용)")
+    st, s0, _ = get("/api/settings")
+    os0 = (s0.get("settings") or {}).get("order_settings") or {}
+    check("GET /api/settings — 계정 공통 주문 설정(order_settings) 기본값 + strategy_edit.order 사양",
+          st == 200 and os0.get("default_order_type") == "limit" and os0.get("guard_start") == "09:00"
+          and os0.get("guard_end") == "15:20" and os0.get("split_default_count") == 1 and os0.get("daily_max_orders") == 0
+          and isinstance(s0.get("order_settings"), dict) and s0["order_settings"].get("guard_end") == "15:20"
+          and isinstance((s0.get("strategy_edit") or {}).get("order"), dict)
+          and (s0["strategy_edit"]["order"].get("limits") or {}).get("rows_per_side") == 10,
+          str(os0)[:160])
+    check("GET /api/settings — 모든 전략에 전략별 주문 설정(order_rules 매수·매도 행 목록) 포함",
+          all(isinstance(x.get("order_rules"), dict) and isinstance((x["order_rules"].get("buy") or {}).get("rows"), list)
+              and isinstance((x["order_rules"].get("sell") or {}).get("rows"), list) for x in (s0.get("strategies") or [])),
+          "")
+    n0 = len(s0.get("strategy_edit_history") or [])
+
+    # 1) 계정 공통 주문 설정 저장 (기존 /api/settings → save_config 경로)
+    st, r, _ = post("/api/settings", {"settings": {"order_settings": {
+        "default_order_type": "limit", "default_offset_ticks": 1, "split_default_count": 2,
+        "split_default_gap_pct": 1.5, "split_default_dir": "down", "daily_max_orders": 5,
+        "guard_enabled": True, "guard_start": "09:00", "guard_end": "15:20"}}})
+    st1, s1, _ = get("/api/settings")
+    os1 = (s1.get("settings") or {}).get("order_settings") or {}
+    h1 = s1.get("strategy_edit_history") or []
+    check("계정 공통 주문 설정 저장 200 — 틱 오프셋·분할 기본값·일일 최대 주문·시간대 가드 유지",
+          st == 200 and r.get("ok") and os1.get("default_offset_ticks") == 1 and os1.get("split_default_count") == 2
+          and os1.get("split_default_gap_pct") == 1.5 and os1.get("daily_max_orders") == 5, str(r.get("error"))[:120])
+    wl = json.load(open(os.path.join(WORK, "run", "watchlist.json"), encoding="utf-8"))
+    check("watchlist.json 파일 — settings.order_settings 저장 + 버전 이력에 직전 order_settings 보관",
+          (wl.get("settings") or {}).get("order_settings", {}).get("split_default_count") == 2
+          and len(h1) == n0 + 1 and h1[0].get("kind") == "주문 설정 저장"
+          and (h1[0].get("order_settings") or {}).get("split_default_count") == 1
+          and "주문 공통: 일일 최대 주문 횟수 0회 → 5회" in " ".join(h1[0].get("changes") or []),
+          f"n={len(h1)} sum={h1[0].get('summary') if h1 else ''}")
+    h_os = h1[0]
+
+    # 2) 잘못된 계정 공통 설정 — 400 한국어 오류·저장 차단
+    st, rb, _ = post("/api/settings", {"settings": {"order_settings": {"guard_start": "15:20", "guard_end": "09:00"}}})
+    check("계정 공통 시간대 가드 역전 → 400 한국어 오류·저장 차단",
+          st == 400 and "역전" in (rb.get("error") or ""), f"http={st} {str(rb.get('error'))[:100]}")
+    st, rb, _ = post("/api/settings", {"settings": {"order_settings": {"daily_max_orders": 999}}})
+    check("계정 공통 일일 최대 주문 범위 초과(999) → 400 한국어 오류",
+          st == 400 and "주문 공통" in (rb.get("error") or "") and "0~100" in (rb.get("error") or ""), f"http={st} {str(rb.get('error'))[:100]}")
+    st1b, s1b, _ = get("/api/settings")
+    check("거부된 계정 공통 설정은 저장값·이력·파일을 바꾸지 않는다",
+          len(s1b.get("strategy_edit_history") or []) == n0 + 1
+          and (s1b.get("settings") or {}).get("order_settings", {}).get("daily_max_orders") == 5, "")
+
+    # 3) 전략별 주문 설정(매수/매도 행) 저장
+    strs = json.loads(json.dumps(s1b.get("strategies") or [], ensure_ascii=False))
+    sw = next(x for x in strs if x["id"] == "swing_breakout")
+    sw["order_rules"]["buy"]["rows"] = [
+        {"id": "1", "on": True, "cond": -1, "start": "09:00", "end": "15:20",
+         "amount_kind": "krw", "amount": 300000, "order_type": "limit", "offset_ticks": 2},
+        {"id": "2", "on": True, "cond": 0, "start": "14:00", "end": "15:20",
+         "amount_kind": "pct", "amount": 20, "order_type": "market", "offset_ticks": 0},
+    ]
+    sw["order_rules"]["sell"]["rows"] = [
+        {"id": "3", "on": True, "cond": -1, "start": "09:00", "end": "15:20",
+         "amount_kind": "pct", "amount": 50, "order_type": "limit", "offset_ticks": -1},
+    ]
+    st, r, _ = post("/api/settings", {"strategies": strs, "strategy_id": "swing_breakout"})
+    check("전략별 매수/매도 주문 행 저장 200 — 조건별 시간대·금액/비율·주문유형·틱 오프셋",
+          st == 200 and r.get("ok"), str(r.get("error"))[:160])
+    st2, s2, _ = get("/api/settings")
+    sw2 = next(x for x in s2["strategies"] if x["id"] == "swing_breakout")
+    h2 = s2.get("strategy_edit_history") or []
+    check("저장 후 다시 불러오기 — 매수 2행·매도 1행 그대로 유지(금액 300,000원 +2틱·비율 20% 시장가)",
+          len(sw2["order_rules"]["buy"]["rows"]) == 2 and len(sw2["order_rules"]["sell"]["rows"]) == 1
+          and sw2["order_rules"]["buy"]["rows"][0].get("amount") == 300000
+          and sw2["order_rules"]["buy"]["rows"][0].get("offset_ticks") == 2
+          and sw2["order_rules"]["buy"]["rows"][1].get("amount_kind") == "pct"
+          and sw2["order_rules"]["buy"]["rows"][1].get("amount") == 20.0
+          and sw2["order_rules"]["buy"]["rows"][1].get("order_type") == "market"
+          and sw2["order_rules"]["sell"]["rows"][0].get("offset_ticks") == -1,
+          json.dumps(sw2["order_rules"], ensure_ascii=False)[:180])
+    ch2 = " ".join(h2[0].get("changes") or [])
+    check("주문 행 저장도 이력에 남음 — '매수 주문 1행 추가'·'매도 주문 1행 추가' 한국어 요약",
+          len(h2) == n0 + 2 and "매수 주문 1행 추가" in ch2 and "매도 주문 1행 추가" in ch2
+          and h2[0].get("kind") == "전략 저장", f"n={len(h2)} sum={h2[0].get('summary')}")
+
+    # 4) 잘못된 주문 행 — 400 한국어 오류·저장 차단
+    def _bad_rules(mut):
+        arr = json.loads(json.dumps(s2["strategies"], ensure_ascii=False))
+        mm = next(x for x in arr if x["id"] == "swing_breakout")
+        mut(mm)
+        return post("/api/settings", {"strategies": arr, "strategy_id": "swing_breakout"})
+    st, rb, _ = _bad_rules(lambda m: m["order_rules"]["buy"]["rows"][0].update(start="15:20", end="09:00"))
+    check("주문 행 시간대 역전 → 400 한국어 오류·저장 차단",
+          st == 400 and "역전" in (rb.get("error") or ""), f"http={st} {str(rb.get('error'))[:100]}")
+    st, rb, _ = _bad_rules(lambda m: m["order_rules"]["buy"]["rows"][0].update(amount=50000))
+    check("주문 행 금액 범위 미달 → 400 한국어 오류",
+          st == 400 and "100,000~100,000,000원" in (rb.get("error") or ""), f"http={st} {str(rb.get('error'))[:100]}")
+    st, rb, _ = _bad_rules(lambda m: m["order_rules"]["buy"]["rows"][0].update(amount=300000.5))
+    check("주문 행 금액 정수 검증 → 400 한국어 오류",
+          st == 400 and "정수(원)" in (rb.get("error") or ""), f"http={st} {str(rb.get('error'))[:100]}")
+    st, rb, _ = _bad_rules(lambda m: m["order_rules"]["buy"]["rows"][1].update(offset_ticks=2))
+    check("시장가 주문에 틱 오프셋 → 400 한국어 오류",
+          st == 400 and "시장가 주문은 틱 오프셋" in (rb.get("error") or ""), f"http={st} {str(rb.get('error'))[:100]}")
+    st3, s3, _ = get("/api/settings")
+    check("거부된 주문 행 저장은 기존 저장값·이력을 바꾸지 않는다",
+          len(s3.get("strategy_edit_history") or []) == n0 + 2
+          and len(next(x for x in s3["strategies"] if x["id"] == "swing_breakout")["order_rules"]["buy"]["rows"]) == 2, "")
+
+    # 5) 가상/모의 주문 미리 테스트 — 읽기 전용 dry-run
+    sim_strats = json.loads(json.dumps(s3["strategies"], ensure_ascii=False))
+    ssw = next(x for x in sim_strats if x["id"] == "swing_breakout")
+    ssw["rule_conditions"]["buy"]["rows"] = [
+        {"id": "A", "on": True, "join": "AND", "key": "price_range", "params": {"min": 0, "max": 10000000}}]
+    sim_os = dict(s3["settings"]["order_settings"])
+    st, sim, _ = post("/api/order_simulate", {
+        "strategy_id": "swing_breakout", "side": "buy", "code": "059270", "price": 50000,
+        "clock": "10:30", "orders_today": 0, "strategies": sim_strats, "order_settings": sim_os})
+    o = (sim or {}).get("order") or {}
+    check("POST /api/order_simulate — 조건 충족·시간대 안이면 가상 주문 1건 생성(읽기 전용 · real_order=false · saved=false)",
+          st == 200 and sim.get("ok") and sim.get("created") is True and sim.get("real_order") is False
+          and sim.get("saved") is False and sim.get("simulated") is True,
+          f"http={st} {str(sim.get('error'))[:100]} {sim.get('reason')[:100]}")
+    check("가상 주문 — 어떤 조건으로(조건식 실제 평가)·몇 시에(10:30 · 09:00~15:20)·얼마/몇 주(300,000원 → 5주)·얼마 가격(지정가 50,200원 · KRX 호가단위 100원)",
+          o.get("cond_label") == "전체 조건" and o.get("time_window") == "09:00~15:20" and o.get("qty") == 5
+          and o.get("amount_krw") == 300000 and o.get("price") == 50200 and o.get("tick") == 100
+          and o.get("offset_ticks") == 2 and "50,000원 +2틱 → 50,200원" in (o.get("price_example") or "")
+          and sim["conditions"]["available"] is True and sim["conditions"]["side_ok"] is True
+          and sim["conditions"]["items"][0]["ok"] is True
+          and all(g["ok"] for g in sim["guards"]),
+          json.dumps(o, ensure_ascii=False)[:220])
+    check("가상 주문 — 계정 공통 분할 기본값(2회·1.5%)이 분할 계획에 반영(수량 합 = 전체 수량)",
+          o.get("split_source") == "계정 공통 분할 기본값" and len(o.get("splits") or []) == 2
+          and sum(x["qty"] for x in o["splits"]) == o.get("qty")
+          and o["splits"][1]["price"] < o["splits"][0]["price"], str(o.get("splits")))
+    check("가상 테스트는 저장하지 않는다 — /api/settings 이력·order_rules 불변",
+          len(get("/api/settings")[1].get("strategy_edit_history") or []) == n0 + 2, "")
+    # 가드·시간대 밖·조건 미충족
+    st, sg, _ = post("/api/order_simulate", {"strategy_id": "swing_breakout", "side": "buy", "code": "059270",
+                                             "price": 50000, "clock": "08:00", "orders_today": 0,
+                                             "strategies": sim_strats, "order_settings": sim_os})
+    check("POST /api/order_simulate — 시간대 가드 밖(08:00)이면 주문 생성 안 됨 + 한국어 사유",
+          st == 200 and sg.get("created") is False and "시간대 가드" in (sg.get("reason") or ""), str(sg.get("reason"))[:120])
+    st, sd, _ = post("/api/order_simulate", {"strategy_id": "swing_breakout", "side": "buy", "code": "059270",
+                                             "price": 50000, "clock": "10:30", "orders_today": 5,
+                                             "strategies": sim_strats, "order_settings": sim_os})
+    check("POST /api/order_simulate — 일일 최대 주문(5회) 초과로 차단",
+          st == 200 and sd.get("created") is False and "일일 최대" in (sd.get("reason") or ""), str(sd.get("reason"))[:120])
+    os_ng = dict(sim_os); os_ng["guard_enabled"] = False
+    st, stm, _ = post("/api/order_simulate", {"strategy_id": "swing_breakout", "side": "buy", "code": "059270",
+                                              "price": 50000, "clock": "15:30", "orders_today": 0,
+                                              "strategies": sim_strats, "order_settings": os_ng})
+    check("POST /api/order_simulate — 시각이 어느 활성 주문 행 시간대에도 들지 않으면 생성 안 됨",
+          st == 200 and stm.get("created") is False and "시간대" in (stm.get("reason") or ""), str(stm.get("reason"))[:120])
+    no_cond = json.loads(json.dumps(sim_strats, ensure_ascii=False))
+    next(x for x in no_cond if x["id"] == "swing_breakout")["rule_conditions"]["buy"]["rows"][0]["params"] = {"min": 1, "max": 2}
+    st, sc, _ = post("/api/order_simulate", {"strategy_id": "swing_breakout", "side": "buy", "code": "059270",
+                                             "price": 50000, "clock": "10:30", "orders_today": 0,
+                                             "strategies": no_cond, "order_settings": sim_os})
+    check("POST /api/order_simulate — 2단계 조건식 미충족이면 주문 생성 안 됨",
+          st == 200 and sc.get("created") is False and sc["conditions"]["side_ok"] is False, str(sc.get("reason"))[:120])
+    st, sb, _ = post("/api/order_simulate", {"strategy_id": "swing_breakout", "side": "buy", "code": "059270",
+                                             "price": 50000, "clock": "25:99", "strategies": sim_strats})
+    check("POST /api/order_simulate — 잘못된 테스트 시각은 400 한국어 오류",
+          st == 400 and "HH:MM" in (sb.get("error") or ""), f"http={st} {str(sb.get('error'))[:100]}")
+    st, snd, _ = post("/api/order_simulate", {"strategy_id": "swing_breakout", "side": "buy", "code": "059270",
+                                              "price": 50000, "clock": "10:30", "orders_today": 0})
+    check("POST /api/order_simulate — 저장된 설정 그대로(초안 없이)도 조건식 4줄 실제 평가해 200",
+          st == 200 and snd.get("ok") and snd.get("saved") is False
+          and snd["conditions"]["available"] is True and len(snd["conditions"]["items"]) == 4
+          and isinstance(snd.get("created"), bool), str(snd.get("reason", ""))[:120])
+    st, gb, _ = get("/api/order_simulate")
+    check("GET /api/order_simulate → 405 (POST 전용 안내)", st == 405, f"http={st}")
+
+    # 6) 버전 이력 되살리기 — 주문 설정도 함께 되돌아간다
+    st, r, _ = post("/api/settings", {"strategies": h_os["strategies"],
+                                      "settings": {"order_settings": h_os["order_settings"]}, "strategy_id": ""})
+    st4, s4, _ = get("/api/settings")
+    sw4 = next(x for x in s4["strategies"] if x["id"] == "swing_breakout")
+    h4 = s4.get("strategy_edit_history") or []
+    check("버전 이력 되살리기 200 — 주문 행·계정 공통 주문 설정이 이전 상태로 복원",
+          st == 200 and r.get("ok") and sw4["order_rules"]["buy"]["rows"] == []
+          and sw4["order_rules"]["sell"]["rows"] == []
+          and (s4.get("settings") or {}).get("order_settings", {}).get("split_default_count") == 1
+          and (s4["settings"]["order_settings"].get("daily_max_orders") == 0), str(r.get("error"))[:120])
+    check("되살리기 자체도 새 이력으로 남음(다시 되돌릴 수 있음)", len(h4) == n0 + 3, f"n={len(h4)}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -1292,6 +1476,7 @@ def main():
         t15_전략명_일시_구DB()
         t16_전략편집1단계()
         t17_전략편집2단계()
+        t18_전략편집3단계()
     finally:
         dash.terminate()
         mock.terminate()
