@@ -840,6 +840,43 @@ def t13_권리보류():
     check("잘못된 mode 400", st == 400, f"http={st}")
 
 
+def t14_잔고오류로그():
+    print("\n[13] #4570·#4572 잔고조회 실패 로그 — 전체 오류 코드·메시지가 로그 패널 파일에 기록")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    tmp = os.path.join(WORK, "t13")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    md = wd.MarketData(tmp)
+    ERR = "잔고조회 실패 (http=200 OPSQ0002 계좌번호가 필요합니다)"
+    class _FakeApi:
+        def balance(self):
+            raise RuntimeError(ERR)
+    md.api = lambda kind="paper": _FakeApi()
+    out = md.refresh_balance(mode="live")
+    logp = os.path.join(tmp, "logs", time.strftime("bot_%Y%m%d.log"))
+    txt = open(logp, encoding="utf-8").read() if os.path.exists(logp) else ""
+    check("잔고조회 실패 시 logs/bot_YYYYMMDD.log 에 [모의] 태그 + 전체 오류 코드·메시지(OPSQ0002) 기록 · 화면용 error 도 전문 유지",
+          out.get("ok") is False and out.get("error") == ERR and "[모의]" in txt and ERR in txt, txt[:140])
+    md.refresh_balance(mode="live")
+    txt2 = open(logp, encoding="utf-8").read() if os.path.exists(logp) else ""
+    check("같은 잔고 오류가 반복돼도 60초 안에는 한 번만 기록(로그 폭주 방지)",
+          txt2.count("OPSQ0002") == 1, f"n={txt2.count('OPSQ0002')}")
+    class _FakeApi2:
+        def balance(self):
+            raise RuntimeError("잔고조회 실패 (http=500 EGW00201 초당 거래건수 초과)")
+    md.api = lambda kind="real": _FakeApi2()
+    md.refresh_balance(mode="real")
+    txt3 = open(logp, encoding="utf-8").read()
+    check("다른 오류 코드는 바로 기록 · 실전(real) 은 [실전] 태그", "[실전]" in txt3 and "EGW00201" in txt3, txt3[-160:])
+    run_dir = os.path.join(WORK, "run")
+    wd.append_dashboard_log(run_dir, "live", ERR)
+    st, s, _ = get("/api/state?mode=live")
+    lines = ((s.get("logs") or {}).get("lines") or [])
+    check("/api/state logs.lines 에 방금 남긴 잔고조회 실패 줄이 그대로 포함",
+          st == 200 and any(ERR in ln for ln in lines), str(lines[-2:])[:160])
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -881,6 +918,7 @@ def main():
         t11_시간별슬롯()
         t12_전략별()
         t13_권리보류()
+        t14_잔고오류로그()
     finally:
         dash.terminate()
         mock.terminate()

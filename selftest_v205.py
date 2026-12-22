@@ -330,9 +330,10 @@ def t_chart_boundary_and_ui():
     check("타점 차트 — 메인 차트와 동일한 박스 드래그 확대/축소 + 전체 축소 시 잔상 금지",
           "function applyPrevDragZoom" in src and "v0.count >= total && v0.start <= 0" in src
           and 'let kind = "select";' in src and "RULE.selBox" in src, "")
-    # 진입가·평단·손절 라벨 고정 + 지표 바 고정
-    check("진입가·평단·손절 라벨 — 마우스 이동/충돌로 위치 이동·숨김 없이 가격 위치 고정",
-          "진입가·평단·손절 라벨은 가격 위치(Y)에 고정" in src
+    # 진입가·평단·손절 라벨 — 기본은 가격 위치(Y) 그대로, 겹치면 통합·14px 밀어내기(#4589~#4591) + 지표 바 고정
+    check("진입가·평단·손절 라벨 — 기본은 가격 위치(Y)에 그리고 같은 가격은 통합(평단·진입)·겹치는 라벨은 최소 14px 위/아래로 밀어 표시(#4589~#4591) · 크로스헤어 가격은 별도 레이어",
+          "chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 14)" in src
+          and "chartGuideGroups(guides)" in src
           and "if (!found && !emphasize) return;" not in src
           and "크로스헤어 가격은 우측 축 라벨" in src, "")
     check("지표 체크줄 — 1920·1280px 오른쪽 잘림 해소(지표 칸 전체 폭 줄바꿈 허용 · 바 overflow:visible) + 우측 체크(진입가·평단·손절) flex 고정",
@@ -675,12 +676,13 @@ def t_ui_polish_static():
           and "실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다." in src
           and "손절이 걸리지 않습니다" in src and ".tabs button.part{" in src
           and 'id="buildTag"' not in src and 'id="settingsBuildInfo"' in src, "")
-    check("#4269·#4312-2·#4313 전 화면 하위 탭 선택 표시 플랫 — 두꺼운 입체선(box-shadow inset·굵은 border-bottom) 제거 · 평평한 1px 선 통일",
+    check("#4269·#4312-2·#4313·#4534 전 화면 하위 탭 선택 표시 플랫 — 두꺼운 입체선(box-shadow inset·굵은 border-bottom) 제거 · 선택 탭 아랫 파란 밑줄 제거(배경색만으로 표시)",
           "inset 0 -2px 0 #7fb6ff" not in src
           and ".subtabs button{border-bottom:1px solid transparent}" in src
-          and ".subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}" in src
+          and ".subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid transparent}" in src
           and ".subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:none;color:#fff}" in src
-          and "border-bottom:2px solid #7fb6ff" not in src, "")
+          and "border-bottom:2px solid #7fb6ff" not in src
+          and "border-bottom:1px solid #7fb6ff" not in src, "")
     check("#4288-1·#4288-2·#4291·#4288-3·#4312-1·#4316·#4317 상단 바·하단 패널 — [전체] 모두 ON일 때만 초록 점등(허용 모드 every) · 버튼 높이 32px 통일·여백 확대 · 날짜 옆 중복 [v2.0.5] 배지 제거 · 하단 3개 패널 헤더 칼정렬",
           '.tabs button[data-mode="all"].on{background:#12241d;border-color:#3f9d77;color:#dff3e9;box-shadow:none}' in src
           and '.tabs button[data-mode="all"].on .dot{background:none;color:#63e0ae;text-shadow:0 0 6px rgba(99,224,174,.95)}' in src
@@ -706,10 +708,52 @@ def t_ui_polish_static():
           and "👑" not in src and "☰" not in src and "⚠" not in src and "✕" not in src, "")
     check("#4119·#4120·#4121·#4124·#4125·#4135 세로 간격·행간 여유 · 하위 탭 가독성(미선택 연한 톤 배경·#4269 플랫 1px 선·테두리·호버) · 입력칸 내용 길이 맞춤(max-width) · 계좌번호 자리수 유지 · 카드 가로 여백 축소",
           "/* 3) 하위 탭 가독성 (#4120·#4121)" in src and ".subtabs button:hover{" in src
-          and ".subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}" in src
+          and ".subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid transparent}" in src
           and ".subtabs.pgsubtabs button{padding:8px 16px" in src and "body{line-height:1.55}" in src
           and ".settings-stack.keys-cols .key-row input{width:100%;max-width:300px" in src
           and "#keyPaperAccount,#keyRealAccount{max-width:140px" in src and ".pw-field input{max-width:260px}" in src, "")
+    # --- 18:00 UI 보완 (#4524~#4526·#4530~#4531·#4541~#4542·#4543·#4558·#4560·#4562·#4589~#4597·#4603~#4605) 정적 검사 ---
+    check("#4524~#4526·#4534·#4558 상단/하단 탭 높이·세로 정렬 통일(28px) — 잔고·수익률/표 탭/로그 탭/로그 모드/표 모드 필터 버튼을 같은 높이로 · 선택 탭은 배경색만(파란 밑줄 0)",
+          ".ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button," in src
+          and ".log-panel .log-mode-tabs button,.mid-tables .tbl-mode-seg button{height:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;padding-bottom:3px;line-height:1;box-sizing:border-box}" in src
+          and ".subtabs button.on{background:#2e4b6b;color:#fff;box-shadow:none;border-bottom:1px solid transparent}" in src, "")
+    check("#4530·#4531·#4536·#4558 비밀번호 상태 배지 — 저장 버튼 아래 '설정됨' 제거 · 섹션 제목 옆 ● 배지로 '● 비밀번호 설정 완료' / '● 비밀번호 미설정'",
+          '<div class="grp">운영자 비밀번호 <span class="key-status none" id="stAdminPw">● 비밀번호 미설정</span>' in src
+          and '<div class="grp">조회 전용 비밀번호 <span class="key-status none" id="stViewerPw">● 비밀번호 미설정</span>' in src
+          and 'pw.admin ? "● 비밀번호 설정 완료" : "● 비밀번호 미설정"' in src
+          and 'pw.viewer ? "● 비밀번호 설정 완료" : "● 비밀번호 미설정"' in src
+          and 'id="btnSetAdminPw">운영자 비밀번호 저장</button>\n          <div class="key-status' not in src
+          and 'id="btnSetViewerPw">조회 전용 비밀번호 저장</button>\n          <div class="key-status' not in src
+          and '.settings-stack .grp .key-status,.grp .key-status{display:inline-flex' in src
+          and '.settings-stack .grp .key-status.none,.grp .key-status.none{color:#9aa4af' in src, "")
+    check("#4541·#4542·#4560·#4562 실시간 접속 알림 토스트 — 자동 닫힘 8초→15초 연장 + 작은 × 닫기 버튼(누르면 바로 닫힘)",
+          'timer = setTimeout(dismiss, 15000);' in src and 'setTimeout(() => { try { el.remove(); } catch(e){} }, 8000);' not in src
+          and 'x.className = "conn-toast-x"' in src and 'x.textContent = "×"' in src
+          and '.conn-toast-x{' in src and '.conn-toast{display:flex;align-items:flex-start;gap:8px;pointer-events:auto;max-width:100%}' in src
+          and 'const dismiss = () => { try { if (timer) clearTimeout(timer); el.remove(); } catch(e){} };' in src, "")
+    check("#4570·#4572 잔고조회 실패 로그 — 대시보드 조회 실패 시 전체 오류 코드·메시지를 logs/bot_YYYYMMDD.log(로그 패널이 읽는 파일)에 [모의]/[실전] 형식으로 기록 · 화면 부제·툴팁에서 24자/30자 잘라내기 제거",
+          'def append_dashboard_log(data_dir, mode, message):' in src and '_MODE_LOG_TAG = {"dry": "[가상]", "live": "[모의]", "real": "[실전]"}' in src
+          and 'append_dashboard_log(self.data_dir, mode, _msg)' in src and "if \"잔고조회\" in _err else" in src
+          and 'self._bal_last_try = {"live": 0.0, "real": 0.0}' in src and 'self._bal_err_log = {}' in src
+          and 'String(a.error).slice(0, 30)' not in src and 'String(a.error).slice(0, 24)' not in src
+          and 'sub.title = errTxt ? ("잔고조회 실패 상세: " + errTxt) : "";' in src, "")
+    check("#4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 도우미 — 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 14px(chartAxisLabelLayout) · 모든 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 점선 패턴 단일([4,3]) · 손절/익절 1% 근접 반짝임+타이머 정리",
+          'const CHART_GUIDE_DASH = [4, 3];' in src and 'function chartGuideGroups(guides){' in src and 'function chartAxisLabelLayout(items, fixed, top, bot, gap){' in src
+          and 'chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 14)' in src
+          and 'const guideGroups = chartGuideGroups(guides);' in src
+          and 'sufs.includes("진입") ? sufs.filter(s => !/^[12]차 진입$/.test(s)) : sufs' in src
+          and 'const isNearPx = p => !!lastClose0 && Number(p) > 0 && Math.abs(lastClose0 - Number(p)) / Number(p) <= 0.01;' in src
+          and 'g.setLineDash(CHART_GUIDE_DASH);' in src and 'clearInterval(window.__guideBlinkT);' in src
+          and '_spTxt + "손절"' in src and 'lines["stop"] = {"price": _sp_px,' in src and '"pct": _sp_pct}' in src, "")
+    check("#4611·#4617·#4618·#4606·#4607 후속 — 반짝임 1초 주기·alpha 0.55~1.0(사라지지 않음)·익절 밝은 노랑 #ffe6a8·손절 밝은 빨강 #ff8f9a(선 색은 그대로) · 차트 밖 mouseleave 에서 캔들 정보 박스 숨김(최근 봉 폴백 없음) · 비교 표 시작 자본·수수료·세금 캡션 줄 제거",
+          'const blinkA = nearGuide ? (0.775 + 0.225 * Math.sin(blinkPhase * Math.PI * 2)) : 1;' in src
+          and 'const nearColor = lb.kind === "stop" ? "#ff8f9a" : "#ffe6a8";' in src
+          and 'g.globalAlpha = lb.near ? blinkA : 0.92;' in src and '}, 120);' in src
+          and 'CH.hover != null' in src and 'chv.hidden = !(CH.hover != null)' in src
+          and 'if (idx == null){\n    host.hidden = true; host.innerHTML = ""; host.classList.remove("mk-only");' in src
+          and "최근 봉" not in src
+          and '시작 자본 ${won(d.base_capital || 0)}' not in src
+          and '매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}%' not in src, "")
     check("#4038·#4040 보유종목 최대 수 20 하드 제한 해제 — 0(제한 없음)·입력값 그대로 저장 · WS 구독 한도(41) 초과 시 저장은 그대로 하고 경고만 · 봇에는 --max-positions 9999 전달",
           '"max": None' in src and "WS_SUBSCRIBE_LIMIT" in src and "UNLIMITED_MAX_POSITIONS = 9999" in src
           and "def max_positions_warning(settings):" in src and "function maxPosWarningText(" in src

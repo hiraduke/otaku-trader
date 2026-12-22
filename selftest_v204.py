@@ -2428,7 +2428,8 @@ def t_ui():
         cmp_txt = pg.evaluate("document.getElementById('retCompare').innerText")
         check("18번 [비교] → 가상 연습·모의 매매·실전 매매 병렬 비교 표",
               all(k in cmp_txt for k in ("가상 연습", "모의 매매", "실전 매매", "수익률", "승률", "실현손익")), cmp_txt[:140])
-        check("18번 비교 — 시작 자본·수수료 기준 통일 안내", "시작 자본" in cmp_txt and "수수료" in cmp_txt)
+        check("#4606·#4607 비교 화면 캡션 줄 제외 — '시작 자본 10,000,000원 · 매수 수수료 0.015% · 매도 수수료 0.015% + 세금 0.2%' 문구 없음",
+              "시작 자본" not in cmp_txt and "수수료" not in cmp_txt and "세금" not in cmp_txt, cmp_txt[-160:])
         check("#930 비교 화면 하단 '가상 연습·모의·실전...' 안내 문구 제거",
               "가상 연습·모의·실전 모두 같은" not in cmp_txt and "비교합니다" not in cmp_txt, cmp_txt[-160:])
         cmp_top_txt = pg.evaluate("document.getElementById('retSum').innerText + ' ' + document.getElementById('retLegend').innerText")
@@ -5224,11 +5225,91 @@ def t_ux_upgrade():
             return {pr: pr, labels: labels, ys: calls.filter(c => c.t.includes('(')).map(c => c.y),
                     maEms: maEms, allEms: ems.filter(e => e.em !== null).length};
         })()""")
-        _need = ["(1차 진입)", "(2차 진입)", "(평단)", "(손절)", "(+7% 익절)"]
-        check("#2465·#2467·#2468·#2882·#2885 차트 우측 가격축(124px) 숫자 뒤에 (1차 진입)/(2차 진입)/(평단)/(손절)/(+7% 익절) 표시 · 가격 위치 고정(마우스·충돌로 이동/숨김 없음)",
+        _need = ["(1차 진입)", "(2차 진입)", "(평단)", "(+7% 익절)"]
+        check("#2465·#2467·#2468·#4597 차트 우측 가격축(124px) 숫자 뒤에 (1차 진입)/(2차 진입)/(평단)/(% 손절)/(+7% 익절) 표시",
               glb["pr"] == 124 and all(any(nd in t for t in glb["labels"]) for nd in _need)
-              and len(glb["ys"]) >= len(_need),
+              and any("% 손절)" in t for t in glb["labels"])
+              and len(glb["ys"]) >= 5,
               str(glb)[:320])
+        # --- #4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 — 같은 가격 통합(평단·진입) · 겹침 14px 회피 · 모든 익절 래더 +N% · 손절 -N% · 점선 패턴 통일 · 손절/익절 근접 반짝임
+        glb2 = pg.evaluate("""(() => {
+            const orig = CH.data, oo = CH.opts;
+            const lc = orig.bars[orig.bars.length-1].c;
+            const cv = document.getElementById('chart'); const ctx = cv.getContext('2d');
+            const calls = []; const ofn = ctx.fillText.bind(ctx); const odash = ctx.setLineDash.bind(ctx);
+            const dashes = {};
+            ctx.fillText = function(t, x, y) { const s = String(t); if (s.includes('(') && !/^RSI\(/.test(s)) calls.push({t: s, x: Math.round(x), y: +Number(y).toFixed(1), fill: ctx.fillStyle, alpha: +ctx.globalAlpha.toFixed(2)}); return ofn(t, x, y); };
+            ctx.setLineDash = function(arr) { const k = JSON.stringify(arr); dashes[k] = (dashes[k]||0)+1; return odash(arr); };
+            // 1) 같은 가격(평단·진입·1차 진입) 통합 + 손절 -4% + 익절 여러 단계(% 포함) + 서로 겹치는 가격
+            CH.opts = Object.assign({}, oo, {entry: true, cost: true});
+            CH.data = Object.assign({}, orig, {lines: {
+                entry: {price: Math.round(lc*0.98), label: '진입 지정가'},
+                avg: {price: Math.round(lc*0.98), label: '평단'},
+                entry1: {price: Math.round(lc*0.98), label: '1차 진입'},
+                stop: {price: Math.round(lc*0.95), label: '손절', pct: -4.0},
+                target1: {price: Math.round(lc)+20, label: '+7%'},
+                target2: {price: Math.round(lc)+40, label: '+12%'},
+                target3: {price: Math.round(lc)+60, label: '+18%'}}});
+            drawChart();
+            const nearTimer = !!window.__guideBlinkT;
+            const labels = calls.map(c => c.t);
+            const ys = calls.map(c => c.y).sort((a,b)=>a-b);
+            let minGap = 999; for (let i=1;i<ys.length;i++) minGap = Math.min(minGap, ys[i]-ys[i-1]);
+            const geo = CH._geom || {}; const panM = geo.panM || {};
+            const inCanvas = calls.every(c => c.y >= panM.y && c.y <= panM.y + panM.h);
+            const merged = labels.filter(t => t.includes('평단·진입'));
+            const nearLabel = calls.find(c => c.t.includes('+7% 익절')) || {};
+            const farLabel = calls.find(c => c.t.includes('-4% 손절')) || {};
+            const guideDash = dashes['[4,3]'] || 0;
+            // 2) 근접이 없으면 반짝임 타이머가 정리된다
+            CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
+                                                       stop: {price: Math.round(lc*0.85), label: '손절', pct: -10.0},
+                                                       target1: {price: Math.round(lc*1.2), label: '+7%'}}});
+            drawChart();
+            const farTimer = !!window.__guideBlinkT;
+            // 3) #4611: 손절선 1% 근접 → 손절 라벨은 밝은 빨강(#ff8f9a)으로 반짝임 · 글자가 사라지지 않음(alpha 0.55~1.0)
+            calls.length = 0;
+            CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
+                                                       stop: {price: Math.round(lc*0.995), label: '손절', pct: -0.5}}});
+            drawChart();
+            const stopNear = calls.find(c => c.t.includes('손절')) || {};
+            const stopTimer = !!window.__guideBlinkT;
+            // 4) 손절선이 1% 밖으로 벗어나면 반짝임이 멈춘다
+            CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
+                                                       stop: {price: Math.round(lc*0.97), label: '손절', pct: -3.0}}});
+            drawChart();
+            const stopFarTimer = !!window.__guideBlinkT;
+            CH.data = orig; CH.opts = oo; drawChart();
+            ctx.fillText = ofn; ctx.setLineDash = odash;
+            const hg = chartGuideGroups([{price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '진입'},
+                                         {price: 21400, color: '#86bfa8', kind: 'avg', suffix: '평단'},
+                                         {price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '1차 진입'}]);
+            const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 14);
+            return {labels, ys, minGap, inCanvas, merged, nearLabel, farLabel, guideDash, nearTimer, farTimer,
+                    stopNear, stopTimer, stopFarTimer,
+                    helperMerge: hg.length === 1 ? hg[0].suffix : '', lay,
+                    dashConst: JSON.stringify(CHART_GUIDE_DASH)};
+        })()""")
+        check("#4589~#4591·#4593~#4595·#4597 차트 우측 라벨 — 같은 가격은 '평단·진입'으로 통합 · 모든 익절 래더에 (+N% 익절) · 손절에 (-4% 손절) · 겹치면 최소 14px 위/아래로 밀어 캔버스 안에 유지",
+              glb2["minGap"] >= 14 and glb2["inCanvas"]
+              and any("평단·진입" in t for t in glb2["labels"])
+              and sum(1 for t in glb2["labels"] if "익절)" in t) >= 3
+              and any("+7% 익절)" in t for t in glb2["labels"])
+              and any("+12% 익절)" in t for t in glb2["labels"])
+              and any("+18% 익절)" in t for t in glb2["labels"])
+              and any("-4% 손절)" in t for t in glb2["labels"])
+              and glb2["helperMerge"] == "평단·진입"
+              and glb2["lay"] == [100, 114, 128],
+              str(glb2)[:420])
+        check("#4603·#4604·#4605·#4611 차트 — 전략 기준선 점선 패턴 하나([4,3])로 통일 · 현재가가 손절/익절선 1% 이내면 라벨 반짝임(익절 밝은 노랑 #ffe6a8 · 손절 밝은 빨강 #ff8f9a · alpha 0.55~1.0 로 사라지지 않음 · 1초 주기) · 벗어나면 멈추고 타이머 정리",
+              glb2["dashConst"] == "[4,3]" and glb2["guideDash"] >= 4
+              and glb2["nearTimer"] is True and glb2["farTimer"] is False
+              and glb2["nearLabel"].get("fill") == "#ffe6a8"
+              and 0.55 <= glb2["nearLabel"].get("alpha", 0) <= 1.0
+              and glb2["farLabel"].get("fill") != "#ffe6a8"
+              and glb2["stopTimer"] is True and glb2["stopNear"].get("fill") == "#ff8f9a"
+              and 0.55 <= glb2["stopNear"].get("alpha", 0) <= 1.0 and glb2["stopFarTimer"] is False,
+              str({k: glb2[k] for k in ("guideDash", "nearTimer", "farTimer", "nearLabel", "farLabel", "stopTimer", "stopNear", "stopFarTimer", "dashConst")})[:420])
         check("#2465 이평선(MA/EMA/WMA/VWMA) 끝값 숫자는 범례에서 제거 — 다른 지표 값 표시는 유지",
               len(glb["maEms"]) >= 1 and all(e["em"] is None for e in glb["maEms"]) and glb["allEms"] >= 1,
               str(glb["maEms"])[:160] + " / ems=" + str(glb["allEms"]))
@@ -6799,13 +6880,85 @@ def t_oneclick_3824():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             ok = wd.open_dashboard_browser("http://127.0.0.1:8765/?v=abc1234")
-        check("#4199 Chrome 설치 시 — Chrome 우선 일반 창(--new-window · --app/--window-size 없음) · 기본 브라우저 안 부름",
+        check("#4199·#4558 Chrome 설치 시 — Chrome 우선 일반 창(--new-window · --app/--window-size 없음) · 기본 브라우저 안 부름 · 어떤 브라우저로 열었는지 콘솔 1줄 안내",
               ok is True and len(state["popen"]) == 1 and not state["web"]
               and state["popen"][0][0][0].endswith("chrome.exe")
               and state["popen"][0][0][1:] == ["--new-window", "http://127.0.0.1:8765/?v=abc1234"]
               and "--app" not in " ".join(state["popen"][0][0])
               and "--window-size" not in " ".join(state["popen"][0][0])
-              and out.getvalue().strip() == "", str(state["popen"])[:140])
+              and out.getvalue().strip() == "Google Chrome으로 열었습니다.", str(state["popen"])[:140])
+
+        # #4520~#4522·#4543·#4558 — Windows 레지스트리 App Paths 조회 + cmd /c start 폴백
+        import types as _types
+        class _FakeKey:
+            def __init__(self, store): self.store = store
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        def _make_fake_winreg(table):
+            class _W:
+                HKEY_CURRENT_USER = "HKCU"; HKEY_LOCAL_MACHINE = "HKLM"
+                def OpenKey(self, root, sub):
+                    if (root, sub) in table: return _FakeKey(table[(root, sub)])
+                    raise OSError(2, "not found")
+                def QueryValueEx(self, key, name): return (key.store, 1)
+            return _W()
+        _sub = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe"
+        _wow = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe"
+        _fk1 = _make_fake_winreg({("HKLM", _wow): '"C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"'})
+        _fk2 = _make_fake_winreg({("HKCU", _sub): "C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe",
+                                   ("HKLM", _sub): "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"})
+        _fk3 = _make_fake_winreg({})
+        _r1 = wd._chrome_registry_paths(_fk1)
+        _r2 = wd._chrome_registry_paths(_fk2)
+        _r3 = wd._chrome_registry_paths(_fk3)
+        check("#4520~#4522 Chrome 레지스트리 App Paths\\chrome.exe 조회 — HKCU · HKLM · WOW6432Node · 따옴표 제거 · 없으면 빈 목록",
+              _r1 == [r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"]
+              and _r2 == [r"C:\Users\me\AppData\Local\Google\Chrome\Application\chrome.exe",
+                          r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
+              and _r3 == [], str((_r1, _r2, _r3))[:200])
+        _wsrc = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+        check("#4520~#4522·#4543·#4558 소스 — os.name == 'nt' 에서 winreg(App Paths\\chrome.exe · HKCU/HKLM/WOW6432Node) 조회 후보 맨 앞에 추가 · cmd /c start \"\" chrome 폴백이 webbrowser.open 앞",
+              'if os.name == "nt":' in _wsrc and "import winreg as winreg_mod" in _wsrc
+              and 'App Paths\\chrome.exe' in _wsrc and "WOW6432Node" in _wsrc
+              and "def _chrome_registry_paths" in _wsrc and "out.extend(_chrome_registry_paths())" in _wsrc
+              and '"cmd", "/c", "start", "", "chrome", url' in _wsrc
+              and "def _open_chrome_cmd_start" in _wsrc
+              and _wsrc.index("if _open_chrome_cmd_start(url):") < _wsrc.index("return bool(webbrowser.open(url))"), "")
+        # _open_chrome_cmd_start — Windows(nt) 에서만 cmd /c start 실행, 성공 시 True
+        _orig_run = wd.subprocess.run
+        _runs = []
+        class _R:
+            def __init__(self, rc): self.returncode = rc
+        try:
+            wd.subprocess.run = lambda args, **kw: (_runs.append(list(args)), _R(0))[1]
+            _c_nt = wd._open_chrome_cmd_start("http://127.0.0.1:8765/", os_name="nt")
+            _c_posix = wd._open_chrome_cmd_start("http://127.0.0.1:8765/", os_name="posix")
+            wd.subprocess.run = lambda args, **kw: _R(1)
+            _c_fail = wd._open_chrome_cmd_start("http://127.0.0.1:8765/", os_name="nt")
+            def _rboom(*a, **k): raise OSError("no cmd")
+            wd.subprocess.run = _rboom
+            _c_err = wd._open_chrome_cmd_start("http://127.0.0.1:8765/", os_name="nt")
+        finally:
+            wd.subprocess.run = _orig_run
+        check("#4543·#4558 cmd /c start \"\" chrome <url> 폴백 — Windows(nt)에서만 실행 · 성공(rc 0)만 True · 실패/예외 시 False",
+              _c_nt is True and _runs and _runs[0] == ["cmd", "/c", "start", "", "chrome", "http://127.0.0.1:8765/"]
+              and _c_posix is False and len(_runs) == 1 and _c_fail is False and _c_err is False, str(_runs)[:200])
+        # open_dashboard_browser — Chrome 경로를 몰라도 cmd start 폴백을 먼저 시도, 성공하면 webbrowser 안 부름
+        _orig_odb = wd.open_dashboard_browser
+        _orig_find = wd.find_chrome_browser
+        _orig_cmd = wd._open_chrome_cmd_start
+        try:
+            wd.find_chrome_browser = lambda: ""
+            wd._open_chrome_cmd_start = lambda url, os_name=None: True
+            state["web"].clear()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ok_cmd = wd.open_dashboard_browser("http://127.0.0.1:8765/")
+            check("#4543·#4558 Chrome exe 경로 없음 → cmd start 폴백 성공 시 webbrowser.open 없이 열림 + 콘솔 1줄 안내",
+                  ok_cmd is True and not state["web"] and out.getvalue().strip() == "Chrome(cmd start)으로 열었습니다.", out.getvalue().strip())
+        finally:
+            wd.find_chrome_browser = _orig_find
+            wd._open_chrome_cmd_start = _orig_cmd
 
         state["popen"].clear(); state["web"].clear()
         wd.find_chrome_browser = lambda: ""
@@ -6859,6 +7012,133 @@ def t_oneclick_3824():
           rc0 == 0 and rc1 == 1)
 
 
+def t_ui_polish_1800():
+    print("\n[17] 18:00 UI 보완 — 탭 높이·밑줄 제거 · 비밀번호 배지 · 접속 토스트 × · 잔고 오류 부제/툴팁")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(3.0)
+        tabs = pg.evaluate(r"""(() => {
+            const groups = {ret: '#retStrategy button, #retPeriods button', mid: '#midTabs button', log: '#logTabs button',
+                            tblMode: '#tblModeFilter button', logMode: '#logModeTabs button'};
+            const out = {};
+            for (const [k, sel] of Object.entries(groups)) {
+              const els = [...document.querySelectorAll(sel)];
+              out[k] = {hs: els.map(e => Math.round(e.getBoundingClientRect().height)),
+                        tops: els.map(e => Math.round(e.getBoundingClientRect().top)),
+                        onBbc: [...document.querySelectorAll(sel.replace(' button',' button.on'))].map(e => getComputedStyle(e).borderBottomColor),
+                        onBg: [...document.querySelectorAll(sel.replace(' button',' button.on'))].map(e => getComputedStyle(e).backgroundColor),
+                        offBg: [...document.querySelectorAll(sel.replace(' button',' button:not(.on)'))].slice(0,1).map(e => getComputedStyle(e).backgroundColor)};
+            }
+            return out;
+        })()""")
+        _tab_ok = all(len(set(tabs[k]["hs"])) == 1 and tabs[k]["hs"][0] == 28 for k in ("ret", "mid", "log", "tblMode", "logMode"))
+        _no_line = all(c in ("rgba(0, 0, 0, 0)", "transparent") for k in ("ret", "mid", "log") for c in tabs[k]["onBbc"])
+        _bg_diff = all(tabs[k]["onBg"] and tabs[k]["offBg"] and tabs[k]["onBg"][0] != tabs[k]["offBg"][0] for k in ("ret", "mid", "log"))
+        check("#4524~#4526·#4534·#4558 하단 탭 높이·정렬 통일 — 잔고·수익률/표 탭/로그 탭/표 모드 필터/로그 모드 모두 28px · 선택 탭 아랫 파란 밑줄 없음(투명) · 배경색만으로 선택 표시",
+              _tab_ok and _no_line and _bg_diff, str({k: tabs[k]["hs"] for k in tabs})[:240])
+
+        # #4530·#4531·#4536·#4558 비밀번호 상태 배지
+        pg.evaluate("showPage('settings'); showPageSub('settings','security')")
+        time.sleep(1.2)
+        pwb = pg.evaluate(r"""(async () => {
+            const prev = authInfo;
+            paintAuthStatus({passwords: {admin: true, viewer: false}});
+            const a = document.getElementById('stAdminPw'), v = document.getElementById('stViewerPw');
+            const info = el => el ? {text: el.textContent, cls: el.className, inGrp: !!el.closest('.grp'),
+                                     grp: el.closest('.grp') ? el.closest('.grp').innerText.slice(0, 20) : "",
+                                     tag: el.tagName} : null;
+            const out = {admin: info(a), viewer: info(v),
+                         afterBtn: !!(document.getElementById('btnSetAdminPw') && document.getElementById('btnSetAdminPw').nextElementSibling && document.getElementById('btnSetAdminPw').nextElementSibling.classList.contains('key-status'))};
+            await loadAuthStatus();
+            return out;
+        })()""")
+        check("#4530·#4531·#4536·#4558 비밀번호 상태 배지 — 저장 버튼 아래 '설정됨' 제거 · 제목 옆 ● 배지 '● 비밀번호 설정 완료' / '● 비밀번호 미설정'",
+              pwb["admin"]["text"] == "● 비밀번호 설정 완료" and "ok" in pwb["admin"]["cls"] and pwb["admin"]["inGrp"]
+              and "운영자 비밀번호" in pwb["admin"]["grp"]
+              and pwb["viewer"]["text"] == "● 비밀번호 미설정" and "none" in pwb["viewer"]["cls"] and pwb["viewer"]["inGrp"]
+              and pwb["afterBtn"] is False, str(pwb)[:300])
+
+        # #4541·#4542·#4560·#4562 접속 알림 토스트 — × 닫기 버튼으로 즉시 닫힘
+        toast = pg.evaluate(r"""(() => {
+            const host = document.getElementById('connToasts'); if (host) host.innerHTML = '';
+            connToastShow('우기', 2);
+            const el = host.querySelector('.conn-toast');
+            const x = el ? el.querySelector('.conn-toast-x') : null;
+            const msg = el ? (el.querySelector('.conn-toast-msg') || {}).textContent : '';
+            const info = {has: !!el, msg: msg, x: !!x, xt: x ? x.textContent : '', pe: el ? getComputedStyle(el).pointerEvents : ''};
+            if (x) x.click();
+            info.removed = !host.querySelector('.conn-toast');
+            return info;
+        })()""")
+        check("#4541·#4542·#4560·#4562 접속 알림 토스트 — '{이름}님께서 접속하셨습니다…' + × 닫기 버튼(누르면 바로 사라짐) · 15초 자동 닫힘",
+              toast["has"] and "우기님께서 접속하셨습니다. 현재 외부접속자는 2명입니다." in toast["msg"]
+              and toast["x"] and toast["xt"] == "×" and toast["removed"] and toast["pe"] == "auto"
+              and "setTimeout(dismiss, 15000)" in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read(), str(toast)[:240])
+
+        # #4570·#4572 잔고조회 실패 — 부제·툴팁에서 잘리지 않고 전체 오류 코드·메시지 표시
+        berr = pg.evaluate(r"""(() => {
+            const orig = state, oA = ACCTM;
+            const s2 = JSON.parse(JSON.stringify(state));
+            const err = '잔고조회 실패 (http=200 OPSQ0002 계좌번호가 필요합니다)';
+            s2.accounts_by_mode = {live: {error: err, cash: null, stock_value: null, total: null, unrealized: null, holdings: 0}};
+            ACCTM = 'live'; renderAcctPanel(s2);
+            const sub = document.getElementById('acct2Sub');
+            const row = document.querySelector('#acct2 .al');
+            const out = {subTxt: sub ? sub.textContent : '', subTitle: sub ? sub.title : '', rowTitle: row ? row.title : ''};
+            ACCTM = oA; state = orig; renderAcctPanel(orig);
+            return out;
+        })()""")
+        _err = "잔고조회 실패 (http=200 OPSQ0002 계좌번호가 필요합니다)"
+        check("#4570·#4572 잔고조회 실패 표시 — 부제(acct2Sub)에 전체 오류 코드·메시지(24자에서 잘리지 않음) · 툴팁(title)에 전체 사유",
+              _err in berr["subTxt"] and _err in berr["subTitle"] and _err in berr["rowTitle"], str(berr)[:240])
+        # #4616~#4618 캔들 정보 박스 — 호버 중에만 표시 · 차트 밖(마우스리브)에서는 즉시 숨김 (최근 봉 폴백 없음)
+        hov = pg.evaluate(r"""(() => {
+            showPage('main');
+            const cv = document.getElementById('chart'), hv = document.getElementById('chHover');
+            if (!cv || !hv) return {missing: true};
+            CH.hover = null; CH.my = null;
+            paintChartInfo(null); drawChart();
+            const idle = {hidden: hv.hidden, len: hv.innerHTML.length};
+            CH.hover = 0; CH.my = 50;
+            paintChartInfo(0); drawChart();
+            const onHover = {hidden: hv.hidden, txt: hv.innerText.slice(0, 40)};
+            cv.dispatchEvent(new MouseEvent('mouseleave', {bubbles: false}));
+            const afterLeave = {hidden: hv.hidden, len: hv.innerHTML.length, hover: CH.hover};
+            return {idle, onHover, afterLeave};
+        })()""")
+        _wd_hover = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+        check("#4616~#4618 캔들 정보 박스 — 호버 중에만 표시 · 호버 없음/차트 밖(mouseleave)에서는 즉시 숨기고 비움 · '최근 봉' 폴백 박스 없음",
+              hov.get("idle", {}).get("hidden") is True and hov.get("idle", {}).get("len") == 0
+              and hov.get("onHover", {}).get("hidden") is False and "시" in hov.get("onHover", {}).get("txt", "")
+              and hov.get("afterLeave", {}).get("hidden") is True and hov.get("afterLeave", {}).get("len") == 0
+              and hov.get("afterLeave", {}).get("hover") is None
+              and "최근 봉" not in _wd_hover and 'chv.hidden = !(CH.hover != null)' in _wd_hover, str(hov)[:260])
+        check("#4606·#4607 비교 표 아래 '시작 자본 · 수수료 · 세금' 캡션 줄 제거 — 시작 자본/수수료/세금 문구를 그리는 cmp-note 없음",
+              '시작 자본 ${won(d.base_capital || 0)}' not in _wd_hover and 'cmp-note">비교 자료를 불러오는 중…' in _wd_hover
+              and '매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}%' not in _wd_hover, "")
+        check("18:00 UI 보완 브라우저 콘솔·페이지 오류 없음", not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:160])
+    finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -6894,6 +7174,7 @@ def main():
         t_exit_2353(run_dir)
         t_ui()
         t_ux_upgrade()
+        t_ui_polish_1800()
         t_ui_1359()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp

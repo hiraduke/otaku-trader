@@ -1390,6 +1390,27 @@ def save_config(path, doc, settings_patch=None, strategies=None, trust_real=Fals
 
 
 # ---------------------------------------------------------------- 시세·잔고
+_DASH_LOG_LOCK = threading.Lock()
+_MODE_LOG_TAG = {"dry": "[가상]", "live": "[모의]", "real": "[실전]"}
+
+
+def append_dashboard_log(data_dir, mode, message):
+    """#4570·#4572: 대시보드에서 직접 조회한 실패 사유를 로그 패널이 읽는 파일(logs/bot_YYYYMMDD.log)에
+    kis_bot.Log 와 같은 형식으로 남긴다 — 화면에서 잘려 보이던 오류 코드·메시지 전문이 로그에 쌓인다."""
+    try:
+        tag = _MODE_LOG_TAG.get(str(mode or "").lower(), "")
+        body = f"{tag} {message}" if tag else str(message)
+        line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {body}"
+        path = os.path.join(data_dir, "logs", f"bot_{datetime.now():%Y%m%d}.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with _DASH_LOG_LOCK:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        return True
+    except OSError:
+        return False
+
+
 class MarketData:
     """일봉·현재가·잔고. 같은 KisApi 인스턴스를 재사용해 토큰 발급을 아낀다."""
 
@@ -1411,6 +1432,7 @@ class MarketData:
         self._bal_lock = threading.Lock()
         self._bal_busy = {"live": False, "real": False}
         self._bal_last_try = {"live": 0.0, "real": 0.0}
+        self._bal_err_log = {}      # #4570·#4572: 같은 잔고 오류를 60초에 한 번만 로그에 남기기 위한 기록
         self._idx_busy = False
         self._idx_last_try = 0.0
 
@@ -1740,6 +1762,7 @@ class MarketData:
     def refresh_balance(self, timeout=15.0, mode="live"):
         """지금 잔고를 조회해 스냅샷 파일에 남긴다. 실패해도 예외를 밖으로 던지지 않는다."""
         real = (mode == "real")
+        k = "real" if real else "live"
         with self._bal_lock:
             out = {"ok": False, "fetched_at": now_str(), "error": "",
                    "cash": None, "stock_value": None, "total_value": None,
@@ -1750,8 +1773,19 @@ class MarketData:
                 out.update({"ok": True, "cash": bal.get("cash"), "stock_value": bal.get("stock_value"),
                             "total_value": bal.get("total_value"), "pnl_amount": bal.get("pnl_amount"),
                             "holdings": len(bal.get("holdings") or [])})
+                self._bal_err_log.pop(k, None)
             except Exception as e:
                 out["error"] = str(e) or type(e).__name__
+                # #4570·#4572: 실패 사유(전체 오류 코드·메시지)를 로그에 남긴다 — 같은 사유는 60초에 한 번만
+                try:
+                    _err = out["error"]
+                    _last = self._bal_err_log.get(k) or ("", 0.0)
+                    if _last[0] != _err or (time.time() - _last[1]) >= 60:
+                        _msg = _err if "잔고조회" in _err else f"잔고조회 실패: {_err}"
+                        append_dashboard_log(self.data_dir, mode, _msg)
+                        self._bal_err_log[k] = (_err, time.time())
+                except Exception:
+                    pass
             try:
                 write_json_atomic(self._balance_path(mode), out)
             except OSError:
@@ -4132,8 +4166,12 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
         lines["avg"] = {"price": _float(pos.get("avg_price")),
                         "label": f"평단 {_int(pos.get('avg_price')):,}원"}
         if pos.get("stop_px"):
-            lines["stop"] = {"price": _float(pos["stop_px"]),
-                             "label": f"손절 {_int(pos['stop_px']):,}원"}
+            # #4597: 우측 손절 라벨에 평단 대비 몇 % 마이너스인지(-4% 손절) 표시하기 위한 비율
+            _sp_px = _float(pos["stop_px"])
+            _ap_px = _float(pos.get("avg_price"))
+            _sp_pct = round((_sp_px / _ap_px - 1.0) * 100.0, 2) if _ap_px > 0 and _sp_px > 0 else None
+            lines["stop"] = {"price": _sp_px,
+                             "label": f"손절 {_int(pos['stop_px']):,}원", "pct": _sp_pct}
         # #2468: 분할 매수 다중 라벨 — 같은 모드의 최근 매수 체결(최대 2건)을 1차/2차 진입선으로
         _bm = by_mode.get(mode, {}).get("buys", [])
         if _bm:
@@ -7133,7 +7171,7 @@ body{background:var(--bg-outer)}
 .subtabs{border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;overflow:hidden}
 .subtabs button{background:#1b232e;color:#9fb0c3;padding:5px 12px;min-height:28px;font-weight:500;position:relative;transition:background .12s,color .12s}
 .subtabs button:hover{background:#273545;color:#e8eff7}
-.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}
+.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid transparent}
 .subtabs button + button{border-left:1px solid #31424f}
 .subtabs .cnt{color:#8fa3b8}
 .subtabs button.on .cnt{color:#cfe2f7}
@@ -7211,7 +7249,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 /* ================= v2.0.5 PR #17 (#4269·#4283·#4288·#4291·#4312·#4313·#4316·#4317) 하위 탭 플랫 강조선 · 상단 바 버튼 통일 ================= */
 /* 1) #4269·#4312-2·#4313 전 화면 탭/버튼 — 두꺼운 파란 입체선(box-shadow inset·굵은 border-bottom) 제거 · 평평한 1px 선 통일 */
 .subtabs button{border-bottom:1px solid transparent}
-.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid #7fb6ff}
+.subtabs button.on{background:#2e4b6b;color:#ffffff;box-shadow:none;border-bottom:1px solid transparent}
 .subtabs.pgsubtabs button.on{background:#2c4a6a;border-color:#527ba6;box-shadow:none;color:#fff}
 /* 2) #4288-1·#4312-1 [전체] 토글 — 허용 모드가 모두 ON일 때만 초록 불빛 ON · 하나라도 OFF면 회색 OFF */
 .tabs button[data-mode="all"]{color:#aeb8c4}
@@ -7234,6 +7272,21 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button{height:28px;padding-top:3px;padding-bottom:3px}
 /* 5) #4412·#4417 메인 4개 패널(관심종목 · 잔고·수익률 · 일지·체결 · 현황) 헤더 하단 구분선 — 동일한 1px 플랫 기준으로 통일 */
 .col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head{border-bottom:1px solid var(--line2);box-shadow:none}
+/* ================= 18:00 UI 보완 (#4524~#4526·#4530~#4531·#4534·#4536·#4541~#4542·#4558·#4560·#4562) ================= */
+/* 1) 상단/하단 탭 높이·세로 정렬 통일(28px) · 선택 탭은 배경색만으로 표시 — 아랫 파란 밑줄 제거 */
+.ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button,
+.log-panel .log-mode-tabs button,.mid-tables .tbl-mode-seg button{height:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;padding-bottom:3px;line-height:1;box-sizing:border-box}
+.log-panel .log-mode-tabs button{padding-left:9px;padding-right:9px}
+.subtabs button{border-bottom:1px solid transparent}
+.subtabs button.on{background:#2e4b6b;color:#fff;box-shadow:none;border-bottom:1px solid transparent}
+/* 2) #4530·#4531·#4536 비밀번호 상태 배지 — 저장 버튼 아래가 아니라 제목 옆 ● 배지 */
+.settings-stack .grp .key-status,.grp .key-status{display:inline-flex;align-items:center;margin:0 0 0 2px;padding:0 7px;border:1px solid #2f6b57;border-radius:999px;background:#12241d;color:#bfe6d3;font-size:11px;line-height:1.6;font-weight:500;white-space:nowrap;letter-spacing:0}
+.settings-stack .grp .key-status.none,.grp .key-status.none{color:#9aa4af;border-color:var(--line2);background:#141a21}
+/* 3) #4541·#4542·#4560·#4562 접속 알림 토스트 — 15초 표시 + × 닫기 버튼 */
+.conn-toast{display:flex;align-items:flex-start;gap:8px;pointer-events:auto;max-width:100%}
+.conn-toast-msg{flex:1 1 auto;min-width:0}
+.conn-toast-x{flex:0 0 auto;background:transparent;border:1px solid transparent;border-radius:4px;color:#a9c4e2;font-size:15px;line-height:1;padding:1px 5px;cursor:pointer}
+.conn-toast-x:hover{background:#1b3a55;border-color:#3f6d9a;color:#fff}
 </style>
 </head>
 <body>
@@ -7988,18 +8041,16 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
         </div>
         <div class="sec-col sec-right">
         <div class="gbox">
-          <div class="grp">운영자 비밀번호 — 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</div>
+          <div class="grp">운영자 비밀번호 <span class="key-status none" id="stAdminPw">● 비밀번호 미설정</span><span class="sub">— 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</span></div>
           <div class="key-row"><label for="pwAdmin">새 비밀번호</label><div class="pw-field"><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
           <div class="key-row"><label for="pwAdmin2">한 번 더</label><div class="pw-field"><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
           <button class="btn primary xs" id="btnSetAdminPw">운영자 비밀번호 저장</button>
-          <div class="key-status none" id="stAdminPw">미설정</div>
         </div>
         <div class="gbox">
-          <div class="grp">조회 전용 비밀번호 — 화면·차트·분봉 조회·백테스트만 허용</div>
+          <div class="grp">조회 전용 비밀번호 <span class="key-status none" id="stViewerPw">● 비밀번호 미설정</span><span class="sub">— 화면·차트·분봉 조회·백테스트만 허용</span></div>
           <div class="key-row"><label for="pwViewer">새 비밀번호</label><div class="pw-field"><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
           <div class="key-row"><label for="pwViewer2">한 번 더</label><div class="pw-field"><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
           <button class="btn primary xs" id="btnSetViewerPw">조회 전용 비밀번호 저장</button>
-          <div class="key-status none" id="stViewerPw">미설정</div>
         </div>
         <p class="keys-note">
           <span>· 이 PC(127.0.0.1)에서 여는 화면은 로컬 통과입니다. 외부 주소로 들어오면 비밀번호 로그인을 거쳐야 합니다.</span>
@@ -8454,7 +8505,9 @@ function renderAcctPanel(s){
   const fees = (showM === scrM ? c.fees_total : null);
   // 일렬 리스트: 항목명(왼쪽) / 금액(오른쪽) · 자세한 설명은 마우스를 올리면 title 로
   const row = (k, v, sub) => `<div class="al"${sub ? ` title="${esc(sub)}"` : ""}><span class="k">${k}</span><span class="v">${v}</span></div>`;
-  const srcNote = a.error ? String(a.error).slice(0, 30) : (isLiveAcct ? (showM === "real" ? "실전계좌 한투 잔고" : "모의계좌 한투 잔고") : "가상예수금");
+  /* #4570·#4572: 잔고조회 실패 사유는 잘라 보이지 않는다 — 전체 오류 코드·메시지를 툴팁(title)과 부제에 그대로 남긴다 */
+  const errTxt = a.error ? String(a.error) : "";
+  const srcNote = errTxt || (isLiveAcct ? (showM === "real" ? "실전계좌 한투 잔고" : "모의계좌 한투 잔고") : "가상예수금");
   host.innerHTML =
     row("예수금", a.cash == null ? "—" : `<span class="num">${won(a.cash)}</span>`, srcNote + (a.stale ? " · 갱신 지연" : "")) +
     row("주식평가", sv == null ? "—" : `<span class="num">${won(sv)}</span>`, "보유 " + (a.holdings || 0) + "종목") +
@@ -8465,7 +8518,11 @@ function renderAcctPanel(s){
     /* #4161: 맨 아래 `계좌 | [모의 매매]` 행 삭제(위 가상·모의·실전 선택 버튼과 중복) */
   const sub = $("acct2Sub");
   // #4157: 어려운 부가 문구 제거 — 위 가상/모의/실전 버튼으로 고른 잔고 계좌 이름만 보여 준다
-  if (sub) sub.textContent = ((MODES[showM] || {}).label || showM) + (a.error ? " · " + String(a.error).slice(0, 24) : "");
+  // #4570·#4572: 실패 사유는 24자에서 잘라 'OPSQ00…' 처럼 암호처럼 보이지 않게 전체를 쓰고, 전체 사유는 title 툴팁에도 남긴다
+  if (sub){
+    sub.textContent = ((MODES[showM] || {}).label || showM) + (errTxt ? " · " + errTxt : "");
+    sub.title = errTxt ? ("잔고조회 실패 상세: " + errTxt) : "";
+  }
   paintAcctModeTabs(s);
 }
 document.querySelectorAll("#acctModeTabs button").forEach(b => {
@@ -11322,6 +11379,69 @@ function applyChartDragZoom(d0, ev){
   CH.selBox = null;
   drawChart();
 }
+/* #4589~#4591·#4593~#4595·#4597: 차트 우측 가격축 라벨 도우미 — 같은 가격은 합치고(평단·진입), 겹치면 최소 간격으로 밀어낸다 */
+const CHART_GUIDE_DASH = [4, 3];              // #4603·#4604: 전략 기준선 점선 패턴 단일 통일(선 색은 그대로)
+const CHART_GUIDE_KIND_ORDER = {avg: 0, entry: 1, upper: 2, stop: 3, target: 4};
+function chartGuideGroups(guides){
+  const byKey = new Map(), out = [];
+  (guides || []).forEach(gv => {
+    const price = Number(gv && gv.price) || 0;
+    const key = Math.round(price);
+    let grp = byKey.get(key);
+    if (!grp){ grp = {price: price, key: key, items: [], color: gv.color}; byKey.set(key, grp); out.push(grp); }
+    grp.items.push(gv);
+  });
+  out.forEach(grp => {
+    grp.items.sort((a, b) => (CHART_GUIDE_KIND_ORDER[a.kind] != null ? CHART_GUIDE_KIND_ORDER[a.kind] : 9) - (CHART_GUIDE_KIND_ORDER[b.kind] != null ? CHART_GUIDE_KIND_ORDER[b.kind] : 9));
+    const sufs = [];
+    grp.items.forEach(gv => { const s = String(gv.suffix || "").trim(); if (s && !sufs.includes(s)) sufs.push(s); });
+    // 같은 가격에 '진입'과 '1차/2차 진입'이 함께 겹치면 '진입' 하나만 남긴다 (예: 21,400 (평단·진입))
+    const _flatSufs = sufs.includes("진입") ? sufs.filter(s => !/^[12]차 진입$/.test(s)) : sufs;
+    grp.suffix = _flatSufs.join("·");
+    grp.kind = grp.items[0].kind || "";
+    grp.color = grp.items[0].color || grp.color || "#c9a86a";
+  });
+  return out;
+}
+function chartAxisLabelLayout(items, fixed, top, bot, gap){
+  /* items: [{y}] 원하는 기준선(baseline) · fixed: 축 눈금 숫자처럼 움직이지 않는 y 목록
+     반환: items 와 같은 순서의 최종 y — 최소 gap 간격을 두고 [top, bot] 안에 유지 (겹치면 아래/위로 밀어낸다) */
+  const G = gap || 14, n = (items || []).length, res = new Array(n);
+  if (!n) return res;
+  const order = (items || []).map((it, i) => ({i: i, y: Math.max(top, Math.min(bot, Number(it && it.y) || 0))}))
+                            .sort((a, b) => a.y - b.y || a.i - b.i);
+  const fix = (fixed || []).slice();
+  // 1) 위에서부터 최소 간격 확보
+  for (let k = 1; k < n; k++) if (order[k].y < order[k-1].y + G) order[k].y = order[k-1].y + G;
+  // 2) 아래로 넘쳤으면 마지막을 bot 에 맞추고 위로 당긴다
+  if (order[n-1].y > bot){
+    order[n-1].y = bot;
+    for (let k = n - 2; k >= 0; k--) if (order[k].y > order[k+1].y - G) order[k].y = order[k+1].y - G;
+  }
+  if (order[0].y < top){
+    order[0].y = top;
+    for (let k = 1; k < n; k++) if (order[k].y < order[k-1].y + G) order[k].y = order[k-1].y + G;
+  }
+  // 3) 눈금 숫자(fixed)와 겹치면 가까운 빈 자리(아래 → 위)로 밀어낸다
+  for (let pass = 0; pass < 3; pass++){
+    for (let k = 0; k < n; k++){
+      const y = order[k].y;
+      if (!fix.some(f => Math.abs(f - y) < G)) continue;
+      let moved = null;
+      for (let d = 1; d <= 200 && moved == null; d++){
+        for (const cand of [y + d, y - d]){
+          if (cand < top || cand > bot) continue;
+          if (fix.some(f => Math.abs(f - cand) < G)) continue;
+          if (order.some((o, j) => j !== k && Math.abs(o.y - cand) < G)) continue;
+          moved = cand; break;
+        }
+      }
+      if (moved != null) order[k].y = moved;
+    }
+  }
+  order.forEach(o => { res[o.i] = o.y; });
+  return res;
+}
 function drawChart(){
   const cv = $("chart");
   if (!cv) return;
@@ -11341,7 +11461,7 @@ function drawChart(){
     g.fillText("종목을 클릭하거나 코드를 넣어 차트를 여세요.", 20, 40);
     return;
   }
-  { const chv = $("chHover"); if (chv) chv.hidden = false; }
+  { const chv = $("chHover"); if (chv) chv.hidden = !(CH.hover != null); }
   const allBars = d.bars, indFull = d.ind || {};
   const total = allBars.length;
   // 기본 = 화면 폭에 맞춰 220~260봉 · 휠/좌로 드래그로 수집된 전체 봉(최대 2,500봉 = 약 10년치)까지 확장
@@ -11421,24 +11541,34 @@ function drawChart(){
   g.font = "11px ui-monospace,Menlo,monospace"; g.textAlign = "left";
   const guides = [];
   const GUIDE_SUFFIX = {entry: "진입", upper: "상단", avg: "평단", stop: "손절", target: "익절"};
-  const addGuide = (key, color, dash, kind, suffix) => {
+  const addGuide = (key, color, kind, suffix) => {
     const ln = d.lines && d.lines[key]; if (!ln || !ln.price) return;
-    guides.push({price: ln.price, color, dash, kind: kind || key, suffix: suffix || GUIDE_SUFFIX[kind || key] || "",
+    guides.push({price: ln.price, color, dash: CHART_GUIDE_DASH, kind: kind || key, suffix: suffix || GUIDE_SUFFIX[kind || key] || "",
                  label: ln.label || ""});
   };
-  if (o.entry && d.lines.entry) addGuide("entry", "#7fa6d4", [5,4], "entry", "진입");
-  if (o.entry && d.lines.upper) addGuide("upper", "#8f9bb0", [2,3], "upper", "상단");
+  if (o.entry && d.lines.entry) addGuide("entry", "#7fa6d4", "entry", "진입");
+  if (o.entry && d.lines.upper) addGuide("upper", "#8f9bb0", "upper", "상단");
   // #2468: 분할 매수 다중 라벨 — (1차 진입) / (2차 진입)
   ["entry1", "entry2"].forEach((k, i) => {
-    if (d.lines && d.lines[k]) addGuide(k, i === 0 ? "#7fa6d4" : "#6f97c4", [5,4], "entry", (i === 0 ? "1차" : "2차") + " 진입");
+    if (d.lines && d.lines[k]) addGuide(k, i === 0 ? "#7fa6d4" : "#6f97c4", "entry", (i === 0 ? "1차" : "2차") + " 진입");
   });
-  if (o.cost && d.lines.avg) addGuide("avg", "#86bfa8", [3,3], "avg", "평단");
-  if (o.cost && d.lines.stop) addGuide("stop", "#c8656f", [3,3], "stop", "손절");
+  if (o.cost && d.lines.avg) addGuide("avg", "#86bfa8", "avg", "평단");
+  if (o.cost && d.lines.stop) {
+    // #4597: 손절선 우측 라벨에도 평단 대비 -N% 를 붙인다 (서버가 계산한 pct 우선, 없으면 평단에서 계산)
+    const _ln = d.lines.stop;
+    let _sp = (_ln.pct != null) ? Number(_ln.pct) : NaN;
+    if (!isFinite(_sp)){
+      const _avgp = d.lines.avg ? Number(d.lines.avg.price) : 0;
+      if (_avgp > 0 && Number(_ln.price) > 0) _sp = (Number(_ln.price) / _avgp - 1) * 100;
+    }
+    const _spTxt = isFinite(_sp) ? ((_sp > 0 ? "+" : "") + (Math.round(_sp * 10) / 10) + "% ") : "";
+    addGuide("stop", "#c8656f", "stop", _spTxt + "손절");
+  }
   if (o.cost) ["target1","target2","target3","target4"].forEach(k => {
     const ln = d.lines && d.lines[k]; if (!ln || !ln.price) return;
     const mp = /([+-]?[\d.]+)\s*%/.exec(ln.label || "");
     const pctTxt = mp ? ("+" + mp[1].replace(/^\+/, "") + "%") : "";
-    addGuide(k, "#c9a86a", [2,4], "target", (pctTxt ? pctTxt + " " : "") + "익절");
+    addGuide(k, "#c9a86a", "target", (pctTxt ? pctTxt + " " : "") + "익절");
   });
   const lastClose0 = bars[N-1] ? bars[N-1].c : null;
   const isNear = p => !!lastClose0 && Math.abs(p / lastClose0 - 1) <= 0.01;
@@ -11510,49 +11640,76 @@ function drawChart(){
       (it.line && it.line !== "solid") ? dashOf(it.line) : ln.dash, nearOf(it, slc(ln.arr))));
   });
 
-  // ---- 전략 가로선 + 우측 Y축 가격 (현재가 ±1% 이내면 색 강조 + 굵게 반짝임)
+  // ---- 전략 가로선 + 우측 Y축 가격 (현재가 ±1% 이내면 색 강조 + 반짝임)
   const lastClose = bars[N-1] ? bars[N-1].c : null;
-  const nearGuide = lastClose ? guides.some(gv => isNear(gv.price)) : false;
-  const blinkPhase = (Date.now() % 1100) / 1100;
-  const blinkA = nearGuide ? (0.62 + 0.38 * Math.abs(Math.sin(blinkPhase * Math.PI))) : 1;
-  const usedY = usedAxis;
-  const axisLabel = (gv, emphasize, withLine) => {
-    const price = gv.price, color = gv.color, dash = gv.dash;
-    const y = Y(price);
-    if (y < panM.y-2 || y > panM.y+panM.h+2) return;
-    if (withLine){
-      g.save(); g.strokeStyle = color; g.lineWidth = 1; g.setLineDash(dash||[4,4]); g.globalAlpha = emphasize ? blinkA : 0.8;
-      g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
-    }
-    // #2882·#2885·#2886: 진입가·평단·손절 라벨은 가격 위치(Y)에 고정한다.
-    //   마우스 이동·다른 라벨 충돌로 위치를 옮기거나 숨기지 않는다 (크로스헤어 가격은 별도 레이어).
-    const ly = Math.max(panM.y + 9, Math.min(panM.y + panM.h - 1, Math.round(y) + 4));
-    usedY.push(ly);
-    g.save();
-    g.font = "11px ui-monospace,Menlo,monospace";
-    g.textAlign = "left";
-    g.globalAlpha = emphasize ? (0.55 + 0.45 * blinkA) : 0.92;
-    g.fillStyle = emphasize ? "#ffe6a8" : color;
-    g.fillText(px(Math.round(price)) + (gv.suffix ? ` (${gv.suffix})` : ""), panM.x+panM.w+6, ly);
-    g.restore();
-  };
-  guides.filter(gv => isNear(gv.price)).forEach(gv => axisLabel(gv, true, true));
-  const baseGuides = guides.filter(gv => gv.kind !== "target");                 // 진입·평단·손절은 항상
-  const targetGuides = guides.filter(gv => gv.kind === "target")
-                             .sort((a, b) => Math.abs(a.price - (lastClose || 0)) - Math.abs(b.price - (lastClose || 0)))
-                             .slice(0, 1);                                     // 익절 목표는 가장 가까운 1개만
-  baseGuides.concat(targetGuides).filter(gv => !isNear(gv.price))
-    .forEach(gv => axisLabel(gv, false, true));
-  guides.filter(gv => !isNear(gv.price) && !baseGuides.includes(gv) && !targetGuides.includes(gv)).forEach(gv => {
+  // #4605: 현재가가 손절·익절선에서 1% 이내(|현재가-선가|/선가 <= 0.01)면 그 라벨이 반짝인다
+  const isNearPx = p => !!lastClose0 && Number(p) > 0 && Math.abs(lastClose0 - Number(p)) / Number(p) <= 0.01;
+  const guideNear = gv => (gv.kind === "stop" || gv.kind === "target") ? isNearPx(gv.price) : isNear(gv.price);
+  const nearGuide = lastClose ? guides.some(gv => guideNear(gv)) : false;
+  // #4611: 1초에 한 번 천천히 · 글자가 사라지지 않고 밝기만 0.55~1.0 사이로 오르내림
+  const blinkPhase = (Date.now() % 1000) / 1000;
+  const blinkA = nearGuide ? (0.775 + 0.225 * Math.sin(blinkPhase * Math.PI * 2)) : 1;
+
+  // #4603·#4604: 진입·상단·평단·손절·익절 래더 등 모든 전략 기준선을 하나의 점선 패턴으로 그린다 (선 색은 그대로 #4585)
+  guides.forEach(gv => {
     const y = Y(gv.price);
     if (y < panM.y-2 || y > panM.y+panM.h+2) return;
-    g.save(); g.strokeStyle = gv.color; g.lineWidth = 1; g.setLineDash(gv.dash || [4,4]);
-    g.globalAlpha = 0.5; g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
+    const near = guideNear(gv);
+    g.save(); g.strokeStyle = gv.color; g.lineWidth = 1; g.setLineDash(CHART_GUIDE_DASH);
+    g.globalAlpha = near ? blinkA : 0.8;
+    if (near){ g.shadowColor = gv.color; g.shadowBlur = 5; }
+    g.beginPath(); g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();
   });
-  if (nearGuide && !window.__guideBlinkT){
-    window.__guideBlinkT = setInterval(() => {
-      if (CH.data && CH.data.bars && CH.data.bars.length && page === "main") drawChart();
-    }, 480);
+
+  // #4589~#4591·#4593~#4595·#4597: 우측 축 라벨 — 같은 가격은 합치고(평단·진입) 모든 익절 래더·손절에 % 를 붙여 표시,
+  //   라벨끼리 겹치면 위/아래로 최소 14px 밀어 캔버스 안에서 읽히게 한다 (눈금 숫자와도 겹치지 않게)
+  const guideGroups = chartGuideGroups(guides);
+  const _axisLabels = [];
+  guideGroups.forEach(grp => {
+    const y = Y(grp.price);
+    if (y < panM.y-2 || y > panM.y+panM.h+2) return;
+    const near = grp.items.some(gv => guideNear(gv));
+    _axisLabels.push({
+      price: grp.price, rawY: y, color: grp.color, near: near, kind: grp.kind,
+      y: Math.max(panM.y + 9, Math.min(panM.y + panM.h - 1, Math.round(y) + 4)),
+      text: px(Math.round(grp.price)) + (grp.suffix ? ` (${grp.suffix})` : ""),
+    });
+  });
+  const _axisYs = chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 14);
+  _axisLabels.forEach((lb, i) => {
+    const ly = _axisYs[i];
+    usedAxis.push(ly);
+    if (Math.abs(ly - lb.y) >= 3){
+      // 겹쳐서 밀린 라벨은 어느 선의 라벨인지 알 수 있게 원래 선 위치와 라벨을 짧은 연결선으로 이어 준다
+      g.save(); g.strokeStyle = lb.color; g.globalAlpha = 0.7; g.lineWidth = 1; g.setLineDash(CHART_GUIDE_DASH);
+      g.beginPath(); g.moveTo(panM.x + panM.w, lb.rawY); g.lineTo(panM.x + panM.w + 4, ly - 3); g.stroke(); g.restore();
+    }
+    g.save();
+    let _fs = 11;
+    g.font = `${_fs}px ui-monospace,Menlo,monospace`;
+    g.textAlign = "left";
+    // 라벨이 우측 축 폭(124px)을 넘으면 글자가 잘리지 않게 조금씩 줄인다
+    while (_fs > 8 && g.measureText(lb.text).width > Math.max(60, PR - 8)){
+      _fs -= 0.5; g.font = `${_fs}px ui-monospace,Menlo,monospace`;
+    }
+    g.globalAlpha = lb.near ? blinkA : 0.92;
+    // #4611: 근접 반짝임 라벨 글자색 — 익절은 밝은 노랑 · 손절은 밝은 빨강 (선 색은 그대로 #4585)
+    const nearColor = lb.kind === "stop" ? "#ff8f9a" : "#ffe6a8";
+    g.fillStyle = lb.near ? nearColor : lb.color;
+    if (lb.near){ g.shadowColor = nearColor; g.shadowBlur = 6; }
+    g.fillText(lb.text, panM.x+panM.w+6, ly);
+    g.restore();
+  });
+  // #4605: 손절·익절선 근접 중에는 가벼운 주기 리드로우로 반짝임 — 근접이 끝나거나 다른 화면이면 타이머를 정리한다
+  if (nearGuide && page === "main"){
+    if (!window.__guideBlinkT){
+      window.__guideBlinkT = setInterval(() => {
+        if (CH.data && CH.data.bars && CH.data.bars.length && page === "main") drawChart();
+      }, 120);
+    }
+  } else if (window.__guideBlinkT){
+    try { clearInterval(window.__guideBlinkT); } catch(e){}
+    window.__guideBlinkT = null;
   }
 
   // ---- 캔들 (보조지표 선 뒤 레이어 · 양봉 #d46a74 / 음봉 #6691c4 · 몸통과 위아래 꼬리 또렷하게)
@@ -11976,6 +12133,11 @@ function paintChartInfo(idx, hm){
     host.hidden = true;                              // #3813·#3817: 빈 차트 안내문과 겹치지 않게 숨김
     return;
   }
+  // #4617·#4618: 차트 밖(호버 없음)에서는 떠 있는 캔들 정보 박스를 숨긴다 — 호버 없을 때의 폴백 표시 안 함
+  if (idx == null){
+    host.hidden = true; host.innerHTML = ""; host.classList.remove("mk-only");
+    return;
+  }
   host.hidden = false;
   // #4078·#4079: 삼각형 포인트를 호버했을 때는 매수·매도 정보 줄만 (OHLC 줄 제외)
   if (hm && (hm.side === "buy" || hm.side === "sell")){
@@ -11983,11 +12145,6 @@ function paintChartInfo(idx, hm){
     if (html){ host.classList.add("mk-only"); host.innerHTML = html; return; }
   }
   host.classList.remove("mk-only");
-  if (idx == null){                                  // 호버 없음 → 최근 봉 정보 (OHLC만)
-    const last = d.bars.length - 1;
-    host.innerHTML = chInfoBar(d.bars[last], d.bars[last-1], "최근 봉");
-    return;
-  }
   const b = d.bars[idx];
   host.innerHTML = chInfoBar(b, d.bars[idx-1], "");
 }
@@ -14938,8 +15095,8 @@ function renderCompareTable(){
       `<td class="num ${cls(s.pnl_total)}">${signedWon(s.pnl_total || 0)}</td>` +
       `<td class="num">${n(s.trades || 0)}건</td></tr>`;
   }).join("");
-  host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">계좌</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>` +
-    `<div class="cmp-note">시작 자본 ${won(d.base_capital || 0)} · 매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}% · 매도 수수료 ${(d.fee_basis||{}).sell_fee_pct}% + 세금 ${(d.fee_basis||{}).sell_tax_pct}%</div>`;
+  host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">계좌</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>`;
+  /* #4606·#4607: 비교 표 아래 '시작 자본 · 매수 수수료 · 매도 수수료 · 세금' 캡션 줄 제외 */
 }
 async function loadReturns(force){
   if (RET.busy) return;
@@ -15234,8 +15391,9 @@ let authInfo = null;
 function paintAuthStatus(r){
   authInfo = r || {};
   const pw = authInfo.passwords || {};
-  if ($("stAdminPw")){ $("stAdminPw").textContent = pw.admin ? "설정됨" : "미설정"; $("stAdminPw").className = "key-status " + (pw.admin ? "ok" : "none"); }
-  if ($("stViewerPw")){ $("stViewerPw").textContent = pw.viewer ? "설정됨" : "미설정"; $("stViewerPw").className = "key-status " + (pw.viewer ? "ok" : "none"); }
+  /* #4530·#4531·#4536·#4558: 버튼 아래 '설정됨' 대신 제목 옆 ● 배지 — '● 비밀번호 설정 완료' / '● 비밀번호 미설정' */
+  if ($("stAdminPw")){ $("stAdminPw").textContent = pw.admin ? "● 비밀번호 설정 완료" : "● 비밀번호 미설정"; $("stAdminPw").className = "key-status " + (pw.admin ? "ok" : "none"); }
+  if ($("stViewerPw")){ $("stViewerPw").textContent = pw.viewer ? "● 비밀번호 설정 완료" : "● 비밀번호 미설정"; $("stViewerPw").className = "key-status " + (pw.viewer ? "ok" : "none"); }
   if ($("authRoleSub")){ $("authRoleSub").textContent = r.remote ? "외부 접속에서 로그인됨 · " + (r.role === "admin" ? "운영자" : (r.role === "viewer" ? "조회 전용" : "")) : "이 PC 로컬 접속"; }
   const role = authInfo.role || "local";
   const sub = $("authRoleSub");
@@ -15332,9 +15490,17 @@ const CONN = {timer: null, init: false, sids: new Set(), names: new Set(), activ
 function connToastShow(name, count){
   const host = $("connToasts"); if (!host) return;
   const el = document.createElement("div"); el.className = "conn-toast";
-  el.textContent = `${name}님께서 접속하셨습니다. 현재 외부접속자는 ${count}명입니다.`;
+  /* #4541·#4542·#4560·#4562: 15초 표시 + × 닫기 버튼(대표님이 바로 닫거나 천천히 읽을 수 있게) */
+  const msg = document.createElement("span"); msg.className = "conn-toast-msg";
+  msg.textContent = `${name}님께서 접속하셨습니다. 현재 외부접속자는 ${count}명입니다.`;
+  const x = document.createElement("button"); x.type = "button"; x.className = "conn-toast-x";
+  x.title = "접속 알림 닫기"; x.setAttribute("aria-label", "접속 알림 닫기"); x.textContent = "×";
+  let timer = null;
+  const dismiss = () => { try { if (timer) clearTimeout(timer); el.remove(); } catch(e){} };
+  x.onclick = (ev) => { try { ev.stopPropagation(); } catch(e){} dismiss(); };
+  el.appendChild(msg); el.appendChild(x);
   host.appendChild(el);
-  setTimeout(() => { try { el.remove(); } catch(e){} }, 8000);
+  timer = setTimeout(dismiss, 15000);
   while (host.children.length > 4) host.removeChild(host.firstChild);
 }
 function connApplySessions(r){
@@ -18655,14 +18821,55 @@ def build_config(args):
 #   #4199: Google Chrome 우선 실행(일반 창, --new-window) — chrome.exe 표준 설치 경로와
 #          PATH(where chrome = shutil.which)에서 찾고, 없으면 시스템 기본 브라우저로 폴백하며
 #          콘솔에 1줄 안내를 남긴다.
+#   #4520~#4522·#4543·#4558: Windows 레지스트리 App Paths\chrome.exe(HKCU·HKLM·WOW6432Node) 조회를
+#          후보 맨 앞에 넣고, cmd /c start "" chrome <url> 폴백을 webbrowser.open 앞에 둔다.
 BROWSER_OPEN_URL_FLAG = "--open-url"
 CHROME_FALLBACK_NOTICE = "Chrome을 찾지 못해 기본 브라우저로 열었습니다."
+CHROME_OPEN_NOTICE = "Google Chrome으로 열었습니다."
+CHROME_CMD_OPEN_NOTICE = "Chrome(cmd start)으로 열었습니다."
+CHROME_APP_PATHS_SUBKEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"
+CHROME_APP_PATHS_WOW_SUBKEY = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"
+
+
+def _chrome_registry_paths(winreg_mod=None):
+    r"""#4520~#4522: Windows 레지스트리 App Paths\chrome.exe — HKCU · HKLM · WOW6432Node 순으로 조회."""
+    if winreg_mod is None:
+        if os.name != "nt":
+            return []
+        try:
+            import winreg as winreg_mod
+        except Exception:
+            return []
+    out = []
+    targets = (
+        ("HKEY_CURRENT_USER", CHROME_APP_PATHS_SUBKEY),
+        ("HKEY_LOCAL_MACHINE", CHROME_APP_PATHS_SUBKEY),
+        ("HKEY_LOCAL_MACHINE", CHROME_APP_PATHS_WOW_SUBKEY),
+        ("HKEY_CURRENT_USER", CHROME_APP_PATHS_WOW_SUBKEY),
+    )
+    for root_name, sub in targets:
+        root = getattr(winreg_mod, root_name, None)
+        if root is None:
+            continue
+        try:
+            with winreg_mod.OpenKey(root, sub) as key:
+                val, _kind = winreg_mod.QueryValueEx(key, "")
+        except Exception:
+            continue
+        path = str(val or "").strip().strip('"')
+        if path and path not in out:
+            out.append(path)
+    return out
 
 
 def _chrome_candidates():
-    """#4199: Chrome 실행 파일 후보 — Windows 표준 설치 경로와 PATH(where chrome / which chrome)."""
+    """#4199·#4520~#4522: Chrome 실행 파일 후보 — Windows 레지스트리(App Paths) · 표준 설치 경로 · PATH."""
     out = []
     if os.name == "nt":
+        try:
+            out.extend(_chrome_registry_paths())
+        except Exception:
+            pass
         for env_name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
             base = os.environ.get(env_name)
             if base:
@@ -18686,16 +18893,41 @@ def find_chrome_browser():
     return ""
 
 
+def _open_chrome_cmd_start(url, os_name=None):
+    """#4543·#4558: Windows `cmd /c start "" chrome <url>` 폴백 — 실행 파일 경로를 몰라도 Chrome 을 띄운다."""
+    name = os.name if os_name is None else os_name
+    if name != "nt":
+        return False
+    try:
+        res = subprocess.run(
+            ["cmd", "/c", "start", "", "chrome", url],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(getattr(res, "returncode", 1)) == 0
+    except Exception:
+        return False
+
+
 def open_dashboard_browser(url):
-    """대시보드 URL 을 연다 — Chrome 우선(일반 창), 미설치 시 기본 브라우저 폴백 + 1줄 안내(#4199)."""
+    """대시보드 URL 을 연다 — Chrome 우선(일반 창) → cmd start 폴백 → 기본 브라우저 + 1줄 안내(#4199·#4543·#4558)."""
     chrome = find_chrome_browser()
     if chrome:
         try:
             subprocess.Popen([chrome, "--new-window", url],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                print(CHROME_OPEN_NOTICE)
+            except Exception:
+                pass
             return True
         except Exception:
             pass
+    if _open_chrome_cmd_start(url):
+        try:
+            print(CHROME_CMD_OPEN_NOTICE)
+        except Exception:
+            pass
+        return True
     try:
         print(CHROME_FALLBACK_NOTICE)
     except Exception:
