@@ -8559,6 +8559,8 @@ def t_download_log_theme_ui():
             rows: [...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.innerText.replace(/\s+/g, ' ').trim()),
             kinds: [...document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-kind')].map(x => x.innerText.trim()),
             dupBadges: document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-dup').length,
+            dupBadgeTxt: [...document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-dup')].map(x => x.innerText.trim()),
+            roLine: (document.getElementById('ddlogReadOnly') || {innerText: ''}).innerText.replace(/\s+/g, ' ').trim(),
             editBtns: document.querySelectorAll('#downloadLogBox button').length ? [...document.querySelectorAll('#downloadLogBox button')].map(b => b.id || b.textContent.trim()) : [],
             tableW: Math.round(document.getElementById('ddlogTable').getBoundingClientRect().width),
             wrapW: Math.round(document.querySelector('.ddlog-wrap').getBoundingClientRect().width),
@@ -8570,11 +8572,14 @@ def t_download_log_theme_ui():
         check("#4928~#4934 자료받기 탭 안에 데이터 다운로드 로그(읽기 전용) 표 10열 — 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·중복·사유",
               dl0["ths"][:10] == ["일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "중복", "사유"]
               and dl0["rank"] == "ko" and dl0["boxW"] <= dl0["panelW"] + 1, str(dl0["ths"])[:200])
-        check("다운로드 로그 — 최신순 4건(야간백업 요약 1 · 관심종목 완료/중복 건너뜀/실패 3) · 중복 배지 · 수정/삭제 버튼 없음(정렬 초기화·새로고침만)",
+        check("다운로드 로그 — 최신순 4건(야간백업 요약 1 · 관심종목 완료/건너뜀 이미 받음/실패 3) · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 수정/삭제 버튼 없음(정렬 초기화·새로고침만)",
               len(dl0["rows"]) == 4 and dl0["rows"][0].startswith("2026-12-23 20:30:00") and "야간백업" in dl0["rows"][0]
               and "전체" in dl0["rows"][0] and "1d·1m·5m·60m·NXT" in dl0["rows"][0] and "88,231" in dl0["rows"][0]
               and dl0["rows"][0].endswith("야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목")
-              and any("중복 요청 — 캐시에 같은 봉이 있어 건너뜀" in r for r in dl0["rows"]) and dl0["dupBadges"] == 1
+              and any("중복 요청 — 캐시에 같은 봉이 있어 건너뜀" in r for r in dl0["rows"])
+              and any("건너뜀 이미 받음" in r for r in dl0["rows"])
+              and dl0["dupBadges"] == 1 and dl0["dupBadgeTxt"] == ["이미 받음"]
+              and "읽기 전용 · 최근 500건" in dl0["roLine"] and "수정·삭제 버튼이 없습니다" in dl0["roLine"]
               and not any(x in (dl0["editBtns"] or []) for x in ("삭제", "수정", "편집"))
               and dl0["count"] == "4건", str(dl0["rows"][:1])[:240])
         check("다운로드 로그 표 폭 — 1920px 화면에서 카드 안에 들어옴(가로 스크롤 없음)",
@@ -8629,12 +8634,13 @@ def t_download_log_theme_ui():
         card = pg.locator("#themeList .theme-card[data-theme='AI 전력']")
         card.locator("[data-theme-link-code]").fill("005930"); card.locator("[data-theme-link-name]").fill("삼성전자")
         card.locator("[data-theme-link]").click(); time.sleep(0.8)
-        chips = pg.evaluate("({hbm: [...document.querySelectorAll(\"#themeList .theme-card[data-theme='HBM'] .theme-chip\")].map(x => x.innerText.replace(/\\s+/g,' ').trim()), ai: [...document.querySelectorAll(\"#themeList .theme-card[data-theme='AI 전력'] .theme-chip\")].map(x => x.innerText.replace(/\\s+/g,' ').trim()), autoEdit: document.querySelectorAll(\"#themeList .theme-card[data-theme='반도체'] [data-theme-edit], #themeList .theme-card[data-theme='반도체'] [data-theme-del], #themeList .theme-card[data-theme='반도체'] [data-theme-link], #themeList .theme-card[data-theme='반도체'] [data-theme-unlink]\").length, autoTxt: document.querySelector(\"#themeList .theme-card[data-theme='반도체']\").innerText.replace(/\\s+/g,' ').trim()})")
-        check("종목 연결 — HBM 에 005930·000660 · 같은 005930 을 AI 전력에도 연결(1:N 다중 소속) · 자동 테마는 수정/삭제/연결 버튼 없음(읽기 전용)",
+        chips = pg.evaluate("({hbm: [...document.querySelectorAll(\"#themeList .theme-card[data-theme='HBM'] .theme-chip\")].map(x => x.innerText.replace(/\\s+/g,' ').trim()), ai: [...document.querySelectorAll(\"#themeList .theme-card[data-theme='AI 전력'] .theme-chip\")].map(x => x.innerText.replace(/\\s+/g,' ').trim()), autoEdit: document.querySelectorAll(\"#themeList .theme-card[data-theme='반도체'] [data-theme-edit], #themeList .theme-card[data-theme='반도체'] [data-theme-del], #themeList .theme-card[data-theme='반도체'] [data-theme-link], #themeList .theme-card[data-theme='반도체'] [data-theme-unlink]\").length, customEdit: document.querySelectorAll(\"#themeList .theme-card[data-theme='HBM'] [data-theme-edit], #themeList .theme-card[data-theme='HBM'] [data-theme-del]\").length, autoBadge: (document.querySelector(\"#themeList .theme-card[data-theme='반도체'] .theme-badge\")||{innerText:''}).innerText.trim(), autoBadgeCls: (document.querySelector(\"#themeList .theme-card[data-theme='반도체'] .theme-badge\")||{className:''}).className, autoTxt: document.querySelector(\"#themeList .theme-card[data-theme='반도체']\").innerText.replace(/\\s+/g,' ').trim()})")
+        check("종목 연결 — HBM 에 005930·000660 · 같은 005930 을 AI 전력에도 연결(1:N 다중 소속) · 자동 테마는 회색 '자동 분류' 배지 + 수정/삭제/연결 버튼 없음 · 커스텀 테마만 수정/삭제 버튼",
               len(chips["hbm"]) == 2 and any("005930" in c and "삼성전자" in c for c in chips["hbm"])
               and any("000660" in c and "SK하이닉스" in c for c in chips["hbm"])
               and any("005930" in c for c in chips["ai"]) and chips["autoEdit"] == 0
-              and "자동 · 읽기 전용" in chips["autoTxt"], str(chips)[:260])
+              and chips["customEdit"] == 2 and chips["autoBadge"] == "자동 분류" and "auto" in chips["autoBadgeCls"]
+              and "읽기 전용" in chips["autoTxt"], str(chips)[:260])
         # 이름·설명 수정
         pg.locator("#themeList .theme-card[data-theme='HBM'] [data-theme-edit]").click(); time.sleep(0.3)
         pg.fill("#themeEditName", "HBM·고대역폭"); pg.fill("#themeEditDesc", "고대역폭 메모리")

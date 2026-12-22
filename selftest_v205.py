@@ -1205,9 +1205,11 @@ def t_download_log_theme():
         # 8) 정적 검사 — 읽기 전용 표 · 1순위/2순위/3순위 복수 정렬 · 필터 · 초기화 버튼 · 기존 엔드포인트 재사용
         src = _read("web_dashboard.py")
         log_html = src.split('id="downloadLogBox"')[1].split('id="themeBox"')[0]
-        check("화면 — 다운로드 로그 표(10열: 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·중복·사유) · 수정/삭제 버튼 없음(읽기 전용)",
+        check("화면 — 다운로드 로그 표(10열: 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·중복·사유) · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 수정/삭제 버튼 없음(읽기 전용)",
               all(h in log_html for h in ("일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "중복", "사유"))
               and "data-sort-rank" in log_html and "data-sort-reset" in log_html
+              and 'id="ddlogReadOnly"' in log_html and "읽기 전용 · 최근 500건" in log_html
+              and '<span class="dd-dup">이미 받음</span>' in src
               and not any(w in log_html for w in ("로그 삭제", "로그 수정", "ddlog-delete", "ddlog-edit")), "")
         check("복수 순위 정렬 — data-sort-rank=\"ko\" 표는 1순위·2순위·3순위 배지 · 최대 8열 · 초기화 버튼(기존 표는 ①②③ 유지)",
               "function tsortRankStyle" in src and '"ko" ? 8 : 3' in src and 'String(pos + 1) + "순위 "' in src
@@ -1216,10 +1218,12 @@ def t_download_log_theme():
               all(x in log_html for x in ('id="ddlogKind"', 'id="ddlogStatus"', 'id="ddlogQ"', 'id="btnDdlogReload"',
                                           "관심종목", "야간백업", "완료", "건너뜀", "실패")), "")
         theme_html = src.split('id="themeBox"')[1].split("</section>")[0]
-        check("업종·테마 관리 섹션 — 커스텀 테마 추가·수정·삭제·종목 연결/해제 · 자동 테마 읽기 전용 표시",
+        check("업종·테마 관리 섹션 — 커스텀 테마 추가·수정·삭제·종목 연결/해제 · 자동 테마는 회색 '자동 분류' 배지 · 읽기 전용 표시 · 수정/삭제 버튼 없음",
               all(x in theme_html for x in ('id="themeName"', 'id="btnThemeAdd"', 'id="themeList"'))
               and all(x in src for x in ("data-theme-edit", "data-theme-del", "data-theme-link", "data-theme-unlink",
-                                         "자동 · 읽기 전용", "자동 분류 테마는 이름·설명·종목을 바꿀 수 없습니다")), "")
+                                         'isAuto ? "자동 분류" : "커스텀"',
+                                         "읽기 전용 · 이름·설명·종목을 바꿀 수 없습니다",
+                                         'isAuto ? "" : `<span class="theme-acts"><button type="button" class="btn ghost xs" data-theme-edit=')), "")
         check("API 경로 — 다운로드 로그는 기존 GET /api/collect_status?log=1(원격 허용 유지) · 테마는 기존 POST /api/settings 재사용(신규 엔드포인트 없음)",
               "log_query=(qs if log_on else None)" in src and "themes_on" in src
               and 'data_collector.apply_theme_action(self.cfg["data_dir"], themes_req)' in src

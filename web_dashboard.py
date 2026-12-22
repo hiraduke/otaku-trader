@@ -7468,6 +7468,8 @@ tr.blocked td{color:#c8b0b8}
 .ddlog-box,.theme-box{margin-top:2px}
 .ddlog-box .grp-t,.theme-box .grp-t{white-space:nowrap;display:inline-block}
 .ddlog-note{display:flex;flex-direction:column;gap:1px;margin:2px 0 5px}
+.ddlog-ro{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;margin:1px 0 5px;padding:3px 7px;border:1px solid #33404f;border-radius:4px;background:#0e151d;font-size:10.5px;color:#9fb4cc;line-height:1.4}
+.ddlog-ro b{font-weight:600;color:#c6d5e6;white-space:nowrap}
 .ddlog-bar{display:flex;align-items:center;gap:4px 5px;flex-wrap:wrap;margin:2px 0 4px}
 .ddlog-lab{font-size:10px;color:var(--muted)}
 .ddlog-q{height:22px;padding:1px 5px;font-size:10.5px;width:150px;min-width:90px}
@@ -7506,7 +7508,7 @@ table.ddlog-table tbody tr.dd-row-fail td{background:rgba(120,40,52,.16)}
 .theme-name{font-size:11.5px;font-weight:600;color:#e6edf6}
 .theme-badge{display:inline-block;padding:0 5px;border-radius:999px;font-size:9.5px;line-height:1.5;border:1px solid var(--line2);white-space:nowrap}
 .theme-badge.custom{color:#b9d3f0;border-color:#33547d;background:#132031}
-.theme-badge.auto{color:#9aa8b8;border-color:#33404f;background:#131a22}
+.theme-badge.auto{color:#a7b3c2;border-color:#38495c;background:#161e28}
 .theme-cnt{font-size:9.5px;color:var(--muted);white-space:nowrap}
 .theme-ro{font-size:9.5px;color:#8fa3b8}
 .theme-acts{margin-left:auto;display:flex;gap:3px}
@@ -9979,11 +9981,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       </div>
       <!-- #4928~#4934: 데이터 다운로드 로그(읽기 전용) · #5164 1: 업종·테마 관리 -->
       <div class="collect-box ddlog-box" id="downloadLogBox">
-        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">읽기 전용 · 최근 500건 보존 · 관심종목 수집/야간 전 종목 백업이 같은 로컬 DB(bars_cache.db)에 저장된 기록</span></div>
+        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">관심종목 수집/야간 전 종목 백업이 같은 로컬 DB(bars_cache.db)에 저장된 기록</span></div>
+        <div class="ddlog-ro" id="ddlogReadOnly"><b>읽기 전용 · 최근 500건</b><span>보기 전용이라 수정·삭제 버튼이 없습니다 · 기록은 최근 500건만 보존하고 오래된 것부터 자동 삭제합니다</span></div>
         <p class="keys-note ddlog-note">
           <span>· <b>관심종목 수집</b>(collect_once): 관심종목의 일봉(1d)·분봉(1m·5m)을 네이버 공개 시세 우선 + 한투 API 보완으로 받아 <b>같은 bars_cache.db</b>에 저장합니다.</span>
           <span>· <b>야간 전 종목 백업</b>(collect_nightly_once): 코스피·코스닥 전 종목의 1d·1m·5m·60m·NXT를 속도 제한을 지켜 이어서 저장합니다.</span>
-          <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>중복 요청</b>으로 표시하고 <b>건너뜀(캐시)</b>으로 기록합니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
+          <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>건너뜀</b>(캐시) 상태에 <b>이미 받음</b> 배지를 붙여 기록합니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
         </p>
         <div class="ddlog-bar">
           <span class="ddlog-lab">구분</span>
@@ -18702,7 +18705,7 @@ function renderDownloadLog(){
         + `<td data-sort-value="${esc(it.code || "")}">${esc(it.code || "전체")}</td>`
         + `<td class="dd-name" data-sort-value="${nm}" title="${nm}">${nm || "—"}</td>`
         + `<td class="dd-tf" data-sort-value="${esc(it.tf || "")}" title="${esc(it.tf || "")}">${esc(it.tf || "—")}</td>`
-        + `<td data-sort-value="${sl}"><span class="dd-st s-${st}">${sl}</span>${dup ? '<span class="dd-dup">중복</span>' : ""}</td>`
+        + `<td data-sort-value="${sl}"><span class="dd-st s-${st}">${sl}</span>${dup ? ' <span class="dd-dup">이미 받음</span>' : ""}</td>`
         + `<td class="dd-num" data-sort-value="${Number(it.rows || 0)}">${n(it.rows || 0)}</td>`
         + `<td class="dd-num" data-sort-value="${Number(it.duration_ms || 0)}">${n(it.duration_ms || 0)}</td>`
         + `<td data-sort-value="${dup ? 1 : 0}">${dup ? "예" : "—"}</td>`
@@ -18754,9 +18757,9 @@ function renderThemes(themes){
         + `<button type="button" class="btn primary xs" data-theme-save="${key}" title="이름·설명을 저장합니다">저장</button>`
         + `<button type="button" class="btn ghost xs" data-theme-cancel="1" title="수정을 취소합니다">취소</button></div>`
       : `<div class="theme-head"><span class="theme-name">${esc(nm)}</span>`
-        + `<span class="theme-badge ${isAuto ? "auto" : "custom"}">${isAuto ? "자동 · 읽기 전용" : "커스텀"}</span>`
+        + `<span class="theme-badge ${isAuto ? "auto" : "custom"}">${isAuto ? "자동 분류" : "커스텀"}</span>`
         + `<span class="theme-cnt">종목 ${n(t.count != null ? t.count : (t.codes || []).length)}개</span>`
-        + (isAuto ? `<span class="theme-ro">자동 분류 테마는 이름·설명·종목을 바꿀 수 없습니다</span>` : "")
+        + (isAuto ? `<span class="theme-ro">읽기 전용 · 이름·설명·종목을 바꿀 수 없습니다</span>` : "")
         + (isAuto ? "" : `<span class="theme-acts"><button type="button" class="btn ghost xs" data-theme-edit="${key}" title="이름·설명을 수정합니다">수정</button>`
                     + `<button type="button" class="btn ghost xs" data-theme-del="${key}" title="이 테마와 연결을 삭제합니다">삭제</button></span>`)
         + `</div>`;

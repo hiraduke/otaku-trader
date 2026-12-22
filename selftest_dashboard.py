@@ -1500,6 +1500,12 @@ def t19_다운로드로그_테마():
     check("다운로드 로그는 읽기 전용 — POST/DELETE·별도 로그 수정 주소 없음 · 기록 수 그대로",
           st_p in (404, 405) and st_d == 404 and st_x == 405
           and st4 == 200 and r4["download_log"]["total"] == 4, f"{st_p} {st_d} {st_x}")
+    html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
+    check("화면 문구 — 로그 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 기본 섹터 '자동 분류' 배지",
+          'id="ddlogReadOnly"' in html and "읽기 전용 · 최근 500건" in html
+          and '<span class="dd-dup">이미 받음</span>' in html
+          and '<span class="dd-dup">중복</span>' not in html
+          and '${isAuto ? "자동 분류" : "커스텀"}' in html and "자동 · 읽기 전용" not in html, "")
 
     # 4) 업종·테마 — GET ?themes=1 (자동 테마 · 읽기 전용) → POST /api/settings (커스텀 추가·연결·수정·해제·삭제)
     st, body, _ = get("/api/collect_status?themes=1")
