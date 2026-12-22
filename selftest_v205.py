@@ -335,9 +335,10 @@ def t_chart_boundary_and_ui():
           "진입가·평단·손절 라벨은 가격 위치(Y)에 고정" in src
           and "if (!found && !emphasize) return;" not in src
           and "크로스헤어 가격은 우측 축 라벨" in src, "")
-    check("지표 바 고정 폭 — 지표 숫자(em) 고정폭 + 우측 체크(진입가·평단·손절) flex 고정",
+    check("지표 체크줄 — 1920·1280px 오른쪽 잘림 해소(지표 칸 전체 폭 줄바꿈 허용 · 바 overflow:visible) + 우측 체크(진입가·평단·손절) flex 고정",
           '.ind-legend .ind-chip[data-it=\\"bb\\"] em' in src or ".ind-legend .ind-chip[data-it=\"bb\"] em" in src
-          and ".ind-bar{flex-wrap:nowrap;overflow:hidden}" in src
+          and ".ind-bar{flex-wrap:wrap;overflow:visible;align-items:center;row-gap:2px}" in src
+          and ".ind-legend{flex:1 1 100%;min-width:0;flex-wrap:wrap;overflow:visible" in src
           and ".ind-bar>label,.ind-bar>.sep,.ind-bar>.grow,.ind-bar>.btn{flex:0 0 auto}" in src, "")
     # 하단 겹침
     check("하단 상태바 1줄 고정 · 중앙 차트 안내 ? 말풍선 접기 · 잔고 여유",
@@ -517,8 +518,8 @@ def t_ui_polish_static():
           and 'window.addEventListener("resize", paintViewportInfo)' in src
           and "#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right" in src
           and "function midCntText(" in src and 'return n > 99 ? "99+" : String(n);' in src
-          and 'const TBLF_LABEL = {all:"전체 계좌", dry:"가상 내역만", live:"모의 내역만", real:"실전 내역만"};' in src
-          and 'id="tblFilterNow" title="선택한 계좌 구분의 내역만 아래 표에 표시">표시: 전체 계좌</span>' in src
+          and 'const TBLF_LABEL = {all:"전체", dry:"가상 내역만", live:"모의 내역만", real:"실전 내역만"};' in src
+          and 'id="tblFilterNow" title="선택한 계좌 구분의 내역만 아래 표에 표시">지금 보는 계좌: 전체</span>' in src
           and "지금 필터" not in src
           and ".logbox .tl-row,.logbox .tl-row.fill{padding-left:9px}" in src
           and ".tl-row.fill .tl-t{flex:0 0 auto;min-width:60px;width:auto" in src
@@ -537,11 +538,12 @@ def t_ui_polish_static():
           and "kisDashStratSideOff" in src and "isSideOff(" in src
           and "#1d3245!important" in src and "#2a5f7a" in src and ".sc-sw-txt{" in src and ".sh-state{" in src
           and ".lim-up,.lim-up.big{font-size:12px!important}" in src, "")
-    check("A안 (#3607~#3621 뮤즈 부장 확정 문구) — 끌 때 표시 '화면 표시만 꺼짐 · 봇은 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · ON 확인창 '이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.' · localStorage 유지",
+    check("A안 (#3607~#3621 · #3829~#3832) — 끌 때 표시 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · ON 확인창 '이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.' · localStorage 유지",
           "function toggleStrategySide(" in src
-          and "화면 표시만 꺼짐 · 봇은 계속 동작" in src
+          and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in src
           and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in src
-          and "이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
+          and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
+          and "봇은 계속 동작" not in src and "봇은 지금도" not in src
           and "개 멈춤" not in src
           and "실전 계좌에서 주문이 나갑니다" not in src
           and "실전 계좌로 주문이 나갈 수 있습니다" not in src
@@ -557,6 +559,97 @@ def t_ui_polish_static():
           and "body.strat-drawer-open .strat-backdrop" in src
           and ".strat-menu-btn,.strat-drawer-close,.strat-backdrop{display:none}" in src
           and "min-width:1560px" in src, "")
+    # --- #3807·#3812·#3813·#3816·#3817·#3829~#3832 실물 보완 · 사용자 용어 · '봇' 제거 (PR #14) ---
+    check("#3807·#3813·#3817 관심종목 Q/P 시장 배지 — flex-shrink 0 · 폭 15px 고정(찌그러짐 해소)",
+          ".mkt{width:15px;height:15px;line-height:13px;font-size:12px;flex:0 0 15px;min-width:15px}" in src
+          and ".lrow .l-name span.mkt{width:15px;height:15px;line-height:13px;font-size:12px!important;flex:0 0 15px;min-width:15px}" in src
+          and "flex:0 0 auto;box-sizing:border-box}" in src, "")
+    check("#3813·#3817 빈 차트 마우스 오버 안내 숨김 — #chHover hidden + CSS + drawChart/paintChartInfo 토글",
+          'id="chHover" hidden' in src and ".ch-info.ch-info-float[hidden]{display:none}" in src
+          and "if (chv) chv.hidden = true;" in src and "host.hidden = true;" in src, "")
+    check("#3813 외부 접속 잠금 로그인 현황 '동명' — 지금 접속 중(active)인 세션만 기준으로 셈 (끊긴 과거 세션 제외)",
+          "AUTH_SESS.forEach(s => { if (s.active) nameCount[s.name]" in src
+          and "const same = !!(s.active && nameCount[s.name] > 1);" in src, "")
+    check("#3807 전략 메뉴 하단 안내 — '몫=1회 진입금액' 제거 · 켜짐·꺼짐 표현 · '탭 추가'·'화면 탭 바꾸기' 버튼",
+          "몫=1회" not in src
+          and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 마우스 올리면 수정·복사·삭제" in src
+          and ">탭 추가</button>" in src and "<span>화면 탭 바꾸기</span>" in src
+          and 'id="tabSettingsTitle">⚙ 화면 탭 바꾸기' in src, "")
+    check("#3816 사용자 용어 — 지금 보는 계좌: 전체 · 설정 탭 4종(증권사 연결 열쇠/시세 가져오는 시간/전체 돈과 안전장치/밖에서 들어올 때 비밀번호) · 켜짐·꺼짐 상태 표시",
+          '>증권사 연결 열쇠</button>' in src and '>시세 가져오는 시간</button>' in src
+          and '>전체 돈과 안전장치</button>' in src and '>밖에서 들어올 때 비밀번호</button>' in src
+          and '<span class="sh-state">${on ? "켜짐" : "꺼짐"}</span>' in src
+          and '<span class="sc-sw-txt">${on ? "켜짐" : "꺼짐"}</span>' in src, "")
+    check("#3812·#3813·#3817 우기 지적 — 로그인 화면 '주세요. 인증되면' 띄어쓰기(web_dashboard 서빙 시 보정 · dash_auth 0줄 유지) · 조건 드롭다운 라벨 축약+칸 확장 · 계좌 표 '실행 구분' 한 줄 고정",
+          'replace("주세요.<br>인증되면", "주세요. <br>인증되면")' in src
+          and '"label": "평균 거래량 대비 배수"' in _read("rule_engine.py")
+          and "minmax(120px,184px)" in src
+          and ".settings-stack.keys-cols .acct-table th:nth-child(2){white-space:nowrap;word-break:normal}" in src, "")
+    check("#3816·#3817 호가 주문 문구 — '종목코드 6자리' placeholder · '지금 사려는 값·팔려는 값을 불러오지 못했습니다' 오류 안내 (6자리 코드 입력 유지)",
+          'id="ordCode" placeholder="종목코드 6자리"' in src
+          and "지금 사려는 값·팔려는 값을 불러오지 못했습니다." in src
+          and "종목을 누르거나 종목코드를 넣으면 <b>10호가</b>가 표시됩니다." in src, "")
+    check("#3829~#3832 '봇' 글자 제거 — 화면 노출 문자열은 자동매매로 통일(상태·버튼·툴팁·확인창·알림) · 자동매매 시작/멈추기 · 프로그램 다시 켜기/끄기",
+          '>자동매매 시작</button>' in src and '>자동매매 멈추기</button>' in src
+          and '>프로그램 다시 켜기</button>' in src and '>프로그램 끄기</button>' in src
+          and "자동매매가 실행 중입니다" in src and "실행 중인 자동매매가 없습니다." in src
+          and "봇은 계속 동작" not in src and "봇은 지금도" not in src
+          and '>봇 시작<' not in src and '>봇 중지<' not in src and 'title="봇' not in src, "")
+    # --- #3848~#3861·#3868·#3870 추가 보완 (실시간 접속자·빈 화면·라벨·모달·오타) ---
+    check("#3848~#3861 실시간 접속자 폴링 — 4초 주기 자동 갱신(새로고침 없음) · 우상단 전역 토스트 '{이름}님께서 접속하셨습니다. 현재 외부접속자는 {N}명입니다.' · 최초 진입 기존 세션 제외 · 같은 이름 새로고침 합침",
+          "setInterval(connPollOnce, 4000)" in src and "startConnPolling();" in src
+          and "님께서 접속하셨습니다. 현재 외부접속자는 ${count}명입니다." in src
+          and 'class="conn-toasts" id="connToasts"' in src and ".conn-toast{" in src
+          and "if (CONN.init){" in src and "!CONN.sids.has(s.sid) && !CONN.names.has(nm)" in src
+          and "connApplySessions(r);" in src and "loadAuthSessions(false);" in src, "")
+    check("#3868 계좌 전체 자금·안전 빈 화면 복구 — showPageSub(money)·refresh() 에서 비어 있는 #settingsForm 재렌더",
+          "if (pg === \"settings\" && key === \"money\")" in src
+          and 'if (sf && !sf.children.length && typeof renderSettingsPage === "function") renderSettingsPage();' in src, "")
+    check("#3868 수집 라벨 혼선 — '자동 수집 사용'·'야간 백업 사용' 중립 라벨 + 옆에 실제 상태 배지(켜짐/꺼짐)",
+          '>자동 수집 사용</label><span class="chk-state off" id="collectEnabledState">' in src
+          and '> 야간 백업 사용</label><span class="chk-state off" id="nightlyEnabledState">' in src
+          and "function paintChkState(" in src and ".chk-state.on{" in src, "")
+    check("#3868 외부 접속 잠금 더보기 버튼 숨김 — 전체 표시 중(hidden) 실제로 보이지 않게 .btn[hidden] CSS",
+          ".btn[hidden]{display:none!important}" in src
+          and "more.hidden = !(AUTH_PAGE.sess.hasMore && AUTH_SESS.length);" in src, "")
+    check("#3868 버전 관리 히스토리 모달 — 읽기 전용은 [취소] 숨김([닫기]만) · 'v2.0.5 2026-12-20'·'현재 v2.0.5 빌드' 띄어쓰기",
+          "if (_mc) _mc.hidden = !onOk;" in src
+          and "<h4>v${esc(h.v)} <span class=\"vdate\">${esc(h.date)}</span></h4>" in src
+          and "현재 <b>v__VERSION__</b> <br><span class=\"vbuild\">" in src, "")
+    check("#3868·#3870 오타·개발자 용어 — '워커가 종료되었습니다'→자동매매가 종료되었습니다 · EGW00201 쉬운 말 · localStorage→이 PC 브라우저 · '다음 점검부터'→'다음 자동매매 확인 때부터'",
+          "워커가 종료되었습니다" not in src and "자동매매가 종료되었습니다" in src
+          and "증권사 요청이 많아 잠시 기다립니다 (재시도 ${mrate[2]}/${mrate[3]})" in src
+          and "이 PC 브라우저에 저장됩니다." in src and "이 브라우저(localStorage)에 저장됩니다" not in src and "(localStorage 저장)" not in src
+          and "저장했습니다. 다음 점검부터" not in src and "다음 자동매매 확인 때부터 적용됩니다" in src, "")
+    check("#3870 전략 편집 '복사' — 복사는 실제 복사되고, 안내는 서버 공통 저장 문구를 덮어쓰지 않고 동작별 문구('○○ 전략을 복사했습니다.') 우선 표시",
+          "toast(msg || r.message || \"저장했습니다.\")" in src
+          and "전략을 복사했습니다." in src and "function copyStrategyFlow(" in src
+          and "list.splice(i + 1, 0, cp);" in src, "")
+    # --- #3954~#3972 대표님 실사용 추가 지시 ---
+    check("#3954·#3958 관심종목 실시간 시세 — /api/quotes 가 공유 틱(read_shared_ticks)을 price/change_pct/tr_value 로 합침 · JS 1.8초 폴링 + 값 변경 flash + '시세 대기 중 · 마지막 갱신' 안내",
+          "read_shared_ticks()" in src and "live_count" in src and "cur[\"live\"] = True" in src
+          and "Date.now() - LQ.at < 1800" in src and "loadQuotes(); } catch(e){} }, 2000);" in src
+          and "function paintWlLiveNote()" in src and "시세 대기 중 · 마지막 갱신" in src
+          and "px-up" in src and "px-down" in src and 'id="wlLiveNote"' in src, "")
+    check("#3959·#3960 차트 호버 체결 내역 — paintChartInfo 가 OHLC 와 함께 chBarTrades(...) 를 표시 · 우측 가격축 침범 방지(AXIS 88)",
+          "function chBarTrades(" in src and "function chTradeRowHtml(" in src
+          and 'chInfoBar(b, d.bars[idx-1], "") + chTradesHtml(b.d)' in src
+          and "▲ 매수" in src and "▼ 매도" in src and "const AXIS = 88;" in src
+          and ".ch-info .ch-trades{" in src, "")
+    check("#3963·#3964·#3966 행 전체 클릭 — 내 주문(.mord-tr)에도 data-code·onclick selectSymbol · cursor/hover · 보유종목 탭줄 한 줄(nowrap) · 래더 칩 flex-wrap",
+          'class="mord-tr clickable" data-code="${esc(o.code || "")}"' in src
+          and 'wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]")' in src
+          and "tr.mord-tr.clickable{cursor:pointer}" in src
+          and ".mid-tables>.panel-head{flex-wrap:nowrap" in src
+          and ".pos-basis .ladder{flex-wrap:wrap" in src, "")
+    check("#3968~#3971 수동 주문 실행 구분 — #ordExec 배지(가상 연습 (실제 돈 아님)/모의 매매/실전 매매 (실제 돈)) + 대상 계좌 · 확인창 execHtml · 계좌 미지정 시 주문 차단",
+          'id="ordExec"' in src and "function ordExecInfo()" in src and "function paintOrdExec()" in src
+          and '"가상 연습 (실제 돈 아님)"' in src and '"모의 매매"' in src and '"실전 매매 (실제 돈)"' in src
+          and "const execHtml = " in src and "if (ex.blockMsg){ toast(ex.blockMsg, true);" in src, "")
+    check("#3972 [시작]·실전 잠금 무반응 해소 — btnStart aria-disabled+is-disabled + 클릭 시 이유 토스트 · 잠금 안내문 '지금은 시작하지 않았습니다' · 저장 복원은 현재 모드 포함 시에만",
+          'aria-disabled' in src and '_sb.classList.toggle("is-disabled", _startBlocked);' in src
+          and "자동매매가 실행 중입니다 — 멈추려면 [자동매매 멈추기]를 누르세요" in src
+          and "지금은 시작하지 않았습니다" in src and 'savedAll.includes(mode) || mode === "dry"' in src, "")
 
 
 def main():

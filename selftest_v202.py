@@ -284,8 +284,8 @@ def run_checks(pg):
         b.click();
         return {before, after, restored: [b.textContent, localStorage.getItem('kisDashSound')]};
     })()""")
-    check("체결음 버튼 ON/OFF 토글 + 저장", "OFF" in snd["after"][0] and snd["after"][1] == "0"
-          and "ON" in snd["restored"][0], str(snd))
+    check("체결음 버튼 켜짐/꺼짐 전환 + 저장", "꺼짐" in snd["after"][0] and snd["after"][1] == "0"
+          and "켜짐" in snd["restored"][0], str(snd))
     check("Web Audio 기반(외부 파일 없음)", pg.evaluate("!!(window.AudioContext||window.webkitAudioContext)"))
 
     # ---------------- 4. 관심종목 ----------------
@@ -558,7 +558,7 @@ def run_checks(pg):
     pg.evaluate("showPage('main')")
     time.sleep(0.8)
     fresh = pg.evaluate("""(() => ({pill: document.getElementById('botPill').textContent,
-        start: document.getElementById('btnStart').disabled,
+        start: (document.getElementById('btnStart').disabled || document.getElementById('btnStart').getAttribute('aria-disabled') === 'true'),
         stop: document.getElementById('btnStop').disabled}))()""")
     check("#2362 봇이 없을 때 첫 화면 — '실행 중' 표기 없음 · [시작] 활성 · [중지] 비활성",
           "실행 중" not in fresh["pill"] and fresh["start"] is False and fresh["stop"] is True, str(fresh))
@@ -566,7 +566,7 @@ def run_checks(pg):
     try:
         pg.wait_for_function("document.getElementById('botPill').textContent.includes('실행 중 · 가상 연습')", timeout=15000)
         check("#2353·#2363 가상 연습 실행 중 — [시작] 비활성 · [중지] 활성 · 상단 탭 lit",
-              pg.eval_on_selector("#btnStart", "e=>e.disabled") is True
+              pg.eval_on_selector("#btnStart", "e=>e.disabled || e.getAttribute('aria-disabled')==='true'") is True
               and pg.eval_on_selector("#btnStop", "e=>e.disabled") is False
               and pg.evaluate("document.querySelector('#tabs button[data-mode=\"dry\"]').classList.contains('on')") is True)
         # [가상 연습] 탭(실행 중)을 누르면 그 모드만 중지 (#2363 무반응 회귀)
@@ -574,7 +574,7 @@ def run_checks(pg):
         pg.wait_for_function("!document.getElementById('botPill').textContent.includes('실행 중')", timeout=12000)
         time.sleep(0.5)
         check("#2363 [가상 연습] 버튼(실행 중) 클릭 → 가상 연습 중지 동작",
-              fake1.poll() is not None and pg.eval_on_selector("#btnStart", "e=>e.disabled") is False,
+              fake1.poll() is not None and pg.eval_on_selector("#btnStart", "e=>e.disabled || e.getAttribute('aria-disabled')==='true'") is False,
               f"poll={fake1.poll()}")
     finally:
         if fake1.poll() is None:
@@ -586,12 +586,12 @@ def run_checks(pg):
         pg.wait_for_timeout(350)
         pg.click("#mOk")
         pg.wait_for_function("document.getElementById('botPill').textContent.includes('모의·실전·가상 연습 모두 종료됨')", timeout=15000)
-        pg.wait_for_function("!document.getElementById('btnStart').disabled", timeout=8000)
+        pg.wait_for_function("document.getElementById('btnStart').getAttribute('aria-disabled') !== 'true'", timeout=8000)
         hint = pg.evaluate("document.getElementById('ctrlHint').textContent")
         pill = pg.eval_on_selector("#botPill", "e=>e.textContent")
         check("#2358·#2366 [중지] → '모의·실전·가상 연습 모두 종료됨' 한 줄 표시 · [시작] 재활성 · 프로세스 실제 종료",
               "모의·실전·가상 연습 모두 종료됨" in pill and "종료 중 → 모의·실전·가상 연습 모두 종료됨" in hint
-              and fake2.poll() is not None and pg.eval_on_selector("#btnStart", "e=>e.disabled") is False,
+              and fake2.poll() is not None and pg.eval_on_selector("#btnStart", "e=>e.disabled || e.getAttribute('aria-disabled')==='true'") is False,
               f"pill={pill} hint={hint}")
     finally:
         if fake2.poll() is None:
@@ -646,8 +646,8 @@ def run_checks(pg):
         tags = pg.evaluate("Array.from(document.querySelectorAll('.strat-card[data-id=\"swing_sell\"] .tag')).map(x=>x.textContent.trim())")
         st, js = jhttp("/api/settings")
         s_sell = next((x for x in ((js or {}).get("strategies") or []) if x.get("id") == "swing_sell"), {})
-        check("#2378-2 스윙 매도 규칙 — supported True · 전략 사용 체크 시 배지 '봇 적용 중'(준비 중 아님)",
-              s_sell.get("supported") is True and (not tags or all(t == "봇 적용 중" for t in tags)),
+        check("#2378-2 스윙 매도 규칙 — supported True · 전략 사용 체크 시 배지 '자동매매 적용 중'(준비 중 아님)",
+              s_sell.get("supported") is True and (not tags or all(t == "자동매매 적용 중" for t in tags)),
               f"supported={s_sell.get('supported')} tags={tags}")
     except Exception as e:
         check("#2378-2 스윙 매도 규칙 배지 회귀", False, str(e))

@@ -1129,8 +1129,8 @@ def t_ui():
              save: document.getElementById('btnSaveStructure').textContent.trim(),
              close: !!document.getElementById('btnCloseStructure'),
              title: document.getElementById('tabSettingsTitle').innerText}))()""")
-        check("#939 ⚙ 탭 설정 팝업 열림 · 제목 '탭 설정' · 버튼 '저장'·'닫기'", pop["on"] and pop["close"]
-              and pop["save"] == "저장" and "탭 설정" in pop["title"] and "전략 편집" in pop["title"], str(pop)[:120])
+        check("#939 ⚙ 화면 탭 바꾸기 팝업 열림 · 제목 '화면 탭 바꾸기' · 버튼 '저장'·'닫기'", pop["on"] and pop["close"]
+              and pop["save"] == "저장" and "화면 탭 바꾸기" in pop["title"] and "전략 편집" in pop["title"], str(pop)[:120])
         all_n = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
         has_all = pg.evaluate("!!document.querySelector('#structGroupList [data-gfilter=\"all\"]')")
         check("구조 편집에 [전체] 선택칸 존재", has_all)

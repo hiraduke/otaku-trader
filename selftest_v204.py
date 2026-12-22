@@ -440,6 +440,23 @@ def t_perf_compare():
     st, r, _ = jreq("/api/settings", {"settings": {"quote_source": "netflix"}})
     check("quote_source 잘못된 값 400", st == 400)
     jreq("/api/settings", {"settings": {"quote_source": "auto"}})
+    # --- #3954·#3958: /api/quotes 가 실시간 공유 틱(공유 파일)을 현재가·전일대비·대금에 바로 합침
+    import tempfile as _tf
+    _shp = os.path.join(_tf.gettempdir(), "otaku_ws_ticks.json")
+    try:
+        _now = time.time()
+        json.dump({"updated": _now, "seq": 999999, "ticks": {CODE: {"code": CODE, "price": 12345, "change_pct": 3.21,
+                  "volume": 10, "acc_volume": 100000, "time": "092100", "ts": _now, "seq": 999999}}, "events": []},
+                  open(_shp, "w", encoding="utf-8"), ensure_ascii=False)
+        st, q, _ = jreq(f"/api/quotes?codes={CODE}&mode=dry")
+        _qq = (q.get("quotes") or {}).get(CODE) or {}
+        check("#3954·#3958 /api/quotes — 실시간 공유 틱을 현재가·전일대비·거래대금으로 바로 반영(live · tr_value=price×acc_volume)",
+              st == 200 and _qq.get("price") == 12345 and abs(float(_qq.get("change_pct") or 0) - 3.21) < 0.001
+              and _qq.get("tr_value") == 12345 * 100000 and _qq.get("live") is True and (q.get("live_count") or 0) >= 1,
+              str(_qq)[:200])
+    finally:
+        try: os.remove(_shp)
+        except OSError: pass
 
 
 # ---------------------------------------------------------------- 4. 멀티 계좌 · 토큰 캐시
@@ -1368,7 +1385,7 @@ def t_ui():
             announceWorkerStops({bot:{workers:{live:{running:false,label:"모의 매매",exit_reason:"[키 없음] KIS_PAPER_APP_KEY",last_stopped_ts:Date.now()/1000 - 1}}}});
             window.toast = o; window.__runMap = {}; return window.__toastLog.slice(); })()""")
         check("#919 실행 중이던 워커가 멈추면 이유를 토스트로 명확히 안내",
-              any("모의 매매 워커가 종료되었습니다" in m and "[키 없음]" in m for m in sto), str(sto))
+              any("모의 매매 자동매매가 종료되었습니다" in m and "[키 없음]" in m for m in sto), str(sto))
 
         # --- #923·#924·#925 로그 표시 요약(구분선 제거·중복 휴장일 한 줄) · 날짜+시간 한 줄 · 굴림 9pt
         lg = pg.evaluate("""(() => {
@@ -2271,15 +2288,15 @@ def t_ui():
             const mr = m.getBoundingClientRect(), br = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
             const svg = m.querySelector('svg'), sp = m.querySelector('span');
             const cs = getComputedStyle(m), sr = sp ? sp.getBoundingClientRect() : null;
-            return {txt: m.innerText.trim(), svg: !!svg, svgW: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+            return {txt: m.innerText.replace(/\\s+/g, ' ').trim(), svg: !!svg, svgW: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
                     gapBottom: Math.round(br.bottom - mr.bottom), fits: mr.left >= tr.left - 1 && mr.right <= tr.right + 1,
                     display: cs.display, ws: cs.whiteSpace, fs: cs.fontSize,
                     hLine: !!sr && Math.abs((sr.top + sr.height / 2) - (mr.top + mr.height / 2)) < 4,
                     stroke: svg ? svg.getAttribute('stroke') : ''};
         })()""")
-        check("#935·#936 [탭 설정] 버튼이 아래쪽 여백으로 잘리지 않고 보임(톱니 SVG+가로 텍스트)",
-              bool(gear) and gear["txt"] == "탭 설정" and gear["svg"] and gear["svgW"] >= 9
-              and gear["gapBottom"] >= 4 and gear["fits"] and gear["ws"] == "nowrap"
+        check("#935·#936 [화면 탭 바꾸기] 버튼이 아래쪽 여백으로 잘리지 않고 보임(톱니 SVG+가로 텍스트)",
+              bool(gear) and gear["txt"] == "화면 탭 바꾸기" and gear["svg"] and gear["svgW"] >= 9
+              and gear["gapBottom"] >= 4 and gear["fits"] and gear["ws"] == "normal"
               and gear["display"] in ("flex", "inline-flex") and gear["hLine"] and gear["stroke"] == "currentColor", str(gear))
         # --- #938·#939·#940·#941 전략 편집 탭 삭제 · ⚙ 탭 설정 작은 팝업 · 그룹 클릭=전환 / ✎=이름 변경
         pg.click("#btnGroupManage"); time.sleep(0.5)
@@ -2295,7 +2312,7 @@ def t_ui():
         })()""")
         check("#938 전략 편집 탭 삭제 · #939 ⚙ 탭 설정 → 작은 팝업(모달)으로 열림(전체 화면 이동 없음)",
               "전략 편집" not in pop["nav"] and pop["on"] and pop["pVis"] and pop["close"]
-              and 600 <= pop["w"] <= 1100 and pop["h"] <= 940 and "탭 설정" in pop["title"] and pop["page"] == "main",
+              and 600 <= pop["w"] <= 1100 and pop["h"] <= 940 and "화면 탭 바꾸기" in pop["title"] and pop["page"] == "main",
               str(pop)[:180])
         tab_layout = pg.evaluate("""(() => {
             const m = document.getElementById('tabSettingsMask');
@@ -3005,16 +3022,16 @@ def t_ui():
                 return {dim: sec ? sec.classList.contains('dim') : false, sub: sec ? sec.querySelector('.sub').innerText : '',
                         note: sec && sec.querySelector('.strat-off-note') ? sec.querySelector('.strat-off-note').innerText : '',
                         toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
-            check("#3607~#3621 A안 — 상단 매수 OFF 시 음영 배너 '화면 표시만 꺼짐 · 봇은 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · 토스트 · localStorage 저장",
-                  a_off["dim"] and "화면 표시만 꺼짐 · 봇은 계속 동작" in a_off["sub"]
+            check("#3607~#3621 A안 — 상단 매수 OFF 시 음영 배너 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · 토스트 · localStorage 저장",
+                  a_off["dim"] and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in a_off["sub"]
                   and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in a_off["note"]
                   and "실제 주문은 멈추지 않습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
                   and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:240])
             pg7.evaluate("window.__origHARA = hasActiveRealAccount; hasActiveRealAccount = () => true;")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.4)
             dlg = pg7.evaluate("({on: document.getElementById('mask').classList.contains('on'), body: document.getElementById('mBody').innerText})")
-            check("#3613·#3621 A안 ON 확인창 — '이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.'",
-                  dlg["on"] and "이 버튼은 화면 표시만 켭니다. 봇은 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in dlg["body"], str(dlg)[:240])
+            check("#3613·#3621 A안 ON 확인창 — '이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.'",
+                  dlg["on"] and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in dlg["body"], str(dlg)[:240])
             pg7.click("#mCancel"); time.sleep(0.2)
             pg7.evaluate("hasActiveRealAccount = window.__origHARA; try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
             check("#3615~ 1280 드로어 페이지 오류 0건", not p7errs, str(p7errs[:2])[:160])
@@ -3697,7 +3714,7 @@ def t_preserve_backup():
     check("#917·#918·#919 헤더 이동·폴링 경합 가드·워커 종료 이유(exit_reason) 반영",
           'id="hdrCtrls"' in _wdsrc and "padding:6px 14px 0" in _wdsrc and "__refreshSeq" in _wdsrc
           and "announceWorkerStops" in _wdsrc and "exit_reason" in _wdsrc
-          and "워커가 종료되었습니다" in _wdsrc and "pushClientNotice" in _wdsrc)
+          and "자동매매가 종료되었습니다" in _wdsrc and "pushClientNotice" in _wdsrc)
     check("#910·#913·#914 계좌 API 키 표 — 모의/실전 공통 표 · set_enabled · enabled · 시크릿 열 · 중복 저장 버튼 제거 · 토큰 경고색",
           "acctTable${kind === \"paper\" ? \"Paper\" : \"Real\"}" in _wdsrc and "set_enabled" in _wdsrc
           and "set_account_enabled" in _wdsrc and "acct-en" in _wdsrc and "acct-secret" in _wdsrc
@@ -3733,8 +3750,8 @@ def t_worker_notice(run_dir):
         st, j, _ = jreq("/api/state?mode=dry")
         notes = j.get("notices") or []
         w = ((j.get("bot") or {}).get("workers") or {}).get("live") or {}
-        check("#919 조기 종료 워커 이유를 상태바 notices에 명확히 안내(모의 매매 워커가 종료되었습니다 — 이유: [키 없음] ...)",
-              any("모의 매매 워커가 종료되었습니다" in x and "[키 없음]" in x for x in notes)
+        check("#919 조기 종료 워커 이유를 상태바 notices에 명확히 안내(모의 매매 자동매매가 종료되었습니다 — 이유: [키 없음] ...)",
+              any("모의 매매 자동매매가 종료되었습니다" in x and "[키 없음]" in x for x in notes)
               and w.get("exit_reason") == "[키 없음] KIS_PAPER_APP_KEY",
               str([x for x in notes if "워커" in x])[:200])
         check("#919 workers.live.exit_reason · last_stopped_ts 가 /api/state 응답에 포함",
@@ -4847,11 +4864,11 @@ def t_ux_upgrade():
           'font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif' in html
           and "font-size:13px;font-weight:400" in html and 'font-family:"굴림"' not in html,
           "")
-    check("#2400 헤더 배치 — 상단 헤더 오른쪽 끝에 [서버 재시작]·[서버 종료] 나란히 · 하단 푸터의 서버 종료 제거 · 봇 시작/봇 중지 라벨",
+    check("#2400 헤더 배치 — 상단 헤더 오른쪽 끝에 [프로그램 다시 켜기]·[프로그램 끄기] 나란히 · 하단 푸터의 서버 종료 제거 · 자동매매 시작/멈추기 라벨",
           'id="btnServerRestart"' in head_html and 'id="btnServerStop"' in head_html
           and "id=\"btnServerStop\"" not in foot_html and 'id="srvCtrls"' in head_html
-          and '>서버 재시작</button>' in head_html and '>서버 종료</button>' in head_html
-          and '>봇 시작</button>' in head_html and '>봇 중지</button>' in head_html,
+          and '>프로그램 다시 켜기</button>' in head_html and '>프로그램 끄기</button>' in head_html
+          and '>자동매매 시작</button>' in head_html and '>자동매매 멈추기</button>' in head_html,
           "")
     check("#2211 /api/restart 라우트 · restart_dashboard · _restart_command(원래 인자 유지·실제 포트 고정·--no-browser)",
           'path == "/api/restart"' in src and "def restart_dashboard(" in src and "cfg[\"restart\"]" in src
@@ -4967,10 +4984,10 @@ def t_ux_upgrade():
                     startTxt: document.getElementById('btnStart').textContent.trim(), stopTxt: document.getElementById('btnStop').textContent.trim(),
                     restartTxt: document.getElementById('btnServerRestart').textContent.trim(), stopSrvTxt: document.getElementById('btnServerStop').textContent.trim()};
         })()""")
-        check("#2400·#2408 서버 버튼이 헤더 오른쪽 끝 · [봇 중지]와 충분히 떨어짐(120px+) · [서버 재시작][서버 종료] 나란히 · 라벨 구분",
+        check("#2400·#2408 서버 버튼이 헤더 오른쪽 끝 · [자동매매 멈추기]와 충분히 떨어짐(120px+) · [프로그램 다시 켜기][프로그램 끄기] 나란히 · 라벨 구분",
               hdr["inHeader"] and not hdr["footerHas"] and hdr["gap"] >= 120 and hdr["rightEnd"] <= 20
-              and hdr["startTxt"] == "봇 시작" and hdr["stopTxt"] == "봇 중지"
-              and hdr["restartTxt"] == "서버 재시작" and hdr["stopSrvTxt"] == "서버 종료", str(hdr))
+              and hdr["startTxt"] == "자동매매 시작" and hdr["stopTxt"] == "자동매매 멈추기"
+              and hdr["restartTxt"] == "프로그램 다시 켜기" and hdr["stopSrvTxt"] == "프로그램 끄기", str(hdr))
         mods = pg.evaluate("""(async () => {
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
@@ -4985,10 +5002,10 @@ def t_ux_upgrade():
             state = orig; render(orig);
             return out;
         })()""")
-        check("#2400·#2408·#2220 [서버 종료]·[서버 재시작] 오클릭 방지 확인창 + 영향 범위 1줄('실전·모의·가상 연습 봇도 함께 멈춥니다') + 실행 중 모드 수(2개) 표시",
+        check("#2400·#2408·#2220 [프로그램 끄기]·[프로그램 다시 켜기] 오클릭 방지 확인창 + 영향 범위 1줄('실전·모의·가상 연습 자동매매도 함께 멈춥니다') + 실행 중 모드 수(2개) 표시",
               mods["btnServerStop"]["on"] and mods["btnServerRestart"]["on"]
-              and "실전·모의·가상 연습 봇도 함께 멈춥니다" in mods["btnServerStop"]["txt"]
-              and "실전·모의·가상 연습 봇도 함께 멈춥니다" in mods["btnServerRestart"]["txt"]
+              and "실전·모의·가상 연습 자동매매도 함께 멈춥니다" in mods["btnServerStop"]["txt"]
+              and "실전·모의·가상 연습 자동매매도 함께 멈춥니다" in mods["btnServerRestart"]["txt"]
               and "2개" in mods["btnServerStop"]["txt"] and "2개" in mods["btnServerRestart"]["txt"]
               and "새로고침" in mods["btnServerRestart"]["txt"], str(mods)[:300])
         # --- (3) 모드 버튼 활성 스타일
@@ -5278,17 +5295,17 @@ def t_ux_upgrade():
         check("#2591·#2592 화면 출력 '====' 구분선 완전 제거 — 봇 시작·요약·상태·대시보드 콘솔·배치 출력",
               '"=" * 72' not in ksrc and "=== 한투 모의투자 연결 점검" not in ksrc and "=== 모의투자 봇 상태" not in ksrc
               and 'print("=" * 70)' not in src and 'f"\n===== {now_str()}' not in src
-              and 'w._fh.write(f"===== {now_str()}' not in src and " · 봇 시작 — " in src
+              and 'w._fh.write(f"===== {now_str()}' not in src and " · 자동매매 시작 — " in src
               and all("echo ====" not in b and "echo ==" not in b for b in sep_bat))
         sep_fn = pg.evaluate("""(() => {
-            const raw = ["2026-12-21 14:50:00 · 봇 시작 — 모의 매매",
+            const raw = ["2026-12-21 14:50:00 · 자동매매 시작 — 모의 매매",
                          "[2026-12-19 17:51:41] ===== 2026-12-19 17:51:41 · 모의 매매 시작 =====",
                          "================ ================"];
             const cl = logCleanLines(raw);
             return {bodies: cl.map(x => x.body), sep: cl.filter(x => /={2,}/.test(x.body)).length};
         })()""")
-        check("#2591·#2592 새 봇 시작 로그('시각 · 봇 시작 — 모드')가 한 줄로 표시 · '====' 줄은 어떤 형식이든 화면에 나오지 않음",
-              sep_fn["sep"] == 0 and any(b == "봇 시작 — 모의 매매" for b in sep_fn["bodies"])
+        check("#2591·#2592 새 자동매매 시작 로그('시각 · 자동매매 시작 — 모드')가 한 줄로 표시 · '====' 줄은 어떤 형식이든 화면에 나오지 않음",
+              sep_fn["sep"] == 0 and any(b == "자동매매 시작 — 모의 매매" for b in sep_fn["bodies"])
               and all("==" not in b for b in sep_fn["bodies"]), str(sep_fn)[:220])
         fnt = pg.evaluate("""(() => {
             const sels = ['.lrow .l-name b', '.lrow .l-px b', '.lrow .l-chg', '.lrow .l-mult',
@@ -5509,6 +5526,223 @@ def t_ux_upgrade():
               and final_ui["keys"]["left"] < final_ui["keys"]["right"]
               and '.settings-stack.keys-cols{display:grid;grid-template-columns:repeat(2' in src and 'settings-stack keys-cols' in html,
               str(final_ui["keys"])[:280])
+        # --- #3829~#3832 화면 노출 '봇' 0건 + #3807·#3813·#3817 실물 보완 런타임 확인 ---
+        bot_leak = pg.evaluate(r"""(() => {
+            const hits = [];
+            const stockNames = ((typeof watchlist !== 'undefined' && watchlist && watchlist.symbols) || []).map(s => s.name || '').filter(Boolean).concat(['클로봇', '에이엘로봇']);
+            const clean = s => { let t = String(s || ''); stockNames.forEach(nm => { t = t.split(nm).join(''); }); return t; };
+            const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let n; while ((n = walk.nextNode())) {
+                const t = clean(n.nodeValue); if (!t.includes('봇')) continue;
+                const el = n.parentElement;
+                if (el && el.offsetParent !== null) hits.push('text·' + (el.id || el.className || el.tagName) + ':' + t.trim().slice(0, 40));
+            }
+            for (const el of document.querySelectorAll('[title],[placeholder],[aria-label]')) {
+                for (const a of ['title', 'placeholder', 'aria-label']) {
+                    const v = el.getAttribute(a);
+                    if (v && clean(v).includes('봇')) hits.push('@' + a + '·' + (el.id || el.className || el.tagName) + ':' + v.slice(0, 50));
+                }
+            }
+            return hits.slice(0, 20);
+        })()""")
+        check("#3829~#3832 화면에 보이는 문구·버튼·툴팁·안내에 '봇' 0건 (자동매매 등 사람 중심 용어로 교체)",
+              not bot_leak, str(bot_leak)[:300])
+        pr14 = pg.evaluate(r"""(() => {
+            const mkt = [...document.querySelectorAll('#leftList .lrow .l-name .mkt')].map(e => Math.round(e.getBoundingClientRect().width));
+            const hv = document.getElementById('chHover');
+            const d0 = (typeof CH !== 'undefined') ? CH.data : null;
+            let hvHiddenEmpty = false;
+            try { CH.data = null; drawChart(); hvHiddenEmpty = !!hv && (hv.hidden || getComputedStyle(hv).display === 'none'); CH.data = d0; drawChart(); } catch(e){}
+            const hint = document.querySelector('.strat-hint');
+            return {mktW: mkt, all15: mkt.length > 0 && mkt.every(w => w === 15), hvHiddenEmpty,
+                    hintTxt: hint ? hint.innerText.replace(/\s+/g, ' ').trim() : '',
+                    hasMong: !!hint && hint.innerText.includes('몫')};
+        })()""")
+        check("#3807·#3813·#3817 실물 보완 런타임 — 관심종목 Q/P 시장 배지 폭 15px 균일(찌그러짐 0) · 빈 차트 마우스 오버 안내 숨김 · 전략 메뉴 하단 '몫=1회 진입금액' 제거",
+              pr14["all15"] and pr14["hvHiddenEmpty"] and not pr14["hasMong"], str(pr14)[:300])
+        # --- #3848~#3861 실시간 접속자·전역 입장 토스트 + #3868·#3870 추가 보완 런타임 검사 ---
+        conn_rt = pg.evaluate(r"""(() => {
+            const host = document.getElementById('connToasts'); if (host) host.innerHTML = '';
+            const wasBusy = CONN.busy; CONN.busy = true;
+            CONN.init = false; CONN.sids = new Set(); CONN.names = new Set();
+            connApplySessions({active_count: 1, sessions: [{sid: 's1', name: '부이', active: true}]});
+            const afterInit = host ? host.innerText : '';
+            connApplySessions({active_count: 2, sessions: [{sid: 's1', name: '부이', active: true}, {sid: 's2', name: '우기', active: true}]});
+            const afterNew = host ? host.innerText : '';
+            connApplySessions({active_count: 2, sessions: [{sid: 's1', name: '부이', active: true}, {sid: 's3', name: '우기', active: true}]});
+            const afterReload = host ? host.innerText : '';
+            if (host) host.innerHTML = '';
+            CONN.busy = wasBusy;
+            return {afterInit, afterNew, afterReload};
+        })()""")
+        check("#3848~#3861 실시간 접속자 — 최초 진입 기존 세션은 토스트 없음 · 새 접속자에 '{이름}님께서 접속하셨습니다. 현재 외부접속자는 {N}명입니다.' 전역 토스트 · 같은 이름 새로고침은 합침",
+              conn_rt["afterInit"] == "" and conn_rt["afterNew"].count("우기님께서 접속하셨습니다. 현재 외부접속자는 2명입니다.") == 1
+              and "부이님께서" not in conn_rt["afterNew"] and conn_rt["afterReload"].count("우기님께서") == 1, str(conn_rt)[:300])
+        extra_rt = pg.evaluate(r"""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            showPage('settings');
+            const sf = document.getElementById('settingsForm');
+            sf.innerHTML = '';                       // 빈 화면 재현
+            showPageSub('settings', 'money');
+            const n1 = sf.querySelectorAll('input,select').length;
+            sf.innerHTML = '';
+            await refresh();                         // state 주기 갱신 때도 빈 폼을 다시 그려야 함
+            const n2 = sf.querySelectorAll('input,select').length;
+            const h2 = document.querySelector('#setPanel h2');
+            showPageSub('settings', 'security');
+            const rows = [1,2,3,4,5,6].map(i => ({sid: 't'+i, seq: i, role: 'viewer', name: i === 1 ? '부이' : ('사용자'+i), client_tag: '#abcd', ip: '1.2.3.4', mac: '—', started_at: '2026-12-22 09:00:00', ended_at: '', active: i === 1}));
+            paintAuthSessions({sessions: rows, total: 6, has_more: false, active_count: 1, max_sessions: 10}, false);
+            const more = document.getElementById('btnAuthSessionsMore');
+            const moreHidden = !!(more && more.hidden && getComputedStyle(more).display === 'none');
+            const mong = document.getElementById('authSessionsBody').innerText.includes('동명');
+            paintAuthSessions({sessions: rows, total: 60, has_more: true, active_count: 1, max_sessions: 10}, false);
+            const moreShown = !!(more && !more.hidden && getComputedStyle(more).display !== 'none');
+            openVersionHistory();
+            const mc = document.getElementById('mCancel');
+            const cancelHidden = !!(mc && mc.hidden && getComputedStyle(mc).display === 'none');
+            const vextra = document.getElementById('mExtra').innerText;
+            const vbody = document.getElementById('mBody').innerText;
+            closeModal();
+            const lab = (document.getElementById('collectEnabled')||{}).parentElement;
+            const labTxt = lab ? lab.innerText.trim() : '';
+            const badge = (document.getElementById('collectEnabledState')||{}).textContent || '';
+            const nlab = (document.getElementById('nightlyEnabled')||{}).parentElement;
+            const nlabTxt = nlab ? nlab.innerText.trim() : '';
+            const cl = logCleanLines(['[2026-12-22 09:00:00]   … EGW00201 초당 거래건수 초과 — 0.25초 뒤 재시도 (1/3)']);
+            showPage('main');
+            return {n1, n2, h2: h2 ? h2.innerText.trim() : '', moreHidden, mong, moreShown, cancelHidden, vextra, vbody, labTxt, badge, nlabTxt,
+                    cl: cl.length ? {body: cl[0].body, detail: cl[0].detail} : null};
+        })()""")
+        check("#3868 계좌 전체 자금·안전 빈 화면 복구 — 탭 진입·주기 갱신 때 입력칸 재생성 · 더보기 전체 표시 중 숨김(has_more true 때만 보임) · 동명 배지 지금 접속 중만",
+              extra_rt["n1"] >= 8 and extra_rt["n2"] >= 8 and "전체 돈과 안전장치" in extra_rt["h2"] and extra_rt["moreHidden"] and extra_rt["moreShown"] and not extra_rt["mong"], str(extra_rt)[:300])
+        check("#3868 버전 관리 히스토리 — 읽기 전용 모달 [취소] 숨김 · 'v2.0.5 2026-12-20'·'현재 v2.0.5 빌드' 띄어쓰기",
+              extra_rt["cancelHidden"] and "v2.0.5 2026-12-20" in extra_rt["vextra"] and "현재 v2.0.5빌드" not in extra_rt["vbody"], str(extra_rt)[:300])
+        check("#3868 수집 라벨 혼선 — '자동 수집 사용'·'야간 백업 사용' 중립 라벨 + 상태 배지(켜짐/꺼짐)",
+              "자동 수집 사용" in extra_rt["labTxt"] and "야간 백업 사용" in extra_rt["nlabTxt"] and extra_rt["badge"] in ("켜짐", "꺼짐"), str(extra_rt)[:200])
+        check("#3868 EGW00201 초당 거래건수 초과 로그 — '증권사 요청이 많아 잠시 기다립니다 (재시도 1/3)' + 원본 코드 tooltip",
+              extra_rt["cl"] and extra_rt["cl"]["body"] == "증권사 요청이 많아 잠시 기다립니다 (재시도 1/3)" and "EGW00201" in (extra_rt["cl"]["detail"] or ""), str(extra_rt.get("cl"))[:200])
+        pr14b = pg.evaluate(r"""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const out = {};
+            // 1) #3954·#3958 관심종목 시세 대기/반영 안내 + flash
+            const oLQ = JSON.parse(JSON.stringify(LQ.data || {})); const ob = LQ.busy; LQ.busy = true;
+            LQ.data = {}; renderLeft();
+            out.waitTxt = (document.getElementById('wlLiveNote') || {}).textContent || '';
+            const wl0 = ((watchlist && watchlist.symbols) || [])[0] || {code: '059270'};
+            LQ.data = {}; LQ.data[wl0.code] = {price: 10000, change_pct: 1.23, tr_value: 5e8};
+            renderLeft();
+            out.okTxt = (document.getElementById('wlLiveNote') || {}).textContent || '';
+            LQ.data[wl0.code] = {price: 10500, change_pct: 6.23, tr_value: 6e8};
+            renderLeft();
+            const row0 = document.querySelector('#leftList .lrow[data-code="' + wl0.code + '"] .l-px b') || document.querySelector('#leftList .lrow .l-px b');
+            out.flashUp = !!(row0 && row0.classList.contains('px-up'));
+            LQ.data = oLQ; LQ.busy = ob; renderLeft();
+            // 2) #3959·#3960 차트 호버 체결 내역 + 우측 가격축 비침범
+            const oCH = JSON.parse(JSON.stringify(CH.data));
+            const day = '20261222';
+            CH.data = {bars: [{d: day, o: 100, h: 110, l: 95, c: 105, v: 1000, t: 1e8}, {d: '20261219', o: 90, h: 100, l: 85, c: 95, v: 900, t: 9e7}],
+              markers: {by_mode: {dry: {buys: [{date: day, ts: '2026-12-22T09:21:00', price: 101, qty: 10, strategy: 'swing', reason: '스윙 확정돌파', mode: 'dry'}], sells: [], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}}}};
+            CH.modes = {dry: true, live: true, real: true}; CH.strats = {};
+            paintChartInfo(0);
+            const hv = document.getElementById('chHover');
+            out.hoverTxt = hv ? hv.innerText : '';
+            out.hoverHidden = hv ? hv.hidden : true;
+            const box = document.getElementById('chartBox');
+            if (box){
+              const br = box.getBoundingClientRect();
+              positionChartInfo({clientX: br.right - 20, clientY: br.top + 40});
+              const hr = hv.getBoundingClientRect();
+              out.hoverAxisGap = Math.round(br.right - hr.right);
+            }
+            CH.data = oCH; paintChartInfo(null);
+            // 3) #3963·#3964·#3966 내 주문 행 전체 클릭
+            const oSym = window.selectSymbol;
+            window.selectSymbol = (c) => { window.__selCode = c; };
+            renderMyOrders({orders: [{ts: '2026-12-22T09:30:00', code: '005930', name: '삼성전자', side: 'buy', qty: 10, filled: 0, remaining: 10, price: 70000, status: '접수', source: 'manual'}]});
+            const mr = document.querySelector('#myOrdTable .mord-tr[data-code="005930"]');
+            out.mordClickable = !!(mr && typeof mr.onclick === 'function' && getComputedStyle(mr).cursor === 'pointer');
+            if (mr){ window.__selCode = ''; const td = mr.querySelector('td.num') || mr; td.click(); }
+            out.mordSel = window.__selCode || '';
+            window.selectSymbol = oSym;
+            // 보유종목 탭줄 한 줄 유지 (↻ 버튼이 둘째 줄로 밀리지 않음)
+            showMidTab('pos');
+            const mt = document.getElementById('midTabs'), rf = document.getElementById('btnLogRefresh');
+            out.midOneLine = !!(mt && rf && Math.abs(mt.getBoundingClientRect().top - rf.getBoundingClientRect().top) < 12);
+            try { const ph = mt ? mt.closest('.panel-head') : null; out.midGeo = {mt: Math.round(mt.getBoundingClientRect().top), rf: Math.round(rf.getBoundingClientRect().top), phH: ph ? Math.round(ph.getBoundingClientRect().height) : 0, phW: ph ? Math.round(ph.getBoundingClientRect().width) : 0, mtW: mt ? Math.round(mt.getBoundingClientRect().width) : 0, wrap: ph ? getComputedStyle(ph).flexWrap : ''}; } catch(e){}
+            // 래더 칩 잘림 없음
+            renderPositions({mode: 'dry', settings: {ladder: [[7,1],[12,2],[18,3],[25,4]]}, positions: [{code: '059270', name: '해성에어로보틱스', strategy: 'swing', qty: 87, avg_price: 21400, opened_date: '20261222', held_days: 0, stop_px: 20500, ladder_labels: ['+7%','+12%','+18%','+25%'], ladder_flags: [true, false, false, false]}]});
+            const stepEls = [...document.querySelectorAll('#posTable .pos-tr .step')];
+            const lastStep = stepEls[stepEls.length - 1];
+            out.ladderFits = !!(lastStep && lastStep.getBoundingClientRect().right <= lastStep.closest('td').getBoundingClientRect().right + 1);
+            // 4) #3968~#3971 수동 주문 실행 구분 배지
+            const oMode = mode;
+            const oe = document.getElementById('ordExec');
+            setModeQuiet('dry'); updateOrderForm();
+            out.ordDry = oe ? oe.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordDryCls = oe ? oe.className : '';
+            // 확인창에 실행 구분·계좌 큰 글씨 포함 (가상)
+            document.getElementById('ordCode').value = '005930'; document.getElementById('ordQty').value = '1';
+            document.getElementById('ordSubmit').click(); await wait(30);
+            out.confirmTxt = document.getElementById('mBody').innerText.replace(/\s+/g, ' ').trim();
+            closeModal();
+            setModeQuiet('live'); updateOrderForm();
+            out.ordLive = oe ? oe.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordLiveCls = oe ? oe.className : '';
+            setModeQuiet('real'); updateOrderForm();
+            out.ordReal = oe ? oe.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordRealCls = oe ? oe.className : '';
+            // 5) #3972 [시작] 막힘 시 침묵하지 않음 + 실전 잠금 안내
+            const oCtl = window.control; const ctlCalls = [];
+            window.control = async (a) => { ctlCalls.push(a); return null; };
+            const oToast = window.toast; const tlog = []; window.toast = (m) => tlog.push(String(m));
+            const oState = state; mode = 'dry'; localStorage.setItem('kisDashMode', mode); updateOrderForm(); const sRun = JSON.parse(JSON.stringify(state));
+            sRun.bot = Object.assign({}, sRun.bot || {}, {running: true, running_modes: ['dry'], workers: {dry: {running: true, label: '가상 연습'}, live: {running: false}, real: {running: false}}});
+            state = sRun; renderBot(sRun);
+            const sb = document.getElementById('btnStart');
+            out.startAria = sb.getAttribute('aria-disabled'); out.startOffCls = sb.classList.contains('is-disabled');
+            document.getElementById('ordCode').value = '005930'; document.getElementById('ordQty').value = '1';
+            sb.click(); await wait(30);
+            out.startToast = tlog.slice(); out.ctlCalls = ctlCalls.slice();
+            setRealTradeLocal(false);
+            showRealLockNotice();
+            out.lockTitle = document.getElementById('mTitle').textContent;
+            out.lockBody = document.getElementById('mBody').innerText;
+            out.lockCancelHidden = document.getElementById('mCancel').hidden;
+            closeModal();
+            // 계좌 미지정 시 주문 차단 (모의: 계좌 없음 가정)
+            window.toast = (m) => tlog.push(String(m)); tlog.length = 0;
+            const sNoKey = JSON.parse(JSON.stringify(oState)); sNoKey.keys = Object.assign({}, sNoKey.keys, {paper: {accounts: [], active: '', registered: false}});
+            state = sNoKey; mode = 'live'; updateOrderForm();
+            const oe2 = document.getElementById('ordExec');
+            out.ordNoAcct = oe2 ? oe2.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordNoAcctCls = oe2 ? oe2.className : '';
+            let apiCalled = false; const oApi = window.api; window.api = async (u, o) => { if (String(u).includes('/api/manual_order')){ apiCalled = true; return {ok: true}; } return oApi(u, o); };
+            document.getElementById('ordSubmit').click(); await wait(20);
+            out.blockToast = tlog.slice(); out.blockApi = apiCalled;
+            window.api = oApi; window.toast = oToast; window.control = oCtl;
+            state = oState; mode = oMode; localStorage.setItem('kisDashMode', mode); updateOrderForm();
+            setRealTradeLocal(!!(oState && oState.real_trade_local === true)); renderBot(oState);
+            showMidTab('period'); renderPositions(oState || {positions: []});
+            return out;
+        })()""")
+        check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
+              "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"], str(pr14b)[:300])
+        check("#3959·#3960 차트 호버 체결 — 봉 호버 정보에 OHLC와 함께 '▲ 매수 가상 연습 스윙 09:21 101원 × 10주 · 스윙 확정돌파' · 우측 가격축 최소 82px 비워 둠",
+              (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and "▲ 매수" in pr14b["hoverTxt"] and "가상 연습" in pr14b["hoverTxt"]
+              and "101원" in pr14b["hoverTxt"] and "10주" in pr14b["hoverTxt"] and "스윙 확정돌파" in pr14b["hoverTxt"]
+              and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:400])
+        check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · 래더 칩 잘림 없음",
+              pr14b["mordClickable"] and pr14b["mordSel"] == "005930" and pr14b["midOneLine"] and pr14b["ladderFits"],
+              str({k: pr14b.get(k) for k in ("mordClickable","mordSel","midOneLine","ladderFits","midGeo")})[:400])
+        check("#3968~#3971 수동 주문 실행 구분 — '가상 연습 (실제 돈 아님)'/'모의 매매'/'실전 매매 (실제 돈)' 배지+대상 계좌 · 확인창에도 크게 · 계좌 미지정 시 주문 차단",
+              "가상 연습 (실제 돈 아님)" in pr14b["ordDry"] and "대상 계좌" in pr14b["ordDry"] and "mode-dry" in pr14b["ordDryCls"]
+              and "모의 매매" in pr14b["ordLive"] and "mode-live" in pr14b["ordLiveCls"]
+              and "실전 매매 (실제 돈)" in pr14b["ordReal"] and ("mode-real" in pr14b["ordRealCls"] or "계좌 미지정" in pr14b["ordReal"])
+              and "가상 연습 (실제 돈 아님)" in pr14b["confirmTxt"] and "대상 계좌: " in pr14b["confirmTxt"]
+              and "계좌 미지정" in pr14b["ordNoAcct"] and "unknown" in pr14b["ordNoAcctCls"]
+              and any("계좌가 지정되어 있지 않아" in m for m in pr14b["blockToast"]) and pr14b["blockApi"] is False,
+              str({k: pr14b.get(k) for k in ("ordDry","ordDryCls","ordLive","ordLiveCls","ordReal","ordRealCls","confirmTxt","ordNoAcct","ordNoAcctCls","blockToast","blockApi")})[:600])
+        check("#3972 [시작]·실전 잠금 무반응 해소 — 실행 중 [시작]은 aria-disabled+is-disabled로 두되 클릭 시 이유 토스트 · 잠금 안내 모달 '지금은 시작하지 않았습니다' + [확인]만",
+              pr14b["startAria"] == "true" and pr14b["startOffCls"] and any("자동매매가 이미 실행 중" in m or "자동매매가 실행 중입니다" in m for m in pr14b["startToast"])
+              and pr14b["ctlCalls"] == [] and "잠금" in pr14b["lockTitle"] and "지금은 시작하지 않았습니다" in pr14b["lockTitle"]
+              and "127.0.0.1" in pr14b["lockBody"] and pr14b["lockCancelHidden"], str(pr14b)[:400])
         check("브라우저 콘솔·페이지 오류 없음(UX)", not errs, str(errs[:2])[:160])
 
         # ================= 1차 통합(화면·차트·하단메뉴) + 대표님 #3265~#3277 =================
@@ -5582,13 +5816,13 @@ def t_ux_upgrade():
             showLogTab('all'); showLogMode('all'); renderAcctPanel(orig); paintTblFilter(); renderLogs(orig);
             return {nAll, chips, filterTxt, filterTitle, nLive, beforeTxt, afterTxt, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
         })()""")
-        check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `표시: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
+        check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `지금 보는 계좌: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
               tui["nAll"]["fill"] == 2 and tui["nAll"]["pnl"] == 2 and tui["nAll"]["pos"] == 1
               and "mode-dry" in " ".join(tui["chips"]) and "mode-live" in " ".join(tui["chips"])
-              and tui["filterTxt"] == "표시: 전체 계좌" and "지금 필터" not in tui["filterTxt"]
+              and tui["filterTxt"] == "지금 보는 계좌: 전체" and "지금 필터" not in tui["filterTxt"]
               and tui["nLive"]["pos"] == 1 and tui["nLive"]["fill"] == 1 and tui["nLive"]["pnl"] == 1
               and all("모의 매매" in r for r in tui["nLive"]["rows"])
-              and tui["nLive"]["ls"] == "live" and tui["nLive"]["filterTxt"] == "표시: 모의 내역만" and tui["nLive"]["onBtn"] == "live"
+              and tui["nLive"]["ls"] == "live" and tui["nLive"]["filterTxt"] == "지금 보는 계좌: 모의 내역만" and tui["nLive"]["onBtn"] == "live"
               and "지금 필터" not in src and tui["filterTitle"] == "선택한 계좌 구분의 내역만 아래 표에 표시", str(tui)[:360])
         check("§14-8 잔고 카드 제목 자리 가상/모의/실전 선택 — 상단 모드(dry)와 따로 '모의' 계좌 잔고를 표시 · localStorage(kisDashAcctMode) 저장",
               "111원" in tui["beforeTxt"] and "777원" in tui["afterTxt"] and "모의" in tui["afterTxt"]
