@@ -1008,6 +1008,226 @@ def t_strategy_edit_phase1():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_download_log_theme():
+    print("\n[5] #4928~#4934·#5164 1 데이터 다운로드 로그(읽기 전용) · 업종·테마 다중 매핑(1:N) · 커스텀 테마 관리")
+    import sqlite3
+    import data_collector as dc
+
+    d = tempfile.mkdtemp(prefix="otk_ddlog_")
+    try:
+        # 0) DB 파일이 없을 때 읽기 전용 조회는 파일을 만들지 않는다
+        empty = os.path.join(d, "empty_dir")
+        os.makedirs(empty, exist_ok=True)
+        e_log = dc.list_download_log(empty)
+        check("다운로드 로그 — bars_cache.db 가 없으면 빈 목록 · DB 파일을 새로 만들지 않음",
+              e_log["ok"] and e_log["items"] == [] and e_log["total"] == 0
+              and not os.path.exists(os.path.join(empty, "_dashboard", "bars_cache.db")), str(e_log)[:120])
+        e_themes = dc.list_themes(empty)
+        check("업종·테마 — DB 가 없어도 자동 분류(기본 제공 · 읽기 전용) 기본 섹터 12종을 돌려준다(#5186 초안)",
+              len(e_themes) == 12 and all(t["source"] == "auto" and t["read_only"] for t in e_themes)
+              and all(nm in [t["name"] for t in e_themes] for nm in
+                      ("반도체", "2차전지", "바이오·제약", "자동차", "조선·방산", "에너지·화학",
+                       "IT·소프트웨어", "금융", "소비재", "미디어·엔터", "건설·인프라", "소재·철강")),
+              str([t["name"] for t in e_themes])[:160])
+
+        # 1) 관심종목 수집(collect_once) — 완료 기록: 구분/종목/시간봉/상태/건수/소요(ms)/사유
+        orig_fchart = dc.naver_fchart
+
+        def fake_fchart(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+            if timeframe == "day":
+                return [{"date": "20261222", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10, "t": 20},
+                        {"date": "20261223", "o": 2, "h": 3, "l": 2, "c": 3, "v": 11, "t": 33}]
+            return [{"ts": "202612230900", "o": 1, "h": 1, "l": 1, "c": 1, "v": 5}]
+
+        dc.naver_fchart = fake_fchart
+        try:
+            syms = [{"code": "005930", "name": "삼성전자"}, {"code": "000660", "name": "SK하이닉스"}]
+            r1 = dc.collect_once(d, syms, use_public=True, scope="watchlist", trigger="manual")
+            log1 = dc.list_download_log(d)
+            items = log1["items"]
+            check("관심종목 수집(collect_once) — 종목별 완료 기록(구분 관심종목 · 시간봉 1d·1m·5m · 완료 · 건수/소요 ms · 중복 아님)",
+                  r1["status"] == "ok" and log1["total"] == 2 and len(items) == 2
+                  and all(it["kind"] == "watchlist" and it["kind_label"] == "관심종목" for it in items)
+                  and all(it["status"] == "done" and it["status_label"] == "완료" and it["dup"] is False for it in items)
+                  and all(it["tf"] == "1d·1m·5m" for it in items)
+                  and all(it["rows"] == 4 and it["duration_ms"] >= 0 for it in items)
+                  and {it["code"] for it in items} == {"005930", "000660"}
+                  and all(it["name"] in ("삼성전자", "SK하이닉스") for it in items)
+                  and all(len(it["ts"]) == 19 and it["ts"][4] == "-" and it["ts"][10] == " " for it in items)
+                  and all("신규" in it["reason"] for it in items)
+                  and log1["items"][0]["id"] > log1["items"][1]["id"],   # 최신순
+                  str(items[:1])[:200])
+            # 2) 같은 종목을 다시 요청 — 중복 요청/건너뜀(캐시)으로 구분 기록
+            r2 = dc.collect_once(d, syms, use_public=True, scope="watchlist", trigger="manual")
+            log2 = dc.list_download_log(d, status="skip")
+            check("같은 종목 재요청(중복 요청) — 상태 건너뜀(캐시) · 중복 여부 dup=True · 사유에 중복/건너뜀",
+                  r2["status"] == "ok" and log2["total"] == 2
+                  and all(it["status"] == "skip" and it["status_label"] == "건너뜀" and it["dup"] is True for it in log2["items"])
+                  and all("중복 요청" in it["reason"] and "건너뜀" in it["reason"] for it in log2["items"]),
+                  str(log2["items"][:1])[:200])
+            # 3) 실패 기록 — 공개·한투 모두 응답 없음
+            def bad_fchart(*a, **k):
+                raise RuntimeError("timeout")
+            dc.naver_fchart = bad_fchart
+            r3 = dc.collect_once(d, [{"code": "257720", "name": "실리콘투"}], use_public=True, scope="watchlist")
+            log3 = dc.list_download_log(d, status="fail")
+            check("수집 실패 — 상태 실패 · 사유에 오류 메시지 · dup=False",
+                  r3["status"] == "error" and log3["total"] == 1
+                  and log3["items"][0]["code"] == "257720" and log3["items"][0]["status_label"] == "실패"
+                  and log3["items"][0]["dup"] is False and "timeout" in log3["items"][0]["reason"], str(log3["items"])[:200])
+        finally:
+            dc.naver_fchart = orig_fchart
+        # 4) 필터(구분·상태·검색어)
+        d_all = dc.list_download_log(d)
+        check("다운로드 로그 필터 — 구분(관심종목/야간백업) · 상태(완료/건너뜀/실패) · 검색어(종목명·코드·사유)",
+              d_all["total"] == 5 and dc.list_download_log(d, kind="watchlist")["total"] == 5
+              and dc.list_download_log(d, kind="nightly")["total"] == 0
+              and dc.list_download_log(d, status="done")["total"] == 2
+              and dc.list_download_log(d, q="삼성전자")["total"] == 2
+              and dc.list_download_log(d, q="005930")["total"] == 2
+              and dc.list_download_log(d, q="timeout")["total"] == 1, f"all={d_all['total']}")
+        # 5) 야간백업(collect_nightly_once) — 범위 요약 1줄 + 실패 종목 · 이어받기 건너뜀
+        def night_fchart(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+            if code == "999999":
+                raise RuntimeError("night:timeout")
+            return fake_fchart(code, timeframe, count, timeout, include_after)
+        nsyms = [{"code": "005930", "name": "삼성전자"}, {"code": "999999", "name": "실패종목"}]
+        n1 = dc.collect_nightly_once(d, symbols=nsyms, cfg={"delay_sec": 0}, sleep_fn=lambda s: None,
+                                     fchart_getter=night_fchart, today="20261223", trigger="schedule")
+        nl = dc.list_download_log(d, kind="nightly")
+        summ = [x for x in nl["items"] if x["code"] == ""]
+        fails = [x for x in nl["items"] if x["status"] == "fail"]
+        check("야간 전 종목 백업(collect_nightly_once) — 범위 요약(코스피·코스닥 전 종목 · 1d·1m·5m·60m·NXT · 완료 · 소요 ms) + 실패 종목 기록",
+              n1["done"] == 1 and n1["failed"] == 1 and len(summ) == 1 and len(fails) == 1
+              and summ[0]["kind_label"] == "야간백업" and summ[0]["status"] == "done"
+              and "전 종목" in summ[0]["name"] and summ[0]["tf"] == "1d·1m·5m·60m·NXT"
+              and summ[0]["rows"] > 0 and summ[0]["duration_ms"] >= 0 and summ[0]["dup"] is False
+              and fails[0]["code"] == "999999" and "night:timeout" in fails[0]["reason"]
+              and fails[0]["name"] == "실패종목", str(summ)[:200])
+        n2 = dc.collect_nightly_once(d, symbols=nsyms, cfg={"delay_sec": 0}, sleep_fn=lambda s: None,
+                                     fchart_getter=night_fchart, today="20261223", trigger="schedule")
+        nl2 = dc.list_download_log(d, kind="nightly", status="skip")
+        check("야간 백업 이어받기 — 이미 받은 종목은 건너뜀(캐시) · dup=True · 중복 요청으로 기록",
+              n2["done"] == 0 and n2["skipped"] == 1 and nl2["total"] >= 1
+              and nl2["items"][0]["code"] == "" and nl2["items"][0]["dup"] is True
+              and "건너뜀" in nl2["items"][0]["reason"] and "중복 요청" in nl2["items"][0]["reason"],
+              str(nl2["items"][:1])[:200])
+        # 6) 최근 500건 보존 — 넘치면 오래된 기록부터 지운다
+        big = [{"kind": "watchlist", "code": "005930", "name": "삼성전자", "tf": "1d", "status": "done",
+                "rows": 1, "duration_ms": 1, "dup": 0, "reason": f"r{i}", "trigger": "manual",
+                "ts": "2026-12-23 05:00:00"} for i in range(520)]
+        dc.record_download_logs(d, big)
+        lc = dc.list_download_log(d, limit=1000)
+        con = sqlite3.connect(os.path.join(d, "_dashboard", "bars_cache.db"))
+        cnt = con.execute("SELECT COUNT(*) FROM data_download_log").fetchone()[0]
+        con.close()
+        check("#4928~#4934 최근 500건 보존 — 520건을 넣어도 최근 500건만 남고 가장 오래된 기록은 삭제",
+              cnt == 500 and lc["total"] == 500 and lc["items"][0]["reason"] == "r519"
+              and lc["items"][-1]["reason"] == "r20",
+              f"db={cnt} total={lc['total']} first={lc['items'][0]['reason']} last={lc['items'][-1]['reason']}")
+        check("데이터 다운로드 로그 — 읽기 전용(수정·삭제 함수 없음 · mode=ro 조회만 제공)",
+              not any(hasattr(dc, n) for n in ("update_download_log", "delete_download_log", "edit_download_log", "clear_download_log"))
+              and "?mode=ro" in open(os.path.join(HERE, "data_collector.py"), encoding="utf-8").read()
+              .split("def list_download_log")[1].split("\ndef ")[0], "")
+
+        # 7) 업종·테마 — 1:N 다중 소속·커스텀 테마 추가·수정·삭제·연결/해제·자동 읽기 전용
+        th0 = dc.list_themes(d)
+        check("업종·테마 초기 상태 — 자동 분류(기본 제공) 테마는 source=auto · read_only=True · 대표 종목 포함",
+              all(t["source"] == "auto" and t["read_only"] for t in th0)
+              and any(t["name"] == "반도체" and any(c["code"] == "005930" for c in t["codes"]) for t in th0),
+              str([t["name"] for t in th0]))
+        a1 = dc.apply_theme_action(d, {"action": "add", "name": "AI 전력", "description": "AI 데이터센터 전력 인프라"})
+        a2 = dc.apply_theme_action(d, {"action": "add", "name": "HBM"})
+        th1 = dc.list_themes(d)
+        names1 = [t["name"] for t in th1]
+        check("커스텀 테마 추가 — AI 전력·HBM 이 source=custom · read_only=False 로 맨 앞에 표시",
+              a1["ok"] and a2["ok"] and names1[:2] == ["AI 전력", "HBM"]
+              and th1[0]["description"] == "AI 데이터센터 전력 인프라" and th1[1]["read_only"] is False, str(names1[:4]))
+        dup_err = bad_err = inv_err = long_err = ""
+        for payload, label in (({"action": "add", "name": "hbm"}, "dup"), ({"action": "add", "name": "테마<script>"}, "bad"),
+                               ({"action": "add", "name": "  "}, "inv"), ({"action": "add", "name": "가" * 30}, "long")):
+            try:
+                dc.apply_theme_action(d, payload)
+            except ValueError as e:
+                if label == "dup": dup_err = str(e)
+                elif label == "bad": bad_err = str(e)
+                elif label == "inv": inv_err = str(e)
+                else: long_err = str(e)
+        check("커스텀 테마 검증 — 중복명 차단(대소문자 무시) · 금지 문자 · 빈 이름 · 24자 초과 모두 한국어 오류로 거부",
+              "이미 있는 테마" in dup_err and "쓸 수 있습니다" in bad_err and "입력" in inv_err and "24자" in long_err,
+              f"{dup_err} | {bad_err} | {inv_err} | {long_err}")
+        auto_msgs = []
+        for payload in ({"action": "update", "theme": "반도체", "name": "반도체2"}, {"action": "delete", "theme": "반도체"},
+                        {"action": "link", "theme": "반도체", "code": "005930"},
+                        {"action": "unlink", "theme": "반도체", "code": "005930"}):
+            try:
+                dc.apply_theme_action(d, payload)
+            except ValueError as e:
+                auto_msgs.append(str(e))
+        check("자동 분류(auto) 테마는 읽기 전용 — 이름 수정·삭제·종목 연결·해제 모두 거부",
+              len(auto_msgs) == 4 and all("읽기 전용" in m for m in auto_msgs), str(auto_msgs)[:160])
+        l1 = dc.apply_theme_action(d, {"action": "link", "theme": "HBM", "code": "000660", "name": "SK하이닉스"})
+        l2 = dc.apply_theme_action(d, {"action": "link", "theme": "HBM", "code": "005930", "name": "삼성전자"})
+        l3 = dc.apply_theme_action(d, {"action": "link", "theme": "AI 전력", "code": "267260", "name": "HD현대일렉트릭"})
+        l4 = dc.apply_theme_action(d, {"action": "link", "theme": "AI 전력", "code": "005930"})
+        ldup = dc.apply_theme_action(d, {"action": "link", "theme": "HBM", "code": "000660"})
+        th2 = {t["name"]: t for t in dc.list_themes(d)}
+        check("종목 연결(1:N 다중 소속) — 같은 종목 005930 이 HBM·AI 전력 두 테마에 동시에 속한다 · 중복 연결은 dup",
+              l1["ok"] and l2["ok"] and l3["ok"] and l4["ok"]
+              and {c["code"] for c in th2["HBM"]["codes"]} == {"000660", "005930"}
+              and {c["code"] for c in th2["AI 전력"]["codes"]} == {"267260", "005930"}
+              and th2["HBM"]["count"] == 2 and th2["AI 전력"]["count"] == 2 and ldup.get("dup") is True, str(th2["HBM"])[:160])
+        u1 = dc.apply_theme_action(d, {"action": "update", "theme": "AI 전력", "name": "AI 전력·ESS", "description": "전력 인프라와 ESS"})
+        th3 = {t["name"]: t for t in dc.list_themes(d)}
+        check("커스텀 테마 이름·설명 수정 — 연결된 종목도 새 이름으로 함께 옮겨진다",
+              u1["ok"] and "AI 전력" not in th3 and "AI 전력·ESS" in th3
+              and th3["AI 전력·ESS"]["description"] == "전력 인프라와 ESS"
+              and {c["code"] for c in th3["AI 전력·ESS"]["codes"]} == {"267260", "005930"}, str(list(th3))[:160])
+        un1 = dc.apply_theme_action(d, {"action": "unlink", "theme": "HBM", "code": "005930"})
+        th4 = {t["name"]: t for t in dc.list_themes(d)}
+        d1 = dc.apply_theme_action(d, {"action": "delete", "theme": "HBM"})
+        th5 = {t["name"]: t for t in dc.list_themes(d)}
+        check("종목 연결 해제 · 커스텀 테마 삭제 — 해제한 종목은 빠지고 삭제한 테마는 사라진다(자동 테마는 그대로)",
+              un1["ok"] and {c["code"] for c in th4["HBM"]["codes"]} == {"000660"}
+              and d1["ok"] and "HBM" not in th5 and "AI 전력·ESS" in th5 and "반도체" in th5, str(list(th5))[:160])
+        badcode = missing_err = ""
+        try:
+            dc.apply_theme_action(d, {"action": "link", "theme": "AI 전력·ESS", "code": "12345"})
+        except ValueError as e:
+            badcode = str(e)
+        try:
+            dc.apply_theme_action(d, {"action": "delete", "theme": "없는테마"})
+        except ValueError as e:
+            missing_err = str(e)
+        check("테마 검증 — 종목코드 6자리가 아니면 거부 · 없는 테마 이름도 거부",
+              "6자리" in badcode and "없는 테마" in missing_err, f"{badcode} | {missing_err}")
+
+        # 8) 정적 검사 — 읽기 전용 표 · 1순위/2순위/3순위 복수 정렬 · 필터 · 초기화 버튼 · 기존 엔드포인트 재사용
+        src = _read("web_dashboard.py")
+        log_html = src.split('id="downloadLogBox"')[1].split('id="themeBox"')[0]
+        check("화면 — 다운로드 로그 표(10열: 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·중복·사유) · 수정/삭제 버튼 없음(읽기 전용)",
+              all(h in log_html for h in ("일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "중복", "사유"))
+              and "data-sort-rank" in log_html and "data-sort-reset" in log_html
+              and not any(w in log_html for w in ("로그 삭제", "로그 수정", "ddlog-delete", "ddlog-edit")), "")
+        check("복수 순위 정렬 — data-sort-rank=\"ko\" 표는 1순위·2순위·3순위 배지 · 최대 8열 · 초기화 버튼(기존 표는 ①②③ 유지)",
+              "function tsortRankStyle" in src and '"ko" ? 8 : 3' in src and 'String(pos + 1) + "순위 "' in src
+              and "function tsortReset" in src and "data-sort-reset" in src and 'data-sort-rank="ko"' in src, "")
+        check("필터 — 구분(관심종목/야간백업) · 상태(완료/건너뜀/실패) · 검색어 입력 · 새로고침 버튼",
+              all(x in log_html for x in ('id="ddlogKind"', 'id="ddlogStatus"', 'id="ddlogQ"', 'id="btnDdlogReload"',
+                                          "관심종목", "야간백업", "완료", "건너뜀", "실패")), "")
+        theme_html = src.split('id="themeBox"')[1].split("</section>")[0]
+        check("업종·테마 관리 섹션 — 커스텀 테마 추가·수정·삭제·종목 연결/해제 · 자동 테마 읽기 전용 표시",
+              all(x in theme_html for x in ('id="themeName"', 'id="btnThemeAdd"', 'id="themeList"'))
+              and all(x in src for x in ("data-theme-edit", "data-theme-del", "data-theme-link", "data-theme-unlink",
+                                         "자동 · 읽기 전용", "자동 분류 테마는 이름·설명·종목을 바꿀 수 없습니다")), "")
+        check("API 경로 — 다운로드 로그는 기존 GET /api/collect_status?log=1(원격 허용 유지) · 테마는 기존 POST /api/settings 재사용(신규 엔드포인트 없음)",
+              "log_query=(qs if log_on else None)" in src and "themes_on" in src
+              and 'data_collector.apply_theme_action(self.cfg["data_dir"], themes_req)' in src
+              and "/api/data_download_log" not in src and "/api/themes" not in src, "")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def t_strategy_edit_phase2():
     print("\n[6] 전략 편집 2단계 — 3단 조건식 편집기(cross_up 판정·이력 요약·20개 보관·되살리기) · 정적 검사")
     import web_dashboard as wd
@@ -2115,6 +2335,7 @@ def main():
     t_pr30_eztp_presets_and_menu()
     t_owner_feedback_1223_static()
     t_stock_finder_search()
+    t_download_log_theme()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

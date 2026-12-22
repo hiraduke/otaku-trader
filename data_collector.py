@@ -154,6 +154,43 @@ CREATE TABLE IF NOT EXISTS nxt_orderbook_snap (
     spread_bps REAL, payload TEXT, updated_at TEXT,
     PRIMARY KEY (code, ts)
 );
+
+-- #4928~#4934: 데이터 다운로드 기록(읽기 전용 화면 표시 · 최근 500건 보존)
+CREATE TABLE IF NOT EXISTS data_download_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    code TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    tf TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    rows INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    dup INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    trigger TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_data_download_log_ts ON data_download_log (ts DESC, id DESC);
+
+-- #5164 1: 업종·테마 다중 매핑(1:N) + 커스텀 테마 정의
+CREATE TABLE IF NOT EXISTS stock_themes (
+    theme TEXT NOT NULL,
+    code TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'custom',
+    created_at TEXT,
+    updated_at TEXT,
+    PRIMARY KEY (theme, code)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_themes_code ON stock_themes (code);
+
+CREATE TABLE IF NOT EXISTS theme_defs (
+    theme TEXT PRIMARY KEY,
+    description TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'custom',
+    created_at TEXT,
+    updated_at TEXT
+);
 """
 
 
@@ -600,6 +637,328 @@ def upsert_live_minute_bar(data_dir, code, bar, source="ws"):
         return False
 
 
+# ------------------------------------------------------------------ #4928~#4934 데이터 다운로드 로그(읽기 전용)
+DOWNLOAD_LOG_LIMIT = 500          # 최근 500건만 보존
+DOWNLOAD_KINDS = ("watchlist", "nightly")
+DOWNLOAD_STATUSES = ("done", "skip", "fail")
+DOWNLOAD_KIND_LABELS = {"watchlist": "관심종목", "nightly": "야간백업"}
+DOWNLOAD_STATUS_LABELS = {"done": "완료", "skip": "건너뜀", "fail": "실패"}
+
+
+def record_download_logs(data_dir, entries):
+    """data_download_log 에 수집 기록을 추가한다(화면은 읽기 전용).
+
+    entries: [{"kind":"watchlist|nightly", "code","name","tf","status":"done|skip|fail",
+               "rows","duration_ms","dup","reason","trigger","ts"}...]
+    최근 DOWNLOAD_LOG_LIMIT 건만 남기고 오래된 기록은 지운다. 반환: 기록한 건수.
+    """
+    rows = [e for e in (entries or []) if isinstance(e, dict)]
+    if not rows:
+        return 0
+    db = cache_db_path(data_dir)
+    ensure_schema(db)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    con = connect(db)
+    try:
+        n = 0
+        for e in rows:
+            kind = str(e.get("kind") or "watchlist").strip().lower()
+            if kind not in DOWNLOAD_KINDS:
+                kind = "watchlist"
+            status = str(e.get("status") or "done").strip().lower()
+            if status not in DOWNLOAD_STATUSES:
+                status = "done"
+            try:
+                rows_n = max(0, int(e.get("rows") or 0))
+            except (TypeError, ValueError):
+                rows_n = 0
+            try:
+                dur_ms = max(0, int(e.get("duration_ms") or 0))
+            except (TypeError, ValueError):
+                dur_ms = 0
+            con.execute(
+                "INSERT INTO data_download_log (ts, kind, code, name, tf, status, rows, duration_ms, dup, reason, trigger)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (str(e.get("ts") or now)[:19], kind, str(e.get("code") or "").strip().upper()[:12],
+                 str(e.get("name") or "").strip()[:60], str(e.get("tf") or "").strip()[:24], status,
+                 rows_n, dur_ms, 1 if e.get("dup") else 0, str(e.get("reason") or "").strip()[:160],
+                 str(e.get("trigger") or "")[:16]))
+            n += 1
+        con.execute("DELETE FROM data_download_log WHERE id NOT IN"
+                    " (SELECT id FROM data_download_log ORDER BY id DESC LIMIT ?)", (int(DOWNLOAD_LOG_LIMIT),))
+        con.commit()
+        return n
+    finally:
+        con.close()
+
+
+def list_download_log(data_dir, limit=DOWNLOAD_LOG_LIMIT, kind="", status="", q=""):
+    """data_download_log 를 읽기 전용(mode=ro)으로 조회한다(최신순).
+
+    반환: {"ok", "items", "total", "limit", "max_keep"} · 수정·삭제 함수는 두지 않는다.
+    """
+    db = cache_db_path(data_dir)
+    out = {"ok": True, "items": [], "total": 0, "limit": int(limit or DOWNLOAD_LOG_LIMIT),
+           "max_keep": DOWNLOAD_LOG_LIMIT}
+    if not os.path.exists(db):
+        return out
+    kind = str(kind or "").strip().lower()
+    status = str(status or "").strip().lower()
+    needle = str(q or "").strip().lower()
+    try:
+        lim = max(1, min(int(DOWNLOAD_LOG_LIMIT), int(limit or DOWNLOAD_LOG_LIMIT)))
+    except (TypeError, ValueError):
+        lim = DOWNLOAD_LOG_LIMIT
+    out["limit"] = lim
+    try:
+        uri = "file:" + urllib.parse.quote(os.path.abspath(db)) + "?mode=ro"
+        con = sqlite3.connect(uri, uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        try:
+            rows = con.execute(
+                "SELECT id, ts, kind, code, name, tf, status, rows, duration_ms, dup, reason, trigger"
+                " FROM data_download_log ORDER BY id DESC LIMIT ?", (DOWNLOAD_LOG_LIMIT,)).fetchall()
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return out
+    items = []
+    for r in rows:
+        k = str(r["kind"] or "")
+        st = str(r["status"] or "")
+        if kind and k != kind:
+            continue
+        if status and st != status:
+            continue
+        d = {"id": r["id"], "ts": r["ts"] or "", "kind": k,
+             "kind_label": DOWNLOAD_KIND_LABELS.get(k, k), "code": r["code"] or "",
+             "name": r["name"] or "", "tf": r["tf"] or "", "status": st,
+             "status_label": DOWNLOAD_STATUS_LABELS.get(st, st), "rows": int(r["rows"] or 0),
+             "duration_ms": int(r["duration_ms"] or 0), "dup": bool(r["dup"]),
+             "reason": r["reason"] or "", "trigger": r["trigger"] or ""}
+        if needle and needle not in (d["code"] + " " + d["name"] + " " + d["tf"] + " " + d["reason"]
+                                      + " " + d["kind_label"] + " " + d["status_label"]).lower():
+            continue
+        items.append(d)
+    out["total"] = len(items)
+    out["items"] = items[:lim]
+    return out
+
+
+# ------------------------------------------------------------------ #5164 1: 업종·테마 다중 매핑(1:N) + 커스텀 테마
+THEME_NAME_MAX = 24
+THEME_DESC_MAX = 120
+THEME_NAME_RE = re.compile(r"^[0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ ·+\-_&/().,]+$")
+THEME_SOURCES = ("auto", "custom")
+# 자동 분류(기본 제공 · 읽기 전용) 기본 섹터 12종 — #5186 초안. 대표 종목만 예시로 내장한다.
+AUTO_THEME_SEED = (
+    ("반도체", "자동 분류 · 기본 섹터 12종",
+     (("005930", "삼성전자"), ("000660", "SK하이닉스"), ("042700", "한미반도체"))),
+    ("2차전지", "자동 분류 · 기본 섹터 12종",
+     (("373220", "LG에너지솔루션"), ("006400", "삼성SDI"))),
+    ("바이오·제약", "자동 분류 · 기본 섹터 12종",
+     (("207940", "삼성바이오로직스"), ("068270", "셀트리온"))),
+    ("자동차", "자동 분류 · 기본 섹터 12종",
+     (("005380", "현대차"), ("000270", "기아"))),
+    ("조선·방산", "자동 분류 · 기본 섹터 12종",
+     (("012450", "한화에어로스페이스"), ("329180", "HD현대중공업"))),
+    ("에너지·화학", "자동 분류 · 기본 섹터 12종",
+     (("051910", "LG화학"), ("010950", "S-Oil"))),
+    ("IT·소프트웨어", "자동 분류 · 기본 섹터 12종",
+     (("035420", "NAVER"), ("035720", "카카오"))),
+    ("금융", "자동 분류 · 기본 섹터 12종",
+     (("105560", "KB금융"), ("055550", "신한지주"))),
+    ("소비재", "자동 분류 · 기본 섹터 12종",
+     (("097950", "CJ제일제당"),)),
+    ("미디어·엔터", "자동 분류 · 기본 섹터 12종",
+     (("352820", "하이브"),)),
+    ("건설·인프라", "자동 분류 · 기본 섹터 12종",
+     (("000720", "현대건설"),)),
+    ("소재·철강", "자동 분류 · 기본 섹터 12종",
+     (("005490", "POSCO홀딩스"),)),
+)
+THEME_EXAMPLES = ("HBM", "AI 전력", "온디바이스 AI", "로봇", "SMR·원전", "비만치료제",
+                  "우주항공", "양자컴퓨팅", "자율주행", "전고체전지", "K뷰티", "방산 수출")
+
+
+def _norm_theme_text(raw):
+    return re.sub(r"\s+", " ", str(raw or "").strip())
+
+
+def _theme_name_error(name):
+    if not name:
+        return "테마 이름을 입력해 주세요."
+    if len(name) > THEME_NAME_MAX:
+        return f"테마 이름은 {THEME_NAME_MAX}자 이하로 입력해 주세요."
+    if not THEME_NAME_RE.fullmatch(name):
+        return "테마 이름에는 한글·영문·숫자와 공백, · + - _ & ( ) / . , 만 쓸 수 있습니다."
+    return ""
+
+
+def _theme_desc_error(desc):
+    if len(desc) > THEME_DESC_MAX:
+        return f"설명은 {THEME_DESC_MAX}자 이하로 입력해 주세요."
+    if desc and not THEME_NAME_RE.fullmatch(desc):
+        return "설명에는 한글·영문·숫자와 공백, · + - _ & ( ) / . , 만 쓸 수 있습니다."
+    return ""
+
+
+def _ensure_theme_schema(db):
+    ensure_schema(db)
+    con = connect(db)
+    try:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for theme, desc, codes in AUTO_THEME_SEED:
+            con.execute("INSERT OR IGNORE INTO theme_defs (theme, description, source, created_at, updated_at)"
+                        " VALUES (?,?,?,?,?)", (theme, desc, "auto", now, now))
+            for code, name in codes:
+                con.execute("INSERT OR IGNORE INTO stock_themes (theme, code, name, source, created_at, updated_at)"
+                            " VALUES (?,?,?,?,?,?)", (theme, code, name, "auto", now, now))
+        con.commit()
+    finally:
+        con.close()
+
+
+def list_themes(data_dir):
+    """업종·테마 목록(커스텀 먼저 · 자동은 읽기 전용) — 1:N 다중 소속."""
+    db = cache_db_path(data_dir)
+    if not os.path.exists(db):
+        return [{"name": t, "description": d, "source": "auto", "read_only": True,
+                 "codes": [{"code": c, "name": n, "source": "auto"} for c, n in codes],
+                 "count": len(codes)} for t, d, codes in AUTO_THEME_SEED]
+    try:
+        _ensure_theme_schema(db)
+        con = connect(db)
+        try:
+            defs = [dict(r) for r in con.execute("SELECT theme, description, source FROM theme_defs").fetchall()]
+            maps = [dict(r) for r in con.execute("SELECT theme, code, name, source FROM stock_themes").fetchall()]
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return []
+    by_theme = {}
+    for m in maps:
+        by_theme.setdefault(m["theme"], []).append({"code": m["code"], "name": m["name"] or "",
+                                                     "source": m["source"] or "custom"})
+    out = []
+    for d in defs:
+        src = "auto" if str(d.get("source")) == "auto" else "custom"
+        codes = sorted(by_theme.get(d["theme"], []), key=lambda x: x["code"])
+        out.append({"name": d["theme"], "description": d.get("description") or "", "source": src,
+                    "read_only": src == "auto", "codes": codes, "count": len(codes)})
+    auto_order = {t[0]: i for i, t in enumerate(AUTO_THEME_SEED)}
+    out.sort(key=lambda x: (0 if x["source"] == "custom" else 1,
+                            x["name"] if x["source"] == "custom" else "",
+                            auto_order.get(x["name"], 99)))
+    return out
+
+
+def apply_theme_action(data_dir, payload):
+    """커스텀 테마 추가·수정·삭제·종목 연결/해제. 자동(auto) 테마는 읽기 전용(ValueError).
+
+    action: add {name, description} · update {theme, name, description} · delete {theme}
+            link {theme, code, name?} · unlink {theme, code}
+    """
+    p = payload if isinstance(payload, dict) else {}
+    action = str(p.get("action") or "").strip().lower()
+    db = cache_db_path(data_dir)
+    _ensure_theme_schema(db)
+    con = connect(db)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        defs = {r["theme"]: dict(r) for r in con.execute("SELECT theme, description, source FROM theme_defs").fetchall()}
+
+        def _find(name):
+            key = str(name or "").strip().lower()
+            for t in defs:
+                if t.strip().lower() == key:
+                    return t
+            return ""
+
+        def _check_target(name):
+            nm = _norm_theme_text(name)
+            if not nm:
+                raise ValueError("테마 이름이 필요합니다.")
+            real = _find(nm)
+            if not real:
+                raise ValueError("없는 테마입니다: " + nm)
+            if str(defs[real].get("source")) == "auto":
+                raise ValueError("자동 분류 테마는 읽기 전용이라 바꿀 수 없습니다: " + real)
+            return real
+
+        if action == "add":
+            name = _norm_theme_text(p.get("name"))
+            desc = _norm_theme_text(p.get("description"))
+            err = _theme_name_error(name) or _theme_desc_error(desc)
+            if err:
+                raise ValueError(err)
+            same = _find(name)
+            if same:
+                raise ValueError("이미 있는 테마 이름입니다: " + same)
+            con.execute("INSERT INTO theme_defs (theme, description, source, created_at, updated_at)"
+                        " VALUES (?,?,?,?,?)", (name, desc, "custom", now, now))
+            con.commit()
+            return {"ok": True, "message": f"커스텀 테마 '{name}'을(를) 추가했습니다."}
+
+        if action == "update":
+            target = _check_target(p.get("theme"))
+            new_name = _norm_theme_text(p.get("name") or target)
+            desc = _norm_theme_text(p.get("description")) if "description" in p else (defs[target].get("description") or "")
+            err = _theme_name_error(new_name) or _theme_desc_error(desc)
+            if err:
+                raise ValueError(err)
+            if new_name != target:
+                same = _find(new_name)
+                if same:
+                    raise ValueError("이미 있는 테마 이름입니다: " + same)
+                con.execute("UPDATE stock_themes SET theme=?, updated_at=? WHERE theme=?", (new_name, now, target))
+                con.execute("UPDATE theme_defs SET theme=?, description=?, updated_at=? WHERE theme=?",
+                            (new_name, desc, now, target))
+            else:
+                con.execute("UPDATE theme_defs SET description=?, updated_at=? WHERE theme=?", (desc, now, target))
+            con.commit()
+            return {"ok": True, "message": f"테마 '{new_name}'을(를) 수정했습니다."}
+
+        if action == "delete":
+            target = _check_target(p.get("theme"))
+            con.execute("DELETE FROM stock_themes WHERE theme=?", (target,))
+            con.execute("DELETE FROM theme_defs WHERE theme=?", (target,))
+            con.commit()
+            return {"ok": True, "message": f"테마 '{target}'을(를) 삭제했습니다."}
+
+        if action in ("link", "unlink"):
+            target = _check_target(p.get("theme"))
+            code = str(p.get("code") or "").strip().upper()
+            if not re.fullmatch(r"[0-9A-Z]{6}", code):
+                raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
+            if action == "link":
+                has = con.execute("SELECT 1 FROM stock_themes WHERE theme=? AND code=?", (target, code)).fetchone()
+                if has:
+                    return {"ok": True, "dup": True,
+                            "message": f"'{target}'에 {code} 종목이 이미 연결되어 있습니다."}
+                nm = _norm_theme_text(p.get("name"))[:40]
+                if not nm:
+                    try:
+                        r = con.execute("SELECT name FROM symbols WHERE code=?", (code,)).fetchone()
+                        nm = (r["name"] if r else "") or ""
+                    except sqlite3.DatabaseError:
+                        nm = ""
+                con.execute("INSERT INTO stock_themes (theme, code, name, source, created_at, updated_at)"
+                            " VALUES (?,?,?,?,?,?)", (target, code, nm, "custom", now, now))
+                con.commit()
+                return {"ok": True,
+                        "message": f"'{target}'에 {code}{(' ' + nm) if nm else ''} 종목을 연결했습니다."}
+            cur = con.execute("DELETE FROM stock_themes WHERE theme=? AND code=?", (target, code))
+            con.commit()
+            if cur.rowcount <= 0:
+                raise ValueError(f"'{target}'에 연결되지 않은 종목입니다: {code}")
+            return {"ok": True, "message": f"'{target}'에서 {code} 종목 연결을 해제했습니다."}
+
+        raise ValueError("action 은 add, update, delete, link, unlink 중 하나여야 합니다.")
+    finally:
+        con.close()
+
+
 # ------------------------------------------------------------------ 공개 시세 (네이버)
 def _f(v, d=0.0):
     try:
@@ -727,7 +1086,7 @@ def _kis_daily_full(api, code, want=MAX_DAILY_BARS, pages=None):
 
 
 def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="watchlist",
-                 progress=None, include_minute=True):
+                 progress=None, include_minute=True, trigger="manual"):
     """한 번 수집한다.
 
     symbols: [{"code","name","market"}...] (관심종목)
@@ -777,6 +1136,7 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
     watch_codes = {str(s["code"]).upper() for s in symbols}
 
     def fetch_one(sym):
+        _t0 = time.time()
         code = str(sym["code"]).upper()
         item = {"code": code, "name": sym.get("name") or "", "daily": False, "minute": False,
                 "errors": [], "daily_source": "", "minute_source": "",
@@ -836,6 +1196,7 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
                 item["minute"] = True
                 item["minute_source"] = msrc
                 item["m1"], item["m5"], item["m_new"] = m1, m5, mnew
+        item["elapsed_ms"] = int(round((time.time() - _t0) * 1000))
         return item
 
     # scope=all 은 네트워크 요청이 많아 4개 병렬, 관심종목은 순차
@@ -890,6 +1251,37 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
             res["minute_5m_rows"] += it["m5"]
             res["minute_new"] += it["m_new"]
             res["sources"]["minute"][it["minute_source"]] = res["sources"]["minute"].get(it["minute_source"], 0) + 1
+
+    # #4928~#4934: 데이터 다운로드 기록(관심종목 수집) — 중복 요청/건너뜀(캐시)과 완료·실패를 구분해 남긴다.
+    # 로그 기록이 실패해도 수집 결과는 그대로 돌려준다(안전한 try/except).
+    try:
+        _log_entries = []
+        for it in results:
+            tfs = []
+            if it["daily"]:
+                tfs.append("1d")
+            if it["minute"]:
+                tfs += ["1m", "5m"]
+            total_rows = int(it["daily_n"]) + int(it["m1"]) + int(it["m5"])
+            new_rows = int(it["daily_new"]) + int(it["m_new"])
+            if it["daily"] or it["minute"]:
+                if new_rows > 0:
+                    status, dup, reason = "done", 0, f"신규 {new_rows}봉 저장"
+                else:
+                    status, dup = "skip", 1
+                    reason = "중복 요청 — 캐시에 같은 봉이 있어 건너뜀(신규 0봉)"
+            else:
+                status, dup = "fail", 0
+                total_rows = 0
+                reason = "; ".join(it.get("errors") or [])[:140] or "수집 실패(공개·한투 응답 없음)"
+            _log_entries.append({"kind": "watchlist", "code": it["code"], "name": it.get("name") or "",
+                                 "tf": "·".join(tfs) or "-", "status": status, "rows": total_rows,
+                                 "duration_ms": int(it.get("elapsed_ms") or 0), "dup": dup,
+                                 "reason": reason, "trigger": trigger})
+        if _log_entries:
+            record_download_logs(data_dir, _log_entries)
+    except Exception:
+        pass
 
     res["duration_s"] = round(time.time() - started, 2)
     res["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1018,7 +1410,7 @@ class CollectorService:
                 symbols = []
             self._set_progress(0, len(symbols), "", phase="수집 중", running=True)
             res = collect_once(self.data_dir, symbols, api_getter=self.api_getter,
-                               use_public=self.use_public, scope=scope,
+                               use_public=self.use_public, scope=scope, trigger=trigger,
                                progress=lambda done, total, code: self._set_progress(
                                    done, total, code, phase="수집 중", running=True))
             res["trigger"] = trigger
@@ -1067,7 +1459,7 @@ class CollectorService:
 # ------------------------------------------------------------------ v2.0.3 야간 전 종목 백업 수집기
 def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_event=None,
                          sleep_fn=None, universe_getter=None, fchart_getter=None,
-                         today=None):
+                         today=None, trigger="manual"):
     """코스피·코스닥 전 종목 일봉·분봉(1m/5m/60m/1d)을 이어서(resume/incremental) 누적 저장한다.
 
     · 공개 시세 서버 속도 제한: 종목 사이 delay_sec 대기 + UA 헤더(http_get).
@@ -1203,6 +1595,40 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     res["ok"] = res["done"] > 0 or res["skipped"] > 0
     res["message"] = (f"야간 백업 {res['done']}종목 수집 · {res['skipped']}종목 건너뜀 · 실패 {res['failed']}종목"
                       f" (일봉 {res['daily_rows']} · 1m {res['m1']} · 5m {res['m5']} · 60m {res['m60']})")
+    # #4928~#4934: 데이터 다운로드 기록(야간백업) — 전 종목은 범위 요약 1줄 + 실패 종목별 기록(최근 500건 보존).
+    # 로그 기록이 실패해도 수집 결과는 그대로 돌려준다(안전한 try/except).
+    try:
+        name_of = {str(s["code"]).upper(): (s.get("name") or "") for s in symbols}
+        log_entries = []
+        for er in (res.get("errors") or [])[:20]:
+            c = str(er.get("code") or "").upper()
+            log_entries.append({"kind": "nightly", "code": c, "name": name_of.get(c, ""),
+                                "tf": "1d·1m·5m·60m·NXT", "status": "fail", "rows": 0,
+                                "duration_ms": 0, "dup": 0,
+                                "reason": (er.get("error") or "수집 실패")[:140], "trigger": trigger})
+        total_rows = (int(res.get("daily_rows") or 0) + int(res.get("m1") or 0) + int(res.get("m5") or 0)
+                      + int(res.get("m60") or 0) + int(res.get("nxt_rows") or 0))
+        if res["done"] > 0:
+            status, dup = "done", 0
+        elif res["skipped"] > 0:
+            status, dup = "skip", 1
+        else:
+            status, dup = "fail", 0
+        log_reason = res.get("message") or ""
+        if res["skipped"] > 0 and status != "skip":
+            log_reason += f" · 이미 받은 {res['skipped']}종목 건너뜀(캐시)"
+        elif status == "skip":
+            log_reason += " · 중복 요청 — 이어받기로 모두 건너뜀(캐시)"
+        if res.get("stopped"):
+            log_reason += " · 중지됨"
+        log_entries.append({"kind": "nightly", "code": "",
+                            "name": f"코스피·코스닥 전 종목 {total}종목",
+                            "tf": "1d·1m·5m·60m·NXT", "status": status, "rows": total_rows,
+                            "duration_ms": int(round((time.time() - started) * 1000)), "dup": dup,
+                            "reason": log_reason[:200], "trigger": trigger})
+        record_download_logs(data_dir, log_entries)
+    except Exception:
+        pass
     res["cache"] = cache_stats(data_dir)
     return res
 
@@ -1283,7 +1709,7 @@ class NightlyBackupService:
         sched = self.schedule()
         try:
             res = collect_nightly_once(
-                self.data_dir, cfg=sched, stop_event=self._stop,
+                self.data_dir, cfg=sched, stop_event=self._stop, trigger=trigger,
                 progress=lambda d, t, c, ph: self._set_progress(d, t, c, ph, True))
         except Exception as e:
             res = {"ok": False, "message": f"야간 백업 오류: {type(e).__name__}: {e}",

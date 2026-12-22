@@ -8512,6 +8512,162 @@ def t_owner_feedback_1223_ui():
 
 
 
+def t_download_log_theme_ui():
+    print("\n[17] #4928~#4934·#5164 1 데이터 다운로드 로그(읽기 전용) · 업종·테마 관리 UI — 1순위·2순위·3순위 복수 정렬·필터·커스텀 테마")
+    run_dir = os.path.join(WORK, "run")
+    sys.path.insert(0, HERE)
+    import data_collector as dc
+    dc.record_download_logs(run_dir, [
+        {"kind": "watchlist", "code": "005930", "name": "삼성전자", "tf": "1d·1m·5m", "status": "done",
+         "rows": 2503, "duration_ms": 412, "dup": 0, "reason": "신규 2503봉 저장", "trigger": "manual",
+         "ts": "2026-12-23 05:10:22"},
+        {"kind": "watchlist", "code": "059270", "name": "해성에어로보틱스", "tf": "1d·1m·5m", "status": "skip",
+         "rows": 2503, "duration_ms": 96, "dup": 1, "reason": "중복 요청 — 캐시에 같은 봉이 있어 건너뜀(신규 0봉)",
+         "trigger": "manual", "ts": "2026-12-23 05:10:23"},
+        {"kind": "watchlist", "code": "257720", "name": "실리콘투", "tf": "1d", "status": "fail",
+         "rows": 0, "duration_ms": 6001, "dup": 0, "reason": "naver:timeout", "trigger": "manual",
+         "ts": "2026-12-23 05:10:30"},
+        {"kind": "nightly", "code": "", "name": "코스피·코스닥 전 종목 2512종목", "tf": "1d·1m·5m·60m·NXT",
+         "status": "done", "rows": 88231, "duration_ms": 1830122, "dup": 0,
+         "reason": "야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목", "trigger": "schedule",
+         "ts": "2026-12-23 20:30:00"},
+    ])
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("try { showPage('settings'); showPageSub('settings', 'collect'); } catch(e){}")
+        time.sleep(1.5)
+
+        # 1) 다운로드 로그 표 — 10열 · 최신순 · 읽기 전용(수정·삭제 버튼 없음) · 표 폭이 카드 안에 들어옴
+        dl0 = pg.evaluate(r"""(() => ({
+            ths: [...document.querySelectorAll('#ddlogTable thead th')].map(th => th.innerText.replace(/\s+/g, ' ').trim()),
+            rows: [...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.innerText.replace(/\s+/g, ' ').trim()),
+            kinds: [...document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-kind')].map(x => x.innerText.trim()),
+            dupBadges: document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-dup').length,
+            editBtns: document.querySelectorAll('#downloadLogBox button').length ? [...document.querySelectorAll('#downloadLogBox button')].map(b => b.id || b.textContent.trim()) : [],
+            tableW: Math.round(document.getElementById('ddlogTable').getBoundingClientRect().width),
+            wrapW: Math.round(document.querySelector('.ddlog-wrap').getBoundingClientRect().width),
+            count: document.getElementById('ddlogCount').innerText.trim(),
+            rank: document.getElementById('ddlogTable').dataset.sortRank,
+            boxW: Math.round(document.getElementById('downloadLogBox').getBoundingClientRect().width),
+            panelW: Math.round(document.querySelector('#collectPanel .settings-stack').getBoundingClientRect().width),
+        }))()""")
+        check("#4928~#4934 자료받기 탭 안에 데이터 다운로드 로그(읽기 전용) 표 10열 — 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·중복·사유",
+              dl0["ths"][:10] == ["일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "중복", "사유"]
+              and dl0["rank"] == "ko" and dl0["boxW"] <= dl0["panelW"] + 1, str(dl0["ths"])[:200])
+        check("다운로드 로그 — 최신순 4건(야간백업 요약 1 · 관심종목 완료/중복 건너뜀/실패 3) · 중복 배지 · 수정/삭제 버튼 없음(정렬 초기화·새로고침만)",
+              len(dl0["rows"]) == 4 and dl0["rows"][0].startswith("2026-12-23 20:30:00") and "야간백업" in dl0["rows"][0]
+              and "전체" in dl0["rows"][0] and "1d·1m·5m·60m·NXT" in dl0["rows"][0] and "88,231" in dl0["rows"][0]
+              and dl0["rows"][0].endswith("야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목")
+              and any("중복 요청 — 캐시에 같은 봉이 있어 건너뜀" in r for r in dl0["rows"]) and dl0["dupBadges"] == 1
+              and not any(x in (dl0["editBtns"] or []) for x in ("삭제", "수정", "편집"))
+              and dl0["count"] == "4건", str(dl0["rows"][:1])[:240])
+        check("다운로드 로그 표 폭 — 1920px 화면에서 카드 안에 들어옴(가로 스크롤 없음)",
+              dl0["tableW"] <= dl0["wrapW"] + 1, f"table={dl0['tableW']} wrap={dl0['wrapW']}")
+
+        # 2) 복수 순위 정렬 — 클릭 순서대로 1순위·2순위·3순위 배지 · 항목별 ▲/▼ 토글 · 정렬 초기화 버튼
+        pg.click("#ddlogTable thead th[data-sort='status']"); time.sleep(0.25)
+        pg.click("#ddlogTable thead th[data-sort='rows']"); time.sleep(0.25)
+        pg.click("#ddlogTable thead th[data-sort='rows']"); time.sleep(0.25)
+        pg.click("#ddlogTable thead th[data-sort='ts']"); time.sleep(0.35)
+        badges = pg.evaluate("[...document.querySelectorAll('#ddlogTable thead th')].filter(th => th.querySelector('.sort-badge')).map(th => [th.dataset.sort, th.querySelector('.sort-badge').textContent])")
+        order = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[2].innerText.trim() + ':' + tr.children[5].innerText.replace(/\\s+/g,' ').trim())")
+        check("복수 순위 정렬 — 클릭 순서대로 상태 1순위 ▲ · 건수 2순위 ▼ · 일시 3순위 ▲ 배지가 붙고 행 순서가 바뀐다",
+              badges == [["ts", "3순위 ▲"], ["status", "1순위 ▲"], ["rows", "2순위 ▼"]]
+              and order[0].startswith("059270:건너뜀") and order[1] == "257720:실패" and order[2].endswith(":완료")
+              and len(order) == 4, f"{badges} | {order}")
+        pg.click("#btnDdlogReset"); time.sleep(0.35)
+        reset_state = pg.evaluate("({badges: document.querySelectorAll('#ddlogTable thead th .sort-badge').length, first: (document.querySelector('#ddlogBody tr.ddlog-row') || {}).innerText.replace(/\\s+/g, ' ').trim().slice(0, 19)})")
+        check("다운로드 로그 [정렬 초기화] — 배지 모두 제거 · 최신순으로 복귀",
+              reset_state["badges"] == 0 and reset_state["first"] == "2026-12-23 20:30:00", str(reset_state))
+
+        # 3) 필터 — 구분(관심종목/야간백업) · 상태(완료/건너뜀/실패) · 검색어
+        pg.click("#ddlogKind button[data-v='nightly']"); time.sleep(0.2)
+        f_kind = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[1].innerText.trim())")
+        pg.click("#ddlogKind button[data-v='watchlist']"); time.sleep(0.2)
+        pg.click("#ddlogStatus button[data-v='skip']"); time.sleep(0.2)
+        f_skip = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[5].innerText.replace(/\\s+/g,' ').trim())")
+        pg.click("#ddlogStatus button[data-v='fail']"); time.sleep(0.2)
+        f_fail = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[2].innerText.trim())")
+        pg.click("#ddlogKind button[data-v='']"); pg.click("#ddlogStatus button[data-v='']"); time.sleep(0.2)
+        pg.fill("#ddlogQ", "삼성"); time.sleep(0.35)
+        f_q = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[2].innerText.trim())")
+        pg.fill("#ddlogQ", ""); time.sleep(0.35)
+        f_all = pg.evaluate("document.querySelectorAll('#ddlogBody tr.ddlog-row').length")
+        check("다운로드 로그 필터 — 구분(야간백업 1건) · 상태(관심종목 건너뜀 1건 · 실패 1건) · 검색어(삼성 → 005930) · 전체 복귀 4건",
+              f_kind == ["야간백업"] and len(f_skip) == 1 and f_skip[0].startswith("건너뜀") and f_fail == ["257720"]
+              and f_q == ["005930"] and f_all == 4, f"{f_kind} {f_skip} {f_fail} {f_q} {f_all}")
+
+        # 4) 업종·테마 — 커스텀 테마 추가(AI 전력·HBM) · 종목 연결 · 수정 · 새로고침 유지 · 삭제 · 자동 테마 읽기 전용
+        th0 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => [c.dataset.theme, c.dataset.source])")
+        pg.fill("#themeName", "AI 전력"); pg.fill("#themeDesc", "AI 데이터센터 전력 인프라"); pg.click("#btnThemeAdd"); time.sleep(0.8)
+        pg.fill("#themeName", "HBM"); pg.click("#btnThemeAdd"); time.sleep(0.8)
+        th1 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => [c.dataset.theme, c.dataset.source])")
+        check("업종·테마 관리 — 자동 분류 테마(반도체 등)는 source=auto · 커스텀 테마 [AI 전력][HBM] 추가 후 맨 앞에 custom 으로 표시",
+              any(x[0] == "반도체" and x[1] == "auto" for x in th0) and th1[:2] == [["AI 전력", "custom"], ["HBM", "custom"]], str(th1[:4]))
+        card = pg.locator("#themeList .theme-card[data-theme='HBM']")
+        card.locator("[data-theme-link-code]").fill("005930"); card.locator("[data-theme-link-name]").fill("삼성전자")
+        card.locator("[data-theme-link]").click(); time.sleep(0.8)
+        card = pg.locator("#themeList .theme-card[data-theme='HBM']")
+        card.locator("[data-theme-link-code]").fill("000660"); card.locator("[data-theme-link-name]").fill("SK하이닉스")
+        card.locator("[data-theme-link]").click(); time.sleep(0.8)
+        card = pg.locator("#themeList .theme-card[data-theme='AI 전력']")
+        card.locator("[data-theme-link-code]").fill("005930"); card.locator("[data-theme-link-name]").fill("삼성전자")
+        card.locator("[data-theme-link]").click(); time.sleep(0.8)
+        chips = pg.evaluate("({hbm: [...document.querySelectorAll(\"#themeList .theme-card[data-theme='HBM'] .theme-chip\")].map(x => x.innerText.replace(/\\s+/g,' ').trim()), ai: [...document.querySelectorAll(\"#themeList .theme-card[data-theme='AI 전력'] .theme-chip\")].map(x => x.innerText.replace(/\\s+/g,' ').trim()), autoEdit: document.querySelectorAll(\"#themeList .theme-card[data-theme='반도체'] [data-theme-edit], #themeList .theme-card[data-theme='반도체'] [data-theme-del], #themeList .theme-card[data-theme='반도체'] [data-theme-link], #themeList .theme-card[data-theme='반도체'] [data-theme-unlink]\").length, autoTxt: document.querySelector(\"#themeList .theme-card[data-theme='반도체']\").innerText.replace(/\\s+/g,' ').trim()})")
+        check("종목 연결 — HBM 에 005930·000660 · 같은 005930 을 AI 전력에도 연결(1:N 다중 소속) · 자동 테마는 수정/삭제/연결 버튼 없음(읽기 전용)",
+              len(chips["hbm"]) == 2 and any("005930" in c and "삼성전자" in c for c in chips["hbm"])
+              and any("000660" in c and "SK하이닉스" in c for c in chips["hbm"])
+              and any("005930" in c for c in chips["ai"]) and chips["autoEdit"] == 0
+              and "자동 · 읽기 전용" in chips["autoTxt"], str(chips)[:260])
+        # 이름·설명 수정
+        pg.locator("#themeList .theme-card[data-theme='HBM'] [data-theme-edit]").click(); time.sleep(0.3)
+        pg.fill("#themeEditName", "HBM·고대역폭"); pg.fill("#themeEditDesc", "고대역폭 메모리")
+        pg.click("[data-theme-save]"); time.sleep(0.8)
+        th2 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => c.dataset.theme)")
+        check("커스텀 테마 수정 — 이름 HBM → HBM·고대역폭 · 설명 저장 · 연결된 종목 유지",
+              th2[:2] == ["AI 전력", "HBM·고대역폭"]
+              and "고대역폭 메모리" in pg.inner_text("#themeList .theme-card[data-theme='HBM·고대역폭']")
+              and pg.evaluate("document.querySelectorAll(\"#themeList .theme-card[data-theme='HBM·고대역폭'] .theme-chip\").length") == 2, str(th2[:4]))
+        # 페이지 새로고침 후 유지
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("try { showPage('settings'); showPageSub('settings', 'collect'); } catch(e){}")
+        time.sleep(1.5)
+        th3 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => c.dataset.theme)")
+        log_after = pg.evaluate("document.querySelectorAll('#ddlogBody tr.ddlog-row').length")
+        check("새로고침 후 유지 — 커스텀 테마 AI 전력·HBM·고대역폭 과 종목 연결 · 다운로드 로그 4건 다시 표시",
+              th3[:2] == ["AI 전력", "HBM·고대역폭"] and log_after == 4, f"{th3[:4]} log={log_after}")
+        # 삭제(확인 모달) — 자동 테마는 남는다
+        pg.locator("#themeList .theme-card[data-theme='HBM·고대역폭'] [data-theme-del]").click(); time.sleep(0.4)
+        modal_txt = pg.inner_text("#mBody")
+        pg.click("#mOk"); time.sleep(0.9)
+        th4 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => c.dataset.theme)")
+        check("커스텀 테마 삭제 — 확인 모달 뒤 목록에서 사라지고 AI 전력·자동 테마(반도체)는 그대로",
+              "HBM·고대역폭" in modal_txt and "HBM·고대역폭" not in th4 and "AI 전력" in th4 and "반도체" in th4, str(th4[:4]))
+        check("다운로드 로그·업종·테마 UI — 브라우저 페이지 오류 0",
+              not errors and not pg.evaluate("window.__errs||[]"), str(errors[:3])[:200])
+    finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -8551,6 +8707,7 @@ def main():
         t_ui_1359()
         t_pr30_eztp_preset_menu_ui()
         t_owner_feedback_1223_ui()
+        t_download_log_theme_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)

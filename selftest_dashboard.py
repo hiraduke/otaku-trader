@@ -1440,6 +1440,112 @@ def t18_전략편집3단계():
     check("되살리기 자체도 새 이력으로 남음(다시 되돌릴 수 있음)", len(h4) == n0 + 3, f"n={len(h4)}")
 
 
+def t19_다운로드로그_테마():
+    print("\n[16] #4928~#4934 데이터 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리(1:N · 커스텀 테마)")
+    run = os.path.join(WORK, "run")
+    sys.path.insert(0, HERE)
+    import data_collector as dc
+
+    # 1) 전문 로그 없음 — ?log=1 이 아니면 응답에 싣지 않는다(3초 폴링 가볍게)
+    st, body, _ = get("/api/collect_status")
+    check("/api/collect_status — 기본 응답에는 download_log/themes 없음(가벼운 폴링 유지)",
+          st == 200 and body.get("ok") and "download_log" not in body and "themes" not in body, f"http={st}")
+    st, body, _ = get("/api/collect_status?log=1")
+    dl = body.get("download_log") or {}
+    check("/api/collect_status?log=1 — 기록이 없으면 빈 목록(ok · total 0 · items []) · 최근 500건 보존",
+          st == 200 and dl.get("ok") is True and dl.get("items") == [] and dl.get("total") == 0
+          and dl.get("max_keep") == 500, str(dl)[:120])
+
+    # 2) 기록 시드 — 관심종목 완료/건너뜀(중복)/실패 + 야간백업 범위 요약
+    seed = [
+        {"kind": "watchlist", "code": "005930", "name": "삼성전자", "tf": "1d·1m·5m", "status": "done",
+         "rows": 2503, "duration_ms": 412, "dup": 0, "reason": "신규 2503봉 저장", "trigger": "manual",
+         "ts": "2026-12-23 05:10:22"},
+        {"kind": "watchlist", "code": "059270", "name": "해성에어로보틱스", "tf": "1d·1m·5m", "status": "skip",
+         "rows": 2503, "duration_ms": 96, "dup": 1, "reason": "중복 요청 — 캐시에 같은 봉이 있어 건너뜀(신규 0봉)",
+         "trigger": "manual", "ts": "2026-12-23 05:10:23"},
+        {"kind": "watchlist", "code": "257720", "name": "실리콘투", "tf": "1d", "status": "fail",
+         "rows": 0, "duration_ms": 6001, "dup": 0, "reason": "naver:timeout", "trigger": "manual",
+         "ts": "2026-12-23 05:10:30"},
+        {"kind": "nightly", "code": "", "name": "코스피·코스닥 전 종목 2512종목", "tf": "1d·1m·5m·60m·NXT",
+         "status": "done", "rows": 88231, "duration_ms": 1830122, "dup": 0,
+         "reason": "야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목", "trigger": "schedule",
+         "ts": "2026-12-23 20:30:00"},
+    ]
+    dc.record_download_logs(run, seed)
+    st, body, _ = get("/api/collect_status?log=1")
+    dl = body.get("download_log") or {}
+    items = dl.get("items") or []
+    check("/api/collect_status?log=1 — 관심종목 수집·야간백업 기록을 최신순으로 반환(구분/상태 한국어 라벨 · 종목코드/명 · 시간봉 · 건수 · 소요 ms · 중복 · 사유)",
+          st == 200 and dl.get("total") == 4 and len(items) == 4
+          and items[0]["ts"] == "2026-12-23 20:30:00" and items[0]["kind_label"] == "야간백업" and items[0]["code"] == ""
+          and items[0]["tf"] == "1d·1m·5m·60m·NXT" and items[0]["rows"] == 88231 and items[0]["duration_ms"] == 1830122
+          and items[1]["code"] == "257720" and items[1]["status_label"] == "실패" and items[1]["reason"] == "naver:timeout"
+          and items[2]["status_label"] == "건너뜀" and items[2]["dup"] is True and "중복 요청" in items[2]["reason"]
+          and items[3]["code"] == "005930" and items[3]["status_label"] == "완료" and items[3]["name"] == "삼성전자"
+          and items[3]["dup"] is False and items[3]["rows"] == 2503 and items[3]["duration_ms"] == 412,
+          str(items[:1])[:200])
+    _, b2, _ = get("/api/collect_status?log=1&log_kind=nightly")
+    _, b3, _ = get("/api/collect_status?log=1&log_status=skip")
+    _, b4, _ = get("/api/collect_status?log=1&log_q=" + urllib.parse.quote("실리콘"))
+    check("?log=1 서버 필터 — 구분(kind=nightly 1건) · 상태(status=skip 1건) · 검색어(q=실리콘 1건)",
+          b2["download_log"]["total"] == 1 and b2["download_log"]["items"][0]["kind"] == "nightly"
+          and b3["download_log"]["total"] == 1 and b3["download_log"]["items"][0]["dup"] is True
+          and b4["download_log"]["total"] == 1 and b4["download_log"]["items"][0]["code"] == "257720", "")
+    # 3) 읽기 전용 — 로그를 고치는 주소/메서드는 없다
+    st_p, _, _ = post("/api/collect_status?log=1", {"x": 1})
+    st_d, _, _ = post("/api/data_download_log", {"action": "delete"})
+    st_x, _, _ = http("/api/collect_status", method="DELETE")
+    st4, r4, _ = get("/api/collect_status?log=1")
+    check("다운로드 로그는 읽기 전용 — POST/DELETE·별도 로그 수정 주소 없음 · 기록 수 그대로",
+          st_p in (404, 405) and st_d == 404 and st_x == 405
+          and st4 == 200 and r4["download_log"]["total"] == 4, f"{st_p} {st_d} {st_x}")
+
+    # 4) 업종·테마 — GET ?themes=1 (자동 테마 · 읽기 전용) → POST /api/settings (커스텀 추가·연결·수정·해제·삭제)
+    st, body, _ = get("/api/collect_status?themes=1")
+    th = body.get("themes") or []
+    check("/api/collect_status?themes=1 — 자동 분류(기본 제공) 테마 · source=auto · read_only=True",
+          st == 200 and any(t["name"] == "반도체" and t["source"] == "auto" and t["read_only"] for t in th),
+          str([t["name"] for t in th])[:120])
+    st, r, _ = post("/api/settings", {"themes": {"action": "add", "name": "AI 전력", "description": "AI 데이터센터 전력 인프라"}})
+    st2, r2, _ = post("/api/settings", {"themes": {"action": "add", "name": "HBM"}})
+    names = [t["name"] for t in (r2.get("themes") or [])]
+    check("POST /api/settings themes:add — 커스텀 테마 AI 전력·HBM 추가 · 응답에 최신 themes 포함 · custom 먼저",
+          st == 200 and r.get("ok") and st2 == 200 and r2.get("ok") and names[:2] == ["AI 전력", "HBM"], str(names[:4]))
+    st, r, _ = post("/api/settings", {"themes": {"action": "add", "name": "hbm"}})
+    check("POST /api/settings themes:add — 중복 이름(대소문자 무시) 400 · 한국어 오류",
+          st == 400 and r.get("ok") is False and "이미 있는 테마" in (r.get("error") or ""), str(r)[:120])
+    st, r, _ = post("/api/settings", {"themes": {"action": "link", "theme": "HBM", "code": "005930", "name": "삼성전자"}})
+    st2, r2, _ = post("/api/settings", {"themes": {"action": "link", "theme": "HBM", "code": "000660"}})
+    st3, r3, _ = post("/api/settings", {"themes": {"action": "link", "theme": "AI 전력", "code": "005930", "name": "삼성전자"}})
+    hbm = next((t for t in (r3.get("themes") or []) if t["name"] == "HBM"), {})
+    check("POST /api/settings themes:link — 1:N 다중 소속(005930 이 HBM·AI 전력 두 테마에 연결) · 종목명 자동 조회",
+          st == 200 and r.get("ok") and st2 == 200 and r2.get("ok") and st3 == 200 and r3.get("ok")
+          and {c["code"] for c in hbm.get("codes", [])} == {"005930", "000660"}, str(hbm)[:160])
+    st, r, _ = post("/api/settings", {"themes": {"action": "update", "theme": "AI 전력", "name": "AI 전력·ESS", "description": "전력·ESS"}})
+    st2, r2, _ = post("/api/settings", {"themes": {"action": "update", "theme": "반도체", "name": "반도체2"}})
+    check("POST /api/settings themes:update — 이름·설명 수정 성공 · 자동 테마 수정은 400(읽기 전용)",
+          st == 200 and r.get("ok") and any(t["name"] == "AI 전력·ESS" and t["description"] == "전력·ESS"
+                                             for t in (r.get("themes") or []))
+          and st2 == 400 and "읽기 전용" in (r2.get("error") or ""), (r2.get("error") or "")[:60])
+    st, r, _ = post("/api/settings", {"themes": {"action": "unlink", "theme": "HBM", "code": "005930"}})
+    st2, r2, _ = post("/api/settings", {"themes": {"action": "delete", "theme": "HBM"}})
+    st3, r3, _ = post("/api/settings", {"themes": {"action": "delete", "theme": "반도체"}})
+    names2 = [t["name"] for t in (r2.get("themes") or [])]
+    check("POST /api/settings themes:unlink·delete — 연결 해제 후 테마 삭제 반영 · 자동 테마 삭제는 400",
+          st == 200 and r.get("ok") and st2 == 200 and r2.get("ok") and "HBM" not in names2
+          and "AI 전력·ESS" in names2 and st3 == 400 and "읽기 전용" in (r3.get("error") or ""), str(names2[:4]))
+    st, r, _ = post("/api/settings", {"themes": {"action": "link", "theme": "AI 전력·ESS", "code": "12345"}})
+    st_n, _, _ = post("/api/settings", {"themes": {"action": "noop"}})
+    check("POST /api/settings themes 검증 — 종목코드 6자리 아님 · 잘못된 action 모두 400 한국어 오류",
+          st == 400 and "6자리" in (r.get("error") or "") and st_n == 400, str(r.get("error"))[:80])
+
+    # 5) 기존 설정 저장 경로는 그대로 동작한다(테마 분기와 무관)
+    st, r, _ = post("/api/settings", {"settings": {"max_positions": 5}})
+    check("기존 POST /api/settings(settings 저장)는 테마 분기 뒤에도 그대로 동작",
+          st == 200 and r.get("ok") and (r.get("settings") or {}).get("max_positions") == 5, f"http={st}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -1486,6 +1592,7 @@ def main():
         t16_전략편집1단계()
         t17_전략편집2단계()
         t18_전략편집3단계()
+        t19_다운로드로그_테마()
     finally:
         dash.terminate()
         mock.terminate()
