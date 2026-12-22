@@ -5465,9 +5465,45 @@ tr.blocked td{color:#c8b0b8}
 .conn-toast{background:#12283c;border:1px solid #3f6d9a;color:#e8f2ff;padding:9px 13px;border-radius:6px;font-size:13px;line-height:1.45;box-shadow:0 6px 20px rgba(0,0,0,.55);animation:connToastIn .22s ease-out}
 @keyframes connToastIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 .btn[hidden]{display:none!important}
-.chk-state{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;line-height:1.5;border:1px solid var(--line2);color:var(--muted);vertical-align:middle}
+.chk-state{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:12px;line-height:1.5;border:1px solid var(--line2);color:var(--muted);vertical-align:middle}
 .chk-state.on{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
 .chk-state.off{color:#8b929b;border-color:var(--line2);background:#141a21}
+/* #3958 관심종목 실시간 시세 — 상태 안내 · 값 변동 flash */
+.wl-live-row{padding:2px 6px 3px;display:flex}
+.wl-live{font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--line2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.wl-live.ok{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
+.wl-live.wait{color:#e0b57a;border-color:#6f5730;background:#241c11}
+@keyframes pxFlashUp{0%{color:#ff8b8b;background:rgba(255,90,90,.22)}100%{color:inherit;background:transparent}}
+@keyframes pxFlashDown{0%{color:#8fc0ff;background:rgba(90,150,255,.22)}100%{color:inherit;background:transparent}}
+.lrow .l-px b.px-up{animation:pxFlashUp .95s ease-out;border-radius:3px}
+.lrow .l-px b.px-down{animation:pxFlashDown .95s ease-out;border-radius:3px}
+/* #3968~#3971 수동 주문 실행 구분 배지 */
+.ord-exec{display:flex;flex-direction:column;gap:1px;padding:5px 8px;margin:0 0 5px;border-radius:5px;border:1px solid var(--line2);background:#141a21;line-height:1.3}
+.ord-exec .oe-mode{font-size:14px;font-weight:700;letter-spacing:.1px}
+.ord-exec .oe-acct{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ord-exec.mode-dry{border-color:#2f6b57;background:#12241d}
+.ord-exec.mode-dry .oe-mode{color:#7fe0b6}
+.ord-exec.mode-live{border-color:#2f5590;background:#111f33}
+.ord-exec.mode-live .oe-mode{color:#9cc7ff}
+.ord-exec.mode-real{border-color:#8a3f49;background:#2a1418}
+.ord-exec.mode-real .oe-mode{color:#ff9aa4}
+.ord-exec.unknown{border-color:#6f5730;background:#241c11}
+.ord-exec.unknown .oe-mode{color:#e0b57a}
+.ord-confirm-exec{display:block;margin:0 0 5px;padding:5px 8px;border-radius:5px;font-size:14px;font-weight:700;border:1px solid var(--line2)}
+.ord-confirm-exec.mode-dry{color:#7fe0b6;border-color:#2f6b57;background:#12241d}
+.ord-confirm-exec.mode-live{color:#9cc7ff;border-color:#2f5590;background:#111f33}
+.ord-confirm-exec.mode-real{color:#ff9aa4;border-color:#8a3f49;background:#2a1418}
+.ord-confirm-acct{display:block;margin:0 0 6px;font-size:12px;color:var(--muted)}
+.btn.is-disabled{opacity:.5;cursor:not-allowed}
+/* #3959·#3960 차트 호버 봉 체결 내역 */
+.ch-info.ch-info-float{flex-wrap:wrap;row-gap:2px;align-items:center}
+.ch-info .ch-trades{flex:1 1 100%;display:flex;flex-direction:column;gap:1px;padding-top:2px;border-top:1px solid rgba(255,255,255,.08);font-size:12px;line-height:1.35}
+.ch-info .ch-tr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ch-info .ch-tr.buy b{color:#ff8d99}
+.ch-info .ch-tr.sell b{color:#7fb6ff}
+.ch-info .ch-tr.unfilled b{color:#cbb47c}
+.ch-info .ch-tr .tm{color:#8b929b}
+.ch-info .ch-tr .why{color:#8b929b}
 #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 #toast.bad{border-color:#4e2a31;background:#241a1d;color:#e0b3bb}
 .foot{color:#4c5566;font-size:11px;text-align:right;padding:0;flex:0 0 auto}
@@ -6327,6 +6363,18 @@ table.dt.dock-table thead th{font-size:12px;padding:6px 7px}
 table.dt.dock-table tbody td{padding:6px 7px;vertical-align:middle}
 table.dt.dock-table tbody tr.clickable{cursor:pointer}
 table.dt.dock-table tbody tr.clickable:hover td{background:#1b2330}
+tr.mord-tr.clickable{cursor:pointer}
+tr.mord-tr.clickable:hover td{background:#1b2330}
+/* #3963·#3964·#3966: 보유종목 탭줄 한 줄 유지(↻ 둘째 줄 밀림 방지) · 손절/익절 기준 칩 줄바꿈으로 끝 잘림 방지 */
+.mid-tables>.panel-head{flex-wrap:nowrap;gap:4px;padding:2px 5px;min-width:0}
+.mid-tables>.panel-head .subtabs{flex-wrap:nowrap;flex:0 1 auto;min-width:0;overflow:hidden}
+.mid-tables #midTabs button{padding:1px 5px;font-size:12px;white-space:nowrap}
+.mid-tables .tbl-filter{display:inline-flex;align-items:center;gap:3px;min-width:0;flex:0 0 auto}
+.mid-tables .tbl-filter-now{font-size:12px;white-space:nowrap}
+.mid-tables .tbl-mode-seg button{padding:1px 4px;font-size:12px}
+.mid-tables #btnLogRefresh{flex:0 0 auto}
+#posTable td:last-child,#posTable th:last-child{white-space:normal}
+.pos-basis .ladder{flex-wrap:wrap;row-gap:2px}
 table.dt.dock-table tbody tr.sel td{background:#1e2733}
 table.dt.dock-table td.c-ctr,table.dt.dock-table th.c-ctr{text-align:center}
 table.dt.dock-table td.l{text-align:left}
@@ -6342,8 +6390,8 @@ table.dt.dock-table td.l{text-align:left}
 .hdr-ws{flex:0 0 auto;font-size:11.5px;padding:2px 7px;border-radius:5px;white-space:nowrap;border:1px solid var(--line2);line-height:1.35}
 .hdr-ws.on{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
 .hdr-ws.off{color:#d9b27a;border-color:#6f5730;background:#241c11}
-/* 반응형 헤더 — 서버 버튼 추가 후에도 가로 넘침 0 */
-@media (max-width:1400px){
+/* 반응형 헤더 — 서버 버튼 추가 후에도 가로 넘침 0 (#3829~#3832: 버튼 문구가 길어진 뒤 1750px 미만은 시계·빌드 꼬리표를 먼저 숨김) */
+@media (max-width:1600px){
   .topbar1 #clock{display:none}
   .topbar1 #buildTag{display:none}
   .topbar.topbar1{gap:6px;padding-left:10px;padding-right:10px}
@@ -6364,10 +6412,12 @@ table.dt.dock-table td.l{text-align:left}
   .srv-ctrls{gap:4px;padding-left:8px}
   .srv-ctrls .srv-btn{padding:4px 7px;font-size:12.5px}
 }
-@media (max-width:1100px){
-  /* #3829~#3832: 버튼 문구가 사람 중심으로 길어진 뒤에도 1024px에서 헤더 가로 넘침 0 — 2줄로 접는다 */
+@media (max-width:1400px){
+  /* #3829~#3832: 버튼 문구가 사람 중심으로 길어진 뒤(글꼴 폭 차이 포함) 1400px 이하에서 헤더 가로 넘침 0 — 2줄로 접는다 */
   .topbar.topbar1{flex-wrap:wrap;height:auto;min-height:56px;max-height:none;padding-bottom:6px;row-gap:4px;overflow:visible}
   .srv-ctrls{margin-left:auto;border-left:0;padding-left:0}
+}
+@media (max-width:1100px){
   main>.rail{top:97px}
 }
 @media (max-width:900px){
@@ -6783,6 +6833,17 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 #midTabs{flex-wrap:wrap;row-gap:2px;min-width:0;max-width:100%;flex:0 1 auto;overflow:visible}
 #midTabs button{flex:0 0 auto;white-space:nowrap;padding-left:8px;padding-right:8px;min-height:24px;display:inline-flex;align-items:center;font-size:12.5px}
 #midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right;flex:0 0 auto;font-size:12px}
+/* #3963: 넓은 화면(1700px↑)에서 보유종목 탭줄을 한 줄로 유지 — ↻ 버튼이 둘째 줄로 밀리지 않게 폭을 줄인다. 좁은 화면은 줄바꿈 허용(잘림 없음) */
+@media (min-width:1700px){
+  .mid-tables .panel-head{flex-wrap:nowrap;row-gap:2px;gap:3px;padding:2px 4px;min-width:0;overflow:hidden}
+  .mid-tables .panel-head .subtabs{flex-wrap:nowrap;min-width:0;flex:0 1 auto}
+  #midTabs{flex-wrap:nowrap;overflow:hidden}
+  .mid-tables #midTabs button{padding-left:4px;padding-right:4px;font-size:12px}
+  .mid-tables .tbl-filter{gap:3px}
+  .mid-tables .tbl-filter-now{font-size:12px;padding:1px 4px}
+  .mid-tables .tbl-mode-seg button{padding:1px 3px;font-size:12px}
+  .mid-tables #btnLogRefresh{flex:0 0 auto}
+}
 .lim-up,.lim-up.big{font-size:12px!important}
 /* #3473·#3474·#3479: 로그 `시각` 열 좌측 여유 — 좌측 모드 색선(border/box-shadow) 바로 옆에 시각 첫 글자가 붙거나 잘리지 않게 */
 .logbox .tl-row,.logbox .tl-row.fill{padding-left:9px}
@@ -7009,6 +7070,7 @@ body{background:var(--bg-outer)}
         <button class="btn ghost xs" id="btnAddSym" title="종목명을 한 글자만 쳐도 관련 종목이 뜹니다">+ 종목 추가</button>
         <button class="btn ghost xs" id="btnReloadWl" title="관심종목 새로고침">↻</button>
       </div>
+      <div class="wl-live-row" id="wlLiveRow" hidden><span class="wl-live wait" id="wlLiveNote"></span></div>
       <div class="wl-search" id="wlSearch" hidden>
         <div class="wl-search-row">
           <input type="text" id="wlQuery" placeholder="종목명 한 글자 (예: 삼성)" autocomplete="off" spellcheck="false">
@@ -7292,6 +7354,8 @@ body{background:var(--bg-outer)}
             </div>
             <div class="ob-flex order-cols">
               <div class="ticket">
+                <!-- #3968~#3971: 수동 매수/매도 전에 실행 구분(가상/모의/실전)과 대상 계좌를 크게 표시 -->
+                <div class="ord-exec unknown" id="ordExec" title="지금 주문이 나갈 실행 구분과 계좌"><span class="oe-mode" id="ordExecMode">실행 구분 확인 중…</span><span class="oe-acct" id="ordExecAcct">대상 계좌 —</span></div>
                 <div class="field half">
                   <label>구분</label>
                   <div class="seg" id="ordSide">
@@ -7844,10 +7908,11 @@ function setRealTradeLocal(v){
 }
 function realGateIsLocked(){ return REAL_TRADE_LOCAL !== true; }
 function showRealLockNotice(){
-  ask("🔒 실전 매매 잠금",
-      "<b>실전 매매는 이 접속에서는 잠금 상태입니다.</b> 실제 주문이 나가지 않습니다.<br>" +
-      "<span style='color:#8b929b;font-size:12px'>실전 매매는 대표님 로컬 PC(127.0.0.1 직접 접속)에서만 가능하고, 외부 터널 접속에서는 잠깁니다.<br>" +
-      "가상 연습·모의 매매는 각자 버튼을 눌러 동시에 실행할 수 있고, 다시 누르면 그 모드만 중지됩니다.</span>",
+  ask("🔒 실전 매매 잠금 — 지금은 시작하지 않았습니다",
+      "<b>실전 매매는 이 접속에서는 잠금 상태입니다.</b> 지금은 시작하지 않았고 실제 주문이 나가지 않습니다.<br>" +
+      "<span style='color:#8b929b;font-size:12px'>실전 매매는 대표님 로컬 PC(127.0.0.1 직접 접속)에서만 가능하고, 외부 주소(trycloudflare 등)로 들어오면 잠깁니다.<br>" +
+      "대표님 로컬 PC에서 127.0.0.1 주소로 접속해 [실전 매매] → [실전 시작]을 누르면 확인창을 거쳐 시작됩니다.<br>" +
+      "가상 연습·모의 매매는 각자 버튼을 누르면 동시에 실행할 수 있고, 다시 누르면 그 모드만 중지됩니다.</span>",
       "확인", null, "", "primary");
 }
 function confirmReal(title, body, okLabel, onOk){
@@ -8970,10 +9035,10 @@ function leftPrice(code, r, pos){
   return null;
 }
 /* ---------- 좌측 리스트용 현재가·등락률·거래대금 (서버 캐시 · 백그라운드 조회) ---------- */
-const LQ = {data: {}, at: 0, busy: false};
+const LQ = {data: {}, at: 0, busy: false, liveCount: 0, liveAt: 0};
 async function loadQuotes(force){
   if (LQ.busy) return;
-  if (!force && Date.now() - LQ.at < 20000) return;
+  if (!force && Date.now() - LQ.at < 1800) return;   // #3954·#3958: 20초 → 1.8초(실시간 틱 반영 · 서버가 공유 틱을 합쳐 즉시 응답)
   const codes = new Set();
   ((watchlist && watchlist.symbols) || []).forEach(x => codes.add(x.code));
   ((state && state.plan && (state.plan.qualified || []).concat(state.plan.excluded || [])) || []).forEach(r => codes.add(r.code));
@@ -8984,13 +9049,29 @@ async function loadQuotes(force){
   try{
     const r = await api(`/api/quotes?mode=${mode}&codes=${list.join(",")}`);
     LQ.data = Object.assign({}, LQ.data, r.quotes || {});
+    LQ.liveCount = Number((r && r.live_count) || 0);
+    LQ.liveAt = Date.now();
     renderLeft();
+    paintWlLiveNote();
     const got = Object.keys(r.quotes || {}).length;
     if (got < list.length && !LQ.retry){       // 서버가 백그라운드로 채우는 중 — 곧 다시 받는다
       LQ.retry = setTimeout(() => { LQ.retry = null; LQ.at = 0; loadQuotes(true); }, 1600);
     }
   }catch(e){ /* 실패해도 지정가·평단으로 대체 표시 */ }
   finally{ LQ.busy = false; }
+}
+/* #3958: 관심종목 위에 시세 상태 안내 — 값이 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' */
+function paintWlLiveNote(){
+  const el = $("wlLiveNote"), row = $("wlLiveRow"); if (!el) return;
+  const syms = ((watchlist && watchlist.symbols) || []);
+  const d = new Date(), p2 = x => String(x).padStart(2, "0");
+  const hhmmss = `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  if (!syms.length){ if (row) row.hidden = true; el.hidden = true; return; }
+  let have = 0;
+  syms.forEach(s => { const q = LQ.data[s.code]; if (q && q.price) have++; });
+  el.hidden = false; if (row) row.hidden = false;
+  if (have > 0){ el.className = "wl-live ok"; el.textContent = `실시간 시세 반영 ${have}/${syms.length} · 마지막 갱신 ${hhmmss}`; }
+  else { el.className = "wl-live wait"; el.textContent = `시세 대기 중 · 마지막 갱신 ${hhmmss}`; }
 }
 /* 상한가(등락률 +29.5% 이상)면 종목명 옆에 왕관 아이콘만 (배경·테두리 박스 없음) */
 const LIMIT_UP_PCT = 29.5;
@@ -9079,7 +9160,7 @@ function leftRowHtml(r, posMap){
   const pos = posMap[r.code];
   const v = leftRowValues(r, posMap);
   const {pxv, chg, trTxt} = v;
-  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}">
+  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}" data-px="${pxv || ""}">
       <div class="l-name">
         <b>${marketBadge(r.market)}${esc(r.name || "—")}${limitUpBadge(chg)}</b>
       </div>
@@ -9135,6 +9216,14 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
       if (!el || el.dataset.code !== r.code) return;
       const v = leftRowValues(r, posMap);
       const pb = el.querySelector(".l-px b"); if (pb) pb.textContent = v.pxv ? n(v.pxv) : "—";
+      // #3958: 값이 바뀐 순간 잠깐 색으로 깜박여 실시간으로 움직인다는 것이 보이게
+      const prevPx = Number(el.dataset.px || 0);
+      if (pb && v.pxv && prevPx && Math.round(v.pxv) !== Math.round(prevPx)){
+        const fx = v.pxv > prevPx ? "px-up" : "px-down";
+        pb.classList.remove("px-up", "px-down"); void pb.offsetWidth; pb.classList.add(fx);
+        clearTimeout(pb._fx); pb._fx = setTimeout(() => pb.classList.remove("px-up", "px-down"), 950);
+      }
+      if (v.pxv) el.dataset.px = String(v.pxv);
       const ps = el.querySelector(".l-px span"); if (ps) ps.textContent = v.priceLabel;
       const chgEl = el.querySelector(".l-chg");
       if (chgEl){ chgEl.className = "l-chg " + (v.chg == null ? "zero" : cls(v.chg)); chgEl.textContent = v.chg == null ? "—" : pct(v.chg); }
@@ -9187,6 +9276,7 @@ function renderLeft(){
   setTxt("cntScalp", scalpRows.length);
   const noWl = "관심종목이 비었습니다.<br><b>위 [+ 종목 추가]에서 종목명 한 글자를 치면 바로 추가됩니다.</b>";
   paintLeftBox("leftList", swingRows, posMap, noWl);
+  paintWlLiveNote();
   loadQuotes();
   paintLeftBox("scalpList", scalpRows, posMap, noWl);
 }
@@ -9594,7 +9684,13 @@ function renderBot(s){
   const curW = ws[mode] || {};
   /* #1335·#1336: [중지]로 저장된 직전 조합이 있으면 [시작]으로 복원할 수 있게 버튼을 연다 */
   const savedRestore = savedRestoreModes();
-  $("btnStart").disabled = !!curW.running && !savedRestore.some(m => !modeIsRunning(m));
+  /* #3972: [시작]을 disabled 로 막으면 클릭해도 아무 반응이 없다 — 모양은 흐리게 두되 클릭하면 이유를 알려 준다 */
+  const _startBlocked = !!curW.running && !savedRestore.some(m => !modeIsRunning(m));
+  const _sb = $("btnStart");
+  _sb.disabled = false;
+  _sb.classList.toggle("is-disabled", _startBlocked);
+  _sb.setAttribute("aria-disabled", _startBlocked ? "true" : "false");
+  if (_startBlocked) _sb.title = `이미 ${curW.label || (MODES[mode]||{}).label || mode} 자동매매가 실행 중입니다 — 멈추려면 [자동매매 멈추기]를 누르세요`;
   $("btnStop").disabled = !b.running;
   const ks = !!s.kill_switch;
   const r2 = $("btnResume");
@@ -9696,6 +9792,37 @@ function updateObSel(){
     x.classList.toggle("sel", !!selPx && Number(x.dataset.px) === selPx);
   });
 }
+function ordExecInfo(){
+  const m = (mode === "live") ? "live" : (mode === "real" ? "real" : "dry");
+  const kind = (m === "real") ? "real" : "paper";
+  const ks = (state && state.keys && state.keys[kind]) || {};
+  const accts = ks.accounts || [];
+  const act = accts.find(a => a.id === ks.active) || null;
+  const acctLabel = act ? String(act.label || act.id || "") : "";
+  const acctNo = act ? String(act.account || "") : "";
+  const hasAcct = !!act;
+  const keyOk = !!(hasAcct && (act.has_key || (m === "dry")));
+  let modeTxt, cls, blockMsg = "";
+  if (m === "dry"){ modeTxt = "가상 연습 (실제 돈 아님)"; cls = "mode-dry"; }
+  else if (m === "live"){
+    modeTxt = "모의 매매"; cls = "mode-live";
+    if (!hasAcct || !act.has_key) blockMsg = "모의 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 연결 열쇠에서 모의투자 계좌를 먼저 저장·선택해 주세요.";
+  } else {
+    modeTxt = "실전 매매 (실제 돈)"; cls = "mode-real";
+    if (!hasAcct || !act.has_key) blockMsg = "실전 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 연결 열쇠에서 실전 계좌를 먼저 저장·선택해 주세요.";
+  }
+  const acctTxt = hasAcct ? `${acctLabel || "계좌"}${acctNo ? " · " + acctNo : ""}` : (m === "dry" ? "가상 원장 (계좌 불필요)" : "지정된 계좌 없음");
+  return {m, modeTxt, cls, acctTxt, blockMsg, hasAcct, keyOk};
+}
+function paintOrdExec(){
+  const el = $("ordExec"); if (!el) return;
+  const info = ordExecInfo();
+  el.className = "ord-exec " + (info.blockMsg ? "unknown" : info.cls);
+  const em = $("ordExecMode"), ea = $("ordExecAcct");
+  if (em) em.textContent = info.modeTxt + (info.blockMsg ? " — 계좌 미지정" : "");
+  if (ea) ea.textContent = "대상 계좌: " + info.acctTxt;
+  el.title = info.blockMsg || (info.modeTxt + " · 대상 계좌: " + info.acctTxt);
+}
 function updateOrderForm(){
   $("ordCode").value = ORD.code || $("ordCode").value;
   document.querySelectorAll("#ordSide button").forEach(b=>{
@@ -9709,6 +9836,7 @@ function updateOrderForm(){
   $("ordSubmit").textContent = (ORD.side==="buy"?"매수":"매도") + "주문";
   $("ordSubmit").className = "btn " + (ORD.side==="buy"?"buy":"sell");
   $("ordMode").textContent = MODES[mode].label + " · " + (mode==="dry"?"모의 기록":(mode==="real"?"실전 주문":"실제 모의주문"));
+  paintOrdExec();
   const ref = orderRef();
   $("ordRef").textContent = ref && ref.price ? won(ref.price)+" ("+ref.src+")" : "—";
   const held = ref && ref.pos ? ref.pos.qty : 0;
@@ -9836,7 +9964,9 @@ $("ordAll").onclick = ()=>{ const ref = orderRef(); if (ref&&ref.pos) { $("ordQt
 
 $("ordSubmit").onclick = () => {
   const code = ($("ordCode").value||"").trim().toUpperCase();
-  if (!/^[0-9A-Z]{6}$/.test(code)) { toast("종목코드 6자리를 넣어 주세요.", true); return; }
+  if (!/^[0-9A-Z]{6}$/.test(code)) { toast("종목코드를 6자리 넣어 주세요.", true); return; }
+  const ex = ordExecInfo();
+  if (ex.blockMsg){ toast(ex.blockMsg, true); pushClientNotice(ex.blockMsg); return; }   // #3968~#3971: 실행 구분·계좌가 불명확하면 주문 차단
   const side = ORD.side, type = ORD.type;
   let qty = Number($("ordQty").value||0);
   const amount = Number($("ordAmount").value||0);
@@ -9858,18 +9988,19 @@ $("ordSubmit").onclick = () => {
       <div class="r"><span>기준가</span><span>${px?won(px):"—"}</span></div>
       <div class="r"><span>예상금액</span><span><b>${amt?won(amt):"—"}</b></span></div>
     </div>`;
+  const execHtml = `<span class="ord-confirm-exec ${ex.cls}">${esc(ex.modeTxt)}</span><span class="ord-confirm-acct">대상 계좌: ${esc(ex.acctTxt)}</span>`;
   if (mode === "real"){
     confirmReal("실전 주문 확인",
-      "<b style='color:#ffe1e4'>실전 계좌로 실제 주문이 나갑니다. 실제 자금으로 체결·정산됩니다.</b>" + summary,
+      execHtml + "<b style='color:#ffe1e4'>실전 계좌로 실제 주문이 나갑니다. 실제 자금으로 체결·정산됩니다.</b>" + summary,
       "실전 주문 전송",
       () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price, confirm_real:true}); });
   } else if (mode === "live"){
     ask("모의 매매 주문 확인",
-      "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b> 주문·체결은 실제로 일어납니다." + summary,
+      execHtml + "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b> 주문·체결은 실제로 일어납니다." + summary,
       "주문 전송", () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price, confirm:"LIVE"}); }, "", "live");
   } else {
     ask("가상 연습 주문",
-      "실제 주문은 나가지 않고 <b>원장에 모의 체결만</b> 기록합니다." + summary,
+      execHtml + "실제 주문은 나가지 않고 <b>원장에 모의 체결만</b> 기록합니다." + summary,
       "모의 기록", () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price}); }, "", "primary");
   }
 };
@@ -11394,6 +11525,42 @@ function chInfoBar(b, prev, tag){
     `<span class="sep">·</span><span class="k">대금</span><span class="v">${eok(tv)}</span>` +
     `<span class="sep">·</span><span class="k">거래량</span><span class="v">${px(b.v)}</span>`;
 }
+/* #3959·#3960: 마우스 올린 봉의 매수/매도 체결 내역 — 봉 어느 위치에 올려도 같이 보이게 호버 정보창에 내역 추가 */
+function chBarTrades(date){
+  const d = CH.data || {}; const mk = (d.markers && d.markers.by_mode) || {};
+  const out = [];
+  Object.keys(mk).forEach(m => {
+    if (CH.modes && CH.modes[m] === false) return;
+    const mm = mk[m] || {};
+    [["buys", "buy"], ["sells", "sell"], ["unfilled", "unfilled"]].forEach(([k, side]) => {
+      (mm[k] || []).forEach(it => {
+        if (CH.strats && CH.strats[it.strategy || "swing"] === false) return;
+        if (it.date !== date) return;
+        out.push(Object.assign({_mode: m, _side: side, _kind: k}, it));
+      });
+    });
+  });
+  out.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
+  return out;
+}
+function chTradeRowHtml(t){
+  const modeLbl = (MODES[t._mode] || {}).label || t._mode || "";
+  const stName = (t.strategy === "manual") ? "수동" : (t.strategy === "scalp" ? "단타" : "스윙");
+  const sideTxt = t._side === "buy" ? "▲ 매수" : (t._side === "sell" ? "▼ 매도" : "◇ 미체결");
+  const tstr = String(t.ts || "").replace("T", " ");
+  const tm = tstr.length >= 16 ? tstr.slice(11, 16) : (tstr.length >= 12 ? tstr.slice(8, 10) + ":" + tstr.slice(10, 12) : "");
+  const qty = t.qty != null ? t.qty : t.order_qty;
+  const cond = String(t.reason || "").trim();
+  return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span> <span class="cb-strat">${esc(stName)}</span>` +
+    (tm ? ` <span class="tm">${esc(tm)}</span>` : "") +
+    (t.price ? ` <b>${px(Math.round(t.price))}원</b>` : "") +
+    (qty != null ? ` × ${px(qty)}주` : "") +
+    (cond ? ` <span class="why">· ${esc(cond.slice(0, 40))}</span>` : "") + `</span>`;
+}
+function chTradesHtml(date){
+  const tr = chBarTrades(date);
+  return tr.length ? `<span class="ch-trades">${tr.map(chTradeRowHtml).join("")}</span>` : "";
+}
 function paintChartInfo(idx){
   const host = $("chHover"); if (!host) return;
   const d = CH.data;
@@ -11404,10 +11571,11 @@ function paintChartInfo(idx){
   host.hidden = false;
   if (idx == null){                                  // 호버 없음 → 최근 봉 정보
     const last = d.bars.length - 1;
-    host.innerHTML = chInfoBar(d.bars[last], d.bars[last-1], "최근 봉");
+    host.innerHTML = chInfoBar(d.bars[last], d.bars[last-1], "최근 봉") + chTradesHtml(d.bars[last].d);
     return;
   }
-  host.innerHTML = chInfoBar(d.bars[idx], d.bars[idx-1], "");
+  const b = d.bars[idx];
+  host.innerHTML = chInfoBar(b, d.bars[idx-1], "") + chTradesHtml(b.d);
 }
 function indTipHtml(idx){
   const out = [];
@@ -11510,7 +11678,7 @@ function paintMarkerBubble(h){
   box.style.left = Math.round(left) + "px";
   box.style.top = Math.round(top) + "px";
 }
-/* #3232 반통명 캔들 정보창 — 마우스를 따라 움직이고 가장자리에서 안쪽으로 반전 */
+/* #3232 반통명 캔들 정보창 — 마우스를 따라 움직이고 가장자리에서 안쪽으로 반전 (우측 가격축 라벨 위로는 올리지 않음) */
 function positionChartInfo(ev){
   const host = $("chHover"), box = $("chartBox"); if (!host || !box) return;
   const br = box.getBoundingClientRect();
@@ -11518,7 +11686,8 @@ function positionChartInfo(ev){
   const y = (ev ? ev.clientY : br.top + 12) - br.top;
   const w = host.offsetWidth || 260, h = host.offsetHeight || 22;
   let left = x + 14, top = y - h - 12;
-  const maxL = Math.max(4, br.width - w - 6), maxT = Math.max(4, br.height - h - 6);
+  const AXIS = 88;   // #3959: 우측 가격축 눈금(14,766 / -32.42% 등)과 겹치지 않게 그 만큼은 비워 둔다
+  const maxL = Math.max(4, br.width - w - AXIS), maxT = Math.max(4, br.height - h - 6);
   if (left > maxL) left = x - w - 14;
   if (top < 4) top = y + 18;
   host.style.left = Math.max(4, Math.min(maxL, left)) + "px";
@@ -12031,7 +12200,15 @@ async function restoreSavedModes(modes){
   return true;
 }
 $("btnStart").onclick = () => {
-  const saved = savedRestoreModes();
+  // #3972: 이미 그 모드가 실행 중이면 침묵하지 말고 이유를 알려 준다
+  const curW = (state && state.bot && state.bot.workers && state.bot.workers[mode]) || {};
+  const savedAll = savedRestoreModes();
+  if (curW.running && !savedAll.some(m => !modeIsRunning(m))){
+    const msg = `이미 ${curW.label || (MODES[mode]||{}).label || mode} 자동매매가 실행 중입니다 — 멈추려면 [자동매매 멈추기]를 누르세요`;
+    toast(msg, true); if ($("ctrlHint")) $("ctrlHint").textContent = msg; return;
+  }
+  // #3972: 직전 복원은 지금 화면 모드가 그 조합에 들어 있을 때만 (실전 화면에서 눌렀는데 가상만 복원되는 혼선 방지)
+  const saved = (savedAll.includes(mode) || mode === "dry") ? savedAll : [];
   if (saved.length){ restoreSavedModes(saved); return; }
   if (mode === "real"){
     if (realGateIsLocked()){ showRealLockNotice(); return; }
@@ -12171,8 +12348,11 @@ function renderMyOrders(data){
       const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
       const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
       const tip = [o.odno ? "주문번호 " + o.odno : "", o.note || "", o.fail_text || ""].filter(Boolean).join(" · ");
-      return `<tr class="mord-tr" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "—")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
+      return `<tr class="mord-tr clickable" data-code="${esc(o.code || "")}" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "—")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
     }).join("") + `</tbody></table>`;
+  wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]").forEach(el => {
+    if (el.dataset.code) el.onclick = () => selectSymbol(el.dataset.code);
+  });
 }
 async function loadMyOrders(){
   const md = (state && state.mode) || "dry";
@@ -12187,7 +12367,7 @@ function startMyOrdersPoll(){
   MYORD.started = true;
   setInterval(() => { try { if (document.visibilityState === "visible") loadMyOrders(); } catch(e){} }, 1500);
 }
-try { startTapePoll(); startMyOrdersPoll(); loadMyOrders(); } catch(e){}
+try { startTapePoll(); startMyOrdersPoll(); loadMyOrders(); setInterval(() => { try { if (document.visibilityState === "visible") loadQuotes(); } catch(e){} }, 2000); } catch(e){}
 
 
 /* ---------- 페이지 안 소탭 (전략 상세 / 설정 세부) ---------- */
@@ -16729,7 +16909,57 @@ class DashboardHandler(BaseHTTPRequestHandler):
                               "price": px_, "prev_close": _int(q.get("prev_close")),
                               "change_pct": round(_float(q.get("change_pct")), 2),
                               "tr_value": round(px_ * vol) if px_ else 0}
+                # #3954·#3958: 이미 받고 있는 실시간 공유 틱(웹소켓 허브 · 최근 20초)을 시세 응답에 바로 합칩니다.
+                #  증권사 REST 호출 한도(EGW00201)로 /api/quotes 캐시가 비거나 늦어도 관심종목 현재가·전일대비·대금이
+                #  실시간으로 움직입니다. (kis_bot.py 등 안전 게이트 파일은 건드리지 않음)
+                live_n = 0
+                try:
+                    sh = ws_client.read_shared_ticks() if ws_client is not None else None
+                except Exception:
+                    sh = None
+                _ticks = (sh or {}).get("ticks") or {}
+                for c in codes:
+                    t = _ticks.get(c) or {}
+                    try:
+                        tpx = _int(t.get("price"))
+                    except Exception:
+                        tpx = 0
+                    if tpx <= 0:
+                        continue
+                    cur = dict(out.get(c) or {"code": c, "name": "", "prev_close": 0, "tr_value": 0})
+                    try:
+                        tpct = _float(t.get("change_pct"))
+                    except Exception:
+                        tpct = None
+                    if tpct is not None:
+                        # 하락 부호 필드(change_sign=5)가 있는데 %가 양수로 오면 부호를 맞춘다
+                        try:
+                            if str(t.get("change_sign") or "").strip() == "5" and tpct > 0:
+                                tpct = -tpct
+                        except Exception:
+                            pass
+                        cur["change_pct"] = round(tpct, 2)
+                        if not cur.get("prev_close") and tpct:
+                            try:
+                                cur["prev_close"] = int(round(tpx / (1 + tpct / 100.0)))
+                            except Exception:
+                                pass
+                    cur["price"] = tpx
+                    accv = _float(t.get("acc_value")) if t.get("acc_value") is not None else 0.0
+                    accvol = _float(t.get("acc_volume"))
+                    if accv <= 0 and accvol > 0:
+                        accv = float(tpx) * accvol
+                    if accv > 0:
+                        cur["tr_value"] = int(round(accv))
+                    cur["live"] = True
+                    try:
+                        cur["live_age"] = round(max(0.0, time.time() - float(t.get("ts") or 0)), 1)
+                    except Exception:
+                        pass
+                    out[c] = cur
+                    live_n += 1
                 self._json({"ok": True, "mode": m, "quotes": out, "asked": len(codes),
+                            "live_count": live_n,
                             "quote_source": qsrc, "quote_key": ("real_readonly" if qsrc == "real_readonly" else kind)})
             elif path == "/api/orderbook":
                 code = (qs.get("code", [""])[0] or "").strip().upper()

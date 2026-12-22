@@ -625,6 +625,31 @@ def t_ui_polish_static():
           "toast(msg || r.message || \"저장했습니다.\")" in src
           and "전략을 복사했습니다." in src and "function copyStrategyFlow(" in src
           and "list.splice(i + 1, 0, cp);" in src, "")
+    # --- #3954~#3972 대표님 실사용 추가 지시 ---
+    check("#3954·#3958 관심종목 실시간 시세 — /api/quotes 가 공유 틱(read_shared_ticks)을 price/change_pct/tr_value 로 합침 · JS 1.8초 폴링 + 값 변경 flash + '시세 대기 중 · 마지막 갱신' 안내",
+          "read_shared_ticks()" in src and "live_count" in src and "cur[\"live\"] = True" in src
+          and "Date.now() - LQ.at < 1800" in src and "loadQuotes(); } catch(e){} }, 2000);" in src
+          and "function paintWlLiveNote()" in src and "시세 대기 중 · 마지막 갱신" in src
+          and "px-up" in src and "px-down" in src and 'id="wlLiveNote"' in src, "")
+    check("#3959·#3960 차트 호버 체결 내역 — paintChartInfo 가 OHLC 와 함께 chBarTrades(...) 를 표시 · 우측 가격축 침범 방지(AXIS 88)",
+          "function chBarTrades(" in src and "function chTradeRowHtml(" in src
+          and 'chInfoBar(b, d.bars[idx-1], "") + chTradesHtml(b.d)' in src
+          and "▲ 매수" in src and "▼ 매도" in src and "const AXIS = 88;" in src
+          and ".ch-info .ch-trades{" in src, "")
+    check("#3963·#3964·#3966 행 전체 클릭 — 내 주문(.mord-tr)에도 data-code·onclick selectSymbol · cursor/hover · 보유종목 탭줄 한 줄(nowrap) · 래더 칩 flex-wrap",
+          'class="mord-tr clickable" data-code="${esc(o.code || "")}"' in src
+          and 'wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]")' in src
+          and "tr.mord-tr.clickable{cursor:pointer}" in src
+          and ".mid-tables>.panel-head{flex-wrap:nowrap" in src
+          and ".pos-basis .ladder{flex-wrap:wrap" in src, "")
+    check("#3968~#3971 수동 주문 실행 구분 — #ordExec 배지(가상 연습 (실제 돈 아님)/모의 매매/실전 매매 (실제 돈)) + 대상 계좌 · 확인창 execHtml · 계좌 미지정 시 주문 차단",
+          'id="ordExec"' in src and "function ordExecInfo()" in src and "function paintOrdExec()" in src
+          and '"가상 연습 (실제 돈 아님)"' in src and '"모의 매매"' in src and '"실전 매매 (실제 돈)"' in src
+          and "const execHtml = " in src and "if (ex.blockMsg){ toast(ex.blockMsg, true);" in src, "")
+    check("#3972 [시작]·실전 잠금 무반응 해소 — btnStart aria-disabled+is-disabled + 클릭 시 이유 토스트 · 잠금 안내문 '지금은 시작하지 않았습니다' · 저장 복원은 현재 모드 포함 시에만",
+          'aria-disabled' in src and '_sb.classList.toggle("is-disabled", _startBlocked);' in src
+          and "자동매매가 실행 중입니다 — 멈추려면 [자동매매 멈추기]를 누르세요" in src
+          and "지금은 시작하지 않았습니다" in src and 'savedAll.includes(mode) || mode === "dry"' in src, "")
 
 
 def main():
