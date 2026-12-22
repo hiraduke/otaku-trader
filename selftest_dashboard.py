@@ -787,6 +787,59 @@ def t12_전략별():
           all(x.get("strategy") in ("swing", "scalp", "manual") for x in (sstate.get("realized_by_symbol") or [])))
 
 
+def t13_권리보류():
+    print("\n[13] 권리 이벤트 보류 표시·수동 해제 — '권리 확인 중' 배지·[예외 해제] 엔드포인트")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    code = "777777"
+    dbp = os.path.join(WORK, "run", "trades_dryrun.db")
+    store = kb.Store(dbp)
+    store.save_position({"code": code, "name": "권리시험", "qty": 10, "avg_price": 10000.0,
+                         "opened_date": TD, "peak_close": 10500.0, "stop_px": 9600,
+                         "ladder_done": "[]", "status": "OPEN", "updated_at": "2026-12-16T09:30:00",
+                         "peak_price": 10500.0, "low_price": 9900.0, "add_count": 0,
+                         "origin": "entry"})
+    store.register_corp_action_hold(code, "권리시험", 10000.0, 10, 10000.0, -35.0,
+                                    "전일종가 10,000원 대비 -35.00% 갭", hold_date=TD)
+    store.conn.close()
+    st, s, _ = get("/api/state?mode=dry")
+    ps = {p["code"]: p for p in (s.get("positions") or [])}
+    p = ps.get(code) or {}
+    check("/api/state — 보류 종목 corp_action_hold=True·갭 기록",
+          st == 200 and p.get("corp_action_hold") is True and abs(float(p.get("corp_action_gap_pct") or 0) + 35.0) < 0.01,
+          str(p.get("corp_action_gap_pct")))
+    others = [x for c, x in ps.items() if c != code]
+    check("보류가 아닌 보유 종목은 corp_action_hold=False (기존과 동일)",
+          all(x.get("corp_action_hold") is False for x in others), str([c for c in ps if c != code]))
+    req = urllib.request.Request(BASE + "/")
+    html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8")
+    check("화면: '권리 확인 중' 배지·[예외 해제] 버튼·해제 API 코드",
+          all(k in html for k in ("권리 확인 중", "[예외 해제]", "ca-badge", "/api/corp_action_hold/release")))
+    check("보류가 아닌 행은 배지 없는 기존 글자 그대로(조건부 렌더링)",
+          "const nameCell = p => p.corp_action_hold" in html
+          and '<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>' in html)
+    st, r, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": code})
+    check("POST /api/corp_action_hold/release 200 · 수동 해제 메시지",
+          st == 200 and r.get("ok") and code in (r.get("message") or ""),
+          f"http={st} {str(r)[:100]}")
+    st, s2, _ = get("/api/state?mode=dry")
+    p2 = {x["code"]: x for x in (s2.get("positions") or [])}.get(code) or {}
+    con = sqlite3.connect(dbp)
+    con.row_factory = sqlite3.Row
+    row = con.execute("SELECT * FROM corp_action_hold WHERE code=?", (code,)).fetchone()
+    con.close()
+    row = dict(row) if row else {}
+    check("해제 후 상태 False · DB RELEASED·사유 기록",
+          p2.get("corp_action_hold") is False and row.get("status") == "RELEASED"
+          and "대시보드" in (row.get("release_reason") or ""), str(row.get("release_reason")))
+    st, r2, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": code})
+    check("보류 중 아닌 종목 해제 시 404", st == 404 and r2.get("ok") is False, f"http={st}")
+    st, r3, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": "bad"})
+    check("잘못된 종목코드 400", st == 400, f"http={st}")
+    st, r4, _ = post("/api/corp_action_hold/release", {"mode": "xxx", "code": code})
+    check("잘못된 mode 400", st == 400, f"http={st}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -827,6 +880,7 @@ def main():
         t10_실전_키()
         t11_시간별슬롯()
         t12_전략별()
+        t13_권리보류()
     finally:
         dash.terminate()
         mock.terminate()
