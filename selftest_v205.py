@@ -641,15 +641,25 @@ def t_ui_polish_static():
           and "Date.now() - LQ.at < 1800" in src and "loadQuotes(); } catch(e){} }, 2000);" in src
           and "function paintWlLiveNote()" in src and "시세 대기 중 · 마지막 갱신" in src
           and "px-up" in src and "px-down" in src and 'id="wlLiveNote"' in src, "")
-    check("#4077~#4092 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 매수·매도 줄만(복수 건 배지·시간·매수 금액·매수 수량·수익률·전략) · 연결 점선은 markerHitTest 제외 · 우측 가격축 침범 방지(AXIS 88)",
+    check("#4077~#4092 → #4626~#4633·#4638 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 매수·매도 줄만(복수 건 배지·시간·실제 전략명·체결가) · 매수 금액·매수 수량 제외 · 연결 점선은 markerHitTest 제외 · 우측 가격축 침범 방지(AXIS 88)",
           "function chBarTrades(" in src and "function chMarkerPointHtml(" in src and "function chMarkerLineHtml(" in src
           and "function chMarkerPointRows(" in src and "function paintChartInfo(idx, hm){" in src
           and 'paintChartInfo(v.start + i, hm);' in src and "hom(hm, hm)" not in src
-          and "매수 금액" in src and "매수 수량" in src and "매도 수익률" in src and "매수 전략" in src and "전략명" in src and "(추정)" in src
-          and "ch-tr-badge" in src and "▲ 매수" in src and "▼ 매도" in src and "const AXIS = 88;" in src
+          and "function strategyNameFor(" in src and "function stratNameFromReason(" in src and "function stratChip(" in src
+          and "전략(?:매수|매도)" in src and "매수 금액 <b>" not in src and "매수 수량 <b>" not in src and "(추정)" in src
+          and "ch-strat" in src and "ch-tr-badge" in src and "▲ 매수" in src and "▼ 매도" in src and "const AXIS = 88;" in src
           and ".ch-info .ch-trades.mk-point{" in src
           and "buy_amount" in src and "profit_pct" in src and "estimated" in src
-          and "Malgun Gothic" in src and "const AXIS = 88;" in src, "")
+          and "strategy_name" in src and "Malgun Gothic" in src and "const AXIS = 88;" in src, "")
+    check("#4640·#4641 로그 표 헤더 `시각` → `일시` · 헤더와 일시·내용 셀 가운데 정렬 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
+          '<div class="list-head log-head" id="logHead" data-sort-key="log" data-sort-target="logBox"><span>일시</span><span>내용</span></div>' in src
+          and "<span>시각</span><span>내용</span>" not in src
+          and ".log-head span,.log-head span:nth-child(n+2){text-align:center}" in src
+          and ".logbox .tl-row .tl-t{text-align:center}" in src and ".logbox .tl-row .tl-x{text-align:center}" in src
+          and "p.strategy_name || strategyNameFor" in src and "f.strategy_name || strategyNameFor" in src
+          and "#4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다" in src and 'data-name="${esc(p.name || "")}"' in src
+          and "def _corp_action_holds(db_file):" in src and "def _strategy_name_for(item, side=None, group=\"\", catalog=None):" in src
+          and "SELECT 1 FROM sqlite_master WHERE type='table' AND name='corp_action_hold' LIMIT 1" in src, "")
     check("#3963·#3964·#3966 행 전체 클릭 — 내 주문(.mord-tr)에도 data-code·onclick selectSymbol · cursor/hover · 보유종목 탭줄 한 줄(nowrap) · 래더 칩 flex-wrap",
           'class="mord-tr clickable" data-code="${esc(o.code || "")}"' in src
           and 'wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]")' in src

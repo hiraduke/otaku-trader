@@ -819,8 +819,8 @@ def t13_권리보류():
           "const nameCell = p => p.corp_action_hold" in html
           and '<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>' in html)
     st, r, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": code})
-    check("POST /api/corp_action_hold/release 200 · 수동 해제 메시지",
-          st == 200 and r.get("ok") and code in (r.get("message") or ""),
+    check("POST /api/corp_action_hold/release 200 · 수동 해제 메시지(종목명 우선)",
+          st == 200 and r.get("ok") and (r.get("message") or "").startswith("권리시험(777777)"),
           f"http={st} {str(r)[:100]}")
     st, s2, _ = get("/api/state?mode=dry")
     p2 = {x["code"]: x for x in (s2.get("positions") or [])}.get(code) or {}
@@ -877,6 +877,88 @@ def t14_잔고오류로그():
           st == 200 and any(ERR in ln for ln in lines), str(lines[-2:])[:160])
 
 
+def t15_전략명_일시_구DB():
+    print("\n[14] #4626~#4633·#4638·#4640~#4641 전략명 표기·로그 일시 중앙 정렬·PR #18 비차단 2건")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    run_dir = os.path.join(WORK, "run")
+    doc, _ = wd.load_watchlist_doc(os.path.join(run_dir, "watchlist.json"))
+    settings = wd.resolved_settings(doc)
+    strategies = wd.strategies_from_doc(doc, settings)
+    catalog = wd._strategy_catalog(strategies)
+
+    nm_buy = wd._strategy_name_for({"reason": "진입(시뮬레이션)"}, "buy", "swing", catalog)
+    nm_buy_rule = wd._strategy_name_for({"reason": "전략매수[RSI 돌파 매수](시뮬레이션)"}, "buy", "swing", catalog)
+    nm_sell_rule = wd._strategy_name_for({"reason": "전략매도[이평선 이탈 매도](시뮬레이션)"}, "sell", "swing", catalog)
+    nm_tab = wd._strategy_name_for({"reason": "전략매수[swing]"}, "buy", "swing", catalog)
+    nm_manual = wd._strategy_name_for({"reason": "수동 손절"}, "sell", "swing", catalog)
+    nm_given = wd._strategy_name_for({"reason": "진입(시뮬레이션)", "strategy_name": "내가 바꾼 전략"}, "buy", "swing", catalog)
+    nm_sell_stop = wd._strategy_name_for({"reason": "손절 -4% 이탈"}, "sell", "swing", catalog)
+    check("#4626~#4633·#4638 서버 전략명 해석 — 진입(시뮬레이션)→실제 매수전략명(스윙 확정돌파) · 전략매수/매도[이름] 추출 · 탭 이름(swing) 배제 · 수동→수동 매도 · 손절 등은 기존 사유 폴백",
+          nm_buy == "스윙 확정돌파" and nm_buy_rule == "RSI 돌파 매수" and nm_sell_rule == "이평선 이탈 매도"
+          and nm_tab == "스윙 확정돌파" and nm_manual == "수동 매도" and nm_given == "내가 바꾼 전략"
+          and nm_sell_stop == "손절 -4% 이탈",
+          str([nm_buy, nm_buy_rule, nm_sell_rule, nm_tab, nm_manual, nm_given, nm_sell_stop]))
+
+    st, s, _ = get("/api/state?mode=dry")
+    fills = s.get("fills") or []
+    all_f = (s.get("tables_by_mode") or {}).get("dry", {}).get("fills") or []
+    ps = s.get("positions") or []
+    check("/api/state — 체결 fills[].strategy_name: 진입(시뮬레이션)→스윙 확정돌파 · 익절 +7%→익절 +7% · 수동 체결→수동 매수/매도 (탭 이름 없음)",
+          st == 200 and bool(fills) and all(f.get("strategy_name") for f in fills)
+          and any(f.get("reason") == "진입(시뮬레이션)" and f.get("strategy_name") == "스윙 확정돌파" for f in fills)
+          and any("익절" in (f.get("reason") or "") and f.get("strategy_name") == f.get("reason") for f in fills)
+          and all(f.get("strategy_name") not in ("스윙", "단타", "swing", "scalp") for f in fills)
+          and all(x.get("strategy_name") for x in all_f) and len(all_f) >= len(fills),
+          str([(f.get("reason"), f.get("strategy_name")) for f in fills[:6]])[:260])
+    check("/api/state positions[].strategy_name — 보유종목 전략 칸도 실제 매수 전략명(스윙 확정돌파)",
+          bool(ps) and all(p.get("strategy_name") == "스윙 확정돌파" for p in ps),
+          str([(p.get("code"), p.get("strategy_name")) for p in ps][:4]))
+    check("#4638 realized_by_symbol.strategy_names — 매도 전략명 목록 포함",
+          all(isinstance(r.get("strategy_names"), list) and r.get("strategy_names") for r in (s.get("realized_by_symbol") or [])),
+          str([(r.get("name"), r.get("strategy_names")) for r in (s.get("realized_by_symbol") or [])][:3]))
+
+    st, c, _ = get(f"/api/chart?code={CODE}&mode=dry&days=120")
+    buys = ((c.get("markers") or {}).get("buys") or [])
+    sells = ((c.get("markers") or {}).get("sells") or [])
+    check("/api/chart 마커에 strategy_name — 매수 마커 진입(시뮬레이션)→스윙 확정돌파 · 매도 마커 익절 +7%→익절 +7% (탭 이름 배제)",
+          st == 200 and bool(buys) and buys[0].get("strategy_name") == "스윙 확정돌파"
+          and bool(sells) and sells[0].get("strategy_name") == sells[0].get("reason")
+          and all(x.get("strategy_name") not in ("스윙", "단타", "swing", "scalp") for x in buys + sells),
+          str([(x.get("reason"), x.get("strategy_name")) for x in (buys[:2] + sells[:2])])[:260])
+
+    html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
+    check("#4638 확인창 종목명 우선 — data-name 부착·dataset.name 사용",
+          'data-name="${esc(p.name || "")}"' in html and 'const nm = String(btn.dataset.name || "").trim();' in html)
+    check("#4640·#4641 로그 표 머리 `일시` + 헤더·셀 가운데 정렬 CSS",
+          "<span>일시</span><span>내용</span>" in html
+          and ".log-head span,.log-head span:nth-child(n+2){text-align:center}" in html
+          and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:center}" in html)
+
+    dbp = os.path.join(run_dir, "trades_dryrun.db")
+    olddb = os.path.join(WORK, "old_no_corp.db")
+    shutil.copy2(dbp, olddb)
+    con = sqlite3.connect(olddb)
+    con.execute("DROP TABLE IF EXISTS corp_action_hold")
+    con.commit(); con.close()
+    strategy_of = {x["code"]: wd.normalize_symbol_strategy(x.get("strategy")) for x in wd.normalize_symbols(doc)}
+    ladder_cfg = settings.get("ladder") or wd.DEFAULT_SETTINGS["ladder"]
+    held = wd._corp_action_holds(olddb)
+    pos_old = wd._positions_for_mode(olddb, run_dir, wd.MODE_META["dry"], ladder_cfg, strategy_of, catalog)
+    check("#4638 구 DB(corp_action_hold 테이블 없음) — 예외 없이 빈 보류 값·보유종목 정상 반환",
+          held == {} and isinstance(pos_old, list) and len(pos_old) >= 1
+          and all(x.get("corp_action_hold") is False for x in pos_old), f"held={held} n={len(pos_old)}")
+    con = sqlite3.connect(dbp)
+    con.execute("DROP TABLE IF EXISTS corp_action_hold")
+    con.commit(); con.close()
+    st, r, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": "777777"})
+    check("#4638 구 DB에서 [예외 해제] 요청 — 예외(500) 없이 404 안전 처리",
+          st == 404 and r.get("ok") is False, f"http={st} {str(r)[:120]}")
+    st, s2, _ = get("/api/state?mode=dry")
+    check("#4638 구 DB 상태 조회 — 예외 없이 200 · corp_action_hold False",
+          st == 200 and all(x.get("corp_action_hold") is False for x in (s2.get("positions") or [])), f"http={st}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -919,6 +1001,7 @@ def main():
         t12_전략별()
         t13_권리보류()
         t14_잔고오류로그()
+        t15_전략명_일시_구DB()
     finally:
         dash.terminate()
         mock.terminate()

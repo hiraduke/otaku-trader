@@ -3192,7 +3192,18 @@ def build_comparison(cfg, period="daily"):
 
 # ---------------------------------------------------------------- 상태 조립
 # ---------------------------------------------------------------- 상태 조립 보조 (모드별 표·계좌)
-def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of):
+def _corp_action_holds(db_file):
+    """권리 확인 보류 중 종목 {code: row} — 구 DB에 corp_action_hold 테이블이 아직 없어도 예외 없이 빈 값."""
+    try:
+        if not query(db_file, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='corp_action_hold' LIMIT 1"):
+            return {}
+        rows = query(db_file, "SELECT code, gap_pct, reason FROM corp_action_hold WHERE status='HOLD'") or []
+    except sqlite3.OperationalError:
+        return {}
+    return {str(r.get("code")): r for r in rows if isinstance(r, dict) and r.get("code")}
+
+
+def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalog=None):
     """모드 DB 하나의 보유종목 목록 — build_state · 모드별 비교표(§14) 공용."""
     summary = read_json(os.path.join(data_dir, meta["summary"]), {}) or {}
     last_px, last_ret = {}, {}
@@ -3204,8 +3215,7 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of):
     if not os.path.exists(db_file):
         return []
     pos_rows = query(db_file, "SELECT * FROM positions WHERE status='OPEN' ORDER BY opened_date, code") or []
-    ca_holds = {str(r.get("code")): r for r in (
-        query(db_file, "SELECT code, gap_pct, reason FROM corp_action_hold WHERE status='HOLD'") or [])}
+    ca_holds = _corp_action_holds(db_file)
     positions = []
     for p in pos_rows:
         avg = _float(p.get("avg_price"))
@@ -3216,6 +3226,10 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of):
             ret = round((cur_f / avg - 1) * 100, 2)
         elif last_ret.get(str(p["code"])) is not None:
             ret = _float(last_ret.get(str(p["code"])), 0.0)
+        _grp = "scalp" if strategy_of.get(p["code"]) == "scalp" else "swing"
+        _lb = (query(db_file, "SELECT reason FROM fills WHERE code=? AND side='buy' ORDER BY id DESC LIMIT 1",
+                     (p["code"],)) or [None])[0]
+        _sname = _strategy_name_for({"reason": (_lb or {}).get("reason") or ""}, "buy", _grp, catalog)
         positions.append({
             "code": p["code"], "name": p.get("name") or "",
             "qty": _int(p.get("qty")), "avg_price": avg,
@@ -3234,6 +3248,8 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of):
             "ladder_flags": ladder_flags(p.get("ladder_done"), len(ladder_cfg)),
             "ladder_labels": ladder_labels,
             "strategy": strategy_of.get(p["code"], "swing"),
+            # #4626~#4633·#4638: 보유종목 `전략` 칸도 탭 이름이 아닌 실제 매수 전략 이름
+            "strategy_name": _sname,
             "corp_action_hold": bool(ca_holds.get(str(p["code"]))),
             "corp_action_gap_pct": (ca_holds.get(str(p["code"])) or {}).get("gap_pct"),
             "corp_action_reason": (ca_holds.get(str(p["code"])) or {}).get("reason") or "",
@@ -3248,7 +3264,73 @@ def _fill_strategy_of(f, strategy_of):
     return strategy_of.get(str(f.get("code") or ""), "swing")
 
 
-def _fill_view(f, strategy_of):
+# #4626~#4633·#4638: 전략명 자리에는 탭 이름(스윙/단타)이 아니라 실제 매수·매도 전략 이름을 표시한다.
+_STRAT_TAG_RE = re.compile(r"전략(?:매수|매도)\s*\[\s*([^\[\]]+?)\s*\]")
+_STRAT_TAB_KEYS = {"swing", "scalp", "manual", "buy", "sell"}
+
+
+def _strategy_catalog(strategies):
+    """전략 목록에서 화면 표시용 실제 전략명(사용자가 바꾼 name 포함)을 찾는 색인."""
+    lst = [s for s in (strategies or []) if isinstance(s, dict) and str(s.get("name") or "").strip()]
+
+    def _nm(s):
+        return str((s or {}).get("name") or "").strip()
+
+    def default_name(side="buy", group=""):
+        sd = "sell" if str(side or "").lower() == "sell" else "buy"
+        g = str(group or "").strip().lower()
+        pool = [s for s in lst if str(s.get("side") or "buy").lower() == sd]
+        on = [s for s in pool if s.get("enabled")]
+        pools = []
+        if g:
+            pools.append([s for s in on if str(s.get("group") or "").lower() == g])
+        pools.extend([on, pool, lst])
+        for p in pools:
+            if p:
+                return _nm(p[0])
+        return ""
+
+    return {"list": lst, "default_name": default_name}
+
+
+def _strategy_name_for(item, side=None, group="", catalog=None):
+    """체결·주문 사유(reason)에서 그 매매를 낸 실제 매수/매도 전략 이름을 정한다.
+
+    · `전략매수[이름]`·`전략매도[이름]` 이 기록돼 있으면 거래 당시 전략명을 그대로 쓴다.
+    · 탭 이름(swing/scalp/manual)이나 임시 문구(`진입(시뮬레이션)` 등)는 전략명 자리에 넣지 않는다.
+    · 수동 기록은 `수동 매수`/`수동 매도`, 전략명이 없는 매도(손절·익절 등)는 기존 사유 문구로 폴백한다.
+    · 전략명이 없는 과거 매수(기본 확정돌파 진입 등)는 설정의 매수 전략 이름으로 폴백한다.
+    """
+    it = item if isinstance(item, dict) else {}
+    reason = str(it.get("reason") or it.get("note") or "").strip()
+    sd = str(side or it.get("side") or "buy").strip().lower()
+    is_sell = sd == "sell"
+    given = str(it.get("strategy_name") or "").strip()
+    if given and given.lower() not in _STRAT_TAB_KEYS:
+        return given
+    m = _STRAT_TAG_RE.search(reason)
+    tagged_bad = False
+    if m:
+        nm = m.group(1).strip()
+        if nm and nm.lower() not in _STRAT_TAB_KEYS:
+            return nm
+        tagged_bad = True          # 전략매수[swing] 처럼 탭 키가 적힌 기록은 전략명으로 쓰지 않는다
+    if "수동" in reason or "외부" in reason:
+        return "수동 매도" if is_sell else "수동 매수"
+    if is_sell:
+        return ("" if tagged_bad else reason) or "수동 매도"
+    # 매수: 사유가 임시 문구(진입(...)·추가매수(...))가 아니면 그 자체가 기록된 전략명
+    if not tagged_bad and reason and not any(k in reason for k in ("시뮬레이션", "주문", "진입", "추가매수")):
+        return reason
+    nm = catalog.get("default_name")("buy", group) if catalog else ""
+    if nm:
+        return nm
+    return "기본 매수 전략"
+
+
+def _fill_view(f, strategy_of, catalog=None):
+    strat = _fill_strategy_of(f, strategy_of)
+    group = "scalp" if strat == "scalp" else "swing"
     return {
         "ts": f.get("ts") or "", "trade_date": f.get("trade_date") or "",
         "code": f.get("code") or "", "name": f.get("name") or "",
@@ -3256,18 +3338,20 @@ def _fill_view(f, strategy_of):
         "qty": _int(f.get("qty")), "price": _float(f.get("price")),
         "amount": _float(f.get("amount")), "pnl": _float(f.get("pnl")),
         "reason": f.get("reason") or "", "mode": f.get("mode") or "",
-        "strategy": _fill_strategy_of(f, strategy_of),
+        "strategy": strat,
+        # #4626~#4633·#4638: 매수면 매수전략 이름, 매도면 매도전략 이름 (탭 이름 스윙/단타는 쓰지 않는다)
+        "strategy_name": _strategy_name_for(f, f.get("side"), group, catalog),
     }
 
 
-def _fills_for_mode(db_file, strategy_of, limit=40):
+def _fills_for_mode(db_file, strategy_of, limit=40, catalog=None):
     if not os.path.exists(db_file):
         return []
     all_fills = query(db_file, "SELECT * FROM fills ORDER BY id DESC LIMIT 200") or []
-    return [_fill_view(f, strategy_of) for f in all_fills[:limit]]
+    return [_fill_view(f, strategy_of, catalog) for f in all_fills[:limit]]
 
 
-def _realized_by_symbol(db_file, strategy_of):
+def _realized_by_symbol(db_file, strategy_of, catalog=None):
     if not os.path.exists(db_file):
         return []
     sell_rows = query(db_file, "SELECT code, name, qty, amount, pnl, trade_date, ts, reason FROM fills WHERE side='sell' ORDER BY id") or []
@@ -3278,7 +3362,7 @@ def _realized_by_symbol(db_file, strategy_of):
         if b is None:
             b = {"code": code, "name": f.get("name") or code, "trades": 0, "wins": 0,
                  "qty": 0, "pnl": 0.0, "sell_amount": 0.0, "invested": 0.0, "last_ts": "",
-                 "_st": set()}
+                 "_st": set(), "_names": []}
             sym_map[code] = b
         pnl = _float(f.get("pnl"))
         amt = _float(f.get("amount"))
@@ -3290,6 +3374,10 @@ def _realized_by_symbol(db_file, strategy_of):
         if pnl > 0:
             b["wins"] += 1
         b["_st"].add("manual" if "수동" in (f.get("reason") or "") else strategy_of.get(code, "swing"))
+        _grp = "scalp" if strategy_of.get(code) == "scalp" else "swing"
+        _nm = _strategy_name_for(f, "sell", _grp, catalog)
+        if _nm and _nm not in b["_names"]:
+            b["_names"].append(_nm)
         ts = f.get("ts") or f.get("trade_date") or ""
         if ts > b["last_ts"]:
             b["last_ts"] = ts
@@ -3304,12 +3392,13 @@ def _realized_by_symbol(db_file, strategy_of):
             "last_ts": b["last_ts"],
             "strategy": ("manual" if b["_st"] == {"manual"} else
                          ("scalp" if "scalp" in b["_st"] and "swing" not in b["_st"] else "swing")),
+            "strategy_names": list(b["_names"]),
         })
     out.sort(key=lambda x: (-x["pnl"], x["name"]))
     return out
 
 
-def _mode_tables(data_dir, ladder_cfg, strategy_of):
+def _mode_tables(data_dir, ladder_cfg, strategy_of, catalog=None):
     """§14 모드 비교용 — 가상 연습·모의 매매·실전 매매 세 모드의 보유종목·체결내역·종목별 실현손익.
     행마다 mode 키를 붙인다(프론트에서 '전체' 필터일 때 한 표에 모드 색 배지로 구분)."""
     out = {}
@@ -3321,16 +3410,16 @@ def _mode_tables(data_dir, ladder_cfg, strategy_of):
             continue
         try:
             out[m] = {
-                "positions": [dict(p, mode=m) for p in _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of)],
-                "fills": [dict(f, mode=m, raw_mode=f.get("mode") or m) for f in _fills_for_mode(mdb, strategy_of)],
-                "realized_by_symbol": [dict(r, mode=m) for r in _realized_by_symbol(mdb, strategy_of)],
+                "positions": [dict(p, mode=m) for p in _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog)],
+                "fills": [dict(f, mode=m, raw_mode=f.get("mode") or m) for f in _fills_for_mode(mdb, strategy_of, catalog=catalog)],
+                "realized_by_symbol": [dict(r, mode=m) for r in _realized_by_symbol(mdb, strategy_of, catalog)],
             }
         except Exception as e:
             out[m] = {"positions": [], "fills": [], "realized_by_symbol": [], "error": str(e)}
     return out
 
 
-def _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of):
+def _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of, catalog=None):
     """§14-8 잔고 카드의 가상/모의/실전 선택 — 세 계좌를 함께 내려 화면 모드와 독립으로 고르게 한다."""
     out = {}
     td = datetime.now().strftime("%Y%m%d")
@@ -3338,7 +3427,7 @@ def _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of):
         meta = MODE_META[m]
         mdb = db_path_for(data_dir, m)
         try:
-            pos = _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of) if os.path.exists(mdb) else []
+            pos = _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog) if os.path.exists(mdb) else []
             sells = query(mdb, "SELECT pnl, trade_date FROM fills WHERE side='sell'") or [] if os.path.exists(mdb) else []
             r_today = sum(_float(r.get("pnl")) for r in sells if str(r.get("trade_date") or "") == td)
             r_total = sum(_float(r.get("pnl")) for r in sells)
@@ -3365,6 +3454,8 @@ def build_state(cfg, mode, local_direct=False):
     symbols = normalize_symbols(doc)
     settings = resolved_settings(doc)
     strategy_of = {s["code"]: normalize_symbol_strategy(s.get("strategy")) for s in symbols}
+    strategies = strategies_from_doc(doc, settings)
+    catalog = _strategy_catalog(strategies)
     if wl_err:
         notices.append(wl_err)
 
@@ -3380,7 +3471,7 @@ def build_state(cfg, mode, local_direct=False):
     # ---- 보유(positions) + 마지막으로 확인한 현재가(daily_summary)
     ladder_cfg = settings.get("ladder") or DEFAULT_SETTINGS["ladder"]
     ladder_labels = [f"+{float(lvl):g}%" for lvl, _ in ladder_cfg]
-    positions = _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of)
+    positions = _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalog)
 
     # ---- 로그(오늘 → 없으면 가장 최근 로그)
     log_file = os.path.join(data_dir, "logs", f"bot_{today:%Y%m%d}.log")
@@ -3428,10 +3519,10 @@ def build_state(cfg, mode, local_direct=False):
     buys_today = sum(1 for f in all_fills if f.get("side") == "buy" and f.get("trade_date") == td_today)
     sells_today = sum(1 for f in all_fills if f.get("side") == "sell" and f.get("trade_date") == td_today)
     fees_total = sum(_float(f.get("fee")) + _float(f.get("tax")) for f in all_fills)
-    fills = [_fill_view(f, strategy_of) for f in all_fills[:40]]
+    fills = [_fill_view(f, strategy_of, catalog) for f in all_fills[:40]]
 
     # ---- 종목별 실현손익 (매도 체결 전체 기간 집계)
-    realized_by_symbol = _realized_by_symbol(db_file, strategy_of)
+    realized_by_symbol = _realized_by_symbol(db_file, strategy_of, catalog)
 
     # ---- 계좌
     if mode == "dry":
@@ -3546,12 +3637,12 @@ def build_state(cfg, mode, local_direct=False):
         "strategy": strategy,
         "positions": positions,
         "plan": {"trade_date": plan_date, "qualified": qualified, "excluded": excluded},
-        "strategies": strategies_from_doc(doc, settings),
+        "strategies": strategies,
         "fills": fills,
         "realized_by_symbol": realized_by_symbol,
         # §14 모드 비교용 표(가상·모의·실전 행 구분) · §14-8 잔고 카드 독립 계좌 선택
-        "tables_by_mode": _mode_tables(data_dir, ladder_cfg, strategy_of),
-        "accounts_by_mode": _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of),
+        "tables_by_mode": _mode_tables(data_dir, ladder_cfg, strategy_of, catalog),
+        "accounts_by_mode": _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of, catalog),
         "logs": {"file": os.path.basename(log_file) if os.path.exists(log_file) else "",
                  "lines": log_text.splitlines()[-300:]},
         "bot": bot,
@@ -3964,6 +4055,8 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
     symbols = {s["code"]: s for s in normalize_symbols(doc)}
     strategy_of = {c: normalize_symbol_strategy(s.get("strategy")) for c, s in symbols.items()}
     settings = resolved_settings(doc)
+    catalog = _strategy_catalog(strategies_from_doc(doc, settings))
+    _grp_code = "scalp" if strategy_of.get(code) == "scalp" else "swing"
 
     warn = ""
     fast, fast_source, fast_at = _fast_chart_bars(cfg, code, tf)
@@ -4084,6 +4177,9 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                     "reason": f.get("reason") or "", "ts": f.get("ts") or "",
                     "odno": _od, "mode": m,
                     "strategy": _strat,
+                    # #4626~#4633·#4638: 매수면 매수전략 이름, 매도면 매도전략 이름
+                    "strategy_name": _strategy_name_for({"reason": f.get("reason") or ""}, _side,
+                                                        "scalp" if _strat == "scalp" else "swing", catalog),
                     "order_qty": _oq, "filled_qty": _fq, "remain_qty": max(0, _oq - _fq),
                     "buy_amount": None, "buy_qty": None, "profit_pct": None, "estimated": False}
             if _side == "buy":
@@ -4133,7 +4229,9 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                              "qty": _int(od.get("qty")), "price": _float(od.get("price")),
                              "status": st, "reason": note, "odno": od.get("odno") or "",
                              "fail_text": fail_reason_text(note + " " + st), "mode": m,
-                             "strategy": _strat_of_reason(note)})
+                             "strategy": _strat_of_reason(note),
+                             "strategy_name": _strategy_name_for({"reason": note}, od.get("side") or "buy",
+                                                                 _grp_code, catalog)})
         return {"buys": b_, "sells": s_, "unfilled": unfilled}
 
     by_mode = {m: _mode_markers(m) for m in ("dry", "live", "real")}
@@ -7287,6 +7385,13 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .conn-toast-msg{flex:1 1 auto;min-width:0}
 .conn-toast-x{flex:0 0 auto;background:transparent;border:1px solid transparent;border-radius:4px;color:#a9c4e2;font-size:15px;line-height:1;padding:1px 5px;cursor:pointer}
 .conn-toast-x:hover{background:#1b3a55;border-color:#3f6d9a;color:#fff}
+/* 4) #4640·#4641 로그 표 `시각` → `일시` · 헤더와 일시·내용 셀 내용 모두 가운데 정렬 */
+.log-head span,.log-head span:nth-child(n+2){text-align:center}
+.logbox .tl-row .tl-t{text-align:center}
+.logbox .tl-row .tl-x{text-align:center}
+.logbox .tl-row.fill .tl-t,.logbox .tl-row.fill .tl-name,.logbox .tl-row.fill .tl-ret,.logbox .tl-row.fill .tl-pnl{text-align:center}
+.logbox .tl-row.fill .tl-side,.logbox .tl-row.fill .tl-strat{justify-content:center}
+.sb-name{max-width:120px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -7624,7 +7729,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
           <button data-lm="live" title="모의 매매 로그만 보기">모의</button>
           <button data-lm="real" title="실전 매매 로그만 보기">실전</button>
         </div>
-        <div class="list-head log-head" id="logHead" data-sort-key="log" data-sort-target="logBox"><span>시각</span><span>내용</span></div>
+        <div class="list-head log-head" id="logHead" data-sort-key="log" data-sort-target="logBox"><span>일시</span><span>내용</span></div>
         <div class="log-list-wrap">
           <div class="logbox" id="logBox"></div>
           <button type="button" class="newlogs-btn" id="btnNewLogs" hidden title="새 로그가 쌓였습니다 — 누르면 맨 위(최신)로 이동하고 자동 스크롤을 다시 켭니다">새 로그 0개</button>
@@ -9310,7 +9415,7 @@ function renderPositions(s){
   /* 권리 이벤트 보류 종목에만 배지·수동 해제 버튼 (보류가 아니면 기존과 완전히 동일) */
   const caBadge = p => p.corp_action_hold
     ? ` <span class="ca-badge" title="권리 이벤트(액면분할·권리락 등) 의심${p.corp_action_gap_pct != null ? ` · ${esc(p.corp_action_gap_pct)}%` : ""}${p.corp_action_reason ? " · " + esc(p.corp_action_reason) : ""} — 이 종목만 자동 손절·추가매수·매도 보류 중">권리 확인 중</span>`
-      + `<button class="ca-rel" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
+      + `<button class="ca-rel" data-code="${esc(p.code)}" data-name="${esc(p.name || "")}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
     : "";
   /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 */
   const nameCell = p => p.corp_action_hold
@@ -9320,7 +9425,7 @@ function renderPositions(s){
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipLabel(p.mode || md))}</span></td>
       ${nameCell(p)}
-      <td class="c-ctr">${stratBadge(p.strategy || rowStrategy(p.code, ""))}</td>
+      <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략")}</td>
       <td class="num">${n(p.qty)}주</td>
       <td class="num">${won(p.avg_price)}</td>
       <td class="c-ctr">${op(p)}${p.held_days!=null?` <span class="dim">(${p.held_days}일)</span>`:""}</td>
@@ -9332,7 +9437,10 @@ function renderPositions(s){
   wrap.querySelectorAll(".ca-rel").forEach(btn=>{
     btn.onclick = async (ev) => {
       ev.stopPropagation();
-      if (!confirm(btn.dataset.code + " 종목의 권리 보류를 해제하고 정상 매매로 돌리시겠습니까?")) return;
+      /* #4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다 */
+      const nm = String(btn.dataset.name || "").trim();
+      const label = nm ? `${nm} (${btn.dataset.code})` : btn.dataset.code;
+      if (!confirm(label + " 종목의 권리 보류를 해제하고 정상 매매로 돌리시겠습니까?")) return;
       try{
         const r = await api("/api/corp_action_hold/release", {method:"POST", body: JSON.stringify({mode: btn.dataset.mode, code: btn.dataset.code})});
         toast(r.message || "권리 보류를 해제했습니다.");
@@ -9454,6 +9562,54 @@ const STRAT_LIB = {swing: ["스윙", "sb-sw"], scalp: ["단타", "sb-sc"], manua
 function stratBadge(kind){
   const x = STRAT_LIB[kind] || STRAT_LIB.swing;
   return `<span class="sb ${x[1]}" title="매수 전략 구분">${x[0]}</span>`;
+}
+/* #4626~#4633·#4638: 전략명 자리에는 탭 이름(스윙/단타)이 아니라 실제 매수·매도 전략 이름을 쓴다 */
+const STRAT_TAB_KEYS = new Set(["swing", "scalp", "manual", "buy", "sell"]);
+function stratNameFromReason(reason, isSell){
+  const t = String(reason || "");
+  const m = /전략(?:매수|매도)\s*\[\s*([^\[\]]+?)\s*\]/.exec(t);
+  if (m && m[1] && !STRAT_TAB_KEYS.has(m[1].trim().toLowerCase())) return m[1].trim();
+  if (/수동/.test(t) || /외부/.test(t)) return isSell ? "수동 매도" : "수동 매수";
+  return "";
+}
+function configuredStrategyName(side, group){
+  const list = (typeof state !== "undefined" && state && Array.isArray(state.strategies)) ? state.strategies : [];
+  const sd = side === "sell" ? "sell" : "buy";
+  const g = String(group || "").toLowerCase();
+  const pool = list.filter(st => st && String(st.side || "buy").toLowerCase() === sd && String(st.name || "").trim());
+  const on = pool.filter(st => st.enabled);
+  const pick = (g && on.find(st => String(st.group || "").toLowerCase() === g)) || on[0] || pool[0];
+  return pick ? String(pick.name).trim() : "";
+}
+function strategyNameFor(it, side, group){
+  const o = (it && typeof it === "object") ? it : {};
+  const isSell = String(side || o.side || "buy").toLowerCase() === "sell";
+  const given = String(o.strategy_name || "").trim();
+  if (given && !STRAT_TAB_KEYS.has(given.toLowerCase())) return given;
+  const reason = String(o.reason || o.note || "").trim();
+  const fromR = stratNameFromReason(reason, isSell);
+  if (fromR) return fromR;
+  const badTag = /전략(?:매수|매도)\s*\[\s*(?:swing|scalp|manual|buy|sell)\s*\]/i.test(reason);
+  if (isSell) return (badTag ? "" : reason) || "수동 매도";
+  if (!badTag && reason && !/시뮬레이션|주문|진입|추가매수/.test(reason)) return reason;
+  const grp = group || ((o.strategy && o.strategy !== "manual") ? o.strategy : "swing");
+  const cfg = configuredStrategyName("buy", grp);
+  if (cfg) return cfg;
+  return "기본 매수 전략";
+}
+function stratChip(kind, name, title){
+  const x = STRAT_LIB[kind] || STRAT_LIB.swing;
+  const nm = String(name || "").trim();
+  return `<span class="sb ${x[1]} sb-name" title="${esc(title || nm || x[0])}">${esc(nm || x[0])}</span>`;
+}
+function logStratName(body){
+  const t = String(body || "");
+  const m = /전략(?:매수|매도)\s*\[\s*([^\[\]]+?)\s*\]/.exec(t);
+  if (m && m[1] && !STRAT_TAB_KEYS.has(m[1].trim().toLowerCase())) return {kind: "strategy", name: m[1].trim()};
+  const m2 = /\[([^\[\]·]+?)\s*·\s*\d+\s*\/\s*\d+\]/.exec(t);
+  if (m2 && m2[1] && !STRAT_TAB_KEYS.has(m2[1].trim().toLowerCase())) return {kind: "strategy", name: m2[1].trim()};
+  if (/수동/.test(t)) return {kind: "manual", name: "수동"};
+  return null;
 }
 function rowStrategy(code, txt){
   const t = String(txt || "");
@@ -9655,7 +9811,7 @@ function renderFills(s){
       <td class="c-ctr" title="${esc(fullTs)}">${esc(ts)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
       <td class="l"><b>${esc(f.name||"—")}</b></td>
-      <td class="c-ctr">${stratBadge(f.strategy || rowStrategy(f.code, f.reason))}</td>
+      <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"))}</td>
       <td class="num">${n(f.qty)}주</td>
       <td class="num">${won(f.price)}</td>
       <td class="num">${won(f.amount)}</td>
@@ -9684,7 +9840,7 @@ function renderSymbolPnl(s){
     <tr class="pnl-tr clickable" data-code="${esc(r.code)}" data-mode="${esc(pmd(r))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(pmd(r))}">${esc(modeChipLabel(pmd(r)))}</span></td>
       <td class="l"><b>${esc(r.name || "—")}</b></td>
-      <td class="c-ctr">${stratBadge(r.strategy || rowStrategy(r.code, ""))}</td>
+      <td class="c-ctr">${stratChip(r.strategy || rowStrategy(r.code, ""), (r.strategy_names && r.strategy_names.length ? r.strategy_names.join(" · ") : strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing")), "매도 전략")}</td>
       <td class="num">${r.trades}건</td>
       <td class="c-ctr"><b class="up">${r.wins}</b> / <b class="down">${r.losses}</b></td>
       <td class="num ${cls(r.ret_pct)}">${pct(r.ret_pct)}</td>
@@ -9845,7 +10001,8 @@ function tlRow(it){
     const pnlCls = isSell ? cls(f.pnl) : "zero";
     const strat = f.strategy || rowStrategy(f.code, f.reason);
     const sLab = isSell ? "매도전략" : "매수전략";
-    const sName = strat === "scalp" ? "단타" : (strat === "manual" ? "수동" : "스윙");
+    /* #4626~#4633·#4638: 탭 이름(스윙/단타) 대신 실제 매수·매도 전략 이름 */
+    const sName = strategyNameFor(f, isSell ? "sell" : "buy", strat === "scalp" ? "scalp" : "swing");
     const sideLbl = f.side_label || (isSell ? "매도" : "매수");
     const name = f.name || "—";
     const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원` + (f.reason ? ` · ${f.reason}` : "");
@@ -9857,11 +10014,12 @@ function tlRow(it){
       `<b class="tl-name">${esc(name)}</b>` +
       `<span class="tl-ret num ${retCls}">${esc(retTxt)}</span>` +
       `<span class="tl-pnl num ${pnlCls}">${esc(pnlTxt)}</span>` +
-      `<span class="tl-strat">${stratBadge(strat)}<em class="tl-slab">${sLab}</em></span>` +
+      `<span class="tl-strat"><em class="tl-slab">${sLab}</em>${stratChip(strat, sName, sLab + " " + sName)}</span>` +
       `<span class="tl-detail">${esc(detail)}</span></div>`;
   }
   const lst = logStrategy(it.body);
-  const sb = modeBadge(it.mode) + (lst ? stratBadge(lst) + " " : "");
+  const lsnm = logStratName(it.body);
+  const sb = modeBadge(it.mode) + (lst && lsnm ? stratChip(lsnm.kind === "manual" ? "manual" : (lst || "swing"), lsnm.name, "전략") + " " : "");
   const codeM = logCode(it.body);
   const bodyShow = maskCodes(it.body || "");
   const detailShow = it.detail ? maskCodes(it.detail) : "";
@@ -12103,22 +12261,18 @@ function chMarkerLineHtml(t){
   const isSell = t._side === "sell";
   const modeLbl = (MODES[t._mode] || {}).label || t._mode || "";
   const tm = chMarkerTsText(t.ts);
-  const stratLabel = (t.strategy === "manual") ? "수동" : (t.strategy === "scalp" ? "단타" : "스윙");
-  const stratName = String(t.reason || "").trim() || stratLabel;
-  const qty = (t.buy_qty != null) ? Number(t.buy_qty) : (t.qty != null ? Number(t.qty) : Number(t.order_qty || 0));
-  const amt = (t.buy_amount != null) ? Number(t.buy_amount) : (Number(t.price || 0) * (t.qty != null ? Number(t.qty) : qty));
+  /* #4626~#4633·#4638: 탭 이름(스윙/단타)·임시 문구(진입(시뮬레이션)) 대신 실제 매수·매도 전략 이름 */
+  const stratName = strategyNameFor(t, t._side, t.strategy || "swing");
   const sideTxt = isSell ? "▼ 매도" : "▲ 매수";
-  let tail;
+  /* #4627: 매수 금액·매수 수량은 아래 보유종목 표와 겹쳐 빼고 — 시각 · 전략명 · 체결가만 남긴다 */
+  let tail = `<span class="ch-strat">${esc(stratName)}</span> · 체결가 <b>${px(Math.round(Number(t.price || 0)))}원</b>`;
   if (isSell){
     const p = (t.profit_pct != null && isFinite(Number(t.profit_pct))) ? Number(t.profit_pct) : null;
-    const prof = (p == null) ? "—" : `<b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>`;
-    tail = `매도 수익률 ${prof}${t.estimated ? ' <span class="est">(추정)</span>' : ""} · 전략명 ${esc(stratName)}`;
-  } else {
-    tail = `매수 전략 ${esc(stratName)}`;
+    if (p != null) tail += ` · 수익률 <b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>${t.estimated ? ' <span class="est">(추정)</span>' : ""}`;
   }
   return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span>` +
     (tm ? ` <span class="tm">${esc(tm)}</span>` : "") +
-    ` · 매수 금액 <b>${px(Math.round(amt))}원</b> · 매수 수량 <b>${px(qty)}주</b> · ` + tail + `</span>`;
+    ` · ` + tail + `</span>`;
 }
 function chMarkerPointHtml(h){
   const rows = chMarkerPointRows(h);
@@ -12221,15 +12375,16 @@ function paintMarkerBubble(h){
     const t = String(it.ts || "").replace("T", " ");
     const tm = t.length >= 16 ? t.slice(11, 16) : (it.ts || "");
     const mode = it._mode || h.mode;
-    const cond = String(it.reason || "").trim() || "체결";
+    const rawCond = String(it.reason || "").trim();
+    const sname = strategyNameFor(it, isBuy ? "buy" : "sell", it.strategy === "scalp" ? "scalp" : "swing");
+    const cond = (rawCond && !/^(진입\(|전략(매수|매도)\[)/.test(rawCond)) ? rawCond : "";
     const oq = (it.order_qty != null) ? it.order_qty : it.qty;
     const fq = (it.filled_qty != null) ? it.filled_qty : it.qty;
     const rm = (it.remain_qty != null) ? it.remain_qty : Math.max(0, oq - fq);
-    const stName = (it.strategy === "manual") ? "수동" : (it.strategy === "scalp" ? "단타" : "스윙");
     const remHtml = rm > 0 ? `<td class="rem-part" title="일부 체결 · 남은 수량 ${rm}주">일부 · 남음 ${px(rm)}</td>` : `<td class="rem-done">완료</td>`;
     return `<tr>
       <td>${esc(tm)}</td>
-      <td class="l" title="${esc(cond)}"><span class="cb-mode mode-chip mode-${esc(mode)}">${esc((MODES[mode] || {}).label || mode)}</span> ${esc(cond)} <span class="cb-strat">${esc(stName)}</span></td>
+      <td class="l" title="${esc(cond ? sname + " · " + cond : sname)}"><span class="cb-mode mode-chip mode-${esc(mode)}">${esc((MODES[mode] || {}).label || mode)}</span> <span class="cb-strat" title="전략">${esc(sname)}</span>${cond ? ` ${esc(cond)}` : ""}</td>
       <td>${px(Math.round(it.price || 0))}</td>
       <td>${px(oq)}</td>
       <td>${px(fq)}</td>
@@ -12302,8 +12457,13 @@ async function showMarkerDetail(m){
   const lbl = CH_MODE_LABELS[m.mode] || m.mode;
   const col = CH_MODE_COLORS[m.mode] || "#86bfa8";
   const kind = m.kind === "buys" ? "▲ 매수 체결" : (m.kind === "sells" ? "▼ 매도 체결" : "◇ 미체결·실패 주문");
+  const sd = m.kind === "sells" ? "sell" : (String(m.side || "").toLowerCase() === "sell" ? "sell" : "buy");
+  const sname = strategyNameFor(m, sd, m.strategy === "scalp" ? "scalp" : "swing");
+  const rawR = String(m.reason || "").trim();
+  const showR = rawR && rawR !== sname && !/^(진입\(|전략(매수|매도)\[)/.test(rawR);
   let html = `<div><b style="color:${col}">● ${lbl}</b> · ${kind} · ${esc(m.date||"")} · <b>${px(Math.round(m.price||0))}원</b> × ${px(m.qty||0)}주` +
-             (m.reason ? ` <span style="color:#8b929b">· ${esc(String(m.reason).slice(0,60))}</span>` : "") + `</div>`;
+             ` · <b>${esc(sname)}</b>` +
+             (showR ? ` <span style="color:#8b929b">· ${esc(rawR.slice(0,60))}</span>` : "") + `</div>`;
   if (m.fail_text) html += `<div style="color:#d4909c">· 사유: ${esc(m.fail_text)}</div>`;
   if (m.status) html += `<div class="lg">주문상태: ${esc(m.status)} ${esc(m.odno||"")}</div>`;
   if (m.price_diffs && m.price_diffs.length){
@@ -14791,7 +14951,8 @@ function bucketRows(period, data){
       const ff = fByCode[e.code] || {};
       return {label: e.name, sub: "", code: e.code, trades: e.trades, pnl: e.pnl,
               ret: cost > 0 ? e.pnl / cost * 100 : null,
-              strategy: ff.strategy || rowStrategy(e.code, "")};
+              strategy: ff.strategy || rowStrategy(e.code, ""),
+              strategy_name: ff.strategy_name || strategyNameFor(ff, (ff.side || "sell"), ff.strategy === "scalp" ? "scalp" : "swing")};
     }).sort((a, b) => b.pnl - a.pnl);
   }
   return ((data && data.buckets) || []).slice().reverse().map(b => ({
@@ -14814,7 +14975,7 @@ function paintBucketList(listId, headId, period, data){
     host.innerHTML = `<table class="dt dock-table" id="retTable">${th}<tbody>` + rows.map(r => `
       <tr class="ret-tr${r.code ? " clickable" : ""}"${r.code ? ` data-code="${esc(r.code)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
         <td class="l"><b>${esc(r.label)}</b></td>
-        <td class="c-ctr">${r.strategy ? stratBadge(r.strategy) : "—"}</td>
+        <td class="c-ctr">${r.strategy ? stratChip(r.strategy, r.strategy_name || strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing"), "매도 전략") : "—"}</td>
         <td class="num">${n(r.trades)}건</td>
         <td class="num ${cls(r.pnl)}">${signedWon(r.pnl)}</td>
         <td class="num ${cls(r.ret)}">${pct(r.ret)}</td>
@@ -18260,13 +18421,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
         db_file = db_path_for(self.cfg["data_dir"], mode)
         if not os.path.exists(db_file):
             return self._json({"ok": False, "error": "이 모드의 기록이 없습니다."}, 404)
+        # #4638 비차단 참고: 확인·안내 문구는 종목 코드보다 종목명을 먼저 보여 준다
+        _hold = (query(db_file, "SELECT name FROM corp_action_hold WHERE code=? AND status='HOLD'", (code,)) or [None])[0] or {}
+        _nm = str((_hold or {}).get("name") or "").strip()
+        _label = f"{_nm}({code})" if _nm else code
         released = _kb.release_corp_action_hold(code, db_path=db_file, reason="수동 해제(대시보드)")
         if not released:
-            return self._json({"ok": False, "error": f"{code} 종목은 권리 확인 보류 중이 아닙니다."}, 404)
+            return self._json({"ok": False, "error": f"{_label} 종목은 권리 확인 보류 중이 아닙니다."}, 404)
         self._log_activity("corp_action_release", button="권리 예외 해제", symbol=code,
                            screen="메인 · 보유종목", detail=f"{mode} 수동 해제")
-        return self._json({"ok": True, "code": code, "mode": mode,
-                           "message": f"{code} 권리 보류를 수동 해제했습니다. 정상 매매로 복귀합니다."})
+        return self._json({"ok": True, "code": code, "name": _nm, "mode": mode,
+                           "message": f"{_label} 권리 보류를 수동 해제했습니다. 정상 매매로 복귀합니다."})
 
     def _handle_manual(self, body):
         side = str((body or {}).get("side") or "").strip().lower()

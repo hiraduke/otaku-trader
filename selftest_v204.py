@@ -5865,13 +5865,17 @@ def t_ux_upgrade():
         })()""")
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"], str(pr14b)[:300])
-        check("#3959·#3960 → #4077~#4092 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 삼각형 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·매수 금액·매수 수량·매수 전략) · 매도 줄(매수 금액·매수 수량·매도 수익률·전략명) · 연결 점선 중간은 미적중 · 우측 가격축 ≥82px",
+        check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 삼각형 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·체결가) · 매도 줄(시간·실제 매도전략명·체결가·수익률) · 매수 금액·매수 수량 제외 · 연결 점선 중간은 미적중 · 우측 가격축 ≥82px",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
               and (not pr14b.get("mkBuyHasOHLC")) and (not pr14b.get("mkSellHasOHLC"))
               and "매수 2건" in pr14b.get("mkBuyTxt", "") and "09:21" in pr14b.get("mkBuyTxt", "") and "09:25" in pr14b.get("mkBuyTxt", "")
-              and "1,010원" in pr14b.get("mkBuyTxt", "") and "10주" in pr14b.get("mkBuyTxt", "") and "매수 전략 스윙 확정돌파" in pr14b.get("mkBuyTxt", "")
-              and "매도 수익률" in pr14b.get("mkSellTxt", "") and "+18.81%" in pr14b.get("mkSellTxt", "") and "전략명 익절" in pr14b.get("mkSellTxt", "")
+              and "스윙 확정돌파" in pr14b.get("mkBuyTxt", "") and "단타 돌파" in pr14b.get("mkBuyTxt", "")
+              and "체결가 101원" in pr14b.get("mkBuyTxt", "") and "체결가 102원" in pr14b.get("mkBuyTxt", "")
+              and "1,010원" not in pr14b.get("mkBuyTxt", "") and "10주" not in pr14b.get("mkBuyTxt", "")
+              and "매수 금액" not in pr14b.get("mkBuyTxt", "") and "매수 수량" not in pr14b.get("mkBuyTxt", "")
+              and "수익률" in pr14b.get("mkSellTxt", "") and "+18.81%" in pr14b.get("mkSellTxt", "") and "익절" in pr14b.get("mkSellTxt", "")
+              and "체결가 120원" in pr14b.get("mkSellTxt", "") and "전략명" not in pr14b.get("mkSellTxt", "")
               and pr14b.get("mkBuyRows") == 2 and pr14b.get("mkRows") == 1 and "매도 1건" in pr14b.get("mkBadge", "")
               and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:520])
         check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · 래더 칩 잘림 없음",
@@ -6039,11 +6043,11 @@ def t_ux_upgrade():
             return {csf, hit: !!hit, hitMode: hit ? hit.mode : '', lineMid: !!lineMid, bubHidden, tipTxt, tipCls, tipRows, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
                     bbLine: bb && bb.lines ? bb.lines.up : null, bbMid: bb && bb.lines ? !!bb.lines.mid : false};
         })()""")
-        check("#3216·#3217 → #4077~#4092 차트 타점 안내 — 삼각형 포인트 자체에 올렸을 때만 매수/매도 줄(복수 건은 여러 줄) · 연결 점선 중간은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
+        check("#3216·#3217 → #4077~#4092 → #4626~#4633·#4638 차트 타점 안내 — 삼각형 포인트 자체에 올렸을 때만 매수/매도 줄(복수 건은 여러 줄) · 실제 전략명 표시(매수 금액·매수 수량 제외) · 연결 점선 중간은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
               cui["hit"] and cui.get("hitMode") == "dry" and cui.get("tipRows") == 2 and "mk-only" in (cui.get("tipCls") or "")
               and "가상 연습" in (cui.get("tipTxt") or "") and "모의 매매" in (cui.get("tipTxt") or "")
               and "▲ 매수" in (cui.get("tipTxt") or "") and "14:56" in (cui.get("tipTxt") or "") and "단타 5분봉 돌파매수" in (cui.get("tipTxt") or "")
-              and "매수 금액" in (cui.get("tipTxt") or "") and "매수 수량" in (cui.get("tipTxt") or "")
+              and "매수 금액" not in (cui.get("tipTxt") or "") and "매수 수량" not in (cui.get("tipTxt") or "") and "체결가" in (cui.get("tipTxt") or "")
               and not cui.get("lineMid") and cui.get("bubHidden") is True
               and len(cui["csf"]) >= 2 and any("단타" in x for x in cui["csf"])
               and cui["hit2Mode"] == "live" and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
@@ -6371,16 +6375,58 @@ def t_ux_upgrade():
             return out;
         })()""")
         _buy = next((r for r in lgo if "매수전략" in r["strat"]), None)
-        _scalp = next((r for r in lgo if "단타 매도전략" in r["strat"]), None)
-        _manual = next((r for r in lgo if "수동 매도전략" in r["strat"]), None)
-        check("#3398·#3403~#3405·#3409 매수·매도 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략 · 매수 줄 수익률·수익금액 `—`(0%·공백 혼용 없음) · 매수전략/매도전략 표시",
+        _scalp = next((r for r in lgo if "매도전략" in r["strat"] and "익절" in r["strat"]), None)
+        _manual = next((r for r in lgo if "매도전략" in r["strat"] and "수동" in r["strat"]), None)
+        check("#3398·#3403~#3405·#3409 → #4626~#4633·#4638 매수·매도 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략 · 매수 줄 수익률·수익금액 `—`(0%·공백 혼용 없음) · 매수전략/매도전략 자리에 실제 전략명(탭 이름 스윙/단타 아님)",
               len(lgo) == 3 and all(r["cls"][:6] == ["tl-t", "tl-side", "tl-name", "tl-ret", "tl-pnl", "tl-strat"] for r in lgo)
               and bool(_buy) and bool(_scalp) and bool(_manual)
               and _buy["name"] == "삼성전자" and _buy["ret"] == "—" and _buy["pnl"] == "—" and "zero" in _buy["retCls"] and "zero" in _buy["pnlCls"]
-              and _buy["strat"] == "스윙 매수전략" and _buy["ret"] != "0%"
-              and _scalp["ret"] == "+5.50%" and _scalp["pnl"] == "+38,587원" and "up" in _scalp["retCls"] and "up" in _scalp["pnlCls"] and _scalp["strat"] == "단타 매도전략"
-              and _manual["ret"] == "-1.48%" and _manual["pnl"] == "-3,000원" and "down" in _manual["retCls"] and "down" in _manual["pnlCls"] and _manual["strat"] == "수동 매도전략"
+              and _buy["strat"] == "매수전략 스윙 확정돌파" and _buy["ret"] != "0%"
+              and _scalp["ret"] == "+5.50%" and _scalp["pnl"] == "+38,587원" and "up" in _scalp["retCls"] and "up" in _scalp["pnlCls"] and _scalp["strat"] == "매도전략 익절"
+              and _manual["ret"] == "-1.48%" and _manual["pnl"] == "-3,000원" and "down" in _manual["retCls"] and "down" in _manual["pnlCls"] and _manual["strat"] == "매도전략 수동 매도"
               and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:360])
+
+        # #4626~#4633·#4638·#4640~#4641 전략명 표기(JS)·로그 표 일시/내용 중앙 정렬 (JS 실행)
+        newui = pg.evaluate("""(() => {
+            const out = {};
+            out.headTxt = [...document.querySelectorAll('#logHead span')].map(x => x.innerText.trim());
+            out.headAlign = [...document.querySelectorAll('#logHead span')].map(x => getComputedStyle(x).textAlign);
+            const s = {fills:[
+                {ts:'2026-12-22T10:00:00', trade_date:'20261222', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'전략매수[RSI 돌파 매수](시뮬레이션)', strategy_name:'RSI 돌파 매수'},
+                {ts:'2026-12-22T11:00:00', trade_date:'20261222', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', qty:10, price:74000, amount:740000, pnl:38587, reason:'전략매도[이평선 이탈 매도](시뮬레이션)', strategy_name:'이평선 이탈 매도'}],
+              logs:{file:'bot_20261222.log', lines:['[2026-12-22 09:00:01] ▲ 전략 매수 조건 충족 — 059270 해성에어로보틱스 [커스텀 매수 · 5/5]', '[2026-12-22 09:01:00] ✔ 매수체결 059270 해성에어로보틱스 10주 @ 10,000원 (전략매수[커스텀 매수](시뮬레이션))']}};
+            showLogTab('trade'); showLogMode('all'); renderLogs(s);
+            const fills = [...document.querySelectorAll('#logBox .tl-row.fill')];
+            out.fillStrat = fills.map(r => ((r.querySelector('.tl-strat') || {}).innerText || '').replace(/\\s+/g, ' ').trim());
+            out.fillTimeAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-t')).textAlign : '';
+            out.fillTitle = fills.length ? fills[0].title : '';
+            showLogTab('all'); renderLogs(s);
+            out.sysStrat = [...document.querySelectorAll('#logBox .tl-row .tl-x .sb-name')].map(x => (x.innerText || '').trim()).filter(Boolean);
+            out.xAlign = (() => { const x = document.querySelector('#logBox .tl-row .tl-x'); return x ? getComputedStyle(x).textAlign : ''; })();
+            renderFills({fills:[{ts:'2026-12-22T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:1, price:70000, amount:70000, pnl:0, reason:'전략매수[RSI 돌파 매수]', strategy_name:'RSI 돌파 매수'}], realized_by_symbol:[]});
+            out.fillsCell = ((document.querySelector('#fillTable tbody td.c-ctr:nth-child(5)') || {}).innerText || '').trim();
+            renderFills(state || {});
+            out.fn = {
+              tabNameNotUsed: strategyNameFor({reason:'전략매수[swing]'}, 'buy', 'swing'),
+              ruleBuy: strategyNameFor({reason:'전략매수[RSI 돌파 매수](시뮬레이션)'}, 'buy', 'swing'),
+              ruleSell: strategyNameFor({reason:'전략매도[이평선 이탈 매도]'}, 'sell', 'swing'),
+              manual: strategyNameFor({reason:'수동 손절'}, 'sell', 'swing'),
+              entryFallback: strategyNameFor({reason:'진입(시뮬레이션)'}, 'buy', 'swing'),
+            };
+            showLogTab('all'); showLogMode('all'); renderLogs(state || {});
+            return out;
+        })()""")
+        check("#4626~#4633·#4638 전략명 표기(JS) — 탭 이름 대신 실제 매수·매도 전략명(전략매수/매도[이름]·수동 매도·진입(시뮬레이션)→설정 매수 전략명) · 전략매수[swing] 같은 탭 키 배제 · 체결내역 전략 칸·로그 줄 반영",
+              newui["fn"]["ruleBuy"] == "RSI 돌파 매수" and newui["fn"]["ruleSell"] == "이평선 이탈 매도"
+              and newui["fn"]["manual"] == "수동 매도" and newui["fn"]["entryFallback"] == "스윙 확정돌파"
+              and newui["fn"]["tabNameNotUsed"] not in ("swing", "스윙", "단타", "scalp", "manual")
+              and newui["fillStrat"] == ["매도전략 이평선 이탈 매도", "매수전략 RSI 돌파 매수"]
+              and "이평선 이탈 매도" in newui["fillTitle"] and newui["fillsCell"] == "RSI 돌파 매수"
+              and "커스텀 매수" in newui["sysStrat"], str(newui)[:420])
+        check("#4640·#4641 로그 표 머리 `일시`·`내용` · 헤더와 일시·내용 셀 가운데 정렬(계산된 text-align center)",
+              newui["headTxt"] == ["일시", "내용"] and newui["headAlign"] == ["center", "center"]
+              and newui["fillTimeAlign"] == "center" and newui["xAlign"] == "center",
+              str({k: newui.get(k) for k in ("headTxt", "headAlign", "fillTimeAlign", "xAlign")})[:260])
 
         logm = pg.evaluate("""(() => {
             const s = {fills:[{ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'}], logs:{file:'bot_20261221.log', lines:[]}};

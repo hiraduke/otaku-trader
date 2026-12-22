@@ -3813,7 +3813,10 @@ class Bot:
                     # 우리가 낸 주문이 체결된 신규 진입
                     opened_date = td
                     origin = "strategy"
-                    reason = f"진입({'실전주문' if self.mode == 'REAL' else '모의주문'} {odno})"
+                    # #4626~#4633·#4638: 전략매수 주문이면 체결 사유에 실제 매수전략 이름(전략매수[이름])을 보존한다
+                    _pnote = str(pend[0].get("note") or "")
+                    reason = (_pnote if re.match(r"^전략(매수|매도)\[", _pnote)
+                              else f"진입({'실전주문' if self.mode == 'REAL' else '모의주문'} {odno})")
                     self.store.clear_pending(code, "buy")
                     self.store.set_plan_status(td, code, "BOUGHT")
                 else:

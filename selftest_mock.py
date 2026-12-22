@@ -728,6 +728,47 @@ def t13_권리보류_미완료_유지():
           and int(hb.get("bal_ok") or 0) == 0)
 
 
+def t14_전략명_보존():
+    print("\n[14] #4626~#4633·#4638 모의 체결 사유에 실제 매수전략 이름 보존")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    from datetime import datetime as _dt
+    d = fresh_dir("11_strat_name")
+    dbp = os.path.join(d, "trades.db")
+    store = kb.Store(dbp)
+    store.add_pending(code="900001", trade_date=TD, side="buy", qty=10, expect_price=10000,
+                      odno="OD9", note="전략매수[RSI 돌파 매수]", ts="2026-12-16T09:10:00")
+    store.add_pending(code="900002", trade_date=TD, side="buy", qty=5, expect_price=5000,
+                      odno="OD10", note="지정가 진입", ts="2026-12-16T09:10:00")
+    store.conn.commit()
+
+    class _Api:
+        def balance(self):
+            return {"holdings": [
+                {"code": "900001", "name": "전략종목", "qty": 10, "avg_price": 10000, "price": 10100},
+                {"code": "900002", "name": "기본종목", "qty": 5, "avg_price": 5000, "price": 5050}]}
+
+    bot = kb.Bot.__new__(kb.Bot)
+    bot.mode = "LIVE"
+    bot.live_trading = True
+    bot.data_dir = d
+    bot.cfg = kb._merge(kb.DEFAULT_SETTINGS, {"stop_loss_pct": -4.0})
+    bot.store = store
+    bot.log = kb.Log(os.path.join(d, "bot.log"), quiet=True)
+    bot.now_fn = lambda: _dt(2026, 12, 16, 10, 5)
+    bot.api = _Api()
+    bot._maintain_corp_action_holds = lambda live, td: None
+    bot.journal = kb.Journal(d, "LIVE")
+    bot.sync_live()
+    fs = store.fills(TD)
+    r1 = next((x["reason"] for x in fs if x["code"] == "900001" and x["side"] == "buy"), "")
+    r2 = next((x["reason"] for x in fs if x["code"] == "900002" and x["side"] == "buy"), "")
+    check("전략매수[...] 주문 체결 사유에 실제 매수전략 이름 보존(전략매수[RSI 돌파 매수])",
+          r1 == "전략매수[RSI 돌파 매수]", r1)
+    check("기본 지정가 진입은 기존 진입(모의주문 ...) 사유 유지 — 대시보드가 설정 매수전략명으로 폴백",
+          r2.startswith("진입(모의주문 OD10)"), r2)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true", help="검증 산출물 폴더 유지")
@@ -762,6 +803,7 @@ def main():
         t11_권리보류_갭하락()
         t12_권리보류_자동해제()
         t13_권리보류_미완료_유지()
+        t14_전략명_보존()
     finally:
         proc.terminate()
         try:
