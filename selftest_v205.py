@@ -920,12 +920,131 @@ def t_strategy_edit_phase1():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_strategy_edit_phase2():
+    print("\n[6] 전략 편집 2단계 — 3단 조건식 편집기(cross_up 판정·이력 요약·20개 보관·되살리기) · 정적 검사")
+    import web_dashboard as wd
+    import rule_engine as re_
+    src = _read("web_dashboard.py")
+
+    # 1) 상향돌파/하향돌파 정규화 + 평가 (단순 기준 조건)
+    rules = {"buy": {"rows": [{"id": "A", "on": True, "join": "AND", "key": "change_pct",
+                               "params": {"op": "cross_up", "value": 5.0}}]}, "sell": {"rows": []}}
+    nr = re_.normalize_rules(rules, strict=True)
+    check("단순 기준 조건(등락률)에 상향돌파(cross_up) 정규화 허용",
+          nr["buy"]["rows"][0]["params"]["op"] == "cross_up", str(nr["buy"]["rows"][0]["params"]))
+    bars = [
+        {"d": "202612150900", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1000, "t": 100000},
+        {"d": "202612150901", "o": 100, "h": 101, "l": 99, "c": 102, "v": 1000, "t": 100000},
+        {"d": "202612150902", "o": 102, "h": 112, "l": 101, "c": 110, "v": 2000, "t": 200000},
+        {"d": "202612150903", "o": 110, "h": 113, "l": 109, "c": 111, "v": 1500, "t": 150000},
+    ]
+    s = re_.Series(bars)
+    e = [re_.eval_rows(nr["buy"]["rows"], s, i) for i in (1, 2, 3)]
+    check("상향돌파 판정 — 전 봉 미충족·이번 봉 처음 기준 이상일 때만 참",
+          (not e[0]["ok"]) and e[1]["ok"] and (not e[2]["ok"]) and "상향돌파" in e[1]["items"][0]["text"],
+          f"{[x['ok'] for x in e]} {e[1]['items'][0]['text']}")
+    rules_down = {"buy": {"rows": [{"id": "A", "on": True, "join": "AND", "key": "change_pct",
+                                    "params": {"op": "cross_down", "value": 0.0}}]}, "sell": {"rows": []}}
+    nr2 = re_.normalize_rules(rules_down, strict=True)
+    bars2 = [
+        {"d": "202612150900", "o": 100, "h": 101, "l": 99, "c": 102, "v": 1000, "t": 100000},
+        {"d": "202612150901", "o": 102, "h": 103, "l": 97, "c": 99, "v": 1000, "t": 100000},
+    ]
+    s2 = re_.Series(bars2)
+    e2 = re_.eval_rows(nr2["buy"]["rows"], s2, 1)
+    check("하향돌파 판정 — 전 봉 기준 이상 · 이번 봉 기준 이하로 처음 내려올 때 참",
+          e2["ok"] and "하향돌파" in e2["items"][0]["text"], e2["items"][0]["text"])
+
+    # 2) 이력 요약·보관·되살리기 (save_config 왕복)
+    d = tempfile.mkdtemp(prefix="otk_v205_se2_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, err = wd.load_watchlist_doc(wl)
+        strats = wd.strategies_from_doc(doc, wd.resolved_settings(doc))
+        strats = json.loads(json.dumps(strats, ensure_ascii=False))
+        sw = next(x for x in strats if x["id"] == "swing_breakout")
+        sw["name"] = "스윙 확정돌파 2단계"
+        sw["params"]["stop_loss_pct"] = -5.5
+        sw["rule_conditions"]["buy"]["rows"][1]["on"] = False
+        sw["rule_conditions"]["buy"]["rows"][0]["params"]["op"] = "cross_up"
+        nd, errs = wd.save_config(wl, doc, None, strats)
+        h = nd.get("strategy_edit_history") or []
+        ch = " ".join(h[0]["changes"]) if h else ""
+        check("저장 시 직전 스냅샷·타임스탬프·한국어 변경 요약을 strategy_edit_history 에 보존",
+              not errs and len(h) == 1 and h[0]["ts"]
+              and "이름 '스윙 확정돌파' → '스윙 확정돌파 2단계'" in ch
+              and "고정 손절 -4 → -5.5" in ch and "매수 조건 B 켜짐 → 꺼짐" in ch
+              and "상향돌파" in ch and len(h[0]["strategies"]) >= 2, ch[:160])
+        check("숫자 타입만 다른 값(0 ↔ 0.0)은 바뀜으로 세지 않는다 (요약에 불필요한 항목 없음)",
+              len(h[0]["changes"]) <= 8, f"n_changes={len(h[0]['changes'])}")
+        same = json.loads(json.dumps(nd["strategies"], ensure_ascii=False))
+        nd_same, e_same = wd.save_config(wl, nd, None, same)
+        check("바뀐 내용이 없는 저장은 이력을 늘리지 않는다",
+              not e_same and len(nd_same.get("strategy_edit_history") or []) == 1,
+              str(len(nd_same.get("strategy_edit_history") or [])))
+        nd_r, e_r = wd.save_config(wl, nd_same, None, h[0]["strategies"])
+        sw_r = next(x for x in nd_r["strategies"] if x["id"] == "swing_breakout")
+        h_r = nd_r.get("strategy_edit_history") or []
+        check("지난 버전 되살리기 — 저장 직전 스냅샷 복원 + 되살리기도 이력에 남아 다시 되돌릴 수 있음",
+              not e_r and sw_r["name"] == "스윙 확정돌파" and sw_r["params"]["stop_loss_pct"] == -4.0
+              and sw_r["rule_conditions"]["buy"]["rows"][1]["on"] is not False and len(h_r) == 2,
+              f"name={sw_r['name']} hist={len(h_r)}")
+        # 최대 20개 보관 (25번 저장)
+        wl_cap = os.path.join(d, "watchlist_cap.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl_cap)
+        doc_c, _ = wd.load_watchlist_doc(wl_cap)
+        base_list = json.loads(json.dumps(wd.strategies_from_doc(doc_c, wd.resolved_settings(doc_c)), ensure_ascii=False))
+        cur_doc = doc_c
+        for i in range(25):
+            arr = json.loads(json.dumps(base_list, ensure_ascii=False))
+            next(x for x in arr if x["id"] == "swing_breakout")["name"] = f"스윙 확정돌파 {i + 1}"
+            cur_doc, er = wd.save_config(wl_cap, cur_doc, None, arr)
+            assert not er, er
+        hc = cur_doc.get("strategy_edit_history") or []
+        check("버전 이력은 최대 최근 20개까지만 보관(25번 저장 → 20개 · 최신이 앞)",
+              len(hc) == 20 and "스윙 확정돌파 25" in hc[0]["summary"] and hc[0]["ts"] >= hc[-1]["ts"],
+              f"n={len(hc)} first={hc[0]['summary'][:40]}")
+        hf = json.load(open(wl_cap, encoding="utf-8")).get("strategy_edit_history") or []
+        check("watchlist.json 파일에 strategy_edit_history 키로 저장(최대 20개)",
+              len(hf) == 20 and isinstance(hf[0].get("strategies"), list), f"file_hist={len(hf)}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 3) 화면 정적 검사
+    check("전략 편집 모달 — 탭 3개(기본 설정·조건식·버전 이력)와 3단 조건식 편집기 영역",
+          all(k in src for k in ('data-setab="basic"', 'data-setab="cond"', 'data-setab="history"',
+                                'data-setabbody="basic"', 'data-setabbody="cond"', 'data-setabbody="history"',
+                                'id="ceList"', 'id="ceCatalog"', 'id="ceDetail"', 'id="ceSentence"',
+                                'id="ceGroupTabs"', 'id="ceStratSel"', 'id="ceMaster"',
+                                'id="ceAddBuy"', 'id="ceAddSell"', 'id="ceSave"', 'id="ceRevert"')), "")
+    check("조건식 편집기 — 조건 목록(추가·삭제·복제·순서 이동)·지표 검색·세부 설정·읽는 문장 함수",
+          all(k in src for k in ('function ceRowSentence(', 'function ceAddCond(', 'function ceDelCond(',
+                                'function ceDupCond(', 'function ceMoveCond(', 'function ceRenderCatalog(',
+                                'function ceRenderDetail(', 'function cePaintSentence(')), "")
+    check("조건 활성 스위치 즉시 저장 — ceToggleOn 이 /api/settings 로 저장하고 실패 시 원복·한국어 오류",
+          'async function ceToggleOn(' in src and '저장 실패 — 원래 상태로 되돌렸습니다' in src
+          and 'cePaintCondError([msg])' in src and 'row.on = before' in src, "")
+    check("탭 매수/매도 전체 활성 토글 — 확인창(ask)에 지금·바뀔 상태·대상 전략·영향 요약, 확인 시에만 저장",
+          'function ceConfirmMaster(' in src and '바뀔 상태' in src and '대상 전략' in src
+          and '전체 ${newOn ? "켜기" : "끄기"} 확인' in src, "")
+    check("버전 이력 탭 — 지난 버전 목록·되살리기 미리보기 확인창·복원 저장",
+          'id="seHistList"' in src and 'function seRenderHistory(' in src and 'function seConfirmRestore(' in src
+          and '지난 버전 되살리기 확인' in src and '되살릴 버전' in src, "")
+    check("화면이 쓰는 조건식 지표 항목·비교 연산자 6종(>,>=,<,<=,상향돌파,하향돌파) 표시",
+          'cross_up' in src and '상향돌파' in src and '하향돌파' in src and 'data-cemode="indicator"' in src, "")
+    check("1단계 호환 — 기존 13개 필드·래더·트레일링·미리보기·기본값 초기화·되돌리기 유지",
+          'STRATEGY_EDIT_FIELDS' in src and 'id="seFields"' in src and 'id="sePvList"' in src
+          and 'id="seResetDefault"' in src and 'id="seRevert"' in src and 'id="seSave"' in src, "")
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
     t_chart_boundary_and_ui()
     t_ui_polish_static()
     t_strategy_edit_phase1()
+    t_strategy_edit_phase2()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
