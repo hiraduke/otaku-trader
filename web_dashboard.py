@@ -13905,9 +13905,9 @@ function drawChart(){
     window.__guideBlinkT = null;
   }
 
-  // ---- 타점 세로 점선 (#5353: 캔들 뒤 레이어 — 점선이 캔들 몸통·꼬리를 가리지 않게 캔들보다 먼저 그린다)
-  // #5351·#5355·#5356: 한 봉에 매수·매도가 여러 건이어도 세로 점선은 방향별 1개만 — 봉+방향으로 묶는다.
-  //   묶어서 그리되 원본 이벤트는 버리지 않는다 (#5352: 정보박스·툴팁은 날짜+방향의 원본 전부를 그대로 나열).
+  // ---- 타점 마커 그룹 (#5351·#5355·#5356 → #5402~#5406): 한 봉+방향의 체결을 하나로 묶는다 (그리기 전용, 원본 이벤트는 그대로 유지 #5352)
+  //   · 세로 점선 없음 (#5402·#5405: 점선이 캔들 꼬리를 가려서 제거) — 작은 점(체결가) + 꼬리 바로 바깥의 삼각형만
+  //   · 묶어서 그리되 원본 이벤트는 버리지 않는다 (#5352: 정보박스·툴팁은 날짜+방향의 원본 전부를 그대로 나열).
   const idxOf = dt => { const k = bars.findIndex(b=>b.d===dt); return k<0 ? null : k; };
   const tri = (x, y, dir, color, size) => {
     g.save(); g.fillStyle = color; g.beginPath();
@@ -13917,10 +13917,10 @@ function drawChart(){
   };
   // 계좌 모드별(가상·모의·실전) 타점 — 모드 토글(CH.modes) · 전략 체크박스(CH.strats) · 미체결 ◇
   const MK_BUY = "#ff5d6c", MK_SELL = "#5c9dff";
+  const DOT_R = 2.4, TRI_SIZE = 3.8, TRI_GAP = 8;   // #5404: 점은 작게 · #5406: 삼각형은 꼬리 바로 바깥 8px
   const mkByMode = (d.markers && d.markers.by_mode) || {dry: {buys: (d.markers&&d.markers.buys)||[], sells: (d.markers&&d.markers.sells)||[], unfilled: (d.markers&&d.markers.unfilled)||[]}};
   const chHoverMk = CH.hoverMarker;
   const stratOff = m => (CH.strats && CH.strats[m.strategy || "swing"] === false);
-  const triY = panM.y + panM.h - 7, sellTriY = panM.y + 7;
   const mkGroups = { buy: new Map(), sell: new Map() };   // key: 봉 인덱스 → {i, side, items[], primary}
   Object.keys(mkByMode).forEach(mkMode => {
     if (CH.modes && CH.modes[mkMode] === false) return;
@@ -13939,29 +13939,20 @@ function drawChart(){
     grp.primary = grp.items[0];
   }));
   const mkX = grp => X(grp.i);
-  const mkY = grp => {
-    const m = grp.primary, i = grp.i;
-    const p = (m.price && m.price > 0) ? m.price : (grp.side === "buy" ? bars[i].l : bars[i].h);
+  // #5406: 삼각형은 캔들에서 멀리(화면 끝)가 아니라 꼬리 바로 바깥 TRI_GAP px — 매수 ▲는 저가 아래, 매도 ▼는 고가 위
+  const mkTriY = grp => {
+    const b = bars[grp.i];
     return grp.side === "buy"
-      ? Math.max(panM.y + 4, Math.min(panM.y + panM.h - 12, Y(p)))
-      : Math.max(panM.y + 12, Math.min(panM.y + panM.h - 4, Y(p)));
+      ? Math.min(panM.y + panM.h - 3, Y(b.l) + TRI_GAP)
+      : Math.max(panM.y + 3, Y(b.h) - TRI_GAP);
+  };
+  const mkDotY = (grp, m) => {
+    const b = bars[grp.i];
+    const p = (m.price && m.price > 0) ? m.price : (grp.side === "buy" ? b.l : b.h);
+    return Math.max(panM.y + 3, Math.min(panM.y + panM.h - 3, Y(p)));
   };
   const mkDim = grp => (chHoverMk && chHoverMk.date === grp.primary.date && chHoverMk.side !== grp.side) ? 0.22 : 1;
   const mkHot = grp => !!(chHoverMk && chHoverMk.date === grp.primary.date && chHoverMk.side === grp.side);
-  mkGroups.buy.forEach(grp => {
-    const x = mkX(grp), yDot = mkY(grp), dim = mkDim(grp);
-    g.save(); g.globalAlpha = dim;
-    g.strokeStyle = MK_BUY; g.lineWidth = 1; g.setLineDash([3,3]);
-    g.beginPath(); g.moveTo(x, yDot); g.lineTo(x, triY - 5); g.stroke();
-    g.setLineDash([]); g.restore();
-  });
-  mkGroups.sell.forEach(grp => {
-    const x = mkX(grp), yDot = mkY(grp), dim = mkDim(grp);
-    g.save(); g.globalAlpha = dim;
-    g.strokeStyle = MK_SELL; g.lineWidth = 1; g.setLineDash([3,3]);
-    g.beginPath(); g.moveTo(x, yDot); g.lineTo(x, sellTriY + 5); g.stroke();
-    g.setLineDash([]); g.restore();
-  });
 
   // ---- 캔들 (보조지표 선 뒤 레이어 · 양봉 #d46a74 / 음봉 #6691c4 · 몸통과 위아래 꼬리 또렷하게)
   const bwp = Math.max(1, Math.round(bw));
@@ -13986,46 +13977,70 @@ function drawChart(){
     g.fillRect(bg.x0, top, bg.w, bh);
   });
 
-  // ---- 타점 마커 (#3216·#3217): 매수 = 체결가 빨강 점 + 하단 빨강 ▲ / 매도 = 체결가 파랑 점 + 상단 파랑 ▼
-  // #5351·#5353·#5355: 봉+방향당 점·삼각형·라벨이 각각 1개 (세로 점선은 위 캔들 뒤 패스에서 그렸다)
-  const drawDot = (x, yDot, color, dim) => {
+  // ---- 타점 마커 (#3216·#3217 → #5402~#5406): 세로 점선 없이 체결가마다 작은 점 · 봉+방향당 삼각형 1개 · 매도 라벨 1개
+  //   · 호버된 삼각형의 관련 점들이 반짝인다 (#5403)
+  const mkPulse = () => 0.5 + 0.5 * Math.sin(((Date.now() % 1000) / 1000) * Math.PI * 2);
+  const drawDot = (x, yDot, color, dim, hot) => {
     g.save(); g.globalAlpha = dim;
-    g.fillStyle = color; g.beginPath(); g.arc(x, yDot, 3.6, 0, Math.PI*2); g.fill();
+    if (hot){
+      const pz = mkPulse();
+      g.fillStyle = color; g.globalAlpha = dim * (0.16 + 0.16 * pz);
+      g.beginPath(); g.arc(x, yDot, DOT_R + 2.2 + 2.4 * pz, 0, Math.PI*2); g.fill();
+      g.strokeStyle = "#ffffff"; g.lineWidth = 1.2; g.globalAlpha = dim * (0.45 + 0.55 * pz);
+      g.beginPath(); g.arc(x, yDot, DOT_R + 2.6 + 2.4 * pz, 0, Math.PI*2); g.stroke();
+      g.globalAlpha = dim;
+    }
+    g.fillStyle = color; g.beginPath(); g.arc(x, yDot, DOT_R, 0, Math.PI*2); g.fill();
     g.strokeStyle = "#0b0f15"; g.lineWidth = 1; g.stroke();
     g.restore();
     return yDot;
   };
-  const mkRing = (x, yDot) => {
-    g.save(); g.strokeStyle = "#ffffff"; g.lineWidth = 1.2; g.beginPath(); g.arc(x, yDot, 5.8, 0, Math.PI*2); g.stroke(); g.restore();
+  const mkTriGlow = (x, y) => {   // 호버된 삼각형에도 옅은 반짝임 링
+    const pz = mkPulse();
+    g.save(); g.strokeStyle = "#ffffff"; g.lineWidth = 1; g.globalAlpha = 0.3 + 0.45 * pz;
+    g.beginPath(); g.arc(x, y, 6 + 2 * pz, 0, Math.PI*2); g.stroke(); g.restore();
   };
+  const mkSpread = grp => (k => grp.items.length > 1 ? (k - (grp.items.length - 1) / 2) * 4.5 : 0);
   mkGroups.buy.forEach(grp => {
-    const x = mkX(grp), yDot = mkY(grp), dim = mkDim(grp);
-    drawDot(x, yDot, MK_BUY, dim);
-    g.save(); g.globalAlpha = dim; tri(x, triY, +1, MK_BUY, 5.2); g.restore();
-    if (mkHot(grp)) mkRing(x, yDot);
+    const x0 = mkX(grp), tyc = mkTriY(grp), dim = mkDim(grp), hot = mkHot(grp), sx = mkSpread(grp);
+    grp.items.forEach((m, k) => drawDot(x0 + sx(k), mkDotY(grp, m), MK_BUY, dim, hot));
+    g.save(); g.globalAlpha = dim; tri(x0, tyc, +1, MK_BUY, TRI_SIZE); g.restore();
+    if (hot) mkTriGlow(x0, tyc + TRI_SIZE * 1.7 * 0.55);
   });
-  let lastSellLabelR = -1e9;
+  let lastSellLabel = null;
   [...mkGroups.sell.values()].sort((a, b) => a.i - b.i).forEach(grp => {
-    const x = mkX(grp), yDot = mkY(grp), dim = mkDim(grp);
-    drawDot(x, yDot, MK_SELL, dim);
-    g.save(); g.globalAlpha = dim; tri(x, sellTriY, -1, MK_SELL, 5.2); g.restore();
+    const x0 = mkX(grp), tyc = mkTriY(grp), dim = mkDim(grp), hot = mkHot(grp), sx = mkSpread(grp);
+    grp.items.forEach((m, k) => drawDot(x0 + sx(k), mkDotY(grp, m), MK_SELL, dim, hot));
+    g.save(); g.globalAlpha = dim; tri(x0, tyc, -1, MK_SELL, TRI_SIZE); g.restore();
+    if (hot) mkTriGlow(x0, tyc - TRI_SIZE * 1.7 * 0.55);
     const n = grp.items.length;
     const rl = sellMarkerLabel(grp.primary) + (n > 1 ? ` 외 ${n - 1}` : "");
     g.save(); g.globalAlpha = dim; g.fillStyle = MK_SELL;
     // #4092 점검: '익절'이 '약절'처럼 보이지 않게 한글 글꼴·크기를 분명히 하고 어두운 외곽선을 덧그린다
     g.font = "12.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
     if (slot > 9){
-      // #5355: 이웃 봉 라벨과도 겹치지 않게 — 겹치면 이 라벨은 건너뛴다 (툴팁·정보박스에는 그대로 표시)
+      // #5355: 라벨은 삼각형 바로 위 · 이웃 봉 라벨과 겹치면 이 라벨은 건너뛴다 (툴팁·정보박스에는 그대로 표시)
       const lw = g.measureText(rl).width;
-      if (x - lw / 2 >= lastSellLabelR + 2){
-        g.strokeStyle = "rgba(8,12,18,.9)"; g.lineWidth = 2.4; g.lineJoin = "round"; g.strokeText(rl, x, sellTriY + 19);
-        g.fillText(rl, x, sellTriY + 19);
-        lastSellLabelR = x + lw / 2;
+      const lyAbove = tyc - TRI_SIZE * 1.7 - 10;
+      const ly = lyAbove >= panM.y + 11 ? lyAbove : tyc + 20;   // 위 공간이 없으면(패널 맨 위 봉) 삼각형 아래로
+      const clash = lastSellLabel && (x0 - lw / 2 < lastSellLabel.r + 2) && Math.abs(ly - lastSellLabel.y) < 13;
+      if (!clash){
+        g.strokeStyle = "rgba(8,12,18,.9)"; g.lineWidth = 2.4; g.lineJoin = "round"; g.strokeText(rl, x0, ly);
+        g.fillText(rl, x0, ly);
+        lastSellLabel = { r: x0 + lw / 2, y: ly };
       }
     }
     g.restore();
-    if (mkHot(grp)) mkRing(x, yDot);
   });
+  // #5403: 삼각형 호버 중에는 관련 점 반짝임을 이어 그린다 (호버가 끝나면 타이머 정리)
+  if (CH.hoverMarker && page === "main"){
+    if (!window.__mkPulseT) window.__mkPulseT = setInterval(() => {
+      if (CH.data && CH.data.bars && CH.data.bars.length && CH.hoverMarker && page === "main") drawChart();
+    }, 90);
+  } else if (window.__mkPulseT){
+    try { clearInterval(window.__mkPulseT); } catch(e){}
+    window.__mkPulseT = null;
+  }
   Object.keys(mkByMode).forEach(mkMode => {
     if (CH.modes && CH.modes[mkMode] === false) return;
     const mm = mkByMode[mkMode] || {};
@@ -14395,7 +14410,7 @@ function markerHitTest(mx, my){
   const bars = d.bars.slice(v.start, v.start + v.count);
   const idxOf = {}; bars.forEach((b, i) => { idxOf[b.d] = i; });
   const mk = (d.markers && d.markers.by_mode) || {};
-  const buyTriY = g.panM.y + g.panM.h - 7, sellTriY = g.panM.y + 7;   // drawChart 의 삼각형 위치와 동일
+  const TRI_GAP = 8, TRI_SIZE = 3.8;   // drawChart 와 동일: 삼각형은 캔들 꼬리 바로 바깥 8px (#5406)
   const hitX = Math.max(8, g.slot * 0.55);
   let best = null, bd = 1e9;
   Object.keys(mk).forEach(m => {
@@ -14407,9 +14422,12 @@ function markerHitTest(mx, my){
         const i = idxOf[it.date]; if (i == null) return;
         // #5351·#5355: 한 봉+방향은 삼각형 1개(봉 중심) — 여러 건이어도 같은 x 한 곳만 적중한다
         const x = g.xFor(i);
-        const triY = dir > 0 ? buyTriY : sellTriY;
-        if (Math.abs(mx - x) > hitX || Math.abs(my - triY) > 10) return;   // #4079: 삼각형 포인트 자체만
-        const dist = Math.abs(my - triY) * 10 + Math.abs(mx - x);
+        const b = bars[i];
+        const triY = dir > 0 ? Math.min(g.panM.y + g.panM.h - 3, g.yFor(b.l) + TRI_GAP)
+                             : Math.max(g.panM.y + 3, g.yFor(b.h) - TRI_GAP);
+        const cy = triY + dir * TRI_SIZE * 1.7 * 0.55;   // 삼각형 무게중심
+        if (Math.abs(mx - x) > hitX || Math.abs(my - cy) > 10) return;   // #4079: 삼각형 포인트 자체만
+        const dist = Math.abs(my - cy) * 10 + Math.abs(mx - x);
         if (dist < bd){ bd = dist; best = Object.assign({side, kind: k, mode: m, _x: x, _y: triY, idx: i}, it); }
       });
     });
