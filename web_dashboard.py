@@ -610,7 +610,7 @@ ALLOW_REAL_NXT_KEY = "allow_real_nxt"
 #: 관심종목 가져오기의 settings 병합에서 허용하는 일반 설정 키 (보호 키 덮어쓰기 방지)
 IMPORT_SETTINGS_SAFE_KEYS = frozenset(DEFAULT_SETTINGS.keys()) | frozenset({
     "collect_schedule", "rule_conditions", "strategy_groups", "scanner",
-    "nxt", "nightly_backup", "strategy_enabled",
+    "nxt", "nightly_backup", "strategy_enabled", "order_settings",
 })
 
 
@@ -905,6 +905,13 @@ def apply_settings_patch(settings, patch, trust_real=False):
             out["order_type"] = ot
         else:
             errs.append("주문 호가 방식은 지정가(limit) 또는 시장가(market) 중 하나입니다.")
+    # 전략 편집 3단계 — 계정 공통 주문 설정 레이어(기본 주문유형·틱 오프셋·분할 기본값·일일 최대 주문·시간대 가드)
+    if "order_settings" in patch and patch["order_settings"] is not None:
+        oerrs = []
+        parsed = parse_order_settings(patch["order_settings"], oerrs)
+        errs.extend(oerrs)
+        if not oerrs:
+            out["order_settings"] = parsed
     # ---- v2: 데이터 수집 스케줄 / 조건식(JSON) / 전략 그룹 탭
     if "collect_schedule" in patch and patch["collect_schedule"] is not None:
         raw = patch["collect_schedule"]
@@ -1156,6 +1163,8 @@ def normalize_strategy(s):
     # #2857·#2860·#2864: 전략별 조건식(매수/매도 규칙)을 전략 객체에 함께 보관한다
     if isinstance(s.get("rule_conditions"), dict):
         out["rule_conditions"] = safe_rules(s.get("rule_conditions"))
+    # 전략 편집 3단계 — 전략별 매수/매도 주문 설정(조건별 시간대·금액/비율·주문유형·틱 오프셋)
+    out["order_rules"] = normalize_order_rules(s.get("order_rules"))
     return out
 
 
@@ -1204,6 +1213,238 @@ STRATEGY_EDIT_TOGGLES = [
 STRATEGY_EDIT_TIMES = [{"key": "session_start", "label": "매수 시작"},
                        {"key": "session_end", "label": "매수 종료"}]
 
+# ---------------------------------------------------------------- 전략 편집 3단계 (주문 설정 2단 · 계정 공통 + 전략별 매수/매도)
+# #5108·#5144 예고 범위 — 조건별 시간대·금액/비율·주문유형·틱 오프셋 표, 현재가+틱(KRX 호가단위) 예시,
+# 조건 충족 시 가상/모의 주문 미리 테스트(읽기 전용 dry-run).
+# 이 설정은 대시보드 저장 설정 레이어(order_settings · 전략별 order_rules)로만 동작하며
+# 실전 주문 안전 게이트(kis_bot.py·dash_auth.py·remote_guard.py·nxt_strategy.py)는 건드리지 않는다.
+ORDER_SETTINGS_DEFAULT = {
+    "default_order_type": "limit",
+    "default_offset_ticks": 0,
+    "split_default_count": 1,
+    "split_default_gap_pct": 0.0,
+    "split_default_dir": "down",
+    "daily_max_orders": 0,
+    "guard_enabled": True,
+    "guard_start": "09:00",
+    "guard_end": "15:20",
+}
+ORDER_ROWS_PER_SIDE = 10
+ORDER_AMOUNT_KRW_MIN = 100_000
+ORDER_AMOUNT_KRW_MAX = 100_000_000
+ORDER_PCT_MIN = 1.0
+ORDER_PCT_MAX = 100.0
+ORDER_OFFSET_MIN, ORDER_OFFSET_MAX = -10, 10
+ORDER_DAILY_MAX_LIMIT = 100
+ORDER_TYPES = (("limit", "지정가"), ("market", "시장가"))
+ORDER_AMOUNT_KINDS = (("krw", "금액(원)"), ("pct", "비율(%)"))
+ORDER_SPLIT_DIRS = (("down", "아래로"), ("both", "위아래"))
+ORDER_TIME_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+ORDER_TYPE_TEXT = {"limit": "지정가", "market": "시장가"}
+
+
+def _order_hhmm(v):
+    """HH:MM(00:00~23:59) 형식인지."""
+    return bool(ORDER_TIME_RE.fullmatch(str(v or "").strip()))
+
+
+def _order_rule_letter(i):
+    """조건 행 문자 — 0→A, 1→B … 25→Z, 26→AA (조건식 편집기와 같은 규칙)."""
+    s = ""
+    n = int(i)
+    while True:
+        s = chr(65 + (n % 26)) + s
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return s
+
+
+def _order_rules_empty():
+    return {"buy": {"rows": []}, "sell": {"rows": []}}
+
+
+def normalize_order_settings(raw):
+    """계정 공통 주문 설정 읽기용 정규화 (잘못된 값은 기본값 — 저장 검증은 parse_order_settings)."""
+    out = dict(ORDER_SETTINGS_DEFAULT)
+    if not isinstance(raw, dict):
+        return out
+    ot = str(raw.get("default_order_type") if raw.get("default_order_type") not in (None, "")
+             else out["default_order_type"]).strip().lower()
+    out["default_order_type"] = ot if ot in ("limit", "market") else "limit"
+    try:
+        out["default_offset_ticks"] = max(-5, min(5, int(round(float(
+            str(raw.get("default_offset_ticks", 0)).replace(",", "").strip() or 0)))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["split_default_count"] = max(1, min(5, int(round(float(
+            str(raw.get("split_default_count", 1)).replace(",", "").strip() or 1)))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["split_default_gap_pct"] = round(max(0.0, min(10.0, float(
+            str(raw.get("split_default_gap_pct", 0)).replace(",", "").strip() or 0))), 2)
+    except (TypeError, ValueError):
+        pass
+    out["split_default_dir"] = "both" if str(raw.get("split_default_dir") or "").strip().lower() == "both" else "down"
+    try:
+        out["daily_max_orders"] = max(0, min(ORDER_DAILY_MAX_LIMIT, int(round(float(
+            str(raw.get("daily_max_orders", 0)).replace(",", "").strip() or 0)))))
+    except (TypeError, ValueError):
+        pass
+    ge = raw.get("guard_enabled", True)
+    if isinstance(ge, str):
+        ge = ge.strip().lower() not in ("0", "false", "no", "off", "")
+    out["guard_enabled"] = bool(ge)
+    gs, gend = str(raw.get("guard_start") or "09:00").strip(), str(raw.get("guard_end") or "15:20").strip()
+    out["guard_start"] = gs if _order_hhmm(gs) else "09:00"
+    out["guard_end"] = gend if _order_hhmm(gend) else "15:20"
+    return out
+
+
+def parse_order_settings(raw, errors=None):
+    """계정 공통 주문 설정 검증·정규화 — 잘못된 값은 한국어 오류를 남기고 저장을 막는다."""
+    errs = errors if errors is not None else []
+    out = dict(ORDER_SETTINGS_DEFAULT)
+    if not isinstance(raw, dict):
+        errs.append("주문 공통 설정 형식이 올바르지 않습니다.")
+        return out
+    ot = str(raw.get("default_order_type") if raw.get("default_order_type") not in (None, "") else "limit").strip().lower()
+    if ot not in ("limit", "market"):
+        errs.append("주문 공통: 기본 주문유형은 지정가(limit) 또는 시장가(market) 중 하나입니다.")
+    else:
+        out["default_order_type"] = ot
+
+    def _int_field(key, label, lo, hi):
+        v = raw.get(key, ORDER_SETTINGS_DEFAULT[key])
+        if v in (None, ""):
+            v = ORDER_SETTINGS_DEFAULT[key]
+        try:
+            x = float(str(v).replace(",", "").strip())
+            if x != x or x in (float("inf"), float("-inf")):
+                raise ValueError
+        except (TypeError, ValueError):
+            errs.append(f"주문 공통: {label} 값은 정수로 적어 주세요.")
+            return None
+        if abs(x - round(x)) > 1e-9:
+            errs.append(f"주문 공통: {label} 값은 정수로 적어 주세요.")
+            return None
+        x = int(round(x))
+        if x < lo or x > hi:
+            errs.append(f"주문 공통: {label} 값은 {lo:,}~{hi:,} 사이로 넣어 주세요.")
+            return None
+        return x
+
+    x = _int_field("default_offset_ticks", "기본 틱 오프셋", -5, 5)
+    if x is not None:
+        out["default_offset_ticks"] = x
+    x = _int_field("split_default_count", "분할 주문 기본 횟수", 1, 5)
+    if x is not None:
+        out["split_default_count"] = x
+    x = _int_field("daily_max_orders", "일일 최대 주문 횟수", 0, ORDER_DAILY_MAX_LIMIT)
+    if x is not None:
+        out["daily_max_orders"] = x
+    gap = raw.get("split_default_gap_pct", 0.0)
+    if gap in (None, ""):
+        gap = 0.0
+    try:
+        gx = float(str(gap).replace(",", "").strip())
+        if gx != gx or gx in (float("inf"), float("-inf")):
+            raise ValueError
+        if not (0.0 <= gx <= 10.0):
+            errs.append("주문 공통: 분할 가격 간격은 0~10% 사이로 넣어 주세요.")
+        else:
+            out["split_default_gap_pct"] = round(gx, 2)
+    except (TypeError, ValueError):
+        errs.append("주문 공통: 분할 가격 간격 값은 숫자로 적어 주세요.")
+    sd = str(raw.get("split_default_dir") if raw.get("split_default_dir") not in (None, "") else "down").strip().lower()
+    if sd not in ("down", "both"):
+        errs.append("주문 공통: 분할 배치 방향은 아래로(down) 또는 위아래(both) 중 하나입니다.")
+    else:
+        out["split_default_dir"] = sd
+    ge = raw.get("guard_enabled", True)
+    if isinstance(ge, str):
+        ge = ge.strip().lower() not in ("0", "false", "no", "off", "")
+    out["guard_enabled"] = bool(ge)
+    gs = str(raw.get("guard_start") if raw.get("guard_start") not in (None, "") else "09:00").strip()
+    gend = str(raw.get("guard_end") if raw.get("guard_end") not in (None, "") else "15:20").strip()
+    ok_gs, ok_ge = _order_hhmm(gs), _order_hhmm(gend)
+    if not ok_gs:
+        errs.append("주문 공통: 시간대 가드 시작 시각은 HH:MM (예: 09:00) 형식으로 넣어 주세요.")
+    if not ok_ge:
+        errs.append("주문 공통: 시간대 가드 종료 시각은 HH:MM (예: 15:20) 형식으로 넣어 주세요.")
+    if ok_gs and ok_ge:
+        if gend <= gs:
+            errs.append("주문 공통: 시간대 가드 종료 시각은 시작 시각보다 늦어야 합니다 (시간대 역전 불가).")
+        else:
+            out["guard_start"], out["guard_end"] = gs, gend
+    return out
+
+
+def normalize_order_rules(raw):
+    """전략별 주문 설정(매수/매도 행 목록) 읽기용 정규화 — 검증은 validate_order_rules."""
+    out = _order_rules_empty()
+    if not isinstance(raw, dict):
+        return out
+    for side in ("buy", "sell"):
+        blk = raw.get(side)
+        rows = blk.get("rows") if isinstance(blk, dict) else None
+        if not isinstance(rows, list):
+            continue
+        clean = []
+        for i, r in enumerate(rows[:ORDER_ROWS_PER_SIDE]):
+            if not isinstance(r, dict):
+                continue
+            try:
+                cond = int(float(str(r.get("cond", -1)).strip()))
+            except (TypeError, ValueError):
+                cond = -1
+            kind = str(r.get("amount_kind") or "krw").strip().lower()
+            if kind not in ("krw", "pct"):
+                kind = "krw"
+            try:
+                amt = float(str(r.get("amount", 0)).replace(",", "").strip() or 0)
+            except (TypeError, ValueError):
+                amt = 0.0
+            amt = round(amt, 2) if kind == "pct" else int(round(amt))
+            ot = str(r.get("order_type") or "limit").strip().lower()
+            if ot not in ("limit", "market"):
+                ot = "limit"
+            try:
+                off = int(round(float(str(r.get("offset_ticks", 0)).replace(",", "").strip() or 0)))
+            except (TypeError, ValueError):
+                off = 0
+            clean.append({
+                "id": str(r.get("id") or (i + 1))[:8],
+                "on": bool(r.get("on", True)),
+                "cond": max(-1, cond),
+                "start": str(r.get("start") or "09:00").strip()[:5],
+                "end": str(r.get("end") or "15:20").strip()[:5],
+                "amount_kind": kind, "amount": amt,
+                "order_type": ot, "offset_ticks": off,
+            })
+        out[side]["rows"] = clean
+    return out
+
+
+def order_payload():
+    """주문 설정 탭이 쓰는 기본값·범위·선택 목록 (JSON 직렬화 가능)."""
+    return {
+        "defaults": dict(ORDER_SETTINGS_DEFAULT),
+        "row_defaults": {"on": True, "cond": -1, "start": "09:00", "end": "15:20",
+                         "amount_kind": "krw", "order_type": "limit", "offset_ticks": 0},
+        "limits": {"rows_per_side": ORDER_ROWS_PER_SIDE,
+                   "amount_krw_min": ORDER_AMOUNT_KRW_MIN, "amount_krw_max": ORDER_AMOUNT_KRW_MAX,
+                   "pct_min": ORDER_PCT_MIN, "pct_max": ORDER_PCT_MAX,
+                   "offset_min": ORDER_OFFSET_MIN, "offset_max": ORDER_OFFSET_MAX,
+                   "daily_max_orders": ORDER_DAILY_MAX_LIMIT,
+                   "offset_common_min": -5, "offset_common_max": 5},
+        "order_types": [list(x) for x in ORDER_TYPES],
+        "amount_kinds": [list(x) for x in ORDER_AMOUNT_KINDS],
+        "split_dirs": [list(x) for x in ORDER_SPLIT_DIRS],
+    }
+
 
 def _num_text(v):
     """오류 문구용 숫자 표기 — 100000000 → '100,000,000' · -50.0 → '-50'."""
@@ -1224,6 +1465,7 @@ def strategy_edit_payload():
         "times": STRATEGY_EDIT_TIMES,
         "ladder": STRATEGY_EDIT_LADDER_SPEC,
         "trail": {k: {"label": v[0], "min": v[1], "max": v[2]} for k, v in STRATEGY_EDIT_TRAIL_SPEC.items()},
+        "order": order_payload(),
     }
 
 
@@ -1318,7 +1560,103 @@ def validate_strategy_edit(st, raw, errors):
             tr[k] = v
         if "zone_low_pct" in tr and "zone_high_pct" in tr and tr["zone_high_pct"] <= tr["zone_low_pct"]:
             errors.append(f"{name}: 트레일링 구간 경계 수익률은 시작 수익률보다 커야 합니다.")
+    # 전략 편집 3단계 — 주문 설정(조건별 시간대·금액/비율·주문유형·틱 오프셋) 한국어 검증
+    validate_order_rules(name, st, raw.get("order_rules"), errors)
     return errors
+
+
+def validate_order_rules(name, st, raw_or, errors):
+    """전략별 주문 설정 행 목록 검증 — 시간대 형식·역전 방지, 금액/비율 범위, 정수, 시장가 틱 0, 조건 번호."""
+    if raw_or in (None, ""):
+        return
+    if not isinstance(raw_or, dict):
+        errors.append(f"{name}: 주문 설정 형식이 올바르지 않습니다.")
+        return
+    for side, side_kr in (("buy", "매수"), ("sell", "매도")):
+        blk = raw_or.get(side)
+        if blk is None:
+            continue
+        if not isinstance(blk, dict):
+            errors.append(f"{name}: {side_kr} 주문 설정 형식이 올바르지 않습니다.")
+            continue
+        rows = blk.get("rows")
+        if rows is None:
+            continue
+        if not isinstance(rows, list):
+            errors.append(f"{name}: {side_kr} 주문 행 목록 형식이 올바르지 않습니다.")
+            continue
+        if len(rows) > ORDER_ROWS_PER_SIDE:
+            errors.append(f"{name}: {side_kr} 주문 행은 최대 {ORDER_ROWS_PER_SIDE}개까지 넣을 수 있습니다.")
+        rule_rows = ((st.get("rule_conditions") or {}).get(side) or {}).get("rows") or []
+        for i, row in enumerate(rows[:ORDER_ROWS_PER_SIDE + 1], 1):
+            lbl = f"{name}: {side_kr} 주문 {i}행"
+            if not isinstance(row, dict):
+                errors.append(f"{lbl} 형식이 올바르지 않습니다.")
+                continue
+            start = str(row.get("start") or "").strip()
+            end = str(row.get("end") or "").strip()
+            ok_s, ok_e = _order_hhmm(start), _order_hhmm(end)
+            if not ok_s:
+                errors.append(f"{lbl} 시작 시간은 09:00 형식(HH:MM)으로 넣어 주세요.")
+            if not ok_e:
+                errors.append(f"{lbl} 종료 시간은 09:00 형식(HH:MM)으로 넣어 주세요.")
+            if ok_s and ok_e and end <= start:
+                errors.append(f"{lbl} 종료 시간은 시작 시간보다 늦어야 합니다 (시간대 역전 불가).")
+            kind = str(row.get("amount_kind") if row.get("amount_kind") not in (None, "") else "krw").strip().lower()
+            if kind not in ("krw", "pct"):
+                errors.append(f"{lbl} 구분은 금액(원) 또는 비율(%) 중 하나입니다.")
+                kind = "krw"
+            amt_raw = row.get("amount")
+            amt = None
+            if amt_raw is None or str(amt_raw).strip() == "":
+                errors.append(f"{lbl} {'금액' if kind == 'krw' else '비율'} 값을 적어 주세요.")
+            else:
+                try:
+                    amt = float(str(amt_raw).replace(",", "").strip())
+                    if amt != amt or amt in (float("inf"), float("-inf")):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    errors.append(f"{lbl} {'금액' if kind == 'krw' else '비율'} 값은 숫자로 적어 주세요.")
+                    amt = None
+            if amt is not None:
+                if kind == "krw":
+                    if amt < ORDER_AMOUNT_KRW_MIN or amt > ORDER_AMOUNT_KRW_MAX:
+                        errors.append(f"{lbl} 금액은 {ORDER_AMOUNT_KRW_MIN:,}~{ORDER_AMOUNT_KRW_MAX:,}원 사이로 넣어 주세요.")
+                    elif abs(amt - round(amt)) > 1e-9:
+                        errors.append(f"{lbl} 금액은 정수(원)로 적어 주세요.")
+                else:
+                    if amt < ORDER_PCT_MIN or amt > ORDER_PCT_MAX:
+                        errors.append(f"{lbl} 비율은 {_num_text(ORDER_PCT_MIN)}~{_num_text(ORDER_PCT_MAX)}% 사이로 넣어 주세요.")
+            ot = str(row.get("order_type") if row.get("order_type") not in (None, "") else "limit").strip().lower()
+            if ot not in ("limit", "market"):
+                errors.append(f"{lbl} 주문유형은 지정가(limit) 또는 시장가(market) 중 하나입니다.")
+            off_raw = row.get("offset_ticks")
+            off = 0
+            if off_raw not in (None, ""):
+                try:
+                    off = float(str(off_raw).replace(",", "").strip())
+                    if off != off or off in (float("inf"), float("-inf")):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    errors.append(f"{lbl} 틱 오프셋은 정수로 적어 주세요.")
+                    off = None
+            if off is not None:
+                if abs(off - round(off)) > 1e-9:
+                    errors.append(f"{lbl} 틱 오프셋은 정수로 적어 주세요.")
+                elif not (ORDER_OFFSET_MIN <= off <= ORDER_OFFSET_MAX):
+                    errors.append(f"{lbl} 틱 오프셋은 {ORDER_OFFSET_MIN}~+{ORDER_OFFSET_MAX} 사이로 넣어 주세요.")
+                elif ot == "market" and int(round(off)) != 0:
+                    errors.append(f"{lbl} 시장가 주문은 틱 오프셋을 쓸 수 없습니다 (0으로 넣어 주세요).")
+            cond_raw = row.get("cond", -1)
+            if cond_raw not in (None, "", -1, "-1", "all"):
+                try:
+                    ci = int(float(str(cond_raw).strip()))
+                except (TypeError, ValueError):
+                    ci = None
+                if ci is None or ci < 0:
+                    errors.append(f"{lbl} 조건 번호가 올바르지 않습니다.")
+                elif ci >= len(rule_rows):
+                    errors.append(f"{lbl} 조건 {_order_rule_letter(ci)}이(가) 없습니다 — 이 쪽 조건식은 {len(rule_rows)}개입니다.")
 
 
 # ---------------------------------------------------------------- 전략 편집 2단계 (버전 이력 · 지난 버전 되살리기)
@@ -1495,15 +1833,94 @@ def strategy_history_diff(old_list, new_list):
         if isinstance(o.get("rule_conditions"), dict) or isinstance(s.get("rule_conditions"), dict):
             for item in _history_rules_diff(o.get("rule_conditions") or {}, s.get("rule_conditions") or {}):
                 out.append(f"{name}: {item}")
+        # 전략 편집 3단계 — 주문 설정(매수/매도 행) 바꿈도 같은 한국어 변경 요약에 남긴다
+        for item in _history_order_rules_diff(name, o.get("order_rules"), s.get("order_rules")):
+            out.append(item)
     for s in old_list:
         if s.get("id") not in nm:
             out.append(f"{str(s.get('name') or s.get('id'))} 전략 삭제")
     return out
 
 
-def _history_push(new_doc, old_snapshot, new_list, kind="전략 저장"):
-    """방금 저장하기 전의 전략 스냅샷을 이력에 남긴다 (바뀜이 없으면 남기지 않는다)."""
-    changes = strategy_history_diff(old_snapshot, new_list)
+def _history_order_rule_text(row):
+    """주문 행 하나를 사람이 읽는 짧은 문장으로 — '조건 A · 09:00~15:20 · 300,000원 · 지정가 · +2틱'."""
+    kind = str(row.get("amount_kind") or "krw")
+    amt_txt = f"{_num_text(row.get('amount'))}%" if kind == "pct" else f"{_num_text(row.get('amount'))}원"
+    ot = ORDER_TYPE_TEXT.get(str(row.get("order_type") or "limit"), "지정가")
+    try:
+        ci = int(row.get("cond"))
+    except (TypeError, ValueError):
+        ci = -1
+    cond_txt = "전체 조건" if ci < 0 else f"조건 {_order_rule_letter(ci)}"
+    off = _int(row.get("offset_ticks"), 0)
+    return f"{cond_txt} · {row.get('start')}~{row.get('end')} · {amt_txt} · {ot} · {off:+d}틱"
+
+
+def _history_order_rules_diff(name, old_or, new_or):
+    """전략 하나의 주문 설정 행 목록 비교 — 추가·삭제·바뀐 항목을 한국어로."""
+    out = []
+    old_or = normalize_order_rules(old_or)
+    new_or = normalize_order_rules(new_or)
+    for side, side_kr in (("buy", "매수"), ("sell", "매도")):
+        o_rows = old_or[side]["rows"]
+        n_rows = new_or[side]["rows"]
+        for i in range(max(len(o_rows), len(n_rows))):
+            lbl = f"{name}: {side_kr} 주문 {i + 1}행"
+            if i >= len(o_rows):
+                out.append(f"{lbl} 추가 ({_history_order_rule_text(n_rows[i])})")
+                continue
+            if i >= len(n_rows):
+                out.append(f"{lbl} 삭제")
+                continue
+            o, n = o_rows[i], n_rows[i]
+            if o == n:
+                continue
+            bits = []
+            if bool(o.get("on", True)) != bool(n.get("on", True)):
+                bits.append(f"{'켜짐' if o.get('on', True) else '꺼짐'} → {'켜짐' if n.get('on', True) else '꺼짐'}")
+            oc, nc = _int(o.get("cond"), -1), _int(n.get("cond"), -1)
+            if oc != nc:
+                bits.append(f"조건 {('전체 조건' if oc < 0 else _order_rule_letter(oc))} → {('전체 조건' if nc < 0 else _order_rule_letter(nc))}")
+            if str(o.get("start")) != str(n.get("start")) or str(o.get("end")) != str(n.get("end")):
+                bits.append(f"시간대 {o.get('start')}~{o.get('end')} → {n.get('start')}~{n.get('end')}")
+            if o.get("amount_kind") != n.get("amount_kind") or _history_differs(o.get("amount"), n.get("amount")):
+                oa = f"{_num_text(o.get('amount'))}%" if o.get("amount_kind") == "pct" else f"{_num_text(o.get('amount'))}원"
+                na = f"{_num_text(n.get('amount'))}%" if n.get("amount_kind") == "pct" else f"{_num_text(n.get('amount'))}원"
+                bits.append(f"금액/비율 {oa} → {na}")
+            if o.get("order_type") != n.get("order_type"):
+                bits.append(f"주문유형 {ORDER_TYPE_TEXT.get(o.get('order_type'), '지정가')} → {ORDER_TYPE_TEXT.get(n.get('order_type'), '지정가')}")
+            if _int(o.get("offset_ticks"), 0) != _int(n.get("offset_ticks"), 0):
+                bits.append(f"틱 오프셋 {_int(o.get('offset_ticks'), 0):+d} → {_int(n.get('offset_ticks'), 0):+d}")
+            out.append(f"{lbl} " + ", ".join(bits))
+    return out
+
+
+def _history_order_settings_diff(old_os, new_os):
+    """계정 공통 주문 설정 변경 요약 (한국어)."""
+    out = []
+    old_os = normalize_order_settings(old_os)
+    new_os = normalize_order_settings(new_os)
+    labels = {
+        "default_order_type": ("기본 주문유형", lambda v: ORDER_TYPE_TEXT.get(v, str(v))),
+        "default_offset_ticks": ("기본 틱 오프셋", lambda v: f"{_int(v, 0):+d}틱"),
+        "split_default_count": ("분할 주문 기본 횟수", lambda v: f"{v}회"),
+        "split_default_gap_pct": ("분할 가격 간격", lambda v: f"{_num_text(v)}%"),
+        "split_default_dir": ("분할 배치 방향", lambda v: "위아래" if v == "both" else "아래로"),
+        "daily_max_orders": ("일일 최대 주문 횟수", lambda v: f"{v}회"),
+        "guard_enabled": ("시간대 가드", lambda v: "켜짐" if v else "꺼짐"),
+        "guard_start": ("시간대 가드 시작", lambda v: str(v)),
+        "guard_end": ("시간대 가드 종료", lambda v: str(v)),
+    }
+    for k, (lab, fmt) in labels.items():
+        if _history_differs(old_os.get(k), new_os.get(k)):
+            out.append(f"주문 공통: {lab} {fmt(old_os.get(k))} → {fmt(new_os.get(k))}")
+    return out
+
+
+def _history_push(new_doc, old_snapshot, new_list=None, kind="전략 저장", changes=None, order_settings=None):
+    """방금 저장하기 전의 스냅샷·변경 요약을 이력에 남긴다 (바뀜이 없으면 남기지 않는다)."""
+    if changes is None:
+        changes = strategy_history_diff(old_snapshot, new_list)
     if not changes:
         return False
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1517,6 +1934,9 @@ def _history_push(new_doc, old_snapshot, new_list, kind="전략 저장"):
         "summary": " · ".join(changes[:3]) + (f" 외 {len(changes) - 3}건" if len(changes) > 3 else ""),
         "strategies": json.loads(json.dumps(old_snapshot, ensure_ascii=False)),
     }
+    if order_settings is not None:
+        # 3단계 — 되살리기 때 계정 공통 주문 설정도 함께 되돌릴 수 있게 직전 값을 보관한다
+        entry["order_settings"] = normalize_order_settings(order_settings)
     new_doc["strategy_edit_history"] = ([entry] + hist)[:STRATEGY_HISTORY_MAX]
     return True
 
@@ -1550,6 +1970,8 @@ def strategies_from_doc(doc, settings):
     for x in out:
         if not isinstance(x.get("rule_conditions"), dict):
             x["rule_conditions"] = json.loads(json.dumps(base_rules, ensure_ascii=False))
+        if not isinstance(x.get("order_rules"), dict):
+            x["order_rules"] = normalize_order_rules(None)
     return out
 
 
@@ -1632,6 +2054,7 @@ def flat_settings(settings):
                   if nxt_strategy is not None else dict(settings.get("nxt") or {}))
     out["nightly_backup"] = (data_collector.normalize_nightly(settings.get("nightly_backup"))
                              if data_collector is not None else dict(settings.get("nightly_backup") or {}))
+    out["order_settings"] = normalize_order_settings(settings.get("order_settings"))
     return out
 
 
@@ -1738,15 +2161,32 @@ def save_config(path, doc, settings_patch=None, strategies=None, trust_real=Fals
             st2["params"] = {**(st2.get("params") or {}), **(st.get("params") or {})}
             if isinstance(st.get("rule_conditions"), dict):
                 st2["rule_conditions"] = st["rule_conditions"]
+            # 3단계 — 카드의 전략별 주문 설정(매수/매도 행)도 그대로 유지
+            if isinstance(st.get("order_rules"), dict):
+                st2["order_rules"] = normalize_order_rules(st["order_rules"])
             st = st2
         merged.append(st)
     new_doc["strategies"] = merged
-    if strategies is not None:
-        # 전략 편집 2단계 — 저장 직전 스냅샷과 변경 요약을 버전 이력에 보존 (최근 20개)
+    os_patch = bool(isinstance(settings_patch, dict) and "order_settings" in settings_patch)
+    if strategies is not None or os_patch:
+        # 전략 편집 2·3단계 — 저장 직전 스냅샷과 변경 요약을 버전 이력에 보존 (최근 20개)
         # 비교 전에 양쪽을 같은 정규화 규칙으로 맞춰, 없던 기본값이 ‘바뀜’으로 잡히지 않게 한다.
-        old_snapshot = [normalize_strategy(x) for x in strategies_from_doc(doc, resolved_settings(doc))]
+        old_settings = resolved_settings(doc)
+        old_snapshot = [normalize_strategy(x) for x in strategies_from_doc(doc, old_settings)]
         old_snapshot = json.loads(json.dumps(old_snapshot, ensure_ascii=False))
-        _history_push(new_doc, old_snapshot, merged)
+        old_os = normalize_order_settings(old_settings.get("order_settings"))
+        new_os = normalize_order_settings((new_doc.get("settings") or {}).get("order_settings"))
+        changes = []
+        if strategies is not None:
+            changes += strategy_history_diff(old_snapshot, merged)
+        if os_patch:
+            # 계정 공통 주문 설정 바뀜도 같은 이력 요약에 남긴다 (전략 스냅샷 비교로는 잡히지 않으므로 직접 더한다)
+            changes += _history_order_settings_diff(old_os, new_os)
+            # 주문 설정 탭에서 저장한 경우 — 요약 앞쪽에 주문 관련 바뀜이 먼저 보이게 정렬(안정 정렬)
+            changes.sort(key=lambda c: 0 if "주문" in str(c) else 1)
+        _history_push(new_doc, old_snapshot, merged,
+                      kind=("주문 설정 저장" if os_patch else "전략 저장"),
+                      changes=changes, order_settings=old_os)
     # v2.0.5 PR F: 어느 깊이에 있든 allow_real_nxt=true 는 저장되지 않는다.
     # v2.0.6 (#1341·#1355·#1384): 단, 로컬 PC 직접 접속 + confirm_real 로 허용된 저장(trust_real)에서
     #   nxt.allow_real_nxt 가 명시적으로 true 인 경우에만 그 한 곳을 보존한다.
@@ -5048,6 +5488,304 @@ def build_rule_scan(cfg, body):
             "buy_count": sum(1 for x in out if x["ok_buy"]),
             "sell_count": sum(1 for x in out if x["ok_sell"]),
             "scanned": len(results), "notes": notes[:6]}
+
+
+# ---------------------------------------------------------------- 전략 편집 3단계 — 현재가+틱 예시 · 가상/모의 주문 미리 테스트 (읽기 전용)
+def apply_tick_offset(price, ticks):
+    """현재가에서 KRX 호가단위로 n틱 위(+)/아래(-) 가격 — 한 틱씩 단계별로 적용(호가 구간 경계 포함)."""
+    p = int(round(_float(price, 0)))
+    if p <= 0:
+        return 0
+    n = int(round(_float(ticks, 0)))
+    if n == 0:
+        return p
+    for _ in range(abs(n)):
+        if n > 0:
+            p += tick_size(p)
+        else:
+            p = max(1, p - tick_size(max(1, p - 1)))
+    return int(p)
+
+
+def order_price_example(price, order_type="limit", offset_ticks=0):
+    """현재가+틱 예시 — {base, tick, offset_ticks, order_type, price, text}."""
+    base = int(round(_float(price, 0)))
+    tick = tick_size(base) if base > 0 else 0
+    ot = "market" if str(order_type or "").lower() == "market" else "limit"
+    off = 0 if ot == "market" else int(round(_float(offset_ticks, 0)))
+    px = base if ot == "market" else apply_tick_offset(base, off)
+    if base <= 0:
+        text = "현재가를 입력해 주세요"
+    elif ot == "market":
+        text = f"시장가 — 현재가 {base:,}원 기준 예상 (틱 적용 없음 · 호가단위 {tick:,}원)"
+    else:
+        sign = "+" if off >= 0 else ""
+        text = f"{base:,}원 {sign}{off}틱 → {px:,}원 (호가단위 {tick:,}원)"
+    return {"base": base, "tick": tick, "offset_ticks": off, "order_type": ot, "price": px, "text": text}
+
+
+def _sim_order_condition_items(rules, last_bar, side):
+    """마지막 봉에서 그 쪽(매수/매도) 조건 행별 충족 여부 — 조건식 편집기의 조건 A/B/… 와 같다."""
+    rows = ((rules.get(side) or {}).get("rows") or [])
+    items = {str(it.get("id")): it for it in (last_bar.get(side) or []) if isinstance(it, dict)}
+    out = []
+    for i, row in enumerate(rows):
+        letter = str(row.get("id") or _order_rule_letter(i))
+        on = row.get("on", True) is not False
+        it = items.get(letter) or {}
+        out.append({
+            "index": i, "letter": letter, "key": row.get("key"), "on": bool(on),
+            "ok": bool(on and it.get("ok")),
+            "text": (str(it.get("text")) if it.get("text") else ("꺼짐 — 평가 제외" if not on else "평가 결과 없음")),
+        })
+    return out
+
+
+def simulate_order_draft(settings, strategies, strategy_id, side=None, price=0, clock="",
+                         orders_today=0, bars=None, code="", name="", market="", price_source="",
+                         bar_date=""):
+    """2단계 조건식 + 3단계 주문 설정이 맞물려 만드는 가상/모의 주문을 읽기 전용으로 계산한다.
+
+    실제 주문 전송·저장은 하지 않는다(실전 주문 절대 금지). 결과에는 어떤 조건으로 · 몇 시에 ·
+    얼마/몇 주 · 얼마 가격(KRX 호가단위 반영) · 분할 계획 · 안전 가드 판정이 들어간다.
+    """
+    settings = settings if isinstance(settings, dict) else {}
+    strategies = [s for s in (strategies or []) if isinstance(s, dict)]
+    st = next((s for s in strategies if s.get("id") == strategy_id), None)
+    if st is None:
+        raise ValueError("가상 테스트할 전략을 찾지 못했습니다.")
+    st = normalize_strategy(st)
+    order_settings = normalize_order_settings(settings.get("order_settings"))
+    if side in ("buy", "sell"):
+        sd = side
+    else:
+        sd = "sell" if str(st.get("side") or "") == "sell" else "buy"
+    side_kr = "매수" if sd == "buy" else "매도"
+    clock = str(clock or "").strip() or datetime.now().strftime("%H:%M")
+    if not _order_hhmm(clock):
+        raise ValueError("테스트 시각은 HH:MM (예: 10:30) 형식으로 넣어 주세요.")
+    cur_price = int(round(_float(price, 0)))
+    notes = []
+    rules = (rule_engine.normalize_rules(st.get("rule_conditions") or {"buy": {"rows": []}, "sell": {"rows": []}}, strict=False)
+             if rule_engine is not None else {"buy": {"rows": []}, "sell": {"rows": []}})
+    bars = [b for b in (bars or []) if isinstance(b, dict)]
+    cond_available, overall_ok, cond_items, last = False, False, [], {}
+    if len(bars) >= 30 and rule_engine is not None:
+        try:
+            sim = rule_engine.simulate(rules, bars[-300:], extra={"market": market or ""})
+            last = (sim.get("bars") or [{}])[-1]
+            cond_available = True
+            overall_ok = bool(last.get("buy_ok") if sd == "buy" else last.get("sell_ok"))
+            cond_items = _sim_order_condition_items(rules, last, sd)
+            if cur_price <= 0:
+                cur_price = int(round(_float(last.get("c"), 0)))
+                price_source = price_source or "마지막 봉 종가"
+            bar_date = bar_date or str(last.get("d") or "")
+        except Exception as e:
+            notes.append(f"조건식 평가 오류: {type(e).__name__}: {str(e)[:80]}")
+    if not cond_available:
+        cond_items = [{"index": i, "letter": str(r.get("id") or _order_rule_letter(i)), "key": r.get("key"),
+                       "on": r.get("on", True) is not False, "ok": False,
+                       "text": ("조건 평가 봉 데이터 없음 — 조건 충족으로 가정" if r.get("on", True) is not False else "꺼짐 — 평가 제외")}
+                      for i, r in enumerate((rules.get(sd) or {}).get("rows") or [])]
+        overall_ok = True
+        notes.append("조건 평가에 필요한 봉 데이터가 없어 조건은 충족한 것으로 가정했습니다 — 금액·수량·가격 예시만 확인하세요.")
+    if cur_price <= 0:
+        raise ValueError("테스트 현재가를 1원 이상으로 넣어 주세요.")
+
+    # --- 안전 가드(설정 레이어 — 실전 주문 안전 게이트 파일과 무관)
+    guards, guard_ok = [], True
+    if order_settings["guard_enabled"]:
+        ok_t = order_settings["guard_start"] <= clock <= order_settings["guard_end"]
+        guards.append({"key": "guard_time", "label": "시간대 가드", "ok": bool(ok_t),
+                       "text": f"주문 가능 시간대 {order_settings['guard_start']}~{order_settings['guard_end']} · 테스트 시각 {clock} — {'안' if ok_t else '밖'}"})
+        if not ok_t:
+            guard_ok = False
+    else:
+        guards.append({"key": "guard_time", "label": "시간대 가드", "ok": True, "text": "시간대 가드 꺼짐 (제한 없음)"})
+    dmax = int(order_settings["daily_max_orders"] or 0)
+    orders_today = max(0, _int(orders_today, 0))
+    if dmax > 0:
+        ok_d = orders_today < dmax
+        guards.append({"key": "daily_max_orders", "label": "일일 최대 주문 횟수", "ok": bool(ok_d),
+                       "text": f"일일 최대 {dmax}회 · 오늘 이미 {orders_today}회 — {'가능' if ok_d else '한도 초과로 주문 차단'}"})
+        if not ok_d:
+            guard_ok = False
+    else:
+        guards.append({"key": "daily_max_orders", "label": "일일 최대 주문 횟수", "ok": True, "text": "일일 최대 주문 횟수 제한 없음 (0)"})
+
+    orules = normalize_order_rules(st.get("order_rules"))
+    side_rows = ((orules.get(sd) or {}).get("rows") or [])
+    by_index = {c["index"]: c for c in cond_items}
+    candidates, matched = [], None
+    for i, row in enumerate(side_rows, 1):
+        in_time = bool(_order_hhmm(row["start"]) and _order_hhmm(row["end"]) and row["start"] <= clock <= row["end"])
+        cond = _int(row.get("cond"), -1)
+        if cond < 0:
+            cond_ok, cond_label = bool(overall_ok), "전체 조건"
+        else:
+            ci = by_index.get(cond)
+            cond_ok, cond_label = bool(ci and ci["ok"]), f"조건 {_order_rule_letter(cond)}"
+        on = row.get("on", True) is not False
+        ex = order_price_example(cur_price, row.get("order_type"), row.get("offset_ticks"))
+        cand = {"row_no": i, "on": bool(on), "time_window": f"{row['start']}~{row['end']}", "in_time": in_time,
+                "cond": cond, "cond_label": cond_label, "cond_ok": bool(cond_ok),
+                "amount_kind": row["amount_kind"], "amount": row["amount"],
+                "order_type": row["order_type"], "order_type_label": ORDER_TYPE_TEXT.get(row["order_type"], "지정가"),
+                "offset_ticks": row["offset_ticks"], "price": ex["price"], "price_text": ex["text"], "tick": ex["tick"]}
+        candidates.append(cand)
+        if matched is None and on and in_time and cond_ok:
+            matched = (i, row, cond_label, ex)
+
+    result = {
+        "ok": True, "simulated": True, "real_order": False, "saved": False, "mode": "가상/모의 미리 테스트",
+        "notice": "가상/모의 주문 미리 테스트 결과입니다 — 실제 주문은 전송되지 않았고 설정도 저장하지 않았습니다.",
+        "strategy": {"id": st["id"], "name": st.get("name") or st["id"], "side": sd, "side_label": side_kr},
+        "code": code, "name": name, "market": market, "bar_date": bar_date,
+        "clock": clock, "price": cur_price, "price_source": price_source or "입력한 테스트 현재가",
+        "price_example": order_price_example(cur_price, "limit", 0),
+        "conditions": {"available": cond_available, "side_ok": bool(overall_ok), "side_label": side_kr,
+                       "items": cond_items,
+                       "note": ("마지막 봉 기준 실제 조건식 평가" if cond_available else "봉 데이터 없음 — 조건 충족으로 가정")},
+        "guards": guards, "candidates": candidates, "created": False, "reason": "", "order": None,
+        "notes": notes,
+    }
+    if not guard_ok:
+        result["reason"] = "안전 가드에 걸려 주문이 만들어지지 않았습니다 — " + " / ".join(f"{g['label']}: {g['text']}" for g in guards if not g["ok"])
+        return result
+    if not side_rows:
+        result["reason"] = f"{side_kr} 주문 설정 행이 없습니다 — 주문 설정 탭에서 [{side_kr} 주문 행 추가]를 누르세요."
+        return result
+    if matched is None:
+        reasons = []
+        if not any(c["on"] for c in candidates):
+            reasons.append("켜진 주문 행이 없습니다")
+        if not any(c["on"] and c["in_time"] for c in candidates):
+            reasons.append(f"{clock} 시각이 어느 활성 행의 시간대에도 들어가지 않습니다")
+        elif not any(c["on"] and c["in_time"] and c["cond_ok"] for c in candidates):
+            reasons.append("시간대는 맞지만 연결된 조건이 충족되지 않았습니다")
+        result["reason"] = "주문이 만들어지지 않았습니다 — " + " / ".join(reasons or ["조건·시간대에 맞는 활성 행이 없습니다"])
+        return result
+
+    row_no, row, cond_label, ex = matched
+    ot = row["order_type"]
+    oprice = ex["price"]
+    base_budget = _int(st.get("budget_per_symbol"), 0) or _int(settings.get("budget_per_entry"), 2_000_000)
+    if row["amount_kind"] == "pct":
+        amount_krw = int(round(base_budget * _float(row["amount"], 0) / 100.0))
+    else:
+        amount_krw = int(round(_float(row["amount"], 0)))
+    amount_krw = max(0, amount_krw)
+    qty = int(amount_krw // oprice) if oprice > 0 else 0
+    if qty < 1:
+        result["matched"] = {"row_no": row_no, "cond_label": cond_label, "time_window": f"{row['start']}~{row['end']}"}
+        result["reason"] = (f"1회 주문 금액 {amount_krw:,}원이 1주 가격 {oprice:,}원보다 작아 주문 수량이 0주가 됩니다"
+                            " — 금액·비율을 키워 주세요.")
+        return result
+    sp = st.get("params") or {}
+    if int(order_settings.get("split_default_count") or 1) > 1:
+        scount, sgap = int(order_settings["split_default_count"]), _float(order_settings["split_default_gap_pct"], 0.0)
+        sdir, split_src = order_settings["split_default_dir"], "계정 공통 분할 기본값"
+    elif _int(sp.get("split_count"), 1) > 1:
+        scount, sgap, sdir, split_src = (_int(sp.get("split_count"), 1), _float(sp.get("split_gap_pct"), 0.0),
+                                         str(sp.get("split_dir") or "down"), "전략별 분할 설정")
+    else:
+        scount, sgap, sdir, split_src = 1, 0.0, "down", "분할 없음 (단일 주문)"
+    splits, remain = [], qty
+    plan = build_splits(scount, sgap, sdir)
+    for k, (off_pct, weight) in enumerate(plan):
+        sq = remain if k == len(plan) - 1 else int(qty * weight / 100.0)
+        remain = max(0, remain - sq)
+        if ot == "market":
+            stage_px = cur_price
+        else:
+            raw_px = oprice * (1.0 + _float(off_pct, 0.0) / 100.0)
+            t = tick_size(max(1, raw_px))
+            stage_px = int((raw_px // t) * t) if off_pct <= 0 else int(round(raw_px / t) * t)
+            stage_px = max(1, stage_px)
+        splits.append({"step": k + 1, "offset_pct": off_pct, "weight_pct": weight, "qty": max(0, sq),
+                       "price": stage_px, "amount": max(0, sq) * stage_px})
+    result["created"] = True
+    result["matched"] = {"row_no": row_no, "cond_label": cond_label, "time_window": f"{row['start']}~{row['end']}"}
+    result["order"] = {
+        "row_no": row_no, "cond_label": cond_label, "time_window": f"{row['start']}~{row['end']}",
+        "order_type": ot, "order_type_label": ORDER_TYPE_TEXT.get(ot, "지정가"),
+        "offset_ticks": ex["offset_ticks"], "tick": ex["tick"],
+        "price_base": cur_price, "price": oprice, "price_example": ex["text"],
+        "amount_kind": row["amount_kind"], "amount_input": row["amount"], "budget_base": base_budget,
+        "amount_krw": amount_krw, "qty": qty, "amount_used": qty * oprice,
+        "split_source": split_src, "splits": splits,
+    }
+    return result
+
+
+def build_order_simulate(cfg, body):
+    """POST /api/order_simulate — 읽기 전용 가상/모의 주문 미리 테스트 (아무것도 저장·전송하지 않는다)."""
+    body = body if isinstance(body, dict) else {}
+    if rule_engine is None:
+        raise RuntimeError("rule_engine.py 를 찾지 못했습니다.")
+    doc, err = load_watchlist_doc(cfg["watchlist"])
+    if err:
+        raise ValueError(err)
+    settings = resolved_settings(doc)
+    if isinstance(body.get("order_settings"), dict):
+        oerrs = []
+        parsed = parse_order_settings(body["order_settings"], oerrs)
+        if oerrs:
+            raise ValueError(" / ".join(oerrs))
+        settings = dict(settings)
+        settings["order_settings"] = parsed
+    raw_strategies = body.get("strategies") if isinstance(body.get("strategies"), list) else None
+    if raw_strategies is not None:
+        strategies = [normalize_strategy(s) for s in raw_strategies if isinstance(s, dict) and s.get("id")]
+    else:
+        strategies = strategies_from_doc(doc, settings)
+    sid = str(body.get("strategy_id") or "").strip()
+    st = next((s for s in strategies if s.get("id") == sid), None)
+    if st is None:
+        raise ValueError("가상 테스트할 전략을 찾지 못했습니다.")
+    side = str(body.get("side") or "").strip().lower()
+    side = side if side in ("buy", "sell") else ("sell" if str(st.get("side") or "") == "sell" else "buy")
+    symbols = normalize_symbols(doc)
+    code = str(body.get("code") or "").strip().upper()
+    sym = next((s for s in symbols if s["code"] == code), None) if code else None
+    if not code:
+        grp = strat_group_of(st)
+        pick = next((s for s in symbols
+                     if normalize_symbol_strategy(s.get("strategy")) == ("scalp" if grp == "scalp" else "swing")), None)
+        pick = pick or (symbols[0] if symbols else None)
+        sym, code = pick, (pick or {}).get("code") or ""
+    if code and not CODE_RE.match(code):
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
+    if code and sym is None:
+        sym = {"code": code, "name": "", "market": ""}
+    name = (sym or {}).get("name") or code
+    market = (sym or {}).get("market") or ""
+    bars = body.get("bars") if isinstance(body.get("bars"), list) else None
+    bars = [b for b in bars if isinstance(b, dict)][-300:] if bars else []
+    price_source = "입력한 테스트 현재가"
+    if not bars and code:
+        if data_collector is not None:
+            try:
+                bars = [b for b in (data_collector.get_daily_bars(cfg["data_dir"], code, limit=300) or [])
+                        if isinstance(b, dict)]
+            except Exception:
+                bars = []
+        if len(bars) < 30:
+            try:
+                got, *_ = cfg["market"].chart_bars(code, days=300, tf="D")
+                if got:
+                    bars = [b for b in got if isinstance(b, dict)]
+            except Exception:
+                pass
+    price = _int(body.get("price"), 0)
+    if price <= 0 and bars:
+        price = int(round(_float(bars[-1].get("c"), 0)))
+        price_source = "마지막 봉 종가"
+    return simulate_order_draft(settings, strategies, sid, side=side, price=price,
+                                clock=body.get("clock") or "", orders_today=body.get("orders_today"),
+                                bars=bars, code=code, name=name, market=market,
+                                price_source=body.get("price_source") or price_source)
 
 
 def build_strategy_backtest(cfg, body):
@@ -8670,6 +9408,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <button type="button" class="se-tab on" data-setab="basic" role="tab" title="전략별 이름·사용 여부·기본 파라미터 (1단계)">기본 설정</button>
         <button type="button" class="se-tab" data-setab="cond" role="tab" title="3단 조건식 편집기 — 왼쪽 조건 목록 · 가운데 지표 목록 · 오른쪽 세부 설정과 읽는 문장">조건식</button>
         <button type="button" class="se-tab" data-setab="history" role="tab" title="저장할 때마다 보관한 지난 버전과 되살리기">버전 이력 <span class="se-cnt" id="seHistCnt"></span></button>
+        <button type="button" class="se-tab" data-setab="order" role="tab" title="주문 설정 2단 — 계정 공통 + 전략별 매수/매도(시간대·금액/비율·주문유형·현재가+틱 예시) · 가상/모의 주문 미리 테스트">주문 설정</button>
       </div>
       <span class="grow"></span>
       <button class="btn ghost xs" id="seClose" title="닫기 (Esc) — 저장하지 않은 바뀜은 버려집니다">닫기</button>
@@ -8751,6 +9490,74 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       <div class="se-foot">
         <span class="msg" id="seHistMsg">되살리면 지금 상태가 새 이력으로 남아 다시 되돌릴 수 있습니다.</span>
         <button type="button" class="btn ghost xs" id="seHistClose" title="전략 편집 닫기">닫기</button>
+      </div>
+    </div>
+
+    <div class="se-tabbody" data-setabbody="order" hidden>
+      <div class="or-topbar">
+        <div class="or-title">주문 설정 <span class="sub">1단 계정 공통 → 2단 전략별 매수/매도 — 저장은 기존 설정 저장 경로 하나만 탑니다</span></div>
+        <span class="grow"></span>
+        <span class="or-simbadge" title="이 화면의 미리 테스트는 읽기 전용입니다 — 실제 주문·저장 없음">가상/모의 미리 테스트 · 실제 주문 전송 없음</span>
+      </div>
+      <div class="or-scroll" id="orScroll">
+        <section class="or-sec" id="orCommon">
+          <div class="or-sec-h"><span class="or-step">1단</span> 계정 공통 주문 설정 <span class="sub">기본 주문유형 · 기본 틱 오프셋 · 분할 주문 기본값 · 일일 최대 주문 횟수 · 시간대 가드 (대시보드 설정 레이어 — 안전 게이트 파일 무변경)</span></div>
+          <div class="or-grid" id="orCommonFields"></div>
+          <div class="se-err" id="orCommonErr" hidden></div>
+        </section>
+        <section class="or-sec" id="orStrat">
+          <div class="or-sec-h"><span class="or-step">2단</span> 전략별 매수/매도 주문 설정 <span class="sub">조건별 시간대 · 금액(원)/비율(%) · 주문유형 · 틱 오프셋 · 현재가+틱 예시(KRX 호가단위)</span></div>
+          <div class="or-pick-row">
+            <label class="or-pick">전략 <select id="orStratSel" title="주문 설정을 편집할 전략"></select></label>
+            <span class="or-side-tabs" id="orSideTabs" role="tablist" aria-label="매수/매도 주문 표">
+              <button type="button" class="or-side on" data-orside="buy" role="tab">매수 주문</button>
+              <button type="button" class="or-side" data-orside="sell" role="tab">매도 주문</button>
+            </span>
+            <span class="grow"></span>
+            <label class="or-pick">테스트 종목 <select id="orTestCode" title="가상 테스트에 쓸 관심종목 (조건 평가 봉 데이터)"></select></label>
+            <label class="or-pick">테스트 현재가 <input type="number" id="orTestPrice" min="1" step="1" value="50000" style="width:96px"></label>
+            <span class="or-tickbadge" id="orTickBadge"></span>
+            <label class="or-pick">테스트 시각 <input type="time" id="orTestClock" step="60"></label>
+            <label class="or-pick">오늘 주문 <input type="number" id="orTestToday" min="0" max="100" step="1" value="0" style="width:54px"> 회</label>
+          </div>
+          <div class="or-table-wrap">
+            <table class="or-table" id="orTable">
+              <thead>
+                <tr>
+                  <th class="or-c-on">사용</th>
+                  <th class="or-c-cond">조건</th>
+                  <th class="or-c-time">시간대 (HH:MM ~ HH:MM)</th>
+                  <th class="or-c-kind">구분</th>
+                  <th class="or-c-amt">값</th>
+                  <th class="or-c-type">주문유형</th>
+                  <th class="or-c-off">틱 (+/-)</th>
+                  <th class="or-c-ex">현재가+틱 예시</th>
+                  <th class="or-c-act">관리</th>
+                </tr>
+              </thead>
+              <tbody id="orTableBody"></tbody>
+            </table>
+          </div>
+          <div class="or-table-foot">
+            <button type="button" class="btn ghost xs" id="orAddBuy" title="매수 주문 행을 추가합니다">+ 매수 주문 행 추가</button>
+            <button type="button" class="btn ghost xs" id="orAddSell" title="매도 주문 행을 추가합니다">+ 매도 주문 행 추가</button>
+            <span class="sub">행 시간대·조건이 맞고 조건식이 충족될 때만 가상 주문이 만들어집니다 · 행이 없으면 기존 자동매매 기본 방식을 그대로 씁니다</span>
+          </div>
+          <div class="se-err" id="orStratErr" hidden></div>
+        </section>
+        <section class="or-sec" id="orSim">
+          <div class="or-sec-h">가상/모의 주문 미리 테스트 <span class="sub">2단계 조건식 평가 + 3단계 주문 설정 → 어떤 조건으로 · 몇 시에 · 얼마/몇 주 · 얼마 가격(호가단위)으로 주문이 만들어지는지 읽기 전용으로 계산합니다</span></div>
+          <div class="or-sim-bar">
+            <button type="button" class="btn primary xs" id="orSimBtn" title="현재 입력값 그대로 가상/모의 주문을 미리 계산합니다 — 저장·전송 없음">가상/모의 주문 미리 테스트</button>
+            <span class="msg" id="orSimMsg">테스트 현재가·시각을 넣고 [가상/모의 주문 미리 테스트]를 누르세요.</span>
+          </div>
+          <div class="or-sim-out" id="orSimOut"><div class="or-sim-empty">아직 테스트하지 않았습니다 — 조건식(2단계)과 주문 설정(3단계)을 읽어 가상 주문 1건을 계산해 보여 줍니다.</div></div>
+        </section>
+      </div>
+      <div class="se-foot">
+        <span class="msg" id="orMsg">주문 설정을 고친 뒤 [주문 설정 저장]을 누르면 /api/settings 로 저장되고 버전 이력에 남습니다</span>
+        <button type="button" class="btn ghost xs" id="orRevert" title="마지막으로 저장된 주문 설정으로 되돌립니다">되돌리기</button>
+        <button type="button" class="btn primary xs" id="orSave" title="주문 설정(공통 + 전략별)을 저장합니다">주문 설정 저장</button>
       </div>
     </div>
   </div>
@@ -8987,6 +9794,69 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .se-hist-sum{font-size:12px;color:#dbe7f5;margin-top:4px;line-height:1.5}
 .se-hist-chg{font-size:11.5px;color:#9fb0c4;margin-top:3px;line-height:1.55;white-space:pre-wrap}
 .se-hist-empty{font-size:12px;color:var(--muted);padding:14px;text-align:center}
+/* ================= 전략 편집 3단계 — 주문 설정 2단 · 가상/모의 주문 미리 테스트 ================= */
+.or-topbar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);background:#12171d;flex:0 0 auto}
+.or-title{font-size:12.5px;font-weight:600;color:#dbe7f5}
+.or-title .sub{font-weight:400;font-size:11px;color:var(--muted);margin-left:6px}
+.or-simbadge{font-size:10.5px;border:1px solid #35577a;color:#9cc4f0;border-radius:999px;padding:1px 8px;white-space:nowrap}
+.or-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px 12px;display:flex;flex-direction:column;gap:8px}
+.or-sec{border:1px solid var(--line);border-radius:6px;background:#10161d;padding:8px 10px}
+.or-sec-h{font-size:12.5px;font-weight:600;color:#dbe7f5;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.or-sec-h .sub{font-weight:400;font-size:11px;color:var(--muted)}
+.or-step{font-size:10px;border-radius:4px;background:#1d334d;color:#9cc4f0;padding:1px 4px;font-weight:700}
+.or-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:6px 10px}
+.or-f{display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:#9fb0c4}
+.or-f .or-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.or-f .or-l i{font-style:normal;color:var(--muted);margin-left:2px}
+.or-f input,.or-f select{width:100%;margin:0;font-size:12px;padding:3px 6px}
+.or-f .or-chk{display:flex;align-items:center;gap:5px;height:26px;white-space:nowrap}
+.or-pick-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.or-pick{font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.or-pick select,.or-pick input{font-size:12px;padding:3px 6px;margin:0}
+.or-pick select#orStratSel{max-width:220px}
+.or-tickbadge{font-size:11px;color:#9cc4f0;border:1px solid #35577a;border-radius:4px;padding:2px 6px;white-space:nowrap}
+.or-side-tabs{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.or-side{border:0;background:#10151b;color:#9fb0c4;font-size:11.5px;padding:3px 10px;cursor:pointer}
+.or-side.on{background:#1d3a5c;color:#eef6ff;font-weight:600}
+.or-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:5px}
+.or-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
+.or-table th{background:#12171d;color:#9fb0c4;font-weight:600;font-size:11px;text-align:left;padding:4px 5px;border-bottom:1px solid var(--line);white-space:nowrap}
+.or-table td{padding:3px 4px;border-bottom:1px solid #1c232b;vertical-align:middle}
+.or-table tr:last-child td{border-bottom:0}
+.or-table tr.or-off td{opacity:.55}
+.or-c-on{width:38px}.or-c-cond{width:96px}.or-c-time{width:186px}.or-c-kind{width:82px}.or-c-amt{width:112px}.or-c-type{width:86px}.or-c-off{width:66px}.or-c-ex{width:auto}.or-c-act{width:62px}
+.or-table input,.or-table select{width:100%;margin:0;font-size:11.5px;padding:2px 4px}
+.or-table input[type=checkbox]{width:auto}
+.or-time-cell{display:flex;align-items:center;gap:3px}
+.or-time-cell input[type=time]{width:84px}
+.or-ex{font-size:11px;color:#8fe3b8;font-variant-numeric:tabular-nums;line-height:1.35;white-space:normal;word-break:keep-all}
+.or-ex.market{color:#e0c07a}
+.or-ex.bad{color:#ffb3bd}
+.or-ex small{display:block;color:var(--muted);font-size:10px}
+.or-mini{flex:0 0 auto;border:1px solid var(--line);background:#10151b;color:#9fb0c4;border-radius:3px;font-size:10px;line-height:1.5;padding:0 4px;cursor:pointer;margin-left:2px}
+.or-mini:hover{border-color:#5b8fd6;color:#fff}
+.or-mini:disabled{opacity:.35;cursor:default}
+.or-mini.del{color:#e7a4ab;border-color:#4e2a31}
+.or-table-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.or-table-foot .sub{font-size:10.5px;color:var(--muted)}
+.or-empty-row td{text-align:center;color:var(--muted);font-size:11.5px;padding:10px 6px}
+.or-sim-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.or-sim-bar .msg{font-size:11.5px;color:var(--muted)}
+.or-sim-out{border:1px solid var(--line);border-radius:5px;background:#0f1621;padding:8px 10px;font-size:11.5px;color:#cbd5e1;line-height:1.55;min-height:44px}
+.or-sim-empty{color:var(--muted)}
+.or-sim-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+.or-sim-badge{font-size:10.5px;border-radius:999px;padding:1px 8px;border:1px solid #35577a;color:#9cc4f0}
+.or-sim-badge.ok{border-color:#2f6a52;color:#8fe3b8}
+.or-sim-badge.no{border-color:#7a4a2c;color:#e0c07a}
+.or-sim-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 10px;margin-top:6px}
+.or-sim-card{border:1px solid #24303d;border-radius:5px;background:#12171d;padding:6px 8px}
+.or-sim-card b{display:block;font-size:11px;color:#9cc4f0;margin-bottom:2px}
+.or-sim-card .big{font-size:13px;color:#eef6ff;font-weight:700}
+.or-sim-line{margin-top:4px}
+.or-sim-line .ok{color:#8fe3b8}.or-sim-line .no{color:#ffb3bd}
+.or-sim-reason{margin-top:5px;color:#ffb3bd;font-size:11.5px}
+.or-sim-note{margin-top:4px;color:var(--muted);font-size:10.5px}
+.or-split{font-size:11px;color:#c2c8d1;margin-top:2px}
 @media (max-width:1100px){.ce-3col{grid-template-columns:230px 200px minmax(0,1fr)}}
 </style>
 
@@ -17622,7 +18492,7 @@ function chHintShow(on){
 
 
 /* ================= 전략 편집 1단계 (EZTP 스타일) — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 ================= */
-const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false, tab: "basic", history: [], catalog: null, ruleByKey: null, ruleItems: [], ruleCmp: [], tfOptions: null, condGroup: "", selCond: null, catQuery: "", openCats: {}, busyToggle: false};
+const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false, tab: "basic", history: [], catalog: null, ruleByKey: null, ruleItems: [], ruleCmp: [], tfOptions: null, condGroup: "", selCond: null, catQuery: "", openCats: {}, busyToggle: false, orderSettings: null, savedOrderSettings: null, orderSide: "buy", orderSim: null, symbols: null, orderCode: "", orderPrice: 50000, orderClock: "", orderToday: 0, orderDirty: false};
 const SE_TOGGLE_DEF = {close_at_close: false, no_rebuy_after_stop: true};
 function seCur(){ return (SE.list || []).find(x => x.id === SE.sel) || null; }
 function seSavedCur(){ return (SE.saved || []).find(x => x.id === SE.sel) || null; }
@@ -17894,6 +18764,12 @@ async function seReloadMeta(keepList){
     if (Array.isArray(meta.rule_items)) SE.ruleItems = meta.rule_items;
     if (Array.isArray(meta.rule_cmp_options)) SE.ruleCmp = meta.rule_cmp_options;
     if (Array.isArray(meta.strategy_edit_history)) SE.history = meta.strategy_edit_history;
+    const osRaw = (meta.order_settings && typeof meta.order_settings === "object") ? meta.order_settings
+      : ((meta.settings && meta.settings.order_settings) || null);
+    if (osRaw){
+      SE.savedOrderSettings = JSON.parse(JSON.stringify(osRaw));
+      if (!SE.orderDirty || !SE.orderSettings) SE.orderSettings = JSON.parse(JSON.stringify(osRaw));
+    }
     if (Array.isArray(meta.strategies)){
       SE.saved = JSON.parse(JSON.stringify(meta.strategies));
       if (!keepList) SE.list = JSON.parse(JSON.stringify(meta.strategies));
@@ -17910,6 +18786,13 @@ async function openStratEdit(sid){
   SE.open = true;
   SE.selCond = null; SE.catQuery = ""; SE.openCats = {};
   SE.condGroup = stratGroupOf(SE.list.find(x => x.id === SE.sel) || {}) || "swing";
+  SE.orderSim = null; SE.orderSide = "buy"; SE.orderDirty = false;
+  try { SE.orderSettings = JSON.parse(JSON.stringify(SE.savedOrderSettings || (typeof orCommonDefaults === "function" ? orCommonDefaults() : {}))); } catch(e){}
+  const _now = new Date();
+  SE.orderClock = String(_now.getHours()).padStart(2, "0") + ":" + String(_now.getMinutes()).padStart(2, "0");
+  if ($("orTestClock")) $("orTestClock").value = SE.orderClock;
+  if ($("orTestPrice")) $("orTestPrice").value = SE.orderPrice;
+  if ($("orTestToday")) $("orTestToday").value = SE.orderToday;
   const mask = $("stratEditMask");
   if (mask){ mask.classList.add("on"); mask.setAttribute("aria-hidden", "false"); }
   const m = $("seMsg"); if (m) m.textContent = "저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)";
@@ -18648,6 +19531,12 @@ function ceDiffSummary(cur, snap){
         if (JSON.stringify(a.params || {}) !== JSON.stringify(b.params || {})) out.push(`${name}: ${sideKr} 조건 ${L} 설정이 바뀝니다`);
       }
     });
+    ["buy", "sell"].forEach(side => {
+      const sideKr = side === "buy" ? "매수" : "매도";
+      const oo = ((o.order_rules || {})[side] || {}).rows || [];
+      const nn = ((s.order_rules || {})[side] || {}).rows || [];
+      if (JSON.stringify(oo) !== JSON.stringify(nn)) out.push(`${name}: ${sideKr} 주문 설정 ${oo.length}행 → ${nn.length}행 (되살림)`);
+    });
   });
   (cur || []).forEach(s => { if (!nm[s.id]) out.push(`${s.name || s.id} 전략 삭제`); });
   return out;
@@ -18679,16 +19568,25 @@ function seConfirmRestore(id){
   const cur = SE.saved || [];
   const snap = h.strategies;
   const diffs = ceDiffSummary(cur, snap);
+  const osSnap = (h.order_settings && typeof h.order_settings === "object") ? h.order_settings : null;
+  if (osSnap && SE.savedOrderSettings){
+    Object.keys(osSnap).forEach(k => {
+      if (JSON.stringify(SE.savedOrderSettings[k]) !== JSON.stringify(osSnap[k]))
+        diffs.push(`주문 공통: ${OR_COMMON_LABELS[k] || k} ${SE.savedOrderSettings[k]} → ${osSnap[k]}`);
+    });
+  }
+  diffs.sort((a, b) => (String(b).indexOf("주문") >= 0 ? 1 : 0) - (String(a).indexOf("주문") >= 0 ? 1 : 0));
   const body = `<div class="sum">` +
     `<div class="r"><span>되살릴 버전</span><b>${esc(h.ts || "")} 저장 직전</b></div>` +
     `<div class="r"><span>바뀌는 내용</span><b>${diffs.length ? diffs.length + "건" : "차이 없음"}</b></div>` +
     `</div>` +
     (diffs.length ? `<div style="max-height:200px;overflow-y:auto;font-size:11.5px;line-height:1.65;color:#c2c8d1;margin-bottom:8px">${diffs.slice(0, 12).map(x => `· ${esc(x)}`).join("<br>")}${diffs.length > 12 ? `<br>· … 외 ${diffs.length - 12}건` : ""}</div>` : "") +
-    `<div style="font-size:11.5px;color:#8b929b;line-height:1.6">확인하면 전략 목록 전체(기본 설정 + 조건식)를 ${esc(h.ts || "이")} 이전 상태로 되살려 저장합니다. 되살린 뒤 지금 버전도 이력에 남으므로 다시 되돌릴 수 있습니다.</div>`;
+    `<div style="font-size:11.5px;color:#8b929b;line-height:1.6">확인하면 전략 목록 전체(기본 설정 + 조건식 + 주문 설정)${osSnap ? "와 계정 공통 주문 설정" : ""}을 ${esc(h.ts || "이")} 이전 상태로 되살려 저장합니다. 되살린 뒤 지금 버전도 이력에 남으므로 다시 되돌릴 수 있습니다.</div>`;
   ask("지난 버전 되살리기 확인", body, "되살리기", async () => {
     if (!diffs.length){ toast("이미 같은 내용입니다 — 되살릴 변경이 없습니다."); return true; }
     try {
-      const r = await api("/api/settings", {method:"POST", body: JSON.stringify({strategies: snap, strategy_id: ""})});
+      const rbody = osSnap ? {strategies: snap, settings: {order_settings: osSnap}, strategy_id: ""} : {strategies: snap, strategy_id: ""};
+      const r = await api("/api/settings", {method:"POST", body: JSON.stringify(rbody)});
       await seReloadMeta();
       SE.selCond = null;
       if (!SE.list.some(x => x.id === SE.sel)) SE.sel = (SE.list[0] || {}).id || "";
@@ -18697,6 +19595,7 @@ function seConfirmRestore(id){
       refresh();
       if (SE.tab === "history") seRenderHistory();
       else if (SE.tab === "cond") ceRenderAll();
+      else if (SE.tab === "order") orRenderAll();
       else seRender();
     } catch(e){
       toast(String((e && e.message) || e), true);
@@ -18707,13 +19606,18 @@ function seConfirmRestore(id){
 
 /* ----- 탭 전환 ----- */
 function seSetTab(tab){
-  if (["basic", "cond", "history"].indexOf(tab) < 0) tab = "basic";
+  if (["basic", "cond", "history", "order"].indexOf(tab) < 0) tab = "basic";
   SE.tab = tab;
   document.querySelectorAll("#seTabs .se-tab").forEach(b => b.classList.toggle("on", b.dataset.setab === tab));
   document.querySelectorAll("#stratEditMask .se-tabbody").forEach(el => { el.hidden = el.dataset.setabbody !== tab; });
   if (!SE.open) return;
   if (tab === "basic") seRender();
   else if (tab === "cond"){ try { seCollect(); } catch(e){} ceRenderAll(); }
+  else if (tab === "order"){
+    try { seCollect(); } catch(e){}
+    if (typeof orLoadSymbols === "function") orLoadSymbols().then(() => { try { orRenderAll(); } catch(e){} });
+    else orRenderAll();
+  }
   else seRenderHistory();
 }
 (function bindStratEditPhase2(){
@@ -18729,6 +19633,452 @@ function seSetTab(tab){
     catch(e){ toast(String((e && e.message) || e), true); }
   };
   if ($("seHistClose")) $("seHistClose").onclick = closeStratEdit;
+})();
+
+/* ================= 전략 편집 3단계 (EZTP 스타일) — 주문 설정 2단(계정 공통 + 전략별 매수/매도) · 현재가+틱 예시 · 가상/모의 주문 미리 테스트 ================= */
+const OR_DEFAULTS = {default_order_type: "limit", default_offset_ticks: 0, split_default_count: 1, split_default_gap_pct: 0, split_default_dir: "down", daily_max_orders: 0, guard_enabled: true, guard_start: "09:00", guard_end: "15:20"};
+const OR_ROW_DEFAULTS = {on: true, cond: -1, start: "09:00", end: "15:20", amount_kind: "krw", order_type: "limit", offset_ticks: 0};
+const OR_LIMITS = {rows_per_side: 10, amount_krw_min: 100000, amount_krw_max: 100000000, pct_min: 1, pct_max: 100, offset_min: -10, offset_max: 10, daily_max_orders: 100, offset_common_min: -5, offset_common_max: 5};
+const OR_COMMON_LABELS = {default_order_type: "기본 주문유형", default_offset_ticks: "기본 틱 오프셋", split_default_count: "분할 주문 기본 횟수", split_default_gap_pct: "분할 가격 간격", split_default_dir: "분할 배치 방향", daily_max_orders: "일일 최대 주문 횟수", guard_enabled: "시간대 가드", guard_start: "시간대 가드 시작", guard_end: "시간대 가드 종료"};
+const OR_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function orLimits(){ return (SE.spec && SE.spec.order && SE.spec.order.limits) ? Object.assign({}, OR_LIMITS, SE.spec.order.limits) : OR_LIMITS; }
+function orCommonDefaults(){ return Object.assign({}, OR_DEFAULTS, ((SE.spec && SE.spec.order) || {}).defaults || {}); }
+function orRowDefaults(){ return Object.assign({}, OR_ROW_DEFAULTS, ((SE.spec && SE.spec.order) || {}).row_defaults || {}); }
+/* 한국 주식 호가단위 (2023 개정) — 서버 web_dashboard.tick_size · kis_bot.tick_size 와 같은 규칙 */
+function orTickSize(price){ const p = Number(price); if (!(p > 0)) return 1; if (p < 2000) return 1; if (p < 5000) return 5; if (p < 20000) return 10; if (p < 50000) return 50; if (p < 200000) return 100; if (p < 500000) return 500; return 1000; }
+function orApplyTick(price, ticks){
+  let p = Math.round(Number(price) || 0); const n = Math.round(Number(ticks) || 0);
+  if (p <= 0) return 0;
+  for (let i = 0; i < Math.abs(n); i++){
+    if (n > 0) p += orTickSize(p);
+    else p = Math.max(1, p - orTickSize(Math.max(1, p - 1)));
+  }
+  return p;
+}
+function orPriceExample(row, price){
+  const base = Math.round(Number(price == null ? SE.orderPrice : price) || 0);
+  const tick = base > 0 ? orTickSize(base) : 0;
+  const ot = row && row.order_type === "market" ? "market" : "limit";
+  const off = ot === "market" ? 0 : Math.round(Number(row && row.offset_ticks) || 0);
+  const px = base <= 0 ? 0 : (ot === "market" ? base : orApplyTick(base, off));
+  let text;
+  if (base <= 0) text = "현재가를 입력해 주세요";
+  else if (ot === "market") text = `시장가 — 현재가 ${base.toLocaleString("ko-KR")}원 기준 예상 (틱 적용 없음)`;
+  else text = `${base.toLocaleString("ko-KR")}원 ${off >= 0 ? "+" : ""}${off}틱 → ${px.toLocaleString("ko-KR")}원`;
+  return {base, tick, offset_ticks: off, order_type: ot, price: px, text};
+}
+function orEnsureOrder(st){
+  if (!st) return null;
+  if (!st.order_rules || typeof st.order_rules !== "object") st.order_rules = {buy: {rows: []}, sell: {rows: []}};
+  ["buy", "sell"].forEach(sd => {
+    if (!st.order_rules[sd] || typeof st.order_rules[sd] !== "object") st.order_rules[sd] = {rows: []};
+    if (!Array.isArray(st.order_rules[sd].rows)) st.order_rules[sd].rows = [];
+  });
+  return st.order_rules;
+}
+function orStrategy(){ return (SE.list || []).find(x => x.id === SE.sel) || null; }
+function orSavedStrategy(){ return (SE.saved || []).find(x => x.id === SE.sel) || null; }
+function orNormalizeDraft(){
+  if (!SE.orderSettings || typeof SE.orderSettings !== "object") SE.orderSettings = orCommonDefaults();
+  const d = orCommonDefaults();
+  Object.keys(d).forEach(k => { if (SE.orderSettings[k] === undefined || SE.orderSettings[k] === null) SE.orderSettings[k] = d[k]; });
+  if (SE.orderSide !== "buy" && SE.orderSide !== "sell") SE.orderSide = "buy";
+}
+function orCollectCommon(){
+  orNormalizeDraft();
+  const host = $("orCommonFields"); if (!host) return;
+  host.querySelectorAll("[data-orcommon]").forEach(el => {
+    const k = el.dataset.orcommon;
+    if (el.type === "checkbox") SE.orderSettings[k] = !!el.checked;
+    else if (el.type === "time" || el.tagName === "SELECT") SE.orderSettings[k] = String(el.value || "");
+    else SE.orderSettings[k] = String(el.value == null ? "" : el.value).trim() === "" ? "" : Number(el.value);
+  });
+}
+function orRenderCommon(){
+  const host = $("orCommonFields"); if (!host) return;
+  orNormalizeDraft();
+  const os = SE.orderSettings, lim = orLimits();
+  const typeOpts = [["limit", "지정가"], ["market", "시장가"]].map(o => `<option value="${o[0]}"${os.default_order_type === o[0] ? " selected" : ""}>${o[1]}</option>`).join("");
+  const dirOpts = [["down", "아래로"], ["both", "위아래"]].map(o => `<option value="${o[0]}"${os.split_default_dir === o[0] ? " selected" : ""}>${o[1]}</option>`).join("");
+  host.innerHTML =
+    `<label class="or-f" title="새 주문 행을 추가할 때 기본으로 들어가는 주문유형"><span class="or-l">기본 주문유형</span><select data-orcommon="default_order_type">${typeOpts}</select></label>` +
+    `<label class="or-f" title="새 주문 행의 기본 틱 오프셋 (${lim.offset_common_min}~+${lim.offset_common_max})"><span class="or-l">기본 틱 오프셋 <i>틱</i></span><input type="number" data-orcommon="default_offset_ticks" min="${lim.offset_common_min}" max="${lim.offset_common_max}" step="1" value="${esc(os.default_offset_ticks)}"></label>` +
+    `<label class="or-f" title="분할 주문 기본 횟수 (1이면 분할 없음)"><span class="or-l">분할 주문 기본 횟수 <i>회</i></span><input type="number" data-orcommon="split_default_count" min="1" max="5" step="1" value="${esc(os.split_default_count)}"></label>` +
+    `<label class="or-f" title="분할 단계 사이의 가격 간격 %"><span class="or-l">분할 가격 간격 <i>%</i></span><input type="number" data-orcommon="split_default_gap_pct" min="0" max="10" step="0.5" value="${esc(os.split_default_gap_pct)}"></label>` +
+    `<label class="or-f" title="분할 주문을 아래로만 배치할지, 위아래로 배치할지"><span class="or-l">분할 배치 방향</span><select data-orcommon="split_default_dir">${dirOpts}</select></label>` +
+    `<label class="or-f" title="0 = 제한 없음. 이 화면(가상 테스트·설정 레이어)의 가드입니다 — 실전 주문 안전 게이트는 그대로입니다"><span class="or-l">일일 최대 주문 횟수 <i>회 (0=제한 없음)</i></span><input type="number" data-orcommon="daily_max_orders" min="0" max="${lim.daily_max_orders}" step="1" value="${esc(os.daily_max_orders)}"></label>` +
+    `<label class="or-f" title="켜면 아래 시간대 밖에서는 가상 주문이 만들어지지 않습니다"><span class="or-l">시간대 가드</span><span class="or-chk"><input type="checkbox" data-orcommon="guard_enabled"${os.guard_enabled ? " checked" : ""}> 사용</span></label>` +
+    `<label class="or-f" title="시간대 가드 시작 시각 (HH:MM)"><span class="or-l">시간대 가드 시작</span><input type="time" data-orcommon="guard_start" value="${esc(os.guard_start || "09:00")}"></label>` +
+    `<label class="or-f" title="시간대 가드 종료 시각 (HH:MM) — 시작보다 늦어야 합니다"><span class="or-l">시간대 가드 종료</span><input type="time" data-orcommon="guard_end" value="${esc(os.guard_end || "15:20")}"></label>`;
+  host.querySelectorAll("[data-orcommon]").forEach(el => {
+    const k = el.dataset.orcommon;
+    const handler = () => {
+      if (el.type === "checkbox") SE.orderSettings[k] = !!el.checked;
+      else if (k === "default_order_type" || k === "split_default_dir" || k === "guard_start" || k === "guard_end") SE.orderSettings[k] = String(el.value || "");
+      else SE.orderSettings[k] = String(el.value == null ? "" : el.value).trim() === "" ? "" : Number(el.value);
+      SE.orderDirty = true;
+      const m = $("orMsg"); if (m) m.textContent = "수정됨 — [주문 설정 저장]을 눌러 반영하세요 (저장 전)";
+    };
+    el.addEventListener("input", handler);
+    el.addEventListener("change", handler);
+  });
+}
+async function orLoadSymbols(){
+  if (SE.symbols) return;
+  try {
+    const r = await api("/api/watchlist");
+    SE.symbols = (r && Array.isArray(r.symbols)) ? r.symbols : [];
+  } catch(e){ SE.symbols = []; }
+}
+function orRenderSymbols(){
+  const sel = $("orTestCode"); if (!sel) return;
+  const list = SE.symbols || [];
+  if (!list.length){ sel.innerHTML = `<option value="">관심종목 없음</option>`; sel.disabled = true; return; }
+  sel.disabled = false;
+  if (!list.some(s => s.code === SE.orderCode)) SE.orderCode = list[0].code;
+  sel.innerHTML = list.map(s => `<option value="${esc(s.code)}"${s.code === SE.orderCode ? " selected" : ""}>${esc(s.name || s.code)} (${esc(s.code)})</option>`).join("");
+  sel.onchange = () => { SE.orderCode = sel.value; };
+}
+function orRenderStratSelect(){
+  const sel = $("orStratSel"); if (!sel) return;
+  const list = SE.list || [];
+  if (!list.some(x => x.id === SE.sel) && list.length) SE.sel = list[0].id;
+  sel.innerHTML = list.map(st => {
+    const grp = (typeof groupLabel === "function") ? groupLabel(stratGroupOf(st)) : stratGroupOf(st);
+    const side = stratSideOf(st) === "sell" ? "매도" : "매수";
+    return `<option value="${esc(st.id)}"${st.id === SE.sel ? " selected" : ""}>[${esc(grp)}] ${esc(st.name || st.id)} (${side})${st.enabled === false ? " · 꺼짐" : ""}</option>`;
+  }).join("");
+  sel.onchange = () => {
+    if (!(SE.list || []).some(x => x.id === sel.value)) return;
+    try { seCollect(); } catch(e){}
+    SE.sel = sel.value; SE.orderSim = null;
+    orRenderAll();
+  };
+}
+function orUpdateExamples(){
+  const st = orStrategy(); if (!st) return;
+  const side = SE.orderSide === "sell" ? "sell" : "buy";
+  const rows = orEnsureOrder(st)[side].rows || [];
+  const price = Number(SE.orderPrice) || 0;
+  const tagBadge = $("orTickBadge");
+  if (tagBadge) tagBadge.textContent = price > 0 ? `현재가 ${price.toLocaleString("ko-KR")}원 · 호가단위 ${orTickSize(price).toLocaleString("ko-KR")}원` : "테스트 현재가를 입력하세요";
+  document.querySelectorAll("#orTableBody [data-orex]").forEach(el => {
+    const i = Number(el.dataset.orex); const r = rows[i]; if (!r) return;
+    const ex = orPriceExample(r, price);
+    const isMkt = r.order_type === "market";
+    el.className = "or-ex" + (isMkt ? " market" : "");
+    el.innerHTML = `${esc(ex.text)}<small>호가단위 ${ex.tick.toLocaleString("ko-KR")}원${isMkt ? " · 시장가" : ""}</small>`;
+  });
+}
+function orRenderTable(){
+  const st = orStrategy(); const body = $("orTableBody"); if (!body) return;
+  const price = Number(SE.orderPrice) || 0;
+  const tagBadge = $("orTickBadge");
+  if (tagBadge) tagBadge.textContent = price > 0 ? `현재가 ${price.toLocaleString("ko-KR")}원 · 호가단위 ${orTickSize(price).toLocaleString("ko-KR")}원` : "테스트 현재가를 입력하세요";
+  if (!st){ body.innerHTML = `<tr class="or-empty-row"><td colspan="9">편집할 전략이 없습니다.</td></tr>`; return; }
+  const orules = orEnsureOrder(st);
+  const side = SE.orderSide === "sell" ? "sell" : "buy";
+  const rows = orules[side].rows || [];
+  if (!rows.length){
+    body.innerHTML = `<tr class="or-empty-row"><td colspan="9">${side === "buy" ? "매수" : "매도"} 주문 행이 없습니다 — [${side === "buy" ? "+ 매수 주문 행 추가" : "+ 매도 주문 행 추가"}]를 눌러 조건별 시간대·금액/비율을 넣으세요.</td></tr>`;
+    return;
+  }
+  const condOpts = (idx) => {
+    const rr = ((st.rule_conditions || {})[side] || {}).rows || [];
+    let h = `<option value="-1"${idx === -1 ? " selected" : ""}>전체 조건</option>`;
+    rr.forEach((r, i) => { const L = ceLetter(i); const sp = (SE.ruleByKey && SE.ruleByKey[r.key]) || {}; h += `<option value="${i}"${i === idx ? " selected" : ""}>조건 ${L} — ${esc(sp.label || r.key || "")}</option>`; });
+    return h;
+  };
+  body.innerHTML = rows.map((row, i) => {
+    const ex = orPriceExample(row, price);
+    const isMkt = row.order_type === "market";
+    const on = row.on !== false;
+    const kind = row.amount_kind === "pct" ? "pct" : "krw";
+    return `<tr data-orix="${i}"${on ? "" : ' class="or-off"'}>` +
+      `<td><input type="checkbox" data-orfield="on" data-orix="${i}"${on ? " checked" : ""} title="이 주문 행 켜기/끄기"></td>` +
+      `<td><select data-orfield="cond" data-orix="${i}" title="이 행이 어느 조건과 연결되는지 (전체 조건 = 그 쪽 조건 모두 충족)">${condOpts(Number(row.cond == null ? -1 : row.cond))}</select></td>` +
+      `<td><div class="or-time-cell"><input type="time" data-orfield="start" data-orix="${i}" value="${esc(row.start || "")}" title="시작 시각 (HH:MM)"><span>~</span><input type="time" data-orfield="end" data-orix="${i}" value="${esc(row.end || "")}" title="종료 시각 (HH:MM) — 시작보다 늦어야 합니다"></div></td>` +
+      `<td><select data-orfield="amount_kind" data-orix="${i}" title="금액(원) 또는 비율(%)"><option value="krw"${kind === "krw" ? " selected" : ""}>금액(원)</option><option value="pct"${kind === "pct" ? " selected" : ""}>비율(%)</option></select></td>` +
+      `<td><input type="number" data-orfield="amount" data-orix="${i}" min="0" step="${kind === "pct" ? "0.5" : "1000"}" value="${esc(row.amount == null ? "" : row.amount)}" title="${kind === "pct" ? "1회 진입 예산 대비 비율 (%)" : "1회 주문 금액 (원)"}"></td>` +
+      `<td><select data-orfield="order_type" data-orix="${i}" title="지정가 또는 시장가"><option value="limit"${!isMkt ? " selected" : ""}>지정가</option><option value="market"${isMkt ? " selected" : ""}>시장가</option></select></td>` +
+      `<td><input type="number" data-orfield="offset_ticks" data-orix="${i}" min="-10" max="10" step="1" value="${esc(row.offset_ticks == null ? 0 : row.offset_ticks)}"${isMkt ? " disabled" : ""} title="현재가 기준 틱 오프셋 (-10~+10)${isMkt ? " — 시장가는 0" : ""}"></td>` +
+      `<td><span class="or-ex${isMkt ? " market" : ""}" data-orex="${i}">${esc(ex.text)}<small>호가단위 ${ex.tick.toLocaleString("ko-KR")}원${isMkt ? " · 시장가" : ""}</small></span></td>` +
+      `<td><button type="button" class="or-mini" data-oract="dup" data-orix="${i}" title="이 주문 행 복제">⧉</button><button type="button" class="or-mini del" data-oract="del" data-orix="${i}" title="이 주문 행 삭제">×</button></td>` +
+      `</tr>`;
+  }).join("");
+  body.querySelectorAll("[data-orfield]").forEach(el => {
+    const i = Number(el.dataset.orix), f = el.dataset.orfield;
+    const handler = () => {
+      const r = orEnsureOrder(st)[side].rows[i]; if (!r) return;
+      if (f === "on"){ r.on = !!el.checked; const tr = el.closest("tr"); if (tr) tr.classList.toggle("or-off", !el.checked); }
+      else if (f === "cond") r.cond = Number(el.value);
+      else if (f === "amount_kind"){ r.amount_kind = el.value === "pct" ? "pct" : "krw"; if (r.amount_kind === "pct") r.amount = Math.min(Number(r.amount) || 20, 100); SE.orderDirty = true; orRenderTable(); return; }
+      else if (f === "order_type"){ r.order_type = el.value === "market" ? "market" : "limit"; if (r.order_type === "market") r.offset_ticks = 0; SE.orderDirty = true; orRenderTable(); return; }
+      else if (f === "start" || f === "end") r[f] = String(el.value || "");
+      else { const raw = String(el.value == null ? "" : el.value).trim(); r[f] = raw === "" ? "" : Number(raw); }
+      SE.orderDirty = true;
+      if (f === "offset_ticks" || f === "order_type") orUpdateExamples();
+      const m = $("orMsg"); if (m) m.textContent = "수정됨 — [주문 설정 저장]을 눌러 반영하세요 (저장 전)";
+    };
+    el.addEventListener("input", handler);
+    el.addEventListener("change", handler);
+  });
+  body.querySelectorAll("[data-oract]").forEach(b => {
+    b.onclick = () => { const i = Number(b.dataset.orix); if (b.dataset.oract === "dup") orDupRow(side, i); else orDelRow(side, i); };
+  });
+}
+function orAddRow(side){
+  const st = orStrategy(); if (!st) return;
+  const rules = orEnsureOrder(st); const rows = rules[side].rows;
+  const lim = orLimits();
+  if (rows.length >= lim.rows_per_side){ toast(`주문 행은 한 쪽당 최대 ${lim.rows_per_side}개까지 넣을 수 있습니다.`, true); return; }
+  orCollectCommon();
+  const d = orRowDefaults(); const os = SE.orderSettings || orCommonDefaults();
+  const defAmt = Number(st.budget_per_symbol) > 0 ? Math.max(lim.amount_krw_min, Math.min(lim.amount_krw_max, Number(st.budget_per_symbol))) : 300000;
+  const row = {
+    id: String(Date.now() % 1000000) + "-" + (rows.length + 1),
+    on: d.on !== false, cond: Number(d.cond == null ? -1 : d.cond),
+    start: d.start || "09:00", end: d.end || "15:20",
+    amount_kind: d.amount_kind === "pct" ? "pct" : "krw", amount: (d.amount_kind === "pct" ? 20 : defAmt),
+    order_type: os.default_order_type === "market" ? "market" : "limit",
+    offset_ticks: os.default_order_type === "market" ? 0 : (Number(os.default_offset_ticks) || 0),
+  };
+  rows.push(row);
+  SE.orderSide = side === "sell" ? "sell" : "buy";
+  SE.orderDirty = true; SE.orderSim = null;
+  orRenderAll();
+  const m = $("orMsg"); if (m) m.textContent = `${side === "buy" ? "매수" : "매도"} 주문 ${rows.length}행 추가 — 값을 정하고 저장하세요 (저장 전)`;
+}
+function orDupRow(side, i){
+  const st = orStrategy(); const rules = orEnsureOrder(st); const rows = rules[side].rows;
+  if (!rows[i]) return;
+  const lim = orLimits();
+  if (rows.length >= lim.rows_per_side){ toast(`주문 행은 한 쪽당 최대 ${lim.rows_per_side}개까지 넣을 수 있습니다.`, true); return; }
+  const cp = JSON.parse(JSON.stringify(rows[i])); cp.id = String(Date.now() % 1000000) + "-" + (rows.length + 1);
+  rows.splice(i + 1, 0, cp);
+  SE.orderDirty = true; SE.orderSim = null; orRenderAll();
+  const m = $("orMsg"); if (m) m.textContent = `${side === "buy" ? "매수" : "매도"} 주문 ${i + 1}행을 복제했습니다 (저장 전)`;
+}
+function orDelRow(side, i){
+  const st = orStrategy(); const rules = orEnsureOrder(st); const rows = rules[side].rows;
+  if (!rows[i]) return;
+  rows.splice(i, 1);
+  SE.orderDirty = true; SE.orderSim = null; orRenderAll();
+  const m = $("orMsg"); if (m) m.textContent = "주문 행을 삭제했습니다 (저장 전)";
+}
+function orPaintErrors(list){
+  const common = (list || []).filter(x => String(x).indexOf("주문 공통") === 0);
+  const strat = (list || []).filter(x => String(x).indexOf("주문 공통") !== 0);
+  const put = (id, arr) => { const b = $(id); if (!b) return; if (!arr.length){ b.hidden = true; b.textContent = ""; return; } b.hidden = false; b.textContent = "저장할 수 없습니다 — 아래 값을 고쳐 주세요.\n· " + arr.join("\n· "); };
+  put("orCommonErr", common); put("orStratErr", strat);
+}
+function orValidate(){
+  const errs = [];
+  const add = m => { if (!errs.includes(m)) errs.push(m); };
+  orCollectCommon();
+  const os = SE.orderSettings || {}; const lim = orLimits();
+  if (["limit", "market"].indexOf(String(os.default_order_type || "limit")) < 0) add("주문 공통: 기본 주문유형은 지정가 또는 시장가 중 하나입니다.");
+  const intCheck = (v, label, lo, hi) => {
+    const s = String(v == null ? "" : v).trim();
+    if (s === "" || !isFinite(Number(s))){ add(`주문 공통: ${label} 값은 정수로 적어 주세요.`); return; }
+    const x = Number(s);
+    if (Math.abs(x - Math.round(x)) > 1e-9){ add(`주문 공통: ${label} 값은 정수로 적어 주세요.`); return; }
+    if (x < lo || x > hi) add(`주문 공통: ${label} 값은 ${lo.toLocaleString("ko-KR")}~${hi.toLocaleString("ko-KR")} 사이로 넣어 주세요.`);
+  };
+  intCheck(os.default_offset_ticks, "기본 틱 오프셋", lim.offset_common_min, lim.offset_common_max);
+  intCheck(os.split_default_count, "분할 주문 기본 횟수", 1, 5);
+  intCheck(os.daily_max_orders, "일일 최대 주문 횟수", 0, lim.daily_max_orders);
+  const gap = String(os.split_default_gap_pct == null ? "" : os.split_default_gap_pct).trim();
+  if (gap === "" || !isFinite(Number(gap))) add("주문 공통: 분할 가격 간격 값은 숫자로 적어 주세요.");
+  else if (Number(gap) < 0 || Number(gap) > 10) add("주문 공통: 분할 가격 간격은 0~10% 사이로 넣어 주세요.");
+  if (["down", "both"].indexOf(String(os.split_default_dir)) < 0) add("주문 공통: 분할 배치 방향은 아래로 또는 위아래 중 하나입니다.");
+  if (os.guard_enabled){
+    const gs = String(os.guard_start || ""), ge = String(os.guard_end || "");
+    if (!OR_TIME_RE.test(gs)) add("주문 공통: 시간대 가드 시작 시각은 HH:MM (예: 09:00) 형식으로 넣어 주세요.");
+    if (!OR_TIME_RE.test(ge)) add("주문 공통: 시간대 가드 종료 시각은 HH:MM (예: 15:20) 형식으로 넣어 주세요.");
+    if (OR_TIME_RE.test(gs) && OR_TIME_RE.test(ge) && ge <= gs) add("주문 공통: 시간대 가드 종료 시각은 시작 시각보다 늦어야 합니다 (시간대 역전 불가).");
+  }
+  const st = orStrategy(); if (!st){ add("편집할 전략이 없습니다."); return errs; }
+  const orules = orEnsureOrder(st);
+  ["buy", "sell"].forEach(side => {
+    const sideKr = side === "buy" ? "매수" : "매도";
+    const rows = orules[side].rows || [];
+    const ruleRows = ((st.rule_conditions || {})[side] || {}).rows || [];
+    if (rows.length > lim.rows_per_side) add(`${sideKr} 주문 행은 최대 ${lim.rows_per_side}개까지 넣을 수 있습니다.`);
+    rows.forEach((row, i) => {
+      const lbl = `${sideKr} 주문 ${i + 1}행`;
+      const s = String(row.start || "").trim(), e = String(row.end || "").trim();
+      const okS = OR_TIME_RE.test(s), okE = OR_TIME_RE.test(e);
+      if (!okS) add(`${lbl} 시작 시간은 09:00 형식(HH:MM)으로 넣어 주세요.`);
+      if (!okE) add(`${lbl} 종료 시간은 09:00 형식(HH:MM)으로 넣어 주세요.`);
+      if (okS && okE && e <= s) add(`${lbl} 종료 시간은 시작 시간보다 늦어야 합니다 (시간대 역전 불가).`);
+      const kind = row.amount_kind === "pct" ? "pct" : "krw";
+      const amtS = String(row.amount == null ? "" : row.amount).trim();
+      if (amtS === "" || !isFinite(Number(amtS))) add(`${lbl} ${kind === "pct" ? "비율" : "금액"} 값은 숫자로 적어 주세요.`);
+      else {
+        const x = Number(amtS);
+        if (kind === "krw"){
+          if (x < lim.amount_krw_min || x > lim.amount_krw_max) add(`${lbl} 금액은 ${lim.amount_krw_min.toLocaleString("ko-KR")}~${lim.amount_krw_max.toLocaleString("ko-KR")}원 사이로 넣어 주세요.`);
+          else if (Math.abs(x - Math.round(x)) > 1e-9) add(`${lbl} 금액은 정수(원)로 적어 주세요.`);
+        } else if (x < lim.pct_min || x > lim.pct_max) add(`${lbl} 비율은 ${lim.pct_min}~${lim.pct_max}% 사이로 넣어 주세요.`);
+      }
+      const ot = row.order_type === "market" ? "market" : "limit";
+      const offS = String(row.offset_ticks == null ? "" : row.offset_ticks).trim();
+      if (offS !== ""){
+        const x = Number(offS);
+        if (!isFinite(x) || Math.abs(x - Math.round(x)) > 1e-9) add(`${lbl} 틱 오프셋은 정수로 적어 주세요.`);
+        else if (x < lim.offset_min || x > lim.offset_max) add(`${lbl} 틱 오프셋은 ${lim.offset_min}~+${lim.offset_max} 사이로 넣어 주세요.`);
+        else if (ot === "market" && Math.round(x) !== 0) add(`${lbl} 시장가 주문은 틱 오프셋을 쓸 수 없습니다 (0으로 넣어 주세요).`);
+      }
+      const ci = Number(row.cond == null ? -1 : row.cond);
+      if (!isFinite(ci) || ci !== Math.round(ci)) add(`${lbl} 조건 번호가 올바르지 않습니다.`);
+      else if (ci >= 0 && ci >= ruleRows.length) add(`${lbl} 조건 ${ceLetter(ci)}이(가) 없습니다 — 이 쪽 조건식은 ${ruleRows.length}개입니다.`);
+    });
+  });
+  return errs;
+}
+function orRenderSim(){
+  const host = $("orSimOut"); if (!host) return;
+  const r = SE.orderSim;
+  if (!r){ host.innerHTML = `<div class="or-sim-empty">아직 테스트하지 않았습니다 — 조건식(2단계)과 주문 설정(3단계)을 읽어 가상 주문 1건을 계산해 보여 줍니다.</div>`; return; }
+  if (r.error){ host.innerHTML = `<div class="or-sim-reason">${esc(r.error)}</div>`; return; }
+  const st = r.strategy || {}, cond = r.conditions || {}, guards = r.guards || [], o = r.order;
+  const condLines = (cond.items || []).map(it => `<div class="or-sim-line"><span class="${it.ok ? "ok" : "no"}">${it.ok ? "✓" : "✗"}</span> 조건 ${esc(it.letter)}${it.on === false ? " (꺼짐)" : ""} — ${esc(it.text || "")}</div>`).join("");
+  const guardLines = guards.map(g => `<div class="or-sim-line"><span class="${g.ok ? "ok" : "no"}">${g.ok ? "✓" : "✗"}</span> ${esc(g.label)} — ${esc(g.text)}</div>`).join("");
+  let html = `<div class="or-sim-head">` +
+    `<span class="or-sim-badge">가상/모의 주문 · 실제 주문 전송 없음</span>` +
+    `<span class="or-sim-badge ${r.created ? "ok" : "no"}">${r.created ? "주문 1건 생성됨 (가상)" : "주문 생성 안 됨"}</span>` +
+    `<b>${esc(st.name || st.id || "")} · ${esc(st.side_label || "")}</b>` +
+    `<span>${esc(r.code || "")} ${esc(r.name || "")}</span>` +
+    `<span>테스트 시각 ${esc(r.clock || "")}</span>` +
+    `<span>현재가 ${Number(r.price || 0).toLocaleString("ko-KR")}원 (${esc(r.price_source || "")})</span>` +
+    (r.bar_date ? `<span>조건 평가 봉 ${esc(r.bar_date)}</span>` : "") +
+    `</div>`;
+  if (o){
+    html += `<div class="or-sim-grid">` +
+      `<div class="or-sim-card"><b>어떤 조건으로</b><div class="big">${esc(o.cond_label || "전체 조건")}</div><div class="or-sim-line">${esc(cond.note || "")}</div></div>` +
+      `<div class="or-sim-card"><b>몇 시에</b><div class="big">${esc(r.clock)}</div><div class="or-sim-line">주문 행 ${o.row_no} · 시간대 ${esc(o.time_window)}</div></div>` +
+      `<div class="or-sim-card"><b>얼마 · 몇 주</b><div class="big">${Number(o.amount_krw || 0).toLocaleString("ko-KR")}원 → ${Number(o.qty || 0)}주</div><div class="or-sim-line">${o.amount_kind === "pct" ? `비율 ${esc(o.amount_input)}% (기준 ${Number(o.budget_base || 0).toLocaleString("ko-KR")}원)` : `금액 ${Number(o.amount_input || 0).toLocaleString("ko-KR")}원`} · 예상 체결금액 ${Number(o.amount_used || 0).toLocaleString("ko-KR")}원</div></div>` +
+      `<div class="or-sim-card"><b>얼마 가격 (KRX 호가단위)</b><div class="big">${esc(o.order_type_label)} ${Number(o.price || 0).toLocaleString("ko-KR")}원</div><div class="or-sim-line">${esc(o.price_example)}</div></div>` +
+      `</div>` +
+      `<div class="or-sim-line or-split"><b>분할 주문</b> (${esc(o.split_source)}): ` +
+        (o.splits || []).map(s => `${s.step}차 ${Number(s.qty).toLocaleString("ko-KR")}주 @ ${Number(s.price).toLocaleString("ko-KR")}원 (${s.offset_pct > 0 ? "+" : ""}${s.offset_pct}%, 비중 ${s.weight_pct}%)`).join(" → ") + `</div>`;
+  } else if (r.reason){
+    html += `<div class="or-sim-reason">${esc(r.reason)}</div>`;
+  }
+  html += `<div class="or-sim-line"><b>조건식 평가</b> ${esc(cond.side_label || "")} ${cond.available ? (cond.side_ok ? `<span class="ok">충족</span>` : `<span class="no">미충족</span>`) : `<span class="no">가정</span>`}</div>` + (condLines || `<div class="or-sim-note">조건이 없습니다.</div>`);
+  html += `<div class="or-sim-line"><b>안전 가드</b></div>` + guardLines;
+  const cands = (r.candidates || []);
+  if (cands.length){
+    html += `<div class="or-sim-line"><b>주문 행 판정</b>` + cands.map(c => `<div class="or-sim-line">${c.on ? (c.in_time && c.cond_ok ? "✓" : "✗") : "–"} 행 ${c.row_no} · ${esc(c.time_window)} · ${esc(c.cond_label)} ${c.cond_ok ? "충족" : "미충족"} · ${c.in_time ? "시간대 안" : "시간대 밖"} · ${esc(c.price_text)}</div>`).join("") + `</div>`;
+  }
+  (r.notes || []).forEach(n => { html += `<div class="or-sim-note">※ ${esc(n)}</div>`; });
+  html += `<div class="or-sim-note">${esc(r.notice || "")}</div>`;
+  host.innerHTML = html;
+}
+async function orRunSim(){
+  const st = orStrategy(); if (!st) return;
+  seCollect();
+  const errs = orValidate();
+  orPaintErrors(errs);
+  const msg = $("orSimMsg");
+  if (errs.length){ if (msg) msg.textContent = "입력 오류를 먼저 고쳐 주세요 — " + errs[0]; toast(errs[0], true); return; }
+  const btn = $("orSimBtn"); if (btn) btn.disabled = true;
+  if (msg) msg.textContent = "가상 주문을 계산하는 중…";
+  try {
+    const body = {
+      strategy_id: st.id, side: SE.orderSide,
+      code: SE.orderCode || "", price: Number(SE.orderPrice) || 0,
+      clock: SE.orderClock || ($("orTestClock") ? $("orTestClock").value : "") || "",
+      orders_today: Number(SE.orderToday) || 0,
+      strategies: SE.list, order_settings: SE.orderSettings,
+    };
+    const r = await api("/api/order_simulate", {method: "POST", body: JSON.stringify(body)});
+    SE.orderSim = r;
+    orRenderSim();
+    if (msg) msg.textContent = r.created ? `가상 주문 1건 생성 — ${new Date().toLocaleTimeString("ko-KR")} · 실제 주문 전송 없음` : `주문이 만들어지지 않았습니다 — ${r.reason || ""}`;
+  } catch(e){
+    SE.orderSim = {error: String((e && e.message) || e)};
+    orRenderSim();
+    if (msg) msg.textContent = "가상 테스트 실패 — " + String((e && e.message) || e);
+    toast(String((e && e.message) || e), true);
+  } finally { if (btn) btn.disabled = false; }
+}
+async function orSave(){
+  if (SE.busy) return;
+  seCollect();
+  const st = orStrategy(); if (!st) return;
+  const errs = orValidate();
+  orPaintErrors(errs);
+  if (errs.length){
+    toast("주문 설정을 저장할 수 없습니다 — " + errs[0], true);
+    const mm = $("orMsg"); if (mm) mm.textContent = "저장 실패 — 오류를 고쳐 주세요";
+    return;
+  }
+  SE.busy = true; const btn = $("orSave"); if (btn) btn.disabled = true;
+  try {
+    const r = await api("/api/settings", {method: "POST", body: JSON.stringify({settings: {order_settings: SE.orderSettings}, strategies: SE.list, strategy_id: st.id})});
+    SE.orderDirty = false;
+    await seReloadMeta();
+    SE.orderDirty = false;
+    SE.orderSim = null;
+    orPaintErrors([]);
+    const msg = $("orMsg"); if (msg) msg.textContent = "주문 설정 저장 완료 · " + new Date().toLocaleTimeString("ko-KR") + " — 버전 이력에 남았습니다";
+    toast((r && r.message) || "주문 설정을 저장했습니다.");
+    try { if (page === "strategy") renderStrategyPage(); } catch(e){}
+    refresh();
+    orRenderAll();
+  } catch(e){
+    const m = String((e && e.message) || e);
+    orPaintErrors([m]); toast(m, true);
+    const mm = $("orMsg"); if (mm) mm.textContent = "주문 설정 저장 실패 — 아래 오류를 확인해 주세요";
+  } finally { SE.busy = false; if (btn) btn.disabled = false; }
+}
+function orRevert(){
+  SE.orderSettings = JSON.parse(JSON.stringify(SE.savedOrderSettings || orCommonDefaults()));
+  SE.orderDirty = false; SE.orderSim = null;
+  const saved = orSavedStrategy(), cur = orStrategy();
+  if (saved && cur) cur.order_rules = JSON.parse(JSON.stringify(saved.order_rules || {buy: {rows: []}, sell: {rows: []}}));
+  orPaintErrors([]);
+  const m = $("orMsg"); if (m) m.textContent = "저장된 주문 설정으로 되돌렸습니다";
+  toast("저장된 주문 설정으로 되돌렸습니다.");
+  orRenderAll();
+  sePaintPreview();
+}
+function orRenderAll(){
+  if (!SE.open) return;
+  orNormalizeDraft();
+  orRenderCommon();
+  orRenderStratSelect();
+  orRenderSymbols();
+  document.querySelectorAll("#orSideTabs [data-orside]").forEach(b => b.classList.toggle("on", b.dataset.orside === (SE.orderSide === "sell" ? "sell" : "buy")));
+  const tp = $("orTestPrice"); if (tp && document.activeElement !== tp) tp.value = SE.orderPrice;
+  const tc = $("orTestClock"); if (tc && !tc.value && SE.orderClock) tc.value = SE.orderClock;
+  const td = $("orTestToday"); if (td && document.activeElement !== td) td.value = SE.orderToday;
+  orRenderTable();
+  orRenderSim();
+}
+(function bindStratEditPhase3(){
+  if (!$("stratEditMask")) return;
+  if ($("orAddBuy")) $("orAddBuy").onclick = () => orAddRow("buy");
+  if ($("orAddSell")) $("orAddSell").onclick = () => orAddRow("sell");
+  document.querySelectorAll("#orSideTabs [data-orside]").forEach(b => {
+    b.onclick = () => { SE.orderSide = b.dataset.orside === "sell" ? "sell" : "buy"; SE.orderSim = null; orRenderTable(); orRenderSim(); };
+  });
+  const tp = $("orTestPrice");
+  if (tp) tp.addEventListener("input", () => { SE.orderPrice = Math.max(0, Math.round(Number(tp.value) || 0)); orUpdateExamples(); });
+  const tc = $("orTestClock");
+  if (tc){
+    tc.value = SE.orderClock || tc.value;
+    tc.addEventListener("input", () => { SE.orderClock = String(tc.value || ""); });
+    tc.addEventListener("change", () => { SE.orderClock = String(tc.value || ""); });
+  }
+  const td = $("orTestToday");
+  if (td) td.addEventListener("input", () => { SE.orderToday = Math.max(0, Math.round(Number(td.value) || 0)); });
+  if ($("orSimBtn")) $("orSimBtn").onclick = orRunSim;
+  if ($("orSave")) $("orSave").onclick = orSave;
+  if ($("orRevert")) $("orRevert").onclick = orRevert;
 })();
 refresh();
 loadWatchlist().then(() => { try { restoreLastChart(); } catch(e){} });
@@ -19537,6 +20887,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "strategies": strategies_from_doc(doc, settings),
                             "strategy_edit": strategy_edit_payload(),
                             "strategy_defaults": strategy_defaults_payload(),
+                            "order_settings": normalize_order_settings(settings.get("order_settings")),
                             "strategy_edit_history": (doc.get("strategy_edit_history")
                                                       if isinstance(doc.get("strategy_edit_history"), list) else []),
                             "spec": SETTING_SPEC, "keys": key_status(),
@@ -19556,6 +20907,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "fee_pct": round(getattr(rule_engine, "ROUND_TRIP_COST", 0.0023) * 100, 3)})
             elif path == "/api/strategy_backtest":
                 self._err("이 주소는 POST 로만 사용합니다 (JSON: code, tf, rules).", 405)
+            elif path == "/api/order_simulate":
+                self._err("이 주소는 POST 로만 사용합니다 (JSON: strategy_id, side, code, price, clock).", 405)
             elif path == "/api/collect_status":
                 self._json(build_collect_status(self.cfg))
             elif path == "/api/bars/export":
@@ -19976,6 +21329,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._handle_keys(body or {})
             if path == "/api/strategy_backtest":
                 return self._json(build_strategy_backtest(self.cfg, body or {}))
+            if path == "/api/order_simulate":
+                return self._json(build_order_simulate(self.cfg, body or {}))
             if path == "/api/rule_scan":
                 return self._json(build_rule_scan(self.cfg, body or {}))
             if path == "/api/collect_data":

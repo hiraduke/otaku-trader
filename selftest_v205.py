@@ -1038,6 +1038,222 @@ def t_strategy_edit_phase2():
           and 'id="seResetDefault"' in src and 'id="seRevert"' in src and 'id="seSave"' in src, "")
 
 
+def t_strategy_edit_phase3():
+    print("\n[7] 전략 편집 3단계 — 주문 설정 2단(계정 공통 + 전략별 매수/매도) · KRX 호가단위 현재가+틱 예시 · 가상/모의 주문 미리 테스트(읽기 전용)")
+    import web_dashboard as wd
+    src = _read("web_dashboard.py")
+
+    # 1) KRX 호가단위 · 현재가+틱 예시
+    check("KRX 호가단위 tick_size — 1,500→1 · 4,000→5 · 15,000→10 · 40,000→50 · 50,000→100 · 300,000→500 · 600,000→1,000",
+          (wd.tick_size(1500), wd.tick_size(4000), wd.tick_size(15000), wd.tick_size(40000),
+           wd.tick_size(50000), wd.tick_size(300000), wd.tick_size(600000)) == (1, 5, 10, 50, 100, 500, 1000), "")
+    ex = wd.order_price_example(50000, "limit", 2)
+    check("현재가+틱 예시 — 50,000원 +2틱 → 50,200원 (호가단위 100원)",
+          ex["price"] == 50200 and ex["tick"] == 100 and "50,000원 +2틱 → 50,200원" in ex["text"] and "호가단위 100원" in ex["text"], ex["text"])
+    check("현재가+틱 예시 — -1틱 49,950원 · 호가 구간 경계 넘기(1,998원 +3틱 → 2,000→2,005원) · 시장가는 틱 적용 없음",
+          wd.order_price_example(50000, "limit", -1)["price"] == 49950
+          and wd.order_price_example(1998, "limit", 3)["price"] == 2005
+          and wd.order_price_example(50000, "market", 5)["price"] == 50000
+          and wd.order_price_example(50000, "market", 5)["offset_ticks"] == 0
+          and "시장가" in wd.order_price_example(50000, "market", 5)["text"],
+          f"{wd.order_price_example(1998, 'limit', 3)['text']} / {wd.order_price_example(50000, 'market', 5)['text']}")
+
+    # 2) 계정 공통 주문 설정 검증
+    st0 = dict(wd.DEFAULT_SETTINGS)
+    out, errs = wd.apply_settings_patch(st0, {"order_settings": {
+        "default_order_type": "limit", "default_offset_ticks": 1, "split_default_count": 3,
+        "split_default_gap_pct": 1.5, "split_default_dir": "both", "daily_max_orders": 10,
+        "guard_enabled": True, "guard_start": "09:00", "guard_end": "15:20"}})
+    check("계정 공통 주문 설정 저장 — 기본 주문유형·틱 오프셋·분할 기본값·일일 최대 주문·시간대 가드",
+          not errs and out["order_settings"]["split_default_count"] == 3 and out["order_settings"]["split_default_dir"] == "both"
+          and out["order_settings"]["daily_max_orders"] == 10 and out["order_settings"]["guard_end"] == "15:20"
+          and out["order_settings"]["default_offset_ticks"] == 1, str(errs))
+    _, e1 = wd.apply_settings_patch(st0, {"order_settings": {"guard_start": "15:20", "guard_end": "09:00"}})
+    check("계정 공통 검증 — 시간대 가드 역전 시 한국어 오류", any("역전" in e for e in e1), str(e1))
+    _, e2 = wd.apply_settings_patch(st0, {"order_settings": {"daily_max_orders": 999, "default_offset_ticks": 9,
+                                                                "split_default_count": 0, "split_default_gap_pct": 50}})
+    check("계정 공통 검증 — 일일 최대 주문·틱 오프셋·분할 횟수·간격 범위 초과 한국어 오류",
+          len(e2) >= 4 and all("주문 공통" in x for x in e2), str(e2))
+    _, e3 = wd.apply_settings_patch(st0, {"order_settings": {"default_order_type": "stop", "guard_start": "9:00",
+                                                                "guard_end": "25:00"}})
+    check("계정 공통 검증 — 주문유형·HH:MM 형식 오류 한국어 표시",
+          len(e3) >= 3 and any("HH:MM" in x for x in e3) and any("주문유형" in x for x in e3), str(e3))
+
+    # 3) 전략별 주문 설정 저장·검증·이력·되살리기
+    d = tempfile.mkdtemp(prefix="otk_v205_se3_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        base = json.loads(json.dumps(wd.strategies_from_doc(doc, wd.resolved_settings(doc)), ensure_ascii=False))
+        bsw = next(x for x in base if x["id"] == "swing_breakout")
+        check("전략별 주문 설정 기본값 — 매수/매도 빈 행 목록(order_rules)이 모든 전략에 포함",
+              all(isinstance(s.get("order_rules"), dict) and s["order_rules"]["buy"]["rows"] == []
+                  and s["order_rules"]["sell"]["rows"] == [] for s in base), str(bsw.get("order_rules")))
+        ar = json.loads(json.dumps(base, ensure_ascii=False))
+        asw = next(x for x in ar if x["id"] == "swing_breakout")
+        asw["rule_conditions"]["buy"]["rows"] = [{"id": "A", "on": True, "join": "AND", "key": "price_range",
+                                                    "params": {"min": 0, "max": 10000000}}]
+        asw["order_rules"]["buy"]["rows"] = [
+            {"id": "1", "on": True, "cond": -1, "start": "09:00", "end": "15:20",
+             "amount_kind": "krw", "amount": 300000, "order_type": "limit", "offset_ticks": 2},
+            {"id": "2", "on": True, "cond": 0, "start": "14:00", "end": "15:20",
+             "amount_kind": "pct", "amount": 20, "order_type": "market", "offset_ticks": 0},
+        ]
+        asw["order_rules"]["sell"]["rows"] = [
+            {"id": "3", "on": True, "cond": 0, "start": "09:00", "end": "15:20",
+             "amount_kind": "pct", "amount": 50, "order_type": "limit", "offset_ticks": -1},
+        ]
+        nd, errs = wd.save_config(wl, doc, {"order_settings": {"split_default_count": 2, "split_default_gap_pct": 1.5,
+                                                                 "daily_max_orders": 5}}, ar)
+        nsw = next(x for x in nd["strategies"] if x["id"] == "swing_breakout")
+        check("주문 설정 저장 — 전략별 매수/매도 행 + 계정 공통 order_settings",
+              not errs and nd["settings"]["order_settings"]["split_default_count"] == 2
+              and nsw["order_rules"]["buy"]["rows"][0]["amount"] == 300000
+              and nsw["order_rules"]["buy"]["rows"][1]["order_type"] == "market"
+              and nsw["order_rules"]["sell"]["rows"][0]["amount"] == 50.0, str(errs))
+        h = (nd.get("strategy_edit_history") or [{}])[0]
+        ch = " ".join(h.get("changes") or [])
+        check("버전 이력 — 직전 스냅샷·order_settings 와 '매수 주문 1행 추가'·'주문 공통: 분할 주문 기본 횟수' 한국어 요약",
+              h.get("kind") == "주문 설정 저장" and "매수 주문 1행 추가" in ch
+              and "주문 공통: 분할 주문 기본 횟수 1회 → 2회" in ch
+              and isinstance(h.get("order_settings"), dict) and h["order_settings"]["split_default_count"] == 1
+              and len(h.get("strategies") or []) >= 2, ch[:200])
+        # 잘못된 주문 설정 — 한국어 오류로 저장 차단 (파일 불변)
+        def bad_case(mut, expect):
+            bad = json.loads(json.dumps(ar, ensure_ascii=False))
+            b_sw = next(x for x in bad if x["id"] == "swing_breakout")
+            mut(b_sw)
+            _d2, e = wd.save_config(wl, nd, None, bad)
+            return (not e) or not any(expect in x for x in e), str(e)
+        ok_t, msg_t = bad_case(lambda s: (s["order_rules"]["buy"]["rows"][0].update(start="15:20", end="09:00")), "역전")
+        check("주문 행 검증 — 시간대 역전(15:20~09:00) 한국어 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"]["rows"][0].update(start="9:00"), "HH:MM")
+        check("주문 행 검증 — 시간 형식(9:00) 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"]["rows"][0].update(amount=50000), "100,000~100,000,000원")
+        check("주문 행 검증 — 금액 범위 미달(50,000원) 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"]["rows"][0].update(amount=300000.5), "정수(원)")
+        check("주문 행 검증 — 금액 정수 검증(300,000.5원) 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["sell"]["rows"][0].update(amount=150), "1~100%")
+        check("주문 행 검증 — 비율 범위 초과(150%) 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"]["rows"][0].update(offset_ticks=11), "-10~+10")
+        check("주문 행 검증 — 틱 오프셋 범위 초과(+11틱) 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"]["rows"][1].update(offset_ticks=1), "시장가 주문은 틱 오프셋")
+        check("주문 행 검증 — 시장가 주문에 틱 오프셋 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"]["rows"][0].update(cond=3), "조건 D")
+        check("주문 행 검증 — 없는 조건 번호 연결 오류", not ok_t, msg_t)
+        ok_t, msg_t = bad_case(lambda s: s["order_rules"]["buy"].update(rows=[dict(s["order_rules"]["buy"]["rows"][0]) for _ in range(11)]), "최대 10개")
+        check("주문 행 검증 — 행 최대 10개 초과 오류", not ok_t, msg_t)
+        wl_now = json.load(open(wl, encoding="utf-8"))
+        check("거부된 주문 설정 저장은 watchlist.json 을 바꾸지 않는다",
+              len(wl_now.get("strategy_edit_history") or []) == len(nd.get("strategy_edit_history") or []) == 1, "")
+        # 되살리기 (직전 스냅샷 + 직전 order_settings)
+        nd_r, e_r = wd.save_config(wl, nd, {"order_settings": h["order_settings"]}, h["strategies"])
+        rsw = next(x for x in nd_r["strategies"] if x["id"] == "swing_breakout")
+        hr = nd_r.get("strategy_edit_history") or []
+        check("버전 이력 되살리기 — 주문 행·계정 공통 주문 설정 모두 이전 상태로 복원 + 되살리기도 이력에 남음",
+              not e_r and rsw["order_rules"]["buy"]["rows"] == [] and rsw["order_rules"]["sell"]["rows"] == []
+              and nd_r["settings"]["order_settings"]["split_default_count"] == 1
+              and len(hr) == 2 and hr[0].get("kind") == "주문 설정 저장", f"hist={len(hr)} {e_r}")
+
+        # 4) 가상/모의 주문 미리 테스트 (읽기 전용 dry-run)
+        settings = wd.resolved_settings(nd)
+        bars = [{"d": f"2026{i:04d}", "o": 49990 + i * 10, "h": 50100 + i * 10, "l": 49900 + i * 10,
+                 "c": 50000 + i * 10, "v": 1000} for i in range(60)]
+        res = wd.simulate_order_draft(settings, nd["strategies"], "swing_breakout", side="buy", price=50000,
+                                      clock="10:30", orders_today=0, bars=bars, code="005930", name="삼성전자")
+        o = res.get("order") or {}
+        check("가상/모의 주문 미리 테스트 — 조건 충족·시간대 안이면 주문 1건 생성(읽기 전용 · real_order=false)",
+              res.get("created") is True and res.get("simulated") is True and res.get("real_order") is False
+              and o.get("qty") == 5 and o.get("price") == 50200 and o.get("amount_krw") == 300000,
+              str(o)[:220])
+        check("가상 주문 — 어떤 조건으로(조건식 실제 평가)·몇 시에(10:30 · 09:00~15:20)·얼마 가격(KRX 호가단위 50,200원)",
+              o.get("cond_label") == "전체 조건" and res.get("clock") == "10:30" and o.get("time_window") == "09:00~15:20"
+              and "50,000원 +2틱 → 50,200원" in (o.get("price_example") or "")
+              and res["conditions"]["available"] is True and res["conditions"]["side_ok"] is True
+              and len(res["conditions"]["items"]) == 1 and res["conditions"]["items"][0]["ok"] is True,
+              str(res.get("conditions"))[:160])
+        check("가상 주문 — 계정 공통 분할 기본값(2회·1.5% 아래로)이 분할 계획에 반영",
+              o.get("split_source") == "계정 공통 분할 기본값" and len(o.get("splits") or []) == 2
+              and o["splits"][1]["price"] < o["splits"][0]["price"]
+              and sum(s["qty"] for s in o["splits"]) == o["qty"], str(o.get("splits")))
+        res_g = wd.simulate_order_draft(settings, nd["strategies"], "swing_breakout", side="buy", price=50000,
+                                        clock="08:00", orders_today=0, bars=bars)
+        check("가상 주문 — 시간대 가드 밖(08:00) 이면 주문 생성 안 됨 + 한국어 사유",
+              res_g.get("created") is False and "시간대 가드" in (res_g.get("reason") or "")
+              and any(g["key"] == "guard_time" and g["ok"] is False for g in res_g["guards"]), res_g.get("reason", "")[:120])
+        res_d = wd.simulate_order_draft(settings, nd["strategies"], "swing_breakout", side="buy", price=50000,
+                                        clock="10:30", orders_today=5, bars=bars)
+        check("가상 주문 — 일일 최대 주문 횟수(5회) 초과 시 차단",
+              res_d.get("created") is False and "일일 최대" in (res_d.get("reason") or ""), res_d.get("reason", "")[:120])
+        # 시간대 밖 (가드 꺼짐)
+        s_ng = dict(settings); s_ng["order_settings"] = wd.normalize_order_settings(dict(settings["order_settings"], guard_enabled=False))
+        res_t = wd.simulate_order_draft(s_ng, nd["strategies"], "swing_breakout", side="buy", price=50000,
+                                        clock="15:30", orders_today=0, bars=bars)
+        check("가상 주문 — 시각이 어느 활성 주문 행 시간대에도 들지 않으면 생성 안 됨",
+              res_t.get("created") is False and "시간대" in (res_t.get("reason") or ""), res_t.get("reason", "")[:120])
+        # 조건 미충족
+        no_cond = json.loads(json.dumps(nd["strategies"], ensure_ascii=False))
+        ns = next(x for x in no_cond if x["id"] == "swing_breakout")
+        ns["rule_conditions"]["buy"]["rows"][0]["params"] = {"min": 1, "max": 2}
+        res_c = wd.simulate_order_draft(settings, no_cond, "swing_breakout", side="buy", price=50000,
+                                        clock="10:30", orders_today=0, bars=bars)
+        check("가상 주문 — 2단계 조건식 미충족이면 주문 생성 안 됨",
+              res_c.get("created") is False and "조건" in (res_c.get("reason") or "")
+              and res_c["conditions"]["side_ok"] is False, res_c.get("reason", "")[:120])
+        # 조건별 행 연결 · 비율 % · 시장가
+        cond_row = json.loads(json.dumps(nd["strategies"], ensure_ascii=False))
+        cs = next(x for x in cond_row if x["id"] == "swing_breakout")
+        cs["order_rules"]["buy"]["rows"][0]["on"] = False
+        res_r2 = wd.simulate_order_draft(settings, cond_row, "swing_breakout", side="buy", price=50000,
+                                         clock="14:30", orders_today=0, bars=bars)
+        o2 = res_r2.get("order") or {}
+        check("가상 주문 — 조건 A에 연결된 행(14:30)이 비율 20%·시장가로 생성(2,000,000×20%=400,000원 → 8주 @ 50,000원)",
+              res_r2.get("created") is True and o2.get("cond_label") == "조건 A"
+              and o2.get("amount_krw") == 400000 and o2.get("qty") == 8
+              and o2.get("order_type") == "market" and o2.get("price") == 50000, str(o2)[:200])
+        # 매도 주문 행 (매도 전략 공통)
+        res_s = wd.simulate_order_draft(settings, nd["strategies"], "swing_breakout", side="sell", price=50000,
+                                        clock="10:30", orders_today=0, bars=bars)
+        check("가상 주문 — 매도 주문 행도 같은 설정으로 계산(매도 조건식 평가 기준)",
+              res_s.get("ok") is True and res_s["strategy"]["side"] == "sell"
+              and (res_s.get("created") in (True, False)) and isinstance(res_s.get("conditions"), dict), str(res_s.get("reason", ""))[:120])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 5) 화면 정적 검사
+    check("전략 편집 모달 — 탭 4개(기본 설정·조건식·버전 이력·주문 설정)와 주문 설정 2단 영역",
+          all(k in src for k in ('data-setab="order"', 'data-setabbody="order"', 'id="orCommonFields"',
+                                'id="orStratSel"', 'id="orSideTabs"', 'id="orTableBody"', 'id="orSimBtn"',
+                                'id="orSimOut"', 'id="orSave"', 'id="orAddBuy"', 'id="orAddSell"')), "")
+    check("주문 설정 2단 — 계정 공통(기본 주문유형·틱 오프셋·분할 기본값·일일 최대 주문·시간대 가드) + 전략별 매수/매도 표",
+          all(k in src for k in ('data-orcommon="default_order_type"', 'data-orcommon="default_offset_ticks"',
+                                 'data-orcommon="split_default_count"', 'data-orcommon="split_default_gap_pct"',
+                                 'data-orcommon="split_default_dir"', 'data-orcommon="daily_max_orders"',
+                                 'data-orcommon="guard_enabled"', 'data-orcommon="guard_start"',
+                                 'data-orcommon="guard_end"', 'data-orfield="amount_kind"',
+                                 'data-orfield="order_type"', 'data-orfield="offset_ticks"',
+                                 'data-orfield="start"', 'data-orfield="end"')), "")
+    check("현재가+틱 예시 — 화면 orTickSize·orApplyTick(KRX 규칙)·표의 실시간 예시 칸",
+          'function orTickSize(' in src and 'function orApplyTick(' in src and 'function orPriceExample(' in src
+          and 'data-orex=' in src and '호가단위' in src, "")
+    check("주문 행 추가·삭제·복제 + 한국어 검증(시간대 형식·역전 방지·금액/비율 범위·정수) + 저장 차단",
+          'function orAddRow(' in src and 'function orDupRow(' in src and 'function orDelRow(' in src
+          and 'function orValidate(' in src and 'function orPaintErrors(' in src
+          and '시간대 역전 불가' in src and '정수(원)로 적어 주세요' in src, "")
+    check("가상/모의 주문 미리 테스트 버튼 → /api/order_simulate (읽기 전용 · 실제 주문 전송 없음)",
+          'function orRunSim(' in src and '/api/order_simulate' in src and '실제 주문 전송 없음' in src
+          and 'def build_order_simulate(' in src and 'def simulate_order_draft(' in src
+          and 'build_order_simulate(self.cfg, body or {})' in src, "")
+    check("동일 검증·저장 경로 유지 — 주문 설정도 /api/settings → save_config → validate_strategies → validate_strategy_edit",
+          'validate_order_rules(name, st, raw.get("order_rules"), errors)' in src
+          and 'parse_order_settings(patch["order_settings"], oerrs)' in src
+          and 'order_settings' in src and 'order_rules' in src, "")
+    check("1·2단계 호환 — 기본 설정 13필드·조건식 3단 편집기·버전 이력·되살리기 그대로",
+          all(k in src for k in ('STRATEGY_EDIT_FIELDS', 'id="seFields"', 'id="ceList"', 'id="ceSentence"',
+                                 'id="seHistList"', 'function ceSave(', 'function seConfirmRestore(')), "")
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
@@ -1045,6 +1261,7 @@ def main():
     t_ui_polish_static()
     t_strategy_edit_phase1()
     t_strategy_edit_phase2()
+    t_strategy_edit_phase3()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
