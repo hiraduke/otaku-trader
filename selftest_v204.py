@@ -8680,6 +8680,185 @@ def t_download_log_theme_ui():
         except Exception: pass
 
 
+def t_staff_access_ui():
+    print("\n[18] #4918·#4920·#4924 직원 접속 인증 UI — 접속관리 2단 통합 · 승인 대기/허용목록/읽기 전용 로그 · 1순위·2순위·3순위 복수 정렬")
+    # 실제 서버 흐름으로 대기·승인·삭제·접속 성공/실패 데이터를 만든다
+    names = [("인증UI가나", "203.0.113.201"), ("인증UI다라", "203.0.113.202"),
+             ("인증UI마바", "203.0.113.203"), ("인증UI대기", "203.0.113.204")]
+    rec = {}
+    for nm, ip in names:
+        st, inv, _ = jreq("/api/staff_access/invite", {"name": nm})
+        if st != 200 or not inv.get("ok"):
+            continue
+        st, raw, hdr = req(inv["path"], headers=remote_headers(ip=ip))
+        rec[nm] = {"ip": ip, "path": inv.get("path") or "", "cookie": cookie_from(hdr)[0]}
+    ov = jreq("/api/staff_access")[1]
+    pend = {p["name"]: p for p in (ov.get("pending") or [])}
+    now = datetime.datetime.now()
+    windows = {"인증UI가나": (now - datetime.timedelta(minutes=5), now + datetime.timedelta(hours=1)),
+               "인증UI다라": (now - datetime.timedelta(minutes=5), now + datetime.timedelta(hours=3)),
+               "인증UI마바": (now - datetime.timedelta(minutes=5), now + datetime.timedelta(hours=2))}
+    alw = {}
+    for nm, (a, b) in windows.items():
+        p = pend.get(nm)
+        if not p:
+            continue
+        st, r, _ = jreq("/api/staff_access/approve", {"request_id": p["id"],
+            "from": a.strftime("%Y-%m-%d %H:%M:%S"), "to": b.strftime("%Y-%m-%d %H:%M:%S")})
+        if r.get("ok"):
+            alw[nm] = r["entry"]["id"]
+    # 인증UI가나 — 승인 브라우저 쿠키 발급 후 새 IP로 접속 성공
+    if "인증UI가나" in rec:
+        st, s1, hdr = jreq("/api/staff/status", headers=remote_headers(ip=rec["인증UI가나"]["ip"], cookie=rec["인증UI가나"]["cookie"]))
+        ck1 = cookie_from(hdr)[0]
+        if ck1 and "=" in ck1:
+            jreq("/api/state?mode=dry", headers=remote_headers(ip="198.51.100.201", cookie=ck1))
+    # 인증UI대기 — 승인 전 접근 실패 로그
+    if "인증UI대기" in rec:
+        jreq("/api/state?mode=dry", headers=remote_headers(ip=rec["인증UI대기"]["ip"], cookie=rec["인증UI대기"]["cookie"]))
+    # 인증UI마바 — 허용목록 삭제(삭제 로그)
+    if "인증UI마바" in alw:
+        jreq("/api/staff_access/delete", {"id": alw["인증UI마바"]})
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = browser.new_page(viewport={"width": 1920, "height": 1400}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("try { showPage('settings'); showPageSub('settings', 'security'); } catch(e){}")
+        time.sleep(1.6)
+        real = pg.evaluate(r"""(async () => {
+            try { await loadStaffAccess(); } catch(e){}
+            const L = document.querySelector('#secPanel .sec-left').getBoundingClientRect();
+            const R = document.querySelector('#secPanel .sec-right').getBoundingClientRect();
+            const cs = getComputedStyle(document.querySelector('#secPanel .settings-stack.sec-cols'));
+            const pRows = [...document.querySelectorAll('#staffPendingBody tr[data-req]')];
+            const aRows = [...document.querySelectorAll('#staffAllowBody tr[data-alw]')];
+            const lRows = [...document.querySelectorAll('#staffLogBody tr')].filter(r => r.children.length >= 5 && !r.classList.contains('empty-row'));
+            const logBox = document.getElementById('staffLogBox');
+            return {display: cs.display, cols: cs.gridTemplateColumns.split(' ').length, leftW: Math.round(L.width), rightW: Math.round(R.width),
+                    sideBySide: Math.abs(L.top - R.top) < 30 && L.right <= R.left + 1,
+                    pendingN: pRows.length, pendingTxt: pRows.map(r => r.innerText.replace(/\s+/g, ' ').trim()).join(' | '),
+                    allowN: aRows.length, allowTxt: aRows.map(r => r.innerText.replace(/\s+/g, ' ').trim()).join(' | '),
+                    logN: lRows.length, logTxt: lRows.map(r => r.innerText.replace(/\s+/g, ' ').trim()).join(' | '),
+                    logHasEditOrDelete: !!logBox.querySelector('button[data-staff-log-delete], button[data-staff-log-edit], [data-staff-log-delete]'),
+                    logBtnCount: logBox.querySelectorAll('button').length,
+                    approveInputs: document.querySelectorAll('#staffPendingBody input.staff-from').length,
+                    approveBtns: document.querySelectorAll('#staffPendingBody [data-staff-approve]').length,
+                    deleteBtns: document.querySelectorAll('#staffAllowBody [data-staff-delete]').length,
+                    logText: logBox.innerText};
+        })()""")
+        evs = [e for e in ("신청", "승인", "삭제", "접속 성공", "접속 실패") if e in (real.get("logTxt") or "")]
+        check("#4918 접속관리 좌우 2단 통합 — 기존 화면 안에 승인 대기(이름·IP·시각·승인 입력)·허용목록·읽기 전용 접속로그를 표시(별도 중복 화면 없음)",
+              real["display"] == "grid" and real["cols"] == 2 and real["sideBySide"] and real["leftW"] > 300 and real["rightW"] > 300
+              and real["pendingN"] >= 1 and "인증UI대기" in real["pendingTxt"] and "203.0.113.204" in real["pendingTxt"]
+              and real["approveInputs"] >= 1 and real["approveBtns"] >= 1 and real["allowN"] >= 2 and real["deleteBtns"] >= 2,
+              str({k: real[k] for k in ("display", "cols", "sideBySide", "pendingN", "allowN")}))
+        check("#4918 읽기 전용 접속로그 UI — 5종 이벤트 표시 · 수정/삭제 버튼 없음(정렬 초기화 버튼만)",
+              len(evs) == 5 and real["logN"] >= 5 and real["logHasEditOrDelete"] is False and "삭제" in real["logTxt"],
+              f"events={evs} rows={real['logN']}")
+
+        # 고정 데이터로 복수 순위 정렬(1순위·2순위·3순위 + 항목별 ▲/▼ + 해제·초기화) 실동작 검증
+        fake = {
+            "ok": True, "log_read_only": True, "invites": [], "events": ["신청", "승인", "삭제", "접속 성공", "접속 실패"],
+            "pending": [{"id": "req_fake1", "name": "대기직원", "ip": "203.0.113.9", "requested_at": "2026-12-22 22:00:00",
+                         "device": "Chrome · Windows", "ua": "Chrome", "status": "pending"}],
+            "allowlist": [
+                {"id": "alw1", "name": "가나", "from": "2026-12-22 09:00:00", "to": "2026-12-23 10:00:00", "state": "active", "state_label": "유효", "ip": "10.0.0.5", "last_ip": "10.0.0.5", "device": "Chrome · Windows", "ua": "Chrome", "approved_at": "2026-12-22 08:00:00"},
+                {"id": "alw2", "name": "가나", "from": "2026-12-22 09:00:00", "to": "2026-12-23 10:00:00", "state": "active", "state_label": "유효", "ip": "10.0.0.2", "last_ip": "10.0.0.2", "device": "Safari · macOS", "ua": "Safari", "approved_at": "2026-12-22 08:10:00"},
+                {"id": "alw3", "name": "가나", "from": "2026-12-22 09:00:00", "to": "2026-12-24 10:00:00", "state": "expired", "state_label": "만료", "ip": "10.0.0.1", "last_ip": "10.0.0.1", "device": "Whale · Windows", "ua": "Whale", "approved_at": "2026-12-22 08:20:00"},
+                {"id": "alw4", "name": "나다", "from": "2026-12-25 09:00:00", "to": "2026-12-26 10:00:00", "state": "before", "state_label": "시작 전", "ip": "10.0.0.3", "last_ip": "10.0.0.3", "device": "Edge · Windows", "ua": "Edge", "approved_at": "2026-12-22 08:30:00"},
+            ],
+            "logs": [
+                {"seq": 3, "ts": "2026-12-22 21:10:00", "event": "삭제", "name": "나다", "ip": "10.0.0.3", "detail": "삭제"},
+                {"seq": 1, "ts": "2026-12-22 21:00:00", "event": "신청", "name": "가나", "ip": "10.0.0.5", "detail": "신청"},
+                {"seq": 5, "ts": "2026-12-22 21:30:00", "event": "접속 실패", "name": "다라", "ip": "10.0.0.3", "detail": "실패"},
+                {"seq": 2, "ts": "2026-12-22 21:20:00", "event": "승인", "name": "가나", "ip": "10.0.0.2", "detail": "승인"},
+                {"seq": 4, "ts": "2026-12-22 21:10:00", "event": "접속 성공", "name": "나다", "ip": "10.0.0.1", "detail": "성공"},
+            ],
+        }
+        pg.evaluate("STAFF_ACC.busy = true")   # 자동 새로고침이 고정 시험 데이터를 덮어쓰지 않게 잠시 막는다
+        pg.evaluate("paintStaffAccess(%s)" % json.dumps(fake, ensure_ascii=False))
+        time.sleep(0.4)
+
+        def alw_state():
+            return pg.evaluate(r"""(() => ({
+                badges: [...document.querySelectorAll('#staffAllowTable thead th .sort-badge')].map(b => b.textContent),
+                byCol: Object.fromEntries([...document.querySelectorAll('#staffAllowTable thead th')].filter(th => th.querySelector('.sort-badge')).map(th => [th.dataset.sort, th.querySelector('.sort-badge').textContent])),
+                order: [...document.querySelectorAll('#staffAllowBody tr[data-alw]')].map(tr => tr.dataset.alw),
+                names: [...document.querySelectorAll('#staffAllowBody tr[data-alw]')].map(tr => tr.children[0].innerText.trim()),
+                ips: [...document.querySelectorAll('#staffAllowBody tr[data-alw]')].map(tr => tr.children[4].innerText.trim()),
+            }))()""")
+
+        s0 = alw_state()
+        pg.click("#staffAllowTable thead th[data-sort='name']"); time.sleep(0.25)
+        s1 = alw_state()
+        pg.click("#staffAllowTable thead th[data-sort='to']"); time.sleep(0.25)
+        s2 = alw_state()
+        pg.click("#staffAllowTable thead th[data-sort='ip']"); time.sleep(0.25)
+        s3 = alw_state()
+        pg.click("#staffAllowTable thead th[data-sort='to']"); time.sleep(0.25)
+        s4 = alw_state()
+        check("#4920·#4924 허용목록 복수 순위 정렬 — 클릭 순서대로 1순위 ▲ · 2순위 ▲ · 3순위 ▲ 배지 · 3순위까지 순차 정렬(이름→종료→IP 오름차순)",
+              s1["byCol"].get("name") == "1순위 ▲" and s2["byCol"].get("to") == "2순위 ▲"
+              and s3["byCol"].get("ip") == "3순위 ▲" and s3["order"] == ["alw2", "alw1", "alw3", "alw4"]
+              and s1["names"] == ["가나", "가나", "가나", "나다"], str(s3))
+        check("#4924 항목별 방향 전환 — 2순위 '종료'를 다시 눌러 내림차순(2순위 ▼) · 순위 유지한 채 종료 내림차순→IP 오름차순으로 재정렬",
+              s4["byCol"].get("name") == "1순위 ▲" and s4["byCol"].get("to") == "2순위 ▼"
+              and s4["byCol"].get("ip") == "3순위 ▲" and s4["order"] == ["alw3", "alw2", "alw1", "alw4"], str(s4))
+        pg.click("#staffAllowTable thead th[data-sort='ip']"); time.sleep(0.2)
+        pg.click("#staffAllowTable thead th[data-sort='ip']"); time.sleep(0.2)
+        s5 = alw_state()
+        pg.click("#btnStaffAllowReset"); time.sleep(0.25)
+        s6 = alw_state()
+        check("#4924 열 해제(배지 제거 · 순위 재번호) 및 [정렬 초기화]로 원래 순서 복원",
+              "ip" not in s5["byCol"] and s5["byCol"].get("name") == "1순위 ▲" and s5["byCol"].get("to") == "2순위 ▼"
+              and s5["order"] == ["alw3", "alw1", "alw2", "alw4"]
+              and not s6["badges"] and s6["order"] == ["alw1", "alw2", "alw3", "alw4"], str(s6))
+
+        l0 = pg.evaluate(r"""(() => [...document.querySelectorAll('#staffLogBody tr')].map(tr => tr.dataset.seq))()""")
+        pg.click("#staffLogTable thead th[data-sort='name']"); time.sleep(0.2)
+        pg.click("#staffLogTable thead th[data-sort='ts']"); time.sleep(0.2)
+        pg.click("#staffLogTable thead th[data-sort='event']"); time.sleep(0.2)
+        l1 = pg.evaluate(r"""(() => ({
+            byCol: Object.fromEntries([...document.querySelectorAll('#staffLogTable thead th')].filter(th => th.querySelector('.sort-badge')).map(th => [th.dataset.sort, th.querySelector('.sort-badge').textContent])),
+            order: [...document.querySelectorAll('#staffLogBody tr')].map(tr => tr.dataset.seq),
+        }))()""")
+        pg.click("#staffLogTable thead th[data-sort='ts']"); time.sleep(0.2)
+        l2 = pg.evaluate(r"""(() => ({
+            byCol: Object.fromEntries([...document.querySelectorAll('#staffLogTable thead th')].filter(th => th.querySelector('.sort-badge')).map(th => [th.dataset.sort, th.querySelector('.sort-badge').textContent])),
+            order: [...document.querySelectorAll('#staffLogBody tr')].map(tr => tr.dataset.seq),
+        }))()""")
+        pg.click("#btnStaffLogReset"); time.sleep(0.25)
+        l3 = pg.evaluate(r"""(() => ({badges: [...document.querySelectorAll('#staffLogTable .sort-badge')].length,
+            order: [...document.querySelectorAll('#staffLogBody tr')].map(tr => tr.dataset.seq)}))()""")
+        check("#4920·#4924 접속로그 복수 순위 정렬 — 1순위(이름)·2순위(시각)·3순위(구분) 배지 · 방향 전환(2순위 ▼) · 초기화",
+              l0 == ["3", "1", "5", "2", "4"]
+              and l1["byCol"].get("name") == "1순위 ▲" and l1["byCol"].get("ts") == "2순위 ▲"
+              and l1["byCol"].get("event") == "3순위 ▲" and l1["order"] == ["1", "2", "3", "4", "5"]
+              and l2["byCol"].get("ts") == "2순위 ▼" and l2["byCol"].get("event") == "3순위 ▲"
+              and l2["order"] == ["2", "1", "3", "4", "5"] and l3["badges"] == 0 and l3["order"] == ["3", "1", "5", "2", "4"],
+              str(l1) + " / " + str(l2) + " / " + str(l3))
+        pg.evaluate("STAFF_ACC.busy = false")
+        check("18:00 UI 보완 브라우저 콘솔·페이지 오류 없음 (직원 접속 인증)", not errors, str(errors[:3])[:160])
+    finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -8720,6 +8899,7 @@ def main():
         t_pr30_eztp_preset_menu_ui()
         t_owner_feedback_1223_ui()
         t_download_log_theme_ui()
+        t_staff_access_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)

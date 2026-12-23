@@ -1554,6 +1554,188 @@ def t19_다운로드로그_테마():
           st == 200 and r.get("ok") and (r.get("settings") or {}).get("max_positions") == 5, f"http={st}")
 
 
+def _hdr_get(hdr, name):
+    for k, v in (hdr or {}).items():
+        if k.lower() == name.lower():
+            return v
+    return ""
+
+
+def t16_staff_access(run_dir):
+    """#4918·#4920·#4924 직원 접속 인증 — 1회용 초대·승인 대기·기간 검사·삭제 즉시 차단·읽기 전용 5종 로그."""
+    from datetime import datetime, timedelta
+    print("\n[16] #4918 직원 접속 인증 — 1회용 초대·승인 대기·허용목록·기간 검사·삭제 즉시 차단·읽기 전용 로그")
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+
+    def rh(ip, cookie=None, user_agent=ua):
+        h = {"CF-Connecting-IP": ip, "User-Agent": user_agent}
+        if cookie:
+            h["Cookie"] = cookie
+        return h
+
+    def fmt(dt):
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    # 1) 초대 링크 생성 — 경로 조각(질의문자열 없음)
+    st, inv, _ = post("/api/staff_access/invite", {"name": "인증테스트A"})
+    invite_url = (inv or {}).get("invite_url") or ""
+    invite_path = (inv or {}).get("path") or (invite_url.split("127.0.0.1:%d" % PORT)[-1] if invite_url else "")
+    tok = invite_path.rsplit("/", 1)[-1] if invite_path else ""
+    check("#4918 1회용 초대 링크 생성 — 직원별 링크 · 경로 조각 사용(질의문자열 ? 없음) · 토큰 16자 이상",
+          st == 200 and inv.get("ok") and invite_path.startswith("/staff-invite/") and "?" not in invite_url
+          and len(tok) >= 16, f"http={st} {invite_path[:40]}")
+
+    # 2) 링크 열기 — 바로 들어가지 않고 승인 대기로 등록
+    st, pg, hdr = get(invite_path, headers=rh("203.0.113.77"))
+    html1 = str(pg.get("_raw") or "")
+    sc_pending = _hdr_get(hdr, "Set-Cookie")
+    pcookie = sc_pending.split(";")[0].strip()
+    raw_pending_val = pcookie.split("=", 1)[-1]
+    check("#4918 초대 링크 열기 → 승인 대기 페이지(직원 이름·신청 IP·신청 시각 표시 · 프로그램 미진입) · 임시 쿠키(HttpOnly/SameSite, 원문 비노출)",
+          st == 200 and "승인 대기" in html1 and "인증테스트A" in html1 and "203.0.113.77" in html1
+          and "신청 시각" in html1 and "HttpOnly" in sc_pending and "SameSite=Lax" in sc_pending
+          and raw_pending_val and raw_pending_val not in html1, f"http={st} cookie={pcookie[:18]}")
+
+    # 3) 1회용 링크 재사용 차단
+    st, pg2, _ = get(invite_path, headers=rh("203.0.113.77"))
+    html2 = str(pg2.get("_raw") or "")
+    check("#4918 1회용 초대 링크 재사용 차단 — 두 번째 열기 410 · 이미 사용한 링크 안내",
+          st == 410 and "이미 사용한" in html2, f"http={st}")
+
+    # 4) 승인 전(대기) 프로그램 접근 불가
+    st, j, _ = get("/api/state?mode=dry", headers=rh("203.0.113.77", pcookie))
+    check("#4918 승인 대기 중 프로그램 API 접근 차단 — 403 pending",
+          st == 403 and j.get("pending") is True and j.get("staff_access_pending") is True, f"http={st} {str(j)[:90]}")
+    st, pg3, _ = get("/", headers=rh("203.0.113.77", pcookie))
+    html3 = str(pg3.get("_raw") or "")
+    check("#4918 승인 대기 중 대시보드 화면 진입 차단 — 403 대기 페이지(프로그램 HTML 아님)",
+          st == 403 and "승인 대기" in html3 and "rail-logo" not in html3, f"http={st}")
+
+    # 5) 대표님 화면 — 대기 목록에 이름·IP·시청 시각 표시
+    st, ov, _ = get("/api/staff_access")
+    pend = (ov or {}).get("pending") or []
+    p0 = pend[0] if pend else {}
+    check("#4918 승인 대기 목록 — 이름·접속 IP·신청 시각·기기·브라우저 표시",
+          st == 200 and ov.get("ok") and len(pend) == 1 and p0.get("name") == "인증테스트A"
+          and p0.get("ip") == "203.0.113.77" and p0.get("requested_at") and "Chrome" in (p0.get("device") or ""),
+          str(p0)[:160])
+
+    # 6) 승인 검증 + 승인(from/to)
+    st, bad, _ = post("/api/staff_access/approve", {"request_id": p0.get("id"), "from": fmt(datetime.now()),
+                                                   "to": fmt(datetime.now() - timedelta(minutes=1))})
+    check("#4918 승인 검증 — 종료 일시가 시작보다 앞이면 400", st == 400 and bad.get("ok") is False, f"http={st}")
+    frm1 = fmt(datetime.now() - timedelta(minutes=2))
+    to1 = fmt(datetime.now() + timedelta(hours=2))
+    st, apv, _ = post("/api/staff_access/approve", {"request_id": p0.get("id"), "from": frm1, "to": to1})
+    alw1 = (apv or {}).get("entry") or {}
+    check("#4918 대표님 승인(from~to) — 즉시 허용목록 추가 · 상태 유효",
+          st == 200 and apv.get("ok") and alw1.get("name") == "인증테스트A" and alw1.get("from") == frm1
+          and alw1.get("to") == to1 and alw1.get("state") == "active", f"http={st} {str(alw1)[:120]}")
+
+    # 7) 승인 브라우저에 쿠키 발급 (상태 확인) — 쿠키 원문은 응답 본문에 없음
+    st, stat1, hdr1 = get("/api/staff/status", headers=rh("203.0.113.77", pcookie))
+    sc_staff = _hdr_get(hdr1, "Set-Cookie")
+    staff_cookie = sc_staff.split(";")[0].strip()
+    staff_raw = staff_cookie.split("=", 1)[-1]
+    check("#4918 승인 즉시 그 브라우저에 쿠키 발급 — HttpOnly/SameSite · 응답 본문에 원문 없음",
+          st == 200 and stat1.get("status") == "approved" and sc_staff and "HttpOnly" in sc_staff
+          and "SameSite=Lax" in sc_staff and staff_raw and staff_raw not in json.dumps(stat1, ensure_ascii=False),
+          f"http={st} status={stat1.get('status')}")
+
+    # 8) 승인된 브라우저는 기간 안에서 IP가 바뀌어도 접속 가능
+    st, s1, _ = get("/api/state?mode=dry", headers=rh("198.51.100.5", staff_cookie))
+    st2, auth1, _ = get("/api/auth/status", headers=rh("198.51.100.5", staff_cookie))
+    st3, home, _ = get("/", headers=rh("198.51.100.5", staff_cookie))
+    home_txt = str(home.get("_raw") or "")
+    check("#4918 유동 IP 허용 — 승인된 브라우저가 IP가 바뀌어도 기간 안이면 접속 성공(조회 전용)",
+          st == 200 and s1.get("ok") and st2 == 200 and auth1.get("role") == "viewer" and auth1.get("staff") is True
+          and st3 == 200 and "rail-logo" in home_txt, f"state={st} auth={st2} home={st3}")
+    st, s2, _ = get("/api/settings", headers=rh("198.51.100.5", staff_cookie))
+    check("#4918 승인된 직원은 조회 전용(viewer) — 운영자 설정 API는 403", st == 403, f"http={st}")
+
+    # 9) 기간 만료 — 쿠키가 남아 있어도 to 이후 차단
+    st, inv2, _ = post("/api/staff_access/invite", {"name": "인증테스트B"})
+    path2 = inv2.get("path")
+    st, pg4, hdr2 = get(path2, headers=rh("203.0.113.80"))
+    pc2 = _hdr_get(hdr2, "Set-Cookie").split(";")[0].strip()
+    ov2 = get("/api/staff_access")[1]
+    pb = [x for x in (ov2.get("pending") or []) if x.get("name") == "인증테스트B"][0]
+    st, apv2, _ = post("/api/staff_access/approve", {"request_id": pb["id"], "from": fmt(datetime.now() - timedelta(seconds=30)),
+                                                    "to": fmt(datetime.now() + timedelta(seconds=2))})
+    st, stat2, hdr3 = get("/api/staff/status", headers=rh("203.0.113.80", pc2))
+    ck2 = _hdr_get(hdr3, "Set-Cookie").split(";")[0].strip()
+    st, before_exp, _ = get("/api/state?mode=dry", headers=rh("203.0.113.80", ck2))
+    time.sleep(2.4)
+    st, exp, _ = get("/api/state?mode=dry", headers=rh("203.0.113.80", ck2))
+    check("#4918 기간 만료 차단 — 기간 안에는 200 · 종료 일시(to)가 지나면 쿠키가 남아 있어도 403(expired)",
+          st == 403 and exp.get("staff_access_blocked") is True and exp.get("reason") == "expired" and before_exp.get("ok"),
+          f"after_http={st} reason={exp.get('reason')}")
+
+    # 10) 시작 전 차단 (now < from)
+    st, inv3, _ = post("/api/staff_access/invite", {"name": "인증테스트C"})
+    st, pg5, hdr4 = get(inv3.get("path"), headers=rh("203.0.113.81"))
+    pc3 = _hdr_get(hdr4, "Set-Cookie").split(";")[0].strip()
+    ov3 = get("/api/staff_access")[1]
+    pc_req = [x for x in (ov3.get("pending") or []) if x.get("name") == "인증테스트C"][0]
+    post("/api/staff_access/approve", {"request_id": pc_req["id"], "from": fmt(datetime.now() + timedelta(hours=1)),
+                                        "to": fmt(datetime.now() + timedelta(hours=2))})
+    st, stat3, hdr5 = get("/api/staff/status", headers=rh("203.0.113.81", pc3))
+    ck3 = _hdr_get(hdr5, "Set-Cookie").split(";")[0].strip()
+    st, early, _ = get("/api/state?mode=dry", headers=rh("203.0.113.81", ck3))
+    check("#4918 허용 시작 전 차단 — now < from 이면 쿠키가 있어도 403(before)",
+          st == 403 and early.get("reason") == "before", f"after_http={st} reason={early.get('reason')}")
+
+    # 11) 허용목록 삭제 즉시 무효화 — 별도 차단 상태 없음
+    st, d1, _ = post("/api/staff_access/delete", {"id": alw1.get("id")})
+    st2, del_blocked, _ = get("/api/state?mode=dry", headers=rh("198.51.100.5", staff_cookie))
+    ov4 = get("/api/staff_access")[1]
+    ids_left = [x.get("id") for x in (ov4.get("allowlist") or [])]
+    check("#4918 허용목록 삭제 즉시 차단 — 같은 쿠키로 바로 403(deleted) · 허용목록에서 제거 · 별도 차단 상태 없음",
+          st == 200 and d1.get("ok") and st2 == 403 and del_blocked.get("staff_access_blocked") is True
+          and del_blocked.get("reason") == "deleted" and alw1.get("id") not in ids_left
+          and all("blocked" not in (x or {}) for x in (ov4.get("allowlist") or [])), f"http={st2} reason={del_blocked.get('reason')}")
+
+    # 12) 읽기 전용 접속로그 — 5종 이벤트 자동 기록, 수정·삭제 거부
+    st, ov5, _ = get("/api/staff_access")
+    logs = (ov5 or {}).get("logs") or []
+    evs = [x.get("event") for x in logs]
+    need_events = ("신청", "승인", "삭제", "접속 성공", "접속 실패")
+    ev_ok = all(e in evs for e in need_events)
+    all_have = all(x.get("ts") and x.get("name") for x in logs)
+    st_p, j_p, _ = post("/api/staff_access/logs", {"event": "x"})
+    st_put = http("/api/staff_access/logs", method="PUT")[0]
+    st_del = http("/api/staff_access/logs", method="DELETE")[0]
+    _, raw_home, _ = get("/")
+    raw_html = str(raw_home.get("_raw") or "") if isinstance(raw_home, dict) else str(raw_home)
+    check("#4918 읽기 전용 접속로그 — 신청·승인·삭제·접속 성공·접속 실패 5종 + 이름·시각·IP 자동 기록 · 수정/삭제 405",
+          ev_ok and all_have and ov5.get("log_read_only") is True and st_p == 405 and st_put == 405 and st_del == 405
+          and "data-staff-log-edit" not in raw_html and "data-staff-log-delete" not in raw_html,
+          f"events={sorted(set(evs))} post={st_p} put={st_put} del={st_del}")
+
+    # 13) 비밀 정보 비노출 — 쿠키·토큰 원문이 화면·로그·저장파일에 남지 않는다
+    _, ov6, _ = get("/api/staff_access")
+    ov_txt = json.dumps(ov6, ensure_ascii=False)
+    state_path = os.path.join(run_dir, "_dashboard", "staff_access.json")
+    state_txt = open(state_path, encoding="utf-8").read() if os.path.exists(state_path) else ""
+    access_path = os.path.join(run_dir, "_dashboard", "access_log.jsonl")
+    access_txt = open(access_path, encoding="utf-8").read() if os.path.exists(access_path) else ""
+    check("#4918 보안 — 쿠키·초대 토큰 원문이 대시보드 응답·접속로그·저장파일·접근기록에 남지 않음(해시만 보관) · 질의문자열 인증키 없음",
+          staff_raw not in ov_txt and staff_raw not in state_txt and raw_pending_val not in state_txt
+          and tok not in state_txt and tok not in access_txt and staff_raw not in access_txt
+          and "token_hash" not in ov_txt and "session_hash" not in ov_txt and "pending_hash" not in ov_txt
+          and (get("/api/state?mode=dry&token=" + staff_raw, headers=rh("198.51.100.5"))[0] == 401),
+          f"staff_in_state={staff_raw in state_txt} tok_in_access={tok in access_txt}")
+
+    # 14) 정렬 준비 — 두 표 모두 1순위·2순위·3순위 배지(ko)·복수 우선순위 표시 대상
+    _, raw_home2, _ = get("/")
+    src = (raw_home2.get("_raw") if isinstance(raw_home2, dict) else str(raw_home2)) or ""
+    check("#4920·#4924 허용목록·접속로그 표 — data-sort-rank=ko(1순위·2순위·3순위) · 열 클릭 다중 우선순위·방향 전환·정렬 초기화 버튼",
+          src.count('data-sort-rank="ko"') >= 2 and 'data-sort-key="staff_allowlist"' in src
+          and 'data-sort-key="staff_access_log"' in src and 'data-sort-reset="staff_allowlist"' in src
+          and 'data-sort-reset="staff_access_log"' in src and "1순위" in src and "tsortReset" in src,
+          f"ko={src.count('data-sort-rank=\"ko\"')}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -1601,6 +1783,7 @@ def main():
         t17_전략편집2단계()
         t18_전략편집3단계()
         t19_다운로드로그_테마()
+        t16_staff_access(run)
     finally:
         dash.terminate()
         mock.terminate()
