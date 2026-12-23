@@ -8636,19 +8636,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-list-col.folded .ce-ez-title,.ce-list-col.folded .ce-ez-list{display:none}
 .ce-list-col.folded .ce-ez-sub{border-bottom:0;padding:6px 2px;justify-content:center}
 .ce-list-col.folded .ce-ez-sub>span{display:none}
-.ce-detail > .ce-inline-h{flex:0 0 auto;border-radius:3px;border-bottom:1px solid var(--line)}
-.ce-detail-body{flex:0 0 auto;display:flex;flex-direction:column;gap:7px}
-/* #5506·#5591~#5593 기본조건(매수/매도 조건 그룹) — 행이 많아지면(25줄 A~Y) 카드 안에서 세로 스크롤, 상단 액션 버튼은 sticky 고정 */
-.ce-cond-sticky{position:sticky;top:0;z-index:6;flex:0 0 auto;background:#0f141a;border-bottom:1px solid var(--line);border-radius:3px}
-.ce-cond-sticky .ce-inline-h{display:flex;align-items:center;gap:5px;padding:2px 4px 3px;flex-wrap:wrap}
-.ce-cond-sticky .ce-topbtn{padding:1px 6px!important;font-size:11.5px!important;line-height:1.5!important;white-space:nowrap}
-#ceList.ce-condrows{flex:0 0 auto;min-height:0;max-height:270px;overflow-y:auto;overflow-x:hidden;border-bottom:1px solid var(--line);padding:2px 4px 4px;gap:3px;overscroll-behavior:contain}
-#ceList.ce-condrows::-webkit-scrollbar{width:8px}
-#ceList.ce-condrows::-webkit-scrollbar-thumb{background:#5a6a7e;border-radius:4px}
-#ceList.ce-condrows::-webkit-scrollbar-track{background:transparent}
-#ceList.ce-condrows .ce-row{padding:3px 6px}
-.ce-detail-col.ce-fit-lg #ceList.ce-condrows{max-height:200px}
-.ce-detail-col.ce-fit-sm #ceList.ce-condrows{max-height:150px}
+/* #5506·#5624~#5628 조건식 기본조건 영역 — EZTP 3열 편집기(#ceEz3) 안에서 3열 전체가 세로 스크롤한다 */
 /* #5577·#5580 관심종목 섹션별 전체 삭제 버튼 — 헤더 오른쪽 작은 빨간 버튼(0종목이면 숨김) */
 .left-box-head .wl-clear{flex:0 0 auto;padding:0 6px!important;font-size:12px!important;line-height:1.55!important;border:1px solid #4e2a31!important;color:#d4909c!important;background:#241a1d!important;border-radius:3px;white-space:nowrap}
 .left-box-head .wl-clear:hover{border-color:#7a3b45!important;color:#fff!important;background:#3a1c20!important}
@@ -9197,12 +9185,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 
     <div class="se-tabbody" data-setabbody="cond" hidden>
       <div class="ce-topbar">
-        <div class="ce-gtabs" id="ceGroupTabs" role="tablist" aria-label="전략 그룹 탭"></div>
-        <label class="ce-pick">전략 <select id="ceStratSel" title="조건식을 편집할 전략"></select></label>
-        <span class="ce-side-badge" id="ceSideBadge">매수</span>
-        <input type="text" id="ceCondName" class="ce-name-in" maxlength="30" placeholder="전략명" title="전략명을 바꾸면 기본 설정 탭의 이름과 함께 저장됩니다">
-        <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기">v1 · 만듦</span>
-        <span class="ce-rowcnt" id="ceRowCnt" title="지금 전략의 조건식 줄 수">조건식 0줄</span>
         <button type="button" class="btn ghost xs" id="ceEztpPresetBtn" title="EZTP 라이브(eztpc.com 2026-12-23 읽기 전용 감사) 6개 탭·매수 13·매도 61 조건 이름을 프리셋으로 불러옵니다 — 기존 전략은 그대로 두고, 새 조건은 모두 꺼짐 상태로 추가됩니다">EZTP 전략 불러오기</button>
         <span class="grow"></span>
         <div class="ce-master" id="ceMaster" role="group" aria-label="현재 그룹 탭의 매수·매도 전체 활성 — 바꾸면 확인창을 거쳐 저장합니다"></div>
@@ -9236,46 +9218,43 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <div class="ce-cat" id="ceCatalog"></div>
         </div>
         <div class="ce-col ce-detail-col">
-          <!-- #5506 우측 팬 2행 레이아웃 — 위 2열: 기본조건(+수식) | 세부 설정·읽는 문장 · 아래 전폭: 미리보기 + 타점 차트 -->
-          <div class="ce-detail-top">
-            <div class="ce-detail-tl">
-              <div class="ce-cond-sticky">
-                <div class="ce-col-h ce-inline-h">조건식 <span class="sub" id="ceCount"></span> <span class="sub" id="ceSelTag"></span>
-                  <span class="grow"></span>
-                  <button type="button" class="btn ghost xs ce-topbtn" id="ceAddCondTop" title="선택한 쪽(매수/매도)에 조건 줄을 하나 추가합니다">+ 조건 추가</button>
-                  <button type="button" class="btn ghost xs ce-topbtn" id="ceWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
-                </div>
-              </div>
-              <div class="ce-list ce-condrows" id="ceList"></div>
-              <div class="ce-formula">
-                <div class="ce-sent-h">수식 <span class="sub" id="ceFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span></div>
-                <div class="ce-chips" id="ceChips"></div>
-                <div class="ce-formula-row">
-                  <button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button>
-                  <span class="ce-expr-show" id="ceExprShow"></span>
-                </div>
-                <input type="text" id="ceExprRaw" hidden placeholder="예: A AND (B OR C)" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="ce-market-row">
+          <!-- eztpc.com 조건 설정 화면과 같은 머리줄: 매수/매도 배지 · 조건명 · 탭 드롭다운 · 버전 -->
+          <div class="ce-ezhead">
+            <span class="ce-side-badge buy" id="ceSideBadge">매수</span>
+            <input type="text" id="ceCondName" class="ce-name-in" maxlength="30" placeholder="조건명" title="조건명을 바꾸면 기본 설정 탭의 이름과 함께 저장됩니다">
+            <select id="ceTabSel" class="ce-tabsel" title="탭" aria-label="탭"></select>
+            <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기">v1 · 만듦</span>
+          </div>
+          <!-- eztpc.com 3열 조건식 영역: 조건식 | 미리보기 | 줄 설정 — 모든 줄(A·B·C…)이 동시에 펼쳐진 인라인 편집 -->
+          <div class="ce-ez3" id="ceEz3">
+            <div class="ce-ez3-col ce-ez3-cond">
+              <div class="ce-ez3-h" id="ceRowCnt">조건식 0줄</div>
+              <div class="ce-cardlist" id="ceList"></div>
+              <div class="ce-marketrow">
+                <span class="ce-market-t">시장 조건</span>
+                <span class="grow"></span>
                 <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
               </div>
+              <div class="ce-formula">
+                <div class="ce-formula-h"><span>수식</span><span class="ce-expr-show" id="ceExprShow"></span><button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button></div>
+                <div class="ce-chips" id="ceChips"></div>
+                <input type="text" id="ceExprRaw" hidden placeholder="예: A AND (B OR C)" autocomplete="off" spellcheck="false">
+                <div class="ce-formula-foot">
+                  <button type="button" class="btn ghost xs" id="ceWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
+                  <span class="ce-formula-hint" id="ceFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span>
+                </div>
+              </div>
             </div>
-            <div class="ce-detail-tr">
-              <div class="ce-col-h">세부 설정 · 줄 설정</div>
-              <div class="ce-detail">
-                <div class="ce-detail-body" id="ceDetail"></div>
-              </div>
-              <div class="ce-sentence">
-                <div class="ce-sent-h">읽는 문장 <span class="sub">조건을 바꾸면 바로 바뀝니다</span></div>
-                <div class="ce-sent" id="ceSentence"></div>
-              </div>
+            <div class="ce-ez3-col ce-ez3-prev" id="cePreviewSentence">
+              <div class="ce-ez3-h">미리보기</div>
+              <div class="ce-prev-sub" id="cePreviewSide">아래를 모두 충족하면 매수 신호</div>
+              <div class="ce-sentence" id="ceSentence"></div>
+            </div>
+            <div class="ce-ez3-col ce-ez3-set">
+              <div class="ce-ez3-h">줄 설정</div>
+              <div class="ce-setlist" id="ceDetail"></div>
             </div>
           </div>
-          <div class="ce-preview-sentence">
-            <div class="ce-sent-h">미리보기 <span class="sub" id="cePreviewSide">아래를 모두 충족하면 매수 신호</span></div>
-            <div class="ce-preview-body" id="cePreviewSentence"></div>
-          </div>
-          <!-- #5369~#5371: 타점 차트를 조건식과 같은 화면 안에 바로 둔다 — #5506 우측 팬 전폭으로 확장 -->
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
               <span class="ce-chart-h" title="조건식을 바꾸면 이 차트의 매수·매도 타점이 바로 다시 계산됩니다">타점 차트 <span class="sub">조건을 바꾸면 바로 갱신</span></span>
@@ -9980,14 +9959,76 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-cat summary .ce-ezoff{color:#e0c07a}
 .ce-cat-btn small{display:block;color:var(--muted);font-size:10px;line-height:1.35;margin-top:1px}
 /* 오른쪽 세부 설정 + 읽는 문장 */
-/* #5506 조건식 우측 팬 — 위 2열(기본조건·수식 | 세부 설정·읽는 문장) · 아래 전폭(미리보기 + 타점 차트) */
-.ce-detail-col{overflow-y:auto}
-.ce-detail-top{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);align-items:stretch;flex:0 0 auto;min-height:0;border-bottom:1px solid var(--line)}
-.ce-detail-tl,.ce-detail-tr{min-width:0;min-height:0;display:flex;flex-direction:column;background:#0f141a}
-.ce-detail-tl{border-right:1px solid var(--line)}
-.ce-detail-tl > .ce-inline-h{flex:0 0 auto}
-.ce-detail-tr > .ce-col-h{flex:0 0 auto}
-.ce-detail{flex:0 0 auto;min-height:0;overflow-y:auto;max-height:406px;padding:8px 10px;display:flex;flex-direction:column;gap:7px}
+/* eztpc.com 조건 설정 화면과 같은 3열 조건 편집기 — 머리줄(배지·조건명·탭·버전) · 조건식 | 미리보기 | 줄 설정 · 아래 전폭 타점 차트 */
+.ce-ezhead{display:flex;align-items:center;gap:7px;padding:6px 10px;border-bottom:1px solid var(--line);background:#12171d;flex:0 0 auto;min-width:0;flex-wrap:wrap}
+.ce-ezhead .ce-name-in{flex:0 1 230px;min-width:120px;font-size:12.5px;padding:3px 7px;height:26px}
+.ce-tabsel{font-size:12px;padding:2px 6px;margin:0;height:26px;min-width:130px;max-width:200px}
+.ce-detail-col{overflow:hidden;display:flex;flex-direction:column}
+.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr);min-height:0;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;border-bottom:1px solid var(--line);align-items:stretch}
+.ce-ez3-col{min-width:0;min-height:100%;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#0f141a}
+.ce-ez3-col:last-child{border-right:0}
+.ce-ez3-h{padding:5px 10px;font-size:11.5px;color:#9fb0c4;border-bottom:1px solid #1a222c;flex:0 0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ce-cardlist{display:flex;flex-direction:column;gap:5px;padding:6px;flex:0 0 auto}
+.ce-row{display:flex;align-items:flex-start;gap:4px;padding:5px 5px;border:1px solid var(--line);border-radius:5px;background:#12171d;font-size:11.5px;cursor:pointer;color:#dbe3ec}
+.ce-row:hover{border-color:#3d5470}
+.ce-row.sel{border-color:#3b6ea5;background:#14243a}
+.ce-row.off{opacity:.6}
+.ce-row.dragging{opacity:.4}
+.ce-row.drop-here{border-color:#8fb6dd}
+.ce-row .ce-grip{color:#4d5866;font-size:10px;cursor:grab;flex:0 0 auto;line-height:20px}
+.ce-ltr{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:3px;font-size:11px;font-weight:700;color:#10141a;margin-top:2px}
+.ce-ltr.lc0{background:#e6c34a}.ce-ltr.lc1{background:#d97fa5}.ce-ltr.lc2{background:#3fb3a3}.ce-ltr.lc3{background:#7fbf4d}.ce-ltr.lc4{background:#9b8ad6}.ce-ltr.lc5{background:#6aa6e0}.ce-ltr.lc6{background:#d99a5b}.ce-ltr.lc7{background:#b3b85a}
+.ce-fields{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ce-fl{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
+.ce-num{flex:0 0 auto;width:14px;height:14px;line-height:12px;text-align:center;border-radius:50%;border:1px solid #34404d;color:#8fb6dd;font-size:9px;box-sizing:border-box}
+.ce-fl select{margin:0;font-size:11.5px;padding:2px 4px;height:24px}
+.ce-fl select.ce-sel-l{min-width:80px;max-width:132px;flex:0 1 auto}
+.ce-fl select.ce-sel-r{min-width:80px;max-width:132px;flex:0 1 auto}
+.ce-fl select.ce-sel-op{min-width:64px;max-width:98px;flex:0 1 auto}
+.ce-fl input[type=number]{margin:0;font-size:11.5px;padding:2px 4px;height:24px;width:46px;text-align:right;flex:0 0 auto}
+.ce-unit{color:#8b98a8;font-size:11px;flex:0 0 auto}
+.ce-josa{color:#9fb0c4;font-size:11.5px}
+.ce-row .ce-x{flex:0 0 auto;border:0;background:transparent;color:#8b98a8;font-size:14px;line-height:1;cursor:pointer;padding:0 2px;margin-top:2px}
+.ce-row .ce-x:hover{color:#ffb3bd}
+.ce-row .ce-on{flex:0 0 auto;margin-top:2px}
+.ce-row .ce-txt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}
+.ce-row .ce-join-tag{flex:0 0 auto;font-size:9.5px;border:1px solid var(--line);border-radius:3px;padding:0 3px;color:#8fb6dd;align-self:flex-start;margin-top:3px}
+.ce-row .ce-join-tag.or{border-color:#7a5a2c;color:#e0c07a}
+.ce-marketrow{display:flex;align-items:center;gap:6px;padding:2px 8px 6px;flex:0 0 auto}
+.ce-market-t{font-size:11.5px;color:#9fb0c4}
+.ce-formula{border-top:1px solid var(--line);padding:5px 8px 6px;background:#12171d;flex:0 0 auto}
+.ce-formula-h{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#dbe7f5;font-weight:600}
+.ce-formula-h .btn{padding:0 6px;font-size:10.5px;height:20px;margin-left:auto}
+.ce-joinseg{display:inline-flex;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.ce-joinseg button{border:0;background:#10151b;color:#9fb0c4;font-size:10.5px;padding:1px 5px;cursor:pointer}
+.ce-joinseg button.on{background:#1d3a5c;color:#fff;font-weight:600}
+.ce-formula-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ce-formula-hint{font-size:10.5px;color:var(--muted)}
+.ce-prev-sub{padding:5px 8px 4px;font-size:11.5px;font-weight:600;color:#ff8f7a;flex:0 0 auto}
+.ce-sentence{padding:0 6px 6px;display:flex;flex-direction:column;gap:4px;flex:0 0 auto}
+.ce-prev-item{display:flex;align-items:flex-start;gap:5px;padding:5px 6px;border:1px solid var(--line);border-radius:5px;background:#12171d;font-size:11.5px;line-height:1.5;color:#dbe3ec;cursor:pointer}
+.ce-prev-item.sel{border-color:#3b6ea5;background:#14243a}
+.ce-prev-item.off{opacity:.6}
+.ce-ptxt{flex:1 1 auto;min-width:0;word-break:keep-all;overflow-wrap:anywhere}
+.ce-prev-join{text-align:center;font-size:10.5px;color:#8b98a8}
+.ce-prev-final{text-align:center;font-size:10.5px;color:#ff8f7a;padding:1px 0 3px;font-weight:600}
+.ce-prev-empty{font-size:11px;color:var(--muted);padding:2px 2px 6px;line-height:1.5}
+.ce-setlist{display:flex;flex-direction:column;gap:5px;padding:6px;flex:0 0 auto}
+.ce-setrow{display:flex;align-items:flex-start;gap:5px;padding:5px 6px;border:1px solid var(--line);border-radius:5px;background:#12171d;font-size:11.5px;color:#dbe3ec;cursor:pointer}
+.ce-setrow.sel{border-color:#3b6ea5;background:#14243a}
+.ce-setrow.off{opacity:.6}
+.ce-setbody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ce-setline{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;line-height:22px}
+.ce-sit{color:#dbe3ec;font-size:11.5px;white-space:nowrap}
+.ce-offl{display:inline-flex;align-items:center;gap:3px;color:#9fb0c4;font-size:10.5px;white-space:nowrap}
+.ce-offl input{width:40px;font-size:11px;padding:1px 4px;margin:0;text-align:right;height:22px}
+.ce-offl select{font-size:11px;padding:1px 4px;margin:0;height:22px}
+.ce-setp{display:inline-flex;align-items:center;gap:3px;color:#9fb0c4;font-size:10.5px;white-space:nowrap}
+.ce-setp input{width:46px;font-size:11px;padding:1px 4px;margin:0;text-align:right;height:22px}
+.ce-setp select{font-size:11px;padding:1px 4px;margin:0;height:22px}
+.ce-setp i{font-style:normal;color:#7f8b99}
+.ce-acct{color:#7f8b99;font-size:10.5px}
+.ce-setline .ce-tfseg button{font-size:10px;padding:1px 5px;line-height:1.5}
 .ce-sec{border:1px solid var(--line);border-radius:5px;background:#12171d;padding:7px 9px;display:flex;flex-direction:column;gap:6px}
 .ce-sec-h{font-size:12px;font-weight:600;color:#dbe7f5;display:flex;gap:6px;align-items:center}
 .ce-sec-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
@@ -10003,7 +10044,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-mode{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .ce-mode button{border:0;background:#10151b;color:#9fb0c4;font-size:11.5px;padding:3px 9px;cursor:pointer}
 .ce-mode button.on{background:#1d3a5c;color:#eef6ff;font-weight:600}
-.ce-sentence{border-top:1px solid var(--line);background:#0f1621;padding:7px 10px;flex:0 0 auto;max-height:158px;overflow-y:auto}
 .ce-sent-h{font-size:12px;font-weight:600;color:#dbe9f8;margin-bottom:3px;display:flex;gap:6px;align-items:center}
 .ce-sent-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
 .ce-sent-line{font-size:12px;line-height:1.65;color:#cbd5e1}
@@ -10095,8 +10135,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #stratEditMask[hidden]{display:none!important}
 .se-legacy-links{display:inline-flex;gap:4px;flex-wrap:wrap}
 .ce-rowcnt{font-size:11.5px;color:#8fb6dd;border:1px solid #2f4a63;border-radius:999px;padding:1px 8px;white-space:nowrap}
-.ce-side-badge{font-size:11px;font-weight:700;border-radius:4px;padding:2px 8px;background:#3a1c20;color:#e7a4ab;white-space:nowrap}
-.ce-side-badge.sell{background:#172a3f;color:#9cc4f0}
+.ce-side-badge{font-size:11px;font-weight:700;border-radius:4px;padding:2px 9px;background:#b3261e;color:#fff;white-space:nowrap}
+.ce-side-badge.sell{background:#1f5f9e;color:#fff}
 .ce-name-in{width:170px;font-size:12px;padding:2px 6px;margin:0}
 .ce-vertag{font-size:11px;color:#9fb0c4;border:1px solid var(--line);border-radius:4px;padding:1px 7px;white-space:nowrap;background:#10151b}
 .ce-mt{margin-top:4px}
@@ -10118,8 +10158,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-litem{border:1px solid var(--line);border-radius:4px;padding:2px 5px;background:#12171d;cursor:pointer}
 .ce-litem.on{border-color:#5b8fd6;background:#16243a}
 .ce-litem b{color:#9cc4f0;font-weight:600}
-.ce-formula,.ce-preview-sentence{border-top:1px solid var(--line);padding:6px 10px;background:#12171d;flex:0 0 auto}
-.ce-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:4px 0}
+.ce-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:4px 0;border:1px solid #1c2530;border-radius:4px;padding:4px 5px;background:#0e1319}
 .ce-chip{border:1px solid var(--line);background:#10151b;color:#cbd5e1;border-radius:4px;font-size:11px;padding:2px 7px;cursor:pointer}
 .ce-chip.letter{background:#1d334d;color:#dbe9f8;font-weight:700}
 .ce-chip.letter.sel{border-color:#8fb6dd;background:#2a4c74}
@@ -10132,55 +10171,38 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-preview-body{font-size:11.5px;color:#cbd5e1;line-height:1.6;margin-top:2px}
 .ce-preview-body .ce-join-kr{color:#e0c07a}
 .ce-preview-body b{color:#9cc4f0}
-/* #5506 미리보기 — 한 줄 띠처럼 compact (제목 옆에 문장을 나란히) */
-.ce-preview-sentence{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:5px 10px}
-.ce-preview-sentence .ce-sent-h{margin-bottom:0;flex:0 0 auto}
-.ce-preview-sentence .ce-preview-body{margin-top:0;flex:1 1 240px;min-width:0;line-height:1.5}
-/* #5591~#5593 조건이 많을 때 미리보기 문장이 길어져도 차트·레이아웃을 밀지 않게 내부 스크롤 */
-.ce-preview-sentence{max-height:58px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4a5a6c transparent}
-.ce-preview-sentence::-webkit-scrollbar{width:7px}
-.ce-preview-sentence::-webkit-scrollbar-thumb{background:#4a5a6c;border-radius:4px}
-.ce-detail-col.ce-fit-lg .ce-preview-sentence{max-height:46px}
-.ce-detail-col.ce-fit-sm .ce-preview-sentence{max-height:36px}
-/* #5369~#5371 조건식 화면 안(우측 하단) 인라인 타점 차트 — #5506 우측 팬 전폭·남는 세로 높이 채움 */
-.ce-chart{flex:1 1 auto;min-height:208px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
+/* #5369~#5371 조건식 화면 안(아래 전폭) 인라인 타점 차트 — 3열 조건식 아래에 고정 비율로 둔다 */
+.ce-chart{flex:0 0 auto;height:268px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
 .ce-chart-bar{display:flex;align-items:center;gap:6px;padding:4px 10px;flex:0 0 auto;flex-wrap:wrap}
 .ce-chart-h{font-size:12px;font-weight:600;color:#dbe7f5;display:inline-flex;gap:6px;align-items:baseline;white-space:nowrap}
 .ce-chart-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
 .ce-chart-bar select{font-size:11.5px;padding:2px 5px;max-width:168px;margin:0}
 .ce-chart-stats{font-size:11px;color:#9fb4cc;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ce-chart-stats.err{color:#ffb3bd}
-.ce-chart-box{position:relative;flex:1 1 auto;height:auto;min-height:145px;border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
+.ce-chart-box{position:relative;flex:1 1 auto;min-height:0;border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
 .ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
-.ce-chart-hover{flex:0 0 auto;padding:3px 10px;font-size:10.5px;color:#8b929b;border-top:1px solid #1a222c;line-height:1.5;max-height:56px;overflow-y:auto}
-.ce-detail-col .ce-sentence{max-height:96px}
+.ce-chart-hover{flex:0 0 auto;padding:3px 10px;font-size:10.5px;color:#8b929b;border-top:1px solid #1a222c;line-height:1.5;max-height:40px;overflow-y:auto}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
-/* 오른쪽 칸 실제 높이에 맞춰 타점 차트·간격을 단계적으로 줄인다 (1280×1024 · 1280×800에서도 한 화면에 유지) */
-.ce-detail-col.ce-fit-lg .ce-detail{max-height:308px;padding:5px 8px;gap:5px}
-.ce-detail-col.ce-fit-lg .ce-sec{padding:5px 7px;gap:4px}
-.ce-detail-col.ce-fit-lg .ce-sec-h .sub{display:none}
-.ce-detail-col.ce-fit-lg .ce-desc{display:none}
-.ce-detail-col.ce-fit-lg .ce-chart{min-height:183px}
-.ce-detail-col.ce-fit-lg .ce-chart-box{min-height:120px}
+/* 오른쪽 칸 높이에 맞춰 타점 차트 높이를 단계적으로 줄인다 (1280×1024 · 1280×800에서도 한 화면에 유지) */
+.ce-detail-col.ce-fit-lg .ce-chart{height:228px}
 .ce-detail-col.ce-fit-lg .ce-chart-h .sub{display:none}
 .ce-detail-col.ce-fit-lg .ce-chart-bar select{max-width:132px}
 .ce-detail-col.ce-fit-lg .ce-chart-stats{flex:1 1 140px;min-width:80px}
-.ce-detail-col.ce-fit-lg .ce-sentence{max-height:48px}
-.ce-detail-col.ce-fit-lg .ce-chart-hover{max-height:30px}
-.ce-detail-col.ce-fit-lg .ce-preview-sentence{padding:4px 10px}
-.ce-detail-col.ce-fit-sm .ce-chart{min-height:160px}
-.ce-detail-col.ce-fit-sm .ce-chart-box{min-height:100px}
+.ce-detail-col.ce-fit-lg .ce-chart-hover{max-height:26px}
+.ce-detail-col.ce-fit-sm .ce-chart{height:186px}
 .ce-detail-col.ce-fit-sm .ce-chart-h .sub{display:none}
 .ce-detail-col.ce-fit-sm .ce-chart-bar select{max-width:120px}
 .ce-detail-col.ce-fit-sm .ce-chart-stats{flex:1 1 100px;min-width:60px}
 .ce-detail-col.ce-fit-sm .ce-chart-hover{max-height:22px;overflow:hidden}
-.ce-detail-col.ce-fit-sm .ce-detail{max-height:250px;padding:5px 8px;gap:5px}
-.ce-detail-col.ce-fit-sm .ce-sec{padding:5px 7px;gap:4px}
-.ce-detail-col.ce-fit-sm .ce-sentence{max-height:44px}
-.ce-detail-col.ce-fit-sm .ce-formula{padding:4px 10px}
-.ce-detail-col.ce-fit-sm .ce-preview-sentence{padding:4px 10px}
+/* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여 가로 넘침·잘림 없이 보여 준다 */
+@media (max-width:1400px){
+  .ce-ez3{grid-template-columns:minmax(0,1fr)}
+  .ce-ez3-col{min-height:0;border-right:0;border-bottom:1px solid var(--line)}
+  .ce-ez3-col:last-child{border-bottom:0}
+  .ce-setline .ce-tfseg button{font-size:10.5px;padding:2px 7px}
+}
 .ce-ezrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;color:#d6dbe2}
 .ce-ezrow .ce-dot{width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:#1d334d;color:#9cc4f0;flex:0 0 auto}
 .ce-ezrow .ce-dot.two{background:#3a2c1d;color:#e0c07a}
@@ -19754,11 +19776,9 @@ function ezOpLabel(op){ const f = ezAllOps().find(o => o[0] === op); return f ? 
 function ezOpSym(op){ return ({gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=", between: "사이", cross_up: "상향돌파", cross_down: "하향이탈"}[op] || op); }
 /* #5385 eztpc 자연어 비교 문구 — 오른쪽이 지표면 위/아래/돌파/이탈/사이/같다, 숫자면 보다 크다/이상/… */
 function ezOpWord(op, rightKind){
-  if (rightKind === "item") return ({gt: "위", gte: "위", lt: "아래", lte: "아래", eq: "같다", between: "사이", cross_up: "돌파", cross_down: "이탈"}[op] || ezOpLabel(op));
   return ezOpLabel(op);
 }
 function ezOpOptText(op, rightKind){
-  if (rightKind === "item") return ({gt: "위", gte: "위 (이상)", lt: "아래", lte: "아래 (이하)", eq: "같다", between: "사이", cross_up: "돌파", cross_down: "이탈"}[op] || ezOpLabel(op));
   return ezOpLabel(op);
 }
 function ezTfs(){ return (SE.eztp && Array.isArray(SE.eztp.tfs) && SE.eztp.tfs.length) ? SE.eztp.tfs : [["1m","1분봉"],["5m","5분봉"],["1d","일봉"]]; }
@@ -19800,13 +19820,14 @@ function ezSideText(ref){
   else if (ref.item === "vwma" || ref.item === "avg_volume" || ref.item === "avg_trade_value") nm += ` (${pr.period == null ? 20 : pr.period})`;
   else if (ref.item === "period_high" || ref.item === "period_low") nm += ` (${pr.rangeStart == null ? 20 : pr.rangeStart}~${pr.barsAgo == null ? 1 : pr.barsAgo}봉 전)`;
   else if (ref.item === "high_low_point" || ref.item === "open_close_point" || ref.item === "close_avg_point") nm += ` ${pr.point == null ? 50 : pr.point}% 지점`;
+  if (it.cat === "계좌") return nm;
   return `${nm}(${ezTfLabel(ref.tf)} ${Number(ref.offset) || 0}봉 전)`;
 }
 function ezNumFmt(v, unit){
   const x = Number(v);
   const t = isFinite(x) ? (Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x).toLocaleString("ko-KR") : x.toLocaleString("ko-KR", {maximumFractionDigits: 2})) : String(v);
   if (!unit) return t;
-  return unit === "%" ? `${t} %` : `${t}${unit}`;
+  return unit === "%" ? `${t}%` : `${t}${unit}`;
 }
 function ezRightText(e){
   const r = e.right || {}; const op = e.op;
@@ -19814,25 +19835,25 @@ function ezRightText(e){
   if (r.kind === "item"){
     const rt = ezSideText(r);
     if (op === "between"){
-      if (bl(r.pct) && bl(r.pct2)) return `${rt}의 값 없음 ~ 값 없음`;
       const a = bl(r.pct) ? "" : Number(r.pct), b = bl(r.pct2) ? "" : Number(r.pct2);
       return `${rt}의 ${bl(a) ? "값 없음" : ezNumFmt(a, "%")} ~ ${bl(b) ? "값 없음" : ezNumFmt(b, "%")}`;
     }
     if (bl(r.pct)) return rt;
-    return Number(r.pct) ? `${rt}의 ${Number(r.pct) > 0 ? "+" : ""}${Number(r.pct)}%` : rt;
+    return `${rt}의 ${Number(r.pct) > 0 ? "+" : ""}${Number(r.pct)}%`;
   }
   const u = r.unit || ezItem((e.left || {}).item).unit || "원";
   if (op === "between"){
-    const at = bl(r.value) ? "값 없음" : ezNumFmt(Number(r.value), u);
+    const at = bl(r.value) ? "값 없음" : ezNumFmt(Number(r.value), "");
     const bt = bl(r.value2) ? "값 없음" : ezNumFmt(Number(r.value2), u);
     return `${at} ~ ${bt}`;
   }
-  return bl(r.value) ? "값 없음" : ezNumFmt(r.value, u);
+  return bl(r.value) ? "(값 없음)" : ezNumFmt(r.value, u);
 }
 function ceEztpSentence(row){
   const e = ezNorm(row);
   const lt = ezSideText(e.left), rt = ezRightText(e);
-  return e.op === "between" ? `${lt}가 ${rt} 사이` : `${lt}가 ${rt} ${ezOpWord(e.op, (e.right || {}).kind)}`;
+  const jo = ceEztpJosa(ezItem(e.left.item).label);
+  return e.op === "between" ? `${lt}${jo} ${rt} 사이` : `${lt}${jo} ${rt}${ezOpWord(e.op, (e.right || {}).kind)}`;
 }
 function ceMarketLabel(row){
   const md = ({above_ma20: "20일선 위", up_today: "당일 상승", ma5_above_ma20: "5일선 > 20일선"}[(row.params || {}).mode] || "추세");
@@ -19861,98 +19882,134 @@ function ceLinkedBuys(){
   });
   return out;
 }
-function ceEztpParamsHtml(ref, which){
+function ceEztpJosa(label){
+  const s = String(label || "").trim();
+  const ch = s.slice(-1);
+  if (!ch) return "가";
+  const code = ch.charCodeAt(0);
+  if (code >= 0xAC00 && code <= 0xD7A3) return ((code - 0xAC00) % 28) ? "이" : "가";
+  return "가";
+}
+function ceEztpItemOpts(sel){
+  let list = ezItems().slice();
+  if (sel && !list.some(it => it.key === sel)){ const ex = ezExtraItems().find(it => it.key === sel); if (ex) list = list.concat([ex]); }
+  return list.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)}</option>`).join("");
+}
+function ceEztpTfSeg(which, cur, idx){
+  const id = idx == null ? "" : String(idx);
+  return `<span class="ce-tfseg" data-eztf="${which}" data-ezi="${id}">` + ezTfs().map(o => `<button type="button" data-eztfbtn="${esc(o[0])}" data-ezwhich="${which}" data-ezi="${id}" class="${o[0] === (cur || "1d") ? "on" : ""}" title="${esc(o[1])}">${esc(o[1])}</button>`).join("") + `</span>`;
+}
+function ceEztpParamsHtml(ref, which, idx){
   const it = ezItem(ref.item); const ps = it.params || [];
   if (!ps.length) return "";
+  const id = idx == null ? "" : String(idx);
   return ps.map(p => {
     const v = (ref.params && ref.params[p.k] != null) ? ref.params[p.k] : p.def;
     if (p.type === "select"){
       let opts = (p.options || []).slice();
-      if (p.k === "buyConditionId"){
-        opts = [["", "수동/전체 매수 조건"]].concat(ceLinkedBuys().map(x => [x.id, x.label]));
-      }
-      return `<label class="ce-f"><span class="ce-l">${esc(p.label)}</span><select data-ezparam="${esc(p.k)}" data-ezwhich="${which}">${opts.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>`;
+      if (p.k === "buyConditionId") opts = [["", "수동/전체 매수 조건"]].concat(ceLinkedBuys().map(x => [x.id, x.label]));
+      return `<label class="ce-setp">${esc(p.label)} <select data-ezparam="${esc(p.k)}" data-ezwhich="${which}" data-ezi="${id}">${opts.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>`;
     }
-    return `<label class="ce-f"><span class="ce-l">${esc(p.label)}${p.unit ? ` <i>${esc(p.unit)}</i>` : ""}</span><input type="number" data-ezparam="${esc(p.k)}" data-ezwhich="${which}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}"></label>`;
+    return `<label class="ce-setp">${esc(p.label)} <input type="number" data-ezparam="${esc(p.k)}" data-ezwhich="${which}" data-ezi="${id}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}">${p.unit ? `<i>${esc(p.unit)}</i>` : ""}</label>`;
   }).join("");
 }
-function ceEztpTfSeg(which, cur){
-  return `<span class="ce-tfseg" data-eztf="${which}">` + ezTfs().map(o => `<button type="button" data-eztfbtn="${esc(o[0])}" data-ezwhich="${which}" class="${o[0] === (cur || "1d") ? "on" : ""}" title="${esc(o[1])}">${esc(o[1])}</button>`).join("") + `</span>`;
-}
-function ceRenderEztpDetail(host, tag, side, idx, row, blk, letter){
+/* 왼쪽 '조건식' 열 — 줄마다 ① 지표·조사(가/이) · ② 비교 대상(지표 또는 숫자)+값/보정 %+비교 · × 삭제 */
+function ceEztpCardHtml(row, side, i){
   const e = ezNorm(row);
+  const L = ceLetter(i);
   const r = e.right;
-  const items = ezItems();
-  const itemOpts = sel => {
-    let list = items.slice();
-    if (sel && !list.some(it => it.key === sel)){ const ex = ezExtraItems().find(it => it.key === sel); if (ex) list = list.concat([ex]); }
-    return list.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)}</option>`).join("");
-  };
-  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(ezOpOptText(o[0], r.kind))}</option>`).join("");
-  if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · EZTP ①·②·비교`;
-  let html = "";
-  html += `<div class="ce-sec"><div class="ce-sec-h">① 기준 지표 <span class="sub">왼쪽 지표 — 줄 설정의 봉 주기·봉 전</span></div>` +
-    `<div class="ce-ezrow"><span class="ce-dot">①</span><select id="ezLeftItem" title="기준 지표">${itemOpts(e.left.item)}</select>${ceEztpTfSeg("left", e.left.tf)}` +
-    `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">몇 봉 전</span><input type="number" id="ezLeftOff" min="0" max="500" step="1" value="${esc(e.left.offset || 0)}" style="width:62px"></label></div>` +
-    (ceEztpParamsHtml(e.left, "left") ? `<div class="ce-grid">${ceEztpParamsHtml(e.left, "left")}</div>` : "") +
-    `<div class="ce-desc">${esc(ezItem(e.left.item).cat)} · ${esc(ezItem(e.left.item).label)}</div></div>`;
-  html += `<div class="ce-sec"><div class="ce-sec-h">② 비교 대상 · 비교 기호 <span class="sub">오른쪽 — 숫자 값 또는 다른 지표(+ 보정 %)</span></div>` +
-    `<div class="ce-ezrow"><span class="ce-dot two">②</span>` +
-    `<span class="ce-mode"><button type="button" data-ezmode="value" class="${r.kind === "value" ? "on" : ""}">숫자</button><button type="button" data-ezmode="item" class="${r.kind === "item" ? "on" : ""}">지표</button></span>` +
-    (r.kind === "item"
-      ? `<select id="ezRightItem" title="비교 지표">${itemOpts(r.item)}</select>${ceEztpTfSeg("right", r.tf)}` +
-        `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">봉 전</span><input type="number" id="ezRightOff" min="0" max="500" step="1" value="${esc(r.offset || 0)}" style="width:56px"></label>` +
-        `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">보정 %</span><input type="number" id="ezPct" class="ce-pct" step="0.5" placeholder="0" value="${esc(r.pct)}"></label>` +
-        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezPct2" class="ce-pct" step="0.5" value="${esc(r.pct2)}"></label>` : "")
-      : `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">값</span><input type="number" id="ezVal" step="any" value="${esc(r.value)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` +
-        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezVal2" step="any" value="${esc(r.value2)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` : "")) +
+  const on = row.on !== false;
+  const selc = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i ? " sel" : "";
+  const itL = ezItem(e.left.item);
+  const josa = ceEztpJosa(itL.label);
+  const rightSel = r.kind === "item" ? r.item : "__num__";
+  const rightOpts = ceEztpItemOpts(rightSel) + `<option value="__num__"${rightSel === "__num__" ? " selected" : ""}>숫자</option>`;
+  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(ezOpLabel(o[0]))}</option>`).join("");
+  const unit = r.kind === "value" ? (r.unit || itL.unit || "원") : "%";
+  let nums = "";
+  if (r.kind === "item"){
+    if (e.op === "between"){
+      nums = `<input type="number" data-ezf="pct" data-ezi="${i}" id="ezPct_${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(r.pct)}"><span class="ce-unit">~</span><input type="number" data-ezf="pct2" data-ezi="${i}" id="ezPct2_${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(r.pct2)}"><span class="ce-unit">%</span>`;
+    } else {
+      nums = `<input type="number" data-ezf="pct" data-ezi="${i}" id="ezPct_${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(r.pct)}"><span class="ce-unit">%</span>`;
+    }
+  } else if (e.op === "between"){
+    nums = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(r.value)}"><span class="ce-unit">~</span><input type="number" data-ezf="val2" data-ezi="${i}" id="ezVal2_${i}" title="값" step="any" placeholder="값" value="${esc(r.value2)}"><span class="ce-unit">${esc(unit)}</span>`;
+  } else {
+    nums = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(r.value)}"><span class="ce-unit">${esc(unit)}</span>`;
+  }
+  return `<div class="ce-row eztp${on ? "" : " off"}${selc}" data-cecond="${side}:${i}" data-ezrow="${i}" draggable="true" title="${esc(L + " — " + ceRowSentence(row))}">` +
+    `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
+    `<span class="ce-ltr lc${i % 8}">${L}</span>` +
+    `<div class="ce-fields">` +
+      `<div class="ce-fl"><span class="ce-num">①</span><select class="ce-sel-l" data-ezf="left" data-ezi="${i}" id="ezLeftItem_${i}" title="① 기준 지표">${ceEztpItemOpts(e.left.item)}</select><span class="ce-josa">${josa}</span></div>` +
+      `<div class="ce-fl"><span class="ce-num">②</span><select class="ce-sel-r" data-ezf="right" data-ezi="${i}" id="ezRightItem_${i}" title="② 비교 대상">${rightOpts}</select>${nums}<select class="ce-sel-op" data-ezf="op" data-ezi="${i}" id="ezOp_${i}" title="비교">${opOpts}</select></div>` +
     `</div>` +
-    (r.kind === "item" && ceEztpParamsHtml(r, "right") ? `<div class="ce-grid">${ceEztpParamsHtml(r, "right")}</div>` : "") +
-    `<div class="ce-ezrow"><label class="ce-f"><span class="ce-l">비교 기호</span><select id="ezOp">${opOpts}</select></label></div>` +
-    `<div class="ce-desc">읽는 문장: ${esc(ceEztpSentence(row))}</div></div>`;
-  html += `<div class="ce-sec"><div class="ce-sec-h">줄 설정 · 결합 <span class="sub">①·② 봉 주기(1분봉|5분봉|일봉) · N봉 전 · 지표 파라미터</span></div>` +
-    `<div class="ce-grid"><label class="ce-f"><span class="ce-l">앞 조건과의 결합</span><select data-cejoin${idx === 0 ? " disabled" : ""}>` +
-    `<option value="AND"${String(row.join || "AND").toUpperCase() === "AND" ? " selected" : ""}>그리고 (AND — 모두 충족)</option>` +
-    `<option value="OR"${String(row.join || "AND").toUpperCase() === "OR" ? " selected" : ""}>또는 (OR — 하나라도 충족)</option></select></label></div></div>`;
-  host.innerHTML = html;
-
-  const L = e.left, R = e.right;
-  const reRender = () => { ceMarkDirty("수정됨 — 읽는 문장·미리보기가 바로 바뀝니다 (저장 전)"); ceRenderAll(); };
-  const softRender = () => { ceMarkDirty("수정됨 — 읽는 문장·미리보기가 바로 바뀝니다 (저장 전)"); cePaintSentence(); cePaintChrome(); };
-  const li = $("ezLeftItem"); if (li) li.onchange = () => { L.item = li.value; L.params = ezDefaultParams(L.item); reRender(); };
-  const lo = $("ezLeftOff"); if (lo) lo.oninput = () => { L.offset = Math.max(0, Math.min(500, Math.round(Number(lo.value) || 0))); softRender(); };
-  const ri = $("ezRightItem"); if (ri) ri.onchange = () => { R.item = ri.value; R.params = ezDefaultParams(R.item); reRender(); };
-  const ro = $("ezRightOff"); if (ro) ro.oninput = () => { R.offset = Math.max(0, Math.min(500, Math.round(Number(ro.value) || 0))); softRender(); };
-  const op = $("ezOp"); if (op) op.onchange = () => { e.op = op.value; if (op.value !== "between"){ delete R.value2; delete R.pct2; } reRender(); };
-  const v1 = $("ezVal"); if (v1) v1.oninput = () => { R.value = v1.value === "" ? "" : Number(v1.value); softRender(); };
-  const v2 = $("ezVal2"); if (v2) v2.oninput = () => { R.value2 = v2.value === "" ? "" : Number(v2.value); softRender(); };
-  const pc = $("ezPct"); if (pc) pc.oninput = () => { R.pct = pc.value === "" ? "" : Number(pc.value); softRender(); };
-  const pc2 = $("ezPct2"); if (pc2) pc2.oninput = () => { R.pct2 = pc2.value === "" ? "" : Number(pc2.value); softRender(); };
-  host.querySelectorAll("[data-ezmode]").forEach(b => {
-    b.onclick = () => {
-      const mode = b.dataset.ezmode;
-      if (mode === R.kind) return;
-      if (mode === "item"){ e.right = {kind: "item", item: "prev_close", tf: "1d", offset: 0, params: ezDefaultParams("prev_close"), pct: 0}; if (e.op === "between") e.right.pct2 = 0; }
-      else { e.right = {kind: "value", value: 0, unit: ezItem(L.item).unit || "원"}; if (e.op === "between") e.right.value2 = 0; }
-      reRender();
-    };
-  });
-  host.querySelectorAll("[data-eztfbtn]").forEach(b => {
-    b.onclick = () => { const w = b.dataset.ezwhich; const tf = b.dataset.eztfbtn; if (w === "left") L.tf = tf; else R.tf = tf; reRender(); };
-  });
-  host.querySelectorAll("[data-ezparam]").forEach(el => {
-    const w = el.dataset.ezwhich; const k = el.dataset.ezparam;
-    const tgt = w === "left" ? L : R;
-    const handler = () => {
-      if (!tgt.params) tgt.params = {};
-      if (el.tagName === "SELECT") tgt.params[k] = el.value;
-      else tgt.params[k] = el.value === "" ? "" : Number(el.value);
-      softRender();
-    };
-    el.addEventListener("input", handler); el.addEventListener("change", handler);
-  });
-  const jnSel = host.querySelector("[data-cejoin]");
-  if (jnSel) jnSel.onchange = () => { row.join = jnSel.value; ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)"); ceRenderAll(); };
+    (on ? "" : `<button type="button" class="ce-on" data-ce-on="${side}:${i}" role="switch" aria-checked="false" title="꺼짐 — 누르면 켜고 바로 저장합니다"><span class="ce-on-t">꺼짐</span><span class="ce-on-k"></span></button>`) +
+    `<button type="button" class="ce-x" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
+  `</div>`;
+}
+function ceMarketCardHtml(row, side, i){
+  const L = ceLetter(i); const on = row.on !== false;
+  const md = String((row.params || {}).mode || "above_ma20");
+  const mk = (row.params || {}).market === "KOSDAQ" ? "KOSDAQ" : "KOSPI";
+  const selc = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i ? " sel" : "";
+  return `<div class="ce-row${on ? "" : " off"}${selc}" data-cecond="${side}:${i}" data-ezrow="${i}" draggable="true" title="${esc(L + " — " + ceRowSentence(row))}">` +
+    `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span><span class="ce-ltr lc${i % 8}">${L}</span>` +
+    `<div class="ce-fields"><div class="ce-fl"><span class="ce-mkt-badge">시장 조건</span>` +
+      `<select data-cemkt="${i}" title="시장"><option value="KOSPI"${mk !== "KOSDAQ" ? " selected" : ""}>코스피</option><option value="KOSDAQ"${mk === "KOSDAQ" ? " selected" : ""}>코스닥</option></select>` +
+      `<select data-cemktmode="${i}" title="시장 조건"><option value="above_ma20"${md === "above_ma20" ? " selected" : ""}>지수 > 20일선</option><option value="up_today"${md === "up_today" ? " selected" : ""}>지수 당일 상승</option><option value="ma5_above_ma20"${md === "ma5_above_ma20" ? " selected" : ""}>5일선 > 20일선</option></select>` +
+    `</div></div>` +
+    (on ? "" : `<button type="button" class="ce-on" data-ce-on="${side}:${i}" role="switch" aria-checked="false" title="꺼짐 — 누르면 켜고 바로 저장합니다"><span class="ce-on-t">꺼짐</span><span class="ce-on-k"></span></button>`) +
+    `<button type="button" class="ce-x" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
+  `</div>`;
+}
+function ceLegacyCardHtml(row, side, i){
+  const L = ceLetter(i); const on = row.on !== false;
+  const selc = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i ? " sel" : "";
+  const jt = String(row.join || "AND").toUpperCase();
+  const joinTxt = i > 0 ? `<span class="ce-join-tag${jt === "OR" ? " or" : ""}" title="앞 조건과의 결합 (${jt})">${jt === "OR" ? "또는" : "그리고"}</span>` : "";
+  return `<div class="ce-row legacy${on ? "" : " off"}${selc}" data-cecond="${side}:${i}" data-ezrow="${i}" draggable="true" title="${esc(L + " — " + ceRowSentence(row))}">` +
+    `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span><span class="ce-ltr lc${i % 8}">${L}</span>${joinTxt}<span class="ce-txt">${esc(ceRowShort(row))}</span>` +
+    (on ? "" : `<button type="button" class="ce-on" data-ce-on="${side}:${i}" role="switch" aria-checked="false" title="꺼짐 — 누르면 켜고 바로 저장합니다"><span class="ce-on-t">꺼짐</span><span class="ce-on-k"></span></button>`) +
+    `<button type="button" class="ce-x" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
+  `</div>`;
+}
+/* 오른쪽 '줄 설정' 열 — 줄마다 ① 봉 주기(1분봉|5분봉|일봉)·몇 봉 전 ② 봉 주기·몇 봉 전·지표 파라미터·보정 % */
+function ceRenderEztpDetail(row, side, i){
+  const e = ezNorm(row);
+  const L = ceLetter(i);
+  const left = e.left, right = e.right;
+  const itL = ezItem(left.item);
+  const acctL = itL.cat === "계좌";
+  const lParams = ceEztpParamsHtml(left, "left", i);
+  const line1 = `<div class="ce-setline"><span class="ce-num">①</span><span class="ce-sit">${esc(itL.label)}</span>` +
+    (acctL ? `<span class="ce-acct">계좌 값 · 시점 없음</span>`
+           : ceEztpTfSeg("left", left.tf, i) + `<label class="ce-offl"><input type="number" data-ezoff="left" data-ezi="${i}" id="ezLeftOff_${i}" min="0" max="500" step="1" value="${esc(left.offset || 0)}"><span>봉 전</span></label>`) +
+    (lParams || "") + `</div>`;
+  let line2 = "";
+  if (right.kind === "item"){
+    const itR = ezItem(right.item);
+    const acctR = itR.cat === "계좌";
+    const rParams = ceEztpParamsHtml(right, "right", i);
+    const pctInputs = e.op === "between"
+      ? `<label class="ce-setp"><input type="number" data-ezf="pct" data-ezi="${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(right.pct)}"><span>~</span><input type="number" data-ezf="pct2" data-ezi="${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(right.pct2)}"><i>%</i></label>`
+      : `<label class="ce-setp"><input type="number" data-ezf="pct" data-ezi="${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(right.pct)}"><i>%</i></label>`;
+    line2 = `<div class="ce-setline"><span class="ce-num">②</span><span class="ce-sit">${esc(itR.label)}</span>` +
+      (acctR ? `<span class="ce-acct">계좌 값 · 시점 없음</span>`
+             : ceEztpTfSeg("right", right.tf, i) + `<label class="ce-offl"><input type="number" data-ezoff="right" data-ezi="${i}" id="ezRightOff_${i}" min="0" max="500" step="1" value="${esc(right.offset || 0)}"><span>봉 전</span></label>`) +
+      (rParams || "") + pctInputs + `</div>`;
+  } else {
+    const unit = right.unit || itL.unit || "원";
+    const valInputs = e.op === "between"
+      ? `<label class="ce-setp">값 <input type="number" data-ezf="val" data-ezi="${i}" step="any" placeholder="값" value="${esc(right.value)}"><span>~</span><input type="number" data-ezf="val2" data-ezi="${i}" step="any" placeholder="값" value="${esc(right.value2)}"><i>${esc(unit)}</i></label>`
+      : `<label class="ce-setp">값 <input type="number" data-ezf="val" data-ezi="${i}" step="any" placeholder="값" value="${esc(right.value)}"><i>${esc(unit)}</i></label>`;
+    line2 = `<div class="ce-setline"><span class="ce-num">②</span><span class="ce-sit">숫자</span>${valInputs}</div>`;
+  }
+  const on = row.on !== false;
+  const selc = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i ? " sel" : "";
+  return `<div class="ce-setrow eztp${on ? "" : " off"}${selc}" data-ezrow="${i}" data-cecond="${side}:${i}">` +
+    `<span class="ce-ltr lc${i % 8}">${L}</span><div class="ce-setbody">${line1}${line2}</div></div>`;
 }
 function ceAddEztpTemplate(id, forceSide){
   const st = ceStrategy(); if (!st) return;
@@ -20008,8 +20065,8 @@ function ceWrapParen(){
 }
 function cePaintChrome(){
   const st = ceStrategy();
+  const side = st ? ceEnsureSel(st).side : ((SE.selCond && SE.selCond.side) || "buy");
   const rules = st ? ceRules(st) : {buy: {rows: []}, sell: {rows: []}};
-  const side = (SE.selCond && (SE.selCond.side === "buy" || SE.selCond.side === "sell")) ? SE.selCond.side : (st ? stratSideOf(st) : "buy");
   const blk = rules[side] || {rows: []};
   const rows = blk.rows || [];
   const sideKr = side === "buy" ? "매수" : "매도";
@@ -20018,8 +20075,13 @@ function cePaintChrome(){
   const nmIn = $("ceCondName");
   if (nmIn && st && document.activeElement !== nmIn) nmIn.value = st.name || "";
   const vt = $("ceVerTag");
-  if (vt){ const h = SE.history || []; const ts = h.length ? String(h[0].ts || "") : ""; const v = h.length + 1; vt.textContent = `v${v} · ${ts ? ts : "만듦"}`; }
-  // 수식 칩
+  if (vt){
+    const h = SE.history || []; const ts = h.length ? String(h[0].ts || "") : ""; const v = h.length + 1;
+    const m = ts.match(/^\d{4}-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/);
+    const when = m ? `${("0" + m[1]).slice(-2)}-${("0" + m[2]).slice(-2)} ${("0" + m[3]).slice(-2)}:${m[4]}` : "";
+    vt.textContent = when ? `v${v} · ${when} 만듦` : (ts ? `v${v} · ${ts}` : `v${v} · 만듦`);
+  }
+  // 수식 칩 — [A] [그리고|또는] [B] …
   const chips = $("ceChips");
   if (chips){
     let h = "";
@@ -20027,33 +20089,15 @@ function cePaintChrome(){
       const L = ceLetter(i); const sel = (SE.chipSel || []).indexOf(L) >= 0;
       if (i > 0){
         const jt = String(r.join || "AND").toUpperCase() === "OR";
-        h += `<button type="button" class="ce-chip op" data-cej="$" data-cejidx="${i}" title="앞 조건과의 결합을 바꿉니다 — 누르면 그리고 ↔ 또는">${jt ? "또는" : "그리고"}</button>`;
+        h += `<span class="ce-joinseg" role="group" aria-label="${esc(L)} 앞 결합"><button type="button" data-cejidx="${i}" data-cejv="AND" class="${jt ? "" : "on"}" title="앞 조건과 모두 충족(그리고)">그리고</button><button type="button" data-cejidx="${i}" data-cejv="OR" class="${jt ? "on" : ""}" title="앞 조건 중 하나라도 충족(또는)">또는</button></span>`;
       }
       h += `<button type="button" class="ce-chip letter${sel ? " sel" : ""}" data-cechip="${L}" title="${esc(L + " — " + ceRowSentence(r))}">${L}</button>`;
     });
-    h += `<span class="ce-chip" style="cursor:default;border-style:dashed">→ 이 때 ${sideKr}</span>`;
-    chips.innerHTML = rows.length ? h : `<span class="sub" style="font-size:11px;color:var(--muted)">조건을 추가하면 A · B · C 칩이 여기에 생깁니다</span>`;
-    chips.querySelectorAll("[data-cechip]").forEach(b => { b.onclick = () => { const L = b.dataset.cechip; const a = SE.chipSel || (SE.chipSel = []); const k = a.indexOf(L); if (k >= 0) a.splice(k, 1); else { a.push(L); a.sort(); } cePaintChrome(); }; });
-    chips.querySelectorAll("[data-cejidx]").forEach(b => { b.onclick = () => { const i = Number(b.dataset.cejidx); const r = rows[i]; if (!r) return; r.join = (String(r.join || "AND").toUpperCase() === "OR") ? "AND" : "OR"; ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)"); ceRenderAll(); }; });
+    chips.innerHTML = rows.length ? h : `<span class="sub" style="font-size:10.5px;color:var(--muted)">조건을 추가하면 A · B · C 칩이 여기에 생깁니다</span>`;
   }
-  const es = $("ceExprShow"); if (es) es.textContent = String(blk.expr || "").trim() ? `수식: ${blk.expr}` : "수식: 행의 그리고/또는 순서대로";
+  const es = $("ceExprShow"); if (es) es.textContent = String(blk.expr || "").trim() ? `수식: ${blk.expr}` : "";
   const er = $("ceExprRaw"); if (er && document.activeElement !== er) er.value = String(blk.expr || "");
-  // 자연어 미리보기 문장
-  const pv = $("cePreviewSentence"); const ps = $("cePreviewSide");
-  if (ps) ps.textContent = `아래를 모두 충족하면 ${sideKr} 신호`;
-  if (pv){
-    if (!rows.length) pv.innerHTML = `<span class="sub">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 줄이 추가됩니다.</span>`;
-    else {
-      const expr = String(blk.expr || "").trim();
-      const lines = rows.map((r, i) => {
-        const L = ceLetter(i); const on = r.on !== false;
-        const join = i === 0 ? "" : `<span class="ce-join-kr">${String(r.join || "AND").toUpperCase() === "OR" ? "또는" : "그리고"}</span> → `;
-        return `${join}<b>${L}</b> ${on ? "" : "(꺼짐) "}${esc(ceRowSentence(r))}`;
-      }).join(" <span style=\"color:#5f7a94\">→</span> ");
-      pv.innerHTML = lines + ` <span style="color:#5f7a94">→</span> <b>이 때 ${sideKr}</b>` + (expr ? ` <span class="sub">· 수식 ${esc(expr)}</small></span>` : "");
-    }
-  }
-  // 연결된 매수 조건 목록
+  // 연결된 매수 조건 목록 (숨김 영역 · 있으면 갱신)
   const lb = $("ceLinkedBuy"); const lc = $("ceLinkedCnt");
   if (lb){
     const buys = ceLinkedBuys();
@@ -20065,7 +20109,6 @@ function cePaintChrome(){
   // #5369~#5371 조건을 바꾸면 같은 화면 안 타점 차트를 곧바로 다시 계산 (타이핑 중에는 잠깐 디바운스)
   try { ceScheduleChart(); } catch(e){}
 }
-
 function ceRowSentence(row){
   if (row && row.key === "eztp") return ceEztpSentence(row);
   if (row && row.key === "index_trend") return ceMarketLabel(row);
@@ -20164,68 +20207,283 @@ function ceFirstSelection(side){
   const trySide = s => { const rows = (rules[s] && rules[s].rows) || []; return rows.length ? {side: s, idx: 0} : null; };
   return trySide(side) || trySide(side === "buy" ? "sell" : "buy");
 }
+function ceCurSideOf(st){
+  const rules = ceRules(st);
+  if (SE.selCond && SE.selCond.side && rules[SE.selCond.side] && rules[SE.selCond.side].rows.length) return SE.selCond.side;
+  const s = stratSideOf(st);
+  if (rules[s] && rules[s].rows.length) return s;
+  const o = s === "buy" ? "sell" : "buy";
+  if (rules[o] && rules[o].rows.length) return o;
+  return s;
+}
+function ceEnsureSel(st){
+  const rules = ceRules(st);
+  const side = ceCurSideOf(st);
+  const rows = rules[side].rows;
+  if (!SE.selCond || SE.selCond.side !== side) SE.selCond = {side: side, idx: 0};
+  else if (!(SE.selCond.idx >= 0 && SE.selCond.idx < rows.length)) SE.selCond.idx = 0;
+  return SE.selCond;
+}
+function ceRowIdx(el){ const w = el && el.closest ? el.closest("[data-ezrow]") : null; return w ? Number(w.dataset.ezrow) : -1; }
+function ceRowOf(el){
+  const st = ceStrategy(); if (!st) return null;
+  const idx = ceRowIdx(el); if (!(idx >= 0)) return null;
+  const sel = ceEnsureSel(st);
+  const rules = ceRules(st);
+  const row = rules[sel.side].rows[idx]; if (!row) return null;
+  return {st: st, rules: rules, side: sel.side, idx: idx, row: row};
+}
+function ceSyncEzInputs(i, field, value){
+  document.querySelectorAll('[data-ezf="' + field + '"][data-ezi="' + i + '"]').forEach(el => {
+    if (el !== document.activeElement && String(el.value) !== String(value == null ? "" : value)) el.value = value == null ? "" : value;
+  });
+}
+function ceSoftPaint(){
+  ceMarkDirty("수정됨 — 읽는 문장·미리보기가 바로 바뀝니다 (저장 전)");
+  cePaintSentence();
+  try { cePaintChrome(); } catch(e){}
+}
+/* ----- 왼쪽 '조건식' 열: 모든 줄(A·B·C…)을 동시에 펼친 인라인 카드 ----- */
 function ceRenderList(){
   const st = ceStrategy(); const host = $("ceList"); if (!st || !host) return;
   const rules = ceRules(st);
-  const cnt = $("ceCount");
+  const sel = ceEnsureSel(st);
+  const side = sel.side;
+  const rows = rules[side].rows;
   const all = [...rules.buy.rows, ...rules.sell.rows];
-  if (cnt) cnt.textContent = `${all.length}개 · 켜짐 ${all.filter(r => r.on !== false).length}개`;
+  const cnt = $("ceCount"); if (cnt) cnt.textContent = `${all.length}개 · 켜짐 ${all.filter(r => r.on !== false).length}개`;
+  const rc = $("ceRowCnt"); if (rc) rc.textContent = `조건식 ${rows.length}줄`;
   let html = "";
-  ["buy", "sell"].forEach(side => {
-    const sideKr = side === "buy" ? "매수" : "매도";
-    const rows = rules[side].rows;
-    html += `<div class="ce-grp-h" data-cegrp="${side}">${sideKr} 조건 그룹 <span>${rows.length}줄 · 켜짐 ${rows.filter(r => r.on !== false).length}줄</span></div>`;
-    if (!rows.length) html += `<div class="ce-empty">${sideKr} 조건이 없습니다 — 가운데 지표를 누르거나 [+ ${sideKr} 조건]을 누르세요.</div>`;
-    rows.forEach((row, i) => {
-      const letter = ceLetter(i);
-      const on = row.on !== false;
-      const sel = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i;
-      const sp = ceSpec(row.key) || {};
-      const jt = String(row.join || "AND").toUpperCase();
-      const joinTxt = i > 0 ? `<span class="ce-join-tag${jt === "OR" ? " or" : ""}" title="앞 조건과의 결합 (${jt})">${jt === "OR" ? "또는" : "그리고"}</span>` : "";
-      const mkt = row.key === "index_trend" ? `<span class="ce-mkt-badge">시장 조건</span>` : "";
-      html += `<div class="ce-row${sel ? " sel" : ""}${on ? "" : " off"}" data-cedex="${side}:${i}" data-cecond="${side}:${i}" draggable="true" title="${esc(letter + " — " + ceRowSentence(row))}">` +
-        `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
-        `<span class="ce-letter">${letter}</span>` + joinTxt +
-        `<span class="ce-txt">${mkt}${esc(ceRowShort(row))}</span>` +
-        `<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}" title="${on ? "켜짐 — 누르면 끄고 바로 저장합니다" : "꺼짐 — 누르면 켜고 바로 저장합니다"}"><span class="ce-on-t">${on ? "켜짐" : "꺼짐"}</span><span class="ce-on-k"></span></button>` +
-        `<button type="button" class="ce-mini" data-ce-act="up" data-ceidx="${side}:${i}" title="위로 이동"${i === 0 ? " disabled" : ""}>▲</button>` +
-        `<button type="button" class="ce-mini" data-ce-act="down" data-ceidx="${side}:${i}" title="아래로 이동"${i === rows.length - 1 ? " disabled" : ""}>▼</button>` +
-        `<button type="button" class="ce-mini" data-ce-act="dup" data-ceidx="${side}:${i}" title="이 조건 복제">⧉</button>` +
-        `<button type="button" class="ce-mini del" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
-      `</div>`;
-    });
+  if (!rows.length) html = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 줄이 추가됩니다.</div>`;
+  rows.forEach((row, i) => {
+    if (row.key === "eztp") html += ceEztpCardHtml(row, side, i);
+    else if (row.key === "index_trend") html += ceMarketCardHtml(row, side, i);
+    else html += ceLegacyCardHtml(row, side, i);
   });
   host.innerHTML = html;
-  host.querySelectorAll("[data-cedex]").forEach(el => {
-    el.onclick = ev => { if (ev.target.closest("button")) return; const [side, i] = el.dataset.cedex.split(":"); ceSelectCond(side, Number(i)); };
-  });
-  host.querySelectorAll("[data-ce-on]").forEach(b => {
-    b.onclick = ev => { ev.stopPropagation(); const [side, i] = b.dataset.ceOn.split(":"); ceToggleOn(side, Number(i)); };
-  });
-  host.querySelectorAll("[data-ce-act]").forEach(b => {
-    b.onclick = ev => {
-      ev.stopPropagation();
-      const [side, i] = b.dataset.ceidx.split(":"); const idx = Number(i); const act = b.dataset.ceAct;
-      if (act === "up") ceMoveCond(side, idx, -1);
-      else if (act === "down") ceMoveCond(side, idx, 1);
-      else if (act === "dup") ceDupCond(side, idx);
-      else if (act === "del") ceDelCond(side, idx);
-    };
-  });
-  host.querySelectorAll(".ce-row").forEach(row => {
-    const [side, idxS] = row.dataset.cecond.split(":"); const idx = Number(idxS);
-    row.addEventListener("dragstart", ev => {
+  host.querySelectorAll(".ce-row").forEach(rowEl => {
+    const [sideS, idxS] = rowEl.dataset.cecond.split(":"); const idx = Number(idxS);
+    rowEl.addEventListener("dragstart", ev => {
       if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT" || ev.target.tagName === "TEXTAREA")){ ev.preventDefault(); return; }
-      CE_DRAG.side = side; CE_DRAG.idx = idx;
-      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", side + ":" + idx); } catch(e){} }
-      row.classList.add("dragging");
+      CE_DRAG.side = sideS; CE_DRAG.idx = idx;
+      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", sideS + ":" + idx); } catch(e){} }
+      rowEl.classList.add("dragging");
     });
-    row.addEventListener("dragover", ev => { if (CE_DRAG.side !== side || CE_DRAG.idx == null || CE_DRAG.idx === idx) return; ev.preventDefault(); row.classList.add("drop-here"); });
-    row.addEventListener("dragleave", () => row.classList.remove("drop-here"));
-    row.addEventListener("drop", ev => { ev.preventDefault(); row.classList.remove("drop-here"); if (CE_DRAG.side !== side || CE_DRAG.idx == null || CE_DRAG.idx === idx) return; ceMoveCondTo(side, CE_DRAG.idx, idx); CE_DRAG.idx = null; });
-    row.addEventListener("dragend", () => { row.classList.remove("dragging"); CE_DRAG.side = ""; CE_DRAG.idx = null; });
+    rowEl.addEventListener("dragover", ev => { if (CE_DRAG.side !== sideS || CE_DRAG.idx == null || CE_DRAG.idx === idx) return; ev.preventDefault(); rowEl.classList.add("drop-here"); });
+    rowEl.addEventListener("dragleave", () => rowEl.classList.remove("drop-here"));
+    rowEl.addEventListener("drop", ev => { ev.preventDefault(); rowEl.classList.remove("drop-here"); if (CE_DRAG.side !== sideS || CE_DRAG.idx == null || CE_DRAG.idx === idx) return; ceMoveCondTo(sideS, CE_DRAG.idx, idx); CE_DRAG.idx = null; });
+    rowEl.addEventListener("dragend", () => { rowEl.classList.remove("dragging"); CE_DRAG.side = ""; CE_DRAG.idx = null; });
   });
+}
+function ceOnFieldInput(ev){
+  const el = ev.target;
+  if (!el || el.tagName === "SELECT") return;
+  if (el.id === "ceCondName" || el.id === "ceExprRaw") return;
+  const ctx = ceRowOf(el); if (!ctx) return;
+  const row = ctx.row, idx = ctx.idx;
+  const f = el.dataset ? el.dataset.ezf : undefined;
+  if (f !== undefined){
+    if (row.key !== "eztp") return;
+    const e = ezNorm(row);
+    if (f === "pct" || f === "pct2"){
+      const v = el.value === "" ? "" : Number(el.value);
+      if (f === "pct") e.right.pct = v; else e.right.pct2 = v;
+      ceSyncEzInputs(idx, f, el.value);
+      ceSoftPaint();
+    } else if (f === "val" || f === "val2"){
+      const v = el.value === "" ? "" : Number(el.value);
+      if (f === "val") e.right.value = v; else e.right.value2 = v;
+      ceSyncEzInputs(idx, f, el.value);
+      ceSoftPaint();
+    }
+    return;
+  }
+  if (el.dataset && el.dataset.ezparam !== undefined){
+    if (row.key !== "eztp") return;
+    const e = ezNorm(row);
+    const ref = el.dataset.ezwhich === "left" ? e.left : e.right;
+    if (!ref.params) ref.params = {};
+    ref.params[el.dataset.ezparam] = el.value === "" ? "" : Number(el.value);
+    ceSoftPaint();
+    return;
+  }
+  if (el.dataset && el.dataset.ezoff !== undefined){
+    if (row.key !== "eztp") return;
+    const e = ezNorm(row);
+    const ref = el.dataset.ezoff === "left" ? e.left : e.right;
+    ref.offset = Math.max(0, Math.min(500, Math.round(Number(el.value) || 0)));
+    ceSoftPaint();
+    return;
+  }
+  if (el.dataset && el.dataset.cep !== undefined){
+    const k = el.dataset.cep;
+    if (!row.params) row.params = {};
+    if (el.type === "time") row.params[k] = String(el.value || "");
+    else { const raw = String(el.value == null ? "" : el.value).trim(); row.params[k] = raw === "" ? "" : Number(raw); }
+    ceMarkDirty("수정됨 — 읽는 문장이 바로 바뀝니다 (저장 전)");
+    cePaintSentence();
+    return;
+  }
+  if (el.dataset && el.dataset.ceoff !== undefined){
+    row.bar_offset = Math.max(0, Math.min(20, Math.round(Number(el.value) || 0)));
+    ceMarkDirty("수정됨 (저장 전)"); cePaintSentence();
+    return;
+  }
+}
+function ceOnFieldChange(ev){
+  const el = ev.target; if (!el) return;
+  if (el.id === "ceTabSel") return;
+  const ctx = ceRowOf(el); if (!ctx) return;
+  const row = ctx.row, idx = ctx.idx;
+  if (el.tagName === "SELECT" && el.dataset && el.dataset.ezf !== undefined){
+    if (row.key !== "eztp") return;
+    const e = ezNorm(row);
+    const f = el.dataset.ezf;
+    if (f === "left"){
+      e.left.item = el.value; e.left.params = ezDefaultParams(el.value);
+      ceMarkDirty("수정됨 — 조건을 바꿨습니다 (저장 전)");
+      ceRenderAll();
+    } else if (f === "right"){
+      const kindNow = e.right.kind;
+      if (el.value === "__num__"){
+        if (kindNow !== "value"){
+          e.right = {kind: "value", value: "", unit: ezItem(e.left.item).unit || "원"};
+          if (e.op === "between") e.right.value2 = "";
+        }
+      } else if (kindNow !== "item"){
+        e.right = {kind: "item", item: el.value, tf: "1d", offset: 0, params: ezDefaultParams(el.value), pct: 0};
+        if (e.op === "between") e.right.pct2 = 0;
+      } else {
+        e.right.item = el.value; e.right.params = ezDefaultParams(el.value);
+      }
+      ceMarkDirty("수정됨 — 조건을 바꿨습니다 (저장 전)");
+      ceRenderAll();
+    } else if (f === "op"){
+      e.op = el.value;
+      if (e.op !== "between"){ delete e.right.pct2; delete e.right.value2; }
+      ceMarkDirty("수정됨 — 비교를 바꿨습니다 (저장 전)");
+      ceRenderAll();
+    }
+    return;
+  }
+  if (el.tagName === "SELECT" && el.dataset && el.dataset.ezparam !== undefined){
+    if (row.key !== "eztp") return;
+    const e = ezNorm(row);
+    const ref = el.dataset.ezwhich === "left" ? e.left : e.right;
+    if (!ref.params) ref.params = {};
+    ref.params[el.dataset.ezparam] = el.value;
+    ceSoftPaint();
+    return;
+  }
+  if (el.dataset && el.dataset.cekey !== undefined){
+    row.key = el.value; row.params = ceDefaultParams(row.key);
+    ceMarkDirty("지표를 바꿨습니다 — 값을 정하고 저장을 눌러 반영하세요");
+    ceRenderAll();
+    return;
+  }
+  if (el.dataset && el.dataset.cetf !== undefined){
+    const v = String(el.value || "").trim(); if (v) row.tf = v; else delete row.tf;
+    ceMarkDirty("수정됨 (저장 전)"); cePaintSentence();
+    return;
+  }
+  if (el.dataset && el.dataset.cejoin !== undefined){
+    row.join = el.value; ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)"); ceRenderAll();
+    return;
+  }
+  if (el.dataset && el.dataset.cemkt !== undefined){
+    if (!row.params) row.params = {};
+    row.params.market = el.value; ceRenderAll();
+    return;
+  }
+  if (el.dataset && el.dataset.cemktmode !== undefined){
+    if (!row.params) row.params = {};
+    row.params.mode = el.value; ceRenderAll();
+    return;
+  }
+  if (el.dataset && el.dataset.cep !== undefined){
+    const k = el.dataset.cep;
+    if (!row.params) row.params = {};
+    if (el.type === "time") row.params[k] = String(el.value || "");
+    else if (el.tagName === "SELECT") row.params[k] = el.value;
+    else { const raw = String(el.value == null ? "" : el.value).trim(); row.params[k] = raw === "" ? "" : Number(raw); }
+    ceMarkDirty("수정됨 — 읽는 문장이 바로 바뀝니다 (저장 전)");
+    cePaintSentence();
+    return;
+  }
+}
+function ceLegacyModeClick(b){
+  const ctx = ceRowOf(b); if (!ctx) return;
+  const row = ctx.row;
+  if (b.dataset.cemode === "indicator" && row.key !== "compare_items"){
+    const p = row.params || {};
+    const leftMap = {change_pct:"close", volume_multiple:"volume", trade_value:"trade_value", avg_trade_value:"avg_trade_value", rsi_op:"rsi14", bollinger_position:"close", avg_price_gap_pct:"close", price_vs_ref:"close", pnl_pct:"close", my_avg_gap_pct:"close", high_drop_pct:"close", low_rebound_pct:"close", hold_bars:"close", ma_above:"close", gap_pct:"open"};
+    const left = leftMap[row.key] || "close";
+    const right = (left === "volume") ? "avg_volume" : ((left === "trade_value" || left === "avg_trade_value") ? "avg_trade_value" : "prev_high");
+    const op = ([">", ">=", "<", "<=", "cross_up", "cross_down"].indexOf(String(p.op)) >= 0) ? p.op : ">=";
+    const mult = (left === "volume" || left === "trade_value") && p.value != null ? (Number(p.value) || 1) : 1;
+    row.key = "compare_items";
+    row.params = {left: left, op: op, right: right, mult: mult, period: Number(p.period) || 20, pct: 10};
+    ceMarkDirty("우변을 다른 지표로 바꿨습니다 — 비교할 지표를 고르고 저장하세요");
+    ceRenderAll();
+  } else if (b.dataset.cemode === "value" && row.key === "compare_items"){
+    const p = row.params || {};
+    const left = String(p.left || "close");
+    let nk = "change_pct", np = ceDefaultParams("change_pct");
+    if (left === "volume" || p.right === "avg_volume"){ nk = "volume_multiple"; np = ceDefaultParams("volume_multiple"); np.value = Number(p.mult) || 1; np.period = Number(p.period) || 20; }
+    else if (left === "trade_value" || left === "avg_trade_value"){ nk = "trade_value"; np = ceDefaultParams("trade_value"); np.value = Number(p.mult) || 1; }
+    else if (left === "rsi14"){ nk = "rsi_op"; np = ceDefaultParams("rsi_op"); }
+    if ([">", ">=", "<", "<="].indexOf(String(p.op)) >= 0) np.op = p.op;
+    row.key = nk; row.params = np;
+    ceMarkDirty("우변을 값으로 바꿨습니다 — 값을 정하고 저장하세요");
+    ceRenderAll();
+  }
+}
+function ceOnCondClick(ev){
+  const el = ev.target;
+  if (!el || !el.closest) return;
+  const tfBtn = el.closest("[data-eztfbtn]");
+  if (tfBtn){
+    const ctx = ceRowOf(tfBtn); if (!ctx || ctx.row.key !== "eztp") return;
+    const e = ezNorm(ctx.row);
+    const ref = tfBtn.dataset.ezwhich === "left" ? e.left : e.right;
+    ref.tf = tfBtn.dataset.eztfbtn;
+    ceMarkDirty("수정됨 (저장 전)");
+    ceRenderAll();
+    return;
+  }
+  const onBtn = el.closest("[data-ce-on]");
+  if (onBtn){ const p = onBtn.dataset.ceOn.split(":"); ceToggleOn(p[0], Number(p[1])); return; }
+  const actBtn = el.closest("[data-ce-act]");
+  if (actBtn){
+    const p = actBtn.dataset.ceidx.split(":"); const idx = Number(p[1]);
+    if (actBtn.dataset.ceAct === "del") ceDelCond(p[0], idx);
+    return;
+  }
+  const jBtn = el.closest("[data-cejidx]");
+  if (jBtn){
+    const i = Number(jBtn.dataset.cejidx);
+    const st = ceStrategy(); if (!st) return;
+    const sel = ceEnsureSel(st);
+    const r = ceRules(st)[sel.side].rows[i]; if (!r) return;
+    if (jBtn.dataset.cejv) r.join = jBtn.dataset.cejv;
+    else r.join = (String(r.join || "AND").toUpperCase() === "OR") ? "AND" : "OR";
+    ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)");
+    ceRenderAll();
+    return;
+  }
+  const chBtn = el.closest("[data-cechip]");
+  if (chBtn){
+    const L = chBtn.dataset.cechip; const a = SE.chipSel || (SE.chipSel = []);
+    const k = a.indexOf(L); if (k >= 0) a.splice(k, 1); else { a.push(L); a.sort(); }
+    cePaintChrome(); return;
+  }
+  const modeBtn = el.closest("[data-cemode]");
+  if (modeBtn){ ceLegacyModeClick(modeBtn); return; }
+  const rowEl = el.closest("[data-cecond]");
+  if (rowEl && !el.closest("button, select, input, textarea, a, label")){
+    const p = rowEl.dataset.cecond.split(":");
+    if (!(SE.selCond && SE.selCond.side === p[0] && SE.selCond.idx === Number(p[1]))) ceSelectCond(p[0], Number(p[1]));
+  }
 }
 const CE_DRAG = {side: "", idx: null};
 function ceLetterSwap(expr, map){
@@ -20405,169 +20663,94 @@ function ceSimpleHtml(sp, row){
     `<div class="ce-inline"><span>우변</span><span class="ce-mode"><button type="button" class="on" data-cemode="value">값</button><button type="button" data-cemode="indicator">다른 지표</button></span>` +
     `<span class="sub">지금은 숫자 값과 비교합니다 — [다른 지표]를 누르면 지표끼리 비교로 바뀝니다.</span></div>`;
 }
-function ceRenderDetail(){
-  const host = $("ceDetail"); const tag = $("ceSelTag"); if (!host) return;
-  const st = ceStrategy(); if (!st){ host.innerHTML = `<div class="ce-empty">편집할 전략이 없습니다.</div>`; return; }
-  const rules = ceRules(st);
-  if (!SE.selCond || !rules[SE.selCond.side] || !rules[SE.selCond.side].rows[SE.selCond.idx]){
-    SE.selCond = ceFirstSelection(stratSideOf(st));
-  }
-  if (!SE.selCond){
-    if (tag) tag.textContent = "";
-    host.innerHTML = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 조건이 추가됩니다.</div>`;
-    return;
-  }
-  const side = SE.selCond.side, idx = SE.selCond.idx;
-  const blk = rules[side], row = blk.rows[idx];
-  if (!row) return;
+function ceLegacySetHtml(row, side, i){
   const sp = ceSpec(row.key);
-  const letter = ceLetter(idx);
-  if (row.key === "eztp"){ ceRenderEztpDetail(host, tag, side, idx, row, blk, letter); return; }
-  if (row.key === "index_trend"){
-    if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · 시장 조건`;
-    const md = String((row.params || {}).mode || "above_ma20");
-    let h = `<div class="ce-sec"><div class="ce-sec-h">시장 조건 <span class="sub">코스피 / 코스닥 지수 — 가운데 지표 목록 위 [종목|코스피|코스닥]으로 대상을 고릅니다</span></div>` +
-      `<div class="ce-grid"><label class="ce-f"><span class="ce-l">시장</span><select data-cemkt><option value="KOSPI"${(row.params||{}).market !== "KOSDAQ" ? " selected" : ""}>코스피</option><option value="KOSDAQ"${(row.params||{}).market === "KOSDAQ" ? " selected" : ""}>코스닥</option></select></label>` +
-      `<label class="ce-f"><span class="ce-l">조건</span><select data-cemktmode><option value="above_ma20"${md==="above_ma20"?" selected":""}>지수 > 20일선</option><option value="up_today"${md==="up_today"?" selected":""}>지수 당일 상승</option><option value="ma5_above_ma20"${md==="ma5_above_ma20"?" selected":""}>5일선 > 20일선</option></select></label></div>` +
-      `<div class="ce-desc">${esc(ceMarketLabel(row))}</div></div>`;
-    host.innerHTML = h;
-    const mk = host.querySelector("[data-cemkt]"); if (mk) mk.onchange = () => { row.params.market = mk.value; ceRenderAll(); };
-    const mm = host.querySelector("[data-cemktmode]"); if (mm) mm.onchange = () => { row.params.mode = mm.value; ceRenderAll(); };
-    return;
-  }
-  if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · ${sp ? sp.label : row.key}`;
+  const selc = SE.selCond && SE.selCond.idx === i ? " sel" : "";
+  const on = row.on !== false;
   const keyOpts = (SE.catalog || []).map(c => `<option value="${esc(c.key)}"${c.key === row.key ? " selected" : ""}>${esc(c.label)}</option>`).join("");
   const tfOpts = ceTfList().map(o => `<option value="${esc(o[0])}"${o[0] === (row.tf || "") ? " selected" : ""}>${esc(o[1])}</option>`).join("");
   const jt = String(row.join || "AND").toUpperCase();
+  let h = `<div class="ce-setrow legacy${on ? "" : " off"}${selc}" data-ezrow="${i}" data-cecond="${side}:${i}"><span class="ce-ltr lc${i % 8}">${ceLetter(i)}</span><div class="ce-setbody">`;
+  h += `<div class="ce-setline"><select data-cekey="${i}" title="지표">${keyOpts}</select>` +
+    `<label class="ce-offl">봉 주기 <select data-cetf="${i}">${tfOpts}</select></label>` +
+    `<label class="ce-offl">몇 봉 전 <input type="number" data-ceoff="${i}" min="0" max="20" step="1" value="${esc(row.bar_offset || 0)}"></label>` +
+    `<label class="ce-offl">앞 조건과의 결합 <select data-cejoin="${i}"${i === 0 ? " disabled" : ""}><option value="AND"${jt === "AND" ? " selected" : ""}>그리고 (AND — 모두 충족)</option><option value="OR"${jt === "OR" ? " selected" : ""}>또는 (OR — 하나라도 충족)</option></select></label></div>`;
+  if (row.key === "compare_items") h += ceCmpHtml(row);
+  else if (sp) h += ceSimpleHtml(sp, row);
+  else h += `<div class="ce-setline"><span class="ce-acct">알 수 없는 지표입니다 — 지표를 다시 골라 주세요.</span></div>`;
+  h += `</div></div>`;
+  return h;
+}
+function ceRenderDetail(){
+  const host = $("ceDetail"); if (!host) return;
+  const st = ceStrategy(); if (!st){ host.innerHTML = `<div class="ce-empty">편집할 전략이 없습니다.</div>`; return; }
+  const rules = ceRules(st);
+  const sel = ceEnsureSel(st);
+  const side = sel.side; const rows = rules[side].rows;
+  if (!rows.length){ host.innerHTML = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 줄이 추가됩니다.</div>`; return; }
   let html = "";
-  html += `<div class="ce-sec"><div class="ce-sec-h">조건 ${letter} — 지표(조건 종류) <span class="sub">바꾸면 그 지표의 기본값으로 채워집니다</span></div>` +
-    `<label class="ce-f"><span class="ce-l">지표</span><select id="ceKeySel" title="${esc(sp ? (sp.desc || sp.label) : "")}">${keyOpts}</select></label>` +
-    (sp && sp.desc ? `<div class="ce-desc">${esc(sp.desc)}</div>` : "") + `</div>`;
-  if (row.key === "compare_items"){
-    html += `<div class="ce-sec"><div class="ce-sec-h">비교 설정 <span class="sub">우변: 다른 지표</span></div>${ceCmpHtml(row)}</div>`;
-  } else if (sp){
-    html += `<div class="ce-sec"><div class="ce-sec-h">파라미터 · 비교 <span class="sub">우변: 값</span></div>${ceSimpleHtml(sp, row)}</div>`;
-  } else {
-    html += `<div class="ce-sec"><div class="ce-desc">알 수 없는 지표입니다 — 지표를 다시 골라 주세요.</div></div>`;
-  }
-  html += `<div class="ce-sec"><div class="ce-sec-h">줄 설정 · AND/OR 묶음</div><div class="ce-grid">` +
-    `<label class="ce-f"><span class="ce-l">봉 주기</span><select data-cetf>${tfOpts}</select></label>` +
-    `<label class="ce-f"><span class="ce-l">몇 봉 전</span><input type="number" data-ceoff min="0" max="20" step="1" value="${esc(row.bar_offset || 0)}"></label>` +
-    `<label class="ce-f"><span class="ce-l">앞 조건과의 결합</span><select data-cejoin${idx === 0 ? " disabled" : ""}>` +
-      `<option value="AND"${jt === "AND" ? " selected" : ""}>그리고 (AND — 모두 충족)</option>` +
-      `<option value="OR"${jt === "OR" ? " selected" : ""}>또는 (OR — 하나라도 충족)</option></select></label>` +
-    `</div>` +
-    `<label class="ce-f"><span class="ce-l">결합 수식(괄호, 선택) <span class="sub">비우면 위 그리고/또는 순서대로 (AND 우선)</span></span>` +
-      `<input type="text" data-ceexpr placeholder="예: A AND (B OR C)" value="${esc(blk.expr || "")}"></label>` +
-    `</div>`;
+  rows.forEach((row, i) => {
+    if (row.key === "eztp"){ html += ceRenderEztpDetail(row, side, i); return; }
+    if (row.key === "index_trend"){
+      const on = row.on !== false;
+      const selc = SE.selCond && SE.selCond.idx === i ? " sel" : "";
+      html += `<div class="ce-setrow${on ? "" : " off"}${selc}" data-ezrow="${i}" data-cecond="${side}:${i}"><span class="ce-ltr lc${i % 8}">${ceLetter(i)}</span><div class="ce-setbody"><div class="ce-setline"><span class="ce-mkt-badge">시장 조건</span><span class="ce-acct">${esc(ceMarketLabel(row))}</span></div></div></div>`;
+      return;
+    }
+    html += ceLegacySetHtml(row, side, i);
+  });
   host.innerHTML = html;
-
-  const keySel = $("ceKeySel");
-  if (keySel) keySel.onchange = () => {
-    row.key = keySel.value;
-    row.params = ceDefaultParams(row.key);
-    ceMarkDirty(`조건 ${letter} 지표를 바꿨습니다 — 값을 정하고 저장을 눌러 반영하세요`);
-    ceRenderAll();
-  };
-  host.querySelectorAll("[data-cep]").forEach(el => {
-    const handler = () => {
-      const k = el.dataset.cep;
-      if (!row.params) row.params = {};
-      if (el.tagName === "SELECT" || el.type === "time") row.params[k] = el.value;
-      else { const raw = String(el.value == null ? "" : el.value).trim(); row.params[k] = raw === "" ? "" : Number(raw); }
-      ceMarkDirty("수정됨 — 읽는 문장이 바로 바뀝니다 (저장 전)");
-      cePaintSentence();
-    };
-    el.addEventListener("input", handler);
-    el.addEventListener("change", handler);
-  });
-  host.querySelectorAll("[data-cemode]").forEach(b => {
-    b.onclick = () => {
-      if (b.dataset.cemode === "indicator" && row.key !== "compare_items"){
-        const p = row.params || {};
-        const leftMap = {change_pct:"close", volume_multiple:"volume", trade_value:"trade_value", avg_trade_value:"avg_trade_value", rsi_op:"rsi14", bollinger_position:"close", avg_price_gap_pct:"close", price_vs_ref:"close", pnl_pct:"close", my_avg_gap_pct:"close", high_drop_pct:"close", low_rebound_pct:"close", hold_bars:"close", ma_above:"close", gap_pct:"open"};
-        const left = leftMap[row.key] || "close";
-        const right = (left === "volume") ? "avg_volume" : ((left === "trade_value" || left === "avg_trade_value") ? "avg_trade_value" : "prev_high");
-        const op = ([">", ">=", "<", "<=", "cross_up", "cross_down"].indexOf(String(p.op)) >= 0) ? p.op : ">=";
-        const mult = (left === "volume" || left === "trade_value") && p.value != null ? (Number(p.value) || 1) : 1;
-        row.key = "compare_items";
-        row.params = {left, op, right, mult, period: Number(p.period) || 20, pct: 10};
-        ceMarkDirty("우변을 다른 지표로 바꿨습니다 — 비교할 지표를 고르고 저장하세요");
-        ceRenderAll();
-      } else if (b.dataset.cemode === "value" && row.key === "compare_items"){
-        const p = row.params || {};
-        const left = String(p.left || "close");
-        let nk = "change_pct", np = ceDefaultParams("change_pct");
-        if (left === "volume" || p.right === "avg_volume"){ nk = "volume_multiple"; np = ceDefaultParams("volume_multiple"); np.value = Number(p.mult) || 1; np.period = Number(p.period) || 20; }
-        else if (left === "trade_value" || left === "avg_trade_value"){ nk = "trade_value"; np = ceDefaultParams("trade_value"); np.value = Number(p.mult) || 1; }
-        else if (left === "rsi14"){ nk = "rsi_op"; np = ceDefaultParams("rsi_op"); }
-        if ([">", ">=", "<", "<="].indexOf(String(p.op)) >= 0) np.op = p.op;
-        row.key = nk; row.params = np;
-        ceMarkDirty("우변을 값으로 바꿨습니다 — 값을 정하고 저장하세요");
-        ceRenderAll();
-      }
-    };
-  });
-  const tfSel = host.querySelector("[data-cetf]");
-  if (tfSel) tfSel.onchange = () => { const v = String(tfSel.value || "").trim(); if (v) row.tf = v; else delete row.tf; ceMarkDirty("수정됨 (저장 전)"); cePaintSentence(); };
-  const offIn = host.querySelector("[data-ceoff]");
-  if (offIn) offIn.oninput = () => { row.bar_offset = Math.max(0, Math.min(20, Math.round(Number(offIn.value) || 0))); ceMarkDirty("수정됨 (저장 전)"); cePaintSentence(); };
-  const jnSel = host.querySelector("[data-cejoin]");
-  if (jnSel) jnSel.onchange = () => { row.join = jnSel.value; ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)"); ceRenderAll(); };
-  const exIn = host.querySelector("[data-ceexpr]");
-  if (exIn) exIn.oninput = () => { const v = String(exIn.value || "").trim(); if (v) blk.expr = v; else delete blk.expr; ceMarkDirty("수식 수정됨 (저장 전)"); cePaintSentence(); };
 }
 function cePaintSentence(){
   const host = $("ceSentence"); if (!host) return;
   const st = ceStrategy(); if (!st){ host.innerHTML = ""; return; }
   const rules = ceRules(st);
-  const side = (SE.selCond && (SE.selCond.side === "buy" || SE.selCond.side === "sell")) ? SE.selCond.side : stratSideOf(st);
+  const sel = ceEnsureSel(st);
+  const side = sel.side;
   const sideKr = side === "buy" ? "매수" : "매도";
   const blk = rules[side]; const rows = blk.rows || [];
-  if (!rows.length){ host.innerHTML = `<div class="ce-sent-line">${sideKr} 조건이 없습니다 — 가운데 지표 목록에서 지표를 눌러 조건을 추가하세요.</div>`; try { if (typeof cePaintChrome === "function") cePaintChrome(); } catch(e){} return; }
-  const lines = rows.map((row, i) => {
+  const expr = String(blk.expr || "").trim();
+  const orAny = rows.some((r, i) => i > 0 && String(r.join || "AND").toUpperCase() === "OR");
+  const ps = $("cePreviewSide");
+  if (ps){
+    let t;
+    if (rows.length <= 1 || expr) t = `아래를 충족하면 ${sideKr} 신호`;
+    else if (orAny) t = `다음 중 하나 이상 충족하면 ${sideKr} 신호`;
+    else t = `아래를 모두 충족하면 ${sideKr} 신호`;
+    ps.textContent = t;
+  }
+  if (!rows.length){
+    host.innerHTML = `<div class="ce-prev-empty">${sideKr} 조건이 없습니다 — 가운데 지표 목록에서 지표를 눌러 조건을 추가하세요.</div>`;
+    try { if (typeof cePaintChrome === "function") cePaintChrome(); } catch(e){}
+    return;
+  }
+  let html = "";
+  rows.forEach((row, i) => {
     const letter = ceLetter(i); const on = row.on !== false;
     const jt = String(row.join || "AND").toUpperCase();
-    const join = i === 0 ? "" : `<span class="ce-join-kr">${jt === "OR" ? "또는" : "그리고"}</span> `;
-    return `<div class="ce-sent-line" data-cesent="${side}:${i}">${join}<b>${letter}</b>${on ? "" : `<span class="off">`}${esc(ceRowSentence(row))}${on ? "" : ` (꺼짐 — 평가에서 제외)</span>`}</div>`;
-  }).join("");
-  const orAny = rows.some((r, i) => i > 0 && String(r.join || "AND").toUpperCase() === "OR");
-  const expr = String(blk.expr || "").trim();
-  let final = "";
-  if (expr) final = `결합 수식 <b>${esc(expr)}</b> 에 따라 ${sideKr} 신호를 판단합니다.`;
-  else if (orAny) final = `→ ${sideKr}: 위 조건 중 하나라도 충족(또는)하면 신호`;
-  else final = `→ ${sideKr}: 위 조건을 모두 충족(그리고)하면 신호`;
-  host.innerHTML = lines + `<div class="ce-sent-final">${final}</div>`;
+    if (i > 0) html += `<div class="ce-prev-join">${jt === "OR" ? "또는" : "그리고"}</div>`;
+    const selc = SE.selCond && SE.selCond.idx === i ? " sel" : "";
+    html += `<div class="ce-prev-item${on ? "" : " off"}${selc}" data-ezrow="${i}" data-cecond="${side}:${i}" data-cesent="${side}:${i}">` +
+      `<span class="ce-ltr lc${i % 8}">${letter}</span>` +
+      `<span class="ce-ptxt">${on ? "" : "(꺼짐) "}${esc(ceRowSentence(row))}</span></div>`;
+  });
+  if (expr) html += `<div class="ce-prev-join">수식 ${esc(expr)}</div>`;
+  html += `<div class="ce-prev-final">일 때 ${sideKr}</div>`;
+  host.innerHTML = html;
   try { if (typeof cePaintChrome === "function") cePaintChrome(); } catch(e){}
 }
 
 /* ----- 조건식 탭 전체 렌더 ----- */
 function ceRenderGroupTabs(){
-  const host = $("ceGroupTabs"); if (!host) return;
+  const host = $("ceTabSel"); if (!host) return;
   const groups = stratGroups();
   if (!groups.some(g => g.id === SE.condGroup)) SE.condGroup = groups.length ? groups[0].id : "";
-  host.innerHTML = groups.map(g => `<button type="button" class="ce-gtab${g.id === SE.condGroup ? " on" : ""}" data-cegrpbtn="${esc(g.id)}" role="tab" title="${esc(g.label)} 그룹 탭 — 고르면 이 그룹의 매수·매도 전체 활성 스위치가 바뀝니다">${esc(g.label)}</button>`).join("");
-  host.querySelectorAll("[data-cegrpbtn]").forEach(b => {
-    b.onclick = () => {
-      SE.condGroup = b.dataset.cegrpbtn;
-      const list = (SE.list || []).filter(st => stratGroupOf(st) === SE.condGroup);
-      if (!list.some(st => st.id === SE.sel) && list.length){ SE.sel = list[0].id; SE.selCond = null; }
-      ceRenderAll();
-    };
-  });
-}
-function ceRenderStratSelect(){
-  const sel = $("ceStratSel"); if (!sel) return;
-  const list = (SE.list || []).filter(st => stratGroupOf(st) === SE.condGroup);
-  if (!list.length){ sel.innerHTML = `<option value="">전략 없음</option>`; sel.disabled = true; return; }
-  if (!list.some(st => st.id === SE.sel)){ SE.sel = list[0].id; SE.selCond = null; }
-  sel.disabled = false;
-  sel.innerHTML = list.map(st => `<option value="${esc(st.id)}"${st.id === SE.sel ? " selected" : ""}>${esc(st.name || st.id)}${stratSideOf(st) === "sell" ? " (매도)" : " (매수)"}${st.enabled === false ? " · 꺼짐" : ""}</option>`).join("");
-  sel.onchange = () => {
-    if (!list.some(st => st.id === sel.value)) return;
-    SE.sel = sel.value; SE.selCond = null;
+  host.innerHTML = groups.map(g => `<option value="${esc(g.id)}"${g.id === SE.condGroup ? " selected" : ""}>${esc(g.label)}</option>`).join("");
+  host.onchange = () => {
+    SE.condGroup = host.value;
+    const list = (SE.list || []).filter(st => stratGroupOf(st) === SE.condGroup);
+    if (!list.some(st => st.id === SE.sel) && list.length){ SE.sel = list[0].id; SE.selCond = null; }
     ceRenderAll();
-    if (SE.tab === "basic"){ try { seRender(); } catch(e){} }
   };
 }
 function ceMasterInfo(gid, side){
@@ -20687,7 +20870,6 @@ function ceRenderAll(){
   try { seRenderList(); } catch(e){}
   try { ceRenderEzCondList(); } catch(e){}
   ceRenderGroupTabs();
-  ceRenderStratSelect();
   ceRenderMaster();
   ceRenderList();
   ceRenderCatalog();
@@ -20764,6 +20946,7 @@ function ceValidateCond(st){
       (sp.params || []).forEach(ps => {
         const v = p[ps.k];
         const label = `${sideKr} 조건 ${L} ${ps.label}`;
+        if (ps.type === "json") return;   // eztp 등 구조화 값은 서버 normalize 가 검증한다
         if (ps.type === "op" || ps.type === "select"){
           const vals = ps.type === "op" ? SE_OPS.map(o => o[0]) : (ps.options || []).map(o => o[0]);
           if (v == null || vals.indexOf(String(v)) < 0) add(`${label} 값을 목록에서 골라 주세요.`);
@@ -20948,16 +21131,18 @@ function seSetTab(tab){
 (function bindStratEditPhase2(){
   if (!$("stratEditMask")) return;
   document.querySelectorAll("#seTabs .se-tab").forEach(b => { b.onclick = () => seSetTab(b.dataset.setab); });
+  // 조건식 3열 편집기 — 위임 이벤트(카드·미리보기·줄 설정이 모두 이 안에 있음)
+  const ceRoot = document.querySelector('.se-tabbody[data-setabbody="cond"]');
+  if (ceRoot && !ceRoot._ceBound){
+    ceRoot._ceBound = true;
+    ceRoot.addEventListener("input", ev => ceOnFieldInput(ev));
+    ceRoot.addEventListener("change", ev => ceOnFieldChange(ev));
+    ceRoot.addEventListener("click", ev => ceOnCondClick(ev));
+  }
   if ($("ceSearch")) $("ceSearch").addEventListener("input", () => { SE.catQuery = $("ceSearch").value || ""; ceRenderCatalog(); });
   // #5316·#5323 EZTP 1:1 — [+ 매수 조건]/[+ 매도 조건]은 EZTP 기준 빈 줄(종가·숫자)을 추가한다
   if ($("ceAddBuy")) $("ceAddBuy").onclick = () => ceAddEztpTemplate("blank", "buy");
   if ($("ceAddSell")) $("ceAddSell").onclick = () => ceAddEztpTemplate("blank", "sell");
-  // #5591~#5593 기본조건 카드 상단 sticky [+ 조건 추가] — 선택한 쪽(매수/매도)에 빈 조건 줄 추가
-  if ($("ceAddCondTop")) $("ceAddCondTop").onclick = () => {
-    const st = ceStrategy(); if (!st) return;
-    const side = (SE.selCond && (SE.selCond.side === "buy" || SE.selCond.side === "sell")) ? SE.selCond.side : stratSideOf(st);
-    ceAddEztpTemplate("blank", side === "sell" ? "sell" : "buy");
-  };
   if ($("ceCondFold")) $("ceCondFold").onclick = () => ceToggleCondListFold();
   if ($("ceAddMarket")) $("ceAddMarket").onclick = () => ceAddMarketCond();
   if ($("ceEztpPresetBtn")) $("ceEztpPresetBtn").onclick = () => ceLoadEztpPreset();

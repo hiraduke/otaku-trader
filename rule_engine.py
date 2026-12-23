@@ -33,7 +33,7 @@ OP_KEYS = [o[0] for o in OPERATORS]
 # (기존 select 형 op 는 엔진 함수가 직접 처리하고, type=op 인 단순 기준 조건은 eval_rows 가 전 봉과 비교한다)
 CROSS_OPS = ["cross_up", "cross_down"]
 CROSS_LABEL = {"cross_up": "상향돌파", "cross_down": "하향돌파"}
-MAX_ROWS = 26  # #5591~#5593 25줄(A~Y) 조건식(반등시 전량 손절 등)을 지원하기 위해 16→26
+MAX_ROWS = 26  # #5591~#5593·#5624~#5628 25줄(A~Y) 조건식(반등시 전량 손절 등)을 지원하기 위해 16→26
 
 LINE_COLORS = ["#e0b050", "#7fb2e5", "#c98bd8", "#62c1a6", "#d98c8c",
                "#9bb36a", "#c9a45c", "#9d8fe0", "#5fc3d0", "#d38cb0"]
