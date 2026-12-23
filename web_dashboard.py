@@ -75,11 +75,41 @@ try:
     _WD_FILE_TIME = time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.abspath(__file__))))
 except OSError:
     _WD_FILE_TIME = ""
+
+
+def _git_build_info():
+    """#5312: .update_sha 가 없을 때(로컬 실행·개발 체크아웃)는 git HEAD 커밋을 읽어
+    좌측 로고 하단 버전 표기가 실제 실행 중인 빌드(커밋)를 가리키게 한다."""
+    sha, dt = "", ""
+    try:
+        r = subprocess.run(["git", "-C", HERE, "rev-parse", "--short=7", "HEAD"],
+                           capture_output=True, text=True, timeout=3)
+        if r.returncode == 0:
+            sha = (r.stdout or "").strip()
+        r2 = subprocess.run(["git", "-C", HERE, "log", "-1", "--format=%cd", "--date=format:%m-%d"],
+                            capture_output=True, text=True, timeout=3)
+        if r2.returncode == 0:
+            dt = (r2.stdout or "").strip()
+    except Exception:
+        pass
+    return sha, dt
+
+
+_GIT_SHA7, _GIT_DATE = ("", "")
+if not BUILD_SHA:
+    _GIT_SHA7, _GIT_DATE = _git_build_info()
+if not BUILD_SHA and _GIT_SHA7:
+    BUILD_SHA = _GIT_SHA7
+if not BUILD_UPDATED_AT and _GIT_DATE:
+    BUILD_UPDATED_AT = _GIT_DATE
 CODE_HASH = _web_dashboard_hash()[:12]      # /api/health code_hash — 실행 중 서버가 어느 코드인지 구분
 _BUILD_DATE = (BUILD_UPDATED_AT[5:10] if len(BUILD_UPDATED_AT) >= 10
-               else (_WD_FILE_TIME[:5] if _WD_FILE_TIME else ""))
+               else (BUILD_UPDATED_AT or (_WD_FILE_TIME[:5] if _WD_FILE_TIME else "")))
+BUILD_SHA7 = BUILD_SHA[:7] if BUILD_SHA else ""
 BUILD_TAG = (f"v{VERSION} · {BUILD_SHA[:7]}" + (f" · {_BUILD_DATE}" if _BUILD_DATE else "") if BUILD_SHA
              else (f"v{VERSION} · 파일 {_WD_FILE_TIME}" if _WD_FILE_TIME else f"v{VERSION}"))
+# #5312: 좌측 로고 하단 — 하드코딩 v2.0.5 가 아니라 실행 중인 커밋(빌드)을 함께 보여 준다
+LOGO_VER = f"v{VERSION}" + (f" · {BUILD_SHA7}" if BUILD_SHA7 else (f" · 파일 {_WD_FILE_TIME}" if _WD_FILE_TIME else ""))
 BUILD_TIME_LABEL = BUILD_UPDATED_AT or _WD_FILE_TIME or "-"
 try:
     import rule_engine
@@ -6947,9 +6977,9 @@ tr.blocked td{color:#c8b0b8}
 .rule-editor{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .rule-logic{display:flex;align-items:center;gap:5px}
 .rule-rows{display:flex;flex-direction:column;gap:3px;max-height:330px;overflow-y:auto;overflow-x:hidden;padding-right:2px}
-.rule-row{display:grid;grid-template-columns:12px 18px 40px minmax(120px,184px) minmax(0,1fr) 46px 30px 44px 18px;gap:3px;align-items:center;padding:2px 4px;border:1px solid var(--line);border-radius:4px;background:#11161c}
+.rule-row{display:grid;grid-template-columns:12px 18px 40px minmax(120px,184px) minmax(0,1fr) 66px 30px 44px 18px;gap:3px;align-items:center;padding:2px 4px;border:1px solid var(--line);border-radius:4px;background:#11161c}
 .rule-off{height:22px;width:100%;min-width:0;padding:0 1px;font-size:10px;text-align:center}
-.rule-tf{height:22px;width:100%;min-width:0;padding:0 1px;font-size:10px}
+.rule-tf{height:22px;width:100%;min-width:0;padding:0 4px;font-size:11px}
 .rule-tf.base{color:#8b929b}
 .rule-tf.mixed{color:#e0c07a;border-color:#5c4d2c;background:#1d1a12;font-weight:500}
 .rule-row.off{opacity:.42}
@@ -8547,7 +8577,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
     </span>
     <span class="wm-wrap" id="logoSlot" aria-label="OTAKU TRADER MARKET TERMINAL">
       <span class="wm" id="wmTitle">OTAKU TRADER</span>
-      <button type="button" class="wm-sub" id="hdrVer" data-ver="v__VERSION__" title="OTAKU TRADER v__VERSION__ — 메인 화면으로">MARKET TERMINAL · v__VERSION__</button>
+      <button type="button" class="wm-sub" id="hdrVer" data-ver="v__VERSION__" data-sha="__BUILD_SHA7__" title="OTAKU TRADER __BUILD_TAG__ — 실행 중인 빌드 · 메인 화면으로">MARKET TERMINAL · __LOGO_VER__</button>
     </span>
   </div>
   <div class="tabs" id="tabs" title="계좌 모드 토글 — 누르면 시작 · 다시 누르면 중지 (가상 연습·모의 매매·실전 매매 각각 독립)">
@@ -8982,7 +9012,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 <div class="page" id="page-strategy" hidden>
   <div class="strat-topbar" id="stratTopbar">
     <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
-      <button data-sub="rule" class="on" title="조건식 빌더 · 타점 차트">조건식 빌더 · 타점 차트</button>
+      <button data-sub="ez" class="on" title="EZTP 전략 편집 — 인라인 조건식·미리보기·주문 설정 (팝업 없음)">EZTP 전략 편집</button>
+      <button data-sub="rule" title="기존 조건식 빌더 · 타점 차트 · 만족 종목 검사 · 미리보기 차트">조건식 빌더 · 타점 차트</button>
       <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
     </div>
     <span class="grow"></span>
@@ -8993,13 +9024,210 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
     <span class="strat-pick-info sub" id="stratPickInfo"></span>
     <span class="grow"></span>
     <span class="strat-crud" id="stratCrud">
-      <button class="btn primary xs" id="btnStratEdit" title="전략 편집 — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기">전략 편집</button>
+      <button class="btn primary xs" id="btnStratEdit" title="EZTP 전략 편집 화면으로 이동 — 전략 탭 안 인라인(팝업/모달 없음)">EZTP 편집</button>
       <button class="btn ghost xs" id="btnStratNew" title="새 전략과 조건식 만들기">+ 새 전략</button>
       <button class="btn ghost xs" id="btnStratCopy" title="선택한 전략과 조건식 복사">복사</button>
       <button class="btn ghost xs" id="btnStratRename" title="선택한 전략 이름 바꾸기">이름</button>
       <button class="btn ghost xs" id="btnStratDelete" title="선택한 전략 삭제">삭제</button>
     </span>
   </div>
+  <!-- #5312·#5317: 전략 편집을 팝업/모달에서 꺼내 전략 탭 안 인라인 워크스페이스로 옮겼다 -->
+<section class="panel strat-edit-inline" id="stratEditMask" data-inline="1" aria-label="EZTP 전략 편집">
+  <div class="se-inline-wrap" aria-labelledby="seTitle">
+    <div class="panel-head se-head">
+      <h2 id="seTitle">EZTP 전략 편집 <span class="sub">인라인 · 기본 파라미터 · 3단 조건식 편집기 · 조건 활성 즉시 저장 · 버전 이력 · 주문 설정</span></h2>
+      <div class="se-tabs" id="seTabs" role="tablist" aria-label="전략 편집 탭">
+        <button type="button" class="se-tab on" data-setab="basic" role="tab" title="전략별 이름·사용 여부·기본 파라미터 (1단계)">기본 설정</button>
+        <button type="button" class="se-tab" data-setab="cond" role="tab" title="3단 조건식 편집기 — 왼쪽 조건 목록 · 가운데 지표 목록 · 오른쪽 세부 설정과 읽는 문장">조건식</button>
+        <button type="button" class="se-tab" data-setab="history" role="tab" title="저장할 때마다 보관한 지난 버전과 되살리기">버전 이력 <span class="se-cnt" id="seHistCnt"></span></button>
+        <button type="button" class="se-tab" data-setab="order" role="tab" title="주문 설정 2단 — 계정 공통 + 전략별 매수/매도(시간대·금액/비율·주문유형·현재가+틱 예시) · 가상/모의 주문 미리 테스트">주문 설정</button>
+      </div>
+      <span class="grow"></span>
+      <span class="se-legacy-links">
+        <button class="btn ghost xs" id="seGoRuleLegacy" title="같은 전략 탭 안 인라인 — 기존 조건식 빌더 · 만족 종목 검사 · 미리보기 차트로 이동">미리보기 차트 · 만족 종목 검사</button>
+        <button class="btn ghost xs" id="seGoStratLegacy" title="같은 전략 탭 안 인라인 — 자금·호가·재매수·멀티 설정으로 이동">자금·호가·재매수·멀티 설정</button>
+      </span>
+      <button class="btn ghost xs" id="seClose" hidden title="전략 화면 안에서 바로 편집합니다">닫기</button>
+    </div>
+
+    <div class="se-tabbody" data-setabbody="basic">
+      <div class="se-body">
+        <div class="se-side">
+          <div class="se-side-h">전략 목록 <span id="seCount"></span></div>
+          <div class="se-list" id="seList"></div>
+        </div>
+        <div class="se-main" id="seMain">
+          <div class="se-top">
+            <label class="se-name"><span class="se-l">전략 이름 (1~30자)</span>
+              <input type="text" id="seName" maxlength="30" autocomplete="off" spellcheck="false" placeholder="전략 이름"></label>
+            <label class="chk" title="이 전략을 자동매매에서 쓸지 정합니다"><input type="checkbox" id="seEnabled"> 전략 사용</label>
+            <span class="se-gb" id="seGroupBadge"></span>
+          </div>
+          <div id="seFields"></div>
+          <div class="se-err" id="seErrors" hidden></div>
+          <div class="se-pv">
+            <div class="se-pv-h">변경 전 → 변경 후 미리보기 <span class="se-pv-cnt" id="sePvCnt"></span></div>
+            <div id="sePvList"></div>
+          </div>
+        </div>
+      </div>
+      <div class="se-foot">
+        <span class="msg" id="seMsg">저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)</span>
+        <button class="btn ghost xs" id="seResetDefault" title="이 전략을 그룹 기본값(이름·기본 파라미터)으로 되돌립니다 — 저장 전에 미리보기로 확인">기본값으로 초기화</button>
+        <button class="btn ghost xs" id="seRevert" title="저장된 값으로 되돌립니다">되돌리기</button>
+        <button class="btn primary xs" id="seSave" title="전략 편집 내용을 저장합니다">저장</button>
+      </div>
+    </div>
+
+    <div class="se-tabbody" data-setabbody="cond" hidden>
+      <div class="ce-topbar">
+        <div class="ce-gtabs" id="ceGroupTabs" role="tablist" aria-label="전략 그룹 탭"></div>
+        <label class="ce-pick">전략 <select id="ceStratSel" title="조건식을 편집할 전략"></select></label>
+        <span class="ce-side-badge" id="ceSideBadge">매수</span>
+        <input type="text" id="ceCondName" class="ce-name-in" maxlength="30" placeholder="전략명" title="전략명을 바꾸면 기본 설정 탭의 이름과 함께 저장됩니다">
+        <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기">v1 · 만듦</span>
+        <span class="ce-rowcnt" id="ceRowCnt" title="지금 전략의 조건식 줄 수">조건식 0줄</span>
+        <span class="grow"></span>
+        <div class="ce-master" id="ceMaster" role="group" aria-label="현재 그룹 탭의 매수·매도 전체 활성 — 바꾸면 확인창을 거쳐 저장합니다"></div>
+      </div>
+      <div class="ce-3col">
+        <div class="ce-col ce-list-col">
+          <div class="ce-col-h">전략 목록 <span class="sub" id="ceStratListCnt">끌어서 순서 변경 · 복사 · 삭제 · 활성</span></div>
+          <div class="ce-stratlist" id="seListInline"></div>
+          <div class="ce-col-h ce-mt">조건 목록 <span class="sub" id="ceCount"></span></div>
+          <div class="ce-list" id="ceList"></div>
+          <div class="ce-list-add">
+            <button type="button" class="btn ghost xs" id="ceAddBuy" title="매수 조건 그룹에 조건을 추가합니다">+ 매수 조건</button>
+            <button type="button" class="btn ghost xs" id="ceAddSell" title="매도 조건 그룹에 조건을 추가합니다">+ 매도 조건</button>
+          </div>
+          <div class="ce-linked">
+            <div class="ce-col-h">연결된 매수 조건 목록 <span class="sub" id="ceLinkedCnt"></span></div>
+            <div class="ce-linked-list" id="ceLinkedBuy"></div>
+          </div>
+        </div>
+        <div class="ce-col ce-cat-col">
+          <div class="ce-col-h">지표 목록 <span class="sub">누르면 줄이 추가됩니다</span></div>
+          <div class="ce-target" id="ceMarketTarget" role="group" aria-label="지표 목록 대상 — 종목 / 코스피 / 코스닥">
+            <button type="button" data-mt="stock" class="on" title="종목 지표">종목</button><button type="button" data-mt="kospi" title="코스피 시장 조건 지표">코스피</button><button type="button" data-mt="kosdaq" title="코스닥 시장 조건 지표">코스닥</button>
+          </div>
+          <input type="search" id="ceSearch" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
+          <div class="ce-cat" id="ceCatalog"></div>
+        </div>
+        <div class="ce-col ce-detail-col">
+          <div class="ce-col-h">세부 설정 · 줄 설정 <span class="sub" id="ceSelTag"></span></div>
+          <div class="ce-detail" id="ceDetail"></div>
+          <div class="ce-sentence">
+            <div class="ce-sent-h">읽는 문장 <span class="sub">조건을 바꾸면 바로 바뀝니다</span></div>
+            <div class="ce-sent" id="ceSentence"></div>
+          </div>
+          <div class="ce-formula">
+            <div class="ce-sent-h">수식 <span class="sub" id="ceFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span></div>
+            <div class="ce-chips" id="ceChips"></div>
+            <div class="ce-formula-row">
+              <button type="button" class="btn ghost xs" id="ceWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
+              <button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button>
+              <span class="ce-expr-show" id="ceExprShow"></span>
+            </div>
+            <input type="text" id="ceExprRaw" hidden placeholder="예: A AND (B OR C)" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="ce-market-row">
+            <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
+          </div>
+          <div class="ce-preview-sentence">
+            <div class="ce-sent-h">미리보기 <span class="sub" id="cePreviewSide">아래를 모두 충족하면 매수 신호</span></div>
+            <div class="ce-preview-body" id="cePreviewSentence"></div>
+          </div>
+          <div class="se-err" id="ceError" hidden></div>
+          <div class="ce-detail-foot">
+            <span class="msg" id="ceMsg">조건 스위치는 누르면 바로 저장됩니다</span>
+            <button type="button" class="btn ghost xs" id="ceRevert" title="마지막으로 저장된 조건식으로 되돌립니다">되돌리기</button>
+            <button type="button" class="btn primary xs" id="ceSave" title="조건식 편집 내용을 저장합니다">조건식 저장</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="se-tabbody" data-setabbody="history" hidden>
+      <div class="se-hist-top">
+        <div class="se-hist-h">지난 버전 <span class="sub">저장할 때마다 직전 버전을 타임스탬프·변경 요약과 함께 최대 20개까지 보관합니다 — 되살리기를 누르면 바뀌는 내용을 먼저 확인합니다</span></div>
+        <button type="button" class="btn ghost xs" id="seHistRefresh" title="버전 이력 새로고침">새로고침</button>
+      </div>
+      <div class="se-hist-list" id="seHistList"></div>
+      <div class="se-foot">
+        <span class="msg" id="seHistMsg">되살리면 지금 상태가 새 이력으로 남아 다시 되돌릴 수 있습니다.</span>
+        <button type="button" class="btn ghost xs" id="seHistClose" title="전략 편집 닫기">닫기</button>
+      </div>
+    </div>
+
+    <div class="se-tabbody" data-setabbody="order" hidden>
+      <div class="or-topbar">
+        <div class="or-title">주문 설정 <span class="sub">1단 계정 공통 → 2단 전략별 매수/매도 — 저장은 기존 설정 저장 경로 하나만 탑니다</span></div>
+        <span class="grow"></span>
+        <span class="or-simbadge" title="이 화면의 미리 테스트는 읽기 전용입니다 — 실제 주문·저장 없음">가상/모의 미리 테스트 · 실제 주문 전송 없음</span>
+      </div>
+      <div class="or-scroll" id="orScroll">
+        <section class="or-sec" id="orCommon">
+          <div class="or-sec-h"><span class="or-step">1단</span> 계정 공통 주문 설정 <span class="sub">기본 주문유형 · 기본 틱 오프셋 · 분할 주문 기본값 · 일일 최대 주문 횟수 · 시간대 가드 (대시보드 설정 레이어 — 안전 게이트 파일 무변경)</span></div>
+          <div class="or-grid" id="orCommonFields"></div>
+          <div class="se-err" id="orCommonErr" hidden></div>
+        </section>
+        <section class="or-sec" id="orStrat">
+          <div class="or-sec-h"><span class="or-step">2단</span> 전략별 매수/매도 주문 설정 <span class="sub">조건별 시간대 · 금액(원)/비율(%) · 주문유형 · 틱 오프셋 · 현재가+틱 예시(KRX 호가단위)</span></div>
+          <div class="or-pick-row">
+            <label class="or-pick">전략 <select id="orStratSel" title="주문 설정을 편집할 전략"></select></label>
+            <span class="or-side-tabs" id="orSideTabs" role="tablist" aria-label="매수/매도 주문 표">
+              <button type="button" class="or-side on" data-orside="buy" role="tab">매수 주문</button>
+              <button type="button" class="or-side" data-orside="sell" role="tab">매도 주문</button>
+            </span>
+            <span class="grow"></span>
+            <label class="or-pick">테스트 종목 <select id="orTestCode" title="가상 테스트에 쓸 관심종목 (조건 평가 봉 데이터)"></select></label>
+            <label class="or-pick">테스트 현재가 <input type="number" id="orTestPrice" min="1" step="1" value="50000" style="width:96px"></label>
+            <span class="or-tickbadge" id="orTickBadge"></span>
+            <label class="or-pick">테스트 시각 <input type="time" id="orTestClock" step="60"></label>
+            <label class="or-pick">오늘 주문 <input type="number" id="orTestToday" min="0" max="100" step="1" value="0" style="width:54px"> 회</label>
+          </div>
+          <div class="or-table-wrap">
+            <table class="or-table" id="orTable">
+              <thead>
+                <tr>
+                  <th class="or-c-on">사용</th>
+                  <th class="or-c-cond">조건</th>
+                  <th class="or-c-time">시간대 (HH:MM ~ HH:MM)</th>
+                  <th class="or-c-kind">구분</th>
+                  <th class="or-c-amt">값</th>
+                  <th class="or-c-type">주문유형</th>
+                  <th class="or-c-off">틱 (+/-)</th>
+                  <th class="or-c-ex">현재가+틱 예시</th>
+                  <th class="or-c-act">관리</th>
+                </tr>
+              </thead>
+              <tbody id="orTableBody"></tbody>
+            </table>
+          </div>
+          <div class="or-table-foot">
+            <button type="button" class="btn ghost xs" id="orAddBuy" title="매수 주문 행을 추가합니다">+ 매수 주문 행 추가</button>
+            <button type="button" class="btn ghost xs" id="orAddSell" title="매도 주문 행을 추가합니다">+ 매도 주문 행 추가</button>
+            <span class="sub">행 시간대·조건이 맞고 조건식이 충족될 때만 가상 주문이 만들어집니다 · 행이 없으면 기존 자동매매 기본 방식을 그대로 씁니다</span>
+          </div>
+          <div class="se-err" id="orStratErr" hidden></div>
+        </section>
+        <section class="or-sec" id="orSim">
+          <div class="or-sec-h">가상/모의 주문 미리 테스트 <span class="sub">2단계 조건식 평가 + 3단계 주문 설정 → 어떤 조건으로 · 몇 시에 · 얼마/몇 주 · 얼마 가격(호가단위)으로 주문이 만들어지는지 읽기 전용으로 계산합니다</span></div>
+          <div class="or-sim-bar">
+            <button type="button" class="btn primary xs" id="orSimBtn" title="현재 입력값 그대로 가상/모의 주문을 미리 계산합니다 — 저장·전송 없음">가상/모의 주문 미리 테스트</button>
+            <span class="msg" id="orSimMsg">테스트 현재가·시각을 넣고 [가상/모의 주문 미리 테스트]를 누르세요.</span>
+          </div>
+          <div class="or-sim-out" id="orSimOut"><div class="or-sim-empty">아직 테스트하지 않았습니다 — 조건식(2단계)과 주문 설정(3단계)을 읽어 가상 주문 1건을 계산해 보여 줍니다.</div></div>
+        </section>
+      </div>
+      <div class="se-foot">
+        <span class="msg" id="orMsg">주문 설정을 고친 뒤 [주문 설정 저장]을 누르면 /api/settings 로 저장되고 버전 이력에 남습니다</span>
+        <button type="button" class="btn ghost xs" id="orRevert" title="마지막으로 저장된 주문 설정으로 되돌립니다">되돌리기</button>
+        <button type="button" class="btn primary xs" id="orSave" title="주문 설정(공통 + 전략별)을 저장합니다">주문 설정 저장</button>
+      </div>
+    </div>
+  </div>
+</section>
   <section class="panel rule-panel" id="rulePanel">
     <div class="panel-head">
       <h2>조건식 빌더 <span class="sub">영웅문 스타일 AND/OR · JSON 규칙 엔진이 그대로 평가</span></h2>
@@ -9401,169 +9629,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 </div>
 
 <!-- 전략 편집 (EZTP 스타일 · 1단계 기본 파라미터 + 2단계 3단 조건식 편집기·조건 즉시 저장·전체 활성 확인창·버전 이력) -->
-<div class="mask" id="stratEditMask" aria-hidden="true">
-  <div class="modal strat-edit-modal" role="dialog" aria-modal="true" aria-labelledby="seTitle">
-    <div class="panel-head se-head">
-      <h2 id="seTitle">전략 편집 <span class="sub">기본 파라미터 · 3단 조건식 편집기 · 조건 활성 즉시 저장 · 버전 이력</span></h2>
-      <div class="se-tabs" id="seTabs" role="tablist" aria-label="전략 편집 탭">
-        <button type="button" class="se-tab on" data-setab="basic" role="tab" title="전략별 이름·사용 여부·기본 파라미터 (1단계)">기본 설정</button>
-        <button type="button" class="se-tab" data-setab="cond" role="tab" title="3단 조건식 편집기 — 왼쪽 조건 목록 · 가운데 지표 목록 · 오른쪽 세부 설정과 읽는 문장">조건식</button>
-        <button type="button" class="se-tab" data-setab="history" role="tab" title="저장할 때마다 보관한 지난 버전과 되살리기">버전 이력 <span class="se-cnt" id="seHistCnt"></span></button>
-        <button type="button" class="se-tab" data-setab="order" role="tab" title="주문 설정 2단 — 계정 공통 + 전략별 매수/매도(시간대·금액/비율·주문유형·현재가+틱 예시) · 가상/모의 주문 미리 테스트">주문 설정</button>
-      </div>
-      <span class="grow"></span>
-      <button class="btn ghost xs" id="seClose" title="닫기 (Esc) — 저장하지 않은 바뀜은 버려집니다">닫기</button>
-    </div>
-
-    <div class="se-tabbody" data-setabbody="basic">
-      <div class="se-body">
-        <div class="se-side">
-          <div class="se-side-h">전략 목록 <span id="seCount"></span></div>
-          <div class="se-list" id="seList"></div>
-        </div>
-        <div class="se-main" id="seMain">
-          <div class="se-top">
-            <label class="se-name"><span class="se-l">전략 이름 (1~30자)</span>
-              <input type="text" id="seName" maxlength="30" autocomplete="off" spellcheck="false" placeholder="전략 이름"></label>
-            <label class="chk" title="이 전략을 자동매매에서 쓸지 정합니다"><input type="checkbox" id="seEnabled"> 전략 사용</label>
-            <span class="se-gb" id="seGroupBadge"></span>
-          </div>
-          <div id="seFields"></div>
-          <div class="se-err" id="seErrors" hidden></div>
-          <div class="se-pv">
-            <div class="se-pv-h">변경 전 → 변경 후 미리보기 <span class="se-pv-cnt" id="sePvCnt"></span></div>
-            <div id="sePvList"></div>
-          </div>
-        </div>
-      </div>
-      <div class="se-foot">
-        <span class="msg" id="seMsg">저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)</span>
-        <button class="btn ghost xs" id="seResetDefault" title="이 전략을 그룹 기본값(이름·기본 파라미터)으로 되돌립니다 — 저장 전에 미리보기로 확인">기본값으로 초기화</button>
-        <button class="btn ghost xs" id="seRevert" title="저장된 값으로 되돌립니다">되돌리기</button>
-        <button class="btn primary xs" id="seSave" title="전략 편집 내용을 저장합니다">저장</button>
-      </div>
-    </div>
-
-    <div class="se-tabbody" data-setabbody="cond" hidden>
-      <div class="ce-topbar">
-        <div class="ce-gtabs" id="ceGroupTabs" role="tablist" aria-label="전략 그룹 탭"></div>
-        <label class="ce-pick">전략 <select id="ceStratSel" title="조건식을 편집할 전략"></select></label>
-        <span class="grow"></span>
-        <div class="ce-master" id="ceMaster" role="group" aria-label="현재 그룹 탭의 매수·매도 전체 활성 — 바꾸면 확인창을 거쳐 저장합니다"></div>
-      </div>
-      <div class="ce-3col">
-        <div class="ce-col ce-list-col">
-          <div class="ce-col-h">조건 목록 <span class="sub" id="ceCount"></span></div>
-          <div class="ce-list" id="ceList"></div>
-          <div class="ce-list-add">
-            <button type="button" class="btn ghost xs" id="ceAddBuy" title="매수 조건 그룹에 조건을 추가합니다">+ 매수 조건</button>
-            <button type="button" class="btn ghost xs" id="ceAddSell" title="매도 조건 그룹에 조건을 추가합니다">+ 매도 조건</button>
-          </div>
-        </div>
-        <div class="ce-col ce-cat-col">
-          <div class="ce-col-h">지표 목록 <span class="sub">누르면 조건이 추가됩니다</span></div>
-          <input type="search" id="ceSearch" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
-          <div class="ce-cat" id="ceCatalog"></div>
-        </div>
-        <div class="ce-col ce-detail-col">
-          <div class="ce-col-h">세부 설정 <span class="sub" id="ceSelTag"></span></div>
-          <div class="ce-detail" id="ceDetail"></div>
-          <div class="ce-sentence">
-            <div class="ce-sent-h">읽는 문장 <span class="sub">조건을 바꾸면 바로 바뀝니다</span></div>
-            <div class="ce-sent" id="ceSentence"></div>
-          </div>
-          <div class="se-err" id="ceError" hidden></div>
-          <div class="ce-detail-foot">
-            <span class="msg" id="ceMsg">조건 스위치는 누르면 바로 저장됩니다</span>
-            <button type="button" class="btn ghost xs" id="ceRevert" title="마지막으로 저장된 조건식으로 되돌립니다">되돌리기</button>
-            <button type="button" class="btn primary xs" id="ceSave" title="조건식 편집 내용을 저장합니다">조건식 저장</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="se-tabbody" data-setabbody="history" hidden>
-      <div class="se-hist-top">
-        <div class="se-hist-h">지난 버전 <span class="sub">저장할 때마다 직전 버전을 타임스탬프·변경 요약과 함께 최대 20개까지 보관합니다 — 되살리기를 누르면 바뀌는 내용을 먼저 확인합니다</span></div>
-        <button type="button" class="btn ghost xs" id="seHistRefresh" title="버전 이력 새로고침">새로고침</button>
-      </div>
-      <div class="se-hist-list" id="seHistList"></div>
-      <div class="se-foot">
-        <span class="msg" id="seHistMsg">되살리면 지금 상태가 새 이력으로 남아 다시 되돌릴 수 있습니다.</span>
-        <button type="button" class="btn ghost xs" id="seHistClose" title="전략 편집 닫기">닫기</button>
-      </div>
-    </div>
-
-    <div class="se-tabbody" data-setabbody="order" hidden>
-      <div class="or-topbar">
-        <div class="or-title">주문 설정 <span class="sub">1단 계정 공통 → 2단 전략별 매수/매도 — 저장은 기존 설정 저장 경로 하나만 탑니다</span></div>
-        <span class="grow"></span>
-        <span class="or-simbadge" title="이 화면의 미리 테스트는 읽기 전용입니다 — 실제 주문·저장 없음">가상/모의 미리 테스트 · 실제 주문 전송 없음</span>
-      </div>
-      <div class="or-scroll" id="orScroll">
-        <section class="or-sec" id="orCommon">
-          <div class="or-sec-h"><span class="or-step">1단</span> 계정 공통 주문 설정 <span class="sub">기본 주문유형 · 기본 틱 오프셋 · 분할 주문 기본값 · 일일 최대 주문 횟수 · 시간대 가드 (대시보드 설정 레이어 — 안전 게이트 파일 무변경)</span></div>
-          <div class="or-grid" id="orCommonFields"></div>
-          <div class="se-err" id="orCommonErr" hidden></div>
-        </section>
-        <section class="or-sec" id="orStrat">
-          <div class="or-sec-h"><span class="or-step">2단</span> 전략별 매수/매도 주문 설정 <span class="sub">조건별 시간대 · 금액(원)/비율(%) · 주문유형 · 틱 오프셋 · 현재가+틱 예시(KRX 호가단위)</span></div>
-          <div class="or-pick-row">
-            <label class="or-pick">전략 <select id="orStratSel" title="주문 설정을 편집할 전략"></select></label>
-            <span class="or-side-tabs" id="orSideTabs" role="tablist" aria-label="매수/매도 주문 표">
-              <button type="button" class="or-side on" data-orside="buy" role="tab">매수 주문</button>
-              <button type="button" class="or-side" data-orside="sell" role="tab">매도 주문</button>
-            </span>
-            <span class="grow"></span>
-            <label class="or-pick">테스트 종목 <select id="orTestCode" title="가상 테스트에 쓸 관심종목 (조건 평가 봉 데이터)"></select></label>
-            <label class="or-pick">테스트 현재가 <input type="number" id="orTestPrice" min="1" step="1" value="50000" style="width:96px"></label>
-            <span class="or-tickbadge" id="orTickBadge"></span>
-            <label class="or-pick">테스트 시각 <input type="time" id="orTestClock" step="60"></label>
-            <label class="or-pick">오늘 주문 <input type="number" id="orTestToday" min="0" max="100" step="1" value="0" style="width:54px"> 회</label>
-          </div>
-          <div class="or-table-wrap">
-            <table class="or-table" id="orTable">
-              <thead>
-                <tr>
-                  <th class="or-c-on">사용</th>
-                  <th class="or-c-cond">조건</th>
-                  <th class="or-c-time">시간대 (HH:MM ~ HH:MM)</th>
-                  <th class="or-c-kind">구분</th>
-                  <th class="or-c-amt">값</th>
-                  <th class="or-c-type">주문유형</th>
-                  <th class="or-c-off">틱 (+/-)</th>
-                  <th class="or-c-ex">현재가+틱 예시</th>
-                  <th class="or-c-act">관리</th>
-                </tr>
-              </thead>
-              <tbody id="orTableBody"></tbody>
-            </table>
-          </div>
-          <div class="or-table-foot">
-            <button type="button" class="btn ghost xs" id="orAddBuy" title="매수 주문 행을 추가합니다">+ 매수 주문 행 추가</button>
-            <button type="button" class="btn ghost xs" id="orAddSell" title="매도 주문 행을 추가합니다">+ 매도 주문 행 추가</button>
-            <span class="sub">행 시간대·조건이 맞고 조건식이 충족될 때만 가상 주문이 만들어집니다 · 행이 없으면 기존 자동매매 기본 방식을 그대로 씁니다</span>
-          </div>
-          <div class="se-err" id="orStratErr" hidden></div>
-        </section>
-        <section class="or-sec" id="orSim">
-          <div class="or-sec-h">가상/모의 주문 미리 테스트 <span class="sub">2단계 조건식 평가 + 3단계 주문 설정 → 어떤 조건으로 · 몇 시에 · 얼마/몇 주 · 얼마 가격(호가단위)으로 주문이 만들어지는지 읽기 전용으로 계산합니다</span></div>
-          <div class="or-sim-bar">
-            <button type="button" class="btn primary xs" id="orSimBtn" title="현재 입력값 그대로 가상/모의 주문을 미리 계산합니다 — 저장·전송 없음">가상/모의 주문 미리 테스트</button>
-            <span class="msg" id="orSimMsg">테스트 현재가·시각을 넣고 [가상/모의 주문 미리 테스트]를 누르세요.</span>
-          </div>
-          <div class="or-sim-out" id="orSimOut"><div class="or-sim-empty">아직 테스트하지 않았습니다 — 조건식(2단계)과 주문 설정(3단계)을 읽어 가상 주문 1건을 계산해 보여 줍니다.</div></div>
-        </section>
-      </div>
-      <div class="se-foot">
-        <span class="msg" id="orMsg">주문 설정을 고친 뒤 [주문 설정 저장]을 누르면 /api/settings 로 저장되고 버전 이력에 남습니다</span>
-        <button type="button" class="btn ghost xs" id="orRevert" title="마지막으로 저장된 주문 설정으로 되돌립니다">되돌리기</button>
-        <button type="button" class="btn primary xs" id="orSave" title="주문 설정(공통 + 전략별)을 저장합니다">주문 설정 저장</button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <div class="mask" id="mask">
   <div class="modal">
     <h3 id="mTitle">확인</h3>
@@ -9859,6 +9924,64 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .or-sim-note{margin-top:4px;color:var(--muted);font-size:10.5px}
 .or-split{font-size:11px;color:#c2c8d1;margin-top:2px}
 @media (max-width:1100px){.ce-3col{grid-template-columns:230px 200px minmax(0,1fr)}}
+/* ================= #5312·#5317 전략 탭 인라인 EZTP 워크스페이스 ================= */
+#stratEditMask.strat-edit-inline{position:static;display:flex;flex-direction:column;margin:8px 10px 10px;padding:0;background:var(--bg-panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;height:calc(100vh - 156px);min-height:560px}
+#stratEditMask .se-inline-wrap{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden;height:100%}
+#stratEditMask[hidden]{display:none!important}
+.se-legacy-links{display:inline-flex;gap:4px;flex-wrap:wrap}
+.ce-rowcnt{font-size:11.5px;color:#8fb6dd;border:1px solid #2f4a63;border-radius:999px;padding:1px 8px;white-space:nowrap}
+.ce-side-badge{font-size:11px;font-weight:700;border-radius:4px;padding:2px 8px;background:#3a1c20;color:#e7a4ab;white-space:nowrap}
+.ce-side-badge.sell{background:#172a3f;color:#9cc4f0}
+.ce-name-in{width:170px;font-size:12px;padding:2px 6px;margin:0}
+.ce-vertag{font-size:11px;color:#9fb0c4;border:1px solid var(--line);border-radius:4px;padding:1px 7px;white-space:nowrap;background:#10151b}
+.ce-mt{margin-top:4px}
+.ce-stratlist{flex:0 0 auto;max-height:150px;overflow-y:auto;padding:4px 6px;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--line)}
+.ce-sitem{display:flex;align-items:center;gap:3px;border:1px solid var(--line);border-radius:4px;background:#12171d;padding:2px 4px;font-size:11px;color:#d6dbe2;cursor:pointer}
+.ce-sitem.on{border-color:#5b8fd6;background:#16243a}
+.ce-sitem .ce-sb{font-size:9.5px;border-radius:3px;padding:0 3px;background:#172a3f;color:#9cc4f0;flex:0 0 auto}
+.ce-sitem.buy .ce-sb{background:#3a1c20;color:#e7a4ab}
+.ce-sitem .ce-snm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ce-sitem .ce-smini{border:1px solid var(--line);background:#10151b;color:#9fb0c4;border-radius:3px;font-size:9px;line-height:1.4;padding:0 3px;cursor:pointer;flex:0 0 auto}
+.ce-sitem .ce-smini.del{color:#e7a4ab}
+.ce-sitem .ce-sdot{width:7px;height:7px;border-radius:50%;background:#3a4450;flex:0 0 auto;border:0;padding:0;cursor:pointer}
+.ce-sitem .ce-sdot.on{background:#4fd39b}
+.ce-target{display:flex;gap:3px;padding:6px 8px 0;flex:0 0 auto}
+.ce-target button{flex:1 1 0;border:1px solid var(--line);background:#10151b;color:#9fb0c4;font-size:11px;padding:2px 4px;border-radius:4px;cursor:pointer}
+.ce-target button.on{border-color:#5b8fd6;background:#16243a;color:#fff;font-weight:600}
+.ce-linked{border-top:1px solid var(--line);flex:0 0 auto;max-height:130px;overflow-y:auto}
+.ce-linked-list{padding:4px 6px;display:flex;flex-direction:column;gap:2px;font-size:11px;color:#cbd5e1}
+.ce-litem{border:1px solid var(--line);border-radius:4px;padding:2px 5px;background:#12171d;cursor:pointer}
+.ce-litem.on{border-color:#5b8fd6;background:#16243a}
+.ce-litem b{color:#9cc4f0;font-weight:600}
+.ce-formula,.ce-preview-sentence{border-top:1px solid var(--line);padding:6px 10px;background:#12171d;flex:0 0 auto}
+.ce-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:4px 0}
+.ce-chip{border:1px solid var(--line);background:#10151b;color:#cbd5e1;border-radius:4px;font-size:11px;padding:2px 7px;cursor:pointer}
+.ce-chip.letter{background:#1d334d;color:#dbe9f8;font-weight:700}
+.ce-chip.letter.sel{border-color:#8fb6dd;background:#2a4c74}
+.ce-chip.op{border-color:#5c4d2c;color:#e0c07a}
+.ce-chip:disabled{opacity:.35;cursor:default}
+.ce-formula-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ce-expr-show{font-size:11.5px;color:#8fe3b8;font-variant-numeric:tabular-nums}
+#ceExprRaw{width:100%;margin-top:4px;font-size:12px}
+.ce-market-row{padding:4px 10px;border-top:1px solid var(--line);background:#10151b;flex:0 0 auto}
+.ce-preview-body{font-size:11.5px;color:#cbd5e1;line-height:1.6;margin-top:2px}
+.ce-preview-body .ce-join-kr{color:#e0c07a}
+.ce-preview-body b{color:#9cc4f0}
+.ce-ezrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;color:#d6dbe2}
+.ce-ezrow .ce-dot{width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:#1d334d;color:#9cc4f0;flex:0 0 auto}
+.ce-ezrow .ce-dot.two{background:#3a2c1d;color:#e0c07a}
+.ce-ezrow select{font-size:11.5px;padding:2px 5px;min-width:96px;max-width:190px}
+.ce-tfseg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.ce-tfseg button{border:0;background:#10151b;color:#9fb0c4;font-size:10.5px;padding:2px 6px;cursor:pointer}
+.ce-tfseg button.on{background:#1d3a5c;color:#fff;font-weight:600}
+.ce-ezrow .ce-pct{width:70px}
+.ce-ezg-h{display:flex;align-items:center;gap:5px;font-size:10.5px;color:#8fb6dd;padding:4px 2px 1px;border-bottom:1px dashed #24303d;margin-top:3px}
+.ce-ezg-h span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ce-ezinfo{font-style:normal;cursor:help;color:#6f7f92;font-size:10px;border:1px solid #2b3644;border-radius:50%;width:13px;height:13px;line-height:11px;text-align:center;flex:0 0 auto}
+.ce-mkt-badge{font-size:9.5px;border-radius:3px;padding:0 4px;border:1px solid #5c4d2c;color:#e0c07a;flex:0 0 auto}
+/* #5312: 조건식 빌더 행의 봉 주기 select '기…' 잘림 수정 — 열 폭 확대 */
+.rule-row{grid-template-columns:12px 18px 40px minmax(120px,184px) minmax(0,1fr) 66px 30px 44px 18px}
+.rule-tf{font-size:11px;padding:0 4px}
 </style>
 
 <script>
@@ -10092,7 +10215,7 @@ async function api(path, opt){
 let currentSub = "";
 function screenLabel(){
   try{
-    if (page === "strategy") return "전략 · " + (currentSub === "strat" ? "자금·호가 설정" : "조건식 빌더");
+    if (page === "strategy") return "전략 · " + ({ez: "EZTP 전략 편집", rule: "조건식 빌더", strat: "자금·호가 설정"}[currentSub] || "EZTP 전략 편집");
     if (page === "settings") return "설정 · " + ({keys:"증권사 API 관리", collect:"자료받기", money:"계좌 설정", security:"접속관리"}[currentSub] || currentSub || "");
     if (page === "perf") return "성과";
     return "메인";
@@ -10412,6 +10535,24 @@ if (typeof ResizeObserver !== "undefined" && !window.__stratJoinObs){
   requestAnimationFrame(() => { const w = $("stratWrap"); if (w) window.__stratJoinObs.observe(w); });
 }
 const GDRAG = {kind: "", id: null};
+/* #5341: 메인 화면 전략 메뉴(탭·매수/매도 카드 순서)와 전략 탭 편집기(EZTP 좌측 전략 목록·조건 목록)가
+   같은 그룹·순서 구조를 쓰도록 만드는 단일 소스 — 그룹 순서 = stratGroups(), 각 그룹 안 매수→매도, 각자 목록 순서 유지 */
+function strategyMenuStructure(list){
+  const groups = stratGroups();
+  const src = Array.isArray(list) ? list : ((state && state.strategies) || []);
+  return groups.map(g => ({
+    id: g.id, label: g.label,
+    buys: src.filter(st => stratGroupOf(st) === g.id && stratSideOf(st) === "buy"),
+    sells: src.filter(st => stratGroupOf(st) === g.id && stratSideOf(st) === "sell"),
+  }));
+}
+function strategyMenuFlat(list){
+  const src = Array.isArray(list) ? list : ((state && state.strategies) || []);
+  const out = []; const seen = new Set();
+  strategyMenuStructure(src).forEach(g => { [...g.buys, ...g.sells].forEach(st => { out.push(st); seen.add(st.id); }); });
+  src.forEach(st => { if (!seen.has(st.id)) out.push(st); });
+  return out;
+}
 function renderStrategySummary(s){
   const host = $("stratSum"); if (!host) return;
   const list = (s && s.strategies) || [];
@@ -10420,9 +10561,10 @@ function renderStrategySummary(s){
   ensureStratSideToggle(); paintStratSideToggle();
   paintStratMenuChips();
   const groups = stratGroups(), gid = stratGroup, glabel = groupLabel(gid);
+  const menuGrp = strategyMenuStructure(list).find(g => g.id === gid) || {buys: [], sells: []};
   const block = (side) => {
     const title = side === "buy" ? "매수 조건" : "매도 조건";
-    const mine = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === side);
+    const mine = (side === "buy" ? menuGrp.buys : menuGrp.sells);
     const onCnt = mine.filter(st => st.enabled !== false).length;
     const sideOn = !isSideOff(gid, side);
     // #3615~: A안 — 상단 토글 OFF 는 화면 표시만 끄는 것 (봇 주문은 계속 동작 · 이 브라우저에만 적용)
@@ -14880,7 +15022,7 @@ try { startTapePoll(); startMyOrdersPoll(); loadMyOrders(); setInterval(() => { 
 
 /* ---------- 페이지 안 소탭 (전략 상세 / 설정 세부) ---------- */
 const PAGE_SUBS = {
-  strategy: {rule: ["rulePanel"], strat: ["stratPanel"]},
+  strategy: {ez: ["stratEditMask"], rule: ["rulePanel"], strat: ["stratPanel"]},
   settings: {keys: ["keysPanel"], collect: ["collectPanel"], money: ["setPanel"], security: ["secPanel"]}
 };
 function showPageSub(pg, key){
@@ -14889,7 +15031,11 @@ function showPageSub(pg, key){
   if (pg === (typeof page !== "undefined" ? page : pg)) currentSub = key;
   Object.keys(map).forEach(k => (map[k] || []).forEach(id => { const el = $(id); if (el) el.hidden = (k !== key); }));
   document.querySelectorAll(`.pgsubtabs[data-page="${pg}"] button`).forEach(b => b.classList.toggle("on", b.dataset.sub === key));
-  try { localStorage.setItem("kisDashSub_" + pg, key); } catch(e){}
+  try { localStorage.setItem((pg === "strategy" ? "kisDashSub2_" : "kisDashSub_") + pg, key); } catch(e){}
+  // #5312·#5317: 전략 탭의 EZTP 워크스페이스는 인라인이다 — 서브탭 진입 시 내용을 바로 채운다
+  if (pg === "strategy" && key === "ez" && typeof openStratEdit === "function"){
+    try { openStratEdit((typeof RULE !== "undefined" && RULE && RULE.strategyId) || (typeof SE !== "undefined" && SE && SE.sel) || null); } catch(e){}
+  }
   // 숨겨진 상태에서 그려진 캔버스는 폭이 0이므로, 보이는 순간 다시 그립니다.
   if (pg === "strategy" && key === "rule" && typeof drawPrevChart === "function"){
     requestAnimationFrame(() => { try { drawPrevChart(); } catch(e){} });
@@ -14906,7 +15052,11 @@ function showPageSub(pg, key){
 document.querySelectorAll(".pgsubtabs").forEach(bar => {
   bar.querySelectorAll("button[data-sub]").forEach(b => { b.onclick = () => showPageSub(bar.dataset.page, b.dataset.sub); });
 });
-function restorePageSub(pg){ showPageSub(pg, localStorage.getItem("kisDashSub_" + pg) || Object.keys(PAGE_SUBS[pg] || {a:1})[0]); }
+function restorePageSub(pg){
+  // #5312: 전략 탭은 언제나 EZTP 전략 편집(인라인)이 기본 화면이다 — 예전 저장값(rule/strat)은 무시
+  if (pg === "strategy") return showPageSub(pg, "ez");   // #5312: 전략 탭은 누르면 항상 EZTP 편집(인라인)이 먼저
+  showPageSub(pg, localStorage.getItem("kisDashSub_" + pg) || Object.keys(PAGE_SUBS[pg] || {a:1})[0]);
+}
 
 /* ---------- 페이지 탭 ---------- */
 /* #3424·#3426: 설정 화면 맨 아래 현재 화면 폭·높이·배율 한 줄 — 창 크기/배율 변경 시 실시간 갱신 */
@@ -18498,7 +18648,7 @@ function chHintShow(on){
 
 
 /* ================= 전략 편집 1단계 (EZTP 스타일) — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 ================= */
-const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false, tab: "basic", history: [], catalog: null, ruleByKey: null, ruleItems: [], ruleCmp: [], tfOptions: null, condGroup: "", selCond: null, catQuery: "", openCats: {}, busyToggle: false, orderSettings: null, savedOrderSettings: null, orderSide: "buy", orderSim: null, symbols: null, orderCode: "", orderPrice: 50000, orderClock: "", orderToday: 0, orderDirty: false};
+const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false, tab: "cond", history: [], catalog: null, ruleByKey: null, ruleItems: [], ruleCmp: [], tfOptions: null, condGroup: "", selCond: null, catQuery: "", openCats: {}, busyToggle: false, orderSettings: null, savedOrderSettings: null, orderSide: "buy", orderSim: null, symbols: null, orderCode: "", orderPrice: 50000, orderClock: "", orderToday: 0, orderDirty: false, eztp: null, inited: false, marketTarget: "stock", chipSel: []};
 const SE_TOGGLE_DEF = {close_at_close: false, no_rebuy_after_stop: true};
 function seCur(){ return (SE.list || []).find(x => x.id === SE.sel) || null; }
 function seSavedCur(){ return (SE.saved || []).find(x => x.id === SE.sel) || null; }
@@ -18587,6 +18737,8 @@ function seRenderFields(){
 }
 function seCollect(){
   const st = seCur(); if (!st) return null;
+  // #5317: 인라인에서는 조건식 탭이 먼저 열려 기본 설정 입력칸이 아직 안 그려졌을 수 있다 — 그때는 비어 있는 칸으로 덮어쓰지 않는다
+  if (!SE.basicShown) return st;
   const nmEl = $("seName"), enEl = $("seEnabled");
   if (nmEl) st.name = String(nmEl.value || "").trim();
   if (enEl) st.enabled = !!enEl.checked;
@@ -18703,13 +18855,12 @@ function sePaintPreview(){
   const sb = $("seSave"); if (sb) sb.disabled = SE.busy || errs.length > 0 || rows.length === 0;
 }
 function seRenderList(){
-  const host = $("seList"); if (!host) return;
-  const gorder = stratGroups().map(g => g.id);
-  const sideOrder = st => (stratSideOf(st) === "sell" ? 1 : 0);
-  const list = (SE.list || []).slice().sort((x, y) =>
-    (gorder.indexOf(stratGroupOf(x)) - gorder.indexOf(stratGroupOf(y))) || (sideOrder(x) - sideOrder(y)));
+  const host = $("seList");
+  const inline = $("seListInline");
+  // #5341: 메인 화면 전략 메뉴와 같은 단일 소스(strategyMenuStructure) 순서 — 그룹 순서 → 그룹 안 매수→매도 → 목록 순서
+  const list = strategyMenuFlat(SE.list);
   const cnt = $("seCount"); if (cnt) cnt.textContent = `${list.length}개`;
-  host.innerHTML = list.map(st => {
+  const html = list.map(st => {
     const side = stratSideOf(st), on = st.enabled !== false;
     return `<button type="button" class="se-item ${side}${st.id === SE.sel ? " on" : ""}" data-sesid="${esc(st.id)}" title="${esc(st.name || st.id)}">` +
       `<span class="se-dot${on ? " on" : ""}" title="${on ? "켜짐" : "꺼짐"}"></span>` +
@@ -18717,7 +18868,109 @@ function seRenderList(){
       `<span class="se-nm">${esc(st.name || st.id)}</span>` +
       `<span class="se-g">${esc(groupLabel(stratGroupOf(st)))}</span></button>`;
   }).join("");
-  host.querySelectorAll("[data-sesid]").forEach(b => { b.onclick = () => seSelect(b.dataset.sesid); });
+  if (host){
+    host.innerHTML = html;
+    host.querySelectorAll("[data-sesid]").forEach(b => { b.onclick = () => seSelect(b.dataset.sesid); });
+  }
+  // #5312·#5315: EZTP 좌측 ‘전략 목록’ — 순서 변경(▲▼) · 복사(⧉) · 삭제(×) · 활성 토글(●) 1:1
+  if (inline){
+    const ins = list.map((st, i) => {
+      const side = stratSideOf(st), on = st.enabled !== false;
+      const sameGrp = list.filter(x => stratGroupOf(x) === stratGroupOf(st));
+      const gi = sameGrp.findIndex(x => x.id === st.id);
+      const nrows = ((ceRules(st) || {})[side] || {}).rows || [];
+      const sideKr = side === "sell" ? "매도" : "매수";
+      return `<div class="ce-sitem ${side}${st.id === SE.sel ? " on" : ""}" data-sesid2="${esc(st.id)}" title="${esc((st.name || st.id) + " — " + groupLabel(stratGroupOf(st)) + " " + sideKr + " 조건 " + nrows.length + "줄")}">` +
+        `<button type="button" class="ce-sdot${on ? " on" : ""}" data-sesact="on" data-sesid2="${esc(st.id)}" title="${on ? "켜짐 — 누르면 끄고 바로 저장" : "꺼짐 — 누르면 켜고 바로 저장"}"></button>` +
+        `<span class="ce-sb">${sideKr}</span>` +
+        `<span class="ce-snm">${esc(st.name || st.id)}</span>` +
+        `<span class="ce-g" style="font-size:9.5px;color:#7f8a97">${esc(sideKr === "매수" ? "매수 " : "매도 ")}${nrows.length}</span>` +
+        `<button type="button" class="ce-smini" data-sesact="up" data-sesid2="${esc(st.id)}" title="위로 이동"${gi === 0 ? " disabled" : ""}>▲</button>` +
+        `<button type="button" class="ce-smini" data-sesact="down" data-sesid2="${esc(st.id)}" title="아래로 이동"${gi === sameGrp.length - 1 ? " disabled" : ""}>▼</button>` +
+        `<button type="button" class="ce-smini" data-sesact="dup" data-sesid2="${esc(st.id)}" title="이 전략 복사">⧉</button>` +
+        `<button type="button" class="ce-smini del" data-sesact="del" data-sesid2="${esc(st.id)}" title="이 전략 삭제">×</button>` +
+      `</div>`;
+    }).join("");
+    inline.innerHTML = ins || `<div class="ce-empty">편집할 전략이 없습니다.</div>`;
+    inline.querySelectorAll("[data-sesid2]").forEach(el => {
+      el.onclick = ev => { if (ev.target.closest("button")) return; const st = (SE.list || []).find(x => x.id === el.dataset.sesid2); if (st) SE.condGroup = stratGroupOf(st) || SE.condGroup; seSelect(el.dataset.sesid2); };
+    });
+    inline.querySelectorAll("[data-sesact]").forEach(b => {
+      b.onclick = ev => {
+        ev.stopPropagation();
+        const sid = b.dataset.sesid2, act = b.dataset.sesact;
+        if (act === "on") seToggleStrategyOn(sid);
+        else if (act === "up") seMoveStrategy(sid, -1);
+        else if (act === "down") seMoveStrategy(sid, 1);
+        else if (act === "dup") seDupStrategy(sid);
+        else if (act === "del") seDelStrategy(sid);
+      };
+    });
+  }
+}
+/* ----- #5315 전략 목록 카드 조작(순서·복사·삭제·활성) ----- */
+function seMoveStrategy(sid, dir){
+  const list = SE.list || [];
+  const st = list.find(x => x.id === sid); if (!st) return;
+  const gid = stratGroupOf(st);
+  const idx = list.findIndex(x => x.id === sid);
+  let target = -1;
+  for (let i = idx + dir; i >= 0 && i < list.length; i += dir){ if (stratGroupOf(list[i]) === gid){ target = i; break; } }
+  if (target < 0) return;
+  seCollect();
+  const [mv] = list.splice(idx, 1); list.splice(target, 0, mv);
+  SE.list = list;
+  toast("전략 순서를 바꿨습니다 — [조건식 저장] 또는 [저장]을 눌러 반영하세요.");
+  seRenderList();
+  if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} } else seRender();
+}
+function seDupStrategy(sid){
+  const list = SE.list || [];
+  const i = list.findIndex(x => x.id === sid); if (i < 0) return;
+  seCollect();
+  const cp = JSON.parse(JSON.stringify(list[i]));
+  cp.id = "st_" + Date.now().toString(36) + Math.floor(Math.random() * 90 + 10);
+  cp.name = String((list[i].name || list[i].id) + " 복사").slice(0, 30);
+  cp.enabled = false;
+  list.splice(i + 1, 0, cp);
+  SE.list = list; SE.sel = cp.id; SE.selCond = null;
+  toast(`${cp.name} 전략을 복사했습니다 — 저장을 눌러 반영하세요.`);
+  seRenderList();
+  if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} } else seRender();
+}
+function seDelStrategy(sid){
+  const list = SE.list || [];
+  if (list.length <= 1){ toast("전략은 최소 1개 남아야 합니다.", true); return; }
+  const i = list.findIndex(x => x.id === sid); if (i < 0) return;
+  const nm = list[i].name || list[i].id;
+  ask("전략 삭제 확인", `<div class="sum"><div class="r"><span>삭제할 전략</span><b>${esc(nm)}</b></div><div class="r"><span>조건식·주문 설정</span><b>함께 삭제됩니다</b></div></div><div style="font-size:11.5px;color:#c2c8d1">저장을 눌러야 실제로 저장됩니다.</div>`, "삭제", () => {
+    const j = SE.list.findIndex(x => x.id === sid); if (j < 0) return true;
+    SE.list.splice(j, 1);
+    if (SE.sel === sid){ SE.sel = (SE.list[0] || {}).id || ""; SE.selCond = null; }
+    toast(`${nm} 전략을 목록에서 삭제했습니다 — 저장을 눌러 반영하세요.`);
+    seRenderList();
+    if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} } else seRender();
+    return true;
+  });
+}
+async function seToggleStrategyOn(sid){
+  const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
+  seCollect();
+  const before = st.enabled !== false; const target = !before;
+  st.enabled = target;
+  seRenderList();
+  try {
+    const payload = JSON.parse(JSON.stringify(SE.list));
+    const r = await api("/api/settings", {method:"POST", body: JSON.stringify({strategies: payload, strategy_id: sid})});
+    if (Array.isArray(r.strategies)) SE.saved = JSON.parse(JSON.stringify(r.strategies));
+    await seReloadMeta(true);
+    toast(`${st.name || sid} 전략을 ${target ? "켰습니다" : "껐습니다"} — 바로 저장했습니다.`);
+    refresh();
+  } catch(e){
+    st.enabled = before; toast(String((e && e.message) || e), true);
+  }
+  seRenderList();
+  if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} } else seRender();
 }
 function seRender(){
   if (!SE.open) return;
@@ -18732,13 +18985,18 @@ function seRender(){
     gb.className = "se-gb " + stratSideOf(st);
   }
   seRenderFields();
+  SE.basicShown = true;
   sePaintPreview();
 }
 function seSelect(sid){
   if (!sid || sid === SE.sel) return;
   seCollect();
-  SE.sel = sid;
+  SE.sel = sid; SE.selCond = null; SE.chipSel = [];
+  const st = seCur(); if (st) SE.condGroup = stratGroupOf(st) || SE.condGroup;
   seRender();
+  if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} }
+  else if (SE.tab === "order") { try { orRenderAll(); } catch(e){} }
+  else if (SE.tab === "history") { try { seRenderHistory(); } catch(e){} }
 }
 function seRevert(){
   const saved = seSavedCur(); if (!saved) return;
@@ -18769,6 +19027,7 @@ async function seReloadMeta(keepList){
     if (Array.isArray(meta.rule_catalog)){ SE.catalog = meta.rule_catalog; SE.ruleByKey = {}; SE.catalog.forEach(c => { SE.ruleByKey[c.key] = c; }); }
     if (Array.isArray(meta.rule_items)) SE.ruleItems = meta.rule_items;
     if (Array.isArray(meta.rule_cmp_options)) SE.ruleCmp = meta.rule_cmp_options;
+    if (meta.eztp && typeof meta.eztp === "object") SE.eztp = meta.eztp;
     if (Array.isArray(meta.strategy_edit_history)) SE.history = meta.strategy_edit_history;
     const osRaw = (meta.order_settings && typeof meta.order_settings === "object") ? meta.order_settings
       : ((meta.settings && meta.settings.order_settings) || null);
@@ -18784,32 +19043,44 @@ async function seReloadMeta(keepList){
   return meta;
 }
 async function openStratEdit(sid){
-  try { await seReloadMeta(); } catch(e){ toast(e.message, true); return; }
-  if (!SE.spec || !seFieldDefs().length){ toast("전략 편집 사양을 불러오지 못했습니다.", true); return; }
-  if (!SE.list.length){ toast("편집할 전략이 없습니다.", true); return; }
-  const want = sid || (RULE && RULE.strategyId) || "";
-  SE.sel = SE.list.some(x => x.id === want) ? want : SE.list[0].id;
-  SE.open = true;
-  SE.selCond = null; SE.catQuery = ""; SE.openCats = {};
-  SE.condGroup = stratGroupOf(SE.list.find(x => x.id === SE.sel) || {}) || "swing";
-  SE.orderSim = null; SE.orderSide = "buy"; SE.orderDirty = false;
-  try { SE.orderSettings = JSON.parse(JSON.stringify(SE.savedOrderSettings || (typeof orCommonDefaults === "function" ? orCommonDefaults() : {}))); } catch(e){}
-  const _now = new Date();
-  SE.orderClock = String(_now.getHours()).padStart(2, "0") + ":" + String(_now.getMinutes()).padStart(2, "0");
-  if ($("orTestClock")) $("orTestClock").value = SE.orderClock;
-  if ($("orTestPrice")) $("orTestPrice").value = SE.orderPrice;
-  if ($("orTestToday")) $("orTestToday").value = SE.orderToday;
-  const mask = $("stratEditMask");
-  if (mask){ mask.classList.add("on"); mask.setAttribute("aria-hidden", "false"); }
-  const m = $("seMsg"); if (m) m.textContent = "저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)";
-  if ($("ceSearch")) $("ceSearch").value = "";
-  if ($("ceError")) $("ceError").hidden = true;
-  if (typeof seSetTab === "function") seSetTab("basic"); else seRender();
+  if (SE._loading) return;
+  SE._loading = true;
+  try {
+    try { await seReloadMeta(); } catch(e){ toast(e.message, true); return; }
+    if (!SE.spec || !seFieldDefs().length){ toast("전략 편집 사양을 불러오지 못했습니다.", true); return; }
+    if (!SE.list.length){ toast("편집할 전략이 없습니다.", true); return; }
+    const want = sid || (RULE && RULE.strategyId) || SE.sel || "";
+    SE.sel = SE.list.some(x => x.id === want) ? want : SE.list[0].id;
+    SE.open = true;
+    SE.basicShown = false;
+    SE.selCond = null; SE.catQuery = ""; SE.openCats = {}; SE.chipSel = [];
+    SE.condGroup = stratGroupOf(SE.list.find(x => x.id === SE.sel) || {}) || "swing";
+    SE.orderSim = null; SE.orderSide = "buy"; SE.orderDirty = false;
+    try { SE.orderSettings = JSON.parse(JSON.stringify(SE.savedOrderSettings || (typeof orCommonDefaults === "function" ? orCommonDefaults() : {}))); } catch(e){}
+    const _now = new Date();
+    SE.orderClock = String(_now.getHours()).padStart(2, "0") + ":" + String(_now.getMinutes()).padStart(2, "0");
+    if ($("orTestClock")) $("orTestClock").value = SE.orderClock;
+    if ($("orTestPrice")) $("orTestPrice").value = SE.orderPrice;
+    if ($("orTestToday")) $("orTestToday").value = SE.orderToday;
+    // #5317: 모달 마스크가 아니라 전략 탭 안 패널을 그대로 보여 준다 (팝업 없음)
+    // 비동기 로딩 중에 다른 소탭(rule/strat)으로 이미 넘어갔으면 인라인 패널을 다시 펼치지 않는다
+    const _onEz = (typeof page === "undefined" || page !== "strategy") || (typeof currentSub === "undefined" || !currentSub || currentSub === "ez");
+    const host = $("stratEditMask");
+    if (host){ host.hidden = !_onEz; host.setAttribute("aria-hidden", _onEz ? "false" : "true"); }
+    const m = $("seMsg"); if (m) m.textContent = "저장하면 자동매매 다음 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작 후 반영)";
+    if ($("ceSearch")) $("ceSearch").value = "";
+    if ($("ceError")) $("ceError").hidden = true;
+    SE.inited = true;
+    const tab = (SE.tab && ["basic", "cond", "history", "order"].indexOf(SE.tab) >= 0) ? SE.tab : "cond";
+    if (typeof seSetTab === "function") seSetTab(tab); else seRender();
+  } finally { SE._loading = false; }
 }
 function closeStratEdit(){
-  SE.open = false;
-  const mask = $("stratEditMask");
-  if (mask){ mask.classList.remove("on"); mask.setAttribute("aria-hidden", "true"); }
+  // #5312·#5317: 인라인 워크스페이스라 닫아서 숨기지 않는다 — 상태만 정리한다
+  SE.open = true;
+  const host = $("stratEditMask");
+  const _onEz = (typeof page === "undefined" || page !== "strategy") || (typeof currentSub === "undefined" || !currentSub || currentSub === "ez");
+  if (host){ host.hidden = !_onEz; host.setAttribute("aria-hidden", _onEz ? "false" : "true"); }
 }
 async function seSave(){
   if (SE.busy) return;
@@ -18838,9 +19109,7 @@ async function seSave(){
 }
 (function bindStratEdit(){
   if (!$("stratEditMask")) return;
-  const mask = $("stratEditMask");
   if ($("seClose")) $("seClose").onclick = closeStratEdit;
-  mask.addEventListener("click", e => { if (e.target === mask) closeStratEdit(); });
   ["input", "change"].forEach(ev => {
     if ($("seFields")) $("seFields").addEventListener(ev, () => { if (!SE.open) return; seCollect(); sePaintPreview(); });
   });
@@ -18849,8 +19118,14 @@ async function seSave(){
   if ($("seSave")) $("seSave").onclick = seSave;
   if ($("seRevert")) $("seRevert").onclick = seRevert;
   if ($("seResetDefault")) $("seResetDefault").onclick = seResetDefault;
-  if ($("btnStratEdit")) $("btnStratEdit").onclick = () => openStratEdit((RULE && RULE.strategyId) || null);
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && SE.open) closeStratEdit(); });
+  // #5312·#5317: [EZTP 편집] 버튼은 팝업을 열지 않고 전략 탭의 EZTP 인라인 화면으로 이동한다
+  if ($("btnStratEdit")) $("btnStratEdit").onclick = () => {
+    const sid = (RULE && RULE.strategyId) || null;
+    showPageSub("strategy", "ez");
+    openStratEdit(sid);
+  };
+  if ($("seGoRuleLegacy")) $("seGoRuleLegacy").onclick = () => showPageSub("strategy", "rule");
+  if ($("seGoStratLegacy")) $("seGoStratLegacy").onclick = () => showPageSub("strategy", "strat");
 })();
 
 /* ================= 전략 편집 2단계 (EZTP 스타일) — 3단 조건식 편집기 · 조건 활성 즉시 저장 · 탭 매수/매도 전체 활성 확인창 · 버전 이력 ================= */
@@ -18889,7 +19164,305 @@ function ceValText(v){
   if (typeof v === "number") return ceNum(v);
   return String(v);
 }
+
+/* ================= #5315·#5316·#5323 EZTP 1:1 조건 모델 (①·②·비교 · 시장 조건 · 수식 칩 · 자연어 미리보기) ================= */
+function ezItems(){ return (SE.eztp && Array.isArray(SE.eztp.items)) ? SE.eztp.items : []; }
+function ezItem(key){ const it = ezItems().find(x => x.key === key); return it || {key: key, label: String(key || ""), unit: "원", params: [], cat: "기타"}; }
+function ezOps(){ return (SE.eztp && Array.isArray(SE.eztp.ops) && SE.eztp.ops.length) ? SE.eztp.ops
+  : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]]; }
+function ezOpLabel(op){ const f = ezOps().find(o => o[0] === op); return f ? f[1] : ({">": "보다 크다", ">=": "이상", "<": "보다 작다", "<=": "이하", "==": "같다", cross_up: "상향돌파", cross_down: "하향이탈", between: "사이"}[op] || op); }
+function ezOpSym(op){ return ({gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=", between: "사이", cross_up: "상향돌파", cross_down: "하향이탈"}[op] || op); }
+function ezTfs(){ return (SE.eztp && Array.isArray(SE.eztp.tfs) && SE.eztp.tfs.length) ? SE.eztp.tfs : [["1m","1분봉"],["5m","5분봉"],["1d","일봉"]]; }
+function ezTfLabel(tf){ const f = ezTfs().find(o => o[0] === (tf || "1d")); return f ? f[1] : "일봉"; }
+function ezTemplates(){ return (SE.eztp && Array.isArray(SE.eztp.templates)) ? SE.eztp.templates : []; }
+function ezDefaultParams(itemKey){ const p = {}; (ezItem(itemKey).params || []).forEach(ps => { p[ps.k] = ps.def; }); return p; }
+function ezNormRef(ref){
+  const r = (ref && typeof ref === "object") ? ref : {};
+  const item = r.item || "close";
+  const p = Object.assign(ezDefaultParams(item), r.params || {});
+  return {item: item, tf: r.tf || "1d", offset: Number(r.offset) || 0, params: p};
+}
+function ezNorm(row){
+  if (!row.params || typeof row.params !== "object") row.params = {};
+  if (!row.params.eztp || typeof row.params.eztp !== "object") row.params.eztp = {left: {item: "close"}, op: "gt", right: {kind: "value", value: 0, unit: "원"}};
+  const e = row.params.eztp;
+  e.left = ezNormRef(e.left);
+  if (!e.op) e.op = "gte";
+  const r = (e.right && typeof e.right === "object") ? e.right : {kind: "value", value: 0};
+  if (r.kind === "item"){
+    r.item = r.item || "prev_close"; r.tf = r.tf || "1d"; r.offset = Number(r.offset) || 0;
+    r.params = Object.assign(ezDefaultParams(r.item), r.params || {});
+    r.pct = Number(r.pct) || 0;
+    if (e.op === "between") r.pct2 = (r.pct2 == null ? r.pct : Number(r.pct2) || 0);
+  } else {
+    r.kind = "value"; r.value = (r.value == null ? 0 : Number(r.value));
+    r.unit = r.unit || ezItem(e.left.item).unit || "원";
+    if (e.op === "between") r.value2 = (r.value2 == null ? r.value : Number(r.value2));
+  }
+  e.right = r;
+  return e;
+}
+function ezSideText(ref){
+  const it = ezItem(ref.item); const pr = ref.params || {};
+  let nm = it.label;
+  if (/^bb_/.test(ref.item)) nm += ` (${pr.period == null ? 20 : pr.period}, ${pr.stdDev == null ? 2 : pr.stdDev})`;
+  else if (/^env_/.test(ref.item)) nm += ` (${pr.period == null ? 20 : pr.period}, ${pr.percent == null ? 6 : pr.percent}%${pr.maType === "ema" ? ", 지수" : ""})`;
+  else if (ref.item === "vwma" || ref.item === "avg_volume" || ref.item === "avg_trade_value") nm += ` (${pr.period == null ? 20 : pr.period})`;
+  else if (ref.item === "period_high" || ref.item === "period_low") nm += ` (${pr.rangeStart == null ? 20 : pr.rangeStart}~${pr.barsAgo == null ? 1 : pr.barsAgo}봉 전)`;
+  else if (ref.item === "high_low_point" || ref.item === "open_close_point" || ref.item === "close_avg_point") nm += ` ${pr.point == null ? 50 : pr.point}% 지점`;
+  return `${nm}(${ezTfLabel(ref.tf)} ${Number(ref.offset) || 0}봉 전)`;
+}
+function ezNumFmt(v, unit){
+  const x = Number(v);
+  const t = isFinite(x) ? (Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x).toLocaleString("ko-KR") : x.toLocaleString("ko-KR", {maximumFractionDigits: 2})) : String(v);
+  if (!unit) return t;
+  return unit === "%" ? `${t} %` : `${t}${unit}`;
+}
+function ezRightText(e){
+  const r = e.right || {}; const op = e.op;
+  if (r.kind === "item"){
+    const rt = ezSideText(r);
+    if (op === "between"){ const a = Number(r.pct) || 0, b = (r.pct2 == null ? a : Number(r.pct2) || 0); return `${rt}의 ${ezNumFmt(a, "%")} ~ ${ezNumFmt(b, "%")}`; }
+    return Number(r.pct) ? `${rt}의 ${Number(r.pct) > 0 ? "+" : ""}${Number(r.pct)}%` : rt;
+  }
+  const u = r.unit || ezItem((e.left || {}).item).unit || "원";
+  if (op === "between"){ const a = Number(r.value) || 0, b = (r.value2 == null ? a : Number(r.value2) || 0); return `${ezNumFmt(a, u)} ~ ${ezNumFmt(b, u)}`; }
+  return ezNumFmt(r.value, u);
+}
+function ceEztpSentence(row){
+  const e = ezNorm(row);
+  const lt = ezSideText(e.left), rt = ezRightText(e);
+  return e.op === "between" ? `${lt}가 ${rt} 사이` : `${lt}가 ${rt} ${ezOpLabel(e.op)}`;
+}
+function ceMarketLabel(row){
+  const md = ({above_ma20: "20일선 위", up_today: "당일 상승", ma5_above_ma20: "5일선 > 20일선"}[(row.params || {}).mode] || "추세");
+  const mk = (row.params || {}).market === "KOSDAQ" || SE.marketTarget === "kosdaq" ? "코스닥" : "코스피";
+  return `시장 조건: ${mk} 지수 ${md}`;
+}
+function ceRowShort(row){
+  if (row && row.key === "eztp"){ const e = ezNorm(row); return `① ${ezItem(e.left.item).label} ${ezOpSym(e.op)} ② ${ezRightText(e)}`; }
+  if (row && row.key === "index_trend") return ceMarketLabel(row);
+  const sp = ceSpec(row.key) || {};
+  return sp.label || row.key;
+}
+function ezTplSummary(rw){
+  try { const e = ezNorm({params: {eztp: JSON.parse(JSON.stringify(rw))}}); return `${ezItem(e.left.item).label} ${ezOpSym(e.op)} ${ezRightText(e)}`; }
+  catch(e){ return ""; }
+}
+function ceLinkedBuys(){
+  const gid = SE.condGroup || "";
+  const list = (SE.list || []).filter(st => stratGroupOf(st) === gid && stratSideOf(st) === "buy");
+  const out = [];
+  list.forEach(st => {
+    const rules = ((st.rule_conditions || {}).buy || {}).rows || [];
+    rules.forEach((r, i) => {
+      out.push({id: `${st.id}:${i}`, label: `${st.name || st.id} · ${ceLetter(i)}`, sentence: ceRowSentence(r), sid: st.id, idx: i});
+    });
+  });
+  return out;
+}
+function ceEztpParamsHtml(ref, which){
+  const it = ezItem(ref.item); const ps = it.params || [];
+  if (!ps.length) return "";
+  return ps.map(p => {
+    const v = (ref.params && ref.params[p.k] != null) ? ref.params[p.k] : p.def;
+    if (p.type === "select"){
+      let opts = (p.options || []).slice();
+      if (p.k === "buyConditionId"){
+        opts = [["", "수동/전체 매수 조건"]].concat(ceLinkedBuys().map(x => [x.id, x.label]));
+      }
+      return `<label class="ce-f"><span class="ce-l">${esc(p.label)}</span><select data-ezparam="${esc(p.k)}" data-ezwhich="${which}">${opts.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>`;
+    }
+    return `<label class="ce-f"><span class="ce-l">${esc(p.label)}${p.unit ? ` <i>${esc(p.unit)}</i>` : ""}</span><input type="number" data-ezparam="${esc(p.k)}" data-ezwhich="${which}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}"></label>`;
+  }).join("");
+}
+function ceEztpTfSeg(which, cur){
+  return `<span class="ce-tfseg" data-eztf="${which}">` + ezTfs().map(o => `<button type="button" data-eztfbtn="${esc(o[0])}" data-ezwhich="${which}" class="${o[0] === (cur || "1d") ? "on" : ""}" title="${esc(o[1])}">${esc(o[1])}</button>`).join("") + `</span>`;
+}
+function ceRenderEztpDetail(host, tag, side, idx, row, blk, letter){
+  const e = ezNorm(row);
+  const r = e.right;
+  const items = ezItems();
+  const itemOpts = sel => items.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)} (${esc(it.cat)})</option>`).join("");
+  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(o[1])}</option>`).join("");
+  if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · EZTP ①·②·비교`;
+  let html = "";
+  html += `<div class="ce-sec"><div class="ce-sec-h">① 기준 지표 <span class="sub">왼쪽 지표 — 줄 설정의 봉 주기·봉 전</span></div>` +
+    `<div class="ce-ezrow"><span class="ce-dot">①</span><select id="ezLeftItem" title="기준 지표">${itemOpts(e.left.item)}</select>${ceEztpTfSeg("left", e.left.tf)}` +
+    `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">몇 봉 전</span><input type="number" id="ezLeftOff" min="0" max="500" step="1" value="${esc(e.left.offset || 0)}" style="width:62px"></label></div>` +
+    (ceEztpParamsHtml(e.left, "left") ? `<div class="ce-grid">${ceEztpParamsHtml(e.left, "left")}</div>` : "") +
+    `<div class="ce-desc">${esc(ezItem(e.left.item).cat)} · ${esc(ezItem(e.left.item).label)}</div></div>`;
+  html += `<div class="ce-sec"><div class="ce-sec-h">② 비교 대상 · 비교 기호 <span class="sub">오른쪽 — 숫자 값 또는 다른 지표(+ 보정 %)</span></div>` +
+    `<div class="ce-ezrow"><span class="ce-dot two">②</span>` +
+    `<span class="ce-mode"><button type="button" data-ezmode="value" class="${r.kind === "value" ? "on" : ""}">숫자</button><button type="button" data-ezmode="item" class="${r.kind === "item" ? "on" : ""}">지표</button></span>` +
+    (r.kind === "item"
+      ? `<select id="ezRightItem" title="비교 지표">${itemOpts(r.item)}</select>${ceEztpTfSeg("right", r.tf)}` +
+        `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">봉 전</span><input type="number" id="ezRightOff" min="0" max="500" step="1" value="${esc(r.offset || 0)}" style="width:56px"></label>` +
+        `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">보정 %</span><input type="number" id="ezPct" class="ce-pct" step="0.5" value="${esc(r.pct || 0)}"></label>` +
+        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezPct2" class="ce-pct" step="0.5" value="${esc(r.pct2 == null ? (r.pct || 0) : r.pct2)}"></label>` : "")
+      : `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">값</span><input type="number" id="ezVal" step="any" value="${esc(r.value)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` +
+        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezVal2" step="any" value="${esc(r.value2 == null ? r.value : r.value2)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` : "")) +
+    `</div>` +
+    (r.kind === "item" && ceEztpParamsHtml(r, "right") ? `<div class="ce-grid">${ceEztpParamsHtml(r, "right")}</div>` : "") +
+    `<div class="ce-ezrow"><label class="ce-f"><span class="ce-l">비교 기호</span><select id="ezOp">${opOpts}</select></label></div>` +
+    `<div class="ce-desc">읽는 문장: ${esc(ceEztpSentence(row))}</div></div>`;
+  html += `<div class="ce-sec"><div class="ce-sec-h">줄 설정 · 결합 <span class="sub">①·② 봉 주기(1분봉|5분봉|일봉) · N봉 전 · 지표 파라미터</span></div>` +
+    `<div class="ce-grid"><label class="ce-f"><span class="ce-l">앞 조건과의 결합</span><select data-cejoin${idx === 0 ? " disabled" : ""}>` +
+    `<option value="AND"${String(row.join || "AND").toUpperCase() === "AND" ? " selected" : ""}>그리고 (AND — 모두 충족)</option>` +
+    `<option value="OR"${String(row.join || "AND").toUpperCase() === "OR" ? " selected" : ""}>또는 (OR — 하나라도 충족)</option></select></label></div></div>`;
+  host.innerHTML = html;
+
+  const L = e.left, R = e.right;
+  const reRender = () => { ceMarkDirty("수정됨 — 읽는 문장·미리보기가 바로 바뀝니다 (저장 전)"); ceRenderAll(); };
+  const softRender = () => { ceMarkDirty("수정됨 — 읽는 문장·미리보기가 바로 바뀝니다 (저장 전)"); cePaintSentence(); cePaintChrome(); };
+  const li = $("ezLeftItem"); if (li) li.onchange = () => { L.item = li.value; L.params = ezDefaultParams(L.item); reRender(); };
+  const lo = $("ezLeftOff"); if (lo) lo.oninput = () => { L.offset = Math.max(0, Math.min(500, Math.round(Number(lo.value) || 0))); softRender(); };
+  const ri = $("ezRightItem"); if (ri) ri.onchange = () => { R.item = ri.value; R.params = ezDefaultParams(R.item); reRender(); };
+  const ro = $("ezRightOff"); if (ro) ro.oninput = () => { R.offset = Math.max(0, Math.min(500, Math.round(Number(ro.value) || 0))); softRender(); };
+  const op = $("ezOp"); if (op) op.onchange = () => { e.op = op.value; if (op.value !== "between"){ delete R.value2; delete R.pct2; } reRender(); };
+  const v1 = $("ezVal"); if (v1) v1.oninput = () => { R.value = v1.value === "" ? "" : Number(v1.value); softRender(); };
+  const v2 = $("ezVal2"); if (v2) v2.oninput = () => { R.value2 = v2.value === "" ? "" : Number(v2.value); softRender(); };
+  const pc = $("ezPct"); if (pc) pc.oninput = () => { R.pct = pc.value === "" ? 0 : Number(pc.value); softRender(); };
+  const pc2 = $("ezPct2"); if (pc2) pc2.oninput = () => { R.pct2 = pc2.value === "" ? 0 : Number(pc2.value); softRender(); };
+  host.querySelectorAll("[data-ezmode]").forEach(b => {
+    b.onclick = () => {
+      const mode = b.dataset.ezmode;
+      if (mode === R.kind) return;
+      if (mode === "item"){ e.right = {kind: "item", item: "prev_close", tf: "1d", offset: 0, params: ezDefaultParams("prev_close"), pct: 0}; if (e.op === "between") e.right.pct2 = 0; }
+      else { e.right = {kind: "value", value: 0, unit: ezItem(L.item).unit || "원"}; if (e.op === "between") e.right.value2 = 0; }
+      reRender();
+    };
+  });
+  host.querySelectorAll("[data-eztfbtn]").forEach(b => {
+    b.onclick = () => { const w = b.dataset.ezwhich; const tf = b.dataset.eztfbtn; if (w === "left") L.tf = tf; else R.tf = tf; reRender(); };
+  });
+  host.querySelectorAll("[data-ezparam]").forEach(el => {
+    const w = el.dataset.ezwhich; const k = el.dataset.ezparam;
+    const tgt = w === "left" ? L : R;
+    const handler = () => {
+      if (!tgt.params) tgt.params = {};
+      if (el.tagName === "SELECT") tgt.params[k] = el.value;
+      else tgt.params[k] = el.value === "" ? "" : Number(el.value);
+      softRender();
+    };
+    el.addEventListener("input", handler); el.addEventListener("change", handler);
+  });
+  const jnSel = host.querySelector("[data-cejoin]");
+  if (jnSel) jnSel.onchange = () => { row.join = jnSel.value; ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)"); ceRenderAll(); };
+}
+function ceAddEztpTemplate(id, forceSide){
+  const st = ceStrategy(); if (!st) return;
+  const tpl = ezTemplates().find(t => t.id === id); if (!tpl) return;
+  const rules = ceRules(st);
+  let side = forceSide || (SE.selCond && SE.selCond.side) || stratSideOf(st);
+  if (side !== "buy" && side !== "sell") side = "buy";
+  const rows = rules[side].rows;
+  if (rows.length + tpl.rows.length > 16){ toast("조건은 한 쪽당 최대 16개까지 넣을 수 있습니다.", true); return; }
+  const at = rows.length;
+  tpl.rows.forEach((rw, k) => {
+    const cp = JSON.parse(JSON.stringify(rw));
+    if (k === 0) cp.tpl = tpl.id;
+    rows.push({id: ceLetter(rows.length), on: true, join: "AND", key: "eztp", params: {eztp: cp}});
+  });
+  SE.marketTarget = "stock";
+  SE.selCond = {side, idx: at}; SE.chipSel = [];
+  ceMarkDirty(`${side === "buy" ? "매수" : "매도"} 조건 ${ceLetter(at)}${tpl.rows.length > 1 ? "~" + ceLetter(at + tpl.rows.length - 1) : ""} 추가 (${tpl.label}) — 값을 정하고 저장을 눌러 반영하세요`);
+  ceRenderAll();
+}
+function ceAddMarketCond(){
+  const st = ceStrategy(); if (!st) return;
+  const rules = ceRules(st);
+  const side = (SE.selCond && SE.selCond.side) || stratSideOf(st);
+  const rows = rules[side].rows;
+  if (rows.length >= 16){ toast("조건은 한 쪽당 최대 16개까지 넣을 수 있습니다.", true); return; }
+  const mk = SE.marketTarget === "kosdaq" ? "KOSDAQ" : "KOSPI";
+  rows.push({id: ceLetter(rows.length), on: true, join: "AND", key: "index_trend", params: {mode: "above_ma20", market: mk}});
+  SE.selCond = {side, idx: rows.length - 1};
+  ceMarkDirty(`시장 조건 추가 (${mk === "KOSDAQ" ? "코스닥" : "코스피"}) — 저장을 눌러 반영하세요`);
+  ceRenderAll();
+}
+function ceWrapParen(){
+  const st = ceStrategy(); if (!st) return;
+  const side = (SE.selCond && (SE.selCond.side === "buy" || SE.selCond.side === "sell")) ? SE.selCond.side : stratSideOf(st);
+  const blk = ceRules(st)[side]; const rows = blk.rows || [];
+  if (!rows.length) return;
+  const sel = (SE.chipSel || []).filter(L => rows.some((_, i) => ceLetter(i) === L));
+  if (sel.length < 2){ toast("괄호로 묶을 조건 칩을 2개 이상 골라 주세요.", true); return; }
+  const idxs = sel.map(L => rows.findIndex((_, i) => ceLetter(i) === L)).sort((a, b) => a - b);
+  const first = ceLetter(idxs[0]), last = ceLetter(idxs[idxs.length - 1]);
+  let expr = String(blk.expr || "").trim();
+  if (!expr) expr = rows.map((r, i) => (i === 0 ? ceLetter(0) : `${String(r.join || "AND").toUpperCase() === "OR" ? "OR" : "AND"} ${ceLetter(i)}`)).join(" ");
+  const toks = expr.replace(/\(/g, " ( ").replace(/\)/g, " ) ").trim().split(/\s+/).filter(Boolean);
+  const p1 = toks.indexOf(first), p2 = toks.lastIndexOf(last);
+  if (p1 < 0 || p2 < 0) return;
+  if (toks[p1 - 1] === "(" && toks[p2 + 1] === ")"){ toks.splice(p2 + 1, 1); toks.splice(p1 - 1, 1); }
+  else { toks.splice(p2 + 1, 0, ")"); toks.splice(p1, 0, "("); }
+  blk.expr = toks.join(" ");
+  SE.chipSel = [];
+  ceMarkDirty("결합 수식을 괄호로 묶었습니다 (저장 전)");
+  ceRenderAll();
+}
+function cePaintChrome(){
+  const st = ceStrategy();
+  const rules = st ? ceRules(st) : {buy: {rows: []}, sell: {rows: []}};
+  const side = (SE.selCond && (SE.selCond.side === "buy" || SE.selCond.side === "sell")) ? SE.selCond.side : (st ? stratSideOf(st) : "buy");
+  const blk = rules[side] || {rows: []};
+  const rows = blk.rows || [];
+  const sideKr = side === "buy" ? "매수" : "매도";
+  const rc = $("ceRowCnt"); if (rc) rc.textContent = `조건식 ${rows.length}줄`;
+  const sb = $("ceSideBadge"); if (sb){ sb.textContent = sideKr; sb.className = "ce-side-badge " + side; }
+  const nmIn = $("ceCondName");
+  if (nmIn && st && document.activeElement !== nmIn) nmIn.value = st.name || "";
+  const vt = $("ceVerTag");
+  if (vt){ const h = SE.history || []; const ts = h.length ? String(h[0].ts || "") : ""; const v = h.length + 1; vt.textContent = `v${v} · ${ts ? ts : "만듦"}`; }
+  // 수식 칩
+  const chips = $("ceChips");
+  if (chips){
+    let h = "";
+    rows.forEach((r, i) => {
+      const L = ceLetter(i); const sel = (SE.chipSel || []).indexOf(L) >= 0;
+      if (i > 0){
+        const jt = String(r.join || "AND").toUpperCase() === "OR";
+        h += `<button type="button" class="ce-chip op" data-cej="$" data-cejidx="${i}" title="앞 조건과의 결합을 바꿉니다 — 누르면 그리고 ↔ 또는">${jt ? "또는" : "그리고"}</button>`;
+      }
+      h += `<button type="button" class="ce-chip letter${sel ? " sel" : ""}" data-cechip="${L}" title="${esc(L + " — " + ceRowSentence(r))}">${L}</button>`;
+    });
+    h += `<span class="ce-chip" style="cursor:default;border-style:dashed">→ 이 때 ${sideKr}</span>`;
+    chips.innerHTML = rows.length ? h : `<span class="sub" style="font-size:11px;color:var(--muted)">조건을 추가하면 A · B · C 칩이 여기에 생깁니다</span>`;
+    chips.querySelectorAll("[data-cechip]").forEach(b => { b.onclick = () => { const L = b.dataset.cechip; const a = SE.chipSel || (SE.chipSel = []); const k = a.indexOf(L); if (k >= 0) a.splice(k, 1); else { a.push(L); a.sort(); } cePaintChrome(); }; });
+    chips.querySelectorAll("[data-cejidx]").forEach(b => { b.onclick = () => { const i = Number(b.dataset.cejidx); const r = rows[i]; if (!r) return; r.join = (String(r.join || "AND").toUpperCase() === "OR") ? "AND" : "OR"; ceMarkDirty("AND/OR 결합을 바꿨습니다 (저장 전)"); ceRenderAll(); }; });
+  }
+  const es = $("ceExprShow"); if (es) es.textContent = String(blk.expr || "").trim() ? `수식: ${blk.expr}` : "수식: 행의 그리고/또는 순서대로";
+  const er = $("ceExprRaw"); if (er && document.activeElement !== er) er.value = String(blk.expr || "");
+  // 자연어 미리보기 문장
+  const pv = $("cePreviewSentence"); const ps = $("cePreviewSide");
+  if (ps) ps.textContent = `아래를 모두 충족하면 ${sideKr} 신호`;
+  if (pv){
+    if (!rows.length) pv.innerHTML = `<span class="sub">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 줄이 추가됩니다.</span>`;
+    else {
+      const expr = String(blk.expr || "").trim();
+      const lines = rows.map((r, i) => {
+        const L = ceLetter(i); const on = r.on !== false;
+        const join = i === 0 ? "" : `<span class="ce-join-kr">${String(r.join || "AND").toUpperCase() === "OR" ? "또는" : "그리고"}</span> → `;
+        return `${join}<b>${L}</b> ${on ? "" : "(꺼짐) "}${esc(ceRowSentence(r))}`;
+      }).join(" <span style=\"color:#5f7a94\">→</span> ");
+      pv.innerHTML = lines + ` <span style="color:#5f7a94">→</span> <b>이 때 ${sideKr}</b>` + (expr ? ` <span class="sub">· 수식 ${esc(expr)}</small></span>` : "");
+    }
+  }
+  // 연결된 매수 조건 목록
+  const lb = $("ceLinkedBuy"); const lc = $("ceLinkedCnt");
+  if (lb){
+    const buys = ceLinkedBuys();
+    if (lc) lc.textContent = buys.length ? `${buys.length}개` : "";
+    lb.innerHTML = buys.length ? buys.map(x => `<div class="ce-litem" data-cebuy="${esc(x.id)}" title="${esc(x.sentence)}"><b>${esc(x.label)}</b> ${esc(x.sentence)}</div>`).join("")
+      : `<div class="ce-empty" style="padding:4px 2px">이 그룹에 매수 조건이 없습니다.</div>`;
+    lb.querySelectorAll("[data-cebuy]").forEach(el => { el.onclick = () => { const id = el.dataset.cebuy; const k = id.lastIndexOf(":"); const sid = id.slice(0, k), idx = Number(id.slice(k + 1)); SE.sel = sid; SE.selCond = {side: "buy", idx: idx}; ceRenderAll(); }; });
+  }
+}
+
 function ceRowSentence(row){
+  if (row && row.key === "eztp") return ceEztpSentence(row);
+  if (row && row.key === "index_trend") return ceMarketLabel(row);
   const p = (row && row.params) || {};
   const sp = ceSpec(row && row.key) || {};
   const num = (v, dec) => ceNum(v, dec == null ? 2 : dec);
@@ -18984,10 +19557,11 @@ function ceRenderList(){
       const sp = ceSpec(row.key) || {};
       const jt = String(row.join || "AND").toUpperCase();
       const joinTxt = i > 0 ? `<span class="ce-join-tag${jt === "OR" ? " or" : ""}" title="앞 조건과의 결합 (${jt})">${jt === "OR" ? "또는" : "그리고"}</span>` : "";
+      const mkt = row.key === "index_trend" ? `<span class="ce-mkt-badge">시장 조건</span>` : "";
       html += `<div class="ce-row${sel ? " sel" : ""}${on ? "" : " off"}" data-cedex="${side}:${i}" data-cecond="${side}:${i}" draggable="true" title="${esc(letter + " — " + ceRowSentence(row))}">` +
         `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
         `<span class="ce-letter">${letter}</span>` + joinTxt +
-        `<span class="ce-txt">${esc(sp.label || row.key)}</span>` +
+        `<span class="ce-txt">${mkt}${esc(ceRowShort(row))}</span>` +
         `<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}" title="${on ? "켜짐 — 누르면 끄고 바로 저장합니다" : "꺼짐 — 누르면 켜고 바로 저장합니다"}"><span class="ce-on-t">${on ? "켜짐" : "꺼짐"}</span><span class="ce-on-k"></span></button>` +
         `<button type="button" class="ce-mini" data-ce-act="up" data-ceidx="${side}:${i}" title="위로 이동"${i === 0 ? " disabled" : ""}>▲</button>` +
         `<button type="button" class="ce-mini" data-ce-act="down" data-ceidx="${side}:${i}" title="아래로 이동"${i === rows.length - 1 ? " disabled" : ""}>▼</button>` +
@@ -19095,9 +19669,41 @@ function ceAddCond(key, forceSide){
 /* ----- 가운데: 지표 카탈로그 ----- */
 function ceRenderCatalog(){
   const host = $("ceCatalog"); if (!host) return;
+  const q = String(SE.catQuery || "").trim().toLowerCase();
+  const tpls = ezTemplates();
+  if (tpls.length){
+    // #5316·#5323 EZTP 지표 목록 — 8개 카테고리(가격·봉 계산·거래·등락·변동성·추세·계좌·직접 만들기) 그룹·템플릿 순서 그대로
+    const cats = ((SE.eztp && SE.eztp.cats) || []).slice();
+    tpls.forEach(t => { if (cats.indexOf(t.cat) < 0) cats.push(t.cat); });
+    const defOpen = ["가격", "봉 계산", "거래", "등락"];
+    const openMap = SE.openCats || {};
+    let html = "";
+    cats.forEach(cat => {
+      const items = tpls.filter(t => t.cat === cat && (!q || [t.label, t.group, t.cat, t.id].join(" ").toLowerCase().indexOf(q) >= 0));
+      if (!items.length) return;
+      const key = "ez:" + cat;
+      const isOpen = !!q || (Object.prototype.hasOwnProperty.call(openMap, key) ? openMap[key] : defOpen.indexOf(cat) >= 0);
+      const groups = [];
+      items.forEach(t => { let g = groups.find(x => x.name === t.group); if (!g){ g = {name: t.group, items: []}; groups.push(g); } g.items.push(t); });
+      html += `<details class="ce-cat-g" data-ezcat="${esc(cat)}"${isOpen ? " open" : ""}><summary>${esc(cat)} <span>${items.length}</span></summary>` +
+        groups.map(g => `<div class="ce-ezg-h" title="${esc(g.name)}"><span>${esc(g.name)}</span><i class="ce-ezinfo" title="${esc(cat)} · ${esc(g.name)} — 누르면 조건 줄이 추가됩니다">ⓘ</i></div>` +
+          g.items.map(t => `<button type="button" class="ce-cat-btn" data-eztptpl="${esc(t.id)}" title="${esc(cat + " · " + g.name + " — " + t.label)}">${esc(t.label)}<small>${esc(t.rows.length > 1 ? "두 줄 조건 (AND) · " + ezTplSummary(t.rows[1]) : ezTplSummary(t.rows[0]))}</small></button>`).join("")).join("") +
+        `</details>`;
+    });
+    if (!q && Array.isArray(SE.catalog) && SE.catalog.length){
+      html += `<details class="ce-cat-g" data-ezcat="legacy"><summary>기존 조건식 빌더 조건 (고급) <span>${SE.catalog.length}</span></summary>` +
+        SE.catalog.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}<small>${esc(c.desc || "")}</small></button>`).join("") + `</details>`;
+    }
+    host.innerHTML = html || `<div class="ce-empty">검색 결과가 없습니다 — 다른 낱말로 찾아보세요.</div>`;
+    host.querySelectorAll("[data-eztptpl]").forEach(b => { b.onclick = () => ceAddEztpTemplate(b.dataset.eztptpl); });
+    host.querySelectorAll("[data-cecatkey]").forEach(b => { b.onclick = () => ceAddCond(b.dataset.cecatkey); });
+    host.querySelectorAll("details.ce-cat-g").forEach(d => {
+      d.addEventListener("toggle", () => { if (!SE.openCats) SE.openCats = {}; SE.openCats["ez:" + d.dataset.ezcat] = d.open; });
+    });
+    return;
+  }
   const cat = SE.catalog || [];
   if (!cat.length){ host.innerHTML = `<div class="ce-empty">지표 목록을 불러오지 못했습니다.</div>`; return; }
-  const q = String(SE.catQuery || "").trim().toLowerCase();
   const groups = [];
   cat.forEach(c => {
     const hay = [c.label, c.desc || "", c.group || "", c.key].join(" ").toLowerCase();
@@ -19119,6 +19725,7 @@ function ceRenderCatalog(){
     d.addEventListener("toggle", () => { if (!SE.openCats) SE.openCats = {}; SE.openCats[d.dataset.cecat] = d.open; });
   });
 }
+
 
 /* ----- 오른쪽: 세부 설정 + 읽는 문장 ----- */
 function ceParamsHtml(sp, row){
@@ -19180,6 +19787,19 @@ function ceRenderDetail(){
   if (!row) return;
   const sp = ceSpec(row.key);
   const letter = ceLetter(idx);
+  if (row.key === "eztp"){ ceRenderEztpDetail(host, tag, side, idx, row, blk, letter); return; }
+  if (row.key === "index_trend"){
+    if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · 시장 조건`;
+    const md = String((row.params || {}).mode || "above_ma20");
+    let h = `<div class="ce-sec"><div class="ce-sec-h">시장 조건 <span class="sub">코스피 / 코스닥 지수 — 가운데 지표 목록 위 [종목|코스피|코스닥]으로 대상을 고릅니다</span></div>` +
+      `<div class="ce-grid"><label class="ce-f"><span class="ce-l">시장</span><select data-cemkt><option value="KOSPI"${(row.params||{}).market !== "KOSDAQ" ? " selected" : ""}>코스피</option><option value="KOSDAQ"${(row.params||{}).market === "KOSDAQ" ? " selected" : ""}>코스닥</option></select></label>` +
+      `<label class="ce-f"><span class="ce-l">조건</span><select data-cemktmode><option value="above_ma20"${md==="above_ma20"?" selected":""}>지수 > 20일선</option><option value="up_today"${md==="up_today"?" selected":""}>지수 당일 상승</option><option value="ma5_above_ma20"${md==="ma5_above_ma20"?" selected":""}>5일선 > 20일선</option></select></label></div>` +
+      `<div class="ce-desc">${esc(ceMarketLabel(row))}</div></div>`;
+    host.innerHTML = h;
+    const mk = host.querySelector("[data-cemkt]"); if (mk) mk.onchange = () => { row.params.market = mk.value; ceRenderAll(); };
+    const mm = host.querySelector("[data-cemktmode]"); if (mm) mm.onchange = () => { row.params.mode = mm.value; ceRenderAll(); };
+    return;
+  }
   if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · ${sp ? sp.label : row.key}`;
   const keyOpts = (SE.catalog || []).map(c => `<option value="${esc(c.key)}"${c.key === row.key ? " selected" : ""}>${esc(c.label)}</option>`).join("");
   const tfOpts = ceTfList().map(o => `<option value="${esc(o[0])}"${o[0] === (row.tf || "") ? " selected" : ""}>${esc(o[1])}</option>`).join("");
@@ -19269,7 +19889,7 @@ function cePaintSentence(){
   const side = (SE.selCond && (SE.selCond.side === "buy" || SE.selCond.side === "sell")) ? SE.selCond.side : stratSideOf(st);
   const sideKr = side === "buy" ? "매수" : "매도";
   const blk = rules[side]; const rows = blk.rows || [];
-  if (!rows.length){ host.innerHTML = `<div class="ce-sent-line">${sideKr} 조건이 없습니다 — 가운데 지표 목록에서 지표를 눌러 조건을 추가하세요.</div>`; return; }
+  if (!rows.length){ host.innerHTML = `<div class="ce-sent-line">${sideKr} 조건이 없습니다 — 가운데 지표 목록에서 지표를 눌러 조건을 추가하세요.</div>`; try { if (typeof cePaintChrome === "function") cePaintChrome(); } catch(e){} return; }
   const lines = rows.map((row, i) => {
     const letter = ceLetter(i); const on = row.on !== false;
     const jt = String(row.join || "AND").toUpperCase();
@@ -19283,6 +19903,7 @@ function cePaintSentence(){
   else if (orAny) final = `→ ${sideKr}: 위 조건 중 하나라도 충족(또는)하면 신호`;
   else final = `→ ${sideKr}: 위 조건을 모두 충족(그리고)하면 신호`;
   host.innerHTML = lines + `<div class="ce-sent-final">${final}</div>`;
+  try { if (typeof cePaintChrome === "function") cePaintChrome(); } catch(e){}
 }
 
 /* ----- 조건식 탭 전체 렌더 ----- */
@@ -19369,6 +19990,7 @@ function ceConfirmMaster(side){
 }
 function ceRenderAll(){
   if (!SE.open) return;
+  try { seRenderList(); } catch(e){}
   ceRenderGroupTabs();
   ceRenderStratSelect();
   ceRenderMaster();
@@ -19376,6 +19998,7 @@ function ceRenderAll(){
   ceRenderCatalog();
   ceRenderDetail();
   cePaintSentence();
+  try { cePaintChrome(); } catch(e){}
   const hc = $("seHistCnt"); if (hc) hc.textContent = (SE.history || []).length ? `(${SE.history.length})` : "";
 }
 
@@ -19630,8 +20253,40 @@ function seSetTab(tab){
   if (!$("stratEditMask")) return;
   document.querySelectorAll("#seTabs .se-tab").forEach(b => { b.onclick = () => seSetTab(b.dataset.setab); });
   if ($("ceSearch")) $("ceSearch").addEventListener("input", () => { SE.catQuery = $("ceSearch").value || ""; ceRenderCatalog(); });
-  if ($("ceAddBuy")) $("ceAddBuy").onclick = () => ceAddCond("change_pct", "buy");
-  if ($("ceAddSell")) $("ceAddSell").onclick = () => ceAddCond("pnl_pct", "sell");
+  // #5316·#5323 EZTP 1:1 — [+ 매수 조건]/[+ 매도 조건]은 EZTP 기준 빈 줄(종가·숫자)을 추가한다
+  if ($("ceAddBuy")) $("ceAddBuy").onclick = () => ceAddEztpTemplate("blank", "buy");
+  if ($("ceAddSell")) $("ceAddSell").onclick = () => ceAddEztpTemplate("blank", "sell");
+  if ($("ceAddMarket")) $("ceAddMarket").onclick = () => ceAddMarketCond();
+  // 지표 목록 대상 토글: 종목 | 코스피 | 코스닥
+  document.querySelectorAll("#ceMarketTarget button").forEach(b => {
+    b.onclick = () => {
+      SE.marketTarget = b.dataset.mt || "stock";
+      document.querySelectorAll("#ceMarketTarget button").forEach(x => x.classList.toggle("on", x === b));
+      try { cePaintChrome(); } catch(e){}
+    };
+  });
+  // 수식 직접 입력 · 괄호로 묶기
+  if ($("ceWrapParen")) $("ceWrapParen").onclick = () => ceWrapParen();
+  if ($("ceExprToggle")) $("ceExprToggle").onclick = () => { const el = $("ceExprRaw"); if (!el) return; el.hidden = !el.hidden; if (!el.hidden) el.focus(); };
+  if ($("ceExprRaw")) {
+    const h = () => {
+      const st = ceStrategy(); if (!st) return;
+      const side = (SE.selCond && SE.selCond.side) || stratSideOf(st);
+      const blk = ceRules(st)[side];
+      const v = String($("ceExprRaw").value || "").trim();
+      if (v) blk.expr = v; else delete blk.expr;
+      ceMarkDirty("결합 수식 수정됨 (저장 전)"); cePaintSentence();
+    };
+    $("ceExprRaw").addEventListener("input", h);
+  }
+  // 조건식 머리줄 전략명 입력 — 기본 설정 탭 이름과 같은 값
+  if ($("ceCondName")) {
+    $("ceCondName").addEventListener("input", () => {
+      const st = ceStrategy(); if (!st) return;
+      st.name = String($("ceCondName").value || "").slice(0, 30);
+      ceMarkDirty("전략명 수정됨 — 저장을 눌러 반영하세요");
+    });
+  }
   if ($("ceSave")) $("ceSave").onclick = ceSave;
   if ($("ceRevert")) $("ceRevert").onclick = ceRevert;
   if ($("seHistRefresh")) $("seHistRefresh").onclick = async () => {
@@ -20098,6 +20753,8 @@ if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && 
 
 
 HTML = HTML.replace("__VERSION__", VERSION)
+HTML = HTML.replace("__LOGO_VER__", LOGO_VER)
+HTML = HTML.replace("__BUILD_SHA7__", BUILD_SHA7 or "-")
 HTML = HTML.replace("__BUILD_TAG__", BUILD_TAG)
 HTML = HTML.replace("__BUILD_SHA__", (BUILD_SHA[:7] or "-"))
 HTML = HTML.replace("__BUILD_UPDATED__", BUILD_TIME_LABEL)
@@ -20900,6 +21557,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "rule_catalog": rule_engine.catalog_payload() if rule_engine is not None else [],
                             "rule_items": rule_engine.ITEM_OPTIONS if rule_engine is not None else [],
                             "rule_cmp_options": rule_engine.CMP_OPTIONS if rule_engine is not None else [],
+                            "eztp": rule_engine.eztp_payload() if rule_engine is not None else {},
                             "collect_presets": ([{"time": t, "label": l} for t, l in data_collector.PRESETS]
                                                 if data_collector is not None else [])})
             elif path == "/api/rules":
