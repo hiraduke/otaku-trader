@@ -332,7 +332,7 @@ def t_chart_boundary_and_ui():
           and 'let kind = "select";' in src and "S.selBox" in src and "bindSimChartEvents(cv, box, info, RULE," in src, "")
     # 진입가·평단·손절 라벨 — 기본은 가격 위치(Y) 그대로, 겹치면 통합·14px 밀어내기(#4589~#4591) + 지표 바 고정
     check("진입가·평단·손절 라벨 — 기본은 가격 위치(Y)에 그리고 같은 가격은 통합(평단·진입)·겹치는 라벨은 최소 20px 위/아래로 밀어 표시(#4589~#4591·#4825) · 크로스헤어 가격은 별도 레이어",
-          "chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 20)" in src
+          "chartAxisLabelLayout(_axisLabels, [], panM.y + 9, panM.y + panM.h - 2, 20)" in src
           and "chartGuideGroups(guides)" in src
           and "if (!found && !emphasize) return;" not in src
           and "크로스헤어 가격은 우측 축 라벨" in src, "")
@@ -762,13 +762,19 @@ def t_ui_polish_static():
           and 'self._bal_last_try = {"live": 0.0, "real": 0.0}' in src and 'self._bal_err_log = {}' in src
           and 'String(a.error).slice(0, 30)' not in src and 'String(a.error).slice(0, 24)' not in src
           and 'sub.title = errTxt ? ("잔고조회 실패 상세: " + errTxt) : "";' in src, "")
-    check("#4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 도우미 — 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 20px(chartAxisLabelLayout) · 모든 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 점선 패턴 단일([4,3]) · 손절/익절 1% 근접 반짝임+타이머 정리",
-          'const CHART_GUIDE_DASH = [4, 3];' in src and 'function chartGuideGroups(guides){' in src and 'function chartAxisLabelLayout(items, fixed, top, bot, gap){' in src
-          and 'chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 20)' in src
+    check("#4589~#4591·#4593~#4595·#4597·#4605 + #5551·#5552·#5555·#5556 차트 우측 라벨 — 가로 점선 제거 · 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 20px(chartAxisLabelLayout) · 오른쪽 축 금액 한 글자 뒤로(+14px) · 라벨 앞 삼각형(▸) · 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 손절/익절 1% 근접 반짝임+타이머 정리",
+          'function chartGuideGroups(guides){' in src and 'function chartAxisLabelLayout(items, fixed, top, bot, gap){' in src
+          and 'chartAxisLabelLayout(_axisLabels, [], panM.y + 9, panM.y + panM.h - 2, 20)' in src
           and 'const guideGroups = chartGuideGroups(guides);' in src
           and 'sufs.includes("진입") ? sufs.filter(s => !/^[12]차 진입$/.test(s)) : sufs' in src
           and 'const isNearPx = p => !!lastClose0 && Number(p) > 0 && Math.abs(lastClose0 - Number(p)) / Number(p) <= 0.01;' in src
-          and 'g.setLineDash(CHART_GUIDE_DASH);' in src and 'clearInterval(window.__guideBlinkT);' in src
+          and 'const CHART_AXIS_TEXT_DX = 14;' in src and 'const CHART_GUIDE_TRI = 4.5;' in src
+          and 'g.fillText(px(Math.round(v)), panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
+          and 'g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
+          and 'g.moveTo(tx, ty - CHART_GUIDE_TRI);' in src and 'CH._geom.guideLabels = _axisLabels.map' in src
+          and 'CHART_GUIDE_DASH' not in src
+          and 'g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();' not in src
+          and 'clearInterval(window.__guideBlinkT);' in src
           and '_spTxt + "손절"' in src and 'lines["stop"] = {"price": _sp_px,' in src and '"pct": _sp_pct}' in src, "")
     check("#4611·#4617·#4618·#4606·#4607 후속 — 반짝임 1초 주기·alpha 0.55~1.0(사라지지 않음)·익절 밝은 노랑 #ffe6a8·손절 밝은 빨강 #ff8f9a(선 색은 그대로) · 차트 밖 mouseleave 에서 캔들 정보 박스 숨김(최근 봉 폴백 없음) · 비교 표 시작 자본·수수료·세금 캡션 줄 제거",
           'const blinkA = nearGuide ? (0.775 + 0.225 * Math.sin(blinkPhase * Math.PI * 2)) : 1;' in src
@@ -1577,9 +1583,10 @@ def t_pr30_eztp_presets_and_menu():
     # 4) #5449·#5452 메인 좌하단 메뉴 — 라이브 EZTP 좌하단과 같은 배지·대상 수·+ 조건 추가·접기·카드 버튼
     sm = src.split("function stratMiniCard(st, side, gid){", 1)[1].split("function renderStrategyTabs()", 1)[0]
     rs = src.split("function renderStrategySummary(s){", 1)[1].split("function strategiesPayload()", 1)[0]
-    check("#5452 메인 좌하단 카드 — 수정 · 복사 · 삭제 버튼 · 활성 스위치 · 지수 배지 · 끌기 핸들(⋮⋮) 항상 표시",
+    check("#5452 + #5582·#5589·#5590 메인 좌하단 카드 — 수정 · 복사 · 삭제 버튼은 .sc-top 안 .sc-ctl(마우스 오버/포커스 시에만 열림) · 활성 스위치 · 지수 배지 · 끌기 핸들(⋮⋮)",
           all(k in sm for k in ('data-act="edit"', 'data-act="dup"', 'data-act="del"', '>수정<', '>복사<', '>삭제<',
                                 'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
+          and 'class="sc-ctl"' in sm and 'sc-ctl-row' not in sm
           and 'function stratIsIndex(' in src, "")
     check("#5506 메인 좌하단 헤더 — '탭 매수 표시 꺼짐' 배지 · 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
           all(k in rs for k in ('탭 ${sideKr} 표시 꺼짐', '활성 ${onCnt}/${mine.length}',
@@ -1612,11 +1619,13 @@ def t_pr30_eztp_presets_and_menu():
           and '.ce-chart{flex:1 1 auto;min-height:208px' in src
           and '.ce-chart-box{position:relative;flex:1 1 auto;height:auto;min-height:145px' in src
           and '.ce-preview-sentence{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap' in src
-          and '#ceList.ce-condrows{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto' in src
+          and '#ceList.ce-condrows{flex:0 0 auto;min-height:0;max-height:270px;overflow-y:auto' in src
+          and '.ce-cond-sticky{position:sticky;top:0;z-index:6' in src and 'id="ceAddCondTop"' in src
           and '.ce-detail-col.ce-fit-sm .ce-sentence{display:none}' not in src, "")
-    check("#5452 메뉴 CSS — 카드 버튼 상시 표시(.sc-ctl inline-flex) · 배지/대상 수/접기 버튼 스타일",
-          '.strat-card .sc-ctl{display:inline-flex}' in src
-          and '.strat-card .sc-ctl{display:inline-flex!important}' in src
+    check("#5582·#5589·#5590 메뉴 CSS — 수정·복사·삭제는 hover/focus-within 에만 overlay(평소 숨김) · 배지/대상 수/접기 버튼 스타일",
+          '.strat-card .sc-ctl{position:absolute!important;right:58px' in src
+          and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex!important' in src
+          and 'z-index:3;display:none!important' in src
           and '.strat-sec .st-badge.off' in src and '.strat-sec .st-badge.act' in src
           and '.strat-sec .st-target' in src and '.strat-sec .st-col' in src, "")
     check("#5341 유지 — strategyMenuStructure 단일 소스(메인 좌하단 · 전략 탭 인라인 편집 공용) + EZTP 탭별 전략 목록 필터",
@@ -1647,6 +1656,50 @@ def t_pr30_eztp_presets_and_menu():
           and src.index('<div class="ce-col-h ce-inline-h">조건식 <span class="sub" id="ceCount">') < src.index('id="ceDetail"'), "")
 
 
+
+def t_owner_feedback_1223_static():
+    print("\n[10] 대표님 화면 지시 5건 (#5551~#5593) 후속 — 정적 검사")
+    src = _read("web_dashboard.py"); rule = _read("rule_engine.py")
+    check("#5551·#5552·#5555·#5556 차트 — 기준 가로 점선 제거 · 오른쪽 축 금액 +14px(한 글자 뒤로) · 라벨 앞 삼각형(▸) · 라벨 20px 겹침 배치",
+          'const CHART_AXIS_TEXT_DX = 14;' in src and 'const CHART_GUIDE_TRI = 4.5;' in src
+          and 'g.fillText(px(Math.round(v)), panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
+          and 'g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
+          and 'g.moveTo(tx, ty - CHART_GUIDE_TRI);' in src and 'g.lineTo(tx + CHART_GUIDE_TRI + 2, ty);' in src
+          and 'CHART_GUIDE_DASH' not in src
+          and 'g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();' not in src
+          and 'CH._geom.guideLabels = _axisLabels.map' in src, "")
+    check("#5570·#5571·#5572·#5574 관심종목 현재가 색 — 전일대비 등락률과 같은 cls(chg) (플러스 빨강 · 마이너스 파랑 · 0 기본) · 실시간 갱신 때도 같은 클래스",
+          '<div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">' in src
+          and 'pb.className = (v.chg == null ? "zero" : cls(v.chg));' in src
+          and 'pb.textContent = v.pxv ? n(v.pxv) : "—";' in src, "")
+    check("#5577·#5578·#5580·#5595~#5599 관심종목 섹션별 전체 삭제 — 스윙/단타 헤더 버튼(0종목 숨김) · 확인창(섹션·건수·보유/자동매매 제외) · 취소 무변경 · 서버 clear(보유 OPEN 종목 제외)",
+          'id="btnClearSwing"' in src and 'id="btnClearScalp"' in src
+          and 'data-wl-clear="swing"' in src and 'data-wl-clear="scalp"' in src
+          and 'function openWatchlistClearConfirm(' in src
+          and 'setClearBtn("btnClearSwing", swingRows.length);' in src and 'setClearBtn("btnClearScalp", scalpRows.length);' in src
+          and 'action:"clear", strategy: sec' in src
+          and 'def watchlist_held_codes(cfg):' in src and '"held": list(held.values())' in src
+          and 'if action == "clear":' in src
+          and '보유·자동매매 중인 <b>${keep.length}종목</b>은 안전하게 제외되어 남습니다' in src
+          and '취소하면 아무것도 바뀌지 않습니다' in src
+          and '관심종목이 0개가 되면 자동매매가 실행되지 않습니다' in src, "")
+    check("#5582·#5589·#5590 좌하단 전략 카드 수정·복사·삭제 — 평소 숨김 · :hover/:focus-within 일 때만 토글 왼쪽 overlay(행 높이·이름 폭 그대로)",
+          '.strat-card .sc-ctl{position:absolute!important;right:58px' in src
+          and 'z-index:3;display:none!important' in src
+          and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex!important' in src
+          and 'class="sc-ctl-row"' not in src and 'class="sc-ctll"' not in src
+          and 'sc-ctl-row' not in src.split('function stratMiniCard(st, side, gid){')[1].split('function renderStrategyTabs()')[0], "")
+    check("#5591~#5593·#5595 조건식 기본조건 — 내부 overflow-y:auto + max-height(270px) · 상단 sticky 액션줄(+ 조건 추가·괄호로 묶기) · 25줄(A~Y) 허용(16→26)",
+          '#ceList.ce-condrows{flex:0 0 auto;min-height:0;max-height:270px;overflow-y:auto' in src
+          and '#ceList.ce-condrows::-webkit-scrollbar{' in src
+          and '.ce-cond-sticky{position:sticky;top:0;z-index:6' in src
+          and '<div class="ce-cond-sticky">' in src and 'id="ceAddCondTop"' in src and 'id="ceWrapParen"' in src
+          and 'MAX_ROWS = 26' in rule and 'rows.length > 26' in src
+          and 'rows.length >= 26' in src and 'rows.length + tpl.rows.length > 26' in src
+          and 'function ceLetter(i){' in src, "")
+
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
@@ -1657,6 +1710,7 @@ def main():
     t_strategy_edit_phase3()
     t_strategy_tab_inline_eztp()
     t_pr30_eztp_presets_and_menu()
+    t_owner_feedback_1223_static()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
