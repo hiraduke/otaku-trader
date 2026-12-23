@@ -8903,6 +8903,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         </span>
         <span><i style="background:#ff5d6c"></i>▲ 매수 체결(빨강 점)</span>
         <span><i style="background:#5c9dff"></i>▼ 매도 체결(파랑 점)</span>
+        <span id="mkLabelColorNote" title="매도 라벨 글자색은 결과 기준 — 익절은 빨강, 손절·청산·수동은 파랑입니다. ▲·▼ 삼각형과 점 색은 방향 그대로(매수 빨강·매도 파랑)입니다.">라벨 <b style="color:#ef4444">익절 빨강</b> · <b style="color:#5c9dff">손절 파랑</b></span>
         <span><i style="background:#5f87b8"></i>진입 지정가</span>
         <!-- #4953·#4954 상단 '전략' 체크 줄을 범례 줄(진입 지정가 뒤)로 이동 -->
         <div class="ch-strat-filter" id="chStratFilter" title="전략별 체크박스 — 체크를 끄면 그 전략의 매수·매도 타점이 차트에서 숨겨집니다">
@@ -14014,8 +14015,12 @@ function drawChart(){
     g.save(); g.globalAlpha = dim; tri(x0, tyc, -1, MK_SELL, TRI_SIZE); g.restore();
     if (hot) mkTriGlow(x0, tyc - TRI_SIZE * 1.7 * 0.55);
     const n = grp.items.length;
-    const rl = sellMarkerLabel(grp.primary) + (n > 1 ? ` 외 ${n - 1}` : "");
-    g.save(); g.globalAlpha = dim; g.fillStyle = MK_SELL;
+    const rlBase = sellMarkerLabel(grp.primary);
+    const rl = rlBase + (n > 1 ? ` 외 ${n - 1}` : "");
+    // #5441: 매도 라벨 글자색은 결과 기준 — 익절은 빨강(#ef4444), 손절·청산 등은 파랑(매도 색) 그대로.
+    //        ▼ 삼각형·점은 방향색(파랑) 유지 (#5445 승인 그대로).
+    const rlCol = rlBase === "익절" ? "#ef4444" : MK_SELL;
+    g.save(); g.globalAlpha = dim; g.fillStyle = rlCol;
     // #4092 점검: '익절'이 '약절'처럼 보이지 않게 한글 글꼴·크기를 분명히 하고 어두운 외곽선을 덧그린다
     g.font = "12.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
     if (slot > 9){

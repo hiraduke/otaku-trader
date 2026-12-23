@@ -6305,7 +6305,7 @@ def t_ux_upgrade():
             ctx.stroke = function(){ strokes.push({col:String(ctx.strokeStyle), dash:JSON.stringify(ctx.getLineDash())}); curStr = []; return oStr.call(ctx); };
             ctx.fill = function(){ if (path.length >= 3) fills.push({col:String(ctx.fillStyle), pts:path.slice()}); path = []; return oFill.call(ctx); };
             ctx.arc = function(x, y, r, a0, a1){ arcs.push({x, y, r, col:String(ctx.fillStyle), al:+Number(ctx.globalAlpha).toFixed(2)}); return oArc.call(ctx, x, y, r, a0, a1); };
-            ctx.fillText = function(t, x, y){ txts.push({t:String(t), x, y, w: oMe.call(ctx, String(t)).width}); return oFT.call(ctx, t, x, y); };
+            ctx.fillText = function(t, x, y){ txts.push({t:String(t), x, y, col:String(ctx.fillStyle), w: oMe.call(ctx, String(t)).width}); return oFT.call(ctx, t, x, y); };
             const snap = () => { strokes = []; arcs = []; fills = []; txts = []; path = []; };
             drawChart();
             const g = CH._geom;
@@ -6354,7 +6354,7 @@ def t_ux_upgrade():
                     buyApexGap: buyAp ? Math.round(buyAp.y - g.yFor(b.l)) : null,
                     sellApexGap: sellAp ? Math.round(g.yFor(b.h) - sellAp.y) : null,
                     triXOff: (buyAp && sellAp) ? Math.max(Math.abs(buyAp.x - xc), Math.abs(sellAp.x - xc)).toFixed(1) : null,
-                    sLabels: sLabels.map(t => t.t), overlap,
+                    sLabels: sLabels.map(t => t.t), sLabelCols: sLabels.map(t => ({t: t.t, col: t.col})), overlap,
                     sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
                     sellRows, buyRows, sellHotArcs: sellHotArcs.length, sellHotRings: sellHotRings.length,
                     buyHotArcs: buyHotArcs.length, pulseTimer, pulseAfter,
@@ -6378,6 +6378,14 @@ def t_ux_upgrade():
               and "매수 3건" in mkz["buyTxt"] and "매도 3건" in mkz["sellTxt"]
               and mkz["sellHotArcs"] >= 3 and mkz["sellHotRings"] >= 3 and mkz["buyHotArcs"] >= 3
               and mkz["pulseTimer"] and not mkz["pulseAfter"], str(mkz)[:340])
+        check("#5441 매도 라벨 글자색 — 익절은 빨강(#ef4444) · 손절·손절 외 N은 파랑(#5c9dff) · 점선 0줄 · 꼬리 옆 삼각형 유지",
+              mkz["mkStrokes"] == 0
+              and any(x["t"] == "익절" and x["col"].lower() == "#ef4444" for x in mkz["sLabelCols"])
+              and any(x["t"] == "손절 외 2" and x["col"].lower() == "#5c9dff" for x in mkz["sLabelCols"])
+              and mkz["buyTri"] and mkz["sellTri"]
+              and mkz["buyApexGap"] is not None and 5 <= mkz["buyApexGap"] <= 15
+              and mkz["sellApexGap"] is not None and 5 <= mkz["sellApexGap"] <= 15,
+              str(mkz.get("sLabelCols"))[:340])
         # --- #3252 주문(좌)·10호가(우) · 1280 매수주문 버튼 유지 · 폭/위치 localStorage 유지
         ord = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
