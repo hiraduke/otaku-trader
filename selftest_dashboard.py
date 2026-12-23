@@ -1501,10 +1501,12 @@ def t19_다운로드로그_테마():
           st_p in (404, 405) and st_d == 404 and st_x == 405
           and st4 == 200 and r4["download_log"]["total"] == 4, f"{st_p} {st_d} {st_x}")
     html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
-    check("화면 문구 — 로그 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 기본 섹터 '자동 분류' 배지",
+    check("화면 문구 — 로그 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 열 헤더·배지 · 사유 셀 전체 title 툴팁 · 기본 섹터 '자동 분류' 배지",
           'id="ddlogReadOnly"' in html and "읽기 전용 · 최근 500건" in html
+          and '<th data-sort="dup">이미 받음</th>' in html and '<th data-sort="dup">중복</th>' not in html
           and '<span class="dd-dup">이미 받음</span>' in html
           and '<span class="dd-dup">중복</span>' not in html
+          and '<td class="dd-reason" data-sort-value="${rs}" title="${rs}">' in html
           and '${isAuto ? "자동 분류" : "커스텀"}' in html and "자동 · 읽기 전용" not in html, "")
 
     # 4) 업종·테마 — GET ?themes=1 (자동 테마 · 읽기 전용) → POST /api/settings (커스텀 추가·연결·수정·해제·삭제)

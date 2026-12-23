@@ -10008,7 +10008,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <thead><tr>
               <th data-sort="ts">일시</th><th data-sort="kind">구분</th><th data-sort="code">종목코드</th><th data-sort="name">종목명</th>
               <th data-sort="tf">시간봉</th><th data-sort="status">상태</th><th data-sort="rows" class="num">건수</th>
-              <th data-sort="duration_ms" class="num">소요(ms)</th><th data-sort="dup">중복</th><th data-sort="reason">사유</th>
+              <th data-sort="duration_ms" class="num">소요(ms)</th><th data-sort="dup">이미 받음</th><th data-sort="reason">사유</th>
             </tr></thead>
             <tbody id="ddlogBody"><tr class="empty-row"><td colspan="10">다운로드 기록이 없습니다.</td></tr></tbody>
           </table>

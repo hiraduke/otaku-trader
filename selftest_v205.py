@@ -1205,11 +1205,13 @@ def t_download_log_theme():
         # 8) 정적 검사 — 읽기 전용 표 · 1순위/2순위/3순위 복수 정렬 · 필터 · 초기화 버튼 · 기존 엔드포인트 재사용
         src = _read("web_dashboard.py")
         log_html = src.split('id="downloadLogBox"')[1].split('id="themeBox"')[0]
-        check("화면 — 다운로드 로그 표(10열: 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·중복·사유) · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 수정/삭제 버튼 없음(읽기 전용)",
-              all(h in log_html for h in ("일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "중복", "사유"))
+        check("화면 — 다운로드 로그 표(10열: 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·이미 받음·사유) · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 사유 셀 전체 title 툴팁 · 수정/삭제 버튼 없음(읽기 전용)",
+              all(h in log_html for h in ("일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "이미 받음", "사유"))
+              and '<th data-sort="dup">이미 받음</th>' in log_html and '<th data-sort="dup">중복</th>' not in log_html
               and "data-sort-rank" in log_html and "data-sort-reset" in log_html
               and 'id="ddlogReadOnly"' in log_html and "읽기 전용 · 최근 500건" in log_html
               and '<span class="dd-dup">이미 받음</span>' in src
+              and '<td class="dd-reason" data-sort-value="${rs}" title="${rs}">' in src
               and not any(w in log_html for w in ("로그 삭제", "로그 수정", "ddlog-delete", "ddlog-edit")), "")
         check("복수 순위 정렬 — data-sort-rank=\"ko\" 표는 1순위·2순위·3순위 배지 · 최대 8열 · 초기화 버튼(기존 표는 ①②③ 유지)",
               "function tsortRankStyle" in src and '"ko" ? 8 : 3' in src and 'String(pos + 1) + "순위 "' in src
