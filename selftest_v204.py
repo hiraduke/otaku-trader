@@ -2232,6 +2232,140 @@ def t_ui():
               and ly2["edW"] == ly0["edW"] and ly2["pbW"] == ly0["pbW"],
               f"{ly1['pbH']}→{ly2['pbH']}")
 
+        # --- #5369~#5371 EZTP 전략 편집 인라인 화면 안 타점 차트 (별도 소탭 클릭 없음 · 조건을 바꾸면 같은 화면 타점이 바로 갱신)
+        _meta_ez = jreq("/api/settings")[1]
+        _tpl_ez = {t["id"]: t for t in _meta_ez["eztp"]["templates"]}
+        _strats_ez = _meta_ez["strategies"]
+        _sw_ez = next(x for x in _strats_ez if x["id"] == "swing_breakout")
+        _old_buy_ez = json.loads(json.dumps(_sw_ez["rule_conditions"]["buy"]))
+        _rows_ez = []
+        for _k, _tid in enumerate(("bb_upper_band", "change_gte", "close_gte")):
+            _rw = json.loads(json.dumps(_tpl_ez[_tid]["rows"][0]))
+            _rw["tpl"] = _tid
+            if _tid == "bb_upper_band":
+                _rw["right"]["params"] = {"period": 10, "stdDev": 1}
+                _rw["right"]["pct"] = -5; _rw["right"]["pct2"] = 0
+            elif _tid == "change_gte":
+                _rw["right"]["value"] = 5
+            elif _tid == "close_gte":
+                _rw["right"]["value"] = 10000
+            _rows_ez.append({"id": "ABC"[_k], "on": True, "join": "AND", "key": "eztp", "params": {"eztp": _rw}})
+        _sw_ez["rule_conditions"]["buy"]["rows"] = _rows_ez
+        _sw_ez["rule_conditions"]["buy"]["expr"] = "(A AND B) OR C"
+        jreq("/api/settings", {"strategies": _strats_ez, "strategy_id": "swing_breakout"})
+        def _cechart():
+            return pg.evaluate("""(() => {
+                const cv = document.getElementById('ceChart'), box = document.getElementById('ceChartBox');
+                const cond = document.querySelector('#stratEditMask .se-tabbody[data-setabbody="cond"]');
+                const cr = cv ? cv.getBoundingClientRect() : null;
+                let painted = 0;
+                if (cv){ try { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+                    for (let i = 0; i < d.length; i += 4) if (d[i+3] > 0 && !(d[i]===12 && d[i+1]===16 && d[i+2]===23)) painted++; } catch(e){ painted = -1; } }
+                const mk = (CECH.sim && CECH.sim.markers) || [];
+                const stats = document.getElementById('ceChartStats');
+                const col = document.querySelector('#stratEditMask .ce-detail-col');
+                const btx = box ? box.getBoundingClientRect() : null;
+                return {page, sub: currentSub, seTab: SE.tab,
+                    ezSub: (document.querySelector('#strategySubtabs button.on')||{}).dataset ? document.querySelector('#strategySubtabs button.on').dataset.sub : '',
+                    seTabOn: (document.querySelector('#seTabs .se-tab.on')||{}).dataset ? document.querySelector('#seTabs .se-tab.on').dataset.setab : '',
+                    maskHidden: document.getElementById('stratEditMask').hidden, condHidden: cond ? cond.hidden : null,
+                    inCond: !!(cond && cond.contains(document.getElementById('ceChartWrap'))),
+                    cvDisp: cv ? getComputedStyle(cv).display : '', cvW: cv ? cv.width : 0, cvH: cv ? cv.height : 0, painted,
+                    rect: cr ? {top: Math.round(cr.top), bottom: Math.round(cr.bottom), left: Math.round(cr.left), right: Math.round(cr.right)} : null,
+                    vw: innerWidth, vh: innerHeight,
+                    boxH: btx ? Math.round(btx.height) : 0, boxW: btx ? Math.round(btx.width) : 0,
+                    markers: mk.length, buys: mk.filter(m => m.side === 'buy').length, sells: mk.filter(m => m.side === 'sell').length,
+                    rows: ((CECH.sim && CECH.sim.rules && CECH.sim.rules.buy && CECH.sim.rules.buy.rows) || []).map(r => r.key),
+                    rev: CECH.rev || 0, stats: stats ? stats.textContent : '',
+                    docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    colOverflowX: col ? (col.scrollWidth - col.clientWidth) : 0,
+                    colScroll: col ? (col.scrollHeight - col.clientHeight) : 0};
+            })()""")
+        try:
+            pg.evaluate("refresh()")
+            time.sleep(1.0)
+            # 왼쪽 레일 [전략] 기본 화면 = EZTP 전략 편집 인라인 · 조건식 탭 — 소탭은 하나도 누르지 않는다
+            pg.evaluate("showPage('strategy')")
+            pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0 && CECH._geom", timeout=25000)
+            time.sleep(0.6)
+            ec0 = _cechart()
+            check("#5369~#5371 EZTP 전략 편집을 열자마자(소탭 클릭 없음) 같은 화면(조건식 탭) 안에 타점 차트가 렌더 — 캔들·타점 그려지고 화면 안·가로 넘침 0",
+                  ec0["page"] == "strategy" and ec0["ezSub"] == "ez" and ec0["seTabOn"] == "cond"
+                  and ec0["maskHidden"] is False and ec0["condHidden"] is False and ec0["inCond"] is True
+                  and ec0["cvDisp"] == "block" and ec0["painted"] >= 2000 and ec0["boxH"] >= 140 and ec0["boxW"] >= 400
+                  and ec0["rect"]["top"] >= 0 and ec0["rect"]["bottom"] <= ec0["vh"]
+                  and ec0["rect"]["left"] >= 0 and ec0["rect"]["right"] <= ec0["vw"]
+                  and ec0["stats"] != "" and ec0["docOverflow"] == 0 and ec0["colOverflowX"] <= 0,
+                  str({k: ec0[k] for k in ("page", "ezSub", "seTabOn", "inCond", "painted", "boxH", "rect", "vh", "docOverflow")})[:300])
+            # 같은 조건식 탭 안에서 방금 EZTP 3줄을 저장한 스윙 확정돌파 전략으로 전환
+            pg.evaluate("""(() => {
+                const g = document.querySelector('#ceGroupTabs [data-cegrpbtn="swing"]');
+                if (g && SE.condGroup !== 'swing') g.click();
+                const s2 = document.getElementById('ceStratSel');
+                if (s2 && [...s2.options].some(o => o.value === 'swing_breakout')){ s2.value = 'swing_breakout'; s2.onchange(); }
+            })()""")
+            pg.wait_for_function("CECH.sim && CECH.sim.rules && CECH.sim.rules.buy && CECH.sim.rules.buy.rows.length === 3 && CECH.sim.rules.buy.rows[0].key === 'eztp'", timeout=20000)
+            time.sleep(0.6)
+            ec1 = _cechart()
+            check("#5369~#5371 EZTP 조건식 화면 우측 하단 타점 차트 — 매수·매도 타점 보이고 요약 문구 표시 (미리보기 바로 아래 · 같은 화면)",
+                  ec1["inCond"] is True and ec1["seTabOn"] == "cond" and ec1["maskHidden"] is False
+                  and ec1["markers"] >= 1 and ec1["buys"] >= 1 and ec1["rows"][:3] == ["eztp", "eztp", "eztp"]
+                  and "매수" in ec1["stats"] and "매도" in ec1["stats"] and ec1["painted"] >= 2000
+                  and ec1["rect"]["top"] >= 0 and ec1["rect"]["bottom"] <= ec1["vh"],
+                  str({k: ec1[k] for k in ("markers", "buys", "sells", "stats", "painted", "rect", "vh")})[:300])
+            # 조건 C(종가가 ○원 이상)의 값을 99999999원으로 바꾸면 → 같은 화면 타점이 바로 다시 계산되어 0개로
+            pg.click('#ceList .ce-row >> nth=2')
+            time.sleep(0.5)
+            _setv = pg.evaluate("""(() => { const el = document.getElementById('ezVal'); if (!el) return null;
+                el.value = '99999999'; el.dispatchEvent(new Event('input', {bubbles:true})); return el.value; })()""")
+            _rev0 = ec1["rev"]
+            try:
+                pg.wait_for_function(f"CECH.rev > {_rev0} && CECH.sim && CECH.sim.rules && CECH.sim.rules.buy.rows[2] && CECH.sim.rules.buy.rows[2].params && CECH.sim.rules.buy.rows[2].params.eztp && CECH.sim.rules.buy.rows[2].params.eztp.right.value === 99999999", timeout=15000)
+            except Exception:
+                pass
+            time.sleep(0.5)
+            ec2 = _cechart()
+            check("#5369~#5371 조건을 바꾸면 같은 화면 타점 차트가 즉시 다시 계산 — 조건 C 를 99999999원으로 바꾸자 매수·매도 타점 0개로 갱신",
+                  _setv == "99999999" and ec2["rev"] > _rev0 and ec2["markers"] == 0 and ec2["buys"] == 0 and ec2["sells"] == 0
+                  and ec2["inCond"] is True and ec2["page"] == "strategy" and ec2["seTabOn"] == "cond" and ec2["maskHidden"] is False,
+                  f"rev {_rev0}→{ec2['rev']} markers {ec1['markers']}→{ec2['markers']} stats={ec2['stats'][:90]}")
+            # [되돌리기] → 원래 조건으로 돌리면 차트 타점도 복귀
+            pg.click("#ceRevert")
+            try:
+                pg.wait_for_function(f"CECH.rev > {ec2['rev']} && ((CECH.sim && CECH.sim.markers) || []).length >= {max(1, ec1['markers'])}", timeout=15000)
+            except Exception:
+                pass
+            time.sleep(0.4)
+            ec3 = _cechart()
+            check("#5369~#5371 [되돌리기]로 원래 조건으로 돌리면 같은 화면 타점 차트도 원래 타점으로 복귀",
+                  ec3["rev"] > ec2["rev"] and ec3["markers"] == ec1["markers"] and ec3["buys"] == ec1["buys"],
+                  f"rev {ec2['rev']}→{ec3['rev']} markers {ec2['markers']}→{ec3['markers']}")
+            # 1280 너비에서도 한 화면 — 가로 넘침 0 · 차트가 화면 안에
+            pg.set_viewport_size({"width": 1280, "height": 1024})
+            time.sleep(0.9)
+            ec4 = _cechart()
+            check("#5369~#5371 1280×1024에서도 조건식 화면 안 타점 차트 유지 — 가로 넘침 0 · 캔버스 렌더 · 화면 안",
+                  ec4["docOverflow"] == 0 and ec4["colOverflowX"] <= 0 and ec4["cvDisp"] == "block" and ec4["painted"] >= 1500
+                  and ec4["rect"]["top"] >= 0 and ec4["rect"]["bottom"] <= ec4["vh"]
+                  and ec4["rect"]["left"] >= 0 and ec4["rect"]["right"] <= ec4["vw"]
+                  and ec4["boxH"] >= 100 and ec4["colScroll"] <= 2,
+                  f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} docOv={ec4['docOverflow']}")
+            pg.set_viewport_size({"width": 1680, "height": 1050})
+            time.sleep(0.8)
+        finally:
+            # 원래 조건식으로 복원 — 뒤이어 도는 검사들에 영향이 없게
+            try:
+                _now_ez = jreq("/api/settings")[1]
+                _st_now = _now_ez["strategies"]
+                for _s in _st_now:
+                    if _s["id"] == "swing_breakout":
+                        _s["rule_conditions"]["buy"] = _old_buy_ez
+                jreq("/api/settings", {"strategies": _st_now, "strategy_id": "swing_breakout"})
+                pg.evaluate("refresh()")
+                time.sleep(0.6)
+            except Exception:
+                pass
+
         bt = pg.evaluate("(() => { const bar=document.querySelector('.topbar.topbar1'); const el=document.getElementById('buildTag'); const hv=document.getElementById('hdrVer'); return {tag: !!el, inBar: !!(bar && bar.querySelector('.build-tag')), ver: hv ? hv.textContent.trim() : '', verD: hv ? (hv.dataset.ver || '') : '', sha: hv ? (hv.dataset.sha || '') : '', verCount: bar ? (bar.innerText.toUpperCase().split('V2.0.5').length - 1) : 0}; })()")
         check("#4288-3 날짜 옆 중복 [v2.0.5] 배지 제거 — 상단 바 버전 표시는 좌측 로고 밑 MARKET TERMINAL · v2.0.5 · 커밋 한 곳만",
               (not bt["tag"]) and (not bt["inBar"]) and bt["ver"] == "MARKET TERMINAL · " + bt["verD"] + " · " + bt["sha"] and bt["sha"] != "-" and bt["verCount"] == 1, str(bt))
@@ -2735,8 +2869,9 @@ def t_ui():
         check("5번 차트 우측 눈금 겹침 검사(usedAxis) · 거래대금 눈금 비켜 그리기(#4825 12.5px 눈금 기준 15px 간격)",
               "usedAxis" in src and "Math.abs(u - ly) < 15" in src)
         check("1번·#2862 시뮬레이션(타점) 차트도 메인 차트와 동일 — 휠 날짜 이동·오른쪽 드래그 박스 확대/왼쪽 드래그 축소",
-              'RULE.follow = (start >= maxStart)' in src and "applyPrevDragZoom" in src
-              and 'let kind = "select";' in src and "RULE.selBox" in src)
+              'S.follow = (start >= maxStart)' in src and "applyPrevDragZoom" in src
+              and 'let kind = "select";' in src and "S.selBox" in src
+              and "bindSimChartEvents(cv, box, info, RULE," in src, "")
         check("#866 타점차트 드래그 기준좌표는 mousedown 캔버스 왼쪽(d0.rectLeft) · NaN 가드",
               "geo.rectLeft" not in src and "d0.rectLeft" in src and "Number.isFinite(_sRaw)" in src
               and "Number.isFinite(ns)" in src)

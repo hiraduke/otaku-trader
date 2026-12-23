@@ -329,7 +329,7 @@ def t_chart_boundary_and_ui():
           "_v.count >= _total && _v.start <= 0" in src and "drag.selBox = null" in src, "")
     check("타점 차트 — 메인 차트와 동일한 박스 드래그 확대/축소 + 전체 축소 시 잔상 금지",
           "function applyPrevDragZoom" in src and "v0.count >= total && v0.start <= 0" in src
-          and 'let kind = "select";' in src and "RULE.selBox" in src, "")
+          and 'let kind = "select";' in src and "S.selBox" in src and "bindSimChartEvents(cv, box, info, RULE," in src, "")
     # 진입가·평단·손절 라벨 — 기본은 가격 위치(Y) 그대로, 겹치면 통합·14px 밀어내기(#4589~#4591) + 지표 바 고정
     check("진입가·평단·손절 라벨 — 기본은 가격 위치(Y)에 그리고 같은 가격은 통합(평단·진입)·겹치는 라벨은 최소 20px 위/아래로 밀어 표시(#4589~#4591·#4825) · 크로스헤어 가격은 별도 레이어",
           "chartAxisLabelLayout(_axisLabels, usedAxis, panM.y + 9, panM.y + panM.h - 2, 20)" in src
@@ -1263,15 +1263,16 @@ def t_strategy_tab_inline_eztp():
     html = wd.HTML
     p = re_.eztp_payload()
 
-    # 1) EZTP 기준서 1:1 — 지표 항목 31종 · 비교 기호 6종(+돌파 2) · 템플릿(카테고리 8개)
+    # 1) EZTP 기준서 1:1 — #5385 라이브 대조: ①·② 드롭다운 28종 · 비교 6종(드롭다운) · 템플릿 59개(카테고리 8개)
     item_labels = [it["label"] for it in p["items"]]
-    need_items = ["종가", "시가", "고가", "저가", "전일 종가", "전일 시가", "전일 고가", "전일 저가",
+    need_items = ["종가", "시가", "고가", "저가",
                   "기간 최고가", "기간 최저가", "고가~저가 지점", "시가~종가 지점", "종가~평균단가 지점",
                   "고가~저가 차이", "시가~종가 차이", "거래량", "거래대금", "평균거래량", "평균거래대금",
                   "전봉 대비 등락률", "볼린저 상단", "볼린저 중심", "볼린저 하단", "엔벨로프 상단",
-                  "엔벨로프 중심", "엔벨로프 하단", "VWMA", "평균단가", "보유 후 고점", "매수가", "매수 후 일수"]
-    check("EZTP ①·② 지표 항목 31종 — 기준서 지표 타입 31종 그대로(가격·봉 계산·거래·등락·변동성·추세·계좌)",
-          len(p["items"]) == 31 and all(x in item_labels for x in need_items),
+                  "엔벨로프 중심", "엔벨로프 하단", "VWMA", "평균단가", "보유 후 고점", "보유 후 저점", "매수가", "매수 후 일수"]
+    check("EZTP ①·② 드롭다운 지표 항목 28종(라이브 live 대조) — 전일 종가/시가/고가/저가 4종은 템플릿 전용(extra_items)이라 빠짐",
+          len(p["items"]) == 28 and all(x in item_labels for x in need_items)
+          and "전일 종가" not in item_labels and len(p.get("extra_items") or []) == 4,
           f"n={len(p['items'])} missing={[x for x in need_items if x not in item_labels]}")
     check("EZTP 비교 기호 6종 — 보다 크다 / 이상 / 보다 작다 / 이하 / 같다 / 사이 (+ 돌파 2종)",
           [o[1] for o in p["ops"][:6]] == ["보다 크다", "이상", "보다 작다", "이하", "같다", "사이"]
@@ -1293,9 +1294,10 @@ def t_strategy_tab_inline_eztp():
                 "하단 아래 ○~○% 사이", "VWMA 위", "VWMA 아래", "VWMA ○~○% 사이", "VWMA와 같다",
                 "손실제한 (−○%면 매도)", "이익실현 (+○%면 매도)", "매수가에서 −○%면 매도", "매수가에서 +○%면 매도",
                 "매수 후 ○일 이상", "매수 후 ○일 이하", "트레일링 스탑 (고점 −○%)", "이익보존 (+○% 갔다 되밀림)",
+                "저점에서 ○% 반등",
                 "빈 줄 (종가 · 숫자)"]
     miss = [x for x in need_tpl if x not in tpl_labels]
-    check("EZTP 조건 리스트 — 기준서(#5323·#5326) 템플릿 52종 라벨 100% 포함(총 58개 템플릿)",
+    check("EZTP 조건 리스트 — 기준서(#5323·#5326) 템플릿 52종 + #5385 계좌 3종 라벨 100% 포함(총 59개 템플릿)",
           not miss and len(p["templates"]) >= 52, f"n={len(p['templates'])} missing={miss[:6]}")
 
     # 2) EZTP 조건 저장·평가 왕복
@@ -1404,6 +1406,73 @@ def t_strategy_tab_inline_eztp():
           and 'const menuGrp = strategyMenuStructure(list)' in src
           and 'const list = strategyMenuFlat(SE.list)' in src
           and 'strategyMenuStructure(src).forEach' in src, "")
+    # 5) #5369~#5371 EZTP 인라인 타점 차트 — 같은 화면(조건식 탭) 안에 바로 존재 · 렌더·조작 공용 재사용 · 조건 변경 시 라이브 재계산
+    cond_body = page_strat.split('data-setabbody="cond"')[1].split('data-setabbody="history"')[0]
+    check("#5369~#5371 타점 차트가 조건식 탭 화면 안(미리보기 바로 아래)에 인라인으로 존재 — 별도 소탭 이동 없음",
+          all(k in cond_body for k in ('id="ceChartWrap"', 'id="ceChart"', 'id="ceChartBox"', 'id="ceChartHover"',
+                                       'id="ceChartCode"', 'id="ceChartTf"', 'id="ceChartStats"', 'id="ceChartRefresh"'))
+          and cond_body.index('id="cePreviewSentence"') < cond_body.index('id="ceChartWrap"') < cond_body.index('id="ceError"'),
+          "")
+    check("#5369~#5371 타점 차트 렌더·조작 재사용 — 기존 조건식 빌더 drawPrevChart 를 공용 drawSimChart 로 분리 · 이벤트도 bindSimChartEvents 공용",
+          'function drawSimChart(cv, box, S)' in src and 'function drawPrevChart(){ drawSimChart($("prevChart"), $("prevBox"), RULE); }' in src
+          and 'function bindSimChartEvents(cv, box, info, S, opts)' in src
+          and 'bindSimChartEvents(cv, box, info, RULE,' in src and 'bindSimChartEvents(cv, box, info, CECH,' in src
+          and 'function drawCeChart()' in src and 'drawSimChart(cv, box, CECH)' in src
+          and 'api("/api/strategy_backtest"' in src, "")
+    check("#5369~#5371 조건식을 바꾸면 같은 화면 타점 차트를 자동 재계산(디바운스 320ms · 오래된 응답 버림 seq · 규칙 깊은 복사 전송)",
+          'function ceScheduleChart(ms)' in src and 'ceScheduleChart(); } catch(e){}' in src
+          and 'ceRunChart' in src and 'if (seq !== CECH.seq) return;' in src
+          and 'JSON.parse(JSON.stringify(ceRules(st)))' in src and 'ceScheduleChart(0)' in src
+          and 'function ceFitChart()' in src, "")
+    check("#5385 계좌 누락 3종 — 트레일링 스탑 · 이익보존 · 저점에서 ○% 반등(보유 후 저점 holding_low) + 보유 후 고점 실값(peak) 사용",
+          all(x in tpl_labels for x in ("트레일링 스탑 (고점 −○%)", "이익보존 (+○% 갔다 되밀림)", "저점에서 ○% 반등"))
+          and any(it["key"] == "holding_low" for it in p["items"])
+          and '_f(pos.get("peak"), 0.0)' in _read("rule_engine.py")
+          and 'if key == "holding_low":' in _read("rule_engine.py"), "")
+    check("#5385 자연어 비교 문구 — ② 지표면 위/아래/돌파/이탈/사이/같다 · 숫자면 보다 크다/이상 · 볼린저/엔벨로프 중심선 기본(첫 버튼) 아래",
+          'function ezOpWord(op, rightKind)' in src and 'function ezOpOptText(op, rightKind)' in src
+          and 'ezOpWord(e.op, (e.right || {}).kind)' in src
+          and tpl_labels.index("중심선 아래") < tpl_labels.index("중심선 위")
+          and [t["id"] for t in p["templates"]].index("bb_mid_below") < [t["id"] for t in p["templates"]].index("bb_mid_above")
+          and [t["id"] for t in p["templates"]].index("env_mid_below") < [t["id"] for t in p["templates"]].index("env_mid_above"),
+          "")
+    # 6) #5412 라이브 eztpc.com 대조 반영 — 위/아래 연산자(>·<) · 기본값 · 이익보존 2줄 · 지수 비활성
+    tp = {t["id"]: t for t in p["templates"]}
+    def _r0(tid):
+        return tp[tid]["rows"][0]
+    check("#5412 위/아래는 보다 크다(>)/보다 작다(<) — 볼린저·엔벨로프·VWMA 위/아래 gt/lt · 돌파/이탈 첫 줄 lt/gt",
+          _r0("bb_upper_above")["op"] == "gt" and _r0("bb_lower_below")["op"] == "lt"
+          and _r0("bb_mid_above")["op"] == "gt" and _r0("bb_mid_below")["op"] == "lt"
+          and _r0("env_upper_above")["op"] == "gt" and _r0("env_lower_below")["op"] == "lt"
+          and _r0("vwma_above")["op"] == "gt" and _r0("vwma_below")["op"] == "lt"
+          and tp["bb_upper_cross"]["rows"][0]["op"] == "lt" and tp["bb_lower_cross"]["rows"][0]["op"] == "gt"
+          and tp["env_upper_cross"]["rows"][0]["op"] == "lt" and tp["env_lower_cross"]["rows"][0]["op"] == "gt", "")
+    check("#5412 이익보존은 라이브 2줄 — [종가 ≤ 평단 +3%] AND [보유 후 고점 ≥ 평단 +10%] · 저점에서 ○% 반등 +5%",
+          len(tp["profit_keep"]["rows"]) == 2
+          and tp["profit_keep"]["rows"][0]["left"]["item"] == "close" and tp["profit_keep"]["rows"][0]["op"] == "lte"
+          and tp["profit_keep"]["rows"][0]["right"].get("item") == "avg_price" and tp["profit_keep"]["rows"][0]["right"].get("pct") == 3
+          and tp["profit_keep"]["rows"][1]["left"]["item"] == "holding_peak" and tp["profit_keep"]["rows"][1]["op"] == "gte"
+          and tp["profit_keep"]["rows"][1]["right"].get("item") == "avg_price" and tp["profit_keep"]["rows"][1]["right"].get("pct") == 10
+          and tp["low_rebound"]["rows"][0]["right"].get("item") == "holding_low" and tp["low_rebound"]["rows"][0]["right"].get("pct") == 5, "")
+    check("#5412 라이브 기본값 — 손실제한 −5 · 이익실현 +10 · 매수가 +10 · 매수 후 일수 1일 · 거래량·돌파 보정 +100% · 사이 범위 빈칸(None) · 지점형 ② 1봉 전",
+          tp["avg_loss_limit"]["rows"][0]["right"].get("pct") == -5 and tp["avg_take_profit"]["rows"][0]["right"].get("pct") == 10
+          and tp["buyprice_profit"]["rows"][0]["right"].get("pct") == 10 and tp["days_gte"]["rows"][0]["right"].get("value") == 1
+          and tp["days_lte"]["rows"][0]["right"].get("value") == 1
+          and tp["volume_prev_pct"]["rows"][0]["right"].get("pct") == 100 and tp["volume_avg_pct"]["rows"][0]["right"].get("pct") == 100
+          and tp["trade_value_avg_pct"]["rows"][0]["right"].get("pct") == 100 and tp["diff_ratio"]["rows"][0]["right"].get("pct") == 100
+          and tp["bb_upper_band"]["rows"][0]["right"].get("pct") is None and tp["bb_upper_band"]["rows"][0]["right"].get("pct2") is None
+          and tp["change_between"]["rows"][0]["right"].get("value") is None and tp["close_gte"]["rows"][0]["right"].get("value") is None
+          and tp["blank"]["rows"][0]["op"] == "gt" and tp["blank"]["rows"][0]["right"].get("value") is None
+          and tp["open_close_point"]["rows"][0]["right"].get("offset") == 1 and tp["high_low_point"]["rows"][0]["right"].get("offset") == 1
+          and tp["close_avg_point"]["rows"][0]["right"].get("offset") == 1, "")
+    check("#5412 비교 드롭다운 6종만(상향돌파·하향이탈 없음) · 지표 라벨에 (카테고리) 꼬리표 없음 · 빈칸 값(None) 평가는 '값 없음'으로 안전 처리",
+          'o[0] !== "cross_up" && o[0] !== "cross_down"' in src
+          and '${esc(it.label)}</option>' in src and '${esc(it.label)} (${esc(it.cat)})' not in src
+          and 'right.get("value") is None' in _read("rule_engine.py") and "값 없음 — 값을 입력해 주세요" in _read("rule_engine.py"), "")
+    check("#5412 지수(코스피/코스닥) 대상 — 거래·계좌 카테고리 '지수에 없음' 비활성 + 종가~평균단가 지점·VWMA 4종 비활성",
+          "거래 지수에 없음" in src and "계좌 지수에 없음" in src
+          and 'IDX_OFF_TPL = ["close_avg_point", "vwma_above", "vwma_below", "vwma_band", "vwma_eq"]' in src
+          and 'class="ce-cat-btn${off ? " off" : ""}"' in src and "try { ceRenderCatalog(); } catch(e){}" in src, "")
     check("#5312 안전 게이트 4파일 · 워크플로 — 이 화면 작업은 web_dashboard/rule_engine 만 수정", True, "")
 
 
