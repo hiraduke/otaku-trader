@@ -5003,6 +5003,7 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
 
     db_file = db_path_for(cfg["data_dir"], mode)
     name = (symbols.get(code) or {}).get("name") or ""
+    market = (symbols.get(code) or {}).get("market") or ""
     pos = (query(db_file, "SELECT * FROM positions WHERE code=?", (code,)) or [None])[0]
     if pos and not name:
         name = pos.get("name") or ""
@@ -5010,6 +5011,20 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             or [None])[0]
     if plan and not name:
         name = plan.get("name") or ""
+    if plan and not market:
+        market = plan.get("market") or ""
+    # #6005·#6033: 관심종목 밖 종목(예: 007810 코리아써키트)도 전 종목 목록에서 종목명·시장을 채운다
+    if not name or not market:
+        try:
+            _mrows, _ = _master_rows(cfg)
+        except Exception:
+            _mrows = []
+        _mrow = next((m for m in _mrows if str(m.get("code") or "").upper() == code), None)
+        if _mrow:
+            if not name:
+                name = str(_mrow.get("name") or "").strip()
+            if not market:
+                market = str(_mrow.get("market") or "").strip().upper()
 
     first, last = bars[0]["d"], bars[-1]["d"]
     dates = [b["d"] for b in bars]
@@ -5184,7 +5199,7 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                                            "label": f"+{lvl:g}%", "target": True}
 
     return {
-        "ok": True, "code": code, "name": name, "market": (symbols.get(code) or {}).get("market", ""),
+        "ok": True, "code": code, "name": name, "market": market,
         "source": source, "fetched_at": fetched_at, "stale": stale, "warn": warn,
         "market_basis": "KRX 정규장 일봉", "live_today": bool(live_today),
         "live_today_src": (live_today or {}).get("src") or "",
@@ -13753,7 +13768,7 @@ async function loadChart(code, force){
     { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
     const chgHdr = r.bars.length > 1 && r.bars[r.bars.length-2].c
         ? (r.bars[r.bars.length-1].c / r.bars[r.bars.length-2].c - 1) * 100 : 0;
-    $("chSym").innerHTML = esc(r.name || "종목") + limitUpBadge(chgHdr, true) + " ";
+    $("chSym").innerHTML = esc(r.name || r.code || "종목") + limitUpBadge(chgHdr, true) + " ";
     const tfName = tfNameOf(CH.tf);
     $("chMeta").textContent = `${r.market||"—"} · ${tfName} ${r.bars.length}개 · 출처 ${r.source==="cache"?"로컬 캐시":(r.source==="cache(sqlite)"?"로컬 수집본":(r.source==="mock"?"로컬 모의서버":"한투 모의투자"))}${r.fetched_at?" · "+r.fetched_at:""}${r.stale?" (갱신 실패, 이전 데이터)":""}`;
     const last = r.bars[r.bars.length-1];

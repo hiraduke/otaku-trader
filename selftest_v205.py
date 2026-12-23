@@ -481,6 +481,74 @@ console.log(JSON.stringify(ticks.map(t => t.text)));
         print("  SKIP  Node 없음 — rrAxisTicks JS 실행 생략")
 
 
+# ---------------------------------------------------------------- 4. 차트 종목명·시장 표시 폴백 (#6005·#6033)
+def t_chart_symbol_name_fallback():
+    print("\n[4] 차트 종목명·시장 표시 — 관심종목 밖 종목도 전 종목 목록에서 이름·시장 채움 (#6005·#6033)")
+    import datetime as _dt
+    import web_dashboard as wd
+    import data_collector as dc
+    src = _read("web_dashboard.py")
+    check("차트 헤더 종목명 폴백 — r.name → r.code → '종목' 순서 (loadChart)",
+          'esc(r.name || r.code || "종목")' in src, "")
+    wl_path = os.path.join(HERE, "defaults", "watchlist.example.json")
+    wl_doc = json.load(open(wl_path, encoding="utf-8"))
+    wl_codes = {str(s.get("code") or "") if isinstance(s, dict) else str(s)
+                for s in (wl_doc.get("symbols") or [])}
+    check("관심종목 예시 — 059270 해성에어로보틱스 포함 · 007810 코리아써키트 미포함",
+          "059270" in wl_codes and "007810" not in wl_codes, "")
+
+    tmp = tempfile.mkdtemp(prefix="otk_v205_symname_")
+    try:
+        wl = os.path.join(tmp, "watchlist.json")
+        shutil.copyfile(wl_path, wl)
+        data_dir = os.path.join(tmp, "data")
+        os.makedirs(data_dir, exist_ok=True)
+
+        # 전 종목 목록(수집 캐시 symbols)에 관심종목 + 관심종목 밖 007810 코리아써키트(KOSPI)
+        uni = [{"code": s["code"], "name": s.get("name") or "", "market": s.get("market") or ""}
+               for s in (wl_doc.get("symbols") or []) if isinstance(s, dict) and s.get("code")]
+        uni.append({"code": "007810", "name": "코리아써키트", "market": "KOSPI"})
+        dc.save_universe(dc.cache_db_path(data_dir), uni)
+
+        class FakeMarket:
+            mock_base = "http://mock"
+            dir = tmp
+            def chart_bars(self, code, days=300):
+                out, d, px = [], _dt.date(2026, 8, 3), 10000.0
+                while len(out) < 80:
+                    if d.weekday() < 5:
+                        px += 25.0
+                        out.append({"d": d.strftime("%Y%m%d"), "o": px - 20, "h": px + 30,
+                                    "l": px - 40, "c": px, "v": 100000.0 + len(out) * 100,
+                                    "t": px * 100000.0})
+                    d += _dt.timedelta(days=1)
+                return (out[-days:] if days < len(out) else out), "mock", "", False, ""
+            def cached_quote(self, code, max_age=180.0):
+                return None
+
+        cfg = {"data_dir": data_dir, "watchlist": wl, "market": FakeMarket()}
+        old_master = dict(wd._SYM_MASTER)
+        old_refresh = wd._refresh_master_async
+        wd._SYM_MASTER.update({"at": 0.0, "rows": [], "err": "", "busy": False})
+        wd._refresh_master_async = lambda *a, **k: None
+        try:
+            r_in = wd.build_chart(cfg, "059270", "dry", days=120, tf="D")
+            r_out = wd.build_chart(cfg, "007810", "dry", days=120, tf="D")
+        finally:
+            wd._refresh_master_async = old_refresh
+            wd._SYM_MASTER.clear()
+            wd._SYM_MASTER.update(old_master)
+        check("관심종목 안 종목(059270) — 차트 응답 name=해성에어로보틱스 · market=KOSDAQ 유지",
+              r_in.get("name") == "해성에어로보틱스" and r_in.get("market") == "KOSDAQ",
+              f"name={r_in.get('name')!r} market={r_in.get('market')!r}")
+        check("관심종목 밖 종목(007810 코리아써키트) — 전 종목 목록에서 name=코리아써키트 · market=KOSPI 채움 (#6005·#6033)",
+              r_out.get("name") == "코리아써키트" and r_out.get("market") == "KOSPI"
+              and r_out.get("name") not in ("", "종목"),
+              f"name={r_out.get('name')!r} market={r_out.get('market')!r}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def t_ui_polish_static():
     print("\n[후속 PR] UI 보완 — 선택 버튼 채움·계좌 표 3열·종목 코드 제거·매매 로그 순서·최대 폭·표 탭 고정")
     src = _read("web_dashboard.py")
@@ -2038,6 +2106,7 @@ def main():
     t_dash_auth()
     t_strategy_rule_crud()
     t_chart_boundary_and_ui()
+    t_chart_symbol_name_fallback()
     t_ui_polish_static()
     t_strategy_edit_phase1()
     t_strategy_edit_phase2()
