@@ -9137,6 +9137,23 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <div class="ce-sent-h">미리보기 <span class="sub" id="cePreviewSide">아래를 모두 충족하면 매수 신호</span></div>
             <div class="ce-preview-body" id="cePreviewSentence"></div>
           </div>
+          <!-- #5369~#5371: 타점 차트를 조건식과 같은 화면(우측 하단) 안에 바로 둔다 — 조건을 바꿀 때마다 다시 계산 -->
+          <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
+            <div class="ce-chart-bar">
+              <span class="ce-chart-h" title="조건식을 바꾸면 이 차트의 매수·매도 타점이 바로 다시 계산됩니다">타점 차트 <span class="sub">조건을 바꾸면 바로 갱신</span></span>
+              <select id="ceChartCode" title="미리보기 테스트 종목"></select>
+              <span class="ce-tfseg" id="ceChartTf" role="group" aria-label="타점 차트 봉 주기">
+                <button type="button" data-cetf="1m" title="1분봉">1분봉</button>
+                <button type="button" data-cetf="5m" title="5분봉">5분봉</button>
+                <button type="button" data-cetf="D" class="on" title="일봉">일봉</button>
+              </span>
+              <span class="ce-chart-stats" id="ceChartStats" title="지금 조건식으로 계산한 타점 요약"></span>
+              <span class="grow"></span>
+              <button type="button" class="btn ghost xs" id="ceChartRefresh" title="지금 조건식으로 바로 다시 계산">↻ 다시 계산</button>
+            </div>
+            <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas></div>
+            <div class="ce-chart-hover" id="ceChartHover"><span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·가격·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
+          </div>
           <div class="se-err" id="ceError" hidden></div>
           <div class="ce-detail-foot">
             <span class="msg" id="ceMsg">조건 스위치는 누르면 바로 저장됩니다</span>
@@ -9820,9 +9837,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-cat summary span{color:var(--muted);font-size:10.5px;margin-left:3px}
 .ce-cat-btn{display:block;width:100%;text-align:left;background:#12171d;border:1px solid var(--line);border-radius:4px;color:#d6dbe2;font-size:11.5px;padding:4px 6px;margin:2px 0;cursor:pointer;line-height:1.4}
 .ce-cat-btn:hover{border-color:#5b8fd6;background:#16243a}
+.ce-cat-btn.off{opacity:.32;cursor:default;pointer-events:none;filter:grayscale(.4)}
+.ce-ezoff{font-style:normal;font-weight:400;font-size:10px;color:#e0c07a;margin-left:4px}
+.ce-cat summary .ce-ezoff{color:#e0c07a}
 .ce-cat-btn small{display:block;color:var(--muted);font-size:10px;line-height:1.35;margin-top:1px}
 /* 오른쪽 세부 설정 + 읽는 문장 */
-.ce-detail{flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:7px}
+.ce-detail{flex:1 1 200px;min-height:110px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:7px}
 .ce-sec{border:1px solid var(--line);border-radius:5px;background:#12171d;padding:7px 9px;display:flex;flex-direction:column;gap:6px}
 .ce-sec-h{font-size:12px;font-weight:600;color:#dbe7f5;display:flex;gap:6px;align-items:center}
 .ce-sec-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
@@ -9967,6 +9987,31 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-preview-body{font-size:11.5px;color:#cbd5e1;line-height:1.6;margin-top:2px}
 .ce-preview-body .ce-join-kr{color:#e0c07a}
 .ce-preview-body b{color:#9cc4f0}
+/* #5369~#5371 조건식 화면 안(우측 하단) 인라인 타점 차트 */
+.ce-detail-col{overflow-y:auto}
+.ce-chart{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
+.ce-chart-bar{display:flex;align-items:center;gap:6px;padding:4px 10px;flex:0 0 auto;flex-wrap:wrap}
+.ce-chart-h{font-size:12px;font-weight:600;color:#dbe7f5;display:inline-flex;gap:6px;align-items:baseline;white-space:nowrap}
+.ce-chart-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
+.ce-chart-bar select{font-size:11.5px;padding:2px 5px;max-width:168px;margin:0}
+.ce-chart-stats{font-size:11px;color:#9fb4cc;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ce-chart-stats.err{color:#ffb3bd}
+.ce-chart-box{position:relative;flex:0 0 auto;height:180px;border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
+.ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
+.ce-chart-hover{flex:0 0 auto;padding:3px 10px;font-size:10.5px;color:#8b929b;border-top:1px solid #1a222c;line-height:1.5;max-height:56px;overflow-y:auto}
+.ce-detail-col .ce-sentence{max-height:84px}
+.ce-chart-hover b{color:#cbd5e1}
+.ce-chart-hover .row{display:block}
+.ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
+/* 오른쪽 칸 실제 높이에 맞춰 타점 차트 높이를 단계적으로 줄인다 (1280×1024 · 1280×800에서도 한 화면에 유지) */
+.ce-detail-col.ce-fit-lg .ce-chart-box{height:150px}
+.ce-detail-col.ce-fit-lg .ce-sentence{max-height:74px}
+.ce-detail-col.ce-fit-lg .ce-chart-hover{max-height:40px}
+.ce-detail-col.ce-fit-sm .ce-chart-box{height:110px}
+.ce-detail-col.ce-fit-sm .ce-sentence{display:none}
+.ce-detail-col.ce-fit-sm .ce-chart-hover{max-height:22px;overflow:hidden}
+.ce-detail-col.ce-fit-sm .ce-detail{min-height:90px}
+.ce-detail-col.ce-fit-sm .ce-formula{padding:4px 10px}
 .ce-ezrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;color:#d6dbe2}
 .ce-ezrow .ce-dot{width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:#1d334d;color:#9cc4f0;flex:0 0 auto}
 .ce-ezrow .ce-dot.two{background:#3a2c1d;color:#e0c07a}
@@ -16014,36 +16059,37 @@ async function runBacktest(){
     if (RULE.pending){ RULE.pending = false; runBacktest(); }
   }
 }
-function drawPrevChart(){
-  const cv = $("prevChart"), box = $("prevBox"); if (!cv || !box) return;
-  const r = RULE.sim;
-  const W = Math.max(300, box.clientWidth - 2), H = Math.max(260, box.clientHeight - 2);
+/* #5369~#5371: 타점 차트 렌더 공용화 — 기존 조건식 빌더(RULE)와 EZTP 인라인 화면(CECH)이 같은 캔버스 렌더를 쓴다 */
+function drawSimChart(cv, box, S){
+  if (!cv || !box) return;
+  const r = S.sim;
+  const W = Math.max(300, box.clientWidth - 2), H = Math.max(S.minH || 260, box.clientHeight - 2);
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   cv.style.width = W + "px"; cv.style.height = H + "px";
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   if (!r || !r.bars || !r.bars.length){
     g.fillStyle = "#6f7885"; g.font = "12px sans-serif"; g.textAlign = "center";
-    g.fillText("종목과 조건식을 고르면 과거 봉에 바로 시뮬레이션합니다.", W / 2, H / 2);
-    RULE._geom = null; paintOxPanel(null); return;
+    g.fillText(S.emptyText || "종목과 조건식을 고르면 과거 봉에 바로 시뮬레이션합니다.", W / 2, H / 2);
+    S._geom = null; if (S.oxPanel !== false){ try{ paintOxPanel(null); }catch(e){} } return;
   }
   const allBars = r.bars, totalAll = allBars.length;
   const PL = PREV_CHART_PL, PR = PREV_CHART_PR, PT = 10, PB = 20;
   const defCount = Math.max(40, Math.min(totalAll, Math.min(240, Math.round((W - 70) / 4.2))));
-  if (!RULE.view || RULE.view.total !== totalAll || RULE.view.sim !== (r.code || "")){
-    RULE.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
-    RULE.follow = true;
-    RULE.selBox = null;
+  if (!S.view || S.view.total !== totalAll || S.view.sim !== (r.code || "")){
+    S.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
+    S.follow = true;
+    S.selBox = null;
   }
   // v2.0.4 #866: 드래그 계산이 어긋나도 뷰가 NaN·범위 밖이 되어 차트가 통째로 비지 않게 항상 유한한 정수로 보정
   // #1776-2: 최대 확대(최소 표시 봉 수)는 차트 폭에 맞춰 정해 봉 간격이 몸통 크기에 비해 과하게 넓어지지 않게 한다
-  const _cRaw = Number(RULE.view.count), _sRaw = Number(RULE.view.start);
+  const _cRaw = Number(S.view.count), _sRaw = Number(S.view.start);
   const minCount = Math.min(totalAll, prevMinBars(W - PL - PR));
-  RULE.view.count = Math.max(minCount, Math.min(totalAll, Math.round(Number.isFinite(_cRaw) && _cRaw > 0 ? _cRaw : defCount)));
-  const _maxStart = Math.max(0, totalAll - RULE.view.count);
-  if (RULE.follow) RULE.view.start = _maxStart;
-  RULE.view.start = Math.max(0, Math.min(Math.round(Number.isFinite(_sRaw) ? _sRaw : _maxStart), _maxStart));
-  const vs = RULE.view.start, N = RULE.view.count;
+  S.view.count = Math.max(minCount, Math.min(totalAll, Math.round(Number.isFinite(_cRaw) && _cRaw > 0 ? _cRaw : defCount)));
+  const _maxStart = Math.max(0, totalAll - S.view.count);
+  if (S.follow) S.view.start = _maxStart;
+  S.view.start = Math.max(0, Math.min(Math.round(Number.isFinite(_sRaw) ? _sRaw : _maxStart), _maxStart));
+  const vs = S.view.start, N = S.view.count;
   const bars = allBars.slice(vs, vs + N);
   bars.prevDate = (vs > 0 && allBars[vs-1]) ? allBars[vs-1].d : "";
   const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
@@ -16059,7 +16105,7 @@ function drawPrevChart(){
   if (!isFinite(hi) || !isFinite(lo)) return;
   const pad = (hi - lo) * 0.08 || hi * 0.02 || 1;
   // v2.0.3: 시뮬레이션 차트도 Y축 세로 드래그(가격 세로 폭) · 더블클릭 자동 맞춤
-  const ys = Math.max(0.3, Math.min(6, Number(RULE.yScale || 1)));
+  const ys = Math.max(0.3, Math.min(6, Number(S.yScale || 1)));
   const mid = (hi + lo) / 2;
   const yTop0 = hi + pad, yBot0 = Math.max(0, lo - pad);
   const yTop = Math.max(mid + 1e-9, mid + (yTop0 - mid) / ys);
@@ -16110,10 +16156,10 @@ function drawPrevChart(){
       if (slot > 7){ g.fillText(txt, x, ly); labelPos.push({side: "sell", x: Math.round(x), y: Math.round(ly), row, text: txt}); }
     }
   });
-  RULE._markerLabels = labelPos;
+  S._markerLabels = labelPos;
   g.fillStyle = "#627086"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
   // v2.0.4 #847: 일봉·주봉·월봉 하단 축에 년도 포함 · #898: 분봉=정시/30분 등 · 일/주/월봉=월초/분기초/연초 등 라운드 피겨
-  const tfP = (r.tf || RULE.tf || "D");
+  const tfP = (r.tf || S.tf || "D");
   const fmtD = d => d.length >= 12 ? d.slice(8, 10) + ":" + d.slice(10, 12)
       : (tfP === "M" ? d.slice(0, 4) + "." + d.slice(4, 6) : d.slice(0, 4) + "." + d.slice(4, 6) + "." + d.slice(6, 8));
   const labWP = g.measureText(fmtD(bars[bars.length - 1].d)).width;
@@ -16128,14 +16174,14 @@ function drawPrevChart(){
       g.fillText(fmtD(bars[i].d), lx, H - 6);
     }
   }
-  const h = RULE.hover;
+  const h = S.hover;
   if (h != null && h >= vs && h < vs + N){
     const x = X(h - vs); g.save(); g.strokeStyle = "rgba(220,230,250,.4)"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT + plotH); g.stroke(); g.restore();
     g.fillStyle = "#5f87b8"; g.beginPath(); g.arc(x, Y(bars[h - vs].c), 3, 0, Math.PI * 2); g.fill();
   }
   // 십자선 가격 + 등락률 — #1776-1: 우측 가격축 여백 안에 작은 배경 태그로 그려 가격축 숫자와 겹치거나 오른쪽 끝에서 잘리지 않게 한다
-  if (h != null && h >= vs && h < vs + N && RULE.hoverY != null && RULE.hoverY >= PT && RULE.hoverY <= PT + plotH){
-    const hy = RULE.hoverY;
+  if (h != null && h >= vs && h < vs + N && S.hoverY != null && S.hoverY >= PT && S.hoverY <= PT + plotH){
+    const hy = S.hoverY;
     g.save(); g.strokeStyle = "rgba(220,230,250,.22)"; g.setLineDash([2, 3]);
     g.beginPath(); g.moveTo(PL, hy); g.lineTo(PL + plotW, hy); g.stroke(); g.setLineDash([]);
     const pv = yBot + (PT + plotH - hy) / plotH * (yTop - yBot);
@@ -16153,8 +16199,8 @@ function drawPrevChart(){
     g.restore();
   }
   // #2862 타점 차트 — 메인 차트와 같은 반투명 드래그 선택 박스(오른쪽=확대 / 왼쪽=축소)
-  if (RULE.selBox){
-    const sb = RULE.selBox;
+  if (S.selBox){
+    const sb = S.selBox;
     const sx0 = Math.max(PL, Math.min(PL + plotW, Math.min(sb.x0, sb.x1)));
     const sx1 = Math.max(PL, Math.min(PL + plotW, Math.max(sb.x0, sb.x1)));
     if (sx1 - sx0 > 1){
@@ -16175,8 +16221,8 @@ function drawPrevChart(){
       g.restore();
     }
   }
-  RULE._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot};
-  try{ paintOxPanel((RULE.hover != null && r.bars[RULE.hover]) ? r.bars[RULE.hover] : r.bars[r.bars.length - 1]); }catch(e){}
+  S._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot};
+  if (S.oxPanel !== false){ try{ paintOxPanel((S.hover != null && r.bars[S.hover]) ? r.bars[S.hover] : r.bars[r.bars.length - 1]); }catch(e){} }
   // ---- 하단 거래대금 막대 (양봉 붉은 / 음봉 푸른 · 100억 기준선)
   const volTop = PT + plotH + 6;
   const tv = bars.map(b => (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0));
@@ -16209,55 +16255,17 @@ function drawPrevChart(){
   g.textAlign = "right";
   g.fillText("최대 " + Math.round(tvMax / 1e8).toLocaleString("ko-KR") + "억", PL + plotW - 3, volTop + 10);
 }
-(async function initPrevChartEvents(){
-  const cv = $("prevChart"), info = $("prevHover"), box = $("prevBox");
-  if (!cv || !box || !info) return;
-  const hint = `<span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·종가·등락률·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`;
-  cv.addEventListener("mousemove", (ev) => {
-    const r = RULE.sim; if (!r || !r.bars || !r.bars.length) return;
-    const geo = RULE._geom; if (!geo) return;
-    if (RULE._drag){
-      const d0 = RULE._drag, total = r.bars.length;
-      if (d0.kind === "yzoom"){
-        const dy = ev.clientY - d0.y;
-        RULE.yScale = Math.max(0.3, Math.min(6, d0.ys * Math.exp(dy / 200)));
-        drawPrevChart(); return;
-      }
-      // #2862·#2884: 타점 차트도 메인 차트와 동일 — 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소
-      const dx = ev.clientX - d0.x;
-      if (Math.abs(dx) <= 4) return;
-      d0.moved = true;
-      d0.dir = dx > 0 ? 1 : -1;
-      if (dx < 0){
-        // 이미 전체 축소된 상태(더 축소 불가)에서는 선택 박스(잔상)를 표시하지 않는다
-        const v0 = RULE.view || {start: 0, count: total};
-        if (v0.count >= total && v0.start <= 0){
-          d0.selBox = null;
-          if (RULE.selBox){ RULE.selBox = null; drawPrevChart(); }
-          return;
-        }
-      }
-      const rect = cv.getBoundingClientRect();
-      const x0 = Math.max(geo.PL, Math.min(geo.PL + geo.plotW, d0.x - rect.left));
-      const x1 = Math.max(geo.PL, Math.min(geo.PL + geo.plotW, ev.clientX - rect.left));
-      d0.selBox = {x0: Math.min(x0, x1), x1: Math.max(x0, x1), dir: dx > 0 ? 1 : -1};
-      RULE.selBox = d0.selBox;
-      drawPrevChart(); return;
-    }
-    const rect = cv.getBoundingClientRect();
-    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
-    let i = Math.floor((x - geo.PL) / geo.slot);
-    if (i < 0) i = 0; if (i >= geo.N) i = geo.N - 1;
-    RULE.hover = geo.vs + i; RULE.hoverY = y; drawPrevChart();
-    const b = r.bars[RULE.hover], prev = r.bars[RULE.hover - 1];
+function drawPrevChart(){ drawSimChart($("prevChart"), $("prevBox"), RULE); }
+function prevHoverHtml(r, b, idx){
+    const prev = r.bars[idx - 1];
     const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
     const dd = b.d && b.d.length >= 12 ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}` : `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)}`;
     const fmt = v => v == null ? "—" : Number(v).toLocaleString("ko-KR", {maximumFractionDigits: 2});
     const evRow = (label, items, okAll, first) => `<div class="row" style="margin-top:${first ? 4 : 2}px"><b>${label} 조건식</b> <span class="${okAll ? "ok" : "no"}">${okAll ? "O 만족" : "X 불만족"}</span></div>` +
       (items || []).map(it => `<div class="row"><span class="${it.ok ? "ok" : "no"}">[${esc(it.id)}] ${it.ok ? "O" : "X"}</span> ${esc(it.text)}</div>`).join("");
     const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
-    const mk = (r.markers || []).find(m => m.i === RULE.hover);
-    const trd = mk ? (r.trades || []).find(t => (mk.side === "buy" ? t.entry_idx === RULE.hover : t.exit_idx === RULE.hover)) : null;
+    const mk = (r.markers || []).find(m => m.i === idx);
+    const trd = mk ? (r.trades || []).find(t => (mk.side === "buy" ? t.entry_idx === idx : t.exit_idx === idx)) : null;
     // 예상 수익금액: 현재 전략의 1회 진입금액으로 진입했다고 보고 계산 (수수료·세금 0.23% 반영)
     let amt = null;
     if (mk && mk.side === "sell" && trd && trd.entry_price){
@@ -16270,16 +16278,61 @@ function drawPrevChart(){
         (mk.side === "sell" && mk.pnl_pct != null ? ` · <span style="color:${mk.pnl_pct >= 0 ? "#d4909c" : "#9db2c8"}">${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%</span>` : "") +
         (amt != null ? ` <span style="color:${amt >= 0 ? "#d4909c" : "#9db2c8"}">(${amt >= 0 ? "+" : "−"}${Math.abs(amt).toLocaleString("ko-KR")}원)</span>` : "") +
         (trd && trd.reason ? ` <span style="color:#8b929b;font-weight:500">· ${esc(String(trd.reason).slice(0, 60))}</span>` : "") + `</div>` : "";
-    info.innerHTML = mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
+    return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
       `<div class="row">시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>`;
+}
+
+/* #5369~#5371: 타점 차트 조작(휠 이동·드래그 확대/축소·세로 폭·터치·호버) 공용 — prevChart(RULE)와 EZTP 인라인 차트(CECH)가 같은 핸들러를 쓴다 */
+function bindSimChartEvents(cv, box, info, S, opts){
+  if (!cv || !box) return;
+  opts = opts || {};
+  const draw = opts.draw || (function(){});
+  const hint = opts.hint || "";
+  cv.addEventListener("mousemove", (ev) => {
+    const r = S.sim; if (!r || !r.bars || !r.bars.length) return;
+    const geo = S._geom; if (!geo) return;
+    if (S._drag){
+      const d0 = S._drag, total = r.bars.length;
+      if (d0.kind === "yzoom"){
+        const dy = ev.clientY - d0.y;
+        S.yScale = Math.max(0.3, Math.min(6, d0.ys * Math.exp(dy / 200)));
+        draw(); return;
+      }
+      // #2862·#2884: 타점 차트도 메인 차트와 동일 — 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소
+      const dx = ev.clientX - d0.x;
+      if (Math.abs(dx) <= 4) return;
+      d0.moved = true;
+      d0.dir = dx > 0 ? 1 : -1;
+      if (dx < 0){
+        // 이미 전체 축소된 상태(더 축소 불가)에서는 선택 박스(잔상)를 표시하지 않는다
+        const v0 = S.view || {start: 0, count: total};
+        if (v0.count >= total && v0.start <= 0){
+          d0.selBox = null;
+          if (S.selBox){ S.selBox = null; draw(); }
+          return;
+        }
+      }
+      const rect = cv.getBoundingClientRect();
+      const x0 = Math.max(geo.PL, Math.min(geo.PL + geo.plotW, d0.x - rect.left));
+      const x1 = Math.max(geo.PL, Math.min(geo.PL + geo.plotW, ev.clientX - rect.left));
+      d0.selBox = {x0: Math.min(x0, x1), x1: Math.max(x0, x1), dir: dx > 0 ? 1 : -1};
+      S.selBox = d0.selBox;
+      draw(); return;
+    }
+    const rect = cv.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    let i = Math.floor((x - geo.PL) / geo.slot);
+    if (i < 0) i = 0; if (i >= geo.N) i = geo.N - 1;
+    S.hover = geo.vs + i; S.hoverY = y; draw();
+    if (info && typeof opts.hoverHtml === "function") info.innerHTML = opts.hoverHtml(r, r.bars[S.hover], S.hover);
   });
-  cv.addEventListener("mouseleave", () => { RULE.hover = null; RULE.hoverY = null; if (RULE._drag){ RULE._drag = null; RULE.selBox = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; drawPrevChart(); });
+  cv.addEventListener("mouseleave", () => { S.hover = null; S.hoverY = null; if (S._drag){ S._drag = null; S.selBox = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; draw(); });
   /* v2.0.4 (1번): 시뮬레이션 차트도 메인 차트와 동일 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소
      · 우측 가격축 상하 드래그 = 세로 폭 · 최신 끝에서 실시간 추종 복귀 */
   cv.addEventListener("wheel", ev => {
-    const r = RULE.sim; if (!r || !r.bars || !r.bars.length) return;
+    const r = S.sim; if (!r || !r.bars || !r.bars.length) return;
     ev.preventDefault();
-    const total = r.bars.length, v = RULE.view || {start: 0, count: total};
+    const total = r.bars.length, v = S.view || {start: 0, count: total};
     const slot = Math.max(2, ((cv.clientWidth || 600) - PREV_CHART_PL - PREV_CHART_PR) / v.count);
     const raw = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
     if (!raw) return;
@@ -16287,110 +16340,258 @@ function drawPrevChart(){
     const shift = (raw > 0 ? 1 : -1) * Math.max(mag, Math.round(40 / slot) * mag);
     const maxStart = Math.max(0, total - v.count);
     const start = Math.max(0, Math.min(maxStart, v.start + shift));
-    RULE.view = {start, count: v.count, total, sim: v.sim};
-    RULE.follow = (start >= maxStart);
-    drawPrevChart();
+    S.view = {start, count: v.count, total, sim: v.sim};
+    S.follow = (start >= maxStart);
+    draw();
   }, {passive: false});
   function applyPrevDragZoom(d0, ev){
-    const r = RULE.sim, geo = RULE._geom; if (!r || !r.bars || !geo) return;
-    const total = r.bars.length, v0 = RULE.view || {start: 0, count: total};
+    const r = S.sim, geo = S._geom; if (!r || !r.bars || !geo) return;
+    const total = r.bars.length, v0 = S.view || {start: 0, count: total};
     const dx = ev.clientX - d0.x;
     const minC = Math.min(total, prevMinBars(geo.plotW));
     if (d0.kind === "select" && dx > 0){
       const sb = d0.selBox;
-      if (!sb){ RULE.selBox = null; drawPrevChart(); return; }
+      if (!sb){ S.selBox = null; draw(); return; }
       const rel0 = Math.max(0, Math.min(1, (Math.min(sb.x0, sb.x1) - geo.PL) / geo.plotW));
       const rel1 = Math.max(0, Math.min(1, (Math.max(sb.x0, sb.x1) - geo.PL) / geo.plotW));
-      if (rel1 - rel0 < 0.002){ RULE.selBox = null; drawPrevChart(); return; }
+      if (rel1 - rel0 < 0.002){ S.selBox = null; draw(); return; }
       let ns = v0.start + Math.floor(rel0 * v0.count);
       let nc = Math.max(1, Math.ceil((rel1 - rel0) * v0.count));
       // 거의 전체 구간을 선택하면 현재 구간 전체로 스냅
       if (rel1 - rel0 >= 0.99){ ns = v0.start; nc = v0.count; }
       if (nc < minC){ const mid = ns + nc / 2; nc = minC; ns = Math.round(mid - nc / 2); }
       ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
-      RULE.view = {start: ns, count: nc, total: total, sim: v0.sim};
-      RULE.follow = (ns + nc >= total);
+      S.view = {start: ns, count: nc, total: total, sim: v0.sim};
+      S.follow = (ns + nc >= total);
     } else if (dx < 0){
-      if (v0.count >= total){ RULE.selBox = null; drawPrevChart(); return; }
+      if (v0.count >= total){ S.selBox = null; draw(); return; }
       const left = Number.isFinite(d0.rectLeft) ? d0.rectLeft : 0;
       const rel = Math.max(0, Math.min(1, (d0.x - left - geo.PL) / Math.max(1, geo.plotW)));
       const ratio = Math.max(0.02, Math.abs(dx) / Math.max(1, geo.plotW));
       const nc = Math.max(minC, Math.min(total, Math.round(v0.count * Math.exp(ratio * 1.8))));
-      if (nc <= v0.count){ RULE.selBox = null; drawPrevChart(); return; }
+      if (nc <= v0.count){ S.selBox = null; draw(); return; }
       const anchor = v0.start + rel * v0.count;
       let ns = Math.round(anchor - rel * nc);
       if (!Number.isFinite(ns)) ns = Math.max(0, total - nc);
       ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
-      RULE.view = {start: ns, count: nc, total: total, sim: v0.sim};
-      RULE.follow = (ns >= Math.max(0, total - nc));
+      S.view = {start: ns, count: nc, total: total, sim: v0.sim};
+      S.follow = (ns >= Math.max(0, total - nc));
     }
-    RULE.selBox = null;
-    drawPrevChart();
+    S.selBox = null;
+    draw();
   }
   cv.addEventListener("mousedown", ev => {
-    const r = RULE.sim; if (!r || !r.bars || ev.button !== 0) return;
-    const v = RULE.view || {start: 0, count: r.bars.length};
+    const r = S.sim; if (!r || !r.bars || ev.button !== 0) return;
+    const v = S.view || {start: 0, count: r.bars.length};
     const rect = cv.getBoundingClientRect();
     const mx = ev.clientX - rect.left;
     let kind = "select";
     if (mx >= rect.width - PREV_CHART_PR) kind = "yzoom";
-    RULE._drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: v.start, count: v.count,
-                  ys: Number(RULE.yScale || 1), rectLeft: rect.left, moved: false, dir: 0, selBox: null};
-    RULE.selBox = null;
+    S._drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: v.start, count: v.count,
+                  ys: Number(S.yScale || 1), rectLeft: rect.left, moved: false, dir: 0, selBox: null};
+    S.selBox = null;
     cv.style.cursor = kind === "select" ? "crosshair" : "ns-resize";
     ev.preventDefault();
   });
   window.addEventListener("mouseup", ev => {
-    if (!RULE._drag) return;
-    const d0 = RULE._drag; RULE._drag = null; cv.style.cursor = "crosshair";
+    if (!S._drag) return;
+    const d0 = S._drag; S._drag = null; cv.style.cursor = "crosshair";
     if (d0.kind === "yzoom") return;
-    if (!d0.moved){ RULE.selBox = null; drawPrevChart(); return; }
+    if (!d0.moved){ S.selBox = null; draw(); return; }
     applyPrevDragZoom(d0, ev);
   });
   cv.addEventListener("dblclick", ev => {
     const rect = cv.getBoundingClientRect();
-    if (ev.clientX - rect.left >= rect.width - PREV_CHART_PR){ RULE.yScale = 1.0; drawPrevChart(); }
+    if (ev.clientX - rect.left >= rect.width - PREV_CHART_PR){ S.yScale = 1.0; draw(); }
   });
   cv.style.cursor = "crosshair";
-  window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(() => { if (page === "strategy") drawPrevChart(); }, 140); });
+  window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(() => { if (!opts.resize || opts.resize()) draw(); }, 140); });
   // v2.0.5 PR-D2: 시뮬 차트 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌 · 탭 = 봉 호버
   bindChartTouch(cv, {
-    hasData: () => !!(RULE.sim && RULE.sim.bars && RULE.sim.bars.length),
+    hasData: () => !!(S.sim && S.sim.bars && S.sim.bars.length),
     state: () => {
-      const r = RULE.sim; if (!r || !r.bars) return null;
+      const r = S.sim; if (!r || !r.bars) return null;
       const total = r.bars.length;
-      const v = RULE.view || {start: 0, count: total};
+      const v = S.view || {start: 0, count: total};
       return {total: total, start: v.start, count: v.count};
     },
-    left: () => { const g = RULE._geom; return g ? g.PL : 4; },
-    plotW: rect => { const g = RULE._geom; return (g && g.plotW > 0) ? g.plotW : Math.max(120, rect.width - 86); },
-    minCount: rect => prevMinBars((RULE._geom && RULE._geom.plotW) || Math.max(120, rect.width - PREV_CHART_PL - PREV_CHART_PR)),
+    left: () => { const g = S._geom; return g ? g.PL : 4; },
+    plotW: rect => { const g = S._geom; return (g && g.plotW > 0) ? g.plotW : Math.max(120, rect.width - 86); },
+    minCount: rect => prevMinBars((S._geom && S._geom.plotW) || Math.max(120, rect.width - PREV_CHART_PL - PREV_CHART_PR)),
     set: (start, count) => {
-      const r = RULE.sim; if (!r || !r.bars) return;
+      const r = S.sim; if (!r || !r.bars) return;
       const total = r.bars.length;
-      const minC = Math.min(total, prevMinBars((RULE._geom && RULE._geom.plotW) || 600));
+      const minC = Math.min(total, prevMinBars((S._geom && S._geom.plotW) || 600));
       const nc = Math.max(minC, Math.min(total, Math.round(Number(count) || total)));
       let ns = Math.round(Number(start) || 0);
       if (!isFinite(ns)) ns = Math.max(0, total - nc);
       ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
-      const sim = (RULE.view && RULE.view.sim !== undefined) ? RULE.view.sim : undefined;
-      RULE.view = {start: ns, count: nc, total: total};
-      if (sim !== undefined) RULE.view.sim = sim;
-      RULE.follow = (ns >= Math.max(0, total - nc));
-      drawPrevChart();
+      const sim = (S.view && S.view.sim !== undefined) ? S.view.sim : undefined;
+      S.view = {start: ns, count: nc, total: total};
+      if (sim !== undefined) S.view.sim = sim;
+      S.follow = (ns >= Math.max(0, total - nc));
+      draw();
     },
     onTap: x => {
-      const r = RULE.sim, geo = RULE._geom;
+      const r = S.sim, geo = S._geom;
       if (!r || !geo || !r.bars || !r.bars.length) return;
       const rect = cv.getBoundingClientRect();
       let i = Math.floor((x - rect.left - geo.PL) / Math.max(1, geo.slot));
       if (!isFinite(i)) i = 0;
       i = Math.max(0, Math.min(geo.N - 1, i));
-      RULE.hover = geo.vs + i;
-      drawPrevChart();
+      S.hover = geo.vs + i;
+      draw();
     },
   });
+}
+
+(async function initPrevChartEvents(){
+  const cv = $("prevChart"), info = $("prevHover"), box = $("prevBox");
+  if (!cv || !box || !info) return;
+  const hint = `<span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·종가·등락률·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`;
+  cv.style.cursor = "crosshair";
+  bindSimChartEvents(cv, box, info, RULE, {
+    draw: drawPrevChart, hint: hint, hoverHtml: prevHoverHtml,
+    resize: () => page === "strategy",
+  });
 })();
+
+/* ================= #5369~#5371 EZTP 조건식 화면 안 인라인 타점 차트 =================
+   같은 화면(조건식 탭) 안에서 조건을 바꿀 때마다 /api/strategy_backtest 로 다시 계산해
+   매수·매도 타점을 즉시 갱신한다. 렌더·조작은 기존 조건식 빌더 타점 차트(drawSimChart·bindSimChartEvents)를 그대로 재사용. */
+const CECH = {sim: null, view: null, hover: null, hoverY: null, yScale: 1, follow: true, selBox: null,
+              _geom: null, _markerLabels: [], _drag: null, tf: "D", code: "", timer: null, seq: 0, rev: 0,
+              minH: 150, oxPanel: false, emptyText: "조건식을 계산하면 여기에 매수·매도 타점이 표시됩니다."};
+function ceChartTfLabel(t){ return (({"1m": "1분봉", "5m": "5분봉", "15m": "15분봉", "D": "일봉"})[t] || t || "일봉"); }
+function ceChartInds(){ try { return prevInds(); } catch(e){ return []; } }
+function ceChartHint(){ return `<span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·가격·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`; }
+function ceChartHoverHtml(r, b, idx){
+  const prev = r.bars[idx - 1];
+  const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
+  const dd = b.d && b.d.length >= 12
+    ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}`
+    : `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)}`;
+  const fmt = v => v == null ? "—" : Number(v).toLocaleString("ko-KR", {maximumFractionDigits: 2});
+  const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
+  const mk = (r.markers || []).find(m => m.i === idx);
+  const mkRow = mk ? `<div class="row" style="color:${mk.side === "buy" ? "#86bfa8" : "#d7bd7e"}">` +
+      `${mk.side === "buy" ? "▲ 매수 자리" : "▼ 매도 자리"} <b>${fmt(mk.price)}원</b>` +
+      (mk.side === "sell" && mk.pnl_pct != null ? ` · ${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%` : "") + `</div>` : "";
+  const condRow = (label, items, okAll) => (items && items.length)
+    ? `<div class="row"><b>${label}</b> <span class="${okAll ? "ok" : "no"}">${okAll ? "O 만족" : "X 불만족"}</span> ` +
+      items.map(it => `<span class="${it.ok ? "ok" : "no"}">[${esc(it.id)}] ${it.ok ? "O" : "X"}</span> ${esc(String(it.text).slice(0, 64))}`).join(" · ") + `</div>`
+    : "";
+  return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`} · 시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>` +
+    condRow("매수 조건", b.buy, b.buy_ok) + condRow("매도 조건", b.sell, b.sell_ok);
+}
+function ceChartStatus(txt, cls){
+  const el = $("ceChartStats"); if (!el) return;
+  el.textContent = txt || "";
+  el.className = "ce-chart-stats" + (cls ? " " + cls : "");
+}
+function drawCeChart(){
+  const cv = $("ceChart"), box = $("ceChartBox"); if (!cv || !box) return;
+  if (!box.clientWidth || !box.clientHeight) return;   // 숨김 상태에서는 그리지 않는다 (보이는 순간 다시 그림)
+  drawSimChart(cv, box, CECH);
+}
+/* 오른쪽 칸 실제 높이에 맞춰 차트 높이 단계(ce-fit-lg/ce-fit-sm)를 붙인다 — 바뀌면 true */
+function ceFitChart(){
+  const col = document.querySelector("#stratEditMask .ce-detail-col"); if (!col) return false;
+  const h = col.clientHeight || 0;
+  const lg = h > 0 && h < 800, sm = h > 0 && h < 660;
+  const ch = col.classList.contains("ce-fit-lg") !== lg || col.classList.contains("ce-fit-sm") !== sm;
+  col.classList.toggle("ce-fit-lg", lg);
+  col.classList.toggle("ce-fit-sm", sm);
+  return ch;
+}
+async function ceEnsureChartSymbols(){
+  if (Array.isArray(SE.symbols) && SE.symbols.length) return SE.symbols;
+  try {
+    const w = await api("/api/watchlist");
+    SE.symbols = (w && Array.isArray(w.symbols)) ? w.symbols : [];
+  } catch(e){ SE.symbols = (SE.symbols && SE.symbols.length) ? SE.symbols : []; }
+  return SE.symbols;
+}
+function ceRenderChartControls(){
+  const sel = $("ceChartCode"); if (!sel) return;
+  const list = SE.symbols || [];
+  if (!list.length){ sel.innerHTML = `<option value="">종목 없음</option>`; sel.disabled = true; return; }
+  sel.disabled = false;
+  if (!list.some(s => s.code === CECH.code)){
+    let want = ""; try { want = localStorage.getItem("kisDashPrevCode") || ""; } catch(e){}
+    CECH.code = ((list.find(s => s.code === want) || list[0]) || {}).code || "";
+  }
+  const sig = list.map(s => `${s.code}|${s.name || ""}`).join(",") + "|" + CECH.code;
+  if (sel.dataset.sig !== sig){
+    sel.dataset.sig = sig;
+    sel.innerHTML = list.map(s => `<option value="${esc(s.code)}"${s.code === CECH.code ? " selected" : ""}>${esc(s.name || s.code)}</option>`).join("");
+  }
+  sel.onchange = () => {
+    CECH.code = sel.value;
+    try { localStorage.setItem("kisDashPrevCode", CECH.code); } catch(e){}
+    CECH.view = null; CECH.hover = null;
+    ceScheduleChart(0);
+  };
+  const tfHost = $("ceChartTf");
+  if (tfHost){
+    tfHost.querySelectorAll("button[data-cetf]").forEach(b => {
+      b.classList.toggle("on", b.dataset.cetf === CECH.tf);
+      b.onclick = () => {
+        if (CECH.tf === b.dataset.cetf) return;
+        CECH.tf = b.dataset.cetf; CECH.view = null; CECH.hover = null;
+        tfHost.querySelectorAll("button[data-cetf]").forEach(x => x.classList.toggle("on", x === b));
+        ceScheduleChart(0);
+      };
+    });
+  }
+}
+async function ceRunChart(){
+  if (!SE.open || SE.tab !== "cond") return;
+  const host = $("stratEditMask"); if (host && host.hidden) return;
+  const st = ceStrategy(); if (!st) return;
+  await ceEnsureChartSymbols();
+  ceRenderChartControls();
+  const code = CECH.code;
+  if (!code){ ceChartStatus("관심종목이 없어 타점 차트를 계산할 수 없습니다.", "err"); return; }
+  const seq = ++CECH.seq;
+  if (!CECH.sim) ceChartStatus("조건식으로 매수·매도 타점을 계산 중…", "");
+  try {
+    const rules = JSON.parse(JSON.stringify(ceRules(st)));
+    const r = await api("/api/strategy_backtest", {method: "POST", body: JSON.stringify({code: code, tf: CECH.tf, rules: rules, inds: ceChartInds()})});
+    if (seq !== CECH.seq) return;   // 그 사이 조건이 또 바뀌었으면 오래된 응답은 버린다
+    CECH.sim = r; CECH.hover = null; CECH.hoverY = null; CECH._markerLabels = []; CECH.selBox = null;
+    CECH.rev = (CECH.rev || 0) + 1;
+    const mk = r.markers || [];
+    const nb = mk.filter(m => m.side === "buy").length, ns = mk.filter(m => m.side === "sell").length;
+    const stt = r.stats || {};
+    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · ▲ 매수 ${nb} · ▼ 매도 ${ns} · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
+    drawCeChart();
+  } catch(e){
+    if (seq !== CECH.seq) return;
+    CECH.sim = null;
+    ceChartStatus("타점 계산 오류: " + String((e && e.message) || e), "err");
+    drawCeChart();
+  }
+}
+function ceScheduleChart(ms){
+  clearTimeout(CECH.timer);
+  CECH.timer = setTimeout(() => { try { ceRunChart(); } catch(e){} }, ms == null ? 320 : ms);
+}
+(function initCeChartEvents(){
+  const cv = $("ceChart"), info = $("ceChartHover"), box = $("ceChartBox");
+  if (!cv || !box || !info) return;
+  cv.style.cursor = "crosshair";
+  bindSimChartEvents(cv, box, info, CECH, {
+    draw: drawCeChart, hint: ceChartHint(), hoverHtml: ceChartHoverHtml,
+    resize: () => {
+      if (!(SE.open && SE.tab === "cond" && !($("stratEditMask") || {}).hidden)) return false;
+      try { ceFitChart(); } catch(e){}
+      return true;
+    },
+  });
+  if ($("ceChartRefresh")) $("ceChartRefresh").onclick = () => { ceScheduleChart(0); };
+})();
+
 async function populatePrevSymbols(){
   const sel = $("prevCode"); if (!sel) return;
   let syms = (watchlist && watchlist.symbols) || [];
@@ -19167,11 +19368,25 @@ function ceValText(v){
 
 /* ================= #5315·#5316·#5323 EZTP 1:1 조건 모델 (①·②·비교 · 시장 조건 · 수식 칩 · 자연어 미리보기) ================= */
 function ezItems(){ return (SE.eztp && Array.isArray(SE.eztp.items)) ? SE.eztp.items : []; }
-function ezItem(key){ const it = ezItems().find(x => x.key === key); return it || {key: key, label: String(key || ""), unit: "원", params: [], cat: "기타"}; }
-function ezOps(){ return (SE.eztp && Array.isArray(SE.eztp.ops) && SE.eztp.ops.length) ? SE.eztp.ops
+function ezExtraItems(){ return (SE.eztp && Array.isArray(SE.eztp.extra_items)) ? SE.eztp.extra_items : []; }
+function ezItem(key){ const it = ezItems().find(x => x.key === key) || ezExtraItems().find(x => x.key === key); return it || {key: key, label: String(key || ""), unit: "원", params: [], cat: "기타"}; }
+/* #5385 라이브 대조: 비교 드롭다운은 6종만 (보다 크다·이상·보다 작다·이하·같다·사이) — 상향돌파·하향이탈은 없음 */
+function ezOps(){ const all = (SE.eztp && Array.isArray(SE.eztp.ops) && SE.eztp.ops.length) ? SE.eztp.ops
+  : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]];
+  const six = all.filter(o => o[0] !== "cross_up" && o[0] !== "cross_down"); return six.length ? six : all; }
+function ezAllOps(){ return (SE.eztp && Array.isArray(SE.eztp.ops) && SE.eztp.ops.length) ? SE.eztp.ops
   : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]]; }
-function ezOpLabel(op){ const f = ezOps().find(o => o[0] === op); return f ? f[1] : ({">": "보다 크다", ">=": "이상", "<": "보다 작다", "<=": "이하", "==": "같다", cross_up: "상향돌파", cross_down: "하향이탈", between: "사이"}[op] || op); }
+function ezOpLabel(op){ const f = ezAllOps().find(o => o[0] === op); return f ? f[1] : ({">": "보다 크다", ">=": "이상", "<": "보다 작다", "<=": "이하", "==": "같다", cross_up: "상향돌파", cross_down: "하향이탈", between: "사이"}[op] || op); }
 function ezOpSym(op){ return ({gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=", between: "사이", cross_up: "상향돌파", cross_down: "하향이탈"}[op] || op); }
+/* #5385 eztpc 자연어 비교 문구 — 오른쪽이 지표면 위/아래/돌파/이탈/사이/같다, 숫자면 보다 크다/이상/… */
+function ezOpWord(op, rightKind){
+  if (rightKind === "item") return ({gt: "위", gte: "위", lt: "아래", lte: "아래", eq: "같다", between: "사이", cross_up: "돌파", cross_down: "이탈"}[op] || ezOpLabel(op));
+  return ezOpLabel(op);
+}
+function ezOpOptText(op, rightKind){
+  if (rightKind === "item") return ({gt: "위", gte: "위 (이상)", lt: "아래", lte: "아래 (이하)", eq: "같다", between: "사이", cross_up: "돌파", cross_down: "이탈"}[op] || ezOpLabel(op));
+  return ezOpLabel(op);
+}
 function ezTfs(){ return (SE.eztp && Array.isArray(SE.eztp.tfs) && SE.eztp.tfs.length) ? SE.eztp.tfs : [["1m","1분봉"],["5m","5분봉"],["1d","일봉"]]; }
 function ezTfLabel(tf){ const f = ezTfs().find(o => o[0] === (tf || "1d")); return f ? f[1] : "일봉"; }
 function ezTemplates(){ return (SE.eztp && Array.isArray(SE.eztp.templates)) ? SE.eztp.templates : []; }
@@ -19184,20 +19399,21 @@ function ezNormRef(ref){
 }
 function ezNorm(row){
   if (!row.params || typeof row.params !== "object") row.params = {};
-  if (!row.params.eztp || typeof row.params.eztp !== "object") row.params.eztp = {left: {item: "close"}, op: "gt", right: {kind: "value", value: 0, unit: "원"}};
+  if (!row.params.eztp || typeof row.params.eztp !== "object") row.params.eztp = {left: {item: "close"}, op: "gt", right: {kind: "value", value: "", unit: "원"}};
   const e = row.params.eztp;
   e.left = ezNormRef(e.left);
   if (!e.op) e.op = "gte";
-  const r = (e.right && typeof e.right === "object") ? e.right : {kind: "value", value: 0};
+  const r = (e.right && typeof e.right === "object") ? e.right : {kind: "value", value: ""};
+  const blank = v => v === "" || v == null;
   if (r.kind === "item"){
     r.item = r.item || "prev_close"; r.tf = r.tf || "1d"; r.offset = Number(r.offset) || 0;
     r.params = Object.assign(ezDefaultParams(r.item), r.params || {});
-    r.pct = Number(r.pct) || 0;
-    if (e.op === "between") r.pct2 = (r.pct2 == null ? r.pct : Number(r.pct2) || 0);
+    r.pct = blank(r.pct) ? "" : Number(r.pct);
+    if (e.op === "between") r.pct2 = blank(r.pct2) ? "" : Number(r.pct2);
   } else {
-    r.kind = "value"; r.value = (r.value == null ? 0 : Number(r.value));
+    r.kind = "value"; r.value = blank(r.value) ? "" : Number(r.value);
     r.unit = r.unit || ezItem(e.left.item).unit || "원";
-    if (e.op === "between") r.value2 = (r.value2 == null ? r.value : Number(r.value2));
+    if (e.op === "between") r.value2 = blank(r.value2) ? "" : Number(r.value2);
   }
   e.right = r;
   return e;
@@ -19220,19 +19436,29 @@ function ezNumFmt(v, unit){
 }
 function ezRightText(e){
   const r = e.right || {}; const op = e.op;
+  const bl = v => v === "" || v == null;
   if (r.kind === "item"){
     const rt = ezSideText(r);
-    if (op === "between"){ const a = Number(r.pct) || 0, b = (r.pct2 == null ? a : Number(r.pct2) || 0); return `${rt}의 ${ezNumFmt(a, "%")} ~ ${ezNumFmt(b, "%")}`; }
+    if (op === "between"){
+      if (bl(r.pct) && bl(r.pct2)) return `${rt}의 값 없음 ~ 값 없음`;
+      const a = bl(r.pct) ? "" : Number(r.pct), b = bl(r.pct2) ? "" : Number(r.pct2);
+      return `${rt}의 ${bl(a) ? "값 없음" : ezNumFmt(a, "%")} ~ ${bl(b) ? "값 없음" : ezNumFmt(b, "%")}`;
+    }
+    if (bl(r.pct)) return rt;
     return Number(r.pct) ? `${rt}의 ${Number(r.pct) > 0 ? "+" : ""}${Number(r.pct)}%` : rt;
   }
   const u = r.unit || ezItem((e.left || {}).item).unit || "원";
-  if (op === "between"){ const a = Number(r.value) || 0, b = (r.value2 == null ? a : Number(r.value2) || 0); return `${ezNumFmt(a, u)} ~ ${ezNumFmt(b, u)}`; }
-  return ezNumFmt(r.value, u);
+  if (op === "between"){
+    const at = bl(r.value) ? "값 없음" : ezNumFmt(Number(r.value), u);
+    const bt = bl(r.value2) ? "값 없음" : ezNumFmt(Number(r.value2), u);
+    return `${at} ~ ${bt}`;
+  }
+  return bl(r.value) ? "값 없음" : ezNumFmt(r.value, u);
 }
 function ceEztpSentence(row){
   const e = ezNorm(row);
   const lt = ezSideText(e.left), rt = ezRightText(e);
-  return e.op === "between" ? `${lt}가 ${rt} 사이` : `${lt}가 ${rt} ${ezOpLabel(e.op)}`;
+  return e.op === "between" ? `${lt}가 ${rt} 사이` : `${lt}가 ${rt} ${ezOpWord(e.op, (e.right || {}).kind)}`;
 }
 function ceMarketLabel(row){
   const md = ({above_ma20: "20일선 위", up_today: "당일 상승", ma5_above_ma20: "5일선 > 20일선"}[(row.params || {}).mode] || "추세");
@@ -19283,8 +19509,12 @@ function ceRenderEztpDetail(host, tag, side, idx, row, blk, letter){
   const e = ezNorm(row);
   const r = e.right;
   const items = ezItems();
-  const itemOpts = sel => items.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)} (${esc(it.cat)})</option>`).join("");
-  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(o[1])}</option>`).join("");
+  const itemOpts = sel => {
+    let list = items.slice();
+    if (sel && !list.some(it => it.key === sel)){ const ex = ezExtraItems().find(it => it.key === sel); if (ex) list = list.concat([ex]); }
+    return list.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)}</option>`).join("");
+  };
+  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(ezOpOptText(o[0], r.kind))}</option>`).join("");
   if (tag) tag.textContent = `${side === "buy" ? "매수" : "매도"} 조건 ${letter} · EZTP ①·②·비교`;
   let html = "";
   html += `<div class="ce-sec"><div class="ce-sec-h">① 기준 지표 <span class="sub">왼쪽 지표 — 줄 설정의 봉 주기·봉 전</span></div>` +
@@ -19298,10 +19528,10 @@ function ceRenderEztpDetail(host, tag, side, idx, row, blk, letter){
     (r.kind === "item"
       ? `<select id="ezRightItem" title="비교 지표">${itemOpts(r.item)}</select>${ceEztpTfSeg("right", r.tf)}` +
         `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">봉 전</span><input type="number" id="ezRightOff" min="0" max="500" step="1" value="${esc(r.offset || 0)}" style="width:56px"></label>` +
-        `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">보정 %</span><input type="number" id="ezPct" class="ce-pct" step="0.5" value="${esc(r.pct || 0)}"></label>` +
-        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezPct2" class="ce-pct" step="0.5" value="${esc(r.pct2 == null ? (r.pct || 0) : r.pct2)}"></label>` : "")
+        `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">보정 %</span><input type="number" id="ezPct" class="ce-pct" step="0.5" placeholder="0" value="${esc(r.pct)}"></label>` +
+        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezPct2" class="ce-pct" step="0.5" value="${esc(r.pct2)}"></label>` : "")
       : `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">값</span><input type="number" id="ezVal" step="any" value="${esc(r.value)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` +
-        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezVal2" step="any" value="${esc(r.value2 == null ? r.value : r.value2)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` : "")) +
+        (e.op === "between" ? `<label class="ce-f" style="flex-direction:row;align-items:center;gap:3px"><span class="ce-l">~</span><input type="number" id="ezVal2" step="any" value="${esc(r.value2)}" style="width:110px"><i>${esc(r.unit || "")}</i></label>` : "")) +
     `</div>` +
     (r.kind === "item" && ceEztpParamsHtml(r, "right") ? `<div class="ce-grid">${ceEztpParamsHtml(r, "right")}</div>` : "") +
     `<div class="ce-ezrow"><label class="ce-f"><span class="ce-l">비교 기호</span><select id="ezOp">${opOpts}</select></label></div>` +
@@ -19322,8 +19552,8 @@ function ceRenderEztpDetail(host, tag, side, idx, row, blk, letter){
   const op = $("ezOp"); if (op) op.onchange = () => { e.op = op.value; if (op.value !== "between"){ delete R.value2; delete R.pct2; } reRender(); };
   const v1 = $("ezVal"); if (v1) v1.oninput = () => { R.value = v1.value === "" ? "" : Number(v1.value); softRender(); };
   const v2 = $("ezVal2"); if (v2) v2.oninput = () => { R.value2 = v2.value === "" ? "" : Number(v2.value); softRender(); };
-  const pc = $("ezPct"); if (pc) pc.oninput = () => { R.pct = pc.value === "" ? 0 : Number(pc.value); softRender(); };
-  const pc2 = $("ezPct2"); if (pc2) pc2.oninput = () => { R.pct2 = pc2.value === "" ? 0 : Number(pc2.value); softRender(); };
+  const pc = $("ezPct"); if (pc) pc.oninput = () => { R.pct = pc.value === "" ? "" : Number(pc.value); softRender(); };
+  const pc2 = $("ezPct2"); if (pc2) pc2.oninput = () => { R.pct2 = pc2.value === "" ? "" : Number(pc2.value); softRender(); };
   host.querySelectorAll("[data-ezmode]").forEach(b => {
     b.onclick = () => {
       const mode = b.dataset.ezmode;
@@ -19458,6 +19688,8 @@ function cePaintChrome(){
       : `<div class="ce-empty" style="padding:4px 2px">이 그룹에 매수 조건이 없습니다.</div>`;
     lb.querySelectorAll("[data-cebuy]").forEach(el => { el.onclick = () => { const id = el.dataset.cebuy; const k = id.lastIndexOf(":"); const sid = id.slice(0, k), idx = Number(id.slice(k + 1)); SE.sel = sid; SE.selCond = {side: "buy", idx: idx}; ceRenderAll(); }; });
   }
+  // #5369~#5371 조건을 바꾸면 같은 화면 안 타점 차트를 곧바로 다시 계산 (타이핑 중에는 잠깐 디바운스)
+  try { ceScheduleChart(); } catch(e){}
 }
 
 function ceRowSentence(row){
@@ -19677,6 +19909,10 @@ function ceRenderCatalog(){
     tpls.forEach(t => { if (cats.indexOf(t.cat) < 0) cats.push(t.cat); });
     const defOpen = ["가격", "봉 계산", "거래", "등락"];
     const openMap = SE.openCats || {};
+    // #5385 라이브 대조: 코스피·코스닥(지수) 대상에는 거래·계좌 카테고리(지수에 없음) + 종가~평균단가 지점·VWMA 4종이 비활성
+    const idxMode = SE.marketTarget === "kospi" || SE.marketTarget === "kosdaq";
+    const IDX_OFF_CATS = {"거래": "거래 지수에 없음", "계좌": "계좌 지수에 없음"};
+    const IDX_OFF_TPL = ["close_avg_point", "vwma_above", "vwma_below", "vwma_band", "vwma_eq"];
     let html = "";
     cats.forEach(cat => {
       const items = tpls.filter(t => t.cat === cat && (!q || [t.label, t.group, t.cat, t.id].join(" ").toLowerCase().indexOf(q) >= 0));
@@ -19685,9 +19921,14 @@ function ceRenderCatalog(){
       const isOpen = !!q || (Object.prototype.hasOwnProperty.call(openMap, key) ? openMap[key] : defOpen.indexOf(cat) >= 0);
       const groups = [];
       items.forEach(t => { let g = groups.find(x => x.name === t.group); if (!g){ g = {name: t.group, items: []}; groups.push(g); } g.items.push(t); });
-      html += `<details class="ce-cat-g" data-ezcat="${esc(cat)}"${isOpen ? " open" : ""}><summary>${esc(cat)} <span>${items.length}</span></summary>` +
+      const catOff = idxMode && IDX_OFF_CATS[cat];
+      const catLabel = catOff ? `${cat} <em class="ce-ezoff">${esc(catOff)}</em>` : cat;
+      html += `<details class="ce-cat-g${catOff ? " idx-off" : ""}" data-ezcat="${esc(cat)}"${isOpen ? " open" : ""}><summary>${catLabel} <span>${items.length}</span></summary>` +
         groups.map(g => `<div class="ce-ezg-h" title="${esc(g.name)}"><span>${esc(g.name)}</span><i class="ce-ezinfo" title="${esc(cat)} · ${esc(g.name)} — 누르면 조건 줄이 추가됩니다">ⓘ</i></div>` +
-          g.items.map(t => `<button type="button" class="ce-cat-btn" data-eztptpl="${esc(t.id)}" title="${esc(cat + " · " + g.name + " — " + t.label)}">${esc(t.label)}<small>${esc(t.rows.length > 1 ? "두 줄 조건 (AND) · " + ezTplSummary(t.rows[1]) : ezTplSummary(t.rows[0]))}</small></button>`).join("")).join("") +
+          g.items.map(t => {
+            const off = !!(catOff || (idxMode && IDX_OFF_TPL.indexOf(t.id) >= 0));
+            return `<button type="button" class="ce-cat-btn${off ? " off" : ""}" data-eztptpl="${esc(t.id)}"${off ? ` disabled title="${esc(catOff || "지수에 없음")}"` : ` title="${esc(cat + " · " + g.name + " — " + t.label)}"`}>${esc(t.label)}<small>${esc(t.rows.length > 1 ? "두 줄 조건 (AND) · " + ezTplSummary(t.rows[1]) : ezTplSummary(t.rows[0]))}</small></button>`;
+          }).join("")).join("") +
         `</details>`;
     });
     if (!q && Array.isArray(SE.catalog) && SE.catalog.length){
@@ -19990,6 +20231,7 @@ function ceConfirmMaster(side){
 }
 function ceRenderAll(){
   if (!SE.open) return;
+  try { ceFitChart(); } catch(e){}
   try { seRenderList(); } catch(e){}
   ceRenderGroupTabs();
   ceRenderStratSelect();
@@ -19999,6 +20241,7 @@ function ceRenderAll(){
   ceRenderDetail();
   cePaintSentence();
   try { cePaintChrome(); } catch(e){}
+  try { ceScheduleChart(); } catch(e){}
   const hc = $("seHistCnt"); if (hc) hc.textContent = (SE.history || []).length ? `(${SE.history.length})` : "";
 }
 
@@ -20262,6 +20505,7 @@ function seSetTab(tab){
     b.onclick = () => {
       SE.marketTarget = b.dataset.mt || "stock";
       document.querySelectorAll("#ceMarketTarget button").forEach(x => x.classList.toggle("on", x === b));
+      try { ceRenderCatalog(); } catch(e){}
       try { cePaintChrome(); } catch(e){}
     };
   });
