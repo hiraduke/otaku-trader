@@ -1020,7 +1020,7 @@ def t_strategy_edit_phase2():
           all(k in src for k in ('data-setab="basic"', 'data-setab="cond"', 'data-setab="history"',
                                 'data-setabbody="basic"', 'data-setabbody="cond"', 'data-setabbody="history"',
                                 'id="ceList"', 'id="ceCatalog"', 'id="ceDetail"', 'id="ceSentence"',
-                                'id="ceGroupTabs"', 'id="ceStratSel"', 'id="ceMaster"',
+                                'id="ceTabSel"', 'id="ceEz3"', 'id="ceMaster"',
                                 'id="ceAddBuy"', 'id="ceAddSell"', 'id="ceSave"', 'id="ceRevert"')), "")
     check("조건식 편집기 — 조건 목록(추가·삭제·복제·순서 이동)·지표 검색·세부 설정·읽는 문장 함수",
           all(k in src for k in ('function ceRowSentence(', 'function ceAddCond(', 'function ceDelCond(',
@@ -1342,6 +1342,13 @@ def t_strategy_tab_inline_eztp():
                                           "sell": {"rows": []}}, strict=True)
                 re_.eval_rows(nr["buy"]["rows"], sel, 39)
         check("EZTP 템플릿 58개 전부 서버 정규화·평가 통과(예외 없음)", all_ok, "")
+        r25 = json.loads(json.dumps(p["templates"][0]["rows"][0]))
+        nr25 = re_.normalize_rules({"buy": {"rows": [{"id": re_._letter(i), "on": True, "join": "AND", "key": "eztp",
+                                                     "params": {"eztp": json.loads(json.dumps(r25))}} for i in range(25)]},
+                                    "sell": {"rows": []}}, strict=True)
+        ev25 = re_.eval_rows(nr25["buy"]["rows"], sel, 39)
+        check("조건 줄 상한 26행 — 25행(A~Y) EZTP 규칙 저장 정규화·평가 통과 (rule_engine MAX_ROWS 26)",
+              re_.MAX_ROWS == 26 and len(nr25["buy"]["rows"]) == 25 and len(ev25["items"]) == 25, f"MAX_ROWS={re_.MAX_ROWS}")
 
         # 3) /api/settings 응답에 eztp 사양 포함(서버 소스 확인)
         check("GET /api/settings — eztp 지표·비교 기호·템플릿 사양 제공",
@@ -1365,11 +1372,11 @@ def t_strategy_tab_inline_eztp():
     check("#5315·#5323 EZTP 4구역 — 좌측 조건 목록·전략 목록(순서·복사·삭제·활성) / 지표 목록(종목·코스피·코스닥 토글·검색) / 세부 설정·줄 설정",
           all(k in page_strat for k in ('id="seListInline"', 'id="ceList"', 'id="ceCatalog"', 'id="ceMarketTarget"',
                                         'data-mt="stock"', 'data-mt="kospi"', 'data-mt="kosdaq"',
-                                        'id="ceSearch"', 'id="ceDetail"', 'id="ceSelTag"', 'id="ceLinkedBuy"'))
+                                        'id="ceSearch"', 'id="ceDetail"', 'id="ceEz3"', 'id="ceLinkedBuy"'))
           and all(k in src for k in ('function seMoveStrategy(', 'function seDupStrategy(', 'function seDelStrategy(',
                                      'function seToggleStrategyOn(', 'function ceLinkedBuys(')), "")
-    check("#5315·#5323 중앙 조건식 — 매수/매도 배지 · 전략명 입력 · 탭 드롭다운 · 버전 태그(v1 · 만듦) · A/B/C 줄 · [+ 시장 조건]",
-          all(k in page_strat for k in ('id="ceSideBadge"', 'id="ceCondName"', 'id="ceStratSel"', 'id="ceVerTag"',
+    check("#5315·#5323 중앙 조건식 — 매수/매도 배지 · 조건명 입력 · 탭 드롭다운 · 버전 태그(v1 · 만듦) · A/B/C 줄 · [+ 시장 조건]",
+          all(k in page_strat for k in ('id="ceSideBadge"', 'id="ceCondName"', 'id="ceTabSel"', 'id="ceVerTag"',
                                         'id="ceRowCnt"', 'id="ceAddMarket"'))
           and 'function ceAddMarketCond(' in src and 'function ceEztpSentence(' in src
           and '시장 조건' in src, "")
@@ -1377,7 +1384,7 @@ def t_strategy_tab_inline_eztp():
           all(k in page_strat for k in ('id="ceChips"', 'id="ceWrapParen"', 'id="ceExprToggle"', 'id="ceExprRaw"',
                                         'id="ceExprShow"', 'id="cePreviewSentence"', 'id="cePreviewSide"'))
           and 'function ceWrapParen(' in src and '그리고' in src and '또는' in src
-          and '아래를 모두 충족하면' in src and '→ 이 때' in src.replace('→ 이 때', '→ 이 때'), "")
+          and '아래를 모두 충족하면' in src and '일 때 ${sideKr}' in src, "")
     check("#5315·#5323 EZTP 세부 설정 — ① 기준 지표(봉 주기 1분봉|5분봉|일봉·몇 봉 전·파라미터) · ② 비교 대상(숫자/지표·보정 %) · 비교 기호",
           all(k in src for k in ('function ceRenderEztpDetail(', 'function ceEztpTfSeg(', 'function ceEztpParamsHtml(',
                                  'ezLeftItem', 'ezRightItem', 'ezOp', 'ezPct', 'ezVal',
@@ -1583,30 +1590,34 @@ def t_pr30_eztp_presets_and_menu():
           '탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다.' in rs
           and '개 멈춤' not in rs and '조건 ${onCnt}개가 멈춰 있습니다' not in rs
           and 'st-off-wrap{display:inline-flex' in src and '.strat-sec .st-off-wrap .sub{' in src, "")
-    # #5506 조건식 우측 팬 2행 레이아웃 — 위 2열(기본조건·수식 | 세부 설정·읽는 문장) · 아래 전폭(미리보기 + 타점 차트)
+    # #5624~#5628 eztpc.com 3열 조건 편집기 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트
     detpane = src.split('<div class="ce-col ce-detail-col">', 1)[1].split('<div class="se-tabbody" data-setabbody="history"', 1)[0]
-    tlpart = detpane.split('<div class="ce-detail-tl">', 1)[1].split('<div class="ce-detail-tr">', 1)[0]
-    trpart = detpane.split('<div class="ce-detail-tr">', 1)[1].split('<div class="ce-preview-sentence">', 1)[0]
-    check("#5506 조건식 우측 팬 — 위 2열: 왼쪽(기본조건 #ceList + 수식 #ceChips·#ceWrapParen·#ceExprToggle + 시장 조건) / 오른쪽(세부 설정 #ceDetail + 읽는 문장 #ceSentence) 나란히",
-          'ce-detail-top' in detpane and 'ce-detail-tl' in detpane and 'ce-detail-tr' in detpane
-          and all(k in tlpart for k in ('id="ceList"', 'class="ce-formula"', 'id="ceChips"', 'id="ceWrapParen"',
-                                        'id="ceExprToggle"', 'id="ceExprRaw"', 'id="ceExprShow"', 'id="ceAddMarket"'))
-          and 'id="ceDetail"' not in tlpart and 'id="ceSentence"' not in tlpart
-          and all(k in trpart for k in ('<div class="ce-col-h">세부 설정 · 줄 설정</div>', 'id="ceDetail"',
-                                        'class="ce-sentence"', 'id="ceSentence"'))
-          and 'id="ceList"' not in trpart and 'id="ceChips"' not in trpart
-          and detpane.index('ce-detail-tl') < detpane.index('id="ceList"') < detpane.index('id="ceChips"') < detpane.index('ce-detail-tr') < detpane.index('id="ceDetail"') < detpane.index('id="ceSentence"'), "")
-    check("#5506 조건식 우측 팬 — 아래 행은 위 2열 바깥 전폭: 미리보기(compact 한 줄 띠) + 타점 차트(#ceChartWrap 100% 폭, 남는 세로 높이 채움)",
-          detpane.index('id="ceSentence"') < detpane.index('id="cePreviewSentence"')
-          and detpane.index('id="cePreviewSentence"') < detpane.index('id="ceChartWrap"')
-          and detpane.index('</div>\n          <div class="ce-preview-sentence">') < detpane.index('id="cePreviewSentence"')
-          and detpane.index('id="cePreviewSentence"') < detpane.index('id="ceChartBox"')
-          and '.ce-detail-top{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr)' in src
-          and '.ce-chart{flex:1 1 auto;min-height:208px' in src
-          and '.ce-chart-box{position:relative;flex:1 1 auto;height:auto;min-height:145px' in src
-          and '.ce-preview-sentence{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap' in src
-          and '#ceList.ce-condrows{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto' in src
-          and '.ce-detail-col.ce-fit-sm .ce-sentence{display:none}' not in src, "")
+    check("#5624~#5628 EZTP 3열 조건 편집 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트",
+          all(k in detpane for k in ('class="ce-ezhead"', 'id="ceSideBadge"', 'id="ceCondName"', 'id="ceTabSel"', 'id="ceVerTag"'))
+          and detpane.index('class="ce-ezhead"') < detpane.index('id="ceEz3"')
+          and detpane.index('class="ce-ez3-col ce-ez3-cond"') < detpane.index('id="ceList"') < detpane.index('id="ceAddMarket"') < detpane.index('id="ceChips"')
+          and detpane.index('class="ce-ez3-col ce-ez3-prev"') < detpane.index('id="ceSentence"')
+          and detpane.index('class="ce-ez3-col ce-ez3-set"') < detpane.index('id="ceDetail"')
+          and detpane.index('id="ceList"') < detpane.index('id="cePreviewSentence"') < detpane.index('id="ceDetail"')
+          and detpane.index('id="ceDetail"') < detpane.index('id="ceChartWrap"') < detpane.index('id="ceError"')
+          and 'grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
+          and 'function ceEztpCardHtml(' in src and 'function ceRenderEztpDetail(' in src
+          and 'class="ce-row eztp' in src and 'class="ce-setrow eztp' in src and 'class="ce-prev-item' in src, "")
+    check("EZTP 3열 — 모든 줄(A·B·C…) 동시 펼침 인라인 편집(① 드롭다운+가/이 · ② 드롭다운+값/보정 %+비교+× · 줄 설정 봉 주기 1분봉|5분봉|일봉·봉 전·기간/배수) · 클릭-선택 단일 편집 사이드바 제거",
+          'ce-detail-top' not in detpane and 'ce-detail-tl' not in detpane and 'ce-detail-tr' not in detpane
+          and 'function ceOnFieldInput(' in src and 'function ceOnFieldChange(' in src and 'function ceOnCondClick(' in src
+          and 'ceEztpJosa(' in src and 'data-ezf="left"' in src and 'data-ezf="right"' in src and 'data-ezf="op"' in src
+          and 'data-eztfbtn=' in src and 'data-ezoff="left"' in src and 'data-ezparam=' in src
+          and 'class="ce-x"' in src and '+ 시장 조건' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
+          and 'overflow-y:auto' in src.split('.ce-ez3{', 1)[1][:240]
+          and '@media (max-width:1400px)' in src, "")
+    check("#56xx 3열 세로 스크롤 — 조건 줄 상한 26행(A~Z · A~Y 25행 시험) · server MAX_ROWS 26 · 차트는 3열 아래 고정 비율",
+          'MAX_ROWS = 26' in _read("rule_engine.py") and '최대 26개' in src and '>= 26' in src
+          and '.ce-chart{flex:0 0 auto;height:268px' in src and '.ce-chart-box{position:relative;flex:1 1 auto;min-height:0' in src
+          and '.ce-detail-col.ce-fit-lg .ce-chart{height:228px}' in src and '.ce-detail-col.ce-fit-sm .ce-chart{height:186px}' in src
+          and 'function ceCurSideOf(' in src and 'function ceEnsureSel(' in src
+          and 'function ceSyncEzInputs(' in src and 'function ceSoftPaint(' in src, "")
     check("#5452 메뉴 CSS — 카드 버튼 상시 표시(.sc-ctl inline-flex) · 배지/대상 수/접기 버튼 스타일",
           '.strat-card .sc-ctl{display:inline-flex}' in src
           and '.strat-card .sc-ctl{display:inline-flex!important}' in src
@@ -1637,7 +1648,7 @@ def t_pr30_eztp_presets_and_menu():
     check("#5459 좌측 레일에서 기존 '전략 목록 · 연결된 매수 조건 목록 · ▲▼복사삭제' 목록은 숨기고 조건식 줄(#ceList)은 세부 칸 위 '조건식 N줄'로 이동",
           'id="seListInline"' in cls and 'id="ceLinkedBuy"' in cls and '<div hidden>' in cls
           and cls.count('<div hidden>') == 1
-          and src.index('<div class="ce-col-h ce-inline-h">조건식 <span class="sub" id="ceCount">') < src.index('id="ceDetail"'), "")
+          and src.index('<div class="ce-ez3-h" id="ceRowCnt">조건식 0줄</div>') < src.index('id="ceDetail"'), "")
 
 
 def main():

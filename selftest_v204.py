@@ -2281,18 +2281,25 @@ def t_ui():
                     colOverflowX: col ? (col.scrollWidth - col.clientWidth) : 0,
                     colScroll: col ? (col.scrollHeight - col.clientHeight) : 0};
             })()""")
-        def _ce5506():
+        def _ce0593():
             return pg.evaluate("""(() => {
                 const q = s => document.querySelector(s);
                 const rc = s => { const e = q(s); if (!e) return null; const b = e.getBoundingClientRect();
                     return {l: Math.round(b.left), t: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), r: Math.round(b.right), b: Math.round(b.bottom)}; };
                 const col = q('#stratEditMask .ce-detail-col');
-                const cvEl = document.getElementById('ceChart');
-                return {col: rc('#stratEditMask .ce-detail-col'), top: rc('#stratEditMask .ce-detail-top'),
-                    tl: rc('#stratEditMask .ce-detail-tl'), tr: rc('#stratEditMask .ce-detail-tr'),
-                    list: rc('#ceList'), chips: rc('#ceChips'), formula: rc('.ce-detail-tl .ce-formula'), market: rc('.ce-detail-tl .ce-market-row'),
-                    detail: rc('#ceDetail'), sentence: rc('.ce-detail-tr .ce-sentence'),
-                    prev: rc('.ce-preview-sentence'), chart: rc('#ceChartWrap'), box: rc('#ceChartBox'), foot: rc('.ce-detail-foot'), cv: rc('#ceChart'),
+                const ez3 = q('#ceEz3');
+                return {col: rc('#stratEditMask .ce-detail-col'), head: rc('.ce-ezhead'), ez3: rc('#ceEz3'),
+                    cond: rc('.ce-ez3-cond'), prev: rc('.ce-ez3-prev'), set: rc('.ce-ez3-set'),
+                    list: rc('#ceList'), chips: rc('#ceChips'), formula: rc('.ce-ez3-cond .ce-formula'), market: rc('.ce-ez3-cond .ce-marketrow'),
+                    detail: rc('#ceDetail'), sentence: rc('#ceSentence'),
+                    chart: rc('#ceChartWrap'), box: rc('#ceChartBox'), foot: rc('.ce-detail-foot'), cv: rc('#ceChart'),
+                    condRows: document.querySelectorAll('#ceList .ce-row').length,
+                    prevItems: document.querySelectorAll('#ceSentence .ce-prev-item').length,
+                    setRows: document.querySelectorAll('#ceDetail .ce-setrow').length,
+                    letters: [...document.querySelectorAll('#ceList .ce-row .ce-ltr')].map(e => e.textContent).join(''),
+                    gridCols: ez3 ? getComputedStyle(ez3).gridTemplateColumns : '',
+                    ezScroll: ez3 ? (ez3.scrollHeight - ez3.clientHeight) : -1,
+                    ezOverflowX: ez3 ? (ez3.scrollWidth - ez3.clientWidth) : -1,
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     colOverflowX: col ? (col.scrollWidth - col.clientWidth) : -1,
                     colScroll: col ? (col.scrollHeight - col.clientHeight) : -1,
@@ -2316,10 +2323,8 @@ def t_ui():
                   str({k: ec0[k] for k in ("page", "ezSub", "seTabOn", "inCond", "painted", "boxH", "rect", "vh", "docOverflow")})[:300])
             # 같은 조건식 탭 안에서 방금 EZTP 3줄을 저장한 스윙 확정돌파 전략으로 전환
             pg.evaluate("""(() => {
-                const g = document.querySelector('#ceGroupTabs [data-cegrpbtn="swing"]');
-                if (g && SE.condGroup !== 'swing') g.click();
-                const s2 = document.getElementById('ceStratSel');
-                if (s2 && [...s2.options].some(o => o.value === 'swing_breakout')){ s2.value = 'swing_breakout'; s2.onchange(); }
+                const card = document.querySelector('#ceEzCondList [data-ezcond="swing_breakout"]');
+                if (card) card.click();
             })()""")
             pg.wait_for_function("CECH.sim && CECH.sim.rules && CECH.sim.rules.buy && CECH.sim.rules.buy.rows.length === 3 && CECH.sim.rules.buy.rows[0].key === 'eztp'", timeout=20000)
             time.sleep(0.6)
@@ -2331,10 +2336,9 @@ def t_ui():
                   and ec1["rect"]["top"] >= 0 and ec1["rect"]["bottom"] <= ec1["vh"],
                   str({k: ec1[k] for k in ("markers", "buys", "sells", "stats", "painted", "rect", "vh")})[:300])
             # 조건 C(종가가 ○원 이상)의 값을 99999999원으로 바꾸면 → 같은 화면 타점이 바로 다시 계산되어 0개로
-            pg.click('#ceList .ce-row >> nth=2')
             time.sleep(0.5)
-            _setv = pg.evaluate("""(() => { const el = document.getElementById('ezVal'); if (!el) return null;
-                el.value = '99999999'; el.dispatchEvent(new Event('input', {bubbles:true})); return el.value; })()""")
+            _setv = pg.evaluate("""(() => { const el = document.getElementById('ezVal_2'); if (!el) return null;
+                el.focus(); el.value = '99999999'; el.dispatchEvent(new Event('input', {bubbles:true})); return el.value; })()""")
             _rev0 = ec1["rev"]
             try:
                 pg.wait_for_function(f"CECH.rev > {_rev0} && CECH.sim && CECH.sim.rules && CECH.sim.rules.buy.rows[2] && CECH.sim.rules.buy.rows[2].params && CECH.sim.rules.buy.rows[2].params.eztp && CECH.sim.rules.buy.rows[2].params.eztp.right.value === 99999999", timeout=15000)
@@ -2357,27 +2361,48 @@ def t_ui():
             check("#5369~#5371 [되돌리기]로 원래 조건으로 돌리면 같은 화면 타점 차트도 원래 타점으로 복귀",
                   ec3["rev"] > ec2["rev"] and ec3["markers"] == ec1["markers"] and ec3["buys"] == ec1["buys"],
                   f"rev {ec2['rev']}→{ec3['rev']} markers {ec2['markers']}→{ec3['markers']}")
-            # 1920×1080 — #5506 우측 팬 2행 레이아웃(위 2열 · 아래 전폭 미리보기+타점 차트)
+            # 1920×1080 — #5624~#5628 eztpc.com 3열 조건 편집기(조건식 | 미리보기 | 줄 설정) + 아래 전폭 타점 차트
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.9)
-            g1920 = _ce5506()
-            check("#5506 1920×1080 조건식 우측 팬 2행 레이아웃 — 위 2열(왼쪽 기본조건+수식 | 오른쪽 세부 설정+읽는 문장) · 아래 전폭 미리보기+타점 차트 확장 · 가로·세로 넘침 0",
-                  g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2
-                  and g1920["tl"]["r"] <= g1920["tr"]["l"] + 2 and abs(g1920["tl"]["t"] - g1920["tr"]["t"]) <= 2
-                  and g1920["tl"]["w"] >= 400 and g1920["tr"]["w"] >= 400
-                  and g1920["list"]["b"] <= g1920["formula"]["t"] + 2 and g1920["formula"]["b"] <= g1920["market"]["t"] + 2
-                  and g1920["chips"]["l"] >= g1920["tl"]["l"] and g1920["chips"]["r"] <= g1920["tl"]["r"] + 1
-                  and g1920["detail"]["t"] >= g1920["tr"]["t"] and g1920["sentence"]["t"] >= g1920["detail"]["b"] - 2
-                  and g1920["sentence"]["r"] <= g1920["tr"]["r"] + 1
-                  and g1920["prev"]["t"] >= g1920["top"]["b"] - 2
-                  and abs(g1920["prev"]["w"] - g1920["col"]["w"]) <= 4 and abs(g1920["chart"]["w"] - g1920["col"]["w"]) <= 4
-                  and abs(g1920["chart"]["l"] - g1920["col"]["l"]) <= 2
-                  and g1920["chart"]["t"] >= g1920["prev"]["b"] - 2
+            g1920 = _ce0593()
+            check("#5624~#5628 1920×1080 EZTP 3열 조건 편집 — 머리줄 아래 조건식 | 미리보기 | 줄 설정 나란히(가로 넘침 0) · 3줄 A·B·C 모두 3열에 동시 펼침 · 타점 차트는 아래 전폭",
+                  g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2 and g1920["ezOverflowX"] <= 0
+                  and g1920["condRows"] == 3 and g1920["prevItems"] == 3 and g1920["setRows"] == 3 and g1920["letters"] == "ABC"
+                  and g1920["head"]["b"] <= g1920["ez3"]["t"] + 2 and g1920["ez3"]["t"] >= g1920["head"]["t"]
+                  and g1920["cond"]["r"] <= g1920["prev"]["l"] + 2 and g1920["prev"]["r"] <= g1920["set"]["l"] + 2
+                  and abs(g1920["cond"]["t"] - g1920["prev"]["t"]) <= 2 and abs(g1920["prev"]["t"] - g1920["set"]["t"]) <= 2
+                  and g1920["cond"]["w"] >= 420 and g1920["prev"]["w"] >= 200 and g1920["set"]["w"] >= 420
+                  and g1920["cond"]["b"] <= g1920["ez3"]["b"] + 2 and g1920["set"]["b"] <= g1920["ez3"]["b"] + 2
+                  and g1920["list"]["l"] >= g1920["cond"]["l"] and g1920["chips"]["r"] <= g1920["cond"]["r"] + 1
+                  and g1920["market"]["t"] >= g1920["list"]["b"] - 2 and g1920["formula"]["t"] >= g1920["market"]["b"] - 2
+                  and g1920["sentence"]["l"] >= g1920["prev"]["l"] and g1920["sentence"]["r"] <= g1920["prev"]["r"] + 1
+                  and g1920["detail"]["l"] >= g1920["set"]["l"] and g1920["detail"]["r"] <= g1920["set"]["r"] + 1
+                  and g1920["chart"]["t"] >= g1920["ez3"]["b"] - 2
+                  and abs(g1920["chart"]["w"] - g1920["col"]["w"]) <= 4 and abs(g1920["chart"]["l"] - g1920["col"]["l"]) <= 2
                   and g1920["box"]["h"] >= 145 and g1920["box"]["w"] >= g1920["col"]["w"] - 4
-                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6
-                  and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
+                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
                   and g1920["foot"]["b"] <= g1920["vh"],
-                  json.dumps({k: g1920[k] for k in ("top", "tl", "tr", "list", "formula", "sentence", "prev", "chart", "box", "foot", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
+                  json.dumps({k: g1920[k] for k in ("head", "ez3", "cond", "prev", "set", "chart", "box", "foot", "condRows", "letters", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
+            # 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 영역만 세로 스크롤 · 가로 넘침 0
+            _n25 = pg.evaluate("""(() => {
+                const st = ceStrategy(); const rules = ceRules(st); const side = ceEnsureSel(st).side;
+                const rows = rules[side].rows; const base = JSON.parse(JSON.stringify(rows[0]));
+                while (rows.length < 25){ const cp = JSON.parse(JSON.stringify(base)); cp.join = 'AND'; rows.push(cp); }
+                rows.forEach((r, i) => { r.id = ceLetter(i); });
+                SE.selCond = {side: side, idx: 0}; ceRenderAll();
+                const ez3 = document.getElementById('ceEz3'); ez3.scrollTop = 99999;
+                return {n: rows.length, list: document.querySelectorAll('#ceList .ce-row').length,
+                    prev: document.querySelectorAll('#ceSentence .ce-prev-item').length, set: document.querySelectorAll('#ceDetail .ce-setrow').length,
+                    letters: [...document.querySelectorAll('#ceList .ce-row .ce-ltr')].map(e => e.textContent).join(''),
+                    sh: ez3.scrollHeight, ch: ez3.clientHeight, top: ez3.scrollTop, ovx: ez3.scrollWidth - ez3.clientWidth,
+                    docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+            })()""")
+            check("#5624~#5628 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 영역만 세로 스크롤 · 가로 넘침 0",
+                  _n25["list"] == 25 and _n25["prev"] == 25 and _n25["set"] == 25 and _n25["letters"][0] == "A" and _n25["letters"][-1] == "Y"
+                  and _n25["sh"] > _n25["ch"] + 200 and _n25["top"] > 0 and _n25["ovx"] <= 0 and _n25["docOv"] == 0,
+                  json.dumps(_n25, ensure_ascii=False)[:260])
+            pg.click("#ceRevert")
+            time.sleep(0.6)
             # 1280 너비에서도 한 화면 — 가로 넘침 0 · 차트가 화면 안에
             pg.set_viewport_size({"width": 1280, "height": 1024})
             time.sleep(0.9)
@@ -2388,21 +2413,23 @@ def t_ui():
                   and ec4["rect"]["left"] >= 0 and ec4["rect"]["right"] <= ec4["vw"]
                   and ec4["boxH"] >= 100 and ec4["colScroll"] <= 2,
                   f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} docOv={ec4['docOverflow']}")
-            g1280 = _ce5506()
-            check("#5506 1280×1024 — 우측 팬 2행 유지 · 가로 넘침 0 · 세로 스크롤 없는 한 화면 · 차트 전폭 · 캔버스가 박스 높이에 맞음",
-                  g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["colScroll"] <= 2
-                  and g1280["tl"]["r"] <= g1280["tr"]["l"] + 2 and abs(g1280["tl"]["t"] - g1280["tr"]["t"]) <= 2
+            g1280 = _ce0593()
+            check("#5624~#5628 1280×1024 — 좁은 화면에서는 3열을 세로로 이어 붙여(스택) 가로 넘침·잘림 없이 표시 · 3열 영역만 세로 스크롤 · 차트 전폭 · 한 화면",
+                  g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["ezOverflowX"] <= 0 and g1280["colScroll"] <= 2
+                  and g1280["condRows"] == 3 and g1280["prevItems"] == 3 and g1280["setRows"] == 3
+                  and g1280["prev"]["t"] >= g1280["cond"]["b"] - 2 and g1280["set"]["t"] >= g1280["prev"]["b"] - 2
+                  and g1280["ezScroll"] >= 0
                   and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
                   and g1280["box"]["h"] >= 100 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
                   and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
                   and g1280["foot"]["b"] <= g1280["vh"] and "ce-fit-lg" in g1280["fit"],
-                  json.dumps({k: g1280[k] for k in ("top", "tl", "tr", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
+                  json.dumps({k: g1280[k] for k in ("cond", "prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
             # 1280×800 — 가로 넘침 0 · 필요하면 우측 팬만 세로 스크롤(차트 박스 100px 유지)
             pg.set_viewport_size({"width": 1280, "height": 800})
             time.sleep(0.9)
-            g800 = _ce5506()
-            check("#5506 1280×800 — 가로 넘침 0 · 우측 팬만 세로 스크롤로 전체 내용 유지 · 차트 박스 100px↑",
-                  g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0
+            g800 = _ce0593()
+            check("#5624~#5628 1280×800 — 가로 넘침 0 · 3열 영역 세로 스크롤로 전체 내용 유지 · 차트 박스 100px↑",
+                  g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0 and g800["ezOverflowX"] <= 0
                   and g800["box"]["h"] >= 100 and "ce-fit-sm" in g800["fit"]
                   and abs(g800["chart"]["w"] - g800["col"]["w"]) <= 4
                   and g800["cv"]["h"] <= g800["box"]["h"] + 4,
@@ -7877,13 +7904,13 @@ def t_pr30_eztp_preset_menu_ui():
               and ezl["selWrap"] == "normal" and ezl["linkedHidden"] and ezl["legHidden"], str(ezl)[:300])
         pg.evaluate("document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"swing_pull\"] .ce-condrow').click()")
         time.sleep(0.6)
-        pullsel = pg.evaluate("(() => ({name: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText, grp: SE.condGroup, gtabsOn: (document.querySelector('#ceGroupTabs .ce-gtab.on') || {}).innerText}) )()")
+        pullsel = pg.evaluate("(() => ({name: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText, grp: SE.condGroup, gtabsOn: (document.querySelector('#ceTabSel') && document.querySelector('#ceTabSel').selectedOptions[0] ? document.querySelector('#ceTabSel').selectedOptions[0].textContent.trim() : '')}) )()")
         check("#5459 조건 목록에서 '스윙(추세눌림)' 카드의 '스윙눌림 추세선 눌림 매수'를 누르면 그 조건이 선택되고 그룹 탭도 함께 바뀜",
               pullsel["name"] == "스윙눌림 추세선 눌림 매수" and pullsel["grp"] == "swing_pull" and pullsel["gtabsOn"] == "스윙(추세눌림)", str(pullsel))
         pg.evaluate("document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] .ce-condrow').click()")
         time.sleep(0.5)
         pg.evaluate("ceAddEztpTemplate('close_gte', 'buy')"); time.sleep(0.5)
-        pg.evaluate("""(() => { const el = document.getElementById('ezVal'); if (!el) return; el.focus(); el.value = '10000'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()""")
+        pg.evaluate("""(() => { const card = document.querySelector('#ceList .ce-row.sel'); const el = card ? card.querySelector('[data-ezf="val"]') : null; if (!el) return; el.focus(); el.value = '10000'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()""")
         pg.wait_for_function("CECH.rev >= 2 && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=20000)
         time.sleep(0.8)
         r = pg.evaluate("(() => { const rr = document.getElementById('ceChart').getBoundingClientRect(); return {l: rr.left, t: rr.top, w: rr.width, h: rr.height}; })()")
