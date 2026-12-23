@@ -1741,8 +1741,11 @@ def t_stock_finder_search():
     check("결과 표 열 — 종목 / 현재가·등락률 / 거래대금 / 담기 · 작은 캔들 차트 없음(canvas 0)",
           all((">" + h + "<") in fin for h in ("종목", "현재가·등락률", "거래대금", "담기"))
           and "<canvas" not in fin and "캔들" not in fin, "")
-    check("미확인 자리표시 — 「경고」「일일 추천」은 준비 중·미확인 (원문 추측 없음)",
-          fin.count("준비 중입니다.") == 2 and fin.count("아직 확인되지 않았습니다 (미확인)") == 2, "")
+    check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
+          fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
+    check("검색 탭 안내 문구 — 사용자 화면에 「미확인」·「원본」 없음 · 「장 마감 기준」= PC에 저장된 일봉의 기준일 종가로 찾습니다 · 「봉 날짜」= 결과 요약에 기준일 표시",
+          "PC에 저장된 일봉의 기준일 종가로 찾습니다" in fin and "결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다" in fin
+          and "PC에 저장된 일봉의 기준일을 고릅니다" in fin and "미확인" not in fin and "원본" not in fin, "")
     check("담기 규칙 안내 — 왼쪽 관심종목 목록에만 추가 · 자동매매·전략 활성화·주문 없음",
           "왼쪽 관심종목 목록에만 추가" in fin and "자동매매 시작·전략 활성화·주문은 하지 않습니다" in fin, "")
 
@@ -1774,8 +1777,11 @@ def t_stock_finder_search():
     check("담기 중복 방지 — 이미 관심종목·중복 시 안내 + 버튼 「담김」(disabled)",
           "이미 관심종목에 있습니다 — 중복으로 담지 않습니다." in src and 'has ? "담김" : "+"' in src
           and "이미 관심종목에 있습니다 (중복 담기 방지)" in src, "")
-    check("진행 표시 — 실행 중 「거름 0 · 받는 중 0 / N」 · 완료 「HH:MM 기준 · N 종목」",
-          "거름 0 · 받는 중 0 / " in src and " 기준 · " in src, "")
+    check("진행 표시 — 실행 중 「PC 저장 N종목 스캔 중 · 거름 0 · 받는 중 0 / N」 · 완료 「HH:MM 기준 · N 종목 · PC 저장 N종목 스캔(기준일 YYYY-MM-DD)」",
+          "거름 0 · 받는 중 0 / " in src and " 기준 · " in src
+          and "종목 스캔 중 · 거름 0 · 받는 중 0 / " in src
+          and "종목 스캔(기준일 " in src and "PC 저장 " in src
+          and "total_cached != null ? r.total_cached" in src and "r.data_date || r.base_date" in src, "")
     check("안전 게이트 4파일 무변경(종목 찾기 코드 없음) — kis_bot.py·remote_guard.py·nxt_strategy.py·dash_auth.py",
           all(("stock_finder" not in _read(f) and "sfOpen" not in _read(f) and "종목 찾기" not in _read(f))
               for f in ("kis_bot.py", "remote_guard.py", "nxt_strategy.py", "dash_auth.py")), "")
@@ -1918,12 +1924,16 @@ def t_stock_finder_search():
         cfg_sf = {"watchlist": wl, "data_dir": data_dir}
         res = wd.build_stock_finder_scan(cfg_sf, {"id": cid, "close_basis": True, "bar_date": True})
         codes = [x["code"] for x in res["items"]]
-        check("지금 찾기 — 캐시 일봉 평가: 000001(A·B·K) 과 000003(4봉 전 I·J + K, 또는 가지) 만 · 000002(K 미달)·000004(B 미달) 제외 · 30봉 미만 거름",
+        b1_d8 = b1[-1]["d"]
+        b1_iso = b1_d8[:4] + "-" + b1_d8[4:6] + "-" + b1_d8[6:8]
+        check("지금 찾기 — 캐시 일봉 평가: 000001(A·B·K) 과 000003(4봉 전 I·J + K, 또는 가지) 만 · 000002(K 미달)·000004(B 미달) 제외 · 30봉 미만 거름 · PC 저장 5종목 스캔(기준일)",
               res["ok"] and res["count"] == 2 and codes == ["000001", "000003"]
               and res["scanned"] == 5 and res["skipped"] == 1
+              and res["total_cached"] == 5 and res["total"] == 5
+              and res["data_date"] == b1_iso and res["base_date"] == b1_d8
               and res["items"][0]["price"] == 11500.0 and res["items"][0]["trade_value"] == 20_000_000_000.0
-              and res["items"][0]["change_pct"] == 8.41 and res["base_date"] == b1[-1]["d"]
-              and len(res["time"]) == 5 and ":" in res["time"], f"{codes} {res.get('count')} {res.get('scanned')}/{res.get('skipped')}")
+              and res["items"][0]["change_pct"] == 8.41
+              and len(res["time"]) == 5 and ":" in res["time"], f"{codes} {res.get('count')} {res.get('scanned')}/{res.get('skipped')} {res.get('total_cached')} {res.get('data_date')}")
         check("지금 찾기 — 거래대금 많은 순 정렬 · 항목은 종목/현재가·등락률/거래대금 만(캔들 없음) · close_basis·bar_date 반영",
               res["items"][0]["trade_value"] >= res["items"][-1]["trade_value"]
               and all(set(x.keys()) == {"code", "name", "market", "price", "change_pct", "trade_value", "date"} for x in res["items"])
@@ -1939,9 +1949,10 @@ def t_stock_finder_search():
         check("지금 찾기 — 없는 조건 id 는 한국어 오류 · 캐시가 비면 note 안내(0종목)",
               "검색 조건을 찾지 못했습니다" in raised and res_empty["note"] != "" and res_empty["count"] == 0, raised)
         pay = wd.build_stock_finder_payload(cfg_sf)
-        check("GET payload — 저장 조건·기준일 목록(최신 먼저)·캐시 종목 수·EZTP 지표 사양(max_rows 26)",
-              pay["ok"] and len(pay["conditions"]) == 1 and pay["dates"][0] == b1[-1]["d"]
-              and pay["universe_count"] == 5 and pay["max_rows"] == 26
+        check("GET payload — 저장 조건·기준일 목록(최신 먼저)·캐시 종목 수(total_cached·data_date)·EZTP 지표 사양(max_rows 26)",
+              pay["ok"] and len(pay["conditions"]) == 1 and pay["dates"][0] == b1_d8
+              and pay["universe_count"] == 5 and pay["total_cached"] == 5 and pay["data_date"] == b1_iso
+              and pay["max_rows"] == 26
               and len(pay["eztp"]["items"]) == 28 and len(pay["eztp"]["templates"]) >= 50, "")
 
         # 7) 담기 — 기존 /api/watchlist add 경로 재사용 · 중복 409 · 자동매매 스위치 불변

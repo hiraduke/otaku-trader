@@ -5755,11 +5755,13 @@ def build_stock_finder_payload(cfg):
     conds = load_finder_conditions(doc)
     dates, n = _finder_cache_info(cfg["data_dir"])
     return {"ok": True, "conditions": conds, "dates": dates, "universe_count": n,
+            "total_cached": n,
+            "data_date": (dates[0][:4] + "-" + dates[0][4:6] + "-" + dates[0][6:8]) if dates and len(dates[0]) == 8 else "",
             "watch_codes": [s["code"] for s in normalize_symbols(doc)],
             "max_rows": int(getattr(rule_engine, "MAX_ROWS", 26) or 26) if rule_engine is not None else 26,
             "server_time": datetime.now().strftime("%H:%M"),
             "eztp": rule_engine.eztp_payload() if rule_engine is not None else {},
-            "note": "지금 찾기는 로컬 캐시(bars_cache.db) 일봉만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
+            "note": "지금 찾기는 PC에 저장된 일봉(bars_cache.db)만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
 
 
 def _finder_minute_bars(data_dir, code, tfs, base8):
@@ -5802,12 +5804,13 @@ def build_stock_finder_scan(cfg, body):
     close_basis = bool(body.get("close_basis"))
     bar_date = bool(body.get("bar_date"))
     out = {"ok": True, "id": cond["id"], "name": cond["name"], "time": datetime.now().strftime("%H:%M"),
-           "base_date": base8, "close_basis": close_basis, "bar_date": bar_date,
-           "total": universe, "scanned": 0, "skipped": 0, "filtered": 0, "count": 0, "items": [],
-           "note": ""}
+           "base_date": base8, "data_date": (base8[:4] + "-" + base8[4:6] + "-" + base8[6:8]) if len(base8) == 8 else "",
+           "close_basis": close_basis, "bar_date": bar_date,
+           "total": universe, "total_cached": universe, "scanned": 0, "skipped": 0, "filtered": 0,
+           "count": 0, "items": [], "note": ""}
     db = _finder_cache_db(cfg["data_dir"])
     if not base8 or universe <= 0 or not os.path.exists(db):
-        out["note"] = "로컬 캐시(bars_cache.db)에 일봉이 없습니다 — 먼저 데이터를 받아 주세요."
+        out["note"] = "PC에 저장된 일봉(bars_cache.db)이 없습니다 — 먼저 데이터를 받아 주세요."
         return out
     names = {}
     try:
@@ -10074,7 +10077,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   </div>
 </div>
 
-<!-- 종목 찾기(조건검색) — 탭 「검색」「경고」「일일 추천」 + 닫기 × · 경고/일일 추천 세부는 미확인 → 준비 중 자리표시 -->
+<!-- 종목 찾기(조건검색) — 탭 「검색」「경고」「일일 추천」 + 닫기 × · 경고/일일 추천은 준비 중 자리표시 -->
 <style id="stock-finder-css">
 #stockFinderMask{z-index:57}
 #sfEditMask{z-index:58}
@@ -10173,8 +10176,8 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
       <h3 id="sfTitle">종목 찾기</h3>
       <div class="sf-tabs" id="sfTabs" role="tablist" aria-label="종목 찾기 탭">
         <button type="button" class="sf-tab on" data-sftab="search" role="tab" title="검색 조건으로 종목 찾기">검색</button>
-        <button type="button" class="sf-tab" data-sftab="warn" role="tab" title="원본 「경고」 탭 — 세부 동작 미확인">경고</button>
-        <button type="button" class="sf-tab" data-sftab="daily" role="tab" title="원본 「일일 추천」 탭 — 세부 동작 미확인">일일 추천</button>
+        <button type="button" class="sf-tab" data-sftab="warn" role="tab" title="경고 탭 — 준비 중입니다">경고</button>
+        <button type="button" class="sf-tab" data-sftab="daily" role="tab" title="일일 추천 탭 — 준비 중입니다">일일 추천</button>
       </div>
       <span class="grow"></span>
       <button type="button" class="btn ghost xs" id="sfClose" title="종목 찾기 닫기 (Esc)">×</button>
@@ -10192,12 +10195,12 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
       <div class="sf-formula-line" id="sfCondFormula"></div>
       <div class="sf-daterow">
         <label class="sf-l">기준일 고르기
-          <select id="sfBaseDate" title="평가할 기준일 (로컬 캐시 일봉 날짜)"></select>
+          <select id="sfBaseDate" title="PC에 저장된 일봉의 기준일을 고릅니다"></select>
         </label>
-        <label class="sf-tog" title="장 마감 기준 — 기준일의 일봉 마감 봉으로 평가합니다 (원본 세부 동작 미확인)"><input type="checkbox" id="sfCloseBasis"> 장 마감 기준</label>
-        <label class="sf-tog" title="봉 날짜 — 결과에 기준 봉 날짜를 함께 표시합니다 (원본 세부 동작 미확인)"><input type="checkbox" id="sfBarDate"> 봉 날짜</label>
+        <label class="sf-tog" title="PC에 저장된 일봉의 기준일 종가로 찾습니다"><input type="checkbox" id="sfCloseBasis"> 장 마감 기준</label>
+        <label class="sf-tog" title="결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다"><input type="checkbox" id="sfBarDate"> 봉 날짜</label>
         <span class="grow"></span>
-        <button type="button" class="btn primary xs" id="sfRun" title="지금 고른 조건으로 로컬 캐시 일봉을 훑어 종목을 찾습니다 (주문 없음)">지금 찾기</button>
+        <button type="button" class="btn primary xs" id="sfRun" title="지금 고른 조건으로 PC에 저장된 일봉을 훑어 종목을 찾습니다 (주문 없음)">지금 찾기</button>
       </div>
       <div class="sf-status" id="sfStatus" aria-live="polite"></div>
       <div class="sf-res-wrap">
@@ -10206,13 +10209,13 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
           <tbody id="sfResBody"></tbody>
         </table>
       </div>
-      <div class="sf-note" id="sfNote">담기는 왼쪽 관심종목 목록에만 추가합니다 — 자동매매 시작·전략 활성화·주문은 하지 않습니다. · 지금 찾기는 로컬 캐시(bars_cache.db)만 읽습니다.</div>
+      <div class="sf-note" id="sfNote">담기는 왼쪽 관심종목 목록에만 추가합니다 — 자동매매 시작·전략 활성화·주문은 하지 않습니다. · 지금 찾기는 PC에 저장된 일봉(bars_cache.db)만 읽습니다.</div>
     </div>
     <div class="sf-pane" data-sftabbody="warn" hidden>
-      <div class="sf-unconf">준비 중입니다.<br>원본 「경고」 탭의 세부 동작은 아직 확인되지 않았습니다 (미확인).</div>
+      <div class="sf-unconf">준비 중입니다.</div>
     </div>
     <div class="sf-pane" data-sftabbody="daily" hidden>
-      <div class="sf-unconf">준비 중입니다.<br>원본 「일일 추천」 탭의 세부 동작은 아직 확인되지 않았습니다 (미확인).</div>
+      <div class="sf-unconf">준비 중입니다.</div>
     </div>
   </div>
 </div>
@@ -22577,7 +22580,7 @@ async function sfRun(){
   SF.busy = true; SF.res = null;
   const btn = $("sfRun"); if (btn) btn.disabled = true;
   const host = $("sfResBody"); if (host) host.innerHTML = `<tr><td colspan="4" class="sf-empty">조건에 맞는 종목을 찾는 중입니다…</td></tr>`;
-  sfPaintStatus(`거름 0 · 받는 중 0 / ${total.toLocaleString("ko-KR")}`);
+  sfPaintStatus(`PC 저장 ${total.toLocaleString("ko-KR")}종목 스캔 중 · 거름 0 · 받는 중 0 / ${total.toLocaleString("ko-KR")}`);
   try {
     const body = {id: c.id, base_date: String(($("sfBaseDate") || {}).value || ""),
       close_basis: !!($("sfCloseBasis") || {}).checked, bar_date: !!($("sfBarDate") || {}).checked};
@@ -22586,7 +22589,14 @@ async function sfRun(){
     sfPaintResults();
     let st = r.note ? r.note : (`${r.time} 기준 · ${Number(r.count || 0).toLocaleString("ko-KR")} 종목`);
     if (!r.note){
-      st += ` · 거름 ${Number(r.filtered || r.skipped || 0).toLocaleString("ko-KR")} · 받는 중 ${Number(r.scanned || 0).toLocaleString("ko-KR")} / ${Number(r.total || total).toLocaleString("ko-KR")}`;
+      const scannedN = Number(r.scanned || 0);
+      const cachedN = Number(r.total_cached != null ? r.total_cached : (r.total != null ? r.total : total));
+      const totalN = Number(r.total != null ? r.total : cachedN);
+      const dTxt = sfFmtDate(r.data_date || r.base_date);
+      st += scannedN < cachedN
+        ? ` · PC 저장 ${cachedN.toLocaleString("ko-KR")}종목 중 ${scannedN.toLocaleString("ko-KR")}종목 스캔(기준일 ${dTxt})`
+        : ` · PC 저장 ${scannedN.toLocaleString("ko-KR")}종목 스캔(기준일 ${dTxt})`;
+      st += ` · 거름 ${Number(r.filtered || r.skipped || 0).toLocaleString("ko-KR")} · 받는 중 ${scannedN.toLocaleString("ko-KR")} / ${totalN.toLocaleString("ko-KR")}`;
       if (r.bar_date) st += ` · 봉 날짜 ${sfFmtDate(r.base_date)}`;
       if (r.close_basis) st += " · 장 마감 기준";
     }
@@ -22639,7 +22649,7 @@ async function sfOpen(){
     const keep = SF.selId && (r.conditions || []).some(c => c.id === SF.selId);
     SF.selId = keep ? SF.selId : ((r.conditions || [])[0] ? r.conditions[0].id : "");
     sfPaintConditions(); sfPaintDates(); SF.res = null; sfPaintResults();
-    sfPaintStatus(r.universe_count ? (`기준일 ` + (r.dates && r.dates[0] ? sfFmtDate(r.dates[0]) : "없음") + ` · 캐시 종목 ${Number(r.universe_count).toLocaleString("ko-KR")}개`) : "로컬 캐시 일봉이 없습니다 — 먼저 데이터를 받아 주세요.");
+    sfPaintStatus(r.universe_count ? (`PC 저장 ${Number(r.total_cached != null ? r.total_cached : r.universe_count).toLocaleString("ko-KR")}종목 · 기준일 ` + sfFmtDate(r.data_date || (r.dates && r.dates[0])) + ` (최신)`) : "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요.");
   } catch(e){ sfPaintStatus("종목 찾기 정보를 불러오지 못했습니다 — " + (e.message || e)); toast(e.message || "불러오지 못했습니다", true); }
 }
 function sfClose(){ SF.open = false; const m = $("stockFinderMask"); if (m){ m.classList.remove("on"); m.setAttribute("aria-hidden", "true"); } }
