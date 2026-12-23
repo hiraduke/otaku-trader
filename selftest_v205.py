@@ -545,9 +545,11 @@ def t_ui_polish_static():
           and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in src
           and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
           and "봇은 계속 동작" not in src and "봇은 지금도" not in src
-          # #5452: EZTP 좌하단 배지 '탭 매수 꺼짐 · N개 멈춤'은 별도 st-badge 로 분리 — .sub 배너 문구에는 그대로 없음
+          # #5506 (부이 #5505·뮤즈 #5508): 배지에서 '멈춤'을 없애고 '탭 매수 표시 꺼짐' + 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작'
           and 'const offBanner = "화면 표시만 꺼짐 · 자동매매는 계속 동작";' in src
-          and "개 멈춤" in src and "탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤" in src
+          and "개 멈춤" not in src and "탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤" not in src
+          and "탭 ${sideKr} 표시 꺼짐" in src and 'class="st-badge off"' in src
+          and "${onCnt}개가 멈춰 있습니다" not in src
           and "실전 계좌에서 주문이 나갑니다" not in src
           and "실전 계좌로 주문이 나갈 수 있습니다" not in src
           and 'class="strat-off-note" role="status"' in src
@@ -1572,10 +1574,39 @@ def t_pr30_eztp_presets_and_menu():
           all(k in sm for k in ('data-act="edit"', 'data-act="dup"', 'data-act="del"', '>수정<', '>복사<', '>삭제<',
                                 'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
           and 'function stratIsIndex(' in src, "")
-    check("#5452 메인 좌하단 헤더 — 탭 매수 꺼짐 · N개 멈춤 배지 · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
-          all(k in rs for k in ('탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤', '활성 ${onCnt}/${mine.length}',
+    check("#5506 메인 좌하단 헤더 — '탭 매수 표시 꺼짐' 배지 · 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
+          all(k in rs for k in ('탭 ${sideKr} 표시 꺼짐', '활성 ${onCnt}/${mine.length}',
                                 '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
-                                'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body')), "")
+                                'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body',
+                                'st-off-wrap', 'st-off-banner', '${offBanner}</span></span>')), "")
+    check("#5506 탭 꺼짐 배지 — 툴팁이 화면 표시 전용·자동매매 계속 동작을 정확히 안내 · '개 멈춤'·'조건 N개가 멈춰 있습니다' 문구 없음 · 배지 옆 안내 CSS",
+          '탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다.' in rs
+          and '개 멈춤' not in rs and '조건 ${onCnt}개가 멈춰 있습니다' not in rs
+          and 'st-off-wrap{display:inline-flex' in src and '.strat-sec .st-off-wrap .sub{' in src, "")
+    # #5506 조건식 우측 팬 2행 레이아웃 — 위 2열(기본조건·수식 | 세부 설정·읽는 문장) · 아래 전폭(미리보기 + 타점 차트)
+    detpane = src.split('<div class="ce-col ce-detail-col">', 1)[1].split('<div class="se-tabbody" data-setabbody="history"', 1)[0]
+    tlpart = detpane.split('<div class="ce-detail-tl">', 1)[1].split('<div class="ce-detail-tr">', 1)[0]
+    trpart = detpane.split('<div class="ce-detail-tr">', 1)[1].split('<div class="ce-preview-sentence">', 1)[0]
+    check("#5506 조건식 우측 팬 — 위 2열: 왼쪽(기본조건 #ceList + 수식 #ceChips·#ceWrapParen·#ceExprToggle + 시장 조건) / 오른쪽(세부 설정 #ceDetail + 읽는 문장 #ceSentence) 나란히",
+          'ce-detail-top' in detpane and 'ce-detail-tl' in detpane and 'ce-detail-tr' in detpane
+          and all(k in tlpart for k in ('id="ceList"', 'class="ce-formula"', 'id="ceChips"', 'id="ceWrapParen"',
+                                        'id="ceExprToggle"', 'id="ceExprRaw"', 'id="ceExprShow"', 'id="ceAddMarket"'))
+          and 'id="ceDetail"' not in tlpart and 'id="ceSentence"' not in tlpart
+          and all(k in trpart for k in ('<div class="ce-col-h">세부 설정 · 줄 설정</div>', 'id="ceDetail"',
+                                        'class="ce-sentence"', 'id="ceSentence"'))
+          and 'id="ceList"' not in trpart and 'id="ceChips"' not in trpart
+          and detpane.index('ce-detail-tl') < detpane.index('id="ceList"') < detpane.index('id="ceChips"') < detpane.index('ce-detail-tr') < detpane.index('id="ceDetail"') < detpane.index('id="ceSentence"'), "")
+    check("#5506 조건식 우측 팬 — 아래 행은 위 2열 바깥 전폭: 미리보기(compact 한 줄 띠) + 타점 차트(#ceChartWrap 100% 폭, 남는 세로 높이 채움)",
+          detpane.index('id="ceSentence"') < detpane.index('id="cePreviewSentence"')
+          and detpane.index('id="cePreviewSentence"') < detpane.index('id="ceChartWrap"')
+          and detpane.index('</div>\n          <div class="ce-preview-sentence">') < detpane.index('id="cePreviewSentence"')
+          and detpane.index('id="cePreviewSentence"') < detpane.index('id="ceChartBox"')
+          and '.ce-detail-top{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr)' in src
+          and '.ce-chart{flex:1 1 auto;min-height:208px' in src
+          and '.ce-chart-box{position:relative;flex:1 1 auto;height:auto;min-height:145px' in src
+          and '.ce-preview-sentence{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap' in src
+          and '#ceList.ce-condrows{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto' in src
+          and '.ce-detail-col.ce-fit-sm .ce-sentence{display:none}' not in src, "")
     check("#5452 메뉴 CSS — 카드 버튼 상시 표시(.sc-ctl inline-flex) · 배지/대상 수/접기 버튼 스타일",
           '.strat-card .sc-ctl{display:inline-flex}' in src
           and '.strat-card .sc-ctl{display:inline-flex!important}' in src

@@ -2281,6 +2281,23 @@ def t_ui():
                     colOverflowX: col ? (col.scrollWidth - col.clientWidth) : 0,
                     colScroll: col ? (col.scrollHeight - col.clientHeight) : 0};
             })()""")
+        def _ce5506():
+            return pg.evaluate("""(() => {
+                const q = s => document.querySelector(s);
+                const rc = s => { const e = q(s); if (!e) return null; const b = e.getBoundingClientRect();
+                    return {l: Math.round(b.left), t: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), r: Math.round(b.right), b: Math.round(b.bottom)}; };
+                const col = q('#stratEditMask .ce-detail-col');
+                const cvEl = document.getElementById('ceChart');
+                return {col: rc('#stratEditMask .ce-detail-col'), top: rc('#stratEditMask .ce-detail-top'),
+                    tl: rc('#stratEditMask .ce-detail-tl'), tr: rc('#stratEditMask .ce-detail-tr'),
+                    list: rc('#ceList'), chips: rc('#ceChips'), formula: rc('.ce-detail-tl .ce-formula'), market: rc('.ce-detail-tl .ce-market-row'),
+                    detail: rc('#ceDetail'), sentence: rc('.ce-detail-tr .ce-sentence'),
+                    prev: rc('.ce-preview-sentence'), chart: rc('#ceChartWrap'), box: rc('#ceChartBox'), foot: rc('.ce-detail-foot'), cv: rc('#ceChart'),
+                    docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    colOverflowX: col ? (col.scrollWidth - col.clientWidth) : -1,
+                    colScroll: col ? (col.scrollHeight - col.clientHeight) : -1,
+                    fit: col ? col.className : '', vw: innerWidth, vh: innerHeight};
+            })()""")
         try:
             pg.evaluate("refresh()")
             time.sleep(1.0)
@@ -2340,6 +2357,27 @@ def t_ui():
             check("#5369~#5371 [되돌리기]로 원래 조건으로 돌리면 같은 화면 타점 차트도 원래 타점으로 복귀",
                   ec3["rev"] > ec2["rev"] and ec3["markers"] == ec1["markers"] and ec3["buys"] == ec1["buys"],
                   f"rev {ec2['rev']}→{ec3['rev']} markers {ec2['markers']}→{ec3['markers']}")
+            # 1920×1080 — #5506 우측 팬 2행 레이아웃(위 2열 · 아래 전폭 미리보기+타점 차트)
+            pg.set_viewport_size({"width": 1920, "height": 1080})
+            time.sleep(0.9)
+            g1920 = _ce5506()
+            check("#5506 1920×1080 조건식 우측 팬 2행 레이아웃 — 위 2열(왼쪽 기본조건+수식 | 오른쪽 세부 설정+읽는 문장) · 아래 전폭 미리보기+타점 차트 확장 · 가로·세로 넘침 0",
+                  g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2
+                  and g1920["tl"]["r"] <= g1920["tr"]["l"] + 2 and abs(g1920["tl"]["t"] - g1920["tr"]["t"]) <= 2
+                  and g1920["tl"]["w"] >= 400 and g1920["tr"]["w"] >= 400
+                  and g1920["list"]["b"] <= g1920["formula"]["t"] + 2 and g1920["formula"]["b"] <= g1920["market"]["t"] + 2
+                  and g1920["chips"]["l"] >= g1920["tl"]["l"] and g1920["chips"]["r"] <= g1920["tl"]["r"] + 1
+                  and g1920["detail"]["t"] >= g1920["tr"]["t"] and g1920["sentence"]["t"] >= g1920["detail"]["b"] - 2
+                  and g1920["sentence"]["r"] <= g1920["tr"]["r"] + 1
+                  and g1920["prev"]["t"] >= g1920["top"]["b"] - 2
+                  and abs(g1920["prev"]["w"] - g1920["col"]["w"]) <= 4 and abs(g1920["chart"]["w"] - g1920["col"]["w"]) <= 4
+                  and abs(g1920["chart"]["l"] - g1920["col"]["l"]) <= 2
+                  and g1920["chart"]["t"] >= g1920["prev"]["b"] - 2
+                  and g1920["box"]["h"] >= 145 and g1920["box"]["w"] >= g1920["col"]["w"] - 4
+                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6
+                  and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
+                  and g1920["foot"]["b"] <= g1920["vh"],
+                  json.dumps({k: g1920[k] for k in ("top", "tl", "tr", "list", "formula", "sentence", "prev", "chart", "box", "foot", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
             # 1280 너비에서도 한 화면 — 가로 넘침 0 · 차트가 화면 안에
             pg.set_viewport_size({"width": 1280, "height": 1024})
             time.sleep(0.9)
@@ -2350,6 +2388,25 @@ def t_ui():
                   and ec4["rect"]["left"] >= 0 and ec4["rect"]["right"] <= ec4["vw"]
                   and ec4["boxH"] >= 100 and ec4["colScroll"] <= 2,
                   f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} docOv={ec4['docOverflow']}")
+            g1280 = _ce5506()
+            check("#5506 1280×1024 — 우측 팬 2행 유지 · 가로 넘침 0 · 세로 스크롤 없는 한 화면 · 차트 전폭 · 캔버스가 박스 높이에 맞음",
+                  g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["colScroll"] <= 2
+                  and g1280["tl"]["r"] <= g1280["tr"]["l"] + 2 and abs(g1280["tl"]["t"] - g1280["tr"]["t"]) <= 2
+                  and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
+                  and g1280["box"]["h"] >= 100 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
+                  and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
+                  and g1280["foot"]["b"] <= g1280["vh"] and "ce-fit-lg" in g1280["fit"],
+                  json.dumps({k: g1280[k] for k in ("top", "tl", "tr", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
+            # 1280×800 — 가로 넘침 0 · 필요하면 우측 팬만 세로 스크롤(차트 박스 100px 유지)
+            pg.set_viewport_size({"width": 1280, "height": 800})
+            time.sleep(0.9)
+            g800 = _ce5506()
+            check("#5506 1280×800 — 가로 넘침 0 · 우측 팬만 세로 스크롤로 전체 내용 유지 · 차트 박스 100px↑",
+                  g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0
+                  and g800["box"]["h"] >= 100 and "ce-fit-sm" in g800["fit"]
+                  and abs(g800["chart"]["w"] - g800["col"]["w"]) <= 4
+                  and g800["cv"]["h"] <= g800["box"]["h"] + 4,
+                  json.dumps({k: g800[k] for k in ("chart", "box", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:300])
             pg.set_viewport_size({"width": 1680, "height": 1050})
             time.sleep(0.8)
         finally:
@@ -7773,10 +7830,19 @@ def t_pr30_eztp_preset_menu_ui():
         unfolded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
         check("#5452 ▲/▼ 접기 버튼 — 매도 조건 접으면 목록 숨김(▼), 다시 누르면 펼침(▲)", folded["hidden"] and folded["col"] == "▼" and not unfolded["hidden"] and unfolded["col"] == "▲", f"{folded} / {unfolded}")
         pg.click('#stratHeadCtl button.sh-sw[data-ss="buy"]'); time.sleep(0.4)
-        offbadge = pg.evaluate("(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec=\"buy\"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge.off'); return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim')}; })()")
-        check("#5452 매수 탭 스위치 끄면 노란 배지 '탭 매수 꺼짐 · 0개 멈춤' · .sub 배너 문구 유지",
-              "탭 매수 꺼짐 · 0개 멈춤" in offbadge["badge"] and "개 멈춤" not in offbadge["sub"]
-              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["sub"] and offbadge["dim"], str(offbadge)[:200])
+        offbadge = pg.evaluate("""(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge.off');
+            const wr = b.querySelector('.st-off-wrap'); const hdr = b.querySelector('.strat-sec-h');
+            return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim'),
+                    hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
+                    badgeTitle: bd ? (bd.getAttribute('title') || '') : '',
+                    near: !!(wr && bd && sub && wr.contains(bd) && wr.contains(sub) && bd.nextElementSibling === sub),
+                    hasMumchum: /멈춤/.test(hdr ? hdr.innerText : '')}; })()""")
+        check("#5506 (부이 #5505·뮤즈 #5508) 매수 탭 스위치 끄면 노란 배지 '탭 매수 표시 꺼짐' · 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 헤더에 '멈춤' 없음",
+              offbadge["badge"] == "탭 매수 표시 꺼짐" and "멈춤" not in offbadge["badge"]
+              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["sub"]
+              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["hdr"]
+              and "자동매매 주문은 계속 동작" in offbadge["badgeTitle"] and "멈추" not in offbadge["badgeTitle"]
+              and offbadge["near"] and not offbadge["hasMumchum"] and offbadge["dim"], str(offbadge)[:260])
         pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
         # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
         pg.click("#rail button[data-page='strategy']")
