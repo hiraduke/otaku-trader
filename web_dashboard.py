@@ -5563,6 +5563,316 @@ def build_rule_scan(cfg, body):
             "scanned": len(results), "notes": notes[:6]}
 
 
+# ---------------------------------------------------------------- 종목 찾기(조건검색) — 저장 조건 · 지금 찾기 (읽기 전용 · 주문·자동매매 없음)
+FINDER_COND_KEY = "stock_finder_conditions"
+FINDER_NAME_MAX = 30
+FINDER_ACCOUNT_ITEMS = frozenset({"avg_price", "holding_peak", "holding_low", "buy_price", "days_since_buy"})
+FINDER_BARS_LIMIT = 260
+FINDER_MIN_BARS = 30
+FINDER_MAX_RESULTS = 500
+FINDER_DATE_LIMIT = 40
+
+
+def finder_letter(i):
+    """0 → A, 25 → Z, 26 → AA — 조건 줄 글자 (rule_engine._letter 와 같은 규칙)."""
+    s, n = "", int(i)
+    while True:
+        s = chr(65 + (n % 26)) + s
+        n = n // 26 - 1
+        if n < 0:
+            return s
+
+
+def _finder_new_id():
+    return "sf_" + secrets.token_hex(4)
+
+
+def _finder_row_ez(raw):
+    if not isinstance(raw, dict):
+        return {}
+    params = raw.get("params") if isinstance(raw.get("params"), dict) else {}
+    ez = params.get("eztp") if isinstance(params.get("eztp"), dict) else raw.get("eztp")
+    return ez if isinstance(ez, dict) else {}
+
+
+def _finder_row_blank(row):
+    """비어 있는 값이 있는 줄인지 — 화면 미리보기의 「값이 빈 줄이 있습니다」와 같은 기준."""
+    ez = _finder_row_ez(row)
+    op = str(ez.get("op") or "")
+    right = ez.get("right") if isinstance(ez.get("right"), dict) else {}
+    if right.get("kind") == "item":
+        return op == "between" and (right.get("pct") is None or right.get("pct2") is None)
+    if right.get("value") is None:
+        return True
+    return op == "between" and right.get("value2") is None
+
+
+def normalize_finder_rows(raw_rows, raw_expr=""):
+    """검색 조건 줄(EZTP ①·②·비교 행)과 결합 수식을 검증·정규화한다 → (rows, expr).
+
+    저장 형식은 전략 조건식과 같은 rule_engine rows("eztp" 행)라서 평가도 eval_rows 하나로 끝난다.
+    계좌 지표(평균단가·매수가 등)는 검색에서 쓸 수 없으므로 거부한다.
+    """
+    if rule_engine is None:
+        raise ValueError("rule_engine.py 를 찾지 못해 검색 조건을 저장할 수 없습니다.")
+    if not isinstance(raw_rows, list) or not raw_rows:
+        raise ValueError("조건 줄이 없습니다 — 왼쪽 지표 목록에서 지표를 눌러 줄을 추가해 주세요.")
+    max_rows = int(getattr(rule_engine, "MAX_ROWS", 26) or 26)
+    if len(raw_rows) > max_rows:
+        raise ValueError(f"조건식은 최대 {max_rows}줄까지 넣을 수 있습니다.")
+    rows_in = []
+    for idx, raw in enumerate(raw_rows):
+        if not isinstance(raw, dict):
+            continue
+        ez = _finder_row_ez(raw)
+        for side in (ez.get("left"), ez.get("right")):
+            if not isinstance(side, dict) or side.get("kind") == "value":
+                continue
+            item = str(side.get("item") or "")
+            if item in FINDER_ACCOUNT_ITEMS:
+                raise ValueError(f"{finder_letter(idx)}줄: 계좌 지표({rule_engine.EZTP_ITEM_LABEL.get(item, item)})는 검색에서 쓸 수 없습니다.")
+        row = {"on": True, "join": str(raw.get("join") or "AND").upper(), "key": "eztp",
+               "params": {"eztp": ez}}
+        left = ez.get("left") if isinstance(ez.get("left"), dict) else {}
+        tf = rule_engine.normalize_tf(raw.get("tf")) or rule_engine.normalize_tf(left.get("tf"))
+        if tf in ("1m", "5m", "1d"):
+            row["tf"] = tf
+        if raw.get("bar_offset") not in (None, ""):
+            row["bar_offset"] = raw.get("bar_offset")
+        rows_in.append(row)
+    if not rows_in:
+        raise ValueError("조건 줄이 없습니다 — 왼쪽 지표 목록에서 지표를 눌러 줄을 추가해 주세요.")
+    rules_in = {"buy": {"rows": rows_in, "expr": str(raw_expr or "").strip()}, "sell": {"rows": []}}
+    clean = rule_engine.normalize_rules(rules_in, strict=True)
+    rows = clean["buy"]["rows"]
+    for idx, row in enumerate(rows):
+        if _finder_row_blank(row):
+            raise ValueError(f"{finder_letter(idx)}줄: 값이 비어 있습니다 — 값을 입력해 주세요.")
+    return rows, clean["buy"].get("expr") or ""
+
+
+def load_finder_conditions(doc):
+    """watchlist.json 의 stock_finder_conditions 를 읽어 검증된 목록으로 돌려준다 (손상된 항목은 건너뛴다)."""
+    raw = doc.get(FINDER_COND_KEY) if isinstance(doc, dict) else None
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or "").strip()[:FINDER_NAME_MAX]
+        if not name:
+            continue
+        try:
+            rows, expr = normalize_finder_rows(c.get("rows") or [], c.get("expr") or "")
+        except ValueError:
+            continue
+        out.append({"id": str(c.get("id") or _finder_new_id()), "name": name, "rows": rows, "expr": expr,
+                    "created_at": str(c.get("created_at") or ""), "updated_at": str(c.get("updated_at") or "")})
+    return out
+
+
+def save_finder_condition(path, doc, body):
+    """검색 조건 저장(새로 만들기·수정) → (저장된 조건, 오류문구).
+
+    watchlist.json 의 stock_finder_conditions 만 바꾼다 — symbols·settings·strategies 는 건드리지 않는다.
+    """
+    body = body if isinstance(body, dict) else {}
+    name = str(body.get("name") or "").strip()
+    if not name:
+        return None, "조건명을 적어 주세요."
+    if len(name) > FINDER_NAME_MAX:
+        return None, f"조건명은 {FINDER_NAME_MAX}자 이내로 적어 주세요."
+    if re.search(r"[\x00-\x1f]", name):
+        return None, "조건명에 쓸 수 없는 문자가 있습니다."
+    try:
+        rows, expr = normalize_finder_rows(body.get("rows") or [], body.get("expr") or "")
+    except ValueError as e:
+        return None, str(e)
+    conds = load_finder_conditions(doc)
+    cid = str(body.get("id") or "").strip()
+    hit = next((c for c in conds if c["id"] == cid), None) if cid else None
+    dup = next((c for c in conds if c["name"] == name and c is not hit), None)
+    if dup:
+        return None, f"같은 이름의 검색 조건이 이미 있습니다 — {name}"
+    now = now_str()
+    if hit is not None:
+        hit["name"], hit["rows"], hit["expr"], hit["updated_at"] = name, rows, expr, now
+        saved = hit
+    else:
+        saved = {"id": _finder_new_id(), "name": name, "rows": rows, "expr": expr,
+                 "created_at": now, "updated_at": now}
+        conds.append(saved)
+    new_doc = dict(doc)
+    new_doc[FINDER_COND_KEY] = conds
+    save_symbols(path, new_doc, normalize_symbols(new_doc))
+    return saved, None
+
+
+def delete_finder_condition(path, doc, cond_id):
+    """검색 조건 삭제 → (남은 조건 목록, 오류문구). stock_finder_conditions 만 바꾼다."""
+    conds = load_finder_conditions(doc)
+    remain = [c for c in conds if c["id"] != str(cond_id or "").strip()]
+    if len(remain) == len(conds):
+        return None, "검색 조건을 찾지 못했습니다."
+    new_doc = dict(doc)
+    new_doc[FINDER_COND_KEY] = remain
+    save_symbols(path, new_doc, normalize_symbols(new_doc))
+    return remain, None
+
+
+def _finder_cache_db(data_dir):
+    if data_collector is not None:
+        try:
+            return data_collector.cache_db_path(data_dir)
+        except Exception:
+            pass
+    return os.path.join(str(data_dir or ""), "_dashboard", "bars_cache.db")
+
+
+def _finder_cache_info(data_dir):
+    """캐시(bars_cache.db)의 최근 기준일 목록(최신 먼저)과 일봉이 있는 종목 수 — 읽기 전용."""
+    db = _finder_cache_db(data_dir)
+    if not os.path.exists(db):
+        return [], 0
+    try:
+        con = sqlite3.connect(db, timeout=2.0)
+        try:
+            dates = [str(r[0]) for r in con.execute(
+                "SELECT DISTINCT date FROM bars_daily ORDER BY date DESC LIMIT ?", (FINDER_DATE_LIMIT,)).fetchall()]
+            n = con.execute("SELECT COUNT(DISTINCT code) FROM bars_daily").fetchone()[0]
+        finally:
+            con.close()
+    except (sqlite3.DatabaseError, OSError):
+        return [], 0
+    return dates, int(n or 0)
+
+
+def build_stock_finder_payload(cfg):
+    """종목 찾기 화면 첫 데이터 — 저장한 검색 조건·기준일 목록·EZTP 지표 사양 (읽기 전용)."""
+    doc, _err = load_watchlist_doc(cfg["watchlist"])
+    doc = doc if isinstance(doc, dict) else {}
+    conds = load_finder_conditions(doc)
+    dates, n = _finder_cache_info(cfg["data_dir"])
+    return {"ok": True, "conditions": conds, "dates": dates, "universe_count": n,
+            "watch_codes": [s["code"] for s in normalize_symbols(doc)],
+            "max_rows": int(getattr(rule_engine, "MAX_ROWS", 26) or 26) if rule_engine is not None else 26,
+            "server_time": datetime.now().strftime("%H:%M"),
+            "eztp": rule_engine.eztp_payload() if rule_engine is not None else {},
+            "note": "지금 찾기는 로컬 캐시(bars_cache.db) 일봉만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
+
+
+def _finder_minute_bars(data_dir, code, tfs, base8):
+    """기준일(장 마감) 이하 분봉만 — 캐시에서 읽기 전용 (조건 줄 봉 주기 1m/5m 용)."""
+    out = {}
+    if data_collector is None or not tfs:
+        return out
+    lim = int(base8) * 10000 + int(getattr(rule_engine, "MARKET_CLOSE", 1530))
+    for tf in tfs:
+        try:
+            raw = data_collector.get_minute_bars(data_dir, code, tf, limit=1200)
+        except Exception:
+            raw = []
+        keep = [b for b in raw if rule_engine._ts_key(b.get("d")) <= lim]
+        if keep:
+            out[tf] = keep
+    return out
+
+
+def build_stock_finder_scan(cfg, body):
+    """저장한 검색 조건으로 로컬 캐시(bars_cache.db) 일봉을 훑어 해당 종목을 찾는다.
+
+    읽기 전용 — 증권사 API·주문·자동매매 시작·전략 변경을 호출하지 않는다.
+    기준일(base_date)의 일봉이 있는 종목만 평가하고, 결과는 거래대금 많은 순이다.
+    """
+    body = body if isinstance(body, dict) else {}
+    if rule_engine is None:
+        raise RuntimeError("rule_engine.py 를 찾지 못했습니다.")
+    doc, _err = load_watchlist_doc(cfg["watchlist"])
+    doc = doc if isinstance(doc, dict) else {}
+    conds = load_finder_conditions(doc)
+    cid = str(body.get("id") or "").strip()
+    cond = next((c for c in conds if c["id"] == cid), None)
+    if cond is None:
+        raise ValueError("검색 조건을 찾지 못했습니다 — 「검색 조건 고르기」에서 다시 골라 주세요.")
+    rows, expr = cond["rows"], cond["expr"] or ""
+    dates, universe = _finder_cache_info(cfg["data_dir"])
+    want = re.sub(r"\D", "", str(body.get("base_date") or ""))[:8]
+    base8 = want if len(want) == 8 else (dates[0] if dates else "")
+    close_basis = bool(body.get("close_basis"))
+    bar_date = bool(body.get("bar_date"))
+    out = {"ok": True, "id": cond["id"], "name": cond["name"], "time": datetime.now().strftime("%H:%M"),
+           "base_date": base8, "close_basis": close_basis, "bar_date": bar_date,
+           "total": universe, "scanned": 0, "skipped": 0, "filtered": 0, "count": 0, "items": [],
+           "note": ""}
+    db = _finder_cache_db(cfg["data_dir"])
+    if not base8 or universe <= 0 or not os.path.exists(db):
+        out["note"] = "로컬 캐시(bars_cache.db)에 일봉이 없습니다 — 먼저 데이터를 받아 주세요."
+        return out
+    names = {}
+    try:
+        for m in _master_from_db(cfg["data_dir"]):
+            names[m["code"]] = (m.get("name") or "", (m.get("market") or "").upper())
+    except Exception:
+        pass
+    for s in normalize_symbols(doc):
+        old = names.get(s["code"], ("", ""))
+        if not old[0]:
+            names[s["code"]] = (s.get("name") or "", s.get("market") or old[1])
+    need_tfs = sorted({r.get("tf") for r in rows if r.get("tf") in ("1m", "5m")})
+    any_tf = any(r.get("tf") for r in rows)
+    items = []
+    scanned = skipped = 0
+    sql = ("SELECT code,date,o,h,l,c,v,t FROM ("
+           "SELECT code,date,o,h,l,c,v,t, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn "
+           "FROM bars_daily WHERE date <= ?) WHERE rn <= ? ORDER BY code ASC, date ASC")
+    con = sqlite3.connect(db, timeout=5.0)
+    try:
+        con.row_factory = sqlite3.Row
+        cur_code, bars = None, []
+
+        def one(code, bs):
+            nonlocal scanned, skipped
+            scanned += 1
+            if len(bs) < FINDER_MIN_BARS or str(bs[-1].get("d") or "") != base8:
+                skipped += 1
+                return
+            try:
+                s = rule_engine.Series(bs, extra={}, tf="1d")
+                mtf = None
+                if any_tf:
+                    mtf = rule_engine.MtfContext(s, _finder_minute_bars(cfg["data_dir"], code, need_tfs, base8), "1d")
+                res = rule_engine.eval_rows(rows, s, s.n - 1, None, expr, mtf=mtf)
+            except Exception:
+                skipped += 1
+                return
+            if not res.get("ok"):
+                return
+            i = s.n - 1
+            prev = s.c[i - 1] if i > 0 else 0.0
+            chg = round((s.c[i] / prev - 1.0) * 100.0, 2) if prev else None
+            nm, mk = names.get(code, ("", ""))
+            items.append({"code": code, "name": nm or code, "market": mk, "price": round(s.c[i], 2),
+                          "change_pct": chg, "trade_value": round(s.t[i], 0), "date": base8})
+
+        for r in con.execute(sql, (base8, FINDER_BARS_LIMIT)):
+            code = str(r["code"] or "").strip().upper()
+            if code != cur_code:
+                if cur_code:
+                    one(cur_code, bars)
+                cur_code, bars = code, []
+            bars.append({"d": str(r["date"] or ""), "o": r["o"], "h": r["h"], "l": r["l"],
+                         "c": r["c"], "v": r["v"], "t": r["t"]})
+        if cur_code:
+            one(cur_code, bars)
+    finally:
+        con.close()
+    items.sort(key=lambda x: (-(x.get("trade_value") or 0), x["code"]))
+    out.update({"items": items[:FINDER_MAX_RESULTS], "count": len(items), "scanned": scanned,
+                "skipped": skipped, "filtered": skipped})
+    return out
+
+
 # ---------------------------------------------------------------- 전략 편집 3단계 — 현재가+틱 예시 · 가상/모의 주문 미리 테스트 (읽기 전용)
 def apply_tick_offset(price, ticks):
     """현재가에서 KRX 호가단위로 n틱 위(+)/아래(-) 가격 — 한 틱씩 단계별로 적용(호가 구간 경계 포함)."""
@@ -8894,6 +9204,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <input type="text" id="chQuery" placeholder="종목명·코드 검색" maxlength="40" autocomplete="off" spellcheck="false" title="관심종목에 없어도 한글 종목명 한 글자로 전체 KRX 종목을 찾아 차트를 엽니다">
               <div class="ch-results" id="chResults" hidden></div>
             </span>
+            <!-- 종목 찾기(조건검색) 열기 — 종목 검색칸 옆 「+」 -->
+            <button type="button" class="btn ghost xs" id="btnStockFinder" title="종목 찾기 — 검색 조건으로 종목 찾기">+</button>
             <button class="btn ghost xs" id="chFit" title="전체 봉 보기 — 확대·이동 초기화">전체 봉</button>
           </span>
         </div>
@@ -9759,6 +10071,200 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         </div>
       </div>
     </section>
+  </div>
+</div>
+
+<!-- 종목 찾기(조건검색) — 탭 「검색」「경고」「일일 추천」 + 닫기 × · 경고/일일 추천 세부는 미확인 → 준비 중 자리표시 -->
+<style id="stock-finder-css">
+#stockFinderMask{z-index:57}
+#sfEditMask{z-index:58}
+.sf-modal{max-width:860px;width:100%;padding:0;display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
+.sf-modal.sf-edit-modal{max-width:1080px}
+.sf-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line2);flex:0 0 auto;flex-wrap:wrap}
+.sf-head h3{margin:0;font-size:14px}
+.sf-tabs{display:flex;gap:4px;margin-left:6px}
+.sf-tab{background:var(--panel2);border:1px solid var(--line2);border-radius:4px;color:var(--muted);padding:3px 10px;font-size:11.5px;cursor:pointer}
+.sf-tab.on{background:#33465e;color:#fff;border-color:#43566d}
+.sf-pane{padding:10px 12px;overflow:auto;flex:1 1 auto;min-height:0}
+.sf-condrow,.sf-daterow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.sf-l{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:11.5px}
+.sf-modal input,.sf-modal select{width:auto;margin-bottom:0}
+.sf-condrow select,.sf-daterow select{min-width:170px;max-width:320px}
+.sf-tog{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:#c2c8d1;cursor:pointer;white-space:nowrap}
+.sf-del{color:#d4909c;border-color:#4e2a31}
+.sf-sent{background:#0e1318;border:1px solid #3d4a5b;border-radius:4px;padding:5px 8px;font-size:11.5px;margin-bottom:6px;line-height:1.55;max-height:150px;overflow:auto}
+.sf-sent .sf-sline{display:flex;gap:6px;padding:1px 0;align-items:baseline}
+.sf-sent .sf-sline b{color:#e0b050;min-width:18px;flex:0 0 auto}
+.sf-formula-line{font-size:11px;color:var(--muted);margin-bottom:8px;word-break:break-all}
+.sf-status{font-size:11.5px;color:#c2c8d1;min-height:16px;margin:4px 0}
+.sf-res-wrap{max-height:46vh;overflow:auto;border:1px solid #3d4a5b;border-radius:4px;background:#0e1318}
+table.sf-res{width:100%;border-collapse:collapse;font-size:11.5px;table-layout:fixed;background:transparent;border:0}
+table.sf-res th{color:var(--muted);font-weight:500;font-size:11px;padding:5px 6px;border-bottom:1px solid var(--line2);text-align:left}
+table.sf-res th.num,table.sf-res td.num{text-align:right}
+table.sf-res td{padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent}
+table.sf-res td.txt{white-space:normal}
+table.sf-res th:nth-child(1),table.sf-res td:nth-child(1){width:40%}
+table.sf-res th:nth-child(2),table.sf-res td:nth-child(2){width:24%}
+table.sf-res th:nth-child(3),table.sf-res td:nth-child(3){width:20%}
+table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
+.sf-code{color:var(--muted);font-size:10.5px}
+.sf-chg{margin-left:6px}
+.sf-add{min-width:46px}
+.sf-add.have{color:var(--muted);opacity:.75}
+.sf-empty{padding:14px 8px;color:var(--muted);font-size:11.5px;text-align:center}
+.sf-note{font-size:10.5px;color:var(--muted);margin-top:5px;line-height:1.5}
+.sf-unconf{padding:26px 12px;text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
+/* 조건 설정 편집 창 */
+.sf-edit-body{display:flex;gap:8px;padding:8px 10px;overflow:hidden;flex:1 1 auto;min-height:0}
+.sf-edit-left{width:250px;flex:0 0 auto;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line2);padding-right:8px}
+.sf-edit-left.folded{display:none}
+.sf-col-h{font-size:11.5px;color:var(--text);margin:0 0 4px;display:flex;align-items:center;gap:5px}
+.sf-col-h .sub{font-size:10px;color:var(--muted)}
+.sf-fold-btn{border:1px solid var(--line2);background:var(--panel2);color:var(--muted);border-radius:3px;font-size:10.5px;padding:0 5px;cursor:pointer;line-height:1.4}
+.sf-catalog{overflow:auto;flex:1 1 auto;min-height:0;border:1px solid #3d4a5b;border-radius:4px;padding:4px;background:#0e1318;margin-top:4px}
+.sf-cat{font-size:11px;color:#dde2e8;margin:6px 0 2px;font-weight:600}
+.sf-cat-sub{font-size:10.5px;color:var(--muted);margin:3px 0 1px}
+.sf-tpl{display:inline-flex;margin:1px 2px 1px 0;padding:1px 5px;font-size:10.5px;border-radius:3px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);cursor:pointer}
+.sf-tpl:hover{filter:brightness(1.2)}
+.sf-tpl:disabled{opacity:.4;cursor:not-allowed}
+.sf-edit-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.sf-edit-top{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+.sf-edit-top input[type=text]{width:240px}
+.sf-rowcnt{font-size:11px;color:#c2c8d1;border:1px solid var(--line2);border-radius:3px;padding:1px 6px}
+.sf-sub-note{font-size:10.5px;color:var(--muted)}
+.sf-rows{overflow:auto;flex:1 1 auto;min-height:110px;max-height:34vh;border:1px solid #3d4a5b;border-radius:4px;padding:4px;background:#0e1318}
+.sf-row{border:1px solid var(--line2);border-radius:4px;margin-bottom:4px;background:#12171d}
+.sf-row-head{display:flex;align-items:center;gap:4px;padding:3px 5px;border-bottom:1px solid var(--line)}
+.sf-drag{cursor:grab;color:var(--muted);letter-spacing:-1px;user-select:none}
+.sf-letter{display:inline-flex;min-width:18px;justify-content:center;color:#e0b050;flex:0 0 auto}
+.sf-row-sent{font-size:11px;color:#c2c8d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto}
+.sf-row-body{padding:5px 6px;display:flex;flex-direction:column;gap:4px}
+.sf-line{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11px}
+.sf-line .sf-dot{display:inline-flex;width:16px;justify-content:center;color:var(--muted);font-size:11px;flex:0 0 auto}
+.sf-line select,.sf-line input[type=number]{padding:1px 4px;font-size:11px}
+.sf-line input[type=number]{width:78px}
+.sf-line .sf-unit{color:var(--muted);font-size:10.5px}
+.sf-seg{display:inline-flex;gap:0;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
+.sf-seg button{border:0;background:var(--panel2);color:var(--muted);font-size:10.5px;padding:2px 5px;cursor:pointer}
+.sf-seg button.on{background:#33465e;color:#fff}
+.sf-mini{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:var(--muted)}
+.sf-row-sentline{color:#c2c8d1}
+.sf-formula{border:1px solid #3d4a5b;border-radius:4px;padding:5px 6px;margin-top:5px;background:#0e1318}
+.sf-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:4px}
+.sf-chip{border:1px solid var(--line2);background:var(--panel2);color:var(--text);border-radius:3px;padding:1px 7px;font-size:11px;cursor:pointer}
+.sf-chip.op{color:var(--muted);font-size:10.5px}
+.sf-chip.sel{background:#4a3f22;border-color:#b79a52;color:#fff}
+.sf-formula-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.sf-expr-show{font-size:10.5px;color:var(--muted);word-break:break-all}
+.sf-preview{border:1px solid #3d4a5b;border-radius:4px;padding:5px 6px;margin-top:5px;background:#0e1318;font-size:11.5px;line-height:1.7;max-height:150px;overflow:auto}
+.sf-pv-grp{display:inline-block;border:1px solid var(--line2);border-radius:3px;padding:1px 4px;margin:1px 2px;vertical-align:top}
+.sf-pv-lab{color:#b79a52;font-size:10.5px;margin-right:3px}
+.sf-pv-sep{color:var(--muted);font-size:10.5px;margin:0 3px}
+.sf-pv-leaf b{color:#e0b050}
+.sf-pv-blank{color:#d4909c;margin-bottom:3px}
+.sf-err{margin-top:5px;padding:5px 7px;border:1px solid #4e2a31;background:#1d1416;color:#d4909c;border-radius:4px;font-size:11px;white-space:pre-line}
+.sf-foot{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line2);flex:0 0 auto}
+.sf-foot .msg{font-size:10.5px;color:var(--muted);flex:1 1 auto}
+.sf-edit-foot-holder{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line2);flex:0 0 auto}
+</style>
+<div class="mask" id="stockFinderMask" aria-hidden="true">
+  <div class="modal sf-modal" role="dialog" aria-modal="true" aria-labelledby="sfTitle">
+    <div class="sf-head">
+      <h3 id="sfTitle">종목 찾기</h3>
+      <div class="sf-tabs" id="sfTabs" role="tablist" aria-label="종목 찾기 탭">
+        <button type="button" class="sf-tab on" data-sftab="search" role="tab" title="검색 조건으로 종목 찾기">검색</button>
+        <button type="button" class="sf-tab" data-sftab="warn" role="tab" title="원본 「경고」 탭 — 세부 동작 미확인">경고</button>
+        <button type="button" class="sf-tab" data-sftab="daily" role="tab" title="원본 「일일 추천」 탭 — 세부 동작 미확인">일일 추천</button>
+      </div>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost xs" id="sfClose" title="종목 찾기 닫기 (Esc)">×</button>
+    </div>
+    <div class="sf-pane" data-sftabbody="search">
+      <div class="sf-condrow">
+        <label class="sf-l">검색 조건 고르기
+          <select id="sfCondSel" title="저장한 검색 조건을 고릅니다"></select>
+        </label>
+        <button type="button" class="btn ghost xs" id="sfCondEdit" title="고른 조건을 저장된 값 그대로 불러와 고칩니다">수정</button>
+        <button type="button" class="btn ghost xs" id="sfCondNew" title="새 검색 조건을 만듭니다 (검색 조건 설정 창)">새로 만들기</button>
+        <button type="button" class="btn ghost xs sf-del" id="sfCondDel" title="고른 검색 조건을 삭제합니다 (확인창)">×</button>
+      </div>
+      <div class="sf-sent" id="sfCondSent"></div>
+      <div class="sf-formula-line" id="sfCondFormula"></div>
+      <div class="sf-daterow">
+        <label class="sf-l">기준일 고르기
+          <select id="sfBaseDate" title="평가할 기준일 (로컬 캐시 일봉 날짜)"></select>
+        </label>
+        <label class="sf-tog" title="장 마감 기준 — 기준일의 일봉 마감 봉으로 평가합니다 (원본 세부 동작 미확인)"><input type="checkbox" id="sfCloseBasis"> 장 마감 기준</label>
+        <label class="sf-tog" title="봉 날짜 — 결과에 기준 봉 날짜를 함께 표시합니다 (원본 세부 동작 미확인)"><input type="checkbox" id="sfBarDate"> 봉 날짜</label>
+        <span class="grow"></span>
+        <button type="button" class="btn primary xs" id="sfRun" title="지금 고른 조건으로 로컬 캐시 일봉을 훑어 종목을 찾습니다 (주문 없음)">지금 찾기</button>
+      </div>
+      <div class="sf-status" id="sfStatus" aria-live="polite"></div>
+      <div class="sf-res-wrap">
+        <table class="sf-res" id="sfResult">
+          <thead><tr><th class="txt">종목</th><th class="num">현재가·등락률</th><th class="num">거래대금</th><th class="num">담기</th></tr></thead>
+          <tbody id="sfResBody"></tbody>
+        </table>
+      </div>
+      <div class="sf-note" id="sfNote">담기는 왼쪽 관심종목 목록에만 추가합니다 — 자동매매 시작·전략 활성화·주문은 하지 않습니다. · 지금 찾기는 로컬 캐시(bars_cache.db)만 읽습니다.</div>
+    </div>
+    <div class="sf-pane" data-sftabbody="warn" hidden>
+      <div class="sf-unconf">준비 중입니다.<br>원본 「경고」 탭의 세부 동작은 아직 확인되지 않았습니다 (미확인).</div>
+    </div>
+    <div class="sf-pane" data-sftabbody="daily" hidden>
+      <div class="sf-unconf">준비 중입니다.<br>원본 「일일 추천」 탭의 세부 동작은 아직 확인되지 않았습니다 (미확인).</div>
+    </div>
+  </div>
+</div>
+
+<!-- 검색 조건 설정 — EZTP 조건 행(①·②·비교)·수식 칩·미리보기 재사용 (검색에서는 계좌 지표 비활성) -->
+<div class="mask" id="sfEditMask" aria-hidden="true">
+  <div class="modal sf-modal sf-edit-modal" role="dialog" aria-modal="true" aria-labelledby="sfEditTitle">
+    <div class="sf-head">
+      <h3 id="sfEditTitle">검색 조건 설정</h3>
+      <span class="sub">EZTP 조건 행 · 수식 · 미리보기</span>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost xs" id="sfEditClose" title="검색 조건 설정 닫기 (Esc) — 저장하지 않은 바뀜은 버립니다">×</button>
+    </div>
+    <div class="sf-edit-body">
+      <div class="sf-edit-left" id="sfEditLeft">
+        <div class="sf-col-h">지표 목록 <span class="sub">지표 누르면 줄이 추가됩니다</span>
+          <span class="grow"></span>
+          <button type="button" class="sf-fold-btn" id="sfCatFold" title="지표 목록 접기/펼치기" aria-label="지표 목록 접기">«</button>
+        </div>
+        <input type="search" id="sfItemQuery" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
+        <div class="sf-catalog" id="sfCatalog"></div>
+      </div>
+      <div class="sf-edit-main">
+        <div class="sf-edit-top">
+          <label class="sf-l">조건명 <input type="text" id="sfEditName" maxlength="30" placeholder="조건명" autocomplete="off" spellcheck="false"></label>
+          <span class="sf-rowcnt" id="sfEditCount">조건식 0줄</span>
+          <span class="sf-sub-note" id="sfEditLimit"></span>
+        </div>
+        <div class="sf-col-h">조건식 <span class="sub">⋮⋮ 순서 변경 · 글자 A · ① 값 · ② 값 · 숫자 · 비교 · 삭제</span></div>
+        <div class="sf-rows" id="sfRows"></div>
+        <div class="sf-formula">
+          <div class="sf-col-h">수식 <span class="sub" id="sfFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span></div>
+          <div class="sf-chips" id="sfChips"></div>
+          <div class="sf-formula-row">
+            <button type="button" class="btn ghost xs" id="sfWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
+            <button type="button" class="btn ghost xs" id="sfExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button>
+            <span class="sf-expr-show" id="sfExprShow"></span>
+          </div>
+          <input type="text" id="sfExprRaw" hidden placeholder="예: ((A AND B) OR (C AND D)) AND K" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="sf-preview">
+          <div class="sf-col-h">미리보기 <span class="sub" id="sfPreviewSide">아래를 모두 충족하면 검색</span></div>
+          <div id="sfPreview"></div>
+        </div>
+        <div class="sf-err" id="sfEditErr" hidden></div>
+      </div>
+    </div>
+    <div class="sf-foot">
+      <span class="msg" id="sfEditMsg">저장하면 「검색 조건 고르기」 목록에 나타납니다 (저장 전)</span>
+      <button type="button" class="btn ghost xs" id="sfEditCancel" title="저장하지 않고 닫습니다 — 아무것도 바뀌지 않습니다">취소</button>
+      <button type="button" class="btn primary xs" id="sfEditSave" title="검색 조건을 저장합니다">저장</button>
+    </div>
   </div>
 </div>
 
@@ -21631,6 +22137,634 @@ function orRenderAll(){
   if ($("orSave")) $("orSave").onclick = orSave;
   if ($("orRevert")) $("orRevert").onclick = orRevert;
 })();
+/* ================= 종목 찾기(조건검색) — 검색 조건 저장·수정·지금 찾기·관심종목 담기 ================= */
+const SF = {open: false, tab: "search", data: null, selId: "", res: null, busy: false,
+            edit: null, editOpen: false, chipSel: [], catQuery: ""};
+
+function sfEztp(){ return (SF.data && SF.data.eztp) || (window.SE && SE.eztp) || {}; }
+function sfItems(){ const p = sfEztp(); return Array.isArray(p.items) ? p.items : []; }
+function sfExtraItems(){ const p = sfEztp(); return Array.isArray(p.extra_items) ? p.extra_items : []; }
+function sfItem(key){ return sfItems().find(x => x.key === key) || sfExtraItems().find(x => x.key === key) || {key: key, label: String(key || ""), unit: "원", params: [], cat: "기타"}; }
+function sfOps(){ const p = sfEztp(); const all = (Array.isArray(p.ops) && p.ops.length) ? p.ops : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]];
+  const six = all.filter(o => o[0] !== "cross_up" && o[0] !== "cross_down"); return six.length ? six : all; }
+function sfTfs(){ const p = sfEztp(); return (Array.isArray(p.tfs) && p.tfs.length) ? p.tfs : [["1m","1분봉"],["5m","5분봉"],["1d","일봉"]]; }
+function sfTemplates(){ const p = sfEztp(); return Array.isArray(p.templates) ? p.templates : []; }
+function sfTfLabel(tf){ const f = sfTfs().find(o => o[0] === (tf || "1d")); return f ? f[1] : "일봉"; }
+function sfNum(v, unit){
+  const x = Number(v);
+  const t = isFinite(x) ? (Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x).toLocaleString("ko-KR") : x.toLocaleString("ko-KR", {maximumFractionDigits: 2})) : String(v == null ? "" : v);
+  if (!unit) return t;
+  return unit === "%" ? (t + " %") : (t + unit);
+}
+function sfOpLabel(op){ const f = sfOps().find(o => o[0] === op) || (sfEztp().ops || []).find(o => o[0] === op);
+  return f ? f[1] : ({">":"보다 크다",">=":"이상","<":"보다 작다","<=":"이하","==":"같다",between:"사이",cross_up:"상향돌파",cross_down:"하향이탈"}[op] || op); }
+function sfOpSym(op){ return ({gt:">",gte:"≥",lt:"<",lte:"≤",eq:"=",between:"사이",cross_up:"상향돌파",cross_down:"하향이탈"}[op] || op); }
+function sfOpWord(op, rightKind){ if (rightKind === "item") return ({gt:"위",gte:"위",lt:"아래",lte:"아래",eq:"같다",between:"사이"}[op] || sfOpLabel(op)); return sfOpLabel(op); }
+function sfOpOptText(op, rightKind){ if (rightKind === "item") return ({gt:"위",gte:"위 (이상)",lt:"아래",lte:"아래 (이하)",eq:"같다",between:"사이"}[op] || sfOpLabel(op)); return sfOpLabel(op); }
+function sfDefaultParams(itemKey){ const p = {}; (sfItem(itemKey).params || []).forEach(ps => { p[ps.k] = ps.def; }); return p; }
+function sfNormRef(ref){
+  const r = (ref && typeof ref === "object") ? ref : {};
+  const item = r.item || "close";
+  const p = Object.assign(sfDefaultParams(item), r.params || {});
+  return {item: item, tf: r.tf || "1d", offset: Math.max(0, Math.min(500, Math.round(Number(r.offset) || 0))), params: p};
+}
+function sfNorm(row){
+  if (!row.params || typeof row.params !== "object") row.params = {};
+  if (!row.params.eztp || typeof row.params.eztp !== "object") row.params.eztp = {left: {item: "close"}, op: "gte", right: {kind: "value", value: "", unit: "원"}};
+  const e = row.params.eztp;
+  e.left = sfNormRef(e.left);
+  if (!e.op) e.op = "gte";
+  const r = (e.right && typeof e.right === "object") ? e.right : {kind: "value", value: ""};
+  const blank = v => v === "" || v == null;
+  if (r.kind === "item"){
+    r.kind = "item"; r.item = r.item || "prev_close"; r.tf = r.tf || e.left.tf || "1d"; r.offset = Number(r.offset) || 0;
+    r.params = Object.assign(sfDefaultParams(r.item), r.params || {});
+    r.pct = blank(r.pct) ? "" : Number(r.pct);
+    if (e.op === "between") r.pct2 = blank(r.pct2) ? "" : Number(r.pct2); else delete r.pct2;
+  } else {
+    r.kind = "value"; r.value = blank(r.value) ? "" : Number(r.value);
+    r.unit = r.unit || sfItem(e.left.item).unit || "원";
+    if (e.op === "between") r.value2 = blank(r.value2) ? "" : Number(r.value2); else delete r.value2;
+  }
+  e.right = r;
+  return e;
+}
+function sfSideText(ref){
+  const it = sfItem(ref.item); const pr = ref.params || {};
+  let nm = it.label;
+  if (/^bb_/.test(ref.item)) nm += ` (${pr.period == null ? 20 : pr.period}, ${pr.stdDev == null ? 2 : pr.stdDev})`;
+  else if (/^env_/.test(ref.item)) nm += ` (${pr.period == null ? 20 : pr.period}, ${pr.percent == null ? 6 : pr.percent}%${pr.maType === "ema" ? ", 지수" : ""})`;
+  else if (ref.item === "vwma" || ref.item === "avg_volume" || ref.item === "avg_trade_value") nm += ` (${pr.period == null ? 20 : pr.period})`;
+  else if (ref.item === "period_high" || ref.item === "period_low") nm += ` (${pr.rangeStart == null ? 20 : pr.rangeStart}~${pr.barsAgo == null ? 1 : pr.barsAgo}봉 전)`;
+  else if (ref.item === "high_low_point" || ref.item === "open_close_point" || ref.item === "close_avg_point") nm += ` ${pr.point == null ? 50 : pr.point}% 지점`;
+  return `${nm}(${sfTfLabel(ref.tf)} ${Number(ref.offset) || 0}봉 전)`;
+}
+function sfRightText(e){
+  const r = e.right || {}; const op = e.op; const bl = v => v === "" || v == null;
+  if (r.kind === "item"){
+    const rt = sfSideText(r);
+    if (op === "between"){
+      const a = bl(r.pct) ? null : Number(r.pct), b = bl(r.pct2) ? null : Number(r.pct2);
+      return rt + "의 " + (a == null ? "값 없음" : sfNum(a, "%")) + " ~ " + (b == null ? "값 없음" : sfNum(b, "%"));
+    }
+    if (bl(r.pct)) return rt;
+    return Number(r.pct) ? (rt + "의 " + (Number(r.pct) > 0 ? "+" : "") + Number(r.pct) + "%") : rt;
+  }
+  const u = r.unit || sfItem((e.left || {}).item).unit || "원";
+  if (op === "between") return (bl(r.value) ? "값 없음" : sfNum(Number(r.value), u)) + " ~ " + (bl(r.value2) ? "값 없음" : sfNum(Number(r.value2), u));
+  return bl(r.value) ? "값 없음" : sfNum(r.value, u);
+}
+function sfRowSentence(row){
+  const e = sfNorm(row);
+  const lt = sfSideText(e.left), rt = sfRightText(e);
+  return e.op === "between" ? (lt + "가 " + rt + " 사이") : (lt + "가 " + rt + " " + sfOpWord(e.op, (e.right || {}).kind));
+}
+function sfRowBlank(row){
+  const e = sfNorm(row); const r = e.right || {};
+  if (r.kind === "item") return e.op === "between" && ((r.pct === "" || r.pct == null) || (r.pct2 === "" || r.pct2 == null));
+  if (r.value === "" || r.value == null) return true;
+  return e.op === "between" && (r.value2 === "" || r.value2 == null);
+}
+function sfLetter(i){ return ceLetter(i); }
+function sfDerivedExpr(rows){
+  return (rows || []).map((r, i) => i === 0 ? sfLetter(i) : (String(r.join || "AND").toUpperCase() === "OR" ? "OR " : "AND ") + sfLetter(i)).join(" ");
+}
+function sfEffectiveExpr(edit){ if (!edit) return ""; const x = String(edit.expr || "").trim(); return x || sfDerivedExpr(edit.rows); }
+function sfExprTokens(expr){ return String(expr || "").replace(/\(/g, " ( ").replace(/\)/g, " ) ").trim().split(/\s+/).filter(Boolean); }
+function sfWrapLetters(expr, letters){
+  const toks = sfExprTokens(expr);
+  if (!toks.length || !letters || !letters.length) return expr;
+  const order = letters.slice().sort((a, b) => toks.indexOf(a) - toks.indexOf(b));
+  const first = order[0], last = order[order.length - 1];
+  const p1 = toks.indexOf(first), p2 = toks.lastIndexOf(last);
+  if (p1 < 0 || p2 < 0 || p2 < p1) return expr;
+  if (toks[p1 - 1] === "(" && toks[p2 + 1] === ")"){ toks.splice(p2 + 1, 1); toks.splice(p1 - 1, 1); }
+  else { toks.splice(p2 + 1, 0, ")"); toks.splice(p1, 0, "("); }
+  return toks.join(" ");
+}
+function sfParseExpr(expr){
+  const toks = sfExprTokens(expr).map(t => { const u = String(t).toUpperCase();
+    if (u === "AND" || u === "OR" || t === "(" || t === ")") return (t === "(" || t === ")") ? t : u;
+    return /^[A-Za-z][A-Za-z0-9]*$/.test(t) ? u : null; });
+  if (!toks.length || toks.some(t => t == null)) return null;
+  let pos = 0; const used = [];
+  const peek = () => toks[pos];
+  const take = () => toks[pos++];
+  function factor(){
+    const t = peek();
+    if (t == null || t === ")") throw new Error("bad");
+    if (t === "("){ take(); const node = orExpr(); if (peek() !== ")") throw new Error("paren"); take(); return node; }
+    if (t === "AND" || t === "OR") throw new Error("op");
+    take(); used.push(t); return {t: "id", id: t};
+  }
+  function andExpr(){ const items = [factor()]; while (peek() === "AND"){ take(); items.push(factor()); } return items.length === 1 ? items[0] : {t: "and", items: items}; }
+  function orExpr(){ const items = [andExpr()]; while (peek() === "OR"){ take(); items.push(andExpr()); } return items.length === 1 ? items[0] : {t: "or", items: items}; }
+  try { const root = orExpr(); if (pos < toks.length) return null; return {root: root, used: used}; } catch(e){ return null; }
+}
+function sfPreviewHtml(edit){
+  const rows = edit.rows || [];
+  if (!rows.length) return {side: "아래를 모두 충족하면 검색", html: `<span class="sub">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 누르면 줄이 추가됩니다.</span>`};
+  const sent = {}; rows.forEach((r, i) => { sent[sfLetter(i)] = sfRowSentence(r); });
+  const blankRows = rows.map((r, i) => sfRowBlank(r) ? sfLetter(i) : null).filter(Boolean);
+  const blankMsg = blankRows.length ? `<div class="sf-pv-blank">값이 빈 줄이 있습니다 (값을 입력해 주세요) · 고치면 바로 그립니다 — ${esc(blankRows.join(", "))}</div>` : "";
+  const custom = String(edit.expr || "").trim();
+  if (custom){
+    const parsed = sfParseExpr(custom);
+    if (parsed){
+      const nodeHtml = (node) => {
+        if (node.t === "id") return `<span class="sf-pv-leaf"><b>${esc(node.id)}</b> ${esc(sent[node.id] || "")}</span>`;
+        const lab = node.t === "and" ? "다음을 모두 충족" : "다음 중 하나 이상 충족";
+        const sep = node.t === "and" ? "그리고" : "또는";
+        const inner = node.items.map(ch => nodeHtml(ch)).join(`<span class="sf-pv-sep">${sep}</span>`);
+        return `<span class="sf-pv-grp sf-pv-${node.t}"><span class="sf-pv-lab">${lab}</span>${inner}</span>`;
+      };
+      const root = parsed.root;
+      return {side: root.t === "or" ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색", html: blankMsg + nodeHtml(root)};
+    }
+    return {side: "아래를 모두 충족하면 검색", html: blankMsg + `<span class="sf-pv-blank">수식을 읽을 수 없습니다 — 괄호와 AND/OR, 조건 글자(A, B …)를 확인해 주세요.</span>`};
+  }
+  const lines = rows.map((r, i) => {
+    const L = sfLetter(i);
+    const join = i === 0 ? "" : `<span class="sf-pv-sep">${String(r.join || "AND").toUpperCase() === "OR" ? "또는" : "그리고"}</span>`;
+    return `${join}<span class="sf-pv-leaf"><b>${L}</b> ${esc(sent[L] || "")}</span>`;
+  }).join(" ");
+  const anyOr = rows.some(r => String(r.join || "AND").toUpperCase() === "OR");
+  return {side: anyOr ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색", html: blankMsg + lines};
+}
+function sfParamHtml(ref, which, i){
+  const it = sfItem(ref.item); const ps = (it.params || []).filter(p => p.k !== "buyConditionId");
+  if (!ps.length) return "";
+  return ps.map(p => {
+    const v = (ref.params && ref.params[p.k] != null) ? ref.params[p.k] : p.def;
+    if (p.type === "select"){
+      const opts = (p.options || []).map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("");
+      return `<label class="sf-mini">${esc(p.label)}<select data-sfi="${i}" data-sff="param:${which}:${esc(p.k)}">${opts}</select></label>`;
+    }
+    return `<label class="sf-mini">${esc(p.label)}<input type="number" data-sfi="${i}" data-sff="param:${which}:${esc(p.k)}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}">${p.unit ? `<span class="sf-unit">${esc(p.unit)}</span>` : ""}</label>`;
+  }).join("");
+}
+function sfItemOpts(sel){
+  const list = sfItems().slice();
+  if (sel && !list.some(it => it.key === sel)){ const ex = sfExtraItems().find(it => it.key === sel); if (ex) list.push(ex); }
+  return list.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)}</option>`).join("");
+}
+function sfRowHtml(row, i){
+  const e = sfNorm(row);
+  const L = e.left, R = e.right;
+  const tfSeg = (which, cur) => `<span class="sf-seg">` + sfTfs().map(o => `<button type="button" data-sfi="${i}" data-sff="tf:${which}" data-tf="${esc(o[0])}" class="${o[0] === (cur || "1d") ? "on" : ""}" title="${esc(o[1])}">${esc(o[1])}</button>`).join("") + `</span>`;
+  const opOpts = sfOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(sfOpOptText(o[0], R.kind))}</option>`).join("");
+  const joinHtml = i === 0 ? `<span class="sf-mini">첫 줄</span>`
+    : `<label class="sf-mini">앞 조건과 <select data-sfi="${i}" data-sff="join" title="앞 조건과의 결합"><option value="AND"${String(row.join || "AND").toUpperCase() === "AND" ? " selected" : ""}>그리고 (AND — 모두 충족)</option><option value="OR"${String(row.join || "AND").toUpperCase() === "OR" ? " selected" : ""}>또는 (OR — 하나라도 충족)</option></select></label>`;
+  const unitTxt = esc(R.unit || sfItem(L.item).unit || "");
+  const rightHtml = R.kind === "item"
+    ? `<select data-sfi="${i}" data-sff="rightItem" title="비교 지표">${sfItemOpts(R.item)}</select>${tfSeg("right", R.tf)}
+       <label class="sf-mini">봉 전 <input type="number" data-sfi="${i}" data-sff="rightOff" min="0" max="500" step="1" value="${esc(R.offset || 0)}"></label>
+       <label class="sf-mini">보정 % <input type="number" data-sfi="${i}" data-sff="pct" step="0.5" placeholder="0" value="${esc(R.pct === "" || R.pct == null ? "" : R.pct)}"></label>
+       ${e.op === "between" ? `<label class="sf-mini">~ <input type="number" data-sfi="${i}" data-sff="pct2" step="0.5" placeholder="0" value="${esc(R.pct2 === "" || R.pct2 == null ? "" : R.pct2)}"></label>` : ""}
+       ${sfParamHtml(R, "right", i)}`
+    : `<label class="sf-mini">값 <input type="number" data-sfi="${i}" data-sff="value" step="any" style="width:120px" value="${esc(R.value === "" || R.value == null ? "" : R.value)}"><span class="sf-unit">${unitTxt}</span></label>
+       ${e.op === "between" ? `<label class="sf-mini">~ <input type="number" data-sfi="${i}" data-sff="value2" step="any" style="width:120px" value="${esc(R.value2 === "" || R.value2 == null ? "" : R.value2)}"><span class="sf-unit">${unitTxt}</span></label>` : ""}`;
+  const sent = sfRowSentence(row);
+  return `<div class="sf-row" data-sfi="${i}" draggable="true">
+    <div class="sf-row-head">
+      <span class="sf-drag" title="끌어서 순서를 바꿉니다">⋮⋮</span><b class="sf-letter">${sfLetter(i)}</b>
+      <span class="sf-row-sent" title="${esc(sent)}">${esc(sent)}</span>
+      <button type="button" class="btn ghost xs" data-sfi="${i}" data-sfact="up" title="위로">▲</button>
+      <button type="button" class="btn ghost xs" data-sfi="${i}" data-sfact="down" title="아래로">▼</button>
+      <button type="button" class="btn ghost xs sf-del" data-sfi="${i}" data-sfact="del" title="${sfLetter(i)}줄 삭제">삭제</button>
+    </div>
+    <div class="sf-row-body">
+      <div class="sf-line"><span class="sf-dot">①</span>
+        <select data-sfi="${i}" data-sff="leftItem" title="기준 지표">${sfItemOpts(L.item)}</select>
+        ${tfSeg("left", L.tf)}
+        <label class="sf-mini">몇 봉 전 <input type="number" data-sfi="${i}" data-sff="leftOff" min="0" max="500" step="1" value="${esc(L.offset || 0)}"></label>
+        ${sfParamHtml(L, "left", i)}
+      </div>
+      <div class="sf-line"><span class="sf-dot">②</span>
+        <span class="sf-seg"><button type="button" data-sfi="${i}" data-sff="kind" data-kind="value" class="${R.kind === "value" ? "on" : ""}" title="숫자 값과 비교">숫자</button><button type="button" data-sfi="${i}" data-sff="kind" data-kind="item" class="${R.kind === "item" ? "on" : ""}" title="다른 지표와 비교">지표</button></span>
+        ${rightHtml}
+      </div>
+      <div class="sf-line"><label class="sf-mini">비교 <select data-sfi="${i}" data-sff="op" title="비교 기호">${opOpts}</select></label>
+        ${joinHtml}
+        <span class="sf-mini sf-row-sentline">읽는 문장: ${esc(sent)}</span>
+      </div>
+    </div>
+  </div>`;
+}
+function sfRenderCatalog(){
+  const host = $("sfCatalog"); if (!host) return;
+  const q = String(SF.catQuery || "").trim().toLowerCase();
+  const cats = [];
+  sfTemplates().forEach(t => {
+    const cat = t.cat || "기타";
+    let c = cats.find(x => x.cat === cat); if (!c){ c = {cat: cat, groups: []}; cats.push(c); }
+    const grp = t.group || cat; let g = c.groups.find(x => x.g === grp); if (!g){ g = {g: grp, items: []}; c.groups.push(g); }
+    g.items.push(t);
+  });
+  let html = "";
+  cats.forEach(c => {
+    const off = c.cat === "계좌";
+    const shown = c.groups.map(g => ({g: g.g, items: q ? g.items.filter(t => (t.label + " " + g.g + " " + c.cat).toLowerCase().includes(q)) : g.items })).filter(g => g.items.length);
+    if (!shown.length) return;
+    html += `<div class="sf-cat">${esc(c.cat)}${off ? ` <span class="sub">검색에서는 비활성</span>` : ""}</div>`;
+    shown.forEach(g => {
+      html += `<div class="sf-cat-sub">${esc(g.g)}</div>`;
+      html += g.items.map(t => {
+        const multi = (t.rows || []).length > 1 ? (t.rows.length + "줄이 추가됩니다 — ") : "";
+        return `<button type="button" class="sf-tpl" data-sftpl="${esc(t.id)}"${off ? ` disabled title="계좌 지표 — 검색에서는 비활성"` : ` title="${esc(multi + t.label)}"`}>${esc(t.label)}</button>`;
+      }).join("");
+    });
+  });
+  host.innerHTML = html || `<div class="sf-empty">「${esc(SF.catQuery)}」와 맞는 지표가 없습니다.</div>`;
+}
+function sfRenderChips(){
+  const host = $("sfChips"); if (!host || !SF.edit) return;
+  const rows = SF.edit.rows || [];
+  if (!rows.length){ host.innerHTML = `<span class="sub" style="font-size:11px;color:var(--muted)">조건을 추가하면 A · B · C 칩이 여기에 생깁니다</span>`; return; }
+  const custom = !!(SF.edit.expr || "").trim();
+  let h = "";
+  rows.forEach((r, i) => {
+    const L = sfLetter(i); const sel = SF.chipSel.indexOf(L) >= 0;
+    if (i > 0){
+      const or = String(r.join || "AND").toUpperCase() === "OR";
+      h += `<button type="button" class="sf-chip op" data-sfop="${i}" title="앞 조건과의 결합을 바꿉니다 — 누르면 그리고 ↔ 또는${custom ? " (직접 입력 수식은 지워집니다)" : ""}">${or ? "또는" : "그리고"}</button>`;
+    }
+    h += `<button type="button" class="sf-chip letter${sel ? " sel" : ""}" data-sfchip="${L}" title="${esc(L + " — " + sfRowSentence(r))}">${L}</button>`;
+  });
+  h += `<span class="sf-chip" style="cursor:default;border-style:dashed">→ 이 때 검색</span>`;
+  host.innerHTML = h;
+}
+function sfRenderEditor(){
+  if (!SF.edit) return;
+  const rows = SF.edit.rows || [];
+  const host = $("sfRows");
+  if (host) host.innerHTML = rows.length ? rows.map((r, i) => sfRowHtml(r, i)).join("")
+    : `<div class="sf-empty">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 누르면 줄이 추가됩니다.</div>`;
+  const nm = $("sfEditName"); if (nm && document.activeElement !== nm) nm.value = SF.edit.name || "";
+  const cnt = $("sfEditCount"); if (cnt) cnt.textContent = `조건식 ${rows.length}줄`;
+  const lim = $("sfEditLimit"); if (lim) lim.textContent = `최대 ${(SF.data && SF.data.max_rows) || 26}줄`;
+  sfRenderChips();
+  const eff = sfEffectiveExpr(SF.edit);
+  const custom = !!(SF.edit.expr || "").trim();
+  const es = $("sfExprShow"); if (es) es.textContent = custom ? ("수식(직접 입력): " + eff) : (rows.length ? ("수식: " + eff) : "수식: —");
+  const er = $("sfExprRaw"); if (er && document.activeElement !== er) er.value = String(SF.edit.expr || "");
+  const pv = sfPreviewHtml(SF.edit);
+  const ps = $("sfPreviewSide"); if (ps) ps.textContent = pv.side;
+  const pvh = $("sfPreview"); if (pvh) pvh.innerHTML = pv.html;
+}
+function sfSoftPaint(){
+  if (!SF.edit) return;
+  const rows = SF.edit.rows || [];
+  document.querySelectorAll("#sfRows .sf-row").forEach((el, i) => {
+    const r = rows[i]; if (!r) return;
+    sfNorm(r);
+    const sent = sfRowSentence(r);
+    const sp = el.querySelector(".sf-row-sent"); if (sp){ sp.textContent = sent; sp.title = sent; }
+    const sl = el.querySelector(".sf-row-sentline"); if (sl) sl.textContent = "읽는 문장: " + sent;
+  });
+  sfRenderChips();
+  const eff = sfEffectiveExpr(SF.edit);
+  const custom = !!(SF.edit.expr || "").trim();
+  const es = $("sfExprShow"); if (es) es.textContent = custom ? ("수식(직접 입력): " + eff) : (rows.length ? ("수식: " + eff) : "수식: —");
+  const pv = sfPreviewHtml(SF.edit);
+  const ps = $("sfPreviewSide"); if (ps) ps.textContent = pv.side;
+  const pvh = $("sfPreview"); if (pvh) pvh.innerHTML = pv.html;
+}
+function sfEditMsg2(msg){ const m = $("sfEditMsg"); if (m) m.textContent = msg; }
+function sfEditErr(msg){ const b = $("sfEditErr"); if (!b) return; if (!msg){ b.hidden = true; b.textContent = ""; return; } b.hidden = false; b.textContent = msg; }
+function sfSetRightKind(e, kind){
+  if (kind === "item"){
+    e.right = {kind: "item", item: "prev_close", tf: e.left.tf || "1d", offset: 0, params: sfDefaultParams("prev_close"), pct: ""};
+    if (e.op === "between") e.right.pct2 = "";
+  } else {
+    e.right = {kind: "value", value: "", unit: sfItem(e.left.item).unit || "원"};
+    if (e.op === "between") e.right.value2 = "";
+  }
+}
+function sfAddTemplate(tid){
+  if (!SF.edit) return;
+  const t = sfTemplates().find(x => x.id === tid); if (!t) return;
+  const add = t.rows || [];
+  const max = Number((SF.data && SF.data.max_rows) || 26);
+  if (!add.length) return;
+  const rows = SF.edit.rows;
+  if (rows.length + add.length > max){ toast(`조건식은 최대 ${max}줄까지 넣을 수 있습니다.`, true); return; }
+  add.forEach(rw => {
+    const cp = JSON.parse(JSON.stringify(rw || {}));
+    const row = {on: true, join: "AND", key: "eztp", params: {eztp: cp}};
+    const e = sfNorm(row);
+    e.left.tf = e.left.tf || "1d";
+    if (e.right && e.right.kind === "item") e.right.tf = e.right.tf || e.left.tf;
+    row.tf = e.left.tf;
+    rows.push(row);
+  });
+  if (String(SF.edit.expr || "").trim()){ SF.edit.expr = ""; sfEditMsg2("줄을 추가해 직접 입력 수식을 지웠습니다 — 수식을 다시 적어 주세요 (저장 전)"); }
+  else sfEditMsg2(`줄 ${add.length}개를 추가했습니다 (${t.label}) — 값을 정하고 [저장]을 눌러 주세요`);
+  sfEditErr("");
+  sfRenderEditor();
+  const host = $("sfRows"); if (host) host.scrollTop = host.scrollHeight;
+}
+function sfOpenEditor(mode){
+  if (mode === "edit"){
+    const c = sfSelectedCond();
+    if (!c){ toast("먼저 「검색 조건 고르기」에서 조건을 골라 주세요.", true); return; }
+    SF.edit = {id: c.id, name: c.name || "", rows: JSON.parse(JSON.stringify(c.rows || [])), expr: c.expr || ""};
+  } else {
+    SF.edit = {id: "", name: "", rows: [], expr: ""};
+  }
+  (SF.edit.rows || []).forEach(r => sfNorm(r));
+  SF.chipSel = []; SF.catQuery = ""; SF.editOpen = true;
+  const q = $("sfItemQuery"); if (q) q.value = "";
+  const left = $("sfEditLeft"); if (left) left.classList.remove("folded");
+  const fold = $("sfCatFold"); if (fold){ fold.textContent = "«"; }
+  sfEditErr("");
+  sfEditMsg2(SF.edit.id ? "수정 — 바꾼 뒤 [저장]을 눌러 주세요 (저장 전)" : "새 검색 조건 — 조건명과 줄을 만든 뒤 [저장]을 눌러 주세요 (저장 전)");
+  const m = $("sfEditMask"); if (m) m.classList.add("on");
+  sfRenderCatalog(); sfRenderEditor();
+  const nm = $("sfEditName"); if (nm) setTimeout(() => { try { nm.focus(); } catch(e){} }, 50);
+}
+function sfCloseEditor(){ SF.editOpen = false; SF.edit = null; const m = $("sfEditMask"); if (m) m.classList.remove("on"); }
+async function sfSaveEditor(){
+  if (!SF.edit) return;
+  const name = String(($("sfEditName") || {}).value || "").trim();
+  const rows = SF.edit.rows || [];
+  if (!name){ sfEditErr("조건명을 적어 주세요."); return; }
+  if (!rows.length){ sfEditErr("조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 눌러 줄을 추가해 주세요."); return; }
+  const blanks = rows.map((r, i) => sfRowBlank(r) ? sfLetter(i) : null).filter(Boolean);
+  if (blanks.length){ sfEditErr(`값이 빈 줄이 있습니다 (값을 입력해 주세요) — ${blanks.join(", ")}줄`); return; }
+  const custom = String(SF.edit.expr || "").trim();
+  if (custom){
+    const parsed = sfParseExpr(custom);
+    if (!parsed){ sfEditErr("수식을 읽을 수 없습니다 — 괄호와 AND/OR, 조건 글자(A, B …)를 확인해 주세요."); return; }
+    const have = rows.map((r, i) => sfLetter(i));
+    const miss = parsed.used.filter(x => have.indexOf(x) < 0);
+    if (miss.length){ sfEditErr(`수식에 없는 조건 ${miss.join(", ")} — 있는 조건 글자는 ${have.join(", ")} 입니다.`); return; }
+  }
+  const btn = $("sfEditSave"); if (btn) btn.disabled = true;
+  try {
+    const r = await api("/api/stock_finder/conditions", {method: "POST", body: JSON.stringify({action: "save", id: SF.edit.id || "", name: name, rows: rows, expr: custom})});
+    SF.data.conditions = r.conditions || [];
+    SF.selId = (r.condition && r.condition.id) || SF.selId;
+    sfCloseEditor();
+    sfPaintConditions();
+    SF.res = null; sfPaintResults(); sfPaintStatus("");
+    toast(r.message || "검색 조건을 저장했습니다.");
+  } catch(e){ sfEditErr(e.message || "저장하지 못했습니다."); }
+  finally { if (btn) btn.disabled = false; }
+}
+function sfSelectedCond(){ return ((SF.data && SF.data.conditions) || []).find(c => c.id === SF.selId) || null; }
+function sfFmtDate(d8){ const s = String(d8 || "").replace(/\D/g, ""); return s.length === 8 ? (s.slice(0,4) + "-" + s.slice(4,6) + "-" + s.slice(6,8)) : String(d8 || ""); }
+function sfPaintConditions(){
+  const sel = $("sfCondSel"); if (!sel) return;
+  const conds = (SF.data && SF.data.conditions) || [];
+  sel.innerHTML = conds.length ? conds.map(c => `<option value="${esc(c.id)}"${c.id === SF.selId ? " selected" : ""}>${esc(c.name)}</option>`).join("")
+    : `<option value="">저장한 조건이 없습니다</option>`;
+  const c = sfSelectedCond();
+  const ed = $("sfCondEdit"), dl = $("sfCondDel"), run = $("sfRun");
+  [ed, dl].forEach(b => { if (b) b.disabled = !c; });
+  if (run) run.disabled = !c || SF.busy;
+  const host = $("sfCondSent"); const fx = $("sfCondFormula");
+  if (!c){
+    if (host) host.innerHTML = `<span class="sub">저장한 검색 조건이 없습니다 — [새로 만들기]로 검색 조건을 만드세요.</span>`;
+    if (fx) fx.textContent = "";
+    return;
+  }
+  const rows = c.rows || [];
+  if (host) host.innerHTML = rows.map((r, i) => `<div class="sf-sline"><b>${sfLetter(i)}</b><span>${esc(sfRowSentence(r))}</span></div>`).join("") || `<span class="sub">조건 줄이 없습니다</span>`;
+  if (fx){
+    const custom = String(c.expr || "").trim();
+    const eff = custom ? c.expr : sfDerivedExpr(rows);
+    const anyOr = rows.some(r => String(r.join || "AND").toUpperCase() === "OR");
+    fx.textContent = `수식: ${eff}` + (custom ? "" : (anyOr ? " (행 결합 순서 기준 — 그리고/또는)" : "")) + ` · 조건 ${rows.length}줄`;
+  }
+}
+function sfPaintDates(){
+  const sel = $("sfBaseDate"); if (!sel) return;
+  const dates = (SF.data && SF.data.dates) || [];
+  sel.innerHTML = dates.length ? dates.map((d, i) => `<option value="${esc(d)}"${i === 0 ? " selected" : ""}>${esc(sfFmtDate(d))}${i === 0 ? " (최신)" : ""}</option>`).join("")
+    : `<option value="">기준일 없음</option>`;
+  sel.disabled = !dates.length;
+}
+function sfPaintStatus(msg){ const s = $("sfStatus"); if (s) s.textContent = msg || ""; }
+function sfFmtTr(v){ const n = Number(v) || 0; if (Math.abs(n) >= 1e12) return (n / 1e12).toFixed(2).replace(/\.00$/, "") + "조"; if (Math.abs(n) >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억"; if (Math.abs(n) >= 1e4) return Math.round(n / 1e4).toLocaleString("ko-KR") + "만"; return Math.round(n).toLocaleString("ko-KR"); }
+function sfWatchCodeSet(){ const set = new Set((SF.data && SF.data.watch_codes) || []); ((watchlist && watchlist.symbols) || []).forEach(s => set.add(s.code)); return set; }
+function sfPaintResults(){
+  const host = $("sfResBody"); if (!host) return;
+  const res = SF.res;
+  if (!res){ host.innerHTML = `<tr><td colspan="4" class="sf-empty">「지금 찾기」를 누르면 고른 조건에 맞는 종목이 여기에 나옵니다.</td></tr>`; return; }
+  const items = res.items || [];
+  if (!items.length){ host.innerHTML = `<tr><td colspan="4" class="sf-empty">${res.note ? esc(res.note) : "조건에 맞는 종목이 없습니다."}</td></tr>`; return; }
+  const have = sfWatchCodeSet();
+  host.innerHTML = items.map(it => {
+    const has = have.has(it.code);
+    const chg = it.change_pct == null ? null : Number(it.change_pct);
+    const cls = chg == null ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));
+    const chgt = chg == null ? "—" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
+    const priceTxt = Number(it.price || 0).toLocaleString("ko-KR") + "원";
+    return `<tr data-sfcode="${esc(it.code)}">
+      <td class="txt">${marketBadge(it.market || "")}<b>${esc(it.name || it.code)}</b> <span class="sf-code">${esc(it.code)}</span></td>
+      <td class="num">${priceTxt} <span class="sf-chg ${cls}">${chgt}</span></td>
+      <td class="num">${sfFmtTr(it.trade_value)}</td>
+      <td class="num"><button type="button" class="btn ghost xs sf-add${has ? " have" : ""}" data-sfadd="${esc(it.code)}"${has ? " disabled" : ""} title="${has ? "이미 관심종목에 있습니다 (중복 담기 방지)" : "왼쪽 관심종목에 담기 — 자동매매·주문은 켜지지 않습니다"}">${has ? "담김" : "+"}</button></td>
+    </tr>`;
+  }).join("");
+}
+async function sfRun(){
+  if (SF.busy) return;
+  const c = sfSelectedCond();
+  if (!c){ toast("먼저 「검색 조건 고르기」에서 조건을 골라 주세요.", true); return; }
+  const total = Number((SF.data && SF.data.universe_count) || 0);
+  SF.busy = true; SF.res = null;
+  const btn = $("sfRun"); if (btn) btn.disabled = true;
+  const host = $("sfResBody"); if (host) host.innerHTML = `<tr><td colspan="4" class="sf-empty">조건에 맞는 종목을 찾는 중입니다…</td></tr>`;
+  sfPaintStatus(`거름 0 · 받는 중 0 / ${total.toLocaleString("ko-KR")}`);
+  try {
+    const body = {id: c.id, base_date: String(($("sfBaseDate") || {}).value || ""),
+      close_basis: !!($("sfCloseBasis") || {}).checked, bar_date: !!($("sfBarDate") || {}).checked};
+    const r = await api("/api/stock_finder/scan", {method: "POST", body: JSON.stringify(body)});
+    SF.res = r;
+    sfPaintResults();
+    let st = r.note ? r.note : (`${r.time} 기준 · ${Number(r.count || 0).toLocaleString("ko-KR")} 종목`);
+    if (!r.note){
+      st += ` · 거름 ${Number(r.filtered || r.skipped || 0).toLocaleString("ko-KR")} · 받는 중 ${Number(r.scanned || 0).toLocaleString("ko-KR")} / ${Number(r.total || total).toLocaleString("ko-KR")}`;
+      if (r.bar_date) st += ` · 봉 날짜 ${sfFmtDate(r.base_date)}`;
+      if (r.close_basis) st += " · 장 마감 기준";
+    }
+    sfPaintStatus(st);
+  } catch(e){ sfPaintStatus("찾지 못했습니다 — " + (e.message || e)); sfPaintResults(); toast(e.message || "찾지 못했습니다", true); }
+  finally { SF.busy = false; const b2 = $("sfRun"); if (b2) b2.disabled = !sfSelectedCond(); }
+}
+async function sfAddStock(code){
+  const res = SF.res; if (!res) return;
+  const it = (res.items || []).find(x => x.code === code); if (!it) return;
+  if (sfWatchCodeSet().has(code)){ toast("이미 관심종목에 있습니다 — 중복으로 담지 않습니다.", true); return; }
+  try {
+    const r = await api("/api/watchlist", {method: "POST", body: JSON.stringify({action: "add", code: it.code, name: it.name || "", market: it.market || "", strategy: "swing"})});
+    toast((r.message || ((it.name || it.code) + " 를 관심종목에 담았습니다.")) + " (자동매매·주문은 켜지지 않습니다)");
+    await loadWatchlist();
+    if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code);
+    sfPaintResults();
+  } catch(e){
+    toast(e.message || "담지 못했습니다", true);
+    try { await loadWatchlist(); if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code); sfPaintResults(); } catch(_e){}
+  }
+}
+async function sfDeleteCond(){
+  const c = sfSelectedCond(); if (!c) return;
+  ask("검색 조건 삭제", `「${esc(c.name)}」 조건을 삭제할까요?<br>삭제한 조건은 되돌릴 수 없습니다.`, "삭제", async () => {
+    try {
+      const r = await api("/api/stock_finder/conditions", {method: "POST", body: JSON.stringify({action: "delete", id: c.id})});
+      SF.data.conditions = r.conditions || [];
+      const list = SF.data.conditions;
+      SF.selId = list.length ? list[0].id : "";
+      sfPaintConditions(); SF.res = null; sfPaintResults(); sfPaintStatus("");
+      toast(r.message || "검색 조건을 삭제했습니다.");
+    } catch(e){ toast(e.message || "삭제하지 못했습니다", true); }
+  }, "", "danger");
+}
+async function sfOpen(){
+  const m = $("stockFinderMask"); if (!m) return;
+  SF.open = true; SF.tab = "search";
+  m.classList.add("on"); m.setAttribute("aria-hidden", "false");
+  sfSetTab("search");
+  sfPaintStatus("불러오는 중…");
+  try {
+    if (!watchlist) await loadWatchlist();
+    const r = await api("/api/stock_finder");
+    SF.data = r;
+    if (r.eztp) SE.eztp = r.eztp;
+    const codes = new Set(r.watch_codes || []);
+    ((watchlist && watchlist.symbols) || []).forEach(s => codes.add(s.code));
+    SF.data.watch_codes = Array.from(codes);
+    const keep = SF.selId && (r.conditions || []).some(c => c.id === SF.selId);
+    SF.selId = keep ? SF.selId : ((r.conditions || [])[0] ? r.conditions[0].id : "");
+    sfPaintConditions(); sfPaintDates(); SF.res = null; sfPaintResults();
+    sfPaintStatus(r.universe_count ? (`기준일 ` + (r.dates && r.dates[0] ? sfFmtDate(r.dates[0]) : "없음") + ` · 캐시 종목 ${Number(r.universe_count).toLocaleString("ko-KR")}개`) : "로컬 캐시 일봉이 없습니다 — 먼저 데이터를 받아 주세요.");
+  } catch(e){ sfPaintStatus("종목 찾기 정보를 불러오지 못했습니다 — " + (e.message || e)); toast(e.message || "불러오지 못했습니다", true); }
+}
+function sfClose(){ SF.open = false; const m = $("stockFinderMask"); if (m){ m.classList.remove("on"); m.setAttribute("aria-hidden", "true"); } }
+function sfSetTab(tab){
+  SF.tab = tab === "warn" || tab === "daily" ? tab : "search";
+  document.querySelectorAll("#sfTabs [data-sftab]").forEach(b => b.classList.toggle("on", b.dataset.sftab === SF.tab));
+  document.querySelectorAll("#stockFinderMask [data-sftabbody]").forEach(p => { p.hidden = p.dataset.sftabbody !== SF.tab; });
+}
+(function sfBind(){
+  const rowsHost = $("sfRows");
+  if (rowsHost){
+    rowsHost.addEventListener("click", (ev) => {
+      if (!SF.edit) return;
+      const b = ev.target.closest("[data-sfact], [data-sff='kind'], [data-sff^='tf:']");
+      if (!b) return;
+      const i = Number(b.dataset.sfi); const row = SF.edit.rows[i]; if (!row) return;
+      if (b.dataset.sfact){
+        const act = b.dataset.sfact;
+        if (act === "del"){ SF.edit.rows.splice(i, 1); SF.edit.expr = ""; SF.chipSel = []; sfEditErr(""); sfEditMsg2(`${sfLetter(i)}줄을 지웠습니다 (저장 전)`); sfRenderEditor(); }
+        else if (act === "up" && i > 0){ const a = SF.edit.rows; const t = a[i - 1]; a[i - 1] = a[i]; a[i] = t; SF.edit.expr = ""; sfRenderEditor(); }
+        else if (act === "down" && i < SF.edit.rows.length - 1){ const a = SF.edit.rows; const t = a[i + 1]; a[i + 1] = a[i]; a[i] = t; SF.edit.expr = ""; sfRenderEditor(); }
+        return;
+      }
+      const e = sfNorm(row);
+      if (b.dataset.sff === "kind"){ const k = b.dataset.kind || "value"; if (e.right && e.right.kind === k) return; sfSetRightKind(e, k); sfRenderEditor(); return; }
+      if (String(b.dataset.sff || "").startsWith("tf:")){ const tf = b.dataset.tf || "1d"; e.left.tf = tf; if (e.right && e.right.kind === "item") e.right.tf = tf; row.tf = tf; sfRenderEditor(); return; }
+    });
+    const onField = (ev) => {
+      if (!SF.edit) return;
+      const el = ev.target.closest("[data-sff]"); if (!el) return;
+      const i = Number(el.dataset.sfi); const row = SF.edit.rows[i]; if (!row) return;
+      const e = sfNorm(row); const f = String(el.dataset.sff || "");
+      if (f === "leftItem"){ e.left = sfNormRef({item: el.value, tf: e.left.tf, params: sfDefaultParams(el.value)}); row.tf = e.left.tf; sfRenderEditor(); return; }
+      if (f === "rightItem"){ sfSetRightKind(e, "item"); e.right.item = el.value; e.right.tf = e.left.tf; e.right.params = sfDefaultParams(el.value); sfRenderEditor(); return; }
+      if (f === "op"){ e.op = el.value; if (e.op !== "between"){ delete e.right.value2; delete e.right.pct2; } sfRenderEditor(); return; }
+      if (f === "join"){ row.join = el.value === "OR" ? "OR" : "AND";
+        if (String(SF.edit.expr || "").trim()){ SF.edit.expr = ""; SF.chipSel = []; sfEditMsg2("앞 조건과의 결합을 바꿔 직접 입력 수식을 지웠습니다 (저장 전)"); }
+        sfRenderEditor(); return; }
+      if (f === "leftOff"){ e.left.offset = Math.max(0, Math.min(500, Math.round(Number(el.value) || 0))); }
+      else if (f === "rightOff"){ e.right.offset = Math.max(0, Math.min(500, Math.round(Number(el.value) || 0))); }
+      else if (f === "value"){ e.right.value = el.value === "" ? "" : Number(el.value); }
+      else if (f === "value2"){ e.right.value2 = el.value === "" ? "" : Number(el.value); }
+      else if (f === "pct"){ e.right.pct = el.value === "" ? "" : Number(el.value); }
+      else if (f === "pct2"){ e.right.pct2 = el.value === "" ? "" : Number(el.value); }
+      else if (f.startsWith("param:")){
+        const parts = f.split(":"); const which = parts[1]; const k = parts[2];
+        const ref = which === "right" ? e.right : e.left; if (!ref) return;
+        if (!ref.params || typeof ref.params !== "object") ref.params = {};
+        const ps = (sfItem(ref.item).params || []).find(x => x.k === k) || {};
+        if (ps.type === "select") ref.params[k] = el.value;
+        else if (ps.type === "int") ref.params[k] = Math.round(Number(el.value) || 0);
+        else ref.params[k] = Number(el.value) || 0;
+      } else return;
+      sfSoftPaint();
+    };
+    rowsHost.addEventListener("input", onField);
+    rowsHost.addEventListener("change", onField);
+    let dragIdx = null;
+    rowsHost.addEventListener("dragstart", (ev) => { const el = ev.target.closest(".sf-row"); if (!el) return; dragIdx = Number(el.dataset.sfi); try { ev.dataTransfer.setData("text/plain", String(dragIdx)); } catch(e){} });
+    rowsHost.addEventListener("dragover", (ev) => { if (dragIdx != null) ev.preventDefault(); });
+    rowsHost.addEventListener("drop", (ev) => {
+      const el = ev.target.closest(".sf-row"); if (!el || dragIdx == null || !SF.edit) return;
+      ev.preventDefault();
+      const to = Number(el.dataset.sfi);
+      if (to !== dragIdx){ const a = SF.edit.rows; const moved = a.splice(dragIdx, 1)[0]; a.splice(to, 0, moved); SF.edit.expr = ""; sfRenderEditor(); }
+      dragIdx = null;
+    });
+    rowsHost.addEventListener("dragend", () => { dragIdx = null; });
+  }
+  const chips = $("sfChips");
+  if (chips) chips.addEventListener("click", (ev) => {
+    if (!SF.edit) return;
+    const c = ev.target.closest("[data-sfchip]");
+    if (c){ const L = c.dataset.sfchip; const k = SF.chipSel.indexOf(L); if (k >= 0) SF.chipSel.splice(k, 1); else { SF.chipSel.push(L); SF.chipSel.sort(); } sfRenderChips(); return; }
+    const o = ev.target.closest("[data-sfop]");
+    if (o){ const i = Number(o.dataset.sfop); const row = SF.edit.rows[i]; if (!row) return; row.join = String(row.join || "AND").toUpperCase() === "OR" ? "AND" : "OR";
+      if (String(SF.edit.expr || "").trim()){ SF.edit.expr = ""; SF.chipSel = []; sfEditMsg2("결합을 바꿔 직접 입력 수식을 지웠습니다 (저장 전)"); }
+      sfRenderEditor(); }
+  });
+  const wrapBtn = $("sfWrapParen");
+  if (wrapBtn) wrapBtn.onclick = () => {
+    if (!SF.edit) return;
+    if (!SF.chipSel.length){ toast("괄호로 묶을 조건 칩(A·B…)을 먼저 눌러 골라 주세요.", true); return; }
+    const eff = sfEffectiveExpr(SF.edit);
+    const next = sfWrapLetters(eff, SF.chipSel.slice());
+    if (next === eff){ toast("선택한 조건 글자를 수식에서 찾지 못했습니다.", true); return; }
+    SF.edit.expr = next; SF.chipSel = []; sfEditMsg2("결합 수식을 괄호로 묶었습니다 (저장 전)"); sfRenderEditor();
+  };
+  const exBtn = $("sfExprToggle");
+  if (exBtn) exBtn.onclick = () => { const el = $("sfExprRaw"); if (!el) return; el.hidden = !el.hidden; if (!el.hidden){ if (!el.value) el.value = sfEffectiveExpr(SF.edit); el.focus(); } };
+  const exRaw = $("sfExprRaw");
+  if (exRaw) exRaw.addEventListener("input", () => { if (!SF.edit) return; SF.edit.expr = String(exRaw.value || "").trim(); sfSoftPaint(); });
+  const cat = $("sfCatalog");
+  if (cat) cat.addEventListener("click", (ev) => { const b = ev.target.closest("[data-sftpl]"); if (!b || b.disabled || !SF.edit) return; sfAddTemplate(b.dataset.sftpl); });
+  const iq = $("sfItemQuery");
+  if (iq) iq.addEventListener("input", () => { SF.catQuery = iq.value || ""; sfRenderCatalog(); });
+  const fold = $("sfCatFold");
+  if (fold) fold.onclick = () => {
+    const left = $("sfEditLeft"); if (!left) return;
+    const folded = left.classList.toggle("folded");
+    fold.textContent = folded ? "»" : "«"; fold.title = folded ? "지표 목록 펼치기" : "지표 목록 접기";
+  };
+  const b = $("btnStockFinder"); if (b) b.onclick = () => sfOpen();
+  if ($("sfClose")) $("sfClose").onclick = sfClose;
+  if ($("stockFinderMask")) $("stockFinderMask").addEventListener("click", (e) => { if (e.target === $("stockFinderMask")) sfClose(); });
+  document.querySelectorAll("#sfTabs [data-sftab]").forEach(b2 => { b2.onclick = () => sfSetTab(b2.dataset.sftab); });
+  if ($("sfCondSel")) $("sfCondSel").onchange = () => { SF.selId = $("sfCondSel").value || ""; SF.res = null; sfPaintConditions(); sfPaintResults(); sfPaintStatus(""); };
+  if ($("sfCondEdit")) $("sfCondEdit").onclick = () => sfOpenEditor("edit");
+  if ($("sfCondNew")) $("sfCondNew").onclick = () => sfOpenEditor("new");
+  if ($("sfCondDel")) $("sfCondDel").onclick = sfDeleteCond;
+  if ($("sfRun")) $("sfRun").onclick = sfRun;
+  if ($("sfResBody")) $("sfResBody").addEventListener("click", (ev) => { const b3 = ev.target.closest("[data-sfadd]"); if (b3 && !b3.disabled) sfAddStock(b3.dataset.sfadd); });
+  if ($("sfEditClose")) $("sfEditClose").onclick = () => sfCloseEditor();
+  if ($("sfEditName")) $("sfEditName").addEventListener("input", () => { if (SF.edit) SF.edit.name = $("sfEditName").value || ""; });
+  if ($("sfEditCancel")) $("sfEditCancel").onclick = () => sfCloseEditor();
+  if ($("sfEditSave")) $("sfEditSave").onclick = sfSaveEditor;
+  if ($("sfEditMask")) $("sfEditMask").addEventListener("click", (e) => { if (e.target === $("sfEditMask")) sfCloseEditor(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const askMask = $("mask"); if (askMask && askMask.classList.contains("on")) return;
+    if (SF.editOpen){ sfCloseEditor(); return; }
+    if (SF.open) sfClose();
+  });
+})();
+
 refresh();
 loadWatchlist().then(() => { try { restoreLastChart(); } catch(e){} });
 loadReturns(true);
@@ -22429,6 +23563,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/symbol_search":
                 q = (qs.get("q", [""])[0] or "")[:40]
                 self._json(build_symbol_search(self.cfg, q, _int(qs.get("limit", ["24"])[0], 24)))
+            elif path == "/api/stock_finder":
+                # 종목 찾기 — 저장한 검색 조건·기준일 목록·EZTP 지표 사양 (읽기 전용)
+                self._json(build_stock_finder_payload(self.cfg))
             elif path == "/api/watchlist/export":
                 return self._export_watchlist()
             elif path == "/api/settings":
@@ -22888,6 +24025,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._json(build_order_simulate(self.cfg, body or {}))
             if path == "/api/rule_scan":
                 return self._json(build_rule_scan(self.cfg, body or {}))
+            if path == "/api/stock_finder/conditions":
+                return self._handle_stock_finder_conditions(body or {})
+            if path == "/api/stock_finder/scan":
+                return self._json(build_stock_finder_scan(self.cfg, body or {}))
             if path == "/api/collect_data":
                 return self._json(run_collect_data(self.cfg, body or {}))
             return self._json({"ok": False, "error": "없는 주소입니다: " + path}, 404)
@@ -23136,6 +24277,32 @@ class DashboardHandler(BaseHTTPRequestHandler):
                            "warnings": [w for w in [max_positions_warning(settings)] if w],
                            "settings": flat_settings(settings),
                            "strategies": strategies_from_doc(new_doc, settings)})
+
+    # ---- 종목 찾기(조건검색) — 검색 조건 저장·삭제 (비매매 설정 · watchlist.json 의 stock_finder_conditions 만 변경)
+    def _handle_stock_finder_conditions(self, body):
+        path = self.cfg["watchlist"]
+        doc, err = load_watchlist_doc(path)
+        if err:
+            return self._err(err, 400)
+        action = str((body or {}).get("action") or "save").strip().lower()
+        if action == "save":
+            saved, problem = save_finder_condition(path, doc, body or {})
+            if problem:
+                return self._err(problem, 400)
+            self._log_activity("stock_finder_condition_save", button="검색 조건 저장",
+                               screen="종목 찾기 · 검색 조건 설정", detail=saved["name"])
+            return self._json({"ok": True, "message": f"검색 조건 「{saved['name']}」을 저장했습니다.",
+                               "condition": saved,
+                               "conditions": load_finder_conditions(load_watchlist_doc(path)[0] or {})})
+        if action == "delete":
+            cid = str((body or {}).get("id") or "").strip()
+            remain, problem = delete_finder_condition(path, doc, cid)
+            if problem:
+                return self._err(problem, 404)
+            self._log_activity("stock_finder_condition_delete", button="검색 조건 삭제",
+                               screen="종목 찾기", detail=cid)
+            return self._json({"ok": True, "message": "검색 조건을 삭제했습니다.", "conditions": remain})
+        return self._err("action 은 save 또는 delete 입니다.", 400)
 
     # ---- 관심종목
     def _watchlist_payload(self):
