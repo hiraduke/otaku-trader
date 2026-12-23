@@ -1357,11 +1357,12 @@ def t_ui():
                     startInBar: inBar('btnStart'), stopInBar: inBar('btnStop'), srvInBar: inBar('btnServerStop'),
                     tagGone: !document.getElementById('buildTag') && !bar.querySelector('.build-tag'),
                     hdrVerTxt: (document.getElementById('hdrVer')||{}).textContent ? document.getElementById('hdrVer').textContent.trim() : '',
+                    hdrVerVer: (document.getElementById('hdrVer')||{dataset:{}}).dataset.ver || '', hdrVerSha: (document.getElementById('hdrVer')||{dataset:{}}).dataset.sha || '',
                     barText: bar.innerText};
         })()""")
         check("#4048·#4050·#4051·#4105·#4288-3 상단 바 정리 — [실전 계좌] 경고·'실행 중' 중복 배지 제거 · 날짜 옆 중복 [v2.0.5] 배지 제거(좌측 로고 밑 MARKET TERMINAL · v2.0.5 한 곳만) · 시작/중지·서버 버튼 없음 · [체결음] 옆 시계",
               (not hdr_att["pill"]) and (not hdr_att["realWarn"]) and (not hdr_att["startInBar"]) and (not hdr_att["stopInBar"]) and (not hdr_att["srvInBar"])
-              and hdr_att["tagGone"] and hdr_att["hdrVerTxt"] == "MARKET TERMINAL · v2.0.5"
+              and hdr_att["tagGone"] and hdr_att["hdrVerTxt"] == "MARKET TERMINAL · " + hdr_att["hdrVerVer"] + " · " + hdr_att["hdrVerSha"] and hdr_att["hdrVerSha"] != "-" 
               and hdr_att["barText"].upper().count("V2.0.5") == 1
               and "a485f42" not in hdr_att["barText"] and "12-22" not in hdr_att["barText"]
               and "실전 계좌 — 실제 자금이 주문됩니다" not in hdr_att["barText"] and "실행 중 ·" not in hdr_att["barText"]
@@ -1650,7 +1651,7 @@ def t_ui():
             const ws = wm ? getComputedStyle(wm) : null, ss = sub ? getComputedStyle(sub) : null;
             const slot = document.getElementById('hdrSlot');
             const mark = document.getElementById('logoMark');
-            return {wm: wm ? wm.textContent.trim() : '', sub: sub ? sub.textContent.trim() : '',
+            return {wm: wm ? wm.textContent.trim() : '', sub: sub ? sub.textContent.trim() : '', subVer: sub ? (sub.dataset.ver || '') : '', subSha: sub ? (sub.dataset.sha || '') : '',
                     wmWeight: ws ? parseInt(ws.fontWeight, 10) : 0, wmSize: ws ? parseFloat(ws.fontSize) : 0,
                     subSize: ss ? parseFloat(ss.fontSize) : 0,
                     subW: sub ? Math.round(sub.getBoundingClientRect().width) : 0,
@@ -1661,7 +1662,7 @@ def t_ui():
         check("9번 헤더 슬롯 1줄 — OTAKU TRADER 워드마크(전체 볼드 제거로 굵기 400)",
               hdr["wm"] == "OTAKU TRADER" and hdr["wmWeight"] == 400 and hdr["wmSize"] >= 15, str(hdr)[:130])
         check("9번 헤더 슬롯 2줄 — MARKET TERMINAL · v2.0.5 작은 서브(워드마크 아래)",
-              hdr["sub"] == "MARKET TERMINAL · v2.0.5" and hdr["subTop"] and hdr["subSize"] <= 12
+              hdr["sub"] == "MARKET TERMINAL · " + hdr["subVer"] + " · " + hdr["subSha"] and hdr["subSha"] != "-" and hdr["subTop"] and hdr["subSize"] <= 12
               and hdr["subSize"] < hdr["wmSize"], str(hdr)[:130])
         check("9번 로고 심볼 자리 + 우측 버전 배지 박스 제거", hdr["mark"] and not hdr["badge"] and hdr["slotH"] >= 44,
               str({k: hdr[k] for k in ("mark", "badge", "slotH")}))
@@ -2242,9 +2243,200 @@ def t_ui():
               and ly2["edW"] == ly0["edW"] and ly2["pbW"] == ly0["pbW"],
               f"{ly1['pbH']}→{ly2['pbH']}")
 
-        bt = pg.evaluate("(() => { const bar=document.querySelector('.topbar.topbar1'); const el=document.getElementById('buildTag'); const hv=document.getElementById('hdrVer'); return {tag: !!el, inBar: !!(bar && bar.querySelector('.build-tag')), ver: hv ? hv.textContent.trim() : '', verCount: bar ? (bar.innerText.toUpperCase().split('V2.0.5').length - 1) : 0}; })()")
-        check("#4288-3 날짜 옆 중복 [v2.0.5] 배지 제거 — 상단 바 버전 표시는 좌측 로고 밑 MARKET TERMINAL · v2.0.5 한 곳만",
-              (not bt["tag"]) and (not bt["inBar"]) and bt["ver"] == "MARKET TERMINAL · v2.0.5" and bt["verCount"] == 1, str(bt))
+        # --- #5369~#5371 EZTP 전략 편집 인라인 화면 안 타점 차트 (별도 소탭 클릭 없음 · 조건을 바꾸면 같은 화면 타점이 바로 갱신)
+        _meta_ez = jreq("/api/settings")[1]
+        _tpl_ez = {t["id"]: t for t in _meta_ez["eztp"]["templates"]}
+        _strats_ez = _meta_ez["strategies"]
+        _sw_ez = next(x for x in _strats_ez if x["id"] == "swing_breakout")
+        _old_buy_ez = json.loads(json.dumps(_sw_ez["rule_conditions"]["buy"]))
+        _rows_ez = []
+        for _k, _tid in enumerate(("bb_upper_band", "change_gte", "close_gte")):
+            _rw = json.loads(json.dumps(_tpl_ez[_tid]["rows"][0]))
+            _rw["tpl"] = _tid
+            if _tid == "bb_upper_band":
+                _rw["right"]["params"] = {"period": 10, "stdDev": 1}
+                _rw["right"]["pct"] = -5; _rw["right"]["pct2"] = 0
+            elif _tid == "change_gte":
+                _rw["right"]["value"] = 5
+            elif _tid == "close_gte":
+                _rw["right"]["value"] = 10000
+            _rows_ez.append({"id": "ABC"[_k], "on": True, "join": "AND", "key": "eztp", "params": {"eztp": _rw}})
+        _sw_ez["rule_conditions"]["buy"]["rows"] = _rows_ez
+        _sw_ez["rule_conditions"]["buy"]["expr"] = "(A AND B) OR C"
+        jreq("/api/settings", {"strategies": _strats_ez, "strategy_id": "swing_breakout"})
+        def _cechart():
+            return pg.evaluate("""(() => {
+                const cv = document.getElementById('ceChart'), box = document.getElementById('ceChartBox');
+                const cond = document.querySelector('#stratEditMask .se-tabbody[data-setabbody="cond"]');
+                const cr = cv ? cv.getBoundingClientRect() : null;
+                let painted = 0;
+                if (cv){ try { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+                    for (let i = 0; i < d.length; i += 4) if (d[i+3] > 0 && !(d[i]===12 && d[i+1]===16 && d[i+2]===23)) painted++; } catch(e){ painted = -1; } }
+                const mk = (CECH.sim && CECH.sim.markers) || [];
+                const stats = document.getElementById('ceChartStats');
+                const col = document.querySelector('#stratEditMask .ce-detail-col');
+                const btx = box ? box.getBoundingClientRect() : null;
+                return {page, sub: currentSub, seTab: SE.tab,
+                    ezSub: (document.querySelector('#strategySubtabs button.on')||{}).dataset ? document.querySelector('#strategySubtabs button.on').dataset.sub : '',
+                    seTabOn: (document.querySelector('#seTabs .se-tab.on')||{}).dataset ? document.querySelector('#seTabs .se-tab.on').dataset.setab : '',
+                    maskHidden: document.getElementById('stratEditMask').hidden, condHidden: cond ? cond.hidden : null,
+                    inCond: !!(cond && cond.contains(document.getElementById('ceChartWrap'))),
+                    cvDisp: cv ? getComputedStyle(cv).display : '', cvW: cv ? cv.width : 0, cvH: cv ? cv.height : 0, painted,
+                    rect: cr ? {top: Math.round(cr.top), bottom: Math.round(cr.bottom), left: Math.round(cr.left), right: Math.round(cr.right)} : null,
+                    vw: innerWidth, vh: innerHeight,
+                    boxH: btx ? Math.round(btx.height) : 0, boxW: btx ? Math.round(btx.width) : 0,
+                    markers: mk.length, buys: mk.filter(m => m.side === 'buy').length, sells: mk.filter(m => m.side === 'sell').length,
+                    rows: ((CECH.sim && CECH.sim.rules && CECH.sim.rules.buy && CECH.sim.rules.buy.rows) || []).map(r => r.key),
+                    rev: CECH.rev || 0, stats: stats ? stats.textContent : '',
+                    docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    colOverflowX: col ? (col.scrollWidth - col.clientWidth) : 0,
+                    colScroll: col ? (col.scrollHeight - col.clientHeight) : 0};
+            })()""")
+        def _ce5506():
+            return pg.evaluate("""(() => {
+                const q = s => document.querySelector(s);
+                const rc = s => { const e = q(s); if (!e) return null; const b = e.getBoundingClientRect();
+                    return {l: Math.round(b.left), t: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), r: Math.round(b.right), b: Math.round(b.bottom)}; };
+                const col = q('#stratEditMask .ce-detail-col');
+                const cvEl = document.getElementById('ceChart');
+                return {col: rc('#stratEditMask .ce-detail-col'), top: rc('#stratEditMask .ce-detail-top'),
+                    tl: rc('#stratEditMask .ce-detail-tl'), tr: rc('#stratEditMask .ce-detail-tr'),
+                    list: rc('#ceList'), chips: rc('#ceChips'), formula: rc('.ce-detail-tl .ce-formula'), market: rc('.ce-detail-tl .ce-market-row'),
+                    detail: rc('#ceDetail'), sentence: rc('.ce-detail-tr .ce-sentence'),
+                    prev: rc('.ce-preview-sentence'), chart: rc('#ceChartWrap'), box: rc('#ceChartBox'), foot: rc('.ce-detail-foot'), cv: rc('#ceChart'),
+                    docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    colOverflowX: col ? (col.scrollWidth - col.clientWidth) : -1,
+                    colScroll: col ? (col.scrollHeight - col.clientHeight) : -1,
+                    fit: col ? col.className : '', vw: innerWidth, vh: innerHeight};
+            })()""")
+        try:
+            pg.evaluate("refresh()")
+            time.sleep(1.0)
+            # 왼쪽 레일 [전략] 기본 화면 = EZTP 전략 편집 인라인 · 조건식 탭 — 소탭은 하나도 누르지 않는다
+            pg.evaluate("showPage('strategy')")
+            pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0 && CECH._geom", timeout=25000)
+            time.sleep(0.6)
+            ec0 = _cechart()
+            check("#5369~#5371 EZTP 전략 편집을 열자마자(소탭 클릭 없음) 같은 화면(조건식 탭) 안에 타점 차트가 렌더 — 캔들·타점 그려지고 화면 안·가로 넘침 0",
+                  ec0["page"] == "strategy" and ec0["ezSub"] == "ez" and ec0["seTabOn"] == "cond"
+                  and ec0["maskHidden"] is False and ec0["condHidden"] is False and ec0["inCond"] is True
+                  and ec0["cvDisp"] == "block" and ec0["painted"] >= 2000 and ec0["boxH"] >= 140 and ec0["boxW"] >= 400
+                  and ec0["rect"]["top"] >= 0 and ec0["rect"]["bottom"] <= ec0["vh"]
+                  and ec0["rect"]["left"] >= 0 and ec0["rect"]["right"] <= ec0["vw"]
+                  and ec0["stats"] != "" and ec0["docOverflow"] == 0 and ec0["colOverflowX"] <= 0,
+                  str({k: ec0[k] for k in ("page", "ezSub", "seTabOn", "inCond", "painted", "boxH", "rect", "vh", "docOverflow")})[:300])
+            # 같은 조건식 탭 안에서 방금 EZTP 3줄을 저장한 스윙 확정돌파 전략으로 전환
+            pg.evaluate("""(() => {
+                const g = document.querySelector('#ceGroupTabs [data-cegrpbtn="swing"]');
+                if (g && SE.condGroup !== 'swing') g.click();
+                const s2 = document.getElementById('ceStratSel');
+                if (s2 && [...s2.options].some(o => o.value === 'swing_breakout')){ s2.value = 'swing_breakout'; s2.onchange(); }
+            })()""")
+            pg.wait_for_function("CECH.sim && CECH.sim.rules && CECH.sim.rules.buy && CECH.sim.rules.buy.rows.length === 3 && CECH.sim.rules.buy.rows[0].key === 'eztp'", timeout=20000)
+            time.sleep(0.6)
+            ec1 = _cechart()
+            check("#5369~#5371 EZTP 조건식 화면 우측 하단 타점 차트 — 매수·매도 타점 보이고 요약 문구 표시 (미리보기 바로 아래 · 같은 화면)",
+                  ec1["inCond"] is True and ec1["seTabOn"] == "cond" and ec1["maskHidden"] is False
+                  and ec1["markers"] >= 1 and ec1["buys"] >= 1 and ec1["rows"][:3] == ["eztp", "eztp", "eztp"]
+                  and "매수" in ec1["stats"] and "매도" in ec1["stats"] and ec1["painted"] >= 2000
+                  and ec1["rect"]["top"] >= 0 and ec1["rect"]["bottom"] <= ec1["vh"],
+                  str({k: ec1[k] for k in ("markers", "buys", "sells", "stats", "painted", "rect", "vh")})[:300])
+            # 조건 C(종가가 ○원 이상)의 값을 99999999원으로 바꾸면 → 같은 화면 타점이 바로 다시 계산되어 0개로
+            pg.click('#ceList .ce-row >> nth=2')
+            time.sleep(0.5)
+            _setv = pg.evaluate("""(() => { const el = document.getElementById('ezVal'); if (!el) return null;
+                el.value = '99999999'; el.dispatchEvent(new Event('input', {bubbles:true})); return el.value; })()""")
+            _rev0 = ec1["rev"]
+            try:
+                pg.wait_for_function(f"CECH.rev > {_rev0} && CECH.sim && CECH.sim.rules && CECH.sim.rules.buy.rows[2] && CECH.sim.rules.buy.rows[2].params && CECH.sim.rules.buy.rows[2].params.eztp && CECH.sim.rules.buy.rows[2].params.eztp.right.value === 99999999", timeout=15000)
+            except Exception:
+                pass
+            time.sleep(0.5)
+            ec2 = _cechart()
+            check("#5369~#5371 조건을 바꾸면 같은 화면 타점 차트가 즉시 다시 계산 — 조건 C 를 99999999원으로 바꾸자 매수·매도 타점 0개로 갱신",
+                  _setv == "99999999" and ec2["rev"] > _rev0 and ec2["markers"] == 0 and ec2["buys"] == 0 and ec2["sells"] == 0
+                  and ec2["inCond"] is True and ec2["page"] == "strategy" and ec2["seTabOn"] == "cond" and ec2["maskHidden"] is False,
+                  f"rev {_rev0}→{ec2['rev']} markers {ec1['markers']}→{ec2['markers']} stats={ec2['stats'][:90]}")
+            # [되돌리기] → 원래 조건으로 돌리면 차트 타점도 복귀
+            pg.click("#ceRevert")
+            try:
+                pg.wait_for_function(f"CECH.rev > {ec2['rev']} && ((CECH.sim && CECH.sim.markers) || []).length >= {max(1, ec1['markers'])}", timeout=15000)
+            except Exception:
+                pass
+            time.sleep(0.4)
+            ec3 = _cechart()
+            check("#5369~#5371 [되돌리기]로 원래 조건으로 돌리면 같은 화면 타점 차트도 원래 타점으로 복귀",
+                  ec3["rev"] > ec2["rev"] and ec3["markers"] == ec1["markers"] and ec3["buys"] == ec1["buys"],
+                  f"rev {ec2['rev']}→{ec3['rev']} markers {ec2['markers']}→{ec3['markers']}")
+            # 1920×1080 — #5506 우측 팬 2행 레이아웃(위 2열 · 아래 전폭 미리보기+타점 차트)
+            pg.set_viewport_size({"width": 1920, "height": 1080})
+            time.sleep(0.9)
+            g1920 = _ce5506()
+            check("#5506 1920×1080 조건식 우측 팬 2행 레이아웃 — 위 2열(왼쪽 기본조건+수식 | 오른쪽 세부 설정+읽는 문장) · 아래 전폭 미리보기+타점 차트 확장 · 가로·세로 넘침 0",
+                  g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2
+                  and g1920["tl"]["r"] <= g1920["tr"]["l"] + 2 and abs(g1920["tl"]["t"] - g1920["tr"]["t"]) <= 2
+                  and g1920["tl"]["w"] >= 400 and g1920["tr"]["w"] >= 400
+                  and g1920["list"]["b"] <= g1920["formula"]["t"] + 2 and g1920["formula"]["b"] <= g1920["market"]["t"] + 2
+                  and g1920["chips"]["l"] >= g1920["tl"]["l"] and g1920["chips"]["r"] <= g1920["tl"]["r"] + 1
+                  and g1920["detail"]["t"] >= g1920["tr"]["t"] and g1920["sentence"]["t"] >= g1920["detail"]["b"] - 2
+                  and g1920["sentence"]["r"] <= g1920["tr"]["r"] + 1
+                  and g1920["prev"]["t"] >= g1920["top"]["b"] - 2
+                  and abs(g1920["prev"]["w"] - g1920["col"]["w"]) <= 4 and abs(g1920["chart"]["w"] - g1920["col"]["w"]) <= 4
+                  and abs(g1920["chart"]["l"] - g1920["col"]["l"]) <= 2
+                  and g1920["chart"]["t"] >= g1920["prev"]["b"] - 2
+                  and g1920["box"]["h"] >= 145 and g1920["box"]["w"] >= g1920["col"]["w"] - 4
+                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6
+                  and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
+                  and g1920["foot"]["b"] <= g1920["vh"],
+                  json.dumps({k: g1920[k] for k in ("top", "tl", "tr", "list", "formula", "sentence", "prev", "chart", "box", "foot", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
+            # 1280 너비에서도 한 화면 — 가로 넘침 0 · 차트가 화면 안에
+            pg.set_viewport_size({"width": 1280, "height": 1024})
+            time.sleep(0.9)
+            ec4 = _cechart()
+            check("#5369~#5371 1280×1024에서도 조건식 화면 안 타점 차트 유지 — 가로 넘침 0 · 캔버스 렌더 · 화면 안",
+                  ec4["docOverflow"] == 0 and ec4["colOverflowX"] <= 0 and ec4["cvDisp"] == "block" and ec4["painted"] >= 1500
+                  and ec4["rect"]["top"] >= 0 and ec4["rect"]["bottom"] <= ec4["vh"]
+                  and ec4["rect"]["left"] >= 0 and ec4["rect"]["right"] <= ec4["vw"]
+                  and ec4["boxH"] >= 100 and ec4["colScroll"] <= 2,
+                  f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} docOv={ec4['docOverflow']}")
+            g1280 = _ce5506()
+            check("#5506 1280×1024 — 우측 팬 2행 유지 · 가로 넘침 0 · 세로 스크롤 없는 한 화면 · 차트 전폭 · 캔버스가 박스 높이에 맞음",
+                  g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["colScroll"] <= 2
+                  and g1280["tl"]["r"] <= g1280["tr"]["l"] + 2 and abs(g1280["tl"]["t"] - g1280["tr"]["t"]) <= 2
+                  and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
+                  and g1280["box"]["h"] >= 100 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
+                  and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
+                  and g1280["foot"]["b"] <= g1280["vh"] and "ce-fit-lg" in g1280["fit"],
+                  json.dumps({k: g1280[k] for k in ("top", "tl", "tr", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
+            # 1280×800 — 가로 넘침 0 · 필요하면 우측 팬만 세로 스크롤(차트 박스 100px 유지)
+            pg.set_viewport_size({"width": 1280, "height": 800})
+            time.sleep(0.9)
+            g800 = _ce5506()
+            check("#5506 1280×800 — 가로 넘침 0 · 우측 팬만 세로 스크롤로 전체 내용 유지 · 차트 박스 100px↑",
+                  g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0
+                  and g800["box"]["h"] >= 100 and "ce-fit-sm" in g800["fit"]
+                  and abs(g800["chart"]["w"] - g800["col"]["w"]) <= 4
+                  and g800["cv"]["h"] <= g800["box"]["h"] + 4,
+                  json.dumps({k: g800[k] for k in ("chart", "box", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:300])
+            pg.set_viewport_size({"width": 1680, "height": 1050})
+            time.sleep(0.8)
+        finally:
+            # 원래 조건식으로 복원 — 뒤이어 도는 검사들에 영향이 없게
+            try:
+                _now_ez = jreq("/api/settings")[1]
+                _st_now = _now_ez["strategies"]
+                for _s in _st_now:
+                    if _s["id"] == "swing_breakout":
+                        _s["rule_conditions"]["buy"] = _old_buy_ez
+                jreq("/api/settings", {"strategies": _st_now, "strategy_id": "swing_breakout"})
+                pg.evaluate("refresh()")
+                time.sleep(0.6)
+            except Exception:
+                pass
+
+        bt = pg.evaluate("(() => { const bar=document.querySelector('.topbar.topbar1'); const el=document.getElementById('buildTag'); const hv=document.getElementById('hdrVer'); return {tag: !!el, inBar: !!(bar && bar.querySelector('.build-tag')), ver: hv ? hv.textContent.trim() : '', verD: hv ? (hv.dataset.ver || '') : '', sha: hv ? (hv.dataset.sha || '') : '', verCount: bar ? (bar.innerText.toUpperCase().split('V2.0.5').length - 1) : 0}; })()")
+        check("#4288-3 날짜 옆 중복 [v2.0.5] 배지 제거 — 상단 바 버전 표시는 좌측 로고 밑 MARKET TERMINAL · v2.0.5 · 커밋 한 곳만",
+              (not bt["tag"]) and (not bt["inBar"]) and bt["ver"] == "MARKET TERMINAL · " + bt["verD"] + " · " + bt["sha"] and bt["sha"] != "-" and bt["verCount"] == 1, str(bt))
         pg.evaluate("showPage('main')")
         time.sleep(0.5)
 
@@ -2745,8 +2937,9 @@ def t_ui():
         check("5번 차트 우측 눈금 겹침 검사(usedAxis) · 거래대금 눈금 비켜 그리기(#4825 12.5px 눈금 기준 15px 간격)",
               "usedAxis" in src and "Math.abs(u - ly) < 15" in src)
         check("1번·#2862 시뮬레이션(타점) 차트도 메인 차트와 동일 — 휠 날짜 이동·오른쪽 드래그 박스 확대/왼쪽 드래그 축소",
-              'RULE.follow = (start >= maxStart)' in src and "applyPrevDragZoom" in src
-              and 'let kind = "select";' in src and "RULE.selBox" in src)
+              'S.follow = (start >= maxStart)' in src and "applyPrevDragZoom" in src
+              and 'let kind = "select";' in src and "S.selBox" in src
+              and "bindSimChartEvents(cv, box, info, RULE," in src, "")
         check("#866 타점차트 드래그 기준좌표는 mousedown 캔버스 왼쪽(d0.rectLeft) · NaN 가드",
               "geo.rectLeft" not in src and "d0.rectLeft" in src and "Number.isFinite(_sRaw)" in src
               and "Number.isFinite(ns)" in src)
@@ -7595,6 +7788,140 @@ def t_ui_polish_1800():
         except Exception: pass
 
 
+def t_pr30_eztp_preset_menu_ui():
+    print("\n[18] #5445·#5448·#5449·#5452 EZTP 프리셋 불러오기(6탭) · 메인 좌하단 메뉴 버튼/배지 · 타점 차트 10,000원 표기")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        _st0, _m0, _h0 = jreq("/api/settings")
+        _before_ids = {x.get("id") for x in ((_m0 or {}).get("strategies") or [])}
+        _st, r, _h = jreq("/api/settings", {"eztp_preset": True})
+        check("#5448 POST /api/settings {eztp_preset:true} — EZTP 프리셋 74건 추가 · 기존 전략 유지 · 모두 꺼짐",
+              _st == 200 and r.get("ok") and r.get("added") in (74, 0)
+              and sum(1 for x in (r.get("strategies") or []) if str(x.get("id", "")).startswith("ez_")) == 74
+              and all(x.get("enabled") is False for x in (r.get("strategies") or []) if str(x.get("id", "")).startswith("ez_"))
+              and _before_ids <= {x.get("id") for x in (r.get("strategies") or [])}, str(r.get("message"))[:120])
+        pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(3.0)
+        pg.evaluate("stratGroup = 'scalp'; renderStrategySummary(state);")
+        time.sleep(0.5)
+        vtabs = pg.evaluate("[...document.querySelectorAll('#stratVtabs .strat-vtab .vt-txt')].map(e => e.innerText.trim())")
+        check("#5448 메인 좌하단 탭 목록에 EZTP 6탭 — 단타 · 스윙(추세눌림) · 스윙(추세돌파) · 스윙(순환매매) · 상따 · 스윙(거래대금돌파)",
+              all(x in vtabs for x in ["단타", "스윙(추세눌림)", "스윙(추세돌파)", "스윙(순환매매)", "상따", "스윙(거래대금돌파)"]), str(vtabs))
+        menu = pg.evaluate("""(() => {
+            const sec = s => document.querySelector('#stratSum .strat-sec[data-side-sec="' + s + '"]');
+            const b = sec('buy'), sl = sec('sell');
+            const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+            const c0 = cards[0];
+            const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+            const btns = c0 ? [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})) : [];
+            const idxCard = cards.find(c => c.querySelector('.sc-idx'));
+            return {tab: (document.querySelector('#stratVtabs .strat-vtab.active .vt-txt') || {}).innerText,
+                    bTxt: b ? b.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
+                    sTxt: sl ? sl.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
+                    cards: cards.length, btns, swVis: c0 ? vis(c0.querySelector('.sc-en')) : false,
+                    colVis: b ? vis(b.querySelector('.st-col')) : false,
+                    idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
+        })()""")
+        check("#5452 메인 좌하단 헤더 — '활성 0/6'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '활성 0/13'·'몫 N'",
+              "활성 0/6" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
+              and "▲" in menu["bTxt"] and "활성 0/13" in menu["sTxt"] and "몫" in menu["sTxt"]
+              and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
+        check("#5452 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 + 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
+              menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
+              and all(x["vis"] for x in menu["btns"]) and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:240])
+        pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
+        folded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
+        pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
+        unfolded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
+        check("#5452 ▲/▼ 접기 버튼 — 매도 조건 접으면 목록 숨김(▼), 다시 누르면 펼침(▲)", folded["hidden"] and folded["col"] == "▼" and not unfolded["hidden"] and unfolded["col"] == "▲", f"{folded} / {unfolded}")
+        pg.click('#stratHeadCtl button.sh-sw[data-ss="buy"]'); time.sleep(0.4)
+        offbadge = pg.evaluate("""(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge.off');
+            const wr = b.querySelector('.st-off-wrap'); const hdr = b.querySelector('.strat-sec-h');
+            return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim'),
+                    hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
+                    badgeTitle: bd ? (bd.getAttribute('title') || '') : '',
+                    near: !!(wr && bd && sub && wr.contains(bd) && wr.contains(sub) && bd.nextElementSibling === sub),
+                    hasMumchum: /멈춤/.test(hdr ? hdr.innerText : '')}; })()""")
+        check("#5506 (부이 #5505·뮤즈 #5508) 매수 탭 스위치 끄면 노란 배지 '탭 매수 표시 꺼짐' · 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 헤더에 '멈춤' 없음",
+              offbadge["badge"] == "탭 매수 표시 꺼짐" and "멈춤" not in offbadge["badge"]
+              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["sub"]
+              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["hdr"]
+              and "자동매매 주문은 계속 동작" in offbadge["badgeTitle"] and "멈추" not in offbadge["badgeTitle"]
+              and offbadge["near"] and not offbadge["hasMumchum"] and offbadge["dim"], str(offbadge)[:260])
+        pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+        # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
+        pg.click("#rail button[data-page='strategy']")
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.8)
+        ezl = pg.evaluate("""(() => {
+            const cards = [...document.querySelectorAll('#ceEzCondList .ce-tabcard')];
+            const first = cards[0];
+            return {
+              title: (document.querySelector('.ce-ez-title') || {}).innerText,
+              sub: (document.querySelector('.ce-ez-sub span') || {}).innerText,
+              labels: cards.map(c => (c.querySelector('.ce-tabc-h b') || {}).innerText.trim()),
+              counts: cards.map(c => (c.querySelector('.ce-tabc-h span') || {}).innerText.trim()),
+              card0rows: first ? [...first.querySelectorAll('.ce-condrow')].map(r => r.querySelector('.ce-cbadge').innerText.trim() + '|' + r.querySelector('.ce-cname').innerText.trim()) : [],
+              addBtns: first ? [...first.querySelectorAll('.ce-addcond')].map(b => b.innerText.trim()) : [],
+              sel: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText,
+              selBorder: (() => { const el = document.querySelector('#ceEzCondList .ce-condrow.sel'); return el ? getComputedStyle(el).borderTopColor : ''; })(),
+              selWrap: (() => { const el = document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname'); return el ? getComputedStyle(el).whiteSpace : ''; })(),
+              linkedHidden: !!(document.querySelector('#ceLinkedBuy') && document.querySelector('#ceLinkedBuy').closest('[hidden]')),
+              legHidden: !!(document.querySelector('#seListInline') && document.querySelector('#seListInline').closest('[hidden]')),
+            };
+        })()""")
+        check("#5459~#5472 좌측 레일 '조건 설정 → 조건 목록' — 탭마다 카드 1장(6장) · '단타 매수 6 · 매도 13' · 빨간 매수/파란 매도 배지 + 전체 이름 · '+ 매수 조건 추가'/'+ 매도 조건 추가' · 선택 행 노란 테두리",
+              ezl["title"] == "조건 설정" and ezl["sub"] == "조건 목록"
+              and ezl["labels"][:6] == ["단타", "스윙(추세눌림)", "스윙(추세돌파)", "스윙(순환매매)", "상따", "스윙(거래대금돌파)"]
+              and ezl["counts"][0] == "매수 6 · 매도 13" and ezl["counts"][1] == "매수 1 · 매도 12"
+              and len(ezl["card0rows"]) == 19 and ezl["card0rows"][0] == "매수|단타 5분봉 돌파매수 (vwma 50)"
+              and ezl["card0rows"][1] == "매수|단타 분봉 돌파매수(지수 상승)"
+              and ezl["card0rows"][6] == "매도|단타 수익 일부 청산(+4% 50%물량)"
+              and ezl["addBtns"] == ["+ 매수 조건 추가", "+ 매도 조건 추가"]
+              and ezl["sel"] == "단타 5분봉 돌파매수 (vwma 50)" and ezl["selBorder"] == "rgb(224, 177, 58)"
+              and ezl["selWrap"] == "normal" and ezl["linkedHidden"] and ezl["legHidden"], str(ezl)[:300])
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"swing_pull\"] .ce-condrow').click()")
+        time.sleep(0.6)
+        pullsel = pg.evaluate("(() => ({name: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText, grp: SE.condGroup, gtabsOn: (document.querySelector('#ceGroupTabs .ce-gtab.on') || {}).innerText}) )()")
+        check("#5459 조건 목록에서 '스윙(추세눌림)' 카드의 '스윙눌림 추세선 눌림 매수'를 누르면 그 조건이 선택되고 그룹 탭도 함께 바뀜",
+              pullsel["name"] == "스윙눌림 추세선 눌림 매수" and pullsel["grp"] == "swing_pull" and pullsel["gtabsOn"] == "스윙(추세눌림)", str(pullsel))
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] .ce-condrow').click()")
+        time.sleep(0.5)
+        pg.evaluate("ceAddEztpTemplate('close_gte', 'buy')"); time.sleep(0.5)
+        pg.evaluate("""(() => { const el = document.getElementById('ezVal'); if (!el) return; el.focus(); el.value = '10000'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()""")
+        pg.wait_for_function("CECH.rev >= 2 && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=20000)
+        time.sleep(0.8)
+        r = pg.evaluate("(() => { const rr = document.getElementById('ceChart').getBoundingClientRect(); return {l: rr.left, t: rr.top, w: rr.width, h: rr.height}; })()")
+        pg.mouse.move(r["l"] + r["w"] * 0.55, r["t"] + r["h"] * 0.35); time.sleep(0.7)
+        hov = pg.evaluate("document.getElementById('ceChartHover').innerText")
+        check("#5445 타점 차트 봉 정보 조건 줄 값 — '10,000원' 표시 · 지수 표기(1e+04) 없음",
+              "10,000" in hov and "1e+04" not in hov.lower() and "1e+" not in hov.lower(), str(hov)[:200])
+        check("#5448·#5452 두 화면 페이지 오류 0건", not errors, str(errors[:2])[:160])
+    finally:
+        try:
+            pg.close()
+        except Exception:
+            pass
+        try:
+            browser.close()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -7632,6 +7959,7 @@ def main():
         t_ux_upgrade()
         t_ui_polish_1800()
         t_ui_1359()
+        t_pr30_eztp_preset_menu_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
