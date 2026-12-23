@@ -100,7 +100,7 @@
   "run_paper_live_windows.bat": "8372e63baad4bf5c670d6eec63f33705064f504889f12486344f1fdde24b1688",
   "run_paper_windows.bat": "fa41a416a954621cd5c60dd87a26b70efea926310e571962eaa357c3667e54de",
   "selftest_dashboard.py": "c035aea20dc70df3b139b3459f73e41f75543c007ab500bfbfd1da49b7b0bfba",
-  "selftest_mock.py": "f99fd4e2f2fe51d8eaa59a8d6a15eaddac9f7178f9670a1ed85bbdf2fbdad25c",
+  "selftest_mock.py": "7a4bb263d3638d600b6244bd5b9c7e8d07f4000a991b66ba9e3628f2bd0bc19b",
   "selftest_v2.py": "22a9705780dbe0632f2e0ce16334ca3c301e0860ae02c67101dccaa70d9c3d35",
   "selftest_v202.py": "f85972adc13102f9038456922ee171b6be6f00db1378e257a1be901b243c7b38",
   "selftest_v203.py": "6a821ea3c4d4c04cd848a63832dbef197995a86d3d767baf8f2ee140bd69cb93",

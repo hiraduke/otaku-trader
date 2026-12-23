@@ -141,7 +141,19 @@ def t0_연결점검():
             cnt = int(lines[0].split("일봉 수신 :")[1].strip().split("건")[0])
         except (IndexError, ValueError):
             cnt = 0
-    check("일봉 90건 이상 수신", cnt >= 90, f"{cnt}건")
+    # 모의 서버 일봉은 2026-12-16 기준 고정 300봉(마지막 2026-12-15)이라, 실제 오늘(date.today)이
+    # 지날수록 기본 조회 창(140일)에 잡히는 봉이 하루씩 줄어든다 → 고정 90건 대신
+    # '창 안의 모의 일봉을 빠짐없이 받았는지 + 지표 계산에 충분한 40건 이상'으로 확인한다.
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import mock_server as _ms
+    from datetime import date as _date, timedelta as _td
+    _today = _date.today()
+    _d1 = (_today - _td(days=140)).strftime("%Y%m%d")
+    _d2 = _today.strftime("%Y%m%d")
+    want_cnt = sum(1 for b in _ms.build_bars("005930") if _d1 <= b["date"] <= _d2)
+    check("일봉 수신 = 모의 서버 일봉 전부(기본 140일 창) · 40건 이상", cnt == want_cnt and cnt >= 40,
+          f"{cnt}건 / 기대 {want_cnt}건")
     check("계좌번호 마스킹", "********-01" in out and "50123456" not in out)
     return ok
 
