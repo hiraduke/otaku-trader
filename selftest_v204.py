@@ -6271,6 +6271,80 @@ def t_ux_upgrade():
               "const bodyGeom = i =>" in src and "Math.floor(X(i)) + 0.5" in src
               and "const x0 = Math.round(cx - bw / 2), x1 = Math.round(cx + bw / 2)" in src
               and "아래 미만=시안 채움" in src and "아래 이하=시안 채움" not in src, "")
+        # --- #5350~#5356 차트 타점 — 한 봉에 매수·매도 여러 건이어도 방향별 세로 점선 1개 · 라벨 1개('외 N') · 점선은 캔들 뒤(꼬리 안 가림) · 정보박스에는 전부
+        mkz = pg.evaluate(r"""(() => {
+            const orig = CH.data, ov = CH.view, om = CH.modes, os = CH.strats;
+            const s = JSON.parse(JSON.stringify(orig));
+            const bars = s.bars; const k = Math.max(1, bars.length - 9); const d1 = bars[k].d;
+            const mkS = (ts, price, reason, pp) => ({date:d1, ts, price, qty:1, reason, strategy:'swing', order_qty:1, filled_qty:1, remain_qty:0, profit_pct:pp});
+            s.markers = s.markers || {};
+            s.markers.by_mode = {
+              dry: {buys: [{date:d1, ts:'2026-12-22T09:31:00', price:bars[k].l, qty:1, reason:'전략매수', strategy:'swing'},
+                           {date:d1, ts:'2026-12-22T09:33:00', price:bars[k].c, qty:1, reason:'전략매수', strategy:'swing'}],
+                    sells: [mkS('2026-12-22T09:35:00', bars[k].h, '손절 -4% 이탈', -4.0),
+                            mkS('2026-12-22T09:36:00', bars[k].h * 0.99, '손절 -4% 이탈', -4.2)], unfilled: []},
+              live: {buys: [{date:d1, ts:'2026-12-22T09:32:00', price:bars[k].l, qty:1, reason:'전략매수', strategy:'swing'}],
+                     sells: [mkS('2026-12-22T09:37:00', bars[k].h * 0.98, '익절 +7%', 7.0)], unfilled: []},
+              real: {buys: [], sells: [], unfilled: []}
+            };
+            CH.data = s; CH.view = {start: Math.max(0, bars.length - 60), count: Math.min(60, bars.length), total: bars.length};
+            CH.modes = {dry:true, live:true, real:true}; CH.strats = {};
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const ops = [], txts = [];
+            const oMove = ctx.moveTo, oLine = ctx.lineTo, oStr = ctx.stroke, oFR = ctx.fillRect, oFT = ctx.fillText, oMe = ctx.measureText;
+            let seg = [];
+            ctx.moveTo = function(x, y){ seg = [{x, y}]; return oMove.call(ctx, x, y); };
+            ctx.lineTo = function(x, y){ seg.push({x, y}); return oLine.call(ctx, x, y); };
+            ctx.stroke = function(){ ops.push({k:'stroke', col:String(ctx.strokeStyle), dash:JSON.stringify(ctx.getLineDash()), x0: seg[0] && seg[0].x, x1: seg.length ? seg[seg.length-1].x : null}); seg = []; return oStr.call(ctx); };
+            ctx.fillRect = function(x, y, w, h){ ops.push({k:'fillRect', col:String(ctx.fillStyle), y}); return oFR.call(ctx, x, y, w, h); };
+            ctx.fillText = function(t, x, y){ txts.push({t:String(t), x, y, w: oMe.call(ctx, String(t)).width}); return oFT.call(ctx, t, x, y); };
+            drawChart();
+            ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.stroke = oStr; ctx.fillRect = oFR; ctx.fillText = oFT;
+            const g = CH._geom;
+            const vi = k - CH.view.start, xc = g.xFor(vi);
+            const buyTriY = g.panM.y + g.panM.h - 7, sellTriY = g.panM.y + 7;
+            const isCandleCol = c => (c === '#d46a74' || c === '#6691c4');
+            const dashBuy = ops.filter(o => o.k === 'stroke' && o.col === '#ff5d6c' && o.dash !== '[]');
+            const dashSell = ops.filter(o => o.k === 'stroke' && o.col === '#5c9dff' && o.dash !== '[]');
+            const lastDashIdx = Math.max(...[...dashBuy, ...dashSell].map(o => ops.indexOf(o)));
+            const firstCandleIdx = Math.min(...ops.map((o, i) => ((o.k === 'fillRect' && isCandleCol(o.col) && o.y < g.panV.y - 1) || (o.k === 'stroke' && isCandleCol(o.col) && Math.abs(o.x1 - o.x0) < 0.01)) ? i : 1e9));
+            const sLabels = txts.filter(t => t.x < g.panM.x + g.panM.w && t.y > sellTriY + 10 && t.y < sellTriY + 26 && /손절|익절|수동|매도|청산/.test(t.t));
+            let overlap = false;
+            for (let i = 0; i < sLabels.length; i++) for (let j = i + 1; j < sLabels.length; j++){
+              const a = sLabels[i], b = sLabels[j];
+              if (Math.abs(a.y - b.y) < 10 && a.x - a.w/2 < b.x + b.w/2 && b.x - b.w/2 < a.x + a.w/2) overlap = true;
+            }
+            const hv = document.getElementById('chHover');
+            const hs = markerHitTest(xc, sellTriY);
+            if (hs){ CH.hoverMarker = hs; paintChartInfo(CH.view.start + vi, hs); }
+            const sellTxt = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
+            const sellRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            const hb = markerHitTest(xc, buyTriY);
+            if (hb){ CH.hoverMarker = hb; paintChartInfo(CH.view.start + vi, hb); }
+            const buyTxt = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
+            const buyRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            CH.hoverMarker = null; paintChartInfo(null);
+            CH.data = orig; CH.view = ov; CH.modes = om; CH.strats = os; drawChart();
+            return {dashBuy: dashBuy.length, dashSell: dashSell.length,
+                    dashBuyX: dashBuy.map(o => Math.round(o.x0)), dashSellX: dashSell.map(o => Math.round(o.x0)),
+                    xc: Math.round(xc), behind: lastDashIdx < firstCandleIdx,
+                    sLabels: sLabels.map(t => t.t), overlap,
+                    sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
+                    sellRows, buyRows, sellTxt: sellTxt.slice(0, 500), buyTxt: buyTxt.slice(0, 400)};
+        })()""")
+        check("#5351·#5355·#5356 차트 타점 점선 통합 — 한 봉에 매수 3건·매도 3건이어도 세로 점선은 방향별 1개(봉 중심) · 매도 라벨 1개('손절 외 2') · 라벨 겹침 없음",
+              mkz["dashBuy"] == 1 and mkz["dashSell"] == 1
+              and all(abs(x - mkz["xc"]) <= 1 for x in mkz["dashBuyX"] + mkz["dashSellX"])
+              and mkz["sLabels"].count("손절 외 2") == 1 and len(mkz["sLabels"]) == 1 and not mkz["overlap"],
+              str(mkz)[:340])
+        check("#5353 차트 점선은 캔들 뒤 — 타점 세로 점선 stroke 가 모든 캔들 몸통·꼬리보다 먼저 그려짐",
+              mkz["behind"] is True, str(mkz)[:220])
+        check("#5352 정보박스에는 그룹으로 묶어도 전부 — 매도 3건(09:35·09:36·09:37 손절·손절·익절)·매수 3건(09:31·09:32·09:33) 전부 표시",
+              mkz["sellHit"] and mkz["buyHit"] and mkz["sellRows"] == 3 and mkz["buyRows"] == 3
+              and "09:35" in mkz["sellTxt"] and "09:36" in mkz["sellTxt"] and "09:37" in mkz["sellTxt"]
+              and "손절" in mkz["sellTxt"] and "익절" in mkz["sellTxt"]
+              and "09:31" in mkz["buyTxt"] and "09:32" in mkz["buyTxt"] and "09:33" in mkz["buyTxt"]
+              and "매수 3건" in mkz["buyTxt"] and "매도 3건" in mkz["sellTxt"], str(mkz)[:340])
         # --- #3252 주문(좌)·10호가(우) · 1280 매수주문 버튼 유지 · 폭/위치 localStorage 유지
         ord = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
