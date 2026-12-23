@@ -8502,10 +8502,11 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .conn-toast-msg{flex:1 1 auto;min-width:0}
 .conn-toast-x{flex:0 0 auto;background:transparent;border:1px solid transparent;border-radius:4px;color:#a9c4e2;font-size:15px;line-height:1;padding:1px 5px;cursor:pointer}
 .conn-toast-x:hover{background:#1b3a55;border-color:#3f6d9a;color:#fff}
-/* 4) #4640·#4641 로그 표 `시각` → `일시` · 헤더와 일시·내용 셀 내용 모두 가운데 정렬 */
-.log-head span,.log-head span:nth-child(n+2){text-align:center}
+/* 4) #4640·#4641 로그 표 `시각` → `일시` · #4901·#4902 일시는 가운데, 내용은 왼쪽 정렬(대표님 최신 지시) */
+.log-head span,.log-head span:first-child{text-align:center}
+.log-head span:nth-child(n+2){text-align:left}
 .logbox .tl-row .tl-t{text-align:center}
-.logbox .tl-row .tl-x{text-align:center}
+.logbox .tl-row .tl-x{text-align:left}
 .logbox .tl-row.fill .tl-t,.logbox .tl-row.fill .tl-name,.logbox .tl-row.fill .tl-ret,.logbox .tl-row.fill .tl-pnl{text-align:center}
 .logbox .tl-row.fill .tl-side,.logbox .tl-row.fill .tl-strat{justify-content:center}
 /* 5) #4768 PR #20 비차단 3건: `.sb-name` 말줄임 — 긴 전략명이 칸·줄을 넘지 않게 「…」로 자른다 */
@@ -12745,6 +12746,11 @@ async function restoreLastChart(){
     code = first ? String(first.code).toUpperCase() : "";
   }
   if (!code || CH.symbol) return;
+  /* #4903·#4904: 자동 복원 때도 selectSymbol 과 같이 호가창·주문칸 종목코드를 맞춘다(스크롤은 시작 시 생략) */
+  ORD.code = code;
+  $("ordCode").value = code;
+  updateOrderForm();
+  loadOrderbook(true);
   await loadChart(code, true);
 }
 const CH_LOAD = {seq: 0};

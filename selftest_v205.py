@@ -651,11 +651,14 @@ def t_ui_polish_static():
           and ".ch-info .ch-trades.mk-point{" in src
           and "buy_amount" in src and "profit_pct" in src and "estimated" in src
           and "strategy_name" in src and "Malgun Gothic" in src and "const AXIS = 88;" in src, "")
-    check("#4640·#4641 로그 표 헤더 `시각` → `일시` · 헤더와 일시·내용 셀 가운데 정렬 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
+    check("#4640·#4641 → #4901·#4902 로그 표 헤더 `시각` → `일시` · 일시(헤더·셀)는 가운데, 내용(헤더·셀)은 왼쪽 정렬 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
           '<div class="list-head log-head" id="logHead" data-sort-key="log" data-sort-target="logBox"><span>일시</span><span>내용</span></div>' in src
           and "<span>시각</span><span>내용</span>" not in src
-          and ".log-head span,.log-head span:nth-child(n+2){text-align:center}" in src
-          and ".logbox .tl-row .tl-t{text-align:center}" in src and ".logbox .tl-row .tl-x{text-align:center}" in src
+          and ".log-head span,.log-head span:first-child{text-align:center}" in src
+          and ".log-head span:nth-child(n+2){text-align:left}" in src
+          and ".logbox .tl-row .tl-t{text-align:center}" in src and ".logbox .tl-row .tl-x{text-align:left}" in src
+          and ".logbox .tl-row .tl-x{text-align:center}" not in src
+          and ".logbox .tl-row.fill .tl-t,.logbox .tl-row.fill .tl-name,.logbox .tl-row.fill .tl-ret,.logbox .tl-row.fill .tl-pnl{text-align:center}" in src
           and "p.strategy_name || strategyNameFor" in src and "f.strategy_name || strategyNameFor" in src
           and "#4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다" in src and 'data-name="${esc(p.name || "")}"' in src
           and "def _corp_action_holds(db_file):" in src and "def _strategy_name_for(item, side=None, group=\"\", catalog=None):" in src
@@ -779,8 +782,12 @@ def t_ui_polish_static():
           and "0=제한 없음" in src and 'id="maxPosWarn"' in src and 'id="maxPosNote"' in src
           and '"warnings": [w for w in [max_positions_warning(settings)] if w]' in src
           and "> 20" not in src.split("def validate_strategies")[1].split("\ndef ")[0], "")
-    check("#4077~#4094·#4099 최근 조회 차트 자동 복원(localStorage kisDashLastChart) · 보유종목 표 종목 열 확대·손절/익절 기준 한 줄 · 하단 중복 필터 문구 제거",
+    _rl = src.split("async function restoreLastChart(){")[1].split("const CH_LOAD")[0] if "async function restoreLastChart(){" in src else ""
+    check("#4077~#4094·#4099 → #4903·#4904 최근 조회 차트 자동 복원(localStorage kisDashLastChart) · 복원 시 호가창·주문칸 동기화(ORD.code·ordCode·updateOrderForm·loadOrderbook, scrollIntoView 없음) · 보유종목 표 종목 열 확대·손절/익절 기준 한 줄 · 하단 중복 필터 문구 제거",
           "kisDashLastChart" in src and "function restoreLastChart(" in src and "loadWatchlist().then(() => { try { restoreLastChart(); }" in src
+          and "ORD.code = code;" in _rl and '$("ordCode").value = code;' in _rl
+          and "updateOrderForm();" in _rl and "loadOrderbook(true);" in _rl and "loadChart(code, true)" in _rl
+          and "scrollIntoView" not in _rl
           and "const CH_LOAD = {seq: 0};" in src and "#posTable{table-layout:fixed;width:100%}" in src
           and "#posTable .pc-basis{width:38%}" in src and "id=\"tblModeFilter\"" in src and "지금 보는 계좌" not in src, "")
 

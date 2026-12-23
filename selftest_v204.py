@@ -1268,16 +1268,27 @@ def t_ui():
         # --- #901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음(매도/매수 칸 같은 높이로 채움)
         ob1 = pg.evaluate("""(() => {
             const w = document.getElementById('obWrap'), ask = document.getElementById('obAsks'), bid = document.getElementById('obBids');
-            const wr = w.getBoundingClientRect(), ar = ask.getBoundingClientRect(), br = bid.getBoundingClientRect();
-            return {idle: w.classList.contains('ob-idle'), wrapBottom: Math.round(wr.bottom), bidsBottom: Math.round(br.bottom),
-                    askH: Math.round(ar.height), bidH: Math.round(br.height),
-                    bidText: (bid.innerText || '').trim().slice(0, 60), askText: (ask.innerText || '').trim().slice(0, 40),
-                    gapBelowBids: Math.round(wr.bottom - br.bottom), wrapH: Math.round(wr.height)};
+            const m = () => {
+              const wr = w.getBoundingClientRect(), ar = ask.getBoundingClientRect(), br = bid.getBoundingClientRect();
+              return {idle: w.classList.contains('ob-idle'), wrapBottom: Math.round(wr.bottom), bidsBottom: Math.round(br.bottom),
+                      askH: Math.round(ar.height), bidH: Math.round(br.height),
+                      bidText: (bid.innerText || '').trim().slice(0, 60), askText: (ask.innerText || '').trim().slice(0, 40),
+                      gapBelowBids: Math.round(wr.bottom - br.bottom), wrapH: Math.round(wr.height),
+                      rows: bid.querySelectorAll('.ob-row').length};
+            };
+            const loaded = m();
+            const oCode = ORD.code; ORD.code = ''; renderOrderbook();
+            const idle = m();
+            ORD.code = oCode; renderOrderbook();
+            return {loaded, idle};
         })()""")
-        check("#901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음 · 매도/매수 칸 같은 높이로 채움(.ob-idle)",
-              ob1["idle"] and ob1["gapBelowBids"] <= 2 and abs(ob1["askH"] - ob1["bidH"]) <= 2
-              and ob1["bidText"] != "" and ob1["askH"] > 40 and ob1["wrapH"] > 80,
-              str(ob1))
+        check("#901·#4903·#4904 첫 화면 오른쪽 호가창 — 자동 복원으로 호가 10단 표시(매도/매수 같은 높이) · 빈 호가창(.ob-idle)은 매수호가 아래 빈 여백 없이 균등 채움",
+              (not ob1["loaded"]["idle"]) and ob1["loaded"]["rows"] > 0 and ob1["loaded"]["askH"] > 40
+              and abs(ob1["loaded"]["askH"] - ob1["loaded"]["bidH"]) <= 2
+              and ob1["loaded"]["askText"] != "" and ob1["loaded"]["bidText"] != ""
+              and ob1["idle"]["idle"] and ob1["idle"]["gapBelowBids"] <= 2 and abs(ob1["idle"]["askH"] - ob1["idle"]["bidH"]) <= 2
+              and ob1["idle"]["bidText"] != "" and ob1["idle"]["askH"] > 40 and ob1["idle"]["wrapH"] > 80,
+              str(ob1)[:420])
 
         # --- 9번 헤더 로고 슬롯 · 1줄 슬림 헤더 · 중앙 탭 · 우측 [시작][중지] + 체결음·상태·시계 · 14번 버튼 단순화
         top = pg.evaluate("""(() => {
@@ -6404,10 +6415,14 @@ def t_ux_upgrade():
             const fills = [...document.querySelectorAll('#logBox .tl-row.fill')];
             out.fillStrat = fills.map(r => ((r.querySelector('.tl-strat') || {}).innerText || '').replace(/\\s+/g, ' ').trim());
             out.fillTimeAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-t')).textAlign : '';
+            out.fillNameAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-name')).textAlign : '';
+            out.fillRetAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-ret')).textAlign : '';
+            out.fillPnlAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-pnl')).textAlign : '';
             out.fillTitle = fills.length ? fills[0].title : '';
             showLogTab('all'); renderLogs(s);
             out.sysStrat = [...document.querySelectorAll('#logBox .tl-row .tl-x .sb-name')].map(x => (x.innerText || '').trim()).filter(Boolean);
             out.xAlign = (() => { const x = document.querySelector('#logBox .tl-row .tl-x'); return x ? getComputedStyle(x).textAlign : ''; })();
+            out.xAlignOf = (() => { const x = document.querySelector('#logBox .tl-row:not(.fill) .tl-x'); return x ? getComputedStyle(x).textAlign : ''; })();
             renderFills({fills:[{ts:'2026-12-22T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:1, price:70000, amount:70000, pnl:0, reason:'전략매수[RSI 돌파 매수]', strategy_name:'RSI 돌파 매수'}], realized_by_symbol:[]});
             out.fillsCell = ((document.querySelector('#fillTable tbody td.c-ctr:nth-child(5)') || {}).innerText || '').trim();
             renderFills(state || {});
@@ -6446,10 +6461,11 @@ def t_ux_upgrade():
               and newui["fillStrat"] == ["매도전략 이평선 이탈 매도", "매수전략 RSI 돌파 매수"]
               and "이평선 이탈 매도" in newui["fillTitle"] and newui["fillsCell"] == "RSI 돌파 매수"
               and "커스텀 매수" in newui["sysStrat"], str(newui)[:420])
-        check("#4640·#4641 로그 표 머리 `일시`·`내용` · 헤더와 일시·내용 셀 가운데 정렬(계산된 text-align center)",
-              newui["headTxt"] == ["일시", "내용"] and newui["headAlign"] == ["center", "center"]
-              and newui["fillTimeAlign"] == "center" and newui["xAlign"] == "center",
-              str({k: newui.get(k) for k in ("headTxt", "headAlign", "fillTimeAlign", "xAlign")})[:260])
+        check("#4640·#4641 → #4901·#4902 로그 표 머리 `일시`·`내용` · 일시(헤더·셀)는 가운데, 내용(헤더·셀)은 왼쪽 정렬(계산된 text-align) · 체결행 종목·수익률·손익은 가운데 유지",
+              newui["headTxt"] == ["일시", "내용"] and newui["headAlign"] == ["center", "left"]
+              and newui["fillTimeAlign"] == "center" and newui["xAlign"] == "left" and newui["xAlignOf"] == "left"
+              and newui["fillNameAlign"] == "center" and newui["fillRetAlign"] == "center" and newui["fillPnlAlign"] == "center",
+              str({k: newui.get(k) for k in ("headTxt", "headAlign", "fillTimeAlign", "xAlign", "xAlignOf", "fillNameAlign", "fillRetAlign", "fillPnlAlign")})[:260])
         check("#4768 PR #20 비차단 3건 — 차트 타점 툴팁 `일시 HH:MM`(시각 없음) · 옛 기록은 「이전 기록」 · 체결내역·내 주문·타점 말풍선 머리 `일시` · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
               "일시 10:00" in newui["markerLine"] and "시각" not in newui["markerLine"] and "RSI 돌파 매수" in newui["markerLine"]
               and "일시 10:00" in newui["markerLineLegacy"] and "이전 기록" in newui["markerLineLegacy"]
@@ -6882,9 +6898,12 @@ def t_ux_upgrade():
         # 최근 조회 차트 자동 복원 — 저장된 종목·봉 주기로 다시 열기 (#4094)
         pg.evaluate("try { localStorage.setItem('kisDashLastChart', JSON.stringify({code: '005930', tf: '5m', at: Date.now()})); localStorage.setItem('kisDashChTf', '5m'); } catch(e){}")
         pg.reload(wait_until="domcontentloaded"); time.sleep(3.0)
-        rest15 = pg.evaluate("({sym: (typeof CH !== 'undefined' && CH.symbol) || '', tf: (typeof CH !== 'undefined' && CH.tf) || '', last: localStorage.getItem('kisDashLastChart'), tfBtn: (document.querySelector('#chTf button.on')||{}).dataset ? document.querySelector('#chTf button.on').dataset.tf : ''})")
-        check("#4094 시작 시 최근 조회 차트 자동 복원 — 저장한 종목(005930)·봉 주기(5m)로 다시 열림 · 첫 실행은 관심종목 첫 종목",
-              rest15["sym"] == "005930" and rest15["tf"] == "5m" and rest15["tfBtn"] == "5m", str(rest15)[:220])
+        rest15 = pg.evaluate("({sym: (typeof CH !== 'undefined' && CH.symbol) || '', tf: (typeof CH !== 'undefined' && CH.tf) || '', last: localStorage.getItem('kisDashLastChart'), tfBtn: (document.querySelector('#chTf button.on')||{}).dataset ? document.querySelector('#chTf button.on').dataset.tf : '', ord: (typeof ORD !== 'undefined' && ORD.code) || '', ordInput: (document.getElementById('ordCode')||{}).value || '', obCode: (typeof OB !== 'undefined' && OB.code) || '', obRows: document.querySelectorAll('#obAsks .ob-row').length + document.querySelectorAll('#obBids .ob-row').length, obName: (document.getElementById('obNowName')||{}).textContent || ''})")
+        check("#4094 → #4903·#4904 시작 시 최근 조회 차트 자동 복원 — 저장한 종목(005930)·봉 주기(5m)로 다시 열림 · 호가창·주문칸 종목코드 동기화(ORD.code·ordCode 입력값·호가 행 표시) · 첫 실행은 관심종목 첫 종목",
+              rest15["sym"] == "005930" and rest15["tf"] == "5m" and rest15["tfBtn"] == "5m"
+              and rest15["ord"] == "005930" and rest15["ordInput"] == "005930"
+              and rest15["obCode"] == "005930" and rest15["obRows"] > 0,
+              str(rest15)[:260])
 
     finally:
         try:
