@@ -5446,7 +5446,21 @@ def t_ux_upgrade():
             const lc = orig.bars[orig.bars.length-1].c;
             const cv = document.getElementById('chart'); const ctx = cv.getContext('2d');
             const calls = []; const ofn = ctx.fillText.bind(ctx); const odash = ctx.setLineDash.bind(ctx);
-            const dashes = {};
+            const dashes = {}; const horizLong = [];
+            const omove = ctx.moveTo.bind(ctx), oline = ctx.lineTo.bind(ctx); let lastM = null;
+            const triDirs = []; let triPath = null;   // #5681·#5682: 라벨 앞 삼각형 꼭짓점 방향 기록(◂ = 꼭짓점이 왼쪽)
+            ctx.moveTo = function(x, y) { lastM = [x, y]; triPath = [[x, y]]; return omove(x, y); };
+            ctx.lineTo = function(x, y) {
+                if (lastM && Math.abs(y - lastM[1]) < 0.5 && Math.abs(x - lastM[0]) > 300) horizLong.push(Math.round(y));
+                if (triPath && triPath.length < 3) {
+                    const pv = triPath[triPath.length-1];
+                    if (Math.abs(Math.abs(x - pv[0]) - 6.5) < 0.6 && Math.abs(Math.abs(y - pv[1]) - 4.5) < 0.6) {
+                        triPath.push([x, y]);
+                        if (triPath.length === 3) { triDirs.push({baseX: triPath[0][0], tipX: triPath[1][0], baseY: triPath[0][1], tipY: triPath[1][1]}); triPath = null; }
+                    } else triPath = null;
+                }
+                return oline(x, y);
+            };
             ctx.fillText = function(t, x, y) { const s = String(t); if (s.includes('(') && !/^RSI\(/.test(s)) calls.push({t: s, x: Math.round(x), y: +Number(y).toFixed(1), fill: ctx.fillStyle, alpha: +ctx.globalAlpha.toFixed(2)}); return ofn(t, x, y); };
             ctx.setLineDash = function(arr) { const k = JSON.stringify(arr); dashes[k] = (dashes[k]||0)+1; return odash(arr); };
             // 1) 같은 가격(평단·진입·1차 진입) 통합 + 손절 -4% + 익절 여러 단계(% 포함) + 서로 겹치는 가격
@@ -5460,16 +5474,27 @@ def t_ux_upgrade():
                 target2: {price: Math.round(lc)+40, label: '+12%'},
                 target3: {price: Math.round(lc)+60, label: '+18%'}}});
             drawChart();
+            const guideLabels = JSON.parse(JSON.stringify((CH._geom || {}).guideLabels || []));
+            const firstCalls = calls.slice();
             const nearTimer = !!window.__guideBlinkT;
             const labels = calls.map(c => c.t);
             const ys = calls.map(c => c.y).sort((a,b)=>a-b);
             let minGap = 999; for (let i=1;i<ys.length;i++) minGap = Math.min(minGap, ys[i]-ys[i-1]);
             const geo = CH._geom || {}; const panM = geo.panM || {};
+            const plotRight = Math.round(panM.x + panM.w);
             const inCanvas = calls.every(c => c.y >= panM.y && c.y <= panM.y + panM.h);
             const merged = labels.filter(t => t.includes('평단·진입'));
             const nearLabel = calls.find(c => c.t.includes('+7% 익절')) || {};
             const farLabel = calls.find(c => c.t.includes('-4% 손절')) || {};
             const guideDash = dashes['[4,3]'] || 0;
+            const guideLineAtRaw = guideLabels.some(lb => horizLong.some(hy => Math.abs(hy - lb.rawY) < 1.5));
+            const labelXOk = firstCalls.length >= 5 && firstCalls.every(c => c.x === plotRight + 14);
+            const triOk = guideLabels.length >= 5 && guideLabels.every(lb => lb.triX === plotRight + 4 && lb.triY === lb.y - 4);
+            const triLeftOk = triDirs.length >= 5 && triDirs.every(d => d.tipX < d.baseX && Math.abs((d.baseX - d.tipX) - 6.5) < 0.01
+                                                                  && d.tipX === plotRight + 4 && Math.abs(d.tipY - (d.baseY + 4.5)) < 0.01);
+            const ordered = guideLabels.slice().sort((a, b) => a.y - b.y);
+            const orderOk = ordered.every((lb, i) => i === 0 || ordered[i-1].price > lb.price);
+            const triGapOk = ordered.every((lb, i) => i === 0 || (lb.y - ordered[i-1].y) >= 20);
             // 2) 근접이 없으면 반짝임 타이머가 정리된다
             CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
                                                        stop: {price: Math.round(lc*0.85), label: '손절', pct: -10.0},
@@ -5489,17 +5514,17 @@ def t_ux_upgrade():
             drawChart();
             const stopFarTimer = !!window.__guideBlinkT;
             CH.data = orig; CH.opts = oo; drawChart();
-            ctx.fillText = ofn; ctx.setLineDash = odash;
+            ctx.fillText = ofn; ctx.setLineDash = odash; ctx.moveTo = omove; ctx.lineTo = oline;
             const hg = chartGuideGroups([{price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '진입'},
                                          {price: 21400, color: '#86bfa8', kind: 'avg', suffix: '평단'},
                                          {price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '1차 진입'}]);
             const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 20);
             return {labels, ys, minGap, inCanvas, merged, nearLabel, farLabel, guideDash, nearTimer, farTimer,
-                    stopNear, stopTimer, stopFarTimer,
-                    helperMerge: hg.length === 1 ? hg[0].suffix : '', lay,
-                    dashConst: JSON.stringify(CHART_GUIDE_DASH)};
+                    stopNear, stopTimer, stopFarTimer, guideLabels, guideLineAtRaw, labelXOk, triOk, triLeftOk, triCount: triDirs.length,
+                    orderOk, triGapOk, plotRight, horizLong: horizLong.slice(0, 20),
+                    helperMerge: hg.length === 1 ? hg[0].suffix : '', lay};
         })()""")
-        check("#4589~#4591·#4593~#4595·#4597·#4825 차트 우측 라벨 — 같은 가격은 '평단·진입'으로 통합 · 모든 익절 래더에 (+N% 익절) · 손절에 (-4% 손절) · 겹치면 최소 20px 위/아래로 밀어 캔버스 안에 유지",
+        check("#4589~#4591·#4593~#4595·#4597·#4825 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·진입' 통합 · 익절 (+N% 익절) · 손절 (-4% 손절) · 겹치면 최소 20px · 라벨 금액 +14px(한 글자 뒤) · 라벨 앞 삼각형(◂ 꼭짓점이 차트 왼쪽) · 가격 순서 유지",
               glb2["minGap"] >= 20 and glb2["inCanvas"]
               and any("평단·진입" in t for t in glb2["labels"])
               and sum(1 for t in glb2["labels"] if "익절)" in t) >= 3
@@ -5508,17 +5533,18 @@ def t_ux_upgrade():
               and any("+18% 익절)" in t for t in glb2["labels"])
               and any("-4% 손절)" in t for t in glb2["labels"])
               and glb2["helperMerge"] == "평단·진입"
-              and glb2["lay"] == [100, 120, 140],
-              str(glb2)[:420])
-        check("#4603·#4604·#4605·#4611 차트 — 전략 기준선 점선 패턴 하나([4,3])로 통일 · 현재가가 손절/익절선 1% 이내면 라벨 반짝임(익절 밝은 노랑 #ffe6a8 · 손절 밝은 빨강 #ff8f9a · alpha 0.55~1.0 로 사라지지 않음 · 1초 주기) · 벗어나면 멈추고 타이머 정리",
-              glb2["dashConst"] == "[4,3]" and glb2["guideDash"] >= 4
+              and glb2["lay"] == [100, 120, 140]
+              and glb2["labelXOk"] and glb2["triOk"] and glb2["triLeftOk"] and glb2["orderOk"] and glb2["triGapOk"],
+              str({k: glb2[k] for k in ("minGap", "labelXOk", "triOk", "triLeftOk", "triCount", "orderOk", "triGapOk", "plotRight", "guideLabels")})[:420])
+        check("#5551·#5552·#5555·#4603~#4605·#4611 차트 — 기준 가로 점선 없음(가이드 가격 높이에 가로선 0줄) · 손절/익절 1% 근접 반짝임(익절 #ffe6a8 · 손절 #ff8f9a · alpha 0.55~1.0 · 1초 주기) · 벗어나면 타이머 정리",
+              glb2["guideLineAtRaw"] is False and glb2["guideDash"] == 0
               and glb2["nearTimer"] is True and glb2["farTimer"] is False
               and glb2["nearLabel"].get("fill") == "#ffe6a8"
               and 0.55 <= glb2["nearLabel"].get("alpha", 0) <= 1.0
               and glb2["farLabel"].get("fill") != "#ffe6a8"
               and glb2["stopTimer"] is True and glb2["stopNear"].get("fill") == "#ff8f9a"
               and 0.55 <= glb2["stopNear"].get("alpha", 0) <= 1.0 and glb2["stopFarTimer"] is False,
-              str({k: glb2[k] for k in ("guideDash", "nearTimer", "farTimer", "nearLabel", "farLabel", "stopTimer", "stopNear", "stopFarTimer", "dashConst")})[:420])
+              str({k: glb2[k] for k in ("guideLineAtRaw", "guideDash", "horizLong", "nearTimer", "farTimer", "stopTimer", "stopFarTimer")})[:420])
         check("#2465 이평선(MA/EMA/WMA/VWMA) 끝값 숫자는 범례에서 제거 — 다른 지표 값 표시는 유지",
               len(glb["maEms"]) >= 1 and all(e["em"] is None for e in glb["maEms"]) and glb["allEms"] >= 1,
               str(glb["maEms"])[:160] + " / ems=" + str(glb["allEms"]))
@@ -5983,15 +6009,21 @@ def t_ux_upgrade():
             out.hoverHidden = hv ? hv.hidden : true;
             out.barHoverHasTrade = /▲ 매수|▼ 매도/.test(out.hoverTxt);
             const g = CH._geom;
-            const x0 = g.xFor(0), buyTriY = g.panM.y + g.panM.h - 7, sellTriY = g.panM.y + 7;
-            out.lineMidHit = !!markerHitTest(x0, Math.round((g.yFor(101) + buyTriY) / 2));
-            const hb = markerHitTest(x0, buyTriY);
+            // #5526·#5641: 꺾쇠 위치 — 매수 101은 몸통(100~105) 안 → 몸통 왼쪽 가장자리 · 매도 120은 몸통 밖(꼬리) → 꼬리 실선 cx
+            const cx0 = Math.floor(g.xFor(0)) + 0.5;
+            const bx0 = Math.round(cx0 - g.bw / 2), bx1 = Math.round(cx0 + g.bw / 2), bwv = Math.max(1, bx1 - bx0);
+            const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
+            const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
+            const buyAY = clampY(101), sellAY = clampY(120);
+            const buyMidX = (bx0 - 0.5) - cw / 2, sellMidX = (cx0 + 0.5) + cw / 2;
+            out.lineMidHit = !!markerHitTest(buyMidX, Math.round(buyAY) - 40);
+            const hb = markerHitTest(buyMidX, buyAY);
             out.triHitBuy = !!(hb && hb.side === 'buy');
             paintChartInfo(0, hb);
             out.mkBuyTxt = hv ? hv.innerText : '';
             out.mkBuyHasOHLC = /거래량/.test(out.mkBuyTxt) || /· 시 /.test(out.mkBuyTxt);
             out.mkBuyRows = document.querySelectorAll('#chHover .ch-tr').length;
-            const hs = markerHitTest(x0, sellTriY);
+            const hs = markerHitTest(sellMidX, sellAY);
             out.triHitSell = !!(hs && hs.side === 'sell');
             paintChartInfo(0, hs);
             out.mkSellTxt = hv ? hv.innerText : '';
@@ -6074,7 +6106,7 @@ def t_ux_upgrade():
         })()""")
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"], str(pr14b)[:300])
-        check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 삼각형 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·체결가) · 매도 줄(시간·실제 매도전략명·체결가·수익률) · 매수 금액·매수 수량 제외 · 연결 점선 중간은 미적중 · 우측 가격축 ≥82px",
+        check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 좌우 꺾쇠 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·체결가) · 매도 줄(시간·실제 매도전략명·체결가·수익률) · 매수 금액·매수 수량 제외 · 꺾쇠 밖 빈 곳은 미적중 · 우측 가격축 ≥82px",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
               and (not pr14b.get("mkBuyHasOHLC")) and (not pr14b.get("mkSellHasOHLC"))
@@ -6211,10 +6243,15 @@ def t_ux_upgrade():
             renderChStratFilter();
             const csf = [...document.querySelectorAll('#chStratList .csf-item')].map(x => x.textContent.trim());
             const g = CH._geom; const idx = {}; const vb = CH.data.bars.slice(CH.view.start, CH.view.start + CH.view.count); vb.forEach((b,i)=>idx[b.d]=i);
-            const i1 = idx[d1], x1 = g.xFor(i1), buyTriY = g.panM.y + g.panM.h - 7;
-            // #4079 연결 점선 중간은 타점 미적중
-            const lineMid = markerHitTest(x1, Math.round((g.yFor(bars[k].c) + buyTriY) / 2));
-            const hit = markerHitTest(x1, buyTriY);
+            const i1 = idx[d1];
+            // #5526·#5641: 매수 > 꺾쇠 자리 — 체결가=종가(몸통 안) → 몸통 왼쪽 가장자리에 끝을 붙이고 · 꺾쇠 자체만 적중
+            const cx1 = Math.floor(g.xFor(i1)) + 0.5;
+            const bx01 = Math.round(cx1 - g.bw / 2), bx11 = Math.round(cx1 + g.bw / 2), bw1 = Math.max(1, bx11 - bx01);
+            const csz1 = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw1 = csz1 * 1.15;
+            const buyAY = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(bars[k].c)));
+            const buyAX = (bx01 - 0.5) - cw1 / 2;
+            const lineMid = markerHitTest(buyAX, Math.round(buyAY) - 40);
+            const hit = markerHitTest(buyAX, buyAY);
             const hv2 = document.getElementById('chHover');
             if (hit){ CH.hoverMarker = hit; paintChartInfo(CH.view.start + i1, hit); paintMarkerBubble(null); }
             const bub = document.getElementById('chMarkerBubble');
@@ -6224,7 +6261,7 @@ def t_ux_upgrade():
             const tipRows = hv2 ? hv2.querySelectorAll('.ch-tr').length : 0;
             // 전략 체크박스 끄기 → 그 전략 타점 숨김
             CH.strats.scalp = false; try { localStorage.setItem('kisDashChartStrats', JSON.stringify(CH.strats)); } catch(e){}
-            const hit2 = markerHitTest(x1, buyTriY);
+            const hit2 = markerHitTest(buyAX, buyAY);
             const hit2Mode = hit2 ? hit2.mode : '';
             const lsStrats = localStorage.getItem('kisDashChartStrats');
             CH.strats = {}; try { localStorage.setItem('kisDashChartStrats', '{}'); } catch(e){}
@@ -6252,7 +6289,7 @@ def t_ux_upgrade():
             return {csf, hit: !!hit, hitMode: hit ? hit.mode : '', lineMid: !!lineMid, bubHidden, tipTxt, tipCls, tipRows, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
                     bbLine: bb && bb.lines ? bb.lines.up : null, bbMid: bb && bb.lines ? !!bb.lines.mid : false};
         })()""")
-        check("#3216·#3217 → #4077~#4092 → #4626~#4633·#4638 차트 타점 안내 — 삼각형 포인트 자체에 올렸을 때만 매수/매도 줄(복수 건은 여러 줄) · 실제 전략명 표시(매수 금액·매수 수량 제외) · 연결 점선 중간은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
+        check("#3216·#3217 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 차트 타점 안내 — 좌우 꺾쇠 자체에 올렸을 때만 매수/매도 줄(복수 건은 여러 줄) · 실제 전략명 표시(매수 금액·매수 수량 제외) · 꺾쇠 밖 빈 곳은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
               cui["hit"] and cui.get("hitMode") == "dry" and cui.get("tipRows") == 2 and "mk-only" in (cui.get("tipCls") or "")
               and "가상 연습" in (cui.get("tipTxt") or "") and "모의 매매" in (cui.get("tipTxt") or "")
               and "▲ 매수" in (cui.get("tipTxt") or "") and "14:56" in (cui.get("tipTxt") or "") and "단타 5분봉 돌파매수" in (cui.get("tipTxt") or "")
@@ -6260,7 +6297,7 @@ def t_ux_upgrade():
               and not cui.get("lineMid") and cui.get("bubHidden") is True
               and len(cui["csf"]) >= 2 and any("단타" in x for x in cui["csf"])
               and cui["hit2Mode"] == "live" and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
-              and "#ff5d6c" in src and "#5c9dff" in src and "setLineDash([3,3])" in src, str(cui)[:340])
+              and "#f1f5f9" in src and "#5c9dff" in src and "#ef4444" in src and "setLineDash([3,3])" in src, str(cui)[:340])
         check("#3223·#3225·#3231 지표 설정 모달 — 지표별 1분봉/5분봉/일봉 체크 · 볼린저 상/중/하단 3선 각각 표시·색·굵기·실선/점선/파선 · 자동 이름 '볼린저 밴드 (…)' · 근접 강조 입력 · localStorage 저장",
               cui["itemN"] >= 5 and cui["tfBoxes"] == ["m1", "m5", "D"] and cui["lineRows"] == ["up", "mid", "lo"]
               and cui["nearInput"] and "볼린저 밴드 (" in cui["nameHead"]
@@ -6271,6 +6308,225 @@ def t_ux_upgrade():
               "const bodyGeom = i =>" in src and "Math.floor(X(i)) + 0.5" in src
               and "const x0 = Math.round(cx - bw / 2), x1 = Math.round(cx + bw / 2)" in src
               and "아래 미만=시안 채움" in src and "아래 이하=시안 채움" not in src, "")
+        # --- #5526~#5543 → #5641·#5644·#5650 차트 타점 꺾쇠 — 매수 > 흰색(왼쪽) · 매도 < 익절 빨강 / 손절 파랑(오른쪽) · 점 0 · 점선 0 · 타점 가격 보이기 체크
+        mkz = pg.evaluate(r"""(() => {
+            const orig = CH.data, ov = CH.view, om = CH.modes, os = CH.strats;
+            const s = JSON.parse(JSON.stringify(orig));
+            const bars = s.bars; const k = Math.max(1, bars.length - 9); const d1 = bars[k].d;
+            const k2 = Math.max(1, k - 3), d2 = bars[k2].d;
+            const k3 = Math.max(1, k - 5), d3 = bars[k3].d;
+            const mid2 = (Math.min(bars[k2].o, bars[k2].c) + Math.max(bars[k2].o, bars[k2].c)) / 2;
+            const mkS = (ts, price, reason, pp) => ({date:d1, ts, price, qty:1, reason, strategy:'swing', order_qty:1, filled_qty:1, remain_qty:0, profit_pct:pp});
+            s.markers = s.markers || {};
+            s.markers.by_mode = {
+              dry: {buys: [{date:d1, ts:'2026-12-22T09:31:00', price:bars[k].l, qty:1, reason:'전략매수', strategy:'swing'},
+                           {date:d1, ts:'2026-12-22T09:33:00', price:bars[k].c, qty:1, reason:'전략매수', strategy:'swing'}],
+                    sells: [mkS('2026-12-22T09:35:00', bars[k].h, '손절 -4% 이탈', -4.0),
+                            mkS('2026-12-22T09:36:00', bars[k].h * 0.99, '손절 -4% 이탈', -4.2),
+                            {date:d3, ts:'2026-12-22T09:40:00', price:bars[k3].h, qty:1, reason:'익절 +7%', strategy:'swing', order_qty:1, filled_qty:1, remain_qty:0, profit_pct:7.0}], unfilled: []},
+              live: {buys: [{date:d1, ts:'2026-12-22T09:32:00', price:bars[k].l, qty:1, reason:'전략매수', strategy:'swing'},
+                            {date:d2, ts:'2026-12-22T09:44:00', price:mid2, qty:1, reason:'전략매수', strategy:'swing'}],
+                     sells: [mkS('2026-12-22T09:37:00', bars[k].h * 0.98, '익절 +7%', 7.0)], unfilled: []},
+              real: {buys: [], sells: [], unfilled: []}
+            };
+            CH.data = s; CH.view = {start: Math.max(0, bars.length - 60), count: Math.min(60, bars.length), total: bars.length};
+            CH.modes = {dry:true, live:true, real:true}; CH.strats = {}; CH.hoverMarker = null; CH.hover = null;
+            const ck = document.getElementById('chShowMarkerPrice');
+            const ckBefore = ck ? ck.checked : null;
+            if (ck) ck.checked = false;
+            CH.showMarkerPrice = false;
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            let strokes = [], arcs = [], fills = [], txts = [], path = [];
+            const oMove = ctx.moveTo, oLine = ctx.lineTo, oStr = ctx.stroke, oFill = ctx.fill, oArc = ctx.arc, oBP = ctx.beginPath, oCP = ctx.closePath, oFT = ctx.fillText, oMe = ctx.measureText, oST = ctx.strokeText;
+            ctx.beginPath = function(){ path = []; return oBP.call(ctx); };
+            ctx.moveTo = function(x, y){ path.push({x, y}); return oMove.call(ctx, x, y); };
+            ctx.lineTo = function(x, y){ path.push({x, y}); return oLine.call(ctx, x, y); };
+            ctx.closePath = function(){ return oCP.call(ctx); };
+            ctx.stroke = function(){ strokes.push({col:String(ctx.strokeStyle).toLowerCase(), dash:JSON.stringify(ctx.getLineDash()), al:+Number(ctx.globalAlpha).toFixed(2), lw:+Number(ctx.lineWidth).toFixed(2), pts:path.slice()}); path = []; return oStr.call(ctx); };
+            ctx.fill = function(){ fills.push({col:String(ctx.fillStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2), pts:path.slice()}); path = []; return oFill.call(ctx); };
+            ctx.arc = function(x, y, r, a0, a1){ arcs.push({x, y, r, col:String(ctx.fillStyle).toLowerCase(), sc:String(ctx.strokeStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2)}); return oArc.call(ctx, x, y, r, a0, a1); };
+            ctx.fillText = function(t, x, y){ txts.push({t:String(t), x, y, col:String(ctx.fillStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2), w: oMe.call(ctx, String(t)).width}); return oFT.call(ctx, t, x, y); };
+            ctx.strokeText = function(t, x, y){ return oST.call(ctx, t, x, y); };
+            const snap = () => { strokes = []; arcs = []; fills = []; txts = []; path = []; };
+            const oNow = Date.now;
+            Date.now = () => 750;   // 반짝임 위상 고정: pz = 0 → 호버된 꺾쇠 밝기 0.55 (비호버 1.0)
+            drawChart();
+            const g = CH._geom;
+            const vi = k - CH.view.start, v2 = k2 - CH.view.start, v3 = k3 - CH.view.start, xc = g.xFor(vi), b = bars[k], b2 = bars[k2], b3 = bars[k3];
+            const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
+            const geom = i => { const cx = Math.floor(g.xFor(i)) + 0.5; const bx0 = Math.round(cx - g.bw / 2), bx1 = Math.round(cx + g.bw / 2); const bwv = Math.max(1, bx1 - bx0); return {cx, bx0, w: bwv, bx1: bx0 + bwv}; };
+            const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
+            const G1 = geom(vi), G2 = geom(v2), G3 = geom(v3);
+            const MK = ['#f1f5f9', '#5c9dff', '#ef4444'];
+            const mkStrokes = () => strokes.filter(o => MK.includes(o.col));
+            const mkArrows = () => mkStrokes().filter(o => o.pts.length === 3).map(o => { const dir = o.col === '#f1f5f9' ? 1 : -1;
+              const tip = o.pts.reduce((m, p) => dir > 0 ? (p.x > m.x ? p : m) : (p.x < m.x ? p : m), o.pts[0]);
+              return {dir, col:o.col, tipX:+tip.x.toFixed(1), tipY:+tip.y.toFixed(1),
+                      x0:Math.min(...o.pts.map(p=>p.x)), x1:Math.max(...o.pts.map(p=>p.x)),
+                      y0:Math.min(...o.pts.map(p=>p.y)), y1:Math.max(...o.pts.map(p=>p.y)), al:o.al, lw:o.lw}; });
+            const baseStrokes = mkStrokes();
+            const dashedMk = baseStrokes.filter(o => o.dash !== '[]').length;   // 세로 점선 0줄 (#5402)
+            const dotArcs = arcs.filter(o => MK.includes(o.col) || MK.includes(o.sc)).length;   // 캔들 위 점 0개 (#5522·#5523)
+            const dotFills = fills.filter(o => MK.includes(o.col) && o.pts.length < 3).length;
+            const baseArrows = mkArrows();
+            // 기대 자리 (#5526): k 매수 primary=저가(꼬리) → 꼬리 실선 cx-0.5 · k 매도 primary=고가(꼬리) → cx+0.5
+            //              k2 매수 primary=몸통 중간 → 몸통 왼쪽 가장자리 bx0-0.5 · k3 매도 primary=고가(꼬리) → cx+0.5
+            const buy1 = {x: G1.cx - 0.5, y: clampY(b.l)}, sell1 = {x: G1.cx + 0.5, y: clampY(b.h)};
+            const buy2 = {x: G2.bx0 - 0.5, y: clampY(mid2)}, sell3 = {x: G3.cx + 0.5, y: clampY(b3.h)};
+            const near = (a, t) => Math.abs(a.tipX - t.x) <= 0.6 && Math.abs(a.tipY - t.y) <= 0.8;
+            const aBuy1 = baseArrows.find(a => a.dir > 0 && near(a, buy1));
+            const aSell1 = baseArrows.find(a => a.dir < 0 && near(a, sell1));
+            const aBuy2 = baseArrows.find(a => a.dir > 0 && near(a, buy2));
+            const aSell3 = baseArrows.find(a => a.dir < 0 && near(a, sell3));
+            const arrowH = aBuy1 ? +(aBuy1.y1 - aBuy1.y0).toFixed(2) : null;
+            const arrowW = aBuy1 ? +(aBuy1.x1 - aBuy1.x0).toFixed(2) : null;
+            const sLabels = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t));
+            let overlap = false;
+            for (let i = 0; i < sLabels.length; i++) for (let j = i + 1; j < sLabels.length; j++){
+              const a = sLabels[i], c2 = sLabels[j];
+              if (Math.abs(a.y - c2.y) < 13 && a.x - a.w/2 < c2.x + c2.w/2 && c2.x - c2.w/2 < a.x + a.w/2) overlap = true;
+            }
+            const lblAboveWick = sLabels.every(t => Math.abs(t.x - xc) > 2 || t.y <= g.yFor(b.h) - 6);
+            const ptxt = () => txts.filter(t => /^[\d,]+원$/.test(t.t)).map(t => ({t: t.t, x: Math.round(t.x), y: Math.round(t.y), col: t.col, w: Math.round(t.w)}));
+            const priceTxtOf = v => Math.round(v).toLocaleString('ko-KR') + '원';
+            const pUnchecked = ptxt();   // 체크 꺼짐·호버 없음 → 가격표 0
+            const hv = document.getElementById('chHover');
+            // 호버 1: 매도 < 꼬리 꺾쇠 가운데 → 정보박스 전부 + 꺾쇠 자체 반짝임 + (체크 꺼짐이라) 호버 가격표 1개
+            const sellMid = {x: sell1.x + cw / 2, y: sell1.y};
+            const hs = markerHitTest(sellMid.x, sellMid.y);
+            snap();
+            if (hs){ CH.hoverMarker = hs; paintChartInfo(CH.view.start + vi, hs); drawChart(); }
+            const hotArrow = mkArrows().find(a => a.dir < 0 && near(a, sell1));
+            const ringStrokes = strokes.filter(o => o.col === '#ffffff');
+            const pulseTimer = !!window.__mkPulseT;
+            const sellTxt = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
+            const sellRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            const pHover = ptxt();
+            CH.hoverMarker = null; paintChartInfo(null);
+            // 호버 2: 매수 > 꼬리 꺾쇠 가운데
+            const buyMid = {x: buy1.x - cw / 2, y: buy1.y};
+            snap();
+            const hb = markerHitTest(buyMid.x, buyMid.y);
+            if (hb){ CH.hoverMarker = hb; paintChartInfo(CH.view.start + vi, hb); drawChart(); }
+            const buyHotArrow = mkArrows().find(a => a.dir > 0 && near(a, buy1));
+            const buyTxt = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
+            const buyRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            const pBuyHover = ptxt();
+            CH.hoverMarker = null; paintChartInfo(null);
+            snap(); drawChart();
+            const pulseAfter = !!window.__mkPulseT;
+            // "타점 가격 보이기" 체크 → 상시 표시 · 체크 상태에서 호버해도 가격이 새로(중복) 그려지지 않는다 (#5542)
+            ck.click();
+            const ckOn = {checked: ck.checked, show: !!CH.showMarkerPrice, ls: localStorage.getItem('kisDashMarkerPrice')};
+            snap(); drawChart();
+            const pChecked = ptxt();
+            const hs2 = markerHitTest(sellMid.x, sellMid.y);
+            snap();
+            if (hs2){ CH.hoverMarker = hs2; paintChartInfo(CH.view.start + vi, hs2); drawChart(); }
+            const pCheckedHover = ptxt();
+            const hb2 = markerHitTest(buyMid.x, buyMid.y);
+            snap();
+            if (hb2){ CH.hoverMarker = hb2; paintChartInfo(CH.view.start + vi, hb2); drawChart(); }
+            const pCheckedBuyHover = ptxt();
+            CH.hoverMarker = null; paintChartInfo(null); drawChart();
+            const cntTxt = (arr, v) => arr.filter(t => t.t === priceTxtOf(v)).length;
+            // 밀집(일봉 전체, slot<=9) — 체크 상태여도 가격표·라벨 생략 · 꺾쇠 자동 축소
+            ck.checked = true; CH.showMarkerPrice = true;
+            CH.view = {start: 0, count: bars.length, total: bars.length};
+            snap(); drawChart();
+            const gd = CH._geom;
+            const denseArrows = mkArrows();
+            const denseH = denseArrows.length ? +(denseArrows[0].y1 - denseArrows[0].y0).toFixed(2) : null;
+            const densePrice = ptxt().length, denseLabels = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t)).length;
+            const denseSlot = +gd.slot.toFixed(2);
+            // 원복
+            ck.checked = !!ckBefore; CH.showMarkerPrice = false;
+            try { localStorage.removeItem('kisDashMarkerPrice'); } catch(e){}
+            CH.view = ov; Date.now = oNow;
+            ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.stroke = oStr; ctx.fill = oFill; ctx.arc = oArc; ctx.beginPath = oBP; ctx.closePath = oCP; ctx.fillText = oFT; ctx.strokeText = oST;
+            CH.data = orig; CH.modes = om; CH.strats = os; CH.hoverMarker = null; drawChart();
+            // 범례 — 흰 > 매수 · 빨간 < 매도 익절 · 파란 < 매도 손절 + 타점 가격 보이기 체크
+            const lg = [...document.querySelectorAll('#chartLegend > span')].map(el => ({txt: el.innerText.replace(/\s+/g, ' ').trim(),
+                sw: el.querySelector('i') ? getComputedStyle(el.querySelector('i')).backgroundColor : ''}));
+            const leg = {spans: lg, titles: [...document.querySelectorAll('#chartLegend > span')].map(el => el.title || ''),
+                hasCk: !!ck, ckLabel: ck ? ck.closest('label').innerText.trim() : ''};
+            return {dashedMk, dotArcs, dotFills, arrows: baseArrows.length, aBuy1: !!aBuy1, aSell1: !!aSell1, aBuy2: !!aBuy2, aSell3: !!aSell3,
+                    buy1Col: aBuy1 ? aBuy1.col : null, sell1Col: aSell1 ? aSell1.col : null, buy2Col: aBuy2 ? aBuy2.col : null, sell3Col: aSell3 ? aSell3.col : null,
+                    arrowH, arrowW, slot: +g.slot.toFixed(1),
+                    sell1TipX: aSell1 ? aSell1.tipX : null, sell1Cx: G1.cx, buy1TipX: aBuy1 ? aBuy1.tipX : null, buy1Cx: G1.cx,
+                    buy2TipX: aBuy2 ? aBuy2.tipX : null, buy2Bx0: G2.bx0, sell3TipX: aSell3 ? aSell3.tipX : null, sell3Cx: G3.cx,
+                    sLabels: sLabels.map(t => t.t), sLabelCols: sLabels.map(t => ({t: t.t, col: t.col})), overlap, lblAboveWick,
+                    pUnchecked: pUnchecked.length,
+                    sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
+                    sellRows, buyRows, sellTxt: sellTxt.slice(0, 500), buyTxt: buyTxt.slice(0, 400),
+                    pHover, pBuyHover, priceSellTxt: priceTxtOf(b.h), priceBuyTxt: priceTxtOf(b.l),
+                    hoverSellX: Math.round(sell1.x + cw + 3), hoverBuyX: Math.round(buy1.x - cw - 3),
+                    hotSellAl: hotArrow ? hotArrow.al : null, hotBuyAl: buyHotArrow ? buyHotArrow.al : null,
+                    coolAl: baseArrows.length ? baseArrows[0].al : null,
+                    sellRing: ringStrokes.length, pulseTimer, pulseAfter,
+                    ckOn, pChecked, pCheckedHover, pCheckedBuyHover,
+                    cntSellChecked: cntTxt(pChecked, b.h), cntBuyChecked: cntTxt(pChecked, b.l),
+                    cntBuy2Checked: cntTxt(pChecked, mid2), cntSell3Checked: cntTxt(pChecked, b3.h),
+                    cntBuyHoverChecked: cntTxt(pCheckedBuyHover, b.l),
+                    denseSlot, denseH, densePrice, denseLabels, denseArrowN: denseArrows.length, leg};
+        })()""")
+        check("#5641·#5644·#5650 차트 타점 꺾쇠 — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 꺾쇠 4개(봉+방향당 1개 · 둘레 3점 path) · 끝 스냅: 꼬리 매수 cx-0.5·매도 cx+0.5, 몸통 매수 bx0-0.5 · 높이=첫 체결가 · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
+              mkz["dashedMk"] == 0 and mkz["dotArcs"] == 0 and mkz["dotFills"] == 0 and mkz["arrows"] == 4
+              and mkz["aBuy1"] and mkz["aSell1"] and mkz["aBuy2"] and mkz["aSell3"]
+              and mkz["buy1Col"] == "#f1f5f9" and mkz["buy2Col"] == "#f1f5f9"
+              and mkz["sell1Col"] == "#5c9dff" and mkz["sell3Col"] == "#ef4444"
+              and mkz["sell1TipX"] is not None and abs(mkz["sell1TipX"] - (mkz["sell1Cx"] + 0.5)) <= 0.6
+              and mkz["buy1TipX"] is not None and abs(mkz["buy1TipX"] - (mkz["buy1Cx"] - 0.5)) <= 0.6
+              and mkz["buy2TipX"] is not None and abs(mkz["buy2TipX"] - (mkz["buy2Bx0"] - 0.5)) <= 0.6
+              and mkz["sell3TipX"] is not None and abs(mkz["sell3TipX"] - (mkz["sell3Cx"] + 0.5)) <= 0.6
+              and mkz["arrowH"] is not None and 8.0 <= mkz["arrowH"] <= 13.0 and mkz["arrowW"] is not None and 6.5 <= mkz["arrowW"] <= 8.5
+              and mkz["sLabels"].count("손절 외 2") == 1 and mkz["sLabels"].count("익절") == 1 and len(mkz["sLabels"]) == 2 and not mkz["overlap"],
+              str(mkz)[:400])
+        check("#5641·#5644 꺾쇠 호버 — 정보박스에 매도 3건(09:35·09:36·09:37)·매수 3건(09:31·09:32·09:33) 전부 · 호버된 꺾쇠 자체 반짝임(밝기 0.55·흰 링·타이머, 호버 끝나면 정리) · 매도 라벨은 캔들 고가(꼬리) 위",
+              mkz["lblAboveWick"] and mkz["sellHit"] and mkz["buyHit"]
+              and mkz["sellRows"] == 3 and mkz["buyRows"] == 3
+              and "09:35" in mkz["sellTxt"] and "09:36" in mkz["sellTxt"] and "09:37" in mkz["sellTxt"]
+              and "손절" in mkz["sellTxt"] and "익절" in mkz["sellTxt"]
+              and "09:31" in mkz["buyTxt"] and "09:32" in mkz["buyTxt"] and "09:33" in mkz["buyTxt"]
+              and "매수 3건" in mkz["buyTxt"] and "매도 3건" in mkz["sellTxt"]
+              and mkz["hotSellAl"] is not None and abs(mkz["hotSellAl"] - 0.55) <= 0.05
+              and mkz["hotBuyAl"] is not None and abs(mkz["hotBuyAl"] - 0.55) <= 0.05
+              and mkz["coolAl"] is not None and mkz["coolAl"] >= 0.95
+              and mkz["sellRing"] >= 1 and mkz["pulseTimer"] and not mkz["pulseAfter"], str(mkz)[:360])
+        check("#5641 매도 라벨·꺾쇠 색 — 익절은 빨강(#ef4444) 꺾쇠·라벨 · 손절·손절 외 N은 파랑(#5c9dff) 꺾쇠·라벨 · 매수는 흰색(#f1f5f9) 꺾쇠",
+              any(x["t"] == "익절" and x["col"].lower() == "#ef4444" for x in mkz["sLabelCols"])
+              and any(x["t"] == "손절 외 2" and x["col"].lower() == "#5c9dff" for x in mkz["sLabelCols"])
+              and mkz["buy1Col"] == "#f1f5f9" and mkz["sell3Col"] == "#ef4444" and mkz["sell1Col"] == "#5c9dff",
+              str(mkz.get("sLabelCols"))[:340])
+        check("#5641 차트 범례 스와치 — 흰 > 매수 · 빨간 < 익절 · 파란 < 손절 + 각 스와치 title 에 색·라벨 안내 + 타점 가격 보이기 체크",
+              any("> 매수" in x["txt"] and "241, 245, 249" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("< 익절" in x["txt"] and "239, 68, 68" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("< 손절" in x["txt"] and "92, 157, 255" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("익절 라벨도 빨강" in t for t in mkz["leg"]["titles"])
+              and any("손절 라벨도 파랑" in t for t in mkz["leg"]["titles"])
+              and mkz["leg"]["hasCk"] and "타점 가격 보이기" in mkz["leg"]["ckLabel"], str(mkz["leg"])[:360])
+        check("#5537~#5538 타점 가격 보이기 기본 꺼짐 — 호버 없으면 가격표 0 · 호버한 꺾쇠 옆에만 가격표 1개(매도 < 10,120원식 쉼표 표기·오른쪽 바깥 · 매수 > 왼쪽 바깥 · 꺾쇠 색과 같은 색)",
+              mkz["pUnchecked"] == 0
+              and len(mkz["pHover"]) == 1 and mkz["pHover"][0]["t"] == mkz["priceSellTxt"] and mkz["pHover"][0]["col"].lower() == "#5c9dff"
+              and abs(mkz["pHover"][0]["x"] - mkz["hoverSellX"]) <= 1
+              and len(mkz["pBuyHover"]) == 1 and mkz["pBuyHover"][0]["t"] == mkz["priceBuyTxt"] and mkz["pBuyHover"][0]["col"].lower() == "#f1f5f9"
+              and abs(mkz["pBuyHover"][0]["x"] - mkz["hoverBuyX"]) <= 1
+              and "," in mkz["priceSellTxt"] and "e" not in mkz["priceSellTxt"].lower(),
+              str({k: mkz.get(k) for k in ("pUnchecked","pHover","pBuyHover","priceSellTxt","priceBuyTxt","hoverSellX","hoverBuyX")})[:360])
+        check("#5540·#5542 타점 가격 보이기 체크 — 체크하면 localStorage 유지 · 꺾쇠 옆 상시 가격표(겹치면 건너뜀) · 체크 상태 호버는 가격표를 새로 더 그리지 않는다(매수 중복 0 · 호버 전후 개수 같음)",
+              mkz["ckOn"] and mkz["ckOn"].get("checked") is True and mkz["ckOn"].get("show") is True and mkz["ckOn"].get("ls") == "1"
+              and mkz["cntBuyChecked"] == 1 and mkz["cntBuy2Checked"] == 1
+              and (mkz["cntSellChecked"] + mkz["cntSell3Checked"]) >= 1
+              and 2 <= len(mkz["pChecked"]) <= 4
+              and len(mkz["pChecked"]) == len(mkz["pCheckedHover"]) == len(mkz["pCheckedBuyHover"])
+              and mkz["cntBuyHoverChecked"] == 1
+              and all(t["t"].endswith("원") for t in mkz["pChecked"]),
+              str({k: mkz.get(k) for k in ("ckOn","pChecked","pCheckedHover","pCheckedBuyHover")})[:420])
+        check("#5522·#5641 밀집(일봉 전체, slot<=9) — 꺾쇠 자동 축소(높이 6px 이하) · 체크 상태여도 가격표·매도 라벨 숨김 · 캔들 점·세로 점선 0 유지",
+              mkz["denseSlot"] <= 9 and mkz["denseH"] is not None and 3.0 <= mkz["denseH"] <= 6.0
+              and mkz["denseH"] < mkz["arrowH"] and mkz["densePrice"] == 0 and mkz["denseLabels"] == 0 and mkz["denseArrowN"] == 4,
+              str({k: mkz.get(k) for k in ("denseSlot","denseH","arrowH","densePrice","denseLabels","denseArrowN")})[:300])
+
         # --- #3252 주문(좌)·10호가(우) · 1280 매수주문 버튼 유지 · 폭/위치 localStorage 유지
         ord = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -7829,10 +8085,13 @@ def t_pr30_eztp_preset_menu_ui():
             const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
             const btns = c0 ? [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})) : [];
             const idxCard = cards.find(c => c.querySelector('.sc-idx'));
+            const ctl = c0 ? c0.querySelector('.sc-ctl') : null;
             return {tab: (document.querySelector('#stratVtabs .strat-vtab.active .vt-txt') || {}).innerText,
                     bTxt: b ? b.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
                     sTxt: sl ? sl.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
                     cards: cards.length, btns, swVis: c0 ? vis(c0.querySelector('.sc-en')) : false,
+                    ctlDisp: ctl ? getComputedStyle(ctl).display : 'none', hasCtlRow: !!document.querySelector('#stratSum .sc-ctl-row'),
+                    cardH: c0 ? Math.round(c0.getBoundingClientRect().height) : 0,
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
                     idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
         })()""")
@@ -7840,9 +8099,31 @@ def t_pr30_eztp_preset_menu_ui():
               "활성 0/6" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
               and "▲" in menu["bTxt"] and "활성 0/13" in menu["sTxt"] and "몫" in menu["sTxt"]
               and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
-        check("#5452 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 + 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
+        check("#5452 + #5582·#5589·#5590 카드 — 수정 · 복사 · 삭제는 평소 숨김(.sc-ctl display:none · 별도 버튼 줄 없음) · 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
               menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
-              and all(x["vis"] for x in menu["btns"]) and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:240])
+              and all(not x["vis"] for x in menu["btns"]) and menu["ctlDisp"] == "none" and not menu["hasCtlRow"]
+              and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:260])
+        pg.hover('#stratSum .strat-card')
+        time.sleep(0.35)
+        hov = pg.evaluate("""(() => {
+            const c0 = document.querySelector('#stratSum .strat-card'); if (!c0) return null;
+            const ctl = c0.querySelector('.sc-ctl');
+            const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+            const cr = c0.getBoundingClientRect(), xr = ctl ? ctl.getBoundingClientRect() : null;
+            const tg = c0.querySelector('.sc-en').getBoundingClientRect();
+            return {ctlDisp: ctl ? getComputedStyle(ctl).display : 'none',
+                    btns: [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})),
+                    cardH: Math.round(cr.height), topH: Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height),
+                    inCard: !!xr && xr.left >= cr.left - 1 && xr.right <= cr.right + 1 && xr.top >= cr.top - 1 && xr.bottom <= cr.bottom + 1,
+                    leftOfToggle: !!xr && xr.right <= tg.left + 2,
+                    ctlW: xr ? Math.round(xr.width) : 0, abs: !!ctl && getComputedStyle(ctl).position === 'absolute'};
+        })()""")
+        check("#5582·#5589·#5590 카드에 마우스를 올리면 수정·복사·삭제가 토글 왼쪽에 overlay 로 보임 — 카드 높이·줄 높이 그대로(이름 온전히 표시)",
+              bool(hov) and hov["ctlDisp"] in ("inline-flex", "flex") and all(x["vis"] for x in hov["btns"])
+              and [x["t"] for x in hov["btns"]] == ["수정", "복사", "삭제"]
+              and hov["inCard"] and hov["leftOfToggle"] and hov["abs"] and hov["ctlW"] > 60
+              and hov["cardH"] == menu["cardH"] and hov["topH"] <= 26, str(hov)[:280])
+        pg.mouse.move(4, 4); time.sleep(0.25)
         pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
         folded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
         pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
@@ -7920,6 +8201,308 @@ def t_pr30_eztp_preset_menu_ui():
             browser.close()
         except Exception:
             pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+
+
+
+def t_owner_feedback_1223_ui():
+    """#5551~#5593 대표님 화면 지시 5건 — 관심종목 전체 삭제(확인창·보유 제외) · 현재가 색 · 25줄 기본조건 스크롤."""
+    print("\n[15b] 대표님 화면 지시 5건 — 전체 삭제 확인창/보유 제외 · 현재가 색 · 25줄 기본조건 스크롤 · 호버 버튼")
+    wl_path = os.path.join(WORK, "run", "watchlist.json")
+    dry_db = os.path.join(WORK, "run", "trades_dryrun.db")
+    orig_wl = open(wl_path, "rb").read()
+    con = None
+    added_scalp = None
+    try:
+        # --- 준비: 단타 1종목 추가 + 059270 보유 OPEN(자동매매 관리) 생성
+        st, w0, _ = jreq("/api/watchlist")
+        have = {x.get("code") for x in (w0.get("symbols") or [])}
+        for code, name, market in (("035720", "카카오", "KOSPI"), ("068270", "셀트리온", "KOSPI"), ("005380", "현대차", "KOSPI")):
+            if code not in have:
+                st_a, ra, _ = jreq("/api/watchlist", {"action": "add", "code": code, "name": name, "market": market, "strategy": "scalp"})
+                if st_a == 200:
+                    added_scalp = code
+                    break
+        con = sqlite3.connect(dry_db)
+        con.executescript("""CREATE TABLE IF NOT EXISTS positions (
+            code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL, opened_date TEXT, peak_close REAL,
+            stop_px REAL, ladder_done TEXT, status TEXT, updated_at TEXT, peak_price REAL, low_price REAL,
+            add_count INTEGER, origin TEXT);""")
+        con.execute("DELETE FROM positions WHERE code=?", ("059270",))
+        con.execute("INSERT INTO positions(code,name,qty,avg_price,opened_date,status) VALUES(?,?,?,?,?,?)",
+                    ("059270", "해성에어로보틱스", 10, 10000, "20261223", "OPEN"))
+        con.commit(); con.close(); con = None
+
+        st, w1, _ = jreq("/api/watchlist")
+        held_set = {str(h.get("code") or "").upper() for h in (w1.get("held") or [])}
+        swing_before = [x for x in (w1.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"]
+        scalp_before = [x for x in (w1.get("symbols") or []) if x.get("strategy") == "scalp"]
+        vol = {'cov': 'marker', 'file': 'selftest_v204.py'}
+        check("#5577·#5580 /api/watchlist held — 보유 OPEN 종목(059270)이 held 로 내려오고 스윙·단타 섹션 개수 표시",
+              st == 200 and "059270" in held_set and added_scalp is not None
+              and len(swing_before) >= 2 and len(scalp_before) >= 1 and w1.get("held_count") == len(held_set),
+              f"held={sorted(held_set)} swing={len(swing_before)} scalp={len(scalp_before)}")
+
+        # --- 전략 상태 백업(25줄 테스트는 저장하지 않지만 화면 상태만 되돌린다)
+        sys.path.insert(0, HERE)
+        from playwright.sync_api import sync_playwright
+        class _PW:
+            def __enter__(self):
+                self.p = sync_playwright().start(); return self.p
+            def __exit__(self, *a):
+                try: self.p.stop()
+                except Exception: pass
+        with _PW() as pw:
+            browser = pw.chromium.launch(args=["--no-sandbox"])
+            pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(BASE + "/", wait_until="domcontentloaded")
+            pg.wait_for_function("() => typeof watchlist !== 'undefined' && !!(watchlist && watchlist.symbols && watchlist.symbols.length)", timeout=25000)
+            time.sleep(0.6)
+
+            # 1) #5570·#5571·#5572·#5574 현재가 색 = 전일대비와 동일 (플러스 빨강 · 마이너스 파랑 · 0 기본)
+            color = pg.evaluate("""(() => {
+                const codes = ((watchlist && watchlist.symbols) || []).filter(s => (s.strategy || 'swing') !== 'scalp').map(s => s.code);
+                if (codes.length < 3) return {err: 'need3'};
+                const oLQ = JSON.parse(JSON.stringify(LQ.data || {}));
+                const vals = [[codes[0], 12345, 2.34], [codes[1], 9876, -1.56], [codes[2], 5555, 0]];
+                LQ.data = {};
+                vals.forEach(([c, px, ch]) => { LQ.data[c] = {price: px, change_pct: ch, tr_value: 1.5e8}; });
+                document.querySelectorAll('.lrow').forEach(el => { delete el.dataset.px; });
+                renderLeft();
+                const out = vals.map(([c]) => {
+                    const row = document.querySelector('.lrow[data-code="' + c + '"]');
+                    if (!row) return {code: c, missing: true};
+                    const pb = row.querySelector('.l-px b'), chg = row.querySelector('.l-chg');
+                    return {code: c, px: pb ? pb.textContent : '', pxCls: pb ? pb.className : '',
+                            chgCls: chg ? chg.className : '',
+                            pxColor: pb ? getComputedStyle(pb).color : '', chgColor: chg ? getComputedStyle(chg).color : ''};
+                });
+                LQ.data = oLQ; renderLeft();
+                return {out};
+            })()""")
+            rows_c = color.get("out") or []
+            check("#5570·#5571·#5572·#5574 관심종목 현재가 색 = 전일대비 등락률과 동일 — +는 빨강(up) · -는 파랑(down) · 0은 기본(zero) · 실제 색상값도 같은 rgb",
+                  len(rows_c) == 3 and all(not r.get("missing") for r in rows_c)
+                  and [r["pxCls"] for r in rows_c] == ["up", "down", "zero"]
+                  and [r["chgCls"] for r in rows_c] == ["l-chg up", "l-chg down", "l-chg zero"]
+                  and all(r["pxColor"] == r["chgColor"] for r in rows_c),
+                  str(rows_c)[:320])
+
+            # 2) #5577·#5580 전체 삭제 버튼 + 확인창 + 취소 = 무변경
+            btn_info = pg.evaluate("""(() => {
+                const b = document.getElementById('btnClearSwing'), sc = document.getElementById('btnClearScalp');
+                const info = e => e ? {hidden: e.hidden, disabled: e.disabled, text: e.innerText.trim(), title: e.title,
+                                       w: Math.round(e.getBoundingClientRect().width), h: Math.round(e.getBoundingClientRect().height)} : null;
+                return {sw: info(b), sc: info(sc)};
+            })()""")
+            check("#5577·#5595 섹션 헤더 '전체 삭제' 버튼 — 스윙·단타 헤더에 보이고 title 에 섹션 한정·보유 제외 안내(스윙·단타 각자 다른 문구)",
+                  bool(btn_info["sw"]) and bool(btn_info["sc"])
+                  and not btn_info["sw"]["hidden"] and not btn_info["sc"]["hidden"]
+                  and btn_info["sw"]["text"] == "전체 삭제" and btn_info["sc"]["text"] == "전체 삭제"
+                  and btn_info["sw"]["w"] > 20 and btn_info["sw"]["h"] >= 14
+                  and "스윙 관심종목 전체 삭제" in btn_info["sw"]["title"] and "단타 관심종목 전체 삭제" in btn_info["sc"]["title"]
+                  and "보유·자동매매" in btn_info["sw"]["title"] and "보유·자동매매" in btn_info["sc"]["title"],
+                  str(btn_info)[:320])
+
+            st, w_before, _ = jreq("/api/watchlist")
+            before_bytes = open(wl_path, "rb").read()
+            pg.click("#btnClearSwing")
+            time.sleep(0.45)
+            modal = pg.evaluate("""(() => {
+                const m = document.getElementById('mask');
+                const body = document.getElementById('mBody'), title = document.getElementById('mTitle');
+                return {vis: !!m && m.classList.contains('on'), title: title ? title.innerText.trim() : '',
+                        body: body ? body.innerText : '', ok: document.getElementById('mOk').innerText.trim(),
+                        cancelVis: !document.getElementById('mCancel').hidden};
+            })()""")
+            n_sw = len([x for x in (w_before.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"])
+            n_keep = len([x for x in (w_before.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"
+                          and str(x.get("code") or "").upper() in held_set])
+            check("#5577·#5580·#5595~#5599 스윙 전체 삭제 확인창 — 섹션(스윙)·전체 건수·삭제/제외 건수·보유·자동매매 제외 안내(이름 포함)·취소 버튼",
+                  modal["vis"] and modal["title"] == "스윙 전체 삭제"
+                  and f"스윙 관심종목 {n_sw}종목" in modal["body"]
+                  and f"이번에 삭제: {n_sw - n_keep}종목" in modal["body"]
+                  and f"보유·자동매매 중인 {n_keep}종목은 안전하게 제외되어 남습니다" in modal["body"]
+                  and "해성에어로보틱스" in modal["body"]
+                  and "스윙 섹션만" in modal["body"] and "취소하면 아무것도 바뀌지 않습니다" in modal["body"]
+                  and modal["cancelVis"] and "삭제" in modal["ok"],
+                  str(modal)[:360])
+            pg.click("#mCancel")
+            time.sleep(0.5)
+            after_bytes = open(wl_path, "rb").read()
+            st, w_cancel, _ = jreq("/api/watchlist")
+            mask_on = pg.evaluate("document.getElementById('mask').classList.contains('on')")
+            check("#5595·#5599 전체 삭제 확인창 [취소] → 상태 100% 그대로 (watchlist.json 바이트 불변 · 종목 목록 동일 · 모달 닫힘)",
+                  after_bytes == before_bytes and not mask_on
+                  and [x.get("code") for x in (w_cancel.get("symbols") or [])] == [x.get("code") for x in (w_before.get("symbols") or [])],
+                  f"bytes_same={after_bytes == before_bytes} mask={mask_on}")
+
+            # 3) #5577·#5580·#5595~#5599 서버 전체 삭제 — 보유·자동매매 제외, 다른 섹션 보존
+            swing_keep = [x for x in swing_before if str(x.get("code") or "").upper() in held_set]
+            st, clr, _ = jreq("/api/watchlist", {"action": "clear", "strategy": "swing"})
+            st_get, w_post, _ = jreq("/api/watchlist")
+            post_pairs = {(str(x.get("code") or "").upper(), x.get("strategy") or "swing") for x in (w_post.get("symbols") or [])}
+            check("#5577·#5580·#5595~#5599 POST /api/watchlist clear(swing) — 보유·자동매매 059270 은 유지 · 나머지 스윙만 삭제 · 단타 섹션은 그대로 · 응답 건수 일치",
+                  st == 200 and clr.get("ok") is True and clr.get("strategy") == "swing"
+                  and clr.get("removed_count") == len(swing_before) - len(swing_keep)
+                  and clr.get("kept_count") == len(swing_keep)
+                  and str(clr.get("kept_symbols")) and "059270" in str(clr.get("kept_symbols"))
+                  and all((str(x.get("code") or "").upper(), "swing") in post_pairs for x in swing_keep)
+                  and len([1 for c, sd in post_pairs if sd == "swing"]) == len(swing_keep)
+                  and all((str(x.get("code") or "").upper(), "scalp") in post_pairs for x in scalp_before)
+                  and clr.get("remaining") == len(swing_keep) + len(scalp_before),
+                  str(clr)[:320])
+
+            st, clr2, _ = jreq("/api/watchlist", {"action": "clear", "strategy": "scalp"})
+            st_get, w_post2, _ = jreq("/api/watchlist")
+            post2 = [(str(x.get("code") or "").upper(), x.get("strategy") or "swing") for x in (w_post2.get("symbols") or [])]
+            st3, clr3, _ = jreq("/api/watchlist", {"action": "clear", "strategy": "scalp"})
+            check("#5577·#5580 전체 삭제(단타) — 단타 섹션 비움(0종목) · 스윙 보유 종목 유지 · 빈 섹션은 removed 0 안내 · 잘못된 구분 400",
+                  st == 200 and clr2.get("ok") is True and clr2.get("removed_count") == len(scalp_before)
+                  and clr2.get("kept_count") == 0 and clr2.get("remaining") == len(swing_keep)
+                  and all(sd == "swing" for _, sd in post2)
+                  and st3 == 200 and clr3.get("removed_count") == 0 and "비어" in str(clr3.get("message"))
+                  and jreq("/api/watchlist", {"action": "clear", "strategy": "bogus"})[0] == 400,
+                  str(clr2)[:260])
+
+            # UI 반영: 단타 0종목 → 전체 삭제 버튼 숨김·비활성, 스윙 1종목(보유) → 버튼 유지
+            pg.evaluate("loadWatchlist()")
+            time.sleep(0.9)
+            post_btn = pg.evaluate("""(() => {
+                const b = document.getElementById('btnClearSwing'), sc = document.getElementById('btnClearScalp');
+                return {sw: b ? {hidden: b.hidden, disabled: b.disabled} : null,
+                        sc: sc ? {hidden: sc.hidden, disabled: sc.disabled} : null,
+                        cntSc: (document.getElementById('cntScalp') || {}).textContent,
+                        cntSw: (document.getElementById('cntSwing') || {}).textContent};
+            })()""")
+            check("#5577·#5580·#5595~#5599 0종목 섹션의 전체 삭제 버튼은 숨김·비활성 · 보유 종목이 남은 스윙은 표시 유지",
+                  post_btn["sc"]["hidden"] and post_btn["sc"]["disabled"] and post_btn["cntSc"] == "0"
+                  and not post_btn["sw"]["hidden"] and not post_btn["sw"]["disabled"] and post_btn["cntSw"] == str(len(swing_keep)),
+                  str(post_btn)[:200])
+
+            # 4) #5591~#5593·#5595 25줄(A~Y) 기본조건 — 내부 스크롤 + 상단 sticky 버튼(1920 · 1280)
+            pg.evaluate("showPage('strategy')")
+            pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0 && typeof ezTemplates === 'function' && ezTemplates().length > 3", timeout=25000)
+            time.sleep(0.8)
+            inj = pg.evaluate("""(() => {
+                const st = ceStrategy(); if (!st) return {err: 'no strategy'};
+                const rules = ceRules(st);
+                const tpls = ezTemplates().filter(t => t.id !== 'blank' && t.rows && t.rows.length);
+                if (!tpls.length) return {err: 'no templates'};
+                const rows = [];
+                for (let i = 0; i < 25; i++){
+                    const rw = JSON.parse(JSON.stringify(tpls[i % tpls.length].rows[0]));
+                    rows.push({id: ceLetter(i), on: true, join: i ? (i % 4 === 3 ? 'OR' : 'AND') : 'AND', key: 'eztp', params: {eztp: rw}});
+                }
+                rules.buy.rows = []; rules.buy.expr = '';
+                rules.sell.rows = rows; rules.sell.expr = '';
+                SE.selCond = {side: 'sell', idx: 24}; SE.chipSel = [];
+                ceRenderAll();
+                return {n: rows.length, k: rows[24].id};
+            })()""")
+            time.sleep(0.8)
+            cond = pg.evaluate("""(() => {
+                const q = s => document.querySelector(s);
+                const rc = e => { if (!e) return null; const r = e.getBoundingClientRect();
+                    return {l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), r: Math.round(r.right), b: Math.round(r.bottom)}; };
+                const list = q('#ceList'), sticky = q('.ce-cond-sticky'), col = q('#stratEditMask .ce-detail-col');
+                const rows = [...list.querySelectorAll('.ce-row')];
+                const letters = rows.map(r => (r.querySelector('.ce-letter') || {}).textContent || '');
+                const addB = rc(q('#ceAddCondTop')), wrapB = rc(q('#ceWrapParen')), stB = rc(sticky);
+                const vis = e => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0;
+                list.scrollTop = 260;
+                const addA = rc(q('#ceAddCondTop')), wrapA = rc(q('#ceWrapParen')), stA = rc(sticky);
+                const res = {rows: rows.length, letters, overflowY: getComputedStyle(list).overflowY,
+                    scrollH: list.scrollHeight, clientH: list.clientHeight, scrollTop: list.scrollTop,
+                    stickyPos: getComputedStyle(sticky).position, stB, stA, addB, addA, wrapB, wrapA,
+                    addVis: vis(q('#ceAddCondTop')), wrapVis: vis(q('#ceWrapParen')),
+                    list: rc(list), chart: rc(q('#ceChartWrap')), foot: rc(q('.ce-detail-foot')),
+                    colScroll: col.scrollHeight - col.clientHeight, colH: col.clientHeight, colTop: Math.round(col.getBoundingClientRect().top),
+                    tl: rc(q('.ce-detail-tl')), tr: rc(q('.ce-detail-tr')), top: rc(q('.ce-detail-top')),
+                    detail: rc(q('#ceDetail')), sent: rc(q('.ce-detail-tr .ce-sentence')), formula: rc(q('.ce-formula')),
+                    market: rc(q('.ce-market-row')), preview: rc(q('.ce-preview-sentence')),
+                    docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    fit: col.className, vh: innerHeight, vw: innerWidth};
+                col.scrollTop = 260;
+                res.stickyAfterCol = rc(sticky); res.addAfterCol = rc(q('#ceAddCondTop'));
+                res.colScrollTop = col.scrollTop;
+                col.scrollTop = 0;
+                return res;
+            })()""")
+            check("#5591~#5593·#5595 25줄(A~Y) 조건식 — 기본조건 목록이 카드 안에서 내부 스크롤(overflow-y:auto · scrollHeight>clientHeight · max-height 270px) · A~Y 25줄 표시",
+                  bool(cond) and cond["rows"] == 25 and cond["letters"][0] == "A" and cond["letters"][24] == "Y"
+                  and cond["overflowY"] == "auto" and cond["scrollH"] > cond["clientH"] + 30
+                  and 150 <= cond["clientH"] <= 271 and cond["scrollTop"] > 100,
+                  str({k: cond.get(k) for k in ("rows", "overflowY", "scrollH", "clientH", "scrollTop", "letters")})[:280])
+            check("#5595·#5599 기본조건 상단 sticky 액션줄(+ 조건 추가 · 괄호로 묶기) — 목록을 스크롤해도 제자리 고정",
+                  cond["stickyPos"] == "sticky" and cond["addVis"] and cond["wrapVis"]
+                  and abs(cond["addB"]["t"] - cond["addA"]["t"]) <= 1 and abs(cond["wrapB"]["t"] - cond["wrapA"]["t"]) <= 1
+                  and abs(cond["stB"]["t"] - cond["stA"]["t"]) <= 1
+                  and cond["stB"]["b"] <= cond["list"]["t"] + 2
+                  and cond["addA"]["t"] >= cond["colTop"] - 2,
+                  str({k: cond.get(k) for k in ("stickyPos", "stB", "stA", "addB", "addA", "colTop", "list")})[:320])
+            check("#5591~#5595 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 우측 팬 세로 스크롤 0 · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
+                  cond["colScroll"] <= 2 and cond["docOverflow"] == 0
+                  and cond["chart"]["b"] <= cond["vh"] and cond["foot"]["b"] <= cond["vh"]
+                  and cond["chart"]["h"] >= 180,
+                  str({k: cond.get(k) for k in ("colScroll", "docOverflow", "chart", "foot", "vh", "colH", "top", "tl", "tr", "detail", "sent", "formula", "market", "preview", "list")})[:420])
+
+            pg.set_viewport_size({"width": 1280, "height": 1024})
+            time.sleep(1.0)
+            cond1280 = pg.evaluate("""(() => {
+                const q = s => document.querySelector(s);
+                const rc = e => { if (!e) return null; const r = e.getBoundingClientRect();
+                    return {t: Math.round(r.top), h: Math.round(r.height), b: Math.round(r.bottom), w: Math.round(r.width)}; };
+                const list = q('#ceList'), col = q('#stratEditMask .ce-detail-col'), sticky = q('.ce-cond-sticky');
+                const colTop = Math.round(col.getBoundingClientRect().top);
+                const res = {overflowY: getComputedStyle(list).overflowY, scrollH: list.scrollHeight, clientH: list.clientHeight,
+                        stickyPos: getComputedStyle(sticky).position, list: rc(list), sticky: rc(sticky), colTop,
+                        colScroll: col.scrollHeight - col.clientHeight, add: rc(q('#ceAddCondTop')),
+                        fit: col.className, docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                col.scrollTop = 200;
+                res.colScrollTop = col.scrollTop;
+                res.stickyAfterCol = rc(sticky); res.addAfterCol = rc(q('#ceAddCondTop'));
+                col.scrollTop = 0;
+                return res;
+            })()""")
+            check("#5591~#5593 1280×1024에서도 기본조건 25줄은 내부 스크롤 유지 · 바깥 칼럼을 스크롤해도 sticky 상단 버튼 고정 · 가로 넘침 0",
+                  cond1280["overflowY"] == "auto" and cond1280["scrollH"] > cond1280["clientH"] + 30
+                  and cond1280["stickyPos"] == "sticky" and "ce-fit-lg" in cond1280["fit"]
+                  and cond1280["add"]["w"] > 40 and cond1280["add"]["t"] < cond1280["list"]["t"]
+                  and cond1280["colScrollTop"] > 0
+                  and abs(cond1280["stickyAfterCol"]["t"] - cond1280["colTop"]) <= 3
+                  and cond1280["addAfterCol"]["t"] >= cond1280["colTop"] - 2
+                  and cond1280["docOverflow"] == 0,
+                  str(cond1280)[:360])
+            pg.set_viewport_size({"width": 1920, "height": 1080})
+            time.sleep(0.5)
+            check("#5551~#5593 대표님 화면 지시 5건 화면 점검 중 페이지 오류 0건", not errors, str(errors[:2])[:160])
+            try:
+                pg.close()
+            except Exception:
+                pass
+            try:
+                browser.close()
+            except Exception:
+                pass
+    finally:
+        if con is not None:
+            try:
+                con.execute("DELETE FROM positions WHERE code=?", ("059270",))
+                con.commit(); con.close()
+            except Exception:
+                pass
+        try:
+            with open(wl_path, "wb") as f:
+                f.write(orig_wl)
+        except Exception:
+            pass
+
 
 
 def main():
@@ -7960,6 +8543,7 @@ def main():
         t_ui_polish_1800()
         t_ui_1359()
         t_pr30_eztp_preset_menu_ui()
+        t_owner_feedback_1223_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
