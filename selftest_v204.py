@@ -5448,8 +5448,19 @@ def t_ux_upgrade():
             const calls = []; const ofn = ctx.fillText.bind(ctx); const odash = ctx.setLineDash.bind(ctx);
             const dashes = {}; const horizLong = [];
             const omove = ctx.moveTo.bind(ctx), oline = ctx.lineTo.bind(ctx); let lastM = null;
-            ctx.moveTo = function(x, y) { lastM = [x, y]; return omove(x, y); };
-            ctx.lineTo = function(x, y) { if (lastM && Math.abs(y - lastM[1]) < 0.5 && Math.abs(x - lastM[0]) > 300) horizLong.push(Math.round(y)); return oline(x, y); };
+            const triDirs = []; let triPath = null;   // #5681·#5682: 라벨 앞 삼각형 꼭짓점 방향 기록(◂ = 꼭짓점이 왼쪽)
+            ctx.moveTo = function(x, y) { lastM = [x, y]; triPath = [[x, y]]; return omove(x, y); };
+            ctx.lineTo = function(x, y) {
+                if (lastM && Math.abs(y - lastM[1]) < 0.5 && Math.abs(x - lastM[0]) > 300) horizLong.push(Math.round(y));
+                if (triPath && triPath.length < 3) {
+                    const pv = triPath[triPath.length-1];
+                    if (Math.abs(Math.abs(x - pv[0]) - 6.5) < 0.6 && Math.abs(Math.abs(y - pv[1]) - 4.5) < 0.6) {
+                        triPath.push([x, y]);
+                        if (triPath.length === 3) { triDirs.push({baseX: triPath[0][0], tipX: triPath[1][0], baseY: triPath[0][1], tipY: triPath[1][1]}); triPath = null; }
+                    } else triPath = null;
+                }
+                return oline(x, y);
+            };
             ctx.fillText = function(t, x, y) { const s = String(t); if (s.includes('(') && !/^RSI\(/.test(s)) calls.push({t: s, x: Math.round(x), y: +Number(y).toFixed(1), fill: ctx.fillStyle, alpha: +ctx.globalAlpha.toFixed(2)}); return ofn(t, x, y); };
             ctx.setLineDash = function(arr) { const k = JSON.stringify(arr); dashes[k] = (dashes[k]||0)+1; return odash(arr); };
             // 1) 같은 가격(평단·진입·1차 진입) 통합 + 손절 -4% + 익절 여러 단계(% 포함) + 서로 겹치는 가격
@@ -5479,6 +5490,8 @@ def t_ux_upgrade():
             const guideLineAtRaw = guideLabels.some(lb => horizLong.some(hy => Math.abs(hy - lb.rawY) < 1.5));
             const labelXOk = firstCalls.length >= 5 && firstCalls.every(c => c.x === plotRight + 14);
             const triOk = guideLabels.length >= 5 && guideLabels.every(lb => lb.triX === plotRight + 4 && lb.triY === lb.y - 4);
+            const triLeftOk = triDirs.length >= 5 && triDirs.every(d => d.tipX < d.baseX && Math.abs((d.baseX - d.tipX) - 6.5) < 0.01
+                                                                  && d.tipX === plotRight + 4 && Math.abs(d.tipY - (d.baseY + 4.5)) < 0.01);
             const ordered = guideLabels.slice().sort((a, b) => a.y - b.y);
             const orderOk = ordered.every((lb, i) => i === 0 || ordered[i-1].price > lb.price);
             const triGapOk = ordered.every((lb, i) => i === 0 || (lb.y - ordered[i-1].y) >= 20);
@@ -5507,11 +5520,11 @@ def t_ux_upgrade():
                                          {price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '1차 진입'}]);
             const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 20);
             return {labels, ys, minGap, inCanvas, merged, nearLabel, farLabel, guideDash, nearTimer, farTimer,
-                    stopNear, stopTimer, stopFarTimer, guideLabels, guideLineAtRaw, labelXOk, triOk, orderOk, triGapOk,
-                    plotRight, horizLong: horizLong.slice(0, 20),
+                    stopNear, stopTimer, stopFarTimer, guideLabels, guideLineAtRaw, labelXOk, triOk, triLeftOk, triCount: triDirs.length,
+                    orderOk, triGapOk, plotRight, horizLong: horizLong.slice(0, 20),
                     helperMerge: hg.length === 1 ? hg[0].suffix : '', lay};
         })()""")
-        check("#4589~#4591·#4593~#4595·#4597·#4825 + #5551·#5555 차트 우측 라벨 — 같은 가격은 '평단·진입' 통합 · 익절 (+N% 익절) · 손절 (-4% 손절) · 겹치면 최소 20px · 라벨 금액 +14px(한 글자 뒤) · 라벨 앞 삼각형(▸) · 가격 순서 유지",
+        check("#4589~#4591·#4593~#4595·#4597·#4825 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·진입' 통합 · 익절 (+N% 익절) · 손절 (-4% 손절) · 겹치면 최소 20px · 라벨 금액 +14px(한 글자 뒤) · 라벨 앞 삼각형(◂ 꼭짓점이 차트 왼쪽) · 가격 순서 유지",
               glb2["minGap"] >= 20 and glb2["inCanvas"]
               and any("평단·진입" in t for t in glb2["labels"])
               and sum(1 for t in glb2["labels"] if "익절)" in t) >= 3
@@ -5521,8 +5534,8 @@ def t_ux_upgrade():
               and any("-4% 손절)" in t for t in glb2["labels"])
               and glb2["helperMerge"] == "평단·진입"
               and glb2["lay"] == [100, 120, 140]
-              and glb2["labelXOk"] and glb2["triOk"] and glb2["orderOk"] and glb2["triGapOk"],
-              str({k: glb2[k] for k in ("minGap", "labelXOk", "triOk", "orderOk", "triGapOk", "plotRight", "guideLabels")})[:420])
+              and glb2["labelXOk"] and glb2["triOk"] and glb2["triLeftOk"] and glb2["orderOk"] and glb2["triGapOk"],
+              str({k: glb2[k] for k in ("minGap", "labelXOk", "triOk", "triLeftOk", "triCount", "orderOk", "triGapOk", "plotRight", "guideLabels")})[:420])
         check("#5551·#5552·#5555·#4603~#4605·#4611 차트 — 기준 가로 점선 없음(가이드 가격 높이에 가로선 0줄) · 손절/익절 1% 근접 반짝임(익절 #ffe6a8 · 손절 #ff8f9a · alpha 0.55~1.0 · 1초 주기) · 벗어나면 타이머 정리",
               glb2["guideLineAtRaw"] is False and glb2["guideDash"] == 0
               and glb2["nearTimer"] is True and glb2["farTimer"] is False

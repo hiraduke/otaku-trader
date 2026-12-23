@@ -13660,7 +13660,7 @@ function applyChartDragZoom(d0, ev){
 }
 /* #4589~#4591·#4593~#4595·#4597: 차트 우측 가격축 라벨 도우미 — 같은 가격은 합치고(평단·진입), 겹치면 최소 간격으로 밀어낸다 */
 const CHART_AXIS_TEXT_DX = 14;            // #5555: 오른쪽 가격축 숫자·라벨을 한 글자 폭만큼 뒤(오른쪽)로 — 왼쪽 숫자 잘림 방지
-const CHART_GUIDE_TRI = 4.5;              // #5555: 익절·평단·손절 라벨 앞 작은 삼각형(▸) 반지름
+const CHART_GUIDE_TRI = 4.5;              // #5555·#5681: 익절·평단·손절 라벨 앞 작은 삼각형(◂) 반지름
 const CHART_GUIDE_KIND_ORDER = {avg: 0, entry: 1, upper: 2, stop: 3, target: 4};
 function chartGuideGroups(guides){
   const byKey = new Map(), out = [];
@@ -13960,12 +13960,12 @@ function drawChart(){
   const blinkA = nearGuide ? (0.775 + 0.225 * Math.sin(blinkPhase * Math.PI * 2)) : 1;
 
   // #5551·#5552·#5555·#5556: 전략 기준선(익절·평단·손절·진입·상단) 가로 점선은 차트를 가로지르지 않는다 —
-  //   미리 배치한 오른쪽 가격축 금액·라벨 앞 삼각형(▸)만 해당 가격 높이에 표시한다.
+  //   미리 배치한 오른쪽 가격축 금액·라벨 앞 삼각형(◂)만 해당 가격 높이에 표시한다.
   _axisLabels.forEach((lb, i) => {
     const ly = _axisYs[i];
     usedAxis.push(ly);
     const ty = ly - 4;                       // 글자 기준선(ly)의 세로 가운데 — 충돌로 밀리면 라벨과 함께 움직여 겹치지 않는다
-    const tx = panM.x + panM.w + 4;          // 오른쪽 축 여백 안, 삼각형(▸) 시작 x
+    const tx = panM.x + panM.w + 4;          // 오른쪽 축 여백 안, 삼각형(◂) 꼭짓점 x (뾰족한 끝이 차트를 향한다)
     if (Math.abs(ly - lb.y) >= 3){
       // 겹쳐서 밀린 라벨은 원래 가격 높이와 라벨을 짧은 꺾은선으로 이어 준다 (가로 점선 아님)
       g.save(); g.strokeStyle = lb.color; g.globalAlpha = 0.6; g.lineWidth = 1;
@@ -13984,11 +13984,11 @@ function drawChart(){
     const nearColor = lb.kind === "stop" ? "#ff8f9a" : "#ffe6a8";
     g.fillStyle = lb.near ? nearColor : lb.color;
     if (lb.near){ g.shadowColor = nearColor; g.shadowBlur = 6; }
-    // #5555: 기준 가격 라벨 바로 앞 작은 오른쪽 삼각형(▸) — 라벨 높이(가격 높이, 겹치면 밀린 높이)에 맞춘다
+    // #5555·#5681·#5682: 기준 가격 라벨 바로 앞 작은 왼쪽 삼각형(◂) — 뾰족한 끝(tx)이 차트(가격 높이)를 향하고 밑변은 라벨 숫자 쪽
     g.beginPath();
-    g.moveTo(tx, ty - CHART_GUIDE_TRI);
-    g.lineTo(tx + CHART_GUIDE_TRI + 2, ty);
-    g.lineTo(tx, ty + CHART_GUIDE_TRI);
+    g.moveTo(tx + CHART_GUIDE_TRI + 2, ty - CHART_GUIDE_TRI);
+    g.lineTo(tx, ty);
+    g.lineTo(tx + CHART_GUIDE_TRI + 2, ty + CHART_GUIDE_TRI);
     g.closePath(); g.fill();
     {
       const tx0 = panM.x + panM.w + CHART_AXIS_TEXT_DX, availW = PR - CHART_AXIS_TEXT_DX - 1;

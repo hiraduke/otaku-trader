@@ -762,7 +762,7 @@ def t_ui_polish_static():
           and 'self._bal_last_try = {"live": 0.0, "real": 0.0}' in src and 'self._bal_err_log = {}' in src
           and 'String(a.error).slice(0, 30)' not in src and 'String(a.error).slice(0, 24)' not in src
           and 'sub.title = errTxt ? ("잔고조회 실패 상세: " + errTxt) : "";' in src, "")
-    check("#4589~#4591·#4593~#4595·#4597·#4605 + #5551·#5552·#5555·#5556 차트 우측 라벨 — 가로 점선 제거 · 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 20px(chartAxisLabelLayout) · 오른쪽 축 금액 한 글자 뒤로(+14px) · 라벨 앞 삼각형(▸) · 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 손절/익절 1% 근접 반짝임+타이머 정리",
+    check("#4589~#4591·#4593~#4595·#4597·#4605 + #5551·#5552·#5555·#5556·#5681·#5682 차트 우측 라벨 — 가로 점선 제거 · 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 20px(chartAxisLabelLayout) · 오른쪽 축 금액 한 글자 뒤로(+14px) · 라벨 앞 삼각형(◂) · 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 손절/익절 1% 근접 반짝임+타이머 정리",
           'function chartGuideGroups(guides){' in src and 'function chartAxisLabelLayout(items, fixed, top, bot, gap){' in src
           and 'chartAxisLabelLayout(_axisLabels, [], panM.y + 9, panM.y + panM.h - 2, 20)' in src
           and 'const guideGroups = chartGuideGroups(guides);' in src
@@ -771,7 +771,10 @@ def t_ui_polish_static():
           and 'const CHART_AXIS_TEXT_DX = 14;' in src and 'const CHART_GUIDE_TRI = 4.5;' in src
           and 'g.fillText(px(Math.round(v)), panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
           and 'g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
-          and 'g.moveTo(tx, ty - CHART_GUIDE_TRI);' in src and 'CH._geom.guideLabels = _axisLabels.map' in src
+          and 'g.moveTo(tx + CHART_GUIDE_TRI + 2, ty - CHART_GUIDE_TRI);' in src and 'g.lineTo(tx, ty);' in src
+          and 'g.lineTo(tx + CHART_GUIDE_TRI + 2, ty + CHART_GUIDE_TRI);' in src
+          and 'g.moveTo(tx, ty - CHART_GUIDE_TRI);' not in src and 'g.lineTo(tx + CHART_GUIDE_TRI + 2, ty);' not in src
+          and 'CH._geom.guideLabels = _axisLabels.map' in src
           and 'CHART_GUIDE_DASH' not in src
           and 'g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();' not in src
           and 'clearInterval(window.__guideBlinkT);' in src
@@ -1660,11 +1663,13 @@ def t_pr30_eztp_presets_and_menu():
 def t_owner_feedback_1223_static():
     print("\n[10] 대표님 화면 지시 5건 (#5551~#5593) 후속 — 정적 검사")
     src = _read("web_dashboard.py"); rule = _read("rule_engine.py")
-    check("#5551·#5552·#5555·#5556 차트 — 기준 가로 점선 제거 · 오른쪽 축 금액 +14px(한 글자 뒤로) · 라벨 앞 삼각형(▸) · 라벨 20px 겹침 배치",
+    check("#5551·#5552·#5555·#5556·#5681·#5682 차트 — 기준 가로 점선 제거 · 오른쪽 축 금액 +14px(한 글자 뒤로) · 라벨 앞 삼각형(◂) · 라벨 20px 겹침 배치",
           'const CHART_AXIS_TEXT_DX = 14;' in src and 'const CHART_GUIDE_TRI = 4.5;' in src
           and 'g.fillText(px(Math.round(v)), panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
           and 'g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
-          and 'g.moveTo(tx, ty - CHART_GUIDE_TRI);' in src and 'g.lineTo(tx + CHART_GUIDE_TRI + 2, ty);' in src
+          and 'g.moveTo(tx + CHART_GUIDE_TRI + 2, ty - CHART_GUIDE_TRI);' in src and 'g.lineTo(tx, ty);' in src
+          and 'g.lineTo(tx + CHART_GUIDE_TRI + 2, ty + CHART_GUIDE_TRI);' in src
+          and 'g.moveTo(tx, ty - CHART_GUIDE_TRI);' not in src and 'g.lineTo(tx + CHART_GUIDE_TRI + 2, ty);' not in src
           and 'CHART_GUIDE_DASH' not in src
           and 'g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();' not in src
           and 'CH._geom.guideLabels = _axisLabels.map' in src, "")
