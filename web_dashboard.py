@@ -13975,11 +13975,8 @@ function drawChart(){
     let _fs = 13;
     g.font = `${_fs}px ui-monospace,Menlo,monospace`;
     g.textAlign = "left";
-    // 라벨이 우측 축 폭을 넘으면 잘리지 않게 줄인다 — 기본 13px → 12px, 그래도 길면 더 줄임
-    while (_fs > 12 && g.measureText(lb.text).width > PR - CHART_AXIS_TEXT_DX - 2){
-      _fs -= 0.5; g.font = `${_fs}px ui-monospace,Menlo,monospace`;
-    }
-    while (_fs > 8 && g.measureText(lb.text).width > PR - CHART_AXIS_TEXT_DX){
+    // 라벨이 우측 축 폭을 넘으면 잘리지 않게 줄인다 — 기본 13px → 12px 유지, 그래도 길면 가로로만 살짝 압축 (#4822 12~13px대 유지)
+    while (_fs > 12 && g.measureText(lb.text).width > PR - CHART_AXIS_TEXT_DX - 1){
       _fs -= 0.5; g.font = `${_fs}px ui-monospace,Menlo,monospace`;
     }
     g.globalAlpha = lb.near ? blinkA : 0.92;
@@ -13993,7 +13990,18 @@ function drawChart(){
     g.lineTo(tx + CHART_GUIDE_TRI + 2, ty);
     g.lineTo(tx, ty + CHART_GUIDE_TRI);
     g.closePath(); g.fill();
-    g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);
+    {
+      const tx0 = panM.x + panM.w + CHART_AXIS_TEXT_DX, availW = PR - CHART_AXIS_TEXT_DX - 1;
+      const tw0 = g.measureText(lb.text).width;
+      const sxLbl = tw0 > availW ? Math.max(0.6, availW / tw0) : 1;
+      if (sxLbl < 1){
+        g.save(); g.translate(tx0 * (1 - sxLbl), 0); g.scale(sxLbl, 1);
+        g.fillText(lb.text, tx0, ly);
+        g.restore();
+      } else {
+        g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);
+      }
+    }
     g.restore();
   });
   if (CH._geom) CH._geom.guideLabels = _axisLabels.map((lb, i) => ({price: lb.price, text: lb.text,
