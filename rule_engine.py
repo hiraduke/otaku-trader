@@ -29,6 +29,10 @@ ROUND_TRIP_COST = BUY_FEE + SELL_FEE + SELL_TAX      # 0.0023 = 0.23%
 OPERATORS = [[">=", "≥ 이상"], [">", "> 초과"], ["<=", "≤ 이하"], ["<", "< 미만"], ["==", "= 같음"]]
 OP_LABEL = {">=": "≥", ">": ">", "<=": "≤", "<": "<", "==": "="}
 OP_KEYS = [o[0] for o in OPERATORS]
+# 조건식 편집기 2단계 — 숫자 기준 조건에도 상향돌파/하향돌파를 쓸 수 있게 한다.
+# (기존 select 형 op 는 엔진 함수가 직접 처리하고, type=op 인 단순 기준 조건은 eval_rows 가 전 봉과 비교한다)
+CROSS_OPS = ["cross_up", "cross_down"]
+CROSS_LABEL = {"cross_up": "상향돌파", "cross_down": "하향돌파"}
 MAX_ROWS = 16
 
 LINE_COLORS = ["#e0b050", "#7fb2e5", "#c98bd8", "#62c1a6", "#d98c8c",
@@ -1233,7 +1237,7 @@ def _coerce_param(spec, raw):
     t = spec.get("type")
     d = spec.get("def")
     if t == "op":
-        return raw if raw in OP_KEYS else d
+        return raw if (raw in OP_KEYS or raw in CROSS_OPS) else d
     if t == "select":
         vals = [o[0] for o in (spec.get("options") or [])]
         return raw if raw in vals else d
@@ -1528,6 +1532,14 @@ class MtfContext:
 
 
 # ------------------------------------------------------------------ 평가
+def _simple_op_spec(spec):
+    """조건 카탈로그 spec 의 op 파라미터가 단순 숫자 비교(type=op)인지 돌려준다."""
+    for ps in (spec.get("params") or []):
+        if ps.get("k") == "op":
+            return ps
+    return None
+
+
 def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
     """한 봉에서 조건 행 목록을 평가하고 결합 결과(AND 우선, OR 나중)를 돌려준다.
 
@@ -1554,12 +1566,31 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
             prefix = ""
         else:
             ii = base_i - off
+            row_params = row.get("params") or {}
+            pos_arg = mtf.pos_for(tf, pos, i) if (tf and mtf is not None) else pos
+            op_spec = _simple_op_spec(spec)
+            op_val = str(row_params.get("op") or "") if (op_spec is not None and op_spec.get("type") == "op") else ""
             if ii < 0:
                 ok, text = False, ("%s봉전 데이터가 없습니다" % off)
+            elif op_val in CROSS_OPS:
+                # 단순 기준 조건의 상향돌파/하향돌파 — 기준 이상/이하를 전 봉에서 충족하지 않고 이번 봉에서 처음 충족
+                base_op = ">=" if op_val == "cross_up" else "<="
+                cur_p = dict(row_params); cur_p["op"] = base_op
+                try:
+                    if ii - 1 < 0:
+                        ok, text = False, "전 봉이 없어 돌파 판정 불가"
+                    else:
+                        ok_now, cur_txt = spec["eval"](src_s, cur_p, ii, pos_arg)
+                        ok_prev, _prev_txt = spec["eval"](src_s, cur_p, ii - 1, pos_arg)
+                        ok = bool(ok_now and not ok_prev)
+                        text = f"{cur_txt} · {CROSS_LABEL.get(op_val, op_val)}"
+                        if not ok and ok_now:
+                            text += " (전 봉도 충족)"
+                except Exception as e:                        # 한 조건 오류로 전체가 멈추지 않게
+                    ok, text = False, "평가 오류(%s)" % type(e).__name__
             else:
                 try:
-                    ok, text = spec["eval"](src_s, row.get("params") or {}, ii,
-                                            mtf.pos_for(tf, pos, i) if (tf and mtf is not None) else pos)
+                    ok, text = spec["eval"](src_s, row_params, ii, pos_arg)
                 except Exception as e:                        # 한 조건 오류로 전체가 멈추지 않게
                     ok, text = False, "평가 오류(%s)" % type(e).__name__
             prefix = ("[%s] " % label if tf else "") + ("[%d봉전] " % off if off else "")

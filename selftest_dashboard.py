@@ -1101,6 +1101,152 @@ def t16_전략편집1단계():
           f"name={sw4.get('name')} stop_loss={(sw4.get('params') or {}).get('stop_loss_pct')}")
 
 
+def t17_전략편집2단계():
+    print("\n[17] 전략 편집 2단계 — 3단 조건식 편집(서버 사양·저장) · 조건 활성 즉시 저장 · 탭 전체 활성 · 버전 이력/되살리기")
+    st, s, _ = get("/api/settings")
+    check("GET /api/settings — 조건식 편집용 지표 항목(rule_items)·비교 연산자(rule_cmp_options)·지표 카탈로그",
+          st == 200 and isinstance(s.get("rule_items"), list) and len(s["rule_items"]) >= 20
+          and isinstance(s.get("rule_cmp_options"), list)
+          and any(x[0] == "cross_up" for x in s["rule_cmp_options"])
+          and any(x[0] == "cross_down" for x in s["rule_cmp_options"])
+          and isinstance(s.get("rule_catalog"), list) and len(s["rule_catalog"]) >= 30
+          and all(k in {c["key"] for c in s["rule_catalog"]} for k in
+                  ("change_pct", "volume_multiple", "rsi_op", "bollinger_breakout", "avg_trade_value", "ma_above", "vwma_breakout")),
+          f"items={len(s.get('rule_items') or [])} catalog={len(s.get('rule_catalog') or [])}")
+    check("GET /api/settings — 버전 이력(strategy_edit_history) 배열 제공",
+          isinstance(s.get("strategy_edit_history"), list), f"n={len(s.get('strategy_edit_history') or [])}")
+
+    strs = json.loads(json.dumps(s.get("strategies") or [], ensure_ascii=False))
+    sw = next(x for x in strs if x["id"] == "swing_breakout")
+    rules = sw.setdefault("rule_conditions", {"buy": {"rows": []}, "sell": {"rows": []}})
+    rules.setdefault("buy", {"rows": []})
+    rules.setdefault("sell", {"rows": []})
+    base_buy = json.loads(json.dumps(rules["buy"]["rows"], ensure_ascii=False))
+    check("기본 조건식 — 매수 4줄(A 거래량 배수·B 등락률·C 볼린저·D 평균 거래대금)",
+          len(base_buy) == 4 and base_buy[0]["key"] == "volume_multiple" and base_buy[1]["key"] == "change_pct",
+          str([r["key"] for r in base_buy]))
+    hist0 = s.get("strategy_edit_history") or []
+    n0 = len(hist0)
+
+    # 조건식 편집 후 저장 (연산자 상향돌파·값 8.5·조건 추가·지표끼리 비교)
+    edited = json.loads(json.dumps(strs, ensure_ascii=False))
+    esw = next(x for x in edited if x["id"] == "swing_breakout")
+    erows = esw["rule_conditions"]["buy"]["rows"]
+    erows[0]["key"] = "compare_items"
+    erows[0]["params"] = {"left": "volume", "op": ">=", "right": "avg_volume", "mult": 3.0, "period": 20, "pct": 10.0}
+    erows[1]["params"]["op"] = "cross_up"
+    erows[1]["params"]["value"] = 8.5
+    erows.append({"id": "E", "on": True, "join": "AND", "key": "bollinger_position",
+                  "params": {"op": ">=", "value": 70.0, "period": 10, "k": 1.0}, "bar_offset": 0})
+    st, r, _ = post("/api/settings", {"strategies": edited, "strategy_id": "swing_breakout"})
+    check("조건식 편집 저장 200 — 상향돌파(단순 기준 조건)·다른 지표 비교·조건 추가",
+          st == 200 and r.get("ok"), str(r.get("error"))[:120])
+    st, s2, _ = get("/api/settings")
+    sw2 = next(x for x in (s2.get("strategies") or []) if x["id"] == "swing_breakout")
+    b2 = sw2["rule_conditions"]["buy"]["rows"]
+    check("저장 후 다시 불러오기 — 상향돌파 연산자·값 8.5 유지(단순 기준 조건도 cross_up 허용)",
+          b2[1]["params"].get("op") == "cross_up" and b2[1]["params"].get("value") == 8.5,
+          str(b2[1].get("params")))
+    check("저장 후 다시 불러오기 — 지표끼리 비교(compare_items) · 조건 5줄 추가 유지",
+          b2[0]["key"] == "compare_items" and b2[0]["params"].get("left") == "volume"
+          and b2[0]["params"].get("right") == "avg_volume"
+          and len(b2) == 5 and b2[4]["key"] == "bollinger_position" and b2[4]["params"].get("value") == 70.0,
+          f"len={len(b2)} last={b2[-1]['key']}")
+    h2 = s2.get("strategy_edit_history") or []
+    check("조건식 저장 → 버전 이력에 직전 스냅샷 추가(타임스탬프·한국어 변경 요약·스냅샷)",
+          len(h2) == n0 + 1 and h2[0].get("ts") and "상향돌파" in " ".join(h2[0].get("changes") or [])
+          and "매수 조건 B" in " ".join(h2[0].get("changes") or [])
+          and isinstance(h2[0].get("strategies"), list) and len(h2[0]["strategies"]) >= 2
+          and any("매수 조건 E 추가" in c for c in (h2[0].get("changes") or [])),
+          f"n={len(h2)} sum={h2[0].get('summary')}")
+
+    # 조건식 편집 저장도 /api/settings → validate_strategies(validate_strategy_edit) 검증 경로를 그대로 탄다
+    bad2 = json.loads(json.dumps(s2["strategies"], ensure_ascii=False))
+    b2sw = next(x for x in bad2 if x["id"] == "swing_breakout")
+    b2sw["params"]["stop_loss_pct"] = 5
+    b2sw["rule_conditions"]["buy"]["rows"][1]["params"]["value"] = 9.5
+    st, rb2, _ = post("/api/settings", {"strategies": bad2, "strategy_id": "swing_breakout"})
+    check("조건식 편집 저장도 서버 validate_strategies(validate_strategy_edit) 검증 경로 유지 — 잘못된 손절 값이면 400",
+          st == 400 and "고정 손절" in (rb2.get("error") or ""), f"http={st} {str(rb2.get('error'))[:100]}")
+
+    # 조건 활성 스위치 즉시 저장 (B 끄기)
+    toggled = json.loads(json.dumps(s2["strategies"], ensure_ascii=False))
+    tsw = next(x for x in toggled if x["id"] == "swing_breakout")
+    tsw["rule_conditions"]["buy"]["rows"][1]["on"] = False
+    st, r, _ = post("/api/settings", {"strategies": toggled, "strategy_id": "swing_breakout"})
+    check("조건 활성 스위치 즉시 저장 요청 200", st == 200 and r.get("ok"), str(r.get("error"))[:120])
+    st, s3, _ = get("/api/settings")
+    sw3 = next(x for x in s3["strategies"] if x["id"] == "swing_breakout")
+    check("조건 비활성(on=false) → 다시 불러오기·파일에도 유지",
+          sw3["rule_conditions"]["buy"]["rows"][1]["on"] is False,
+          str(sw3["rule_conditions"]["buy"]["rows"][1].get("on")))
+    wl = json.load(open(os.path.join(WORK, "run", "watchlist.json"), encoding="utf-8"))
+    wsw = next(x for x in wl["strategies"] if x["id"] == "swing_breakout")
+    check("watchlist.json 파일 — 조건 on=false · strategy_edit_history 키 보존",
+          wsw["rule_conditions"]["buy"]["rows"][1]["on"] is False
+          and isinstance(wl.get("strategy_edit_history"), list) and len(wl["strategy_edit_history"]) >= 3,
+          f"file_hist={len(wl.get('strategy_edit_history') or [])}")
+    h3 = s3.get("strategy_edit_history") or []
+    check("조건 활성 즉시 저장 → 이력에 '매수 조건 B 켜짐 → 꺼짐' 요약",
+          len(h3) == n0 + 2 and "매수 조건 B 켜짐 → 꺼짐" in " ".join(h3[0].get("changes") or []),
+          str(h3[0].get("summary"))[:100])
+
+    # 잘못된 조건식 저장 차단 (한국어 오류)
+    bad = json.loads(json.dumps(s3["strategies"], ensure_ascii=False))
+    bsw = next(x for x in bad if x["id"] == "swing_breakout")
+    bsw["rule_conditions"]["buy"]["rows"][0]["key"] = "no_such_indicator"
+    st, rb, _ = post("/api/settings", {"strategies": bad, "strategy_id": "swing_breakout"})
+    check("없는 지표 조건식 저장 차단 — 400 + 한국어 오류",
+          st == 400 and "조건식" in (rb.get("error") or "") and "no_such_indicator" in (rb.get("error") or ""),
+          f"http={st} {str(rb.get('error'))[:100]}")
+    st, s3b, _ = get("/api/settings")
+    check("거부된 조건식 저장은 기존 저장값·이력을 바꾸지 않는다",
+          len(s3b.get("strategy_edit_history") or []) == len(h3)
+          and next(x for x in s3b["strategies"] if x["id"] == "swing_breakout")["rule_conditions"]["buy"]["rows"][0]["key"] == "compare_items",
+          "")
+
+    # 탭 매수/매도 전체 활성 (확인 후 저장되는 흐름 — 매수 전체 끄기 → 다시 켜기)
+    off_list = json.loads(json.dumps(s3b["strategies"], ensure_ascii=False))
+    for x in off_list:
+        if (x.get("group") or "swing") == "swing" and (x.get("side") or "buy") != "sell":
+            x["enabled"] = False
+    st, r, _ = post("/api/settings", {"strategies": off_list, "strategy_id": ""})
+    st, s4, _ = get("/api/settings")
+    sw4 = next(x for x in s4["strategies"] if x["id"] == "swing_breakout")
+    h4 = s4.get("strategy_edit_history") or []
+    check("탭 매수 전체 활성 끄기 저장 — 스윙 매수 전략 enabled=false + 이력에 켜짐 → 꺼짐",
+          st == 200 and sw4.get("enabled") is False and len(h4) == n0 + 3
+          and "켜짐 → 꺼짐" in " ".join(h4[0].get("changes") or []),
+          f"enabled={sw4.get('enabled')} n={len(h4)}")
+    on_list = json.loads(json.dumps(s4["strategies"], ensure_ascii=False))
+    for x in on_list:
+        if (x.get("group") or "swing") == "swing" and (x.get("side") or "buy") != "sell":
+            x["enabled"] = True
+    st, r, _ = post("/api/settings", {"strategies": on_list, "strategy_id": ""})
+    st, s5, _ = get("/api/settings")
+    sw5 = next(x for x in s5["strategies"] if x["id"] == "swing_breakout")
+    check("탭 매수 전체 활성 다시 켜기 저장 — enabled=true 복귀",
+          st == 200 and sw5.get("enabled") is True, str(sw5.get("enabled")))
+
+    # 버전 이력 되살리기 — 조건식 편집 직전 스냅샷 (h2[0]) 으로 복원
+    snap = h2[0]["strategies"]
+    h_before = len(s5.get("strategy_edit_history") or [])
+    st, r, _ = post("/api/settings", {"strategies": snap, "strategy_id": ""})
+    check("버전 이력 되살리기 요청 200 (지난 스냅샷으로 복원·저장)", st == 200 and r.get("ok"), str(r.get("error"))[:120])
+    st, s6, _ = get("/api/settings")
+    sw6 = next(x for x in s6["strategies"] if x["id"] == "swing_breakout")
+    b6 = sw6["rule_conditions"]["buy"]["rows"]
+    h6 = s6.get("strategy_edit_history") or []
+    check("되살리기 후 — 조건식이 지난 버전(기본 4줄·B 켜짐·change_pct 이상 5%)으로 복원",
+          len(b6) == 4 and b6[1]["key"] == "change_pct" and b6[1]["params"].get("op") == ">="
+          and b6[1]["params"].get("value") == 5.0 and b6[1].get("on") is not False
+          and b6[0]["key"] == "volume_multiple",
+          f"len={len(b6)} b1={b6[1].get('params')}")
+    check("되살리기 자체도 이력에 남음(현재 버전을 다시 되돌릴 수 있음)",
+          len(h6) == h_before + 1 and len(h6[0].get("strategies") or []) >= 2, f"n={len(h6)}")
+    check("버전 이력은 최근 20개까지만 보관", len(h6) <= 20, f"n={len(h6)}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -1145,6 +1291,7 @@ def main():
         t14_잔고오류로그()
         t15_전략명_일시_구DB()
         t16_전략편집1단계()
+        t17_전략편집2단계()
     finally:
         dash.terminate()
         mock.terminate()
