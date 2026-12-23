@@ -545,7 +545,9 @@ def t_ui_polish_static():
           and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in src
           and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
           and "봇은 계속 동작" not in src and "봇은 지금도" not in src
-          and "개 멈춤" not in src
+          # #5452: EZTP 좌하단 배지 '탭 매수 꺼짐 · N개 멈춤'은 별도 st-badge 로 분리 — .sub 배너 문구에는 그대로 없음
+          and 'const offBanner = "화면 표시만 꺼짐 · 자동매매는 계속 동작";' in src
+          and "개 멈춤" in src and "탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤" in src
           and "실전 계좌에서 주문이 나갑니다" not in src
           and "실전 계좌로 주문이 나갈 수 있습니다" not in src
           and 'class="strat-off-note" role="status"' in src
@@ -573,7 +575,7 @@ def t_ui_polish_static():
           and "const same = !!(s.active && nameCount[s.name] > 1);" in src, "")
     check("#3807 전략 메뉴 하단 안내 — '몫=1회 진입금액' 제거 · 켜짐·꺼짐 표현 · '탭 추가'·'화면 탭 바꾸기' 버튼",
           "몫=1회" not in src
-          and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 마우스 올리면 수정·복사·삭제" in src
+          and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 수정·복사·삭제 버튼" in src   # #5452: 버튼이 항상 보이므로 안내문 갱신
           and ">탭 추가</button>" in src and "<span>화면 탭 바꾸기</span>" in src
           and 'id="tabSettingsTitle">화면 탭 바꾸기' in src and "⚙" not in src, "")
     check("#3816·#4283 사용자 용어 — 지금 보는 계좌: 전체 · 설정 탭 4종(#4283 최종: 증권사 API 관리/자료받기/계좌 설정/접속관리) · 켜짐·꺼짐 상태 표시",
@@ -1483,6 +1485,137 @@ def t_strategy_tab_inline_eztp():
     check("#5312 안전 게이트 4파일 · 워크플로 — 이 화면 작업은 web_dashboard/rule_engine 만 수정", True, "")
 
 
+def t_pr30_eztp_presets_and_menu():
+    print("\n[9] #5445·#5448·#5449·#5452 EZTP 전략 프리셋 이식 · 임계값 10,000원 표기 · 메인 좌하단 메뉴 배지·버튼")
+    import web_dashboard as wd
+    import rule_engine as re_
+    src = _read("web_dashboard.py")
+    re_src = _read("rule_engine.py")
+
+    # 1) #5445 임계값 표기 — 지수 표기(1e+04) 금지 · 천 단위 쉼표
+    check("#5445 _eztp_num_text — 10000→10,000 · 1000000→1,000,000 · 소수 유지",
+          re_._eztp_num_text(10000) == "10,000" and re_._eztp_num_text(1000000) == "1,000,000"
+          and re_._eztp_num_text(1234.5) == "1,234.5",
+          f"{re_._eztp_num_text(10000)} / {re_._eztp_num_text(1000000)}")
+    bars = [{"d": f"2026121509{i:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 100 + i,
+             "v": 1000 + i * 10, "t": 100000} for i in range(40)]
+    sel = re_.Series(bars)
+    def _ev_once(right, op="gte"):
+        row = {"id": "A", "on": True, "join": "AND", "key": "eztp",
+               "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0}, "op": op, "right": right}}}
+        nr = re_.normalize_rules({"buy": {"rows": [row]}, "sell": {"rows": []}}, strict=True)
+        return re_.eval_rows(nr["buy"]["rows"], sel, 39)["items"][0]["text"]
+    t1 = _ev_once({"kind": "value", "value": 10000, "unit": "원"})
+    t2 = _ev_once({"kind": "value", "value": 10000, "value2": 20000, "unit": "원"}, "between")
+    check("#5445 타점 차트 조건 줄 평가 문구 — '10,000원' · '10,000 ~ 20,000원' (1e+04 없음)",
+          "10,000원" in t1 and "1e" not in t1.lower() and "10,000 ~ 20,000원" in t2 and "1e" not in t2.lower(),
+          f"{t1} | {t2}")
+    check("#5445 rule_engine 에 지수 표기 포맷(,.4g) 제거 · _eztp_num_text 사용",
+          ":,.4g" not in re_src and "_eztp_num_text(rv)" in re_src and "_eztp_num_text(lo)" in re_src, "")
+
+    # 2) #5448 EZTP 라이브 프리셋 — 6탭 · 매수 13 · 매도 61 · 이름·순서·지수 배지·활성 상태
+    p = re_.eztp_presets_payload()
+    tabs = p["tabs"]
+    labels = [t["label"] for t in tabs]
+    check("#5448 EZTP 라이브 6개 탭 그대로 — 단타 · 스윙(추세눌림) · 스윙(추세돌파) · 스윙(순환매매) · 상따 · 스윙(거래대금돌파)",
+          labels == ["단타", "스윙(추세눌림)", "스윙(추세돌파)", "스윙(순환매매)", "상따", "스윙(거래대금돌파)"], str(labels))
+    per = [(len(t["buy"]), len(t["sell"])) for t in tabs]
+    check("#5448 탭별 매수·매도 개수 라이브와 일치 — (6,13) (1,12) (1,8) (2,6) (2,10) (1,12) · 합계 매수 13 · 매도 61 (감사 문서 본문 '매도 59'는 탭별 합 61과 불일치)",
+          per == [(6, 13), (1, 12), (1, 8), (2, 6), (2, 10), (1, 12)]
+          and p["counts"]["buy"] == 13 and p["counts"]["sell"] == 61 and p["counts"]["total"] == 74, str(per))
+    all_names = [x["full_name"] for x in p["strategies"]]
+    need_names = ["단타 5분봉 돌파매수 (vwma 50)", "단타 분봉 돌파매수(지수 상승)", "단타 분봉 추세선 돌파매수 12/13",
+                  "스윙눌림 추세선 눌림 매수", "스윙 추세 돌파매수", "스윙 1 차 매수", "추가매수",
+                  "돌파 상따 매수", "눌림 상따 매수", "스윙 거래대금 돌파매수",
+                  "단타 수익 일부 청산(+4% 50%물량)", "단타청산(하락반전 거래대금 감소)",
+                  "스윙눌림 손실 전량 청산(-4%)", "스윙 순환매매 추세전환 전량 청산",
+                  "상따 익일 수익 전량 청산(20%,100%물량)", "스윙 일괄 청산(전일 추세이탈 대응)"]
+    miss = [n for n in need_names if n not in all_names]
+    check("#5448 라이브에서 읽은 조건 이름 그대로 이식(탭별 6탭 매수 13·매도 61 이름 100%)", not miss and len(all_names) == 74, str(miss[:3]))
+    idx = [x["full_name"] for x in p["strategies"] if x["index"]]
+    check("#5448 지수 배지 조건 — '단타 분봉 돌파매수(지수 상승)' 1건 index=True",
+          idx == ["단타 분봉 돌파매수(지수 상승)"], str(idx))
+    check("#5448 조건식 원문 미확보는 지어내지 않음 — partial 1건(단타 5분봉 돌파매수 (vwma 50)) 외 definition=name_only · 전부 enabled=False",
+          sum(1 for x in p["strategies"] if x["definition"] == "partial") == 1
+          and sum(1 for x in p["strategies"] if x["definition"] == "name_only") == 73
+          and all(x["enabled"] is False for x in p["strategies"])
+          and all(not (r.get("rows") if isinstance(r, dict) else None) for r in [s for s in re_.eztp_preset_strategy_rows()][0]["rule_conditions"].values()), "")
+    check("#5448 라이브 화면에서 본 활성 상태 보존 — 단타 매수 (vwma 50)·추세선 12/13 = live_enabled True · 지수 상승·(vwma 200)·(vwma 100) = False",
+          (lambda m: m["단타 5분봉 돌파매수 (vwma 50)"] is True and m["단타 분봉 추세선 돌파매수 12/13"] is True
+           and m["단타 분봉 돌파매수(지수 상승)"] is False and m["단타 5분봉 추세상승(vwma 200)"] is False
+           and m["단타 5분봉 돌파매수 (vwma 100)"] is False)({x["full_name"]: x["live_enabled"] for x in p["strategies"]}), "")
+
+    # 3) 합치기 — 기존 전략 보존 · 저장 왕복 · 재실행 안전
+    d = tempfile.mkdtemp(prefix="otk_v205_pr30_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        st0 = wd.strategies_from_doc(doc, wd.resolved_settings(doc))
+        old_ids = {x["id"] for x in st0}
+        groups, merged, added = wd.eztp_preset_merge(wd.resolved_settings(doc), st0)
+        nd, errs = wd.save_config(wl, doc, {"strategy_groups": groups}, merged)
+        st1 = wd.strategies_from_doc(nd, wd.resolved_settings(nd))
+        ez = [x for x in st1 if x["id"].startswith("ez_")]
+        check("#5448 EZTP 프리셋 합치기 — 기존 전략 보존(기존 id 전부 유지) + 74개 추가 · 저장 검증 통과 · 프리셋은 전부 꺼짐",
+              not errs and added == 74 and old_ids <= {x["id"] for x in st1} and len(ez) == 74
+              and all(x["enabled"] is False for x in ez)
+              and [g["label"] for g in wd.strategy_groups_from(wd.resolved_settings(nd))][:6] == labels, str(errs)[:120])
+        groups2, merged2, added2 = wd.eztp_preset_merge(wd.resolved_settings(nd), st1)
+        check("#5448 프리셋 다시 불러오기 idempotent — 이미 있으면 추가 0 · 기존 편집 유지",
+              added2 == 0 and len(merged2) == len(st1), f"added2={added2}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    check("#5448 /api/settings 응답·POST 불러오기 배선 — eztp_presets 사양 + {eztp_preset:true} 처리",
+          '"eztp_presets": rule_engine.eztp_presets_payload()' in src
+          and 'if body.get("eztp_preset"):' in src and "def eztp_preset_merge(" in src
+          and 'id="ceEztpPresetBtn"' in src and "function ceLoadEztpPreset()" in src
+          and 'body: JSON.stringify({eztp_preset: true})' in src, "")
+
+    # 4) #5449·#5452 메인 좌하단 메뉴 — 라이브 EZTP 좌하단과 같은 배지·대상 수·+ 조건 추가·접기·카드 버튼
+    sm = src.split("function stratMiniCard(st, side, gid){", 1)[1].split("function renderStrategyTabs()", 1)[0]
+    rs = src.split("function renderStrategySummary(s){", 1)[1].split("function strategiesPayload()", 1)[0]
+    check("#5452 메인 좌하단 카드 — 수정 · 복사 · 삭제 버튼 · 활성 스위치 · 지수 배지 · 끌기 핸들(⋮⋮) 항상 표시",
+          all(k in sm for k in ('data-act="edit"', 'data-act="dup"', 'data-act="del"', '>수정<', '>복사<', '>삭제<',
+                                'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
+          and 'function stratIsIndex(' in src, "")
+    check("#5452 메인 좌하단 헤더 — 탭 매수 꺼짐 · N개 멈춤 배지 · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
+          all(k in rs for k in ('탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤', '활성 ${onCnt}/${mine.length}',
+                                '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
+                                'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body')), "")
+    check("#5452 메뉴 CSS — 카드 버튼 상시 표시(.sc-ctl inline-flex) · 배지/대상 수/접기 버튼 스타일",
+          '.strat-card .sc-ctl{display:inline-flex}' in src
+          and '.strat-card .sc-ctl{display:inline-flex!important}' in src
+          and '.strat-sec .st-badge.off' in src and '.strat-sec .st-badge.act' in src
+          and '.strat-sec .st-target' in src and '.strat-sec .st-col' in src, "")
+    check("#5341 유지 — strategyMenuStructure 단일 소스(메인 좌하단 · 전략 탭 인라인 편집 공용) + EZTP 탭별 전략 목록 필터",
+          'function strategyMenuStructure(' in src and 'const menuGrp = strategyMenuStructure(list)' in src
+          and 'const list = strategyMenuFlat(SE.list)' in src and 'strategyMenuStructure(src).forEach' in src
+          and 'const curGrp = SE.condGroup || stratGroupOf(' in src
+          and 'list.filter(st => stratGroupOf(st) === curGrp).map((st, i) =>' in src, "")
+    check("#5452 메뉴 안내문에 '몫' 단어 남지 않음(기존 #3807 회귀 방지) · 안내문 갱신",
+          '수정·복사·삭제 버튼' in rs and '몫' not in rs.split('strat-hint', 1)[1][:120], "")
+
+    # 5) #5459~#5472 좌측 레일 '조건 설정 → 조건 목록' 카드-퍼-탭 레이아웃 (라이브 참고 화면 그대로)
+    cls = src.split('id="ceCondListCol"', 1)[1].split('ce-cat-col', 1)[0]
+    check("#5459 좌측 레일 머리 — '조건 설정' · '조건 목록' · « 접기 버튼 · #ceEzCondList 카드 목록",
+          '<div class="ce-ez-title">조건 설정</div>' in cls and '<span>조건 목록</span>' in cls
+          and 'id="ceCondFold"' in cls and 'id="ceEzCondList"' in cls
+          and '«</button>' in cls and 'function ceToggleCondListFold(' in src, "")
+    ecl = src.split('function ceRenderEzCondList(){', 1)[1].split('function ceAddEzCondition(', 1)[0]
+    check("#5459 탭마다 카드 1장 — 탭 이름 + '매수 N · 매도 N' · 빨간 매수/파란 매도 배지 + 전체 이름(여러 줄) · '+ 매수 조건 추가'/'+ 매도 조건 추가' · 선택 행 노란 테두리",
+          all(k in ecl for k in ('<div class="ce-tabcard"', '<b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sells.length}</span>',
+                                'ce-cbadge ${side}', '${side === "buy" ? "매수" : "매도"}</span>', 'ce-cname', '+ 매수 조건 추가', '+ 매도 조건 추가',
+                                'ce-condrow ${side}${sel ? " sel" : ""}'))
+          and '.ce-condrow.sel{border-color:#e0b13a' in src
+          and '.ce-cname{flex:1 1 auto;min-width:0;font-size:12px;line-height:1.45;white-space:normal' in src
+          and 'function ceAddEzCondition(' in src and 'ceRenderEzCondList();' in src, "")
+    check("#5459 좌측 레일에서 기존 '전략 목록 · 연결된 매수 조건 목록 · ▲▼복사삭제' 목록은 숨기고 조건식 줄(#ceList)은 세부 칸 위 '조건식 N줄'로 이동",
+          'id="seListInline"' in cls and 'id="ceLinkedBuy"' in cls and '<div hidden>' in cls
+          and cls.count('<div hidden>') == 1
+          and src.index('<div class="ce-col-h ce-inline-h">조건식 <span class="sub" id="ceCount">') < src.index('id="ceDetail"'), "")
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
@@ -1492,6 +1625,7 @@ def main():
     t_strategy_edit_phase2()
     t_strategy_edit_phase3()
     t_strategy_tab_inline_eztp()
+    t_pr30_eztp_presets_and_menu()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
