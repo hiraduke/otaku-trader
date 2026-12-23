@@ -1346,11 +1346,12 @@ def t_ui():
                     startInBar: inBar('btnStart'), stopInBar: inBar('btnStop'), srvInBar: inBar('btnServerStop'),
                     tagGone: !document.getElementById('buildTag') && !bar.querySelector('.build-tag'),
                     hdrVerTxt: (document.getElementById('hdrVer')||{}).textContent ? document.getElementById('hdrVer').textContent.trim() : '',
+                    hdrVerVer: (document.getElementById('hdrVer')||{dataset:{}}).dataset.ver || '', hdrVerSha: (document.getElementById('hdrVer')||{dataset:{}}).dataset.sha || '',
                     barText: bar.innerText};
         })()""")
         check("#4048·#4050·#4051·#4105·#4288-3 상단 바 정리 — [실전 계좌] 경고·'실행 중' 중복 배지 제거 · 날짜 옆 중복 [v2.0.5] 배지 제거(좌측 로고 밑 MARKET TERMINAL · v2.0.5 한 곳만) · 시작/중지·서버 버튼 없음 · [체결음] 옆 시계",
               (not hdr_att["pill"]) and (not hdr_att["realWarn"]) and (not hdr_att["startInBar"]) and (not hdr_att["stopInBar"]) and (not hdr_att["srvInBar"])
-              and hdr_att["tagGone"] and hdr_att["hdrVerTxt"] == "MARKET TERMINAL · v2.0.5"
+              and hdr_att["tagGone"] and hdr_att["hdrVerTxt"] == "MARKET TERMINAL · " + hdr_att["hdrVerVer"] + " · " + hdr_att["hdrVerSha"] and hdr_att["hdrVerSha"] != "-" 
               and hdr_att["barText"].upper().count("V2.0.5") == 1
               and "a485f42" not in hdr_att["barText"] and "12-22" not in hdr_att["barText"]
               and "실전 계좌 — 실제 자금이 주문됩니다" not in hdr_att["barText"] and "실행 중 ·" not in hdr_att["barText"]
@@ -1639,7 +1640,7 @@ def t_ui():
             const ws = wm ? getComputedStyle(wm) : null, ss = sub ? getComputedStyle(sub) : null;
             const slot = document.getElementById('hdrSlot');
             const mark = document.getElementById('logoMark');
-            return {wm: wm ? wm.textContent.trim() : '', sub: sub ? sub.textContent.trim() : '',
+            return {wm: wm ? wm.textContent.trim() : '', sub: sub ? sub.textContent.trim() : '', subVer: sub ? (sub.dataset.ver || '') : '', subSha: sub ? (sub.dataset.sha || '') : '',
                     wmWeight: ws ? parseInt(ws.fontWeight, 10) : 0, wmSize: ws ? parseFloat(ws.fontSize) : 0,
                     subSize: ss ? parseFloat(ss.fontSize) : 0,
                     subW: sub ? Math.round(sub.getBoundingClientRect().width) : 0,
@@ -1650,7 +1651,7 @@ def t_ui():
         check("9번 헤더 슬롯 1줄 — OTAKU TRADER 워드마크(전체 볼드 제거로 굵기 400)",
               hdr["wm"] == "OTAKU TRADER" and hdr["wmWeight"] == 400 and hdr["wmSize"] >= 15, str(hdr)[:130])
         check("9번 헤더 슬롯 2줄 — MARKET TERMINAL · v2.0.5 작은 서브(워드마크 아래)",
-              hdr["sub"] == "MARKET TERMINAL · v2.0.5" and hdr["subTop"] and hdr["subSize"] <= 12
+              hdr["sub"] == "MARKET TERMINAL · " + hdr["subVer"] + " · " + hdr["subSha"] and hdr["subSha"] != "-" and hdr["subTop"] and hdr["subSize"] <= 12
               and hdr["subSize"] < hdr["wmSize"], str(hdr)[:130])
         check("9번 로고 심볼 자리 + 우측 버전 배지 박스 제거", hdr["mark"] and not hdr["badge"] and hdr["slotH"] >= 44,
               str({k: hdr[k] for k in ("mark", "badge", "slotH")}))
@@ -2231,9 +2232,9 @@ def t_ui():
               and ly2["edW"] == ly0["edW"] and ly2["pbW"] == ly0["pbW"],
               f"{ly1['pbH']}→{ly2['pbH']}")
 
-        bt = pg.evaluate("(() => { const bar=document.querySelector('.topbar.topbar1'); const el=document.getElementById('buildTag'); const hv=document.getElementById('hdrVer'); return {tag: !!el, inBar: !!(bar && bar.querySelector('.build-tag')), ver: hv ? hv.textContent.trim() : '', verCount: bar ? (bar.innerText.toUpperCase().split('V2.0.5').length - 1) : 0}; })()")
-        check("#4288-3 날짜 옆 중복 [v2.0.5] 배지 제거 — 상단 바 버전 표시는 좌측 로고 밑 MARKET TERMINAL · v2.0.5 한 곳만",
-              (not bt["tag"]) and (not bt["inBar"]) and bt["ver"] == "MARKET TERMINAL · v2.0.5" and bt["verCount"] == 1, str(bt))
+        bt = pg.evaluate("(() => { const bar=document.querySelector('.topbar.topbar1'); const el=document.getElementById('buildTag'); const hv=document.getElementById('hdrVer'); return {tag: !!el, inBar: !!(bar && bar.querySelector('.build-tag')), ver: hv ? hv.textContent.trim() : '', verD: hv ? (hv.dataset.ver || '') : '', sha: hv ? (hv.dataset.sha || '') : '', verCount: bar ? (bar.innerText.toUpperCase().split('V2.0.5').length - 1) : 0}; })()")
+        check("#4288-3 날짜 옆 중복 [v2.0.5] 배지 제거 — 상단 바 버전 표시는 좌측 로고 밑 MARKET TERMINAL · v2.0.5 · 커밋 한 곳만",
+              (not bt["tag"]) and (not bt["inBar"]) and bt["ver"] == "MARKET TERMINAL · " + bt["verD"] + " · " + bt["sha"] and bt["sha"] != "-" and bt["verCount"] == 1, str(bt))
         pg.evaluate("showPage('main')")
         time.sleep(0.5)
 

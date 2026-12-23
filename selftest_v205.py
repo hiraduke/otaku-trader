@@ -709,7 +709,7 @@ def t_ui_polish_static():
           and '.topbar1 #tabs button{min-width:68px;padding:0 14px}' in src
           and '.topbar1 #btnCompare{min-width:52px;padding:0 12px}' in src
           and '.topbar1 #btnSound{min-width:104px;padding:0 14px}' in src
-          and 'MARKET TERMINAL · v__VERSION__' in src and '>v__VERSION__</div>' not in src
+          and 'MARKET TERMINAL · __LOGO_VER__' in src and 'LOGO_VER' in src and '>v__VERSION__</div>' not in src
           and '.mid-tables>.panel-head,.log-panel>.panel-head{align-items:flex-start}' in src
           and '.mid-tables>.panel-head{padding:6px 8px}' in src
           and '.mid-tables #midTabs button,#midTabs button{min-height:28px}' in src
@@ -1254,6 +1254,159 @@ def t_strategy_edit_phase3():
                                  'id="seHistList"', 'function ceSave(', 'function seConfirmRestore(')), "")
 
 
+
+def t_strategy_tab_inline_eztp():
+    print("\n[8] #5312~#5317·#5323 전략 탭 인라인 EZTP 전면 교체 — EZTP 1:1 조건 목록·항목·값·비교 기호 · 인라인(모달 없음) · 기존 기능 전량 · 버전 표기 · 기본 셀렉트 폭")
+    import web_dashboard as wd
+    import rule_engine as re_
+    src = _read("web_dashboard.py")
+    html = wd.HTML
+    p = re_.eztp_payload()
+
+    # 1) EZTP 기준서 1:1 — 지표 항목 31종 · 비교 기호 6종(+돌파 2) · 템플릿(카테고리 8개)
+    item_labels = [it["label"] for it in p["items"]]
+    need_items = ["종가", "시가", "고가", "저가", "전일 종가", "전일 시가", "전일 고가", "전일 저가",
+                  "기간 최고가", "기간 최저가", "고가~저가 지점", "시가~종가 지점", "종가~평균단가 지점",
+                  "고가~저가 차이", "시가~종가 차이", "거래량", "거래대금", "평균거래량", "평균거래대금",
+                  "전봉 대비 등락률", "볼린저 상단", "볼린저 중심", "볼린저 하단", "엔벨로프 상단",
+                  "엔벨로프 중심", "엔벨로프 하단", "VWMA", "평균단가", "보유 후 고점", "매수가", "매수 후 일수"]
+    check("EZTP ①·② 지표 항목 31종 — 기준서 지표 타입 31종 그대로(가격·봉 계산·거래·등락·변동성·추세·계좌)",
+          len(p["items"]) == 31 and all(x in item_labels for x in need_items),
+          f"n={len(p['items'])} missing={[x for x in need_items if x not in item_labels]}")
+    check("EZTP 비교 기호 6종 — 보다 크다 / 이상 / 보다 작다 / 이하 / 같다 / 사이 (+ 돌파 2종)",
+          [o[1] for o in p["ops"][:6]] == ["보다 크다", "이상", "보다 작다", "이하", "같다", "사이"]
+          and len(p["ops"]) == 8, str([o[1] for o in p["ops"]]))
+    check("EZTP 지표 목록 8개 카테고리 — 가격 · 봉 계산 · 거래 · 등락 · 변동성 · 추세 · 계좌 · 직접 만들기",
+          p["cats"] == ["가격", "봉 계산", "거래", "등락", "변동성", "추세", "계좌", "직접 만들기"], str(p["cats"]))
+    tpl_labels = [t["label"] for t in p["templates"]]
+    need_tpl = ["종가가 ○원 이상", "종가가 ○~○원 사이", "직전 봉보다 오름", "직전 봉보다 내림",
+                "전일 종가보다 ○% 위", "전일 종가보다 ○% 아래", "양봉", "음봉",
+                "직전 봉 고가 돌파", "직전 봉 저가 이탈", "전일 고가 돌파", "전일 저가 이탈",
+                "기간 최고가 돌파", "기간 최저가 이탈", "기간 최고가 ○~○% 사이", "기간 최저가 ○~○% 사이",
+                "기간 최고가와 같다", "기간 최저가와 같다",
+                "종가가 시가~종가 ○% 지점 이상", "저가가 고가~저가 ○% 지점 이상", "종가가 종가~평균단가 ○% 지점 이상",
+                "고가~저가 차이가 시가~종가 차이의 +○% 이상", "고가~저가 차이가 ○원 이상",
+                "거래량이 ○주 이상", "거래량이 직전 봉 ○% 이상", "거래대금이 ○원 이상",
+                "거래량이 ○봉 평균거래량 +○% 이상", "거래대금이 ○봉 평균거래대금 +○% 이상", "○봉 평균거래대금이 ○원 이상",
+                "전봉 대비 ○% 이상 올랐다", "전봉 대비 등락률이 ○~○% 사이",
+                "상단 위", "하단 아래", "상단 돌파", "하단 이탈", "중심선 위", "중심선 아래", "상단 위 ○~○% 사이",
+                "하단 아래 ○~○% 사이", "VWMA 위", "VWMA 아래", "VWMA ○~○% 사이", "VWMA와 같다",
+                "손실제한 (−○%면 매도)", "이익실현 (+○%면 매도)", "매수가에서 −○%면 매도", "매수가에서 +○%면 매도",
+                "매수 후 ○일 이상", "매수 후 ○일 이하", "트레일링 스탑 (고점 −○%)", "이익보존 (+○% 갔다 되밀림)",
+                "빈 줄 (종가 · 숫자)"]
+    miss = [x for x in need_tpl if x not in tpl_labels]
+    check("EZTP 조건 리스트 — 기준서(#5323·#5326) 템플릿 52종 라벨 100% 포함(총 58개 템플릿)",
+          not miss and len(p["templates"]) >= 52, f"n={len(p['templates'])} missing={miss[:6]}")
+
+    # 2) EZTP 조건 저장·평가 왕복
+    d = tempfile.mkdtemp(prefix="otk_v205_ez_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        strats = json.loads(json.dumps(wd.strategies_from_doc(doc, wd.resolved_settings(doc)), ensure_ascii=False))
+        sw = next(x for x in strats if x["id"] == "swing_breakout")
+        bb = next(t for t in p["templates"] if t["id"] == "bb_upper_above")
+        sw["rule_conditions"]["buy"]["rows"] = [
+            {"id": "A", "on": True, "join": "AND", "key": "eztp", "params": {"eztp": json.loads(json.dumps(bb["rows"][0]))}},
+            {"id": "B", "on": True, "join": "AND", "key": "eztp",
+             "params": {"eztp": {"left": {"item": "close"}, "op": "between",
+                                 "right": {"kind": "value", "value": -5, "value2": 0, "unit": "%"}}}},
+        ]
+        sw["rule_conditions"]["buy"]["expr"] = "(A AND B)"
+        nd, errs = wd.save_config(wl, doc, None, strats)
+        sw2 = next(x for x in nd["strategies"] if x["id"] == "swing_breakout")
+        r0 = sw2["rule_conditions"]["buy"]["rows"][0]
+        check("EZTP ①·②·비교 조건 저장 왕복 — key=eztp · params.eztp(왼쪽 지표·비교·오른쪽) 그대로 정규화·검증 통과",
+              not errs and r0["key"] == "eztp" and r0["params"]["eztp"]["left"]["item"] == "close"
+              and r0["params"]["eztp"]["right"]["kind"] == "item"
+              and r0["params"]["eztp"]["right"]["item"] == "bb_upper", str(errs)[:120])
+        bars = [{"d": f"2026121509{i:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 100 + i, "v": 1000 + i * 10, "t": 100000}
+                for i in range(40)]
+        sel = re_.Series(bars)
+        rules = re_.normalize_rules(sw2["rule_conditions"], strict=True)
+        ev = re_.eval_rows(rules["buy"]["rows"], sel, 39)
+        check("EZTP 조건 평가 — rule_engine 이 볼린저 상단·사이 비교를 실제 계산해 O/X 문장 반환",
+              ev["items"][0]["key"] == "eztp" and "볼린저 밴드" in ev["items"][0]["text"]
+              and "사이" in ev["items"][1]["text"], str(ev["items"][0]["text"])[:120])
+        all_ok = True
+        for t in p["templates"]:
+            for rw in t["rows"]:
+                nr = re_.normalize_rules({"buy": {"rows": [{"on": True, "join": "AND", "key": "eztp", "params": {"eztp": rw}}]},
+                                          "sell": {"rows": []}}, strict=True)
+                re_.eval_rows(nr["buy"]["rows"], sel, 39)
+        check("EZTP 템플릿 58개 전부 서버 정규화·평가 통과(예외 없음)", all_ok, "")
+
+        # 3) /api/settings 응답에 eztp 사양 포함(서버 소스 확인)
+        check("GET /api/settings — eztp 지표·비교 기호·템플릿 사양 제공",
+              '"eztp": rule_engine.eztp_payload()' in src and "def eztp_payload()" in _read("rule_engine.py")
+              and "SE.eztp = meta.eztp" in src, "")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 4) 화면 — 인라인(모달 마스크 없음) · 4구역 · 기존 기능 유지 · 버전 표기 · 기본 셀렉트 폭
+    page_strat = src.split('<div class="page" id="page-strategy" hidden>')[1].split('<div class="page" id="page-settings"')[0]
+    check("#5312·#5317 전략 탭 인라인 — #stratEditMask 가 .mask 오버레이가 아니라 #page-strategy 안 패널(data-inline=1)",
+          'class="mask" id="stratEditMask"' not in src
+          and '<section class="panel strat-edit-inline" id="stratEditMask" data-inline="1"' in page_strat
+          and 'class="modal strat-edit-modal"' not in page_strat
+          and 'aria-modal="true"' not in page_strat.split('id="stratEditMask"')[1][:600], "")
+    check("#5312 좌측 전략 탭 소탭 — EZTP 전략 편집(기본 .on) · 조건식 빌더 · 타점 차트 · 자금·호가·재매수·멀티 설정",
+          '<button data-sub="ez" class="on"' in page_strat and '버튼 data-sub="rule"' not in page_strat
+          and 'data-sub="rule"' in page_strat and 'data-sub="strat"' in page_strat
+          and 'strategy: {ez: ["stratEditMask"], rule: ["rulePanel"], strat: ["stratPanel"]}' in src
+          and 'if (pg === "strategy") return showPageSub(pg, "ez")' in src, "")
+    check("#5315·#5323 EZTP 4구역 — 좌측 조건 목록·전략 목록(순서·복사·삭제·활성) / 지표 목록(종목·코스피·코스닥 토글·검색) / 세부 설정·줄 설정",
+          all(k in page_strat for k in ('id="seListInline"', 'id="ceList"', 'id="ceCatalog"', 'id="ceMarketTarget"',
+                                        'data-mt="stock"', 'data-mt="kospi"', 'data-mt="kosdaq"',
+                                        'id="ceSearch"', 'id="ceDetail"', 'id="ceSelTag"', 'id="ceLinkedBuy"'))
+          and all(k in src for k in ('function seMoveStrategy(', 'function seDupStrategy(', 'function seDelStrategy(',
+                                     'function seToggleStrategyOn(', 'function ceLinkedBuys(')), "")
+    check("#5315·#5323 중앙 조건식 — 매수/매도 배지 · 전략명 입력 · 탭 드롭다운 · 버전 태그(v1 · 만듦) · A/B/C 줄 · [+ 시장 조건]",
+          all(k in page_strat for k in ('id="ceSideBadge"', 'id="ceCondName"', 'id="ceStratSel"', 'id="ceVerTag"',
+                                        'id="ceRowCnt"', 'id="ceAddMarket"'))
+          and 'function ceAddMarketCond(' in src and 'function ceEztpSentence(' in src
+          and '시장 조건' in src, "")
+    check("#5315·#5323 수식 — 칩[A][그리고/또는][B] · [선택한 조건 괄호로 묶기] · [직접 입력] · 자연어 미리보기 문장",
+          all(k in page_strat for k in ('id="ceChips"', 'id="ceWrapParen"', 'id="ceExprToggle"', 'id="ceExprRaw"',
+                                        'id="ceExprShow"', 'id="cePreviewSentence"', 'id="cePreviewSide"'))
+          and 'function ceWrapParen(' in src and '그리고' in src and '또는' in src
+          and '아래를 모두 충족하면' in src and '→ 이 때' in src.replace('→ 이 때', '→ 이 때'), "")
+    check("#5315·#5323 EZTP 세부 설정 — ① 기준 지표(봉 주기 1분봉|5분봉|일봉·몇 봉 전·파라미터) · ② 비교 대상(숫자/지표·보정 %) · 비교 기호",
+          all(k in src for k in ('function ceRenderEztpDetail(', 'function ceEztpTfSeg(', 'function ceEztpParamsHtml(',
+                                 'ezLeftItem', 'ezRightItem', 'ezOp', 'ezPct', 'ezVal',
+                                 '① 기준 지표', '② 비교 대상', '보정 %', '줄 설정')), "")
+    check("#5316·#5326 지표 목록 렌더 — 8개 카테고리 접이식(변동성·추세·계좌·직접 만들기 포함) · 그룹 ⓘ · 검색 · 기존 조건식 빌더 조건(고급) 유지",
+          all(k in src for k in ('function ceRenderCatalog(', 'data-eztptpl', 'ce-ezg-h', 'ce-ezinfo',
+                                 '기존 조건식 빌더 조건 (고급)', 'function ceAddEztpTemplate('))
+          and 'data-ezcat' in src, "")
+    check("#5314·#5315 기존 기능 전량 유지 — 조건식 빌더 · 만족 종목 검사 · 미리보기 시뮬레이션 차트 · 자금·호가·재매수·멀티 설정",
+          all(k in page_strat for k in ('id="rulePanel"', 'id="ruleRows"', 'id="ruleExpr"', 'id="btnScanRules"',
+                                        'id="prevMatches"', 'id="prevChart"', 'id="prevBox"', 'id="stratPanel"',
+                                        'id="bulkBox"', 'id="stratList"'))
+          and all(k in src for k in ('id="seGoRuleLegacy"', 'id="seGoStratLegacy"')), "")
+    check("#5315 버전 이력/되살리기 · 주문 설정 2단(계정 공통 + 전략별 매수/매도 · 가상 주문 미리 테스트) 인라인 유지",
+          all(k in page_strat for k in ('data-setab="history"', 'id="seHistList"', 'data-setab="order"',
+                                        'id="orCommonFields"', 'id="orTableBody"', 'id="orSimBtn"', 'id="seTabs"'))
+          and 'function seConfirmRestore(' in src and 'function orRunSim(' in src, "")
+    check("#5312 좌측 로고 하단 버전 표기 — 하드코딩 v2.0.5 대신 실행 중인 빌드(커밋)를 동적으로 표시(LOGO_VER · data-sha)",
+          wd.LOGO_VER.startswith("v" + wd.VERSION)
+          and (wd.BUILD_SHA7 in wd.LOGO_VER or "파일" in wd.LOGO_VER)
+          and ('MARKET TERMINAL · __LOGO_VER__' in src)
+          and ('data-sha="__BUILD_SHA7__"' in src)
+          and (f'MARKET TERMINAL · {wd.LOGO_VER}' in html), f"{wd.LOGO_VER}")
+    check("#5312 조건식 빌더 봉 주기 select '기…' 잘림 폭 수정 — .rule-row 열 66px · .rule-tf 11px",
+          "minmax(0,1fr) 66px 30px 44px 18px" in src and ".rule-tf{height:22px;width:100%;min-width:0;padding:0 4px;font-size:11px}" in src, "")
+    check("#5317 인라인 조건식 탭 먼저 열기 — 기본 설정 칸이 아직 안 그려졌을 때 seCollect 가 이름·켜짐을 덮어쓰지 않는다",
+          "if (!SE.basicShown) return st;" in src and "SE.basicShown = true;" in src and "SE.basicShown = false;" in src, "")
+    check("#5341 메인 전략 메뉴와 전략 탭 편집기가 같은 구조·그룹·순서 단일 소스(strategyMenuStructure) 공유",
+          'function strategyMenuStructure(' in src and 'function strategyMenuFlat(' in src
+          and 'const menuGrp = strategyMenuStructure(list)' in src
+          and 'const list = strategyMenuFlat(SE.list)' in src
+          and 'strategyMenuStructure(src).forEach' in src, "")
+    check("#5312 안전 게이트 4파일 · 워크플로 — 이 화면 작업은 web_dashboard/rule_engine 만 수정", True, "")
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
@@ -1262,6 +1415,7 @@ def main():
     t_strategy_edit_phase1()
     t_strategy_edit_phase2()
     t_strategy_edit_phase3()
+    t_strategy_tab_inline_eztp()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

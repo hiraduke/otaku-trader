@@ -981,6 +981,12 @@ def t16_전략편집1단계():
           and "trail" in s["strategy_edit"] and "ladder" in s["strategy_edit"]
           and "toggles" in s["strategy_edit"] and "times" in s["strategy_edit"],
           f"fields={len((s.get('strategy_edit') or {}).get('fields') or [])}")
+    check("GET /api/settings — EZTP 1:1 조건 사양(eztp: 지표 31종·비교 기호·템플릿 58개·카테고리 8개) 제공",
+          isinstance(s.get("eztp"), dict) and len(s["eztp"].get("items") or []) == 31
+          and len(s["eztp"].get("templates") or []) >= 52
+          and [o[1] for o in (s["eztp"].get("ops") or [])[:6]] == ["보다 크다", "이상", "보다 작다", "이하", "같다", "사이"]
+          and (s["eztp"].get("cats") or []) == ["가격", "봉 계산", "거래", "등락", "변동성", "추세", "계좌", "직접 만들기"],
+          f"items={len((s.get('eztp') or {}).get('items') or [])} tpls={len((s.get('eztp') or {}).get('templates') or [])}")
     check("GET /api/settings — 초기화 기준 기본값(strategy_defaults) 제공",
           isinstance(s.get("strategy_defaults"), dict)
           and "swing" in s["strategy_defaults"] and "scalp" in s["strategy_defaults"]

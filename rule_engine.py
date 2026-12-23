@@ -1019,6 +1019,474 @@ def _op_param(label="조건", default=">="):
     return {"k": "op", "label": label, "type": "op", "def": default}
 
 
+# ------------------------------------------------------------------ EZTP 1:1 조건 모델 (기준서 2026-12-22)
+# EZTP `조건 설정` 지표 목록·항목(①·②)·값·비교 기호를 그대로 옮긴 조건 모델이다.
+#  · ① 왼쪽 지표(left item) : EZTP_ITEMS 31종 (가격·봉 계산·거래·등락·변동성·추세·계좌)
+#  · 비교(op)               : 보다 크다/이상/보다 작다/이하/같다/사이 (+ 상향돌파/하향이탈)
+#  · ② 오른쪽               : 숫자(값) 또는 다른 지표(+ 보정 %)
+# 기존 CATALOG 조건(key 변경 없음)과 같은 rule_conditions rows 안에 함께 저장된다.
+EZTP_TF_OPTIONS = [["1m", "1분봉"], ["5m", "5분봉"], ["1d", "일봉"]]
+EZTP_TF_ALIAS = {"", "1d", "1m", "5m", "15m", "1d", "1w", "daily", "day", "min1", "min5"}
+EZTP_OPS = [
+    ["gt", "보다 크다"], ["gte", "이상"], ["lt", "보다 작다"],
+    ["lte", "이하"], ["eq", "같다"], ["between", "사이"],
+    ["cross_up", "상향돌파"], ["cross_down", "하향이탈"],
+]
+EZTP_OP_KR = dict(EZTP_OPS)
+EZTP_OP_SYM = {"gt": ">", "gte": "≥", "lt": "<", "lte": "≤", "eq": "=",
+               "between": "사이", "cross_up": "상향돌파", "cross_down": "하향이탈"}
+
+_EZTP_PERIOD = {"k": "period", "label": "기간", "type": "int", "def": 20, "min": 2, "max": 500, "unit": "봉"}
+_EZTP_SD = {"k": "stdDev", "label": "배수", "type": "num", "def": 2.0, "min": 0.1, "max": 10.0, "step": 0.1}
+_EZTP_PCT = {"k": "percent", "label": "퍼센트", "type": "num", "def": 6.0, "min": 0.1, "max": 100.0, "step": 0.5, "unit": "%"}
+_EZTP_POINT = {"k": "point", "label": "지점", "type": "num", "def": 50.0, "min": 0.0, "max": 100.0, "step": 1.0, "unit": "%"}
+_EZTP_RSTART = {"k": "rangeStart", "label": "시작", "type": "int", "def": 20, "min": 0, "max": 500, "unit": "봉 전"}
+_EZTP_REND = {"k": "barsAgo", "label": "끝", "type": "int", "def": 1, "min": 0, "max": 500, "unit": "봉 전"}
+_EZTP_MATYPE = {"k": "maType", "label": "이동평균", "type": "select", "def": "sma",
+                "options": [["sma", "단순"], ["ema", "지수"]]}
+_EZTP_BUYCOND = {"k": "buyConditionId", "label": "매수 조건", "type": "select", "def": "", "options": []}
+
+EZTP_ITEMS = [
+    # 가격
+    {"key": "close", "label": "종가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "open", "label": "시가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "high", "label": "고가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "low", "label": "저가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "prev_close", "label": "전일 종가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "prev_open", "label": "전일 시가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "prev_high", "label": "전일 고가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "prev_low", "label": "전일 저가", "cat": "가격", "unit": "원", "params": []},
+    {"key": "period_high", "label": "기간 최고가", "cat": "가격", "unit": "원",
+     "params": [_EZTP_RSTART, _EZTP_REND]},
+    {"key": "period_low", "label": "기간 최저가", "cat": "가격", "unit": "원",
+     "params": [_EZTP_RSTART, _EZTP_REND]},
+    # 봉 계산
+    {"key": "high_low_point", "label": "고가~저가 지점", "cat": "봉 계산", "unit": "원", "params": [_EZTP_POINT]},
+    {"key": "open_close_point", "label": "시가~종가 지점", "cat": "봉 계산", "unit": "원", "params": [_EZTP_POINT]},
+    {"key": "close_avg_point", "label": "종가~평균단가 지점", "cat": "봉 계산", "unit": "원", "params": [_EZTP_POINT]},
+    {"key": "high_low_diff", "label": "고가~저가 차이", "cat": "봉 계산", "unit": "원", "params": []},
+    {"key": "open_close_diff", "label": "시가~종가 차이", "cat": "봉 계산", "unit": "원", "params": []},
+    # 거래
+    {"key": "volume", "label": "거래량", "cat": "거래", "unit": "주", "params": []},
+    {"key": "trade_value", "label": "거래대금", "cat": "거래", "unit": "원", "params": []},
+    {"key": "avg_volume", "label": "평균거래량", "cat": "거래", "unit": "주", "params": [_EZTP_PERIOD]},
+    {"key": "avg_trade_value", "label": "평균거래대금", "cat": "거래", "unit": "원", "params": [_EZTP_PERIOD]},
+    # 등락
+    {"key": "change_pct", "label": "전봉 대비 등락률", "cat": "등락", "unit": "%", "params": []},
+    # 변동성
+    {"key": "bb_upper", "label": "볼린저 상단", "cat": "변동성", "unit": "원", "params": [_EZTP_PERIOD, _EZTP_SD]},
+    {"key": "bb_mid", "label": "볼린저 중심", "cat": "변동성", "unit": "원", "params": [_EZTP_PERIOD, _EZTP_SD]},
+    {"key": "bb_lower", "label": "볼린저 하단", "cat": "변동성", "unit": "원", "params": [_EZTP_PERIOD, _EZTP_SD]},
+    # 추세
+    {"key": "env_upper", "label": "엔벨로프 상단", "cat": "추세", "unit": "원", "params": [_EZTP_PERIOD, _EZTP_PCT, _EZTP_MATYPE]},
+    {"key": "env_mid", "label": "엔벨로프 중심", "cat": "추세", "unit": "원", "params": [_EZTP_PERIOD, _EZTP_PCT, _EZTP_MATYPE]},
+    {"key": "env_lower", "label": "엔벨로프 하단", "cat": "추세", "unit": "원", "params": [_EZTP_PERIOD, _EZTP_PCT, _EZTP_MATYPE]},
+    {"key": "vwma", "label": "VWMA", "cat": "추세", "unit": "원", "params": [_EZTP_PERIOD]},
+    # 계좌
+    {"key": "avg_price", "label": "평균단가", "cat": "계좌", "unit": "원", "params": []},
+    {"key": "holding_peak", "label": "보유 후 고점", "cat": "계좌", "unit": "원", "params": []},
+    {"key": "buy_price", "label": "매수가", "cat": "계좌", "unit": "원", "params": [_EZTP_BUYCOND]},
+    {"key": "days_since_buy", "label": "매수 후 일수", "cat": "계좌", "unit": "일", "params": [_EZTP_BUYCOND]},
+]
+EZTP_ITEM_BY_KEY = {it["key"]: it for it in EZTP_ITEMS}
+EZTP_ITEM_LABEL = {it["key"]: it["label"] for it in EZTP_ITEMS}
+EZTP_CATS = ["가격", "봉 계산", "거래", "등락", "변동성", "추세", "계좌", "직접 만들기"]
+
+
+def _ez_tpl(tid, cat, group, label, rows):
+    return {"id": tid, "cat": cat, "group": group, "label": label, "rows": rows}
+
+
+def _ez_row(left, op, right=None, **right_kw):
+    r = {"left": (left if isinstance(left, dict) else {"item": left}), "op": op, "right": dict(right or {})}
+    r["right"].update(right_kw)
+    return r
+
+
+def _ez_l(item, offset=0, **params):
+    d = {"item": item}
+    if offset:
+        d["offset"] = offset
+    if params:
+        d["params"] = params
+    return d
+
+
+def _ez_v(value, unit="원", value2=None):
+    d = {"kind": "value", "value": value, "unit": unit}
+    if value2 is not None:
+        d["value2"] = value2
+    return d
+
+
+# EZTP `지표 목록` 템플릿 — 기준서 §2-3 / 번들 Wre 순서 그대로 (쌍은 두 버튼으로 나눠 각각 둔다)
+EZTP_TEMPLATES = [
+    # --- 가격 / 종가
+    _ez_tpl("close_gte", "가격", "종가", "종가가 ○원 이상", [_ez_row(_ez_l("close"), "gte", _ez_v(10000, "원"))]),
+    _ez_tpl("close_between", "가격", "종가", "종가가 ○~○원 사이", [_ez_row(_ez_l("close"), "between", _ez_v(5000, "원", 10000))]),
+    _ez_tpl("close_up_prev", "가격", "종가", "직전 봉보다 오름", [_ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "close", "offset": 1})]),
+    _ez_tpl("close_down_prev", "가격", "종가", "직전 봉보다 내림", [_ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "close", "offset": 1})]),
+    _ez_tpl("close_above_prev_close", "가격", "종가", "전일 종가보다 ○% 위", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "prev_close", "pct": 0})]),
+    _ez_tpl("close_below_prev_close", "가격", "종가", "전일 종가보다 ○% 아래", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "prev_close", "pct": 0})]),
+    # --- 가격 / 시가 · 고가 · 저가
+    _ez_tpl("yang", "가격", "시가 · 고가 · 저가", "양봉", [_ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "open"})]),
+    _ez_tpl("eum", "가격", "시가 · 고가 · 저가", "음봉", [_ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "open"})]),
+    _ez_tpl("break_prev_high", "가격", "시가 · 고가 · 저가", "직전 봉 고가 돌파", [_ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "high", "offset": 1})]),
+    _ez_tpl("break_prev_low", "가격", "시가 · 고가 · 저가", "직전 봉 저가 이탈", [_ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "low", "offset": 1})]),
+    _ez_tpl("break_prev_day_high", "가격", "시가 · 고가 · 저가", "전일 고가 돌파", [_ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "prev_high"})]),
+    _ez_tpl("break_prev_day_low", "가격", "시가 · 고가 · 저가", "전일 저가 이탈", [_ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "prev_low"})]),
+    # --- 가격 / 기간 최고가 · 기간 최저가
+    _ez_tpl("break_period_high", "가격", "기간 최고가 · 기간 최저가", "기간 최고가 돌파", [_ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "period_high"})]),
+    _ez_tpl("break_period_low", "가격", "기간 최고가 · 기간 최저가", "기간 최저가 이탈", [_ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "period_low"})]),
+    _ez_tpl("period_high_band", "가격", "기간 최고가 · 기간 최저가", "기간 최고가 ○~○% 사이", [_ez_row(_ez_l("close"), "between", {"kind": "item", "item": "period_high", "pct": -5, "pct2": 0})]),
+    _ez_tpl("period_low_band", "가격", "기간 최고가 · 기간 최저가", "기간 최저가 ○~○% 사이", [_ez_row(_ez_l("close"), "between", {"kind": "item", "item": "period_low", "pct": 0, "pct2": 5})]),
+    _ez_tpl("period_high_eq", "가격", "기간 최고가 · 기간 최저가", "기간 최고가와 같다", [_ez_row(_ez_l("close"), "eq", {"kind": "item", "item": "period_high"})]),
+    _ez_tpl("period_low_eq", "가격", "기간 최고가 · 기간 최저가", "기간 최저가와 같다", [_ez_row(_ez_l("close"), "eq", {"kind": "item", "item": "period_low"})]),
+    # --- 봉 계산
+    _ez_tpl("open_close_point", "봉 계산", "고가~저가 지점 · 시가~종가 지점", "종가가 시가~종가 ○% 지점 이상", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "open_close_point"})]),
+    _ez_tpl("high_low_point", "봉 계산", "고가~저가 지점 · 시가~종가 지점", "저가가 고가~저가 ○% 지점 이상", [_ez_row(_ez_l("low"), "gte", {"kind": "item", "item": "high_low_point"})]),
+    _ez_tpl("close_avg_point", "봉 계산", "종가~평균단가 지점", "종가가 종가~평균단가 ○% 지점 이상", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "close_avg_point"})]),
+    _ez_tpl("diff_ratio", "봉 계산", "고가~저가 차이 · 시가~종가 차이", "고가~저가 차이가 시가~종가 차이의 +○% 이상", [_ez_row(_ez_l("high_low_diff"), "gte", {"kind": "item", "item": "open_close_diff", "pct": 0})]),
+    _ez_tpl("diff_gte", "봉 계산", "고가~저가 차이 · 시가~종가 차이", "고가~저가 차이가 ○원 이상", [_ez_row(_ez_l("high_low_diff"), "gte", _ez_v(500, "원"))]),
+    # --- 거래
+    _ez_tpl("volume_gte", "거래", "거래량 · 거래대금", "거래량이 ○주 이상", [_ez_row(_ez_l("volume"), "gte", _ez_v(100000, "주"))]),
+    _ez_tpl("volume_prev_pct", "거래", "거래량 · 거래대금", "거래량이 직전 봉 ○% 이상", [_ez_row(_ez_l("volume"), "gte", {"kind": "item", "item": "volume", "offset": 1, "pct": 0})]),
+    _ez_tpl("trade_value_gte", "거래", "거래량 · 거래대금", "거래대금이 ○원 이상", [_ez_row(_ez_l("trade_value"), "gte", _ez_v(1000000000, "원"))]),
+    _ez_tpl("volume_avg_pct", "거래", "평균거래량 · 평균거래대금", "거래량이 ○봉 평균거래량 +○% 이상", [_ez_row(_ez_l("volume"), "gte", {"kind": "item", "item": "avg_volume", "pct": 0})]),
+    _ez_tpl("trade_value_avg_pct", "거래", "평균거래량 · 평균거래대금", "거래대금이 ○봉 평균거래대금 +○% 이상", [_ez_row(_ez_l("trade_value"), "gte", {"kind": "item", "item": "avg_trade_value", "pct": 0})]),
+    _ez_tpl("avg_trade_value_gte", "거래", "평균거래량 · 평균거래대금", "○봉 평균거래대금이 ○원 이상", [_ez_row(_ez_l("avg_trade_value"), "gte", _ez_v(1000000000, "원"))]),
+    # --- 등락
+    _ez_tpl("change_gte", "등락", "전봉 대비 등락률", "전봉 대비 ○% 이상 올랐다", [_ez_row(_ez_l("change_pct"), "gte", _ez_v(5, "%"))]),
+    _ez_tpl("change_between", "등락", "전봉 대비 등락률", "전봉 대비 등락률이 ○~○% 사이", [_ez_row(_ez_l("change_pct"), "between", _ez_v(-3, "%", 3))]),
+    # --- 변동성 / 볼린저 밴드
+    _ez_tpl("bb_upper_above", "변동성", "볼린저 밴드", "상단 위", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "bb_upper"})]),
+    _ez_tpl("bb_lower_below", "변동성", "볼린저 밴드", "하단 아래", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "bb_lower"})]),
+    _ez_tpl("bb_upper_cross", "변동성", "볼린저 밴드", "상단 돌파", [
+        _ez_row(_ez_l("close", offset=1), "lte", {"kind": "item", "item": "bb_upper", "offset": 1}),
+        _ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "bb_upper"})]),
+    _ez_tpl("bb_lower_cross", "변동성", "볼린저 밴드", "하단 이탈", [
+        _ez_row(_ez_l("close", offset=1), "gte", {"kind": "item", "item": "bb_lower", "offset": 1}),
+        _ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "bb_lower"})]),
+    _ez_tpl("bb_mid_above", "변동성", "볼린저 밴드", "중심선 위", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "bb_mid"})]),
+    _ez_tpl("bb_mid_below", "변동성", "볼린저 밴드", "중심선 아래", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "bb_mid"})]),
+    _ez_tpl("bb_upper_band", "변동성", "볼린저 밴드", "상단 위 ○~○% 사이", [_ez_row(_ez_l("close"), "between", {"kind": "item", "item": "bb_upper", "pct": 0, "pct2": 5})]),
+    # --- 추세 / 엔벨로프
+    _ez_tpl("env_upper_above", "추세", "엔벨로프", "상단 위", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "env_upper"})]),
+    _ez_tpl("env_lower_below", "추세", "엔벨로프", "하단 아래", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "env_lower"})]),
+    _ez_tpl("env_upper_cross", "추세", "엔벨로프", "상단 돌파", [
+        _ez_row(_ez_l("close", offset=1), "lte", {"kind": "item", "item": "env_upper", "offset": 1}),
+        _ez_row(_ez_l("close"), "gt", {"kind": "item", "item": "env_upper"})]),
+    _ez_tpl("env_lower_cross", "추세", "엔벨로프", "하단 이탈", [
+        _ez_row(_ez_l("close", offset=1), "gte", {"kind": "item", "item": "env_lower", "offset": 1}),
+        _ez_row(_ez_l("close"), "lt", {"kind": "item", "item": "env_lower"})]),
+    _ez_tpl("env_mid_above", "추세", "엔벨로프", "중심선 위", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "env_mid"})]),
+    _ez_tpl("env_mid_below", "추세", "엔벨로프", "중심선 아래", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "env_mid"})]),
+    _ez_tpl("env_lower_band", "추세", "엔벨로프", "하단 아래 ○~○% 사이", [_ez_row(_ez_l("close"), "between", {"kind": "item", "item": "env_lower", "pct": -5, "pct2": 0})]),
+    # --- 추세 / VWMA
+    _ez_tpl("vwma_above", "추세", "VWMA", "VWMA 위", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "vwma"})]),
+    _ez_tpl("vwma_below", "추세", "VWMA", "VWMA 아래", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "vwma"})]),
+    _ez_tpl("vwma_band", "추세", "VWMA", "VWMA ○~○% 사이", [_ez_row(_ez_l("close"), "between", {"kind": "item", "item": "vwma", "pct": -5, "pct2": 0})]),
+    _ez_tpl("vwma_eq", "추세", "VWMA", "VWMA와 같다", [_ez_row(_ez_l("close"), "eq", {"kind": "item", "item": "vwma"})]),
+    # --- 계좌
+    _ez_tpl("avg_loss_limit", "계좌", "평균단가", "손실제한 (−○%면 매도)", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "avg_price", "pct": -3})]),
+    _ez_tpl("avg_take_profit", "계좌", "평균단가", "이익실현 (+○%면 매도)", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "avg_price", "pct": 7})]),
+    _ez_tpl("buyprice_loss", "계좌", "매수가", "매수가에서 −○%면 매도", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "buy_price", "pct": -5})]),
+    _ez_tpl("buyprice_profit", "계좌", "매수가", "매수가에서 +○%면 매도", [_ez_row(_ez_l("close"), "gte", {"kind": "item", "item": "buy_price", "pct": 5})]),
+    _ez_tpl("days_gte", "계좌", "매수 후 일수", "매수 후 ○일 이상", [_ez_row(_ez_l("days_since_buy"), "gte", _ez_v(3, "일"))]),
+    _ez_tpl("days_lte", "계좌", "매수 후 일수", "매수 후 ○일 이하", [_ez_row(_ez_l("days_since_buy"), "lte", _ez_v(3, "일"))]),
+    _ez_tpl("trailing_stop", "계좌", "보유 후 고점", "트레일링 스탑 (고점 −○%)", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "holding_peak", "pct": -3})]),
+    _ez_tpl("profit_keep", "계좌", "보유 후 고점", "이익보존 (+○% 갔다 되밀림)", [_ez_row(_ez_l("close"), "lte", {"kind": "item", "item": "holding_peak", "pct": -2})]),
+    # --- 직접 만들기
+    _ez_tpl("blank", "직접 만들기", "직접 만들기", "빈 줄 (종가 · 숫자)", [_ez_row(_ez_l("close"), "gt", _ez_v(0, "원"))]),
+]
+
+
+def _ez_default_params(item_key):
+    it = EZTP_ITEM_BY_KEY.get(str(item_key or ""))
+    if not it:
+        return {}
+    return {ps["k"]: ps.get("def") for ps in it.get("params") or []}
+
+
+def normalize_eztp_cond(raw):
+    """EZTP 조건 한 줄(①·②·비교)을 검증·정규화한다."""
+    raw = raw if isinstance(raw, dict) else {}
+
+    def _side_ref(src, kind_fixed=None):
+        src = src if isinstance(src, dict) else {}
+        out = {}
+        item = str(src.get("item") or "close")
+        if item not in EZTP_ITEM_BY_KEY:
+            raise ValueError(f"EZTP 지표 목록에 없는 항목 '{item}' 입니다")
+        if kind_fixed == "item" and item == "value":
+            raise ValueError("오른쪽 지표를 골라 주세요")
+        out["item"] = item
+        tf = normalize_tf(src.get("tf"))
+        if tf in ("1m", "5m", "1d"):
+            out["tf"] = tf
+        else:
+            out["tf"] = "1d"
+        out["offset"] = max(0, min(500, _i(src.get("offset"), 0)))
+        params = {}
+        inc = src.get("params") if isinstance(src.get("params"), dict) else {}
+        for ps in EZTP_ITEM_BY_KEY[item].get("params") or []:
+            v = inc.get(ps["k"], ps.get("def"))
+            if ps["type"] == "select":
+                if ps["k"] == "buyConditionId":
+                    params[ps["k"]] = str(v or "")[:60]
+                else:
+                    opts = [o[0] for o in ps.get("options") or []]
+                    params[ps["k"]] = v if v in opts else ps.get("def")
+            elif ps["type"] == "int":
+                x = _i(v, _i(ps.get("def")))
+                params[ps["k"]] = max(int(ps.get("min", -10 ** 9)), min(int(ps.get("max", 10 ** 9)), x))
+            else:
+                x = _f(v, _f(ps.get("def")))
+                params[ps["k"]] = max(float(ps.get("min", -1e9)), min(float(ps.get("max", 1e9)), round(x, 4)))
+        if item in ("period_high", "period_low") and params.get("rangeStart", 20) < params.get("barsAgo", 1):
+            raise ValueError("기간 최고·최저가는 시작 봉 전이 끝 봉 전보다 커야 합니다")
+        out["params"] = params
+        return out
+
+    left = _side_ref(raw.get("left"))
+    op = str(raw.get("op") or "gte")
+    if op not in dict(EZTP_OPS):
+        raise ValueError(f"EZTP 비교 기호 '{op}' 는 쓸 수 없습니다")
+    rraw = raw.get("right") if isinstance(raw.get("right"), dict) else {}
+    kind = "item" if str(rraw.get("kind") or "") == "item" else "value"
+    right = {"kind": kind}
+    if kind == "value":
+        v1 = _f(rraw.get("value"), 0.0)
+        right["value"] = round(v1, 4)
+        if op == "between":
+            right["value2"] = round(_f(rraw.get("value2"), 0.0), 4)
+        right["unit"] = str(rraw.get("unit") or EZTP_ITEM_BY_KEY[left["item"]].get("unit") or "원")[:8]
+    else:
+        rr = _side_ref(rraw, kind_fixed="item")
+        right.update({"item": rr["item"], "tf": rr.get("tf", "1d"), "offset": rr.get("offset", 0),
+                      "params": rr.get("params") or {}})
+        pct = _f(rraw.get("pct"), 0.0)
+        right["pct"] = max(-100.0, min(1000.0, round(pct, 3)))
+        if op == "between":
+            right["pct2"] = max(-100.0, min(1000.0, round(_f(rraw.get("pct2"), pct), 3)))
+    out = {"left": left, "op": op, "right": right}
+    if raw.get("tpl"):
+        out["tpl"] = str(raw.get("tpl"))[:40]
+    if raw.get("market"):
+        out["market"] = str(raw.get("market"))[:12]
+    return out
+
+
+def _eztp_item_value(ref, s, i, pos):
+    """EZTP 지표 하나의 (값, 표시문구) — ref={item, tf?, offset, params}."""
+    ref = ref if isinstance(ref, dict) else {}
+    key = str(ref.get("item") or "close")
+    off = max(0, _i(ref.get("offset"), 0))
+    p = ref.get("params") if isinstance(ref.get("params"), dict) else {}
+    j = i - off
+    if j < 0 or j >= s.n:
+        return None, "봉 없음"
+    el = EZTP_ITEM_LABEL.get(key, key)
+    try:
+        if key == "close":
+            return s.c[j], f"종가 {s.c[j]:,.0f}원"
+        if key == "open":
+            return s.o[j], f"시가 {s.o[j]:,.0f}원"
+        if key == "high":
+            return s.h[j], f"고가 {s.h[j]:,.0f}원"
+        if key == "low":
+            return s.l[j], f"저가 {s.l[j]:,.0f}원"
+        if key in ("prev_close", "prev_open", "prev_high", "prev_low"):
+            if j <= 0:
+                return None, "전일 봉 없음"
+            k = {"prev_close": "c", "prev_open": "o", "prev_high": "h", "prev_low": "l"}[key]
+            v = getattr(s, k)[j - 1]
+            return v, f"{el} {v:,.0f}원"
+        if key in ("period_high", "period_low"):
+            ln = max(0, _i(p.get("rangeStart"), 20))
+            end = max(0, _i(p.get("barsAgo"), 1))
+            hi_j = j - end
+            lo_j = hi_j - ln
+            if hi_j < 0:
+                return None, "기간 봉 없음"
+            lo_j = max(0, lo_j)
+            arr = s.h if key == "period_high" else s.l
+            w = arr[lo_j:hi_j + 1]
+            if not w:
+                return None, "기간 봉 없음"
+            v = max(w) if key == "period_high" else min(w)
+            return v, f"{el}({ln}~{end}봉 전) {v:,.0f}원"
+        if key == "high_low_point":
+            pt = _f(p.get("point"), 50.0) / 100.0
+            v = s.l[j] + (s.h[j] - s.l[j]) * pt
+            return v, f"고가~저가 {pt * 100:g}% 지점 {v:,.0f}원"
+        if key == "open_close_point":
+            pt = _f(p.get("point"), 50.0) / 100.0
+            v = min(s.o[j], s.c[j]) + abs(s.c[j] - s.o[j]) * pt
+            return v, f"시가~종가 {pt * 100:g}% 지점 {v:,.0f}원"
+        if key == "close_avg_point":
+            entry = _f((pos or {}).get("entry_px"), 0.0) or _f((pos or {}).get("avg_price"), 0.0)
+            if not entry:
+                return None, "평균단가 없음"
+            pt = _f(p.get("point"), 50.0) / 100.0
+            v = min(s.c[j], entry) + abs(s.c[j] - entry) * pt
+            return v, f"종가~평균단가 {pt * 100:g}% 지점 {v:,.0f}원"
+        if key == "high_low_diff":
+            return s.h[j] - s.l[j], f"고가~저가 차이 {s.h[j] - s.l[j]:,.0f}원"
+        if key == "open_close_diff":
+            return abs(s.c[j] - s.o[j]), f"시가~종가 차이 {abs(s.c[j] - s.o[j]):,.0f}원"
+        if key == "volume":
+            return s.v[j], f"거래량 {s.v[j]:,.0f}주"
+        if key == "trade_value":
+            return s.t[j], f"거래대금 {s.t[j]:,.0f}원"
+        if key == "avg_volume":
+            n = max(1, _i(p.get("period"), 20))
+            v = s.avg_vol_prev(n)[j]
+            return (v, f"{n}봉 평균거래량 {v:,.0f}주") if v else (None, "평균거래량 데이터 부족")
+        if key == "avg_trade_value":
+            n = max(1, _i(p.get("period"), 20))
+            v = s.avg_tr_prev(n)[j]
+            return (v, f"{n}봉 평균거래대금 {v:,.0f}원") if v else (None, "평균거래대금 데이터 부족")
+        if key == "change_pct":
+            if j <= 0 or not s.c[j - 1]:
+                return None, "전봉 없음"
+            v = (s.c[j] / s.c[j - 1] - 1.0) * 100.0
+            return v, f"전봉 대비 등락률 {v:+.2f}%"
+        if key in ("bb_upper", "bb_mid", "bb_lower"):
+            n = max(1, _i(p.get("period"), 20))
+            k = max(0.1, _f(p.get("stdDev"), 2.0))
+            if j < n - 1:
+                return None, "볼린저 데이터 부족"
+            w = [(s.h[x] + s.l[x] + s.c[x]) / 3.0 for x in range(j - n + 1, j + 1)]
+            m = sum(w) / n
+            sd = (sum((x - m) ** 2 for x in w) / n) ** 0.5
+            v = {"bb_upper": m + k * sd, "bb_mid": m, "bb_lower": m - k * sd}[key]
+            return v, f"볼린저 밴드 ({n}, {k:g}) {('상단' if key == 'bb_upper' else ('중심' if key == 'bb_mid' else '하단'))} {v:,.0f}원"
+        if key in ("env_upper", "env_mid", "env_lower"):
+            n = max(1, _i(p.get("period"), 20))
+            pct = _f(p.get("percent"), 6.0)
+            ma = (s.ema(n) if str(p.get("maType") or "sma") == "ema" else s.ma(n))[j]
+            if not ma:
+                return None, "엔벨로프 데이터 부족"
+            v = {"env_upper": ma * (1 + pct / 100.0), "env_mid": ma, "env_lower": ma * (1 - pct / 100.0)}[key]
+            nm = "상단" if key == "env_upper" else ("중심" if key == "env_mid" else "하단")
+            return v, f"엔벨로프 ({n}, {pct:g}%) {nm} {v:,.0f}원"
+        if key == "vwma":
+            n = max(1, _i(p.get("period"), 20))
+            v = s.vwma(n)[j]
+            return (v, f"VWMA {v:,.0f}원") if v else (None, "VWMA 데이터 부족")
+        if key in ("avg_price", "buy_price"):
+            entry = _f((pos or {}).get("entry_px"), 0.0) or _f((pos or {}).get("avg_price"), 0.0)
+            if not entry:
+                return None, "보유 없음(평단가 없음)"
+            return entry, f"{el} {entry:,.0f}원"
+        if key == "holding_peak":
+            if not pos:
+                return None, "보유 중 아님"
+            pk = _f(pos.get("peak_px"), 0.0) or _f(pos.get("high_after"), 0.0) or _f(pos.get("entry_px"), 0.0)
+            if not pk:
+                return None, "보유 후 고점 없음"
+            return pk, f"보유 후 고점 {pk:,.0f}원"
+        if key == "days_since_buy":
+            if not pos:
+                return None, "보유 중 아님"
+            d = pos.get("hold_bars", pos.get("days_since_buy", pos.get("days")))
+            if d is None:
+                return None, "매수 후 일수 없음"
+            return _f(d, 0.0), f"매수 후 {int(_f(d, 0.0))}일"
+    except Exception as e:
+        return None, "평가 오류(%s)" % type(e).__name__
+    return s.c[j], f"종가 {s.c[j]:,.0f}원"
+
+
+def _eztp_cmp(lv, op, rv):
+    if lv is None or rv is None:
+        return None
+    if op == "gt":
+        return lv > rv
+    if op == "gte":
+        return lv >= rv
+    if op == "lt":
+        return lv < rv
+    if op == "lte":
+        return lv <= rv
+    if op == "eq":
+        return abs(lv - rv) < 1e-6 * max(1.0, abs(rv))
+    return None
+
+
+def _ev_eztp(s, p, i, pos):
+    """EZTP ①·②·비교 조건 한 줄 평가."""
+    ez = (p or {}).get("eztp") if isinstance(p, dict) else None
+    if not isinstance(ez, dict):
+        return False, "EZTP 조건 값이 비어 있습니다"
+    left = ez.get("left") or {}
+    right = ez.get("right") or {}
+    op = str(ez.get("op") or "gte")
+    lv, lt = _eztp_item_value(left, s, i, pos)
+    if lv is None:
+        return False, f"비교 불가 — {lt}"
+    if right.get("kind") == "item":
+        rv, rt = _eztp_item_value(right, s, i, pos)
+        if rv is None:
+            return False, f"비교 불가 — {rt}"
+        pct = _f(right.get("pct"), 0.0)
+        rhs = rv * (1.0 + pct / 100.0)
+        rhs2 = rv * (1.0 + _f(right.get("pct2"), pct) / 100.0)
+        rtxt = rt + (f"의 {pct:+g}%" if pct else "")
+    else:
+        rv = _f(right.get("value"), 0.0)
+        rv2 = _f(right.get("value2"), rv)
+        unit = str(right.get("unit") or EZTP_ITEM_BY_KEY.get(left.get("item"), {}).get("unit") or "")
+        rhs, rhs2 = rv, rv2
+        rtxt = f"{rv:,.4g}" + unit if abs(rv) < 100000 else f"{rv:,.0f}{unit}"
+    if op == "between":
+        lo, hi = (rhs, rhs2) if rhs <= rhs2 else (rhs2, rhs)
+        ok = (lv >= lo) and (lv <= hi)
+        if right.get("kind") == "item":
+            pct_a = _f(right.get("pct"), 0.0)
+            pct_b = _f(right.get("pct2"), pct_a)
+            a_v, b_v = rv * (1.0 + pct_a / 100.0), rv * (1.0 + pct_b / 100.0)
+            lo_t, hi_t = (a_v, b_v) if a_v <= b_v else (b_v, a_v)
+            rtxt = f"{rt}의 {lo_t:,.0f}원 ~ {hi_t:,.0f}원"
+        else:
+            rtxt = f"{lo:,.4g} ~ {hi:,.4g}{unit}"
+        txt = f"{lt} 가 {rtxt} 사이"
+    elif op in ("cross_up", "cross_down"):
+        if i <= 0:
+            return False, "전 봉이 없어 돌파 판정 불가"
+        pl, _pl = _eztp_item_value(left, s, i - 1, pos)
+        if right.get("kind") == "item":
+            pr, _pr = _eztp_item_value(right, s, i - 1, pos)
+            if pr is None:
+                return False, "전 봉 값이 없어 돌파 판정 불가"
+            prhs = pr * (1.0 + pct / 100.0)
+        else:
+            prhs = rhs
+        if pl is None:
+            return False, "전 봉 값이 없어 돌파 판정 불가"
+        ok = (pl <= prhs and lv > rhs) if op == "cross_up" else (pl >= prhs and lv < rhs)
+        txt = f"{lt} {EZTP_OP_SYM[op]} {rtxt}"
+    else:
+        res = _eztp_cmp(lv, op, rhs)
+        ok = bool(res)
+        txt = f"{lt} {EZTP_OP_SYM.get(op, op)} {rtxt}"
+    return bool(ok), txt
+
+
+def eztp_payload():
+    """화면(조건식 편집기)에 내려줄 EZTP 지표 목록·항목·비교 기호·템플릿."""
+    import copy as _copy
+    return {
+        "items": [{"key": it["key"], "label": it["label"], "cat": it["cat"], "unit": it["unit"],
+                   "params": _copy.deepcopy(it.get("params") or [])} for it in EZTP_ITEMS],
+        "ops": [list(o) for o in EZTP_OPS],
+        "tfs": [list(t) for t in EZTP_TF_OPTIONS],
+        "cats": list(EZTP_CATS),
+        "templates": _copy.deepcopy(EZTP_TEMPLATES),
+    }
+
+
 CATALOG = [
     # --- 가격·등락
     {"key": "change_pct", "label": "등락률 (%)", "group": "가격·등락",
@@ -1189,6 +1657,11 @@ CATALOG = [
      "desc": "봉 시각이 이 시간대 안인지 (분봉)", "params": [{"k": "start", "label": "시작", "type": "time", "def": "09:00"},
                                                    {"k": "end", "label": "종료", "type": "time", "def": "15:00"}],
      "eval": _ev_time_window, "lines": []},
+    # --- EZTP 1:1 조건 (① 지표 · 비교 · ② 지표/값) — 기준서 2026-12-22
+    {"key": "eztp", "label": "EZTP 조건 (①·②·비교)", "group": "EZTP",
+     "desc": "EZTP 기준서 1:1 조건 — 왼쪽 지표(①) · 비교 기호 · 오른쪽 지표/값(② · 보정 %)",
+     "params": [{"k": "eztp", "label": "EZTP 조건", "type": "json", "def": {}}],
+     "eval": _ev_eztp, "lines": []},
 ]
 
 CATALOG_BY_KEY = {c["key"]: c for c in CATALOG}
@@ -1236,6 +1709,8 @@ def default_rules():
 def _coerce_param(spec, raw):
     t = spec.get("type")
     d = spec.get("def")
+    if t == "json":
+        return raw if isinstance(raw, (dict, list)) else d
     if t == "op":
         return raw if (raw in OP_KEYS or raw in CROSS_OPS) else d
     if t == "select":
@@ -1308,6 +1783,14 @@ def normalize_rules(rules, strict=True):
             join = str(raw.get("join") or "AND").upper()
             if join not in ("AND", "OR"):
                 join = "AND"
+            if key == "eztp":
+                # EZTP 조건은 ①·②·비교 구조를 그대로 정규화해 params.eztp 에 넣는다
+                ez_raw = None
+                if isinstance(inc.get("eztp"), dict):
+                    ez_raw = inc.get("eztp")
+                elif isinstance(raw.get("eztp"), dict):
+                    ez_raw = raw.get("eztp")
+                params = {"eztp": normalize_eztp_cond(ez_raw or {})}
             row_out = {
                 "id": _letter(idx),
                 "on": bool(raw.get("on", True)),
