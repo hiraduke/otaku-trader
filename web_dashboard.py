@@ -8576,6 +8576,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-sec .st-badge{display:inline-block;border-radius:3px;padding:0 5px;font-size:12px;line-height:1.5;white-space:nowrap;border:1px solid var(--line2)}
 .strat-sec .st-badge.off{color:#ffd98a;background:#2a2414;border-color:#6b5a2a;font-weight:600}
 .strat-sec .st-badge.act{color:#9fe0c0;background:#12241d;border-color:#2f6b57}
+/* #5506 (부이 #5505 · 뮤즈 #5508) — 탭 꺼짐 배지 바로 옆에 화면 표시 전용 안내를 함께 표시 */
+.strat-sec .st-off-wrap{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;max-width:100%}
+.strat-sec .st-off-wrap .sub{font-size:12px;line-height:1.35}
 .strat-sec .st-target{color:#c3cad4;font-size:12px;white-space:nowrap;padding:0 2px}
 .strat-sec .st-col{border:1px solid var(--line2);background:transparent;color:#b9c6d6;border-radius:3px;font-size:12px;padding:0 4px;cursor:pointer;line-height:1.5;min-width:20px}
 .strat-sec .st-add{font-size:12px!important}
@@ -8614,7 +8617,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-list-col.folded .ce-ez-sub>span{display:none}
 .ce-detail > .ce-inline-h{flex:0 0 auto;border-radius:3px;border-bottom:1px solid var(--line)}
 .ce-detail-body{flex:0 0 auto;display:flex;flex-direction:column;gap:7px}
-#ceList.ce-condrows{flex:0 0 auto;max-height:none;overflow:visible;border-bottom:1px solid var(--line);padding:2px 4px 4px;gap:3px}
+/* #5506 기본조건(매수/매도 조건 그룹) — 세부 설정을 오른쪽으로 옮겨 생긴 세로 공간만큼 아래로 확장 */
+#ceList.ce-condrows{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;border-bottom:1px solid var(--line);padding:2px 4px 4px;gap:3px}
 #ceList.ce-condrows .ce-row{padding:3px 6px}
 </style>
 </head>
@@ -9194,34 +9198,41 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <div class="ce-cat" id="ceCatalog"></div>
         </div>
         <div class="ce-col ce-detail-col">
-          <div class="ce-col-h">세부 설정 · 줄 설정</div>
-          <div class="ce-detail">
-            <div class="ce-col-h ce-inline-h">조건식 <span class="sub" id="ceCount"></span> <span class="sub" id="ceSelTag"></span></div>
-            <div class="ce-list ce-condrows" id="ceList"></div>
-            <div class="ce-detail-body" id="ceDetail"></div>
-          </div>
-          <div class="ce-sentence">
-            <div class="ce-sent-h">읽는 문장 <span class="sub">조건을 바꾸면 바로 바뀝니다</span></div>
-            <div class="ce-sent" id="ceSentence"></div>
-          </div>
-          <div class="ce-formula">
-            <div class="ce-sent-h">수식 <span class="sub" id="ceFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span></div>
-            <div class="ce-chips" id="ceChips"></div>
-            <div class="ce-formula-row">
-              <button type="button" class="btn ghost xs" id="ceWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
-              <button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button>
-              <span class="ce-expr-show" id="ceExprShow"></span>
+          <!-- #5506 우측 팬 2행 레이아웃 — 위 2열: 기본조건(+수식) | 세부 설정·읽는 문장 · 아래 전폭: 미리보기 + 타점 차트 -->
+          <div class="ce-detail-top">
+            <div class="ce-detail-tl">
+              <div class="ce-col-h ce-inline-h">조건식 <span class="sub" id="ceCount"></span> <span class="sub" id="ceSelTag"></span></div>
+              <div class="ce-list ce-condrows" id="ceList"></div>
+              <div class="ce-formula">
+                <div class="ce-sent-h">수식 <span class="sub" id="ceFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span></div>
+                <div class="ce-chips" id="ceChips"></div>
+                <div class="ce-formula-row">
+                  <button type="button" class="btn ghost xs" id="ceWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
+                  <button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button>
+                  <span class="ce-expr-show" id="ceExprShow"></span>
+                </div>
+                <input type="text" id="ceExprRaw" hidden placeholder="예: A AND (B OR C)" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="ce-market-row">
+                <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
+              </div>
             </div>
-            <input type="text" id="ceExprRaw" hidden placeholder="예: A AND (B OR C)" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="ce-market-row">
-            <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
+            <div class="ce-detail-tr">
+              <div class="ce-col-h">세부 설정 · 줄 설정</div>
+              <div class="ce-detail">
+                <div class="ce-detail-body" id="ceDetail"></div>
+              </div>
+              <div class="ce-sentence">
+                <div class="ce-sent-h">읽는 문장 <span class="sub">조건을 바꾸면 바로 바뀝니다</span></div>
+                <div class="ce-sent" id="ceSentence"></div>
+              </div>
+            </div>
           </div>
           <div class="ce-preview-sentence">
             <div class="ce-sent-h">미리보기 <span class="sub" id="cePreviewSide">아래를 모두 충족하면 매수 신호</span></div>
             <div class="ce-preview-body" id="cePreviewSentence"></div>
           </div>
-          <!-- #5369~#5371: 타점 차트를 조건식과 같은 화면(우측 하단) 안에 바로 둔다 — 조건을 바꿀 때마다 다시 계산 -->
+          <!-- #5369~#5371: 타점 차트를 조건식과 같은 화면 안에 바로 둔다 — #5506 우측 팬 전폭으로 확장 -->
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
               <span class="ce-chart-h" title="조건식을 바꾸면 이 차트의 매수·매도 타점이 바로 다시 계산됩니다">타점 차트 <span class="sub">조건을 바꾸면 바로 갱신</span></span>
@@ -9926,7 +9937,14 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-cat summary .ce-ezoff{color:#e0c07a}
 .ce-cat-btn small{display:block;color:var(--muted);font-size:10px;line-height:1.35;margin-top:1px}
 /* 오른쪽 세부 설정 + 읽는 문장 */
-.ce-detail{flex:1 1 200px;min-height:110px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:7px}
+/* #5506 조건식 우측 팬 — 위 2열(기본조건·수식 | 세부 설정·읽는 문장) · 아래 전폭(미리보기 + 타점 차트) */
+.ce-detail-col{overflow-y:auto}
+.ce-detail-top{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);align-items:stretch;flex:0 0 auto;min-height:0;border-bottom:1px solid var(--line)}
+.ce-detail-tl,.ce-detail-tr{min-width:0;min-height:0;display:flex;flex-direction:column;background:#0f141a}
+.ce-detail-tl{border-right:1px solid var(--line)}
+.ce-detail-tl > .ce-inline-h{flex:0 0 auto}
+.ce-detail-tr > .ce-col-h{flex:0 0 auto}
+.ce-detail{flex:0 0 auto;min-height:0;overflow-y:auto;max-height:406px;padding:8px 10px;display:flex;flex-direction:column;gap:7px}
 .ce-sec{border:1px solid var(--line);border-radius:5px;background:#12171d;padding:7px 9px;display:flex;flex-direction:column;gap:6px}
 .ce-sec-h{font-size:12px;font-weight:600;color:#dbe7f5;display:flex;gap:6px;align-items:center}
 .ce-sec-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
@@ -10071,31 +10089,49 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-preview-body{font-size:11.5px;color:#cbd5e1;line-height:1.6;margin-top:2px}
 .ce-preview-body .ce-join-kr{color:#e0c07a}
 .ce-preview-body b{color:#9cc4f0}
-/* #5369~#5371 조건식 화면 안(우측 하단) 인라인 타점 차트 */
-.ce-detail-col{overflow-y:auto}
-.ce-chart{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
+/* #5506 미리보기 — 한 줄 띠처럼 compact (제목 옆에 문장을 나란히) */
+.ce-preview-sentence{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:5px 10px}
+.ce-preview-sentence .ce-sent-h{margin-bottom:0;flex:0 0 auto}
+.ce-preview-sentence .ce-preview-body{margin-top:0;flex:1 1 240px;min-width:0;line-height:1.5}
+/* #5369~#5371 조건식 화면 안(우측 하단) 인라인 타점 차트 — #5506 우측 팬 전폭·남는 세로 높이 채움 */
+.ce-chart{flex:1 1 auto;min-height:208px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
 .ce-chart-bar{display:flex;align-items:center;gap:6px;padding:4px 10px;flex:0 0 auto;flex-wrap:wrap}
 .ce-chart-h{font-size:12px;font-weight:600;color:#dbe7f5;display:inline-flex;gap:6px;align-items:baseline;white-space:nowrap}
 .ce-chart-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
 .ce-chart-bar select{font-size:11.5px;padding:2px 5px;max-width:168px;margin:0}
 .ce-chart-stats{font-size:11px;color:#9fb4cc;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ce-chart-stats.err{color:#ffb3bd}
-.ce-chart-box{position:relative;flex:0 0 auto;height:180px;border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
+.ce-chart-box{position:relative;flex:1 1 auto;height:auto;min-height:145px;border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
 .ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
 .ce-chart-hover{flex:0 0 auto;padding:3px 10px;font-size:10.5px;color:#8b929b;border-top:1px solid #1a222c;line-height:1.5;max-height:56px;overflow-y:auto}
-.ce-detail-col .ce-sentence{max-height:84px}
+.ce-detail-col .ce-sentence{max-height:96px}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
-/* 오른쪽 칸 실제 높이에 맞춰 타점 차트 높이를 단계적으로 줄인다 (1280×1024 · 1280×800에서도 한 화면에 유지) */
-.ce-detail-col.ce-fit-lg .ce-chart-box{height:150px}
-.ce-detail-col.ce-fit-lg .ce-sentence{max-height:74px}
-.ce-detail-col.ce-fit-lg .ce-chart-hover{max-height:40px}
-.ce-detail-col.ce-fit-sm .ce-chart-box{height:110px}
-.ce-detail-col.ce-fit-sm .ce-sentence{display:none}
+/* 오른쪽 칸 실제 높이에 맞춰 타점 차트·간격을 단계적으로 줄인다 (1280×1024 · 1280×800에서도 한 화면에 유지) */
+.ce-detail-col.ce-fit-lg .ce-detail{max-height:308px;padding:5px 8px;gap:5px}
+.ce-detail-col.ce-fit-lg .ce-sec{padding:5px 7px;gap:4px}
+.ce-detail-col.ce-fit-lg .ce-sec-h .sub{display:none}
+.ce-detail-col.ce-fit-lg .ce-desc{display:none}
+.ce-detail-col.ce-fit-lg .ce-chart{min-height:183px}
+.ce-detail-col.ce-fit-lg .ce-chart-box{min-height:120px}
+.ce-detail-col.ce-fit-lg .ce-chart-h .sub{display:none}
+.ce-detail-col.ce-fit-lg .ce-chart-bar select{max-width:132px}
+.ce-detail-col.ce-fit-lg .ce-chart-stats{flex:1 1 140px;min-width:80px}
+.ce-detail-col.ce-fit-lg .ce-sentence{max-height:48px}
+.ce-detail-col.ce-fit-lg .ce-chart-hover{max-height:30px}
+.ce-detail-col.ce-fit-lg .ce-preview-sentence{padding:4px 10px}
+.ce-detail-col.ce-fit-sm .ce-chart{min-height:160px}
+.ce-detail-col.ce-fit-sm .ce-chart-box{min-height:100px}
+.ce-detail-col.ce-fit-sm .ce-chart-h .sub{display:none}
+.ce-detail-col.ce-fit-sm .ce-chart-bar select{max-width:120px}
+.ce-detail-col.ce-fit-sm .ce-chart-stats{flex:1 1 100px;min-width:60px}
 .ce-detail-col.ce-fit-sm .ce-chart-hover{max-height:22px;overflow:hidden}
-.ce-detail-col.ce-fit-sm .ce-detail{min-height:90px}
+.ce-detail-col.ce-fit-sm .ce-detail{max-height:250px;padding:5px 8px;gap:5px}
+.ce-detail-col.ce-fit-sm .ce-sec{padding:5px 7px;gap:4px}
+.ce-detail-col.ce-fit-sm .ce-sentence{max-height:44px}
 .ce-detail-col.ce-fit-sm .ce-formula{padding:4px 10px}
+.ce-detail-col.ce-fit-sm .ce-preview-sentence{padding:4px 10px}
 .ce-ezrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;color:#d6dbe2}
 .ce-ezrow .ce-dot{width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:#1d334d;color:#9cc4f0;flex:0 0 auto}
 .ce-ezrow .ce-dot.two{background:#3a2c1d;color:#e0c07a}
@@ -10731,14 +10767,19 @@ function renderStrategySummary(s){
     const offNotice = "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.";
     const subTxt = sideOn ? `${mine.length}개 중 ${onCnt}개 켜짐` : offBanner;
     const subTitle = sideOn ? "켜진 규칙 / 전체 규칙" : offNotice;
-    // #5452 EZTP 좌하단 배지 — 탭 꺼짐이면 '탭 매수 꺼짐 · N개 멈춤', 켜져 있으면 '활성 N/M'
-    const badgeOff = sideOn ? "" : `<span class="st-badge off" title="탭 ${sideKr} 스위치가 꺼져 있어 켜져 있던 ${sideKr} 조건 ${onCnt}개가 멈춰 있습니다">탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤</span>`;
+    // #5506 (부이 #5505·뮤즈 #5508) — 탭 스위치는 화면 표시만 켜고 끈다. '멈춤'처럼 주문이 멈춘다고 오해할 문구를 빼고
+    //   배지 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작'을 함께 보여 준다 (실제 주문 로직은 그대로).
+    const badgeOffTitle = `탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다. 켜져 있는 ${sideKr} 조건 ${onCnt}개는 자동매매에서 그대로 평가됩니다.`;
+    const badgeOff = sideOn ? "" : `<span class="st-badge off" title="${esc(badgeOffTitle)}">탭 ${sideKr} 표시 꺼짐</span>`;
     const badgeAct = `<span class="st-badge act" title="${sideKr} 조건 ${mine.length}개 중 활성 ${onCnt}개">활성 ${onCnt}/${mine.length}</span>`;
+    const subHtml = sideOn
+      ? `<span class="sub" title="${esc(subTitle)}">${subTxt}</span>`
+      : `<span class="st-off-wrap">${badgeOff}<span class="sub st-off-banner" title="${esc(subTitle)}">${offBanner}</span></span>`;
     const target = side === "buy"
       ? `<span class="st-target" title="이 탭의 매수 대상 관심종목 수">종목 ${wlCnt}</span>`
       : `<span class="st-target" title="이 탭의 매도 대상 보유 몫 수">몫 ${lotsCnt}</span>`;
     return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}${folded ? " folded" : ""}" data-side-sec="${side}">` +
-      `<div class="strat-sec-h"><span class="st-t">${title} <span class="sub" title="${esc(subTitle)}">${subTxt}</span> ${badgeOff} ${badgeAct}</span>` +
+      `<div class="strat-sec-h"><span class="st-t">${title} ${subHtml} ${badgeAct}</span>` +
         `<span class="st-r">${target}` +
         `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 조건 카드 추가">+ 조건 추가</button>` +
         `<button type="button" class="st-col" data-col-side="${side}" aria-expanded="${folded ? "false" : "true"}" title="${folded ? "조건 펼치기" : "조건 접기"}">${folded ? "▼" : "▲"}</button></span></div>` +
@@ -16448,7 +16489,11 @@ function bindSimChartEvents(cv, box, info, S, opts){
     let i = Math.floor((x - geo.PL) / geo.slot);
     if (i < 0) i = 0; if (i >= geo.N) i = geo.N - 1;
     S.hover = geo.vs + i; S.hoverY = y; draw();
-    if (info && typeof opts.hoverHtml === "function") info.innerHTML = opts.hoverHtml(r, r.bars[S.hover], S.hover);
+    if (info && typeof opts.hoverHtml === "function"){
+      info.innerHTML = opts.hoverHtml(r, r.bars[S.hover], S.hover);
+      // #5506 호버 안내가 두 줄로 늘어 차트 박스 높이가 줄면 캔버스를 새 박스 높이에 다시 맞춘다
+      if (cv && Math.abs((cv.clientHeight || 0) - box.clientHeight) > 2) draw();
+    }
   });
   cv.addEventListener("mouseleave", () => { S.hover = null; S.hoverY = null; if (S._drag){ S._drag = null; S.selBox = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; draw(); });
   /* v2.0.4 (1번): 시뮬레이션 차트도 메인 차트와 동일 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소
@@ -16622,10 +16667,12 @@ function drawCeChart(){
 function ceFitChart(){
   const col = document.querySelector("#stratEditMask .ce-detail-col"); if (!col) return false;
   const h = col.clientHeight || 0;
-  const lg = h > 0 && h < 800, sm = h > 0 && h < 660;
+  const lg = h > 0 && h < 820, sm = h > 0 && h < 660;
   const ch = col.classList.contains("ce-fit-lg") !== lg || col.classList.contains("ce-fit-sm") !== sm;
   col.classList.toggle("ce-fit-lg", lg);
   col.classList.toggle("ce-fit-sm", sm);
+  // #5506 차트 박스 최소 높이 단계에 맞춰 캔버스 최소 높이도 맞춘다 (박스보다 캔버스가 커서 잘리는 일 없게)
+  CECH.minH = sm ? 100 : (lg ? 120 : 150);
   return ch;
 }
 async function ceEnsureChartSymbols(){
