@@ -13856,13 +13856,13 @@ function drawChart(){
       if (_avgp > 0 && Number(_ln.price) > 0) _sp = (Number(_ln.price) / _avgp - 1) * 100;
     }
     const _spTxt = isFinite(_sp) ? ((_sp > 0 ? "+" : "") + (Math.round(_sp * 10) / 10) + "% ") : "";
-    addGuide("stop", "#c8656f", "stop", _spTxt + "손절");
+    addGuide("stop", "#5c9dff", "stop", _spTxt + "손절");
   }
   if (o.cost) ["target1","target2","target3","target4"].forEach(k => {
     const ln = d.lines && d.lines[k]; if (!ln || !ln.price) return;
     const mp = /([+-]?[\d.]+)\s*%/.exec(ln.label || "");
     const pctTxt = mp ? ("+" + mp[1].replace(/^\+/, "") + "%") : "";
-    addGuide(k, "#c9a86a", "target", (pctTxt ? pctTxt + " " : "") + "익절");
+    addGuide(k, "#ef4444", "target", (pctTxt ? pctTxt + " " : "") + "익절");
   });
   const lastClose0 = bars[N-1] ? bars[N-1].c : null;
   const lastClose = lastClose0;
