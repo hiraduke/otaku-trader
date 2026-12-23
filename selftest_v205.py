@@ -1715,6 +1715,325 @@ def t_owner_feedback_1223_static():
 
 
 
+# ---------------------------------------------------------------- 9. 종목 찾기(조건검색) 1차 — 검색 조건 CRUD · 지금 찾기 · 담기 규칙
+def t_stock_finder_search():
+    print("\n[9] 종목 찾기(조건검색) 1차 — 종목 검색칸 + · 검색/경고/일일 추천 탭 · 검색 조건 설정(11줄 #2 수식) · 지금 찾기 · 담기 중복 방지 · 자동매매 미활성")
+    import datetime
+    import web_dashboard as wd
+    import rule_engine as re_
+    src = _read("web_dashboard.py")
+    html = wd.HTML
+
+    # 1) 정적 — 종목 찾기 창과 검색 탭
+    check("종목 검색칸 옆 「+」 버튼 — id=btnStockFinder (chQuery 바로 뒤)",
+          'id="chQuery"' in html and html.index('id="chQuery"') < html.index('id="btnStockFinder"')
+          and 'id="btnStockFinder"' in html and '종목 찾기' in html[html.index('id="btnStockFinder"') - 160:html.index('id="btnStockFinder"')], "")
+    check("「종목 찾기」 창 — 탭 「검색」「경고」「일일 추천」 + 닫기 × · role=dialog",
+          'id="stockFinderMask"' in html and 'id="sfTitle">종목 찾기' in html
+          and all(x in html for x in ('data-sftab="search" role="tab"', 'data-sftab="warn" role="tab"', 'data-sftab="daily" role="tab"'))
+          and '>검색</button>' in html and '>경고</button>' in html and '>일일 추천</button>' in html
+          and 'id="sfClose"' in html and 'role="dialog" aria-modal="true"' in html, "")
+    fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
+    check("검색 탭 항목 — 검색 조건 고르기 · 수정 · 새로 만들기 · 삭제 × · 기준일 고르기 · 장 마감 기준 · 봉 날짜 · 지금 찾기",
+          all(x in fin for x in ("검색 조건 고르기", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
+                                  "기준일 고르기", "장 마감 기준", "봉 날짜", 'id="sfRun"', ">지금 찾기<"))
+          and ">수정<" in fin and ">새로 만들기<" in fin, "")
+    check("결과 표 열 — 종목 / 현재가·등락률 / 거래대금 / 담기 · 작은 캔들 차트 없음(canvas 0)",
+          all((">" + h + "<") in fin for h in ("종목", "현재가·등락률", "거래대금", "담기"))
+          and "<canvas" not in fin and "캔들" not in fin, "")
+    check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
+          fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
+    check("검색 탭 안내 문구 — 사용자 화면에 「미확인」·「원본」 없음 · 「장 마감 기준」= PC에 저장된 일봉의 기준일 종가로 찾습니다 · 「봉 날짜」= 결과 요약에 기준일 표시",
+          "PC에 저장된 일봉의 기준일 종가로 찾습니다" in fin and "결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다" in fin
+          and "PC에 저장된 일봉의 기준일을 고릅니다" in fin and "미확인" not in fin and "원본" not in fin, "")
+    check("담기 규칙 안내 — 왼쪽 관심종목 목록에만 추가 · 자동매매·전략 활성화·주문 없음",
+          "왼쪽 관심종목 목록에만 추가" in fin and "자동매매 시작·전략 활성화·주문은 하지 않습니다" in fin, "")
+
+    # 2) 정적 — 검색 조건 설정 편집 창
+    ed = html[html.index('id="sfEditMask"'):html.index('id="sfEditMask"') + 6000]
+    check("「검색 조건 설정」 편집 창 — 지표 검색·지표 목록·접기 « · 조건명 · 조건식 · 수식 칩 · 괄호로 묶기 · 직접 입력 · 미리보기 · 취소/저장",
+          all(x in ed for x in ("검색 조건 설정", "지표 검색 (예: 거래량, 볼린저)", "지표 누르면 줄이 추가됩니다",
+                                 'id="sfCatFold"', ">«<", 'id="sfEditName"', 'id="sfRows"', "수식",
+                                 'id="sfWrapParen"', "선택한 조건 괄호로 묶기", 'id="sfExprToggle"', "직접 입력",
+                                 'id="sfPreview"', "미리보기", 'id="sfEditCancel"', ">취소<", 'id="sfEditSave"', ">저장<"))
+          and "아래를 모두 충족하면 검색" in html and "값이 빈 줄이 있습니다 (값을 입력해 주세요) · 고치면 바로 그립니다" in src
+          and "검색에서는 비활성" in src and "몇 봉 전" in src, "")
+    check("편집 창 — EZTP 지표 목록 템플릿·①·②·비교·줄 설정 재사용 (MAX_ROWS 26 → #2 11줄 A~K 수용)",
+          "function sfAddTemplate(" in src and "sfTemplates()" in src and "sfDefaultParams(" in src
+          and "①" in src and "②" in src and "⋮⋮ 순서 변경" in src
+          and re_.MAX_ROWS == 26 and re_.MAX_ROWS >= 11, f"MAX_ROWS={re_.MAX_ROWS}")
+
+    # 3) 정적 — JS 배선 (모달·탭·수식·삭제 확인·중복 방지·담기)
+    check("JS 배선 — 종목 찾기 열기/닫기·탭 전환·조건 저장/삭제/지금 찾기 API 경로",
+          all(x in src for x in ("function sfOpen()", "function sfSetTab(", "function sfRun(",
+                                 'api("/api/stock_finder")', '"/api/stock_finder/conditions"', '"/api/stock_finder/scan"',
+                                 'id="btnStockFinder"')))
+    check("조건 삭제 × 확인창 — ask(\"검색 조건 삭제\", …, \"삭제\") (확인 전에는 아무것도 지우지 않음)",
+          'ask("검색 조건 삭제"' in src and "삭제한 조건은 되돌릴 수 없습니다" in src, "")
+    sf_add = src[src.index("async function sfAddStock("):src.index("async function sfDeleteCond(")]
+    check("담기 — /api/watchlist add 만 호출 · /api/control·/api/manual_order·/api/keys 없음 (자동매매·주문 미호출)",
+          'api("/api/watchlist"' in sf_add and 'action: "add"' in sf_add
+          and all(x not in sf_add for x in ("/api/control", "/api/manual_order", "/api/keys", "start_real", "strategy_enabled")), "")
+    check("담기 중복 방지 — 이미 관심종목·중복 시 안내 + 버튼 「담김」(disabled)",
+          "이미 관심종목에 있습니다 — 중복으로 담지 않습니다." in src and 'has ? "담김" : "+"' in src
+          and "이미 관심종목에 있습니다 (중복 담기 방지)" in src, "")
+    check("진행 표시 — 실행 중 「PC 저장 N종목 스캔 중 · 거름 0 · 받는 중 0 / N」 · 완료 「HH:MM 기준 · N 종목 · PC 저장 N종목 스캔(기준일 YYYY-MM-DD)」",
+          "거름 0 · 받는 중 0 / " in src and " 기준 · " in src
+          and "종목 스캔 중 · 거름 0 · 받는 중 0 / " in src
+          and "종목 스캔(기준일 " in src and "PC 저장 " in src
+          and "total_cached != null ? r.total_cached" in src and "r.data_date || r.base_date" in src, "")
+    check("안전 게이트 4파일 무변경(종목 찾기 코드 없음) — kis_bot.py·remote_guard.py·nxt_strategy.py·dash_auth.py",
+          all(("stock_finder" not in _read(f) and "sfOpen" not in _read(f) and "종목 찾기" not in _read(f))
+              for f in ("kis_bot.py", "remote_guard.py", "nxt_strategy.py", "dash_auth.py")), "")
+
+    d = tempfile.mkdtemp(prefix="otk_v205_sf_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, err = wd.load_watchlist_doc(wl)
+        snap_settings = json.dumps(doc.get("settings") or {}, ensure_ascii=False, sort_keys=True)
+        snap_strats = json.dumps(wd.strategies_from_doc(doc, wd.resolved_settings(doc)), ensure_ascii=False, sort_keys=True)
+        snap_symbols = json.dumps(wd.normalize_symbols(doc), ensure_ascii=False, sort_keys=True)
+
+        def ezrow(left, op, right):
+            return {"on": True, "join": "AND", "key": "eztp",
+                    "params": {"eztp": {"left": left, "op": op, "right": right}}, "tf": "1d"}
+
+        def L(item, off=0):
+            return {"item": item, "tf": "1d", "offset": off}
+
+        def RV(v, unit="원"):
+            return {"kind": "value", "value": v, "unit": unit}
+
+        def RI(item, off=0, pct=None):
+            x = {"kind": "item", "item": item, "tf": "1d", "offset": off}
+            if pct is not None:
+                x["pct"] = pct
+            return x
+
+        rows2 = []
+        for a, b in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5)):
+            rows2.append(ezrow(L("trade_value", a), "gte", RI("trade_value", b, 500)))
+            rows2.append(ezrow(L("close", a), "gt", RI("open", a, 10)))
+        rows2.append(ezrow(L("trade_value", 0), "gte", RV(10_000_000_000)))
+        expr2 = "((A AND B) OR (C AND D) OR (E AND F) OR (G AND H) OR (I AND J)) AND K"
+
+        # 4) 검증 오류
+        _, p0 = wd.save_finder_condition(wl, doc, {"name": "빈 조건", "rows": []})
+        _, p1 = wd.save_finder_condition(wl, doc, {"name": "값 빈 줄", "rows": [ezrow(L("close"), "gt", RV(None))]})
+        _, p2 = wd.save_finder_condition(wl, doc, {"name": "계좌 지표", "rows": [ezrow(L("close"), "gt", RI("avg_price", pct=5))]})
+        _, p3 = wd.save_finder_condition(wl, doc, {"name": "없는 수식", "rows": rows2, "expr": "(A AND B) OR Z"})
+        _, p4 = wd.save_finder_condition(wl, doc, {"name": "상한 초과", "rows": rows2 * 3})
+        check("검증 — 빈 줄·빈 값·계좌 지표(검색 비활성)·없는 조건 수식·26줄 초과 모두 거부(한국어 사유)",
+              all([p0, p1, p2, p3, p4]) and "값이 비어" in p1 and "계좌 지표" in p2
+              and "없는 조건 Z" in p3 and "최대 26줄" in p4,
+              f"{p0} / {p1} / {p2} / {p3} / {p4}")
+
+        # 5) 11줄 #2 조건 저장 → 다시 읽기 → 수정 → 중복 이름 → 저장 격리
+        saved, problem = wd.save_finder_condition(wl, doc, {"name": "#2 대량거래 발생 종목", "rows": rows2, "expr": expr2})
+        doc2, _ = wd.load_watchlist_doc(wl)
+        conds = wd.load_finder_conditions(doc2)
+        hit = next((c for c in conds if saved and c["id"] == saved["id"]), None)
+        check("11줄 #2 조건 저장 → 다시 읽기 — 줄 A~K 11개 · 수식 그대로 · 괄호 묶음 보존 · join/offset/params 유지",
+              bool(saved) and problem is None and hit is not None
+              and len(hit["rows"]) == 11
+              and [r["id"] for r in hit["rows"]] == list("ABCDEFGHIJK")
+              and hit["expr"] == expr2
+              and hit["rows"][0]["params"]["eztp"]["right"]["pct"] == 500.0
+              and hit["rows"][0]["params"]["eztp"]["right"]["offset"] == 1
+              and hit["rows"][9]["params"]["eztp"]["left"]["offset"] == 4
+              and hit["rows"][10]["params"]["eztp"]["right"]["value"] == 10000000000.0,
+              f"{problem} / {len(hit['rows']) if hit else 0}")
+        _, used = re_.parse_expr(hit["expr"])
+        check("11줄 #2 수식 해석 — [(A·B) 또는 … (I·J)] 그리고 K (조건 글자 A~K 모두 사용)",
+              used == set("ABCDEFGHIJK") and hit["expr"].startswith("((A AND B)") and hit["expr"].endswith("AND K"), str(sorted(used)))
+        edited_rows = json.loads(json.dumps(hit["rows"], ensure_ascii=False))
+        edited_rows[10]["params"]["eztp"]["right"]["value"] = 5000000000.0
+        upd, problem_u = wd.save_finder_condition(wl, doc2, {"id": hit["id"], "name": "#2 대량거래 (수정)",
+                                                           "rows": edited_rows, "expr": hit["expr"]})
+        doc3, _ = wd.load_watchlist_doc(wl)
+        conds3 = wd.load_finder_conditions(doc3)
+        hit3 = next((c for c in conds3 if upd and c["id"] == upd["id"]), None)
+        check("수정 — 같은 id 로 이름·값 저장(줄·수식 유지) · 저장 전 doc 는 변화 없음(취소=아무것도 안 바뀜)",
+              bool(upd) and problem_u is None and hit3 is not None and hit3["id"] == hit["id"]
+              and hit3["name"] == "#2 대량거래 (수정)"
+              and hit3["rows"][10]["params"]["eztp"]["right"]["value"] == 5000000000.0
+              and len(wd.load_finder_conditions(doc2)[0]["rows"]) == 11
+              and wd.load_finder_conditions(doc2)[0]["name"] == "#2 대량거래 발생 종목", f"{problem_u}")
+        _, pdup = wd.save_finder_condition(wl, doc3, {"name": "#2 대량거래 (수정)", "rows": rows2, "expr": expr2})
+        check("같은 이름 조건 중복 저장 거부", bool(pdup) and "같은 이름" in pdup, str(pdup))
+        check("저장은 watchlist.json 의 stock_finder_conditions 만 변경 — settings·strategies·symbols 그대로(자동매매 무영향)",
+              json.dumps(doc3.get("settings") or {}, ensure_ascii=False, sort_keys=True) == snap_settings
+              and json.dumps(wd.strategies_from_doc(doc3, wd.resolved_settings(doc3)), ensure_ascii=False, sort_keys=True) == snap_strats
+              and json.dumps(wd.normalize_symbols(doc3), ensure_ascii=False, sort_keys=True) == snap_symbols
+              and isinstance(doc3.get(wd.FINDER_COND_KEY), list), "")
+
+        # 6) 지금 찾기 — 합성 캐시 일봉으로 #2 수식 평가
+        import data_collector as dc
+        data_dir = os.path.join(d, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        db = dc.cache_db_path(data_dir)
+        dc.ensure_schema(db)
+        dc.save_universe(db, [{"code": "000001", "name": "테스트일번", "market": "KOSPI"},
+                              {"code": "000002", "name": "테스트이번", "market": "KOSPI"},
+                              {"code": "000003", "name": "테스트삼번", "market": "KOSDAQ"},
+                              {"code": "000004", "name": "테스트사번", "market": "KOSPI"},
+                              {"code": "000005", "name": "짧은데이타", "market": "KOSDAQ"}])
+
+        def mk(n, last_tv=20_000_000_000):
+            d0 = datetime.date(2026, 9, 1)
+            out, px, i = [], 10000.0, 0
+            while len(out) < n - 1:
+                dd = d0 + datetime.timedelta(days=i)
+                i += 1
+                if dd.weekday() >= 5:
+                    continue
+                o = px
+                c = px * 1.001
+                out.append({"d": dd.strftime("%Y%m%d"), "o": o, "h": max(o, c) * 1.01, "l": min(o, c) * 0.99,
+                            "c": c, "v": 100000, "t": c * 100000})
+                px = c
+            dd = d0 + datetime.timedelta(days=i)
+            while dd.weekday() >= 5:
+                dd += datetime.timedelta(days=1)
+            o = px
+            c = px * 1.001
+            out.append({"d": dd.strftime("%Y%m%d"), "o": o, "h": max(o, c) * 1.01, "l": min(o, c) * 0.99,
+                        "c": c, "v": 1000, "t": last_tv})
+            return out
+
+        b1 = mk(60)
+        b1[-1].update({"o": 10000, "c": 11500, "v": 1_000_000, "t": 20_000_000_000})
+        b1[-2]["t"] = 2_000_000_000
+        dc.save_daily_bars(db, "000001", b1)
+        b2 = mk(60, 5_000_000_000)
+        b2[-1].update({"o": 10000, "c": 11500, "v": 1000})
+        b2[-2]["t"] = 500_000_000
+        dc.save_daily_bars(db, "000002", b2)
+        b3 = mk(60)
+        b3[-5].update({"o": 10000, "c": 11500, "v": 1000, "t": 20_000_000_000})
+        b3[-6]["t"] = 2_000_000_000
+        dc.save_daily_bars(db, "000003", b3)
+        b4 = mk(60)
+        dc.save_daily_bars(db, "000004", b4)
+        dc.save_daily_bars(db, "000005", mk(10))
+        # K 기준값을 원래 100억으로 되돌려 저장
+        wd.save_finder_condition(wl, doc3, {"id": hit["id"], "name": "#2 대량거래 발생 종목", "rows": rows2, "expr": expr2})
+        doc4, _ = wd.load_watchlist_doc(wl)
+        cid = wd.load_finder_conditions(doc4)[0]["id"]
+        cfg_sf = {"watchlist": wl, "data_dir": data_dir}
+        res = wd.build_stock_finder_scan(cfg_sf, {"id": cid, "close_basis": True, "bar_date": True})
+        codes = [x["code"] for x in res["items"]]
+        b1_d8 = b1[-1]["d"]
+        b1_iso = b1_d8[:4] + "-" + b1_d8[4:6] + "-" + b1_d8[6:8]
+        check("지금 찾기 — 캐시 일봉 평가: 000001(A·B·K) 과 000003(4봉 전 I·J + K, 또는 가지) 만 · 000002(K 미달)·000004(B 미달) 제외 · 30봉 미만 거름 · PC 저장 5종목 스캔(기준일)",
+              res["ok"] and res["count"] == 2 and codes == ["000001", "000003"]
+              and res["scanned"] == 5 and res["skipped"] == 1
+              and res["total_cached"] == 5 and res["total"] == 5
+              and res["data_date"] == b1_iso and res["base_date"] == b1_d8
+              and res["items"][0]["price"] == 11500.0 and res["items"][0]["trade_value"] == 20_000_000_000.0
+              and res["items"][0]["change_pct"] == 8.41
+              and len(res["time"]) == 5 and ":" in res["time"], f"{codes} {res.get('count')} {res.get('scanned')}/{res.get('skipped')} {res.get('total_cached')} {res.get('data_date')}")
+        check("지금 찾기 — 거래대금 많은 순 정렬 · 항목은 종목/현재가·등락률/거래대금 만(캔들 없음) · close_basis·bar_date 반영",
+              res["items"][0]["trade_value"] >= res["items"][-1]["trade_value"]
+              and all(set(x.keys()) == {"code", "name", "market", "price", "change_pct", "trade_value", "date"} for x in res["items"])
+              and res["close_basis"] is True and res["bar_date"] is True, "")
+        raised = ""
+        try:
+            wd.build_stock_finder_scan(cfg_sf, {"id": "sf_none"})
+        except ValueError as e:
+            raised = str(e)
+        empty_dir = os.path.join(d, "empty")
+        os.makedirs(empty_dir, exist_ok=True)
+        res_empty = wd.build_stock_finder_scan({"watchlist": wl, "data_dir": empty_dir}, {"id": cid})
+        check("지금 찾기 — 없는 조건 id 는 한국어 오류 · 캐시가 비면 note 안내(0종목)",
+              "검색 조건을 찾지 못했습니다" in raised and res_empty["note"] != "" and res_empty["count"] == 0, raised)
+        pay = wd.build_stock_finder_payload(cfg_sf)
+        check("GET payload — 저장 조건·기준일 목록(최신 먼저)·캐시 종목 수(total_cached·data_date)·EZTP 지표 사양(max_rows 26)",
+              pay["ok"] and len(pay["conditions"]) == 1 and pay["dates"][0] == b1_d8
+              and pay["universe_count"] == 5 and pay["total_cached"] == 5 and pay["data_date"] == b1_iso
+              and pay["max_rows"] == 26
+              and len(pay["eztp"]["items"]) == 28 and len(pay["eztp"]["templates"]) >= 50, "")
+
+        # 7) 담기 — 기존 /api/watchlist add 경로 재사용 · 중복 409 · 자동매매 스위치 불변
+        class _FakeH:
+            def __init__(self, cfg):
+                self.cfg = cfg
+                self.sent = None
+                self.logs = []
+
+            def _log_activity(self, *a, **k):
+                self.logs.append((a, k))
+
+            def _json(self, obj, code=200):
+                self.sent = (obj, code)
+                return obj
+
+            def _err(self, msg, code=400):
+                self.sent = ({"ok": False, "error": msg}, code)
+                return self.sent[0]
+
+        fh = _FakeH({"watchlist": wl})
+        docb, _ = wd.load_watchlist_doc(wl)
+        n_before = len(wd.normalize_symbols(docb))
+        st_b = json.dumps({"settings": docb.get("settings") or {}, "strategies": docb.get("strategies") or []},
+                          ensure_ascii=False, sort_keys=True)
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000001", "name": "테스트일번",
+                                                  "market": "KOSPI", "strategy": "swing"})
+        doca, _ = wd.load_watchlist_doc(wl)
+        syms_a = wd.normalize_symbols(doca)
+        st_a = json.dumps({"settings": doca.get("settings") or {}, "strategies": doca.get("strategies") or []},
+                          ensure_ascii=False, sort_keys=True)
+        check("담기 — /api/watchlist add 로 관심종목에만 추가 · settings·strategies(전략 사용/자동매매 스위치) 완전 불변 · 주문 파일 없음",
+              fh.sent and fh.sent[1] == 200 and len(syms_a) == n_before + 1
+              and any(s["code"] == "000001" for s in syms_a) and st_a == st_b
+              and not os.path.exists(os.path.join(d, "trades.db")) and not os.path.exists(os.path.join(d, "orders.json")),
+              str(fh.sent)[:120])
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000001", "name": "테스트일번",
+                                                  "market": "KOSPI", "strategy": "swing"})
+        check("담기 중복 — 이미 있는 종목은 409 「이미 관심종목」으로 거부(중복 담기 방지)",
+              fh.sent and fh.sent[1] == 409 and "이미 관심종목" in fh.sent[0].get("error", ""), str(fh.sent)[:120])
+
+        # 8) 수식 도우미 JS 실행
+        node = None
+        try:
+            import playwright
+            cand = os.path.join(os.path.dirname(playwright.__file__), "driver", "node")
+            if os.path.isfile(cand):
+                node = cand
+        except Exception:
+            pass
+        if not node:
+            node = shutil.which("node")
+        if node:
+            a = src.index("function sfExprTokens(")
+            b_ = src.index("function sfPreviewHtml(")
+            js_fn = src[a:b_]
+            test_js = js_fn + r"""
+const out = {};
+out.wrap = sfWrapLetters("A AND B OR C AND D", ["A", "B"]);
+out.unwrap = sfWrapLetters("( A AND B ) OR C", ["A", "B"]);
+const p1 = sfParseExpr("((A AND B) OR (C AND D)) AND K");
+out.p1 = p1 ? {root: p1.root.t, used: p1.used.slice().sort().join(""), inner: p1.root.items[0].t} : null;
+out.bad = sfParseExpr("A AND (B OR");
+out.orRoot = (sfParseExpr("A OR B") || {root: {}}).root.t;
+console.log(JSON.stringify(out));
+"""
+            try:
+                out_n = subprocess.run([node, "-e", test_js], capture_output=True, text=True, timeout=15)
+                j = json.loads((out_n.stdout or "{}").strip().splitlines()[-1]) if out_n.returncode == 0 and out_n.stdout.strip() else {}
+            except Exception:
+                j = {}
+            check("수식 도우미(JS 실행) — 괄호 묶기/풀기 · #2 수식 파싱(AND 안에 OR 두 묶음 + K) · 깨진 수식 null",
+                  j.get("wrap") == "( A AND B ) OR C AND D" and j.get("unwrap") == "A AND B OR C"
+                  and j.get("p1") == {"root": "and", "used": "ABCDK", "inner": "or"}
+                  and j.get("bad") is None and j.get("orRoot") == "or", str(j))
+        else:
+            print("  SKIP  Node 없음 — 수식 도우미 JS 실행 생략")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_strategy_rule_crud()
@@ -1726,6 +2045,7 @@ def main():
     t_strategy_tab_inline_eztp()
     t_pr30_eztp_presets_and_menu()
     t_owner_feedback_1223_static()
+    t_stock_finder_search()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
