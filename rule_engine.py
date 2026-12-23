@@ -1418,6 +1418,20 @@ def _eztp_item_value(ref, s, i, pos):
     return s.c[j], f"종가 {s.c[j]:,.0f}원"
 
 
+def _eztp_num_text(v):
+    """#5445 EZTP 임계값 표시 — 천 단위 쉼표만 쓰고 지수 표기(1e+04)를 절대 쓰지 않는다."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if not math.isfinite(x):
+        return str(v)
+    if abs(x - round(x)) < 1e-9:
+        return f"{int(round(x)):,}"
+    s = f"{x:,.4f}".rstrip("0").rstrip(".")
+    return s if s not in ("", "-0") else "0"
+
+
 def _eztp_cmp(lv, op, rv):
     if lv is None or rv is None:
         return None
@@ -1456,7 +1470,7 @@ def _ev_eztp(s, p, i, pos):
             return False, "값 없음 — 사이 범위를 입력해 주세요"
         rhs = rv * (1.0 + pct / 100.0)
         rhs2 = rv * (1.0 + (pct if pct2_raw is None else _f(pct2_raw, pct)) / 100.0)
-        rtxt = rt + (f"의 {pct:+g}%" if pct else "")
+        rtxt = rt + ((f"의 {'+' if pct > 0 else ''}{_eztp_num_text(pct)}%") if pct else "")
     else:
         if right.get("value") is None:
             return False, "값 없음 — 값을 입력해 주세요"
@@ -1466,7 +1480,7 @@ def _ev_eztp(s, p, i, pos):
         rv2 = rv if right.get("value2") is None else _f(right.get("value2"), rv)
         unit = str(right.get("unit") or EZTP_ITEM_BY_KEY.get(left.get("item"), {}).get("unit") or "")
         rhs, rhs2 = rv, rv2
-        rtxt = f"{rv:,.4g}" + unit if abs(rv) < 100000 else f"{rv:,.0f}{unit}"
+        rtxt = _eztp_num_text(rv) + unit
     if op == "between":
         lo, hi = (rhs, rhs2) if rhs <= rhs2 else (rhs2, rhs)
         ok = (lv >= lo) and (lv <= hi)
@@ -1479,7 +1493,7 @@ def _ev_eztp(s, p, i, pos):
             lo_t, hi_t = (a_v, b_v) if a_v <= b_v else (b_v, a_v)
             rtxt = f"{rt}의 {lo_t:,.0f}원 ~ {hi_t:,.0f}원"
         else:
-            rtxt = f"{lo:,.4g} ~ {hi:,.4g}{unit}"
+            rtxt = f"{_eztp_num_text(lo)} ~ {_eztp_num_text(hi)}{unit}"
         txt = f"{lt} 가 {rtxt} 사이"
     elif op in ("cross_up", "cross_down"):
         if i <= 0:
@@ -1517,6 +1531,148 @@ def eztp_payload():
         "cats": list(EZTP_CATS),
         "templates": _copy.deepcopy(EZTP_TEMPLATES),
     }
+
+
+# ---------------------------------------------------------------- #5448 EZTP 라이브 전략 프리셋
+# 출처: eztpc.com 2026-12-23 10:27~10:42 KST 읽기 전용 감사(work/eztp-analysis/live-audit-2026-12-23.md)
+#   - 좌측하단 전략 메뉴 6개 탭 · 매수 13 · 매도 59 조건의 이름·탭·순서·개수, 화면에 보인 활성 상태, 지수 조건 배지.
+#   - 조건식 원문(줄·값)은 라이브에서 1건(단타 5분봉 돌파매수 (vwma 50), 조건식 10줄 A~J)만 부분 확인됐다.
+#     나머지 71건은 원문을 지어내지 않고 "이름만 이식(name_only)"으로 표시한다.
+#   - 모든 프리셋 전략은 enabled=False 로 시드한다 — 조건식이 비어 있는 채로 자동매매가 켜지지 않게 하는 안전 장치.
+EZTP_PRESET_SOURCE = "eztpc.com 2026-12-23 10:27~10:42 KST 읽기 전용 감사 (live-audit-2026-12-23.md)"
+EZTP_PRESET_NOTE = ("EZTP 라이브 6탭(단타·스윙(추세눌림)·스윙(추세돌파)·스윙(순환매매)·상따·스윙(거래대금돌파))의 "
+                    "매수 13·매도 59 조건 이름·순서를 이식한 프리셋. 조건식 원문은 1건만 부분 확인되어 나머지는 이름만 "
+                    "이식했고, 모든 프리셋 전략은 꺼짐 상태로 추가된다.")
+EZTP_PRESET_TABS = [
+    {"id": "scalp", "label": "단타",
+     "buy": [
+         {"name": "단타 5분봉 돌파매수 (vwma 50)", "live_on": True, "definition": "partial",
+          "note": "라이브 조건 설정 화면에서 조건식 10줄(A~J)·미리보기·수식 일부 확인 — 전체 값·수식 원문 미확보"},
+         {"name": "단타 분봉 돌파매수(지수 상승)", "live_on": False, "index": True},
+         {"name": "단타 분봉 추세선 돌파매수 12/13", "live_on": True},
+         {"name": "단타 5분봉 추세상승(vwma 200)", "live_on": False},
+         {"name": "단타 5분봉 돌파매수 (vwma 100)", "live_on": False},
+         {"name": "단타 5분봉 돌파매수 (vwma 200)"},
+     ],
+     "sell": [
+         {"name": "단타 수익 일부 청산(+4% 50%물량)"},
+         {"name": "단타 수익 일부 청산(+6% 50%물량)"},
+         {"name": "단타 수익 일부 청산(+8% 50%물량)"},
+         {"name": "단타 수익 일부 청산(+12% 50%물량)"},
+         {"name": "단타 수익 일부 청산(+14% 50%물량)"},
+         {"name": "단타 수익 전량 청산(+20% 100%물량)"},
+         {"name": "수익후 원금보전 전량 청산(+1 100%물량)"},
+         {"name": "단타 손실 전량 청산(-2% 100%물량)"},
+         {"name": "갭상승 후 시가하락 전량 손절 대응"},
+         {"name": "단타 매수가 전량 청산( 원금 보전,이상, 고점대비 -2%)"},
+         {"name": "단타 일괄 청산(추세이탈 대응)"},
+         {"name": "단타 수익 전량 청산(상단 저항매도)"},
+         {"name": "단타청산(하락반전 거래대금 감소)"},
+     ]},
+    {"id": "swing_pull", "label": "스윙(추세눌림)",
+     "buy": [{"name": "스윙눌림 추세선 눌림 매수"}],
+     "sell": [
+         {"name": "스윙눌림 수익 전량 청산(상단 저항매도)"},
+         {"name": "스윙눌림 수익 일부 청산(+8%,50%물량)"},
+         {"name": "스윙눌림 수익 일부 청산(12%,50%물량)"},
+         {"name": "스윙눌림 수익 일부 청산(16%,50%물량)"},
+         {"name": "스윙눌림 수익 전량 청산(20%100%물량)"},
+         {"name": "스윙눌 매수가 전량 청산( 고점대비-2, -3%)"},
+         {"name": "스윙눌림 일괄 청산(당일 갭하락 추세이탈 대응)"},
+         {"name": "스윙눌림 청산(하락반전 추세하향)"},
+         {"name": "스윙눌림 청산(하락반전 거래대금 감소)"},
+         {"name": "스윙눌림 일괄 청산(전일 추세이탈 대응)"},
+         {"name": "반등시 전량 손절 매도( 전봉대비 50% 반등시)"},
+         {"name": "스윙눌림 손실 전량 청산(-4%)"},
+     ]},
+    {"id": "swing_break", "label": "스윙(추세돌파)",
+     "buy": [{"name": "스윙 추세 돌파매수"}],
+     "sell": [
+         {"name": "스윙 추세 돌파 수익 일부 청산(+5%,50%물량)"},
+         {"name": "스윙 추세 돌파 수익 일부 청산(12%,50%물량)"},
+         {"name": "스윙 추세 돌파 수익 일부 청산(16%,50%물량)"},
+         {"name": "스윙 추세 돌파 수익 전량 청산(20%100%물량)"},
+         {"name": "스윙 추세 돌파 전량 청산( 원금 보전,이상, 고점대비 -3%)"},
+         {"name": "스윙 추세 돌파 손실 전량 청산(-4% 100%물량)"},
+         {"name": "추세 돌파 반등시 전량 손절 매도"},
+         {"name": "스윙 돌파 일괄 청산(당일 갭하락 추세이탈 대응)"},
+     ]},
+    {"id": "swing_cycle", "label": "스윙(순환매매)",
+     "buy": [{"name": "스윙 1 차 매수"}, {"name": "추가매수"}],
+     "sell": [
+         {"name": "스윙 단기급등 전량 청산"},
+         {"name": "스윙 단기급등 수익 일부 청산5%,50%물량)"},
+         {"name": "스윙 단기급등 수익 일부 청산(10%,50%물량)"},
+         {"name": "스윙 단기급등 수익전량 청산15%,50%물량)"},
+         {"name": "스윙급등 손실 전량 청산(-4%)"},
+         {"name": "스윙 순환매매 추세전환 전량 청산"},
+     ]},
+    {"id": "sangtta", "label": "상따",
+     "buy": [{"name": "돌파 상따 매수"}, {"name": "눌림 상따 매수"}],
+     "sell": [
+         {"name": "눌림 상따 당일 수익 일부청산3% 50%물량)"},
+         {"name": "상따 익일 수익 일부 청산 (1%이상 50% 매도)"},
+         {"name": "상따 익일 수익 일부 청산 (5%,50%물량)"},
+         {"name": "상따 눌림 당일 일부 익절 50% 3% 상승)"},
+         {"name": "상따 익일 수익 일부 청산 (9%,50%물량)"},
+         {"name": "상따 익일 수익 일부 청산 (14%,50%물량)"},
+         {"name": "상따 전량 청산( 익일 고점대비 -2%)"},
+         {"name": "상따 눌림 당일 일부 익절 50%(5% 상승)"},
+         {"name": "상따 당일 손절 전량(-4% 100%)"},
+         {"name": "상따 익일 수익 전량 청산(20%,100%물량)"},
+     ]},
+    {"id": "swing_value", "label": "스윙(거래대금돌파)",
+     "buy": [{"name": "스윙 거래대금 돌파매수"}],
+     "sell": [
+         {"name": "스윙 거돌 수익 전량 청산(상단 저항매도)"},
+         {"name": "스윙 거돌 수익 일부 청산(+2%,50%물량)"},
+         {"name": "스윙 거돌 수익 일부 청산(4%,50%물량)"},
+         {"name": "스윙 거돌 수익 일부 청산(6%,50%물량)"},
+         {"name": "수익 전량 청산(8%,100%물량)"},
+         {"name": "스윙 거돌 매수가 전량 청산( 원금 보전,이상, 고점대비 -2%)"},
+         {"name": "거래대금 돌파 반등시 전량 손절 매도"},
+         {"name": "스윙 거돌 일괄 청산(추세이탈 대응)"},
+         {"name": "스윙 거돌 일괄 청산(당일 갭하락 추세이탈 대응)"},
+         {"name": "스윙 청산(하락반전 추세하향)"},
+         {"name": "스윙 청산(하락반전 거래대금 감소)"},
+         {"name": "스윙 일괄 청산(전일 추세이탈 대응)"},
+     ]},
+]
+
+
+def eztp_presets_payload():
+    """#5448 화면·설정 API 에 내려줄 EZTP 전략 프리셋(탭 6 · 전략 72) — 라이브 감사에서 확인한 이름·순서·상태."""
+    tabs, strategies = [], []
+    for tab in EZTP_PRESET_TABS:
+        tb = {"id": tab["id"], "label": tab["label"], "buy": [], "sell": []}
+        for side in ("buy", "sell"):
+            for idx, e in enumerate(tab[side], 1):
+                full = str(e["name"])
+                sid = f"ez_{tab['id']}_{'b' if side == 'buy' else 's'}{idx:02d}"
+                item = {"id": sid, "name": full[:30], "full_name": full, "name_truncated": len(full) > 30,
+                        "side": side, "group": tab["id"], "group_label": tab["label"],
+                        "enabled": False, "live_enabled": e.get("live_on"), "index": bool(e.get("index")),
+                        "definition": e.get("definition", "name_only"),
+                        "definition_note": e.get("note", "조건식 원문 미확보 — 이름·탭·순서만 이식")}
+                tb[side].append(item)
+                strategies.append(item)
+        tabs.append(tb)
+    counts = {"tabs": len(tabs),
+              "buy": sum(len(t["buy"]) for t in tabs),
+              "sell": sum(len(t["sell"]) for t in tabs)}
+    counts["total"] = counts["buy"] + counts["sell"]
+    return {"ok": True, "source": EZTP_PRESET_SOURCE, "note": EZTP_PRESET_NOTE,
+            "counts": counts, "tabs": tabs, "strategies": strategies}
+
+
+def eztp_preset_strategy_rows():
+    """프리셋 전략을 저장용 전략 객체(전부 enabled=False · 빈 조건식)로 만든다."""
+    out = []
+    for it in eztp_presets_payload()["strategies"]:
+        out.append({"id": it["id"], "name": it["name"], "side": it["side"], "group": it["group"],
+                    "enabled": False, "supported": False,
+                    "rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}})
+    return out
 
 
 CATALOG = [

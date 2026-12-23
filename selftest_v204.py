@@ -7712,6 +7712,131 @@ def t_ui_polish_1800():
         except Exception: pass
 
 
+def t_pr30_eztp_preset_menu_ui():
+    print("\n[18] #5445·#5448·#5449·#5452 EZTP 프리셋 불러오기(6탭) · 메인 좌하단 메뉴 버튼/배지 · 타점 차트 10,000원 표기")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        _st0, _m0, _h0 = jreq("/api/settings")
+        _before_ids = {x.get("id") for x in ((_m0 or {}).get("strategies") or [])}
+        _st, r, _h = jreq("/api/settings", {"eztp_preset": True})
+        check("#5448 POST /api/settings {eztp_preset:true} — EZTP 프리셋 74건 추가 · 기존 전략 유지 · 모두 꺼짐",
+              _st == 200 and r.get("ok") and r.get("added") in (74, 0)
+              and sum(1 for x in (r.get("strategies") or []) if str(x.get("id", "")).startswith("ez_")) == 74
+              and all(x.get("enabled") is False for x in (r.get("strategies") or []) if str(x.get("id", "")).startswith("ez_"))
+              and _before_ids <= {x.get("id") for x in (r.get("strategies") or [])}, str(r.get("message"))[:120])
+        pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(3.0)
+        pg.evaluate("stratGroup = 'scalp'; renderStrategySummary(state);")
+        time.sleep(0.5)
+        vtabs = pg.evaluate("[...document.querySelectorAll('#stratVtabs .strat-vtab .vt-txt')].map(e => e.innerText.trim())")
+        check("#5448 메인 좌하단 탭 목록에 EZTP 6탭 — 단타 · 스윙(추세눌림) · 스윙(추세돌파) · 스윙(순환매매) · 상따 · 스윙(거래대금돌파)",
+              all(x in vtabs for x in ["단타", "스윙(추세눌림)", "스윙(추세돌파)", "스윙(순환매매)", "상따", "스윙(거래대금돌파)"]), str(vtabs))
+        menu = pg.evaluate("""(() => {
+            const sec = s => document.querySelector('#stratSum .strat-sec[data-side-sec="' + s + '"]');
+            const b = sec('buy'), sl = sec('sell');
+            const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+            const c0 = cards[0];
+            const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+            const btns = c0 ? [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})) : [];
+            const idxCard = cards.find(c => c.querySelector('.sc-idx'));
+            return {tab: (document.querySelector('#stratVtabs .strat-vtab.active .vt-txt') || {}).innerText,
+                    bTxt: b ? b.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
+                    sTxt: sl ? sl.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
+                    cards: cards.length, btns, swVis: c0 ? vis(c0.querySelector('.sc-en')) : false,
+                    colVis: b ? vis(b.querySelector('.st-col')) : false,
+                    idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
+        })()""")
+        check("#5452 메인 좌하단 헤더 — '활성 0/6'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '활성 0/13'·'몫 N'",
+              "활성 0/6" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
+              and "▲" in menu["bTxt"] and "활성 0/13" in menu["sTxt"] and "몫" in menu["sTxt"]
+              and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
+        check("#5452 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 + 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
+              menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
+              and all(x["vis"] for x in menu["btns"]) and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:240])
+        pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
+        folded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
+        pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
+        unfolded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
+        check("#5452 ▲/▼ 접기 버튼 — 매도 조건 접으면 목록 숨김(▼), 다시 누르면 펼침(▲)", folded["hidden"] and folded["col"] == "▼" and not unfolded["hidden"] and unfolded["col"] == "▲", f"{folded} / {unfolded}")
+        pg.click('#stratHeadCtl button.sh-sw[data-ss="buy"]'); time.sleep(0.4)
+        offbadge = pg.evaluate("(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec=\"buy\"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge.off'); return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim')}; })()")
+        check("#5452 매수 탭 스위치 끄면 노란 배지 '탭 매수 꺼짐 · 0개 멈춤' · .sub 배너 문구 유지",
+              "탭 매수 꺼짐 · 0개 멈춤" in offbadge["badge"] and "개 멈춤" not in offbadge["sub"]
+              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["sub"] and offbadge["dim"], str(offbadge)[:200])
+        pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+        # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
+        pg.click("#rail button[data-page='strategy']")
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.8)
+        ezl = pg.evaluate("""(() => {
+            const cards = [...document.querySelectorAll('#ceEzCondList .ce-tabcard')];
+            const first = cards[0];
+            return {
+              title: (document.querySelector('.ce-ez-title') || {}).innerText,
+              sub: (document.querySelector('.ce-ez-sub span') || {}).innerText,
+              labels: cards.map(c => (c.querySelector('.ce-tabc-h b') || {}).innerText.trim()),
+              counts: cards.map(c => (c.querySelector('.ce-tabc-h span') || {}).innerText.trim()),
+              card0rows: first ? [...first.querySelectorAll('.ce-condrow')].map(r => r.querySelector('.ce-cbadge').innerText.trim() + '|' + r.querySelector('.ce-cname').innerText.trim()) : [],
+              addBtns: first ? [...first.querySelectorAll('.ce-addcond')].map(b => b.innerText.trim()) : [],
+              sel: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText,
+              selBorder: (() => { const el = document.querySelector('#ceEzCondList .ce-condrow.sel'); return el ? getComputedStyle(el).borderTopColor : ''; })(),
+              selWrap: (() => { const el = document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname'); return el ? getComputedStyle(el).whiteSpace : ''; })(),
+              linkedHidden: !!(document.querySelector('#ceLinkedBuy') && document.querySelector('#ceLinkedBuy').closest('[hidden]')),
+              legHidden: !!(document.querySelector('#seListInline') && document.querySelector('#seListInline').closest('[hidden]')),
+            };
+        })()""")
+        check("#5459~#5472 좌측 레일 '조건 설정 → 조건 목록' — 탭마다 카드 1장(6장) · '단타 매수 6 · 매도 13' · 빨간 매수/파란 매도 배지 + 전체 이름 · '+ 매수 조건 추가'/'+ 매도 조건 추가' · 선택 행 노란 테두리",
+              ezl["title"] == "조건 설정" and ezl["sub"] == "조건 목록"
+              and ezl["labels"][:6] == ["단타", "스윙(추세눌림)", "스윙(추세돌파)", "스윙(순환매매)", "상따", "스윙(거래대금돌파)"]
+              and ezl["counts"][0] == "매수 6 · 매도 13" and ezl["counts"][1] == "매수 1 · 매도 12"
+              and len(ezl["card0rows"]) == 19 and ezl["card0rows"][0] == "매수|단타 5분봉 돌파매수 (vwma 50)"
+              and ezl["card0rows"][1] == "매수|단타 분봉 돌파매수(지수 상승)"
+              and ezl["card0rows"][6] == "매도|단타 수익 일부 청산(+4% 50%물량)"
+              and ezl["addBtns"] == ["+ 매수 조건 추가", "+ 매도 조건 추가"]
+              and ezl["sel"] == "단타 5분봉 돌파매수 (vwma 50)" and ezl["selBorder"] == "rgb(224, 177, 58)"
+              and ezl["selWrap"] == "normal" and ezl["linkedHidden"] and ezl["legHidden"], str(ezl)[:300])
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"swing_pull\"] .ce-condrow').click()")
+        time.sleep(0.6)
+        pullsel = pg.evaluate("(() => ({name: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText, grp: SE.condGroup, gtabsOn: (document.querySelector('#ceGroupTabs .ce-gtab.on') || {}).innerText}) )()")
+        check("#5459 조건 목록에서 '스윙(추세눌림)' 카드의 '스윙눌림 추세선 눌림 매수'를 누르면 그 조건이 선택되고 그룹 탭도 함께 바뀜",
+              pullsel["name"] == "스윙눌림 추세선 눌림 매수" and pullsel["grp"] == "swing_pull" and pullsel["gtabsOn"] == "스윙(추세눌림)", str(pullsel))
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] .ce-condrow').click()")
+        time.sleep(0.5)
+        pg.evaluate("ceAddEztpTemplate('close_gte', 'buy')"); time.sleep(0.5)
+        pg.evaluate("""(() => { const el = document.getElementById('ezVal'); if (!el) return; el.focus(); el.value = '10000'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()""")
+        pg.wait_for_function("CECH.rev >= 2 && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=20000)
+        time.sleep(0.8)
+        r = pg.evaluate("(() => { const rr = document.getElementById('ceChart').getBoundingClientRect(); return {l: rr.left, t: rr.top, w: rr.width, h: rr.height}; })()")
+        pg.mouse.move(r["l"] + r["w"] * 0.55, r["t"] + r["h"] * 0.35); time.sleep(0.7)
+        hov = pg.evaluate("document.getElementById('ceChartHover').innerText")
+        check("#5445 타점 차트 봉 정보 조건 줄 값 — '10,000원' 표시 · 지수 표기(1e+04) 없음",
+              "10,000" in hov and "1e+04" not in hov.lower() and "1e+" not in hov.lower(), str(hov)[:200])
+        check("#5448·#5452 두 화면 페이지 오류 0건", not errors, str(errors[:2])[:160])
+    finally:
+        try:
+            pg.close()
+        except Exception:
+            pass
+        try:
+            browser.close()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -7749,6 +7874,7 @@ def main():
         t_ux_upgrade()
         t_ui_polish_1800()
         t_ui_1359()
+        t_pr30_eztp_preset_menu_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
