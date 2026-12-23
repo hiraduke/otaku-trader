@@ -6327,7 +6327,7 @@ def build_strategy_backtest(cfg, body):
     return out
 
 
-def build_collect_status(cfg):
+def build_collect_status(cfg, log_query=None, themes=False):
     svc = cfg.get("collector")
     if svc is None:
         return {"ok": False, "error": "수집 서비스를 찾지 못했습니다."}
@@ -6335,6 +6335,26 @@ def build_collect_status(cfg):
     st["ws"] = build_ws_status(cfg)
     if data_collector is not None:
         st["cache"] = data_collector.cache_stats(cfg["data_dir"])
+        # #4928~#4934: 데이터 다운로드 로그(읽기 전용) — ?log=1 일 때만 싣는다(3초 폴링 응답은 가볍게 유지)
+        if log_query is not None:
+            try:
+                lim = _int((log_query.get("log_limit") or [str(data_collector.DOWNLOAD_LOG_LIMIT)])[0],
+                           data_collector.DOWNLOAD_LOG_LIMIT)
+                st["download_log"] = data_collector.list_download_log(
+                    cfg["data_dir"], limit=lim,
+                    kind=(log_query.get("log_kind", [""])[0] or ""),
+                    status=(log_query.get("log_status", [""])[0] or ""),
+                    q=(log_query.get("log_q", [""])[0] or ""))
+            except Exception as e:
+                st["download_log"] = {"ok": False, "error": f"{type(e).__name__}: {e}",
+                                      "items": [], "total": 0}
+        # #5164 1: 업종·테마(1:N 다중 소속) — ?themes=1 일 때만
+        if themes:
+            try:
+                st["themes"] = data_collector.list_themes(cfg["data_dir"])
+            except Exception as e:
+                st["themes"] = []
+                st["themes_error"] = f"{type(e).__name__}: {e}"
     return st
 
 
@@ -7444,6 +7464,70 @@ tr.blocked td{color:#c8b0b8}
 .ws-chip{font-size:10px;font-weight:500;padding:1px 6px;border-radius:3px;border:1px solid var(--line2);background:#10141a;color:var(--muted);white-space:nowrap}
 .ws-chip.on{color:#dff0e6;border-color:#3c5c4c;background:#1c2f27}
 .ws-chip.off{color:#cbb47c;border-color:#4d4220;background:#221d12}
+/* #4928~#4934 데이터 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 */
+.ddlog-box,.theme-box{margin-top:2px}
+.ddlog-box .grp-t,.theme-box .grp-t{white-space:nowrap;display:inline-block}
+.ddlog-note{display:flex;flex-direction:column;gap:1px;margin:2px 0 5px}
+.ddlog-ro{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;margin:1px 0 5px;padding:3px 7px;border:1px solid #33404f;border-radius:4px;background:#0e151d;font-size:10.5px;color:#9fb4cc;line-height:1.4}
+.ddlog-ro b{font-weight:600;color:#c6d5e6;white-space:nowrap}
+.ddlog-bar{display:flex;align-items:center;gap:4px 5px;flex-wrap:wrap;margin:2px 0 4px}
+.ddlog-lab{font-size:10px;color:var(--muted)}
+.ddlog-q{height:22px;padding:1px 5px;font-size:10.5px;width:150px;min-width:90px}
+.ddlog-sort-hint{font-size:10px;color:#8fa3b8;white-space:nowrap}
+.ddlog-wrap{overflow-x:auto;border:1px solid #3d4a5b;border-radius:4px;background:#0e1318}
+table.ddlog-table{width:100%;min-width:720px;table-layout:auto;font-size:10px;border:0}
+table.ddlog-table th,table.ddlog-table td{padding:3px 4px;font-size:10px;vertical-align:middle}
+table.ddlog-table thead th{font-size:9.5px;padding:4px 4px;white-space:nowrap}
+table.ddlog-table td.dd-reason{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.ddlog-table td.dd-name{max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.ddlog-table td.dd-tf{white-space:normal;word-break:break-all;max-width:64px;line-height:1.25}
+table.ddlog-table td.dd-ts{white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.25}
+table.ddlog-table td.dd-ts .dd-d,table.ddlog-table td.dd-ts .dd-t{display:block}
+table.ddlog-table td.dd-num{text-align:right;font-variant-numeric:tabular-nums}
+table.ddlog-table tbody tr.dd-row-fail td{background:rgba(120,40,52,.16)}
+.dd-kind{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;line-height:1.5;border:1px solid var(--line2);white-space:nowrap}
+.dd-kind.k-watchlist{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
+.dd-kind.k-nightly{color:#b9d3f0;border-color:#33547d;background:#132031}
+.dd-st{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;line-height:1.5;border:1px solid var(--line2);white-space:nowrap}
+.dd-st.s-done{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
+.dd-st.s-skip{color:#cbb47c;border-color:#4d4220;background:#221d12}
+.dd-st.s-fail{color:#e0a7b0;border-color:#5d2e38;background:#2a1419}
+.dd-dup{display:inline-block;margin-left:3px;padding:0 4px;border-radius:3px;font-size:9px;line-height:1.45;color:#e3cf9a;border:1px solid #5a4b24;background:#2a2313;vertical-align:middle}
+.ddlog-foot{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.theme-add-row{display:flex;align-items:center;gap:4px 5px;flex-wrap:wrap;margin:3px 0 6px}
+.theme-add-row label{font-size:10.5px;color:var(--muted)}
+.theme-add-row input{height:23px;padding:1px 5px;font-size:10.5px}
+.theme-add-row input.short{width:120px}
+.theme-add-row #themeDesc{flex:1 1 180px;min-width:120px;max-width:280px}
+.theme-note{display:flex;flex-direction:column;gap:1px;margin:1px 0 5px}
+.theme-list{display:flex;flex-direction:column;gap:5px}
+.theme-empty{font-size:10.5px;color:var(--muted);padding:4px 2px}
+.theme-card{border:1px solid var(--line);border-radius:4px;background:#0d1218;padding:4px 6px}
+.theme-card.auto{border-color:#2c3848;background:#0c1117}
+.theme-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.theme-name{font-size:11.5px;font-weight:600;color:#e6edf6}
+.theme-badge{display:inline-block;padding:0 5px;border-radius:999px;font-size:9.5px;line-height:1.5;border:1px solid var(--line2);white-space:nowrap}
+.theme-badge.custom{color:#b9d3f0;border-color:#33547d;background:#132031}
+.theme-badge.auto{color:#a7b3c2;border-color:#38495c;background:#161e28}
+.theme-cnt{font-size:9.5px;color:var(--muted);white-space:nowrap}
+.theme-ro{font-size:9.5px;color:#8fa3b8}
+.theme-acts{margin-left:auto;display:flex;gap:3px}
+.theme-desc{font-size:10px;color:var(--muted);margin:2px 0 3px;word-break:break-word}
+.theme-chips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 0}
+.theme-chip{display:inline-flex;align-items:center;gap:3px;padding:0 4px 0 6px;border:1px solid var(--line2);border-radius:999px;font-size:9.5px;line-height:1.7;background:#101720;color:#cfdae6;white-space:nowrap}
+.theme-chip b{font-weight:500;color:#9fb4cc;font-variant-numeric:tabular-nums}
+.theme-chip button{border:0;background:transparent;color:#d4909c;font-size:10px;line-height:1;padding:0 1px;cursor:pointer}
+.theme-chip button:disabled{display:none}
+.theme-chip-x{display:inline-block;min-width:9px;text-align:center}
+.theme-link-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:3px}
+.theme-link-row input{height:21px;padding:1px 4px;font-size:10px}
+.theme-link-row input.t-code{width:70px}
+.theme-link-row input.t-name{width:120px}
+.theme-edit-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:2px 0}
+.theme-edit-row input{height:22px;padding:1px 5px;font-size:10.5px}
+.theme-edit-row input.e-name{width:120px}
+.theme-edit-row input.e-desc{flex:1 1 160px;min-width:110px}
+.theme-no-codes{font-size:9.5px;color:var(--dim)}
 
 /* ================= v2: 왼쪽 하단 전략 그룹 세로 탭 · 카드 편집/이동/복제 ================= */
 /* 폴더 탭 — 선택한 그룹 탭이 오른쪽 전략 공간을 품고 한 장으로 이어져 보이는 구조 */
@@ -9894,6 +9978,58 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <span>· 중간에 끊겨도 이미 받은 종목은 건너뛰고 다음 날 이어서 받습니다.</span>
           </p>
         </div>
+      </div>
+      <!-- #4928~#4934: 데이터 다운로드 로그(읽기 전용) · #5164 1: 업종·테마 관리 -->
+      <div class="collect-box ddlog-box" id="downloadLogBox">
+        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">관심종목 수집/야간 전 종목 백업이 같은 로컬 DB(bars_cache.db)에 저장된 기록</span></div>
+        <div class="ddlog-ro" id="ddlogReadOnly"><b>읽기 전용 · 최근 500건</b><span>보기 전용이라 수정·삭제 버튼이 없습니다 · 기록은 최근 500건만 보존하고 오래된 것부터 자동 삭제합니다</span></div>
+        <p class="keys-note ddlog-note">
+          <span>· <b>관심종목 수집</b>(collect_once): 관심종목의 일봉(1d)·분봉(1m·5m)을 네이버 공개 시세 우선 + 한투 API 보완으로 받아 <b>같은 bars_cache.db</b>에 저장합니다.</span>
+          <span>· <b>야간 전 종목 백업</b>(collect_nightly_once): 코스피·코스닥 전 종목의 1d·1m·5m·60m·NXT를 속도 제한을 지켜 이어서 저장합니다.</span>
+          <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>건너뜀</b>(캐시) 상태에 <b>이미 받음</b> 배지를 붙여 기록합니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
+        </p>
+        <div class="ddlog-bar">
+          <span class="ddlog-lab">구분</span>
+          <span class="seg mini" id="ddlogKind" role="group" aria-label="구분 필터">
+            <button data-v="" class="on">전체</button><button data-v="watchlist">관심종목</button><button data-v="nightly">야간백업</button>
+          </span>
+          <span class="ddlog-lab">상태</span>
+          <span class="seg mini" id="ddlogStatus" role="group" aria-label="상태 필터">
+            <button data-v="" class="on">전체</button><button data-v="done">완료</button><button data-v="skip">건너뜀</button><button data-v="fail">실패</button>
+          </span>
+          <input type="text" id="ddlogQ" class="ddlog-q" placeholder="종목코드·종목명·사유 검색" maxlength="30" autocomplete="off" title="종목코드·종목명·사유로 검색합니다">
+          <span class="ddlog-sort-hint">열 제목 클릭: 1순위 ▲ → ▼ → 해제</span>
+          <button class="btn ghost xs" id="btnDdlogReset" data-sort-reset="data_download_log" title="다운로드 로그 정렬을 모두 해제합니다">정렬 초기화</button>
+          <button class="btn ghost xs" id="btnDdlogReload" title="다운로드 로그를 새로 불러옵니다">새로고침</button>
+          <span class="msg rule-msg" id="ddlogMsg"></span>
+        </div>
+        <div class="ddlog-wrap">
+          <table class="dt sortable ddlog-table" id="ddlogTable" data-sort-key="data_download_log" data-sort-rank="ko">
+            <thead><tr>
+              <th data-sort="ts">일시</th><th data-sort="kind">구분</th><th data-sort="code">종목코드</th><th data-sort="name">종목명</th>
+              <th data-sort="tf">시간봉</th><th data-sort="status">상태</th><th data-sort="rows" class="num">건수</th>
+              <th data-sort="duration_ms" class="num">소요(ms)</th><th data-sort="dup">이미 받음</th><th data-sort="reason">사유</th>
+            </tr></thead>
+            <tbody id="ddlogBody"><tr class="empty-row"><td colspan="10">다운로드 기록이 없습니다.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="ddlog-foot"><span id="ddlogCount">0건</span><span class="sub" id="ddlogInfo"></span></div>
+      </div>
+      <div class="collect-box theme-box" id="themeBox">
+        <div class="grp"><span class="grp-t">업종·테마 관리</span> <span class="sub">종목코드 ↔ 업종·테마 다중 소속(1:N) · 기본 섹터 12종(자동 분류·읽기 전용) · 커스텀 테마 추가·이름/설명 수정·삭제·종목 연결/해제</span></div>
+        <div class="theme-add-row">
+          <label for="themeName">테마 이름</label>
+          <input type="text" id="themeName" class="short" placeholder="예: AI 전력 · HBM" maxlength="24" autocomplete="off" title="한글·영문·숫자와 기본 기호만, 24자 이하">
+          <label for="themeDesc">설명</label>
+          <input type="text" id="themeDesc" placeholder="예: AI 데이터센터 전력 인프라 (선택)" maxlength="120" autocomplete="off">
+          <button class="btn primary xs" id="btnThemeAdd" title="커스텀 테마를 추가합니다">테마 추가</button>
+          <span class="msg rule-msg" id="themeMsg"></span>
+        </div>
+        <p class="keys-note theme-note">
+          <span>· 기본 섹터 12종(자동 분류 · 읽기 전용): 반도체 · 2차전지 · 바이오·제약 · 자동차 · 조선·방산 · 에너지·화학 · IT·소프트웨어 · 금융 · 소비재 · 미디어·엔터 · 건설·인프라 · 소재·철강</span>
+          <span>· 대표 테마 예시(커스텀 추가용): HBM · AI 전력 · 온디바이스 AI · 로봇 · SMR·원전 · 비만치료제 · 우주항공 · 양자컴퓨팅 · 자율주행 · 전고체전지 · K뷰티 · 방산 수출</span>
+        </p>
+        <div class="theme-list" id="themeList"><div class="theme-empty">불러오는 중…</div></div>
       </div>
       </div>
     </div>
@@ -16004,6 +16140,11 @@ function showPageSub(pg, key){
     try { if (typeof loadAuthStatus === "function") loadAuthStatus(); } catch(e){}
     try { if (typeof loadAuthSessions === "function") loadAuthSessions(); } catch(e){}
   }
+  if (pg === "settings" && key === "collect"){
+    // #4928~#4934 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 — 자료받기 탭을 열 때 불러온다
+    try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}
+    try { if (typeof loadThemes === "function") loadThemes(); } catch(e){}
+  }
   try { if (typeof logUiAction === "function") logUiAction("screen", "화면: " + screenLabel(), {screen: screenLabel()}); } catch(e){}
 }
 document.querySelectorAll(".pgsubtabs").forEach(bar => {
@@ -17719,6 +17860,7 @@ function finishCollect(msg){
   const box = $("collectProg"); if (box) box.hidden = true;
   if (msg && $("collectMsg")) $("collectMsg").textContent = msg;      // '수집 중…' → 완료 결과로 교체
   loadCollectStatus();
+  try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}   // #4928~#4934 수집 직후 다운로드 로그 갱신
 }
 function collectDoneMsg(r){
   const last = (r && r.last) || {};
@@ -18489,6 +18631,7 @@ function startNightlyPolling(){
     if (r.running){ NIGHTLY.everRunning = true; return; }
     stopNightlyPolling(); NIGHTLY.busyRun = false;
     const btn = $("btnNightlyRun"); if (btn){ btn.disabled = false; btn.textContent = "지금 수동 실행"; }
+    try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}   // #4928~#4934 야간 백업 직후 다운로드 로그 갱신
     if (NIGHTLY.everRunning || $("nightlyMsg")){
       const last = r.last || {};
       if ($("nightlyMsg")) $("nightlyMsg").textContent = (last.message || "야간 백업 완료") + " · " + new Date().toLocaleTimeString("ko-KR");
@@ -18522,6 +18665,202 @@ async function saveNightly(msg){
       stopNightlyPolling(); toast(e.message, true); if ($("nightlyMsg")) $("nightlyMsg").textContent = "실패: " + e.message;
     }
   };
+})();
+
+/* ---------- #4928~#4934 데이터 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 ---------- */
+const DDLOG = {items: [], themes: [], filter: {kind: "", status: "", q: ""}, themeEdit: "", loaded: false, loadedAt: "", busy: false};
+function ddlogKindLabel(k){ return k === "nightly" ? "야간백업" : (k === "watchlist" ? "관심종목" : String(k || "")); }
+function ddlogStatusLabel(s){ return s === "done" ? "완료" : (s === "skip" ? "건너뜀" : (s === "fail" ? "실패" : String(s || ""))); }
+function ddlogFiltered(){
+  const f = DDLOG.filter || {};
+  const q = String(f.q || "").trim().toLowerCase();
+  return (DDLOG.items || []).filter(it => {
+    if (f.kind && it.kind !== f.kind) return false;
+    if (f.status && it.status !== f.status) return false;
+    if (q){
+      const hay = `${it.code || ""} ${it.name || ""} ${it.tf || ""} ${it.reason || ""} ${it.kind_label || ""} ${it.status_label || ""}`.toLowerCase();
+      if (hay.indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+}
+function renderDownloadLog(){
+  const tb = $("ddlogBody"); if (!tb) return;
+  const rows = ddlogFiltered();
+  if (!rows.length){
+    tb.innerHTML = `<tr class="empty-row"><td colspan="10">${(DDLOG.items || []).length ? "조건에 맞는 다운로드 기록이 없습니다." : "다운로드 기록이 없습니다. 관심종목 수집이나 야간 전 종목 백업을 실행하면 여기에 기록됩니다."}</td></tr>`;
+  } else {
+    tb.innerHTML = rows.map(it => {
+      const k = esc(it.kind || ""), st = esc(it.status || "");
+      const dup = !!it.dup;
+      const kl = esc(it.kind_label || ddlogKindLabel(it.kind));
+      const sl = esc(it.status_label || ddlogStatusLabel(it.status));
+      const nm = esc(it.name || "");
+      const rs = esc(it.reason || "");
+      const ts = esc(it.ts || "");
+      const tsHtml = ts.includes(" ") ? `<span class="dd-d">${esc(ts.slice(0,10))}</span><span class="dd-t">${esc(ts.slice(11))}</span>` : ts;
+      return `<tr class="ddlog-row${it.status === "fail" ? " dd-row-fail" : ""}" data-log-id="${esc(String(it.id || ""))}">`
+        + `<td class="dd-ts" data-sort-value="${ts}">${tsHtml || "—"}</td>`
+        + `<td data-sort-value="${kl}"><span class="dd-kind k-${k}">${kl}</span></td>`
+        + `<td data-sort-value="${esc(it.code || "")}">${esc(it.code || "전체")}</td>`
+        + `<td class="dd-name" data-sort-value="${nm}" title="${nm}">${nm || "—"}</td>`
+        + `<td class="dd-tf" data-sort-value="${esc(it.tf || "")}" title="${esc(it.tf || "")}">${esc(it.tf || "—")}</td>`
+        + `<td data-sort-value="${sl}"><span class="dd-st s-${st}">${sl}</span>${dup ? ' <span class="dd-dup">이미 받음</span>' : ""}</td>`
+        + `<td class="dd-num" data-sort-value="${Number(it.rows || 0)}">${n(it.rows || 0)}</td>`
+        + `<td class="dd-num" data-sort-value="${Number(it.duration_ms || 0)}">${n(it.duration_ms || 0)}</td>`
+        + `<td data-sort-value="${dup ? 1 : 0}">${dup ? "예" : "—"}</td>`
+        + `<td class="dd-reason" data-sort-value="${rs}" title="${rs}">${rs || "—"}</td></tr>`;
+    }).join("");
+  }
+  const all = (DDLOG.items || []).length;
+  if ($("ddlogCount")) $("ddlogCount").textContent = `${n(rows.length)}건` + (rows.length !== all ? ` / 전체 ${n(all)}건` : "");
+  if ($("ddlogInfo")) $("ddlogInfo").textContent = DDLOG.loadedAt ? `최신순 · 최근 500건 보존 · 읽기 전용 · 불러온 시각 ${DDLOG.loadedAt}` : "";
+  try { if (typeof tsortApplyKey === "function") tsortApplyKey("data_download_log"); } catch(e){}
+}
+async function loadDownloadLog(){
+  if (DDLOG.busy) return null;
+  DDLOG.busy = true;
+  try {
+    const r = await api("/api/collect_status?log=1");
+    const dl = (r && r.download_log) || {};
+    DDLOG.items = Array.isArray(dl.items) ? dl.items : [];
+    DDLOG.loaded = true;
+    DDLOG.loadedAt = new Date().toLocaleTimeString("ko-KR", {hour12: false});
+    if ($("ddlogMsg")) $("ddlogMsg").textContent = dl.ok === false ? ("불러오기 오류: " + (dl.error || "")) : "";
+    renderDownloadLog();
+    return DDLOG.items;
+  } catch(e){
+    if ($("ddlogMsg")) $("ddlogMsg").textContent = "불러오기 실패: " + e.message;
+    if (!DDLOG.loaded && $("ddlogBody")) $("ddlogBody").innerHTML = `<tr class="empty-row"><td colspan="10">불러오지 못했습니다: ${esc(e.message)}</td></tr>`;
+    return null;
+  } finally { DDLOG.busy = false; }
+}
+function renderThemes(themes){
+  const host = $("themeList"); if (!host) return;
+  DDLOG.themes = Array.isArray(themes) ? themes : [];
+  if (!DDLOG.themes.length){
+    host.innerHTML = `<div class="theme-empty">등록된 테마가 없습니다. 위에서 커스텀 테마(예: AI 전력, HBM)를 추가해 보세요.</div>`;
+    return;
+  }
+  host.innerHTML = DDLOG.themes.map(t => {
+    const nm = String(t.name || "");
+    const key = encodeURIComponent(nm);
+    const isAuto = t.source === "auto" || t.read_only === true;
+    const editing = DDLOG.themeEdit === nm && !isAuto;
+    const codes = (t.codes || []).map(c =>
+      `<span class="theme-chip" data-theme-code="${esc(c.code || "")}"><b>${esc(c.code || "")}</b> ${esc(c.name || "")}`
+      + (isAuto ? "" : `<button type="button" class="theme-chip-x" data-theme-unlink="${key}" data-code="${esc(c.code || "")}" title="${esc(nm)}에서 ${esc(c.code || "")} 연결 해제" aria-label="연결 해제">×</button>`)
+      + `</span>`).join("");
+    const head = editing
+      ? `<div class="theme-edit-row"><input type="text" class="e-name" id="themeEditName" value="${esc(nm)}" maxlength="24" title="테마 이름" aria-label="테마 이름">`
+        + `<input type="text" class="e-desc" id="themeEditDesc" value="${esc(t.description || "")}" maxlength="120" placeholder="설명 (선택)" title="테마 설명" aria-label="테마 설명">`
+        + `<button type="button" class="btn primary xs" data-theme-save="${key}" title="이름·설명을 저장합니다">저장</button>`
+        + `<button type="button" class="btn ghost xs" data-theme-cancel="1" title="수정을 취소합니다">취소</button></div>`
+      : `<div class="theme-head"><span class="theme-name">${esc(nm)}</span>`
+        + `<span class="theme-badge ${isAuto ? "auto" : "custom"}">${isAuto ? "자동 분류" : "커스텀"}</span>`
+        + `<span class="theme-cnt">종목 ${n(t.count != null ? t.count : (t.codes || []).length)}개</span>`
+        + (isAuto ? `<span class="theme-ro">읽기 전용 · 이름·설명·종목을 바꿀 수 없습니다</span>` : "")
+        + (isAuto ? "" : `<span class="theme-acts"><button type="button" class="btn ghost xs" data-theme-edit="${key}" title="이름·설명을 수정합니다">수정</button>`
+                    + `<button type="button" class="btn ghost xs" data-theme-del="${key}" title="이 테마와 연결을 삭제합니다">삭제</button></span>`)
+        + `</div>`;
+    const desc = (!editing && t.description) ? `<div class="theme-desc">${esc(t.description)}</div>` : "";
+    const chips = `<div class="theme-chips">${codes || '<span class="theme-no-codes">연결된 종목이 없습니다.</span>'}</div>`;
+    const linkRow = isAuto ? ""
+      : `<div class="theme-link-row"><input type="text" class="t-code" data-theme-link-code="1" placeholder="종목코드 6자리" maxlength="6" title="연결할 종목코드 6자리" aria-label="연결할 종목코드">`
+        + `<input type="text" class="t-name" data-theme-link-name="1" placeholder="종목명 (선택 · 비우면 자동)" maxlength="40" title="종목명 — 비우면 종목 목록에서 찾습니다" aria-label="종목명">`
+        + `<button type="button" class="btn ghost xs" data-theme-link="${key}" title="이 종목을 테마에 연결합니다">종목 연결</button></div>`;
+    return `<div class="theme-card${isAuto ? " auto" : ""}" data-theme="${esc(nm)}" data-source="${esc(t.source || "custom")}">${head}${desc}${chips}${linkRow}</div>`;
+  }).join("");
+}
+async function loadThemes(){
+  try {
+    const r = await api("/api/collect_status?themes=1");
+    renderThemes(Array.isArray(r && r.themes) ? r.themes : []);
+    return r && r.themes;
+  } catch(e){
+    if ($("themeList")) $("themeList").innerHTML = `<div class="theme-empty">불러오지 못했습니다: ${esc(e.message)}</div>`;
+    return null;
+  }
+}
+async function themeAction(payload){
+  if ($("themeMsg")) $("themeMsg").textContent = "저장 중…";
+  try {
+    const r = await api("/api/settings", {method: "POST", body: JSON.stringify({themes: payload})});
+    if (r && Array.isArray(r.themes)) renderThemes(r.themes);
+    else await loadThemes();
+    const msg = (r && r.message) || "저장했습니다.";
+    if ($("themeMsg")) $("themeMsg").textContent = msg + " · " + new Date().toLocaleTimeString("ko-KR");
+    toast(msg);
+    return r;
+  } catch(e){
+    if ($("themeMsg")) $("themeMsg").textContent = "실패: " + e.message;
+    toast(e.message, true);
+    return null;
+  }
+}
+(function bindDownloadLogThemeEvents(){
+  function wireDdSeg(id, key){
+    const box = $(id); if (!box) return;
+    box.addEventListener("click", ev => {
+      const b = ev.target && ev.target.closest ? ev.target.closest("button[data-v]") : null;
+      if (!b) return;
+      box.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      DDLOG.filter[key] = b.dataset.v || "";
+      renderDownloadLog();
+    });
+  }
+  wireDdSeg("ddlogKind", "kind"); wireDdSeg("ddlogStatus", "status");
+  if ($("ddlogQ")){
+    let tmr = null;
+    $("ddlogQ").addEventListener("input", () => { clearTimeout(tmr); tmr = setTimeout(() => { DDLOG.filter.q = $("ddlogQ").value || ""; renderDownloadLog(); }, 120); });
+  }
+  if ($("btnDdlogReload")) $("btnDdlogReload").onclick = () => loadDownloadLog();
+  if ($("btnThemeAdd")) $("btnThemeAdd").onclick = async () => {
+    const nm = ($("themeName") ? $("themeName").value : "").trim();
+    const ds = ($("themeDesc") ? $("themeDesc").value : "").trim();
+    if (!nm){ if ($("themeMsg")) $("themeMsg").textContent = "테마 이름을 입력해 주세요."; toast("테마 이름을 입력해 주세요.", true); return; }
+    const r = await themeAction({action: "add", name: nm, description: ds});
+    if (r && $("themeName")){ $("themeName").value = ""; if ($("themeDesc")) $("themeDesc").value = ""; }
+  };
+  ["themeName", "themeDesc"].forEach(id => { const el = $(id); if (el) el.addEventListener("keydown", ev => { if (ev.key === "Enter"){ ev.preventDefault(); if ($("btnThemeAdd")) $("btnThemeAdd").click(); } }); });
+  document.addEventListener("click", ev => {
+    const el = ev.target && ev.target.closest ? ev.target.closest("[data-theme-edit],[data-theme-del],[data-theme-save],[data-theme-cancel],[data-theme-link],[data-theme-unlink]") : null;
+    if (!el) return;
+    try {
+      if (el.dataset.themeEdit != null){ DDLOG.themeEdit = decodeURIComponent(el.dataset.themeEdit || ""); renderThemes(DDLOG.themes); ev.preventDefault(); return; }
+      if (el.dataset.themeCancel != null){ DDLOG.themeEdit = ""; renderThemes(DDLOG.themes); ev.preventDefault(); return; }
+      if (el.dataset.themeDel != null){
+        const nm = decodeURIComponent(el.dataset.themeDel || "");
+        ask("테마 삭제", `<p>커스텀 테마 <b>${esc(nm)}</b>과(와) 연결된 종목을 삭제할까요?</p><p class="sub">자동 분류 테마는 삭제할 수 없습니다.</p>`,
+            "삭제", () => { DDLOG.themeEdit = ""; themeAction({action: "delete", theme: nm}); return true; }, "", "danger");
+        ev.preventDefault(); return;
+      }
+      if (el.dataset.themeSave != null){
+        const orig = decodeURIComponent(el.dataset.themeSave || "");
+        const nm = (($("themeEditName") || {}).value || "").trim();
+        const ds = (($("themeEditDesc") || {}).value || "").trim();
+        DDLOG.themeEdit = "";
+        themeAction({action: "update", theme: orig, name: nm || orig, description: ds});
+        ev.preventDefault(); return;
+      }
+      if (el.dataset.themeLink != null){
+        const nm = decodeURIComponent(el.dataset.themeLink || "");
+        const card = el.closest(".theme-card");
+        const cI = card ? card.querySelector("[data-theme-link-code]") : null;
+        const nI = card ? card.querySelector("[data-theme-link-name]") : null;
+        const code = String((cI && cI.value) || "").trim().toUpperCase();
+        const tname = String((nI && nI.value) || "").trim();
+        if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드는 영문·숫자 6자리여야 합니다.", true); if ($("themeMsg")) $("themeMsg").textContent = "종목코드는 영문·숫자 6자리여야 합니다."; ev.preventDefault(); return; }
+        themeAction({action: "link", theme: nm, code: code, name: tname});
+        ev.preventDefault(); return;
+      }
+      if (el.dataset.themeUnlink != null){
+        const nm = decodeURIComponent(el.dataset.themeUnlink || "");
+        themeAction({action: "unlink", theme: nm, code: el.dataset.code || ""});
+        ev.preventDefault(); return;
+      }
+    } catch(e){ toast(e.message, true); }
+  }, true);
 })();
 
 /* ---------- v2.0.3: 외부 접속 잠금 (admin / viewer 비밀번호 · 역할 표시) ---------- */
@@ -19467,6 +19806,16 @@ function tsortKey(el){
   el.dataset.sortKey = k; return k;
 }
 function tsortSpec(key){ return Array.isArray(TSORT.specs[key]) ? TSORT.specs[key] : []; }
+/* #4920·#4924·#4934 복수 순위 정렬 — data-sort-rank="ko" 표는 선택 순서대로 '1순위·2순위·3순위' 배지를 쓴다(기존 표는 ①②③ 유지) */
+function tsortRankStyle(el){
+  const host = el && el.closest ? el.closest("[data-sort-rank]") : null;
+  return host && host.dataset && host.dataset.sortRank === "ko" ? "ko" : "mark";
+}
+function tsortHostStyle(key){
+  const el = document.querySelector(`[data-sort-key="${key}"]`);
+  return el && el.dataset && el.dataset.sortRank === "ko" ? "ko" : "mark";
+}
+function tsortMaxCols(key){ return tsortHostStyle(key) === "ko" ? 8 : 3; }
 function tsortPaintHeader(cell, key, col){
   const spec = tsortSpec(key);
   const pos = spec.findIndex(s => String(s.col) === String(col));
@@ -19477,7 +19826,8 @@ function tsortPaintHeader(cell, key, col){
     cell.removeAttribute("aria-sort");
     return;
   }
-  const want = (SORT_RANK_MARKS[pos] || String(pos + 1)) + (spec[pos].dir === "desc" ? "▼" : "▲");
+  const koStyle = tsortRankStyle(cell) === "ko";
+  const want = (koStyle ? (String(pos + 1) + "순위 ") : (SORT_RANK_MARKS[pos] || String(pos + 1))) + (spec[pos].dir === "desc" ? "▼" : "▲");
   if (!cell.dataset.sortBase) cell.dataset.sortBase = cell.textContent.trim();
   if (curBadge){
     if (curBadge.textContent !== want) curBadge.textContent = want;
@@ -19501,7 +19851,10 @@ function tsortDecorateCell(cell, idx, key){
   if (!cell.classList.contains("sortable-h")) cell.classList.add("sortable-h");
   if (cell.dataset.sortTip !== "1"){
     cell.dataset.sortTip = "1";
-    cell.title = (cell.title ? cell.title + " · " : "") + "클릭: 오름차순 ▲ → 내림차순 ▼ → 해제 (우선순위 최대 3열 · ①②③)";
+    const tip = tsortRankStyle(cell) === "ko"
+      ? "클릭: 1순위 ▲ → ▼ → 해제 (여러 열을 누른 순서대로 1순위·2순위·3순위 · 최대 8열)"
+      : "클릭: 오름차순 ▲ → 내림차순 ▼ → 해제 (우선순위 최대 3열 · ①②③)";
+    cell.title = (cell.title ? cell.title + " · " : "") + tip;
   }
   tsortPaintHeader(cell, key, idx);
 }
@@ -19511,7 +19864,10 @@ function tsortDecorateAll(){
     const ths = [...thead.querySelectorAll("th")]; if (!ths.length) return;
     if (!ths.some(th => (th.dataset.sortBase || th.textContent).trim())) return;
     const key = tsortKey(tbl); tbl.dataset.sortKey = key;
-    ths.forEach((th, i) => tsortDecorateCell(th, i, key));
+    ths.forEach((th, i) => {
+      if (th.dataset.nosort === "1" || th.classList.contains("no-sort")) return;
+      tsortDecorateCell(th, i, key);
+    });
   });
   document.querySelectorAll(".list-head, .ret-list-head").forEach(head => {
     if (head.classList.contains("acct-list-head")) return;
@@ -19621,7 +19977,8 @@ function tsortToggle(key, col){
   const list = tsortSpec(key).slice();
   const i = list.findIndex(s => String(s.col) === String(col));
   if (i < 0){
-    if (list.length >= 3){ toast("정렬은 최대 3개 열까지입니다. 먼저 한 열을 해제해 주세요.", true); return; }
+    const maxCols = tsortMaxCols(key);
+    if (list.length >= maxCols){ toast(`정렬은 최대 ${maxCols}개 열까지입니다. 먼저 한 열을 해제해 주세요.`, true); return; }
     list.push({col: String(col), dir: "asc"});
   } else if (list[i].dir === "asc"){
     list[i] = {col: String(col), dir: "desc"};
@@ -19631,6 +19988,10 @@ function tsortToggle(key, col){
   TSORT.specs[key] = list; tsortSave();
   tsortApplyKey(key);
 }
+function tsortReset(key){
+  TSORT.specs[key] = []; tsortSave();
+  tsortApplyKey(key);
+}
 function tsortTick(){
   if (TSORT.applying) return;
   tsortDecorateAll();
@@ -19638,6 +19999,8 @@ function tsortTick(){
 }
 (function bindTableSort(){
   document.addEventListener("click", ev => {
+    const rb = ev.target && ev.target.closest ? ev.target.closest("[data-sort-reset]") : null;
+    if (rb && rb.dataset && rb.dataset.sortReset){ tsortReset(rb.dataset.sortReset); ev.preventDefault(); ev.stopPropagation(); return; }
     const hs = ev.target && ev.target.closest ? ev.target.closest("th.sortable-h, .list-head > span.sortable-h, .ret-list-head > span.sortable-h") : null;
     if (!hs) return;
     const host = hs.closest("table, .list-head, .ret-list-head"); if (!host || !host.dataset.sortKey) return;
@@ -23627,7 +23990,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/order_simulate":
                 self._err("이 주소는 POST 로만 사용합니다 (JSON: strategy_id, side, code, price, clock).", 405)
             elif path == "/api/collect_status":
-                self._json(build_collect_status(self.cfg))
+                log_on = (qs.get("log", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+                themes_on = (qs.get("themes", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+                self._json(build_collect_status(self.cfg,
+                                                log_query=(qs if log_on else None),
+                                                themes=themes_on))
             elif path == "/api/bars/export":
                 # v2.0.3: 원격 분봉 DB 조회 API — 읽기 전용 · 1회 최대 5000봉
                 code = (qs.get("code", [""])[0] or "").strip().upper()
@@ -24235,6 +24602,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                            "strategies": strategies_from_doc(new_doc, settings)})
 
     def _handle_settings(self, body):
+        # #5164 1: 업종·테마(커스텀) 수동 관리 — 기존 /api/settings POST 경로를 그대로 쓴다(원격 admin 허용 유지)
+        themes_req = body.get("themes") if isinstance(body.get("themes"), dict) else None
+        if themes_req is not None and body.get("settings") is None and body.get("strategies") is None:
+            if data_collector is None:
+                return self._err("테마 관리 기능을 사용할 수 없습니다.", 500)
+            try:
+                res = data_collector.apply_theme_action(self.cfg["data_dir"], themes_req)
+            except ValueError as e:
+                return self._err(str(e), 400)
+            res["themes"] = data_collector.list_themes(self.cfg["data_dir"])
+            return self._json(res)
         doc, err = load_watchlist_doc(self.cfg["watchlist"])
         if err:
             return self._err(err, 400)
