@@ -5490,9 +5490,12 @@ def start_dashboard_ws_feed(cfg):
             feed.note_error("관심종목이 없어 웹소켓 구독을 시작하지 않았습니다")
             return None
         approval = ws_client.issue_approval_key(key, secret, base, timeout=8.0)
+        # #6521: 재연결 실패 시 승인키를 다시 발급받아 만료·세션 충돌로 막힌 연결을 풀어 본다
+        def _key_refresher():
+            return ws_client.issue_approval_key(key, secret, base, timeout=8.0)
         # #2370: 대시보드 피드는 봇보다 낮은 우선순위 — 봇이 먼저 쓰면 점유를 뺏지 않는다
         feed.start(approval, codes[:ws_client.MAX_SUBSCRIBE], tr_id=ws_client.TR_DOMESTIC,
-                   owner_key=key, role="dashboard")
+                   owner_key=key, role="dashboard", key_refresher=_key_refresher)
     except Exception as e:
         feed.note_error(f"웹소켓 연결 실패: {str(e)[:120]} — REST 폴링 폴백")
     return feed.status()
@@ -10934,10 +10937,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-mk-key{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;color:#8b929b;white-space:nowrap}
 .ce-mk-key b{font-weight:700}
 .ce-mk-key .k-buy{color:#f1f5f9}.ce-mk-key .k-tp{color:#ef4444}.ce-mk-key .k-sl{color:#5c9dff}
-/* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여(스택) 각 칸은 높이 제한 + 자기 스크롤 · 차트 최소 높이는 220px */
+/* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여(스택) 각 칸은 최소 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤(#6635) · 차트 최소 높이는 268px */
 @media (max-width:1400px){
-  .ce-ez3{grid-template-columns:minmax(0,1fr);flex:1 1 auto;min-height:150px;overflow-y:auto}
-  .ce-ez3-col{height:auto;max-height:260px;overflow-y:auto;border-right:0;border-bottom:1px solid var(--line)}
+  #page-strategy{overflow-y:auto}
+  #stratEditMask.strat-edit-inline{height:auto;min-height:0;overflow:visible}
+  #stratEditMask .se-inline-wrap{height:auto;overflow:visible}
+  #stratEditMask .se-tabbody{overflow:visible;flex:0 0 auto}
+  .ce-3col{flex:0 0 auto;overflow:visible}
+  .ce-list-col,.ce-cat-col{max-height:360px}
+  .ce-ez3{grid-template-columns:minmax(0,1fr);flex:0 0 auto;min-height:0;overflow:visible}
+  .ce-ez3-col{height:auto;min-height:150px;max-height:260px;overflow-y:auto;border-right:0;border-bottom:1px solid var(--line)}
   .ce-ez3-col:last-child{border-bottom:0}
   .ce-detail-col{overflow-y:auto}
   .ce-chart{flex:0 0 auto}
@@ -13944,8 +13953,18 @@ function selectSymbol(code){
   loadChart(code, true);
   updateOrderForm();
   loadOrderbook(true);
+  watchSymbolWs(code);
   const box = $("chartBox");
   if (box.getBoundingClientRect().top < 0) box.scrollIntoView({behavior:"smooth", block:"center"});
+}
+/* #6521 동적 구독 — 관심종목 41개 밖에서 검색해 연 종목도 WS 연결 중이면 실시간 틱을 받아 본다.
+   미연결·권한 없음·실패여도 조용히 기존 REST 폴백을 유지한다. */
+async function watchSymbolWs(code){
+  const c = String(code || "").trim().toUpperCase();
+  if (!/^[0-9A-Z]{6}$/.test(c)) return null;
+  try{
+    return await api("/api/ws_watch", {method:"POST", body: JSON.stringify({code: c})});
+  }catch(e){ return null; }
 }
 /* #4094: 시작 시 최근 조회 차트 자동 복원 — 마지막 종목·봉 주기를 localStorage 에 저장했다가 자동으로 연다.
    저장 기록이 없으면(첫 실행) 관심종목 첫 번째 종목을 기본으로 연다. */
@@ -13969,6 +13988,7 @@ async function restoreLastChart(){
   $("ordCode").value = code;
   updateOrderForm();
   loadOrderbook(true);
+  watchSymbolWs(code);
   await loadChart(code, true);
 }
 const CH_LOAD = {seq: 0};
@@ -14852,9 +14872,16 @@ function drawChart(){
   const mkDim = grp => (chHoverMk && chHoverMk.date === grp.primary.date && chHoverMk.side !== grp.side) ? 0.22 : 1;
   const mkHot = grp => !!(chHoverMk && chHoverMk.date === grp.primary.date && chHoverMk.side === grp.side);
   // #5641·#5644·#5650: 꺾쇠(축 없이 두 선) — 매수 >(오른쪽을 가리킴) · 매도 <(왼쪽을 가리킴)
+  // #6635: 캔들 색과 겹쳐도 빨강·파랑 꺾쇠가 또렷하게 보이도록 어두운 배경 테두리(halo, #0b1220)를 먼저 두른다
+  const MK_HALO = "#0b1220";
   const chevron = (ap, color) => {
     const h = MK_CH, w = MK_CW, tx = ap.tip, ty = ap.y, d = ap.dir;
-    g.save(); g.strokeStyle = color; g.lineWidth = MK_LW; g.lineCap = "round"; g.lineJoin = "round";
+    g.save(); g.lineCap = "round"; g.lineJoin = "round";
+    g.strokeStyle = MK_HALO; g.lineWidth = MK_LW + 3.2;
+    g.beginPath();
+    g.moveTo(tx - d * w, ty - h); g.lineTo(tx, ty); g.lineTo(tx - d * w, ty + h);
+    g.stroke();
+    g.strokeStyle = color; g.lineWidth = MK_LW;
     g.beginPath();
     g.moveTo(tx - d * w, ty - h); g.lineTo(tx, ty); g.lineTo(tx - d * w, ty + h);
     g.stroke(); g.restore();
@@ -17273,8 +17300,13 @@ function drawSimChart(cv, box, S){
   //   꺾쇠 크기는 메인 차트와 같은 식으로 봉 간격(slot)에 맞춰 줄고 · 끝(tip)은 체결가 자리(몸통 가격이면 몸통 가장자리 · 꼬리 가격이면 봉 가운데)
   const SIM_MK_BUY = "#f1f5f9", SIM_MK_SELL = "#5c9dff", SIM_MK_PROFIT = "#ef4444";
   const SIM_MK_CH = Math.max(2.4, Math.min(6.2, slot * 0.75)), SIM_MK_CW = SIM_MK_CH * 1.15, SIM_MK_LW = Math.max(1.5, Math.min(2.4, SIM_MK_CH * 0.42));
+  // #6635: 메인 차트와 같은 어두운 배경 테두리(halo, #0b1220)로 빨강·파랑 꺾쇠 가독성을 맞춘다
+  const SIM_MK_HALO = "#0b1220";
   const simChevron = (tip, y, dir, color) => {
-    g.save(); g.strokeStyle = color; g.lineWidth = SIM_MK_LW; g.lineCap = "round"; g.lineJoin = "round";
+    g.save(); g.lineCap = "round"; g.lineJoin = "round";
+    g.strokeStyle = SIM_MK_HALO; g.lineWidth = SIM_MK_LW + 3.2;
+    g.beginPath(); g.moveTo(tip - dir * SIM_MK_CW, y - SIM_MK_CH); g.lineTo(tip, y); g.lineTo(tip - dir * SIM_MK_CW, y + SIM_MK_CH); g.stroke();
+    g.strokeStyle = color; g.lineWidth = SIM_MK_LW;
     g.beginPath(); g.moveTo(tip - dir * SIM_MK_CW, y - SIM_MK_CH); g.lineTo(tip, y); g.lineTo(tip - dir * SIM_MK_CW, y + SIM_MK_CH); g.stroke(); g.restore();
   };
   const labelPos = [];
@@ -17426,12 +17458,15 @@ function prevHoverHtml(r, b, idx){
     }
     const mkLoss = (mk && mk.side === "sell" && mk.pnl_pct != null && Number(mk.pnl_pct) < 0);   // #6534 메인 차트 꺾쇠 기준과 같은 색·문구
     const mkCol = mk ? (mk.side === "buy" ? "#f1f5f9" : (mkLoss ? "#5c9dff" : "#ef4444")) : "";
+    // #6627: 호버 상세의 옛 ▲▼ 배지도 메인 차트와 같은 꺾쇠(> 매수 / < 익절 / < 손절) 기준으로 통일
+    const buyBadge = b.entered ? ' <span style="color:#f1f5f9">&gt; 매수</span>' : "";
+    const exitBadge = b.exited ? ` <span style="color:${mkLoss ? "#5c9dff" : "#ef4444"}">&lt; ${mkLoss ? "손절" : "익절"}</span>` : "";
     const mkRow = mk ? `<div class="row" style="font-weight:500;margin-bottom:2px;color:${mkCol}">` +
         `${mk.side === "buy" ? "&gt; 매수 체결가" : (mkLoss ? "&lt; 손절 체결가" : "&lt; 익절 체결가")} <b>${fmt(mk.price)}원</b>` +
         (mk.side === "sell" && mk.pnl_pct != null ? ` · <span style="color:${mkCol}">${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%</span>` : "") +
         (amt != null ? ` <span style="color:${amt >= 0 ? "#d4909c" : "#9db2c8"}">(${amt >= 0 ? "+" : "−"}${Math.abs(amt).toLocaleString("ko-KR")}원)</span>` : "") +
         (trd && trd.reason ? ` <span style="color:#8b929b;font-weight:500">· ${esc(String(trd.reason).slice(0, 60))}</span>` : "") + `</div>` : "";
-    return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
+    return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${buyBadge}${exitBadge}</div>` +
       `<div class="row">시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>`;
 }
 
@@ -18020,7 +18055,8 @@ function paintCollectStatus(r){
   if (wsChip){
     if (ws.connected){ wsChip.className = "ws-chip on"; wsChip.textContent = ` 실시간 웹소켓 ${ws.tr_id || "H0STCNT0"} 연결됨 · ${ws.subscribed || 0}종목 · 틱 ${n(ws.ticks || 0)}`; }
     else { wsChip.className = "ws-chip off"; wsChip.textContent = "실시간 웹소켓 미연결 — REST 폴링 폴백"; }
-    wsChip.title = ws.note || ws.last_error || "";
+    // #6521: 미연결일 때는 일반 안내 대신 실패 사유 전문을 툴팁에 보여 준다
+    wsChip.title = ws.connected ? (ws.note || ws.last_error || "") : (ws.last_error || ws.note || "");
   }
   const stTxt = last ? (last.status === "ok" ? "수집 성공" : last.status === "partial" ? "부분 성공" : "수집 실패") : "아직 수집 기록 없음";
   const stCol = last ? (last.status === "ok" ? "#86bfa8" : last.status === "partial" ? "#cbb47c" : "#d4909c") : "var(--dim)";
@@ -18031,7 +18067,8 @@ function paintCollectStatus(r){
     cell("일봉 보관함", `${n(c.daily_rows || 0)}봉`, `${c.daily_codes || 0}종목 · 최신 ${c.latest_daily_date || "—"}`) +
     cell("분봉 보관함", `${n(c.minute_rows || 0)}봉`, `1분 ${c.minute_codes || 0}종목 · 5분 ${n(c.daily_5m_rows || 0)}봉`) +
     cell("오늘 추가", last ? `일봉 +${last.daily_new || 0}` : "—", last ? `1분봉 ${last.minute_1m_rows || 0} · 5분봉 ${last.minute_5m_rows || 0}` : "") +
-    `<div class="cstat wide"><i>다음 예정 · 소스</i><b>${esc(r.next_run || "—")}</b><span>수집 소스: ${esc(r.source || "")} · 보관함 ${c.size_kb || 0} KB${ws.last_error ? " · 웹소켓: " + esc(String(ws.last_error).slice(0, 60)) : ""}</span></div>`;
+    (ws.last_error ? `<div class="cstat wide"><i>웹소켓 실패 사유</i><b style="color:${ws.connected ? "#86bfa8" : "#cbb47c"}">${esc(ws.connected ? "연결됨" : "미연결 — REST 폴백")}${ws.reconnect_backoff ? " · " + esc(String(ws.reconnect_backoff)) + "초 뒤 재시도" : ""}</b><span style="white-space:pre-wrap;word-break:break-all">${esc(String(ws.last_error))}${ws.last_error_at ? " · " + esc(String(ws.last_error_at)) : ""}</span></div>` : "") +
+    `<div class="cstat wide"><i>다음 예정 · 소스</i><b>${esc(r.next_run || "—")}</b><span>수집 소스: ${esc(r.source || "")} · 보관함 ${c.size_kb || 0} KB</span></div>`;
   const next = $("collectNextSub");
   if (next && r.schedule) next.textContent = `${r.schedule.enabled ? "켜짐" : "꺼짐"} · ${r.schedule.time} · ${r.schedule.scope === "all" ? "전 종목" : "관심종목"}`;
   paintCollectProgress(r.progress, !!r.running);
@@ -21351,11 +21388,20 @@ function cePaintCondError(errs){
   box.textContent = "저장할 수 없습니다 — 아래 값을 고쳐 주세요.\n· " + errs.join("\n· ");
 }
 function ceMarkDirty(msg){ const m = $("ceMsg"); if (m) m.textContent = msg; }
-/* #5448 EZTP 라이브 전략 프리셋 불러오기 — 기존 전략은 보존하고 6탭·74조건을 꺼짐 상태로 합친다 */
+/* #5448 EZTP 라이브 전략 프리셋 불러오기 — 기존 전략은 보존하고 6탭·74조건을 꺼짐 상태로 합친다.
+   #6595: 바로 적용되지 않도록 확인창을 먼저 띄우고, 처리 중에는 버튼에 '불러오는 중…'을 표시한다 */
 async function ceLoadEztpPreset(){
   if (SE._presetBusy) return;
+  ask("EZTP 전략 불러오기",
+    "EZTP 전략 프리셋을 불러올까요? 기존 조건은 유지되고 새 조건은 모두 꺼짐 상태로 추가됩니다.",
+    "불러오기", () => { ceApplyEztpPreset(); return true; }, "", "primary");
+}
+async function ceApplyEztpPreset(){
+  if (SE._presetBusy) return;
   SE._presetBusy = true;
-  const btn = $("ceEztpPresetBtn"); if (btn) btn.disabled = true;
+  const btn = $("ceEztpPresetBtn");
+  const prevLabel = btn ? btn.textContent : "";
+  if (btn){ btn.disabled = true; btn.textContent = "불러오는 중…"; }
   try {
     try { seCollect(); } catch(e){}
     const r = await api("/api/settings", {method: "POST", body: JSON.stringify({eztp_preset: true})});
@@ -21369,7 +21415,10 @@ async function ceLoadEztpPreset(){
     ceRenderAll();
     toast(r.message || "EZTP 전략 프리셋을 불러왔습니다.");
   } catch(e){ toast(String((e && e.message) || e), true); }
-  finally { SE._presetBusy = false; if (btn) btn.disabled = false; }
+  finally {
+    SE._presetBusy = false;
+    if (btn){ btn.disabled = false; btn.textContent = prevLabel || "EZTP 전략 불러오기"; }
+  }
 }
 
 /* ----- 왼쪽: 조건 목록 ----- */
@@ -24900,6 +24949,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._json(build_order_simulate(self.cfg, body or {}))
             if path == "/api/rule_scan":
                 return self._json(build_rule_scan(self.cfg, body or {}))
+            if path == "/api/ws_watch":
+                # #6521 동적 구독 — 화면에서 연 종목(관심종목 밖 포함)을 실시간 WS 구독에 추가 시도한다.
+                # 미연결·권한 없음이면 watched=False로 답하고 화면은 기존 REST 폴링을 그대로 쓴다.
+                code = str((body or {}).get("code") or "").strip().upper()
+                if not CODE_RE.match(code):
+                    return self._err("종목코드는 영문·숫자 6자리여야 합니다.", 400)
+                feed = self.cfg.get("feed")
+                if feed is None or not hasattr(feed, "subscribe_symbol"):
+                    return self._json({"ok": True, "watched": False, "code": code, "connected": False,
+                                       "note": "웹소켓 모듈 없음 — REST 폴링 유지"})
+                return self._json(feed.subscribe_symbol(code))
             if path == "/api/stock_finder/conditions":
                 return self._handle_stock_finder_conditions(body or {})
             if path == "/api/stock_finder/scan":

@@ -48,6 +48,51 @@ DEFAULT_NIGHTLY = {
 }
 NIGHTLY_STATE_NAME = "nightly_state.json"
 NIGHTLY_TFS = ("1m", "5m", "60m", "1d")
+
+# #6520: 야간 백업 장 시간 가드 — 장 시작(08:30) 전 자동 중단 컷오프 · 장중(평일 08:30~15:30) 자동 시작 차단
+NIGHTLY_MARKET_OPEN_HHMM = "08:30"
+NIGHTLY_MARKET_CLOSE_HHMM = "15:30"
+
+
+def _hhmm_to_min(hhmm):
+    try:
+        h, m = str(hhmm).split(":")
+        return int(h) * 60 + int(m)
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_market_hours_kst(now=None):
+    """평일 장중(08:30~15:30) 여부 — 야간 백업 자동 실행을 막는 가드."""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return False
+    mins = now.hour * 60 + now.minute
+    return _hhmm_to_min(NIGHTLY_MARKET_OPEN_HHMM) <= mins < _hhmm_to_min(NIGHTLY_MARKET_CLOSE_HHMM)
+
+
+def next_market_open_cutoff(now=None):
+    """장 시작 전 자동 중단 컷오프 — now 이후 가장 가까운 평일 08:30."""
+    now = now or datetime.now()
+    for add in range(0, 15):
+        cand = (now + timedelta(days=add)).replace(hour=8, minute=30, second=0, microsecond=0)
+        if cand > now and cand.weekday() < 5:
+            return cand
+    return None
+
+
+CACHE_STATS_TTL_SEC = 30.0        # #6520: 3초마다 도는 COUNT(*) 9개(726만·293만·101만 행)를 30초 캐시로 줄인다
+CACHE_STATS_LOCK = threading.Lock()
+CACHE_STATS_MEMO = {}             # {절대 db 경로: (monotonic 시각, stats dict)}
+
+
+def clear_cache_stats(data_dir=None):
+    """cache_stats 인메모리 캐시를 비운다(수집 직후·시험용)."""
+    with CACHE_STATS_LOCK:
+        if data_dir is None:
+            CACHE_STATS_MEMO.clear()
+            return
+        CACHE_STATS_MEMO.pop(os.path.abspath(cache_db_path(data_dir)), None)
 ALL_DAILY_LIMIT = 300            # scope=all 일 때 일봉을 받는 시총 상위 종목 수
 MAX_DAILY_BARS = 2500            # 일봉 저장 상한 (약 10년치 · 네이버 fchart count=2500 한 번에)
 MAX_MINUTE_BARS = 1200           # 1분봉 저장 상한 (약 3거래일)
@@ -555,8 +600,15 @@ def get_minute_bars(data_dir, code, tf="5m", limit=2500):
              "v": r["v"], "t": r["t"]} for r in reversed(rows)]
 
 
-def cache_stats(data_dir):
+def cache_stats(data_dir, ttl=None, force=False):
     db = cache_db_path(data_dir)
+    key = os.path.abspath(db)
+    ttl = CACHE_STATS_TTL_SEC if ttl is None else float(ttl)
+    if not force and ttl > 0:
+        with CACHE_STATS_LOCK:
+            hit = CACHE_STATS_MEMO.get(key)
+            if hit is not None and (time.monotonic() - hit[0]) < ttl:
+                return dict(hit[1])
     out = {"db": os.path.basename(db), "exists": os.path.exists(db),
            "daily_rows": 0, "daily_codes": 0, "minute_rows": 0, "minute_codes": 0,
            "daily_5m_rows": 0, "minute_60m_rows": 0, "nxt_rows": 0, "universe": 0,
@@ -586,6 +638,8 @@ def cache_stats(data_dir):
             con.close()
     except sqlite3.DatabaseError:
         pass
+    with CACHE_STATS_LOCK:
+        CACHE_STATS_MEMO[key] = (time.monotonic(), dict(out))
     return out
 
 
@@ -1459,7 +1513,7 @@ class CollectorService:
 # ------------------------------------------------------------------ v2.0.3 야간 전 종목 백업 수집기
 def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_event=None,
                          sleep_fn=None, universe_getter=None, fchart_getter=None,
-                         today=None, trigger="manual"):
+                         today=None, trigger="manual", now_fn=None):
     """코스피·코스닥 전 종목 일봉·분봉(1m/5m/60m/1d)을 이어서(resume/incremental) 누적 저장한다.
 
     · 공개 시세 서버 속도 제한: 종목 사이 delay_sec 대기 + UA 헤더(http_get).
@@ -1471,7 +1525,9 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     fchart = fchart_getter or naver_fchart
     uni_get = universe_getter or naver_universe
     today = today or datetime.now().strftime("%Y%m%d")
+    now_fn = now_fn or datetime.now
     started = time.time()
+    cutoff_at = next_market_open_cutoff(now_fn())      # #6520: 장 시작(평일 08:30) 전 자동 중단
     db = cache_db_path(data_dir)
     ensure_schema(db)
     state = {}
@@ -1525,6 +1581,7 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     res = {"ok": True, "date": today, "total": total, "done": 0, "skipped": 0, "failed": 0,
            "resumed_from": len(done_set), "daily_rows": 0, "m1": 0, "m5": 0, "m60": 0,
            "nxt_rows": 0, "delay_sec": cfg["delay_sec"], "started_at": state.get("started_at"),
+           "cutoff_at": cutoff_at.strftime("%Y-%m-%d %H:%M") if cutoff_at else "",
            "errors": []}
     if progress:
         try:
@@ -1535,6 +1592,12 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     for i, sym in enumerate(symbols):
         if stop_event is not None and stop_event.is_set():
             res["stopped"] = True
+            break
+        if cutoff_at is not None and now_fn() >= cutoff_at:
+            # #6520·#6635: 장 시작 전 자동 중단 — 장중 대용량 DB 쓰기·조회 경합으로 화면이 느려지지 않게 한다
+            res["stopped"] = True
+            res["stop_reason"] = (f"장 시작 전 자동 중단({NIGHTLY_MARKET_OPEN_HHMM} KST) "
+                                  f"— {i}종목까지 받음 · 나머지는 오늘 밤 이어받기")
             break
         code = str(sym["code"]).upper()
         if code in done_set:
@@ -1595,6 +1658,9 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     res["ok"] = res["done"] > 0 or res["skipped"] > 0
     res["message"] = (f"야간 백업 {res['done']}종목 수집 · {res['skipped']}종목 건너뜀 · 실패 {res['failed']}종목"
                       f" (일봉 {res['daily_rows']} · 1m {res['m1']} · 5m {res['m5']} · 60m {res['m60']})")
+    if res.get("stopped") and res.get("stop_reason"):
+        # #6635: 대표님이 누락으로 오해하지 않게 중단 사유·이어받기 안내를 상태 문구에도 남긴다
+        res["message"] += " · " + res["stop_reason"]
     # #4928~#4934: 데이터 다운로드 기록(야간백업) — 전 종목은 범위 요약 1줄 + 실패 종목별 기록(최근 500건 보존).
     # 로그 기록이 실패해도 수집 결과는 그대로 돌려준다(안전한 try/except).
     try:
@@ -1620,7 +1686,11 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
         elif status == "skip":
             log_reason += " · 중복 요청 — 이어받기로 모두 건너뜀(캐시)"
         if res.get("stopped"):
-            log_reason += " · 중지됨"
+            if res.get("stop_reason"):
+                if res["stop_reason"] not in log_reason:
+                    log_reason += " · " + res["stop_reason"]
+            else:
+                log_reason += " · 중지됨"
         log_entries.append({"kind": "nightly", "code": "",
                             "name": f"코스피·코스닥 전 종목 {total}종목",
                             "tf": "1d·1m·5m·60m·NXT", "status": status, "rows": total_rows,
@@ -1629,7 +1699,8 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
         record_download_logs(data_dir, log_entries)
     except Exception:
         pass
-    res["cache"] = cache_stats(data_dir)
+    clear_cache_stats(data_dir)                        # #6520: 수집 직후에는 최신 COUNT(*)를 다시 센다
+    res["cache"] = cache_stats(data_dir, force=True)
     return res
 
 
@@ -1742,6 +1813,8 @@ class NightlyBackupService:
         sched = self.schedule()
         if not sched.get("enabled"):
             return "disabled"
+        if is_market_hours_kst(now):               # #6520: 평일 장중(08:30~15:30)에는 자동으로 돌지 않는다
+            return "market_hours"
         if now.strftime("%H:%M") != sched.get("time"):
             return "not_due"
         st = self.read_state()
