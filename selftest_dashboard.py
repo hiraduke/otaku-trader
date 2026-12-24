@@ -205,9 +205,10 @@ def t1_화면():
           'class="btn warn sm" id="btnTokenReset"' in html and "평소에는 누르지 말고" in html
           and "1일 1회 발급 원칙" in html and "token-warn-note" in html)
     check("지표설정 UI(동적 지표·추가 폼)", all(k in html for k in ("btnIndCfg", "indLegend", "cfgAddBtn", "EMA", "일목", "WMA")))
-    check("수익률 차트 전략 필터(전체/스윙/단타/비교)",
-          all(k in html for k in ('id="retStrategy"', 'data-rs="all"', 'data-rs="swing"',
-                                  'data-rs="scalp"', 'data-rs="compare"', 'id="retLegend"')))
+    check("#6824·#6830 수익률 차트 — 상단 전략그룹 탭줄·바깥 범례 칩줄 제거 · '>' 슬라이딩 서랍(전략 그룹 표) + 꺾쇠 손잡이",
+          all(k in html for k in ('id="retDrawer"', 'id="btnRetDrawer"', 'title="전략 그룹 보기"',
+                                  'id="retCompare"', 'id="retPeriods"', 'id="retDrawerTitle"'))
+          and 'id="retStrategy"' not in html and 'id="retLegend"' not in html)
     check("성과 탭 제거(메인·전략·설정 3탭)", '<button data-page="perf"' not in html
           and html.count('data-page="main"') >= 1 and 'data-page="settings"' in html)
     check("전략 구분 배지(스윙/단타/수동)", all(k in html for k in ("sb-sw", "sb-sc", "sb-mn", "stratBadge")))

@@ -405,7 +405,24 @@ def unit_ws():
                       "body": {"rt_cd": "0", "msg1": "SUBSCRIBE SUCCESS", "output": {"key": "k1", "iv": "i1"}}})
     pc = ws_client.parse_kis_message(ctl)
     check("제어(구독 응답) JSON 파싱", pc["kind"] == "control" and pc["data"]["header"]["tr_id"] == "H0STCNT0")
-    check("지원하지 않는 TR → other", ws_client.parse_kis_message("0|H0STASP0|001|a^b")["kind"] == "other")
+    check("지원하지 않는 TR → other", ws_client.parse_kis_message("0|FHKST01010100|001|a^b")["kind"] == "other")
+    # #6801 H0STASP0 실시간 호가 파싱 (59필드) — 매도·매수 10호가 · 잔량 · 총잔량
+    ob_fields = ["005930", "093015", "0"]
+    ob_fields += [str(10500 + i) for i in range(10)]              # 매도호가1~10 (1호가가 가장 낮음)
+    ob_fields += [str(10490 - i) for i in range(10)]              # 매수호가1~10 (1호가가 가장 높음)
+    ob_fields += [str(10 + i) for i in range(10)]                 # 매도호가잔량1~10
+    ob_fields += [str(20 + i) for i in range(10)]                 # 매수호가잔량1~10
+    ob_fields += ["550", "650", "5", "7"]                         # 총매도·총매수잔량 · 증감
+    ob_fields += ["0"] * (59 - len(ob_fields))
+    pob = ws_client.parse_kis_message("0|H0STASP0|001|" + "^".join(ob_fields))
+    b0 = (pob.get("books") or [{}])[0]
+    check("#6801 H0STASP0 실시간 호가 파싱 — 10호가 매도·매수 · 잔량 · 총잔량 · 1호가 기준",
+          pob["kind"] == "orderbook" and len(pob["books"]) == 1 and b0.get("code") == "005930"
+          and len(b0.get("asks") or []) == 10 and len(b0.get("bids") or []) == 10
+          and b0["asks"][0] == {"level": 1, "price": 10500, "qty": 10} and b0["asks"][9]["price"] == 10509
+          and b0["bids"][0] == {"level": 1, "price": 10490, "qty": 20} and b0["bids"][9]["price"] == 10481
+          and b0.get("total_ask") == 550 and b0.get("total_bid") == 650 and b0.get("time") == "093015",
+          str(b0)[:200])
     check("쓰레기 문자열 → other", ws_client.parse_kis_message("hello")["kind"] == "other")
 
     # ---- 실제 로컬 미니 WebSocket 서버와 핸드셰이크·프레임 교환

@@ -5551,6 +5551,27 @@ def _ws_tick_callback(cfg):
     return on_tick
 
 
+def _ws_orderbook_callback(cfg):
+    """#6801 H0STASP0 실시간 호가 → cfg['_obs'][종목] 에 최신 10호가 저장.
+
+    화면의 /api/orderbook 이 이 값을 읽어 실시간 호가를 보여 주고, 오래됐거나 없으면 REST 로 폴백한다.
+    """
+    def on_book(book):
+        try:
+            code = str(book.get("code") or "").upper()
+            if not code:
+                return
+            store = cfg.setdefault("_obs", {})
+            store[code] = dict(book, ts=time.time())
+            # 오래된 다른 종목 호가는 1개만 유지(최근 종목 3개까지만 남김)
+            if len(store) > 3:
+                for k in sorted(store.keys(), key=lambda c: float((store.get(c) or {}).get("ts") or 0))[:-3]:
+                    store.pop(k, None)
+        except Exception:
+            pass
+    return on_book
+
+
 def start_dashboard_ws_feed(cfg):
     """키가 있으면 관심종목으로 실시간 웹소켓을 시도한다. 실패해도 조용히 REST 폴링 폴백."""
     feed = cfg.get("feed")
@@ -5598,7 +5619,8 @@ def build_ws_status(cfg):
     st["ok"] = True
     st["mock"] = bool(cfg.get("market") is not None and cfg["market"].mock_base)
     st["ws_available"] = ws_client is not None
-    st["tr_labels"] = {"H0STCNT0": "국내주식 실시간체결가", "H0UNCNT0": "통합(KRX+NXT) 실시간체결가"}
+    st["tr_labels"] = {"H0STCNT0": "국내주식 실시간체결가", "H0UNCNT0": "통합(KRX+NXT) 실시간체결가",
+                       "H0STASP0": "국내주식 실시간 호가(10단계)"}
     st["port"] = ws_client.WS_PORT_PAPER if (cfg.get("default_mode") != "real") else ws_client.WS_PORT_REAL if ws_client else 0
     st["note"] = ("연결됨 — 틱 수신 즉시 전략·분봉·손절/익절 평가를 깨웁니다" if st.get("connected")
                   else "미연결 — 기존 REST 폴링으로 자동 폴백 중")
@@ -9418,16 +9440,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 
     <!-- 상단 가운데: 잔고·수익률 차트 + 기간 연동 리스트 -->
     <section class="mid-row">
+        <!-- #6807: 관심종목·잔고·수익률 사이 세로 경계선 손잡이 — 누르면 '전략 그룹 표'가 좌→우 슬라이딩 서랍으로 열리고 닫힌다 -->
+        <button type="button" class="ret-drawer-handle" id="btnRetDrawer" title="전략 그룹 보기" aria-label="전략 그룹 표 펼치기" aria-expanded="false" aria-controls="retDrawer">&gt;</button>
         <section class="panel ret-panel">
           <div class="panel-head ret-head">
             <h2>잔고·수익률</h2>
             <span class="grow"></span>
-            <div class="subtabs" id="retStrategy">
-              <button data-rs="all" class="on" title="전체 누적 + 스윙·단타 선을 겹쳐 보기">전체</button>
-              <button data-rs="swing" title="스윙 전략만">스윙</button>
-              <button data-rs="scalp" title="단타 전략만">단타</button>
-              <button data-rs="compare" title="전략별 누적선만 비교">비교</button>
-            </div>
             <div class="subtabs" id="retPeriods">
               <button data-rp="hourly">시간</button>
               <button data-rp="daily" class="on">일</button>
@@ -9436,14 +9454,20 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <button data-rp="yearly">년</button>
             </div>
           </div>
+          <!-- #6824·#6830: 상단 전략 그룹 탭 줄·바깥 범례 칩 줄 제거 — 그래프가 100% 깨끗하게 보이고,
+               선 ON/OFF 는 '>' 슬라이딩 서랍 표의 행 앞 색상선+체크박스로 한다 -->
           <div class="ret-sum" id="retSum"></div>
-          <div class="ret-legend" id="retLegend"></div>
-          <div class="chart-box ret-chart-box">
-            <canvas id="retChart" height="200"></canvas>
-            <div class="ctip" id="rtip"></div>
+          <div class="ret-body" id="retBody">
+            <div class="chart-box ret-chart-box">
+              <canvas id="retChart" height="200"></canvas>
+              <div class="ctip" id="rtip"></div>
+            </div>
+            <!-- #6802~#6804·#6807: '전략 그룹 표' 서랍 — 평소 접힘(그래프가 전체 높이 사용), 열면 좌→우로 밀려 나오며 내부 세로 스크롤 -->
+            <div class="ret-drawer" id="retDrawer" aria-hidden="true">
+              <div class="ret-drawer-h"><b id="retDrawerTitle">전략 그룹 표</b><button type="button" class="btn ghost xs" id="btnRetDrawerClose" title="표 닫기">×</button></div>
+              <div class="ret-compare" id="retCompare"></div>
+            </div>
           </div>
-          <!-- v2.0.4 (18번): 가상 연습 / 모의 / 실전 병렬 비교 표 -->
-          <div class="ret-compare" id="retCompare"></div>
         </section>
 
         <section class="panel mid-tables">
@@ -9577,7 +9601,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <canvas id="chart" height="620"></canvas>
         <div class="rsi-handle" id="rsiHandle" hidden title="위아래로 끌어 RSI 패널 높이 조절 (더블클릭: 기본 높이)"></div>
         <div class="chart-empty" id="chartEmpty" hidden></div>
-        <div class="ch-info ch-info-float" id="chHover" hidden><span class="hint">차트에 마우스를 올리면 그 봉의 시·고·저·종·등락률·거래대금·거래량이 여기에 표시됩니다</span></div>
+        <div class="ch-info ch-info-float" id="chHover" hidden><span class="hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
         <div class="ch-marker-bubble" id="chMarkerBubble" hidden></div>
       </div>
       <div class="ch-marker-pop" id="chMarkerBox" hidden></div>
@@ -9774,7 +9798,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 <section class="panel strat-edit-inline" id="stratEditMask" data-inline="1" aria-label="EZTP 전략 편집">
   <div class="se-inline-wrap" aria-labelledby="seTitle">
     <div class="panel-head se-head">
-      <h2 id="seTitle">EZTP 전략 편집 <span class="sub">인라인 · 기본 파라미터 · 3단 조건식 편집기 · 조건 활성 즉시 저장 · 버전 이력 · 주문 설정</span></h2>
+      <h2 id="seTitle">EZTP 전략 편집</h2>
       <div class="se-tabs" id="seTabs" role="tablist" aria-label="전략 편집 탭">
         <button type="button" class="se-tab on" data-setab="basic" role="tab" title="전략별 이름·사용 여부·기본 파라미터 (1단계)">기본 설정</button>
         <button type="button" class="se-tab" data-setab="cond" role="tab" title="3단 조건식 편집기 — 왼쪽 조건 목록 · 가운데 지표 목록 · 오른쪽 세부 설정과 읽는 문장">조건식</button>
@@ -9793,7 +9817,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       <div class="se-body">
         <div class="se-side">
           <div class="se-side-h">전략 목록 <span id="seCount"></span></div>
-          <div class="se-list" id="seList"></div>
+          <div class="se-list" id="seList"><div class="se-empty">불러오는 중…</div></div>
         </div>
         <div class="se-main" id="seMain">
           <div class="se-top">
@@ -9802,11 +9826,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <label class="chk" title="이 전략을 자동매매에서 쓸지 정합니다"><input type="checkbox" id="seEnabled"> 전략 사용</label>
             <span class="se-gb" id="seGroupBadge"></span>
           </div>
+          <div class="se-sum" id="seSummary" hidden></div>
           <div id="seFields"></div>
           <div class="se-err" id="seErrors" hidden></div>
           <div class="se-pv">
             <div class="se-pv-h">변경 전 → 변경 후 미리보기 <span class="se-pv-cnt" id="sePvCnt"></span></div>
-            <div id="sePvList"></div>
+            <div id="sePvList"><div class="se-pv-empty">저장된 전략을 불러오는 중…</div></div>
           </div>
         </div>
       </div>
@@ -9845,7 +9870,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           </div>
         </div>
         <div class="ce-col ce-cat-col">
-          <div class="ce-col-h">지표 목록 <span class="sub">누르면 줄이 추가됩니다</span></div>
+          <div class="ce-col-h">지표 목록</div>
           <div class="ce-target" id="ceMarketTarget" role="group" aria-label="지표 목록 대상 — 종목 / 코스피 / 코스닥">
             <button type="button" data-mt="stock" class="on" title="종목 지표">종목</button><button type="button" data-mt="kospi" title="코스피 시장 조건 지표">코스피</button><button type="button" data-mt="kosdaq" title="코스닥 시장 조건 지표">코스닥</button>
           </div>
@@ -9892,7 +9917,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           </div>
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
-              <span class="ce-chart-h" title="조건식을 바꾸면 이 차트의 매수·매도 타점이 바로 다시 계산됩니다">타점 차트 <span class="sub">조건을 바꾸면 바로 갱신</span></span>
+              <span class="ce-chart-h" title="조건식을 바꾸면 이 차트의 매수·매도 타점이 바로 다시 계산됩니다">타점 차트</span>
               <span class="ce-mk-key" title="메인 차트와 같은 꺾쇠 기준 — 매수 > 흰색(캔들 왼쪽) · 매도 익절 < 빨강(캔들 오른쪽) · 매도 손절 < 파랑(캔들 오른쪽)"><b class="k-buy">&gt; 매수</b><b class="k-tp">&lt; 익절</b><b class="k-sl">&lt; 손절</b></span>
               <select id="ceChartCode" title="미리보기 테스트 종목"></select>
               <span class="ce-tfseg" id="ceChartTf" role="group" aria-label="타점 차트 봉 주기">
@@ -9905,7 +9930,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <button type="button" class="btn ghost xs" id="ceChartRefresh" title="지금 조건식으로 바로 다시 계산">↻ 다시 계산</button>
             </div>
             <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas></div>
-            <div class="ce-chart-hover" id="ceChartHover"><span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·가격·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
+            <div class="ce-chart-hover" id="ceChartHover"><span class="ph-hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
           </div>
           <div class="se-err" id="ceError" hidden></div>
           <div class="ce-detail-foot">
@@ -10060,7 +10085,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <div class="prev-chart-box" id="prevBox">
           <canvas id="prevChart"></canvas>
         </div>
-        <div class="prev-hover" id="prevHover"><span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·종가·등락률·거래대금이 여기에 표시됩니다 (차트는 가리지 않습니다)</span></div>
+        <div class="prev-hover" id="prevHover"><span class="ph-hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
         <div class="prev-ox" id="prevOx">
           <div class="ox-col buy"><div class="ox-h">매수 조건 <span id="oxBuyH"></span></div><div id="oxBuy" class="ox-list"></div></div>
           <div class="ox-col sell"><div class="ox-h">매도 조건 <span id="oxSellH"></span></div><div id="oxSell" class="ox-list"></div></div>
@@ -10687,7 +10712,7 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
     </div>
     <div class="sf-edit-body">
       <div class="sf-edit-left" id="sfEditLeft">
-        <div class="sf-col-h">지표 목록 <span class="sub">지표 누르면 줄이 추가됩니다</span>
+        <div class="sf-col-h">지표 목록
           <span class="grow"></span>
           <button type="button" class="sf-fold-btn" id="sfCatFold" title="지표 목록 접기/펼치기" aria-label="지표 목록 접기">«</button>
         </div>
@@ -11189,6 +11214,90 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #5312: 조건식 빌더 행의 봉 주기 select '기…' 잘림 수정 — 열 폭 확대 */
 .rule-row{grid-template-columns:12px 18px 40px minmax(120px,184px) minmax(0,1fr) 66px 30px 44px 18px}
 .rule-tf{font-size:11px;padding:0 4px}
+/* ===== PR #43 (#6761·#6762·#6801~#6809) — 잔고·수익률 그래프/서랍·탭 잘림 · 로그 창 · 기본 설정 · 호가 ===== */
+/* 잔고·수익률: 머리줄은 제목+기간만 (#6824·#6830 상단 전략 그룹 탭줄·바깥 범례 칩 줄 제거) */
+.ret-panel{display:flex;flex-direction:column;min-height:0;overflow:hidden;position:relative}
+.ret-sum{flex:0 0 auto;padding:1px 6px;min-height:20px}
+/* 서랍 표 행 앞 색상선 + 체크박스 (#6830) */
+.ret-compare .rl-ck{padding:2px 2px 2px 6px;width:34px}
+.ret-compare .rl-ck label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.ret-compare .rl-ck input{margin:0;width:13px;height:13px;accent-color:#63e0ae;cursor:pointer}
+.ret-compare .rl-ck i{display:inline-block;width:12px;height:3px;border-radius:2px}
+.ret-compare tr.off td.txt,.ret-compare tr.off td.num{opacity:.45}
+/* #6802~#6804: 그래프 영역이 남는 높이를 전부 쓰고, '전략 그룹 표'는 좌→우 슬라이딩 서랍(오버레이)으로만 열린다 */
+.ret-body{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.ret-chart-box{flex:1 1 0;min-height:clamp(150px,26vh,300px);height:auto}
+.ret-drawer{position:absolute;left:0;top:0;bottom:0;width:min(420px,94%);display:flex;flex-direction:column;background:#0f141a;border-right:1px solid #2a3846;box-shadow:6px 0 18px rgba(0,0,0,.5);transform:translateX(-106%);opacity:0;pointer-events:none;z-index:7;transition:transform .22s ease,opacity .18s ease;will-change:transform}
+.ret-drawer.open{transform:translateX(0);opacity:1;pointer-events:auto}
+.ret-drawer-h{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px 4px 9px;border-bottom:1px solid var(--line2);font-size:12px;color:#cfe0f2;flex:0 0 auto}
+.ret-compare{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:auto;overscroll-behavior:contain;padding:0 2px 2px}
+/* #6807: 관심종목 ↔ 잔고·수익률 경계선 꺾쇠 손잡이 */
+.mid-row{position:relative}
+.ret-drawer-handle{position:absolute;left:-11px;top:50%;transform:translateY(-50%);width:18px;height:46px;display:flex;align-items:center;justify-content:center;border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;color:#9fb0c3;font-size:12px;font-weight:700;line-height:1;cursor:pointer;padding:0;z-index:9;box-shadow:0 1px 4px rgba(0,0,0,.45);transition:background .12s,color .12s}
+.ret-drawer-handle:hover,.ret-drawer-handle:focus-visible{background:#2a3a4d;color:#fff;border-color:#4a5f78}
+.ret-drawer-handle.open{background:#33465e;color:#fff}
+/* #6808: 잔고·수익률 차트를 오른쪽으로 더 넓게 — 일자별/보유종목 표는 조금만 줄인다(1280 일자별 금액은 그대로 보임) */
+.mid-row{grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr)}
+@media (max-width:1500px){.mid-row{grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr)}}
+@media (max-width:1280px){.mid-row{grid-template-columns:minmax(0,.90fr) minmax(0,1.10fr)}}
+@media (max-width:1100px){.mid-row{grid-template-columns:minmax(0,1fr)}}
+/* 일자별 표(#retList) 금액 잘림 방지 — 내용 폭에 맞춘 열 너비 + 좌우 여백 축소(1280 확인) */
+#retList{overflow-x:auto}
+#retList table.dt{width:100%;table-layout:auto}
+@media (max-width:1500px){
+  #retList table.dt{font-size:12px}
+  #retList table.dt th,#retList table.dt td{padding-left:3px;padding-right:3px}
+}
+/* 메인 행 비율: 잔고·수익률 칸에 그래프 높이 확보 */
+.hts-grid{grid-template-rows:minmax(0,42fr) minmax(0,58fr)}
+/* 로그 창 내부 군더더기를 줄여 같은 높이에서도 더 많은 줄이 보이게 */
+.col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head{padding-top:5px;padding-bottom:5px}
+.log-panel>.log-mode-tabs{padding:2px 5px}
+.log-panel>.log-head{padding:0 8px;min-height:16px;line-height:1.35}
+.log-panel>.toolbar{padding:0 6px}
+.logbox .tl-row{padding-top:1px;padding-bottom:1px}
+.logbox .tl-row.rate-sum .tl-x{color:#cbb47c}
+/* 주문 실행 구분 배지 — '가상 연습 (실제 돈 아님)' 어색한 줄바꿈 제거(괄호 안은 통째로) */
+.ord-exec .oe-mode{white-space:normal;word-break:keep-all;overflow-wrap:normal;line-height:1.25}
+.ord-exec .oe-mode .oe-sub{font-size:12px;font-weight:600;white-space:nowrap}
+/* 좌하단 전략 세로 탭 — 긴 '스윙(거래대금돌파)' 이름이 잘리지 않게 줄바꿈 허용 */
+.strat-vtab .vt-txt{max-height:4.2em;overflow:visible}
+/* 전략 → 기본 설정: 핵심 파라미터 요약 줄 · 불러오기 안내 */
+.se-sum{margin:2px 0 0;padding:5px 8px;border:1px solid #2a3a4d;border-radius:5px;background:#0f1722;color:#b9cbe0;font-size:12px;line-height:1.5;word-break:keep-all}
+.se-empty{padding:8px 6px;font-size:12px;color:var(--muted);line-height:1.5}
+.se-empty.err{color:#ffb3bd}
+.se-empty .btn{margin-top:4px}
+/* #6874 전략→기본 설정 가독성: 목록 폭 확장·그룹별 접기 · 큰 금액 보조표기 · 섹션 정돈 */
+.se-body{grid-template-columns:300px minmax(0,1fr)}
+.se-list{gap:2px;padding:6px 5px}
+.se-item{padding:5px 6px}
+.se-item .se-nm{white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.3}
+.se-grp{margin-top:3px}
+.se-grp-h{display:flex;align-items:center;gap:5px;width:100%;padding:4px 6px;border:1px solid #2e3d4f;border-radius:5px;background:#161e27;color:#c9d6e3;font-size:11.5px;font-weight:600;cursor:pointer;text-align:left}
+.se-grp-h:hover{border-color:#3d5470}
+.se-grp-h .se-ga{flex:0 0 auto;width:10px;color:var(--muted);font-size:10px}
+.se-grp-h .se-gt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.se-grp-h .se-gc{flex:0 0 auto;font-size:10.5px;font-weight:500;color:var(--muted);white-space:nowrap}
+.se-grp-items{display:flex;flex-direction:column;gap:3px;padding:3px 0 3px 4px}
+.se-grp.folded .se-grp-items{display:none}
+/* #6875 그룹 > 매수/매도 2단 트리 */
+.se-subgrp{margin-top:2px}
+.se-subgrp-h{display:flex;align-items:center;gap:5px;width:100%;padding:3px 6px;border:0;border-radius:4px;background:#131a22;color:#9fb0c4;font-size:11px;font-weight:600;cursor:pointer;text-align:left}
+.se-subgrp-h.buy{color:#e7a4ab}
+.se-subgrp-h.sell{color:#9cc4f0}
+.se-subgrp-h .se-ga{flex:0 0 auto;width:10px;font-size:10px;color:var(--muted)}
+.se-subgrp-h .se-gc{margin-left:auto;flex:0 0 auto;font-weight:500;color:#7f93a8;font-size:10px;white-space:nowrap}
+.se-subgrp-items{display:flex;flex-direction:column;gap:3px;padding:3px 0 3px 6px}
+.se-subgrp.folded .se-subgrp-items{display:none}
+.se-unit-note{font-size:10.5px;color:#7f93a8;text-align:right;white-space:nowrap;min-height:13px}
+.se-sec{border-color:#2c3a4b;padding:10px 12px;margin-bottom:10px}
+.se-sec-h{color:#eef4fb;margin-bottom:8px;padding-bottom:4px;border-bottom:1px dashed #26303c}
+.se-grid{gap:8px 12px}
+.se-f input,.se-f select{border:1px solid #34465a;border-radius:4px;padding:5px 7px;background:#0e141b;color:#e6eef7}
+.se-f input:focus,.se-f select:focus{border-color:#5b8fd6;outline:none}
+.se-f .se-l{color:#a8b9cc}
+/* #6853 서랍 닫힘 시에도 선 이름 확인 — 라인 툴팁 첫 줄 강조 */
+#rtip .rt-line{padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid #26303c;font-weight:600}
 </style>
 
 <script>
@@ -11605,7 +11714,7 @@ async function toggleStrategySide(gid, side){
   // #3615~: 끌 때는 확인 없이 즉시 음영 정지 — 화면 표시만 끄는 것이며 봇 주문은 계속 동작한다 (개별 카드 ON/OFF 값은 건드리지 않는다 · 이 브라우저에만 저장)
   if (!isSideOff(gid, side)){
     setSideOff(gid, side, true);
-    toast(`${groupLabel(gid)} ${lbl} 화면 표시만 꺼짐 · 자동매매는 계속 동작 — 이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.`);
+    toast(`${groupLabel(gid)} ${lbl} 화면 표시를 껐습니다.`);
     if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
     return;
   }
@@ -11702,7 +11811,16 @@ function renderStrategyTabs(){
   host.innerHTML = groups.map(g => {
     const st = groupState(g.id);
     const tip = `${g.label} — 매수 ${st.buyOn ? "켜짐" : "꺼짐"} · 매도 ${st.sellOn ? "켜짐" : "꺼짐"} (끌면 순서 이동)`;
-    return `<button class="strat-vtab ${st.cls}${g.id === stratGroup ? " active" : ""}" data-sg="${esc(g.id)}" draggable="true" title="${esc(tip)}"><span class="vt-txt">${esc(g.label)}</span></button>`;
+    // #6761: 좌하단 세로 탭이 좁아 '스윙(거래대금돌파)' 같은 긴 이름이 잘리지 않게 줄바꿈 지점(<wbr>)을 넣는다 (글자 내용은 그대로)
+    const vlab = (() => {
+      const s = String(g.label || "");
+      const mm = /^([^(]{1,6})\(([^)]+)\)\s*$/.exec(s);
+      if (!mm) return esc(s);
+      const chunks = [];
+      for (let k = 0; k < mm[2].length; k += 4) chunks.push(esc(mm[2].slice(k, k + 4)));
+      return `${esc(mm[1])}<wbr>(${chunks.join("<wbr>")})`;
+    })();
+    return `<button class="strat-vtab ${st.cls}${g.id === stratGroup ? " active" : ""}" data-sg="${esc(g.id)}" draggable="true" title="${esc(tip)}"><span class="vt-txt">${vlab}</span></button>`;
   }).join("") +
     `<div class="strat-vbottom">` +
       `<button class="strat-vadd" id="btnAddGroup" title="새 탭 추가 (예: 중장기)">탭 추가</button>` +
@@ -11813,16 +11931,18 @@ function renderStrategySummary(s){
     const onCnt = mine.filter(st => st.enabled !== false).length;
     const sideOn = !isSideOff(gid, side);
     const folded = isStratSecFolded(side);
-    // #3615~: 상단 토글 OFF 는 화면 표시만 끄는 것 (봇 주문은 계속 동작 · 이 브라우저에만 적용)
-    // #6735·#6739·#6744·#6745: 토글과 모순되던 '탭 매수 표시 꺼짐' 배지 · '활성 n/n' 중복 배지 · 긴 노란 안내 상자를 줄이고
-    //   켜져 있을 때는 'n개 중 n개 켜짐' 한 줄, 꺼져 있을 때는 '표시만 꺼짐 · 주문은 계속' 한 줄만 보여 준다.
-    const offBanner = "표시만 꺼짐 · 주문은 계속";
-    const offNotice = "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.";
-    const subTxt = `${mine.length}개 중 ${onCnt}개 켜짐`;
-    const subTitle = `켜진 규칙 ${onCnt}개 / 전체 규칙 ${mine.length}개`;
+    // #6817~#6821: 반복 설명 멘트 제거 — 끈 상태는 짧은 배지('탭 매수 표시 꺼짐')와 툴팁만 남긴다
+    const offBanner = "표시 꺼짐";
+    const offNotice = "화면에서만 숨김 · 자동매매는 계속 동작";
+    const subTxt = sideOn ? `${mine.length}개 중 ${onCnt}개 켜짐` : offBanner;
+    const subTitle = sideOn ? "켜진 규칙 / 전체 규칙" : offNotice;
+    // #5506 (부이 #5505·뮤즈 #5508) · #6817 — 탭 스위치는 화면 표시만 켜고 끈다. 끈 상태는 짧은 배지와 툴팁만 남긴다.
+    const badgeOffTitle = `탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다. 켜져 있는 ${sideKr} 조건 ${onCnt}개는 자동매매에서 그대로 평가됩니다.`;
+    const badgeOff = sideOn ? "" : `<span class="st-badge off" title="${esc(badgeOffTitle)}">탭 ${sideKr} 표시 꺼짐</span>`;
+    const badgeAct = `<span class="st-badge act" title="${sideKr} 조건 ${mine.length}개 중 활성 ${onCnt}개">활성 ${onCnt}/${mine.length}</span>`;
     const subHtml = sideOn
       ? `<span class="sub" title="${esc(subTitle)}">${subTxt}</span>`
-      : `<span class="st-off-wrap"><span class="sub st-off-banner" title="${esc(offNotice)}">${offBanner}</span></span>`;
+      : `<span class="st-off-wrap">${badgeOff}</span>`;
     const target = side === "buy"
       ? `<span class="st-target" title="이 탭의 매수 대상 관심종목 수">종목 ${wlCnt}</span>`
       : `<span class="st-target" title="이 탭의 매도 대상 보유 몫 수">몫 ${lotsCnt}</span>`;
@@ -12932,15 +13052,20 @@ function logCleanLines(rawLines){
       body = "실시간 시세 연결됨";
     }
     // #3868: EGW00201·EGW00215 초당 거래건수 초과 재시도 로그 — 처음 보는 사람도 알 수 있게 쉬운 말로 (원본 코드는 tooltip)
+    // #6761: 같은 재시도 안내(EGW00201·EGW00215)는 시각·재시도 횟수만 달라도 한 줄로 묶어 ×N회·최근 시각으로 요약한다
+    let isRate = false;
     const mrate = /(EGW00201|EGW00215)[\s\S]*?\((\d+)\s*\/\s*(\d+)\)\s*$/.exec(body);
     if (mrate){
       if (!detail) detail = body;
       body = `증권사 요청이 많아 잠시 기다립니다 (재시도 ${mrate[2]}/${mrate[3]})`;
+      isRate = true;
     }
     const quiet = /주말|휴장일|^자동매매 시작 —|^오늘 장 마감 — 종료|^실시간 시세 연결(?:됨| 대기)/.test(body);
-    const nkey = (mode || "-") + "|" + body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>");
-    const key = quiet ? nkey : (nkey + "|" + date + "|" + time);
-    const it = {date: date, time: time, body: body, mode: mode, detail: detail, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1};
+    const nkey = isRate
+      ? ((mode || "-") + "|RATE_LIMIT")
+      : ((mode || "-") + "|" + body.replace(/\d{4}[-.]\d{2}[-.]\d{2}/g, "<날짜>").replace(/\d{2}:\d{2}(:\d{2})?/g, "<시각>"));
+    const key = (quiet || isRate) ? nkey : (nkey + "|" + date + "|" + time);
+    const it = {date: date, time: time, body: body, mode: mode, detail: detail, sort: (date || "").replace(/-/g, "") + (time || ""), repeat: 1, rateLimit: isRate};
     if (Object.prototype.hasOwnProperty.call(idxByKey, key)){
       const prev = out[idxByKey[key]];
       prev.repeat = (prev.repeat || 1) + 1;
@@ -12986,8 +13111,10 @@ function logNewestCmp(a, b){
 function logItems(s){
   const lines = logCleanLines(((s && s.logs && s.logs.lines) || [])).map((it, i) => {
     // #1779: (×12) 같은 중복 횟수 표기 없이 최신 발생 시각·안내 문구만 표시한다
+    // #6761: 단, 증권사 요청 한도 재시도(EGW00201) 묶음만 예외 — ×N회·최근 시각을 요약해 보여 준다
     const body = it.body;
     return {sort: it.sort, date: it.date, time: it.time, body: body, mode: it.mode || "", detail: it.detail || "", kind: logKind(it.body), fill: null, seq: i,
+            repeat: it.repeat || 1, rateLimit: !!it.rateLimit,
             // '전체'탭은 모든 로그를 최신순으로 보여 줍니다(체결은 아래 fills와 중복만 걸러냅니다)
             isFill: /^\s*[\u2714]?\s*(매수|매도)\s*체결/.test(body)};
   });
@@ -13045,11 +13172,17 @@ function tlRow(it, showDate){
   const lsnm = logStratName(it.body);
   const sb = modeBadge(it.mode) + (lst && lsnm ? stratChip(lsnm.kind === "manual" ? "manual" : (lst || "swing"), lsnm.name, "전략") + " " : "");
   const codeM = logCode(it.body);
-  const bodyShow = maskCodes(it.body || "");
+  // #6761: 증권사 요청 한도 재시도가 반복되면 한 줄로 묶어 "×N회 · 최근 HH:MM:SS" 를 함께 보여 준다
+  const isRateSum = !!(it.rateLimit && (it.repeat || 1) > 1);
+  const bodyShow = isRateSum
+    ? `증권사 요청이 많아 잠시 기다립니다 (재시도) ×${it.repeat}회 · 최근 ${it.time || "—"}`
+    : maskCodes(it.body || "");
   const detailShow = it.detail ? maskCodes(it.detail) : "";
-  const fullTitle = (it.date ? it.date + " " : "") + (it.time || "") + " " + bodyShow
-                  + (detailShow ? " · 상세: " + detailShow : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : "");
-  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${codeM ? " clickable" : ""}${dateCls}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(bodyShow)}" title="${esc(fullTitle.trim())}">` +
+  const fullTitle = isRateSum
+    ? `증권사 요청 한도(EGW00201·EGW00215)로 ${it.repeat}회 재시도했습니다 · 가장 최근 ${it.date ? it.date + " " : ""}${it.time || ""}` + (detailShow ? ` · 상세: ${detailShow}` : "")
+    : ((it.date ? it.date + " " : "") + (it.time || "") + " " + bodyShow
+       + (detailShow ? " · 상세: " + detailShow : "") + (codeM ? " · 클릭하면 이 종목 차트로 바뀝니다" : ""));
+  return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${isRateSum ? " rate-sum" : ""}${codeM ? " clickable" : ""}${dateCls}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(bodyShow)}" title="${esc(fullTitle.trim())}">` +
          `<span class="tl-t">${tlTimeCell(it, showDate)}</span><span class="tl-x">${sb}${esc(bodyShow)}</span></div>`;
 }
 function paintNewLogsBtn(){
@@ -13359,6 +13492,9 @@ function syncBottomPanelHeads(){
   [left, ret, mid, log].forEach(el => { el.style.minHeight = ''; });
   mid.style.alignItems = ''; mid.style.alignContent = ''; mid.style.paddingTop = ''; mid.style.paddingBottom = '';
   log.style.paddingTop = ''; log.style.paddingBottom = '';
+  const _rpR = document.getElementById('retPeriods'), _ltR = document.getElementById('logTabs');
+  if (_rpR){ _rpR.style.position = ''; _rpR.style.top = ''; }
+  if (_ltR){ _ltR.style.position = ''; _ltR.style.top = ''; }
   if (window.innerWidth <= 1100) return;   // 1열 스택(좁은 화면)에서는 각자 자연 높이
   const sizeHeads = () => {
     const hs = [left, ret, mid, log].map(el => el.offsetHeight);
@@ -13371,12 +13507,18 @@ function syncBottomPanelHeads(){
   const rp = document.getElementById('retPeriods');
   const mt = document.getElementById('midTabs'), lf = document.getElementById('tblFilterWrap'), lt = document.getElementById('logTabs');
   if (rp && mt && lf && lt){
-    const retTop = rp.getBoundingClientRect().top;
+    let retTop = rp.getBoundingClientRect().top;
     const oneLine = Math.abs(lf.getBoundingClientRect().top - mt.getBoundingClientRect().top) < 8;   // 탭과 필터가 같은 줄
     mid.style.alignContent = 'flex-start';
     if (!oneLine){
       mid.style.alignItems = 'flex-start';
-      const d = retTop - lf.getBoundingClientRect().top;
+      let d = retTop - lf.getBoundingClientRect().top;
+      if (d < -0.5){
+        // #4821: 가운데 탭이 두 줄로 접혀 필터 줄이 기간 줄보다 아래에 있으면, 기간 줄을 그만큼 내려 수평을 맞춘다(머리줄 높이는 그대로)
+        rp.style.position = 'relative'; rp.style.top = (-d) + 'px';
+        retTop = lf.getBoundingClientRect().top;
+        d = 0;
+      }
       if (Math.abs(d) >= 0.5){
         const pt = parseFloat(getComputedStyle(mid).paddingTop) || 0;
         mid.style.paddingTop = Math.max(0, pt + d) + 'px';
@@ -13392,7 +13534,11 @@ function syncBottomPanelHeads(){
     const dl = retTop - lt.getBoundingClientRect().top;
     if (Math.abs(dl) >= 0.5){
       const pb = parseFloat(getComputedStyle(log).paddingBottom) || 0;
-      log.style.paddingBottom = Math.max(0, pb - dl) + 'px';
+      if (dl > 0.5 && pb - dl < 0){
+        lt.style.position = 'relative'; lt.style.top = dl + 'px';     // 아래로 내려야 할 때(내림 여유 부족) — 레이아웃은 그대로
+      } else {
+        log.style.paddingBottom = Math.max(0, pb - dl) + 'px';
+      }
     }
     sizeHeads();
   }
@@ -13443,12 +13589,19 @@ function ordExecInfo(){
   const acctTxt = hasAcct ? `${acctLabel || "계좌"}${acctNo ? " · " + acctNo : ""}` : (m === "dry" ? "가상 원장 (계좌 불필요)" : "지정된 계좌 없음");
   return {m, modeTxt, cls, acctTxt, blockMsg, hasAcct, keyOk};
 }
+function ordExecModeHtml(txt){
+  // #6761: '가상 연습 (실제 돈 아님)' 같은 괄호 설명이 단어 중간에서 줄바꿈되지 않게 괄호 부분을 통째로 묶는다
+  const s = String(txt || "");
+  const m = /^(.+?)\s*(\([^()]+\))\s*$/.exec(s);
+  if (!m) return esc(s);
+  return `${esc(m[1])} <span class="oe-sub">${esc(m[2])}</span>`;
+}
 function paintOrdExec(){
   const el = $("ordExec"); if (!el) return;
   const info = ordExecInfo();
   el.className = "ord-exec " + (info.blockMsg ? "unknown" : info.cls);
   const em = $("ordExecMode"), ea = $("ordExecAcct");
-  if (em) em.textContent = info.modeTxt + (info.blockMsg ? " — 계좌 미지정" : "");
+  if (em) em.innerHTML = ordExecModeHtml(info.modeTxt + (info.blockMsg ? " — 계좌 미지정" : ""));
   if (ea) ea.textContent = "대상 계좌: " + info.acctTxt;
   el.title = info.blockMsg || (info.modeTxt + " · 대상 계좌: " + info.acctTxt);
 }
@@ -13563,7 +13716,8 @@ async function loadOrderbook(force){
   const code = (ORD.code||"").trim().toUpperCase();
   if (!/^[0-9A-Z]{6}$/.test(code)){ OB.code=""; OB.data=null; OB.err=""; renderOrderbook(); return; }
   if (!force && OB.busy) return;
-  if (!force && OB.data && OB.code === code && Date.now() - OB.at < 3500) return;
+  // #6801: 실시간 웹소켓 호가(H0STASP0)면 0.7초 간격, REST 폴백이면 3.5초 간격
+  if (!force && OB.data && OB.code === code && Date.now() - OB.at < (OB.data.source === "ws" ? 700 : 3500)) return;
   OB.busy = true; const seq = ++obSeq;
   try{
     const r = await api(`/api/orderbook?code=${encodeURIComponent(code)}&mode=${mode}`);
@@ -13577,6 +13731,8 @@ async function loadOrderbook(force){
   }
 }
 if ($("obRefresh")) $("obRefresh").onclick = () => { loadOrderbook(true); toast("호가를 새로 조회합니다."); };
+/* #6801: 실시간 웹소켓 호가가 들어오고 있을 때만 빠른 갱신(0.7초) — REST 폴백이면 이 타이머는 아무 일도 하지 않는다 */
+setInterval(() => { try { if (document.visibilityState === "visible" && !$("page-main").hidden && ORD.code && OB.data && OB.data.source === "ws") loadOrderbook(); } catch(e){} }, 700);
 
 ["ordQty","ordAmount","ordPrice"].forEach(id=>$(id).addEventListener("input", updateOrderForm));
 let obDebounce = null;
@@ -16341,7 +16497,7 @@ function showMidTab(rt){
 document.querySelectorAll("#midTabs button").forEach(b => { b.onclick = () => showMidTab(b.dataset.rt); });
 
 /* ---------- #2382·#2384·#2386: 실시간 체결창(호가창 옆) — H0STCNT0 웹소켓 틱 버퍼 250ms 폴링 + 150ms 배치 상한 ---------- */
-const TAPE = {code:"", seq:0, pending:[], timer:null, lastPaint:0, started:false};
+const TAPE = {code:"", seq:0, pending:[], timer:null, lastPaint:0, started:false, viaQuotes:false, lastVia:0, apiErr:""};
 function tapeQty(v){ return n(Math.round(Number(v) || 0)); }
 function flushTapePaint(){
   const box = $("tapeList"); if (!box) return;
@@ -16393,14 +16549,28 @@ async function loadTape(){
     box.innerHTML = `<div class="tape-empty">체결 대기</div>`;
   }
   try{
-    const r = await api(`/api/tape?code=${encodeURIComponent(code)}&since=${TAPE.seq}`);
+    let r;
+    if (TAPE.viaQuotes){
+      // #6761: 외부(터널) 접속은 /api/tape 가 차단(remote_guard 기본 거부)되어,
+      //   이미 허용된 /api/quotes 응답에 실어 오는 tape(1초 간격)로 대신 받는다.
+      if (Date.now() - (TAPE.lastVia || 0) < 900) return;
+      TAPE.lastVia = Date.now();
+      const q = await api(`/api/quotes?mode=${mode}&codes=${encodeURIComponent(code)}&tape=${encodeURIComponent(code)}&tape_since=${TAPE.seq}`);
+      r = (q && q.tape) || null;
+      if (!r || r.ok === false) return;
+    } else {
+      r = await api(`/api/tape?code=${encodeURIComponent(code)}&since=${TAPE.seq}`);
+    }
     if (code !== TAPE.code) return;
     const sm = r.summary || {};
     if ($("tapeAccVol")) $("tapeAccVol").textContent = sm.acc_volume ? n(Math.round(sm.acc_volume)) : "—";
     if ($("tapeStrength")) $("tapeStrength").textContent = sm.tick_count ? (Number(sm.strength || 0).toFixed(1) + "%") : "—";
     if (typeof r.seq === "number") TAPE.seq = Math.max(TAPE.seq, r.seq);
     if (r.ticks && r.ticks.length){ TAPE.pending.push(...r.ticks); scheduleTapePaint(); }
-  }catch(e){}
+  }catch(e){
+    // /api/tape 가 막혀 있으면(외부 접속 등) 같은 응답을 /api/quotes 로 받아 온다
+    if (!TAPE.viaQuotes){ TAPE.viaQuotes = true; TAPE.apiErr = String((e && e.message) || e); }
+  }
 }
 function startTapePoll(){
   if (TAPE.started) return;
@@ -17103,6 +17273,10 @@ function bindStrategyPicker(){
       $("ruleMsg").textContent = (st ? strategyPickLabel(st) : "") + " 불러옴";
       $("ruleMsg").classList.remove("err");
     }
+    // #6762: 맨 위 '편집 전략' 드롭다운으로 바꿔도 왼쪽 전략 목록·조건식 편집기가 같은 전략을 따라간다
+    try {
+      if (typeof SE !== "undefined" && SE && SE.open && SE.sel !== sid && (SE.list || []).some(x => x.id === sid)) seSelect(sid);
+    } catch(e){}
   });
 }
 function ruleLetter(i){ let s = "", n = i; while (true){ s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; if (n < 0) break; } return s; }
@@ -17867,7 +18041,7 @@ function bindSimChartEvents(cv, box, info, S, opts){
 (async function initPrevChartEvents(){
   const cv = $("prevChart"), info = $("prevHover"), box = $("prevBox");
   if (!cv || !box || !info) return;
-  const hint = `<span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·종가·등락률·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`;
+  const hint = `<span class="ph-hint">봉에 마우스를 올리면 여기에 표시됩니다</span>`;
   cv.style.cursor = "crosshair";
   bindSimChartEvents(cv, box, info, RULE, {
     draw: drawPrevChart, hint: hint, hoverHtml: prevHoverHtml,
@@ -17883,7 +18057,7 @@ const CECH = {sim: null, view: null, hover: null, hoverY: null, yScale: 1, follo
               minH: 150, oxPanel: false, emptyText: "조건식을 계산하면 여기에 매수·매도 타점이 표시됩니다."};
 function ceChartTfLabel(t){ return (({"1m": "1분봉", "5m": "5분봉", "15m": "15분봉", "D": "일봉"})[t] || t || "일봉"); }
 function ceChartInds(){ try { return prevInds(); } catch(e){ return []; } }
-function ceChartHint(){ return `<span class="ph-hint">차트에 마우스를 올리면 그 봉의 날짜·가격·거래대금과 조건 O/X 가 여기에 표시됩니다 (차트는 가리지 않습니다)</span>`; }
+function ceChartHint(){ return `<span class="ph-hint">봉에 마우스를 올리면 여기에 표시됩니다</span>`; }
 function ceChartHoverHtml(r, b, idx){
   const prev = r.bars[idx - 1];
   const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
@@ -18610,7 +18784,7 @@ const RET = {
   period: localStorage.getItem("kisDashRetPeriod") || "daily",
   strategy: localStorage.getItem("kisDashRetStrategy") || "all",
   lines: (()=>{ try { return Object.assign({all:true, swing:true, scalp:true}, JSON.parse(localStorage.getItem("kisDashRetLines")||"{}")); } catch(e){ return {all:true, swing:true, scalp:true}; } })(),
-  data: null, hover: null, at: 0, busy: false
+  data: null, hover: null, at: 0, busy: false, drawer: false
 };
 if (!["all","swing","scalp","compare"].includes(RET.strategy)) RET.strategy = "all";
 uiCompare = (RET.strategy === "compare");
@@ -18630,6 +18804,22 @@ function syncRetGroups(){
   if (!ids.includes(RET.strategy)) RET.strategy = "all";
   if (!stratGroups().some(g => g.id === stratGroup) && gs.length) stratGroup = gs[0].id;
 }
+/* #6802~#6804·#6807: '전략 그룹 표' 슬라이딩 서랍(좌→우) — 평소엔 닫아 그래프가 전체 높이를 쓰고, 경계선 꺾쇠(>) 손잡이로 여닫는다 */
+function retDrawerSet(open){
+  RET.drawer = !!open;
+  const dr = $("retDrawer"), hd = $("btnRetDrawer"), tt = $("retDrawerTitle");
+  if (dr){ dr.classList.toggle("open", RET.drawer); dr.setAttribute("aria-hidden", RET.drawer ? "false" : "true"); }
+  if (hd){
+    hd.textContent = RET.drawer ? "<" : ">";
+    hd.classList.toggle("open", RET.drawer);
+    hd.setAttribute("aria-expanded", RET.drawer ? "true" : "false");
+    hd.setAttribute("aria-label", RET.drawer ? "전략 그룹 표 접기" : "전략 그룹 표 펼치기");
+    hd.title = RET.drawer ? "전략 그룹 보기 (누르면 닫기)" : "전략 그룹 보기";
+  }
+  if (tt) tt.textContent = (RET.strategy === "compare") ? "계좌 비교 표" : "전략 그룹 표";
+  try { drawReturns(); } catch(e){}
+}
+function retDrawerAuto(){ retDrawerSet(RET.strategy === "compare"); }
 function paintRetStrategyTabs(){
   const host = $("retStrategy"); if (!host) return;
   const gs = stratGroups();
@@ -18645,7 +18835,7 @@ function paintRetStrategyTabs(){
       localStorage.setItem("kisDashRetStrategy", RET.strategy);
       RET.at = 0; RET.hover = null;
       host.querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.rs === RET.strategy));
-      renderRetLegend(); drawReturns();
+      renderRetLegend(); try { retDrawerAuto(); } catch(e){} drawReturns();
       loadReturns(true);
       if (typeof paintTopModeButtons === "function") paintTopModeButtons();
     };
@@ -18658,7 +18848,7 @@ function clearRetTabsBinding(){
     localStorage.setItem("kisDashRetStrategy", RET.strategy);
     RET.at = 0; RET.hover = null;
     document.querySelectorAll("#retStrategy button").forEach(x => x.classList.toggle("on", x.dataset.rs === RET.strategy));
-    renderRetLegend(); drawReturns();
+    renderRetLegend(); try { retDrawerAuto(); } catch(e){} drawReturns();
     loadReturns(true);
     if (typeof paintTopModeButtons === "function") paintTopModeButtons();
   }; });
@@ -18726,11 +18916,23 @@ function renderCompareTable(){
     if (!rd || !gs || !gs.length){ host.innerHTML = ""; return; }
     const rows = gs.map(g => {
       const sm = bs[g.id] || {};
-      return `<tr><td class="txt">${esc(g.label)}</td><td class="num ${cls(sm.return_pct)}">${pct(sm.return_pct || 0)}</td>` +
+      const on = RET.lines[g.id] !== false;
+      // #6830: 범례 칩 줄을 없애고 서랍 표의 각 행 앞 색상선+체크박스로 선 표시를 켜고 끈다
+      return `<tr class="rl-row${on ? "" : " off"}"><td class="rl-ck"><label title="${esc(g.label)} 선 ${on ? "끄기" : "켜기"}"><input type="checkbox" data-rlck="${esc(g.id)}" ${on ? "checked" : ""}><i style="background:${RET_COLORS[g.id] || "#8f7bff"}"></i></label></td>` +
+        `<td class="txt">${esc(g.label)}</td><td class="num ${cls(sm.return_pct)}">${pct(sm.return_pct || 0)}</td>` +
         `<td class="num">${sm.trades ? n(sm.win_rate || 0, 1) + "%" : "—"}</td>` +
         `<td class="num ${cls(sm.pnl_total)}">${signedWon(sm.pnl_total || 0)}</td><td class="num">${n(sm.trades || 0)}건</td></tr>`;
     }).join("");
-    host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">전략 그룹</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>`;
+    host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">표시</th><th class="txt">전략 그룹</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>`;
+    host.querySelectorAll("input[data-rlck]").forEach(cb => {
+      cb.onchange = () => {
+        const k = cb.dataset.rlck;
+        RET.lines[k] = cb.checked;
+        localStorage.setItem("kisDashRetLines", JSON.stringify(RET.lines));
+        const tr = cb.closest("tr"); if (tr) tr.classList.toggle("off", !cb.checked);
+        drawReturns();
+      };
+    });
     return;
   }
   const d = CMP.data; if (!d){ host.innerHTML = `<div class="cmp-note">비교 자료를 불러오는 중…</div>`; return; }
@@ -18872,6 +19074,8 @@ function drawReturns(){
   let maxPct = 0.4;
   lineKeys.forEach(k => B.forEach(b => { maxPct = Math.max(maxPct, Math.abs(retValOf(b, k))); }));
   const AY = v => zeroY - (v/maxPct)*(plotH/2 - 3);
+  // #6853: 서랍 닫힌 상태(범례 없음)에서도 선 이름을 알 수 있게 — 마우스 hover 시 가장 가까운 선을 확인할 수 있도록 기하 저장
+  if (typeof RET !== "undefined") RET._geo = {PL: PL, PR: PR, PT: PT, PB: PB, plotW: plotW, plotH: plotH, zeroY: zeroY, maxPct: maxPct, lineKeys: lineKeys.slice(), W: W, H: H};
   lineKeys.forEach(k => {
     g.save();
     g.strokeStyle = RET_COLORS[k];
@@ -18905,6 +19109,13 @@ function drawReturns(){
     const x = XB(RET.hover);
     g.strokeStyle = "rgba(220,230,250,.3)"; g.setLineDash([3,3]);
     g.beginPath(); g.moveTo(x, PT); g.lineTo(x, PT+plotH); g.stroke(); g.setLineDash([]);
+    // #6853: 툴팁에 뜰 '가장 가까운 선'에 표시점
+    const hk = RET.hoverKey;
+    if (hk && RET_COLORS[hk]){
+      const vy = AY(retValOf(B[RET.hover], hk));
+      g.beginPath(); g.arc(x, vy, 4, 0, Math.PI*2);
+      g.fillStyle = "#0e1318"; g.fill(); g.lineWidth = 2; g.strokeStyle = RET_COLORS[hk]; g.stroke();
+    }
   }
 }
 (function bindRet(){
@@ -18918,9 +19129,23 @@ function drawReturns(){
     const slot = (W-PL-PR)/ax.count;
     const si = Math.floor((ev.clientX-rect.left-PL)/slot);
     const i = ax.pos.indexOf(si);
-    if (i < 0 || i >= B.length){ RET.hover = null; tip.style.display = "none"; drawReturns(); return; }
+    if (i < 0 || i >= B.length){ RET.hover = null; RET.hoverKey = null; tip.style.display = "none"; drawReturns(); return; }
     RET.hover = i;
     const b = B[i], strat = RET.strategy;
+    // #6853: 마우스 높이에서 가장 가까운 선의 전략 이름을 찾아 툴팁 맨 위에 표시
+    let nearestKey = "";
+    try {
+      const geo = RET._geo;
+      if (geo && geo.lineKeys && geo.lineKeys.length){
+        const ey = ev.clientY - rect.top; let nd = 1e9;
+        geo.lineKeys.forEach(k => {
+          const vy = geo.zeroY - (retValOf(b, k)/Math.max(0.0001, geo.maxPct))*(geo.plotH/2 - 3);
+          const d0 = Math.abs(vy - ey);
+          if (d0 < nd){ nd = d0; nearestKey = k; }
+        });
+      }
+    } catch(e){ nearestKey = ""; }
+    RET.hoverKey = nearestKey || null;
     const bcap = (d.base_capital || 0) || 1;
     const pnl = retPnlOf(b, strat);
     const cum = strat === "all" ? (b.cum_pnl || 0) : (b["cum_pnl_" + strat] != null ? (b["cum_pnl_" + strat] || 0) : (b.cum_pnl || 0));
@@ -18929,7 +19154,10 @@ function drawReturns(){
       ? `<div class="r"><span style="color:${RET_COLORS.swing}">● 스윙 누적</span><span>${pct(b.asset_pct_swing)}</span></div>` +
         `<div class="r"><span style="color:${RET_COLORS.scalp}">● 단타 누적</span><span>${pct(b.asset_pct_scalp)}</span></div>`
       : "";
-    tip.innerHTML = `<b>${esc(b.label)}</b>
+    const lineRow = (nearestKey && strat !== "compare")
+      ? `<div class="r rt-line"><span style="color:${RET_COLORS[nearestKey] || "#9fb0c4"}">● ${esc(RET_NAMES[nearestKey] || nearestKey)} 선</span><span>${pct(retValOf(b, nearestKey))}</span></div>`
+      : "";
+    tip.innerHTML = `<b>${esc(b.label)}</b>` + lineRow + `
       <div class="r"><span>거래</span><span>${b.trades}건 (승률 ${b.win_rate}%)</span></div>
       <div class="r"><span>수익금액</span><span class="${cls(pnl)}">${signedWon(pnl)}</span></div>
       <div class="r"><span>수익률</span><span>${pct(pnl / bcap * 100)}</span></div>
@@ -18942,8 +19170,12 @@ function drawReturns(){
     tip.style.left = lx+"px"; tip.style.top = ly+"px";
     drawReturns();
   });
-  cv.addEventListener("mouseleave", () => { RET.hover = null; tip.style.display = "none"; drawReturns(); });
+  cv.addEventListener("mouseleave", () => { RET.hover = null; RET.hoverKey = null; tip.style.display = "none"; drawReturns(); });
   window.addEventListener("resize", () => { clearTimeout(cv._rt); cv._rt = setTimeout(drawReturns, 140); });
+  const hd = $("btnRetDrawer"), cl = $("btnRetDrawerClose");
+  if (hd) hd.onclick = () => retDrawerSet(!RET.drawer);
+  if (cl) cl.onclick = () => retDrawerSet(false);
+  retDrawerSet(RET.strategy === "compare");
 })();
 /* v2.0.4 (16번): #retStrategy 버튼은 전략 그룹에 맞춰 paintRetStrategyTabs() 가 동적으로 그린다 */
 document.querySelectorAll("#retPeriods button").forEach(b => {
@@ -20795,18 +21027,35 @@ function seLadVal(st, i, j){
   const lad = (st.params || {}).ladder;
   return (Array.isArray(lad) && Array.isArray(lad[i]) && lad[i][j] != null) ? lad[i][j] : 0;
 }
+/* #6874: 큰 금액 보조 표기 — 2,000,000원 = 200만 원 · 10,000,000,000원 = 100억 원 */
+function seWonNote(v){
+  const n0 = Number(v || 0);
+  if (!n0) return "0원";
+  if (n0 >= 1e8) return `${Math.round(n0 / 1e8 * 100) / 100}억 원`;
+  if (n0 >= 1e4) return `${Number((n0 / 1e4).toFixed(0)).toLocaleString("ko-KR")}만 원`;
+  return n0.toLocaleString("ko-KR") + "원";
+}
+function seFmtNumText(v){ return (v == null || v === "") ? "" : Number(v).toLocaleString("ko-KR"); }
 function seRenderFields(){
   const st = seCur(); const host = $("seFields"); if (!st || !host) return;
   const times = (SE.spec && SE.spec.times) || [];
   const tspec = seTrailSpec();
+  const side = stratSideOf(st);      // #6874: 매수/매도 전략에 맞는 칸만 보여 준다
   let html = "";
   seDefsBySection().forEach(sec => {
+    if (side === "sell" && (sec.title === "진입 · 매수" || sec.title === "분할 매수")) return;
+    if (side === "buy" && sec.title === "손절 · 익절") return;
     html += `<div class="se-sec"><div class="se-sec-h">${esc(sec.title)}</div><div class="se-grid">` +
       sec.fields.map(f => {
         const v = seGetVal(st, f);
+        // #6874: 큰 금액(원) 은 콤마 + 만/억 보조 표기 (텍스트 입력 + 입력 중 자동 콤마)
+        const sep = (f.unit === "원" && Number(f.max) >= 1e8);
+        const inp = sep
+          ? `<input data-sekey="${esc(f.key)}" data-sescope="${esc(f.scope)}" data-sesep="1" type="text" inputmode="numeric" value="${esc(seFmtNumText(v))}">`
+          : `<input data-sekey="${esc(f.key)}" data-sescope="${esc(f.scope)}" type="number" step="${esc(f.step == null ? "any" : f.step)}" min="${esc(f.min)}" max="${esc(f.max)}" value="${v == null ? "" : esc(v)}">`;
         return `<label class="se-f" title="${esc(f.label + (f.hint ? " · " + f.hint : ""))}">` +
-          `<span class="se-l">${esc(f.label)}${f.unit ? ` <i>${esc(f.unit)}</i>` : ""}</span>` +
-          `<input data-sekey="${esc(f.key)}" data-sescope="${esc(f.scope)}" type="number" step="${esc(f.step == null ? "any" : f.step)}" min="${esc(f.min)}" max="${esc(f.max)}" value="${v == null ? "" : esc(v)}"></label>`;
+          `<span class="se-l">${esc(f.label)}${f.unit ? ` <i>${esc(f.unit)}</i>` : ""}</span>` + inp +
+          (sep ? `<span class="se-unit-note" data-seunit="${esc(f.key)}">${v == null ? "" : esc(seWonNote(v))}</span>` : "") + `</label>`;
       }).join("") + `</div>`;
     if (sec.title === "진입 · 매수"){
       html += `<div class="se-sub">운영 시간</div><div class="se-grid">` +
@@ -20842,6 +21091,15 @@ function seRenderFields(){
     html += `</div>`;
   });
   host.innerHTML = html;
+  // #6874: 큰 금액 입력 중 자동 콤마 + 만/억 보조 표기 갱신
+  host.querySelectorAll("input[data-sesep]").forEach(el => {
+    el.addEventListener("input", () => {
+      const digits = String(el.value || "").replace(/[^\d]/g, "");
+      el.value = digits ? Number(digits).toLocaleString("ko-KR") : "";
+      const nt = host.querySelector(`[data-seunit="${el.dataset.sekey}"]`);
+      if (nt) nt.textContent = seWonNote(digits ? Number(digits) : null);
+    });
+  });
 }
 function seCollect(){
   const st = seCur(); if (!st) return null;
@@ -20853,7 +21111,7 @@ function seCollect(){
   st.params = st.params || {};
   const host = $("seFields"); if (!host) return st;
   host.querySelectorAll("[data-sekey]").forEach(el => {
-    const raw = String(el.value == null ? "" : el.value).trim();
+    const raw = String(el.value == null ? "" : el.value).replace(/,/g, "").trim();
     const val = raw === "" ? null : Number(raw);
     if (el.dataset.sescope === "top") st[el.dataset.sekey] = val;
     else st.params[el.dataset.sekey] = val;
@@ -20968,16 +21226,39 @@ function seRenderList(){
   // #5341: 메인 화면 전략 메뉴와 같은 단일 소스(strategyMenuStructure) 순서 — 그룹 순서 → 그룹 안 매수→매도 → 목록 순서
   const list = strategyMenuFlat(SE.list);
   const cnt = $("seCount"); if (cnt) cnt.textContent = `${list.length}개`;
-  const html = list.map(st => {
+  // #6874·#6875: 그룹 → 매수/매도 2단 접기 트리(eztpc.com 처럼) · 헤더에 '켜진 전략 n건' 을 항상 보여 준다
+  SE.listFold = SE.listFold || {};
+  const grpOrder = []; const byGrp = {};
+  list.forEach(st => { const g = stratGroupOf(st) || ""; if (!byGrp[g]){ byGrp[g] = {buy: [], sell: []}; grpOrder.push(g); } (stratSideOf(st) === "sell" ? byGrp[g].sell : byGrp[g].buy).push(st); });
+  const itemHtml = st => {
     const side = stratSideOf(st), on = st.enabled !== false;
     return `<button type="button" class="se-item ${side}${st.id === SE.sel ? " on" : ""}" data-sesid="${esc(st.id)}" title="${esc(st.name || st.id)}">` +
       `<span class="se-dot${on ? " on" : ""}" title="${on ? "켜짐" : "꺼짐"}"></span>` +
       `<span class="se-b">${side === "sell" ? "매도" : "매수"}</span>` +
-      `<span class="se-nm">${esc(st.name || st.id)}</span>` +
-      `<span class="se-g">${esc(groupLabel(stratGroupOf(st)))}</span></button>`;
+      `<span class="se-nm">${esc(st.name || st.id)}</span></button>`;
+  };
+  const subHtml = (g, side, items) => {
+    if (!items.length) return "";
+    const key = g + ":" + side, folded = !!SE.listFold[key];
+    const onCnt = items.filter(x => x.enabled !== false).length;
+    const sideKr = side === "sell" ? "매도" : "매수";
+    return `<div class="se-subgrp${folded ? " folded" : ""}">` +
+      `<button type="button" class="se-subgrp-h ${side}" data-segrp="${esc(key)}" aria-expanded="${folded ? "false" : "true"}" title="${sideKr} 전략 ${items.length}개 ${folded ? "펼치기" : "접기"}">` +
+      `<span class="se-ga">${folded ? "▸" : "▾"}</span><span>${sideKr} ${items.length}</span><span class="se-gc">켜진 ${onCnt}건</span></button>` +
+      `<div class="se-subgrp-items">${items.map(itemHtml).join("")}</div></div>`;
+  };
+  const html = grpOrder.map(g => {
+    const folded = !!SE.listFold[g];
+    const b = byGrp[g];
+    const onAll = b.buy.concat(b.sell).filter(x => x.enabled !== false).length;
+    return `<div class="se-grp${folded ? " folded" : ""}">` +
+      `<button type="button" class="se-grp-h" data-segrp="${esc(g)}" aria-expanded="${folded ? "false" : "true"}" title="${esc(groupLabel(g))} 그룹 ${folded ? "펼치기" : "접기"}">` +
+      `<span class="se-ga">${folded ? "▸" : "▾"}</span><span class="se-gt">${esc(groupLabel(g))} · 매수 ${b.buy.length} · 매도 ${b.sell.length}</span><span class="se-gc">켜진 전략 ${onAll}건</span></button>` +
+      `<div class="se-grp-items">${subHtml(g, "buy", b.buy)}${subHtml(g, "sell", b.sell)}</div></div>`;
   }).join("");
   if (host){
     host.innerHTML = html;
+    host.querySelectorAll("[data-segrp]").forEach(b => { b.onclick = () => { SE.listFold[b.dataset.segrp] = !SE.listFold[b.dataset.segrp]; seRenderList(); }; });
     host.querySelectorAll("[data-sesid]").forEach(b => { b.onclick = () => seSelect(b.dataset.sesid); });
   }
   // #5312·#5315: EZTP 좌측 ‘전략 목록’ — 순서 변경(▲▼) · 복사(⧉) · 삭제(×) · 활성 토글(●) 1:1
@@ -21017,6 +21298,21 @@ function seRenderList(){
       };
     });
   }
+  seSyncTopPicker();
+}
+/* #6762: 왼쪽 조건 목록에서 다른 전략을 눌렀을 때 맨 위 '편집 전략' 드롭다운·한 줄 요약을 같이 맞춘다 */
+function seSyncTopPicker(){
+  try {
+    if (typeof SE === "undefined" || !SE.open) return;
+    const st = seCur(); if (!st) return;
+    if (typeof RULE !== "undefined" && RULE) RULE.strategyId = st.id;
+    const sel = $("stratPick");
+    if (sel){
+      if (![...sel.options].some(o => o.value === st.id)){ try { renderStrategyPicker(); } catch(e){} }
+      if (sel.value !== st.id) sel.value = st.id;
+    }
+    paintStrategyPickInfo(st);
+  } catch(e){}
 }
 /* ----- #5315 전략 목록 카드 조작(순서·복사·삭제·활성) ----- */
 function seMoveStrategy(sid, dir){
@@ -21082,10 +21378,43 @@ async function seToggleStrategyOn(sid){
   seRenderList();
   if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} } else seRender();
 }
+function sePaintSummary(st){
+  const el = $("seSummary"); if (!el) return;
+  if (!st){ el.hidden = true; el.textContent = ""; return; }
+  let txt = "";
+  try { txt = strategyPickSummary(st); } catch(e){ txt = ""; }
+  el.hidden = !txt;
+  el.textContent = txt ? "핵심 파라미터 — " + txt : "";
+  el.title = el.textContent;
+}
+/* #6761: 기본 설정 탭을 열기 전에 불러오기가 실패했으면 빈 껍데기 대신 사유와 [다시 불러오기]를 보여 준다 */
+function seShowLoadError(msg){
+  const host = $("seList");
+  if (host) host.innerHTML = `<div class="se-empty err">전략 목록을 불러오지 못했습니다 — ${esc(msg || "알 수 없는 오류")} ` +
+    `<button type="button" class="btn ghost xs" id="seRetryLoad" title="저장된 전략 목록을 다시 불러옵니다">다시 불러오기</button></div>`;
+  const rb = $("seRetryLoad"); if (rb) rb.onclick = () => openStratEdit(SE.sel || null);
+  const cnt = $("seCount"); if (cnt) cnt.textContent = "";
+  const f = $("seFields"); if (f) f.innerHTML = "";
+  const pv = $("sePvList"); if (pv) pv.innerHTML = `<div class="se-pv-empty">저장된 전략을 불러오지 못했습니다.</div>`;
+  const pc = $("sePvCnt"); if (pc) pc.textContent = "";
+  const nm = $("seName"); if (nm) nm.value = "";
+  const en = $("seEnabled"); if (en) en.checked = false;
+  const sm = $("seSummary"); if (sm){ sm.hidden = true; sm.textContent = ""; }
+  SE.basicShown = true;
+}
 function seRender(){
   if (!SE.open) return;
-  const st = seCur();
-  seRenderList();
+  // /api/settings 요청이 잠시 실패해도 이미 받아 둔 state.strategies 으로 목록을 그린다
+  if (!(SE.list || []).length && typeof state !== "undefined" && state && Array.isArray(state.strategies) && state.strategies.length){
+    SE.list = JSON.parse(JSON.stringify(state.strategies));
+    if (!(SE.saved || []).length) SE.saved = JSON.parse(JSON.stringify(state.strategies));
+  }
+  let st = seCur();
+  if (!st && (SE.list || []).length){
+    const first = SE.list.find(x => x && x.id);
+    if (first && first.id !== SE.sel){ SE.sel = first.id; st = first; }
+  }
+  try { seRenderList(); } catch(e){ try { console.error(e); } catch(_e){} }
   if (!st) return;
   const nm = $("seName"), en = $("seEnabled"), gb = $("seGroupBadge");
   if (nm) nm.value = st.name || "";
@@ -21094,9 +21423,10 @@ function seRender(){
     gb.textContent = groupLabel(stratGroupOf(st)) + " · " + (stratSideOf(st) === "sell" ? "매도" : "매수");
     gb.className = "se-gb " + stratSideOf(st);
   }
-  seRenderFields();
+  try { seRenderFields(); } catch(e){ try { console.error(e); } catch(_e){} }
   SE.basicShown = true;
-  sePaintPreview();
+  try { sePaintSummary(st); } catch(e){}
+  try { sePaintPreview(); } catch(e){ try { console.error(e); } catch(_e){} }
 }
 function seSelect(sid){
   if (!sid || sid === SE.sel) return;
@@ -21156,9 +21486,23 @@ async function openStratEdit(sid){
   if (SE._loading) return;
   SE._loading = true;
   try {
-    try { await seReloadMeta(); } catch(e){ toast(e.message, true); return; }
-    if (!SE.spec || !seFieldDefs().length){ toast("전략 편집 사양을 불러오지 못했습니다.", true); return; }
-    if (!SE.list.length){ toast("편집할 전략이 없습니다.", true); return; }
+    try { await seReloadMeta(); } catch(e){
+      SE.loadErr = String((e && e.message) || e); toast(SE.loadErr, true); seShowLoadError(SE.loadErr); return;
+    }
+    if (!SE.spec || !seFieldDefs().length){
+      SE.loadErr = "전략 편집 사양을 불러오지 못했습니다."; toast(SE.loadErr, true); seShowLoadError(SE.loadErr); return;
+    }
+    if (!SE.list.length){
+      // state.strategies 에 목록이 있으면 그것으로 대신한다
+      if (typeof state !== "undefined" && state && Array.isArray(state.strategies) && state.strategies.length){
+        SE.list = JSON.parse(JSON.stringify(state.strategies));
+        if (!(SE.saved || []).length) SE.saved = JSON.parse(JSON.stringify(state.strategies));
+      }
+      if (!SE.list.length){
+        SE.loadErr = "편집할 저장된 전략이 없습니다."; toast(SE.loadErr, true); seShowLoadError(SE.loadErr); return;
+      }
+    }
+    SE.loadErr = "";
     const want = sid || (RULE && RULE.strategyId) || SE.sel || "";
     SE.sel = SE.list.some(x => x.id === want) ? want : SE.list[0].id;
     SE.open = true;
@@ -21779,7 +22123,7 @@ function ceRenderList(){
   const cnt = $("ceCount"); if (cnt) cnt.textContent = `${all.length}개 · 켜짐 ${all.filter(r => r.on !== false).length}개`;
   const rc = $("ceRowCnt"); if (rc) rc.textContent = `조건식 ${rows.length}줄`;
   let html = "";
-  if (!rows.length) html = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 줄이 추가됩니다.</div>`;
+  if (!rows.length) html = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 눌러 추가하세요.</div>`;
   rows.forEach((row, i) => {
     if (row.key === "eztp") html += ceEztpCardHtml(row, side, i);
     else if (row.key === "index_trend") html += ceMarketCardHtml(row, side, i);
@@ -22212,7 +22556,7 @@ function ceRenderDetail(){
   const rules = ceRules(st);
   const sel = ceEnsureSel(st);
   const side = sel.side; const rows = rules[side].rows;
-  if (!rows.length){ host.innerHTML = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 누르면 줄이 추가됩니다.</div>`; return; }
+  if (!rows.length){ host.innerHTML = `<div class="ce-empty">조건이 없습니다 — 가운데 지표 목록에서 지표를 눌러 추가하세요.</div>`; return; }
   let html = "";
   rows.forEach((row, i) => {
     if (row.key === "eztp"){ html += ceRenderEztpDetail(row, side, i); return; }
@@ -22235,11 +22579,14 @@ function cePaintSentence(){
   const sideKr = side === "buy" ? "매수" : "매도";
   const blk = rules[side]; const rows = blk.rows || [];
   const expr = String(blk.expr || "").trim();
-  const orAny = rows.some((r, i) => i > 0 && String(r.join || "AND").toUpperCase() === "OR");
+  const joins = rows.slice(1).map(r => String(r.join || "AND").toUpperCase());
+  const orAny = joins.indexOf("OR") >= 0;
+  const andAny = joins.indexOf("AND") >= 0;
   const ps = $("cePreviewSide");
   if (ps){
     let t;
     if (rows.length <= 1 || expr) t = `아래를 충족하면 ${sideKr} 신호`;
+    else if (orAny && andAny) t = `수식의 그리고/또는 조합을 충족하면 ${sideKr} 신호`;   // #6762: AND·OR 혼합 수식은 전체 OR·전체 AND 로 읽지 않는다
     else if (orAny) t = `다음 중 하나 이상 충족하면 ${sideKr} 신호`;
     else t = `아래를 모두 충족하면 ${sideKr} 신호`;
     ps.textContent = t;
@@ -22643,7 +22990,11 @@ function seSetTab(tab){
   SE.tab = tab;
   document.querySelectorAll("#seTabs .se-tab").forEach(b => b.classList.toggle("on", b.dataset.setab === tab));
   document.querySelectorAll("#stratEditMask .se-tabbody").forEach(el => { el.hidden = el.dataset.setabbody !== tab; });
-  if (!SE.open) return;
+  // #6761: 아직 불러오지 못했습니다(또는 불러오기 실패) — 탭을 누르면 다시 불러온다. 완료되면 현재 탭(SE.tab)을 그린다.
+  if (!SE.open){
+    if (!SE._loading && typeof openStratEdit === "function"){ try { openStratEdit(SE.sel || null); } catch(e){} }
+    return;
+  }
   if (tab === "basic") seRender();
   else if (tab === "cond"){ try { seCollect(); } catch(e){} ceRenderAll(); }
   else if (tab === "order"){
@@ -23280,9 +23631,14 @@ function sfParseExpr(expr){
   function orExpr(){ const items = [andExpr()]; while (peek() === "OR"){ take(); items.push(andExpr()); } return items.length === 1 ? items[0] : {t: "or", items: items}; }
   try { const root = orExpr(); if (pos < toks.length) return null; return {root: root, used: used}; } catch(e){ return null; }
 }
+function sfNodeHas(node, t){
+  if (!node) return false;
+  if (node.t === t) return true;
+  return (node.items || []).some(ch => sfNodeHas(ch, t));
+}
 function sfPreviewHtml(edit){
   const rows = edit.rows || [];
-  if (!rows.length) return {side: "아래를 모두 충족하면 검색", html: `<span class="sub">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 누르면 줄이 추가됩니다.</span>`};
+  if (!rows.length) return {side: "아래를 모두 충족하면 검색", html: `<span class="sub">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 눌러 추가하세요.</span>`};
   const sent = {}; rows.forEach((r, i) => { sent[sfLetter(i)] = sfRowSentence(r); });
   const blankRows = rows.map((r, i) => sfRowBlank(r) ? sfLetter(i) : null).filter(Boolean);
   const blankMsg = blankRows.length ? `<div class="sf-pv-blank">값이 빈 줄이 있습니다 (값을 입력해 주세요) · 고치면 바로 그립니다 — ${esc(blankRows.join(", "))}</div>` : "";
@@ -23298,7 +23654,10 @@ function sfPreviewHtml(edit){
         return `<span class="sf-pv-grp sf-pv-${node.t}"><span class="sf-pv-lab">${lab}</span>${inner}</span>`;
       };
       const root = parsed.root;
-      return {side: root.t === "or" ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색", html: blankMsg + nodeHtml(root)};
+      const hasOr = sfNodeHas(root, "or"), hasAnd = sfNodeHas(root, "and");
+      const sideTxt = (hasOr && hasAnd) ? "수식의 그리고/또는 조합을 충족하면 검색"
+        : (hasOr ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색");
+      return {side: sideTxt, html: blankMsg + nodeHtml(root)};
     }
     return {side: "아래를 모두 충족하면 검색", html: blankMsg + `<span class="sf-pv-blank">수식을 읽을 수 없습니다 — 괄호와 AND/OR, 조건 글자(A, B …)를 확인해 주세요.</span>`};
   }
@@ -23307,8 +23666,11 @@ function sfPreviewHtml(edit){
     const join = i === 0 ? "" : `<span class="sf-pv-sep">${String(r.join || "AND").toUpperCase() === "OR" ? "또는" : "그리고"}</span>`;
     return `${join}<span class="sf-pv-leaf"><b>${L}</b> ${esc(sent[L] || "")}</span>`;
   }).join(" ");
-  const anyOr = rows.some(r => String(r.join || "AND").toUpperCase() === "OR");
-  return {side: anyOr ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색", html: blankMsg + lines};
+  const joins2 = rows.slice(1).map(r => String(r.join || "AND").toUpperCase());
+  const anyOr = joins2.indexOf("OR") >= 0, anyAnd = joins2.indexOf("AND") >= 0;
+  const sideTxt2 = (anyOr && anyAnd) ? "수식의 그리고/또는 조합을 충족하면 검색"
+    : (anyOr ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색");
+  return {side: sideTxt2, html: blankMsg + lines};
 }
 function sfParamHtml(ref, which, i){
   const it = sfItem(ref.item); const ps = (it.params || []).filter(p => p.k !== "buyConditionId");
@@ -23418,7 +23780,7 @@ function sfRenderEditor(){
   const rows = SF.edit.rows || [];
   const host = $("sfRows");
   if (host) host.innerHTML = rows.length ? rows.map((r, i) => sfRowHtml(r, i)).join("")
-    : `<div class="sf-empty">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 누르면 줄이 추가됩니다.</div>`;
+    : `<div class="sf-empty">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 눌러 추가하세요.</div>`;
   const nm = $("sfEditName"); if (nm && document.activeElement !== nm) nm.value = SF.edit.name || "";
   const cnt = $("sfEditCount"); if (cnt) cnt.textContent = `조건식 ${rows.length}줄`;
   const lim = $("sfEditLimit"); if (lim) lim.textContent = `최대 ${(SF.data && SF.data.max_rows) || 28}줄`;
@@ -25106,9 +25468,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         pass
                     out[c] = cur
                     live_n += 1
-                self._json({"ok": True, "mode": m, "quotes": out, "asked": len(codes),
-                            "live_count": live_n,
-                            "quote_source": qsrc, "quote_key": ("real_readonly" if qsrc == "real_readonly" else kind)})
+                payload = {"ok": True, "mode": m, "quotes": out, "asked": len(codes),
+                           "live_count": live_n,
+                           "quote_source": qsrc, "quote_key": ("real_readonly" if qsrc == "real_readonly" else kind)}
+                # #6761: 원격(터널) 접속에서는 /api/tape 가 차단되어 있으므로, 이미 허용된 /api/quotes 에
+                #   실시간 체결 틱(tape)을 함께 실어 보낼 수 있게 한다 (tape=종목코드&tape_since=seq).
+                #   로컬 직접 접속은 그대로 /api/tape 를 250ms 로 폴링한다.
+                tape_code = str((qs.get("tape", [""])[0] or "")).strip().upper()
+                if tape_code and CODE_RE.match(tape_code):
+                    try:
+                        payload["tape"] = build_tape(self.cfg, tape_code, qs.get("tape_since", ["0"])[0])
+                    except Exception as e:
+                        payload["tape"] = {"ok": False, "error": str(e)[:120]}
+                self._json(payload)
             elif path == "/api/orderbook":
                 code = (qs.get("code", [""])[0] or "").strip().upper()
                 if not CODE_RE.match(code):
@@ -25117,7 +25489,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if m not in MODE_META:
                     return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
                 qkind, qsrc = self._quote_kind(m)
-                ob = self.cfg["market"].orderbook(code, m, quote_kind=("real" if qsrc == "real_readonly" else None))
+                # #6801·#6809: H0STASP0 실시간 호가 — 화면에 연 종목 1개만 구독(종목이 바뀌면 이전 종목 해지 · 41건 한도 보호)
+                feed = self.cfg.get("feed")
+                if feed is not None and hasattr(feed, "subscribe_orderbook"):
+                    try:
+                        feed.subscribe_orderbook(code)
+                    except Exception:
+                        pass
+                ob = None
+                ws_book = (self.cfg.get("_obs") or {}).get(code)
+                if isinstance(ws_book, dict) and ws_book.get("asks") and ws_book.get("bids"):
+                    try:
+                        ws_age = time.time() - float(ws_book.get("ts") or 0)
+                    except Exception:
+                        ws_age = 999.0
+                    if ws_age <= 8.0:
+                        qd = {}
+                        try:
+                            qd = (self.cfg["market"].quotes([code], kind=qkind) or {}).get(code) or {}
+                        except Exception:
+                            qd = {}
+                        asks = [{"level": i + 1, "price": _int(a.get("price")), "qty": _int(a.get("qty"))}
+                                for i, a in enumerate(ws_book.get("asks") or [])][:ORDERBOOK_LEVELS]
+                        bids = [{"level": i + 1, "price": _int(b.get("price")), "qty": _int(b.get("qty"))}
+                                for i, b in enumerate(ws_book.get("bids") or [])][:ORDERBOOK_LEVELS]
+                        wpx = _int(qd.get("price")) or (asks[0]["price"] if asks else 0) or (bids[0]["price"] if bids else 0)
+                        ob = {"ok": True, "code": code, "name": "",
+                              "price": wpx, "prev_close": _int(qd.get("prev_close")),
+                              "change_pct": round(_float(qd.get("change_pct")), 2),
+                              "time": str(ws_book.get("time") or ""),
+                              "source": "ws", "source_label": "실시간 웹소켓 호가 (H0STASP0)", "note": "",
+                              "asks": asks, "bids": bids,
+                              "total_ask": _int(ws_book.get("total_ask")) or sum(a["qty"] for a in asks),
+                              "total_bid": _int(ws_book.get("total_bid")) or sum(b["qty"] for b in bids)}
+                if ob is None:
+                    ob = self.cfg["market"].orderbook(code, m, quote_kind=("real" if qsrc == "real_readonly" else None))
+                    # #6809: 실시간 호가가 아니면(미연결·한도 초과·구독 직후) 화면에 '호가 실시간 아님' 표시
+                    ob["note"] = ("호가 실시간 아님" + (" · " + ob["note"] if ob.get("note") else ""))
                 ob["quote_source"] = qsrc
                 doc, _ = load_watchlist_doc(self.cfg["watchlist"])
                 for s in normalize_symbols(doc):
@@ -26372,7 +26780,8 @@ def build_config(args):
             data_dir, _symbols_getter, _settings_getter,
             api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
     if ws_client is not None:
-        cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg))
+        cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg),
+                                              on_orderbook=_ws_orderbook_callback(cfg))
     # ---- v2.0.3: 외부 접속 잠금 · 접근 로그 · 2군/1군 · 야간 백업 · NXT
     dash_dir = os.path.join(data_dir, "_dashboard")
     local_bypass = not bool(getattr(args, "no_local_bypass", False))

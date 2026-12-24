@@ -730,20 +730,20 @@ def t_ui_polish_static():
           and "kisDashStratSideOff" in src and "isSideOff(" in src
           and "#1d3245!important" in src and "#2a5f7a" in src and ".sc-sw-txt{" in src and ".sh-state{" in src
           and ".lim-up,.lim-up.big{font-size:12px!important}" in src, "")
-    check("A안 (#3607~#3621 · #3829~#3832 · #6735·#6744) — 끌 때 표시 '표시만 꺼짐 · 주문은 계속' 한 줄(중복 배지·긴 노란 상자 없음) · 토스트 '실제 주문은 멈추지 않습니다.' · ON 확인창 · localStorage 유지",
+    check("A안 (#3607~#3621 · #6817) — 끌 때는 짧은 배지 '탭 N 표시 꺼짐'만(반복 설명 문구·안내 줄 제거) · ON 확인창 유지 · localStorage 유지",
           "function toggleStrategySide(" in src
-          and "표시만 꺼짐 · 주문은 계속" in src
-          and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in src
+          and "화면 표시만 꺼짐 · 자동매매는 계속 동작" not in src
+          and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." not in src
+          and 'const offBanner = "표시 꺼짐";' in src
           and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
           and "봇은 계속 동작" not in src and "봇은 지금도" not in src
-          and 'const offBanner = "표시만 꺼짐 · 주문은 계속";' in src
+          # #5506 (부이 #5505·뮤즈 #5508): 배지에서 '멈춤'을 없애고 '탭 매수 표시 꺼짐' 배지만 남긴다
           and "개 멈춤" not in src and "탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤" not in src
-          and 'class="strat-off-note" role="status"' not in src
-          and "탭 ${sideKr} 표시 꺼짐" not in src and "활성 ${onCnt}/${mine.length}" not in src
+          and "탭 ${sideKr} 표시 꺼짐" in src and 'class="st-badge off"' in src
           and "${onCnt}개가 멈춰 있습니다" not in src
           and "실전 계좌에서 주문이 나갑니다" not in src
           and "실전 계좌로 주문이 나갈 수 있습니다" not in src
-          and 'st-off-wrap' in src and 'st-off-banner' in src
+          and 'class="strat-off-note" role="status"' not in src
           and "kisDashStratSideOff" in src and "isSideOff(" in src, "")
     check("#3601·#3603 1560px 미만 전략 메뉴 접기/열기 — 좌측 상단 [전략 메뉴] 버튼 · 닫힘 상태 매수/매도 꺼짐 배지 · #stratBox 좌측 드로어 · 바깥 클릭/닫기 버튼/Esc 접힘 · 1560px↑ 기존 3단 레이아웃 유지",
           'id="btnStratMenu"' in src and "전략 메뉴" in src
@@ -2117,13 +2117,17 @@ def t_pr30_eztp_presets_and_menu():
                                 'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
           and 'class="sc-ctl"' in sm and 'sc-ctl-row' not in sm
           and 'function stratIsIndex(' in src, "")
-    check("#5506·#6735·#6744 메인 좌하단 헤더 — 켜짐 'N개 중 N개 켜짐' 한 줄 · 꺼짐 '표시만 꺼짐 · 주문은 계속' 한 줄(중복 배지·긴 노란 상자 없음) · 전략 탭(그룹) 이름 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
-          all(k in rs for k in ('${mine.length}개 중 ${onCnt}개 켜짐', 'const offBanner = "표시만 꺼짐 · 주문은 계속";',
-                                'class="st-grp"', '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
+    check("#5506·#6817 메인 좌하단 헤더 — '탭 매수 표시 꺼짐' 배지(반복 문구·안내 줄 없음) · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
+          all(k in rs for k in ('탭 ${sideKr} 표시 꺼짐', '활성 ${onCnt}/${mine.length}',
+                                '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
                                 'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body',
-                                'st-off-wrap', 'st-off-banner', '${offBanner}</span></span>'))
-          and '탭 ${sideKr} 표시 꺼짐' not in rs and '활성 ${onCnt}/${mine.length}' not in rs
-          and 'strat-off-note' not in rs and '개 멈춤' not in rs, "")
+                                'st-off-wrap'))
+          and 'st-off-banner' not in rs and 'strat-off-note' not in rs
+          and '화면 표시만 꺼짐 · 자동매매는 계속 동작' not in rs, "")
+    check("#5506 탭 꺼짐 배지 — 툴팁이 화면 표시 전용·자동매매 계속 동작을 정확히 안내 · '개 멈춤'·'조건 N개가 멈춰 있습니다' 문구 없음 · 배지 옆 안내 CSS",
+          '탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다.' in rs
+          and '개 멈춤' not in rs and '조건 ${onCnt}개가 멈춰 있습니다' not in rs
+          and 'st-off-wrap{display:inline-flex' in src and '.strat-sec .st-off-wrap .sub{' in src, "")
     # #5624~#5628 eztpc.com 3열 조건 편집기 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트
     detpane = src.split('<div class="ce-col ce-detail-col">', 1)[1].split('<div class="se-tabbody" data-setabbody="history"', 1)[0]
     check("#5624~#5628 EZTP 3열 조건 편집 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트",
@@ -2285,11 +2289,12 @@ def t_stock_finder_search():
 
     # 2) 정적 — 검색 조건 설정 편집 창
     ed = html[html.index('id="sfEditMask"'):html.index('id="sfEditMask"') + 6000]
-    check("「검색 조건 설정」 편집 창 — 지표 검색·지표 목록·접기 « · 조건명 · 조건식 · 수식 칩 · 괄호로 묶기 · 직접 입력 · 미리보기 · 취소/저장",
-          all(x in ed for x in ("검색 조건 설정", "지표 검색 (예: 거래량, 볼린저)", "지표 누르면 줄이 추가됩니다",
+    check("「검색 조건 설정」 편집 창 — 지표 검색·지표 목록·접기 « · 조건명 · 조건식 · 수식 칩 · 괄호로 묶기 · 직접 입력 · 미리보기 · 취소/저장 (#6826 군더더기 안내 제거)",
+          all(x in ed for x in ("검색 조건 설정", "지표 검색 (예: 거래량, 볼린저)",
                                  'id="sfCatFold"', ">«<", 'id="sfEditName"', 'id="sfRows"', "수식",
                                  'id="sfWrapParen"', "선택한 조건 괄호로 묶기", 'id="sfExprToggle"', "직접 입력",
                                  'id="sfPreview"', "미리보기", 'id="sfEditCancel"', ">취소<", 'id="sfEditSave"', ">저장<"))
+          and "지표 누르면 줄이 추가됩니다" not in ed
           and "아래를 모두 충족하면 검색" in html and "값이 빈 줄이 있습니다 (값을 입력해 주세요) · 고치면 바로 그립니다" in src
           and "검색에서는 비활성" in src and "몇 봉 전" in src, "")
     check("편집 창 — EZTP 지표 목록 템플릿·①·②·비교·줄 설정 재사용 (MAX_ROWS 26 → #2 11줄 A~K 수용)",
@@ -2618,11 +2623,11 @@ def t_pr42_fixes():
           and '.strat-card .sc-ctl{display:inline-flex}' not in src and '.strat-card .sc-ctl{display:inline-flex}' not in touch_css
           and '.strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal' in src
           and 'word-break:keep-all;line-height:1.3}' in src, "")
-    # 4) 머리글 단순화 · 전략 탭 이름 표시
-    check("#6739·#6743·#6744 머리글 — 전략 탭(그룹) 이름(st-grp) + 'N개 중 N개 켜짐' 또는 '표시만 꺼짐 · 주문은 계속' 한 줄 · 중복 배지/긴 노란 상자 제거 · 카드 툴팁에 조건 요약",
-          'const offBanner = "표시만 꺼짐 · 주문은 계속";' in src
+    # 4) 머리글 단순화 · 전략 탭 이름 표시 (#6744 → #6817 반복 문구 제거로 배지·툴팁만 남김)
+    check("#6739·#6743 머리글 — 전략 탭(그룹) 이름(st-grp) + 'N개 중 N개 켜짐'/'활성 N/M'·'탭 N 표시 꺼짐' 배지(#6817로 반복 문구 제거) · 카드 툴팁에 조건 요약",
+          'const offBanner = "표시 꺼짐";' in src
           and 'class="st-grp"' in src and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
-          and '활성 ${onCnt}/${mine.length}' not in src
+          and '탭 ${sideKr} 표시 꺼짐' in src
           and 'condSum = `조건 ${rr.length}줄`' in src, "")
     # 5) 레일 하단 버튼 위로 · 전략 칸 왼쪽 확장
     check("#6727·#6728 버전 정보·다시 켜기·끄기를 설정 바로 아래로(margin-top:auto 제거) + 끄기 위 여백 · 기존 확인창 유지",
@@ -2696,6 +2701,144 @@ def t_pr42_fixes():
           s1["bars"][-1]["buy"][0]["ok"] is True and "종가 130원" in s1["bars"][-1]["buy"][0]["text"]
           and s2["bars"][-1]["buy"][0]["ok"] is False and "1분봉 데이터 없음" in s2["bars"][-1]["buy"][0]["text"],
           str(s2["bars"][-1]["buy"][0]["text"])[:100])
+def t_pr43_basic_log_drawer_ws():
+    print("\n[15] #6761·#6762·#6801~#6809 — 기본 설정 실데이터·조건 목록 동기화·혼합 수식 안내·잔고 그래프/서랍·로그 EGW 요약·H0STASP0 호가")
+    import web_dashboard as wd
+    import ws_client as wc_
+    src = _read("web_dashboard.py")
+    ws_src = _read("ws_client.py")
+
+    # 1) 전략 → 기본 설정(P0) · 조건 목록 동기화 · 혼합 수식 안내
+    check("#6761 기본 설정 — 목록·이름·파라미터 실데이터 + 핵심 파라미터 요약 줄 + 불러오기 실패 안내/재시도",
+          'id="seSummary"' in src and 'function sePaintSummary(' in src and '핵심 파라미터 — ' in src
+          and 'function seShowLoadError(' in src and 'seRetryLoad' in src and '불러오는 중…' in src
+          and 'SE.loadErr' in src and 'if (!SE._loading && typeof openStratEdit === "function")' in src
+          and 'strategyMenuFlat(SE.list)' in src, "")
+    check("#6762 조건 목록 클릭 → 상단 '편집 전략' 드롭다운·한 줄 요약 동기화 (반대 방향도)",
+          'function seSyncTopPicker()' in src and 'seSyncTopPicker();' in src
+          and 'RULE.strategyId = st.id;' in src and 'paintStrategyPickInfo(st);' in src
+          and 'SE.sel !== sid && (SE.list || []).some(x => x.id === sid)) seSelect(sid)' in src, "")
+    check("#6762 AND/OR 혼합 수식 미리보기 — '수식의 그리고/또는 조합을 충족하면' (전체 OR·전체 AND 는 기존 문구)",
+          '수식의 그리고/또는 조합을 충족하면 ${sideKr} 신호' in src
+          and 'orAny && andAny' in src and '아래를 모두 충족하면 ${sideKr} 신호' in src
+          and '다음 중 하나 이상 충족하면 ${sideKr} 신호' in src
+          and 'function sfNodeHas(' in src and '수식의 그리고/또는 조합을 충족하면 검색' in src, "")
+
+    # 2) 로그 EGW00201 요약 · 飮공 갈림 · 체결정보 틱
+    check("#6761 로그 EGW00201 — 같은 재시도 안내는 한 줄로 묶어 ×N회·최근 시각 표시(한 줄 문구는 기존 유지)",
+          '|RATE_LIMIT' in src and 'rateLimit: isRate' in src and 'rateLimit: !!it.rateLimit' in src
+          and '증권사 요청이 많아 잠시 기다립니다 (재시도) ×${it.repeat}회 · 최근 ${it.time || "—"}' in src
+          and '증권사 요청이 많아 잠시 기다립니다 (재시도 ${mrate[2]}/${mrate[3]})' in src
+          and 'rate-sum' in src, "")
+    check("#6761 체결정보 — /api/tape 가 막힌 외부 접속은 이미 허용된 /api/quotes 에 tape 를 실어 받는다",
+          'tape_code' in src and 'payload["tape"] = build_tape(self.cfg, tape_code' in src
+          and 'TAPE.viaQuotes' in src and '&tape=${encodeURIComponent(code)}&tape_since=${TAPE.seq}' in src, "")
+    check("#6761·#6824·#6830 메인 잔고·수익률 — 상단 그룹 탭줄·바깥 범례 칩줄 제거(선 ON/OFF 는 서랍 행 체크박스) · 로그 창 여백 정리 · 세로탭 줄바꿈",
+          'id="retStrategy"' not in src and 'id="retLegend"' not in src
+          and 'data-rlck=' in src and 'id="retDrawer"' in src and 'id="btnRetDrawer"' in src
+          and '.log-panel>.log-mode-tabs{padding:2px 5px}' in src and '.strat-vtab .vt-txt{max-height:4.2em;overflow:visible}' in src
+          and '#6817' in src and "화면 표시만 꺼짐 · 자동매매는 계속 동작" not in src
+          and '인라인 · 기본 파라미터' not in src and '누르면 줄이 추가됩니다' not in src
+          and '조건을 바꾸면 바로 갱신' not in src and '차트는 가리지 않습니다' not in src, "")
+
+    # 3) #6802~#6804·#6807·#6808 — 전략 그룹 표 슬라이딩 서랍 · 꺾쇠 손잡이 · 가로 폭 확장
+    check("#6802~#6804·#6807 '전략 그룹 표' 좌→우 슬라이딩 서랍(평소 숨김) · 경계선 꺾쇠 손잡이(title='전략 그룹 보기')",
+          'id="btnRetDrawer" title="전략 그룹 보기"' in src and 'id="retDrawer"' in src and 'id="btnRetDrawerClose"' in src
+          and 'function retDrawerSet(open)' in src and 'retDrawerSet(!RET.drawer)' in src and 'retDrawerAuto()' in src
+          and '.ret-drawer{position:absolute;left:0;top:0;bottom:0;' in src and 'transform:translateX(-106%)' in src
+          and '.ret-drawer.open{transform:translateX(0);opacity:1;pointer-events:auto}' in src
+          and '.ret-compare{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:auto' in src
+          and 'retDrawerSet(RET.strategy === "compare")' in src, "")
+    check("#6808 잔고·수익률 가로 폭 확장 — 가운데 표를 조금 줄여 차트를 오른쪽으로 넓힘 · 일자별 표 금액 잘림 방지",
+          '.mid-row{grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr)}' in src
+          and '@media (max-width:1280px){.mid-row{grid-template-columns:minmax(0,.90fr) minmax(0,1.10fr)}}' in src
+          and '#retList table.dt{width:100%;table-layout:auto}' in src
+          and '.ret-chart-box{flex:1 1 0;min-height:clamp(150px,26vh,300px);height:auto}' in src, "")
+    check("#4821 1280 두 줄 탭에서도 필터 줄·로그 탭 줄 수평 정렬 유지 (retPeriods 상대 이동)",
+          "rp.style.position = 'relative'; rp.style.top = (-d) + 'px';" in src and "lt.style.position = 'relative'; lt.style.top = dl + 'px';" in src, "")
+
+    # 4) #6801·#6809 H0STASP0 실시간 호가 — 구독 1종목만 · 41건 한도 보호 · REST 폴백 유지
+    check("#6801 H0STASP0 상수·파서·콜백 배선 — 단일 WS 허브에 실시간 호가 추가",
+          'TR_ORDERBOOK = "H0STASP0"' in ws_src and 'def _parse_domestic_orderbook(fields)' in ws_src
+          and ws_src.count("TR_ORDERBOOK") >= 6 and 'on_orderbook' in ws_src
+          and '_ws_orderbook_callback(cfg)' in src and 'on_orderbook=_ws_orderbook_callback(cfg)' in src
+          and '"H0STASP0": "국내주식 실시간 호가(10단계)"' in src, "")
+    try:
+        import json as _json
+        sent_msgs = []
+        class _FakeWs:
+            def send_text(self, s): sent_msgs.append(_json.loads(s))
+        books = []
+        cli = wc_.KisRealtimeClient("fake-key", paper=True, on_orderbook=lambda b: books.append(b))
+        cli._ws = _FakeWs(); cli._stats["connected"] = True
+        cli._codes = [f"{i:06d}" for i in range(5)]
+        r1 = cli.subscribe_orderbook("005930")
+        r2 = cli.subscribe_orderbook("000660")
+        r3 = cli.subscribe_orderbook("000660")          # 같은 종목 재요청 — 중복 구독 안 함
+        subs = [(m["body"]["input"]["tr_id"], m["body"]["input"]["tr_key"], m["header"]["tr_type"]) for m in sent_msgs]
+        ok_ob = (r1.get("ok") and r1.get("sent") and r2.get("prev") == "005930" and r3.get("added") is False
+                 and subs == [("H0STASP0", "005930", "1"), ("H0STASP0", "005930", "2"), ("H0STASP0", "000660", "1")]
+                 and cli._ob_code == "000660")
+        check("#6801·#6809 호가 구독 동작 — 첫 종목 H0STASP0 tr_type=1 → 종목 변경 시 이전 해지(2) 후 신규(1) → 같은 종목은 재구독 안 함",
+              ok_ob, str(subs))
+        # 41건 한도 — 체결 구독이 가득 차면 호가는 제한하고 기존 체결 구독은 그대로
+        cli._codes = [f"{i:06d}" for i in range(41)]
+        sent_msgs.clear()
+        r4 = cli.subscribe_orderbook("005930")
+        check("#6809 41건 한도 — 체결 41종목이면 호가 구독 포기(limited) · 체결 구독은 건드리지 않음 · 화면은 REST 폴백",
+              r4.get("ok") is False and r4.get("limited") is True and r4.get("tick_priority") is True
+              and cli._stats.get("ob_limited") is True and cli._stats.get("ob_subscribed") is False
+              and sent_msgs == [] and len(cli._codes) == 41, str(r4))
+        # H0STASP0 메시지 → _handle → on_orderbook 콜백
+        ob_fields = ["005930", "093015", "0"] + [str(10500 + i) for i in range(10)] + [str(10490 - i) for i in range(10)] \
+                    + [str(10 + i) for i in range(10)] + [str(20 + i) for i in range(10)] + ["550", "650", "5", "7"]
+        ob_fields += ["0"] * (59 - len(ob_fields))
+        cli._handle("0|H0STASP0|001|" + "^".join(ob_fields))
+        check("#6801 H0STASP0 수신 → on_orderbook 콜백·books 카운트·종목별 최신 호가 보관",
+              len(books) == 1 and books[0]["code"] == "005930" and len(books[0]["asks"]) == 10
+              and cli._stats.get("books") == 1 and (cli.last_book("005930") or {}).get("total_ask") == 550, str(books)[:160])
+    except Exception as e:
+        check("#6801 H0STASP0 구독·수신 동작 시험", False, f"{type(e).__name__}: {e}")
+
+    # dashboard: _obs 저장 + /api/orderbook 이 실시간 호가를 쓰고, 아니면 '호가 실시간 아님' 표기
+    try:
+        cfg = {}
+        cb = wd._ws_orderbook_callback(cfg)
+        cb({"code": "005930", "time": "093015",
+            "asks": [{"level": 1, "price": 10500, "qty": 10}], "bids": [{"level": 1, "price": 10490, "qty": 20}],
+            "total_ask": 550, "total_bid": 650})
+        check("#6801 dashboard — H0STASP0 호가를 cfg['_obs'] 에 종목별로 저장(최근 3종목 유지)",
+              isinstance(cfg.get("_obs"), dict) and cfg["_obs"]["005930"]["asks"][0]["price"] == 10500
+              and isinstance(cfg["_obs"]["005930"].get("ts"), float), str(cfg.get("_obs"))[:160])
+    except Exception as e:
+        check("#6801 dashboard — H0STASP0 호가 저장", False, f"{type(e).__name__}: {e}")
+    check("#6809 /api/orderbook — 실시간 호가 우선, 없으면 REST 폴백 + '호가 실시간 아님' 안내 · 호가 구독 요청 1종목",
+          'feed.subscribe_orderbook(code)' in src and '호가 실시간 아님' in src
+          and '실시간 웹소켓 호가 (H0STASP0)' in src and 'ws_age <= 8.0' in src
+          and 'OB.data.source === "ws" ? 700 : 3500' in src, "")
+
+    # 5) #6874 기본 설정 가독성 4건 · #6853 서랍 닫힘 상태 선 이름 툴팁
+    check("#6874·#6875·#6877 전략→기본 설정 — 그룹>매수/매도 2단 접기 트리 · 헤더에 '켜진 전략 N건' · 목록 300px · 큰 금액 콤마+만/억 · 매수/매도 맞춤 칸",
+          'data-segrp="${esc(g)}"' in src and 'function seWonNote(' in src and 'data-sesep="1"' in src
+          and 'se-unit-note' in src and '.se-body{grid-template-columns:300px minmax(0,1fr)}' in src
+          and 'const side = stratSideOf(st);      // #6874' in src
+          and 'if (side === "sell" && (sec.title === "진입 · 매수" || sec.title === "분할 매수")) return;' in src
+          and 'if (side === "buy" && sec.title === "손절 · 익절") return;' in src
+          and 'replace(/,/g, "").trim()' in src
+          and 'host.querySelectorAll("input[data-sesep]")' in src
+          and 'se-subgrp-h' in src and '· 매수 ${b.buy.length} · 매도 ${b.sell.length}' in src
+          and '켜진 전략 ${onAll}건' in src and 'data-segrp="${esc(key)}"' in src
+          and '.se-subgrp.folded .se-subgrp-items{display:none}' in src, "")
+    check("#6877 매수/매도 맞춤 숨김은 표시만 — seCollect 는 그려진 칸만 읽고(숨긴 칸 값 보존) 콤마를 지우고 숫자로 바꿔 읽는다",
+          'host.querySelectorAll("[data-sekey]").forEach' in src
+          and 'replace(/,/g, "").trim()' in src
+          and 'else st.params[el.dataset.sekey] = val;' in src
+          and 'if (!SE.basicShown) return st;' in src, "")
+    check("#6853 서랍 닫힘 상태 — 차트 선 hover 시 가장 가까운 선(전략) 이름이 툴팁에 표시 · 그 선에 표시점",
+          'RET._geo' in src and 'RET.hoverKey' in src and 'rt-line' in src
+          and 'nearestKey' in src and '${esc(RET_NAMES[nearestKey] || nearestKey)} 선' in src
+          and 'g.arc(x, vy, 4, 0, Math.PI*2)' in src, "")
+
 
 def main():
     t_dash_auth()
@@ -2713,6 +2856,7 @@ def main():
     t_stock_finder_search()
     t_download_log_theme()
     t_pr42_fixes()
+    t_pr43_basic_log_drawer_ws()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

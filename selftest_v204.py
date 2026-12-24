@@ -2717,15 +2717,18 @@ def t_ui():
         pg.evaluate("""(async () => { await api('/api/settings', {method:'POST', body: JSON.stringify({settings:{strategy_groups:[
             {id:'swing',label:'스윙'},{id:'scalp',label:'단타'},{id:'mid',label:'중기'}]}})}); await refresh(); })()""")
         time.sleep(1.5)
-        rs = pg.evaluate("[...document.querySelectorAll('#retStrategy button')].map(b=>b.textContent.trim())")
+        rs = pg.evaluate("[...document.querySelectorAll('#retCompare tbody tr td.txt')].map(td=>td.textContent.trim())")
         gtbl = pg.evaluate("document.getElementById('retCompare').innerText")
-        check("16번 그룹 추가 → 잔고·수익률 버튼에 '중기' 자동 추가", rs == ["전체", "스윙", "단타", "중기", "비교"], str(rs))
-        check("16번 그룹 추가 → 그룹별 요약표에도 '중기' 자동 반영", "중기" in gtbl and "전략 그룹" in gtbl, gtbl[:80])
+        rlck = pg.evaluate("document.querySelectorAll('#retCompare input[data-rlck]').length")
+        gone = pg.evaluate("({tabs: document.querySelectorAll('#retStrategy').length, legend: document.querySelectorAll('#retLegend').length})")
+        check("#6824·#6830·16번 그룹 추가 → 상단 전략그룹 탭줄·바깥 범례칩 줄 없음 · 전략 그룹 표(슬라이딩 서랍)에 '중기' 행과 표시 체크박스 추가",
+              gone["tabs"] == 0 and gone["legend"] == 0 and rs == ["스윙", "단타", "중기"] and rlck == 3
+              and "중기" in gtbl and "전략 그룹" in gtbl, str(rs) + ' ' + str(rlck) + ' ' + str(gone))
         pg.evaluate("""(async () => { await api('/api/settings', {method:'POST', body: JSON.stringify({settings:{strategy_groups:[
             {id:'swing',label:'스윙'},{id:'scalp',label:'단타'}]}})}); await refresh(); })()""")
         time.sleep(1.5)
-        rs2 = pg.evaluate("[...document.querySelectorAll('#retStrategy button')].map(b=>b.textContent.trim())")
-        check("16번 그룹 삭제 → 버튼·표에서도 함께 사라짐", rs2 == ["전체", "스윙", "단타", "비교"]
+        rs2 = pg.evaluate("[...document.querySelectorAll('#retCompare tbody tr td.txt')].map(td=>td.textContent.trim())")
+        check("16번 그룹 삭제 → 전략 그룹 표에서도 함께 사라짐", rs2 == ["스윙", "단타"]
               and "중기" not in pg.evaluate("document.getElementById('retCompare').innerText"), str(rs2))
 
         # --- 상단 [비교] 탭 → 비교 화면 · 다시 계좌 탭 누르면 계좌 화면
@@ -2742,8 +2745,8 @@ def t_ui():
         check("계좌 탭을 누르면 비교 화면에서 계좌 화면으로 복귀", pg.evaluate("uiCompare") is False
               and pg.evaluate("RET.strategy") == "all")
 
-        # --- 18번 [비교] 화면
-        pg.click('#retStrategy button[data-rs="compare"]')
+        # --- 18번 [비교] 화면 (상단 [비교] 버튼 — #6824로 잔고·수익률 그룹 탭줄은 제거됨)
+        pg.click('#btnCompare')
         time.sleep(2.5)
         cmp_txt = pg.evaluate("document.getElementById('retCompare').innerText")
         check("18번 [비교] → 가상 연습·모의 매매·실전 매매 병렬 비교 표",
@@ -2752,12 +2755,13 @@ def t_ui():
               "시작 자본" not in cmp_txt and "수수료" not in cmp_txt and "세금" not in cmp_txt, cmp_txt[-160:])
         check("#930 비교 화면 하단 '가상 연습·모의·실전...' 안내 문구 제거",
               "가상 연습·모의·실전 모두 같은" not in cmp_txt and "비교합니다" not in cmp_txt, cmp_txt[-160:])
-        cmp_top_txt = pg.evaluate("document.getElementById('retSum').innerText + ' ' + document.getElementById('retLegend').innerText")
+        cmp_top_txt = pg.evaluate("document.getElementById('retSum').innerText + ' ' + document.getElementById('retCompare').innerText")
         check("#932 비교 화면 위쪽 안내 문구 제거 — '수익률 곡선을 나란히 비교'·'가상 · 모의 · 실전 비교' 없음",
               "곡선을 나란히 비교" not in cmp_top_txt and "가상 · 모의 · 실전 비교" not in cmp_top_txt
               and all(k in cmp_top_txt for k in ("가상 연습", "모의 매매", "실전 매매")), cmp_top_txt[:120])
-        pg.click('#retStrategy button[data-rs="all"]')
+        pg.click('#tabs button[data-mode="dry"]')
         time.sleep(1.0)
+        check("계좌 탭으로 복귀 — uiCompare False · RET.strategy all", pg.evaluate("uiCompare") is False and pg.evaluate("RET.strategy") == "all")
 
         # --- 7번 설정 4탭 카드/입력칸 폭 통일 (세로 스택) + 좌측 정렬
         pg.evaluate("showPage('settings'); showPageSub('settings','keys')")
@@ -2934,7 +2938,7 @@ def t_ui():
                         thAligns: [...t.querySelectorAll('th')].map(x => getComputedStyle(x).textAlign),
                         tdL: tds[0] ? getComputedStyle(tds[0]).borderLeftWidth : '', tdR: tds[0] ? getComputedStyle(tds[0]).borderRightWidth : '',
                         tdAligns: tds.map(x => getComputedStyle(x).textAlign),
-                        numRight: tds.length > 1 ? getComputedStyle(tds[1]).textAlign : ''};
+                        numRight: tds.length > 1 ? getComputedStyle(tds[Math.max(1, tds.length - 4)]).textAlign : ''};
             };
             return {acct: info(document.getElementById('acctTablePaper')), cmp: info(document.querySelector('.cmp-table'))};
         })()""")
@@ -2946,11 +2950,11 @@ def t_ui():
               and (_a.get("thAligns") or []) == ["center"] * 7
               and _a.get("tdL") == "0px" and _a.get("tdR") == "0px"
               and (_a.get("tdAligns") or []) == ["center", "center", "left", "left", "left", "center", "center"], str(_a))
-        check("#1657·#1659 비교 표(.cmp-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 · 문자(첫 열) 좌측 · 숫자 열 우측",
+        check("#1657·#1659 비교 표(.cmp-table)도 공통 표 스타일(.dt) — 세로 구분선 0 · 바깥 박스 · 문자(첫 열) 좌측 · 숫자 열 우측 · #6830 행 앞 표시 체크박스 열",
               bool(_c) and "dt" in (_c.get("cls") or "").split() and _c.get("collapse") == "collapse"
               and _c.get("borderT") == "1px" and _c.get("tdL") == "0px" and _c.get("tdR") == "0px"
-              and (_c.get("thAligns") or []) == ["center"] * 5
-              and (_c.get("tdAligns") or ["", ""])[0] == "left" and (_c.get("tdAligns") or ["", ""])[1] == "right"
+              and (_c.get("thAligns") or []) in (["center"] * 5, ["center"] * 6)
+              and (_c.get("tdAligns") or [""])[0] == "left" and (_c.get("tdAligns") or [])[-4:] == ["right"] * 4
               and _c.get("numRight") == "right", str(_c))
         check("#914 [토큰 초기화] — 경고성 앰버 색(btn warn) · 툴팁/옆 안내 '평소에는 누르지 말고 … 1일 1회 발급 원칙'",
               bool(kt["token"]) and "warn" in kt["token"]["cls"] and "평소에는 누르지" in kt["token"]["title"]
@@ -3364,13 +3368,14 @@ def t_ui():
             pg7.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.5)
             a_off = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
-                return {dim: sec ? sec.classList.contains('dim') : false, sub: sec ? sec.querySelector('.sub').innerText : '',
+                const sb = sec ? sec.querySelector('.sub') : null; const bd = sec ? sec.querySelector('.st-badge.off') : null;
+                return {dim: sec ? sec.classList.contains('dim') : false, sub: sb ? sb.innerText : '', badge: bd ? bd.innerText.trim() : '',
                         note: sec && sec.querySelector('.strat-off-note') ? sec.querySelector('.strat-off-note').innerText : '',
+                        banner: sec && sec.querySelector('.st-off-banner') ? sec.querySelector('.st-off-banner').innerText : '',
                         toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
-            check("#3607~#3621·#6735·#6744 A안 — 상단 매수 OFF 시 머리글에 '표시만 꺼짐 · 주문은 계속' 한 줄(긴 노란 상자 없음) · 토스트 · localStorage 저장",
-                  a_off["dim"] and "표시만 꺼짐 · 주문은 계속" in a_off["sub"]
-                  and a_off["note"] == ""
-                  and "실제 주문은 멈추지 않습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
+            check("#3607~#3621 A안·#6817 상단 매수 OFF 시 음영 · '탭 매수 표시 꺼짐' 배지만(반복 설명 배너·안내 줄 제거) · 짧은 토스트 · localStorage 저장",
+                  a_off["dim"] and a_off["badge"] == "탭 매수 표시 꺼짐" and a_off["note"] == "" and a_off["banner"] == ""
+                  and "화면 표시를 껐습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
                   and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:240])
             pg7.evaluate("window.__origHARA = hasActiveRealAccount; hasActiveRealAccount = () => true;")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.4)
@@ -6698,12 +6703,14 @@ def t_ux_upgrade():
             out.expectSwing = ((state.strategies||[]).filter(s => stratGroupOf(s) === 'swing').length);
             out.expectScalp = ((state.strategies||[]).filter(s => stratGroupOf(s) === 'scalp').length);
             showPage('main'); await wait(300);
-            const rb = (k) => document.querySelector(`#retStrategy button[data-rs="${k}"]`);
             const snapR = () => ({hasTable: !!document.querySelector('#retList table'), rows: document.querySelectorAll('#retList tbody tr').length, strat: RET.strategy});
-            rb('swing').click(); await wait(500); out.retSwing = snapR();
-            rb('scalp').click(); await wait(500); out.retScalp = snapR();
-            rb('swing').click(); await wait(500); out.retSwing2 = snapR();
-            rb('all').click(); await wait(300); out.retAll = snapR();
+            const ck = (g, v) => { const c = document.querySelector(`#retCompare input[data-rlck="${g}"]`); if (!c) return null; c.checked = v; c.dispatchEvent(new Event('change', {bubbles:true})); return c.checked; };
+            const linesBak = JSON.stringify(RET.lines);
+            out.retSwing = Object.assign(snapR(), {ck: ck('swing', false)}); await wait(350); out.retSwing.lineOff = RET.lines.swing === false;
+            out.retScalp = Object.assign(snapR(), {ck: ck('scalp', false)}); await wait(350); out.retScalp.lineOff = RET.lines.scalp === false;
+            out.retSwing2 = Object.assign(snapR(), {ck: ck('swing', true)}); await wait(350); out.retSwing2.lineOn = RET.lines.swing !== false;
+            out.retAll = Object.assign(snapR(), {ck: ck('scalp', true)}); await wait(350);
+            try { RET.lines = JSON.parse(linesBak); } catch(e){}
             const vt = document.querySelector(`#stratVtabs .strat-vtab[data-sg="scalp"]`); if (vt) { vt.click(); await wait(150); }
             out.vtScalp = snapR();
             const vt2 = document.querySelector('#stratVtabs .strat-vtab[data-sg="swing"]'); if (vt2) { vt2.click(); await wait(150); }
@@ -6717,9 +6724,10 @@ def t_ux_upgrade():
               and st_sw[0]["group"] == "scalp" and st_sw[1]["group"] == "swing"
               and st_sw[1]["cards"] == sw2["expectSwing"] and st_sw[2]["cards"] == sw2["expectScalp"]
               and "stratDraftGroup" in src and "keep.concat(fresh)" in src, str(sw2)[:300])
-        check("#3274·#3275 잔고·수익률 스윙↔단타 전환·좌측 전략 그룹 탭 전환에서도 일자별 표 유지(양방향 · 사라짐 0)",
+        check("#3274·#3275·#6830 잔고·수익률 선 표시(서랍 행 체크박스)·좌측 전략 그룹 탭 전환에서도 일자별 표 유지(양방향 · 사라짐 0)",
               all(x["hasTable"] for x in (sw2["retSwing"], sw2["retScalp"], sw2["retSwing2"], sw2["retAll"], sw2["vtScalp"], sw2["vtSwing"]))
-              and sw2["retSwing"]["strat"] == "swing" and sw2["retScalp"]["strat"] == "scalp" and sw2["retSwing2"]["strat"] == "swing", str(sw2)[:300])
+              and sw2["retSwing"]["ck"] is False and sw2["retSwing"]["lineOff"] is True and sw2["retScalp"]["lineOff"] is True
+              and sw2["retSwing2"]["ck"] is True and sw2["retSwing2"]["lineOn"] is True, str(sw2)[:300])
         # --- #3316·#3317 차트 ? 도움말 클릭 열기/닫기 · RSI 기준값 동적 · 범례 위 구분선
         hint = pg.evaluate("""(() => {
             const tip = document.getElementById('chHintTip'), pop = document.getElementById('chHintPop');
@@ -7241,8 +7249,8 @@ def t_ux_upgrade():
             const bb = el => { const c = getComputedStyle(el); return c.borderBottomWidth + ' ' + c.borderBottomStyle + ' ' + c.borderBottomColor; };
             return {left: box(lh0), ret: box(rh), mid: box(mh), log: box(lh),
                     bb: [lh0, rh, mh, lh].map(bb),
-                    btns: [q('#retStrategy button'), q('#midTabs button'), q('#logTabs button')].map(b => Math.round(b.getBoundingClientRect().height)),
-                    flat: [q('#retStrategy button.on'), q('#midTabs button.on'), q('#logTabs button.on')].map(on)};
+                    btns: [q('#retPeriods button'), q('#midTabs button'), q('#logTabs button')].map(b => Math.round(b.getBoundingClientRect().height)),
+                    flat: [q('#retPeriods button.on'), q('#midTabs button.on'), q('#logTabs button.on')].map(on)};
         })()"""
         for _vw in (1920, 1280):
             pg.set_viewport_size({"width": _vw, "height": 1024}); time.sleep(0.8)
@@ -7706,7 +7714,7 @@ def t_ui_polish_1800():
         pg.goto(BASE + "/", wait_until="domcontentloaded")
         time.sleep(3.0)
         tabs = pg.evaluate(r"""(() => {
-            const groups = {ret: '#retStrategy button, #retPeriods button', mid: '#midTabs button', log: '#logTabs button',
+            const groups = {ret: '#retPeriods button', mid: '#midTabs button', log: '#logTabs button',
                             tblMode: '#tblModeFilter button', logMode: '#logModeTabs button'};
             const out = {};
             for (const [k, sel] of Object.entries(groups)) {
@@ -8263,14 +8271,14 @@ def t_pr30_eztp_preset_menu_ui():
             return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim'),
                     hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
                     badgeTitle: bd ? (bd.getAttribute('title') || '') : '',
-                    near: !!(wr && sub && wr.contains(sub)),
+                    near: !!(wr && bd && sub && wr.contains(bd) && wr.contains(sub) && bd.nextElementSibling === sub),
+                    hasBanner: !!b.querySelector('.st-off-banner'), hasNote: !!b.querySelector('.strat-off-note'),
                     hasMumchum: /멈춤/.test(hdr ? hdr.innerText : '')}; })()""")
-        check("#5506·#6735·#6744 매수 탭 스위치 끄면 머리글에 '표시만 꺼짐 · 주문은 계속' 한 줄만 · 중복 배지(탭 매수 표시 꺼짐·활성 n/n) 없음 · 헤더에 '멈춤' 없음",
-              offbadge["badge"] == "" and "멈춤" not in offbadge["hdr"]
-              and "표시만 꺼짐 · 주문은 계속" in offbadge["sub"]
-              and "표시만 꺼짐 · 주문은 계속" in offbadge["hdr"]
-              and "개 중" not in offbadge["hdr"] and "활성" not in offbadge["hdr"]
-              and offbadge["near"] and not offbadge["hasMumchum"] and offbadge["dim"], str(offbadge)[:260])
+        check("#5506·#6817 매수 탭 스위치 끄면 노란 배지 '탭 매수 표시 꺼짐' 만(반복 설명 문구 제거) · 헤더에 '멈춤' 없음 · 툴팁에만 자동매매 동작 안내",
+              offbadge["badge"] == "탭 매수 표시 꺼짐" and "멈춤" not in offbadge["badge"]
+              and not offbadge["hasBanner"] and not offbadge["hasNote"]
+              and "자동매매 주문은 계속 동작" in offbadge["badgeTitle"] and "멈추" not in offbadge["badgeTitle"]
+              and not offbadge["hasMumchum"] and offbadge["dim"], str(offbadge)[:260])
         pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
         # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
         pg.click("#rail button[data-page='strategy']")
