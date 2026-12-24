@@ -2290,7 +2290,8 @@ def t_ui():
                     rev: CECH.rev || 0, stats: stats ? stats.textContent : '',
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     colOverflowX: col ? (col.scrollWidth - col.clientWidth) : 0,
-                    colScroll: col ? (col.scrollHeight - col.clientHeight) : 0};
+                    colScroll: col ? (col.scrollHeight - col.clientHeight) : 0,
+                    pageScrollMax: (() => { const ps = document.getElementById('page-strategy'); return ps ? (ps.scrollHeight - ps.clientHeight) : -1; })()};
             })()""")
         def _ce0593():
             return pg.evaluate("""(() => {
@@ -2314,6 +2315,10 @@ def t_ui():
                     condOY: q('.ce-ez3-cond') ? getComputedStyle(q('.ce-ez3-cond')).overflowY : '',
                     prevOY: q('.ce-ez3-prev') ? getComputedStyle(q('.ce-ez3-prev')).overflowY : '',
                     setOY: q('.ce-ez3-set') ? getComputedStyle(q('.ce-ez3-set')).overflowY : '',
+                    condMinH: q('.ce-ez3-cond') ? getComputedStyle(q('.ce-ez3-cond')).minHeight : '',
+                    prevMinH: q('.ce-ez3-prev') ? getComputedStyle(q('.ce-ez3-prev')).minHeight : '',
+                    setMinH: q('.ce-ez3-set') ? getComputedStyle(q('.ce-ez3-set')).minHeight : '',
+                    pageScrollMax: (() => { const ps = document.getElementById('page-strategy'); return ps ? (ps.scrollHeight - ps.clientHeight) : -1; })(),
                     condOv: q('.ce-ez3-cond') ? (q('.ce-ez3-cond').scrollHeight - q('.ce-ez3-cond').clientHeight) : -1,
                     condTop: q('.ce-ez3-cond') ? q('.ce-ez3-cond').scrollTop : -1,
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -2476,24 +2481,41 @@ def t_ui():
             pg.set_viewport_size({"width": 1280, "height": 1024})
             time.sleep(0.9)
             ec4 = _cechart()
-            check("#5369~#5371 1280×1024에서도 조건식 화면 안 타점 차트 유지 — 가로 넘침 0 · 캔버스 렌더 · 화면 안",
+            check("#5369~#5371 + #6635 1280×1024에서도 조건식 화면 안 타점 차트 유지 — 가로 넘침 0 · 캔버스 렌더 · 차트 박스 268px↑ · 페이지 스크롤로 내려서 봄",
                   ec4["docOverflow"] == 0 and ec4["colOverflowX"] <= 0 and ec4["cvDisp"] == "block" and ec4["painted"] >= 1500
-                  and ec4["rect"]["top"] >= 0 and ec4["rect"]["bottom"] <= ec4["vh"]
+                  and ec4["rect"]["top"] >= 0
                   and ec4["rect"]["left"] >= 0 and ec4["rect"]["right"] <= ec4["vw"]
-                  and ec4["boxH"] >= 100 and ec4["colScroll"] <= 2,
-                  f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} docOv={ec4['docOverflow']}")
+                  and ec4["boxH"] >= 268 and ec4["colScroll"] <= 2 and ec4["pageScrollMax"] >= 0,
+                  f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} pageScrollMax={ec4['pageScrollMax']} docOv={ec4['docOverflow']}")
             g1280 = _ce0593()
-            check("#5624~#5628 1280×1024 — 좁은 화면에서는 3열을 세로로 이어 붙여(스택) 가로 넘침·잘림 없이 표시 · 3칸 각각 자기 높이 제한 안에서 세로 스크롤 · 차트 전폭 · 한 화면",
-                  g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["ezOverflowX"] <= 0 and g1280["colScroll"] <= 2
+            check("#5624~#5628 + #6531 + #6635 1280×1024 — 좁은 화면에서는 3열을 세로로 이어 붙여(스택) 가로 넘침·잘림 없이 표시 · 3칸 최소 높이 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤 · 차트 전폭 268px↑",
+                  g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["ezOverflowX"] <= 0
                   and g1280["condRows"] == 3 and g1280["prevItems"] == 3 and g1280["setRows"] == 3
                   and g1280["prev"]["t"] >= g1280["cond"]["b"] - 2 and g1280["set"]["t"] >= g1280["prev"]["b"] - 2
                   and g1280["condOY"] == "auto" and g1280["prevOY"] == "auto" and g1280["setOY"] == "auto"
-                  and g1280["ezScroll"] >= 0
+                  and g1280["condMinH"] == "150px" and g1280["prevMinH"] == "150px" and g1280["setMinH"] == "150px"
+                  and g1280["cond"]["h"] >= 150 and g1280["prev"]["h"] >= 150 and g1280["set"]["h"] >= 150
+                  and g1280["cond"]["h"] <= 262 and g1280["prev"]["h"] <= 262 and g1280["set"]["h"] <= 262
+                  and g1280["ezScroll"] >= 0 and g1280["pageScrollMax"] >= 0
                   and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
                   and g1280["box"]["h"] >= 268 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
                   and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
-                  and g1280["foot"]["b"] <= g1280["vh"],
-                  json.dumps({k: g1280[k] for k in ("cond", "prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll", "condOY")}, ensure_ascii=False)[:340])
+                  and g1280["foot"]["b"] <= g1280["col"]["b"] + 2,
+                  json.dumps({k: g1280[k] for k in ("cond", "prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll", "condOY", "condMinH", "pageScrollMax")}, ensure_ascii=False)[:340])
+            ps1280 = pg.evaluate("""(() => {
+                const ps = document.getElementById('page-strategy');
+                const before = ps.scrollTop; ps.scrollTop = ps.scrollHeight;
+                const foot = document.querySelector('#stratEditMask .ce-detail-foot').getBoundingClientRect();
+                const chart = document.getElementById('ceChartBox').getBoundingClientRect();
+                const pr = ps.getBoundingClientRect();
+                const out = {max: Math.round(ps.scrollHeight - ps.clientHeight), top: Math.round(ps.scrollTop),
+                    footIn: foot.bottom <= pr.bottom + 4 && foot.top >= pr.top - 4,
+                    chartIn: chart.bottom <= pr.bottom + 4 && chart.top >= pr.top - 4};
+                ps.scrollTop = before; return out;
+            })()""")
+            check("#6635 1280×1024 세로 스택 — 넘치는 만큼 페이지(#page-strategy) 전체 스크롤로 내려가 아래 타점 차트·조건식 저장 버튼까지 닿는다",
+                  ps1280["max"] >= 0 and (ps1280["max"] == 0 or (ps1280["top"] > 0 and ps1280["footIn"] and ps1280["chartIn"])),
+                  str(ps1280))
             # 1280×800 — 가로 넘침 0 · 3칸 각자 스크롤 · 차트 박스 최소 높이 유지 · 화면 안
             pg.set_viewport_size({"width": 1280, "height": 800})
             time.sleep(0.9)
@@ -8532,10 +8554,11 @@ def t_owner_feedback_1223_ui():
                 const q = s => document.querySelector(s);
                 const rc = e => { if (!e) return null; const r = e.getBoundingClientRect();
                     return {t: Math.round(r.top), h: Math.round(r.height), b: Math.round(r.bottom), w: Math.round(r.width)}; };
-                const ez3 = q('#ceEz3'), col = q('#stratEditMask .ce-detail-col');
+                const ez3 = q('#ceEz3'), col = q('#stratEditMask .ce-detail-col'), ps = document.getElementById('page-strategy');
                 const res = {overflowY: getComputedStyle(ez3).overflowY, scrollH: ez3.scrollHeight, clientH: ez3.clientHeight,
                         ez3: rc(ez3), colScroll: col.scrollHeight - col.clientHeight, colOverflowX: col.scrollWidth - col.clientWidth,
                         ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
+                        pageScrollMax: ps ? (ps.scrollHeight - ps.clientHeight) : -1, pageScrollTop: 0,
                         fit: col.className, docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
                 const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => q(s));
                 cols.forEach(c => { if (c) c.scrollTop = 120; });
@@ -8544,14 +8567,17 @@ def t_owner_feedback_1223_ui():
                 ez3.scrollTop = 200;
                 res.ezScrollTop = ez3.scrollTop;
                 ez3.scrollTop = 0;
+                if (ps){ ps.scrollTop = 150; res.pageScrollTop = ps.scrollTop; ps.scrollTop = 0; }
                 return res;
             })()""")
-            check("#5591~#5593·#5624~#5628 + #6531 1280×1024에서도 25줄은 3칸 각자 내부 스크롤 유지 · 가로 넘침 0",
-                  cond1280["overflowY"] == "auto" and cond1280["scrollH"] <= cond1280["clientH"] + 2
+            check("#5591~#5593·#5624~#5628 + #6531 + #6635 1280×1024에서도 25줄은 3칸 각자 내부 스크롤 유지 · 넘치는 만큼 페이지 전체 스크롤 · 가로 넘침 0",
+                  cond1280["scrollH"] <= cond1280["clientH"] + 2
                   and cond1280["ezScrollTop"] == 0 and cond1280["colScroll"] <= 2
                   and all(c and c["oy"] == "auto" and c["sh"] > c["ch"] + 50 and c["top"] > 0 for c in cond1280["cols"])
                   and cond1280["ezOverflowX"] <= 0 and cond1280["colOverflowX"] <= 0
-                  and cond1280["docOverflow"] == 0,
+                  and cond1280["docOverflow"] == 0
+                  and cond1280["pageScrollMax"] >= 0
+                  and (cond1280["pageScrollMax"] == 0 or cond1280["pageScrollTop"] > 0),
                   str(cond1280)[:360])
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.5)
@@ -8927,6 +8953,95 @@ def t_staff_access_ui():
         except Exception: pass
 
 
+def t_pr40_confirm_hover_ui():
+    print("\n[19] #6595·#6627 EZTP 전략 불러오기 확인창·처리 중 문구 · 호버 상세 꺾쇠 표기")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = browser.new_page(viewport={"width": 1600, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("showPage('strategy')")
+        time.sleep(1.6)
+        res = pg.evaluate(r"""(async () => {
+            const out = {};
+            const btn = document.getElementById('ceEztpPresetBtn');
+            out.hasBtn = !!btn;
+            if (!btn) return out;
+            const origApi = window.api;
+            let calls = 0, release = null;
+            window.api = (u, o) => {
+                if (String(u).includes('/api/settings') && o && o.method === 'POST' && String(o.body || '').includes('eztp_preset')) {
+                    calls++;
+                    return new Promise(res => { release = () => res({ok: true, message: '프리셋 불러옴'}); });
+                }
+                return origApi(u, o);
+            };
+            btn.click();
+            await new Promise(r => setTimeout(r, 150));
+            const mask = document.getElementById('mask');
+            out.modalOn = mask.classList.contains('on');
+            out.title = (document.getElementById('mTitle') || {}).textContent || '';
+            out.body = (document.getElementById('mBody') || {}).textContent || '';
+            out.okLabel = (document.getElementById('mOk') || {}).textContent || '';
+            out.callsAfterClick = calls;
+            document.getElementById('mCancel').click();
+            await new Promise(r => setTimeout(r, 100));
+            out.modalClosed = !mask.classList.contains('on');
+            out.callsAfterCancel = calls;
+            btn.click();
+            await new Promise(r => setTimeout(r, 100));
+            document.getElementById('mOk').click();
+            await new Promise(r => setTimeout(r, 150));
+            out.callsAfterOk = calls;
+            out.btnBusyText = btn.textContent;
+            out.btnBusyDisabled = btn.disabled;
+            if (release) release();
+            for (let i = 0; i < 50 && btn.disabled; i++) await new Promise(r => setTimeout(r, 100));
+            out.btnTextAfter = btn.textContent;
+            out.btnDisabledAfter = btn.disabled;
+            window.api = origApi;
+            const b0 = {d: '202612160900', o: 100, h: 101, l: 99, c: 100, v: 10, t: 1000};
+            out.buyHtml = prevHoverHtml({markers: [{i: 0, side: 'buy', price: 100}], trades: [], bars: [b0]}, Object.assign({}, b0, {entered: true}), 0);
+            out.lossHtml = prevHoverHtml({markers: [{i: 0, side: 'sell', price: 97.5, pnl_pct: -2.5}], trades: [{entry_idx: 0, exit_idx: 0, entry_price: 100, exit_price: 97.5}], bars: [b0]}, Object.assign({}, b0, {exited: true}), 0);
+            out.gainHtml = prevHoverHtml({markers: [{i: 0, side: 'sell', price: 103, pnl_pct: 3}], trades: [{entry_idx: 0, exit_idx: 0, entry_price: 100, exit_price: 103}], bars: [b0]}, Object.assign({}, b0, {exited: true}), 0);
+            return out;
+        })()""")
+        check("#6595 EZTP 전략 불러오기 — 클릭하면 확인창 먼저 · 취소하면 요청 0 · 확인([불러오기])을 눌러야 POST 1회",
+              res.get("hasBtn") and res.get("modalOn") and res.get("title") == "EZTP 전략 불러오기"
+              and res.get("callsAfterClick") == 0 and res.get("modalClosed") and res.get("callsAfterCancel") == 0
+              and res.get("okLabel") == "불러오기" and res.get("callsAfterOk") == 1, str(res)[:300])
+        check("#6595 확인창 문구 — 'EZTP 전략 프리셋을 불러올까요? 기존 조건은 유지되고 새 조건은 모두 꺼짐 상태로 추가됩니다.'",
+              res.get("body") == "EZTP 전략 프리셋을 불러올까요? 기존 조건은 유지되고 새 조건은 모두 꺼짐 상태로 추가됩니다.",
+              str(res.get("body"))[:160])
+        check("#6595 처리 중 버튼 '불러오는 중…' 표시 + 비활성화 · 끝나면 'EZTP 전략 불러오기'로 복귀",
+              res.get("btnBusyText") == "불러오는 중…" and res.get("btnBusyDisabled") is True
+              and res.get("btnTextAfter") == "EZTP 전략 불러오기" and res.get("btnDisabledAfter") is False,
+              f"{res.get('btnBusyText')} / {res.get('btnTextAfter')}")
+        check("#6627 호버 상세 배지 — '> 매수' · '< 손절'(파랑 #5c9dff) · '< 익절'(빨강 #ef4444) · 옛 ▲▼ 배지 없음",
+              "&gt; 매수" in (res.get("buyHtml") or "") and "▲ 매수 진입" not in (res.get("buyHtml") or "")
+              and "&lt; 손절" in (res.get("lossHtml") or "") and "#5c9dff" in (res.get("lossHtml") or "")
+              and "▼ 매도 청산" not in (res.get("lossHtml") or "")
+              and "&lt; 익절" in (res.get("gainHtml") or "") and "#ef4444" in (res.get("gainHtml") or ""),
+              str(res.get("lossHtml"))[:180])
+        check("#6595·#6627 브라우저 콘솔·페이지 오류 없음 (확인창·호버)", not errors, str(errors[:3])[:160])
+    finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -8968,6 +9083,7 @@ def main():
         t_owner_feedback_1223_ui()
         t_download_log_theme_ui()
         t_staff_access_ui()
+        t_pr40_confirm_hover_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)

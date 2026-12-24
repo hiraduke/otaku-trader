@@ -17,6 +17,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import select
 import socket
 import ssl
@@ -37,6 +38,38 @@ TR_DOMESTIC = "H0STCNT0"       # 국내주식 실시간체결가
 TR_UNIFIED = "H0UNCNT0"        # 통합(KRX+NXT) 실시간체결가
 SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED)
 FIELDS_PER_RECORD = 46          # H0STCNT0 / H0UNCNT0 체결가 필드 수
+
+# #6521: 재연결 지수 백오프(초) — 30초 고정 무한 재시도 대신 5→10→20→40→60(상한)
+RECONNECT_BACKOFF_SEC = (5, 10, 20, 40, 60)
+ERROR_TEXT_LIMIT = 600          # 실패 사유 전문 보관 상한(민감키 제외·기존 80~200자 절단 최소화)
+_SENSITIVE_ERROR_PATTERNS = (
+    (re.compile(r"(?i)(approval[_\- ]?key|app[_\- ]?key|app[_\- ]?secret|secret[_\- ]?key|secretkey|token|authorization|session)\s*[:=]\s*[^\s,;\"'}\)\]]+"), r"\1=***"),
+    (re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+"), "Bearer ***"),
+)
+
+
+def reconnect_backoff_delay(round_index):
+    """재연결 실패 뒤 대기 초 — 5→10→20→40→60초(그 뒤 60초 상한 유지)."""
+    try:
+        idx = max(0, int(round_index))
+    except (TypeError, ValueError):
+        idx = 0
+    return RECONNECT_BACKOFF_SEC[min(idx, len(RECONNECT_BACKOFF_SEC) - 1)]
+
+
+def sanitize_ws_error(text, secrets=(), limit=ERROR_TEXT_LIMIT):
+    """오류 전문을 설정 화면에 보여 줄 수 있게 정리한다 — 비밀값(승인키·앱키·토큰)은 지우고 길이만 제한."""
+    s = str(text or "")
+    for sec in secrets or ():
+        sec = str(sec or "")
+        if len(sec) >= 4 and sec in s:
+            s = s.replace(sec, "***")
+    for rx, rep in _SENSITIVE_ERROR_PATTERNS:
+        s = rx.sub(rep, s)
+    s = s.replace("\r", " ").strip()
+    if limit and len(s) > limit:
+        s = s[: max(0, int(limit) - 1)] + "…"
+    return s
 
 
 class WsError(RuntimeError):
@@ -760,7 +793,8 @@ class KisRealtimeClient:
     """한투 실시간 체결가 구독 클라이언트 (최대 41종목)."""
 
     def __init__(self, approval_key, paper=True, tr_id=TR_DOMESTIC, on_tick=None, log=None,
-                 host=None, port=None, max_reconnects=2, owner_key=None, role="client", steal_from=()):
+                 host=None, port=None, max_reconnects=2, owner_key=None, role="client", steal_from=(),
+                 key_refresher=None):
         self.approval_key = approval_key
         self.paper = bool(paper)
         self.tr_id = tr_id if tr_id in SUPPORTED_TR else TR_DOMESTIC
@@ -772,8 +806,15 @@ class KisRealtimeClient:
         self._owner_key = str(owner_key or approval_key or "")
         self._role = str(role or "client")
         self._steal_from = tuple(steal_from or ())
+        self._key_refresher = key_refresher          # #6521: 승인키 재발급 경로(만료·세션 충돌 대비)
+        self._secrets = set()
+        for _sec in (approval_key, self._owner_key):
+            if _sec and len(str(_sec)) >= 4:
+                self._secrets.add(str(_sec))
+        self._last_key_refresh_error = ""
         self._claim_token = None
         self._codes = []
+        self._dynamic_codes = set()                  # #6521: 화면에서 동적으로 연 종목(교체 우선순위)
         self._ws = None
         self._thread = None
         self._stop = False
@@ -783,8 +824,10 @@ class KisRealtimeClient:
         self._stats = {
             "connected": False, "started": False, "tr_id": self.tr_id, "paper": self.paper,
             "url": self.url(), "subscribed": 0, "ticks": 0, "callback_errors": 0,
-            "last_tick_at": "", "last_code": "", "last_error": "", "reconnects": 0,
-            "connected_at": "", "fallback": "REST 폴링",
+            "last_tick_at": "", "last_code": "", "last_error": "", "last_error_at": "",
+            "reconnects": 0, "connected_at": "", "fallback": "REST 폴링",
+            "reconnect_backoff": 0, "reconnect_round": 0,
+            "key_refresh_count": 0, "key_refreshed_at": "",
         }
 
     def url(self):
@@ -797,6 +840,37 @@ class KisRealtimeClient:
             except Exception:
                 pass
 
+    def _set_error(self, msg, limit=ERROR_TEXT_LIMIT):
+        """실패 사유 전문을 남긴다 — 승인키·앱키 같은 비밀값은 지우고 길이만 제한한다."""
+        clean = sanitize_ws_error(msg, secrets=self._secrets, limit=limit)
+        with self._lock:
+            self._stats["last_error"] = clean
+            self._stats["last_error_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return clean
+
+    def _refresh_approval_key(self):
+        """재연결 전 승인키를 다시 발급받아 본다(발급 경로가 있을 때만). 성공 시 True."""
+        if not self._key_refresher:
+            return False
+        self._last_key_refresh_error = ""
+        try:
+            new_key = self._key_refresher()
+            if not new_key:
+                raise WsError("승인키 재발급 응답이 비어 있습니다")
+            new_key = str(new_key)
+            if len(new_key) >= 4:
+                self._secrets.add(new_key)
+            self.approval_key = new_key
+            with self._lock:
+                self._stats["key_refresh_count"] = int(self._stats.get("key_refresh_count") or 0) + 1
+                self._stats["key_refreshed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self._log("웹소켓 승인키를 다시 발급받았습니다")
+            return True
+        except Exception as e:
+            self._last_key_refresh_error = sanitize_ws_error(f"{type(e).__name__}: {e}",
+                                                             secrets=self._secrets, limit=200)
+            return False
+
     def _send_subscribe(self, code, tr_type="1"):
         msg = {
             "header": {"approval_key": self.approval_key, "custtype": "P",
@@ -805,12 +879,53 @@ class KisRealtimeClient:
         }
         self._ws.send_text(json.dumps(msg, ensure_ascii=False))
 
+    def _send_unsubscribe(self, code):
+        self._send_subscribe(code, "2")
+
+    def subscribe_symbol(self, code):
+        """#6521 동적 구독 — 화면에서 연 종목을 실시간 구독에 추가한다(최대 41종목, 가득 차면 오래된 동적 종목 우선 교체)."""
+        code = str(code or "").strip().upper()
+        if not re.fullmatch(r"[0-9A-Z]{6}", code):
+            return {"ok": False, "watched": False, "error": "종목코드는 영문·숫자 6자리여야 합니다."}
+        with self._lock:
+            existed = code in self._codes
+            evicted = None
+            if existed:
+                self._codes.remove(code)
+                self._codes.append(code)
+            else:
+                if len(self._codes) >= MAX_SUBSCRIBE:
+                    ev = next((c for c in self._codes if c in self._dynamic_codes), self._codes[0])
+                    self._codes.remove(ev)
+                    self._dynamic_codes.discard(ev)
+                    evicted = ev
+                self._codes.append(code)
+                self._dynamic_codes.add(code)
+            ws = self._ws
+            connected = bool(ws is not None and self._stats.get("connected") and not self._stop)
+            sent, err = False, ""
+            if connected and not existed:
+                try:
+                    if evicted:
+                        self._send_unsubscribe(evicted)
+                        time.sleep(0.04)
+                    self._send_subscribe(code, "1")
+                    sent = True
+                except Exception as e:
+                    err = self._set_error(f"구독 추가 실패({code}): {type(e).__name__}: {e}")
+            self._stats["subscribed"] = len(self._codes)
+            return {"ok": True, "code": code, "added": not existed, "evicted": evicted,
+                    "connected": connected, "sent": sent, "watched": True,
+                    "subscribed": len(self._codes), "error": err}
+
     def _connect(self):
         ws = PureWebSocket(self.host, self.port, path="/", timeout=10.0)
         ws.connect()
         self._ws = ws
         try:
-            for i, code in enumerate(self._codes):
+            with self._lock:
+                codes_now = list(self._codes)      # 동적 구독 변경과 엯키지 않게 복사본으로 순회
+            for i, code in enumerate(codes_now):
                 self._send_subscribe(code, "1")
                 time.sleep(0.04)
         except Exception:
@@ -825,6 +940,8 @@ class KisRealtimeClient:
             self._stats["connected_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self._stats["subscribed"] = len(self._codes)
             self._stats["last_error"] = ""
+            self._stats["reconnect_backoff"] = 0
+            self._stats["reconnect_round"] = 0
         self._log(f"웹소켓 연결: {self.url()} · {self.tr_id} · {len(self._codes)}종목 구독")
 
     def _heartbeat(self):
@@ -852,6 +969,7 @@ class KisRealtimeClient:
         if self._thread and self._thread.is_alive():
             return self.status()
         self._codes = clean
+        self._dynamic_codes = set()
         self._stop = False
         self._stats["started"] = True
         # #2370·#2378-1: 같은 앱키로 다른 프로세스(대시보드 등)가 웹소켓을 쓰고 있으면 중복 연결하지 않고 REST 폴백
@@ -860,14 +978,14 @@ class KisRealtimeClient:
             msg = (f"다른 프로세스({info.get('role', '?')} PID {info.get('pid', '?')})가 웹소켓 세션 사용 중 "
                    "— REST 폴링 폴백")
             self._stats["connected"] = False
-            self._stats["last_error"] = msg
+            self._set_error(msg)
             raise WsError(msg)
         self._claim_token = token
         try:
             self._connect()                    # 첫 연결은 동기로 — 실패를 호출자가 바로 알 수 있게
         except Exception as e:
             self._stats["connected"] = False
-            self._stats["last_error"] = str(e) or type(e).__name__
+            self._set_error(str(e) or type(e).__name__)
             release_ws_session(self._owner_key, self._claim_token)
             self._claim_token = None
             raise
@@ -876,8 +994,9 @@ class KisRealtimeClient:
         return self.status()
 
     def _recv_loop(self):
-        """#2370·#2378-1: 어떤 예외에도 수신 스레드가 죽지 않는다 — 끊기면 재연결, 실패하면 REST 폴백 대기 루프."""
+        """#2370·#2378-1·#6521: 어떤 예외에도 수신 스레드가 죽지 않는다 — 끊기면 재연결, 실패하면 지수 백오프로 재시도하며 REST 폴백 대기."""
         last_hb = 0.0
+        reconn_round = 0
         while not self._stop:
             try:
                 now = time.time()
@@ -887,7 +1006,7 @@ class KisRealtimeClient:
                     if not self._owns():
                         with self._lock:
                             self._stats["connected"] = False
-                            self._stats["last_error"] = "다른 프로세스가 웹소켓 세션을 가져감 — REST 폴링 폴백"
+                        self._set_error("다른 프로세스가 웹소켓 세션을 가져감 — REST 폴링 폴백")
                         self._stop = True
                         break
                 if self._ws is None:
@@ -900,7 +1019,10 @@ class KisRealtimeClient:
             except Exception as e:
                 with self._lock:
                     self._stats["connected"] = False
-                    self._stats["last_error"] = f"{type(e).__name__}: {e}"[:200]
+                # 끊긴 원인 전문을 남긴다. 직전 재연결 실패 사유가 더 자세하면 '연결 없음'으로 덮어쓰지 않는다.
+                if not (isinstance(e, WsClosed) and str(e) == "웹소켓 연결 없음"
+                        and self._stats.get("last_error")):
+                    self._set_error(f"{type(e).__name__}: {e}")
                 try:
                     if self._ws is not None:
                         self._ws.close()
@@ -909,18 +1031,26 @@ class KisRealtimeClient:
                 self._ws = None
                 if self._stop:
                     break
+                ok_re = False
                 try:
-                    if self._reconnect():
-                        continue
+                    ok_re = self._reconnect()
                 except Exception as e2:
-                    with self._lock:
-                        self._stats["last_error"] = f"재연결 오류: {type(e2).__name__}: {str(e2)[:80]}"
-                # 재연결 실패 → 스레드를 끝내지 않고 REST 폴백을 유지하며 주기적으로 다시 시도
+                    self._set_error(f"재연결 오류: {type(e2).__name__}: {e2}")
+                if ok_re:
+                    reconn_round = 0
+                    continue
+                # 재연결 실패 → 스레드를 끝내지 않고 REST 폴백을 유지하며 지수 백오프(5→10→20→40→60초)로 다시 시도
                 with self._lock:
                     self._stats["connected"] = False
-                self._log(f"웹소켓 재연결 실패 — REST 폴링 폴백 유지 ({self._stats.get('last_error', '')[:80]})")
+                wait_s = reconnect_backoff_delay(reconn_round)
+                reconn_round += 1
+                with self._lock:
+                    self._stats["reconnect_backoff"] = wait_s
+                    self._stats["reconnect_round"] = reconn_round
+                self._log(f"웹소켓 재연결 실패 — REST 폴링 폴백 유지 · {wait_s}초 뒤 재시도 "
+                          f"({str(self._stats.get('last_error', ''))[:160]})")
                 waited = 0.0
-                while not self._stop and waited < 30.0:
+                while not self._stop and waited < wait_s:
                     try:
                         self._heartbeat()
                     except Exception:
@@ -936,12 +1066,15 @@ class KisRealtimeClient:
             pass
 
     def _reconnect(self):
-        """끊긴 연결을 max_reconnects 횟수 안에서 다시 연결한다 (재귀 없음). 성공 시 True."""
+        """끊긴 연결을 max_reconnects 횟수 안에서 다시 연결한다 (재귀 없음). 성공 시 True.
+        승인키 재발급 경로가 있으면 먼저 새 키를 받아 만료·세션 충돌로 실패한 연결을 풀어 본다."""
         try:
             limit = int(self.max_reconnects)
         except (TypeError, ValueError):
             limit = 0
-        for attempt in range(1, max(0, limit) + 1):
+        limit = max(0, limit)
+        self._refresh_approval_key()
+        for attempt in range(1, limit + 1):
             if self._stop:
                 return False
             time.sleep(min(10, 2 * attempt))
@@ -952,11 +1085,16 @@ class KisRealtimeClient:
                 self._connect()
                 with self._lock:
                     self._stats["reconnects"] += 1
+                    self._stats["reconnect_backoff"] = 0
+                    self._stats["reconnect_round"] = 0
                 return True
             except Exception as e:
                 with self._lock:
                     self._stats["connected"] = False
-                    self._stats["last_error"] = f"재연결 실패({attempt}): {str(e)[:80]}"
+                detail = f"재연결 실패({attempt}/{limit}): {type(e).__name__}: {e}"
+                if self._last_key_refresh_error:
+                    detail += f" · 승인키 재발급 실패: {self._last_key_refresh_error}"
+                self._set_error(detail)
         with self._lock:
             self._stats["connected"] = False
         return False
@@ -965,8 +1103,7 @@ class KisRealtimeClient:
         try:
             parsed = parse_kis_message(raw, aes=self._aes)
         except Exception as e:
-            with self._lock:
-                self._stats["last_error"] = f"메시지 해석 오류: {e}"
+            self._set_error(f"메시지 해석 오류: {e}")
             return
         if parsed["kind"] == "control":
             data = parsed.get("data") or {}
@@ -979,8 +1116,7 @@ class KisRealtimeClient:
                     pass
             rt = str(body.get("rt_cd") if body.get("rt_cd") is not None else "")
             if rt and rt != "0":
-                with self._lock:
-                    self._stats["last_error"] = str(body.get("msg1") or body.get("msg_cd") or "구독 오류")[:120]
+                self._set_error(str(body.get("msg1") or body.get("msg_cd") or "구독 오류"))
             return
         if parsed["kind"] != "tick":
             return
@@ -1037,17 +1173,21 @@ class RealtimeFeed:
         self.on_tick = on_tick
         self.client = None
         self._state = {"started": False, "connected": False, "ticks": 0, "last_tick_at": "",
-                       "last_error": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
-                       "fallback": "REST 폴링", "url": "", "reconnects": 0}
+                       "last_error": "", "last_error_at": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
+                       "fallback": "REST 폴링", "url": "", "reconnects": 0,
+                       "reconnect_backoff": 0, "reconnect_round": 0,
+                       "key_refresh_count": 0, "key_refreshed_at": ""}
 
-    def start(self, approval_key, codes, tr_id=TR_DOMESTIC, owner_key=None, role="dashboard", steal_from=()):
+    def start(self, approval_key, codes, tr_id=TR_DOMESTIC, owner_key=None, role="dashboard",
+              steal_from=(), key_refresher=None):
         def _cb(tick):
             self._state["ticks"] = self._state.get("ticks", 0) + 1
             self._state["last_tick_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             if self.on_tick:
                 self.on_tick(tick)
         client = KisRealtimeClient(approval_key, paper=self.paper, tr_id=tr_id, on_tick=_cb,
-                                   owner_key=owner_key, role=role, steal_from=steal_from)
+                                   owner_key=owner_key, role=role, steal_from=steal_from,
+                                   key_refresher=key_refresher)
         self._state["started"] = True
         self._state["url"] = client.url()
         self._state["tr_id"] = tr_id
@@ -1059,13 +1199,32 @@ class RealtimeFeed:
             self._state["subscribed"] = len(client.status().get("subscribed_codes") or [])
         except Exception as e:
             self._state["connected"] = False
-            self._state["last_error"] = str(e) or type(e).__name__
+            self._state["last_error"] = sanitize_ws_error(str(e) or type(e).__name__,
+                                                          secrets=(approval_key, owner_key))
+            self._state["last_error_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return self.status()
 
     def note_error(self, msg):
         self._state["started"] = True
         self._state["connected"] = False
-        self._state["last_error"] = str(msg)[:200]
+        self._state["last_error"] = sanitize_ws_error(msg)
+        self._state["last_error_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    def subscribe_symbol(self, code):
+        """#6521 동적 구독 — 화면에서 연 종목이 관심종목 밖이어도 실시간 틱 수신을 시도한다(미연결이면 REST 폴백 유지)."""
+        code = str(code or "").strip().upper()
+        if not re.fullmatch(r"[0-9A-Z]{6}", code):
+            return {"ok": False, "watched": False, "error": "종목코드는 영문·숫자 6자리여야 합니다."}
+        if self.client is None:
+            return {"ok": True, "watched": False, "code": code, "connected": False,
+                    "note": "웹소켓 미연결 — REST 폴링 유지"}
+        try:
+            res = self.client.subscribe_symbol(code)
+        except Exception as e:
+            return {"ok": False, "watched": False, "code": code,
+                    "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
+        res["watched"] = bool(res.get("ok"))
+        return res
 
     def stop(self):
         if self.client is not None:
@@ -1083,8 +1242,13 @@ class RealtimeFeed:
             st.update({"connected": c.get("connected"), "ticks": c.get("ticks", st.get("ticks", 0)),
                        "last_tick_at": c.get("last_tick_at") or st.get("last_tick_at", ""),
                        "last_error": c.get("last_error") or st.get("last_error", ""),
+                       "last_error_at": c.get("last_error_at") or st.get("last_error_at", ""),
                        "subscribed": c.get("subscribed", st.get("subscribed", 0)),
                        "reconnects": c.get("reconnects", 0), "tr_id": c.get("tr_id", st.get("tr_id")),
+                       "reconnect_backoff": c.get("reconnect_backoff", 0),
+                       "reconnect_round": c.get("reconnect_round", 0),
+                       "key_refresh_count": c.get("key_refresh_count", 0),
+                       "key_refreshed_at": c.get("key_refreshed_at", ""),
                        "url": c.get("url", st.get("url"))})
         st["fallback"] = "REST 폴링" if not st.get("connected") else "실시간 웹소켓"
         return st

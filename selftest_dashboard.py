@@ -1736,6 +1736,195 @@ def t16_staff_access(run_dir):
           f"ko={src.count('data-sort-rank=\"ko\"')}")
 
 
+def t17_pr40_perf_ws_confirm(run_dir):
+    """#6520·#6521·#6595·#6624·#6627 — 야간 백업 장 시간 가드 · cache_stats 30초 캐시 · WS 복구/동적 구독 · EZTP 불러오기 확인창 · 호버 꺾쇠."""
+    from datetime import datetime as DT
+    sys.path.insert(0, HERE)
+    import data_collector as dc
+    import ws_client as wsc
+    print("\n[17] #6520·#6521·#6595·#6624·#6627 — 야간 백업 가드·캐시·WS 복구·동적 구독·EZTP 확인창·호버 표기")
+
+    # 1) cache_stats 30초 인메모리 캐시 (#6520)
+    d = os.path.join(WORK, "pr40_cache")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    db = dc.cache_db_path(d)
+    dc.save_daily_bars_counted(db, "005930", [{"d": "20261216", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10, "t": 20}], "naver")
+    dc.clear_cache_stats()
+    c1 = dc.cache_stats(d)
+    dc.save_daily_bars_counted(db, "005930", [{"d": "20261217", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10, "t": 20}], "naver")
+    c2 = dc.cache_stats(d)
+    check("#6520 cache_stats 30초 캐시 — 30초 안 재요청은 COUNT(*)를 다시 세지 않고 캐시 반환",
+          c1["daily_rows"] == 1 and c2["daily_rows"] == 1 and c1.get("size_kb") == c2.get("size_kb"),
+          f"c1={c1.get('daily_rows')} c2={c2.get('daily_rows')}")
+    c3 = dc.cache_stats(d, force=True)
+    c4 = dc.cache_stats(d, ttl=0)
+    check("#6520 cache_stats — force=True · ttl=0 이면 즉시 최신 COUNT(*) (2행) · clear_cache_stats 뒤에도 최신",
+          c3["daily_rows"] == 2 and c4["daily_rows"] == 2, f"c3={c3.get('daily_rows')} c4={c4.get('daily_rows')}")
+    dc.clear_cache_stats(d)
+    dc.save_daily_bars_counted(db, "000660", [{"d": "20261216", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10, "t": 20}], "naver")
+    check("#6520 cache_stats — clear_cache_stats 뒤 새 종목 반영(일봉 2종목·3행)",
+          dc.cache_stats(d)["daily_rows"] == 3 and dc.cache_stats(d)["daily_codes"] == 2)
+
+    # 2) 야간 백업 장 시간 가드 · 08:30 컷오프 (#6520)
+    check("#6520 장중 가드 경계 — 평일 08:30~15:30 만 장중 · 주말은 장중 아님",
+          dc.is_market_hours_kst(DT(2026, 12, 24, 8, 29)) is False
+          and dc.is_market_hours_kst(DT(2026, 12, 24, 8, 30)) is True
+          and dc.is_market_hours_kst(DT(2026, 12, 24, 15, 29)) is True
+          and dc.is_market_hours_kst(DT(2026, 12, 24, 15, 30)) is False
+          and dc.is_market_hours_kst(DT(2026, 12, 26, 10, 0)) is False)
+    check("#6520 컷오프 — 목 20:30 시작 → 금 08:30 · 금 20:30 시작 → 월 08:30 · 목 07:00 시작 → 같은 날 08:30",
+          dc.next_market_open_cutoff(DT(2026, 12, 24, 20, 30)) == DT(2026, 12, 25, 8, 30)
+          and dc.next_market_open_cutoff(DT(2026, 12, 25, 20, 30)) == DT(2026, 12, 28, 8, 30)
+          and dc.next_market_open_cutoff(DT(2026, 12, 24, 7, 0)) == DT(2026, 12, 24, 8, 30))
+    svc = dc.NightlyBackupService(d, settings_getter=lambda: {"nightly_backup": {"enabled": True, "time": "20:30"}})
+    check("#6520 NightlyBackupService.tick — 평일 장중이면 자동 시작 안 함(market_hours) · 장외 비해당 시각은 not_due",
+          svc.tick(now=DT(2026, 12, 24, 10, 0)) == "market_hours"
+          and svc.tick(now=DT(2026, 12, 24, 20, 29)) == "not_due"
+          and svc.tick(now=DT(2026, 12, 26, 10, 0)) == "not_due")
+
+    # collect_nightly_once 자동 중단 컷오프 — 20:30 시작 후 첫 종목 처리 뒤 08:30 도달 → 중단
+    d2 = os.path.join(WORK, "pr40_night")
+    shutil.rmtree(d2, ignore_errors=True)
+    os.makedirs(d2, exist_ok=True)
+    times = [DT(2026, 12, 24, 20, 30), DT(2026, 12, 24, 20, 31), DT(2026, 12, 25, 8, 30)]
+    it = {"i": 0}
+    def _now_fn():
+        v = times[min(it["i"], len(times) - 1)]
+        it["i"] += 1
+        return v
+    def _night_fchart(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+        if timeframe == "day":
+            return [{"d": "20261223", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10, "t": 1000}]
+        return [{"ts": "202612230900", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10, "t": 1000}]
+    nsyms = [{"code": "005930", "name": "삼성전자"}, {"code": "000660", "name": "SK하이닉스"}, {"code": "035420", "name": "NAVER"}]
+    nr = dc.collect_nightly_once(d2, symbols=nsyms, cfg={"delay_sec": 0, "include_minute": False}, sleep_fn=lambda s: None,
+                                 fchart_getter=_night_fchart, today="20261224", trigger="schedule", now_fn=_now_fn)
+    nl = dc.list_download_log(d2, kind="nightly")
+    nlog = (nl.get("items") or [{}])[-1]
+    check("#6520·#6635 collect_nightly_once — 장 시작(08:30) 전 자동 중단 · 남은 종목 수집 안 함 · 상태·기록 문구에 '1종목까지 받음 · 나머지는 오늘 밤 이어받기'",
+          nr.get("stopped") is True and nr.get("done") == 1 and nr.get("total") == 3
+          and "장 시작 전 자동 중단(08:30 KST) — 1종목까지 받음 · 나머지는 오늘 밤 이어받기" == (nr.get("stop_reason") or "")
+          and nr.get("cutoff_at") == "2026-12-25 08:30"
+          and "1종목까지 받음 · 나머지는 오늘 밤 이어받기" in (nr.get("message") or "")
+          and "장 시작 전 자동 중단(08:30" in (nlog.get("reason") or "")
+          and "1종목까지 받음 · 나머지는 오늘 밤 이어받기" in (nlog.get("reason") or ""),
+          f"stopped={nr.get('stopped')} done={nr.get('done')} reason={nr.get('stop_reason')}")
+
+    # 3) ws_client — 실패 사유 전문·비밀값 제거·지수 백오프·승인키 재발급 (#6521)
+    sr = wsc.sanitize_ws_error("handshake failed approval_key=ABCD1234 appkey=APPKEY99 token: TKN999 Bearer abc.def",
+                               secrets=("MYAPPROVALKEY",))
+    check("#6521 실패 사유 정리 — approval_key·appkey·token·Bearer 비밀값 제거",
+          all(x not in sr for x in ("ABCD1234", "APPKEY99", "TKN999", "abc.def"))
+          and "approval_key=***" in sr and "appkey=***" in sr, sr[:160])
+    check("#6521 실패 사유 길이 상한 600자(기존 80~200자 절단 최소화)",
+          len(wsc.sanitize_ws_error("x" * 900)) == 600 and wsc.sanitize_ws_error("짧은 오류") == "짧은 오류")
+    check("#6521 재연결 지수 백오프 5→10→20→40→60초 상한 유지",
+          [wsc.reconnect_backoff_delay(i) for i in range(7)] == [5, 10, 20, 40, 60, 60, 60])
+    orig_sleep = wsc.time.sleep
+    try:
+        wsc.time.sleep = lambda s: None
+        cli = wsc.KisRealtimeClient("SUPERSECRETAPPROVAL", paper=True, max_reconnects=2)
+        long_msg = "ConnectionResetError: " + "자세한 사유 " * 30 + " approval_key=SUPERSECRETAPPROVAL"
+        cli._connect = lambda: (_ for _ in ()).throw(RuntimeError(long_msg))
+        rr = cli._reconnect()
+        stt = cli.status()
+        check("#6521 _reconnect 실패 시 last_error 전문(150자 넘게 보존)·승인키 제외·시각 기록",
+              rr is False and len(stt.get("last_error") or "") > 150
+              and "자세한 사유" in stt["last_error"] and "SUPERSECRETAPPROVAL" not in stt["last_error"]
+              and bool(stt.get("last_error_at")), str(stt.get("last_error"))[:120])
+        calls = {"n": 0}
+        def _kr():
+            calls["n"] += 1
+            return "NEWKEY-REFRESHED-0001"
+        cli2 = wsc.KisRealtimeClient("OLDKEY-0001", paper=True, max_reconnects=1, key_refresher=_kr)
+        cli2._connect = lambda: (_ for _ in ()).throw(RuntimeError("still-fail"))
+        cli2._reconnect()
+        st2 = cli2.status()
+        check("#6521 재연결 전 승인키 재발급 경로 — 새 키로 교체·재발급 횟수·시각 기록",
+              calls["n"] == 1 and cli2.approval_key == "NEWKEY-REFRESHED-0001"
+              and st2.get("key_refresh_count") == 1 and bool(st2.get("key_refreshed_at"))
+              and "still-fail" in (st2.get("last_error") or ""), str(st2.get("last_error"))[:120])
+        def _kr_bad():
+            raise RuntimeError("refresh-bad")
+        cli2b = wsc.KisRealtimeClient("OLDKEY-0002", paper=True, max_reconnects=1, key_refresher=_kr_bad)
+        cli2b._connect = lambda: (_ for _ in ()).throw(RuntimeError("still-fail"))
+        cli2b._reconnect()
+        check("#6521 승인키 재발급 실패 사유도 last_error에 함께 남김",
+              "승인키 재발급 실패: RuntimeError: refresh-bad" in (cli2b.status().get("last_error") or ""),
+              str(cli2b.status().get("last_error"))[:160])
+    finally:
+        wsc.time.sleep = orig_sleep
+
+    # 동적 구독 — subscribe_symbol · 41종목 교체 · 미연결 폴백
+    sent = []
+    class _FakeWS:
+        def send_text(self, t):
+            sent.append(json.loads(t))
+    cli3 = wsc.KisRealtimeClient("APPROVAL-0003", paper=True)
+    cli3._codes = ["005930"]
+    cli3._stats["connected"] = True
+    cli3._ws = _FakeWS()
+    r1 = cli3.subscribe_symbol("000660")
+    r2 = cli3.subscribe_symbol("005930")
+    check("#6521 subscribe_symbol — 새 종목 tr_type=1 등록 메시지 전송·목록 추가 · 이미 구독 중인 종목은 재전송 안 함",
+          r1.get("ok") and r1.get("added") and r1.get("sent") and len(sent) == 1
+          and sent[0]["body"]["input"]["tr_key"] == "000660" and sent[0]["header"]["tr_type"] == "1"
+          and r2.get("added") is False and r2.get("sent") is False and len(sent) == 1,
+          f"r1={r1} r2={r2}")
+    sent.clear()
+    cli4 = wsc.KisRealtimeClient("APPROVAL-0004", paper=True)
+    cli4._codes = [f"{i:06d}" for i in range(41)]
+    cli4._stats["connected"] = True
+    cli4._ws = _FakeWS()
+    r3 = cli4.subscribe_symbol("999999")
+    check("#6521 subscribe_symbol — 41종목 가득 차면 오래된 구독 1개 해지(tr_type=2) 후 새 종목 등록(tr_type=1) · 목록 41 유지",
+          r3.get("evicted") == "000000" and len(sent) == 2
+          and sent[0]["header"]["tr_type"] == "2" and sent[0]["body"]["input"]["tr_key"] == "000000"
+          and sent[1]["header"]["tr_type"] == "1" and sent[1]["body"]["input"]["tr_key"] == "999999"
+          and "999999" in cli4.status()["subscribed_codes"] and "000000" not in cli4.status()["subscribed_codes"]
+          and cli4.status()["subscribed"] == 41, str(r3))
+    feed = wsc.RealtimeFeed(paper=True)
+    feed.note_error("테스트 미연결")
+    rw = feed.subscribe_symbol("000660")
+    rb = feed.subscribe_symbol("bad")
+    check("#6521 RealtimeFeed 동적 구독 — WS 미연결이면 watched=False(응답 ok) · 잘못된 코드 거부",
+          rw.get("ok") is True and rw.get("watched") is False and rw.get("connected") is False
+          and rb.get("ok") is False and rb.get("watched") is False, f"{rw} / {rb}")
+
+    # 4) POST /api/ws_watch 배선 (모의 서버 모드 → 미연결 안내 · 잘못된 코드 400)
+    stw, jw, _ = post("/api/ws_watch", {"code": "000660"})
+    stb, jb, _ = post("/api/ws_watch", {"code": "bad"})
+    check("#6521 POST /api/ws_watch — 응답 ok · 모의/미연결이면 watched=False(REST 폴백 유지) · 잘못된 코드 400",
+          stw == 200 and jw.get("ok") is True and jw.get("code") == "000660" and "watched" in jw
+          and stb == 400 and jb.get("ok") is False, f"{stw}:{jw} / {stb}:{jb}")
+
+    # 5) 정적 검사 — EZTP 불러오기 확인창·호버 꺾쇠·주석·selectSymbol 연동
+    src = open(DASH, encoding="utf-8").read()
+    check("#6595 EZTP 전략 불러오기 — 확인창 문구·'불러오는 중…' 버튼 문구·ceApplyEztpPreset",
+          'ask("EZTP 전략 불러오기"' in src
+          and "EZTP 전략 프리셋을 불러올까요? 기존 조건은 유지되고 새 조건은 모두 꺼짐 상태로 추가됩니다." in src
+          and 'btn.textContent = "불러오는 중…"' in src and "function ceApplyEztpPreset()" in src
+          and "function ceLoadEztpPreset()" in src)
+    check("#6627 호버 상세 꺾쇠 통일 — 옛 ▲ 매수 진입/▼ 매도 청산 제거 · > 매수 / < 익절 / < 손절 배지",
+          "▲ 매수 진입" not in src and "▼ 매도 청산" not in src
+          and "&gt; 매수</span>" in src and '&lt; ${mkLoss ? "손절" : "익절"}</span>' in src,
+          "")
+    check("#6624 좁은 화면 주석 268px 일치(옛 220px 주석 제거)",
+          "차트 최소 높이는 268px */" in src and "차트 최소 높이는 220px" not in src)
+    check("#6521 selectSymbol·restoreLastChart → watchSymbolWs(/api/ws_watch) 연동 · 설정 화면 실패 사유 전문 표시",
+          src.count("watchSymbolWs(code);") >= 2 and 'api("/api/ws_watch"' in src
+          and 'path == "/api/ws_watch"' in src and "웹소켓 실패 사유" in src
+          and "ws.last_error).slice(0, 60)" not in src and "ws.last_error_at" in src)
+    check("#6635 좁은 화면(≤1400px) 3칸 최소 높이 150px·최대 260px + 페이지 전체 스크롤 · 꺾쇠 어두운 테두리(halo #0b1220) 메인·타점 차트 공통",
+          "@media (max-width:1400px){" in src and "min-height:150px;max-height:260px" in src
+          and "#stratEditMask.strat-edit-inline{height:auto;min-height:0;overflow:visible}" in src
+          and '#page-strategy{overflow-y:auto}' in src
+          and src.count('strokeStyle = MK_HALO') == 1 and src.count('strokeStyle = SIM_MK_HALO') == 1
+          and 'const MK_HALO = "#0b1220";' in src and 'const SIM_MK_HALO = "#0b1220";' in src
+          and "lineWidth = MK_LW + 3.2" in src and "lineWidth = SIM_MK_LW + 3.2" in src)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -1784,6 +1973,7 @@ def main():
         t18_전략편집3단계()
         t19_다운로드로그_테마()
         t16_staff_access(run)
+        t17_pr40_perf_ws_confirm(run)
     finally:
         dash.terminate()
         mock.terminate()
