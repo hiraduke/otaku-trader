@@ -1906,7 +1906,8 @@ def t_strategy_tab_inline_eztp():
           all(k in page_strat for k in ('id="rulePanel"', 'id="ruleRows"', 'id="ruleExpr"', 'id="btnScanRules"',
                                         'id="prevMatches"', 'id="prevChart"', 'id="prevBox"', 'id="stratPanel"',
                                         'id="bulkBox"', 'id="stratList"'))
-          and all(k in src for k in ('id="seGoRuleLegacy"', 'id="seGoStratLegacy"')), "")
+          and 'id="seGoRuleLegacy"' not in src and 'id="seGoStratLegacy"' not in src
+          and 'data-sub="rule"' in page_strat and 'data-sub="strat"' in page_strat, "")
     check("#5315 버전 이력/되살리기 · 주문 설정 2단(계정 공통 + 전략별 매수/매도 · 가상 주문 미리 테스트) 인라인 유지",
           all(k in page_strat for k in ('data-setab="history"', 'id="seHistList"', 'data-setab="order"',
                                         'id="orCommonFields"', 'id="orTableBody"', 'id="orSimBtn"', 'id="seTabs"'))
@@ -2143,7 +2144,7 @@ def t_pr30_eztp_presets_and_menu():
           and detpane.index('class="ce-ez3-col ce-ez3-set"') < detpane.index('id="ceDetail"')
           and detpane.index('id="ceList"') < detpane.index('id="cePreviewSentence"') < detpane.index('id="ceDetail"')
           and detpane.index('id="ceDetail"') < detpane.index('id="ceChartWrap"') < detpane.index('id="ceError"')
-          and 'grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
+          and 'grid-template-columns:minmax(340px,34fr) minmax(0,66fr)' in src
           and 'function ceEztpCardHtml(' in src and 'function ceRenderEztpDetail(' in src
           and 'class="ce-row eztp' in src and 'class="ce-setrow eztp' in src and 'class="ce-prev-item' in src, "")
     check("EZTP 3열 — 모든 줄(A·B·C…) 동시 펼침 인라인 편집(① 드롭다운+가/이 · ② 드롭다운+값/보정 %+비교+× · 줄 설정 봉 주기 1분봉|5분봉|일봉·봉 전·기간/배수) · 클릭-선택 단일 편집 사이드바 제거",
@@ -2152,12 +2153,13 @@ def t_pr30_eztp_presets_and_menu():
           and 'ceEztpJosa(' in src and 'data-ezf="left"' in src and 'data-ezf="right"' in src and 'data-ezf="op"' in src
           and 'data-eztfbtn=' in src and 'data-ezoff="left"' in src and 'data-ezparam=' in src
           and 'class="ce-x"' in src and '+ 시장 조건' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(340px,34fr) minmax(0,66fr)' in src
+          and '.ce-ezright{display:flex;flex-direction:column' in src and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
           and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
           and '@media (max-width:1400px)' in src, "")
     check("#6523·#6531 3열 세로 스크롤·타점 차트 확대 — 위 3열(기본조건·미리보기·세부조건) 각 칸 따로 스크롤(overflow-y:auto) · 고정 268/228/186px 해제 · 아래 타점 차트가 남는 높이를 채우고 최소 360px 확보",
           'MAX_ROWS = 28' in _read("rule_engine.py") and '최대 28개' in src and '>= 28' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr);min-height:clamp(110px,15vh,170px);flex:0 1 40%' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(340px,34fr) minmax(0,66fr);min-height:0;flex:1 1 auto' in src
           and '.ce-ez3-col{min-width:0;min-height:0;height:100%;overflow-y:auto' in src
           and '.ce-ez3-col::-webkit-scrollbar-thumb' in src
           and '.ce-chart{flex:1 1 auto;height:auto' in src
@@ -2251,10 +2253,71 @@ def t_owner_feedback_1223_static():
           'MAX_ROWS = 28' in rule and 'rows.length > 28' in src
           and 'rows.length >= 28' in src and 'rows.length + tpl.rows.length > 28' in src
           and 'function ceLetter(i){' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(340px,34fr) minmax(0,66fr)' in src
+          and '.ce-ezright{display:flex;flex-direction:column' in src and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
           and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
           and '.ce-chart{flex:1 1 auto;height:auto' in src
           and 'id="ceEz3"' in src and 'id="ceWrapParen"' in src, "")
+    # #6862·#6863·#6865·#6866·#6867·#6869·#6871·#6872·#6881 3열 조건식 편집기 후속 개선 — 정적 확인
+    check("#6862·#6863 수식 괄호 칩 클릭 해제(data-ceparen) + 미리보기 괄호 그룹 박스(중첩 단계별 색·들여쓰기)",
+          'data-ceparen' in src and 'function ceUnwrapParenAt(' in src and 'function ceParenPairs(' in src
+          and 'ceUnwrapParenAt(Number(parenBtn.dataset.ceparen))' in src and '.ce-chip.paren' in src
+          and '.ce-prev-group{' in src and '.ce-prev-group.lvl1' in src and '.ce-prev-group.lvl2' in src
+          and 'ce-prev-group lvl${Math.min(depth, 3)}' in src
+          and '괄호를 누르면 풀림' in src, "")
+    check("#6865·#6866 카드 테두리 명도·배경 톤·간격 확대 + 3열 같은 행 높이 정렬(공통 행 묶음) + 좌측 머리줄 패딩",
+          '.ce-row{display:flex;align-items:flex-start;gap:4px;padding:5px 5px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
+          and '.ce-prev-item{display:flex;align-items:flex-start;gap:5px;padding:5px 6px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
+          and '.ce-setrow{display:flex;align-items:flex-start;gap:5px;padding:3px 5px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
+          and 'function ceAlignRowHeights(' in src and 'class="ce-prev-block"' in src
+          and '.ce-cardlist{display:flex;flex-direction:column;gap:6px' in src
+          and '.ce-setlist{display:flex;flex-direction:column;gap:6px' in src
+          and '.ce-ez3-h{padding:2px 10px 2px 12px' in src, "")
+    _ex_region = src.split('def _cached_scan_bars(')[1].split('def build_collect_status(')[0] if 'def _cached_scan_bars(' in src else ""
+    check("#6867·#6869·#6871·#6872 찾은 예시 — 저장 캐시 봉만 사용(증권사 API 호출 0) · 자료 없음 구분 · 2열×5행 자동 노출 · 클릭 시 차트 전환·매수/매도 타점 + 충족 N봉·N구간 이동",
+          'def _cached_scan_bars(' in src and 'def build_strategy_examples(' in src
+          and 'path == "/api/strategy_examples"' in src
+          and _ex_region != "" and 'cfg["market"]' not in _ex_region and '.chart_bars(' not in _ex_region and '.minute_bars(' not in _ex_region
+          and '"source": "cache"' in src and '"searched": searched' in src and '"missing": len(missing)' in src and '"as_of": as_of' in src
+          and 'id="ceExamples"' in src and 'id="ceExList"' in src and 'id="ceExTitle"' in src and 'id="ceExFoot"' in src
+          and 'grid-template-columns:repeat(2,minmax(0,1fr))' in src and 'grid-auto-rows:26px' in src
+          and 'function cePickExample(' in src and 'function ceRunExamples(' in src and 'function ceGoMatch(' in src
+          and 'function cePaintMatchNav(' in src and 'id="ceMatchNav"' in src
+          and 'ceScheduleExamples' in src and '계산 중' in src and '봉을 받은 ${CEX.searched}종목에서 찾음' in src
+          and 'if (ok) sideMarks.push({i: i, d: b.d, side: sideNow, price: Number(b.c) || 0});' in src, "")
+    check("#6881 eztpc.com 정본 배치 — 조건 목록 → 지표 목록 → [조건식(화면 아래까지) | 오른쪽 영역(위 미리보기│줄 설정, 아래 타점 차트)]",
+          'class="ce-ezright"' in src and 'class="ce-ezright-top"' in src
+          and '.ce-ezright{display:flex;flex-direction:column' in src
+          and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
+          and '.ce-ezright .ce-chart{flex:1 1 60%' in src
+          and '#6881 eztpc.com 정본 배치' in src, "")
+    # #6925·#6927·#6928 PR #46 검수 지적 5건 보완 — 정적 확인
+    check("#6927 찾은 예시 — 계산 중에는 '만족 종목 없음' 문구를 숨기고 계산 완료 후 0건일 때만 노출",
+          'if (CEX.busy){\n      list.innerHTML = `<div class="ce-ex-empty">계산 중… (저장된 봉 자료만 사용)</div>`;' in src
+          and 'if (title) title.textContent = CEX.busy ? "찾은 예시 …" : `찾은 예시 ${CEX.items.length}`;' in src
+          and 'cePaintExamples();\n  CEX.timer = setTimeout' in src, "")
+    check("#6925 꺼진 조건(on=false)은 수식·미리보기에서 제외 — rule_engine.eval_rows 와 같은 기준(ceActiveDefaultExpr·ceEffExpr·ceExprPrune) + '꺼짐 · 제외됨' 표시 + 저장/평가 전송 전 정리",
+          'function ceActiveDefaultExpr(rows){' in src and 'function ceEffExpr(blk){' in src
+          and 'function ceExprPrune(node, offSet){' in src and 'function ceSyncExprOnToggle(blk, row, idx, targetOn){' in src
+          and 'function ceRulesForEval(st){' in src and 'function ceNormalizeStrategiesExprs(list){' in src
+          and 'const rules = ceRulesForEval(st);' in src and 'ceNormalizeStrategiesExprs([st]);' in src
+          and '꺼짐 · 제외됨 (평가·수식에서 빠짐): ' in src and 'id="ceExprNote"' in src
+          and 'ce-prev-excluded-line' in src and 'ce-chip.letter.excluded' in src
+          and 'ceSyncExprOnToggle(rules[side], row, idx, targetOn)' in src, "")
+    check("#6928 종가 값 입력칸 너비 확대 — .ce-setp input/.ce-fl input/.ce-cardlist .ce-fl input 58px↑ + 입력값 길이에 맞춰 자동 확대(ceFitNum)",
+          '.ce-setp input{width:58px;min-width:56px' in src
+          and '.ce-fl input[type=number]{margin:0;font-size:11.5px;padding:2px 4px;height:24px;width:58px;min-width:56px' in src
+          and '.ce-cardlist .ce-fl input[type=number]{height:20px;width:62px;min-width:56px' in src
+          and 'function ceFitNum(el){' in src and 'el.style.width = Math.max(58, Math.round(22 + len * 7.4)) + "px";' in src
+          and 'ceFitNumberInputs();' in src, "")
+    check("#6928 매수 화면 하단 #ceMsg — 매수/매도 메시지는 면(side)과 함께 기록하고 면이 다르면 기본 안내로 되돌림(매도 조건 문구 잔존 방지)",
+          'function ceMarkDirty(msg, side){' in src and 'm.dataset.side = (side === "buy" || side === "sell") ? side : "";' in src
+          and 'msgEl.dataset.side !== side' in src and 'msgEl.textContent = "조건 스위치는 누르면 바로 저장됩니다";' in src
+          and '추가 (${tpl.label}) — 값을 정하고 저장을 눌러 반영하세요`, side);' in src, "")
+    check("#6928 찾은 예시 클릭 → 클릭한 종목으로 차트 전환(cePickExample 이 CECH.code 설정·차트 컨트롤 갱신·ceRunChart 가 CECH.code 로 조회)",
+          'function cePickExample(code){' in src and 'CECH.code = code; CECH.view = null;' in src
+          and 'ceRenderChartControls();\n  cePaintExamples();\n  ceScheduleChart(0);' in src
+          and 'await ceEnsureChartSymbols();\n  ceRenderChartControls();\n  const code = CECH.code;' in src, "")
 
 
 

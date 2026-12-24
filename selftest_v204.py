@@ -2442,7 +2442,7 @@ def t_ui():
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.9)
             g1920 = _ce0593()
-            check("#5624~#5628 + #6523·#6531 1920×1080 EZTP 3열 조건 편집 — 머리줄 아래 조건식 | 미리보기 | 줄 설정 나란히 각 칸 따로 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 모두 3열에 동시 펼침 · 아래 타점 차트가 빈 공간을 채워 최소 360px 확보",
+            check("#5624~#5628 + #6523·#6531 + #6881 1920×1080 EZTP 조건 편집 — 정본 배치: 왼쪽 조건식 칼럼(화면 아래까지) | 오른쪽 영역(위 미리보기│줄 설정 나란히, 아래 타점 차트 최소 360px) · 각 칸 따로 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 동시 펼침",
                   g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2 and g1920["ezOverflowX"] <= 0
                   and g1920["condRows"] == 3 and g1920["prevItems"] == 3 and g1920["setRows"] == 3 and g1920["letters"] == "ABC"
                   and g1920["condOY"] == "auto" and g1920["prevOY"] == "auto" and g1920["setOY"] == "auto"
@@ -2456,18 +2456,20 @@ def t_ui():
                   and g1920["market"]["t"] >= g1920["list"]["b"] - 2 and g1920["formula"]["t"] >= g1920["market"]["b"] - 2
                   and g1920["sentence"]["l"] >= g1920["prev"]["l"] and g1920["sentence"]["r"] <= g1920["prev"]["r"] + 1
                   and g1920["detail"]["l"] >= g1920["set"]["l"] and g1920["detail"]["r"] <= g1920["set"]["r"] + 1
-                  and g1920["chart"]["t"] >= g1920["ez3"]["b"] - 2
-                  and abs(g1920["chart"]["w"] - g1920["col"]["w"]) <= 4 and abs(g1920["chart"]["l"] - g1920["col"]["l"]) <= 2
-                  and g1920["box"]["h"] >= 360 and g1920["box"]["w"] >= g1920["col"]["w"] - 4
+                  and g1920["chart"]["t"] >= g1920["prev"]["b"] - 2 and g1920["chart"]["t"] >= g1920["set"]["b"] - 2
+                  and g1920["chart"]["l"] >= g1920["cond"]["r"] - 2 and g1920["chart"]["r"] <= g1920["col"]["r"] + 2
+                  and g1920["cond"]["b"] >= g1920["chart"]["b"] - 4
+                  and g1920["box"]["h"] >= 360 and g1920["box"]["w"] >= g1920["set"]["w"] + g1920["prev"]["w"] - 6
                   and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["h"] >= 340 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
                   and g1920["box"]["b"] <= g1920["foot"]["t"] + 2 and g1920["foot"]["b"] <= g1920["vh"],
-                  json.dumps({k: g1920[k] for k in ("head", "ez3", "cond", "prev", "set", "chart", "box", "cv", "foot", "condRows", "letters", "docOverflow", "colScroll", "condOY", "prevOY", "setOY")}, ensure_ascii=False)[:340])
+                  json.dumps({k: g1920[k] for k in ("head", "ez3", "cond", "prev", "set", "chart", "box", "cv", "foot", "condRows", "letters", "docOverflow", "colScroll", "condOY", "prevOY", "setOY")}, ensure_ascii=False)[:1600])
             # 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 각 칸이 따로 스크롤(바깥 영역·차트는 그대로) · 가로 넘침 0
             _n25 = pg.evaluate("""(() => {
                 const st = ceStrategy(); const rules = ceRules(st); const side = ceEnsureSel(st).side;
                 const rows = rules[side].rows; const base = JSON.parse(JSON.stringify(rows[0]));
                 while (rows.length < 25){ const cp = JSON.parse(JSON.stringify(base)); cp.join = 'AND'; rows.push(cp); }
                 rows.forEach((r, i) => { r.id = ceLetter(i); });
+                rules[side].expr = '';
                 SE.selCond = {side: side, idx: 0}; ceRenderAll();
                 const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => document.querySelector(s));
                 cols.forEach(c => { c.scrollTop = 99999; });
