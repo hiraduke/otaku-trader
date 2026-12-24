@@ -11227,7 +11227,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #6802~#6804: 그래프 영역이 남는 높이를 전부 쓰고, '전략 그룹 표'는 좌→우 슬라이딩 서랍(오버레이)으로만 열린다 */
 .ret-body{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 .ret-chart-box{flex:1 1 0;min-height:clamp(150px,26vh,300px);height:auto}
-.ret-drawer{position:absolute;left:0;top:0;bottom:0;width:min(360px,90%);display:flex;flex-direction:column;background:#0f141a;border-right:1px solid #2a3846;box-shadow:6px 0 18px rgba(0,0,0,.5);transform:translateX(-106%);opacity:0;pointer-events:none;z-index:7;transition:transform .22s ease,opacity .18s ease;will-change:transform}
+.ret-drawer{position:absolute;left:0;top:0;bottom:0;width:min(420px,94%);display:flex;flex-direction:column;background:#0f141a;border-right:1px solid #2a3846;box-shadow:6px 0 18px rgba(0,0,0,.5);transform:translateX(-106%);opacity:0;pointer-events:none;z-index:7;transition:transform .22s ease,opacity .18s ease;will-change:transform}
 .ret-drawer.open{transform:translateX(0);opacity:1;pointer-events:auto}
 .ret-drawer-h{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px 4px 9px;border-bottom:1px solid var(--line2);font-size:12px;color:#cfe0f2;flex:0 0 auto}
 .ret-compare{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:auto;overscroll-behavior:contain;padding:0 2px 2px}
