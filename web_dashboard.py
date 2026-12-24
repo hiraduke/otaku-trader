@@ -8786,7 +8786,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 #authSessionsTable td.auth-ended span{white-space:nowrap}
 #authSessionsTable td.auth-dev,#staffAllowTable td.staff-dev,#staffPendingTable td.staff-dev{white-space:normal;word-break:keep-all;line-height:1.3;text-overflow:clip}
 #authSessionsTable td.auth-started{white-space:nowrap;overflow:visible;text-overflow:clip;font-variant-numeric:tabular-nums}
-/* #4918 직원 접속 인증 — 승인 대기 · 허용목록 · 읽기 전용 접속로그 (좌우 2단 왼쪽 열) */
+/* #4918 직원 접속 인증 — 승인 대기 · 허용목록 · 읽기 전용 접속로그 (#7151 좌우 2단 오른쪽 열) */
 .staff-sort-hint{font-size:10.5px;color:#8fa3b8;white-space:nowrap}
 #staffAllowTable th,#staffLogTable th,#staffPendingTable th{white-space:nowrap}
 #staffAllowTable td,#staffLogTable td,#staffPendingTable td{font-size:12px;vertical-align:middle}
@@ -10518,6 +10518,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
     </div>
     <div class="body">
       <div class="settings-stack keys-cols sec-cols">
+        <!-- #7151 접속관리 자리 바꾸기: 좌측 = 외부 접속 통로·동시 접속/로그인 현황·운영자/조회 전용 비밀번호·로그아웃 / 우측 상단 = 직원 접속 인증 ~ 접속용 API 키 -->
         <div class="sec-col sec-left">
         <div class="gbox tunnel-box">
           <div class="grp">외부 접속 통로 <span class="sub">이 PC를 외부 주소(https://…trycloudflare.com)로 열어 주는 통로 — 콘솔 창 없이 백그라운드로 켜고 끕니다</span></div>
@@ -10571,6 +10572,29 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             </div>
           </div>
         </div>
+        <div class="gbox">
+          <div class="grp">운영자 비밀번호 <span class="key-status none" id="stAdminPw">● 비밀번호 미설정</span><span class="sub">— 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</span></div>
+          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><div class="pw-field"><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
+          <div class="key-row"><label for="pwAdmin2">한 번 더</label><div class="pw-field"><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
+          <button class="btn primary xs" id="btnSetAdminPw">운영자 비밀번호 저장</button>
+        </div>
+        <div class="gbox">
+          <div class="grp">조회 전용 비밀번호 <span class="key-status none" id="stViewerPw">● 비밀번호 미설정</span><span class="sub">— 화면·차트·분봉 조회·백테스트만 허용</span></div>
+          <div class="key-row"><label for="pwViewer">새 비밀번호</label><div class="pw-field"><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
+          <div class="key-row"><label for="pwViewer2">한 번 더</label><div class="pw-field"><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
+          <button class="btn primary xs" id="btnSetViewerPw">조회 전용 비밀번호 저장</button>
+        </div>
+        <p class="keys-note">
+          <span>· 이 PC(127.0.0.1)에서 여는 화면은 로컬 통과입니다. 외부 주소로 들어오면 비밀번호 로그인을 거쳐야 합니다.</span>
+          <span>· 외부 접속에서는 안전을 위해 주문·실전 자동매매 시작·계좌 키 변경·비밀번호 변경·실전 야간 허용 변경이 막히고, 잔고·수익률 조회와 가상·모의 제어는 그대로 됩니다.</span>
+          <span>· 로그인 5회 실패 시 300초 차단되며 외부 접속 조회·차단 기록은 접속 기록에 남습니다.</span>
+        </p>
+        <div class="savebar">
+          <button class="btn ghost sm" id="btnLogout">로그아웃</button>
+          <span class="msg" id="authMsg"></span>
+        </div>
+        </div>
+        <div class="sec-col sec-right">
         <div class="gbox" id="staffInviteBox">
           <div class="grp">직원 접속 인증 · 1회용 초대 링크 <span class="sub">직원별 1회용 링크를 만들고, 링크 화면에서 [승인 요청]을 눌러야 승인 대기로 등록됩니다 (링크 원문은 만든 직후 한 번만 표시)</span></div>
           <div class="collect-row">
@@ -10651,29 +10675,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <p class="keys-note"><span>· 발급 직후 [새 API 키] 칸에 원문이 한 번만 표시됩니다. 그 뒤 화면·응답·저장소에는 마스킹(앞 10자…끝 4자리)과 해시만 남습니다.</span>
             <span>· <b>접속 인증 준비 중</b> — 지금 발급한 키는 발급·표시(마스킹)·폐기·기록까지만 동작하며, 이 키로 로그인하는 접속 인증은 아직 연결되지 않았습니다(다음 업데이트에서 연결).</span>
             <span>· 폐기하면 그 키는 즉시 무효가 되며 되돌릴 수 없습니다. 폐기 기록은 접속로그에 남습니다.</span></p>
-        </div>
-        </div>
-        <div class="sec-col sec-right">
-        <div class="gbox">
-          <div class="grp">운영자 비밀번호 <span class="key-status none" id="stAdminPw">● 비밀번호 미설정</span><span class="sub">— 조회·전략 편집·가상/모의 제어 허용 (외부 접속에서는 주문·실전 시작·키 변경 차단)</span></div>
-          <div class="key-row"><label for="pwAdmin">새 비밀번호</label><div class="pw-field"><input type="password" id="pwAdmin" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
-          <div class="key-row"><label for="pwAdmin2">한 번 더</label><div class="pw-field"><input type="password" id="pwAdmin2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwAdmin2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
-          <button class="btn primary xs" id="btnSetAdminPw">운영자 비밀번호 저장</button>
-        </div>
-        <div class="gbox">
-          <div class="grp">조회 전용 비밀번호 <span class="key-status none" id="stViewerPw">● 비밀번호 미설정</span><span class="sub">— 화면·차트·분봉 조회·백테스트만 허용</span></div>
-          <div class="key-row"><label for="pwViewer">새 비밀번호</label><div class="pw-field"><input type="password" id="pwViewer" placeholder="4자 이상" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
-          <div class="key-row"><label for="pwViewer2">한 번 더</label><div class="pw-field"><input type="password" id="pwViewer2" placeholder="같은 값 다시 입력" autocomplete="new-password"><button type="button" class="btn ghost xs pw-eye" data-pw="pwViewer2" title="입력한 비밀번호 보이기/숨기기 (로컬 PC 직접 접속·운영자만)" aria-pressed="false"><svg class="ic eye-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c2.8-4.6 6.4-7 9.5-7s6.7 2.4 9.5 7c-2.8 4.6-6.4 7-9.5 7s-6.7-2.4-9.5-7Z"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg><span class="pw-eye-t">보기</span></button></div></div>
-          <button class="btn primary xs" id="btnSetViewerPw">조회 전용 비밀번호 저장</button>
-        </div>
-        <p class="keys-note">
-          <span>· 이 PC(127.0.0.1)에서 여는 화면은 로컬 통과입니다. 외부 주소로 들어오면 비밀번호 로그인을 거쳐야 합니다.</span>
-          <span>· 외부 접속에서는 안전을 위해 주문·실전 자동매매 시작·계좌 키 변경·비밀번호 변경·실전 야간 허용 변경이 막히고, 잔고·수익률 조회와 가상·모의 제어는 그대로 됩니다.</span>
-          <span>· 로그인 5회 실패 시 300초 차단되며 외부 접속 조회·차단 기록은 접속 기록에 남습니다.</span>
-        </p>
-        <div class="savebar">
-          <button class="btn ghost sm" id="btnLogout">로그아웃</button>
-          <span class="msg" id="authMsg"></span>
         </div>
         </div>
       </div>
