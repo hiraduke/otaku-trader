@@ -1766,28 +1766,48 @@ def t17_pr40_perf_ws_confirm(run_dir):
     check("#6520 cache_stats — clear_cache_stats 뒤 새 종목 반영(일봉 2종목·3행)",
           dc.cache_stats(d)["daily_rows"] == 3 and dc.cache_stats(d)["daily_codes"] == 2)
 
-    # 2) 야간 백업 장 시간 가드 · 08:30 컷오프 (#6520)
-    check("#6520 장중 가드 경계 — 평일 08:30~15:30 만 장중 · 주말은 장중 아님",
+    # 2) 야간 백업 장 시간 가드 · 08:30 컷오프 (#6520) · 휴장일 반영(#6664·#6667)
+    check("#6520 장중 가드 경계 — 거래일 08:30~15:30 만 장중 · 주말은 장중 아님",
           dc.is_market_hours_kst(DT(2026, 12, 24, 8, 29)) is False
           and dc.is_market_hours_kst(DT(2026, 12, 24, 8, 30)) is True
           and dc.is_market_hours_kst(DT(2026, 12, 24, 15, 29)) is True
           and dc.is_market_hours_kst(DT(2026, 12, 24, 15, 30)) is False
           and dc.is_market_hours_kst(DT(2026, 12, 26, 10, 0)) is False)
-    check("#6520 컷오프 — 목 20:30 시작 → 금 08:30 · 금 20:30 시작 → 월 08:30 · 목 07:00 시작 → 같은 날 08:30",
-          dc.next_market_open_cutoff(DT(2026, 12, 24, 20, 30)) == DT(2026, 12, 25, 8, 30)
+    hol = dc.load_market_holidays()
+    check("#6664·#6667 holidays.json 휴장일 — 12/25·12/31·1/1 평일 휴장일은 장중 아님 · holidays 를 안 넘기면 파일을 읽어 판정",
+          "2026-12-25" in hol and "2026-12-31" in hol and "2027-01-01" in hol
+          and dc.is_market_hours_kst(DT(2026, 12, 25, 10, 0)) is False
+          and dc.is_market_hours_kst(DT(2026, 12, 31, 10, 0)) is False
+          and dc.is_market_hours_kst(DT(2027, 1, 1, 10, 0)) is False
+          and dc.is_market_hours_kst(DT(2026, 1, 1, 10, 0)) is False
+          and dc.is_market_hours_kst(DT(2026, 12, 24, 10, 0), holidays=set()) is True)
+    _badhol = os.path.join(WORK, "pr40_bad_holidays.json")
+    try:
+        open(_badhol, "w", encoding="utf-8").write("{not json")
+    except OSError:
+        pass
+    _nohol = dc.load_market_holidays(os.path.join(WORK, "no_such_dir", "holidays.json"))
+    check("#6664 휴장일 파일이 없거나 깨져 있으면 평일 기준으로 안전하게 폴백(빈 집합 · 12/25도 평일이면 장중)",
+          _nohol == set() and dc.load_market_holidays(_badhol) == set()
+          and dc.is_market_hours_kst(DT(2026, 12, 25, 10, 0), holidays=_nohol) is True
+          and dc.next_market_open_cutoff(DT(2026, 12, 24, 20, 30), holidays=set()) == DT(2026, 12, 25, 8, 30))
+    check("#6520·#6667 컷오프 — 12/24 20:30 → 12/25 휴장·주말 건너뛰어 12/28 08:30 · 12/30 20:30 → 12/31·1/1 휴장 건너뛰어 1/4 08:30 · 12/24 07:00 → 같은 날 08:30",
+          dc.next_market_open_cutoff(DT(2026, 12, 24, 20, 30)) == DT(2026, 12, 28, 8, 30)
           and dc.next_market_open_cutoff(DT(2026, 12, 25, 20, 30)) == DT(2026, 12, 28, 8, 30)
-          and dc.next_market_open_cutoff(DT(2026, 12, 24, 7, 0)) == DT(2026, 12, 24, 8, 30))
+          and dc.next_market_open_cutoff(DT(2026, 12, 24, 7, 0)) == DT(2026, 12, 24, 8, 30)
+          and dc.next_market_open_cutoff(DT(2026, 12, 30, 20, 30)) == DT(2027, 1, 4, 8, 30))
     svc = dc.NightlyBackupService(d, settings_getter=lambda: {"nightly_backup": {"enabled": True, "time": "20:30"}})
-    check("#6520 NightlyBackupService.tick — 평일 장중이면 자동 시작 안 함(market_hours) · 장외 비해당 시각은 not_due",
+    check("#6520·#6664 NightlyBackupService.tick — 거래일 장중이면 자동 시작 안 함(market_hours) · 장외 비해당 시각은 not_due · 휴장일(12/25) 낮에는 market_hours로 막지 않는다",
           svc.tick(now=DT(2026, 12, 24, 10, 0)) == "market_hours"
           and svc.tick(now=DT(2026, 12, 24, 20, 29)) == "not_due"
-          and svc.tick(now=DT(2026, 12, 26, 10, 0)) == "not_due")
+          and svc.tick(now=DT(2026, 12, 26, 10, 0)) == "not_due"
+          and svc.tick(now=DT(2026, 12, 25, 10, 0)) == "not_due")
 
-    # collect_nightly_once 자동 중단 컷오프 — 20:30 시작 후 첫 종목 처리 뒤 08:30 도달 → 중단
+    # collect_nightly_once 자동 중단 컷오프 — 12/24 20:30 시작 후 첫 종목 처리 뒤 12/28 08:30 도달 → 중단 (12/25 휴장·주말 건너뜀)
     d2 = os.path.join(WORK, "pr40_night")
     shutil.rmtree(d2, ignore_errors=True)
     os.makedirs(d2, exist_ok=True)
-    times = [DT(2026, 12, 24, 20, 30), DT(2026, 12, 24, 20, 31), DT(2026, 12, 25, 8, 30)]
+    times = [DT(2026, 12, 24, 20, 30), DT(2026, 12, 24, 20, 31), DT(2026, 12, 28, 8, 30)]
     it = {"i": 0}
     def _now_fn():
         v = times[min(it["i"], len(times) - 1)]
@@ -1802,14 +1822,36 @@ def t17_pr40_perf_ws_confirm(run_dir):
                                  fchart_getter=_night_fchart, today="20261224", trigger="schedule", now_fn=_now_fn)
     nl = dc.list_download_log(d2, kind="nightly")
     nlog = (nl.get("items") or [{}])[-1]
-    check("#6520·#6635 collect_nightly_once — 장 시작(08:30) 전 자동 중단 · 남은 종목 수집 안 함 · 상태·기록 문구에 '1종목까지 받음 · 나머지는 오늘 밤 이어받기'",
+    check("#6520·#6635·#6664·#6667 collect_nightly_once — 장 시작(08:30) 전 자동 중단 · 12/25 휴장 건너뛴 12/28 08:30 컷오프 · 남은 종목 수집 안 함 · 문구에 '이번 수집 1종목 받음 · 전체 1/3종목까지 진행 · 나머지는 오늘 밤 이어받기'",
           nr.get("stopped") is True and nr.get("done") == 1 and nr.get("total") == 3
-          and "장 시작 전 자동 중단(08:30 KST) — 1종목까지 받음 · 나머지는 오늘 밤 이어받기" == (nr.get("stop_reason") or "")
-          and nr.get("cutoff_at") == "2026-12-25 08:30"
-          and "1종목까지 받음 · 나머지는 오늘 밤 이어받기" in (nr.get("message") or "")
-          and "장 시작 전 자동 중단(08:30" in (nlog.get("reason") or "")
-          and "1종목까지 받음 · 나머지는 오늘 밤 이어받기" in (nlog.get("reason") or ""),
+          and "장 시작 전 자동 중단(08:30) — 이번 수집 1종목 받음 · 전체 1/3종목까지 진행 · 나머지는 오늘 밤 이어받기" == (nr.get("stop_reason") or "")
+          and "KST" not in (nr.get("stop_reason") or "")
+          and nr.get("cutoff_at") == "2026-12-28 08:30"
+          and "이번 수집 1종목 받음 · 전체 1/3종목까지 진행 · 나머지는 오늘 밤 이어받기" in (nr.get("message") or "")
+          and "장 시작 전 자동 중단(08:30)" in (nlog.get("reason") or "")
+          and "이번 수집 1종목 받음 · 전체 1/3종목까지 진행 · 나머지는 오늘 밤 이어받기" in (nlog.get("reason") or ""),
           f"stopped={nr.get('stopped')} done={nr.get('done')} reason={nr.get('stop_reason')}")
+    # #6667 이어받기 중 중단 — i(전체 순번)와 이번에 새로 받은 수를 나눠 적는다(건너뜀 1 + 새로 받음 1 → 전체 2/3)
+    d3 = os.path.join(WORK, "pr40_night_resume")
+    shutil.rmtree(d3, ignore_errors=True)
+    os.makedirs(d3, exist_ok=True)
+    try:
+        with open(dc.nightly_state_path(d3), "w", encoding="utf-8") as _f:
+            json.dump({"date": "20261224", "done": ["005930"], "failed": []}, _f)
+    except OSError:
+        pass
+    times3 = [DT(2026, 12, 24, 20, 30), DT(2026, 12, 24, 20, 31), DT(2026, 12, 24, 20, 32), DT(2026, 12, 28, 8, 30)]
+    it3 = {"i": 0}
+    def _now_fn3():
+        v = times3[min(it3["i"], len(times3) - 1)]
+        it3["i"] += 1
+        return v
+    nr3 = dc.collect_nightly_once(d3, symbols=nsyms, cfg={"delay_sec": 0, "include_minute": False}, sleep_fn=lambda s: None,
+                                  fchart_getter=_night_fchart, today="20261224", trigger="schedule", now_fn=_now_fn3)
+    check("#6667 이어받기 중 중단 문구 — '이번 수집 1종목 받음 · 전체 2/3종목까지 진행'(건너뜀을 받은 수로 세지 않음)",
+          nr3.get("stopped") is True and nr3.get("done") == 1 and nr3.get("skipped") == 1
+          and "장 시작 전 자동 중단(08:30) — 이번 수집 1종목 받음 · 전체 2/3종목까지 진행 · 나머지는 오늘 밤 이어받기" == (nr3.get("stop_reason") or ""),
+          f"done={nr3.get('done')} skipped={nr3.get('skipped')} reason={nr3.get('stop_reason')}")
 
     # 3) ws_client — 실패 사유 전문·비밀값 제거·지수 백오프·승인키 재발급 (#6521)
     sr = wsc.sanitize_ws_error("handshake failed approval_key=ABCD1234 appkey=APPKEY99 token: TKN999 Bearer abc.def",
@@ -1891,11 +1933,21 @@ def t17_pr40_perf_ws_confirm(run_dir):
     check("#6521 RealtimeFeed 동적 구독 — WS 미연결이면 watched=False(응답 ok) · 잘못된 코드 거부",
           rw.get("ok") is True and rw.get("watched") is False and rw.get("connected") is False
           and rb.get("ok") is False and rb.get("watched") is False, f"{rw} / {rb}")
+    # #6667 watched 의미 — WS 클라이언트가 있으면 미연결이어도 구독 목록에 추가·watched=True(connected=False), 재연결(_connect) 시 전체 목록 전송
+    feed2 = wsc.RealtimeFeed(paper=True)
+    feed2.client = wsc.KisRealtimeClient("APPROVAL-0005", paper=True)
+    feed2.client._codes = ["005930"]
+    feed2.note_error("테스트 미연결")
+    rw2 = feed2.subscribe_symbol("000660")
+    check("#6667 RealtimeFeed 동적 구독 — WS 클라이언트가 있고 미연결이면 구독 목록에 추가 후 watched=True·connected=False · 재연결 시 전송 목록(_codes)에 포함",
+          rw2.get("ok") is True and rw2.get("watched") is True and rw2.get("connected") is False
+          and rw2.get("sent") is False and "000660" in feed2.client._codes
+          and "000660" in (feed2.client.status().get("subscribed_codes") or []), f"{rw2}")
 
     # 4) POST /api/ws_watch 배선 (모의 서버 모드 → 미연결 안내 · 잘못된 코드 400)
     stw, jw, _ = post("/api/ws_watch", {"code": "000660"})
     stb, jb, _ = post("/api/ws_watch", {"code": "bad"})
-    check("#6521 POST /api/ws_watch — 응답 ok · 모의/미연결이면 watched=False(REST 폴백 유지) · 잘못된 코드 400",
+    check("#6521 POST /api/ws_watch — 응답 ok · 모의/미연결이면 watched=False(클라이언트 없음 · REST 폴백 유지) · 잘못된 코드 400",
           stw == 200 and jw.get("ok") is True and jw.get("code") == "000660" and "watched" in jw
           and stb == 400 and jb.get("ok") is False, f"{stw}:{jw} / {stb}:{jb}")
 
@@ -1923,6 +1975,18 @@ def t17_pr40_perf_ws_confirm(run_dir):
           and src.count('strokeStyle = MK_HALO') == 1 and src.count('strokeStyle = SIM_MK_HALO') == 1
           and 'const MK_HALO = "#0b1220";' in src and 'const SIM_MK_HALO = "#0b1220";' in src
           and "lineWidth = MK_LW + 3.2" in src and "lineWidth = SIM_MK_LW + 3.2" in src)
+    wsc_src = open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
+    dcsrc = open(os.path.join(HERE, "data_collector.py"), encoding="utf-8").read()
+    check("#6664 쉬운 말 3건 — '실시간 끊김 — 일정 간격 조회로 대신 표시 중' · '다른 프로그램이 실시간 연결을 가져갔습니다' · '장 시작 전 자동 중단(08:30)'(KST 제거)",
+          "실시간 끊김 — 일정 간격 조회로 대신 표시 중" in src and "미연결 — REST 폴백" not in src
+          and "다른 프로그램이 실시간 연결을 가져갔습니다" in wsc_src
+          and "다른 프로세스가 웹소켓 세션을 가져감" not in wsc_src
+          and "장 시작 전 자동 중단({NIGHTLY_MARKET_OPEN_HHMM})" in dcsrc
+          and "장 시작 전 자동 중단(08:30 KST)" not in dcsrc)
+    check("#6664·#6667 휴장일 — data_collector 가 holidays.json 을 읽어 12/25·12/31·1/1 평일 휴장일을 장중·컷오프에서 제외 · 파일 없으면 평일 폴백",
+          "def load_market_holidays" in dcsrc and "holidays.json" in dcsrc
+          and "now.strftime(\"%Y-%m-%d\") in _holiday_set(holidays)" in dcsrc
+          and "cand.strftime(\"%Y-%m-%d\") not in hol" in dcsrc)
 
 
 def main():
