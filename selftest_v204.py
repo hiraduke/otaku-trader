@@ -4440,15 +4440,22 @@ def t_ui_1359():
                          mh: cs(vt).maxHeight, tabs: document.querySelectorAll('#stratVtabs .strat-vtab').length},
                     sm: {oy: cs(sm).overflowY, sw: cs(sm).scrollbarWidth, ch: Math.round(sm.clientHeight), sh: sm.scrollHeight,
                          h: Math.round(sm.getBoundingClientRect().height), wh: Math.round(wrap.getBoundingClientRect().height),
-                         mh: cs(sm).maxHeight}};
+                         mh: cs(sm).maxHeight},
+                    secs: [...document.querySelectorAll('#stratSum .strat-sec[data-side-sec]')].map(sec => {
+                         const hd = sec.querySelector('.strat-sec-h'), b = sec.querySelector('.strat-sec-body');
+                         return {side: sec.dataset.sideSec, oy: cs(b).overflowY, sw: cs(b).scrollbarWidth,
+                                 ch: Math.round(b.clientHeight), sh: Math.round(b.scrollHeight),
+                                 hdOutside: !!(hd && b && !b.contains(hd))};
+                    })};
         })()""")
         check("#1324~#1326 탭 메뉴(.strat-vtabs) — 고정 높이(max-height·overflow-y:auto) + 세로 스크롤바(보임: scrollbar-width:thin, 8개에서 스크롤 발생)",
               sb["vt"]["oy"] == "auto" and sb["vt"]["sw"] == "thin" and sb["vt"]["mh"] != "none"
               and sb["vt"]["sh"] > sb["vt"]["ch"] and sb["vt"]["tabs"] >= 8
               and sb["vt"]["h"] <= sb["vt"]["wh"] + 1, str(sb["vt"]))
-        check("#1327 매매전략 영역(.strat-sum) — 고정 높이 안에서 세로 스크롤바 · 박스 높이를 넘지 않음",
-              sb["sm"]["oy"] == "auto" and sb["sm"]["sw"] == "thin" and sb["sm"]["sh"] > sb["sm"]["ch"]
-              and sb["sm"]["h"] <= sb["sm"]["wh"] + 1, str(sb["sm"]))
+        check("#1327·#6983~#6986 매매전략 영역(.strat-sum) — 바깥 공통 스크롤 제거(overflow:hidden) · 매수·매도 각 섹션(.strat-sec-body) 안에서만 독립 세로 스크롤(thin) · 제목 줄은 스크롤 영역 밖(위 고정) · 박스 높이 안",
+              sb["sm"]["oy"] == "hidden" and len(sb["secs"]) == 2
+              and all(x["oy"] == "auto" and x["sw"] == "thin" and x["sh"] > x["ch"] and x["hdOutside"] for x in sb["secs"])
+              and sb["sm"]["h"] <= sb["sm"]["wh"] + 1, str(sb)[:400])
         pg.screenshot(path=os.path.join(shot_dir, "1359_1_main_scrollbar.png"))
         pg.evaluate("document.getElementById('stratBox').style.height = ''")
         time.sleep(0.2)
@@ -5440,6 +5447,8 @@ def t_ux_upgrade():
                     dangerColor: cs(document.getElementById('btnServerStop')).color,
                     dangerBg: cs(document.getElementById('btnServerStop')).backgroundColor,
                     warnColor: cs(document.getElementById('btnServerStop')).color, warnBg: cs(document.getElementById('btnServerStop')).backgroundColor,
+                    warnBorder: cs(document.getElementById('btnServerStop')).borderTopColor,
+                    railBg: cs(document.getElementById('rail')).backgroundColor,
                     cardPad: cs(document.querySelector('.strat-card')).paddingTop,
                     vtabH: Math.round(document.querySelector('.strat-vtab').getBoundingClientRect().height)};
         })()""")
@@ -5448,14 +5457,15 @@ def t_ux_upgrade():
               and ezt["fw"] == "400" and ezt["fs"] == "13px" and ezt["h2Size"] == "14px" and ezt["subSize"] == "12px"
               and ezt["numTab"] == "tabular-nums" and ezt["tapeTab"] == "tabular-nums" and ezt["obTab"] == "tabular-nums" and ezt["dtTab"] == "tabular-nums",
               str(ezt)[:300])
-        check("#2415·#2417·#2412·#2416 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·여백 축소 배치 · 경고 멘트·위험 버튼은 차분한 앰버 톤",
+        check("#2415·#2417·#2412·#2416 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·여백 축소 배치 · 경고 멘트·위험 버튼은 차분한 앰버 톤(#6969: 끄기 평소 바탕은 레일 배경색과 같음)",
               ezt["panelRadius"] == "8px" and ezt["panelBorder"] == "1px"
               and float(ezt["headPad"].split()[1].replace("px", "")) >= 6
               and float(ezt["cardPad"].replace("px", "")) >= 3 and ezt["vtabH"] >= 32
               and _rgb3(ezt["warnColor"])[0] > _rgb3(ezt["warnColor"])[2] + 40
-              and _rgb3(ezt["warnBg"])[0] > _rgb3(ezt["warnBg"])[2]
-              and _rgb3(ezt["dangerColor"])[0] > _rgb3(ezt["dangerColor"])[2] + 20
-              and _rgb3(ezt["dangerBg"])[0] > _rgb3(ezt["dangerBg"])[2], str(ezt)[:300])
+              and ezt["warnBg"] in ("rgba(0, 0, 0, 0)", "transparent")
+              and _rgb3(ezt["warnBorder"])[0] > _rgb3(ezt["warnBorder"])[2] + 10
+              and _rgb3(ezt["dangerColor"])[0] > _rgb3(ezt["dangerColor"])[2] + 20,
+              str(ezt)[:300])
         # --- (7) 표 th 중앙 + 짧은 td 중앙 · 비밀번호 보기 토글
         tbl = pg.evaluate("""(() => {
             const ths = [...document.querySelectorAll('#page-main table th')];
@@ -8330,6 +8340,7 @@ def t_pr30_eztp_preset_menu_ui():
                     cards: cards.length, btns, swVis: c0 ? vis(c0.querySelector('.sc-en')) : false,
                     ctlDisp: ctl ? getComputedStyle(ctl).display : 'none', hasCtlRow: !!document.querySelector('#stratSum .sc-ctl-row'),
                     cardH: c0 ? Math.round(c0.getBoundingClientRect().height) : 0,
+                    topH: c0 ? Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height) : 0,
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
                     idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
         })()""")
@@ -8360,7 +8371,7 @@ def t_pr30_eztp_preset_menu_ui():
               bool(hov) and hov["ctlDisp"] in ("inline-flex", "flex") and all(x["vis"] for x in hov["btns"])
               and [x["t"] for x in hov["btns"]] == ["수정", "복사", "삭제"]
               and hov["inCard"] and hov["leftOfToggle"] and hov["abs"] and hov["ctlW"] > 60
-              and hov["cardH"] == menu["cardH"] and hov["topH"] <= 26, str(hov)[:280])
+              and hov["cardH"] == menu["cardH"] and hov["topH"] == menu["topH"] and hov["topH"] <= 46, str(hov)[:280])
         pg.mouse.move(4, 4); time.sleep(0.25)
         pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
         folded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
