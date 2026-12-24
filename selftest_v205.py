@@ -488,11 +488,11 @@ def t_chart_boundary_and_ui():
           and 'data-sort="mac">MAC</th>' not in src
           and 'id="authActivityTable"' in src and "openAuthActivity" in src, "")
     # #3281·#3283 외부 접속 잠금 2열 배치 · 접속 로그 표 우측 수직 스크롤바 · 최신순
-    check("#3281 외부 접속 잠금 2열 배치 — 왼쪽(외부 접속 통로 + 동시 접속/로그인 현황·행위 로그 표) · 오른쪽(운영자/조회 전용 비밀번호 + 안내 + 로그아웃)",
+    check("#3281·#7151 외부 접속 잠금 2열 배치 — 왼쪽(외부 접속 통로 + 동시 접속/로그인 현황·행위 로그 표 + 운영자/조회 전용 비밀번호 + 안내 + 로그아웃) · 오른쪽 상단(직원 접속 인증 ~ 접속용 API 키)",
           'class="settings-stack keys-cols sec-cols"' in src and 'class="sec-col sec-left"' in src and 'class="sec-col sec-right"' in src
           and "#secPanel .settings-stack.sec-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)" in src
-          and src.index('class="sec-col sec-left"') < src.index('id="authSessionsBox"') < src.index('class="sec-col sec-right"')
-          and src.index('class="sec-col sec-right"') < src.index('id="pwAdmin"') < src.index('id="btnLogout"')
+          and src.index('class="sec-col sec-left"') < src.index('id="authSessionsBox"') < src.index('id="pwAdmin"') < src.index('id="btnLogout"') < src.index('class="sec-col sec-right"')
+          and src.index('class="sec-col sec-right"') < src.index('id="staffInviteBox"') < src.index('id="staffApiKeyBox"')
           and src.index('id="btnTunnelStart"') < src.index('class="sec-col sec-right"'), "")
     check("#3283 접속 로그 표 우측 수직 스크롤바(max-height + overflow-y:auto · 스크롤바 색 · sticky 머리줄) · 행위 로그 최신순(역순 재정렬 제거)",
           ".auth-table-wrap{max-height:260px;overflow-y:auto" in src and "scrollbar-gutter:stable" in src
@@ -507,7 +507,7 @@ def t_chart_boundary_and_ui():
           and "auth.sessions.page(limit=limit, offset=offset)" in src and "auth.activity_page(sid, limit=limit, offset=offset)" in src
           and '"total": total, "has_more": has_more' in src
           and "auth.sessions.page" in src and "로그인 기록을 삭제" not in src and "delete_session" not in src, "")
-    check("#3281 1280px 이하 1열 전환 — 운영자/조회 전용 비밀번호 카드(sec-right)가 접속 로그 표(sec-left) 위로 (CSS order)",
+    check("#3281·#7151 1280px 이하 1열 전환 — 직원 접속 인증 블록(sec-right)이 위, 좌측 설정(sec-left)이 아래로 (CSS order)",
           "@media (max-width:1280px){#secPanel .settings-stack.sec-cols{grid-template-columns:1fr}" in src
           and "#secPanel .sec-right{order:1}#secPanel .sec-left{order:2}" in src, "")
     check("#3306·#3307·#6776·#6777·#6780·#6783 로그인 현황 표 — MAC 열 제거 · 순서 이름|IP|기기·브라우저|접속시간|끊긴 시간 · 세션 해시 배지(#6123) 없음 · 세션이 끊긴 시간 가운데 정렬(ctr) · '접속 중' 표시 유지",
@@ -1008,7 +1008,8 @@ def t_ui_polish_static():
     check("#4918 직원 접속 인증 — 기존 접속관리 좌우 2단 안에 1회용 초대·승인 대기·허용목록·읽기 전용 접속로그 통합(중복 화면 없음)",
           all(x in src for x in ('id="staffInviteBox"', 'id="staffPendingBox"', 'id="staffAllowBox"', 'id="staffLogBox"',
                                  'id="btnStaffInviteCreate"', 'id="staffInviteLinkRow"', 'id="btnStaffRefresh"'))
-          and src.index('id="authSessionsBox"') < src.index('id="staffInviteBox"') < src.index('class="sec-col sec-right"')
+          and src.index('class="sec-col sec-right"') < src.index('id="staffInviteBox"') < src.index('id="staffApiKeyBox"')
+          and src.index('id="authSessionsBox"') < src.index('class="sec-col sec-right"')
           and 'data-staff-approve' in src and 'data-staff-delete' in src
           and '접속로그는 읽기 전용입니다' in src and 'data-staff-log-delete' not in src, "")
     check("#4920·#4924 허용목록·접속로그 표 — data-sort-rank=ko · 클릭 순서대로 1순위·2순위·3순위 배지 · 항목별 ▲/▼ · 해제·정렬 초기화",
