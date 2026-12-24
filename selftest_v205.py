@@ -2291,6 +2291,33 @@ def t_owner_feedback_1223_static():
           and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
           and '.ce-ezright .ce-chart{flex:1 1 60%' in src
           and '#6881 eztpc.com 정본 배치' in src, "")
+    # #6925·#6927·#6928 PR #46 검수 지적 5건 보완 — 정적 확인
+    check("#6927 찾은 예시 — 계산 중에는 '만족 종목 없음' 문구를 숨기고 계산 완료 후 0건일 때만 노출",
+          'if (CEX.busy){\n      list.innerHTML = `<div class="ce-ex-empty">계산 중… (저장된 봉 자료만 사용)</div>`;' in src
+          and 'if (title) title.textContent = CEX.busy ? "찾은 예시 …" : `찾은 예시 ${CEX.items.length}`;' in src
+          and 'cePaintExamples();\n  CEX.timer = setTimeout' in src, "")
+    check("#6925 꺼진 조건(on=false)은 수식·미리보기에서 제외 — rule_engine.eval_rows 와 같은 기준(ceActiveDefaultExpr·ceEffExpr·ceExprPrune) + '꺼짐 · 제외됨' 표시 + 저장/평가 전송 전 정리",
+          'function ceActiveDefaultExpr(rows){' in src and 'function ceEffExpr(blk){' in src
+          and 'function ceExprPrune(node, offSet){' in src and 'function ceSyncExprOnToggle(blk, row, idx, targetOn){' in src
+          and 'function ceRulesForEval(st){' in src and 'function ceNormalizeStrategiesExprs(list){' in src
+          and 'const rules = ceRulesForEval(st);' in src and 'ceNormalizeStrategiesExprs([st]);' in src
+          and '꺼짐 · 제외됨 (평가·수식에서 빠짐): ' in src and 'id="ceExprNote"' in src
+          and 'ce-prev-excluded-line' in src and 'ce-chip.letter.excluded' in src
+          and 'ceSyncExprOnToggle(rules[side], row, idx, targetOn)' in src, "")
+    check("#6928 종가 값 입력칸 너비 확대 — .ce-setp input/.ce-fl input/.ce-cardlist .ce-fl input 58px↑ + 입력값 길이에 맞춰 자동 확대(ceFitNum)",
+          '.ce-setp input{width:58px;min-width:56px' in src
+          and '.ce-fl input[type=number]{margin:0;font-size:11.5px;padding:2px 4px;height:24px;width:58px;min-width:56px' in src
+          and '.ce-cardlist .ce-fl input[type=number]{height:20px;width:62px;min-width:56px' in src
+          and 'function ceFitNum(el){' in src and 'el.style.width = Math.max(58, Math.round(22 + len * 7.4)) + "px";' in src
+          and 'ceFitNumberInputs();' in src, "")
+    check("#6928 매수 화면 하단 #ceMsg — 매수/매도 메시지는 면(side)과 함께 기록하고 면이 다르면 기본 안내로 되돌림(매도 조건 문구 잔존 방지)",
+          'function ceMarkDirty(msg, side){' in src and 'm.dataset.side = (side === "buy" || side === "sell") ? side : "";' in src
+          and 'msgEl.dataset.side !== side' in src and 'msgEl.textContent = "조건 스위치는 누르면 바로 저장됩니다";' in src
+          and '추가 (${tpl.label}) — 값을 정하고 저장을 눌러 반영하세요`, side);' in src, "")
+    check("#6928 찾은 예시 클릭 → 클릭한 종목으로 차트 전환(cePickExample 이 CECH.code 설정·차트 컨트롤 갱신·ceRunChart 가 CECH.code 로 조회)",
+          'function cePickExample(code){' in src and 'CECH.code = code; CECH.view = null;' in src
+          and 'ceRenderChartControls();\n  cePaintExamples();\n  ceScheduleChart(0);' in src
+          and 'await ceEnsureChartSymbols();\n  ceRenderChartControls();\n  const code = CECH.code;' in src, "")
 
 
 
