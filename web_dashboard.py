@@ -5633,7 +5633,7 @@ def normalize_finder_rows(raw_rows, raw_expr=""):
     계좌 지표(평균단가·매수가 등)는 검색에서 쓸 수 없으므로 거부한다.
     """
     if rule_engine is None:
-        raise ValueError("rule_engine.py 를 찾지 못해 검색 조건을 저장할 수 없습니다.")
+        raise ValueError("검색 조건을 저장할 수 없습니다. 프로그램 파일을 확인해 주세요.")
     if not isinstance(raw_rows, list) or not raw_rows:
         raise ValueError("조건 줄이 없습니다 — 왼쪽 지표 목록에서 지표를 눌러 줄을 추가해 주세요.")
     max_rows = int(getattr(rule_engine, "MAX_ROWS", 26) or 26)
@@ -5780,7 +5780,7 @@ def build_stock_finder_payload(cfg):
             "max_rows": int(getattr(rule_engine, "MAX_ROWS", 26) or 26) if rule_engine is not None else 26,
             "server_time": datetime.now().strftime("%H:%M"),
             "eztp": rule_engine.eztp_payload() if rule_engine is not None else {},
-            "note": "지금 찾기는 PC에 저장된 일봉(bars_cache.db)만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
+            "note": "지금 찾기는 PC에 저장된 일봉만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
 
 
 def _finder_minute_bars(data_dir, code, tfs, base8):
@@ -5829,7 +5829,7 @@ def build_stock_finder_scan(cfg, body):
            "count": 0, "items": [], "note": ""}
     db = _finder_cache_db(cfg["data_dir"])
     if not base8 or universe <= 0 or not os.path.exists(db):
-        out["note"] = "PC에 저장된 일봉(bars_cache.db)이 없습니다 — 먼저 데이터를 받아 주세요."
+        out["note"] = "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요."
         return out
     names = {}
     try:
@@ -10003,11 +10003,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       </div>
       <!-- #4928~#4934: 데이터 다운로드 로그(읽기 전용) · #5164 1: 업종·테마 관리 -->
       <div class="collect-box ddlog-box" id="downloadLogBox">
-        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">관심종목 수집/야간 전 종목 백업이 같은 로컬 DB(bars_cache.db)에 저장된 기록</span></div>
+        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">관심종목 수집/야간 전 종목 백업이 이 PC의 시세 저장소에 저장된 기록</span></div>
         <div class="ddlog-ro" id="ddlogReadOnly"><b>읽기 전용 · 최근 500건</b><span>보기 전용이라 수정·삭제 버튼이 없습니다 · 기록은 최근 500건만 보존하고 오래된 것부터 자동 삭제합니다</span></div>
         <p class="keys-note ddlog-note">
-          <span>· <b>관심종목 수집</b>(collect_once): 관심종목의 일봉(1d)·분봉(1m·5m)을 네이버 공개 시세 우선 + 한투 API 보완으로 받아 <b>같은 bars_cache.db</b>에 저장합니다.</span>
-          <span>· <b>야간 전 종목 백업</b>(collect_nightly_once): 코스피·코스닥 전 종목의 1d·1m·5m·60m·NXT를 속도 제한을 지켜 이어서 저장합니다.</span>
+          <span>· <b>관심종목 수집</b>: 관심종목의 일봉(1d)·분봉(1m·5m)을 네이버 공개 시세 우선 + 한투 API 보완으로 받아 <b>이 PC의 시세 저장소</b>에 저장합니다.</span>
+          <span>· <b>야간 전 종목 백업</b>: 코스피·코스닥 전 종목의 1d·1m·5m·60m·NXT를 속도 제한을 지켜 이어서 저장합니다.</span>
           <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>건너뜀</b>(캐시) 상태에 <b>이미 받음</b> 배지를 붙여 기록합니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
         </p>
         <div class="ddlog-bar">
@@ -10030,7 +10030,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <thead><tr>
               <th data-sort="ts">일시</th><th data-sort="kind">구분</th><th data-sort="code">종목코드</th><th data-sort="name">종목명</th>
               <th data-sort="tf">시간봉</th><th data-sort="status">상태</th><th data-sort="rows" class="num">건수</th>
-              <th data-sort="duration_ms" class="num">소요(ms)</th><th data-sort="dup">이미 받음</th><th data-sort="reason">사유</th>
+              <th data-sort="duration_ms" class="num">걸린 시간</th><th data-sort="dup">이미 받음</th><th data-sort="reason">사유</th>
             </tr></thead>
             <tbody id="ddlogBody"><tr class="empty-row"><td colspan="10">다운로드 기록이 없습니다.</td></tr></tbody>
           </table>
@@ -10130,8 +10130,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <input type="text" id="staffInviteLink" readonly autocomplete="off" spellcheck="false" style="flex:1;min-width:0">
             <button class="btn ghost xs" id="btnStaffInviteCopy" title="1회용 초대 링크를 복사합니다">복사</button>
           </div>
-          <p class="keys-note"><span>· 링크를 연다고 바로 들어가지는 않습니다. 열면 승인 대기로 표시되고, 대표님이 시작~종료 일시를 정해 승인해야 그 브라우저에 쿠키가 발급됩니다.</span>
-            <span>· 외부 접속 통로가 켜져 있으면 그 외부 주소로 링크를 만듭니다. 링크는 1회용이라 두 번째로 열면 차단되고, 인증 키를 주소 뒤 ?… 에 붙이지 않으며 쿠키 원문은 화면·로그에 표시하지 않습니다.</span></p>
+          <p class="keys-note"><span>· 링크를 연다고 바로 들어가지는 않습니다. 열면 승인 대기로 표시되고, 대표님이 시작~종료 일시를 정해 승인해야 그 브라우저에서 접속할 수 있습니다.</span>
+            <span>· 외부 접속 통로가 켜져 있으면 그 외부 주소로 링크를 만듭니다. 링크는 1회용이라 두 번째로 열면 차단되고, 인증 키를 주소 뒤 ?… 에 붙이지 않습니다.</span></p>
         </div>
         <div class="gbox" id="staffPendingBox">
           <div class="grp">승인 대기 <span class="sub" id="staffPendingCount">0건</span>
@@ -10440,7 +10440,7 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
           <tbody id="sfResBody"></tbody>
         </table>
       </div>
-      <div class="sf-note" id="sfNote">담기는 왼쪽 관심종목 목록에만 추가합니다 — 자동매매 시작·전략 활성화·주문은 하지 않습니다. · 지금 찾기는 PC에 저장된 일봉(bars_cache.db)만 읽습니다.</div>
+      <div class="sf-note" id="sfNote">담기는 왼쪽 관심종목 목록에만 추가합니다 — 자동매매 시작·전략 활성화·주문은 하지 않습니다. · 지금 찾기는 PC에 저장된 일봉만 읽습니다.</div>
     </div>
     <div class="sf-pane" data-sftabbody="warn" hidden>
       <div class="sf-unconf">준비 중입니다.</div>
@@ -10456,7 +10456,7 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
   <div class="modal sf-modal sf-edit-modal" role="dialog" aria-modal="true" aria-labelledby="sfEditTitle">
     <div class="sf-head">
       <h3 id="sfEditTitle">검색 조건 설정</h3>
-      <span class="sub">EZTP 조건 행 · 수식 · 미리보기</span>
+      <span class="sub">조건 · 수식 · 미리보기</span>
       <span class="grow"></span>
       <button type="button" class="btn ghost xs" id="sfEditClose" title="검색 조건 설정 닫기 (Esc) — 저장하지 않은 바뀜은 버립니다">×</button>
     </div>
@@ -18752,6 +18752,13 @@ async function saveNightly(msg){
 const DDLOG = {items: [], themes: [], filter: {kind: "", status: "", q: ""}, themeEdit: "", loaded: false, loadedAt: "", busy: false};
 function ddlogKindLabel(k){ return k === "nightly" ? "야간백업" : (k === "watchlist" ? "관심종목" : String(k || "")); }
 function ddlogStatusLabel(s){ return s === "done" ? "완료" : (s === "skip" ? "건너뜀" : (s === "fail" ? "실패" : String(s || ""))); }
+function ddlogDurSec(ms){
+  const v = Number(ms || 0);
+  if (!isFinite(v) || v <= 0) return "0초";
+  const s = v / 1000;
+  const t = s >= 10 ? s.toFixed(1) : s.toFixed(2);
+  return (t.indexOf(".") >= 0 ? t.replace(/0+$/, "").replace(/\.$/, "") : t) + "초";
+}
 function ddlogFiltered(){
   const f = DDLOG.filter || {};
   const q = String(f.q || "").trim().toLowerCase();
@@ -18788,7 +18795,7 @@ function renderDownloadLog(){
         + `<td class="dd-tf" data-sort-value="${esc(it.tf || "")}" title="${esc(it.tf || "")}">${esc(it.tf || "—")}</td>`
         + `<td data-sort-value="${sl}"><span class="dd-st s-${st}">${sl}</span>${dup ? ' <span class="dd-dup">이미 받음</span>' : ""}</td>`
         + `<td class="dd-num" data-sort-value="${Number(it.rows || 0)}">${n(it.rows || 0)}</td>`
-        + `<td class="dd-num" data-sort-value="${Number(it.duration_ms || 0)}">${n(it.duration_ms || 0)}</td>`
+        + `<td class="dd-num" data-sort-value="${Number(it.duration_ms || 0)}">${ddlogDurSec(it.duration_ms)}</td>`
         + `<td data-sort-value="${dup ? 1 : 0}">${dup ? "예" : "—"}</td>`
         + `<td class="dd-reason" data-sort-value="${rs}" title="${rs}">${rs || "—"}</td></tr>`;
     }).join("");
