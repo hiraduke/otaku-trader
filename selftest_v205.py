@@ -1120,7 +1120,7 @@ def t_strategy_edit_phase1():
         reject("거부: 트레일링 구간 경계 ≤ 시작", lambda x: x["params"].__setitem__("trail", {"zone_low_pct": 12.0, "zone_high_pct": 8.0, "drop_low_pct": 2.5, "drop_high_pct": 3.5}), "트레일링 구간 경계")
         reject("거부: 트레일링 하락폭 30%", lambda x: x["params"].__setitem__("trail", {"zone_low_pct": 8.0, "zone_high_pct": 13.0, "drop_low_pct": 30, "drop_high_pct": 3.5}), "트레일링")
         reject("거부: 빈 전략 이름", lambda x: x.__setitem__("name", "   "), "전략 이름을 입력해 주세요")
-        reject("거부: 전략 이름 31자", lambda x: x.__setitem__("name", "가" * 31), "30자 이하")
+        reject("거부: 전략 이름 121자", lambda x: x.__setitem__("name", "가" * 121), "120자 이하")
         reject("거부: 숫자가 아닌 손절 값", lambda x: x["params"].__setitem__("stop_loss_pct", "abc"), "숫자로 적어 주세요")
         reject("거부: 최대 보유 종목 수 10000", lambda x: x.__setitem__("max_positions", 10000), "최대 보유 종목 수")
         # 익절 빈 단계([0,0])는 정상 (3단계만 쓰는 전략)
@@ -2908,6 +2908,131 @@ def t_pr43_basic_log_drawer_ws():
           and 'g.arc(x, vy, 4, 0, Math.PI*2)' in src, "")
 
 
+def t_name_len_eztp_unused_1224():
+    print("\n[16] #6901·#6905·#6911·#6913 후속 PR — 전략 이름 30→120자 절단 해제 · 잘린 기본 이름 원문 복원 · EZTP 미사용 파라미터 칸 숨김")
+    src = _read("web_dashboard.py")
+    re_src = _read("rule_engine.py")
+    import web_dashboard as wd
+    import rule_engine as re_
+
+    # 1) #6905 EZTP 프리셋 이름 — 30자 절단 해제(120자)
+    p = re_.eztp_presets_payload()
+    by = {x["id"]: x for x in p["strategies"]}
+    long_ids = ["ez_swing_value_s06", "ez_swing_break_s05", "ez_scalp_s10"]
+    check("#6905 EZTP 프리셋 원문 이름 30자 초과 3건이 그대로(절단 없음) — 스윙 거돌 36자·스윙 추세 돌파 35자·단타 33자",
+          all(by[i]["name"] == by[i]["full_name"] and len(by[i]["full_name"]) > 30 for i in long_ids)
+          and by["ez_swing_value_s06"]["name"] == "스윙 거돌 매수가 전량 청산( 원금 보전,이상, 고점대비 -2%)"
+          and by["ez_scalp_s10"]["name"] == "단타 매수가 전량 청산( 원금 보전,이상, 고점대비 -2%)"
+          and all(not x["name_truncated"] for x in p["strategies"])
+          and re_.STRATEGY_NAME_MAX_LEN == 120 and wd.STRATEGY_NAME_MAX == 120,
+          str([(i, len(by[i]["name"])) for i in long_ids]))
+
+    d = tempfile.mkdtemp(prefix="otk_v205_pr47_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        st0 = wd.strategies_from_doc(doc, wd.resolved_settings(doc))
+        groups, merged, added = wd.eztp_preset_merge(wd.resolved_settings(doc), st0)
+        nd, errs = wd.save_config(wl, doc, {"strategy_groups": groups}, merged)
+        st1 = wd.strategies_from_doc(nd, wd.resolved_settings(nd))
+        m1 = {x["id"]: x for x in st1}
+        check("#6905 저장→재로딩 후에도 긴 원문 이름이 잘리지 않음(36자 그대로) · 74건 이름 전부 full_name과 같음",
+              not errs and all(m1[i]["name"] == by[i]["full_name"] for i in long_ids)
+              and all(m1[i]["name"] == by[i]["full_name"] for i in by if i in m1),
+              str(errs)[:120])
+        check("#6905 EZTP 기본 파라미터 저장값은 그대로 보존 — 숨김은 화면 표시만(volume_multiple 3.0 · min_rise_pct 5.0 유지)",
+              m1["ez_scalp_b01"]["params"].get("volume_multiple") == 3.0
+              and m1["ez_scalp_b01"]["params"].get("min_rise_pct") == 5.0
+              and m1["ez_scalp_b01"]["params"].get("breakout_lookback_days") == 1, "")
+
+        # 2) #6911 이미 30자에서 잘려 저장된 기본 이름 복원 · 사용자가 바꾼 이름은 보존
+        doc_old = json.loads(json.dumps(nd, ensure_ascii=False))
+        for x in doc_old["strategies"]:
+            if x["id"] in long_ids:
+                x["name"] = by[x["id"]]["full_name"][:30]      # 예전 30자 절단본 그대로
+            if x["id"] == "ez_scalp_s09":
+                x["name"] = "내가 직접 바꾼 이름"                # 사용자가 바꾼 이름
+        st2 = wd.strategies_from_doc(doc_old, wd.resolved_settings(doc_old))
+        m2 = {x["id"]: x for x in st2}
+        check("#6911 이미 30자에서 잘려 저장된 기본 EZTP 이름 3건을 원문(full_name)으로 자동 복원",
+              all(m2[i]["name"] == by[i]["full_name"] for i in long_ids)
+              and m2["ez_swing_value_s06"]["name"] == "스윙 거돌 매수가 전량 청산( 원금 보전,이상, 고점대비 -2%)",
+              str([m2[i]["name"] for i in long_ids]))
+        check("#6911 사용자가 직접 바꾼 이름은 절대 덮어쓰지 않음 — 원래 30자 이하였던 이름도 그대로(변경 0건)",
+              m2["ez_scalp_s09"]["name"] == "내가 직접 바꾼 이름"
+              and m2["ez_scalp_b01"]["name"] == by["ez_scalp_b01"]["full_name"]
+              and m2["ez_swing_pull_s11"]["name"] == by["ez_swing_pull_s11"]["full_name"],
+              m2["ez_scalp_s09"]["name"])
+        # 합치기 경로(eztp_preset_merge)에서도 같은 복원·보존
+        _g3, merged3, added3 = wd.eztp_preset_merge(wd.resolved_settings(doc_old), doc_old["strategies"])
+        m3 = {x["id"]: x for x in merged3}
+        check("#6911 EZTP 불러오기(합치기) 경로도 잘린 기본 이름은 원문 복원 · 직접 바꾼 이름은 보존 · 추가 0건",
+              added3 == 0 and all(m3[i]["name"] == by[i]["full_name"] for i in long_ids)
+              and m3["ez_scalp_s09"]["name"] == "내가 직접 바꾼 이름", "")
+
+        # 3) #6905 사용자가 붙인 긴 이름(>30자, ≤120자) 저장 유지 · 121자는 거부
+        arr = json.loads(json.dumps(doc_old["strategies"], ensure_ascii=False))
+        custom = "내가 직접 바꾼 이름 " + "가" * 40
+        next(x for x in arr if x["id"] == "ez_scalp_s09")["name"] = custom
+        nd4, errs4 = wd.save_config(wl, doc_old, None, arr)
+        st4 = wd.strategies_from_doc(nd4, wd.resolved_settings(nd4))
+        m4 = {x["id"]: x for x in st4}
+        check("#6905 30자 초과 사용자 이름(55자) 저장·재로딩 후 그대로 유지(120자 상한)",
+              not errs4 and m4["ez_scalp_s09"]["name"] == custom, str(errs4)[:120])
+        arr_bad = json.loads(json.dumps(arr, ensure_ascii=False))
+        next(x for x in arr_bad if x["id"] == "ez_scalp_s09")["name"] = "가" * 121
+        _nd_bad, errs_bad = wd.save_config(wl, doc_old, None, arr_bad)
+        check("#6905 121자 전략 이름은 저장 거부 — '120자 이하' 안내",
+              bool(errs_bad) and any("120자 이하" in e for e in errs_bad), str(errs_bad)[:120])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 4) 정적 검사 — 30자 절단 제거 · 입력칸 maxlength 120 · EZTP 미사용 칸 숨김/구분
+    check("#6905 서버 저장 절단 30→120 — rule_engine name=full[:STRATEGY_NAME_MAX_LEN] · normalize_strategy/오버라이드 [:STRATEGY_NAME_MAX] · 검증 120자",
+          'full[:30]' not in re_src and 'full[:STRATEGY_NAME_MAX_LEN]' in re_src
+          and '[:30]' not in src.split('def normalize_strategy(')[1].split('def ')[0]
+          and 'out["name"] = str(s.get("name") or base.get("name") or "새 전략")[:STRATEGY_NAME_MAX]' in src
+          and 'st2["name"] = str(nm)[:STRATEGY_NAME_MAX]' in src
+          and 'len(raw_nm) > STRATEGY_NAME_MAX' in src
+          and 'nm.length > 120' in src and '전략 이름은 120자 이하로 적어 주세요.' in src, "")
+    check("#6905 전략 이름 입력칸 maxlength 30→120 (seName · ceCondName · newStratName · 구조 편집 · 카드 이름 · 이름 바꾸기)",
+          'id="seName" maxlength="120"' in src and '전략 이름 (1~120자)' in src
+          and 'id="ceCondName" class="ce-name-in" maxlength="120"' in src
+          and 'id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="120"' in src
+          and src.count('id="newStratName" placeholder="예: ${esc(defName)}" maxlength="120"') == 1
+          and 'id="newStratName2" placeholder="예: ${esc(defName)}" maxlength="120"' in src
+          and 'id="renameStratName" value="${esc(cur.name || cur.id)}" maxlength="120"' in src
+          and 'data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120"' in src
+          and 'data-k="name" data-text="1" value="${esc(st.name || st.id)}" maxlength="120"' in src
+          and src.count('slice(0, 30)') == 1 and 'action: String(action || "click").slice(0, 30),' in src, "")
+    check("#6905 EZTP 미사용 기본 파라미터 칸 숨김 — id ez_ 전략에서 거래량 배수·돌파 상승률·돌파 확인 일수 칸 제외 + 짧은 배지('기본 파라미터 사용 안 함')·상세 툴팁(#6998) · 저장값 보존",
+          'const EZTP_UNUSED_PARAM_KEYS = ["volume_multiple", "min_rise_pct", "breakout_lookback_days"];' in src
+          and 'function isEztpStrategy(st){ return !!(st && /^ez_/.test(String(st.id || ""))); }' in src
+          and 'function seFieldUsedByStrategy(st, f)' in src
+          and 'seDefsBySection(st).forEach(sec' in src
+          and 'if (st && !seFieldUsedByStrategy(st, f)) return;' in src
+          and 'if (!seFieldUsedByStrategy(st, f)) return;' in src
+          and 'class="se-ez-unused"' in src and '>기본 파라미터 사용 안 함</div>' in src
+          and 'title="EZTP 프리셋 전략은 조건식(조건식 탭)의 조건 줄만으로 매수·매도를 판단합니다.' in src
+          and '거래량 배수·돌파 상승률·돌파 확인 일수는 계산에 쓰지 않아 칸을 숨겼습니다(저장된 값은 그대로 보존).' in src
+          and '사용 안 함 — EZTP 전략은 조건식' not in src
+          and 'if (sec.title === "진입 · 매수" && isEztpStrategy(st))' not in src
+          and '.se-ez-unused{display:inline-flex' in src, "")
+    check("#6905 EZTP 전략 요약 줄(상단 드롭다운 아래·카드 툴팁)에서도 거래량 3배·상승 +5% 미사용 기본값 제거 — '조건식 N줄 · 기본 파라미터 사용 안 함'",
+          'if (isEztpStrategy(st)){\n    const sd = stratSideOf(st) === "sell" ? "sell" : "buy";' in src
+          and '조건식 ${nrows}줄${rc.expr ? " · 수식" : ""} · 기본 파라미터 사용 안 함 · ${on}' in src
+          and 'const sum = isEztpStrategy(st)' in src
+          and '줄로 판단 · 기본 파라미터 사용 안 함' in src, "")
+    check("#6911 긴 이름 화면 밀림 방지 — EZTP 편집 왼쪽 전략 목록 말줄임 제거·줄바꿈 전체 표시 · 상단 드롭다운 폭 560px 확장 + 전체 이름 툴팁",
+          '.se-item .se-nm{flex:1 1 auto;min-width:0;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.3;overflow:visible;text-overflow:clip}' in src
+          and '.se-item .se-nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' not in src
+          and '.se-body{display:grid;grid-template-columns:300px minmax(0,1fr);' in src
+          and '#stratPick{background:transparent;border:0;color:#e6ebf1;font-size:13px;font-weight:500;padding:2px 0;min-width:230px;max-width:560px;' in src
+          and 'if (curPick){ sel.title = strategyPickLabel(curPick);' in src
+          and 'lab.title = "편집할 매수·매도 전략 — " + strategyPickLabel(curPick);' in src, "")
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -2925,6 +3050,7 @@ def main():
     t_download_log_theme()
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()
+    t_name_len_eztp_unused_1224()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

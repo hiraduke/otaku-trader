@@ -2302,6 +2302,10 @@ def eztp_preset_rule_conditions(sid, side):
     return normalize_rules(raw, strict=True)
 
 
+# #6905·#6911: 전략 이름 저장 상한 — 30자에서 자르던 것을 원문 이름이 다 들어가는 길이로 올렸다(EZTP 원문 최대 36자).
+STRATEGY_NAME_MAX_LEN = 120
+
+
 def eztp_presets_payload():
     """#5448·#6696~#6711 화면·설정 API 에 내려줄 EZTP 전략 프리셋(탭 6 · 74건) — 이름·순서·상태 + 원문 조건식 반영 여부."""
     tabs, strategies = [], []
@@ -2314,7 +2318,8 @@ def eztp_presets_payload():
                 body = eztp_preset_body(sid)
                 support = body.get("support") or ("full" if body.get("rows") else e.get("definition", "name_only"))
                 note = body.get("note") or ("" if body.get("rows") else "조건식 원문 미확보 — 이름·탭·순서만 이식")
-                item = {"id": sid, "name": full[:30], "full_name": full, "name_truncated": len(full) > 30,
+                item = {"id": sid, "name": full[:STRATEGY_NAME_MAX_LEN], "full_name": full,
+                        "name_truncated": len(full) > STRATEGY_NAME_MAX_LEN,
                         "side": side, "group": tab["id"], "group_label": tab["label"],
                         "enabled": False, "live_enabled": e.get("live_on"), "index": bool(e.get("index")),
                         "definition": support, "definition_note": note,

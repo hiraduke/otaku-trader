@@ -1011,6 +1011,7 @@ def apply_settings_patch(settings, patch, trust_real=False):
 
 
 # ---------------------------------------------------------------- 전략
+STRATEGY_NAME_MAX = 120   # #6905·#6911 전략 이름 저장·입력 상한 (기존 30자에서 EZTP 원문 이름이 잘렸다)
 STRATEGY_PARAM_KEYS = ("breakout_lookback_days", "volume_multiple", "min_rise_pct",
                        "entry_depth_pct", "min_avg_tr_value", "stop_loss_pct")
 SESSIONS = ("09:00", "15:00")
@@ -1165,7 +1166,7 @@ def normalize_strategy(s):
     base = default_scalp() if grp == "scalp" else swing_strategy(DEFAULT_SETTINGS)
     out = dict(base)
     out["id"] = sid
-    out["name"] = str(s.get("name") or base.get("name") or "새 전략")[:30]
+    out["name"] = str(s.get("name") or base.get("name") or "새 전략")[:STRATEGY_NAME_MAX]
     out["supported"] = bool(s.get("supported", base.get("supported", False)))
     out["enabled"] = bool(s.get("enabled", base.get("enabled", False)))
     out["side"] = "sell" if str(s.get("side") or "").strip().lower() == "sell" else "buy"
@@ -1537,8 +1538,8 @@ def validate_strategy_edit(st, raw, errors):
         raw_nm = str(raw.get("name")).strip()
         if not raw_nm:
             errors.append("전략 이름을 입력해 주세요.")
-        elif len(raw_nm) > 30:
-            errors.append(f"{name}: 전략 이름은 30자 이하로 적어 주세요.")
+        elif len(raw_nm) > STRATEGY_NAME_MAX:
+            errors.append(f"{name}: 전략 이름은 {STRATEGY_NAME_MAX}자 이하로 적어 주세요.")
     p_raw = raw.get("params") if isinstance(raw.get("params"), dict) else {}
     for f in STRATEGY_EDIT_FIELDS:
         key, scope = f["key"], f["scope"]
@@ -2009,6 +2010,35 @@ def strategies_from_doc(doc, settings):
     # #6696~#6711: 이름만 있던(0줄) EZTP 프리셋 전략은 원문 조건식 본문을 채워 화면에 바로 보이게 한다
     #   (1줄 이상 편집한 전략은 그대로 — eztp_preset_backfill 참고)
     out = eztp_preset_backfill(out)
+    # #6911: 예전 30자 저장 절단으로 잘려 있던 EZTP 프리셋 이름을 원문(full_name)으로 복원
+    out = eztp_preset_name_restore(out)
+    return out
+
+
+def eztp_preset_name_restore(strategies):
+    """#6911 이미 30자에서 잘려 저장된 EZTP 프리셋 전략 이름을 원문(full_name)으로 복원한다.
+    - 대상: id 가 EZTP 프리셋이고 저장된 name 이 기존 30자 절단본(full_name[:30])과 **정확히 같은** 경우만.
+    - 사용자가 직접 바꾼 이름(name != full_name[:30])은 절대 덮어쓰지 않는다.
+    - 원문이 30자 이하였던 전략은 바꿀 것이 없다(그대로 둔다).
+    """
+    if rule_engine is None:
+        return list(strategies or [])
+    try:
+        full_by_id = {str(x["id"]): str(x.get("full_name") or x.get("name") or "")
+                      for x in (rule_engine.eztp_presets_payload().get("strategies") or [])}
+    except Exception:
+        return list(strategies or [])
+    out = []
+    for st in (strategies or []):
+        if isinstance(st, dict):
+            sid = str(st.get("id") or "")
+            full = full_by_id.get(sid) or ""
+            nm = str(st.get("name") or "")
+            if full and len(full) > 30 and nm != full and nm == full[:30]:
+                cp = dict(st)
+                cp["name"] = full
+                st = cp
+        out.append(st)
     return out
 
 
@@ -2074,6 +2104,7 @@ def eztp_preset_merge(settings, current):
     old = [normalize_strategy(x) for x in (current or [])]
     old = [x for x in old if x.get("group") in gids]
     old = eztp_preset_backfill(old)
+    old = eztp_preset_name_restore(old)
     have = {x.get("id") for x in old}
     added = []
     for st in rule_engine.eztp_preset_strategy_rows():
@@ -2264,7 +2295,7 @@ def save_config(path, doc, settings_patch=None, strategies=None, trust_real=Fals
             nm = st.get("name") or "스윙 확정돌파"
             en = st.get("enabled", True)
             st2 = swing_strategy(settings)
-            st2["name"] = str(nm)[:30]
+            st2["name"] = str(nm)[:STRATEGY_NAME_MAX]
             st2["enabled"] = bool(en)
             # 카드에 적힌 전략 전용 params(분할 매수·재매수·호가 등)를 그대로 유지
             st2["params"] = {**(st2.get("params") or {}), **(st.get("params") or {})}
@@ -6967,7 +6998,7 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .strat-pick{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);border-radius:7px;background:#10151b;padding:3px 9px;min-width:0;max-width:100%;flex:0 1 auto;cursor:pointer}
 .strat-pick:focus-within{border-color:#557ca9;box-shadow:0 0 0 2px rgba(106,143,184,.22)}
 .strat-pick-t{color:var(--muted);font-size:12px;white-space:nowrap}
-#stratPick{background:transparent;border:0;color:#e6ebf1;font-size:13px;font-weight:500;padding:2px 0;min-width:230px;max-width:340px;cursor:pointer;outline:none;text-overflow:ellipsis}
+#stratPick{background:transparent;border:0;color:#e6ebf1;font-size:13px;font-weight:500;padding:2px 0;min-width:230px;max-width:560px;cursor:pointer;outline:none;text-overflow:ellipsis}
 #stratPick option{background:#121821;color:#dfe5ee}
 .strat-pick-info{min-width:0;flex:1 1 140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:768px){#stratPick{min-width:0;max-width:100%;flex:1 1 100%}.strat-pick{flex:1 1 100%}}
@@ -9960,8 +9991,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         </div>
         <div class="se-main" id="seMain">
           <div class="se-top">
-            <label class="se-name"><span class="se-l">전략 이름 (1~30자)</span>
-              <input type="text" id="seName" maxlength="30" autocomplete="off" spellcheck="false" placeholder="전략 이름"></label>
+            <label class="se-name"><span class="se-l">전략 이름 (1~120자)</span>
+              <input type="text" id="seName" maxlength="120" autocomplete="off" spellcheck="false" placeholder="전략 이름"></label>
             <label class="chk" title="이 전략을 자동매매에서 쓸지 정합니다"><input type="checkbox" id="seEnabled"> 전략 사용</label>
             <span class="se-gb" id="seGroupBadge"></span>
           </div>
@@ -10020,7 +10051,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <!-- eztpc.com 조건 설정 화면과 같은 머리줄: 매수/매도 배지 · 조건명 · 탭 드롭다운 · 버전 -->
           <div class="ce-ezhead">
             <span class="ce-side-badge buy" id="ceSideBadge">매수</span>
-            <input type="text" id="ceCondName" class="ce-name-in" maxlength="30" placeholder="조건명" title="조건명을 바꾸면 기본 설정 탭의 이름과 함께 저장됩니다">
+            <input type="text" id="ceCondName" class="ce-name-in" maxlength="120" placeholder="조건명" title="조건명을 바꾸면 기본 설정 탭의 이름과 함께 저장됩니다">
             <select id="ceTabSel" class="ce-tabsel" title="탭" aria-label="탭"></select>
             <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기">v1 · 만듦</span>
           </div>
@@ -10709,7 +10740,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <div class="struct-h">전략 <span class="sub">행을 끌어 순서 이동 · 그룹과 구분은 펼친 버튼으로 바로 선택</span></div>
           <div class="struct-strat-list" id="structStratList"></div>
           <div class="struct-addrow wrap">
-            <input type="text" id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="30">
+            <input type="text" id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="120">
             <div class="seg mini" id="newStratSide"><button data-side="buy" class="on">매수</button><button data-side="sell">매도</button></div>
             <div class="seg mini" id="newStratMode"><button data-mode="empty" class="on">빈 전략</button><button data-mode="copy">기존 복제</button></div>
             <select id="newStratCopyFrom" title="복제할 기존 전략" hidden></select>
@@ -10999,7 +11030,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* ================= 전략 편집 1단계 (EZTP 스타일 · 이름·사용 여부·기본 파라미터) ================= */
 .strat-edit-modal{max-width:1040px;width:min(1040px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;display:flex;flex-direction:column;overflow:hidden}
 .strat-edit-modal .se-head{flex:0 0 auto;border-radius:6px 6px 0 0}
-.se-body{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
+.se-body{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
 .se-side{border-right:1px solid var(--line);background:#10151b;display:flex;flex-direction:column;min-height:0}
 .se-side-h{padding:6px 8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);display:flex;gap:6px}
 .se-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:4px}
@@ -11009,7 +11040,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .se-item .se-b{flex:0 0 auto;font-size:10px;line-height:1.5;padding:0 4px;border-radius:3px}
 .se-item.buy .se-b{background:#3a1c20;color:#e7a4ab}
 .se-item.sell .se-b{background:#172a3f;color:#9cc4f0}
-.se-item .se-nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.se-item .se-nm{flex:1 1 auto;min-width:0;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.3;overflow:visible;text-overflow:clip}
 .se-item .se-g{flex:0 0 auto;font-size:10px;color:var(--muted)}
 .se-item .se-dot{width:7px;height:7px;border-radius:50%;background:#3a4450;flex:0 0 auto}
 .se-item .se-dot.on{background:#4fd39b}
@@ -11026,6 +11057,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .se-sec{border:1px solid var(--line);border-radius:6px;background:#12171d;padding:8px 10px;margin-bottom:8px}
 .se-sec-h{font-size:12.5px;font-weight:600;color:#e2ecf7;margin-bottom:6px;display:flex;align-items:center;gap:8px}
 .se-sub{font-size:11.5px;color:var(--muted);margin:8px 0 4px;display:flex;align-items:center;gap:6px}
+/* #6905: EZTP 전략 — 계산에 안 쓰는 기본 파라미터 칸을 숨긴 자리에 '사용 안 함' 안내 */
+.se-ez-unused{display:inline-flex;align-items:center;margin:6px 0 2px;padding:2px 8px;border:1px dashed #33404f;border-radius:999px;background:#121820;color:#93a3b5;font-size:11px;line-height:1.5;cursor:help}
 .se-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 10px}
 .se-f{display:flex;flex-direction:column;gap:2px;font-size:12px}
 .se-f .se-l{color:#9fb0c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -11544,6 +11577,13 @@ document.addEventListener("dragstart", e => {
     e.preventDefault(); e.stopPropagation();
   }
 }, true);
+/* #6905: EZTP 프리셋 전략(id ez_)은 조건식(rule_conditions rows)만으로 판단한다 — 확정돌파 기본 파라미터는 계산에 쓰지 않아 칸을 숨긴다(저장값은 보존) */
+const EZTP_UNUSED_PARAM_KEYS = ["volume_multiple", "min_rise_pct", "breakout_lookback_days"];
+function isEztpStrategy(st){ return !!(st && /^ez_/.test(String(st.id || ""))); }
+function seFieldUsedByStrategy(st, f){
+  if (!f) return true;
+  return !(f.scope === "params" && isEztpStrategy(st) && EZTP_UNUSED_PARAM_KEYS.indexOf(f.key) >= 0);
+}
 
 const MODES = {
   dry:{label:"가상 연습",desc:"주문 없음",badge:"가상 연습",badgeCls:"dry"},
@@ -11997,7 +12037,12 @@ function stratMiniCard(st, side, gid){
   const on = st.enabled !== false, g = stratGroupOf(st);
   const isIdx = stratIsIndex(st);
   // 카드는 이름 한 줄 + 우상단 ON/OFF 만 — 수치 요약은 마우스를 올렸을 때(title)만 보여 줍니다.
-  const sum = side === "buy"
+  // #6905: EZTP 프리셋 전략은 조건식(rule_conditions)만으로 판단 — 쓰지 않는 확정돌파 기본 파라미터(거래량 3배·상승 +5% 등)를 요약에 넣지 않는다
+  const sum = isEztpStrategy(st)
+    ? [`조건식 ${((((st.rule_conditions || {})[side] || {}).rows) || []).length}줄로 판단 · 기본 파라미터 사용 안 함`,
+       `${won(st.budget_per_symbol)} × ${st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음"}`,
+       `${st.session_start || "09:00"}~${st.session_end || "15:00"}`]
+    : (side === "buy"
     ? [`거래량 ${n(p.volume_multiple == null ? 5 : p.volume_multiple, p.volume_multiple % 1 ? 1 : 0)}배`,
        `상승 +${n(p.min_rise_pct == null ? 10 : p.min_rise_pct, 0)}%`,
        `대금 ${n(Math.round((p.min_avg_tr_value || 0) / 1e8))}억↑`,
@@ -12006,7 +12051,7 @@ function stratMiniCard(st, side, gid){
        `${st.session_start || "09:00"}~${st.session_end || "15:00"}`]
     : [`익절 ${(p.ladder || []).map(x => `+${x[0]}% ${x[1]}%`).join(" → ") || "—"}`,
        `트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}% / −${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}%`,
-       `손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""}`];
+       `손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""}`]);
   // #6739·#6743: 수정을 누르기 전 카드에서도 전략명·조건 요약을 확인할 수 있게 툴팁에 조건 줄 수와 첫 조건 문장을 넣는다
   let condSum = "";
   try {
@@ -12288,7 +12333,7 @@ function addStrategy(side, gid){
     () => {
       const nm = (($("newStratName") || {}).value || "").trim();
       const grp = (($("newStratGroup") || {}).value || cg);
-      const name = (nm || defName).slice(0, 30);
+      const name = (nm || defName).slice(0, 120);
       const arr = strategiesPayload();
       const tpl = arr.find(x => stratGroupOf(x) === grp && stratSideOf(x) === side) ||
                   arr.find(x => stratSideOf(x) === side) || arr.find(x => stratGroupOf(x) === grp) || arr[0];
@@ -12300,7 +12345,7 @@ function addStrategy(side, gid){
       saveStrategies(arr, `${name} 추가했습니다.`);
     },
     `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-       <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName" placeholder="예: ${esc(defName)}" maxlength="30" style="width:170px"></label>
+       <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName" placeholder="예: ${esc(defName)}" maxlength="120" style="width:170px"></label>
        <label style="font-size:12px;color:#8b929b">그룹<br><select id="newStratGroup">${groupOptionsHtml(cg)}</select></label>
      </div>`, "primary");
 }
@@ -12323,7 +12368,7 @@ function duplicateStrategy(sid){
   const i = arr.findIndex(x => x.id === sid); if (i < 0) return;
   const cp = JSON.parse(JSON.stringify(st));
   cp.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
-  cp.name = String((st.name || sid) + " 복제").slice(0, 30);
+  cp.name = String((st.name || sid) + " 복제").slice(0, 120);
   cp.enabled = false;
   arr.splice(i + 1, 0, cp);
   saveStrategies(arr, `${cp.name} 복제했습니다.`);
@@ -12427,7 +12472,7 @@ function renderStructureEditor(){
     const gid = stratGroupOf(st), side = stratSideOf(st);
     return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
       <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
-      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="30">
+      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120">
       <div class="side-chips"><div class="seg mini" data-sside="${esc(st.id)}">
         <button data-side="buy" class="${side === "buy" ? "on buy" : ""}">매수</button>
         <button data-side="sell" class="${side === "sell" ? "on sell" : ""}">매도</button></div></div>
@@ -12439,7 +12484,7 @@ function renderStructureEditor(){
     const gid = stratGroupOf(st), side = stratSideOf(st);
     return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
       <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
-      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="30">
+      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120">
       <div class="side-chips"><div class="seg mini" data-sside="${esc(st.id)}">
         <button data-side="buy" class="${side === "buy" ? "on buy" : ""}">매수</button>
         <button data-side="sell" class="${side === "sell" ? "on sell" : ""}">매도</button></div></div>
@@ -12525,7 +12570,7 @@ function renderStructureEditor(){
   });
   /* 전략 이름 · 구분 · 그룹 · 삭제 · 순서 */
   sHost.querySelectorAll("[data-sname]").forEach(inp => {
-    inp.onchange = () => { const st = d.list.find(x => x.id === inp.dataset.sname); if (st) st.name = (inp.value || "").trim().slice(0, 30) || st.name; };
+    inp.onchange = () => { const st = d.list.find(x => x.id === inp.dataset.sname); if (st) st.name = (inp.value || "").trim().slice(0, 120) || st.name; };
   });
   sHost.querySelectorAll("[data-sside] button").forEach(btn => {
     btn.onclick = () => {
@@ -12610,7 +12655,7 @@ function structAddStrat(){
   const gid = (d.filter && d.filter !== "all" && d.groups.some(g => g.id === d.filter)) ? d.filter
     : (d.list.filter(st => d.groups.some(g => g.id === stratGroupOf(st))).length ? stratGroup : d.groups[0].id);
   const side = d.side || "buy";
-  const nm = ((nameInp || {}).value || "").trim().slice(0, 30) ||
+  const nm = ((nameInp || {}).value || "").trim().slice(0, 120) ||
     `${groupLabel(gid)} ${side === "sell" ? "매도" : "매수"} 전략 ${d.list.filter(x => stratGroupOf(x) === gid && stratSideOf(x) === side).length + 1}`;
   let st;
   if (d.mode === "copy"){
@@ -17332,7 +17377,7 @@ function bindSegFields(root){
 function stratHead(st, side){
   const on = st.enabled !== false;
   return `<div class="strat-head">
-    <input class="nm" data-k="name" data-text="1" value="${esc(st.name || st.id)}" maxlength="30" title="전략 이름">
+    <input class="nm" data-k="name" data-text="1" value="${esc(st.name || st.id)}" maxlength="120" title="전략 이름">
     <span class="badge ${side === "sell" ? "info" : "bad"}">${side === "sell" ? "매도" : "매수"}</span>
     <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "자동매매 적용 중" : "준비 중"}</span>
     <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
@@ -17581,6 +17626,12 @@ function strategyPickSummary(st){
   if (!st) return "";
   const p = st.params || {}, tr = p.trail || {};
   const on = st.enabled !== false ? "켜짐" : "꺼짐";
+  if (isEztpStrategy(st)){
+    const sd = stratSideOf(st) === "sell" ? "sell" : "buy";
+    const rc = (st.rule_conditions || {})[sd] || {};
+    const nrows = (rc.rows || []).length;
+    return `조건식 ${nrows}줄${rc.expr ? " · 수식" : ""} · 기본 파라미터 사용 안 함 · ${on}`;
+  }
   if (stratSideOf(st) === "sell"){
     const lad = (p.ladder || []).map(x => `+${n(x[0])}% ${n(x[1])}%`).join(" → ") || "—";
     return `익절 ${lad} · 트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}%/−${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}% · 손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""} · ${on}`;
@@ -17613,8 +17664,11 @@ function renderStrategyPicker(){
     sel.innerHTML = ordered.map(st => `<option value="${esc(st.id)}"${st.id === RULE.strategyId ? " selected" : ""}>${esc(strategyPickLabel(st))}</option>`).join("");
   }
   sel.value = RULE.strategyId;
-  paintStrategyPickInfo(strategyById(RULE.strategyId));
-  return strategyById(RULE.strategyId);
+  const curPick = strategyById(RULE.strategyId);
+  // #6911 긴 전략 이름도 드롭다운에서 밀리지 않게 — 전체 이름을 툴팁으로도 보여 준다
+  if (curPick){ sel.title = strategyPickLabel(curPick); const lab = sel.closest(".strat-pick"); if (lab) lab.title = "편집할 매수·매도 전략 — " + strategyPickLabel(curPick); }
+  paintStrategyPickInfo(curPick);
+  return curPick;
 }
 function syncStrategyPickerToSide(side){
   const cur = strategyById(RULE.strategyId);
@@ -17651,7 +17705,7 @@ function applyStrategyPick(sid, opts){
   }
   if (page === "strategy" && stratDraft && $("stratList") && $("stratList").children.length) paintStrategies();
   else if (groupChanged && state && $("stratSum")) renderStrategySummary(state);
-  const sel = $("stratPick"); if (sel) sel.value = sid;
+  const sel = $("stratPick"); if (sel){ sel.value = sid; sel.title = strategyPickLabel(st); const lab = sel.closest(".strat-pick"); if (lab) lab.title = "편집할 매수·매도 전략 — " + strategyPickLabel(st); }
   paintStrategyPickInfo(st);
   if (opts && opts.backtest && RULE.rules){ try { runBacktest(); scheduleScan(500); } catch(e){} }
   return true;
@@ -18777,7 +18831,7 @@ function newStrategyFlow(){
   const side = cur ? stratSideOf(cur) : (RULE.side || "buy");
   const defName = `${groupLabel(cg)} ${side === "sell" ? "매도" : "매수"} 전략`;
   ask("새 전략 만들기", "만들어진 전략 목록에 새 전략을 추가합니다. 지금 보고 있는 조건식을 함께 복사해 시작합니다.", "만들기", async () => {
-    const nm = (($("newStratName2") || {}).value || "").trim().slice(0, 30) || defName;
+    const nm = (($("newStratName2") || {}).value || "").trim().slice(0, 120) || defName;
     const sd = (($("newStratSide2") || {}).value || side) === "sell" ? "sell" : "buy";
     const grp = (($("newStratGroup2") || {}).value || cg);
     const list = strategiesPayload();
@@ -18791,7 +18845,7 @@ function newStrategyFlow(){
     RULE.side = sd;
     return await persistStrategyCrud(list, st.id, `${nm} 전략을 만들었습니다.`);
   }, `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-       <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName2" placeholder="예: ${esc(defName)}" maxlength="30" style="width:180px"></label>
+       <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName2" placeholder="예: ${esc(defName)}" maxlength="120" style="width:180px"></label>
        <label style="font-size:12px;color:#8b929b">구분<br><select id="newStratSide2"><option value="buy"${side==="buy"?" selected":""}>매수</option><option value="sell"${side==="sell"?" selected":""}>매도</option></select></label>
        <label style="font-size:12px;color:#8b929b">그룹<br><select id="newStratGroup2">${groupOptionsHtml(cg)}</select></label>
      </div>`, "primary");
@@ -18803,7 +18857,7 @@ async function copyStrategyFlow(){
   try { readRuleRowsFromDom(); } catch(e){}
   const cp = JSON.parse(JSON.stringify(cur));
   cp.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
-  cp.name = String((cur.name || cur.id) + " 복사").slice(0, 30);
+  cp.name = String((cur.name || cur.id) + " 복사").slice(0, 120);
   cp.enabled = false;
   cp.rule_conditions = JSON.parse(JSON.stringify(RULE.rules || cp.rule_conditions || {buy:{rows:[]}, sell:{rows:[]}}));
   list.splice(i + 1, 0, cp);
@@ -18813,7 +18867,7 @@ async function copyStrategyFlow(){
 function renameStrategyFlow(){
   const cur = curStrategy(); if (!cur){ toast("이름을 바꿀 전략이 없습니다.", true); return; }
   ask("전략 이름 바꾸기", "<b>" + esc(cur.name || cur.id) + "</b> 의 이름을 새로 정합니다.", "이름 저장", async () => {
-    const nm = (($("renameStratName") || {}).value || "").trim().slice(0, 30);
+    const nm = (($("renameStratName") || {}).value || "").trim().slice(0, 120);
     if (!nm){ toast("이름을 입력해 주세요.", true); return false; }
     const list = strategiesPayload();
     const hit = list.find(x => x.id === cur.id); if (!hit){ toast("전략을 찾지 못했습니다.", true); return false; }
@@ -18821,7 +18875,7 @@ function renameStrategyFlow(){
     hit.name = nm;
     hit.rule_conditions = JSON.parse(JSON.stringify(RULE.rules || hit.rule_conditions || {buy:{rows:[]}, sell:{rows:[]}}));
     return await persistStrategyCrud(list, cur.id, `이름을 '${nm}' 로 바꿨습니다.`);
-  }, `<label style="font-size:12px;color:#8b929b">새 이름<br><input type="text" id="renameStratName" value="${esc(cur.name || cur.id)}" maxlength="30" style="width:220px"></label>`, "primary");
+  }, `<label style="font-size:12px;color:#8b929b">새 이름<br><input type="text" id="renameStratName" value="${esc(cur.name || cur.id)}" maxlength="120" style="width:220px"></label>`, "primary");
 }
 function deleteStrategyFlow(){
   const cur = curStrategy(); if (!cur){ toast("삭제할 전략이 없습니다.", true); return; }
@@ -21539,9 +21593,10 @@ function seToggleVal(st, key){
   const p = (st.params || {});
   return (p[key] === undefined || p[key] === null) ? !!SE_TOGGLE_DEF[key] : !!p[key];
 }
-function seDefsBySection(){
+function seDefsBySection(st){
   const out = [];
   seFieldDefs().forEach(f => {
+    if (st && !seFieldUsedByStrategy(st, f)) return;
     let sec = out.find(x => x.title === f.section);
     if (!sec){ sec = {title: f.section, fields: []}; out.push(sec); }
     sec.fields.push(f);
@@ -21567,7 +21622,7 @@ function seRenderFields(){
   const tspec = seTrailSpec();
   const side = stratSideOf(st);      // #6874: 매수/매도 전략에 맞는 칸만 보여 준다
   let html = "";
-  seDefsBySection().forEach(sec => {
+  seDefsBySection(st).forEach(sec => {
     if (side === "sell" && (sec.title === "진입 · 매수" || sec.title === "분할 매수")) return;
     if (side === "buy" && sec.title === "손절 · 익절") return;
     html += `<div class="se-sec"><div class="se-sec-h">${esc(sec.title)}</div><div class="se-grid">` +
@@ -21615,6 +21670,11 @@ function seRenderFields(){
     }
     html += `</div>`;
   });
+  // #6905·#6998: EZTP 전략 — 쓰지 않는 기본 파라미터는 숨기고, 짧은 배지로만 알린다(자세한 설명은 마우스오버 툴팁).
+  //   매도 전략에서는 '진입 · 매수' 섹션이 숨겨지므로 섹션 밖에 둬서 매수·매도 모두에서 보이게 한다.
+  if (isEztpStrategy(st)){
+    html += `<div class="se-ez-unused" id="seEztpUnusedNote" title="EZTP 프리셋 전략은 조건식(조건식 탭)의 조건 줄만으로 매수·매도를 판단합니다. 거래량 배수·돌파 상승률·돌파 확인 일수는 계산에 쓰지 않아 칸을 숨겼습니다(저장된 값은 그대로 보존).">기본 파라미터 사용 안 함</div>`;
+  }
   host.innerHTML = html;
   // #6874: 큰 금액 입력 중 자동 콤마 + 만/억 보조 표기 갱신
   host.querySelectorAll("input[data-sesep]").forEach(el => {
@@ -21672,8 +21732,9 @@ function seValidate(st){
   const add = m => { if (!errs.includes(m)) errs.push(m); };
   const nm = String(st.name == null ? "" : st.name).trim();
   if (!nm) add("전략 이름을 입력해 주세요.");
-  else if (nm.length > 30) add("전략 이름은 30자 이하로 적어 주세요.");
+  else if (nm.length > 120) add("전략 이름은 120자 이하로 적어 주세요.");
   seFieldDefs().forEach(f => {
+    if (!seFieldUsedByStrategy(st, f)) return;
     const v = seGetVal(st, f);
     if (v === null || v === undefined || v === "" || !isFinite(Number(v))){ add(`${f.label} 값은 숫자로 적어 주세요.`); return; }
     const x = Number(v);
@@ -21712,7 +21773,7 @@ function seEntries(st){
   const out = [];
   out.push({key: "name", label: "전략 이름", text: String(st.name == null ? "" : st.name)});
   out.push({key: "enabled", label: "전략 사용", text: st.enabled !== false ? "켜짐" : "꺼짐"});
-  seFieldDefs().forEach(f => out.push({key: f.scope + ":" + f.key, label: f.label, text: seText(seGetVal(st, f), f.unit)}));
+  seFieldDefs().forEach(f => { if (!seFieldUsedByStrategy(st, f)) return; out.push({key: f.scope + ":" + f.key, label: f.label, text: seText(seGetVal(st, f), f.unit)}); });
   ["session_start", "session_end"].forEach(k => out.push({key: k, label: k === "session_start" ? "매수 시작" : "매수 종료", text: String(st[k] || "—")}));
   out.push({key: "split_dir", label: "분할 배치 방향", text: ((st.params || {}).split_dir === "both") ? "위아래" : "아래로"});
   out.push({key: "ladder", label: "익절 래더", text: seLadderText((st.params || {}).ladder)});
@@ -21861,7 +21922,7 @@ function seDupStrategy(sid){
   seCollect();
   const cp = JSON.parse(JSON.stringify(list[i]));
   cp.id = "st_" + Date.now().toString(36) + Math.floor(Math.random() * 90 + 10);
-  cp.name = String((list[i].name || list[i].id) + " 복사").slice(0, 30);
+  cp.name = String((list[i].name || list[i].id) + " 복사").slice(0, 120);
   cp.enabled = false;
   list.splice(i + 1, 0, cp);
   SE.list = list; SE.sel = cp.id; SE.selCond = null;
@@ -23971,7 +24032,7 @@ function seSetTab(tab){
   if ($("ceCondName")) {
     $("ceCondName").addEventListener("input", () => {
       const st = ceStrategy(); if (!st) return;
-      st.name = String($("ceCondName").value || "").slice(0, 30);
+      st.name = String($("ceCondName").value || "").slice(0, 120);
       ceMarkDirty("전략명 수정됨 — 저장을 눌러 반영하세요");
     });
   }
