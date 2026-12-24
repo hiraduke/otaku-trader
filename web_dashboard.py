@@ -5256,13 +5256,19 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
     lines = {}
     if plan and plan.get("limit_px"):
         lines["entry"] = {"price": _float(plan["limit_px"]), "label": f"진입 지정가 {_int(plan['limit_px']):,}원",
-                          "date": plan.get("trade_date")}
+                          "date": plan.get("trade_date"),
+                          # #6835·#6836·#6839: 우측 라벨 출처 약칭·툴팁용 — 이 예정선을 낸 전략
+                          "strategy": _grp_code,
+                          "strategy_name": (catalog.get("default_name")("buy", _grp_code)
+                                            if callable(catalog.get("default_name")) else "") or "",
+                          "note": str(plan.get("note") or "")}
         if plan.get("upper_prev"):
             lines["upper"] = {"price": _float(plan["upper_prev"]),
                               "label": f"전일 볼린저 상단 {_int(plan['upper_prev']):,}원"}
     if pos and _int(pos.get("qty")) > 0:
         lines["avg"] = {"price": _float(pos.get("avg_price")),
-                        "label": f"평단 {_int(pos.get('avg_price')):,}원"}
+                        "label": f"평단 {_int(pos.get('avg_price')):,}원",
+                        "qty": _int(pos.get("qty"))}
         if pos.get("stop_px"):
             # #4597: 우측 손절 라벨에 평단 대비 몇 % 마이너스인지(-4% 손절) 표시하기 위한 비율
             _sp_px = _float(pos["stop_px"])
@@ -5297,6 +5303,7 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
         "market_basis": "KRX 정규장 일봉", "live_today": bool(live_today),
         "live_today_src": (live_today or {}).get("src") or "",
         "tf": tf, "bars": bars, "ind": ind,
+        "symbol_strategy": _grp_code,
         "markers": {"buys": buys, "sells": sells, "unfilled": unfilled, "by_mode": by_mode},
         "lines": lines,
         "position": ({"qty": _int(pos.get("qty")), "avg_price": _float(pos.get("avg_price")),
@@ -8308,10 +8315,10 @@ body.real-mode .topbar{border-bottom-color:var(--amber-line)}
 .mord-st.reject{background:#2a2114;color:var(--amber-text);border:1px solid var(--amber-line)}
 .warn-line{display:block;margin-top:5px;padding:6px 8px;border:1px solid var(--amber-line);border-radius:6px;background:var(--amber-bg);color:var(--amber-text);font-size:12.5px;line-height:1.5}
 /* (1) 우측 3단 — 체결정보(왼쪽) + 호가 주문(오른쪽) 나란히 · 로그/잔고는 합산 폭에 칼정렬 · (5) 좌측 사이드바 확대 */
-.hts-grid{grid-template-columns:284px minmax(0,1fr) 460px}
-@media (max-width:1500px){.hts-grid{grid-template-columns:284px minmax(0,1fr) 460px}}
+.hts-grid{grid-template-columns:284px minmax(0,1fr) 484px}
+@media (max-width:1500px){.hts-grid{grid-template-columns:284px minmax(0,1fr) 484px}}
 @media (max-width:1280px){.hts-grid{grid-template-columns:258px minmax(0,1fr) 434px}}
-@media (min-width:1560px){.hts-grid{grid-template-columns:306px minmax(0,1fr) 488px}}
+@media (min-width:1560px){.hts-grid{grid-template-columns:306px minmax(0,1fr) 512px}}
 @media (max-width:1500px){.mid-row{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}}
 @media (max-width:1280px){.mid-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media (max-width:1100px){.mid-row{grid-template-columns:minmax(0,1fr)}}
@@ -8320,13 +8327,16 @@ body.real-mode .topbar{border-bottom-color:var(--amber-line)}
 @media (max-width:1100px){body{overflow:auto} main{height:auto;flex:0 0 auto;min-height:auto}.hts-grid{grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"left" "mid" "chart" "right";height:auto}}
 .right-mid{display:flex;gap:4px;align-items:stretch;flex:1.75 0 245px;min-height:392px;min-width:0}
 .right-mid>.order-panel{flex:1 1 auto;min-width:0;min-height:0;flex-shrink:1}
-.right-mid>.tape-panel#tapeBox{flex:0 0 128px;width:128px;min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:8px;background:#0f141a;overflow:hidden}
-@media (max-width:1280px){.right-mid>.tape-panel#tapeBox{flex-basis:112px;width:112px}}
+.right-mid>.tape-panel#tapeBox{flex:0 0 152px;width:152px;min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:8px;background:#0f141a;overflow:hidden}
+@media (max-width:1280px){.right-mid>.tape-panel#tapeBox{flex-basis:134px;width:134px}}
 .tape-title{flex:0 0 auto;padding:6px 8px;font-size:12px;color:#9fb0c4;letter-spacing:.4px;border-bottom:1px solid var(--line2);background:#12181f}
 .tape-box{font-size:12.5px}
 .tape-sum{padding:6px 8px;gap:2px}
-.tape-sum>div{line-height:18px}
-.tape-head{padding:4px 8px;font-size:12px}
+/* #6835: 누적거래량 숫자가 길어도 잘리지 않게 — 한 줄에서 넘치면 다음 줄로 넘김 */
+.tape-sum>div{line-height:18px;flex-wrap:wrap;column-gap:4px;row-gap:0}
+.tape-sum span,.tape-sum b{white-space:nowrap}
+.tape-head{padding:4px 8px;font-size:12px;gap:4px}
+.tape-head span{white-space:nowrap}
 .tape-row{height:20px;line-height:20px;padding:0 8px;grid-template-columns:1.2fr .9fr;font-size:12.5px;border-bottom:1px solid #11161d}
 .tape-row b{font-weight:500}
 .tape-row.buy,.tape-row.buy b{color:#d4909c}
@@ -8839,6 +8849,17 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .strat-vtab.active{background:#161e19;border-left-color:var(--accent)!important}
 /* (10) 차트 말풍선 #3216·#3217 판넬 (차트 위에 뜨는 반투명 박스) */
 .ch-marker-bubble{position:absolute;z-index:9;min-width:230px;max-width:440px;background:rgba(13,17,23,.95);border:1px solid rgba(160,180,210,.34);border-radius:6px;padding:5px 7px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
+/* #6835·#6836·#6839: 차트 우측 라벨 마우스오버 툴팁 — 전체 전략명·조건·가격 */
+.ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(13,17,23,.96);border:1px solid rgba(160,180,210,.36);border-radius:6px;padding:6px 8px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
+.ch-guide-tip .gt-row + .gt-row{margin-top:5px;padding-top:5px;border-top:1px solid #1e2833}
+.ch-guide-tip .gt-h{display:flex;align-items:center;gap:6px}
+.ch-guide-tip .gt-h b{font-weight:600;color:#eef3f9}
+.ch-guide-tip .gt-row.sell .gt-h b{color:#ff9aa5}
+.ch-guide-tip .gt-h .gt-a{display:inline-block;padding:0 4px;border-radius:3px;border:1px solid var(--line2);color:#b9c6d6;font-size:11px;line-height:1.5}
+.ch-guide-tip .gt-h .gt-p{margin-left:auto;color:#eef3f9;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ch-guide-tip .gt-s{color:#c9d4e0;margin-top:1px}
+.ch-guide-tip .gt-d{color:#8f9db0;font-size:11.5px;margin-top:1px}
+.ch-guide-tip .gt-c{color:#9fb0c4;font-size:11.5px;margin-top:2px;white-space:normal;word-break:break-word}
 .ch-marker-bubble.buy{border-color:rgba(255,93,108,.55)}
 .ch-marker-bubble.sell{border-color:rgba(92,157,255,.55)}
 .ch-marker-bubble .cb-title{display:flex;align-items:center;gap:5px;font-size:12.5px;letter-spacing:.2px;margin-bottom:2px}
@@ -9603,6 +9624,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <div class="chart-empty" id="chartEmpty" hidden></div>
         <div class="ch-info ch-info-float" id="chHover" hidden><span class="hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
         <div class="ch-marker-bubble" id="chMarkerBubble" hidden></div>
+        <div class="ch-guide-tip" id="chGuideTip" hidden></div>
       </div>
       <div class="ch-marker-pop" id="chMarkerBox" hidden></div>
       <div class="toolbar chart-foot">
@@ -14826,8 +14848,88 @@ function applyChartDragZoom(d0, ev){
 }
 /* #4589~#4591·#4593~#4595·#4597: 차트 우측 가격축 라벨 도우미 — 같은 가격은 합치고(평단·진입), 겹치면 최소 간격으로 밀어낸다 */
 const CHART_AXIS_TEXT_DX = 14;            // #5555: 오른쪽 가격축 숫자·라벨을 한 글자 폭만큼 뒤(오른쪽)로 — 왼쪽 숫자 잘림 방지
-const CHART_GUIDE_TRI = 4.5;              // #5555·#5681: 익절·평단·손절 라벨 앞 작은 삼각형(◂) 반지름
-const CHART_GUIDE_KIND_ORDER = {avg: 0, entry: 1, upper: 2, stop: 3, target: 4};
+const CHART_GUIDE_TRI = 4.5;              // #5555·#5681: 라벨 앞 작은 삼각형(◂) 반지름
+// #6835·#6836·#6839: 우측 라벨 종류 순서 — 평단 · 진입 예정선 · 미체결 예정선 · 매수 타점 · 매도 타점
+const CHART_GUIDE_KIND_ORDER = {avg: 0, entry: 1, pending: 2, buy: 3, sell: 4};
+/* #6835·#6836·#6839: 우측 라벨 출처 약칭(4~6자 이내) — 단타 · 눌림 · 돌파 · 거돌 · 순환 · 상따 · 수동 · AI명 */
+function chGuideIsAi(it){
+  const st = String((it && it.strategy) || "").toLowerCase();
+  return st === "ai" || !!(it && (it.source === "ai" || it.ai_name));
+}
+function chGuideAlias(it){
+  const st = String((it && it.strategy) || "").toLowerCase();
+  const name = String((it && (it.strategy_name || it.name || it.ai_name)) || "").trim();
+  const reason = String((it && (it.reason || it.note || "")) || "").trim();
+  if (chGuideIsAi(it)) return (String((it && (it.ai_name || name)) || "AI").trim().slice(0, 4)) || "AI";
+  const tag = (name.match(/전략(?:매수|매도)\[\s*([^\[\]]+?)\s*\]/) || reason.match(/전략(?:매수|매도)\[\s*([^\[\]]+?)\s*\]/));
+  let label = String(tag ? tag[1] : name).trim();
+  if (label === "이전 기록") label = "";              // 전략명이 없는 옛 기록은 사유(reason)에서 찾는다
+  const hay = label || reason;                        // 출처 약칭은 전략명을 먼저 보고, 없을 때만 사유를 본다
+  if (st === "manual" || /수동|외부/.test(label + " " + reason) || /^manual$/i.test(label)) return "수동";
+  if (/상따/.test(hay)) return "상따";
+  if (/눌림|스윙눌/.test(hay)) return "눌림";
+  if (/순환/.test(hay)) return "순환";
+  if (/거래대금|거돌/.test(hay)) return "거돌";
+  if (/단타|scalp/i.test(hay) || st === "scalp") return "단타";
+  if (/돌파|확정/.test(hay)) return "돌파";
+  if (/^(swing|buy|sell)$/i.test(label)) return "스윙";
+  if (label && !/^(익절|손절|청산|매도|매수)/.test(label) && !/[+%]/.test(label)){
+    const w = label.replace(/^(스윙|단타)\s*/, "").replace(/[()]/g, "").replace(/\s+/g, "").trim();
+    if (w) return w.slice(0, 4);
+  }
+  return st === "scalp" ? "단타" : "스윙";
+}
+function chGuideFullName(it){
+  const st = String((it && it.strategy) || "").toLowerCase();
+  if (chGuideIsAi(it)){
+    const nm = String((it && (it.ai_name || it.strategy_name || it.name)) || "").trim();
+    return nm ? ("AI 직원 · " + nm) : "AI 직원";
+  }
+  const nm = String((it && (it.strategy_name || it.name)) || "").trim();
+  if (nm && nm !== "이전 기록") return nm;
+  if (st === "manual") return String((it && it.side) || "buy") === "sell" ? "수동 매도" : "수동 매수";
+  return st === "scalp" ? "단타" : "스윙";
+}
+function guideHitTest(mx, my){
+  const g = CH._geom; if (!g || !g.guideLabels || !g.guideLabels.length) return null;
+  const axisX0 = g.panM.x + g.panM.w;
+  if (mx < axisX0 - 2) return null;
+  let best = null, bestD = 1e9;
+  g.guideLabels.forEach((lb, i) => {
+    const cy = lb.y - 4;                       // 라벨 글자 세로 가운데(기준선 y-4)
+    if (my < lb.y - 12 || my > lb.y + 4) return;
+    const d = Math.abs(my - cy);
+    if (d < bestD){ bestD = d; best = i; }
+  });
+  return best;
+}
+function chGuideTipHtml(lb){
+  if (!lb || !lb.items || !lb.items.length) return "";
+  return lb.items.map(it => {
+    const sc = it.side === "sell" ? "sell" : "buy";
+    return `<div class="gt-row ${sc}">` +
+      `<div class="gt-h"><b>${esc(it.title || "")}</b><span class="gt-a">${esc(it.alias || "")}</span>` +
+      `<span class="gt-p">${px(Math.round(Number(lb.price) || 0))}원</span></div>` +
+      (it.full ? `<div class="gt-s">${esc(it.full)}</div>` : "") +
+      (it.detail ? `<div class="gt-d">${esc(it.detail)}</div>` : "") +
+      (it.cond && it.cond !== it.full ? `<div class="gt-c">조건 · ${esc(String(it.cond).slice(0, 160))}</div>` : "") +
+      "</div>";
+  }).join("");
+}
+function paintGuideTip(idx){
+  const box = $("chGuideTip"); if (!box) return;
+  const g = CH._geom;
+  const lb = (g && idx != null && g.guideLabels) ? g.guideLabels[idx] : null;
+  if (!lb || !lb.items || !lb.items.length){ box.hidden = true; box.innerHTML = ""; return; }
+  box.innerHTML = chGuideTipHtml(lb);
+  box.hidden = false;
+  const bw = box.offsetWidth || 240, bh = box.offsetHeight || 60;
+  let left = (g.panM.x + g.panM.w) - bw - 14;
+  if (left < 4) left = 4;
+  let top = Math.max(4, Math.min((g.H || 0) - bh - 4, (lb.y - 4) - bh / 2));
+  box.style.left = Math.round(left) + "px";
+  box.style.top = Math.round(top) + "px";
+}
 function chartGuideGroups(guides){
   const byKey = new Map(), out = [];
   (guides || []).forEach(gv => {
@@ -14840,10 +14942,8 @@ function chartGuideGroups(guides){
   out.forEach(grp => {
     grp.items.sort((a, b) => (CHART_GUIDE_KIND_ORDER[a.kind] != null ? CHART_GUIDE_KIND_ORDER[a.kind] : 9) - (CHART_GUIDE_KIND_ORDER[b.kind] != null ? CHART_GUIDE_KIND_ORDER[b.kind] : 9));
     const sufs = [];
-    grp.items.forEach(gv => { const s = String(gv.suffix || "").trim(); if (s && !sufs.includes(s)) sufs.push(s); });
-    // 같은 가격에 '진입'과 '1차/2차 진입'이 함께 겹치면 '진입' 하나만 남긴다 (예: 21,400 (평단·진입))
-    const _flatSufs = sufs.includes("진입") ? sufs.filter(s => !/^[12]차 진입$/.test(s)) : sufs;
-    grp.suffix = _flatSufs.join("·");
+    grp.items.forEach(gv => { const s = String(gv.alias || gv.suffix || "").trim(); if (s && !sufs.includes(s)) sufs.push(s); });
+    grp.suffix = sufs.join("·");
     grp.kind = grp.items[0].kind || "";
     grp.color = grp.items[0].color || grp.color || "#c9a86a";
   });
@@ -14980,9 +15080,9 @@ function drawChart(){
   CH._geom = {slot, bw, plotW, N, panM, panV, panR, PL, PR, W, H, vs};
 
   const hi = Math.max(...bars.map(b=>b.h), ...(o.entry&&d.lines.entry?[d.lines.entry.price]:[]),
-                     ...(o.cost&&d.lines.target1?[d.lines.target1.price]:[]),
                      ...(o.cost&&d.lines.avg?[d.lines.avg.price]:[]));
-  const lo = Math.min(...bars.map(b=>b.l), ...(o.cost&&d.lines.stop?[d.lines.stop.price]:[]));
+  const lo = Math.min(...bars.map(b=>b.l), ...(o.cost&&d.lines.avg?[d.lines.avg.price]:[]),
+                     ...(o.entry&&d.lines.entry?[d.lines.entry.price]:[]));
   const pad = (hi-lo)*0.06 || hi*0.02 || 1;
   // v2.0.3: 우측 Y축 세로 드래그 — 가격 세로 폭(CH.yScale) 확대·축소 · 더블클릭 자동 맞춤(1.0)
   const ys = Math.max(0.3, Math.min(6, Number(CH.yScale || 1)));
@@ -14999,45 +15099,105 @@ function drawChart(){
   [panR, panM, panV].forEach(p=>{ if(p.h>0) g.fillRect(p.x, p.y, p.w, p.h); });
   g.strokeStyle = "#1e242c"; g.lineWidth = 1;
   g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+  // #6835·#6836·#6839: 우측 가격축 라벨 — 설정에 박아 둔 고정 예정가(+7·+12·+18·+25% 익절 · -4.2% 손절) 라벨은 없앤다.
+  //   실제로 켜 둔(계좌 모드·전략 체크 필터를 통과한) 전략·AI·수동의 매수·매도 타점과 예정선만
+  //   출처 약칭(단타·눌림·돌파·수동 …, 4~6자)으로 표시하고, 전체 전략명·조건은 마우스오버 툴팁으로 보여 준다.
   const guides = [];
-  const GUIDE_SUFFIX = {entry: "진입", upper: "상단", avg: "평단", stop: "손절", target: "익절"};
-  const addGuide = (key, color, kind, suffix) => {
-    const ln = d.lines && d.lines[key]; if (!ln || !ln.price) return;
-    guides.push({price: ln.price, color, kind: kind || key, suffix: suffix || GUIDE_SUFFIX[kind || key] || "",
-                 label: ln.label || ""});
+  const guideHidden = gv => {
+    if (!gv || !gv.srcd) return false;
+    if (gv.mode && CH.modes && CH.modes[gv.mode] === false) return true;
+    if (gv.ai && CH.ai === false) return true;
+    return !!(CH.strats && CH.strats[gv.strategy || "swing"] === false);
   };
-  if (o.entry && d.lines.entry) addGuide("entry", "#7fa6d4", "entry", "진입");
-  if (o.entry && d.lines.upper) addGuide("upper", "#8f9bb0", "upper", "상단");
-  // #2468: 분할 매수 다중 라벨 — (1차 진입) / (2차 진입)
-  ["entry1", "entry2"].forEach((k, i) => {
-    if (d.lines && d.lines[k]) addGuide(k, i === 0 ? "#7fa6d4" : "#6f97c4", "entry", (i === 0 ? "1차" : "2차") + " 진입");
-  });
-  if (o.cost && d.lines.avg) addGuide("avg", "#86bfa8", "avg", "평단");
-  if (o.cost && d.lines.stop) {
-    // #4597: 손절선 우측 라벨에도 평단 대비 -N% 를 붙인다 (서버가 계산한 pct 우선, 없으면 평단에서 계산)
-    const _ln = d.lines.stop;
-    let _sp = (_ln.pct != null) ? Number(_ln.pct) : NaN;
-    if (!isFinite(_sp)){
-      const _avgp = d.lines.avg ? Number(d.lines.avg.price) : 0;
-      if (_avgp > 0 && Number(_ln.price) > 0) _sp = (Number(_ln.price) / _avgp - 1) * 100;
-    }
-    const _spTxt = isFinite(_sp) ? ((_sp > 0 ? "+" : "") + (Math.round(_sp * 10) / 10) + "% ") : "";
-    addGuide("stop", "#5c9dff", "stop", _spTxt + "손절");
+  const addGuide = (gv) => {
+    if (!gv || !(Number(gv.price) > 0) || guideHidden(gv)) return;
+    gv.price = Number(gv.price);
+    gv.alias = String(gv.alias || "").trim() || "전략";
+    gv.suffix = gv.alias;
+    guides.push(gv);
+  };
+  const _barIdxOf = dt => { const k = bars.findIndex(b => b.d === dt); return k < 0 ? null : k; };
+  // 1) 진입 지정가 예정선 — 지금 활성화된 전략(진입가 체크 · 전략 필터)의 예정 매수선
+  if (o.entry && d.lines && d.lines.entry && d.lines.entry.price){
+    const ln = d.lines.entry;
+    const st = ln.strategy || d.symbol_strategy || "swing";
+    const src = {strategy: st, strategy_name: ln.strategy_name || "", reason: ln.note || ""};
+    addGuide({price: ln.price, color: "#7fa6d4", kind: "entry", side: "buy", srcd: true, strategy: st,
+              alias: chGuideAlias(src), full: chGuideFullName(src), title: "진입 지정가 예정선",
+              detail: "진입 지정가 " + px(Math.round(Number(ln.price))) + "원" + (ln.date ? " · " + String(ln.date) : ""),
+              cond: String(ln.note || ""), label: ln.label || ""});
   }
-  if (o.cost) ["target1","target2","target3","target4"].forEach(k => {
-    const ln = d.lines && d.lines[k]; if (!ln || !ln.price) return;
-    const mp = /([+-]?[\d.]+)\s*%/.exec(ln.label || "");
-    const pctTxt = mp ? ("+" + mp[1].replace(/^\+/, "") + "%") : "";
-    addGuide(k, "#ef4444", "target", (pctTxt ? pctTxt + " " : "") + "익절");
+  // 2) 평단 — 지금 보유 중인 실제 매수 평균(고정 예정가 아님)
+  if (o.cost && d.lines && d.lines.avg && d.lines.avg.price){
+    const ln = d.lines.avg;
+    addGuide({price: ln.price, color: "#86bfa8", kind: "avg", side: "buy", alias: "평단",
+              full: "보유 평단", title: "보유 평단",
+              detail: "평단 " + px(Math.round(Number(ln.price))) + "원" + (ln.qty ? " · " + px(Math.round(Number(ln.qty))) + "주" : ""), cond: ""});
+  }
+  // 3) 미체결 주문 예정선 — 활성 모드·전략의 실제 접수 중 주문만(실패·거부·취소 제외), 출처·방향·모드별 최근 1건
+  // 4) 매수·매도 타점 — 활성 모드·전략 필터를 통과한 지금 보이는 구간의 체결 타점, 출처·방향별 최근 1건
+  const _GUIDE_ORDER_LIVE = /^(SENT|접수|주문접수|부분체결|PENDING|OPEN|sent|pending|open|partial)$/;
+  const _gPending = new Map(), _gRecent = new Map();
+  const _gMkByMode = (d.markers && d.markers.by_mode) || {};
+  Object.keys(_gMkByMode).forEach(mkMode => {
+    if (CH.modes && CH.modes[mkMode] === false) return;
+    const mm = _gMkByMode[mkMode] || {};
+    (mm.unfilled || []).forEach(it => {
+      const p = Number(it.price); if (!(p > 0)) return;
+      if (!_GUIDE_ORDER_LIVE.test(String(it.status || "").trim())) return;
+      if (it.fail_text || /실패|거부|취소|불가|error|fail/i.test(String(it.status || "") + " " + String(it.reason || ""))) return;
+      const side = String(it.side || "").toLowerCase() === "sell" ? "sell" : "buy";
+      const st = it.strategy || "swing";
+      const rec = Object.assign({}, it, {mode: mkMode, side, strategy: st, srcd: true, ai: chGuideIsAi(it)});
+      if (guideHidden(rec)) return;
+      const alias = chGuideAlias(rec);
+      const key = [mkMode, side, alias].join("|");
+      const tk = String(it.ts || it.date || "");
+      const prev = _gPending.get(key);
+      if (!prev || tk >= prev._tk) _gPending.set(key, Object.assign(rec, {_tk: tk, _alias: alias, _mode: mkMode, _side: side}));
+    });
+    [["buys", "buy"], ["sells", "sell"]].forEach(([arrKey, side]) => {
+      (mm[arrKey] || []).forEach(it => {
+        const p = Number(it.price); if (!(p > 0)) return;
+        if (_barIdxOf(it.date) == null) return;              // 지금 보이는 봉 구간의 타점만
+        const st = it.strategy || "swing";
+        const rec = Object.assign({}, it, {mode: mkMode, side, strategy: st, srcd: true, ai: chGuideIsAi(it)});
+        if (guideHidden(rec)) return;
+        const alias = chGuideAlias(rec);
+        const key = [side, alias].join("|");
+        const tk = String(it.ts || it.date || "");
+        const prev = _gRecent.get(key);
+        if (!prev || tk >= prev._tk) _gRecent.set(key, Object.assign(rec, {_tk: tk, _alias: alias, _mode: mkMode, _side: side}));
+      });
+    });
+  });
+  _gPending.forEach(it => {
+    const isSell = it._side === "sell", alias = it._alias;
+    addGuide({price: Number(it.price), color: isSell ? "#ef4444" : "#7fa6d4", kind: "pending", side: it._side,
+              srcd: true, strategy: it.strategy, mode: it._mode, ai: it.ai, alias,
+              full: chGuideFullName(it), title: isSell ? "매도 예정선 · 미체결" : "매수 예정선 · 미체결",
+              detail: (isSell ? "매도" : "매수") + " 예정 " + px(Math.round(Number(it.price))) + "원 · " + px(Math.round(Number(it.qty) || 0)) + "주" + (it.status ? " · " + it.status : ""),
+              cond: String(it.reason || "")});
+  });
+  _gRecent.forEach(it => {
+    const isSell = it._side === "sell", alias = it._alias;
+    const sellLbl = (typeof sellMarkerLabel === "function") ? sellMarkerLabel(it) : "매도";
+    const isTp = isSell && sellLbl === "익절";
+    const col = isSell ? (isTp ? "#ef4444" : "#5c9dff") : "#f1f5f9";
+    addGuide({price: Number(it.price), color: col, kind: isSell ? "sell" : "buy", side: it._side,
+              srcd: true, strategy: it.strategy, mode: it._mode, ai: it.ai, alias,
+              full: chGuideFullName(it), title: isSell ? ("매도 타점 · " + sellLbl) : "매수 타점",
+              detail: (isSell ? "매도" : "매수") + " 체결 " + px(Math.round(Number(it.price))) + "원 · " + px(Math.round(Number(it.qty) || 0)) + "주" +
+                      (it.ts ? " · " + String(it.ts).replace("T", " ").slice(5, 16) : "") + (CH_MODE_LABELS[it._mode] ? " · " + CH_MODE_LABELS[it._mode] : ""),
+              cond: String(it.reason || "")});
   });
   const lastClose0 = bars[N-1] ? bars[N-1].c : null;
   const lastClose = lastClose0;
   const isNear = p => !!lastClose0 && Math.abs(p / lastClose0 - 1) <= 0.01;
-  // #4605: 현재가가 손절·익절선에서 1% 이내(|현재가-선가|/선가 <= 0.01)면 그 라벨이 반짝인다
+  // #4605: 현재가가 타점·예정선에 1% 이내(|현재가-선가|/선가 <= 0.01)면 그 라벨이 반짝인다
   const isNearPx = p => !!lastClose0 && Number(p) > 0 && Math.abs(lastClose0 - Number(p)) / Number(p) <= 0.01;
-  const guideNear = gv => (gv.kind === "stop" || gv.kind === "target") ? isNearPx(gv.price) : isNear(gv.price);
-  // #4589~#4591·#4593~#4595·#4597: 우측 축 라벨 — 같은 가격은 합치고(평단·진입) 모든 익절 래더·손절에 % 를 붙여 표시,
-  //   라벨을 가격 순서대로 먼저 배치(겹치면 20px 간격으로 밀기)하고 눈금 숫자는 그 자리를 비워 겹치지 않게 한다
+  const guideNear = gv => (gv.kind === "buy" || gv.kind === "sell" || gv.kind === "pending") ? isNearPx(gv.price) : isNear(gv.price);
+  // #4589~#4591·#4593~#4595·#4597: 우측 축 라벨 — 같은 가격은 합치고(평단·진입·출처 약칭) 라벨을 가격 순서대로 먼저 배치(겹치면 20px 간격으로 밀기)
   const guideGroups = chartGuideGroups(guides);
   const _axisLabels = [];
   guideGroups.forEach(grp => {
@@ -15045,7 +15205,7 @@ function drawChart(){
     if (y < panM.y-2 || y > panM.y+panM.h+2) return;
     const near = grp.items.some(gv => guideNear(gv));
     _axisLabels.push({
-      price: grp.price, rawY: y, color: grp.color, near: near, kind: grp.kind,
+      price: grp.price, rawY: y, color: grp.color, near: near, kind: grp.kind, items: grp.items,
       y: Math.max(panM.y + 9, Math.min(panM.y + panM.h - 1, Math.round(y) + 4)),
       text: px(Math.round(grp.price)) + (grp.suffix ? ` (${grp.suffix})` : ""),
     });
@@ -15147,7 +15307,7 @@ function drawChart(){
     }
     g.globalAlpha = lb.near ? blinkA : 0.92;
     // #4611: 근접 반짝임 라벨 글자색 — 익절은 밝은 노랑 · 손절은 밝은 빨강 (선 색은 그대로 #4585)
-    const nearColor = lb.kind === "stop" ? "#ff8f9a" : "#ffe6a8";
+    const nearColor = lb.kind === "sell" ? "#ff8f9a" : "#ffe6a8";
     g.fillStyle = lb.near ? nearColor : lb.color;
     if (lb.near){ g.shadowColor = nearColor; g.shadowBlur = 6; }
     // #5555·#5681·#5682: 기준 가격 라벨 바로 앞 작은 왼쪽 삼각형(◂) — 뾰족한 끝(tx)이 차트(가격 높이)를 향하고 밑변은 라벨 숫자 쪽
@@ -15171,7 +15331,10 @@ function drawChart(){
     g.restore();
   });
   if (CH._geom) CH._geom.guideLabels = _axisLabels.map((lb, i) => ({price: lb.price, text: lb.text,
-    rawY: Math.round(lb.rawY), y: Math.round(_axisYs[i]), triX: panM.x + panM.w + 4, triY: Math.round(_axisYs[i] - 4), color: lb.color}));
+    rawY: Math.round(lb.rawY), y: Math.round(_axisYs[i]), triX: panM.x + panM.w + 4, triY: Math.round(_axisYs[i] - 4), color: lb.color,
+    kind: lb.kind,
+    items: (lb.items || []).map(it => ({title: it.title || "", alias: it.alias || "", full: it.full || "", detail: it.detail || "",
+                                         cond: it.cond || "", side: it.side || "", kind: it.kind || "", color: it.color || ""}))}));
   // #4605: 손절·익절선 근접 중에는 가벼운 주기 리드로우로 반짝임 — 근접이 끝나거나 다른 화면이면 타이머를 정리한다
   if (nearGuide && page === "main"){
     if (!window.__guideBlinkT){
@@ -15372,6 +15535,24 @@ function drawChart(){
   g.strokeStyle = "#1e242c";
   g.beginPath(); g.moveTo(panV.x, panV.y); g.lineTo(panV.x+panV.w, panV.y); g.stroke();
   g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign="left";
+  const VY = v => panV.y + panV.h - (v/maxV)*panV.h;
+  // #6835: '100억 기준' 글자가 거래대금 막대를 덮지 않도록 우측 가격축 여백에 작은 ◂ 삼각형과 함께 표시
+  const trLim = (bottom === "value" && o.trLine) ? Number(o.trLineValue != null ? o.trLineValue : 100) : null;
+  let trRef = null;
+  if (trLim != null && trLim < maxV){
+    const y = VY(trLim);
+    let ly = Math.round(y) + 4;
+    if (ly < panV.y + 9) ly = panV.y + 9;
+    if (ly > panV.y + panV.h - 1) ly = panV.y + panV.h - 1;
+    if (usedAxis.some(u => Math.abs(u - ly) < 15)){
+      for (const d of [15, -15, 30, -30, 45, -45]){
+        const c = ly + d;
+        if (c >= panV.y + 9 && c <= panV.y + panV.h - 1 && !usedAxis.some(u => Math.abs(u - c) < 15)){ ly = c; break; }
+      }
+    }
+    trRef = {y: y, ly: ly};
+    usedAxis.push(ly);
+  }
   for (let i=0;i<3;i++){
     const y = panV.y + panV.h*i/2;
     if (i>0){ g.beginPath(); g.moveTo(panV.x,y); g.lineTo(panV.x+panV.w,y); g.stroke(); }
@@ -15385,7 +15566,6 @@ function drawChart(){
     g.fillStyle = "#5f6d86";
     g.fillText(bottom==="value" ? v.toFixed(0)+"억" : (v/1e4).toFixed(0)+"만", panV.x+panV.w+6, ly);
   }
-  const VY = v => panV.y + panV.h - (v/maxV)*panV.h;
   bars.forEach((b,i)=>{
     const up = b.c >= b.o;                       // 위 캔들과 같은 기준(양봉=붉은색, 음봉=파란색)
     g.fillStyle = up ? "#d46a74" : "#6691c4";
@@ -15393,23 +15573,21 @@ function drawChart(){
     g.fillRect(bodyGeom(i).x0, y, bodyGeom(i).w, Math.max(1, Math.round(panV.y+panV.h-y)));
   });
   if (bottom==="value"){
-    if (o.trLine){
+    if (o.trLine && trRef){
       // v2.0.4 (12번): 거래대금 기준선 — 억 단위 사용자 입력값(trLineValue)을 즉시 반영
-      const lim = Number(o.trLineValue != null ? o.trLineValue : 100);
-      if (lim < maxV){
-        const y = VY(lim);
-        g.save(); g.strokeStyle = "#d3d9e2"; g.setLineDash([5,4]); g.lineWidth = 1;
-        g.beginPath(); g.moveTo(panV.x, y); g.lineTo(panV.x+panV.w, y); g.stroke();
-        g.setLineDash([]); g.fillStyle = "#d3d9e2"; g.font="12.5px ui-monospace,Menlo,monospace";
-        g.textAlign="right"; const ly = (panV.y+panV.h - y < 22) ? y - 19 : y - 5;
-        g.fillText(px(lim)+"억 기준", panV.x+panV.w-3, ly);
-        g.restore();
-      }
+      const y = trRef.y;
+      g.save(); g.strokeStyle = "#d3d9e2"; g.setLineDash([5,4]); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(panV.x, y); g.lineTo(panV.x+panV.w, y); g.stroke();
+      g.setLineDash([]); g.fillStyle = "#d3d9e2"; g.font = "12px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+      const ty = trRef.ly - 4, tx = panV.x + panV.w + 4;
+      g.beginPath(); g.moveTo(tx + CHART_GUIDE_TRI, ty - CHART_GUIDE_TRI); g.lineTo(tx, ty); g.lineTo(tx + CHART_GUIDE_TRI, ty + CHART_GUIDE_TRI); g.closePath(); g.fill();
+      g.fillText(px(trLim) + "억 기준", panV.x + panV.w + CHART_AXIS_TEXT_DX, trRef.ly);
+      g.restore();
     }
-    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="12.5px sans-serif";
+    g.fillStyle = "#6f7885"; g.textAlign = "left"; g.font = "12.5px sans-serif";
     g.fillText("거래대금", panV.x+4, panV.y+15);
   } else {
-    g.fillStyle = "#6f7885"; g.textAlign="left"; g.font="12.5px sans-serif";
+    g.fillStyle = "#6f7885"; g.textAlign = "left"; g.font = "12.5px sans-serif";
     g.fillText("거래량", panV.x+4, panV.y+15);
   }
 
@@ -16097,14 +16275,21 @@ function bindChartTouch(cv, o){
     const g0 = (typeof CH._geom !== "undefined") ? CH._geom : null;
     const v = CH.view || {start: 0, count: d.bars.length};
     const slot = (g0 && g0.slot > 0) ? g0.slot : plotW/v.count;
-    const i = Math.floor((ev.clientX-rect.left-(g0 && g0.PL != null ? g0.PL : PL))/slot);
+    const gx = ev.clientX - rect.left, gy = ev.clientY - rect.top;
+    const i = Math.floor((gx-(g0 && g0.PL != null ? g0.PL : PL))/slot);
     if (i<0 || i>=v.count){
-      if (CH.hover != null || CH.hoverMarker){ CH.hover=null; CH.my=null; CH.hoverMarker=null; paintMarkerBubble(null); paintChartInfo(null); drawChart(); }
+      // #6835·#6839: 오른쪽 가격축 라벨 위에 마우스를 올리면 전체 전략명·조건 툴팁
+      const hg = (typeof guideHitTest === "function") ? guideHitTest(gx, gy) : null;
+      if (CH.hover != null || CH.hoverMarker || CH.hoverGuide !== hg){
+        CH.hover=null; CH.my=null; CH.hoverMarker=null; CH.hoverGuide=hg;
+        paintMarkerBubble(null); paintChartInfo(null); paintGuideTip(hg); drawChart();
+      } else paintGuideTip(hg);
       return;
     }
     CH.hover = i;
-    CH.my = ev.clientY - rect.top;
-    const hm = (typeof markerHitTest === "function") ? markerHitTest(ev.clientX - rect.left, CH.my) : null;
+    CH.my = gy;
+    CH.hoverGuide = null; paintGuideTip(null);
+    const hm = (typeof markerHitTest === "function") ? markerHitTest(gx, CH.my) : null;
     CH.hoverMarker = hm;
     // #4078·#4079: 꺾쇠 포인트 위에서는 OHLC 대신 매수·매도 정보 줄만
     paintChartInfo(v.start + i, hm);
@@ -16112,7 +16297,7 @@ function bindChartTouch(cv, o){
     paintMarkerBubble(null);
     drawChart();
   });
-  cv.addEventListener("mouseleave", ()=>{ CH.hover=null; CH.my=null; CH.hoverMarker=null; paintMarkerBubble(null); paintChartInfo(null); drawChart(); });
+  cv.addEventListener("mouseleave", ()=>{ CH.hover=null; CH.my=null; CH.hoverMarker=null; CH.hoverGuide=null; paintMarkerBubble(null); paintChartInfo(null); paintGuideTip(null); drawChart(); });
   let rt=null;
   window.addEventListener("resize", ()=>{ clearTimeout(rt); rt=setTimeout(drawChart, 120); });
   // v2.0.5 PR-D2: 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌 · 탭 = 타점 상세
@@ -17828,10 +18013,11 @@ function drawSimChart(cv, box, S){
     const yRef = volTop + VOL_H - (refV / scaleMax) * (VOL_H - 14);
     g.save(); g.strokeStyle = "#c8a85a"; g.setLineDash([3, 3]); g.lineWidth = 1;
     g.beginPath(); g.moveTo(PL, yRef); g.lineTo(PL + plotW, yRef); g.stroke(); g.restore();
-    if (yRef > volTop + 18){
-      g.fillStyle = "#c8a85a"; g.font = "9px ui-monospace,Menlo,monospace"; g.textAlign = "left";
-      g.fillText(Math.round(refEok) + "억", PL + 3, yRef - 3);
-    }
+    // #6848: 기준선 글자가 거래대금 막대를 덮지 않도록 우측 여백으로 이동
+    g.save(); g.fillStyle = "#c8a85a"; g.font = "9.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
+    const ry = Math.max(volTop + 9, Math.min(volTop + VOL_H - 2, yRef + 3));
+    g.fillText(Math.round(refEok) + "억 기준", PL + plotW + 5, ry);
+    g.restore();
   }
   g.font = "9px ui-monospace,Menlo,monospace";
   g.fillStyle = "#627086"; g.textAlign = "left";

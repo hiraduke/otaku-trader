@@ -953,13 +953,16 @@ def t_ui_polish_static():
           and 'self._bal_last_try = {"live": 0.0, "real": 0.0}' in src and 'self._bal_err_log = {}' in src
           and 'String(a.error).slice(0, 30)' not in src and 'String(a.error).slice(0, 24)' not in src
           and 'sub.title = errTxt ? ("잔고조회 실패 상세: " + errTxt) : "";' in src, "")
-    check("#4589~#4591·#4593~#4595·#4597·#4605 + #5551·#5552·#5555·#5556·#5681·#5682 차트 우측 라벨 — 가로 점선 제거 · 같은 가격 통합(chartGuideGroups: 평단·진입) · 겹침 회피 20px(chartAxisLabelLayout) · 오른쪽 축 금액 한 글자 뒤로(+14px) · 라벨 앞 삼각형(◂) · 익절 래더 (+N% 익절) · 손절 (-N% 손절) · 손절/익절 1% 근접 반짝임+타이머 정리",
+    check("#6835·#6836·#6839 + #4589~#4591·#4593~#4595·#4597·#4605 + #5551·#5552·#5555·#5556·#5681·#5682 차트 우측 라벨 — 고정 예정가 라벨(+7·+25% 익절·손절) 제거 · 활성 전략·AI·수동 타점/예정선만 출처 약칭(chGuideAlias: 단타·눌림·돌파·수동) · 같은 가격 통합(chartGuideGroups) · 겹침 회피 20px(chartAxisLabelLayout) · 금액 +14px · 앞 삼각형(◂) · 마우스오버 툴팁(chGuideTipHtml·guideHitTest) · 1% 근접 반짝임+타이머 정리",
           'function chartGuideGroups(guides){' in src and 'function chartAxisLabelLayout(items, fixed, top, bot, gap){' in src
+          and 'function chGuideAlias(it){' in src and 'function chGuideFullName(it){' in src
+          and 'function guideHitTest(mx, my){' in src and 'function chGuideTipHtml(lb){' in src and 'function paintGuideTip(idx){' in src
+          and 'id=\"chGuideTip\"' in src and '.ch-guide-tip{position:absolute' in src
           and 'chartAxisLabelLayout(_axisLabels, [], panM.y + 9, panM.y + panM.h - 2, 20)' in src
           and 'const guideGroups = chartGuideGroups(guides);' in src
-          and 'sufs.includes("진입") ? sufs.filter(s => !/^[12]차 진입$/.test(s)) : sufs' in src
           and 'const isNearPx = p => !!lastClose0 && Number(p) > 0 && Math.abs(lastClose0 - Number(p)) / Number(p) <= 0.01;' in src
           and 'const CHART_AXIS_TEXT_DX = 14;' in src and 'const CHART_GUIDE_TRI = 4.5;' in src
+          and 'const CHART_GUIDE_KIND_ORDER = {avg: 0, entry: 1, pending: 2, buy: 3, sell: 4};' in src
           and 'g.fillText(px(Math.round(v)), panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
           and 'g.fillText(lb.text, panM.x+panM.w+CHART_AXIS_TEXT_DX, ly);' in src
           and 'g.moveTo(tx + CHART_GUIDE_TRI + 2, ty - CHART_GUIDE_TRI);' in src and 'g.lineTo(tx, ty);' in src
@@ -969,10 +972,12 @@ def t_ui_polish_static():
           and 'CHART_GUIDE_DASH' not in src
           and 'g.moveTo(panM.x, y); g.lineTo(panM.x+panM.w, y); g.stroke(); g.restore();' not in src
           and 'clearInterval(window.__guideBlinkT);' in src
-          and '_spTxt + "손절"' in src and 'lines["stop"] = {"price": _sp_px,' in src and '"pct": _sp_pct}' in src, "")
+          and 'GUIDE_SUFFIX' not in src and '_spTxt + "손절"' not in src
+          and 'lines["stop"] = {"price": _sp_px,' in src and '"pct": _sp_pct}' in src
+          and 'catalog.get("default_name")("buy", _grp_code)' in src, "")
     check("#4611·#4617·#4618·#4606·#4607 후속 — 반짝임 1초 주기·alpha 0.55~1.0(사라지지 않음)·익절 밝은 노랑 #ffe6a8·손절 밝은 빨강 #ff8f9a(선 색은 그대로) · 차트 밖 mouseleave 에서 캔들 정보 박스 숨김(최근 봉 폴백 없음) · 비교 표 시작 자본·수수료·세금 캡션 줄 제거",
           'const blinkA = nearGuide ? (0.775 + 0.225 * Math.sin(blinkPhase * Math.PI * 2)) : 1;' in src
-          and 'const nearColor = lb.kind === "stop" ? "#ff8f9a" : "#ffe6a8";' in src
+          and 'const nearColor = lb.kind === "sell" ? "#ff8f9a" : "#ffe6a8";' in src
           and 'g.globalAlpha = lb.near ? blinkA : 0.92;' in src and '}, 120);' in src
           and 'CH.hover != null' in src and 'chv.hidden = !(CH.hover != null)' in src
           and 'if (idx == null){\n    host.hidden = true; host.innerHTML = ""; host.classList.remove("mk-only");' in src

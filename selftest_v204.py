@@ -5297,7 +5297,7 @@ def t_ux_upgrade():
     try:
         pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.2)
         pg.evaluate(f"selectSymbol('{CODE}')"); time.sleep(2.0)
-        # --- (1) 레이아웃: 체결정보 + 호가 주문 · 로그/잔고 합산 폭 칼정렬 · 1920/1280 실측
+        # --- (1) 레이아웃: 체결정보 + 호가 주문 · 로그/잔고 합산 폭 칼정렬 · 1920/1280 실측 · #6835 체결정보 글자 잘림 점검
         meas = {}
         for vw, vh in ((1920, 1080), (1280, 1024)):
             pg.set_viewport_size({"width": vw, "height": vh}); time.sleep(0.8)
@@ -5306,24 +5306,44 @@ def t_ux_upgrade():
                 const r = el => el.getBoundingClientRect();
                 const tape = r(q('#tapeBox')), order = r(q('.order-panel')), chart = r(q('.chart-panel')),
                       log = r(q('.log-panel')), acct = r(q('.acct-panel')), cr = r(q('.col-right'));
+                // #6835: 긴 누적거래량 숫자도 잘리지 않는지 — 실제 값 대신 최대 자릿수 예시로 측정 후 복원
+                const accEl = document.getElementById('tapeAccVol');
+                const accPrev = accEl ? accEl.textContent : '';
+                if (accEl) accEl.textContent = '1,234,567,890';
+                const sumBox = q('.tape-sum'), head = q('.tape-head');
+                const accFit = accEl ? (accEl.scrollWidth <= accEl.clientWidth + 1
+                    && accEl.getBoundingClientRect().right <= sumBox.getBoundingClientRect().right + 1
+                    && sumBox.scrollWidth <= sumBox.clientWidth + 1) : false;
+                const sumOver = [...document.querySelectorAll('.tape-sum>div')].some(d => d.scrollWidth > d.clientWidth + 1
+                    || [...d.children].some(el => el.scrollWidth > el.clientWidth + 1));
+                if (accEl) accEl.textContent = accPrev;
+                const headFit = head ? ([...head.children].every(s => s.scrollWidth <= s.clientWidth + 1
+                        && s.getBoundingClientRect().right <= head.getBoundingClientRect().right + 1)
+                    && head.scrollWidth <= head.clientWidth + 1) : false;
                 return {chartW: Math.round(chart.width), tapeW: Math.round(tape.width), orderW: Math.round(order.width),
                         logW: Math.round(log.width), acctW: Math.round(acct.width), crW: Math.round(cr.width),
                         tapeLeftOfOrder: tape.right <= order.left + 2 && Math.abs(tape.top - order.top) < 4,
                         besideChart: tape.left >= chart.right - 2,
                         alignLog: Math.abs(log.width - cr.width) <= 1 && Math.abs(acct.width - cr.width) <= 1,
                         alignSum: Math.abs(cr.width - (tape.width + order.width + 4)) <= 2,
-                        orderKept: (innerWidth >= 1560 && Math.abs(order.width - 356) <= 1) || (innerWidth <= 1280 && Math.abs(order.width - 318) <= 1),
+                        orderKept: (innerWidth >= 1560 && Math.abs(order.width - 356) <= 1) || (innerWidth <= 1280 && Math.abs(order.width - 296) <= 1),
                         hdrOverflow: q('.topbar').scrollWidth <= q('.topbar').clientWidth + 1,
                         docOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
+                        accFit: accFit, sumOver: sumOver, headFit: headFit,
+                        headTxt: head ? [...head.children].map(s => s.textContent) : [],
                         leftW: Math.round(r(q('.col-left')).width)};
             })()""")
         m19, m12 = meas[1920], meas[1280]
-        check("#2396~#2398 1920px — 체결정보(128px)+호가 주문(356px) 나란히 · 로그·잔고 488px 합산 폭 칼정렬 · 차트 남는 폭 1033px(캔버스 1019px)",
+        check("#2396~#2398·#6835 1920px — 체결정보(152px)+호가 주문(356px) 나란히 · 로그·잔고 512px 합산 폭 칼정렬 · 차트 남는 폭 1000px 이상",
               m19["tapeLeftOfOrder"] and m19["besideChart"] and m19["alignLog"] and m19["alignSum"] and m19["orderKept"]
-              and m19["tapeW"] == 128 and m19["crW"] == 488 and m19["chartW"] >= 1000 and m19["hdrOverflow"] and m19["docOverflow"], str(m19))
-        check("#2396~#2398 1280px(작은 화면) — 체결정보(112px)+호가 주문(318px) · 로그·잔고 434px 칼정렬 · 차트 남는 폭 767px(캔버스 753px) · 한 박스만 삐져나오지 않음",
+              and m19["tapeW"] == 152 and m19["crW"] == 512 and m19["chartW"] >= 1000 and m19["hdrOverflow"] and m19["docOverflow"], str(m19))
+        check("#2396~#2398·#6835 1280px(작은 화면) — 체결정보(134px)+호가 주문(296px) · 로그·잔고 434px 칼정렬 · 차트 남는 폭 740px 이상 · 한 박스만 삐져나오지 않음",
               m12["tapeLeftOfOrder"] and m12["besideChart"] and m12["alignLog"] and m12["alignSum"] and m12["orderKept"]
-              and m12["tapeW"] == 112 and m12["crW"] == 434 and m12["chartW"] >= 740 and m12["hdrOverflow"] and m12["docOverflow"], str(m12))
+              and m12["tapeW"] == 134 and m12["crW"] == 434 and m12["chartW"] >= 740 and m12["hdrOverflow"] and m12["docOverflow"], str(m12))
+        check("#6835 체결정보 패널 폭 확보 — 누적거래량 1,234,567,890 같은 긴 숫자도 잘리지 않고(넘치면 다음 줄) · 체결가·순간체결량 머리글 잘림 없음 (1920·1280)",
+              m19["accFit"] and m12["accFit"] and not m19["sumOver"] and not m12["sumOver"]
+              and m19["headFit"] and m12["headFit"] and m19["headTxt"] == ["체결가", "순간체결량"] and m12["headTxt"] == ["체결가", "순간체결량"],
+              str({k: (m19.get(k), m12.get(k)) for k in ("accFit", "sumOver", "headFit", "headTxt")})[:360])
         check("#2409·#2410 좌측 사이드바 확대(맨 왼쪽 세로 레일 유지) — 1920 306px · 1280 258px(이전 276/240) · 레일 그대로",
               m19["leftW"] >= 300 and m12["leftW"] >= 250
               and pg.evaluate("getComputedStyle(document.getElementById('rail')).display") == "flex")
@@ -5544,44 +5564,67 @@ def t_ux_upgrade():
         check("#2458·#2459 하단 잔고·수익률 탭 전체 통일 표 형식 — 일자별·보유종목·종목별 실현손익·체결내역·내 주문 모두 <table> + <th> 중앙 제목 줄",
               all(dock["tabs"][t]["table"] and dock["tabs"][t]["ths"] >= 5 and dock["tabs"][t]["thCenter"] for t in ("period", "pos", "pnl", "fl", "ord")),
               str(dock["tabs"])[:200])
-        # --- #2465·#2467·#2468 우측 가격축 라벨 (익절)/(진입)/(평단)/(손절) + 다중 진입 + 충돌 회피 + 이평 끝값 제거 · #2469 상단 WS 상태 칸
-        glb = pg.evaluate("""(() => {
-            const orig = CH.data, oo = CH.opts;
-            const lc = orig.bars[orig.bars.length-1].c;
-            CH.data = Object.assign({}, orig, {lines: {
-                entry1: {price: Math.round(lc*0.96), label: '1차 진입'}, entry2: {price: Math.round(lc*0.962), label: '2차 진입'},
-                avg: {price: Math.round(lc*0.965), label: '평단'}, stop: {price: Math.round(lc*0.90), label: '손절'},
-                target1: {price: Math.round(lc*1.07), label: '+7%'}}});
+        # --- #6835·#6836·#6839 차트 우측 가격축 라벨 — 설정 고정 예정가(+7·+12·+18·+25% 익절 · -4.2% 손절) 제거 · 활성 전략·AI·수동의 매수·매도 타점/예정선만 출처 약칭 · 전략 필터 연동 · 충돌 세로 오프셋 · 이평 끝값 제거 · #2469 상단 WS 상태 칸
+        glb = pg.evaluate(r"""(() => {
+            const orig = CH.data, oo = CH.opts, os = CH.strats;
+            const lc = orig.bars[orig.bars.length-1].c, ld = orig.bars[orig.bars.length-1].d;
+            CH.data = Object.assign({}, orig, {
+              lines: {
+                entry: {price: Math.round(lc*0.96), label: '진입 지정가', strategy: 'swing', strategy_name: '스윙(거래대금돌파)', note: '확정돌파 20261211 · 거래량 10.0배'},
+                avg: {price: Math.round(lc*0.965), label: '평단', qty: 95},
+                stop: {price: Math.round(lc*0.90), label: '손절', pct: -4.2},
+                target1: {price: Math.round(lc*1.07), label: '+7%'}, target2: {price: Math.round(lc*1.12), label: '+12%'},
+                target3: {price: Math.round(lc*1.18), label: '+18%'}, target4: {price: Math.round(lc*1.25), label: '+25%'},
+                upper: {price: Math.round(lc*1.01), label: '전일 볼린저 상단'}
+              },
+              markers: {by_mode: {
+                dry: {buys: [{date: ld, ts: '2026-12-18T09:10:00', price: Math.round(lc*0.97), qty: 10, strategy: 'scalp', strategy_name: '단타 5분봉 돌파매수', reason: '전략매수[단타 5분봉 돌파매수]', mode: 'dry'}],
+                      sells: [{date: ld, ts: '2026-12-18T10:20:00', price: Math.round(lc*1.02), qty: 10, strategy: 'swing', strategy_name: '익절 +7%', reason: '익절 +7%', mode: 'dry'}], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []},
+                real: {buys: [{date: ld, ts: '2026-12-18T09:20:00', price: Math.round(lc*0.955), qty: 5, strategy: 'manual', strategy_name: '수동 매수', reason: '수동 매수', mode: 'real'}], sells: [], unfilled: []}
+              }}
+            });
             CH.opts = Object.assign({}, oo, {entry: true, cost: true});
+            CH.strats = {};
             const cv = document.getElementById('chart'); const ctx = cv.getContext('2d');
             const calls = []; const ofn = ctx.fillText.bind(ctx);
-            ctx.fillText = (t, x, y) => { calls.push({t: String(t), x: Math.round(x), y: Math.round(y)}); return ofn(t, x, y); };
+            ctx.fillText = function(t, x, y){ calls.push({t: String(t), x: Math.round(x), y: Math.round(y)}); return ofn(t, x, y); };
+            const pickLbl = () => calls.filter(c => c.t.includes('(') && !/^RSI\(/.test(c.t)).map(c => c.t);
             drawChart();
+            const labels = pickLbl();
+            CH.strats = {scalp: false};
+            calls.length = 0; drawChart();
+            const labelsNoScalp = pickLbl();
+            CH.strats = os || {};
+            calls.length = 0; drawChart();
+            const labelsAll = pickLbl();
             ctx.fillText = ofn;
             CH.data = orig; CH.opts = oo; drawChart();
             const pr = (CH._geom || {}).PR || 0;
-            const labels = calls.filter(c => c.t.includes('(')).map(c => c.t);
             const ems = [...document.querySelectorAll('#indLegend .ind-chip')].map(c => ({name: (c.querySelector('.ind-name')||{}).textContent||'',
                 em: c.querySelector('em') ? c.querySelector('em').textContent : null}));
             const maEms = ems.filter(e => /^(MA|EMA|WMA|VWMA)/.test(e.name));
-            return {pr: pr, labels: labels, ys: calls.filter(c => c.t.includes('(')).map(c => c.y),
+            return {pr: pr, labels: labels, labelsNoScalp: labelsNoScalp, labelsAll: labelsAll,
                     maEms: maEms, allEms: ems.filter(e => e.em !== null).length};
         })()""")
-        _need = ["(1차 진입)", "(2차 진입)", "(평단)", "(+7% 익절)"]
-        check("#2465·#2467·#2468·#4597 차트 우측 가격축(124px) 숫자 뒤에 (1차 진입)/(2차 진입)/(평단)/(% 손절)/(+7% 익절) 표시",
-              glb["pr"] == 124 and all(any(nd in t for t in glb["labels"]) for nd in _need)
-              and any("% 손절)" in t for t in glb["labels"])
-              and len(glb["ys"]) >= 5,
+        check("#6835·#6836·#6839 차트 우측 가격축(124px) — 설정 고정 예정가 라벨(+7/+12/+18/+25% 익절 · -4.2% 손절 · 상단 · 1차/2차 진입) 없음 · 활성 전략·수동의 매수·매도 타점/예정선만 출처 약칭((거돌)·(평단)·(단타)·(스윙)·(수동))으로 표시",
+              glb["pr"] == 124 and len(glb["labels"]) == 5
+              and all(any(nd in t for t in glb["labels"]) for nd in ("(거돌)", "(평단)", "(단타)", "(스윙)", "(수동)"))
+              and not any(x in t for t in glb["labels"] for x in ("익절)", "손절)", "%", "(상단)", "진입)")),
+              str(glb)[:420])
+        check("#6835·#6836 차트 우측 라벨 전략 표시 필터 연동 — 전략 체크박스에서 단타를 끄면 단타 타점 라벨이 사라지고 다시 켜면 돌아온다",
+              not any("(단타)" in t for t in glb["labelsNoScalp"])
+              and any("(단타)" in t for t in glb["labelsAll"]),
               str(glb)[:320])
-        # --- #4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 — 같은 가격 통합(평단·진입) · 겹침 14px 회피 · 모든 익절 래더 +N% · 손절 -N% · 점선 패턴 통일 · 손절/익절 근접 반짝임
-        glb2 = pg.evaluate("""(() => {
-            const orig = CH.data, oo = CH.opts;
-            const lc = orig.bars[orig.bars.length-1].c;
+        # --- #6835·#6836·#6839 + #4589~#4591·#4593~#4595·#4597·#4603~#4605 차트 우측 라벨 — 같은 가격 통합(평단·거돌) · 출처 약칭 · 충돌 세로 오프셋 20px · 타점 1% 근접 반짝임 · 가로 점선 0 · 마우스오버 툴팁
+        glb2 = pg.evaluate(r"""(() => {
+            const orig = CH.data, oo = CH.opts, os = CH.strats;
+            const lc = orig.bars[orig.bars.length-1].c, ld = orig.bars[orig.bars.length-1].d;
             const cv = document.getElementById('chart'); const ctx = cv.getContext('2d');
             const calls = []; const ofn = ctx.fillText.bind(ctx); const odash = ctx.setLineDash.bind(ctx);
             const dashes = {}; const horizLong = [];
             const omove = ctx.moveTo.bind(ctx), oline = ctx.lineTo.bind(ctx); let lastM = null;
-            const triDirs = []; let triPath = null;   // #5681·#5682: 라벨 앞 삼각형 꼭짓점 방향 기록(◂ = 꼭짓점이 왼쪽)
+            const triDirs = []; let triPath = null;
             ctx.moveTo = function(x, y) { lastM = [x, y]; triPath = [[x, y]]; return omove(x, y); };
             ctx.lineTo = function(x, y) {
                 if (lastM && Math.abs(y - lastM[1]) < 0.5 && Math.abs(x - lastM[0]) > 300) horizLong.push(Math.round(y));
@@ -5596,16 +5639,22 @@ def t_ux_upgrade():
             };
             ctx.fillText = function(t, x, y) { const s = String(t); if (s.includes('(') && !/^RSI\(/.test(s)) calls.push({t: s, x: Math.round(x), y: +Number(y).toFixed(1), fill: ctx.fillStyle, alpha: +ctx.globalAlpha.toFixed(2)}); return ofn(t, x, y); };
             ctx.setLineDash = function(arr) { const k = JSON.stringify(arr); dashes[k] = (dashes[k]||0)+1; return odash(arr); };
-            // 1) 같은 가격(평단·진입·1차 진입) 통합 + 손절 -4% + 익절 여러 단계(% 포함) + 서로 겹치는 가격
             CH.opts = Object.assign({}, oo, {entry: true, cost: true});
-            CH.data = Object.assign({}, orig, {lines: {
-                entry: {price: Math.round(lc*0.98), label: '진입 지정가'},
-                avg: {price: Math.round(lc*0.98), label: '평단'},
-                entry1: {price: Math.round(lc*0.98), label: '1차 진입'},
-                stop: {price: Math.round(lc*0.95), label: '손절', pct: -4.0},
-                target1: {price: Math.round(lc)+20, label: '+7%'},
-                target2: {price: Math.round(lc)+40, label: '+12%'},
-                target3: {price: Math.round(lc)+60, label: '+18%'}}});
+            CH.strats = {};
+            const mk = (side, price, strategy, nm, reason) => ({date: ld, ts: '2026-12-18T09:10:00', price: Math.round(price), qty: 10, strategy: strategy, strategy_name: nm, reason: reason});
+            // 1) 같은 가격(평단·진입 예정선) 통합 · 가까운 가격대 20px 세로 오프셋 · 매수·매도 타점 + 미체결(수동) 예정선
+            CH.data = Object.assign({}, orig, {
+              lines: {
+                entry: {price: Math.round(lc), label: '진입 지정가', strategy: 'swing', strategy_name: '스윙(거래대금돌파)', note: '확정돌파 20261211 · 평균거래대금 128억'},
+                avg: {price: Math.round(lc), label: '평단', qty: 95}
+              },
+              markers: {by_mode: {
+                dry: {buys: [mk('buy', lc*1.004, 'scalp', '단타 5분봉 돌파매수', '전략매수[단타 5분봉 돌파매수]')],
+                      sells: [mk('sell', lc*1.008, 'swing', '익절 +7%', '익절 +7%')],
+                      unfilled: [{date: ld, ts: '2026-12-18T09:05:00', side: 'buy', qty: 20, price: Math.round(lc*0.994), strategy: 'manual', strategy_name: '수동 매수', reason: '수동 지정가', status: 'SENT', mode: 'dry'}]},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}
+              }}
+            });
             drawChart();
             const guideLabels = JSON.parse(JSON.stringify((CH._geom || {}).guideLabels || []));
             const firstCalls = calls.slice();
@@ -5616,68 +5665,119 @@ def t_ux_upgrade():
             const geo = CH._geom || {}; const panM = geo.panM || {};
             const plotRight = Math.round(panM.x + panM.w);
             const inCanvas = calls.every(c => c.y >= panM.y && c.y <= panM.y + panM.h);
-            const merged = labels.filter(t => t.includes('평단·진입'));
-            const nearLabel = calls.find(c => c.t.includes('+7% 익절')) || {};
-            const farLabel = calls.find(c => c.t.includes('-4% 손절')) || {};
+            const merged = labels.filter(t => t.includes('평단·거돌'));
+            const buyNear = calls.find(c => c.t.includes('(단타)')) || {};
+            const sellNear = calls.find(c => c.t.includes('(스윙)')) || {};
+            const pendLb = guideLabels.find(l => (l.items || []).some(it => it.kind === 'pending')) || {};
+            const pendItem = (pendLb.items || [])[0] || {};
             const guideDash = dashes['[4,3]'] || 0;
             const guideLineAtRaw = guideLabels.some(lb => horizLong.some(hy => Math.abs(hy - lb.rawY) < 1.5));
-            const labelXOk = firstCalls.length >= 5 && firstCalls.every(c => c.x === plotRight + 14);
-            const triOk = guideLabels.length >= 5 && guideLabels.every(lb => lb.triX === plotRight + 4 && lb.triY === lb.y - 4);
-            const triLeftOk = triDirs.length >= 5 && triDirs.every(d => d.tipX < d.baseX && Math.abs((d.baseX - d.tipX) - 6.5) < 0.01
+            const labelXOk = firstCalls.length >= 4 && firstCalls.every(c => c.x === plotRight + 14);
+            const triOk = guideLabels.length >= 4 && guideLabels.every(lb => lb.triX === plotRight + 4 && lb.triY === lb.y - 4);
+            const triLeftOk = triDirs.length >= 4 && triDirs.every(d => d.tipX < d.baseX && Math.abs((d.baseX - d.tipX) - 6.5) < 0.01
                                                                   && d.tipX === plotRight + 4 && Math.abs(d.tipY - (d.baseY + 4.5)) < 0.01);
             const ordered = guideLabels.slice().sort((a, b) => a.y - b.y);
             const orderOk = ordered.every((lb, i) => i === 0 || ordered[i-1].price > lb.price);
             const triGapOk = ordered.every((lb, i) => i === 0 || (lb.y - ordered[i-1].y) >= 20);
-            // 2) 근접이 없으면 반짝임 타이머가 정리된다
-            CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
-                                                       stop: {price: Math.round(lc*0.85), label: '손절', pct: -10.0},
-                                                       target1: {price: Math.round(lc*1.2), label: '+7%'}}});
+            // 2) 근접 타점이 없으면 반짝임 타이머가 정리된다
+            CH.data = Object.assign({}, orig, {
+              lines: {},
+              markers: {by_mode: {
+                dry: {buys: [mk('buy', lc*0.90, 'scalp', '단타 5분봉 돌파매수', '전략매수[단타 5분봉 돌파매수]')], sells: [], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}
+              }}
+            });
             drawChart();
             const farTimer = !!window.__guideBlinkT;
-            // 3) #4611: 손절선 1% 근접 → 손절 라벨은 밝은 빨강(#ff8f9a)으로 반짝임 · 글자가 사라지지 않음(alpha 0.55~1.0)
+            // 3) #4611: 매도 타점이 현재가 1% 이내 → 매도 라벨은 밝은 빨강(#ff8f9a)으로 반짝임
             calls.length = 0;
-            CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
-                                                       stop: {price: Math.round(lc*0.995), label: '손절', pct: -0.5}}});
+            CH.data = Object.assign({}, orig, {
+              lines: {},
+              markers: {by_mode: {
+                dry: {buys: [], sells: [mk('sell', lc*0.995, 'swing', '익절 +7%', '익절 +7%')], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}
+              }}
+            });
             drawChart();
-            const stopNear = calls.find(c => c.t.includes('손절')) || {};
-            const stopTimer = !!window.__guideBlinkT;
-            // 4) 손절선이 1% 밖으로 벗어나면 반짝임이 멈춘다
-            CH.data = Object.assign({}, orig, {lines: {avg: {price: Math.round(lc*0.9), label: '평단'},
-                                                       stop: {price: Math.round(lc*0.97), label: '손절', pct: -3.0}}});
+            const sellNear2 = calls.find(c => c.t.includes('(스윙)')) || {};
+            const sellTimer = !!window.__guideBlinkT;
+            // 4) 1% 밖으로 벗어나면 반짝임이 멈춘다
+            calls.length = 0;
+            CH.data = Object.assign({}, orig, {
+              lines: {},
+              markers: {by_mode: {
+                dry: {buys: [], sells: [mk('sell', lc*0.97, 'swing', '익절 +7%', '익절 +7%')], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}
+              }}
+            });
             drawChart();
-            const stopFarTimer = !!window.__guideBlinkT;
-            CH.data = orig; CH.opts = oo; drawChart();
+            const sellFarTimer = !!window.__guideBlinkT;
+            CH.data = orig; CH.opts = oo; CH.strats = os || {}; drawChart();
             ctx.fillText = ofn; ctx.setLineDash = odash; ctx.moveTo = omove; ctx.lineTo = oline;
-            const hg = chartGuideGroups([{price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '진입'},
-                                         {price: 21400, color: '#86bfa8', kind: 'avg', suffix: '평단'},
-                                         {price: 21400, color: '#7fa6d4', kind: 'entry', suffix: '1차 진입'}]);
+            const hg = chartGuideGroups([{price: 21400, color: '#7fa6d4', kind: 'entry', alias: '거돌'},
+                                         {price: 21400, color: '#86bfa8', kind: 'avg', alias: '평단'},
+                                         {price: 21400, color: '#f1f5f9', kind: 'buy', alias: '단타'}]);
             const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 20);
-            return {labels, ys, minGap, inCanvas, merged, nearLabel, farLabel, guideDash, nearTimer, farTimer,
-                    stopNear, stopTimer, stopFarTimer, guideLabels, guideLineAtRaw, labelXOk, triOk, triLeftOk, triCount: triDirs.length,
-                    orderOk, triGapOk, plotRight, horizLong: horizLong.slice(0, 20),
+            return {labels, ys, minGap, inCanvas, merged, buyNear, sellNear, pendItem, pendText: pendLb.text || '', pendY: pendLb.y || 0,
+                    guideDash, nearTimer, farTimer, sellNear2, sellTimer, sellFarTimer, guideLabels, guideLineAtRaw, labelXOk,
+                    triOk, triLeftOk, triCount: triDirs.length, orderOk, triGapOk, plotRight, horizLong: horizLong.slice(0, 20),
                     helperMerge: hg.length === 1 ? hg[0].suffix : '', lay};
         })()""")
-        check("#4589~#4591·#4593~#4595·#4597·#4825 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·진입' 통합 · 익절 (+N% 익절) · 손절 (-4% 손절) · 겹치면 최소 20px · 라벨 금액 +14px(한 글자 뒤) · 라벨 앞 삼각형(◂ 꼭짓점이 차트 왼쪽) · 가격 순서 유지",
+        check("#6835·#6836·#6839 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·거돌' 통합 · 출처 약칭(단타·스윙·수동) · 미체결(수동) 예정선 · 겹치면 최소 20px 세로 오프셋 · 금액 +14px · 앞 삼각형(◂) · 가격 순서 유지 · 가로 점선 0",
               glb2["minGap"] >= 20 and glb2["inCanvas"]
-              and any("평단·진입" in t for t in glb2["labels"])
-              and sum(1 for t in glb2["labels"] if "익절)" in t) >= 3
-              and any("+7% 익절)" in t for t in glb2["labels"])
-              and any("+12% 익절)" in t for t in glb2["labels"])
-              and any("+18% 익절)" in t for t in glb2["labels"])
-              and any("-4% 손절)" in t for t in glb2["labels"])
-              and glb2["helperMerge"] == "평단·진입"
+              and any("평단·거돌" in t for t in glb2["labels"])
+              and any("(단타)" in t for t in glb2["labels"])
+              and any("(스윙)" in t for t in glb2["labels"])
+              and any("(수동)" in t for t in glb2["labels"])
+              and glb2["pendItem"].get("title") == "매수 예정선 · 미체결"
+              and glb2["pendItem"].get("full") == "수동 매수" and glb2["pendItem"].get("cond") == "수동 지정가"
+              and glb2["helperMerge"] == "평단·거돌·단타"
               and glb2["lay"] == [100, 120, 140]
               and glb2["labelXOk"] and glb2["triOk"] and glb2["triLeftOk"] and glb2["orderOk"] and glb2["triGapOk"],
               str({k: glb2[k] for k in ("minGap", "labelXOk", "triOk", "triLeftOk", "triCount", "orderOk", "triGapOk", "plotRight", "guideLabels")})[:420])
-        check("#5551·#5552·#5555·#4603~#4605·#4611 차트 — 기준 가로 점선 없음(가이드 가격 높이에 가로선 0줄) · 손절/익절 1% 근접 반짝임(익절 #ffe6a8 · 손절 #ff8f9a · alpha 0.55~1.0 · 1초 주기) · 벗어나면 타이머 정리",
+        check("#6835·#6836·#6839 + #4603~#4605·#4611 차트 우측 라벨 — 기준 가로 점선 없음 · 타점 1% 근접 반짝임(매수 #ffe6a8 · 매도 #ff8f9a · alpha 0.55~1.0) · 벗어나면 타이머 정리",
               glb2["guideLineAtRaw"] is False and glb2["guideDash"] == 0
               and glb2["nearTimer"] is True and glb2["farTimer"] is False
-              and glb2["nearLabel"].get("fill") == "#ffe6a8"
-              and 0.55 <= glb2["nearLabel"].get("alpha", 0) <= 1.0
-              and glb2["farLabel"].get("fill") != "#ffe6a8"
-              and glb2["stopTimer"] is True and glb2["stopNear"].get("fill") == "#ff8f9a"
-              and 0.55 <= glb2["stopNear"].get("alpha", 0) <= 1.0 and glb2["stopFarTimer"] is False,
-              str({k: glb2[k] for k in ("guideLineAtRaw", "guideDash", "horizLong", "nearTimer", "farTimer", "stopTimer", "stopFarTimer")})[:420])
+              and glb2["buyNear"].get("fill") == "#ffe6a8"
+              and 0.55 <= glb2["buyNear"].get("alpha", 0) <= 1.0
+              and glb2["sellNear"].get("fill") == "#ff8f9a"
+              and glb2["sellTimer"] is True and glb2["sellNear2"].get("fill") == "#ff8f9a"
+              and 0.55 <= glb2["sellNear2"].get("alpha", 0) <= 1.0 and glb2["sellFarTimer"] is False,
+              str({k: glb2[k] for k in ("guideLineAtRaw", "guideDash", "horizLong", "nearTimer", "farTimer", "sellTimer", "sellFarTimer", "buyNear", "sellNear")})[:420])
+        # --- #6836·#6839 우측 라벨 마우스오버 툴팁 — 전체 전략명·조건 표시
+        gt = pg.evaluate(r"""(() => {
+            const orig = CH.data, oo = CH.opts, os = CH.strats;
+            const lc = orig.bars[orig.bars.length-1].c, ld = orig.bars[orig.bars.length-1].d;
+            CH.data = Object.assign({}, orig, {
+              lines: {entry: {price: Math.round(lc*0.98), label: '진입 지정가', strategy: 'swing', strategy_name: '스윙(거래대금돌파)', note: '확정돌파 20261211 · 거래량 10.0배'}},
+              markers: {by_mode: {
+                dry: {buys: [], sells: [], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []},
+                real: {buys: [{date: ld, ts: '2026-12-18T09:20:00', price: Math.round(lc*0.985), qty: 5, strategy: 'manual', strategy_name: '수동 매수', reason: '수동 매수', mode: 'real'}], sells: [], unfilled: []}
+              }}
+            });
+            CH.opts = Object.assign({}, oo, {entry: true, cost: true});
+            CH.strats = {};
+            drawChart();
+            const gl = JSON.parse(JSON.stringify((CH._geom || {}).guideLabels || []));
+            const cv = document.getElementById('chart'); const rect = cv.getBoundingClientRect();
+            const tip = document.getElementById('chGuideTip');
+            const out = {labels: gl.map(l => l.text), shown: false, html: ''};
+            const lb = gl[0];
+            if (lb){
+              cv.dispatchEvent(new MouseEvent('mousemove', {clientX: rect.left + lb.triX + 40, clientY: rect.top + lb.y - 4, bubbles: true}));
+              out.shown = !tip.hidden; out.html = tip.innerText || tip.textContent || '';
+            }
+            cv.dispatchEvent(new MouseEvent('mouseleave', {bubbles: true}));
+            out.hideLeave = tip.hidden;
+            CH.data = orig; CH.opts = oo; CH.strats = os || {}; drawChart();
+            return out;
+        })()""")
+        check("#6836·#6839 차트 우측 라벨 마우스오버 툴팁 — 전체 전략명(스윙(거래대금돌파))·조건(확정돌파 20261211)·가격·출처 약칭(거돌) 표시 · 벗어나면 숨김",
+              gt["shown"] and gt["hideLeave"] and any("(거돌)" in t for t in gt["labels"])
+              and "스윙(거래대금돌파)" in gt["html"] and "확정돌파 20261211" in gt["html"] and "거돌" in gt["html"],
+              str(gt)[:360])
+
         check("#2465 이평선(MA/EMA/WMA/VWMA) 끝값 숫자는 범례에서 제거 — 다른 지표 값 표시는 유지",
               len(glb["maEms"]) >= 1 and all(e["em"] is None for e in glb["maEms"]) and glb["allEms"] >= 1,
               str(glb["maEms"])[:160] + " / ems=" + str(glb["allEms"]))
