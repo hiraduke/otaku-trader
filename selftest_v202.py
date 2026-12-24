@@ -295,19 +295,19 @@ def run_checks(pg):
         return {tabs: !!document.getElementById('leftTabs'),
                 backup: html.includes('btnExport') || html.includes('btnImport'),
                 addAbove: (() => {
-                    const a = document.getElementById('btnAddSym');
+                    const a = document.getElementById('wlQuery');
                     const list = document.getElementById('leftList');
-                    return a && list ? a.getBoundingClientRect().top < list.getBoundingClientRect().top : false;
+                    return a && list && a.getBoundingClientRect().height > 0 ? a.getBoundingClientRect().top < list.getBoundingClientRect().top : false;
                 })(),
+                noBtn: !document.getElementById('btnAddSym') && !document.getElementById('btnWlClose') && !document.getElementById('wlSub'),
                 cand: html.includes('매수후보')};
     })()""")
     check("매수후보 탭 제거", not left["tabs"] and not left["cand"])
     check("백업·불러오기 버튼은 왼쪽에서 제거", not left["backup"])
-    check("+ 종목 추가가 관심종목 목록 위에 배치", left["addAbove"])
-    pg.click("#btnAddSym")
-    time.sleep(0.3)
-    vis = pg.evaluate("(() => { const b=document.getElementById('wlSearch'); return b && !b.hidden; })()")
-    check("+ 종목 추가 → 목록 위 검색창 열림", vis)
+    check("#7095·#7098 종목명 입력창이 관심종목 목록 위에 항상 보임 — '+ 종목 추가'·'닫기' 버튼·설명 두 줄 없음", left["addAbove"] and left["noBtn"])
+    time.sleep(0.2)
+    vis = pg.evaluate("(() => { const b=document.getElementById('wlSearch'); const q=document.getElementById('wlQuery'); return !!(b && !b.hidden && q && q.getBoundingClientRect().height > 0); })()")
+    check("#7095 종목명 입력창이 버튼 없이 바로 보임", vis)
     before_n = len((jhttp("/api/watchlist")[1].get("symbols") or []))
     pg.fill("#wlQuery", "삼성")
     time.sleep(1.2)
@@ -319,7 +319,7 @@ def run_checks(pg):
         after_n = len((jhttp("/api/watchlist")[1].get("symbols") or []))
         added = pg.evaluate("document.querySelectorAll('#wlResults .wl-item').length")
         check("클릭하면 즉시 관심종목에 추가", after_n >= before_n, f"{before_n} → {after_n}")
-    pg.evaluate("document.getElementById('wlSearch').hidden = true")
+    pg.evaluate("(() => { try{ wlCloseDropdown(); const q=document.getElementById('wlQuery'); if(q) q.value=''; }catch(e){} })()")
 
     # 매수 조건 만족 종목은 별도 탭 없이 줄 배경으로만 강조
     import sqlite3, datetime as _dt
@@ -631,14 +631,63 @@ def run_checks(pg):
             CH.follow = false; CH.view = {start: 0, count: mc}; drawChart();
         })()""")
         time.sleep(0.8)
-        rg = pg.evaluate("(() => { const g = CH._geom || {}; return {slot: g.slot, bw: g.bw, bwp: g.bwp}; })()")
+        rg = pg.evaluate("(() => { const g = CH._geom || {}; return {count: CH.view.count, total: CH.data.bars.length, slot: g.slot, bw: g.bw, bwp: g.bwp, priceTicks: g.priceTicks, volumeTicks: g.volumeTicks}; })()")
         r1 = (rg.get("bw") or 0) / (rg.get("slot") or 1)
         r2 = (rg.get("bwp") or 0) / (rg.get("slot") or 1)
-        check("#2379 메인 가격·거래대금 차트 최대 확대 — 몸통/칸 비율 0.80~0.85",
-              0.80 <= r1 <= 0.85 and 0.80 <= r2 <= 0.85, f"bw/slot={r1:.3f} bwp/slot={r2:.3f} geom={rg}")
+        _pt = rg.get("priceTicks") or []
+        _vt = rg.get("volumeTicks") or []
+        _pstep = (_pt[1] - _pt[0]) if len(_pt) > 1 else 0
+        def _nice(s):
+            s = float(s or 0)
+            if s <= 0:
+                return False
+            import math
+            m = s / (10 ** math.floor(math.log10(s)))
+            return any(abs(m - x) < 1e-6 for x in (1, 2, 4, 5))
+        check("#7008·#7014·#7015 메인 차트 최대 확대 — 최소 5봉(mainMinBars=5) · 몸통/칸 비율 58~62% · 봉 사이 여백 1.5px 이상 · 최대 폭 캡 해제",
+              rg.get("count") == min(rg.get("total") or 0, 5) == 5 and 0.58 <= r1 <= 0.62 and 0.58 <= r2 <= 0.62
+              and (rg.get("slot") or 0) - (rg.get("bw") or 0) >= 1.5,
+              f"count={rg.get('count')} bw/slot={r1:.3f} bwp/slot={r2:.3f} slot={rg.get('slot'):.2f} bw={rg.get('bw'):.2f} geom={rg}")
+        check("#7010①③ Y눈금 라운드 단위 — 가격·거래대금 눈금 모두 딱 떨어지는 간격(1·2·4·5×10^n) · 거래대금 1,367억 규모는 0·400·800·1,200억",
+              len(_pt) >= 2 and _nice(_pstep) and all(abs((v / _pstep) - round(v / _pstep)) < 1e-6 for v in _pt)
+              and len(_vt) >= 2 and _nice((_vt[1] - _vt[0]) if len(_vt) > 1 else 0)
+              and pg.evaluate("chartNiceTicks(0, 1367 * 1.12, 4, 1).join(',') === '0,400,800,1200'"),
+              f"priceTicks={_pt} volumeTicks={_vt}")
+        _lh = pg.evaluate("""(() => {
+            const low = chartNiceTicks(1000, 1450, 6, 1), high = chartNiceTicks(400000, 620000, 6, 1);
+            const okTicks = a => a.length >= 3 && a.every((v, i) => i === 0 || (Number.isInteger(v) && Number.isInteger(a[i] - a[i-1])));
+            return {low, high, ok: okTicks(low) && okTicks(high) && low.every(v => v % 50 === 0) && high.every(v => v % 10000 === 0)};
+        })()""")
+        check("#7012 저가주·고가주 라운드 눈금 — 저가(1,000~1,450원) 50원 단위 · 고가(40만~62만원) 만원 단위로 딱 떨어짐",
+              _lh["ok"], str(_lh)[:200])
+        _bdg = pg.evaluate("""(() => {
+            const ctx = document.getElementById('chart').getContext('2d');
+            const up = chartPriceBadge(ctx, 10480, 100, 500, 124, true, 12);
+            const dn = chartPriceBadge(ctx, 10480, 100, 500, 124, false, 12);
+            const blocks = [chartPriceBadgeBlocks(100, 100), chartPriceBadgeBlocks(114, 100), chartPriceBadgeBlocks(115, 100), chartPriceBadgeBlocks(86, 100), chartPriceBadgeBlocks(85, 100)];
+            return {up: up && up.color, dn: dn && dn.color, txt: up && up.text, blocks: blocks};
+        })()""")
+        check("#7010② → #7090① 우측 가격축 현재가 강조 배지 — 상승 빨강 #ef4444 / 하락 파랑 #3b82f6 · 항상 표시 · 겹치는 눈금(±14px)을 숨기는 chartPriceBadgeBlocks",
+              _bdg["up"] == "#ef4444" and _bdg["dn"] == "#3b82f6" and _bdg["txt"] == "10,480"
+              and _bdg["blocks"] == [True, True, False, True, False], str(_bdg))
+        pg.evaluate("(() => { const t = CH.data.bars.length; chartSetView(t - 5, 5); })()")
+        time.sleep(0.3)
+        z5 = pg.evaluate("(() => ({count: CH.view.count, slot: CH._geom.slot, bw: CH._geom.bw, ratio: CH._geom.bw / CH._geom.slot}))()")
+        _b5 = pg.evaluate("""(() => { const g = CH._geom || {}, bd = g.priceBadge || null; const tl = g.priceTickLabels || [];
+            return {badge: bd ? {y: bd.y, text: bd.text, color: bd.color} : null,
+                    close: bd ? tl.filter(t => Math.abs(t.ly - bd.y) <= 14).map(t => t.v) : null, nTicks: tl.length}; })()""")
+        check("#7090①·#7092① 메인 차트 5봉 확대 현재가 배지 표시 유지 — 겹치는 가격 눈금 숫자는 숨김",
+              bool(_b5["badge"]) and _b5["badge"]["color"] in ("#ef4444", "#3b82f6") and _b5["close"] == [],
+              str(_b5))
+        pg.click("#chReset"); time.sleep(0.45)
+        zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow}))()")
+        check("#7008·#7012 최소 5봉 확대 → '전체'(#chReset) 한 번으로 전체 봉 정상 복귀 · 5봉일 때 몸통 비율 58~62%",
+              z5["count"] == 5 and 0.58 <= z5["ratio"] <= 0.62 and z5["slot"] - z5["bw"] >= 1.5
+              and zr["count"] > 5 and zr["count"] == zr["total"] - zr["start"] and zr["follow"] is True,
+              f"z5={z5} reset={zr}")
         pg.evaluate("CH.follow = true; CH.view = null; drawChart();")
     except Exception as e:
-        check("#2379 메인 차트 비율 회귀", False, str(e))
+        check("#7008·#7010 메인 차트 5봉 확대·라운드 눈금·현재가 배지 회귀", False, str(e))
     try:
         pg.evaluate("showPage('strategy'); showPageSub('strategy','strat')"); time.sleep(1.2)
         pg.evaluate("(() => { try { stratGroup='swing'; renderStrategySummary(state); } catch(e){} })()")

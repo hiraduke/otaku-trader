@@ -535,7 +535,7 @@ def t_chart_boundary_and_ui():
           and "tip.onclick = (ev) => { ev.stopPropagation(); CH_HINT.pinned = !CH_HINT.pinned; chHintShow(CH_HINT.pinned); }" in src
           and "tip.onmouseenter = () => chHintShow(true);" in src
           and "RSI(${per}) 위 ${up} / 아래 ${lo}" in src
-          and '.chart-legend.legend-top{flex:0 0 auto;padding:2px 5px 2px;border:0;border-top:1px solid var(--line2);margin-top:1px}' in src
+          and '.chart-legend.legend-top{flex:0 0 auto;padding:2px 6px 2px 8px;border:0;border-top:1px solid var(--line2);margin-top:1px;overflow:visible}' in src
           and '.ch-help-pop{' in src and "paintChHint" in src, "")
 
     # rrAxisTicks 분봉 날짜 경계 — 실제 JS 실행 (노드가 있으면)
@@ -551,7 +551,7 @@ def t_chart_boundary_and_ui():
         node = shutil.which("node")
     if node:
         start = src.index("function rrPad2(n)")
-        end = src.index("/* #2166:", start)
+        end = src.index("/* #7008:", start)
         js_fn = src[start:end]
         test_js = js_fn + """
 const bars = [];
@@ -2173,7 +2173,7 @@ def t_pr30_eztp_presets_and_menu():
           'const SIM_MK_BUY = "#f1f5f9", SIM_MK_SELL = "#5c9dff", SIM_MK_PROFIT = "#ef4444";' in src
           and 'const simChevron = (tip, y, dir, color) => {' in src
           and 'simChevron(tip, y, 1, SIM_MK_BUY)' in src and 'simChevron(tip, y, -1, col)' in src
-          and 'inBody ? (bx0 - 0.5) : (X(i) - 0.5)' in src and 'inBody ? (bx1 + 0.5) : (X(i) + 0.5)' in src
+          and 'inBody ? (bx0 - 0.5) : (_bgM.cx - 0.5)' in src and 'inBody ? (bx1 + 0.5) : (_bgM.cx + 0.5)' in src
           and 'const isLoss = (m.pnl_pct != null) && Number(m.pnl_pct) < 0;' in src
           and '> 매수 ${nb} · 매도 ${ns}' in src and '(< 익절 ${nProf} · < 손절 ${nLoss})' in src
           and '&gt; 매수 타점</span><span style="color:#ef4444">&lt; 익절 타점</span><span style="color:#5c9dff">&lt; 손절 타점</span>' in src
@@ -3095,6 +3095,110 @@ def t_rail_menu_borders_hover():
           and '.strat-sum>.strat-sec{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:3px}' in src
           and '.strat-sum>.strat-sec>.strat-sec-body>*{flex:0 0 auto}' in src, "")
 
+def t_chart_visual_1224():
+    print("\n[17] #7008·#7010·#7014·#7015·#7016 차트 5봉 확대·라운드 눈금·현재가 배지·픽셀 스냅·선명한 색·전략 칩")
+    src = _read("web_dashboard.py")
+    check("#7008 최소 5봉 확대 — mainMinBars·prevMinBars 5 · Math.max(20…) 제한 제거 · 최대 폭 캡 해제",
+          "function mainMinBars(plotW){ return 5; }" in src and "function prevMinBars(plotW){ return 5; }" in src
+          and "Math.min(20, slot * 0.82)" not in src and "Math.min(11, slot * 0.82)" not in src
+          and "Math.max(20, Math.round(Number(plotW" not in src, "")
+    check("#7010①③ 라운드 Y눈금 — chartNiceStep/chartNiceTicks(1·2·4·5×10^n) · 가격 target 6 · 거래대금 target 4 · 저가/고가 minStep 1",
+          "function chartNiceStep(span, target){" in src and "function chartNiceTicks(lo, hi, target, minStep){" in src
+          and "const pTicks = chartNiceTicks(yBot, yTop, 6, 1);" in src
+          and "const _vTicks = chartNiceTicks(0, _maxDisp, 4, 1);" in src
+          and "const _simTicks = chartNiceTicks(yBot, yTop, 6, 1);" in src
+          and "chartNiceTicks(0, scaleMax / 1e8, 4, 1)" in src
+          and 'g.fillText(px(Math.round(t)) + (bottom === "value" ? "억" : "만"), panV.x+panV.w+6, ly);' in src, "")
+    check("#7010② → #7090①·#7092① 현재가 강조 배지 — 상승 #ef4444 / 하락 #3b82f6 · 겹치면 배지가 아니라 가격 눈금 숫자를 숨김(chartPriceBadgeBlocks ±14px) · 메인·타점 차트 공용",
+          "const CHART_PRICE_BADGE_GAP = 14;" in src and "function chartPriceBadge(ctx, price, y, axisX, axisW, up, fontPx){" in src
+          and "function chartPriceBadgeBlocks(labelY, badgeY){" in src
+          and "Math.abs(Number(labelY) - Number(badgeY)) <= CHART_PRICE_BADGE_GAP" in src
+          and 'const col = up ? "#ef4444" : "#3b82f6";' in src
+          and "chartPriceBadge(g, _lastB.c, _badgeY, panM.x + panM.w, PR, _upNow, 12)" in src
+          and "chartPriceBadge(g, _lb.c, _by, PL + plotW, PR, _upS, 10.5)" in src
+          and "_badgeOn && chartPriceBadgeBlocks(ly, _badgeYc)" in src
+          and "_badgeOnS && chartPriceBadgeBlocks(ly, _badgeYcS)" in src, "")
+    check("#7010④ 선명한 캔들 색 — 상승 #ff4b5c / 하락 #3b82f6 (거래대금 막대 포함 · 탁한 #d46a74/#6691c4 제거)",
+          'const CHART_CANDLE_UP = "#ff4b5c", CHART_CANDLE_DOWN = "#3b82f6";' in src
+          and "#d46a74" not in src and "#6691c4" not in src
+          and "rgba(212,106,116,.78)" not in src and "rgba(102,145,196,.78)" not in src, "")
+    check("#7010⑤ 전략 칩 줄 — 좌측 여백(padding 8px/2px) · 체크박스 숨기고 전략 색 동그라미 하나로 간결화 · '전' 잘림 방지",
+          ".chart-legend.legend-top{flex:0 0 auto;padding:2px 6px 2px 8px;" in src
+          and ".ch-strat-filter{display:flex;align-items:center;gap:5px;flex-wrap:wrap;row-gap:2px;padding:2px 5px 2px 7px;" in src
+          and ".chart-legend .ch-strat-filter{padding:0 0 0 2px;" in src
+          and "#chStratList .csf-item input{position:absolute;opacity:0;" in src
+          and "#chStratList .csf-item i{" in src
+          and '<i style="--c:${CH_STRAT_COLORS[id] || "#8b96a6"}"></i>' in src, "")
+    check("#7014·#7015 정수 픽셀 스냅·몸통 58~62%·여백 — chartSnapWickX(Math.round(x)+0.5/dpr) · chartBodyDevPx(0.60, 최소 1px 여백) · 몸통 fillRect 정수 경계",
+          "const CHART_CANDLE_RATIO = 0.60, CHART_CANDLE_MIN_GAP = 1.0;" in src
+          and "const want = Math.round(sDev * CHART_CANDLE_RATIO);" in src
+          and "function chartSnapWickX(xCss, dpr){" in src
+          and "const cx = chartSnapWickX(X(i), _dpr1);" in src
+          and "const leftDev = Math.round(cx * _dpr1 - bodyDev / 2);" in src
+          and "const snapY = v => Math.round(v * _dpr1) / _dpr1;" in src
+          and "const _simBodyGeom = i =>" in src and "const _snapYS = v => Math.round(v * _dprS) / _dprS;" in src, "")
+    check("#7016 메인 + 전략 → 타점 차트 동일 적용 — drawSimChart에 라운드 눈금·현재가 배지·픽셀 스냅·선명한 색·거래대금 라운드 눈금",
+          "const _simTicks = chartNiceTicks(yBot, yTop, 6, 1);" in src
+          and "S._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot," in src
+          and "bodyGeom: _simBodyGeom, dpr: _dprS, priceTicks: _simTicks, priceTickLabels: _simTickLabels, priceBadge: S._priceBadge};" in src
+          and "chartPriceBadge(g, _lb.c, _by, PL + plotW, PR, _upS, 10.5)" in src
+          and "g.fillStyle = up ? CHART_CANDLE_UP_VOL : CHART_CANDLE_DOWN_VOL;" in src, "")
+
+
+def t_pr50_polish_6_1224():
+    print("\n[18] #7090·#7092·#7095·#7098 PR #50 보완 6건 — 배지 vs 눈금 · 거래대금 눈금 잘림 · 전략 칩 꺼짐 · '> 매수' 겹침 · 종목 추가 방향키/엔터 · 버튼 삭제")
+    src = _read("web_dashboard.py")
+    # ① 5봉 확대 현재가 배지 vs 눈금 충돌 — 배지 우선, 겹치는 눈금·가이드 라벨을 비킨다
+    check("#7090①·#7092① 5봉 확대 현재가 배지 우선 — 겹치는 가격 눈금 숫자는 숨기고 · 배지는 가이드 라벨 뒤 가장 위에 항상 그림(가이드 라벨 순서·간격은 그대로)",
+          "if (_badgeOn && chartPriceBadgeBlocks(ly, _badgeYc)) return;" in src
+          and "if (_badgeOnS && chartPriceBadgeBlocks(ly, _badgeYcS)) return;" in src
+          and "if (_badgeOn) _pb = chartPriceBadge(g, _lastB.c, _badgeY, panM.x + panM.w, PR, _upNow, 12);" in src
+          and "const _bdg = _badgeOnS ? chartPriceBadge(g, _lb.c, _by, PL + plotW, PR, _upS, 10.5) : null;" in src
+          and "if (CH._geom) CH._geom.priceTickLabels = _tickLabels;" in src
+          and src.index("#7010②·#7090①: 현재가 강조 배지(상승 빨강/하락 파랑) — 가이드 라벨 뒤 가장 위에") > src.index("_axisLabels.forEach((lb, i) => {")
+          and "usedYs" not in src.split("function chartPriceBadge(")[1].split("\n}")[0], "")
+    # ② 타점 차트 거래대금 눈금 잘림
+    check("#7090②·#7092② 타점 차트 거래대금 — 97백분위(tvSorted) 제거 · 실제 최대값*1.12 스케일(메인 차트 maxV와 동일) · target 4 라운드 눈금 · 막대 잘림 없음",
+          "const scaleMax = tvMax * 1.12;" in src and "tvSorted" not in src
+          and "_simVolTicks = chartNiceTicks(0, scaleMax / 1e8, 4, 1);" in src
+          and "S._geom.volumeTicks = _simVolTicks; S._geom.volumeScaleMax = scaleMax;" in src
+          and "if (_simVolLabelYs.some(u => Math.abs(u - ly) < 10)) return;" in src, "")
+    # ③ 전략 칩 꺼짐 상태
+    check("#7090③·#7092③ 전략 칩 꺼짐 상태 구분 — 빈 원(속 비움·점선 테두리) + 흐린 투명도 + 글자 취소선·흐린 색",
+          "#chStratList .csf-item.off{opacity:.55;color:#6b7889;text-decoration:line-through;text-decoration-thickness:1px;text-decoration-color:#6b7889}" in src
+          and "#chStratList .csf-item.off i{background:transparent;border:1.5px dashed #5c6a7d}" in src, "")
+    # ④ 타점 차트 5봉 '> 매수' 글자 캔들 겹침
+    check("#7090④·#7092④ 타점 차트 5봉 '> 매수' 글자 캔들 겹침 해소 — 봉 몸통 사각형(simLabelFree)을 피해 꺾쇠 왼쪽 바깥 우선 배치 · 자리 없으면 꼬리 아래",
+          "const _simBodies = bars.map((b, i) => {" in src and "const simLabelFree = box =>" in src
+          and "const boxA = {l: tip - SIM_MK_CW - 3 - lw, r: tip - SIM_MK_CW - 3, t: y - 9, b: y + 4};" in src
+          and "const ly = _snapYS(Y(b.l)) + 12 + row * 13;" in src
+          and "if (boxA.l >= PL + 2 && simLabelFree(boxA)) placed =" in src
+          and "l: Math.round(placed.box.l), r: Math.round(placed.box.r), t: Math.round(placed.box.t), b: Math.round(placed.box.b)" in src, "")
+    # ⑤ 종목 추가 창 — 방향키 선택 시 입력창 글자 변경 · 엔터 추가 · 이미 있음 · Esc/바깥 클릭/추가 완료 닫힘
+    check("#7089·#7090·#7092⑥·#7095 종목 추가 방향키 — 선택 항목 이름이 상단 입력창에 바로 표시(wlHighlight) · ArrowDown/Up 순환 · Enter 로 추가",
+          "function wlHighlight(idx){" in src
+          and "if (q && it) q.value = it.name || \"\";" in src
+          and "if (e.key === \"ArrowDown\"){ e.preventDefault(); wlHighlight(WLS.sel < 0 ? 0 : WLS.sel + 1); return; }" in src
+          and "if (e.key === \"ArrowUp\"){ e.preventDefault(); wlHighlight(WLS.sel < 0 ? WLS.items.length - 1 : WLS.sel - 1); return; }" in src
+          and "if (e.key === \"Enter\"){ e.preventDefault(); addSearchedSymbol(WLS.items[WLS.sel < 0 ? 0 : WLS.sel]); }" in src
+          and "const WLS = {timer: null, seq: 0, items: [], sel: -1, busy: false, strategy: \"swing\", query: \"\"};" in src, "")
+    check("#7095 이미 있는 종목은 엔터에도 중복 추가 없이 '이미 있음' 유지 · Esc·바깥 클릭·추가 완료 시 드롭다운 닫힘",
+          "const already = ((watchlist && watchlist.symbols) || []).some(s => s.code === it.code && (s.strategy || \"swing\") === stgy);" in src
+          and "if (already){ toast(`${it.name || it.code} 는 이미 관심종목에 있습니다 (이미 있음)`); return; }" in src
+          and "if (e.key === \"Escape\"){ e.preventDefault(); wlSearchOpen(false); return; }" in src
+          and "if (!box.contains(t)) wlCloseDropdown();" in src
+          and "wlCloseDropdown();                              // #7095: 추가 완료 → 목록 닫힘" in src
+          and "function wlCloseDropdown(){" in src, "")
+    # ⑥ '+ 종목 추가'·'닫기' 버튼 및 설명 두 줄 삭제
+    check("#7095·#7098·#7069 '+ 종목 추가'·'닫기' 버튼과 설명 두 줄 삭제 — 입력창(wlQuery)은 항상 보이게 · wlSearch hidden 제거",
+          'id="btnAddSym"' not in src and 'id="btnWlClose"' not in src and 'id="wlSub"' not in src
+          and '<div class="wl-search" id="wlSearch">' in src
+          and '<div class="wl-search" id="wlSearch" hidden>' not in src
+          and '종목을 누르면 바로 추가됩니다' not in src
+          and '<div class="wl-empty">종목명을 한 글자만' not in src
+          and 'if (!q){ host.innerHTML = ""; return; }' in src, "")
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -3114,6 +3218,8 @@ def main():
     t_pr43_basic_log_drawer_ws()
     t_name_len_eztp_unused_1224()
     t_rail_menu_borders_hover()
+    t_chart_visual_1224()
+    t_pr50_polish_6_1224()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
