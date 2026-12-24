@@ -246,7 +246,7 @@ def blocked_page_html(reason, name="", detail=""):
 <div class="box">
   <h1>OTAKU TRADER · 접속 차단</h1>
   <div class="err">{dm}</div>
-  <table>{who}<tr><th>차단 사유</th><td>{html.escape(str(reason or "blocked"))}</td></tr></table>
+  <table>{who}<tr><th>차단 사유</th><td>{html.escape(str(reason or "접속이 차단되었습니다"))}</td></tr></table>
   <div class="sub">허용목록 · 기간 검사는 매 요청마다 서버에서 확인합니다.</div>
 </div></body></html>"""
 

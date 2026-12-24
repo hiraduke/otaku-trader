@@ -8571,12 +8571,13 @@ def t_download_log_theme_ui():
             boxW: Math.round(document.getElementById('downloadLogBox').getBoundingClientRect().width),
             panelW: Math.round(document.querySelector('#collectPanel .settings-stack').getBoundingClientRect().width),
         }))()""")
-        check("#4928~#4934 자료받기 탭 안에 데이터 다운로드 로그(읽기 전용) 표 10열 — 일시·구분·종목코드·종목명·시간봉·상태·건수·소요(ms)·이미 받음·사유",
-              dl0["ths"][:10] == ["일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "소요(ms)", "이미 받음", "사유"]
+        check("#4928~#4934 자료받기 탭 안에 데이터 다운로드 로그(읽기 전용) 표 10열 — 일시·구분·종목코드·종목명·시간봉·상태·건수·걸린 시간·이미 받음·사유",
+              dl0["ths"][:10] == ["일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "걸린 시간", "이미 받음", "사유"]
               and dl0["rank"] == "ko" and dl0["boxW"] <= dl0["panelW"] + 1, str(dl0["ths"])[:200])
         check("다운로드 로그 — 최신순 4건(야간백업 요약 1 · 관심종목 완료/건너뜀 이미 받음/실패 3) · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 사유 셀 전체 title 툴팁(잘린 사유 포함) · 수정/삭제 버튼 없음(정렬 초기화·새로고침만)",
               len(dl0["rows"]) == 4 and dl0["rows"][0].startswith("2026-12-23 20:30:00") and "야간백업" in dl0["rows"][0]
               and "전체" in dl0["rows"][0] and "1d·1m·5m·60m·NXT" in dl0["rows"][0] and "88,231" in dl0["rows"][0]
+              and "1830.1초" in dl0["rows"][0]
               and dl0["rows"][0].endswith("야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목")
               and any("중복 요청 — 캐시에 같은 봉이 있어 건너뜀" in r for r in dl0["rows"])
               and any("건너뜀 이미 받음" in r for r in dl0["rows"])
