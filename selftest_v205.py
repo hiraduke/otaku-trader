@@ -3032,6 +3032,68 @@ def t_name_len_eztp_unused_1224():
           and 'if (curPick){ sel.title = strategyPickLabel(curPick);' in src
           and 'lab.title = "편집할 매수·매도 전략 — " + strategyPickLabel(curPick);' in src, "")
 
+def t_rail_menu_borders_hover():
+    """#6967·#6969·#6971 — 좌측 메뉴 버튼 6개 테두리 · 평소 바탕=레일 배경 · 마우스 오버 전용 강조색 · 활성 메뉴 구분."""
+    src = _read("web_dashboard.py")
+    check("#6967·#6969·#6971 좌측 메뉴 상단 3개(메인·전략·설정) — 끄기처럼 1px 둥근 테두리 · 평소 바탕 transparent(레일 배경과 동일) · 호버 때만 앰버 강조색",
+          '.rail button{border:1px solid var(--line2);border-radius:5px;background:transparent;' in src
+          and '.rail button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}' in src,
+          "")
+    check("#6971 좌측 메뉴 현재 보고 있는 활성 메뉴(.on) — 기존 파란 강조 유지(호버해도 활성 스타일 유지)",
+          '.rail button.on,.rail button.on:hover{background:#33465e;border-color:#43566d;color:#fff}' in src
+          and ".rail button.on{background:#33465e;color:#fff}" in src, "")
+    check("#6967·#6969·#6971 좌측 메뉴 하단 3개(버전 정보·다시 켜기·끄기) — 모두 1px 둥근 테두리 · 평소 바탕 transparent · 끄기의 상시 갈색 배경(var(--amber-bg)) 제거",
+          '.rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:1px solid var(--line2);border-radius:5px;background:transparent;' in src
+          and '.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:transparent}' in src
+          and '.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:var(--amber-bg)}' not in src, "")
+    check("#6967·#6971 좌측 메뉴 하단 3개 호버 — 끄기처럼 앰버 틴트 배경·강조 테두리·밝은 글자(끄기 호버는 테두리 더 밝게)",
+          '.rail .rail-bottom button:hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}' in src
+          and '.rail .rail-bottom button.rail-stop:hover{background:#33260f;border-color:#8a6a32;color:#ffe1b0}' in src, "")
+    check("#6967 좁은 세로 레일(1101~1559px, 56px) — 테두리 1px가 들어가도 '버전 정보·다시 켜기' 글자가 버튼 폭을 넘지 않게 11px·좌우 여백 3px 보정",
+          '@media (min-width:1101px) and (max-width:1559px){.rail .rail-bottom button{font-size:11px;letter-spacing:-.1px}}' in src
+          and 'width:56px;flex:0 0 56px;\n    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 3px;min-height:0}' in src, "")
+    # #6976~#6979: 전략 카드 켜짐/꺼짐 스위치 즉시 반영(낙관적 UI) — 누르기 전에 await 없음 · 저장은 뒤에서 · 실패 시 롤백 + 오류 토스트
+    ts_body = src.split("async function toggleStrategy(sid){", 1)[1].split("\nfunction moveStrategy", 1)[0] if "async function toggleStrategy(sid){" in src else ""
+    check("#6976~#6979 전략 카드 토글 즉시 반응 — wait 없이 로컬 enabled 반전 → 카드 스위치 DOM 즉시 갱신 → 저장은 queueStrategyToggle 로 뒤에서",
+          "await" not in ts_body
+          and ts_body.index("st.enabled = after;") < ts_body.index("paintStrategyToggleNow(sid);") < ts_body.index("queueStrategyToggle(sid, savedBefore, after);")
+          and "function paintStrategyToggleNow(sid){" in src
+          and 'sw.classList.toggle("on", on); sw.setAttribute("aria-checked", on ? "true" : "false");' in src
+          and 'tx.textContent = on ? "켜짐" : "꺼짐";' in src, "")
+    check("#6976~#6979 전략 카드 토글 저장 경합 방지·실패 롤백 — 전략별 최신 의도값(WANT)·중복 없는 큐(Q)를 한 건씩 순차 전송 · 실패한 전략만 이전 값(w.before)으로 되돌리고 오류 토스트",
+          "const STRAT_TOGGLE_WANT = {};" in src and "const STRAT_TOGGLE_Q = [];" in src
+          and "if (STRAT_TOGGLE_SAVING) return;" in src
+          and "if (!STRAT_TOGGLE_Q.includes(sid)) STRAT_TOGGLE_Q.push(sid);" in src
+          and "if (st){ st.enabled = w.before; rolled = true; }" in src
+          and 'if (rolled) renderStrategySummary(state || {});' in src
+          and 'toast((e && e.message) ? e.message : "전략 저장에 실패해 이전 상태로 되돌렸습니다.", true);' in src
+          and 'await saveStrategies(list, `${st.name}: ${st.enabled ? "켜짐" : "꺼짐"} 저장`);' not in src,
+          "")
+    check("#6976~#6979 매수·매도 상단 토글(toggleStrategySide) — localStorage 즉시 반영(동기 renderStrategySummary 먼저) · 실전 계좌 활성 시에만 켜기 확인창 유지",
+          "setSideOff(gid, side, true);\n    if (typeof renderStrategySummary === \"function\") renderStrategySummary(state || {});" in src
+          and "setSideOff(gid, side, false);\n    if (typeof renderStrategySummary === \"function\") renderStrategySummary(state || {});" in src,
+          "")
+    # #6983~#6986: 매수·매도 각 섹션 독립 세로 스크롤 · 바깥 공통 스크롤 제거 · 제목 고정 · 추가 후 그 칸만 이동 · 스크롤 위치 복원
+    check("#6983~#6986 좌하단 전략 칸 — 바깥 .strat-sum 스크롤 제거(overflow:hidden) · 매수·매도 각 .strat-sec-body 안에서만 독립 세로 스크롤(overflow-y:auto·min-height:0) · 제목 줄(.strat-sec-h)은 스크롤 밖 위 고정",
+          '.strat-sum{overflow:hidden!important;scrollbar-width:none!important;gap:4px}' in src
+          and '.strat-sum>.strat-sec{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:3px}' in src
+          and '.strat-sum>.strat-sec.folded{flex:0 0 auto}' in src
+          and '.strat-sum>.strat-sec>.strat-sec-h{flex:0 0 auto}' in src
+          and '.strat-sum>.strat-sec>.strat-sec-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;' in src, "")
+    check("#6983~#6986 다시 그릴 때(3초 재조회 포함) 매수·매도 각 섹션 스크롤 위치 복원 · 조건 추가 직후 새 카드만 그 섹션 안에서 바로 보이게(반대쪽·바깥 스크롤 그대로)",
+          'const prevScroll = {};' in src
+          and 'if (b && prevScroll[side] != null) b.scrollTop = prevScroll[side];' in src
+          and 'STRAT_REVEAL = {sid: st.id, side: side};' in src
+          and 'if (b) b.scrollTop = b.scrollHeight;' in src
+          and 'STRAT_REVEAL = null;' in src, "")
+    check("#6989~#6991 좌측 세로 전략 그룹 탭 가로 폭 확대 — 스윙(거래대금돌파) 끝 괄호가 잘리지 않게 122px + 두 줄 표시(.vt-txt max-height 해제)",
+          '.strat-vtabs{flex:0 0 122px!important;min-width:122px;padding:0 0 6px 0}' in src
+          and '.strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.25}' in src
+          and '.strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;' in src, "")
+    check("#6995·#6997 전략이 적어도 틀 높이 고정 — 좌하단 전략 칸 상단 경계·전체 높이 44% 고정(내용 높이로 줄지 않음) · 매수/매도 섹션 반씩 고정 · 카드가 스크롤 대신 줄어들지 않음(flex:0 0 auto)",
+          '.col-left .left-strat{display:flex;flex:0 0 auto;height:44%;max-height:44%;min-height:0}' in src
+          and '.strat-sum>.strat-sec{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:3px}' in src
+          and '.strat-sum>.strat-sec>.strat-sec-body>*{flex:0 0 auto}' in src, "")
 
 def main():
     t_dash_auth()
@@ -3051,6 +3113,7 @@ def main():
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()
     t_name_len_eztp_unused_1224()
+    t_rail_menu_borders_hover()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

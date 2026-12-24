@@ -7015,7 +7015,9 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
     grid-template-rows:minmax(0,40fr) minmax(0,60fr);
     grid-template-areas:"left mid right" "left chart right"}
   .col-left .left-split{flex:1 1 auto}
-  .col-left .left-strat{display:flex;flex:0 0 auto;max-height:44%;min-height:0}
+  /* #6995·#6997: 전략이 적어도(1~2개) 틀 높이가 줄지 않게 상단 경계·전체 높이를 44% 고정 — 빈 곳은 그냥 빈칸.
+     flex-basis:auto라 inline height(경계선 드래그 저장값)는 그대로 먹는다. */
+  .col-left .left-strat{display:flex;flex:0 0 auto;height:44%;max-height:44%;min-height:0}
   /* #6729·#6730: 하단 버튼이 올라간 왼쪽 레일 자리까지 전략 칸을 왼쪽으로 넓힌다 (레일 66px + 간격 5px = 71px) */
   .hts-grid>.col-left{overflow:visible}
   #page-main #stratBox{position:relative;z-index:5;margin-left:-71px;width:calc(100% + 71px)}
@@ -7090,7 +7092,7 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
    · 1100px 이하: 본문 위 가로 메뉴 막대 [메인][전략][설정] · 스크롤해도 헤더 아래에 붙어 있음 */
 @media (min-width:1101px) and (max-width:1559px){
   .rail,main>.rail{display:flex;flex-direction:column;gap:3px;width:56px;flex:0 0 56px;
-    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 4px;min-height:0}
+    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 3px;min-height:0}
   .rail button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
     background:transparent;border:0;border-radius:5px;color:var(--muted);font-size:12px;
     padding:15px 0;cursor:pointer;line-height:1.2;white-space:nowrap;letter-spacing:.2px}
@@ -8415,12 +8417,17 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .rail .rail-bottom{display:flex;flex-direction:column;gap:3px;margin-top:4px;padding-top:8px;border-top:1px solid var(--line2);flex:0 0 auto}
 /* 끄기는 실수로 누르지 않게 위 버튼과 여백을 둔다(확인창은 그대로) */
 .rail .rail-bottom button.rail-stop{margin-top:10px}
-.rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:0;border-radius:5px;background:transparent;cursor:pointer;line-height:1.2;white-space:nowrap}
+/* #6967·#6969·#6971: 좌측 메뉴 버튼 6개(메인·전략·설정·버전 정보·다시 켜기·끄기) 모두 끄기처럼 얇은 둥근 테두리 · 평소 바탕은 레일 배경과 동일(transparent) · 마우스 오버 때만 끄기 같은 강조색 */
+.rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:1px solid var(--line2);border-radius:5px;background:transparent;cursor:pointer;line-height:1.2;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
 .rail .rail-bottom button.rail-ver{color:#b9cfe4}
 .rail .rail-bottom button.rail-restart{color:#c9d2dd}
-.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:var(--amber-bg)}
-.rail .rail-bottom button:hover{background:#1b212a;color:#fff}
-.rail .rail-bottom button.rail-stop:hover{background:#33260f;color:#ffe1b0}
+.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:transparent}
+.rail .rail-bottom button:hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
+.rail .rail-bottom button.rail-stop:hover{background:#33260f;border-color:#8a6a32;color:#ffe1b0}
+/* #6967·#6969·#6971: 상단 메뉴(메인·전략·설정)도 같은 얇은 둥근 테두리 · 평소 바탕 transparent · 호버 때만 강조색 · 현재 보고 있는 활성 메뉴(.on)는 기존 파란 강조 유지 */
+.rail button{border:1px solid var(--line2);border-radius:5px;background:transparent;transition:background .12s,color .12s,border-color .12s}
+.rail button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
+.rail button.on,.rail button.on:hover{background:#33465e;border-color:#43566d;color:#fff}
 .topbar1 .hdr-slot{cursor:pointer}
 .settings-vpinfo.settings-build{color:#8f9db0}
 @media (max-width:1200px){
@@ -9279,6 +9286,8 @@ body{background:var(--bg-outer)}
 .smb-t{display:inline-flex;align-items:center;gap:5px}
 .smb-t svg.ic{width:14px;height:14px}
 .rail .rail-bottom button{padding:9px 0;font-size:12px}
+/* #6967: 1101~1559px 좁은 세로 레일(56px)에서는 버튼 테두리 1px이 들어가도 '버전 정보·다시 켜기' 글자가 테두리를 넘지 않게 11px */
+@media (min-width:1101px) and (max-width:1559px){.rail .rail-bottom button{font-size:11px;letter-spacing:-.1px}}
 .lim-up{padding:0 3px;border:1px solid #6b5324;border-radius:3px;background:#2a2112;color:#f0c069;font-size:9.5px;line-height:1.45;filter:none}
 .struct-grow .gedit{padding:2px 6px;font-size:11px;white-space:nowrap}
 /* 3) 하위 탭 가독성 (#4120·#4121) — 미선택 탭 영역 살짝 연한 톤 · 선택 탭 밝은 배경/강조선 · 호버 표시 */
@@ -9468,6 +9477,23 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .left-box-head .wl-clear{flex:0 0 auto;padding:0 6px!important;font-size:12px!important;line-height:1.55!important;border:1px solid #4e2a31!important;color:#d4909c!important;background:#241a1d!important;border-radius:3px;white-space:nowrap}
 .left-box-head .wl-clear:hover{border-color:#7a3b45!important;color:#fff!important;background:#3a1c20!important}
 .left-box-head .wl-clear[hidden]{display:none!important}
+/* #6983~#6986 좌하단 전략 칸 — 매수·매도 각각 독립 세로 스크롤바 · 바깥 공통 스크롤바 제거 · 각 섹션 제목 줄은 스크롤해도 위 고정 */
+.strat-sum{overflow:hidden!important;scrollbar-width:none!important;gap:4px}
+.strat-sum::-webkit-scrollbar{width:0!important;height:0!important;display:none}
+.strat-sum>.strat-sec{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:3px}
+.strat-sum>.strat-sec.folded{flex:0 0 auto}
+.strat-sum>.strat-sec>.strat-sec-h{flex:0 0 auto}
+.strat-sum>.strat-sec>.strat-sec-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#5a6a7e transparent;padding-right:3px}
+.strat-sum>.strat-sec>.strat-sec-body>*{flex:0 0 auto} /* 카드가 스크롤 대신 줄어들지 않게 */
+.strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar{width:7px;height:0}
+.strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar-thumb{background:#5a6a7e;border-radius:4px}
+.strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar-track{background:transparent}
+.strat-sum>.strat-hint{flex:0 0 auto;margin-top:0}
+/* #6989~#6991 좌측 세로 전략 그룹 탭 가로 폭 확대 — '스윙(거래대금돌파)' 끝 괄호까지 온전히 표시 */
+.strat-vtabs{flex:0 0 122px!important;min-width:122px;padding:0 0 6px 0}
+.strat-vtab{min-height:32px;padding:3px 4px 3px 8px;font-size:12px}
+.strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.25}
+.strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;padding:2px 5px!important}
 </style>
 </head>
 <body>
@@ -11948,6 +11974,8 @@ function ensureStratSideToggle(){
 }
 /* #3543·#3552·#3555~#3563: 그룹별 매수/매도 상단 토글 상태(비파괴) — 개별 카드 enabled 를 건드리지 않고 localStorage 에 보존 */
 let STRAT_SIDE_OFF = (() => { try { const o = JSON.parse(localStorage.getItem("kisDashStratSideOff") || "{}") || {}; return (o && typeof o === "object") ? o : {}; } catch(e){ return {}; } })();
+/* #6983~#6986: 조건 추가 직후 새 카드를 그 섹션 안에서 바로 보이게 할 때만 쓰는 임시 표시 */
+let STRAT_REVEAL = null;
 function isSideOff(gid, side){ return !!STRAT_SIDE_OFF[(gid || "") + ":" + side]; }
 /* #5452 조건 섹션 접기(▲/▼) — 이 브라우저 localStorage 에만 저장 */
 let STRAT_SEC_FOLD = (() => { try { const o = JSON.parse(localStorage.getItem("kisDashStratSecFold") || "{}") || {}; return (o && typeof o === "object") ? o : {}; } catch(e){ return {}; } })();
@@ -11979,19 +12007,21 @@ function paintStratSideToggle(){
   el.querySelectorAll("button.sh-sw").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); toggleStrategySide(gid, b.dataset.ss); }; });
   const wrap = document.querySelector("#stratWrap"); if (wrap) wrap.dataset.side = stratSide;
 }
+/* #6976~#6979: 매수/매도 상단 토글은 서버 저장 없이 이 브라우저(localStorage)에만 쓰므로 원래부터 즉시 반영이다 —
+   setSideOff 직후 renderStrategySummary 를 동기로 불러 DOM 을 바로 그린다(실전 계좌 활성일 때만 켜기 확인창 유지). */
 async function toggleStrategySide(gid, side){
   const lbl = side === "buy" ? "매수" : "매도";
   // #3615~: 끌 때는 확인 없이 즉시 음영 정지 — 화면 표시만 끄는 것이며 봇 주문은 계속 동작한다 (개별 카드 ON/OFF 값은 건드리지 않는다 · 이 브라우저에만 저장)
   if (!isSideOff(gid, side)){
     setSideOff(gid, side, true);
+    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});   /* DOM 즉시 반영(0ms) */
     toast(`${groupLabel(gid)} ${lbl} 화면 표시를 껐습니다.`);
-    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
     return;
   }
   // #3563·#3615~: 다시 켤 때만 실전 계좌 활성 여부를 묻는다 — 화면 표시 토글이며 값은 이 브라우저(PC별 localStorage)에만 저장된다는 점을 문구로 맞춘다
   const doOn = () => {
     setSideOff(gid, side, false);
-    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
+    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});   /* 확인 후 즉시 반영 */
   };
   if (hasActiveRealAccount()){
     ask("전략 화면 표시 다시 켜기 (실전 계좌 활성)", `<b>${esc(groupLabel(gid))} ${lbl} 조건 표시를 이 브라우저에서 다시 켭니다.</b><br><span style="color:#8b929b;font-size:12px">이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.</span>`,
@@ -12191,6 +12221,15 @@ function strategyMenuFlat(list){
 function renderStrategySummary(s){
   const host = $("stratSum"); if (!host) return;
   const list = (s && s.strategies) || [];
+  /* #6983~#6986: 다시 그릴 때 매수·매도 각 섹션의 스크롤 위치를 기억했다가 그대로 복원한다(3초 주기 재조회·반대쪽 추가에도 보던 위치 유지) */
+  const sameGroup = host.dataset.renderedGroup === stratGroup;
+  const prevScroll = {};
+  if (sameGroup){
+    host.querySelectorAll(".strat-sec[data-side-sec]").forEach(sec => {
+      const b = sec.querySelector(".strat-sec-body");
+      if (b) prevScroll[sec.dataset.sideSec] = b.scrollTop;
+    });
+  }
   renderStrategyTabs();
   try { if ($("stratPick")) renderStrategyPicker(); } catch(e){}   // #2542: 전략 탭 헤더 드롭다운 동기화
   ensureStratSideToggle(); paintStratSideToggle();
@@ -12234,6 +12273,23 @@ function renderStrategySummary(s){
   };
   host.innerHTML = block("buy") + block("sell") +
     `<div class="strat-hint">카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 수정·복사·삭제 버튼</div>`;
+  host.dataset.renderedGroup = stratGroup;
+  /* #6983~#6986 스크롤 위치 복원 — 그룹을 바꾸지 않았던 같은 그룹일 때만, 각 섹션 안에서만 */
+  if (sameGroup){
+    host.querySelectorAll(".strat-sec[data-side-sec]").forEach(sec => {
+      const side = sec.dataset.sideSec, b = sec.querySelector(".strat-sec-body");
+      if (b && prevScroll[side] != null) b.scrollTop = prevScroll[side];
+    });
+  }
+  /* #6983~#6986 조건 추가 직후 — 새 카드가 그 칸 안에서 바로 보이게 그 섹션만 맨 아래로 (반대쪽·바깥 스크롤은 그대로) */
+  if (STRAT_REVEAL && STRAT_REVEAL.sid){
+    const card = host.querySelector(`.strat-card[data-sid="${String(STRAT_REVEAL.sid).replace(/"/g, '')}"]`);
+    if (card){
+      const b = card.closest(".strat-sec-body");
+      if (b) b.scrollTop = b.scrollHeight;
+      STRAT_REVEAL = null;
+    }
+  }
   host.querySelectorAll("[data-add-side]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); addStrategy(b.dataset.addSide, stratGroup); }; });
   host.querySelectorAll("[data-col-side]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); toggleStratSecFold(b.dataset.colSide); }; });
   host.querySelectorAll("[data-act]").forEach(el => {
@@ -12295,11 +12351,87 @@ async function saveGroups(groups, list, okMsg){
   try { await postSettings(body, okMsg || "그룹 탭을 저장했습니다."); }
   catch(e){ toast(e.message, true); }
 }
+/* #6976~#6979: 전략 카드 켜짐/꺼짐 스위치 즉시 반응(낙관적 UI)
+   — 누르는 순간(0ms) 로컬 state.strategies 와 카드 스위치 DOM 을 먼저 바꾸고,
+     서버 저장(POST /api/settings)은 뒤에서 한 건씩 순서대로 보낸다.
+     연속 클릭은 전략별 최신 의도값만 남겨 경합을 막고, 저장이 실패했을 때만 그 전략을 이전 값으로 되돌리고 오류 토스트. */
+let STRAT_TOGGLE_SAVING = false;
+const STRAT_TOGGLE_WANT = {};   // sid -> {enabled: 최신 의도값, before: 저장돼 있던 이전 값}
+const STRAT_TOGGLE_Q = [];      // 저장할 sid 목록(중복 없음)
+function paintStrategyToggleNow(sid){
+  const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
+  const on = st.enabled !== false;
+  document.querySelectorAll(".strat-card").forEach(card => {
+    if (card.dataset.sid !== sid) return;
+    card.classList.toggle("on", on); card.classList.toggle("off", !on);
+    const sw = card.querySelector(".sc-en"); if (!sw) return;
+    sw.classList.toggle("on", on); sw.setAttribute("aria-checked", on ? "true" : "false");
+    sw.setAttribute("aria-label", `${st.name || st.id} 활성 ${on ? "켜짐" : "꺼짐"}`);
+    sw.title = on ? "활성 켜짐 — 누르면 꺼집니다" : "활성 꺼짐 — 누르면 켜집니다";
+    const tx = sw.querySelector(".sc-sw-txt"); if (tx) tx.textContent = on ? "켜짐" : "꺼짐";
+  });
+  /* 머리글 'N개 중 N개 켜짐' · 그룹 탭 상태 · 드롭다운 등 켜짐/꺼짐에 딸린 표시도 같은 순간에 맞춘다 */
+  if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
+}
+function queueStrategyToggle(sid, before, after){
+  if (!STRAT_TOGGLE_WANT[sid]) STRAT_TOGGLE_WANT[sid] = {before: before, enabled: after};
+  else STRAT_TOGGLE_WANT[sid].enabled = after;
+  if (!STRAT_TOGGLE_Q.includes(sid)) STRAT_TOGGLE_Q.push(sid);
+  flushStrategyToggleSaves();
+}
+async function flushStrategyToggleSaves(){
+  if (STRAT_TOGGLE_SAVING) return;
+  STRAT_TOGGLE_SAVING = true;
+  try {
+    while (STRAT_TOGGLE_Q.length){
+      const sids = STRAT_TOGGLE_Q.splice(0);
+      const sent = {};
+      sids.forEach(sid => { if (STRAT_TOGGLE_WANT[sid]) sent[sid] = STRAT_TOGGLE_WANT[sid].enabled; });
+      const list = strategiesPayload();
+      let r = null;
+      try {
+        r = await api("/api/settings", {method: "POST", body: JSON.stringify({strategies: list})});
+      } catch(e){
+        /* 실패한 전략만 이전 값으로 되돌림 — 그 사이 사용자가 다시 눌러 다른 의도값이면 그 값은 다음 차례에 저장 시도 */
+        let rolled = false;
+        sids.forEach(sid => {
+          const w = STRAT_TOGGLE_WANT[sid]; if (!w || w.enabled !== sent[sid]) return;
+          delete STRAT_TOGGLE_WANT[sid];
+          const st = ((state && state.strategies) || []).find(x => x.id === sid);
+          if (st){ st.enabled = w.before; rolled = true; }
+        });
+        if (rolled) renderStrategySummary(state || {});
+        toast((e && e.message) ? e.message : "전략 저장에 실패해 이전 상태로 되돌렸습니다.", true);
+        continue;
+      }
+      sids.forEach(sid => {
+        const w = STRAT_TOGGLE_WANT[sid];
+        if (w && w.enabled === sent[sid]) delete STRAT_TOGGLE_WANT[sid];
+      });
+      if (r && r.message) toast(r.message);
+      /* 서버 저장이 끝난 뒤 최신 상태로 맞춘다 — 그 사이 또 눌린 값(대기 중)이 있으면 그 의도값으로 다시 덮어 화면이 안 되돌아가게 */
+      if (!STRAT_TOGGLE_Q.length && !Object.keys(STRAT_TOGGLE_WANT).length){
+        try { await refresh(); } catch(e){}
+      }
+      Object.keys(STRAT_TOGGLE_WANT).forEach(sid => {
+        const st = ((state && state.strategies) || []).find(x => x.id === sid);
+        if (st) st.enabled = STRAT_TOGGLE_WANT[sid].enabled;
+      });
+      if (Object.keys(STRAT_TOGGLE_WANT).length) renderStrategySummary(state || {});
+    }
+  } finally {
+    STRAT_TOGGLE_SAVING = false;
+  }
+  if (STRAT_TOGGLE_Q.length) flushStrategyToggleSaves();
+}
 async function toggleStrategy(sid){
-  const list = strategiesPayload();
-  const st = list.find(x => x.id === sid); if (!st) return;
-  st.enabled = !(st.enabled !== false);
-  await saveStrategies(list, `${st.name}: ${st.enabled ? "켜짐" : "꺼짐"} 저장`);
+  const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
+  const before = st.enabled !== false;
+  const after = !before;
+  const savedBefore = (STRAT_TOGGLE_WANT[sid] && typeof STRAT_TOGGLE_WANT[sid].before === "boolean") ? STRAT_TOGGLE_WANT[sid].before : before;
+  st.enabled = after;                         /* 1) 로컬 값 즉시 반영 */
+  paintStrategyToggleNow(sid);                /* 2) 카드 스위치 DOM 즉시 반영(0ms) */
+  queueStrategyToggle(sid, savedBefore, after); /* 3) 저장은 뒤에서 — 실패하면 롤백 + 오류 토스트 */
 }
 function moveStrategy(sid, dir){
   const list = strategiesPayload();
@@ -12342,7 +12474,8 @@ function addStrategy(side, gid){
       st.id = "st_" + Date.now().toString(36) + Math.floor(Math.random()*90+10);
       st.name = name; st.side = side; st.group = grp; st.supported = false; st.enabled = true;
       arr.push(st);
-      saveStrategies(arr, `${name} 추가했습니다.`);
+      STRAT_REVEAL = {sid: st.id, side: side};   /* #6983~#6986: 새 조건은 그 칸 안에서 바로 보이게 */
+      saveStrategies(arr, `${name} 추가했습니다.`).finally(() => { setTimeout(() => { if (STRAT_REVEAL && STRAT_REVEAL.sid === st.id) STRAT_REVEAL = null; }, 6000); });
     },
     `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
        <label style="font-size:12px;color:#8b929b">이름<br><input type="text" id="newStratName" placeholder="예: ${esc(defName)}" maxlength="120" style="width:170px"></label>
