@@ -1782,8 +1782,9 @@ def t_ui():
               and z1["count"] < z0["count"] and z1["selBox"] is None
               and z1["start"] >= z0["start"] and z1["start"] + z1["count"] <= z0["start"] + z0["count"],
               f"{z0} → sel={sel} → {z1}")
-        check("#2451(가이드 2) 드래그 확대 시 Y축·봉 두께 재계산 — 봉 수 감소만큼 slot·몸통 커지고 비율(0.80~0.85) 유지",
-              z1["slot"] > z0["slot"] and z1["bw"] > z0["bw"] and 0.80 <= z1["ratio"] <= 0.85,
+        check("#2451(가이드 2) 드래그 확대 시 Y축·봉 두께 재계산 — 봉 수 감소만큼 slot·몸통 커지고 비율(0.58~0.62, 정수 픽셀 반올림 여유 포함) 유지",
+              z1["slot"] > z0["slot"] and z1["bw"] > z0["bw"] and abs(z1["ratio"] - 0.60) <= (0.60 / z1["slot"]) + 0.03
+              and z1["bw"] <= z1["slot"] - 0.9,
               f"slot {z0['slot']:.2f}→{z1['slot']:.2f} bw {z0['bw']:.2f}→{z1['bw']:.2f} ratio {z1['ratio']:.3f}")
         # 왼쪽 드래그 = 축소 (#2675·#2676: 드래그 중에도 오른쪽과 같은 반투명 박스 + '축소' 안내)
         x_c = box["x"] + box["w"] * 0.85
@@ -2005,16 +2006,16 @@ def t_ui():
               _prev_ok(pv3) and pv3["count"] == pv3["total"] and pv3["start"] == 0,
               f"count={pv3['count']} start={pv3['start']} total={pv3['total']} · {str(pv3)[:100]}")
         # 좁은 박스(오른쪽 드래그) = 최대 확대(차트 폭 기준 최소 봉 수) · 몸통 최대 11px 유지 · 봉 간격 비율 정상
-        pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_l + 24, cy, steps=6); pg.mouse.up(); time.sleep(0.3)
+        pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_l + 8, cy, steps=6); pg.mouse.up(); time.sleep(0.3)
         pv4 = _prev()
-        check("#866·#1776-2·#2862 타점차트 좁은 박스 드래그 = 최대 확대(차트 폭 기준 최소 봉 수) · 몸통 최대 11px 유지 · 봉 간격 비율 정상 · 차트 유지",
-              _prev_ok(pv4) and pv4["count"] == pv4["minCount"] and pv4["minCount"] >= 20
-              and 0 <= pv4["start"] <= pv4["total"] - pv4["count"]
-              and pv4["bw"] <= 11.01 and pv4["slot"] <= pv4["bw"] / 0.6,
-              f"count={pv4['count']} minCount={pv4['minCount']} start={pv4['start']} slot={pv4['slot']:.2f} bw={pv4['bw']:.2f} · {str(pv4)[:100]}")
         _pr_ratio = (pv4["bw"] / pv4["slot"]) if pv4.get("slot") else 0
-        check("#2379 타점차트 최대 확대 — 봉 몸통/칸 비율 0.80~0.85 (거래대금 패널 동일 비율)",
-              0.80 <= _pr_ratio <= 0.85, f"bw/slot={_pr_ratio:.3f} slot={pv4.get('slot'):.2f} bw={pv4.get('bw'):.2f}")
+        check("#7008·#7014·#7016 타점차트 좁은 박스 드래그 = 최소 5봉까지 확대 · 몸통/칸 비율 58~62% · 여백 확보 · 차트 유지",
+              _prev_ok(pv4) and pv4["count"] == pv4["minCount"] and pv4["minCount"] == 5
+              and 0 <= pv4["start"] <= pv4["total"] - pv4["count"]
+              and 0.58 <= _pr_ratio <= 0.62 and pv4["slot"] - pv4["bw"] >= 1.5,
+              f"count={pv4['count']} minCount={pv4['minCount']} start={pv4['start']} slot={pv4['slot']:.2f} bw={pv4['bw']:.2f} ratio={_pr_ratio:.3f} · {str(pv4)[:100]}")
+        check("#2379 타점차트 최대 확대 — 몸통/칸 비율 58~62% (거래대금 패널 동일 비율)",
+              0.58 <= _pr_ratio <= 0.62, f"bw/slot={_pr_ratio:.3f} slot={pv4.get('slot'):.2f} bw={pv4.get('bw'):.2f}")
         # 캔버스 밖에서 놓기 → 드래그 해제, 차트 유지
         pg.mouse.move(cx, cy); pg.mouse.down()
         pg.mouse.move(cx, pv0["rect"]["y"] + pv0["rect"]["h"] + 150, steps=8)
@@ -2353,7 +2354,8 @@ def t_ui():
                 mk.forEach(m => {
                     const i = m.i - g.vs; if (i < 0 || i >= g.N) return;
                     const b = bars[m.i]; if (!b) return;
-                    const cx = g.X(i), bx0 = Math.round(cx - g.bw / 2) + 0.5, bx1 = bx0 + g.bw;
+                    const bgm = g.bodyGeom ? g.bodyGeom(i) : null;
+                    const cx = bgm ? bgm.cx : g.X(i), bx0 = bgm ? bgm.x0 : Math.round(cx - g.bw / 2) + 0.5, bx1 = bgm ? bgm.x0 + bgm.w : bx0 + g.bw;
                     const side = m.side === 'buy' ? 'buy' : 'sell';
                     const p = (m.price != null && isFinite(m.price) && Number(m.price) > 0) ? Number(m.price) : (side === 'buy' ? b.l : b.h);
                     const y = Math.max(g.PT + 5, Math.min(g.PT + g.plotH - 5, g.Y(p)));
@@ -6255,8 +6257,9 @@ def t_ux_upgrade():
             out.barHoverHasTrade = /▲ 매수|▼ 매도/.test(out.hoverTxt);
             const g = CH._geom;
             // #5526·#5641: 꺾쇠 위치 — 매수 101은 몸통(100~105) 안 → 몸통 왼쪽 가장자리 · 매도 120은 몸통 밖(꼬리) → 꼬리 실선 cx
-            const cx0 = Math.floor(g.xFor(0)) + 0.5;
-            const bx0 = Math.round(cx0 - g.bw / 2), bx1 = Math.round(cx0 + g.bw / 2), bwv = Math.max(1, bx1 - bx0);
+            const bg0 = g.bodyGeom(0);
+            const cx0 = bg0.cx;
+            const bx0 = bg0.x0, bx1 = bg0.x0 + bg0.w, bwv = bg0.w;
             const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
             const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
             const buyAY = clampY(101), sellAY = clampY(120);
@@ -6490,8 +6493,8 @@ def t_ux_upgrade():
             const g = CH._geom; const idx = {}; const vb = CH.data.bars.slice(CH.view.start, CH.view.start + CH.view.count); vb.forEach((b,i)=>idx[b.d]=i);
             const i1 = idx[d1];
             // #5526·#5641: 매수 > 꺾쇠 자리 — 체결가=종가(몸통 안) → 몸통 왼쪽 가장자리에 끝을 붙이고 · 꺾쇠 자체만 적중
-            const cx1 = Math.floor(g.xFor(i1)) + 0.5;
-            const bx01 = Math.round(cx1 - g.bw / 2), bx11 = Math.round(cx1 + g.bw / 2), bw1 = Math.max(1, bx11 - bx01);
+            const bg1 = g.bodyGeom(i1);
+            const cx1 = bg1.cx, bx01 = bg1.x0, bx11 = bg1.x0 + bg1.w, bw1 = bg1.w;
             const csz1 = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw1 = csz1 * 1.15;
             const buyAY = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(bars[k].c)));
             const buyAX = (bx01 - 0.5) - cw1 / 2;
@@ -6549,9 +6552,9 @@ def t_ux_upgrade():
               and cui["bbMid"] and cui["bbLine"] and cui["bbLine"].get("color") == "#d8b25a"
               and float(cui["bbLine"].get("width")) == 2.5 and cui["bbLine"].get("line") == "dash"
               and "indTfBucket" in src and "indVisibleAt" in src and "근접 강조" in src, str(cui)[:340])
-        check("#3267 캔들 꼬리 정중앙 — 심지 x=floor(x)+0.5, 몸통 좌우를 심지 중심에 대칭으로 계산 · #3277 RSI 힌트 '아래 미만=시안 채움'",
-              "const bodyGeom = i =>" in src and "Math.floor(X(i)) + 0.5" in src
-              and "const x0 = Math.round(cx - bw / 2), x1 = Math.round(cx + bw / 2)" in src
+        check("#3267·#7014 캔들 꼬리 정중앙 — 심지 x=chartSnapWickX(X(i)) (Math.round(x)+0.5) · 몸통은 디바이스 픽셀 정수 경계에 스냅 · #3277 RSI 힌트 '아래 미만=시안 채움'",
+              "const bodyGeom = i =>" in src and "chartSnapWickX(X(i), _dpr1)" in src
+              and "Math.round(cx * _dpr1 - bodyDev / 2)" in src
               and "아래 미만=시안 채움" in src and "아래 이하=시안 채움" not in src, "")
         # --- #5526~#5543 → #5641·#5644·#5650 차트 타점 꺾쇠 — 매수 > 흰색(왼쪽) · 매도 < 익절 빨강 / 손절 파랑(오른쪽) · 점 0 · 점선 0 · 타점 가격 보이기 체크
         mkz = pg.evaluate(r"""(() => {
@@ -6599,7 +6602,7 @@ def t_ux_upgrade():
             const g = CH._geom;
             const vi = k - CH.view.start, v2 = k2 - CH.view.start, v3 = k3 - CH.view.start, xc = g.xFor(vi), b = bars[k], b2 = bars[k2], b3 = bars[k3];
             const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
-            const geom = i => { const cx = Math.floor(g.xFor(i)) + 0.5; const bx0 = Math.round(cx - g.bw / 2), bx1 = Math.round(cx + g.bw / 2); const bwv = Math.max(1, bx1 - bx0); return {cx, bx0, w: bwv, bx1: bx0 + bwv}; };
+            const geom = i => { const bg = g.bodyGeom(i); return {cx: bg.cx, bx0: bg.x0, w: bg.w, bx1: bg.x0 + bg.w}; };
             const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
             const G1 = geom(vi), G2 = geom(v2), G3 = geom(v3);
             const MK = ['#f1f5f9', '#5c9dff', '#ef4444'];

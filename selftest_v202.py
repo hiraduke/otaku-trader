@@ -631,14 +631,59 @@ def run_checks(pg):
             CH.follow = false; CH.view = {start: 0, count: mc}; drawChart();
         })()""")
         time.sleep(0.8)
-        rg = pg.evaluate("(() => { const g = CH._geom || {}; return {slot: g.slot, bw: g.bw, bwp: g.bwp}; })()")
+        rg = pg.evaluate("(() => { const g = CH._geom || {}; return {count: CH.view.count, total: CH.data.bars.length, slot: g.slot, bw: g.bw, bwp: g.bwp, priceTicks: g.priceTicks, volumeTicks: g.volumeTicks}; })()")
         r1 = (rg.get("bw") or 0) / (rg.get("slot") or 1)
         r2 = (rg.get("bwp") or 0) / (rg.get("slot") or 1)
-        check("#2379 메인 가격·거래대금 차트 최대 확대 — 몸통/칸 비율 0.80~0.85",
-              0.80 <= r1 <= 0.85 and 0.80 <= r2 <= 0.85, f"bw/slot={r1:.3f} bwp/slot={r2:.3f} geom={rg}")
+        _pt = rg.get("priceTicks") or []
+        _vt = rg.get("volumeTicks") or []
+        _pstep = (_pt[1] - _pt[0]) if len(_pt) > 1 else 0
+        def _nice(s):
+            s = float(s or 0)
+            if s <= 0:
+                return False
+            import math
+            m = s / (10 ** math.floor(math.log10(s)))
+            return any(abs(m - x) < 1e-6 for x in (1, 2, 4, 5))
+        check("#7008·#7014·#7015 메인 차트 최대 확대 — 최소 5봉(mainMinBars=5) · 몸통/칸 비율 58~62% · 봉 사이 여백 1.5px 이상 · 최대 폭 캡 해제",
+              rg.get("count") == min(rg.get("total") or 0, 5) == 5 and 0.58 <= r1 <= 0.62 and 0.58 <= r2 <= 0.62
+              and (rg.get("slot") or 0) - (rg.get("bw") or 0) >= 1.5,
+              f"count={rg.get('count')} bw/slot={r1:.3f} bwp/slot={r2:.3f} slot={rg.get('slot'):.2f} bw={rg.get('bw'):.2f} geom={rg}")
+        check("#7010①③ Y눈금 라운드 단위 — 가격·거래대금 눈금 모두 딱 떨어지는 간격(1·2·4·5×10^n) · 거래대금 1,367억 규모는 0·400·800·1,200억",
+              len(_pt) >= 2 and _nice(_pstep) and all(abs((v / _pstep) - round(v / _pstep)) < 1e-6 for v in _pt)
+              and len(_vt) >= 2 and _nice((_vt[1] - _vt[0]) if len(_vt) > 1 else 0)
+              and pg.evaluate("chartNiceTicks(0, 1367 * 1.12, 4, 1).join(',') === '0,400,800,1200'"),
+              f"priceTicks={_pt} volumeTicks={_vt}")
+        _lh = pg.evaluate("""(() => {
+            const low = chartNiceTicks(1000, 1450, 6, 1), high = chartNiceTicks(400000, 620000, 6, 1);
+            const okTicks = a => a.length >= 3 && a.every((v, i) => i === 0 || (Number.isInteger(v) && Number.isInteger(a[i] - a[i-1])));
+            return {low, high, ok: okTicks(low) && okTicks(high) && low.every(v => v % 50 === 0) && high.every(v => v % 10000 === 0)};
+        })()""")
+        check("#7012 저가주·고가주 라운드 눈금 — 저가(1,000~1,450원) 50원 단위 · 고가(40만~62만원) 만원 단위로 딱 떨어짐",
+              _lh["ok"], str(_lh)[:200])
+        _bdg = pg.evaluate("""(() => {
+            const ctx = document.getElementById('chart').getContext('2d');
+            const up = chartPriceBadge(ctx, 10480, 100, 500, 124, true, [130], 12);
+            const dn = chartPriceBadge(ctx, 10480, 100, 500, 124, false, [130], 12);
+            const near1 = chartPriceBadge(ctx, 10480, 100, 500, 124, true, [100], 12);
+            const near14 = chartPriceBadge(ctx, 10480, 100, 500, 124, true, [114], 12);
+            const ok1 = chartPriceBadge(ctx, 10480, 100, 500, 124, true, [115], 12);
+            return {up: up && up.color, dn: dn && dn.color, near1: near1, near14: near14, ok1: !!ok1, txt: up && up.text};
+        })()""")
+        check("#7010② 우측 가격축 현재가 강조 배지 — 상승 빨강 #ef4444 / 하락 파랑 #3b82f6 · 인접 눈금 ±14px 안이면 숨김 · 밖이면 표시",
+              _bdg["up"] == "#ef4444" and _bdg["dn"] == "#3b82f6" and _bdg["near1"] is None and _bdg["near14"] is None and _bdg["ok1"] and _bdg["txt"] == "10,480",
+              str(_bdg))
+        pg.evaluate("(() => { const t = CH.data.bars.length; chartSetView(t - 5, 5); })()")
+        time.sleep(0.3)
+        z5 = pg.evaluate("(() => ({count: CH.view.count, slot: CH._geom.slot, bw: CH._geom.bw, ratio: CH._geom.bw / CH._geom.slot}))()")
+        pg.click("#chReset"); time.sleep(0.45)
+        zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow}))()")
+        check("#7008·#7012 최소 5봉 확대 → '전체'(#chReset) 한 번으로 전체 봉 정상 복귀 · 5봉일 때 몸통 비율 58~62%",
+              z5["count"] == 5 and 0.58 <= z5["ratio"] <= 0.62 and z5["slot"] - z5["bw"] >= 1.5
+              and zr["count"] > 5 and zr["count"] == zr["total"] - zr["start"] and zr["follow"] is True,
+              f"z5={z5} reset={zr}")
         pg.evaluate("CH.follow = true; CH.view = null; drawChart();")
     except Exception as e:
-        check("#2379 메인 차트 비율 회귀", False, str(e))
+        check("#7008·#7010 메인 차트 5봉 확대·라운드 눈금·현재가 배지 회귀", False, str(e))
     try:
         pg.evaluate("showPage('strategy'); showPageSub('strategy','strat')"); time.sleep(1.2)
         pg.evaluate("(() => { try { stratGroup='swing'; renderStrategySummary(state); } catch(e){} })()")

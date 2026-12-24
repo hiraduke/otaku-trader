@@ -185,6 +185,10 @@ def t1_화면():
     html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8")
     check("제목 UI (OTAKU TRADER · 한글 화면)", "OTAKU TRADER" in html and "가상 연습" in html)
     check("3단 차트 코드 존재", all(k in html for k in ("RSI(14)", "거래대금", "drawChart", "캔들")))
+    check("#7008·#7010·#7014·#7015·#7016 차트 시각 개선 코드 — 5봉 확대·라운드 눈금·현재가 배지·정수 픽셀 스냅·선명한 색·전략 칩",
+          all(k in html for k in ("function mainMinBars(plotW){ return 5; }", "function chartNiceTicks(",
+                                  "function chartPriceBadge(", "function chartBodyDevPx(", "function chartSnapWickX(",
+                                  '"#ff4b5c"', '"#3b82f6"', "#chStratList .csf-item input{position:absolute;opacity:0;")))
     check("외부 CDN·스크립트 없음 (오프라인 동작)",
           not any(x in html for x in ("cdn.", "https://unpkg", "https://cdnjs", "<script src")))
     check("탭 3개(메인/전략/설정)", all(k in html for k in ('data-page="main"', 'data-page="strategy"', 'data-page="settings"')))

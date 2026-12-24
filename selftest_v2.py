@@ -1584,10 +1584,14 @@ def unit_exit_2353():
           and wd.normalize_strategy({"id": "swing_sell", "side": "sell", "group": "swing", "supported": False}).get("supported") is True)
     check("#2378-3 데이터 수집 캐시 1m/5m 사이 '/' 구분자 표기",
           "1m/5m ${n(c.minute_rows || 0)} / ${n(c.daily_5m_rows || 0)}" in src)
-    check("#2379 차트 3곳 봉 간격 비율 0.82 — 메인·거래대금 공통 bw · 타점차트 bw · prevMinBars /13",
-          "const bw = Math.max(2.6, Math.min(20, slot * 0.82));" in src
-          and "const bw = Math.max(1.5, Math.min(11, slot * 0.82));" in src
-          and "prevMinBars(plotW){ return Math.max(20, Math.round(Number(plotW || 0) / 13) || 20); }" in src)
+    check("#7008·#7014·#7015·#7016 차트 최소 5봉 확대 · 몸통 폭 slot의 60%(58~62%) 정수 픽셀 스냅 · 최대 폭 캡 해제 — 메인·거래대금 공통 bw · 타점차트 bw · mainMinBars/prevMinBars 5",
+          "function mainMinBars(plotW){ return 5; }" in src
+          and "function prevMinBars(plotW){ return 5; }" in src
+          and "const bodyDev = chartBodyDevPx(slot, dpr);" in src
+          and "const _bodyDevS = chartBodyDevPx(slot, _dprS);" in src
+          and "const CHART_CANDLE_RATIO = 0.60, CHART_CANDLE_MIN_GAP = 1.0;" in src
+          and "function chartSnapWickX(xCss, dpr){" in src
+          and "const CHART_CANDLE_UP = \"#ff4b5c\", CHART_CANDLE_DOWN = \"#3b82f6\";" in src)
     check("#2373·#2374 관심종목 부분 갱신(leftStructSig) · 호스트 이벤트 위임 · 선택 유지",
           "function leftStructSig" in src and "host.dataset.delegated" in src and "host.dataset.sig === sig" in src
           and 'el.classList.toggle("sel", CH.symbol === r.code)' in src)
