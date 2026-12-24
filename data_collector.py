@@ -133,7 +133,11 @@ def clear_cache_stats(data_dir=None):
         CACHE_STATS_MEMO.pop(os.path.abspath(cache_db_path(data_dir)), None)
 ALL_DAILY_LIMIT = 300            # scope=all 일 때 일봉을 받는 시총 상위 종목 수
 MAX_DAILY_BARS = 2500            # 일봉 저장 상한 (약 10년치 · 네이버 fchart count=2500 한 번에)
-MAX_MINUTE_BARS = 1200           # 1분봉 저장 상한 (약 3거래일)
+# #7007: 분봉 저장 상한을 1,200봉(약 3거래일)에서 5,000봉(약 12거래일)으로 확대.
+#   · 네이버 fchart 분봉 1회 응답은 실제로 약 7거래일(정규 2,667봉 + 애프터 포함 4,200여행)을 한 번에 돌려준다(2026-12-24 실측).
+#   · 예전에는 이 응답을 1,200봉으로 잘라 최근 3거래일만 저장했다 — 이제 응답을 그대로 보관한다(추가 API 호출 없음).
+#   · 이 상한은 '한 번에 받은 묶음'의 자르기 한도일 뿐, DB 의 옛 분봉은 삭제 경로가 없어 계속 누적 보존된다.
+MAX_MINUTE_BARS = 5000           # 1분봉 저장 상한 (약 12거래일 · 네이버 1회 응답 전체 보존)
 
 LIVE_DB_LOCK = threading.RLock()
 
@@ -510,6 +514,27 @@ def get_nxt_minute(data_dir, code, limit=2000):
              "v": r["v"], "t": r["t"]} for r in reversed(rows)]
 
 
+def merge_minute_bars(primary, extra):
+    """1분봉 두 묶음을 ts 기준으로 합친다 — 같은 ts 는 primary(한투 OHLC) 우선, 시간순 정렬.
+
+    #7007: 한투는 한 번에 최근 봉만 주므로, 공개 시세(네이버)의 더 긴 분봉 이력으로 과거를 채운다.
+    """
+    out = {}
+    for b in (extra or []):
+        if not isinstance(b, dict):
+            continue
+        ts = _norm_ts(b.get("ts") or b.get("date") or b.get("d"))
+        if len(ts) == 12:
+            out[ts] = dict(b, ts=ts)
+    for b in (primary or []):
+        if not isinstance(b, dict):
+            continue
+        ts = _norm_ts(b.get("ts") or b.get("date") or b.get("d"))
+        if len(ts) == 12:
+            out[ts] = dict(b, ts=ts)
+    return [out[k] for k in sorted(out)]
+
+
 def resample_5m(bars_1m):
     """1분봉 → 5분봉 (5분 버킷 시작 시각 ts 기준)."""
     out = []
@@ -678,6 +703,179 @@ def cache_stats(data_dir, ttl=None, force=False):
         pass
     with CACHE_STATS_LOCK:
         CACHE_STATS_MEMO[key] = (time.monotonic(), dict(out))
+    return out
+
+
+# ------------------------------------------------------------------ #7007·#7012 종목별 분봉 보관 현황
+MINUTE_SUMMARY_TTL_SEC = 60.0     # 자료받기 화면을 열 때만 계산하고 60초 캐시(3초 폴링 응답은 그대로 가볍게)
+MINUTE_SUMMARY_LIMIT = 500        # 기본 표시 종목 수
+MINUTE_SUMMARY_MAX_LIMIT = 5000
+MINUTE_SUMMARY_LOCK = threading.Lock()
+MINUTE_SUMMARY_MEMO = {}          # {절대 db 경로: (monotonic 시각, {'items': [...], 'generated_at': str})}
+
+
+def clear_minute_summary(data_dir=None):
+    """minute_summary 인메모리 캐시를 비운다(수집 직후·시험용)."""
+    with MINUTE_SUMMARY_LOCK:
+        if data_dir is None:
+            MINUTE_SUMMARY_MEMO.clear()
+            return
+        MINUTE_SUMMARY_MEMO.pop(os.path.abspath(cache_db_path(data_dir)), None)
+
+
+def _parse_ymd8(v):
+    s = str(v or "").strip().replace("-", "")
+    if len(s) != 8 or not s.isdigit():
+        return None
+    try:
+        return datetime.strptime(s, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def trading_days_between(first, last, holidays=None):
+    """first~last(YYYYMMDD, 양끝 포함) 사이 거래일(평일 · KRX 휴장일 제외) YYYYMMDD 목록."""
+    a, b = _parse_ymd8(first), _parse_ymd8(last)
+    if not a or not b or b < a:
+        return []
+    hol = _holiday_set(holidays)
+    out = []
+    d = a
+    while d <= b:
+        if d.weekday() < 5 and d.strftime("%Y-%m-%d") not in hol:
+            out.append(d.strftime("%Y%m%d"))
+        d += timedelta(days=1)
+    return out
+
+
+def _minute_summary_compute(db, holidays=None):
+    """bars_minute 1m/5m 을 종목별로 한 번에 묶어 누적 개수·최초/최신·빠진 거래일을 만든다.
+
+    idx_bars_minute_code_tf (code, tf, ts) 인덱스 순서 그대로 GROUP BY code, tf 이므로
+    종목별 임시 정렬 없이 인덱스를 따라 읽는다. 무거우므로 minute_summary() 캐시 뒤에서만 부른다.
+
+    #7064②: 기대 거래일의 끝 날짜는 그 종목의 최신일(l8)이 아니라 **전체 종목 중 가장 최신 거래일
+    (global_max_date)**이다. 다른 종목은 12/24 까지 받았는데 이 종목은 12/23 까지만 있으면
+    뒤쪽 12/24 도 '빠진 날'로 보여야 한다(부이 사원 #7064). 주말·휴장일은 계속 제외한다.
+
+    반환: (items, global_last8)  — global_last8 은 전체 1분봉 보유 종목 최신 날짜의 최대값(YYYYMMDD)
+    """
+    per = {}
+    out = []
+    con = connect(db)
+    try:
+        try:
+            rows = con.execute(
+                "SELECT code, tf, COUNT(*) AS n, MIN(ts) AS first_ts, MAX(ts) AS last_ts, "
+                "COUNT(DISTINCT substr(ts,1,8)) AS day_cnt "
+                "FROM bars_minute WHERE tf IN ('1m','5m') GROUP BY code, tf").fetchall()
+        except sqlite3.DatabaseError:
+            rows = []
+        for r in rows:
+            code = str(r["code"] or "").upper()
+            it = per.setdefault(code, {"code": code, "bars_1m": 0, "bars_5m": 0,
+                                       "first_ts": "", "last_ts": "", "days": 0})
+            if r["tf"] == "1m":
+                it["bars_1m"] = int(r["n"] or 0)
+                it["first_ts"] = str(r["first_ts"] or "")
+                it["last_ts"] = str(r["last_ts"] or "")
+                it["days"] = int(r["day_cnt"] or 0)
+            elif r["tf"] == "5m":
+                it["bars_5m"] = int(r["n"] or 0)
+        names = {}
+        try:
+            for r in con.execute("SELECT code, name FROM symbols").fetchall():
+                names[str(r["code"] or "").upper()] = str(r["name"] or "")
+        except sqlite3.DatabaseError:
+            pass
+        # #7064② 전체 종목 공통 끝 날짜(global_max_date) — 1분봉이 있는 종목의 최신 날짜 중 가장 큰 값
+        global_last8 = ""
+        for it in per.values():
+            c8 = it["last_ts"][:8]
+            if int(it.get("bars_1m") or 0) > 0 and len(c8) == 8 and c8.isdigit() and c8 > global_last8:
+                global_last8 = c8
+        for code, it in per.items():
+            it["name"] = names.get(code, "")
+            f8, l8 = it["first_ts"][:8], it["last_ts"][:8]
+            end8 = global_last8 if len(global_last8) == 8 else l8   # #7064② 공통 끝 날짜
+            it["first_date"] = f"{f8[:4]}-{f8[4:6]}-{f8[6:8]}" if len(f8) == 8 else ""
+            it["last_date"] = f"{l8[:4]}-{l8[4:6]}-{l8[6:8]}" if len(l8) == 8 else ""
+            it["expected_end_date"] = f"{end8[:4]}-{end8[4:6]}-{end8[6:8]}" if len(end8) == 8 else ""
+            exp = trading_days_between(f8, end8, holidays)
+            it["expected_days"] = len(exp)
+            missing = max(0, len(exp) - int(it["days"] or 0))
+            it["missing_dates"] = []
+            it["missing_days"] = missing
+            it["has_gap"] = missing > 0
+            if missing > 0 and it["bars_1m"] > 0 and len(f8) == 8:
+                # 빠진 날이 있는 종목만 그 날짜들을 확인한다(인덱스 부분 조회) — #7012 부이 의견
+                # #7064② 조회 끝을 공통 끝 날짜(end8)까지 넓혀야 뒤쪽 누락 거래일(12/24 등)도 잡힌다
+                try:
+                    got = {str(r[0]) for r in con.execute(
+                        "SELECT DISTINCT substr(ts,1,8) FROM bars_minute "
+                        "WHERE code=? AND tf='1m' AND ts>=? AND ts<=?",
+                        (code, f8, end8 + "9999")).fetchall()}
+                    miss = [d for d in exp if d not in got]
+                    it["missing_dates"] = [f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in miss]
+                    it["missing_days"] = len(miss)
+                    it["has_gap"] = bool(miss)
+                except sqlite3.DatabaseError:
+                    pass
+            out.append(it)
+    finally:
+        con.close()
+    out.sort(key=lambda x: (-int(x.get("bars_1m") or 0), x.get("code") or ""))
+    return out, global_last8
+
+
+def minute_summary(data_dir, limit=None, offset=0, q="", gap_only=False, ttl=None, force=False):
+    """종목별 분봉 보관 현황 (#7007 · #7012) — 자료받기 화면용 읽기 전용 요약.
+
+    · 종목별 누적 1분봉/5분봉 개수, 최초~최신 날짜, 기대 거래일 수, 빠진 거래일(빈 날) 목록.
+    · 무거운 COUNT/GROUP BY 는 인메모리 캐시(기본 60초)에 담고, 자료받기 화면을 열 때(?minutes=1)만 계산한다.
+    · DB 파일이 없으면 빈 결과를 돌려주고 DB 파일을 새로 만들지 않는다.
+    """
+    db = cache_db_path(data_dir)
+    key = os.path.abspath(db)
+    ttl = MINUTE_SUMMARY_TTL_SEC if ttl is None else float(ttl)
+    lim = max(1, min(MINUTE_SUMMARY_MAX_LIMIT, int(MINUTE_SUMMARY_LIMIT if limit is None else limit)))
+    off = max(0, int(offset or 0))
+    qn = str(q or "").strip().lower()
+    memo, cached = None, False
+    if not force and ttl > 0 and os.path.exists(db):
+        with MINUTE_SUMMARY_LOCK:
+            hit = MINUTE_SUMMARY_MEMO.get(key)
+            if hit is not None and (time.monotonic() - hit[0]) < ttl:
+                memo, cached = hit[1], True
+    if memo is None:
+        if not os.path.exists(db):
+            return {"ok": True, "exists": False, "db": os.path.basename(db), "generated_at": "",
+                    "cached": False, "total_symbols": 0, "total_1m_rows": 0, "total_5m_rows": 0,
+                    "gap_symbols": 0, "global_max_date": "", "items": [], "shown": 0, "matched": 0,
+                    "limit": lim, "offset": off}
+        items0, g8 = _minute_summary_compute(db)
+        memo = {"items": items0,
+                "global_max_date": f"{g8[:4]}-{g8[4:6]}-{g8[6:8]}" if len(g8) == 8 else "",
+                "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        with MINUTE_SUMMARY_LOCK:
+            MINUTE_SUMMARY_MEMO[key] = (time.monotonic(), memo)
+    items = memo["items"]
+    out = {"ok": True, "exists": True, "db": os.path.basename(db),
+           "generated_at": memo["generated_at"], "cached": bool(cached),
+           "global_max_date": memo.get("global_max_date", ""),
+           "total_symbols": len(items),
+           "total_1m_rows": sum(int(x.get("bars_1m") or 0) for x in items),
+           "total_5m_rows": sum(int(x.get("bars_5m") or 0) for x in items),
+           "gap_symbols": sum(1 for x in items if x.get("has_gap"))}
+    if qn:
+        items = [x for x in items if qn in str(x.get("code") or "").lower()
+                 or qn in str(x.get("name") or "").lower()]
+    if gap_only:
+        items = [x for x in items if x.get("has_gap")]
+    out["matched"] = len(items)
+    out["items"] = items[off:off + lim]
+    out["shown"] = len(out["items"])
+    out["limit"], out["offset"] = lim, off
     return out
 
 
@@ -1353,13 +1551,20 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
                         msrc = "kis"
                 except Exception as e:
                     item["errors"].append("kis-min:" + (str(e)[:60] or type(e).__name__))
-            if not mins and use_public:
+            # #7007: 한투가 최근 봉만 줘도 공개 시세(네이버) 분봉으로 과거를 채워 최대치로 누적한다.
+            #   (이미 한투 봉이 상한을 채웠으면 부르지 않는다 — 과도한 호출 방지)
+            if use_public and (not mins or len(mins) < MAX_MINUTE_BARS):
                 try:
-                    rows = naver_fchart(code, "minute", 2500, timeout=8.0)
+                    rows = naver_fchart(code, "minute", MAX_MINUTE_BARS, timeout=8.0)
                     if rows:
-                        mins = [{"ts": b["ts"], "o": b["o"], "h": b["h"], "l": b["l"],
-                                 "c": b["c"], "v": b["v"]} for b in rows]
-                        msrc = "naver"
+                        nrows = [{"ts": b["ts"], "o": b["o"], "h": b["h"], "l": b["l"],
+                                  "c": b["c"], "v": b["v"]} for b in rows]
+                        if mins:
+                            mins = merge_minute_bars(mins, nrows)
+                            msrc = "kis+naver"
+                        else:
+                            mins = nrows
+                            msrc = "naver"
                 except Exception as e:
                     item["errors"].append("naver-min:" + (str(e)[:60] or type(e).__name__))
             if mins:
