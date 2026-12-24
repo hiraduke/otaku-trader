@@ -10422,7 +10422,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   </section>
   <section class="panel" id="collectPanel">
     <div class="panel-head">
-      <h2>자료받기 <span class="sub">이 PC 시세 보관함(일봉·분봉) — 장중 즉시 조회 · 일봉 최대 2,500봉 · 분봉 최대 5,000봉 누적 보존</span></h2>
+      <h2>자료받기 <span class="sub">이 PC 시세 보관함(일봉·분봉) — 장중 즉시 조회 · 일봉 최대 2,500봉 · 분봉 누적 보존(한 번에 최대 5,000봉)</span></h2>
       <span class="grow"></span>
       <span class="ws-chip off" id="wsChip">실시간 웹소켓 확인 중…</span>
     </div>
@@ -10480,7 +10480,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       </div>
       <!-- #7007·#7012: 종목별 분봉 보관 현황 — 누적 개수 · 최초~최신 날짜 · 빠진 거래일 -->
       <div class="collect-box msum-box" id="minuteSummaryBox">
-        <div class="grp"><span class="grp-t">종목별 분봉 보관 현황</span> <span class="sub">종목별 누적 1분봉 개수 · 최초~최신 날짜 · 빠진 거래일 표시 (기준일 = 전체 최신 거래일 · 휴장일·주말 제외)</span></div>
+        <div class="grp"><span class="grp-t">종목별 분봉 보관 현황</span> <span class="sub">종목별 누적 1분봉 개수 · 최초~최신 날짜 · 빠진 거래일 표시 (기준일 = 전체 최신 거래일 · 장 마감 전에는 오늘 제외 · 휴장일·주말 제외)</span></div>
         <div class="ddlog-bar">
           <span class="ddlog-lab">찾기</span>
           <input type="text" id="msumQ" class="ddlog-q" placeholder="종목코드·종목명 검색" maxlength="30" autocomplete="off" title="종목코드·종목명으로 찾습니다">

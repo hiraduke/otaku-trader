@@ -3205,17 +3205,20 @@ def t_minute_bars_max_retention():
     import sqlite3
     import tempfile
     import shutil
+    from datetime import datetime
     import data_collector as dc
 
     d = tempfile.mkdtemp(prefix="otk_minmax_")
     d2 = tempfile.mkdtemp(prefix="otk_minsum_")
     d3 = tempfile.mkdtemp(prefix="otk_minhol_")
+    d4 = tempfile.mkdtemp(prefix="otk_minintraday_")
+    d5 = tempfile.mkdtemp(prefix="otk_mintodayonly_")
     try:
-        # 1) 상한 확대 — 네이버 fchart 분봉 1회 응답(약 7거래일 · 4,200여행, 정규 2,667봉)을 1,200에서 자르지 않는다
-        check("#7007 MAX_MINUTE_BARS — 1,200(약 3거래일) → 5,000(약 12거래일) 확대 · 네이버 1회 응답 전체 보존",
+        # 1) 상한 확대 — 시험용 7거래일 2,667봉을 1,200에서 자르지 않는다
+        check("#7007 MAX_MINUTE_BARS — 1,200(약 3거래일) → 5,000 확대(현재 네이버 1회 응답은 약 6거래일 2,286봉이라 1회 응답 전체 보존 · 약 12거래일 아님)",
               dc.MAX_MINUTE_BARS == 5000 and dc.MAX_MINUTE_BARS >= 4200, str(dc.MAX_MINUTE_BARS))
 
-        # 2) 7거래일 2,667봉을 한 번에 저장해도 잘리지 않는다
+        # 2) 시험용 7거래일 2,667봉을 한 번에 저장해도 잘리지 않는다
         db = dc.cache_db_path(d)
         days = ["20261216", "20261217", "20261218", "20261221", "20261222", "20261223", "20261224"]
 
@@ -3230,7 +3233,7 @@ def t_minute_bars_max_retention():
 
         bars = [b for day in days for b in day_bars(day)]
         n1, n5, new = dc.save_minute_bars(db, "005930", bars, "naver")
-        check("#7007 네이버 1회 응답 수준(7거래일 2,667봉)을 자르지 않고 저장 — 예전 1,200봉 상한이면 1,200에서 잘렸음",
+        check("#7007 시험용 7거래일 2,667봉 저장 — 예전 1,200봉 상한이면 1,200에서 잘렸을 묶음을 상한 확대로 자르지 않고 저장(현재 네이버 1회 응답은 약 6거래일 2,286봉)",
               n1 == 2667 and len(bars) == 2667 and n5 > 500 and new == 2667, f"1m={n1} 5m={n5} new={new}")
 
         # 3) 다음 수집 구간을 저장해도 이전 분봉은 삭제되지 않고 누적된다
@@ -3316,7 +3319,7 @@ def t_minute_bars_max_retention():
         dc.save_minute_bars(db2, "900003", few("20261224"), "naver")
         dc.save_minute_bars(db2, "900004", [b for day in ["20261216", "20261217", "20261218", "20261221", "20261222", "20261223", "20261224"] for b in few(day)], "naver")
         dc.clear_minute_summary(d2)
-        ms = dc.minute_summary(d2)
+        ms = dc.minute_summary(d2, now=datetime(2026, 12, 25, 16, 0))
         it = {x["code"]: x for x in (ms.get("items") or [])}
         check("#7007 minute_summary — 종목별 누적 1분봉 개수·최초~최신 날짜·거래일 수·이름 표시(가벼운 읽기 전용)",
               ms.get("ok") and ms.get("exists") and ms.get("total_symbols") == 4
@@ -3370,7 +3373,7 @@ def t_minute_bars_max_retention():
         dc.save_minute_bars(db3, "900101", [b for day in ["20261223", "20261224", "20261228"] for b in few(day)], "naver")
         dc.save_minute_bars(db3, "900102", [b for day in ["20261223", "20261224"] for b in few(day)], "naver")
         dc.clear_minute_summary(d3)
-        ms3 = dc.minute_summary(d3)
+        ms3 = dc.minute_summary(d3, now=datetime(2026, 12, 28, 16, 0))
         it3 = {x["code"]: x for x in (ms3.get("items") or [])}
         check("#7466 12/25 휴장일은 '빠진 날'로 잡히지 않는다 — 최신일 12/24 · 기준일(global_max_date) 12/28 종목(900102) 의 기대 거래일은 3일 [12/23,12/24,12/28] 뿐, 빠진 날은 12/28 하루(12/25·12/26 주말·12/27 주말 없음)",
               ms3.get("global_max_date") == "2026-12-28"
@@ -3389,6 +3392,53 @@ def t_minute_bars_max_retention():
               and dc.trading_days_between("20261225", "20261228") == ["20261228"]
               and dc.trading_days_between("20261224", "20261228") == ["20261224", "20261228"],
               str(it3.get("900101"))[:200])
+
+        # 9c) #7476 확인 1 — 장중(15:30 이전)에는 기준일(global_max_date)에서 오늘 날짜를 뺀다.
+        #     실시간 봉이 한 종목에만 먼저 쌓여도 나머지 종목이 전부 '오늘 빠짐'으로 보이지 않는다.
+        dc.clear_minute_summary(d3)
+        ms3_in = dc.minute_summary(d3, now=datetime(2026, 12, 28, 10, 0))
+        it3_in = {x["code"]: x for x in (ms3_in.get("items") or [])}
+        check("#7476 확인 1 장중 기준일 — 12/28 10:00(장 마감 전)에는 오늘(12/28)을 기준일에서 빼 global_max_date=2026-12-24 · 오늘 봉이 없는 900102 도 빠진 날 0(오늘 빠짐 없음) · 오늘 봉이 있는 900101 도 빠진 날 0",
+              dc._minute_basis_exclude_today(datetime(2026, 12, 28, 10, 0)) is True
+              and ms3_in.get("global_max_date") == "2026-12-24"
+              and it3_in["900102"]["expected_end_date"] == "2026-12-24"
+              and it3_in["900102"]["days"] == 2 and it3_in["900102"]["expected_days"] == 2
+              and it3_in["900102"]["missing_days"] == 0 and it3_in["900102"]["has_gap"] is False
+              and it3_in["900101"]["last_date"] == "2026-12-28"
+              and it3_in["900101"]["expected_end_date"] == "2026-12-24"
+              and it3_in["900101"]["expected_days"] == 2 and it3_in["900101"]["missing_days"] == 0
+              and it3_in["900101"]["has_gap"] is False,
+              f"g={ms3_in.get('global_max_date')} 900102={str(it3_in.get('900102'))[:160]} 900101={str(it3_in.get('900101'))[:160]}")
+        check("#7476 확인 1 경계 — 15:30 직전(15:29)은 오늘 제외 · 15:30 이후(16:00)는 오늘 포함(기존과 동일: global_max_date=2026-12-28 · 900102 빠진 날 12/28)",
+              dc._minute_basis_exclude_today(datetime(2026, 12, 28, 15, 29)) is True
+              and dc._minute_basis_exclude_today(datetime(2026, 12, 28, 15, 30)) is False
+              and ms3.get("global_max_date") == "2026-12-28"
+              and it3["900102"]["missing_dates"] == ["2026-12-28"] and it3["900102"]["has_gap"] is True,
+              f"g_after={ms3.get('global_max_date')} 900102_after={str(it3.get('900102'))[:120]}")
+        # 장중 기준일 보정에서 오늘 봉이 있는 종목의 거래일 수를 하루 빼는지(중간 빈 날을 놓치지 않는다)
+        db4 = dc.cache_db_path(d4)
+        dc.save_universe(db4, [{"code": "900201", "name": "오늘봉중간빈날", "market": "KOSPI"},
+                               {"code": "900202", "name": "어제까지완전", "market": "KOSDAQ"}])
+        dc.save_minute_bars(db4, "900201", [b for day in ["20261222", "20261224", "20261228"] for b in few(day)], "naver")
+        dc.save_minute_bars(db4, "900202", [b for day in ["20261222", "20261223", "20261224"] for b in few(day)], "naver")
+        dc.clear_minute_summary(d4)
+        ms4_in = dc.minute_summary(d4, now=datetime(2026, 12, 28, 10, 0))
+        it4_in = {x["code"]: x for x in (ms4_in.get("items") or [])}
+        check("#7476 확인 1 장중 기준일 — 오늘 봉이 있는 종목(900201, 12/22·12/24·12/28)의 거래일 수에서 오늘을 빼고, 기준일 12/24 까지의 중간 빠진 날 12/23 을 잡는다(빠진 날 1일 · 900202 는 빠진 날 0)",
+              ms4_in.get("global_max_date") == "2026-12-24"
+              and it4_in["900201"]["expected_days"] == 3 and it4_in["900201"]["missing_days"] == 1
+              and it4_in["900201"]["missing_dates"] == ["2026-12-23"] and it4_in["900201"]["has_gap"] is True
+              and it4_in["900202"]["missing_days"] == 0 and it4_in["900202"]["has_gap"] is False,
+              f"g={ms4_in.get('global_max_date')} 900201={str(it4_in.get('900201'))[:160]} 900202={str(it4_in.get('900202'))[:120]}")
+        # 오늘 봉만 있는 DB(과거 봉 없음) → 기준일이 비지 않게 오늘을 그대로 유지한다
+        db5 = dc.cache_db_path(d5)
+        dc.save_minute_bars(db5, "900301", few("20261228"), "naver")
+        dc.clear_minute_summary(d5)
+        ms5 = dc.minute_summary(d5, now=datetime(2026, 12, 28, 10, 0))
+        check("#7476 확인 1 장중 기준일 — DB 에 오늘(12/28) 봉만 있으면 기준일은 빈 값이 아니라 오늘 그대로(global_max_date=2026-12-28 · 빠진 날 0)",
+              ms5.get("global_max_date") == "2026-12-28"
+              and ms5["items"][0]["missing_days"] == 0 and ms5["items"][0]["has_gap"] is False,
+              str(ms5)[:160])
 
         # 10) collect_once — 한투 최근 봉 + 네이버 과거 봉을 합쳐 저장
         orig_fchart = dc.naver_fchart
@@ -3423,10 +3473,49 @@ def t_minute_bars_max_retention():
               and got[1][1] == 11 and last.get("status") == "ok"
               and (last.get("sources") or {}).get("minute", {}).get("kis+naver") == 1,
               f"n={len(got)} {got} {last.get('message','')[:60]} {last.get('sources')}")
+
+        # 11) #7476 확인 2 — 한투 봉이 있어도 상한(5,000봉) 미만이면 종목당 네이버 분봉 1회가 불린다
+        d6 = tempfile.mkdtemp(prefix="otk_mincalls_")
+        try:
+            calls = []
+
+            def count_fchart(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+                calls.append((code, timeframe))
+                if timeframe == "day":
+                    return [{"date": "20261224", "o": 10, "h": 11, "l": 9, "c": 10, "v": 100, "t": 1000}]
+                return [{"ts": "202612240900", "o": 10, "h": 10, "l": 10, "c": 10, "v": 5}]
+
+            class ManyApi(FakeApi):
+                def minute(self, code, hour="", max_rows=400):
+                    return [{"date": "20261224" + f"{9 + (i % 60):02d}{i // 60:02d}", "o": 10, "h": 11,
+                             "l": 9, "c": 10, "v": 100} for i in range(5000)]
+
+            dc.naver_fchart = count_fchart
+            try:
+                dc.collect_once(d6, [{"code": "900011", "name": "A"}, {"code": "900012", "name": "B"}],
+                                api_getter=lambda: FakeApi(), use_public=True, scope="watchlist", trigger="manual")
+                n_kis_partial = sum(1 for c in calls if c[1] == "minute")
+                calls.clear()
+                dc.collect_once(d6, [{"code": "900013", "name": "C"}],
+                                api_getter=lambda: ManyApi(), use_public=True, scope="watchlist", trigger="manual")
+                n_kis_full = sum(1 for c in calls if c[1] == "minute")
+                calls.clear()
+                dc.collect_once(d6, [{"code": "900014", "name": "D"}],
+                                api_getter=None, use_public=True, scope="watchlist", trigger="manual")
+                n_no_api = sum(1 for c in calls if c[1] == "minute")
+            finally:
+                dc.naver_fchart = orig_fchart
+            check("#7476 확인 2 네이버 분봉 호출량 — 한투 봉이 있어도 상한(5,000봉) 미만이면 관심종목 2개 → 네이버 분봉 2회(종목당 1회) · 한투가 5,000봉을 채우면 0회 · 한투 없으면 1종목당 1회",
+                  n_kis_partial == 2 and n_kis_full == 0 and n_no_api == 1,
+                  f"partial2={n_kis_partial} full5000={n_kis_full} noapi={n_no_api}")
+        finally:
+            shutil.rmtree(d6, ignore_errors=True)
     finally:
         shutil.rmtree(d, ignore_errors=True)
         shutil.rmtree(d2, ignore_errors=True)
         shutil.rmtree(d3, ignore_errors=True)
+        shutil.rmtree(d4, ignore_errors=True)
+        shutil.rmtree(d5, ignore_errors=True)
 
 
 def main():

@@ -1614,13 +1614,14 @@ def t19_다운로드로그_테마():
           and st4 == 200 and len(ms4.get("items") or []) == 1 and ms4.get("matched", 0) >= 2,
           str(ms3)[:160])
     html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
-    check("화면 — '종목별 분봉 보관 현황' 박스·표(누적 1분봉·최초~최신·빠진 거래일)·'빠진 날' 배지·기준일 표시·불러오기 연결 · 분봉 5,000봉 안내",
+    check("화면 — '종목별 분봉 보관 현황' 박스·표(누적 1분봉·최초~최신·빠진 거래일)·'빠진 날' 배지·기준일 표시·불러오기 연결 · 분봉 누적 보존(한 번에 최대 5,000봉) 안내",
           'id="minuteSummaryBox"' in html and "종목별 분봉 보관 현황" in html and 'id="msumBody"' in html
           and "<th>최초 ~ 최신</th>" in html and "<th>빠진 거래일</th>" in html
           and 'class="msum-gap"' in html and "빠진 날 ${nGap}일" in html
           and "기준일 ${m.global_max_date}" in html and "기준일 = 전체 최신 거래일" in html
           and "function loadMinuteSummary(" in html and "loadMinuteSummary();" in html
-          and "/api/collect_status?minutes=1&minute_limit=" in html and "분봉 최대 5,000봉" in html, "")
+          and "/api/collect_status?minutes=1&minute_limit=" in html and "분봉 누적 보존(한 번에 최대 5,000봉)" in html
+          and "분봉 최대 5,000봉" not in html and "장 마감 전에는 오늘 제외" in html, "")
 
 
 def post_raw(path, body, headers=None, ctype="application/x-www-form-urlencoded"):

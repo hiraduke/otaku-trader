@@ -133,11 +133,14 @@ def clear_cache_stats(data_dir=None):
         CACHE_STATS_MEMO.pop(os.path.abspath(cache_db_path(data_dir)), None)
 ALL_DAILY_LIMIT = 300            # scope=all 일 때 일봉을 받는 시총 상위 종목 수
 MAX_DAILY_BARS = 2500            # 일봉 저장 상한 (약 10년치 · 네이버 fchart count=2500 한 번에)
-# #7007: 분봉 저장 상한을 1,200봉(약 3거래일)에서 5,000봉(약 12거래일)으로 확대.
-#   · 네이버 fchart 분봉 1회 응답은 실제로 약 7거래일(정규 2,667봉 + 애프터 포함 4,200여행)을 한 번에 돌려준다(2026-12-24 실측).
-#   · 예전에는 이 응답을 1,200봉으로 잘라 최근 3거래일만 저장했다 — 이제 응답을 그대로 보관한다(추가 API 호출 없음).
+# #7007: 분봉 저장 상한을 1,200봉(약 3거래일)에서 5,000봉으로 확대.
+#   · 네이버 fchart 분봉 1회 응답은 count(2,500·5,000)와 무관하게 현재 약 6거래일(정규 09:00~15:30 2,286봉 · 애프터 포함 3,802행,
+#     2026-12-25 실측)을 한 번에 돌려준다 — 응답 범위는 네이버 제공 범위에 따라 달라진다. (#7476 키링 실측 확인)
+#   · 예전에는 이 응답을 1,200봉으로 잘라 최근 3거래일만 저장했다 — 이제 응답 1회를 자르지 않고 그대로 보관한다(네이버 경로의 호출 횟수는 그대로).
+#   · 다만 collect_once 는 한투 분봉이 있어도 이 상한(5,000봉) 미만이면 종목당 네이버 분봉을 1회 보완 호출한다
+#     (#7476 확인 2: 한투 api.minute() 는 최대 400봉이라 실제로는 관심종목마다 매번 1회가 불린다. 한투가 상한 이상을 주면 부르지 않는다).
 #   · 이 상한은 '한 번에 받은 묶음'의 자르기 한도일 뿐, DB 의 옛 분봉은 삭제 경로가 없어 계속 누적 보존된다.
-MAX_MINUTE_BARS = 5000           # 1분봉 저장 상한 (약 12거래일 · 네이버 1회 응답 전체 보존)
+MAX_MINUTE_BARS = 5000           # 1분봉 저장 상한 (한 번에 받은 묶음 기준 · 네이버 1회 응답은 현재 약 6거래일 2,286봉이라 전체 보존)
 
 LIVE_DB_LOCK = threading.RLock()
 
@@ -748,7 +751,17 @@ def trading_days_between(first, last, holidays=None):
     return out
 
 
-def _minute_summary_compute(db, holidays=None):
+def _minute_basis_exclude_today(now=None):
+    """기준일(global_max_date) 계산에서 오늘 날짜를 뺄지 — 장 마감(KST 15:30) 전이면 뺀다 (#7476 확인 1).
+
+    장중 실시간 봉이 한 종목에만 먼저 쌓이면 기준일이 오늘이 되어 나머지 종목이 전부 '오늘 빠짐'으로 보인다.
+    장 마감 전에는 오늘을 기준일 후보에서 빼고, 장 마감 이후·과거 날짜는 기존과 동일하게 오늘을 포함한다.
+    """
+    now = now or datetime.now()
+    return (now.hour * 60 + now.minute) < _hhmm_to_min(NIGHTLY_MARKET_CLOSE_HHMM)
+
+
+def _minute_summary_compute(db, holidays=None, now=None):
     """bars_minute 1m/5m 을 종목별로 한 번에 묶어 누적 개수·최초/최신·빠진 거래일을 만든다.
 
     idx_bars_minute_code_tf (code, tf, ts) 인덱스 순서 그대로 GROUP BY code, tf 이므로
@@ -757,6 +770,10 @@ def _minute_summary_compute(db, holidays=None):
     #7064②: 기대 거래일의 끝 날짜는 그 종목의 최신일(l8)이 아니라 **전체 종목 중 가장 최신 거래일
     (global_max_date)**이다. 다른 종목은 12/24 까지 받았는데 이 종목은 12/23 까지만 있으면
     뒤쪽 12/24 도 '빠진 날'로 보여야 한다(부이 사원 #7064). 주말·휴장일은 계속 제외한다.
+
+    #7476 확인 1: 장 마감(KST 15:30) 전에는 기준일(global_max_date)에서 오늘 날짜(today)를 뺀다.
+    장중 실시간 봉이 한 종목에만 먼저 쌓여도 나머지 종목이 전부 '오늘 빠짐'으로 보이지 않게 하기 위함이다.
+    장 마감 이후·과거 날짜에는 기존과 동일하게 오늘을 포함한다. now 는 시험용(없으면 현재 시각).
 
     반환: (items, global_last8)  — global_last8 은 전체 1분봉 보유 종목 최신 날짜의 최대값(YYYYMMDD)
     """
@@ -788,12 +805,23 @@ def _minute_summary_compute(db, holidays=None):
                 names[str(r["code"] or "").upper()] = str(r["name"] or "")
         except sqlite3.DatabaseError:
             pass
+        now = now or datetime.now()
+        today8 = now.strftime("%Y%m%d")
+        exclude_today = _minute_basis_exclude_today(now)
         # #7064② 전체 종목 공통 끝 날짜(global_max_date) — 1분봉이 있는 종목의 최신 날짜 중 가장 큰 값
-        global_last8 = ""
+        # #7476 확인 1: 장 마감(KST 15:30) 전에는 오늘 날짜를 기준일 후보에서 뺀다
+        global_last8, today_last8 = "", ""
         for it in per.values():
             c8 = it["last_ts"][:8]
-            if int(it.get("bars_1m") or 0) > 0 and len(c8) == 8 and c8.isdigit() and c8 > global_last8:
+            if int(it.get("bars_1m") or 0) <= 0 or len(c8) != 8 or not c8.isdigit():
+                continue
+            if exclude_today and c8 == today8:
+                today_last8 = c8 if c8 > today_last8 else today_last8
+                continue
+            if c8 > global_last8:
                 global_last8 = c8
+        if not global_last8 and today_last8:
+            global_last8 = today_last8      # 오늘 봉만 있는 DB → 기준일은 오늘 그대로
         for code, it in per.items():
             it["name"] = names.get(code, "")
             f8, l8 = it["first_ts"][:8], it["last_ts"][:8]
@@ -803,7 +831,11 @@ def _minute_summary_compute(db, holidays=None):
             it["expected_end_date"] = f"{end8[:4]}-{end8[4:6]}-{end8[6:8]}" if len(end8) == 8 else ""
             exp = trading_days_between(f8, end8, holidays)
             it["expected_days"] = len(exp)
-            missing = max(0, len(exp) - int(it["days"] or 0))
+            days_cnt = int(it["days"] or 0)
+            if end8 and l8 == today8 and l8 > end8:
+                # #7476 확인 1: 장 마감 전 기준일에서 오늘을 뺀 경우, 오늘 봉은 기준일(end8) 밖이라 거래일 수에서 뺀다
+                days_cnt = max(0, days_cnt - 1)
+            missing = max(0, len(exp) - days_cnt)
             it["missing_dates"] = []
             it["missing_days"] = missing
             it["has_gap"] = missing > 0
@@ -828,12 +860,13 @@ def _minute_summary_compute(db, holidays=None):
     return out, global_last8
 
 
-def minute_summary(data_dir, limit=None, offset=0, q="", gap_only=False, ttl=None, force=False):
+def minute_summary(data_dir, limit=None, offset=0, q="", gap_only=False, ttl=None, force=False, now=None):
     """종목별 분봉 보관 현황 (#7007 · #7012) — 자료받기 화면용 읽기 전용 요약.
 
     · 종목별 누적 1분봉/5분봉 개수, 최초~최신 날짜, 기대 거래일 수, 빠진 거래일(빈 날) 목록.
     · 무거운 COUNT/GROUP BY 는 인메모리 캐시(기본 60초)에 담고, 자료받기 화면을 열 때(?minutes=1)만 계산한다.
     · DB 파일이 없으면 빈 결과를 돌려주고 DB 파일을 새로 만들지 않는다.
+    · now 는 시험용 기준 시각 — 장 마감(KST 15:30) 전 오늘 제외 판정에 쓴다(#7476 확인 1).
     """
     db = cache_db_path(data_dir)
     key = os.path.abspath(db)
@@ -853,7 +886,7 @@ def minute_summary(data_dir, limit=None, offset=0, q="", gap_only=False, ttl=Non
                     "cached": False, "total_symbols": 0, "total_1m_rows": 0, "total_5m_rows": 0,
                     "gap_symbols": 0, "global_max_date": "", "items": [], "shown": 0, "matched": 0,
                     "limit": lim, "offset": off}
-        items0, g8 = _minute_summary_compute(db)
+        items0, g8 = _minute_summary_compute(db, now=now)
         memo = {"items": items0,
                 "global_max_date": f"{g8[:4]}-{g8[4:6]}-{g8[6:8]}" if len(g8) == 8 else "",
                 "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
@@ -1551,8 +1584,10 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
                         msrc = "kis"
                 except Exception as e:
                     item["errors"].append("kis-min:" + (str(e)[:60] or type(e).__name__))
-            # #7007: 한투가 최근 봉만 줘도 공개 시세(네이버) 분봉으로 과거를 채워 최대치로 누적한다.
-            #   (이미 한투 봉이 상한을 채웠으면 부르지 않는다 — 과도한 호출 방지)
+            # #7007: 한투 봉이 있더라도 상한(MAX_MINUTE_BARS=5,000) 미만이면 네이버 분봉을 1회 보완 호출해 합친다.
+            #   #7476 확인 2: 한투 api.minute() 는 최대 400봉이라 실제로는 상한을 채우는 경우가 거의 없어,
+            #   관심종목 수집(use_public=True)에서는 종목당 네이버 분봉 1회가 매번 불린다(종목당 최대 1회).
+            #   한투가 상한 이상을 돌려준 경우에만 부르지 않는다.
             if use_public and (not mins or len(mins) < MAX_MINUTE_BARS):
                 try:
                     rows = naver_fchart(code, "minute", MAX_MINUTE_BARS, timeout=8.0)
