@@ -196,9 +196,11 @@ def t1_화면():
     check("우측 3단 순서: 로그 → 호가 → 잔고",
           html.index("panel log-panel") < html.index("panel order-panel") < html.index("panel acct-panel"))
     check("10호가 호가주문창 UI", all(k in html for k in ("호가 주문", "obAsks", "obBids", "obNowPx", "ob-wrap")))
-    check("좌측 관심종목 스윙/단타 분리 UI (탭 없이 한 목록 · 종목명 검색 추가)",
-          all(k in html for k in ("관심종목", "스윙", "단타", "scalpList", "btnAddSym", "wlQuery",
-                                  "wl-results", "symbol_search"))) 
+    check("좌측 관심종목 스윙/단타 분리 UI (탭 없이 한 목록 · 종목명 검색 추가 · #7095 입력창 항상 보임·버튼 삭제)",
+          all(k in html for k in ("관심종목", "스윙", "단타", "scalpList", "wlQuery",
+                                  "wl-results", "symbol_search"))
+          and '<div class="wl-search" id="wlSearch">' in html
+          and 'id="btnAddSym"' not in html and 'id="btnWlClose"' not in html and 'id="wlSub"' not in html) 
     check("실전 모드 UI(모드 탭·경고·확인)", all(k in html for k in ("실전 매매", 'data-mode="real"', "realWarn", "confirmReal")))
     check("모드 탭 한글 표기(가상 연습·모의 매매·실전 매매)",
           all(k in html for k in ('data-mode="dry"', 'data-mode="live"', 'data-mode="real"',

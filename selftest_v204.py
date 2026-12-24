@@ -2016,6 +2016,38 @@ def t_ui():
               f"count={pv4['count']} minCount={pv4['minCount']} start={pv4['start']} slot={pv4['slot']:.2f} bw={pv4['bw']:.2f} ratio={_pr_ratio:.3f} · {str(pv4)[:100]}")
         check("#2379 타점차트 최대 확대 — 몸통/칸 비율 58~62% (거래대금 패널 동일 비율)",
               0.58 <= _pr_ratio <= 0.62, f"bw/slot={_pr_ratio:.3f} slot={pv4.get('slot'):.2f} bw={pv4.get('bw'):.2f}")
+        # --- #7090·#7092 타점 차트 5봉 확대 — 현재가 배지 우선(눈금 숨김) · 거래대금 눈금 잘림 없음 · '> 매수' 글자 캔들 겹침 없음
+        _sim_fix = pg.evaluate("""(() => {
+            const r = RULE.sim, geo = RULE._geom || {}, vs = RULE.view.start, N = RULE.view.count;
+            const tv = r.bars.slice(vs, vs + N).map(b => (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c)||0)*(Number(b.v)||0));
+            const tvMax = Math.max(...tv, 1);
+            const bd = geo.priceBadge || null, tl = geo.priceTickLabels || [];
+            const close = bd ? tl.filter(t => Math.abs(t.ly - bd.y) <= 14).map(t => t.v) : null;
+            const orig = r.markers;
+            let labs = [], overlaps = [];
+            try {
+                r.markers = [{i: vs + N - 1, side: 'buy', price: r.bars[vs + N - 1].c}];
+                drawPrevChart();
+                const geo2 = RULE._geom || {};
+                labs = (RULE._markerLabels || []).filter(x => x.side === 'buy').map(x => ({text: x.text, x: x.x, y: x.y, l: x.l, r: x.r, t: x.t, b: x.b}));
+                const bodies = r.bars.slice(vs, vs + N).map((b, i) => { const bg = geo2.bodyGeom(i); const yo = geo2.Y(b.o), yc = geo2.Y(b.c); return {l: bg.x0, r: bg.x0 + bg.w, t: Math.min(yo, yc), b: Math.max(yo, yc)}; });
+                overlaps = labs.map(L => bodies.some(B => L.l < B.r && L.r > B.l && L.t < B.b && L.b > B.t));
+            } catch(e) { labs = [{err: String(e)}]; }
+            try { r.markers = orig; drawPrevChart(); } catch(e) {}
+            return {badge: bd ? {y: bd.y, text: bd.text, color: bd.color} : null, close: close, nTicks: tl.length,
+                    tvMax: tvMax, scaleMax: geo.volumeScaleMax || 0, vticks: geo.volumeTicks || [],
+                    labs: labs, overlaps: overlaps};
+        })()""")
+        check("#7090①·#7092① 타점 차트 5봉 확대 현재가 배지 표시 유지 — 겹치는 가격 눈금 숫자는 숨김",
+              bool(_sim_fix["badge"]) and _sim_fix["badge"]["color"] in ("#ef4444", "#3b82f6") and _sim_fix["close"] == [],
+              str(_sim_fix)[:240])
+        check("#7090②·#7092② 타점 차트 거래대금 눈금 — 97백분위 잘림 제거 · 실제 최대값*1.12 로 스케일해 막대 잘림 없음 · 라운드 눈금",
+              _sim_fix["scaleMax"] >= _sim_fix["tvMax"] and _sim_fix["scaleMax"] <= _sim_fix["tvMax"] * 1.25
+              and len(_sim_fix["vticks"]) >= 2 and _sim_fix["vticks"][-1] * 1e8 >= _sim_fix["tvMax"] * 0.7,
+              f"tvMax={_sim_fix['tvMax']:.0f} scaleMax={_sim_fix['scaleMax']:.0f} ticks={_sim_fix['vticks']}")
+        check("#7090④·#7092④ 타점 차트 5봉 확대 '> 매수' 글자가 캔들 몸통을 덮지 않음 — 꺾쇠 왼쪽 바깥(여유 없으면 꼬리 아래) 배치",
+              bool(_sim_fix["labs"]) and all(L.get("text") == "> 매수" for L in _sim_fix["labs"]) and not any(_sim_fix["overlaps"]),
+              str(_sim_fix["labs"])[:240])
         # 캔버스 밖에서 놓기 → 드래그 해제, 차트 유지
         pg.mouse.move(cx, cy); pg.mouse.down()
         pg.mouse.move(cx, pv0["rect"]["y"] + pv0["rect"]["h"] + 150, steps=8)
@@ -6103,7 +6135,7 @@ def t_ux_upgrade():
             const scalpBtn = document.getElementById('btnAddScalp');
             const scalpInHead = !!(scalpBtn && scalpBtn.closest('#scalpBox .left-box-head'));
             if (scalpBtn) scalpBtn.click(); await wait(120);
-            const wsOpen = !document.getElementById('wlSearch').hidden;
+            const wsOpen = (() => { const s = document.getElementById('wlSearch'), q = document.getElementById('wlQuery'); return !!(s && !s.hidden && q && q.getBoundingClientRect().height > 0); })();
             const wsStrategy = (typeof WLS !== 'undefined') ? WLS.strategy : '';
             const wsSub = (document.getElementById('wlSub') || {}).textContent || '';
             wlSearchOpen(false);
@@ -6119,10 +6151,11 @@ def t_ux_upgrade():
             showPage('main');
             return {scalpBtn: !!scalpBtn, scalpInHead, wsOpen, wsStrategy, wsSub, keys};
         })()""")
-        check("#2935·#2939·#2941-10·#2943 단타 영역 헤더에 + 추가 버튼 — 누르면 검색창이 단타 모드로 열리고 추가 시 strategy=scalp 로 등록",
+        check("#2935·#2939·#2941-10·#2943 → #7095 단타 영역 헤더에 + 추가 버튼 — 누르면 항상 보이는 검색 입력창이 단타 모드로 포커스되고 추가 시 strategy=scalp 로 등록 · 설명 줄(wlSub) 없음",
               final_ui["scalpBtn"] and final_ui["scalpInHead"] and final_ui["wsOpen"]
-              and final_ui["wsStrategy"] == "scalp" and "단타" in (final_ui["wsSub"] or "")
-              and 'id="btnAddScalp"' in html and 'wlSearchOpen(true, "scalp")' in src and "strategy: WLS.strategy" in src,
+              and final_ui["wsStrategy"] == "scalp" and final_ui["wsSub"] == ""
+              and 'id="btnAddScalp"' in html and 'wlSearchOpen(true, "scalp")' in src
+              and 'const stgy = WLS.strategy || it.strategy || "swing";' in src and "strategy: stgy" in src,
               str(final_ui)[:300])
         check("#2936·#2941-9·#2941-10·#2929 설정 → 계좌 API 키 2열 배치 — 모의 계좌(좌) · 실전 계좌(우) 나란히 같은 줄 · keys-cols grid 2열",
               final_ui["keys"]["keysCss"] == "grid" and final_ui["keys"]["sameRow"] and final_ui["keys"]["sideBySide"]
