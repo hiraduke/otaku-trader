@@ -1565,6 +1565,64 @@ def t19_다운로드로그_테마():
     check("기존 POST /api/settings(settings 저장)는 테마 분기 뒤에도 그대로 동작",
           st == 200 and r.get("ok") and (r.get("settings") or {}).get("max_positions") == 5, f"http={st}")
 
+    # 6) #7007·#7012 종목별 분봉 보관 현황 — ?minutes=1 에서만 싣고 종목별 누적 개수·최초~최신·빠진 날을 돌려준다
+    st, body0, _ = get("/api/collect_status")
+    check("/api/collect_status — 기본 응답에는 minute_summary 없음(가벼운 3초 폴링 유지)",
+          st == 200 and "minute_summary" not in body0, f"http={st}")
+    dbp = os.path.join(run, "_dashboard", "bars_cache.db")
+
+    def _few(day, nbar=3):
+        return [{"ts": f"{day}09{i:02d}", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1} for i in range(nbar)]
+
+    dc.save_universe(dbp, [{"code": "900001", "name": "연속종목", "market": "KOSPI"},
+                           {"code": "900002", "name": "빈날종목", "market": "KOSDAQ"},
+                           {"code": "900003", "name": "기준일종목", "market": "KOSPI"}])
+    dc.save_minute_bars(dbp, "900001", [b for day in ["20261216", "20261217", "20261218", "20261221"] for b in _few(day)], "naver")
+    dc.save_minute_bars(dbp, "900002", [b for day in ["20261216", "20261217", "20261221"] for b in _few(day)], "naver")
+    dc.save_minute_bars(dbp, "900003", _few("20261224"), "naver")
+    dc.clear_minute_summary(run)
+    st, body, _ = get("/api/collect_status?minutes=1")
+    ms = body.get("minute_summary") or {}
+    itmap = {x.get("code"): x for x in (ms.get("items") or [])}
+    check("/api/collect_status?minutes=1 — 종목별 누적 1분봉 개수·최초~최신 날짜·거래일 수·기준일(global_max_date=2026-12-24) (가벼운 캐시 요약 · 900001 12봉 · 900002 9봉)",
+          st == 200 and ms.get("ok") is True and ms.get("exists") is True
+          and ms.get("global_max_date") == "2026-12-24"
+          and itmap.get("900001", {}).get("bars_1m") == 12
+          and itmap.get("900001", {}).get("first_date") == "2026-12-16" and itmap["900001"].get("last_date") == "2026-12-21"
+          and itmap["900001"].get("expected_days") == 7 and itmap["900001"].get("missing_days") == 3
+          and itmap.get("900002", {}).get("bars_1m") == 9 and itmap["900002"].get("missing_days") == 4
+          and itmap["900002"].get("missing_dates") == ["2026-12-18", "2026-12-22", "2026-12-23", "2026-12-24"] and itmap["900002"].get("has_gap") is True
+          and itmap["900003"].get("expected_days") == 1 and itmap["900003"].get("missing_days") == 0 and itmap["900003"].get("has_gap") is False
+          and "generated_at" in ms and "total_1m_rows" in ms and ms.get("gap_symbols") == 2,
+          str(itmap.get("900002"))[:200])
+    check("#7064② 최신일이 기준일보다 이른 종목 — 900001(최신 12/21)은 기준일 12/24 까지 7일 기준으로 뒤쪽 누락 12/22·12/23·12/24 를 빠진 날로 표시",
+          itmap["900001"].get("expected_days") == 7 and itmap["900001"].get("days") == 4
+          and itmap["900001"].get("missing_days") == 3 and itmap["900001"].get("has_gap") is True
+          and itmap["900001"].get("missing_dates") == ["2026-12-22", "2026-12-23", "2026-12-24"]
+          and itmap["900001"].get("expected_end_date") == "2026-12-24",
+          str(itmap.get("900001"))[:200])
+    st2, b2, _ = get("/api/collect_status?minutes=1&minute_gap=1")
+    ms2 = b2.get("minute_summary") or {}
+    st3, b3, _ = get("/api/collect_status?minutes=1&minute_q=900002")
+    ms3 = b3.get("minute_summary") or {}
+    st4, b4, _ = get("/api/collect_status?minutes=1&minute_limit=1")
+    ms4 = b4.get("minute_summary") or {}
+    check("/api/collect_status?minutes=1 필터 — minute_gap=1 은 빠진 날 있는 종목만(900001·900002) · minute_q=900002 검색 1종목 · minute_limit=1 페이지",
+          st2 == 200 and (ms2.get("items") or []) and all(x.get("has_gap") for x in ms2["items"])
+          and sorted(x.get("code") for x in ms2["items"]) == ["900001", "900002"]
+          and st3 == 200 and [x.get("code") for x in (ms3.get("items") or [])] == ["900002"]
+          and st4 == 200 and len(ms4.get("items") or []) == 1 and ms4.get("matched", 0) >= 2,
+          str(ms3)[:160])
+    html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
+    check("화면 — '종목별 분봉 보관 현황' 박스·표(누적 1분봉·최초~최신·빠진 거래일)·'빠진 날' 배지·기준일 표시·불러오기 연결 · 분봉 누적 보존(한 번에 최대 5,000봉) 안내",
+          'id="minuteSummaryBox"' in html and "종목별 분봉 보관 현황" in html and 'id="msumBody"' in html
+          and "<th>최초 ~ 최신</th>" in html and "<th>빠진 거래일</th>" in html
+          and 'class="msum-gap"' in html and "빠진 날 ${nGap}일" in html
+          and "기준일 ${m.global_max_date}" in html and "기준일 = 전체 최신 거래일" in html
+          and "function loadMinuteSummary(" in html and "loadMinuteSummary();" in html
+          and "/api/collect_status?minutes=1&minute_limit=" in html and "분봉 누적 보존(한 번에 최대 5,000봉)" in html
+          and "분봉 최대 5,000봉" not in html and "장 마감 전에는 오늘 제외" in html, "")
+
 
 def post_raw(path, body, headers=None, ctype="application/x-www-form-urlencoded"):
     """폼(POST) 제출용 — 응답 본문은 텍스트로 돌려준다."""

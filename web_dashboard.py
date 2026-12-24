@@ -6613,7 +6613,7 @@ def build_strategy_examples(cfg, body):
             "scanned_at": time.strftime("%H:%M:%S")}
 
 
-def build_collect_status(cfg, log_query=None, themes=False):
+def build_collect_status(cfg, log_query=None, themes=False, minutes=False, minute_query=None):
     svc = cfg.get("collector")
     if svc is None:
         return {"ok": False, "error": "수집 서비스를 찾지 못했습니다."}
@@ -6634,6 +6634,20 @@ def build_collect_status(cfg, log_query=None, themes=False):
             except Exception as e:
                 st["download_log"] = {"ok": False, "error": f"{type(e).__name__}: {e}",
                                       "items": [], "total": 0}
+        # #7007·#7012: 종목별 분봉 보관 현황 — ?minutes=1 일 때만 싣는다(3초 폴링 응답은 가볍게 유지)
+        if minutes:
+            try:
+                mq = minute_query or {}
+                st["minute_summary"] = data_collector.minute_summary(
+                    cfg["data_dir"],
+                    limit=_int((mq.get("minute_limit") or [str(data_collector.MINUTE_SUMMARY_LIMIT)])[0],
+                               data_collector.MINUTE_SUMMARY_LIMIT),
+                    offset=_int((mq.get("minute_offset") or ["0"])[0], 0),
+                    q=(mq.get("minute_q", [""])[0] or ""),
+                    gap_only=(mq.get("minute_gap", [""])[0] or "").strip().lower() in ("1", "true", "yes"))
+            except Exception as e:
+                st["minute_summary"] = {"ok": False, "error": f"{type(e).__name__}: {e}",
+                                        "items": [], "total_symbols": 0}
         # #5164 1: 업종·테마(1:N 다중 소속) — ?themes=1 일 때만
         if themes:
             try:
@@ -7821,6 +7835,17 @@ table.ddlog-table tbody tr.dd-row-fail td{background:rgba(120,40,52,.16)}
 .dd-st.s-fail{color:#e0a7b0;border-color:#5d2e38;background:#2a1419}
 .dd-dup{display:inline-block;margin-left:3px;padding:0 4px;border-radius:3px;font-size:9px;line-height:1.45;color:#e3cf9a;border:1px solid #5a4b24;background:#2a2313;vertical-align:middle}
 .ddlog-foot{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+/* #7007·#7012 종목별 분봉 보관 현황 — 누적 개수·최초~최신 날짜·빠진 거래일 */
+.msum-box{margin-top:2px}
+.msum-wrap{max-height:264px;overflow-y:auto}
+table.msum-table td.msum-name{width:auto;min-width:120px;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;overflow-wrap:anywhere}
+.msum-name{font-weight:600;color:#dbe6f2}
+.msum-code{margin-left:4px;font-size:9.5px;font-weight:400;color:#8fa3b8;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.msum-table td.msum-gap-cell{width:auto;white-space:normal;overflow:visible;text-overflow:clip}
+.msum-gap{display:inline-block;padding:1px 5px;border:1px solid #8a5560;border-radius:3px;background:rgba(120,40,52,.22);color:#f0b3bd;font-weight:600;white-space:nowrap}
+.msum-ok{color:#8fa3b8}
+table.msum-table tbody tr.msum-row-gap td{background:rgba(120,40,52,.10)}
+.msum-box .ddlog-foot #btnMsumMore{margin-left:auto}
 .theme-add-row{display:flex;align-items:center;gap:4px 5px;flex-wrap:wrap;margin:3px 0 6px}
 .theme-add-row label{font-size:10.5px;color:var(--muted)}
 .theme-add-row input{height:23px;padding:1px 5px;font-size:10.5px}
@@ -10397,7 +10422,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   </section>
   <section class="panel" id="collectPanel">
     <div class="panel-head">
-      <h2>자료받기 <span class="sub">이 PC 시세 보관함(일봉·분봉) — 장중 즉시 조회 · 일봉 최대 2,500봉</span></h2>
+      <h2>자료받기 <span class="sub">이 PC 시세 보관함(일봉·분봉) — 장중 즉시 조회 · 일봉 최대 2,500봉 · 분봉 누적 보존(한 번에 최대 5,000봉)</span></h2>
       <span class="grow"></span>
       <span class="ws-chip off" id="wsChip">실시간 웹소켓 확인 중…</span>
     </div>
@@ -10452,6 +10477,27 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <span>· 중간에 끊겨도 이미 받은 종목은 건너뛰고 다음 날 이어서 받습니다.</span>
           </p>
         </div>
+      </div>
+      <!-- #7007·#7012: 종목별 분봉 보관 현황 — 누적 개수 · 최초~최신 날짜 · 빠진 거래일 -->
+      <div class="collect-box msum-box" id="minuteSummaryBox">
+        <div class="grp"><span class="grp-t">종목별 분봉 보관 현황</span> <span class="sub">종목별 누적 1분봉 개수 · 최초~최신 날짜 · 빠진 거래일 표시 (기준일 = 전체 최신 거래일 · 장 마감 전에는 오늘 제외 · 휴장일·주말 제외)</span></div>
+        <div class="ddlog-bar">
+          <span class="ddlog-lab">찾기</span>
+          <input type="text" id="msumQ" class="ddlog-q" placeholder="종목코드·종목명 검색" maxlength="30" autocomplete="off" title="종목코드·종목명으로 찾습니다">
+          <label class="chk"><input type="checkbox" id="msumGapOnly"> 빠진 날 있는 종목만</label>
+          <button class="btn ghost xs" id="btnMsumReload" title="종목별 분봉 보관 현황을 새로 불러옵니다">새로고침</button>
+          <span class="msg rule-msg" id="msumMsg"></span>
+        </div>
+        <div class="ddlog-wrap msum-wrap">
+          <table class="dt ddlog-table msum-table" id="msumTable">
+            <thead><tr>
+              <th>종목</th><th class="num">누적 1분봉</th><th class="num">5분봉</th>
+              <th>최초 ~ 최신</th><th class="num">거래일</th><th>빠진 거래일</th>
+            </tr></thead>
+            <tbody id="msumBody"><tr class="empty-row"><td colspan="6">불러오는 중…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="ddlog-foot"><span id="msumCount">0종목</span><span class="sub" id="msumInfo"></span><button class="btn ghost xs" id="btnMsumMore" hidden title="다음 종목을 더 불러옵니다">더 보기</button></div>
       </div>
       <!-- #4928~#4934: 데이터 다운로드 로그(읽기 전용) · #5164 1: 업종·테마 관리 -->
       <div class="collect-box ddlog-box" id="downloadLogBox">
@@ -17345,9 +17391,10 @@ function showPageSub(pg, key){
     try { if (typeof loadStaffAccess === "function") loadStaffAccess(); } catch(e){}
   }
   if (pg === "settings" && key === "collect"){
-    // #4928~#4934 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 — 자료받기 탭을 열 때 불러온다
+    // #4928~#4934 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 · #7007 종목별 분봉 보관 현황 — 자료받기 탭을 열 때 불러온다
     try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}
     try { if (typeof loadThemes === "function") loadThemes(); } catch(e){}
+    try { if (typeof loadMinuteSummary === "function") loadMinuteSummary(); } catch(e){}
   }
   try { if (typeof logUiAction === "function") logUiAction("screen", "화면: " + screenLabel(), {screen: screenLabel()}); } catch(e){}
 }
@@ -19340,6 +19387,7 @@ function finishCollect(msg){
   if (msg && $("collectMsg")) $("collectMsg").textContent = msg;      // '수집 중…' → 완료 결과로 교체
   loadCollectStatus();
   try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}   // #4928~#4934 수집 직후 다운로드 로그 갱신
+  try { if (typeof loadMinuteSummary === "function" && typeof MSUM !== "undefined" && MSUM.loaded) loadMinuteSummary(); } catch(e){}   // #7007 수집 직후 분봉 현황 갱신
 }
 function collectDoneMsg(r){
   const last = (r && r.last) || {};
@@ -20171,6 +20219,7 @@ function startNightlyPolling(){
     stopNightlyPolling(); NIGHTLY.busyRun = false;
     const btn = $("btnNightlyRun"); if (btn){ btn.disabled = false; btn.textContent = "지금 수동 실행"; }
     try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}   // #4928~#4934 야간 백업 직후 다운로드 로그 갱신
+    try { if (typeof loadMinuteSummary === "function" && typeof MSUM !== "undefined" && MSUM.loaded) loadMinuteSummary(); } catch(e){}   // #7007 야간 백업 직후 분봉 현황 갱신
     if (NIGHTLY.everRunning || $("nightlyMsg")){
       const last = r.last || {};
       if ($("nightlyMsg")) $("nightlyMsg").textContent = (last.message || "야간 백업 완료") + " · " + new Date().toLocaleTimeString("ko-KR");
@@ -20203,6 +20252,89 @@ async function saveNightly(msg){
       NIGHTLY.busyRun = false; btn.disabled = false; btn.textContent = "지금 수동 실행";
       stopNightlyPolling(); toast(e.message, true); if ($("nightlyMsg")) $("nightlyMsg").textContent = "실패: " + e.message;
     }
+  };
+})();
+
+/* ---------- #7007·#7012 종목별 분봉 보관 현황 (누적 개수 · 최초~최신 날짜 · 빠진 거래일) ---------- */
+const MSUM = {items: [], meta: {}, busy: false, q: "", gapOnly: false, timer: null, loaded: false, reqLimit: 1000};
+function msumMissingLabel(it){
+  const nGap = Number(it.missing_days || 0);
+  if (!nGap) return "";
+  const ds = (it.missing_dates || []).map(d => String(d).slice(5).replace("-", "/"));
+  const shown = ds.slice(0, 3).join(", ");
+  return `빠진 날 ${nGap}일` + (shown ? ` (${shown}${ds.length > 3 ? " 외" : ""})` : "");
+}
+function renderMinuteSummary(){
+  const body = $("msumBody"); if (!body) return;
+  const rows = MSUM.items || [];
+  const m = MSUM.meta || {};
+  if (!rows.length){
+    const msg = (m.exists === false) ? "이 PC 시세 보관함에 아직 분봉이 없습니다 — 자료를 받으면 종목별 현황이 여기에 표시됩니다."
+      : (MSUM.gapOnly ? "빠진 거래일이 있는 종목이 없습니다."
+      : ((MSUM.q || "").trim() ? "검색한 종목이 없습니다." : "표시할 종목이 없습니다."));
+    body.innerHTML = `<tr class="empty-row"><td colspan="6">${esc(msg)}</td></tr>`;
+  } else {
+    body.innerHTML = rows.map(it => {
+      const gap = Number(it.missing_days || 0) > 0;
+      const range = it.first_date ? `${esc(it.first_date)} ~ ${esc(it.last_date)}` : "—";
+      const tip = gap ? (it.missing_dates || []).join(", ") : "";
+      const tsTip = `${it.first_ts || ""} ~ ${it.last_ts || ""}`;
+      return `<tr class="msum-row${gap ? " msum-row-gap" : ""}" data-code="${esc(it.code || "")}">`
+        + `<td class="msum-name">${esc(it.name || "(이름 없음)")}<span class="msum-code">${esc(it.code || "")}</span></td>`
+        + `<td class="dd-num">${n(it.bars_1m || 0)}봉</td>`
+        + `<td class="dd-num">${n(it.bars_5m || 0)}봉</td>`
+        + `<td class="dd-ts" title="${esc(tsTip)}">${range}</td>`
+        + `<td class="dd-num" title="모은 거래일 / 기준일(전체 최신 거래일)까지 거래일 · 주말·휴장일 제외">${n(it.days || 0)}/${n(it.expected_days || it.days || 0)}일</td>`
+        + `<td class="msum-gap-cell">${gap ? `<span class="msum-gap" title="${esc(tip)}">${esc(msumMissingLabel(it))}</span>` : `<span class="msum-ok">—</span>`}</td>`
+        + `</tr>`;
+    }).join("");
+  }
+  const matched = Number(m.matched != null ? m.matched : rows.length);
+  const total = Number(m.total_symbols || 0);
+  if ($("msumCount")){
+    $("msumCount").textContent = `${n(matched)}종목` + (matched !== total ? ` / 전체 ${n(total)}종목` : "")
+      + (Number(m.gap_symbols || 0) ? ` · 빠진 날 있는 종목 ${n(m.gap_symbols)}` : "");
+  }
+  if ($("msumInfo")){
+    $("msumInfo").textContent = (m.global_max_date ? `기준일 ${m.global_max_date} · ` : "")
+      + `누적 1분봉 ${n(m.total_1m_rows || 0)}봉 · 5분봉 ${n(m.total_5m_rows || 0)}봉`
+      + (m.generated_at ? ` · 계산 ${m.generated_at}${m.cached ? " (캐시)" : ""}` : "")
+      + (matched > rows.length ? ` · ${n(rows.length)}종목만 표시` : "");
+  }
+  if ($("btnMsumMore")) $("btnMsumMore").hidden = !(matched > rows.length);
+}
+async function loadMinuteSummary(){
+  if (MSUM.busy) return null;
+  MSUM.busy = true;
+  if ($("msumMsg")) $("msumMsg").textContent = "불러오는 중…";
+  try{
+    const q = encodeURIComponent((MSUM.q || "").trim());
+    const r = await api(`/api/collect_status?minutes=1&minute_limit=${MSUM.reqLimit}&minute_q=${q}` + (MSUM.gapOnly ? "&minute_gap=1" : ""));
+    const ms = (r && r.minute_summary) || {};
+    MSUM.items = Array.isArray(ms.items) ? ms.items : [];
+    MSUM.meta = ms;
+    MSUM.loaded = true;
+    if ($("msumMsg")) $("msumMsg").textContent = ms.ok === false ? ("불러오기 오류: " + (ms.error || "")) : "";
+    renderMinuteSummary();
+    return MSUM.items;
+  }catch(e){
+    if ($("msumMsg")) $("msumMsg").textContent = "불러오기 실패: " + e.message;
+    if (!MSUM.loaded && $("msumBody")) $("msumBody").innerHTML = `<tr class="empty-row"><td colspan="6">불러오지 못했습니다: ${esc(e.message)}</td></tr>`;
+    return null;
+  } finally { MSUM.busy = false; }
+}
+(function bindMinuteSummaryEvents(){
+  if ($("msumQ")) $("msumQ").oninput = () => {
+    MSUM.q = $("msumQ").value || "";
+    MSUM.reqLimit = 1000;
+    clearTimeout(MSUM.timer); MSUM.timer = setTimeout(() => loadMinuteSummary(), 250);
+  };
+  if ($("msumGapOnly")) $("msumGapOnly").onchange = () => {
+    MSUM.gapOnly = !!$("msumGapOnly").checked; MSUM.reqLimit = 1000; loadMinuteSummary();
+  };
+  if ($("btnMsumReload")) $("btnMsumReload").onclick = () => loadMinuteSummary();
+  if ($("btnMsumMore")) $("btnMsumMore").onclick = () => {
+    MSUM.reqLimit = Math.min(5000, Math.max(1000, (MSUM.reqLimit || 1000) * 2)); loadMinuteSummary();
   };
 })();
 
@@ -26546,9 +26678,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             elif path == "/api/collect_status":
                 log_on = (qs.get("log", [""])[0] or "").strip().lower() in ("1", "true", "yes")
                 themes_on = (qs.get("themes", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+                minutes_on = (qs.get("minutes", [""])[0] or "").strip().lower() in ("1", "true", "yes")
                 self._json(build_collect_status(self.cfg,
                                                 log_query=(qs if log_on else None),
-                                                themes=themes_on))
+                                                themes=themes_on,
+                                                minutes=minutes_on,
+                                                minute_query=qs))
             elif path == "/api/bars/export":
                 # v2.0.3: 원격 분봉 DB 조회 API — 읽기 전용 · 1회 최대 5000봉
                 code = (qs.get("code", [""])[0] or "").strip().upper()
