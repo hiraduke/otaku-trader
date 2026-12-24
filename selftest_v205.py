@@ -2021,7 +2021,7 @@ def t_pr30_eztp_presets_and_menu():
           and '.ce-chart{flex:1 1 auto;height:auto' in src
           and '.ce-chart-box{position:relative;flex:1 1 auto;min-height:clamp(220px,34vh,360px)' in src
           and '.ce-detail-col.ce-fit-lg' not in src and '.ce-detail-col.ce-fit-sm' not in src
-          and 'height:268px' not in src and 'height:228px' not in src and 'height:186px' not in src
+          and 'height:268px;' not in src and 'height:228px' not in src and 'height:186px' not in src
           and '.ce-chart-box{min-height:268px}' in src and '.ce-detail-col{overflow-y:auto}' in src and '.ce-chart{flex:0 0 auto}' in src
           and 'function ceCurSideOf(' in src and 'function ceEnsureSel(' in src
           and 'function ceSyncEzInputs(' in src and 'function ceSoftPaint(' in src, "")
