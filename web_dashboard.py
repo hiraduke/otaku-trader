@@ -2006,14 +2006,61 @@ def strategies_from_doc(doc, settings):
             x["rule_conditions"] = json.loads(json.dumps(base_rules, ensure_ascii=False))
         if not isinstance(x.get("order_rules"), dict):
             x["order_rules"] = normalize_order_rules(None)
+    # #6696~#6711: 이름만 있던(0줄) EZTP 프리셋 전략은 원문 조건식 본문을 채워 화면에 바로 보이게 한다
+    #   (1줄 이상 편집한 전략은 그대로 — eztp_preset_backfill 참고)
+    out = eztp_preset_backfill(out)
+    return out
+
+
+def eztp_preset_rule_total(st):
+    """전략 1개의 조건식 행 수 합(buy + sell)."""
+    rc = (st or {}).get("rule_conditions") if isinstance(st, dict) else None
+    if not isinstance(rc, dict):
+        return 0
+    n = 0
+    for sd in ("buy", "sell"):
+        blk = rc.get(sd)
+        if isinstance(blk, dict) and isinstance(blk.get("rows"), list):
+            n += len(blk["rows"])
+    return n
+
+
+def eztp_preset_backfill(strategies):
+    """#6696~#6711 이미 저장된 EZTP 프리셋 전략이 '이름만(조건식 0줄)'이면 원문 조건식 본문을 채운다.
+    - 대상: id 가 ez_ 로 시작하는 프리셋 74건 중 buy·sell 조건 행이 모두 0줄인 것만.
+    - 채울 때 enabled=False(꺼짐) 로 내린다 — 조건이 채워지면서 켜진 채로 평가되는 일을 막는다.
+    - 사용자가 직접 편집해 1줄 이상 가진 전략은 그대로 둔다(절대 덮어쓰지 않음)."""
+    if rule_engine is None:
+        return list(strategies or [])
+    out = []
+    for st in (strategies or []):
+        if not isinstance(st, dict) or not str(st.get("id") or "").startswith("ez_"):
+            out.append(st)
+            continue
+        sid = str(st.get("id") or "")
+        body = rule_engine.eztp_preset_body(sid)
+        if not body.get("rows") or eztp_preset_rule_total(st) > 0:
+            out.append(st)
+            continue
+        side = "sell" if str(st.get("side") or "").lower() == "sell" else "buy"
+        try:
+            rules = rule_engine.eztp_preset_rule_conditions(sid, side)
+        except Exception:
+            out.append(st)
+            continue
+        cp = dict(st)
+        cp["rule_conditions"] = rules
+        cp["enabled"] = False
+        out.append(cp)
     return out
 
 
 def eztp_preset_merge(settings, current):
-    """#5448 EZTP 프리셋(6탭·72조건)을 기존 전략을 지우지 않고 합친다.
+    """#5448·#6696~#6711 EZTP 프리셋(6탭·74건)을 기존 전략을 지우지 않고 합친다.
     - 프리셋 탭 6개가 앞에 오고, 기존 그룹 중 프리셋에 없는 것은 뒤에 보존(그룹 최대 8개).
-    - 이미 있는 프리셋 id 는 다시 넣지 않아 재실행해도 안전(idempotent).
-    - 프리셋 전략은 모두 enabled=False · 빈 조건식으로 시드한다.
+    - 이미 있는 프리셋 id 는 다시 추가하지 않는다(idempotent). 다만 저장된 프리셋이 '이름만(0줄)'이면
+      원문 조건식 본문을 채우고 enabled=False 로 내린다 — 1줄 이상 편집한 전략은 그대로 둔다.
+    - 새로 추가하는 프리셋 전략은 모두 enabled=False · 조건식 행 모두 꺼짐(on=False).
     반환: (그룹 목록, 합쳐진 전략 목록, 새로 추가한 수)"""
     if rule_engine is None:
         return strategy_groups_from(settings), list(current or []), 0
@@ -2026,6 +2073,7 @@ def eztp_preset_merge(settings, current):
             gids.add(g["id"])
     old = [normalize_strategy(x) for x in (current or [])]
     old = [x for x in old if x.get("group") in gids]
+    old = eztp_preset_backfill(old)
     have = {x.get("id") for x in old}
     added = []
     for st in rule_engine.eztp_preset_strategy_rows():
@@ -5639,7 +5687,7 @@ def normalize_finder_rows(raw_rows, raw_expr=""):
         raise ValueError("검색 조건을 저장할 수 없습니다. 프로그램 파일을 확인해 주세요.")
     if not isinstance(raw_rows, list) or not raw_rows:
         raise ValueError("조건 줄이 없습니다 — 왼쪽 지표 목록에서 지표를 눌러 줄을 추가해 주세요.")
-    max_rows = int(getattr(rule_engine, "MAX_ROWS", 26) or 26)
+    max_rows = int(getattr(rule_engine, "MAX_ROWS", 28) or 28)
     if len(raw_rows) > max_rows:
         raise ValueError(f"조건식은 최대 {max_rows}줄까지 넣을 수 있습니다.")
     rows_in = []
@@ -5780,7 +5828,7 @@ def build_stock_finder_payload(cfg):
             "total_cached": n,
             "data_date": (dates[0][:4] + "-" + dates[0][4:6] + "-" + dates[0][6:8]) if dates and len(dates[0]) == 8 else "",
             "watch_codes": [s["code"] for s in normalize_symbols(doc)],
-            "max_rows": int(getattr(rule_engine, "MAX_ROWS", 26) or 26) if rule_engine is not None else 26,
+            "max_rows": int(getattr(rule_engine, "MAX_ROWS", 28) or 28) if rule_engine is not None else 28,
             "server_time": datetime.now().strftime("%H:%M"),
             "eztp": rule_engine.eztp_payload() if rule_engine is not None else {},
             "note": "지금 찾기는 PC에 저장된 일봉만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
@@ -6284,8 +6332,18 @@ def build_strategy_backtest(cfg, body):
     need_tf = set()
     for side in ("buy", "sell"):
         for r in (rules.get(side) or {}).get("rows") or []:
-            if r.get("on", True) and r.get("tf"):
+            if not r.get("on", True):
+                continue
+            if r.get("tf"):
                 need_tf.add(r.get("tf"))
+            elif r.get("key") == "eztp" and rule_engine is not None:
+                # #6696~#6711: EZTP 조건 ①·② 각각의 봉 주기(1분봉·5분봉·일봉)도 그 주기 봉을 준비한다
+                ez = ((r.get("params") or {}).get("eztp") or {})
+                for ref in (ez.get("left"), ez.get("right")):
+                    if isinstance(ref, dict) and ref.get("kind", "item") != "value":
+                        tt = rule_engine.normalize_tf(ref.get("tf"))
+                        if tt:
+                            need_tf.add(tt)
     bars_by_tf = {}
     if need_tf & {"1d", "1w"}:
         daily_src = []
@@ -6704,6 +6762,9 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
     grid-template-areas:"left mid right" "left chart right"}
   .col-left .left-split{flex:1 1 auto}
   .col-left .left-strat{display:flex;flex:0 0 auto;max-height:44%;min-height:0}
+  /* #6729·#6730: 하단 버튼이 올라간 왼쪽 레일 자리까지 전략 칸을 왼쪽으로 넓힌다 (레일 66px + 간격 5px = 71px) */
+  .hts-grid>.col-left{overflow:visible}
+  #page-main #stratBox{position:relative;z-index:5;margin-left:-71px;width:calc(100% + 71px)}
   .main-split .rail,main>.rail{display:flex;flex-direction:column;gap:3px;width:66px;flex:0 0 66px;
     background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 5px;min-height:0}
   .rail-logo{display:flex;align-items:center;justify-content:center;padding:4px 0 10px;margin-bottom:4px;border-bottom:1px solid var(--line)}
@@ -8000,8 +8061,6 @@ button:disabled{cursor:not-allowed}
   /* 터치 환경: hover 전용 툴팁은 눌린 채 남지 않게 숨기고 포커스로만 표시 */
   [data-tip]:hover::after,[data-tip]:hover::before{display:none}
   [data-tip]:focus-visible::after{display:block}
-  /* hover 로만 보이던 카드 제어 버튼은 터치에서도 항상 노출 (관심종목 삭제 버튼 #5011~#5017 은 hover 전용 유지) */
-  .strat-card .sc-ctl{display:inline-flex}
   .ind-bar input[type=checkbox]{width:16px;height:16px}
   .chk input{width:14px;height:14px}
   .acct-table .c-chk input{width:18px;height:18px}
@@ -8095,7 +8154,10 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .all-ctrls .btn.danger:hover{background:#2c2415;color:#ffe1b0}
 .all-ctrls .btn[disabled],.all-ctrls .btn[aria-disabled="true"]{opacity:.55;cursor:progress}
 /* #4056·#4072: 좌측 세로 메뉴 하단 구분 영역 — 버전 정보 · 다시 켜기 · 끄기 (오클릭 방지 구분선·여백) */
-.rail .rail-bottom{display:flex;flex-direction:column;gap:3px;margin-top:auto;padding-top:8px;border-top:1px solid var(--line2);flex:0 0 auto}
+/* #6727·#6728: 버전 정보 · 다시 켜기 · 끄기를 맨 아래(margin-top:auto)에서 설정 버튼 바로 아래로 올린다 */
+.rail .rail-bottom{display:flex;flex-direction:column;gap:3px;margin-top:4px;padding-top:8px;border-top:1px solid var(--line2);flex:0 0 auto}
+/* 끄기는 실수로 누르지 않게 위 버튼과 여백을 둔다(확인창은 그대로) */
+.rail .rail-bottom button.rail-stop{margin-top:10px}
 .rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:0;border-radius:5px;background:transparent;cursor:pointer;line-height:1.2;white-space:nowrap}
 .rail .rail-bottom button.rail-ver{color:#b9cfe4}
 .rail .rail-bottom button.rail-restart{color:#c9d2dd}
@@ -8813,7 +8875,9 @@ body{background:var(--bg-outer)}
 .sh-sw.on .sh-knob{left:15px;background:#f2fff9}
 .strat-sec{display:flex;flex-direction:column;gap:4px}
 .strat-sec + .strat-sec{margin-top:6px;padding-top:6px;border-top:1px solid var(--bd-card)}
-.strat-sec-h .st-t{font-size:12px;color:#dce5ef;font-weight:500}
+.strat-sec-h .st-t{font-size:12px;color:#dce5ef;font-weight:500;display:inline-flex;align-items:center;flex-wrap:wrap;gap:3px 5px;min-width:0}
+/* #6739·#6743: 조건 칸 머리글 맨 위에 전략 탭(그룹) 이름을 크게 표시 */
+.strat-sec-h .st-grp{font-size:12.5px;font-weight:700;color:#fff;background:#1d3a5c;border:1px solid #3d6d8f;border-radius:3px;padding:0 5px;line-height:1.5;white-space:nowrap}
 .strat-sec.dim{opacity:.5;filter:saturate(.35)}
 .strat-sec.dim .strat-card{background:var(--bg-card)!important;border-color:var(--bd-card)!important}
 .strat-sec.dim .strat-sec-h .sub{color:#c9a45b}
@@ -9039,14 +9103,15 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-sec .strat-sec-body[hidden]{display:none}
 .strat-card .sc-top{position:relative}
 /* #5582·#5589·#5590: 수정·복사·삭제는 마우스 오버/포커스일 때만 카드 오른쪽(활성 스위치 왼쪽)에 겹쳐 띄운다 — 평소에는 전략 이름이 온전히 보이고 줄 높이도 그대로 */
+/* #6727·#6735·#6739·#6745: 수정·복사·삭제는 마우스 오버(:hover) · 키보드 포커스(:focus-within) 때만 보인다.
+   터치(pointer:coarse) 여부와 상관없이 평소에는 숨겨 전략 전체 이름이 보이게 한다 — 대표님 PC(터치 인식)
+   환경에서 항상 노출되어 이름이 0px로 잘리던 문제 수정. */
 .strat-card .sc-ctl{position:absolute!important;right:58px;top:50%;transform:translateY(-50%)!important;z-index:3;display:none!important;background:#212c39!important;padding:1px 0 1px 6px!important;border-radius:4px;box-shadow:-8px 0 8px #212c39}
 .strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex!important;gap:3px;align-items:center}
-@media (hover:none),(pointer:coarse){
-  .strat-card .sc-ctl{display:inline-flex!important;position:static!important;transform:none!important;right:auto!important;top:auto!important;background:transparent!important;padding:0!important;box-shadow:none}
-}
 .sc-ctl-row{display:none}
 .sc-ctl button{font-size:10.5px;padding:0 5px;height:19px;line-height:1.35}
-.strat-card .sc-top b{flex:1 1 auto;min-width:0}
+/* #6735·#6739·#6745: 평소 카드에는 전략 전체 이름 + 우측 토글만 — 긴 이름은 두 줄까지 접어 전체 이름을 보여 준다 */
+.strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.3}
 .sc-idx{flex:0 0 auto;border:1px solid #4b6a8f;color:#a9c7ea;background:#132234;border-radius:3px;font-size:10.5px;line-height:1.5;padding:0 4px;white-space:nowrap}
 .strat-card .sc-top .sc-drag{font-size:12px;color:#6f7b89;flex:0 0 auto;letter-spacing:-1px}
 .strat-card .sc-top g{flex:0 0 auto}
@@ -10013,6 +10078,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <span>· <b>관심종목 수집</b>: 관심종목의 일봉(1d)·분봉(1m·5m)을 네이버 공개 시세 우선 + 한투 API 보완으로 받아 <b>이 PC의 시세 저장소</b>에 저장합니다.</span>
           <span>· <b>야간 전 종목 백업</b>: 코스피·코스닥 전 종목의 1d·1m·5m·60m·NXT를 속도 제한을 지켜 이어서 저장합니다.</span>
           <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>건너뜀</b>(캐시) 상태에 <b>이미 받음</b> 배지를 붙여 기록합니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
+          <span>· <b>이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.</b> 업데이트 전에 끝난 수집·백업은 이 기록에 남아 있지 않습니다.</span>
         </p>
         <div class="ddlog-bar">
           <span class="ddlog-lab">구분</span>
@@ -10036,7 +10102,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <th data-sort="tf">시간봉</th><th data-sort="status">상태</th><th data-sort="rows" class="num">건수</th>
               <th data-sort="duration_ms" class="num">걸린 시간</th><th data-sort="dup">이미 받음</th><th data-sort="reason">사유</th>
             </tr></thead>
-            <tbody id="ddlogBody"><tr class="empty-row"><td colspan="10">다운로드 기록이 없습니다.</td></tr></tbody>
+            <tbody id="ddlogBody"><tr class="empty-row"><td colspan="10">다운로드 기록이 없습니다. 이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.</td></tr></tbody>
           </table>
         </div>
         <div class="ddlog-foot"><span id="ddlogCount">0건</span><span class="sub" id="ddlogInfo"></span></div>
@@ -10099,7 +10165,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           </div>
           <div class="table-wrap auth-table-wrap">
             <table class="dt sortable" id="authSessionsTable" data-sort-key="auth_sessions">
-              <thead><tr><th data-sort="started_at">접속시간</th><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac">MAC</th><th class="ctr" data-sort="ua">기기·브라우저</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
+              <thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac" title="MAC 대신 이 프로그램이 발급한 접속 키(세션) 식별자 앞 8자리를 표시합니다 — 키·쿠키 원문은 표시하지 않습니다">MAC</th><th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
               <tbody id="authSessionsBody"><tr class="empty-row"><td colspan="6">로그인 현황을 불러오는 중…</td></tr></tbody>
             </table>
           </div>
@@ -11447,15 +11513,24 @@ function stratMiniCard(st, side, gid){
     : [`익절 ${(p.ladder || []).map(x => `+${x[0]}% ${x[1]}%`).join(" → ") || "—"}`,
        `트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}% / −${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}%`,
        `손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""}`];
+  // #6739·#6743: 수정을 누르기 전 카드에서도 전략명·조건 요약을 확인할 수 있게 툴팁에 조건 줄 수와 첫 조건 문장을 넣는다
+  let condSum = "";
+  try {
+    const rr = ((st.rule_conditions || {})[side] || {}).rows || [];
+    if (rr.length){
+      const first = rr[0] ? ceRowSentence(rr[0]) : "";
+      condSum = `조건 ${rr.length}줄` + (first ? ` — ${first}` : "") + " · ";
+    }
+  } catch(e){}
   const tip = `${on ? "켜짐 — 누르면 꺼짐" : "꺼짐 — 누르면 켜짐"} · 끌어서 순서 이동`;
   /* #3526~#3533: 카드에는 ⠿ 핸들 + 이름만 · 오른쪽 알약형 토글 스위치(ON 초록/OFF 어두움) · 수정·복사·삭제(×)는 hover 시 토글 왼쪽에만 */
   /* #5449·#5452 라이브처럼 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 · 활성 스위치 (+ 지수 배지) */
   /* #5449·#5452 라이브처럼 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 · 활성 스위치 (+ 지수 배지)
      좌측 패널 폭(약 300px)에서 이름이 잘리지 않게 버튼은 둘째 줄에 둔다 */
-  return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + sum.join(" · "))}">` +
+  return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + condSum + (st.name || st.id) + " · " + sum.join(" · "))}">` +
     `<div class="sc-top"><span class="sc-drag" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
       (isIdx ? `<span class="sc-idx" title="지수 조건">지수</span>` : "") +
-      `<b title="${esc((st.name || st.id) + " · " + sum.join(" · "))}">${esc(st.name || st.id)}</b>` +
+      `<b title="${esc((st.name || st.id) + " · " + condSum + sum.join(" · "))}">${esc(st.name || st.id)}</b>` +
       `<span class="sc-ctl">` +
         `<button type="button" data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
         `<button type="button" data-act="dup" title="복제 (다른 그룹으로도 복제)">복사</button>` +
@@ -11583,28 +11658,25 @@ function renderStrategySummary(s){
     const onCnt = mine.filter(st => st.enabled !== false).length;
     const sideOn = !isSideOff(gid, side);
     const folded = isStratSecFolded(side);
-    // #3615~: A안 — 상단 토글 OFF 는 화면 표시만 끄는 것 (봇 주문은 계속 동작 · 이 브라우저에만 적용)
-    const offBanner = "화면 표시만 꺼짐 · 자동매매는 계속 동작";
+    // #3615~: 상단 토글 OFF 는 화면 표시만 끄는 것 (봇 주문은 계속 동작 · 이 브라우저에만 적용)
+    // #6735·#6739·#6744·#6745: 토글과 모순되던 '탭 매수 표시 꺼짐' 배지 · '활성 n/n' 중복 배지 · 긴 노란 안내 상자를 줄이고
+    //   켜져 있을 때는 'n개 중 n개 켜짐' 한 줄, 꺼져 있을 때는 '표시만 꺼짐 · 주문은 계속' 한 줄만 보여 준다.
+    const offBanner = "표시만 꺼짐 · 주문은 계속";
     const offNotice = "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.";
-    const subTxt = sideOn ? `${mine.length}개 중 ${onCnt}개 켜짐` : offBanner;
-    const subTitle = sideOn ? "켜진 규칙 / 전체 규칙" : offNotice;
-    // #5506 (부이 #5505·뮤즈 #5508) — 탭 스위치는 화면 표시만 켜고 끈다. '멈춤'처럼 주문이 멈춘다고 오해할 문구를 빼고
-    //   배지 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작'을 함께 보여 준다 (실제 주문 로직은 그대로).
-    const badgeOffTitle = `탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다. 켜져 있는 ${sideKr} 조건 ${onCnt}개는 자동매매에서 그대로 평가됩니다.`;
-    const badgeOff = sideOn ? "" : `<span class="st-badge off" title="${esc(badgeOffTitle)}">탭 ${sideKr} 표시 꺼짐</span>`;
-    const badgeAct = `<span class="st-badge act" title="${sideKr} 조건 ${mine.length}개 중 활성 ${onCnt}개">활성 ${onCnt}/${mine.length}</span>`;
+    const subTxt = `${mine.length}개 중 ${onCnt}개 켜짐`;
+    const subTitle = `켜진 규칙 ${onCnt}개 / 전체 규칙 ${mine.length}개`;
     const subHtml = sideOn
       ? `<span class="sub" title="${esc(subTitle)}">${subTxt}</span>`
-      : `<span class="st-off-wrap">${badgeOff}<span class="sub st-off-banner" title="${esc(subTitle)}">${offBanner}</span></span>`;
+      : `<span class="st-off-wrap"><span class="sub st-off-banner" title="${esc(offNotice)}">${offBanner}</span></span>`;
     const target = side === "buy"
       ? `<span class="st-target" title="이 탭의 매수 대상 관심종목 수">종목 ${wlCnt}</span>`
       : `<span class="st-target" title="이 탭의 매도 대상 보유 몫 수">몫 ${lotsCnt}</span>`;
+    // #6739·#6743: 매수 조건·매도 조건 칸 맨 위에 지금 보는 전략 탭(그룹) 이름과 매수/매도 구분을 함께 크게 표시한다
     return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}${folded ? " folded" : ""}" data-side-sec="${side}">` +
-      `<div class="strat-sec-h"><span class="st-t">${title} ${subHtml} ${badgeAct}</span>` +
+      `<div class="strat-sec-h"><span class="st-t"><span class="st-grp" title="지금 보는 전략 탭(그룹)">${esc(glabel)}</span>${title} ${subHtml}</span>` +
         `<span class="st-r">${target}` +
         `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 조건 카드 추가">+ 조건 추가</button>` +
         `<button type="button" class="st-col" data-col-side="${side}" aria-expanded="${folded ? "false" : "true"}" title="${folded ? "조건 펼치기" : "조건 접기"}">${folded ? "▼" : "▲"}</button></span></div>` +
-      (sideOn ? "" : `<div class="strat-off-note" role="status">${offNotice}</div>`) +
       `<div class="strat-sec-body"${folded ? " hidden" : ""}>` +
       (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("")
                    : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — [+ 조건 추가]로 만드세요.</div>`) +
@@ -17081,7 +17153,7 @@ function addRuleRow(){
   const key = ($("ruleAddKey") || {}).value; if (!key) return;
   const block = RULE.rules[RULE.side] = RULE.rules[RULE.side] || {rows: []};
   block.rows = block.rows || [];
-  if (block.rows.length >= 26){ toast("조건은 한 쪽당 최대 26개까지 넣을 수 있습니다.", true); return; }
+  if (block.rows.length >= 28){ toast("조건은 한 쪽당 최대 28개까지 넣을 수 있습니다.", true); return; }
   block.rows.push({id: ruleLetter(block.rows.length), on: true, join: "AND", key, params: defaultParamsFor(key)});
   renderRuleEditor(); RULE.dirty = true; scheduleBacktest(300);
 }
@@ -18836,7 +18908,7 @@ function renderDownloadLog(){
   const tb = $("ddlogBody"); if (!tb) return;
   const rows = ddlogFiltered();
   if (!rows.length){
-    tb.innerHTML = `<tr class="empty-row"><td colspan="10">${(DDLOG.items || []).length ? "조건에 맞는 다운로드 기록이 없습니다." : "다운로드 기록이 없습니다. 관심종목 수집이나 야간 전 종목 백업을 실행하면 여기에 기록됩니다."}</td></tr>`;
+    tb.innerHTML = `<tr class="empty-row"><td colspan="10">${(DDLOG.items || []).length ? "조건에 맞는 다운로드 기록이 없습니다." : "다운로드 기록이 없습니다. 이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다. 관심종목 수집이나 야간 전 종목 백업을 실행하면 여기에 기록됩니다."}</td></tr>`;
   } else {
     tb.innerHTML = rows.map(it => {
       const k = esc(it.kind || ""), st = esc(it.status || "");
@@ -19116,11 +19188,11 @@ function paintAuthSessions(r, append){
     const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : `${esc(s.ended_at || "—")}${reasonTxt}`;
     const endedTitle = s.active ? "접속 중" : ((s.ended_at || "—") + (s.end_reason ? " · " + authEndReasonLabel(s.end_reason) : ""));
     return `<tr data-sid="${esc(s.sid)}" data-seq="${esc(String(s.seq || ""))}" class="${s.sid === AUTH_SEL_SID ? "sel" : ""}" title="${esc(s.role || "")} · 브라우저 ${esc(s.client_id || "")}${same ? " · 같은 이름 " + nameCount[s.name] + "명" : ""}">
-      <td>${esc(s.started_at || "—")}</td>
       <td>${esc(s.name || "—")} <span class="auth-cid" title="같은 이름 구분용 브라우저 표식">${esc(s.client_tag || "—")}</span>${same ? ` <span class="sb sb-mn" title="같은 이름으로 동시 접속한 사람이 ${nameCount[s.name]}명입니다 — 브라우저 표식으로 구분">동명 ${nameCount[s.name]}</span>` : ""}</td>
       <td>${esc(s.ip || "—")}</td>
-      <td class="ctr auth-mac" title="${esc(s.mac || "—")}">${esc(s.mac || "—")}</td>
+      <td class="ctr auth-mac" title="${esc(s.mac_title || (s.mac || "—"))}">${esc(s.mac || "—")}</td>
       <td class="ctr auth-dev" title="${esc(s.ua || "—")}">${esc(authDeviceLabel(s.ua))}</td>
+      <td>${esc(s.started_at || "—")}</td>
       <td class="ctr auth-ended" title="${esc(s.active ? "접속 중" : (s.ended_at || "—"))}">${ended}</td>
     </tr>`;
   }).join("");
@@ -21234,7 +21306,7 @@ function ceAddEztpTemplate(id, forceSide){
   let side = forceSide || (SE.selCond && SE.selCond.side) || stratSideOf(st);
   if (side !== "buy" && side !== "sell") side = "buy";
   const rows = rules[side].rows;
-  if (rows.length + tpl.rows.length > 26){ toast("조건은 한 쪽당 최대 26개까지 넣을 수 있습니다.", true); return; }
+  if (rows.length + tpl.rows.length > 28){ toast("조건은 한 쪽당 최대 28개까지 넣을 수 있습니다.", true); return; }
   const at = rows.length;
   tpl.rows.forEach((rw, k) => {
     const cp = JSON.parse(JSON.stringify(rw));
@@ -21251,7 +21323,7 @@ function ceAddMarketCond(){
   const rules = ceRules(st);
   const side = (SE.selCond && SE.selCond.side) || stratSideOf(st);
   const rows = rules[side].rows;
-  if (rows.length >= 26){ toast("조건은 한 쪽당 최대 26개까지 넣을 수 있습니다.", true); return; }
+  if (rows.length >= 28){ toast("조건은 한 쪽당 최대 28개까지 넣을 수 있습니다.", true); return; }
   const mk = SE.marketTarget === "kosdaq" ? "KOSDAQ" : "KOSPI";
   rows.push({id: ceLetter(rows.length), on: true, join: "AND", key: "index_trend", params: {mode: "above_ma20", market: mk}});
   SE.selCond = {side, idx: rows.length - 1};
@@ -21735,7 +21807,7 @@ function ceMoveCond(side, idx, dir){ ceMoveCondTo(side, idx, idx + dir); }
 function ceDupCond(side, idx){
   const st = ceStrategy(); const rules = ceRules(st); const blk = rules[side]; const rows = blk.rows;
   if (!rows || !rows[idx]) return;
-  if (rows.length >= 26){ toast("조건은 한 쪽당 최대 26개까지 넣을 수 있습니다.", true); return; }
+  if (rows.length >= 28){ toast("조건은 한 쪽당 최대 28개까지 넣을 수 있습니다.", true); return; }
   const cp = JSON.parse(JSON.stringify(rows[idx])); cp.on = true; cp.join = "AND";
   const oldLetters = rows.map((r, k) => ceLetter(k));
   rows.splice(idx + 1, 0, cp);
@@ -21770,7 +21842,7 @@ function ceAddCond(key, forceSide){
   let side = forceSide || (SE.selCond && SE.selCond.side) || stratSideOf(st);
   if (side !== "buy" && side !== "sell") side = "buy";
   const rows = rules[side].rows;
-  if (rows.length >= 26){ toast("조건은 한 쪽당 최대 26개까지 넣을 수 있습니다.", true); return; }
+  if (rows.length >= 28){ toast("조건은 한 쪽당 최대 28개까지 넣을 수 있습니다.", true); return; }
   const k = key || "change_pct";
   rows.push({id: ceLetter(rows.length), on: true, join: "AND", key: k, params: ceDefaultParams(k)});
   SE.selCond = {side, idx: rows.length - 1};
@@ -22165,7 +22237,7 @@ function ceValidateCond(st){
   ["buy", "sell"].forEach(side => {
     const sideKr = side === "buy" ? "매수" : "매도";
     const rows = (rules[side] && rules[side].rows) || [];
-    if (rows.length > 26) add(`${sideKr} 조건은 최대 26개까지 넣을 수 있습니다.`);
+    if (rows.length > 28) add(`${sideKr} 조건은 최대 28개까지 넣을 수 있습니다.`);
     rows.forEach((row, i) => {
       const L = ceLetter(i);
       const sp = ceSpec(row.key);
@@ -23124,7 +23196,7 @@ function sfRenderEditor(){
     : `<div class="sf-empty">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 누르면 줄이 추가됩니다.</div>`;
   const nm = $("sfEditName"); if (nm && document.activeElement !== nm) nm.value = SF.edit.name || "";
   const cnt = $("sfEditCount"); if (cnt) cnt.textContent = `조건식 ${rows.length}줄`;
-  const lim = $("sfEditLimit"); if (lim) lim.textContent = `최대 ${(SF.data && SF.data.max_rows) || 26}줄`;
+  const lim = $("sfEditLimit"); if (lim) lim.textContent = `최대 ${(SF.data && SF.data.max_rows) || 28}줄`;
   sfRenderChips();
   const eff = sfEffectiveExpr(SF.edit);
   const custom = !!(SF.edit.expr || "").trim();
@@ -23167,7 +23239,7 @@ function sfAddTemplate(tid){
   if (!SF.edit) return;
   const t = sfTemplates().find(x => x.id === tid); if (!t) return;
   const add = t.rows || [];
-  const max = Number((SF.data && SF.data.max_rows) || 26);
+  const max = Number((SF.data && SF.data.max_rows) || 28);
   if (!add.length) return;
   const rows = SF.edit.rows;
   if (rows.length + add.length > max){ toast(`조건식은 최대 ${max}줄까지 넣을 수 있습니다.`, true); return; }
@@ -24529,6 +24601,28 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 limit = min(500, max(1, _int(qs.get("limit", ["20"])[0], 20)))
                 offset = max(0, _int(qs.get("offset", ["0"])[0], 0))
                 rows, total, has_more = auth.sessions.page(limit=limit, offset=offset)
+                # #6707: MAC 칸에는 이 프로그램이 발급한 접속 키(세션)의 안전한 식별자를 표시한다.
+                #   세션 sid 는 로그인 때 발급되는 세션 키 ID(쿠키 원문·서명 비밀값과 다름) — 앞 8자리만 보여 준다.
+                #   staff_access 허용목록·초대 키(alw_/inv_ 식별자)도 이름이 같으면 참고로 툴팁에 남긴다(원문 토큰·해시는 절대 노출하지 않음).
+                staff_alw = {}
+                sa = self.cfg.get("staff_access")
+                if sa is not None and staff_access is not None:
+                    try:
+                        for e in (sa.overview().get("allowlist") or []):
+                            nm = str(e.get("name") or "")
+                            if nm and nm not in staff_alw:
+                                staff_alw[nm] = str(e.get("id") or "")
+                    except Exception:
+                        staff_alw = {}
+                for _row in rows:
+                    sid = str(_row.get("sid") or "")
+                    kid = ("key_" + sid[:8]) if sid else "—"
+                    _row["mac"] = kid
+                    _note = ("이 프로그램이 발급한 접속 세션 키 식별자(앞 8자리) · 쿠키 원문은 표시하지 않습니다" if sid else "발급 키 식별자 없음")
+                    alw = staff_alw.get(str(_row.get("name") or ""))
+                    if alw:
+                        _note += " · 직원 허용목록 " + alw
+                    _row["mac_title"] = _note
                 self._json({"ok": True, "sessions": rows, "count": len(rows), "total": total, "has_more": has_more,
                             "offset": offset, "limit": limit,
                             "active_count": auth.sessions.active_count(),

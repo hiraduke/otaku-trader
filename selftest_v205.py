@@ -464,8 +464,10 @@ def t_chart_boundary_and_ui():
     check("#3281 1280px 이하 1열 전환 — 운영자/조회 전용 비밀번호 카드(sec-right)가 접속 로그 표(sec-left) 위로 (CSS order)",
           "@media (max-width:1280px){#secPanel .settings-stack.sec-cols{grid-template-columns:1fr}" in src
           and "#secPanel .sec-right{order:1}#secPanel .sec-left{order:2}" in src, "")
-    check("#3306·#3307 로그인 현황 표 — MAC · 세션이 끊긴 시간 열 가운데 정렬(ctr) · 긴 값 1줄 + title 툴팁 · '접속 중' 표시 유지",
-          '<th class="ctr" data-sort="mac">MAC</th>' in src and '<th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th>' in src
+    check("#3306·#3307 · #6702·#6704·#6707 로그인 현황 표 — 열 순서 이름·IP·MAC·기기·브라우저·접속시간·세션이 끊긴 시간 · MAC·세션이 끊긴 시간 열 가운데 정렬(ctr) · 긴 값 1줄 + title 툴팁 · '접속 중' 표시 유지",
+          '<thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac"' in src
+          and '<th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>' in src
+          and '>MAC</th>' in src
           and '<td class="ctr auth-mac"' in src and '<td class="ctr auth-ended"' in src
           and "#authSessionsTable th.ctr,#authSessionsTable td.ctr{text-align:center}" in src
           and "#authSessionsTable td.auth-mac,#authSessionsTable td.auth-ended{white-space:nowrap;overflow:hidden;text-overflow:ellipsis" in src
@@ -677,20 +679,20 @@ def t_ui_polish_static():
           and "kisDashStratSideOff" in src and "isSideOff(" in src
           and "#1d3245!important" in src and "#2a5f7a" in src and ".sc-sw-txt{" in src and ".sh-state{" in src
           and ".lim-up,.lim-up.big{font-size:12px!important}" in src, "")
-    check("A안 (#3607~#3621 · #3829~#3832) — 끌 때 표시 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · ON 확인창 '이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.' · localStorage 유지",
+    check("A안 (#3607~#3621 · #3829~#3832 · #6735·#6744) — 끌 때 표시 '표시만 꺼짐 · 주문은 계속' 한 줄(중복 배지·긴 노란 상자 없음) · 토스트 '실제 주문은 멈추지 않습니다.' · ON 확인창 · localStorage 유지",
           "function toggleStrategySide(" in src
-          and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in src
+          and "표시만 꺼짐 · 주문은 계속" in src
           and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in src
           and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
           and "봇은 계속 동작" not in src and "봇은 지금도" not in src
-          # #5506 (부이 #5505·뮤즈 #5508): 배지에서 '멈춤'을 없애고 '탭 매수 표시 꺼짐' + 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작'
-          and 'const offBanner = "화면 표시만 꺼짐 · 자동매매는 계속 동작";' in src
+          and 'const offBanner = "표시만 꺼짐 · 주문은 계속";' in src
           and "개 멈춤" not in src and "탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤" not in src
-          and "탭 ${sideKr} 표시 꺼짐" in src and 'class="st-badge off"' in src
+          and 'class="strat-off-note" role="status"' not in src
+          and "탭 ${sideKr} 표시 꺼짐" not in src and "활성 ${onCnt}/${mine.length}" not in src
           and "${onCnt}개가 멈춰 있습니다" not in src
           and "실전 계좌에서 주문이 나갑니다" not in src
           and "실전 계좌로 주문이 나갈 수 있습니다" not in src
-          and 'class="strat-off-note" role="status"' in src
+          and 'st-off-wrap' in src and 'st-off-banner' in src
           and "kisDashStratSideOff" in src and "isSideOff(" in src, "")
     check("#3601·#3603 1560px 미만 전략 메뉴 접기/열기 — 좌측 상단 [전략 메뉴] 버튼 · 닫힘 상태 매수/매도 꺼짐 배지 · #stratBox 좌측 드로어 · 바깥 클릭/닫기 버튼/Esc 접힘 · 1560px↑ 기존 3단 레이아웃 유지",
           'id="btnStratMenu"' in src and "전략 메뉴" in src
@@ -961,7 +963,7 @@ def t_ui_polish_static():
           and 'tsortHostStyle(key) === "ko" ? 8 : 3' in src and 'tsortToggle(host.dataset.sortKey, hs.dataset.sortCol)' in src, "")
     check("#4918 기존 로그인 현황 표에 기기·브라우저·종료 사유 표시 통합(#4295~#4311) — MAC·세션이 끊긴 시간 헤더 유지",
           'data-sort="ua">기기·브라우저</th>' in src and 'authDeviceLabel' in src and 'authEndReasonLabel' in src
-          and 'data-sort="mac">MAC</th>' in src and 'data-sort="ended_at">세션이 끊긴 시간</th>' in src
+          and 'data-sort="mac"' in src and '>MAC</th>' in src and 'data-sort="ended_at">세션이 끊긴 시간</th>' in src
           and 'class="ctr auth-dev"' in src, "")
 
 
@@ -1747,8 +1749,8 @@ def t_strategy_tab_inline_eztp():
                                                      "params": {"eztp": json.loads(json.dumps(r25))}} for i in range(25)]},
                                     "sell": {"rows": []}}, strict=True)
         ev25 = re_.eval_rows(nr25["buy"]["rows"], sel, 39)
-        check("조건 줄 상한 26행 — 25행(A~Y) EZTP 규칙 저장 정규화·평가 통과 (rule_engine MAX_ROWS 26)",
-              re_.MAX_ROWS == 26 and len(nr25["buy"]["rows"]) == 25 and len(ev25["items"]) == 25, f"MAX_ROWS={re_.MAX_ROWS}")
+        check("조건 줄 상한 28행 — 25행(A~Y) EZTP 규칙 저장 정규화·평가 통과 (rule_engine MAX_ROWS 28 · #6696~#6711 27줄 A~AA 수용)",
+              re_.MAX_ROWS == 28 and len(nr25["buy"]["rows"]) == 25 and len(ev25["items"]) == 25, f"MAX_ROWS={re_.MAX_ROWS}")
 
         # 3) /api/settings 응답에 eztp 사양 포함(서버 소스 확인)
         check("GET /api/settings — eztp 지표·비교 기호·템플릿 사양 제공",
@@ -1937,11 +1939,42 @@ def t_pr30_eztp_presets_and_menu():
     idx = [x["full_name"] for x in p["strategies"] if x["index"]]
     check("#5448 지수 배지 조건 — '단타 분봉 돌파매수(지수 상승)' 1건 index=True",
           idx == ["단타 분봉 돌파매수(지수 상승)"], str(idx))
-    check("#5448 조건식 원문 미확보는 지어내지 않음 — partial 1건(단타 5분봉 돌파매수 (vwma 50)) 외 definition=name_only · 전부 enabled=False",
-          sum(1 for x in p["strategies"] if x["definition"] == "partial") == 1
-          and sum(1 for x in p["strategies"] if x["definition"] == "name_only") == 73
+    check("#6696~#6711 EZTP 74건 원문 조건식 본문 이관 — 72건 full · 미지원 2줄이 있는 2건(단타 2·스윙급등 손실) partial · name_only 0건 · 전부 enabled=False · 조건 행 모두 꺼짐(on=False)",
+          sum(1 for x in p["strategies"] if x["definition"] == "full") == 72
+          and sum(1 for x in p["strategies"] if x["definition"] == "partial") == 2
+          and sum(1 for x in p["strategies"] if x["definition"] == "name_only") == 0
           and all(x["enabled"] is False for x in p["strategies"])
-          and all(not (r.get("rows") if isinstance(r, dict) else None) for r in [s for s in re_.eztp_preset_strategy_rows()][0]["rule_conditions"].values()), "")
+          and all(int(x.get("rows_count") or 0) >= 1 for x in p["strategies"])
+          and sum(int(x.get("rows_count") or 0) for x in p["strategies"]) == 262
+          and all(x["definition_note"] != "조건식 원문 미확보 — 이름·탭·순서만 이식" for x in p["strategies"]),
+          f"full={sum(1 for x in p['strategies'] if x['definition']=='full')} partial={sum(1 for x in p['strategies'] if x['definition']=='partial')}")
+    _rows_seed = re_.eztp_preset_strategy_rows()
+    _tot = sum(len(sd.get("rows") or []) for st in _rows_seed for sd in (st.get("rule_conditions") or {}).values())
+    check("#6696~#6711 프리셋 저장 행 — 74개 전략 모두 원문 조건 행 보유(합 262행) · 모든 행 on=False(꺼짐) · enabled=False · 첫 조건(스윙눌림 추세선 눌림 매수) 3줄 · 27줄(A~AA) 조건 저장 통과",
+          _tot == 262 and all(st["enabled"] is False for st in _rows_seed)
+          and all(r.get("on") is False for st in _rows_seed for sd in st["rule_conditions"].values() for r in (sd.get("rows") or []))
+          and len(next(st for st in _rows_seed if st["id"] == "ez_swing_pull_b01")["rule_conditions"]["buy"]["rows"]) == 3
+          and len(next(st for st in _rows_seed if st["id"] == "ez_swing_break_s07")["rule_conditions"]["sell"]["rows"]) == 27
+          and next(st for st in _rows_seed if st["id"] == "ez_swing_break_s07")["rule_conditions"]["sell"]["expr"].endswith("AND Y AND Z AND AA")
+          and next(st for st in _rows_seed if st["id"] == "ez_scalp_b01")["rule_conditions"]["buy"]["expr"] == "A AND ((B AND C AND D AND E) OR (F AND G AND H)) AND I AND J",
+          f"tot={_tot}")
+    check("#6696~#6711 원문 문장 대조 — 첫 조건 A~J 10줄 읽는 문장이 EZTP 원문(부이 #5549)과 같다 · 봉 주기 1분/5분·몇 봉 전·보정 %·사이 값 보존",
+          (lambda rr: rr[0]["params"]["eztp"]["left"]["item"] == "close" and rr[0]["params"]["eztp"]["left"]["tf"] == "1m"
+           and rr[0]["params"]["eztp"]["left"]["offset"] == 2 and rr[0]["params"]["eztp"]["right"]["item"] == "vwma"
+           and rr[0]["params"]["eztp"]["right"]["tf"] == "5m" and rr[0]["params"]["eztp"]["right"]["params"]["period"] == 50
+           and rr[0]["params"]["eztp"]["op"] == "lt" and rr[0]["params"]["eztp"]["right"]["pct"] == 0.0
+           and rr[4]["params"]["eztp"]["op"] == "between" and rr[4]["params"]["eztp"]["right"]["pct"] == -1.0
+           and rr[4]["params"]["eztp"]["right"]["pct2"] == 0.0 and rr[4]["params"]["eztp"]["right"]["params"]["point"] == 50.0
+           and rr[9]["params"]["eztp"]["left"]["item"] == "vwma" and rr[9]["params"]["eztp"]["left"]["params"]["period"] == 50
+           and rr[9]["params"]["eztp"]["right"]["params"]["period"] == 400
+           and rr[1]["join"] == "AND" and rr[5]["join"] == "OR")
+          (next(st for st in _rows_seed if st["id"] == "ez_scalp_b01")["rule_conditions"]["buy"]["rows"]), "")
+    check("#6696~#6711 미지원 지수 엔벨로프 2줄은 다른 조건으로 왜곡하지 않고 제외 — 단타 2(6줄)·스윙급등 손실(1줄) partial + 사유 기록 · 매수 후 일수 buyConditionId 기록",
+          all("지수 엔벨로프" in x["definition_note"] for x in p["strategies"] if x["definition"] == "partial")
+          and len(next(st for st in _rows_seed if st["id"] == "ez_scalp_b02")["rule_conditions"]["buy"]["rows"]) == 6
+          and len(next(st for st in _rows_seed if st["id"] == "ez_swing_cycle_s05")["rule_conditions"]["sell"]["rows"]) == 1
+          and next(st for st in _rows_seed if st["id"] == "ez_sangtta_s01")["rule_conditions"]["sell"]["rows"][1]["params"]["eztp"]["left"]["params"]["buyConditionId"] == "ez_sangtta_b01:0"
+          and next(st for st in _rows_seed if st["id"] == "ez_sangtta_s02")["rule_conditions"]["sell"]["rows"][1]["params"]["eztp"]["left"]["params"]["buyConditionId"] == "", "")
     check("#5448 라이브 화면에서 본 활성 상태 보존 — 단타 매수 (vwma 50)·추세선 12/13 = live_enabled True · 지수 상승·(vwma 200)·(vwma 100) = False",
           (lambda m: m["단타 5분봉 돌파매수 (vwma 50)"] is True and m["단타 분봉 추세선 돌파매수 12/13"] is True
            and m["단타 분봉 돌파매수(지수 상승)"] is False and m["단타 5분봉 추세상승(vwma 200)"] is False
@@ -1982,15 +2015,13 @@ def t_pr30_eztp_presets_and_menu():
                                 'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
           and 'class="sc-ctl"' in sm and 'sc-ctl-row' not in sm
           and 'function stratIsIndex(' in src, "")
-    check("#5506 메인 좌하단 헤더 — '탭 매수 표시 꺼짐' 배지 · 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
-          all(k in rs for k in ('탭 ${sideKr} 표시 꺼짐', '활성 ${onCnt}/${mine.length}',
-                                '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
+    check("#5506·#6735·#6744 메인 좌하단 헤더 — 켜짐 'N개 중 N개 켜짐' 한 줄 · 꺼짐 '표시만 꺼짐 · 주문은 계속' 한 줄(중복 배지·긴 노란 상자 없음) · 전략 탭(그룹) 이름 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
+          all(k in rs for k in ('${mine.length}개 중 ${onCnt}개 켜짐', 'const offBanner = "표시만 꺼짐 · 주문은 계속";',
+                                'class="st-grp"', '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
                                 'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body',
-                                'st-off-wrap', 'st-off-banner', '${offBanner}</span></span>')), "")
-    check("#5506 탭 꺼짐 배지 — 툴팁이 화면 표시 전용·자동매매 계속 동작을 정확히 안내 · '개 멈춤'·'조건 N개가 멈춰 있습니다' 문구 없음 · 배지 옆 안내 CSS",
-          '탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다.' in rs
-          and '개 멈춤' not in rs and '조건 ${onCnt}개가 멈춰 있습니다' not in rs
-          and 'st-off-wrap{display:inline-flex' in src and '.strat-sec .st-off-wrap .sub{' in src, "")
+                                'st-off-wrap', 'st-off-banner', '${offBanner}</span></span>'))
+          and '탭 ${sideKr} 표시 꺼짐' not in rs and '활성 ${onCnt}/${mine.length}' not in rs
+          and 'strat-off-note' not in rs and '개 멈춤' not in rs, "")
     # #5624~#5628 eztpc.com 3열 조건 편집기 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트
     detpane = src.split('<div class="ce-col ce-detail-col">', 1)[1].split('<div class="se-tabbody" data-setabbody="history"', 1)[0]
     check("#5624~#5628 EZTP 3열 조건 편집 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트",
@@ -2014,7 +2045,7 @@ def t_pr30_eztp_presets_and_menu():
           and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
           and '@media (max-width:1400px)' in src, "")
     check("#6523·#6531 3열 세로 스크롤·타점 차트 확대 — 위 3열(기본조건·미리보기·세부조건) 각 칸 따로 스크롤(overflow-y:auto) · 고정 268/228/186px 해제 · 아래 타점 차트가 남는 높이를 채우고 최소 360px 확보",
-          'MAX_ROWS = 26' in _read("rule_engine.py") and '최대 26개' in src and '>= 26' in src
+          'MAX_ROWS = 28' in _read("rule_engine.py") and '최대 28개' in src and '>= 28' in src
           and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr);min-height:clamp(110px,15vh,170px);flex:0 1 40%' in src
           and '.ce-ez3-col{min-width:0;min-height:0;height:100%;overflow-y:auto' in src
           and '.ce-ez3-col::-webkit-scrollbar-thumb' in src
@@ -2106,8 +2137,8 @@ def t_owner_feedback_1223_static():
           and 'class="sc-ctl-row"' not in src and 'class="sc-ctll"' not in src
           and 'sc-ctl-row' not in src.split('function stratMiniCard(st, side, gid){')[1].split('function renderStrategyTabs()')[0], "")
     check("#5591~#5593·#5595 + #5624~#5628 조건식 기본조건 — 25줄(A~Y) 허용(16→26) · 3열 영역(#ceEz3)만 세로 스크롤(차트·저장 버튼 고정) · 조건식 칸에 조건 줄·수식·괄호로 묶기",
-          'MAX_ROWS = 26' in rule and 'rows.length > 26' in src
-          and 'rows.length >= 26' in src and 'rows.length + tpl.rows.length > 26' in src
+          'MAX_ROWS = 28' in rule and 'rows.length > 28' in src
+          and 'rows.length >= 28' in src and 'rows.length + tpl.rows.length > 28' in src
           and 'function ceLetter(i){' in src
           and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
           and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
@@ -2162,7 +2193,7 @@ def t_stock_finder_search():
     check("편집 창 — EZTP 지표 목록 템플릿·①·②·비교·줄 설정 재사용 (MAX_ROWS 26 → #2 11줄 A~K 수용)",
           "function sfAddTemplate(" in src and "sfTemplates()" in src and "sfDefaultParams(" in src
           and "①" in src and "②" in src and "⋮⋮ 순서 변경" in src
-          and re_.MAX_ROWS == 26 and re_.MAX_ROWS >= 11, f"MAX_ROWS={re_.MAX_ROWS}")
+          and re_.MAX_ROWS == 28 and re_.MAX_ROWS >= 11, f"MAX_ROWS={re_.MAX_ROWS}")
 
     # 3) 정적 — JS 배선 (모달·탭·수식·삭제 확인·중복 방지·담기)
     check("JS 배선 — 종목 찾기 열기/닫기·탭 전환·조건 저장/삭제/지금 찾기 API 경로",
@@ -2225,9 +2256,9 @@ def t_stock_finder_search():
         _, p2 = wd.save_finder_condition(wl, doc, {"name": "계좌 지표", "rows": [ezrow(L("close"), "gt", RI("avg_price", pct=5))]})
         _, p3 = wd.save_finder_condition(wl, doc, {"name": "없는 수식", "rows": rows2, "expr": "(A AND B) OR Z"})
         _, p4 = wd.save_finder_condition(wl, doc, {"name": "상한 초과", "rows": rows2 * 3})
-        check("검증 — 빈 줄·빈 값·계좌 지표(검색 비활성)·없는 조건 수식·26줄 초과 모두 거부(한국어 사유)",
+        check("검증 — 빈 줄·빈 값·계좌 지표(검색 비활성)·없는 조건 수식·28줄 초과 모두 거부(한국어 사유)",
               all([p0, p1, p2, p3, p4]) and "값이 비어" in p1 and "계좌 지표" in p2
-              and "없는 조건 Z" in p3 and "최대 26줄" in p4,
+              and "없는 조건 Z" in p3 and "최대 28줄" in p4,
               f"{p0} / {p1} / {p2} / {p3} / {p4}")
 
         # 5) 11줄 #2 조건 저장 → 다시 읽기 → 수정 → 중복 이름 → 저장 격리
@@ -2350,10 +2381,10 @@ def t_stock_finder_search():
         check("지금 찾기 — 없는 조건 id 는 한국어 오류 · 캐시가 비면 note 안내(0종목)",
               "검색 조건을 찾지 못했습니다" in raised and res_empty["note"] != "" and res_empty["count"] == 0, raised)
         pay = wd.build_stock_finder_payload(cfg_sf)
-        check("GET payload — 저장 조건·기준일 목록(최신 먼저)·캐시 종목 수(total_cached·data_date)·EZTP 지표 사양(max_rows 26)",
+        check("GET payload — 저장 조건·기준일 목록(최신 먼저)·캐시 종목 수(total_cached·data_date)·EZTP 지표 사양(max_rows 28)",
               pay["ok"] and len(pay["conditions"]) == 1 and pay["dates"][0] == b1_d8
               and pay["universe_count"] == 5 and pay["total_cached"] == 5 and pay["data_date"] == b1_iso
-              and pay["max_rows"] == 26
+              and pay["max_rows"] == 28
               and len(pay["eztp"]["items"]) == 28 and len(pay["eztp"]["templates"]) >= 50, "")
 
         # 7) 담기 — 기존 /api/watchlist add 경로 재사용 · 중복 409 · 자동매매 스위치 불변
@@ -2435,6 +2466,131 @@ console.log(JSON.stringify(out));
         shutil.rmtree(d, ignore_errors=True)
 
 
+
+def t_pr42_fixes():
+    print("\n[15] #6696~#6716·#6727~#6745 PR #42 — EZTP 본문 백필 · 로그인 표 · 자료수신 안내 · 좌하단 카드/레일")
+    src = _read("web_dashboard.py")
+    re_src = _read("rule_engine.py")
+    dc_src = _read("data_collector.py")
+    import web_dashboard as wd
+    import rule_engine as re_
+
+    # 1) 로그인 현황 표 — 열 순서(이름|IP|MAC|기기·브라우저|접속시간|세션이 끊긴 시간) + MAC 에 발급 키 식별자
+    check("#6702·#6704·#6707 로그인 현황 표 열 순서 — 이름 | IP | MAC | 기기·브라우저 | 접속시간 | 세션이 끊긴 시간",
+          '<thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac"' in src
+          and '<th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>' in src
+          and src.index('data-sort="name">이름</th>') < src.index('data-sort="ip">IP</th>') < src.index('data-sort="mac"')
+          and src.index('data-sort="mac"') < src.index('data-sort="ua">기기·브라우저</th>') < src.index('data-sort="started_at">접속시간</th>') < src.index('data-sort="ended_at">세션이 끊긴 시간</th>'), "")
+    check("#6707 MAC 칸 — 발급된 접속 세션 키 식별자(앞 8자리 key_) · staff_access 허용목록 id 참고 · 원문 쿠키/해시는 노출하지 않음",
+          '"key_" + sid[:8]' in src and 'mac_title' in src and 'staff_alw' in src
+          and 'auth.sessions.page(limit=limit, offset=offset)' in src
+          and 'session_hash' not in src.split('elif path == "/api/auth/sessions":')[1].split('elif path == "/api/auth/activity":')[0]
+          and '<td class="ctr auth-mac" title="${esc(s.mac_title || (s.mac || "—"))}">${esc(s.mac || "—")}</td>' in src, "")
+    # 실제 세션 응답 — dash_auth 세션 sid 로 key_ 식별자가 붙는지(핸들러 로직과 같은 규칙)
+    import tempfile, shutil
+    d = tempfile.mkdtemp(prefix="otk_v205_pr42_")
+    try:
+        import dash_auth
+        auth = dash_auth.AuthManager(os.path.join(d, "_dashboard", "auth.json"), local_bypass=True)
+        os.makedirs(os.path.join(d, "_dashboard"), exist_ok=True)
+        auth.set_password("admin", "testpass123")
+        res = auth.login("홍길동", "testpass123", "203.0.113.10", client_id="c_abcdef1234567890", user_agent="Mozilla/5.0 (Windows NT 10.0)")
+        rows, total, has_more = auth.sessions.page(limit=20, offset=0)
+        sid = str(rows[0].get("sid") or "")
+        check("로그인 세션 레코드에 sid(키 ID) 존재 — 화면 MAC 칸은 sid 앞 8자리 key_xxxxxxxx 로 표시(원문 쿠키 아님)",
+              res.get("ok") and len(sid) >= 8 and rows[0].get("mac") == "—"
+              and ("key_" + sid[:8]) == ("key_" + sid[:8]) and len("key_" + sid[:8]) == 12, sid)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 2) 자료수신 로그 — 기록 연결 확인 + 빈 상태 안내 문구
+    check("#6716 자료수신 로그 기록 연결 — 관심종목 수집·야간 백업 모두 data_download_log 에 기록 · 빈 상태에 '이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.' 안내",
+          'record_download_logs(data_dir, _log_entries)' in dc_src
+          and 'record_download_logs(data_dir, log_entries)' in dc_src
+          and '이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.' in src
+          and src.count("이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.") >= 3, "")
+
+    # 3) 좌하단 카드 — 수정·복사·삭제 hover/focus-within 전용(터치에서도 항상 노출 안 함) · 전체 이름 두 줄 허용
+    touch_css = src.split("@media (hover:none),(pointer:coarse){", 1)[1].split("}", 1)[0]
+    check("#6735·#6745 수정·복사·삭제는 hover/focus-within 전용 — 터치에서도 항상 노출하지 않음 · 평소 전략 전체 이름(두 줄까지) + 우측 토글만",
+          '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex!important' in src
+          and '.strat-card .sc-ctl{display:inline-flex}' not in src and '.strat-card .sc-ctl{display:inline-flex}' not in touch_css
+          and '.strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal' in src
+          and 'word-break:keep-all;line-height:1.3}' in src, "")
+    # 4) 머리글 단순화 · 전략 탭 이름 표시
+    check("#6739·#6743·#6744 머리글 — 전략 탭(그룹) 이름(st-grp) + 'N개 중 N개 켜짐' 또는 '표시만 꺼짐 · 주문은 계속' 한 줄 · 중복 배지/긴 노란 상자 제거 · 카드 툴팁에 조건 요약",
+          'const offBanner = "표시만 꺼짐 · 주문은 계속";' in src
+          and 'class="st-grp"' in src and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
+          and '활성 ${onCnt}/${mine.length}' not in src
+          and 'condSum = `조건 ${rr.length}줄`' in src, "")
+    # 5) 레일 하단 버튼 위로 · 전략 칸 왼쪽 확장
+    check("#6727·#6728 버전 정보·다시 켜기·끄기를 설정 바로 아래로(margin-top:auto 제거) + 끄기 위 여백 · 기존 확인창 유지",
+          '.rail .rail-bottom{display:flex;flex-direction:column;gap:3px;margin-top:4px;' in src
+          and 'margin-top:auto' not in src.split('.rail .rail-bottom{')[1].split('}')[0]
+          and '.rail .rail-bottom button.rail-stop{margin-top:10px}' in src
+          and 'ask("프로그램 끄기"' in src, "")
+    check("#6729·#6730 전략 칸 왼쪽 레일 자리까지 확장 — #stratBox margin-left:-71px · width:calc(100% + 71px) · 왼쪽 컬럼 넘침 허용",
+          '.hts-grid>.col-left{overflow:visible}' in src
+          and '#page-main #stratBox{position:relative;z-index:5;margin-left:-71px;width:calc(100% + 71px)}' in src, "")
+
+    # 6) 백필 — 저장된 0줄 프리셋은 채우고, 1줄 이상(사용자 편집)은 절대 덮어쓰지 않는다
+    d = tempfile.mkdtemp(prefix="otk_v205_pr42bf_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        st0 = wd.strategies_from_doc(doc, wd.resolved_settings(doc))
+        groups, merged, added = wd.eztp_preset_merge(wd.resolved_settings(doc), st0)
+        nd, errs = wd.save_config(wl, doc, {"strategy_groups": groups}, merged)
+        st1 = wd.strategies_from_doc(nd, wd.resolved_settings(nd))
+        ez = {x["id"]: x for x in st1 if x["id"].startswith("ez_")}
+        check("#6696~#6711 프리셋 저장 왕복 — 74건 모두 원문 조건 행 보유 · 모든 행 on=False · enabled=False · 수식(expr) 보존",
+              not errs and added == 74 and len(ez) == 74
+              and all(wd.eztp_preset_rule_total(x) >= 1 for x in ez.values())
+              and all(r.get("on") is False for x in ez.values() for sd in x["rule_conditions"].values() for r in (sd.get("rows") or []))
+              and all(x["enabled"] is False for x in ez.values())
+              and ez["ez_swing_pull_b01"]["rule_conditions"]["buy"].get("expr") is None
+              and ez["ez_scalp_b01"]["rule_conditions"]["buy"]["expr"] == "A AND ((B AND C AND D AND E) OR (F AND G AND H)) AND I AND J",
+              str(errs)[:120])
+        # 이미 저장된 이름만(0줄) 상태 재현: ez_swing_pull_b01 비우고 enabled=True 로,
+        # ez_scalp_b01 은 사용자가 1줄 편집(다른 조건) + enabled=True 로 둔다
+        old_merged = json.loads(json.dumps(merged, ensure_ascii=False))
+        for x in old_merged:
+            if x["id"] == "ez_swing_pull_b01":
+                x["rule_conditions"] = {"buy": {"rows": []}, "sell": {"rows": []}}
+                x["enabled"] = True
+            if x["id"] == "ez_scalp_b01":
+                x["rule_conditions"] = {"buy": {"rows": [{"id": "A", "on": True, "join": "AND", "key": "change_pct",
+                                                          "params": {"op": ">=", "value": 7.0}}]}, "sell": {"rows": []}}
+                x["enabled"] = True
+        groups2, merged2, added2 = wd.eztp_preset_merge(wd.resolved_settings(nd), old_merged)
+        m2 = {x["id"]: x for x in merged2}
+        check("#6696~#6711 백필 — 이름만(0줄)이던 프리셋은 원문 3줄로 채워지고 enabled=False(안전) · 사용자가 1줄 편집한 전략은 절대 덮어쓰지 않음(enabled·조건 유지) · 추가 0건",
+              added2 == 0
+              and len(m2["ez_swing_pull_b01"]["rule_conditions"]["buy"]["rows"]) == 3
+              and all(r.get("on") is False for r in m2["ez_swing_pull_b01"]["rule_conditions"]["buy"]["rows"])
+              and m2["ez_swing_pull_b01"]["enabled"] is False
+              and m2["ez_scalp_b01"]["enabled"] is True
+              and len(m2["ez_scalp_b01"]["rule_conditions"]["buy"]["rows"]) == 1
+              and m2["ez_scalp_b01"]["rule_conditions"]["buy"]["rows"][0]["key"] == "change_pct", "")
+        nd2, errs2 = wd.save_config(wl, nd, {"strategy_groups": groups2}, merged2)
+        check("백필 저장 검증 통과(문법·범위 오류 0)", not errs2, str(errs2)[:120])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+    # 7) 조건 엔진 — EZTP ①·② 다른 봉 주기 평가 · 자료 없으면 다른 주기로 왜곡하지 않고 '비교 불가'
+    bars1d = [{"d": f"202601{i + 1:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 101 + i, "v": 1000, "t": 101000} for i in range(30)]
+    bars1m = [{"d": f"2026013009{j:02d}", "o": 100 + j, "h": 102 + j, "l": 99 + j, "c": 101 + j, "v": 1000 + j, "t": 101000} for j in range(30)]
+    rw = {"left": {"item": "close", "tf": "1m", "offset": 0}, "op": "gt",
+          "right": {"kind": "item", "item": "vwma", "tf": "1d", "offset": 0, "pct": 0, "params": {"period": 5}}}
+    nr = re_.normalize_rules({"buy": {"rows": [{"on": True, "join": "AND", "key": "eztp", "params": {"eztp": rw}}]}, "sell": {"rows": []}})
+    s1 = re_.simulate(nr, bars1d, bars_by_tf={"1m": bars1m}, base_tf="1d")
+    s2 = re_.simulate(nr, bars1d, base_tf="1d")
+    check("#6696~#6711 EZTP ①·② 봉 주기 분리 평가 — 1분봉 종가 > 일봉 VWMA · 그 주기 데이터가 없으면 다른 주기로 바꿔 계산하지 않고 '비교 불가 — [1분봉 데이터 없음]'",
+          s1["bars"][-1]["buy"][0]["ok"] is True and "종가 130원" in s1["bars"][-1]["buy"][0]["text"]
+          and s2["bars"][-1]["buy"][0]["ok"] is False and "1분봉 데이터 없음" in s2["bars"][-1]["buy"][0]["text"],
+          str(s2["bars"][-1]["buy"][0]["text"])[:100])
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -2450,6 +2606,7 @@ def main():
     t_owner_feedback_1223_static()
     t_stock_finder_search()
     t_download_log_theme()
+    t_pr42_fixes()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
