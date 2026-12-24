@@ -731,17 +731,21 @@ def upsert_live_minute_bar(data_dir, code, bar, source="ws"):
 
 # ------------------------------------------------------------------ #4928~#4934 데이터 다운로드 로그(읽기 전용)
 DOWNLOAD_LOG_LIMIT = 500          # 최근 500건만 보존
-DOWNLOAD_KINDS = ("watchlist", "nightly")
+# #6773: 관심종목 수집·야간 백업 외에 일봉 캐시 · 분봉 · 업종/테마 · 수급 · 종목목록 등
+# 외부에서 가져오는 모든 자료 수집 경로를 같은 다운로드 로그에 남긴다.
+DOWNLOAD_KINDS = ("watchlist", "nightly", "daily", "minute", "theme", "supply", "universe")
 DOWNLOAD_STATUSES = ("done", "skip", "fail")
-DOWNLOAD_KIND_LABELS = {"watchlist": "관심종목", "nightly": "야간백업"}
+DOWNLOAD_KIND_LABELS = {"watchlist": "관심종목", "nightly": "야간백업", "daily": "일봉",
+                        "minute": "분봉", "theme": "업종·테마", "supply": "수급", "universe": "종목목록"}
 DOWNLOAD_STATUS_LABELS = {"done": "완료", "skip": "건너뜀", "fail": "실패"}
 
 
 def record_download_logs(data_dir, entries):
     """data_download_log 에 수집 기록을 추가한다(화면은 읽기 전용).
 
-    entries: [{"kind":"watchlist|nightly", "code","name","tf","status":"done|skip|fail",
-               "rows","duration_ms","dup","reason","trigger","ts"}...]
+    entries: [{"kind":"watchlist|nightly|daily|minute|theme|supply|universe", "code","name","tf",
+               "status":"done|skip|fail","rows","duration_ms","dup","reason","source","trigger","ts"}...]
+    "source"(출처)를 주면 사유 앞에 "출처 … · " 로 붙여 저장한다(일시·구분·출처·건수·소요시간·상태·사유).
     최근 DOWNLOAD_LOG_LIMIT 건만 남기고 오래된 기록은 지운다. 반환: 기록한 건수.
     """
     rows = [e for e in (entries or []) if isinstance(e, dict)]
@@ -768,12 +772,16 @@ def record_download_logs(data_dir, entries):
                 dur_ms = max(0, int(e.get("duration_ms") or 0))
             except (TypeError, ValueError):
                 dur_ms = 0
+            reason_txt = str(e.get("reason") or "").strip()
+            src_txt = str(e.get("source") or "").strip()[:40]
+            if src_txt:
+                reason_txt = ("출처 " + src_txt + (" · " + reason_txt if reason_txt else ""))
             con.execute(
                 "INSERT INTO data_download_log (ts, kind, code, name, tf, status, rows, duration_ms, dup, reason, trigger)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (str(e.get("ts") or now)[:19], kind, str(e.get("code") or "").strip().upper()[:12],
                  str(e.get("name") or "").strip()[:60], str(e.get("tf") or "").strip()[:24], status,
-                 rows_n, dur_ms, 1 if e.get("dup") else 0, str(e.get("reason") or "").strip()[:160],
+                 rows_n, dur_ms, 1 if e.get("dup") else 0, reason_txt[:180],
                  str(e.get("trigger") or "")[:16]))
             n += 1
         con.execute("DELETE FROM data_download_log WHERE id NOT IN"
@@ -782,6 +790,43 @@ def record_download_logs(data_dir, entries):
         return n
     finally:
         con.close()
+
+
+def _recent_download_exists(data_dir, kind, code, seconds):
+    """같은 kind·code 의 마지막 기록이 seconds 안이면 True — 같은 조회의 로그 도배를 막는 데 쓴다."""
+    db = cache_db_path(data_dir)
+    if not os.path.exists(db):
+        return False
+    try:
+        con = connect(db)
+        try:
+            row = con.execute("SELECT ts FROM data_download_log WHERE kind=? AND code=? ORDER BY id DESC LIMIT 1",
+                              (str(kind or ""), str(code or "").strip().upper()[:12])).fetchone()
+        finally:
+            con.close()
+        if not row or not row["ts"]:
+            return False
+        t = datetime.strptime(str(row["ts"])[:19], "%Y-%m-%d %H:%M:%S")
+        return (datetime.now() - t).total_seconds() < float(seconds)
+    except Exception:
+        return False
+
+
+def record_download_summary(data_dir, kind, source="", code="", name="", tf="", status="done",
+                            rows=0, duration_ms=0, dup=0, reason="", trigger="", ts=None,
+                            min_interval_s=0):
+    """#6773 외부 자료 수집 공통 요약 기록 — 일시·구분·출처·건수·소요시간·상태/실패사유.
+    min_interval_s>0 이면 같은 kind·code 최근 기록이 그 시간 안일 때는 건너뛴다(과도한 도배 방지).
+    기록 실패가 본 작업을 막지 않도록 예외는 삼킨다."""
+    try:
+        if min_interval_s and _recent_download_exists(data_dir, kind, code, min_interval_s):
+            return 0
+        return record_download_logs(data_dir, [{
+            "kind": kind, "source": source, "code": code, "name": name, "tf": tf, "status": status,
+            "rows": rows, "duration_ms": duration_ms, "dup": dup, "reason": reason,
+            "trigger": trigger, "ts": ts}])
+    except Exception:
+        return 0
 
 
 def list_download_log(data_dir, limit=DOWNLOAD_LOG_LIMIT, kind="", status="", q=""):
@@ -895,6 +940,18 @@ def _theme_desc_error(desc):
     return ""
 
 
+def _themes_materialized(db):
+    try:
+        con = sqlite3.connect(db, timeout=5.0)
+        try:
+            row = con.execute("SELECT COUNT(*) FROM theme_defs").fetchone()
+            return bool(row and int(row[0]) > 0)
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return False
+
+
 def _ensure_theme_schema(db):
     ensure_schema(db)
     con = connect(db)
@@ -919,7 +976,15 @@ def list_themes(data_dir):
                  "codes": [{"code": c, "name": n, "source": "auto"} for c, n in codes],
                  "count": len(codes)} for t, d, codes in AUTO_THEME_SEED]
     try:
+        was_empty = not _themes_materialized(db)
         _ensure_theme_schema(db)
+        if was_empty:
+            # #6773: 업종·테마(자동 분류 시드) 적재도 다운로드 로그에 남긴다(최초 1회)
+            seed_rows = sum(len(codes) for _t, _d, codes in AUTO_THEME_SEED)
+            record_download_summary(data_dir, "theme", source="내장 자동 분류", tf="업종·테마",
+                                    status="done", rows=seed_rows, duration_ms=0,
+                                    reason=f"기본 섹터 {len(AUTO_THEME_SEED)}종 · {seed_rows}종목 자동 분류 적재",
+                                    trigger="auto")
         con = connect(db)
         try:
             defs = [dict(r) for r in con.execute("SELECT theme, description, source FROM theme_defs").fetchall()]
@@ -954,7 +1019,14 @@ def apply_theme_action(data_dir, payload):
     p = payload if isinstance(payload, dict) else {}
     action = str(p.get("action") or "").strip().lower()
     db = cache_db_path(data_dir)
+    was_empty = not _themes_materialized(db)
     _ensure_theme_schema(db)
+    if was_empty:
+        seed_rows = sum(len(codes) for _t, _d, codes in AUTO_THEME_SEED)
+        record_download_summary(data_dir, "theme", source="내장 자동 분류", tf="업종·테마",
+                                status="done", rows=seed_rows, duration_ms=0,
+                                reason=f"기본 섹터 {len(AUTO_THEME_SEED)}종 · {seed_rows}종목 자동 분류 적재",
+                                trigger="auto")
     con = connect(db)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
@@ -1215,14 +1287,21 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
     if scope == "all":
         if use_public:
             try:
+                _tu = time.time()
                 uni = naver_universe()
                 res["universe_total"] = save_universe(db, uni)
                 have = {s["code"] for s in targets}
                 extra = [s for s in uni[:ALL_DAILY_LIMIT] if s["code"] not in have]
                 targets = targets + extra
                 res["symbols_total"] = len(targets)
+                record_download_summary(data_dir, "universe", source="네이버", tf="전 종목", status="done",
+                                        rows=len(uni or []), duration_ms=int(round((time.time() - _tu) * 1000)),
+                                        reason=f"전 종목 목록 갱신 ({len(uni or [])}종목)", trigger=trigger)
             except Exception as e:
                 res["universe_error"] = str(e) or type(e).__name__
+                record_download_summary(data_dir, "universe", source="네이버", tf="전 종목", status="fail",
+                                        rows=0, duration_ms=0,
+                                        reason=f"전 종목 목록 조회 실패: {res['universe_error']}", trigger=trigger)
         include_minute = True    # 관심종목만 아래에서 분봉 수집
 
     watch_codes = {str(s["code"]).upper() for s in symbols}
@@ -1597,12 +1676,19 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     if symbols is None:
         symbols = []
         try:
+            _tu = time.time()
             uni = uni_get()
             if uni:
                 save_universe(db, uni)
                 symbols = uni
+                record_download_summary(data_dir, "universe", source="네이버", tf="전 종목", status="done",
+                                        rows=len(uni or []), duration_ms=int(round((time.time() - _tu) * 1000)),
+                                        reason=f"전 종목 목록 갱신 ({len(uni or [])}종목)", trigger=trigger)
         except Exception as e:
             state["universe_error"] = str(e) or type(e).__name__
+            record_download_summary(data_dir, "universe", source="네이버", tf="전 종목", status="fail",
+                                    rows=0, duration_ms=0,
+                                    reason=f"전 종목 목록 조회 실패: {state['universe_error']}", trigger=trigger)
         if not symbols:
             try:
                 con = connect(db)

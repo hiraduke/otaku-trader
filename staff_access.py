@@ -43,7 +43,10 @@ EVENT_APPROVE = "승인"
 EVENT_DELETE = "삭제"
 EVENT_SUCCESS = "접속 성공"
 EVENT_FAIL = "접속 실패"
-EVENTS = (EVENT_APPLY, EVENT_APPROVE, EVENT_DELETE, EVENT_SUCCESS, EVENT_FAIL)
+EVENT_KEY_ISSUE = "키 발급"
+EVENT_KEY_REVOKE = "키 폐기"
+EVENTS = (EVENT_APPLY, EVENT_APPROVE, EVENT_DELETE, EVENT_SUCCESS, EVENT_FAIL,
+          EVENT_KEY_ISSUE, EVENT_KEY_REVOKE)
 
 MAX_NAME_LEN = 20
 MAX_UA_LEN = 240
@@ -235,6 +238,39 @@ def pending_page_html(request):
 </body></html>"""
 
 
+def invite_confirm_page_html(invite_info, token):
+    """1회용 초대 확인 화면 — GET/HEAD 조회만으로는 토큰을 소모하지 않는다(#6788·#6790).
+    직원이 [승인 요청] 버튼을 눌러 POST 로 제출할 때만 승인 대기 신청이 등록된다."""
+    info = invite_info or {}
+    name = html.escape(str(info.get("name") or ""))
+    tok = html.escape(str(token or ""))
+    action = html.escape(INVITE_PATH_PREFIX + str(token or ""))
+    return f"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>OTAKU TRADER · 직원 초대</title>
+<style>{_PAGE_STYLE}
+.btn-invite{{display:block;width:100%;margin-top:12px;padding:9px 12px;border:1px solid #3d6f9e;border-radius:5px;
+background:#1b3a58;color:#e8f1fa;font-size:13px;font-weight:600;cursor:pointer}}
+.btn-invite:hover{{background:#23496e}}
+.notice{{margin-top:8px;color:#8b929b;font-size:11px;line-height:1.6}}
+</style></head><body>
+<div class="box">
+  <h1>OTAKU TRADER · 직원 초대</h1>
+  <div class="sub">대표님이 보낸 1회용 초대 링크입니다. 링크를 여는 것만으로는 사용되지 않습니다.</div>
+  <table>
+    <tr><th>직원 이름</th><td>{name}</td></tr>
+    <tr><th>등록 방식</th><td>아래 [승인 요청] 버튼을 눌러 승인을 요청합니다</td></tr>
+  </table>
+  <form method="post" action="{action}" autocomplete="off">
+    <button type="submit" class="btn-invite" id="staffInviteConfirm">승인 요청</button>
+  </form>
+  <div class="notice">· [승인 요청]을 누르면 승인 대기로 등록되고, 대표님이 기간을 정해 승인해야 이 브라우저로 접속할 수 있습니다.<br>
+  · 미리보기 봇·새로고침 같은 단순 조회(GET/HEAD)로는 이 링크가 소모되지 않습니다.<br>
+  · 승인 요청 후에는 이 1회용 링크를 다시 쓸 수 없습니다.</div>
+</div></body></html>"""
+
+
 def blocked_page_html(reason, name="", detail=""):
     nm = html.escape(clean_name(name))
     dm = html.escape(str(detail or block_message(reason)))
@@ -269,7 +305,7 @@ class StaffAccessStore:
     def __init__(self, path=None):
         self.path = path
         self._lock = threading.RLock()
-        self.state = {"invites": [], "requests": [], "allowlist": [], "logs": [], "seq": 0}
+        self.state = {"invites": [], "requests": [], "allowlist": [], "logs": [], "api_keys": [], "seq": 0}
         self._last_success = {}
         self._last_fail = {}
         self._revoked_names = {}     # 삭제된 쿠키 해시 → 이름 (접속 허용 판단에는 쓰지 않고 실패 로그 표시용으로만)
@@ -286,8 +322,8 @@ class StaffAccessStore:
                 doc = None
         if not isinstance(doc, dict):
             doc = {}
-        out = {"invites": [], "requests": [], "allowlist": [], "logs": [], "seq": 0}
-        for k in ("invites", "requests", "allowlist", "logs"):
+        out = {"invites": [], "requests": [], "allowlist": [], "logs": [], "api_keys": [], "seq": 0}
+        for k in ("invites", "requests", "allowlist", "logs", "api_keys"):
             rows = doc.get(k)
             if isinstance(rows, list):
                 out[k] = [r for r in rows if isinstance(r, dict)]
@@ -320,7 +356,7 @@ class StaffAccessStore:
         return time.time() if now is None else float(now)
 
     def _new_id(self, prefix):
-        existing = {str(r.get("id")) for k in ("invites", "requests", "allowlist") for r in self.state.get(k, [])}
+        existing = {str(r.get("id")) for k in ("invites", "requests", "allowlist", "api_keys") for r in self.state.get(k, [])}
         for _ in range(50):
             cand = prefix + "_" + secrets.token_hex(4)
             if cand not in existing:
@@ -422,6 +458,7 @@ class StaffAccessStore:
                 "pending": [self._public_request(x, now) for x in self.state["requests"] if x.get("status") == "pending"],
                 "requests": [self._public_request(x, now) for x in self.state["requests"]],
                 "allowlist": [self._public_allow(x, now) for x in self.state["allowlist"]],
+                "api_keys": [self._public_api_key(x) for x in self.state.get("api_keys") or []],
                 "logs": [dict(x) for x in self.state["logs"]],
                 "events": list(EVENTS),
                 "log_read_only": True,
@@ -462,8 +499,29 @@ class StaffAccessStore:
                 return inv
         return None
 
+    def peek_invite(self, token, now=None):
+        """1회용 초대 링크 미리보기 — GET/HEAD 프리페치용. 절대 토큰을 소모(used_at 기록)하지 않는다.
+        상태만 돌려준다: ready(사용 가능) · used(이미 사용) · invalid(없는 링크)."""
+        tok = str(token or "").strip()
+        now = self._now(now)
+        if not _TOKEN_RE.fullmatch(tok):
+            return {"ok": False, "status": 404, "reason": "invalid",
+                    "error": "유효하지 않은 초대 링크입니다."}
+        with self._lock:
+            inv = self._find_invite_by_token(tok)
+            if inv is None:
+                return {"ok": False, "status": 404, "reason": "invalid",
+                        "error": "유효하지 않은 초대 링크입니다."}
+            if inv.get("used_at"):
+                return {"ok": False, "status": 410, "reason": "used", "name": inv.get("name") or "",
+                        "used_at": inv.get("used_at") or "",
+                        "error": "이미 사용한 1회용 초대 링크입니다. 대표님께 새 초대 링크를 요청해 주세요."}
+            return {"ok": True, "status": 200, "reason": "ready", "name": inv.get("name") or "",
+                    "created_at": inv.get("created_at") or ""}
+
     def open_invite(self, token, ip="", ua="", now=None):
-        """1회용 초대 링크 열기 → 승인 대기 신청 등록. 프로그램 접근 권한은 주지 않는다."""
+        """[승인 요청] POST 제출 시에만 호출 — 이때 1회용 토큰을 소모하고 승인 대기 신청을 등록한다.
+        단순 GET/HEAD 조회는 peek_invite() 만 쓴다. 프로그램 접근 권한은 주지 않는다."""
         tok = str(token or "").strip()
         now = self._now(now)
         if not _TOKEN_RE.fullmatch(tok):
@@ -583,8 +641,12 @@ class StaffAccessStore:
             self._log(EVENT_APPROVE, entry["name"], entry["ip"],
                       f"대표 승인 · 허용 기간 {entry['from']} ~ {entry['to']}", now)
             self._save()
+            pending_left = [r.get("id") for r in self.state["requests"] if r.get("status") == "pending"]
             return {"ok": True, "entry": self._public_allow(entry, now),
-                    "request": self._public_request(req, now)}
+                    "request": self._public_request(req, now),
+                    "removed_from_pending": req.get("id") or "",
+                    "pending_count": len(pending_left),
+                    "pending_ids": pending_left}
 
     def delete_allowlist(self, entry_id, now=None):
         """허용목록에서 삭제 — 즉시 무효화. 별도 차단 상태를 두지 않는다."""
@@ -605,6 +667,96 @@ class StaffAccessStore:
                       "허용목록 삭제 · 즉시 차단", now)
             self._save()
             return {"ok": True, "deleted": entry.get("id") or "", "name": entry.get("name") or ""}
+
+    # ---- 자체 발급 접속용 API 키 (#6776) — 원문은 발급 응답에서 1회만, 저장은 SHA-256 해시만
+    @staticmethod
+    def _mask_api_key(prefix, last4):
+        pre = str(prefix or "")
+        tail = str(last4 or "")
+        return (pre + "…" + tail) if (pre or tail) else "—"
+
+    @classmethod
+    def _public_api_key(cls, key):
+        return {
+            "id": key.get("id") or "",
+            "label": key.get("label") or "",
+            "masked": cls._mask_api_key(key.get("prefix"), key.get("last4")),
+            "created_at": key.get("created_at") or "",
+            "created_by": key.get("created_by") or "",
+            "last_used_at": key.get("last_used_at") or "",
+            "revoked": bool(key.get("revoked_at")),
+            "revoked_at": key.get("revoked_at") or "",
+        }
+
+    def create_api_key(self, label, created_by="대표", now=None):
+        """접속용 API 키 발급 — 응답에만 원문 토큰을 1회 반환하고 저장소에는 해시만 남긴다."""
+        name = clean_name(label)
+        if not name:
+            return {"ok": False, "status": 400, "error": "키 이름을 입력해 주세요."}
+        now = self._now(now)
+        token = "otk_" + secrets.token_urlsafe(24)
+        prefix = token[:10]
+        last4 = token[-4:]
+        with self._lock:
+            key = {
+                "id": self._new_id("key"),
+                "label": name,
+                "prefix": prefix,
+                "last4": last4,
+                "token_hash": hash_token(token),
+                "created_at": now_iso(now),
+                "created_by": clean_name(created_by) or "대표",
+                "last_used_at": "",
+                "revoked_at": "",
+            }
+            self.state.setdefault("api_keys", []).append(key)
+            masked = self._mask_api_key(prefix, last4)
+            self._log(EVENT_KEY_ISSUE, name, "", f"접속용 API 키 발급 · {masked}", now)
+            self._save()
+            return {"ok": True, "key": self._public_api_key(key),
+                    "masked": masked, "token": token}
+
+    def revoke_api_key(self, key_id, now=None):
+        """접속용 API 키 폐기 — 즉시 무효. 키 기록은 폐기 표시만 남기고 지우지 않는다."""
+        now = self._now(now)
+        with self._lock:
+            key = None
+            for k in self.state.get("api_keys") or []:
+                if str(k.get("id") or "") == str(key_id or ""):
+                    key = k
+                    break
+            if key is None:
+                return {"ok": False, "status": 404, "error": "API 키를 찾을 수 없습니다."}
+            if key.get("revoked_at"):
+                return {"ok": False, "status": 409, "error": "이미 폐기한 API 키입니다."}
+            key["revoked_at"] = now_iso(now)
+            self._log(EVENT_KEY_REVOKE, key.get("label") or "", "", "접속용 API 키 폐기 · 즉시 무효", now)
+            self._save()
+            return {"ok": True, "key": self._public_api_key(key)}
+
+    def verify_api_key(self, token, now=None):
+        """발급한 접속용 API 키 검증(해시 비교) — 폐기된 키는 즉시 거부한다."""
+        tok = str(token or "").strip()
+        if not tok:
+            return {"ok": False, "reason": "unknown"}
+        h = hash_token(tok)
+        now = self._now(now)
+        with self._lock:
+            for k in self.state.get("api_keys") or []:
+                th = str(k.get("token_hash") or "")
+                if th and hmac.compare_digest(th, h):
+                    if k.get("revoked_at"):
+                        return {"ok": False, "reason": "revoked", "label": k.get("label") or ""}
+                    changed = False
+                    last = parse_dt(k.get("last_used_at")) if k.get("last_used_at") else None
+                    if last is None or now - last >= 1:
+                        k["last_used_at"] = now_iso(now)
+                        changed = True
+                    if changed:
+                        self._save()
+                    return {"ok": True, "reason": "active", "label": k.get("label") or "",
+                            "id": k.get("id") or ""}
+        return {"ok": False, "reason": "unknown"}
 
     # ---- browser session verification (server allowlist check on every request)
     def _find_entry_by_session(self, token):
@@ -729,8 +881,9 @@ class StaffAccessStore:
 __all__ = [
     "COOKIE_NAME", "PENDING_COOKIE", "PENDING_COOKIE_MAX_AGE", "STAFF_COOKIE_MAX_AGE",
     "INVITE_PATH_PREFIX", "PENDING_PAGE_PATH", "STATUS_PATH",
-    "EVENT_APPLY", "EVENT_APPROVE", "EVENT_DELETE", "EVENT_SUCCESS", "EVENT_FAIL", "EVENTS",
+    "EVENT_APPLY", "EVENT_APPROVE", "EVENT_DELETE", "EVENT_SUCCESS", "EVENT_FAIL",
+    "EVENT_KEY_ISSUE", "EVENT_KEY_REVOKE", "EVENTS",
     "StaffAccessStore", "clean_name", "clean_ip", "hash_token", "parse_cookie", "parse_dt",
     "fmt_ts", "now_iso", "describe_device", "cookie_header", "block_message",
-    "pending_page_html", "blocked_page_html", "simple_page_html",
+    "pending_page_html", "invite_confirm_page_html", "blocked_page_html", "simple_page_html",
 ]

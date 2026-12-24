@@ -105,6 +105,19 @@ def req(path, data=None, headers=None, method=None, timeout=25):
         return e.code, e.read(), dict(e.headers.items())
 
 
+def form_post(path, headers=None, timeout=25):
+    """1회용 초대 [승인 요청] 폼 제출(POST, application/x-www-form-urlencoded) — 응답 본문 텍스트."""
+    url = path if str(path).startswith("http") else BASE + path
+    h = dict(headers or {})
+    h["Content-Type"] = "application/x-www-form-urlencoded"
+    r = urllib.request.Request(url, data=b"confirm=1", headers=h, method="POST")
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace"), dict(resp.headers.items())
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace"), dict(e.headers.items())
+
+
 def jreq(path, data=None, headers=None, method=None, timeout=25):
     st, raw, hdr = req(path, data=data, headers=headers, method=method, timeout=timeout)
     try:
@@ -8656,11 +8669,14 @@ def t_download_log_theme_ui():
         dl0 = pg.evaluate(r"""(() => ({
             ths: [...document.querySelectorAll('#ddlogTable thead th')].map(th => th.innerText.replace(/\s+/g, ' ').trim()),
             rows: [...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.innerText.replace(/\s+/g, ' ').trim()),
+            ids: [...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.dataset.logId),
             kinds: [...document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-kind')].map(x => x.innerText.trim()),
             dupBadges: document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-dup').length,
             dupBadgeTxt: [...document.querySelectorAll('#ddlogBody tr.ddlog-row .dd-dup')].map(x => x.innerText.trim()),
             reasonTitles: [...document.querySelectorAll('#ddlogBody tr.ddlog-row td.dd-reason')].map(td => td.getAttribute('title')),
             reasonClipped: [...document.querySelectorAll('#ddlogBody tr.ddlog-row td.dd-reason')].some(td => td.scrollWidth > td.clientWidth + 1),
+            reasonWrapCss: getComputedStyle(document.querySelector('#ddlogTable td.dd-reason')).whiteSpace,
+            colW: [...document.querySelectorAll('#ddlogTable thead th')].map(th => Math.round(th.getBoundingClientRect().width)),
             roLine: (document.getElementById('ddlogReadOnly') || {innerText: ''}).innerText.replace(/\s+/g, ' ').trim(),
             editBtns: document.querySelectorAll('#downloadLogBox button').length ? [...document.querySelectorAll('#downloadLogBox button')].map(b => b.id || b.textContent.trim()) : [],
             tableW: Math.round(document.getElementById('ddlogTable').getBoundingClientRect().width),
@@ -8673,23 +8689,36 @@ def t_download_log_theme_ui():
         check("#4928~#4934 자료받기 탭 안에 데이터 다운로드 로그(읽기 전용) 표 10열 — 일시·구분·종목코드·종목명·시간봉·상태·건수·걸린 시간·이미 받음·사유",
               dl0["ths"][:10] == ["일시", "구분", "종목코드", "종목명", "시간봉", "상태", "건수", "걸린 시간", "이미 받음", "사유"]
               and dl0["rank"] == "ko" and dl0["boxW"] <= dl0["panelW"] + 1, str(dl0["ths"])[:200])
-        check("다운로드 로그 — 최신순 4건(야간백업 요약 1 · 관심종목 완료/건너뜀 이미 받음/실패 3) · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 사유 셀 전체 title 툴팁(잘린 사유 포함) · 수정/삭제 버튼 없음(정렬 초기화·새로고침만)",
-              len(dl0["rows"]) == 4 and dl0["rows"][0].startswith("2026-12-23 20:30:00") and "야간백업" in dl0["rows"][0]
-              and "전체" in dl0["rows"][0] and "1d·1m·5m·60m·NXT" in dl0["rows"][0] and "88,231" in dl0["rows"][0]
-              and "1830.1초" in dl0["rows"][0]
-              and dl0["rows"][0].endswith("야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목")
-              and any("중복 요청 — 캐시에 같은 봉이 있어 건너뜀" in r for r in dl0["rows"])
-              and any("건너뜀 이미 받음" in r for r in dl0["rows"])
-              and dl0["dupBadges"] == 1 and dl0["dupBadgeTxt"] == ["이미 받음"]
+        # 방금 시드한 4건은 내용 시그니처로 찾는다(같은 화면에서 생긴 다른 구분(일봉·분봉·수급·업종·테마) 기록과 섞여도 시드 4건만 검증)
+        seed_sigs = ["야간 백업 2500종목 수집", "중복 요청 — 캐시에 같은 봉이 있어", "naver:timeout", "신규 2503봉 저장"]
+        seed_idx = {}
+        for i, r in enumerate(dl0["rows"]):
+            for sg in seed_sigs:
+                if sg in r:
+                    seed_idx[sg] = i
+        seed_ids = [dl0["ids"][seed_idx[sg]] for sg in seed_sigs if sg in seed_idx]
+        nightly_row = dl0["rows"][seed_idx["야간 백업 2500종목 수집"]] if "야간 백업 2500종목 수집" in seed_idx else ""
+        skip_row = dl0["rows"][seed_idx["중복 요청 — 캐시에 같은 봉이 있어"]] if "중복 요청 — 캐시에 같은 봉이 있어" in seed_idx else ""
+        check("다운로드 로그 — 시드 4건(야간백업 요약 1 · 관심종목 완료/건너뜀 이미 받음/실패 3) 표시 · 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 배지 · 사유 셀 전체 title 툴팁 · 수정/삭제 버튼 없음(정렬 초기화·새로고침만)",
+              len(dl0["rows"]) >= 4 and len(seed_ids) == 4
+              and nightly_row.startswith("2026-12-23 20:30:00") and "야간백업" in nightly_row
+              and "전체" in nightly_row and "1d·1m·5m·60m·NXT" in nightly_row and "88,231" in nightly_row
+              and "1830.1초" in nightly_row
+              and nightly_row.endswith("야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목")
+              and "건너뜀 이미 받음" in skip_row
+              and dl0["dupBadges"] >= 1 and "이미 받음" in dl0["dupBadgeTxt"]
               and "읽기 전용 · 최근 500건" in dl0["roLine"] and "수정·삭제 버튼이 없습니다" in dl0["roLine"]
-              and len(dl0["reasonTitles"]) == 4
-              and "중복 요청 — 캐시에 같은 봉이 있어 건너뜀(신규 0봉)" in dl0["reasonTitles"]
-              and "야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목" in dl0["reasonTitles"]
-              and dl0["reasonClipped"]
+              and any("중복 요청 — 캐시에 같은 봉이 있어 건너뜀(신규 0봉)" in t for t in dl0["reasonTitles"])
+              and any("야간 백업 2500종목 수집 · 2종목 건너뜀 · 실패 10종목" in t for t in dl0["reasonTitles"])
+              and dl0["reasonClipped"] is False and dl0["reasonWrapCss"] == "normal"
+              and dl0["colW"][-1] == max(dl0["colW"]) and dl0["colW"][-1] > sorted(dl0["colW"])[-2] * 2
+              and dl0["colW"][0] < 90 and dl0["colW"][2] < 80
               and not any(x in (dl0["editBtns"] or []) for x in ("삭제", "수정", "편집"))
-              and dl0["count"] == "4건", str(dl0["rows"][:1])[:240])
+              and dl0["count"] == f"{len(dl0['rows'])}건",
+              f"n={len(dl0['rows'])} seeds={len(seed_ids)} colW={dl0['colW']} count={dl0['count']}")
         check("다운로드 로그 표 폭 — 1920px 화면에서 카드 안에 들어옴(가로 스크롤 없음)",
               dl0["tableW"] <= dl0["wrapW"] + 1, f"table={dl0['tableW']} wrap={dl0['wrapW']}")
+        first_id0 = dl0["ids"][0] if dl0["ids"] else ""
 
         # 2) 복수 순위 정렬 — 클릭 순서대로 1순위·2순위·3순위 배지 · 항목별 ▲/▼ 토글 · 정렬 초기화 버튼
         pg.click("#ddlogTable thead th[data-sort='status']"); time.sleep(0.25)
@@ -8697,15 +8726,15 @@ def t_download_log_theme_ui():
         pg.click("#ddlogTable thead th[data-sort='rows']"); time.sleep(0.25)
         pg.click("#ddlogTable thead th[data-sort='ts']"); time.sleep(0.35)
         badges = pg.evaluate("[...document.querySelectorAll('#ddlogTable thead th')].filter(th => th.querySelector('.sort-badge')).map(th => [th.dataset.sort, th.querySelector('.sort-badge').textContent])")
-        order = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[2].innerText.trim() + ':' + tr.children[5].innerText.replace(/\\s+/g,' ').trim())")
+        order = pg.evaluate("(ids) => [...document.querySelectorAll('#ddlogBody tr.ddlog-row')].filter(tr => ids.includes(tr.dataset.logId)).map(tr => tr.children[2].innerText.trim() + ':' + tr.children[5].innerText.replace(/\\s+/g,' ').trim())", seed_ids)
         check("복수 순위 정렬 — 클릭 순서대로 상태 1순위 ▲ · 건수 2순위 ▼ · 일시 3순위 ▲ 배지가 붙고 행 순서가 바뀐다",
               badges == [["ts", "3순위 ▲"], ["status", "1순위 ▲"], ["rows", "2순위 ▼"]]
               and order[0].startswith("059270:건너뜀") and order[1] == "257720:실패" and order[2].endswith(":완료")
               and len(order) == 4, f"{badges} | {order}")
         pg.click("#btnDdlogReset"); time.sleep(0.35)
-        reset_state = pg.evaluate("({badges: document.querySelectorAll('#ddlogTable thead th .sort-badge').length, first: (document.querySelector('#ddlogBody tr.ddlog-row') || {}).innerText.replace(/\\s+/g, ' ').trim().slice(0, 19)})")
-        check("다운로드 로그 [정렬 초기화] — 배지 모두 제거 · 최신순으로 복귀",
-              reset_state["badges"] == 0 and reset_state["first"] == "2026-12-23 20:30:00", str(reset_state))
+        reset_state = pg.evaluate("({badges: document.querySelectorAll('#ddlogTable thead th .sort-badge').length, firstId: ((document.querySelector('#ddlogBody tr.ddlog-row') || {dataset:{}}).dataset.logId || '')})")
+        check("다운로드 로그 [정렬 초기화] — 배지 모두 제거 · 최신순(id 내림차순)으로 복귀",
+              reset_state["badges"] == 0 and reset_state["firstId"] == first_id0, str(reset_state))
 
         # 3) 필터 — 구분(관심종목/야간백업) · 상태(완료/건너뜀/실패) · 검색어
         pg.click("#ddlogKind button[data-v='nightly']"); time.sleep(0.2)
@@ -8720,9 +8749,11 @@ def t_download_log_theme_ui():
         f_q = pg.evaluate("[...document.querySelectorAll('#ddlogBody tr.ddlog-row')].map(tr => tr.children[2].innerText.trim())")
         pg.fill("#ddlogQ", ""); time.sleep(0.35)
         f_all = pg.evaluate("document.querySelectorAll('#ddlogBody tr.ddlog-row').length")
-        check("다운로드 로그 필터 — 구분(야간백업 1건) · 상태(관심종목 건너뜀 1건 · 실패 1건) · 검색어(삼성 → 005930) · 전체 복귀 4건",
+        check("다운로드 로그 필터 — 구분(야간백업 1건) · 상태(관심종목 건너뜀 1건 · 실패 1건) · 검색어(삼성 → 005930) · 전체 복귀(시드 4건 포함) · 새 구분 버튼(일봉·분봉·업종·테마·수급·종목목록)",
               f_kind == ["야간백업"] and len(f_skip) == 1 and f_skip[0].startswith("건너뜀") and f_fail == ["257720"]
-              and f_q == ["005930"] and f_all == 4, f"{f_kind} {f_skip} {f_fail} {f_q} {f_all}")
+              and f_q == ["005930"] and f_all >= 4
+              and pg.evaluate("[...document.querySelectorAll('#ddlogKind button')].map(b => b.dataset.v)") == ["", "watchlist", "nightly", "daily", "minute", "theme", "supply", "universe"],
+              f"{f_kind} {f_skip} {f_fail} {f_q} {f_all}")
 
         # 4) 업종·테마 — 커스텀 테마 추가(AI 전력·HBM) · 종목 연결 · 수정 · 새로고침 유지 · 삭제 · 자동 테마 읽기 전용
         th0 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => [c.dataset.theme, c.dataset.source])")
@@ -8762,8 +8793,8 @@ def t_download_log_theme_ui():
         time.sleep(1.5)
         th3 = pg.evaluate("[...document.querySelectorAll('#themeList .theme-card')].map(c => c.dataset.theme)")
         log_after = pg.evaluate("document.querySelectorAll('#ddlogBody tr.ddlog-row').length")
-        check("새로고침 후 유지 — 커스텀 테마 AI 전력·HBM·고대역폭 과 종목 연결 · 다운로드 로그 4건 다시 표시",
-              th3[:2] == ["AI 전력", "HBM·고대역폭"] and log_after == 4, f"{th3[:4]} log={log_after}")
+        check("새로고침 후 유지 — 커스텀 테마 AI 전력·HBM·고대역폭 과 종목 연결 · 다운로드 로그 다시 표시(시드 4건 포함)",
+              th3[:2] == ["AI 전력", "HBM·고대역폭"] and log_after >= 4, f"{th3[:4]} log={log_after}")
         # 삭제(확인 모달) — 자동 테마는 남는다
         pg.locator("#themeList .theme-card[data-theme='HBM·고대역폭'] [data-theme-del]").click(); time.sleep(0.4)
         modal_txt = pg.inner_text("#mBody")
@@ -8790,10 +8821,19 @@ def t_staff_access_ui():
         st, inv, _ = jreq("/api/staff_access/invite", {"name": nm})
         if st != 200 or not inv.get("ok"):
             continue
-        st, raw, hdr = req(inv["path"], headers=remote_headers(ip=ip))
+        # #6788·#6790 미리보기 GET 은 소모하지 않는다 → 확인 화면(승인 요청 버튼)만 보여 준다
+        st_pv, raw_pv, hdr_pv = req(inv["path"], headers=remote_headers(ip=ip))
+        pv_txt = raw_pv.decode("utf-8", "replace") if isinstance(raw_pv, (bytes, bytearray)) else str(raw_pv)
+        if not (st_pv == 200 and "승인 요청" in pv_txt and 'method="post"' in pv_txt and not cookie_from(hdr_pv)[0]):
+            rec["__preview_fail"] = f"{st_pv} {pv_txt[:60]}"
+        # [승인 요청] POST 제출 때만 토큰이 소모되며 승인 대기로 등록된다
+        st, raw, hdr = form_post(inv["path"], headers=remote_headers(ip=ip))
         rec[nm] = {"ip": ip, "path": inv.get("path") or "", "cookie": cookie_from(hdr)[0]}
     ov = jreq("/api/staff_access")[1]
     pend = {p["name"]: p for p in (ov.get("pending") or [])}
+    check("#6788·#6790 초대 링크 미리보기 GET 은 소모하지 않고 [승인 요청] POST 때만 승인 대기 등록(4명)",
+          "__preview_fail" not in rec and len(pend) == 4
+          and all(pend.get(nm) for nm, _ip in names), f"pend={list(pend)[:5]} preview={rec.get('__preview_fail', '')}")
     now = datetime.datetime.now()
     windows = {"인증UI가나": (now - datetime.timedelta(minutes=5), now + datetime.timedelta(hours=1)),
                "인증UI다라": (now - datetime.timedelta(minutes=5), now + datetime.timedelta(hours=3)),
@@ -8871,7 +8911,13 @@ def t_staff_access_ui():
 
         # 고정 데이터로 복수 순위 정렬(1순위·2순위·3순위 + 항목별 ▲/▼ + 해제·초기화) 실동작 검증
         fake = {
-            "ok": True, "log_read_only": True, "invites": [], "events": ["신청", "승인", "삭제", "접속 성공", "접속 실패"],
+            "ok": True, "log_read_only": True, "invites": [], "events": ["신청", "승인", "삭제", "접속 성공", "접속 실패", "키 발급", "키 폐기"],
+            "api_keys": [
+                {"id": "key_fake1", "label": "키링 노트북", "masked": "otk_Ab12C…9f3c", "created_at": "2026-12-24 10:00:00",
+                 "created_by": "대표", "last_used_at": "2026-12-24 11:30:00", "revoked": False, "revoked_at": ""},
+                {"id": "key_fake2", "label": "예전 키", "masked": "otk_Zz99Y…1a2b", "created_at": "2026-12-23 09:00:00",
+                 "created_by": "대표", "last_used_at": "", "revoked": True, "revoked_at": "2026-12-24 09:30:00"},
+            ],
             "pending": [{"id": "req_fake1", "name": "대기직원", "ip": "203.0.113.9", "requested_at": "2026-12-22 22:00:00",
                          "device": "Chrome · Windows", "ua": "Chrome", "status": "pending"}],
             "allowlist": [
@@ -8950,6 +8996,104 @@ def t_staff_access_ui():
               and l2["byCol"].get("ts") == "2순위 ▼" and l2["byCol"].get("event") == "3순위 ▲"
               and l2["order"] == ["2", "1", "3", "4", "5"] and l3["badges"] == 0 and l3["order"] == ["3", "1", "5", "2", "4"],
               str(l1) + " / " + str(l2) + " / " + str(l3))
+        # #6776·#6777·#6780·#6783 로그인 현황 표 — 이름만(#6123 없음) · MAC 없음 · 기기·브라우저 옆 접속시간 · API 키 칸
+        ag = pg.evaluate(r"""(() => {
+            const ths = [...document.querySelectorAll('#authSessionsTable thead th')].map(th => th.innerText.trim());
+            const orig = AUTH_SESS.slice();
+            paintAuthSessions({sessions: [{sid: 'sess_fake1', name: '비니', ip: '203.0.113.14', mac: '—', client_tag: '6123',
+                ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36',
+                started_at: '2026-12-24 12:00:00', active: true, seq: 1, role: 'viewer'}],
+                total: 1, active_count: 1, max_sessions: 0, has_more: false});
+            const tr = document.querySelector('#authSessionsBody tr[data-sid]');
+            const cells = tr ? [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim()) : [];
+            const rowTxt = tr ? tr.innerText : '';
+            const rowHtml = tr ? tr.outerHTML : '';
+            const kThs = [...document.querySelectorAll('#staffApiKeyTable thead th')].map(th => th.innerText.trim());
+            const kRows = [...document.querySelectorAll('#staffApiKeyBody tr[data-key]')].map(r => r.innerText.replace(/\s+/g, ' ').trim());
+            const kMask = [...document.querySelectorAll('#staffApiKeyBody .staff-key-mask')].map(x => x.innerText.trim());
+            paintAuthSessions({sessions: orig, total: orig.length, active_count: orig.filter(s => s.active).length, has_more: false});
+            return {ths, cells, rowTxt, rowHtml, kThs, kRows, kMask};
+        })()""")
+        check("#6780·#6783 로그인 현황 — 이름 칸엔 이름만(4자리 세션 해시 #6123 배지·client_tag 화면 비노출) · 내부 식별자 data-sid 만 유지",
+              ag["ths"] == ["이름", "IP", "기기·브라우저", "접속시간", "세션이 끊긴 시간"]
+              and ag["cells"] == ["비니", "203.0.113.14", "Chrome · Windows", "2026-12-24 12:00:00", "접속 중"]
+              and "6123" not in ag["rowTxt"] and "6123" not in ag["rowHtml"] and "auth-cid" not in ag["rowHtml"]
+              and 'data-sid="sess_fake1"' in ag["rowHtml"], f"{ag['ths']} | {ag['cells']}")
+        check("#6776·#6777 로그인 현황 — MAC 열 없음 · 접속시간이 기기·브라우저 바로 옆 · API 키(마스킹 표시·폐기 칸) 표",
+              "MAC" not in ag["ths"] and ag["ths"][2] == "기기·브라우저" and ag["ths"][3] == "접속시간"
+              and ag["kThs"][:5] == ["이름", "API 키 (마스킹)", "발급 시각", "마지막 사용", "폐기"]
+              and len(ag["kRows"]) == 2 and ag["kMask"] == ["otk_Ab12C…9f3c", "otk_Zz99Y…1a2b"]
+              and "폐기됨" in ag["kRows"][1] and "폐기" in ag["kRows"][0],
+              f"{ag['kThs']} | {ag['kRows']}")
+
+        # #6776 실제 발급 → 원문 1회 표시 → 목록엔 마스킹만 → 폐기 → 즉시 무효
+        pg.evaluate("STAFF_ACC.busy = false; loadStaffAccess(true)")
+        time.sleep(0.8)
+        pg.fill("#staffApiKeyLabel", "실제발급키")
+        pg.click("#btnStaffApiKeyIssue")
+        time.sleep(1.2)
+        kflow = pg.evaluate(r"""(() => {
+            const val = (document.getElementById('staffApiKeyValue') || {}).value || '';
+            const rowVisible = !document.getElementById('staffApiKeyNewRow').hidden;
+            const rows = [...document.querySelectorAll('#staffApiKeyBody tr[data-key]')].map(r => r.innerText.replace(/\s+/g, ' ').trim());
+            const tbodyTxt = document.getElementById('staffApiKeyBody').innerText;
+            return {val, rowVisible, rows, tbodyTxt};
+        })()""")
+        key_tok = kflow.get("val") or ""
+        check("#6776 접속용 API 키 발급 UI — 발급 직후 원문 1회 표시(새 API 키 칸) · 목록엔 마스킹만(원문 전체 상시 노출 없음)",
+              kflow["rowVisible"] and key_tok.startswith("otk_") and len(key_tok) > 20
+              and any("실제발급키" in r and "…" in r for r in kflow["rows"])
+              and key_tok not in kflow["tbodyTxt"]
+              and all(("…" in m) for m in pg.evaluate("[...document.querySelectorAll('#staffApiKeyBody .staff-key-mask')].map(x => x.innerText.trim())")),
+              str(kflow)[:160])
+        pg.click("#staffApiKeyBody [data-staff-key-revoke]")
+        time.sleep(1.2)
+        krev_ui = pg.evaluate(r"""(() => {
+            const rows = [...document.querySelectorAll('#staffApiKeyBody tr[data-key]')].map(r => r.innerText.replace(/\s+/g, ' ').trim());
+            return {rows, btns: document.querySelectorAll('#staffApiKeyBody [data-staff-key-revoke]').length};
+        })()""")
+        ov_k = jreq("/api/staff_access")[1] or {}
+        k_issued = [k for k in (ov_k.get("api_keys") or []) if k.get("label") == "실제발급키"]
+        check("#6776 접속용 API 키 폐기 UI — 폐기 클릭 즉시 폐기됨 표시 · 서버 목록 revoked=True · 응답에 원문 없음",
+              any("실제발급키" in r and "폐기됨" in r for r in krev_ui["rows"])
+              and k_issued and k_issued[0].get("revoked") is True
+              and key_tok not in json.dumps(ov_k, ensure_ascii=False),
+              f"{krev_ui} | issued={str(k_issued)[:80]}")
+
+        # #6791 [승인] 클릭 즉시 승인 대기 행 제거 + 허용목록·접속로그 자동 갱신 (실제 대기 1건으로)
+        ap_res = pg.evaluate(r"""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const btnR = document.getElementById('btnStaffRefresh'); if (btnR) btnR.click();
+            for (let i = 0; i < 30; i++) { await wait(150); if (STAFF_ACC.data && (STAFF_ACC.data.pending || []).length) break; }
+            const pend = (STAFF_ACC.data && STAFF_ACC.data.pending) || [];
+            const p = pend.find(x => x.name === '인증UI대기') || pend[0];
+            if (!p) return {err: 'no pending'};
+            const id = p.id;
+            const tr0 = document.querySelector(`#staffPendingBody tr[data-req="${id}"]`);
+            if (!tr0) return {err: 'no row', id};
+            const btn = tr0.querySelector('[data-staff-approve]');
+            btn.click();
+            let gone = false;
+            for (let i = 0; i < 60; i++) {
+                await wait(100);
+                gone = !document.querySelector(`#staffPendingBody tr[data-req="${id}"]`);
+                const allowTxt = document.getElementById('staffAllowBody').innerText;
+                const logTxt = document.getElementById('staffLogBody').innerText;
+                if (gone && allowTxt.includes('인증UI대기') && logTxt.includes('인증UI대기')) break;
+            }
+            const allowRows = [...document.querySelectorAll('#staffAllowBody tr[data-alw]')].map(r => r.innerText.replace(/\s+/g, ' ').trim());
+            const logRows = [...document.querySelectorAll('#staffLogBody tr')].map(r => r.innerText.replace(/\s+/g, ' ').trim());
+            return {id, name: p.name, gone, allowHit: allowRows.some(r => r.includes(p.name)),
+                    logHit: logRows.some(r => r.includes(p.name) && r.includes('승인')),
+                    pendingIds: ((STAFF_ACC.data && STAFF_ACC.data.pending) || []).map(x => x.id)};
+        })()""")
+        ov_ap = jreq("/api/staff_access")[1] or {}
+        check("#6791 [승인] 클릭 즉시 승인 대기 행 제거 · 허용목록·접속로그 자동 갱신(재조회) — 서버 pending 에서도 제거",
+              ap_res.get("gone") is True and ap_res.get("allowHit") is True and ap_res.get("logHit") is True
+              and ap_res.get("id") not in (ap_res.get("pendingIds") or [])
+              and ap_res.get("id") not in [x.get("id") for x in (ov_ap.get("pending") or [])]
+              and any(a.get("name") == "인증UI대기" for a in (ov_ap.get("allowlist") or [])),
+              str(ap_res)[:220])
         pg.evaluate("STAFF_ACC.busy = false")
         check("18:00 UI 보완 브라우저 콘솔·페이지 오류 없음 (직원 접속 인증)", not errors, str(errors[:3])[:160])
     finally:

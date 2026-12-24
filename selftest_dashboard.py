@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -1452,9 +1453,13 @@ def t19_다운로드로그_테마():
           st == 200 and body.get("ok") and "download_log" not in body and "themes" not in body, f"http={st}")
     st, body, _ = get("/api/collect_status?log=1")
     dl = body.get("download_log") or {}
-    check("/api/collect_status?log=1 — 기록이 없으면 빈 목록(ok · total 0 · items []) · 최근 500건 보존",
-          st == 200 and dl.get("ok") is True and dl.get("items") == [] and dl.get("total") == 0
-          and dl.get("max_keep") == 500, str(dl)[:120])
+    base_total = int(dl.get("total") or 0)
+    base_kinds = {x.get("kind") for x in (dl.get("items") or [])}
+    check("/api/collect_status?log=1 — 읽기 전용 조회 응답(ok · items[] · 최근 500건 보존) · #6773 앞선 차트/수급 조회가 일봉·분봉·수급으로 이미 기록됨(출처 포함)",
+          st == 200 and dl.get("ok") is True and isinstance(dl.get("items"), list) and dl.get("max_keep") == 500
+          and "daily" in base_kinds and "minute" in base_kinds and "supply" in base_kinds
+          and all("출처 " in (x.get("reason") or "") for x in (dl.get("items") or []) if x.get("kind") in ("daily", "minute", "supply")),
+          f"total={base_total} kinds={sorted(base_kinds)}")
 
     # 2) 기록 시드 — 관심종목 완료/건너뜀(중복)/실패 + 야간백업 범위 요약
     seed = [
@@ -1477,7 +1482,7 @@ def t19_다운로드로그_테마():
     dl = body.get("download_log") or {}
     items = dl.get("items") or []
     check("/api/collect_status?log=1 — 관심종목 수집·야간백업 기록을 최신순으로 반환(구분/상태 한국어 라벨 · 종목코드/명 · 시간봉 · 건수 · 소요 ms · 중복 · 사유)",
-          st == 200 and dl.get("total") == 4 and len(items) == 4
+          st == 200 and dl.get("total") == base_total + 4 and len(items) == base_total + 4
           and items[0]["ts"] == "2026-12-23 20:30:00" and items[0]["kind_label"] == "야간백업" and items[0]["code"] == ""
           and items[0]["tf"] == "1d·1m·5m·60m·NXT" and items[0]["rows"] == 88231 and items[0]["duration_ms"] == 1830122
           and items[1]["code"] == "257720" and items[1]["status_label"] == "실패" and items[1]["reason"] == "naver:timeout"
@@ -1499,7 +1504,7 @@ def t19_다운로드로그_테마():
     st4, r4, _ = get("/api/collect_status?log=1")
     check("다운로드 로그는 읽기 전용 — POST/DELETE·별도 로그 수정 주소 없음 · 기록 수 그대로",
           st_p in (404, 405) and st_d == 404 and st_x == 405
-          and st4 == 200 and r4["download_log"]["total"] == 4, f"{st_p} {st_d} {st_x}")
+          and st4 == 200 and r4["download_log"]["total"] == base_total + 4, f"{st_p} {st_d} {st_x}")
     html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
     check("화면 문구 — 로그 상단 '읽기 전용 · 최근 500건' 안내 · '이미 받음' 열 헤더·배지 · 사유 셀 전체 title 툴팁 · 기본 섹터 '자동 분류' 배지",
           'id="ddlogReadOnly"' in html and "읽기 전용 · 최근 500건" in html
@@ -1554,6 +1559,19 @@ def t19_다운로드로그_테마():
           st == 200 and r.get("ok") and (r.get("settings") or {}).get("max_positions") == 5, f"http={st}")
 
 
+def post_raw(path, body, headers=None, ctype="application/x-www-form-urlencoded"):
+    """폼(POST) 제출용 — 응답 본문은 텍스트로 돌려준다."""
+    hdrs = {"Content-Type": ctype}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(BASE + path, data=str(body).encode("utf-8"), headers=hdrs, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, {"_raw": r.read().decode("utf-8", "replace")}, dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, {"_raw": e.read().decode("utf-8", "replace")}, dict(e.headers)
+
+
 def _hdr_get(hdr, name):
     for k, v in (hdr or {}).items():
         if k.lower() == name.lower():
@@ -1585,22 +1603,40 @@ def t16_staff_access(run_dir):
           st == 200 and inv.get("ok") and invite_path.startswith("/staff-invite/") and "?" not in invite_url
           and len(tok) >= 16, f"http={st} {invite_path[:40]}")
 
-    # 2) 링크 열기 — 바로 들어가지 않고 승인 대기로 등록
-    st, pg, hdr = get(invite_path, headers=rh("203.0.113.77"))
+    # 2) #6788·#6790 GET/HEAD 미리보기 — 토큰을 소모하지 않는다 (미리보기 봇 3회 GET + HEAD 뒤에도 ready)
+    previews = []
+    for _i in range(3):
+        st_g, pg_g, hdr_g = get(invite_path, headers=rh("34.213.118.84"))
+        previews.append((st_g, str(pg_g.get("_raw") or ""), _hdr_get(hdr_g, "Set-Cookie")))
+    st_h, _pg_h, hdr_h = http(invite_path, method="HEAD", headers=rh("34.213.118.84"))
+    ov_after_preview = get("/api/staff_access")[1] or {}
+    inv_now = [x for x in (ov_after_preview.get("invites") or []) if x.get("id") == (inv.get("invite") or {}).get("id")]
+    check("#6788·#6790 GET/HEAD 미리보기는 1회용 토큰을 소모하지 않음 — GET 3회 + HEAD 뒤에도 초대 ready(used 아님) · 승인 대기 0건 · 임시 쿠키 없음",
+          all(x[0] == 200 and "승인 요청" in x[1] and "인증테스트A" in x[1] and 'method="post"' in x[1]
+              and not x[2] for x in previews)
+          and st_h == 200
+          and len(ov_after_preview.get("pending") or []) == 0
+          and inv_now and inv_now[0].get("used") is False,
+          f"get={[x[0] for x in previews]} head={st_h} pending={len(ov_after_preview.get('pending') or [])}")
+
+    # 3) [승인 요청] POST 제출 때만 토큰 소모 → 승인 대기 등록
+    st, pg, hdr = post_raw(invite_path, "confirm=1", headers=rh("203.0.113.77"))
     html1 = str(pg.get("_raw") or "")
     sc_pending = _hdr_get(hdr, "Set-Cookie")
     pcookie = sc_pending.split(";")[0].strip()
     raw_pending_val = pcookie.split("=", 1)[-1]
-    check("#4918 초대 링크 열기 → 승인 대기 페이지(직원 이름·신청 IP·신청 시각 표시 · 프로그램 미진입) · 임시 쿠키(HttpOnly/SameSite, 원문 비노출)",
+    check("#6788·#6790 [승인 요청] POST 제출 → 승인 대기 페이지(직원 이름·신청 IP·신청 시각 표시 · 프로그램 미진입) · 임시 쿠키(HttpOnly/SameSite, 원문 비노출)",
           st == 200 and "승인 대기" in html1 and "인증테스트A" in html1 and "203.0.113.77" in html1
           and "신청 시각" in html1 and "HttpOnly" in sc_pending and "SameSite=Lax" in sc_pending
           and raw_pending_val and raw_pending_val not in html1, f"http={st} cookie={pcookie[:18]}")
 
-    # 3) 1회용 링크 재사용 차단
+    # 3-2) 두 번째 POST 는 차단(410 used) · 이후 GET/HEAD 도 410
+    st_p2, pg_p2, _ = post_raw(invite_path, "confirm=1", headers=rh("203.0.113.77"))
+    html_p2 = str(pg_p2.get("_raw") or "")
     st, pg2, _ = get(invite_path, headers=rh("203.0.113.77"))
     html2 = str(pg2.get("_raw") or "")
-    check("#4918 1회용 초대 링크 재사용 차단 — 두 번째 열기 410 · 이미 사용한 링크 안내",
-          st == 410 and "이미 사용한" in html2, f"http={st}")
+    check("#6788·#6790 1회용 초대 링크 재사용 차단 — 두 번째 POST 410 · 이후 GET 도 410 '이미 사용한' 안내",
+          st_p2 == 410 and "이미 사용한" in html_p2 and st == 410 and "이미 사용한" in html2, f"post2={st_p2} get={st}")
 
     # 4) 승인 전(대기) 프로그램 접근 불가
     st, j, _ = get("/api/state?mode=dry", headers=rh("203.0.113.77", pcookie))
@@ -1631,6 +1667,16 @@ def t16_staff_access(run_dir):
     check("#4918 대표님 승인(from~to) — 즉시 허용목록 추가 · 상태 유효",
           st == 200 and apv.get("ok") and alw1.get("name") == "인증테스트A" and alw1.get("from") == frm1
           and alw1.get("to") == to1 and alw1.get("state") == "active", f"http={st} {str(alw1)[:120]}")
+    # #6791 승인 직후 서버 상태: 승인 대기에서 즉시 제거 · 응답에 removed_from_pending · 허용목록·접속로그 반영
+    ov_done = get("/api/staff_access")[1] or {}
+    pend_names = [x.get("name") for x in (ov_done.get("pending") or [])]
+    logs_done = ov_done.get("logs") or []
+    check("#6791 승인 클릭 즉시 승인 대기 제거(서버 상태·응답) — 승인 응답 removed_from_pending · pending 목록에서 사라짐 · 허용목록/승인 로그 반영",
+          apv.get("removed_from_pending") == p0.get("id") and apv.get("pending_count") == 0
+          and "인증테스트A" not in pend_names
+          and any(a.get("id") == alw1.get("id") for a in (ov_done.get("allowlist") or []))
+          and any(l.get("event") == "승인" and l.get("name") == "인증테스트A" for l in logs_done),
+          f"pending={pend_names}")
 
     # 7) 승인 브라우저에 쿠키 발급 (상태 확인) — 쿠키 원문은 응답 본문에 없음
     st, stat1, hdr1 = get("/api/staff/status", headers=rh("203.0.113.77", pcookie))
@@ -1656,7 +1702,7 @@ def t16_staff_access(run_dir):
     # 9) 기간 만료 — 쿠키가 남아 있어도 to 이후 차단
     st, inv2, _ = post("/api/staff_access/invite", {"name": "인증테스트B"})
     path2 = inv2.get("path")
-    st, pg4, hdr2 = get(path2, headers=rh("203.0.113.80"))
+    st, pg4, hdr2 = post_raw(path2, "confirm=1", headers=rh("203.0.113.80"))
     pc2 = _hdr_get(hdr2, "Set-Cookie").split(";")[0].strip()
     ov2 = get("/api/staff_access")[1]
     pb = [x for x in (ov2.get("pending") or []) if x.get("name") == "인증테스트B"][0]
@@ -1673,7 +1719,7 @@ def t16_staff_access(run_dir):
 
     # 10) 시작 전 차단 (now < from)
     st, inv3, _ = post("/api/staff_access/invite", {"name": "인증테스트C"})
-    st, pg5, hdr4 = get(inv3.get("path"), headers=rh("203.0.113.81"))
+    st, pg5, hdr4 = post_raw(inv3.get("path"), "confirm=1", headers=rh("203.0.113.81"))
     pc3 = _hdr_get(hdr4, "Set-Cookie").split(";")[0].strip()
     ov3 = get("/api/staff_access")[1]
     pc_req = [x for x in (ov3.get("pending") or []) if x.get("name") == "인증테스트C"][0]
@@ -1695,11 +1741,34 @@ def t16_staff_access(run_dir):
           and del_blocked.get("reason") == "deleted" and alw1.get("id") not in ids_left
           and all("blocked" not in (x or {}) for x in (ov4.get("allowlist") or [])), f"http={st2} reason={del_blocked.get('reason')}")
 
+    # 11-2) #6776 자체 발급 접속용 API 키 — 발급(원문 1회) · 마스킹 표시 · 폐기
+    st, key_res, _ = post("/api/staff_access/apikey", {"label": "인증테스트키"})
+    key_tok = (key_res or {}).get("token") or ""
+    key_id = ((key_res or {}).get("key") or {}).get("id") or ""
+    key_masked = (key_res or {}).get("masked") or ""
+    ov_k = get("/api/staff_access")[1] or {}
+    keys_pub = ov_k.get("api_keys") or []
+    st_rv, rv_res, _ = post("/api/staff_access/apikey/revoke", {"id": key_id})
+    st_rv2, rv_res2, _ = post("/api/staff_access/apikey/revoke", {"id": key_id})
+    ov_k2 = get("/api/staff_access")[1] or {}
+    keys_pub2 = ov_k2.get("api_keys") or []
+    ov_k_txt = json.dumps(ov_k, ensure_ascii=False)
+    check("#6776 접속용 API 키 — 발급 응답에서만 원문 1회 · 목록엔 마스킹만 · 폐기 즉시 무효(재폐기 409) · 원문/해시 비노출",
+          st == 200 and key_res.get("ok") and key_tok.startswith("otk_") and "…" in key_masked
+          and len(keys_pub) == 1 and keys_pub[0].get("masked") == key_masked and keys_pub[0].get("revoked") is False
+          and key_tok not in ov_k_txt and "token_hash" not in ov_k_txt
+          and st_rv == 200 and rv_res.get("ok") and rv_res["key"].get("revoked") is True
+          and st_rv2 == 409 and keys_pub2 and keys_pub2[0].get("revoked") is True,
+          f"issue={st} revoke={st_rv} again={st_rv2}")
+    st_nok, bad_key, _ = post("/api/staff_access/apikey", {"label": "  "})
+    check("#6776 접속용 API 키 — 이름 없이 발급 요청은 400",
+          st_nok == 400 and bad_key.get("ok") is False, f"http={st_nok}")
+
     # 12) 읽기 전용 접속로그 — 5종 이벤트 자동 기록, 수정·삭제 거부
     st, ov5, _ = get("/api/staff_access")
     logs = (ov5 or {}).get("logs") or []
     evs = [x.get("event") for x in logs]
-    need_events = ("신청", "승인", "삭제", "접속 성공", "접속 실패")
+    need_events = ("신청", "승인", "삭제", "접속 성공", "접속 실패", "키 발급", "키 폐기")
     ev_ok = all(e in evs for e in need_events)
     all_have = all(x.get("ts") and x.get("name") for x in logs)
     st_p, j_p, _ = post("/api/staff_access/logs", {"event": "x"})
@@ -1722,6 +1791,7 @@ def t16_staff_access(run_dir):
     check("#4918 보안 — 쿠키·초대 토큰 원문이 대시보드 응답·접속로그·저장파일·접근기록에 남지 않음(해시만 보관) · 질의문자열 인증키 없음",
           staff_raw not in ov_txt and staff_raw not in state_txt and raw_pending_val not in state_txt
           and tok not in state_txt and tok not in access_txt and staff_raw not in access_txt
+          and key_tok and key_tok not in ov_txt and key_tok not in state_txt and key_tok not in access_txt
           and "token_hash" not in ov_txt and "session_hash" not in ov_txt and "pending_hash" not in ov_txt
           and (get("/api/state?mode=dry&token=" + staff_raw, headers=rh("198.51.100.5"))[0] == 401),
           f"staff_in_state={staff_raw in state_txt} tok_in_access={tok in access_txt}")
@@ -1734,6 +1804,16 @@ def t16_staff_access(run_dir):
           and 'data-sort-key="staff_access_log"' in src and 'data-sort-reset="staff_allowlist"' in src
           and 'data-sort-reset="staff_access_log"' in src and "1순위" in src and "tsortReset" in src,
           f"ko={src.count('data-sort-rank=\"ko\"')}")
+    # #6776·#6777·#6780·#6783 로그인 현황 표 헤더·열 순서·세션 해시 배지 제거·API 키 칸
+    ag_ths = re.findall(r'<th[^>]*>([^<]+)</th>', src.split('id="authSessionsTable"')[1].split("</thead>")[0]) if 'id="authSessionsTable"' in src else []
+    ag_src = src.split('id="authSessionsTable"')[1].split("</thead>")[0] if 'id="authSessionsTable"' in src else ""
+    check("#6776·#6777·#6780·#6783 로그인 현황 표 — MAC 열 없음 · 이름 칸엔 이름만(#6123 배지·client_tag 미표시) · 순서 이름|IP|기기·브라우저|접속시간|세션이 끊긴 시간 · API 키 발급/마스킹/폐기 칸",
+          ag_ths == ["이름", "IP", "기기·브라우저", "접속시간", "세션이 끊긴 시간"]
+          and ">MAC<" not in ag_src and "auth-cid" not in src and "client_tag" not in src.split("function paintAuthSessions")[1][:6000]
+          and 'id="staffApiKeyBox"' in src and 'id="staffApiKeyValue"' in src and 'id="btnStaffApiKeyIssue"' in src
+          and 'id="staffApiKeyBody"' in src and 'id="staffApiKeyTable"' in src
+          and "data-staff-key-revoke" in src and "staff-dt" in src,
+          f"ths={ag_ths}")
 
 
 def t17_pr40_perf_ws_confirm(run_dir):
