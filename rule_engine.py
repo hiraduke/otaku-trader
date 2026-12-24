@@ -33,7 +33,7 @@ OP_KEYS = [o[0] for o in OPERATORS]
 # (기존 select 형 op 는 엔진 함수가 직접 처리하고, type=op 인 단순 기준 조건은 eval_rows 가 전 봉과 비교한다)
 CROSS_OPS = ["cross_up", "cross_down"]
 CROSS_LABEL = {"cross_up": "상향돌파", "cross_down": "하향돌파"}
-MAX_ROWS = 26  # #5591~#5593·#5624~#5628 25줄(A~Y) 조건식(반등시 전량 손절 등)을 지원하기 위해 16→26
+MAX_ROWS = 28  # #5591~#5593·#5624~#5628 25줄(A~Y) → #6696~#6711 EZTP 원문 27줄(A~AA, '추세 돌파 반등시 전량 손절 매도') 수용 26→28
 
 LINE_COLORS = ["#e0b050", "#7fb2e5", "#c98bd8", "#62c1a6", "#d98c8c",
                "#9bb36a", "#c9a45c", "#9d8fe0", "#5fc3d0", "#d38cb0"]
@@ -1448,19 +1448,45 @@ def _eztp_cmp(lv, op, rv):
     return None
 
 
-def _ev_eztp(s, p, i, pos):
-    """EZTP ①·②·비교 조건 한 줄 평가."""
+def _ev_eztp(s, p, i, pos, mtf=None, base_i=None, base_tf=""):
+    """EZTP ①·②·비교 조건 한 줄 평가.
+
+    #6696~#6711: 조건행 ①·② 각각의 봉 주기(tf: 1분봉·5분봉·일봉)를 그대로 살려 평가한다.
+      mtf(MtfContext) 가 있으면 ①·② 의 tf 에 맞는 주기 시리즈로 풀어 최근 확정 봉을 쓴다.
+      주기 데이터가 없으면 다른 주기로 바꿔 계산하지 않고 '비교 불가 — [주기 데이터 없음]' 을 돌려준다.
+    """
     ez = (p or {}).get("eztp") if isinstance(p, dict) else None
     if not isinstance(ez, dict):
         return False, "EZTP 조건 값이 비어 있습니다"
     left = ez.get("left") or {}
     right = ez.get("right") or {}
     op = str(ez.get("op") or "gte")
-    lv, lt = _eztp_item_value(left, s, i, pos)
+    bidx = i if base_i is None else base_i
+
+    def _side(ref, delta=0):
+        """ref 의 tf 에 맞는 (시리즈, 인덱스, pos) — 기준 주기면 지금 시리즈를 그대로 쓴다."""
+        tf = normalize_tf((ref or {}).get("tf"))
+        if not tf or not base_tf or tf == base_tf:
+            return s, i + delta, pos, ""
+        if mtf is None:
+            return None, -1, None, "[%s 데이터 없음] 다른 주기 봉이 전달되지 않았습니다" % TF_LABEL.get(tf, tf)
+        rs, ri, why = mtf.resolve(tf, bidx)
+        if rs is None:
+            return None, -1, None, why
+        return rs, ri + delta, mtf.pos_for(tf, pos, bidx), ""
+
+    ls, li, lpos, lwhy = _side(left)
+    if ls is None:
+        return False, f"비교 불가 — {lwhy}"
+    lv, lt = _eztp_item_value(left, ls, li, lpos)
     if lv is None:
         return False, f"비교 불가 — {lt}"
+    rs = ri = rpos = None
     if right.get("kind") == "item":
-        rv, rt = _eztp_item_value(right, s, i, pos)
+        rs, ri, rpos, rwhy = _side(right)
+        if rs is None:
+            return False, f"비교 불가 — {rwhy}"
+        rv, rt = _eztp_item_value(right, rs, ri, rpos)
         if rv is None:
             return False, f"비교 불가 — {rt}"
         pct_raw = right.get("pct")
@@ -1498,9 +1524,15 @@ def _ev_eztp(s, p, i, pos):
     elif op in ("cross_up", "cross_down"):
         if i <= 0:
             return False, "전 봉이 없어 돌파 판정 불가"
-        pl, _pl = _eztp_item_value(left, s, i - 1, pos)
+        pls, pli, plpos, plwhy = _side(left, -1)
+        if pls is None:
+            return False, "전 봉 값이 없어 돌파 판정 불가"
+        pl, _pl = _eztp_item_value(left, pls, pli, plpos)
         if right.get("kind") == "item":
-            pr, _pr = _eztp_item_value(right, s, i - 1, pos)
+            prs, pri, prpos, _prwhy = _side(right, -1)
+            if prs is None:
+                return False, "전 봉 값이 없어 돌파 판정 불가"
+            pr, _pr = _eztp_item_value(right, prs, pri, prpos)
             if pr is None:
                 return False, "전 봉 값이 없어 돌파 판정 불가"
             prhs = pr * (1.0 + pct / 100.0)
@@ -1539,10 +1571,11 @@ def eztp_payload():
 #   - 조건식 원문(줄·값)은 라이브에서 1건(단타 5분봉 돌파매수 (vwma 50), 조건식 10줄 A~J)만 부분 확인됐다.
 #     나머지 71건은 원문을 지어내지 않고 "이름만 이식(name_only)"으로 표시한다.
 #   - 모든 프리셋 전략은 enabled=False 로 시드한다 — 조건식이 비어 있는 채로 자동매매가 켜지지 않게 하는 안전 장치.
-EZTP_PRESET_SOURCE = "eztpc.com 2026-12-23 10:27~10:42 KST 읽기 전용 감사 (live-audit-2026-12-23.md)"
+EZTP_PRESET_SOURCE = "eztpc.com 2026-12-23 10:27~10:42 KST 읽기 전용 감사(live-audit-2026-12-23.md) + 부이 사원 원문 #5549~#5565"
 EZTP_PRESET_NOTE = ("EZTP 라이브 6탭(단타·스윙(추세눌림)·스윙(추세돌파)·스윙(순환매매)·상따·스윙(거래대금돌파))의 "
-                    "매수 13·매도 59 조건 이름·순서를 이식한 프리셋. 조건식 원문은 1건만 부분 확인되어 나머지는 이름만 "
-                    "이식했고, 모든 프리셋 전략은 꺼짐 상태로 추가된다.")
+                    "매수 13·매도 61(합 74) 조건 이름·순서와 원문 조건식 본문(행·값·봉 주기·보정 %·수식)을 이식한 프리셋. "
+                    "지수 엔벨로프 비교 2줄은 지수 지표 미지원으로 제외(해당 2건 partial). "
+                    "모든 프리셋 전략은 꺼짐(enabled=False), 조건 행도 모두 꺼짐(on=False) 상태로 추가된다.")
 EZTP_PRESET_TABS = [
     {"id": "scalp", "label": "단타",
      "buy": [
@@ -1640,8 +1673,637 @@ EZTP_PRESET_TABS = [
 ]
 
 
+# =====================================================================================
+# #6696~#6711 EZTP 74건 조건식 원문 본문 (출처: 셋톡 부서장 회의실 부이 사원 #5549·#5550·#5553·#5562~#5565
+#   — eztpc.com 6개 탭 74건 조건 설정 화면 원문 그대로. 값·봉 주기·몇 봉 전·보정 %·비교·수식(괄호/AND/OR)을
+#   그대로 옮기고, 조건 행은 모두 on=False(꺼짐) · 전략은 enabled=False 로만 시드한다.
+#   · 미지원 2줄(단타 2 매수 F · 스윙급등 손실 전량 청산 B — '지수 엔벨로프' 비교)은 다른 조건으로 왜곡하지 않고 제외,
+#     해당 2건은 definition='partial' 로 표시한다.
+#   · 매수 후 일수 [매수 조건명] 은 buyConditionId 에 매수 조건(매수 전략:조건행)을 적어 둔다(현재 평가는 보유 일수 기준).
+# =====================================================================================
+def _ezp_ref(item, tf="1d", off=0, **params):
+    """EZTP 프리셋 조건행 왼쪽(①) 지표 참조 — {item, tf, offset, params}."""
+    return {"item": item, "tf": tf, "offset": int(off), "params": dict(params)}
+
+def _ezp_right(item, tf="1d", off=0, pct=0, pct2=None, **params):
+    """EZTP 프리셋 조건행 오른쪽(②) 지표 참조 — 보정 % 포함."""
+    d = {"kind": "item", "item": item, "tf": tf, "offset": int(off), "pct": pct, "params": dict(params)}
+    if pct2 is not None:
+        d["pct2"] = pct2
+    return d
+
+def _ezp_value(value, unit="원", value2=None):
+    """EZTP 프리셋 조건행 오른쪽(②) 숫자 값."""
+    d = {"kind": "value", "value": value, "unit": unit}
+    if value2 is not None:
+        d["value2"] = value2
+    return d
+
+def _ezp_row(left, op, right, join="AND"):
+    """EZTP 프리셋 조건행 한 줄 — 왼쪽 지표 · 비교 · 오른쪽(지표/숫자) · 앞 줄과의 결합(AND/OR)."""
+    return {"join": join, "op": op, "left": left, "right": right}
+
+EZTP_PRESET_BODIES = {
+    "ez_scalp_b01": {
+        "expr": 'A AND ((B AND C AND D AND E) OR (F AND G AND H)) AND I AND J',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1m", 2), "lt", _ezp_right("vwma", "5m", 2, 0, period=50)),
+            _ezp_row(_ezp_ref("close", "1m", 1), "gt", _ezp_right("vwma", "5m", 1, 0, period=50)),
+            _ezp_row(_ezp_ref("close", "1m", 1), "gt", _ezp_right("open", "5m", 1, 0)),
+            _ezp_row(_ezp_ref("volume", "1m", 1), "gte", _ezp_right("avg_volume", "5m", 2, 100, period=20)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "between", _ezp_right("open_close_point", "5m", 1, -1, pct2=0, point=50)),
+            _ezp_row(_ezp_ref("volume", "1m", 0), "gte", _ezp_right("avg_volume", "5m", 1, 100, period=20), "OR"),
+            _ezp_row(_ezp_ref("close", "1m", 0), "gt", _ezp_right("open", "5m", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "between", _ezp_right("open_close_point", "5m", 0, -1, pct2=0, point=50)),
+            _ezp_row(_ezp_ref("open", "1m", 0), "lte", _ezp_right("close", "5m", 1, 5)),
+            _ezp_row(_ezp_ref("vwma", "5m", 0, period=50), "gt", _ezp_right("vwma", "5m", 0, 0, period=400)),
+        ],
+    },
+    "ez_scalp_b02": {
+        "support": 'partial',
+        "note": '원본 7줄 중 6줄 반영 — F줄(지수 엔벨로프 상단(50,0.1%) > 지수 엔벨로프 상단(200,0.1%))은 지수 지표 미지원으로 제외',
+        "rows": [
+            _ezp_row(_ezp_ref("volume", "1m", 0), "gte", _ezp_right("avg_volume", "5m", 1, 300, period=10)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "gt", _ezp_right("open", "5m", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "gt", _ezp_right("close", "5m", 1, 0)),
+            _ezp_row(_ezp_ref("trade_value", "1m", 0), "gte", _ezp_right("trade_value", "5m", 1, -50)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "eq", _ezp_right("bb_upper", "5m", 0, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("vwma", "5m", 0, period=50), "gt", _ezp_right("vwma", "5m", 0, 0, period=200)),
+        ],
+    },
+    "ez_scalp_b03": {
+        "rows": [
+            _ezp_row(_ezp_ref("volume", "5m", 1), "gte", _ezp_right("avg_volume", "5m", 1, 300, period=20)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("open", "5m", 1, 0)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "lt", _ezp_right("bb_upper", "5m", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "between", _ezp_right("bb_upper", "5m", 0, -4, pct2=-2, period=10, stdDev=1)),
+        ],
+    },
+    "ez_scalp_b04": {
+        "rows": [
+            _ezp_row(_ezp_ref("vwma", "5m", 1, period=50), "lt", _ezp_right("vwma", "5m", 1, 0, period=100)),
+            _ezp_row(_ezp_ref("vwma", "5m", 1, period=100), "lt", _ezp_right("vwma", "5m", 1, 0, period=200)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("open", "5m", 1, 3)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("vwma", "5m", 1, 0, period=200)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "between", _ezp_right("vwma", "5m", 0, -0.5, pct2=0.5, period=20)),
+        ],
+    },
+    "ez_scalp_b05": {
+        "expr": 'A AND ((B AND C AND D AND E) OR (F AND G AND H)) AND I',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "5m", 2), "lt", _ezp_right("vwma", "5m", 2, 0, period=100)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("vwma", "5m", 1, 0, period=100)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("open", "5m", 1, 0)),
+            _ezp_row(_ezp_ref("volume", "5m", 1), "gte", _ezp_right("avg_volume", "5m", 2, 500, period=20)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "between", _ezp_right("vwma", "5m", 1, -0.5, pct2=0.5, period=100)),
+            _ezp_row(_ezp_ref("volume", "5m", 0), "gte", _ezp_right("avg_volume", "5m", 1, 500, period=20), "OR"),
+            _ezp_row(_ezp_ref("close", "5m", 0), "gt", _ezp_right("open", "5m", 0, 0)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "between", _ezp_right("vwma", "5m", 0, -0.5, pct2=3, period=100)),
+            _ezp_row(_ezp_ref("open", "5m", 0), "lte", _ezp_right("close", "5m", 1, 5)),
+        ],
+    },
+    "ez_scalp_b06": {
+        "expr": 'A AND ((B AND C AND D AND E) OR (F AND G AND H)) AND I',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "5m", 2), "lt", _ezp_right("vwma", "5m", 2, 0, period=200)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("vwma", "5m", 1, 0, period=200)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("open", "5m", 1, 0)),
+            _ezp_row(_ezp_ref("volume", "5m", 1), "gte", _ezp_right("avg_volume", "5m", 2, 500, period=20)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "between", _ezp_right("vwma", "5m", 1, -0.5, pct2=0.5, period=200)),
+            _ezp_row(_ezp_ref("volume", "5m", 0), "gte", _ezp_right("avg_volume", "5m", 1, 500, period=20), "OR"),
+            _ezp_row(_ezp_ref("close", "5m", 0), "gt", _ezp_right("open", "5m", 0, 0)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "between", _ezp_right("vwma", "5m", 0, -0.5, pct2=3, period=200)),
+            _ezp_row(_ezp_ref("open", "5m", 0), "lte", _ezp_right("close", "5m", 1, 5)),
+        ],
+    },
+    "ez_scalp_s01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 4)),
+        ],
+    },
+    "ez_scalp_s02": {
+        "rows": [
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 6)),
+        ],
+    },
+    "ez_scalp_s03": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 8)),
+        ],
+    },
+    "ez_scalp_s04": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 12)),
+        ],
+    },
+    "ez_scalp_s05": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 14)),
+        ],
+    },
+    "ez_scalp_s06": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 20)),
+        ],
+    },
+    "ez_scalp_s07": {
+        "rows": [
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 3)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "lt", _ezp_right("holding_peak", "1d", 0, -2)),
+        ],
+    },
+    "ez_scalp_s08": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("avg_price", "1d", 0, -2)),
+        ],
+    },
+    "ez_scalp_s09": {
+        "rows": [
+            _ezp_row(_ezp_ref("open", "5m", 0), "gt", _ezp_right("close", "5m", 1, 5)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "lte", _ezp_right("open", "5m", 0, -1)),
+        ],
+    },
+    "ez_scalp_s10": {
+        "expr": '(A AND B) OR (C AND D)',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("holding_peak", "1d", 0, -2)),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gt", _ezp_right("avg_price", "1d", 0, 1), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("avg_price", "1d", 0, 0)),
+        ],
+    },
+    "ez_scalp_s11": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "5m", 0), "lt", _ezp_right("bb_upper", "5m", 0, 0, period=5, stdDev=0.1)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "lt", _ezp_right("bb_upper", "5m", 0, 0, period=5, stdDev=0.1)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "lt", _ezp_right("open", "5m", 0, 0)),
+            _ezp_row(_ezp_ref("close", "5m", 0), "lt", _ezp_right("env_upper", "5m", 0, 0, period=10, percent=1)),
+        ],
+    },
+    "ez_scalp_s12": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "between", _ezp_right("bb_upper", "1d", 0, -0.5, pct2=-0.5, period=10, stdDev=3)),
+        ],
+    },
+    "ez_scalp_s13": {
+        "rows": [
+            _ezp_row(_ezp_ref("trade_value", "1d", 1), "lte", _ezp_right("trade_value", "1d", 2, -10)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("close", "1d", 1, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("open", "1d", 0, 0)),
+        ],
+    },
+    "ez_swing_pull_b01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "between", _ezp_right("bb_upper", "1d", 0, -5, pct2=0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "gt", _ezp_right("bb_upper", "1d", 1, 3, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("open", "1d", 0), "gt", _ezp_right("bb_upper", "1d", 0, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_pull_s01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("bb_upper", "1d", 0, 0, period=10, stdDev=3)),
+        ],
+    },
+    "ez_swing_pull_s02": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 8)),
+        ],
+    },
+    "ez_swing_pull_s03": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 12)),
+        ],
+    },
+    "ez_swing_pull_s04": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 16)),
+        ],
+    },
+    "ez_swing_pull_s05": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 20)),
+        ],
+    },
+    "ez_swing_pull_s06": {
+        "expr": '(A AND B) OR (C AND D)',
+        "rows": [
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gt", _ezp_right("avg_price", "1d", 0, 10)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("holding_peak", "1d", 0, -3)),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "between", _ezp_right("avg_price", "1d", 0, 5, pct2=9.9), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("holding_peak", "1d", 0, -2)),
+        ],
+    },
+    "ez_swing_pull_s07": {
+        "rows": [
+            _ezp_row(_ezp_ref("open", "1d", 0), "lt", _ezp_right("close", "1d", 1, -1)),
+            _ezp_row(_ezp_ref("open", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 0, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "between", _ezp_right("bb_upper", "1d", 1, 0, pct2=1, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "gt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+        ],
+    },
+    "ez_swing_pull_s08": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("open", "1d", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "gt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_pull_s09": {
+        "rows": [
+            _ezp_row(_ezp_ref("trade_value", "1d", 1), "lte", _ezp_right("trade_value", "1d", 2, -50)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("close", "1d", 1, -2)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("open", "1d", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("open", "1d", 1, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+        ],
+    },
+    "ez_swing_pull_s10": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 1, -0.5, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+        ],
+    },
+    "ez_swing_pull_s11": {
+        "expr": '((A AND B) OR (C AND D) OR (E AND F) OR (G AND H) OR (I AND J) OR (K AND L) OR (M AND N) OR (O AND P) OR (Q AND R) OR (S AND T) OR (U AND V) OR (W AND X)) AND Y',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -5.99, pct2=-5)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 3)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -6.99, pct2=-6), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 3.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -7.99, pct2=-7), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 4)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -8.99, pct2=-8), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 4.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -9.99, pct2=-9), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -10.99, pct2=-10), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 5.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -11.99, pct2=-11), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("close", "1d", 1, 6)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -12.99, pct2=-12), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 6.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -13.99, pct2=-13), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 7)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -14.99, pct2=-14), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 7.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -15.99, pct2=-15), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 8)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -16.99, pct2=-16), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 8.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_pull_s12": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("avg_price", "1d", 0, -4)),
+        ],
+    },
+    "ez_swing_break_b01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("open", "1d", 0, 0)),
+            _ezp_row(_ezp_ref("volume", "1d", 1), "gte", _ezp_right("avg_volume", "1d", 1, 300, period=20)),
+        ],
+    },
+    "ez_swing_break_s01": {
+        "rows": [
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 5)),
+        ],
+    },
+    "ez_swing_break_s02": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 12)),
+        ],
+    },
+    "ez_swing_break_s03": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 16)),
+        ],
+    },
+    "ez_swing_break_s04": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 20)),
+        ],
+    },
+    "ez_swing_break_s05": {
+        "expr": '(A AND B) OR (C AND D)',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("holding_peak", "1d", 0, -3)),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 10)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("holding_peak", "1d", 0, -2), "OR"),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "between", _ezp_right("avg_price", "1d", 0, 5, pct2=9.9)),
+        ],
+    },
+    "ez_swing_break_s06": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("avg_price", "1d", 0, -4)),
+        ],
+    },
+    "ez_swing_break_s07": {
+        "expr": '((A AND B) OR (C AND D) OR (E AND F) OR (G AND H) OR (I AND J) OR (K AND L) OR (M AND N) OR (O AND P) OR (Q AND R) OR (S AND T) OR (U AND V) OR (W AND X)) AND Y AND Z AND AA',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -5.99, pct2=-5)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 4)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -6.99, pct2=-6), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -7.99, pct2=-7), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 6)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -8.99, pct2=-8), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 7)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -9.99, pct2=-9), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 8)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -10.99, pct2=-10), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 9)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -11.99, pct2=-11), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("close", "1d", 1, 10)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -12.99, pct2=-12), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 11)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -13.99, pct2=-13), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 12)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -14.99, pct2=-14), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 13)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -15.99, pct2=-15), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 14)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -16.99, pct2=-16), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 15)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_swing_break_b01:0'), "gte", _ezp_value(1, "일")),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("avg_price", "1d", 0, -5)),
+        ],
+    },
+    "ez_swing_break_s08": {
+        "rows": [
+            _ezp_row(_ezp_ref("open", "1d", 0), "lt", _ezp_right("close", "1d", 1, -1)),
+            _ezp_row(_ezp_ref("open", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 0, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "between", _ezp_right("bb_upper", "1d", 1, 0, pct2=1, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "gt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_cycle_b01": {
+        "rows": [
+            _ezp_row(_ezp_ref("vwma", "5m", 0, period=50), "between", _ezp_right("vwma", "5m", 0, -5, pct2=5, period=100)),
+            _ezp_row(_ezp_ref("vwma", "5m", 0, period=100), "between", _ezp_right("vwma", "5m", 0, -5, pct2=5, period=200)),
+            _ezp_row(_ezp_ref("close", "5m", 1), "gt", _ezp_right("open", "5m", 1, 0)),
+            _ezp_row(_ezp_ref("volume", "5m", 1), "gte", _ezp_right("avg_volume", "5m", 1, 300, period=20)),
+            _ezp_row(_ezp_ref("vwma", "5m", 0, period=200), "gt", _ezp_right("vwma", "5m", 0, 0, period=50)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "between", _ezp_right("vwma", "5m", 0, -1, pct2=1, period=50)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("vwma", "1d", 0, 0, period=20)),
+        ],
+    },
+    "ez_swing_cycle_b02": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("avg_price", "1d", 0, -5)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("vwma", "1d", 0, 0, period=20)),
+        ],
+    },
+    "ez_swing_cycle_s01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1m", 0), "lt", _ezp_right("vwma", "5m", 0, 0, period=50)),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 3)),
+        ],
+    },
+    "ez_swing_cycle_s02": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 5)),
+        ],
+    },
+    "ez_swing_cycle_s03": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 10)),
+        ],
+    },
+    "ez_swing_cycle_s04": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 15)),
+        ],
+    },
+    "ez_swing_cycle_s05": {
+        "support": 'partial',
+        "note": '원본 2줄 중 1줄 반영 — B줄(지수 엔벨로프 상단(50,1%) < 지수 엔벨로프 상단(200,1%))은 지수 지표 미지원으로 제외',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("avg_price", "1d", 0, -4)),
+        ],
+    },
+    "ez_swing_cycle_s06": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("close", "1d", 0, 0)),
+        ],
+    },
+    "ez_sangtta_b01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("close", "1d", 1, 29)),
+        ],
+    },
+    "ez_sangtta_b02": {
+        "rows": [
+            _ezp_row(_ezp_ref("high", "1d", 0), "gt", _ezp_right("close", "1d", 1, 29)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "between", _ezp_right("high", "5m", 0, -5, pct2=-4)),
+        ],
+    },
+    "ez_sangtta_s01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 3)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "eq", _ezp_value(0, "일")),
+        ],
+    },
+    "ez_sangtta_s02": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId=''), "gte", _ezp_value(1, "일")),
+        ],
+    },
+    "ez_sangtta_s03": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 5)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "gte", _ezp_value(1, "일")),
+        ],
+    },
+    "ez_sangtta_s04": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("avg_price", "1d", 0, 3)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "eq", _ezp_value(0, "일")),
+        ],
+    },
+    "ez_sangtta_s05": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 9)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "gte", _ezp_value(1, "일")),
+        ],
+    },
+    "ez_sangtta_s06": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 14)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "gte", _ezp_value(1, "일")),
+        ],
+    },
+    "ez_sangtta_s07": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("holding_peak", "1d", 0, -2)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "gt", _ezp_value(1, "일")),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gt", _ezp_right("avg_price", "1d", 0, 1)),
+        ],
+    },
+    "ez_sangtta_s08": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("avg_price", "1d", 0, 5)),
+        ],
+    },
+    "ez_sangtta_s09": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lte", _ezp_right("avg_price", "1d", 0, -4)),
+        ],
+    },
+    "ez_sangtta_s10": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 20)),
+            _ezp_row(_ezp_ref("days_since_buy", "1d", 0, buyConditionId='ez_sangtta_b01:0'), "gte", _ezp_value(1, "일")),
+        ],
+    },
+    "ez_swing_value_b01": {
+        "rows": [
+            _ezp_row(_ezp_ref("trade_value", "1d", 0), "gte", _ezp_right("avg_trade_value", "1d", 1, 200, period=10)),
+            _ezp_row(_ezp_ref("trade_value", "1d", 0), "gt", _ezp_right("trade_value", "1d", 1, -70)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "gt", _ezp_right("close", "1d", 1, 0)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "gt", _ezp_right("open", "1d", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "gte", _ezp_right("env_upper", "1d", 0, 0, period=5, percent=1)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "between", _ezp_right("bb_upper", "1d", 0, -50, pct2=50, period=3, stdDev=0.1)),
+            _ezp_row(_ezp_ref("close", "1m", 0), "lte", _ezp_right("close", "1d", 1, 3)),
+        ],
+    },
+    "ez_swing_value_s01": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("bb_upper", "1d", 0, 0, period=10, stdDev=3)),
+        ],
+    },
+    "ez_swing_value_s02": {
+        "rows": [
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 2)),
+        ],
+    },
+    "ez_swing_value_s03": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 4)),
+        ],
+    },
+    "ez_swing_value_s04": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 6)),
+        ],
+    },
+    "ez_swing_value_s05": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 8)),
+        ],
+    },
+    "ez_swing_value_s06": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("holding_peak", "1d", 0, -2)),
+            _ezp_row(_ezp_ref("holding_peak", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 3)),
+        ],
+    },
+    "ez_swing_value_s07": {
+        "expr": '((A AND B) OR (C AND D) OR (E AND F) OR (G AND H) OR (I AND J) OR (K AND L) OR (M AND N) OR (O AND P) OR (Q AND R) OR (S AND T) OR (U AND V) OR (W AND X)) AND Y',
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -5.99, pct2=-5)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 3)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -6.99, pct2=-6), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 3.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -7.99, pct2=-7), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 4)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -8.99, pct2=-8), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 4.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -9.99, pct2=-9), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -10.99, pct2=-10), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 5.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -11.99, pct2=-11), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gt", _ezp_right("close", "1d", 1, 6)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -12.99, pct2=-12), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 6.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -13.99, pct2=-13), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 7)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -14.99, pct2=-14), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 7.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -15.99, pct2=-15), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 8)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "between", _ezp_right("avg_price", "1d", 0, -16.99, pct2=-16), "OR"),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("close", "1d", 1, 8.5)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_value_s08": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=5, stdDev=0.1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 0, 0, period=5, stdDev=0.1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("open", "1d", 0, 0)),
+        ],
+    },
+    "ez_swing_value_s09": {
+        "rows": [
+            _ezp_row(_ezp_ref("open", "1d", 0), "lt", _ezp_right("close", "1d", 1, -1)),
+            _ezp_row(_ezp_ref("open", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 0, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "between", _ezp_right("bb_upper", "1d", 1, 0, pct2=1, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "gt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_value_s10": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("open", "1d", 0, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "gt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+        ],
+    },
+    "ez_swing_value_s11": {
+        "rows": [
+            _ezp_row(_ezp_ref("trade_value", "1d", 1), "lte", _ezp_right("trade_value", "1d", 2, -10)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("close", "1d", 1, 0)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "gte", _ezp_right("avg_price", "1d", 0, 1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "lt", _ezp_right("open", "1d", 0, 0)),
+        ],
+    },
+    "ez_swing_value_s12": {
+        "rows": [
+            _ezp_row(_ezp_ref("close", "1d", 2), "gt", _ezp_right("bb_upper", "1d", 2, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 1), "lt", _ezp_right("bb_upper", "1d", 1, 0, period=10, stdDev=1)),
+            _ezp_row(_ezp_ref("close", "1d", 0), "between", _ezp_right("bb_upper", "1d", 1, -0.5, pct2=1, period=10, stdDev=1)),
+        ],
+    },
+}
+
+def eztp_preset_body(sid):
+    """프리셋 조건 id → 원문 조건식 본문(rows·expr·support·note). 없으면 빈 dict."""
+    body = EZTP_PRESET_BODIES.get(str(sid or ""))
+    return body if isinstance(body, dict) else {}
+
+
+def eztp_preset_rule_conditions(sid, side):
+    """#6696~#6711 프리셋 조건 1건의 조건식 — 원문 행을 모두 on=False(꺼짐) 로 넣어 정규화한 규칙."""
+    body = eztp_preset_body(sid)
+    src_side = "sell" if str(side or "").lower() == "sell" else "buy"
+    raw = {"buy": {"rows": []}, "sell": {"rows": []}}
+    for i, r in enumerate(body.get("rows") or []):
+        if not isinstance(r, dict):
+            continue
+        raw[src_side]["rows"].append({
+            "id": _letter(i), "on": False, "join": str(r.get("join") or "AND").upper(),
+            "key": "eztp",
+            "params": {"eztp": {"left": r.get("left") or {}, "op": r.get("op") or "gte",
+                                "right": r.get("right") or {}}},
+        })
+    if body.get("expr"):
+        raw[src_side]["expr"] = str(body["expr"])
+    return normalize_rules(raw, strict=True)
+
+
 def eztp_presets_payload():
-    """#5448 화면·설정 API 에 내려줄 EZTP 전략 프리셋(탭 6 · 전략 72) — 라이브 감사에서 확인한 이름·순서·상태."""
+    """#5448·#6696~#6711 화면·설정 API 에 내려줄 EZTP 전략 프리셋(탭 6 · 74건) — 이름·순서·상태 + 원문 조건식 반영 여부."""
     tabs, strategies = [], []
     for tab in EZTP_PRESET_TABS:
         tb = {"id": tab["id"], "label": tab["label"], "buy": [], "sell": []}
@@ -1649,11 +2311,15 @@ def eztp_presets_payload():
             for idx, e in enumerate(tab[side], 1):
                 full = str(e["name"])
                 sid = f"ez_{tab['id']}_{'b' if side == 'buy' else 's'}{idx:02d}"
+                body = eztp_preset_body(sid)
+                support = body.get("support") or ("full" if body.get("rows") else e.get("definition", "name_only"))
+                note = body.get("note") or ("" if body.get("rows") else "조건식 원문 미확보 — 이름·탭·순서만 이식")
                 item = {"id": sid, "name": full[:30], "full_name": full, "name_truncated": len(full) > 30,
                         "side": side, "group": tab["id"], "group_label": tab["label"],
                         "enabled": False, "live_enabled": e.get("live_on"), "index": bool(e.get("index")),
-                        "definition": e.get("definition", "name_only"),
-                        "definition_note": e.get("note", "조건식 원문 미확보 — 이름·탭·순서만 이식")}
+                        "definition": support, "definition_note": note,
+                        "rows_count": len(body.get("rows") or []),
+                        "expr": str(body.get("expr") or "")}
                 tb[side].append(item)
                 strategies.append(item)
         tabs.append(tb)
@@ -1666,12 +2332,15 @@ def eztp_presets_payload():
 
 
 def eztp_preset_strategy_rows():
-    """프리셋 전략을 저장용 전략 객체(전부 enabled=False · 빈 조건식)로 만든다."""
+    """프리셋 전략을 저장용 전략 객체로 만든다 — 전부 enabled=False · 조건식 본문(모든 행 꺼짐) 포함."""
     out = []
     for it in eztp_presets_payload()["strategies"]:
+        try:
+            rules = eztp_preset_rule_conditions(it["id"], it["side"])
+        except Exception:
+            rules = {"buy": {"rows": []}, "sell": {"rows": []}}
         out.append({"id": it["id"], "name": it["name"], "side": it["side"], "group": it["group"],
-                    "enabled": False, "supported": False,
-                    "rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}})
+                    "enabled": False, "supported": False, "rule_conditions": rules})
     return out
 
 
@@ -2261,7 +2930,13 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
                     ok, text = False, "평가 오류(%s)" % type(e).__name__
             else:
                 try:
-                    ok, text = spec["eval"](src_s, row_params, ii, pos_arg)
+                    if row.get("key") == "eztp":
+                        # #6696~#6711: ①·② 각각의 봉 주기(tf)를 살려 평가 — 기준 주기 밖이면 mtf 로 풀어 준다
+                        _btf = tf or (getattr(s, "tf", "") or _guess_tf(s))
+                        ok, text = spec["eval"](src_s, row_params, ii, pos_arg,
+                                                mtf=(mtf if not tf else None), base_i=i, base_tf=_btf)
+                    else:
+                        ok, text = spec["eval"](src_s, row_params, ii, pos_arg)
                 except Exception as e:                        # 한 조건 오류로 전체가 멈추지 않게
                     ok, text = False, "평가 오류(%s)" % type(e).__name__
             prefix = ("[%s] " % label if tf else "") + ("[%d봉전] " % off if off else "")
@@ -2413,10 +3088,18 @@ def simulate(rules, bars, extra=None, fees=True, inds=None, bars_by_tf=None, bas
     sell_rows = (rules.get("sell") or {}).get("rows") or []
     used_tf = set()
     for r in list(buy_rows) + list(sell_rows):
-        if r.get("on", True):
+        if r.get("on", True) is not False:
             t = normalize_tf(r.get("tf"))
             if t:
                 used_tf.add(t)
+            elif r.get("key") == "eztp":
+                # #6696~#6711: EZTP 조건 ①·② 각각의 봉 주기(1분봉·5분봉·일봉)도 다른 주기 데이터가 필요하다
+                ez = ((r.get("params") or {}).get("eztp") or {})
+                for ref in (ez.get("left"), ez.get("right")):
+                    if isinstance(ref, dict) and ref.get("kind", "item") != "value":
+                        tt = normalize_tf(ref.get("tf"))
+                        if tt:
+                            used_tf.add(tt)
     mtf = MtfContext(s, bars_by_tf, base_tf) if used_tf else None
     cost = ROUND_TRIP_COST if fees else 0.0
     pos = None

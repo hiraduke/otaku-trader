@@ -347,11 +347,13 @@ def t_auth_sessions(run_dir):
     st, j, _ = jreq("/api/auth/sessions?limit=50", headers=ah)
     rows = j.get("sessions") or []
     same = [x for x in rows if x.get("name") == "홍길동"]
-    check("로그인 현황 API — 접속시간/이름/IP/MAC(—)/세션이 끊긴 시간 + 같은 이름 브라우저 표식 구분",
+    check("#6707 로그인 현황 API — 접속시간/이름/IP/MAC(발급 세션 키 식별자 key_앞8자리 · 원문 아님)/세션이 끊긴 시간 + 같은 이름 브라우저 표식 구분",
           st == 200 and len(same) >= 2
-          and all(k in rows[0] for k in ("started_at", "name", "ip", "mac", "ended_at", "client_tag"))
-          and rows[0].get("mac") == "—" and {x.get("client_tag") for x in same} >= {"#1111", "#2222"},
-          str([(x["name"], x["client_tag"], x["active"]) for x in same])[:120])
+          and all(k in rows[0] for k in ("started_at", "name", "ip", "mac", "mac_title", "ended_at", "client_tag"))
+          and isinstance(rows[0].get("mac"), str) and rows[0]["mac"] == ("key_" + str(rows[0].get("sid") or "")[:8])
+          and len(rows[0]["mac"]) == 12 and "원문" in str(rows[0].get("mac_title") or "")
+          and {x.get("client_tag") for x in same} >= {"#1111", "#2222"},
+          str([(x["name"], x["client_tag"], x["active"], x.get("mac")) for x in same])[:160])
     sid_a = next((x["sid"] for x in rows if x.get("client_tag") == "#1111" and x.get("active")), "")
     # --- 동시 접속 인원 제한
     cur_active = j.get("active_count") or 0

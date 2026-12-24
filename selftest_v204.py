@@ -3212,7 +3212,8 @@ def t_ui():
               and src2.count("bindChartTouch(cv, {") >= 2)
         check("v2.0.5 PR-D2 터치 UI CSS — .btn.xs 최소 32px 터치 영역 · hover 대체(pointer:coarse) · [data-tip]:focus-visible",
               "@media (hover:none),(pointer:coarse)" in src2 and ".btn.xs{min-height:32px" in src2
-              and "[data-tip]:focus-visible::after" in src2 and ".strat-card .sc-ctl{display:inline-flex}" in src2
+              and "[data-tip]:focus-visible::after" in src2
+              and ".strat-card .sc-ctl{display:inline-flex}" not in src2
               and "minmax(min(320px,100%),1fr)" in src2)
         pg6 = browser.new_page(viewport={"width": 390, "height": 844}, locale="ko-KR", has_touch=True)
         try:
@@ -3344,18 +3345,18 @@ def t_ui():
                 return {btnDisp: getComputedStyle(btn).display, boxDisp: getComputedStyle(box).display,
                         boxPos: getComputedStyle(box).position, l: Math.round(r.left), w: Math.round(r.width)};
             })()""")
-            check("#3615~ 1920 — [전략 메뉴] 버튼 숨김 · #stratBox 기존 3단 레이아웃 유지(static·좌측 컬럼 안)",
-                  wide["btnDisp"] == "none" and wide["boxDisp"] == "flex" and wide["boxPos"] == "static"
-                  and wide["l"] > 0 and 250 <= wide["w"] <= 320, str(wide))
+            check("#3615~·#6729 1920 — [전략 메뉴] 버튼 숨김 · #stratBox 가 왼쪽 레일 자리까지 확장(레일 왼쪽 정렬 · 폭 320px↑)",
+                  wide["btnDisp"] == "none" and wide["boxDisp"] == "flex" and wide["boxPos"] == "relative"
+                  and wide["l"] < 20 and 300 <= wide["w"] <= 380, str(wide))
             pg7.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.5)
             a_off = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
                 return {dim: sec ? sec.classList.contains('dim') : false, sub: sec ? sec.querySelector('.sub').innerText : '',
                         note: sec && sec.querySelector('.strat-off-note') ? sec.querySelector('.strat-off-note').innerText : '',
                         toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
-            check("#3607~#3621 A안 — 상단 매수 OFF 시 음영 배너 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 안내 '이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다.' · 토스트 · localStorage 저장",
-                  a_off["dim"] and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in a_off["sub"]
-                  and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." in a_off["note"]
+            check("#3607~#3621·#6735·#6744 A안 — 상단 매수 OFF 시 머리글에 '표시만 꺼짐 · 주문은 계속' 한 줄(긴 노란 상자 없음) · 토스트 · localStorage 저장",
+                  a_off["dim"] and "표시만 꺼짐 · 주문은 계속" in a_off["sub"]
+                  and a_off["note"] == ""
                   and "실제 주문은 멈추지 않습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
                   and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:240])
             pg7.evaluate("window.__origHARA = hasActiveRealAccount; hasActiveRealAccount = () => true;")
@@ -5323,14 +5324,19 @@ def t_ux_upgrade():
                     orderOk: ver.bottom <= sr.top + 1 && sr.left <= ss.left && sr.top <= ss.top + 1,
                     divider: parseFloat(cs(rb).borderTopWidth) >= 1,
                     bottomAtRailEnd: Math.abs(rr.bottom - ss.bottom) <= 12,
+                    belowSettings: (() => { const sbEl = document.querySelector('#rail button[data-page="settings"]'); if (!sbEl) return false;
+                        const sbb = sbEl.getBoundingClientRect().bottom, rbt = rb.getBoundingClientRect().top; return rbt >= sbb - 1 && rbt - sbb <= 24; })(),
+                    settingsGap: Math.round(rb.getBoundingClientRect().top - document.querySelector('#rail button[data-page="settings"]').getBoundingClientRect().bottom),
+                    stopGap: Math.round(ss.top - sr.bottom),
                     footerHas: !!document.querySelector('#statusbar #btnServerStop'),
                     stopColor: cs(document.getElementById('btnServerStop')).color, stopBg: cs(document.getElementById('btnServerStop')).backgroundColor,
                     restartColor: cs(document.getElementById('btnServerRestart')).color, verTxt: document.getElementById('railVersion').innerText.trim(),
                     restartTxt: document.getElementById('btnServerRestart').innerText.trim(), stopSrvTxt: document.getElementById('btnServerStop').innerText.trim(),
                     icons: [...rail.querySelectorAll('button')].map(b => !!b.querySelector('svg'))};
         })()""")
-        check("#4056·#4072·#4112 서버 버튼·버전 정보가 헤더에서 빠져 좌측 세로 메뉴 하단 구분 영역에 세로로 [버전 정보][다시 켜기][끄기] · 구분선·여백 · 전 메뉴 단색 선 아이콘",
-              hdr["inRail"] and (not hdr["inHeader"]) and hdr["inBottom"] and hdr["orderOk"] and hdr["divider"] and hdr["bottomAtRailEnd"]
+        check("#4056·#4072·#4112·#6727·#6728 서버 버튼·버전 정보가 헤더에서 빠져 좌측 세로 메뉴에서 설정 버튼 바로 아래 세로로 [버전 정보][다시 켜기][끄기] · 구분선·끄기 위 여백(stopGap≥8) · 전 메뉴 단색 선 아이콘",
+              hdr["inRail"] and (not hdr["inHeader"]) and hdr["inBottom"] and hdr["orderOk"] and hdr["divider"] and hdr["belowSettings"]
+              and (not hdr["bottomAtRailEnd"]) and hdr["stopGap"] >= 8
               and not hdr["footerHas"] and hdr["verTxt"] == "버전 정보" and hdr["restartTxt"] == "다시 켜기" and hdr["stopSrvTxt"] == "끄기"
               and all(hdr["icons"]), str(hdr)[:300])
         mods = pg.evaluate("""(async () => {
@@ -8204,9 +8210,9 @@ def t_pr30_eztp_preset_menu_ui():
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
                     idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
         })()""")
-        check("#5452 메인 좌하단 헤더 — '활성 0/6'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '활성 0/13'·'몫 N'",
-              "활성 0/6" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
-              and "▲" in menu["bTxt"] and "활성 0/13" in menu["sTxt"] and "몫" in menu["sTxt"]
+        check("#5452·#6739·#6744 메인 좌하단 헤더 — 전략 탭 이름 + '6개 중 0개 켜짐'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '13개 중 0개 켜짐'·'몫 N'",
+              "6개 중 0개 켜짐" in menu["bTxt"] and "단타" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
+              and "▲" in menu["bTxt"] and "13개 중 0개 켜짐" in menu["sTxt"] and "몫" in menu["sTxt"]
               and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
         check("#5452 + #5582·#5589·#5590 카드 — 수정 · 복사 · 삭제는 평소 숨김(.sc-ctl display:none · 별도 버튼 줄 없음) · 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
               menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
@@ -8244,13 +8250,13 @@ def t_pr30_eztp_preset_menu_ui():
             return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim'),
                     hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
                     badgeTitle: bd ? (bd.getAttribute('title') || '') : '',
-                    near: !!(wr && bd && sub && wr.contains(bd) && wr.contains(sub) && bd.nextElementSibling === sub),
+                    near: !!(wr && sub && wr.contains(sub)),
                     hasMumchum: /멈춤/.test(hdr ? hdr.innerText : '')}; })()""")
-        check("#5506 (부이 #5505·뮤즈 #5508) 매수 탭 스위치 끄면 노란 배지 '탭 매수 표시 꺼짐' · 바로 옆에 '화면 표시만 꺼짐 · 자동매매는 계속 동작' · 헤더에 '멈춤' 없음",
-              offbadge["badge"] == "탭 매수 표시 꺼짐" and "멈춤" not in offbadge["badge"]
-              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["sub"]
-              and "화면 표시만 꺼짐 · 자동매매는 계속 동작" in offbadge["hdr"]
-              and "자동매매 주문은 계속 동작" in offbadge["badgeTitle"] and "멈추" not in offbadge["badgeTitle"]
+        check("#5506·#6735·#6744 매수 탭 스위치 끄면 머리글에 '표시만 꺼짐 · 주문은 계속' 한 줄만 · 중복 배지(탭 매수 표시 꺼짐·활성 n/n) 없음 · 헤더에 '멈춤' 없음",
+              offbadge["badge"] == "" and "멈춤" not in offbadge["hdr"]
+              and "표시만 꺼짐 · 주문은 계속" in offbadge["sub"]
+              and "표시만 꺼짐 · 주문은 계속" in offbadge["hdr"]
+              and "개 중" not in offbadge["hdr"] and "활성" not in offbadge["hdr"]
               and offbadge["near"] and not offbadge["hasMumchum"] and offbadge["dim"], str(offbadge)[:260])
         pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
         # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
