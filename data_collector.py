@@ -49,9 +49,10 @@ DEFAULT_NIGHTLY = {
 NIGHTLY_STATE_NAME = "nightly_state.json"
 NIGHTLY_TFS = ("1m", "5m", "60m", "1d")
 
-# #6520: 야간 백업 장 시간 가드 — 장 시작(08:30) 전 자동 중단 컷오프 · 장중(평일 08:30~15:30) 자동 시작 차단
+# #6520·#6664·#6667: 야간 백업 장 시간 가드 — 장 시작(08:30) 전 자동 중단 컷오프 · 장중(거래일 08:30~15:30) 자동 시작 차단
 NIGHTLY_MARKET_OPEN_HHMM = "08:30"
 NIGHTLY_MARKET_CLOSE_HHMM = "15:30"
+HOLIDAYS_FILE_NAME = "holidays.json"
 
 
 def _hhmm_to_min(hhmm):
@@ -62,21 +63,58 @@ def _hhmm_to_min(hhmm):
         return 0
 
 
-def is_market_hours_kst(now=None):
-    """평일 장중(08:30~15:30) 여부 — 야간 백업 자동 실행을 막는 가드."""
+def load_market_holidays(path=None):
+    """holidays.json 의 KRX 휴장일(YYYY-MM-DD) 집합 — #6664·#6667.
+
+    파일이 없거나 읽지 못하면 빈 집합을 돌려주고, 부르는 쪽은 기존 '평일' 기준으로 안전하게 폴백한다.
+    """
+    path = path or os.path.join(HERE, HOLIDAYS_FILE_NAME)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    days = doc.get("holidays", doc) if isinstance(doc, dict) else doc
+    out = set()
+    try:
+        for x in days or []:
+            s = str(x).strip().replace("-", "")
+            if len(s) == 8 and s.isdigit():
+                out.add(f"{s[:4]}-{s[4:6]}-{s[6:8]}")
+    except TypeError:
+        return set()
+    return out
+
+
+def _holiday_set(holidays):
+    return load_market_holidays() if holidays is None else holidays
+
+
+def is_market_hours_kst(now=None, holidays=None):
+    """거래일 장중(08:30~15:30) 여부 — 야간 백업 자동 실행을 막는 가드.
+
+    주말과 KRX 휴장일(holidays.json — 12/25·12/31·1/1 등)은 장중이 아니다.
+    holidays 를 넘기지 않으면 holidays.json 을 읽고, 없거나 읽기 실패하면 빈 집합이 되어 기존 평일 기준으로 폴백한다.
+    """
     now = now or datetime.now()
     if now.weekday() >= 5:
+        return False
+    if now.strftime("%Y-%m-%d") in _holiday_set(holidays):
         return False
     mins = now.hour * 60 + now.minute
     return _hhmm_to_min(NIGHTLY_MARKET_OPEN_HHMM) <= mins < _hhmm_to_min(NIGHTLY_MARKET_CLOSE_HHMM)
 
 
-def next_market_open_cutoff(now=None):
-    """장 시작 전 자동 중단 컷오프 — now 이후 가장 가까운 평일 08:30."""
+def next_market_open_cutoff(now=None, holidays=None):
+    """장 시작 전 자동 중단 컷오프 — now 이후 가장 가까운 거래일(평일·휴장일 제외) 08:30.
+
+    휴장일 목록을 못 읽으면 빈 집합이 되어 기존 평일 기준으로 폴백한다.
+    """
     now = now or datetime.now()
-    for add in range(0, 15):
+    hol = _holiday_set(holidays)
+    for add in range(0, 32):
         cand = (now + timedelta(days=add)).replace(hour=8, minute=30, second=0, microsecond=0)
-        if cand > now and cand.weekday() < 5:
+        if cand > now and cand.weekday() < 5 and cand.strftime("%Y-%m-%d") not in hol:
             return cand
     return None
 
@@ -1594,10 +1632,11 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
             res["stopped"] = True
             break
         if cutoff_at is not None and now_fn() >= cutoff_at:
-            # #6520·#6635: 장 시작 전 자동 중단 — 장중 대용량 DB 쓰기·조회 경합으로 화면이 느려지지 않게 한다
+            # #6520·#6635·#6667: 장 시작 전 자동 중단 — 장중 대용량 DB 쓰기·조회 경합으로 화면이 느려지지 않게 한다
+            # #6667: i 는 이어받기(건너뜀)까지 포함한 전체 순번이므로, 이번에 새로 받은 수(res['done'])와 전체 진행(i/total)을 나눠 적는다
             res["stopped"] = True
-            res["stop_reason"] = (f"장 시작 전 자동 중단({NIGHTLY_MARKET_OPEN_HHMM} KST) "
-                                  f"— {i}종목까지 받음 · 나머지는 오늘 밤 이어받기")
+            res["stop_reason"] = (f"장 시작 전 자동 중단({NIGHTLY_MARKET_OPEN_HHMM}) "
+                                  f"— 이번 수집 {res['done']}종목 받음 · 전체 {i}/{total}종목까지 진행 · 나머지는 오늘 밤 이어받기")
             break
         code = str(sym["code"]).upper()
         if code in done_set:
@@ -1813,7 +1852,7 @@ class NightlyBackupService:
         sched = self.schedule()
         if not sched.get("enabled"):
             return "disabled"
-        if is_market_hours_kst(now):               # #6520: 평일 장중(08:30~15:30)에는 자동으로 돌지 않는다
+        if is_market_hours_kst(now):               # #6520·#6664: 거래일 장중(08:30~15:30)에는 자동으로 돌지 않는다(휴장일 제외)
             return "market_hours"
         if now.strftime("%H:%M") != sched.get("time"):
             return "not_due"

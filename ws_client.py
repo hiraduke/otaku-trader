@@ -1006,7 +1006,7 @@ class KisRealtimeClient:
                     if not self._owns():
                         with self._lock:
                             self._stats["connected"] = False
-                        self._set_error("다른 프로세스가 웹소켓 세션을 가져감 — REST 폴링 폴백")
+                        self._set_error("다른 프로그램이 실시간 연결을 가져갔습니다 — 일정 간격 조회로 대신 표시 중")
                         self._stop = True
                         break
                 if self._ws is None:

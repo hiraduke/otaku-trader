@@ -18067,7 +18067,7 @@ function paintCollectStatus(r){
     cell("일봉 보관함", `${n(c.daily_rows || 0)}봉`, `${c.daily_codes || 0}종목 · 최신 ${c.latest_daily_date || "—"}`) +
     cell("분봉 보관함", `${n(c.minute_rows || 0)}봉`, `1분 ${c.minute_codes || 0}종목 · 5분 ${n(c.daily_5m_rows || 0)}봉`) +
     cell("오늘 추가", last ? `일봉 +${last.daily_new || 0}` : "—", last ? `1분봉 ${last.minute_1m_rows || 0} · 5분봉 ${last.minute_5m_rows || 0}` : "") +
-    (ws.last_error ? `<div class="cstat wide"><i>웹소켓 실패 사유</i><b style="color:${ws.connected ? "#86bfa8" : "#cbb47c"}">${esc(ws.connected ? "연결됨" : "미연결 — REST 폴백")}${ws.reconnect_backoff ? " · " + esc(String(ws.reconnect_backoff)) + "초 뒤 재시도" : ""}</b><span style="white-space:pre-wrap;word-break:break-all">${esc(String(ws.last_error))}${ws.last_error_at ? " · " + esc(String(ws.last_error_at)) : ""}</span></div>` : "") +
+    (ws.last_error ? `<div class="cstat wide"><i>웹소켓 실패 사유</i><b style="color:${ws.connected ? "#86bfa8" : "#cbb47c"}">${esc(ws.connected ? "연결됨" : "실시간 끊김 — 일정 간격 조회로 대신 표시 중")}${ws.reconnect_backoff ? " · " + esc(String(ws.reconnect_backoff)) + "초 뒤 재시도" : ""}</b><span style="white-space:pre-wrap;word-break:break-all">${esc(String(ws.last_error))}${ws.last_error_at ? " · " + esc(String(ws.last_error_at)) : ""}</span></div>` : "") +
     `<div class="cstat wide"><i>다음 예정 · 소스</i><b>${esc(r.next_run || "—")}</b><span>수집 소스: ${esc(r.source || "")} · 보관함 ${c.size_kb || 0} KB</span></div>`;
   const next = $("collectNextSub");
   if (next && r.schedule) next.textContent = `${r.schedule.enabled ? "켜짐" : "꺼짐"} · ${r.schedule.time} · ${r.schedule.scope === "all" ? "전 종목" : "관심종목"}`;
@@ -24951,7 +24951,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._json(build_rule_scan(self.cfg, body or {}))
             if path == "/api/ws_watch":
                 # #6521 동적 구독 — 화면에서 연 종목(관심종목 밖 포함)을 실시간 WS 구독에 추가 시도한다.
-                # 미연결·권한 없음이면 watched=False로 답하고 화면은 기존 REST 폴링을 그대로 쓴다.
+                # WS 클라이언트가 있으면 미연결이어도 구독 목록에 추가되고 watched=True·connected=False로 답한다(재연결 시 전송).
+                # 클라이언트가 없거나 코드가 잘못된 경우에만 watched=False이고, 화면은 기존 REST 폴링을 그대로 쓴다.
                 code = str((body or {}).get("code") or "").strip().upper()
                 if not CODE_RE.match(code):
                     return self._err("종목코드는 영문·숫자 6자리여야 합니다.", 400)
