@@ -8500,27 +8500,30 @@ def t_owner_feedback_1223_ui():
                 const list = q('#ceList'), ez3 = q('#ceEz3'), col = q('#stratEditMask .ce-detail-col');
                 const rows = [...list.querySelectorAll('.ce-row')];
                 const letters = rows.map(r => (r.querySelector('.ce-ltr') || {}).textContent || '');
-                ez3.scrollTop = 99999;
+                const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => q(s));
+                cols.forEach(c => { if (c) c.scrollTop = 99999; });
                 return {rows: rows.length, letters,
                     prevItems: document.querySelectorAll('#ceSentence .ce-prev-item').length,
                     setRows: document.querySelectorAll('#ceDetail .ce-setrow').length,
                     overflowY: getComputedStyle(ez3).overflowY, scrollH: ez3.scrollHeight, clientH: ez3.clientHeight,
                     scrollTop: ez3.scrollTop, ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
+                    colOY: cols.map(c => c ? getComputedStyle(c).overflowY : ''),
+                    colSH: cols.map(c => c ? c.scrollHeight : 0), colCH: cols.map(c => c ? c.clientHeight : 0), colTop: cols.map(c => c ? c.scrollTop : 0),
                     chart: rc(q('#ceChartWrap')), foot: rc(q('.ce-detail-foot')), ez3: rc(ez3),
                     colScroll: col.scrollHeight - col.clientHeight, colOverflowX: col.scrollWidth - col.clientWidth,
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     fit: col.className, vh: innerHeight, vw: innerWidth};
             })()""")
-            check("#5591~#5593·#5595·#5624~#5628 25줄(A~Y) 조건식 — 3열(조건식·미리보기·줄 설정) 모두 25줄 동시 표시 · 3열 영역(#ceEz3) 내부 세로 스크롤(overflow-y:auto · scrollHeight>clientHeight) · A~Y 25줄",
+            check("#5591~#5593·#5595·#5624~#5628 + #6531 25줄(A~Y) 조건식 — 3열(조건식·미리보기·줄 설정) 모두 25줄 동시 표시 · 3열 각 칸이 따로 내부 세로 스크롤(overflow-y:auto · 세 칸 모두 scrollHeight>clientHeight · scrollTop>0) · A~Y 25줄",
                   bool(cond) and cond["rows"] == 25 and cond["prevItems"] == 25 and cond["setRows"] == 25
                   and cond["letters"][0] == "A" and cond["letters"][-1] == "Y"
-                  and cond["overflowY"] == "auto" and cond["scrollH"] > cond["clientH"] + 100
-                  and cond["scrollTop"] > 0 and cond["ezOverflowX"] <= 0,
-                  str({k: cond.get(k) for k in ("rows", "prevItems", "setRows", "overflowY", "scrollH", "clientH", "scrollTop", "ezOverflowX", "letters")})[:280])
-            check("#5591~#5595·#5624~#5628 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 3열 영역만 세로 스크롤(바깥 칼럼 스크롤 0) · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
+                  and all(cond["colOY"][k] == "auto" and cond["colSH"][k] > cond["colCH"][k] + 100 and cond["colTop"][k] > 0 for k in range(3))
+                  and cond["scrollH"] <= cond["clientH"] + 2 and cond["ezOverflowX"] <= 0,
+                  str({k: cond.get(k) for k in ("rows", "prevItems", "setRows", "overflowY", "scrollH", "clientH", "scrollTop", "colSH", "colCH", "colTop", "ezOverflowX", "letters")})[:280])
+            check("#5591~#5595·#5624~#5628 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 3열 각 칸만 세로 스크롤(바깥 칼럼·3열 영역 스크롤 0) · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
                   cond["colScroll"] <= 2 and cond["docOverflow"] == 0 and cond["colOverflowX"] <= 0
                   and cond["chart"]["b"] <= cond["vh"] and cond["foot"]["b"] <= cond["vh"]
-                  and cond["chart"]["h"] >= 180,
+                  and cond["chart"]["h"] >= 360,
                   str({k: cond.get(k) for k in ("colScroll", "docOverflow", "colOverflowX", "chart", "foot", "vh", "clientH")})[:420])
 
             pg.set_viewport_size({"width": 1280, "height": 1024})
@@ -8534,15 +8537,19 @@ def t_owner_feedback_1223_ui():
                         ez3: rc(ez3), colScroll: col.scrollHeight - col.clientHeight, colOverflowX: col.scrollWidth - col.clientWidth,
                         ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
                         fit: col.className, docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => q(s));
+                cols.forEach(c => { if (c) c.scrollTop = 120; });
+                res.cols = cols.map(c => c ? {oy: getComputedStyle(c).overflowY, sh: c.scrollHeight, ch: c.clientHeight, top: c.scrollTop} : null);
+                cols.forEach(c => { if (c) c.scrollTop = 0; });
                 ez3.scrollTop = 200;
                 res.ezScrollTop = ez3.scrollTop;
                 ez3.scrollTop = 0;
                 return res;
             })()""")
-            check("#5591~#5593·#5624~#5628 1280×1024에서도 25줄은 3열 영역 내부 스크롤 유지 · 가로 넘침 0",
-                  cond1280["overflowY"] == "auto" and cond1280["scrollH"] > cond1280["clientH"] + 100
-                  and cond1280["ezScrollTop"] > 0 and cond1280["colScroll"] <= 2
-                  and "ce-fit-lg" in cond1280["fit"]
+            check("#5591~#5593·#5624~#5628 + #6531 1280×1024에서도 25줄은 3칸 각자 내부 스크롤 유지 · 가로 넘침 0",
+                  cond1280["overflowY"] == "auto" and cond1280["scrollH"] <= cond1280["clientH"] + 2
+                  and cond1280["ezScrollTop"] == 0 and cond1280["colScroll"] <= 2
+                  and all(c and c["oy"] == "auto" and c["sh"] > c["ch"] + 50 and c["top"] > 0 for c in cond1280["cols"])
                   and cond1280["ezOverflowX"] <= 0 and cond1280["colOverflowX"] <= 0
                   and cond1280["docOverflow"] == 0,
                   str(cond1280)[:360])
