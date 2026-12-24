@@ -2389,10 +2389,10 @@ def t_ui():
                   and ec1["rect"]["top"] >= 0 and ec1["rect"]["bottom"] <= ec1["vh"],
                   str({k: ec1[k] for k in ("markers", "buys", "sells", "stats", "painted", "rect", "vh")})[:300])
             chv1 = _cechev()
-            check("#6534 타점 차트 표식 꺾쇠 통일 — 매수 > 흰색(#f1f5f9, 캔들 왼쪽) · 매도 익절 < 빨강(#ef4444) · 매도 손절 < 파랑(#5c9dff) 꺾쇠를 타점마다 그리고 · 요약 문구도 '> 매수 N · < 매도 N (익절 · 손절)'(▲▼ 없음)",
+            check("#6534 타점 차트 표식 꺾쇠 통일 — 매수 > 흰색(#f1f5f9, 캔들 왼쪽) · 매도 익절 < 빨강(#ef4444) · 매도 손절 < 파랑(#5c9dff) 꺾쇠를 타점마다 그리고 · 요약 문구도 '> 매수 N · 매도 N (< 익절 · < 손절)'(▲▼ 없음)",
                   chv1 is not None and chv1["buy"] >= 1 and chv1["buyHit"] == chv1["buy"]
                   and chv1["tpHit"] == chv1["tp"] and chv1["slHit"] == chv1["sl"]
-                  and "> 매수" in ec1["stats"] and "< 매도" in ec1["stats"] and "▲" not in ec1["stats"] and "▼" not in ec1["stats"],
+                  and "> 매수" in ec1["stats"] and "매도" in ec1["stats"] and "< 매도" not in ec1["stats"] and "▲" not in ec1["stats"] and "▼" not in ec1["stats"],
                   str(chv1) + " / " + ec1["stats"][:90])
             # 조건 C(종가가 ○원 이상)의 값을 99999999원으로 바꾸면 → 같은 화면 타점이 바로 다시 계산되어 0개로
             time.sleep(0.5)
@@ -2490,7 +2490,7 @@ def t_ui():
                   and g1280["condOY"] == "auto" and g1280["prevOY"] == "auto" and g1280["setOY"] == "auto"
                   and g1280["ezScroll"] >= 0
                   and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
-                  and g1280["box"]["h"] >= 200 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
+                  and g1280["box"]["h"] >= 268 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
                   and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
                   and g1280["foot"]["b"] <= g1280["vh"],
                   json.dumps({k: g1280[k] for k in ("cond", "prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll", "condOY")}, ensure_ascii=False)[:340])
@@ -2498,9 +2498,9 @@ def t_ui():
             pg.set_viewport_size({"width": 1280, "height": 800})
             time.sleep(0.9)
             g800 = _ce0593()
-            check("#5624~#5628 + #6531 1280×800 — 가로 넘침 0 · 3열 각 칸 세로 스크롤로 전체 내용 유지 · 차트 박스 150px↑ · 차트 캔버스가 박스에 맞음",
+            check("#5624~#5628 + #6531 1280×800 — 가로 넘침 0 · 3열 각 칸 세로 스크롤로 전체 내용 유지 · 차트 박스 268px↑(좁은 화면도 ≥268) · 차트 캔버스가 박스에 맞음",
                   g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0 and g800["ezOverflowX"] <= 0
-                  and g800["box"]["h"] >= 150
+                  and g800["box"]["h"] >= 268
                   and g800["condOY"] == "auto" and g800["prevOY"] == "auto" and g800["setOY"] == "auto"
                   and abs(g800["chart"]["w"] - g800["col"]["w"]) <= 4
                   and g800["cv"]["h"] <= g800["box"]["h"] + 4,

@@ -10939,7 +10939,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   .ce-ez3{grid-template-columns:minmax(0,1fr);flex:1 1 auto;min-height:150px;overflow-y:auto}
   .ce-ez3-col{height:auto;max-height:260px;overflow-y:auto;border-right:0;border-bottom:1px solid var(--line)}
   .ce-ez3-col:last-child{border-bottom:0}
-  .ce-chart-box{min-height:min(220px,21vh)}
+  .ce-detail-col{overflow-y:auto}
+  .ce-chart{flex:0 0 auto}
+  .ce-chart-box{min-height:268px}
   .ce-setline .ce-tfseg button{font-size:10.5px;padding:2px 7px}
 }
 .ce-ezrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;color:#d6dbe2}
@@ -17725,7 +17727,7 @@ async function ceRunChart(){
     const nProf = Math.max(0, ns - nLoss);
     const stt = r.stats || {};
     // #6534 상단 요약 문구도 꺾쇠 기준과 같은 순서로 — > 매수 · < 매도(익절 · 손절)
-    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · < 매도 ${ns}` + (ns ? ` (익절 ${nProf} · 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
+    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · 매도 ${ns}` + (ns ? ` (< 익절 ${nProf} · < 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
     drawCeChart();
   } catch(e){
     if (seq !== CECH.seq) return;
