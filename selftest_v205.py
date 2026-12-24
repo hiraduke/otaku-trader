@@ -238,12 +238,25 @@ def t_staff_access_unit():
               inv.get("ok") and inv["invite"]["name"] == "직원하나" and inv["invite_path"].startswith("/staff-invite/")
               and "?" not in inv["invite_path"] and len(inv["token"]) >= 16
               and inv["token"] not in open(path, encoding="utf-8").read(), inv["invite_path"][:28])
+        # #6788·#6790 GET/HEAD 미리보기는 토큰을 소모하지 않는다 — peek 3회 연속 뒤에도 ready · 승인 대기 0건
+        pks = [st.peek_invite(inv["token"], now=t0 + 0.1 * (i + 1)) for i in range(3)]
+        page_pre = sa.invite_confirm_page_html(pks[0], inv["token"])
+        check("#6788·#6790 1회용 초대 GET/HEAD 미리보기 — peek 3회 연속에도 소모(used) 안 함 · 승인 대기 0건 · 확인 화면에 [승인 요청] POST 버튼",
+              all(p.get("ok") and p.get("reason") == "ready" for p in pks)
+              and st.overview(now=t0 + 0.5)["requests"] == []
+              and st.overview(now=t0 + 0.5)["invites"][0]["used"] is False
+              and "승인 요청" in page_pre and 'method="post"' in page_pre
+              and inv["token"] not in [l.get("detail") for l in st.logs()],
+              str([p.get("reason") for p in pks]))
         r1 = st.open_invite(inv["token"], ip="203.0.113.10", ua=ua, now=t0 + 1)
         r2 = st.open_invite(inv["token"], ip="203.0.113.10", ua=ua, now=t0 + 2)
-        check("1회용 초대 링크 — 첫 열기 승인 대기 등록(이름·IP·시각·기기) · 두 번째 열기 차단(410 used)",
+        pk_used = st.peek_invite(inv["token"], now=t0 + 2.5)
+        check("1회용 초대 링크 — GET 3회 뒤 첫 POST([승인 요청])는 승인 대기 등록(이름·IP·시각·기기) · 두 번째 POST 만 차단(410 used) · 이후 GET 도 410",
               r1.get("ok") and r1["request"]["status"] == "pending" and r1["request"]["ip"] == "203.0.113.10"
               and r1["request"]["device"] == "Chrome · Windows" and r1["request"]["requested_at"]
-              and r2.get("ok") is False and r2.get("status") == 410 and r2.get("reason") == "used", str(r2)[:80])
+              and r2.get("ok") is False and r2.get("status") == 410 and r2.get("reason") == "used"
+              and pk_used.get("ok") is False and pk_used.get("status") == 410 and pk_used.get("reason") == "used",
+              str(r2)[:80])
         check("승인 전에는 세션 쿠키 검증 불통과(프로그램 접근 불가) · 대기 신청은 pending 으로 조회",
               st.verify_session("any-cookie", now=t0 + 3)["ok"] is False
               and (st.pending_for(r1["pending_token"]) or {}).get("status") == "pending")
@@ -254,6 +267,13 @@ def t_staff_access_unit():
               bad.get("ok") is False and bad.get("status") == 400 and ap.get("ok")
               and alw.get("name") == "직원하나" and alw.get("from") == sa.fmt_ts(t0 - 60)
               and alw.get("to") == sa.fmt_ts(t0 + 3600) and alw.get("state") == "active", str(bad)[:80])
+        ov_ap = st.overview(now=t0 + 3.5)
+        check("#6791 승인 즉시 승인 대기에서 제거 — 승인 응답 removed_from_pending/pending_count · overview.pending 0건 · 허용목록·승인 로그 반영",
+              ap.get("removed_from_pending") == r1["request"]["id"] and ap.get("pending_count") == 0
+              and not ov_ap.get("pending")
+              and any(x.get("id") == alw.get("id") for x in ov_ap.get("allowlist") or [])
+              and any(l.get("event") == sa.EVENT_APPROVE and l.get("name") == "직원하나" for l in ov_ap.get("logs") or []),
+              str(ap.get("pending_count")))
         p1 = st.poll_status(pending_token=r1["pending_token"], now=t0 + 4)
         tok = p1.get("session_token") or ""
         p2 = st.poll_status(pending_token=r1["pending_token"], now=t0 + 5)
@@ -280,11 +300,36 @@ def t_staff_access_unit():
         v5 = st.check_session_for_gate(tok, ip="198.51.100.9", now=t0 + 22)
         evs = [l["event"] for l in st.logs()]
         logtxt = json.dumps(st.logs(), ensure_ascii=False) + json.dumps(ov, ensure_ascii=False)
+        core_evs = ("신청", "승인", "삭제", "접속 성공", "접속 실패")
         check("읽기 전용 접속로그 — 신청·승인·삭제·접속 성공·접속 실패 5종 자동 기록 · 이름·시각·IP · 원문 비노출",
-              all(e in evs for e in sa.EVENTS) and all(l.get("ts") and l.get("name") for l in st.logs())
+              all(e in evs for e in core_evs) and all(l.get("ts") and l.get("name") for l in st.logs())
               and v5.get("ok") is False and v5.get("name") == "직원하나"
               and tok not in logtxt and inv["token"] not in logtxt and r1["pending_token"] not in logtxt,
               str(sorted(set(evs))))
+        # #6776 자체 발급 접속용 API 키 — 발급(원문 1회)·마스킹·폐기·원문/해시 비노출
+        kk = st.create_api_key("직원키", now=t0 + 23)
+        tok_k = kk.get("token") or ""
+        ov_k = st.overview(now=t0 + 23.5)
+        kpub = (ov_k.get("api_keys") or [{}])[0]
+        kv1 = st.verify_api_key(tok_k, now=t0 + 24)
+        krev = st.revoke_api_key(kk["key"]["id"], now=t0 + 25)
+        kv2 = st.verify_api_key(tok_k, now=t0 + 26)
+        krev2 = st.revoke_api_key(kk["key"]["id"], now=t0 + 27)
+        ov_k_txt = json.dumps(st.overview(now=t0 + 27), ensure_ascii=False)
+        raw_k = open(path, encoding="utf-8").read()
+        check("#6776 접속용 API 키 — 발급 응답에서만 원문 1회 · 화면엔 마스킹만(앞10자…끝4자리) · 저장은 해시만 · 폐기 즉시 무효(재폐기 409)",
+              kk.get("ok") and tok_k.startswith("otk_") and "…" in (kk.get("masked") or "")
+              and kpub.get("masked") == kk.get("masked") and kpub.get("revoked") is False
+              and kv1.get("ok") is True and krev.get("ok") and krev["key"].get("revoked") is True
+              and kv2.get("ok") is False and kv2.get("reason") == "revoked"
+              and krev2.get("ok") is False and krev2.get("status") == 409
+              and tok_k not in ov_k_txt and tok_k not in raw_k and "token_hash" in raw_k
+              and "token_hash" not in ov_k_txt and kpub.get("label") == "직원키"
+              and any(l.get("event") == sa.EVENT_KEY_ISSUE for l in st.logs())
+              and any(l.get("event") == sa.EVENT_KEY_REVOKE for l in st.logs()),
+              str(kk.get("masked")))
+        check("#6776 접속용 API 키 — 이름 없이 발급 요청은 400",
+              st.create_api_key("  ").get("status") == 400)
         st2 = sa.StaffAccessStore(path)
         check("재시작(재로드) 후에도 대기·허용목록·접속로그 유지 · 로그는 append-only(수정/삭제 API 없음)",
               len(st2.logs()) == len(st.logs()) and len(st2.overview(now=t0 + 30)["requests"]) == 1
@@ -437,9 +482,10 @@ def t_chart_boundary_and_ui():
           and 'data-sort-key="watchlist"' in src and 'id="logHead"' in src
           and 'data-sort-key="auth_sessions"' in src and 'data-sort-key="auth_activity"' in src, "")
     # 외부 접속 UI
-    check("외부 접속 잠금 화면 — 동시 접속 인원 제한 입력 · 로그인 현황 표(접속시간/이름/IP/MAC/끊긴 시간) · 행 클릭 세부 행위 로그",
+    check("외부 접속 잠금 화면 — 동시 접속 인원 제한 입력 · 로그인 현황 표(이름/기기·브라우저/접속시간/끊긴 시간 · MAC 열 없음 #6776) · 행 클릭 세부 행위 로그",
           'id="authMaxSessions"' in src and 'id="authSessionsTable"' in src
-          and all(h in src for h in ("접속시간</th>", "이름</th>", "IP</th>", "MAC</th>", "세션이 끊긴 시간</th>"))
+          and all(h in src for h in ("이름</th>", "IP</th>", "기기·브라우저</th>", "접속시간</th>", "세션이 끊긴 시간</th>"))
+          and 'data-sort="mac">MAC</th>' not in src
           and 'id="authActivityTable"' in src and "openAuthActivity" in src, "")
     # #3281·#3283 외부 접속 잠금 2열 배치 · 접속 로그 표 우측 수직 스크롤바 · 최신순
     check("#3281 외부 접속 잠금 2열 배치 — 왼쪽(외부 접속 통로 + 동시 접속/로그인 현황·행위 로그 표) · 오른쪽(운영자/조회 전용 비밀번호 + 안내 + 로그아웃)",
@@ -464,13 +510,18 @@ def t_chart_boundary_and_ui():
     check("#3281 1280px 이하 1열 전환 — 운영자/조회 전용 비밀번호 카드(sec-right)가 접속 로그 표(sec-left) 위로 (CSS order)",
           "@media (max-width:1280px){#secPanel .settings-stack.sec-cols{grid-template-columns:1fr}" in src
           and "#secPanel .sec-right{order:1}#secPanel .sec-left{order:2}" in src, "")
-    check("#3306·#3307 · #6702·#6704·#6707 로그인 현황 표 — 열 순서 이름·IP·MAC·기기·브라우저·접속시간·세션이 끊긴 시간 · MAC·세션이 끊긴 시간 열 가운데 정렬(ctr) · 긴 값 1줄 + title 툴팁 · '접속 중' 표시 유지",
-          '<thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac"' in src
-          and '<th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>' in src
-          and '>MAC</th>' in src
-          and '<td class="ctr auth-mac"' in src and '<td class="ctr auth-ended"' in src
+    check("#3306·#3307·#6776·#6777·#6780·#6783 로그인 현황 표 — MAC 열 제거 · 순서 이름|IP|기기·브라우저|접속시간|끊긴 시간 · 세션 해시 배지(#6123) 없음 · 세션이 끊긴 시간 가운데 정렬(ctr) · '접속 중' 표시 유지",
+          '<th class="ctr" data-sort="mac">MAC</th>' not in src and 'data-sort="mac">MAC</th>' not in src
+          and src.index('data-sort="name">이름</th>') < src.index('data-sort="ip">IP</th>')
+          < src.index('data-sort="ua">기기·브라우저</th>') < src.index('data-sort="started_at">접속시간</th>')
+          < src.index('data-sort="ended_at">세션이 끊긴 시간</th>')
+          and '<td class="ctr auth-dev"' in src and '<td class="auth-started"' in src and '<td class="ctr auth-ended"' in src
+          and "auth-cid" not in src and "client_tag" not in src.split("function paintAuthSessions")[1][:7000]
           and "#authSessionsTable th.ctr,#authSessionsTable td.ctr{text-align:center}" in src
-          and "#authSessionsTable td.auth-mac,#authSessionsTable td.auth-ended{white-space:nowrap;overflow:hidden;text-overflow:ellipsis" in src
+          and "#authSessionsTable td.auth-ended{white-space:normal;overflow:visible;text-overflow:clip;max-width:none}" in src
+          and "#staffLogTable th:nth-child(5),#staffLogTable td:nth-child(5){width:auto;white-space:normal" in src
+          and "table-layout:auto!important" in src
+          and "#authSessionsTable td.auth-dev,#staffAllowTable td.staff-dev,#staffPendingTable td.staff-dev{white-space:normal" in src
           and '접속 중</span>' in src and 'title="${esc(s.active ? "접속 중"' in src, "")
     check("#3310~#3313 범례를 차트 위(당일 종목별 표 아래·차트 바로 위)로 이동 · RSI/미체결 안내 상시 문구 제거 → ? 도움말로만",
           'class="chart-legend legend-top"' in src
@@ -961,10 +1012,10 @@ def t_ui_polish_static():
           and 'data-sort-reset="staff_allowlist"' in src and 'data-sort-reset="staff_access_log"' in src
           and 'function tsortReset(key)' in src and 'String(pos + 1) + "순위 "' in src
           and 'tsortHostStyle(key) === "ko" ? 8 : 3' in src and 'tsortToggle(host.dataset.sortKey, hs.dataset.sortCol)' in src, "")
-    check("#4918 기존 로그인 현황 표에 기기·브라우저·종료 사유 표시 통합(#4295~#4311) — MAC·세션이 끊긴 시간 헤더 유지",
+    check("#4918 기존 로그인 현황 표에 기기·브라우저·종료 사유 표시 통합(#4295~#4311) — MAC 열 제거(#6776) · 접속시간을 기기·브라우저 옆으로(#6777) · 세션이 끊긴 시간 헤더 유지",
           'data-sort="ua">기기·브라우저</th>' in src and 'authDeviceLabel' in src and 'authEndReasonLabel' in src
-          and 'data-sort="mac"' in src and '>MAC</th>' in src and 'data-sort="ended_at">세션이 끊긴 시간</th>' in src
-          and 'class="ctr auth-dev"' in src, "")
+          and 'data-sort="mac">MAC</th>' not in src and 'data-sort="ended_at">세션이 끊긴 시간</th>' in src
+          and 'data-sort="started_at">접속시간</th>' in src and 'class="ctr auth-dev"' in src, "")
 
 
 def t_strategy_edit_phase1():
@@ -1214,6 +1265,57 @@ def t_download_log_theme():
               cnt == 500 and lc["total"] == 500 and lc["items"][0]["reason"] == "r519"
               and lc["items"][-1]["reason"] == "r20",
               f"db={cnt} total={lc['total']} first={lc['items'][0]['reason']} last={lc['items'][-1]['reason']}")
+        # 8) #6773 일봉 캐시·분봉·업종/테마·수급·종목목록 등 외부 자료 수집 로그 연결
+        d2 = tempfile.mkdtemp(prefix="otk_ddlog_kinds_")
+        try:
+            kinds_seed = [
+                ("daily", "naver", "005930", "1d", "일봉 캐시 없음/만료 → 외부 API 조회 후 저장"),
+                ("minute", "kis", "005930", "1m", "분봉 캐시 만료 → 외부 API 조회 후 저장"),
+                ("supply", "kis", "005930", "20일", "수급 캐시 없음/만료 → 한투 API 조회 후 저장"),
+                ("universe", "네이버", "", "전 종목", "전 종목 목록 갱신"),
+                ("theme", "업종·테마 저장소", "", "업종·테마", "업종·테마 12개 · 21종목 연결 조회"),
+            ]
+            for kd, src_, code_, tf_, rs_ in kinds_seed:
+                dc.record_download_summary(d2, kd, source=src_, code=code_, tf=tf_, status="done",
+                                           rows=3, duration_ms=12, reason=rs_, trigger="chart")
+            dc.record_download_summary(d2, "daily", source="kis", code="000660", tf="1d", status="fail",
+                                       rows=0, duration_ms=4000, reason="일봉 외부 조회 실패: timeout", trigger="chart")
+            k_all = dc.list_download_log(d2)
+            k_labels = {it["kind"]: it["kind_label"] for it in k_all["items"]}
+            k_src_ok = all("출처 " in it["reason"] for it in k_all["items"])
+            check("#6773 외부 자료 전종 다운로드 로그 — 일봉·분봉·수급·종목목록·업종·테마 구분·라벨 · 출처·건수·소요시간·상태/실패사유 기록 · kind 필터",
+                  k_all["total"] == 6 and all(it["ts"] and it["rows"] >= 0 and it["duration_ms"] >= 0 for it in k_all["items"])
+                  and k_labels.get("daily") == "일봉" and k_labels.get("minute") == "분봉"
+                  and k_labels.get("supply") == "수급" and k_labels.get("universe") == "종목목록"
+                  and k_labels.get("theme") == "업종·테마" and k_src_ok
+                  and dc.list_download_log(d2, kind="supply")["total"] == 1
+                  and dc.list_download_log(d2, kind="daily", status="fail")["total"] == 1
+                  and dc.list_download_log(d2, kind="daily", status="fail")["items"][0]["status_label"] == "실패"
+                  and "timeout" in dc.list_download_log(d2, kind="daily", status="fail")["items"][0]["reason"]
+                  and "출처 kis" in dc.list_download_log(d2, kind="daily", status="fail")["items"][0]["reason"],
+                  f"labels={k_labels}")
+            # 도배 방지 — 같은 kind·code 를 min_interval_s 안에 다시 기록하면 건너뛴다
+            n_a = dc.record_download_summary(d2, "theme", source="업종·테마 저장소", code="NEWTH",
+                                             tf="업종·테마", status="done", rows=21, reason="조회", min_interval_s=600)
+            n_b = dc.record_download_summary(d2, "theme", source="업종·테마 저장소", code="NEWTH",
+                                             tf="업종·테마", status="done", rows=21, reason="조회", min_interval_s=600)
+            check("#6773 다운로드 로그 도배 방지 — min_interval_s 안 같은 구분·종목의 반복 기록은 건너뜀(요청/배치 단위 요약)",
+                  n_a == 1 and n_b == 0, f"{n_a}/{n_b}")
+            # 업종·테마 최초 적재 시 자동 분류 시드가 로그로 남는다
+            d3 = tempfile.mkdtemp(prefix="otk_ddlog_theme_")
+            try:
+                dc.ensure_schema(dc.cache_db_path(d3))    # 시세 저장소가 있는 상태에서 업종·테마 최초 적재
+                dc.list_themes(d3)
+                kth = dc.list_download_log(d3, kind="theme")
+                check("#6773 업종·테마 자동 분류 최초 적재 — 다운로드 로그(업종·테마 · 내장 자동 분류 · 12종·21종목) 기록",
+                      kth["total"] == 1 and kth["items"][0]["kind_label"] == "업종·테마"
+                      and "출처 내장 자동 분류" in kth["items"][0]["reason"]
+                      and kth["items"][0]["rows"] == 21 and "12종" in kth["items"][0]["reason"],
+                      str(kth["items"][:1])[:160])
+            finally:
+                shutil.rmtree(d3, ignore_errors=True)
+        finally:
+            shutil.rmtree(d2, ignore_errors=True)
         check("데이터 다운로드 로그 — 읽기 전용(수정·삭제 함수 없음 · mode=ro 조회만 제공)",
               not any(hasattr(dc, n) for n in ("update_download_log", "delete_download_log", "edit_download_log", "clear_download_log"))
               and "?mode=ro" in open(os.path.join(HERE, "data_collector.py"), encoding="utf-8").read()
@@ -2475,17 +2577,16 @@ def t_pr42_fixes():
     import web_dashboard as wd
     import rule_engine as re_
 
-    # 1) 로그인 현황 표 — 열 순서(이름|IP|MAC|기기·브라우저|접속시간|세션이 끊긴 시간) + MAC 에 발급 키 식별자
-    check("#6702·#6704·#6707 로그인 현황 표 열 순서 — 이름 | IP | MAC | 기기·브라우저 | 접속시간 | 세션이 끊긴 시간",
-          '<thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac"' in src
-          and '<th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>' in src
-          and src.index('data-sort="name">이름</th>') < src.index('data-sort="ip">IP</th>') < src.index('data-sort="mac"')
-          and src.index('data-sort="mac"') < src.index('data-sort="ua">기기·브라우저</th>') < src.index('data-sort="started_at">접속시간</th>') < src.index('data-sort="ended_at">세션이 끊긴 시간</th>'), "")
-    check("#6707 MAC 칸 — 발급된 접속 세션 키 식별자(앞 8자리 key_) · staff_access 허용목록 id 참고 · 원문 쿠키/해시는 노출하지 않음",
+    # 1) 로그인 현황 표 — 최종 기준(#6776·#6777·#6780·#6783, PR #43): 이름|IP|기기·브라우저|접속시간|세션이 끊긴 시간(MAC 열 제거)
+    check("#6702·#6704·#6707·#6776·#6777 로그인 현황 표 열 순서 — 이름 | IP | 기기·브라우저 | 접속시간 | 세션이 끊긴 시간(MAC 열 없음)",
+          '<thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>' in src
+          and 'data-sort="mac">MAC</th>' not in src and 'class="ctr auth-mac"' not in src
+          and src.index('data-sort="name">이름</th>') < src.index('data-sort="ip">IP</th>')
+          < src.index('data-sort="ua">기기·브라우저</th>') < src.index('data-sort="started_at">접속시간</th>') < src.index('data-sort="ended_at">세션이 끊긴 시간</th>'), "")
+    check("#6707 MAC 키 식별자(화면에서는 제거 #6776) — 세션 응답의 접속 키 식별자(앞 8자리 key_) · staff_access 허용목록 id 참고 · 원문 쿠키/해시는 노출하지 않음",
           '"key_" + sid[:8]' in src and 'mac_title' in src and 'staff_alw' in src
           and 'auth.sessions.page(limit=limit, offset=offset)' in src
-          and 'session_hash' not in src.split('elif path == "/api/auth/sessions":')[1].split('elif path == "/api/auth/activity":')[0]
-          and '<td class="ctr auth-mac" title="${esc(s.mac_title || (s.mac || "—"))}">${esc(s.mac || "—")}</td>' in src, "")
+          and 'session_hash' not in src.split('elif path == "/api/auth/sessions":')[1].split('elif path == "/api/auth/activity":')[0], "")
     # 실제 세션 응답 — dash_auth 세션 sid 로 key_ 식별자가 붙는지(핸들러 로직과 같은 규칙)
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="otk_v205_pr42_")
@@ -2532,6 +2633,11 @@ def t_pr42_fixes():
     check("#6729·#6730 전략 칸 왼쪽 레일 자리까지 확장 — #stratBox margin-left:-71px · width:calc(100% + 71px) · 왼쪽 컬럼 넘침 허용",
           '.hts-grid>.col-left{overflow:visible}' in src
           and '#page-main #stratBox{position:relative;z-index:5;margin-left:-71px;width:calc(100% + 71px)}' in src, "")
+    check("#6890·#6896 접속용 API 키 — 제목 옆 '접속 인증 준비 중' 안내 배지 · 아직 키로 로그인할 수 없다는 안내 문구 · 배지 스타일",
+          'id="staffApiKeyPrep"' in src and '접속 인증 준비 중' in src
+          and '발급한 키로 바로 로그인하는 접속 인증은 다음 업데이트에서 연결됩니다' in src
+          and '이 키로 로그인하는 접속 인증은 아직 연결되지 않았습니다' in src
+          and '.staff-key-prep{' in src, "")
 
     # 6) 백필 — 저장된 0줄 프리셋은 채우고, 1줄 이상(사용자 편집)은 절대 덮어쓰지 않는다
     d = tempfile.mkdtemp(prefix="otk_v205_pr42bf_")

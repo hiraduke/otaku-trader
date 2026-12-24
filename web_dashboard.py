@@ -2420,8 +2420,12 @@ class MarketData:
         if rows and (time.time() - float(fetched or 0)) < max_age_s:
             raw, source, at, stale, warn = rows, "cache", cache.get("fetched_at", ""), False, ""
         else:
+            _t0 = time.time()
+            _attempted = False
             try:
-                got = self.api().minute(code)
+                api = self.api()
+                _attempted = True
+                got = api.minute(code)
                 if not got:
                     raise MarketUnavailable(f"{code} 분봉이 비어 있습니다.")
                 raw = [{"d": str(b["date"]), "o": _float(b.get("o")), "h": _float(b.get("h")),
@@ -2431,8 +2435,18 @@ class MarketData:
                 write_json_atomic(path, {"code": code, "fetched_at": at,
                                          "fetched_at_ts": time.time(), "rows": raw})
                 source, stale, warn = self.source_label(), False, ""
+                if data_collector is not None:      # #6773 분봉 외부 조회 다운로드 로그
+                    data_collector.record_download_summary(
+                        self.data_dir, "minute", source=self.source_label(), code=code, tf="1m",
+                        status="done", rows=len(raw), duration_ms=int(round((time.time() - _t0) * 1000)),
+                        reason=f"분봉 캐시 만료 → 외부 API 조회 후 저장 ({len(raw)}봉)", trigger="chart")
             except Exception as e:
                 msg = str(e) or type(e).__name__
+                if _attempted and data_collector is not None:
+                    data_collector.record_download_summary(
+                        self.data_dir, "minute", source=self.source_label(), code=code, tf="1m",
+                        status="fail", rows=0, duration_ms=int(round((time.time() - _t0) * 1000)),
+                        reason=f"분봉 외부 조회 실패: {msg}", trigger="chart")
                 if rows:
                     raw, source, at, stale, warn = rows, "cache", cache.get("fetched_at", ""), True, msg
                 else:
@@ -2470,8 +2484,11 @@ class MarketData:
                 fresh = False
         if fresh:
             return bars[-days:], "cache", fetched_at, False, ""
+        _t0 = time.time()
+        _attempted = False
         try:
             api = self.api()
+            _attempted = True
             # 한 번에 받는 기간(달력일). 실제 API는 한 번에 100봉 남짓이라 여러 번 이어 받는다.
             window = 160
             got, end = [], date.today()
@@ -2499,9 +2516,19 @@ class MarketData:
             if not got:
                 raise MarketUnavailable(f"{code} 일봉이 비어 있습니다.")
             write_json_atomic(path, {"code": code, "fetched_at": now_str(), "bars": got[-CHART_BARS:]})
+            if data_collector is not None:      # #6773 일봉 캐시 외부 조회 다운로드 로그
+                data_collector.record_download_summary(
+                    self.data_dir, "daily", source=self.source_label(), code=code, tf="1d",
+                    status="done", rows=len(got), duration_ms=int(round((time.time() - _t0) * 1000)),
+                    reason=f"일봉 캐시 없음/만료 → 외부 API 조회 후 저장 ({len(got)}봉)", trigger="chart")
             return got[-days:], self.source_label(), now_str(), False, ""
         except Exception as e:
             msg = str(e) or type(e).__name__
+            if _attempted and data_collector is not None:
+                data_collector.record_download_summary(
+                    self.data_dir, "daily", source=self.source_label(), code=code, tf="1d",
+                    status="fail", rows=0, duration_ms=int(round((time.time() - _t0) * 1000)),
+                    reason=f"일봉 외부 조회 실패: {msg}", trigger="chart")
             if bars:
                 return bars[-days:], "cache", fetched_at, True, msg
             raise MarketUnavailable(f"일봉을 가져오지 못했습니다: {msg}")
@@ -2667,13 +2694,27 @@ class MarketData:
                     return rows, "cache", fetched_at, False, ""
             except ValueError:
                 pass
+        _t0 = time.time()
+        _attempted = False
         try:
-            got = self.api().investor(code, days)
+            api = self.api()
+            _attempted = True
+            got = api.investor(code, days)
             if got:
                 write_json_atomic(path, {"code": code, "fetched_at": now_str(), "rows": got})
+            if data_collector is not None:      # #6773 수급(외국인·기관) 외부 조회 다운로드 로그
+                data_collector.record_download_summary(
+                    self.data_dir, "supply", source=self.source_label(), code=code, tf=f"{int(days)}일",
+                    status="done", rows=len(got or []), duration_ms=int(round((time.time() - _t0) * 1000)),
+                    reason=f"수급 캐시 없음/만료 → 한투 API 조회 후 저장 ({len(got or [])}일)", trigger="chart")
             return got, self.source_label(), now_str(), False, ""
         except Exception as e:
             msg = str(e) or type(e).__name__
+            if _attempted and data_collector is not None:
+                data_collector.record_download_summary(
+                    self.data_dir, "supply", source=self.source_label(), code=code, tf=f"{int(days)}일",
+                    status="fail", rows=0, duration_ms=int(round((time.time() - _t0) * 1000)),
+                    reason=f"수급 외부 조회 실패: {msg}", trigger="chart")
             if rows:
                 return rows, "cache", fetched_at, True, msg
             raise MarketUnavailable(f"수급 데이터를 가져오지 못했습니다: {msg}")
@@ -6417,9 +6458,26 @@ def build_collect_status(cfg, log_query=None, themes=False):
         if themes:
             try:
                 st["themes"] = data_collector.list_themes(cfg["data_dir"])
+                # #6773: 업종·테마 자료 조회도 다운로드 로그에 남긴다(같은 조회 10분 도배 방지)
+                try:
+                    _trows = sum(len(t.get("codes") or []) for t in st["themes"])
+                    data_collector.record_download_summary(
+                        cfg["data_dir"], "theme", source="업종·테마 저장소", tf="업종·테마",
+                        status="done", rows=_trows, duration_ms=0,
+                        reason=f"업종·테마 {len(st['themes'])}개 · {_trows}종목 연결 조회",
+                        trigger="view", min_interval_s=600)
+                except Exception:
+                    pass
             except Exception as e:
                 st["themes"] = []
                 st["themes_error"] = f"{type(e).__name__}: {e}"
+                try:
+                    data_collector.record_download_summary(
+                        cfg["data_dir"], "theme", source="업종·테마 저장소", tf="업종·테마",
+                        status="fail", rows=0, duration_ms=0,
+                        reason=f"업종·테마 조회 실패: {type(e).__name__}: {e}", trigger="view")
+                except Exception:
+                    pass
     return st
 
 
@@ -6503,6 +6561,7 @@ def _refresh_master_async(data_dir):
         _SYM_MASTER["busy"] = True
 
     def work():
+        _t0 = time.time()
         try:
             if data_collector is None:
                 return
@@ -6514,8 +6573,23 @@ def _refresh_master_async(data_dir):
                 _SYM_MASTER["rows"] = rows
                 _SYM_MASTER["at"] = time.time()
                 _SYM_MASTER["err"] = ""
+                try:      # #6773 종목목록(전 종목) 외부 조회 다운로드 로그
+                    data_collector.record_download_summary(
+                        data_dir, "universe", source="네이버", tf="전 종목", status="done",
+                        rows=len(rows), duration_ms=int(round((time.time() - _t0) * 1000)),
+                        reason=f"전 종목 목록 갱신 ({len(rows)}종목)", trigger="auto")
+                except Exception:
+                    pass
         except Exception as e:
             _SYM_MASTER["err"] = str(e) or type(e).__name__
+            try:
+                if data_collector is not None:
+                    data_collector.record_download_summary(
+                        data_dir, "universe", source="네이버", tf="전 종목", status="fail",
+                        rows=0, duration_ms=int(round((time.time() - _t0) * 1000)),
+                        reason=f"전 종목 목록 조회 실패: {_SYM_MASTER['err']}", trigger="auto")
+            except Exception:
+                pass
         finally:
             _SYM_MASTER["busy"] = False
 
@@ -7543,12 +7617,15 @@ tr.blocked td{color:#c8b0b8}
 .ddlog-q{height:22px;padding:1px 5px;font-size:10.5px;width:150px;min-width:90px}
 .ddlog-sort-hint{font-size:10px;color:#8fa3b8;white-space:nowrap}
 .ddlog-wrap{overflow-x:auto;border:1px solid #3d4a5b;border-radius:4px;background:#0e1318}
-table.ddlog-table{width:100%;min-width:720px;table-layout:auto;font-size:10px;border:0}
+/* #6795·#6796·#6798 다운로드 로그 — 짧은 칸은 내용 폭, 남는 폭은 전부 사유(내용) 칸에 · 좁으면 말줄임 대신 두 줄 줄바꿈 */
+table.ddlog-table{width:100%;table-layout:auto;font-size:10px;border:0}
 table.ddlog-table th,table.ddlog-table td{padding:3px 4px;font-size:10px;vertical-align:middle}
 table.ddlog-table thead th{font-size:9.5px;padding:4px 4px;white-space:nowrap}
-table.ddlog-table td.dd-reason{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-table.ddlog-table td.dd-name{max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.ddlog-table th:not(:last-child),table.ddlog-table td:not(:last-child){width:1%;white-space:nowrap;overflow:visible;text-overflow:clip}
+table.ddlog-table td.dd-reason{width:auto;max-width:none;min-width:150px;overflow:visible;text-overflow:clip;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.35}
+table.ddlog-table td.dd-name{max-width:96px;overflow:visible;text-overflow:clip;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.25}
 table.ddlog-table td.dd-tf{white-space:normal;word-break:break-all;max-width:64px;line-height:1.25}
+table.ddlog-table td.dd-ts{line-height:1.25}
 table.ddlog-table td.dd-ts{white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.25}
 table.ddlog-table td.dd-ts .dd-d,table.ddlog-table td.dd-ts .dd-t{display:block}
 table.ddlog-table td.dd-num{text-align:right;font-variant-numeric:tabular-nums}
@@ -8490,7 +8567,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .auth-table-wrap table{margin:0}
 #authSessionsBody tr{cursor:pointer}
 #authSessionsBody tr.sel{background:#1e2a3a;box-shadow:inset 3px 0 0 #6b98c9}
-.auth-cid{display:inline-block;margin-left:4px;padding:0 4px;border:1px solid var(--line2);border-radius:3px;font-size:10px;color:#8fb6de;font-variant-numeric:tabular-nums}
+/* #6780·#6783: 이름 칸에는 이름만 — 4자리 세션 해시 배지 없음(내부 식별자 data-sid·title 로만 유지) */
 .auth-activity{margin-top:6px}
 /* #2889·#2912 하단 상태바 1줄 고정 — 차트 범례·잔고 가림 방지 */
 .statusbar{height:26px;max-height:26px;padding:2px 10px;flex-wrap:nowrap}
@@ -8513,15 +8590,67 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .rsi-handle[hidden]{display:none!important}
 
 
-/* #3306·#3307 로그인 현황 — MAC · 세션이 끊긴 시간 열 가운데 정렬 (긴 값 1줄 · title 툴팁) */
+/* #3306·#3307·#6776·#6777 로그인 현황 — MAC 열 제거 · 접속시간을 기기·브라우저 옆으로 · 세션이 끊긴 시간 가운데 정렬 */
 #authSessionsTable th.ctr,#authSessionsTable td.ctr{text-align:center}
-#authSessionsTable td.auth-mac,#authSessionsTable td.auth-ended{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+#authSessionsTable td.auth-ended{white-space:normal;overflow:visible;text-overflow:clip;max-width:none}
 #authSessionsTable td.auth-ended span{white-space:nowrap}
+#authSessionsTable td.auth-dev,#staffAllowTable td.staff-dev,#staffPendingTable td.staff-dev{white-space:normal;word-break:keep-all;line-height:1.3;text-overflow:clip}
+#authSessionsTable td.auth-started{white-space:nowrap;overflow:visible;text-overflow:clip;font-variant-numeric:tabular-nums}
 /* #4918 직원 접속 인증 — 승인 대기 · 허용목록 · 읽기 전용 접속로그 (좌우 2단 왼쪽 열) */
 .staff-sort-hint{font-size:10.5px;color:#8fa3b8;white-space:nowrap}
 #staffAllowTable th,#staffLogTable th,#staffPendingTable th{white-space:nowrap}
 #staffAllowTable td,#staffLogTable td,#staffPendingTable td{font-size:12px;vertical-align:middle}
 #staffAllowTable th.no-sort,#staffPendingTable th.no-sort{cursor:default}
+#staffAllowTable td.staff-dt,#staffPendingTable td.staff-dt,#staffApiKeyTable td.staff-dt{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25;font-variant-numeric:tabular-nums}
+.staff-dt .staff-d,.staff-dt .staff-t{display:block;white-space:nowrap}
+.staff-dt .staff-t{color:#9fb0c2;font-size:11px}
+#staffAllowTable td.staff-ip,#staffPendingTable td.staff-ip{white-space:nowrap;overflow:visible;text-overflow:clip;font-variant-numeric:tabular-nums}
+.staff-key-mask{font-family:Consolas,'Courier New',monospace;letter-spacing:.2px;white-space:nowrap;overflow:visible;text-overflow:clip}
+/* #6890·#6896 접속용 API 키 — 발급한 키로 바로 로그인된다고 오해하지 않게 '접속 인증 준비 중' 안내 배지 */
+.staff-key-prep{display:inline-block;margin-left:4px;padding:0 5px;border-radius:3px;font-size:10.5px;line-height:1.55;font-weight:600;color:#ffd98a;background:#2a2414;border:1px solid #6b5a2a;white-space:nowrap;vertical-align:middle;cursor:help}
+#staffApiKeyTable tr.revoked td{color:#7c8794}
+/* #6795·#6796·#6798·#6799 표 칸 너비 내용 맞춤 — 짧은 칸은 글자 길이에 맞춰 좁히고, 남는 폭은 내용(또는 줄바꿈 가능한) 칸에 몰아 준다.
+   좁은 화면에서는 말줄임(…) 대신 두 줄로 줄바꿈해 끝까지 보이게 한다. */
+#staffLogTable,#staffAllowTable,#staffPendingTable,#staffApiKeyTable,#authSessionsTable,#authActivityTable{table-layout:auto!important;width:100%}
+#staffLogTable th,#staffLogTable td,#staffAllowTable th,#staffAllowTable td,#staffPendingTable th,#staffPendingTable td,
+#staffApiKeyTable th,#staffApiKeyTable td,#authSessionsTable th,#authSessionsTable td,#authActivityTable th,#authActivityTable td{overflow:visible;text-overflow:clip}
+/* 접속로그 — 시각·구분·이름·IP 는 내용 폭 / 내용 칸이 남는 폭 전부(좁으면 줄바꿈) */
+#staffLogTable th:nth-child(1),#staffLogTable td:nth-child(1),
+#staffLogTable th:nth-child(2),#staffLogTable td:nth-child(2),
+#staffLogTable th:nth-child(3),#staffLogTable td:nth-child(3),
+#staffLogTable th:nth-child(4),#staffLogTable td:nth-child(4){width:1%;white-space:nowrap}
+#staffLogTable th:nth-child(5),#staffLogTable td:nth-child(5){width:auto;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.35;min-width:170px}
+/* 로그인 현황 — 이름·IP·접속시간 은 내용 폭 / 기기·브라우저·끊긴 시간은 남는 폭(줄바꿈) */
+#authSessionsTable th:nth-child(1),#authSessionsTable td:nth-child(1),
+#authSessionsTable th:nth-child(2),#authSessionsTable td:nth-child(2),
+#authSessionsTable th:nth-child(4),#authSessionsTable td:nth-child(4){width:1%;white-space:nowrap}
+#authSessionsTable th:nth-child(3),#authSessionsTable td:nth-child(3),
+#authSessionsTable th:nth-child(5),#authSessionsTable td:nth-child(5){width:auto;white-space:normal;word-break:keep-all;min-width:92px}
+/* 허용목록 — 날짜·상태·IP·관리 는 내용 폭 / 기기·브라우저가 남는 폭(줄바꿈) */
+#staffAllowTable th:nth-child(1),#staffAllowTable td:nth-child(1),
+#staffAllowTable th:nth-child(2),#staffAllowTable td:nth-child(2),
+#staffAllowTable th:nth-child(3),#staffAllowTable td:nth-child(3),
+#staffAllowTable th:nth-child(4),#staffAllowTable td:nth-child(4),
+#staffAllowTable th:nth-child(5),#staffAllowTable td:nth-child(5),
+#staffAllowTable th:nth-child(7),#staffAllowTable td:nth-child(7),
+#staffAllowTable th:nth-child(8),#staffAllowTable td:nth-child(8){width:1%;white-space:nowrap}
+#staffAllowTable th:nth-child(6),#staffAllowTable td:nth-child(6){width:auto;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;min-width:92px}
+/* 승인 대기 — 이름·IP·시각·기기 는 내용 폭 / 승인 입력 칸이 남는 폭(줄바꿈) */
+#staffPendingTable th:nth-child(1),#staffPendingTable td:nth-child(1),
+#staffPendingTable th:nth-child(2),#staffPendingTable td:nth-child(2),
+#staffPendingTable th:nth-child(3),#staffPendingTable td:nth-child(3),
+#staffPendingTable th:nth-child(4),#staffPendingTable td:nth-child(4){width:1%;white-space:nowrap}
+#staffPendingTable th:nth-child(5),#staffPendingTable td:nth-child(5){width:auto}
+#staffPendingTable td.staff-approve-cell{min-width:310px}
+/* API 키 — 마스킹 칸만 남는 폭 */
+#staffApiKeyTable th,#staffApiKeyTable td{width:1%;white-space:nowrap}
+#staffApiKeyTable th:nth-child(2),#staffApiKeyTable td:nth-child(2){width:auto}
+/* 세부 행위 로그 — 누른 버튼/동작 칸이 남는 폭(줄바꿈) */
+#authActivityTable th:nth-child(1),#authActivityTable td:nth-child(1),
+#authActivityTable th:nth-child(2),#authActivityTable td:nth-child(2),
+#authActivityTable th:nth-child(3),#authActivityTable td:nth-child(3),
+#authActivityTable th:nth-child(5),#authActivityTable td:nth-child(5){width:1%;white-space:nowrap}
+#authActivityTable th:nth-child(4),#authActivityTable td:nth-child(4){width:auto;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.35}
 .staff-approve-cell{display:flex;flex-wrap:wrap;gap:2px;align-items:center}
 .staff-approve-cell input[type=datetime-local]{font-size:11px;padding:1px 3px;background:#0e1318;border:1px solid #2b3644;border-radius:3px;color:#d8dee6;min-width:0;width:146px}
 .staff-state{display:inline-block;padding:0 5px;border-radius:8px;font-size:10.5px;border:1px solid #2b3644;color:#b9c5d2}
@@ -8534,6 +8663,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .staff-event.ev-삭제{color:#e39aa4;border-color:#6a3a44}
 .staff-event.ev-접속성공{color:#9ff0cf}
 .staff-event.ev-접속실패{color:#e39aa4}
+.staff-event.ev-키발급{color:#a9cdf0;border-color:#3d5670}
+.staff-event.ev-키폐기{color:#e6d19a;border-color:#6a5a2a}
 .auth-reason{font-size:10.5px;color:#9aa5b1}
 /* #3310~#3313 범례를 차트 위(지표바 아래·차트 바로 위)로 이동 — 차트 하단 공간 확보 · #3317 위쪽 전략·지표 줄과 얇은 구분선으로 구분 */
 .chart-legend.legend-top{flex:0 0 auto;padding:2px 5px 2px;border:0;border-top:1px solid var(--line2);margin-top:1px}
@@ -10072,18 +10203,19 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       </div>
       <!-- #4928~#4934: 데이터 다운로드 로그(읽기 전용) · #5164 1: 업종·테마 관리 -->
       <div class="collect-box ddlog-box" id="downloadLogBox">
-        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">관심종목 수집/야간 전 종목 백업이 이 PC의 시세 저장소에 저장된 기록</span></div>
+        <div class="grp"><span class="grp-t">데이터 다운로드 로그</span> <span class="sub">관심종목 수집 · 야간 전 종목 백업 · 일봉 캐시 · 분봉 · 업종·테마 · 수급 · 종목목록 등 외부 자료 수집 기록</span></div>
         <div class="ddlog-ro" id="ddlogReadOnly"><b>읽기 전용 · 최근 500건</b><span>보기 전용이라 수정·삭제 버튼이 없습니다 · 기록은 최근 500건만 보존하고 오래된 것부터 자동 삭제합니다</span></div>
         <p class="keys-note ddlog-note">
           <span>· <b>관심종목 수집</b>: 관심종목의 일봉(1d)·분봉(1m·5m)을 네이버 공개 시세 우선 + 한투 API 보완으로 받아 <b>이 PC의 시세 저장소</b>에 저장합니다.</span>
           <span>· <b>야간 전 종목 백업</b>: 코스피·코스닥 전 종목의 1d·1m·5m·60m·NXT를 속도 제한을 지켜 이어서 저장합니다.</span>
-          <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>건너뜀</b>(캐시) 상태에 <b>이미 받음</b> 배지를 붙여 기록합니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
+          <span>· <b>일봉 캐시 · 분봉 · 수급</b>: 차트·수급을 캐시에서 꺼내지 못해 외부 API에서 가져올 때, <b>업종·테마</b>: 업종·테마 자료를 불러올 때, <b>종목목록</b>: 전 종목 목록을 갱신할 때마다 일시·구분·출처·건수·소요시간·상태/실패사유를 함께 기록합니다(같은 조회는 묶어 도배하지 않음).</span>
+          <span>· 이미 받은 봉을 다시 요청해 새 봉이 없으면 <b>건너뜀</b>(캐시) 상태에 <b>이미 받음</b> 배지를 붙여 기록합니다. 사유 앞에는 <b>출처</b>가 붙습니다. 이 표는 읽기 전용이라 수정·삭제 기능이 없습니다.</span>
           <span>· <b>이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.</b> 업데이트 전에 끝난 수집·백업은 이 기록에 남아 있지 않습니다.</span>
         </p>
         <div class="ddlog-bar">
           <span class="ddlog-lab">구분</span>
           <span class="seg mini" id="ddlogKind" role="group" aria-label="구분 필터">
-            <button data-v="" class="on">전체</button><button data-v="watchlist">관심종목</button><button data-v="nightly">야간백업</button>
+            <button data-v="" class="on">전체</button><button data-v="watchlist">관심종목</button><button data-v="nightly">야간백업</button><button data-v="daily">일봉</button><button data-v="minute">분봉</button><button data-v="theme">업종·테마</button><button data-v="supply">수급</button><button data-v="universe">종목목록</button>
           </span>
           <span class="ddlog-lab">상태</span>
           <span class="seg mini" id="ddlogStatus" role="group" aria-label="상태 필터">
@@ -10165,8 +10297,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           </div>
           <div class="table-wrap auth-table-wrap">
             <table class="dt sortable" id="authSessionsTable" data-sort-key="auth_sessions">
-              <thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="mac" title="MAC 대신 이 프로그램이 발급한 접속 키(세션) 식별자 앞 8자리를 표시합니다 — 키·쿠키 원문은 표시하지 않습니다">MAC</th><th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
-              <tbody id="authSessionsBody"><tr class="empty-row"><td colspan="6">로그인 현황을 불러오는 중…</td></tr></tbody>
+              <thead><tr><th data-sort="name">이름</th><th data-sort="ip">IP</th><th class="ctr" data-sort="ua">기기·브라우저</th><th data-sort="started_at">접속시간</th><th class="ctr" data-sort="ended_at">세션이 끊긴 시간</th></tr></thead>
+              <tbody id="authSessionsBody"><tr class="empty-row"><td colspan="5">로그인 현황을 불러오는 중…</td></tr></tbody>
             </table>
           </div>
           <div class="auth-more-row">
@@ -10188,7 +10320,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           </div>
         </div>
         <div class="gbox" id="staffInviteBox">
-          <div class="grp">직원 접속 인증 · 1회용 초대 링크 <span class="sub">직원별 1회용 링크를 만들고, 링크를 열면 승인 대기로 등록됩니다 (링크 원문은 만든 직후 한 번만 표시)</span></div>
+          <div class="grp">직원 접속 인증 · 1회용 초대 링크 <span class="sub">직원별 1회용 링크를 만들고, 링크 화면에서 [승인 요청]을 눌러야 승인 대기로 등록됩니다 (링크 원문은 만든 직후 한 번만 표시)</span></div>
           <div class="collect-row">
             <label for="staffInviteName">직원 이름</label>
             <input type="text" id="staffInviteName" maxlength="20" placeholder="예: 벼리" autocomplete="off" style="width:130px">
@@ -10200,8 +10332,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <input type="text" id="staffInviteLink" readonly autocomplete="off" spellcheck="false" style="flex:1;min-width:0">
             <button class="btn ghost xs" id="btnStaffInviteCopy" title="1회용 초대 링크를 복사합니다">복사</button>
           </div>
-          <p class="keys-note"><span>· 링크를 연다고 바로 들어가지는 않습니다. 열면 승인 대기로 표시되고, 대표님이 시작~종료 일시를 정해 승인해야 그 브라우저에서 접속할 수 있습니다.</span>
-            <span>· 외부 접속 통로가 켜져 있으면 그 외부 주소로 링크를 만듭니다. 링크는 1회용이라 두 번째로 열면 차단되고, 인증 키를 주소 뒤 ?… 에 붙이지 않습니다.</span></p>
+          <p class="keys-note"><span>· 링크를 연다고 바로 들어가거나 링크가 소모되지 않습니다. 열면 초대 확인 화면이 뜨고, [승인 요청] 버튼을 눌러야 승인 대기로 등록됩니다(메신저 미리보기·새로고침 같은 GET/HEAD 조회로는 소모되지 않음).</span>
+            <span>· 대표님이 시작~종료 일시를 정해 승인해야 그 브라우저에서 접속할 수 있습니다. 1회용 링크는 승인 요청을 한 번 제출하면 다시 쓸 수 없고, 인증 키를 주소 뒤 ?… 에 붙이지 않습니다.</span></p>
         </div>
         <div class="gbox" id="staffPendingBox">
           <div class="grp">승인 대기 <span class="sub" id="staffPendingCount">0건</span>
@@ -10244,6 +10376,29 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <tbody id="staffLogBody"><tr class="empty-row"><td colspan="5">접속 기록이 없습니다.</td></tr></tbody>
             </table>
           </div>
+        </div>
+        <div class="gbox" id="staffApiKeyBox">
+          <div class="grp">접속용 API 키 <span class="staff-key-prep" id="staffApiKeyPrep" title="지금은 키 발급·마스킹 표시·폐기·기록까지만 동작합니다 — 발급한 키로 바로 로그인하는 접속 인증은 다음 업데이트에서 연결됩니다.">접속 인증 준비 중</span> <span class="sub">자체 발급 키 — 원문은 발급 직후 한 번만 표시 · 이후에는 마스킹만 표시 · 폐기하면 즉시 무효</span></div>
+          <div class="collect-row">
+            <label for="staffApiKeyLabel">키 이름</label>
+            <input type="text" id="staffApiKeyLabel" maxlength="20" placeholder="예: 키링 노트북" autocomplete="off" style="width:150px">
+            <button class="btn primary xs" id="btnStaffApiKeyIssue" title="접속용 API 키를 새로 발급합니다 (원문은 지금 한 번만 표시)">API 키 발급</button>
+            <span class="msg rule-msg" id="staffApiKeyMsg"></span>
+          </div>
+          <div class="collect-row" id="staffApiKeyNewRow" hidden>
+            <label for="staffApiKeyValue">새 API 키</label>
+            <input type="text" id="staffApiKeyValue" readonly autocomplete="off" spellcheck="false" style="flex:1;min-width:0" title="API 키 원문은 발급 직후 지금 한 번만 표시됩니다 — 복사한 뒤 닫아 주세요">
+            <button class="btn ghost xs" id="btnStaffApiKeyCopy" title="새 API 키를 복사합니다">복사</button>
+          </div>
+          <div class="table-wrap auth-table-wrap">
+            <table class="dt sortable" id="staffApiKeyTable" data-sort-key="staff_api_keys" data-sort-rank="ko">
+              <thead><tr><th data-sort="label">이름</th><th data-sort="masked">API 키 (마스킹)</th><th data-sort="created_at">발급 시각</th><th data-sort="last_used_at">마지막 사용</th><th class="ctr no-sort" data-nosort="1">폐기</th></tr></thead>
+              <tbody id="staffApiKeyBody"><tr class="empty-row"><td colspan="5">발급한 접속용 API 키가 없습니다.</td></tr></tbody>
+            </table>
+          </div>
+          <p class="keys-note"><span>· 발급 직후 [새 API 키] 칸에 원문이 한 번만 표시됩니다. 그 뒤 화면·응답·저장소에는 마스킹(앞 10자…끝 4자리)과 해시만 남습니다.</span>
+            <span>· <b>접속 인증 준비 중</b> — 지금 발급한 키는 발급·표시(마스킹)·폐기·기록까지만 동작하며, 이 키로 로그인하는 접속 인증은 아직 연결되지 않았습니다(다음 업데이트에서 연결).</span>
+            <span>· 폐기하면 그 키는 즉시 무효가 되며 되돌릴 수 없습니다. 폐기 기록은 접속로그에 남습니다.</span></p>
         </div>
         </div>
         <div class="sec-col sec-right">
@@ -18882,7 +19037,11 @@ async function saveNightly(msg){
 
 /* ---------- #4928~#4934 데이터 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 ---------- */
 const DDLOG = {items: [], themes: [], filter: {kind: "", status: "", q: ""}, themeEdit: "", loaded: false, loadedAt: "", busy: false};
-function ddlogKindLabel(k){ return k === "nightly" ? "야간백업" : (k === "watchlist" ? "관심종목" : String(k || "")); }
+function ddlogKindLabel(k){
+  const m = {nightly: "야간백업", watchlist: "관심종목", daily: "일봉", minute: "분봉",
+             theme: "업종·테마", supply: "수급", universe: "종목목록"};
+  return m[k] || String(k || "");
+}
 function ddlogStatusLabel(s){ return s === "done" ? "완료" : (s === "skip" ? "건너뜀" : (s === "fail" ? "실패" : String(s || ""))); }
 function ddlogDurSec(ms){
   const v = Number(ms || 0);
@@ -18908,7 +19067,7 @@ function renderDownloadLog(){
   const tb = $("ddlogBody"); if (!tb) return;
   const rows = ddlogFiltered();
   if (!rows.length){
-    tb.innerHTML = `<tr class="empty-row"><td colspan="10">${(DDLOG.items || []).length ? "조건에 맞는 다운로드 기록이 없습니다." : "다운로드 기록이 없습니다. 이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다. 관심종목 수집이나 야간 전 종목 백업을 실행하면 여기에 기록됩니다."}</td></tr>`;
+    tb.innerHTML = `<tr class="empty-row"><td colspan="10">${(DDLOG.items || []).length ? "조건에 맞는 다운로드 기록이 없습니다." : "다운로드 기록이 없습니다. 이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다. 관심종목 수집·야간 전 종목 백업·차트 일봉/분봉 조회·수급 조회·업종·테마를 불러오면 여기에 기록됩니다."}</td></tr>`;
   } else {
     tb.innerHTML = rows.map(it => {
       const k = esc(it.kind || ""), st = esc(it.status || "");
@@ -19176,23 +19335,23 @@ function paintAuthSessions(r, append){
   const cnt = $("authSessionsCount");
   if (cnt) cnt.textContent = AUTH_SESS.length ? `${AUTH_SESS.length} / ${AUTH_PAGE.sess.total}건 표시 · 영구 보관 · 최신순` : "";
   if (!AUTH_SESS.length){
-    body.innerHTML = `<tr class="empty-row"><td colspan="6">로그인 기록이 없습니다.</td></tr>`;
+    body.innerHTML = `<tr class="empty-row"><td colspan="5">로그인 기록이 없습니다.</td></tr>`;
     return;
   }
-  /* #3813: 동명 배지는 지금 접속 중(active)인 세션만 기준으로 센다 — 이미 끊긴 과거 세션까지 합치지 않음 */
-  /* #4295~#4311 통합: 종료 시각/사유 · 기기·브라우저 표시 (종료 사유는 끊긴 시간 옆에 병기) */
+  /* #3813: 동명(같은 이름)은 지금 접속 중(active)인 세션만 기준으로 세어 툴팁에만 적는다 — 이름 칸에는 이름만 표시(#6780·#6783) */
+  /* #6776·#6777: MAC 열 제거 · 열 순서 이름 | IP | 기기·브라우저 | 접속시간 | 세션이 끊긴 시간 (접속시간을 기기·브라우저 바로 옆으로) */
+  /* #4295~#4311 통합: 종료 시각/사유 · 기기·브라우저 표시 (종료 사유는 끊긴 시간 옆에 병기) · 세션 해시(#6123)는 화면에 내보내지 않는다 */
   const nameCount = {}; AUTH_SESS.forEach(s => { if (s.active) nameCount[s.name] = (nameCount[s.name] || 0) + 1; });
   body.innerHTML = AUTH_SESS.map(s => {
     const same = !!(s.active && nameCount[s.name] > 1);
     const reasonTxt = !s.active && s.end_reason ? ` <span class="auth-reason" title="종료 사유">· ${esc(authEndReasonLabel(s.end_reason))}</span>` : "";
     const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : `${esc(s.ended_at || "—")}${reasonTxt}`;
-    const endedTitle = s.active ? "접속 중" : ((s.ended_at || "—") + (s.end_reason ? " · " + authEndReasonLabel(s.end_reason) : ""));
-    return `<tr data-sid="${esc(s.sid)}" data-seq="${esc(String(s.seq || ""))}" class="${s.sid === AUTH_SEL_SID ? "sel" : ""}" title="${esc(s.role || "")} · 브라우저 ${esc(s.client_id || "")}${same ? " · 같은 이름 " + nameCount[s.name] + "명" : ""}">
-      <td>${esc(s.name || "—")} <span class="auth-cid" title="같은 이름 구분용 브라우저 표식">${esc(s.client_tag || "—")}</span>${same ? ` <span class="sb sb-mn" title="같은 이름으로 동시 접속한 사람이 ${nameCount[s.name]}명입니다 — 브라우저 표식으로 구분">동명 ${nameCount[s.name]}</span>` : ""}</td>
-      <td>${esc(s.ip || "—")}</td>
-      <td class="ctr auth-mac" title="${esc(s.mac_title || (s.mac || "—"))}">${esc(s.mac || "—")}</td>
-      <td class="ctr auth-dev" title="${esc(s.ua || "—")}">${esc(authDeviceLabel(s.ua))}</td>
-      <td>${esc(s.started_at || "—")}</td>
+    const devTitle = (s.ua || "—") + (same ? ` · 같은 이름으로 동시 접속 ${nameCount[s.name]}명` : "");
+    return `<tr data-sid="${esc(s.sid)}" data-seq="${esc(String(s.seq || ""))}" class="${s.sid === AUTH_SEL_SID ? "sel" : ""}" title="${esc(s.role || "")}${same ? " · 같은 이름 " + nameCount[s.name] + "명 접속 중" : ""}">
+      <td title="${esc(s.name || "—")}">${esc(s.name || "—")}</td>
+      <td title="${esc(s.ip || "—")}">${esc(s.ip || "—")}</td>
+      <td class="ctr auth-dev" title="${esc(devTitle)}">${esc(authDeviceLabel(s.ua))}</td>
+      <td class="auth-started" title="${esc(s.started_at || "—")}">${esc(s.started_at || "—")}</td>
       <td class="ctr auth-ended" title="${esc(s.active ? "접속 중" : (s.ended_at || "—"))}">${ended}</td>
     </tr>`;
   }).join("");
@@ -19209,7 +19368,7 @@ async function loadAuthSessions(more){
     paintAuthSessions(r, !!more);
     return r;
   }
-  catch(e){ const b = $("authSessionsBody"); if (b) b.innerHTML = `<tr class="empty-row"><td colspan="6">${esc(e.message)}</td></tr>`; return null; }
+  catch(e){ const b = $("authSessionsBody"); if (b) b.innerHTML = `<tr class="empty-row"><td colspan="5">${esc(e.message)}</td></tr>`; return null; }
   finally { AUTH_PAGE.sess.loading = false; }
 }
 if ($("btnAuthSessionsMore")) $("btnAuthSessionsMore").onclick = () => loadAuthSessions(true);
@@ -19378,7 +19537,15 @@ async function saveAuthPassword(role){
 })();
 
 /* ---------- #4918 직원 접속 인증 — 1회용 초대 · 승인 대기 · 허용목록 · 읽기 전용 접속로그 (설정 → 접속관리) ---------- */
-const STAFF_ACC = {data: null, draft: {}, busy: false};
+const STAFF_ACC = {data: null, draft: {}, busy: false, again: false};
+function staffDtHtml(s){
+  /* #6790: 허용목록 날짜·기기표시 잘림(…) 완화 — 날짜와 시각을 두 줄로 나눠 보여 준다(정렬은 data-sort-value 원문 기준) */
+  const t = String(s || "").trim();
+  if (!t) return "—";
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/.exec(t);
+  if (!m) return esc(t);
+  return `<span class="staff-dt"><span class="staff-d">${esc(m[1])}</span><span class="staff-t">${esc(m[2])}</span></span>`;
+}
 function staffLocalInput(ms){
   const d = new Date(ms);
   const p = x => String(x).padStart(2, "0");
@@ -19391,22 +19558,24 @@ function staffDraftFor(req){
   }
   return STAFF_ACC.draft[req.id];
 }
-function paintStaffAccess(r){
+function paintStaffAccess(r, force){
   if (!r || !r.ok) return;
   STAFF_ACC.data = r;
-  const pbody = $("staffPendingBody"), abody = $("staffAllowBody"), lbody = $("staffLogBody");
+  const pbody = $("staffPendingBody"), abody = $("staffAllowBody"), lbody = $("staffLogBody"), kbody = $("staffApiKeyBody");
   const pending = r.pending || [];
   if ($("staffPendingCount")) $("staffPendingCount").textContent = `${pending.length}건 · 링크 ${(r.invites||[]).filter(x => x.used).length}/${(r.invites||[]).length} 사용`;
-  const editing = !!(pbody && document.activeElement && /INPUT|BUTTON/.test(document.activeElement.tagName) && pbody.contains(document.activeElement));
+  /* #6791: 승인 직후(force)에는 입력 중이어도 다시 그려서 승인 대기 행이 즉시 사라지게 한다.
+     평소 폴링에서는 날짜 입력칸(INPUT)에 커서가 있을 때만 다시 그리기를 잠시 멈춘다. */
+  const editing = !!(!force && pbody && document.activeElement && document.activeElement.tagName === "INPUT" && pbody.contains(document.activeElement));
   if (pbody && !editing){
     if (!pending.length) pbody.innerHTML = `<tr class="empty-row"><td colspan="5">승인 대기 중인 신청이 없습니다.</td></tr>`;
     else pbody.innerHTML = pending.map(p => {
       const d = staffDraftFor(p);
       return `<tr data-req="${esc(p.id)}">
         <td>${esc(p.name || "—")}</td>
-        <td>${esc(p.ip || "—")}</td>
-        <td data-sort-value="${esc(p.requested_at || "")}">${esc(p.requested_at || "—")}</td>
-        <td title="${esc(p.ua || "—")}">${esc(p.device || "—")}</td>
+        <td class="staff-ip" title="${esc(p.ip || "—")}">${esc(p.ip || "—")}</td>
+        <td class="staff-dt" data-sort-value="${esc(p.requested_at || "")}">${staffDtHtml(p.requested_at)}</td>
+        <td class="staff-dev" title="${esc(p.ua || "—")}">${esc(p.device || "—")}</td>
         <td class="staff-approve-cell no-sort">
           <input type="datetime-local" class="staff-from" data-req="${esc(p.id)}" value="${esc(d.from)}" title="승인 시작 일시(from)">
           <span>~</span>
@@ -19421,12 +19590,12 @@ function paintStaffAccess(r){
     if (!allow.length) abody.innerHTML = `<tr class="empty-row"><td colspan="8">허용된 직원이 없습니다.</td></tr>`;
     else abody.innerHTML = allow.map(a => `<tr data-alw="${esc(a.id)}">
         <td>${esc(a.name || "—")}</td>
-        <td data-sort-value="${esc(a.from || "")}">${esc(a.from || "—")}</td>
-        <td data-sort-value="${esc(a.to || "")}">${esc(a.to || "—")}</td>
+        <td class="staff-dt" data-sort-value="${esc(a.from || "")}">${staffDtHtml(a.from)}</td>
+        <td class="staff-dt" data-sort-value="${esc(a.to || "")}">${staffDtHtml(a.to)}</td>
         <td><span class="staff-state ${esc(a.state || "")}">${esc(a.state_label || "—")}</span></td>
-        <td title="${esc(a.ip || "—")}">${esc(a.last_ip || a.ip || "—")}</td>
-        <td title="${esc(a.ua || "—")}">${esc(a.device || "—")}</td>
-        <td data-sort-value="${esc(a.approved_at || "")}">${esc(a.approved_at || "—")}</td>
+        <td class="staff-ip" title="${esc(a.ip || "—")}">${esc(a.last_ip || a.ip || "—")}</td>
+        <td class="staff-dev" title="${esc(a.ua || "—")}">${esc(a.device || "—")}</td>
+        <td class="staff-dt" data-sort-value="${esc(a.approved_at || "")}">${staffDtHtml(a.approved_at)}</td>
         <td class="ctr"><button class="btn ghost xs" data-staff-delete="${esc(a.id)}" title="허용목록에서 삭제 — 즉시 차단되며 별도 차단 상태는 두지 않습니다">삭제</button></td>
       </tr>`).join("");
     try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_allowlist"); } catch(e){}
@@ -19446,13 +19615,29 @@ function paintStaffAccess(r){
     }).join("");
     try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_access_log"); } catch(e){}
   }
+  /* #6776 자체 발급 접속용 API 키 — 마스킹만 표시(원문은 발급 직후 한 번만), 폐기 칸 */
+  const keys = r.api_keys || [];
+  if (kbody){
+    if (!keys.length) kbody.innerHTML = `<tr class="empty-row"><td colspan="5">발급한 접속용 API 키가 없습니다.</td></tr>`;
+    else kbody.innerHTML = keys.map(k => `<tr data-key="${esc(k.id)}" class="${k.revoked ? "revoked" : ""}">
+        <td title="${esc(k.label || "—")}">${esc(k.label || "—")}</td>
+        <td class="staff-key-mask" title="원문 전체는 발급 직후 한 번만 표시합니다 — 이후에는 마스킹만 표시">${esc(k.masked || "—")}</td>
+        <td class="staff-dt" data-sort-value="${esc(k.created_at || "")}">${staffDtHtml(k.created_at)}</td>
+        <td class="staff-dt" data-sort-value="${esc(k.last_used_at || "")}">${staffDtHtml(k.last_used_at)}</td>
+        <td class="ctr">${k.revoked ? `<span class="staff-state expired" title="폐기 시각 ${esc(k.revoked_at || "")}">폐기됨</span>` : `<button class="btn ghost xs" data-staff-key-revoke="${esc(k.id)}" title="이 API 키를 폐기합니다 — 즉시 무효화되며 되돌릴 수 없습니다">폐기</button>`}</td>
+      </tr>`).join("");
+    try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_api_keys"); } catch(e){}
+  }
 }
-async function loadStaffAccess(){
-  if (STAFF_ACC.busy) return null;
+async function loadStaffAccess(force){
+  if (STAFF_ACC.busy){ if (force) STAFF_ACC.again = true; return null; }
   STAFF_ACC.busy = true;
-  try { const r = await api("/api/staff_access"); paintStaffAccess(r); return r; }
+  try { const r = await api("/api/staff_access"); paintStaffAccess(r, !!force); return r; }
   catch(e){ return null; }
-  finally { STAFF_ACC.busy = false; }
+  finally {
+    STAFF_ACC.busy = false;
+    if (STAFF_ACC.again){ STAFF_ACC.again = false; loadStaffAccess(true); }
+  }
 }
 async function createStaffInvite(){
   const inp = $("staffInviteName"); const name = ((inp && inp.value) || "").trim();
@@ -19483,9 +19668,40 @@ async function approveStaffRequest(reqId){
     const r = await api("/api/staff_access/approve", {method:"POST", body: JSON.stringify({request_id: reqId, from, to})});
     if (!r || !r.ok) throw new Error((r && r.error) || "승인하지 못했습니다.");
     delete STAFF_ACC.draft[reqId];
+    /* #6791: 승인 즉시 승인 대기 행을 화면에서 바로 제거 + 허용목록·접속로그 자동 재조회 */
+    try {
+      document.querySelectorAll("#staffPendingBody tr[data-req]").forEach(tr => { if (tr.dataset.req === reqId) tr.remove(); });
+      const pbody = $("staffPendingBody");
+      if (pbody && !pbody.querySelector("tr[data-req]")) pbody.innerHTML = `<tr class="empty-row"><td colspan="5">승인 대기 중인 신청이 없습니다.</td></tr>`;
+      const active = document.activeElement;
+      if (active && active.blur && active.closest && active.closest("#staffPendingBody")) active.blur();
+    } catch(e){}
     toast(`승인했습니다 — 허용목록에 추가되었습니다 (${r.entry.from} ~ ${r.entry.to})`);
-    loadStaffAccess(); loadAuthSessions();
+    await Promise.all([loadStaffAccess(true), loadAuthSessions()]);
   }catch(e){ toast(e.message || "승인하지 못했습니다.", true); }
+}
+async function issueStaffApiKey(){
+  const inp = $("staffApiKeyLabel"); const label = ((inp && inp.value) || "").trim();
+  if (!label){ toast("키 이름을 입력해 주세요.", true); return; }
+  try{
+    const r = await api("/api/staff_access/apikey", {method:"POST", body: JSON.stringify({label})});
+    if (!r || !r.ok) throw new Error((r && r.error) || "API 키를 발급하지 못했습니다.");
+    const row = $("staffApiKeyNewRow"), val = $("staffApiKeyValue"), msg = $("staffApiKeyMsg");
+    if (val) val.value = r.token || "";
+    if (row) row.hidden = false;
+    if (msg) msg.textContent = `${(r.key && r.key.label) || label} · API 키를 발급했습니다 (원문은 지금 한 번만 표시)`;
+    if (inp) inp.value = "";
+    toast("접속용 API 키를 발급했습니다 — 원문은 지금 한 번만 표시됩니다.");
+    loadStaffAccess(true);
+  }catch(e){ toast(e.message || "API 키를 발급하지 못했습니다.", true); }
+}
+async function revokeStaffApiKey(keyId){
+  try{
+    const r = await api("/api/staff_access/apikey/revoke", {method:"POST", body: JSON.stringify({id: keyId})});
+    if (!r || !r.ok) throw new Error((r && r.error) || "API 키를 폐기하지 못했습니다.");
+    toast(`API 키를 폐기했습니다 — ${(r.key && r.key.label) || ""} 즉시 무효가 됩니다.`);
+    loadStaffAccess(true);
+  }catch(e){ toast(e.message || "API 키를 폐기하지 못했습니다.", true); }
 }
 async function deleteStaffAllow(entryId){
   try{
@@ -19497,6 +19713,13 @@ async function deleteStaffAllow(entryId){
 }
 (function bindStaffAccessEvents(){
   if ($("btnStaffInviteCreate")) $("btnStaffInviteCreate").onclick = () => createStaffInvite();
+  if ($("btnStaffApiKeyIssue")) $("btnStaffApiKeyIssue").onclick = () => issueStaffApiKey();
+  if ($("btnStaffApiKeyCopy")) $("btnStaffApiKeyCopy").onclick = async () => {
+    const val = $("staffApiKeyValue"); if (!val || !val.value) return;
+    try { await navigator.clipboard.writeText(val.value); toast("새 API 키를 복사했습니다."); }
+    catch(e){ val.select(); try { document.execCommand("copy"); toast("새 API 키를 복사했습니다."); } catch(e2){ toast("복사하지 못했습니다 — 칸을 직접 선택해 복사해 주세요.", true); } }
+  };
+  if ($("staffApiKeyLabel")) $("staffApiKeyLabel").addEventListener("keydown", ev => { if (ev.key === "Enter"){ ev.preventDefault(); issueStaffApiKey(); } });
   if ($("btnStaffInviteCopy")) $("btnStaffInviteCopy").onclick = async () => {
     const link = $("staffInviteLink"); if (!link || !link.value) return;
     try { await navigator.clipboard.writeText(link.value); toast("초대 링크를 복사했습니다."); }
@@ -19516,6 +19739,8 @@ async function deleteStaffAllow(entryId){
     if (ap){ ev.preventDefault(); approveStaffRequest(ap.dataset.staffApprove); return; }
     const dl = ev.target && ev.target.closest ? ev.target.closest("[data-staff-delete]") : null;
     if (dl){ ev.preventDefault(); deleteStaffAllow(dl.dataset.staffDelete); return; }
+    const kr = ev.target && ev.target.closest ? ev.target.closest("[data-staff-key-revoke]") : null;
+    if (kr){ ev.preventDefault(); revokeStaffApiKey(kr.dataset.staffKeyRevoke); return; }
   }, true);
 })();
 
@@ -24420,16 +24645,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return False
         secure = self._is_https_req()
         if path.startswith(staff_access.INVITE_PATH_PREFIX):
+            # #6788·#6790: GET(미리보기 봇·새로고침)은 절대 토큰을 소모하지 않는다.
+            # 직원이 [승인 요청] 버튼을 눌러 POST 로 제출할 때만 open_invite() 로 소모한다.
             token = path[len(staff_access.INVITE_PATH_PREFIX):].strip("/")
-            res = sa.open_invite(token, ip=self._client_ip(), ua=self.headers.get("User-Agent") or "")
-            if res.get("ok"):
-                ck = staff_access.cookie_header(staff_access.PENDING_COOKIE, res["pending_token"],
-                                                staff_access.PENDING_COOKIE_MAX_AGE, secure=secure)
-                page = staff_access.pending_page_html(res["request"])
-                self._send(page.encode("utf-8"), 200, "text/html; charset=utf-8", {"Set-Cookie": ck})
+            peek = sa.peek_invite(token)
+            if peek.get("ok"):
+                page = staff_access.invite_confirm_page_html(peek, token)
+                self._send(page.encode("utf-8"), 200, "text/html; charset=utf-8")
             else:
-                page = staff_access.simple_page_html("초대 링크", res.get("error") or "사용할 수 없는 초대 링크입니다.")
-                self._send(page.encode("utf-8"), int(res.get("status") or 400), "text/html; charset=utf-8")
+                page = staff_access.simple_page_html("초대 링크", peek.get("error") or "사용할 수 없는 초대 링크입니다.")
+                self._send(page.encode("utf-8"), int(peek.get("status") or 400), "text/html; charset=utf-8")
             return True
         if path == staff_access.PENDING_PAGE_PATH:
             ptok = staff_access.parse_cookie(self.headers.get("Cookie"), staff_access.PENDING_COOKIE)
@@ -24467,6 +24692,74 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json(res, 200, extra=extra)
             return True
         return False
+
+    def _staff_public_post(self, path):
+        """#6788·#6790 공개 POST — 초대 화면의 [승인 요청] 제출 때만 1회용 초대 토큰을 소모한다."""
+        if staff_access is None:
+            return False
+        sa = self.cfg.get("staff_access")
+        if sa is None:
+            return False
+        if not path.startswith(staff_access.INVITE_PATH_PREFIX):
+            return False
+        token = path[len(staff_access.INVITE_PATH_PREFIX):].strip("/")
+        # 본문은 폼 제출(비어 있거나 x-www-form-urlencoded) — 크기만 확인하고 읽어 비운다.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > 64 * 1024:
+            page = staff_access.simple_page_html("초대 링크", "요청 본문이 너무 큽니다.")
+            self._send(page.encode("utf-8"), 400, "text/html; charset=utf-8")
+            return True
+        if length > 0:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+        res = sa.open_invite(token, ip=self._client_ip(), ua=self.headers.get("User-Agent") or "")
+        secure = self._is_https_req()
+        if res.get("ok"):
+            ck = staff_access.cookie_header(staff_access.PENDING_COOKIE, res["pending_token"],
+                                            staff_access.PENDING_COOKIE_MAX_AGE, secure=secure)
+            page = staff_access.pending_page_html(res["request"])
+            self._send(page.encode("utf-8"), 200, "text/html; charset=utf-8", {"Set-Cookie": ck})
+        else:
+            page = staff_access.simple_page_html("초대 링크", res.get("error") or "사용할 수 없는 초대 링크입니다.")
+            self._send(page.encode("utf-8"), int(res.get("status") or 400), "text/html; charset=utf-8")
+        return True
+
+    # ---- HEAD (1회용 초대 링크 미리보기 — 토큰을 소모하지 않는다, #6788·#6790)
+    def do_HEAD(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        self._role = None
+        sa = self.cfg.get("staff_access")
+        if staff_access is not None and sa is not None and path.startswith(staff_access.INVITE_PATH_PREFIX):
+            token = path[len(staff_access.INVITE_PATH_PREFIX):].strip("/")
+            peek = sa.peek_invite(token)
+            if peek.get("ok"):
+                page = staff_access.invite_confirm_page_html(peek, token)
+                code = 200
+            else:
+                page = staff_access.simple_page_html("초대 링크", peek.get("error") or "사용할 수 없는 초대 링크입니다.")
+                code = int(peek.get("status") or 404)
+            body = page.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            try:
+                self._log_access(code)
+            except Exception:
+                pass
+            return
+        self.send_error(501, "Unsupported method ('HEAD')")
 
     # ---- GET
     def do_GET(self):
@@ -24849,6 +25142,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._origin_ok():
             return self._err("허용되지 않은 출처입니다.", 403)
         self._role = None
+        if self._staff_public_post(path):
+            return
         if not self._gate("POST", path):
             return
         if path == "/api/auth/login":
@@ -24912,7 +25207,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 # #4918 접속로그는 읽기 전용 — 수정·삭제 API 를 두지 않는다
                 return self._json({"ok": False, "read_only": True,
                                    "error": "접속로그는 읽기 전용입니다 — 수정·삭제할 수 없습니다."}, 405)
-            if path in ("/api/staff_access/invite", "/api/staff_access/approve", "/api/staff_access/delete"):
+            if path in ("/api/staff_access/invite", "/api/staff_access/approve", "/api/staff_access/delete",
+                        "/api/staff_access/apikey", "/api/staff_access/apikey/revoke"):
                 sa = self.cfg.get("staff_access")
                 if sa is None:
                     return self._json({"ok": False, "staff_access_unavailable": True,
@@ -24920,6 +25216,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if getattr(self, "_role", None) != "admin":
                     return self._json({"ok": False, "error": "운영자만 할 수 있습니다."}, 403)
                 b = body or {}
+                if path.endswith("/apikey"):
+                    res = sa.create_api_key(b.get("label") or b.get("name"))
+                    if not res.get("ok"):
+                        return self._json(res, int(res.get("status") or 400))
+                    # 원문 token 은 이 발급 응답에서만 1회 내려간다(저장소·로그·이후 응답에는 없음)
+                    self._log_auth_event("staff_access_apikey", self._client_ip(),
+                                         {"label": (res.get("key") or {}).get("label") or ""})
+                    return self._json(res)
+                if path.endswith("/apikey/revoke"):
+                    res = sa.revoke_api_key(b.get("id") or b.get("key_id"))
+                    if not res.get("ok"):
+                        return self._json(res, int(res.get("status") or 400))
+                    self._log_auth_event("staff_access_apikey_revoke", self._client_ip(), {})
+                    return self._json(res)
                 if path.endswith("/invite"):
                     res = sa.create_invite(b.get("name"))
                     if not res.get("ok"):
