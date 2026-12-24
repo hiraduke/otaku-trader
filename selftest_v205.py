@@ -2011,14 +2011,31 @@ def t_pr30_eztp_presets_and_menu():
           and 'data-eztfbtn=' in src and 'data-ezoff="left"' in src and 'data-ezparam=' in src
           and 'class="ce-x"' in src and '+ 시장 조건' in src
           and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
-          and 'overflow-y:auto' in src.split('.ce-ez3{', 1)[1][:240]
+          and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
           and '@media (max-width:1400px)' in src, "")
-    check("#56xx 3열 세로 스크롤 — 조건 줄 상한 26행(A~Z · A~Y 25행 시험) · server MAX_ROWS 26 · 차트는 3열 아래 고정 비율",
+    check("#6523·#6531 3열 세로 스크롤·타점 차트 확대 — 위 3열(기본조건·미리보기·세부조건) 각 칸 따로 스크롤(overflow-y:auto) · 고정 268/228/186px 해제 · 아래 타점 차트가 남는 높이를 채우고 최소 360px 확보",
           'MAX_ROWS = 26' in _read("rule_engine.py") and '최대 26개' in src and '>= 26' in src
-          and '.ce-chart{flex:0 0 auto;height:268px' in src and '.ce-chart-box{position:relative;flex:1 1 auto;min-height:0' in src
-          and '.ce-detail-col.ce-fit-lg .ce-chart{height:228px}' in src and '.ce-detail-col.ce-fit-sm .ce-chart{height:186px}' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr);min-height:clamp(110px,15vh,170px);flex:0 1 40%' in src
+          and '.ce-ez3-col{min-width:0;min-height:0;height:100%;overflow-y:auto' in src
+          and '.ce-ez3-col::-webkit-scrollbar-thumb' in src
+          and '.ce-chart{flex:1 1 auto;height:auto' in src
+          and '.ce-chart-box{position:relative;flex:1 1 auto;min-height:clamp(220px,34vh,360px)' in src
+          and '.ce-detail-col.ce-fit-lg' not in src and '.ce-detail-col.ce-fit-sm' not in src
+          and 'height:268px;' not in src and 'height:228px' not in src and 'height:186px' not in src
+          and '.ce-chart-box{min-height:268px}' in src and '.ce-detail-col{overflow-y:auto}' in src and '.ce-chart{flex:0 0 auto}' in src
           and 'function ceCurSideOf(' in src and 'function ceEnsureSel(' in src
           and 'function ceSyncEzInputs(' in src and 'function ceSoftPaint(' in src, "")
+    check("#6534 타점 차트 표식 — 메인 차트와 같은 꺾쇠 기준으로 통일(매수 > 흰색 #f1f5f9 캔들 왼쪽 · 매도 익절 < 빨강 #ef4444 · 매도 손절 < 파랑 #5c9dff 캔들 오른쪽) · 삼각형 ▲▼ 표식 제거 · 요약 문구·범례·툴팁도 같은 기준",
+          'const SIM_MK_BUY = "#f1f5f9", SIM_MK_SELL = "#5c9dff", SIM_MK_PROFIT = "#ef4444";' in src
+          and 'const simChevron = (tip, y, dir, color) => {' in src
+          and 'simChevron(tip, y, 1, SIM_MK_BUY)' in src and 'simChevron(tip, y, -1, col)' in src
+          and 'inBody ? (bx0 - 0.5) : (X(i) - 0.5)' in src and 'inBody ? (bx1 + 0.5) : (X(i) + 0.5)' in src
+          and 'const isLoss = (m.pnl_pct != null) && Number(m.pnl_pct) < 0;' in src
+          and '> 매수 ${nb} · 매도 ${ns}' in src and '(< 익절 ${nProf} · < 손절 ${nLoss})' in src
+          and '&gt; 매수 타점</span><span style="color:#ef4444">&lt; 익절 타점</span><span style="color:#5c9dff">&lt; 손절 타점</span>' in src
+          and 'class="ce-mk-key"' in src
+          and 'g.fillStyle = "#58a189"' not in src and 'g.fillStyle = "#b79a52"' not in src
+          and '▲ 매수 자리' not in src and '▼ 매도 자리' not in src and '▲ 매수 체결가' not in src and '▼ 매도 체결가' not in src, "")
     check("#5582·#5589·#5590 메뉴 CSS — 수정·복사·삭제는 hover/focus-within 에만 overlay(평소 숨김) · 배지/대상 수/접기 버튼 스타일",
           '.strat-card .sc-ctl{position:absolute!important;right:58px' in src
           and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex!important' in src
@@ -2093,8 +2110,8 @@ def t_owner_feedback_1223_static():
           and 'rows.length >= 26' in src and 'rows.length + tpl.rows.length > 26' in src
           and 'function ceLetter(i){' in src
           and '.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr)' in src
-          and 'overflow-y:auto' in src.split('.ce-ez3{', 1)[1][:240]
-          and '.ce-chart{flex:0 0 auto;height:268px' in src
+          and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
+          and '.ce-chart{flex:1 1 auto;height:auto' in src
           and 'id="ceEz3"' in src and 'id="ceWrapParen"' in src, "")
 
 

@@ -9694,6 +9694,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
               <span class="ce-chart-h" title="조건식을 바꾸면 이 차트의 매수·매도 타점이 바로 다시 계산됩니다">타점 차트 <span class="sub">조건을 바꾸면 바로 갱신</span></span>
+              <span class="ce-mk-key" title="메인 차트와 같은 꺾쇠 기준 — 매수 > 흰색(캔들 왼쪽) · 매도 익절 < 빨강(캔들 오른쪽) · 매도 손절 < 파랑(캔들 오른쪽)"><b class="k-buy">&gt; 매수</b><b class="k-tp">&lt; 익절</b><b class="k-sl">&lt; 손절</b></span>
               <select id="ceChartCode" title="미리보기 테스트 종목"></select>
               <span class="ce-tfseg" id="ceChartTf" role="group" aria-label="타점 차트 봉 주기">
                 <button type="button" data-cetf="1m" title="1분봉">1분봉</button>
@@ -10704,8 +10705,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-ezhead .ce-name-in{flex:0 1 230px;min-width:120px;font-size:12.5px;padding:3px 7px;height:26px}
 .ce-tabsel{font-size:12px;padding:2px 6px;margin:0;height:26px;min-width:130px;max-width:200px}
 .ce-detail-col{overflow:hidden;display:flex;flex-direction:column}
-.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr);min-height:0;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;border-bottom:1px solid var(--line);align-items:stretch}
-.ce-ez3-col{min-width:0;min-height:100%;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#0f141a}
+/* #6531 위 3열(기본조건·미리보기·세부조건)은 높이를 제한하고 각 칸이 따로 세로 스크롤 — 아래 타점 차트가 남는 높이를 채운다 */
+.ce-ez3{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,20fr) minmax(0,42fr);min-height:clamp(110px,15vh,170px);flex:0 1 40%;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
+.ce-ez3-col{min-width:0;min-height:0;height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#46566a transparent;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#0f141a}
+.ce-ez3-col::-webkit-scrollbar{width:7px;height:0}
+.ce-ez3-col::-webkit-scrollbar-thumb{background:#46566a;border-radius:4px}
+.ce-ez3-col::-webkit-scrollbar-track{background:transparent}
 .ce-ez3-col:last-child{border-right:0}
 .ce-ez3-h{padding:5px 10px;font-size:11.5px;color:#9fb0c4;border-bottom:1px solid #1a222c;flex:0 0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ce-cardlist{display:flex;flex-direction:column;gap:5px;padding:6px;flex:0 0 auto}
@@ -10911,36 +10916,32 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-preview-body{font-size:11.5px;color:#cbd5e1;line-height:1.6;margin-top:2px}
 .ce-preview-body .ce-join-kr{color:#e0c07a}
 .ce-preview-body b{color:#9cc4f0}
-/* #5369~#5371 조건식 화면 안(아래 전폭) 인라인 타점 차트 — 3열 조건식 아래에 고정 비율로 둔다 */
-.ce-chart{flex:0 0 auto;height:268px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
+/* #5369~#5371 조건식 화면 안(아래 전폭) 인라인 타점 차트 — #6523·#6531: 고정 268/228/186px 해제 · 남는 높이를 채우고 최소 360px 확보 */
+.ce-chart{flex:1 1 auto;height:auto;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0d1218}
 .ce-chart-bar{display:flex;align-items:center;gap:6px;padding:4px 10px;flex:0 0 auto;flex-wrap:wrap}
 .ce-chart-h{font-size:12px;font-weight:600;color:#dbe7f5;display:inline-flex;gap:6px;align-items:baseline;white-space:nowrap}
 .ce-chart-h .sub{font-weight:400;font-size:10.5px;color:var(--muted)}
 .ce-chart-bar select{font-size:11.5px;padding:2px 5px;max-width:168px;margin:0}
 .ce-chart-stats{font-size:11px;color:#9fb4cc;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ce-chart-stats.err{color:#ffb3bd}
-.ce-chart-box{position:relative;flex:1 1 auto;min-height:0;border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
+.ce-chart-box{position:relative;flex:1 1 auto;min-height:clamp(220px,34vh,360px);border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
 .ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
 .ce-chart-hover{flex:0 0 auto;padding:3px 10px;font-size:10.5px;color:#8b929b;border-top:1px solid #1a222c;line-height:1.5;max-height:40px;overflow-y:auto}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
-/* 오른쪽 칸 높이에 맞춰 타점 차트 높이를 단계적으로 줄인다 (1280×1024 · 1280×800에서도 한 화면에 유지) */
-.ce-detail-col.ce-fit-lg .ce-chart{height:228px}
-.ce-detail-col.ce-fit-lg .ce-chart-h .sub{display:none}
-.ce-detail-col.ce-fit-lg .ce-chart-bar select{max-width:132px}
-.ce-detail-col.ce-fit-lg .ce-chart-stats{flex:1 1 140px;min-width:80px}
-.ce-detail-col.ce-fit-lg .ce-chart-hover{max-height:26px}
-.ce-detail-col.ce-fit-sm .ce-chart{height:186px}
-.ce-detail-col.ce-fit-sm .ce-chart-h .sub{display:none}
-.ce-detail-col.ce-fit-sm .ce-chart-bar select{max-width:120px}
-.ce-detail-col.ce-fit-sm .ce-chart-stats{flex:1 1 100px;min-width:60px}
-.ce-detail-col.ce-fit-sm .ce-chart-hover{max-height:22px;overflow:hidden}
-/* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여 가로 넘침·잘림 없이 보여 준다 */
+/* #6534 타점 차트 표식 안내 — 메인 차트와 같은 꺾쇠 기준(매수 > 흰색 · 익절 < 빨강 · 손절 < 파랑) */
+.ce-mk-key{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;color:#8b929b;white-space:nowrap}
+.ce-mk-key b{font-weight:700}
+.ce-mk-key .k-buy{color:#f1f5f9}.ce-mk-key .k-tp{color:#ef4444}.ce-mk-key .k-sl{color:#5c9dff}
+/* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여(스택) 각 칸은 높이 제한 + 자기 스크롤 · 차트 최소 높이는 220px */
 @media (max-width:1400px){
-  .ce-ez3{grid-template-columns:minmax(0,1fr)}
-  .ce-ez3-col{min-height:0;border-right:0;border-bottom:1px solid var(--line)}
+  .ce-ez3{grid-template-columns:minmax(0,1fr);flex:1 1 auto;min-height:150px;overflow-y:auto}
+  .ce-ez3-col{height:auto;max-height:260px;overflow-y:auto;border-right:0;border-bottom:1px solid var(--line)}
   .ce-ez3-col:last-child{border-bottom:0}
+  .ce-detail-col{overflow-y:auto}
+  .ce-chart{flex:0 0 auto}
+  .ce-chart-box{min-height:268px}
   .ce-setline .ce-tfseg button{font-size:10.5px;padding:2px 7px}
 }
 .ce-ezrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11.5px;color:#d6dbe2}
@@ -17140,7 +17141,7 @@ function renderPrevLegend(r){
   const lines = (r.lines || []).map(l => `<span><i class="${l.style === "dash" ? "dash" : ""}" style="background:${l.style === "dash" ? "transparent" : l.color};color:${l.color};border-top:${l.style === "dot" ? "1px dotted" : "0"}"></i>${esc(l.name)}</span>`).join("");
   const nb = (((r.rules || {}).buy || {}).rows || []).filter(x => x.on !== false).length;
   const ns = (((r.rules || {}).sell || {}).rows || []).filter(x => x.on !== false).length;
-  host.innerHTML = `<span style="color:#86bfa8">▲ 매수 타점</span><span style="color:#b79a52">▼ 매도 타점</span>` +
+  host.innerHTML = `<span style="color:#f1f5f9">&gt; 매수 타점</span><span style="color:#ef4444">&lt; 익절 타점</span><span style="color:#5c9dff">&lt; 손절 타점</span>` +
     `<span>매수 ${nb}조건 · 매도 ${ns}조건</span>` + (lines ? `<span class="sep"></span>` + lines : "");
 }
 const PREV_IND_DEFS = [["ma5", "MA5"], ["ma20", "MA20"], ["ma60", "MA60"], ["bb20", "BB"], ["vwma50", "VWMA50"], ["rsi14", "RSI"]];
@@ -17268,26 +17269,42 @@ function drawSimChart(cv, box, S){
     g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.moveTo(bx + bw / 2, yH); g.lineTo(bx + bw / 2, yL); g.stroke();
     g.fillStyle = col; g.fillRect(bx, Math.min(yO, yC), Math.max(1, bw), Math.max(1, Math.abs(yC - yO)));
   });
-  // v2.0.3: 겹치는 타점 점선 라벨은 계단식(labelY += idx*14)으로 분리해 서로 가리지 않게 배치
+  // #6534 타점 차트 표식 — 메인 차트(#5641·#5644·#5650)와 같은 꺾쇠 기준: 매수 > 흰색(캔들 왼쪽) · 매도 익절 < 빨강 · 매도 손절 < 파랑(캔들 오른쪽)
+  //   꺾쇠 크기는 메인 차트와 같은 식으로 봉 간격(slot)에 맞춰 줄고 · 끝(tip)은 체결가 자리(몸통 가격이면 몸통 가장자리 · 꼬리 가격이면 봉 가운데)
+  const SIM_MK_BUY = "#f1f5f9", SIM_MK_SELL = "#5c9dff", SIM_MK_PROFIT = "#ef4444";
+  const SIM_MK_CH = Math.max(2.4, Math.min(6.2, slot * 0.75)), SIM_MK_CW = SIM_MK_CH * 1.15, SIM_MK_LW = Math.max(1.5, Math.min(2.4, SIM_MK_CH * 0.42));
+  const simChevron = (tip, y, dir, color) => {
+    g.save(); g.strokeStyle = color; g.lineWidth = SIM_MK_LW; g.lineCap = "round"; g.lineJoin = "round";
+    g.beginPath(); g.moveTo(tip - dir * SIM_MK_CW, y - SIM_MK_CH); g.lineTo(tip, y); g.lineTo(tip - dir * SIM_MK_CW, y + SIM_MK_CH); g.stroke(); g.restore();
+  };
   const labelPos = [];
   (r.markers || []).forEach(m => {
     const i = (m.i == null) ? null : m.i - vs; if (i == null || i < 0 || i >= N || !bars[i]) return;
-    const x = X(i);
-    if (m.side === "buy"){
-      const y = Y(bars[i].l) + 8;
-      g.fillStyle = "#58a189"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y + 9); g.lineTo(x + 6, y + 9); g.closePath(); g.fill();
-      g.font = "10px ui-monospace,Menlo,monospace"; g.textAlign = "center"; g.fillStyle = "#86bfa8";
-      let row = 0; while (labelPos.some(p => p.side === "buy" && Math.abs(p.x - x) < 30 && p.row === row)) row += 1;
-      const ly = y + 21 + row * 15;
-      if (slot > 7){ g.fillText("매수", x, ly); labelPos.push({side: "buy", x: Math.round(x), y: Math.round(ly), row, text: "매수"}); }
+    const b = bars[i], bx0 = Math.round(X(i) - bw / 2) + 0.5, bx1 = bx0 + bw;
+    const side = m.side === "buy" ? "buy" : "sell";
+    const p = (m.price != null && isFinite(m.price) && Number(m.price) > 0) ? Number(m.price) : (side === "buy" ? b.l : b.h);
+    const y = Math.max(PT + 5, Math.min(PT + plotH - 5, Y(p)));
+    const inBody = p >= Math.min(b.o, b.c) && p <= Math.max(b.o, b.c);
+    if (side === "buy"){
+      const tip = inBody ? (bx0 - 0.5) : (X(i) - 0.5);
+      simChevron(tip, y, 1, SIM_MK_BUY);
+      g.font = "10.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center"; g.fillStyle = SIM_MK_BUY;
+      let row = 0; while (labelPos.some(q => q.side === "buy" && Math.abs(q.x - tip) < 34 && q.row === row)) row += 1;
+      const ly = Math.min(PT + plotH - 2, y + SIM_MK_CH + 10 + row * 13);
+      const tx = Math.max(PL + 22, Math.min(PL + plotW - 22, tip));
+      if (slot > 7){ g.fillText("> 매수", tx, ly); labelPos.push({side: "buy", x: Math.round(tip), y: Math.round(ly), row, text: "> 매수"}); }
     } else {
-      const y = Y(bars[i].h) - 8;
-      g.fillStyle = "#b79a52"; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y - 9); g.lineTo(x + 6, y - 9); g.closePath(); g.fill();
-      g.textAlign = "center"; g.fillStyle = "#d7bd7e"; g.font = "10px ui-monospace,Menlo,monospace";
-      const txt = m.pnl_pct != null ? ((m.pnl_pct > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "매도";
-      let row = 0; while (labelPos.some(p => p.side === "sell" && Math.abs(p.x - x) < 34 && p.row === row)) row += 1;
-      const ly = y - 13 - row * 15;
-      if (slot > 7){ g.fillText(txt, x, ly); labelPos.push({side: "sell", x: Math.round(x), y: Math.round(ly), row, text: txt}); }
+      const isLoss = (m.pnl_pct != null) && Number(m.pnl_pct) < 0;
+      const col = isLoss ? SIM_MK_SELL : SIM_MK_PROFIT;
+      const tip = inBody ? (bx1 + 0.5) : (X(i) + 0.5);
+      simChevron(tip, y, -1, col);
+      g.textAlign = "center"; g.fillStyle = col; g.font = "10.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif";
+      const pnlTxt = m.pnl_pct != null ? ((Number(m.pnl_pct) > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "";
+      const txt = (isLoss ? "< 손절" : "< 익절") + (pnlTxt ? " " + pnlTxt : "");
+      let row = 0; while (labelPos.some(q => q.side === "sell" && Math.abs(q.x - tip) < 52 && q.row === row)) row += 1;
+      const ly = Math.max(PT + 11, y - SIM_MK_CH - 7 - row * 13);
+      const tx = Math.max(PL + 30, Math.min(PL + plotW - 30, tip));
+      if (slot > 7){ g.fillText(txt, tx, ly); labelPos.push({side: "sell", x: Math.round(tip), y: Math.round(ly), row, text: txt}); }
     }
   });
   S._markerLabels = labelPos;
@@ -17407,9 +17424,11 @@ function prevHoverHtml(r, b, idx){
       const qty = budget > 0 ? Math.floor(budget / trd.entry_price) : 0;
       if (qty > 0) amt = Math.round((trd.exit_price - trd.entry_price) * qty - trd.exit_price * qty * 0.0023);
     }
-    const mkRow = mk ? `<div class="row" style="font-weight:500;margin-bottom:2px;color:${mk.side === "buy" ? "#86bfa8" : "#d7bd7e"}">` +
-        `${mk.side === "buy" ? "▲ 매수 체결가" : "▼ 매도 체결가"} <b>${fmt(mk.price)}원</b>` +
-        (mk.side === "sell" && mk.pnl_pct != null ? ` · <span style="color:${mk.pnl_pct >= 0 ? "#d4909c" : "#9db2c8"}">${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%</span>` : "") +
+    const mkLoss = (mk && mk.side === "sell" && mk.pnl_pct != null && Number(mk.pnl_pct) < 0);   // #6534 메인 차트 꺾쇠 기준과 같은 색·문구
+    const mkCol = mk ? (mk.side === "buy" ? "#f1f5f9" : (mkLoss ? "#5c9dff" : "#ef4444")) : "";
+    const mkRow = mk ? `<div class="row" style="font-weight:500;margin-bottom:2px;color:${mkCol}">` +
+        `${mk.side === "buy" ? "&gt; 매수 체결가" : (mkLoss ? "&lt; 손절 체결가" : "&lt; 익절 체결가")} <b>${fmt(mk.price)}원</b>` +
+        (mk.side === "sell" && mk.pnl_pct != null ? ` · <span style="color:${mkCol}">${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%</span>` : "") +
         (amt != null ? ` <span style="color:${amt >= 0 ? "#d4909c" : "#9db2c8"}">(${amt >= 0 ? "+" : "−"}${Math.abs(amt).toLocaleString("ko-KR")}원)</span>` : "") +
         (trd && trd.reason ? ` <span style="color:#8b929b;font-weight:500">· ${esc(String(trd.reason).slice(0, 60))}</span>` : "") + `</div>` : "";
     return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`}${b.entered ? ' <span style="color:#86bfa8">▲ 매수 진입</span>' : ""}${b.exited ? ' <span style="color:#d7bd7e">▼ 매도 청산</span>' : ""}</div>` +
@@ -17612,8 +17631,10 @@ function ceChartHoverHtml(r, b, idx){
   const fmt = v => v == null ? "—" : Number(v).toLocaleString("ko-KR", {maximumFractionDigits: 2});
   const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
   const mk = (r.markers || []).find(m => m.i === idx);
-  const mkRow = mk ? `<div class="row" style="color:${mk.side === "buy" ? "#86bfa8" : "#d7bd7e"}">` +
-      `${mk.side === "buy" ? "▲ 매수 자리" : "▼ 매도 자리"} <b>${fmt(mk.price)}원</b>` +
+  const mkLoss = (mk && mk.side === "sell" && mk.pnl_pct != null && Number(mk.pnl_pct) < 0);   // #6534 메인 차트 꺾쇠 기준과 같은 색·문구
+  const mkCol = mk ? (mk.side === "buy" ? "#f1f5f9" : (mkLoss ? "#5c9dff" : "#ef4444")) : "";
+  const mkRow = mk ? `<div class="row" style="color:${mkCol}">` +
+      `${mk.side === "buy" ? "&gt; 매수 자리" : (mkLoss ? "&lt; 손절 자리" : "&lt; 익절 자리")} <b>${fmt(mk.price)}원</b>` +
       (mk.side === "sell" && mk.pnl_pct != null ? ` · ${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%` : "") + `</div>` : "";
   const condRow = (label, items, okAll) => (items && items.length)
     ? `<div class="row"><b>${label}</b> <span class="${okAll ? "ok" : "no"}">${okAll ? "O 만족" : "X 불만족"}</span> ` +
@@ -17632,16 +17653,15 @@ function drawCeChart(){
   if (!box.clientWidth || !box.clientHeight) return;   // 숨김 상태에서는 그리지 않는다 (보이는 순간 다시 그림)
   drawSimChart(cv, box, CECH);
 }
-/* 오른쪽 칸 실제 높이에 맞춰 차트 높이 단계(ce-fit-lg/ce-fit-sm)를 붙인다 — 바뀌면 true */
+/* #6531 타점 차트 확대 — 위 3열은 각자 세로 스크롤하고, 아래 타점 차트가 남는 높이를 채운다.
+   차트 상자 최소 높이는 CSS(360px · 좁은 화면 220px)가 지키고, 여기서는 상자 실제 높이에 맞춰 캔버스 최소 높이를 맞춘다 — 높이가 바뀌면 true */
 function ceFitChart(){
   const col = document.querySelector("#stratEditMask .ce-detail-col"); if (!col) return false;
-  const h = col.clientHeight || 0;
-  const lg = h > 0 && h < 820, sm = h > 0 && h < 660;
-  const ch = col.classList.contains("ce-fit-lg") !== lg || col.classList.contains("ce-fit-sm") !== sm;
-  col.classList.toggle("ce-fit-lg", lg);
-  col.classList.toggle("ce-fit-sm", sm);
-  // #5506 차트 박스 최소 높이 단계에 맞춰 캔버스 최소 높이도 맞춘다 (박스보다 캔버스가 커서 잘리는 일 없게)
-  CECH.minH = sm ? 100 : (lg ? 120 : 150);
+  const box = col.querySelector("#ceChartBox"); if (!box) return false;
+  const boxH = Math.round(box.clientHeight || 0);
+  const ch = CECH._boxH !== boxH;
+  CECH._boxH = boxH;
+  CECH.minH = Math.max(150, Math.min(2000, boxH - 2));   // 박스보다 캔버스가 커서 잘리거나 작아서 빈 줄이 생기지 않게
   return ch;
 }
 async function ceEnsureChartSymbols(){
@@ -17703,8 +17723,11 @@ async function ceRunChart(){
     CECH.rev = (CECH.rev || 0) + 1;
     const mk = r.markers || [];
     const nb = mk.filter(m => m.side === "buy").length, ns = mk.filter(m => m.side === "sell").length;
+    const nLoss = mk.filter(m => m.side === "sell" && m.pnl_pct != null && Number(m.pnl_pct) < 0).length;
+    const nProf = Math.max(0, ns - nLoss);
     const stt = r.stats || {};
-    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · ▲ 매수 ${nb} · ▼ 매도 ${ns} · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
+    // #6534 상단 요약 문구도 꺾쇠 기준과 같은 순서로 — > 매수 · < 매도(익절 · 손절)
+    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · 매도 ${ns}` + (ns ? ` (< 익절 ${nProf} · < 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
     drawCeChart();
   } catch(e){
     if (seq !== CECH.seq) return;
@@ -19979,13 +20002,20 @@ if ($("btnNewRealAcct")) $("btnNewRealAcct").onclick = () => resetAcctForm("real
 
 /* ---------- 시작 ---------- */
 if (window.ResizeObserver){
-  let roChartT = null, roPrevT = null;
+  let roChartT = null, roPrevT = null, roCeT = null;
   const ro = new ResizeObserver(() => {
     clearTimeout(roChartT); roChartT = setTimeout(() => { if (typeof drawChart === "function" && CH.data) drawChart(); }, 60);
     clearTimeout(roPrevT); roPrevT = setTimeout(() => { if (page === "strategy" && RULE.sim) drawPrevChart(); }, 60);
   });
   if ($("chartBox")) ro.observe($("chartBox"));
   if ($("prevBox")) ro.observe($("prevBox"));
+  // #6531 타점 차트 상자가 커지거나 줄면(창 크기·3열 높이 변경) 캔버스도 같은 높이로 다시 그린다
+  const roCe = new ResizeObserver(() => {
+    clearTimeout(roCeT); roCeT = setTimeout(() => {
+      if (page === "strategy" && typeof drawCeChart === "function" && CECH.sim){ try { ceFitChart(); drawCeChart(); } catch(e){} }
+    }, 60);
+  });
+  if ($("ceChartBox")) roCe.observe($("ceChartBox"));
 }
 document.addEventListener("DOMContentLoaded", ()=>{});
 showPage(page);

@@ -2311,10 +2311,52 @@ def t_ui():
                     gridCols: ez3 ? getComputedStyle(ez3).gridTemplateColumns : '',
                     ezScroll: ez3 ? (ez3.scrollHeight - ez3.clientHeight) : -1,
                     ezOverflowX: ez3 ? (ez3.scrollWidth - ez3.clientWidth) : -1,
+                    condOY: q('.ce-ez3-cond') ? getComputedStyle(q('.ce-ez3-cond')).overflowY : '',
+                    prevOY: q('.ce-ez3-prev') ? getComputedStyle(q('.ce-ez3-prev')).overflowY : '',
+                    setOY: q('.ce-ez3-set') ? getComputedStyle(q('.ce-ez3-set')).overflowY : '',
+                    condOv: q('.ce-ez3-cond') ? (q('.ce-ez3-cond').scrollHeight - q('.ce-ez3-cond').clientHeight) : -1,
+                    condTop: q('.ce-ez3-cond') ? q('.ce-ez3-cond').scrollTop : -1,
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     colOverflowX: col ? (col.scrollWidth - col.clientWidth) : -1,
                     colScroll: col ? (col.scrollHeight - col.clientHeight) : -1,
                     fit: col ? col.className : '', vw: innerWidth, vh: innerHeight};
+            })()""")
+        def _cechev():
+            return pg.evaluate("""(() => {
+                const cv = document.getElementById('ceChart'); if (!cv || !CECH._geom || !CECH.sim) return null;
+                const g = CECH._geom, bars = CECH.sim.bars, mk = CECH.sim.markers || [];
+                const ctx = cv.getContext('2d');
+                const sx = cv.width / Math.max(1, cv.clientWidth), sy = cv.height / Math.max(1, cv.clientHeight);
+                const CH_ = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), CW_ = CH_ * 1.15;
+                const cls = (r, gr, b) => (r >= 150 && gr >= 150 && b >= 150 && Math.max(r,gr,b)-Math.min(r,gr,b) <= 26) ? 'white'
+                    : (r >= 150 && gr <= 95 && b <= 95) ? 'red'
+                    : (b >= 200 && r <= 115 && gr >= 110 && gr <= 178) ? 'blue' : '';
+                const out = {buy: 0, buyHit: 0, tp: 0, tpHit: 0, sl: 0, slHit: 0};
+                mk.forEach(m => {
+                    const i = m.i - g.vs; if (i < 0 || i >= g.N) return;
+                    const b = bars[m.i]; if (!b) return;
+                    const cx = g.X(i), bx0 = Math.round(cx - g.bw / 2) + 0.5, bx1 = bx0 + g.bw;
+                    const side = m.side === 'buy' ? 'buy' : 'sell';
+                    const p = (m.price != null && isFinite(m.price) && Number(m.price) > 0) ? Number(m.price) : (side === 'buy' ? b.l : b.h);
+                    const y = Math.max(g.PT + 5, Math.min(g.PT + g.plotH - 5, g.Y(p)));
+                    const inBody = p >= Math.min(b.o, b.c) && p <= Math.max(b.o, b.c);
+                    const tip = side === 'buy' ? (inBody ? bx0 - 0.5 : cx - 0.5) : (inBody ? bx1 + 0.5 : cx + 0.5);
+                    const x0 = Math.floor((tip - (side === 'buy' ? CW_ : 0) - 3) * sx), x1 = Math.ceil((tip + (side === 'buy' ? 0 : CW_) + 3) * sx);
+                    const y0 = Math.floor((y - CH_ - 3) * sy), y1 = Math.ceil((y + CH_ + 3) * sy);
+                    const found = {};
+                    try {
+                        const d = ctx.getImageData(Math.max(0, x0), Math.max(0, y0), Math.max(1, x1 - x0), Math.max(1, y1 - y0)).data;
+                        for (let k = 0; k < d.length; k += 4){
+                            if (d[k+3] < 90) continue;
+                            const c = cls(d[k], d[k+1], d[k+2]);
+                            if (c) found[c] = true;
+                        }
+                    } catch(e){}
+                    if (side === 'buy'){ out.buy++; if (found.white) out.buyHit++; }
+                    else if (m.pnl_pct != null && Number(m.pnl_pct) < 0){ out.sl++; if (found.blue) out.slHit++; }
+                    else { out.tp++; if (found.red) out.tpHit++; }
+                });
+                return out;
             })()""")
         try:
             pg.evaluate("refresh()")
@@ -2346,6 +2388,12 @@ def t_ui():
                   and "매수" in ec1["stats"] and "매도" in ec1["stats"] and ec1["painted"] >= 2000
                   and ec1["rect"]["top"] >= 0 and ec1["rect"]["bottom"] <= ec1["vh"],
                   str({k: ec1[k] for k in ("markers", "buys", "sells", "stats", "painted", "rect", "vh")})[:300])
+            chv1 = _cechev()
+            check("#6534 타점 차트 표식 꺾쇠 통일 — 매수 > 흰색(#f1f5f9, 캔들 왼쪽) · 매도 익절 < 빨강(#ef4444) · 매도 손절 < 파랑(#5c9dff) 꺾쇠를 타점마다 그리고 · 요약 문구도 '> 매수 N · 매도 N (< 익절 · < 손절)'(▲▼ 없음)",
+                  chv1 is not None and chv1["buy"] >= 1 and chv1["buyHit"] == chv1["buy"]
+                  and chv1["tpHit"] == chv1["tp"] and chv1["slHit"] == chv1["sl"]
+                  and "> 매수" in ec1["stats"] and "매도" in ec1["stats"] and "< 매도" not in ec1["stats"] and "▲" not in ec1["stats"] and "▼" not in ec1["stats"],
+                  str(chv1) + " / " + ec1["stats"][:90])
             # 조건 C(종가가 ○원 이상)의 값을 99999999원으로 바꾸면 → 같은 화면 타점이 바로 다시 계산되어 0개로
             time.sleep(0.5)
             _setv = pg.evaluate("""(() => { const el = document.getElementById('ezVal_2'); if (!el) return null;
@@ -2376,9 +2424,11 @@ def t_ui():
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.9)
             g1920 = _ce0593()
-            check("#5624~#5628 1920×1080 EZTP 3열 조건 편집 — 머리줄 아래 조건식 | 미리보기 | 줄 설정 나란히(가로 넘침 0) · 3줄 A·B·C 모두 3열에 동시 펼침 · 타점 차트는 아래 전폭",
+            check("#5624~#5628 + #6523·#6531 1920×1080 EZTP 3열 조건 편집 — 머리줄 아래 조건식 | 미리보기 | 줄 설정 나란히 각 칸 따로 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 모두 3열에 동시 펼침 · 아래 타점 차트가 빈 공간을 채워 최소 360px 확보",
                   g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2 and g1920["ezOverflowX"] <= 0
                   and g1920["condRows"] == 3 and g1920["prevItems"] == 3 and g1920["setRows"] == 3 and g1920["letters"] == "ABC"
+                  and g1920["condOY"] == "auto" and g1920["prevOY"] == "auto" and g1920["setOY"] == "auto"
+                  and g1920["ezScroll"] <= 2
                   and g1920["head"]["b"] <= g1920["ez3"]["t"] + 2 and g1920["ez3"]["t"] >= g1920["head"]["t"]
                   and g1920["cond"]["r"] <= g1920["prev"]["l"] + 2 and g1920["prev"]["r"] <= g1920["set"]["l"] + 2
                   and abs(g1920["cond"]["t"] - g1920["prev"]["t"]) <= 2 and abs(g1920["prev"]["t"] - g1920["set"]["t"]) <= 2
@@ -2390,28 +2440,36 @@ def t_ui():
                   and g1920["detail"]["l"] >= g1920["set"]["l"] and g1920["detail"]["r"] <= g1920["set"]["r"] + 1
                   and g1920["chart"]["t"] >= g1920["ez3"]["b"] - 2
                   and abs(g1920["chart"]["w"] - g1920["col"]["w"]) <= 4 and abs(g1920["chart"]["l"] - g1920["col"]["l"]) <= 2
-                  and g1920["box"]["h"] >= 145 and g1920["box"]["w"] >= g1920["col"]["w"] - 4
-                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
-                  and g1920["foot"]["b"] <= g1920["vh"],
-                  json.dumps({k: g1920[k] for k in ("head", "ez3", "cond", "prev", "set", "chart", "box", "foot", "condRows", "letters", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
-            # 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 영역만 세로 스크롤 · 가로 넘침 0
+                  and g1920["box"]["h"] >= 360 and g1920["box"]["w"] >= g1920["col"]["w"] - 4
+                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["h"] >= 340 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
+                  and g1920["box"]["b"] <= g1920["foot"]["t"] + 2 and g1920["foot"]["b"] <= g1920["vh"],
+                  json.dumps({k: g1920[k] for k in ("head", "ez3", "cond", "prev", "set", "chart", "box", "cv", "foot", "condRows", "letters", "docOverflow", "colScroll", "condOY", "prevOY", "setOY")}, ensure_ascii=False)[:340])
+            # 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 각 칸이 따로 스크롤(바깥 영역·차트는 그대로) · 가로 넘침 0
             _n25 = pg.evaluate("""(() => {
                 const st = ceStrategy(); const rules = ceRules(st); const side = ceEnsureSel(st).side;
                 const rows = rules[side].rows; const base = JSON.parse(JSON.stringify(rows[0]));
                 while (rows.length < 25){ const cp = JSON.parse(JSON.stringify(base)); cp.join = 'AND'; rows.push(cp); }
                 rows.forEach((r, i) => { r.id = ceLetter(i); });
                 SE.selCond = {side: side, idx: 0}; ceRenderAll();
-                const ez3 = document.getElementById('ceEz3'); ez3.scrollTop = 99999;
+                const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => document.querySelector(s));
+                cols.forEach(c => { c.scrollTop = 99999; });
+                const ez3 = document.getElementById('ceEz3');
+                const box = document.getElementById('ceChartBox');
                 return {n: rows.length, list: document.querySelectorAll('#ceList .ce-row').length,
                     prev: document.querySelectorAll('#ceSentence .ce-prev-item').length, set: document.querySelectorAll('#ceDetail .ce-setrow').length,
                     letters: [...document.querySelectorAll('#ceList .ce-row .ce-ltr')].map(e => e.textContent).join(''),
+                    colSh: cols.map(c => c.scrollHeight), colCh: cols.map(c => c.clientHeight), colTop: cols.map(c => c.scrollTop),
                     sh: ez3.scrollHeight, ch: ez3.clientHeight, top: ez3.scrollTop, ovx: ez3.scrollWidth - ez3.clientWidth,
+                    boxH: Math.round(box.getBoundingClientRect().height),
                     docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
             })()""")
-            check("#5624~#5628 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 영역만 세로 스크롤 · 가로 넘침 0",
+            check("#5624~#5628 + #6531 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 각 칸이 따로 세로 스크롤(세 칸 모두 scrollTop>0 · scrollHeight≫clientHeight) · 바깥 3열 영역(#ceEz3)은 스크롤 없음 · 차트 360px 유지 · 가로 넘침 0",
                   _n25["list"] == 25 and _n25["prev"] == 25 and _n25["set"] == 25 and _n25["letters"][0] == "A" and _n25["letters"][-1] == "Y"
-                  and _n25["sh"] > _n25["ch"] + 200 and _n25["top"] > 0 and _n25["ovx"] <= 0 and _n25["docOv"] == 0,
-                  json.dumps(_n25, ensure_ascii=False)[:260])
+                  and all(_n25["colSh"][k] > _n25["colCh"][k] + 200 for k in range(3))
+                  and all(_n25["colTop"][k] > 0 for k in range(3))
+                  and _n25["sh"] <= _n25["ch"] + 2 and _n25["top"] == 0 and _n25["ovx"] <= 0 and _n25["docOv"] == 0
+                  and _n25["boxH"] >= 360,
+                  json.dumps(_n25, ensure_ascii=False)[:300])
             pg.click("#ceRevert")
             time.sleep(0.6)
             # 1280 너비에서도 한 화면 — 가로 넘침 0 · 차트가 화면 안에
@@ -2425,23 +2483,25 @@ def t_ui():
                   and ec4["boxH"] >= 100 and ec4["colScroll"] <= 2,
                   f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} docOv={ec4['docOverflow']}")
             g1280 = _ce0593()
-            check("#5624~#5628 1280×1024 — 좁은 화면에서는 3열을 세로로 이어 붙여(스택) 가로 넘침·잘림 없이 표시 · 3열 영역만 세로 스크롤 · 차트 전폭 · 한 화면",
+            check("#5624~#5628 1280×1024 — 좁은 화면에서는 3열을 세로로 이어 붙여(스택) 가로 넘침·잘림 없이 표시 · 3칸 각각 자기 높이 제한 안에서 세로 스크롤 · 차트 전폭 · 한 화면",
                   g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["ezOverflowX"] <= 0 and g1280["colScroll"] <= 2
                   and g1280["condRows"] == 3 and g1280["prevItems"] == 3 and g1280["setRows"] == 3
                   and g1280["prev"]["t"] >= g1280["cond"]["b"] - 2 and g1280["set"]["t"] >= g1280["prev"]["b"] - 2
+                  and g1280["condOY"] == "auto" and g1280["prevOY"] == "auto" and g1280["setOY"] == "auto"
                   and g1280["ezScroll"] >= 0
                   and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
-                  and g1280["box"]["h"] >= 100 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
+                  and g1280["box"]["h"] >= 268 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
                   and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
-                  and g1280["foot"]["b"] <= g1280["vh"] and "ce-fit-lg" in g1280["fit"],
-                  json.dumps({k: g1280[k] for k in ("cond", "prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:340])
-            # 1280×800 — 가로 넘침 0 · 필요하면 우측 팬만 세로 스크롤(차트 박스 100px 유지)
+                  and g1280["foot"]["b"] <= g1280["vh"],
+                  json.dumps({k: g1280[k] for k in ("cond", "prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll", "condOY")}, ensure_ascii=False)[:340])
+            # 1280×800 — 가로 넘침 0 · 3칸 각자 스크롤 · 차트 박스 최소 높이 유지 · 화면 안
             pg.set_viewport_size({"width": 1280, "height": 800})
             time.sleep(0.9)
             g800 = _ce0593()
-            check("#5624~#5628 1280×800 — 가로 넘침 0 · 3열 영역 세로 스크롤로 전체 내용 유지 · 차트 박스 100px↑",
+            check("#5624~#5628 + #6531 1280×800 — 가로 넘침 0 · 3열 각 칸 세로 스크롤로 전체 내용 유지 · 차트 박스 268px↑(좁은 화면도 ≥268) · 차트 캔버스가 박스에 맞음",
                   g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0 and g800["ezOverflowX"] <= 0
-                  and g800["box"]["h"] >= 100 and "ce-fit-sm" in g800["fit"]
+                  and g800["box"]["h"] >= 268
+                  and g800["condOY"] == "auto" and g800["prevOY"] == "auto" and g800["setOY"] == "auto"
                   and abs(g800["chart"]["w"] - g800["col"]["w"]) <= 4
                   and g800["cv"]["h"] <= g800["box"]["h"] + 4,
                   json.dumps({k: g800[k] for k in ("chart", "box", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:300])
@@ -8440,27 +8500,30 @@ def t_owner_feedback_1223_ui():
                 const list = q('#ceList'), ez3 = q('#ceEz3'), col = q('#stratEditMask .ce-detail-col');
                 const rows = [...list.querySelectorAll('.ce-row')];
                 const letters = rows.map(r => (r.querySelector('.ce-ltr') || {}).textContent || '');
-                ez3.scrollTop = 99999;
+                const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => q(s));
+                cols.forEach(c => { if (c) c.scrollTop = 99999; });
                 return {rows: rows.length, letters,
                     prevItems: document.querySelectorAll('#ceSentence .ce-prev-item').length,
                     setRows: document.querySelectorAll('#ceDetail .ce-setrow').length,
                     overflowY: getComputedStyle(ez3).overflowY, scrollH: ez3.scrollHeight, clientH: ez3.clientHeight,
                     scrollTop: ez3.scrollTop, ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
+                    colOY: cols.map(c => c ? getComputedStyle(c).overflowY : ''),
+                    colSH: cols.map(c => c ? c.scrollHeight : 0), colCH: cols.map(c => c ? c.clientHeight : 0), colTop: cols.map(c => c ? c.scrollTop : 0),
                     chart: rc(q('#ceChartWrap')), foot: rc(q('.ce-detail-foot')), ez3: rc(ez3),
                     colScroll: col.scrollHeight - col.clientHeight, colOverflowX: col.scrollWidth - col.clientWidth,
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     fit: col.className, vh: innerHeight, vw: innerWidth};
             })()""")
-            check("#5591~#5593·#5595·#5624~#5628 25줄(A~Y) 조건식 — 3열(조건식·미리보기·줄 설정) 모두 25줄 동시 표시 · 3열 영역(#ceEz3) 내부 세로 스크롤(overflow-y:auto · scrollHeight>clientHeight) · A~Y 25줄",
+            check("#5591~#5593·#5595·#5624~#5628 + #6531 25줄(A~Y) 조건식 — 3열(조건식·미리보기·줄 설정) 모두 25줄 동시 표시 · 3열 각 칸이 따로 내부 세로 스크롤(overflow-y:auto · 세 칸 모두 scrollHeight>clientHeight · scrollTop>0) · A~Y 25줄",
                   bool(cond) and cond["rows"] == 25 and cond["prevItems"] == 25 and cond["setRows"] == 25
                   and cond["letters"][0] == "A" and cond["letters"][-1] == "Y"
-                  and cond["overflowY"] == "auto" and cond["scrollH"] > cond["clientH"] + 100
-                  and cond["scrollTop"] > 0 and cond["ezOverflowX"] <= 0,
-                  str({k: cond.get(k) for k in ("rows", "prevItems", "setRows", "overflowY", "scrollH", "clientH", "scrollTop", "ezOverflowX", "letters")})[:280])
-            check("#5591~#5595·#5624~#5628 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 3열 영역만 세로 스크롤(바깥 칼럼 스크롤 0) · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
+                  and all(cond["colOY"][k] == "auto" and cond["colSH"][k] > cond["colCH"][k] + 100 and cond["colTop"][k] > 0 for k in range(3))
+                  and cond["scrollH"] <= cond["clientH"] + 2 and cond["ezOverflowX"] <= 0,
+                  str({k: cond.get(k) for k in ("rows", "prevItems", "setRows", "overflowY", "scrollH", "clientH", "scrollTop", "colSH", "colCH", "colTop", "ezOverflowX", "letters")})[:280])
+            check("#5591~#5595·#5624~#5628 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 3열 각 칸만 세로 스크롤(바깥 칼럼·3열 영역 스크롤 0) · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
                   cond["colScroll"] <= 2 and cond["docOverflow"] == 0 and cond["colOverflowX"] <= 0
                   and cond["chart"]["b"] <= cond["vh"] and cond["foot"]["b"] <= cond["vh"]
-                  and cond["chart"]["h"] >= 180,
+                  and cond["chart"]["h"] >= 360,
                   str({k: cond.get(k) for k in ("colScroll", "docOverflow", "colOverflowX", "chart", "foot", "vh", "clientH")})[:420])
 
             pg.set_viewport_size({"width": 1280, "height": 1024})
@@ -8474,15 +8537,19 @@ def t_owner_feedback_1223_ui():
                         ez3: rc(ez3), colScroll: col.scrollHeight - col.clientHeight, colOverflowX: col.scrollWidth - col.clientWidth,
                         ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
                         fit: col.className, docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                const cols = ['.ce-ez3-cond', '.ce-ez3-prev', '.ce-ez3-set'].map(s => q(s));
+                cols.forEach(c => { if (c) c.scrollTop = 120; });
+                res.cols = cols.map(c => c ? {oy: getComputedStyle(c).overflowY, sh: c.scrollHeight, ch: c.clientHeight, top: c.scrollTop} : null);
+                cols.forEach(c => { if (c) c.scrollTop = 0; });
                 ez3.scrollTop = 200;
                 res.ezScrollTop = ez3.scrollTop;
                 ez3.scrollTop = 0;
                 return res;
             })()""")
-            check("#5591~#5593·#5624~#5628 1280×1024에서도 25줄은 3열 영역 내부 스크롤 유지 · 가로 넘침 0",
-                  cond1280["overflowY"] == "auto" and cond1280["scrollH"] > cond1280["clientH"] + 100
-                  and cond1280["ezScrollTop"] > 0 and cond1280["colScroll"] <= 2
-                  and "ce-fit-lg" in cond1280["fit"]
+            check("#5591~#5593·#5624~#5628 + #6531 1280×1024에서도 25줄은 3칸 각자 내부 스크롤 유지 · 가로 넘침 0",
+                  cond1280["overflowY"] == "auto" and cond1280["scrollH"] <= cond1280["clientH"] + 2
+                  and cond1280["ezScrollTop"] == 0 and cond1280["colScroll"] <= 2
+                  and all(c and c["oy"] == "auto" and c["sh"] > c["ch"] + 50 and c["top"] > 0 for c in cond1280["cols"])
                   and cond1280["ezOverflowX"] <= 0 and cond1280["colOverflowX"] <= 0
                   and cond1280["docOverflow"] == 0,
                   str(cond1280)[:360])
