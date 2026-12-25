@@ -3044,18 +3044,30 @@ def t_rail_menu_borders_hover():
     src = _read("web_dashboard.py")
     check("#6967·#6969·#6971 좌측 메뉴 상단 3개(메인·전략·설정) — 끄기처럼 1px 둥근 테두리 · 평소 바탕 transparent(레일 배경과 동일) · 호버 때만 앰버 강조색",
           '.rail button{border:1px solid var(--line2);border-radius:5px;background:transparent;' in src
-          and '.rail button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}' in src,
+          and '.rail>button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}' in src,
           "")
     check("#6971 좌측 메뉴 현재 보고 있는 활성 메뉴(.on) — 기존 파란 강조 유지(호버해도 활성 스타일 유지)",
           '.rail button.on,.rail button.on:hover{background:#33465e;border-color:#43566d;color:#fff}' in src
           and ".rail button.on{background:#33465e;color:#fff}" in src, "")
-    check("#6967·#6969·#6971 좌측 메뉴 하단 3개(버전 정보·다시 켜기·끄기) — 모두 1px 둥근 테두리 · 평소 바탕 transparent · 끄기의 상시 갈색 배경(var(--amber-bg)) 제거",
+    check("#6967·#6969·#6971·#8459 좌측 메뉴 하단 3개(버전 정보·다시 켜기·끄기) — 모두 1px 둥근 테두리 · 평소 바탕 transparent · 끄기의 상시 갈색 배경(var(--amber-bg)) 제거 · 셋 다 같은 중립 테두리·글자(#c9d2dd)로 통일",
           '.rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:1px solid var(--line2);border-radius:5px;background:transparent;' in src
-          and '.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:transparent}' in src
+          and '.rail .rail-bottom button.rail-ver,.rail .rail-bottom button.rail-restart,.rail .rail-bottom button.rail-stop{color:#c9d2dd;border:1px solid var(--line2);background:transparent}' in src
+          and '.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:transparent}' not in src
           and '.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:var(--amber-bg)}' not in src, "")
-    check("#6967·#6971 좌측 메뉴 하단 3개 호버 — 끄기처럼 앰버 틴트 배경·강조 테두리·밝은 글자(끄기 호버는 테두리 더 밝게)",
-          '.rail .rail-bottom button:hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}' in src
-          and '.rail .rail-bottom button.rail-stop:hover{background:#33260f;border-color:#8a6a32;color:#ffe1b0}' in src, "")
+    check("#8461 좌측 메뉴 하단 3개 3상태 — 평소 중립 / 마우스 오버는 테두리만 앰버 / 클릭(:active)·열림·선택(.rail-active)은 테두리와 내부 바탕 모두 앰버 (#8462) · 상단 메뉴 호버 규칙은 하단 버튼에 닿지 않게 ",
+          '.rail .rail-bottom button:hover{border-color:var(--amber-line)}' in src
+          and '.rail .rail-bottom button:active,.rail .rail-bottom button.rail-active{background:#33260f;border-color:#8a6a32;color:#ffe1b0}' in src
+          and '.rail .rail-bottom button:hover{background:#33260f' not in src
+          and '.rail button:not(.on):hover{background:#33260f' not in src, "")
+    check("#8452 버전 정보 — 중앙 모달 대신 좌측에서 우측으로 슬라이딩하는 드로어(translateX -100%→0 · 좌측 레일 바로 옆 · 닫기·Esc·배경 클릭·재클릭 토글)",
+          'id="verDrawer"' in src and 'id="verBackdrop"' in src and 'id="btnVerDrawerClose"' in src
+          and '.ver-drawer{position:fixed;left:var(--ver-x,0px);' in src
+          and 'transform:translateX(calc(-100% - var(--ver-x,0px) - 16px))' in src
+          and '.ver-drawer.on{transform:translateX(0)' in src
+          and 'function placeVerDrawer()' in src and 'function closeVersionHistory()' in src
+          and 'if (VERD.open){ closeVersionHistory(); return; }' in src
+          and 'e.key === "Escape" && VERD.open' in src
+          and 'function openVersionHistory()' in src, "")
     check("#6967 좁은 세로 레일(1101~1559px, 56px) — 테두리 1px가 들어가도 '버전 정보·다시 켜기' 글자가 버튼 폭을 넘지 않게 11px·좌우 여백 3px 보정",
           '@media (min-width:1101px) and (max-width:1559px){.rail .rail-bottom button{font-size:11px;letter-spacing:-.1px}}' in src
           and 'width:56px;flex:0 0 56px;\n    background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 3px;min-height:0}' in src, "")
