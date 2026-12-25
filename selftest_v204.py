@@ -3432,22 +3432,30 @@ def t_ui():
             pg7.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.5)
             a_off = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
-                const sb = sec ? sec.querySelector('.sub') : null; const bd = sec ? sec.querySelector('.st-badge.off') : null;
+                const sb = sec ? sec.querySelector('.sub') : null; const bd = sec ? sec.querySelector('.st-badge, .st-off-wrap, .strat-hint') : null;
+                const hdr = sec ? sec.querySelector('.strat-sec-h') : null;
                 return {dim: sec ? sec.classList.contains('dim') : false, sub: sb ? sb.innerText : '', badge: bd ? bd.innerText.trim() : '',
+                        hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
+                        badgeOff: /탭 (매수|매도) 표시 꺼짐/.test(hdr ? hdr.innerText : ''),
                         note: sec && sec.querySelector('.strat-off-note') ? sec.querySelector('.strat-off-note').innerText : '',
                         banner: sec && sec.querySelector('.st-off-banner') ? sec.querySelector('.st-off-banner').innerText : '',
                         toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
-            check("#3607~#3621 A안·#6817 상단 매수 OFF 시 음영 · '탭 매수 표시 꺼짐' 배지만(반복 설명 배너·안내 줄 제거) · 짧은 토스트 · localStorage 저장",
-                  a_off["dim"] and a_off["badge"] == "탭 매수 표시 꺼짐" and a_off["note"] == "" and a_off["banner"] == ""
+            check("#8487~#8491 상단 매수 OFF 시 음영만 · '탭 매수 표시 꺼짐' 배지 없음(자리 차지 배지 제거) · 짧은 토스트 · localStorage 저장",
+                  a_off["dim"] and a_off["badge"] == "" and not a_off["badgeOff"] and a_off["note"] == "" and a_off["banner"] == ""
                   and "화면 표시를 껐습니다." in a_off["toast"] and "개 멈춤" not in a_off["sub"]
-                  and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:240])
-            pg7.evaluate("window.__origHARA = hasActiveRealAccount; hasActiveRealAccount = () => true;")
+                  and '"swing:buy":true' in (a_off["ls"] or ""), str(a_off)[:260])
+            pg7.evaluate("try { state.available = Object.assign({}, state.available, {real: true}); } catch(e){}; window.__askCalls = []; window.__origAsk = ask; ask = function(){ window.__askCalls.push({t: String(arguments[0] || ''), b: String(arguments[1] || '').slice(0, 120), st: String((new Error()).stack || '').slice(0, 500)}); return window.__origAsk.apply(this, arguments); }; 0")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.4)
-            dlg = pg7.evaluate("({on: document.getElementById('mask').classList.contains('on'), body: document.getElementById('mBody').innerText})")
-            check("#3613·#3621 A안 ON 확인창 — '이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.'",
-                  dlg["on"] and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in dlg["body"], str(dlg)[:240])
-            pg7.click("#mCancel"); time.sleep(0.2)
-            pg7.evaluate("hasActiveRealAccount = window.__origHARA; try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
+            dlg = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
+                const sw = document.querySelector('#stratHeadCtl button.sh-sw[data-ss="buy"]');
+                return {on: document.getElementById('mask').classList.contains('on'), askCalls: window.__askCalls.slice(),
+                        mTitle: document.getElementById('mTitle').innerText, mBody: (document.getElementById('mBody').innerText || '').slice(0, 120),
+                        dim: sec.classList.contains('dim'), aria: sw.getAttribute('aria-checked'), txt: sw.innerText.trim(),
+                        toast: document.getElementById('toast').innerText, ls: localStorage.getItem('kisDashStratSideOff')}; })()""")
+            check("#8487~#8489 실전 계좌 활성 상태에서도 매수 화면 표시 다시 켜기는 확인창 없이 즉시 켜짐(ask 0건 · 모달 없음)",
+                  (not dlg["on"]) and not dlg["askCalls"] and (not dlg["dim"]) and dlg["aria"] == "true"
+                  and "켜짐" in dlg["txt"] and "화면 표시를 켰습니다." in dlg["toast"] and (dlg["ls"] or "{}") == "{}", str(dlg)[:900])
+            pg7.evaluate("ask = window.__origAsk; try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
             check("#3615~ 1280 드로어 페이지 오류 0건", not p7errs, str(p7errs[:2])[:160])
         finally:
             pg7.close()
@@ -6259,10 +6267,11 @@ def t_ux_upgrade():
             const hint = document.querySelector('.strat-hint');
             return {mktW: mkt, all15: mkt.length > 0 && mkt.every(w => w === 15), hvHiddenEmpty,
                     hintTxt: hint ? hint.innerText.replace(/\s+/g, ' ').trim() : '',
+                    hasHint: !!hint,
                     hasMong: !!hint && hint.innerText.includes('몫')};
         })()""")
-        check("#3807·#3813·#3817 실물 보완 런타임 — [#5011~#5017 관심종목 행 Q/P 시장 배지 제거] · 빈 차트 마우스 오버 안내 숨김 · 전략 메뉴 하단 '몫=1회 진입금액' 제거",
-              pr14["mktW"] == [] and pr14["hvHiddenEmpty"] and not pr14["hasMong"], str(pr14)[:300])
+        check("#3807·#3813·#3817·#8494·#8495 실물 보완 런타임 — [#5011~#5017 관심종목 행 Q/P 시장 배지 제거] · 빈 차트 마우스 오버 안내 숨김 · 전략 메뉴 하단 안내문(.strat-hint) 제거",
+              pr14["mktW"] == [] and pr14["hvHiddenEmpty"] and not pr14["hasMong"] and not pr14["hasHint"], str(pr14)[:300])
         # --- #3848~#3861 실시간 접속자·전역 입장 토스트 + #3868·#3870 추가 보완 런타임 검사 ---
         conn_rt = pg.evaluate(r"""(() => {
             const host = document.getElementById('connToasts'); if (host) host.innerHTML = '';
@@ -8360,14 +8369,27 @@ def t_ui_polish_1800():
                     leftOfRight: dr.left < mr.right, rightInRow: dr.right >= mr.right - 6 && dr.right <= rr.right + 1,
                     inRowY: dr.top >= rr.top - 1 && dr.bottom <= rr.bottom + 1, w: Math.round(dr.width), h: Math.round(dr.height), rowH: Math.round(rr.height)};
         })()""")
-        pg.click("#leftList .lrow .lx"); time.sleep(0.35)
-        wlmodal = pg.evaluate("({on: document.getElementById('mask').classList.contains('on'), title: document.getElementById('mTitle').textContent, body: document.getElementById('mBody').innerText})")
-        pg.click("#mCancel"); time.sleep(0.25)
-        check("#5011~#5017 관심종목 행 — Q/P 시장 배지 제거(행에 .mkt 0개) · 평소에는 삭제 버튼 숨김(대금 숫자 가림 0) · 마우스 오버한 행에만 작은 `삭제` 버튼이 우측 대금 칸 위를 덮음 · 클릭하면 삭제 확인창(차트 선택과 안 겹침)",
+        # #8563~#8565 대표님 지시 — 관심종목 개별 삭제는 확인창 없이 바로 삭제하고 토스트만 띄운다
+        wl_file = os.path.join(WORK, "run", "watchlist.json")
+        wl_orig = open(wl_file, "rb").read()
+        wlbefore = pg.evaluate("(() => { const s = ((watchlist && watchlist.symbols) || [])[0] || null; return s ? {code: s.code, n: watchlist.symbols.length} : null; })()")
+        pg.click("#leftList .lrow .lx"); time.sleep(0.9)
+        wldel = pg.evaluate(r"""(() => {
+            const t = document.getElementById('toast');
+            return {modalOn: document.getElementById('mask').classList.contains('on'),
+                    rows: [...document.querySelectorAll('#leftList .lrow')].map(el => el.dataset.code),
+                    toastOn: !!(t && t.classList.contains('on')), toastBad: !!(t && t.classList.contains('bad')),
+                    toastTxt: t ? t.textContent.trim() : '', n: ((watchlist && watchlist.symbols) || []).length};
+        })()""")
+        check("#5011~#5017·#8563~#8565 관심종목 행 — Q/P 시장 배지 제거(행에 .mkt 0개) · 평소에는 삭제 버튼 숨김(대금 숫자 가림 0) · 마우스 오버한 행에만 작은 `삭제` 버튼이 우측 대금 칸 위를 덮음 · 클릭하면 확인창 없이 바로 삭제(차트 선택과 안 겹침) + 토스트 안내",
               wlrest.get("n", 0) >= 1 and wlrest["mkt"] == 0 and wlrest["delTxt"] == "삭제" and wlrest["disp"] == "none" and wlrest["w"] == 0
               and wlhov.get("vis") is True and wlhov["disp"] != "none" and wlhov["txt"] == "삭제" and wlhov["leftOfRight"] and wlhov["rightInRow"] and wlhov["inRowY"]
-              and wlhov["h"] <= wlhov["rowH"] and wlmodal["on"] is True and wlmodal["title"] == "관심종목 삭제" and wlmodal["body"].strip() != "",
-              str({"rest": wlrest, "hov": wlhov, "modal": wlmodal})[:340])
+              and wlhov["h"] <= wlhov["rowH"]
+              and wlbefore and wlbefore.get("code") not in wldel["rows"] and wldel["n"] == wlbefore["n"] - 1
+              and wldel["modalOn"] is False and wldel["toastOn"] is True and wldel["toastBad"] is False and wldel["toastTxt"] != "",
+              str({"rest": wlrest, "hov": wlhov, "before": wlbefore, "del": wldel})[:360])
+        with open(wl_file, "wb") as _wf: _wf.write(wl_orig)
+        pg.evaluate("loadWatchlist()"); time.sleep(0.4)
         _hg = (wlrest.get("headGrid") or "").split()
         _rg = (wlrest.get("rowGrid") or "").split()
         check("#5019~#5021 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 54/52/48px 일치)",
@@ -8450,9 +8472,9 @@ def t_pr30_eztp_preset_menu_ui():
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
                     idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
         })()""")
-        check("#5452·#6739·#6744 메인 좌하단 헤더 — 전략 탭 이름 + '6개 중 0개 켜짐'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '13개 중 0개 켜짐'·'몫 N'",
+        check("#5452·#6739·#6744·#8497·#8498 메인 좌하단 헤더 — 전략 탭 이름 + '6개 중 0개 켜짐'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '13개 중 0개/1개 켜짐'·'종목 N'('몫' 표기 제거)",
               "6개 중 0개 켜짐" in menu["bTxt"] and "단타" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
-              and "▲" in menu["bTxt"] and "13개 중 0개 켜짐" in menu["sTxt"] and "몫" in menu["sTxt"]
+              and "▲" in menu["bTxt"] and "매도 조건" in menu["sTxt"] and "개 중" in menu["sTxt"] and "종목 " in menu["sTxt"] and "몫" not in menu["sTxt"]
               and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
         check("#5452 + #5582·#5589·#5590 카드 — 수정 · 복사 · 삭제는 평소 숨김(.sc-ctl display:none · 별도 버튼 줄 없음) · 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
               menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
@@ -8485,19 +8507,21 @@ def t_pr30_eztp_preset_menu_ui():
         unfolded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
         check("#5452 ▲/▼ 접기 버튼 — 매도 조건 접으면 목록 숨김(▼), 다시 누르면 펼침(▲)", folded["hidden"] and folded["col"] == "▼" and not unfolded["hidden"] and unfolded["col"] == "▲", f"{folded} / {unfolded}")
         pg.click('#stratHeadCtl button.sh-sw[data-ss="buy"]'); time.sleep(0.4)
-        offbadge = pg.evaluate("""(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge.off');
-            const wr = b.querySelector('.st-off-wrap'); const hdr = b.querySelector('.strat-sec-h');
+        offbadge = pg.evaluate("""(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge, .st-off-wrap, .strat-hint');
+            const hdr = b.querySelector('.strat-sec-h');
+            const grp = b.querySelector('.st-grp'); const stt = b.querySelector('.st-t');
+            const gr = grp ? grp.getBoundingClientRect() : null; const tr = stt ? stt.getBoundingClientRect() : null;
             return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim'),
                     hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
-                    badgeTitle: bd ? (bd.getAttribute('title') || '') : '',
-                    near: !!(wr && bd && sub && wr.contains(bd) && wr.contains(sub) && bd.nextElementSibling === sub),
+                    badgeOff: /탭 (매수|매도) 표시 꺼짐/.test(hdr ? hdr.innerText : ''),
+                    sameRow: !!(gr && tr && Math.abs((gr.top + gr.bottom) / 2 - (tr.top + tr.bottom) / 2) <= 4),
                     hasBanner: !!b.querySelector('.st-off-banner'), hasNote: !!b.querySelector('.strat-off-note'),
                     hasMumchum: /멈춤/.test(hdr ? hdr.innerText : '')}; })()""")
-        check("#5506·#6817 매수 탭 스위치 끄면 노란 배지 '탭 매수 표시 꺼짐' 만(반복 설명 문구 제거) · 헤더에 '멈춤' 없음 · 툴팁에만 자동매매 동작 안내",
-              offbadge["badge"] == "탭 매수 표시 꺼짐" and "멈춤" not in offbadge["badge"]
+        check("#8490~#8493 매수 탭 스위치 끄면 '탭 매수 표시 꺼짐' 배지 없이 음영만 · '단타' 옆 같은 줄에 '매수 조건' · 헤더에 '멈춤' 없음",
+              offbadge["badge"] == "" and not offbadge["badgeOff"] and "멈춤" not in offbadge["hdr"]
               and not offbadge["hasBanner"] and not offbadge["hasNote"]
-              and "자동매매 주문은 계속 동작" in offbadge["badgeTitle"] and "멈추" not in offbadge["badgeTitle"]
-              and not offbadge["hasMumchum"] and offbadge["dim"], str(offbadge)[:260])
+              and not offbadge["hasMumchum"] and offbadge["dim"]
+              and "단타" in offbadge["hdr"] and "매수 조건" in offbadge["hdr"] and offbadge["sameRow"], str(offbadge)[:260])
         pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
         # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
         pg.click("#rail button[data-page='strategy']")
