@@ -8444,15 +8444,27 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .rail .rail-bottom button.rail-stop{margin-top:10px}
 /* #6967·#6969·#6971: 좌측 메뉴 버튼 6개(메인·전략·설정·버전 정보·다시 켜기·끄기) 모두 끄기처럼 얇은 둥근 테두리 · 평소 바탕은 레일 배경과 동일(transparent) · 마우스 오버 때만 끄기 같은 강조색 */
 .rail .rail-bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 0;font-size:11.5px;letter-spacing:0;border:1px solid var(--line2);border-radius:5px;background:transparent;cursor:pointer;line-height:1.2;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
-.rail .rail-bottom button.rail-ver{color:#b9cfe4}
-.rail .rail-bottom button.rail-restart{color:#c9d2dd}
-.rail .rail-bottom button.rail-stop{color:var(--amber-text);border:1px solid var(--amber-line);background:transparent}
-.rail .rail-bottom button:hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
-.rail .rail-bottom button.rail-stop:hover{background:#33260f;border-color:#8a6a32;color:#ffe1b0}
+/* #8459·#8461: 하단 3버튼(버전 정보·다시 켜기·끄기) 평소(선택 안 됨) 상태 — 셋 다 같은 중립 테두리·투명 바탕·중립 글자 */
+.rail .rail-bottom button.rail-ver,.rail .rail-bottom button.rail-restart,.rail .rail-bottom button.rail-stop{color:#c9d2dd;border:1px solid var(--line2);background:transparent}
+/* #8461: 마우스 오버 — 테두리만 앰버로 밝게 (바탕·글자는 그대로) */
+.rail .rail-bottom button:hover{border-color:var(--amber-line)}
+/* #8461: 클릭(:active)·열림/선택(.rail-active) — 테두리와 내부 바탕 모두 앰버로 밝게 (#8462 사진) */
+.rail .rail-bottom button:active,.rail .rail-bottom button.rail-active{background:#33260f;border-color:#8a6a32;color:#ffe1b0}
 /* #6967·#6969·#6971: 상단 메뉴(메인·전략·설정)도 같은 얇은 둥근 테두리 · 평소 바탕 transparent · 호버 때만 강조색 · 현재 보고 있는 활성 메뉴(.on)는 기존 파란 강조 유지 */
 .rail button{border:1px solid var(--line2);border-radius:5px;background:transparent;transition:background .12s,color .12s,border-color .12s}
-.rail button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
+.rail>button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
 .rail button.on,.rail button.on:hover{background:#33465e;border-color:#43566d;color:#fff}
+/* #8452: 버전 정보 드로어 — 좌측 밖에서 우측으로 슬라이딩해 좌측 세로 메뉴 바로 옆에 붙는다(레일을 가리지 않는다). 닫으면 우→좌로 되돌아간다 */
+.ver-backdrop{position:fixed;top:0;right:0;bottom:0;left:var(--ver-x,0px);background:rgba(4,7,12,.58);opacity:0;pointer-events:none;transition:opacity .2s ease;z-index:58}
+.ver-backdrop.on{opacity:1;pointer-events:auto}
+.ver-drawer{position:fixed;left:var(--ver-x,0px);top:0;width:min(440px,calc(100vw - var(--ver-x,0px) - 8px));height:100vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid #43566d;border-radius:0 8px 8px 0;box-shadow:10px 0 30px rgba(0,0,0,.6);transform:translateX(calc(-100% - var(--ver-x,0px) - 16px));opacity:0;pointer-events:none;visibility:hidden;z-index:59;transition:transform .24s ease,opacity .18s ease,visibility 0s linear .24s;will-change:transform}
+.ver-drawer.on{transform:translateX(0);opacity:1;pointer-events:auto;visibility:visible;transition:transform .24s ease,opacity .18s ease,visibility 0s}
+.ver-drawer-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px 9px 12px;border-bottom:1px solid var(--line2);background:var(--panel2);flex:0 0 auto}
+.ver-drawer-h h3{margin:0;font-size:14px;font-weight:500;white-space:nowrap}
+.ver-drawer-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px 12px 14px;display:flex;flex-direction:column;gap:6px;text-align:left}
+.ver-drawer-body .ver-cur{margin:0;font-size:12px;line-height:1.65;color:var(--muted)}
+.ver-drawer-body .ver-cur b{color:var(--text)}
+.ver-drawer-body .vhist{max-height:none;overflow:visible;text-align:left}
 .topbar1 .hdr-slot{cursor:pointer}
 .settings-vpinfo.settings-build{color:#8f9db0}
 @media (max-width:1200px){
@@ -11038,6 +11050,15 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
     </div>
   </div>
 </div>
+<!-- #8452: 버전 정보 · 업데이트 내역 — 좌측 밖에서 우측으로 슬라이딩해 좌측 세로 메뉴 바로 옆에 서는 드로어 -->
+<div class="ver-backdrop" id="verBackdrop" aria-hidden="true"></div>
+<aside class="ver-drawer" id="verDrawer" role="dialog" aria-modal="false" aria-labelledby="verDrawerTitle" aria-hidden="true">
+  <div class="ver-drawer-h">
+    <h3 id="verDrawerTitle">버전 정보 · 업데이트 내역</h3>
+    <button type="button" class="btn ghost xs ver-drawer-close" id="btnVerDrawerClose" title="버전 정보 닫기 — Esc 키로도 닫힙니다">닫기</button>
+  </div>
+  <div class="ver-drawer-body" id="verDrawerBody"></div>
+</aside>
 <div id="toast"></div>
 <div class="conn-toasts" id="connToasts" aria-live="polite"></div>
 
@@ -21237,12 +21258,57 @@ const VER_HISTORY = [
     "자동매매 v2 · 조건식 빌더 · 지표 설정 · 호가 주문창",
   ]},
 ];
-function openVersionHistory(){
-  const html = `<div class="vhist">` + VER_HISTORY.map(h =>
-    `<div class="ver-hist-item"><h4>v${esc(h.v)} <span class="vdate">${esc(h.date)}</span></h4><ul>` +
-    h.items.map(x => `<li>${esc(x)}</li>`).join("") + `</ul></div>`).join("") + `</div>`;
-  ask("버전 정보 · 업데이트 내역", `OTAKU TRADER 변경 이력 — 현재 <b>v__VERSION__</b> <br><span class="vbuild">빌드 __BUILD_TAG__ · 커밋 __BUILD_SHA__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__</span>`, "닫기", null, html, "primary");
+const VERD = {open:false};
+/* #8452: 버전 정보 드로어를 좌측 세로 레일 바로 옆에 세운다 — 좁은 화면(가로 레일)에서는 화면 왼쪽 끝 전체 높이 */
+function placeVerDrawer(){
+  const d = $("verDrawer"); if (!d) return;
+  const rail = $("rail"), vw = window.innerWidth, vh = window.innerHeight;
+  let x = 0, top = 0, h = vh, w = Math.min(440, vw - 16);
+  const rr = rail ? rail.getBoundingClientRect() : null;
+  const horizontal = !!rr && (rr.width > rr.height + 8);
+  if (rr && rr.width > 0 && rr.height > 0 && !horizontal){
+    x = Math.round(rr.right + 5);
+    top = Math.round(rr.top);
+    h = Math.round(rr.height);
+    w = Math.max(260, Math.min(440, vw - x - 8));
+  }
+  document.documentElement.style.setProperty("--ver-x", x + "px");
+  d.style.top = top + "px";
+  d.style.height = Math.max(240, h) + "px";
+  d.style.width = w + "px";
 }
+function openVersionHistory(){
+  const d = $("verDrawer"); if (!d) return;
+  if (VERD.open){ closeVersionHistory(); return; }   // 열린 상태에서 [버전 정보]를 다시 누르면 닫힘
+  const body = `<p class="ver-cur">OTAKU TRADER 변경 이력 — 현재 <b>v__VERSION__</b> <br><span class="vbuild">빌드 __BUILD_TAG__ · 커밋 __BUILD_SHA__ · 코드 __CODE_HASH__ · 반영 __BUILD_UPDATED__</span></p>` +
+    `<div class="vhist">` + VER_HISTORY.map(h =>
+      `<div class="ver-hist-item"><h4>v${esc(h.v)} <span class="vdate">${esc(h.date)}</span></h4><ul>` +
+      h.items.map(x => `<li>${esc(x)}</li>`).join("") + `</ul></div>`).join("") + `</div>`;
+  if ($("verDrawerBody")) $("verDrawerBody").innerHTML = body;
+  placeVerDrawer();
+  VERD.open = true;
+  d.classList.add("on"); d.setAttribute("aria-hidden", "false");
+  const bd = $("verBackdrop"); if (bd){ bd.classList.add("on"); bd.setAttribute("aria-hidden", "false"); }
+  if ($("railVersion")){ $("railVersion").classList.add("rail-active"); $("railVersion").setAttribute("aria-expanded", "true"); }
+  document.body.classList.add("ver-drawer-open");
+}
+function closeVersionHistory(){
+  const d = $("verDrawer"); if (!d) return;
+  VERD.open = false;
+  d.classList.remove("on"); d.setAttribute("aria-hidden", "true");
+  const bd = $("verBackdrop"); if (bd){ bd.classList.remove("on"); bd.setAttribute("aria-hidden", "true"); }
+  if ($("railVersion")){ $("railVersion").classList.remove("rail-active"); $("railVersion").setAttribute("aria-expanded", "false"); }
+  document.body.classList.remove("ver-drawer-open");
+}
+if ($("btnVerDrawerClose")) $("btnVerDrawerClose").onclick = () => closeVersionHistory();
+if ($("verBackdrop")) $("verBackdrop").onclick = () => closeVersionHistory();
+if ($("railVersion")){
+  $("railVersion").setAttribute("aria-haspopup", "dialog");
+  $("railVersion").setAttribute("aria-controls", "verDrawer");
+  $("railVersion").setAttribute("aria-expanded", "false");
+}
+window.addEventListener("resize", () => { if (VERD.open) placeVerDrawer(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && VERD.open) closeVersionHistory(); });
 // #4072: 로고(워드마크) 클릭은 기본 동작 — 메인 화면 이동. 버전 정보는 왼쪽 세로 메뉴 하단 [버전 정보] 버튼.
 if ($("hdrVer")) $("hdrVer").onclick = (ev) => { if (ev) ev.stopPropagation(); showPage("main"); };
 if ($("hdrSlot")){

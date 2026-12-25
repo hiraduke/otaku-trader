@@ -1709,12 +1709,40 @@ def t_ui():
         check("#4072 로고 클릭은 기본 동작(메인 화면 이동) — 버전 관리 히스토리 모달이 열리지 않음",
               hdr_click["page"] == "main" and not hdr_click["modal"], str(hdr_click))
         pg.click("#railVersion"); time.sleep(0.5)
-        hist = pg.evaluate("document.getElementById('mExtra').innerText")
-        check("#4072 좌측 세로 메뉴 하단 [버전 정보] 클릭 → 버전 정보·업데이트 내역(v2.0.4~2.0.1 · 빌드/커밋 정보) 모달",
-              "2.0.4" in hist and "2.0.3" in hist and "2.0.1" in hist and "v2.0.4" in hist)
-        vbody2 = pg.evaluate("document.getElementById('mBody').innerText")
-        check("#4048 버전 정보 팝업에 빌드·커밋·코드 해시 정보가 보인다", "빌드" in vbody2 and "커밋" in vbody2, vbody2[:120])
-        pg.evaluate("closeModal()"); time.sleep(0.2)
+        vd = pg.evaluate("""(() => {
+            const d = document.getElementById('verDrawer'); if (!d) return null;
+            const r = d.getBoundingClientRect(), rail = document.getElementById('rail').getBoundingClientRect();
+            const cs = getComputedStyle(d);
+            return {open: d.classList.contains('on'), aria: d.getAttribute('aria-hidden'),
+                    x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height),
+                    railRight: Math.round(rail.right), railTop: Math.round(rail.top), railH: Math.round(rail.height),
+                    transform: cs.transform, transition: cs.transitionProperty,
+                    btnActive: document.getElementById('railVersion').classList.contains('rail-active'),
+                    btnAria: document.getElementById('railVersion').getAttribute('aria-expanded'),
+                    maskOn: document.getElementById('mask').classList.contains('on'), text: d.innerText};
+        })()""")
+        check("#8452 좌측 세로 메뉴 하단 [버전 정보] 클릭 → 좌측에서 우측으로 슬라이딩하는 드로어(좌측 레일 바로 옆 x=railRight+5 · 레일과 같은 y·높이 · translateX 전환) · [버전 정보] 버튼은 선택(.rail-active) 상태 · 중앙 모달(#mask)은 열리지 않음",
+              bool(vd) and vd["open"] and vd["aria"] == "false" and vd["x"] == vd["railRight"] + 5 and vd["y"] == vd["railTop"]
+              and vd["h"] == vd["railH"] and vd["transform"] == "matrix(1, 0, 0, 1, 0, 0)" and "transform" in vd["transition"]
+              and vd["btnActive"] and vd["btnAria"] == "true" and not vd["maskOn"], str(vd)[:360])
+        check("#4072·#4048 버전 정보 드로어에 업데이트 내역(v2.0.5~2.0.1 · 빌드·커밋·코드 해시 정보)이 보인다",
+              bool(vd) and "2.0.5" in vd["text"] and "2.0.4" in vd["text"] and "2.0.3" in vd["text"] and "2.0.1" in vd["text"]
+              and "빌드" in vd["text"] and "커밋" in vd["text"], (vd or {}).get("text", "")[:160])
+        pg.keyboard.press("Escape"); time.sleep(0.4)
+        vc = pg.evaluate("""(() => ({open: document.getElementById('verDrawer').classList.contains('on'),
+            aria: document.getElementById('verDrawer').getAttribute('aria-hidden'),
+            btnActive: document.getElementById('railVersion').classList.contains('rail-active'),
+            maskOn: document.getElementById('mask').classList.contains('on')}))()""")
+        check("#8452 버전 정보 드로어 Esc 닫기 — 우→좌로 되돌아가 닫히고 버튼 선택 해제",
+              (not vc["open"]) and vc["aria"] == "true" and (not vc["btnActive"]) and (not vc["maskOn"]), str(vc))
+        pg.click("#railVersion"); time.sleep(0.45)
+        pg.mouse.click(900, 500); time.sleep(0.4)
+        v_bd = pg.evaluate("document.getElementById('verDrawer').classList.contains('on')")
+        pg.click("#railVersion"); time.sleep(0.45)
+        pg.click("#railVersion"); time.sleep(0.45)
+        v_tg = pg.evaluate("document.getElementById('verDrawer').classList.contains('on')")
+        check("#8452 버전 정보 드로어 바깥(배경) 클릭 닫기 · [버전 정보] 버튼 재클릭 토글 닫기",
+              (not v_bd) and (not v_tg), str({"afterBackdrop": v_bd, "afterToggle": v_tg}))
         pg.evaluate("showPage('main')"); time.sleep(0.4)
 
         # --- 11번 상단 차트 바 2줄
@@ -5440,6 +5468,38 @@ def t_ux_upgrade():
               and "실전·모의·가상 연습 자동매매도 함께 멈춥니다" in mods["btnServerRestart"]["txt"]
               and "2개" in mods["btnServerStop"]["txt"] and "2개" in mods["btnServerRestart"]["txt"]
               and "새로고침" in mods["btnServerRestart"]["txt"], str(mods)[:300])
+        # --- (2b) #8459·#8461 좌측 메뉴 하단 3버튼 3상태 — 평소 중립 공통 / 호버 테두리만 / 클릭(:active)·선택 테두리+바탕
+        pg.mouse.move(960, 540); time.sleep(0.35)
+        rail3_js = """(() => {
+            const cs = el => getComputedStyle(el);
+            const info = id => { const b = document.getElementById(id), s = cs(b);
+                return {bg: s.backgroundColor, border: s.borderTopColor, color: s.color, cls: b.className}; };
+            return {ver: info('railVersion'), restart: info('btnServerRestart'), stop: info('btnServerStop')};
+        })()"""
+        r3_default = pg.evaluate(rail3_js)
+        check("#8459 좌측 메뉴 하단 3버튼 평소(선택 안 됨) — [버전 정보]·[다시 켜기]·[끄기] 모두 같은 중립 테두리·글자·투명 바탕(끄기만 앰버이던 것 통일)",
+              r3_default["stop"]["bg"] == r3_default["ver"]["bg"] == r3_default["restart"]["bg"]
+              and r3_default["stop"]["border"] == r3_default["ver"]["border"] == r3_default["restart"]["border"]
+              and r3_default["stop"]["color"] == r3_default["ver"]["color"] == r3_default["restart"]["color"]
+              and r3_default["stop"]["bg"] in ("rgba(0, 0, 0, 0)", "transparent")
+              and r3_default["stop"]["color"] != "rgb(230, 184, 116)", str(r3_default)[:300])
+        pg.hover("#btnServerStop"); time.sleep(0.35)
+        r3_hover = pg.evaluate(rail3_js)
+        check("#8461 좌측 메뉴 하단 3버튼 마우스 오버 — 테두리만 앰버로 밝게(바탕·글자는 평소 그대로)",
+              _rgb3(r3_hover["stop"]["border"])[0] > _rgb3(r3_hover["stop"]["border"])[2] + 10
+              and r3_hover["stop"]["bg"] == r3_default["stop"]["bg"]
+              and r3_hover["stop"]["color"] == r3_default["stop"]["color"], str(r3_hover["stop"])[:200])
+        sb = pg.evaluate("(() => { const r = document.getElementById('btnServerStop').getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; })()")
+        pg.mouse.move(sb["x"], sb["y"]); pg.mouse.down(); time.sleep(0.3)
+        r3_active = pg.evaluate(rail3_js)
+        pg.mouse.up(); time.sleep(0.45)
+        pg.evaluate("closeModal()"); time.sleep(0.25)
+        pg.mouse.move(960, 540); time.sleep(0.25)
+        check("#8461 좌측 메뉴 하단 버튼 클릭(:active) — 테두리와 내부 바탕 모두 앰버로 밝게 (#8462 사진)",
+              _rgb3(r3_active["stop"]["bg"])[0] > _rgb3(r3_active["stop"]["bg"])[2] + 10
+              and _rgb3(r3_active["stop"]["border"])[0] > _rgb3(r3_active["stop"]["border"])[2] + 10
+              and _rgb3(r3_active["stop"]["color"])[0] > _rgb3(r3_active["stop"]["color"])[2] + 10,
+              str(r3_active["stop"])[:200])
         # --- (3) 모드 버튼 활성 스타일
         mode_ui = pg.evaluate("""(async () => {
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
@@ -5480,8 +5540,14 @@ def t_ux_upgrade():
                     btnPad: cs(document.getElementById('btnStart')).padding,
                     dangerColor: cs(document.getElementById('btnServerStop')).color,
                     dangerBg: cs(document.getElementById('btnServerStop')).backgroundColor,
-                    warnColor: cs(document.getElementById('btnServerStop')).color, warnBg: cs(document.getElementById('btnServerStop')).backgroundColor,
-                    warnBorder: cs(document.getElementById('btnServerStop')).borderTopColor,
+                    warnColor: cs(document.getElementById('btnStop')).color, warnBg: cs(document.getElementById('btnStop')).backgroundColor,
+                    warnBorder: cs(document.getElementById('btnStop')).borderTopColor,
+                    stopColor: cs(document.getElementById('btnServerStop')).color,
+                    stopBg: cs(document.getElementById('btnServerStop')).backgroundColor,
+                    stopBorder: cs(document.getElementById('btnServerStop')).borderTopColor,
+                    verColor: cs(document.getElementById('railVersion')).color,
+                    restartColor: cs(document.getElementById('btnServerRestart')).color,
+                    restartBorder: cs(document.getElementById('btnServerRestart')).borderTopColor,
                     railBg: cs(document.getElementById('rail')).backgroundColor,
                     cardPad: cs(document.querySelector('.strat-card')).paddingTop,
                     vtabH: Math.round(document.querySelector('.strat-vtab').getBoundingClientRect().height)};
@@ -5491,14 +5557,15 @@ def t_ux_upgrade():
               and ezt["fw"] == "400" and ezt["fs"] == "13px" and ezt["h2Size"] == "14px" and ezt["subSize"] == "12px"
               and ezt["numTab"] == "tabular-nums" and ezt["tapeTab"] == "tabular-nums" and ezt["obTab"] == "tabular-nums" and ezt["dtTab"] == "tabular-nums",
               str(ezt)[:300])
-        check("#2415·#2417·#2412·#2416 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·여백 축소 배치 · 경고 멘트·위험 버튼은 차분한 앰버 톤(#6969: 끄기 평소 바탕은 레일 배경색과 같음)",
+        check("#2415·#2417·#2412·#2416·#8459 EZT 박스·버튼 — 1px 은은한 테두리·절제된 라운드(8px)·여백 축소 배치 · 경고 멘트·위험 버튼(#btnStop)은 차분한 앰버 톤 · 하단 [끄기] 평소 상태는 [버전 정보]·[다시 켜기]와 같은 중립 테두리·글자·투명 바탕",
               ezt["panelRadius"] == "8px" and ezt["panelBorder"] == "1px"
               and float(ezt["headPad"].split()[1].replace("px", "")) >= 6
               and float(ezt["cardPad"].replace("px", "")) >= 3 and ezt["vtabH"] >= 32
               and _rgb3(ezt["warnColor"])[0] > _rgb3(ezt["warnColor"])[2] + 40
-              and ezt["warnBg"] in ("rgba(0, 0, 0, 0)", "transparent")
               and _rgb3(ezt["warnBorder"])[0] > _rgb3(ezt["warnBorder"])[2] + 10
-              and _rgb3(ezt["dangerColor"])[0] > _rgb3(ezt["dangerColor"])[2] + 20,
+              and ezt["stopBg"] in ("rgba(0, 0, 0, 0)", "transparent")
+              and ezt["stopColor"] == ezt["verColor"] == ezt["restartColor"]
+              and ezt["stopBorder"] == ezt["restartBorder"],
               str(ezt)[:300])
         # --- (7) 표 th 중앙 + 짧은 td 중앙 · 비밀번호 보기 토글
         tbl = pg.evaluate("""(() => {
@@ -6234,11 +6301,13 @@ def t_ux_upgrade():
             paintAuthSessions({sessions: rows, total: 60, has_more: true, active_count: 1, max_sessions: 10}, false);
             const moreShown = !!(more && !more.hidden && getComputedStyle(more).display !== 'none');
             openVersionHistory();
-            const mc = document.getElementById('mCancel');
-            const cancelHidden = !!(mc && mc.hidden && getComputedStyle(mc).display === 'none');
-            const vextra = document.getElementById('mExtra').innerText;
-            const vbody = document.getElementById('mBody').innerText;
-            closeModal();
+            const vd = document.getElementById('verDrawer');
+            const vdOpen = !!(vd && vd.classList.contains('on'));
+            const vtext = vd ? vd.innerText : '';
+            const vdHasCancel = !!(vd && vd.querySelector('#mCancel'));
+            const vCloseTxt = ((document.getElementById('btnVerDrawerClose') || {}).innerText || '').trim();
+            closeVersionHistory();
+            const vdClosed = !!(vd && !vd.classList.contains('on'));
             const lab = (document.getElementById('collectEnabled')||{}).parentElement;
             const labTxt = lab ? lab.innerText.trim() : '';
             const badge = (document.getElementById('collectEnabledState')||{}).textContent || '';
@@ -6246,13 +6315,14 @@ def t_ux_upgrade():
             const nlabTxt = nlab ? nlab.innerText.trim() : '';
             const cl = logCleanLines(['[2026-12-22 09:00:00]   … EGW00201 초당 거래건수 초과 — 0.25초 뒤 재시도 (1/3)']);
             showPage('main');
-            return {n1, n2, h2: h2 ? h2.innerText.trim() : '', moreHidden, mong, moreShown, cancelHidden, vextra, vbody, labTxt, badge, nlabTxt,
+            return {n1, n2, h2: h2 ? h2.innerText.trim() : '', moreHidden, mong, moreShown, vdOpen, vtext, vdHasCancel, vCloseTxt, vdClosed, labTxt, badge, nlabTxt,
                     cl: cl.length ? {body: cl[0].body, detail: cl[0].detail} : null};
         })()""")
         check("#3868 계좌 전체 자금·안전 빈 화면 복구 — 탭 진입·주기 갱신 때 입력칸 재생성 · 더보기 전체 표시 중 숨김(has_more true 때만 보임) · 동명 배지 지금 접속 중만",
               extra_rt["n1"] >= 8 and extra_rt["n2"] >= 8 and "계좌 설정" in extra_rt["h2"] and extra_rt["moreHidden"] and extra_rt["moreShown"] and not extra_rt["mong"], str(extra_rt)[:300])
-        check("#3868 버전 관리 히스토리 — 읽기 전용 모달 [취소] 숨김 · 'v2.0.5 2026-12-20'·'현재 v2.0.5 빌드' 띄어쓰기",
-              extra_rt["cancelHidden"] and "v2.0.5 2026-12-20" in extra_rt["vextra"] and "현재 v2.0.5빌드" not in extra_rt["vbody"], str(extra_rt)[:300])
+        check("#3868·#8452 버전 관리 히스토리 — 읽기 전용 드로어([취소] 없이 [닫기]만 · closeVersionHistory 로 닫힘) · 'v2.0.5 2026-12-20'·'현재 v2.0.5 빌드' 띄어쓰기",
+              extra_rt["vdOpen"] and (not extra_rt["vdHasCancel"]) and extra_rt["vCloseTxt"] == "닫기" and extra_rt["vdClosed"]
+              and "v2.0.5 2026-12-20" in extra_rt["vtext"] and "현재 v2.0.5빌드" not in extra_rt["vtext"], str(extra_rt)[:300])
         check("#3868 수집 라벨 혼선 — '자동 수집 사용'·'야간 백업 사용' 중립 라벨 + 상태 배지(켜짐/꺼짐)",
               "자동 수집 사용" in extra_rt["labTxt"] and "야간 백업 사용" in extra_rt["nlabTxt"] and extra_rt["badge"] in ("켜짐", "꺼짐"), str(extra_rt)[:200])
         check("#3868 EGW00201 초당 거래건수 초과 로그 — '증권사 요청이 많아 잠시 기다립니다 (재시도 1/3)' + 원본 코드 tooltip",
