@@ -730,16 +730,17 @@ def t_ui_polish_static():
           and "kisDashStratSideOff" in src and "isSideOff(" in src
           and "#1d3245!important" in src and "#2a5f7a" in src and ".sc-sw-txt{" in src and ".sh-state{" in src
           and ".lim-up,.lim-up.big{font-size:12px!important}" in src, "")
-    check("A안 (#3607~#3621 · #6817) — 끌 때는 짧은 배지 '탭 N 표시 꺼짐'만(반복 설명 문구·안내 줄 제거) · ON 확인창 유지 · localStorage 유지",
+    check("#8487~#8491 A안 — 매수·매도 화면 표시 토글은 확인창 없이 즉시 켜기/끄기(ask 없음) · 꺼짐 배지('탭 N 표시 꺼짐')·배지 CSS 제거 · localStorage 유지",
           "function toggleStrategySide(" in src
           and "화면 표시만 꺼짐 · 자동매매는 계속 동작" not in src
           and "이 버튼은 화면만 꺼집니다. 실제 주문은 멈추지 않습니다." not in src
-          and 'const offBanner = "표시 꺼짐";' in src
-          and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." in src
+          and "이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다." not in src
+          and "전략 화면 표시 다시 켜기" not in src and "hasActiveRealAccount" not in src
+          and "ask(" not in src.split("async function toggleStrategySide(gid, side){", 1)[1].split("\n}", 1)[0]
+          and "const wasOn = !isSideOff(gid, side);" in src and "setSideOff(gid, side, wasOn);" in src
+          and '화면 표시를 ${wasOn ? "껐습니다" : "켰습니다"}.' in src
           and "봇은 계속 동작" not in src and "봇은 지금도" not in src
-          # #5506 (부이 #5505·뮤즈 #5508): 배지에서 '멈춤'을 없애고 '탭 매수 표시 꺼짐' 배지만 남긴다
-          and "개 멈춤" not in src and "탭 ${sideKr} 꺼짐 · ${onCnt}개 멈춤" not in src
-          and "탭 ${sideKr} 표시 꺼짐" in src and 'class="st-badge off"' in src
+          and "개 멈춤" not in src and "탭 ${sideKr} 표시 꺼짐" not in src and 'class="st-badge off"' not in src
           and "${onCnt}개가 멈춰 있습니다" not in src
           and "실전 계좌에서 주문이 나갑니다" not in src
           and "실전 계좌로 주문이 나갈 수 있습니다" not in src
@@ -766,9 +767,9 @@ def t_ui_polish_static():
     check("#3813 외부 접속 잠금 로그인 현황 '동명' — 지금 접속 중(active)인 세션만 기준으로 셈 (끊긴 과거 세션 제외)",
           "AUTH_SESS.forEach(s => { if (s.active) nameCount[s.name]" in src
           and "const same = !!(s.active && nameCount[s.name] > 1);" in src, "")
-    check("#3807 전략 메뉴 하단 안내 — '몫=1회 진입금액' 제거 · 켜짐·꺼짐 표현 · '탭 추가'·'화면 탭 바꾸기' 버튼",
+    check("#3807·#8494·#8495 전략 메뉴 하단 안내 — '몫=1회 진입금액'·'카드 누르면 켜짐·꺼짐 …' 안내문 제거 · '탭 추가'·'화면 탭 바꾸기' 버튼",
           "몫=1회" not in src
-          and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 수정·복사·삭제 버튼" in src   # #5452: 버튼이 항상 보이므로 안내문 갱신
+          and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 수정·복사·삭제 버튼" not in src and 'class="strat-hint"' not in src
           and ">탭 추가</button>" in src and "<span>화면 탭 바꾸기</span>" in src
           and 'id="tabSettingsTitle">화면 탭 바꾸기' in src and "⚙" not in src, "")
     check("#3816·#4283 사용자 용어 — 지금 보는 계좌: 전체 · 설정 탭 4종(#4283 최종: 증권사 API 관리/자료받기/계좌 설정/접속관리) · 켜짐·꺼짐 상태 표시",
@@ -2130,17 +2131,21 @@ def t_pr30_eztp_presets_and_menu():
                                 'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
           and 'class="sc-ctl"' in sm and 'sc-ctl-row' not in sm
           and 'function stratIsIndex(' in src, "")
-    check("#5506·#6817 메인 좌하단 헤더 — '탭 매수 표시 꺼짐' 배지(반복 문구·안내 줄 없음) · 활성 N/M 배지 · 대상 수(종목 N / 몫 N) · + 조건 추가 · ▲ 접기",
-          all(k in rs for k in ('탭 ${sideKr} 표시 꺼짐', '활성 ${onCnt}/${mine.length}',
-                                '종목 ${wlCnt}', '몫 ${lotsCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
+    check("#8488·#8490·#8491·#8496~#8498 메인 좌하단 헤더 — 꺼짐 배지 없음 · 켜짐 요약('N개 중 N개 켜짐') · 대상 수(매수 종목 ${wlCnt} / 매도 종목 ${holdCnt}) · + 조건 추가 · ▲ 접기 · 하단 안내문 없음",
+          all(k in rs for k in ('종목 ${wlCnt}', '종목 ${holdCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
                                 'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body',
-                                'st-off-wrap'))
+                                '개 중 ${onCnt}개 켜짐'))
+          and 'const holdCnt = (state && Array.isArray(state.positions)) ? state.positions.length : 0;' in rs
+          and '탭 ${sideKr} 표시 꺼짐' not in rs and 'st-badge' not in rs and 'st-off-wrap' not in rs
+          and '몫 ${lotsCnt}' not in rs and 'strat-hint' not in rs and '카드 누르면 켜짐·꺼짐' not in rs
           and 'st-off-banner' not in rs and 'strat-off-note' not in rs
           and '화면 표시만 꺼짐 · 자동매매는 계속 동작' not in rs, "")
-    check("#5506 탭 꺼짐 배지 — 툴팁이 화면 표시 전용·자동매매 계속 동작을 정확히 안내 · '개 멈춤'·'조건 N개가 멈춰 있습니다' 문구 없음 · 배지 옆 안내 CSS",
-          '탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다.' in rs
-          and '개 멈춤' not in rs and '조건 ${onCnt}개가 멈춰 있습니다' not in rs
-          and 'st-off-wrap{display:inline-flex' in src and '.strat-sec .st-off-wrap .sub{' in src, "")
+    check("#8490~#8493 꺼짐 배지·안내 CSS 삭제 · 꺼짐(음영) 상태에서도 '단타' 옆 같은 줄에 '매수 조건/매도 조건'(dim st-t 세로 촒기 금지)",
+          '탭 ${sideKr} 표시가 꺼져 있습니다' not in rs and '탭 ${sideKr} 표시 꺼짐' not in rs
+          and '.strat-sec .st-badge' not in src and 'st-off-wrap' not in src
+          and '.strat-sec.dim .strat-sec-h .st-t{display:inline-flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:3px 5px;' in src
+          and 'flex-direction:column;align-items:flex-start;gap:2px;color:#9aa7b6' not in src
+          and '.strat-sec-h .st-grp{font-size:12.5px;font-weight:700;color:#fff;background:#1d3a5c;border:1px solid #3d6d8f;border-radius:3px;padding:0 5px;line-height:1.5;white-space:nowrap;flex:0 0 auto}' in src, "")
     # #5624~#5628 eztpc.com 3열 조건 편집기 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트
     detpane = src.split('<div class="ce-col ce-detail-col">', 1)[1].split('<div class="se-tabbody" data-setabbody="history"', 1)[0]
     check("#5624~#5628 EZTP 3열 조건 편집 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트",
@@ -2187,19 +2192,21 @@ def t_pr30_eztp_presets_and_menu():
           and 'class="ce-mk-key"' in src
           and 'g.fillStyle = "#58a189"' not in src and 'g.fillStyle = "#b79a52"' not in src
           and '▲ 매수 자리' not in src and '▼ 매도 자리' not in src and '▲ 매수 체결가' not in src and '▼ 매도 체결가' not in src, "")
-    check("#5582·#5589·#5590 메뉴 CSS — 수정·복사·삭제는 hover/focus-within 에만 overlay(평소 숨김) · 배지/대상 수/접기 버튼 스타일",
+    check("#5582·#5589·#5590 메뉴 CSS — 수정·복사·삭제는 hover/focus-within 에만 overlay(평소 숨김) · 대상 수/접기 버튼 스타일(꺼짐 배지 CSS 는 #8491로 제거)",
           '.strat-card .sc-ctl{position:absolute!important;right:58px' in src
           and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex!important' in src
           and 'z-index:3;display:none!important' in src
-          and '.strat-sec .st-badge.off' in src and '.strat-sec .st-badge.act' in src
+          and '.strat-sec .st-badge' not in src
           and '.strat-sec .st-target' in src and '.strat-sec .st-col' in src, "")
     check("#5341 유지 — strategyMenuStructure 단일 소스(메인 좌하단 · 전략 탭 인라인 편집 공용) + EZTP 탭별 전략 목록 필터",
           'function strategyMenuStructure(' in src and 'const menuGrp = strategyMenuStructure(list)' in src
           and 'const list = strategyMenuFlat(SE.list)' in src and 'strategyMenuStructure(src).forEach' in src
           and 'const curGrp = SE.condGroup || stratGroupOf(' in src
           and 'list.filter(st => stratGroupOf(st) === curGrp).map((st, i) =>' in src, "")
-    check("#5452 메뉴 안내문에 '몫' 단어 남지 않음(기존 #3807 회귀 방지) · 안내문 갱신",
-          '수정·복사·삭제 버튼' in rs and '몫' not in rs.split('strat-hint', 1)[1][:120], "")
+    check("#8494~#8498 전략 메뉴 하단 안내문 제거 · 매도 칸 '몫'→'종목' 표기(코드상 positions OPEN 행 수 = 보유 종목 수 · 분할 몫 아님)",
+          'strat-hint' not in rs and '카드 누르면' not in rs and '수정·복사·삭제 버튼' not in rs
+          and '몫 ${' not in rs and '>몫' not in rs and '종목 ${holdCnt}' in rs
+          and 'positions 는 code 가 기본키(PRIMARY KEY)라 종목당 1행이므로 분할 몫·트랜치가 아니라 보유 종목 수' in src, "")
 
     # 5) #5459~#5472 좌측 레일 '조건 설정 → 조건 목록' 카드-퍼-탭 레이아웃 (라이브 참고 화면 그대로)
     cls = src.split('id="ceCondListCol"', 1)[1].split('ce-cat-col', 1)[0]
@@ -2699,10 +2706,9 @@ def t_pr42_fixes():
           and '.strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal' in src
           and 'word-break:keep-all;line-height:1.3}' in src, "")
     # 4) 머리글 단순화 · 전략 탭 이름 표시 (#6744 → #6817 반복 문구 제거로 배지·툴팁만 남김)
-    check("#6739·#6743 머리글 — 전략 탭(그룹) 이름(st-grp) + 'N개 중 N개 켜짐'/'활성 N/M'·'탭 N 표시 꺼짐' 배지(#6817로 반복 문구 제거) · 카드 툴팁에 조건 요약",
-          'const offBanner = "표시 꺼짐";' in src
-          and 'class="st-grp"' in src and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
-          and '탭 ${sideKr} 표시 꺼짐' in src
+    check("#6739·#6743 머리글 — 전략 탭(그룹) 이름(st-grp) + 'N개 중 N개 켜짐' 요약(#8491로 탭 꺼짐 배지 제거) · 카드 툴팁에 조건 요약",
+          'class="st-grp"' in src and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
+          and '탭 ${sideKr} 표시 꺼짐' not in src
           and 'condSum = `조건 ${rr.length}줄`' in src, "")
     # 5) 레일 하단 버튼 위로 · 전략 칸 왼쪽 확장
     check("#6727·#6728 버전 정보·다시 켜기·끄기를 설정 바로 아래로(margin-top:auto 제거) + 끄기 위 여백 · 기존 확인창 유지",
@@ -3088,9 +3094,10 @@ def t_rail_menu_borders_hover():
           and 'toast((e && e.message) ? e.message : "전략 저장에 실패해 이전 상태로 되돌렸습니다.", true);' in src
           and 'await saveStrategies(list, `${st.name}: ${st.enabled ? "켜짐" : "꺼짐"} 저장`);' not in src,
           "")
-    check("#6976~#6979 매수·매도 상단 토글(toggleStrategySide) — localStorage 즉시 반영(동기 renderStrategySummary 먼저) · 실전 계좌 활성 시에만 켜기 확인창 유지",
-          "setSideOff(gid, side, true);\n    if (typeof renderStrategySummary === \"function\") renderStrategySummary(state || {});" in src
-          and "setSideOff(gid, side, false);\n    if (typeof renderStrategySummary === \"function\") renderStrategySummary(state || {});" in src,
+    check("#6976~#6979·#8487~#8489 매수·매도 상단 토글(toggleStrategySide) — 켜기/끄기 모두 확인창 없이 localStorage 즉시 반영(동기 renderStrategySummary 먼저)",
+          "setSideOff(gid, side, wasOn);\n  if (typeof renderStrategySummary === \"function\") renderStrategySummary(state || {});" in src
+          and "function toggleStrategySide(" in src
+          and "ask(" not in src.split("async function toggleStrategySide(gid, side){", 1)[1].split("\n}", 1)[0],
           "")
     # #6983~#6986: 매수·매도 각 섹션 독립 세로 스크롤 · 바깥 공통 스크롤 제거 · 제목 고정 · 추가 후 그 칸만 이동 · 스크롤 위치 복원
     check("#6983~#6986 좌하단 전략 칸 — 바깥 .strat-sum 스크롤 제거(overflow:hidden) · 매수·매도 각 .strat-sec-body 안에서만 독립 세로 스크롤(overflow-y:auto·min-height:0) · 제목 줄(.strat-sec-h)은 스크롤 밖 위 고정",

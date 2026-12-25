@@ -7145,7 +7145,6 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .sc-line{font-size:9.4px;line-height:1.34;color:#9aa3af;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sc-line b{color:#cdd6e2;font-weight:500}
 .strat-empty{color:var(--dim);font-size:9.5px;padding:2px 3px}
-.strat-hint{margin-top:auto;padding:2px 2px 0;color:#49515b;font-size:9px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .strat-sum{flex:1;min-height:0;overflow-y:auto;padding:4px 5px;display:flex;flex-direction:column;gap:4px}
 .strat-grp{background:#0f1318;border:1px solid var(--line2);border-radius:4px;padding:3px 6px}
 .strat-grp.buy{border-color:#3a2e30}
@@ -9196,7 +9195,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .lrow .l-name b{white-space:normal;line-height:1.25;word-break:keep-all;overflow:visible;text-overflow:clip}
 .ret-row.five,.ret-list-head.five{grid-template-columns:minmax(0,1fr) minmax(0,.45fr) minmax(0,.45fr) minmax(70px,.95fr) minmax(0,.6fr)}
 .struct-h,.rule-matches .sub,.strat-hint{white-space:normal;word-break:keep-all;line-height:1.35;overflow:visible;text-overflow:clip}
-.strat-hint{font-size:12px}
 .strat-pick-info{white-space:normal;word-break:keep-all;line-height:1.3;overflow:visible;text-overflow:clip}
 /* #3507~#3509 자체 검수: 전략·설정 화면 최소 글자 12px */
 .u,.gsub,.subgrp,.rule-tag,.rule-en,.rule-x,.rule-join1,.rule-param,.rule-param span,.rule-expr label,.rv-stat,.ph-hint,#prevInds button,.acct-count,.acct-acc,.paper-flag,.real-flag,.key-status,.tag,.chk,.chkrow label,.grp,.grp .sub,.panel-head .sub,.bulk-head .sub,.col-h .sub,.struct-h .sub,.acct-list-head,.acct-list-head b,.acct-list-head .sub,.collect-row,.collect-row *,#wsChip,#tunnelMsg,.rule-row,.rule-row input,.rule-row select,.rule-row button,.sgrid label,.sgrid label span,.f2 label,.f2 label span,.strat-head .tag,.strat-head .chk,.col-h,.gbox .grp,.gbox .subgrp,.savebar,.empty-row,#tokenResetNote,#authSessionsTable td{font-size:12px!important}
@@ -9254,7 +9252,7 @@ body{background:var(--bg-outer)}
 .strat-sec + .strat-sec{margin-top:6px;padding-top:6px;border-top:1px solid var(--bd-card)}
 .strat-sec-h .st-t{font-size:12px;color:#dce5ef;font-weight:500;display:inline-flex;align-items:center;flex-wrap:wrap;gap:3px 5px;min-width:0}
 /* #6739·#6743: 조건 칸 머리글 맨 위에 전략 탭(그룹) 이름을 크게 표시 */
-.strat-sec-h .st-grp{font-size:12.5px;font-weight:700;color:#fff;background:#1d3a5c;border:1px solid #3d6d8f;border-radius:3px;padding:0 5px;line-height:1.5;white-space:nowrap}
+.strat-sec-h .st-grp{font-size:12.5px;font-weight:700;color:#fff;background:#1d3a5c;border:1px solid #3d6d8f;border-radius:3px;padding:0 5px;line-height:1.5;white-space:nowrap;flex:0 0 auto}
 .strat-sec.dim{opacity:.5;filter:saturate(.35)}
 .strat-sec.dim .strat-card{background:var(--bg-card)!important;border-color:var(--bd-card)!important}
 .strat-sec.dim .strat-sec-h .sub{color:#c9a45b}
@@ -9285,10 +9283,10 @@ body{background:var(--bg-outer)}
 /* #3615~: A안 — 상단 매수/매도 토글 OFF는 '화면 표시만 끄는 것'임을 문구·안내 배너로 명확히 (봇 주문은 계속 동작 · 이 브라우저만) */
 .strat-sec.dim{opacity:1;filter:none}
 .strat-sec.dim .strat-card{opacity:.5;filter:saturate(.35);background:var(--bg-card)!important;border-color:var(--bd-card)!important}
-.strat-sec.dim .strat-sec-h{white-space:normal;overflow:visible;align-items:flex-start}
-.strat-sec.dim .strat-sec-h .st-t{display:flex;flex-direction:column;align-items:flex-start;gap:2px;color:#9aa7b6;min-width:0}
+/* #8492·#8493: 꺼짐(음영) 상태에서도 '단타' 옆 같은 줄에 '매수 조건/매도 조건' — 세로로 쌓지 않는다 */
+.strat-sec.dim .strat-sec-h{white-space:normal;overflow:visible;align-items:center}
+.strat-sec.dim .strat-sec-h .st-t{display:inline-flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:3px 5px;color:#9aa7b6;min-width:0}
 .strat-sec.dim .strat-sec-h .st-add{opacity:.55}
-.strat-sec.dim .strat-sec-h .sub{display:block;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.35;color:#ffd98a;font-weight:600;font-size:12px}
 .strat-off-note{margin:0 0 2px;padding:3px 6px;border:1px solid #6d5320;border-radius:4px;background:#2a2110;color:#ffe4a8;font-size:12px;font-weight:500;line-height:1.4;white-space:normal;word-break:keep-all}
 /* #3615~: 1560px 미만 — 좌측 상단 [전략 메뉴] 버튼으로 #stratBox 를 좌측 드로어로 열고 닫는다 (1560px 이상 3단 레이아웃·#stratBox 좌표/크기는 그대로) */
 .strat-menu-btn,.strat-drawer-close,.strat-backdrop{display:none}
@@ -9469,12 +9467,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-sec .strat-sec-h{flex-wrap:wrap;row-gap:2px;align-items:center}
 .strat-sec .strat-sec-h .st-t{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
 .strat-sec .strat-sec-h .st-r{display:inline-flex;align-items:center;gap:3px;margin-left:auto;flex:0 0 auto}
-.strat-sec .st-badge{display:inline-block;border-radius:3px;padding:0 5px;font-size:12px;line-height:1.5;white-space:nowrap;border:1px solid var(--line2)}
-.strat-sec .st-badge.off{color:#ffd98a;background:#2a2414;border-color:#6b5a2a;font-weight:600}
-.strat-sec .st-badge.act{color:#9fe0c0;background:#12241d;border-color:#2f6b57}
-/* #5506 (부이 #5505 · 뮤즈 #5508) — 탭 꺼짐 배지 바로 옆에 화면 표시 전용 안내를 함께 표시 */
-.strat-sec .st-off-wrap{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;max-width:100%}
-.strat-sec .st-off-wrap .sub{font-size:12px;line-height:1.35}
 .strat-sec .st-target{color:#c3cad4;font-size:12px;white-space:nowrap;padding:0 2px}
 .strat-sec .st-col{border:1px solid var(--line2);background:transparent;color:#b9c6d6;border-radius:3px;font-size:12px;padding:0 4px;cursor:pointer;line-height:1.5;min-width:20px}
 .strat-sec .st-add{font-size:12px!important}
@@ -9533,7 +9525,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar{width:7px;height:0}
 .strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar-thumb{background:#5a6a7e;border-radius:4px}
 .strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar-track{background:transparent}
-.strat-sum>.strat-hint{flex:0 0 auto;margin-top:0}
 /* #6989~#6991 좌측 세로 전략 그룹 탭 가로 폭 확대 — '스윙(거래대금돌파)' 끝 괄호까지 온전히 표시 */
 .strat-vtabs{flex:0 0 122px!important;min-width:122px;padding:0 0 6px 0}
 .strat-vtab{min-height:32px;padding:3px 4px 3px 8px;font-size:12px}
@@ -12065,13 +12056,6 @@ function setSideOff(gid, side, off){
   if (off) STRAT_SIDE_OFF[k] = true; else delete STRAT_SIDE_OFF[k];
   try { localStorage.setItem("kisDashStratSideOff", JSON.stringify(STRAT_SIDE_OFF)); } catch(e){}
 }
-function hasActiveRealAccount(){
-  try {
-    const accs = (KEYS_RAW && KEYS_RAW.accounts && KEYS_RAW.accounts.real) || [];
-    if (Array.isArray(accs) && accs.length) return accs.some(a => a.enabled !== false);
-  } catch(e){}
-  return !!(state && state.available && state.available.real);
-}
 function paintStratSideToggle(){
   const el = document.querySelector("#stratHeadCtl"); if (!el) return;
   const gid = stratGroup, glabel = groupLabel(gid);
@@ -12081,28 +12065,17 @@ function paintStratSideToggle(){
   el.querySelectorAll("button.sh-sw").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); toggleStrategySide(gid, b.dataset.ss); }; });
   const wrap = document.querySelector("#stratWrap"); if (wrap) wrap.dataset.side = stratSide;
 }
-/* #6976~#6979: 매수/매도 상단 토글은 서버 저장 없이 이 브라우저(localStorage)에만 쓰므로 원래부터 즉시 반영이다 —
-   setSideOff 직후 renderStrategySummary 를 동기로 불러 DOM 을 바로 그린다(실전 계좌 활성일 때만 켜기 확인창 유지). */
+/* #6976~#6979 · #8487~#8489: 매수/매도 화면 표시 토글은 누르는 즉시 켜고 끈다.
+   서버 저장 없이 이 브라우저(localStorage)에만 쓰므로 setSideOff 직후 renderStrategySummary 를 동기로 불러 DOM 을 바로 그린다.
+   실전 계좌가 활성돼 있어도 확인창을 띄우지 않는다 — 이 버튼은 화면 표시만 바꾸며
+   자동매매 주문 게이트·개별 카드 설정은 그대로다. */
 async function toggleStrategySide(gid, side){
   const lbl = side === "buy" ? "매수" : "매도";
-  // #3615~: 끌 때는 확인 없이 즉시 음영 정지 — 화면 표시만 끄는 것이며 봇 주문은 계속 동작한다 (개별 카드 ON/OFF 값은 건드리지 않는다 · 이 브라우저에만 저장)
-  if (!isSideOff(gid, side)){
-    setSideOff(gid, side, true);
-    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});   /* DOM 즉시 반영(0ms) */
-    toast(`${groupLabel(gid)} ${lbl} 화면 표시를 껐습니다.`);
-    return;
-  }
-  // #3563·#3615~: 다시 켤 때만 실전 계좌 활성 여부를 묻는다 — 화면 표시 토글이며 값은 이 브라우저(PC별 localStorage)에만 저장된다는 점을 문구로 맞춘다
-  const doOn = () => {
-    setSideOff(gid, side, false);
-    if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});   /* 확인 후 즉시 반영 */
-  };
-  if (hasActiveRealAccount()){
-    ask("전략 화면 표시 다시 켜기 (실전 계좌 활성)", `<b>${esc(groupLabel(gid))} ${lbl} 조건 표시를 이 브라우저에서 다시 켭니다.</b><br><span style="color:#8b929b;font-size:12px">이 버튼은 화면 표시만 켭니다. 자동매매는 지금도 실전 계좌에서 주문이 나갈 수 있습니다. 설정은 PC별로 따로 저장됩니다.</span>`,
-      "켜기", async () => { doOn(); return true; }, "", "danger");
-    return;
-  }
-  doOn();
+  const wasOn = !isSideOff(gid, side);
+  // 켜짐 → 끔(true) · 꺼짐 → 켬(false) — 확인창 없이 즉시 반영 (개별 카드 ON/OFF 값은 건드리지 않는다 · 이 브라우저에만 저장)
+  setSideOff(gid, side, wasOn);
+  if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});   /* DOM 즉시 반영(0ms) */
+  toast(`${groupLabel(gid)} ${lbl} 화면 표시를 ${wasOn ? "껐습니다" : "켰습니다"}.`);
 }
 /* #3615~: 1560px 미만 [전략 메뉴] 버튼에 현재 그룹 매수/매도 화면 표시 상태(켜짐/꺼짐) 배지 — 드로어를 접어 두어도 꺼짐 상태가 보이게 */
 function paintStratMenuChips(){
@@ -12311,30 +12284,24 @@ function renderStrategySummary(s){
   const groups = stratGroups(), gid = stratGroup, glabel = groupLabel(gid);
   const menuGrp = strategyMenuStructure(list).find(g => g.id === gid) || {buys: [], sells: []};
   const wlCnt = (state && state.watchlist && Number(state.watchlist.count)) || 0;
-  const lotsCnt = (state && Array.isArray(state.positions)) ? state.positions.length : 0;
+  /* #8497·#8498: 매도 칸의 수는 state.positions.length — 지금 화면 모드 DB 의 positions 테이블 OPEN 행 수다.
+     positions 는 code 가 기본키(PRIMARY KEY)라 종목당 1행이므로 분할 몫·트랜치가 아니라 보유 종목 수 → '종목'으로 표기한다. */
+  const holdCnt = (state && Array.isArray(state.positions)) ? state.positions.length : 0;
   const block = (side) => {
     const title = side === "buy" ? "매수 조건" : "매도 조건";
-    const sideKr = side === "buy" ? "매수" : "매도";
     const mine = (side === "buy" ? menuGrp.buys : menuGrp.sells);
     const onCnt = mine.filter(st => st.enabled !== false).length;
     const sideOn = !isSideOff(gid, side);
     const folded = isStratSecFolded(side);
-    // #6817~#6821: 반복 설명 멘트 제거 — 끈 상태는 짧은 배지('탭 매수 표시 꺼짐')와 툴팁만 남긴다
-    const offBanner = "표시 꺼짐";
-    const offNotice = "화면에서만 숨김 · 자동매매는 계속 동작";
-    const subTxt = sideOn ? `${mine.length}개 중 ${onCnt}개 켜짐` : offBanner;
-    const subTitle = sideOn ? "켜진 규칙 / 전체 규칙" : offNotice;
-    // #5506 (부이 #5505·뮤즈 #5508) · #6817 — 탭 스위치는 화면 표시만 켜고 끈다. 끈 상태는 짧은 배지와 툴팁만 남긴다.
-    const badgeOffTitle = `탭 ${sideKr} 표시가 꺼져 있습니다 — 화면 표시만 꺼지고 자동매매 주문은 계속 동작합니다. 켜져 있는 ${sideKr} 조건 ${onCnt}개는 자동매매에서 그대로 평가됩니다.`;
-    const badgeOff = sideOn ? "" : `<span class="st-badge off" title="${esc(badgeOffTitle)}">탭 ${sideKr} 표시 꺼짐</span>`;
-    const badgeAct = `<span class="st-badge act" title="${sideKr} 조건 ${mine.length}개 중 활성 ${onCnt}개">활성 ${onCnt}/${mine.length}</span>`;
+    // #6817·#8490·#8491: 꺼짐 배지('탭 매수/매도 표시 꺼짐')는 자리만 차지해서 넣지 않는다 — 켜져 있을 때만 'N개 중 N개 켜짐' 요약을 표시
     const subHtml = sideOn
-      ? `<span class="sub" title="${esc(subTitle)}">${subTxt}</span>`
-      : `<span class="st-off-wrap">${badgeOff}</span>`;
+      ? `<span class="sub" title="켜진 규칙 / 전체 규칙">${mine.length}개 중 ${onCnt}개 켜짐</span>`
+      : "";
     const target = side === "buy"
       ? `<span class="st-target" title="이 탭의 매수 대상 관심종목 수">종목 ${wlCnt}</span>`
-      : `<span class="st-target" title="이 탭의 매도 대상 보유 몫 수">몫 ${lotsCnt}</span>`;
+      : `<span class="st-target" title="지금 화면 모드에서 보유 중인 종목 수">종목 ${holdCnt}</span>`;
     // #6739·#6743: 매수 조건·매도 조건 칸 맨 위에 지금 보는 전략 탭(그룹) 이름과 매수/매도 구분을 함께 크게 표시한다
+    // #8492·#8493: '단타' 배지 옆 같은 줄에 '매수 조건/매도 조건'을 인라인으로 둔다
     return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}${folded ? " folded" : ""}" data-side-sec="${side}">` +
       `<div class="strat-sec-h"><span class="st-t"><span class="st-grp" title="지금 보는 전략 탭(그룹)">${esc(glabel)}</span>${title} ${subHtml}</span>` +
         `<span class="st-r">${target}` +
@@ -12345,8 +12312,7 @@ function renderStrategySummary(s){
                    : `<div class="strat-empty">${esc(glabel)} ${title}가 없습니다 — [+ 조건 추가]로 만드세요.</div>`) +
       `</div></div>`;
   };
-  host.innerHTML = block("buy") + block("sell") +
-    `<div class="strat-hint">카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 수정·복사·삭제 버튼</div>`;
+  host.innerHTML = block("buy") + block("sell");
   host.dataset.renderedGroup = stratGroup;
   /* #6983~#6986 스크롤 위치 복원 — 그룹을 바꾸지 않았던 같은 그룹일 때만, 각 섹션 안에서만 */
   if (sameGroup){
