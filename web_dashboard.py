@@ -13233,15 +13233,13 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
         e.stopPropagation();
         const code = del.dataset.del;
         const delStrat = del.dataset.strat || "";
-        const delLbl = delStrat === "scalp" ? "단타" : (delStrat === "swing" ? "스윙" : "");
-        const delName = (rows.find(x => x.code === code) || {}).name || "이 종목";
-        ask("관심종목 삭제", `<b>${esc(delName)}</b>${delLbl ? ` <span style="color:#8b929b">(${delLbl})</span>` : ""}를 관심종목에서 뺍니다.<br><span style='color:#8b929b;font-size:11.5px'>보유 중인 종목을 빼도 자동매매는 계속 관리합니다(매도 규칙 유지).</span>`,
-          "삭제", async () => {
-            try{
-              const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});
-              toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();
-            }catch(err){ toast(err.message, true); return false; }
-          }, "", "danger");
+        /* #8563~#8565 대표님 지시: 관심종목 삭제는 확인창 없이 바로 실행하고 결과만 토스트로 알린다 */
+        (async () => {
+          try{
+            const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});
+            toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();
+          }catch(err){ toast(err.message, true); }
+        })();
         return;
       }
       const el = (e.target && e.target.closest) ? e.target.closest(".lrow") : null;

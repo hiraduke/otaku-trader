@@ -2257,6 +2257,11 @@ def t_owner_feedback_1223_static():
           and '보유·자동매매 중인 <b>${keep.length}종목</b>은 안전하게 제외되어 남습니다' in src
           and '취소하면 아무것도 바뀌지 않습니다' in src
           and '관심종목이 0개가 되면 자동매매가 실행되지 않습니다' in src, "")
+    check("#8563~#8565 관심종목 개별 삭제 — 확인창(ask) 없이 바로 삭제 + 결과 토스트 · 삭제 API 호출·보유 종목 자동매매 관리 동작은 그대로",
+          'ask("관심종목 삭제"' not in src
+          and 'const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});' in src
+          and 'toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();' in src
+          and 'if action == "delete":' in src, "")
     check("#5582·#5589·#5590 좌하단 전략 카드 수정·복사·삭제 — 평소 숨김 · :hover/:focus-within 일 때만 토글 왼쪽 overlay(행 높이·이름 폭 그대로)",
           '.strat-card .sc-ctl{position:absolute!important;right:58px' in src
           and 'z-index:3;display:none!important' in src

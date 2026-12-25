@@ -8369,14 +8369,27 @@ def t_ui_polish_1800():
                     leftOfRight: dr.left < mr.right, rightInRow: dr.right >= mr.right - 6 && dr.right <= rr.right + 1,
                     inRowY: dr.top >= rr.top - 1 && dr.bottom <= rr.bottom + 1, w: Math.round(dr.width), h: Math.round(dr.height), rowH: Math.round(rr.height)};
         })()""")
-        pg.click("#leftList .lrow .lx"); time.sleep(0.35)
-        wlmodal = pg.evaluate("({on: document.getElementById('mask').classList.contains('on'), title: document.getElementById('mTitle').textContent, body: document.getElementById('mBody').innerText})")
-        pg.click("#mCancel"); time.sleep(0.25)
-        check("#5011~#5017 관심종목 행 — Q/P 시장 배지 제거(행에 .mkt 0개) · 평소에는 삭제 버튼 숨김(대금 숫자 가림 0) · 마우스 오버한 행에만 작은 `삭제` 버튼이 우측 대금 칸 위를 덮음 · 클릭하면 삭제 확인창(차트 선택과 안 겹침)",
+        # #8563~#8565 대표님 지시 — 관심종목 개별 삭제는 확인창 없이 바로 삭제하고 토스트만 띄운다
+        wl_file = os.path.join(WORK, "run", "watchlist.json")
+        wl_orig = open(wl_file, "rb").read()
+        wlbefore = pg.evaluate("(() => { const s = ((watchlist && watchlist.symbols) || [])[0] || null; return s ? {code: s.code, n: watchlist.symbols.length} : null; })()")
+        pg.click("#leftList .lrow .lx"); time.sleep(0.9)
+        wldel = pg.evaluate(r"""(() => {
+            const t = document.getElementById('toast');
+            return {modalOn: document.getElementById('mask').classList.contains('on'),
+                    rows: [...document.querySelectorAll('#leftList .lrow')].map(el => el.dataset.code),
+                    toastOn: !!(t && t.classList.contains('on')), toastBad: !!(t && t.classList.contains('bad')),
+                    toastTxt: t ? t.textContent.trim() : '', n: ((watchlist && watchlist.symbols) || []).length};
+        })()""")
+        check("#5011~#5017·#8563~#8565 관심종목 행 — Q/P 시장 배지 제거(행에 .mkt 0개) · 평소에는 삭제 버튼 숨김(대금 숫자 가림 0) · 마우스 오버한 행에만 작은 `삭제` 버튼이 우측 대금 칸 위를 덮음 · 클릭하면 확인창 없이 바로 삭제(차트 선택과 안 겹침) + 토스트 안내",
               wlrest.get("n", 0) >= 1 and wlrest["mkt"] == 0 and wlrest["delTxt"] == "삭제" and wlrest["disp"] == "none" and wlrest["w"] == 0
               and wlhov.get("vis") is True and wlhov["disp"] != "none" and wlhov["txt"] == "삭제" and wlhov["leftOfRight"] and wlhov["rightInRow"] and wlhov["inRowY"]
-              and wlhov["h"] <= wlhov["rowH"] and wlmodal["on"] is True and wlmodal["title"] == "관심종목 삭제" and wlmodal["body"].strip() != "",
-              str({"rest": wlrest, "hov": wlhov, "modal": wlmodal})[:340])
+              and wlhov["h"] <= wlhov["rowH"]
+              and wlbefore and wlbefore.get("code") not in wldel["rows"] and wldel["n"] == wlbefore["n"] - 1
+              and wldel["modalOn"] is False and wldel["toastOn"] is True and wldel["toastBad"] is False and wldel["toastTxt"] != "",
+              str({"rest": wlrest, "hov": wlhov, "before": wlbefore, "del": wldel})[:360])
+        with open(wl_file, "wb") as _wf: _wf.write(wl_orig)
+        pg.evaluate("loadWatchlist()"); time.sleep(0.4)
         _hg = (wlrest.get("headGrid") or "").split()
         _rg = (wlrest.get("rowGrid") or "").split()
         check("#5019~#5021 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 54/52/48px 일치)",
