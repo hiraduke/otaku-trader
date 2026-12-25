@@ -2310,14 +2310,23 @@ def t_owner_feedback_1223_static():
           'if (CEX.busy){\n      list.innerHTML = `<div class="ce-ex-empty">계산 중… (저장된 봉 자료만 사용)</div>`;' in src
           and 'if (title) title.textContent = CEX.busy ? "찾은 예시 …" : `찾은 예시 ${CEX.items.length}`;' in src
           and 'cePaintExamples();\n  CEX.timer = setTimeout' in src, "")
-    check("#6925 꺼진 조건(on=false)은 수식·미리보기에서 제외 — rule_engine.eval_rows 와 같은 기준(ceActiveDefaultExpr·ceEffExpr·ceExprPrune) + '꺼짐 · 제외됨' 표시 + 저장/평가 전송 전 정리",
+    check("#6925·#8541 꺼진 조건(on=false)은 수식·미리보기에서 제외 — rule_engine.eval_rows 와 같은 기준(ceActiveDefaultExpr·ceEffExpr·ceExprPrune) + '꺼짐 · 제외됨'은 기본 접힘 <details> 한 줄 요약 + 저장/평가 전송 전 정리",
           'function ceActiveDefaultExpr(rows){' in src and 'function ceEffExpr(blk){' in src
           and 'function ceExprPrune(node, offSet){' in src and 'function ceSyncExprOnToggle(blk, row, idx, targetOn){' in src
           and 'function ceRulesForEval(st){' in src and 'function ceNormalizeStrategiesExprs(list){' in src
           and 'const rules = ceRulesForEval(st);' in src and 'ceNormalizeStrategiesExprs([st]);' in src
-          and '꺼짐 · 제외됨 (평가·수식에서 빠짐): ' in src and 'id="ceExprNote"' in src
+          and '꺼짐 ${offRows.length}개 · 평가·수식에서 제외됨' in src
+          and '<details class="ce-expr-note" id="ceExprNote" hidden>' in src and 'id="ceExprNoteSum"' in src and 'id="ceExprNoteBody"' in src
+          and 'if (!offRows.length) note.open = false;' in src
+          and '꺼짐 · 제외됨 (평가·수식에서 빠짐): ' not in src
+          and '<details class="ce-prev-excluded"><summary>꺼짐 ${offRows.length}개 · 평가·수식에서 제외됨</summary>' in src
           and 'ce-prev-excluded-line' in src and 'ce-chip.letter.excluded' in src
           and 'ceSyncExprOnToggle(rules[side], row, idx, targetOn)' in src, "")
+    check("#8541·#8543·#8548 조건식 칸 '수식 수식: A' 중복 제거 — 왼쪽 라벨 '수식'은 HTML에 한 번, #ceExprShow 는 값만 표시('수식: ' 접두 제거)",
+          '<div class="ce-formula-h"><span>수식</span><span class="ce-expr-show" id="ceExprShow"></span>' in src
+          and 'if (effExpr) es.textContent = effExpr;' in src
+          and 'else es.textContent = rows.length ? "(켜진 조건 없음 — 평가 제외)" : "";' in src
+          and '`수식: ${effExpr}`' not in src and '수식: (켜진 조건 없음' not in src, "")
     check("#6928 종가 값 입력칸 너비 확대 — .ce-setp input/.ce-fl input/.ce-cardlist .ce-fl input 58px↑ + 입력값 길이에 맞춰 자동 확대(ceFitNum)",
           '.ce-setp input{width:58px;min-width:56px' in src
           and '.ce-fl input[type=number]{margin:0;font-size:11.5px;padding:2px 4px;height:24px;width:58px;min-width:56px' in src

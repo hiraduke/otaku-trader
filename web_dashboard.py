@@ -10130,7 +10130,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
                 <div class="ce-formula">
                   <div class="ce-formula-h"><span>수식</span><span class="ce-expr-show" id="ceExprShow"></span><button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button></div>
                   <div class="ce-chips" id="ceChips"></div>
-                  <div class="ce-expr-note" id="ceExprNote" hidden></div>
+                  <!-- #8541·#8543·#8548: 꺼짐·제외됨 긴 설명은 접어 둔다 — 위 'B 제외' 칩과 중복되고 조건식 칸을 너무 많이 차지함 -->
+                  <details class="ce-expr-note" id="ceExprNote" hidden><summary class="ce-expr-note-sum" id="ceExprNoteSum"></summary><div class="ce-expr-note-body" id="ceExprNoteBody"></div></details>
                   <input type="text" id="ceExprRaw" hidden placeholder="예: A AND (B OR C)" autocomplete="off" spellcheck="false">
                   <div class="ce-formula-foot">
                     <button type="button" class="btn ghost xs" id="ceWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
@@ -11480,12 +11481,20 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #6857·#6858 3열 편집기 기본 높이 확대 — 왼쪽 조건식 칼럼에 5~6줄이 한눈에 보인다(차트 최소 360px 유지) */
 .ce-chip.op-static{border:0;background:transparent;color:#8b98a8;padding:0 2px;cursor:default}
 .ce-chip:disabled{opacity:.35;cursor:default}
-/* #6925 꺼짐(on=false) 조건은 평가(rule_engine.eval_rows)에서 빠지므로 수식 칩·미리보기에서 '꺼짐 · 제외됨'으로 분리 표시 */
+/* #6925 꺼짐(on=false) 조건은 평가(rule_engine.eval_rows)에서 빠지므로 수식 칩·미리보기에서 '꺼짐 · 제외됨'으로 분리 표시
+   #8541·#8543·#8548: 조건식 칸 아래 긴 '꺼짐 · 제외됨' 설명은 기본 접힘 <details> 한 줄 요약으로 줄임 */
 .ce-chip.letter.excluded{border:1px dashed #5a6470;background:#14181d;color:#8b98a8;font-weight:500;cursor:default;text-decoration:line-through}
 .ce-expr-note{margin:2px 0 0;font-size:10.5px;color:#c8a86a;line-height:1.45}
 .ce-expr-note[hidden]{display:none}
+.ce-expr-note>summary{cursor:pointer;color:#c8a86a;font-size:10.5px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ce-expr-note-body{margin-top:2px;color:#a9b3bf;line-height:1.45}
+.ce-expr-note-row{padding-left:9px;text-indent:-9px}
 .ce-prev-excluded-line{margin-top:4px;border-top:1px dashed #2a3441;padding-top:4px;font-size:10.5px;color:#8b98a8;line-height:1.5;cursor:pointer}
 .ce-prev-excluded-line b{color:#c8a86a;font-weight:700}
+/* #8541·#8543·#8548: 미리보기 칸의 '꺼짐 · 제외됨' 나열도 기본 접힘 — 한 줄 요약만 보이고 누르면 펼쳐진다 */
+.ce-prev-excluded{margin-top:4px;border-top:1px dashed #2a3441;padding-top:3px}
+.ce-prev-excluded>summary{cursor:pointer;font-size:10.5px;color:#c8a86a;line-height:1.5}
+.ce-prev-excluded .ce-prev-excluded-line{margin-top:2px;border-top:0;padding-top:0}
 .ce-formula-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ce-expr-show{font-size:11.5px;color:#8fe3b8;font-variant-numeric:tabular-nums}
 #ceExprRaw{width:100%;margin-top:4px;font-size:12px}
@@ -23318,16 +23327,19 @@ function cePaintChrome(){
   }
   const es = $("ceExprShow");
   if (es){
-    if (effExpr) es.textContent = `수식: ${effExpr}`;
-    else es.textContent = rows.length ? "수식: (켜진 조건 없음 — 평가 제외)" : "";
+    /* #8541·#8543·#8548: 왼쪽 라벨이 이미 '수식'이라 값만 표시한다('수식 수식: A' 중복 제거) */
+    if (effExpr) es.textContent = effExpr;
+    else es.textContent = rows.length ? "(켜진 조건 없음 — 평가 제외)" : "";
     if (effExpr && /[()]/.test(String(blk.expr || ""))) es.title = "괄호 칩을 누르면 그 괄호가 풀립니다";
     else es.removeAttribute("title");
   }
   const note = $("ceExprNote");
   if (note){
-    note.textContent = offRows.length
-      ? `꺼짐 · 제외됨 (평가·수식에서 빠짐): ` + offRows.map(x => `${x.L} ${x.r ? ceRowSentence(x.r) : ""}`).join(" / ")
-      : "";
+    /* #8541·#8543·#8548: 꺼짐 조건의 긴 문장 나열은 기본 접힘 <details> 안으로 — 요약 한 줄만 보인다 */
+    const nSum = $("ceExprNoteSum"), nBody = $("ceExprNoteBody");
+    if (nSum) nSum.textContent = offRows.length ? `꺼짐 ${offRows.length}개 · 평가·수식에서 제외됨` : "";
+    if (nBody) nBody.innerHTML = offRows.map(x => `<div class="ce-expr-note-row">${esc(x.L)} ${esc(x.r ? ceRowSentence(x.r) : "")}</div>`).join("");
+    if (!offRows.length) note.open = false;
     note.hidden = !offRows.length;
   }
   const er = $("ceExprRaw"); if (er && document.activeElement !== er) er.value = String(blk.expr || "");
@@ -24041,7 +24053,9 @@ function cePaintSentence(){
   }
   host.innerHTML = html + `<div class="ce-prev-final">일 때 ${sideKr}</div>`;
   if (offRows.length){
-    host.innerHTML += offRows.map(x => prevExcludedHtml(x.r || {}, x.i)).join("");
+    /* #8541·#8543·#8548: 제외된 조건 나열은 기본 접힘 <details> 로 — 칸을 차지하던 긴 목록을 한 줄 요약으로 */
+    host.innerHTML += `<details class="ce-prev-excluded"><summary>꺼짐 ${offRows.length}개 · 평가·수식에서 제외됨</summary>` +
+      offRows.map(x => prevExcludedHtml(x.r || {}, x.i)).join("") + `</details>`;
   }
   try { if (typeof cePaintChrome === "function") cePaintChrome(); } catch(e){}
 }
