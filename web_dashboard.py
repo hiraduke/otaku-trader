@@ -11208,7 +11208,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-row .ce-mini:hover{border-color:#5b8fd6;color:#fff}
 .ce-row .ce-mini:disabled{opacity:.3;cursor:default}
 .ce-row .ce-mini.del{color:#e7a4ab;border-color:#4e2a31}
-.ce-on{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;border:1px solid #333a43;background:#10151b;border-radius:999px;padding:1px 5px 1px 6px;cursor:pointer;font-size:10px;color:#8d96a3}
+.ce-on{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;border:1px solid #333a43;background:#10151b;border-radius:999px;padding:1px 5px 1px 6px;cursor:pointer;font-size:10px;color:#8d96a3;white-space:nowrap;line-height:1.5}
 .ce-on .ce-on-k{width:7px;height:7px;border-radius:50%;background:#4a5563}
 .ce-on.on{border-color:#2f6a52;background:#123227;color:#8fe3b8}
 .ce-on.on .ce-on-k{background:#4fd39b}
@@ -22885,7 +22885,7 @@ function ceEztpCardHtml(row, side, i){
       `<div class="ce-fl"><span class="ce-num">①</span><select class="ce-sel-l" data-ezf="left" data-ezi="${i}" id="ezLeftItem_${i}" title="① 기준 지표">${ceEztpItemOpts(e.left.item)}</select><span class="ce-josa">${josa}</span></div>` +
       `<div class="ce-fl"><span class="ce-num">②</span><select class="ce-sel-r" data-ezf="right" data-ezi="${i}" id="ezRightItem_${i}" title="② 비교 대상">${rightOpts}</select>${nums}<select class="ce-sel-op" data-ezf="op" data-ezi="${i}" id="ezOp_${i}" title="비교">${opOpts}</select></div>` +
     `</div>` +
-    (on ? "" : `<button type="button" class="ce-on" data-ce-on="${side}:${i}" role="switch" aria-checked="false" title="꺼짐 — 누르면 켜고 바로 저장합니다"><span class="ce-on-t">꺼짐</span><span class="ce-on-k"></span></button>`) +
+    `<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}" title="${on ? "켜짐 — 누르면 끄고 바로 저장합니다" : "꺼짐 — 누르면 켜고 바로 저장합니다"}"><span class="ce-on-t">${on ? "켜짐" : "꺼짐"}</span><span class="ce-on-k"></span></button>` +
     `<button type="button" class="ce-x" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
   `</div>`;
 }
@@ -22900,7 +22900,7 @@ function ceMarketCardHtml(row, side, i){
       `<select data-cemkt="${i}" title="시장"><option value="KOSPI"${mk !== "KOSDAQ" ? " selected" : ""}>코스피</option><option value="KOSDAQ"${mk === "KOSDAQ" ? " selected" : ""}>코스닥</option></select>` +
       `<select data-cemktmode="${i}" title="시장 조건"><option value="above_ma20"${md === "above_ma20" ? " selected" : ""}>지수 > 20일선</option><option value="up_today"${md === "up_today" ? " selected" : ""}>지수 당일 상승</option><option value="ma5_above_ma20"${md === "ma5_above_ma20" ? " selected" : ""}>5일선 > 20일선</option></select>` +
     `</div></div>` +
-    (on ? "" : `<button type="button" class="ce-on" data-ce-on="${side}:${i}" role="switch" aria-checked="false" title="꺼짐 — 누르면 켜고 바로 저장합니다"><span class="ce-on-t">꺼짐</span><span class="ce-on-k"></span></button>`) +
+    `<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}" title="${on ? "켜짐 — 누르면 끄고 바로 저장합니다" : "꺼짐 — 누르면 켜고 바로 저장합니다"}"><span class="ce-on-t">${on ? "켜짐" : "꺼짐"}</span><span class="ce-on-k"></span></button>` +
     `<button type="button" class="ce-x" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
   `</div>`;
 }
@@ -22911,7 +22911,7 @@ function ceLegacyCardHtml(row, side, i){
   const joinTxt = i > 0 ? `<span class="ce-join-tag${jt === "OR" ? " or" : ""}" title="앞 조건과의 결합 (${jt})">${jt === "OR" ? "또는" : "그리고"}</span>` : "";
   return `<div class="ce-row legacy${on ? "" : " off"}${selc}" data-cecond="${side}:${i}" data-ezrow="${i}" draggable="true" title="${esc(L + " — " + ceRowSentence(row))}">` +
     `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span><span class="ce-ltr lc${i % 8}">${L}</span>${joinTxt}<span class="ce-txt">${esc(ceRowShort(row))}</span>` +
-    (on ? "" : `<button type="button" class="ce-on" data-ce-on="${side}:${i}" role="switch" aria-checked="false" title="꺼짐 — 누르면 켜고 바로 저장합니다"><span class="ce-on-t">꺼짐</span><span class="ce-on-k"></span></button>`) +
+    `<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}" title="${on ? "켜짐 — 누르면 끄고 바로 저장합니다" : "꺼짐 — 누르면 켜고 바로 저장합니다"}"><span class="ce-on-t">${on ? "켜짐" : "꺼짐"}</span><span class="ce-on-k"></span></button>` +
     `<button type="button" class="ce-x" data-ce-act="del" data-ceidx="${side}:${i}" title="이 조건 삭제">×</button>` +
   `</div>`;
 }
