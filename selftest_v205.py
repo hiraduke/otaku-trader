@@ -1539,6 +1539,12 @@ def t_strategy_edit_phase2():
     check("조건 활성 스위치 즉시 저장 — ceToggleOn 이 /api/settings 로 저장하고 실패 시 원복·한국어 오류",
           'async function ceToggleOn(' in src and '저장 실패 — 원래 상태로 되돌렸습니다' in src
           and 'cePaintCondError([msg])' in src and 'row.on = before' in src, "")
+    check("#8471·#8472·#8474 조건식 줄 토글 배지 — 켜진 줄에도 '켜짐'(.ce-on.on · aria-checked=true) 배지 렌더(eztp·시장·legacy 3종 카드 모두) · 꺼진 줄만 렌더하던 회귀 제거",
+          src.count('<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}"') == 3
+          and 'data-ce-on="${side}:${i}" role="switch" aria-checked="false"' not in src
+          and '(on ? "" : `<button type="button" class="ce-on" data-ce-on' not in src
+          and '.ce-on.on{border-color:#2f6a52;background:#123227;color:#8fe3b8}' in src
+          and '.ce-on{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;border:1px solid #333a43;background:#10151b;border-radius:999px;padding:1px 5px 1px 6px;cursor:pointer;font-size:10px;color:#8d96a3;white-space:nowrap;line-height:1.5}' in src, "")
     check("탭 매수/매도 전체 활성 토글 — 확인창(ask)에 지금·바뀔 상태·대상 전략·영향 요약, 확인 시에만 저장",
           'function ceConfirmMaster(' in src and '바뀔 상태' in src and '대상 전략' in src
           and '전체 ${newOn ? "켜기" : "끄기"} 확인' in src, "")

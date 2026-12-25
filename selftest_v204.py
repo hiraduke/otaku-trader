@@ -9349,6 +9349,113 @@ def t_pr40_confirm_hover_ui():
         except Exception: pass
 
 
+def t_cond_on_toggle_1225_ui():
+    print("\n[20] #8471·#8472·#8474 조건식 줄 켜짐/꺼짐 토글 배지 — 켜진 줄에도 '켜짐' 표시 · 누르면 양방향 전환·저장")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    orig = None
+    TID = None
+    try:
+        meta = jreq("/api/settings")[1]
+        orig = json.loads(json.dumps(meta["strategies"]))
+        tpls = {t["id"]: t for t in meta["eztp"]["templates"]}
+        strats = json.loads(json.dumps(orig))
+        if not strats:
+            print("  SKIP  전략 없음")
+            return
+        tgt = next((x for x in strats if x.get("id") == "swing_breakout"), None)
+        if tgt is None:
+            tgt = next((x for x in strats if x.get("side") != "sell" and isinstance(x.get("rule_conditions"), dict)), None) or strats[0]
+        TID = tgt["id"]
+        SIDE = "sell" if tgt.get("side") == "sell" else "buy"
+        if not isinstance(tgt.get("rule_conditions"), dict): tgt["rule_conditions"] = {}
+        if not isinstance(tgt["rule_conditions"].get(SIDE), dict): tgt["rule_conditions"][SIDE] = {"rows": []}
+        def _tpr(tid):
+            rw = json.loads(json.dumps(tpls[tid]["rows"][0])); rw["tpl"] = tid; return rw
+        r0 = _tpr("vwma_below"); r0["right"]["pct"] = 0
+        r1 = _tpr("vwma_below"); r1["right"]["pct"] = 0
+        tgt["rule_conditions"][SIDE]["rows"] = [
+            {"id": "A", "on": True, "join": "AND", "key": "eztp", "params": {"eztp": r0}},
+            {"id": "B", "on": False, "join": "AND", "key": "eztp", "params": {"eztp": r1}}]
+        tgt["rule_conditions"][SIDE]["expr"] = "A"
+        jreq("/api/settings", {"strategies": strats, "strategy_id": TID})
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("showPage('strategy')")
+        time.sleep(1.8)
+        pg.evaluate("""(tid) => { const c = document.querySelector('#ceEzCondList [data-ezcond="' + tid + '"]'); if (c) c.click(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceList .ce-row').length === 2", timeout=20000)
+        time.sleep(0.5)
+        MEAS = """(() => {
+            const rows = [...document.querySelectorAll('#ceList .ce-row')];
+            return rows.map(r => { const b = r.querySelector('[data-ce-on]'); const x = r.querySelector('.ce-x');
+              const br = b ? b.getBoundingClientRect() : null, xr = x ? x.getBoundingClientRect() : null;
+              const cs = b ? getComputedStyle(b) : null;
+              return {L: (r.querySelector('.ce-ltr') || {}).textContent || '', off: r.classList.contains('off'),
+                has: !!b, t: b ? b.innerText.trim() : null, onCls: b ? b.classList.contains('on') : null,
+                aria: b ? b.getAttribute('aria-checked') : null, title: b ? b.title : null,
+                beforeX: !!(br && xr && br.right <= xr.left && xr.left - br.right <= 8),
+                gap: (br && xr) ? Math.round(xr.left - br.right) : null,
+                bg: cs ? cs.backgroundColor : null, color: cs ? cs.color : null,
+                overflow: r.scrollWidth - r.clientWidth};
+            });
+        })()"""
+        m0 = pg.evaluate(MEAS)
+        check("#8471·#8472·#8474 조건식 줄 — 켜진 줄(A)도 '켜짐' 배지(.ce-on.on·aria-checked=true·초록 강조), 꺼진 줄(B)은 '꺼짐' 배지 · 두 줄 모두 × 바로 왼쪽 · 가로 넘침 0",
+              len(m0) == 2 and m0[0]["has"] is True and m0[0]["t"] == "켜짐" and m0[0]["onCls"] is True
+              and m0[0]["aria"] == "true" and "켜짐" in (m0[0]["title"] or "")
+              and m0[1]["has"] is True and m0[1]["t"] == "꺼짐" and m0[1]["onCls"] is False
+              and m0[1]["aria"] == "false" and "꺼짐" in (m0[1]["title"] or "")
+              and m0[0]["beforeX"] and m0[1]["beforeX"]
+              and m0[0]["bg"] != m0[1]["bg"] and m0[0]["overflow"] == 0 and m0[1]["overflow"] == 0,
+              str(m0)[:360])
+        pg.locator("#ceList .ce-row").nth(0).locator("[data-ce-on]").click()
+        pg.wait_for_function("(() => { const r = document.querySelectorAll('#ceList .ce-row')[0]; const b = r && r.querySelector('[data-ce-on]'); return b && b.innerText.trim() === '꺼짐'; })()", timeout=15000)
+        time.sleep(0.5)
+        m1 = pg.evaluate(MEAS)
+        sr1 = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"][SIDE]["rows"]
+        check("#8471 조건 A '켜짐' 배지 클릭 → '꺼짐'으로 바뀌고 바로 저장(on=false · 줄 흐림)",
+              m1[0]["t"] == "꺼짐" and m1[0]["onCls"] is False and m1[0]["off"] is True and sr1[0].get("on") is False
+              and m1[0]["aria"] == "false", f"{m1[0]['t']} / saved on={sr1[0].get('on')}")
+        pg.locator("#ceList .ce-row").nth(0).locator("[data-ce-on]").click()
+        pg.wait_for_function("(() => { const r = document.querySelectorAll('#ceList .ce-row')[0]; const b = r && r.querySelector('[data-ce-on]'); return b && b.innerText.trim() === '켜짐'; })()", timeout=15000)
+        time.sleep(0.5)
+        m2 = pg.evaluate(MEAS)
+        sr2 = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"][SIDE]["rows"]
+        check("다시 '꺼짐' 배지를 눌러 '켜짐'으로 되돌림 — 배지·저장 상태 모두 복귀",
+              m2[0]["t"] == "켜짐" and m2[0]["onCls"] is True and m2[0]["off"] is False and sr2[0].get("on") is not False,
+              f"{m2[0]['t']} / saved on={sr2[0].get('on')}")
+        pg.locator("#ceList .ce-row").nth(1).locator("[data-ce-on]").click()
+        pg.wait_for_function("(() => { const r = document.querySelectorAll('#ceList .ce-row')[1]; const b = r && r.querySelector('[data-ce-on]'); return b && b.innerText.trim() === '켜짐'; })()", timeout=15000)
+        time.sleep(0.5)
+        m3 = pg.evaluate(MEAS)
+        check("꺼진 조건 B '꺼짐' 배지를 누르면 '켜짐'(초록)으로 바뀜 — 켜진 뒤에도 배지가 남아 다시 끌 수 있다",
+              m3[1]["t"] == "켜짐" and m3[1]["onCls"] is True and m3[1]["off"] is False and m3[1]["has"] is True,
+              str(m3[1])[:200])
+        check("#8471 조건식 토글 — 브라우저 페이지 오류 없음", not errors, str(errors[:2])[:160])
+    finally:
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID or "swing_breakout"})
+        except Exception:
+            pass
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -9391,6 +9498,7 @@ def main():
         t_download_log_theme_ui()
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
+        t_cond_on_toggle_1225_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
