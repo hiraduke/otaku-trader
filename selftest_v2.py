@@ -689,6 +689,198 @@ def unit_collector():
     check("실조회 경로: 뉴스 헤드라인 2건", live_news["status"] == "ok" and len(live_news["items"]) == 2)
 
 
+# ------------------------------------------------------------------ web_dashboard.resample_bars 시각 버킷 (부이 #451 · 피클 #456)
+def _minute_bars_day(day, count=390, start="0900", base=10000):
+    """합성 1분봉 — 시각은 연속, 시가=base+i·종가=시가+1 이라 한 봉에 섞이면 바로 드러난다."""
+    out = []
+    t0 = int(start[:2]) * 60 + int(start[2:])
+    for i in range(count):
+        t = t0 + i
+        o = base + i
+        v = 10 + i % 7
+        out.append({"d": f"{day}{t // 60:02d}{t % 60:02d}", "o": o, "h": o + 2, "l": o - 1,
+                    "c": o + 1, "v": v, "t": float(o + 1) * v})
+    return out
+
+
+def _old_resample_bars(bars, n):
+    """수정 전(위치 N개 묶음) resample_bars — 390봉 결과 동일 비교용 고정 참조."""
+    if n <= 1:
+        return bars
+    out = []
+    for i in range(0, len(bars), n):
+        chunk = bars[i:i + n]
+        if not chunk:
+            continue
+        out.append({"d": chunk[-1].get("d") or chunk[-1].get("date"),
+                    "o": chunk[0]["o"], "h": max(b["h"] for b in chunk),
+                    "l": min(b["l"] for b in chunk), "c": chunk[-1]["c"],
+                    "v": sum(b["v"] for b in chunk),
+                    "t": sum(wd._float(b.get("t")) for b in chunk)})
+    return out
+
+
+def _verify_bucket_contract(src, out, n, step=1):
+    """출력 봉마다: 같은 날짜·같은 버킷의 원봉만 담았는지 · 빠진 원봉이 없는지 · 표기는 버킷 마지막 봉인지."""
+    size = n * step
+    by_key, order = {}, []
+    for b in src:
+        ts = b["d"]
+        m = int(ts[8:10]) * 60 + int(ts[10:12])
+        k = (ts[:8], 540 + ((m - 540) // size) * size)
+        if k not in by_key:
+            by_key[k] = []
+            order.append(k)
+        by_key[k].append(b)
+    if len(out) != len(order):
+        return False, f"len {len(out)} != {len(order)}"
+    for k, o in zip(order, out):
+        chunk = by_key[k]
+        want = {"d": chunk[-1]["d"], "o": chunk[0]["o"], "h": max(x["h"] for x in chunk),
+                "l": min(x["l"] for x in chunk), "c": chunk[-1]["c"],
+                "v": sum(x["v"] for x in chunk), "t": sum(float(x["t"]) for x in chunk)}
+        if {kk: o.get(kk) for kk in want} != want:
+            return False, f"bucket {k}: got {o} want {want}"
+    return True, f"{len(out)}봉"
+
+
+def unit_resample_bars():
+    print("\n[U4] web_dashboard.resample_bars — 시각 버킷 리샘플 (381봉 · 중간 결측 · 날짜 경계 · 390봉 동일)")
+    # ---- 1) 381봉(09:00~15:20) 2일 연속: 전일 15:20과 당일 09:00~09:03이 한 봉에 섞이지 않는다
+    d1 = _minute_bars_day("20261201", 381, "0900", 10000)
+    d2 = _minute_bars_day("20261202", 381, "0900", 20000)
+    two = d1 + d2
+    f5 = wd.resample_bars(two, 5)
+    f15 = wd.resample_bars(two, 15)
+    b5 = f5[77]      # 둘째 날 첫 5분봉 (버킷 09:00~09:04 · 표기는 버킷 마지막 봉 09:04)
+    b15 = f15[26]    # 둘째 날 첫 15분봉 (버킷 09:00~09:14 · 표기 09:14)
+    check("resample_bars 381봉×2일: 5분봉 154봉·15분봉 52봉 · 둘째 날 첫 버킷은 09:00 시작(표기 09:04/09:14) · 전일 15:20과 분리",
+          len(f5) == 154 and len(f15) == 52
+          and f5[0]["d"] == "202612010904" and f5[0]["o"] == d1[0]["o"]
+          and f5[76]["d"] == "202612011520" and f5[76]["o"] == d1[-1]["o"]
+          and f5[76]["c"] == d1[-1]["c"] and f5[76]["v"] == d1[-1]["v"]
+          and b5["d"] == "202612020904" and b5["o"] == d2[0]["o"] and b5["c"] == d2[4]["c"]
+          and b5["h"] == max(x["h"] for x in d2[:5]) and b5["l"] == min(x["l"] for x in d2[:5])
+          and b5["v"] == sum(x["v"] for x in d2[:5])
+          and b15["d"] == "202612020914" and b15["o"] == d2[0]["o"] and b15["c"] == d2[14]["c"]
+          and b15["h"] == max(x["h"] for x in d2[:15]) and b15["l"] == min(x["l"] for x in d2[:15])
+          and b15["v"] == sum(x["v"] for x in d2[:15])
+          and all(str(x["d"])[:8] == ("20261201" if i < 77 else "20261202") for i, x in enumerate(f5))
+          and all(str(x["d"])[:8] == ("20261201" if i < 26 else "20261202") for i, x in enumerate(f15)),
+          f"5m {len(f5)}봉·15m {len(f15)}봉 · day2 first 5m={b5['d']} o={b5['o']}(09:00 시가 {d2[0]['o']}) · 15m={b15['d']} o={b15['o']}")
+    ok_all, det_all = True, []
+    for n in (3, 5, 10, 15, 30, 60):
+        okn, dn = _verify_bucket_contract(two, wd.resample_bars(two, n), n)
+        ok_all = ok_all and okn
+        det_all.append(f"{n}m {dn}")
+    check("resample_bars 381봉×2일 전 주기(3·5·10·15·30·60분): 모든 출력 봉이 같은 날짜·같은 버킷 원봉만 담음 · 표기=버킷 마지막 봉",
+          ok_all, " · ".join(det_all))
+
+    # ---- 2) 중간 결측: 빠진 분봉은 그 버킷만 부분 봉으로 집계, 이후 버킷 시각은 밀리지 않는다
+    full15 = _minute_bars_day("20261203", 15, "0900", 30000)              # 09:00~09:14
+    gap = [b for b in full15 if b["d"][8:12] not in ("0902", "0903")]   # 09:02·09:03 누락
+    g5 = wd.resample_bars(gap, 5)
+    g15 = wd.resample_bars(gap, 15)
+    check("resample_bars 중간 결측(09:02·09:03 누락): 09:00 버킷만 부분 봉(3봉 · o=09:00 c=09:04) · 이후 09:05/09:10 버킷 시각·시가 안 밀림",
+          len(g5) == 3 and [x["d"][8:12] for x in g5] == ["0904", "0909", "0914"]
+          and g5[0]["o"] == full15[0]["o"] and g5[0]["c"] == full15[4]["c"]
+          and g5[0]["v"] == sum(x["v"] for x in (full15[0], full15[1], full15[4]))
+          and g5[1]["o"] == full15[5]["o"] and g5[1]["c"] == full15[9]["c"]
+          and g5[1]["v"] == sum(x["v"] for x in full15[5:10])
+          and g5[2]["o"] == full15[10]["o"] and g5[2]["c"] == full15[14]["c"]
+          and g5[2]["v"] == sum(x["v"] for x in full15[10:15])
+          and len(g15) == 1 and g15[0]["d"] == "202612030914"
+          and g15[0]["v"] == sum(x["v"] for x in gap),
+          f"5m={[x['d'][8:12] for x in g5]} · 15m={[x['d'][8:12] for x in g15]}")
+    gap2 = [b for b in full15 if not ("0905" <= b["d"][8:12] <= "0909")]   # 09:05~09:09 통째로 누락
+    g5b = wd.resample_bars(gap2, 5)
+    check("resample_bars 결측 버킷(09:05~09:09 통째로 없음): 09:00·09:10 버킷은 시각 경계 유지(09:04·09:14), 2봉",
+          len(g5b) == 2 and [x["d"][8:12] for x in g5b] == ["0904", "0914"]
+          and g5b[1]["o"] == full15[10]["o"] and g5b[1]["v"] == sum(x["v"] for x in full15[10:15]),
+          f"{[x['d'][8:12] for x in g5b]}")
+
+    # ---- 3) 날짜 경계: 마감 봉(15:20·15:29)과 다음 날 09:00 이 절대 같은 봉으로 합쳐지지 않는다
+    e1 = _minute_bars_day("20261204", 390, "0900", 40000)   # 09:00~15:29
+    e2 = _minute_bars_day("20261207", 390, "0900", 50000)
+    e5 = wd.resample_bars(e1 + e2, 5)                        # 1m→5m
+    e15 = wd.resample_bars(e1 + e2, 15)                      # 1m→15m
+    check("resample_bars 날짜 경계(1분→5·15분 · 390봉 2일): 전일 15:29 봉과 당일 09:00 봉이 분리 — 둘째 날 첫 5m=09:04·15m=09:14, 시가=당일 09:00 시가",
+          len(e5) == 156 and len(e15) == 52
+          and e5[77]["d"] == "202612041529" and e5[78]["d"] == "202612070904"
+          and e5[78]["o"] == e2[0]["o"] and e5[78]["c"] == e2[4]["c"]
+          and e5[78]["v"] == sum(x["v"] for x in e2[:5])
+          and e15[25]["d"] == "202612041529" and e15[26]["d"] == "202612070914"
+          and e15[26]["o"] == e2[0]["o"] and e15[26]["c"] == e2[14]["c"]
+          and e15[26]["v"] == sum(x["v"] for x in e2[:15]),
+          f"5m 경계 {e5[77]['d']}→{e5[78]['d']} · 15m 경계 {e15[25]['d']}→{e15[26]['d']}")
+    # 5분봉(수집 DB 5m · 버킷 시작 시각 표기 09:00~15:25 78봉 / 09:00~15:20 77봉) → 15분봉 (3개씩 · _fast_chart_bars 경로)
+    m5a = _minute_bars_day("20261208", 78, "0900", 60000)   # 5분 간격처럼 분 라벨을 5분씩 올림
+    for i, b in enumerate(m5a):
+        t = 540 + 5 * i
+        b["d"] = f"20261208{t // 60:02d}{t % 60:02d}"
+    m5b = _minute_bars_day("20261209", 77, "0900", 70000)
+    for i, b in enumerate(m5b):
+        t = 540 + 5 * i
+        b["d"] = f"20261209{t // 60:02d}{t % 60:02d}"
+    q15 = wd.resample_bars(m5a + m5b, 3, 5)
+    check("resample_bars 날짜 경계(5분→15분 · step=5 · 78봉+77봉): 전일 마감 5m(15:15·15:20·15:25)과 당일 09:00 5m 이 분리 — 둘째 날 첫 15m=09:10, 시가=당일 09:00 5m",
+          len(q15) == 52 and q15[25]["d"] == "202612081525"
+          and q15[25]["o"] == m5a[-3]["o"] and q15[25]["v"] == sum(x["v"] for x in m5a[-3:])
+          and q15[26]["d"] == "202612090910" and q15[26]["o"] == m5b[0]["o"]
+          and q15[26]["c"] == m5b[2]["c"] and q15[26]["v"] == sum(x["v"] for x in m5b[:3])
+          and q15[-1]["d"] == "202612091520" and q15[-1]["v"] == m5b[-2]["v"] + m5b[-1]["v"],
+          f"경계 {q15[25]['d']}→{q15[26]['d']} · {len(q15)}봉")
+    m5c = _minute_bars_day("20261209", 78, "0900", 70000)   # 정상 390봉 하루 → DB 5m 78봉
+    for i, b in enumerate(m5c):
+        t = 540 + 5 * i
+        b["d"] = f"20261209{t // 60:02d}{t % 60:02d}"
+    check("resample_bars 5분→15분·30분(step=5 · 정상 78봉×2일): 수정 전 위치 묶음 결과와 시각·OHLCV 완전 동일 · 둘째 날 첫 15m=09:10",
+          wd.resample_bars(m5a + m5c, 3, 5) == _old_resample_bars(m5a + m5c, 3)
+          and wd.resample_bars(m5a + m5c, 6, 5) == _old_resample_bars(m5a + m5c, 6)
+          and wd.resample_bars(m5a + m5c, 3, 5)[26]["d"] == "202612090910"
+          and wd.resample_bars(m5a + m5c, 3, 5)[26]["o"] == m5c[0]["o"]
+          and len(wd.resample_bars(m5a + m5c, 6, 5)) == 26,
+          f"15m {len(wd.resample_bars(m5a + m5c, 3, 5))}봉 · 30m {len(wd.resample_bars(m5a + m5c, 6, 5))}봉")
+    c60a = [{"d": f"20261210{h:02d}00", "o": 1000 + i, "h": 1002 + i, "l": 999 + i,
+             "c": 1001 + i, "v": 10 + i, "t": float(1001 + i) * (10 + i)} for i, h in enumerate(range(9, 16))]
+    c60b = [{"d": f"20261211{h:02d}00", "o": 2000 + i, "h": 2002 + i, "l": 1999 + i,
+             "c": 2001 + i, "v": 10 + i, "t": float(2001 + i) * (10 + i)} for i, h in enumerate(range(9, 16))]
+    q120 = wd.resample_bars(c60a + c60b, 2, 60)              # 60분봉 2개 → 120분봉 (_minute_tf_base(120)=("60m",2))
+    check("resample_bars 날짜 경계(60분→120분 · step=60): 전일 15:00 60m 단독 봉과 당일 09:00~10:00 봉이 분리(8봉 · 둘째 날 첫=10:00)",
+          len(q120) == 8 and [x["d"] for x in q120] == ["202612101000", "202612101200", "202612101400", "202612101500",
+                                                         "202612111000", "202612111200", "202612111400", "202612111500"]
+          and q120[4]["o"] == c60b[0]["o"] and q120[4]["c"] == c60b[1]["c"]
+          and q120[4]["v"] == c60b[0]["v"] + c60b[1]["v"] and q120[3]["o"] == c60a[-1]["o"],
+          f"{[x['d'] for x in q120]}")
+
+    # ---- 4) 390봉(09:00~15:29 · 3/5/10/15/30/60 배수) 결과는 수정 전(위치 묶음)과 완전히 동일
+    raw390 = [{"d": b["date"] + b["hm"][:4], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"],
+               "v": b["v"], "t": b["c"] * b["v"]} for b in ms.build_minute_bars(CODE)]
+    same = {str(n): (wd.resample_bars(raw390, n) == _old_resample_bars(raw390, n)) for n in (3, 5, 10, 15, 30, 60, 90, 120)}
+    r5 = wd.resample_bars(raw390, 5)
+    r15 = wd.resample_bars(raw390, 15)
+    check("resample_bars 390봉 결과 동일: 3/5/10/15/30/60/90/120분 모두 수정 전 출력과 시각·OHLCV 완전 동일(5m 78봉·15m 26봉)",
+          all(same.values()) and len(r5) == 78 and len(r15) == 26
+          and r5[0] == {"d": "202612160904", "o": 10744, "h": 10867, "l": 10734, "c": 10857,
+                        "v": 18665, "t": 201794012.0}
+          and r5[-1] == {"d": "202612161529", "o": 10990, "h": 10996, "l": 10884, "c": 10891,
+                         "v": 16690, "t": 182662514.0}
+          and r15[0] == {"d": "202612160914", "o": 10744, "h": 11043, "l": 10734, "c": 11039,
+                         "v": 56970, "t": 621923203.0},
+          str(same))
+    re5 = rule_engine.resample_to(raw390, "5m")
+    re15 = rule_engine.resample_to(raw390, "15m")
+
+    def _ohlcv(rows):
+        return [{k: r[k] for k in ("o", "h", "l", "c", "v", "t")} for r in rows]
+    check("resample_bars OHLCV = rule_engine.resample_to 와 동일 (390봉 5·15분 · 표기만 마지막 봉 09:04 vs 버킷 시작 09:00)",
+          len(re5) == len(r5) and len(re15) == len(r15)
+          and _ohlcv(re5) == _ohlcv(r5) and _ohlcv(re15) == _ohlcv(r15)
+          and re5[0]["d"] == "202612160900" and r5[0]["d"] == "202612160904"
+          and re15[0]["d"] == "202612160900" and r15[0]["d"] == "202612160914",
+          f"resample_to 5m first={re5[0]['d']} / resample_bars 5m first={r5[0]['d']}")
+
+
 # ------------------------------------------------------------------ 통합 테스트 (모의 KIS + 대시보드)
 def build_fixture(data_dir):
     import kis_bot as kb
@@ -1687,6 +1879,7 @@ def main():
     unit_rule_engine()
     unit_ws()
     unit_collector()
+    unit_resample_bars()
     unit_bugfix_6()
     unit_exit_2353()
 
