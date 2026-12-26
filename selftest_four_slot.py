@@ -4,6 +4,7 @@
 4슬롯(매수·익절·손절·청산) 1:N 전략식 스키마 v1 단위 검증
 ========================================================
 #498 ③ · #501 · #503 · 부이 사원 #508 검수 기준 6개 반영
+시황 계층: #498 ⑤ · 비니 총괄 #513 · 부이 사원 #514 · 시황×관점×대응×복기 #516
 설계 문서: docs/four-slot-1n-schema-v1.md   모듈: rule_slots.py
 
 실행:  python selftest_four_slot.py
@@ -516,6 +517,273 @@ def t8_대시보드연결():
     ns_legacy = wd.normalize_strategy(copy.deepcopy(legacy_only))
     check("normalize_strategy — 기존 카드는 rule_slots 키를 만들지 않음",
           "rule_slots" not in ns_legacy and "rule_conditions" in ns_legacy)
+    mp = {"rules": [{"id": "mr1", "name": "주도 테마", "regime": "aggressive",
+                    "evidence_facts": ["news", "flows"], "rule_source": "홍인기 영상"}]}
+    mp_card = {"id": "slot_market", "name": "시황 연결", "side": "buy", "group": "swing",
+               "market_regime_policy": copy.deepcopy(mp)}
+    errs4 = []
+    clean4, _ = wd.validate_strategies([copy.deepcopy(mp_card)], errs4)
+    check("validate_strategies — market_regime_policy 정상 저장 통과",
+          errs4 == [] and len(clean4[0].get("market_regime_policy", {}).get("rules", [])) == 1, str(errs4))
+    bad_mp = {"id": "slot_market_bad", "name": "시황 오류", "side": "buy", "group": "swing",
+              "market_regime_policy": {"rules": [{"name": "x", "regime": "news", "evidence_facts": ["news"]}]}}
+    errs5 = []
+    wd.validate_strategies([bad_mp], errs5)
+    check("validate_strategies — 잘못된 시황 regime → 저장 차단(시황: 메시지)",
+          any("시황" in str(e) for e in errs5), str(errs5))
+    check("normalize_strategy — market_regime_policy 정규화 보존",
+          wd.normalize_strategy(copy.deepcopy(mp_card)).get("market_regime_policy", {})
+          .get("rules", [{}])[0].get("id") == "mr1")
+    check("기존 카드에는 market_regime_policy 키를 만들지 않음",
+          "market_regime_policy" not in wd.normalize_strategy(copy.deepcopy(legacy_only)))
+
+
+def t9_시황계층():
+    print("\n[9] 시황 계층 — market_facts · market_regime_policy · 안전 폴백 (#498 ⑤·#513·#514)")
+    check("MARKET_FACT_KEYS — index·flows·turnover·vi·news",
+          rs.MARKET_FACT_KEYS == ("index", "flows", "turnover", "vi", "news"))
+    check("REGIMES — aggressive·neutral·watch (+ unknown 판정 불가)",
+          rs.REGIMES == ("aggressive", "neutral", "watch") and rs.REGIME_UNKNOWN == "unknown"
+          and rs.REGIME_LABELS["unknown"] == "판정 불가")
+    check("BUY_ALLOWED_REGIMES == (aggressive, neutral)",
+          rs.BUY_ALLOWED_REGIMES == ("aggressive", "neutral"))
+
+    raw = {"observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+           "index": {"kospi": 2650.0}, "flows": {"foreign": 1200},
+           "turnover": 8_500_000_000_000, "vi": None, "news": ["주도 테마 뉴스 지속"]}
+    f = rs.normalize_market_facts(raw, strict=True)
+    check("market_facts 정규화 — 메타 2키 + 사실 5키",
+          list(f.keys()) == ["observed_at", "source"] + list(rs.MARKET_FACT_KEYS))
+    check("못 받은 값(vi=None·누락)은 0 이 아니라 None('없음')",
+          f["vi"] is None and rs.normalize_market_facts({})["index"] is None
+          and rs.normalize_market_facts({})["news"] is None)
+    z = rs.normalize_market_facts({"observed_at": "2026-12-26T10:20:00+09:00", "turnover": 0})
+    check("실제 값 0 은 그대로 0 유지(없음과 구분)", z["turnover"] == 0 and z["turnover"] is not None)
+    check("market_facts_missing — None 키만(0 은 받은 것으로 본다)",
+          rs.market_facts_missing(raw) == ["vi"]
+          and rs.market_facts_missing(z) == ["index", "flows", "vi", "news"])
+    ok, msg = raises(rs.normalize_market_facts, {"observed_at": "어제쯤"}, strict=True)
+    check("observed_at 형식 오류 → 엄격 검증 오류", ok, msg)
+    check("market_facts_stale — 10:20 기준 10분 경과·30분 한도 → 신선",
+          rs.market_facts_stale(f, now="2026-12-26T10:30:00+09:00") is False)
+    check("market_facts_stale — 11:00 기준 40분 경과 → stale",
+          rs.market_facts_stale(f, now="2026-12-26T11:00:00+09:00") is True)
+    check("market_facts_stale — observed_at 없음 → stale", rs.market_facts_stale({"index": 1}) is True)
+
+    policy_raw = {"rules": [
+        {"id": "mr_watch", "name": "수급 분산", "regime": "watch", "priority": 10,
+         "evidence_facts": ["flows"], "rule_source": "홍인기 영상 12/19"},
+        {"id": "mr_aggr", "name": "주도 테마·대장주 분명", "regime": "aggressive", "priority": 20,
+         "evidence_facts": ["news", "flows"], "rule_source": "홍인기 영상 12/19",
+         "conditions": {"facts": ["news", "flows"]}},
+        {"name": "꺼진 규칙", "regime": "neutral", "enabled": False, "evidence_facts": ["index"]},
+    ]}
+    pol = rs.normalize_market_regime_policy(policy_raw, strict=True)
+    check("market_regime_policy 정규화 — priority 정렬·기본 id·enabled",
+          [r["id"] for r in pol["rules"]] == ["mr_watch", "mr_aggr", "market_03"]
+          and pol["rules"][2]["enabled"] is False and pol["rules"][2]["rule_source"] is None)
+    check("근거 사실·규칙 출처·조건 블록 보존",
+          pol["rules"][1]["evidence_facts"] == ["news", "flows"]
+          and pol["rules"][1]["rule_source"] == "홍인기 영상 12/19"
+          and pol["rules"][1].get("conditions") == {"facts": ["news", "flows"]})
+    ok, msg = raises(rs.normalize_market_regime_policy,
+                     {"rules": [{"name": "x", "regime": "매수", "evidence_facts": ["index"]}]}, strict=True)
+    check("알 수 없는 regime → 오류(공격/중립/관망만)", ok and "aggressive" in msg, msg)
+    ok, msg = raises(rs.normalize_market_regime_policy,
+                     {"rules": [{"name": "x", "regime": "watch", "evidence_facts": ["날씨"]}]}, strict=True)
+    check("알 수 없는 evidence_facts → 오류", ok and "날씨" in msg, msg)
+    ok, msg = raises(rs.normalize_market_regime_policy,
+                     {"rules": [{"name": "x", "regime": "watch", "evidence_facts": []}]}, strict=True)
+    check("근거 사실 비어 있음 → 오류 (근거 없는 규칙 금지)", ok and "근거" in msg, msg)
+
+    now = "2026-12-26T10:30:00+09:00"
+    v_aggr = rs.evaluate_market_regime(policy_raw, raw, matched_rule_ids=["mr_aggr"], now=now)
+    check("매칭 규칙 aggressive → 공격 · 신규 매수 허용 · 익절/손절/청산 허용",
+          v_aggr["regime"] == "aggressive" and v_aggr["buy_allowed"] is True
+          and v_aggr["exit_allowed"] is True and v_aggr["unknown_reason"] is None)
+    check("판정 근거·출처·사용 사실 값 기록",
+          v_aggr["evidence_facts"] == ["news", "flows"]
+          and v_aggr["facts_used"]["news"] == ["주도 테마 뉴스 지속"]
+          and v_aggr["rule_source"] == "홍인기 영상 12/19" and "공격" in v_aggr["reason"])
+    v_cap = rs.evaluate_market_regime(policy_raw, raw, matched_rule_ids=["mr_aggr", "mr_watch"], now=now)
+    check("여러 규칙 매칭 → priority 낮은 watch 선택 · 관망은 신규 매수 중단",
+          v_cap["regime"] == "watch" and v_cap["buy_allowed"] is False and v_cap["exit_allowed"] is True)
+    v_neu = rs.evaluate_market_regime({"rules": [{"id": "n1", "regime": "neutral", "evidence_facts": ["index"]}]},
+                                      raw, matched_rule_ids=["n1"], now=now)
+    check("neutral → 중립 · 신규 매수 허용", v_neu["regime"] == "neutral" and v_neu["buy_allowed"] is True)
+
+    v_none = rs.evaluate_market_regime(None, raw, matched_rule_ids=[], now=now)
+    check("정책 없음 → unknown(no_policy) · 신규 매수 중단",
+          v_none["regime"] == "unknown" and v_none["unknown_reason"] == "no_policy"
+          and v_none["buy_allowed"] is False and v_none["exit_allowed"] is True)
+    v_norules = rs.evaluate_market_regime({"rules": []}, raw, matched_rule_ids=["x"], now=now)
+    check("켜진 규칙 없음 → unknown(no_rules)",
+          v_norules["regime"] == "unknown" and v_norules["unknown_reason"] == "no_rules")
+    v_match = rs.evaluate_market_regime(policy_raw, raw, matched_rule_ids=[], now=now)
+    check("맞는 규칙 없음 → unknown(no_match)",
+          v_match["regime"] == "unknown" and v_match["unknown_reason"] == "no_match")
+    raw_vi_only = dict(raw, vi=None)
+    pol_vi = {"rules": [{"id": "v1", "regime": "aggressive", "evidence_facts": ["vi"]}]}
+    v_missing = rs.evaluate_market_regime(pol_vi, raw_vi_only, matched_rule_ids=["v1"], now=now)
+    check("근거 사실이 None('없음') → unknown(fact_missing) · aggressive 규칙이어도 신규 매수 중단",
+          v_missing["regime"] == "unknown" and v_missing["unknown_reason"] == "fact_missing"
+          and v_missing["buy_allowed"] is False and v_missing["exit_allowed"] is True)
+    v_stale = rs.evaluate_market_regime(policy_raw, raw, matched_rule_ids=["mr_aggr"],
+                                        now="2026-12-26T11:30:00+09:00")
+    check("사실이 오래됨(stale) → unknown(stale) · 신규 매수 중단",
+          v_stale["regime"] == "unknown" and v_stale["unknown_reason"] == "stale"
+          and v_stale["stale"] is True and v_stale["buy_allowed"] is False)
+    v_noev = rs.evaluate_market_regime({"rules": [{"id": "e1", "regime": "neutral", "evidence_facts": []}]},
+                                       raw, matched_rule_ids=["e1"], now=now)
+    check("근거 사실 없는 규칙(비엄격) → unknown(no_evidence)",
+          v_noev["regime"] == "unknown" and v_noev["unknown_reason"] == "no_evidence")
+    raw_zero = dict(raw, turnover=0)
+    v_zero = rs.evaluate_market_regime({"rules": [{"id": "z1", "regime": "neutral", "evidence_facts": ["turnover"]}]},
+                                       raw_zero, matched_rule_ids=["z1"], now=now)
+    check("값 0 을 받은 사실은 '없음'이 아님 — 정상 판정",
+          v_zero["regime"] == "neutral" and v_zero["facts_used"]["turnover"] == 0)
+
+    check("안전 폴백 — unknown 이어도 익절·손절·청산은 계속 동작(buy 만 중단)",
+          rs.regime_allows_slot(v_missing, "buy") is False
+          and all(rs.regime_allows_slot(v_missing, s) for s in rs.EXIT_SLOTS)
+          and rs.regime_allows_slot(v_aggr, "buy") is True)
+    ok, msg = raises(rs.regime_allows_slot, v_aggr, "sell")
+    check("regime_allows_slot 알 수 없는 슬롯 → 오류", ok, msg)
+
+    e = rs.verdict_log_entry(v_aggr, strategy_id="hong_1")
+    check("verdict_log 기록 — regime·근거 사실·출처·strategy_id 포함 · JSON 직렬화 가능",
+          e["regime"] == "aggressive" and e["strategy_id"] == "hong_1"
+          and e["evidence_facts"] == ["news", "flows"] and e["rule_source"] == "홍인기 영상 12/19"
+          and json.loads(json.dumps(e, ensure_ascii=False))["regime"] == "aggressive")
+    log = rs.append_verdict_log([], v_aggr, strategy_id="hong_1")
+    log = rs.append_verdict_log(log, v_missing, strategy_id="hong_1")
+    log = rs.append_verdict_log(log, v_cap, strategy_id="hong_1")
+    check("수동 비교용 판정 기록 누적 — 3건 · unknown 포함",
+          len(log) == 3 and log[1]["unknown_reason"] == "fact_missing" and log[2]["regime"] == "watch")
+    log4 = rs.append_verdict_log(log, v_aggr, max_entries=2)
+    check("판정 기록 최대 건수 유지(max_entries=2) — 최근 2건",
+          len(log4) == 2 and log4[-1]["regime"] == "aggressive")
+    norm_log = rs.normalize_verdict_log({"entries": [{"regime": "watch", "unknown": "x"}, "bad"]})
+    check("normalize_verdict_log — 알려진 필드만 보존 · 잘못된 원소 무시",
+          norm_log == [{"regime": "watch"}])
+    pol_json = json.loads(json.dumps(rs.normalize_market_regime_policy(policy_raw, strict=True), ensure_ascii=False))
+    check("시황 정책 직렬화 왕복 동일",
+          rs.normalize_market_regime_policy(pol_json, strict=True) == pol)
+
+
+def t10_시황관점대응복기():
+    print("\n[10] 시황×관점×대응×복기 3종 세트 — trade_review_record (#516)")
+    check("TRADER_VIEWS — positive·neutral·negative·unknown(미확인)",
+          rs.TRADER_VIEWS == ("positive", "neutral", "negative", "unknown")
+          and rs.TRADER_VIEW_LABELS["unknown"] == "미확인")
+    check("RESPONSE_EXECUTIONS — split·single·skip(관망)",
+          rs.RESPONSE_EXECUTIONS == ("split", "single", "skip")
+          and rs.RESPONSE_EXECUTION_LABELS["skip"] == "관망(진입 스킵)")
+    check("REVIEW_OUTCOMES — hit·miss·pending",
+          rs.REVIEW_OUTCOMES == ("hit", "miss", "pending")
+          and rs.REVIEW_OUTCOME_LABELS == {"hit": "맞음", "miss": "틀림", "pending": "복기 대기"})
+
+    om_empty = rs.normalize_objective_market(None)
+    check("objective_market — 미수집 항목은 0 이 아니라 None('없음')으로 둔다",
+          om_empty == {"index": None, "sector": None, "theme": None, "summary": None})
+    om = rs.normalize_objective_market({"index": {"kospi": 2650.0}, "sector": None,
+                                        "theme": "AI 반도체 강세", "summary": ""})
+    check("objective_market — 받은 값만 채우고 빈 요약은 None",
+          om["index"] == {"kospi": 2650.0} and om["sector"] is None
+          and om["theme"] == "AI 반도체 강세" and om["summary"] is None)
+    om_f = rs.objective_market_from_facts({"observed_at": "2026-12-26T10:20:00+09:00", "index": {"kospi": 2650.0}})
+    check("market_facts → objective_market — 지수만 채우고 산업·테마는 모르면 None",
+          om_f["index"] == {"kospi": 2650.0} and om_f["sector"] is None and om_f["theme"] is None)
+
+    for v in rs.TRADER_VIEWS:
+        rec = rs.normalize_trade_review_record({"trade_date": "20261226", "strategy_id": "hong_1", "trader_view": v}, strict=True)
+        if rec["trader_view"] != v:
+            check(f"trader_view {v} 허용", False, str(rec["trader_view"]))
+            break
+    else:
+        check("trader_view positive·neutral·negative·unknown 모두 허용", True)
+    check("trader_view 없음 → unknown(미확인)으로 지어내지 않음",
+          rs.normalize_trade_review_record({"trade_date": "20261226", "strategy_id": "s1"},
+                                            strict=True)["trader_view"] == "unknown")
+    ok, msg = raises(rs.normalize_trade_review_record,
+                     {"trade_date": "20261226", "strategy_id": "s1", "trader_view": "bullish"}, strict=True)
+    check("알 수 없는 trader_view → 오류", ok and "positive" in msg, msg)
+
+    rp_split = rs.normalize_response_pattern(
+        {"execution": "split", "rest_after_one": True, "chase_weak_theme": False}, strict=True)
+    check("response_pattern — 분할·1회 후 휴식·약세장 추격 안 함",
+          rp_split["execution"] == "split" and rp_split["rest_after_one"] is True
+          and rp_split["chase_weak_theme"] is False and rp_split["skip_reason"] is None)
+    rp_single = rs.normalize_response_pattern({"execution": "single", "rest_after_one": "false"}, strict=True)
+    check("response_pattern — 단발 · 미지정 bool 은 None 유지",
+          rp_single["execution"] == "single" and rp_single["rest_after_one"] is False
+          and rp_single["chase_weak_theme"] is None)
+    ok, msg = raises(rs.normalize_response_pattern, {"execution": "skip"}, strict=True)
+    check("관망(skip) — 스킵 이유 없음 → 엄격 검증 오류", ok and "skip_reason" in msg, msg)
+    rp_skip = rs.normalize_response_pattern(
+        {"execution": "skip", "skip_reason": "수급 분산 · 대장주 불분명", "note": "관망"}, strict=True)
+    check("관망(skip) — 관망(진입 스킵) 이유 기록",
+          rp_skip["execution"] == "skip" and rp_skip["skip_reason"] == "수급 분산 · 대장주 불분명")
+    ok, msg = raises(rs.normalize_response_pattern, {"execution": "allin"}, strict=True)
+    check("알 수 없는 대응 execution → 오류", ok, msg)
+
+    ro_def = rs.normalize_review_outcome(None)
+    check("review_outcome 기본 = pending(복기 대기)",
+          ro_def == {"status": "pending", "note": None, "reviewed_at": None})
+    ro_hit = rs.normalize_review_outcome({"status": "hit", "note": "주도 테마 예상 적중",
+                                          "reviewed_at": "2026-12-26T15:40:00+09:00"}, strict=True)
+    check("복기 결과 hit + 복기 메모 + 복기 시각",
+          ro_hit["status"] == "hit" and ro_hit["note"] == "주도 테마 예상 적중"
+          and ro_hit["reviewed_at"].startswith("2026-12-26T15:40"))
+    check("복기 결과 문자열 별칭 miss", rs.normalize_review_outcome("miss")["status"] == "miss")
+    ok, msg = raises(rs.normalize_review_outcome, {"status": "maybe"}, strict=True)
+    check("알 수 없는 복기 결과 → 오류", ok and "hit" in msg, msg)
+
+    record = {
+        "trade_date": "20261226", "strategy_id": "hong_1", "code": "005930",
+        "verdict_regime": "aggressive", "rule_id": "mr_aggr",
+        "objective_market": {"index": {"kospi": 2650.0}, "sector": "반도체", "theme": "AI 반도체", "summary": "주도 테마 강세"},
+        "trader_view": "positive", "trader_view_note": "주도 테마 뉴스 지속 + 대장주 분명",
+        "response_pattern": {"execution": "split", "rest_after_one": True, "chase_weak_theme": False,
+                             "skip_reason": None, "note": "1차 50% · 2차 30%"},
+        "review_outcome": {"status": "pending", "note": None},
+    }
+    rec = rs.normalize_trade_review_record(record, strict=True)
+    check("trade_review_record 4필드 구조 — objective_market·trader_view·response_pattern·review_outcome",
+          set(rec.keys()) >= {"objective_market", "trader_view", "response_pattern", "review_outcome"}
+          and rec["objective_market"]["theme"] == "AI 반도체" and rec["trader_view"] == "positive"
+          and rec["response_pattern"]["execution"] == "split"
+          and rec["review_outcome"]["status"] == "pending")
+    check("record_id 자동 생성 · JSON 직렬화 왕복 동일",
+          rec["record_id"].startswith("tr_20261226_hong_1")
+          and rs.normalize_trade_review_record(json.loads(json.dumps(rec, ensure_ascii=False)), strict=True) == rec)
+    ok, msg = raises(rs.normalize_trade_review_record,
+                     {"strategy_id": "s1", "trader_view": "positive"}, strict=True)
+    check("trade_date 없는 기록 → 엄격 검증 오류", ok and "trade_date" in msg, msg)
+    ok, msg = raises(rs.normalize_trade_review_record,
+                     {"trade_date": "20261226", "trader_view": "unknown"}, strict=True)
+    check("strategy_id 없는 기록 → 엄격 검증 오류", ok and "strategy_id" in msg, msg)
+    rec_hit = rs.normalize_trade_review_record(dict(record, review_outcome={"status": "hit", "note": "적중"}), strict=True)
+    log = rs.append_trade_review_record([], rec)
+    log = rs.append_trade_review_record(log, rec_hit)
+    check("복기 기록 누적 2건 · pending→hit",
+          len(log) == 2 and log[0]["review_outcome"]["status"] == "pending"
+          and log[1]["review_outcome"]["status"] == "hit")
+    log1 = rs.append_trade_review_record(log, rec, max_entries=1)
+    check("복기 기록 최대 건수 유지(max_entries=1)", len(log1) == 1)
+    check("normalize_trade_review_log — 잘못된 원소 무시 · dict entries 허용",
+          len(rs.normalize_trade_review_log({"entries": [rec, "bad"]})) == 1)
+    v = rs.evaluate_market_regime({"rules": [
+        {"id": "mr_aggr", "regime": "aggressive", "evidence_facts": ["news"]}]},
+        {"observed_at": "2026-12-26T10:20:00+09:00", "news": ["주도 테마"]},
+        matched_rule_ids=["mr_aggr"], now="2026-12-26T10:30:00+09:00")
+    linked = rs.normalize_trade_review_record(
+        dict(record, verdict_regime=v["regime"], rule_id=v["rule_id"],
+             objective_market=rs.objective_market_from_facts({"observed_at": "2026-12-26T10:20:00+09:00", "index": 1})),
+        strict=True)
+    check("verdict_log 판정 → trade_review_record 복기 연결(verdict_regime·rule_id·근거 지수)",
+          linked["verdict_regime"] == "aggressive" and linked["rule_id"] == "mr_aggr"
+          and linked["objective_market"]["index"] == 1)
 
 
 def main():
@@ -528,6 +796,8 @@ def main():
     t6_하위호환()
     t7_검증오류()
     t8_대시보드연결()
+    t9_시황계층()
+    t10_시황관점대응복기()
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
     print("\n" + "=" * 60)

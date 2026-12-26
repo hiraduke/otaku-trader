@@ -2,8 +2,10 @@
 
 - 이슈/배정: `#498 ③ · #501` (배정 `#503`, 피클 본부장) · 대표님 `#45352` → 비니 총괄 `#485` 4슬롯 정의
 - 사전 검수 기준: 부이 사원 `#508` 6개 — 아래 4·5·6·7·8·9장에서 각각 대응한다
-- 모듈: `rule_slots.py` · 테스트: `selftest_four_slot.py` · 대시보드 최소 연결: `web_dashboard.py`(정규화·저장 검증 4곳)
-- 기준 커밋: `main` `6a8cdf9` (PR #55 `resample_bars` 는 아직 병합 전 — 병합되면 그 위에서 무충돌 rebase)
+- 시황 계층 추가: `#498 ⑤` · 비니 총괄 `#513`(대표님 `#45566`) · 부이 사원 `#514` — 아래 14장
+- 시황×관점×대응×복기 3종 세트: 비니 총괄 `#516`(대표님 `#45620`) — 아래 14-4장
+- 모듈: `rule_slots.py` · 테스트: `selftest_four_slot.py` · 대시보드 최소 연결: `web_dashboard.py`(정규화·저장 검증 6곳)
+- 기준 커밋: `main` `6187206` (PR #55 `resample_bars` 병합 위)
 
 > **이번 PR 범위**: 설계 문서 + 스키마·정규화·검증·비율 계산·1회 실행 가드 헬퍼 + 단위 테스트.
 > **이번 PR 아님(후속)**: 봇 매매 루프 전환(`kis_bot.py`), 대시보드 편집기 UI, 실행 이력의 실제 디스크 저장 연결, 카드별 `stop_loss_pct`·래더·트레일 이관.
@@ -225,15 +227,102 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 | 비율 계산 | `resolve_buy_amount(budget, ratio_pct, remaining_budget=None)`, `resolve_sell_qty(qty_remaining, ratio_pct, ratio_basis="remaining_qty", initial_qty=None)`, `clamp_sell_qty(qty_held, qty)`, `allocate_sell_qty(qty_held, requests)` |
 | 우선순위·계획 | `order_exit_rules(slots, triggered=None)`, `pick_exit_rule(triggered)`, `plan_exit_sells(slots, qty_held, triggered=None, initial_qty=None)` |
 | 1회 실행 | `execution_key(trade_date, code, strategy_id, slot, rule_id)`, `parse_execution_key(key)`, `execution_meta_key(trade_date, code)`, `can_run_once(done_keys, key, run_once=True)`, `ExecutionGuard` |
+| 시황 계층 | `MARKET_FACT_KEYS`, `MARKET_FACT_LABELS`, `REGIMES`, `REGIME_UNKNOWN`, `REGIME_LABELS`, `BUY_ALLOWED_REGIMES`, `DEFAULT_FACT_MAX_AGE_MINUTES`, `MAX_MARKET_RULES`, `VERDICT_LOG_FIELDS`, `normalize_market_facts(raw, strict=False)`, `market_facts_missing(facts)`, `market_facts_stale(facts, now=None, max_age_minutes=30)`, `normalize_market_regime_policy(raw, strict=False)`, `normalize_verdict_log(raw)`, `evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None, max_age_minutes=30)`, `regime_allows_slot(verdict, slot)`, `verdict_log_entry(verdict, strategy_id=None)`, `append_verdict_log(log, verdict, strategy_id=None, max_entries=500)` |
+| 복기 연결 (#516) | `TRADER_VIEWS`, `TRADER_VIEW_LABELS`, `OBJECTIVE_MARKET_KEYS`, `RESPONSE_EXECUTIONS`, `RESPONSE_EXECUTION_LABELS`, `REVIEW_OUTCOMES`, `REVIEW_OUTCOME_LABELS`, `normalize_objective_market(raw, strict=False)`, `objective_market_from_facts(facts)`, `normalize_response_pattern(raw, strict=False)`, `normalize_review_outcome(raw, strict=False)`, `normalize_trade_review_record(raw, strict=False)`, `normalize_trade_review_log(raw)`, `append_trade_review_record(log, record, max_entries=500)` |
 
 ## 13. 테스트
 
-- `python selftest_four_slot.py` — **117/117 PASS** (`[1]` 상수·빈 슬롯 `[2]` 생성·정규화·직렬화 `[3]` 비율·기준 `[4]` 동시발동 우선순위·클램프 `[5]` 1회 실행·재시작 안전 `[6]` 하위 호환 `[7]` 검증 오류 `[8]` 대시보드 연결).
-- 기존 회귀: `selftest_mock.py`, `selftest_dashboard.py`, `selftest_v2.py` 전부 PASS — 결과 수치는 PR 본문·보고에 기록.
+- `python selftest_four_slot.py` — **181/181 PASS** (`[1]` 상수·빈 슬롯 `[2]` 생성·정규화·직렬화 `[3]` 비율·기준 `[4]` 동시발동 우선순위·클램프 `[5]` 1회 실행·재시작 안전 `[6]` 하위 호환 `[7]` 검증 오류 `[8]` 대시보드 연결 `[9]` 시황 계층·안전 폴백 `[10]` 시황×관점×대응×복기 3종 세트).
+- 기존 회귀: `selftest_mock.py` 120/120 · `selftest_dashboard.py` 368/368 · `selftest_v2.py` 220/220 전부 PASS — 결과 수치는 PR 본문·보고에 기록.
 - 배포 매니페스트(`defaults/dist_manifest.json`) 새 파일·수정 파일 해시 갱신(CI 검증 단계 통과용).
 
-## 14. 후속 범위·미결정
+## 14. 시황 계층 — 공통 사실(`market_facts`) · 트레이더별 해석(`market_regime_policy`) (#498 ⑤ · #513 · #514)
 
-- 후속 PR: ① 봇 분봉 공급 + `tf='1d'` 오평가 수정(우기, `#498 ①`) → ② 전략 카드별 조건식 독립 평가(`#498 ②`) → ③ 봇 루프의 4슬롯 실행 전환·실행 이력 저장 연결(이 문서의 스키마 사용) → ④ 카드별 손절·래더·트레일·시간창·재진입·비중 독립 반영(`#498 ④`) → ⑤ VI·시황·대장주 판단 레이어.
-- 편집기 UI: 4슬롯 1:N 편집 화면(비율·기준·1회 실행 토글)은 후속.
-- 미결정(후속에서 확정): §7 글로벌 손절과 카드별 `stop_loss` 우선 정책의 최종 확정, 장중/종가 판정 시점 통합, `initial_qty` 저장 위치, 4슬롯 규칙의 주문 호가(지정가 틱 오프셋) 연결.
+시황은 **두 층으로 나눈다** — 공통 사실은 1회 수집해 같이 쓰고, 해석·대응(공격/중립/관망)은 트레이더/전략 슬롯마다 독립 설정이다.
+
+### 14-1. `market_facts` — 공통 사실 1회 수집·공유 (못 받은 값은 `0`이 아니라 `None`)
+
+| 키 | 뜻 | 예 |
+|---|---|---|
+| `observed_at` | 관측 시각(ISO 8601, 없으면 `None`) | `"2026-12-26T10:20:00+09:00"` |
+| `source` | 출처 | `"kis"` · `"naver"` · `"manual"` |
+| `index` | 지수 | `{"kospi": 2650.0, ...}` 또는 `None` |
+| `flows` | 수급 | `{"foreign": 1200, ...}` 또는 `None` |
+| `turnover` | 거래대금 | 숫자·객체 또는 `None` |
+| `vi` | VI | 발동 목록·요약 또는 `None` |
+| `news` | 뉴스 | 목록 또는 `None` |
+
+- **못 받은 값은 `0`이 아니라 `None`('없음')으로 유지한다** — `normalize_market_facts()` 는 키가 없거나 `None` 이면 `None`, 실제로 `0` 을 받은 값은 `0` 그대로 둔다(없음과 구분). `market_facts_missing()` 은 `None` 인 키만 돌려준다.
+- `market_facts_stale(facts, now, max_age_minutes=30)` — `observed_at` 이 없거나 해석 불가·`max_age_minutes` 초과면 stale(`True`). 30분은 스키마 운용 기본값(호출자가 조정).
+
+### 14-2. `market_regime_policy` — 트레이더/전략 슬롯마다 독립 해석
+
+전략 카드(`strategies[]`)에 `market_regime_policy` 필드로 둔다(카드마다 독립).
+
+```json
+{
+  "rules": [
+    {"id": "market_01", "name": "주도 테마 뉴스 지속 + 대장주 분명", "enabled": true, "priority": 10,
+     "regime": "aggressive", "evidence_facts": ["news", "flows"],
+     "rule_source": "홍인기 영상 12/19", "conditions": {"…": "후속 매칭 엔진이 해석"}}
+  ],
+  "verdict_log": []
+}
+```
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `rules[].id` | 슬러그(슬롯 내 고유) | 중복은 strict 오류 / 읽기에서는 `_2` 접미사 |
+| `rules[].name` | 문자열 | 규칙 이름 |
+| `rules[].enabled` | bool (기본 true) | 꺼진 규칙은 판정에 쓰지 않음 |
+| `rules[].priority` | 정수 (기본 `(위치+1)×10`) | 낮을수록 먼저 |
+| `rules[].regime` | `aggressive` \| `neutral` \| `watch` | 공격/중립/관망 — 그 외는 strict 오류 |
+| `rules[].evidence_facts` | 배열 — `index`·`flows`·`turnover`·`vi`·`news` 중 1개 이상 | 근거로 쓴 사실. strict 에서 비어 있으면 오류(근거 없는 규칙 금지) |
+| `rules[].rule_source` | 문자열 또는 `None` | 규칙 출처(예: 영상). 없으면 `None` = 미확인 |
+| `rules[].conditions` | 선택(객체) | 시황 규칙 조건. **조건 매칭 엔진은 후속**(이번 PR은 스키마만 보관) |
+| `verdict_log[]` | 배열 (최근 500건) | 판정 기록 — `evaluated_at`, `strategy_id`, `regime`, `unknown_reason`, `reason`, `rule_id`, `rule_name`, `rule_source`, `evidence_facts`, `facts_used`, `observed_at`, `stale`, `buy_allowed`, `exit_allowed` |
+
+- 학습 자료가 없는 트레이더는 규칙을 채우지 않고 **빈 `rules: []`** 로 둔다(미확인을 임의 수치로 채우지 않는다 — 부이 사원 `#514`·비니 총괄 `#515` 방향). 빈 정책은 아래 폴백으로 `unknown` → 신규 매수 중단.
+- 대시보드 연결: `normalize_strategy` 가 있으면 정규화·보존(없으면 키를 만들지 않음), `validate_strategies` 가 엄격 검증(오류 `시황: …`), `save_config` 스윙 카드 재구성 시 보존.
+
+### 14-3. 판정 `evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None, max_age_minutes=30)`
+
+- `matched_rule_ids`: 조건 평가기가 골라낸 시황 규칙 id 목록(매칭 엔진은 후속). 우선순위(priority) 가장 먼저인 매칭 규칙 1개를 고른다.
+- 결과: `regime` · `unknown_reason` · `reason` · `rule_id` · `rule_source` · `evidence_facts` · `facts_used` · `fact_status` · `observed_at` · `stale` · **`buy_allowed`** · **`exit_allowed`** · `evaluated_at`.
+
+**안전 폴백 규칙 (전부 `unknown` 판정 불가 · `buy_allowed=False` · `exit_allowed=True`)**:
+
+| 사유 코드 | 조건 |
+|---|---|
+| `no_policy` | 시황 정책이 없음 |
+| `no_rules` | 켜진 시황 규칙이 없음 |
+| `no_match` | 조건이 맞는 규칙이 없음 |
+| `no_evidence` | 규칙에 근거 사실이 없음(비엄격으로 읽힌 경우) |
+| `fact_missing` | 규칙의 `evidence_facts` 중 하나라도 사실이 `None`('없음') |
+| `stale` | 사실이 오래됨(`observed_at` 없음 포함) |
+
+- 판정별 매수 허용: **`aggressive`(공격) · `neutral`(중립) → `buy_allowed=True`** / **`watch`(관망) · `unknown`(판정 불가) → `buy_allowed=False`**.
+- **`exit_allowed` 는 항상 `True`** — `regime_allows_slot(verdict, slot)` 는 `buy` 만 게이팅하고 **익절(`take_profit`)·손절(`stop_loss`)·청산(`exit`)은 시황과 무관하게 계속 동작**한다.
+- 판정 기록: `verdict_log_entry(verdict, strategy_id)` · `append_verdict_log(log, verdict, strategy_id=None, max_entries=500)` — JSON 직렬화 가능한 기록으로 쌓아 나중에 트레이더별 비교에 쓴다.
+
+### 14-4. `trade_review_record` — `시황×관점×대응×복기` 3종 세트 복기 기록 (`#516` · 대표님 `#45620`)
+
+매매일지 학습의 핵심은 단순 조건식이 아니라 네 가지를 **한 쌍으로 기록·복기**하는 것이다.
+
+| 필드 | 구조 | 못 정할 때 |
+|---|---|---|
+| **`objective_market`** | 당일 객관 시황 — `index`(지수) · `sector`(산업) · `theme`(테마) · `summary` | 미수집 항목은 `None`('없음') — 지어내지 않음 |
+| **`trader_view`** | 트레이더 관점 — `positive`(긍정) \| `neutral`(중립) \| `negative`(부정) \| `unknown`(미확인) + `trader_view_note` | 없으면 `unknown` — `미확인`은 지어내지 않음 |
+| **`response_pattern`** | 대응 패턴 — `execution`: `split`(분할) \| `single`(단발) \| `skip`(관망/진입 스킵) · `rest_after_one`(1회 후 휴식) · `chase_weak_theme`(약세장 테마주 지속 추격) · `skip_reason`(**관망/진입 스킵 이유**) · `note` | 미지정 bool 는 `None` · `skip` 은 이유 필수(엄격 검증) |
+| **`review_outcome`** | 복기 연결 — `status`: `hit`(맞음) \| `miss`(틀림) \| `pending`(복기 대기) · `note`(복기 메모) · `reviewed_at` | 기본 `pending` |
+
+- 기록 1건은 `record_id` · `trade_date` · `strategy_id` · `code` · `verdict_regime` · `rule_id` 로 `verdict_log` 판정과 연결된다(판정 → 대응 → 복기).
+- `normalize_trade_review_record(raw, strict)` · `append_trade_review_record(log, record, max_entries=500)` · `normalize_trade_review_log(log)` — JSON 직렬화 가능, 최근 500건 유지.
+- `objective_market_from_facts(facts)` — `market_facts` 에서 지수만 채우고 산업·테마는 모르면 `None`(수집기·복기 화면은 후속).
+- 테스트 `[10]` — 4필드 구조·`None`/`unknown` 유지·관망 이유 필수·hit/miss/pending·복기 누적·`verdict_log` 연결.
+
+## 15. 후속 범위·미결정
+
+- 후속 PR: ① 봇 분봉 공급 + `tf='1d'` 오평가 수정(우기, `#498 ①`) → ② 전략 카드별 조건식 독립 평가(`#498 ②`) → ③ 봇 루프의 4슬롯 실행 전환·실행 이력 저장 연결(이 문서의 스키마 사용) → ④ 카드별 손절·래더·트레일·시간창·재진입·비중 독립 반영(`#498 ④`) → ⑤ VI·시황·대장주 판단 레이어(시황 스키마·폴백·복기 기록까지 이번 PR, 사실 수집기·조건 매칭 엔진·`verdict_log`/`trade_review_record` 저장·복기 화면은 후속).
+- 편집기 UI: 4슬롯 1:N 편집 화면(비율·기준·1회 실행 토글), 시황 규칙·판정 기록 화면은 후속.
+- 미결정(후속에서 확정): §7 글로벌 손절과 카드별 `stop_loss` 우선 정책의 최종 확정, 장중/종가 판정 시점 통합, `initial_qty` 저장 위치, 4슬롯 규칙의 주문 호가(지정가 틱 오프셋) 연결, 시황 `conditions` 매칭 문법·사실 수집 주기.

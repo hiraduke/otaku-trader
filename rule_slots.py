@@ -3,7 +3,7 @@
 """
 4슬롯(매수·익절·손절·청산) 1:N 전략식 스키마 v1 — 정규화·검증·하위 호환·1회 실행 가드
 ==============================================================================
-#498 ③ · #501 · #503 (설계 문서: docs/four-slot-1n-schema-v1.md)
+#498 ③ · #501 · #503 · #498 ⑤ · #513 · #514 (설계 문서: docs/four-slot-1n-schema-v1.md)
 
 기존 `rule_conditions` 의 buy/sell 2슬롯(블록 1개씩)을 깨지 않고, 전략 카드에
 `rule_slots` 4개 독립 슬롯(각 슬롯 1:N 배열)을 함께 둘 수 있게 하는 **순수 함수 모음**이다.
@@ -58,12 +58,27 @@ ratio_pct · ratio_basis 해석 (부이 사원 #508 검수 기준 1)
         기존 sell → rule_slots.exit 식 1개 (id "legacy_sell")   ※ 정책: 혼재된 sell 블록은 임의 분해하지 않는다
     - 카드에 기존 `rule_conditions`(buy/sell) 가 있으면 직렬화 때 그대로 보존한다.
       `rule_slots` 만 있는 카드는 `slots_to_legacy()` 로 구버전용 buy/sell 미러를 만든다.
+
+시황 계층 (#498 ⑤ · 비니 총괄 #513 · 부이 사원 #514)
+----------------------------------------------------
+    두 층으로 나눈다.
+      1) market_facts          — 공통 사실 1회 수집·공유. 시각(observed_at)·출처(source)·지수(index)·
+                                 수급(flows)·거래대금(turnover)·VI(vi)·뉴스(news).
+                                 **못 받은 값은 0 이 아니라 None('없음')** 으로 유지한다.
+      2) market_regime_policy  — 트레이더/전략 슬롯마다 독립 해석. 규칙 조건 →
+                                 aggressive(공격) / neutral(중립) / watch(관망) + evidence_facts(근거 사실)
+                                 + rule_source(규칙 출처, 예: 영상). verdict_log(판정 기록) 포함.
+    안전 폴백: 규칙이 없거나 사실이 None·오래됨(stale)이면 unknown(판정 불가) → 신규 buy 중단,
+              익절(take_profit)·손절(stop_loss)·청산(exit)은 계속 동작 (regime_allows_slot).
+    복기 연결: '시황×관점×대응×복기' 3종 세트를 trade_review_record 1건으로 남긴다 (#516) —
+              objective_market · trader_view · response_pattern · review_outcome.
 """
 from __future__ import annotations
 
 import copy
 import math
 import re
+from datetime import datetime, timedelta, timezone
 
 import rule_engine
 
@@ -879,3 +894,508 @@ class ExecutionGuard:
 
     def __contains__(self, key):
         return str(key) in self._done
+
+
+# ------------------------------------------------------------------ 시황 계층 (#498 ⑤ · #513 · #514)
+# 공통 사실(1회 수집·공유)과 트레이더별 해석을 두 층으로 나눈다.
+#   market_facts         : observed_at · source · index · flows · turnover · vi · news
+#                          못 받은 값은 0 이 아니라 None('없음') 으로 유지한다.
+#   market_regime_policy : 슬롯/트레이더마다 독립 — 규칙 조건 → aggressive/neutral/watch +
+#                          evidence_facts(근거로 쓴 사실) + rule_source(규칙 출처) + verdict_log(판정 기록)
+# 안전 폴백: 규칙 없음·사실 없음(None)·오래됨(stale) → unknown(판정 불가) →
+#            신규 buy 중단, 익절(take_profit)·손절(stop_loss)·청산(exit)은 계속 동작.
+MARKET_FACT_KEYS = ("index", "flows", "turnover", "vi", "news")
+MARKET_FACT_LABELS = {"index": "지수", "flows": "수급", "turnover": "거래대금", "vi": "VI", "news": "뉴스"}
+MARKET_FACTS_META_KEYS = ("observed_at", "source")
+REGIMES = ("aggressive", "neutral", "watch")
+REGIME_UNKNOWN = "unknown"
+REGIME_LABELS = {"aggressive": "공격", "neutral": "중립", "watch": "관망", "unknown": "판정 불가"}
+#: 신규 매수를 허용하는 시황 판정 — watch(관망)·unknown(판정 불가)은 신규 매수 중단
+BUY_ALLOWED_REGIMES = ("aggressive", "neutral")
+DEFAULT_FACT_MAX_AGE_MINUTES = 30
+MAX_MARKET_RULES = 20
+MAX_VERDICT_LOG = 500
+VERDICT_LOG_FIELDS = ("evaluated_at", "strategy_id", "regime", "unknown_reason", "reason",
+                      "rule_id", "rule_name", "rule_source", "evidence_facts", "facts_used",
+                      "observed_at", "stale", "buy_allowed", "exit_allowed")
+_UNKNOWN_REASON_TEXT = {
+    "no_policy": "시황 해석 정책이 없습니다",
+    "no_rules": "켜진 시황 규칙이 없습니다",
+    "no_match": "조건이 맞는 시황 규칙이 없습니다",
+    "no_evidence": "규칙에 근거 사실이 없습니다",
+    "fact_missing": "근거 사실을 받지 못했습니다(없음)",
+    "stale": "근거 사실이 오래됐습니다(stale)",
+}
+_KST = timezone(timedelta(hours=9))
+
+
+def _parse_iso_dt(text):
+    s = str(text or "").strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_KST)
+    return dt
+
+
+def _as_kst_dt(now=None):
+    if now is None:
+        return datetime.now(_KST)
+    if isinstance(now, datetime):
+        return now if now.tzinfo else now.replace(tzinfo=_KST)
+    dt = _parse_iso_dt(now)
+    if dt is None:
+        raise ValueError("now 는 datetime 또는 ISO 8601 시각이어야 합니다.")
+    return dt
+
+
+def normalize_market_facts(raw, strict=False):
+    """공통 사실(market_facts) 1회 수집 결과 정규화 — 못 받은 값은 0 이 아니라 None('없음').
+
+    반환: {"observed_at": str|None, "source": str|None,
+           "index": ..., "flows": ..., "turnover": ..., "vi": ..., "news": ...}
+    값이 0 으로 '보내온' 것은 실제 값 0 이므로 그대로 둔다(없음은 None 만).
+    """
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        if strict:
+            raise ValueError("market_facts 는 객체여야 합니다.")
+        raw = {}
+    obs = str(raw.get("observed_at") or "").strip() or None
+    if obs is not None and _parse_iso_dt(obs) is None:
+        if strict:
+            raise ValueError(f"observed_at 은 ISO 8601 시각이어야 합니다 (입력 '{obs}').")
+        obs = None
+    src = str(raw.get("source") or "").strip() or None
+    out = {"observed_at": obs, "source": src}
+    for k in MARKET_FACT_KEYS:
+        v = raw.get(k)
+        out[k] = copy.deepcopy(v) if v is not None else None      # 못 받은 값 → None (0 금지)
+    return out
+
+
+def market_facts_missing(facts):
+    """아직 받지 못한(None) 공통 사실 키 목록."""
+    f = normalize_market_facts(facts)
+    return [k for k in MARKET_FACT_KEYS if f.get(k) is None]
+
+
+def market_facts_stale(facts, now=None, max_age_minutes=DEFAULT_FACT_MAX_AGE_MINUTES):
+    """공통 사실이 오래됐는지 — observed_at 이 없거나 해석 불가·max_age_minutes 초과면 True."""
+    f = normalize_market_facts(facts)
+    obs = _parse_iso_dt(f.get("observed_at"))
+    if obs is None:
+        return True
+    now_dt = _as_kst_dt(now)
+    age_min = (now_dt - obs).total_seconds() / 60.0
+    return age_min > float(max_age_minutes)
+
+
+def _norm_evidence_facts(raw, rule_label, strict):
+    vals = raw.get("evidence_facts")
+    if vals is None:
+        vals = []
+    if isinstance(vals, str):
+        vals = [vals]
+    if not isinstance(vals, (list, tuple)):
+        if strict:
+            raise ValueError(f"시황 규칙 '{rule_label}': 근거 사실(evidence_facts)은 배열이어야 합니다.")
+        vals = []
+    out = []
+    for v in vals:
+        k = str(v or "").strip().lower()
+        if k not in MARKET_FACT_KEYS:
+            if strict:
+                raise ValueError(f"시황 규칙 '{rule_label}': 알 수 없는 근거 사실 '{v}' — "
+                                 f"{', '.join(MARKET_FACT_KEYS)} 중 하나여야 합니다.")
+            continue
+        if k not in out:
+            out.append(k)
+    if strict and not out:
+        raise ValueError(f"시황 규칙 '{rule_label}': 근거 사실(evidence_facts)이 비어 있습니다 — "
+                         "판정 근거가 될 공통 사실을 1개 이상 적어 주세요.")
+    return out
+
+
+def normalize_verdict_log(raw):
+    """판정 기록(verdict_log) 목록 정규화 — 최근 MAX_VERDICT_LOG 건만, 알려진 필드만 보존."""
+    if raw is None:
+        return []
+    if isinstance(raw, dict):
+        raw = raw.get("entries") if isinstance(raw.get("entries"), list) else raw.get("items")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for e in raw[-MAX_VERDICT_LOG:]:
+        if isinstance(e, dict):
+            out.append({k: copy.deepcopy(e.get(k)) for k in VERDICT_LOG_FIELDS if k in e})
+    return out
+
+
+def normalize_market_regime_policy(raw, strict=False):
+    """트레이더/전략 슬롯별 시황 해석 정책(market_regime_policy) 검증·정규화.
+
+    반환: {"rules": [...], "verdict_log": [...]}
+      규칙 1개: {"id", "name", "enabled", "priority", "regime", "evidence_facts",
+                 "rule_source", "conditions"(선택)}
+    """
+    empty = {"rules": [], "verdict_log": []}
+    if raw is None:
+        return empty
+    if not isinstance(raw, dict):
+        if strict:
+            raise ValueError("market_regime_policy 는 객체여야 합니다.")
+        return empty
+    items = raw.get("rules")
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        if strict:
+            raise ValueError("시황 규칙(rules)은 배열이어야 합니다.")
+        items = []
+    if len(items) > MAX_MARKET_RULES:
+        if strict:
+            raise ValueError(f"시황 규칙은 최대 {MAX_MARKET_RULES}개까지 넣을 수 있습니다.")
+        items = items[:MAX_MARKET_RULES]
+    used, clean = set(), []
+    for idx, r in enumerate(items):
+        if not isinstance(r, dict):
+            if strict:
+                raise ValueError(f"시황 규칙 {idx + 1}번째 형식이 올바르지 않습니다.")
+            continue
+        name = str(r.get("name") or "").strip()[:NAME_MAX] or f"시황 규칙 {idx + 1}"
+        rid = _slug_id(r.get("id"), "") if r.get("id") not in (None, "") else ""
+        if not rid:
+            rid = f"market_{idx + 1:02d}"
+        if rid in used:
+            if strict:
+                raise ValueError(f"시황 규칙에 같은 id '{rid}' 가 중복됩니다 — 규칙마다 고유 id 를 주세요.")
+            n = 2
+            while f"{rid}_{n}" in used:
+                n += 1
+            rid = f"{rid}_{n}"[:ID_MAX]
+        used.add(rid)
+        reg = str(r.get("regime") or "").strip().lower()
+        if reg not in REGIMES:
+            if strict:
+                raise ValueError(f"시황 규칙 '{name}': 판정(regime)은 aggressive(공격)·neutral(중립)·watch(관망) "
+                                 f"중 하나여야 합니다 (입력 '{reg}').")
+            continue
+        p_default = (idx + 1) * 10
+        if r.get("priority") in (None, ""):
+            priority = p_default
+        else:
+            p = _int_or_none(r.get("priority"))
+            if p is None:
+                if strict:
+                    raise ValueError(f"시황 규칙 '{name}': 우선순위(priority)는 정수여야 합니다.")
+                priority = p_default
+            else:
+                priority = max(-1_000_000, min(1_000_000, p))
+        entry = {
+            "id": rid, "name": name, "enabled": _bool(r.get("enabled", True), True),
+            "priority": priority, "regime": reg,
+            "evidence_facts": _norm_evidence_facts(r, name, strict),
+            "rule_source": (str(r.get("rule_source") or "").strip()[:200] or None),
+        }
+        if r.get("conditions") is not None:
+            entry["conditions"] = copy.deepcopy(r.get("conditions"))
+        clean.append(entry)
+    clean.sort(key=lambda x: x["priority"])       # 안정 정렬 — 같은 priority 는 입력 순서
+    return {"rules": clean, "verdict_log": normalize_verdict_log(raw.get("verdict_log"))}
+
+
+def evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None,
+                           max_age_minutes=DEFAULT_FACT_MAX_AGE_MINUTES):
+    """시황 판정 — 규칙이 맞으면 aggressive/neutral/watch, 아니면 안전 폴백 unknown(판정 불가).
+
+    matched_rule_ids: 조건 평가기가 골라낸 시황 규칙 id 목록(후속 매칭 엔진이 넘긴다).
+    폴백(모두 unknown, buy_allowed=False, exit_allowed=True):
+      no_policy · no_rules · no_match · no_evidence · fact_missing(근거 사실 None) · stale(오래됨)
+    """
+    now_dt = _as_kst_dt(now)
+    facts_n = normalize_market_facts(facts)
+    stale = market_facts_stale(facts_n, now=now_dt, max_age_minutes=max_age_minutes)
+    verdict = {
+        "regime": REGIME_UNKNOWN, "unknown_reason": None, "reason": "",
+        "rule_id": None, "rule_name": None, "rule_source": None,
+        "evidence_facts": [], "facts_used": {},
+        "fact_status": {k: ("missing" if facts_n.get(k) is None else "ok") for k in MARKET_FACT_KEYS},
+        "observed_at": facts_n.get("observed_at"), "stale": bool(stale),
+        "buy_allowed": False, "exit_allowed": True,
+        "evaluated_at": now_dt.isoformat(timespec="seconds"),
+    }
+
+    def _unknown(code):
+        verdict["regime"] = REGIME_UNKNOWN
+        verdict["unknown_reason"] = code
+        verdict["buy_allowed"] = False
+        verdict["exit_allowed"] = True
+        verdict["reason"] = (f"판정 불가 — {_UNKNOWN_REASON_TEXT.get(code, code)} · "
+                             "신규 매수 중단, 익절·손절·청산은 계속 동작")
+        return verdict
+
+    if policy is None or policy == {} or not isinstance(policy, dict):
+        return _unknown("no_policy")
+    pol = normalize_market_regime_policy(policy)
+    rules = [r for r in pol["rules"] if r["enabled"]]
+    if not rules:
+        return _unknown("no_rules")
+    matched = set(str(x) for x in (matched_rule_ids or []))
+    cands = [r for r in rules if r["id"] in matched]
+    if not cands:
+        return _unknown("no_match")
+    rule = cands[0]
+    verdict["rule_id"] = rule["id"]
+    verdict["rule_name"] = rule["name"]
+    verdict["rule_source"] = rule["rule_source"]
+    evidence = list(rule["evidence_facts"])
+    verdict["evidence_facts"] = evidence
+    verdict["facts_used"] = {k: facts_n.get(k) for k in evidence}
+    if not evidence:
+        return _unknown("no_evidence")
+    if stale:
+        return _unknown("stale")
+    if any(facts_n.get(k) is None for k in evidence):
+        return _unknown("fact_missing")
+    regime = rule["regime"]
+    verdict["regime"] = regime
+    verdict["buy_allowed"] = regime in BUY_ALLOWED_REGIMES
+    src_txt = rule["rule_source"] or "미확인"
+    used_txt = ", ".join(MARKET_FACT_LABELS.get(k, k) for k in evidence)
+    verdict["reason"] = f"{REGIME_LABELS.get(regime, regime)} — 근거: {used_txt} · 출처: {src_txt}"
+    return verdict
+
+
+def regime_allows_slot(verdict, slot):
+    """시황 판정이 그 슬롯 주문을 허용하는지 — buy 는 buy_allowed, 익절·손절·청산은 항상 허용."""
+    if slot not in SLOTS:
+        raise ValueError(f"알 수 없는 슬롯 '{slot}' — {', '.join(SLOTS)} 중 하나여야 합니다.")
+    v = verdict if isinstance(verdict, dict) else {}
+    if slot == "buy":
+        return bool(v.get("buy_allowed"))
+    return bool(v.get("exit_allowed", True))
+
+
+def verdict_log_entry(verdict, strategy_id=None):
+    """판정 기록 1건(verdict_log 원소) — JSON 직렬화 가능, 알려진 필드만."""
+    v = verdict if isinstance(verdict, dict) else {}
+    entry = {k: copy.deepcopy(v.get(k)) for k in VERDICT_LOG_FIELDS if k in v}
+    entry["strategy_id"] = str(strategy_id) if strategy_id not in (None, "") else entry.get("strategy_id")
+    return entry
+
+
+def append_verdict_log(log, verdict, strategy_id=None, max_entries=MAX_VERDICT_LOG):
+    """판정 기록에 1건 추가한 새 목록 — 최근 max_entries 건만 남긴다(원본 불변)."""
+    entries = normalize_verdict_log(log)
+    entries.append(verdict_log_entry(verdict, strategy_id=strategy_id))
+    return entries[-int(max_entries):]
+
+
+# ------------------------------------------------------------------ 시황×관점×대응×복기 (#516 · 대표님 #45620)
+# 매매일지 학습의 핵심 — 네 가지를 한 쌍(trade_review_record)으로 기록·복기한다.
+#   1) objective_market : 당일 객관 시황 (지수 · 산업 · 테마 동향) — 미수집 항목은 None('없음')
+#   2) trader_view      : 트레이더 관점 — positive/neutral/negative/unknown ('미확인'은 지어내지 않음)
+#   3) response_pattern : 대응 패턴 — 분할(split)/단발(single)/관망(skip) · 1회 후 휴식 · 약세장 테마주 지속 추격 ·
+#                         관망(진입 스킵) 이유
+#   4) review_outcome   : 복기 연결 — hit(맞음)/miss(틀림)/pending(복기 대기) + 복기 메모
+TRADER_VIEWS = ("positive", "neutral", "negative", "unknown")
+TRADER_VIEW_LABELS = {"positive": "긍정", "neutral": "중립", "negative": "부정", "unknown": "미확인"}
+OBJECTIVE_MARKET_KEYS = ("index", "sector", "theme", "summary")
+OBJECTIVE_MARKET_LABELS = {"index": "지수", "sector": "산업", "theme": "테마", "summary": "요약"}
+RESPONSE_EXECUTIONS = ("split", "single", "skip")
+RESPONSE_EXECUTION_LABELS = {"split": "분할", "single": "단발", "skip": "관망(진입 스킵)"}
+REVIEW_OUTCOMES = ("hit", "miss", "pending")
+REVIEW_OUTCOME_LABELS = {"hit": "맞음", "miss": "틀림", "pending": "복기 대기"}
+MAX_TRADE_REVIEW_LOG = 500
+
+
+def _bool_or_none(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        t = v.strip().lower()
+        if t in ("1", "true", "yes", "y", "on"):
+            return True
+        if t in ("0", "false", "no", "n", "off"):
+            return False
+    return None
+
+
+def normalize_objective_market(raw, strict=False):
+    """당일 객관 시황 — 지수·산업·테마 동향. 미수집 항목은 None('없음')으로 둔다(지어내지 않음)."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        if strict:
+            raise ValueError("objective_market 은 객체여야 합니다.")
+        raw = {}
+    out = {}
+    for k in OBJECTIVE_MARKET_KEYS:
+        v = raw.get(k)
+        if v is None:
+            out[k] = None
+        elif isinstance(v, str) and not v.strip():
+            out[k] = None
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def objective_market_from_facts(facts):
+    """market_facts → objective_market 뼈대 — 사실에 있는 지수만 채우고, 산업·테마는 모르면 None."""
+    f = normalize_market_facts(facts)
+    return normalize_objective_market({"index": f.get("index"), "sector": None, "theme": None, "summary": None})
+
+
+def normalize_response_pattern(raw, strict=False):
+    """대응 패턴 — 분할/단발/관망(skip) · 1회 후 휴식 · 약세장 테마주 지속 추격 · 관망(스킵) 이유."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        if strict:
+            raise ValueError("response_pattern 은 객체여야 합니다.")
+        raw = {}
+    ex_raw = str(raw.get("execution") or "").strip().lower()
+    if ex_raw == "":
+        execution = None
+    elif ex_raw in RESPONSE_EXECUTIONS:
+        execution = ex_raw
+    elif strict:
+        raise ValueError(f"대응 패턴 실행(execution)은 split(분할)·single(단발)·skip(관망) 중 하나여야 합니다 "
+                         f"(입력 '{ex_raw}').")
+    else:
+        execution = None
+    skip_reason = str(raw.get("skip_reason") or "").strip()[:300] or None
+    if strict and execution == "skip" and not skip_reason:
+        raise ValueError("관망(skip)에는 관망·진입 스킵 이유(skip_reason)가 필요합니다.")
+    for bk in ("rest_after_one", "chase_weak_theme"):
+        if raw.get(bk) is not None and _bool_or_none(raw.get(bk)) is None:
+            if strict:
+                raise ValueError(f"대응 패턴 {bk} 은 true/false 또는 null 이어야 합니다.")
+    return {
+        "execution": execution,
+        "rest_after_one": _bool_or_none(raw.get("rest_after_one")),          # 1회 후 휴식
+        "chase_weak_theme": _bool_or_none(raw.get("chase_weak_theme")),      # 약세장 테마주 지속 추격
+        "skip_reason": skip_reason,                                          # 관망(진입 스킵) 이유
+        "note": str(raw.get("note") or "").strip()[:300] or None,
+    }
+
+
+def normalize_review_outcome(raw, strict=False):
+    """복기 연결 — hit(맞음)/miss(틀림)/pending(복기 대기) + 복기 메모."""
+    if raw is None:
+        raw = {}
+    if isinstance(raw, str):
+        raw = {"status": raw}
+    if not isinstance(raw, dict):
+        if strict:
+            raise ValueError("review_outcome 은 객체여야 합니다.")
+        raw = {}
+    st_raw = str(raw.get("status") or raw.get("outcome") or "").strip().lower()
+    if st_raw == "":
+        status = "pending"
+    elif st_raw in REVIEW_OUTCOMES:
+        status = st_raw
+    elif strict:
+        raise ValueError(f"복기 결과(status)는 hit(맞음)·miss(틀림)·pending(복기 대기) 중 하나여야 합니다 "
+                         f"(입력 '{st_raw}').")
+    else:
+        status = "pending"
+    reviewed_at = str(raw.get("reviewed_at") or "").strip() or None
+    if reviewed_at is not None and _parse_iso_dt(reviewed_at) is None:
+        if strict:
+            raise ValueError(f"reviewed_at 은 ISO 8601 시각이어야 합니다 (입력 '{reviewed_at}').")
+        reviewed_at = None
+    return {
+        "status": status,
+        "note": str(raw.get("note") or "").strip()[:500] or None,
+        "reviewed_at": reviewed_at,
+    }
+
+
+def normalize_trade_review_record(raw, strict=False):
+    """'시황×관점×대응×복기' 3종 세트 기록 1건을 검증·정규화한다 (#516).
+
+    필드: record_id · trade_date · strategy_id · code · verdict_regime · rule_id ·
+          objective_market · trader_view · trader_view_note · response_pattern · review_outcome
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("trade_review_record 는 객체여야 합니다.")
+    td = re.sub(r"[^0-9]", "", str(raw.get("trade_date") or ""))
+    if td and not _TD_RE.match(td):
+        if strict:
+            raise ValueError("trade_date 는 YYYYMMDD 8자리여야 합니다.")
+        td = ""
+    if strict and not td:
+        raise ValueError("trade_review_record 에 trade_date(YYYYMMDD)가 필요합니다.")
+    strategy_id = str(raw.get("strategy_id") or "").strip() or None
+    if strict and not strategy_id:
+        raise ValueError("trade_review_record 에 strategy_id 가 필요합니다.")
+    tv_raw = str(raw.get("trader_view") or "").strip().lower()
+    if tv_raw == "":
+        trader_view = "unknown"
+    elif tv_raw in TRADER_VIEWS:
+        trader_view = tv_raw
+    elif strict:
+        raise ValueError(f"트레이더 관점(trader_view)은 positive(긍정)·neutral(중립)·negative(부정)·"
+                         f"unknown(미확인) 중 하나여야 합니다 (입력 '{tv_raw}').")
+    else:
+        trader_view = "unknown"
+    rec_id = str(raw.get("record_id") or "").strip()[:ID_MAX]
+    if not rec_id:
+        rec_id = "tr_" + (td or "00000000") + "_" + _slug_id(strategy_id or "unknown", "unknown")
+    vr = str(raw.get("verdict_regime") or "").strip().lower() or None
+    if vr is not None and vr not in REGIMES and vr != REGIME_UNKNOWN:
+        if strict:
+            raise ValueError(f"verdict_regime 은 aggressive·neutral·watch·unknown 중 하나여야 합니다 (입력 '{vr}').")
+        vr = None
+    return {
+        "record_id": rec_id,
+        "trade_date": td or None,
+        "strategy_id": strategy_id,
+        "code": (str(raw.get("code") or "").strip() or None),
+        "verdict_regime": vr,
+        "rule_id": (str(raw.get("rule_id") or "").strip() or None),
+        "objective_market": normalize_objective_market(raw.get("objective_market"), strict=strict),
+        "trader_view": trader_view,
+        "trader_view_note": str(raw.get("trader_view_note") or "").strip()[:300] or None,
+        "response_pattern": normalize_response_pattern(raw.get("response_pattern"), strict=strict),
+        "review_outcome": normalize_review_outcome(raw.get("review_outcome"), strict=strict),
+    }
+
+
+def normalize_trade_review_log(raw):
+    """복기 기록 목록 정규화 — 최근 MAX_TRADE_REVIEW_LOG 건."""
+    if raw is None:
+        return []
+    if isinstance(raw, dict):
+        raw = raw.get("entries") if isinstance(raw.get("entries"), list) else raw.get("items")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for e in raw[-MAX_TRADE_REVIEW_LOG:]:
+        if isinstance(e, dict):
+            try:
+                out.append(normalize_trade_review_record(e, strict=False))
+            except ValueError:
+                continue
+    return out
+
+
+def append_trade_review_record(log, record, max_entries=MAX_TRADE_REVIEW_LOG):
+    """복기 기록에 1건 추가한 새 목록 — 최근 max_entries 건만 남긴다(원본 불변)."""
+    entries = normalize_trade_review_log(log)
+    entries.append(normalize_trade_review_record(record, strict=False))
+    return entries[-int(max_entries):]
