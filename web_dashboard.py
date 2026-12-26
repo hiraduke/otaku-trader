@@ -116,6 +116,10 @@ try:
 except Exception:                                    # pragma: no cover - 방어용
     rule_engine = None
 try:
+    import rule_slots                                  # #498 ③·#501 4슬롯 1:N 전략식 스키마(스키마·헬퍼만)
+except Exception:                                    # pragma: no cover - 방어용
+    rule_slots = None
+try:
     import data_collector
 except Exception:                                    # pragma: no cover
     data_collector = None
@@ -1198,6 +1202,19 @@ def normalize_strategy(s):
     # #2857·#2860·#2864: 전략별 조건식(매수/매도 규칙)을 전략 객체에 함께 보관한다
     if isinstance(s.get("rule_conditions"), dict):
         out["rule_conditions"] = safe_rules(s.get("rule_conditions"))
+    # #498 ③·#501: 4슬롯 1:N 전략식(rule_slots) — 있으면 정규화해 보존, 없으면 종전 그대로(하위 호환)
+    if isinstance(s.get("rule_slots"), dict) and rule_slots is not None:
+        try:
+            out["rule_slots"] = rule_slots.normalize_strategy_slots(s["rule_slots"], strict=False)
+        except Exception:
+            pass
+    # #498 ⑤·#513·#514: 카드별 시황 해석 정책(market_regime_policy) — 있으면 정규화해 보존
+    if isinstance(s.get("market_regime_policy"), dict) and rule_slots is not None:
+        try:
+            out["market_regime_policy"] = rule_slots.normalize_market_regime_policy(
+                s["market_regime_policy"], strict=False)
+        except Exception:
+            pass
     # 전략 편집 3단계 — 전략별 매수/매도 주문 설정(조건별 시간대·금액/비율·주문유형·틱 오프셋)
     out["order_rules"] = normalize_order_rules(s.get("order_rules"))
     return out
@@ -2159,6 +2176,21 @@ def validate_strategies(incoming, errors):
                 st["rule_conditions"] = rule_engine.normalize_rules(raw["rule_conditions"], strict=True)
             except ValueError as e:
                 errors.append(f"{st['name']}: 조건식: {e}")
+        # #498 ③·#501: 4슬롯 1:N 전략식 — 있으면 엄격 검증. rule_conditions 가 없으면 구버전용 미러를 만든다
+        if isinstance(raw.get("rule_slots"), dict) and rule_slots is not None:
+            try:
+                st["rule_slots"] = rule_slots.normalize_strategy_slots(raw["rule_slots"], strict=True)
+                if not isinstance(raw.get("rule_conditions"), dict):
+                    st["rule_conditions"] = rule_slots.slots_to_legacy(st["rule_slots"])
+            except ValueError as e:
+                errors.append(f"{st['name']}: 4슬롯: {e}")
+        # #498 ⑤·#513·#514: 카드별 시황 해석 정책 — 있으면 엄격 검증
+        if isinstance(raw.get("market_regime_policy"), dict) and rule_slots is not None:
+            try:
+                st["market_regime_policy"] = rule_slots.normalize_market_regime_policy(
+                    raw["market_regime_policy"], strict=True)
+            except ValueError as e:
+                errors.append(f"{st['name']}: 시황: {e}")
         validate_strategy_edit(st, raw, errors)
         if st["id"] == "swing_breakout":
             swing = st
@@ -2301,6 +2333,12 @@ def save_config(path, doc, settings_patch=None, strategies=None, trust_real=Fals
             st2["params"] = {**(st2.get("params") or {}), **(st.get("params") or {})}
             if isinstance(st.get("rule_conditions"), dict):
                 st2["rule_conditions"] = st["rule_conditions"]
+            # #498 ③·#501: 4슬롯 1:N 전략식(rule_slots)도 스윙 카드에서 보존
+            if isinstance(st.get("rule_slots"), dict):
+                st2["rule_slots"] = st["rule_slots"]
+            # #498 ⑤·#513·#514: 카드별 시황 해석 정책도 스윙 카드에서 보존
+            if isinstance(st.get("market_regime_policy"), dict):
+                st2["market_regime_policy"] = st["market_regime_policy"]
             # 3단계 — 카드의 전략별 주문 설정(매수/매도 행)도 그대로 유지
             if isinstance(st.get("order_rules"), dict):
                 st2["order_rules"] = normalize_order_rules(st["order_rules"])
