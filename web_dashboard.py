@@ -4708,15 +4708,41 @@ def _minute_tf_base(minutes):
     return "1m", minutes
 
 
-def resample_bars(bars, n):
-    """N개 봉을 하나로 묶는다 (분봉 1→5/15분)."""
+_MARKET_OPEN_MIN = 9 * 60          # KRX 정규장 시작 09:00 — 분봉 리샘플 버킷 기준점
+
+
+def resample_bars(bars, n, step=1):
+    """분봉을 (n × step)분 시각 버킷으로 묶는다 (1→5/15분 등 · rule_engine.resample_to 와 같은 시각 기준).
+
+    위치 N개씩 묶지 않고 봉 시각이 속한 (n × step)분 버킷(같은 날짜 · 장 시작 09:00 기준)으로 묶는다
+    — 일별 1분봉 수가 배수가 아니어도(예: 381봉 09:00~15:20) 전일 마감 봉과 당일
+    시가가 한 봉에 섞이지 않고, 중간 결측이 있어도 이후 버킷 시각이 밀리지 않는다.
+    · n    = 묶음 배수 (3이면 3개씩)
+    · step = 원봉 간격(분) — 1분봉이면 1(기본), 5분봉 3개→15분봉이면 5, 60분봉 2개→120분봉이면 60
+      (3·5·10·15·30·60·90분처럼 09:00 시작과 자정 기준이 같은 주기는 예전처럼 시각 경계에 맞춘다)
+    출력 `d` 는 버킷의 마지막 봉 시각(기존 계약 유지 — 390봉처럼 배수인 날은 결과 동일).
+    시각이 12자리 분봉(YYYYMMDDHHMM)이 아닌 봉은 묶지 않고 그대로 둔다.
+    """
+    n = int(n or 1)
     if n <= 1:
         return bars
+    size = n * max(1, int(step or 1))                 # 목표 봉 간격(분)
+    groups, order = {}, []
+    for i, b in enumerate(bars or []):
+        ts = re.sub(r"\D", "", str(b.get("d") or b.get("date") or ""))
+        if len(ts) >= 12:
+            minutes = int(ts[8:10]) * 60 + int(ts[10:12])
+            bucket = _MARKET_OPEN_MIN + ((minutes - _MARKET_OPEN_MIN) // size) * size
+            key = (ts[:8], bucket)                     # (날짜, 버킷 시작 분) — 날짜 경계를 넘지 않는다
+        else:
+            key = ("raw", i)                            # 분봉이 아니면 섞지 않고 그대로
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(b)
     out = []
-    for i in range(0, len(bars), n):
-        chunk = bars[i:i + n]
-        if not chunk:
-            continue
+    for k in order:
+        chunk = groups[k]
         out.append({"d": chunk[-1].get("d") or chunk[-1].get("date"),
                     "o": chunk[0]["o"], "h": max(b["h"] for b in chunk),
                     "l": min(b["l"] for b in chunk), "c": chunk[-1]["c"],
@@ -4832,7 +4858,7 @@ def _fast_chart_bars(cfg, code, tf):
                     # #3484: 5m 행이 비어 있으면 1m 에서 직접 묶는다(15분=15개·30분=30개)
                     raw_rows = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=min(60000, (2500 + CHART_LOOKBACK_PAD) * max(1, mins)))
                     base_tf, mul = "1m", mins
-                sql_bars = resample_bars(raw_rows, mul) if mul > 1 else raw_rows
+                sql_bars = resample_bars(raw_rows, mul, tf_minutes(base_tf) or 1) if mul > 1 else raw_rows
             else:
                 sql_bars = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS + CHART_LOOKBACK_PAD)
                 if tf in ("W", "M"):
@@ -6377,7 +6403,7 @@ def build_strategy_backtest(cfg, body):
                 raw_rows = data_collector.get_minute_bars(cfg["data_dir"], code, tf="1m", limit=min(60000, 2500 * mins))
                 base_tf, mul = "1m", mins
             if len(raw_rows) >= 2:
-                bars = resample_bars(raw_rows, mul) if mul > 1 else raw_rows
+                bars = resample_bars(raw_rows, mul, tf_minutes(base_tf) or 1) if mul > 1 else raw_rows
                 source = "cache(sqlite)"
         if len(bars) < 30:
             try:
@@ -6514,7 +6540,7 @@ def _cached_scan_bars(cfg, code, tf, rules):
             raw = _min("1m", min(60000, 2500 * mins))
             base_tf, mul = "1m", mins
         if len(raw) >= 2:
-            bars = resample_bars(raw, mul) if mul > 1 else raw
+            bars = resample_bars(raw, mul, tf_minutes(base_tf) or 1) if mul > 1 else raw
     else:
         try:
             daily = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS) or []
