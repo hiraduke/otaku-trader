@@ -4,7 +4,7 @@
 4슬롯(매수·익절·손절·청산) 1:N 전략식 스키마 v1 단위 검증
 ========================================================
 #498 ③ · #501 · #503 · 부이 사원 #508 검수 기준 6개 반영
-시황 계층: #498 ⑤ · 비니 총괄 #513 · 부이 사원 #514 · 시황×관점×대응×복기 #516
+시황 계층: #498 ⑤ · 비니 총괄 #513 · 부이 사원 #514 · 시황×관점×대응×복기 #516 · #518 추가 4개 태그
 설계 문서: docs/four-slot-1n-schema-v1.md   모듈: rule_slots.py
 
 실행:  python selftest_four_slot.py
@@ -540,8 +540,12 @@ def t8_대시보드연결():
 
 def t9_시황계층():
     print("\n[9] 시황 계층 — market_facts · market_regime_policy · 안전 폴백 (#498 ⑤·#513·#514)")
-    check("MARKET_FACT_KEYS — index·flows·turnover·vi·news",
-          rs.MARKET_FACT_KEYS == ("index", "flows", "turnover", "vi", "news"))
+    check("MARKET_FACT_CORE_KEYS — PR #56 기존 5종(index·flows·turnover·vi·news)",
+          rs.MARKET_FACT_CORE_KEYS == ("index", "flows", "turnover", "vi", "news"))
+    check("MARKET_FACT_KEYS — 기존 5종 + #518 4개 태그(leading_themes·hedge_themes·leader_strength·intraday_volatility)",
+          rs.MARKET_FACT_KEYS == ("index", "flows", "turnover", "vi", "news",
+                                  "leading_themes", "hedge_themes", "leader_strength", "intraday_volatility")
+          and rs.MARKET_TAG_KEYS == ("leading_themes", "hedge_themes", "leader_strength", "intraday_volatility"))
     check("REGIMES — aggressive·neutral·watch (+ unknown 판정 불가)",
           rs.REGIMES == ("aggressive", "neutral", "watch") and rs.REGIME_UNKNOWN == "unknown"
           and rs.REGIME_LABELS["unknown"] == "판정 불가")
@@ -552,7 +556,7 @@ def t9_시황계층():
            "index": {"kospi": 2650.0}, "flows": {"foreign": 1200},
            "turnover": 8_500_000_000_000, "vi": None, "news": ["주도 테마 뉴스 지속"]}
     f = rs.normalize_market_facts(raw, strict=True)
-    check("market_facts 정규화 — 메타 2키 + 사실 5키",
+    check("market_facts 정규화 — 메타 2키 + 사실 9키(기존 5 + #518 4)",
           list(f.keys()) == ["observed_at", "source"] + list(rs.MARKET_FACT_KEYS))
     check("못 받은 값(vi=None·누락)은 0 이 아니라 None('없음')",
           f["vi"] is None and rs.normalize_market_facts({})["index"] is None
@@ -560,8 +564,8 @@ def t9_시황계층():
     z = rs.normalize_market_facts({"observed_at": "2026-12-26T10:20:00+09:00", "turnover": 0})
     check("실제 값 0 은 그대로 0 유지(없음과 구분)", z["turnover"] == 0 and z["turnover"] is not None)
     check("market_facts_missing — None 키만(0 은 받은 것으로 본다)",
-          rs.market_facts_missing(raw) == ["vi"]
-          and rs.market_facts_missing(z) == ["index", "flows", "vi", "news"])
+          rs.market_facts_missing(raw) == ["vi"] + list(rs.MARKET_TAG_KEYS)
+          and rs.market_facts_missing(z) == ["index", "flows", "vi", "news"] + list(rs.MARKET_TAG_KEYS))
     ok, msg = raises(rs.normalize_market_facts, {"observed_at": "어제쯤"}, strict=True)
     check("observed_at 형식 오류 → 엄격 검증 오류", ok, msg)
     check("market_facts_stale — 10:20 기준 10분 경과·30분 한도 → 신선",
@@ -685,7 +689,8 @@ def t10_시황관점대응복기():
 
     om_empty = rs.normalize_objective_market(None)
     check("objective_market — 미수집 항목은 0 이 아니라 None('없음')으로 둔다",
-          om_empty == {"index": None, "sector": None, "theme": None, "summary": None})
+          om_empty == {"index": None, "sector": None, "theme": None, "summary": None,
+                       "hedge_themes": None, "source": None, "observed_at": None})
     om = rs.normalize_objective_market({"index": {"kospi": 2650.0}, "sector": None,
                                         "theme": "AI 반도체 강세", "summary": ""})
     check("objective_market — 받은 값만 채우고 빈 요약은 None",
@@ -786,6 +791,239 @@ def t10_시황관점대응복기():
           and linked["objective_market"]["index"] == 1)
 
 
+def t11_시황태그4종():
+    print("\n[11] #518 시황 2계층 추가 4개 태그 — leading_themes · hedge_themes · leader_strength · intraday_volatility")
+    check("추가 4개 태그 상수·라벨(주도 테마·헷지/반대 테마·대장주 강도·장중 변동성)",
+          rs.MARKET_TAG_LABELS == {"leading_themes": "주도 테마", "hedge_themes": "헷지/반대 테마",
+                                  "leader_strength": "대장주 강도", "intraday_volatility": "장중 변동성"})
+    check("표기 규칙 상수 — 확인/미확인 · 판정 표기 공격/중립/관망/미확인(기존 unknown 라벨 유지)",
+          rs.TAG_STATUS_LABELS == {"ok": "확인", "missing": "미확인"} and rs.TAG_UNKNOWN_LABEL == "미확인"
+          and rs.REGIME_DISPLAY_LABELS == {"aggressive": "공격", "neutral": "중립", "watch": "관망", "unknown": "미확인"}
+          and rs.REGIME_LABELS["unknown"] == "판정 불가")
+
+    full = {
+        "observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+        "index": {"kospi": 2650.0}, "flows": {"foreign": 1200}, "turnover": 8_500_000_000_000,
+        "vi": ["005930"], "news": ["주도 테마 뉴스 지속"],
+        "leading_themes": ["AI반도체", "로봇"],
+        "hedge_themes": ["방산", "원자재", "인버스"],
+        "leader_strength": {"limit_up": 3, "turnover_top": "AI반도체", "flow_strength": "외국인 순매수"},
+        "intraday_volatility": {"range_pct": 1.8, "vi_count": 2},
+    }
+    f = rs.normalize_market_facts(full, strict=True)
+    check("정상값 — 추가 4개 태그 그대로 보존(가공·추정 0)",
+          f["leading_themes"] == ["AI반도체", "로봇"] and f["hedge_themes"] == ["방산", "원자재", "인버스"]
+          and f["leader_strength"] == {"limit_up": 3, "turnover_top": "AI반도체", "flow_strength": "외국인 순매수"}
+          and f["intraday_volatility"] == {"range_pct": 1.8, "vi_count": 2})
+    check("정상값 — 9개 키 모두 확인 · missing 없음 · 태그 상태/표기 '확인'",
+          rs.market_facts_missing(f) == []
+          and all(v == "ok" for v in rs.market_tag_status(f).values())
+          and all(s["display"] == "확인" and s["status"] == "ok" for s in rs.market_tag_summary(f).values()))
+    check("정상값 — JSON 직렬화 왕복 동일",
+          rs.normalize_market_facts(json.loads(json.dumps(f, ensure_ascii=False)), strict=True) == f)
+
+    fs = rs.normalize_market_facts({"leading_themes": "2차전지",
+                                    "hedge_themes": {"status": "위험회피", "tags": ["인버스", "금"]},
+                                    "leader_strength": 0, "intraday_volatility": "0.9%"}, strict=True)
+    check("문자열 1개 테마 → 목록 1개 · 상태 객체 보존",
+          fs["leading_themes"] == ["2차전지"]
+          and fs["hedge_themes"] == {"status": "위험회피", "tags": ["인버스", "금"]})
+    check("실제 값 0·문자열 사실값도 그대로(없음과 구분)",
+          fs["leader_strength"] == 0 and fs["leader_strength"] is not None
+          and fs["intraday_volatility"] == "0.9%"
+          and rs.market_tag_status(fs)["leader_strength"] == "ok")
+    fe = rs.normalize_market_facts({"leading_themes": [], "hedge_themes": None}, strict=True)
+    check("빈 목록 [] 은 '조회했으나 없음'으로 유지(미조회 None 과 구분) · 태그 없음은 missing",
+          fe["leading_themes"] == [] and fe["leading_themes"] is not None
+          and fe["hedge_themes"] is None
+          and rs.market_tag_status(fe) == {"leading_themes": "ok", "hedge_themes": "missing",
+                                           "leader_strength": "missing", "intraday_volatility": "missing"})
+
+    f_miss = rs.normalize_market_facts({"observed_at": "2026-12-26T10:20:00+09:00", "index": 1,
+                                        "leading_themes": None, "hedge_themes": "", "intraday_volatility": "  "})
+    check("None 결측·미조회 — 0 이나 빈 목록으로 지어내지 않고 None 유지",
+          all(f_miss[k] is None for k in rs.MARKET_TAG_KEYS)
+          and rs.market_facts_missing(f_miss) == ["flows", "turnover", "vi", "news"] + list(rs.MARKET_TAG_KEYS))
+    sm = rs.market_tag_summary(f_miss)
+    check("결측 태그는 표기 '미확인' · status missing · value None",
+          all(s["display"] == "미확인" and s["status"] == "missing" and s["value"] is None for s in sm.values()))
+    ok, msg = raises(rs.normalize_market_facts, {"leading_themes": 5}, strict=True)
+    check("주도 테마에 목록·문자열·객체가 아닌 값 → 엄격 검증 오류", ok and "leading_themes" in msg, msg)
+    ok, msg = raises(rs.normalize_market_facts, {"leader_strength": {1, 2}}, strict=True)
+    check("대장주 강도에 사실값이 아닌 값 → 엄격 검증 오류", ok and "leader_strength" in msg, msg)
+    check("비엄격 읽기 — 잘못된 태그 값은 None(지어내지 않음)",
+          rs.normalize_market_facts({"leading_themes": 5})["leading_themes"] is None
+          and rs.normalize_market_facts({"leader_strength": object()})["leader_strength"] is None)
+
+    now = "2026-12-26T10:30:00+09:00"
+    pol_tags = {"rules": [
+        {"id": "t_aggr", "name": "주도 테마 + 대장주 강도", "regime": "aggressive", "priority": 10,
+         "evidence_facts": ["leading_themes", "leader_strength"], "rule_source": "홍인기 영상"},
+        {"id": "t_watch", "name": "헷지 테마 우세", "regime": "watch", "priority": 20,
+         "evidence_facts": ["hedge_themes"]},
+        {"id": "t_neu", "name": "변동성 낮음", "regime": "neutral", "priority": 30,
+         "evidence_facts": ["intraday_volatility"]},
+    ]}
+    pol_t = rs.normalize_market_regime_policy(pol_tags, strict=True)
+    check("추가 4개 태그를 evidence_facts 로 허용(엄격 검증 통과)",
+          [r["evidence_facts"] for r in pol_t["rules"]]
+          == [["leading_themes", "leader_strength"], ["hedge_themes"], ["intraday_volatility"]])
+    v_a = rs.evaluate_market_regime(pol_tags, full, matched_rule_ids=["t_aggr"], now=now)
+    check("새 태그 정상값 — aggressive(공격) 판정 · 표기 '공격' · 근거 라벨·사실값 기록",
+          v_a["regime"] == "aggressive" and v_a["display"] == "공격" and v_a["buy_allowed"] is True
+          and v_a["facts_used"]["leading_themes"] == ["AI반도체", "로봇"]
+          and v_a["facts_used"]["leader_strength"]["limit_up"] == 3
+          and "주도 테마" in v_a["reason"] and "대장주 강도" in v_a["reason"])
+    v_n = rs.evaluate_market_regime(pol_tags, full, matched_rule_ids=["t_neu"], now=now)
+    v_w = rs.evaluate_market_regime(pol_tags, full, matched_rule_ids=["t_watch"], now=now)
+    check("regime_display — 공격/중립/관망/판정불가(unknown)=미확인",
+          rs.regime_display(v_a) == "공격" and rs.regime_display(v_n) == "중립"
+          and v_n["display"] == "중립" and rs.regime_display(v_w) == "관망"
+          and rs.regime_display("unknown") == "미확인" and rs.regime_display(None) == "미확인")
+    check("헷지/반대 테마 근거 → 관망(watch) · 이유 로그 기록 · 신규 매수 중단 · 매도 3슬롯 계속",
+          v_w["regime"] == "watch" and v_w["display"] == "관망" and v_w["buy_allowed"] is False
+          and v_w["exit_allowed"] is True and "관망" in v_w["reason"]
+          and "헷지/반대 테마" in v_w["reason"] and v_w["rule_id"] == "t_watch"
+          and rs.regime_allows_slot(v_w, "buy") is False
+          and all(rs.regime_allows_slot(v_w, s) for s in rs.EXIT_SLOTS))
+    v_m = rs.evaluate_market_regime(pol_tags, dict(full, leader_strength=None),
+                                    matched_rule_ids=["t_aggr"], now=now)
+    check("새 태그 결측(None) → unknown(fact_missing) · '미확인' 표기 · 신규 매수 중단 · 매도 계속",
+          v_m["regime"] == "unknown" and v_m["display"] == "미확인"
+          and v_m["unknown_reason"] == "fact_missing" and v_m["buy_allowed"] is False
+          and v_m["exit_allowed"] is True and "미확인" in v_m["reason"]
+          and v_m["fact_status"]["leader_strength"] == "missing"
+          and rs.regime_allows_slot(v_m, "buy") is False
+          and all(rs.regime_allows_slot(v_m, s) for s in rs.EXIT_SLOTS))
+    v_s = rs.evaluate_market_regime(pol_tags, full, matched_rule_ids=["t_aggr"],
+                                    now="2026-12-26T11:30:00+09:00")
+    check("새 태그 사실이 stale → unknown(stale) · '미확인' · 신규 매수 중단",
+          v_s["regime"] == "unknown" and v_s["display"] == "미확인"
+          and v_s["unknown_reason"] == "stale" and v_s["buy_allowed"] is False)
+    v_nr = rs.evaluate_market_regime({"rules": []}, full, matched_rule_ids=[], now=now)
+    check("규칙 없음 → unknown(no_rules) · '미확인' — 기존 안전 폴백 유지",
+          v_nr["regime"] == "unknown" and v_nr["display"] == "미확인"
+          and v_nr["unknown_reason"] == "no_rules" and v_nr["exit_allowed"] is True)
+
+    old_facts = {"observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+                 "index": {"kospi": 2650.0}, "flows": {"foreign": 1200},
+                 "turnover": 8_500_000_000_000, "vi": None, "news": ["주도 테마 뉴스 지속"]}
+    old_policy = {"rules": [{"id": "mr_aggr", "name": "주도 테마·대장주 분명", "regime": "aggressive",
+                             "priority": 20, "evidence_facts": ["news", "flows"],
+                             "rule_source": "홍인기 영상 12/19"}]}
+    fo = rs.normalize_market_facts(old_facts, strict=True)
+    check("PR #56 하위 호환 — 기존 5키 사실 그대로 정규화 · 새 4태그는 None(지어내지 않음)",
+          fo["index"] == {"kospi": 2650.0} and fo["news"] == ["주도 테마 뉴스 지속"]
+          and all(fo[k] is None for k in rs.MARKET_TAG_KEYS)
+          and list(fo.keys()) == ["observed_at", "source"] + list(rs.MARKET_FACT_KEYS))
+    v_old = rs.evaluate_market_regime(old_policy, old_facts, matched_rule_ids=["mr_aggr"], now=now)
+    check("PR #56 하위 호환 — 새 태그 없이도 기존 정책 그대로 aggressive · facts_used 는 근거 2개만",
+          v_old["regime"] == "aggressive" and v_old["display"] == "공격" and v_old["buy_allowed"] is True
+          and set(v_old["facts_used"].keys()) == {"news", "flows"}
+          and v_old["fact_status"]["leading_themes"] == "missing")
+    e_old = rs.verdict_log_entry(v_old, strategy_id="hong_1")
+    check("PR #56 하위 호환 — verdict_log 기록에 display 포함 · JSON 직렬화 가능",
+          e_old["display"] == "공격" and e_old["regime"] == "aggressive"
+          and json.loads(json.dumps(e_old, ensure_ascii=False))["display"] == "공격")
+    check("PR #56 하위 호환 — normalize_verdict_log 알려진 필드만 보존(display 포함)",
+          rs.normalize_verdict_log([{"regime": "watch", "display": "관망", "unknown": "x"}])
+          == [{"regime": "watch", "display": "관망"}])
+
+    om_t = rs.objective_market_from_facts(full)
+    check("#516 복기 연결 — objective_market_from_facts 가 leading_themes 를 theme 에 채움",
+          om_t["theme"] == ["AI반도체", "로봇"] and om_t["index"] == {"kospi": 2650.0}
+          and om_t["sector"] is None and om_t["summary"] is None)
+    om_old = rs.objective_market_from_facts(old_facts)
+    check("#516 복기 연결 하위 호환 — 주도 테마 없는 기존 사실은 theme None 유지",
+          om_old["theme"] is None and om_old["summary"] is None)
+    rec = rs.normalize_trade_review_record({
+        "trade_date": "20261226", "strategy_id": "hong_1", "code": "005930",
+        "verdict_regime": v_a["regime"], "rule_id": v_a["rule_id"],
+        "objective_market": om_t, "trader_view": "positive",
+        "response_pattern": {"execution": "split"}, "review_outcome": {"status": "pending"}}, strict=True)
+    check("#516 복기 연결 유지 — 새 태그 판정 → trade_review_record(공격·주도 테마·복기 대기)",
+          rec["verdict_regime"] == "aggressive" and rec["objective_market"]["theme"] == ["AI반도체", "로봇"]
+          and rec["rule_id"] == "t_aggr" and rec["review_outcome"]["status"] == "pending")
+
+    # ---- 부이 사원 #554 의견 1 — 대장주 강도·장중 변동성: 단위·산출식 미확정 → None 유지, 점수 생성 0
+    check("#554① 미확정 사실값 태그 상수 — leader_strength·intraday_volatility만(테마 태그와 분리)",
+          rs.MARKET_METRIC_TAG_KEYS == ("leader_strength", "intraday_volatility")
+          and rs.THEME_TAG_KEYS == ("leading_themes", "hedge_themes")
+          and set(rs.MARKET_METRIC_TAG_KEYS) | set(rs.THEME_TAG_KEYS) == set(rs.MARKET_TAG_KEYS))
+    f_undef = rs.normalize_market_facts({"observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+                                         "index": {"kospi": 2650.0}})
+    check("#554① 단위·산출식 미확정 — 두 태그 기본값 None(0·빈 목록·임의 점수로 지어내지 않음)",
+          all(f_undef[k] is None for k in rs.MARKET_METRIC_TAG_KEYS)
+          and rs.market_tag_status(f_undef)["leader_strength"] == "missing"
+          and rs.market_tag_status(f_undef)["intraday_volatility"] == "missing"
+          and all(rs.market_tag_summary(f_undef)[k]["value"] is None
+                  and rs.market_tag_summary(f_undef)[k]["display"] == "미확인"
+                  for k in rs.MARKET_METRIC_TAG_KEYS))
+    f_undef2 = rs.normalize_market_facts({"leader_strength": None, "intraday_volatility": "  "})
+    check("#554① 빈 문자열·None도 None 유지(내부 생성값 없음) · 비엄격 잘못된 값도 None",
+          f_undef2["leader_strength"] is None and f_undef2["intraday_volatility"] is None
+          and rs.normalize_market_facts({"leader_strength": object()})["leader_strength"] is None)
+    pol_undef = {"rules": [{"id": "m_undef", "name": "대장주 강도·변동성으로 공격", "regime": "aggressive",
+                             "evidence_facts": ["leader_strength", "intraday_volatility"],
+                             "rule_source": "미확정"}]}
+    v_undef = rs.evaluate_market_regime(pol_undef, {"observed_at": "2026-12-26T10:20:00+09:00", "index": 1},
+                                        matched_rule_ids=["m_undef"], now=now)
+    check("#554① 값이 없으면 점수를 만들어 공격 판정하지 않음 — unknown(fact_missing)·미확인·신규 매수 중단",
+          v_undef["regime"] == "unknown" and v_undef["display"] == "미확인"
+          and v_undef["unknown_reason"] == "fact_missing" and v_undef["buy_allowed"] is False
+          and v_undef["exit_allowed"] is True
+          and all(v_undef["facts_used"][k] is None for k in rs.MARKET_METRIC_TAG_KEYS))
+
+    # ---- 부이 사원 #554 의견 2 — 주도·헷지 테마는 출처(source)·관측 시각(observed_at) 동반 보존
+    f_prov = rs.normalize_market_facts(full, strict=True)
+    check("#554② market_facts 최상위 source·observed_at 보존",
+          f_prov["source"] == "kis" and f_prov["observed_at"] == "2026-12-26T10:20:00+09:00")
+    tag_obj = {"status": "주도", "tags": ["AI반도체"], "source": "naver_news",
+               "observed_at": "2026-12-26T10:25:00+09:00"}
+    f_tagprov = rs.normalize_market_facts({"observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+                                           "leading_themes": tag_obj, "hedge_themes": ["방산"]})
+    check("#554② 태그 상태 객체의 개별 source·observed_at 그대로 보존(가공 0)",
+          f_tagprov["leading_themes"] == tag_obj)
+    prov = rs.market_tag_provenance(f_tagprov)
+    check("#554② 태그별 출처·관측 시각 — 객체 개별값 우선, 없으면 최상위 값",
+          prov["leading_themes"] == {"source": "naver_news", "observed_at": "2026-12-26T10:25:00+09:00"}
+          and prov["hedge_themes"] == {"source": "kis", "observed_at": "2026-12-26T10:20:00+09:00"})
+    sum_prov = rs.market_tag_summary(f_tagprov)
+    check("#554② market_tag_summary 에 태그별 source·observed_at 동반",
+          sum_prov["leading_themes"]["source"] == "naver_news"
+          and sum_prov["leading_themes"]["observed_at"] == "2026-12-26T10:25:00+09:00"
+          and sum_prov["hedge_themes"]["source"] == "kis"
+          and sum_prov["hedge_themes"]["observed_at"] == "2026-12-26T10:20:00+09:00")
+    om_prov = rs.objective_market_from_facts(full)
+    check("#554② objective_market_from_facts — 주도·헷지 테마 + 출처·관측 시각 연결",
+          om_prov["theme"] == ["AI반도체", "로봇"] and om_prov["hedge_themes"] == ["방산", "원자재", "인버스"]
+          and om_prov["source"] == "kis" and om_prov["observed_at"] == "2026-12-26T10:20:00+09:00")
+    om_prov2 = rs.objective_market_from_facts(f_tagprov)
+    check("#554② 태그 객체 출처는 theme/hedge_themes 안에 그대로 남음 · 최상위 출처는 source/observed_at",
+          om_prov2["theme"] == tag_obj and om_prov2["hedge_themes"] == ["방산"]
+          and om_prov2["source"] == "kis" and om_prov2["observed_at"] == "2026-12-26T10:20:00+09:00")
+    om_noprov = rs.objective_market_from_facts({"index": 1, "leading_themes": ["로봇"]})
+    check("#554② 출처·관측 시각이 없으면 None(지어내지 않음)",
+          om_noprov["source"] is None and om_noprov["observed_at"] is None
+          and om_noprov["theme"] == ["로봇"] and om_noprov["hedge_themes"] is None)
+    rec_prov = rs.normalize_trade_review_record({
+        "trade_date": "20261228", "strategy_id": "hong_1", "code": "005930",
+        "verdict_regime": v_a["regime"], "rule_id": v_a["rule_id"],
+        "objective_market": om_prov, "trader_view": "positive",
+        "response_pattern": {"execution": "split"}, "review_outcome": {"status": "pending"}}, strict=True)
+    rec_prov_rt = rs.normalize_trade_review_record(
+        json.loads(json.dumps(rec_prov, ensure_ascii=False)), strict=True)
+    check("#554② 복기 기록에 주도·헷지 테마·출처·관측 시각 남음 · JSON 왕복 동일",
+          rec_prov["objective_market"]["theme"] == ["AI반도체", "로봇"]
+          and rec_prov["objective_market"]["hedge_themes"] == ["방산", "원자재", "인버스"]
+          and rec_prov["objective_market"]["source"] == "kis"
+          and rec_prov["objective_market"]["observed_at"] == "2026-12-26T10:20:00+09:00"
+          and rec_prov_rt == rec_prov)
+    check("#554② verdict_log 기록에도 사실 출처(source)·observed_at 포함",
+          e_old.get("source") == "kis" and e_old["observed_at"] == "2026-12-26T10:20:00+09:00"
+          and "source" in rs.VERDICT_LOG_FIELDS)
+
+
 def main():
     print("4슬롯 1:N 스키마 v1 단위 검증 (rule_slots.py)")
     t1_상수_빈슬롯()
@@ -798,6 +1036,7 @@ def main():
     t8_대시보드연결()
     t9_시황계층()
     t10_시황관점대응복기()
+    t11_시황태그4종()
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
     print("\n" + "=" * 60)

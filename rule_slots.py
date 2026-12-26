@@ -3,7 +3,7 @@
 """
 4슬롯(매수·익절·손절·청산) 1:N 전략식 스키마 v1 — 정규화·검증·하위 호환·1회 실행 가드
 ==============================================================================
-#498 ③ · #501 · #503 · #498 ⑤ · #513 · #514 (설계 문서: docs/four-slot-1n-schema-v1.md)
+#498 ③ · #501 · #503 · #498 ⑤ · #513 · #514 · #516 · #518 (설계 문서: docs/four-slot-1n-schema-v1.md)
 
 기존 `rule_conditions` 의 buy/sell 2슬롯(블록 1개씩)을 깨지 않고, 전략 카드에
 `rule_slots` 4개 독립 슬롯(각 슬롯 1:N 배열)을 함께 둘 수 있게 하는 **순수 함수 모음**이다.
@@ -59,19 +59,29 @@ ratio_pct · ratio_basis 해석 (부이 사원 #508 검수 기준 1)
     - 카드에 기존 `rule_conditions`(buy/sell) 가 있으면 직렬화 때 그대로 보존한다.
       `rule_slots` 만 있는 카드는 `slots_to_legacy()` 로 구버전용 buy/sell 미러를 만든다.
 
-시황 계층 (#498 ⑤ · 비니 총괄 #513 · 부이 사원 #514)
-----------------------------------------------------
+시황 계층 (#498 ⑤ · 비니 총괄 #513 · 부이 사원 #514 · #518)
+-------------------------------------------------------------
     두 층으로 나눈다.
-      1) market_facts          — 공통 사실 1회 수집·공유. 시각(observed_at)·출처(source)·지수(index)·
-                                 수급(flows)·거래대금(turnover)·VI(vi)·뉴스(news).
-                                 **못 받은 값은 0 이 아니라 None('없음')** 으로 유지한다.
+      1) market_facts          — 공통 사실 1회 수집·공유(중립). 시각(observed_at)·출처(source)·지수(index)·
+                                 수급(flows)·거래대금(turnover)·VI(vi)·뉴스(news)
+                                 + #518 추가 4개 태그: 주도 테마(leading_themes) ·
+                                 헷지/반대 테마(hedge_themes, 방산·원자재·인버스 등) ·
+                                 대장주 강도(leader_strength) · 장중 변동성(intraday_volatility).
+                                 **못 받은 값(결측·미조회)은 0 이 아니라 None('없음')** 으로 유지한다.
       2) market_regime_policy  — 트레이더/전략 슬롯마다 독립 해석. 규칙 조건 →
                                  aggressive(공격) / neutral(중립) / watch(관망) + evidence_facts(근거 사실)
                                  + rule_source(규칙 출처, 예: 영상). verdict_log(판정 기록) 포함.
+                                 판정 표기(#518): 공격 / 중립 / 관망, 근거가 없으면 지어내지 않고 '미확인'
+                                 (unknown — 이유는 reason 로그에 기록).
     안전 폴백: 규칙이 없거나 사실이 None·오래됨(stale)이면 unknown(판정 불가) → 신규 buy 중단,
               익절(take_profit)·손절(stop_loss)·청산(exit)은 계속 동작 (regime_allows_slot).
     복기 연결: '시황×관점×대응×복기' 3종 세트를 trade_review_record 1건으로 남긴다 (#516) —
               objective_market · trader_view · response_pattern · review_outcome.
+    부이 사원 #554 보강:
+      - leader_strength(대장주 강도)·intraday_volatility(장중 변동성)는 단위·산출식이 확정되기 전까지
+        기본값 None 이며, 내부(AI·봇)가 점수·등급을 추정·생성·보간해 채우지 않는다.
+      - leading_themes·hedge_themes 는 출처(source)·관측 시각(observed_at)을 함께 보존한다
+        (market_facts 최상위 또는 태그 상태 객체, objective_market 으로도 복기 기록에 연결).
 """
 from __future__ import annotations
 
@@ -896,16 +906,37 @@ class ExecutionGuard:
         return str(key) in self._done
 
 
-# ------------------------------------------------------------------ 시황 계층 (#498 ⑤ · #513 · #514)
+# ------------------------------------------------------------------ 시황 계층 (#498 ⑤ · #513 · #514 · #518)
 # 공통 사실(1회 수집·공유)과 트레이더별 해석을 두 층으로 나눈다.
 #   market_facts         : observed_at · source · index · flows · turnover · vi · news
-#                          못 받은 값은 0 이 아니라 None('없음') 으로 유지한다.
-#   market_regime_policy : 슬롯/트레이더마다 독립 — 규칙 조건 → aggressive/neutral/watch +
+#                          + #518 추가 4개 태그: leading_themes(주도 테마) · hedge_themes(헷지/반대 테마) ·
+#                            leader_strength(대장주 강도) · intraday_volatility(장중 변동성)
+#                          못 받은 값(결측·미조회)은 0 이 아니라 None('없음') 으로 유지한다.
+#   market_regime_policy : 슬롯/트레이더마다 독립 — 규칙 조건 → aggressive(공격)/neutral(중립)/watch(관망) +
 #                          evidence_facts(근거로 쓴 사실) + rule_source(규칙 출처) + verdict_log(판정 기록)
-# 안전 폴백: 규칙 없음·사실 없음(None)·오래됨(stale) → unknown(판정 불가) →
+#                          근거 없는 판정 불가(unknown)는 지어내지 않고 '미확인' 표기(display · reason 로그).
+# 안전 폴백: 규칙 없음·사실 없음(None)·오래됨(stale) → unknown(판정 불가/미확인) →
 #            신규 buy 중단, 익절(take_profit)·손절(stop_loss)·청산(exit)은 계속 동작.
-MARKET_FACT_KEYS = ("index", "flows", "turnover", "vi", "news")
-MARKET_FACT_LABELS = {"index": "지수", "flows": "수급", "turnover": "거래대금", "vi": "VI", "news": "뉴스"}
+#: PR #56 의 기존 공통 사실 5종 + #518 추가 4개 태그(주도 테마·헷지/반대 테마·대장주 강도·장중 변동성)
+MARKET_FACT_CORE_KEYS = ("index", "flows", "turnover", "vi", "news")
+MARKET_TAG_KEYS = ("leading_themes", "hedge_themes", "leader_strength", "intraday_volatility")
+#: #554 — 출처·관측 시각을 함께 남겨야 하는 테마 태그
+THEME_TAG_KEYS = ("leading_themes", "hedge_themes")
+#: #554 — 단위·산출식이 아직 확정되지 않은 사실값 태그. 확정 전 기본값은 None 이며,
+#: 내부(AI·봇)가 점수·등급을 추정·생성·보간해 채우지 않는다(바깥에서 받은 사실값만 그대로 보존).
+MARKET_METRIC_TAG_KEYS = ("leader_strength", "intraday_volatility")
+MARKET_FACT_KEYS = MARKET_FACT_CORE_KEYS + MARKET_TAG_KEYS
+MARKET_FACT_LABELS = {
+    "index": "지수", "flows": "수급", "turnover": "거래대금", "vi": "VI", "news": "뉴스",
+    "leading_themes": "주도 테마", "hedge_themes": "헷지/반대 테마",
+    "leader_strength": "대장주 강도", "intraday_volatility": "장중 변동성",
+}
+MARKET_TAG_LABELS = {k: MARKET_FACT_LABELS[k] for k in MARKET_TAG_KEYS}
+#: #518 표기 규칙 — 사실이 확인되면 '확인', 근거(사실)가 없으면 지어내지 않고 '미확인'
+TAG_STATUS_LABELS = {"ok": "확인", "missing": "미확인"}
+TAG_UNKNOWN_LABEL = "미확인"
+#: 판정 표기 — 공격 / 중립 / 관망, 근거 없는 판정 불가(unknown)는 '미확인'
+REGIME_DISPLAY_LABELS = {"aggressive": "공격", "neutral": "중립", "watch": "관망", "unknown": "미확인"}
 MARKET_FACTS_META_KEYS = ("observed_at", "source")
 REGIMES = ("aggressive", "neutral", "watch")
 REGIME_UNKNOWN = "unknown"
@@ -915,9 +946,9 @@ BUY_ALLOWED_REGIMES = ("aggressive", "neutral")
 DEFAULT_FACT_MAX_AGE_MINUTES = 30
 MAX_MARKET_RULES = 20
 MAX_VERDICT_LOG = 500
-VERDICT_LOG_FIELDS = ("evaluated_at", "strategy_id", "regime", "unknown_reason", "reason",
+VERDICT_LOG_FIELDS = ("evaluated_at", "strategy_id", "regime", "display", "unknown_reason", "reason",
                       "rule_id", "rule_name", "rule_source", "evidence_facts", "facts_used",
-                      "observed_at", "stale", "buy_allowed", "exit_allowed")
+                      "source", "observed_at", "stale", "buy_allowed", "exit_allowed")
 _UNKNOWN_REASON_TEXT = {
     "no_policy": "시황 해석 정책이 없습니다",
     "no_rules": "켜진 시황 규칙이 없습니다",
@@ -955,12 +986,60 @@ def _as_kst_dt(now=None):
     return dt
 
 
+def _norm_theme_tags(v, key, strict):
+    """주도/헷지 테마 태그 목록·상태(#518) — 결측·미조회(None·빈 문자열)는 None, 받은 값은 가공 없이 보존.
+
+    허용: 문자열 1개(→ 1개 목록) · 목록(문자열/객체 항목) · 상태 객체({"status": ..., "tags": [...]}).
+    조회했으나 해당 테마가 없다고 보내온 빈 목록 [] 은 None('미조회')과 구분해 그대로 둔다.
+    """
+    if v is None:
+        return None
+    if isinstance(v, str):
+        s = v.strip()
+        return [s] if s else None
+    if isinstance(v, (list, tuple)):
+        out = []
+        for item in v:
+            if isinstance(item, str):
+                s = item.strip()
+                if s:
+                    out.append(s)
+            elif isinstance(item, dict):
+                out.append(copy.deepcopy(item))
+            elif strict:
+                raise ValueError(f"market_facts.{key} 태그 항목은 문자열 또는 객체여야 합니다 "
+                                 f"(입력 {type(item).__name__}).")
+        return out
+    if isinstance(v, dict):
+        return copy.deepcopy(v)
+    if strict:
+        raise ValueError(f"market_facts.{key} 는 태그 목록 또는 상태 객체여야 합니다 "
+                         f"(입력 {type(v).__name__}).")
+    return None
+
+
+def _norm_fact_value(v, key, strict):
+    """대장주 강도·장중 변동성 같은 사실값(#518) — 받은 값을 추정·가공하지 않고 그대로 보존. 없으면 None."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        return v.strip() or None
+    if isinstance(v, (bool, int, float, list, dict)):
+        return copy.deepcopy(v)
+    if strict:
+        raise ValueError(f"market_facts.{key} 는 숫자·문자열·목록·객체 또는 null 이어야 합니다 "
+                         f"(입력 {type(v).__name__}).")
+    return None
+
+
 def normalize_market_facts(raw, strict=False):
     """공통 사실(market_facts) 1회 수집 결과 정규화 — 못 받은 값은 0 이 아니라 None('없음').
 
     반환: {"observed_at": str|None, "source": str|None,
-           "index": ..., "flows": ..., "turnover": ..., "vi": ..., "news": ...}
+           "index": ..., "flows": ..., "turnover": ..., "vi": ..., "news": ...,
+           "leading_themes": ..., "hedge_themes": ..., "leader_strength": ..., "intraday_volatility": ...}
     값이 0 으로 '보내온' 것은 실제 값 0 이므로 그대로 둔다(없음은 None 만).
+    #518 추가 4개 태그도 결측·미조회는 None 유지 — 숫자·목록을 지어내지 않는다.
     """
     if raw is None:
         raw = {}
@@ -977,7 +1056,14 @@ def normalize_market_facts(raw, strict=False):
     out = {"observed_at": obs, "source": src}
     for k in MARKET_FACT_KEYS:
         v = raw.get(k)
-        out[k] = copy.deepcopy(v) if v is not None else None      # 못 받은 값 → None (0 금지)
+        if v is None:
+            out[k] = None                                          # 못 받은 값 → None (0 금지)
+        elif k in ("leading_themes", "hedge_themes"):
+            out[k] = _norm_theme_tags(v, k, strict)
+        elif k in ("leader_strength", "intraday_volatility"):
+            out[k] = _norm_fact_value(v, k, strict)
+        else:
+            out[k] = copy.deepcopy(v)
     return out
 
 
@@ -996,6 +1082,58 @@ def market_facts_stale(facts, now=None, max_age_minutes=DEFAULT_FACT_MAX_AGE_MIN
     now_dt = _as_kst_dt(now)
     age_min = (now_dt - obs).total_seconds() / 60.0
     return age_min > float(max_age_minutes)
+
+
+def market_tag_status(facts):
+    """#518 추가 4개 태그의 확인 여부 — None 이면 'missing'(표기 '미확인'), 값이 있으면 'ok'(표기 '확인')."""
+    f = normalize_market_facts(facts)
+    return {k: ("missing" if f.get(k) is None else "ok") for k in MARKET_TAG_KEYS}
+
+
+def _tag_provenance(facts_n, key):
+    """태그 하나의 출처·관측 시각(#554) — 상태 객체 안의 source/observed_at 우선, 없으면 최상위 값."""
+    v = facts_n.get(key)
+    src = facts_n.get("source")
+    obs = facts_n.get("observed_at")
+    if isinstance(v, dict):
+        if str(v.get("source") or "").strip():
+            src = str(v.get("source")).strip()
+        if str(v.get("observed_at") or "").strip():
+            obs = str(v.get("observed_at")).strip()
+    return {"source": src, "observed_at": obs}
+
+
+def market_tag_provenance(facts, keys=THEME_TAG_KEYS):
+    """#554 — 태그의 출처(source)·관측 시각(observed_at) 동반 보존.
+
+    태그 상태 객체({"status", "tags", "source", "observed_at"})에 개별 값이 있으면 우선하고,
+    없으면 market_facts 최상위 source·observed_at 을 그대로 쓴다. 모르면 None(지어내지 않음).
+    """
+    f = normalize_market_facts(facts)
+    return {k: _tag_provenance(f, k) for k in keys}
+
+
+def market_tag_summary(facts):
+    """#518 추가 4개 태그의 현재 값 · 확인/미확인 표기 · 출처/관측 시각(#554) — 사실만 그대로, 해석·추정 없음."""
+    f = normalize_market_facts(facts)
+    out = {}
+    for k in MARKET_TAG_KEYS:
+        v = f.get(k)
+        st = "missing" if v is None else "ok"
+        prov = _tag_provenance(f, k)
+        out[k] = {
+            "key": k, "label": MARKET_TAG_LABELS[k], "value": copy.deepcopy(v),
+            "status": st, "display": TAG_STATUS_LABELS[st],
+            "source": prov["source"], "observed_at": prov["observed_at"],
+        }
+    return out
+
+
+def regime_display(verdict_or_regime):
+    """시황 판정 표기(#518) — 공격/중립/관망, 근거 없는 판정 불가(unknown)는 '미확인'."""
+    reg = verdict_or_regime.get("regime") if isinstance(verdict_or_regime, dict) else verdict_or_regime
+    reg = str(reg or REGIME_UNKNOWN).strip().lower()
+    return REGIME_DISPLAY_LABELS.get(reg, TAG_UNKNOWN_LABEL)
 
 
 def _norm_evidence_facts(raw, rule_label, strict):
@@ -1124,10 +1262,12 @@ def evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None,
     facts_n = normalize_market_facts(facts)
     stale = market_facts_stale(facts_n, now=now_dt, max_age_minutes=max_age_minutes)
     verdict = {
-        "regime": REGIME_UNKNOWN, "unknown_reason": None, "reason": "",
+        "regime": REGIME_UNKNOWN, "display": REGIME_DISPLAY_LABELS[REGIME_UNKNOWN],
+        "unknown_reason": None, "reason": "",
         "rule_id": None, "rule_name": None, "rule_source": None,
         "evidence_facts": [], "facts_used": {},
         "fact_status": {k: ("missing" if facts_n.get(k) is None else "ok") for k in MARKET_FACT_KEYS},
+        "source": facts_n.get("source"),
         "observed_at": facts_n.get("observed_at"), "stale": bool(stale),
         "buy_allowed": False, "exit_allowed": True,
         "evaluated_at": now_dt.isoformat(timespec="seconds"),
@@ -1135,10 +1275,11 @@ def evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None,
 
     def _unknown(code):
         verdict["regime"] = REGIME_UNKNOWN
+        verdict["display"] = REGIME_DISPLAY_LABELS[REGIME_UNKNOWN]
         verdict["unknown_reason"] = code
         verdict["buy_allowed"] = False
         verdict["exit_allowed"] = True
-        verdict["reason"] = (f"판정 불가 — {_UNKNOWN_REASON_TEXT.get(code, code)} · "
+        verdict["reason"] = (f"판정 불가(미확인) — {_UNKNOWN_REASON_TEXT.get(code, code)} · "
                              "신규 매수 중단, 익절·손절·청산은 계속 동작")
         return verdict
 
@@ -1167,6 +1308,7 @@ def evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None,
         return _unknown("fact_missing")
     regime = rule["regime"]
     verdict["regime"] = regime
+    verdict["display"] = REGIME_DISPLAY_LABELS.get(regime, regime)
     verdict["buy_allowed"] = regime in BUY_ALLOWED_REGIMES
     src_txt = rule["rule_source"] or "미확인"
     used_txt = ", ".join(MARKET_FACT_LABELS.get(k, k) for k in evidence)
@@ -1208,8 +1350,9 @@ def append_verdict_log(log, verdict, strategy_id=None, max_entries=MAX_VERDICT_L
 #   4) review_outcome   : 복기 연결 — hit(맞음)/miss(틀림)/pending(복기 대기) + 복기 메모
 TRADER_VIEWS = ("positive", "neutral", "negative", "unknown")
 TRADER_VIEW_LABELS = {"positive": "긍정", "neutral": "중립", "negative": "부정", "unknown": "미확인"}
-OBJECTIVE_MARKET_KEYS = ("index", "sector", "theme", "summary")
-OBJECTIVE_MARKET_LABELS = {"index": "지수", "sector": "산업", "theme": "테마", "summary": "요약"}
+OBJECTIVE_MARKET_KEYS = ("index", "sector", "theme", "summary", "hedge_themes", "source", "observed_at")
+OBJECTIVE_MARKET_LABELS = {"index": "지수", "sector": "산업", "theme": "테마", "summary": "요약",
+                           "hedge_themes": "헷지/반대 테마", "source": "출처", "observed_at": "관측 시각"}
 RESPONSE_EXECUTIONS = ("split", "single", "skip")
 RESPONSE_EXECUTION_LABELS = {"split": "분할", "single": "단발", "skip": "관망(진입 스킵)"}
 REVIEW_OUTCOMES = ("hit", "miss", "pending")
@@ -1254,9 +1397,16 @@ def normalize_objective_market(raw, strict=False):
 
 
 def objective_market_from_facts(facts):
-    """market_facts → objective_market 뼈대 — 사실에 있는 지수만 채우고, 산업·테마는 모르면 None."""
+    """market_facts → objective_market 뼈대 — 사실의 지수 · 주도/헷지 테마(#518 leading_themes·hedge_themes)와
+    출처·관측 시각(#554 source·observed_at)을 함께 채운다. 산업·요약은 모르면 None(지어내지 않음).
+    태그 상태 객체에 개별 source/observed_at 이 있으면 그 객체 안에 그대로 남는다."""
     f = normalize_market_facts(facts)
-    return normalize_objective_market({"index": f.get("index"), "sector": None, "theme": None, "summary": None})
+    return normalize_objective_market({
+        "index": f.get("index"), "sector": None,
+        "theme": f.get("leading_themes"), "summary": None,
+        "hedge_themes": f.get("hedge_themes"),
+        "source": f.get("source"), "observed_at": f.get("observed_at"),
+    })
 
 
 def normalize_response_pattern(raw, strict=False):
