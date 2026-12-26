@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+4슬롯(매수·익절·손절·청산) 1:N 전략식 스키마 v1 단위 검증
+========================================================
+#498 ③ · #501 · #503 · 부이 사원 #508 검수 기준 6개 반영
+설계 문서: docs/four-slot-1n-schema-v1.md   모듈: rule_slots.py
+
+실행:  python selftest_four_slot.py
+표준 라이브러리만 사용 · 외부 API·실주문·네트워크 없음.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import rule_engine
+import rule_slots as rs
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("  PASS  " if ok else "  FAIL  ") + name + (f"  · {detail}" if detail else ""))
+    return ok
+
+
+def raises(fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except ValueError as e:
+        return True, str(e)
+    except Exception as e:                       # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+    return False, "예외 없음"
+
+
+def row(key, **params):
+    return {"key": key, "params": params}
+
+
+def tp_row(v):
+    return row("pnl_pct", op=">=", value=v)
+
+
+def sl_row(v):
+    return row("pnl_pct", op="<=", value=v)
+
+
+def full_slots():
+    """매수 3식 · 익절 2식 · 손절 1식 · 청산 1식 예시 (수치는 스키마 예시용)."""
+    return {
+        "buy": [
+            {"id": "buy_1", "name": "1차 분할매수", "priority": 10, "ratio_pct": 50,
+             "rows": [row("change_pct", op=">=", value=5)]},
+            {"name": "2차 분할매수", "priority": 20, "ratio_pct": 30,
+             "rows": [row("change_pct", op=">=", value=3)]},
+            {"name": "3차 분할매수", "priority": 30, "ratio_pct": 20,
+             "rows": [row("change_pct", op=">=", value=1)]},
+        ],
+        "take_profit": [
+            {"id": "tp_1", "name": "1차 익절 50%", "priority": 10, "ratio_pct": 50,
+             "rows": [tp_row(7)]},
+            {"id": "tp_2", "name": "2차 익절 잔량", "priority": 20, "ratio_pct": 100,
+             "rows": [tp_row(12)]},
+        ],
+        "stop_loss": [
+            {"id": "sl_1", "name": "전일종가 손절", "priority": 10, "ratio_pct": 100,
+             "rows": [sl_row(-4)]},
+        ],
+        "exit": [
+            {"id": "ex_1", "name": "장마감 청산", "priority": 10, "ratio_pct": 100,
+             "rows": [tp_row(0)]},
+        ],
+    }
+
+
+def t1_상수_빈슬롯():
+    print("\n[1] 상수 · 빈 슬롯 = 주문 없음 (#508-6)")
+    check("SLOTS == ('buy','take_profit','stop_loss','exit')",
+          rs.SLOTS == ("buy", "take_profit", "stop_loss", "exit"))
+    check("슬롯 라벨 4종(매수·익절·손절·청산)",
+          rs.SLOT_LABELS == {"buy": "매수", "take_profit": "익절", "stop_loss": "손절", "exit": "청산"})
+    check("EXIT_SLOT_PRIORITY == (stop_loss, exit, take_profit)",
+          rs.EXIT_SLOT_PRIORITY == ("stop_loss", "exit", "take_profit"))
+    empty = rs.normalize_strategy_slots({}, strict=True)
+    check("빈 rule_slots {} → 4슬롯 모두 빈 배열",
+          all(empty[s] == [] for s in rs.SLOTS) and list(empty.keys()) == list(rs.SLOTS))
+    check("None 입력도 4슬롯 빈 배열", all(rs.normalize_strategy_slots(None)[s] == [] for s in rs.SLOTS))
+    check("빈 레거시 {} → 식을 지어내지 않음(빈 배열)",
+          all(rs.legacy_to_slots({})[s] == [] for s in rs.SLOTS))
+    check("빈 레거시 블록(buy/sell rows=[]) → 빈 배열 (default_rules 대체 금지)",
+          all(rs.legacy_to_slots({"rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}})[s] == []
+              for s in rs.SLOTS))
+    leg = rs.slots_to_legacy(empty)
+    check("빈 슬롯 → legacy 미러도 빈 블록",
+          leg == {"buy": {"rows": []}, "sell": {"rows": []}})
+    plan, left = rs.plan_exit_sells(empty, 10)
+    check("빈 슬롯 매도 계획 = 주문 없음 · 잔량 그대로", plan == [] and left == 10)
+    check("빈 슬롯 enabled_slot_rules = []", rs.enabled_slot_rules(empty, "take_profit") == [])
+
+
+def t2_생성_정규화_직렬화():
+    print("\n[2] 4슬롯 생성 · 정규화 · 직렬화·역직렬화 왕복")
+    sl = rs.normalize_strategy_slots(full_slots(), strict=True)
+    check("1:N 개수 — buy 3 · take_profit 2 · stop_loss 1 · exit 1",
+          [len(sl[s]) for s in rs.SLOTS] == [3, 2, 1, 1],
+          str([len(sl[s]) for s in rs.SLOTS]))
+    check("기본 id — 없으면 슬롯_위치, 있으면 슬러그",
+          sl["buy"][0]["id"] == "buy_1" and sl["buy"][1]["id"] == "buy_02" and sl["buy"][2]["id"] == "buy_03",
+          f"{sl['buy'][0]['id']}, {sl['buy'][1]['id']}, {sl['buy'][2]['id']}")
+    check("기본값 — run_once True · priority 10/20/30 · ratio_pct 유지",
+          all(r["run_once"] is True for s in rs.SLOTS for r in sl[s])
+          and [r["priority"] for r in sl["buy"]] == [10, 20, 30]
+          and [r["ratio_pct"] for r in sl["buy"]] == [50.0, 30.0, 20.0])
+    check("기본 ratio_basis — buy=budget · 매도계열=remaining_qty",
+          sl["buy"][0]["ratio_basis"] == "budget"
+          and all(r["ratio_basis"] == "remaining_qty" for s in rs.EXIT_SLOTS for r in sl[s]))
+    check("기본 order_type — buy=limit · 매도계열=market",
+          sl["buy"][0]["order_type"] == "limit"
+          and all(r["order_type"] == "market" for s in rs.EXIT_SLOTS for r in sl[s]))
+    check("조건행 — rule_engine 스키마로 정규화(id A·on·join·params·bar_offset)",
+          sl["buy"][0]["rows"][0]["id"] == "A" and sl["buy"][0]["rows"][0]["on"] is True
+          and sl["buy"][0]["rows"][0]["join"] == "AND" and sl["buy"][0]["rows"][0]["params"]["value"] == 5.0)
+    raw_json = json.dumps({"id": "card_1", "rule_slots": sl}, ensure_ascii=False)
+    back = rs.normalize_strategy_slots(json.loads(raw_json)["rule_slots"], strict=True)
+    check("직렬화 → 역직렬화 왕복 동일", back == sl)
+    check("2회 정규화 멱등", rs.normalize_strategy_slots(back, strict=True) == sl)
+
+    unsorted = {"buy": [
+        {"id": "c", "priority": 30, "rows": [row("change_pct", op=">=", value=1)]},
+        {"id": "a", "priority": 10, "rows": [row("change_pct", op=">=", value=2)]},
+        {"id": "b", "priority": 20, "rows": [row("change_pct", op=">=", value=3)]},
+    ]}
+    s2 = rs.normalize_strategy_slots(unsorted, strict=True)
+    check("priority 오름차순 정렬 (30·10·20 → 10·20·30)",
+          [r["id"] for r in s2["buy"]] == ["a", "b", "c"])
+    tie = {"buy": [
+        {"id": "first", "priority": 10, "rows": [row("change_pct", op=">=", value=1)]},
+        {"id": "second", "priority": 10, "rows": [row("change_pct", op=">=", value=2)]},
+    ]}
+    check("같은 priority 는 입력 순서 유지(안정 정렬)",
+          [r["id"] for r in rs.normalize_strategy_slots(tie)["buy"]] == ["first", "second"])
+
+    alias = {"take_profit": [{
+        "id": "alias_rule", "name": "별칭", "weight_pct": 35, "once_per_day": False,
+        "conditions": {"rows": [tp_row(9)]},
+    }]}
+    a = rs.normalize_strategy_slots(alias, strict=True)["take_profit"][0]
+    check("별칭 weight_pct→ratio_pct · once_per_day→run_once · conditions 블록",
+          a["ratio_pct"] == 35.0 and a["run_once"] is False and a["rows"][0]["key"] == "pnl_pct")
+
+    many = {"buy": [{"name": f"r{i}", "rows": [row("change_pct", op=">=", value=1)]}
+                    for i in range(rs.MAX_RULES_PER_SLOT + 1)]}
+    ok, msg = raises(rs.normalize_strategy_slots, many, strict=True)
+    check(f"슬롯당 최대 {rs.MAX_RULES_PER_SLOT}식 초과 → 오류", ok and "최대" in msg, msg)
+
+
+def t3_비율_기준():
+    print("\n[3] ratio_pct · ratio_basis 기준 고정 (#508-1)")
+    base = {"name": "r", "rows": [tp_row(7)]}
+    for bad in (0, -1, -0.5, 101, 100.01, "abc"):
+        ok, msg = raises(rs.normalize_slot_rule, dict(base, ratio_pct=bad), "take_profit", strict=True)
+        check(f"비율 경계 위반 {bad!r} → 오류", ok, "" if ok else msg)
+    ok1 = rs.normalize_slot_rule(dict(base, ratio_pct=100), "take_profit", strict=True)
+    ok2 = rs.normalize_slot_rule(dict(base, ratio_pct=0.01), "take_profit", strict=True)
+    check("비율 경계 허용 100 · 0.01", ok1["ratio_pct"] == 100.0 and ok2["ratio_pct"] == 0.01)
+    dflt = rs.normalize_slot_rule(base, "take_profit", strict=True)
+    check("기본 ratio_pct 100.0 · ratio_basis remaining_qty",
+          dflt["ratio_pct"] == 100.0 and dflt["ratio_basis"] == "remaining_qty")
+    init = rs.normalize_slot_rule(dict(base, ratio_basis="initial_qty"), "take_profit", strict=True)
+    check("ratio_basis initial_qty 허용", init["ratio_basis"] == "initial_qty")
+    ok, msg = raises(rs.normalize_slot_rule, dict(base, ratio_basis="total_qty"), "take_profit", strict=True)
+    check("ratio_basis 잘못된 값 → 오류", ok and "initial_qty" in msg, msg)
+    ok, msg = raises(rs.normalize_slot_rule,
+                     {"name": "b", "ratio_basis": "initial_qty", "rows": [row("change_pct", op=">=", value=1)]},
+                     "buy", strict=True)
+    check("buy 슬롯에 initial_qty → 오류 (buy 기준은 budget 고정)", ok, msg)
+    b = rs.normalize_slot_rule({"name": "b", "rows": [row("change_pct", op=">=", value=1)]}, "buy", strict=True)
+    check("buy 기본 ratio_basis budget", b["ratio_basis"] == "budget")
+
+    check("resolve_buy_amount — 예산 200만 × 50% = 100만",
+          rs.resolve_buy_amount(2_000_000, 50) == 1_000_000)
+    check("resolve_buy_amount — 남은 예산 30만 한도로 클램프",
+          rs.resolve_buy_amount(2_000_000, 50, remaining_budget=300_000) == 300_000)
+    check("resolve_buy_amount — 합계 100 초과 방지(남은 예산 0 → 0)",
+          rs.resolve_buy_amount(2_000_000, 50, remaining_budget=0) == 0)
+
+    check("resolve_sell_qty — remaining 100주 × 50% = 50주",
+          rs.resolve_sell_qty(100, 50, "remaining_qty") == 50)
+    check("resolve_sell_qty — 100% = 보유 잔량 전부(37주)",
+          rs.resolve_sell_qty(37, 100, "remaining_qty") == 37)
+    check("resolve_sell_qty — 1주 × 50% 는 최소 1주(기존 ladder 반올림과 동일)",
+          rs.resolve_sell_qty(1, 50, "remaining_qty") == 1)
+    check("resolve_sell_qty — 보유 0주 → 0주", rs.resolve_sell_qty(0, 50, "remaining_qty") == 0)
+    ok, msg = raises(rs.resolve_sell_qty, 100, 50, "initial_qty", None)
+    check("initial_qty 기준에 최초 수량 없음 → 오류", ok, msg)
+
+    two_50_remaining = {"take_profit": [
+        {"id": "tp_a", "name": "1차 50%", "priority": 10, "ratio_pct": 50, "rows": [tp_row(5)]},
+        {"id": "tp_b", "name": "2차 50%", "priority": 20, "ratio_pct": 50, "rows": [tp_row(7)]},
+    ]}
+    plan_r, left_r = rs.plan_exit_sells(two_50_remaining, 100)
+    check("50% 익절 두 번 · remaining_qty → 50 + 25 = 75주 매도, 25주 남음",
+          [p["qty"] for p in plan_r] == [50, 25] and left_r == 25,
+          f"{[p['qty'] for p in plan_r]} left={left_r}")
+
+    two_50_initial = {"take_profit": [
+        {"id": "tp_a", "name": "1차 50%", "priority": 10, "ratio_pct": 50, "ratio_basis": "initial_qty",
+         "rows": [tp_row(5)]},
+        {"id": "tp_b", "name": "2차 50%", "priority": 20, "ratio_pct": 50, "ratio_basis": "initial_qty",
+         "rows": [tp_row(7)]},
+    ]}
+    plan_i, left_i = rs.plan_exit_sells(two_50_initial, 100, initial_qty=100)
+    check("50% 익절 두 번 · initial_qty → 50 + 50 = 100주 매도, 0주 남음",
+          [p["qty"] for p in plan_i] == [50, 50] and left_i == 0,
+          f"{[p['qty'] for p in plan_i]} left={left_i}")
+    plan_i2, left_i2 = rs.plan_exit_sells(two_50_initial, 60, initial_qty=100)
+    check("initial_qty — 잔량 60주일 때 2차도 최초 100주 기준 50주(잔량 한도)",
+          [p["qty"] for p in plan_i2] == [50, 10] and left_i2 == 0,
+          f"{[p['qty'] for p in plan_i2]} left={left_i2}")
+
+    check("clamp_sell_qty — 보유 10주 · 희망 99주 → 10주", rs.clamp_sell_qty(10, 99) == 10)
+    alloc, total = rs.allocate_sell_qty(100, [{"qty": 60, "id": "a"}, {"qty": 60, "id": "b"}, {"qty": 10, "id": "c"}])
+    check("allocate_sell_qty — 60+60+10 요청을 100주 안에서 60·40·0 으로 클램프",
+          [x["granted_qty"] for x in alloc] == [60, 40, 0] and total == 100,
+          f"{[x['granted_qty'] for x in alloc]} total={total}")
+
+
+def t4_동시발동_우선순위():
+    print("\n[4] 동시 발동 우선순위 · 합계 수량 클램프 (#508-3)")
+    mixed = {"take_profit": [
+        {"id": "tp_fast", "name": "익절", "priority": 1, "ratio_pct": 50, "rows": [tp_row(3)]},
+    ], "stop_loss": [
+        {"id": "sl_slow", "name": "손절", "priority": 100, "ratio_pct": 100, "rows": [sl_row(-4)]},
+    ], "exit": [
+        {"id": "ex_mid", "name": "청산", "priority": 5, "ratio_pct": 100, "rows": [tp_row(0)]},
+    ]}
+    order = rs.order_exit_rules(mixed)
+    check("슬롯 우선순위 — priority 숫자와 무관하게 stop_loss → exit → take_profit",
+          [s for s, _ in order] == ["stop_loss", "exit", "take_profit"],
+          str([(s, r["id"]) for s, r in order]))
+    same_slot = {"take_profit": [
+        {"id": "tp_late", "priority": 30, "rows": [tp_row(5)]},
+        {"id": "tp_first", "priority": 10, "rows": [tp_row(4)]},
+    ]}
+    check("슬롯 안에서는 priority 오름차순",
+          [r["id"] for _, r in rs.order_exit_rules(same_slot)] == ["tp_first", "tp_late"])
+    filt = rs.order_exit_rules(mixed, triggered=[{"slot": "take_profit", "id": "tp_fast"},
+                                                  {"slot": "exit", "id": "ex_mid"}])
+    check("발동(triggered) 식만 골라도 exit → take_profit 순서",
+          [s for s, _ in filt] == ["exit", "take_profit"])
+    disabled = {"stop_loss": [{"id": "sl_off", "enabled": False, "rows": [sl_row(-4)]}],
+                "take_profit": [{"id": "tp_on", "rows": [tp_row(3)]}]}
+    check("꺼진(enabled=False) 식은 제외",
+          [(s, r["id"]) for s, r in rs.order_exit_rules(disabled)] == [("take_profit", "tp_on")])
+
+    picked = rs.pick_exit_rule([
+        {"slot": "take_profit", "id": "tp_fast", "priority": 1},
+        {"slot": "exit", "id": "ex_mid", "priority": 5},
+        {"slot": "stop_loss", "id": "sl_slow", "priority": 100},
+        {"slot": "buy", "id": "b1", "priority": 0},
+    ])
+    check("pick_exit_rule — 셋이 겹치면 stop_loss 선택(buy 슬롯은 무시)",
+          picked and picked.get("slot") == "stop_loss" and picked.get("id") == "sl_slow")
+    check("pick_exit_rule — 발동 없음 → None", rs.pick_exit_rule([]) is None)
+
+    partial = {"stop_loss": [{"id": "sl_half", "priority": 10, "ratio_pct": 50, "rows": [sl_row(-3)]}],
+               "exit": [{"id": "ex_all", "priority": 10, "ratio_pct": 100, "rows": [tp_row(0)]}],
+               "take_profit": [{"id": "tp_half", "priority": 10, "ratio_pct": 50, "rows": [tp_row(5)]}]}
+    plan, left = rs.plan_exit_sells(partial, 100)
+    check("손절 50% + 청산 100% 동시 → 손절 50주 먼저, 청산은 남은 50주만(합계 100주 이내)",
+          [(p["slot"], p["qty"]) for p in plan] == [("stop_loss", 50), ("exit", 50)] and left == 0,
+          str([(p["slot"], p["qty"]) for p in plan]))
+    full = {"stop_loss": [{"id": "sl_all", "ratio_pct": 100, "rows": [sl_row(-4)]}],
+            "exit": [{"id": "ex_all", "ratio_pct": 100, "rows": [tp_row(0)]}],
+            "take_profit": [{"id": "tp_all", "ratio_pct": 100, "rows": [tp_row(5)]}]}
+    plan2, left2 = rs.plan_exit_sells(full, 25)
+    check("셋 다 100% 여도 계획 합계는 보유 25주(손절 25주만 · 나머지 0주)",
+          [(p["slot"], p["qty"]) for p in plan2] == [("stop_loss", 25)] and left2 == 0,
+          str([(p["slot"], p["qty"]) for p in plan2]))
+    check("계획 합계 수량 <= 보유 수량 (모든 경우)",
+          sum(p["qty"] for p in plan) <= 100 and sum(p["qty"] for p in plan2) <= 25)
+
+
+def t5_일회실행():
+    print("\n[5] 1회 실행 식별 키 · 재시작 안전 가드 (#501 · #508-2)")
+    k = rs.execution_key("20261226", "005930", "swing_breakout", "buy", "buy_01")
+    check("execution_key 형식 — YYYYMMDD:code:strategy_id:slot:rule_id",
+          k == "20261226:005930:swing_breakout:buy:buy_01", k)
+    parsed = rs.parse_execution_key(k)
+    check("parse_execution_key 왕복", parsed == {"trade_date": "20261226", "code": "005930",
+                                               "strategy_id": "swing_breakout", "slot": "buy",
+                                               "rule_id": "buy_01"})
+    check("execution_key — 날짜 구분자 포함도 정규화(2026-12-26 → 20261226)",
+          rs.execution_key("2026-12-26", "005930", "s", "exit", "r") == "20261226:005930:s:exit:r")
+    for bad in (("20261226", "005930", "s", "sell", "r"), ("2026122", "005930", "s", "buy", "r"),
+                ("20261226", "", "s", "buy", "r"), ("20261226", "005930", "", "buy", "r"),
+                ("20261226", "005930", "s", "buy", "")):
+        ok, msg = raises(rs.execution_key, *bad)
+        check(f"execution_key 잘못된 인자 {bad} → 오류", ok, "" if ok else msg)
+    check("execution_meta_key — rule_slot_exec:{YYYYMMDD}:{code}",
+          rs.execution_meta_key("20261226", "005930") == "rule_slot_exec:20261226:005930")
+
+    g = rs.ExecutionGuard()
+    check("run_once=True 첫 실행 허용", g.try_consume(k, True) is True)
+    check("run_once=True 두 번째 실행 차단", g.try_consume(k, True) is False)
+    check("다른 rule_id/슬롯/종목/전략/날짜는 따로 허용",
+          all(g.try_consume(x, True) for x in (
+              rs.execution_key("20261226", "005930", "swing_breakout", "buy", "buy_02"),
+              rs.execution_key("20261226", "005930", "swing_breakout", "take_profit", "buy_01"),
+              rs.execution_key("20261226", "000660", "swing_breakout", "buy", "buy_01"),
+              rs.execution_key("20261226", "005930", "scalp_v2", "buy", "buy_01"),
+              rs.execution_key("20261229", "005930", "swing_breakout", "buy", "buy_01"),
+          )))
+    g2 = rs.ExecutionGuard()
+    k_off = rs.execution_key("20261226", "005930", "s", "exit", "always")
+    check("run_once=False 는 계속 허용 · 기록 안 함",
+          g2.try_consume(k_off, False) is True and g2.try_consume(k_off, False) is True and len(g2) == 0)
+    check("can_run_once 순수 함수 — run_once=False 항상 True",
+          rs.can_run_once({"x:y"}, "x:y", False) is True and rs.can_run_once({"x:y"}, "x:y", True) is False
+          and rs.can_run_once(set(), "x:y", True) is True)
+
+    # 재시작 안전: 가드 상태를 JSON 으로 저장 → 새 프로세스(새 가드)로 복원 → 같은 식 차단
+    g3 = rs.ExecutionGuard()
+    k1 = rs.execution_key("20261226", "005930", "swing_breakout", "take_profit", "tp_1")
+    g3.try_consume(k1, True)
+    blob = json.dumps(g3.to_dict(), ensure_ascii=False)
+    g4 = rs.ExecutionGuard.from_dict(json.loads(blob))
+    check("to_dict → JSON → from_dict 뒤 같은 식 재실행 차단(봇 재시작 안전)",
+          g4.is_done(k1) and g4.allow(k1, True) is False and g4.try_consume(k1, True) is False)
+    check("복원한 가드도 다른 날짜 키는 허용",
+          g4.allow(rs.execution_key("20261229", "005930", "swing_breakout", "take_profit", "tp_1"), True) is True)
+    g5 = rs.ExecutionGuard.from_json(g3.to_json())
+    check("to_json → from_json 왕복 동일 키",
+          g5.to_dict() == g3.to_dict() and g5.to_dict().get("version") == 1
+          and g5.to_dict().get("done") == [k1])
+    check("from_json 빈 값·깨진 값 → 빈 가드",
+          len(rs.ExecutionGuard.from_json("")) == 0 and len(rs.ExecutionGuard.from_json("{bad")) == 0)
+    g6 = rs.ExecutionGuard.from_list([k1])
+    check("from_list 복원 · in/len", (k1 in g6) and len(g6) == 1 and g6.is_done(k1))
+    g6.clear_day("20261229")
+    check("clear_day — 다른 날짜는 남기고 지정 날짜만 삭제(남길 게 없으면 그대로)",
+          len(g6) == 1 and g6.is_done(k1))
+    g6.mark(rs.execution_key("20261229", "005930", "s", "buy", "b"))
+    g6.clear_day("20261229")
+    check("clear_day — 20261229 키만 제거, 20261226 키 유지", len(g6) == 1 and g6.is_done(k1))
+    check("mark/is_done/keys", isinstance(g6.keys(), list) and g6.is_done(k1))
+
+
+def t6_하위호환():
+    print("\n[6] 기존 buy/sell 2슬롯 하위 호환 (#508-5)")
+    rc_raw = {
+        "buy": {"rows": [row("change_pct", op=">=", value=5), row("volume_multiple", op=">=", value=3.0)],
+                "expr": "A AND B"},
+        "sell": {"rows": [tp_row(7), sl_row(-4), row("high_drop_pct", op="<=", value=-3)]},
+    }
+    rc_norm = rule_engine.normalize_rules(rc_raw, strict=True)
+    card = {"id": "legacy_card", "name": "기존 카드", "side": "buy", "group": "swing",
+            "enabled": True, "rule_conditions": copy.deepcopy(rc_raw), "params": {"ladder": [[7, 50], [12, 100]]}}
+    sl = rs.legacy_to_slots(card, strict=True)
+    check("기존 buy → rule_slots.buy 1식(legacy_buy)", len(sl["buy"]) == 1 and sl["buy"][0]["id"] == "legacy_buy")
+    check("기존 sell → rule_slots.exit 1식(legacy_sell) · take_profit/stop_loss 는 빈 배열(임의 분해 안 함)",
+          len(sl["exit"]) == 1 and sl["exit"][0]["id"] == "legacy_sell"
+          and sl["take_profit"] == [] and sl["stop_loss"] == [])
+    lb = sl["buy"][0]
+    check("legacy 매수 의미 유지 — ratio 100 · basis budget · order_type limit · run_once True",
+          lb["ratio_pct"] == 100.0 and lb["ratio_basis"] == "budget"
+          and lb["order_type"] == "limit" and lb["run_once"] is True)
+    ls = sl["exit"][0]
+    check("legacy 매도 의미 유지 — ratio 100 · basis remaining_qty · order_type market · run_once True",
+          ls["ratio_pct"] == 100.0 and ls["ratio_basis"] == "remaining_qty"
+          and ls["order_type"] == "market" and ls["run_once"] is True)
+    check("legacy 조건식 그대로 — 행 A·B·C 재부여 · expr 보존",
+          [r["id"] for r in ls["rows"]] == ["A", "B", "C"] and ls["rows"][0]["key"] == "pnl_pct"
+          and lb.get("expr") == "A AND B")
+    plan, left = rs.plan_exit_sells(sl, 7)
+    check("legacy sell 전량 청산 — 보유 7주면 exit 식이 7주 전량 매도(시장가)",
+          len(plan) == 1 and plan[0]["slot"] == "exit" and plan[0]["qty"] == 7
+          and plan[0]["order_type"] == "market" and left == 0)
+    check("legacy 매수 예산 — 200만 × 100% = 200만(기존 1회 진입금액 그대로)",
+          rs.resolve_buy_amount(2_000_000, lb["ratio_pct"]) == 2_000_000)
+
+    back = rs.slots_to_legacy(sl)
+    check("4슬롯 → legacy 미러 왕복이 정규화된 원본과 완전히 동일",
+          back == rc_norm, json.dumps(back, ensure_ascii=False)[:160])
+    check("하위 호환 — legacy sell 전량·buy 조건·주문 의미 변동 없음(왕복 동일성으로 입증)",
+          back["buy"] == rc_norm["buy"] and back["sell"] == rc_norm["sell"])
+
+    wrapped = rs.with_strategy_slots(card)
+    check("직렬화 시 기존 rule_conditions 필드 보존(정규화 사본과 동일)",
+          wrapped["rule_conditions"] == rc_norm)
+    check("직렬화 시 기존 카드의 다른 필드·params 보존",
+          wrapped["id"] == "legacy_card" and wrapped["enabled"] is True
+          and wrapped["params"] == {"ladder": [[7, 50], [12, 100]]})
+    check("직렬화 시 원본 카드 불변(깊은 사본)", card.get("rule_slots") is None)
+    check("with_strategy_slots 결과에 rule_slots 포함", isinstance(wrapped.get("rule_slots"), dict)
+          and len(wrapped["rule_slots"]["buy"]) == 1)
+
+    slots_only = {"id": "new_card", "name": "4슬롯 신규", "side": "buy", "group": "swing",
+                  "rule_slots": full_slots()}
+    w2 = rs.with_strategy_slots(slots_only, strict=True)
+    check("4슬롯만 있는 신규 카드 → legacy 미러(buy/sell) 자동 생성",
+          len(w2["rule_conditions"]["buy"]["rows"]) == 3 and len(w2["rule_conditions"]["sell"]["rows"]) >= 2)
+    try:
+        rule_engine.normalize_rules(w2["rule_conditions"], strict=True)
+        mirror_ok = True
+    except Exception as e:                                 # noqa: BLE001
+        mirror_ok = False
+    check("생성된 legacy 미러가 rule_engine.normalize_rules(strict) 통과", mirror_ok)
+
+    multi_buy = rs.slots_to_legacy({"buy": [
+        {"id": "b1", "priority": 10, "ratio_pct": 50, "rows": [row("change_pct", op=">=", value=5)]},
+        {"id": "b2", "priority": 20, "ratio_pct": 30, "rows": [row("change_pct", op=">=", value=3)]},
+        {"id": "b3", "priority": 30, "ratio_pct": 20, "enabled": False, "rows": [row("change_pct", op=">=", value=1)]},
+    ]})
+    check("다중 매수식 legacy 미러 — 켜진 2식만 OR 결합 · 행 A·B 재부여 · 꺼진 식 제외",
+          [r["id"] for r in multi_buy["buy"]["rows"]] == ["A", "B"]
+          and "OR" in multi_buy["buy"].get("expr", ""), str(multi_buy["buy"].get("expr")))
+    single = rs.slots_to_legacy({"buy": [{"id": "b1", "rows": [row("change_pct", op=">=", value=5)]}]})
+    check("식 1개 · expr 없음 → 원래 블록 그대로(expr 를 지어내지 않음)",
+          single["buy"] == {"rows": rule_engine.normalize_rules(
+              {"buy": {"rows": [row("change_pct", op=">=", value=5)]}, "sell": {"rows": []}})["buy"]["rows"]})
+    check("strategy_slots_of — rule_slots 없으면 기존 조건식 변환",
+          rs.strategy_slots_of(card) == sl)
+    with_rs = dict(card, rule_slots=full_slots())
+    check("strategy_slots_of — rule_slots 있으면 그것을 우선 읽음",
+          len(rs.strategy_slots_of(with_rs)["buy"]) == 3)
+    check("normalize_strategy_slots {slots:{...}} 래퍼 별칭 허용",
+          len(rs.normalize_strategy_slots({"slots": full_slots()}, strict=True)["buy"]) == 3)
+
+
+def t7_검증오류():
+    print("\n[7] 검증 오류 · 중복 id 정규화 · 조건식 연결")
+    dup = {"buy": [
+        {"id": "same", "name": "1", "rows": [row("change_pct", op=">=", value=5)]},
+        {"id": "same", "name": "2", "rows": [row("change_pct", op=">=", value=3)]},
+    ]}
+    ok, msg = raises(rs.normalize_strategy_slots, dup, strict=True)
+    check("같은 슬롯 id 중복 → 엄격 검증 오류", ok and "중복" in msg, msg)
+    soft = rs.normalize_strategy_slots(dup, strict=False)["buy"]
+    check("읽기(비엄격) 경로 — 중복 id 에 _2 접미사로 정규화",
+          [r["id"] for r in soft] == ["same", "same_2"], str([r["id"] for r in soft]))
+    cross = {"buy": [{"id": "shared", "rows": [row("change_pct", op=">=", value=5)]}],
+             "exit": [{"id": "shared", "rows": [tp_row(7)]}]}
+    check("다른 슬롯끼리는 같은 id 허용", len(rs.normalize_strategy_slots(cross, strict=True)["exit"]) == 1)
+    ok, msg = raises(rs.normalize_strategy_slots, {"buy": [], "sell": []}, strict=True)
+    check("알 수 없는 슬롯 키 → 오류", ok and "sell" in msg, msg)
+    ok, msg = raises(rs.normalize_strategy_slots,
+                     {"exit": [{"name": "x", "order_type": "stop", "rows": [tp_row(1)]}]}, strict=True)
+    check("order_type 잘못된 값 → 오류", ok and "limit" in msg, msg)
+    ok, msg = raises(rs.normalize_strategy_slots,
+                     {"buy": [{"name": "x", "rows": [row("없는조건", op=">=", value=1)]}]}, strict=True)
+    check("조건식 목록에 없는 조건 key → 오류(슬롯 라벨 포함)", ok and "매수" in msg, msg)
+    ok, msg = raises(rs.normalize_strategy_slots,
+                     {"buy": [{"name": "x", "rows": [row("change_pct", op=">=", value=5)], "expr": "A AND"}]},
+                     strict=True)
+    check("잘못된 결합 수식 → 오류(슬롯 라벨 포함)", ok and "매수" in msg, msg)
+    ok, msg = raises(rs.normalize_strategy_slots,
+                     {"buy": [{"name": "x", "rows": [row("change_pct", op=">=", value=5)], "expr": "B"}]},
+                     strict=True)
+    check("수식에 없는 조건 참조 → 오류", ok and "B" in msg, msg)
+    ok, msg = raises(rs.normalize_strategy_slots, {"take_profit": [{"name": "빈 식"}]}, strict=True)
+    check("조건행 0개 전략식 → 오류", ok and "비어" in msg, msg)
+    ok, msg = raises(rs.normalize_slot_rule, {"rows": []}, "sell", strict=True)
+    check("normalize_slot_rule 알 수 없는 슬롯 → 오류", ok and "슬롯" in msg, msg)
+    lenient = rs.normalize_strategy_slots(
+        {"buy": ["문자열", {"name": "ok", "rows": [row("change_pct", op=">=", value=5)]}]}, strict=False)
+    check("읽기 경로 — 잘못된 원소는 건너뛰고 정상 식 유지", len(lenient["buy"]) == 1)
+    many_rows = {"buy": [{"name": "긴 식", "rows": [row("change_pct", op=">=", value=1)] * (rule_engine.MAX_ROWS + 1)}]}
+    ok, msg = raises(rs.normalize_strategy_slots, many_rows, strict=True)
+    check(f"조건행 {rule_engine.MAX_ROWS}줄 초과 → 오류(rule_engine 규칙 그대로)", ok, msg)
+
+
+def t8_대시보드연결():
+    print("\n[8] web_dashboard 최소 연결 (정규화·저장 검증 경로)")
+    try:
+        import web_dashboard as wd
+    except Exception as e:                                 # noqa: BLE001
+        check("web_dashboard import", False, f"{type(e).__name__}: {e}")
+        return
+    check("web_dashboard 가 rule_slots 모듈을 읽음", getattr(wd, "rule_slots", None) is not None)
+    raw = {"id": "slot_wire", "name": "4슬롯 연결", "side": "buy", "group": "swing",
+           "rule_slots": full_slots()}
+    errs = []
+    clean, _ = wd.validate_strategies([copy.deepcopy(raw)], errs)
+    check("validate_strategies — 4슬롯 정상 저장 통과", errs == [] and len(clean[0].get("rule_slots", {}).get("buy", [])) == 3,
+          str(errs))
+    check("validate_strategies — rule_conditions 없던 카드에 legacy 미러 생성",
+          isinstance(clean[0].get("rule_conditions"), dict)
+          and len(clean[0]["rule_conditions"]["buy"]["rows"]) == 3)
+    legacy_only = {"id": "legacy_wire", "name": "레거시 연결", "side": "buy", "group": "swing",
+                   "rule_conditions": {"buy": {"rows": [row("change_pct", op=">=", value=5)]},
+                                       "sell": {"rows": [tp_row(7)]}}}
+    errs2 = []
+    clean2, _ = wd.validate_strategies([legacy_only], errs2)
+    check("기존 2슬롯 카드는 그대로 — rule_slots 없음 · rule_conditions 유지",
+          errs2 == [] and "rule_slots" not in clean2[0]
+          and len(clean2[0]["rule_conditions"]["buy"]["rows"]) == 1
+          and len(clean2[0]["rule_conditions"]["sell"]["rows"]) == 1)
+    bad = {"id": "slot_bad", "name": "잘못된 4슬롯", "side": "buy", "group": "swing",
+           "rule_slots": {"take_profit": [{"name": "비율 초과", "ratio_pct": 150, "rows": [tp_row(7)]}]}}
+    errs3 = []
+    wd.validate_strategies([bad], errs3)
+    check("validate_strategies — 4슬롯 오류는 저장 차단(4슬롯: 메시지)",
+          any("4슬롯" in str(e) for e in errs3), str(errs3))
+    ns = wd.normalize_strategy(copy.deepcopy(raw))
+    check("normalize_strategy — rule_slots 정규화 보존", len(ns.get("rule_slots", {}).get("exit", [])) == 1)
+    ns_legacy = wd.normalize_strategy(copy.deepcopy(legacy_only))
+    check("normalize_strategy — 기존 카드는 rule_slots 키를 만들지 않음",
+          "rule_slots" not in ns_legacy and "rule_conditions" in ns_legacy)
+
+
+def main():
+    print("4슬롯 1:N 스키마 v1 단위 검증 (rule_slots.py)")
+    t1_상수_빈슬롯()
+    t2_생성_정규화_직렬화()
+    t3_비율_기준()
+    t4_동시발동_우선순위()
+    t5_일회실행()
+    t6_하위호환()
+    t7_검증오류()
+    t8_대시보드연결()
+    passed = sum(1 for _, ok, _ in results if ok)
+    total = len(results)
+    print("\n" + "=" * 60)
+    print(f"결과: {passed}/{total} 통과" + ("  ✅ 전체 PASS" if passed == total else "  ❌ 실패 있음"))
+    for name, ok, detail in results:
+        if not ok:
+            print(f"  · 실패: {name} {detail}")
+    print("=" * 60)
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
