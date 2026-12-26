@@ -80,6 +80,10 @@ try:                                   # #886: watchlist.json 이 없을 때만 
     import watchlist_defaults
 except Exception:                      # pragma: no cover
     watchlist_defaults = None
+try:                                   # #498 ①: 봇 분봉 공급 — 로컬 분봉 캐시(bars_cache.db) 읽기
+    import data_collector
+except Exception:                      # pragma: no cover
+    data_collector = None
 
 VERSION = "2.0.5"
 
@@ -2633,6 +2637,51 @@ class Bot:
             return []
         return [b for b in rows if str(b.get("date") or "") < td]
 
+    def _minute_bars_for(self, code, tfs, limit=2500):
+        """조건식이 쓰는 분봉(1m/5m/15m)을 로컬 분봉 캐시(bars_cache.db)에서 읽는다 (#498 ①).
+
+        봇은 일봉 기준으로 평가하므로 분봉만 돌려준다 — 15m 는 MtfContext 가 1m/5m 에서 리샘플한다.
+        캐시·공급원이 없으면 빈 dict (호출부가 '데이터 없음 → 미충족'으로 안전하게 처리).
+        """
+        want = {str(t) for t in (tfs or []) if str(t) in ("1m", "5m", "15m")}
+        if not want or data_collector is None:
+            return {}
+        read = set()
+        if "1m" in want:
+            read.add("1m")
+        if "5m" in want:
+            read.update(("1m", "5m"))          # 5m 이 비었으면 1m 에서 리샘플
+        if "15m" in want:
+            read.update(("1m", "5m"))
+        out = {}
+        for tf in sorted(read):
+            try:
+                rows = data_collector.get_minute_bars(self.data_dir, code, tf=tf, limit=limit) or []
+            except Exception:
+                rows = []
+            rows = [b for b in rows if isinstance(b, dict) and str(b.get("d") or "")]
+            if len(rows) >= 2:
+                out[tf] = rows
+        return out
+
+    def _log_mtf_missing(self, code, name, res, td):
+        """분봉 데이터가 없어 미충족 처리한 조건을 같은 날 종목·주기마다 한 번만 알린다 (#498 ①)."""
+        seen = getattr(self, "_mtf_missing_logged", None)
+        if seen is None:
+            seen = self._mtf_missing_logged = set()
+        for it in (res.get("items") or []):
+            if it.get("ok"):
+                continue
+            text = str(it.get("text") or "")
+            m = re.search(r"\[(1분봉|5분봉|15분봉) 데이터 없음\]", text)
+            if not m:
+                continue
+            key = (td, code, m.group(1))
+            if key in seen:
+                continue
+            seen.add(key)
+            self.log(f"  ⊘ 분봉 조건 평가 불가 — {code} {name}: {text[:90]} → 미충족 처리")
+
     def _with_today_bar(self, bars, td, q):
         """일봉 목록 끝에 당일 진행 중인 봉을 현재가로 반영한다.
 
@@ -2693,7 +2742,12 @@ class Bot:
                 "peak": peak, "low": low, "entry_idx": entry_idx}
 
     def eval_strategy_signals(self, prices: dict):
-        """켜진(ON) 전략 + 조건식(rule_engine.eval_rows)을 일봉에 평가해 매수·매도 신호를 만든다."""
+        """켜진(ON) 전략 + 조건식(rule_engine.eval_rows)을 일봉에 평가해 매수·매도 신호를 만든다.
+
+        #498 ①: 기준 봉은 일봉(Series tf='1d')이고, 조건식이 분봉(1m/5m/15m)을 쓰면
+        로컬 분봉 캐시(bars_cache.db)를 MtfContext 로 공급한다. 분봉 데이터가 없으면
+        일봉으로 대신 평가하지 않고 '데이터 없음 → 미충족'으로 처리한다.
+        """
         out = {"buy": [], "sell": []}
         if rule_engine is None:
             return out
@@ -2704,6 +2758,17 @@ class Bot:
         td = self.td()
         names = {s["code"]: s.get("name") or "" for s in self.watch}
         bar_cache = {}
+        eval_cache = {}
+        active_rows = []
+        if buy_strats and buy_rows:
+            active_rows += buy_rows
+        if sell_strats and sell_rows:
+            active_rows += sell_rows
+        need_min = set()
+        if active_rows:
+            _tfs_fn = getattr(rule_engine, "rows_tfs", None)
+            if _tfs_fn is not None:
+                need_min = set(_tfs_fn(active_rows)) & {"1m", "5m", "15m"}
 
         def bars_of(code):
             if code not in bar_cache:
@@ -2711,18 +2776,28 @@ class Bot:
                 bar_cache[code] = self._with_today_bar(bars, td, prices.get(code) or {})
             return bar_cache[code]
 
+        def eval_ctx_of(code, bars):
+            """기준 일봉 Series(tf='1d') + MtfContext — 켜진 행이 분봉을 쓸 때만 캐시를 읽는다."""
+            if code not in eval_cache:
+                s = rule_engine.Series(bars, tf="1d")
+                by_tf = {"1d": bars}
+                if need_min:
+                    by_tf.update(self._minute_bars_for(code, need_min))
+                eval_cache[code] = (s, rule_engine.MtfContext(s, by_tf, base_tf="1d"))
+            return eval_cache[code]
+
         if buy_strats and buy_rows:
             for code in sorted(prices):
                 bars = bars_of(code)
                 if len(bars) < 5:
                     continue
                 try:
-                    s = rule_engine.Series(bars)
-                    mtf = rule_engine.MtfContext(s, {"1d": bars}, base_tf="1d")
+                    s, mtf = eval_ctx_of(code, bars)
                     res = rule_engine.eval_rows(buy_rows, s, len(bars) - 1, pos=None,
                                                 expr=buy_expr, mtf=mtf)
                 except Exception:
                     continue
+                self._log_mtf_missing(code, names.get(code, ""), res, td)
                 if res.get("ok"):
                     items = res.get("items") or []
                     rate = round(sum(1 for x in items if x.get("ok")) / max(1, len(items)), 3)
@@ -2741,12 +2816,12 @@ class Bot:
                 q = prices.get(code) or {}
                 pos = self._sell_eval_pos(p, bars, td=td, cur_px=float(q.get("price") or 0))
                 try:
-                    s = rule_engine.Series(bars)
-                    mtf = rule_engine.MtfContext(s, {"1d": bars}, base_tf="1d")
+                    s, mtf = eval_ctx_of(code, bars)
                     res = rule_engine.eval_rows(sell_rows, s, len(bars) - 1, pos=pos,
                                                 expr=sell_expr, mtf=mtf)
                 except Exception:
                     continue
+                self._log_mtf_missing(code, p.get("name") or names.get(code, ""), res, td)
                 if res.get("ok"):
                     st = sell_strats[0]
                     out["sell"].append({"code": code, "name": p.get("name") or names.get(code, ""),
