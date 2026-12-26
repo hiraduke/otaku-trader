@@ -170,8 +170,17 @@ def _bar_close_key(tf, key):
 
 
 def _guess_tf(s):
-    """Series 의 봉 시각 모양으로 주기를 짐작한다 (8자리=일봉, 12자리=분봉)."""
-    keys = [k for k in (getattr(s, "keys", []) or []) if k]
+    """Series 의 봉 시각 모양으로 주기를 짐작한다 (8자리=일봉, 12자리=분봉).
+
+    #498 ①: keys 는 _ts_key 가 8자리 날짜도 YYYYMMDD0000(12자리) 로 바꿔 놓아 모양을 구분하지
+    못했다(일봉 Series 의 tf 가 '' 이 되어 EZTP 1m 조건이 일봉으로 오평가됨).
+    원래 봉 시각 문자열(s.d)의 길이로 8자리 이하=일봉, 12자리=분봉(주기 미지정)을 가른다.
+    """
+    lens = [len(re.sub(r"\D", "", str(x or ""))) for x in (getattr(s, "d", []) or [])]
+    lens = [n for n in lens if n]
+    if lens:
+        return "1d" if max(lens) <= 8 else ""
+    keys = [k for k in (getattr(s, "keys", []) or []) if k]      # d 가 없을 때만 예전 방식으로 폴백
     if not keys:
         return ""
     return "1d" if max(keys) < 100000000000 else ""
@@ -2877,6 +2886,29 @@ class MtfContext:
 
 
 # ------------------------------------------------------------------ 평가
+def rows_tfs(rows):
+    """켜진 조건 행들이 요구하는 봉 주기 집합 — 행 tf + EZTP ①·② 의 tf.
+
+    기준 봉(일봉)과 다른 주기의 봉(1m/5m/15m/1w 등)을 준비할지 판단할 때 쓴다 (#498 ①).
+    """
+    out = set()
+    for r in rows or []:
+        if not isinstance(r, dict) or r.get("on", True) is False:
+            continue
+        tf = normalize_tf(r.get("tf"))
+        if tf:
+            out.add(tf)
+            continue
+        if r.get("key") == "eztp":
+            ez = ((r.get("params") or {}).get("eztp") or {})
+            for ref in (ez.get("left"), ez.get("right")):
+                if isinstance(ref, dict) and ref.get("kind", "item") != "value":
+                    t = normalize_tf(ref.get("tf"))
+                    if t:
+                        out.add(t)
+    return out
+
+
 def _simple_op_spec(spec):
     """조건 카탈로그 spec 의 op 파라미터가 단순 숫자 비교(type=op)인지 돌려준다."""
     for ps in (spec.get("params") or []):
@@ -2937,7 +2969,9 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
                 try:
                     if row.get("key") == "eztp":
                         # #6696~#6711: ①·② 각각의 봉 주기(tf)를 살려 평가 — 기준 주기 밖이면 mtf 로 풀어 준다
-                        _btf = tf or (getattr(s, "tf", "") or _guess_tf(s))
+                        # #498 ①: Series 에 tf 가 없어도 MtfContext 의 base_tf 를 기준 주기로 쓴다
+                        _btf = tf or (getattr(s, "tf", "") or _guess_tf(s)
+                                      or (getattr(mtf, "base_tf", "") if mtf is not None else ""))
                         ok, text = spec["eval"](src_s, row_params, ii, pos_arg,
                                                 mtf=(mtf if not tf else None), base_i=i, base_tf=_btf)
                     else:

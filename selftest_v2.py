@@ -881,6 +881,181 @@ def unit_resample_bars():
           f"resample_to 5m first={re5[0]['d']} / resample_bars 5m first={r5[0]['d']}")
 
 
+def unit_bot_mtf():
+    print("\n[U8] 봇 분봉 공급·오평가 수정 (#498 ①) — Series(tf='1d') · MtfContext 분봉 · 부재 시 미충족")
+    import argparse
+    import kis_bot as kb
+
+    base_tmp = os.path.join(WORK, "bot_mtf")
+    shutil.rmtree(base_tmp, ignore_errors=True)
+    os.makedirs(base_tmp, exist_ok=True)
+    C_ = "059270"
+    TD_ = "20261230"
+
+    def new_bot(tag, settings, strategies, now="2026-12-30 10:00"):
+        d = os.path.join(base_tmp, tag)
+        os.makedirs(d, exist_ok=True)
+        wl = {"symbols": [{"code": C_, "name": "해성", "market": "KOSDAQ", "strategy": "swing"}],
+              "settings": settings, "strategies": strategies}
+        wp = os.path.join(d, "watchlist.json")
+        with open(wp, "w", encoding="utf-8") as f:
+            json.dump(wl, f, ensure_ascii=False)
+        ns = argparse.Namespace(dry_run=True, live_paper=False, live_real=False, confirm_real=False,
+                                once=False, scan_only=False, status=False, check=False,
+                                watchlist=wp, data_dir=d, mock_base=None, now=now, force=True,
+                                refresh_plan=False, budget=None, max_positions=None, interval=None,
+                                rate_limit=None, intraday_exits=False, quiet=True, no_ws=True)
+        b = kb.Bot(ns)
+        b.logs = []
+        b.log = lambda msg: b.logs.append(str(msg))
+        return b
+
+    # 기준 일봉: 20261201~20261229 전일까지 종가 100 (30번째 봉은 봇이 현재가로 합성)
+    d29 = [{"date": f"202612{dd:02d}", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1000}
+           for dd in range(1, 30)]
+
+    def q_at(px):
+        return {C_: {"price": px, "open": px, "high": px + 1, "low": px - 1, "volume": 1000}}
+
+    def m1_at(px, count=40):
+        out = []
+        for i in range(count):
+            hh, mm = 9 + i // 60, i % 60
+            out.append({"d": f"{TD_}{hh:02d}{mm:02d}", "o": px, "h": px + 1, "l": px - 1,
+                        "c": px, "v": 1000, "t": px * 1000})
+        return out
+
+    def eztp_row(item, tf, op, value, right_item=None, right_tf="1d"):
+        right = ({"kind": "item", "item": right_item, "tf": right_tf, "offset": 0, "params": {}}
+                 if right_item else {"kind": "value", "value": value, "unit": "원"})
+        return {"on": True, "join": "AND", "key": "eztp",
+                "params": {"eztp": {"left": {"item": item, "tf": tf, "offset": 0},
+                                    "op": op, "right": right}}}
+
+    buy_strat = [{"id": "s_buy", "name": "분봉 매수", "enabled": True, "side": "buy"}]
+    sell_strat = [{"id": "s_sell", "name": "분봉 매도", "enabled": True, "side": "sell"}]
+    rule_1m = {"buy": {"rows": [eztp_row("close", "1m", "gt", 80)]}, "sell": {"rows": []}}
+    rule_5m = {"buy": {"rows": [eztp_row("close", "5m", "gt", 80)]}, "sell": {"rows": []}}
+
+    # ---- ① 원인 회귀: _guess_tf · rows_tfs · 실제 분봉(MtfContext) 평가(일봉 오평가 아님)
+    day_bars = [{"d": f"202612{dd:02d}", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1000}
+                for dd in range(1, 30)] + [{"d": TD_, "o": 130, "h": 131, "l": 129, "c": 130, "v": 1000}]
+    check("① rule_engine._guess_tf — 8자리 일봉 봉시각 Series 를 '1d' 로 판별(수정 전 '' → EZTP 1m 오평가 원인)",
+          rule_engine._guess_tf(rule_engine.Series(day_bars)) == "1d"
+          and rule_engine._guess_tf(rule_engine.Series(m1_at(50))) == "",
+          f"daily={rule_engine._guess_tf(rule_engine.Series(day_bars))!r} / minute={rule_engine._guess_tf(rule_engine.Series(m1_at(50)))!r}")
+    check("① rule_engine.rows_tfs — 행 tf 와 EZTP ①·② 안쪽 tf(1m/5m)까지 수집",
+          rule_engine.rows_tfs([eztp_row("close", "1m", "gt", 80)]) == {"1m"}
+          and rule_engine.rows_tfs([eztp_row("close", "1m", "gt", 0, right_item="vwma", right_tf="5m")]) == {"1m", "5m"}
+          and rule_engine.rows_tfs([{"on": True, "key": "change_pct", "tf": "5m", "params": {}},
+                                     {"on": False, "key": "eztp", "params": {"eztp": {"left": {"tf": "1m"}}}}]) == {"5m"},
+          str(rule_engine.rows_tfs([eztp_row("close", "1m", "gt", 0, right_item="vwma", right_tf="5m")])))
+    nr_1m = rule_engine.normalize_rules(rule_1m, strict=True)
+    s_new = rule_engine.Series(day_bars, tf="1d")
+    mtf_1m = rule_engine.MtfContext(s_new, {"1d": day_bars, "1m": m1_at(50)}, base_tf="1d")
+    res_1m = rule_engine.eval_rows(nr_1m["buy"]["rows"], s_new, s_new.n - 1, mtf=mtf_1m)
+    check("① Series(tf='1d') + MtfContext(1m) — 1분봉 종가 50원 > 80원(False), 일봉 종가 130원으로 오평가하지 않음",
+          res_1m["ok"] is False and "종가 50원" in res_1m["items"][0]["text"],
+          str(res_1m["items"][0]["text"])[:100])
+    mtf_5m = rule_engine.MtfContext(s_new, {"1d": day_bars, "1m": m1_at(50)}, base_tf="1d")
+    nr_5m = rule_engine.normalize_rules(rule_5m, strict=True)
+    res_5m = rule_engine.eval_rows(nr_5m["buy"]["rows"], s_new, s_new.n - 1, mtf=mtf_5m)
+    check("① 5분봉 조건 — 1분봉에서 리샘플한 확정 5분봉(종가 50원)으로 평가 · 일봉 130원 오평가 아님",
+          res_5m["ok"] is False and "종가 50원" in res_5m["items"][0]["text"]
+          and mtf_5m.series.get("5m") is not None and mtf_5m.series["5m"].n == 8,
+          str(res_5m["items"][0]["text"])[:100])
+
+    # 봇 실평가: 일봉 현재가 130(일봉이면 >80 충족)인데 1m 캐시는 50 → 매수 신호 없음
+    b1 = new_bot("m1_low", {"rule_conditions": rule_1m}, buy_strat)
+    b1._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+    data_collector.save_minute_bars(data_collector.cache_db_path(b1.data_dir), C_, m1_at(50))
+    sig1 = b1.eval_strategy_signals(q_at(130))
+    check("① 봇 — 분봉 캐시(1m 종가 50)로 평가해 일봉 130원(>80) 오평가 없음(매수 신호 0 · 데이터 없음 로그도 없음)",
+          sig1["buy"] == [] and not any("분봉 조건 평가 불가" in x for x in b1.logs),
+          f"buy={sig1['buy']} logs={b1.logs[:2]}")
+    # 반대: 일봉 현재가 50(일봉이면 <80 미충족)이라도 1m 캐시 120 → 분봉 근거로 매수 신호
+    b2 = new_bot("m1_high", {"rule_conditions": rule_1m}, buy_strat)
+    b2._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+    data_collector.save_minute_bars(data_collector.cache_db_path(b2.data_dir), C_, m1_at(120))
+    sig2 = b2.eval_strategy_signals(q_at(50))
+    check("① 봇 — 일봉 현재가 50원(미충족)이어도 1m 종가 120원 > 80원 이면 매수 신호(실제 분봉 데이터 사용 증명)",
+          len(sig2["buy"]) == 1 and sig2["buy"][0]["code"] == C_, str(sig2["buy"])[:120])
+    # 5m 조건도 봇에서 분봉 캐시로 평가
+    b3 = new_bot("m5_high", {"rule_conditions": rule_5m}, buy_strat)
+    b3._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+    data_collector.save_minute_bars(data_collector.cache_db_path(b3.data_dir), C_, m1_at(120))
+    sig3 = b3.eval_strategy_signals(q_at(50))
+    check("① 봇 — 5분봉 조건도 분봉 캐시에서 5m 봉을 공급받아 평가(1m 120 → 5m 120 > 80 매수 신호)",
+          len(sig3["buy"]) == 1, str(sig3["buy"])[:120])
+
+    # ---- ② 분봉 데이터 부재 — 일봉 대체 금지 · 안전하게 미충족 · 사유 로그 1회
+    s_old = rule_engine.Series(day_bars)                       # 수정 전 봇 패턴(tf 미지정)
+    mtf_old = rule_engine.MtfContext(s_old, {"1d": day_bars}, base_tf="1d")
+    res_old = rule_engine.eval_rows(nr_1m["buy"]["rows"], s_old, s_old.n - 1, mtf=mtf_old)
+    check("② Series(tf 미지정) + 분봉 없음 — _guess_tf 수정으로 일봉 대체 없이 '비교 불가 — [1분봉 데이터 없음]'(False)",
+          res_old["ok"] is False and "1분봉 데이터 없음" in res_old["items"][0]["text"],
+          str(res_old["items"][0]["text"])[:100])
+    b4 = new_bot("missing", {"rule_conditions": rule_1m}, buy_strat)
+    b4._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+    sig4 = b4.eval_strategy_signals(q_at(130))                 # 분봉 캐시 없음
+    sig4b = b4.eval_strategy_signals(q_at(130))                # 두 번째 사이클 — 로그 도배 없어야 함
+    miss_logs = [x for x in b4.logs if "분봉 조건 평가 불가" in x]
+    check("② 봇 — 분봉 캐시 없음: 일봉 종가 130(>80)이어도 false positive 없음 · 미충족 처리",
+          sig4["buy"] == [] and sig4b["buy"] == [], str(sig4["buy"])[:100])
+    check("② 봇 — 분봉 데이터 부재 사유 로그 1줄(두 사이클 평가해도 도배 없음 · '1분봉 데이터 없음' 명시)",
+          len(miss_logs) == 1 and "1분봉 데이터 없음" in miss_logs[0]
+          and "059270" in miss_logs[0] and "미충족" in miss_logs[0], str(miss_logs)[:200])
+    # 매도 조건식도 분봉 데이터가 없으면 일봉으로 오평가해 매도하지 않는다
+    rule_sell_1m = {"buy": {"rows": []},
+                    "sell": {"rows": [eztp_row("close", "1m", "lt", 20000)]}}
+    b5 = new_bot("missing_sell", {"rule_conditions": rule_sell_1m}, sell_strat)
+    b5._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+    b5.store.save_position({"code": C_, "name": "해성", "qty": 10, "avg_price": 10000,
+                            "opened_date": "20261220", "peak_close": 10000, "stop_px": 9600,
+                            "ladder_done": "[]", "status": "OPEN", "peak_price": 10000,
+                            "low_price": 10000, "add_count": 0,
+                            "updated_at": _now_dt.now().isoformat(timespec="seconds")})
+    sig5 = b5.eval_strategy_signals(q_at(130))
+    check("② 봇 매도 조건식 — 분봉 없음: 일봉 130(<20000)으로 오평가해 매도하지 않음 · 사유 로그 남김",
+          sig5["sell"] == [] and any("분봉 조건 평가 불가" in x and "1분봉 데이터 없음" in x for x in b5.logs),
+          f"sell={sig5['sell']} logs={b5.logs[:2]}")
+
+    # ---- ③ 순수 일봉 전략 — 결과 동일 · 분봉 DB 조회 0회(불필요한 조회 방지)
+    calls = {"n": 0}
+    orig_get = data_collector.get_minute_bars
+    data_collector.get_minute_bars = lambda *a, **k: (calls.__setitem__("n", calls["n"] + 1) or [])
+    try:
+        rule_daily = {"buy": {"rows": [{"on": True, "join": "AND", "key": "change_pct",
+                                        "params": {"op": ">=", "value": 1.0}}]},
+                      "sell": {"rows": []}}
+        b6 = new_bot("daily_only", {"rule_conditions": rule_daily}, buy_strat)
+        b6._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+        sig6_on = b6.eval_strategy_signals(q_at(130))     # +30% → 충족
+        sig6_off = b6.eval_strategy_signals(q_at(100))    # 0% → 미충족
+        check("③ 순수 일봉 전략 — 평가 결과 동일(현재가 +30% 매수 신호 · 0% 없음 · rate 1.0)",
+              len(sig6_on["buy"]) == 1 and sig6_on["buy"][0]["rate"] == 1.0 and sig6_off["buy"] == [],
+              str(sig6_on["buy"])[:120])
+        check("③ 순수 일봉 전략 — 분봉 캐시 DB 조회 0회 (불필요한 DB/API 조회 없음)",
+              calls["n"] == 0, f"get_minute_bars calls={calls['n']}")
+        # EZTP 일봉(기본 tf='1d') 조건도 종전과 동일하게 일봉으로 평가
+        rule_d1 = {"buy": {"rows": [eztp_row("close", "1d", "gt", 80)]}, "sell": {"rows": []}}
+        nr_d1 = rule_engine.normalize_rules(rule_d1, strict=True)
+        r_d1_old = rule_engine.eval_rows(nr_d1["buy"]["rows"], rule_engine.Series(day_bars),
+                                         len(day_bars) - 1, mtf=rule_engine.MtfContext(
+                                             rule_engine.Series(day_bars), {"1d": day_bars}, base_tf="1d"))
+        r_d1_new = rule_engine.eval_rows(nr_d1["buy"]["rows"], s_new, s_new.n - 1,
+                                         mtf=rule_engine.MtfContext(s_new, {"1d": day_bars}, base_tf="1d"))
+        check("③ EZTP 일봉(tf='1d') 조건 — tf 미지정 종전 경로와 결과·문구 동일(종가 130원 > 80원 True)",
+              r_d1_old["ok"] is True and r_d1_new["ok"] is True
+              and r_d1_old["items"][0]["text"] == r_d1_new["items"][0]["text"]
+              and "종가 130원" in r_d1_new["items"][0]["text"],
+              f"old={r_d1_old['items'][0]['text']} / new={r_d1_new['items'][0]['text']}")
+    finally:
+        data_collector.get_minute_bars = orig_get
+
+    shutil.rmtree(base_tmp, ignore_errors=True)
+
+
 # ------------------------------------------------------------------ 통합 테스트 (모의 KIS + 대시보드)
 def build_fixture(data_dir):
     import kis_bot as kb
@@ -1880,6 +2055,7 @@ def main():
     unit_ws()
     unit_collector()
     unit_resample_bars()
+    unit_bot_mtf()
     unit_bugfix_6()
     unit_exit_2353()
 
