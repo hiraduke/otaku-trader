@@ -17,6 +17,7 @@ Policy
   the remote UI (balance, performance, compare, chart, quotes, ...).
 * Remote admin POST surface is limited to:
     /api/auth/logout, /api/watchlist, /api/strategy_backtest, /api/rule_scan,
+    /api/strategy_examples (read-only cached-bar simulation — no orders),
     /api/control (action matrix), /api/settings (without ``allow_real_nxt``).
 * Explicitly blocked for ALL remote callers (viewer and admin):
     POST /api/tunnel/start, /api/tunnel/stop
@@ -81,6 +82,7 @@ REMOTE_VIEWER_GET_ALLOWLIST = frozenset(
 REMOTE_VIEWER_POST_ALLOWLIST = frozenset(
     {
         "/api/strategy_backtest",
+        "/api/strategy_examples",   # #1725·#1730·#1735: '찾은 예시' — 캐시 봉 읽기 전용 계산(모의·주문 없음)
         "/api/rule_scan",
         "/api/auth/logout",
         "/api/auth/login",
@@ -135,6 +137,7 @@ REMOTE_ADMIN_POST_ALLOWLIST = frozenset(
         "/api/auth/activity",
         "/api/watchlist",
         "/api/strategy_backtest",
+        "/api/strategy_examples",   # #1725·#1730·#1735: '찾은 예시' — 캐시 봉 읽기 전용 계산(모의·주문 없음)
         "/api/rule_scan",
     }
 )

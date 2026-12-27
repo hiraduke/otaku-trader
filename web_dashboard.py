@@ -125,6 +125,10 @@ try:
 except Exception:                                    # pragma: no cover - 방어용
     four_slot_ui = None
 try:
+    import trader_presets                               # #1697·#1711~#1714 학습 트레이더 3인 4슬롯 프리셋 명세 원문
+except Exception:                                    # pragma: no cover - 방어용
+    trader_presets = None
+try:
     import data_collector
 except Exception:                                    # pragma: no cover
     data_collector = None
@@ -1359,6 +1363,9 @@ def normalize_strategy(s):
                 s["market_regime_policy"], strict=False)
         except Exception:
             pass
+    # #1697·#1711~#1714: 학습 트레이더 프리셋 3인의 시황 관점 원문(강세·중립·약세·금지·지수문턱…) — 있으면 그대로 보존
+    if isinstance(s.get("market_view"), dict):
+        out["market_view"] = json.loads(json.dumps(s["market_view"], ensure_ascii=False))
     # 전략 편집 3단계 — 전략별 매수/매도 주문 설정(조건별 시간대·금액/비율·주문유형·틱 오프셋)
     out["order_rules"] = normalize_order_rules(s.get("order_rules"))
     return out
@@ -2157,7 +2164,9 @@ def strategies_from_doc(doc, settings):
             out.append(default_scalp())
         out.extend(stored_norm)
         have = {x["id"] for x in out}
-        for gid, sid in (("swing", "swing_sell"), ("scalp", "scalp_sell")):
+        # #1723·#1725: 깨진 기본 '단타 매도 규칙'(scalp_sell) 시드는 만들지 않는다 —
+        #   개선 매수/매도 조건과 무관하게 늘 매도 0건이 되던 기본 시드 제거 · 3인 4슬롯 프리셋으로 교체(#1697·#1698)
+        for gid, sid in (("swing", "swing_sell"),):
             if gid in gids and sid not in have:
                 out.append(default_sell_strategy(gid))
                 have.add(sid)
@@ -2173,7 +2182,37 @@ def strategies_from_doc(doc, settings):
     out = eztp_preset_backfill(out)
     # #6911: 예전 30자 저장 절단으로 잘려 있던 EZTP 프리셋 이름을 원문(full_name)으로 복원
     out = eztp_preset_name_restore(out)
+    # #1697·#1711~#1714: 학습 트레이더 3인(홍인기·불개미·서희파더) 4슬롯 프리셋 카드 — 없으면 더한다
+    out = trader_presets_merge(out, settings)
     return out
+
+
+def trader_presets_merge(strategies, settings=None):
+    """#1697·#1711~#1714 학습 트레이더 3인(홍인기·불개미·서희파더) 4슬롯 프리셋 카드를 기본 시드로 합친다.
+
+    - 이미 있는 id 는 다시 넣지 않는다(idempotent).
+    - 사용자가 삭제해 기록한 id(settings.trader_presets_removed)는 되살리지 않는다.
+    - 카드·슬롯 규칙은 모두 꺼짐(enabled=False) · 표시만(display_only) — 조건 행(rows)을 지어내지 않는다.
+    - 추가분은 목록 뒤에 더한다(기존 카드 순서·저장값 보존).
+    """
+    cur = list(strategies or [])
+    if trader_presets is None:
+        return cur
+    removed = set()
+    if isinstance(settings, dict) and isinstance(settings.get("trader_presets_removed"), list):
+        removed = {str(x) for x in (settings.get("trader_presets_removed") or [])}
+    try:
+        gids = {g.get("id") for g in strategy_groups_from(settings)}
+    except Exception:
+        gids = {"swing", "scalp"}
+    have = {str(x.get("id") or "") for x in cur if isinstance(x, dict)}
+    for row in trader_presets.preset_strategy_rows():
+        pid = str(row.get("id") or "")
+        if not pid or pid in have or pid in removed or str(row.get("group") or "") not in gids:
+            continue
+        cur.append(normalize_strategy(row))
+        have.add(pid)
+    return cur
 
 
 def eztp_preset_name_restore(strategies):
@@ -2488,6 +2527,18 @@ def save_config(path, doc, settings_patch=None, strategies=None, trust_real=Fals
                 st2["order_rules"] = normalize_order_rules(st["order_rules"])
             st = st2
         merged.append(st)
+    # #1711~#1714: 사용자가 삭제한 트레이더 프리셋은 기본 시드로 되살리지 않는다 — 삭제 기록을 settings 에 남긴다
+    if strategies is not None and trader_presets is not None and isinstance(new_doc.get("settings"), dict):
+        preset_ids = set(trader_presets.preset_ids())
+        old_ids = {str(x.get("id")) for x in (doc.get("strategies") or []) if isinstance(x, dict)}
+        new_ids = {str(x.get("id")) for x in merged if isinstance(x, dict)}
+        removed = {str(x) for x in (new_doc["settings"].get("trader_presets_removed") or [])}
+        removed |= (preset_ids & old_ids) - new_ids
+        removed -= new_ids
+        if removed:
+            new_doc["settings"]["trader_presets_removed"] = sorted(removed)
+        else:
+            new_doc["settings"].pop("trader_presets_removed", None)
     new_doc["strategies"] = merged
     os_patch = bool(isinstance(settings_patch, dict) and "order_settings" in settings_patch)
     if strategies is not None or os_patch:

@@ -393,10 +393,27 @@ def normalize_slot_rule(raw, slot, index=0, strict=True, used_ids=None):
         ot = DEFAULT_ORDER_TYPE[slot]
 
     # --- 조건 블록
+    # #1711~#1714: 표시만(display_only) 카드 — 값이 null·미확인인 학습 프리셋의 원문 설명 카드.
+    #   조건 행을 지어내지 않는다(빈 rows 허용) · 꺼짐(enabled=False) 고정 — 자동 주문 대상 아님.
+    # #1812: ratio_unverified — 표시만 카드의 ratio_pct(기본 100%)는 명세 값이 아닌 자리표시자다.
+    #   이 표시가 붙은 규칙은 display_only 를 풀거나 enabled=True 로 켜려 해도 주문 대상이 되지 않는다.
+    #   · strict: 비율을 직접 정하지 않고 켜려 하면 ValueError (자리표시 100% 오용 차단)
+    #   · lenient: 조용히 꺼짐(False)으로 내려 엔진이 집어 가지 않게 한다
+    display_only = _bool(raw.get("display_only", False), False)
+    ratio_unverified = _bool(raw.get("ratio_unverified", False), False)
+    if display_only:
+        enabled = False
+    if ratio_unverified:
+        if enabled and not display_only and strict:
+            raise ValueError(
+                f"{_label(slot)} '{name}': 비율(%)이 명세에 없어 미확인입니다(자리표시 100%는 주문 비율이 아닙니다) — "
+                "켜려면 비율을 직접 정해 ratio_pct 를 입력하고 ratio_unverified 표시를 지워 주세요.")
+        enabled = False
+    note = str(raw.get("note") or "").strip()[:240]
     blk = _block_of(raw)
     rows = blk.get("rows") if isinstance(blk, dict) else None
     expr = str((blk.get("expr") if isinstance(blk, dict) else "") or "").strip()
-    if strict and not (isinstance(rows, list) and len(rows) > 0):
+    if strict and not display_only and not (isinstance(rows, list) and len(rows) > 0):
         raise ValueError(f"{_label(slot)} '{name}': 조건식이 비어 있습니다 — 조건 행을 1개 이상 넣어 주세요.")
     cond = _normalize_condition_block(blk, slot, name, strict=strict)
 
@@ -413,6 +430,12 @@ def normalize_slot_rule(raw, slot, index=0, strict=True, used_ids=None):
     }
     if cond.get("expr"):
         out["expr"] = cond["expr"]
+    if display_only:
+        out["display_only"] = True
+    if ratio_unverified:
+        out["ratio_unverified"] = True
+    if note:
+        out["note"] = note
     return out
 
 
