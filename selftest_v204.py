@@ -9505,6 +9505,23 @@ def t_cond_on_toggle_1225_ui():
                 overflow: r.scrollWidth - r.clientWidth};
             });
         })()"""
+        def _poll_saved(pred, timeout=8.0, interval=0.1):
+            # 토글 배지는 클릭 즉시 낙관적으로 바뀌지만 서버 저장(POST /api/settings)은 비동기라
+            # 0.5초 고정 대기로는 저장 확인이 먼저 읽혀 간헐 실패한다 — 저장 반영을 짧은 간격으로 폴링한다.
+            end = time.time() + timeout
+            rows, ok = None, False
+            while True:
+                try:
+                    rows = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"][SIDE]["rows"]
+                    ok = bool(pred(rows))
+                except Exception:
+                    ok = False
+                if ok or time.time() >= end:
+                    return rows, ok
+                time.sleep(interval)
+        def _on_at(rows, i):
+            try: return rows[i].get("on")
+            except Exception: return None
         m0 = pg.evaluate(MEAS)
         check("#8471·#8472·#8474 조건식 줄 — 켜진 줄(A)도 '켜짐' 배지(.ce-on.on·aria-checked=true·초록 강조), 꺼진 줄(B)은 '꺼짐' 배지 · 두 줄 모두 × 바로 왼쪽 · 가로 넘침 0",
               len(m0) == 2 and m0[0]["has"] is True and m0[0]["t"] == "켜짐" and m0[0]["onCls"] is True
@@ -9516,27 +9533,28 @@ def t_cond_on_toggle_1225_ui():
               str(m0)[:360])
         pg.locator("#ceList .ce-row").nth(0).locator("[data-ce-on]").click()
         pg.wait_for_function("(() => { const r = document.querySelectorAll('#ceList .ce-row')[0]; const b = r && r.querySelector('[data-ce-on]'); return b && b.innerText.trim() === '꺼짐'; })()", timeout=15000)
-        time.sleep(0.5)
+        sr1, ok1 = _poll_saved(lambda rows: bool(rows) and len(rows) > 0 and rows[0].get("on") is False)
+        pg.wait_for_function("() => !SE.busyToggle", timeout=15000)
         m1 = pg.evaluate(MEAS)
-        sr1 = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"][SIDE]["rows"]
         check("#8471 조건 A '켜짐' 배지 클릭 → '꺼짐'으로 바뀌고 바로 저장(on=false · 줄 흐림)",
-              m1[0]["t"] == "꺼짐" and m1[0]["onCls"] is False and m1[0]["off"] is True and sr1[0].get("on") is False
-              and m1[0]["aria"] == "false", f"{m1[0]['t']} / saved on={sr1[0].get('on')}")
+              m1[0]["t"] == "꺼짐" and m1[0]["onCls"] is False and m1[0]["off"] is True and ok1 and _on_at(sr1, 0) is False
+              and m1[0]["aria"] == "false", f"{m1[0]['t']} / saved on={_on_at(sr1, 0)}")
         pg.locator("#ceList .ce-row").nth(0).locator("[data-ce-on]").click()
         pg.wait_for_function("(() => { const r = document.querySelectorAll('#ceList .ce-row')[0]; const b = r && r.querySelector('[data-ce-on]'); return b && b.innerText.trim() === '켜짐'; })()", timeout=15000)
-        time.sleep(0.5)
+        sr2, ok2 = _poll_saved(lambda rows: bool(rows) and len(rows) > 0 and rows[0].get("on") is not False)
+        pg.wait_for_function("() => !SE.busyToggle", timeout=15000)
         m2 = pg.evaluate(MEAS)
-        sr2 = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"][SIDE]["rows"]
         check("다시 '꺼짐' 배지를 눌러 '켜짐'으로 되돌림 — 배지·저장 상태 모두 복귀",
-              m2[0]["t"] == "켜짐" and m2[0]["onCls"] is True and m2[0]["off"] is False and sr2[0].get("on") is not False,
-              f"{m2[0]['t']} / saved on={sr2[0].get('on')}")
+              m2[0]["t"] == "켜짐" and m2[0]["onCls"] is True and m2[0]["off"] is False and ok2 and _on_at(sr2, 0) is not False,
+              f"{m2[0]['t']} / saved on={_on_at(sr2, 0)}")
         pg.locator("#ceList .ce-row").nth(1).locator("[data-ce-on]").click()
         pg.wait_for_function("(() => { const r = document.querySelectorAll('#ceList .ce-row')[1]; const b = r && r.querySelector('[data-ce-on]'); return b && b.innerText.trim() === '켜짐'; })()", timeout=15000)
-        time.sleep(0.5)
+        sr3, ok3 = _poll_saved(lambda rows: bool(rows) and len(rows) > 1 and rows[1].get("on") is not False)
+        pg.wait_for_function("() => !SE.busyToggle", timeout=15000)
         m3 = pg.evaluate(MEAS)
         check("꺼진 조건 B '꺼짐' 배지를 누르면 '켜짐'(초록)으로 바뀜 — 켜진 뒤에도 배지가 남아 다시 끌 수 있다",
-              m3[1]["t"] == "켜짐" and m3[1]["onCls"] is True and m3[1]["off"] is False and m3[1]["has"] is True,
-              str(m3[1])[:200])
+              m3[1]["t"] == "켜짐" and m3[1]["onCls"] is True and m3[1]["off"] is False and m3[1]["has"] is True and ok3,
+              f"{str(m3[1])[:180]} / saved on={_on_at(sr3, 1)}")
         check("#8471 조건식 토글 — 브라우저 페이지 오류 없음", not errors, str(errors[:2])[:160])
     finally:
         try:
