@@ -748,9 +748,9 @@ const FourSlotUI = (function(){
     const tag = $("fsStrat");
     const dEl = $("fsDirty");
     if (!st){
-      if (tag) tag.textContent = "편집할 전략 없음";
+      if (tag) tag.textContent = "조건 없음 — 편집할 전략 없음";
       if (dEl) dEl.hidden = true;
-      host.innerHTML = `<div class="fs-empty">왼쪽 전략 목록에서 편집할 전략을 고르면 4슬롯이 여기에 표시됩니다.</div>`;
+      host.innerHTML = `<div class="fs-empty"><b>조건 없음</b> — 편집할 전략이 없습니다. 왼쪽 전략 목록에서 편집할 전략을 고르면 4슬롯이 여기에 표시됩니다.</div>`;
       paintErr([]); return;
     }
     /* #1449 후속 — 저장 안 됨 배지와 모순되지 않게 dirty 일 때는 '4슬롯 저장됨' 대신 '4슬롯 미저장 변경 있음' */

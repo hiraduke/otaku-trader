@@ -1367,13 +1367,29 @@ def integration():
     st, s7c, _ = jhttp("/api/settings")
     order = [x["id"] for x in s7c["strategies"] if x.get("group") == "swing" and x.get("side") == "buy"]
     check("같은 매수 구분 안에서 위/아래 순서 변경 저장", order[:2] == ["st_buy2", "swing_breakout"], str(order))
-    # 5) 그룹 삭제 (안의 전략 카드도 함께) — 최소 1개 유지 검증
-    st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": []}})
-    check("그룹 전체 삭제(0개) 거부 400", st == 400 and "그룹" in (r.get("error") or ""), str(r.get("error"))[:60])
+    # 5) 그룹·전략 0개까지 삭제 허용 (#1710·#1716) + 0개일 때 '조건 없음' 안전 정지
+    st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": []}, "strategies": []})
+    wl_zero = json.load(open(os.path.join(WORK, "run", "watchlist.json"), encoding="utf-8"))
+    check("#1710·#1716 그룹·전략 전체 삭제(0개) 허용 200 · 자동매매 안전 정지(strategy_enabled false)",
+          st == 200 and r.get("ok") is True and wl_zero.get("strategies") == []
+          and (wl_zero.get("settings") or {}).get("strategy_groups") == []
+          and (wl_zero.get("settings") or {}).get("strategy_enabled") is False
+          and wl_zero.get("strategies_initialized") is True,
+          f"st={st} err={str(r.get('error'))[:60]} en={(wl_zero.get('settings') or {}).get('strategy_enabled')}")
     st, s7d, _ = jhttp("/api/settings")
-    cur_strs = [x for x in s7d["strategies"] if x.get("group") != "g_long"]
-    new_groups = [g for g in s7d["settings"]["strategy_groups"] if g["id"] != "g_long"]
+    check("#1710·#1716 그룹 0개·전략 0개 재조회 — 기본 그룹/전략이 되살아나지 않음",
+          st == 200 and s7d["settings"]["strategy_groups"] == [] and s7d["strategies"] == [],
+          str(s7d["settings"].get("strategy_groups"))[:60])
+    # 되돌리기: 중장기 그룹(g_long)만 빼고 복원 → 조건이 다시 생기면 안전 정지 해제
+    cur_strs = [x for x in s7c["strategies"] if x.get("group") != "g_long"]
+    new_groups = [g for g in s7c["settings"]["strategy_groups"] if g["id"] != "g_long"]
     st, r, _ = jhttp("/api/settings", {"settings": {"strategy_groups": new_groups}, "strategies": cur_strs})
+    wl_back = json.load(open(os.path.join(WORK, "run", "watchlist.json"), encoding="utf-8"))
+    check("#1710·#1716 조건이 다시 생기면 자동매매 안전 정지 해제(strategy_enabled true · auto_off 해제)",
+          st == 200 and (wl_back.get("settings") or {}).get("strategy_enabled") is True
+          and not (wl_back.get("settings") or {}).get("strategy_auto_off")
+          and len(wl_back.get("strategies") or []) == len(cur_strs),
+          f"st={st} en={(wl_back.get('settings') or {}).get('strategy_enabled')} n={len(wl_back.get('strategies') or [])}")
     st, s8, _ = jhttp("/api/settings")
     check("그룹 탭 삭제 시 안의 카드 함께 삭제",
           st == 200 and all(g["id"] != "g_long" for g in s8["settings"]["strategy_groups"])
