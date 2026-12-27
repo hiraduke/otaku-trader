@@ -2278,6 +2278,7 @@ def t21_서버모드_실전잠금(run_dir):
     lock_run = os.path.join(WORK, "servermode")
     shutil.rmtree(lock_run, ignore_errors=True)
     os.makedirs(lock_run, exist_ok=True)
+    env_lock["KIS_KEYS_FILE"] = os.path.join(lock_run, ".kis_keys.json")
     lock_base = f"http://127.0.0.1:{lock_port}"
     proc = subprocess.Popen([sys.executable, DASH, "--port", str(lock_port), "--strict-port",
                              "--data-dir", lock_run, "--watchlist", os.path.join(lock_run, "watchlist.json"),
@@ -2354,6 +2355,138 @@ def t21_서버모드_실전잠금(run_dir):
             check("서버 모드에서도 전략·설정 조회는 허용 — GET /api/settings 200 · allow_real_nxt 저장값 false",
                   st == 200 and (r10.get("settings") or {}).get("nxt", {}).get("allow_real_nxt") in (False, None, ""),
                   f"http={st}")
+
+            # 3-b) 서울 서버 실제 경로(원격 admin · nginx X-Forwarded-For) — 모의투자 계좌 관리만 허용 · 실전은 그대로 잠금
+            admin_pw = "LockPaperAdmin-7788"
+            st_pw, r_pw = lreq("/api/auth/password", {"role": "admin", "password": admin_pw})
+            check("서버 모드 로컬에서 admin 비밀번호 설정 200", st_pw == 200 and r_pw.get("ok") is True, f"http={st_pw}")
+            rip = "203.0.113.77"
+
+            def rreq(path, data=None, method=None, cookie=None):
+                h = {"Content-Type": "application/json", "CF-Connecting-IP": rip, "X-Forwarded-For": rip}
+                if cookie:
+                    h["Cookie"] = cookie
+                b = json.dumps(data).encode() if data is not None else None
+                rq = urllib.request.Request(lock_base + path, data=b, headers=h,
+                                            method=method or ("POST" if b is not None else "GET"))
+                try:
+                    with urllib.request.urlopen(rq, timeout=15) as r:
+                        return r.status, json.loads(r.read().decode() or "{}"), dict(r.headers)
+                except urllib.error.HTTPError as e:
+                    raw = e.read().decode()
+                    try:
+                        return e.code, json.loads(raw or "{}"), dict(e.headers)
+                    except ValueError:
+                        return e.code, {"_raw": raw}, dict(e.headers)
+
+            stl, rl, hl = rreq("/api/auth/login", {"visitor_name": "서버원격대표", "password": admin_pw})
+            ack = (hl.get("Set-Cookie") or "").split(";")[0].strip()
+            check("서버 모드 원격 admin 로그인 200(nginx X-Forwarded-For → 원격 판정)",
+                  stl == 200 and rl.get("role") == "admin" and bool(ack), f"http={stl}")
+            st, rk, _ = rreq("/api/keys", cookie=ack)
+            check("서버 모드 원격 admin GET /api/keys 200 — 저장된 모의 계좌 목록 조회",
+                  st == 200 and rk.get("ok") is True, f"http={st}")
+            paper_inc = {"action": "save_account", "select": True,
+                         "account": {"kind": "paper", "label": "모의테스트계좌",
+                                     "app_key": "DUMMYPAPERKEY1234", "app_secret": "DUMMYPAPERSECRET5678",
+                                     "account": "00000000-01"}}
+            st, rsv, _ = rreq("/api/keys", paper_inc, cookie=ack)
+            saved_id = ((rsv.get("saved") or {}).get("id") or "")
+            check("서버 모드 원격 admin 모의 계좌 저장(save_account·kind=paper) — 200 · ok · saved.kind=paper",
+                  st == 200 and rsv.get("ok") is True and (rsv.get("saved") or {}).get("kind") == "paper"
+                  and bool(saved_id), f"http={st} {str(rsv)[:100]}")
+            _svblob = json.dumps(rsv, ensure_ascii=False)
+            check("모의 계좌 저장 응답에 원문 키·시크릿 비노출 — 테일 마스킹만",
+                  "DUMMYPAPERKEY1234" not in _svblob and "DUMMYPAPERSECRET5678" not in _svblob
+                  and (rsv.get("keys") or {}).get("paper", {}).get("app_key") == "등록됨(끝 4자리 1234)",
+                  str((rsv.get("keys") or {}).get("paper", {}).get("app_key")))
+            st, rk2, _ = rreq("/api/keys", cookie=ack)
+            accts = ((rk2.get("accounts") or {}).get("paper") or {}).get("accounts") or []
+            row = next((x for x in accts if x.get("id") == saved_id), None)
+            blob = json.dumps(rk2, ensure_ascii=False)
+            check("모의 계좌 저장 유지(재조회) — 목록에 방금 저장한 계좌 포함 · 원문 키·시크릿·계좌 비노출(끝 4자리만)",
+                  row is not None and row.get("label") == "모의테스트계좌"
+                  and row.get("app_key") == "등록됨(끝 4자리 1234)"
+                  and row.get("app_secret") == "등록됨(끝 4자리 5678)"
+                  and "DUMMYPAPERKEY1234" not in blob and "DUMMYPAPERSECRET5678" not in blob,
+                  f"rows={len(accts)}")
+            try:
+                disk = json.load(open(os.path.join(lock_run, ".kis_keys.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                disk = {}
+            disk_rows = (disk.get("accounts") or {}).get("paper") or []
+            check("모의 계좌 저장 디스크 반영 — KIS_KEYS_FILE 에 paper 계좌 1건 · real 항목 없음",
+                  any(a.get("id") == saved_id and a.get("app_key") == "DUMMYPAPERKEY1234" for a in disk_rows)
+                  and not (disk.get("real") or {}).get("app_key")
+                  and not ((disk.get("accounts") or {}).get("real") or []),
+                  str(len(disk_rows)))
+            _leaked = []
+            for _root, _dirs, _files in os.walk(lock_run):
+                for _fn in _files:
+                    _fp = os.path.join(_root, _fn)
+                    if os.path.abspath(_fp) == os.path.abspath(os.path.join(lock_run, ".kis_keys.json")):
+                        continue
+                    try:
+                        _txt = open(_fp, "r", encoding="utf-8", errors="ignore").read()
+                    except OSError:
+                        continue
+                    if "DUMMYPAPERKEY1234" in _txt or "DUMMYPAPERSECRET5678" in _txt:
+                        _leaked.append(os.path.relpath(_fp, lock_run))
+            check("모의 계좌 저장 후 원문 키·시크릿 — 키 저장소(.kis_keys.json) 밖 접근·인증 로그·활동 기록 파일 어디에도 남지 않음",
+                  not _leaked, str(_leaked)[:120])
+            st, rsel, _ = rreq("/api/keys", {"action": "select_account", "kind": "paper", "id": saved_id}, cookie=ack)
+            check("서버 모드 원격 admin 모의 계좌 선택(select_account) 200",
+                  st == 200 and rsel.get("ok") is True, f"http={st}")
+            st, ren, _ = rreq("/api/keys", {"action": "set_enabled", "kind": "paper", "id": saved_id, "enabled": False}, cookie=ack)
+            check("서버 모드 원격 admin 모의 계좌 주문 대상 해제(set_enabled) 200",
+                  st == 200 and ren.get("enabled") is False, f"http={st}")
+            st, rdelp, _ = rreq("/api/keys", {"action": "delete_account", "kind": "paper", "id": saved_id}, cookie=ack)
+            check("서버 모드 원격 admin 모의 계좌 삭제(delete_account) 200",
+                  st == 200 and rdelp.get("ok") is True and rdelp.get("remain") == 0,
+                  f"http={st} remain={rdelp.get('remain')}")
+
+            real_save = {"action": "save_account", "select": True,
+                         "account": {"kind": "real", "label": "실계좌시도", "app_key": "DUMMYREALKEY9999",
+                                     "app_secret": "DUMMYREALSECRET", "account": "99999999-01"}}
+            st, rreal, _ = rreq("/api/keys", real_save, cookie=ack)
+            check("서버 모드 원격 admin 실계좌(real) 저장 시도 — 403 forbidden_remote_action 차단",
+                  st == 403 and rreal.get("error") == "forbidden_remote_action" and rreal.get("remote_blocked") is True,
+                  f"http={st} {str(rreal)[:100]}")
+            _detail = str(rreal.get("detail") or "")
+            check("원격 차단 응답 detail — 영문 코드가 아닌 한국어 사유 안내 · 화면 api() 가 detail 을 표시(영문 forbidden_remote_action 그대로 노출 안 함)",
+                  bool(_detail) and "forbidden_remote_action" not in _detail
+                  and any("가" <= ch <= "힣" for ch in _detail)
+                  and 'data.error === "forbidden_remote_action" && data.detail' in wd.HTML,
+                  _detail[:60])
+            st, rleg, _ = rreq("/api/keys", {"real": {"app_key": "DUMMYREALKEY9999", "app_secret": "S",
+                                                       "account": "99999999-01"}}, cookie=ack)
+            check("서버 모드 원격 admin 구형 {real:{...}} 키 쓰기 — 403 forbidden_remote_action 차단",
+                  st == 403 and rleg.get("error") == "forbidden_remote_action", f"http={st}")
+            st, rmix, _ = rreq("/api/keys", {"action": "save_account", "account": {"kind": "paper", "label": "혼합시도", "app_key": "K"},
+                                            "real": {"app_key": "X"}}, cookie=ack)
+            check("서버 모드 원격 admin 모의+실계좌 혼합 본문 — 403 forbidden_remote_action 차단",
+                  st == 403 and rmix.get("error") == "forbidden_remote_action", f"http={st}")
+            st, rdel, _ = rreq("/api/keys", {"action": "delete_account", "kind": "real", "id": "real_1"}, cookie=ack)
+            check("서버 모드 원격 admin 실계좌 삭제 시도 — 403 forbidden_remote_action 차단",
+                  st == 403 and rdel.get("error") == "forbidden_remote_action", f"http={st}")
+            st, rrst, _ = rreq("/api/keys", {"action": "reset_token"}, cookie=ack)
+            check("서버 모드 원격 admin 토큰 초기화(reset_token) — 403 forbidden_remote_action 차단",
+                  st == 403 and rrst.get("error") == "forbidden_remote_action", f"http={st}")
+            st, r_sr, _ = rreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack)
+            check("서버 모드 원격 admin 실전 시작(start_real) — 403 forbidden_remote_action 차단",
+                  st == 403 and r_sr.get("error") == "forbidden_remote_action", f"http={st}")
+            st, r_or, _ = rreq("/api/control", {"action": "once", "mode": "real", "confirm_real": True}, cookie=ack)
+            check("서버 모드 원격 admin 실전 1회 점검(once real) — 403 forbidden_remote_action 차단",
+                  st == 403 and r_or.get("error") == "forbidden_remote_action", f"http={st}")
+            st, r_res, _ = rreq("/api/control", {"action": "resume"}, cookie=ack)
+            check("서버 모드 원격 admin 킬스위치 재개(resume) — 403 forbidden_remote_action 차단",
+                  st == 403 and r_res.get("error") == "forbidden_remote_action", f"http={st}")
+            st, r_selr, _ = rreq("/api/control", {"action": "select_real", "confirm_real": True}, cookie=ack)
+            check("서버 모드 원격 admin 실전 화면 전환(select_real) — 403 live_trading_locked 차단",
+                  st == 403 and r_selr.get("live_trading_locked") is True, f"http={st}")
+            st, rfin, _ = rreq("/api/keys", cookie=ack)
+            reals = ((rfin.get("accounts") or {}).get("real") or {}).get("accounts") or []
+            check("실계좌 차단 시도 후에도 실계좌 계좌 목록 0개 — 저장되지 않음", len(reals) == 0, str(len(reals)))
     finally:
         proc.terminate()
         try:
