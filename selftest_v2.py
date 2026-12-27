@@ -559,35 +559,32 @@ def unit_ws():
             hello = ws_client.encode_ws_frame("안녕-서버", mask=False)
             conn.sendall(hello[:3]); time.sleep(0.05); conn.sendall(hello[3:])
             conn.sendall(ws_client.encode_ws_frame(b"ping-payload", opcode=0x9, mask=False))
-            # 클라이언트가 보낸 구독 프레임(마스킹) 읽기
-            rest = buf.split(b"\r\n\r\n", 1)[1]
-            data = rest
-            while True:
+            # 클라이언트가 보낸 구독(0x1)·자동 퐁(0xA) 프레임을 같은 버퍼에서 이어 읽는다.
+            # 구독 프레임을 보자마자 break 하면, 서버 스레드가 늦게 깨어나 구독과 퐁이 한 recv 에
+            # 함께 들어온 순간 버퍼에 남은 퐁 바이트를 버려 간헐 실패([1])한다(#2364).
+            # 두 opcode 가 모두 보일 때까지 남은 바이트를 버리지 않고 이어 읽는다.
+            data = buf.split(b"\r\n\r\n", 1)[1]
+            seen_ops = set()
+            deadline = time.time() + 3.0
+            while (0x1 not in seen_ops or 0xA not in seen_ops) and time.time() < deadline:
                 fr = ws_client.decode_ws_frame(data) if data else None
-                if fr:
+                if fr is not None:
                     data = data[fr["consumed"]:]
+                    seen_ops.add(fr["opcode"])
                     server_seen["frames"].append({"opcode": fr["opcode"], "masked": fr["masked"],
                                                   "text": fr["payload"].decode("utf-8", "replace")})
-                    if fr["opcode"] == 0x1:
-                        break
                     continue
-                chunk = conn.recv(4096)
+                remain = deadline - time.time()
+                if remain <= 0:
+                    break
+                conn.settimeout(min(1.0, remain))
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    continue
                 if not chunk:
                     break
                 data += chunk
-            # 클라이언트 pong 확인 받기
-            time.sleep(0.15)
-            try:
-                conn.settimeout(1.0)
-                more = conn.recv(4096)
-                if more:
-                    fr = ws_client.decode_ws_frame(more)
-                    while fr is None:
-                        more += conn.recv(4096)
-                        fr = ws_client.decode_ws_frame(more)
-                    server_seen["frames"].append({"opcode": fr["opcode"], "masked": fr["masked"], "text": ""})
-            except Exception:
-                pass
             time.sleep(1.4)          # 클라이언트 타임아웃 확인용으로 연결 유지
             conn.close()
         except Exception as e:
