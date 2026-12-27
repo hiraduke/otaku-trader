@@ -470,7 +470,7 @@ res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
 | 보유 | `positions.position_id` · `positions.initial_qty` 컬럼(자동 마이그레이션). 부분 매도(`fill_sell`)·재시작·권리 재계산은 같은 값을 유지한다. 값이 없는 구 보유(수동 매수·구 DB)는 매도 판정 전에 `_ensure_position_id()` 가 방어적으로 발급·저장하고 로그 1줄을 남긴다. |
 | 매도 | `resolve_exit_orders(..., position_id=pid)` · `release_exit_order(..., position_id=pid)` · `send_sell(..., position_id=pid)` 에 항상 전달한다(누락 시 `send_sell` 이 보유에서 보완·로그). |
 | 전량 매도 뒤 재매수 | `status=CLOSED` 뒤 다시 진입하면 `seq+1` 의 **새 position_id** — 같은 날 같은 `run_once` 손절·익절 규칙이 새 보유분에서 정상 발동한다(`#1614` 계약을 엔진에서 실제 호출). |
-| 부분 체결 | `sync_live` 가 잔고 수량 감소(부분 체결)를 반영하고 잔량이 남으면 그 보유 사이클의 매도 가드 키만 풀어(`release_position_exits(guard, pid)`) 남은 수량을 같은 규칙으로 다시 매도한다 (`#1566 ④` — 가드가 손절을 막지 않음). |
+| 부분 체결·전량 체결 | `pending` 에 4슬롯 매도 주문의 주문 수량(`qty`)과 그 주문의 가드 키(`exec_key` · `order_key` · `cycle_key`)·누적 체결 수량(`filled_qty`)을 기록한다. `sync_live` 는 **체결 수량 ≥ 주문 수량(전량 체결)** 이면 pending 만 정리하고 가드 키는 풀지 않아(분할 익절 전량 체결 뒤 남은 보유로 같은 키 재실행 차단) **체결 수량 < 주문 수량(부분 체결)** 이고 원주문 종료(취소·만료)가 확인된 경우에만 **그 주문의 키만** 해제한다(`#1790` · `#1797`). 원주문 종료 확인 전에는 pending·가드를 그대로 둠으로 원주문이 살아 있는 동안 재주문을 막는다. 0주 체결로 취소·만료되는 경우에도 그 주문의 키만 해제해 다음 회차 손절·익절 재평가를 허용한다(`#1803`). |
 
 - `initial_qty`(보유 사이클에서 매수한 누적 수량 — 진입 + 추가매수)는 이 PR에서 이 정의로 기록한다. 값이 없으면 `resolve_exit_orders` 에 현재 보유 수량을 넘긴다.
 - `positions`·`pending` 테이블에 `position_id`(와 `initial_qty`) 컬럼을 추가한다 — 기존 DB 는 `Store._migrate()` 가 `ALTER TABLE` 로 채운다. 구 호출부(대시보드 수동 매매 등)가 값을 안 넘기면 `save_position` 이 OPEN 보유의 기존 값을 보존한다.
@@ -502,4 +502,15 @@ res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
 - **매수 슬롯 보유 중 추가매수(1차/2차/3차 분할 진입) 미연결**: 현재 4슬롯 buy 는 신규 진입만 담당한다(보유·미체결 종목은 기존 `try_rule_entries` 와 같이 건너뜀). 같은 회차에 여러 매수식이 발동하면 `ratio_pct` 로 예산을 나눠 함께 주문한다.
 - **`initial_qty` 정의**: 보유 사이클 누적 매수 수량(진입 + 추가매수). 대시보드 수동 매수는 이 값을 갱신하지 않는다.
 - **프리셋 카드 연계(벼리 과장 PR)**: 프리셋 카드가 `strategies[].rule_slots` 로 저장되면 이 엔진이 그대로 평가한다. `enabled=false`(꺼짐) 카드·꺼진 식(`enabled=false`)·빈 슬롯(`[]`)은 평가·주문하지 않는다(null·미확인 값은 주문 없음). 시황 `market_regime_policy` 의 `buy_allowed` 게이팅은 이번 PR에서 연결하지 않았다.
-- **테스트**: `selftest_four_slot.py` `[14]` (30항목) · `selftest_v2.py` `[U9]` (10항목, CI 실행). 실전 게이트 잠금 유지(`allow_real_nxt=False` · REAL 4슬롯 미실행) 확인 포함.
+- **테스트**: `selftest_four_slot.py` `[14]` (40항목) · `selftest_v2.py` `[U9]` (13항목, CI 실행). 실전 게이트 잠금 유지(`allow_real_nxt=False` · REAL 4슬롯 미실행) 확인 포함.
+
+### 17-5. 분할 익절 반복 실행·원주문 잔존 버그 수정 — `#1790` · `#1797` · `#1803`
+
+부이 사원 `#1790` 검수에서 `sync_live` 가 부분 체결(`delta > 0`, 잔량 있음)만 보면 그 보유 사이클의 매도 가드 키를 전부 풀어(`release_position_exits`), **50% 분할 익절이 정상 전량 체결돼도 `run_once` 키까지 풀려 다음 회차에 남은 수량의 50%를 또 팔 수 있는 문제**가 확인됐다. 같은 잘못으로 진짜 부분 체결일 때는 pending 이 먼저 지워져 원주문이 살아 있는 채로 재주문될 수 있었다.
+
+- **`pending` 기록**: 4슬롯 매도 주문은 `send_sell(..., guard_keys=...)` → `pending` 에 주문 수량(`qty`) · 그 주문의 가드 키(`exec_key` · `order_key` · `cycle_key`) · 누적 체결 수량(`filled_qty`)을 남긴다(구 DB 는 `Store._migrate()` 가 `ALTER TABLE`).
+- **`sync_live` 대조** `_reconcile_slot_exit_order()`: 잔고 감소를 `pending.filled_qty` 에 누적하고 주문 수량과 비교한다.
+  - **전량 체결(`filled ≥ qty`)**: pending 만 정리(`orders.status = FILLED`)하고 가드 키는 **풀지 않는다** — 분할 익절 전량 체결 뒤 남은 보유로 같은 `run_once` 키가 재실행되지 않는다.
+  - **부분 체결(`0 < filled < qty`)**: 원주문 종료 확인(`_confirm_slot_exit_order_ended`: 로컬 종료 상태 · 전일 만료 · 전량 체결 확인 · 남은 미체결 수량 `cancel_order` 접수)이 된 경우에만 pending 을 지우고 **그 주문의 키만**(`guard.unmark`) 해제한다. 종료가 확인되지 않으면 pending·가드를 유지해 원주문이 살아 있는 동안 재주문을 막고 다음 동기화에 다시 시도한다.
+  - **0주 체결 취소·만료**: `expire_pending()` 이 4슬롯 매도 pending 도 같은 정책(전일 만료 · 30분 타임아웃 · 15:20 강제 취소)으로 정리하고, 원주문 종료가 확인되면(0주 체결이라도) 그 주문의 키만 해제해 다음 회차 손절·익절이 다시 평가·주문되게 한다. 전량 체결 종료 키는 유지한다.
+- **회귀 테스트**(`selftest_four_slot.py` `[14]` · `selftest_v2.py` `[U9]`): ① 50% 분할 익절 전량 체결 뒤 다음 회차 0건 ② 일부 체결·원주문 잔존 중 다음 회차 0건 ③ 매도 0주 체결 취소·만료 뒤 다음 회차 손절 주문 1건 정상 발동 ④(+) 부분 체결 후 원주문 종료 확인 시 그 주문 키만 해제되어 잔량 재매도 허용.

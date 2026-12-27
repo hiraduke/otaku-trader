@@ -1600,6 +1600,7 @@ class _EngineFakeApi:
         self.holdings = holdings or []
         self.cash = cash
         self.order_ok = order_ok
+        self.cancel_ok = True
         self.order_calls = []
         self.cancel_calls = []
         self.odno = 100
@@ -1613,6 +1614,8 @@ class _EngineFakeApi:
 
     def cancel_order(self, code, odno, qty=0, ord_orgno=""):
         self.cancel_calls.append((code, odno, qty, ord_orgno))
+        if not self.cancel_ok:
+            return {"ok": False, "msg_cd": "APBK0918", "msg1": "원주문 미체결 잔존", "odno": ""}
         return {"ok": True, "msg_cd": "", "msg1": "", "odno": odno}
 
     def order_cash(self, side, code, qty, px, dvsn="00"):
@@ -1872,6 +1875,177 @@ def t14_엔진연결():
               len(bl.api.order_calls) == 4 and bl.api.order_calls[-1][:3] == ("sell", C, 40)
               and bl.store.get_position(C).get("position_id") == f"pos-{bl.td()}-{C}-1",
               str(bl.api.order_calls))
+
+        # ---- C-2) #1790 회귀 — 분할 익절 전량 체결 뒤 재실행 차단 · 부분 체결·원주문 잔존 중 중복 매도 차단
+        # ① 50% 분할 익절 주문 '전량 체결' 뒤 다음 회차 0건 (남은 보유 50%가 있어도 동일 키 재실행 차단)
+        q_up2 = {"price": 10000, "open": 9900, "high": 10100, "low": 9800, "volume": 5000}
+        q_tp2 = {"price": 11000, "open": 10800, "high": 11100, "low": 10700, "volume": 5000}
+        bf = new_bot("live_full", _engine_card(), mode="LIVE")
+        bf.api = _EngineFakeApi()
+        bf.nxt_gate_ok = lambda code: True
+        sig_bf = bf.eval_four_slot_signals({C: q_up2})
+        bf.try_four_slot_entries({C: q_up2}, sig_bf["buy"])
+        bf.api.holdings = [{"code": C, "name": "해성", "qty": 100, "avg_price": 10000, "price": 10000}]
+        bf.sync_live()
+        bf_td = bf.td()
+        bf_pid = f"pos-{bf_td}-{C}-1"
+        sig_bf_tp = bf.eval_four_slot_signals({C: q_tp2})
+        bf.try_four_slot_exits({C: q_tp2}, sig_bf_tp["exit"])
+        bf_sell_odno = str(bf.api.odno)
+        pend_bf = bf.store.pending()
+        check("#1790① 준비: LIVE 50% 분할 익절 주문 — pending 에 주문 수량(50)·execution_key·주문/사이클 키 기록",
+              len(bf.api.order_calls) == 2 and bf.api.order_calls[-1][:3] == ("sell", C, 50)
+              and len(pend_bf) == 1 and int(pend_bf[0]["qty"]) == 50
+              and pend_bf[0].get("exec_key") == f"{bf_td}:{C}:slot_card:take_profit:tp_1:pos:{bf_pid}"
+              and str(pend_bf[0].get("order_key") or "").endswith(f":pos:{bf_pid}:take_profit:tp_1")
+              and str(pend_bf[0].get("cycle_key") or "").endswith(f":pos:{bf_pid}"),
+              str(pend_bf))
+        bf.api.holdings = [{"code": C, "name": "해성", "qty": 50, "avg_price": 10000, "price": 11000}]
+        bf.sync_live()                                  # 50주 전량 체결 — 잔고 100 → 50
+        meta_bf = json.loads(bf.store.get_meta(rs.execution_meta_key(bf_td, C)) or "{}").get("done", [])
+        check("#1790① 50% 분할 익절 '전량 체결' 뒤 — pending 정리·주문 FILLED · run_once 가드 키는 해제하지 않음",
+              bf.store.pending() == [] and bf.api.cancel_calls == []
+              and bf.store.get_order_status(bf_sell_odno) == "FILLED"
+              and f"{bf_td}:{C}:slot_card:take_profit:tp_1:pos:{bf_pid}" in meta_bf,
+              f"meta={meta_bf}")
+        bf.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:01:00")
+        sig_bf_tp2 = bf.eval_four_slot_signals({C: q_tp2})
+        bf.try_four_slot_exits({C: q_tp2}, sig_bf_tp2["exit"])
+        check("#1790① 50% 분할 익절 전량 체결 뒤 다음 회차 주문 0건 — 남은 보유 50%가 있어도 동일 키 재실행 차단",
+              len(sig_bf_tp2["exit"]) == 1 and len(bf.api.order_calls) == 2
+              and int(bf.store.get_position(C)["qty"]) == 50 and bf.store.pending() == [],
+              f"calls={bf.api.order_calls}")
+
+        # ② 일부 체결(20/50)·원주문 잔존(종료 미확인) 중 다음 회차 0건
+        bp = new_bot("live_partial_hold", _engine_card(), mode="LIVE")
+        bp.api = _EngineFakeApi()
+        bp.api.cancel_ok = False                        # 취소 거절 = 원주문 종료 미확인(아직 살아 있음)
+        bp.nxt_gate_ok = lambda code: True
+        sig_bp = bp.eval_four_slot_signals({C: q_up2})
+        bp.try_four_slot_entries({C: q_up2}, sig_bp["buy"])
+        bp.api.holdings = [{"code": C, "name": "해성", "qty": 100, "avg_price": 10000, "price": 10000}]
+        bp.sync_live()
+        bp_td = bp.td()
+        bp_pid = f"pos-{bp_td}-{C}-1"
+        sig_bp_tp = bp.eval_four_slot_signals({C: q_tp2})
+        bp.try_four_slot_exits({C: q_tp2}, sig_bp_tp["exit"])       # 50주 매도 주문
+        bp.api.holdings = [{"code": C, "name": "해성", "qty": 80, "avg_price": 10000, "price": 11000}]
+        bp.sync_live()                                  # 20주만 부분 체결 · 원주문 종료 미확인
+        pend_bp = bp.store.pending()
+        meta_bp = json.loads(bp.store.get_meta(rs.execution_meta_key(bp_td, C)) or "{}").get("done", [])
+        check("#1790② 일부 체결(20/50)·원주문 종료 미확인 — pending 유지(체결 20주 누적) · 이 주문 가드 키 유지",
+              len(pend_bp) == 1 and int(pend_bp[0]["filled_qty"]) == 20
+              and pend_bp[0].get("exec_key") == f"{bp_td}:{C}:slot_card:take_profit:tp_1:pos:{bp_pid}"
+              and f"{bp_td}:{C}:slot_card:take_profit:tp_1:pos:{bp_pid}" in meta_bp
+              and len(bp.api.cancel_calls) == 1 and bp.api.cancel_calls[0][2] == 30,
+              f"pend={pend_bp} cancel={bp.api.cancel_calls}")
+        bp.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:01:00")
+        sig_bp_tp2 = bp.eval_four_slot_signals({C: q_tp2})
+        bp.try_four_slot_exits({C: q_tp2}, sig_bp_tp2["exit"])
+        check("#1790② 일부 체결·원주문 잔존 중 다음 회차 매도 주문 0건 — pending·가드 유지로 중복 매도 차단",
+              len(bp.api.order_calls) == 2 and len(bp.store.pending()) == 1
+              and int(bp.store.get_position(C)["qty"]) == 80,
+              f"calls={bp.api.order_calls}")
+
+        # ③ (+) 일부 체결 뒤 원주문 종료 확인(잔량 취소 접수) — 그 주문의 키만 해제 · 다른 키는 유지 · 잔량 재매도 허용
+        brl = new_bot("live_partial_cancel", _engine_card(), mode="LIVE")
+        brl.api = _EngineFakeApi()
+        brl.nxt_gate_ok = lambda code: True
+        sig_brl = brl.eval_four_slot_signals({C: q_up2})
+        brl.try_four_slot_entries({C: q_up2}, sig_brl["buy"])
+        brl.api.holdings = [{"code": C, "name": "해성", "qty": 100, "avg_price": 10000, "price": 10000}]
+        brl.sync_live()
+        brl_td = brl.td()
+        brl_pid = f"pos-{brl_td}-{C}-1"
+        g_pre = brl._load_slot_guard(brl_td, C)
+        other_key = rs.execution_key(brl_td, C, "slot_card", "stop_loss", "sl_1", brl_pid)
+        g_pre.mark(other_key)                           # 다른 규칙(손절) 키 — 이 주문의 키가 아니므로 유지돼야 함
+        brl._save_slot_guard(brl_td, C, g_pre)
+        sig_brl_tp = brl.eval_four_slot_signals({C: q_tp2})
+        brl.try_four_slot_exits({C: q_tp2}, sig_brl_tp["exit"])
+        brl_sell_odno = str(brl.api.odno)
+        brl.api.holdings = [{"code": C, "name": "해성", "qty": 80, "avg_price": 10000, "price": 11000}]
+        brl.sync_live()                                 # 20주 체결 · 잔량 30주 취소 접수(원주문 종료 확인)
+        meta_brl = json.loads(brl.store.get_meta(rs.execution_meta_key(brl_td, C)) or "{}").get("done", [])
+        check("#1790-보너스(+) 일부 체결·원주문 종료 확인 — pending 정리 · 이 주문의 키만 해제(다른 규칙 키·매수 키 유지)",
+              brl.store.pending() == [] and len(brl.api.cancel_calls) == 1
+              and brl.api.cancel_calls[0][:3] == (C, brl_sell_odno, 30)
+              and brl.store.get_order_status(brl_sell_odno) == "CANCELED"
+              and other_key in meta_brl
+              and f"{brl_td}:{C}:slot_card:buy:buy_1:pos:{brl_pid}" in meta_brl
+              and f"{brl_td}:{C}:slot_card:take_profit:tp_1:pos:{brl_pid}" not in meta_brl,
+              f"meta={meta_brl} cancel={brl.api.cancel_calls}")
+        brl.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:01:00")
+        sig_brl_tp2 = brl.eval_four_slot_signals({C: q_tp2})
+        brl.try_four_slot_exits({C: q_tp2}, sig_brl_tp2["exit"])
+        check("#1790-보너스(+) 원주문 종료 뒤 다음 회차 — 남은 80주에서 익절 50%(40주)만 잔량 재매도 허용",
+              len(brl.api.order_calls) == 3 and brl.api.order_calls[-1][:3] == ("sell", C, 40)
+              and brl.store.get_position(C).get("position_id") == brl_pid,
+              str(brl.api.order_calls))
+
+        # ③ 매도 0주 체결로 주문이 취소·만료돼도 그 주문의 손절 가드 키만 해제 → 다음 회차 손절 주문 1건 (부이 사원 #1803)
+        q_low = {"price": 9000, "open": 9100, "high": 9150, "low": 8900, "volume": 5000}
+        bc = new_bot("live_zero_cancel", _engine_card(), mode="LIVE")
+        bc.api = _EngineFakeApi()
+        bc.nxt_gate_ok = lambda code: True
+        sig_bc = bc.eval_four_slot_signals({C: q_up2})
+        bc.try_four_slot_entries({C: q_up2}, sig_bc["buy"])
+        bc.api.holdings = [{"code": C, "name": "해성", "qty": 99, "avg_price": 10000, "price": 10000}]
+        bc.sync_live()
+        bc_td = bc.td()
+        bc_pid = f"pos-{bc_td}-{C}-1"
+        sig_bc_sl = bc.eval_four_slot_signals({C: q_low})
+        bc.try_four_slot_exits({C: q_low}, sig_bc_sl["exit"])        # 손절 100% = 99주 매도 주문
+        bc_sell_odno = str(bc.api.odno)
+        meta_bc = json.loads(bc.store.get_meta(rs.execution_meta_key(bc_td, C)) or "{}").get("done", [])
+        check("#1803③ 준비: LIVE 손절 매도 주문(0주 체결) — pending 에 손절 가드 키 기록",
+              bc.api.order_calls[-1][:3] == ("sell", C, 99) and len(bc.store.pending()) == 1
+              and bc.store.pending()[0].get("exec_key") == f"{bc_td}:{C}:slot_card:stop_loss:sl_1:pos:{bc_pid}"
+              and f"{bc_td}:{C}:slot_card:stop_loss:sl_1:pos:{bc_pid}" in meta_bc,
+              f"{bc.store.pending()} {meta_bc}")
+        bc.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:31:00")        # 30분 초과 미체결
+        bc.expire_pending()                              # 0주 체결 취소 — 원주문 종료 확인
+        meta_bc2 = json.loads(bc.store.get_meta(rs.execution_meta_key(bc_td, C)) or "{}").get("done", [])
+        check("#1803③ 매도 0주 체결 취소 — pending 정리·주문 CANCELED · 이 주문의 손절 가드 키만 해제(매수 키 유지)",
+              bc.store.pending() == [] and bc.store.get_order_status(bc_sell_odno) == "CANCELED"
+              and len(bc.api.cancel_calls) == 1 and bc.api.cancel_calls[0][:2] == (C, bc_sell_odno)
+              and f"{bc_td}:{C}:slot_card:stop_loss:sl_1:pos:{bc_pid}" not in meta_bc2
+              and f"{bc_td}:{C}:slot_card:buy:buy_1:pos:{bc_pid}" in meta_bc2,
+              f"meta={meta_bc2} cancel={bc.api.cancel_calls}")
+        bc.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:32:00")
+        sig_bc_sl2 = bc.eval_four_slot_signals({C: q_low})
+        n_bc = len(bc.api.order_calls)
+        bc.try_four_slot_exits({C: q_low}, sig_bc_sl2["exit"])
+        check("#1803③ 매도 0주 취소 뒤 다음 회차 — 손절 주문 1건 정상 발동(같은 수량 99주)",
+              len(bc.api.order_calls) == n_bc + 1 and bc.api.order_calls[-1][:3] == ("sell", C, 99)
+              and len(bc.store.pending()) == 1,
+              str(bc.api.order_calls))
+
+        # ③-2 매도 0주 '만료' 경로 — 전일 pending 만료 정리로 이 주문의 손절 키 해제 → 다음 회차 손절 주문 1건
+        be = new_bot("live_zero_expire", _engine_card(), mode="LIVE")
+        be.api = _EngineFakeApi()
+        be.nxt_gate_ok = lambda code: True
+        sig_be = be.eval_four_slot_signals({C: q_up2})
+        be.try_four_slot_entries({C: q_up2}, sig_be["buy"])
+        be.api.holdings = [{"code": C, "name": "해성", "qty": 99, "avg_price": 10000, "price": 10000}]
+        be.sync_live()
+        be_td = be.td()
+        be_pid = f"pos-{be_td}-{C}-1"
+        sig_be_sl = be.eval_four_slot_signals({C: q_low})
+        be.try_four_slot_exits({C: q_low}, sig_be_sl["exit"])
+        be.store.conn.execute("UPDATE pending SET trade_date=? WHERE side='sell'", ("20261227",))
+        be.store.conn.commit()
+        be.expire_pending()                              # 전일 미체결 만료 정리 (0주 체결)
+        meta_be = json.loads(be.store.get_meta(rs.execution_meta_key(be_td, C)) or "{}").get("done", [])
+        be.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:02:00")
+        sig_be_sl2 = be.eval_four_slot_signals({C: q_low})
+        n_be = len(be.api.order_calls)
+        be.try_four_slot_exits({C: q_low}, sig_be_sl2["exit"])
+        check("#1803③-2 매도 0주 '만료' 경로 — 전일 pending 만료로 손절 키 해제 · 다음 회차 손절 주문 1건",
+              len(be.store.pending()) == 1 and be.api.cancel_calls == []
+              and f"{be_td}:{C}:slot_card:stop_loss:sl_1:pos:{be_pid}" not in meta_be
+              and len(be.api.order_calls) == n_be + 1 and be.api.order_calls[-1][:3] == ("sell", C, 99),
+              f"meta={meta_be} calls={be.api.order_calls}")
 
         # ---- D) 안전 경계 — REAL 미연결 · 실전 게이트 잠금 유지 · 기존 비-4슬롯 회귀 없음
         br = new_bot("real", _engine_card(), mode="REAL")

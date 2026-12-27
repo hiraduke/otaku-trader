@@ -2100,11 +2100,17 @@ def unit_four_slot_engine():
         def __init__(self):
             self.holdings, self.cash, self.order_ok = [], 5_000_000, True
             self.order_calls, self.odno = [], 100
+            self.cancel_ok, self.cancel_calls = True, []
         def balance(self):
             return {"holdings": [dict(h) for h in self.holdings], "cash": self.cash,
                     "stock_value": 0, "total_value": self.cash, "pnl_amount": 0}
         def daily_fills(self, *a, **k):
             return []
+        def cancel_order(self, code, odno, qty=0, ord_orgno=""):
+            self.cancel_calls.append((code, odno, qty, ord_orgno))
+            if not self.cancel_ok:
+                return {"ok": False, "msg_cd": "APBK0918", "msg1": "원주문 미체결 잔존", "odno": ""}
+            return {"ok": True, "msg_cd": "", "msg1": "", "odno": odno}
         def order_cash(self, side, code, qty, px, dvsn="00"):
             self.order_calls.append((side, code, qty, px, dvsn))
             if not self.order_ok:
@@ -2195,6 +2201,65 @@ def unit_four_slot_engine():
                                                        ("sell", C_, 99), ("sell", C_, 40)]
               and bl.store.get_position(C_).get("position_id") == f"pos-{bl.td()}-{C_}-1",
               str(bl.api.order_calls))
+        # #1790 회귀 — ① 50% 분할 익절 전량 체결 뒤 다음 회차 0건 · ② 일부 체결·원주문 잔존 중 0건 · ③ 매도 0주 취소 뒤 손절 1건
+        q_tpb = {"price": 11000, "open": 10800, "high": 11100, "low": 10700, "volume": 5000}
+        bfl = new_bot("live_full", card, mode="LIVE")
+        bfl.api = _FakeApi()
+        bfl.nxt_gate_ok = lambda code: True
+        sl_f = bfl.eval_four_slot_signals({C_: q_l})
+        bfl.try_four_slot_entries({C_: q_l}, sl_f["buy"])
+        bfl.api.holdings = [{"code": C_, "name": "해성", "qty": 100, "avg_price": 10000, "price": 10000}]
+        bfl.sync_live()
+        sd_tp = bfl.eval_four_slot_signals({C_: q_tpb})
+        bfl.try_four_slot_exits({C_: q_tpb}, sd_tp["exit"])
+        bfl.api.holdings = [{"code": C_, "name": "해성", "qty": 50, "avg_price": 10000, "price": 11000}]
+        bfl.sync_live()
+        bfl.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:01:00")
+        sd_tp2 = bfl.eval_four_slot_signals({C_: q_tpb})
+        bfl.try_four_slot_exits({C_: q_tpb}, sd_tp2["exit"])
+        check("#1790① 50% 분할 익절 전량 체결 뒤 다음 회차 0건 — 남은 50% 보유에도 같은 키 재실행 차단",
+              [c[:3] for c in bfl.api.order_calls] == [("buy", C_, 100), ("sell", C_, 50)]
+              and bfl.api.cancel_calls == [] and bfl.store.pending() == []
+              and int(bfl.store.get_position(C_)["qty"]) == 50, str(bfl.api.order_calls))
+        bph = new_bot("live_hold", card, mode="LIVE")
+        bph.api = _FakeApi()
+        bph.api.cancel_ok = False
+        bph.nxt_gate_ok = lambda code: True
+        sl_h = bph.eval_four_slot_signals({C_: q_l})
+        bph.try_four_slot_entries({C_: q_l}, sl_h["buy"])
+        bph.api.holdings = [{"code": C_, "name": "해성", "qty": 100, "avg_price": 10000, "price": 10000}]
+        bph.sync_live()
+        sd_h = bph.eval_four_slot_signals({C_: q_tpb})
+        bph.try_four_slot_exits({C_: q_tpb}, sd_h["exit"])
+        bph.api.holdings = [{"code": C_, "name": "해성", "qty": 80, "avg_price": 10000, "price": 11000}]
+        bph.sync_live()
+        bph.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:01:00")
+        sd_h2 = bph.eval_four_slot_signals({C_: q_tpb})
+        bph.try_four_slot_exits({C_: q_tpb}, sd_h2["exit"])
+        check("#1790② 일부 체결(20/50)·원주문 잔존 중 다음 회차 0건 — pending·가드 유지로 중복 매도 차단",
+              [c[:3] for c in bph.api.order_calls] == [("buy", C_, 100), ("sell", C_, 50)]
+              and len(bph.store.pending()) == 1
+              and int(bph.store.pending()[0]["filled_qty"]) == 20
+              and int(bph.store.get_position(C_)["qty"]) == 80, str(bph.api.order_calls))
+        bzc = new_bot("live_zero", card, mode="LIVE")
+        bzc.api = _FakeApi()
+        bzc.nxt_gate_ok = lambda code: True
+        sl_z = bzc.eval_four_slot_signals({C_: q_l})
+        bzc.try_four_slot_entries({C_: q_l}, sl_z["buy"])
+        bzc.api.holdings = [{"code": C_, "name": "해성", "qty": 99, "avg_price": 10000, "price": 10000}]
+        bzc.sync_live()
+        sd_z = bzc.eval_four_slot_signals({C_: q_ld})
+        bzc.try_four_slot_exits({C_: q_ld}, sd_z["exit"])
+        bzc.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:31:00")
+        bzc.expire_pending()
+        bzc.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:32:00")
+        sd_z2 = bzc.eval_four_slot_signals({C_: q_ld})
+        bzc.try_four_slot_exits({C_: q_ld}, sd_z2["exit"])
+        check("#1803③ 매도 0주 체결 취소 뒤 다음 회차 손절 주문 1건 정상 발동",
+              [c[:3] for c in bzc.api.order_calls] == [("buy", C_, 100), ("sell", C_, 99),
+                                                       ("sell", C_, 99)]
+              and len(bzc.api.cancel_calls) == 1 and len(bzc.store.pending()) == 1,
+              str(bzc.api.order_calls))
         # REAL 미실행 · 기존 비-4슬롯 카드 회귀 없음 · 전략 0개 안전
         br = new_bot("real", card, mode="REAL")
         check("실전(REAL) 모드 — 4슬롯 엔진 미실행(모의 전용) · allow_real_nxt 잠금 유지",

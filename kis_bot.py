@@ -1649,7 +1649,8 @@ CREATE TABLE IF NOT EXISTS fills (
     reason TEXT, odno TEXT, mode TEXT);
 CREATE TABLE IF NOT EXISTS pending (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, side TEXT,
-    qty INTEGER, expect_price REAL, odno TEXT, note TEXT, ord_orgno TEXT, position_id TEXT);
+    qty INTEGER, expect_price REAL, odno TEXT, note TEXT, ord_orgno TEXT, position_id TEXT,
+    exec_key TEXT, order_key TEXT, cycle_key TEXT, filled_qty INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS corp_action_hold (
     code TEXT PRIMARY KEY, name TEXT, status TEXT, hold_date TEXT,
     base_avg REAL, base_qty INTEGER, base_close REAL, gap_pct REAL, reason TEXT,
@@ -1686,7 +1687,9 @@ class Store:
                     pass
         try:
             pcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(pending)")}
-            for name, decl in (("trade_date", "TEXT"), ("ord_orgno", "TEXT"), ("position_id", "TEXT")):
+            for name, decl in (("trade_date", "TEXT"), ("ord_orgno", "TEXT"), ("position_id", "TEXT"),
+                               ("exec_key", "TEXT"), ("order_key", "TEXT"), ("cycle_key", "TEXT"),
+                               ("filled_qty", "INTEGER DEFAULT 0")):
                 if name not in pcols:
                     self.conn.execute(f"ALTER TABLE pending ADD COLUMN {name} {decl}")
         except sqlite3.Error:
@@ -1905,10 +1908,32 @@ class Store:
         kw.setdefault("trade_date", "")
         kw.setdefault("ord_orgno", "")
         kw.setdefault("position_id", "")
+        kw.setdefault("exec_key", "")
+        kw.setdefault("order_key", "")
+        kw.setdefault("cycle_key", "")
+        kw.setdefault("filled_qty", 0)
         self.conn.execute(
-            "INSERT INTO pending(ts,trade_date,code,side,qty,expect_price,odno,note,ord_orgno,position_id) "
-            "VALUES(:ts,:trade_date,:code,:side,:qty,:expect_price,:odno,:note,:ord_orgno,:position_id)", kw)
+            "INSERT INTO pending(ts,trade_date,code,side,qty,expect_price,odno,note,ord_orgno,position_id,"
+            "exec_key,order_key,cycle_key,filled_qty) "
+            "VALUES(:ts,:trade_date,:code,:side,:qty,:expect_price,:odno,:note,:ord_orgno,:position_id,"
+            ":exec_key,:order_key,:cycle_key,:filled_qty)", kw)
         self.conn.commit()
+
+    def set_pending_filled(self, pend_id, filled_qty):
+        """pending(매도) 1건의 누적 체결 수량을 기록한다 (#1790 — 부분 체결 대조)."""
+        if pend_id is None:
+            return
+        self.conn.execute("UPDATE pending SET filled_qty=? WHERE id=?",
+                          (max(0, int(filled_qty or 0)), int(pend_id)))
+        self.conn.commit()
+
+    def get_order_status(self, odno):
+        """orders 테이블의 주문 상태(SENT·CANCELED·EXPIRED·FILLED …) — 없으면 빈 문자열."""
+        if not odno:
+            return ""
+        r = self.conn.execute("SELECT status FROM orders WHERE odno=? ORDER BY id DESC LIMIT 1",
+                              (str(odno),)).fetchone()
+        return str(r["status"] or "") if r else ""
 
     def set_order_status(self, odno, status):
         if not odno:
@@ -3421,7 +3446,10 @@ class Bot:
             for o in orders:
                 reason = (f"4슬롯 {rule_slots.SLOT_LABELS.get(o['slot'], o['slot'])}[{o['name']}]"
                           f" · {sg.get('strategy') or ''}")
-                ok = self.send_sell(code, name, int(o["qty"]), px, reason, position_id=pid)
+                ok = self.send_sell(code, name, int(o["qty"]), px, reason, position_id=pid,
+                                    guard_keys={"exec_key": o.get("exec_key") or "",
+                                                "order_key": o.get("order_key") or "",
+                                                "cycle_key": o.get("cycle_key") or ""})
                 if ok:
                     self.log(f"  ▼ 4슬롯 매도 — {code} {name} {o['qty']}주 · {reason} · 보유 사이클 {pid}")
                     continue
@@ -3438,23 +3466,137 @@ class Bot:
                     self.log(f"  ! 4슬롯 매도 응답 불확실({status or 'error'}) — 재주문 방지를 위해 가드 유지 "
                              f"{code} ({o['slot']}/{o['rule_id']})")
 
-    def _release_slot_exits_for_remaining(self, td, p):
-        """부분 체결로 매도 주문이 정리됐는데 잔량이 남았으면 그 보유 사이클(position_id)의
-        매도 가드 키를 풀어 남은 수량을 다시 매도할 수 있게 한다 (#1566 ④ · #1697)."""
-        if rule_slots is None or not isinstance(p, dict):
+    def _slot_exit_guard_keys_of_pending(self, ps):
+        """pending 행에 기록된 4슬롯 매도 주문 1건의 가드 키 목록(execution_key·주문 키·사이클 키).
+
+        비어 있으면 4슬롯 매도 주문이 아니다(기존·수동 매도 — 종전 sync_live 동작을 그대로 둔다).
+        """
+        if not isinstance(ps, dict):
             return []
-        pid = rule_slots.position_id_of(p)
-        if not pid:
+        out = []
+        for col in ("exec_key", "order_key", "cycle_key"):
+            k = str(ps.get(col) or "").strip()
+            if k and k not in out:
+                out.append(k)
+        return out
+
+    def _close_slot_exit_pending(self, td, ps, status, why):
+        """4슬롯 매도 pending 1건을 종료 상태(CANCELED·EXPIRED·FILLED)로 정리한다 (#1790 · 부이 사원 #1803).
+
+        · 전량 체결(FILLED)이거나 체결 수량 >= 주문 수량이면 가드 키는 풀지 않는다(재실행 차단).
+        · 0주 체결·부분 체결로 원주문이 취소·만료되면 **그 주문의 키(exec_key · order_key · cycle_key)만**
+          해제해 다음 회차에 같은 손절·익절 규칙이 다시 평가·주문될 수 있게 한다.
+        반환: 해제한 키 목록.
+        """
+        if not isinstance(ps, dict):
             return []
-        guard = self._load_slot_guard(td, p["code"])
-        if guard is None or not len(guard):
+        code = str(ps.get("code") or "")
+        odno = str(ps.get("odno") or "").strip()
+        ordered = int(ps.get("qty") or 0)
+        filled = int(ps.get("filled_qty") or 0)
+        if odno:
+            self.store.clear_pending_odno(odno)
+            self.store.set_order_status(odno, status)
+        else:
+            self.store.clear_pending(code, "sell")
+        keys = self._slot_exit_guard_keys_of_pending(ps)
+        if not keys:
             return []
-        released = rule_slots.release_position_exits(guard, pid)
+        if status == "FILLED" or (ordered > 0 and filled >= ordered):
+            return []                   # 전량 체결 종료 — 가드 유지
+        guard = self._load_slot_guard(td, code)
+        if guard is None:
+            return []
+        released = []
+        for k in keys:
+            if guard.unmark(k):
+                released.append(k)
         if released:
-            self._save_slot_guard(td, p["code"], guard)
-            self.log(f"  · 부분 체결 뒤 잔여 {int(p.get('qty') or 0)}주 재매도 가능하도록 매도 가드 해제 "
-                     f"{p['code']} (보유 사이클 {pid}, 키 {len(released)}개)")
+            self._save_slot_guard(td, code, guard)
+        self.log(f"  · 4슬롯 매도 주문 종료({why}) — 체결 {filled}/{ordered}주 · 이 주문 키 {len(released)}개만 해제 "
+                 f"{code} ({odno or '번호없음'})")
         return released
+
+    def _reconcile_slot_exit_order(self, td, code, ps, delta=0):
+        """4슬롯 매도 pending 1건의 체결 수량을 주문 수량과 대조해 pending·가드 키를 정리한다
+        (부이 사원 #1790 · 피클 본부장 #1797).
+
+        · 체결 수량 >= 주문 수량(전량 체결): 원주문 종료 — pending 만 지우고 가드 키는 **그대로 둔다**.
+          50% 분할 익절이 전량 체결된 뒤 남은 보유 50%로 같은 키(run_once)가 다시 실행되는 것을 막는다.
+        · 체결 수량 < 주문 수량(부분 체결): 원주문 종료(취소·만료)가 확인된 경우에만 pending 을 지우고
+          **그 주문의 키(exec_key · order_key · cycle_key)만** 해제해 잔량 재매도를 허용한다.
+          종료가 확인되지 않으면 pending·가드를 그대로 둬 원주문이 살아 있는 동안 중복 매도를 막는다.
+        반환: "filled" | "released" | "held" | "pending" | ""
+        """
+        if rule_slots is None or not isinstance(ps, dict):
+            return ""
+        keys = self._slot_exit_guard_keys_of_pending(ps)
+        if not keys:
+            return ""
+        odno = str(ps.get("odno") or "").strip()
+        ordered = int(ps.get("qty") or 0)
+        filled = int(ps.get("filled_qty") or 0) + max(0, int(delta or 0))
+        if ps.get("id") is not None and delta:
+            self.store.set_pending_filled(ps["id"], filled)
+        ps["filled_qty"] = filled
+        if ordered <= 0 or filled <= 0:
+            return "pending"
+        if filled >= ordered:
+            # 전량 체결 — 원주문 종료. pending 만 정리하고 가드 키는 풀지 않는다(재실행 차단).
+            self._close_slot_exit_pending(td, ps, "FILLED", "전량 체결")
+            self.log(f"  · 4슬롯 매도 전량 체결 {code} {filled}/{ordered}주 — pending 정리 · "
+                     f"매도 가드 유지(재실행 차단)")
+            return "filled"
+        # 부분 체결 — 원주문 종료(취소·만료) 확인 전에는 pending·가드를 유지한다.
+        ended, status, why = self._confirm_slot_exit_order_ended(td, code, ps, ordered, filled)
+        if not ended:
+            self.log(f"  … 4슬롯 매도 부분 체결 {filled}/{ordered}주 — 원주문({odno or '번호없음'}) "
+                     f"종료 미확인({why}): pending·매도 가드 유지 {code}")
+            return "held"
+        if status == "FILLED":
+            self._close_slot_exit_pending(td, ps, "FILLED", why)
+            self.log(f"  · 4슬롯 매도 전량 체결 확인 — pending 정리 · 매도 가드 유지(재실행 차단) {code}")
+            return "filled"
+        released = self._close_slot_exit_pending(td, ps, status or "CANCELED", why)
+        self.log(f"  · 4슬롯 매도 부분 체결 {filled}/{ordered}주 · 원주문 종료 확인({why}) — "
+                 f"이 주문 키 {len(released)}개만 해제 · 잔량 재매도 가능 {code}")
+        return "released"
+
+    def _confirm_slot_exit_order_ended(self, td, code, ps, ordered, filled):
+        """4슬롯 매도 원주문 종료 확인 — (ended, status, why).
+
+        ① 로컬 orders 종료 상태(CANCELED·EXPIRED·FILLED·REJECTED) ② 전일 주문(장 종료로 만료)
+        ③ 전량 체결 확인 ④ 남은 미체결 수량 취소가 접수되면 원주문 종료로 본다.
+        취소가 거절·오류면 종료 미확인 — pending·가드를 유지한다(다음 동기화에 다시 시도).
+        """
+        odno = str(ps.get("odno") or "").strip()
+        st = self.store.get_order_status(odno) if odno else ""
+        if st in ("CANCELED", "EXPIRED", "FILLED", "REJECTED"):
+            return True, st, f"주문 상태 {st}"
+        row_td = str(ps.get("trade_date") or "").strip()
+        if row_td and row_td != td:
+            return True, "EXPIRED", f"전일 주문 만료({row_td})"
+        seen = self._fill_seen_for_odno(code, odno) if odno else 0
+        if ordered > 0 and max(filled, seen) >= ordered:
+            return True, "FILLED", "전량 체결 확인"
+        if not odno or not self.live_trading or self.api is None:
+            return False, "", "주문번호·API 없음"
+        remain = max(0, ordered - max(filled, seen))
+        try:
+            resp = self.api.cancel_order(code, odno, remain, str(ps.get("ord_orgno") or ""))
+        except KisError as e:
+            return False, "", f"취소 실패: {e}"
+        except Exception as e:                                              # noqa: BLE001
+            return False, "", f"취소 오류: {type(e).__name__}"
+        if isinstance(resp, dict) and resp.get("ok"):
+            return True, "CANCELED", "미체결 잔량 취소 접수"
+        seen2 = self._fill_seen_for_odno(code, odno) or 0
+        if ordered > 0 and max(filled, seen2) >= ordered:
+            return True, "FILLED", "전량 체결 확인"
+        msg = ""
+        if isinstance(resp, dict):
+            msg = (str(resp.get("msg_cd") or "") + " " + str(resp.get("msg1") or "")).strip()
+        return False, "", f"취소 거절 {msg or '응답 미확인'}"
 
     # ---- 준비 ---------------------------------------------------------
     def today(self) -> date:
@@ -4141,7 +4283,7 @@ class Bot:
         self.log(f"  ✔ 매도체결 {code} {name} {qty}주 @ {comma(price)}원 ({reason}, "
                  f"실현 {comma(pnl)}원)")
 
-    def send_sell(self, code, name, qty, price, reason, position_id=None):
+    def send_sell(self, code, name, qty, price, reason, position_id=None, guard_keys=None):
         td = self.td()
         self._last_sell_status = ""
         if position_id is None:                 # #1697: 매도에도 보유 사이클(position_id)을 항상 붙인다
@@ -4169,9 +4311,15 @@ class Bot:
         self.store.add_order(trade_date=td, code=code, name=name, side="sell", qty=qty,
                              price=price, ord_dvsn="01", tr_id=resp["tr_id"],
                              odno=resp["odno"], status="SENT", note=reason)
+        gk = guard_keys if isinstance(guard_keys, dict) else {}
         self.store.add_pending(code=code, trade_date=td, side="sell", qty=qty, expect_price=price,
                                odno=resp["odno"], note=reason,
                                ord_orgno=resp.get("ord_orgno", ""), position_id=position_id or "",
+                               # #1790: 4슬롯 매도 주문은 이 주문의 가드 키(execution_key·주문 키·사이클 키)와
+                               #   주문 수량을 pending 에 기록해 두고, sync_live 가 체결 수량과 대조한다.
+                               exec_key=str(gk.get("exec_key") or ""),
+                               order_key=str(gk.get("order_key") or ""),
+                               cycle_key=str(gk.get("cycle_key") or ""),
                                ts=self.now_fn().isoformat(timespec="seconds"))
         self.journal.row("ORDER", trade_date=td, code=code, name=name, side="매도", qty=qty,
                          price=price, status="주문접수", odno=resp["odno"],
@@ -4403,6 +4551,7 @@ class Bot:
         live = {h["code"]: h for h in bal["holdings"]}
         # 권리 이벤트 보류 종목 — 잔고 평단·수량 / 수정주가 재수집 / 재계산 3종이 모두 끝나면 자동 해제
         self._maintain_corp_action_holds(live, td)
+        reconciled_ids = set()
         for code, h in live.items():
             pos = self.store.get_position(code)
             if not pos or pos["status"] != "OPEN":
@@ -4463,7 +4612,8 @@ class Bot:
                         # 부분 매도(래더 익절 등) 체결 반영
                         pend = [x for x in self.store.pending()
                                 if x["code"] == code and x["side"] == "sell"]
-                        price = float((pend[0]["expect_price"] if pend else h["price"]) or h["price"])
+                        ps = pend[0] if pend else None
+                        price = float((ps["expect_price"] if ps else h["price"]) or h["price"])
                         avg0 = float(pos["avg_price"] or 0)
                         fee = delta * price * SELL_FEE
                         tax = delta * price * SELL_TAX
@@ -4471,22 +4621,25 @@ class Bot:
                                             qty=delta, price=price, amount=delta * price,
                                             fee=round(fee, 2), tax=round(tax, 2),
                                             pnl=round((price - avg0) * delta - fee - tax, 2),
-                                            reason=(pend[0]["note"] if pend else "부분 청산"),
-                                            odno=(pend[0]["odno"] if pend else ""), mode=self.mode)
+                                            reason=(ps["note"] if ps else "부분 청산"),
+                                            odno=(ps["odno"] if ps else ""), mode=self.mode)
                         self.journal.row("FILL", trade_date=td, code=code, name=h["name"],
                                          side="매도", qty=delta, price=round(price),
                                          amount=round(delta * price), status="체결",
-                                         odno=(pend[0]["odno"] if pend else ""),
-                                         reason=(pend[0]["note"] if pend else "부분 청산"))
+                                         odno=(ps["odno"] if ps else ""),
+                                         reason=(ps["note"] if ps else "부분 청산"))
                         self.log(f"  ✔ 매도체결(잔고확인) {code} {h['name']} {delta}주 @ {comma(price)}원")
-                        self.store.clear_pending(code, "sell")
+                        if ps is not None and self._slot_exit_guard_keys_of_pending(ps):
+                            # #1790: 4슬롯 매도는 체결 수량을 주문 수량과 대조해 전량 체결·부분 체결을 가린다.
+                            #   전량 체결 뒤에는 가드를 풀지 않고, 부분 체결은 원주문 종료가 확인된 뒤에만
+                            #   그 주문의 키만 해제한다(분할 익절 반복 실행·원주문 잔존 중 중복 매도 방지).
+                            reconciled_ids.add(ps.get("id"))
+                            self._reconcile_slot_exit_order(td, code, ps, delta=delta)
+                        else:
+                            self.store.clear_pending(code, "sell")
                     pos["qty"] = h["qty"]
                     pos["updated_at"] = datetime.now().isoformat(timespec="seconds")
                     self.store.save_position(pos)
-                    if delta > 0 and int(h["qty"] or 0) > 0:
-                        # #1697: 부분 체결로 잔량이 남았으면 같은 보유 사이클의 매도 가드를 풀어
-                        #   남은 수량을 다시 매도할 수 있게 한다 (부이 사원 #1566 ④ 재검수).
-                        self._release_slot_exits_for_remaining(td, pos)
         for p in self.store.positions("OPEN"):
             if p["code"] not in live:
                 # 매도 체결 반영
@@ -4510,6 +4663,19 @@ class Bot:
                                      reason=(pend[0]["note"] if pend else "청산"))
                 p.update(qty=0, status="CLOSED", updated_at=datetime.now().isoformat(timespec="seconds"))
                 self.store.save_position(p)
+        # #1790: 부분 체결로 유지 중인 4슬롯 매도 pending — 원주문 종료 확인을 매 동기화마다 다시 시도한다.
+        #   종료 확인 전에는 pending·가드를 그대로 둬 원주문이 살아 있는 동안 재주문되지 않게 한다.
+        for ps in self.store.pending():
+            if ps.get("side") != "sell" or ps.get("id") in reconciled_ids:
+                continue
+            if not self._slot_exit_guard_keys_of_pending(ps):
+                continue
+            if int(ps.get("filled_qty") or 0) <= 0:
+                continue                    # 아직 체결 없는 보통 미체결 주문 — 그대로 둔다
+            pos = self.store.get_position(str(ps.get("code") or ""))
+            if not pos or pos.get("status") != "OPEN" or int(pos.get("qty") or 0) <= 0:
+                continue
+            self._reconcile_slot_exit_order(td, str(ps.get("code") or ""), ps, delta=0)
 
     def _fill_seen_for_odno(self, code, odno):
         """오늘 체결내역(또는 로컬 fills)에서 주문번호의 체결 수량 합계를 확인한다."""
@@ -4535,14 +4701,17 @@ class Bot:
         return total
 
     def expire_pending(self, force=False):
-        """장기 미체결 매수 주문을 자동 취소·만료 정리해 pending 고착과 슬롯·예수금 잠식을 막는다.
+        """장기 미체결 주문을 자동 취소·만료 정리해 pending 고착과 슬롯·예수금 잠식을 막는다.
 
         통일 정책:
         1) 전일(trade_date != today) 잔류 pending 은 즉시 만료 정리한다.
         2) 당일 장중 30분(pending_timeout_minutes) 타임아웃에서는 부분체결 주문(체결수량 > 0)을 제외한다.
         3) 15:20 마감(force=True) 시에는 남은 미체결을 강제 취소하며, 취소 거절 시 pending 을 유지해 다음 주기에 재시도한다.
+        4) 4슬롯 매도 주문(#1790 · 부이 사원 #1803): 같은 정책으로 취소·만료하되, 원주문 종료가 확인되면
+           **0주 체결이라도** 그 주문의 가드 키만 해제해 다음 회차에 같은 손절·익절 규칙이 다시 평가·주문되게 한다.
+           전량 체결로 끝난 주문의 가드 키는 풀지 않는다.
         """
-        rows = [x for x in self.store.pending() if x.get("side") == "buy"]
+        rows = self.store.pending()
         if not rows:
             return
         try:
@@ -4556,8 +4725,11 @@ class Bot:
             odno = str(x.get("odno") or "")
             qty = int(x.get("qty") or 0)
             row_td = str(x.get("trade_date") or "")
+            is_slot_sell = side == "sell" and bool(self._slot_exit_guard_keys_of_pending(x))
             if row_td and row_td != td:
-                if odno:
+                if is_slot_sell:
+                    self._close_slot_exit_pending(td, x, "EXPIRED", f"전일 주문 만료({row_td})")
+                elif odno:
                     self.store.clear_pending_odno(odno)
                     self.store.set_order_status(odno, "EXPIRED")
                 else:
@@ -4572,13 +4744,17 @@ class Bot:
             age_min = (now - ts).total_seconds() / 60.0 if ts else 1e9
             if not force and (timeout_min <= 0 or age_min < timeout_min):
                 continue
-            if not force and odno and self._fill_seen_for_odno(code, odno) > 0:
+            if not force and ((odno and self._fill_seen_for_odno(code, odno) > 0)
+                              or int(x.get("filled_qty") or 0) > 0):
                 self.log(f"  · 부분체결 주문은 30분 타임아웃에서 제외 {code} (주문번호 {odno})")
                 continue
             why = "장 마감 정리" if force else f"미체결 {int(age_min)}분 경과"
             if not odno or not self.live_trading or self.api is None:
-                self.store.clear_pending(code, side)
-                self.log(f"  · 미체결 주문 만료 정리 {code} {qty}주 ({why}, 주문번호 {odno or '없음'})")
+                if is_slot_sell:
+                    self.log(f"  … 4슬롯 매도 주문({odno or '번호없음'}) 종료 확인 불가({why}) — pending·가드 유지 {code}")
+                else:
+                    self.store.clear_pending(code, side)
+                    self.log(f"  · 미체결 주문 만료 정리 {code} {qty}주 ({why}, 주문번호 {odno or '없음'})")
                 continue
             try:
                 resp = self.api.cancel_order(code, odno, qty, str(x.get("ord_orgno") or ""))
@@ -4589,15 +4765,21 @@ class Bot:
                 self.log(f"  ! {code} 미체결 취소 오류: {type(e).__name__}: {e}")
                 continue
             if resp.get("ok"):
-                self.store.clear_pending_odno(odno)
-                self.store.set_order_status(odno, "CANCELED")
-                self.store.set_plan_status(td, code, "CANCELED")
+                if is_slot_sell:
+                    self._close_slot_exit_pending(td, x, "CANCELED", why)
+                else:
+                    self.store.clear_pending_odno(odno)
+                    self.store.set_order_status(odno, "CANCELED")
+                    self.store.set_plan_status(td, code, "CANCELED")
                 self.log(f"  · 미체결 주문 취소 {code} {qty}주 ({why}, 주문번호 {odno})")
             else:
-                filled_qty = self._fill_seen_for_odno(code, odno)
+                filled_qty = max(self._fill_seen_for_odno(code, odno), int(x.get("filled_qty") or 0))
                 if filled_qty >= qty and qty > 0:
-                    self.store.clear_pending_odno(odno)
-                    self.store.set_order_status(odno, "FILLED")
+                    if is_slot_sell:
+                        self._close_slot_exit_pending(td, x, "FILLED", "전량 체결 확인")
+                    else:
+                        self.store.clear_pending_odno(odno)
+                        self.store.set_order_status(odno, "FILLED")
                     self.log(f"  · 미체결 취소 대상이 이미 전량 체결됨 — pending 정리 {code} ({odno})")
                 else:
                     self.log(f"  ! {code} 미체결 취소 거절: {resp.get('msg_cd')} {resp.get('msg1')} "
