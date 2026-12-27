@@ -2395,6 +2395,11 @@ def t21_서버모드_실전잠금(run_dir):
             check("서버 모드 원격 admin 모의 계좌 저장(save_account·kind=paper) — 200 · ok · saved.kind=paper",
                   st == 200 and rsv.get("ok") is True and (rsv.get("saved") or {}).get("kind") == "paper"
                   and bool(saved_id), f"http={st} {str(rsv)[:100]}")
+            _svblob = json.dumps(rsv, ensure_ascii=False)
+            check("모의 계좌 저장 응답에 원문 키·시크릿 비노출 — 테일 마스킹만",
+                  "DUMMYPAPERKEY1234" not in _svblob and "DUMMYPAPERSECRET5678" not in _svblob
+                  and (rsv.get("keys") or {}).get("paper", {}).get("app_key") == "등록됨(끝 4자리 1234)",
+                  str((rsv.get("keys") or {}).get("paper", {}).get("app_key")))
             st, rk2, _ = rreq("/api/keys", cookie=ack)
             accts = ((rk2.get("accounts") or {}).get("paper") or {}).get("accounts") or []
             row = next((x for x in accts if x.get("id") == saved_id), None)
@@ -2415,6 +2420,20 @@ def t21_서버모드_실전잠금(run_dir):
                   and not (disk.get("real") or {}).get("app_key")
                   and not ((disk.get("accounts") or {}).get("real") or []),
                   str(len(disk_rows)))
+            _leaked = []
+            for _root, _dirs, _files in os.walk(lock_run):
+                for _fn in _files:
+                    _fp = os.path.join(_root, _fn)
+                    if os.path.abspath(_fp) == os.path.abspath(os.path.join(lock_run, ".kis_keys.json")):
+                        continue
+                    try:
+                        _txt = open(_fp, "r", encoding="utf-8", errors="ignore").read()
+                    except OSError:
+                        continue
+                    if "DUMMYPAPERKEY1234" in _txt or "DUMMYPAPERSECRET5678" in _txt:
+                        _leaked.append(os.path.relpath(_fp, lock_run))
+            check("모의 계좌 저장 후 원문 키·시크릿 — 키 저장소(.kis_keys.json) 밖 접근·인증 로그·활동 기록 파일 어디에도 남지 않음",
+                  not _leaked, str(_leaked)[:120])
             st, rsel, _ = rreq("/api/keys", {"action": "select_account", "kind": "paper", "id": saved_id}, cookie=ack)
             check("서버 모드 원격 admin 모의 계좌 선택(select_account) 200",
                   st == 200 and rsel.get("ok") is True, f"http={st}")
@@ -2433,6 +2452,12 @@ def t21_서버모드_실전잠금(run_dir):
             check("서버 모드 원격 admin 실계좌(real) 저장 시도 — 403 forbidden_remote_action 차단",
                   st == 403 and rreal.get("error") == "forbidden_remote_action" and rreal.get("remote_blocked") is True,
                   f"http={st} {str(rreal)[:100]}")
+            _detail = str(rreal.get("detail") or "")
+            check("원격 차단 응답 detail — 영문 코드가 아닌 한국어 사유 안내 · 화면 api() 가 detail 을 표시(영문 forbidden_remote_action 그대로 노출 안 함)",
+                  bool(_detail) and "forbidden_remote_action" not in _detail
+                  and any("가" <= ch <= "힣" for ch in _detail)
+                  and 'data.error === "forbidden_remote_action" && data.detail' in wd.HTML,
+                  _detail[:60])
             st, rleg, _ = rreq("/api/keys", {"real": {"app_key": "DUMMYREALKEY9999", "app_secret": "S",
                                                        "account": "99999999-01"}}, cookie=ack)
             check("서버 모드 원격 admin 구형 {real:{...}} 키 쓰기 — 403 forbidden_remote_action 차단",

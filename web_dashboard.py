@@ -12313,7 +12313,13 @@ async function api(path, opt){
   const r = await fetch(path, Object.assign({headers:{"Content-Type":"application/json"}}, opt||{}));
   let data = {};
   try { data = await r.json(); } catch(e){}
-  if (!r.ok || data.ok === false) throw new Error(data.error || ("요청 실패 (HTTP "+r.status+")"));
+  if (!r.ok || data.ok === false){
+    // #2305: 원격 가드 차단(forbidden_remote_action)은 영문 코드 대신 한국어 사유(detail)를 화면에 보여준다
+    const msg = (data.error === "forbidden_remote_action" && data.detail)
+      ? String(data.detail)
+      : (data.error || ("요청 실패 (HTTP " + r.status + ")"));
+    throw new Error(msg);
+  }
   return data;
 }
 
