@@ -1141,7 +1141,7 @@ def _guard_card_slots():
 
 
 def t13_중복매도_가드():
-    print("\n[13] 중복 매도 차단 가드 — 조건 겹침 탐지 · 동일 청산 사이클 1회 제한 (#1544 · 부이 #1512)")
+    print("\n[13] 중복 매도 차단 가드 — 조건 겹침 탐지 · 동일 청산 사이클 1회 제한 (#1544 · 부이 #1512 · #1566 검수 5가지)")
 
     # --- 1) 조건 지문 · detect_exit_overlap
     fp_a = rs.row_fingerprint({"key": "pnl_pct", "params": {"value": 7, "op": ">="}})
@@ -1358,6 +1358,141 @@ def t13_중복매도_가드():
               {"slot": "exit", "id": "legacy_sell"}, {"slot": "take_profit", "id": "tp_7"}])["orders"][0]["slot"] == "exit"
           and len(rs.resolve_exit_orders(sl_ov, 100, triggered=[
               {"slot": "exit", "id": "legacy_sell"}, {"slot": "take_profit", "id": "tp_7"}])["orders"]) == 1)
+
+    # --- 6) 부이 사원 #1566 검수 기준 5가지 (번호별 1:1)
+    # ① take_profit ↔ exit(legacy_sell) 같은 조건 동시 발동 → 같은 수량 주문은 1건 확실히
+    r_1 = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "take_profit", "id": "tp_7"}, {"slot": "exit", "id": "legacy_sell"}])
+    r_1b = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "take_profit", "id": "tp_7"}, {"slot": "exit", "id": "legacy_sell"}], dedupe_shared_condition=False)
+    check("#1566 ① 익절(take_profit) + 청산(exit/legacy_sell) 같은 조건 pnl>=7 동시 발동 → 주문 1건만(exit 50주 · take_profit 중복 차단)",
+          len(r_1["orders"]) == 1 and r_1["orders"][0]["slot"] == "exit" and r_1["orders"][0]["qty"] == 50
+          and [(s["slot"], s["reason"]) for s in r_1["skipped"]] == [("take_profit", "duplicate_condition")]
+          and r_1["total_qty"] == 50,
+          str([(o["slot"], o["qty"]) for o in r_1["orders"]]))
+    check("#1566 ① (대조군) dedupe_shared_condition=False 면 잔량 클램프로 50+25주 — 기본값에서만 같은 조건 중복을 막는다",
+          [(o["slot"], o["qty"]) for o in r_1b["orders"]] == [("exit", 50), ("take_profit", 25)]
+          and r_1b["total_qty"] == 75)
+
+    # ② 1차 익절 50% 뒤 청산 발동 → 남은 수량(50%)만 매도
+    tp_then_exit = {
+        "take_profit": [{"id": "tp_half", "name": "1차 익절 50%", "priority": 10, "ratio_pct": 50,
+                         "rows": [tp_row(7)]}],
+        "exit": [{"id": "ex_close", "name": "장마감 청산", "priority": 10, "ratio_pct": 100,
+                  "rows": [row("time_window", start="15:20", end="15:30")]}],
+    }
+    g_tp = rs.ExecutionGuard()
+    e1 = rs.resolve_exit_orders(tp_then_exit, 100, triggered=[{"slot": "take_profit", "id": "tp_half"}],
+                                cycle_id="c1", guard=g_tp, **IDS)
+    e2 = rs.resolve_exit_orders(tp_then_exit, 50, triggered=[{"slot": "exit", "id": "ex_close"}],
+                                cycle_id="c2", guard=g_tp, **IDS)
+    e3 = rs.resolve_exit_orders(tp_then_exit, 50)
+    check("#1566 ② 1차 익절 50%(100주 중 50주) 뒤 청산 발동 → 남은 50주만 매도(잔량 0)",
+          [(o["slot"], o["qty"]) for o in e1["orders"]] == [("take_profit", 50)]
+          and [(o["slot"], o["qty"]) for o in e2["orders"]] == [("exit", 50)]
+          and e2["total_qty"] == 50 and e2["remaining_qty"] == 0
+          and [(o["slot"], o["qty"]) for o in e3["orders"]] == [("exit", 50)],
+          str([(o["slot"], o["qty"]) for o in e2["orders"]]))
+
+    # ③ 미체결 주문(pending_qty · in_flight) 있는 동안 같은 수량 재주문 없음
+    mixed_open = [
+        {"side": "sell", "state": "in_flight", "remaining_qty": 40},
+        {"side": "sell", "status": "pending", "qty": 100, "filled_qty": 30},
+        {"side": "sell", "state": "filled", "qty": 50},
+        {"side": "sell", "state": "rejected", "qty": 50},
+        {"side": "buy", "state": "pending", "qty": 30},
+        {"side": "sell", "state": "pending", "code": "000660", "qty": 20},
+    ]
+    check("pending_sell_qty — in_flight·pending 매도만 합산(체결·거절·매수·다른 종목 제외 · qty−filled_qty 계산)",
+          rs.pending_sell_qty(mixed_open, code="005930") == 40 + 70
+          and rs.pending_sell_qty([]) == 0 and rs.pending_sell_qty(None) == 0)
+    g_pd = rs.ExecutionGuard()
+    p1 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c1", guard=g_pd, pending_qty=100, **IDS)
+    p1b = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                 cycle_id="c2", guard=g_pd,
+                                 open_orders=[{"side": "sell", "state": "in_flight", "remaining_qty": 100}], **IDS)
+    p1c = rs.resolve_exit_orders(distinct, 100, pending_qty=150)
+    check("#1566 ③ 미체결 100주(in_flight) 있는 동안 → 매도 주문 0건(pending_in_flight) · 다음 사이클도 0건 · 보유 초과 미체결도 0건",
+          p1["orders"] == [] and p1["pending_qty"] == 100 and p1["sellable_qty"] == 0
+          and [(s["slot"], s["reason"]) for s in p1["skipped"]] == [("stop_loss", "pending_in_flight")]
+          and p1b["orders"] == [] and p1b["skipped"][0]["reason"] == "pending_in_flight"
+          and p1c["orders"] == [] and p1c["sellable_qty"] == 0)
+    g_pd2 = rs.ExecutionGuard()
+    p2 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c3", guard=g_pd2, pending_qty=40, **IDS)
+    check("#1566 ③ 미체결 40주 + 보유 100주 → 매도 가능 60주만: 손절 40% → 24주만 주문(60 기준)",
+          [(o["slot"], o["qty"]) for o in p2["orders"]] == [("stop_loss", 24)]
+          and p2["sellable_qty"] == 60 and p2["total_qty"] == 24 and p2["remaining_qty"] == 36
+          and p2["total_qty"] <= p2["sellable_qty"])
+
+    # ④ 주문 거절·부분 체결이면 남은 수량은 다시 매도 가능 (가드가 손절을 막으면 안 됨)
+    stop_only = {"stop_loss": [{"id": "sl_all", "name": "전량 손절", "priority": 10, "ratio_pct": 100,
+                               "rows": [sl_row(-4)]}]}
+    g_rj = rs.ExecutionGuard()
+    q1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_rj, **IDS)
+    q_block = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_rj, **IDS)
+    rel = rs.release_exit_order(g_rj, slot="stop_loss", rule_id="sl_all", cycle_id="c1", **IDS)
+    q_retry = rs.resolve_exit_orders(stop_only, 100, cycle_id="c3", guard=g_rj, **IDS)
+    check("#1566 ④ 주문 거절 → release_exit_order 로 키를 풀면 같은 날 손절이 100주(남은 수량)를 다시 매도한다",
+          [(o["slot"], o["qty"]) for o in q1["orders"]] == [("stop_loss", 100)]
+          and q_block["orders"] == [] and q_block["skipped"][0]["reason"] == "already_executed_today"
+          and len(rel) == 3 and q_retry["orders"][0]["qty"] == 100
+          and not g_rj.is_done("20261227:005930:swing_breakout:cycle:c1:stop_loss:sl_all"),
+          f"rel={len(rel)}")
+    g_pf = rs.ExecutionGuard()
+    f1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_pf, **IDS)
+    f_pending = rs.resolve_exit_orders(stop_only, 70, cycle_id="c2", guard=g_pf,
+                                       open_orders=[{"side": "sell", "state": "in_flight", "remaining_qty": 70}], **IDS)
+    rel2 = rs.release_exit_order(g_pf, slot="stop_loss", rule_id="sl_all", cycle_id="c1", **IDS)
+    f_after = rs.resolve_exit_orders(stop_only, 70, cycle_id="c3", guard=g_pf, **IDS)
+    check("#1566 ④ 부분 체결(100주 주문 중 30주 체결 · 70주 in_flight) 동안 0건 → 잔여 취소·release 뒤 남은 70주만 재매도",
+          [(o["slot"], o["qty"]) for o in f1["orders"]] == [("stop_loss", 100)]
+          and f_pending["orders"] == [] and f_pending["skipped"][0]["reason"] == "pending_in_flight"
+          and len(rel2) == 3
+          and [(o["slot"], o["qty"]) for o in f_after["orders"]] == [("stop_loss", 70)])
+    g_rk = rs.ExecutionGuard()
+    rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_rk, **IDS)
+    rel_keep = rs.release_exit_order(g_rk, slot="stop_loss", rule_id="sl_all", cycle_id="c1", release_exec=False, **IDS)
+    after_keep = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_rk, **IDS)
+    check("#1566 ④ release_exec=False(주문 키만) → run_once 기록은 남아 같은 날 재실행 차단 · 없는 키 unmark 는 False",
+          len(rel_keep) == 2 and after_keep["orders"] == []
+          and after_keep["skipped"][0]["reason"] == "already_executed_today"
+          and g_rk.unmark("no-such-key") is False)
+    g_tpr = rs.ExecutionGuard()
+    rs.resolve_exit_orders(sl_ov, 100, triggered=[{"slot": "take_profit", "id": "tp_7"}],
+                           cycle_id="c1", guard=g_tpr, **IDS)
+    rs.release_exit_order(g_tpr, slot="take_profit", rule_id="tp_7", cycle_id="c1", **IDS)
+    after_tp_reject = rs.resolve_exit_orders(sl_ov, 100, triggered=[{"slot": "stop_loss", "id": "sl_4"}],
+                                             cycle_id="c2", guard=g_tpr, **IDS)
+    check("#1566 ④ 익절 주문 거절 뒤에도 손절은 막히지 않는다(다음 사이클에서 50주 매도)",
+          [(o["slot"], o["qty"]) for o in after_tp_reject["orders"]] == [("stop_loss", 50)])
+    bad_rel, _m = raises(rs.release_exit_order, {}, slot="stop_loss", rule_id="x", **IDS)
+    bad_rel_slot, _m = raises(rs.release_exit_order, rs.ExecutionGuard(), slot="buy", rule_id="x", **IDS)
+    check("release_exit_order — guard 타입·매수 슬롯은 오류", bad_rel and bad_rel_slot)
+
+    # ⑤ 재시작 후에도 '1회 실행' 기록 유지 — meta[rule_slot_exec:{YYYYMMDD}:{code}] 직렬화 왕복
+    g_rs = rs.ExecutionGuard()
+    rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                           cycle_id="c1", guard=g_rs, **IDS)
+    meta_key = rs.execution_meta_key("20261227", "005930")
+    meta = {meta_key: g_rs.to_dict()}
+    blob = json.dumps(meta, ensure_ascii=False)
+    loaded = json.loads(blob)
+    g_restart = rs.ExecutionGuard.from_dict(loaded[meta_key])
+    x1 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c1", guard=g_restart, **IDS)
+    x2 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c9", guard=g_restart, **IDS)
+    x3 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c10", guard=g_restart,
+                                trade_date="20261228", code="005930", strategy_id="swing_breakout")
+    check("#1566 ⑤ meta[rule_slot_exec:{YYYYMMDD}:{code}] JSON 저장→재로드(재시작) 뒤에도 같은 날 run_once 재실행 차단 · 다음 날은 허용",
+          meta_key == "rule_slot_exec:20261227:005930"
+          and x1["orders"] == [] and x1["skipped"][0]["reason"] == "duplicate_order_in_cycle"
+          and x2["orders"] == [] and x2["skipped"][0]["reason"] == "already_executed_today"
+          and len(x3["orders"]) == 1 and x3["orders"][0]["qty"] == 40,
+          f"x1={x1['orders']} x2={x2['skipped'][:1]} x3={x3['orders']}")
 
 
 def main():
