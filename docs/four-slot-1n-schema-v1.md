@@ -370,6 +370,7 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 - **단위·산출식 미확정 사실값 태그 (`#554` ①)** — `leader_strength`(대장주 강도)·`intraday_volatility`(장중 변동성)는 단위·산출식이 아직 정해지지 않았다(`MARKET_METRIC_TAG_KEYS`). 정해지기 전까지 기본값은 `None`('없음')이며, **AI·내부(수집기·봇·해석기)가 점수·등급·수치를 추정·생성·보간해 넣지 않는다**. 값이 있는 경우는 바깥에서 받아온 사실값을 가공 없이 그대로 보존할 뿐이고, 값이 없으면 근거로 쓴 규칙은 `unknown(fact_missing)`·`미확인` 으로 폴백한다(임의 점수로 `공격` 판정 금지). 정의가 확정되면 단위·산출식과 함께 그때 채운다.
 - **PR #56 하위 호환**: 새 4태그가 없는 기존 5키 `market_facts` 는 그대로 정규화되고(새 4키 `None`), 기존 `evidence_facts`(`news`·`flows` 등)만 쓰는 정책은 전과 동일하게 판정된다. `facts_used` 에는 규칙이 고른 근거만 담긴다.
 - 테스트 `[11]` — 정상값(9키 보존·태그 상태 확인·JSON 왕복) · `None` 결측(0·빈 목록으로 지어내지 않음 · 표기 `미확인`) · 새 태그 근거 판정(공격/중립/관망 · `fact_missing`/`stale` → `unknown`·`미확인` 폴백 · 매도 3슬롯 계속) · PR #56 하위 호환(5키 사실·기존 정책·`verdict_log`·`objective_market`) · `#554` ① 미확정 태그 `None` 유지·점수 생성 0 ② 주도·헷지 테마 출처·관측 시각 동반(태그 객체·요약·복기 기록·`verdict_log`).
+- **대시보드 표시(읽기 전용)** *(우기 · 오톡 `#906` · 이 PR 아님 — 별도 후속 PR)*: `web_dashboard.py` 가 `market_facts` 의 추가 4개 태그를 `/api/state` 응답의 `market_tags`( `items`·`tag_missing`·`unknown_label` · `facts` · `source`·`observed_at`)로 직렬화하고, 전략 탭 → `자금 · 호가 · 재매수 · 멀티 설정` 상단 `#marketTagsBox` 에 읽기 전용으로 표시한다. 값이 없거나(`None`) 미설정이면 지어내지 않고 **`미확인`**(0·빈칸 아님), 있는 값은 `확인` 배지와 함께 값을 그대로 보여 준다. 빈 목록 `[]` 은 계약대로 `확인`(‘해당 없음(조회됨)’)으로 구분한다. 4슬롯(`buy`·`take_profit`·`stop_loss`·`exit`) 편집 UI와는 별도 영역이며 4슬롯 코드는 건드리지 않는다. 사실 원천은 `watchlist.json` 최상위 `market_facts`(우선) 또는 `data_dir/_dashboard/market_facts.json` 수집기 캐시다.
 
 ## 15. 후속 범위·미결정
 

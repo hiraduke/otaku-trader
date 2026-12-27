@@ -534,6 +534,70 @@ def load_watchlist_doc(path):
     return data, None
 
 
+# ---------------------------------------------------------------- 시황 태그 4종 (PR #58 · #518 계약 UI 연동)
+#: rule_slots 모듈이 없을 때(방어용) 화면에 그대로 쓸 4개 태그 라벨 — 값 없음은 '미확인'
+MARKET_TAG_FALLBACK = (
+    ("leading_themes", "주도 테마"),
+    ("hedge_themes", "헷지/반대 테마"),
+    ("leader_strength", "대장주 강도"),
+    ("intraday_volatility", "장중 변동성"),
+)
+MARKET_FACTS_FILE = "market_facts.json"
+
+
+def market_facts_path(cfg):
+    """시황 공통 사실(market_facts) 수집기 캐시 파일 경로 — data_dir/_dashboard/market_facts.json."""
+    return os.path.join(str((cfg or {}).get("data_dir") or "."), "_dashboard", MARKET_FACTS_FILE)
+
+
+def load_market_facts_raw(cfg, doc=None):
+    """시황 공통 사실(market_facts) 원본을 (객체, 출처)로 읽는다 — 값이 없으면 ({}, None).
+
+    우선순위: watchlist.json 최상위 `market_facts`(수동·설정) → data_dir/_dashboard/market_facts.json(수집기 캐시).
+    파일이 없거나 잘못된 형식이면 지어내지 않고 빈 객체(→ 4개 태그 모두 '미확인').
+    """
+    if isinstance(doc, dict) and isinstance(doc.get("market_facts"), dict):
+        return doc["market_facts"], "watchlist.json"
+    data = read_json(market_facts_path(cfg), None)
+    if isinstance(data, dict):
+        if isinstance(data.get("market_facts"), dict):
+            return data["market_facts"], "_dashboard/" + MARKET_FACTS_FILE
+        return data, "_dashboard/" + MARKET_FACTS_FILE
+    return {}, None
+
+
+def build_market_tags_payload(cfg, doc=None):
+    """시황 태그 4종(주도 테마·헷지/반대 테마·대장주 강도·장중 변동성) 화면·API용 요약(읽기 전용).
+
+    rule_slots.market_tag_summary() 가 만든 값·확인/미확인 표기·출처·관측 시각을 그대로 싣는다.
+    값이 없거나(None) 미설정이면 지어내지 않고 '미확인' — 0·빈 목록으로 채우지 않는다(PR #58 §14-5).
+    """
+    raw, src_name = load_market_facts_raw(cfg, doc)
+    if rule_slots is None:
+        items = [{"key": k, "label": lbl, "value": None, "status": "missing",
+                  "display": "미확인", "source": None, "observed_at": None}
+                 for k, lbl in MARKET_TAG_FALLBACK]
+        return {"ok": True, "items": items, "missing": [],
+                "tag_missing": [k for k, _ in MARKET_TAG_FALLBACK],
+                "unknown_label": "미확인", "source": None, "observed_at": None,
+                "data_source": src_name, "facts": {}}
+    facts = rule_slots.normalize_market_facts(raw if isinstance(raw, dict) else {}, strict=False)
+    summary = rule_slots.market_tag_summary(facts)
+    items = [summary[k] for k in rule_slots.MARKET_TAG_KEYS]
+    return {
+        "ok": True,
+        "items": items,
+        "summary": summary,
+        "missing": rule_slots.market_facts_missing(facts),
+        "tag_missing": [k for k in rule_slots.MARKET_TAG_KEYS if summary[k]["status"] == "missing"],
+        "unknown_label": rule_slots.TAG_UNKNOWN_LABEL,
+        "source": facts.get("source"),
+        "observed_at": facts.get("observed_at"),
+        "data_source": src_name,
+        "facts": facts,
+    }
+
+
 def normalize_symbols(doc):
     out = []
     for s in (doc.get("symbols") or []):
@@ -4604,6 +4668,7 @@ def build_state(cfg, mode, local_direct=False):
         pass
     indices = cfg["market"].indices()
     cfg["market"].request_index_refresh()
+    market_tags = build_market_tags_payload(cfg, doc)
     vm = _float(settings.get("volume_multiple"), 5.0)
     rise = _float(settings.get("min_rise_pct"), 10.0)
     tr = _float(settings.get("min_avg_tr_value"), MIN_AVG_TR_VALUE)
@@ -4699,6 +4764,7 @@ def build_state(cfg, mode, local_direct=False):
                  "lines": log_text.splitlines()[-300:]},
         "bot": bot,
         "indices": indices,
+        "market_tags": market_tags,
         "kill_switch": kill_switch_state(cfg, mode),
         "watchlist": {"count": len(symbols), "error": wl_err,
                       "swing": sum(1 for s in symbols if s.get("strategy") != "scalp"),
@@ -10423,6 +10489,21 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       <input type="file" id="fileCfg" accept=".json,application/json" style="display:none">
     </div>
     <div class="body strat-page-body">
+      <!-- 시황 태그 4종 (PR #58 · #518 계약) — 공통 사실(market_facts) 읽기 전용 표시. 4슬롯(buy·take_profit·stop_loss·exit) 편집 UI와 별도 영역 -->
+      <div class="mkt-tags-box" id="marketTagsBox" aria-label="시황 태그 4종 (공통 사실 · 읽기 전용)">
+        <div class="mkt-tags-head">
+          <span class="mkt-tags-title">시황 태그</span>
+          <span class="sub">공통 사실(market_facts) 4종 · 읽기 전용 · 값이 없으면 '미확인' (4슬롯 전략식과 별도 영역)</span>
+          <span class="grow"></span>
+          <span class="mkt-tags-meta" id="marketTagsMeta">공통 사실 출처: 미확인 · 관측 시각: 미확인</span>
+        </div>
+        <div class="mkt-tags-grid" id="marketTagsList">
+          <div class="mkt-tag missing" data-tag="leading_themes" data-status="missing"><div class="mkt-tag-h"><span>주도 테마</span><span class="mkt-badge">미확인</span></div><div class="mkt-tag-v">미확인</div><div class="mkt-tag-meta">출처 미확인 · 관측 시각 미확인</div></div>
+          <div class="mkt-tag missing" data-tag="hedge_themes" data-status="missing"><div class="mkt-tag-h"><span>헷지/반대 테마</span><span class="mkt-badge">미확인</span></div><div class="mkt-tag-v">미확인</div><div class="mkt-tag-meta">출처 미확인 · 관측 시각 미확인</div></div>
+          <div class="mkt-tag missing" data-tag="leader_strength" data-status="missing"><div class="mkt-tag-h"><span>대장주 강도</span><span class="mkt-badge">미확인</span></div><div class="mkt-tag-v">미확인</div><div class="mkt-tag-meta">출처 미확인 · 관측 시각 미확인</div></div>
+          <div class="mkt-tag missing" data-tag="intraday_volatility" data-status="missing"><div class="mkt-tag-h"><span>장중 변동성</span><span class="mkt-badge">미확인</span></div><div class="mkt-tag-v">미확인</div><div class="mkt-tag-meta">출처 미확인 · 관측 시각 미확인</div></div>
+        </div>
+      </div>
       <div id="bulkBox" class="bulk-box"></div>
       <div class="subtabs group-tabs" id="stratGroupTabs"></div>
       <div id="stratList" class="strat-cols"></div>
@@ -11725,6 +11806,25 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .se-f .se-l{color:#a8b9cc}
 /* #6853 서랍 닫힘 시에도 선 이름 확인 — 라인 툴팁 첫 줄 강조 */
 #rtip .rt-line{padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid #26303c;font-weight:600}
+/* 시황 태그 4종 (PR #58 · #518 계약 UI 연동 — 공통 사실 읽기 전용 · 4슬롯 UI와 별도 영역) */
+.mkt-tags-box{border:1px solid #2c3a4b;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#111820;min-width:0}
+.mkt-tags-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.mkt-tags-title{font-size:13px;color:#eef4fb}
+.mkt-tags-head .sub{font-size:11px;color:#7f93a8}
+.mkt-tags-head .grow{flex:1 1 auto}
+.mkt-tags-meta{font-size:11px;color:#8ea0b4;overflow-wrap:anywhere}
+.mkt-tags-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.mkt-tag{border:1px solid #2a3644;border-radius:6px;padding:6px 8px;background:#0d131a;min-width:0}
+.mkt-tag.missing{border-color:#5a4326;background:#17130d}
+.mkt-tag-h{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:#9fb0c4}
+.mkt-badge{flex:0 0 auto;font-size:10px;line-height:1.4;padding:1px 5px;border:1px solid #33506e;border-radius:4px;color:#8fc1ff;background:#101c2a}
+.mkt-tag.missing .mkt-badge{border-color:#6b4d2a;color:#f0c27a;background:#221a0f}
+.mkt-tag-v{margin-top:3px;font-size:12px;line-height:1.4;color:#dfe6ee;overflow-wrap:anywhere;white-space:pre-wrap}
+.mkt-tag.missing .mkt-tag-v{color:#f0c27a}
+.mkt-tag-meta{margin-top:2px;font-size:10px;line-height:1.35;color:#6f7885;overflow-wrap:anywhere}
+.mkt-tags-empty{grid-column:1/-1;font-size:12px;color:#7f93a8;padding:4px 2px}
+@media (max-width:1100px){.mkt-tags-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.mkt-tags-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 
 <script>
@@ -13993,6 +14093,7 @@ function render(s){
   } catch(e){}
 
   renderLeft(); renderFills(s); renderSymbolPnl(s); renderAcctPanel(s); renderLogs(s); renderIndices(s);
+  renderMarketTags(s);
   watchFillSound(s);
   paintBucketList("retList", "retListHead", RET.period, RET.data);
   updateOrderForm();
@@ -17507,6 +17608,64 @@ function renderIndices(s){
       <span class="s">20일선 ${above?'위':'아래'}</span></span>`;
   };
   $("idxbar").innerHTML = one("KOSPI") + one("KOSDAQ");
+}
+
+/* ---------- 시황 태그 4종 (PR #58 · #518 계약 UI 연동 — 읽기 전용 · 값 없음은 '미확인') ---------- */
+const MARKET_TAG_STATIC = [
+  {key: "leading_themes", label: "주도 테마"},
+  {key: "hedge_themes", label: "헷지/반대 테마"},
+  {key: "leader_strength", label: "대장주 강도"},
+  {key: "intraday_volatility", label: "장중 변동성"}
+];
+function marketTagValueText(v){
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string") return v.trim();
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)){
+    if (!v.length) return "해당 없음(조회됨)";
+    return v.map(x => (x && typeof x === "object") ? marketTagValueText(x) : String(x)).join(", ");
+  }
+  if (typeof v === "object"){
+    const parts = [];
+    if (v.status !== undefined && v.status !== null && String(v.status).trim()) parts.push(String(v.status).trim());
+    if (Array.isArray(v.tags)){
+      parts.push(v.tags.length ? v.tags.map(x => (x && typeof x === "object") ? JSON.stringify(x) : String(x)).join(", ") : "해당 없음(조회됨)");
+    }
+    const skip = {status: 1, tags: 1, source: 1, observed_at: 1};
+    Object.keys(v).forEach(k => {
+      if (skip[k]) return;
+      const val = v[k];
+      if (val === null || val === undefined || val === "") return;
+      parts.push(k + " " + ((val && typeof val === "object") ? JSON.stringify(val) : String(val)));
+    });
+    return parts.join(" · ") || JSON.stringify(v);
+  }
+  return String(v);
+}
+function renderMarketTags(s){
+  const host = $("marketTagsList"); if (!host) return;
+  const mt = (s && s.market_tags) || {};
+  let items = Array.isArray(mt.items) ? mt.items.slice() : [];
+  if (!items.length){
+    items = MARKET_TAG_STATIC.map(it => ({key: it.key, label: it.label, value: null, status: "missing",
+      display: "미확인", source: null, observed_at: null}));
+  }
+  const meta = $("marketTagsMeta");
+  if (meta){
+    const missN = items.filter(it => it && (it.status === "missing" || it.display === "미확인" || it.value === null || it.value === undefined)).length;
+    meta.textContent = `공통 사실 출처: ${mt.source || "미확인"} · 관측 시각: ${mt.observed_at || "미확인"} · 미확인 ${missN}개 / ${items.length}개`;
+  }
+  host.innerHTML = items.map(it => {
+    it = it || {};
+    const missing = (it.status === "missing") || it.display === "미확인" || it.value === null || it.value === undefined;
+    const disp = it.display || (missing ? "미확인" : "확인");
+    const valTxt = missing ? disp : (marketTagValueText(it.value) || disp);
+    const prov = (it.source ? ("출처 " + it.source) : "출처 미확인") + " · " + (it.observed_at ? ("관측 " + it.observed_at) : "관측 시각 미확인");
+    return `<div class="mkt-tag${missing ? " missing" : ""}" data-tag="${esc(it.key || "")}" data-status="${esc(it.status || (missing ? "missing" : "ok"))}">` +
+      `<div class="mkt-tag-h"><span>${esc(it.label || it.key || "")}</span><span class="mkt-badge">${esc(disp)}</span></div>` +
+      `<div class="mkt-tag-v">${esc(valTxt)}</div>` +
+      `<div class="mkt-tag-meta" title="${esc(prov)}">${esc(prov)}</div></div>`;
+  }).join("");
 }
 
 /* ---------- 설정/전략 폼 도구 ---------- */
