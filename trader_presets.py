@@ -4,11 +4,13 @@
 
 출처: 오톡 `오타쿠 트레이딩 (#5)` 부이 사원 `#1711`(홍인기) · `#1712`(불개미) · `#1713`(서희파더) 실검수 명세.
 
-**절대 원칙 (#1713 공통 · #1698 · #1714)**
-  · `null`·범위값(`+2~4%` 등)은 임의로 확정하지 않는다 — 기본값(≥7%, ≤-4%)이나 추정치로 채우지 않는다.
-  · 값이 `null`/미확인인 주문 카드는 **꺼짐(표시만)** 상태(`enabled=False`, `display_only=True`)로
-    원문 설명 그대로만 싣는다 — 조건 행(rows)을 지어내지 않는다.
-  · 그래서 이 프리셋 카드들은 지금은 **자동 주문 대상이 아니다**(전부 꺼짐).
+**#2386·#2389 대표님 확정 — [모의 초안] 수식 탑재 (2026-12-28)**
+  · 원문 명세(`PRESET_SPECS`)의 null·범위값은 그대로 보존하고, 대표님이 승인한 **모의 초안 수치**
+    (`DRAFT_SLOTS`)를 실제 조건 행(rows)으로 옮겨 **편집·실행 가능한** 4슬롯 전략식으로 만든다.
+  · 모든 전략 카드는 `enabled=False`(꺼짐) — 대표님이 확인 후 직접 켠다.
+  · 엔진이 지원하지 않는 세부 조건(주도 테마 판별·지수 하락장 판정·눌림 정밀 판정 등)은 거짓으로
+    구현하지 않고 각 규칙 `note` 에 "미지원/근사"를 정직하게 적는다.
+  · 카드에는 `[모의 초안]` 표기를 붙인다(`DRAFT_TAG` · 전략 `draft=True` · 규칙 이름 접두).
 
 구성
   · `PRESET_SPECS`          — 부이 사원 명세 원문 그대로의 3인 명세(시황 관점 + 4슬롯 키·값 + 출처)
@@ -116,12 +118,158 @@ PRESET_SPECS = [
     },
 ]
 
+
 SLOT_ORDER = ("buy", "take_profit", "stop_loss", "exit")
 _RATIO_BASIS = {"buy": "budget", "take_profit": "remaining_qty", "stop_loss": "remaining_qty",
                 "exit": "remaining_qty"}
 _ORDER_TYPE = {"buy": "limit", "take_profit": "market", "stop_loss": "market", "exit": "market"}
 _NAME_MAX = 120
 _NOTE_MAX = 240
+
+#: 대표님 확정 `#2386` 모의 초안 표기 — 카드 배지·규칙 이름 접두에 쓴다.
+#: `#2393` 부이 사원 정정: 아래 초안 수치는 기존 명세(#1711~#1713)에 없던 임시값이다
+#: (홍인기 전일종가 -1%만 명세와 일치). 3명의 실제 매매 성적·검증된 원문 수식으로 적지 않는다.
+DRAFT_TAG = "[모의 초안]"
+DRAFT_LABEL = "초안·모의 전용"
+DRAFT_NOTE = "수치 근거 없음·임시값"
+_NOTE_PREFIX = "⚠ " + DRAFT_NOTE + " — "
+
+#: `#2386` 3인 모의 초안 — 현재 엔진 조건(rule_engine 카탈로그)으로 매핑한 4슬롯 전략식.
+#:   · 시간 조건은 `time_window` 행(tf="1m")으로 넣는다 — bot 이 1분봉 캐시를 함께 읽어 평가한다.
+#:     (1분봉 캐시가 없으면 '1분봉 미수집'으로 미충족 처리 — 거짓으로 통과시키지 않는다)
+#:   · 엔진 미지원 세부 조건은 note 에 적는다(거짓 구현 금지).
+DRAFT_SLOTS = {
+    "trader_hongingi": {
+        "buy": [{
+            "id": "buy_01",
+            "name": "당일 갭상승 · 전일종가 ±1.5% 눌림 · 거래대금 100억↑",
+            "priority": 10, "ratio_pct": 100, "ratio_basis": "budget", "order_type": "limit",
+            "rows": [
+                {"id": "A", "key": "gap_pct", "params": {"op": ">", "value": 0.0}},
+                {"id": "B", "key": "price_vs_ref", "params": {"ref": "daily_prev_close", "op": ">=", "value": -1.5}},
+                {"id": "C", "key": "price_vs_ref", "params": {"ref": "daily_prev_close", "op": "<=", "value": 1.5}},
+                {"id": "D", "key": "trade_value", "params": {"op": ">=", "value": 100.0}},
+                {"id": "E", "key": "time_window", "tf": "1m", "params": {"start": "09:05", "end": "11:30"}},
+            ],
+            "note": "명세 원문: 당일 시가 갭상승 + 주도 테마 대장주 / 현재가≈전일 종가(허용폭 null) → ±1.5% 눌림. "
+                    "주도 테마 대장주 판별은 엔진 미지원. 진입 시간 09:05~11:30 은 1분봉 time_window 조건.",
+        }],
+        "take_profit": [
+            {"id": "take_profit_01", "name": "+3.0% 50% 분할 익절", "priority": 10,
+             "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
+             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 3.0}}],
+             "note": "명세 원문 '반등 시 분할 또는 전량'(비율 null) — 모의 초안 +3.0% 50%."},
+            {"id": "take_profit_02", "name": "+6.0% 잔량 전량 익절", "priority": 20,
+             "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
+             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 6.0}}],
+             "note": "모의 초안 +6.0% 잔량 전량 익절(남은 잔량 기준 100%)."},
+        ],
+        "stop_loss": [{
+            "id": "stop_loss_01", "name": "전일 종가 -1.0% 이탈 전량 손절", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
+            "rows": [{"id": "A", "key": "price_vs_ref",
+                      "params": {"ref": "daily_prev_close", "op": "<=", "value": -1.0}}],
+            "note": "⚠ 전일 종가 기준 손절 -1%입니다. 엔진의 평단 손익률(pnl_pct)이 아니라 "
+                    "전일 일봉 종가(daily_prev_close) 대비 -1.0% 이하에서 전량 손절합니다.",
+        }],
+        "exit": [{
+            "id": "exit_01", "name": "15:15 당일 잔량 청산", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
+            "rows": [{"id": "A", "key": "time_window", "tf": "1m",
+                      "params": {"start": "15:15", "end": "15:30"}}],
+            "note": "명세 원문 '확실한 대장주는 더 보유'(청산 시간 null) — 모의 초안 15:15 당일 잔량 청산(1분봉 time_window).",
+        }],
+    },
+    "trader_bulgaemi": {
+        "buy": [
+            {"id": "buy_01", "name": "20분 지지 후 눌림 매수 (50%)", "priority": 10,
+             "ratio_pct": 50, "ratio_basis": "budget", "order_type": "limit",
+             "rows": [
+                 {"id": "A", "key": "trade_value", "params": {"op": ">=", "value": 100.0}},
+                 {"id": "B", "key": "ma_above", "tf": "1m", "params": {"op": ">=", "period": 20}},
+             ],
+             "note": "명세 원문: 거래대금 100억↑ + 20~30분 이상 지지 확인 후 눌림. '눌림' 정밀 판정은 엔진 미지원 — "
+                     "1분봉 20봉(20분) 이동평균 위 지지(종가 ≥ MA20)로 근사. '주도 테마 대장주' 판별도 미지원."},
+            {"id": "buy_02", "name": "전고점 재돌파 매수 (50%)", "priority": 20,
+             "ratio_pct": 50, "ratio_basis": "budget", "order_type": "limit",
+             "rows": [
+                 {"id": "A", "key": "trade_value", "params": {"op": ">=", "value": 100.0}},
+                 {"id": "B", "key": "compare_items",
+                  "params": {"left": "close", "op": "cross_up", "right": "prev_high", "mult": 1.0}},
+             ],
+             "note": "명세 원문: 전고점 재돌파 때 추가(비율 null) — 모의 초안 50% + 50%. "
+                     "'전고점'은 전일 고가(prev_high) 상향돌파로 근사."},
+        ],
+        "take_profit": [
+            {"id": "take_profit_01", "name": "1차 +3.0% 50% 분할 익절", "priority": 10,
+             "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
+             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 3.0}}],
+             "note": "명세 원문 +2~4% 범위 → 모의 초안 중앙값 +3.0% 50%."},
+            {"id": "take_profit_02", "name": "2차 +7.0% 잔량 전량 익절", "priority": 20,
+             "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
+             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}}],
+             "note": "명세 원문 +6~8% 이상 분할 → 모의 초안 중앙값 +7.0%. 최초 수량의 50% — 1차 50% 뒤 남은 잔량 · 비율 합계 100%."},
+        ],
+        "stop_loss": [{
+            "id": "stop_loss_01", "name": "평단 -3.0% 이탈 전량 손절", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
+            "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": "<=", "value": -3.0}}],
+            "note": "명세 원문 '지지선 이탈 시 즉시 축소·정리'(비율 null) — 모의 초안 평단 -3.0% 전량 손절.",
+        }],
+        "exit": [{
+            "id": "exit_01", "name": "15:15 당일 잔량 청산 (오버나잇 금지)", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
+            "rows": [{"id": "A", "key": "time_window", "tf": "1m",
+                      "params": {"start": "15:15", "end": "15:30"}}],
+            "note": "명세 원문: 하락장(코스피·코스닥 전일대비 음봉) 오버나잇 금지. 지수 음봉 판정은 현재 엔진 "
+                    "조건 카탈로그에 없어 미구현 — 오버나잇 금지 취지로 15:15 시간 청산만 적용합니다.",
+        }],
+    },
+    "trader_seohuifather": {
+        "buy": [{
+            "id": "buy_01", "name": "전일 +15%↑ · 당일 시가 양봉 눌림 재돌파 매수", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "budget", "order_type": "limit",
+            "rows": [
+                {"id": "A", "key": "change_pct", "bar_offset": 1, "params": {"op": ">=", "value": 15.0}},
+                {"id": "B", "key": "price_vs_ref", "params": {"ref": "open", "op": ">=", "value": 0.0}},
+                {"id": "C", "key": "time_window", "tf": "1m", "params": {"start": "09:05", "end": "10:00"}},
+            ],
+            "note": "명세 원문: 전일 상한가+당일 강한 테마 주도주 · 10시 이후 단타 자제. 테마·제외 5종(적자·관리/환기·증자·"
+                    "일정 테마·스팩) 판별은 엔진 미지원 — 전일 등락률 +15%↑(1봉전)로 근사. '눌림 재돌파'는 당일 시가 이상 "
+                    "양봉(종가 ≥ 시가)으로 근사, 10시 이후 진입 금지는 1분봉 time_window.",
+        }],
+        "take_profit": [
+            {"id": "take_profit_01", "name": "+4.0% 50% 분할 익절", "priority": 10,
+             "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
+             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 4.0}}],
+             "note": "명세 원문 '전고점 부근 소량 분할, 일부 보유'(비율 null) — 모의 초안 +4.0% 50%."},
+            {"id": "take_profit_02", "name": "+8.0% 잔량 전량 익절", "priority": 20,
+             "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
+             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 8.0}}],
+             "note": "모의 초안 +8.0% 잔량 전량 익절(최초 수량의 50% — 1차 50% 뒤 남은 잔량 · 비율 합계 100%)."},
+        ],
+        "stop_loss": [{
+            "id": "stop_loss_01", "name": "평단 -3.5% 이탈 전량 손절", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
+            "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": "<=", "value": -3.5}}],
+            "note": "명세 원문 '지지 기준 가격대 하향 이탈·추가매수 뒤 부진'(비율 null) — 모의 초안 평단 -3.5% 전량 손절.",
+        }],
+        "exit": [{
+            "id": "exit_01", "name": "15:15 당일 잔량 정리", "priority": 10,
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
+            "rows": [{"id": "A", "key": "time_window", "tf": "1m",
+                      "params": {"start": "15:15", "end": "15:30"}}],
+            "note": "명세 원문 '청산 규칙 미확인' — 모의 초안 15:15 당일 잔량 정리(1분봉 time_window).",
+        }],
+    },
+}
+
+#: 전략 카드에 함께 적는 진입·청산 시간 칸(참고용 — 실제 시간 제한은 time_window 행이 한다)
+DRAFT_SESSION = {
+    "trader_hongingi": ("09:05", "11:30"),
+    "trader_bulgaemi": ("09:00", "15:00"),
+    "trader_seohuifather": ("09:05", "10:00"),
+}
 
 
 def preset_ids():
@@ -132,98 +280,105 @@ def is_preset_id(sid):
     return str(sid or "") in PRESET_IDS
 
 
-def _text(v):
-    """명세 값 → 표시 문자열. None 은 확정하지 않고 그대로 `null` 로 보인다."""
-    if v is None:
-        return "null"
-    return str(v)
+def _with_row_defaults(rows):
+    """조건 행에 기본 필드(id·on·join·params)를 채운 깊은 사본."""
+    out = []
+    for i, row in enumerate(rows or []):
+        r = {"id": chr(65 + i) if i < 26 else f"C{i}", "on": True, "join": "AND",
+             "key": row["key"], "params": copy.deepcopy(row.get("params") or {})}
+        if row.get("tf"):
+            r["tf"] = str(row["tf"])
+        if row.get("bar_offset"):
+            r["bar_offset"] = int(row["bar_offset"])
+        out.append(r)
+    return out
 
 
-#: 명세 키(부이 사원 #1711~#1713) → 화면 카드 제목 라벨 (#1812 권장 1 · 대표님 가독성).
-#: 키 이름만 자연스러운 한글로 옮기고 **값 원문은 한 글자도 바꾸지 않는다**.
-KEY_LABELS = {
-    "filter": "종목 조건",
-    "when": "진입 시점",
-    "split": "분할 매수",
-    "time": "진입 시간",
-    "weight": "비중",
-    "exclude": "제외 조건",
-    "rule": "규칙",
-    "basis": "기준",
-    "pct": "비율",
-    "ratio": "분할 비율",
-    "wait_sec": "대기 시간",
-    "1차": "1차",
-    "2차": "2차",
-}
-#: `time` 은 슬롯에 따라 뜻이 다르다 — buy=진입 시간, exit=청산 시간.
-_SLOT_TIME_LABELS = {"exit": "청산 시간"}
-
-
-def _key_label(slot, key):
-    if key == "time" and slot in _SLOT_TIME_LABELS:
-        return _SLOT_TIME_LABELS[slot]
-    return KEY_LABELS.get(key, key)
-
-
-def _card_name(slot, key, item):
-    """명세 키·값 → 카드 제목. 영문 키는 한글 라벨, null 값은 '… 미확인'으로 보인다 (#1812)."""
-    label = _key_label(slot, key)
-    if item is None:
-        return f"{label} 미확인"[:_NAME_MAX]
-    return f"{label}: {_text(item)}"[:_NAME_MAX]
-
-
-def _slot_cards(spec, slot):
-    """슬롯 1개의 명세 키·값을 꺼짐(표시만) 카드 목록으로 옮긴다 — 값은 원문 그대로, 조건 행은 비운다."""
-    cards = []
-    notes = spec.get("notes") or {}
-    for key, val in (spec["slots"].get(slot) or {}).items():
-        items = list(val) if isinstance(val, list) else [val]
-        for item in items:
-            name = _card_name(slot, key, item)
-            note = str(notes.get((slot, key)) or "")
+def _slot_rules(sid):
+    """프리셋 1명의 4슬롯 규칙 카드(깊은 사본) — [모의 초안] 접두 이름 · enabled=True(전략 카드는 꺼짐)."""
+    src = DRAFT_SLOTS.get(sid) or {}
+    out = {}
+    for slot in SLOT_ORDER:
+        cards = []
+        for i, d in enumerate(src.get(slot) or []):
             r = {
-                "id": f"{slot}_{len(cards) + 1:02d}",
-                "name": name,
-                "enabled": False,          # 꺼짐 — 자동 주문 대상 아님
-                "display_only": True,      # 표시만 — 조건 행(rows) 없음(지어내지 않음)
-                "priority": (len(cards) + 1) * 10,
-                # ⚠ ratio_pct=100.0 은 명세 값이 아니라 스키마가 요구하는 자리표시자(DEFAULT_RATIO_PCT)다.
-                #   부이 #1711~#1713 명세에는 분할·식별 비율(%)이 없다(null) — 이 값을 주문 비율로 쓰면 안 된다.
-                #   `ratio_unverified=True` 가 붙은 규칙은 rule_slots 가 꺼짐 고정으로 막고(#1812 권장 2),
-                #   display_only 를 풀거나 enabled=True 로 켜려 하면 strict 검증이 거부한다.
-                "ratio_pct": 100.0,
-                "ratio_unverified": True,
-                "ratio_basis": _RATIO_BASIS[slot],
+                "id": d.get("id") or f"{slot}_{i + 1:02d}",
+                "name": f"{DRAFT_TAG} {d['name']}"[:_NAME_MAX],
+                "enabled": True,
+                "priority": d.get("priority", (i + 1) * 10),
+                "ratio_pct": float(d.get("ratio_pct", 100.0)),
+                "ratio_basis": d.get("ratio_basis") or _RATIO_BASIS[slot],
                 "run_once": True,
-                "order_type": _ORDER_TYPE[slot],
-                "rows": [],
+                "order_type": d.get("order_type") or _ORDER_TYPE[slot],
+                "rows": _with_row_defaults(d.get("rows") or []),
             }
-            if note:
-                r["note"] = note[:_NOTE_MAX]
+            note = str(d.get("note") or "")
+            r["note"] = ((_NOTE_PREFIX + note) if note else ("⚠ " + DRAFT_NOTE))[:_NOTE_MAX]
             cards.append(r)
-    return cards
+        out[slot] = cards
+    return out
+
+
+def _legacy_mirror(slots):
+    """4슬롯 → 기존 2슬롯(rule_conditions) 미러 — 조건식 탭·수식 표시도 초안 조건을 그대로 보여 준다."""
+    try:
+        import rule_slots
+        return rule_slots.slots_to_legacy(slots, strict=False)
+    except Exception:
+        return {"buy": {"rows": []}, "sell": {"rows": []}}
 
 
 def preset_strategy_rows():
-    """3인 프리셋을 전략 카드(strategies[]) 형태로 돌려준다 — 깊은 사본, 호출자가 자유롭게 정규화한다."""
+    """3인 프리셋을 전략 카드(strategies[]) 형태로 돌려준다 — 깊은 사본, 호출자가 자유롭게 정규화한다.
+
+    · `draft=True` — 카드에 [모의 초안] 표기를 붙이는 표식.
+    · `enabled=False` — 대표님이 확인한 뒤 직접 켠다.
+    · `rule_slots` = 실행 가능한 모의 초안 조건식 · `rule_conditions` = 그 2슬롯 미러.
+    """
     out = []
     for spec in PRESET_SPECS:
-        slots = {slot: _slot_cards(spec, slot) for slot in SLOT_ORDER}
+        sid = spec["id"]
+        slots = _slot_rules(sid)
         market_view = copy.deepcopy(spec["market"])
         market_view["출처"] = list(spec.get("sources") or [])
-        market_view["명세"] = f"{spec['spec_ref']} · null/미확인 원문 그대로"
+        market_view["명세"] = f"{spec['spec_ref']} · null/미확인 원문 그대로 (+ 모의 초안 수식 탑재)"
+        s_start, s_end = DRAFT_SESSION.get(sid, ("09:00", "15:00"))
         out.append({
-            "id": spec["id"],
+            "id": sid,
             "name": spec["name"],
             "side": "buy",
             "group": "scalp",
             "supported": True,
-            "enabled": False,              # 카드도 꺼짐 — 표시만
+            "enabled": False,              # 기본 꺼짐 — 대표님 확인 후 켜기
+            "draft": True,                 # [모의 초안] 배지 표식
+            "session_start": s_start,
+            "session_end": s_end,
             "rule_slots": slots,
-            # 기본 조건식(매수·매도)을 상속하지 않는다 — 빈 미러만 둔다(임의 기본값 주입 금지)
-            "rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}},
+            "rule_conditions": _legacy_mirror(slots),
             "market_view": market_view,
         })
     return out
+
+
+def draft_row_for(sid):
+    """프리셋 id 1개의 새 모의 초안 전략 카드(깊은 사본) — 저장본 마이그레이션용."""
+    for row in preset_strategy_rows():
+        if row["id"] == str(sid or ""):
+            return row
+    return None
+
+
+def is_legacy_placeholder_row(st):
+    """저장돼 있던 예전 표시만(display_only) 프리셋 카드인지 — 초안 조건 이전의 빈 카드만 True.
+
+    사용자가 편집(행 추가·이름 변경·켜기 등)한 카드는 건드리지 않는다.
+    """
+    if not isinstance(st, dict) or str(st.get("id") or "") not in PRESET_IDS:
+        return False
+    if st.get("enabled"):
+        return False
+    slots = st.get("rule_slots") if isinstance(st.get("rule_slots"), dict) else {}
+    rules = [x for k in SLOT_ORDER for x in (slots.get(k) or []) if isinstance(x, dict)]
+    if not rules:
+        return False
+    return all(x.get("display_only") is True and (x.get("rows") or []) == [] for x in rules)

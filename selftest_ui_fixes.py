@@ -117,6 +117,15 @@ def t1_static():
           and "if (window.innerWidth <= 900){\n    prevHost.style.paddingBottom = \"\";\n    setList.style.paddingBottom = \"\";\n    if (topHost) topHost.style.minHeight = \"\";\n    return;\n  }" in src, "")
 
 
+    check("#2370·#2375·#2386 수식 바로 표시 — stratCondHtml 이 전략 카드·조건 목록·전략 목록에 쓰이고, .sc-formula 는 overflow hidden/말줄임 없이 줄바꿈",
+          "function stratCondHtml(" in src and "stratCondHtml(st, side)" in src
+          and "stratCondHtml(st, \"buy\")" in src and "stratCondHtml(st, \"sell\")" in src
+          and "stratCondHtml(st, side)}</span></button>" in src
+          and ".sc-formula{display:block" in src and "overflow:visible;text-overflow:clip" in src
+          and "수식 미설정 — 조건 0줄" in src
+          and "sf-draft" in src and "수치 근거 없음·임시값" in src, "")
+
+
 # ---------------------------------------------------------------- [2] 백엔드 단위
 def t2_backend():
     print("\n[2] 백엔드 단위 — 0개 삭제 허용 · 영속 · 안전 정지 · 기본값 재생성 방지 · 복원")
@@ -737,6 +746,103 @@ def t3_playwright():
               (not back_ex["exHidden"]) and back_ex["exDisplay"] != "none" and back_ex["exH"] > 0
               and back_ex["exTitle"].startswith("찾은 예시 ") and back_ex["exTitle"][-1:].isdigit()
               and "조건" in back_ex["exSub"], str(back_ex)[:240])
+
+        # --- #2370·#2375·#2386 수식 바로 표시 — 이름 아래에 수식(조건식)이 클릭·펼침·잘림 없이 보이고 [모의 초안]·'수치 근거 없음·임시값' 표기
+        pg.evaluate("showPage('main'); stratGroup = 'scalp'; renderStrategySummary(state);")
+        time.sleep(0.8)
+        if not pg.evaluate("getComputedStyle(document.getElementById('stratBox')).display !== 'none' && document.getElementById('stratBox').getBoundingClientRect().width > 0"):
+            pg.click("#btnStratMenu"); time.sleep(0.8)
+        fm_main = pg.evaluate("""(() => {
+            const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+            const info = c => {
+                const f = c.querySelector('.sc-formula'); if (!f) return {sid: c.dataset.sid, missing: true};
+                const cs = getComputedStyle(f); const r = f.getBoundingClientRect();
+                const txt = f.innerText.replace(/\\s+/g, ' ').trim();
+                return {sid: c.dataset.sid, draft: c.dataset.sid.startsWith('trader_'), txt: txt.slice(0, 120),
+                        vis: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 20 && r.height > 10,
+                        ws: cs.whiteSpace, ov: cs.overflow, to: cs.textOverflow,
+                        clip: f.scrollWidth > f.clientWidth + 1 || f.scrollHeight > f.clientHeight + 1,
+                        hasDraft: txt.includes('[모의 초안]'), hasNote: txt.includes('수치 근거 없음·임시값'),
+                        hasFormula: txt.startsWith('[모의 초안]') ? txt.includes('수식 ') : txt.startsWith('수식 ')};
+            };
+            return {n: cards.length, items: cards.map(info)};
+        })()""")
+        tr_main = [x for x in fm_main["items"] if x.get("draft")]
+        check("#2370·#2375 메인 좌측 전략 카드 전부에 .sc-formula(수식) 바로 표시 · 클릭·펼침 없음 · overflow hidden/말줄임/잘림 없음",
+              fm_main["n"] >= 4 and len(fm_main["items"]) == fm_main["n"]
+              and all((not x.get("missing")) and x.get("vis") and x.get("ws") != "nowrap" and x.get("ov") != "hidden"
+                      and x.get("to") != "ellipsis" and (not x.get("clip")) and x.get("hasFormula") for x in fm_main["items"]),
+              str(fm_main)[:300])
+        check("#2386·#2393 3인(홍인기·불개미·서희파더) 카드 — [모의 초안] + '수치 근거 없음·임시값' + 수식이 바로 보임",
+              len(tr_main) == 3 and all(x.get("vis") and x.get("hasDraft") and x.get("hasNote") and x.get("hasFormula")
+                                        and x.get("txt", "").find("수식 ") >= 0 for x in tr_main),
+              str([x.get("txt") for x in tr_main])[:300])
+
+        # 0줄 전략은 거짓 수식 없이 '수식 미설정'으로 표시
+        fm_zero = pg.evaluate("""(() => {
+            const before = (state.strategies || []).length;
+            state.strategies = (state.strategies || []).concat([{
+                id: 'tmp_empty_zero', name: '빈 조건 시험', side: 'buy', group: 'scalp', enabled: false,
+                rule_conditions: {buy: {rows: []}, sell: {rows: []}}}]);
+            renderStrategySummary(state);
+            const c = document.querySelector('#stratSum .strat-card[data-sid="tmp_empty_zero"]');
+            const f = c ? c.querySelector('.sc-formula') : null;
+            const out = {txt: f ? f.innerText.replace(/\\s+/g, ' ').trim() : '', cls: f ? f.className : ''};
+            state.strategies = (state.strategies || []).filter(x => x.id !== 'tmp_empty_zero');
+            renderStrategySummary(state);
+            return Object.assign(out, {restored: (state.strategies || []).length === before});
+        })()""")
+        check("#2375 0줄 전략 카드 — 수식 미설정(조건 0줄)으로 정직 표시 · 거짓 수식 없음",
+              "수식 미설정" in fm_zero["txt"] and "조건 0줄" in fm_zero["txt"] and fm_zero["restored"], str(fm_zero)[:160])
+
+        # 전략 편집 조건식 탭 왼쪽 조건 목록 — 3인 포함 모든 조건 줄 이름 아래에 수식 바로 표시
+        pg.evaluate("showPage('strategy')")
+        time.sleep(1.6)
+        fm_rail = pg.evaluate("""(() => {
+            const rows = [...document.querySelectorAll('#ceEzCondList .ce-condrow')];
+            const out = rows.map(r => {
+                const f = r.querySelector('.sc-formula'); const nm = (r.querySelector('.ce-cname') || {}).innerText || '';
+                if (!f) return {sid: r.dataset.ezcond, nm, missing: true};
+                const cs = getComputedStyle(f); const rr = f.getBoundingClientRect();
+                const txt = f.innerText.replace(/\\s+/g, ' ').trim();
+                return {sid: r.dataset.ezcond, nm, txt: txt.slice(0, 100), vis: cs.display !== 'none' && rr.height > 8 && rr.width > 10,
+                        ov: cs.overflow, clip: f.scrollWidth > f.clientWidth + 1,
+                        draft: txt.includes('[모의 초안]'), note: txt.includes('수치 근거 없음·임시값')};
+            });
+            return {n: rows.length, out};
+        })()""")
+        tr_rail = [x for x in fm_rail["out"] if str(x.get("sid", "")).startswith("trader_")]
+        check("#2370·#2375 조건식 탭 조건 목록 — 모든 전략 이름 아래 수식 바로 표시(숨김·잘림 없음)",
+              fm_rail["n"] >= 4 and all((not x.get("missing")) and x.get("vis") and x.get("ov") != "hidden"
+                                        and (not x.get("clip")) for x in fm_rail["out"]),
+              str(fm_rail)[:300])
+        check("#2386·#2393 조건 목록 3인 — [모의 초안]·'수치 근거 없음·임시값'·수식 노출(이름만 보이지 않음)",
+              len(tr_rail) == 3 and all(x.get("vis") and x.get("draft") and x.get("note") for x in tr_rail),
+              str([(x.get("nm"), x.get("txt")) for x in tr_rail])[:300])
+
+        # 390px — 가로 넘침 없음 · 수식 줄바꿈 표시
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.8)
+        pg.evaluate("showPage('main'); stratGroup = 'scalp'; renderStrategySummary(state);")
+        time.sleep(0.6)
+        if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
+            pg.click("#btnStratMenu"); time.sleep(0.7)
+        fm_390 = pg.evaluate("""(() => {
+            const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+            const bad = [];
+            cards.forEach(c => { const f = c.querySelector('.sc-formula'); if (!f) { bad.push(c.dataset.sid + ':missing'); return; }
+                const cs = getComputedStyle(f), r = f.getBoundingClientRect();
+                if (cs.display === 'none' || r.width < 20 || r.height < 8) bad.push(c.dataset.sid + ':hidden');
+                if (f.scrollWidth > f.clientWidth + 1) bad.push(c.dataset.sid + ':hclip'); });
+            const d = document.documentElement;
+            return {n: cards.length, bad, sw: d.scrollWidth, cw: d.clientWidth};
+        })()""")
+        check("#2370 390px 메인 전략 카드 — 수식이 줄바꿈되어 전부 보임 · 가로 넘침 0",
+              fm_390["n"] >= 4 and fm_390["bad"] == [] and fm_390["sw"] == fm_390["cw"] == 390, str(fm_390)[:220])
+        if pg.evaluate("document.body.classList.contains('strat-drawer-open')"):
+            pg.click("#btnStratClose"); time.sleep(0.4)
+        pg.set_viewport_size({"width": 1440, "height": 1000})
+        time.sleep(0.5)
 
         check("Playwright 실화면 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
