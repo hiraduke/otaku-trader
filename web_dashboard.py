@@ -120,6 +120,11 @@ try:
 except Exception:                                    # pragma: no cover - 방어용
     rule_slots = None
 try:
+    import four_slot_ui                                # #917 4슬롯(매수·익절·손절·청산) UI 연동 — 탭·본문·스타일·스크립트
+                                                                  #   주입과 서버측 순수 뷰·변경 함수 (규칙은 rule_slots.py 재사용)
+except Exception:                                    # pragma: no cover - 방어용
+    four_slot_ui = None
+try:
     import data_collector
 except Exception:                                    # pragma: no cover
     data_collector = None
@@ -9661,6 +9666,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.25}
 .strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;padding:2px 5px!important}
 </style>
+<style id="fourSlotCss">__FOUR_SLOT_UI_CSS__</style>
 </head>
 <body>
 
@@ -10168,6 +10174,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <button type="button" class="se-tab" data-setab="cond" role="tab" title="3단 조건식 편집기 — 왼쪽 조건 목록 · 가운데 지표 목록 · 오른쪽 세부 설정과 읽는 문장">조건식</button>
         <button type="button" class="se-tab" data-setab="history" role="tab" title="저장할 때마다 보관한 지난 버전과 되살리기">버전 이력 <span class="se-cnt" id="seHistCnt"></span></button>
         <button type="button" class="se-tab" data-setab="order" role="tab" title="주문 설정 2단 — 계정 공통 + 전략별 매수/매도(시간대·금액/비율·주문유형·현재가+틱 예시) · 가상/모의 주문 미리 테스트">주문 설정</button>
+        __FOUR_SLOT_UI_TAB__
       </div>
       <span class="grow"></span>
       <button class="btn ghost xs" id="seClose" hidden title="전략 화면 안에서 바로 편집합니다">닫기</button>
@@ -10407,6 +10414,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <button type="button" class="btn primary xs" id="orSave" title="주문 설정(공통 + 전략별)을 저장합니다">주문 설정 저장</button>
       </div>
     </div>
+__FOUR_SLOT_UI_BODY__
   </div>
 </section>
   <section class="panel rule-panel" id="rulePanel">
@@ -22777,6 +22785,7 @@ function seSelect(sid){
   if (SE.tab === "cond") { try { ceRenderAll(); } catch(e){} }
   else if (SE.tab === "order") { try { orRenderAll(); } catch(e){} }
   else if (SE.tab === "history") { try { seRenderHistory(); } catch(e){} }
+  else if (SE.tab === "slots") { try { if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); } catch(e){} }
 }
 function seRevert(){
   const saved = seSavedCur(); if (!saved) return;
@@ -22865,7 +22874,7 @@ async function openStratEdit(sid){
     if ($("ceSearch")) $("ceSearch").value = "";
     if ($("ceError")) $("ceError").hidden = true;
     SE.inited = true;
-    const tab = (SE.tab && ["basic", "cond", "history", "order"].indexOf(SE.tab) >= 0) ? SE.tab : "cond";
+    const tab = (SE.tab && ["basic", "cond", "history", "order", "slots"].indexOf(SE.tab) >= 0) ? SE.tab : "cond";
     if (typeof seSetTab === "function") seSetTab(tab); else seRender();
   } finally { SE._loading = false; }
 }
@@ -24726,7 +24735,7 @@ function seConfirmRestore(id){
 
 /* ----- 탭 전환 ----- */
 function seSetTab(tab){
-  if (["basic", "cond", "history", "order"].indexOf(tab) < 0) tab = "basic";
+  if (["basic", "cond", "history", "order", "slots"].indexOf(tab) < 0) tab = "basic";
   SE.tab = tab;
   document.querySelectorAll("#seTabs .se-tab").forEach(b => b.classList.toggle("on", b.dataset.setab === tab));
   document.querySelectorAll("#stratEditMask .se-tabbody").forEach(el => { el.hidden = el.dataset.setabbody !== tab; });
@@ -24742,7 +24751,8 @@ function seSetTab(tab){
     if (typeof orLoadSymbols === "function") orLoadSymbols().then(() => { try { orRenderAll(); } catch(e){} });
     else orRenderAll();
   }
-  else seRenderHistory();
+  else if (tab === "slots"){ if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); }   // #917 4슬롯 탭
+  else if (tab === "history") seRenderHistory();
 }
 (function bindStratEditPhase2(){
   if (!$("stratEditMask")) return;
@@ -25905,6 +25915,7 @@ loadWatchlist().then(() => { try { restoreLastChart(); } catch(e){} });
 loadReturns(true);
 loadKeys();
 if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && r.role === "viewer") toast("조회 전용 권한입니다 — 조회·백테스트만 가능합니다."); });
+__FOUR_SLOT_UI_JS__
 </script>
 </body>
 </html>
@@ -25918,6 +25929,11 @@ HTML = HTML.replace("__BUILD_TAG__", BUILD_TAG)
 HTML = HTML.replace("__BUILD_SHA__", (BUILD_SHA[:7] or "-"))
 HTML = HTML.replace("__BUILD_UPDATED__", BUILD_TIME_LABEL)
 HTML = HTML.replace("__CODE_HASH__", (CODE_HASH or "-"))
+if four_slot_ui is not None:                            # #917 4슬롯 UI 탭·본문·스타일·스크립트 주입 (자리표시자 4개)
+    HTML = four_slot_ui.inject(HTML)
+else:                                                   # pragma: no cover - 방어용
+    for _fs_mk in ("__FOUR_SLOT_UI_TAB__", "__FOUR_SLOT_UI_BODY__", "__FOUR_SLOT_UI_CSS__", "__FOUR_SLOT_UI_JS__"):
+        HTML = HTML.replace(_fs_mk, "")
 
 
 # ---------------------------------------------------------------- v2.0.3: 분봉 DB 읽기 전용 조회/내보내기

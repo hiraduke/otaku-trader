@@ -1,0 +1,690 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+4슬롯(매수·익절·손절·청산) UI 연동 검증 — four_slot_ui.py · web_dashboard 4슬롯 탭
+================================================================================
+#917 승인 (2026-12-27) · 스키마 원본 rule_slots.py · 설계 문서 docs/four-slot-1n-schema-v1.md
+
+검증 범위
+  [1] 상수·메타 — rule_slots 재사용 · 금지 영역(시황 태그 4종) 없음
+  [2] 슬롯 뷰 — 4슬롯 1:N 카드 · 켜진 카드 없으면 「주문 없음」 · 기존 buy/sell 읽기 변환
+  [3] 변경 함수 — 추가·삭제·활성/꺼짐 토글·비율/비율 기준/1회 실행 수정·교체·오류 검증
+  [4] 화면 조각 — 탭 버튼·본문·CSS·JS 필수 요소 · 주입 동작 · 기존 화면 구조 유지
+  [5] web_dashboard 연결 — HTML 주입 · 탭 전환·전략 선택 연결 · 라우트 변경 0줄(기존 /api/settings 사용)
+  [6] HTTP 통합 — 로컬 서버에서 4슬롯 저장·영속·legacy 하위 호환·잘못된 값 400 차단
+  [7] Playwright 실화면 (Chromium 없으면 SKIP) — 4슬롯 탭 열기 · 「주문 없음」 · 카드 추가·토글·저장 · 스크린샷
+
+실행:  python selftest_four_slot_ui.py
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import socket
+import sys
+import threading
+import time
+import types
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import rule_slots as rs
+import four_slot_ui as fs
+
+WORK = os.path.join(HERE, "_selftest_four_slot_ui")
+SHOT = os.path.join(WORK, "four_slot_tab.png")
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("  PASS  " if ok else "  FAIL  ") + name + (f"  · {detail}" if detail else ""))
+    return ok
+
+
+def raises(fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except ValueError as e:
+        return True, str(e)
+    except Exception as e:                       # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+    return False, "예외 없음"
+
+
+def row(key, **params):
+    return {"key": key, "params": params}
+
+
+def legacy_card(cid="legacy_ui", name="기존 2슬롯 카드"):
+    return {
+        "id": cid, "name": name, "side": "buy", "group": "swing", "enabled": True,
+        "rule_conditions": {
+            "buy": {"rows": [row("change_pct", op=">=", value=5)]},
+            "sell": {"rows": [row("pnl_pct", op=">=", value=7)]},
+        },
+    }
+
+
+def slot_card(cid="slot_ui", name="4슬롯 카드"):
+    return {
+        "id": cid, "name": name, "side": "buy", "group": "swing", "enabled": True,
+        "rule_slots": {
+            "buy": [
+                {"id": "buy_1", "name": "1차 분할매수", "priority": 10, "ratio_pct": 50,
+                 "rows": [row("change_pct", op=">=", value=5)]},
+                {"id": "buy_2", "name": "2차 분할매수", "priority": 20, "ratio_pct": 30,
+                 "rows": [row("change_pct", op=">=", value=3)]},
+            ],
+            "take_profit": [
+                {"id": "tp_1", "name": "1차 익절", "priority": 10, "ratio_pct": 50,
+                 "ratio_basis": "initial_qty", "run_once": False,
+                 "rows": [row("pnl_pct", op=">=", value=7)]},
+            ],
+            "stop_loss": [],
+            "exit": [],
+        },
+    }
+
+
+# ---------------------------------------------------------------- [1] 상수·메타
+def t1_상수_메타():
+    print("\n[1] 상수·메타 — rule_slots 재사용 · 금지 영역 없음")
+    check("슬롯 순서·라벨이 rule_slots 와 동일 (buy·take_profit·stop_loss·exit)",
+          fs.SLOT_ORDER == rs.SLOTS and fs.tab_button_html().count("4슬롯") >= 1
+          and all(rs.SLOT_LABELS[s] in fs.tab_body_html() for s in rs.SLOTS))
+    check("빈 슬롯 문구 == '주문 없음'", fs.EMPTY_SLOT_TEXT == "주문 없음")
+    meta = fs.ui_meta()
+    check("메타 기본값이 rule_slots 상수에서 옴 (비율 100 · 기본 기준 · 기본 주문유형 · 슬롯당 최대 20)",
+          meta["default_ratio_pct"] == rs.DEFAULT_RATIO_PCT
+          and meta["default_ratio_basis"] == rs.DEFAULT_RATIO_BASIS
+          and meta["default_order_type"] == rs.DEFAULT_ORDER_TYPE
+          and meta["max_rules_per_slot"] == rs.MAX_RULES_PER_SLOT
+          and meta["ratio_bases"] == list(rs.RATIO_BASES)
+          and meta["exit_priority"] == list(rs.EXIT_SLOT_PRIORITY))
+    check("매수 비율 기준은 예산(budget) 고정 · 매도계열은 initial_qty/remaining_qty 두 선택지",
+          meta["ratio_basis_labels"]["budget"] == "예산 기준 (budget)"
+          and meta["ratio_basis_labels"]["remaining_qty"] == "남은 잔량 기준 (remaining_qty)"
+          and meta["ratio_basis_labels"]["initial_qty"] == "최초 매수 수량 기준 (initial_qty)")
+    # #917 금지: 시황 태그 4종 UI 는 우기 사원 몫 — 이 모듈의 어떤 문자열에도 없어야 한다
+    blob = json.dumps(meta, ensure_ascii=False) + fs.tab_button_html() + fs.tab_body_html() + fs.ui_css() + fs.ui_js()
+    bad = [k for k in fs.FORBIDDEN_THEME_TAG_KEYS if k in blob]
+    check("시황 태그 4종(leading_themes·hedge_themes·leader_strength·intraday_volatility) UI 미포함",
+          bad == [], str(bad))
+    check("추가 7명 트레이더 더미 없음 — 모듈에 트레이더 이름 목록 없음",
+          "홍인기" not in blob and "추가 7명" not in blob and "trader_list" not in blob)
+
+
+# ---------------------------------------------------------------- [2] 슬롯 뷰
+def t2_슬롯_뷰():
+    print("\n[2] 슬롯 뷰 — 4슬롯 1:N · 빈 슬롯 「주문 없음」 · legacy 읽기 변환")
+    card = slot_card()
+    v = fs.strategy_slot_view(card)
+    check("4슬롯 모두 뷰에 있음", list(v["slots"].keys()) == list(rs.SLOTS))
+    check("buy 1:N 카드 2장 · priority 순 · 켜짐 2", [r["id"] for r in v["slots"]["buy"]["rules"]] == ["buy_1", "buy_2"]
+          and v["slots"]["buy"]["enabled_count"] == 2 and v["slots"]["buy"]["empty"] is False
+          and v["slots"]["buy"]["order_status"] == "")
+    tp = v["slots"]["take_profit"]["rules"][0]
+    check("카드별 필수 필드 — ratio_pct 50 · ratio_basis initial_qty · once_per_day(run_once) False",
+          tp["ratio_pct"] == 50.0 and tp["ratio_basis"] == "initial_qty"
+          and tp["ratio_basis_label"] == "최초 매수 수량 기준 (initial_qty)"
+          and tp["run_once"] is False and tp["once_per_day"] is False)
+    check("빈 슬롯 stop_loss·exit → empty True · order_status '주문 없음'",
+          v["slots"]["stop_loss"]["empty"] is True and v["slots"]["stop_loss"]["order_status"] == "주문 없음"
+          and v["slots"]["exit"]["empty"] is True and v["slots"]["exit"]["order_status"] == "주문 없음")
+    # 전부 꺼진 슬롯도 「주문 없음」
+    off = copy.deepcopy(card)
+    for r in off["rule_slots"]["buy"]:
+        r["enabled"] = False
+    vo = fs.strategy_slot_view(off)
+    check("켜진 카드가 없으면(전부 꺼짐) empty True · '주문 없음' · total_count 는 유지",
+          vo["slots"]["buy"]["empty"] is True and vo["slots"]["buy"]["order_status"] == "주문 없음"
+          and vo["slots"]["buy"]["enabled_count"] == 0 and vo["slots"]["buy"]["total_count"] == 2)
+    # legacy 읽기 변환 — rule_slots 없음
+    lc = legacy_card()
+    lc_before = copy.deepcopy(lc)
+    lv = fs.strategy_slot_view(lc)
+    check("기존 buy/sell 카드 → buy(legacy_buy) · exit(legacy_sell) 읽기 변환 · source=legacy · 원본 불변",
+          lv["source"] == "legacy" and lc == lc_before
+          and [r["id"] for r in lv["slots"]["buy"]["rules"]] == ["legacy_buy"]
+          and [r["id"] for r in lv["slots"]["exit"]["rules"]] == ["legacy_sell"]
+          and lv["slots"]["buy"]["rules"][0]["ratio_basis"] == "budget"
+          and lv["slots"]["exit"]["rules"][0]["ratio_basis"] == "remaining_qty"
+          and lv["slots"]["take_profit"]["order_status"] == "주문 없음"
+          and lv["slots"]["stop_loss"]["order_status"] == "주문 없음"
+          and "rule_slots" not in lc)
+    # 조건식이 빈 legacy 카드 → 4슬롯 모두 주문 없음, 카드 수 = 0
+    empty_card = {"id": "empty_card", "name": "빈 카드", "side": "buy", "group": "swing",
+                  "rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}}
+    ev = fs.strategy_slot_view(empty_card)
+    check("기존 조건식도 빈 카드 → 4슬롯 모두 '주문 없음' (기본 식을 지어내지 않음)",
+          all(ev["slots"][s]["order_status"] == "주문 없음" and ev["slots"][s]["total_count"] == 0 for s in rs.SLOTS))
+    payload = fs.build_payload([card, lc])
+    check("build_payload — 전략 2장 · JSON 직렬화 가능 · meta 포함",
+          payload["ok"] is True and len(payload["strategies"]) == 2
+          and payload["meta"]["empty_text"] == "주문 없음"
+          and json.loads(json.dumps(payload, ensure_ascii=False))["strategies"][0]["slots"]["buy"]["total_count"] == 2)
+
+
+# ---------------------------------------------------------------- [3] 변경 함수
+def t3_변경함수():
+    print("\n[3] 변경 함수 — 추가·삭제·토글·수정·교체 · 원본 불변 · 오류 검증")
+    lc = legacy_card()
+    lc_orig = copy.deepcopy(lc)
+    # 추가 (legacy 카드에서 4슬롯으로 승격)
+    c1, sl1 = fs.apply_action(lc, {"type": "add", "slot": "take_profit", "rule_key": "pnl_pct",
+                                   "params": {"op": ">=", "value": 7}, "name": "1차 익절 50%",
+                                   "ratio_pct": 50, "ratio_basis": "initial_qty", "run_once": False})
+    check("추가 — legacy 카드 원본 불변 · rule_conditions 보존 · rule_slots 생성",
+          lc == lc_orig and c1["rule_conditions"] == lc_orig["rule_conditions"]
+          and c1["id"] == lc["id"])
+    check("추가 — take_profit 첫 카드 id take_profit_01 · 비율 50 · 기준 initial_qty · 1회 실행 False",
+          [r["id"] for r in sl1["take_profit"]] == ["take_profit_01"]
+          and sl1["take_profit"][0]["ratio_pct"] == 50.0
+          and sl1["take_profit"][0]["ratio_basis"] == "initial_qty"
+          and sl1["take_profit"][0]["run_once"] is False
+          and sl1["take_profit"][0]["name"] == "1차 익절 50%")
+    check("추가 — legacy buy/exit 도 함께 rule_slots 로 옮겨짐 (legacy_buy · legacy_sell)",
+          [r["id"] for r in sl1["buy"]] == ["legacy_buy"]
+          and [r["id"] for r in sl1["exit"]] == ["legacy_sell"])
+    # 추가 2번째 (1:N)
+    c2, sl2 = fs.apply_action(c1, {"type": "add", "slot": "take_profit", "rows": [row("pnl_pct", op=">=", value=12)],
+                                   "name": "2차 익절 잔량", "ratio_pct": 100})
+    check("추가 1:N — 같은 슬롯에 두 번째 카드 id take_profit_02 · priority 자동 증가 · 기본 기준 remaining_qty",
+          [r["id"] for r in sl2["take_profit"]] == ["take_profit_01", "take_profit_02"]
+          and sl2["take_profit"][1]["priority"] == sl2["take_profit"][0]["priority"] + 10
+          and sl2["take_profit"][1]["ratio_basis"] == "remaining_qty"
+          and sl2["take_profit"][1]["run_once"] is True)
+    # 토글 (켜짐/꺼짐) — 추가된 카드는 enabled=True 기본값이라 첫 토글은 False 로 반전된다
+    c3, sl3 = fs.apply_action(c2, {"type": "toggle", "slot": "take_profit", "rule_id": "take_profit_01"})
+    check("토글 — enabled 반전(True → False)",
+          [r for r in sl3["take_profit"] if r["id"] == "take_profit_01"][0]["enabled"] is False
+          and [r for r in sl3["take_profit"] if r["id"] == "take_profit_02"][0]["enabled"] is True)
+    c3b, sl3b = fs.apply_action(c3, {"type": "toggle", "slot": "take_profit", "rule_id": "take_profit_01"})
+    check("토글 — 다시 반전(False → True)",
+          [r for r in sl3b["take_profit"] if r["id"] == "take_profit_01"][0]["enabled"] is True)
+    all_off, sl_off = fs.apply_action(c3, {"type": "toggle", "slot": "take_profit", "rule_id": "take_profit_02", "enabled": False})
+    check("토글 — enabled 명시 False · 슬롯에 켜진 카드 없음 → 뷰 empty(주문 없음)",
+          all(r["enabled"] is False for r in sl_off["take_profit"])
+          and fs.strategy_slot_view(all_off)["slots"]["take_profit"]["empty"] is True
+          and fs.strategy_slot_view(all_off)["slots"]["take_profit"]["order_status"] == "주문 없음")
+    # 수정 — 비율 · 기준 · 1회 실행 · 이름
+    c4, sl4 = fs.apply_action(c1, {"type": "update", "slot": "take_profit", "rule_id": "take_profit_01",
+                                   "ratio_pct": 30, "ratio_basis": "remaining_qty",
+                                   "once_per_day": True, "name": "바뀐 익절"})
+    r4 = sl4["take_profit"][0]
+    check("수정 — ratio_pct 30 · ratio_basis remaining_qty · once_per_day 별칭 True · 이름",
+          r4["ratio_pct"] == 30.0 and r4["ratio_basis"] == "remaining_qty"
+          and r4["run_once"] is True and r4["name"] == "바뀐 익절")
+    # 삭제
+    c5, sl5 = fs.apply_action(c2, {"type": "delete", "slot": "take_profit", "rule_id": "take_profit_01"})
+    check("삭제 — 카드 1장 남음 take_profit_02 · 다른 슬롯 유지",
+          [r["id"] for r in sl5["take_profit"]] == ["take_profit_02"]
+          and len(sl5["buy"]) == 1 and len(sl5["exit"]) == 1)
+    # 교체 (replace) + legacy_materialize
+    full = slot_card()["rule_slots"]
+    c6, sl6 = fs.apply_action(lc, {"type": "replace", "slots": full})
+    check("교체 — 4슬롯 전체 교체 · 정규화 · legacy rule_conditions 보존",
+          len(sl6["buy"]) == 2 and len(sl6["take_profit"]) == 1
+          and c6["rule_conditions"] == lc_orig["rule_conditions"])
+    c7, sl7 = fs.apply_action(lc, {"type": "legacy_materialize"})
+    check("legacy_materialize — 변경 없이 기존 buy/sell 을 rule_slots 로 고정",
+          [r["id"] for r in sl7["buy"]] == ["legacy_buy"] and [r["id"] for r in sl7["exit"]] == ["legacy_sell"]
+          and c7["rule_conditions"] == lc_orig["rule_conditions"])
+    # 오류
+    ok, msg = raises(fs.apply_action, lc, {"type": "add", "slot": "take_profit", "rule_key": "pnl_pct",
+                                           "params": {"op": ">=", "value": 7}, "ratio_pct": 150})
+    check("오류 — ratio_pct 150 → ValueError (0 초과 100 이하)", ok and "100" in msg, msg)
+    ok, msg = raises(fs.apply_action, lc, {"type": "add", "slot": "take_profit", "rule_key": "pnl_pct",
+                                           "params": {"op": ">=", "value": 7}, "ratio_pct": 0})
+    check("오류 — ratio_pct 0 → ValueError", ok, msg)
+    ok, msg = raises(fs.apply_action, lc, {"type": "add", "slot": "buy", "rule_key": "change_pct",
+                                           "params": {"op": ">=", "value": 5}, "ratio_basis": "remaining_qty"})
+    check("오류 — 매수 슬롯 ratio_basis remaining_qty → ValueError (예산 고정)", ok and "budget" in msg, msg)
+    ok, msg = raises(fs.apply_action, lc, {"type": "add", "slot": "stop_loss"})
+    check("오류 — 조건행 없는 추가(rows 없음) → ValueError (조건식 비어 있음)", ok and "비어" in msg, msg)
+    ok, msg = raises(fs.apply_action, lc, {"type": "add", "slot": "nope", "rule_key": "pnl_pct"})
+    check("오류 — 알 수 없는 슬롯 → ValueError", ok and "슬롯" in msg, msg)
+    ok, msg = raises(fs.apply_action, lc, {"type": "delete", "slot": "buy", "rule_id": "missing"})
+    check("오류 — 없는 카드 삭제 → ValueError", ok and "없습니다" in msg, msg)
+    dup = copy.deepcopy(lc)
+    dup["rule_slots"] = copy.deepcopy(full)
+    dup_slots = copy.deepcopy(full)
+    dup_slots["stop_loss"] = [
+        {"id": "same", "name": "A", "rows": [row("pnl_pct", op="<=", value=-4)]},
+        {"id": "same", "name": "B", "rows": [row("pnl_pct", op="<=", value=-5)]},
+    ]
+    ok, msg = raises(fs.apply_action, dup, {"type": "replace", "slots": dup_slots})
+    check("오류 — 슬롯 안 id 중복 → ValueError (strict 검증)", ok and "중복" in msg, msg)
+    ok, msg = raises(fs.apply_action, dup, {"type": "add", "slot": "take_profit", "rule_id": "tp_1",
+                                           "rule_key": "pnl_pct", "params": {"op": ">=", "value": 5}})
+    check("오류 — 이미 있는 id 로 추가(중복) → ValueError", ok and "중복" in msg, msg)
+
+
+# ---------------------------------------------------------------- [4] 화면 조각
+def t4_화면조각():
+    print("\n[4] 화면 조각 — 탭 버튼·본문·CSS·JS 필수 요소 · 주입")
+    tab = fs.tab_button_html()
+    body = fs.tab_body_html()
+    css = fs.ui_css()
+    js = fs.ui_js()
+    check("탭 버튼 — data-setab=\"slots\" · 4슬롯 라벨 · se-tab 클래스",
+          'data-setab="slots"' in tab and "4슬롯" in tab and 'class="se-tab"' in tab)
+    check("본문 — data-setabbody=\"slots\" · 카드 목록 호스트 fsSlots · 저장·되돌리기·새로고침 버튼",
+          'data-setabbody="slots"' in body and 'id="fsSlots"' in body
+          and 'id="fsSave"' in body and 'id="fsRevert"' in body and 'id="fsReload"' in body)
+    check("본문 안내 — 「주문 없음」 문구 노출", "주문 없음" in body)
+    check("CSS — fs-slot·fs-card·fs-order-none·fs-addform 스타일 정의",
+          all(k in css for k in (".fs-slot{", ".fs-card{", ".fs-order-none{", ".fs-addform{", ".fs-ratio ")))
+    check("JS — 슬롯 4종 라벨·식별 비율·비율 기준·1회 실행(once_per_day)·삭제·토글 렌더 코드",
+          all(k in js for k in ("식별 비율", "비율 기준", "1회 실행 (once_per_day)", "data-fsratio", "data-fsbasis",
+                                "data-fsonce", "data-fsdel", "data-fsenabled", "data-fsaddok", "주문 없음")))
+    check("JS — 슬롯별 기본 조건 키(매수 change_pct · 익절/손절 pnl_pct · 청산 time_window) · eztp json 조건 제외",
+          '"default_condition_key"' in js and '"change_pct"' in js and '"pnl_pct"' in js and '"time_window"' in js
+          and any(c["key"] == "eztp" for c in fs._simple_catalog()) is False)
+    check("JS — 새 API 경로 없음 · 기존 /api/settings 저장 경로(postSettings)와 /api/settings 재조회만 사용",
+          '"/api/settings"' in js and '"/api/4' not in js and "/api/slot" not in js
+          and "postSettings(" in js)
+    check("JS — 기존 buy/sell 하위 호환 읽기 변환(legacy_buy·legacy_sell)",
+          "legacy_buy" in js and "legacy_sell" in js and '"buy"' in js and '"exit"' in js)
+    check("JS — 시황 태그 4종 문자열 미포함 (우기 사원 PR 분리)",
+          all(k not in js for k in fs.FORBIDDEN_THEME_TAG_KEYS))
+    # inject()
+    page = "<x>__FOUR_SLOT_UI_TAB__|__FOUR_SLOT_UI_BODY__|__FOUR_SLOT_UI_CSS__|__FOUR_SLOT_UI_JS__</x>"
+    out = fs.inject(page)
+    check("inject — 자리표시자 4개 모두 치환 · 남은 마커 없음",
+          all(mk not in out for mk in (fs.MARKER_TAB, fs.MARKER_BODY, fs.MARKER_CSS, fs.MARKER_JS))
+          and "data-setab=\"slots\"" in out and "const FourSlotUI" in out and ".fs-slot{" in out
+          and out.count("__FOUR_SLOT_META__") == 0)
+
+
+# ---------------------------------------------------------------- [5] web_dashboard 연결
+def t5_대시보드연결():
+    print("\n[5] web_dashboard 연결 — HTML 주입 · 탭 전환 연결 · 라우트 변경 0줄")
+    try:
+        import web_dashboard as wd
+    except Exception as e:                       # noqa: BLE001
+        check("web_dashboard import", False, f"{type(e).__name__}: {e}")
+        return
+    check("web_dashboard 가 four_slot_ui 모듈을 읽음", getattr(wd, "four_slot_ui", None) is not None)
+    h = wd.HTML
+    check("HTML 주입 — 마커 4개 모두 치환 · 4슬롯 탭 버튼·본문·CSS·JS 존재",
+          all(mk not in h for mk in ("__FOUR_SLOT_UI_TAB__", "__FOUR_SLOT_UI_BODY__",
+                                     "__FOUR_SLOT_UI_CSS__", "__FOUR_SLOT_UI_JS__", "__FOUR_SLOT_META__"))
+          and 'data-setab="slots"' in h and 'data-setabbody="slots"' in h and 'id="fsSlots"' in h
+          and 'id="fourSlotCss"' in h and "const FourSlotUI" in h)
+    tabs_part = h.split('id="seTabs"', 1)[1].split("</div>", 1)[0]
+    check("탭 줄 순서 — 기본 설정 · 조건식 · 버전 이력 · 주문 설정 뒤에 4슬롯 (기존 탭 유지)",
+          tabs_part.index('data-setab="basic"') < tabs_part.index('data-setab="cond"')
+          < tabs_part.index('data-setab="history"') < tabs_part.index('data-setab="order"')
+          < tabs_part.index('data-setab="slots"'))
+    check("기존 전략 편집 탭 본문·구조 유지 — cond·history·order 본문 그대로 · 4슬롯 본문은 order 뒤",
+          h.index('data-setabbody="cond"') < h.index('data-setabbody="history"')
+          < h.index('data-setabbody="order"') < h.index('data-setabbody="slots"'))
+    check("seSetTab — slots 탭 허용 · FourSlotUI.onShow() 호출 · history 분기 유지",
+          '["basic", "cond", "history", "order", "slots"]' in h
+          and 'else if (tab === "slots"){ if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); }' in h
+          and 'else if (tab === "history") seRenderHistory();' in h)
+    check("seSelect·openStratEdit — slots 탭에서 전략을 바꿔도 4슬롯 다시 그림",
+          'else if (SE.tab === "slots") { try { if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); } catch(e){} }' in h
+          and '["basic", "cond", "history", "order", "slots"].indexOf(SE.tab) >= 0' in h)
+    # 라우트 변경 0줄 — 4슬롯 전용 API 경로 없음 (기존 /api/settings 사용)
+    import inspect
+    src = inspect.getsource(wd)
+    check("라우트 변경 0줄 — /api/four_slot 같은 새 경로 없음 · 저장은 기존 /api/settings 경유",
+          "/api/four_slot" not in src and "/api/four-slot" not in src and "/api/slot" not in src)
+    # 안전 게이트 파일은 이 모듈과 무관 · web_dashboard diff 범위는 별도 git diff 로 확인
+    check("시황 태그 4종 UI 미포함 (web_dashboard 주입 결과에도 없음 — 우기 사원 PR 분리)",
+          all(k not in h.split('id="fourSlotCss"', 1)[1].split("</style>", 1)[0] for k in fs.FORBIDDEN_THEME_TAG_KEYS))
+
+
+# ---------------------------------------------------------------- [6] HTTP 통합
+def _start_server():
+    import web_dashboard as wd
+    run_dir = os.path.join(WORK, "run")
+    shutil.rmtree(run_dir, ignore_errors=True)
+    os.makedirs(run_dir, exist_ok=True)
+    shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), os.path.join(run_dir, "watchlist.json"))
+    args = types.SimpleNamespace(data_dir=run_dir, watchlist=os.path.join(run_dir, "watchlist.json"),
+                                 mock_base=None, mode="dry", verbose=False, no_local_bypass=False)
+    cfg = wd.build_config(args)
+
+    class FakeRunner:
+        def start(self, mode, once=False, account_id=None):
+            return {"pid": 1, "mode": mode, "once": once}
+        def stop(self, mode=None, remember=True):
+            return {"stopped": [], "modes": []}
+        def clear_restore_modes(self): pass
+        def status(self):
+            return {"running": False, "running_modes": [], "pids": [],
+                    "workers": {m: {"running": False, "label": m} for m in ("dry", "live", "real")},
+                    "restore_modes": []}
+
+    class FakeApi:
+        def order_cash(self, *a, **k):
+            return {"ok": False, "error": "test"}
+
+    class FakeMarket:
+        mock_base = None
+        def __init__(self): self.fapi = FakeApi()
+        def api(self, kind="paper"): return self.fapi
+        def price(self, code): return {"price": 10000, "name": "테스트"}
+        def reset_api(self): pass
+
+    cfg["runner"] = FakeRunner()
+    cfg["market"] = FakeMarket()
+    cfg["trader"] = wd.ManualTrader(cfg)
+    for k in ("collector", "nightly", "feed"):
+        cfg[k] = None
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    httpd = wd.bind_server(port, cfg, tries=1)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    return httpd, port, run_dir
+
+
+def _req(base, path, data=None):
+    h = {}
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode("utf-8")
+        h["Content-Type"] = "application/json"
+    r = urllib.request.Request(base + path, data=body, headers=h, method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def t6_HTTP통합():
+    print("\n[6] HTTP 통합 — 4슬롯 저장·영속 · legacy 하위 호환 · 잘못된 값 400 차단")
+    import rule_engine as wd_ref
+    try:
+        httpd, port, run_dir = _start_server()
+    except Exception as e:                       # noqa: BLE001
+        check("로컬 대시보드 서버 기동", False, f"{type(e).__name__}: {e}")
+        return None, None
+    base = f"http://127.0.0.1:{port}"
+    try:
+        st, html = _req(base, "/")
+        check("GET / — 200 · 4슬롯 탭·본문·JS 포함 · 마커 없음",
+              st == 200 and 'data-setab="slots"' in html and 'id="fsSlots"' in html
+              and "const FourSlotUI" in html and "__FOUR_SLOT_UI_" not in html)
+        st, raw = _req(base, "/api/settings")
+        meta = json.loads(raw)
+        strategies = meta.get("strategies") or []
+        check("GET /api/settings — 200 · 전략 목록 정상 로드 · 기존 카드는 rule_slots 없음(legacy)",
+              st == 200 and meta.get("ok") and len(strategies) > 0
+              and all("rule_slots" not in x for x in strategies))
+        check("GET /api/settings — 4슬롯 화면용 조건 카탈로그 내려옴(rule_catalog 36조건)",
+              isinstance(meta.get("rule_catalog"), list) and len(meta["rule_catalog"]) >= 20)
+        target = next((x for x in strategies if x.get("id") == "swing_breakout"), strategies[0])
+        old_rc = copy.deepcopy(target.get("rule_conditions"))
+        old_rc_strict = wd_ref.normalize_rules(old_rc, strict=True)
+        # legacy 읽기 변환 확인 (서버 응답 카드 그대로)
+        tv = fs.strategy_slot_view(target)
+        check("기존 카드 뷰 — buy(legacy_buy)·exit(legacy_sell) 읽기 변환 · 익절/손절 '주문 없음'",
+              tv["source"] == "legacy"
+              and [r["id"] for r in tv["slots"]["buy"]["rules"]] == ["legacy_buy"]
+              and [r["id"] for r in tv["slots"]["exit"]["rules"]] == ["legacy_sell"]
+              and tv["slots"]["take_profit"]["order_status"] == "주문 없음"
+              and tv["slots"]["stop_loss"]["order_status"] == "주문 없음")
+        # 4슬롯 카드 추가 → /api/settings 저장
+        updated_card, _ = fs.apply_action(target, {
+            "type": "add", "slot": "take_profit", "rule_key": "pnl_pct",
+            "params": {"op": ">=", "value": 7}, "name": "1차 익절 50%",
+            "ratio_pct": 50, "ratio_basis": "initial_qty", "run_once": False})
+        updated_card, _ = fs.apply_action(updated_card, {
+            "type": "add", "slot": "stop_loss", "rule_key": "pnl_pct",
+            "params": {"op": "<=", "value": -4}, "name": "평단 -4% 손절",
+            "ratio_pct": 100, "ratio_basis": "remaining_qty", "run_once": True})
+        new_list = [updated_card if x.get("id") == target["id"] else x for x in strategies]
+        st, raw = _req(base, "/api/settings", {"strategies": new_list, "strategy_id": target["id"]})
+        j = json.loads(raw)
+        check("POST /api/settings — 4슬롯 카드 저장 200", st == 200 and j.get("ok") is True, raw[:160])
+        # 영속 확인 — 파일 다시 읽기
+        saved_doc = json.load(open(os.path.join(run_dir, "watchlist.json"), encoding="utf-8"))
+        saved_card = next(s for s in saved_doc["strategies"] if s.get("id") == target["id"])
+        rs_tp = saved_card["rule_slots"]["take_profit"][0]
+        rs_sl = saved_card["rule_slots"]["stop_loss"][0]
+        check("영속 — watchlist.json 에 rule_slots.take_profit/stop_loss 저장 · 비율·기준·1회 실행 보존",
+              rs_tp["ratio_pct"] == 50.0 and rs_tp["ratio_basis"] == "initial_qty"
+              and rs_tp["run_once"] is False and rs_sl["ratio_pct"] == 100.0
+              and rs_sl["run_once"] is True and rs_tp["name"] == "1차 익절 50%"
+              and rs_sl["name"] == "평단 -4% 손절")
+        check("하위 호환 — 기존 buy/sell rule_conditions 는 저장 뒤에도 같은 조건 내용 (덮어쓰지 않음)",
+              saved_card.get("rule_conditions") == wd_ref.normalize_rules(old_rc, strict=True)
+              and saved_card.get("rule_conditions") == old_rc_strict)
+        check("legacy buy/exit 도 rule_slots 로 함께 고정 · 다른 전략은 변경 없음",
+              [r["id"] for r in saved_card["rule_slots"]["buy"]] == ["legacy_buy"]
+              and [r["id"] for r in saved_card["rule_slots"]["exit"]] == ["legacy_sell"]
+              and all("rule_slots" not in s for s in saved_doc["strategies"] if s.get("id") != target["id"]))
+        st, raw2 = _req(base, "/api/settings")
+        after = json.loads(raw2)
+        ac = next(x for x in after["strategies"] if x.get("id") == target["id"])
+        av = fs.strategy_slot_view(ac)
+        check("재조회 — 4슬롯 탭 값 유지 · 켜진 카드 있음 · source=rule_slots",
+              av["source"] == "rule_slots" and av["slots"]["take_profit"]["enabled_count"] == 1
+              and av["slots"]["stop_loss"]["enabled_count"] == 1
+              and av["slots"]["take_profit"]["rules"][0]["ratio_basis"] == "initial_qty")
+        # 토글 꺼짐 저장 → 주문 없음 상태
+        toggled, _ = fs.apply_action(ac, {"type": "toggle", "slot": "take_profit",
+                                          "rule_id": av["slots"]["take_profit"]["rules"][0]["id"], "enabled": False})
+        list2 = [toggled if x.get("id") == target["id"] else x for x in after["strategies"]]
+        st, raw = _req(base, "/api/settings", {"strategies": list2, "strategy_id": target["id"]})
+        j2 = json.loads(raw)
+        tv2 = fs.strategy_slot_view(toggled)
+        check("토글 꺼짐 저장 → take_profit '주문 없음' (켜진 카드 없음) · stop_loss 는 유지",
+              st == 200 and j2.get("ok") is True
+              and tv2["slots"]["take_profit"]["empty"] is True
+              and tv2["slots"]["take_profit"]["order_status"] == "주문 없음"
+              and tv2["slots"]["stop_loss"]["empty"] is False)
+        # 잘못된 값 → 400 + 4슬롯 메시지 + 파일 불변
+        bad_card = copy.deepcopy(ac)
+        bad_card["rule_slots"]["take_profit"][0]["ratio_pct"] = 150
+        bad_list = [bad_card if x.get("id") == target["id"] else x for x in after["strategies"]]
+        before_bytes = open(os.path.join(run_dir, "watchlist.json"), "rb").read()
+        st, raw = _req(base, "/api/settings", {"strategies": bad_list, "strategy_id": target["id"]})
+        after_bytes = open(os.path.join(run_dir, "watchlist.json"), "rb").read()
+        check("잘못된 ratio_pct 150 → 400 차단 · '4슬롯' 오류 메시지 · 파일 불변",
+              st == 400 and "4슬롯" in raw and before_bytes == after_bytes, raw[:160])
+        bad_basis = copy.deepcopy(ac)
+        bad_basis["rule_slots"]["buy"][0]["ratio_basis"] = "remaining_qty"
+        bad_list2 = [bad_basis if x.get("id") == target["id"] else x for x in after["strategies"]]
+        st, raw = _req(base, "/api/settings", {"strategies": bad_list2, "strategy_id": target["id"]})
+        check("매수 슬롯 ratio_basis remaining_qty → 400 차단 (예산 고정 검증)", st == 400 and "budget" in raw, raw[:160])
+        # 삭제 저장
+        deleted, sl_del = fs.apply_action(toggled, {"type": "delete", "slot": "take_profit",
+                                                    "rule_id": av["slots"]["take_profit"]["rules"][0]["id"]})
+        list3 = [deleted if x.get("id") == target["id"] else x for x in after["strategies"]]
+        st, raw = _req(base, "/api/settings", {"strategies": list3, "strategy_id": target["id"]})
+        check("카드 삭제 저장 → 200 · take_profit 카드 0장 · 다시 '주문 없음'",
+              st == 200 and len(sl_del["take_profit"]) == 0
+              and fs.strategy_slot_view(deleted)["slots"]["take_profit"]["order_status"] == "주문 없음")
+        return base, run_dir
+    finally:
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- [7] Playwright 실화면
+def t7_실화면():
+    print("\n[7] Playwright 실화면 — 4슬롯 탭 · 「주문 없음」 · 추가·토글·저장")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:                       # noqa: BLE001
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:                       # noqa: BLE001
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        httpd, port, run_dir = _start_server()
+    except Exception as e:                       # noqa: BLE001
+        p.stop()
+        check("실화면용 로컬 서버 기동", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    try:
+        pg = browser.new_page(viewport={"width": 1680, "height": 1050}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && typeof FourSlotUI !== 'undefined'", timeout=20000)
+        time.sleep(0.5)
+        # 4슬롯 탭 버튼 보이고 클릭 가능
+        tab_btn = pg.locator('#seTabs .se-tab[data-setab="slots"]')
+        check("실화면 — 탭 줄에 「4슬롯」 버튼 보임",
+              tab_btn.count() == 1 and tab_btn.is_visible() and "4슬롯" in tab_btn.inner_text())
+        tab_btn.click()
+        pg.wait_for_function("!document.querySelector('.se-tabbody[data-setabbody=\"slots\"]').hidden "
+                             "&& document.querySelectorAll('#fsSlots .fs-slot').length === 4", timeout=10000)
+        time.sleep(0.4)
+        s0 = pg.evaluate("""(() => ({
+            tabOn: (document.querySelector('#seTabs .se-tab.on') || {}).dataset ? document.querySelector('#seTabs .se-tab.on').dataset.setab : '',
+            slots: [...document.querySelectorAll('#fsSlots .fs-slot-title')].map(e => e.textContent),
+            emptySlots: [...document.querySelectorAll('#fsSlots [data-fsempty]')].map(e => e.dataset.fsempty),
+            emptyText: [...document.querySelectorAll('#fsSlots .fs-order-none b')].map(e => e.textContent),
+            cards: [...document.querySelectorAll('#fsSlots .fs-card')].map(e => e.dataset.fscard),
+            strat: (document.getElementById('fsStrat') || {}).textContent || '',
+            ratioInputs: document.querySelectorAll('#fsSlots [data-fsratio]').length,
+            basisSelects: document.querySelectorAll('#fsSlots [data-fsbasis]').length,
+            onceInputs: document.querySelectorAll('#fsSlots [data-fsonce]').length,
+            errs: (window.__errs || []).length,
+        }))()""")
+        check("실화면 — 4슬롯 탭 열림 · 매수·익절·손절·청산 4구역",
+              s0["tabOn"] == "slots" and s0["slots"] == ["매수 전략식", "익절 전략식", "손절 전략식", "청산 전략식"],
+              str(s0["slots"]))
+        check("실화면 — 기존 buy/sell 카드 → buy(legacy_buy)·exit(legacy_sell) · 빈 익절/손절에 「주문 없음」",
+              "legacy_buy" in s0["cards"] and "legacy_sell" in s0["cards"]
+              and s0["emptySlots"] == ["take_profit", "stop_loss"]
+              and s0["emptyText"].count("주문 없음") == 2, str(s0)[:240])
+        check("실화면 — 카드마다 식별 비율·비율 기준(매도계열 선택)·1회 실행 입력칸 존재",
+              s0["ratioInputs"] >= 2 and s0["basisSelects"] >= 1 and s0["onceInputs"] >= 2,
+              f"ratio={s0['ratioInputs']} basis={s0['basisSelects']} once={s0['onceInputs']}")
+        # 익절 슬롯에 카드 추가
+        pg.click('#fsSlots [data-fsadd="take_profit"]')
+        pg.wait_for_selector('[data-fsaddform="take_profit"]', timeout=5000)
+        pg.fill('[data-fsaddform="take_profit"] [data-fsaddname]', "실화면 익절 50%")
+        pg.fill('[data-fsaddform="take_profit"] [data-fsaddratio]', "50")
+        pg.select_option('[data-fsaddform="take_profit"] [data-fsaddbasis]', "initial_qty")
+        pg.uncheck('[data-fsaddform="take_profit"] [data-fsaddonce]')
+        pg.click('[data-fsaddform="take_profit"] [data-fsaddok]')
+        pg.wait_for_selector('#fsSlots [data-fscard="take_profit_01"]', timeout=5000)
+        time.sleep(0.3)
+        s1 = pg.evaluate("""(() => {
+            const c = document.querySelector('#fsSlots [data-fscard="take_profit_01"]');
+            return c ? {
+                name: (c.querySelector('[data-fsname]') || {}).value,
+                ratio: (c.querySelector('[data-fsratio]') || {}).value,
+                basis: (c.querySelector('[data-fsbasis]') || {}).value,
+                once: !!(c.querySelector('[data-fsonce]') || {}).checked,
+                cond: (c.querySelector('.fs-cond') || {}).textContent || '',
+                emptyLeft: !!document.querySelector('#fsSlots [data-fsempty="take_profit"]'),
+                msg: (document.getElementById('fsMsg') || {}).textContent || '',
+            } : null;
+        })()""")
+        check("실화면 — 추가 폼으로 익절 카드 생성: 이름·식별 비율 50·비율 기준 initial_qty·1회 실행 꺼짐",
+              s1 and s1["name"] == "실화면 익절 50%" and s1["ratio"] == "50"
+              and s1["basis"] == "initial_qty" and s1["once"] is False
+              and "평단 대비" in s1["cond"] and "7%" in s1["cond"] and s1["emptyLeft"] is False, str(s1)[:240])
+        # 토글 꺼짐 → 주문 없음 다시 표시
+        pg.uncheck('#fsSlots [data-fscard="take_profit_01"] [data-fsenabled]')
+        pg.wait_for_function("!!document.querySelector('#fsSlots [data-fsempty=\"take_profit\"]')", timeout=5000)
+        s2 = pg.evaluate("""(() => ({
+            emptyTxt: [...document.querySelectorAll('#fsSlots [data-fsempty] b')].map(e => e.textContent),
+            off: document.querySelector('#fsSlots [data-fscard="take_profit_01"]').classList.contains('off'),
+        }))()""")
+        check("실화면 — 카드 토글 꺼짐 → 익절 슬롯 「주문 없음」 다시 표시 · 카드 흐림 표시",
+              "주문 없음" in s2["emptyTxt"] and s2["off"] is True, str(s2))
+        pg.check('#fsSlots [data-fscard="take_profit_01"] [data-fsenabled]')
+        pg.wait_for_function("!document.querySelector('#fsSlots [data-fsempty=\"take_profit\"]')", timeout=5000)
+        # 비율 고쳐 저장 — 실제 파일 반영
+        pg.fill('#fsSlots [data-fscard="take_profit_01"] [data-fsratio]', "30")
+        pg.click("#fsSave")
+        pg.wait_for_function("""(() => {
+            const s = ((typeof SE !== 'undefined' && SE.saved) || []).find(x => x.id === SE.sel);
+            return !!(s && s.rule_slots && s.rule_slots.take_profit && s.rule_slots.take_profit.length);
+        })()""", timeout=15000)
+        time.sleep(0.5)
+        pg.screenshot(path=SHOT, full_page=False)
+        s3 = pg.evaluate("""(() => {
+            const st = (SE.saved || []).find(x => x.id === SE.sel) || {};
+            const tp = (((st.rule_slots || {}).take_profit) || [])[0] || {};
+            const rc = st.rule_conditions || {};
+            return {ratio: tp.ratio_pct, basis: tp.ratio_basis, once: tp.run_once, name: tp.name,
+                    key: ((tp.rows || [])[0] || {}).key,
+                    rcBuy: (((rc.buy || {}).rows) || []).length, rcSell: (((rc.sell || {}).rows) || []).length,
+                    msg: (document.getElementById('fsMsg') || {}).textContent || '',
+                    errHidden: (document.getElementById('fsErr') || {}).hidden,
+                    errs: (window.__errs || []).length};
+        })()""")
+        check("실화면 — [4슬롯 저장] → /api/settings 저장 완료 · 비율 30 · 기준 initial_qty · 1회 실행 꺼짐 유지",
+              s3["ratio"] == 30 and s3["basis"] == "initial_qty" and s3["once"] is False
+              and s3["name"] == "실화면 익절 50%" and s3["key"] == "pnl_pct"
+              and "저장 완료" in s3["msg"] and s3["errHidden"] is True, str(s3)[:240])
+        check("실화면 — 저장 뒤에도 기존 buy/sell 조건식(rule_conditions) 행 수 그대로",
+              s3["rcBuy"] >= 1 and s3["rcSell"] >= 1)
+        fdoc = json.load(open(os.path.join(run_dir, "watchlist.json"), encoding="utf-8"))
+        fcard = next(s for s in fdoc["strategies"] if s.get("id") == pg.evaluate("SE.sel"))
+        ftp = fcard["rule_slots"]["take_profit"][0]
+        check("실화면 — watchlist.json 파일에 반영 (take_profit ratio 30 · initial_qty · run_once false)",
+              ftp["ratio_pct"] == 30 and ftp["ratio_basis"] == "initial_qty" and ftp["run_once"] is False)
+        check("실화면 — 페이지 JS 오류 0 · 스크린샷 저장",
+              not errors and s3["errs"] == 0 and os.path.isfile(SHOT), f"errors={errors[:2]} shot={os.path.isfile(SHOT)}")
+    finally:
+        try:
+            browser.close()
+            p.stop()
+        except Exception:
+            pass
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
+
+
+def main():
+    print("4슬롯 UI 연동 검증 (four_slot_ui.py · web_dashboard 4슬롯 탭)")
+    os.makedirs(WORK, exist_ok=True)
+    t1_상수_메타()
+    t2_슬롯_뷰()
+    t3_변경함수()
+    t4_화면조각()
+    t5_대시보드연결()
+    t6_HTTP통합()
+    t7_실화면()
+    passed = sum(1 for _, ok, _ in results if ok)
+    total = len(results)
+    print("\n" + "=" * 60)
+    print(f"결과: {passed}/{total} 통과" + ("  ✅ 전체 PASS" if passed == total else "  ❌ 실패 있음"))
+    for name, ok, detail in results:
+        if not ok:
+            print(f"  · 실패: {name} {detail}")
+    print("=" * 60)
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
