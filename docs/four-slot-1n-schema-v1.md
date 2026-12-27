@@ -502,7 +502,7 @@ res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
 - **매수 슬롯 보유 중 추가매수(1차/2차/3차 분할 진입) 미연결**: 현재 4슬롯 buy 는 신규 진입만 담당한다(보유·미체결 종목은 기존 `try_rule_entries` 와 같이 건너뜀). 같은 회차에 여러 매수식이 발동하면 `ratio_pct` 로 예산을 나눠 함께 주문한다.
 - **`initial_qty` 정의**: 보유 사이클 누적 매수 수량(진입 + 추가매수). 대시보드 수동 매수는 이 값을 갱신하지 않는다.
 - **프리셋 카드 연계(벼리 과장 PR)**: 프리셋 카드가 `strategies[].rule_slots` 로 저장되면 이 엔진이 그대로 평가한다. `enabled=false`(꺼짐) 카드·꺼진 식(`enabled=false`)·빈 슬롯(`[]`)은 평가·주문하지 않는다(null·미확인 값은 주문 없음). 시황 `market_regime_policy` 의 `buy_allowed` 게이팅은 이번 PR에서 연결하지 않았다.
-- **테스트**: `selftest_four_slot.py` `[14]` (40항목) · `selftest_v2.py` `[U9]` (13항목, CI 실행). 실전 게이트 잠금 유지(`allow_real_nxt=False` · REAL 4슬롯 미실행) 확인 포함.
+- **테스트**: `selftest_four_slot.py` `[14]` (41항목) · `selftest_v2.py` `[U9]` (14항목, CI 실행). 실전 게이트 잠금 유지(`allow_real_nxt=False` · REAL 4슬롯 미실행) 확인 포함.
 
 ### 17-5. 분할 익절 반복 실행·원주문 잔존 버그 수정 — `#1790` · `#1797` · `#1803`
 
@@ -513,4 +513,5 @@ res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
   - **전량 체결(`filled ≥ qty`)**: pending 만 정리(`orders.status = FILLED`)하고 가드 키는 **풀지 않는다** — 분할 익절 전량 체결 뒤 남은 보유로 같은 `run_once` 키가 재실행되지 않는다.
   - **부분 체결(`0 < filled < qty`)**: 원주문 종료 확인(`_confirm_slot_exit_order_ended`: 로컬 종료 상태 · 전일 만료 · 전량 체결 확인 · 남은 미체결 수량 `cancel_order` 접수)이 된 경우에만 pending 을 지우고 **그 주문의 키만**(`guard.unmark`) 해제한다. 종료가 확인되지 않으면 pending·가드를 유지해 원주문이 살아 있는 동안 재주문을 막고 다음 동기화에 다시 시도한다.
   - **0주 체결 취소·만료**: `expire_pending()` 이 4슬롯 매도 pending 도 같은 정책(전일 만료 · 30분 타임아웃 · 15:20 강제 취소)으로 정리하고, 원주문 종료가 확인되면(0주 체결이라도) 그 주문의 키만 해제해 다음 회차 손절·익절이 다시 평가·주문되게 한다. 전량 체결 종료 키는 유지한다.
-- **회귀 테스트**(`selftest_four_slot.py` `[14]` · `selftest_v2.py` `[U9]`): ① 50% 분할 익절 전량 체결 뒤 다음 회차 0건 ② 일부 체결·원주문 잔존 중 다음 회차 0건 ③ 매도 0주 체결 취소·만료 뒤 다음 회차 손절 주문 1건 정상 발동 ④(+) 부분 체결 후 원주문 종료 확인 시 그 주문 키만 해제되어 잔량 재매도 허용.
+  - **대상 범위(`#1838` · 부이 사원)**: `expire_pending()` 정리 대상은 **매수 pending + 4슬롯 매도 pending**(`pending` 에 주문 가드 키 `exec_key`·`order_key`·`cycle_key` 가 기록된 매도)만이다. 4슬롯이 아닌 **기존·수동 매도 주문은 이 함수가 건드리지 않는다**(`main` 의 매수 전용 동작 그대로 — 30분 타임아웃 · 전일 만료 · 15:20 강제 취소 모두 제외).
+- **회귀 테스트**(`selftest_four_slot.py` `[14]` · `selftest_v2.py` `[U9]`): ① 50% 분할 익절 전량 체결 뒤 다음 회차 0건 ② 일부 체결·원주문 잔존 중 다음 회차 0건 ③ 매도 0주 체결 취소·만료 뒤 다음 회차 손절 주문 1건 정상 발동 ④(+) 부분 체결 후 원주문 종료 확인 시 그 주문 키만 해제되어 잔량 재매도 허용 ⑤ 비-4슬롯 기존 매도 pending 은 30분 경과·강제 마감·전일 만료에도 취소·삭제되지 않고 pending·주문(`SENT`)·plan(`ORDERED`) 상태 불변.

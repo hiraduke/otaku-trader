@@ -2047,6 +2047,39 @@ def t14_엔진연결():
               and len(be.api.order_calls) == n_be + 1 and be.api.order_calls[-1][:3] == ("sell", C, 99),
               f"meta={meta_be} calls={be.api.order_calls}")
 
+        # ④ 비-4슬롯 기존 매도 pending 은 expire_pending 이 건드리지 않는다 (부이 사원 #1838 회귀)
+        blg = new_bot("live_legacy_sell", _engine_card(), mode="LIVE")
+        blg.api = _EngineFakeApi()
+        blg_td = blg.td()
+        blg.store.add_order(trade_date=blg_td, code=C, name="해성", side="sell", qty=10, price=10000,
+                            ord_dvsn="01", tr_id="VTTC0801U", odno="777", status="SENT", note="기존 손절 매도")
+        blg.store.add_pending(code=C, trade_date=blg_td, side="sell", qty=10, expect_price=10000,
+                              odno="777", note="기존 손절 매도", ord_orgno="00950",
+                              ts=blg.now_fn().isoformat(timespec="seconds"))
+        blg.store.upsert_plan({"trade_date": blg_td, "code": C, "name": "해성", "market": "KOSDAQ",
+                               "upper_prev": 103, "limit_px": 9990, "qualified": 1,
+                               "breakout_date": "20261224", "breakout_mult": 6.0,
+                               "breakout_ret": 12.0, "avg_tr": 2e10, "tr_ok": 1, "note": "테스트",
+                               "status": "ORDERED", "odno": "777", "ordered_qty": 10,
+                               "updated_at": "2026-12-28T09:00:00"})
+        blg.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:45:00")     # 주문 후 45분 경과
+        blg.expire_pending()                             # 30분 타임아웃 — 매수·4슬롯 매도만 대상
+        after_timeout = (len(blg.store.pending()), list(blg.api.cancel_calls),
+                         blg.store.get_order_status("777"),
+                         [r["status"] for r in blg.store.plan_rows(blg_td)])
+        blg.expire_pending(force=True)                   # 15:20 강제 마감 정리
+        after_force = (len(blg.store.pending()), len(blg.api.cancel_calls),
+                       blg.store.get_order_status("777"))
+        blg.store.conn.execute("UPDATE pending SET trade_date=? WHERE odno='777'", ("20261227",))
+        blg.store.conn.commit()
+        blg.expire_pending()                             # 전일 미체결 만료 정리
+        after_prev = (len(blg.store.pending()), len(blg.api.cancel_calls),
+                      blg.store.get_order_status("777"))
+        check("#1838 회귀 — 비-4슬롯 기존 매도 pending 은 30분 경과·강제 마감·전일 만료에도 취소·삭제되지 않고 그대로(주문 SENT·plan ORDERED 불변)",
+              after_timeout == (1, [], "SENT", ["ORDERED"]) and after_force == (1, 0, "SENT")
+              and after_prev == (1, 0, "SENT"),
+              f"timeout={after_timeout} force={after_force} prev={after_prev}")
+
         # ---- D) 안전 경계 — REAL 미연결 · 실전 게이트 잠금 유지 · 기존 비-4슬롯 회귀 없음
         br = new_bot("real", _engine_card(), mode="REAL")
         br.api = _EngineFakeApi()

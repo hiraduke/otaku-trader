@@ -4710,8 +4710,12 @@ class Bot:
         4) 4슬롯 매도 주문(#1790 · 부이 사원 #1803): 같은 정책으로 취소·만료하되, 원주문 종료가 확인되면
            **0주 체결이라도** 그 주문의 가드 키만 해제해 다음 회차에 같은 손절·익절 규칙이 다시 평가·주문되게 한다.
            전량 체결로 끝난 주문의 가드 키는 풀지 않는다.
+        5) 대상 범위(부이 사원 #1838): 매수 pending + 4슬롯 매도 pending(가드 키가 기록된 매도)만 정리한다.
+           비-4슬롯(기존·수동) 매도 주문은 이 함수가 건드리지 않는다(main 의 매수 전용 동작 그대로).
         """
-        rows = self.store.pending()
+        rows = [x for x in self.store.pending()
+                if str(x.get("side") or "") == "buy"
+                or (str(x.get("side") or "") == "sell" and self._slot_exit_guard_keys_of_pending(x))]
         if not rows:
             return
         try:
@@ -4726,6 +4730,8 @@ class Bot:
             qty = int(x.get("qty") or 0)
             row_td = str(x.get("trade_date") or "")
             is_slot_sell = side == "sell" and bool(self._slot_exit_guard_keys_of_pending(x))
+            if side == "sell" and not is_slot_sell:
+                continue                    # #1838: 기존(비-4슬롯) 매도 주문은 종전 그대로 둔다
             if row_td and row_td != td:
                 if is_slot_sell:
                     self._close_slot_exit_pending(td, x, "EXPIRED", f"전일 주문 만료({row_td})")

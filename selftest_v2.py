@@ -2260,6 +2260,38 @@ def unit_four_slot_engine():
                                                        ("sell", C_, 99)]
               and len(bzc.api.cancel_calls) == 1 and len(bzc.store.pending()) == 1,
               str(bzc.api.order_calls))
+        # #1838 회귀 — 비-4슬롯 기존 매도 pending 은 30분 경과·강제 마감·전일 만료에도 expire_pending 이 건드리지 않는다
+        bls = new_bot("live_legacy_sell", card, mode="LIVE")
+        bls.api = _FakeApi()
+        ls_td = bls.td()
+        bls.store.add_order(trade_date=ls_td, code=C_, name="해성", side="sell", qty=10, price=10000,
+                            ord_dvsn="01", tr_id="VTTC0801U", odno="777", status="SENT", note="기존 손절 매도")
+        bls.store.add_pending(code=C_, trade_date=ls_td, side="sell", qty=10, expect_price=10000,
+                              odno="777", note="기존 손절 매도", ord_orgno="00950",
+                              ts=bls.now_fn().isoformat(timespec="seconds"))
+        bls.store.upsert_plan({"trade_date": ls_td, "code": C_, "name": "해성", "market": "KOSDAQ",
+                               "upper_prev": 103, "limit_px": 9990, "qualified": 1,
+                               "breakout_date": "20261224", "breakout_mult": 6.0,
+                               "breakout_ret": 12.0, "avg_tr": 2e10, "tr_ok": 1, "note": "테스트",
+                               "status": "ORDERED", "odno": "777", "ordered_qty": 10,
+                               "updated_at": "2026-12-28T09:00:00"})
+        bls.now_fn = lambda: kb.parse_now_arg("2026-12-28 10:45:00")     # 주문 후 45분 경과
+        bls.expire_pending()                             # 30분 타임아웃 — 매수·4슬롯 매도만 대상
+        after_timeout = (len(bls.store.pending()), list(bls.api.cancel_calls),
+                         bls.store.get_order_status("777"),
+                         [r["status"] for r in bls.store.plan_rows(ls_td)])
+        bls.expire_pending(force=True)                   # 15:20 강제 마감 정리
+        after_force = (len(bls.store.pending()), len(bls.api.cancel_calls),
+                       bls.store.get_order_status("777"))
+        bls.store.conn.execute("UPDATE pending SET trade_date=? WHERE odno='777'", ("20261227",))
+        bls.store.conn.commit()
+        bls.expire_pending()                             # 전일 미체결 만료 정리
+        after_prev = (len(bls.store.pending()), len(bls.api.cancel_calls),
+                      bls.store.get_order_status("777"))
+        check("#1838 회귀 — 비-4슬롯 기존 매도 pending 은 30분 경과·강제 마감·전일 만료에도 취소·삭제되지 않고 그대로",
+              after_timeout == (1, [], "SENT", ["ORDERED"]) and after_force == (1, 0, "SENT")
+              and after_prev == (1, 0, "SENT"),
+              f"timeout={after_timeout} force={after_force} prev={after_prev}")
         # REAL 미실행 · 기존 비-4슬롯 카드 회귀 없음 · 전략 0개 안전
         br = new_bot("real", card, mode="REAL")
         check("실전(REAL) 모드 — 4슬롯 엔진 미실행(모의 전용) · allow_real_nxt 잠금 유지",
