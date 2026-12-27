@@ -1374,6 +1374,9 @@ def normalize_strategy(s):
     # #1697·#1711~#1714: 학습 트레이더 프리셋 3인의 시황 관점 원문(강세·중립·약세·금지·지수문턱…) — 있으면 그대로 보존
     if isinstance(s.get("market_view"), dict):
         out["market_view"] = json.loads(json.dumps(s["market_view"], ensure_ascii=False))
+    # #2386·#2389: [모의 초안] 프리셋 표식 — 카드 배지·요약 표기에 쓴다
+    if s.get("draft") is True:
+        out["draft"] = True
     # 전략 편집 3단계 — 전략별 매수/매도 주문 설정(조건별 시간대·금액/비율·주문유형·틱 오프셋)
     out["order_rules"] = normalize_order_rules(s.get("order_rules"))
     return out
@@ -2215,6 +2218,16 @@ def trader_presets_merge(strategies, settings=None):
         gids = {g.get("id") for g in strategy_groups_from(settings)}
     except Exception:
         gids = {"swing", "scalp"}
+    # #2386·#2389: 저장돼 있던 예전 표시만(display_only) 프리셋 카드는 모의 초안 조건식으로 한 번 바꿔 준다
+    #   (사용자가 편집한 카드·삭제한 카드는 그대로 둔다 — is_legacy_placeholder_row 가 빈 표시만 카드만 True)
+    for i, st in enumerate(cur):
+        try:
+            if trader_presets.is_legacy_placeholder_row(st):
+                draft_row = trader_presets.draft_row_for(str(st.get("id") or ""))
+                if draft_row:
+                    cur[i] = normalize_strategy(draft_row)
+        except Exception:
+            pass
     have = {str(x.get("id") or "") for x in cur if isinstance(x, dict)}
     for row in trader_presets.preset_strategy_rows():
         pid = str(row.get("id") or "")
@@ -9813,6 +9826,18 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .sc-idx{flex:0 0 auto;border:1px solid #4b6a8f;color:#a9c7ea;background:#132234;border-radius:3px;font-size:10.5px;line-height:1.5;padding:0 4px;white-space:nowrap}
 .strat-card .sc-top .sc-drag{font-size:12px;color:#6f7b89;flex:0 0 auto;letter-spacing:-1px}
 .strat-card .sc-top g{flex:0 0 auto}
+/* #2370·#2375: 매수·매도 전략 이름 아래에 수식(조건식)을 클릭·펼침·잘림 없이 바로 표시 — 줄바꿈 전체 표시(overflow hidden·말줄임 금지) */
+.sc-formula{display:block;margin:2px 0 0;padding:2px 5px;border:1px solid #263442;border-radius:3px;background:#0c1218;color:#9fb4cc;font-size:12px;line-height:1.45;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;min-width:0;max-width:100%}
+.sc-formula .sf-expr{display:inline-block;max-width:100%;margin-right:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:#d6e2f0;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.sc-formula .sf-rows{display:block;min-width:0;color:#a9b8c9;white-space:normal;overflow-wrap:anywhere}
+.sc-formula .sf-row{color:#a9b8c9}
+.sc-formula .sf-sep{color:#5f7080}
+.sc-formula .sf-off,.sc-formula .sf-preset{display:block;color:#8b96a6;font-size:12px}
+.sc-formula .sf-state{display:block;min-width:0;color:#98a4b3;white-space:normal;overflow-wrap:anywhere}
+/* #2386·#2389: 모의 초안 프리셋 배지 — 카드·조건 목록 어디서나 같은 표기 */
+.sf-draft{display:inline-block;margin-right:4px;padding:0 4px;border:1px solid #7a5a1f;border-radius:3px;background:#2a2210;color:#ffd88a;font-size:12px;font-weight:700;line-height:1.5;white-space:nowrap;vertical-align:top}
+.sf-draft-note{display:inline-block;margin-right:4px;padding:0 4px;border:1px dashed #6b4a3a;border-radius:3px;background:#231612;color:#e6b090;font-size:12px;font-weight:600;line-height:1.5;white-space:normal;vertical-align:top}
+.sc-formula.empty{background:#0d1218;border-style:dashed;border-color:#2c3947}
 /* #5459~#5472 라이브 EZTP '조건 설정 → 조건 목록' 좌측 레일 그대로 */
 .ce-ez-title{padding:7px 10px 2px;font-size:14px;font-weight:700;color:#e8eef5;flex:0 0 auto}
 .ce-ez-sub{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 5px 10px;font-size:12px;color:#b9c6d6;border-bottom:1px solid var(--line);flex:0 0 auto}
@@ -9841,6 +9866,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-cbadge.buy{background:#5a1f25;color:#ffd7dc;border:1px solid #8a3f49}
 .ce-cbadge.sell{background:#17304f;color:#cfe2fb;border:1px solid #2f5590}
 .ce-cname{flex:1 1 auto;min-width:0;font-size:12px;line-height:1.45;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+/* #2370·#2375: 조건 목록 왼쪽 레일에서도 전략 이름 아래에 수식을 바로 표시 */
+.ce-ctext{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ce-condrow .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 5px}
+.ce-condrow .sc-formula .sf-off,.ce-condrow .sc-formula .sf-preset{font-size:12px}
 .ce-addcond{display:block;width:calc(100% - 8px);margin:4px 4px 2px;border:1px solid #33404f;border-radius:4px;background:#121821;color:#c3ceda;font-size:12px;line-height:1.7;cursor:pointer;text-align:center;white-space:nowrap}
 .ce-addcond:hover{border-color:#4b6a8f;color:#fff}
 .ce-list-col.folded .ce-ez-title,.ce-list-col.folded .ce-ez-list{display:none}
@@ -11491,6 +11520,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .se-item .se-g{flex:0 0 auto;font-size:10px;color:var(--muted)}
 .se-item .se-dot{width:7px;height:7px;border-radius:50%;background:#3a4450;flex:0 0 auto}
 .se-item .se-dot.on{background:#4fd39b}
+/* #2370·#2375: 전략 목록(기본 설정 탭)에서도 전략 이름 아래에 수식을 바로 표시 */
+.se-nt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.se-item .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 4px}
+.se-item .sc-formula .sf-off,.se-item .sc-formula .sf-preset{font-size:12px}
 .se-main{min-height:0;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .se-top{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
 .se-top .se-name{display:flex;flex-direction:column;gap:2px;flex:1 1 220px;min-width:180px}
@@ -12545,6 +12578,60 @@ function stratIsIndex(st){
     return rows.some(r => r && (r.key === "index_trend" || (r.params && (r.params.market || (r.params.eztp && r.params.eztp.market)))));
   } catch(e){ return false; }
 }
+/* #2370·#2375: 매수·매도 전략의 수식(조건식)을 이름 아래에 클릭·펼침·잘림 없이 바로 표시한다.
+   - 저장된 expr 이 없으면 켜진 조건 줄의 join 순서로 만든 기본 수식(A AND B …)을 쓴다(조건식 편집기 ceEffExpr 과 같은 기준).
+   - 조건이 0줄이거나 모든 줄이 꺼져 평가에서 빠지면 거짓 수식을 지어내지 않고 '수식 미설정'으로 표시한다.
+   - 학습 트레이더 프리셋의 4슬롯 표시만 카드는 조건식이 아니므로 '초안·모의 전용' 표시와 함께 개수만 알려 준다. */
+function stratCondInfo(st, side){
+  const out = {rows: 0, active: 0, off: 0, expr: "", rawExpr: "", sentences: [], presetCards: 0, state: "empty"};
+  try {
+    const sd = side === "sell" ? "sell" : "buy";
+    const rc = (st && st.rule_conditions && typeof st.rule_conditions === "object") ? st.rule_conditions : {};
+    const blk = (rc[sd] && typeof rc[sd] === "object") ? rc[sd] : {};
+    const rows = Array.isArray(blk.rows) ? blk.rows : [];
+    out.rows = rows.length;
+    out.rawExpr = String(blk.expr || "").replace(/\s+/g, " ").trim();
+    rows.forEach((r, i) => {
+      const on = !(r && r.on === false);
+      if (on){
+        out.active += 1;
+        let s = "";
+        try { s = ceRowSentence(r); } catch(e){}
+        out.sentences.push(((typeof ceLetter === "function") ? ceLetter(i) : String.fromCharCode(65 + i)) + (s ? " " + s : ""));
+      } else out.off += 1;
+    });
+    let ex = "";
+    try { ex = (typeof ceEffExpr === "function") ? ceEffExpr(blk) : out.rawExpr; } catch(e){ ex = out.rawExpr; }
+    out.expr = String(ex || "").replace(/\s+/g, " ").trim();
+    if (!out.expr && out.active > 0){
+      const act = rows.map((r, i) => ({r: r, L: (typeof ceLetter === "function") ? ceLetter(i) : String.fromCharCode(65 + i)})).filter(x => !(x.r && x.r.on === false));
+      out.expr = act.map((x, k) => k === 0 ? x.L : ((String(x.r.join || "AND").toUpperCase() === "OR" ? "OR" : "AND") + " " + x.L)).join(" ");
+    }
+    const rs = (st && st.rule_slots && typeof st.rule_slots === "object") ? st.rule_slots : null;
+    if (rs) Object.keys(rs).forEach(k => { (Array.isArray(rs[k]) ? rs[k] : []).forEach(r => { if (r && r.display_only === true) out.presetCards += 1; }); });
+    out.state = (out.expr && out.active > 0) ? "ok" : (out.rows > 0 ? "off" : "empty");
+  } catch(e){}
+  return out;
+}
+function stratCondHtml(st, side){
+  const info = stratCondInfo(st, side);
+  /* #2386·#2389·#2393: 모의 초안 프리셋 카드는 [모의 초안] + '수치 근거 없음·임시값'을 함께 표기한다 */
+  const draftTag = (st && st.draft === true)
+    ? `<span class="sf-draft" title="초안·모의 전용 — 대표님 확인 전 기본 꺼짐 · 실제 주문 전 검토·수정 필요">[모의 초안]</span>` +
+      `<span class="sf-draft-note" title="기존 명세(#1711~#1713)에 없던 모의테스트용 임시값 — 트레이더의 실제 매매 성적·검증된 원문 수식이 아닙니다">수치 근거 없음·임시값</span>` : "";
+  if (info.state === "ok"){
+    const rowsTxt = info.sentences.map(s => `<span class="sf-row">${esc(s)}</span>`).join(`<span class="sf-sep"> · </span>`);
+    const offTxt = info.off ? `<span class="sf-off">꺼짐 ${info.off}줄 제외</span>` : "";
+    return `<div class="sc-formula${draftTag ? " draft" : ""}" data-formula="ok"${draftTag ? " data-draft=\"1\"" : ""} title="${esc((draftTag ? "[모의 초안] " : "") + "수식 " + info.expr + (info.sentences.length ? " — " + info.sentences.join(" · ") : ""))}">` +
+      `${draftTag}<span class="sf-expr">수식 ${esc(info.expr)}</span><span class="sf-rows">${rowsTxt}</span>${offTxt}</div>`;
+  }
+  const stateTxt = info.rows
+    ? `수식 미설정 — 조건 ${info.rows}줄 모두 꺼짐(평가 제외)`
+    : "수식 미설정 — 조건 0줄";
+  const presetTxt = info.presetCards ? `<span class="sf-preset">4슬롯 프리셋 카드 ${info.presetCards}개 · 초안·모의 전용</span>` : "";
+  return `<div class="sc-formula empty" data-formula="${info.state}"${draftTag ? " data-draft=\"1\"" : ""} title="${esc(info.rows ? "조건 " + info.rows + "줄이 모두 꺼져 수식 평가에서 빠집니다" : "저장된 조건식이 없습니다")}">` +
+    `${draftTag}<span class="sf-state">${esc(stateTxt)}</span>${presetTxt}</div>`;
+}
 function stratMiniCard(st, side, gid){
   const p = (st && st.params) || {}, tr = p.trail || {};
   const on = st.enabled !== false, g = stratGroupOf(st);
@@ -12585,6 +12672,8 @@ function stratMiniCard(st, side, gid){
       `<b title="${esc((st.name || st.id) + " · " + condSum + sum.join(" · "))}">${esc(st.name || st.id)}</b>` +
       `<button class="sc-en${on ? " on" : ""}" data-act="toggle" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(st.name || st.id)} 활성 ${on ? "켜짐" : "꺼짐"}" title="${on ? "활성 켜짐 — 누르면 꺼집니다" : "활성 꺼짐 — 누르면 켜집니다"}"><span class="sc-sw-txt">${on ? "켜짐" : "꺼짐"}</span><span class="sc-sw-knob"></span></button>` +
     `</div>` +
+    /* #2370·#2375: 전략 이름 바로 아래에 수식(조건식)을 바로 표시 — 클릭·펼침 없이 보인다 */
+    stratCondHtml(st, side) +
     /* #1710 ②: 수정·복사·삭제 버튼은 제목 줄과 분리된 둘째 줄에 상시 표시 — 제목을 가리지 않는다 */
     `<div class="sc-ctl sc-ctl-row">` +
       `<button type="button" data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
@@ -18218,6 +18307,7 @@ function stratBuyCard(st){
   const p = st.params || {};
   return `<div class="strat-card" data-id="${esc(st.id)}" data-side="buy" data-group="${esc(stratGroupOf(st))}" data-supported="${st.supported ? 1 : 0}">
     ${stratHead(st, "buy")}
+    ${stratCondHtml(st, "buy")}
     <div class="strat-body one">
       <div class="gbox">
         <div class="grp">자금 · 횟수 · 운영시간</div>
@@ -18250,6 +18340,7 @@ function stratSellCard(st){
   const p = st.params || {}, tr = p.trail || {};
   return `<div class="strat-card" data-id="${esc(st.id)}" data-side="sell" data-group="${esc(stratGroupOf(st))}" data-supported="${st.supported ? 1 : 0}">
     ${stratHead(st, "sell")}
+    ${stratCondHtml(st, "sell")}
     <div class="strat-body one">
       <div class="gbox">
         <div class="grp">익절 · 트레일링 · 손절</div>
@@ -22923,10 +23014,11 @@ function seRenderList(){
   list.forEach(st => { const g = stratGroupOf(st) || ""; if (!byGrp[g]){ byGrp[g] = {buy: [], sell: []}; grpOrder.push(g); } (stratSideOf(st) === "sell" ? byGrp[g].sell : byGrp[g].buy).push(st); });
   const itemHtml = st => {
     const side = stratSideOf(st), on = st.enabled !== false;
+    /* #2370·#2375: 전략 이름 아래에 수식(조건식)을 바로 표시 */
     return `<button type="button" class="se-item ${side}${st.id === SE.sel ? " on" : ""}" data-sesid="${esc(st.id)}" title="${esc(st.name || st.id)}">` +
       `<span class="se-dot${on ? " on" : ""}" title="${on ? "켜짐" : "꺼짐"}"></span>` +
       `<span class="se-b">${side === "sell" ? "매도" : "매수"}</span>` +
-      `<span class="se-nm">${esc(st.name || st.id)}</span></button>`;
+      `<span class="se-nt"><span class="se-nm">${esc(st.name || st.id)}</span>${stratCondHtml(st, side)}</span></button>`;
   };
   const subHtml = (g, side, items) => {
     if (!items.length) return "";
@@ -24849,10 +24941,11 @@ function ceRenderEzCondList(){
   const row = (st) => {
     const side = stratSideOf(st), on = st.enabled !== false, sel = st.id === SE.sel;
     /* #1748 ②: 조건 줄(새 조건 포함)에 이름 변경(수정)·삭제 버튼 상시 노출 */
+    /* #2370·#2375: 전략 이름 아래에 수식(조건식)을 클릭·펼침 없이 바로 표시 — 0줄이면 '수식 미설정' */
     return `<div class="ce-conditem ${side}${sel ? " sel" : ""}${on ? "" : " off"}">` +
       `<button type="button" class="ce-condrow ${side}${sel ? " sel" : ""}${on ? "" : " off"}" data-ezcond="${esc(st.id)}" title="${esc(st.name || st.id)}">` +
         `<span class="ce-cbadge ${side}">${side === "buy" ? "매수" : "매도"}</span>` +
-        `<span class="ce-cname">${esc(st.name || st.id)}</span></button>` +
+        `<span class="ce-ctext"><span class="ce-cname">${esc(st.name || st.id)}</span>${stratCondHtml(st, side)}</span></button>` +
       `<span class="ce-condacts">` +
         `<button type="button" class="ce-cbtn" data-ezcondren="${esc(st.id)}" title="이 조건 이름 변경">수정</button>` +
         `<button type="button" class="ce-cbtn del" data-ezconddel="${esc(st.id)}" title="이 조건 삭제">삭제</button>` +
