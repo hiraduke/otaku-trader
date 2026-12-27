@@ -120,8 +120,8 @@ def t2_backend():
     check("validate_strategies([]) — 빈 목록 오류 없음(0개 허용)", clean0 == [] and errs0 == [], str(errs0))
 
     seeded = _seeded_strategies(ex)
-    check("기본 시드 전략 4개 준비 (스윙 확정돌파·단타 v2·스윙 매도 규칙·단타 매도 규칙)",
-          len(seeded) == 4 and {"swing_breakout", "scalp_v2", "swing_sell", "scalp_sell"} <= {x["id"] for x in seeded},
+    check("기본 시드 전략 준비 (스윙 확정돌파·단타 v2·스윙 매도 규칙 포함)",
+          {"swing_breakout", "scalp_v2", "swing_sell"} <= {x["id"] for x in seeded} and len(seeded) >= 3,
           str([x["id"] for x in seeded]))
 
     doc, errs = wd.save_config(wl, ex, {"strategy_groups": []}, [])
@@ -137,8 +137,8 @@ def t2_backend():
     doc2, errs2 = wd.save_config(wl, saved, {"strategy_groups": [{"id": "swing", "label": "스윙"}]}, seeded)
     saved2 = json.load(open(wl, encoding="utf-8"))
     stn2 = saved2.get("settings") or {}
-    check("전략·그룹을 다시 넣으면 안전 정지 해제 — strategy_enabled true · strategy_auto_off 제거 · 4개 복원",
-          errs2 == [] and len(saved2.get("strategies") or []) == 4
+    check("전략·그룹을 다시 넣으면 안전 정지 해제 — strategy_enabled true · strategy_auto_off 제거 · 원래 전략 수 복원",
+          errs2 == [] and len(saved2.get("strategies") or []) == len(seeded)
           and stn2.get("strategy_enabled") is True and not stn2.get("strategy_auto_off"),
           f"en={stn2.get('strategy_enabled')} n={len(saved2.get('strategies') or [])}")
 
@@ -159,14 +159,16 @@ def _start_server():
     wl = os.path.join(run_dir, "watchlist.json")
     ex = json.load(open(os.path.join(HERE, "defaults", "watchlist.example.json"), encoding="utf-8"))
     seeded = _seeded_strategies(ex)
-    # #1719 재현: 이미 저장되어 있던 '단타 매도 규칙 v7'(매도)을 기존 조건 6줄(A~F)로 (신규 시드가 아닌 저장본)
-    for st in seeded:
-        if st["id"] == "scalp_sell":
-            st["name"] = "단타 매도 규칙 v7"
-            st["rule_conditions"]["sell"]["rows"] = _custom_scalp_sell([
-                ("pnl_pct", "<=", -5), ("pnl_pct", ">=", 10),
-                ("my_avg_gap_pct", "<=", -5), ("my_avg_gap_pct", ">=", 10),
-                ("hold_bars", ">=", 1), ("hold_bars", ">=", 1)])
+    # #1719 재현 + #1858 참고: PR #67 신규 시드에는 없지만 "이미 저장되어 있던" '단타 매도 규칙 v7'(매도)이
+    # 남아 있는 저장본 상태를 그대로 만들고, UI 삭제 버튼으로 확실히 지워져 0개가 되는지 확인한다.
+    _tpl_v7 = next((s for s in seeded if s["id"] == "swing_sell"), None) or {"params": {}, "rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}}
+    v7 = json.loads(json.dumps(_tpl_v7))
+    v7["id"] = "scalp_sell"; v7["name"] = "단타 매도 규칙 v7"; v7["group"] = "scalp"; v7["side"] = "sell"; v7["enabled"] = False
+    v7["rule_conditions"] = {"buy": {"rows": []}, "sell": {"rows": _custom_scalp_sell([
+        ("pnl_pct", "<=", -5), ("pnl_pct", ">=", 10),
+        ("my_avg_gap_pct", "<=", -5), ("my_avg_gap_pct", ">=", 10),
+        ("hold_bars", ">=", 1), ("hold_bars", ">=", 1)])}}
+    seeded.append(v7)
     ex["strategies"] = seeded
     json.dump(ex, open(wl, "w", encoding="utf-8"), ensure_ascii=False)
 
@@ -257,7 +259,7 @@ def t3_playwright():
         pg.goto(base + "/", wait_until="domcontentloaded")
         time.sleep(2.5)
         pg.evaluate("showPage('strategy')")
-        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && (SE.list || []).length === 4", timeout=20000)
+        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && (SE.list || []).length === 7", timeout=20000)
         time.sleep(0.8)
 
         # --- 좌측 레일 그룹/조건 버튼 상시 노출
@@ -272,8 +274,8 @@ def t3_playwright():
         check("#1748 ① 좌측 레일 그룹 카드(스윙·단타)에 '이름 변경'·'삭제' 버튼 상시 노출",
               rail["cards"] == 2 and rail["gN"] == 4 and rail["gVis"] == 4
               and rail["gTxt"].count("이름 변경") == 2 and rail["gTxt"].count("삭제") == 2, str(rail)[:200])
-        check("#1748 ② 좌측 레일 조건 줄(4개)마다 '수정'·'삭제' 버튼 상시 노출",
-              rail["cN"] == 8 and rail["cVis"] == 8 and rail["cTxt"] == ["수정", "삭제"], str(rail)[:200])
+        check("#1748 ② 좌측 레일 조건 줄(7개)마다 '수정'·'삭제' 버튼 상시 노출",
+              rail["cN"] == 14 and rail["cVis"] == 14 and rail["cTxt"] == ["수정", "삭제"], str(rail)[:200])
 
         # --- 단타 매도 규칙 선택 → A·B·C 컴팩트 + 값 표시
         pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
@@ -460,18 +462,18 @@ def t3_playwright():
         pg.evaluate("document.querySelector('#ceEzCondList [data-ezconddel=\"scalp_sell\"]').click()")
         time.sleep(0.4)
         pg.click("#mOk")
-        pg.wait_for_function("(SE.list || []).length === 3", timeout=10000)
+        pg.wait_for_function("(SE.list || []).length === 6", timeout=10000)
         time.sleep(0.8)
         api_v7 = json.loads(_req(base, "/api/settings")[1])
         v7_after = pg.evaluate("({names: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText), ids: (SE.list || []).map(x => x.id)})")
         check("이미 저장된 '단타 매도 규칙 v7' — UI 삭제 버튼으로 삭제되어 저장본·화면에서 사라짐 (0개 삭제 기능으로 보장 · 별도 시드 수정 없음)",
               all(x.get("id") != "scalp_sell" and x.get("name") != "단타 매도 규칙 v7" for x in (api_v7.get("strategies") or []))
               and "단타 매도 규칙 v7" not in v7_after["names"] and "scalp_sell" not in v7_after["ids"]
-              and len(v7_after["ids"]) == 3,
+              and len(v7_after["ids"]) == 6,
               f"api_ids={[x.get('id') for x in (api_v7.get('strategies') or [])]} rail={v7_after['names']}")
 
         # 나머지도 마지막 조건까지 순서대로 삭제 (0개)
-        for _ in range(3):
+        for _ in range(6):
             cur = pg.evaluate("({n: (SE.list || []).length, id: (SE.list[0] || {}).id || ''})")
             if not cur["id"]:
                 break
@@ -559,8 +561,8 @@ def t3_playwright():
         seeded_back = _seeded_strategies(json.load(open(os.path.join(HERE, "defaults", "watchlist.example.json"), encoding="utf-8")))
         st_r, _ = _req(base, "/api/settings", {"settings": {"strategy_groups": wd.default_groups()}, "strategies": seeded_back})
         doc_back = json.load(open(wl_path, encoding="utf-8"))
-        check("#1710·#1716 복원 저장 200 — 조건 재생성 시 strategy_enabled true 복귀(auto_off 해제) · 전략 4개",
-              st_r == 200 and len(doc_back.get("strategies") or []) == 4
+        check("#1710·#1716 복원 저장 200 — 조건 재생성 시 strategy_enabled true 복귀(auto_off 해제) · 전략 복원",
+              st_r == 200 and len(doc_back.get("strategies") or []) == len(seeded_back)
               and (doc_back.get("settings") or {}).get("strategy_enabled") is True
               and not (doc_back.get("settings") or {}).get("strategy_auto_off"),
               f"st={st_r} n={len(doc_back.get('strategies') or [])} en={(doc_back.get('settings') or {}).get('strategy_enabled')}")
