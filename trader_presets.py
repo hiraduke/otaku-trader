@@ -139,6 +139,41 @@ def _text(v):
     return str(v)
 
 
+#: 명세 키(부이 사원 #1711~#1713) → 화면 카드 제목 라벨 (#1812 권장 1 · 대표님 가독성).
+#: 키 이름만 자연스러운 한글로 옮기고 **값 원문은 한 글자도 바꾸지 않는다**.
+KEY_LABELS = {
+    "filter": "종목 조건",
+    "when": "진입 시점",
+    "split": "분할 매수",
+    "time": "진입 시간",
+    "weight": "비중",
+    "exclude": "제외 조건",
+    "rule": "규칙",
+    "basis": "기준",
+    "pct": "비율",
+    "ratio": "분할 비율",
+    "wait_sec": "대기 시간",
+    "1차": "1차",
+    "2차": "2차",
+}
+#: `time` 은 슬롯에 따라 뜻이 다르다 — buy=진입 시간, exit=청산 시간.
+_SLOT_TIME_LABELS = {"exit": "청산 시간"}
+
+
+def _key_label(slot, key):
+    if key == "time" and slot in _SLOT_TIME_LABELS:
+        return _SLOT_TIME_LABELS[slot]
+    return KEY_LABELS.get(key, key)
+
+
+def _card_name(slot, key, item):
+    """명세 키·값 → 카드 제목. 영문 키는 한글 라벨, null 값은 '… 미확인'으로 보인다 (#1812)."""
+    label = _key_label(slot, key)
+    if item is None:
+        return f"{label} 미확인"[:_NAME_MAX]
+    return f"{label}: {_text(item)}"[:_NAME_MAX]
+
+
 def _slot_cards(spec, slot):
     """슬롯 1개의 명세 키·값을 꺼짐(표시만) 카드 목록으로 옮긴다 — 값은 원문 그대로, 조건 행은 비운다."""
     cards = []
@@ -146,7 +181,7 @@ def _slot_cards(spec, slot):
     for key, val in (spec["slots"].get(slot) or {}).items():
         items = list(val) if isinstance(val, list) else [val]
         for item in items:
-            name = f"{key}: {_text(item)}"[:_NAME_MAX]
+            name = _card_name(slot, key, item)
             note = str(notes.get((slot, key)) or "")
             r = {
                 "id": f"{slot}_{len(cards) + 1:02d}",
@@ -154,7 +189,12 @@ def _slot_cards(spec, slot):
                 "enabled": False,          # 꺼짐 — 자동 주문 대상 아님
                 "display_only": True,      # 표시만 — 조건 행(rows) 없음(지어내지 않음)
                 "priority": (len(cards) + 1) * 10,
+                # ⚠ ratio_pct=100.0 은 명세 값이 아니라 스키마가 요구하는 자리표시자(DEFAULT_RATIO_PCT)다.
+                #   부이 #1711~#1713 명세에는 분할·식별 비율(%)이 없다(null) — 이 값을 주문 비율로 쓰면 안 된다.
+                #   `ratio_unverified=True` 가 붙은 규칙은 rule_slots 가 꺼짐 고정으로 막고(#1812 권장 2),
+                #   display_only 를 풀거나 enabled=True 로 켜려 하면 strict 검증이 거부한다.
                 "ratio_pct": 100.0,
+                "ratio_unverified": True,
                 "ratio_basis": _RATIO_BASIS[slot],
                 "run_once": True,
                 "order_type": _ORDER_TYPE[slot],

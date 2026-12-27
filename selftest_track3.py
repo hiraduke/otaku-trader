@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -146,7 +148,7 @@ def t3_trader_presets():
           and h["market_view"].get("금지") == "대장주 불분명, 거래대금 적음, 갭하락"
           and h["market_view"].get("지수문턱") is None, str(h["market_view"])[:120])
     sl = h["rule_slots"]["stop_loss"]
-    pct_card = next((x for x in sl if x["name"] == "pct: -1"), None)
+    pct_card = next((x for x in sl if x["name"] == "비율: -1"), None)
     check("홍인기 손절 -1% 는 전일 종가 기준 주의 표기(평단 손익률 아님)",
           pct_card is not None and "전일 종가" in pct_card.get("note", "") and "평단" in pct_card.get("note", ""),
           str(pct_card))
@@ -154,16 +156,16 @@ def t3_trader_presets():
     tp_names = [x["name"] for x in b["rule_slots"]["take_profit"]]
     check("불개미 익절 범위값(+2~4%·+6~8%)은 고르지 않고 원문 그대로 두 카드",
           "1차: +2~4% 또는 첫 VI 부근" in tp_names and "2차: 강하면 +6~8% 이상 분할" in tp_names
-          and "ratio: null" in tp_names, str(tp_names))
+          and "분할 비율 미확인" in tp_names, str(tp_names))
     s = by["서희파더"]
     check("서희파더 시황 관점 — 강세/중립/약세 미확인 · 기본 '중립·수동 보류(제 제안)'",
           s["market_view"].get("강세") == "미확인" and s["market_view"].get("중립") == "미확인"
           and s["market_view"].get("약세") == "미확인" and s["market_view"].get("기본") == "중립·수동 보류(제 제안)",
           str(s["market_view"]))
-    excl = [x["name"] for x in s["rule_slots"]["buy"] if x["name"].startswith("exclude: ")]
+    excl = [x["name"] for x in s["rule_slots"]["buy"] if x["name"].startswith("제외 조건: ")]
     check("서희파더 제외 5종 원문 그대로",
-          excl == ["exclude: 3년 연속 적자·증거금100%", "exclude: 관리/환기", "exclude: 유·무상증자 상승",
-                   "exclude: D-day 보름 전부터 일정 테마", "exclude: 스팩"], str(excl))
+          excl == ["제외 조건: 3년 연속 적자·증거금100%", "제외 조건: 관리/환기", "제외 조건: 유·무상증자 상승",
+                   "제외 조건: D-day 보름 전부터 일정 테마", "제외 조건: 스팩"], str(excl))
     check("출처 링크 원문 포함",
           "https://www.youtube.com/watch?v=CNt4swngSjU" in h["market_view"].get("출처", [])
           and "https://www.youtube.com/watch?v=Y7GMgin5GyI" in b["market_view"].get("출처", [])
@@ -237,11 +239,121 @@ def t4_seed_and_storage():
     check("rule_slots strict — 일반 카드의 빈 rows 는 여전히 오류", rejected, "")
 
 
+def t5_korean_titles_and_unverified_guard():
+    print("\n[5] 카드 제목 한글화 + 표시만 카드 저장값 100% 오용 방지 (#1812 권장 1·2)")
+    rows = tp.preset_strategy_rows()
+    by = {r["id"]: r for r in rows}
+    all_names = [x["name"] for r in rows for s in tp.SLOT_ORDER for x in r["rule_slots"][s]]
+    expected = {
+        "trader_hongingi": {
+            "buy": ["종목 조건: 당일 시가 갭상승 + 주도 테마 대장주",
+                    "진입 시점: 현재가≈전일 종가(허용폭 null)",
+                    "분할 매수: 1차 뒤 종가 잠깐 이탈 시 추가(차수·비율 null)",
+                    "진입 시간: 장 마감 직전 진입 안 함(시각 null)",
+                    "비중: 초기 크게·11~12시 이후 작게(% null)"],
+            "take_profit": ["규칙: 반등 시 분할 또는 전량", "비율 미확인", "분할 비율 미확인"],
+            "stop_loss": ["기준: 전일 종가(평단 아님)", "비율: -1", "규칙: 빨리 회복 못 하면", "대기 시간 미확인"],
+            "exit": ["규칙: 확실한 대장주는 더 보유", "청산 시간 미확인"],
+        },
+        "trader_bulgaemi": {
+            "buy": ["종목 조건: 주도 테마 대장주", "진입 시점: 20~30분 이상 지지 확인 후 눌림",
+                    "분할 매수: 2~3회(비율 null), 전고점 재돌파 때 추가",
+                    "비중: 대장주 크게, 2등주·우선주 작게(% null)"],
+            "take_profit": ["1차: +2~4% 또는 첫 VI 부근", "2차: 강하면 +6~8% 이상 분할", "분할 비율 미확인"],
+            "stop_loss": ["규칙: 지지선 이탈 시 즉시 축소·정리", "비율 미확인"],
+            "exit": ["규칙: 하락장 오버나잇 금지", "청산 시간 미확인"],
+        },
+        "trader_seohuifather": {
+            "buy": ["종목 조건: 전일 상한가+당일 강한 테마 주도주",
+                    "제외 조건: 3년 연속 적자·증거금100%", "제외 조건: 관리/환기", "제외 조건: 유·무상증자 상승",
+                    "제외 조건: D-day 보름 전부터 일정 테마", "제외 조건: 스팩",
+                    "진입 시점: F존: 약한 시가→1차 급등 뒤 눌림 / 돌파: 1차 추격 금지, 쉰 뒤 재돌파",
+                    "진입 시간: 10시 이후 단타 자제", "비중 미확인"],
+            "take_profit": ["규칙: 전고점 부근 소량 분할, 일부 보유", "비율 미확인", "분할 비율 미확인"],
+            "stop_loss": ["규칙: 지지 기준 가격대 하향 이탈, 추가매수 뒤 부진", "비율 미확인"],
+            "exit": ["규칙: 미확인"],
+        },
+    }
+    got = {pid: {slot: [x["name"] for x in by[pid]["rule_slots"][slot]] for slot in tp.SLOT_ORDER}
+           for pid in expected}
+    check("3인 카드 제목 — 한글 라벨 + 부이 원문 값 그대로 (홍인기·불개미·서희파더 전 카드)",
+          got == expected, str(got)[:300])
+    eng_key = re.compile(r"(?<![가-힣A-Za-z])(filter|when|split|time|weight|exclude|rule|basis|pct|ratio|wait_sec)\s*:")
+    leftovers = [n for n in all_names if eng_key.search(n)]
+    check("카드 제목에 영문 키(filter:·when:·split:·time:·weight:·exclude:·rule:·basis:·pct:·ratio:·wait_sec:) 잔존 없음",
+          leftovers == [], str(leftovers))
+    null_titles = [n for n in all_names if n.strip() == "null" or n.endswith(": null")]
+    check("null 값 카드 제목은 '… 미확인'으로 표기(null: 만 남는 카드 없음)",
+          null_titles == [] and "비율 미확인" in all_names and "대기 시간 미확인" in all_names
+          and "청산 시간 미확인" in all_names, str(null_titles))
+    check("홍인기 손절 '전일 종가 기준' 경고 note 는 제목 한글화 뒤에도 그대로",
+          any("전일 종가" in x.get("note", "") and "평단" in x.get("note", "")
+              for x in by["trader_hongingi"]["rule_slots"]["stop_loss"]), "")
+
+    # --- 표시만 카드 저장값 100% 오용 방지 (#1812 권장 2)
+    h = by["trader_hongingi"]
+    card = h["rule_slots"]["buy"][0]
+    check("표시만 카드 — ratio_pct 100.0 은 자리표시자(명세 값 아님) · ratio_unverified=True 표식",
+          card["ratio_pct"] == 100.0 and card.get("ratio_unverified") is True,
+          str((card.get("ratio_pct"), card.get("ratio_unverified"))))
+    check("3인 프리셋 모든 표시만 카드에 ratio_unverified=True",
+          all(x.get("ratio_unverified") is True for r in rows for s in tp.SLOT_ORDER
+              for x in r["rule_slots"][s]), "")
+    # 정규화(strict=False — 화면·봇 읽기 경로)는 표식을 보존하고 켜짐을 강제로 내린다
+    norm = rule_slots.normalize_slot_rule(dict(card, enabled=True, display_only=False), "buy", strict=False)
+    check("lenient 정규화 — ratio_unverified 카드는 enabled=True 로 켜도 꺼짐(False) · 표식 보존",
+          norm["enabled"] is False and norm.get("ratio_unverified") is True, str(norm))
+    # strict — display_only 를 풀고 켜려 하면 거부
+    try:
+        rule_slots.normalize_slot_rule(dict(card, display_only=False, enabled=True), "buy", strict=True)
+        raised, msg = False, ""
+    except ValueError as e:
+        raised, msg = True, str(e)
+    check("strict — display_only 를 풀고 enabled=True 로 켜려 하면 거부(자리표시 100% 오용 차단)",
+          raised and "비율" in msg, msg)
+    # display_only 유지한 채 켜기 요청 — 기존처럼 조용히 꺼짐 고정
+    still_off = rule_slots.normalize_slot_rule(dict(card, enabled=True), "buy", strict=True)
+    check("display_only 유지 + enabled=True 요청 → 꺼짐 고정(기존 동작 유지)",
+          still_off["enabled"] is False and still_off.get("display_only") is True
+          and still_off.get("ratio_unverified") is True, str(still_off))
+    # 봇·비율 계산 진입점 — 변조된 슬롯도 주문 대상 0
+    tampered = {"buy": [dict(card, display_only=False, enabled=True)],
+                "take_profit": [], "stop_loss": [], "exit": []}
+    check("enabled_slot_rules — display_only 풀고 enabled=True 로 변조한 슬롯도 주문 대상 0개",
+          rule_slots.enabled_slot_rules(tampered, "buy") == [], str(rule_slots.enabled_slot_rules(tampered, "buy")))
+    check("slot_ratio_total — 변조 슬롯 합계 0.0 (100% 가 주문 비율로 합산되지 않음)",
+          rule_slots.slot_ratio_total(tampered, "buy") == 0.0, str(rule_slots.slot_ratio_total(tampered, "buy")))
+    # 4슬롯 UI: 토글·replace 로도 켜지지 않는다
+    _, tsl = fs.apply_action(h, {"type": "toggle", "slot": "buy", "rule_id": "buy_01"})
+    check("4슬롯 toggle — 표시만 카드는 켜도 꺼짐 유지 · ratio_unverified 보존",
+          tsl["buy"][0]["enabled"] is False and tsl["buy"][0].get("ratio_unverified") is True,
+          str(tsl["buy"][0])[:160])
+    bad_slots = copy.deepcopy(h["rule_slots"])
+    bad_slots["buy"][0]["display_only"] = False
+    bad_slots["buy"][0]["enabled"] = True
+    try:
+        fs.apply_action(h, {"type": "replace", "slots": bad_slots})
+        replaced_bad = False
+    except ValueError:
+        replaced_bad = True
+    check("4슬롯 replace — display_only 풀고 켜기 시도는 거부(ratio_unverified 가드)", replaced_bad, "")
+    view = fs.strategy_slot_view(h)["slots"]["buy"]["rules"][0]
+    check("4슬롯 뷰 — ratio_unverified 전달 · 꺼짐 상태",
+          view.get("ratio_unverified") is True and view["enabled"] is False, str(view))
+    # 정상 경로: 비율을 직접 정하고 표식을 지운 일반 카드는 켤 수 있다
+    ok_direct = rule_slots.normalize_slot_rule(
+        {"name": "직접 정한 규칙", "enabled": True, "ratio_pct": 30, "ratio_basis": "budget",
+         "rows": [{"key": "change_pct", "params": {"op": ">=", "value": 3}}]}, "buy", strict=True)
+    check("비율을 직접 정한 일반 카드는 정상 켜짐 — 가드가 정상 사용을 막지 않음",
+          ok_direct["enabled"] is True and ok_direct["ratio_pct"] == 30.0, str(ok_direct))
+
+
 def main():
     t1_bad_default_seed_removed()
     t2_remote_examples_allowed()
     t3_trader_presets()
     t4_seed_and_storage()
+    t5_korean_titles_and_unverified_guard()
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)
     print("\n" + "=" * 60)

@@ -164,6 +164,7 @@ def slot_rule_view(rule):
         "expr": str(rule.get("expr") or ""),
         # #1711~#1714: 표시만(꺼짐) 카드 — 값이 null·미확인인 학습 프리셋 원문 설명
         "display_only": bool(rule.get("display_only", False)),
+        "ratio_unverified": bool(rule.get("ratio_unverified", False)),
         "note": str(rule.get("note") or ""),
     }
 
@@ -569,6 +570,8 @@ const FourSlotUI = (function(){
     if (!o.name) o.name = labelOf(slot) + " 규칙 1";
     /* #1711~#1714: 표시만 카드는 항상 꺼짐 — 자동 주문에 쓰지 않는다 */
     if (o.display_only === true) { o.display_only = true; o.enabled = false; }
+    /* #1812: 비율 미확인(자리표시 100%) 카드도 항상 꺼짐 — 켜도 주문 비율로 쓰지 않는다 */
+    if (o.ratio_unverified === true) { o.ratio_unverified = true; o.enabled = false; }
     return o;
   }
   function legacyBlock(b){
@@ -821,6 +824,10 @@ const FourSlotUI = (function(){
         if (seen[r.id]) add(`${labelOf(slot)} 슬롯에 같은 id '${r.id}' 가 중복됩니다.`);
         seen[r.id] = true;
         if (r.display_only === true) return;   /* #1711~#1714 표시만 카드 — 비율·조건식 검증 제외(꺼짐 고정) */
+        if (r.ratio_unverified === true){
+          add(`${labelOf(slot)} '${nm}': 비율(%)이 명세에 없어 미확인입니다(자리표시 100%는 주문 비율이 아님) — 비율을 직접 정해 입력해 주세요.`);
+          return;
+        }
         const rawR = r.ratio_pct;
         const x = Number(rawR);
         if (rawR === "" || rawR === null || rawR === undefined || !isFinite(x) || x <= 0 || x > 100)
@@ -937,10 +944,18 @@ const FourSlotUI = (function(){
     const st = cur(); if (!st) return;
     const slots = slotsOf(st);
     const r = (slots[slot] || []).find(x => x.id === rid); if (!r) return;
-    if (el.hasAttribute("data-fsenabled")) r.enabled = !!el.checked;
+    if (el.hasAttribute("data-fsenabled")){
+      /* #1812: 비율 미확인(자리표시 100%) 카드는 켤 수 없다 — 비율을 먼저 직접 정하게 한다 */
+      if (el.checked && r.ratio_unverified === true){
+        r.enabled = false; render();
+        paintErr([`${labelOf(slot)} '${r.name || r.id}': 비율(%)이 명세에 없어 미확인입니다 — 비율을 직접 정해 입력해야 켤 수 있습니다.`]);
+        return;
+      }
+      r.enabled = !!el.checked;
+    }
     else if (el.hasAttribute("data-fsbasis")) r.ratio_basis = el.value;
     else if (el.hasAttribute("data-fsonce")) r.run_once = !!el.checked;
-    else if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); }
+    else if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); delete r.ratio_unverified; }
     else if (el.hasAttribute("data-fsname")) r.name = String(el.value || "").trim();
     else return;
     commit(slots);
@@ -959,7 +974,7 @@ const FourSlotUI = (function(){
     const st = cur(); if (!st) return;
     const slots = slotsOf(st);
     const r = (slots[el.dataset.fsslot] || []).find(x => x.id === rid); if (!r) return;
-    if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); }
+    if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); delete r.ratio_unverified; }
     else r.name = String(el.value || "");
     commit(slots);
   }
