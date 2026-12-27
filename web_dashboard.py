@@ -28072,7 +28072,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if live_trading_locked() and _keys_touch_real_account(body or {}):
                     return self._deny_live_locked("실계좌 API 키 저장·변경")
                 if self._is_remote() and getattr(self, "_role", None) == "admin":
-                    return self._deny_remote("계좌 키 변경")
+                    # 서울 병행 모드(OTAKU_SERVER_MODE=1)에서는 모의투자(paper) 계좌 관리만 허용한다.
+                    # 실계좌(real) 키·토큰 초기화·구형 덮어쓰기 본문은 그대로 차단한다.
+                    if not (server_mode_enabled() and remote_guard is not None
+                            and remote_guard.is_paper_keys_management(body or {})):
+                        return self._deny_remote("계좌 키 변경")
                 return self._handle_keys(body or {})
             if path == "/api/strategy_backtest":
                 return self._json(build_strategy_backtest(self.cfg, body or {}))

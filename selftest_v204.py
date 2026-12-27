@@ -917,6 +917,43 @@ def t_remote_guard(run_dir):
     check("PR E 기존 원격 차단 유지 — manual_order·resume·비밀번호 변경 403",
           st == 403 and st2 == 403 and st3 == 403, f"{st}/{st2}/{st3}")
 
+    # --- 서울 서버 모의투자 계좌 관리(paper)만 원격 admin POST /api/keys 허용 · 실계좌·기타 키 변경은 차단 유지
+    import remote_guard as _rg
+    pap_ok = [
+        {"action": "save_account", "select": True,
+         "account": {"kind": "paper", "label": "모의", "app_key": "DUMMYKEY1234",
+                     "app_secret": "DUMMYSECRET5678", "account": "00000000-01"}},
+        {"action": "select_account", "kind": "paper", "id": "paper_1"},
+        {"action": "delete_account", "kind": "paper", "id": "paper_1"},
+        {"action": "set_enabled", "kind": "paper", "id": "paper_1", "enabled": False},
+    ]
+    bad = [b.get("action") for b in pap_ok
+           if not _rg.check_remote_access("POST", "/api/keys", "admin", b, is_remote=True).allowed]
+    check("원격 admin POST /api/keys — 모의투자(paper) 계좌 저장·선택·삭제·포함만 허용(remote_paper_keys_allowed)",
+          not bad, str(bad)[:120])
+    pap_no = [
+        {"action": "save_account", "account": {"kind": "real", "label": "실전", "app_key": "X",
+                                                   "app_secret": "Y", "account": "1"}},
+        {"action": "save_account", "account": {"kind": "paper", "label": "혼합"},
+         "real": {"app_key": "X"}},
+        {"action": "select_account", "kind": "real", "id": "real_1"},
+        {"action": "delete_account", "kind": "real", "id": "real_1"},
+        {"action": "set_enabled", "kind": "real", "id": "real_1", "enabled": True},
+        {"action": "reset_token"},
+        {"paper": {"app_key": "HACKEDKEY9999"}},
+        {"real": {"app_key": "X", "app_secret": "Y", "account": "1"}},
+    ]
+    leaked = [b for b in pap_no
+              if _rg.check_remote_access("POST", "/api/keys", "admin", b, is_remote=True).allowed]
+    check("원격 admin POST /api/keys — 실계좌(real)·혼합·토큰 초기화·구형 덮어쓰기는 계속 차단(remote_keys_write_blocked)",
+          not leaked, str(leaked)[:120])
+    dv = _rg.check_remote_access("POST", "/api/keys", "admin", {"action": "save_account", "account": {"kind": "real", "label": "실전"}},
+                                 is_remote=True)
+    check("원격 admin 실계좌 저장 차단 응답 — forbidden_remote_action",
+          dv.allowed is False and dv.http_error().get("error") == "forbidden_remote_action", dv.reason_code)
+    check("원격 viewer POST /api/keys 모의 계좌 저장 — 차단 유지",
+          _rg.check_remote_access("POST", "/api/keys", "viewer", pap_ok[0], is_remote=True).allowed is False, "")
+
 
 def t_dash_auth_fail_closed():
     print("\n[7-3] v2.0.5 PR F — dash_auth import 실패 시 fail-closed (하위 프로세스)")

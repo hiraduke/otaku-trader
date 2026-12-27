@@ -179,6 +179,14 @@ REAL_NXT_SETTING_KEY = "allow_real_nxt"
 #: Fields stripped from GET /api/keys remotely (status-only response).
 KEYS_RESPONSE_REDACT_FIELDS = ("file",)
 
+#: POST /api/keys actions a remote admin may use for paper (모의투자) accounts ONLY.
+#: 서울 서버 병행 모드(OTAKU_SERVER_MODE=1)에서 '모의 계좌 저장·새 계좌로 추가'가
+#: remote_guard 에 막히지 않도록 허용하는 최소 집합이다. 실계좌(real) 관련 요청은
+#: :func:`is_paper_keys_management` 가 False 를 돌려주어 계속 차단된다.
+REMOTE_KEYS_PAPER_ACTIONS = frozenset(
+    {"save_account", "select_account", "delete_account", "set_enabled"}
+)
+
 _KEYS_SENSITIVE_FIELD_NAMES = frozenset(
     {
         "file",
@@ -206,6 +214,7 @@ REASON_REMOTE_VIEWER_ALLOWED = "remote_viewer_allowed"
 REASON_REMOTE_CONTROL_ALLOWED = "remote_control_allowed"
 REASON_REMOTE_SETTINGS_ALLOWED = "remote_settings_allowed"
 REASON_REMOTE_POST_ALLOWED = "remote_post_allowed"
+REASON_REMOTE_PAPER_KEYS_ALLOWED = "remote_paper_keys_allowed"
 
 REASON_REMOTE_AUTH_REQUIRED = "remote_auth_required"
 REASON_REMOTE_ADMIN_ONLY = "remote_admin_only"
@@ -232,6 +241,7 @@ _REASON_TEXT_KO = {
     REASON_REMOTE_CONTROL_ALLOWED: "외부 접속 admin 허용 제어 동작입니다.",
     REASON_REMOTE_SETTINGS_ALLOWED: "실전 NXT 허용 플래그를 포함하지 않은 설정 변경입니다.",
     REASON_REMOTE_POST_ALLOWED: "외부 접속 admin 허용 쓰기 엔드포인트입니다.",
+    REASON_REMOTE_PAPER_KEYS_ALLOWED: "외부 접속 admin 의 모의투자(paper) 계좌 관리만 허용합니다.",
     REASON_REMOTE_AUTH_REQUIRED: "외부 접속은 로그인과 역할 확인이 필요합니다.",
     REASON_REMOTE_ADMIN_ONLY: "외부 접속에서 이 역할에는 허용되지 않는 엔드포인트입니다.",
     REASON_MANUAL_ORDER_BLOCKED: "외부 접속에서는 수동 주문이 모든 모드에서 차단됩니다.",
@@ -385,6 +395,51 @@ def _extract_control_mode(payload: Mapping[str, Any]) -> Optional[str]:
         if nested is not None:
             return nested
     return None
+
+
+def _keys_payload_touches_real(payload: Mapping[str, Any]) -> bool:
+    """True when a /api/keys payload targets a live (real) account in any shape."""
+    if not isinstance(payload, Mapping):
+        return False
+    if _normalize_str(payload.get("kind")) == "real":
+        return True
+    acc = payload.get("account")
+    if isinstance(acc, Mapping) and _normalize_str(acc.get("kind")) == "real":
+        return True
+    real = payload.get("real")
+    if isinstance(real, Mapping) and any(real.get(k) for k in ("app_key", "app_secret", "account")):
+        return True
+    return False
+
+
+def is_paper_keys_management(body: Any) -> bool:
+    """Return True only for a paper (모의투자) account management request.
+
+    Allowed: ``save_account`` (with an ``account`` dict), ``select_account``,
+    ``delete_account``, ``set_enabled`` — each with ``kind`` == ``"paper"`` (or
+    ``kind`` omitted, which the dashboard treats as paper).
+
+    Everything else fails closed: a live/real target in any shape, the legacy
+    ``{"paper": {...}}`` / ``{"real": {...}}`` overwrite bodies, token reset,
+    unknown actions, or any other kind value all return False.
+    """
+    payload = _as_payload_dict(body)
+    action = _normalize_str(payload.get("action"))
+    if action not in REMOTE_KEYS_PAPER_ACTIONS:
+        return False
+    if _keys_payload_touches_real(payload):
+        return False
+    acc = payload.get("account")
+    if action == "save_account" and not isinstance(acc, Mapping):
+        return False
+    kinds = []
+    if isinstance(acc, Mapping):
+        kinds.append(_normalize_str(acc.get("kind")))
+    kinds.append(_normalize_str(payload.get("kind")))
+    for kind in kinds:
+        if kind is not None and kind != "paper":
+            return False
+    return True
 
 
 def find_key_path(obj: Any, target_key: str = REAL_NXT_SETTING_KEY, prefix: str = "") -> Optional[str]:
@@ -547,6 +602,15 @@ def check_remote_access(
                 extra_audit={"status_only": True},
                 redact_response_fields=KEYS_RESPONSE_REDACT_FIELDS,
             )
+        # 서울 서버 모의투자 계좌 관리(저장·선택·삭제·포함)만 admin POST 허용.
+        # 실계좌(real) 키·토큰 초기화·구형 덮어쓰기 본문은 아래에서 계속 차단한다.
+        # 대시보드 핸들러도 OTAKU_SERVER_MODE=1 일 때만 이 경로를 실제로 실행한다.
+        if m == "POST" and p == "/api/keys" and r == "admin" and is_paper_keys_management(payload):
+            return _allow(
+                REASON_REMOTE_PAPER_KEYS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"paper_account_only": True,
+                             "action": _normalize_str(payload.get("action"))},
+            )
         return _block(REASON_KEYS_WRITE_BLOCKED, method=m, path=p, role=r, is_remote=True)
 
     if m == "POST" and p in REMOTE_BLOCKED_POST_ENDPOINTS:
@@ -698,7 +762,9 @@ __all__ = [
     "REMOTE_BLOCKED_POST_ENDPOINTS",
     "REMOTE_CONTROL_ALLOWED_ACTIONS",
     "REMOTE_CONTROL_BLOCKED_ACTIONS",
+    "REMOTE_KEYS_PAPER_ACTIONS",
     "KEYS_RESPONSE_REDACT_FIELDS",
+    "is_paper_keys_management",
     "GuardDecision",
     "RemoteAccessDenied",
     "check_remote_access",
