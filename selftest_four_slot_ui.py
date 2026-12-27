@@ -118,10 +118,14 @@ def t1_상수_메타():
     _lbls = list(meta["ratio_basis_labels"].values()) + list(meta["order_type_labels"].values()) + [meta["run_once_label"]]
     check("화면 라벨 우리말 — 비율 기준·주문유형·1회 실행 라벨에 영문 키(budget·once_per_day·limit 등) 없음",
           all(_re.search(r"[A-Za-z]", s) is None for s in _lbls), str(_lbls))
-    check("비율 합계 경고 기준 100% · 실제 주문 미연결 안내 문구(rule_slots·rule_conditions·후속)",
+    check("비율 합계 경고 기준 100% · 실제 주문 미연결 안내 문구(우리말만 — 내부 키 rule_slots·rule_conditions 없음 · 후속)",
           meta["ratio_sum_warn_pct"] == 100.0
-          and "실제 주문" in meta["order_engine_notice"] and "rule_conditions" in meta["order_engine_notice"]
-          and "후속" in meta["order_engine_notice"] and meta["order_engine_notice_short"] == "아직 실제 주문에 쓰이지 않음")
+          and "실제 주문" in meta["order_engine_notice"] and "후속" in meta["order_engine_notice"]
+          and "rule_slots" not in meta["order_engine_notice"] and "rule_conditions" not in meta["order_engine_notice"]
+          and meta["order_engine_notice_short"] == "아직 실제 주문에 쓰이지 않음")
+    check("#1449 손절·익절 기본 조건 파라미터 — stop_loss pnl_pct op '<=' value -4 · take_profit pnl_pct op '>=' value 7",
+          meta["default_condition_params"]["stop_loss"]["pnl_pct"] == {"op": "<=", "value": -4}
+          and meta["default_condition_params"]["take_profit"]["pnl_pct"] == {"op": ">=", "value": 7})
     # #917 금지: 시황 태그 4종 UI 는 우기 사원 몫 — 이 모듈의 어떤 문자열에도 없어야 한다
     blob = json.dumps(meta, ensure_ascii=False) + fs.tab_button_html() + fs.tab_body_html() + fs.ui_css() + fs.ui_js()
     bad = [k for k in fs.FORBIDDEN_THEME_TAG_KEYS if k in blob]
@@ -310,9 +314,19 @@ def t4_화면조각():
     check("JS — 화면에 영문 비율 기준 라벨 없음(예산 기준·남은 잔량 기준·최초 매수 수량 기준)",
           "예산 기준 (budget)" not in js and "(remaining_qty)" not in js and "(initial_qty)" not in js
           and "(limit)" not in js and "(market)" not in js)
-    check("JS·본문 — 실제 주문 미연결 안내(아직 실제 주문에 쓰이지 않음 · rule_conditions · 후속 작업)",
-          "아직 실제 주문에 쓰이지 않음" in body and "rule_conditions" in body and "후속" in body
+    check("JS·본문 — 실제 주문 미연결 안내(아직 실제 주문에 쓰이지 않음 · 후속 작업 · 본문에 내부 키 없음)",
+          "아직 실제 주문에 쓰이지 않음" in body and "후속" in body
+          and "rule_slots" not in body and "rule_conditions" not in body
           and "order_engine_notice" in js and "fs-notice" in css)
+    check("#1449 내부 이름 정리 — 우선순위 '우선 N'(P10 표기 제거) · 카드 id 화면 숨김(fs-id 제거 · title로만) · 저장 상태 문구 일치",
+          "우선 ${esc(r.priority)}" in js and "P${esc(r.priority)}" not in js
+          and 'class="fs-id"' not in js and "내부 id: ${rid}" in js
+          and "4슬롯 미저장 변경 있음" in js and "기존 매수·매도 조건 읽기 변환" in js
+          and "(${rid})" not in js)
+    check("#1449 JS 기본 파라미터 — default_condition_params(손절 ≤ -4 · 익절 ≥ 7)를 폼과 추가(addRule)에 동일 적용",
+          '"default_condition_params"' in js and "function defaultParam(" in js
+          and '"op":"\\u003c="' in js and '"value":-4' in js
+          and js.count("defaultParam(slot, key") >= 2)
     check("JS — 비율 합계 표시 + 100% 초과 경고(data-fssum · fs-sum-warn · 100% 초과)",
           "data-fssum" in js and "fs-sum-warn" in js and "100% 초과" in js and "비율 합계" in js
           and ".fs-sum.over" in css and "ratio_sum_warn_pct" in js)
@@ -603,6 +617,7 @@ def t7_실화면():
             emptyText: [...document.querySelectorAll('#fsSlots .fs-order-none b')].map(e => e.textContent),
             cards: [...document.querySelectorAll('#fsSlots .fs-card')].map(e => e.dataset.fscard),
             strat: (document.getElementById('fsStrat') || {}).textContent || '',
+            bodyText: (document.getElementById('fsTabBody') || {}).innerText || '',
             ratioInputs: document.querySelectorAll('#fsSlots [data-fsratio]').length,
             basisSelects: document.querySelectorAll('#fsSlots [data-fsbasis]').length,
             onceInputs: document.querySelectorAll('#fsSlots [data-fsonce]').length,
@@ -611,6 +626,11 @@ def t7_실화면():
         check("실화면 — 4슬롯 탭 열림 · 매수·익절·손절·청산 4구역",
               s0["tabOn"] == "slots" and s0["slots"] == ["매수 전략식", "익절 전략식", "손절 전략식", "청산 전략식"],
               str(s0["slots"]))
+        check("#1449 실화면 — 내부 이름 화면 비노출(legacy_buy·rule_slots·rule_conditions·P10·market_facts 없음) · 우선순위 '우선 10' 표시 · 읽기 변환 문구",
+              not any(t in s0["bodyText"] for t in ("legacy_buy", "legacy_sell", "rule_slots", "rule_conditions",
+                                                   "market_facts", "P10", "P20"))
+              and "우선 10" in s0["bodyText"] and "기존 매수·매도 조건 읽기 변환" in s0["strat"]
+              and "4슬롯 저장됨" not in s0["strat"], str(s0["bodyText"])[:200])
         check("실화면 — 기존 buy/sell 카드 → buy(legacy_buy)·exit(legacy_sell) · 빈 익절/손절에 「주문 없음」",
               "legacy_buy" in s0["cards"] and "legacy_sell" in s0["cards"]
               and s0["emptySlots"] == ["take_profit", "stop_loss"]
@@ -641,15 +661,52 @@ def t7_실화면():
                 dirty: !(document.getElementById('fsDirty') || {}).hidden,
                 sum: ((document.querySelector('#fsSlots [data-fssum="take_profit"]') || {}).textContent || ''),
                 notice: (document.getElementById('fsNotice') || {}).textContent || '',
+                strat: (document.getElementById('fsStrat') || {}).textContent || '',
             } : null;
         })()""")
         check("실화면 — 추가 폼으로 익절 카드 생성: 이름·식별 비율 50·비율 기준 initial_qty·1회 실행 꺼짐",
               s1 and s1["name"] == "실화면 익절 50%" and s1["ratio"] == "50"
               and s1["basis"] == "initial_qty" and s1["once"] is False
               and "평단 대비" in s1["cond"] and "7%" in s1["cond"] and s1["emptyLeft"] is False, str(s1)[:240])
-        check("실화면 — 추가 후 저장 안 됨 배지 표시 · 익절 비율 합계 50% · 실제 주문 미연결 안내 보임",
+        check("실화면 — 추가 후 저장 안 됨 배지 표시 · 익절 비율 합계 50% · 실제 주문 미연결 안내 보임(내부 키 없음)",
               s1 and s1["dirty"] is True and "50%" in s1["sum"]
-              and "아직 실제 주문에 쓰이지 않음" in s1["notice"] and "rule_conditions" in s1["notice"], str(s1)[:240])
+              and "아직 실제 주문에 쓰이지 않음" in s1["notice"]
+              and "rule_slots" not in s1["notice"] and "rule_conditions" not in s1["notice"], str(s1)[:240])
+        check("#1449 실화면 — 미저장 변경 중 상단 상태는 '4슬롯 미저장 변경 있음'(저장됨 문구와 모순 없음)",
+              s1 and "4슬롯 미저장 변경 있음" in s1["strat"] and "4슬롯 저장됨" not in s1["strat"],
+              str(s1.get("strat") if s1 else None))
+        # #1449 손절 슬롯 추가 기본값 — 아무 값도 고치지 않고 [추가] → 조건 ≤ -4% (> 7% 아님)
+        pg.click('#fsSlots [data-fsadd="stop_loss"]')
+        pg.wait_for_selector('[data-fsaddform="stop_loss"]', timeout=5000)
+        sl_def = pg.evaluate("""(() => {
+            const f = document.querySelector('[data-fsaddform="stop_loss"]');
+            const op = f.querySelector('[data-fsaddparam="op"]');
+            const val = f.querySelector('[data-fsaddparam="value"]');
+            const key = f.querySelector('[data-fsaddkey]');
+            return {key: key ? key.value : '', op: op ? op.value : '', value: val ? val.value : ''};
+        })()""")
+        check("#1449 실화면 — 손절 추가 폼 기본값: 조건 pnl_pct · op '<=' · value '-4'",
+              sl_def["key"] == "pnl_pct" and sl_def["op"] == "<=" and sl_def["value"] == "-4", str(sl_def))
+        pg.fill('[data-fsaddform="stop_loss"] [data-fsaddname]', "평단 -4% 손절")
+        pg.click('[data-fsaddform="stop_loss"] [data-fsaddok]')
+        pg.wait_for_selector('#fsSlots [data-fscard="stop_loss_01"]', timeout=5000)
+        time.sleep(0.3)
+        sl1 = pg.evaluate("""(() => {
+            const c = document.querySelector('#fsSlots [data-fscard="stop_loss_01"]');
+            const st = (SE.list || []).find(x => x.id === SE.sel) || {};
+            const rule = (((st.rule_slots || {}).stop_loss) || []).find(r => r.id === 'stop_loss_01') || {};
+            const row = (rule.rows || [])[0] || {};
+            return {cond: c ? (c.querySelector('.fs-cond') || {}).textContent || '' : '',
+                    key: row.key, op: (row.params || {}).op, value: (row.params || {}).value,
+                    prio: c ? ((c.querySelector('.fs-prio') || {}).textContent || '') : '',
+                    idShown: c ? (c.innerText || '').includes('stop_loss_01') : true,
+                    strat: (document.getElementById('fsStrat') || {}).textContent || ''};
+        })()""")
+        check("#1449 실화면 — 손절 카드 추가: 조건 줄 '≤ -4%'(≥ 7% 아님) · 실제 params op '<=' value -4 · 우선 10 표시 · 내부 id 숨김",
+              "≤ -4%" in sl1["cond"] and "≥ 7%" not in sl1["cond"]
+              and sl1["key"] == "pnl_pct" and sl1["op"] == "<=" and sl1["value"] == -4
+              and sl1["prio"].strip() == "우선 10" and sl1["idShown"] is False
+              and "4슬롯 미저장 변경 있음" in sl1["strat"] and "4슬롯 저장됨" not in sl1["strat"], str(sl1)[:320])
         # 토글 꺼짐 → 주문 없음 다시 표시
         pg.uncheck('#fsSlots [data-fscard="take_profit_01"] [data-fsenabled]')
         pg.wait_for_function("!!document.querySelector('#fsSlots [data-fsempty=\"take_profit\"]')", timeout=5000)
@@ -680,6 +737,7 @@ def t7_실화면():
                     msg: (document.getElementById('fsMsg') || {}).textContent || '',
                     errHidden: (document.getElementById('fsErr') || {}).hidden,
                     dirtyHidden: (document.getElementById('fsDirty') || {}).hidden,
+                    strat: (document.getElementById('fsStrat') || {}).textContent || '',
                     errs: (window.__errs || []).length};
         })()""")
         check("실화면 — [4슬롯 저장] → /api/settings 저장 완료 · 비율 30 · 기준 initial_qty · 1회 실행 꺼짐 유지",
@@ -688,6 +746,9 @@ def t7_실화면():
               and "저장 완료" in s3["msg"] and s3["errHidden"] is True, str(s3)[:240])
         check("실화면 — 저장 후 저장 안 됨 배지 숨김(dirty 해제)",
               s3.get("dirtyHidden") is True, str(s3.get("dirtyHidden")))
+        check("#1449 실화면 — 저장 후 상단 상태 '4슬롯 저장됨' · '미저장 변경 있음' 없음",
+              "4슬롯 저장됨" in s3.get("strat", "") and "미저장 변경 있음" not in s3.get("strat", ""),
+              str(s3.get("strat")))
         check("실화면 — 저장 뒤에도 기존 buy/sell 조건식(rule_conditions) 행 수 그대로",
               s3["rcBuy"] >= 1 and s3["rcSell"] >= 1)
         fdoc = json.load(open(os.path.join(run_dir, "watchlist.json"), encoding="utf-8"))
@@ -695,6 +756,10 @@ def t7_실화면():
         ftp = fcard["rule_slots"]["take_profit"][0]
         check("실화면 — watchlist.json 파일에 반영 (take_profit ratio 30 · initial_qty · run_once false)",
               ftp["ratio_pct"] == 30 and ftp["ratio_basis"] == "initial_qty" and ftp["run_once"] is False)
+        fsl = fcard["rule_slots"]["stop_loss"][0]
+        check("#1449 실화면 — watchlist.json 파일에 손절 카드도 저장 (pnl_pct op '<=' value -4)",
+              fsl["name"] == "평단 -4% 손절" and fsl["rows"][0]["key"] == "pnl_pct"
+              and fsl["rows"][0]["params"]["op"] == "<=" and fsl["rows"][0]["params"]["value"] == -4)
         check("실화면 — 페이지 JS 오류 0 · 스크린샷 저장",
               not errors and s3["errs"] == 0 and os.path.isfile(SHOT), f"errors={errors[:2]} shot={os.path.isfile(SHOT)}")
         # #1398 — 390px 모바일 실측: 가로 넘침 없음 · 버튼 터치 44px 이상 · 4슬롯 탭 버튼 44px 이상
@@ -715,6 +780,39 @@ def t7_실화면():
         check("실화면 390px — 가로 넘침 없음 · 본문 버튼 터치 44px 이상 · 4슬롯 탭 버튼 44px 이상",
               m390["docSw"] <= m390["docCw"] and m390["bodySw"] <= m390["bodyCw"] and m390["over"] == 0
               and m390["minBtnH"] >= 44 and m390["tabH"] >= 44, str(m390))
+        # #1449 — 시황 태그 4칸 관측 시각 짧은 표기(ISO → MM/DD HH:MM · 파싱 불가 원문 · 없음 '미확인')
+        pg.set_viewport_size({"width": 1440, "height": 1000})
+        obs = pg.evaluate("""(() => {
+            const short = [marketTagObservedShort("2026-12-26T15:30:00+09:00"),
+                           marketTagObservedShort("2026-12-26 15:30:00"),
+                           marketTagObservedShort("어제쯤"),
+                           marketTagObservedShort(null),
+                           marketTagObservedShort("")];
+            renderMarketTags({market_tags: {source: "화면검수용-테스트값", observed_at: "2026-12-26T15:30:00+09:00",
+                items: [
+                  {key: "leading_themes", label: "주도 테마", value: ["AI 반도체"], status: "ok", display: "확인",
+                   source: "화면검수용-테스트값", observed_at: "2026-12-26T15:30:00+09:00"},
+                  {key: "hedge_themes", label: "헷지/반대 테마", value: null, status: "missing", display: "미확인",
+                   source: null, observed_at: "파싱불가값"},
+                  {key: "leader_strength", label: "대장주 강도", value: 0, status: "ok", display: "확인",
+                   source: "화면검수용-테스트값", observed_at: "2026-12-26T15:30:00+09:00"},
+                  {key: "intraday_volatility", label: "장중 변동성", value: null, status: "missing", display: "미확인",
+                   source: null, observed_at: null}
+                ]}});
+            const metaTxt = (document.getElementById('marketTagsMeta') || {}).textContent || '';
+            const cards = [...document.querySelectorAll('#marketTagsList .mkt-tag-meta')].map(e => e.textContent);
+            const subTxt = (document.querySelector('#marketTagsBox .sub') || {}).textContent || '';
+            return {short, metaTxt, cards, subTxt};
+        })()""")
+        check("#1449 실화면 — 관측 시각 짧은 표기: ISO → '12/26 15:30' · 파싱 불가 원문 유지 · 없음 '미확인'",
+              obs["short"][0] == "12/26 15:30" and obs["short"][1] == "12/26 15:30"
+              and obs["short"][2] == "어제쯤" and obs["short"][3] == "미확인" and obs["short"][4] == "미확인",
+              str(obs.get("short")))
+        check("#1449 실화면 — 시황 태그 머리줄·4칸 관측 시각 짧게 표시 · ISO 원문 없음 · '공통 시장 사실' 표기(market_facts 없음)",
+              "관측 시각: 12/26 15:30" in obs["metaTxt"] and "2026-12-26T" not in obs["metaTxt"]
+              and len(obs["cards"]) == 4 and "관측 12/26 15:30" in obs["cards"][0]
+              and "관측 파싱불가값" in obs["cards"][1] and "관측 시각 미확인" in obs["cards"][3]
+              and "market_facts" not in obs["subTxt"] and "공통 시장 사실" in obs["subTxt"], str(obs)[:320])
     finally:
         try:
             browser.close()

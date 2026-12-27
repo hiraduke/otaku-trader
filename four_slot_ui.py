@@ -59,11 +59,17 @@ ORDER_TYPE_LABELS = {"limit": "지정가", "market": "시장가"}
 RATIO_SUM_WARN_PCT = 100.0                             # #1398: 켜진 카드 비율 합계가 이 값을 넘으면 경고
 # #1398 ⑦ — 이 탭 설정이 실제 주문에 쓰이는지 화면에 사실대로 안내 (rule_slots 는 아직 주문 엔진 미연결)
 ORDER_ENGINE_NOTICE = (
-    "지금은 4슬롯 스키마(rule_slots) 저장과 화면 편집 전용이며, "
-    "실제 주문은 [조건식] 탭의 기존 매수·매도 조건(rule_conditions)을 따릅니다. "
+    "지금은 4슬롯 화면 편집·저장 전용이며, "
+    "실제 주문은 [조건식] 탭의 기존 매수·매도 조건을 따릅니다. "
     "4슬롯 주문 엔진 연결은 후속 작업입니다."
 )
 ORDER_ENGINE_NOTICE_SHORT = "아직 실제 주문에 쓰이지 않음"
+# #1449 후속 — 슬롯×조건키별 '전략식 추가' 기본 조건 파라미터 (그 외 조건은 카탈로그 기본값 유지)
+#   익절 pnl_pct ≥ +7% · 손절 pnl_pct ≤ -4% — 손절 카드에 ≥ 7% 가 들어가던 기본값 버그 수정
+DEFAULT_CONDITION_PARAMS = {
+    "take_profit": {"pnl_pct": {"op": ">=", "value": 7}},
+    "stop_loss": {"pnl_pct": {"op": "<=", "value": -4}},
+}
 MARKER_TAB = "__FOUR_SLOT_UI_TAB__"
 MARKER_BODY = "__FOUR_SLOT_UI_BODY__"
 MARKER_CSS = "__FOUR_SLOT_UI_CSS__"
@@ -127,6 +133,7 @@ def ui_meta():
         "exit_priority": list(rule_slots.EXIT_SLOT_PRIORITY),
         "default_condition_key": {"buy": "change_pct", "take_profit": "pnl_pct",
                                   "stop_loss": "pnl_pct", "exit": "time_window"},
+        "default_condition_params": copy.deepcopy(DEFAULT_CONDITION_PARAMS),
         "empty_text": EMPTY_SLOT_TEXT,
         "tab_label": TAB_LABEL,
         "run_once_label": RUN_ONCE_LABEL,
@@ -364,8 +371,8 @@ def tab_body_html():
         '  <div class="fs-err" id="fsErr" hidden></div>\n'
         '  <div class="fs-slots" id="fsSlots"><div class="fs-empty">불러오는 중…</div></div>\n'
         '  <div class="se-foot">\n'
-        '    <span class="msg" id="fsMsg">4슬롯을 바꾼 뒤 [4슬롯 저장]을 누르면 기존 전략 저장 경로(/api/settings)로 저장됩니다 '
-        '— 기존 buy/sell 조건식(rule_conditions)은 그대로 보존합니다</span>\n'
+        '    <span class="msg" id="fsMsg">4슬롯을 바꾼 뒤 [4슬롯 저장]을 누르면 기존 전략 저장 경로로 저장됩니다 '
+        '— 기존 매수·매도 조건식은 그대로 보존합니다</span>\n'
         '    <button type="button" class="btn ghost xs" id="fsRevert" title="저장된 값으로 되돌립니다">되돌리기</button>\n'
         '    <button type="button" class="btn primary xs" id="fsSave" title="4슬롯 변경을 저장합니다">4슬롯 저장</button>\n'
         '  </div>\n'
@@ -412,7 +419,6 @@ def ui_css():
 .fs-on.on{background:#12301f;border-color:#2b6b4a;color:#9ff0c0}
 .fs-on.off{background:#2c191b;border-color:#6b3037;color:#ffb3bd}
 .fs-name{flex:1 1 160px;min-width:120px;max-width:360px;height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);padding:0 6px;font-size:11.5px}
-.fs-id{font-size:10px;color:#7f8a97;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .fs-otype,.fs-prio{font-size:10px;color:#9aa7b6;border:1px solid var(--line2);border-radius:3px;padding:0 4px;line-height:1.6;white-space:nowrap}
 .fs-del{margin-left:auto}
 .fs-card-fields{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:11px;color:#c3cbd5;min-width:0}
@@ -519,6 +525,12 @@ const FourSlotUI = (function(){
   function labelOf(slot){ return (META.labels || {})[slot] || slot; }
   function defaultBasis(slot){ return (META.default_ratio_basis || {})[slot] || "remaining_qty"; }
   function defaultOrderType(slot){ return (META.default_order_type || {})[slot] || "market"; }
+  /* #1449 후속 — 슬롯×조건키별 기본 파라미터(손절 pnl_pct ≤ -4%) · 없으면 카탈로그 기본값 */
+  function defaultParam(slot, key, k, fallback){
+    const bySlot = (META.default_condition_params || {})[slot] || {};
+    const byKey = bySlot[key] || {};
+    return (byKey[k] !== undefined) ? byKey[k] : fallback;
+  }
   function isBuy(slot){ return slot === "buy"; }
   function basisOptions(slot){
     if (isBuy(slot)) return [["budget", (META.ratio_basis_labels || {}).budget || "예산 기준"]];
@@ -614,10 +626,9 @@ const FourSlotUI = (function(){
     return `<div class="fs-card${on ? "" : " off"}" data-fscard="${rid}" data-fsslot="${slot}" data-fsrule="${rid}" data-fson="${on ? "1" : "0"}">` +
       `<div class="fs-card-top">` +
         `<label class="chk fs-on ${on ? "on" : "off"}" title="켜짐/꺼짐 — 끈 전략식은 평가하지 않습니다"><input type="checkbox" data-fsenabled="1" data-fsslot="${slot}" data-fsrule="${rid}"${on ? " checked" : ""}> <b class="fs-state">${on ? "켜짐" : "꺼짐"}</b></label>` +
-        `<input type="text" class="fs-name" data-fsname="1" data-fsslot="${slot}" data-fsrule="${rid}" maxlength="120" value="${esc(r.name)}" title="전략식 이름">` +
-        `<span class="fs-id" title="전략식 id (슬롯 안에서 고유)">${rid}</span>` +
+        `<input type="text" class="fs-name" data-fsname="1" data-fsslot="${slot}" data-fsrule="${rid}" maxlength="120" value="${esc(r.name)}" title="전략식 이름 (내부 id: ${rid})">` +
         `<span class="fs-otype" title="주문유형">${esc((META.order_type_labels || {})[r.order_type] || r.order_type || "")}</span>` +
-        `<span class="fs-prio" title="우선순위 — 낮을수록 먼저">P${esc(r.priority)}</span>` +
+        `<span class="fs-prio" title="우선순위 — 낮을수록 먼저">우선 ${esc(r.priority)}</span>` +
         `<span class="grow"></span>` +
         `<button type="button" class="btn ghost xs fs-del" data-fsdel="1" data-fsslot="${slot}" data-fsrule="${rid}" title="이 전략식 삭제 (삭제 전에 한 번 더 확인합니다)">삭제</button>` +
       `</div>` +
@@ -642,7 +653,7 @@ const FourSlotUI = (function(){
     const keyOpts = (META.catalog || []).map(c =>
       `<option value="${esc(c.key)}"${c.key === key ? " selected" : ""}>${esc(c.label)}${c.group ? " · " + esc(c.group) : ""}</option>`).join("");
     const paramsHtml = (spec.params || []).map(ps => {
-      const v = (vals[ps.k] !== undefined && vals[ps.k] !== "") ? vals[ps.k] : ps.def;
+      const v = (vals[ps.k] !== undefined && vals[ps.k] !== "") ? vals[ps.k] : defaultParam(slot, key, ps.k, ps.def);
       if (ps.type === "op"){
         const ops = [[">=", "≥ 이상"], [">", "> 초과"], ["<=", "≤ 이하"], ["<", "< 미만"], ["cross_up", "상향돌파"], ["cross_down", "하향이탈"]];
         return `<label class="fs-f">${esc(ps.label || ps.k)} <select data-fsaddparam="${esc(ps.k)}" data-fsslot="${slot}">` +
@@ -706,8 +717,12 @@ const FourSlotUI = (function(){
       host.innerHTML = `<div class="fs-empty">왼쪽 전략 목록에서 편집할 전략을 고르면 4슬롯이 여기에 표시됩니다.</div>`;
       paintErr([]); return;
     }
-    if (tag) tag.textContent = (st.name || st.id) + (isLegacySource(st) ? " · 기존 buy/sell 읽기 변환" : " · 4슬롯 저장됨");
-    if (dEl) dEl.hidden = !isDirty(st);
+    /* #1449 후속 — 저장 안 됨 배지와 모순되지 않게 dirty 일 때는 '4슬롯 저장됨' 대신 '4슬롯 미저장 변경 있음' */
+    const dirty = isDirty(st);
+    if (tag) tag.textContent = (st.name || st.id)
+      + (isLegacySource(st) ? " · 기존 매수·매도 조건 읽기 변환" : "")
+      + (dirty ? " · 4슬롯 미저장 변경 있음" : (isLegacySource(st) ? "" : " · 4슬롯 저장됨"));
+    if (dEl) dEl.hidden = !dirty;
     const slots = slotsOf(st);
     const badgeCls = {buy: "buy", take_profit: "tp", stop_loss: "sl", exit: "ex"};
     let html = "";
@@ -760,7 +775,7 @@ const FourSlotUI = (function(){
           add(`${labelOf(slot)} '${nm}': 식별 비율은 0 초과 100 이하로 넣어 주세요 (입력 ${rawR === "" ? "빈 값" : rawR}).`);
         const basis = String(r.ratio_basis || "").trim();
         if (isBuy(slot)){
-          if (basis && basis !== "budget") add(`매수 '${nm}': 비율 기준은 예산(budget) 고정입니다 (입력 '${basis}').`);
+          if (basis && basis !== "budget") add(`매수 '${nm}': 비율 기준은 예산 기준 고정입니다 (입력 '${basis}').`);
         } else if (!(META.ratio_bases || []).includes(basis)){
           add(`${labelOf(slot)} '${nm}': 비율 기준은 남은 잔량 기준 또는 최초 매수 수량 기준 중 하나여야 합니다.`);
         }
@@ -798,11 +813,12 @@ const FourSlotUI = (function(){
       const el = form.querySelector(`[data-fsaddparam="${ps.k}"]`);
       if (!el) return;
       const raw = String(el.value == null ? "" : el.value).trim();
+      const def = defaultParam(slot, key, ps.k, ps.def);
       if (ps.type === "int" || ps.type === "num"){
         const x = Number(raw);
-        params[ps.k] = (raw === "" || !isFinite(x)) ? ps.def : x;
+        params[ps.k] = (raw === "" || !isFinite(x)) ? def : x;
       } else {
-        params[ps.k] = raw === "" ? ps.def : raw;
+        params[ps.k] = raw === "" ? def : raw;
       }
     });
     const nm = String((nameEl && nameEl.value) || "").trim() || `${labelOf(slot)} 규칙 ${slots[slot].length + 1}`;
@@ -836,11 +852,11 @@ const FourSlotUI = (function(){
     const target = (slots[slot] || []).find(r => r.id === rid);
     const nm = (target && target.name) || rid;
     /* #1398 ⑤ 카드 삭제 전 확인 — 취소하면 아무것도 바꾸지 않는다 */
-    if (typeof window.confirm === "function" && !window.confirm(`「${labelOf(slot)}」 슬롯의 전략식 「${nm}」(${rid})을(를) 삭제할까요?\n아직 저장 전입니다 — [4슬롯 저장]을 눌러야 실제로 삭제됩니다.`)) return;
+    if (typeof window.confirm === "function" && !window.confirm(`「${labelOf(slot)}」 슬롯의 전략식 「${nm}」을(를) 삭제할까요?\n아직 저장 전입니다 — [4슬롯 저장]을 눌러야 실제로 삭제됩니다.`)) return;
     slots[slot] = slots[slot].filter(r => r.id !== rid);
     if (slots[slot].length === before) return;
     commit(slots); render(); paintErr([]);
-    setMsg(`${labelOf(slot)} 슬롯에서 ${rid} 전략식을 삭제했습니다 — [4슬롯 저장]을 눌러 저장하세요.`);
+    setMsg(`${labelOf(slot)} 슬롯에서 「${nm}」 전략식을 삭제했습니다 — [4슬롯 저장]을 눌러 저장하세요.`);
   }
 
   function onClick(ev){
@@ -862,7 +878,8 @@ const FourSlotUI = (function(){
     if (!el || !el.dataset) return;
     const slot = el.dataset.fsslot;
     if (el.hasAttribute("data-fsaddkey")){
-      captureAddVals(slot); state.addKey[slot] = el.value; render(); return;
+      /* 조건을 바꾸면 파라미터 입력값은 새 조건의 슬롯×키 기본값으로 새로 채운다 */
+      captureAddVals(slot); state.addKey[slot] = el.value; delete state.addVals[slot]; render(); return;
     }
     const rid = el.dataset.fsrule; if (!rid) return;
     const st = cur(); if (!st) return;

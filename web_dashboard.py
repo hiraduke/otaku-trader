@@ -10578,13 +10578,13 @@ __FOUR_SLOT_UI_BODY__
       <input type="file" id="fileCfg" accept=".json,application/json" style="display:none">
     </div>
     <div class="body strat-page-body">
-      <!-- 시황 태그 4종 (PR #58 · #518 계약) — 공통 사실(market_facts) 읽기 전용 표시. 4슬롯(buy·take_profit·stop_loss·exit) 편집 UI와 별도 영역 -->
-      <div class="mkt-tags-box" id="marketTagsBox" aria-label="시황 태그 4종 (공통 사실 · 읽기 전용)">
+      <!-- 시황 태그 4종 (PR #58 · #518 계약) — 공통 시장 사실 읽기 전용 표시. 4슬롯(buy·take_profit·stop_loss·exit) 편집 UI와 별도 영역 -->
+      <div class="mkt-tags-box" id="marketTagsBox" aria-label="시황 태그 4종 (공통 시장 사실 · 읽기 전용)">
         <div class="mkt-tags-head">
           <span class="mkt-tags-title">시황 태그</span>
-          <span class="sub">공통 사실(market_facts) 4종 · 읽기 전용 · 값이 없으면 '미확인' (4슬롯 전략식과 별도 영역)</span>
+          <span class="sub">공통 시장 사실 4종 · 읽기 전용 · 값이 없으면 '미확인' (4슬롯 전략식과 별도 영역)</span>
           <span class="grow"></span>
-          <span class="mkt-tags-meta" id="marketTagsMeta">공통 사실 출처: 미확인 · 관측 시각: 미확인</span>
+          <span class="mkt-tags-meta" id="marketTagsMeta">공통 시장 사실 출처: 미확인 · 관측 시각: 미확인</span>
         </div>
         <div class="mkt-tags-grid" id="marketTagsList">
           <div class="mkt-tag missing" data-tag="leading_themes" data-status="missing"><div class="mkt-tag-h"><span>주도 테마</span><span class="mkt-badge">미확인</span></div><div class="mkt-tag-v">미확인</div><div class="mkt-tag-meta">출처 미확인 · 관측 시각 미확인</div></div>
@@ -11895,7 +11895,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .se-f .se-l{color:#a8b9cc}
 /* #6853 서랍 닫힘 시에도 선 이름 확인 — 라인 툴팁 첫 줄 강조 */
 #rtip .rt-line{padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid #26303c;font-weight:600}
-/* 시황 태그 4종 (PR #58 · #518 계약 UI 연동 — 공통 사실 읽기 전용 · 4슬롯 UI와 별도 영역) */
+/* 시황 태그 4종 (PR #58 · #518 계약 UI 연동 — 공통 시장 사실 읽기 전용 · 4슬롯 UI와 별도 영역) */
 .mkt-tags-box{border:1px solid #2c3a4b;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#111820;min-width:0}
 .mkt-tags-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .mkt-tags-title{font-size:13px;color:#eef4fb}
@@ -17731,6 +17731,32 @@ function marketTagValueText(v){
   }
   return String(v);
 }
+/* #1449 후속 — 관측 시각 짧은 표기: 유효한 ISO 날짜/시각 → MM/DD HH:MM · 파싱 불가 → 원문 유지 · 없음/None → '미확인' */
+function marketTagObservedShort(v){
+  if (v === null || v === undefined) return "미확인";
+  const s = String(v).trim();
+  if (!s) return "미확인";
+  const m = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2}))?/);
+  if (m){
+    const mm = String(m[2]).padStart(2, "0"), dd = String(m[3]).padStart(2, "0");
+    if (m[4] !== undefined && m[5] !== undefined) return `${mm}/${dd} ${String(m[4]).padStart(2, "0")}:${m[5]}`;
+    return `${mm}/${dd}`;
+  }
+  const d = new Date(s);
+  if (!isNaN(d.getTime())){
+    try {
+      const parts = new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false}).formatToParts(d);
+      const g = t => { const p = parts.find(x => x.type === t); return p ? p.value : ""; };
+      const mm = String(Number(g("month")) || 0).padStart(2, "0");
+      const dd = String(Number(g("day")) || 0).padStart(2, "0");
+      const hh = String(Number(g("hour")) % 24).padStart(2, "0");
+      const mi = String(Number(g("minute")) || 0).padStart(2, "0");
+      if (mm !== "00" && dd !== "00") return `${mm}/${dd} ${hh}:${mi}`;
+    } catch(e){}
+  }
+  return s;
+}
 function renderMarketTags(s){
   const host = $("marketTagsList"); if (!host) return;
   const mt = (s && s.market_tags) || {};
@@ -17742,14 +17768,15 @@ function renderMarketTags(s){
   const meta = $("marketTagsMeta");
   if (meta){
     const missN = items.filter(it => it && (it.status === "missing" || it.display === "미확인" || it.value === null || it.value === undefined)).length;
-    meta.textContent = `공통 사실 출처: ${mt.source || "미확인"} · 관측 시각: ${mt.observed_at || "미확인"} · 미확인 ${missN}개 / ${items.length}개`;
+    meta.textContent = `공통 시장 사실 출처: ${mt.source || "미확인"} · 관측 시각: ${marketTagObservedShort(mt.observed_at)} · 미확인 ${missN}개 / ${items.length}개`;
   }
   host.innerHTML = items.map(it => {
     it = it || {};
     const missing = (it.status === "missing") || it.display === "미확인" || it.value === null || it.value === undefined;
     const disp = it.display || (missing ? "미확인" : "확인");
     const valTxt = missing ? disp : (marketTagValueText(it.value) || disp);
-    const prov = (it.source ? ("출처 " + it.source) : "출처 미확인") + " · " + (it.observed_at ? ("관측 " + it.observed_at) : "관측 시각 미확인");
+    const obsTxt = marketTagObservedShort(it.observed_at);
+    const prov = (it.source ? ("출처 " + it.source) : "출처 미확인") + " · " + ((obsTxt && obsTxt !== "미확인") ? ("관측 " + obsTxt) : "관측 시각 미확인");
     return `<div class="mkt-tag${missing ? " missing" : ""}" data-tag="${esc(it.key || "")}" data-status="${esc(it.status || (missing ? "missing" : "ok"))}">` +
       `<div class="mkt-tag-h"><span>${esc(it.label || it.key || "")}</span><span class="mkt-badge">${esc(disp)}</span></div>` +
       `<div class="mkt-tag-v">${esc(valTxt)}</div>` +
