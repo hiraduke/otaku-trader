@@ -1,0 +1,95 @@
+# ── 배치 방법 (비니 총괄본부장 확인 후) ──
+#   이 파일은 `.github/workflows/deploy-seoul-trader.yml` 템플릿입니다.
+#   (피클 계정 토큰에는 workflows 쓰기 권한이 없어 .github/workflows/ 안에 직접 올리지 못했습니다.)
+#   활성화: 이 파일을 `.github/workflows/deploy-seoul-trader.yml` 로 복사해 main 에 커밋한다.
+#
+name: deploy-seoul-trader
+
+# main 에 머지(=push)되면 otaku-seoul-1 (34.64.247.231) 로 OTAKU TRADER 서울 병행 1단계를 자동 배포한다.
+# 서버 쪽은 trader_ci_deploy 키의 forced command(/opt/otaku/scripts/trader_ci_deploy.sh) 라서
+# 이 키로는 "deploy-trader <sha> <sha256>" 한 가지 동작만 할 수 있다(tar.gz 해시 검증 ->
+# /opt/otaku/trader/releases/<sha> 추출 -> 실전 잠금 확인 -> 재시작 -> /api/health 실전 잠금 확인 -> 실패 시 롤백).
+#
+# ── 비니 총괄본부장 확인 전에는 활성화되지 않는다 ──
+#   1) GitHub Secrets (Settings → Secrets and variables → Actions) 3개:
+#        TRADER_DEPLOY_HOST = 34.64.247.231
+#        TRADER_DEPLOY_USER = (SSH 접속 계정)
+#        TRADER_DEPLOY_KEY  = (새 ed25519 전용 키 — 포털 portal_ci_deploy 키와 따로)
+#   2) 서버 ~/.ssh/authorized_keys 에 forced command 한 줄:
+#        command="/opt/otaku/scripts/trader_ci_deploy.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... trader_ci_deploy
+#      (/opt/otaku/scripts/trader_ci_deploy.sh ← deploy/seoul/trader_ci_deploy.sh)
+#   시크릿이 없으면 이 워크플로는 배포하지 않고 경고만 남긴다 (포털 deploy-seoul 과 같은 방식).
+#   ※ 이 워크플로는 포털의 deploy-seoul 과 별개이며 포털 설정·DB·nginx 를 건드리지 않는다.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-otaku-seoul-1-trader
+  cancel-in-progress: false
+
+env:
+  DEPLOY_HOST: ${{ secrets.TRADER_DEPLOY_HOST }}
+  DEPLOY_USER: ${{ secrets.TRADER_DEPLOY_USER }}
+
+jobs:
+  deploy:
+    name: deploy otaku-trader (paper-only) to otaku-seoul-1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check deploy secrets
+        id: check
+        env:
+          DEPLOY_KEY: ${{ secrets.TRADER_DEPLOY_KEY }}
+        run: |
+          missing=""
+          [ -n "$DEPLOY_HOST" ] || missing="$missing TRADER_DEPLOY_HOST"
+          [ -n "$DEPLOY_USER" ] || missing="$missing TRADER_DEPLOY_USER"
+          [ -n "$DEPLOY_KEY" ] || missing="$missing TRADER_DEPLOY_KEY"
+          if [ -n "$missing" ]; then
+            echo "::warning::OTAKU TRADER 자동 배포를 건너뜁니다 — GitHub Actions secret 누락:$missing"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build archive
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          git archive --format=tar.gz -o /tmp/trader.tar.gz "$SHA"
+          SUM="$(sha256sum /tmp/trader.tar.gz | awk '{print $1}')"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "SUM=$SUM" >> "$GITHUB_ENV"
+          echo "archive=$SHA sha256=$SUM bytes=$(stat -c %s /tmp/trader.tar.gz)"
+
+      - name: "Deploy via SSH (forced command: deploy-trader <sha> <sha256>)"
+        if: steps.check.outputs.configured == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.TRADER_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          python3 - <<'PY'
+          import os
+          key = os.environ["DEPLOY_KEY"].replace("\r\n", "\n").strip() + "\n"
+          path = os.path.expanduser("~/.ssh/trader_ci_deploy")
+          with open(path, "w") as f:
+              f.write(key)
+          os.chmod(path, 0o600)
+          PY
+          # otaku-seoul-1 고정 ed25519 호스트 키로 서버 신원 확인
+          echo "34.64.247.231 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFA+2crPiWR+7F66Q3r8nwy2neMIweKnGEgcfWkc5CM+" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/trader_ci_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts -o BatchMode=yes -o ConnectTimeout=20 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "deploy-trader $SHA $SUM" < /tmp/trader.tar.gz
+          rm -f ~/.ssh/trader_ci_deploy

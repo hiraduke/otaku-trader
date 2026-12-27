@@ -82,6 +82,7 @@ set_keys_windows.bat
 - [README_PC.md](README_PC.md) — 전체 사용 매뉴얼 (설치, 키 설정, 전략, 자동 실행, FAQ)
 - [OTAKU_TRADER_설계명세서.md](OTAKU_TRADER_설계명세서.md) — 기능 설계 명세
 - [OTAKU_TRADER_레이아웃_설계_매뉴얼.md](OTAKU_TRADER_레이아웃_설계_매뉴얼.md) — UI/UX 레이아웃 원칙
+- [deploy/seoul/README.md](deploy/seoul/README.md) — 서울 서버 병행 1단계 배포 가이드(실전 잠금 · 모의·전략 편집 전용)
 
 ## 파일 구성
 
@@ -100,6 +101,8 @@ set_keys_windows.bat
 | `tier_manager.py` | 2군 스캐너 · 1군 40종목 동적 편입/편출 매니저 |
 | `nxt_strategy.py` | D-NXT 애프터→프리마켓 가상 체결 · 거래소/세션 게이트 |
 | `dash_auth.py` | 외부 접속 잠금(admin/viewer · 로그인 실패 차단 · 접근 로그) |
+| `server_lock.py` | 서울 병행 1단계 실전매매 잠금 가드(`OTAKU_SERVER_MODE=1` · `OTAKU_LIVE_TRADING_ENABLED=false`) |
+| `deploy/seoul/` | 서울 서버 병행 배포 준비물(systemd · nginx · 설치·검증 스크립트 · 운영 가이드) |
 | `selftest_*.py` | 자동 검증 스크립트 |
 | `업데이트_및_실행.bat` / `원격접속_켜기.bat` | Windows 업데이트 실행 / Cloudflare Tunnel 안내 |
 

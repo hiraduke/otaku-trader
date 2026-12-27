@@ -160,8 +160,83 @@ try:
     import watchlist_defaults
 except Exception:                                    # pragma: no cover
     watchlist_defaults = None
+try:
+    import server_lock                                 # 서울 병행 1단계: 실전매매 잠금 가드(모의·전략 편집 전용)
+except Exception:                                    # pragma: no cover
+    server_lock = None
 KIS_BOT = os.path.join(HERE, "kis_bot.py")
 WATCHLIST_TEMPLATE = os.path.join(HERE, "defaults", "watchlist.example.json")
+
+_LIVE_LOCK_TRUTHY = ("1", "true", "yes", "on", "y")
+
+
+def _live_lock_env_flag(name):
+    raw = os.environ.get(name)
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+    return text in _LIVE_LOCK_TRUTHY
+
+
+def server_mode_enabled():
+    """서울 병행(모의·전략 편집 전용) 모드 — OTAKU_SERVER_MODE=1."""
+    if server_lock is not None:
+        try:
+            return bool(server_lock.server_mode())
+        except Exception:
+            pass
+    return _live_lock_env_flag("OTAKU_SERVER_MODE") is True
+
+
+def live_trading_locked():
+    """서울 병행 1단계 실전매매 잠금 여부(환경변수 + server_lock.py).
+
+    · OTAKU_SERVER_MODE=1 → 항상 잠금(로컬 직접 접속·SSH 터널로도 풀리지 않는다).
+    · OTAKU_LIVE_TRADING_ENABLED / LIVE_TRADING_ENABLED 가 명시 거짓 → 잠금.
+    · 환경변수가 없으면(대표님 로컬 PC 기본값) → 잠금 아님(기존 동작 유지).
+    server_lock.py 를 못 읽어도 환경변수만으로 같은 판정을 한다(fail-safe).
+    """
+    if server_lock is not None:
+        try:
+            return bool(server_lock.live_trading_locked())
+        except Exception:
+            pass
+    if _live_lock_env_flag("OTAKU_SERVER_MODE") is True:
+        return True
+    for _name in ("OTAKU_LIVE_TRADING_ENABLED", "LIVE_TRADING_ENABLED"):
+        _v = _live_lock_env_flag(_name)
+        if _v is not None and _v is not True:
+            return True
+    return False
+
+
+def live_lock_reason():
+    """실전 잠금 사유 코드 — 잠금이 아니면 빈 문자열."""
+    if server_lock is not None:
+        try:
+            return str(server_lock.lock_reason() or "")
+        except Exception:
+            pass
+    if server_mode_enabled():
+        return "server_paper_only"
+    return "live_trading_disabled_by_env" if live_trading_locked() else ""
+
+
+def _keys_touch_real_account(body):
+    """잠금 중 /api/keys 요청이 실계좌(real) 키를 건드리는지 판정한다."""
+    if not isinstance(body, dict):
+        return False
+    if str(body.get("kind") or "").strip().lower() == "real":
+        return True
+    acc = body.get("account")
+    if isinstance(acc, dict) and str(acc.get("kind") or "").strip().lower() == "real":
+        return True
+    real = body.get("real")
+    if isinstance(real, dict) and any(real.get(k) for k in ("app_key", "app_secret", "account")):
+        return True
+    return False
 
 
 def ensure_watchlist_file(path):
@@ -3597,6 +3672,9 @@ class BotRunner:
     def start(self, mode, once=False, force=False, account_id=None):
         if mode not in MODE_META:
             raise ValueError("모드를 알 수 없습니다")
+        if mode == "real" and live_trading_locked():
+            raise PermissionError("서버 병행(모의·전략 편집 전용) 모드에서는 실전매매를 시작할 수 없습니다. "
+                                  "실전매매 게이트가 잠겨 있습니다(OTAKU_SERVER_MODE=1).")
         with self._lock:
             w = self.workers[mode]
             mine = self.status(mode)
@@ -4777,7 +4855,10 @@ def build_state(cfg, mode, local_direct=False):
         "keys": key_status(),
         "notices": notices,
         # v2.0.6 (#1341·#1355·#1384): 실전매매는 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널은 잠금
-        "real_trade_local": bool(local_direct),
+        # 서울 병행 1단계: OTAKU_SERVER_MODE=1 이면 로컬 직접 접속(SSH 터널 포함)이어도 실전 잠금
+        "real_trade_local": bool(local_direct and not live_trading_locked()),
+        "live_trading_locked": bool(live_trading_locked()),
+        "server_mode": bool(server_mode_enabled()),
     }
 
 
@@ -26907,12 +26988,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "uptime_s": round(time.time() - self.server.started_at),
                             "pid": os.getpid(), "build": BUILD_TAG, "build_sha": BUILD_SHA[:7],
                             "code_hash": CODE_HASH, "updated_at": BUILD_UPDATED_AT,
-                            "started_at": getattr(self.server, "started_iso", "")})
+                            "started_at": getattr(self.server, "started_iso", ""),
+                            "server_mode": server_mode_enabled(),
+                            "live_trading_locked": live_trading_locked(),
+                            "live_lock_reason": live_lock_reason()})
             elif path == "/api/state":
                 m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
                 if m not in MODE_META:
                     return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
-                self._json(build_state(self.cfg, m, local_direct=self._is_local_direct()))
+                self._json(build_state(self.cfg, m,
+                                       local_direct=self._is_local_direct() and not live_trading_locked()))
             elif path == "/api/watchlist":
                 self._json(self._watchlist_payload())
             elif path == "/api/symbol_search":
@@ -27003,9 +27088,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                 e = vr.get("entry") or {}
                                 staff_meta = {"staff": True, "staff_name": e.get("name") or "",
                                               "staff_from": e.get("from") or "", "staff_to": e.get("to") or ""}
+                    _live_locked = live_trading_locked()
                     payload = {"ok": True, "required": bool(required), "remote": bool(self._is_remote()),
                                 "local_direct": bool(self._is_local_direct()),
-                                "real_trade_local": bool(self._is_local_direct()),
+                                "real_trade_local": bool(self._is_local_direct() and not _live_locked),
+                                "live_trading_locked": bool(_live_locked),
+                                "server_mode": bool(server_mode_enabled()),
                                 "local_bypass": bool(auth.local_bypass), "authenticated": bool(role),
                                 "role": role, "passwords": {"admin": auth.has_password("admin"),
                                                             "viewer": auth.has_password("viewer")},
@@ -27497,6 +27585,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/control":
                 act = str((body or {}).get("action") or "").strip().lower()
                 m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                if live_trading_locked() and (act in ("start_real", "resume", "select_real")
+                                              or (act == "once" and m_real)):
+                    return self._deny_live_locked("실전 시작·재개·전환")
                 if act == "start_real" or (act == "once" and m_real) or act == "resume":
                     if not self._is_local_direct():
                         return self._deny_remote("실전 시작·재개")
@@ -27511,6 +27602,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._handle_config_import(body or {})
             if path == "/api/manual_order":
                 # v2.0.6 (#1341·#1355·#1384): 수동 주문은 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단
+                if live_trading_locked() and str((body or {}).get("mode") or "").strip().lower() == "real":
+                    return self._deny_live_locked("실전 수동 주문")
                 if not self._is_local_direct():
                     return self._deny_remote("수동 주문")
                 return self._handle_manual(body or {})
@@ -27520,6 +27613,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return self._deny_remote("권리 보류 해제")
                 return self._handle_corp_action_release(body or {})
             if path == "/api/keys":
+                if live_trading_locked() and _keys_touch_real_account(body or {}):
+                    return self._deny_live_locked("실계좌 API 키 저장·변경")
                 if self._is_remote() and getattr(self, "_role", None) == "admin":
                     return self._deny_remote("계좌 키 변경")
                 return self._handle_keys(body or {})
@@ -27665,6 +27760,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return self._json({"ok": True, "message": f"{role} 비밀번호를 저장했습니다.",
                            "passwords": {"admin": auth.has_password("admin"), "viewer": auth.has_password("viewer")}})
 
+    def _deny_live_locked(self, what):
+        """서울 병행 1단계 실전 잠금 — 서버 모드에서는 실전 경로를 코드 수준에서 차단한다."""
+        self._log_auth_event("live_lock_blocked", self._client_ip(),
+                             {"what": what, "method": getattr(self, "command", ""),
+                              "path": urllib.parse.urlparse(getattr(self, "path", "") or "").path,
+                              "reason": live_lock_reason()})
+        self._json({"ok": False, "live_trading_locked": True,
+                    "reason": live_lock_reason() or "server_paper_only",
+                    "error": f"서버 병행(모의·전략 편집 전용) 모드에서는 {what}을(를) 할 수 없습니다. "
+                             f"실전매매 게이트가 잠겨 있습니다(OTAKU_SERVER_MODE=1 · 실계좌 키 사용 안 함)."}, 403)
+        return False
+
     def _deny_remote(self, what):
         """v2.0.4: 외부 원격 접속에서 막아 둔 동작 — 403 + 접근 기록(access_log.jsonl)."""
         self._log_auth_event("remote_blocked", self._client_ip(),
@@ -27765,7 +27872,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         guarded_path = find_allow_real_nxt_path(patch)
         if guarded_path is None:
             guarded_path = find_allow_real_nxt_path(strategies)
-        local_direct = self._is_local_direct()
+        local_direct = self._is_local_direct() and not live_trading_locked()
+        if guarded_path is not None and live_trading_locked():
+            return self._deny_live_locked(f"실전 야간(NXT) 허용 변경({guarded_path})")
         if guarded_path is not None and not local_direct:
             return self._deny_remote(f"실전 야간(NXT) 허용 변경({guarded_path})")
         if patch is None and strategies is None:
@@ -28739,6 +28848,8 @@ def main(argv=None):
                     help="이 PC(127.0.0.1)에서도 비밀번호 로그인을 요구 (기본은 로컬 통과)")
     ap.add_argument("--no-console", action="store_true",
                     help="콘솔 창 없이 조용히 실행 (open_dashboard.bat 이 pythonw.exe 로 띄울 때 사용)")
+    ap.add_argument("--strict-port", action="store_true",
+                    help="지정한 포트가 사용 중이면 다음 포트로 넘기지 않고 종료 (서버 병행 배포용)")
     ap.add_argument("--no-open", action="store_true", help="브라우저 자동 열기 안 함 (별칭)")
     ap.add_argument(BROWSER_OPEN_URL_FLAG, dest="open_url", default=None, metavar="URL",
                     help="서버를 띄우지 않고 이 대시보드 주소를 기본 브라우저로 열고 종료 "
@@ -28756,7 +28867,7 @@ def main(argv=None):
 
     cfg = build_config(args)
     try:
-        httpd = bind_server(args.port, cfg)
+        httpd = bind_server(args.port, cfg, tries=1 if getattr(args, "strict_port", False) else PORT_TRIES)
     except OSError as e:
         print(f"[오류] 서버를 열지 못했습니다: {e}")
         return 1

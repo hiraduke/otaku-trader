@@ -1,0 +1,35 @@
+[Unit]
+Description=OTAKU TRADER - Seoul paper-only parallel deployment (live trading locked)
+Documentation=file:/opt/otaku/trader/app/deploy/seoul/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=otaku-trader
+Group=otaku-trader
+WorkingDirectory=/opt/otaku/trader/app
+EnvironmentFile=/etc/otaku-trader/trader.env
+# 실전 잠금이 꺼진 환경변수 파일이면 아예 기동하지 않는다 (fail-closed).
+ExecStartPre=/usr/bin/python3 /opt/otaku/trader/app/server_lock.py --require-lock
+# 127.0.0.1:8765 고정(--strict-port) · 브라우저 안 엶 · 로컬도 비밀번호 로그인(--no-local-bypass)
+ExecStart=/usr/bin/python3 /opt/otaku/trader/app/web_dashboard.py --port 8765 --strict-port --no-browser --no-local-bypass --data-dir /opt/otaku/trader/data
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+# 보안 · 격리 — 포털(/opt/otaku/portal)과 파일·데이터를 공유하지 않는다
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/otaku/trader/data /opt/otaku/trader/logs /opt/otaku/trader/releases
+# 같은 서버(2 vCPU · 8GB)를 포털과 함께 쓰므로 폭주를 막는다
+MemoryMax=1G
+TasksMax=256
+
+StandardOutput=append:/opt/otaku/trader/logs/otaku-trader.log
+StandardError=append:/opt/otaku/trader/logs/otaku-trader.log
+
+[Install]
+WantedBy=multi-user.target

@@ -2234,6 +2234,162 @@ def t17_pr40_perf_ws_confirm(run_dir):
           and "cand.strftime(\"%Y-%m-%d\") not in hol" in dcsrc)
 
 
+def t21_서버모드_실전잠금(run_dir):
+    """비니 #1118·#1228 서울 병행 1단계 — OTAKU_SERVER_MODE=1 실전매매 잠금(모의·전략 편집 전용) 검증."""
+    import tempfile
+    print("\n[21] 서울 병행 1단계 — 실전매매 잠금 가드(OTAKU_SERVER_MODE=1 · 모의·전략 편집 전용)")
+    sys.path.insert(0, HERE)
+    import server_lock as sl
+    import web_dashboard as wd
+
+    # 1) server_lock 단위 판정
+    check("잠금 판정 — 환경변수 없음(로컬 PC 기본값) → 잠금 아님", sl.live_trading_locked({}) is False and sl.lock_reason({}) == "")
+    check("잠금 판정 — OTAKU_SERVER_MODE=1 → 항상 잠금(server_paper_only)",
+          sl.live_trading_locked({"OTAKU_SERVER_MODE": "1"}) is True
+          and sl.lock_reason({"OTAKU_SERVER_MODE": "1"}) == "server_paper_only")
+    check("잠금 판정 — 서버 모드에서는 OTAKU_LIVE_TRADING_ENABLED=true 로도 풀리지 않음",
+          sl.live_trading_locked({"OTAKU_SERVER_MODE": "true", "OTAKU_LIVE_TRADING_ENABLED": "true"}) is True)
+    check("잠금 판정 — OTAKU_LIVE_TRADING_ENABLED=false/0 · 별칭 LIVE_TRADING_ENABLED=false → 잠금(live_trading_disabled_by_env)",
+          sl.live_trading_locked({"OTAKU_LIVE_TRADING_ENABLED": "false"}) is True
+          and sl.lock_reason({"OTAKU_LIVE_TRADING_ENABLED": "0"}) == "live_trading_disabled_by_env"
+          and sl.live_trading_locked({"LIVE_TRADING_ENABLED": "false"}) is True)
+    check("잠금 판정 — 로컬 PC에서 OTAKU_LIVE_TRADING_ENABLED=true 를 명시하면 잠금 아님(기존 동작)",
+          sl.live_trading_locked({"OTAKU_LIVE_TRADING_ENABLED": "true"}) is False)
+
+    # 2) CLI — 배포 검증용 --require-lock
+    env_lock = dict(ENV)
+    env_lock.update({"OTAKU_SERVER_MODE": "1", "OTAKU_LIVE_TRADING_ENABLED": "false"})
+    rc_lock = subprocess.run([sys.executable, os.path.join(HERE, "server_lock.py"), "--require-lock"],
+                             env=env_lock, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    env_plain = {k: v for k, v in ENV.items() if k not in ("OTAKU_SERVER_MODE", "OTAKU_LIVE_TRADING_ENABLED", "LIVE_TRADING_ENABLED")}
+    rc_plain = subprocess.run([sys.executable, os.path.join(HERE, "server_lock.py"), "--require-lock"],
+                              env=env_plain, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    check("server_lock.py --require-lock — 서버 모드 env → exit 0 · env 없음(로컬 PC) → exit 2",
+          rc_lock == 0 and rc_plain == 2, f"lock={rc_lock} plain={rc_plain}")
+
+    # 3) 서버 모드로 대시보드를 실제로 띄워 로컬 직접 접속(SSH 터널과 같은 조건)에서도 실전이 막히는지 확인
+    lock_port = PORT + 12
+    lock_run = os.path.join(WORK, "servermode")
+    shutil.rmtree(lock_run, ignore_errors=True)
+    os.makedirs(lock_run, exist_ok=True)
+    lock_base = f"http://127.0.0.1:{lock_port}"
+    proc = subprocess.Popen([sys.executable, DASH, "--port", str(lock_port), "--strict-port",
+                             "--data-dir", lock_run, "--watchlist", os.path.join(lock_run, "watchlist.json"),
+                             "--mock-base", MOCK_BASE, "--no-browser"],
+                            env=env_lock, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def lreq(path, data=None, method=None):
+        body = json.dumps(data).encode() if data is not None else None
+        req = urllib.request.Request(lock_base + path, data=body, headers={"Content-Type": "application/json"},
+                                     method=method or ("POST" if body else "GET"))
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return r.status, json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode()
+            try:
+                return e.code, json.loads(raw or "{}")
+            except ValueError:
+                return e.code, {"_raw": raw}
+
+    try:
+        if not wait_http(lock_base + "/api/health"):
+            print("  (서버 모드 대시보드가 뜨지 않았습니다)")
+            check("서버 모드 대시보드 기동(--strict-port · 127.0.0.1)", False)
+        else:
+            st, h = lreq("/api/health")
+            check("서버 모드 /api/health — server_mode=true · live_trading_locked=true · reason=server_paper_only",
+                  st == 200 and h.get("ok") is True and h.get("server_mode") is True
+                  and h.get("live_trading_locked") is True and h.get("live_lock_reason") == "server_paper_only",
+                  str({k: h.get(k) for k in ("server_mode", "live_trading_locked", "live_lock_reason")}))
+            st, s = lreq("/api/state?mode=real")
+            check("서버 모드 /api/state — 로컬 직접 접속이어도 real_trade_local=false · live_trading_locked=true",
+                  st == 200 and s.get("real_trade_local") is False and s.get("live_trading_locked") is True
+                  and s.get("server_mode") is True,
+                  f"http={st} real_trade_local={s.get('real_trade_local')} locked={s.get('live_trading_locked')}")
+            st, a = lreq("/api/auth/status")
+            check("서버 모드 /api/auth/status — real_trade_local=false · live_trading_locked=true",
+                  st == 200 and a.get("real_trade_local") is False and a.get("live_trading_locked") is True,
+                  f"http={st} {str(a)[:120]}")
+            st, r1 = lreq("/api/control", {"action": "start_real", "confirm_real": True})
+            check("서버 모드 실전 시작 차단 — start_real(confirm_real) → 403 live_trading_locked",
+                  st == 403 and r1.get("live_trading_locked") is True and "잠겨" in (r1.get("error") or ""),
+                  f"http={st} {str(r1)[:120]}")
+            st, r2 = lreq("/api/control", {"action": "once", "mode": "real", "confirm_real": True})
+            check("서버 모드 실전 1회 점검 차단 — once(mode=real) → 403 live_trading_locked",
+                  st == 403 and r2.get("live_trading_locked") is True, f"http={st}")
+            st, r3 = lreq("/api/control", {"action": "resume"})
+            check("서버 모드 킬스위치 재개(실전 경로) 차단 — resume → 403 live_trading_locked",
+                  st == 403 and r3.get("live_trading_locked") is True, f"http={st}")
+            st, r4 = lreq("/api/control", {"action": "select_real", "confirm_real": True})
+            check("서버 모드 실전 화면 전환 차단 — select_real → 403 live_trading_locked",
+                  st == 403 and r4.get("live_trading_locked") is True, f"http={st}")
+            st, r5 = lreq("/api/control", {"action": "stop"})
+            check("서버 모드에서도 중지(stop)는 허용 — 200 · 잠금 오류 아님",
+                  st == 200 and r5.get("live_trading_locked") is not True, f"http={st} {str(r5)[:80]}")
+            st, r6 = lreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1})
+            check("서버 모드 실전 수동 주문 차단 — /api/manual_order(mode=real) → 403 live_trading_locked",
+                  st == 403 and r6.get("live_trading_locked") is True, f"http={st} {str(r6)[:100]}")
+            st, r7 = lreq("/api/keys", {"kind": "real", "action": "save_account",
+                                        "account": {"kind": "real", "label": "실계좌", "app_key": "X",
+                                                    "app_secret": "Y", "account": "12345678-01"}})
+            st2, r7b = lreq("/api/keys", {"real": {"app_key": "X", "app_secret": "Y", "account": "12345678-01"}})
+            check("서버 모드 실계좌 API 키 저장 차단 — /api/keys real(save_account·구형 real) → 403 live_trading_locked · 저장 안 됨",
+                  st == 403 and r7.get("live_trading_locked") is True
+                  and st2 == 403 and r7b.get("live_trading_locked") is True,
+                  f"http={st}/{st2}")
+            st, r8 = lreq("/api/keys", {"kind": "paper", "action": "select_account", "id": "no-such-account"})
+            check("서버 모드 모의(paper) 키 경로는 잠금이 막지 않음 — select_account(paper) → 잠금 403 아님(404)",
+                  st == 404 and r8.get("live_trading_locked") is not True, f"http={st}")
+            st, r9 = lreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True})
+            check("서버 모드 실전 NXT 허용 변경 차단 — allow_real_nxt → 403 live_trading_locked",
+                  st == 403 and r9.get("live_trading_locked") is True, f"http={st} {str(r9)[:100]}")
+            st, r10 = lreq("/api/settings")
+            check("서버 모드에서도 전략·설정 조회는 허용 — GET /api/settings 200 · allow_real_nxt 저장값 false",
+                  st == 200 and (r10.get("settings") or {}).get("nxt", {}).get("allow_real_nxt") in (False, None, ""),
+                  f"http={st}")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    # 4) 코드 수준 방어 — BotRunner.start('real') 자체가 잠금 env 에서 거부
+    keys = ("OTAKU_SERVER_MODE", "OTAKU_LIVE_TRADING_ENABLED", "LIVE_TRADING_ENABLED")
+    old = {k: os.environ.get(k) for k in keys}
+    td = tempfile.mkdtemp(prefix="seoul_lock_")
+    try:
+        os.environ["OTAKU_SERVER_MODE"] = "1"
+        os.environ.pop("OTAKU_LIVE_TRADING_ENABLED", None)
+        os.environ.pop("LIVE_TRADING_ENABLED", None)
+        runner = wd.BotRunner(td)
+        blocked = False
+        try:
+            runner.start("real", once=True)
+        except PermissionError as e:
+            blocked = "실전" in str(e)
+        check("BotRunner.start('real') — 서버 모드 env 에서 PermissionError 로 거부(경로 우회 방어)", blocked)
+        # server_lock.py 모듈이 없어도 환경변수만으로 잠금(fail-safe)
+        saved_mod = wd.server_lock
+        try:
+            wd.server_lock = None
+            check("server_lock.py 임포트 실패 시에도 환경변수만으로 잠금(fail-safe) · env 없으면 잠금 아님",
+                  wd.live_trading_locked() is True)
+            os.environ.pop("OTAKU_SERVER_MODE", None)
+            check("server_lock.py 없음 · env 없음(로컬 PC 기본값) → 잠금 아님", wd.live_trading_locked() is False)
+        finally:
+            wd.server_lock = saved_mod
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(td, ignore_errors=True)
+    check("로컬 PC 기본값 env 복원 — live_trading_locked() False(기존 동작 유지)", wd.live_trading_locked() is False)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -2284,6 +2440,7 @@ def main():
         t20_시황태그(run)
         t16_staff_access(run)
         t17_pr40_perf_ws_confirm(run)
+        t21_서버모드_실전잠금(run)
     finally:
         dash.terminate()
         mock.terminate()
