@@ -162,6 +162,10 @@ def slot_rule_view(rule):
         "order_type": str(rule.get("order_type") or ""),
         "row_count": len(rule.get("rows") or []),
         "expr": str(rule.get("expr") or ""),
+        # #1711~#1714: 표시만(꺼짐) 카드 — 값이 null·미확인인 학습 프리셋 원문 설명
+        "display_only": bool(rule.get("display_only", False)),
+        "ratio_unverified": bool(rule.get("ratio_unverified", False)),
+        "note": str(rule.get("note") or ""),
     }
 
 
@@ -413,6 +417,21 @@ def ui_css():
 .fs-cards{display:flex;flex-direction:column;gap:5px;min-width:0}
 .fs-card{border:1px solid #2d3947;border-radius:5px;background:#0f141a;padding:5px 7px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .fs-card.off{opacity:.72;border-style:dashed;background:#15120f;border-color:#4a3a2a}
+.fs-card.display-only{opacity:1;border-style:solid;border-color:#4a4030;background:#141310}
+.fs-only-badge{border:1px solid #6b5626;background:#241d12;color:#ffd88a;border-radius:4px;padding:1px 6px;font-size:11px;white-space:nowrap}
+.fs-only-name{font-size:12px;font-weight:600;color:#e9e2d2;word-break:keep-all}
+.fs-note{font-size:11px;color:#f0c98a;line-height:1.45;border-left:3px solid #8a6d2f;padding-left:6px}
+.fs-mkt{border:1px solid #3f4c5e;border-radius:6px;background:#101820;padding:7px 9px;display:flex;flex-direction:column;gap:5px;flex:0 0 auto}
+.fs-mkt-h{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:12.5px;color:#dce8f6}
+.fs-mkt-h .sub{font-size:10.5px;color:var(--muted);font-weight:400}
+.fs-mkt-body{display:flex;flex-direction:column;gap:3px}
+.fs-mkt-row{display:flex;gap:6px;align-items:baseline;font-size:11.5px;line-height:1.5}
+.fs-mkt-k{flex:0 0 58px;color:#9fc0e8;font-weight:600}
+.fs-mkt-v{color:#e3eaf2;word-break:keep-all}
+.fs-mkt-v.null{color:#ffd88a}
+.fs-mkt-src{font-size:10.5px;color:#9fb4cc;word-break:break-all}
+.fs-mkt-src a{color:#9fc0e8;text-decoration:underline}
+.fs-mkt-note{font-size:10.5px;color:var(--muted);line-height:1.45}
 .fs-card-top{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;row-gap:4px}
 .fs-card-top .fs-on{font-size:11px;white-space:nowrap;padding:1px 4px;border-radius:4px;border:1px solid transparent}
 .fs-on .fs-state{font-weight:700}
@@ -549,6 +568,10 @@ const FourSlotUI = (function(){
     if (!Array.isArray(o.rows)) o.rows = [];
     if (!o.id) o.id = slot + "_01";
     if (!o.name) o.name = labelOf(slot) + " 규칙 1";
+    /* #1711~#1714: 표시만 카드는 항상 꺼짐 — 자동 주문에 쓰지 않는다 */
+    if (o.display_only === true) { o.display_only = true; o.enabled = false; }
+    /* #1812: 비율 미확인(자리표시 100%) 카드도 항상 꺼짐 — 켜도 주문 비율로 쓰지 않는다 */
+    if (o.ratio_unverified === true) { o.ratio_unverified = true; o.enabled = false; }
     return o;
   }
   function legacyBlock(b){
@@ -616,6 +639,19 @@ const FourSlotUI = (function(){
   function setMsg(t){ const m = $("fsMsg"); if (m) m.textContent = t; }
 
   function cardHtml(slot, r){
+    /* #1711~#1714: 표시만(꺼짐) 카드 — null·미확인 원문 설명 그대로, 조건식·비율 편집 없는 읽기 표시 */
+    if (r.display_only === true){
+      const d_rid = esc(r.id);
+      const noteHtml = r.note ? `<div class="fs-note">${esc(r.note)}</div>` : "";
+      return `<div class="fs-card off display-only" data-fscard="${d_rid}" data-fsslot="${slot}" data-fsrule="${d_rid}" data-fsdisplayonly="1" data-fson="0">` +
+        `<div class="fs-card-top">` +
+          `<span class="fs-on off fs-only-badge" title="표시만 — 값이 null·미확인이라 자동 주문에 쓰지 않습니다"><b class="fs-state">꺼짐(표시만)</b></span>` +
+          `<span class="fs-only-name">${esc(r.name)}</span>` +
+          `<span class="grow"></span>` +
+          `<button type="button" class="btn ghost xs fs-del" data-fsdel="1" data-fsslot="${slot}" data-fsrule="${d_rid}" title="이 전략식 삭제 (삭제 전에 한 번 더 확인합니다)">삭제</button>` +
+        `</div>` + noteHtml +
+      `</div>`;
+    }
     const on = r.enabled !== false;
     const rid = esc(r.id);
     const basisHtml = isBuy(slot)
@@ -726,6 +762,24 @@ const FourSlotUI = (function(){
     const slots = slotsOf(st);
     const badgeCls = {buy: "buy", take_profit: "tp", stop_loss: "sl", exit: "ex"};
     let html = "";
+    /* #1697·#1711~#1714: 학습 트레이더 프리셋의 시황 관점(원문) — 있으면 4슬롯 위에 그대로 보여 준다 */
+    const mv = (st && st.market_view && typeof st.market_view === "object" && !Array.isArray(st.market_view)) ? st.market_view : null;
+    if (mv){
+      const mvOrder = ['강세', '중립', '약세', '기본', '금지', '지수문턱'];
+      const mvKeys = Object.keys(mv).filter(k => mvOrder.includes(k)).sort((a, b) => mvOrder.indexOf(a) - mvOrder.indexOf(b));
+      const mvRows = mvKeys.map(k => {
+        const v = mv[k];
+        const isNull = (v === null || v === undefined);
+        return `<div class="fs-mkt-row"><span class="fs-mkt-k">${esc(k)}</span><span class="fs-mkt-v${isNull ? " null" : ""}">${esc(isNull ? "null (미확인)" : String(v))}</span></div>`;
+      }).join('');
+      const mvSrc = Array.isArray(mv['출처']) ? mv['출처'].map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`).join(' · ') : '';
+      html += `<section class="fs-mkt" data-fsmkt="1" aria-label="시황 관점 (명세 원문)">` +
+        `<div class="fs-mkt-h"><b>시황 관점</b> <span class="sub">${esc(String(mv['명세'] || '부이 사원 #1711~#1713 실검수 명세 원문'))}</span></div>` +
+        `<div class="fs-mkt-body">${mvRows}</div>` +
+        (mvSrc ? `<div class="fs-mkt-src">출처: ${mvSrc}</div>` : '') +
+        `<div class="fs-mkt-note">원문에 null·미확인으로 적힌 값은 확정하지 않았습니다 — 꺼짐(표시만) 카드이며 자동 주문에 쓰지 않습니다.</div>` +
+      `</section>`;
+    }
     SLOTS.forEach(slot => {
       const rules = slots[slot] || [];
       const enabledCnt = rules.filter(r => r.enabled !== false).length;
@@ -769,6 +823,11 @@ const FourSlotUI = (function(){
         if (String(r.name || "").length > 120) add(`${labelOf(slot)} '${nm}': 이름은 120자 이하로 적어 주세요.`);
         if (seen[r.id]) add(`${labelOf(slot)} 슬롯에 같은 id '${r.id}' 가 중복됩니다.`);
         seen[r.id] = true;
+        if (r.display_only === true) return;   /* #1711~#1714 표시만 카드 — 비율·조건식 검증 제외(꺼짐 고정) */
+        if (r.ratio_unverified === true){
+          add(`${labelOf(slot)} '${nm}': 비율(%)이 명세에 없어 미확인입니다(자리표시 100%는 주문 비율이 아님) — 비율을 직접 정해 입력해 주세요.`);
+          return;
+        }
         const rawR = r.ratio_pct;
         const x = Number(rawR);
         if (rawR === "" || rawR === null || rawR === undefined || !isFinite(x) || x <= 0 || x > 100)
@@ -885,10 +944,18 @@ const FourSlotUI = (function(){
     const st = cur(); if (!st) return;
     const slots = slotsOf(st);
     const r = (slots[slot] || []).find(x => x.id === rid); if (!r) return;
-    if (el.hasAttribute("data-fsenabled")) r.enabled = !!el.checked;
+    if (el.hasAttribute("data-fsenabled")){
+      /* #1812: 비율 미확인(자리표시 100%) 카드는 켤 수 없다 — 비율을 먼저 직접 정하게 한다 */
+      if (el.checked && r.ratio_unverified === true){
+        r.enabled = false; render();
+        paintErr([`${labelOf(slot)} '${r.name || r.id}': 비율(%)이 명세에 없어 미확인입니다 — 비율을 직접 정해 입력해야 켤 수 있습니다.`]);
+        return;
+      }
+      r.enabled = !!el.checked;
+    }
     else if (el.hasAttribute("data-fsbasis")) r.ratio_basis = el.value;
     else if (el.hasAttribute("data-fsonce")) r.run_once = !!el.checked;
-    else if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); }
+    else if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); delete r.ratio_unverified; }
     else if (el.hasAttribute("data-fsname")) r.name = String(el.value || "").trim();
     else return;
     commit(slots);
@@ -907,7 +974,7 @@ const FourSlotUI = (function(){
     const st = cur(); if (!st) return;
     const slots = slotsOf(st);
     const r = (slots[el.dataset.fsslot] || []).find(x => x.id === rid); if (!r) return;
-    if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); }
+    if (el.hasAttribute("data-fsratio")){ const raw = String(el.value || "").trim(); r.ratio_pct = raw === "" ? "" : Number(raw); delete r.ratio_unverified; }
     else r.name = String(el.value || "");
     commit(slots);
   }

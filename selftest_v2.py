@@ -1126,9 +1126,12 @@ def integration():
     check("기본 그룹 탭: 스윙 · 단타", [(g["id"], g["label"]) for g in stt["strategy_groups"]] == [("swing", "스윙"), ("scalp", "단타")])
     strs = s.get("strategies") or []
     ids = [(x["id"], x.get("side"), x.get("group")) for x in strs]
-    check("기본 전략 카드: 스윙 매수/매도 · 단타 매수/매도 독립",
+    # #1723·#1725: 깨진 기본 '단타 매도 규칙'(scalp_sell) 시드 제거 · #1697·#1711~#1714 3인 4슬롯 프리셋 시드
+    check("기본 전략 카드: 스윙 매수/매도 · 단타 매수(기본 단타 매도 시드 없음) + 학습 트레이더 3인 프리셋",
           ("swing_breakout", "buy", "swing") in ids and ("swing_sell", "sell", "swing") in ids
-          and ("scalp_v2", "buy", "scalp") in ids and ("scalp_sell", "sell", "scalp") in ids, str(ids))
+          and ("scalp_v2", "buy", "scalp") in ids and ("scalp_sell", "sell", "scalp") not in ids
+          and all((pid, "buy", "scalp") in ids for pid in
+                  ("trader_hongingi", "trader_bulgaemi", "trader_seohuifather")), str(ids))
     st, r, _ = jhttp("/api/rules")
     check("GET /api/rules — catalog·rules·default_rules·fee_pct", st == 200 and r.get("catalog") and r.get("rules")
           and r.get("default_rules") and r.get("fee_pct") == 0.23)

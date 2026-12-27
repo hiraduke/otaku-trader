@@ -473,9 +473,11 @@ def t6_HTTP통합():
         st, raw = _req(base, "/api/settings")
         meta = json.loads(raw)
         strategies = meta.get("strategies") or []
+        # #1711~#1714: 학습 트레이더 3인 프리셋(trader_*)은 4슬롯 카드로 시드된다 — 기존 카드는 그대로 legacy
         check("GET /api/settings — 200 · 전략 목록 정상 로드 · 기존 카드는 rule_slots 없음(legacy)",
               st == 200 and meta.get("ok") and len(strategies) > 0
-              and all("rule_slots" not in x for x in strategies))
+              and all("rule_slots" not in x for x in strategies
+                      if not str(x.get("id") or "").startswith("trader_")))
         check("GET /api/settings — 4슬롯 화면용 조건 카탈로그 내려옴(rule_catalog 36조건)",
               isinstance(meta.get("rule_catalog"), list) and len(meta["rule_catalog"]) >= 20)
         target = next((x for x in strategies if x.get("id") == "swing_breakout"), strategies[0])
@@ -518,7 +520,8 @@ def t6_HTTP통합():
         check("legacy buy/exit 도 rule_slots 로 함께 고정 · 다른 전략은 변경 없음",
               [r["id"] for r in saved_card["rule_slots"]["buy"]] == ["legacy_buy"]
               and [r["id"] for r in saved_card["rule_slots"]["exit"]] == ["legacy_sell"]
-              and all("rule_slots" not in s for s in saved_doc["strategies"] if s.get("id") != target["id"]))
+              and all("rule_slots" not in s for s in saved_doc["strategies"]
+                      if s.get("id") != target["id"] and not str(s.get("id") or "").startswith("trader_")))
         st, raw2 = _req(base, "/api/settings")
         after = json.loads(raw2)
         ac = next(x for x in after["strategies"] if x.get("id") == target["id"])
