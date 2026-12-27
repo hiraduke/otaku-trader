@@ -48,13 +48,22 @@ import rule_slots
 SLOT_ORDER = tuple(rule_slots.SLOTS)                 # ("buy", "take_profit", "stop_loss", "exit")
 EMPTY_SLOT_TEXT = "주문 없음"                         # #917 — 빈 슬롯(켜진 카드 없음) 표시
 TAB_LABEL = "4슬롯"
-RUN_ONCE_LABEL = "1회 실행 (once_per_day)"
+# #1398 화면 정비: 화면에 보이는 라벨은 우리말만 — 영문 키(budget 등)는 스키마 값으로만 쓴다
+RUN_ONCE_LABEL = "1회 실행 (하루 한 번)"
 RATIO_BASIS_LABELS = {
-    rule_slots.RATIO_BASIS_BUDGET: "예산 기준 (budget)",
-    "remaining_qty": "남은 잔량 기준 (remaining_qty)",
-    "initial_qty": "최초 매수 수량 기준 (initial_qty)",
+    rule_slots.RATIO_BASIS_BUDGET: "예산 기준",
+    "remaining_qty": "남은 잔량 기준",
+    "initial_qty": "최초 매수 수량 기준",
 }
-ORDER_TYPE_LABELS = {"limit": "지정가 (limit)", "market": "시장가 (market)"}
+ORDER_TYPE_LABELS = {"limit": "지정가", "market": "시장가"}
+RATIO_SUM_WARN_PCT = 100.0                             # #1398: 켜진 카드 비율 합계가 이 값을 넘으면 경고
+# #1398 ⑦ — 이 탭 설정이 실제 주문에 쓰이는지 화면에 사실대로 안내 (rule_slots 는 아직 주문 엔진 미연결)
+ORDER_ENGINE_NOTICE = (
+    "지금은 4슬롯 스키마(rule_slots) 저장과 화면 편집 전용이며, "
+    "실제 주문은 [조건식] 탭의 기존 매수·매도 조건(rule_conditions)을 따릅니다. "
+    "4슬롯 주문 엔진 연결은 후속 작업입니다."
+)
+ORDER_ENGINE_NOTICE_SHORT = "아직 실제 주문에 쓰이지 않음"
 MARKER_TAB = "__FOUR_SLOT_UI_TAB__"
 MARKER_BODY = "__FOUR_SLOT_UI_BODY__"
 MARKER_CSS = "__FOUR_SLOT_UI_CSS__"
@@ -121,6 +130,9 @@ def ui_meta():
         "empty_text": EMPTY_SLOT_TEXT,
         "tab_label": TAB_LABEL,
         "run_once_label": RUN_ONCE_LABEL,
+        "ratio_sum_warn_pct": RATIO_SUM_WARN_PCT,
+        "order_engine_notice": ORDER_ENGINE_NOTICE,
+        "order_engine_notice_short": ORDER_ENGINE_NOTICE_SHORT,
         "catalog": _simple_catalog(),
     }
 
@@ -159,6 +171,7 @@ def slot_view(card, slot):
     rules = [slot_rule_view(r) for r in slots.get(slot, [])]
     enabled = [r for r in rules if r["enabled"]]
     empty = len(enabled) == 0
+    ratio_sum = float(rule_slots.slot_ratio_total(slots, slot)) if rules else 0.0   # #1398④ 켜진 카드 기준 합계
     return {
         "slot": slot,
         "label": rule_slots.SLOT_LABELS[slot],
@@ -167,6 +180,8 @@ def slot_view(card, slot):
         "rules": rules,
         "total_count": len(rules),
         "enabled_count": len(enabled),
+        "ratio_sum": ratio_sum,
+        "ratio_sum_over": ratio_sum > RATIO_SUM_WARN_PCT,
         "empty": empty,                       # #917: 켜진 카드가 없으면 True
         "order_status": EMPTY_SLOT_TEXT if empty else "",   # 화면에 그대로 찍는 문구
     }
@@ -328,7 +343,7 @@ def tab_button_html():
     """전략 편집 탭 줄(#seTabs)에 들어가는 「4슬롯」 탭 버튼."""
     return (
         f'<button type="button" class="se-tab" data-setab="slots" role="tab" '
-        f'title="4슬롯 전략식 — 매수·익절·손절·청산 각각 1:N 카드 · 식별 비율·비율 기준·1회 실행 토글 · 빈 슬롯은 {EMPTY_SLOT_TEXT}">'
+        f'title="4슬롯 전략식 — 매수·익절·손절·청산 각각 1:N 카드 · 식별 비율·비율 기준·1회 실행 토글 · 빈 슬롯은 {EMPTY_SLOT_TEXT} · 아직 실제 주문에는 쓰이지 않음">'
         f'{TAB_LABEL}</button>'
     )
 
@@ -337,10 +352,12 @@ def tab_body_html():
     """전략 편집 화면 안 「4슬롯」 탭 본문 껍데기 (카드 목록은 JS 가 그린다)."""
     return (
         '<div class="se-tabbody" data-setabbody="slots" hidden id="fsTabBody">\n'
+        f'  <div class="fs-notice" id="fsNotice" role="note"><b>{ORDER_ENGINE_NOTICE_SHORT}</b> — {ORDER_ENGINE_NOTICE}</div>\n'
         '  <div class="fs-topbar">\n'
         '    <div class="fs-title">4슬롯 전략식 <span class="sub">매수 · 익절 · 손절 · 청산 — 슬롯마다 1:N 카드 · '
         f'조건식은 [조건식] 탭에서 편집 · 켜진 카드가 없는 슬롯은 {EMPTY_SLOT_TEXT}</span></div>\n'
         '    <span class="grow"></span>\n'
+        '    <span class="fs-dirty" id="fsDirty" hidden>● 저장 안 됨</span>\n'
         '    <span class="fs-curstrat" id="fsStrat"></span>\n'
         '    <button type="button" class="btn ghost xs" id="fsReload" title="저장된 4슬롯 값으로 다시 불러옵니다">새로고침</button>\n'
         '  </div>\n'
@@ -359,38 +376,47 @@ def tab_body_html():
 def ui_css():
     """4슬롯 탭 전용 스타일 — 대시보드 기존 변수(--panel·--line2·--muted …)만 사용한다."""
     return """
-.fs-topbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line2);background:#12171d;flex:0 0 auto}
-.fs-title{font-size:12.5px;font-weight:600;color:#e6edf5}
-.fs-title .sub{font-weight:400;color:var(--muted);font-size:11px;margin-left:6px}
-.fs-curstrat{font-size:11.5px;color:#9fb4cc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px}
+.fs-notice{margin:6px 10px 0;border:1px solid #6b5626;background:#1d1a10;color:#f0d79a;border-radius:6px;padding:6px 10px;font-size:11.5px;line-height:1.5;flex:0 0 auto}
+.fs-notice b{color:#ffd88a}
+.fs-topbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line2);background:#12171d;flex:0 0 auto;flex-wrap:wrap;row-gap:4px}
+.fs-title{font-size:12.5px;font-weight:600;color:#e6edf5;min-width:0}
+.fs-title .sub{font-weight:400;color:var(--muted);font-size:11px;margin-left:6px;line-height:1.4;white-space:normal;overflow:visible;text-overflow:clip;display:inline}
+.fs-curstrat{font-size:11.5px;color:#9fb4cc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px;min-width:0;flex:0 1 auto}
+.fs-dirty{font-size:11px;font-weight:600;color:#ffd88a;border:1px solid #6b5626;background:#241d12;border-radius:4px;padding:1px 7px;white-space:nowrap}
 .fs-err{margin:6px 10px 0;border:1px solid #6d2f3a;background:#2a1418;color:#ffb3bd;border-radius:6px;padding:7px 10px;font-size:12px;line-height:1.6;white-space:pre-wrap}
 .fs-slots{flex:1 1 auto;min-height:0;overflow:auto;padding:8px 10px 12px;display:flex;flex-direction:column;gap:10px}
 .fs-empty{color:var(--muted);font-size:12px;padding:16px;text-align:center}
 .fs-slot{border:1px solid var(--line2);border-radius:6px;background:var(--panel);overflow:hidden}
-.fs-slot-h{display:flex;align-items:center;gap:6px;padding:5px 8px;background:#161c23;border-bottom:1px solid var(--line)}
+.fs-slot-h{display:flex;align-items:center;gap:6px;padding:5px 8px;background:#161c23;border-bottom:1px solid var(--line);flex-wrap:wrap;row-gap:4px}
 .fs-slot-badge{display:inline-flex;align-items:center;justify-content:center;min-width:34px;padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:600;line-height:1.5;color:#fff}
 .fs-slot-badge.buy{background:#8a3d46}
 .fs-slot-badge.tp{background:#2f6a5b}
 .fs-slot-badge.sl{background:#2f5d8a}
 .fs-slot-badge.ex{background:#5a4b7a}
 .fs-slot-title{font-size:12px;font-weight:600;color:#e7edf4}
-.fs-slot-desc{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fs-slot-cnt{font-size:10.5px;color:#9fb0c4;margin-right:4px}
-.fs-slot-body{padding:6px 8px;display:flex;flex-direction:column;gap:5px}
+.fs-slot-desc{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.fs-slot-cnt{font-size:10.5px;color:#9fb0c4;margin-right:4px;white-space:nowrap}
+.fs-sum{font-size:10.5px;color:#9fb4cc;border:1px solid var(--line2);border-radius:3px;padding:1px 6px;white-space:nowrap}
+.fs-sum.over{color:#ffb3bd;border-color:#6d2f3a;background:#2a1418;font-weight:600}
+.fs-sum-warn{margin:0;border:1px solid #6d2f3a;background:#2a1418;color:#ffb3bd;border-radius:4px;padding:4px 8px;font-size:11px;line-height:1.45}
+.fs-slot-body{padding:6px 8px;display:flex;flex-direction:column;gap:5px;min-width:0}
 .fs-order-none{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px dashed #4a5566;border-radius:4px;background:#10151b;color:#b6c2d0;font-size:12px}
 .fs-order-none b{color:#ffd88a;font-size:12.5px;letter-spacing:.2px}
 .fs-order-none span{font-size:10.5px;color:var(--muted)}
-.fs-cards{display:flex;flex-direction:column;gap:5px}
-.fs-card{border:1px solid #2d3947;border-radius:5px;background:#0f141a;padding:5px 7px;display:flex;flex-direction:column;gap:4px}
-.fs-card.off{opacity:.62;border-style:dashed}
-.fs-card-top{display:flex;align-items:center;gap:6px;min-width:0}
-.fs-card-top .fs-on{font-size:11px;white-space:nowrap}
-.fs-name{flex:1 1 auto;min-width:120px;max-width:360px;height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);padding:0 6px;font-size:11.5px}
-.fs-id{font-size:10px;color:#7f8a97;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap}
+.fs-cards{display:flex;flex-direction:column;gap:5px;min-width:0}
+.fs-card{border:1px solid #2d3947;border-radius:5px;background:#0f141a;padding:5px 7px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.fs-card.off{opacity:.72;border-style:dashed;background:#15120f;border-color:#4a3a2a}
+.fs-card-top{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;row-gap:4px}
+.fs-card-top .fs-on{font-size:11px;white-space:nowrap;padding:1px 4px;border-radius:4px;border:1px solid transparent}
+.fs-on .fs-state{font-weight:700}
+.fs-on.on{background:#12301f;border-color:#2b6b4a;color:#9ff0c0}
+.fs-on.off{background:#2c191b;border-color:#6b3037;color:#ffb3bd}
+.fs-name{flex:1 1 160px;min-width:120px;max-width:360px;height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);padding:0 6px;font-size:11.5px}
+.fs-id{font-size:10px;color:#7f8a97;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .fs-otype,.fs-prio{font-size:10px;color:#9aa7b6;border:1px solid var(--line2);border-radius:3px;padding:0 4px;line-height:1.6;white-space:nowrap}
 .fs-del{margin-left:auto}
-.fs-card-fields{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:11px;color:#c3cbd5}
-.fs-f{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.fs-card-fields{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:11px;color:#c3cbd5;min-width:0}
+.fs-f{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;max-width:100%}
 .fs-f i{font-style:normal;color:var(--muted);font-size:10px}
 .fs-inp{display:inline-flex;align-items:center;gap:3px}
 .fs-ratio input[type="number"],.fs-addform input[type="number"]{width:72px;height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);padding:0 5px;font-size:11.5px}
@@ -403,8 +429,46 @@ def ui_css():
 .fs-addform-grid{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;font-size:11px;color:#c3cbd5}
 .fs-addform-grid input[type="text"]{height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);padding:0 6px;font-size:11.5px;min-width:180px}
 .fs-addform-grid input[type="time"]{height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);font-size:11px}
-.fs-addform-foot{display:flex;align-items:center;gap:6px}
+.fs-addform-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;row-gap:4px}
 .fs-addform-note{margin-right:auto;font-size:10.5px;color:var(--muted)}
+/* #1398 화면 정비 — 좁은 화면 가독성: 넘치면 줄바꿈·설명 숨김, 버튼 터치 44px */
+@media (max-width:900px){
+  .fs-slot-desc{display:none}
+  .fs-curstrat{max-width:100%;flex:1 1 100%}
+}
+@media (max-width:600px){
+  #fsTabBody .fs-notice{margin:6px 8px 0;font-size:12px;padding:6px 8px}
+  #fsTabBody .fs-topbar{padding:6px 8px;gap:6px}
+  #fsTabBody .fs-title{font-size:13px;flex:1 1 100%}
+  #fsTabBody .fs-title .sub{display:block;margin-left:0;font-size:11px;line-height:1.4}
+  #fsTabBody .fs-curstrat{flex:1 1 100%;white-space:normal;overflow:visible;text-overflow:clip;font-size:12px}
+  #fsTabBody .fs-err{margin:6px 8px 0}
+  #fsTabBody .fs-slots{padding:8px;gap:8px}
+  #fsTabBody .fs-slot-h{padding:6px 8px}
+  #fsTabBody .fs-slot-title{font-size:12.5px}
+  #fsTabBody .fs-slot-badge{min-width:40px;font-size:11.5px}
+  #fsTabBody .fs-slot-cnt,#fsTabBody .fs-sum{font-size:11.5px}
+  #fsTabBody .fs-slot-body{padding:6px}
+  #fsTabBody .fs-card{padding:6px}
+  #fsTabBody .fs-card-top{gap:6px}
+  #fsTabBody .fs-name{flex:1 1 100%;max-width:none;min-width:0;height:44px;font-size:13px;padding:0 8px}
+  #fsTabBody .fs-card-fields{gap:8px 10px;font-size:12px}
+  #fsTabBody .fs-f{white-space:normal;flex-wrap:wrap}
+  #fsTabBody .fs-on{padding:4px 6px;font-size:12px}
+  #fsTabBody .chk input[type="checkbox"]{width:20px;height:20px}
+  #fsTabBody .fs-cond{white-space:normal;line-height:1.4;font-size:11px}
+  #fsTabBody .fs-f select,#fsTabBody .fs-ratio input[type="number"],#fsTabBody .fs-addform input[type="number"],
+  #fsTabBody .fs-addform input[type="text"],#fsTabBody .fs-addform input[type="time"],#fsTabBody .fs-addform select{height:44px;min-height:44px;font-size:13px}
+  #fsTabBody .fs-f select{max-width:100%}
+  #fsTabBody .fs-ratio input[type="number"]{width:84px}
+  #fsTabBody .fs-addform-grid input[type="text"]{min-width:0;flex:1 1 160px}
+  #fsTabBody .fs-addform{padding:8px}
+  #fsTabBody .fs-order-none{flex-wrap:wrap;font-size:12.5px;padding:6px 8px}
+  #fsTabBody .btn{min-height:44px;min-width:44px;padding:8px 12px;font-size:12.5px}
+  #fsTabBody .se-foot{flex-wrap:wrap;padding:8px;gap:6px}
+  #fsTabBody .se-foot .msg{flex:1 1 100%;font-size:11.5px;line-height:1.4}
+  #seTabs .se-tab{min-height:44px;padding:8px 10px}
+}
 """
 
 
@@ -435,16 +499,29 @@ const FourSlotUI = (function(){
   const EMPTY_TEXT = META.empty_text;
   const CAT_BY_KEY = {};
   (META.catalog || []).forEach(c => { CAT_BY_KEY[c.key] = c; });
-  const state = {adding: "", addKey: {}, addVals: {}, addRatio: {}, addOnce: {}, addName: {}, busy: false};
+  const state = {adding: "", addKey: {}, addVals: {}, addRatio: {}, addOnce: {}, addName: {}, busy: false, dirty: {}};
 
   function deep(v){ return JSON.parse(JSON.stringify(v)); }
   function cur(){ return (typeof SE !== "undefined" && SE && Array.isArray(SE.list)) ? (SE.list.find(x => x.id === SE.sel) || null) : null; }
+  function savedCur(){ const st = cur(); if (!st) return null; return ((typeof SE !== "undefined" && SE && Array.isArray(SE.saved)) ? SE.saved : []).find(x => x.id === st.id) || null; }
+  function stableJson(v){
+    if (v === null || typeof v !== "object") return JSON.stringify(v);
+    if (Array.isArray(v)) return "[" + v.map(stableJson).join(",") + "]";
+    return "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + stableJson(v[k])).join(",") + "}";
+  }
+  /* #1398 ⑤ 저장 안 됨 표시 — 저장된 사본(SE.saved)과 현재 슬롯의 차이 */
+  function isDirty(st){
+    if (!st) return false;
+    if (state.dirty[st.id]) return true;
+    const saved = savedCur(); if (!saved) return false;
+    try { return stableJson(slotsOf(st)) !== stableJson(slotsOf(saved)); } catch(e){ return false; }
+  }
   function labelOf(slot){ return (META.labels || {})[slot] || slot; }
   function defaultBasis(slot){ return (META.default_ratio_basis || {})[slot] || "remaining_qty"; }
   function defaultOrderType(slot){ return (META.default_order_type || {})[slot] || "market"; }
   function isBuy(slot){ return slot === "buy"; }
   function basisOptions(slot){
-    if (isBuy(slot)) return [["budget", (META.ratio_basis_labels || {}).budget || "예산 기준 (budget)"]];
+    if (isBuy(slot)) return [["budget", (META.ratio_basis_labels || {}).budget || "예산 기준"]];
     return (META.ratio_bases || []).map(b => [b, (META.ratio_basis_labels || {})[b] || b]);
   }
   function isLegacySource(st){ return !(st && st.rule_slots && typeof st.rule_slots === "object" && !Array.isArray(st.rule_slots)); }
@@ -491,7 +568,7 @@ const FourSlotUI = (function(){
       ...(sb.expr ? {expr: sb.expr} : {})}));
     return out;
   }
-  function commit(slots){ const st = cur(); if (!st) return null; st.rule_slots = slots; return st; }
+  function commit(slots){ const st = cur(); if (!st) return null; st.rule_slots = slots; state.dirty[st.id] = true; return st; }
   function catLabel(key){ const c = CAT_BY_KEY[key]; return c ? c.label : String(key || ""); }
   function opLabel(op){
     const map = {">": ">", ">=": "≥", "<": "<", "<=": "≤", "==": "=", "cross_up": "상향돌파", "cross_down": "하향이탈"};
@@ -530,23 +607,24 @@ const FourSlotUI = (function(){
     const on = r.enabled !== false;
     const rid = esc(r.id);
     const basisHtml = isBuy(slot)
-      ? `<span class="fs-fixed" title="매수 슬롯의 비율 기준은 1회 진입 예산(budget) 고정입니다">${esc((META.ratio_basis_labels || {}).budget || "예산 기준 (budget)")}</span>`
-      : `<select data-fsbasis="1" data-fsslot="${slot}" data-fsrule="${rid}" title="비율 기준 — 남은 잔량(remaining_qty) 또는 최초 매수 수량(initial_qty)">` +
+      ? `<span class="fs-fixed" title="매수 슬롯의 비율 기준은 1회 진입 예산 기준으로 고정입니다">${esc((META.ratio_basis_labels || {}).budget || "예산 기준")}</span>`
+      : `<select data-fsbasis="1" data-fsslot="${slot}" data-fsrule="${rid}" title="비율 기준 — 남은 잔량 기준 또는 최초 매수 수량 기준">` +
         basisOptions(slot).map(o => `<option value="${esc(o[0])}"${(r.ratio_basis || defaultBasis(slot)) === o[0] ? " selected" : ""}>${esc(o[1])}</option>`).join("") + `</select>`;
-    return `<div class="fs-card${on ? "" : " off"}" data-fscard="${rid}" data-fsslot="${slot}" data-fsrule="${rid}">` +
+    const runOnceLabel = META.run_once_label || "1회 실행 (하루 한 번)";
+    return `<div class="fs-card${on ? "" : " off"}" data-fscard="${rid}" data-fsslot="${slot}" data-fsrule="${rid}" data-fson="${on ? "1" : "0"}">` +
       `<div class="fs-card-top">` +
-        `<label class="chk fs-on" title="켜짐/꺼짐 — 끈 전략식은 평가하지 않습니다"><input type="checkbox" data-fsenabled="1" data-fsslot="${slot}" data-fsrule="${rid}"${on ? " checked" : ""}> ${on ? "켜짐" : "꺼짐"}</label>` +
+        `<label class="chk fs-on ${on ? "on" : "off"}" title="켜짐/꺼짐 — 끈 전략식은 평가하지 않습니다"><input type="checkbox" data-fsenabled="1" data-fsslot="${slot}" data-fsrule="${rid}"${on ? " checked" : ""}> <b class="fs-state">${on ? "켜짐" : "꺼짐"}</b></label>` +
         `<input type="text" class="fs-name" data-fsname="1" data-fsslot="${slot}" data-fsrule="${rid}" maxlength="120" value="${esc(r.name)}" title="전략식 이름">` +
         `<span class="fs-id" title="전략식 id (슬롯 안에서 고유)">${rid}</span>` +
         `<span class="fs-otype" title="주문유형">${esc((META.order_type_labels || {})[r.order_type] || r.order_type || "")}</span>` +
         `<span class="fs-prio" title="우선순위 — 낮을수록 먼저">P${esc(r.priority)}</span>` +
         `<span class="grow"></span>` +
-        `<button type="button" class="btn ghost xs fs-del" data-fsdel="1" data-fsslot="${slot}" data-fsrule="${rid}" title="이 전략식 삭제">삭제</button>` +
+        `<button type="button" class="btn ghost xs fs-del" data-fsdel="1" data-fsslot="${slot}" data-fsrule="${rid}" title="이 전략식 삭제 (삭제 전에 한 번 더 확인합니다)">삭제</button>` +
       `</div>` +
       `<div class="fs-card-fields">` +
         `<label class="fs-f fs-ratio">식별 비율 <span class="fs-inp"><input type="number" data-fsratio="1" data-fsslot="${slot}" data-fsrule="${rid}" min="0.1" max="100" step="0.5" value="${esc(r.ratio_pct)}" title="이 전략식이 쓰는 비중 (0 초과 100 이하 %)"><i>%</i></span></label>` +
         `<label class="fs-f fs-basis">비율 기준 ${basisHtml}</label>` +
-        `<label class="fs-f chk fs-once" title="같은 날 같은 종목·전략·슬롯에서 이 전략식을 1회만 실행합니다 (once_per_day)"><input type="checkbox" data-fsonce="1" data-fsslot="${slot}" data-fsrule="${rid}"${r.run_once !== false ? " checked" : ""}> 1회 실행 (once_per_day)</label>` +
+        `<label class="fs-f chk fs-once" title="같은 날 같은 종목·전략·슬롯에서 이 전략식을 1회만 실행합니다"><input type="checkbox" data-fsonce="1" data-fsslot="${slot}" data-fsrule="${rid}"${r.run_once !== false ? " checked" : ""}> ${esc(runOnceLabel)}</label>` +
         `<span class="fs-cond" title="조건식은 [조건식] 탭에서 편집합니다">조건 ${(r.rows || []).length}줄${r.expr ? " · " + esc(r.expr) : ""} — ${esc(rowsSummary(r.rows))}</span>` +
       `</div>` +
     `</div>`;
@@ -582,7 +660,7 @@ const FourSlotUI = (function(){
         `${ps.unit ? `<i>${esc(ps.unit)}</i>` : ""}</label>`;
     }).join("");
     const basisEdit = isBuy(slot)
-      ? `<span class="fs-fixed">${esc((META.ratio_basis_labels || {}).budget || "예산 기준 (budget)")}</span>`
+      ? `<span class="fs-fixed">${esc((META.ratio_basis_labels || {}).budget || "예산 기준")}</span>`
       : `<select data-fsaddbasis="1" data-fsslot="${slot}">` +
         basisOptions(slot).map(o => `<option value="${esc(o[0])}"${o[0] === defaultBasis(slot) ? " selected" : ""}>${esc(o[1])}</option>`).join("") + `</select>`;
     return `<div class="fs-addform" data-fsaddform="${slot}" data-fsslot="${slot}">` +
@@ -593,7 +671,7 @@ const FourSlotUI = (function(){
         paramsHtml +
         `<label class="fs-f fs-ratio">식별 비율 <span class="fs-inp"><input type="number" data-fsaddratio="1" data-fsslot="${slot}" min="0.1" max="100" step="0.5" value="${esc(ratioVal)}"><i>%</i></span></label>` +
         `<label class="fs-f fs-basis">비율 기준 ${basisEdit}</label>` +
-        `<label class="fs-f chk fs-once"><input type="checkbox" data-fsaddonce="1" data-fsslot="${slot}"${onceOn ? " checked" : ""}> 1회 실행 (once_per_day)</label>` +
+        `<label class="fs-f chk fs-once"><input type="checkbox" data-fsaddonce="1" data-fsslot="${slot}"${onceOn ? " checked" : ""}> ${esc(META.run_once_label || "1회 실행 (하루 한 번)")}</label>` +
       `</div>` +
       `<div class="fs-addform-foot">` +
         `<span class="fs-addform-note">조건식은 선택한 조건 1개로 시작합니다 — 추가 뒤 [조건식] 탭에서 조건을 더하거나 고칠 수 있습니다.</span>` +
@@ -603,22 +681,42 @@ const FourSlotUI = (function(){
     `</div>`;
   }
 
+  function sumOf(slot, rules){
+    const on = rules.filter(r => r.enabled !== false);
+    let sum = 0, byBasis = {};
+    on.forEach(r => {
+      const x = Number(r.ratio_pct) || 0;
+      sum += x;
+      const b = String(r.ratio_basis || "");
+      byBasis[b] = (byBasis[b] || 0) + x;
+    });
+    sum = Math.round(sum * 100) / 100;
+    const parts = Object.keys(byBasis).map(b => ((META.ratio_basis_labels || {})[b] || b) + " " + (Math.round(byBasis[b] * 100) / 100) + "%");
+    return {on: on.length, sum, over: sum > (META.ratio_sum_warn_pct || 100), basisText: parts.join(" · "), mixed: Object.keys(byBasis).length > 1};
+  }
+
   function render(){
     const host = $("fsSlots"); if (!host) return;
     const st = cur();
     const tag = $("fsStrat");
+    const dEl = $("fsDirty");
     if (!st){
       if (tag) tag.textContent = "편집할 전략 없음";
+      if (dEl) dEl.hidden = true;
       host.innerHTML = `<div class="fs-empty">왼쪽 전략 목록에서 편집할 전략을 고르면 4슬롯이 여기에 표시됩니다.</div>`;
       paintErr([]); return;
     }
     if (tag) tag.textContent = (st.name || st.id) + (isLegacySource(st) ? " · 기존 buy/sell 읽기 변환" : " · 4슬롯 저장됨");
+    if (dEl) dEl.hidden = !isDirty(st);
     const slots = slotsOf(st);
     const badgeCls = {buy: "buy", take_profit: "tp", stop_loss: "sl", exit: "ex"};
     let html = "";
     SLOTS.forEach(slot => {
       const rules = slots[slot] || [];
       const enabledCnt = rules.filter(r => r.enabled !== false).length;
+      const sm = sumOf(slot, rules);
+      const sumTxt = sm.on ? `비율 합계 ${sm.sum}%${sm.over ? " · 100% 초과" : ""}` : "켜진 카드 없음";
+      const sumTitle = sm.on ? ("켜진 전략식만 합산" + (sm.basisText ? " — 기준별: " + sm.basisText : "") + (sm.mixed ? " (비율 기준이 섞여 있음)" : "")) : "켜진 전략식이 없어 합계 0%";
       html += `<section class="fs-slot" data-fsslotsec="${slot}">` +
         `<div class="fs-slot-h">` +
           `<span class="fs-slot-badge ${badgeCls[slot] || "ex"}">${esc(labelOf(slot))}</span>` +
@@ -626,9 +724,11 @@ const FourSlotUI = (function(){
           `<span class="fs-slot-desc">${esc((META.descriptions || {})[slot] || "")}</span>` +
           `<span class="grow"></span>` +
           `<span class="fs-slot-cnt" title="켜진 전략식 / 전체 전략식">켜짐 ${enabledCnt} / 전체 ${rules.length}</span>` +
+          `<span class="fs-sum${sm.over ? " over" : ""}" data-fssum="${slot}" title="${esc(sumTitle)}">${esc(sumTxt)}</span>` +
           `<button type="button" class="btn ghost xs" data-fsadd="${slot}" title="${esc(labelOf(slot))} 슬롯에 전략식 카드를 추가합니다">+ 전략식 추가</button>` +
         `</div>` +
         `<div class="fs-slot-body">` +
+          (sm.over ? `<div class="fs-sum-warn" data-fssumwarn="${slot}" role="alert">⚠ 켜진 전략식의 식별 비율 합계가 ${esc(sm.sum)}%로 100%를 넘습니다 — 100% 이하로 맞춰 주세요.</div>` : "") +
           (enabledCnt === 0
             ? `<div class="fs-order-none" data-fsempty="${slot}"><b>${esc(EMPTY_TEXT)}</b><span>${rules.length ? "켜진 전략식이 없습니다 — 전부 꺼짐" : "이 슬롯에 전략식이 없습니다"}</span></div>`
             : "") +
@@ -662,7 +762,7 @@ const FourSlotUI = (function(){
         if (isBuy(slot)){
           if (basis && basis !== "budget") add(`매수 '${nm}': 비율 기준은 예산(budget) 고정입니다 (입력 '${basis}').`);
         } else if (!(META.ratio_bases || []).includes(basis)){
-          add(`${labelOf(slot)} '${nm}': 비율 기준은 남은 잔량(remaining_qty) 또는 최초 매수 수량(initial_qty) 중 하나여야 합니다.`);
+          add(`${labelOf(slot)} '${nm}': 비율 기준은 남은 잔량 기준 또는 최초 매수 수량 기준 중 하나여야 합니다.`);
         }
         if (!Array.isArray(r.rows) || !r.rows.length)
           add(`${labelOf(slot)} '${nm}': 조건식이 비어 있습니다 — [조건식] 탭에서 조건을 추가하거나 이 전략식을 삭제해 주세요.`);
@@ -733,6 +833,10 @@ const FourSlotUI = (function(){
     const st = cur(); if (!st) return;
     const slots = slotsOf(st);
     const before = slots[slot].length;
+    const target = (slots[slot] || []).find(r => r.id === rid);
+    const nm = (target && target.name) || rid;
+    /* #1398 ⑤ 카드 삭제 전 확인 — 취소하면 아무것도 바꾸지 않는다 */
+    if (typeof window.confirm === "function" && !window.confirm(`「${labelOf(slot)}」 슬롯의 전략식 「${nm}」(${rid})을(를) 삭제할까요?\n아직 저장 전입니다 — [4슬롯 저장]을 눌러야 실제로 삭제됩니다.`)) return;
     slots[slot] = slots[slot].filter(r => r.id !== rid);
     if (slots[slot].length === before) return;
     commit(slots); render(); paintErr([]);
@@ -816,6 +920,7 @@ const FourSlotUI = (function(){
         await seReloadMeta();
       }
       if (!SE.list.some(x => x.id === SE.sel)) SE.sel = (SE.list[0] || {}).id || "";
+      delete state.dirty[st.id];
       render(); paintErr([]);
       setMsg("저장 완료 · " + new Date().toLocaleTimeString("ko-KR"));
       toast((r && r.message) || "4슬롯을 저장했습니다.");
@@ -839,6 +944,7 @@ const FourSlotUI = (function(){
         SE.sel = SE.list.some(x => x.id === SE.sel) ? SE.sel : ((SE.list[0] || {}).id || "");
       }
       state.adding = "";
+      state.dirty = {};
       render(); paintErr([]);
       setMsg("저장된 값으로 다시 불러왔습니다.");
     } catch(e){ toast(String((e && e.message) || e), true); }

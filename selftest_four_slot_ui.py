@@ -109,10 +109,19 @@ def t1_상수_메타():
           and meta["max_rules_per_slot"] == rs.MAX_RULES_PER_SLOT
           and meta["ratio_bases"] == list(rs.RATIO_BASES)
           and meta["exit_priority"] == list(rs.EXIT_SLOT_PRIORITY))
-    check("매수 비율 기준은 예산(budget) 고정 · 매도계열은 initial_qty/remaining_qty 두 선택지",
-          meta["ratio_basis_labels"]["budget"] == "예산 기준 (budget)"
-          and meta["ratio_basis_labels"]["remaining_qty"] == "남은 잔량 기준 (remaining_qty)"
-          and meta["ratio_basis_labels"]["initial_qty"] == "최초 매수 수량 기준 (initial_qty)")
+    check("매수 비율 기준은 예산 고정 · 매도계열은 initial_qty/remaining_qty 두 선택지",
+          meta["ratio_basis_labels"]["budget"] == "예산 기준"
+          and meta["ratio_basis_labels"]["remaining_qty"] == "남은 잔량 기준"
+          and meta["ratio_basis_labels"]["initial_qty"] == "최초 매수 수량 기준")
+    # #1398 화면 정비 — 화면에 보이는 라벨은 전부 우리말 (영문 키는 스키마 값으로만)
+    import re as _re
+    _lbls = list(meta["ratio_basis_labels"].values()) + list(meta["order_type_labels"].values()) + [meta["run_once_label"]]
+    check("화면 라벨 우리말 — 비율 기준·주문유형·1회 실행 라벨에 영문 키(budget·once_per_day·limit 등) 없음",
+          all(_re.search(r"[A-Za-z]", s) is None for s in _lbls), str(_lbls))
+    check("비율 합계 경고 기준 100% · 실제 주문 미연결 안내 문구(rule_slots·rule_conditions·후속)",
+          meta["ratio_sum_warn_pct"] == 100.0
+          and "실제 주문" in meta["order_engine_notice"] and "rule_conditions" in meta["order_engine_notice"]
+          and "후속" in meta["order_engine_notice"] and meta["order_engine_notice_short"] == "아직 실제 주문에 쓰이지 않음")
     # #917 금지: 시황 태그 4종 UI 는 우기 사원 몫 — 이 모듈의 어떤 문자열에도 없어야 한다
     blob = json.dumps(meta, ensure_ascii=False) + fs.tab_button_html() + fs.tab_body_html() + fs.ui_css() + fs.ui_js()
     bad = [k for k in fs.FORBIDDEN_THEME_TAG_KEYS if k in blob]
@@ -132,10 +141,21 @@ def t2_슬롯_뷰():
           and v["slots"]["buy"]["enabled_count"] == 2 and v["slots"]["buy"]["empty"] is False
           and v["slots"]["buy"]["order_status"] == "")
     tp = v["slots"]["take_profit"]["rules"][0]
-    check("카드별 필수 필드 — ratio_pct 50 · ratio_basis initial_qty · once_per_day(run_once) False",
+    check("카드별 필수 필드 — ratio_pct 50 · ratio_basis initial_qty · once_per_day(run_once) False · 라벨 '최초 매수 수량 기준'",
           tp["ratio_pct"] == 50.0 and tp["ratio_basis"] == "initial_qty"
-          and tp["ratio_basis_label"] == "최초 매수 수량 기준 (initial_qty)"
+          and tp["ratio_basis_label"] == "최초 매수 수량 기준"
           and tp["run_once"] is False and tp["once_per_day"] is False)
+    check("슬롯별 비율 합계(켜진 카드 기준) — buy 80% · take_profit 50% · 빈 슬롯 0%",
+          v["slots"]["buy"]["ratio_sum"] == 80.0 and v["slots"]["buy"]["ratio_sum_over"] is False
+          and v["slots"]["take_profit"]["ratio_sum"] == 50.0
+          and v["slots"]["stop_loss"]["ratio_sum"] == 0.0 and v["slots"]["stop_loss"]["ratio_sum_over"] is False)
+    over = copy.deepcopy(card)
+    over["rule_slots"]["buy"][1]["ratio_pct"] = 70
+    over["rule_slots"]["buy"].append({"id": "buy_3", "name": "꺼진 카드", "enabled": False, "ratio_pct": 50,
+                                      "rows": [row("change_pct", op=">=", value=2)]})
+    ov = fs.strategy_slot_view(over)
+    check("비율 합계 100% 초과 경고 — 켜진 카드만 합산(50+70=120, 꺼진 50 제외) · ratio_sum_over True",
+          ov["slots"]["buy"]["ratio_sum"] == 120.0 and ov["slots"]["buy"]["ratio_sum_over"] is True)
     check("빈 슬롯 stop_loss·exit → empty True · order_status '주문 없음'",
           v["slots"]["stop_loss"]["empty"] is True and v["slots"]["stop_loss"]["order_status"] == "주문 없음"
           and v["slots"]["exit"]["empty"] is True and v["slots"]["exit"]["order_status"] == "주문 없음")
@@ -283,9 +303,25 @@ def t4_화면조각():
     check("본문 안내 — 「주문 없음」 문구 노출", "주문 없음" in body)
     check("CSS — fs-slot·fs-card·fs-order-none·fs-addform 스타일 정의",
           all(k in css for k in (".fs-slot{", ".fs-card{", ".fs-order-none{", ".fs-addform{", ".fs-ratio ")))
-    check("JS — 슬롯 4종 라벨·식별 비율·비율 기준·1회 실행(once_per_day)·삭제·토글 렌더 코드",
-          all(k in js for k in ("식별 비율", "비율 기준", "1회 실행 (once_per_day)", "data-fsratio", "data-fsbasis",
-                                "data-fsonce", "data-fsdel", "data-fsenabled", "data-fsaddok", "주문 없음")))
+    check("JS — 슬롯 4종 라벨·식별 비율·비율 기준·1회 실행(하루 한 번)·삭제·토글 렌더 코드",
+          all(k in js for k in ("식별 비율", "비율 기준", "run_once_label", "data-fsratio", "data-fsbasis",
+                                "data-fsonce", "data-fsdel", "data-fsenabled", "data-fsaddok", "주문 없음"))
+          and "1회 실행 (하루 한 번)" in js)
+    check("JS — 화면에 영문 비율 기준 라벨 없음(예산 기준·남은 잔량 기준·최초 매수 수량 기준)",
+          "예산 기준 (budget)" not in js and "(remaining_qty)" not in js and "(initial_qty)" not in js
+          and "(limit)" not in js and "(market)" not in js)
+    check("JS·본문 — 실제 주문 미연결 안내(아직 실제 주문에 쓰이지 않음 · rule_conditions · 후속 작업)",
+          "아직 실제 주문에 쓰이지 않음" in body and "rule_conditions" in body and "후속" in body
+          and "order_engine_notice" in js and "fs-notice" in css)
+    check("JS — 비율 합계 표시 + 100% 초과 경고(data-fssum · fs-sum-warn · 100% 초과)",
+          "data-fssum" in js and "fs-sum-warn" in js and "100% 초과" in js and "비율 합계" in js
+          and ".fs-sum.over" in css and "ratio_sum_warn_pct" in js)
+    check("JS — 카드 삭제 전 확인(window.confirm) · 저장 안 됨 표시(fsDirty · isDirty · 저장 안 됨)",
+          "window.confirm(" in js and "삭제할까요" in js
+          and "function isDirty" in js and 'id="fsDirty"' in body and "저장 안 됨" in body
+          and "state.dirty[st.id] = true" in js)
+    check("CSS — 모바일 600px 이하 버튼 터치 44px(min-height:44px) · 줄바꿈(flex-wrap) 규칙",
+          "@media (max-width:600px)" in css and "min-height:44px" in css and "flex-wrap:wrap" in css)
     check("JS — 슬롯별 기본 조건 키(매수 change_pct · 익절/손절 pnl_pct · 청산 time_window) · eztp json 조건 제외",
           '"default_condition_key"' in js and '"change_pct"' in js and '"pnl_pct"' in js and '"time_window"' in js
           and any(c["key"] == "eztp" for c in fs._simple_catalog()) is False)
@@ -602,12 +638,18 @@ def t7_실화면():
                 cond: (c.querySelector('.fs-cond') || {}).textContent || '',
                 emptyLeft: !!document.querySelector('#fsSlots [data-fsempty="take_profit"]'),
                 msg: (document.getElementById('fsMsg') || {}).textContent || '',
+                dirty: !(document.getElementById('fsDirty') || {}).hidden,
+                sum: ((document.querySelector('#fsSlots [data-fssum="take_profit"]') || {}).textContent || ''),
+                notice: (document.getElementById('fsNotice') || {}).textContent || '',
             } : null;
         })()""")
         check("실화면 — 추가 폼으로 익절 카드 생성: 이름·식별 비율 50·비율 기준 initial_qty·1회 실행 꺼짐",
               s1 and s1["name"] == "실화면 익절 50%" and s1["ratio"] == "50"
               and s1["basis"] == "initial_qty" and s1["once"] is False
               and "평단 대비" in s1["cond"] and "7%" in s1["cond"] and s1["emptyLeft"] is False, str(s1)[:240])
+        check("실화면 — 추가 후 저장 안 됨 배지 표시 · 익절 비율 합계 50% · 실제 주문 미연결 안내 보임",
+              s1 and s1["dirty"] is True and "50%" in s1["sum"]
+              and "아직 실제 주문에 쓰이지 않음" in s1["notice"] and "rule_conditions" in s1["notice"], str(s1)[:240])
         # 토글 꺼짐 → 주문 없음 다시 표시
         pg.uncheck('#fsSlots [data-fscard="take_profit_01"] [data-fsenabled]')
         pg.wait_for_function("!!document.querySelector('#fsSlots [data-fsempty=\"take_profit\"]')", timeout=5000)
@@ -637,12 +679,15 @@ def t7_실화면():
                     rcBuy: (((rc.buy || {}).rows) || []).length, rcSell: (((rc.sell || {}).rows) || []).length,
                     msg: (document.getElementById('fsMsg') || {}).textContent || '',
                     errHidden: (document.getElementById('fsErr') || {}).hidden,
+                    dirtyHidden: (document.getElementById('fsDirty') || {}).hidden,
                     errs: (window.__errs || []).length};
         })()""")
         check("실화면 — [4슬롯 저장] → /api/settings 저장 완료 · 비율 30 · 기준 initial_qty · 1회 실행 꺼짐 유지",
               s3["ratio"] == 30 and s3["basis"] == "initial_qty" and s3["once"] is False
               and s3["name"] == "실화면 익절 50%" and s3["key"] == "pnl_pct"
               and "저장 완료" in s3["msg"] and s3["errHidden"] is True, str(s3)[:240])
+        check("실화면 — 저장 후 저장 안 됨 배지 숨김(dirty 해제)",
+              s3.get("dirtyHidden") is True, str(s3.get("dirtyHidden")))
         check("실화면 — 저장 뒤에도 기존 buy/sell 조건식(rule_conditions) 행 수 그대로",
               s3["rcBuy"] >= 1 and s3["rcSell"] >= 1)
         fdoc = json.load(open(os.path.join(run_dir, "watchlist.json"), encoding="utf-8"))
@@ -652,6 +697,24 @@ def t7_실화면():
               ftp["ratio_pct"] == 30 and ftp["ratio_basis"] == "initial_qty" and ftp["run_once"] is False)
         check("실화면 — 페이지 JS 오류 0 · 스크린샷 저장",
               not errors and s3["errs"] == 0 and os.path.isfile(SHOT), f"errors={errors[:2]} shot={os.path.isfile(SHOT)}")
+        # #1398 — 390px 모바일 실측: 가로 넘침 없음 · 버튼 터치 44px 이상 · 4슬롯 탭 버튼 44px 이상
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.5)
+        m390 = pg.evaluate("""(() => {
+            const body = document.getElementById('fsTabBody');
+            const btns = [...body.querySelectorAll('button')].filter(b => b.offsetWidth || b.offsetHeight)
+                .map(b => Math.round(b.getBoundingClientRect().height));
+            const tab = document.querySelector('#seTabs .se-tab[data-setab="slots"]');
+            const over = [...body.querySelectorAll('*')].filter(e => e.scrollWidth > e.clientWidth + 1
+                && e.clientWidth > 0 && getComputedStyle(e).overflowX === 'visible').length;
+            return {docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth,
+                    bodySw: body.scrollWidth, bodyCw: body.clientWidth, over,
+                    minBtnH: btns.length ? Math.min(...btns) : 0,
+                    tabH: tab ? Math.round(tab.getBoundingClientRect().height) : 0};
+        })()""")
+        check("실화면 390px — 가로 넘침 없음 · 본문 버튼 터치 44px 이상 · 4슬롯 탭 버튼 44px 이상",
+              m390["docSw"] <= m390["docCw"] and m390["bodySw"] <= m390["bodyCw"] and m390["over"] == 0
+              and m390["minBtnH"] >= 44 and m390["tabH"] >= 44, str(m390))
     finally:
         try:
             browser.close()

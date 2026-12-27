@@ -10571,7 +10571,7 @@ __FOUR_SLOT_UI_BODY__
   </section>
   <section class="panel" id="stratPanel">
     <div class="panel-head">
-      <h2>자금 · 호가 · 재매수 · 멀티 설정 <span class="sub">전체 일괄 설정 + 그룹 탭별 매수/매도 설정</span></h2>
+      <h2>자금 · 호가 · 재매수 · 멀티 설정 <span class="sub">전체 일괄 설정 + 그룹 탭별 매수/매도 설정 · 맨 위 시황 태그(읽기 전용)</span></h2>
       <span class="grow"></span>
       <button class="btn ghost xs" id="btnExportCfg" title="전략 설정을 파일로 백업">전략 백업</button>
       <button class="btn ghost xs" id="btnImportCfg" title="백업해 둔 전략 설정 불러오기">전략 불러오기</button>
@@ -11899,7 +11899,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .mkt-tags-box{border:1px solid #2c3a4b;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#111820;min-width:0}
 .mkt-tags-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .mkt-tags-title{font-size:13px;color:#eef4fb}
-.mkt-tags-head .sub{font-size:11px;color:#7f93a8}
+.mkt-tags-head .sub{font-size:11px;color:#7f93a8;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.4;min-width:0}
 .mkt-tags-head .grow{flex:1 1 auto}
 .mkt-tags-meta{font-size:11px;color:#8ea0b4;overflow-wrap:anywhere}
 .mkt-tags-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
@@ -11913,7 +11913,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .mkt-tag-meta{margin-top:2px;font-size:10px;line-height:1.35;color:#6f7885;overflow-wrap:anywhere}
 .mkt-tags-empty{grid-column:1/-1;font-size:12px;color:#7f93a8;padding:4px 2px}
 @media (max-width:1100px){.mkt-tags-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:520px){.mkt-tags-grid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:520px){.mkt-tags-grid{grid-template-columns:minmax(0,1fr)}.mkt-tags-head{gap:4px 8px}.mkt-tags-title{font-size:13.5px}.mkt-tags-meta{font-size:11.5px}#stratPanel>.panel-head .sub{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}}
 </style>
 
 <script>
