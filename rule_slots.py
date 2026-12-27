@@ -1361,6 +1361,212 @@ class ExecutionGuard:
         return str(key) in self._done
 
 
+# ------------------------------------------------------------------ 4슬롯 엔진 연결 (#1697 · 부이 사원 #1656)
+# 봇 매매 루프(kis_bot.py)가 4슬롯 카드(rule_slots)를 실제로 평가·주문할 때 쓰는 순수 헬퍼.
+# 주문·파일 IO 없음 — 봇이 만든 값만 받고 결과를 돌려준다.
+#: 매수 주문을 건너뛴 사유 코드 → 설명
+BUY_SKIP_LABELS = {
+    "already_executed_today": "run_once 규칙 — 같은 날 같은 (종목·전략·매수식·보유 사이클) 이미 실행됨",
+    "zero_amount": "비율 계산 주문 금액 0원",
+    "zero_qty": "주문 금액이 1주 가격보다 작아 수량 0주",
+}
+#: 보유 사이클(position_id) 접두사 — `pos-{YYYYMMDD}-{code}-{seq}`
+POSITION_ID_PREFIX = "pos"
+
+
+def make_position_id(trade_date, code, seq):
+    """보유 사이클(position_id) 발급 — `pos-{YYYYMMDD}-{code}-{seq}` (seq 는 1 이상 정수).
+
+    보유 사이클 = 진입 1회 → 전량 매도까지. 부분 매도·재시작에는 같은 값, 전량 매도 뒤 재매수에는 새 값.
+    """
+    td = re.sub(r"[^0-9]", "", str(trade_date or ""))
+    if not _TD_RE.match(td):
+        raise ValueError("trade_date 는 YYYYMMDD 8자리여야 합니다.")
+    c = re.sub(r"[^0-9A-Za-z_]+", "_", str(code or "")).strip("_")
+    if not c:
+        raise ValueError("code 가 필요합니다.")
+    n = _int_or_none(seq)
+    if n is None or n < 1:
+        raise ValueError("seq 는 1 이상의 정수여야 합니다.")
+    return f"{POSITION_ID_PREFIX}-{td}-{c}-{n}"
+
+
+def position_id_of(position):
+    """보유 dict 에서 보유 사이클(position_id)을 꺼낸다 — 없으면 None."""
+    if not isinstance(position, dict):
+        return None
+    return _norm_position_id(position.get("position_id"))
+
+
+def position_id_seq(position_id):
+    """make_position_id 로 만든 id 의 seq(마지막 `-숫자`) — 형식이 다르면 None."""
+    pid = _norm_position_id(position_id)
+    if not pid:
+        return None
+    m = re.search(r"-([0-9]+)$", pid)
+    return int(m.group(1)) if m else None
+
+
+def slot_rules_tfs(slots, slots_to_use=SLOTS, enabled_only=True):
+    """4슬롯 전략식들이 쓰는 봉 주기(tf) 집합 — 봇이 필요한 분봉만 읽기 위해."""
+    sl = normalize_strategy_slots(slots, strict=False)
+    out = set()
+    for slot in (slots_to_use or SLOTS):
+        if slot not in SLOTS:
+            continue
+        for rule in sl[slot]:
+            if enabled_only and not rule["enabled"]:
+                continue
+            try:
+                out |= set(rule_engine.rows_tfs(rule.get("rows") or []))
+            except Exception:
+                continue
+    return out
+
+
+def eval_slot_rule(rule, series, idx, pos=None, mtf=None):
+    """전략식 1개를 rule_engine.eval_rows 로 평가한다 — 식의 rows + expr 그대로."""
+    if not isinstance(rule, dict):
+        return {"ok": False, "items": []}
+    return rule_engine.eval_rows(rule.get("rows") or [], series, idx, pos=pos,
+                                 expr=rule.get("expr") or "", mtf=mtf)
+
+
+def resolve_buy_orders(slots, budget, triggered=None, *, trade_date=None, code=None,
+                       strategy_id=None, guard=None, position_id=None, price=None,
+                       remaining_budget=None):
+    """매수 슬롯(buy)에서 발동한 식의 주문 금액·수량을 확정한다 (#1697).
+
+    · 순서: buy 슬롯 안 priority 오름차순(enabled_slot_rules 와 같은 정렬).
+    · 금액: resolve_buy_amount(budget, rule.ratio_pct, 남은 예산) — 합계는 예산 이하다.
+    · 수량: price(1주 가격)를 주면 qty = floor(amount / price) — 0주면 zero_qty 로 스킵한다.
+    · 중복 차단: run_once=True 인 식이 같은 날 같은 (종목·전략·buy·식·보유 사이클)로 이미 기록됐으면
+      already_executed_today(execution_key).
+    · guard(ExecutionGuard) 를 주면 **실제로 내보낼 주문의 exec_key 만** 기록한다(주문 시도 전 기록).
+    · position_id(보유 사이클 — 부이 사원 #1656): 진입 시 새 보유 사이클 id 를 넘기면 exec_key 끝에
+      `:pos:{position_id}` 가 붙는다. None·빈 문자열이면 기존 형식 그대로(하위 호환).
+    · trade_date·code·strategy_id 가 모두 있어야 guard·position_id 를 쓸 수 있고,
+      guard 가 없어도 순서·비율·예산 클램프는 그대로 동작한다(순수 함수).
+    반환: {"orders": [{slot:"buy", rule_id, name, ratio_pct, ratio_basis, order_type, run_once,
+                       amount, [qty], exec_key}],
+           "skipped": [{slot, rule_id, name, reason, detail}],
+           "total_amount", "remaining_budget", "budget", "position_id"}
+    """
+    budget_all = max(0, int(round(float(budget or 0))))
+    left = budget_all if remaining_budget is None else max(0, int(round(float(remaining_budget or 0))))
+    ids_given = all(v not in (None, "") for v in (trade_date, code, strategy_id))
+    if guard is not None and not isinstance(guard, ExecutionGuard):
+        raise ValueError("guard 는 ExecutionGuard 인스턴스여야 합니다 (직렬화 상태는 ExecutionGuard.from_dict 로 복원).")
+    if guard is not None and not ids_given:
+        raise ValueError("guard(1회 실행 가드)를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
+    pid = _norm_position_id(position_id)
+    if pid is not None and not ids_given:
+        raise ValueError("position_id 를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
+
+    allow = None
+    if triggered is not None:
+        allow = set()
+        for t in triggered:
+            if isinstance(t, dict):
+                slot = str(t.get("slot") or "buy")
+                if slot != "buy":
+                    continue
+                rid = t.get("id") if t.get("id") is not None else t.get("rule_id")
+                allow.add(str(rid if rid is not None else ""))
+            elif isinstance(t, (list, tuple)) and len(t) == 2 and str(t[0]) == "buy":
+                allow.add(str(t[1]))
+            elif isinstance(t, (str, bytes)):
+                allow.add(str(t))
+
+    sl = normalize_strategy_slots(slots, strict=False)
+    px = None
+    if price is not None:
+        px = int(round(float(price or 0)))
+    orders, skipped = [], []
+
+    def _skip(rule, reason):
+        skipped.append({"slot": "buy", "rule_id": rule["id"], "name": rule["name"], "reason": reason,
+                        "detail": BUY_SKIP_LABELS.get(reason, reason)})
+
+    for rule in sl["buy"]:
+        if not rule["enabled"]:
+            continue
+        rid = rule["id"]
+        if allow is not None and rid not in allow:
+            continue
+        exec_k = None
+        if ids_given:
+            exec_k = execution_key(trade_date, code, strategy_id, "buy", rid, pid)
+            if guard is not None and rule.get("run_once", True) and guard.is_done(exec_k):
+                _skip(rule, "already_executed_today")
+                skipped[-1]["detail"] += f" ({exec_k})"
+                continue
+        amount = resolve_buy_amount(budget_all, rule["ratio_pct"], left)
+        if amount <= 0:
+            _skip(rule, "zero_amount")
+            continue
+        item = {"slot": "buy", "rule_id": rid, "name": rule["name"],
+                "ratio_pct": rule["ratio_pct"], "ratio_basis": rule["ratio_basis"],
+                "order_type": rule["order_type"], "run_once": rule["run_once"],
+                "amount": amount, "exec_key": exec_k}
+        if px is not None:
+            qty = int(amount // px) if px > 0 else 0
+            if qty <= 0:
+                _skip(rule, "zero_qty")
+                continue
+            item["qty"] = qty
+            item["amount"] = qty * px
+        orders.append(item)
+        left -= item["amount"]
+        if guard is not None and rule.get("run_once", True):
+            guard.mark(exec_k)
+
+    return {"orders": orders, "skipped": skipped,
+            "total_amount": sum(o["amount"] for o in orders),
+            "remaining_budget": left, "budget": budget_all, "position_id": pid}
+
+
+def exit_keys_of_position(guard, position_id):
+    """ExecutionGuard 에서 그 보유 사이클(`:pos:{position_id}`)의 매도계열 키만 골라낸다 (#1697).
+
+    매도계열 가드 키 3종만 본다 — exit_order_key(`…:cycle:cid:pos:pid:slot:rule`),
+    exit_cycle_key(`…:cycle:cid:pos:pid`), 매도 슬롯 execution_key(`…:slot:rule:pos:pid`).
+    매수(buy) execution_key 는 포함하지 않는다. position_id 가 None 이면 [] (하위 호환 — 전역 키를 건드리지 않음).
+    """
+    if not isinstance(guard, ExecutionGuard):
+        raise ValueError("guard 는 ExecutionGuard 인스턴스여야 합니다.")
+    pid = _norm_position_id(position_id)
+    if pid is None:
+        return []
+    suffix = ":pos:" + _exec_part(pid, "position_id")
+    out = []
+    for k in guard.keys():
+        # exit_cycle_key · 매도 execution_key 는 `…:pos:{pid}` 로 끝나고,
+        # exit_order_key 는 `…:pos:{pid}:{slot}:{rule_id}` 로 이어진다.
+        if not (k.endswith(suffix) or (suffix + ":") in k):
+            continue
+        parts = k.split(":")
+        if len(parts) == 9 and parts[5] == "pos" and parts[7] in EXIT_SLOTS:
+            out.append(k)                                   # exit_order_key
+        elif len(parts) == 7 and parts[5] == "pos" and (parts[3] == "cycle" or parts[3] in EXIT_SLOTS):
+            out.append(k)                                   # exit_cycle_key · 매도 execution_key
+    return out
+
+
+def release_position_exits(guard, position_id):
+    """그 보유 사이클(`:pos:{position_id}`)의 매도계열 가드 키를 모두 푼다 (#1697 · #1566 ④).
+
+    부분 체결로 매도 주문이 정리됐는데 잔량이 남았을 때 남은 수량을 같은 규칙으로 다시 매도할 수 있게 한다.
+    보유 사이클이 같으면(부분 매도·재시작) 같은 position_id 로만 푼다 — 다른 사이클·매수 키는 그대로.
+    반환: 지운 키 목록.
+    """
+    released = []
+    for k in exit_keys_of_position(guard, position_id):
+        if guard.unmark(k):
+            released.append(k)
+    return released
+
+
 # ------------------------------------------------------------------ 시황 계층 (#498 ⑤ · #513 · #514 · #518)
 # 공통 사실(1회 수집·공유)과 트레이더별 해석을 두 층으로 나눈다.
 #   market_facts         : observed_at · source · index · flows · turnover · vi · news
