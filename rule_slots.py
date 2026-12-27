@@ -393,10 +393,16 @@ def normalize_slot_rule(raw, slot, index=0, strict=True, used_ids=None):
         ot = DEFAULT_ORDER_TYPE[slot]
 
     # --- 조건 블록
+    # #1711~#1714: 표시만(display_only) 카드 — 값이 null·미확인인 학습 프리셋의 원문 설명 카드.
+    #   조건 행을 지어내지 않는다(빈 rows 허용) · 꺼짐(enabled=False) 고정 — 자동 주문 대상 아님.
+    display_only = _bool(raw.get("display_only", False), False)
+    if display_only:
+        enabled = False
+    note = str(raw.get("note") or "").strip()[:240]
     blk = _block_of(raw)
     rows = blk.get("rows") if isinstance(blk, dict) else None
     expr = str((blk.get("expr") if isinstance(blk, dict) else "") or "").strip()
-    if strict and not (isinstance(rows, list) and len(rows) > 0):
+    if strict and not display_only and not (isinstance(rows, list) and len(rows) > 0):
         raise ValueError(f"{_label(slot)} '{name}': 조건식이 비어 있습니다 — 조건 행을 1개 이상 넣어 주세요.")
     cond = _normalize_condition_block(blk, slot, name, strict=strict)
 
@@ -413,6 +419,10 @@ def normalize_slot_rule(raw, slot, index=0, strict=True, used_ids=None):
     }
     if cond.get("expr"):
         out["expr"] = cond["expr"]
+    if display_only:
+        out["display_only"] = True
+    if note:
+        out["note"] = note
     return out
 
 

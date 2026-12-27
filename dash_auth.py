@@ -102,8 +102,8 @@ VIEWER_GET_ALLOW = {
     "/api/symbol_search", "/api/rules", "/api/collect_status", "/api/ws_status",
     "/api/auth/status", "/api/watchlist", "/api/nightly_status",
 }
-VIEWER_POST_ALLOW = {"/api/strategy_backtest", "/api/rule_scan", "/api/auth/logout", "/api/auth/login",
-                     "/api/auth/activity"}
+VIEWER_POST_ALLOW = {"/api/strategy_backtest", "/api/rule_scan", "/api/strategy_examples",
+                     "/api/auth/logout", "/api/auth/login", "/api/auth/activity"}
 
 
 def _now_iso():
