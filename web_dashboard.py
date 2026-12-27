@@ -11883,6 +11883,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-mk-key{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;color:#8b929b;white-space:nowrap}
 .ce-mk-key b{font-weight:700}
 .ce-mk-key .k-buy{color:#f1f5f9}.ce-mk-key .k-tp{color:#ef4444}.ce-mk-key .k-sl{color:#5c9dff}
+/* #1898 ③: 1440급 화면에서 위 미리보기│줄 설정 칸이 A·B·C 세 줄을 통째로 보이게 상단 높이를 확보하고, 타점 차트가 C 아래를 덮지 않도록 차트 최소 높이를 낮춘다 */
+@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){
+  .ce-ezright-top{min-height:340px}
+  .ce-ezright .ce-chart-box{min-height:clamp(180px,25vh,360px)}
+}
 /* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여(스택) 각 칸은 최소 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤(#6635) · 차트 최소 높이는 268px */
 @media (max-width:1400px){
   #page-strategy{overflow-y:auto}
@@ -11905,7 +11910,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 @media (max-width:900px){
   .ce-3col{grid-template-columns:minmax(0,1fr);flex:0 0 auto;overflow:visible}
   .ce-col{border-right:0;border-bottom:1px solid var(--line)}
-  .ce-list-col,.ce-cat-col{max-height:360px}
+  /* #1898 ②: 모바일은 고정 높이·칸 내부 스크롤을 풀어 조건 목록('단타' 그룹)·지표 목록·조건식 카드(A~F)가 잘리지 않고 세로로 흐르게 */
+  .ce-list-col,.ce-cat-col{max-height:none;overflow:visible}
+  .ce-ez-list,.ce-cat{flex:0 0 auto;overflow:visible}
+  .ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}
+  .ce-ez3-foot{position:static}
   .ce-detail-col{overflow:visible}
   .ce-ezhead{flex-wrap:wrap}
   .ce-ezhead .ce-name-in{min-width:0;flex:1 1 100%}
@@ -18425,6 +18434,15 @@ function paintStrategyPickInfo(st){
   const txt = strategyPickSummary(st);
   el.textContent = txt; el.title = txt;
 }
+/* #1898 ①: 편집할 전략이 0개면 복사·이름·삭제 버튼을 비활성 — 전략이 다시 생기면 원래 안내로 복원 */
+function paintStratCrudEnabled(enabled){
+  ["btnStratCopy", "btnStratRename", "btnStratDelete"].forEach(id => {
+    const b = $(id); if (!b) return;
+    if (!b.dataset.title0) b.dataset.title0 = b.title || "";
+    b.disabled = !enabled;
+    b.title = enabled ? b.dataset.title0 : "편집할 전략이 없습니다 — 전략이 0개입니다";
+  });
+}
 function strategyPickOrdered(){
   const list = (state && state.strategies) || [];
   const gorder = stratGroups().map(g => g.id);
@@ -18436,8 +18454,16 @@ function strategyPickOrdered(){
 function renderStrategyPicker(){
   const sel = $("stratPick"); if (!sel) return null;
   const ordered = strategyPickOrdered();
-  if (!ordered.length){ sel.innerHTML = `<option value="">전략 없음</option>`; sel.disabled = true; return null; }
+  if (!ordered.length){
+    sel.innerHTML = `<option value="">전략 없음</option>`; sel.disabled = true;
+    /* #1898 ①: 전략 0개 — 상단 요약(익절·손절·트레일 등)을 비우고 복사·이름·삭제 버튼을 비활성 */
+    RULE.strategyId = "";
+    paintStrategyPickInfo(null);
+    paintStratCrudEnabled(false);
+    return null;
+  }
   sel.disabled = false;
+  paintStratCrudEnabled(true);
   if (!ordered.some(st => st.id === RULE.strategyId)) RULE.strategyId = ordered[0].id;
   const sig = ordered.map(st => `${st.id}|${strategyPickLabel(st)}`).join("\n");
   if (RULE.pickSig !== sig){
@@ -23780,10 +23806,15 @@ function cePaintChrome(){
   if (nmIn && document.activeElement !== nmIn) nmIn.value = st ? (st.name || "") : "";
   const vt = $("ceVerTag");
   if (vt){
-    const h = SE.history || []; const ts = h.length ? String(h[0].ts || "") : ""; const v = h.length + 1;
-    const m = ts.match(/^\d{4}-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/);
-    const when = m ? `${("0" + m[1]).slice(-2)}-${("0" + m[2]).slice(-2)} ${("0" + m[3]).slice(-2)}:${m[4]}` : "";
-    vt.textContent = when ? `v${v} · ${when} 만듦` : (ts ? `v${v} · ${ts}` : `v${v} · 만듦`);
+    /* #1898 ①: 편집할 전략이 없으면 'v8 · … 만듦' 버전 표기를 숨긴다 */
+    if (!st){ vt.hidden = true; vt.textContent = ""; }
+    else {
+      vt.hidden = false;
+      const h = SE.history || []; const ts = h.length ? String(h[0].ts || "") : ""; const v = h.length + 1;
+      const m = ts.match(/^\d{4}-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/);
+      const when = m ? `${("0" + m[1]).slice(-2)}-${("0" + m[2]).slice(-2)} ${("0" + m[3]).slice(-2)}:${m[4]}` : "";
+      vt.textContent = when ? `v${v} · ${when} 만듦` : (ts ? `v${v} · ${ts}` : `v${v} · 만듦`);
+    }
   }
   // 하단 메시지 #ceMsg — 매수/매도를 말하는 메시지는 지금 보는 면(side)과 함께 기록·표시한다 (#6928 매수 화면에 '매도 조건 …'이 남지 않게)
   const msgEl = $("ceMsg");

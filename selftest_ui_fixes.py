@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-UI 버그 3종 수정 검증 (#1710 · #1716 · #1719 · #1726 · #1748)
+UI 버그 3종 수정 검증 (#1710 · #1716 · #1719 · #1726 · #1748) + PR #68 부이 #1898 실검수 3건 (#1898 ① 0개 요약/버전표기/버튼 비활성 · ② 390px 고정높이 해제 · ③ 1440px 타점 차트·줄 설정 C 비겹침)
 ================================================================================
   [1] 정적 검사 — 최소 1개 삭제 차단 제거 · 0개 허용 백엔드 · 2줄 카드 CSS · 컴팩트 조건식 CSS ·
-      3열 연동 스크롤 함수 · 좌측 레일 그룹/조건 이름변경·삭제 버튼 · 지표 목록 폭/좁은 화면 스택
+      3열 연동 스크롤 함수 · 좌측 레일 그룹/조건 이름변경·삭제 버튼 · 지표 목록 폭/좁은 화면 스택 · #1898 CSS/JS
   [2] 백엔드 단위 — normalize_groups([]) · save_config(전략 0개 → 자동매매 안전 정지·기본값 재생성 방지·복원)
   [3] Playwright 실화면 — 조건식 A·B·C 컴팩트 · 값 표시 · 3열 선택 연동 스크롤 · 좌측 레일 버튼 동작 ·
-      0개까지 삭제 후 '조건 없음' · 카드 버튼 2줄(겹침 0) · 1440/390 잘림 0
+      0개까지 삭제 후 '조건 없음' · 카드 버튼 2줄(겹침 0) · 1440/390 잘림 0 · #1898 ① 0개 요약/버전/버튼 · ② 390px 흐름 · ③ 1440px 차트·C 비겹침
 
 실행:  python selftest_ui_fixes.py
 """
@@ -97,6 +97,16 @@ def t1_static():
           and "max-width:158px" in src and ">그리고</option>" in src, "")
     check("#1710 안전 정지는 기존 strategy_enabled 게이트만 사용(별도 kis_bot 신규 게이트 없음)",
           "strategy_auto_off" in src and '_st_out["strategy_enabled"] = False' in src, "")
+    check("#1898 실검수 3건 CSS/JS — 0개 요약·버전표기 숨김·버튼 비활성 / 900px 이하 고정높이 해제 / 1440급 상단높이 확보",
+          "function paintStratCrudEnabled(enabled){" in src and "paintStrategyPickInfo(null);" in src
+          and "if (!st){ vt.hidden = true; vt.textContent = \"\"; }" in src
+          and ".ce-list-col,.ce-cat-col{max-height:none;overflow:visible}" in src
+          and ".ce-ez-list,.ce-cat{flex:0 0 auto;overflow:visible}" in src
+          and ".ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}" in src
+          and ".ce-ez3-foot{position:static}" in src
+          and "@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){" in src
+          and ".ce-ezright-top{min-height:340px}" in src
+          and ".ce-ezright .ce-chart-box{min-height:clamp(180px,25vh,360px)}" in src, "")
 
 
 # ---------------------------------------------------------------- [2] 백엔드 단위
@@ -304,6 +314,33 @@ def t3_playwright():
               and "≤ -5%" in comp["txts"][0] and comp["valIn"] and str(comp["val"]) == "-5",
               str(comp["vals"]) + " | " + str(comp["txts"][0]) + f" | val={comp['val']} in={comp['valIn']}")
 
+        # --- #1898 ③: 1440px 타점 차트와 '줄 설정' C 겹침 해소 — A·B·C 세 줄이 통째로 보이고 차트가 C 아래를 덮지 않는다
+        c_chart = pg.evaluate("""(() => {
+            const setCol = document.querySelector('.ce-ez3-set');
+            const prevCol = document.querySelector('.ce-ez3-prev');
+            const chart = document.getElementById('ceChartWrap').getBoundingClientRect();
+            const boxm = document.getElementById('ceChartBox').getBoundingClientRect();
+            const sr = setCol.getBoundingClientRect(), pr = prevCol.getBoundingClientRect();
+            const sRows = [...document.querySelectorAll('#ceDetail > .ce-setrow')];
+            const pRows = [...document.querySelectorAll('#ceSentence > .ce-prev-block')];
+            const cS = sRows[2] ? sRows[2].getBoundingClientRect() : null;
+            const cP = pRows[2] ? pRows[2].getBoundingClientRect() : null;
+            const fits = (el, col) => !!el && el.top >= col.top - 1 && el.bottom <= col.bottom + 1;
+            return {nS: sRows.length, nP: pRows.length,
+                    setColBottom: Math.round(sr.bottom), prevColBottom: Math.round(pr.bottom),
+                    chartTop: Math.round(chart.top), chartBoxH: Math.round(boxm.height),
+                    cSet: cS ? [Math.round(cS.top), Math.round(cS.bottom)] : null,
+                    cPrev: cP ? [Math.round(cP.top), Math.round(cP.bottom)] : null,
+                    setCVisible: fits(cS, sr), prevCVisible: fits(cP, pr),
+                    noOverlap: sr.bottom <= chart.top + 0.5 && pr.bottom <= chart.top + 0.5
+                               && (cS ? cS.bottom <= chart.top + 0.5 : false)
+                               && (cP ? cP.bottom <= chart.top + 0.5 : false)};
+        })()""")
+        check("#1898 ③ 1440px — 타점 차트가 '줄 설정' C 아래를 덮지 않는다(A·B·C 세 줄 통째로 보임 · 차트는 그 아래 · 차트 높이 유지)",
+              c_chart["nS"] >= 3 and c_chart["nP"] >= 3 and c_chart["setCVisible"] and c_chart["prevCVisible"]
+              and c_chart["noOverlap"] and c_chart["chartBoxH"] >= 180,
+              str(c_chart)[:260])
+
         # --- 지표 목록 칸 폭 (1440) — 안내·항목 잘림 0
         cat = pg.evaluate("""(() => {
             const col = document.querySelector('.ce-cat-col');
@@ -387,6 +424,42 @@ def t3_playwright():
               and l390["cols"][1]["t"] >= l390["cols"][0]["b"] - 2 and l390["cols"][2]["t"] >= l390["cols"][1]["b"] - 2
               and not l390["searchClipped"] and l390["clip"] == 0 and max(l390["rowH"]) <= 170,
               str({**l390, "cols": l390["cols"]})[:300])
+
+        # --- #1898 ②: 390px 모바일 — 고정 높이 해제로 조건 목록('단타' 그룹)·지표 목록·조건식 카드(A~F)가 잘리지 않고 세로로 흐른다
+        l390b = pg.evaluate("""(() => {
+            const cols = {
+                list: document.getElementById('ceCondListCol'),
+                cat: document.querySelector('.ce-cat-col'),
+                cond: document.querySelector('.ce-ez3-cond'),
+                prev: document.querySelector('.ce-ez3-prev'),
+                set: document.querySelector('.ce-ez3-set'),
+            };
+            const out = {};
+            Object.entries(cols).forEach(([k, el]) => {
+                const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+                out[k] = {t: Math.round(r.top), b: Math.round(r.bottom), sh: el.scrollHeight, ch: el.clientHeight,
+                          mh: cs.maxHeight, ov: cs.overflowY};
+            });
+            const listEl = document.getElementById('ceEzCondList');
+            const listColBottom = cols.list.getBoundingClientRect().bottom;
+            const cards = [...listEl.querySelectorAll('.ce-tabcard')].map(c => Math.round(c.getBoundingClientRect().bottom));
+            const condBottom = cols.cond.getBoundingClientRect().bottom;
+            const rows = [...document.querySelectorAll('#ceList > .ce-row')].map(e => Math.round(e.getBoundingClientRect().bottom));
+            const catEl = document.getElementById('ceCatalog');
+            return {out, listSh: listEl.scrollHeight, listCh: listEl.clientHeight,
+                    cardsN: cards.length, cardsMaxBottom: cards.length ? Math.max(...cards) : 0, listColBottom: Math.round(listColBottom),
+                    rowsN: rows.length, rowsMaxBottom: rows.length ? Math.max(...rows) : 0, condBottom: Math.round(condBottom),
+                    catSh: catEl.scrollHeight, catCh: catEl.clientHeight,
+                    docH: document.documentElement.scrollHeight};
+        })()""")
+        check("#1898 ② 390px — 조건 목록·지표 목록·조건식 칸 고정 높이 해제(max-height none · overflow visible · 내부 스크롤 없음) · '단타' 그룹 카드와 A~F 여섯 줄 모두 잘리지 않고 세로로 흐름",
+              all(v["mh"] == "none" and v["ov"] == "visible" and v["sh"] <= v["ch"] + 2 for v in l390b["out"].values())
+              and l390b["listSh"] <= l390b["listCh"] + 2 and l390b["catSh"] <= l390b["catCh"] + 2
+              and l390b["cardsN"] == 2 and l390b["cardsMaxBottom"] <= l390b["listColBottom"] + 1
+              and l390b["rowsN"] == 6 and l390b["rowsMaxBottom"] <= l390b["condBottom"] + 1
+              and l390b["out"]["list"]["b"] <= l390b["out"]["cat"]["t"] + 2
+              and l390b["out"]["cat"]["b"] <= l390b["out"]["cond"]["t"] + 2,
+              str(l390b)[:400])
 
         # --- 카드 버튼 2줄(겹침 0) — 1440 · 390
         pg.set_viewport_size({"width": 1440, "height": 1000})
@@ -519,6 +592,23 @@ def t3_playwright():
               and doc_zero.get("strategies_initialized") is True,
               f"doc_en={(doc_zero.get('settings') or {}).get('strategy_enabled')}")
 
+        # --- #1898 ①: 전략 0개('조건 없음') — 상단 요약·'v8 만듦' 표기 숨김 · 복사·이름·삭제 버튼 비활성
+        zero_ui = pg.evaluate("""(() => ({
+            pickDisabled: !!document.getElementById('stratPick').disabled,
+            pickInfo: (document.getElementById('stratPickInfo') || {}).textContent || '',
+            verHidden: !!document.getElementById('ceVerTag').hidden,
+            verText: (document.getElementById('ceVerTag') || {}).textContent || '',
+            copyDis: !!document.getElementById('btnStratCopy').disabled,
+            nameDis: !!document.getElementById('btnStratRename').disabled,
+            delDis: !!document.getElementById('btnStratDelete').disabled,
+            newDis: !!document.getElementById('btnStratNew').disabled,
+        }))()""")
+        check("#1898 ① 전략 0개('조건 없음') — 상단 '익절 +7% …' 요약 비움 · 'v8 만듦' 숨김 · 복사·이름·삭제 비활성(+ 새 전략은 유지)",
+              zero_ui["pickDisabled"] and zero_ui["pickInfo"] == ""
+              and zero_ui["verHidden"] and zero_ui["verText"] == ""
+              and zero_ui["copyDis"] and zero_ui["nameDis"] and zero_ui["delDis"]
+              and not zero_ui["newDis"], str(zero_ui)[:240])
+
         # 새로고침해도 되살아나지 않고 '조건 없음' 유지 + 메인 전략판도 '조건 없음'
         pg.evaluate("refresh()")
         time.sleep(1.0)
@@ -566,6 +656,22 @@ def t3_playwright():
               and (doc_back.get("settings") or {}).get("strategy_enabled") is True
               and not (doc_back.get("settings") or {}).get("strategy_auto_off"),
               f"st={st_r} n={len(doc_back.get('strategies') or [])} en={(doc_back.get('settings') or {}).get('strategy_enabled')}")
+
+        # --- #1898 ① 복원 후: 상단 요약·버튼 원상 복구
+        pg.evaluate("refresh()")
+        time.sleep(1.2)
+        back_ui = pg.evaluate("""(() => ({
+            pickDisabled: !!document.getElementById('stratPick').disabled,
+            nOpts: [...document.getElementById('stratPick').options].filter(o => o.value).length,
+            pickInfo: (document.getElementById('stratPickInfo') || {}).textContent || '',
+            copyDis: !!document.getElementById('btnStratCopy').disabled,
+            nameDis: !!document.getElementById('btnStratRename').disabled,
+            delDis: !!document.getElementById('btnStratDelete').disabled,
+        }))()""")
+        check("#1898 ① 전략 복원 후 — 상단 요약 다시 표시 · 복사·이름·삭제 버튼 다시 활성",
+              (not back_ui["pickDisabled"]) and back_ui["nOpts"] == len(seeded_back)
+              and bool(back_ui["pickInfo"]) and (not back_ui["copyDis"]) and (not back_ui["nameDis"]) and (not back_ui["delDis"]),
+              str(back_ui)[:240])
 
         check("Playwright 실화면 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
