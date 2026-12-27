@@ -19,11 +19,14 @@ Policy
     /api/auth/logout, /api/watchlist, /api/strategy_backtest, /api/rule_scan,
     /api/strategy_examples (read-only cached-bar simulation — no orders),
     /api/control (action matrix), /api/settings (without ``allow_real_nxt``).
+* 서울 병행 모드(``OTAKU_SERVER_MODE=1``)의 원격 admin 에 한해
+  POST /api/collect_data, /api/tier_scan, /api/nxt_eval, /api/nightly_run,
+  /api/nightly_stop 5개만 허용한다(모드 미설정/0 · viewer · 미인증은 계속 차단).
 * Explicitly blocked for ALL remote callers (viewer and admin):
     POST /api/tunnel/start, /api/tunnel/stop
     POST /api/strategies/import, /api/watchlist/import
-    POST /api/nightly_run, /api/nightly_stop
-    POST /api/collect_data, /api/tier_scan, /api/nxt_eval
+    POST /api/nightly_run, /api/nightly_stop          (OTAKU_SERVER_MODE=1 원격 admin 예외)
+    POST /api/collect_data, /api/tier_scan, /api/nxt_eval  (OTAKU_SERVER_MODE=1 원격 admin 예외)
     POST /api/shutdown, /api/manual_order
     POST/PUT/PATCH/DELETE /api/keys*  (GET /api/keys status-only allowed)
     /api/auth/password
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -156,6 +160,32 @@ REMOTE_BLOCKED_POST_ENDPOINTS = {
     "/api/shutdown": "remote_shutdown_blocked",
 }
 
+#: 서울 병행 모드(OTAKU_SERVER_MODE=1) + 원격 admin 한정으로 여는 수집·스캔·NXT 평가·야간 백업 5개.
+#: 터널·가져오기·종료(REMOTE_BLOCKED_POST_ENDPOINTS 의 다른 코드)는 모드와 무관하게 계속 차단하며,
+#: OTAKU_SERVER_MODE 미설정/0 이거나 viewer·미인증 원격 요청이면 아래에서 그대로 remote_backend_task_blocked 로 막는다.
+REMOTE_SERVER_ADMIN_POST_ENDPOINTS = frozenset(
+    {
+        "/api/collect_data",
+        "/api/tier_scan",
+        "/api/nxt_eval",
+        "/api/nightly_run",
+        "/api/nightly_stop",
+    }
+)
+
+#: 서울 병행 모드 환경변수 이름 — server_lock.ENV_SERVER_MODE 와 같다.
+ENV_SERVER_MODE = "OTAKU_SERVER_MODE"
+_SERVER_MODE_TRUTHY = ("1", "true", "yes", "on", "y")
+
+
+def server_mode_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
+    """OTAKU_SERVER_MODE 가 명시 참(1/true/yes/on/y)일 때만 True (server_lock.server_mode 와 같은 해석)."""
+    e = os.environ if env is None else env
+    raw = e.get(ENV_SERVER_MODE)
+    if raw is None:
+        return False
+    return str(raw).strip().lower() in _SERVER_MODE_TRUTHY
+
 #: POST /api/control actions allowed from a remote admin session.
 REMOTE_CONTROL_ALLOWED_ACTIONS = frozenset(
     {
@@ -215,6 +245,7 @@ REASON_REMOTE_CONTROL_ALLOWED = "remote_control_allowed"
 REASON_REMOTE_SETTINGS_ALLOWED = "remote_settings_allowed"
 REASON_REMOTE_POST_ALLOWED = "remote_post_allowed"
 REASON_REMOTE_PAPER_KEYS_ALLOWED = "remote_paper_keys_allowed"
+REASON_REMOTE_BACKEND_TASK_ALLOWED = "remote_backend_task_allowed"
 
 REASON_REMOTE_AUTH_REQUIRED = "remote_auth_required"
 REASON_REMOTE_ADMIN_ONLY = "remote_admin_only"
@@ -242,6 +273,7 @@ _REASON_TEXT_KO = {
     REASON_REMOTE_SETTINGS_ALLOWED: "실전 NXT 허용 플래그를 포함하지 않은 설정 변경입니다.",
     REASON_REMOTE_POST_ALLOWED: "외부 접속 admin 허용 쓰기 엔드포인트입니다.",
     REASON_REMOTE_PAPER_KEYS_ALLOWED: "외부 접속 admin 의 모의투자(paper) 계좌 관리만 허용합니다.",
+    REASON_REMOTE_BACKEND_TASK_ALLOWED: "서울 병행 모드(OTAKU_SERVER_MODE=1)의 외부 접속 admin 수집·스캔·평가·야간 백업 실행입니다.",
     REASON_REMOTE_AUTH_REQUIRED: "외부 접속은 로그인과 역할 확인이 필요합니다.",
     REASON_REMOTE_ADMIN_ONLY: "외부 접속에서 이 역할에는 허용되지 않는 엔드포인트입니다.",
     REASON_MANUAL_ORDER_BLOCKED: "외부 접속에서는 수동 주문이 모든 모드에서 차단됩니다.",
@@ -615,6 +647,15 @@ def check_remote_access(
 
     if m == "POST" and p in REMOTE_BLOCKED_POST_ENDPOINTS:
         code = REMOTE_BLOCKED_POST_ENDPOINTS[p]
+        # 서울 병행 모드(OTAKU_SERVER_MODE=1) + 원격 admin 한정 예외 — 수집·스캔·NXT 평가·야간 백업 5개만 허용.
+        # 셧다운·터널·가져오기(다른 코드)는 이 조건에 들지 않아 모드와 무관하게 계속 차단되고,
+        # 모드 미설정/0 · viewer · 미인증 원격 요청은 아래 _block 으로 그대로 차단된다.
+        if (code == REASON_BACKEND_TASK_BLOCKED and r == "admin"
+                and p in REMOTE_SERVER_ADMIN_POST_ENDPOINTS and server_mode_enabled()):
+            return _allow(
+                REASON_REMOTE_BACKEND_TASK_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"server_mode": True},
+            )
         extra: dict[str, Any] = {}
         if code == REASON_IMPORT_BLOCKED:
             setting_path = find_key_path(payload, REAL_NXT_SETTING_KEY)
@@ -760,11 +801,14 @@ __all__ = [
     "REMOTE_ADMIN_GET_ALLOWLIST",
     "REMOTE_ADMIN_POST_ALLOWLIST",
     "REMOTE_BLOCKED_POST_ENDPOINTS",
+    "REMOTE_SERVER_ADMIN_POST_ENDPOINTS",
     "REMOTE_CONTROL_ALLOWED_ACTIONS",
     "REMOTE_CONTROL_BLOCKED_ACTIONS",
     "REMOTE_KEYS_PAPER_ACTIONS",
     "KEYS_RESPONSE_REDACT_FIELDS",
     "is_paper_keys_management",
+    "ENV_SERVER_MODE",
+    "server_mode_enabled",
     "GuardDecision",
     "RemoteAccessDenied",
     "check_remote_access",

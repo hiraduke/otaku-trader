@@ -2487,12 +2487,108 @@ def t21_서버모드_실전잠금(run_dir):
             st, rfin, _ = rreq("/api/keys", cookie=ack)
             reals = ((rfin.get("accounts") or {}).get("real") or {}).get("accounts") or []
             check("실계좌 차단 시도 후에도 실계좌 계좌 목록 0개 — 저장되지 않음", len(reals) == 0, str(len(reals)))
+
+            # 3-c) 서울 서버 모드(OTAKU_SERVER_MODE=1) 원격 admin — 수집·스캔·NXT 평가·야간 백업 5개 API 만 허용 (대표님 #2413 · #2417)
+            st, r_ne, _ = rreq("/api/nxt_eval", {"action": "status"}, cookie=ack)
+            check("서버 모드 원격 admin POST /api/nxt_eval — 200 허용(remote_blocked 아님)",
+                  st == 200 and r_ne.get("ok") is True and r_ne.get("remote_blocked") is not True,
+                  f"http={st} {str(r_ne)[:100]}")
+            st, r_ts, _ = rreq("/api/tier_scan", {"sources": {"tr": [], "change": [], "popular": [], "daily": []}}, cookie=ack)
+            check("서버 모드 원격 admin POST /api/tier_scan — 200 허용(remote_blocked 아님)",
+                  st == 200 and r_ts.get("ok") is True and r_ts.get("remote_blocked") is not True,
+                  f"http={st} {str(r_ts)[:100]}")
+            st, r_cd, _ = rreq("/api/collect_data", {"scope": "watchlist"}, cookie=ack)
+            check("서버 모드 원격 admin POST /api/collect_data — 200 허용(remote_blocked 아님)",
+                  st == 200 and r_cd.get("remote_blocked") is not True, f"http={st} {str(r_cd)[:100]}")
+            st, r_nr, _ = rreq("/api/nightly_run", {"wait_timeout": 0}, cookie=ack)
+            check("서버 모드 원격 admin POST /api/nightly_run — 200 허용(remote_blocked 아님)",
+                  st == 200 and r_nr.get("remote_blocked") is not True, f"http={st} {str(r_nr)[:100]}")
+            st, r_ns, _ = rreq("/api/nightly_stop", {}, cookie=ack)
+            check("서버 모드 원격 admin POST /api/nightly_stop — 200 허용(remote_blocked 아님)",
+                  st == 200 and r_ns.get("remote_blocked") is not True, f"http={st} {str(r_ns)[:100]}")
+
+            # 3-d) 서울 서버 모드 원격 viewer — 같은 5개 API 는 계속 403 차단
+            viewer_pw = "LockPaperViewer-7799"
+            st_vp, r_vp = lreq("/api/auth/password", {"role": "viewer", "password": viewer_pw})
+            stl_v, rl_v, hl_v = rreq("/api/auth/login", {"visitor_name": "서버원격조회", "password": viewer_pw})
+            vck = (hl_v.get("Set-Cookie") or "").split(";")[0].strip()
+            v_bad = []
+            for _ep, _bd in (("/api/collect_data", {"scope": "watchlist"}), ("/api/tier_scan", {}),
+                             ("/api/nxt_eval", {"action": "status"}), ("/api/nightly_run", {}),
+                             ("/api/nightly_stop", {})):
+                st, r_v, _ = rreq(_ep, _bd, cookie=vck)
+                if st != 403:
+                    v_bad.append((_ep, st))
+            check("서버 모드 원격 viewer — 수집·스캔 5개 API 전부 403 차단",
+                  st_vp == 200 and stl_v == 200 and rl_v.get("role") == "viewer" and not v_bad,
+                  f"viewer={stl_v} {str(v_bad)[:120]}")
     finally:
         proc.terminate()
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+    # 3-e) 원격 가드 단위 회귀 — OTAKU_SERVER_MODE=1 + 원격 admin 5개 API 허용 · 미설정/0 · viewer · 실전/셧다운/터널 차단 유지
+    import remote_guard as _rgd
+    task_eps = ("/api/collect_data", "/api/tier_scan", "/api/nxt_eval", "/api/nightly_run", "/api/nightly_stop")
+    _saved_osm = os.environ.pop("OTAKU_SERVER_MODE", None)
+    try:
+        off = []
+        for ep in task_eps:
+            d = _rgd.check_remote_access("POST", ep, "admin", {}, is_remote=True)
+            if d.allowed or d.reason_code != "remote_backend_task_blocked":
+                off.append((ep, d.allowed, d.reason_code))
+        check("원격 가드 — OTAKU_SERVER_MODE 미설정 원격 admin 5개 API 전부 remote_backend_task_blocked 차단",
+              not off, str(off)[:160])
+        os.environ["OTAKU_SERVER_MODE"] = "0"
+        off0 = []
+        for ep in task_eps:
+            d = _rgd.check_remote_access("POST", ep, "admin", {}, is_remote=True)
+            if d.allowed or d.reason_code != "remote_backend_task_blocked":
+                off0.append((ep, d.allowed, d.reason_code))
+        check("원격 가드 — OTAKU_SERVER_MODE=0 원격 admin 5개 API 전부 remote_backend_task_blocked 차단",
+              not off0, str(off0)[:160])
+        os.environ["OTAKU_SERVER_MODE"] = "1"
+        allow_bad = []
+        for ep in task_eps:
+            d = _rgd.check_remote_access("POST", ep, "admin", {}, is_remote=True)
+            if (not d.allowed or d.reason_code != "remote_backend_task_allowed"
+                    or d.audit.get("server_mode") is not True):
+                allow_bad.append((ep, d.allowed, d.reason_code))
+        check("원격 가드 — OTAKU_SERVER_MODE=1 + 원격 admin 5개 API 전부 허용(remote_backend_task_allowed)",
+              not allow_bad, str(allow_bad)[:160])
+        v_bad_g = [ep for ep in task_eps
+                   if _rgd.check_remote_access("POST", ep, "viewer", {}, is_remote=True).allowed]
+        check("원격 가드 — OTAKU_SERVER_MODE=1 + 원격 viewer 5개 API 전부 차단",
+              not v_bad_g, str(v_bad_g)[:120])
+        still = [
+            ("POST", "/api/shutdown", {}, "remote_shutdown_blocked"),
+            ("POST", "/api/tunnel/start", {}, "remote_tunnel_control_blocked"),
+            ("POST", "/api/tunnel/stop", {}, "remote_tunnel_control_blocked"),
+            ("POST", "/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}}, "remote_allow_real_nxt_blocked"),
+            ("POST", "/api/control", {"action": "start_real", "confirm_real": True}, "remote_control_action_blocked"),
+            ("POST", "/api/control", {"action": "once", "mode": "real"}, "remote_control_once_real_blocked"),
+            ("POST", "/api/control", {"action": "resume"}, "remote_control_action_blocked"),
+            ("POST", "/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1}, "remote_manual_order_blocked"),
+            ("POST", "/api/keys", {"action": "save_account",
+                                   "account": {"kind": "real", "label": "실전", "app_key": "KIS_REAL_APP_KEY",
+                                               "app_secret": "KIS_REAL_APP_SECRET", "account": "50123456-01"}},
+             "remote_keys_write_blocked"),
+            ("POST", "/api/auth/password", {"role": "admin", "password": "x"}, "remote_password_change_blocked"),
+        ]
+        leaked = []
+        for _m, _p, _b, _want in still:
+            d = _rgd.check_remote_access(_m, _p, "admin", _b, is_remote=True)
+            if d.allowed or d.reason_code != _want:
+                leaked.append((_p, d.allowed, d.reason_code))
+        check("원격 가드 — OTAKU_SERVER_MODE=1 + 원격 admin 이어도 실전·KIS_REAL_* 키·allow_real_nxt·셧다운·터널·수동주문·비밀번호 변경 차단 유지",
+              not leaked, str(leaked)[:200])
+    finally:
+        if _saved_osm is None:
+            os.environ.pop("OTAKU_SERVER_MODE", None)
+        else:
+            os.environ["OTAKU_SERVER_MODE"] = _saved_osm
 
     # 4) 코드 수준 방어 — BotRunner.start('real') 자체가 잠금 env 에서 거부
     keys = ("OTAKU_SERVER_MODE", "OTAKU_LIVE_TRADING_ENABLED", "LIVE_TRADING_ENABLED")

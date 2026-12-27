@@ -954,6 +954,83 @@ def t_remote_guard(run_dir):
     check("원격 viewer POST /api/keys 모의 계좌 저장 — 차단 유지",
           _rg.check_remote_access("POST", "/api/keys", "viewer", pap_ok[0], is_remote=True).allowed is False, "")
 
+    # --- 서울 병행 모드(OTAKU_SERVER_MODE=1) + 원격 admin 한정 — 수집·스캔·NXT 평가·야간 백업 5개 API(대표님 #2413 · #2417)
+    task_eps = ("/api/collect_data", "/api/tier_scan", "/api/nxt_eval", "/api/nightly_run", "/api/nightly_stop")
+    _saved_osm = os.environ.pop("OTAKU_SERVER_MODE", None)
+    try:
+        off = []
+        for ep in task_eps:
+            d = _rg.check_remote_access("POST", ep, "admin", {}, is_remote=True)
+            if d.allowed or d.reason_code != "remote_backend_task_blocked":
+                off.append((ep, d.allowed, d.reason_code))
+        check("OTAKU_SERVER_MODE 미설정 — 원격 admin 수집·스캔 5개 API 전부 remote_backend_task_blocked 차단",
+              not off, str(off)[:160])
+        os.environ["OTAKU_SERVER_MODE"] = "0"
+        off0 = []
+        for ep in task_eps:
+            d = _rg.check_remote_access("POST", ep, "admin", {}, is_remote=True)
+            if d.allowed or d.reason_code != "remote_backend_task_blocked":
+                off0.append((ep, d.allowed, d.reason_code))
+        check("OTAKU_SERVER_MODE=0 — 원격 admin 수집·스캔 5개 API 전부 remote_backend_task_blocked 차단",
+              not off0, str(off0)[:160])
+
+        os.environ["OTAKU_SERVER_MODE"] = "1"
+        allow_bad = []
+        for ep in task_eps:
+            d = _rg.check_remote_access("POST", ep, "admin", {}, is_remote=True)
+            if (not d.allowed or d.reason_code != "remote_backend_task_allowed"
+                    or d.audit.get("server_mode") is not True):
+                allow_bad.append((ep, d.allowed, d.reason_code))
+        check("OTAKU_SERVER_MODE=1 + 원격 admin — 수집·스캔·NXT 평가·야간 백업 5개 API 전부 허용(remote_backend_task_allowed)",
+              not allow_bad, str(allow_bad)[:160])
+        view_bad = [(ep, _rg.check_remote_access("POST", ep, "viewer", {}, is_remote=True).reason_code)
+                    for ep in task_eps
+                    if _rg.check_remote_access("POST", ep, "viewer", {}, is_remote=True).allowed
+                    or _rg.check_remote_access("POST", ep, "viewer", {}, is_remote=True).reason_code != "remote_backend_task_blocked"]
+        check("OTAKU_SERVER_MODE=1 + 원격 viewer — 5개 API 전부 remote_backend_task_blocked 차단 유지",
+              not view_bad, str(view_bad)[:120])
+        anon_bad = [ep for ep in task_eps
+                    if _rg.check_remote_access("POST", ep, None, {}, is_remote=True).reason_code != "remote_auth_required"]
+        check("OTAKU_SERVER_MODE=1 + 미인증 원격 — 5개 API 전부 remote_auth_required 차단",
+              not anon_bad, str(anon_bad)[:120])
+        get_bad = [ep for ep in task_eps
+                   if _rg.check_remote_access("GET", ep, "admin", None, is_remote=True).allowed]
+        check("OTAKU_SERVER_MODE=1 원격 admin 이어도 GET 5개 경로는 허용 목록 밖이라 차단 유지",
+              not get_bad, str(get_bad)[:120])
+
+        still = [
+            ("POST", "/api/shutdown", {}, "remote_shutdown_blocked"),
+            ("POST", "/api/tunnel/start", {}, "remote_tunnel_control_blocked"),
+            ("POST", "/api/tunnel/stop", {}, "remote_tunnel_control_blocked"),
+            ("POST", "/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}},
+             "remote_allow_real_nxt_blocked"),
+            ("POST", "/api/control", {"action": "start_real", "confirm_real": True}, "remote_control_action_blocked"),
+            ("POST", "/api/control", {"action": "once", "mode": "real", "confirm_real": True},
+             "remote_control_once_real_blocked"),
+            ("POST", "/api/control", {"action": "resume"}, "remote_control_action_blocked"),
+            ("POST", "/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1},
+             "remote_manual_order_blocked"),
+            ("POST", "/api/keys", {"action": "save_account",
+                                   "account": {"kind": "real", "label": "실전", "app_key": "KIS_REAL_APP_KEY",
+                                               "app_secret": "KIS_REAL_APP_SECRET", "account": "50123456-01"}},
+             "remote_keys_write_blocked"),
+            ("POST", "/api/strategies/import",
+             {"data": {"settings": {"nxt": {"allow_real_nxt": True}}}}, "remote_import_blocked"),
+            ("POST", "/api/auth/password", {"role": "admin", "password": "x"}, "remote_password_change_blocked"),
+        ]
+        leaked2 = []
+        for _m, _p, _b, _want in still:
+            d = _rg.check_remote_access(_m, _p, "admin", _b, is_remote=True)
+            if d.allowed or d.reason_code != _want:
+                leaked2.append((_p, d.allowed, d.reason_code))
+        check("OTAKU_SERVER_MODE=1 + 원격 admin 이어도 실전·KIS_REAL_* 키·allow_real_nxt·셧다운·터널·수동주문·비밀번호 변경은 차단 유지",
+              not leaked2, str(leaked2)[:200])
+    finally:
+        if _saved_osm is None:
+            os.environ.pop("OTAKU_SERVER_MODE", None)
+        else:
+            os.environ["OTAKU_SERVER_MODE"] = _saved_osm
+
 
 def t_dash_auth_fail_closed():
     print("\n[7-3] v2.0.5 PR F — dash_auth import 실패 시 fail-closed (하위 프로세스)")
