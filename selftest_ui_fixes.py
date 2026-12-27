@@ -440,7 +440,8 @@ def t3_playwright():
         time.sleep(0.45)
         pg.fill("#ceGrRenInp", "단타매매")
         pg.click("#mOk")
-        pg.wait_for_function("(stratGroups().find(g => g.id === 'scalp') || {}).label === '단타매매'", timeout=10000)
+        pg.wait_for_function("(stratGroups().find(g => g.id === 'scalp') || {}).label === '단타매매' && !document.getElementById('mask').classList.contains('on')", timeout=10000)
+        pg.wait_for_function("(document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] b') || {}).innerText === '단타매매'", timeout=10000)
         g_ren = pg.evaluate("({lbl: (document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] b') || {}).innerText, groups: stratGroups()})")
         check("#1748 ① 그룹 '이름 변경' 버튼 → 모달 입력 → 저장 · 레일 카드 제목 '단타매매'",
               g_ren["lbl"] == "단타매매" and any(g["label"] == "단타매매" for g in g_ren["groups"]), str(g_ren)[:160])
@@ -449,7 +450,8 @@ def t3_playwright():
         time.sleep(0.45)
         pg.fill("#ceRenInp", "단타 v2 새이름")
         pg.click("#mOk")
-        pg.wait_for_function("(SE.list.find(x => x.id === 'scalp_v2') || {}).name === '단타 v2 새이름'", timeout=10000)
+        pg.wait_for_function("(SE.list.find(x => x.id === 'scalp_v2') || {}).name === '단타 v2 새이름' && !document.getElementById('mask').classList.contains('on')", timeout=10000)
+        pg.wait_for_function("[...document.querySelectorAll('#ceEzCondList .ce-cname')].some(e => e.innerText === '단타 v2 새이름')", timeout=10000)
         c_ren = pg.evaluate("({name: (SE.list.find(x => x.id === 'scalp_v2') || {}).name, rail: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText)})")
         check("#1748 ② 조건 '수정' 버튼 → 모달 입력 → 저장 · 레일 조건 이름 변경",
               c_ren["name"] == "단타 v2 새이름" and "단타 v2 새이름" in c_ren["rail"], str(c_ren)[:200])
