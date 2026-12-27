@@ -1,0 +1,708 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+UI 버그 3종 수정 검증 (#1710 · #1716 · #1719 · #1726 · #1748) + PR #68 부이 #1898 실검수 3건 (#1898 ① 0개 요약/버전표기/버튼 비활성 · ② 390px 고정높이 해제 · ③ 1440px 타점 차트·줄 설정 C 비겹침)
+================================================================================
+  [1] 정적 검사 — 최소 1개 삭제 차단 제거 · 0개 허용 백엔드 · 2줄 카드 CSS · 컴팩트 조건식 CSS ·
+      3열 연동 스크롤 함수 · 좌측 레일 그룹/조건 이름변경·삭제 버튼 · 지표 목록 폭/좁은 화면 스택 · #1898 CSS/JS
+  [2] 백엔드 단위 — normalize_groups([]) · save_config(전략 0개 → 자동매매 안전 정지·기본값 재생성 방지·복원)
+  [3] Playwright 실화면 — 조건식 A·B·C 컴팩트 · 값 표시 · 3열 선택 연동 스크롤 · 좌측 레일 버튼 동작 ·
+      0개까지 삭제 후 '조건 없음' · 카드 버튼 2줄(겹침 0) · 1440/390 잘림 0 · #1898 ① 0개 요약/버전/버튼 · ② 390px 흐름 · ③ 1440px 차트·C 비겹침
+
+실행:  python selftest_ui_fixes.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import sys
+import threading
+import time
+import types
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import web_dashboard as wd
+
+WORK = os.path.join(HERE, "_selftest_ui_fixes")
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("  PASS  " if ok else "  FAIL  ") + name + (f"  · {detail}" if detail else ""))
+    return ok
+
+
+def _seeded_strategies(doc):
+    return wd.strategies_from_doc(doc, wd.resolved_settings(doc))
+
+
+def _custom_scalp_sell(rows):
+    """#1719 대표님 캡처 재현용 — 단타 매도 규칙(A~F, 기존 조건 6줄)."""
+    out = []
+    for i, (key, op, val) in enumerate(rows):
+        out.append({"id": chr(65 + i), "on": True, "join": "AND", "key": key,
+                    "params": {"op": op, "value": val}})
+    return out
+
+
+# ---------------------------------------------------------------- [1] 정적 검사
+def t1_static():
+    print("\n[1] 정적 검사 — 삭제 가드 제거 · 0개 허용 · 2줄 카드 · 컴팩트 조건식 · 3열 연동 · 레일 버튼")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    fs = open(os.path.join(HERE, "four_slot_ui.py"), encoding="utf-8").read()
+    check("#1710·#1716 마지막 1개 삭제 차단 문구 전부 제거 (프런트·백엔드)",
+          all(x not in src for x in ("전략이 최소 1개는 있어야 합니다", "그룹은 최소 1개를 남겨야 합니다",
+                                     "그룹 탭은 최소 1개를 유지해야 합니다", "전략은 최소 1개 남아야 합니다",
+                                     "그룹은 최소 1개는 남깁니다", "전략 목록이 비어 있습니다",
+                                     "전략 그룹은 최소 1개가 필요합니다")), "")
+    check("#1710·#1716 그룹 0개 허용 백엔드 — normalize_groups([]) 빈 목록 · strategy_groups_from([]) = [] · save_config 0개 안전 정지",
+          "if not raw:\n        return [], []" in src
+          and "if isinstance(raw, list):\n        clean, errs = normalize_groups(raw)\n        if not errs:\n            return clean" in src
+          and 'if not merged:\n            # #1710·#1716' in src
+          and 'strategies_initialized' in src and '_st_out["strategy_enabled"] = False' in src, "")
+    check("#1710·#1716 '조건 없음' 안내 — 조건 목록·미리보기·편집·메인 전략판·4슬롯",
+          src.count("조건 없음") >= 8 and "<b>조건 없음</b>" in fs
+          and "function stratGroups(){" in src and 'hasOwnProperty.call(s, "strategy_groups")' in src
+          and "if (!groups.length) stratGroup = \"\";" in src, "")
+    check("#1710 ② 카드 버튼 겹침 수정 — 수정·복사·삭제는 제목 줄과 분리된 둘째 줄(sc-ctl-row) 상시 표시 · absolute overlay 제거",
+          '<div class="sc-ctl sc-ctl-row">' in src
+          and '.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important' in src
+          and '.strat-card .sc-ctl-row{display:flex!important}' in src
+          and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src, "")
+    check("#1719 조건식 카드 컴팩트화 + 값 표시 — 왼쪽 카드에 값 배지(ce-txt-val) · 줄 설정 입력칸 한 줄 컴팩트 · 높이 재계산 시 스크롤 위치 보존",
+          "function ceLegacyValueText(row){" in src and 'class="ce-txt-val"' in src
+          and ".ce-setrow.legacy .ce-grid{display:flex;flex-wrap:wrap;gap:3px 6px;align-items:center}" in src
+          and ".ce-setrow.legacy .ce-inline .sub{display:none}" in src
+          and "const keepTops = ceColScrollers().map(c => c.scrollTop);" in src, "")
+    check("#1726 3단 선택 연동 스크롤 — 어느 칸에서 선택해도 세 칸 모두 그 줄이 보이게 scrollIntoView + sel 강조",
+          "function ceRevealRowSelection(idx, center){" in src and 'el.scrollIntoView({block: center ? "center" : "nearest"})' in src
+          and "ceRevealRowSelection(idx, true);" in src and "ceSyncLock(500);" in src, "")
+    check("#1748 ①② 좌측 레일 그룹 카드 이름 변경·삭제 + 조건 줄 이름 변경·삭제 버튼 상시 노출 · 저장 연결",
+          all(k in src for k in ("data-ezgren=", "data-ezgrdel=", "data-ezcondren=", "data-ezconddel=",
+                                 "function ceRenameGroup(gid){", "function ceDeleteGroup(gid){",
+                                 "function ceRenameCondition(sid){", "function ceDeleteCondition(sid){",
+                                 ".ce-gbtn,.ce-cbtn{font-size:10.5px", ".ce-condacts{display:inline-flex")), "")
+    check("#1748 ③ 지표 목록 칸 폭 확대(300/280) + 900px 이하 3칸 세로 스택(가로 잘림 0) + 검색/항목 줄바꿈",
+          ".ce-3col{display:grid;grid-template-columns:300px 280px minmax(0,1fr)" in src
+          and "@media (max-width:900px){\n  .ce-3col{grid-template-columns:minmax(0,1fr)" in src
+          and ".ce-cat-btn{white-space:normal;overflow-wrap:anywhere}" in src
+          and "max-width:158px" in src and ">그리고</option>" in src, "")
+    check("#1710 안전 정지는 기존 strategy_enabled 게이트만 사용(별도 kis_bot 신규 게이트 없음)",
+          "strategy_auto_off" in src and '_st_out["strategy_enabled"] = False' in src, "")
+    check("#1898 실검수 3건 CSS/JS — 0개 요약·버전표기 숨김·버튼 비활성 / 900px 이하 고정높이 해제 / 1440급 상단높이 확보",
+          "function paintStratCrudEnabled(enabled){" in src and "paintStrategyPickInfo(null);" in src
+          and "if (!st){ vt.hidden = true; vt.textContent = \"\"; }" in src
+          and ".ce-list-col,.ce-cat-col{max-height:none;overflow:visible}" in src
+          and ".ce-ez-list,.ce-cat{flex:0 0 auto;overflow:visible}" in src
+          and ".ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}" in src
+          and ".ce-ez3-foot{position:static}" in src
+          and "@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){" in src
+          and ".ce-ezright .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
+          and "topHost.style.minHeight = Math.min(need, maxAllowed) + \"px\";" in src, "")
+
+
+# ---------------------------------------------------------------- [2] 백엔드 단위
+def t2_backend():
+    print("\n[2] 백엔드 단위 — 0개 삭제 허용 · 영속 · 안전 정지 · 기본값 재생성 방지 · 복원")
+    d = os.path.join(WORK, "unit")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    wl = os.path.join(d, "watchlist.json")
+    shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+    ex = json.load(open(wl, encoding="utf-8"))
+
+    check("normalize_groups([]) → ([], []) · normalize_groups(None) → 기본 그룹",
+          wd.normalize_groups([]) == ([], []) and wd.normalize_groups(None)[0] == wd.default_groups()
+          and wd.normalize_groups(None)[1] == [], "")
+    check("strategy_groups_from({'strategy_groups': []}) == [] (기본 그룹으로 되살리지 않음)",
+          wd.strategy_groups_from({"strategy_groups": []}) == []
+          and wd.strategy_groups_from({}) == wd.default_groups(), "")
+    errs0 = []
+    clean0, swing0 = wd.validate_strategies([], errs0)
+    check("validate_strategies([]) — 빈 목록 오류 없음(0개 허용)", clean0 == [] and errs0 == [], str(errs0))
+
+    seeded = _seeded_strategies(ex)
+    check("기본 시드 전략 준비 (스윙 확정돌파·단타 v2·스윙 매도 규칙 포함)",
+          {"swing_breakout", "scalp_v2", "swing_sell"} <= {x["id"] for x in seeded} and len(seeded) >= 3,
+          str([x["id"] for x in seeded]))
+
+    doc, errs = wd.save_config(wl, ex, {"strategy_groups": []}, [])
+    saved = json.load(open(wl, encoding="utf-8"))
+    stn = saved.get("settings") or {}
+    check("save_config(그룹 0·전략 0) — 오류 0 · 파일에 0개 저장 · strategy_enabled false · strategies_initialized true",
+          errs == [] and saved.get("strategies") == [] and stn.get("strategy_groups") == []
+          and stn.get("strategy_enabled") is False and stn.get("strategy_auto_off") is True
+          and saved.get("strategies_initialized") is True, f"errs={errs[:2]}")
+    again = _seeded_strategies(saved)
+    check("전략 0개로 저장한 문서를 다시 읽어도 기본 세트가 되살아나지 않음", again == [], str(again)[:80])
+
+    doc2, errs2 = wd.save_config(wl, saved, {"strategy_groups": [{"id": "swing", "label": "스윙"}]}, seeded)
+    saved2 = json.load(open(wl, encoding="utf-8"))
+    stn2 = saved2.get("settings") or {}
+    check("전략·그룹을 다시 넣으면 안전 정지 해제 — strategy_enabled true · strategy_auto_off 제거 · 원래 전략 수 복원",
+          errs2 == [] and len(saved2.get("strategies") or []) == len(seeded)
+          and stn2.get("strategy_enabled") is True and not stn2.get("strategy_auto_off"),
+          f"en={stn2.get('strategy_enabled')} n={len(saved2.get('strategies') or [])}")
+
+    # 그룹만 0개로 (전략은 그룹이 없어 함께 정리됨)
+    doc3, errs3 = wd.save_config(wl, saved2, {"strategy_groups": []}, [])
+    saved3 = json.load(open(wl, encoding="utf-8"))
+    check("그룹만 전체 삭제(0개) — 오류 0 · 그룹 0 · 전략 0 · 안전 정지",
+          errs3 == [] and (saved3.get("settings") or {}).get("strategy_groups") == []
+          and saved3.get("strategies") == [] and (saved3.get("settings") or {}).get("strategy_enabled") is False,
+          f"errs={errs3[:2]}")
+
+
+# ---------------------------------------------------------------- [3] Playwright 실화면
+def _start_server():
+    run_dir = os.path.join(WORK, "run")
+    shutil.rmtree(run_dir, ignore_errors=True)
+    os.makedirs(run_dir, exist_ok=True)
+    wl = os.path.join(run_dir, "watchlist.json")
+    ex = json.load(open(os.path.join(HERE, "defaults", "watchlist.example.json"), encoding="utf-8"))
+    seeded = _seeded_strategies(ex)
+    # #1719 재현 + #1858 참고: PR #67 신규 시드에는 없지만 "이미 저장되어 있던" '단타 매도 규칙 v7'(매도)이
+    # 남아 있는 저장본 상태를 그대로 만들고, UI 삭제 버튼으로 확실히 지워져 0개가 되는지 확인한다.
+    _tpl_v7 = next((s for s in seeded if s["id"] == "swing_sell"), None) or {"params": {}, "rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}}
+    v7 = json.loads(json.dumps(_tpl_v7))
+    v7["id"] = "scalp_sell"; v7["name"] = "단타 매도 규칙 v7"; v7["group"] = "scalp"; v7["side"] = "sell"; v7["enabled"] = False
+    v7["rule_conditions"] = {"buy": {"rows": []}, "sell": {"rows": _custom_scalp_sell([
+        ("pnl_pct", "<=", -5), ("pnl_pct", ">=", 10),
+        ("my_avg_gap_pct", "<=", -5), ("my_avg_gap_pct", ">=", 10),
+        ("hold_bars", ">=", 1), ("hold_bars", ">=", 1)])}}
+    seeded.append(v7)
+    ex["strategies"] = seeded
+    json.dump(ex, open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+
+    args = types.SimpleNamespace(data_dir=run_dir, watchlist=wl, mock_base=None, mode="dry",
+                                 verbose=False, no_local_bypass=False)
+    cfg = wd.build_config(args)
+
+    class FakeRunner:
+        def start(self, mode, once=False, account_id=None):
+            return {"pid": 1, "mode": mode, "once": once}
+        def stop(self, mode=None, remember=True):
+            return {"stopped": [], "modes": []}
+        def clear_restore_modes(self): pass
+        def status(self):
+            return {"running": False, "running_modes": [], "pids": [],
+                    "workers": {m: {"running": False, "label": m} for m in ("dry", "live", "real")},
+                    "restore_modes": []}
+
+    class FakeApi:
+        def order_cash(self, *a, **k):
+            return {"ok": False, "error": "test"}
+
+    class FakeMarket:
+        mock_base = None
+        dir = run_dir
+        def __init__(self): self.fapi = FakeApi()
+        def api(self, kind="paper"): return self.fapi
+        def price(self, code): return {"price": 10000, "name": "테스트"}
+        def reset_api(self): pass
+        def indices(self): return []
+        def request_index_refresh(self): pass
+        def chart_bars(self, *a, **k): return ([], "mock", "", False, "")
+        def minute_bars(self, *a, **k): return ([], "mock", "", False, "")
+        def orderbook(self, code, mode="dry", quote_kind=None): return wd.generate_orderbook(code, 10000, name="테스트")
+        def cached_quote(self, code, max_age=180.0): return None
+
+    cfg["runner"] = FakeRunner()
+    cfg["market"] = FakeMarket()
+    cfg["trader"] = wd.ManualTrader(cfg)
+    for k in ("collector", "nightly", "feed", "access"):
+        cfg[k] = None
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    httpd = wd.bind_server(port, cfg, tries=1)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    return httpd, port, wl
+
+
+def _req(base, path, data=None):
+    h = {}
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode("utf-8")
+        h["Content-Type"] = "application/json"
+    r = urllib.request.Request(base + path, data=body, headers=h, method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(r, timeout=20) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def t3_playwright():
+    print("\n[3] Playwright 실화면 — 조건식 컴팩트·값 표시·3열 연동·레일 버튼·0개 삭제·카드 2줄(1440/390)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, wl_path = _start_server()
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.on("console", lambda m: errs.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && (SE.list || []).length === 7", timeout=20000)
+        time.sleep(0.8)
+
+        # --- 좌측 레일 그룹/조건 버튼 상시 노출
+        rail = pg.evaluate("""(() => {
+            const cards = [...document.querySelectorAll('#ceEzCondList .ce-tabcard')];
+            const gbtns = [...document.querySelectorAll('#ceEzCondList .ce-gacts button')];
+            const cbtns = [...document.querySelectorAll('#ceEzCondList .ce-condacts button')];
+            const vis = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 18 && r.height > 12; };
+            return {cards: cards.length, gN: gbtns.length, gVis: gbtns.filter(vis).length, gTxt: gbtns.map(x => x.innerText.trim()),
+                    cN: cbtns.length, cVis: cbtns.filter(vis).length, cTxt: [...new Set(cbtns.map(x => x.innerText.trim()))]};
+        })()""")
+        check("#1748 ① 좌측 레일 그룹 카드(스윙·단타)에 '이름 변경'·'삭제' 버튼 상시 노출",
+              rail["cards"] == 2 and rail["gN"] == 4 and rail["gVis"] == 4
+              and rail["gTxt"].count("이름 변경") == 2 and rail["gTxt"].count("삭제") == 2, str(rail)[:200])
+        check("#1748 ② 좌측 레일 조건 줄(7개)마다 '수정'·'삭제' 버튼 상시 노출",
+              rail["cN"] == 14 and rail["cVis"] == 14 and rail["cTxt"] == ["수정", "삭제"], str(rail)[:200])
+
+        # --- 단타 매도 규칙 선택 → A·B·C 컴팩트 + 값 표시
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
+        pg.wait_for_function("SE.sel === 'scalp_sell' && document.querySelectorAll('#ceList .ce-row').length === 6", timeout=15000)
+        time.sleep(0.7)
+        comp = pg.evaluate("""(() => {
+            const rows = [...document.querySelectorAll('#ceList .ce-row')];
+            const sets = [...document.querySelectorAll('#ceDetail .ce-setrow')];
+            const vals = [...document.querySelectorAll('#ceList .ce-row .ce-txt-val')].map(e => e.innerText.trim());
+            const valIn = document.querySelector('#ceDetail .ce-setrow.sel input[data-cep=\"value\"]');
+            const setCol = document.querySelector('.ce-ez3-set');
+            const rr = valIn ? valIn.getBoundingClientRect() : null, cr = setCol ? setCol.getBoundingClientRect() : null;
+            const clip = sets.filter(s => s.scrollWidth > s.clientWidth + 1).length;
+            return {rowH: rows.map(r => Math.round(r.getBoundingClientRect().height)),
+                    setH: sets.map(s => Math.round(s.getBoundingClientRect().height)),
+                    vals, txts: rows.map(r => (r.querySelector('.ce-txt') || {}).innerText.replace(/\\n/g, ' ').trim()),
+                    valIn: !!valIn && !!rr && rr.width > 20 && !!cr && rr.left >= cr.left - 1 && rr.right <= cr.right + 1
+                           && rr.top >= cr.top - 1 && rr.bottom <= cr.bottom + 1,
+                    val: valIn ? valIn.value : null, clip};
+        })()""")
+        check("#1719 조건식 카드 컴팩트(1440) — 6줄 카드 높이 140px 이하(기존 219px 이상) · 가로 잘림 0",
+              max(comp["rowH"]) <= 140 and max(comp["setH"]) <= 140 and comp["clip"] == 0,
+              f"rowH={comp['rowH']} setH={comp['setH']} clip={comp['clip']}")
+        check("#1719 왼쪽 조건 카드에 설정값 표시 — ≤ -5% · ≥ 10% · ≥ 1봉 배지 · 줄 설정 값 입력칸(-5) 바로 보임",
+              comp["vals"][:6] == ["≤ -5%", "≥ 10%", "≤ -5%", "≥ 10%", "≥ 1봉", "≥ 1봉"]
+              and "≤ -5%" in comp["txts"][0] and comp["valIn"] and str(comp["val"]) == "-5",
+              str(comp["vals"]) + " | " + str(comp["txts"][0]) + f" | val={comp['val']} in={comp['valIn']}")
+
+        # --- #1898 ③: 1440px 타점 차트와 '줄 설정' C 겹침 해소 — A·B·C 세 줄이 통째로 보이고 차트가 C 아래를 덮지 않는다
+        c_chart = pg.evaluate("""(() => {
+            const setCol = document.querySelector('.ce-ez3-set');
+            const prevCol = document.querySelector('.ce-ez3-prev');
+            const chart = document.getElementById('ceChartWrap').getBoundingClientRect();
+            const boxm = document.getElementById('ceChartBox').getBoundingClientRect();
+            const sr = setCol.getBoundingClientRect(), pr = prevCol.getBoundingClientRect();
+            const sRows = [...document.querySelectorAll('#ceDetail > .ce-setrow')];
+            const pRows = [...document.querySelectorAll('#ceSentence > .ce-prev-block')];
+            const cS = sRows[2] ? sRows[2].getBoundingClientRect() : null;
+            const cP = pRows[2] ? pRows[2].getBoundingClientRect() : null;
+            const fits = (el, col) => !!el && el.top >= col.top - 1 && el.bottom <= col.bottom + 1;
+            return {nS: sRows.length, nP: pRows.length,
+                    setColBottom: Math.round(sr.bottom), prevColBottom: Math.round(pr.bottom),
+                    chartTop: Math.round(chart.top), chartBoxH: Math.round(boxm.height),
+                    cSet: cS ? [Math.round(cS.top), Math.round(cS.bottom)] : null,
+                    cPrev: cP ? [Math.round(cP.top), Math.round(cP.bottom)] : null,
+                    setCVisible: fits(cS, sr), prevCVisible: fits(cP, pr),
+                    noOverlap: sr.bottom <= chart.top + 0.5 && pr.bottom <= chart.top + 0.5
+                               && (cS ? cS.bottom <= chart.top + 0.5 : false)
+                               && (cP ? cP.bottom <= chart.top + 0.5 : false)};
+        })()""")
+        check("#1898 ③ 1440px — 타점 차트가 '줄 설정' C 아래를 덮지 않는다(A·B·C 세 줄 통째로 보임 · 차트는 그 아래 · 차트 높이 유지)",
+              c_chart["nS"] >= 3 and c_chart["nP"] >= 3 and c_chart["setCVisible"] and c_chart["prevCVisible"]
+              and c_chart["noOverlap"] and c_chart["chartBoxH"] >= 180,
+              str(c_chart)[:260])
+
+        # --- 지표 목록 칸 폭 (1440) — 안내·항목 잘림 0
+        cat = pg.evaluate("""(() => {
+            const col = document.querySelector('.ce-cat-col');
+            const colR = col.getBoundingClientRect();
+            const s = document.getElementById('ceSearch');
+            const btns = [...document.querySelectorAll('.ce-cat-btn')].slice(0, 10);
+            const clip = btns.filter(b => b.scrollWidth > b.clientWidth + 1
+                || [...b.querySelectorAll('small')].some(x => x.scrollWidth > x.clientWidth + 1)).length;
+            const smalls = [...document.querySelectorAll('.ce-cat-btn small')].slice(0, 10);
+            return {w: Math.round(colR.width), right: Math.round(colR.right), vw: innerWidth,
+                    searchW: Math.round(s.getBoundingClientRect().width), searchSw: s.scrollWidth,
+                    searchClipped: s.scrollWidth > s.clientWidth + 1, clip,
+                    smallClip: smalls.filter(x => x.scrollWidth > x.clientWidth + 1).length,
+                    ph: s.placeholder};
+        })()""")
+        check("#1748 ③ 1440 지표 목록 칸 — 폭 280px급(236→280) · 검색 안내·항목 설명 잘림 0",
+              cat["w"] >= 270 and cat["right"] <= cat["vw"] and not cat["searchClipped"]
+              and cat["clip"] == 0 and cat["smallClip"] == 0, str(cat)[:240])
+
+        # --- #1726 3열 선택 연동 스크롤 (25줄로 늘려 확인)
+        pg.evaluate("""(() => {
+            const st = ceStrategy(); const rules = ceRules(st); const sel = ceEnsureSel(st); const side = sel.side;
+            const blk = rules[side]; const base = JSON.parse(JSON.stringify(blk.rows[0]));
+            while (blk.rows.length < 25){ const cp = JSON.parse(JSON.stringify(base)); cp.on = true; cp.join = 'AND'; blk.rows.push(cp); }
+            blk.rows.forEach((r, i) => { r.id = ceLetter(i); }); blk.expr = '';
+            SE.selCond = {side: side, idx: 0}; ceRenderAll();
+        })()""")
+        time.sleep(0.6)
+        measure = """(idx) => {
+            const cols = [...document.querySelectorAll('#stratEditMask .ce-ez3-col')];
+            return cols.map(c => {
+                const els = [...c.querySelectorAll('[data-ezrow=\"' + idx + '\"]')].filter(e => e.getClientRects().length);
+                const el = els[0] || c.querySelector('.ce-prev-block[data-cepblock=\"' + idx + '\"]');
+                if (!el) return {vis: false, sel: false, st: -1};
+                const cr = c.getBoundingClientRect(), er = el.getBoundingClientRect();
+                return {vis: er.top >= cr.top - 2 && er.bottom <= cr.bottom + 2,
+                        sel: /(^|\\s)sel(\\s|$)/.test(el.className || ''), st: Math.round(c.scrollTop)};
+            });
+        }"""
+        pg.evaluate("document.querySelector('#ceList .ce-row[data-ezrow=\"15\"]').click()")
+        time.sleep(0.8)
+        m1 = pg.evaluate(measure, 15)
+        check("#1726 조건식 칸에서 16번째 줄 클릭 → 세 칸 모두 그 줄이 보이게 scrollIntoView 자동 스크롤 + 선택 강조(sel)",
+              all(x["vis"] and x["sel"] and x["st"] > 0 for x in m1), str(m1))
+        pg.evaluate("document.querySelector('#ceSentence .ce-prev-item[data-ezrow=\"4\"]').click()")
+        time.sleep(0.8)
+        m2 = pg.evaluate(measure, 4)
+        s2 = pg.evaluate("SE.selCond")
+        check("#1726 미리보기 칸에서 5번째 줄 클릭 → 세 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
+              s2 == {"side": "sell", "idx": 4} and all(x["vis"] and x["sel"] for x in m2), f"{s2} {m2}")
+        pg.evaluate("document.querySelector('#ceDetail .ce-setrow[data-ezrow=\"22\"]').click()")
+        time.sleep(0.8)
+        m3 = pg.evaluate(measure, 22)
+        s3 = pg.evaluate("SE.selCond")
+        check("#1726 줄 설정 칸에서 23번째 줄 클릭 → 세 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
+              s3 == {"side": "sell", "idx": 22} and all(x["vis"] and x["sel"] for x in m3), f"{s3} {m3}")
+        pg.click("#ceRevert")
+        time.sleep(0.7)
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
+        pg.wait_for_function("document.querySelectorAll('#ceList .ce-row').length === 6", timeout=10000)
+        time.sleep(0.6)
+
+        # --- 390px 레이아웃 (지표 목록 잘림 0 · 3칸 세로 스택 · 카드 컴팩트)
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.8)
+        l390 = pg.evaluate("""(() => {
+            const cols = [...document.querySelectorAll('#stratEditMask .ce-3col > .ce-col')];
+            const cr = cols.map(c => { const r = c.getBoundingClientRect(); return {w: Math.round(r.width), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom)}; });
+            const rows = [...document.querySelectorAll('#ceList .ce-row')].map(r => Math.round(r.getBoundingClientRect().height));
+            const s = document.getElementById('ceSearch');
+            const catBtns = [...document.querySelectorAll('.ce-cat-btn')];
+            const clip = catBtns.filter(b => b.scrollWidth > b.clientWidth + 1).length;
+            return {docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth,
+                    cols: cr, rowH: rows, searchClipped: s.scrollWidth > s.clientWidth + 1, clip,
+                    catBtnN: catBtns.length};
+        })()""")
+        check("#1748 ③·#1719 390px — 3칸(조건 목록·지표 목록·편집) 세로 스택 · 화면 밖 가로 넘침 0 · 지표 검색/항목 잘림 0 · 카드 170px 이하",
+              l390["docSw"] == 390 and l390["docCw"] == 390
+              and all(0 <= c["l"] and c["r"] <= 390 and c["w"] > 150 for c in l390["cols"][:2])
+              and l390["cols"][2]["w"] > 150
+              and l390["cols"][1]["t"] >= l390["cols"][0]["b"] - 2 and l390["cols"][2]["t"] >= l390["cols"][1]["b"] - 2
+              and not l390["searchClipped"] and l390["clip"] == 0 and max(l390["rowH"]) <= 170,
+              str({**l390, "cols": l390["cols"]})[:300])
+
+        # --- #1898 ②: 390px 모바일 — 고정 높이 해제로 조건 목록('단타' 그룹)·지표 목록·조건식 카드(A~F)가 잘리지 않고 세로로 흐른다
+        l390b = pg.evaluate("""(() => {
+            const cols = {
+                list: document.getElementById('ceCondListCol'),
+                cat: document.querySelector('.ce-cat-col'),
+                cond: document.querySelector('.ce-ez3-cond'),
+                prev: document.querySelector('.ce-ez3-prev'),
+                set: document.querySelector('.ce-ez3-set'),
+            };
+            const out = {};
+            Object.entries(cols).forEach(([k, el]) => {
+                const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+                out[k] = {t: Math.round(r.top), b: Math.round(r.bottom), sh: el.scrollHeight, ch: el.clientHeight,
+                          mh: cs.maxHeight, ov: cs.overflowY};
+            });
+            const listEl = document.getElementById('ceEzCondList');
+            const listColBottom = cols.list.getBoundingClientRect().bottom;
+            const cards = [...listEl.querySelectorAll('.ce-tabcard')].map(c => Math.round(c.getBoundingClientRect().bottom));
+            const condBottom = cols.cond.getBoundingClientRect().bottom;
+            const rows = [...document.querySelectorAll('#ceList > .ce-row')].map(e => Math.round(e.getBoundingClientRect().bottom));
+            const catEl = document.getElementById('ceCatalog');
+            return {out, listSh: listEl.scrollHeight, listCh: listEl.clientHeight,
+                    cardsN: cards.length, cardsMaxBottom: cards.length ? Math.max(...cards) : 0, listColBottom: Math.round(listColBottom),
+                    rowsN: rows.length, rowsMaxBottom: rows.length ? Math.max(...rows) : 0, condBottom: Math.round(condBottom),
+                    catSh: catEl.scrollHeight, catCh: catEl.clientHeight,
+                    docH: document.documentElement.scrollHeight};
+        })()""")
+        check("#1898 ② 390px — 조건 목록·지표 목록·조건식 칸 고정 높이 해제(max-height none · overflow visible · 내부 스크롤 없음) · '단타' 그룹 카드와 A~F 여섯 줄 모두 잘리지 않고 세로로 흐름",
+              all(v["mh"] == "none" and v["ov"] == "visible" and v["sh"] <= v["ch"] + 2 for v in l390b["out"].values())
+              and l390b["listSh"] <= l390b["listCh"] + 2 and l390b["catSh"] <= l390b["catCh"] + 2
+              and l390b["cardsN"] == 2 and l390b["cardsMaxBottom"] <= l390b["listColBottom"] + 1
+              and l390b["rowsN"] == 6 and l390b["rowsMaxBottom"] <= l390b["condBottom"] + 1
+              and l390b["out"]["list"]["b"] <= l390b["out"]["cat"]["t"] + 2
+              and l390b["out"]["cat"]["b"] <= l390b["out"]["cond"]["t"] + 2,
+              str(l390b)[:400])
+
+        # --- 카드 버튼 2줄(겹침 0) — 1440 · 390
+        pg.set_viewport_size({"width": 1440, "height": 1000})
+        time.sleep(0.6)
+        pg.evaluate("showPage('main')")
+        time.sleep(0.8)
+        opened = pg.evaluate("getComputedStyle(document.getElementById('stratBox')).display !== 'none' && document.getElementById('stratBox').getBoundingClientRect().width > 0")
+        if not opened:
+            pg.click("#btnStratMenu")
+            time.sleep(0.6)
+        card_js = """(() => {
+            const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+            const out = cards.slice(0, 4).map(c => {
+                const b = c.querySelector('.sc-top b'), ctl = c.querySelector('.sc-ctl');
+                if (!b || !ctl) return {bad: true};
+                const br = b.getBoundingClientRect(), xr = ctl.getBoundingClientRect(), cr = c.getBoundingClientRect();
+                const tot = br.left < xr.right - 1 && br.right > xr.left + 1 && br.top < xr.bottom - 1 && br.bottom > xr.top + 1;
+                const btns = [...ctl.querySelectorAll('button')].map(x => ({t: x.innerText.trim(), w: Math.round(x.getBoundingClientRect().width),
+                    vis: getComputedStyle(x).display !== 'none' && x.getBoundingClientRect().width > 0}));
+                return {overlap: tot, below: xr.top >= br.bottom - 1, inCard: xr.left >= cr.left - 1 && xr.right <= cr.right + 1,
+                        btns, abs: getComputedStyle(ctl).position === 'absolute', h: Math.round(cr.height),
+                        titleW: Math.round(br.width)};
+            });
+            return out;
+        })()"""
+        c1440 = pg.evaluate(card_js)
+        check("#1710 ② 1440 좌측 전략 카드 — 수정·복사·삭제가 제목 아래 둘째 줄에 상시 표시 · 제목과 겹침 0 · 카드 안",
+              len(c1440) >= 1 and all(not x.get("bad") and (not x["overlap"]) and x["below"] and x["inCard"]
+                                      and (not x["abs"]) and [b["t"] for b in x["btns"]] == ["수정", "복사", "삭제"]
+                                      and all(b["vis"] for b in x["btns"]) and x["titleW"] >= 60 for x in c1440),
+              str(c1440)[:280])
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.7)
+        if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
+            pg.click("#btnStratMenu")
+            time.sleep(0.6)
+        c390 = pg.evaluate(card_js)
+        w390 = pg.evaluate("({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")
+        check("#1710 ② 390 좌측 전략 카드 — 버튼 2줄 배치 유지 · 제목과 겹침 0 · 가로 넘침 0",
+              len(c390) >= 1 and all(not x.get("bad") and (not x["overlap"]) and x["below"] and x["inCard"]
+                                     and all(b["vis"] for b in x["btns"]) and x["titleW"] >= 50 for x in c390)
+              and w390["sw"] == w390["cw"] == 390, str(c390)[:220] + " | " + str(w390))
+        if pg.evaluate("document.body.classList.contains('strat-drawer-open')"):
+            pg.click("#btnStratClose")
+            time.sleep(0.4)
+
+        # --- 레일 버튼 동작: 그룹 이름 변경 → 조건 이름 변경 → 조건 전부 삭제 → 그룹 전부 삭제 → '조건 없음' → 복원
+        pg.set_viewport_size({"width": 1440, "height": 1000})
+        time.sleep(0.5)
+        pg.evaluate("showPage('strategy')")
+        time.sleep(0.8)
+        pg.evaluate("document.querySelector('#ceEzCondList [data-ezgren=\"scalp\"]').click()")
+        time.sleep(0.45)
+        pg.fill("#ceGrRenInp", "단타매매")
+        pg.click("#mOk")
+        pg.wait_for_function("(stratGroups().find(g => g.id === 'scalp') || {}).label === '단타매매' && !document.getElementById('mask').classList.contains('on')", timeout=10000)
+        pg.wait_for_function("(document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] b') || {}).innerText === '단타매매'", timeout=10000)
+        g_ren = pg.evaluate("({lbl: (document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard=\"scalp\"] b') || {}).innerText, groups: stratGroups()})")
+        check("#1748 ① 그룹 '이름 변경' 버튼 → 모달 입력 → 저장 · 레일 카드 제목 '단타매매'",
+              g_ren["lbl"] == "단타매매" and any(g["label"] == "단타매매" for g in g_ren["groups"]), str(g_ren)[:160])
+
+        pg.evaluate("document.querySelector('#ceEzCondList [data-ezcondren=\"scalp_v2\"]').click()")
+        time.sleep(0.45)
+        pg.fill("#ceRenInp", "단타 v2 새이름")
+        pg.click("#mOk")
+        pg.wait_for_function("(SE.list.find(x => x.id === 'scalp_v2') || {}).name === '단타 v2 새이름' && !document.getElementById('mask').classList.contains('on')", timeout=10000)
+        pg.wait_for_function("[...document.querySelectorAll('#ceEzCondList .ce-cname')].some(e => e.innerText === '단타 v2 새이름')", timeout=10000)
+        c_ren = pg.evaluate("({name: (SE.list.find(x => x.id === 'scalp_v2') || {}).name, rail: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText)})")
+        check("#1748 ② 조건 '수정' 버튼 → 모달 입력 → 저장 · 레일 조건 이름 변경",
+              c_ren["name"] == "단타 v2 새이름" and "단타 v2 새이름" in c_ren["rail"], str(c_ren)[:200])
+
+        # 이미 저장되어 있던 '단타 매도 규칙 v7'을 UI 삭제 버튼으로 먼저 삭제 → 저장본에서도 사라짐 확인
+        pg.evaluate("document.querySelector('#ceEzCondList [data-ezconddel=\"scalp_sell\"]').click()")
+        time.sleep(0.4)
+        pg.click("#mOk")
+        pg.wait_for_function("(SE.list || []).length === 6", timeout=10000)
+        time.sleep(0.8)
+        api_v7 = json.loads(_req(base, "/api/settings")[1])
+        v7_after = pg.evaluate("({names: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText), ids: (SE.list || []).map(x => x.id)})")
+        check("이미 저장된 '단타 매도 규칙 v7' — UI 삭제 버튼으로 삭제되어 저장본·화면에서 사라짐 (0개 삭제 기능으로 보장 · 별도 시드 수정 없음)",
+              all(x.get("id") != "scalp_sell" and x.get("name") != "단타 매도 규칙 v7" for x in (api_v7.get("strategies") or []))
+              and "단타 매도 규칙 v7" not in v7_after["names"] and "scalp_sell" not in v7_after["ids"]
+              and len(v7_after["ids"]) == 6,
+              f"api_ids={[x.get('id') for x in (api_v7.get('strategies') or [])]} rail={v7_after['names']}")
+
+        # 나머지도 마지막 조건까지 순서대로 삭제 (0개)
+        for _ in range(6):
+            cur = pg.evaluate("({n: (SE.list || []).length, id: (SE.list[0] || {}).id || ''})")
+            if not cur["id"]:
+                break
+            pg.evaluate(f"document.querySelector('#ceEzCondList [data-ezconddel=\"{cur['id']}\"]').click()")
+            time.sleep(0.4)
+            pg.click("#mOk")
+            pg.wait_for_function(f"(SE.list || []).length === {cur['n'] - 1}", timeout=10000)
+            time.sleep(0.8)
+        st_after_cond = pg.evaluate("""(() => ({
+            n: (SE.list || []).length,
+            ceList: (document.getElementById('ceList') || {}).innerText,
+            cePrev: (document.getElementById('ceSentence') || {}).innerText,
+            ceDetail: (document.getElementById('ceDetail') || {}).innerText,
+            rail: (document.getElementById('ceEzCondList') || {}).innerText,
+            sel: SE.sel,
+        }))()""")
+        api_cond = json.loads(_req(base, "/api/settings")[1])
+        check("#1710 조건 전부 삭제(0개) 허용 — 저장 후 전략 0 · 화면 곳곳에 '조건 없음' 안내 · 오류 없음",
+              st_after_cond["n"] == 0 and len(api_cond.get("strategies") or []) == 0
+              and "조건 없음" in st_after_cond["ceList"] and "조건 없음" in st_after_cond["cePrev"]
+              and "조건 없음" in st_after_cond["ceDetail"] and "조건 없음" in st_after_cond["rail"]
+              and st_after_cond["sel"] == "",
+              f"n={st_after_cond['n']} api={len(api_cond.get('strategies') or [])}")
+
+        # 그룹 전부 삭제 (0개)
+        for _ in range(2):
+            curg = pg.evaluate("({n: stratGroups().length, id: (stratGroups()[0] || {}).id || ''})")
+            if not curg["id"]:
+                break
+            pg.evaluate(f"document.querySelector('#ceEzCondList [data-ezgrdel=\"{curg['id']}\"]').click()")
+            time.sleep(0.4)
+            pg.click("#mOk")
+            pg.wait_for_function(f"stratGroups().length === {curg['n'] - 1}", timeout=10000)
+            time.sleep(0.9)
+        st_after_grp = pg.evaluate("({groups: stratGroups(), rail: (document.getElementById('ceEzCondList') || {}).innerText})")
+        doc_zero = json.load(open(wl_path, encoding="utf-8"))
+        api_zero = json.loads(_req(base, "/api/settings")[1])
+        check("#1710·#1716 그룹 전부 삭제(0개) 허용 — 저장 · '조건 없음' · 전략·그룹 0개 · 자동매매 안전 정지(strategy_enabled false)",
+              st_after_grp["groups"] == [] and "조건 없음" in st_after_grp["rail"]
+              and api_zero.get("settings", {}).get("strategy_groups") == []
+              and len(api_zero.get("strategies") or []) == 0
+              and (doc_zero.get("settings") or {}).get("strategy_enabled") is False
+              and doc_zero.get("strategies_initialized") is True,
+              f"doc_en={(doc_zero.get('settings') or {}).get('strategy_enabled')}")
+
+        # --- #1898 ①: 전략 0개('조건 없음') — 상단 요약·'v8 만듦' 표기 숨김 · 복사·이름·삭제 버튼 비활성
+        zero_ui = pg.evaluate("""(() => ({
+            pickDisabled: !!document.getElementById('stratPick').disabled,
+            pickInfo: (document.getElementById('stratPickInfo') || {}).textContent || '',
+            verHidden: !!document.getElementById('ceVerTag').hidden,
+            verText: (document.getElementById('ceVerTag') || {}).textContent || '',
+            copyDis: !!document.getElementById('btnStratCopy').disabled,
+            nameDis: !!document.getElementById('btnStratRename').disabled,
+            delDis: !!document.getElementById('btnStratDelete').disabled,
+            newDis: !!document.getElementById('btnStratNew').disabled,
+        }))()""")
+        check("#1898 ① 전략 0개('조건 없음') — 상단 '익절 +7% …' 요약 비움 · 'v8 만듦' 숨김 · 복사·이름·삭제 비활성(+ 새 전략은 유지)",
+              zero_ui["pickDisabled"] and zero_ui["pickInfo"] == ""
+              and zero_ui["verHidden"] and zero_ui["verText"] == ""
+              and zero_ui["copyDis"] and zero_ui["nameDis"] and zero_ui["delDis"]
+              and not zero_ui["newDis"], str(zero_ui)[:240])
+
+        # 새로고침해도 되살아나지 않고 '조건 없음' 유지 + 메인 전략판도 '조건 없음'
+        pg.evaluate("refresh()")
+        time.sleep(1.0)
+        pg.evaluate("showPage('main'); stratGroup = ''; renderStrategySummary(state);")
+        time.sleep(0.6)
+        main_empty = pg.evaluate("""(() => ({
+            groups: stratGroups(), n: (state.strategies || []).length,
+            vtab: (document.getElementById('stratVtabs') || {}).innerText,
+            sum: (document.getElementById('stratSum') || {}).innerText,
+            en: !!((state.settings || {}).strategy_enabled),
+        }))()""")
+        check("#1710 새로고침·메인 화면에서도 그룹 0·전략 0 유지(기본값 재생성 없음) · 전략판에 '조건 없음' 안내",
+              main_empty["groups"] == [] and main_empty["n"] == 0 and main_empty["en"] is False
+              and "조건 없음" in main_empty["vtab"] and "조건 없음" in main_empty["sum"],
+              str(main_empty)[:240])
+
+        # 빈 상태에서 다시 만들기: [탭 추가] → 그룹 추가·저장 → 조건식 탭 '+ 매수 조건 추가'로 첫 조건 생성
+        pg.evaluate("showPage('strategy'); showPageSub('strategy', 'strat')")
+        time.sleep(0.7)
+        pg.click("#btnStructOpen")
+        time.sleep(0.5)
+        pg.fill("#newGroupLabel", "복구그룹")
+        pg.click("#btnStructAddGroup")
+        time.sleep(0.4)
+        pg.click("#btnSaveStructure")
+        pg.wait_for_function("stratGroups().length === 1 && stratGroups()[0].label === '복구그룹'", timeout=10000)
+        time.sleep(0.8)
+        pg.evaluate("showPage('strategy'); showPageSub('strategy', 'ez'); try { ceRenderAll(); } catch(e){}")
+        time.sleep(0.5)
+        has_add = pg.evaluate("!!document.querySelector('#ceEzCondList [data-ezadd=\"buy\"]')")
+        if has_add:
+            pg.evaluate("document.querySelector('#ceEzCondList [data-ezadd=\"buy\"]').click()")
+            time.sleep(0.8)
+        rec = pg.evaluate("({groups: stratGroups(), n: (SE.list || []).length, name: (SE.list[0] || {}).name, cond: document.querySelectorAll('#ceList .ce-row').length})")
+        check("#1710 빈 상태 복구 — [탭 추가]로 그룹 복구 저장 후 '+ 매수 조건 추가'로 첫 조건 생성",
+              has_add and len(rec["groups"]) == 1 and rec["n"] == 1 and rec["name"] == "새 조건" and rec["cond"] == 1,
+              str(rec)[:160])
+
+        # 복원: 조건이 다시 생기면 안전 정지 해제
+        seeded_back = _seeded_strategies(json.load(open(os.path.join(HERE, "defaults", "watchlist.example.json"), encoding="utf-8")))
+        st_r, _ = _req(base, "/api/settings", {"settings": {"strategy_groups": wd.default_groups()}, "strategies": seeded_back})
+        doc_back = json.load(open(wl_path, encoding="utf-8"))
+        check("#1710·#1716 복원 저장 200 — 조건 재생성 시 strategy_enabled true 복귀(auto_off 해제) · 전략 복원",
+              st_r == 200 and len(doc_back.get("strategies") or []) == len(seeded_back)
+              and (doc_back.get("settings") or {}).get("strategy_enabled") is True
+              and not (doc_back.get("settings") or {}).get("strategy_auto_off"),
+              f"st={st_r} n={len(doc_back.get('strategies') or [])} en={(doc_back.get('settings') or {}).get('strategy_enabled')}")
+
+        # --- #1898 ① 복원 후: 상단 요약·버튼 원상 복구
+        pg.evaluate("refresh()")
+        time.sleep(1.2)
+        back_ui = pg.evaluate("""(() => ({
+            pickDisabled: !!document.getElementById('stratPick').disabled,
+            nOpts: [...document.getElementById('stratPick').options].filter(o => o.value).length,
+            pickInfo: (document.getElementById('stratPickInfo') || {}).textContent || '',
+            copyDis: !!document.getElementById('btnStratCopy').disabled,
+            nameDis: !!document.getElementById('btnStratRename').disabled,
+            delDis: !!document.getElementById('btnStratDelete').disabled,
+        }))()""")
+        check("#1898 ① 전략 복원 후 — 상단 요약 다시 표시 · 복사·이름·삭제 버튼 다시 활성",
+              (not back_ui["pickDisabled"]) and back_ui["nOpts"] == len(seeded_back)
+              and bool(back_ui["pickInfo"]) and (not back_ui["copyDis"]) and (not back_ui["nameDis"]) and (not back_ui["delDis"]),
+              str(back_ui)[:240])
+
+        check("Playwright 실화면 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright 실화면 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
+def main():
+    t1_static()
+    t2_backend()
+    t3_playwright()
+    print("\n" + "=" * 62)
+    passed = sum(1 for _, ok, _ in results if ok)
+    print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
+    if passed != len(results):
+        for name, ok, detail in results:
+            if not ok:
+                print("  · 실패:", name, str(detail)[:200])
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

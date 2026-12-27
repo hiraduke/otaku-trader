@@ -746,8 +746,11 @@ def t_remote_admin(run_dir):
     check("원격 admin kill 허용 200", st == 200 and j.get("ok"))
     st, j, _ = jreq("/api/control", {"action": "resume"}, headers=rh)
     # resume 은 차단 대상
-    st, j, _ = jreq("/api/settings", {"strategies": []}, headers=rh)
-    check("원격 admin 전략·설정 편집 허용(allow_real_nxt 미변경) 200", st in (200, 400))
+    _st0, _set0, _ = jreq("/api/settings")
+    _cur_strats = (_set0 or {}).get("strategies") or []
+    st, j, _ = jreq("/api/settings", {"strategies": _cur_strats}, headers=rh)
+    check("원격 admin 전략·설정 편집 허용(allow_real_nxt 미변경) 200 · 전략 목록 유지",
+          st == 200 and j.get("ok") is True and len(j.get("strategies") or []) == len(_cur_strats))
     st, j, _ = jreq("/api/watchlist", {"action": "list"}, headers=rh)
     check("원격 admin 관심종목 편집 경로 허용 200", st == 200)
     # --- 차단 403: 수동 주문 전면
@@ -8462,6 +8465,9 @@ def t_pr30_eztp_preset_menu_ui():
             const btns = c0 ? [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})) : [];
             const idxCard = cards.find(c => c.querySelector('.sc-idx'));
             const ctl = c0 ? c0.querySelector('.sc-ctl') : null;
+            const tb = c0 ? c0.querySelector('.sc-top b').getBoundingClientRect() : null;
+            const xr0 = ctl ? ctl.getBoundingClientRect() : null;
+            const tot = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
             return {tab: (document.querySelector('#stratVtabs .strat-vtab.active .vt-txt') || {}).innerText,
                     bTxt: b ? b.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
                     sTxt: sl ? sl.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
@@ -8469,6 +8475,7 @@ def t_pr30_eztp_preset_menu_ui():
                     ctlDisp: ctl ? getComputedStyle(ctl).display : 'none', hasCtlRow: !!document.querySelector('#stratSum .sc-ctl-row'),
                     cardH: c0 ? Math.round(c0.getBoundingClientRect().height) : 0,
                     topH: c0 ? Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height) : 0,
+                    overlapTitle: tot(tb, xr0), belowTitle: !!(tb && xr0 && xr0.top >= tb.bottom - 1),
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
                     idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
         })()""")
@@ -8476,10 +8483,11 @@ def t_pr30_eztp_preset_menu_ui():
               "6개 중 0개 켜짐" in menu["bTxt"] and "단타" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
               and "▲" in menu["bTxt"] and "매도 조건" in menu["sTxt"] and "개 중" in menu["sTxt"] and "종목 " in menu["sTxt"] and "몫" not in menu["sTxt"]
               and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
-        check("#5452 + #5582·#5589·#5590 카드 — 수정 · 복사 · 삭제는 평소 숨김(.sc-ctl display:none · 별도 버튼 줄 없음) · 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
+        check("#1710 ② 카드 — 수정·복사·삭제 버튼이 제목 줄과 분리된 둘째 줄(sc-ctl-row)에 상시 표시 · 제목을 가리지 않음 · 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
               menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
-              and all(not x["vis"] for x in menu["btns"]) and menu["ctlDisp"] == "none" and not menu["hasCtlRow"]
-              and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:260])
+              and all(x["vis"] for x in menu["btns"]) and menu["ctlDisp"] == "flex" and menu["hasCtlRow"]
+              and not menu["overlapTitle"] and menu["belowTitle"]
+              and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:300])
         pg.hover('#stratSum .strat-card')
         time.sleep(0.35)
         hov = pg.evaluate("""(() => {
@@ -8488,18 +8496,21 @@ def t_pr30_eztp_preset_menu_ui():
             const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
             const cr = c0.getBoundingClientRect(), xr = ctl ? ctl.getBoundingClientRect() : null;
             const tg = c0.querySelector('.sc-en').getBoundingClientRect();
+            const tb = c0.querySelector('.sc-top b').getBoundingClientRect();
+            const tot = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
             return {ctlDisp: ctl ? getComputedStyle(ctl).display : 'none',
                     btns: [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})),
                     cardH: Math.round(cr.height), topH: Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height),
                     inCard: !!xr && xr.left >= cr.left - 1 && xr.right <= cr.right + 1 && xr.top >= cr.top - 1 && xr.bottom <= cr.bottom + 1,
-                    leftOfToggle: !!xr && xr.right <= tg.left + 2,
+                    overlapTitle: tot(tb, xr), belowTitle: !!(xr && xr.top >= tb.bottom - 1), titleFull: tb.width >= 60,
                     ctlW: xr ? Math.round(xr.width) : 0, abs: !!ctl && getComputedStyle(ctl).position === 'absolute'};
         })()""")
-        check("#5582·#5589·#5590 카드에 마우스를 올리면 수정·복사·삭제가 토글 왼쪽에 overlay 로 보임 — 카드 높이·줄 높이 그대로(이름 온전히 표시)",
-              bool(hov) and hov["ctlDisp"] in ("inline-flex", "flex") and all(x["vis"] for x in hov["btns"])
+        check("#1710 ② 카드에 마우스를 올려도 2줄 배치 그대로 — 버튼이 absolute 로 제목을 덮지 않고 카드 높이·줄 높이 변화 없음",
+              bool(hov) and hov["ctlDisp"] == "flex" and all(x["vis"] for x in hov["btns"])
               and [x["t"] for x in hov["btns"]] == ["수정", "복사", "삭제"]
-              and hov["inCard"] and hov["leftOfToggle"] and hov["abs"] and hov["ctlW"] > 60
-              and hov["cardH"] == menu["cardH"] and hov["topH"] == menu["topH"] and hov["topH"] <= 46, str(hov)[:280])
+              and hov["inCard"] and (not hov["abs"]) and (not hov["overlapTitle"]) and hov["belowTitle"] and hov["titleFull"]
+              and hov["ctlW"] > 60 and hov["cardH"] == menu["cardH"] and hov["topH"] == menu["topH"] and hov["topH"] <= 46,
+              str(hov)[:300])
         pg.mouse.move(4, 4); time.sleep(0.25)
         pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
         folded = pg.evaluate("(() => { const s = document.querySelector('#stratSum .strat-sec[data-side-sec=\"sell\"]'); return {hidden: !!s.querySelector('.strat-sec-body').hidden, col: s.querySelector('.st-col').innerText.trim()}; })()")
@@ -9615,6 +9626,9 @@ def main():
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
         results.append(("selftest_v205 단위 테스트", _r205.returncode == 0, f"exit {_r205.returncode}"))
+        print("\n[17] selftest_ui_fixes 단위·실화면 테스트 — #1710·#1716·#1719·#1726·#1748 UI 수정 3종")
+        _rui = _sp.run([sys.executable, os.path.join(HERE, "selftest_ui_fixes.py")], cwd=HERE)
+        results.append(("selftest_ui_fixes 단위·실화면 테스트", _rui.returncode == 0, f"exit {_rui.returncode}"))
     finally:
         for pr in (dash, mock):
             try:
