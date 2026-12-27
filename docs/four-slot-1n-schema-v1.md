@@ -6,6 +6,7 @@
 - 시황×관점×대응×복기 3종 세트: 비니 총괄 `#516`(대표님 `#45620`) — 아래 14-4장
 - 시황 엔진 2계층 계약 추가 4개 태그: 비니 총괄 `#518`(대표님 `#45660~#45703`) · 피클 본부장 `#528`(별도 후속 PR) — 아래 14-5장
 - 부이 사원 `#554` 실검수 의견 2건(대장주 강도·장중 변동성 단위·산출식 확정 전 `None` 유지 · 주도·헷지 테마에 출처·관측 시각 동반) — 아래 14-5장
+- 중복 매도 차단 가드: 비니 총괄본부장 `#1544` · 부이 사원 `#1512` — 아래 16장
 - 모듈: `rule_slots.py` · 테스트: `selftest_four_slot.py` · 대시보드 최소 연결: `web_dashboard.py`(정규화·저장 검증 6곳)
 - 기준 커밋: `main` `0dcf428` (PR #56 병합 후 `feat/market-facts-tags-v1` rebase 기준)
 
@@ -209,7 +210,7 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 1. 카드마다 `rule_slots = strategy_slots_of(card)` 로 슬롯 규칙을 얻는다(`rule_slots` 없으면 legacy 2슬롯 자동 변환).
 2. 평가: 슬롯별로 `enabled_slot_rules()` 를 순서대로 `rule_engine.eval_rows` 평가. `rule_id` 별로 `ExecutionGuard` 키(`execution_key(td, code, strategy_id, slot, rule_id)`)를 확인·기록한다.
 3. 매수: `resolve_buy_amount(budget_per_entry, rule.ratio_pct, remaining_budget)` 로 금액 결정 → 기존 주문 경로(`try_rule_entries` 의 가드·`nxt_gate_ok`·`entry_block_reason`)를 **그대로 통과**시켜 주문.
-4. 매도: `plan_exit_sells(slots, qty, triggered=…, initial_qty=포지션 최초 수량)` 로 (slot, rule_id, qty) 계획을 만들고 `EXIT_SLOT_PRIORITY` 순서대로 `send_sell` — 기존 pending 중복 매도 차단·권리 보류(`_corp_held`) 가드 유지. `initial_qty` 는 포지션에 `initial_qty` 컬럼(또는 meta)로 기록(후속).
+4. 매도: `plan_exit_sells(slots, qty, triggered=…, initial_qty=포지션 최초 수량)` 로 (slot, rule_id, qty) 계획을 만들고 `EXIT_SLOT_PRIORITY` 순서대로 `send_sell` — 기존 pending 중복 매도 차단·권리 보류(`_corp_held`) 가드 유지. `initial_qty` 는 포지션에 `initial_qty` 컬럼(또는 meta)로 기록(후속). **중복 매도 차단 가드(§16) — 봇 루프에서는 `resolve_exit_orders` 로 주문을 확정한다.**
 5. 저장: `ExecutionGuard` 상태를 `meta[rule_slot_exec:{td}:{code}]` 에 쓴다(재시작 시 `from_dict` 복원). 주문 시도 전 기록.
 6. 글로벌 `ladder/trail/stop_loss_pct/max_hold_days/close_at_close` 와의 관계는 §7 정책 확정 후 슬롯 규칙으로 대체(대체 시에도 기본은 기존 동작 유지).
 
@@ -229,12 +230,13 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 | 비율 계산 | `resolve_buy_amount(budget, ratio_pct, remaining_budget=None)`, `resolve_sell_qty(qty_remaining, ratio_pct, ratio_basis="remaining_qty", initial_qty=None)`, `clamp_sell_qty(qty_held, qty)`, `allocate_sell_qty(qty_held, requests)` |
 | 우선순위·계획 | `order_exit_rules(slots, triggered=None)`, `pick_exit_rule(triggered)`, `plan_exit_sells(slots, qty_held, triggered=None, initial_qty=None)` |
 | 1회 실행 | `execution_key(trade_date, code, strategy_id, slot, rule_id)`, `parse_execution_key(key)`, `execution_meta_key(trade_date, code)`, `can_run_once(done_keys, key, run_once=True)`, `ExecutionGuard` |
+| 중복 매도 가드 (#1544) | `EXIT_SKIP_LABELS`, `CYCLE_ID_DEFAULT`, `row_fingerprint(row)`, `rule_condition_fingerprints(rule)`, `detect_exit_overlap(slots, enabled_only=True)`, `exit_cycle_key(trade_date, code, strategy_id, cycle_id=None)`, `exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None)`, `resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *, trade_date=None, code=None, strategy_id=None, cycle_id=None, guard=None, single_exit_per_cycle=False, dedupe_shared_condition=True)` |
 | 시황 계층 | `MARKET_FACT_CORE_KEYS`, `MARKET_TAG_KEYS`, `THEME_TAG_KEYS`, `MARKET_METRIC_TAG_KEYS`, `MARKET_FACT_KEYS`, `MARKET_FACT_LABELS`, `MARKET_TAG_LABELS`, `TAG_STATUS_LABELS`, `TAG_UNKNOWN_LABEL`, `REGIME_DISPLAY_LABELS`, `REGIMES`, `REGIME_UNKNOWN`, `REGIME_LABELS`, `BUY_ALLOWED_REGIMES`, `DEFAULT_FACT_MAX_AGE_MINUTES`, `MAX_MARKET_RULES`, `VERDICT_LOG_FIELDS`, `normalize_market_facts(raw, strict=False)`, `market_facts_missing(facts)`, `market_facts_stale(facts, now=None, max_age_minutes=30)`, `market_tag_status(facts)`, `market_tag_provenance(facts, keys=THEME_TAG_KEYS)`, `market_tag_summary(facts)`, `regime_display(verdict_or_regime)`, `normalize_market_regime_policy(raw, strict=False)`, `normalize_verdict_log(raw)`, `evaluate_market_regime(policy, facts, matched_rule_ids=None, now=None, max_age_minutes=30)`, `regime_allows_slot(verdict, slot)`, `verdict_log_entry(verdict, strategy_id=None)`, `append_verdict_log(log, verdict, strategy_id=None, max_entries=500)` |
 | 복기 연결 (#516) | `TRADER_VIEWS`, `TRADER_VIEW_LABELS`, `OBJECTIVE_MARKET_KEYS`, `RESPONSE_EXECUTIONS`, `RESPONSE_EXECUTION_LABELS`, `REVIEW_OUTCOMES`, `REVIEW_OUTCOME_LABELS`, `normalize_objective_market(raw, strict=False)`, `objective_market_from_facts(facts)`, `normalize_response_pattern(raw, strict=False)`, `normalize_review_outcome(raw, strict=False)`, `normalize_trade_review_record(raw, strict=False)`, `normalize_trade_review_log(raw)`, `append_trade_review_record(log, record, max_entries=500)` |
 
 ## 13. 테스트
 
-- `python selftest_four_slot.py` — **222/222 PASS** (`[1]` 상수·빈 슬롯 `[2]` 생성·정규화·직렬화 `[3]` 비율·기준 `[4]` 동시발동 우선순위·클램프 `[5]` 1회 실행·재시작 안전 `[6]` 하위 호환 `[7]` 검증 오류 `[8]` 대시보드 연결 `[9]` 시황 계층·안전 폴백 `[10]` 시황×관점×대응×복기 3종 세트 `[11]` `#518` 추가 4개 태그 — 정상값·`None` 결측·`unknown` 폴백·PR #56 하위 호환 · `#554` ① 단위·산출식 미확정 태그 `None` 유지 ② 주도·헷지 테마 출처·관측 시각 동반).
+- `python selftest_four_slot.py` — **272/272 PASS** (`[1]` 상수·빈 슬롯 `[2]` 생성·정규화·직렬화 `[3]` 비율·기준 `[4]` 동시발동 우선순위·클램프 `[5]` 1회 실행·재시작 안전 `[6]` 하위 호환 `[7]` 검증 오류 `[8]` 대시보드 연결 `[9]` 시황 계층·안전 폴백 `[10]` 시황×관점×대응×복기 3종 세트 `[11]` `#518` 추가 4개 태그 `[12]` 시황 태그 UI 연동 `[13]` 중복 매도 차단 가드 — §16).
 - 기존 회귀: `selftest_mock.py` 120/120 · `selftest_dashboard.py` 368/368 · `selftest_v2.py` 220/220 전부 PASS — 결과 수치는 PR 본문·보고에 기록.
 - 배포 매니페스트(`defaults/dist_manifest.json`) 새 파일·수정 파일 해시 갱신(CI 검증 단계 통과용).
 
@@ -377,3 +379,53 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 - 후속 PR: ① 봇 분봉 공급 + `tf='1d'` 오평가 수정(우기, `#498 ①`) → ② 전략 카드별 조건식 독립 평가(`#498 ②`) → ③ 봇 루프의 4슬롯 실행 전환·실행 이력 저장 연결(이 문서의 스키마 사용) → ④ 카드별 손절·래더·트레일·시간창·재진입·비중 독립 반영(`#498 ④`) → ⑤ VI·시황·대장주 판단 레이어(시황 스키마·폴백·복기 기록·`#518` 4개 태그까지 이번 후속 PR, 주도/헷지 테마·대장주 강도·장중 변동성 사실 수집기·조건 매칭 엔진·`verdict_log`/`trade_review_record` 저장·복기 화면은 후속).
 - 편집기 UI: 4슬롯 1:N 편집 화면(비율·기준·1회 실행 토글), 시황 규칙·판정 기록 화면은 후속.
 - 미결정(후속에서 확정): §7 글로벌 손절과 카드별 `stop_loss` 우선 정책의 최종 확정, 장중/종가 판정 시점 통합, `initial_qty` 저장 위치, 4슬롯 규칙의 주문 호가(지정가 틱 오프셋) 연결, 시황 `conditions` 매칭 문법·사실 수집 주기.
+
+## 16. 중복 매도 차단 가드 — 같은 주문·같은 청산 사이클 1회 실행 제한 (#1544 · 부이 사원 #1512)
+
+부이 사원 `#1512`: 기존 매도 조건식이 `exit` 슬롯의 `legacy_sell` 로 그대로 들어오고 익절(`take_profit`)·손절(`stop_loss`) 카드에도 같은 조건(`pnl_pct >= 7` · `pnl_pct <= -4`)이 함께 켜져 있으면, 4슬롯 주문 엔진을 연결할 때 **같은 조건에 매도가 두 번** 나갈 수 있다. 비니 총괄본부장님 `#1544`: 실전·모의 엔진 연결 전에 반드시 막는다 — 별도 가드 PR.
+
+### 16-1. 조건 지문과 겹침 탐지 — `detect_exit_overlap(slots)`
+
+- 조건 지문 `row_fingerprint(row)` = `key|{params 정규 JSON}[|bar_offset=…&tf=…]` — `(key, params)` 가 같고 `bar_offset`·`tf` 도 같으면 같은 조건 줄이다. `join`·`id`·`on` 은 뜻이 아니라 결합 방식이므로 지문에 넣지 않는다. 꺼진 행(`on=False`)은 지문이 없다.
+- `rule_condition_fingerprints(rule)` — 식 1개의 켜진 조건행 지문 목록(행 순서, 중복 제거).
+- `detect_exit_overlap(slots, enabled_only=True)` — **서로 다른 매도 슬롯** 사이에 같은 조건 줄이 겹치면 검출한다(같은 슬롯 안 중복·꺼진 식은 기본 제외). 없으면 `[]`.
+
+| 반환 필드 | 내용 |
+|---|---|
+| `fingerprint` · `key` · `params` | 겹친 조건 줄 |
+| `slots` | 겹친 슬롯 (`EXIT_SLOT_PRIORITY` 순) — 예: `["exit", "take_profit"]` |
+| `hits` | `[{"slot", "rule_id", "rule_name"}, …]` — 예: `exit/legacy_sell` ↔ `take_profit/tp_7` |
+
+- 예: `legacy_sell` 에 `pnl_pct >= 7` · `pnl_pct <= -4` · `high_drop_pct <= -3` 이 있고 `take_profit` 에 `pnl_pct >= 7`, `stop_loss` 에 `pnl_pct <= -4` → 겹침 정확히 2건(`pnl_pct >= 7` exit↔take_profit · `pnl_pct <= -4` stop_loss↔exit). 청산에 시간·장마감(`time_window`)만 있으면 **0건**.
+- 쓰임: 엔진 연결 전 사전 점검과 대시보드 경고(후속 UI)용 **순수 함수** — 상태·주문·파일을 건드리지 않는다.
+
+### 16-2. 청산 사이클 멱등 키
+
+| 함수 | 형식 | 뜻 |
+|---|---|---|
+| `exit_cycle_key(trade_date, code, strategy_id, cycle_id=None)` | `YYYYMMDD:code:strategy_id:cycle:cycle_id` | 한 청산 사이클. `cycle_id` 를 안 주면 `default` — 그날 그 전략·종목 전체를 하나의 사이클로 본다(가장 안전) |
+| `exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None)` | `exit_cycle_key(...):slot:rule_id` | 매도 주문 1건 |
+
+- 기존 `execution_key(...)`(`YYYYMMDD:code:strategy_id:slot:rule_id`, `run_once` 일 1회)와 별개이며 `parse_execution_key` 로 해석되지 않는다(형식 충돌 없음).
+- 두 키 모두 기존 `ExecutionGuard`(meta `rule_slot_exec:{YYYYMMDD}:{code}` ↔ `to_dict()/from_dict()`)에 함께 기록한다 — 재시작 뒤에도 그대로 복원된다.
+
+### 16-3. 매도 주문 확정 — `resolve_exit_orders(...)`
+
+```python
+res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
+                          trade_date=None, code=None, strategy_id=None, cycle_id=None,
+                          guard=None, single_exit_per_cycle=False, dedupe_shared_condition=True)
+# → {"orders": [...], "skipped": [...], "hold_qty", "total_qty", "remaining_qty",
+#    "cycle_key", "single_exit_per_cycle"}
+```
+
+1. **순서·수량 클램프** — `EXIT_SLOT_PRIORITY`(`stop_loss → exit → take_profit`) → 슬롯 안 `priority` 순. `plan_exit_sells` 와 같은 `resolve_sell_qty` 로 수량을 계산하고 합계는 `qty_held` 이내다(`total_qty + remaining_qty == hold_qty`). 잔량이 `0` 이 되면 뒤 슬롯 주문은 `remaining_qty_zero` 로 스킵한다.
+2. **같은 조건 줄 중복 발동 차단** (`dedupe_shared_condition=True` 기본) — 같은 사이클에서 앞서 **주문된** 식과 조건 지문이 하나라도 겹치면 `duplicate_condition` 으로 스킵한다. 예: `exit/legacy_sell` 과 `take_profit/tp_7` 이 같은 `pnl_pct >= 7` 로 동시 발동 → 우선순위대로 `legacy_sell` 만 주문, `tp_7` 은 중복 차단. `triggered` 원소에 `matched`(발동한 행 id 또는 지문 목록)를 주면 그 조건만 비교한다.
+3. **`run_once=True` 같은 날 재실행 차단** — 같은 날 같은 `(종목·전략·슬롯·식)`(`execution_key`)이 이미 기록됐으면 `already_executed_today`.
+4. **같은 사이클 같은 주문 차단** — 같은 `cycle_id` 의 같은 `exit_order_key` 가 이미 기록됐으면 `duplicate_order_in_cycle` → **같은 사이클 재호출·재시작에도 매도 주문 0건**. `run_once=False` 식도 같은 사이클에는 1회만, 새 사이클(`cycle_id`)에서는 다시 허용된다.
+5. **`single_exit_per_cycle=True`** (선택) — 한 청산 사이클에 첫 주문 1건만 허용하고 나머지는 `single_exit_per_cycle` 로 스킵한다(`exit_cycle_key` 소비).
+6. **기록 시점** — `guard`(`ExecutionGuard` 인스턴스)에는 **실제로 내보낸 주문의 키만** 기록한다(주문 시도 전 기록 원칙 — 응답 유실 뒤 재주문 방지). `skipped` 항목은 `{slot, rule_id, name, reason, detail}` 이고 사유 코드는 `EXIT_SKIP_LABELS` 에 설명이 있다.
+7. `trade_date`·`code`·`strategy_id` 를 주면 주문마다 `order_key`·`cycle_key`·`exec_key` 가 붙는다. `guard`/`cycle_id` 는 세 값이 모두 있어야 하고 `guard` 는 `ExecutionGuard` 만 받는다(아니면 `ValueError`). `guard` 없이도 순서·클램프·조건 겹침 차단은 그대로 동작한다(순수 함수).
+
+- 후속 봇 루프 연결(설계): 매도 판정마다 평가 회차 `cycle_id` 를 정해 `guard = ExecutionGuard.from_dict(meta[rule_slot_exec:{td}:{code}])` → `resolve_exit_orders(...)` → `orders` 만 `send_sell` → `meta` 에 `guard.to_dict()` 저장. 이 가드는 새 주문 경로가 아니며 기존 `send_sell`·미체결 중복 차단·권리 보호 가드를 그대로 통과해야 한다.
+- 테스트: `selftest_four_slot.py` `[13]` — 겹침 탐지(2건 · time_window 0건 · 꺼진 식/행 · 같은 슬롯 제외), 우선순위·클램프(40+18+21=79 ≤ 100), 잔량 0 이후 차단, legacy_sell↔take_profit·stop_loss 중복 차단, matched, 같은 cycle_key 재호출 0건, run_once 같은 날 차단, 재시작 안전, `single_exit_per_cycle`, 키 형식·오류.
