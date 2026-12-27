@@ -11857,6 +11857,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
 /* #6867·#6871 찾은 예시 — 차트 안 왼쪽 위 2열×5행 카드(버튼 뒤에 숨기지 않음) · 클릭 시 그 종목 차트로 바로 전환 */
 .ce-ex-card{position:absolute;left:8px;top:8px;z-index:4;width:min(430px,calc(100% - 16px));border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:11px;color:#cbd5e1;pointer-events:none}
+/* #1977 ①: 전략이 0개('조건 없음')면 찾은 예시 카드·상태 문구를 숨긴다 */
+.ce-ex-card[hidden]{display:none}
 .ce-ex-item,.ce-ex-h button{pointer-events:auto}
 .ce-ex-h{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid #1f2a38}
 .ce-ex-h b{font-size:11.5px;color:#e6eef8;white-space:nowrap}
@@ -19451,6 +19453,18 @@ function ceGoMatch(dir){
 function cePaintExamples(){
   const box = $("ceExamples"), list = $("ceExList"), title = $("ceExTitle"), sub = $("ceExSub"), foot = $("ceExFoot"), fold = $("ceExFold");
   if (!box) return;
+  /* #1977 ①: 전략이 0개('조건 없음')면 '찾은 예시 · 매도 조건 · 계산 중' 상태 문구를 남기지 않고 숨긴다 (전략이 생기면 다시 표시) */
+  const noSt = !ceStrategy();
+  box.hidden = noSt;
+  box.classList.toggle("folded", !!CEX.folded);
+  if (fold) fold.textContent = CEX.folded ? "펼치기" : "접기";
+  if (noSt){
+    if (title) title.textContent = "";
+    if (sub) sub.textContent = "";
+    if (list) list.innerHTML = "";
+    if (foot) foot.textContent = "";
+    return;
+  }
   const sideKr = CEX.side === "sell" ? "매도" : "매수";
   /* #6927 계산 중에는 '찾은 예시 0 · 만족하는 종목 없음'을 동시에 보여 주지 않는다 — 결과가 0건일 때만 완료 후 없다는 문구를 노출 */
   if (title) title.textContent = CEX.busy ? "찾은 예시 …" : `찾은 예시 ${CEX.items.length}`;
@@ -19466,12 +19480,16 @@ function cePaintExamples(){
         : `<div class="ce-ex-empty">${CEX.error || `지금 조건을 만족하는 종목이 없습니다${CEX.missing ? ` — 자료가 있는 ${CEX.searched}종목을 살펴봤습니다` : ""}.`}</div>`;
     }
   }
-  box.classList.toggle("folded", !!CEX.folded);
-  if (fold) fold.textContent = CEX.folded ? "펼치기" : "접기";
 }
 function ceScheduleExamples(ms){
   clearTimeout(CEX.timer);
   CEX.seq++;   /* #6927 진행 중이던 옛 계산 응답은 버린다 — 새 '계산 중…' 표시가 옛 결과로 덮이지 않게 */
+  /* #1977 ①: 전략이 0개('조건 없음')면 계산을 걸지 않고 '계산 중…' 표시도 남기지 않는다 */
+  if (!ceStrategy()){
+    CEX.busy = false; CEX.error = ""; CEX.items = []; CEX.total = 0; CEX.searched = 0; CEX.missing = 0; CEX.as_of = "";
+    cePaintExamples();
+    return;
+  }
   CEX.busy = true; CEX.error = "";
   /* #6869 입력이 끝나고 잠깐 뒤 한 번만 계산 + '계산 중' 표시 · #6927 계산 중에는 목록의 '만족 종목 없음' 문구를 숨긴다 */
   cePaintExamples();
@@ -19605,7 +19623,14 @@ function ceRenderChartControls(){
 async function ceRunChart(){
   if (!SE.open || SE.tab !== "cond") return;
   const host = $("stratEditMask"); if (host && host.hidden) return;
-  const st = ceStrategy(); if (!st) return;
+  const st = ceStrategy();
+  if (!st){
+    /* #1977 ①: 전략이 0개('조건 없음')면 이전 타점 계산 오류('059270 봉 데이터 부족' 등)를 지우고 빈 차트로 되돌린다 */
+    clearTimeout(CECH.timer); CECH.seq++; CECH.sim = null; CECH.view = null; CECH.hover = null;
+    ceChartStatus("", "");
+    try { drawCeChart(); } catch(e){}
+    return;
+  }
   await ceEnsureChartSymbols();
   ceRenderChartControls();
   const code = CECH.code;
@@ -24651,6 +24676,15 @@ function ceAlignRowHeights(){
   ceSyncLock(140);
   document.querySelectorAll("#ceList > [data-ezrow], #ceDetail > [data-ezrow], #ceSentence > .ce-prev-block").forEach(el => { el.style.minHeight = ""; });
   document.querySelectorAll("#ceSentence .ce-prev-item").forEach(el => { el.style.minHeight = ""; });
+  const topHost = document.querySelector(".ce-ezright-top");
+  /* #1977 ②: 900px 이하 모바일은 3칸(조건식·미리보기·줄 설정)이 세로로 쌓인다 —
+     행 높이 맞춤(min-height)과 조건식 풋터 높이만큼의 아래 여백을 적용하지 않아 카드의 빈 높이를 없앤다. */
+  if (window.innerWidth <= 900){
+    prevHost.style.paddingBottom = "";
+    setList.style.paddingBottom = "";
+    if (topHost) topHost.style.minHeight = "";
+    return;
+  }
   idxs.forEach(i => {
     const c = condList.querySelector(`:scope > [data-ezrow="${i}"]`);
     const s = setList.querySelector(`:scope > [data-ezrow="${i}"]`);
@@ -24672,7 +24706,6 @@ function ceAlignRowHeights(){
   prevHost.style.paddingBottom = (6 + footH) + "px";
   setList.style.paddingBottom = (4 + footH) + "px";
   /* #1898 ③: 1440급 3열 배치 — 위 미리보기│줄 설정 칸 높이를 실제 줄 높이에 맞춰 A·B·C 세 줄이 통째로 보이게 한다 (타점 차트가 C 아래를 덮지 않는다) */
-  const topHost = document.querySelector(".ce-ezright-top");
   if (topHost){
     const apply = window.innerWidth > 1400 && window.innerWidth <= 1500 && window.innerHeight >= 960;
     const row3 = apply && idxs.length >= 3

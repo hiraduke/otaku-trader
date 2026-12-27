@@ -2,12 +2,13 @@
 # -*- coding: utf-8 -*-
 """
 UI 버그 3종 수정 검증 (#1710 · #1716 · #1719 · #1726 · #1748) + PR #68 부이 #1898 실검수 3건 (#1898 ① 0개 요약/버전표기/버튼 비활성 · ② 390px 고정높이 해제 · ③ 1440px 타점 차트·줄 설정 C 비겹침)
++ PR #68 후속 #1977 2건 (#1977 ① 전략 0개일 때 '찾은 예시·매도 조건·계산 중'·'봉 데이터 부족' 문구 숨김 · ② 390px 조건식·미리보기 빈 높이 축소)
 ================================================================================
   [1] 정적 검사 — 최소 1개 삭제 차단 제거 · 0개 허용 백엔드 · 2줄 카드 CSS · 컴팩트 조건식 CSS ·
-      3열 연동 스크롤 함수 · 좌측 레일 그룹/조건 이름변경·삭제 버튼 · 지표 목록 폭/좁은 화면 스택 · #1898 CSS/JS
+      3열 연동 스크롤 함수 · 좌측 레일 그룹/조건 이름변경·삭제 버튼 · 지표 목록 폭/좁은 화면 스택 · #1898 · #1977 CSS/JS
   [2] 백엔드 단위 — normalize_groups([]) · save_config(전략 0개 → 자동매매 안전 정지·기본값 재생성 방지·복원)
   [3] Playwright 실화면 — 조건식 A·B·C 컴팩트 · 값 표시 · 3열 선택 연동 스크롤 · 좌측 레일 버튼 동작 ·
-      0개까지 삭제 후 '조건 없음' · 카드 버튼 2줄(겹침 0) · 1440/390 잘림 0 · #1898 ① 0개 요약/버전/버튼 · ② 390px 흐름 · ③ 1440px 차트·C 비겹침
+      0개까지 삭제 후 '조건 없음' · 카드 버튼 2줄(겹침 0) · 1440/390 잘림 0 · #1898 ① 0개 요약/버전/버튼 · ② 390px 흐름 · ③ 1440px 차트·C 비겹침 · #1977 ① 0개 잔여 문구 숨김·복원 · ② 390px 빈 높이 제거
 
 실행:  python selftest_ui_fixes.py
 """
@@ -107,6 +108,13 @@ def t1_static():
           and "@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){" in src
           and ".ce-ezright .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
           and "topHost.style.minHeight = Math.min(need, maxAllowed) + \"px\";" in src, "")
+    check("#1977 ①·② 후속 — 0개일 때 찾은 예시·타점 상태 문구 숨김/초기화 · 900px 이하 행 높이 맞춤·풋터 여백 해제",
+          ".ce-ex-card[hidden]{display:none}" in src
+          and "const noSt = !ceStrategy();" in src and "box.hidden = noSt;" in src
+          and "if (!ceStrategy()){\n    CEX.busy = false; CEX.error = \"\"; CEX.items = []; CEX.total = 0; CEX.searched = 0; CEX.missing = 0; CEX.as_of = \"\";" in src
+          and "clearTimeout(CECH.timer); CECH.seq++; CECH.sim = null; CECH.view = null; CECH.hover = null;" in src
+          and 'ceChartStatus("", "");' in src
+          and "if (window.innerWidth <= 900){\n    prevHost.style.paddingBottom = \"\";\n    setList.style.paddingBottom = \"\";\n    if (topHost) topHost.style.minHeight = \"\";\n    return;\n  }" in src, "")
 
 
 # ---------------------------------------------------------------- [2] 백엔드 단위
@@ -461,6 +469,31 @@ def t3_playwright():
               and l390b["out"]["cat"]["b"] <= l390b["out"]["cond"]["t"] + 2,
               str(l390b)[:400])
 
+        # --- #1977 ②: 390px — ceAlignRowHeights 의 행 높이 맞춤(min-height)·풋터 여백이 남아 있지 않고
+        #     미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이가 없다
+        l390c = pg.evaluate("""(() => {
+            const condH = [...document.querySelectorAll('#ceList > .ce-row')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
+            const prevB = [...document.querySelectorAll('#ceSentence > .ce-prev-block')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
+            const prevI = [...document.querySelectorAll('#ceSentence .ce-prev-item')].map(e => Math.round(e.getBoundingClientRect().height));
+            const setH = [...document.querySelectorAll('#ceDetail > .ce-setrow')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
+            const prevHost = document.getElementById('ceSentence'), setHost = document.getElementById('ceDetail');
+            const topHost = document.querySelector('.ce-ezright-top');
+            return {condH, prevB, prevI, setH,
+                    prevPb: prevHost.style.paddingBottom || '', setPb: setHost.style.paddingBottom || '',
+                    prevPbC: parseFloat(getComputedStyle(prevHost).paddingBottom) || 0,
+                    setPbC: parseFloat(getComputedStyle(setHost).paddingBottom) || 0,
+                    topMh: (topHost && topHost.style) ? (topHost.style.minHeight || '') : 'x',
+                    docH: document.documentElement.scrollHeight};
+        })()""")
+        check("#1977 ② 390px — 조건식·미리보기·줄 설정 행 높이 맞춤(min-height) 해제 · 풋터 높이만큼의 아래 빈 여백 제거 · 미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이 0 · 잘림 없음",
+              len(l390c["condH"]) == 6 and len(l390c["prevB"]) == 6 and len(l390c["setH"]) == 6
+              and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["condH"])
+              and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["setH"])
+              and all(x["mh"] == "" and x["h"] - l390c["prevI"][i] <= 40 for i, x in enumerate(l390c["prevB"]))
+              and l390c["prevPb"] == "" and l390c["setPb"] == "" and l390c["topMh"] == ""
+              and l390c["prevPbC"] <= 12 and l390c["setPbC"] <= 12,
+              str(l390c)[:300])
+
         # --- 카드 버튼 2줄(겹침 0) — 1440 · 390
         pg.set_viewport_size({"width": 1440, "height": 1000})
         time.sleep(0.6)
@@ -609,6 +642,20 @@ def t3_playwright():
               and zero_ui["copyDis"] and zero_ui["nameDis"] and zero_ui["delDis"]
               and not zero_ui["newDis"], str(zero_ui)[:240])
 
+        # --- #1977 ①: 전략 0개('조건 없음') — '찾은 예시 · 매도 조건 · 계산 중' 카드와 '059270 봉 데이터 부족' 문구가 남지 않는다
+        empty_ui = pg.evaluate("""(() => {
+            const ex = document.getElementById('ceExamples'), st = document.getElementById('ceChartStats'), hv = document.getElementById('ceChartHover');
+            return {exHidden: !!ex.hidden, exDisplay: getComputedStyle(ex).display, exH: Math.round(ex.getBoundingClientRect().height),
+                    exText: (ex.innerText || '').trim(), chartTxt: (st.textContent || '').trim(),
+                    hoverTxt: (hv || {}).innerText || ''};
+        })()""")
+        check("#1977 ① 전략 0개('조건 없음') — '찾은 예시 · 매도 조건 · 계산 중'·'봉 데이터 부족' 잔여 문구 숨김/비움",
+              empty_ui["exHidden"] and empty_ui["exDisplay"] == "none" and empty_ui["exH"] == 0
+              and "찾은 예시" not in empty_ui["exText"] and "계산 중" not in empty_ui["exText"]
+              and "매도 조건" not in empty_ui["exText"]
+              and empty_ui["chartTxt"] == "" and "봉 데이터" not in empty_ui["hoverTxt"],
+              str(empty_ui)[:240])
+
         # 새로고침해도 되살아나지 않고 '조건 없음' 유지 + 메인 전략판도 '조건 없음'
         pg.evaluate("refresh()")
         time.sleep(1.0)
@@ -672,6 +719,24 @@ def t3_playwright():
               (not back_ui["pickDisabled"]) and back_ui["nOpts"] == len(seeded_back)
               and bool(back_ui["pickInfo"]) and (not back_ui["copyDis"]) and (not back_ui["nameDis"]) and (not back_ui["delDis"]),
               str(back_ui)[:240])
+
+        # --- #1977 ① 복원 후: 전략이 1개 이상 생기면 찾은 예시 카드가 다시 정상 표시된다
+        pg.evaluate("showPage('strategy'); showPageSub('strategy', 'ez')")
+        time.sleep(0.8)
+        try:
+            pg.wait_for_function("!document.getElementById('ceExamples').hidden && /^찾은 예시 \\d+$/.test((document.getElementById('ceExTitle') || {}).textContent || '')", timeout=15000)
+        except Exception:
+            pass
+        back_ex = pg.evaluate("""(() => {
+            const ex = document.getElementById('ceExamples');
+            return {exHidden: !!ex.hidden, exDisplay: getComputedStyle(ex).display, exH: Math.round(ex.getBoundingClientRect().height),
+                    exTitle: (document.getElementById('ceExTitle') || {}).textContent || '',
+                    exSub: (document.getElementById('ceExSub') || {}).textContent || ''};
+        })()""")
+        check("#1977 ① 전략 복원(1개 이상) 후 — 찾은 예시 카드 다시 표시 · 계산 완료 문구 복귀",
+              (not back_ex["exHidden"]) and back_ex["exDisplay"] != "none" and back_ex["exH"] > 0
+              and back_ex["exTitle"].startswith("찾은 예시 ") and back_ex["exTitle"][-1:].isdigit()
+              and "조건" in back_ex["exSub"], str(back_ex)[:240])
 
         check("Playwright 실화면 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
