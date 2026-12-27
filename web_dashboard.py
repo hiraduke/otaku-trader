@@ -5914,24 +5914,71 @@ def _ws_orderbook_callback(cfg):
     return on_book
 
 
-def start_dashboard_ws_feed(cfg):
-    """키가 있으면 관심종목으로 실시간 웹소켓을 시도한다. 실패해도 조용히 REST 폴링 폴백."""
+def _ws_feed_kind(cfg):
+    """대시보드 실시간 웹소켓이 쓸 키 종류 — 실전 전환은 default_mode 로만 결정된다(실전 잠금과 별개)."""
+    return "real" if cfg.get("default_mode") == "real" else "paper"
+
+
+def _ws_credentials(cfg):
+    """(#2379·#2403) 대시보드 실시간 웹소켓 자격증명 — 저장된 계좌 목록(accounts)을 매번 새로 읽는다.
+
+    서버 기동 시 한 번만 읽고 그대로 굳지 않도록 계좌 저장·변경·선택·삭제 뒤 다시 부른다.
+    """
+    kind = _ws_feed_kind(cfg)
+    key = secret = account = ""
+    try:
+        if _kb is not None and hasattr(_kb, "credentials"):
+            key, secret, account = _kb.credentials(kind)
+        else:
+            ek, es, ea = (("KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET", "KIS_REAL_ACCOUNT") if kind == "real"
+                          else ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT"))
+            key, secret, account = (os.environ.get(ek, "").strip(), os.environ.get(es, "").strip(),
+                                    os.environ.get(ea, "").strip())
+    except Exception:
+        key = secret = account = ""
+    return kind, str(key or "").strip(), str(secret or "").strip(), str(account or "").strip()
+
+
+def _ws_feed_sig(kind, key, secret):
+    """키 변경 여부를 구분하는 지문(원문 비노출)."""
+    if not key or not secret:
+        return ""
+    return hashlib.sha256((str(kind) + "|" + str(key) + "|" + str(secret)).encode("utf-8")).hexdigest()[:16]
+
+
+_WS_FEED_LOCK = threading.Lock()
+
+
+def start_dashboard_ws_feed(cfg, force=False):
+    """키가 있으면 관심종목으로 실시간 웹소켓을 시도한다. 실패해도 조용히 REST 폴백.
+
+    #2379·#2403: 계좌 저장·선택·활성·삭제 뒤 `reload_dashboard_ws_feed(cfg)` 로 다시 불려
+    새 키를 읽고 서버 재시작 없이 즉시 재연결한다(force=True). 실전 계좌·실전 잠금은 건드리지 않는다.
+    """
     feed = cfg.get("feed")
     if feed is None or ws_client is None:
         return None
     if cfg.get("market") is not None and cfg["market"].mock_base:
         feed.note_error("모의 테스트 서버 모드 — 웹소켓 미연결 (REST 폴링 폴백)")
         return None
-    kind = "real" if cfg.get("default_mode") == "real" else "paper"
+    kind, key, secret, _account = _ws_credentials(cfg)
+    if not key or not secret:
+        with _WS_FEED_LOCK:
+            cfg["_ws_feed_sig"] = ""
+        feed.note_error(f"{kind} 키 미등록 — 실시간 웹소켓 미연결 (REST 폴링 폴백)")
+        return None
+    sig = _ws_feed_sig(kind, key, secret)
+    with _WS_FEED_LOCK:
+        if not force and cfg.get("_ws_feed_sig") == sig:
+            return feed.status()
+        cfg["_ws_feed_sig"] = sig
+        # 키가 바뀌었거나 강제 재연결이면 기존 클라이언트를 멈추고 새 자격증명으로 다시 연다
+        try:
+            if feed.client is not None:
+                feed.stop()
+        except Exception:
+            pass
     try:
-        if _kb is not None and hasattr(_kb, "credentials"):
-            key, secret, _account = _kb.credentials(kind)
-        else:
-            ek, es = ("KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET") if kind == "real" else ("KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET")
-            key, secret = os.environ.get(ek, "").strip(), os.environ.get(es, "").strip()
-        if not key or not secret:
-            feed.note_error(f"{kind} 키 미등록 — 실시간 웹소켓 미연결 (REST 폴링 폴백)")
-            return None
         base = cfg["market"].mock_base or (REAL_BASE if kind == "real" else PAPER_BASE)
         try:
             doc, _ = load_watchlist_doc(cfg["watchlist"])
@@ -5953,19 +6000,92 @@ def start_dashboard_ws_feed(cfg):
     return feed.status()
 
 
+def reload_dashboard_ws_feed(cfg, force=True):
+    """계좌·키 변경 뒤 실시간 웹소켓 피드가 저장된 키를 다시 읽게 한다 (#2379·#2403).
+
+    키가 있으면 서버 재시작 없이 백그라운드에서 승인키를 새로 발급받아 재연결하고,
+    키가 없으면 미연결·키 미등록 상태로 내린다. 실전 계좌·실전 잠금은 절대 건드리지 않는다.
+    """
+    feed = cfg.get("feed")
+    if feed is None or ws_client is None:
+        return None
+    if cfg.get("market") is not None and cfg["market"].mock_base:
+        return None
+    kind, key, secret, _account = _ws_credentials(cfg)
+    if not key or not secret:
+        with _WS_FEED_LOCK:
+            cfg["_ws_feed_sig"] = ""
+        try:
+            if feed.client is not None:
+                feed.stop()
+        except Exception:
+            pass
+        feed.note_error(f"{kind} 키 미등록 — 실시간 웹소켓 미연결 (REST 폴링 폴백)")
+        return feed.status()
+    sig = _ws_feed_sig(kind, key, secret)
+    with _WS_FEED_LOCK:
+        if not force and cfg.get("_ws_feed_sig") == sig:
+            return feed.status()
+        if cfg.get("_ws_feed_retry_inflight"):
+            return feed.status()
+        cfg["_ws_feed_retry_inflight"] = True
+
+    def _run():
+        try:
+            start_dashboard_ws_feed(cfg, force=True)
+        except Exception:
+            pass
+        finally:
+            cfg["_ws_feed_retry_inflight"] = False
+
+    threading.Thread(target=_run, daemon=True, name="ws-key-reload").start()
+    return feed.status()
+
+
 def build_ws_status(cfg):
     feed = cfg.get("feed")
     st = feed.status() if feed is not None else {"connected": False, "started": False, "ticks": 0,
                                                      "last_error": "웹소켓 모듈 없음", "fallback": "REST 폴링"}
     st = dict(st)
+    # #2379 ②: 저장된 계좌·키·토큰 상태를 매번 키 파일에서 다시 읽어 배지가 사실과 일치하게 한다
+    kind, key, secret, account = _ws_credentials(cfg)
+    key_registered = bool(key and secret)
+    token_cached = False
+    token_count = 0
+    try:
+        if _kb is not None and hasattr(_kb, "load_token_cache"):
+            cache = _kb.load_token_cache() or {}
+            token_count = len(cache)
+            token_cached = any(str(k).startswith(kind + ":") for k in cache)
+    except Exception:
+        pass
+    st["key_kind"] = kind
+    st["key_registered"] = key_registered
+    st["account_registered"] = bool(account)
+    st["token_cached"] = bool(token_cached)
+    st["token_cache_count"] = int(token_count)
+    if key_registered and "키 미등록" in str(st.get("last_error") or ""):
+        # 기동 때 남은 '키 미등록' 문구가 키 등록 뒤에도 굳어 있지 않게 한다 (#2403)
+        st["last_error"] = "실시간 웹소켓 연결 대기 — REST 폴링 폴백"
+        st["last_error_at"] = ""
     st["ok"] = True
     st["mock"] = bool(cfg.get("market") is not None and cfg["market"].mock_base)
     st["ws_available"] = ws_client is not None
     st["tr_labels"] = {"H0STCNT0": "국내주식 실시간체결가", "H0UNCNT0": "통합(KRX+NXT) 실시간체결가",
                        "H0STASP0": "국내주식 실시간 호가(10단계)"}
     st["port"] = ws_client.WS_PORT_PAPER if (cfg.get("default_mode") != "real") else ws_client.WS_PORT_REAL if ws_client else 0
-    st["note"] = ("연결됨 — 틱 수신 즉시 전략·분봉·손절/익절 평가를 깨웁니다" if st.get("connected")
-                  else "미연결 — 기존 REST 폴링으로 자동 폴백 중")
+    if st.get("connected"):
+        st["note"] = "연결됨 — 틱 수신 즉시 전략·분봉·손절/익절 평가를 깨웁니다"
+        st["badge"] = "실시간 연결 정상"
+    elif st.get("mock"):
+        st["note"] = "미연결 — 기존 REST 폴링으로 자동 폴백 중"
+        st["badge"] = "모의 테스트 서버 모드 — 웹소켓 미연결"
+    elif key_registered:
+        st["note"] = "미연결 — 기존 REST 폴링으로 자동 폴백 중"
+        st["badge"] = f"{kind} 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)"
+    else:
+        st["note"] = "미연결 — 기존 REST 폴링으로 자동 폴백 중"
+        st["badge"] = f"{kind} 키 미등록 — 실시간 웹소켓 미연결"
     try:
         st["shared_ticks"] = ws_client.shared_tick_feed_status() if ws_client is not None else None
     except Exception:
@@ -20101,7 +20221,7 @@ function paintCollectStatus(r){
   const wsChip = $("wsChip");
   if (wsChip){
     if (ws.connected){ wsChip.className = "ws-chip on"; wsChip.textContent = ` 실시간 웹소켓 ${ws.tr_id || "H0STCNT0"} 연결됨 · ${ws.subscribed || 0}종목 · 틱 ${n(ws.ticks || 0)}`; }
-    else { wsChip.className = "ws-chip off"; wsChip.textContent = "실시간 웹소켓 미연결 — REST 폴링 폴백"; }
+    else { wsChip.className = "ws-chip off"; wsChip.textContent = ws.badge ? (ws.badge + " · REST 폴링 폴백") : "실시간 웹소켓 미연결 — REST 폴링 폴백"; }   /* #2379 ②: 키 등록 상태와 사실대로 */
     // #6521: 미연결일 때는 일반 안내 대신 실패 사유 전문을 툴팁에 보여 준다
     wsChip.title = ws.connected ? (ws.note || ws.last_error || "") : (ws.last_error || ws.note || "");
   }
@@ -22246,7 +22366,7 @@ function paintAcctList(kind, info){
               try{
                 const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"set_enabled", kind:kind2, id, enabled:true})});
                 toast(r.message || "실전 계좌를 주문 대상에 포함했습니다.");
-                loadKeys(); refresh(); return true;
+                loadKeys(); refresh(); try { refreshWsChip(); } catch(e){} return true;
               }catch(e){ toast(e.message, true); loadKeys(); return false; }
             }, "", "primary");
           return;
@@ -22260,7 +22380,7 @@ function paintAcctList(kind, info){
       try{
         const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"set_enabled", kind:kind2, id, enabled: !!cb.checked})});
         toast(r.message || "계좌 적용 여부를 저장했습니다.");
-        loadKeys(); refresh();
+        loadKeys(); refresh(); try { refreshWsChip(); } catch(e){}
       }catch(e){ cb.checked = !cb.checked; toast(e.message, true); }
     };
   });
@@ -22272,11 +22392,11 @@ function paintAcctList(kind, info){
       const act = el.dataset.act || "edit";
       if (act === "use"){
         try{ const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"select_account", kind:kind2, id})});
-          toast(r.message || "계좌를 선택했습니다."); loadKeys(); refresh(); }catch(e){ toast(e.message, true); }
+          toast(r.message || "계좌를 선택했습니다."); loadKeys(); refresh(); try { refreshWsChip(); } catch(e){} }catch(e){ toast(e.message, true); }
       } else if (act === "del"){
         ask("계좌 삭제", `이 계좌(<b>${esc(id)}</b>)를 목록에서 삭제할까요?`, "삭제", async () => {
           try{ const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"delete_account", kind:kind2, id})});
-            toast(r.message || "삭제했습니다."); loadKeys(); refresh(); }catch(e){ toast(e.message, true); return false; }
+            toast(r.message || "삭제했습니다."); loadKeys(); refresh(); try { refreshWsChip(); } catch(e){} }catch(e){ toast(e.message, true); return false; }
         }, "", "danger");
       } else {
         KEYS_EDIT[kind2] = id;
@@ -22305,7 +22425,7 @@ async function saveAcct(kind){
     ["Label","AppKey","AppSecret","Account"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
     KEYS_EDIT[kind] = null;
     const nextEl = $("key"+pfx+"Label"); if (nextEl) try { nextEl.focus(); } catch(e){}
-    loadKeys(); refresh();
+    loadKeys(); refresh(); try { refreshWsChip(); } catch(e){}
   }catch(e){ toast(e.message, true); if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "저장 실패: " + e.message; }
 }
 if ($("btnSavePaperAcct")) $("btnSavePaperAcct").onclick = () => saveAcct("paper");
@@ -22359,11 +22479,9 @@ if (window.ResizeObserver){
   if ($("ceChartBox")) roCe.observe($("ceChartBox"));
 }
 document.addEventListener("DOMContentLoaded", ()=>{});
-showPage(page);
-updateModeBadge();
-paintTopModeButtons();
-refreshWsChip();
-setInterval(refreshWsChip, 5000);
+/* #2379: showPage(page)·refresh() 시작 호출은 이 파일 맨 끝(4슬롯 UI 정의 뒤)에서 실행한다 —
+   전략 탭을 새로고침하면 const SE 보다 먼저 openStratEdit 이 불려 "Cannot access 'SE' before initialization" 로
+   편집 화면이 열리지 않던 문제를 막는다. */
 async function refreshWsChip(){
   const el = $("hdrWsChip"); if (!el) return;
   try{
@@ -22376,8 +22494,15 @@ async function refreshWsChip(){
       el.title = "실시간 시세 1세션 허브 연결 중" + (sh.codes ? ` · ${sh.codes}종목 수신` : "") + (sh.age != null ? ` · ${sh.age}초 전 수신` : "");
     } else {
       el.className = "ws-chip off hdr-ws";
-      el.textContent = "30초 조회로 전환";
-      el.title = "실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)" + (w.last_error ? ` [상세: ${w.last_error}]` : "");
+      /* #2379 ②: 저장된 계좌·키 등록 상태와 일치하는 배지 — 실제 웹소켓이 미연결이면 '연결됨'이라고 쓰지 않는다 */
+      const badge = String(w.badge || "");
+      const keyReg = !!w.key_registered || badge.indexOf("키 등록됨") >= 0;
+      el.textContent = badge ? badge : "30초 조회로 전환";
+      el.title = (keyReg
+          ? (badge || "실시간 웹소켓 연결 대기") + " — " + (w.note || "REST 폴링으로 감시 중")
+          : "실시간 시세 연결 대기 — 30초 조회로 감시 중 (주문 반응 지연 가능)")
+        + (w.last_error ? ` [상세: ${w.last_error}]` : "")
+        + (keyReg && w.token_cache_count ? ` · 캐시된 토큰 ${w.token_cache_count}개` : "");
     }
   }catch(e){ /* 상태 조회 실패 시 이전 표시 유지 */ }
 }
@@ -23288,10 +23413,14 @@ async function openStratEdit(sid){
   SE._loading = true;
   try {
     try { await seReloadMeta(); } catch(e){
-      SE.loadErr = String((e && e.message) || e); toast(SE.loadErr, true); seShowLoadError(SE.loadErr); return;
+      SE.loadErr = String((e && e.message) || e); toast(SE.loadErr, true); seShowLoadError(SE.loadErr);
+      try { if (SE.tab === "slots" && typeof FourSlotUI !== "undefined" && FourSlotUI && FourSlotUI.showLoadError) FourSlotUI.showLoadError(SE.loadErr); } catch(_e){}
+      return;
     }
     if (!SE.spec || !seFieldDefs().length){
-      SE.loadErr = "전략 편집 사양을 불러오지 못했습니다."; toast(SE.loadErr, true); seShowLoadError(SE.loadErr); return;
+      SE.loadErr = "전략 편집 사양을 불러오지 못했습니다."; toast(SE.loadErr, true); seShowLoadError(SE.loadErr);
+      try { if (SE.tab === "slots" && typeof FourSlotUI !== "undefined" && FourSlotUI && FourSlotUI.showLoadError) FourSlotUI.showLoadError(SE.loadErr); } catch(_e){}
+      return;
     }
     if (!SE.list.length){
       // state.strategies 에 목록이 있으면 그것으로 대신한다
@@ -25377,7 +25506,9 @@ function seSetTab(tab){
   document.querySelectorAll("#stratEditMask .se-tabbody").forEach(el => { el.hidden = el.dataset.setabbody !== tab; });
   // #6761: 아직 불러오지 못했습니다(또는 불러오기 실패) — 탭을 누르면 다시 불러온다. 완료되면 현재 탭(SE.tab)을 그린다.
   if (!SE.open){
-    if (!SE._loading && typeof openStratEdit === "function"){ try { openStratEdit(SE.sel || null); } catch(e){} }
+    // #2379 ①: 4슬롯 탭은 열자마자 감시(로딩/오류·다시 시도)를 켜 두고 편집 데이터를 불러온다
+    try { if (tab === "slots" && typeof FourSlotUI !== "undefined" && FourSlotUI) FourSlotUI.onShow(); } catch(e){}
+    if (!SE._loading && typeof openStratEdit === "function"){ try { openStratEdit(SE.sel || ((typeof RULE !== "undefined" && RULE) ? RULE.strategyId : "") || null); } catch(e){} }
     return;
   }
   if (tab === "basic") seRender();
@@ -25387,7 +25518,12 @@ function seSetTab(tab){
     if (typeof orLoadSymbols === "function") orLoadSymbols().then(() => { try { orRenderAll(); } catch(e){} });
     else orRenderAll();
   }
-  else if (tab === "slots"){ if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); }   // #917 4슬롯 탭
+  else if (tab === "slots"){   // #917 4슬롯 탭 — #2379: 그리기 실패·예외 시 '불러오는 중…' 대신 한국어 오류 + [다시 시도]
+    try { if (typeof FourSlotUI !== "undefined" && FourSlotUI) FourSlotUI.onShow(); }
+    catch(e){
+      try { if (typeof FourSlotUI !== "undefined" && FourSlotUI && FourSlotUI.showLoadError) FourSlotUI.showLoadError(String((e && e.message) || e)); } catch(_e){}
+    }
+  }
   else if (tab === "history") seRenderHistory();
 }
 (function bindStratEditPhase2(){
@@ -26552,6 +26688,12 @@ loadReturns(true);
 loadKeys();
 if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && r.role === "viewer") toast("조회 전용 권한입니다 — 조회·백테스트만 가능합니다."); });
 __FOUR_SLOT_UI_JS__
+/* ---- 시작 호출 (#2379: SE·RULE·FourSlotUI 등 모든 선언이 끝난 뒤 실행) ---- */
+showPage(page);
+updateModeBadge();
+paintTopModeButtons();
+refreshWsChip();
+setInterval(refreshWsChip, 5000);
 </script>
 </body>
 </html>
@@ -27284,7 +27426,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return {"error": "forbidden_remote_action", "detail": self.reason,
                             "reason_code": self.reason_code}
             return self._deny_guard(_Unavailable())
-        decision = remote_guard.check_remote_access(method, path, role, body=body, is_remote=True)
+        # #2419·#2421·#2425: OTAKU_SERVER_MODE=1 + admin 이면 비-실전 운영 기능만 허용하도록 서버 모드를 함께 넘긴다
+        decision = remote_guard.check_remote_access(method, path, role, body=body, is_remote=True,
+                                                    server_mode=server_mode_enabled())
         if decision.allowed:
             return True
         return self._deny_guard(decision)
@@ -27746,6 +27890,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     self._json(svc.status())
             elif path == "/api/ws_status":
+                # #2379·#2403: 저장된 키가 아직 피드에 반영되지 않았으면(예: 키 저장 직후·재기동 경계) 지금 다시 읽게 한다
+                try:
+                    reload_dashboard_ws_feed(self.cfg, force=False)
+                except Exception:
+                    pass
                 self._json(build_ws_status(self.cfg))
             elif path == "/api/collect_data":
                 self._err("이 주소는 POST 로만 사용합니다.", 405)
@@ -28771,7 +28920,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.cfg["market"].reset_api()
             except Exception:
                 pass
+            # #2379·#2403: 계좌를 바꾸면 실시간 웹소켓도 새 키를 다시 읽어 재연결한다(서버 재시작 불필요)
+            try:
+                if kind == _ws_feed_kind(self.cfg):
+                    reload_dashboard_ws_feed(self.cfg, force=True)
+            except Exception:
+                pass
             return self._json({"ok": True, "selected": row.get("id"), "keys": key_status(),
+                               "ws": build_ws_status(self.cfg),
                                "message": f"{'실전' if kind == 'real' else '모의'} 계좌를 '{row.get('label')}'(으)로 선택했습니다."})
         if action == "delete_account":
             kind = str(body.get("kind") or "paper").strip().lower()
@@ -28784,7 +28940,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.cfg["market"].reset_api()
             except Exception:
                 pass
+            # #2379·#2403: 계좌가 지워지면 실시간 웹소켓 상태도 즉시 다시 맞춘다(키 사라짐 → 키 미등록)
+            try:
+                if kind == _ws_feed_kind(self.cfg):
+                    reload_dashboard_ws_feed(self.cfg, force=True)
+            except Exception:
+                pass
             return self._json({"ok": True, "remain": remain, "keys": key_status(),
+                               "ws": build_ws_status(self.cfg),
                                "message": "계좌를 삭제했습니다." + (f" 남은 계좌 {remain}개." if remain else "")})
         if action in ("set_enabled", "toggle_enabled", "enable_account"):
             kind = "real" if str(body.get("kind") or "").strip().lower() == "real" else "paper"
@@ -28797,8 +28960,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 row = _kb.set_account_enabled(kind, body.get("id"), bool(en))
             except ValueError as e:
                 return self._err(str(e), 404)
+            # #2379·#2403: 계좌 활성 상태가 바뀌면 실시간 웹소켓 상태도 다시 맞춘다
+            try:
+                if kind == _ws_feed_kind(self.cfg):
+                    reload_dashboard_ws_feed(self.cfg, force=True)
+            except Exception:
+                pass
             return self._json({"ok": True, "id": row.get("id"), "enabled": bool(row.get("enabled")),
-                               "keys": key_status(),
+                               "keys": key_status(), "ws": build_ws_status(self.cfg),
                                "message": f"{'실전' if kind == 'real' else '모의'} 계좌 '{row.get('label')}' 적용을 "
                                           f"{'체크' if row.get('enabled') else '해제'}했습니다."})
         if action == "save_account" and isinstance(body.get("account"), dict):
@@ -28818,8 +28987,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.cfg["market"].reset_api()
             except Exception:
                 pass
+            # #2379·#2403: 모의 계좌 저장 직후 서버 재시작 없이 실시간 웹소켓이 새 키를 읽어 재연결한다
+            try:
+                if kind == _ws_feed_kind(self.cfg):
+                    reload_dashboard_ws_feed(self.cfg, force=True)
+            except Exception:
+                pass
             return self._json({"ok": True, "saved": {"id": clean["id"], "label": clean["label"], "kind": kind},
                                "active": active_id, "keys": key_status(),
+                               "ws": build_ws_status(self.cfg),
                                "message": f"계좌 '{clean['label']}'을(를) 저장했습니다. 이전 접근토큰은 즉시 폐기했습니다."})
         data = _kb.load_keys()
         if not isinstance(data, dict):
@@ -28886,9 +29062,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.cfg["market"].reset_api()
         except Exception:
             pass
+        # #2379·#2403: 키 저장 뒤에도 실시간 웹소켓이 새 키를 다시 읽어 재연결한다
+        try:
+            reload_dashboard_ws_feed(self.cfg, force=True)
+        except Exception:
+            pass
         return self._json({"ok": True,
                            "message": f"키를 저장했습니다 ({len(changed)}개 항목). 이전 접근토큰은 즉시 폐기했고, 값은 화면에 남지 않습니다.",
-                           "keys": key_status(), "token_cache": self._token_cache_status()})
+                           "keys": key_status(), "token_cache": self._token_cache_status(),
+                           "ws": build_ws_status(self.cfg)})
 
     def _token_cache_status(self):
         """공유 토큰 캐시 현황 — 토큰 원문 없이 항목 수·키 종류만."""

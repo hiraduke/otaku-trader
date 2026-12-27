@@ -118,11 +118,19 @@ def t1_상수_메타():
     _lbls = list(meta["ratio_basis_labels"].values()) + list(meta["order_type_labels"].values()) + [meta["run_once_label"]]
     check("화면 라벨 우리말 — 비율 기준·주문유형·1회 실행 라벨에 영문 키(budget·once_per_day·limit 등) 없음",
           all(_re.search(r"[A-Za-z]", s) is None for s in _lbls), str(_lbls))
-    check("비율 합계 경고 기준 100% · 실제 주문 미연결 안내 문구(우리말만 — 내부 키 rule_slots·rule_conditions 없음 · 후속)",
+    check("#2379 ③ 비율 합계 경고 100% · PR #66 안내 문구(가상·모의 사용 · 실전 미실행 · 구 '후속 작업' 없음 · 내부 키 없음)",
           meta["ratio_sum_warn_pct"] == 100.0
-          and "실제 주문" in meta["order_engine_notice"] and "후속" in meta["order_engine_notice"]
+          and "PR #66" in meta["order_engine_notice"] and "가상 연습(DRY)" in meta["order_engine_notice"]
+          and "모의 매매(LIVE)" in meta["order_engine_notice"] and "매수·매도 주문 호출" in meta["order_engine_notice"]
+          and "실전(REAL) 모드에서는 실행되지 않고" in meta["order_engine_notice"]
+          and "allow_real_nxt=False" in meta["order_engine_notice"]
+          and "글로벌 손절" in meta["order_engine_notice"]
+          and "추가매수" in meta["order_engine_notice"] and "시황 관점" in meta["order_engine_notice"]
+          and "후속 작업" not in meta["order_engine_notice"]
+          and "조건식 탭의 기존 매수·매도 조건을 따릅니다" not in meta["order_engine_notice"]
           and "rule_slots" not in meta["order_engine_notice"] and "rule_conditions" not in meta["order_engine_notice"]
-          and meta["order_engine_notice_short"] == "아직 실제 주문에 쓰이지 않음")
+          and meta["order_engine_notice_short"] == "가상·모의 매매에 사용됨 · 실전 미실행"
+          and meta["load_timeout_ms"] == 4000)
     check("#1449 손절·익절 기본 조건 파라미터 — stop_loss pnl_pct op '<=' value -4 · take_profit pnl_pct op '>=' value 7",
           meta["default_condition_params"]["stop_loss"]["pnl_pct"] == {"op": "<=", "value": -4}
           and meta["default_condition_params"]["take_profit"]["pnl_pct"] == {"op": ">=", "value": 7})
@@ -314,10 +322,18 @@ def t4_화면조각():
     check("JS — 화면에 영문 비율 기준 라벨 없음(예산 기준·남은 잔량 기준·최초 매수 수량 기준)",
           "예산 기준 (budget)" not in js and "(remaining_qty)" not in js and "(initial_qty)" not in js
           and "(limit)" not in js and "(market)" not in js)
-    check("JS·본문 — 실제 주문 미연결 안내(아직 실제 주문에 쓰이지 않음 · 후속 작업 · 본문에 내부 키 없음)",
-          "아직 실제 주문에 쓰이지 않음" in body and "후속" in body
+    check("#2379 ③ 본문 안내 — PR #66 반영 문구 · 구 '후속 작업' 없음 · 본문에 내부 키 없음",
+          "가상·모의 매매에 사용됨 · 실전 미실행" in body and "PR #66" in body
+          and "실전(REAL) 모드에서는 실행되지 않고" in body and "allow_real_nxt=False" in body
+          and "후속 작업" not in body and "아직 실제 주문에 쓰이지 않음" not in body
+          and "조건식 탭의 기존 매수·매도 조건을 따릅니다" not in body
           and "rule_slots" not in body and "rule_conditions" not in body
           and "order_engine_notice" in js and "fs-notice" in css)
+    check("#2379 ① 불러오기 실패·타임아웃 복구 UI — 오류 문구·다시 시도 버튼·감시 타이머 코드",
+          "data-fsloaderr" in js and "data-fsretry" in js and "다시 시도" in js
+          and "function showLoadError" in js and "function safeRender" in js and "function retry" in js
+          and "4슬롯을 불러오지 못했습니다" in js and "load_timeout_ms" in js
+          and ".fs-load-err{" in css and "data-fsretry" in js)
     check("#1449 내부 이름 정리 — 우선순위 '우선 N'(P10 표기 제거) · 카드 id 화면 숨김(fs-id 제거 · title로만) · 저장 상태 문구 일치",
           "우선 ${esc(r.priority)}" in js and "P${esc(r.priority)}" not in js
           and 'class="fs-id"' not in js and "내부 id: ${rid}" in js
@@ -378,10 +394,14 @@ def t5_대시보드연결():
     check("기존 전략 편집 탭 본문·구조 유지 — cond·history·order 본문 그대로 · 4슬롯 본문은 order 뒤",
           h.index('data-setabbody="cond"') < h.index('data-setabbody="history"')
           < h.index('data-setabbody="order"') < h.index('data-setabbody="slots"'))
-    check("seSetTab — slots 탭 허용 · FourSlotUI.onShow() 호출 · history 분기 유지",
+    check("seSetTab — slots 탭 허용 · FourSlotUI.onShow() 호출(실패 시 showLoadError) · history 분기 유지",
           '["basic", "cond", "history", "order", "slots"]' in h
-          and 'else if (tab === "slots"){ if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); }' in h
+          and 'else if (tab === "slots"){' in h and 'FourSlotUI.onShow(); }' in h
+          and 'FourSlotUI.showLoadError(' in h
           and 'else if (tab === "history") seRenderHistory();' in h)
+    check("#2379 ① 페이지 시작 호출이 4슬롯 UI·SE 정의 뒤 — reload 시 'Cannot access SE' TDZ 실패 방지",
+          h.index("const FourSlotUI") < h.index("showPage(page);")
+          and h.index("const SE = {") < h.index("showPage(page);") and "__FOUR_SLOT_UI_JS__" not in h)
     check("seSelect·openStratEdit — slots 탭에서 전략을 바꿔도 4슬롯 다시 그림",
           'else if (SE.tab === "slots") { try { if (typeof FourSlotUI !== "undefined") FourSlotUI.onShow(); } catch(e){} }' in h
           and '["basic", "cond", "history", "order", "slots"].indexOf(SE.tab) >= 0' in h)
@@ -671,9 +691,9 @@ def t7_실화면():
               s1 and s1["name"] == "실화면 익절 50%" and s1["ratio"] == "50"
               and s1["basis"] == "initial_qty" and s1["once"] is False
               and "평단 대비" in s1["cond"] and "7%" in s1["cond"] and s1["emptyLeft"] is False, str(s1)[:240])
-        check("실화면 — 추가 후 저장 안 됨 배지 표시 · 익절 비율 합계 50% · 실제 주문 미연결 안내 보임(내부 키 없음)",
+        check("실화면 — 추가 후 저장 안 됨 배지 표시 · 익절 비율 합계 50% · PR #66 안내 보임(내부 키 없음)",
               s1 and s1["dirty"] is True and "50%" in s1["sum"]
-              and "아직 실제 주문에 쓰이지 않음" in s1["notice"]
+              and "가상·모의 매매에 사용됨 · 실전 미실행" in s1["notice"] and "PR #66" in s1["notice"]
               and "rule_slots" not in s1["notice"] and "rule_conditions" not in s1["notice"], str(s1)[:240])
         check("#1449 실화면 — 미저장 변경 중 상단 상태는 '4슬롯 미저장 변경 있음'(저장됨 문구와 모순 없음)",
               s1 and "4슬롯 미저장 변경 있음" in s1["strat"] and "4슬롯 저장됨" not in s1["strat"],
@@ -829,6 +849,280 @@ def t7_실화면():
             pass
 
 
+# ---------------------------------------------------------------- [8] #2379 회귀
+def t8_2379_회귀():
+    print("\n[8] #2379 긴급 버그 3건 회귀 — 4슬롯 홍인기·오류 복구 · 모의계좌 상단 배지 · 안내 문구")
+    import types
+    try:
+        import web_dashboard as wd
+        import kis_bot as kb
+    except Exception as e:                       # noqa: BLE001
+        check("web_dashboard·kis_bot import", False, f"{type(e).__name__}: {e}")
+        return
+    old_keys = os.environ.get("KIS_KEYS_FILE")
+    old_tok = os.environ.get("KIS_TOKEN_CACHE_FILE")
+    kf = os.path.join(WORK, "keys_2379.json")
+    tf = os.path.join(WORK, "tok_2379.json")
+    for _p in (kf, tf):
+        try:
+            os.remove(_p)
+        except OSError:
+            pass
+    os.environ["KIS_KEYS_FILE"] = kf
+    os.environ["KIS_TOKEN_CACHE_FILE"] = tf
+    orig_issue = getattr(wd.ws_client, "issue_approval_key", None) if wd.ws_client is not None else None
+    try:
+        class FakeFeed:
+            def __init__(self):
+                self.client = None
+                self.state = {"started": False, "connected": False, "ticks": 0, "last_error": "",
+                              "last_error_at": "", "subscribed": 0, "tr_id": "H0STCNT0", "fallback": "REST 폴링"}
+                self.starts = []
+                self.stopped = 0
+            def note_error(self, msg):
+                self.state["started"] = True
+                self.state["connected"] = False
+                self.state["last_error"] = msg
+            def start(self, approval, codes, **kw):
+                self.starts.append({"approval": approval, "codes": list(codes), "owner_key": kw.get("owner_key")})
+                self.state["started"] = True
+                self.state["connected"] = True
+                self.state["last_error"] = ""
+                self.client = object()
+                return self.status()
+            def stop(self):
+                self.client = None
+                self.state["connected"] = False
+                self.state["started"] = False
+                self.stopped += 1
+            def status(self):
+                return dict(self.state)
+
+        feed = FakeFeed()
+        cfg = {"feed": feed, "market": types.SimpleNamespace(mock_base=None),
+               "watchlist": os.path.join(WORK, "run", "watchlist.json"),
+               "default_mode": "dry", "data_dir": os.path.join(WORK, "run"), "_ws_feed_sig": ""}
+        if orig_issue is not None:
+            wd.ws_client.issue_approval_key = lambda key, secret, base, timeout=8.0: "APPROVAL-" + str(key)[-4:]
+        # 키 없는 상태(서버 기동 직후)
+        wd.start_dashboard_ws_feed(cfg)
+        s0 = wd.build_ws_status(cfg)
+        check("#2379 ② 키 미등록 상태 — 배지 'paper 키 미등록 — 실시간 웹소켓 미연결' · connected false",
+              s0["connected"] is False and s0["key_registered"] is False
+              and s0["badge"] == "paper 키 미등록 — 실시간 웹소켓 미연결", str(s0["badge"]))
+        # 모의 계좌 저장 → 아직 재연결 전이라도 키 등록 상태는 즉시 반영 (거짓 '연결 정상' 금지)
+        kb.save_account("paper", {"label": "대표 모의", "app_key": "PAPERKEY9874AAAA",
+                                  "app_secret": "PAPERSECRET9874BBBB", "account": "50009874-01"}, select=True)
+        s1 = wd.build_ws_status(cfg)
+        check("#2379 ② 계좌 저장 직후(재연결 전) — 키 등록됨 배지 · '연결 정상'으로 거짓 표시 안 함",
+              s1["key_registered"] is True and s1["account_registered"] is True
+              and s1["connected"] is False and "키 등록됨" in s1["badge"]
+              and "실시간 웹소켓 미연결" in s1["badge"] and s1["badge"] != "실시간 연결 정상"
+              and "키 미등록" not in str(s1.get("last_error") or ""), str(s1["badge"]))
+        wd.reload_dashboard_ws_feed(cfg, force=True)
+        for _ in range(60):
+            if feed.starts:
+                break
+            time.sleep(0.05)
+        s2 = wd.build_ws_status(cfg)
+        check("#2379 ② 계좌 저장 후 서버 재시작 없이 새 키로 재연결 — 새 owner_key·approval · 연결 정상 배지",
+              len(feed.starts) >= 1 and feed.starts[-1]["owner_key"] == "PAPERKEY9874AAAA"
+              and feed.starts[-1]["approval"].endswith("AAAA") and s2["connected"] is True
+              and s2["badge"] == "실시간 연결 정상", str(feed.starts[-1] if feed.starts else None))
+        # 다른 계좌 추가·선택 → 키가 바뀌면 stop 후 새 키로 재연결
+        _path, clean2, _ = kb.save_account("paper", {"label": "둘째 모의", "app_key": "PAPERKEY1111CCCC",
+                                                    "app_secret": "PAPERSECRET1111DDDD", "account": "50001111-01"})
+        kb.select_account("paper", clean2["id"])
+        wd.reload_dashboard_ws_feed(cfg, force=True)
+        for _ in range(60):
+            if len(feed.starts) >= 2:
+                break
+            time.sleep(0.05)
+        check("#2379 ② 계좌 선택 변경 시 키 재로드 → 새 키로 재연결 · 기존 클라이언트 stop",
+              len(feed.starts) >= 2 and feed.starts[-1]["owner_key"] == "PAPERKEY1111CCCC" and feed.stopped >= 1,
+              str(feed.starts[-1] if feed.starts else None))
+        # 계좌 전부 삭제 → 키가 사라지면 미연결·키 미등록 배지로 내려감
+        for a in kb.list_accounts("paper").get("accounts") or []:
+            kb.delete_account("paper", a["id"])
+        wd.reload_dashboard_ws_feed(cfg, force=True)
+        s3 = wd.build_ws_status(cfg)
+        check("#2379 ② 계좌 삭제로 키가 사라지면 — connected false · 키 미등록 배지",
+              s3["connected"] is False and s3["key_registered"] is False
+              and s3["badge"] == "paper 키 미등록 — 실시간 웹소켓 미연결", str(s3["badge"]))
+        # 실전 잠금 표시 유지 (실전 버튼 locked · 실전 모드 전환은 별도 default_mode 로만)
+        h = wd.HTML
+        check("#2379 ② 실전 잠금 표시 유지 — 상단 실전 버튼 locked · dry 는 paper 키만 사용",
+              'data-mode="real" class="real locked"' in h
+              and wd._ws_feed_kind({"default_mode": "dry"}) == "paper"
+              and wd._ws_feed_kind({"default_mode": "real"}) == "real")
+        # HTTP — 모의 계좌 저장 응답 ws · /api/ws_status 재조회 동일(새로고침 유지)
+        httpd, port, run_dir = _start_server()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            st, raw = _req(base, "/api/keys", {"action": "save_account", "select": True, "account": {
+                "kind": "paper", "label": "대표 모의", "app_key": "PAPERKEY9874AAAA",
+                "app_secret": "PAPERSECRET9874BBBB", "account": "50009874-01"}})
+            j = json.loads(raw)
+            st2, raw2 = _req(base, "/api/ws_status")
+            ws1 = json.loads(raw2)
+            st3, raw3 = _req(base, "/api/ws_status")
+            ws2 = json.loads(raw3)
+            check("#2379 ② HTTP save_account 응답 ws · /api/ws_status 재조회 값 동일(새로고침 유지)",
+                  st == 200 and j.get("ok") and (j.get("ws") or {}).get("key_registered") is True
+                  and st2 == 200 and ws1.get("key_registered") is True and "키 등록됨" in (ws1.get("badge") or "")
+                  and ws1.get("connected") is False and ws1.get("badge") == ws2.get("badge")
+                  and ws1.get("token_cache_count") == ws2.get("token_cache_count"), str(ws1.get("badge")))
+            st4, raw4 = _req(base, "/api/settings")
+            check("#2379 ③ /api/settings 4슬롯 카드 정상 · 홍인기 카드 포함",
+                  st4 == 200 and any(x.get("id") == "trader_hongingi" and x.get("rule_slots")
+                                     for x in (json.loads(raw4).get("strategies") or [])))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+    finally:
+        if orig_issue is not None and wd.ws_client is not None:
+            wd.ws_client.issue_approval_key = orig_issue
+        for k, old in (("KIS_KEYS_FILE", old_keys), ("KIS_TOKEN_CACHE_FILE", old_tok)):
+            if old is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = old
+
+    # ---- Playwright 실화면 — 홍인기 4슬롯 렌더 · 오류/타임아웃 + 다시 시도 · 상단 배지 ----
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:                       # noqa: BLE001
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:                       # noqa: BLE001
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        httpd, port, run_dir = _start_server()
+    except Exception as e:                       # noqa: BLE001
+        p.stop()
+        check("실화면용 로컬 서버 기동(#2379)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    try:
+        pg = browser.new_page(viewport={"width": 1680, "height": 1050}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && typeof FourSlotUI !== 'undefined'", timeout=20000)
+        time.sleep(0.4)
+        pg.evaluate("seSelect('trader_hongingi')")
+        time.sleep(0.3)
+        pg.locator('#seTabs .se-tab[data-setab="slots"]').click()
+        pg.wait_for_function("document.querySelectorAll('#fsSlots .fs-card').length >= 4", timeout=10000)
+        time.sleep(0.3)
+        hong = pg.evaluate("""(() => {
+            const st = (SE.list || []).find(x => x.id === 'trader_hongingi') || {};
+            const rules = Object.values(st.rule_slots || {}).flat();
+            return {
+                strat: (document.getElementById('fsStrat') || {}).textContent || '',
+                cards: document.querySelectorAll('#fsSlots .fs-card').length,
+                expectCards: rules.length,
+                displayOnly: document.querySelectorAll('#fsSlots .fs-card.display-only').length,
+                expectDisplay: rules.filter(r => r && r.display_only === true).length,
+                mkt: !!document.querySelector('#fsSlots .fs-mkt'),
+                mktTxt: (document.querySelector('#fsSlots .fs-mkt') || {}).innerText || '',
+                notice: (document.getElementById('fsNotice') || {}).textContent || '',
+                loading: (document.getElementById('fsSlots') || {}).textContent.indexOf('불러오는 중') >= 0,
+            };
+        })()""")
+        check("#2379 ① 실화면 — [매수 · 단타] 홍인기 4슬롯 탭: 전체 카드 렌더 · 시황 관점 · '불러오는 중' 아님",
+              "홍인기" in hong["strat"] and hong["expectCards"] >= 4
+              and hong["cards"] == hong["expectCards"] and hong["displayOnly"] == hong["expectDisplay"]
+              and hong["mkt"] and "강세" in hong["mktTxt"] and hong["loading"] is False, str(hong)[:220])
+        check("#2379 ③ 실화면 — 안내 문구 PR #66 반영 · 구 '후속 작업' 없음 · 실전 미실행 표기",
+              "PR #66" in hong["notice"] and "가상·모의 매매에 사용됨 · 실전 미실행" in hong["notice"]
+              and "후속 작업" not in hong["notice"], hong["notice"][:160])
+        # ① render 예외 → 한국어 오류 + [다시 시도] → 복구
+        pg.evaluate("""(() => {
+            const st = (SE.list || []).find(x => x.id === 'trader_hongingi');
+            Object.defineProperty(st, 'market_view', { configurable: true, get(){ throw new Error('테스트 렌더 오류'); } });
+            FourSlotUI.onShow();
+        })()""")
+        time.sleep(0.3)
+        err = pg.evaluate("""(() => ({
+            errBox: !!document.querySelector('#fsSlots [data-fsloaderr]'),
+            btn: !!document.querySelector('#fsSlots [data-fsretry]'),
+            txt: (document.querySelector('#fsSlots [data-fsloaderr]') || {}).innerText || '',
+            loading: (document.getElementById('fsSlots') || {}).textContent.indexOf('불러오는 중') >= 0,
+        }))()""")
+        check("#2379 ① 실화면 — render 예외 시 '불러오는 중' 대신 한국어 오류 문구 + [다시 시도] 버튼",
+              err["errBox"] and err["btn"] and "4슬롯을 불러오지 못했습니다" in err["txt"]
+              and "테스트 렌더 오류" in err["txt"] and err["loading"] is False, str(err)[:220])
+        pg.evaluate("""(() => {
+            const st = (SE.list || []).find(x => x.id === 'trader_hongingi');
+            delete st.market_view;
+        })()""")
+        pg.click('#fsSlots [data-fsretry]')
+        pg.wait_for_function("document.querySelectorAll('#fsSlots .fs-card').length >= 4", timeout=10000)
+        time.sleep(0.2)
+        check("#2379 ① 실화면 — [다시 시도] 클릭 → 4슬롯 카드 정상 복구",
+              pg.evaluate("(() => { const st = (SE.list || []).find(x => x.id === 'trader_hongingi') || {}; const n = Object.values(st.rule_slots || {}).flat().length; return n >= 4 && document.querySelectorAll('#fsSlots .fs-card').length === n; })()"))
+        # ① 타임아웃 경로 — 편집 데이터를 못 읽은 상태(SE.open=false)에서도 오류 + 다시 시도
+        pg.evaluate("FourSlotUI.META.load_timeout_ms = 250; SE.open = false; FourSlotUI.onShow();")
+        time.sleep(0.7)
+        to = pg.evaluate("""(() => ({
+            errBox: !!document.querySelector('#fsSlots [data-fsloaderr]'),
+            btn: !!document.querySelector('#fsSlots [data-fsretry]'),
+            loading: (document.getElementById('fsSlots') || {}).textContent.indexOf('불러오는 중') >= 0,
+        }))()""")
+        check("#2379 ① 실화면 — 로딩 타임아웃 시 '불러오는 중' 대신 오류 문구 + [다시 시도] 버튼",
+              to["errBox"] and to["btn"] and to["loading"] is False, str(to))
+        pg.evaluate("FourSlotUI.META.load_timeout_ms = 4000; SE.open = true;")
+        pg.click('#fsSlots [data-fsretry]')
+        pg.wait_for_function("document.querySelectorAll('#fsSlots .fs-card').length >= 4", timeout=10000)
+        check("#2379 ① 실화면 — 타임아웃 뒤 [다시 시도] → 정상 복구",
+              pg.evaluate("(() => { const st = (SE.list || []).find(x => x.id === 'trader_hongingi') || {}; const n = Object.values(st.rule_slots || {}).flat().length; return n >= 4 && document.querySelectorAll('#fsSlots .fs-card').length === n; })()"))
+        # ② 상단 배지 — 저장된 모의 계좌 상태와 일치 · 실제 미연결이면 연결됨 아님 · 실전 잠금 유지
+        wsc = pg.evaluate("""(async () => {
+            const orig = window.api; const el = document.getElementById('hdrWsChip');
+            const out = {};
+            window.api = async (u) => String(u).includes('/api/ws_status') ? {
+                connected: false, shared_ticks: {available: false}, key_registered: true, key_kind: 'paper',
+                badge: 'paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)', note: '미연결 — 기존 REST 폴링으로 자동 폴백 중',
+                last_error: '실시간 웹소켓 연결 대기 — REST 폴링 폴백', token_cache_count: 1 } : orig(u);
+            await refreshWsChip();
+            out.reg = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = async (u) => String(u).includes('/api/ws_status') ? {
+                connected: false, shared_ticks: {available: false}, key_registered: false, key_kind: 'paper',
+                badge: 'paper 키 미등록 — 실시간 웹소켓 미연결', note: '미연결 — 기존 REST 폴링으로 자동 폴백 중' } : orig(u);
+            await refreshWsChip();
+            out.none = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = orig; await refreshWsChip();
+            return out;
+        })()""")
+        check("#2379 ② 실화면 상단 배지 — 모의 키 등록됨이면 'paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)' · '실시간 연결 정상' 아님",
+              wsc["reg"]["txt"] == "paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)"
+              and "off" in wsc["reg"]["cls"] and "연결 정상" not in wsc["reg"]["txt"]
+              and "캐시된 토큰 1개" in wsc["reg"]["title"], str(wsc["reg"])[:220])
+        check("#2379 ② 실화면 상단 배지 — 키 미등록 상태는 'paper 키 미등록 — 실시간 웹소켓 미연결' · 실전 버튼 잠금 유지",
+              wsc["none"]["txt"] == "paper 키 미등록 — 실시간 웹소켓 미연결"
+              and pg.evaluate("!!document.querySelector('#tabs button[data-mode=\\\"real\\\"].locked')")
+              and not errors, f"{wsc['none']['txt']} errors={errors[:2]}")
+        pg.screenshot(path=os.path.join(WORK, "hongingi_4slot_2379.png"), full_page=False)
+    finally:
+        try:
+            browser.close()
+            p.stop()
+        except Exception:
+            pass
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
+
+
 def main():
     print("4슬롯 UI 연동 검증 (four_slot_ui.py · web_dashboard 4슬롯 탭)")
     os.makedirs(WORK, exist_ok=True)
@@ -839,6 +1133,7 @@ def main():
     t5_대시보드연결()
     t6_HTTP통합()
     t7_실화면()
+    t8_2379_회귀()
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
     print("\n" + "=" * 60)

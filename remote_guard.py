@@ -29,6 +29,14 @@ Policy
     /api/auth/password
     POST /api/control with start_real / resume / once(mode=real) / unknown
     POST /api/settings whose payload contains ``allow_real_nxt`` at ANY depth
+* 서울 서버 병행 모드(``OTAKU_SERVER_MODE=1``) + admin 로그인 세션에 한해 아래 비-실전
+  운영 기능만 허용한다 (#2419·#2421·#2425):
+    POST /api/collect_data, /api/nightly_run, /api/nightly_stop,
+         /api/tier_scan, /api/nxt_eval,
+         /api/strategies/import, /api/watchlist/import
+    POST /api/keys — 모의(paper) 계좌 관리 4동작만 (PR #72 범위 그대로)
+  실전(real) 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown·tunnel 은 서버 모드에서도
+  계속 차단한다. viewer 는 서버 모드에서도 403 이다.
 * Anything else remote is denied (HTTP 403) with a structured audit record.
 
 The module is pure standard library and imports nothing from the dashboard.
@@ -38,6 +46,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -156,6 +165,33 @@ REMOTE_BLOCKED_POST_ENDPOINTS = {
     "/api/shutdown": "remote_shutdown_blocked",
 }
 
+#: 서울 서버 병행 모드(OTAKU_SERVER_MODE=1) + admin 로그인 세션에서만 허용하는 비-실전 운영 기능.
+#: 시세 수집·야간 백업·스캔·평가·전략/관심종목 가져오기 — 주문·실전 전환·실계좌 키 입력은
+#: 이 목록에 넣지 않는다(#2419·#2421·#2425). 실전 잠금(live_trading_locked·allow_real_nxt=False)은
+#: 유지되며 shutdown·tunnel·manual_order·auth/password 는 서버 모드에서도 계속 차단한다.
+REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST = frozenset(
+    {
+        "/api/collect_data",
+        "/api/nightly_run",
+        "/api/nightly_stop",
+        "/api/tier_scan",
+        "/api/nxt_eval",
+        "/api/strategies/import",
+        "/api/watchlist/import",
+    }
+)
+
+#: 서버 모드에서도 절대 차단을 유지하는 엔드포인트(위 일괄 허용보다 우선).
+REMOTE_ALWAYS_BLOCKED_POST_ENDPOINTS = frozenset(
+    {
+        "/api/shutdown",
+        "/api/tunnel/start",
+        "/api/tunnel/stop",
+        "/api/manual_order",
+        "/api/auth/password",
+    }
+)
+
 #: POST /api/control actions allowed from a remote admin session.
 REMOTE_CONTROL_ALLOWED_ACTIONS = frozenset(
     {
@@ -215,6 +251,7 @@ REASON_REMOTE_CONTROL_ALLOWED = "remote_control_allowed"
 REASON_REMOTE_SETTINGS_ALLOWED = "remote_settings_allowed"
 REASON_REMOTE_POST_ALLOWED = "remote_post_allowed"
 REASON_REMOTE_PAPER_KEYS_ALLOWED = "remote_paper_keys_allowed"
+REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED = "remote_server_mode_admin_allowed"
 
 REASON_REMOTE_AUTH_REQUIRED = "remote_auth_required"
 REASON_REMOTE_ADMIN_ONLY = "remote_admin_only"
@@ -242,6 +279,7 @@ _REASON_TEXT_KO = {
     REASON_REMOTE_SETTINGS_ALLOWED: "실전 NXT 허용 플래그를 포함하지 않은 설정 변경입니다.",
     REASON_REMOTE_POST_ALLOWED: "외부 접속 admin 허용 쓰기 엔드포인트입니다.",
     REASON_REMOTE_PAPER_KEYS_ALLOWED: "외부 접속 admin 의 모의투자(paper) 계좌 관리만 허용합니다.",
+    REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED: "서울 서버 모드의 원격 admin 허용 운영 기능입니다(실전 주문·실전 전환·실계좌 키는 계속 차단).",
     REASON_REMOTE_AUTH_REQUIRED: "외부 접속은 로그인과 역할 확인이 필요합니다.",
     REASON_REMOTE_ADMIN_ONLY: "외부 접속에서 이 역할에는 허용되지 않는 엔드포인트입니다.",
     REASON_MANUAL_ORDER_BLOCKED: "외부 접속에서는 수동 주문이 모든 모드에서 차단됩니다.",
@@ -323,6 +361,11 @@ class RemoteAccessDenied(Exception):
 # ---------------------------------------------------------------------------
 # Normalization helpers
 # ---------------------------------------------------------------------------
+
+
+def _server_mode_env() -> bool:
+    """OTAKU_SERVER_MODE=1 여부 — 서울 서버 병행 모드 판정(대시보드 server_mode_enabled 와 같은 기준)."""
+    return str(os.environ.get("OTAKU_SERVER_MODE", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _normalize_method(method: Any) -> str:
@@ -560,12 +603,14 @@ def check_remote_access(
     role: Any,
     body: Any = None,
     is_remote: bool = True,
+    server_mode: Optional[bool] = None,
 ) -> GuardDecision:
     """Check whether a request is permitted under the v2.0.5 remote policy."""
     m = _normalize_method(method)
     p = _normalize_path(path)
     r = _normalize_str(role)
     remote = bool(is_remote)
+    srv = _server_mode_env() if server_mode is None else bool(server_mode)
 
     # 1) Local requests are delegated to normal auth — local behaviour unchanged.
     if not remote:
@@ -614,6 +659,15 @@ def check_remote_access(
         return _block(REASON_KEYS_WRITE_BLOCKED, method=m, path=p, role=r, is_remote=True)
 
     if m == "POST" and p in REMOTE_BLOCKED_POST_ENDPOINTS:
+        # #2419·#2421·#2425: 서울 서버 모드(OTAKU_SERVER_MODE=1) + admin 로그인 세션에 한해
+        # 비-실전 운영 기능(수집·야간백업·스캔·평가·가져오기)만 허용한다.
+        # shutdown·tunnel·manual_order·auth/password 는 서버 모드에서도 계속 차단한다.
+        if (srv and r == "admin" and p in REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST
+                and p not in REMOTE_ALWAYS_BLOCKED_POST_ENDPOINTS):
+            return _allow(
+                REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"server_mode": True, "admin_operational": True, "action": p},
+            )
         code = REMOTE_BLOCKED_POST_ENDPOINTS[p]
         extra: dict[str, Any] = {}
         if code == REASON_IMPORT_BLOCKED:
@@ -760,6 +814,8 @@ __all__ = [
     "REMOTE_ADMIN_GET_ALLOWLIST",
     "REMOTE_ADMIN_POST_ALLOWLIST",
     "REMOTE_BLOCKED_POST_ENDPOINTS",
+    "REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST",
+    "REMOTE_ALWAYS_BLOCKED_POST_ENDPOINTS",
     "REMOTE_CONTROL_ALLOWED_ACTIONS",
     "REMOTE_CONTROL_BLOCKED_ACTIONS",
     "REMOTE_KEYS_PAPER_ACTIONS",
