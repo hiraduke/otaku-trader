@@ -67,6 +67,9 @@ ratio_pct · ratio_basis 해석 (부이 사원 #508 검수 기준 1)
          + single_exit_per_cycle=True 옵션: 한 청산 사이클 1건만 허용
       5) 거절·취소·부분 체결 뒤 남은 수량 재매도 — release_exit_order(...) 로 키를 풀고
          ExecutionGuard.unmark(key) 로 기록을 지운다 (가드가 손절을 막지 않음 — #1566 ④)
+      6) 보유 사이클(position_id) 분리 — 부이 사원 #1614: 같은 날 손절 뒤 같은 종목을 다시 매수한
+         새 보유분(position_id="pos-2")은 pos-1 의 run_once 기록에 막히지 않고, pos-1 안 재실행은
+         그대로 차단된다. position_id=None 이면 기존 키·차단과 100% 동일(하위 호환).
       실행 이력은 기존 ExecutionGuard(meta rule_slot_exec:{YYYYMMDD}:{code}) 에 함께 남긴다.
       부이 사원 #1566 검수 기준 5가지 — 중복 매도 1건 · 50% 익절 뒤 잔량만 · 미체결 중 재주문 없음 ·
       거절/부분 체결 뒤 재매도 가능 · 재시작 뒤 1회 실행 유지 — 를 selftest_four_slot.py `[13]` 에서 검증한다.
@@ -727,27 +730,42 @@ def detect_exit_overlap(slots, enabled_only=True):
     return out
 
 
-def exit_cycle_key(trade_date, code, strategy_id, cycle_id=None):
-    """청산 사이클 1개의 멱등 키 — `YYYYMMDD:code:strategy_id:cycle[:cycle_id]`.
+def _norm_position_id(position_id):
+    """보유 사이클(position_id) 정규화 — None·빈 문자열은 None(기존 동작 유지), 값은 공백 정리."""
+    if position_id is None:
+        return None
+    s = str(position_id).strip()
+    return s or None
+
+
+def exit_cycle_key(trade_date, code, strategy_id, cycle_id=None, position_id=None):
+    """청산 사이클 1개의 멱등 키 — `YYYYMMDD:code:strategy_id:cycle[:cycle_id][:pos:{position_id}]`.
 
     cycle_id 를 안 주면 `default` — 그날 그 전략·종목 전체를 하나의 청산 사이클로 본다(가장 안전).
     평가 회차마다 다른 cycle_id(예: 시각·회차 번호)를 주면 회차별 1회로 좁혀진다.
+    position_id(보유 사이클 — 예: pos-1 → 전량 손절 → 같은 날 재매수 pos-2)를 주면 키 끝에
+    `:pos:{position_id}` 가 붙어 보유 사이클별로 분리된다. None·빈 문자열이면 기존 형식 그대로다.
     """
     td = re.sub(r"[^0-9]", "", str(trade_date or ""))
     if not _TD_RE.match(td):
         raise ValueError("trade_date 는 YYYYMMDD 8자리여야 합니다.")
     cid = _exec_part(cycle_id, "cycle_id") if cycle_id not in (None, "") else CYCLE_ID_DEFAULT
-    return ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"), "cycle", cid))
+    key = ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"), "cycle", cid))
+    pid = _norm_position_id(position_id)
+    if pid is None:
+        return key
+    return key + ":pos:" + _exec_part(pid, "position_id")
 
 
-def exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None):
+def exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None, position_id=None):
     """매도 주문 1건의 멱등 키 — `exit_cycle_key(...):slot:rule_id`.
 
     같은 청산 사이클에서 같은 주문이 두 번 나가지 않게 하는 키다(ExecutionGuard 에 기록).
+    position_id 를 주면 `exit_cycle_key(..., position_id)` 를 그대로 써서 보유 사이클별로 분리된다.
     """
     if slot not in EXIT_SLOTS:
         raise ValueError(f"매도 주문 키의 슬롯은 {', '.join(EXIT_SLOTS)} 중 하나여야 합니다 (입력 '{slot}').")
-    return (exit_cycle_key(trade_date, code, strategy_id, cycle_id) + ":" + slot
+    return (exit_cycle_key(trade_date, code, strategy_id, cycle_id, position_id) + ":" + slot
             + ":" + _exec_part(rule_id, "rule_id"))
 
 
@@ -819,7 +837,7 @@ def pending_sell_qty(open_orders, code=None):
 def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
                         trade_date=None, code=None, strategy_id=None, cycle_id=None,
                         guard=None, single_exit_per_cycle=False, dedupe_shared_condition=True,
-                        pending_qty=None, open_orders=None):
+                        pending_qty=None, open_orders=None, position_id=None):
     """매도계열 주문을 우선순위·수량 클램프·중복 가드와 함께 확정한다 (#1544 · #1566).
 
     · 순서: EXIT_SLOT_PRIORITY(stop_loss → exit → take_profit) → 슬롯 안 priority.
@@ -836,6 +854,10 @@ def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
           — 같은 사이클 재호출·재시작에도 주문 0건.
         - single_exit_per_cycle=True: 한 청산 사이클에 첫 주문 1건만 허용하고 나머지는
           `single_exit_per_cycle` (exit_cycle_key).
+    · position_id(보유 사이클 — 부이 사원 #1614): 주면 execution_key·exit_cycle_key·exit_order_key
+      끝에 `:pos:{position_id}` 가 붙어 같은 날 전량 손절 뒤 같은 종목 재매수(새 보유 사이클)는
+      앞 보유 사이클의 run_once·사이클 기록에 막히지 않는다. None·빈 문자열이면 기존과 100% 동일
+      (그날 그 종목·전략 = 1개 보유 사이클로 보아 안전 차단).
     · trade_date·code·strategy_id 를 주면 주문마다 order_key·cycle_key·exec_key 를 붙인다.
       guard(ExecutionGuard 인스턴스)를 주면 **실제로 내보낸 주문의 키만** 기록한다 —
       주문 시도 전에 기록해야 응답 유실 뒤 재주문이 없다. status 는 `ExecutionGuard.to_dict()` 로
@@ -843,7 +865,7 @@ def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
     · 주문이 거절·취소·미체결 뒤 부분 체결만 남았으면 `release_exit_order(...)` 로 키를 풀어
       남은 수량을 다시 매도할 수 있게 한다 — 가드가 손절을 막지 않는다 (#1566 ④).
     · 반환: {"orders", "skipped", "hold_qty", "pending_qty", "sellable_qty", "total_qty", "remaining_qty",
-             "cycle_key", "single_exit_per_cycle"}
+             "cycle_key", "single_exit_per_cycle", "position_id"}
       orders 원소: {slot, rule_id, name, ratio_pct, ratio_basis, order_type, qty, run_once,
                     order_key, cycle_key, exec_key}
       skipped 원소: {slot, rule_id, name, reason, detail}
@@ -863,6 +885,9 @@ def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
         raise ValueError("guard(중복 매도 가드)를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
     if cycle_id is not None and not ids_given:
         raise ValueError("cycle_id 를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
+    pid = _norm_position_id(position_id)
+    if pid is not None and not ids_given:
+        raise ValueError("position_id 를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
 
     sl = normalize_strategy_slots(slots, strict=False)
     matched_map = {}
@@ -872,7 +897,7 @@ def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
                 rid = t.get("id") if t.get("id") is not None else t.get("rule_id")
                 matched_map[(str(t.get("slot") or ""), str(rid if rid is not None else ""))] = t.get("matched")
 
-    cyc_key = exit_cycle_key(trade_date, code, strategy_id, cycle_id) if ids_given else None
+    cyc_key = exit_cycle_key(trade_date, code, strategy_id, cycle_id, pid) if ids_given else None
     cycle_used = bool(guard is not None and cyc_key and guard.is_done(cyc_key))
     left = sellable
     orders, skipped = [], []
@@ -901,8 +926,8 @@ def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
             continue
         exec_k = order_k = None
         if ids_given:
-            exec_k = execution_key(trade_date, code, strategy_id, slot, rid)
-            order_k = exit_order_key(trade_date, code, strategy_id, slot, rid, cycle_id)
+            exec_k = execution_key(trade_date, code, strategy_id, slot, rid, pid)
+            order_k = exit_order_key(trade_date, code, strategy_id, slot, rid, cycle_id, pid)
             if guard is not None:
                 if guard.is_done(order_k):
                     _skip(slot, rule, "duplicate_order_in_cycle",
@@ -935,11 +960,12 @@ def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
     return {"orders": orders, "skipped": skipped, "hold_qty": held,
             "pending_qty": pending, "sellable_qty": sellable,
             "total_qty": sellable - left, "remaining_qty": left,
-            "cycle_key": cyc_key, "single_exit_per_cycle": bool(single_exit_per_cycle)}
+            "cycle_key": cyc_key, "single_exit_per_cycle": bool(single_exit_per_cycle),
+            "position_id": pid}
 
 
 def release_exit_order(guard, trade_date, code, strategy_id, slot, rule_id, cycle_id=None,
-                       release_exec=True):
+                       release_exec=True, position_id=None):
     """거절·취소·부분 체결 뒤 남은 수량을 다시 매도할 수 있게 가드 키를 푼다 (#1566 ④).
 
     resolve_exit_orders 가 주문을 내보낼 때 기록한 exit_order_key · execution_key (run_once) ·
@@ -948,16 +974,19 @@ def release_exit_order(guard, trade_date, code, strategy_id, slot, rule_id, cycl
     · 거절·취소(아무것도 체결 안 됨): release_exec=True 그대로 호출 → 같은 규칙·같은 날 다시 매도 가능
     · 부분 체결(예: 100주 중 30주 체결, 남은 70주 취소): 남은 70주(qty_held)로 다시 매도 가능
     · release_exec=False 면 주문 키만 풀고 run_once(같은 날 1회) 기록은 남긴다.
+    · position_id(보유 사이클 — 부이 사원 #1614)를 주면 그 보유 사이클의 키만 푼다 — 다른 보유
+      사이클(pos-2 등)의 기록에는 영향을 주지 않는다. None·빈 문자열이면 기존과 동일하다.
     반환: 지운 키 목록(없었으면 []). guard 는 ExecutionGuard 인스턴스만 받는다.
     """
     if not isinstance(guard, ExecutionGuard):
         raise ValueError("guard 는 ExecutionGuard 인스턴스여야 합니다.")
     if slot not in EXIT_SLOTS:
         raise ValueError(f"매도 주문 키의 슬롯은 {', '.join(EXIT_SLOTS)} 중 하나여야 합니다 (입력 '{slot}').")
-    keys = [exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id),
-            exit_cycle_key(trade_date, code, strategy_id, cycle_id)]
+    pid = _norm_position_id(position_id)
+    keys = [exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id, pid),
+            exit_cycle_key(trade_date, code, strategy_id, cycle_id, pid)]
     if release_exec:
-        keys.append(execution_key(trade_date, code, strategy_id, slot, rule_id))
+        keys.append(execution_key(trade_date, code, strategy_id, slot, rule_id, pid))
     released = []
     for k in keys:
         if guard.unmark(k):
@@ -1152,29 +1181,50 @@ def _exec_part(value, field):
     return re.sub(r"[\s:]+", "_", s)
 
 
-def execution_key(trade_date, code, strategy_id, slot, rule_id):
-    """1회 실행 식별 키 — `YYYYMMDD:code:strategy_id:slot:rule_id`.
+def execution_key(trade_date, code, strategy_id, slot, rule_id, position_id=None):
+    """1회 실행 식별 키 — `YYYYMMDD:code:strategy_id:slot:rule_id[:pos:{position_id}]`.
 
     (trade_date, code, strategy_id, slot, rule_id) 다섯 값이 모두 다르면 다른 실행으로 본다.
+    position_id(보유 사이클 — 부이 사원 #1614)가 주어지면 키 끝에 `:pos:{position_id}` 를 붙여
+    같은 날 전량 손절 뒤 재매수한 새 보유 사이클이 앞 보유 사이클의 run_once 기록에 막히지 않게 한다.
+    position_id 가 None·빈 문자열이면 기존 형식과 100% 동일하다(하위 호환).
     """
     if slot not in SLOTS:
         raise ValueError(f"실행 키 슬롯은 {', '.join(SLOTS)} 중 하나여야 합니다 (입력 '{slot}').")
     td = re.sub(r"[^0-9]", "", str(trade_date or ""))
     if not _TD_RE.match(td):
         raise ValueError("trade_date 는 YYYYMMDD 8자리여야 합니다.")
-    return ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"),
-                     slot, _exec_part(rule_id, "rule_id")))
+    key = ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"),
+                    slot, _exec_part(rule_id, "rule_id")))
+    pid = _norm_position_id(position_id)
+    if pid is None:
+        return key
+    return key + ":pos:" + _exec_part(pid, "position_id")
 
 
 def parse_execution_key(key):
-    """execution_key 문자열 → {trade_date, code, strategy_id, slot, rule_id}. 형식이 틀리면 ValueError."""
+    """execution_key 문자열 → {trade_date, code, strategy_id, slot, rule_id[, position_id]}.
+
+    기존 5절 형식은 position_id 키 없이 그대로 돌려준다(하위 호환).
+    보유 사이클 키(`...:slot:rule_id:pos:{position_id}`, 7절)는 position_id 를 함께 돌려준다.
+    형식이 틀리면 ValueError.
+    """
     parts = str(key or "").split(":")
+    position_id = None
+    if len(parts) == 7:
+        if parts[5] != "pos" or not parts[6]:
+            raise ValueError(f"실행 키 형식이 올바르지 않습니다: '{key}'")
+        position_id = parts[6]
+        parts = parts[:5]
     if len(parts) != 5:
         raise ValueError(f"실행 키 형식이 올바르지 않습니다: '{key}'")
     td, code, strategy_id, slot, rule_id = parts
     if not _TD_RE.match(td) or slot not in SLOTS or not (code and strategy_id and rule_id):
         raise ValueError(f"실행 키 형식이 올바르지 않습니다: '{key}'")
-    return {"trade_date": td, "code": code, "strategy_id": strategy_id, "slot": slot, "rule_id": rule_id}
+    out = {"trade_date": td, "code": code, "strategy_id": strategy_id, "slot": slot, "rule_id": rule_id}
+    if position_id is not None:
+        out["position_id"] = position_id
+    return out
 
 
 def execution_meta_key(trade_date, code):

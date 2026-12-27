@@ -403,8 +403,8 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 
 | 함수 | 형식 | 뜻 |
 |---|---|---|
-| `exit_cycle_key(trade_date, code, strategy_id, cycle_id=None)` | `YYYYMMDD:code:strategy_id:cycle:cycle_id` | 한 청산 사이클. `cycle_id` 를 안 주면 `default` — 그날 그 전략·종목 전체를 하나의 사이클로 본다(가장 안전) |
-| `exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None)` | `exit_cycle_key(...):slot:rule_id` | 매도 주문 1건 |
+| `exit_cycle_key(trade_date, code, strategy_id, cycle_id=None, position_id=None)` | `YYYYMMDD:code:strategy_id:cycle:cycle_id[:pos:{position_id}]` | 한 청산 사이클. `cycle_id` 를 안 주면 `default` — 그날 그 전략·종목 전체를 하나의 사이클로 본다(가장 안전). `position_id` 를 주면 보유 사이클별로 분리(16-5) |
+| `exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None, position_id=None)` | `exit_cycle_key(...):slot:rule_id` | 매도 주문 1건 (`position_id` 는 상위 키에 그대로 반영) |
 
 - 기존 `execution_key(...)`(`YYYYMMDD:code:strategy_id:slot:rule_id`, `run_once` 일 1회)와 별개이며 `parse_execution_key` 로 해석되지 않는다(형식 충돌 없음).
 - 두 키 모두 기존 `ExecutionGuard`(meta `rule_slot_exec:{YYYYMMDD}:{code}` ↔ `to_dict()/from_dict()`)에 함께 기록한다 — 재시작 뒤에도 그대로 복원된다.
@@ -415,9 +415,9 @@ can_run_once(done_keys, key, run_once=True)   # 순수 함수
 res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
                           trade_date=None, code=None, strategy_id=None, cycle_id=None,
                           guard=None, single_exit_per_cycle=False, dedupe_shared_condition=True,
-                          pending_qty=None, open_orders=None)
+                          pending_qty=None, open_orders=None, position_id=None)
 # → {"orders": [...], "skipped": [...], "hold_qty", "pending_qty", "sellable_qty",
-#    "total_qty", "remaining_qty", "cycle_key", "single_exit_per_cycle"}
+#    "total_qty", "remaining_qty", "cycle_key", "single_exit_per_cycle", "position_id"}
 ```
 
 1. **순서·수량 클램프** — `EXIT_SLOT_PRIORITY`(`stop_loss → exit → take_profit`) → 슬롯 안 `priority` 순. `plan_exit_sells` 와 같은 `resolve_sell_qty` 로 수량을 계산하고 합계는 **매도 가능 수량 = `qty_held` − 미체결 수량** 이내다(`total_qty + remaining_qty == sellable_qty`). 잔량이 `0` 이 되면 뒤 슬롯 주문은 `remaining_qty_zero` 로 스킵한다.
@@ -426,7 +426,7 @@ res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
 4. **같은 사이클 같은 주문 차단** — 같은 `cycle_id` 의 같은 `exit_order_key` 가 이미 기록됐으면 `duplicate_order_in_cycle` → **같은 사이클 재호출·재시작에도 매도 주문 0건**. `run_once=False` 식도 같은 사이클에는 1회만, 새 사이클(`cycle_id`)에서는 다시 허용된다.
 5. **`single_exit_per_cycle=True`** (선택) — 한 청산 사이클에 첫 주문 1건만 허용하고 나머지는 `single_exit_per_cycle` 로 스킵한다(`exit_cycle_key` 소비).
 6. **미체결 주문이 있는 동안 같은 수량 재주문 없음** (`#1566 ③`) — `pending_qty` 또는 `open_orders`(주문 목록)를 주면 `pending_sell_qty(open_orders, code=None)` 가 미체결·진행 중(`OPEN_ORDER_STATES`: `pending` · `in_flight` · `submitted` · `open` · `working` · `accepted` · `partial` · `partially_filled`) **매도** 주문의 남은 수량 합계를 구한다(체결·거절·취소·매수 제외, `qty − filled_qty` 또는 `remaining_qty`/`pending_qty`/`unfilled_qty`). 보유를 덮으면 모든 후보를 `pending_in_flight` 로 스킵하고, 일부면 남은 매도 가능 수량만 기준으로 계산한다. 미체결 40주 + 보유 100주 → 매도 가능 60주(손절 40% → 24주).
-7. **주문 거절·부분 체결 뒤 남은 수량 재매도 가능 — 가드가 손절을 막지 않는다** (`#1566 ④`) — `release_exit_order(guard, trade_date, code, strategy_id, slot, rule_id, cycle_id=None, release_exec=True)` 가 그 주문의 `exit_order_key` · `exit_cycle_key` · `execution_key`(run_once) 를 지운다(`ExecutionGuard.unmark(key)`). 주문이 **살아 있는 동안(pending/in_flight)** 에는 부르지 않고, 거절·취소·잔여 취소 뒤에 부른다 — 다음 사이클에서 같은 손절이 남은 수량을 다시 매도한다. `release_exec=False` 면 주문 키만 풀고 `run_once` 일 1회 기록은 남긴다.
+7. **주문 거절·부분 체결 뒤 남은 수량 재매도 가능 — 가드가 손절을 막지 않는다** (`#1566 ④`) — `release_exit_order(guard, trade_date, code, strategy_id, slot, rule_id, cycle_id=None, release_exec=True, position_id=None)` 가 그 주문의 `exit_order_key` · `exit_cycle_key` · `execution_key`(run_once) 를 지운다(`ExecutionGuard.unmark(key)`). 주문이 **살아 있는 동안(pending/in_flight)** 에는 부르지 않고, 거절·취소·잔여 취소 뒤에 부른다 — 다음 사이클에서 같은 손절이 남은 수량을 다시 매도한다. `release_exec=False` 면 주문 키만 풀고 `run_once` 일 1회 기록은 남긴다.
 8. **기록 시점** — `guard`(`ExecutionGuard` 인스턴스)에는 **실제로 내보낸 주문의 키만** 기록한다(주문 시도 전 기록 원칙 — 응답 유실 뒤 재주문 방지). `skipped` 항목은 `{slot, rule_id, name, reason, detail}` 이고 사유 코드는 `EXIT_SKIP_LABELS` 에 설명이 있다.
 9. `trade_date`·`code`·`strategy_id` 를 주면 주문마다 `order_key`·`cycle_key`·`exec_key` 가 붙는다. `guard`/`cycle_id` 는 세 값이 모두 있어야 하고 `guard` 는 `ExecutionGuard` 만 받는다(아니면 `ValueError`). `guard` 없이도 순서·클램프·조건 겹침 차단은 그대로 동작한다(순수 함수).
 
@@ -441,4 +441,19 @@ res = resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
 | ⑤ | 재시작 후에도 '1회 실행' 기록 유지 | `#1566 ⑤` — `meta[rule_slot_exec:{YYYYMMDD}:{code}]` JSON 저장→재로드 뒤 같은 사이클 `duplicate_order_in_cycle` · 새 사이클 `already_executed_today` · 다음 날 허용 |
 
 - 후속 봇 루프 연결(설계): 매도 판정마다 평가 회차 `cycle_id` 를 정해 `guard = ExecutionGuard.from_dict(meta[rule_slot_exec:{td}:{code}])` → `resolve_exit_orders(...)` → `orders` 만 `send_sell` → `meta` 에 `guard.to_dict()` 저장. 이 가드는 새 주문 경로가 아니며 기존 `send_sell`·미체결 중복 차단·권리 보호 가드를 그대로 통과해야 한다.
-- 테스트: `selftest_four_slot.py` `[13]` — 겹침 탐지(2건 · time_window 0건 · 꺼진 식/행 · 같은 슬롯 제외), 우선순위·클램프(40+18+21=79 ≤ 100), 잔량 0 이후 차단, legacy_sell↔take_profit·stop_loss 중복 차단, matched, 같은 cycle_key 재호출 0건, run_once 같은 날 차단, 재시작 안전, `single_exit_per_cycle`, 키 형식·오류 · `#1566` ①~⑤ 검수 기준 5가지.
+- 테스트: `selftest_four_slot.py` `[13]` — 겹침 탐지(2건 · time_window 0건 · 꺼진 식/행 · 같은 슬롯 제외), 우선순위·클램프(40+18+21=79 ≤ 100), 잔량 0 이후 차단, legacy_sell↔take_profit·stop_loss 중복 차단, matched, 같은 cycle_key 재호출 0건, run_once 같은 날 차단, 재시작 안전, `single_exit_per_cycle`, 키 형식·오류 · `#1566` ①~⑤ 검수 기준 5가지 · `#1614` 보유 사이클(position_id) 분리 6건.
+
+### 16-5. 보유 사이클(`position_id`) 분리 — 부이 사원 `#1614`
+
+부이 사원 `#1614`: **같은 날 손절 뒤 같은 종목을 다시 매수한 경우**, 새 보유분의 손절이 `run_once` 에 막히면 안 된다 — 막히면 키를 보유 사이클별로 나눈다. 기존 키는 `(trade_date, code, strategy_id, slot, rule_id)` 단위여서 `position_id`(보유 사이클)가 없었고, 같은 날 손절 → 재매수 → 재손절이 `already_executed_today` 로 막혔다.
+
+- **`position_id` 축** — `execution_key(..., position_id=None)` · `exit_cycle_key(..., position_id=None)` · `exit_order_key(..., position_id=None)` · `resolve_exit_orders(..., position_id=None)` · `release_exit_order(..., position_id=None)` 에 같은 축을 추가한다.
+- **키 형식**: `position_id` 가 주어지면 키 끝에 `:pos:{position_id}` 가 붙는다 — `execution_key` → `YYYYMMDD:code:strategy_id:slot:rule_id:pos:{position_id}`, `exit_cycle_key` → `YYYYMMDD:code:strategy_id:cycle:{cycle_id}:pos:{position_id}`, `exit_order_key` → `exit_cycle_key(...):slot:rule_id`. `position_id` 는 공백 정리 후 공백·콜론(`:`)을 `_` 로 정규화한다(`_exec_part`).
+- **하위 호환 100%**: `position_id` 가 `None` 또는 빈 문자열이면 `execution_key`·`exit_cycle_key`·`exit_order_key` 모두 기존 형식과 완전히 동일하다. `position_id` 없이 부르면 그날 그 종목·전략을 1개 보유 사이클로 보아 기존처럼 안전 차단한다.
+- **보유 사이클 분리 동작** (`pos-1` 전량 손절 → 같은 날 재매수 `pos-2`):
+  1. `pos-1` 에서 `run_once=True` 손절 규칙 실행 후 **`pos-1` 안 재실행은 그대로 `already_executed_today` 차단**된다.
+  2. **`pos-2`(새 보유분)에서는 같은 `run_once=True` 손절·익절·청산 규칙이 막히지 않고 정상 주문**된다 — `execution_key`·`exit_cycle_key`·`exit_order_key` 가 모두 `:pos:pos-2` 로 분리되기 때문이다.
+  3. `ExecutionGuard.to_dict()` → JSON → `from_dict()` **재시작 복원 뒤에도 `pos-1`·`pos-2` 각각의 기록이 유지**되어 두 보유 사이클 모두 재실행이 차단된다.
+  4. `release_exit_order(..., position_id="pos-1")` 는 `:pos:pos-1` 키만 풀고 **`pos-2` 기록에는 영향을 주지 않는다**.
+- **`parse_execution_key`** — 기존 5절 키는 `position_id` 키 없이 그대로 반환(하위 호환), `:pos:{position_id}` 가 붙은 7절 키는 `position_id` 를 함께 반환한다.
+- 테스트 `selftest_four_slot.py` `[13]` `#1614`: pos-1 손절 → pos-2 재매수 정상 주문 · pos-1/pos-2 재실행 차단 · 재시작 JSON 복원 뒤 각각 유지 · `position_id=None` 하위 호환 · `pos-1` release 가 `pos-2` 에 영향 없음 · 키 형식·왕복.

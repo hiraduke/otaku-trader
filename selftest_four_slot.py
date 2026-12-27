@@ -1494,6 +1494,88 @@ def t13_중복매도_가드():
           and len(x3["orders"]) == 1 and x3["orders"][0]["qty"] == 40,
           f"x1={x1['orders']} x2={x2['skipped'][:1]} x3={x3['orders']}")
 
+    # --- 7) 보유 사이클(position_id) 분리 — 부이 사원 #1614
+    pk_base = rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all")
+    check("#1614 position_id=None·빈 문자열 — execution_key 기존 형식 그대로(하위 호환)",
+          rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", None) == pk_base
+          and rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", "") == pk_base
+          and pk_base == "20261227:005930:swing_breakout:stop_loss:sl_all", pk_base)
+    pk1 = rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", "pos-1")
+    pk2 = rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", "pos-2")
+    check("#1614 position_id — execution_key 끝에 :pos:{position_id}, 보유 사이클별로 다른 키",
+          pk1 == "20261227:005930:swing_breakout:stop_loss:sl_all:pos:pos-1"
+          and pk2 == "20261227:005930:swing_breakout:stop_loss:sl_all:pos:pos-2" and pk1 != pk2, pk1)
+    check("#1614 parse_execution_key — position_id 키 왕복 · 기존 키엔 position_id 키 없음",
+          rs.parse_execution_key(pk1) == {**rs.parse_execution_key(pk_base), "position_id": "pos-1"}
+          and "position_id" not in rs.parse_execution_key(pk_base))
+    ck1 = rs.exit_cycle_key("20261227", "005930", "swing_breakout", None, "pos-1")
+    ck2 = rs.exit_cycle_key("20261227", "005930", "swing_breakout", None, "pos-2")
+    ok1 = rs.exit_order_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", None, "pos-1")
+    check("#1614 exit_cycle_key·exit_order_key — position_id 없으면 기존 형식 · 있으면 :pos:{position_id}",
+          rs.exit_cycle_key("20261227", "005930", "swing_breakout", None, None)
+          == "20261227:005930:swing_breakout:cycle:default"
+          and ck1 == "20261227:005930:swing_breakout:cycle:default:pos:pos-1"
+          and ok1 == "20261227:005930:swing_breakout:cycle:default:pos:pos-1:stop_loss:sl_all"
+          and ck1 != ck2)
+
+    g_pos = rs.ExecutionGuard()
+    p1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_pos, position_id="pos-1", **IDS)
+    p1_same = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_pos, position_id="pos-1", **IDS)
+    p2 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c3", guard=g_pos, position_id="pos-2", **IDS)
+    check("#1614 같은 날 pos-1 손절(100주) 뒤 같은 종목 재매수 pos-2 → 같은 run_once=True 손절이 막히지 않고 정상 주문(100주)",
+          [(o["slot"], o["qty"]) for o in p1["orders"]] == [("stop_loss", 100)]
+          and p1["orders"][0]["exec_key"] == pk1
+          and p1_same["orders"] == [] and p1_same["skipped"][0]["reason"] == "already_executed_today"
+          and [(o["slot"], o["qty"]) for o in p2["orders"]] == [("stop_loss", 100)]
+          and p2["orders"][0]["exec_key"] == pk2
+          and p2["orders"][0]["order_key"].endswith(":pos:pos-2:stop_loss:sl_all")
+          and p2["position_id"] == "pos-2",
+          str([(o["slot"], o["qty"]) for o in p2["orders"]]) + " | " + str(p1_same["skipped"][:1]))
+    p2_again = rs.resolve_exit_orders(stop_only, 100, cycle_id="c4", guard=g_pos, position_id="pos-2", **IDS)
+    check("#1614 pos-2 안 재실행은 같은 run_once 규칙으로 차단(already_executed_today)",
+          p2_again["orders"] == [] and p2_again["skipped"][0]["reason"] == "already_executed_today")
+
+    # 재시작(JSON 직렬화→복원) 뒤에도 pos-1·pos-2 각각 기록 유지
+    blob_pos = json.dumps(g_pos.to_dict(), ensure_ascii=False)
+    g_pos_r = rs.ExecutionGuard.from_dict(json.loads(blob_pos))
+    pos1_keys = [k for k in g_pos_r.keys() if ":pos:pos-1" in k]
+    pos2_keys = [k for k in g_pos_r.keys() if ":pos:pos-2" in k]
+    r1_pos = rs.resolve_exit_orders(stop_only, 100, cycle_id="c5", guard=g_pos_r, position_id="pos-1", **IDS)
+    r2_pos = rs.resolve_exit_orders(stop_only, 100, cycle_id="c6", guard=g_pos_r, position_id="pos-2", **IDS)
+    check("#1614 재시작(ExecutionGuard to_dict→JSON→from_dict) 뒤 pos-1·pos-2 기록 각각 유지 — 두 사이클 모두 재실행 차단",
+          len(pos1_keys) == 3 and len(pos2_keys) == 3
+          and r1_pos["orders"] == [] and r1_pos["skipped"][0]["reason"] == "already_executed_today"
+          and r2_pos["orders"] == [] and r2_pos["skipped"][0]["reason"] == "already_executed_today",
+          f"pos1={len(pos1_keys)} pos2={len(pos2_keys)}")
+
+    # position_id=None 기존 호출 하위 호환 — 같은 날 같은 규칙 재실행 차단
+    g_none = rs.ExecutionGuard()
+    n1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_none, **IDS)
+    n2 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_none, **IDS)
+    n3 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_none, **IDS)
+    check("#1614 position_id=None 기존 호출 하위 호환 — 같은 날 같은 규칙 재실행 차단(새 사이클 already_executed_today · 같은 사이클 duplicate_order_in_cycle)",
+          len(n1["orders"]) == 1 and n1["orders"][0]["exec_key"] == pk_base
+          and n1["orders"][0]["order_key"] == "20261227:005930:swing_breakout:cycle:c1:stop_loss:sl_all"
+          and n2["orders"] == [] and n2["skipped"][0]["reason"] == "already_executed_today"
+          and n3["orders"] == [] and n3["skipped"][0]["reason"] == "duplicate_order_in_cycle")
+
+    # pos-1 release_exit_order → pos-1 키만 풀리고 pos-2 기록은 영향 없음
+    g_rel_pos = rs.ExecutionGuard()
+    rp1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_rel_pos, position_id="pos-1", **IDS)
+    rp2 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_rel_pos, position_id="pos-2", **IDS)
+    rel_pos1 = rs.release_exit_order(g_rel_pos, slot="stop_loss", rule_id="sl_all", cycle_id="c1",
+                                     position_id="pos-1", **IDS)
+    rp2_after = rs.resolve_exit_orders(stop_only, 100, cycle_id="c3", guard=g_rel_pos, position_id="pos-2", **IDS)
+    rp1_after = rs.resolve_exit_orders(stop_only, 100, cycle_id="c4", guard=g_rel_pos, position_id="pos-1", **IDS)
+    check("#1614 pos-1 release_exit_order → pos-1 키만 풀리고(pos-1 재매도 허용) pos-2 기록은 그대로 재실행 차단",
+          len(rp1["orders"]) == 1 and len(rp2["orders"]) == 1 and len(rel_pos1) == 3
+          and all(":pos:pos-1" in k for k in rel_pos1)
+          and rp2_after["orders"] == [] and rp2_after["skipped"][0]["reason"] == "already_executed_today"
+          and len(rp1_after["orders"]) == 1 and rp1_after["orders"][0]["qty"] == 100,
+          f"rel={rel_pos1}")
+    bad_pos, _m = raises(rs.resolve_exit_orders, stop_only, 100, position_id="pos-1")
+    check("#1614 position_id 만 주고 trade_date·code·strategy_id 없으면 오류", bad_pos)
+
 
 def main():
     print("4슬롯 1:N 스키마 v1 단위 검증 (rule_slots.py)")
