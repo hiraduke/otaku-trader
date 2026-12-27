@@ -84,6 +84,10 @@ try:                                   # #498 ①: 봇 분봉 공급 — 로컬 
     import data_collector
 except Exception:                      # pragma: no cover
     data_collector = None
+try:                                   # #1697: 4슬롯 엔진 연결 — rule_slots(4슬롯 스키마·가드 헬퍼)
+    import rule_slots
+except Exception:                      # pragma: no cover
+    rule_slots = None
 
 VERSION = "2.0.5"
 
@@ -1632,7 +1636,8 @@ CREATE TABLE IF NOT EXISTS positions (
     code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL,
     opened_date TEXT, peak_close REAL, stop_px REAL,
     ladder_done TEXT, status TEXT, updated_at TEXT,
-    peak_price REAL, low_price REAL, add_count INTEGER, origin TEXT);
+    peak_price REAL, low_price REAL, add_count INTEGER, origin TEXT,
+    position_id TEXT, initial_qty INTEGER);
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT,
     code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL,
@@ -1644,7 +1649,7 @@ CREATE TABLE IF NOT EXISTS fills (
     reason TEXT, odno TEXT, mode TEXT);
 CREATE TABLE IF NOT EXISTS pending (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, side TEXT,
-    qty INTEGER, expect_price REAL, odno TEXT, note TEXT, ord_orgno TEXT);
+    qty INTEGER, expect_price REAL, odno TEXT, note TEXT, ord_orgno TEXT, position_id TEXT);
 CREATE TABLE IF NOT EXISTS corp_action_hold (
     code TEXT PRIMARY KEY, name TEXT, status TEXT, hold_date TEXT,
     base_avg REAL, base_qty INTEGER, base_close REAL, gap_pct REAL, reason TEXT,
@@ -1672,7 +1677,8 @@ class Store:
         except sqlite3.Error:
             return
         for name, decl in (("peak_price", "REAL"), ("low_price", "REAL"),
-                           ("add_count", "INTEGER"), ("origin", "TEXT")):
+                           ("add_count", "INTEGER"), ("origin", "TEXT"),
+                           ("position_id", "TEXT"), ("initial_qty", "INTEGER")):
             if name not in cols:
                 try:
                     self.conn.execute(f"ALTER TABLE positions ADD COLUMN {name} {decl}")
@@ -1680,7 +1686,7 @@ class Store:
                     pass
         try:
             pcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(pending)")}
-            for name, decl in (("trade_date", "TEXT"), ("ord_orgno", "TEXT")):
+            for name, decl in (("trade_date", "TEXT"), ("ord_orgno", "TEXT"), ("position_id", "TEXT")):
                 if name not in pcols:
                     self.conn.execute(f"ALTER TABLE pending ADD COLUMN {name} {decl}")
         except sqlite3.Error:
@@ -1748,18 +1754,32 @@ class Store:
         p.setdefault("low_price", p.get("avg_price") or 0)
         p.setdefault("add_count", 0)
         p.setdefault("origin", "entry")
+        # #1697: 보유 사이클(position_id)·보유 사이클 최초 매수 수량 — 구 호출부(대시보드 수동매매 등)는
+        #   값을 안 넘길 수 있다. ON CONFLICT 에서 None 이면 기존 OPEN 보유의 값을 지킨다(닫힘→재개는 새 값).
+        p.setdefault("position_id", None)
+        p.setdefault("initial_qty", None)
         self.conn.execute(
             """INSERT INTO positions(code,name,qty,avg_price,opened_date,peak_close,stop_px,
-                                     ladder_done,status,updated_at,peak_price,low_price,add_count,origin)
+                                     ladder_done,status,updated_at,peak_price,low_price,add_count,origin,
+                                     position_id,initial_qty)
                VALUES(:code,:name,:qty,:avg_price,:opened_date,:peak_close,:stop_px,
-                      :ladder_done,:status,:updated_at,:peak_price,:low_price,:add_count,:origin)
+                      :ladder_done,:status,:updated_at,:peak_price,:low_price,:add_count,:origin,
+                      :position_id,:initial_qty)
                ON CONFLICT(code) DO UPDATE SET
                  name=excluded.name, qty=excluded.qty, avg_price=excluded.avg_price,
                  opened_date=excluded.opened_date, peak_close=excluded.peak_close,
                  stop_px=excluded.stop_px, ladder_done=excluded.ladder_done,
                  status=excluded.status, updated_at=excluded.updated_at,
                  peak_price=excluded.peak_price, low_price=excluded.low_price,
-                 add_count=excluded.add_count, origin=excluded.origin""", p)
+                 add_count=excluded.add_count, origin=excluded.origin,
+                 position_id=CASE
+                   WHEN excluded.position_id IS NOT NULL AND excluded.position_id <> '' THEN excluded.position_id
+                   WHEN positions.status='OPEN' AND excluded.status='OPEN' THEN positions.position_id
+                   ELSE NULL END,
+                 initial_qty=CASE
+                   WHEN excluded.initial_qty IS NOT NULL THEN excluded.initial_qty
+                   WHEN positions.status='OPEN' AND excluded.status='OPEN' THEN positions.initial_qty
+                   ELSE NULL END""", p)
         self.conn.commit()
 
     # orders / fills / pending
@@ -1884,9 +1904,10 @@ class Store:
         kw.setdefault("ts", datetime.now().isoformat(timespec="seconds"))
         kw.setdefault("trade_date", "")
         kw.setdefault("ord_orgno", "")
+        kw.setdefault("position_id", "")
         self.conn.execute(
-            "INSERT INTO pending(ts,trade_date,code,side,qty,expect_price,odno,note,ord_orgno) "
-            "VALUES(:ts,:trade_date,:code,:side,:qty,:expect_price,:odno,:note,:ord_orgno)", kw)
+            "INSERT INTO pending(ts,trade_date,code,side,qty,expect_price,odno,note,ord_orgno,position_id) "
+            "VALUES(:ts,:trade_date,:code,:side,:qty,:expect_price,:odno,:note,:ord_orgno,:position_id)", kw)
         self.conn.commit()
 
     def set_order_status(self, odno, status):
@@ -2225,6 +2246,11 @@ class Bot:
         self._ws_from_shared = False
         raw_doc = load_watchlist_raw(args.watchlist)
         self.strategies = [s for s in (raw_doc.get("strategies") or []) if isinstance(s, dict)]
+        # #1710·#1716: 전략 목록이 명시적으로 0개(빈 목록)로 저장된 '조건 없음' 상태.
+        #   이때는 기본 전략 폴백 없이 매매 자동 미실행(건너뜀). strategies 키 자체가 없는
+        #   초기 템플릿·기존 파일은 종전 확정돌파 기본 동작을 그대로 둔다(기존 동작 불변).
+        self.strategies_empty = (isinstance(raw_doc.get("strategies"), list)
+                                 and len(raw_doc.get("strategies") or []) == 0)
         self._merge_tier1()
 
     # ---- v2.0.3: 1군(동적 편입 40종목) 합류 -------------------------------
@@ -2617,6 +2643,10 @@ class Bot:
         for s in self.strategies:
             if not isinstance(s, dict) or not s.get("enabled"):
                 continue
+            # #1697: rule_slots(4슬롯) 정의가 있는 카드는 4슬롯 엔진 경로에서만 평가한다 —
+            #   기존 2슬롯(전역 rule_conditions) 경로가 같은 카드를 중복 평가하지 않게 한다.
+            if isinstance(s.get("rule_slots"), dict):
+                continue
             if str(s.get("side") or "buy").lower() != side:
                 continue
             out.append(s)
@@ -2954,6 +2984,477 @@ class Bot:
             px = int(q.get("price") or 0) or int(round(float(p.get("avg_price") or 0)))
             self.send_sell(p["code"], p.get("name") or sg.get("name") or "", int(p["qty"]), px,
                            f"전략매도[{sg.get('strategy')}]")
+
+    # ---- #1697: 4슬롯(매수·익절·손절·청산) 엔진 연결 -------------------------
+    def _four_slot_cards(self):
+        """켜진(enabled) 4슬롯 전략 카드 — `rule_slots` 정의가 있는 카드만.
+
+        `rule_slots` 가 없는 기존 카드(2슬롯 rule_conditions)는 여기서 보지 않는다 —
+        기존 eval_strategy_signals 경로가 그대로 담당한다(기존 동작 불변).
+        """
+        if rule_slots is None:
+            return []
+        out = []
+        for s in (self.strategies or []):
+            if not isinstance(s, dict) or not s.get("enabled"):
+                continue
+            if isinstance(s.get("rule_slots"), dict):
+                out.append(s)
+        return out
+
+    def _four_slot_active(self):
+        """4슬롯 엔진 평가 활성 여부 — 모의(DRY·LIVE)에서만. 실전(REAL)은 실전 게이트 잠금 유지(미연결)."""
+        if self.mode == "REAL":
+            return False
+        return bool(self._four_slot_cards())
+
+    def _log_no_strategy_once(self):
+        """전략 카드 0개(조건 없음) 안내 — 한 번만 (#1710·#1716)."""
+        if getattr(self, "_no_strategy_logged", False):
+            return
+        self._no_strategy_logged = True
+        self.log("  ⏸ 전략 카드 0개(조건 없음) — 신규 매수 자동 실행을 건너뜁니다 "
+                 "(기본 전략 폴백 없음 · 보유 종목 손절·청산 보호는 유지)")
+
+    # ---- 보유 사이클(position_id) — 부이 사원 #1656 ---------------------------
+    def _position_seq_key(self, td, code):
+        return f"position_seq:{td}:{code}"
+
+    def _position_seq(self, td, code):
+        try:
+            return int(self.store.get_meta(self._position_seq_key(td, code), 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _peek_position_id(self, td, code):
+        """다음 보유 사이클 id 후보 — 아직 순번을 확정하지 않는다(주문 접수 시에만 확정)."""
+        if rule_slots is None:
+            return None
+        return rule_slots.make_position_id(td, code, self._position_seq(td, code) + 1)
+
+    def _new_position_id(self, td, code):
+        """새 보유 사이클 id 발급 + 순번 확정."""
+        if rule_slots is None:
+            return None
+        seq = self._position_seq(td, code) + 1
+        self.store.set_meta(self._position_seq_key(td, code), seq)
+        return rule_slots.make_position_id(td, code, seq)
+
+    def _sync_position_seq(self, td, code, position_id):
+        """명시된 position_id 의 순번을 순번 기록에 반영한다(같은 번호 재발급 방지)."""
+        if rule_slots is None:
+            return
+        seq = rule_slots.position_id_seq(position_id)
+        if seq and seq > self._position_seq(td, code):
+            self.store.set_meta(self._position_seq_key(td, code), seq)
+
+    def _ensure_position_id(self, p):
+        """보유 종목의 보유 사이클(position_id)을 돌려준다 — 없으면 방어적으로 발급·저장하고 로그를 남긴다.
+
+        부분 매도·재시작에는 같은 값을 쓰고, 전량 매도 뒤 재매수는 fill_buy/sync_live 가 새 값을 발급한다.
+        """
+        if not isinstance(p, dict) or not p.get("code"):
+            return None
+        pid = rule_slots.position_id_of(p) if rule_slots is not None else None
+        if pid:
+            return pid
+        pid = self._new_position_id(self.td(), p["code"])
+        if pid is None:
+            return None
+        p["position_id"] = pid
+        if not int(p.get("initial_qty") or 0):
+            p["initial_qty"] = int(p.get("qty") or 0)
+        p["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        try:
+            self.store.save_position(p)
+        except Exception:
+            pass
+        seen = getattr(self, "_pid_logged", None)
+        if seen is None:
+            seen = self._pid_logged = set()
+        if p["code"] not in seen:
+            seen.add(p["code"])
+            self.log(f"  ⚠ {p['code']} 보유 사이클(position_id) 없음 — 방어적으로 새로 부여 {pid} "
+                     f"(부분 매도·재시작에도 같은 값 사용)")
+        return pid
+
+    # ---- 4슬롯 1회 실행 가드 저장(meta rule_slot_exec:{td}:{code}) --------------
+    def _load_slot_guard(self, td, code):
+        """meta 에 저장된 4슬롯 ExecutionGuard 복원 — 재시작 뒤에도 1회 실행·중복 매도 기록 유지."""
+        if rule_slots is None:
+            return None
+        try:
+            raw = self.store.get_meta(rule_slots.execution_meta_key(td, code))
+        except ValueError:
+            return None
+        if not raw:
+            return rule_slots.ExecutionGuard()
+        try:
+            return rule_slots.ExecutionGuard.from_json(raw)
+        except Exception:
+            return rule_slots.ExecutionGuard()
+
+    def _save_slot_guard(self, td, code, guard):
+        """ExecutionGuard 를 meta 에 저장 — 주문을 시도하기 전에 기록한다(응답 유실·재시작 뒤 재주문 방지)."""
+        if rule_slots is None or guard is None:
+            return
+        try:
+            self.store.set_meta(rule_slots.execution_meta_key(td, code), guard.to_json())
+        except Exception:
+            pass
+
+    def eval_four_slot_signals(self, prices: dict):
+        """켜진 4슬롯 전략 카드(rule_slots)의 4개 슬롯을 실제로 평가한다 (#1697).
+
+        · buy — 매수 전략식(enabled)을 종목별로 rule_engine.eval_rows(pos=None) 로 평가한다.
+        · take_profit · stop_loss · exit — 보유 종목마다 매도계열 전략식(enabled)을 보유 정보(pos)와 함께 평가한다.
+        · 기준 봉은 기존 eval_strategy_signals 와 같은 일봉(Series tf='1d') + 분봉 MtfContext 다.
+        · rule_slots 가 없는 카드·실전(REAL) 모드는 이 경로에서 평가하지 않는다(기존 동작 불변).
+        반환: {"buy": [{code, name, strategy_id, strategy, slot, rule_id, rule_name, priority,
+                        ratio_pct, order_type, run_once, matched, rate}],
+               "exit": [{code, name, strategy_id, strategy,
+                         triggered: [{slot, id, priority, matched}]}],
+               "cards": [strategy_id ...]}
+        """
+        out = {"buy": [], "exit": [], "cards": []}
+        if rule_engine is None or rule_slots is None or not self._four_slot_active():
+            return out
+        cards = self._four_slot_cards()
+        if not cards:
+            return out
+        td = self.td()
+        names = {s["code"]: s.get("name") or "" for s in self.watch}
+        card_slots = []
+        need_min = set()
+        for c in cards:
+            sl = rule_slots.strategy_slots_of(c)
+            en = {slot: [r for r in sl[slot] if r["enabled"]] for slot in rule_slots.SLOTS}
+            card_slots.append((c, sl, en))
+            need_min |= (rule_slots.slot_rules_tfs(sl) & {"1m", "5m", "15m"})
+        out["cards"] = [str(c.get("id") or "") for c in cards]
+        bar_cache, eval_cache = {}, {}
+
+        def bars_of(code):
+            if code not in bar_cache:
+                bars = list(self._daily_bars_for(code, td) or [])
+                bar_cache[code] = self._with_today_bar(bars, td, prices.get(code) or {})
+            return bar_cache[code]
+
+        def ctx_of(code, bars):
+            if code not in eval_cache:
+                s = rule_engine.Series(bars, tf="1d")
+                by_tf = {"1d": bars}
+                if need_min:
+                    by_tf.update(self._minute_bars_for(code, need_min))
+                eval_cache[code] = (s, rule_engine.MtfContext(s, by_tf, base_tf="1d"))
+            return eval_cache[code]
+
+        # ---- 매수(buy) 슬롯 — 종목별
+        for card, sl, en in card_slots:
+            sid = str(card.get("id") or "")
+            sname = card.get("name") or sid or "전략"
+            buy_rules = en.get("buy") or []
+            if not buy_rules:
+                continue
+            for code in sorted(prices):
+                bars = bars_of(code)
+                if len(bars) < 5:
+                    continue
+                try:
+                    s, mtf = ctx_of(code, bars)
+                except Exception:
+                    continue
+                for rule in buy_rules:
+                    try:
+                        res = rule_slots.eval_slot_rule(rule, s, len(bars) - 1, None, mtf)
+                    except Exception:
+                        continue
+                    self._log_mtf_missing(code, names.get(code, ""), res, td)
+                    if not res.get("ok"):
+                        continue
+                    items = res.get("items") or []
+                    out["buy"].append({
+                        "code": code, "name": names.get(code, ""), "strategy_id": sid,
+                        "strategy": sname, "slot": "buy", "rule_id": rule["id"],
+                        "rule_name": rule["name"], "priority": rule["priority"],
+                        "ratio_pct": rule["ratio_pct"], "order_type": rule["order_type"],
+                        "run_once": rule["run_once"],
+                        "matched": [it.get("id") for it in items if it.get("ok")],
+                        "rate": round(sum(1 for x in items if x.get("ok")) / max(1, len(items)), 3)})
+
+        # ---- 매도계열(take_profit · stop_loss · exit) 슬롯 — 보유 종목마다
+        for p in self.open_positions():
+            code = p["code"]
+            if int(p.get("qty") or 0) <= 0:
+                continue
+            bars = bars_of(code)
+            if len(bars) < 5:
+                continue
+            q = prices.get(code) or {}
+            pos = self._sell_eval_pos(p, bars, td=td, cur_px=float(q.get("price") or 0))
+            try:
+                s, mtf = ctx_of(code, bars)
+            except Exception:
+                continue
+            for card, sl, en in card_slots:
+                sid = str(card.get("id") or "")
+                sname = card.get("name") or sid or "전략"
+                trig = []
+                for slot in rule_slots.EXIT_SLOTS:
+                    for rule in en.get(slot) or []:
+                        try:
+                            res = rule_slots.eval_slot_rule(rule, s, len(bars) - 1, pos, mtf)
+                        except Exception:
+                            continue
+                        self._log_mtf_missing(code, p.get("name") or names.get(code, ""), res, td)
+                        if res.get("ok"):
+                            trig.append({"slot": slot, "id": rule["id"],
+                                         "priority": rule["priority"],
+                                         "matched": [it.get("id") for it in res.get("items") or []
+                                                     if it.get("ok")]})
+                if trig:
+                    out["exit"].append({"code": code, "name": p.get("name") or names.get(code, ""),
+                                        "strategy_id": sid, "strategy": sname, "triggered": trig})
+        return out
+
+    def try_four_slot_entries(self, prices: dict, signals: list):
+        """4슬롯 매수(buy) 슬롯 발동 → 기존 진입 가드·예산 경로를 그대로 통과시켜 매수 주문한다 (#1697).
+
+        · 기존 try_rule_entries 와 같은 가드: 세션 시간창 · 킬스위치·일일 한도 · 최대 보유 종목 수 ·
+          당일 재매수 금지 · 종목당 일일 매수 횟수 · NXT 게이트(allow_real_nxt=False 잠금 유지) ·
+          entry_block_reason(상폐·거래정지·관리종목 등) · 가상/실계좌 예수금 한도.
+        · 금액은 rule_slots.resolve_buy_orders 로 식(ratio_pct)별로 나누고 합계는 1회 진입 예산 이하다.
+        · 진입 시 새 보유 사이클(position_id) 후보를 실행 키에 넘기고, 주문이 접수되면 순번을 확정한다.
+        · 주문 시도 전에 ExecutionGuard(meta rule_slot_exec:{td}:{code}) 를 저장한다 — 재시작·응답 유실 뒤 재주문 방지.
+        · 신규 진입만 담당한다(보유·미체결 종목은 건너뜀 — 기존 try_rule_entries 와 동일).
+        """
+        if not signals or rule_slots is None or self.mode == "REAL":
+            return
+        td = self.td()
+        now_t = self.now_fn().time()
+        if now_t < parse_hhmm(self.cfg["session"]["open"]) or now_t > parse_hhmm(self.cfg["session"]["entry_cutoff"]):
+            return
+        if self._entry_blocked_by_limits(td):
+            return
+        open_pos = {p["code"]: p for p in self.open_positions()}
+        pending_buys = [x for x in self.store.pending() if x["side"] == "buy"] if self.live_trading else []
+        slots_left = int(self.cfg["max_positions"]) - len(open_pos) - len(pending_buys)
+        if slots_left <= 0:
+            return
+        plan = {r["code"]: r for r in self.store.plan_rows(td)}
+        per_sym = int(self.cfg.get("per_symbol_daily_buys") or 0)
+        cards = {str(c.get("id") or ""): c for c in self._four_slot_cards()}
+        names = {s["code"]: s.get("name") or "" for s in self.watch}
+
+        # (카드, 종목) 순서 — 카드 하나의 여러 매수식이 같은 회차에 발동하면 예산을 나눠 쓴다
+        grouped, seen = [], set()
+        for sg in signals:
+            key = (str(sg.get("strategy_id") or ""), str(sg.get("code") or ""))
+            if key not in seen:
+                seen.add(key)
+                grouped.append(key)
+
+        for sid, code in grouped:
+            if slots_left <= 0:
+                break
+            card = cards.get(sid)
+            if not card or code in open_pos or any(x["code"] == code for x in pending_buys):
+                continue
+            if per_sym > 0 and self.store.bought_today_count(td, code) >= per_sym:
+                continue
+            if bool(self.cfg.get("no_rebuy_after_stop", True)) and self.store.stopped_today(td, code):
+                continue
+            if not self.nxt_gate_ok(code):
+                continue
+            q = prices.get(code)
+            if not q:
+                continue
+            sname = card.get("name") or sid or "전략"
+            cname = names.get(code, "")
+            hard, soft = entry_block_reason(q, self.cfg)
+            if hard:
+                self.log(f"  ⊘ 4슬롯 매수제외 {code} {cname} [{sname}]: {hard}")
+                continue
+            if soft:
+                continue
+            px_now = int(q.get("price") or 0)
+            if px_now <= 0:
+                continue
+            row = plan.get(code) or {}
+            sl = rule_slots.strategy_slots_of(card)
+            rule_by_id = {r["id"]: r for r in sl["buy"]}
+            cand_pid = self._peek_position_id(td, code)
+            guard = self._load_slot_guard(td, code) if cand_pid else None
+            if guard is None:
+                continue
+            cash = int(self.api.balance()["cash"]) if self.live_trading else self.virtual_cash()
+            budget = min(int(self.cfg["budget_per_entry"]), max(0, int(cash * 0.98)))
+            left = budget
+            trig_ids = [s["rule_id"] for s in signals
+                        if str(s.get("strategy_id") or "") == sid and s.get("code") == code]
+            bought_here = False
+            for rid in trig_ids:
+                rule = rule_by_id.get(rid)
+                if not rule:
+                    continue
+                is_market = str(rule.get("order_type") or "").lower() == "market"
+                limit = int(row.get("limit_px") or px_now)
+                tick_off = int(self.cfg.get("order_offset_ticks") or 0)
+                if not is_market and tick_off:
+                    limit = max(tick_size(limit), int(limit + tick_off * tick_size(limit)))
+                size_px = px_now if is_market else limit
+                res = rule_slots.resolve_buy_orders(
+                    sl, budget, triggered=[{"slot": "buy", "id": rid}],
+                    trade_date=td, code=code, strategy_id=sid, guard=guard,
+                    position_id=cand_pid, price=size_px, remaining_budget=left)
+                left = res["remaining_budget"]
+                if not res["orders"]:
+                    continue
+                self._save_slot_guard(td, code, guard)      # 주문 시도 전 기록
+                for o in res["orders"]:
+                    qty = int(o.get("qty") or 0)
+                    if qty <= 0:
+                        continue
+                    reason = f"4슬롯 매수[{o['name']} · {sname}]"
+                    if self.mode == "DRY":
+                        low = q.get("low") or px_now
+                        if is_market:
+                            fpx = px_now
+                        elif low and low <= limit:
+                            fpx = min(q.get("open") or limit, limit)
+                        else:
+                            # 시뮬레이션 미체결 — 시도 전 기록을 풀어 다음 회차에 다시 평가한다
+                            if o.get("exec_key"):
+                                guard.unmark(o["exec_key"])
+                                self._save_slot_guard(td, code, guard)
+                            continue
+                        self.fill_buy(code, cname or row.get("name") or "", qty, fpx,
+                                      reason + "(시뮬레이션)", odno="SIM", position_id=cand_pid)
+                        self.journal.row("SIGNAL", trade_date=td, code=code,
+                                         name=cname or row.get("name") or "", price=limit,
+                                         status="4슬롯매수", note=reason)
+                        bought_here = True
+                    else:
+                        dvsn = "01" if is_market else "00"
+                        try:
+                            resp = self.api.order_cash("buy", code, qty, limit, dvsn)
+                        except KisError as e:
+                            self.log(f"  ! 4슬롯 {code} 매수주문 실패: {e}")
+                            continue
+                        if not resp["ok"]:
+                            self.log(f"  ! 4슬롯 {code} 매수주문 거절: {resp['msg_cd']} {resp['msg1']}")
+                            continue
+                        self.store.add_order(trade_date=td, code=code, name=cname, side="buy",
+                                             qty=qty, price=limit, ord_dvsn=dvsn,
+                                             tr_id=resp["tr_id"], odno=resp["odno"],
+                                             status="SENT", note=reason)
+                        self.store.add_pending(code=code, trade_date=td, side="buy", qty=qty,
+                                               expect_price=limit, odno=resp["odno"], note=reason,
+                                               ord_orgno=resp.get("ord_orgno", ""),
+                                               position_id=cand_pid,
+                                               ts=self.now_fn().isoformat(timespec="seconds"))
+                        self.journal.row("ORDER", trade_date=td, code=code, name=cname,
+                                         side="매수", qty=qty, price=limit, status="주문접수",
+                                         odno=resp["odno"], note=reason)
+                        bought_here = True
+                    if bought_here:
+                        self._sync_position_seq(td, code, cand_pid)
+                        open_pos[code] = self.store.get_position(code) or {"code": code}
+                        if not any(x["code"] == code for x in pending_buys):
+                            pending_buys.append({"code": code, "side": "buy"})
+                        self.log(f"  ▲ 4슬롯 매수{'(시뮬레이션)' if self.mode == 'DRY' else '주문'} — {code} "
+                                 f"{cname} {qty}주 · {reason} · 보유 사이클 {cand_pid}")
+            if bought_here:
+                slots_left -= 1
+
+    def try_four_slot_exits(self, prices: dict, signals: list):
+        """4슬롯 매도계열(손절·청산·익절) 발동 → 중복 매도 가드로 확정된 주문만 기존 send_sell 경로로 매도한다 (#1697).
+
+        · rule_slots.resolve_exit_orders 로 우선순위(손절→청산→익절)·수량 클램프·같은 조건 중복 차단·
+          run_once·청산 사이클 멱등을 적용한다.
+        · 보유 사이클(position_id)을 반드시 넘긴다 — 부분 매도·재시작엔 같은 값, 전량 매도 뒤 재매수엔 새 값.
+        · ExecutionGuard 는 meta rule_slot_exec:{td}:{code} 에서 복원하고 주문 시도 전에 저장한다(재시작 안전).
+        · 청산 사이클(cycle_id)은 평가 회차(시:분:초)마다 새로 준다 — run_once=False 상시 규칙은 다음 회차에
+          남은 수량으로 다시 매도하고, run_once=True 규칙은 execution_key 로 그날 1회만 실행된다.
+        · 매도 주문이 거절되거나 이미 나간 매도주문 때문에 못 나가면 그 주문 키를 풀어 남은 수량이 다시
+          매도될 수 있게 한다(가드가 손절을 막지 않음 — 부이 사원 #1566 ④). 응답 유실·오류는 풀지 않는다.
+        """
+        if not signals or rule_slots is None or self.mode == "REAL":
+            return
+        td = self.td()
+        cycle_id = "r" + self.now_fn().strftime("%H%M%S")
+        card_by_id = {str(c.get("id") or ""): c for c in self._four_slot_cards()}
+        for sg in signals:
+            code = sg["code"]
+            p = self.store.get_position(code)
+            if not p or p.get("status") != "OPEN" or int(p.get("qty") or 0) <= 0:
+                continue
+            card = card_by_id.get(sg["strategy_id"])
+            if not card:
+                continue
+            name = p.get("name") or sg.get("name") or ""
+            if self._corp_held(code):
+                self._corp_log_skip(code, name, "4슬롯 매도")
+                continue
+            if not self.nxt_gate_ok(code):
+                continue
+            qty_held = int(p.get("qty") or 0)
+            pid = self._ensure_position_id(p)
+            if not pid:
+                self.log(f"  ⚠ {code} 보유 사이클(position_id) 발급 실패 — 4슬롯 매도를 건너뜁니다")
+                continue
+            initial_qty = int(p.get("initial_qty") or 0) or qty_held
+            q = prices.get(code) or {}
+            px = int(q.get("price") or 0) or int(round(float(p.get("avg_price") or 0)))
+            sl = rule_slots.strategy_slots_of(card)
+            guard = self._load_slot_guard(td, code)
+            if guard is None:
+                continue
+            open_orders = self.store.pending() if self.live_trading else []
+            res = rule_slots.resolve_exit_orders(
+                sl, qty_held, triggered=sg.get("triggered"), initial_qty=initial_qty,
+                trade_date=td, code=code, strategy_id=sg["strategy_id"], cycle_id=cycle_id,
+                guard=guard, open_orders=open_orders, position_id=pid)
+            orders = res.get("orders") or []
+            if orders:
+                self._save_slot_guard(td, code, guard)      # 주문 시도 전 기록(재시작 안전)
+            for o in orders:
+                reason = (f"4슬롯 {rule_slots.SLOT_LABELS.get(o['slot'], o['slot'])}[{o['name']}]"
+                          f" · {sg.get('strategy') or ''}")
+                ok = self.send_sell(code, name, int(o["qty"]), px, reason, position_id=pid)
+                if ok:
+                    self.log(f"  ▼ 4슬롯 매도 — {code} {name} {o['qty']}주 · {reason} · 보유 사이클 {pid}")
+                    continue
+                status = getattr(self, "_last_sell_status", "")
+                if status in ("rejected", "pending_blocked"):
+                    rel = rule_slots.release_exit_order(
+                        guard, td, code, sg["strategy_id"], o["slot"], o["rule_id"],
+                        cycle_id=cycle_id, position_id=pid)
+                    if rel:
+                        self._save_slot_guard(td, code, guard)
+                    self.log(f"  · 4슬롯 매도 미실행({status}) — 가드 해제 후 다음 회차 재시도 {code} "
+                             f"({o['slot']}/{o['rule_id']})")
+                else:
+                    self.log(f"  ! 4슬롯 매도 응답 불확실({status or 'error'}) — 재주문 방지를 위해 가드 유지 "
+                             f"{code} ({o['slot']}/{o['rule_id']})")
+
+    def _release_slot_exits_for_remaining(self, td, p):
+        """부분 체결로 매도 주문이 정리됐는데 잔량이 남았으면 그 보유 사이클(position_id)의
+        매도 가드 키를 풀어 남은 수량을 다시 매도할 수 있게 한다 (#1566 ④ · #1697)."""
+        if rule_slots is None or not isinstance(p, dict):
+            return []
+        pid = rule_slots.position_id_of(p)
+        if not pid:
+            return []
+        guard = self._load_slot_guard(td, p["code"])
+        if guard is None or not len(guard):
+            return []
+        released = rule_slots.release_position_exits(guard, pid)
+        if released:
+            self._save_slot_guard(td, p["code"], guard)
+            self.log(f"  · 부분 체결 뒤 잔여 {int(p.get('qty') or 0)}주 재매도 가능하도록 매도 가드 해제 "
+                     f"{p['code']} (보유 사이클 {pid}, 키 {len(released)}개)")
+        return released
 
     # ---- 준비 ---------------------------------------------------------
     def today(self) -> date:
@@ -3569,7 +4070,7 @@ class Bot:
                 out.append((px, qy))
         return out
 
-    def fill_buy(self, code, name, qty, price, reason, odno="", is_add=False):
+    def fill_buy(self, code, name, qty, price, reason, odno="", is_add=False, position_id=None):
         td = self.td()
         amount = qty * price
         fee = amount * BUY_FEE
@@ -3584,6 +4085,19 @@ class Bot:
         new_avg = (cur_avg * cur_qty + price * qty) / new_qty if new_qty else price
         opened = (pos.get("opened_date") if pos_open else "") or td
         origin = (pos.get("origin") if pos_open else "") or "entry"
+        # #1697: 보유 사이클(position_id) — 보유 중(부분 매도 포함)에는 같은 값, 새 진입은 새 값.
+        #   initial_qty = 이 보유 사이클에서 매수한 누적 수량(진입 + 추가매수, ratio_basis='initial_qty' 기준).
+        if pos_open:
+            pid = (rule_slots.position_id_of(pos) if rule_slots is not None
+                   else (pos.get("position_id") or None))
+            if not pid:
+                pid = position_id or self._new_position_id(td, code)
+            init_qty = (int(pos.get("initial_qty") or 0) or cur_qty) + qty
+        else:
+            pid = position_id or self._new_position_id(td, code)
+            init_qty = qty
+        if pid:
+            self._sync_position_seq(td, code, pid)
         self.store.save_position({
             "code": code, "name": name or pos.get("name", ""), "qty": new_qty,
             "avg_price": round(new_avg, 4), "opened_date": opened,
@@ -3594,6 +4108,7 @@ class Bot:
             "low_price": min(float(pos.get("low_price") or 0) or price, price),
             "add_count": int(pos.get("add_count") or 0) + (1 if is_add else 0),
             "origin": origin,
+            "position_id": pid, "initial_qty": int(init_qty or 0),
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         })
         self.journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=qty,
@@ -3626,33 +4141,43 @@ class Bot:
         self.log(f"  ✔ 매도체결 {code} {name} {qty}주 @ {comma(price)}원 ({reason}, "
                  f"실현 {comma(pnl)}원)")
 
-    def send_sell(self, code, name, qty, price, reason):
+    def send_sell(self, code, name, qty, price, reason, position_id=None):
         td = self.td()
+        self._last_sell_status = ""
+        if position_id is None:                 # #1697: 매도에도 보유 사이클(position_id)을 항상 붙인다
+            p0 = self.store.get_position(code)
+            if p0:
+                position_id = self._ensure_position_id(p0)      # 없으면 방어적 발급 + 로그
         if self.mode == "DRY":
             self.fill_sell(code, name, qty, price, reason + "(시뮬레이션)", odno="SIM")
+            self._last_sell_status = "filled"
             return True
         if any(x["code"] == code and x["side"] == "sell" for x in self.store.pending()):
             self.log(f"  … {code} 매도주문이 이미 나가 있어 재주문하지 않습니다 ({reason})")
+            self._last_sell_status = "pending_blocked"
             return False
         try:
             resp = self.api.order_cash("sell", code, qty, 0, "01")   # 시장가
         except KisError as e:
             self.log(f"  ! {code} 매도주문 실패: {e}")
+            self._last_sell_status = "error"
             return False
         if not resp["ok"]:
             self.log(f"  ! {code} 매도주문 거절: {resp['msg_cd']} {resp['msg1']}")
+            self._last_sell_status = "rejected"
             return False
         self.store.add_order(trade_date=td, code=code, name=name, side="sell", qty=qty,
                              price=price, ord_dvsn="01", tr_id=resp["tr_id"],
                              odno=resp["odno"], status="SENT", note=reason)
         self.store.add_pending(code=code, trade_date=td, side="sell", qty=qty, expect_price=price,
                                odno=resp["odno"], note=reason,
-                               ord_orgno=resp.get("ord_orgno", ""),
+                               ord_orgno=resp.get("ord_orgno", ""), position_id=position_id or "",
                                ts=self.now_fn().isoformat(timespec="seconds"))
         self.journal.row("ORDER", trade_date=td, code=code, name=name, side="매도", qty=qty,
                          price=price, status="주문접수", odno=resp["odno"],
                          note=f"{reason} · 시장가")
         self.log(f"  → 매도주문 {code} {name} {qty}주 시장가 ({reason}, 주문번호 {resp['odno']})")
+        self._last_sell_status = "sent"
         return True
 
     def update_extremes(self, prices: dict):
@@ -3899,6 +4424,13 @@ class Bot:
                     opened_date = ""
                     origin = "external"
                     reason = "기존 보유 동기화(외부)"
+                # #1697: 보유 사이클(position_id) — 우리 4슬롯 매수 pending 에 실린 값을 쓰고,
+                #   없으면 새로 발급한다(진입 시 발급한 키와 같은 보유 사이클).
+                pid = str(pend[0].get("position_id") or "").strip() if pend else ""
+                if not pid:
+                    pid = self._new_position_id(opened_date or td, code) or ""
+                else:
+                    self._sync_position_seq(opened_date or td, code, pid)
                 self.store.save_position({
                     "code": code, "name": h["name"], "qty": h["qty"], "avg_price": avg,
                     "opened_date": opened_date, "peak_close": max(avg, h["price"]),
@@ -3907,6 +4439,7 @@ class Bot:
                     "peak_price": max(avg, h["price"]),
                     "low_price": min(avg, h["price"]) if h["price"] else avg,
                     "add_count": 0,
+                    "position_id": pid or None, "initial_qty": int(h["qty"] or 0),
                     "updated_at": datetime.now().isoformat(timespec="seconds")})
                 if pend:
                     self.store.add_fill(trade_date=td, code=code, name=h["name"], side="buy",
@@ -3950,6 +4483,10 @@ class Bot:
                     pos["qty"] = h["qty"]
                     pos["updated_at"] = datetime.now().isoformat(timespec="seconds")
                     self.store.save_position(pos)
+                    if delta > 0 and int(h["qty"] or 0) > 0:
+                        # #1697: 부분 체결로 잔량이 남았으면 같은 보유 사이클의 매도 가드를 풀어
+                        #   남은 수량을 다시 매도할 수 있게 한다 (부이 사원 #1566 ④ 재검수).
+                        self._release_slot_exits_for_remaining(td, pos)
         for p in self.store.positions("OPEN"):
             if p["code"] not in live:
                 # 매도 체결 반영
@@ -4147,6 +4684,15 @@ class Bot:
                 codes.add(r["code"])
         for p in self.open_positions():
             codes.add(p["code"])
+        # #1697: 켜진 4슬롯 전략 카드(rule_slots)가 있으면 모의(DRY·LIVE)에서 감시 종목 전체를
+        #   평가 대상 가격에 포함한다(기존 확정돌파 후보만 보던 범위와 별도 — 기존 경로는 그대로).
+        slot_active = self._four_slot_active()
+        if slot_active:
+            for w in self.watch:
+                codes.add(w["code"])
+        elif self.mode == "REAL" and self._four_slot_cards() and not getattr(self, "_four_slot_real_noted", False):
+            self._four_slot_real_noted = True
+            self.log("  ⚠ 4슬롯 카드가 켜져 있지만 실전 모드에서는 4슬롯 엔진을 아직 실행하지 않습니다(모의 전용 · 실전 잠금 유지)")
         if not codes:
             if self.live_trading:
                 self.sync_live()
@@ -4169,14 +4715,27 @@ class Bot:
         self._corp_logged = set()
         self.check_corp_action_events(prices)       # 권리 이벤트(-30% 초과 갭) 의심 종목 자동 보류
         self.update_extremes(prices)
+        # #1697: 보유 종목은 매도 판정 전에 보유 사이클(position_id)을 반드시 갖게 한다(없으면 발급·로그)
+        for p in self.open_positions():
+            self._ensure_position_id(p)
         sig = self.eval_strategy_signals(prices)   # ON 전략 × 조건식(rule_engine) 평가
+        slot_sig = self.eval_four_slot_signals(prices) if slot_active else {"buy": [], "exit": []}
 
         self.check_stops(prices)
-        self.try_entries(prices)
-        self.try_rule_entries(prices, sig.get("buy") or [])
-        self.try_add_buys(prices)
-        if sig.get("sell"):
-            self.try_rule_sells(prices, sig["sell"])
+        if self.strategies_empty:
+            # #1710·#1716: 전략 목록이 명시적으로 0개(빈 목록)면 기본 전략 폴백 없이 매매 자동 미실행(건너뜀).
+            #   보유 종목의 손절·청산 보호(check_stops·close_evaluation)는 그대로 유지한다.
+            self._log_no_strategy_once()
+        else:
+            self.try_entries(prices)
+            self.try_rule_entries(prices, sig.get("buy") or [])
+            self.try_add_buys(prices)
+            if sig.get("sell"):
+                self.try_rule_sells(prices, sig["sell"])
+            if slot_sig.get("buy"):
+                self.try_four_slot_entries(prices, slot_sig["buy"])
+            if slot_sig.get("exit"):
+                self.try_four_slot_exits(prices, slot_sig["exit"])
         if self.cfg.get("intraday_exits") and not self._close_eval_done:
             # 옵션: 래더·트레일링을 장중에도 판정 (백테스트의 S1T 근사 — 권장하지 않음)
             self.close_evaluation(prices)
