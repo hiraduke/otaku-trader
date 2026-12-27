@@ -15,7 +15,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -1024,6 +1026,104 @@ def t11_시황태그4종():
           and "source" in rs.VERDICT_LOG_FIELDS)
 
 
+def t12_시황태그UI연동():
+    print("\n[12] 시황 태그 4종 대시보드 UI 연동 — API 직렬화 · 값 없음 '미확인' · 읽기 전용 영역 (우기)")
+    try:
+        import web_dashboard as wd
+    except Exception as e:                                 # noqa: BLE001
+        check("web_dashboard import", False, f"{type(e).__name__}: {e}")
+        return
+    tmp = tempfile.mkdtemp(prefix="otk_mkt_ui_")
+    try:
+        cfg = {"data_dir": tmp}
+        # 1) 값 없음(미설정) → 4개 모두 '미확인' · None 유지(0·빈칸·빈 목록으로 지어내지 않음)
+        p0 = wd.build_market_tags_payload(cfg, {})
+        check("값 없음 — 4개 태그 주문(leading_themes·hedge_themes·leader_strength·intraday_volatility) 그대로",
+              [it["key"] for it in p0["items"]] == list(rs.MARKET_TAG_KEYS))
+        check("값 없음 — 4개 모두 value None · status missing · display '미확인' · tag_missing 4개",
+              len(p0["items"]) == 4
+              and all(it["value"] is None and it["status"] == "missing" and it["display"] == "미확인"
+                      for it in p0["items"])
+              and p0["tag_missing"] == list(rs.MARKET_TAG_KEYS)
+              and p0["unknown_label"] == "미확인" and p0["data_source"] is None
+              and p0["source"] is None and p0["observed_at"] is None)
+        check("값 없음 — 라벨은 PR #58 라벨 그대로(주도 테마·헷지/반대 테마·대장주 강도·장중 변동성)",
+              [it["label"] for it in p0["items"]]
+              == ["주도 테마", "헷지/반대 테마", "대장주 강도", "장중 변동성"])
+
+        # 2) 일부만 있음(수집기 캐시 파일) → 있는 값은 표시·없는 값은 '미확인'
+        dash = os.path.join(tmp, "_dashboard")
+        os.makedirs(dash, exist_ok=True)
+        cache_p = os.path.join(dash, "market_facts.json")
+        partial = {"observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+                   "leading_themes": ["AI반도체", "로봇"], "leader_strength": {"limit_up": 3}}
+        with open(cache_p, "w", encoding="utf-8") as f:
+            json.dump(partial, f, ensure_ascii=False)
+        p1 = wd.build_market_tags_payload(cfg, {})
+        s1 = {it["key"]: it for it in p1["items"]}
+        check("일부만 있음 — 있는 태그는 확인·값 그대로(가공 0) · 없는 태그는 미확인",
+              s1["leading_themes"]["value"] == ["AI반도체", "로봇"]
+              and s1["leading_themes"]["status"] == "ok" and s1["leading_themes"]["display"] == "확인"
+              and s1["leader_strength"]["value"] == {"limit_up": 3}
+              and s1["leader_strength"]["status"] == "ok"
+              and s1["hedge_themes"]["value"] is None and s1["hedge_themes"]["display"] == "미확인"
+              and s1["intraday_volatility"]["value"] is None
+              and s1["intraday_volatility"]["display"] == "미확인"
+              and p1["tag_missing"] == ["hedge_themes", "intraday_volatility"]
+              and p1["source"] == "kis" and p1["observed_at"] == "2026-12-26T10:20:00+09:00"
+              and p1["data_source"] == "_dashboard/market_facts.json")
+
+        # 3) 4개 모두 있음(watchlist.json 최상위 market_facts 우선) → 모두 표시 · 태그별 출처·관측 시각
+        doc = {"symbols": [], "settings": {}, "market_facts": {
+            "observed_at": "2026-12-26T10:30:00+09:00", "source": "naver",
+            "leading_themes": {"status": "주도", "tags": ["AI반도체"], "source": "naver_news",
+                               "observed_at": "2026-12-26T10:25:00+09:00"},
+            "hedge_themes": ["방산", "인버스"],
+            "leader_strength": {"limit_up": 3, "flow_strength": "외국인 순매수"},
+            "intraday_volatility": 0}}
+        p2 = wd.build_market_tags_payload(cfg, doc)
+        s2 = {it["key"]: it for it in p2["items"]}
+        check("4개 모두 있음 — 모두 status ok·display 확인 · 값 0·객체·목록 그대로 보존",
+              all(s2[k]["status"] == "ok" and s2[k]["display"] == "확인" for k in rs.MARKET_TAG_KEYS)
+              and s2["leading_themes"]["value"]["tags"] == ["AI반도체"]
+              and s2["hedge_themes"]["value"] == ["방산", "인버스"]
+              and s2["leader_strength"]["value"]["limit_up"] == 3
+              and s2["intraday_volatility"]["value"] == 0
+              and rs.market_tag_status(p2["facts"])["intraday_volatility"] == "ok")
+        check("4개 모두 있음 — watchlist.json 우선(data_source) · 태그별 출처/관측 시각(#554②) 유지",
+              p2["data_source"] == "watchlist.json"
+              and p2["source"] == "naver" and p2["observed_at"] == "2026-12-26T10:30:00+09:00"
+              and s2["leading_themes"]["source"] == "naver_news"
+              and s2["leading_themes"]["observed_at"] == "2026-12-26T10:25:00+09:00"
+              and s2["hedge_themes"]["source"] == "naver"
+              and s2["hedge_themes"]["observed_at"] == "2026-12-26T10:30:00+09:00") 
+
+        # 4) PR #58 계약 — 빈 목록 [] 은 '조회했으나 없음'(확인), None 은 미확인
+        p3 = wd.build_market_tags_payload({"data_dir": tmp}, {"market_facts": {
+            "leading_themes": [], "hedge_themes": None}})
+        s3 = {it["key"]: it for it in p3["items"]}
+        check("PR #58 계약 유지 — 빈 목록 [] 은 status ok(확인·값 []) · None 은 missing('미확인')",
+              s3["leading_themes"]["value"] == [] and s3["leading_themes"]["status"] == "ok"
+              and s3["leading_themes"]["display"] == "확인"
+              and s3["hedge_themes"]["value"] is None and s3["hedge_themes"]["display"] == "미확인")
+
+        # 5) 화면 계약 — 읽기 전용 시황 태그 영역(4슬롯 편집 UI와 별도)·값 없음 '미확인' 렌더 코드
+        html = getattr(wd, "HTML", "")
+        check("화면 HTML — 읽기 전용 시황 태그 상자(#marketTagsBox·#marketTagsList) · 4개 라벨 · '미확인' 표기",
+              'id="marketTagsBox"' in html and 'id="marketTagsList"' in html
+              and all(lbl in html for lbl in ("주도 테마", "헷지/반대 테마", "대장주 강도", "장중 변동성"))
+              and "4슬롯 전략식과 별도 영역" in html and ".mkt-tag.missing" in html)
+        check("화면 JS — renderMarketTags·marketTagValueText · 값 없음 '미확인' · /api/state market_tags 렌더",
+              'function renderMarketTags(s)' in html and 'function marketTagValueText(v)' in html
+              and "renderMarketTags(s);" in html and "미확인" in html
+              and "data-tag=" in html and "market_tags" in html)
+        check("화면에 4슬롯(buy·take_profit·stop_loss·exit) 편집 UI 코드를 새로 만들지 않음 — 시황 태그 영역만",
+              'id="marketTagsBox"' in html
+              and 'data-slot-editor' not in html and 'slotEditor' not in html)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     print("4슬롯 1:N 스키마 v1 단위 검증 (rule_slots.py)")
     t1_상수_빈슬롯()
@@ -1037,6 +1137,7 @@ def main():
     t9_시황계층()
     t10_시황관점대응복기()
     t11_시황태그4종()
+    t12_시황태그UI연동()
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
     print("\n" + "=" * 60)

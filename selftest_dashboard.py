@@ -1624,6 +1624,106 @@ def t19_다운로드로그_테마():
           and "분봉 최대 5,000봉" not in html and "장 마감 전에는 오늘 제외" in html, "")
 
 
+def t20_시황태그(run):
+    """시황 태그 4종 UI 연동 (PR #58 · #518 계약) — /api/state market_tags · 값 없음 '미확인' · 읽기 전용 영역."""
+    print("\n[20] 시황 태그 4종 UI 연동 — /api/state market_tags · 값 없음 '미확인' · 4슬롯과 별도 읽기 전용 영역")
+    keys = ["leading_themes", "hedge_themes", "leader_strength", "intraday_volatility"]
+    html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
+    check("화면 — 읽기 전용 시황 태그 상자(#marketTagsBox·#marketTagsList) · 4개 라벨 · '미확인' 표시 · 4슬롯과 별도 영역 문구",
+          'id="marketTagsBox"' in html and 'id="marketTagsList"' in html
+          and all(lbl in html for lbl in ("주도 테마", "헷지/반대 테마", "대장주 강도", "장중 변동성"))
+          and "4슬롯 전략식과 별도 영역" in html and "renderMarketTags(s);" in html
+          and "function renderMarketTags(s)" in html and "function marketTagValueText(v)" in html
+          and ".mkt-tag.missing" in html and "미확인" in html, "")
+    cache = os.path.join(run, "_dashboard", "market_facts.json")
+    wl_path = os.path.join(run, "watchlist.json")
+    with open(wl_path, encoding="utf-8") as f:
+        orig_wl = f.read()
+    try:
+        if os.path.exists(cache):
+            os.remove(cache)
+        # 1) 값 없음(미설정) — 4개 모두 '미확인' · None 유지(0·빈칸으로 지어내지 않음)
+        st, s, _ = get("/api/state?mode=dry")
+        mt = s.get("market_tags") or {}
+        items = mt.get("items") or []
+        check("/api/state — market_tags.items 4개(순서 고정) · 값 없음 → 모두 value null·status missing·display '미확인'",
+              st == 200 and [it.get("key") for it in items] == keys
+              and all(it.get("value") is None and it.get("status") == "missing"
+                      and it.get("display") == "미확인" for it in items)
+              and mt.get("tag_missing") == keys and mt.get("unknown_label") == "미확인"
+              and mt.get("source") is None and mt.get("observed_at") is None
+              and mt.get("data_source") is None, str(mt)[:220])
+        # 2) 일부만 있음(_dashboard/market_facts.json) — 있는 값은 확인·표시, 없는 값은 '미확인'
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump({"observed_at": "2026-12-26T10:20:00+09:00", "source": "kis",
+                       "leading_themes": ["AI반도체", "로봇"],
+                       "leader_strength": {"limit_up": 3, "flow_strength": "외국인 순매수"}},
+                      f, ensure_ascii=False)
+        st2, s2, _ = get("/api/state?mode=dry")
+        mt2 = s2.get("market_tags") or {}
+        by2 = {it.get("key"): it for it in (mt2.get("items") or [])}
+        check("일부만 있음 — 있는 태그는 status ok·display '확인'·값 그대로 · 없는 태그는 value null·display '미확인'",
+              st2 == 200
+              and by2["leading_themes"]["value"] == ["AI반도체", "로봇"]
+              and by2["leading_themes"]["status"] == "ok" and by2["leading_themes"]["display"] == "확인"
+              and by2["leader_strength"]["value"] == {"limit_up": 3, "flow_strength": "외국인 순매수"}
+              and by2["leader_strength"]["status"] == "ok"
+              and by2["hedge_themes"]["value"] is None and by2["hedge_themes"]["status"] == "missing"
+              and by2["hedge_themes"]["display"] == "미확인"
+              and by2["intraday_volatility"]["value"] is None
+              and by2["intraday_volatility"]["display"] == "미확인"
+              and mt2.get("tag_missing") == ["hedge_themes", "intraday_volatility"]
+              and mt2.get("source") == "kis"
+              and mt2.get("observed_at") == "2026-12-26T10:20:00+09:00"
+              and mt2.get("data_source") == "_dashboard/market_facts.json", str(mt2)[:260])
+        # 3) 4개 모두 있음(watchlist.json 최상위 market_facts 우선) — 모두 표시
+        os.remove(cache)
+        doc = json.loads(orig_wl)
+        doc["market_facts"] = {
+            "observed_at": "2026-12-26T10:30:00+09:00", "source": "naver",
+            "leading_themes": {"status": "주도", "tags": ["AI반도체"], "source": "naver_news",
+                               "observed_at": "2026-12-26T10:25:00+09:00"},
+            "hedge_themes": ["방산", "인버스"],
+            "leader_strength": {"limit_up": 3},
+            "intraday_volatility": 0}
+        with open(wl_path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False, indent=2)
+        st3, s3, _ = get("/api/state?mode=dry")
+        mt3 = s3.get("market_tags") or {}
+        by3 = {it.get("key"): it for it in (mt3.get("items") or [])}
+        check("4개 모두 있음 — 모두 status ok·display '확인' · 실제 값 0·객체·목록 그대로 · 태그별 출처/관측 시각",
+              st3 == 200
+              and all(by3[k]["status"] == "ok" and by3[k]["display"] == "확인" for k in keys)
+              and by3["leading_themes"]["value"]["tags"] == ["AI반도체"]
+              and by3["leading_themes"]["source"] == "naver_news"
+              and by3["leading_themes"]["observed_at"] == "2026-12-26T10:25:00+09:00"
+              and by3["hedge_themes"]["value"] == ["방산", "인버스"]
+              and by3["hedge_themes"]["source"] == "naver"
+              and by3["leader_strength"]["value"] == {"limit_up": 3}
+              and by3["intraday_volatility"]["value"] == 0
+              and by3["intraday_volatility"]["value"] is not None
+              and mt3.get("tag_missing") == []
+              and mt3.get("data_source") == "watchlist.json", str(mt3)[:260])
+        # 4) PR #58 계약 — 빈 목록 [] 은 '조회했으나 없음'(확인), None 은 '미확인'
+        doc["market_facts"] = {"leading_themes": [], "hedge_themes": None}
+        with open(wl_path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False, indent=2)
+        st4, s4, _ = get("/api/state?mode=dry")
+        mt4 = s4.get("market_tags") or {}
+        by4 = {it.get("key"): it for it in (mt4.get("items") or [])}
+        check("PR #58 계약 유지 — 빈 목록 [] 은 status ok(값 []) · None 은 status missing('미확인')",
+              st4 == 200 and by4["leading_themes"]["value"] == []
+              and by4["leading_themes"]["status"] == "ok" and by4["leading_themes"]["display"] == "확인"
+              and by4["hedge_themes"]["value"] is None and by4["hedge_themes"]["status"] == "missing"
+              and by4["hedge_themes"]["display"] == "미확인", str(mt4)[:220])
+    finally:
+        if os.path.exists(cache):
+            os.remove(cache)
+        with open(wl_path, "w", encoding="utf-8") as f:
+            f.write(orig_wl)
+
+
 def post_raw(path, body, headers=None, ctype="application/x-www-form-urlencoded"):
     """폼(POST) 제출용 — 응답 본문은 텍스트로 돌려준다."""
     hdrs = {"Content-Type": ctype}
@@ -2181,6 +2281,7 @@ def main():
         t17_전략편집2단계()
         t18_전략편집3단계()
         t19_다운로드로그_테마()
+        t20_시황태그(run)
         t16_staff_access(run)
         t17_pr40_perf_ws_confirm(run)
     finally:
