@@ -223,6 +223,114 @@ def unit_rule_engine():
           and all(x["buy"][0]["text"].startswith("[일봉]") and x["buy"][0]["ok"] for x in sim_5m["bars"])
           and sim_5m["stats"]["trades"] >= 1, f"trades={sim_5m['stats']['trades']}")
     check("카탈로그는 화면용(평가함수 비노출)", all("eval" not in c for c in cat) and all("params" in c for c in cat))
+    # ---- 전일 일봉 종가(daily_prev_close) — 분봉 prev_close 오작동 방지 (#2017·#2020)
+    print("\n[U10] 전일 일봉 종가(daily_prev_close) — 분봉에서는 직전 분봉이 아니라 날짜 경계 이전 거래일 종가")
+    _spec_pvr = rule_engine.CATALOG_BY_KEY["price_vs_ref"]
+    _opts_pvr = dict(_spec_pvr["params"][0]["options"])
+    check("카탈로그 price_vs_ref — '전일 일봉 종가'(daily_prev_close) 선택지 · ITEM_OPTIONS · REF_LABEL",
+          _opts_pvr.get("daily_prev_close") == "전일 일봉 종가"
+          and ["daily_prev_close", "전일 일봉 종가"] in rule_engine.ITEM_OPTIONS
+          and rule_engine.REF_LABEL.get("daily_prev_close") == "전일 일봉 종가",
+          str(_opts_pvr.get("daily_prev_close")))
+    # ① 일봉 -1% 정상 판정 (기존 prev_close 호환 + daily_prev_close)
+    _dbars = [
+        {"d": "20261223", "o": 9900, "h": 10100, "l": 9850, "c": 10000, "v": 1000},
+        {"d": "20261224", "o": 10000, "h": 10200, "l": 9950, "c": 10100, "v": 1000},
+        {"d": "20261227", "o": 10100, "h": 10100, "l": 9990, "c": 9998, "v": 1000},
+    ]
+    _sd = rule_engine.Series(_dbars, tf="1d")
+    _ok_a, _txt_a = _spec_pvr["eval"](_sd, {"ref": "prev_close", "op": "<=", "value": -1.0}, 2, None)
+    _ok_b, _txt_b = _spec_pvr["eval"](_sd, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 2, None)
+    check("① 일봉 -1%: prev_close(기존 호환)·daily_prev_close 모두 전일 종가 10,100원 대비 -1.01% 이하 참",
+          _ok_a and _ok_b and "10,100" in _txt_a and "전일 일봉 종가 10,100" in _txt_b, f"{_txt_a} / {_txt_b}")
+    # ② 분봉 — 직전 분봉(-1.49%)이 아니라 전일 일봉 종가 기준
+    _minbars = [
+        {"d": "202612240900", "o": 10000, "h": 10000, "l": 9950, "c": 9980, "v": 500},
+        {"d": "202612241530", "o": 9980, "h": 10000, "l": 9970, "c": 10000, "v": 500},   # 전일 마지막 봉 종가 = 10,000
+        {"d": "202612270900", "o": 10100, "h": 10150, "l": 10050, "c": 10100, "v": 500},
+        {"d": "202612270905", "o": 10100, "h": 10100, "l": 9940, "c": 9950, "v": 500},   # 직전 분봉 10,100 대비 -1.49% / 전일 10,000 대비 -0.50%
+        {"d": "202612270910", "o": 9950, "h": 9960, "l": 9850, "c": 9899, "v": 500},     # 전일 10,000 대비 -1.01%
+    ]
+    _sm = rule_engine.Series(_minbars, tf="5m")
+    _ok_mid, _txt_mid = _spec_pvr["eval"](_sm, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 3, None)
+    _ok_mid_old, _txt_mid_old = _spec_pvr["eval"](_sm, {"ref": "prev_close", "op": "<=", "value": -1.0}, 3, None)
+    _ok_last, _txt_last = _spec_pvr["eval"](_sm, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 4, None)
+    _ok_last_old, _txt_last_old = _spec_pvr["eval"](_sm, {"ref": "prev_close", "op": "<=", "value": -1.0}, 4, None)
+    check("② 분봉: 09:05(-0.50%)는 직전 분봉 -1.49%가 아니라 전일 일봉 종가 10,000원 기준이라 거짓 · 09:10(-1.01%) 참 (prev_close도 동일)",
+          (not _ok_mid) and (not _ok_mid_old) and _ok_last and _ok_last_old
+          and "전일 일봉 종가 10,000" in _txt_mid and "전일 일봉 종가 10,000" in _txt_last
+          and "-0.50%" in _txt_mid and "-1.01%" in _txt_last,
+          f"mid={_txt_mid} / last={_txt_last}")
+    _cmp_item = rule_engine._item_value("prev_close", _sm, 3, None, 20)
+    _cmp_dpc = rule_engine._item_value("daily_prev_close", _sm, 4, None, 20)
+    check("②-보강: compare_items·EZTP 의 prev_close 도 분봉에서 전일 일봉 종가 기준(+ 라벨 '전일 일봉 종가')",
+          _cmp_item[0] == 10000 and str(_cmp_item[1]).startswith("전일 일봉 종가")
+          and _cmp_dpc[0] == 10000 and rule_engine._eztp_item_value({"item": "prev_close"}, _sm, 3, None)[0] == 10000
+          and rule_engine._eztp_item_value({"item": "daily_prev_close"}, _sm, 4, None)[0] == 10000,
+          str(_cmp_item))
+    # ③ 분봉에 전일 데이터가 없으면 안전 폴백 False + 문구, 명시 전달값이 있으면 사용
+    _only_today = [dict(b) for b in _minbars if b["d"].startswith("20261227")]
+    _st = rule_engine.Series(_only_today, tf="5m")
+    _ok_no, _txt_no = _spec_pvr["eval"](_st, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 1, None)
+    _ok_no2, _txt_no2 = _spec_pvr["eval"](_st, {"ref": "prev_close", "op": "<=", "value": -1.0}, 1, None)
+    _ok_cmp, _txt_cmp = rule_engine._ev_compare_items(
+        _st, {"left": "close", "op": "<=", "right": "daily_prev_close", "mult": 1, "period": 20}, 1, None)
+    check("③ 전일 일봉 자료 없음: 분봉 daily_prev_close·prev_close·compare_items 모두 거짓 + '전일 일봉 종가 없음' (직전 분봉 -1.49%로 오작동 안 함)",
+          (not _ok_no) and (not _ok_no2) and "전일 일봉 종가 없음" in _txt_no and "전일 일봉 종가 없음" in _txt_no2
+          and (not _ok_cmp) and "전일 일봉 종가 없음" in _txt_cmp,
+          f"{_txt_no} / {_txt_no2} / {_txt_cmp}")
+    _ok_exp, _txt_exp = _spec_pvr["eval"](rule_engine.Series(_only_today, extra={"daily_prev_close": 10000}, tf="5m"),
+                                           {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 2, None)
+    _ok_exp_mid, _txt_exp_mid = _spec_pvr["eval"](rule_engine.Series(_only_today, extra={"daily_prev_close": 10000}, tf="5m"),
+                                                    {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 1, None)
+    _ok_pos, _txt_pos = _spec_pvr["eval"](_st, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 2,
+                                           {"daily_prev_close": 10000})
+    check("③-보강: 명시 전달값(extra/pos daily_prev_close=10,000)이 있으면 폴백 대신 그 값으로 판정 (09:10 -1.01% 참 · 09:05 -0.50% 거짓)",
+          _ok_exp and (not _ok_exp_mid) and _ok_pos and "-1.01%" in _txt_exp and "-0.50%" in _txt_exp_mid,
+          f"{_txt_exp} / {_txt_exp_mid} / {_txt_pos}")
+    _base_daily = [
+        {"d": "20261224", "o": 9900, "h": 10050, "l": 9850, "c": 10000, "v": 1000},
+        {"d": "20261227", "o": 10100, "h": 10150, "l": 9890, "c": 9899, "v": 1200},
+    ]
+    _bd = rule_engine.Series(_base_daily, tf="1d")
+    _ctx = rule_engine.MtfContext(_bd, {"1d": _base_daily, "1m": [
+        {"d": b["d"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"], "v": b["v"]} for b in _only_today]}, "1d")
+    _s1, _j1, _why1 = _ctx.resolve("1m", 1)
+    _ok_ctx, _txt_ctx = (_spec_pvr["eval"](_s1, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, _j1, None)
+                         if _s1 is not None else (False, _why1))
+    _ok_base, _txt_base = _spec_pvr["eval"](_bd, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 1, None)
+    check("③-보강2: MtfContext — 일봉 기준 + 당일 분봉만 있어도 분봉 조건이 전일 일봉 종가(10,000)로 평가(09:10 -1.01% 참) · 기준 일봉도 전일 종가 기준",
+          _ok_ctx and "전일 일봉 종가 10,000" in _txt_ctx and "-1.01%" in _txt_ctx and _ok_base,
+          f"{_txt_ctx} / {_txt_base}")
+    # ④ 날짜가 바뀌면 전일 일봉 종가가 이전 거래일 종가로 갱신
+    _three_days = [
+        {"d": "202612231530", "o": 9700, "h": 9800, "l": 9700, "c": 9800, "v": 100},   # 23일 종가 = 9,800
+        {"d": "202612240900", "o": 9900, "h": 10000, "l": 9900, "c": 9950, "v": 100},
+        {"d": "202612241530", "o": 9950, "h": 10000, "l": 9950, "c": 10000, "v": 100},  # 24일 종가 = 10,000
+        {"d": "202612270900", "o": 10000, "h": 11000, "l": 10000, "c": 10900, "v": 100},
+        {"d": "202612271530", "o": 10900, "h": 11000, "l": 10900, "c": 11000, "v": 100},  # 27일 종가 = 11,000
+        {"d": "202612280900", "o": 11000, "h": 11000, "l": 10800, "c": 10880, "v": 100},  # 28일 10,880 = 11,000 대비 -1.09%
+    ]
+    _sd3 = rule_engine.Series(_three_days, tf="5m")
+    _v23, _v24, _v27, _v28 = (_sd3.daily_prev_close_at(0), _sd3.daily_prev_close_at(2),
+                                _sd3.daily_prev_close_at(4), _sd3.daily_prev_close_at(5))
+    _ok28, _txt28 = _spec_pvr["eval"](_sd3, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 5, None)
+    check("④ 날짜 경계 갱신: 23일 봉=없음(안전 폴백) · 24일 봉=23일 종가 9,800 · 27일 봉=24일 종가 10,000 · 28일 봉=27일 종가 11,000 (10,880 → -1.09% 참)",
+          _v23 is None and _v24 == 9800 and _v27 == 10000 and _v28 == 11000 and _ok28
+          and "전일 일봉 종가 11,000" in _txt28 and "-1.09%" in _txt28,
+          f"v23={_v23} v24={_v24} v27={_v27} v28={_v28} / {_txt28}")
+    _sd_d = rule_engine.Series([
+        {"d": "20261224", "o": 1, "h": 1, "l": 1, "c": 10000, "v": 1},
+        {"d": "20261227", "o": 1, "h": 1, "l": 1, "c": 11000, "v": 1},
+        {"d": "20261228", "o": 1, "h": 1, "l": 1, "c": 10880, "v": 1},
+    ], tf="1d")
+    _sw = rule_engine.Series([{"d": "20261221", "o": 1, "h": 1, "l": 1, "c": 10000, "v": 1},
+                              {"d": "20261228", "o": 1, "h": 1, "l": 1, "c": 10900, "v": 1}], tf="1w")
+    _ok_w, _txt_w = _spec_pvr["eval"](_sw, {"ref": "daily_prev_close", "op": "<=", "value": -1.0}, 1, None)
+    check("④-보강: 일봉 daily_prev_close 도 이전 거래일 종가(11,000) · 주봉은 '전일 일봉 종가 없음'으로 안전 폴백",
+          _sd_d.daily_prev_close_at(1) == 10000 and _sd_d.daily_prev_close_at(2) == 11000
+          and (not _ok_w) and "전일 일봉 종가 없음" in _txt_w,
+          f"daily={_sd_d.daily_prev_close_at(1)},{_sd_d.daily_prev_close_at(2)} / {_txt_w}")
     # 내 평단가 대비 현재가(%) — 물타기·평단 이탈 청산 조건
     s_t = rule_engine.Series(_synth_bars())
     spec_avg = [c for c in rule_engine.CATALOG if c["key"] == "my_avg_gap_pct"][0]
