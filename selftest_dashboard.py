@@ -1635,6 +1635,12 @@ def t20_시황태그(run):
           and "4슬롯 전략식과 별도 영역" in html and "renderMarketTags(s);" in html
           and "function renderMarketTags(s)" in html and "function marketTagValueText(v)" in html
           and ".mkt-tag.missing" in html and "미확인" in html, "")
+    check("#1449 화면 — 관측 시각 짧은 표기 함수(marketTagObservedShort) · '공통 시장 사실' 표기(공통 사실(market_facts) 문구 제거)",
+          "function marketTagObservedShort(v)" in html
+          and "marketTagObservedShort(mt.observed_at)" in html
+          and "marketTagObservedShort(it.observed_at)" in html
+          and "공통 시장 사실" in html and "공통 사실(market_facts)" not in html
+          and "공통 사실 출처" not in html, "")
     cache = os.path.join(run, "_dashboard", "market_facts.json")
     wl_path = os.path.join(run, "watchlist.json")
     with open(wl_path, encoding="utf-8") as f:
