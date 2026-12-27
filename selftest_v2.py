@@ -33,6 +33,7 @@ sys.path.insert(0, HERE)
 
 import rule_engine
 import ws_client
+import kis_quant
 import data_collector
 import analysis_report
 import web_dashboard as wd
@@ -2463,11 +2464,252 @@ def unit_four_slot_engine():
         shutil.rmtree(base, ignore_errors=True)
 
 
+def _tick47(code="005930", cttr="125.50", shnu="55.5", vi_stnd="9000", market="J", hour="0"):
+    """공식 47컬럼(H0STCNT0/H0UNCNT0) 체결가 필드 1레코드."""
+    f = [""] * 47
+    f[0], f[1], f[2], f[3], f[4], f[5] = code, "093015", "10480", "2", "120", "1.16"
+    f[6], f[7], f[8], f[9], f[10], f[11] = "10450", "10400", "10500", "10350", "10490", "10470"
+    f[12], f[13], f[14] = "1000", "500000", "5200000000"
+    f[15], f[16], f[17] = "10", "11", "12"
+    f[18], f[19], f[20], f[21], f[22] = cttr, "13", "14", "1", shnu
+    for j in range(23, 33):
+        f[j] = "0"
+    f[33], f[34], f[35] = "20261227", "0", "N"
+    f[36], f[37], f[38], f[39], f[40], f[41], f[42] = "100", "200", "3000", "4000", "1.5", "0", "0"
+    f[43], f[44], f[45], f[46] = hour, "0", vi_stnd, market
+    return f
+
+
+def unit_kis_quant():
+    print("\n[U11] KIS 정량 3종 — 체결강도(CTTR) · VI 발동 · 호가 잔량비 파서/조건 (#2059)")
+    # ---------- ① WS CTTR 정상 파싱 · 누락/짧은 레코드 안전 처리
+    f47 = _tick47()
+    p = ws_client.parse_kis_message("0|H0STCNT0|001|" + "^".join(f47))
+    t = (p.get("ticks") or [{}])[0]
+    check("① WS 체결 H0STCNT0 47컬럼 — 18번 CTTR(125.5)·22번 SHNU_RATE(55.5)·45번 VI_STND_PRC(9000)·46번 MARKET_CLS_CODE(J) 실값 추출",
+          p["kind"] == "tick" and t.get("cttr") == 125.5 and t.get("shnu_rate") == 55.5
+          and t.get("vi_stnd_prc") == 9000.0 and t.get("market_cls_code") == "J"
+          and t.get("hour_cls_code") == "0" and t.get("bsop_date") == "20261227"
+          and t.get("price") == 10480.0 and t.get("volume") == 1000.0,
+          str({k: t.get(k) for k in ("cttr", "shnu_rate", "vi_stnd_prc", "market_cls_code")}))
+    p_uni = ws_client.parse_kis_message("0|H0UNCNT0|001|" + "^".join(_tick47(cttr="98.7")))
+    p_nxt = ws_client.parse_kis_message("0|H0NXCNT0|001|" + "^".join(_tick47(cttr="101.2")))
+    check("① 체결 3종 TR(H0STCNT0·H0UNCNT0·H0NXCNT0) 모두 tick 파싱 · CTTR 추출(H0UNCNT0 98.7 · H0NXCNT0 101.2)",
+          p_uni["kind"] == "tick" and p_uni["ticks"][0]["cttr"] == 98.7
+          and p_nxt["kind"] == "tick" and p_nxt["ticks"][0]["cttr"] == 101.2
+          and p_nxt["ticks"][0]["tr_id"] == "H0NXCNT0",
+          f"{p_uni.get('ticks', [{}])[0].get('cttr')} / {p_nxt.get('ticks', [{}])[0].get('cttr')}")
+    p_multi = ws_client.parse_kis_message("0|H0STCNT0|002|" + "^".join(f47 + _tick47(code="000660", cttr="77.7")))
+    check("① 다중 레코드(47컬럼 × 2) 분할 — 두 종목 CTTR 각각 125.5 · 77.7 (필드 밀림 없음)",
+          len(p_multi["ticks"]) == 2 and p_multi["ticks"][0]["cttr"] == 125.5
+          and p_multi["ticks"][1]["code"] == "000660" and p_multi["ticks"][1]["cttr"] == 77.7,
+          str([(x["code"], x["cttr"]) for x in p_multi["ticks"]]))
+    f46 = _tick47()[:46]
+    p_leg = ws_client.parse_kis_message("0|H0STCNT0|002|" + "^".join(f46 + f46))
+    check("① 구형 46컬럼 페이로드 호환 — 다중 레코드 46씩 분할 · CTTR 125.5 유지 · MARKET_CLS_CODE 빈 값",
+          len(p_leg["ticks"]) == 2 and all(x["cttr"] == 125.5 and x["market_cls_code"] == "" for x in p_leg["ticks"]),
+          str([(x["cttr"], x["market_cls_code"]) for x in p_leg["ticks"]]))
+    p_short = ws_client.parse_kis_message("0|H0STCNT0|001|" + "^".join(f47[:20]))
+    p_empty = ws_client.parse_kis_message("0|H0STCNT0|001|" + "^".join(_tick47(cttr="", shnu="", vi_stnd="")))
+    p_62 = ws_client.parse_kis_message("0|H0NXCNT0|001|" + "^".join(f47 + ["99999"] * 15))
+    check("① 짧은 레코드(20필드)·빈 CTTR·47/46 외 길이(62필드) 안전 처리 — 예외 없이 CTTR=None(추정치로 채우지 않음)",
+          p_short["kind"] == "tick" and p_short["ticks"][0]["cttr"] is None
+          and p_empty["ticks"][0]["cttr"] is None and p_empty["ticks"][0]["vi_stnd_prc"] is None
+          and p_62["ticks"][0]["cttr"] is None and p_62["ticks"][0]["price"] == 10480.0,
+          f"short={p_short['ticks'][0]['cttr']} empty={p_empty['ticks'][0]['cttr']} 62={p_62['ticks'][0]['cttr']}")
+    check("① 너무 짧은 레코드(14필드)는 None (기존 동작 유지)",
+          ws_client._parse_domestic_tick(f47[:14]) is None and ws_client._parse_domestic_tick([]) is None)
+    qt = kis_quant.quant_from_tick(dict(t, tr_id="H0STCNT0"))
+    check("① quant_from_tick — cttr 실값·출처(kis_ws:H0STCNT0) · vi_stnd_prc 는 참고값(vi_active 미생성)",
+          qt.get("cttr") == 125.5 and qt.get("cttr_source") == "kis_ws:H0STCNT0"
+          and qt.get("vi_stnd_prc") == 9000.0 and "vi_active" not in qt,
+          str(qt))
+
+    # ---------- ② VI 발동 · 해제 · 미수신 폴백
+    check("② parse_vi_cls_code — Y/1=발동 · N/0=해제 · 빈값/모름=None",
+          kis_quant.parse_vi_cls_code("Y") is True and kis_quant.parse_vi_cls_code("N") is False
+          and kis_quant.parse_vi_cls_code("1") is True and kis_quant.parse_vi_cls_code("0") is False
+          and kis_quant.parse_vi_cls_code("") is None and kis_quant.parse_vi_cls_code("X") is None)
+    vi_out = [{"hts_kor_isnm": "삼성전자", "mksc_shrn_iscd": "005930", "vi_cls_code": "Y",
+               "vi_kind_code": "1", "vi_prc": "10500", "vi_stnd_prc": "9000", "vi_count": "1",
+               "cntg_vi_hour": "093015", "vi_cncl_hour": "", "bsop_date": "20261227"},
+              {"hts_kor_isnm": "SK하이닉스", "mksc_shrn_iscd": "000660", "vi_cls_code": "N",
+               "vi_cncl_hour": "091200", "bsop_date": "20261227"}]
+    vi_parsed = kis_quant.parse_vi_status_output(vi_out)
+    check("② FHPST01390000 파서 — 발동(Y/active) · 해제(N/inactive) · 종목코드 by_code · 발동·해제 시각",
+          vi_parsed["by_code"]["005930"]["vi_active"] is True
+          and vi_parsed["by_code"]["000660"]["vi_active"] is False
+          and vi_parsed["by_code"]["005930"]["cntg_vi_hour"] == "093015"
+          and vi_parsed["by_code"]["000660"]["vi_cncl_hour"] == "091200"
+          and vi_parsed["by_code"]["005930"]["vi_count"] == 1,
+          str(vi_parsed["by_code"].get("005930"))[:160])
+    vi_empty = kis_quant.parse_vi_status_output({})
+    price_vi = kis_quant.parse_vi_from_price_output({"output": {"vi_cls_code": "Y"}})
+    check("② VI 응답 없음 → rows 0 · 시세 응답 vi_cls_code → vi_active",
+          vi_empty["rows"] == [] and vi_empty["by_code"] == {}
+          and price_vi["vi_active"] is True and price_vi["vi_cls_code"] == "Y")
+    mk11 = ["005930", "N", "", "1", "2", "", "", "55", "Y", "N", "J"]
+    mk10 = ["N", "", "1", "2", "", "", "55", "N", "N", "J"]
+    pmk = ws_client.parse_kis_message("0|H0STMKO0|001|" + "^".join(mk11))
+    pmk_tot = ws_client.parse_kis_message("0|H0UNMKO0|001|" + "^".join(mk10))
+    pmk_short = ws_client.parse_kis_message("0|H0STMKO0|001|" + "^".join(mk11[:5]))
+    check("② 장운영정보 WS H0STMKO0(11컬럼)·H0UNMKO0(10컬럼) 파싱 — VI_CLS_CODE Y=발동/N=해제 · 짧은 레코드는 states 0",
+          pmk["kind"] == "market" and pmk["states"][0]["code"] == "005930"
+          and pmk["states"][0]["vi_active"] is True and pmk["states"][0]["ovtm_vi_active"] is False
+          and pmk_tot["kind"] == "market" and len(pmk_tot["states"]) == 1
+          and pmk_tot["states"][0]["vi_active"] is False and pmk_tot["states"][0]["code"] == ""
+          and pmk_short["kind"] == "market" and pmk_short["states"] == [],
+          str(pmk.get("states"))[:160])
+    vb = [{"d": "20261225", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+          {"d": "20261226", "o": 100, "h": 102, "l": 99, "c": 101, "v": 10},
+          {"d": "20261227", "o": 101, "h": 103, "l": 100, "c": 102, "v": 10}]
+    _vi_row = lambda params: rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "vi_active", "params": params}], s_vi, 2)["items"][0]
+    s_vi = rule_engine.Series(vb, extra={"quant": {"vi_cls_code": "Y"}})
+    r_on = _vi_row({"state": "active"})
+    r_off = _vi_row({"state": "inactive"})
+    s_vi_n = rule_engine.Series(vb, extra={"quant": {"vi_cls_code": "N"}})
+    _vi_row = lambda params: rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "vi_active", "params": params}], s_vi_n, 2)["items"][0]
+    r_n_on = _vi_row({"state": "active"})
+    r_n_off = _vi_row({"state": "inactive"})
+    s_vi0 = rule_engine.Series(vb)
+    r_none = rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}}], s_vi0, 2)["items"][0]
+    s_vi_tick = rule_engine.Series(vb, extra={"quant": kis_quant.quant_from_tick(dict(t, tr_id="H0STCNT0"))})
+    r_tick_only = rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}}], s_vi_tick, 2)["items"][0]
+    check("② VI 조건 평가 — 발동(Y) active 참/inactive 거짓 · 해제(N) 반대 · 미수신 False+'VI 데이터 없음' · VI_STND_PRC 만으로는 발동 아님",
+          r_on["ok"] is True and r_off["ok"] is False and "발동" in r_on["text"]
+          and r_n_off["ok"] is True and r_n_on["ok"] is False
+          and r_none["ok"] is False and "VI 데이터 없음" in r_none["text"]
+          and r_tick_only["ok"] is False and "VI 데이터 없음" in r_tick_only["text"],
+          f"{r_on['text']} / {r_n_off['text']} / {r_none['text']}")
+
+    # ---------- ③ 호가 잔량비 계산 · 매도잔량 0 · 가짜 호가 제외 · 미수신 폴백
+    ratio_ok, ratio_txt = kis_quant.compute_bid_ask_ratio(650, 550)
+    ratio_zero, zero_txt = kis_quant.compute_bid_ask_ratio(650, 0)
+    ratio_none, none_txt = kis_quant.compute_bid_ask_ratio(None, 550)
+    check("③ 호가 잔량비 = 매수총잔량 ÷ 매도총잔량 (650÷550=1.1818) · 매도잔량 0 → None+사유 · 빈값 → None",
+          abs(ratio_ok - 650 / 550) < 1e-4 and "매도 호가 잔량 0" in zero_txt and ratio_zero is None
+          and ratio_none is None and "호가 데이터 없음" in none_txt,
+          f"{ratio_ok} / {zero_txt} / {none_txt}")
+    ob_real = {"source": "kis", "total_bid": 650, "total_ask": 550, "asks": [], "bids": []}
+    ob_gen = {"source": "generated", "source_label": "현재가 기준 생성 호가",
+              "note": "실제 호가가 아닌 참고용 생성 호가입니다", "total_bid": 650, "total_ask": 550,
+              "asks": [{"level": 1, "price": 1, "qty": 550}], "bids": [{"level": 1, "price": 1, "qty": 650}]}
+    pr_real = kis_quant.parse_orderbook_ratio(ob_real)
+    pr_gen = kis_quant.parse_orderbook_ratio(ob_gen)
+    pr_unk = kis_quant.parse_orderbook_ratio({"total_bid": 650, "total_ask": 550})
+    check("③ 실호가(kis)만 잔량비 계산 · 생성 호가(source=generated/참고용) 제외 · 출처 불명 제외",
+          pr_real["ok"] is True and abs(pr_real["ratio"] - 650 / 550) < 1e-4 and pr_real["real"] is True
+          and pr_gen["ok"] is False and pr_gen["ratio"] is None and "실호가 아님" in pr_gen["reason"]
+          and pr_unk["ok"] is False and "출처 불명" in pr_unk["reason"],
+          f"{pr_real['ratio']} / {pr_gen['reason']} / {pr_unk['reason']}")
+    ob_fields = ["005930", "093015", "0"]
+    ob_fields += [str(10500 + i) for i in range(10)]
+    ob_fields += [str(10490 - i) for i in range(10)]
+    ob_fields += [str(10 + i) for i in range(10)]
+    ob_fields += [str(20 + i) for i in range(10)]
+    ob_fields += ["550", "650", "5", "7"]
+    ob_fields += ["0"] * (59 - len(ob_fields))
+    p_ob = ws_client.parse_kis_message("0|H0STASP0|001|" + "^".join(ob_fields))
+    bk = p_ob["books"][0]
+    check("③ WS H0STASP0 파서에 bid_ask_ratio(650÷550) · 출처 kis_ws:H0STASP0 포함",
+          abs(bk.get("bid_ask_ratio", 0) - 650 / 550) < 1e-4
+          and bk.get("bid_ask_ratio_source") == "kis_ws:H0STASP0" and bk.get("bid_ask_ratio_reason") == "",
+          str({k: bk.get(k) for k in ("bid_ask_ratio", "bid_ask_ratio_source")}))
+    q_ob = kis_quant.quant_from_orderbook(ob_real)
+    s_ob = rule_engine.Series(vb, extra={"quant": q_ob})
+    r_ob = rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.1}}], s_ob, 2)["items"][0]
+    s_ob_gen = rule_engine.Series(vb, extra={"orderbook": ob_gen})
+    r_ob_gen = rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.1}}], s_ob_gen, 2)["items"][0]
+    s_ob_ws = rule_engine.Series(vb, extra={"orderbook": bk})
+    r_ob_ws = rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.1}}], s_ob_ws, 2)["items"][0]
+    s_ob0 = rule_engine.Series(vb)
+    r_ob_none = rule_engine.eval_rows(
+        [{"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.1}}], s_ob0, 2)["items"][0]
+    check("③ 호가 잔량비 조건 — 실호가 1.18≥1.1 참 · WS 실호가 참 · 생성 호가 거짓+'실호가 아님' · 미수신 거짓+'호가 데이터 없음'",
+          r_ob["ok"] is True and "1.18배" in r_ob["text"] and "매수 650주" in r_ob["text"]
+          and r_ob_ws["ok"] is True
+          and r_ob_gen["ok"] is False and "실호가 아님" in r_ob_gen["text"]
+          and r_ob_none["ok"] is False and "호가 데이터 없음" in r_ob_none["text"],
+          f"{r_ob['text']} / {r_ob_gen['text']} / {r_ob_none['text']}")
+
+    # ---------- ④ 조건 평가기 3종 (카탈로그·ITEM_OPTIONS·정규화·평가)
+    need_keys = {"cttr": "체결강도 (KIS CTTR)", "vi_active": "VI 발동 여부 (변동성완화장치)",
+                 "orderbook_bid_ask_ratio": "호가 잔량비 (매수÷매도)"}
+    cat_keys = {c["key"]: c for c in rule_engine.CATALOG}
+    item_map = dict(rule_engine.ITEM_OPTIONS)
+    check("④ 카탈로그 3종(cttr·vi_active·orderbook_bid_ask_ratio) + ITEM_OPTIONS 3종 등록",
+          all(k in cat_keys and cat_keys[k]["label"] == lab for k, lab in need_keys.items())
+          and item_map.get("cttr") == "체결강도(CTTR)" and item_map.get("vi_active") == "VI 발동(발동=1)"
+          and item_map.get("orderbook_bid_ask_ratio") == "호가 잔량비(매수/매도)",
+          str([k for k in need_keys if k in cat_keys]))
+    nr = rule_engine.normalize_rules({"buy": {"rows": [
+        {"key": "cttr", "params": {"op": ">=", "value": 120}},
+        {"key": "vi_active", "join": "AND", "params": {"state": "inactive"}},
+        {"key": "orderbook_bid_ask_ratio", "join": "OR", "params": {"op": ">=", "value": 1.5}},
+    ]}, "sell": {"rows": []}})
+    check("④ normalize_rules — 3종 조건 정규화(기본값·op·state 보정)",
+          len(nr["buy"]["rows"]) == 3 and nr["buy"]["rows"][0]["params"] == {"op": ">=", "value": 120.0}
+          and nr["buy"]["rows"][1]["params"] == {"state": "inactive"}
+          and nr["buy"]["rows"][2]["params"] == {"op": ">=", "value": 1.5}, str(nr["buy"]["rows"]))
+    q_all = {"cttr": 125.5, "cttr_source": "kis_ws:H0STCNT0", "vi_cls_code": "Y",
+             "orderbook_bid_ask_ratio": 1.18, "orderbook_total_bid": 650, "orderbook_total_ask": 550,
+             "orderbook_source": "kis_ws:H0STASP0"}
+    s_q = rule_engine.Series(vb, extra={"quant": q_all})
+    res_q = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], s_q, 2)
+    res_q_no = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": "<=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "inactive"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.5}},
+    ], s_q, 2)
+    check("④ 평가기 3종 — 실값 주입 시 각각 참(CTTR 125.5≥100 · VI 발동 · 잔량비 1.18≥1) / 반대 조건은 거짓",
+          res_q["ok"] is True and all(x["ok"] for x in res_q["items"])
+          and res_q_no["ok"] is False and all(not x["ok"] for x in res_q_no["items"]),
+          str([(x["key"], x["ok"], x["text"]) for x in res_q["items"]]))
+    s_est = rule_engine.Series(vb, extra={"cttr": 300.0, "cttr_source": "tape_strength_estimate"})
+    r_est = rule_engine.eval_rows([{"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}}], s_est, 2)["items"][0]
+    check("④ 체결강도 추정치(tape/estimate)는 거부 — 거짓 + '추정치(참고용)는 조건에 쓰지 않음'",
+          r_est["ok"] is False and "추정치" in r_est["text"] and "쓰지 않음" in r_est["text"], r_est["text"])
+    iv_cttr = rule_engine._item_value("cttr", s_q, 2, None, 20)
+    iv_vi = rule_engine._item_value("vi_active", s_q, 2, None, 20)
+    iv_ob = rule_engine._item_value("orderbook_bid_ask_ratio", s_q, 2, None, 20)
+    cmp_cttr = rule_engine.eval_rows([{"on": True, "join": "AND", "key": "compare_items",
+                                      "params": {"left": "cttr", "op": ">=", "right": "close", "mult": 1, "period": 20}}], s_q, 2)["items"][0]
+    check("④ ITEM_OPTIONS 값(_item_value) — cttr 125.5 · vi_active 1.0 · 잔량비 1.18 · compare_items(cttr ≥ close) 참",
+          iv_cttr[0] == 125.5 and iv_vi[0] == 1.0 and abs(iv_ob[0] - 1.18) < 1e-6
+          and cmp_cttr["ok"] is True, f"{iv_cttr} / {iv_vi} / {iv_ob} / {cmp_cttr['text']}")
+    res_missing = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], rule_engine.Series(vb), 2)
+    check("④ 미수신 3종 모두 거짓 + 우리말 사유('체결강도 데이터 없음'·'VI 데이터 없음'·'호가 데이터 없음')",
+          res_missing["ok"] is False
+          and [x["text"] for x in res_missing["items"]] == ["체결강도 데이터 없음", "VI 데이터 없음", "호가 데이터 없음"],
+          str([x["text"] for x in res_missing["items"]]))
+    wd_src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("④ web_dashboard 문장 라벨 3종(ceRowSentence) + SE_ITEMS_FALLBACK 3종 반영",
+          all(x in wd_src for x in ('case "cttr":', 'case "vi_active":', 'case "orderbook_bid_ask_ratio":',
+                                    '["cttr","체결강도(CTTR)"]', '["vi_active","VI 발동(발동=1)"]',
+                                    '["orderbook_bid_ask_ratio","호가 잔량비(매수/매도)"]')))
+
+
 def main():
     print(f"작업 폴더: {WORK}")
     os.makedirs(WORK, exist_ok=True)
     unit_rule_engine()
     unit_ws()
+    unit_kis_quant()
     unit_collector()
     unit_resample_bars()
     unit_bot_mtf()

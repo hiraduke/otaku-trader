@@ -6,7 +6,7 @@
 - 외부 설치 0개: socket / ssl / hashlib / base64 / struct / select 만 사용
 - RFC6455 프레임 인코딩·디코딩 (마스킹, 126/127 확장 길이, 핑/퐁/클로즈, 분할 프레임)
 - 한투 실시간 웹소켓: 모의 ws://ops.koreainvestment.com:31000 / 실전 :21000
-  구독 TR: H0STCNT0 (국내주식 실시간체결가) · H0UNCNT0 (통합 실시간체결가) · H0STASP0 (국내주식 실시간 호가·10단계)
+  구독 TR: H0STCNT0 (국내주식 실시간체결가) · H0UNCNT0 (통합 실시간체결가) · H0NXCNT0 (NXT 실시간체결가) · H0STASP0 (국내주식 실시간 호가·10단계)
   최대 41종목 구독(체결+호가+통보 합산), 체결 틱 수신 → on_tick 콜백 (전략 엔진·분봉 조립·킬스위치/손절/익절 평가 트리거)
   호가(H0STASP0)는 화면에 연 종목 1개만 구독하고 종목이 바뀌면 이전 종목 구독을 해지한다(한도 보호 · 체결 우선).
 - 한투가 암호화(encrypted=Y)로 보내는 체결 데이터는 순수 파이썬 AES-256-CBC 로 복호화한다.
@@ -30,6 +30,8 @@ import urllib.request
 import uuid
 from datetime import datetime
 
+import kis_quant
+
 WS_HOST = "ops.koreainvestment.com"
 WS_PORT_PAPER = 31000
 WS_PORT_REAL = 21000
@@ -37,9 +39,13 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_SUBSCRIBE = 41
 TR_DOMESTIC = "H0STCNT0"       # 국내주식 실시간체결가
 TR_UNIFIED = "H0UNCNT0"        # 통합(KRX+NXT) 실시간체결가
+TR_NXT = "H0NXCNT0"            # 국내주식 실시간체결가(NXT) — #2059
 TR_ORDERBOOK = "H0STASP0"      # #6801 국내주식 실시간 호가(10단계)
-SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED, TR_ORDERBOOK)
-FIELDS_PER_RECORD = 46          # H0STCNT0 / H0UNCNT0 체결가 필드 수
+SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED, TR_NXT, TR_ORDERBOOK)
+# #2059: 공식 H0STCNT0/H0UNCNT0 체결가 컬럼은 47개(0..46, MARKET_CLS_CODE 포함).
+# 기존 코드가 쓰던 46개(0..45) 페이로드도 같은 순서의 앞부분이라 함께 호환한다.
+FIELDS_PER_RECORD = 47
+FIELDS_PER_RECORD_LEGACY = 46   # 구형 46필드(0..45) 호환
 FIELDS_PER_ORDERBOOK_RECORD = 59  # H0STASP0 호가 필드 수 (매도 10·매수 10·잔량 20·총잔량 4 + 시간외)
 
 # #6521: 재연결 지수 백오프(초) — 30초 고정 무한 재시도 대신 5→10→20→40→60(상한)
@@ -694,11 +700,35 @@ def _num(v, default=0.0):
         return default
 
 
+def _opt_num(v):
+    """선택 숫자 — 빈 값·'-'·잘못된 값은 None (0으로 바꾸지 않는다)."""
+    s = str(v).replace(",", "").strip()
+    if s in ("", "-", "None", "null", "N/A"):
+        return None
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_domestic_tick(fields):
-    """H0STCNT0 / H0UNCNT0 체결가 필드(46개) → 표준 틱 dict."""
+    """H0STCNT0 / H0UNCNT0 / H0NXCNT0 체결가 필드(공식 47개·구형 46개 호환) → 표준 틱 dict.
+
+    #2059: 공식 18번 `CTTR`(체결강도)·22번 `SHNU_RATE`(매수비율)·45번 `VI_STND_PRC`
+    (정적VI발동기준가)을 실값 그대로 싣는다. 추정치로 대체하지 않는다.
+    - `cttr`: KIS CTTR 실값(없으면 None). 대시보드 체결창의 자체 계산 strength 와 무관.
+    - `vi_stnd_prc`: 정적 VI 기준가격 — **VI 발동 여부가 아니다**.
+    - 47/46 컬럼 레이아웃일 때만 확장 필드를 읽는다(그 밖의 길이는 앞 15필드만).
+    """
     if len(fields) < 15:
         return None
-    f = list(fields) + [""] * max(0, FIELDS_PER_RECORD - len(fields))
+    n = len(fields)
+    f = list(fields) + [""] * max(0, FIELDS_PER_RECORD - n)
+    ext = n in (FIELDS_PER_RECORD, FIELDS_PER_RECORD_LEGACY)
+
+    def _ext(i):
+        return _opt_num(f[i]) if ext and i < n else None
+
     return {
         "code": str(f[0]).strip().upper(),
         "time": str(f[1]).strip(),                 # HHMMSS
@@ -715,6 +745,13 @@ def _parse_domestic_tick(fields):
         "volume": _num(f[12]),                     # 체결량
         "acc_volume": _num(f[13]),                 # 누적 거래량
         "acc_value": _num(f[14]),                  # 누적 거래대금
+        "cttr": _ext(kis_quant.TICK_CTTR_INDEX),                    # 18 CTTR 체결강도 실값
+        "shnu_rate": _ext(kis_quant.TICK_SHNU_RATE_INDEX),          # 22 SHNU_RATE 매수비율
+        "vi_stnd_prc": _ext(kis_quant.TICK_VI_STND_PRC_INDEX),      # 45 정적VI발동기준가
+        "bsop_date": (str(f[kis_quant.TICK_BSOP_DATE_INDEX]).strip() if ext else ""),
+        "hour_cls_code": (str(f[kis_quant.TICK_HOUR_CLS_INDEX]).strip() if ext else ""),
+        "market_cls_code": (str(f[kis_quant.TICK_MARKET_CLS_INDEX]).strip()
+                            if ext and n == FIELDS_PER_RECORD else ""),
     }
 
 
@@ -750,8 +787,12 @@ def _parse_domestic_orderbook(fields):
         return None
     total_ask = _q(f[43]) or sum(a["qty"] for a in asks)
     total_bid = _q(f[44]) or sum(b["qty"] for b in bids)
+    # #2059: 호가 잔량비(매수총잔량 ÷ 매도총잔량) — 실호가 WS 스냅샷. 매도잔량 0이면 None + 사유
+    ratio, ratio_msg = kis_quant.compute_bid_ask_ratio(total_bid, total_ask)
     return {"code": code, "time": str(f[1]).strip(), "asks": asks, "bids": bids,
-            "total_ask": total_ask, "total_bid": total_bid, "tr_id": TR_ORDERBOOK}
+            "total_ask": total_ask, "total_bid": total_bid, "tr_id": TR_ORDERBOOK,
+            "bid_ask_ratio": ratio, "bid_ask_ratio_source": f"kis_ws:{TR_ORDERBOOK}",
+            "bid_ask_ratio_reason": "" if ratio is not None else ratio_msg}
 
 
 def parse_kis_message(raw, aes=None):
@@ -761,6 +802,7 @@ def parse_kis_message(raw, aes=None):
       {"kind": "control", "data": {...}}                구독 응답/aclk JSON
       {"kind": "tick", "tr_id": "...", "ticks": [...]}  체결가 데이터
       {"kind": "orderbook", "tr_id": "H0STASP0", "books": [...]}  실시간 호가 데이터
+      {"kind": "market", "tr_id": "H0STMKO0", "states": [...]}   장운영정보(VI 발동/해제) 데이터
       {"kind": "other", "raw": "..."}
     aes = (key_bytes, iv_bytes) — encrypted=1 데이터 복호화용.
     """
@@ -778,7 +820,7 @@ def parse_kis_message(raw, aes=None):
     if len(parts) < 4:
         return {"kind": "other", "raw": raw[:200]}
     enc, tr_id, cnt_s, body = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3]
-    if tr_id not in SUPPORTED_TR:
+    if tr_id not in SUPPORTED_TR and tr_id not in kis_quant.MARKET_STATUS_FIELDS:
         return {"kind": "other", "raw": raw[:200]}
     try:
         count = max(1, int(cnt_s))
@@ -795,7 +837,22 @@ def parse_kis_message(raw, aes=None):
             except Exception as e:
                 raise WsProtocolError(f"실시간 데이터 복호화 실패: {type(e).__name__}")
         raw_fields = dec_fields
-    # count 개 레코드 (필드 수 46 기준으로 분할, 맞지 않으면 1레코드로 처리)
+    # #2059: 장운영정보 WS(VI 발동/해제) — 공식 11컬럼(H0STMKO0/H0NXMKO0)·10컬럼(H0UNMKO0)
+    if tr_id in kis_quant.MARKET_STATUS_FIELDS:
+        size = len(kis_quant.MARKET_STATUS_FIELDS[tr_id])
+        mchunks = []
+        if count > 1 and len(raw_fields) >= count * size:
+            for k in range(count):
+                mchunks.append(raw_fields[k * size:(k + 1) * size])
+        else:
+            mchunks.append(raw_fields[:size])
+        states = []
+        for ch in mchunks:
+            st = kis_quant.parse_market_status_fields(ch, tr_id)
+            if st and (st.get("code") or tr_id == "H0UNMKO0"):
+                states.append(st)
+        return {"kind": "market", "tr_id": tr_id, "states": states, "raw_count": count}
+    # count 개 레코드 (공식 47필드 우선, 구형 46필드 호환 — 맞지 않으면 1레코드로 처리)
     chunks = []
     if tr_id == TR_ORDERBOOK:
         # #6801 H0STASP0 실시간 호가 — 59필드씩 분할해 호가 dict 로 만든다
@@ -810,11 +867,22 @@ def parse_kis_message(raw, aes=None):
             if b and b["code"]:
                 books.append(b)
         return {"kind": "orderbook", "tr_id": tr_id, "books": books, "raw_count": count}
-    if count > 1 and len(raw_fields) >= count * FIELDS_PER_RECORD:
+    size = 0
+    if count > 1:
+        for cand in (FIELDS_PER_RECORD, FIELDS_PER_RECORD_LEGACY):
+            if len(raw_fields) == count * cand:
+                size = cand
+                break
+        if not size:
+            for cand in (FIELDS_PER_RECORD, FIELDS_PER_RECORD_LEGACY):
+                if len(raw_fields) >= count * cand:
+                    size = cand
+                    break
+    if size:
         for k in range(count):
-            chunks.append(raw_fields[k * FIELDS_PER_RECORD:(k + 1) * FIELDS_PER_RECORD])
+            chunks.append(raw_fields[k * size:(k + 1) * size])
     else:
-        chunks.append(raw_fields[:FIELDS_PER_RECORD])
+        chunks.append(raw_fields)
     ticks = []
     for ch in chunks:
         t = _parse_domestic_tick(ch)

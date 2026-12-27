@@ -20,6 +20,8 @@ import math
 import re
 from datetime import datetime, timedelta
 
+import kis_quant
+
 # 왕복 비용 (kis_bot.py 와 같은 가정: 매수 0.015% + 매도 0.015% + 세금 0.20%)
 BUY_FEE = 0.00015
 SELL_FEE = 0.00015
@@ -883,6 +885,51 @@ def _ev_pnl_pct(s, p, i, pos):
     return bool(ok), f"평단 {entry:,.0f}원 대비 {('%+.2f' % val) if val is not None else '—'}% {OP_LABEL.get(op, op)} {v:g}%"
 
 
+# ---- KIS 정량 3종(체결강도 CTTR · VI 발동 · 호가 잔량비) — #2059
+# 실값(KIS CTTR·VI_CLS_CODE·실호가)만 사용하고, 미수신·추정치·생성 호가는 False + 우리말 사유.
+def _quant_view(s, pos):
+    """Series.extra(+pos 명시값) → 정규화된 quant 스냅샷 (kis_quant.normalize_quant)."""
+    return kis_quant.normalize_quant(getattr(s, "extra", None), pos)
+
+
+def _ev_cttr(s, p, i, pos):
+    """체결강도(KIS WS CTTR 실값) — op·value 비교. 추정치·미수신은 False."""
+    op, v = p.get("op", ">="), _f(p.get("value"), 100.0)
+    q = _quant_view(s, pos)
+    val = q.get("cttr")
+    if val is None:
+        return False, q.get("cttr_error") or "체결강도 데이터 없음"
+    ok = _cmp(val, op, v)
+    src = q.get("cttr_source") or ""
+    tail = f" ({src})" if src and src != "kis" else ""
+    return bool(ok), f"체결강도(CTTR) {val:.2f} {OP_LABEL.get(op, op)} {v:g}{tail}"
+
+
+def _ev_vi_active(s, p, i, pos):
+    """VI 발동 여부 — vi_cls_code(Y=발동/N=해제). 미수신은 False / 'VI 데이터 없음'."""
+    want = str(p.get("state") or "active")
+    q = _quant_view(s, pos)
+    act = q.get("vi_active")
+    if act is None:
+        return False, q.get("vi_error") or "VI 데이터 없음"
+    ok = bool(act) if want == "active" else (not act)
+    code = q.get("vi_cls_code") or ("Y" if act else "N")
+    return bool(ok), f"VI {'발동' if act else '해제'} 상태 (vi_cls_code={code})"
+
+
+def _ev_orderbook_bid_ask_ratio(s, p, i, pos):
+    """호가 잔량비(매수총잔량 ÷ 매도총잔량) — 실호가만, 생성 호가·0 나누기·미수신은 False."""
+    op, v = p.get("op", ">="), _f(p.get("value"), 1.0)
+    q = _quant_view(s, pos)
+    val = q.get("orderbook_bid_ask_ratio")
+    if val is None:
+        return False, q.get("orderbook_error") or "호가 데이터 없음"
+    ok = _cmp(val, op, v)
+    tb, ta = q.get("orderbook_total_bid"), q.get("orderbook_total_ask")
+    tail = f" (매수 {tb:,.0f}주 ÷ 매도 {ta:,.0f}주)" if (tb is not None and ta is not None) else ""
+    return bool(ok), f"호가 잔량비 {val:.2f}배 {OP_LABEL.get(op, op)} {v:g}배{tail}"
+
+
 # ---- 항목↔항목 비교 (만능 비교) -----------------------------------------
 ITEM_OPTIONS = [
     ["close", "현재가(종가)"], ["open", "시가"], ["high", "고가"], ["low", "저가"],
@@ -894,6 +941,8 @@ ITEM_OPTIONS = [
     ["volume", "당일 거래량"], ["avg_volume", "N일 평균 거래량"],
     ["trade_value", "당일 거래대금"], ["avg_trade_value", "N일 평균 거래대금"],
     ["rsi14", "RSI(14)"], ["env_upper", "엔벨로프 상단"], ["env_lower", "엔벨로프 하단"],
+    ["cttr", "체결강도(CTTR)"], ["vi_active", "VI 발동(발동=1)"],
+    ["orderbook_bid_ask_ratio", "호가 잔량비(매수/매도)"],
 ]
 CMP_OPTIONS = [[">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"],
                ["cross_up", "상향돌파"], ["cross_down", "하향이탈"]]
@@ -974,6 +1023,22 @@ def _item_value(key, s, i, pos, period, params=None):
     if key == "rsi14":
         v = s.rsi(14)[i]
         return (v, f"RSI(14) {v:.1f}") if v is not None else (None, "RSI 데이터 부족")
+    if key in ("cttr", "vi_active", "orderbook_bid_ask_ratio"):
+        q = _quant_view(s, pos)
+        if key == "cttr":
+            v = q.get("cttr")
+            if v is None:
+                return None, q.get("cttr_error") or "체결강도 데이터 없음"
+            return v, f"체결강도(CTTR) {v:.2f}"
+        if key == "vi_active":
+            act = q.get("vi_active")
+            if act is None:
+                return None, q.get("vi_error") or "VI 데이터 없음"
+            return (1.0 if act else 0.0), f"VI {'발동' if act else '해제'}"
+        v = q.get("orderbook_bid_ask_ratio")
+        if v is None:
+            return None, q.get("orderbook_error") or "호가 데이터 없음"
+        return v, f"호가 잔량비 {v:.2f}배"
     if key in ("env_upper", "env_lower"):
         pct = _f((params or {}).get("pct"), 10.0)
         ma = s.ma(n)[i]
@@ -2497,6 +2562,10 @@ CATALOG = [
                                              {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10},
                                              {"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 1, "max": 240}],
      "eval": _ev_avg_trade_value, "lines": []},
+    {"key": "cttr", "label": "체결강도 (KIS CTTR)", "group": "거래량·거래대금",
+     "desc": "KIS 실시간 체결강도(CTTR 18번 컬럼) 실값 — 체결창 자체 추정치와 섞지 않으며, 미수신·추정치면 거짓 + 사유",
+     "params": [_op_param(), {"k": "value", "label": "체결강도", "type": "num", "def": 100.0, "unit": "%", "step": 5}],
+     "eval": _ev_cttr, "lines": []},
     # --- 지표·추세
     {"key": "ma_align", "label": "이평 정배열 (MA)", "group": "지표·추세",
      "desc": "MA(단기) > MA(중기) > MA(장기)", "params": [{"k": "short", "label": "단기", "type": "int", "def": 5, "unit": "봉", "min": 2, "max": 120},
@@ -2585,6 +2654,10 @@ CATALOG = [
      "desc": "코스피/코스닥 지수 추세", "params": [{"k": "mode", "label": "조건", "type": "select", "def": "above_ma20",
                                      "options": [["above_ma20", "지수 > 20일선"], ["up_today", "지수 당일 상승"], ["ma5_above_ma20", "지수 5일선 > 20일선"]]}],
      "eval": _ev_index_trend, "lines": []},
+    {"key": "orderbook_bid_ask_ratio", "label": "호가 잔량비 (매수÷매도)", "group": "수급·지수",
+     "desc": "매수총잔량 ÷ 매도총잔량 — 실호가(KIS REST/WS)만 사용하며 생성 호가(참고용)·매도잔량 0·미수신은 거짓 + 사유",
+     "params": [_op_param(), {"k": "value", "label": "잔량비", "type": "num", "def": 1.0, "unit": "배", "step": 0.1}],
+     "eval": _ev_orderbook_bid_ask_ratio, "lines": []},
     # --- 보유·청산·시간
     {"key": "pnl_pct", "label": "평단 대비 % (익절/손절)", "group": "보유·청산·시간",
      "desc": "보유 중 평단가 대비 현재 수익률", "params": [_op_param(), {"k": "value", "label": "수익률", "type": "num", "def": 7.0, "unit": "%", "step": 0.5}],
@@ -2617,6 +2690,11 @@ CATALOG = [
                  "options": [["yang", "양봉"], ["eum", "음봉"], ["doji", "도지"],
                              ["upper", "윗꼬리 우세"], ["lower", "아래꼬리 우세"]]}],
      "eval": _ev_candle_shape, "lines": []},
+    {"key": "vi_active", "label": "VI 발동 여부 (변동성완화장치)", "group": "가격·등락",
+     "desc": "KIS VI 발동상태(vi_cls_code Y=발동/N=해제) — 데이터 없으면 거짓 + 'VI 데이터 없음', 체결 틱의 VI_STND_PRC(기준가)는 발동 여부가 아님",
+     "params": [{"k": "state", "label": "상태", "type": "select", "def": "active",
+                 "options": [["active", "발동"], ["inactive", "해제"]]}],
+     "eval": _ev_vi_active, "lines": []},
     {"key": "holding", "label": "종목 보유 여부 (보유 중/미보유)", "group": "보유·청산·시간",
      "desc": "지금 이 종목을 보유 중인지 — 신규 진입은 미보유, 추가매수·매도는 보유 중으로 분기",
      "params": [{"k": "state", "label": "상태", "type": "select", "def": "no",
