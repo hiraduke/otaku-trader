@@ -2640,14 +2640,16 @@ def unit_kis_quant():
           f"{r_ob['text']} / {r_ob_gen['text']} / {r_ob_none['text']}")
 
     # ---------- ④ 조건 평가기 3종 (카탈로그·ITEM_OPTIONS·정규화·평가)
-    need_keys = {"cttr": "체결강도 (KIS CTTR)", "vi_active": "VI 발동 여부 (변동성완화장치)",
-                 "orderbook_bid_ask_ratio": "호가 잔량비 (매수÷매도)"}
+    need_keys = {"cttr": "체결강도 (KIS CTTR · 실시간 연결 전)",
+                 "vi_active": "VI 발동 여부 (변동성완화장치 · 실시간 연결 전)",
+                 "orderbook_bid_ask_ratio": "호가 잔량비 (매수÷매도 · 실시간 연결 전)"}
     cat_keys = {c["key"]: c for c in rule_engine.CATALOG}
     item_map = dict(rule_engine.ITEM_OPTIONS)
     check("④ 카탈로그 3종(cttr·vi_active·orderbook_bid_ask_ratio) + ITEM_OPTIONS 3종 등록",
           all(k in cat_keys and cat_keys[k]["label"] == lab for k, lab in need_keys.items())
-          and item_map.get("cttr") == "체결강도(CTTR)" and item_map.get("vi_active") == "VI 발동(발동=1)"
-          and item_map.get("orderbook_bid_ask_ratio") == "호가 잔량비(매수/매도)",
+          and item_map.get("cttr") == "체결강도(CTTR · 실시간 연결 전)"
+          and item_map.get("vi_active") == "VI 발동(발동=1 · 실시간 연결 전)"
+          and item_map.get("orderbook_bid_ask_ratio") == "호가 잔량비(매수/매도 · 실시간 연결 전)",
           str([k for k in need_keys if k in cat_keys]))
     nr = rule_engine.normalize_rules({"buy": {"rows": [
         {"key": "cttr", "params": {"op": ">=", "value": 120}},
@@ -2700,8 +2702,163 @@ def unit_kis_quant():
     wd_src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
     check("④ web_dashboard 문장 라벨 3종(ceRowSentence) + SE_ITEMS_FALLBACK 3종 반영",
           all(x in wd_src for x in ('case "cttr":', 'case "vi_active":', 'case "orderbook_bid_ask_ratio":',
-                                    '["cttr","체결강도(CTTR)"]', '["vi_active","VI 발동(발동=1)"]',
-                                    '["orderbook_bid_ask_ratio","호가 잔량비(매수/매도)"]')))
+                                    '["cttr","체결강도(CTTR · 실시간 연결 전)"]',
+                                    '["vi_active","VI 발동(발동=1 · 실시간 연결 전)"]',
+                                    '["orderbook_bid_ask_ratio","호가 잔량비(매수/매도 · 실시간 연결 전)"]')))
+    check("④ 라벨 3종(카탈로그·ITEM_OPTIONS·SE_ITEMS_FALLBACK·ceRowSentence)에 '(실시간 연결 전)' 문구 포함 — 실행 쪽 미연결 명시",
+          all("실시간 연결 전" in cat_keys[k]["label"] for k in need_keys)
+          and all("실시간 연결 전" in item_map[k] for k in need_keys)
+          and wd_src.count("실시간 연결 전") >= 6
+          and all("실시간 연결 전" in ln for ln in wd_src.splitlines()
+                  if ln.strip().startswith(('case "cttr":', 'case "vi_active":', 'case "orderbook_bid_ask_ratio":'))),
+          f"catalog={[cat_keys[k]['label'] for k in need_keys]} item={[item_map[k] for k in need_keys]}")
+
+    # ---------- ⑤ 수신 시각 신선도(stale) 차단 — #2114·#2117
+    check("⑤ DEFAULT_MAX_AGE_S — 체결강도 30초 · 호가 30초 · VI 60초 (명시 상수) · 만료 사유 3종",
+          kis_quant.DEFAULT_MAX_AGE_S == {"cttr": 30.0, "orderbook": 30.0, "vi": 60.0}
+          and kis_quant.STALE_REASON["cttr"] == "체결강도 데이터 오래됨(만료)"
+          and kis_quant.STALE_REASON["orderbook"] == "호가 데이터 오래됨(만료)"
+          and kis_quant.STALE_REASON["vi"] == "VI 데이터 오래됨(만료)",
+          str(kis_quant.DEFAULT_MAX_AGE_S))
+    check("⑤ normalize_ts — epoch 초 float/int · ISO-8601(+09:00 · Z) · ms · 잘못된 값 None",
+          kis_quant.normalize_ts(1000) == 1000.0 and abs(kis_quant.normalize_ts(1000.5) - 1000.5) < 1e-9
+          and kis_quant.normalize_ts("1970-01-01T09:16:40+09:00") == 1000.0
+          and kis_quant.normalize_ts("1970-01-01T00:16:40Z") == 1000.0
+          and kis_quant.normalize_ts(1795750000.0 * 1000) == 1795750000.0
+          and kis_quant.normalize_ts("") is None and kis_quant.normalize_ts("garbage") is None
+          and kis_quant.normalize_ts(-1) is None and kis_quant.normalize_ts(None) is None,
+          f'{kis_quant.normalize_ts("1970-01-01T09:16:40+09:00")} / {kis_quant.normalize_ts("garbage")}')
+    q_ts = {"cttr": 125.5, "cttr_source": "kis_ws:H0STCNT0", "cttr_observed_at": 1000.0,
+            "vi_cls_code": "Y", "vi_source": "kis_ws:H0STMKO0", "vi_observed_at": 1000.0,
+            "orderbook_bid_ask_ratio": 1.18, "orderbook_total_bid": 650, "orderbook_total_ask": 550,
+            "orderbook_source": "kis_ws:H0STASP0", "orderbook_observed_at": 1000.0}
+    nq_fresh = kis_quant.normalize_quant({"quant": q_ts}, now_ts=1030.0)
+    ev_fresh = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], rule_engine.Series(vb, extra={"quant": q_ts, "now_ts": 1030.0}), 2)
+    check("⑤ 정상 신선도 — 수신 시각 경과 <= max_age_s(체결강도·호가 30초 경계)면 3종 통과",
+          nq_fresh["cttr"] == 125.5 and nq_fresh["vi_active"] is True
+          and abs(nq_fresh["orderbook_bid_ask_ratio"] - 1.18) < 1e-9
+          and not nq_fresh["cttr_stale"] and not nq_fresh["vi_stale"] and not nq_fresh["orderbook_stale"]
+          and ev_fresh["ok"] is True and all(x["ok"] for x in ev_fresh["items"]),
+          str([(x["key"], x["ok"], x["text"]) for x in ev_fresh["items"]]))
+    nq_vi_ok = kis_quant.normalize_quant({"quant": q_ts}, now_ts=1060.0)
+    check("⑤ 60초 경계 — 체결강도·호가는 30초 초과로 만료 · VI는 60초 경계까지 통과",
+          nq_vi_ok["cttr"] is None and nq_vi_ok["orderbook_bid_ask_ratio"] is None
+          and nq_vi_ok["vi_active"] is True and nq_vi_ok["cttr_error"] == "체결강도 데이터 오래됨(만료)"
+          and nq_vi_ok["orderbook_error"] == "호가 데이터 오래됨(만료)",
+          f"{nq_vi_ok['cttr_error']} / {nq_vi_ok['orderbook_error']} / vi={nq_vi_ok['vi_active']}")
+    nq_stale = kis_quant.normalize_quant({"quant": q_ts}, now_ts=1060.1)
+    ev_stale = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], rule_engine.Series(vb, extra={"quant": q_ts, "now_ts": 1060.1}), 2)
+    check("⑤ 오래된 수신 시각(> max_age_s) → 값 None + 만료 사유 3종 · 평가기 False + 사유 반환",
+          nq_stale["cttr"] is None and nq_stale["cttr_error"] == "체결강도 데이터 오래됨(만료)" and nq_stale["cttr_stale"] is True
+          and nq_stale["vi_active"] is None and nq_stale["vi_error"] == "VI 데이터 오래됨(만료)" and nq_stale["vi_stale"] is True
+          and nq_stale["orderbook_bid_ask_ratio"] is None and nq_stale["orderbook_error"] == "호가 데이터 오래됨(만료)"
+          and nq_stale["orderbook_stale"] is True
+          and ev_stale["ok"] is False and [x["ok"] for x in ev_stale["items"]] == [False, False, False]
+          and [x["text"] for x in ev_stale["items"]] == ["체결강도 데이터 오래됨(만료)", "VI 데이터 오래됨(만료)", "호가 데이터 오래됨(만료)"],
+          str([(x["key"], x["ok"], x["text"]) for x in ev_stale["items"]]))
+    q_iso = {"cttr": 125.5, "cttr_source": "kis_ws:H0STCNT0", "observed_at": "1970-01-01T09:16:40+09:00",
+             "vi_cls_code": "Y", "orderbook_bid_ask_ratio": 1.18, "orderbook_source": "kis_ws:H0STASP0"}
+    nq_iso = kis_quant.normalize_quant({"quant": q_iso}, now_ts=1041.0)
+    check("⑤ 공통 observed_at(ISO-8601) 한 키로 판정 — 41초 경과: 체결강도·호가 만료 · VI(60초) 통과",
+          nq_iso["cttr"] is None and nq_iso["orderbook_bid_ask_ratio"] is None
+          and nq_iso["vi_active"] is True and nq_iso["cttr_observed_at"] == 1000.0,
+          f"{nq_iso['cttr_error']} / vi={nq_iso['vi_active']}")
+    q_old_real = {**q_ts, "cttr_observed_at": time.time() - 100, "vi_observed_at": time.time() - 100,
+                  "orderbook_observed_at": time.time() - 100}
+    ev_real = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], rule_engine.Series(vb, extra={"quant": q_old_real}), 2)
+    check("⑤ now_ts 없이 time.time() 기준으로도 100초 지난 스냅샷은 False + 만료 사유",
+          ev_real["ok"] is False and all(not x["ok"] for x in ev_real["items"])
+          and all("오래됨(만료)" in x["text"] for x in ev_real["items"]),
+          str([(x["ok"], x["text"]) for x in ev_real["items"]]))
+    q_no_ts = {"cttr": 125.5, "cttr_source": "kis_ws:H0STCNT0", "vi_cls_code": "Y",
+               "orderbook_bid_ask_ratio": 1.18, "orderbook_source": "kis_ws:H0STASP0"}
+    nq_nots_default = kis_quant.normalize_quant({"quant": q_no_ts}, now_ts=1000.0)
+    nq_nots_req = kis_quant.normalize_quant({"quant": q_no_ts}, now_ts=1000.0, require_timestamp=True)
+    ev_nots_req = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], rule_engine.Series(vb, extra={"quant": q_no_ts, "quant_require_timestamp": True, "now_ts": 1000.0}), 2)
+    check("⑤ 시각 없는 스냅샷 — 기본(require_timestamp=False)은 기존 호환으로 통과 · require_timestamp=True는 False + 사유 3종",
+          nq_nots_default["cttr"] == 125.5 and nq_nots_default["vi_active"] is True
+          and abs(nq_nots_default["orderbook_bid_ask_ratio"] - 1.18) < 1e-9
+          and nq_nots_req["cttr"] is None and nq_nots_req["cttr_error"] == "체결강도 수신 시각 없음"
+          and nq_nots_req["vi_active"] is None and nq_nots_req["vi_error"] == "VI 수신 시각 없음"
+          and nq_nots_req["orderbook_bid_ask_ratio"] is None and nq_nots_req["orderbook_error"] == "호가 수신 시각 없음"
+          and ev_nots_req["ok"] is False
+          and [x["text"] for x in ev_nots_req["items"]] == ["체결강도 수신 시각 없음", "VI 수신 시각 없음", "호가 수신 시각 없음"],
+          str([x["text"] for x in ev_nots_req["items"]]))
+    ok_bad_age = True
+    for bad in (0, -1, -0.5, {"cttr": 0}, {"vi": -5}, {"orderbook": float("inf")}, {"bogus": 10}, "30"):
+        try:
+            kis_quant.resolve_max_age_s(bad)
+            ok_bad_age = False
+        except ValueError:
+            pass
+    nq_override = kis_quant.normalize_quant({"quant": q_ts}, now_ts=1045.0, max_age_s=60.0)
+    nq_dict_age = kis_quant.normalize_quant({"quant": q_ts}, now_ts=1045.0,
+                                            max_age_s={"cttr": 50.0, "orderbook": 40.0, "vi": 20.0})
+    check("⑤ max_age_s — 0 이하·무한대·모르는 키는 ValueError(만료 검사 비활성 불가) · 양수(숫자/항목별)로만 조정",
+          ok_bad_age and nq_override["cttr"] == 125.5 and nq_override["vi_active"] is True
+          and abs(nq_override["orderbook_bid_ask_ratio"] - 1.18) < 1e-9
+          and nq_dict_age["cttr"] == 125.5 and nq_dict_age["orderbook_bid_ask_ratio"] is None
+          and nq_dict_age["vi_active"] is None,
+          f"bad_ok={ok_bad_age} override={nq_override['cttr']} / {nq_dict_age['orderbook_error']} / {nq_dict_age['vi_error']}")
+    p_ts = ws_client.parse_kis_message("0|H0STCNT0|001|" + "^".join(f47), observed_at=1234.5)
+    t_ts = p_ts["ticks"][0]
+    qt_ts = kis_quant.quant_from_tick(t_ts)
+    p_auto = ws_client.parse_kis_message("0|H0STCNT0|001|" + "^".join(f47))
+    p_ob_ts = ws_client.parse_kis_message("0|H0STASP0|001|" + "^".join(ob_fields),
+                                          observed_at="1970-01-01T09:16:40+09:00")
+    p_mk_ts = ws_client.parse_kis_message("0|H0STMKO0|001|" + "^".join(mk11), observed_at=1234.5)
+    vi_ts = kis_quant.parse_vi_status_output(vi_out, observed_at=1234.5)
+    vi_price_ts = kis_quant.parse_vi_from_price_output({"output": {"vi_cls_code": "Y"}}, observed_at=1234.5)
+    ccnl_ts = kis_quant.parse_ccnl_output({"output": [{"tday_rltv": "110.5"}]}, observed_at=1234.5)
+    q_ob_ts = kis_quant.quant_from_orderbook(ob_real, observed_at=1234.5)
+    check("⑤ 수신 시각 기록 — ws_client.parse_kis_message가 틱·호가·장운영정보 상태에 observed_at 부착(ISO도 epoch로 정규화 · 생략 시 지금 시각)",
+          t_ts.get("observed_at") == 1234.5 and p_ts.get("observed_at") == 1234.5
+          and p_ob_ts["books"][0].get("observed_at") == 1000.0
+          and p_ob_ts.get("observed_at") == 1000.0
+          and p_mk_ts["states"][0].get("observed_at") == 1234.5
+          and isinstance(p_auto["ticks"][0].get("observed_at"), float)
+          and abs(p_auto["ticks"][0]["observed_at"] - time.time()) < 5.0,
+          f"{t_ts.get('observed_at')} / {p_ob_ts['books'][0].get('observed_at')} / {p_mk_ts['states'][0].get('observed_at')}")
+    check("⑤ quant_from_tick/quant_from_orderbook · parse_vi_status_output · parse_vi_from_price_output · parse_ccnl_output이 observed_at·항목별 시각 기록",
+          qt_ts.get("cttr_observed_at") == 1234.5 and qt_ts.get("observed_at") == 1234.5
+          and q_ob_ts.get("orderbook_observed_at") == 1234.5
+          and vi_ts.get("observed_at") == 1234.5 and vi_ts["rows"][0].get("observed_at") == 1234.5
+          and vi_price_ts.get("observed_at") == 1234.5 and ccnl_ts.get("observed_at") == 1234.5,
+          f"{qt_ts.get('cttr_observed_at')} / {q_ob_ts.get('orderbook_observed_at')} / {vi_ts.get('observed_at')}")
+    nq_tick_stale = kis_quant.normalize_quant({"quant": qt_ts}, now_ts=1234.5 + kis_quant.DEFAULT_MAX_AGE_S["cttr"] + 1)
+    check("⑤ quant_from_tick 스냅샷이 31초 뒤 만료 — '체결강도 데이터 오래됨(만료)'",
+          nq_tick_stale["cttr"] is None and nq_tick_stale["cttr_error"] == "체결강도 데이터 오래됨(만료)",
+          f"{nq_tick_stale['cttr']} / {nq_tick_stale['cttr_error']}")
+    # orderbook dict 자체에 observed_at이 있으면 quant_from_orderbook·normalize_quant가 그 시각을 쓴다
+    ob_ts_book = {"source": "kis", "total_bid": 650, "total_ask": 550, "observed_at": 1000.0,
+                  "asks": [], "bids": []}
+    q_ob_book_ts = kis_quant.quant_from_orderbook(ob_ts_book)
+    nq_ob_book_stale = kis_quant.normalize_quant({"quant": q_ob_book_ts}, now_ts=1031.0)
+    nq_ob_dict_stale = kis_quant.normalize_quant({"orderbook": ob_ts_book}, now_ts=1031.0)
+    check("⑤ 호가 dict의 observed_at → orderbook_observed_at · 31초 뒤 만료('호가 데이터 오래됨(만료)') · orderbook dict 직접 전달도 만료",
+          q_ob_book_ts.get("orderbook_observed_at") == 1000.0
+          and nq_ob_book_stale["orderbook_bid_ask_ratio"] is None
+          and nq_ob_book_stale["orderbook_error"] == "호가 데이터 오래됨(만료)"
+          and nq_ob_dict_stale["orderbook_bid_ask_ratio"] is None
+          and nq_ob_dict_stale["orderbook_error"] == "호가 데이터 오래됨(만료)",
+          f"{q_ob_book_ts.get('orderbook_observed_at')} / {nq_ob_book_stale['orderbook_error']} / {nq_ob_dict_stale['orderbook_error']}")
+
 
 
 def main():

@@ -886,9 +886,16 @@ def _ev_pnl_pct(s, p, i, pos):
 
 
 # ---- KIS 정량 3종(체결강도 CTTR · VI 발동 · 호가 잔량비) — #2059
-# 실값(KIS CTTR·VI_CLS_CODE·실호가)만 사용하고, 미수신·추정치·생성 호가는 False + 우리말 사유.
+# 실값(KIS CTTR·VI_CLS_CODE·실호가)만 사용하고, 미수신·추정치·생성 호가·오래된 값은 False + 우리말 사유.
+# ※ 이번 PR은 파서·조건 선반영 단계다 — kis_bot.py가 Series.extra["quant"]를 아직 채우지 않으므로
+#   실시간 경로에서는 항상 False다(라벨에 '실시간 연결 전' 표시, 연결 PR 계획은 docs/kis-quant-3종-design.md).
 def _quant_view(s, pos):
-    """Series.extra(+pos 명시값) → 정규화된 quant 스냅샷 (kis_quant.normalize_quant)."""
+    """Series.extra(+pos 명시값) → 정규화된 quant 스냅샷 (kis_quant.normalize_quant).
+
+    신선도(stale): extra/quant의 관측 시각(observed_at 등)이 DEFAULT_MAX_AGE_S(체결강도·호가 30초, VI 60초)를
+    넘으면 만료로 False + '…오래됨(만료)' 사유. 현재 시각은 extra/pos의 `now_ts` → time.time().
+    `quant_require_timestamp`=True를 주면 수신 시각 없는 값도 False + '수신 시각 없음'으로 막는다.
+    """
     return kis_quant.normalize_quant(getattr(s, "extra", None), pos)
 
 
@@ -941,8 +948,8 @@ ITEM_OPTIONS = [
     ["volume", "당일 거래량"], ["avg_volume", "N일 평균 거래량"],
     ["trade_value", "당일 거래대금"], ["avg_trade_value", "N일 평균 거래대금"],
     ["rsi14", "RSI(14)"], ["env_upper", "엔벨로프 상단"], ["env_lower", "엔벨로프 하단"],
-    ["cttr", "체결강도(CTTR)"], ["vi_active", "VI 발동(발동=1)"],
-    ["orderbook_bid_ask_ratio", "호가 잔량비(매수/매도)"],
+    ["cttr", "체결강도(CTTR · 실시간 연결 전)"], ["vi_active", "VI 발동(발동=1 · 실시간 연결 전)"],
+    ["orderbook_bid_ask_ratio", "호가 잔량비(매수/매도 · 실시간 연결 전)"],
 ]
 CMP_OPTIONS = [[">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"],
                ["cross_up", "상향돌파"], ["cross_down", "하향이탈"]]
@@ -2562,8 +2569,8 @@ CATALOG = [
                                              {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10},
                                              {"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 1, "max": 240}],
      "eval": _ev_avg_trade_value, "lines": []},
-    {"key": "cttr", "label": "체결강도 (KIS CTTR)", "group": "거래량·거래대금",
-     "desc": "KIS 실시간 체결강도(CTTR 18번 컬럼) 실값 — 체결창 자체 추정치와 섞지 않으며, 미수신·추정치면 거짓 + 사유",
+    {"key": "cttr", "label": "체결강도 (KIS CTTR · 실시간 연결 전)", "group": "거래량·거래대금",
+     "desc": "KIS 실시간 체결강도(CTTR 18번 컬럼) 실값 — 추정치·오래된 값(DEFAULT_MAX_AGE_S 30초 초과)·미수신은 거짓 + 사유. 실시간 연결 전이라 지금은 항상 거짓(다음 연결 PR에서 연결)",
      "params": [_op_param(), {"k": "value", "label": "체결강도", "type": "num", "def": 100.0, "unit": "%", "step": 5}],
      "eval": _ev_cttr, "lines": []},
     # --- 지표·추세
@@ -2654,8 +2661,8 @@ CATALOG = [
      "desc": "코스피/코스닥 지수 추세", "params": [{"k": "mode", "label": "조건", "type": "select", "def": "above_ma20",
                                      "options": [["above_ma20", "지수 > 20일선"], ["up_today", "지수 당일 상승"], ["ma5_above_ma20", "지수 5일선 > 20일선"]]}],
      "eval": _ev_index_trend, "lines": []},
-    {"key": "orderbook_bid_ask_ratio", "label": "호가 잔량비 (매수÷매도)", "group": "수급·지수",
-     "desc": "매수총잔량 ÷ 매도총잔량 — 실호가(KIS REST/WS)만 사용하며 생성 호가(참고용)·매도잔량 0·미수신은 거짓 + 사유",
+    {"key": "orderbook_bid_ask_ratio", "label": "호가 잔량비 (매수÷매도 · 실시간 연결 전)", "group": "수급·지수",
+     "desc": "매수총잔량 ÷ 매도총잔량 — 실호가(KIS REST/WS)만 사용하며 생성 호가(참고용)·매도잔량 0·오래된 값(30초 초과)·미수신은 거짓 + 사유. 실시간 연결 전이라 지금은 항상 거짓",
      "params": [_op_param(), {"k": "value", "label": "잔량비", "type": "num", "def": 1.0, "unit": "배", "step": 0.1}],
      "eval": _ev_orderbook_bid_ask_ratio, "lines": []},
     # --- 보유·청산·시간
@@ -2690,8 +2697,8 @@ CATALOG = [
                  "options": [["yang", "양봉"], ["eum", "음봉"], ["doji", "도지"],
                              ["upper", "윗꼬리 우세"], ["lower", "아래꼬리 우세"]]}],
      "eval": _ev_candle_shape, "lines": []},
-    {"key": "vi_active", "label": "VI 발동 여부 (변동성완화장치)", "group": "가격·등락",
-     "desc": "KIS VI 발동상태(vi_cls_code Y=발동/N=해제) — 데이터 없으면 거짓 + 'VI 데이터 없음', 체결 틱의 VI_STND_PRC(기준가)는 발동 여부가 아님",
+    {"key": "vi_active", "label": "VI 발동 여부 (변동성완화장치 · 실시간 연결 전)", "group": "가격·등락",
+     "desc": "KIS VI 발동상태(vi_cls_code Y=발동/N=해제) — 오래된 값(DEFAULT_MAX_AGE_S 60초 초과)·데이터 없음은 거짓 + 사유. 체결 틱의 VI_STND_PRC(기준가)는 발동 여부가 아니며, 실시간 연결 전이라 지금은 항상 거짓",
      "params": [{"k": "state", "label": "상태", "type": "select", "def": "active",
                  "options": [["active", "발동"], ["inactive", "해제"]]}],
      "eval": _ev_vi_active, "lines": []},

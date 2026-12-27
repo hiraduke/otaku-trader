@@ -13,6 +13,11 @@
       체결 틱의 `VI_STND_PRC`(정적 VI 발동기준가)는 발동 여부가 아니다.
 - 미수신·0 나누기·알 수 없는 값은 None + 우리말 사유로 돌려주고,
   조건 평가기(`rule_engine.py`)가 `False` + 사유로 안전 폴백한다.
+- **신선도(stale)**: 파서·헬퍼는 수신 시각(`observed_at` — epoch 초 또는 ISO-8601, `ts`/`received_at` 도 인식)을
+  함께 싣고, `normalize_quant`가 현재 시각 대비 `DEFAULT_MAX_AGE_S`(체결강도·호가 30초, VI 60초)를 넘으면
+  만료 처리해 값 대신 우리말 사유(`"체결강도 데이터 오래됨(만료)"` 등)를 돌려준다.
+  신선도는 `observed_at`(·`ts`·`received_at`)이 **있을 때** 검사한다 — 시각 필드 없이 값만 넘기는
+  기존 호출은 `require_timestamp=False`(기본)에서 그대로 동작하고, `require_timestamp=True`면 시각 누락도 차단한다.
 
 공식 출처(2026-12-27 koreainvestment/open-trading-api 예제 대조):
 - WS 체결 H0STCNT0(KRX)·H0UNCNT0(통합): 47컬럼(0..46). 18번 `CTTR`(체결강도),
@@ -32,6 +37,10 @@
   output2 `vi_cls_code`.
 """
 from __future__ import annotations
+
+import math
+import time
+from datetime import datetime
 
 # ---- WS 체결 공식 컬럼(0..46) — 47개
 TICK_COLUMNS_47 = 47
@@ -56,6 +65,87 @@ ORDERBOOK_WS_TRS = ("H0STASP0", "H0NXASP0", "H0UNASP0")
 _REAL_ORDERBOOK_SOURCE = {"kis", "kis_rest", "kis_ws", "h0stasp0", "h0nxasp0", "h0unasp0", "한투"}
 _GENERATED_SOURCE = {"generated", "gen", "fake", "mock", "dry", "sample", "시뮬레이션"}
 _ESTIMATE_SOURCE_HINTS = ("estimate", "estimated", "tape", "추정", "자체계산", "참고용")
+
+# ---- 수신 시각 신선도(stale) 만료 기준 — #2114·#2117 (PR #71 병합 전 보강)
+# 수신 시각(observed_at / ts / received_at — epoch 초 float 또는 ISO-8601)이 이 초를 넘으면 만료다.
+# 체결강도·호가 30초, VI 60초. 0 이하·무한대는 "만료 검사 끄기"로 허용하지 않는다(양수만).
+DEFAULT_MAX_AGE_S = {"cttr": 30.0, "orderbook": 30.0, "vi": 60.0}
+STALE_REASON = {"cttr": "체결강도 데이터 오래됨(만료)", "orderbook": "호가 데이터 오래됨(만료)",
+                "vi": "VI 데이터 오래됨(만료)"}
+MISSING_TS_REASON = {"cttr": "체결강도 수신 시각 없음", "orderbook": "호가 수신 시각 없음",
+                     "vi": "VI 수신 시각 없음"}
+TS_KEYS = ("observed_at", "ts", "received_at")
+
+
+def normalize_ts(v):
+    """수신 시각(epoch 초 int/float · ISO-8601 문자열 · datetime) → epoch 초 float. 없거나 해석 불가면 None."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, datetime):
+        try:
+            return float(v.timestamp())
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(v, (int, float)):
+        try:
+            f = float(v)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(f) or f <= 0:
+            return None
+        if f > 1e11:            # 밀리초(ms) 단위로 들어온 값 호환
+            f = f / 1000.0
+        return f
+    s = str(v).strip()
+    if not s:
+        return None
+    try:
+        return normalize_ts(float(s))
+    except (TypeError, ValueError):
+        pass
+    iso = s[:-1] + "+00:00" if s.endswith(("Z", "z")) else s
+    try:
+        return normalize_ts(datetime.fromisoformat(iso))
+    except (TypeError, ValueError):
+        return None
+
+
+def _ts_from_keys(d):
+    """dict에서 수신 시각(observed_at → ts → received_at) 첫 값을 epoch 초로."""
+    if not isinstance(d, dict):
+        return None
+    for k in TS_KEYS:
+        ts = normalize_ts(d.get(k))
+        if ts is not None:
+            return ts
+    return None
+
+
+def _positive_age(v, name):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"max_age_s({name})는 양수만 허용: {v!r}")
+    f = float(v)
+    if not math.isfinite(f) or f <= 0:
+        raise ValueError(f"max_age_s({name})는 0 이하 불가 — 만료 검사를 끌 수 없음: {v!r}")
+    return f
+
+
+def resolve_max_age_s(max_age_s=None):
+    """max_age_s(None | 양수 | {"cttr":..,"orderbook":..,"vi":..}) → 항목별 허용 초 dict.
+
+    0 이하·NaN·무한대·알 수 없는 키는 ValueError — 만료 검사를 끄는 값은 허용하지 않는다.
+    """
+    out = dict(DEFAULT_MAX_AGE_S)
+    if max_age_s is None:
+        return out
+    if isinstance(max_age_s, dict):
+        for k, v in max_age_s.items():
+            if k not in out:
+                raise ValueError(f"max_age_s 알 수 없는 키: {k!r}")
+            out[k] = _positive_age(v, k)
+        return out
+    v = _positive_age(max_age_s, "전체")
+    return {k: v for k in out}
 
 
 def _num(v):
@@ -98,10 +188,16 @@ def parse_vi_cls_code(raw):
     return None
 
 
-def normalize_vi_row(row, source="kis_rest:FHPST01390000"):
-    """FHPST01390000 응답 행 1개 → 표준 VI 상태 dict. 잘못된 행이면 None."""
+def normalize_vi_row(row, source="kis_rest:FHPST01390000", observed_at=None):
+    """FHPST01390000 응답 행 1개 → 표준 VI 상태 dict. 잘못된 행이면 None.
+
+    observed_at: 수신 시각(epoch 초 또는 ISO-8601) — 없으면 행의 observed_at/ts/받은시각 키를 정규화한다.
+    """
     if not isinstance(row, dict):
         return None
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = _ts_from_keys(row)
     code = str(row.get("mksc_shrn_iscd") or row.get("code") or "").strip().upper()
     raw = row.get("vi_cls_code", row.get("VI_CLS_CODE"))
     raw_s = "" if raw is None else str(raw).strip()
@@ -122,15 +218,20 @@ def normalize_vi_row(row, source="kis_rest:FHPST01390000"):
         "vi_cncl_hour": str(row.get("vi_cncl_hour") or "").strip(),
         "bsop_date": str(row.get("bsop_date") or "").strip(),
         "source": source,
+        "observed_at": ts,
     }
 
 
-def parse_vi_status_output(output, tr_id="FHPST01390000"):
+def parse_vi_status_output(output, tr_id="FHPST01390000", observed_at=None):
     """FHPST01390000 응답(output: dict|list, output 감싼 응답 포함) → 표준 VI 현황.
 
-    반환: {"source", "rows": [...], "by_code": {종목코드: 행}}
+    반환: {"source", "rows": [...], "by_code": {종목코드: 행}, "observed_at": epoch}
+    수신 시각(observed_at, 없으면 지금)을 각 행에 기록한다.
     """
     src = f"kis_rest:{tr_id}"
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = time.time()
     rows_in = []
     if isinstance(output, list):
         rows_in = output
@@ -145,39 +246,46 @@ def parse_vi_status_output(output, tr_id="FHPST01390000"):
                 break
         if not rows_in and ("vi_cls_code" in output or "mksc_shrn_iscd" in output):
             rows_in = [output]
-    rows = [r for r in (normalize_vi_row(x, src) for x in rows_in) if r]
+    rows = [r for r in (normalize_vi_row(x, src, observed_at=ts) for x in rows_in) if r]
     by_code = {}
     for r in rows:
         if r["code"]:
             by_code[r["code"]] = r
-    return {"source": src, "rows": rows, "by_code": by_code}
+    return {"source": src, "rows": rows, "by_code": by_code, "observed_at": ts}
 
 
-def parse_vi_from_price_output(output, tr_id="FHKST01010100"):
+def parse_vi_from_price_output(output, tr_id="FHKST01010100", observed_at=None):
     """시세 응답(FHKST01010100/FHPST01010000 등)의 `vi_cls_code` → quant 스냅샷 조각."""
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = time.time()
     o = output
     if isinstance(o, dict) and isinstance(o.get("output"), dict):
         o = o["output"]
     if not isinstance(o, dict):
-        return {"vi_active": None, "vi_cls_code": "", "vi_source": "", "vi_error": "VI 데이터 없음"}
+        return {"vi_active": None, "vi_cls_code": "", "vi_source": "", "vi_error": "VI 데이터 없음",
+                "observed_at": ts}
     raw = str(o.get("vi_cls_code") or "").strip()
     act = parse_vi_cls_code(raw)
     if act is None:
         return {"vi_active": None, "vi_cls_code": raw, "vi_source": f"kis_rest:{tr_id}",
-                "vi_error": "VI 데이터 없음"}
+                "vi_error": "VI 데이터 없음", "observed_at": ts}
     return {"vi_active": act, "vi_cls_code": raw or ("Y" if act else "N"),
-            "vi_source": f"kis_rest:{tr_id}", "vi_error": ""}
+            "vi_source": f"kis_rest:{tr_id}", "vi_error": "", "observed_at": ts}
 
 
-def parse_market_status_fields(fields, tr_id="H0STMKO0"):
+def parse_market_status_fields(fields, tr_id="H0STMKO0", observed_at=None):
     """장운영정보 WS 필드(H0STMKO0/H0NXMKO0 11개, H0UNMKO0 10개) → VI 상태 dict.
 
-    필드가 짧거나 알 수 없는 TR이면 None.
+    필드가 짧거나 알 수 없는 TR이면 None. 수신 시각(observed_at, 없으면 지금)을 정규화해 싣는다.
     """
     tid = str(tr_id or "").upper()
     cols = MARKET_STATUS_FIELDS.get(tid)
     if not cols:
         return None
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = time.time()
     f = [("" if x is None else str(x).strip()) for x in (fields or [])]
     if len(f) < len(cols):
         return None
@@ -195,12 +303,16 @@ def parse_market_status_fields(fields, tr_id="H0STMKO0"):
         "trht_yn": d.get("trht_yn", ""),
         "exch_cls_code": d.get("exch_cls_code", ""),
         "source": f"kis_ws:{tid}",
+        "observed_at": ts,
     }
 
 
 # ------------------------------------------------------------------ 체결강도 (REST 폴백 파서)
-def parse_ccnl_output(output, tr_id="FHKST01010300"):
+def parse_ccnl_output(output, tr_id="FHKST01010300", observed_at=None):
     """FHKST01010300(주식현재가 체결) 응답 → 체결강도(tday_rltv) 실값."""
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = time.time()
     rows_in = []
     if isinstance(output, list):
         rows_in = output
@@ -216,19 +328,26 @@ def parse_ccnl_output(output, tr_id="FHKST01010300"):
             continue
         v = _num(r.get("tday_rltv"))
         if v is not None:
-            return {"cttr": v, "cttr_source": f"kis_rest:{tr_id}", "cttr_error": ""}
-    return {"cttr": None, "cttr_source": "", "cttr_error": "체결강도 데이터 없음"}
+            return {"cttr": v, "cttr_source": f"kis_rest:{tr_id}", "cttr_error": "", "observed_at": ts}
+    return {"cttr": None, "cttr_source": "", "cttr_error": "체결강도 데이터 없음", "observed_at": ts}
 
 
-def quant_from_tick(tick):
+def quant_from_tick(tick, observed_at=None):
     """ws_client 체결 틱 dict → `extra['quant']` 에 넣을 스냅샷 조각.
 
     - `cttr`: KIS CTTR 실값만. 없으면 None + 사유. 추정치(체결창 strength)는 쓰지 않는다.
     - `vi_stnd_prc`: 정적VI발동기준가(참고용 — **발동 여부가 아니다**. vi_active 를 만들지 않는다).
+    - 수신 시각: `observed_at` 인자 → 틱의 observed_at/ts/received_at → 지금 시각 순으로 `observed_at`·
+      `cttr_observed_at`(epoch 초)에 기록한다. `normalize_quant`가 이 시각으로 신선도를 검사한다.
     """
     t = tick if isinstance(tick, dict) else {}
     tr = str(t.get("tr_id") or "H0STCNT0").strip().upper()
-    out = {}
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = _ts_from_keys(t)
+    if ts is None:
+        ts = time.time()
+    out = {"observed_at": ts, "cttr_observed_at": ts}
     c = _num(t.get("cttr"))
     if c is not None:
         out.update(cttr=c, cttr_source=f"kis_ws:{tr}", cttr_error="")
@@ -312,9 +431,18 @@ def parse_orderbook_ratio(book):
     return out
 
 
-def quant_from_orderbook(book):
-    """호가 dict(REST/WS/생성) → `extra['quant']` 에 넣을 스냅샷 조각."""
+def quant_from_orderbook(book, observed_at=None):
+    """호가 dict(REST/WS/생성) → `extra['quant']` 에 넣을 스냅샷 조각.
+
+    수신 시각: `observed_at` 인자 → 호가 dict의 observed_at/ts/received_at → 지금 시각 순으로
+    `orderbook_observed_at`·`observed_at`(epoch 초)에 기록한다.
+    """
     r = parse_orderbook_ratio(book)
+    ts = normalize_ts(observed_at)
+    if ts is None:
+        ts = _ts_from_keys(book)
+    if ts is None:
+        ts = time.time()
     return {
         "orderbook_bid_ask_ratio": r["ratio"],
         "orderbook_total_bid": r["total_bid"],
@@ -322,6 +450,8 @@ def quant_from_orderbook(book):
         "orderbook_source": r["source"],
         "orderbook_real": r["real"],
         "orderbook_error": r["reason"] or ("호가 데이터 없음" if r["ratio"] is None else ""),
+        "orderbook_observed_at": ts,
+        "observed_at": ts,
     }
 
 
@@ -348,21 +478,75 @@ def _is_estimate(text):
     return any(h in s for h in _ESTIMATE_SOURCE_HINTS)
 
 
-def normalize_quant(extra=None, pos=None):
+def _observed_ts(extra, pos, specific_key, obj=None):
+    """항목별 수신 시각(epoch 초) — ① 항목별 키 ② obj(호가 dict 등)의 시각 ③ 공통 키(observed_at·ts·received_at)."""
+    ts = normalize_ts(_lookup(specific_key, extra, pos))
+    if ts is not None:
+        return ts
+    ts = _ts_from_keys(obj)
+    if ts is not None:
+        return ts
+    for k in TS_KEYS:
+        ts = normalize_ts(_lookup(k, extra, pos))
+        if ts is not None:
+            return ts
+    return None
+
+
+def _fresh(item, ts, now, max_age, require_timestamp):
+    """(통과?, 사유) — 시각 없음은 require_timestamp=True일 때만 막고, 시각이 있으면 max_age 초과 시 막는다."""
+    if ts is None:
+        if require_timestamp:
+            return False, MISSING_TS_REASON[item]
+        return True, ""
+    if now - ts > max_age:
+        return False, STALE_REASON[item]
+    return True, ""
+
+
+def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_timestamp=False):
     """`Series.extra`(+pos 명시값) → 조건 평가기가 쓰는 정규화 quant 스냅샷.
 
+    신선도(stale) — #2114·#2117:
+    - 항목별 수신 시각(`cttr_observed_at`/`vi_observed_at`/`orderbook_observed_at` → 호가 dict 자체의
+      observed_at/ts/received_at → 공통 `observed_at`/`ts`/`received_at`)이 있으면 현재 시각
+      (`now_ts` 인자 → extra/pos의 `now_ts` → `time.time()`) 대비 `max_age_s`를 넘을 때 만료한다.
+      기본 허용 초는 `DEFAULT_MAX_AGE_S`(체결강도 30초 · 호가 30초 · VI 60초),
+      `max_age_s`에 양수를 주면 그 값을 쓴다(0 이하·NaN·무한대는 ValueError — 만료 검사를 끌 수 없다).
+    - 만료 시 값은 None이 되고 사유는 `STALE_REASON`(`"체결강도 데이터 오래됨(만료)"` · `"VI 데이터 오래됨(만료)"` ·
+      `"호가 데이터 오래됨(만료)"`)다 — 조건 평가기는 `False` + 이 사유를 돌려준다.
+    - 수신 시각이 **없는** 스냅샷(시각 없이 값만 넘기는 기존 호출·단위 테스트)은 `require_timestamp=False`(기본)면
+      그대로 통과한다. `require_timestamp=True`(인자 또는 extra/pos의 `quant_require_timestamp`/`require_timestamp`=True)면
+      `MISSING_TS_REASON`(`"체결강도 수신 시각 없음"` 등)으로 막는다. 실시간 경로는 True 권장.
+
     반환 키:
-      cttr, cttr_source, cttr_error, shnu_rate,
-      vi_active(bool|None), vi_cls_code, vi_source, vi_error,
+      cttr, cttr_source, cttr_error, cttr_observed_at, cttr_stale, shnu_rate,
+      vi_active(bool|None), vi_cls_code, vi_source, vi_error, vi_observed_at, vi_stale,
       orderbook_bid_ask_ratio, orderbook_total_bid, orderbook_total_ask,
-      orderbook_source, orderbook_real, orderbook_error,
-      vi_stnd_prc (표시용 — VI 발동 여부 아님)
+      orderbook_source, orderbook_real, orderbook_error, orderbook_observed_at, orderbook_stale,
+      now_ts, vi_stnd_prc (표시용 — VI 발동 여부 아님)
     """
     out = {"cttr": None, "cttr_source": "", "cttr_error": "체결강도 데이터 없음", "shnu_rate": None,
+           "cttr_observed_at": None, "cttr_stale": False,
            "vi_active": None, "vi_cls_code": "", "vi_source": "", "vi_error": "VI 데이터 없음",
+           "vi_observed_at": None, "vi_stale": False,
            "orderbook_bid_ask_ratio": None, "orderbook_total_bid": None, "orderbook_total_ask": None,
            "orderbook_source": "", "orderbook_real": False, "orderbook_error": "호가 데이터 없음",
-           "vi_stnd_prc": None}
+           "orderbook_observed_at": None, "orderbook_stale": False,
+           "now_ts": None, "vi_stnd_prc": None}
+
+    now = normalize_ts(now_ts)
+    if now is None:
+        now = normalize_ts(_lookup("now_ts", extra, pos))
+    if now is None:
+        now = time.time()
+    out["now_ts"] = now
+    ages = resolve_max_age_s(max_age_s)
+    if not require_timestamp:
+        for k in ("quant_require_timestamp", "require_timestamp"):
+            rt = _lookup(k, extra, pos)
+            if rt is True or str(rt).strip().lower() in ("1", "true", "yes", "y"):
+                require_timestamp = True
 
     # ---- 체결강도(cttr): KIS CTTR 실값만 — 추정치 표시가 있으면 거부
     cttr = _num(_lookup("cttr", extra, pos))
@@ -373,9 +557,16 @@ def normalize_quant(extra=None, pos=None):
     if cttr_est:
         out["cttr_error"] = "체결강도 추정치(참고용)는 조건에 쓰지 않음"
     elif cttr is not None and cttr >= 0:
-        out["cttr"] = cttr
-        out["cttr_source"] = cttr_src or "kis"
-        out["cttr_error"] = ""
+        ts = _observed_ts(extra, pos, "cttr_observed_at")
+        out["cttr_observed_at"] = ts
+        fresh, why = _fresh("cttr", ts, now, ages["cttr"], require_timestamp)
+        if not fresh:
+            out["cttr_error"] = why
+            out["cttr_stale"] = why == STALE_REASON["cttr"]
+        else:
+            out["cttr"] = cttr
+            out["cttr_source"] = cttr_src or "kis"
+            out["cttr_error"] = ""
     sr = _num(_lookup("shnu_rate", extra, pos))
     if sr is not None:
         out["shnu_rate"] = sr
@@ -395,10 +586,17 @@ def normalize_quant(extra=None, pos=None):
     if vi_active is None and code_s:
         vi_active = parse_vi_cls_code(code_s)
     if vi_active is not None:
-        out["vi_active"] = vi_active
         out["vi_cls_code"] = code_s or ("Y" if vi_active else "N")
-        out["vi_source"] = vi_src or "kis"
-        out["vi_error"] = ""
+        ts = _observed_ts(extra, pos, "vi_observed_at")
+        out["vi_observed_at"] = ts
+        fresh, why = _fresh("vi", ts, now, ages["vi"], require_timestamp)
+        if not fresh:
+            out["vi_error"] = why
+            out["vi_stale"] = why == STALE_REASON["vi"]
+        else:
+            out["vi_active"] = vi_active
+            out["vi_source"] = vi_src or "kis"
+            out["vi_error"] = ""
     elif code_s:
         out["vi_cls_code"] = code_s
     vp = _num(_lookup("vi_stnd_prc", extra, pos))
@@ -414,12 +612,20 @@ def normalize_quant(extra=None, pos=None):
         out["orderbook_total_ask"] = pr["total_ask"]
         out["orderbook_source"] = pr["source"]
         out["orderbook_real"] = pr["real"]
+        ts = _observed_ts(extra, pos, "orderbook_observed_at", obj=ob_book)
+        out["orderbook_observed_at"] = ts
         if pr["reason"]:
             out["orderbook_error"] = pr["reason"]
         elif pr["ratio"] is None:
             out["orderbook_error"] = "호가 데이터 없음"
         else:
-            out["orderbook_error"] = ""
+            fresh, why = _fresh("orderbook", ts, now, ages["orderbook"], require_timestamp)
+            if not fresh:
+                out["orderbook_bid_ask_ratio"] = None
+                out["orderbook_error"] = why
+                out["orderbook_stale"] = why == STALE_REASON["orderbook"]
+            else:
+                out["orderbook_error"] = ""
     else:
         ob_err = str(_lookup("orderbook_error", extra, pos) or "").strip()
         ob_gen = _lookup("orderbook_generated", extra, pos) is True
@@ -434,12 +640,19 @@ def normalize_quant(extra=None, pos=None):
             if ratio is None or ratio < 0:
                 out["orderbook_error"] = "호가 잔량비가 올바르지 않음"
             else:
-                out["orderbook_bid_ask_ratio"] = ratio
+                ts = _observed_ts(extra, pos, "orderbook_observed_at")
+                out["orderbook_observed_at"] = ts
                 out["orderbook_total_bid"] = _num(_lookup("orderbook_total_bid", extra, pos))
                 out["orderbook_total_ask"] = _num(_lookup("orderbook_total_ask", extra, pos))
                 out["orderbook_source"] = ob_src or "kis"
                 out["orderbook_real"] = True
-                out["orderbook_error"] = ""
+                fresh, why = _fresh("orderbook", ts, now, ages["orderbook"], require_timestamp)
+                if not fresh:
+                    out["orderbook_error"] = why
+                    out["orderbook_stale"] = why == STALE_REASON["orderbook"]
+                else:
+                    out["orderbook_bid_ask_ratio"] = ratio
+                    out["orderbook_error"] = ""
         elif ob_err:
             out["orderbook_error"] = ob_err
     return out

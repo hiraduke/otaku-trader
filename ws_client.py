@@ -795,7 +795,7 @@ def _parse_domestic_orderbook(fields):
             "bid_ask_ratio_reason": "" if ratio is not None else ratio_msg}
 
 
-def parse_kis_message(raw, aes=None):
+def parse_kis_message(raw, aes=None, observed_at=None):
     """한투 웹소켓 메시지 1개를 해석한다.
 
     반환:
@@ -805,7 +805,13 @@ def parse_kis_message(raw, aes=None):
       {"kind": "market", "tr_id": "H0STMKO0", "states": [...]}   장운영정보(VI 발동/해제) 데이터
       {"kind": "other", "raw": "..."}
     aes = (key_bytes, iv_bytes) — encrypted=1 데이터 복호화용.
+    observed_at: 수신 시각(epoch 초 또는 ISO-8601) — 생략하면 지금 시각(`time.time()`).
+      해석된 체결 틱·호가·장운영정보 상태 dict에 `observed_at`(epoch 초 float)으로 싣는다.
+      `kis_quant.normalize_quant`가 이 시각으로 신선도(만료)를 검사한다(#2114·#2117).
     """
+    recv_ts = kis_quant.normalize_ts(observed_at)
+    if recv_ts is None:
+        recv_ts = time.time()
     if isinstance(raw, bytes):
         raw = raw.decode("utf-8", "replace")
     raw = str(raw or "")
@@ -848,10 +854,11 @@ def parse_kis_message(raw, aes=None):
             mchunks.append(raw_fields[:size])
         states = []
         for ch in mchunks:
-            st = kis_quant.parse_market_status_fields(ch, tr_id)
+            st = kis_quant.parse_market_status_fields(ch, tr_id, observed_at=recv_ts)
             if st and (st.get("code") or tr_id == "H0UNMKO0"):
                 states.append(st)
-        return {"kind": "market", "tr_id": tr_id, "states": states, "raw_count": count}
+        return {"kind": "market", "tr_id": tr_id, "states": states, "raw_count": count,
+                "observed_at": recv_ts}
     # count 개 레코드 (공식 47필드 우선, 구형 46필드 호환 — 맞지 않으면 1레코드로 처리)
     chunks = []
     if tr_id == TR_ORDERBOOK:
@@ -865,8 +872,10 @@ def parse_kis_message(raw, aes=None):
         for ch in chunks:
             b = _parse_domestic_orderbook(ch)
             if b and b["code"]:
+                b["observed_at"] = recv_ts
                 books.append(b)
-        return {"kind": "orderbook", "tr_id": tr_id, "books": books, "raw_count": count}
+        return {"kind": "orderbook", "tr_id": tr_id, "books": books, "raw_count": count,
+                "observed_at": recv_ts}
     size = 0
     if count > 1:
         for cand in (FIELDS_PER_RECORD, FIELDS_PER_RECORD_LEGACY):
@@ -888,8 +897,10 @@ def parse_kis_message(raw, aes=None):
         t = _parse_domestic_tick(ch)
         if t and t["code"]:
             t["tr_id"] = tr_id
+            t["observed_at"] = recv_ts
             ticks.append(t)
-    return {"kind": "tick", "tr_id": tr_id, "ticks": ticks, "raw_count": count}
+    return {"kind": "tick", "tr_id": tr_id, "ticks": ticks, "raw_count": count,
+            "observed_at": recv_ts}
 
 
 # ------------------------------------------------------------------ 승인키·클라이언트
