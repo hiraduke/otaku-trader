@@ -23287,7 +23287,7 @@ async function seSave(){
 const SE_TF_FALLBACK = [["", "기본"], ["1m", "1분봉"], ["5m", "5분봉"], ["15m", "15분봉"], ["1d", "일봉"], ["1w", "주봉"]];
 const SE_OPS = [[">", "> 초과"], [">=", "≥ 이상"], ["<", "< 미만"], ["<=", "≤ 이하"], ["cross_up", "상향돌파"], ["cross_down", "하향돌파"], ["==", "= 같음"]];
 const SE_OP_KR = {">=": "이상", ">": "초과", "<": "미만", "<=": "이하", "==": "같음", "cross_up": "상향돌파", "cross_down": "하향돌파"};
-const SE_ITEMS_FALLBACK = [["close","현재가(종가)"],["open","시가"],["high","고가"],["low","저가"],["prev_close","전일 종가"],["daily_prev_close","전일 일봉 종가"],["prev_high","전일 고가"],["prev_low","전일 저가"],["my_avg","내 평단가"],["avg_price","N일 기간평균가격"],["ma5","MA5"],["ma20","MA20"],["ma60","MA60"],["ma120","MA120"],["vwma50","VWMA50"],["bb_upper","볼린저 상단"],["bb_mid","볼린저 중앙"],["bb_lower","볼린저 하단"],["volume","당일 거래량"],["avg_volume","N일 평균 거래량"],["trade_value","당일 거래대금"],["avg_trade_value","N일 평균 거래대금"],["rsi14","RSI(14)"],["env_upper","엔벨로프 상단"],["env_lower","엔벨로프 하단"]];
+const SE_ITEMS_FALLBACK = [["close","현재가(종가)"],["open","시가"],["high","고가"],["low","저가"],["prev_close","전일 종가"],["daily_prev_close","전일 일봉 종가"],["prev_high","전일 고가"],["prev_low","전일 저가"],["my_avg","내 평단가"],["avg_price","N일 기간평균가격"],["ma5","MA5"],["ma20","MA20"],["ma60","MA60"],["ma120","MA120"],["vwma50","VWMA50"],["bb_upper","볼린저 상단"],["bb_mid","볼린저 중앙"],["bb_lower","볼린저 하단"],["volume","당일 거래량"],["avg_volume","N일 평균 거래량"],["trade_value","당일 거래대금"],["avg_trade_value","N일 평균 거래대금"],["rsi14","RSI(14)"],["env_upper","엔벨로프 상단"],["env_lower","엔벨로프 하단"],["cttr","체결강도(CTTR · 실시간 연결 전)"],["vi_active","VI 발동(발동=1 · 실시간 연결 전)"],["orderbook_bid_ask_ratio","호가 잔량비(매수/매도 · 실시간 연결 전)"]];
 const SE_CMP_FALLBACK = [[">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"], ["cross_up", "상향돌파"], ["cross_down", "하향돌파"]];
 const SE_PARAM_LABELS = {budget_per_symbol:"1회 진입금액(종목당)", max_positions:"최대 보유 종목 수", max_daily_buys:"일일 최대 매수 횟수", session_start:"매수 시작", session_end:"매수 종료", stop_loss_pct:"고정 손절", entry_depth_pct:"진입 지정가 할인율", volume_multiple:"거래량 배수", min_rise_pct:"돌파 상승률", breakout_lookback_days:"돌파 확인 일수", max_hold_days:"최대 보유일수", split_count:"분할 주문 횟수", split_gap_pct:"분할 가격 간격", split_dir:"분할 배치 방향", ladder:"익절 래더", trail:"트레일링", close_at_close:"당일 장마감 청산", no_rebuy_after_stop:"당일 손절 종목 재매수 금지", peak_drop_exit_pct:"매수 후 고점대비 청산", min_avg_tr_value:"평균 거래대금 하한"};
 
@@ -24009,6 +24009,9 @@ function ceRowSentence(row){
     }
     case "avg_price_gap_pct": s = `현재가가 ${num(p.period,0)}봉 평균 가격 대비 ${num(p.value)}% ${okr}`; break;
     case "price_vs_ref": s = `종가가 ${({open:"시가",high:"고가",low:"저가",prev_close:"전일종가",daily_prev_close:"전일 일봉 종가",prev_high:"전일고가",prev_low:"전일저가"}[p.ref] || p.ref)} 대비 ${num(p.value)}% ${okr}`; break;
+    case "cttr": s = `체결강도(CTTR)가 ${num(p.value)}% ${okr} (실시간 연결 전)`; break;
+    case "vi_active": s = `VI가 ${p.state === "inactive" ? "해제" : "발동"} 상태 (실시간 연결 전)`; break;
+    case "orderbook_bid_ask_ratio": s = `호가 잔량비(매수÷매도)가 ${num(p.value)}배 ${okr} (실시간 연결 전)`; break;
     case "candle_shape": s = `${({yang:"양봉",eum:"음봉",doji:"도지",upper:"윗꼬리 우세",lower:"아래꼬리 우세"}[p.shape] || "캔들")}`; break;
     case "holding": s = `${p.state === "yes" ? "보유 중" : "미보유"}`; break;
     case "my_avg_gap_pct": s = `현재가가 내 평단가 대비 ${num(p.value)}% ${okr}`; break;
