@@ -105,8 +105,8 @@ def t1_static():
           and ".ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}" in src
           and ".ce-ez3-foot{position:static}" in src
           and "@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){" in src
-          and ".ce-ezright-top{min-height:340px}" in src
-          and ".ce-ezright .ce-chart-box{min-height:clamp(180px,25vh,360px)}" in src, "")
+          and ".ce-ezright .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
+          and "topHost.style.minHeight = Math.min(need, maxAllowed) + \"px\";" in src, "")
 
 
 # ---------------------------------------------------------------- [2] 백엔드 단위

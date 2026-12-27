@@ -11885,8 +11885,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-mk-key .k-buy{color:#f1f5f9}.ce-mk-key .k-tp{color:#ef4444}.ce-mk-key .k-sl{color:#5c9dff}
 /* #1898 ③: 1440급 화면에서 위 미리보기│줄 설정 칸이 A·B·C 세 줄을 통째로 보이게 상단 높이를 확보하고, 타점 차트가 C 아래를 덮지 않도록 차트 최소 높이를 낮춘다 */
 @media (min-width:1401px) and (max-width:1500px) and (min-height:960px){
-  .ce-ezright-top{min-height:340px}
-  .ce-ezright .ce-chart-box{min-height:clamp(180px,25vh,360px)}
+  .ce-ezright .ce-chart-box{min-height:clamp(140px,18vh,360px)}
 }
 /* 좁은 화면(≤1400px, 1280 포함): 3열을 한 열로 세로로 이어 붙여(스택) 각 칸은 최소 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤(#6635) · 차트 최소 높이는 268px */
 @media (max-width:1400px){
@@ -24672,6 +24671,23 @@ function ceAlignRowHeights(){
   const footH = foot ? foot.offsetHeight : 0;
   prevHost.style.paddingBottom = (6 + footH) + "px";
   setList.style.paddingBottom = (4 + footH) + "px";
+  /* #1898 ③: 1440급 3열 배치 — 위 미리보기│줄 설정 칸 높이를 실제 줄 높이에 맞춰 A·B·C 세 줄이 통째로 보이게 한다 (타점 차트가 C 아래를 덮지 않는다) */
+  const topHost = document.querySelector(".ce-ezright-top");
+  if (topHost){
+    const apply = window.innerWidth > 1400 && window.innerWidth <= 1500 && window.innerHeight >= 960;
+    const row3 = apply && idxs.length >= 3
+      ? (setList.querySelector(`:scope > [data-ezrow="${idxs[2]}"]`) || prevHost.querySelector(`:scope > .ce-prev-block[data-cepblock="${idxs[2]}"]`))
+      : null;
+    const col = setList.closest(".ce-ez3-col");
+    if (!apply || !row3 || !col){ topHost.style.minHeight = ""; }
+    else {
+      const cr = col.getBoundingClientRect(), rr = row3.getBoundingClientRect();
+      const need = Math.ceil(rr.bottom - cr.top + col.scrollTop + 3);
+      const rightCol = topHost.parentElement;
+      const maxAllowed = Math.max(0, (rightCol ? rightCol.clientHeight : 0) - 280);
+      topHost.style.minHeight = Math.min(need, maxAllowed) + "px";
+    }
+  }
   /* #1726: 칸마다 선택한 줄을 각자 scrollIntoView 한 위치를 보존한다 (같은 scrollTop 으로 덮어쓰지 않음) */
   ceColScrollers().forEach((c, k) => { if (keepTops[k] != null && Math.abs(c.scrollTop - keepTops[k]) > 1) c.scrollTop = keepTops[k]; });
 }
