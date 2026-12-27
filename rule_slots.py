@@ -51,6 +51,29 @@ ratio_pct · ratio_basis 해석 (부이 사원 #508 검수 기준 1)
     같은 시점에 익절·손절·청산이 겹치면 EXIT_SLOT_PRIORITY = ("stop_loss", "exit", "take_profit") 순.
     슬롯 안에서는 priority 오름차순. order_exit_rules / pick_exit_rule / plan_exit_sells 참고.
 
+중복 매도 차단 가드 (#1544 · 부이 사원 #1512)
+------------------------------------------------
+    기존 매도 조건식이 exit 슬롯의 legacy_sell 로 들어오고 익절·손절 카드와 조건이 겹치면
+    향후 4슬롯 주문 엔진 연결 시 같은 조건에 매도가 두 번 나갈 수 있다. 이를 막는 계약:
+      1) 조건 지문 — row_fingerprint(row) · rule_condition_fingerprints(rule)
+      2) 겹침 탐지 — detect_exit_overlap(slots): exit(legacy_sell) ↔ take_profit/stop_loss
+         같은 조건 줄(key, params) 검출 (엔진 연결 전 UI 경고용)
+      3) 멱등 키 — exit_cycle_key(...) (한 청산 사이클) · exit_order_key(...) (한 주문)
+      4) resolve_exit_orders(...) — 우선순위 순 수량 계산(합계 <= 매도 가능 수량, 잔량 0이면 뒤 슬롯 차단)
+         + 같은 조건 줄 중복 발동 차단(duplicate_condition)
+         + run_once 같은 날 재실행 차단(already_executed_today)
+         + 같은 사이클 같은 주문 재실행 차단(duplicate_order_in_cycle)
+         + 미체결(in_flight/pending) 수량 차감(pending_qty · open_orders · pending_sell_qty)
+         + single_exit_per_cycle=True 옵션: 한 청산 사이클 1건만 허용
+      5) 거절·취소·부분 체결 뒤 남은 수량 재매도 — release_exit_order(...) 로 키를 풀고
+         ExecutionGuard.unmark(key) 로 기록을 지운다 (가드가 손절을 막지 않음 — #1566 ④)
+      6) 보유 사이클(position_id) 분리 — 부이 사원 #1614: 같은 날 손절 뒤 같은 종목을 다시 매수한
+         새 보유분(position_id="pos-2")은 pos-1 의 run_once 기록에 막히지 않고, pos-1 안 재실행은
+         그대로 차단된다. position_id=None 이면 기존 키·차단과 100% 동일(하위 호환).
+      실행 이력은 기존 ExecutionGuard(meta rule_slot_exec:{YYYYMMDD}:{code}) 에 함께 남긴다.
+      부이 사원 #1566 검수 기준 5가지 — 중복 매도 1건 · 50% 익절 뒤 잔량만 · 미체결 중 재주문 없음 ·
+      거절/부분 체결 뒤 재매도 가능 · 재시작 뒤 1회 실행 유지 — 를 selftest_four_slot.py `[13]` 에서 검증한다.
+
 하위 호환
 ---------
     - 카드에 `rule_slots` 가 없으면 `legacy_to_slots()` 가 기존 `rule_conditions` 를 읽어 변환한다.
@@ -86,6 +109,7 @@ ratio_pct · ratio_basis 해석 (부이 사원 #508 검수 기준 1)
 from __future__ import annotations
 
 import copy
+import json
 import math
 import re
 from datetime import datetime, timedelta, timezone
@@ -591,6 +615,385 @@ def plan_exit_sells(slots, qty_held, triggered=None, initial_qty=None):
     return plan, left
 
 
+# ------------------------------------------------------------------ 중복 매도 차단 가드 (#1544 · 부이 사원 #1512)
+# 같은 청산 사이클에서 여러 매도 슬롯(stop_loss·exit·take_profit)이 동시에 발동하거나,
+# exit(legacy_sell)와 take_profit/stop_loss 카드에 같은 조건 줄이 겹쳐 있거나,
+# 같은 사이클·같은 날 재호출·재시작으로 다시 평가돼도 매도 주문은 한 번만 나가게 한다.
+#: resolve_exit_orders 가 주문을 건너뛴 사유 코드 → 설명(한국어)
+EXIT_SKIP_LABELS = {
+    "single_exit_per_cycle": "single_exit_per_cycle — 이번 청산 사이클의 1회 실행 한도 사용됨",
+    "pending_in_flight": "미체결·진행 중(pending/in_flight) 매도 주문이 있어 매도 가능한 잔량이 없음 — 같은 수량 재주문 차단",
+    "remaining_qty_zero": "보유 수량 전부 매도 계획 — 잔량 0이라 뒤 슬롯 주문 차단",
+    "duplicate_condition": "같은 사이클의 앞선 주문과 같은 조건 줄로 발동 — 중복 매도 차단",
+    "already_executed_today": "run_once 규칙 — 같은 날 같은 (종목·전략·슬롯·식) 이미 실행됨",
+    "duplicate_order_in_cycle": "같은 청산 사이클에서 같은 주문이 이미 실행됨",
+    "zero_qty": "비율 계산 매도 수량 0주",
+}
+#: cycle_id 를 안 주면 그날 그 전략·종목을 하나의 청산 사이클로 본다(가장 안전)
+CYCLE_ID_DEFAULT = "default"
+#: 아직 살아 있는(미체결·진행 중) 주문 상태 — 이 상태가 있으면 남은 수량만 매도한다 (#1566 ③)
+OPEN_ORDER_STATES = ("pending", "in_flight", "submitted", "open", "working", "accepted",
+                     "partial", "partially_filled")
+#: 끝난 주문 상태 — 미체결 수량 합계에서 뺀다
+CLOSED_ORDER_STATES = ("filled", "done", "rejected", "cancelled", "canceled", "failed", "expired")
+
+
+def _canonical_json(obj):
+    try:
+        return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    except (TypeError, ValueError):
+        return str(obj)
+
+
+def row_fingerprint(row):
+    """조건행 1개의 지문 — `key|{params 정규 JSON}[|bar_offset=N&tf=..]`.
+
+    꺼진 행(on=False)·빈 행은 None. (key, params) 가 같고 bar_offset·tf 도 같아야 같은 조건 줄로 본다.
+    join·id·on 은 조건의 뜻이 아니라 결합 방식이므로 지문에 넣지 않는다.
+    """
+    if not isinstance(row, dict):
+        return None
+    if row.get("on") is False:
+        return None
+    key = str(row.get("key") or "").strip()
+    if not key:
+        return None
+    params = row.get("params") if isinstance(row.get("params"), dict) else {}
+    extra = []
+    bo = _int_or_none(row.get("bar_offset"))
+    if bo:
+        extra.append(f"bar_offset={bo}")
+    tf = str(row.get("tf") or "").strip().lower()
+    if tf:
+        extra.append(f"tf={tf}")
+    base = f"{key}|{_canonical_json(params)}"
+    return base + ("|" + "&".join(extra) if extra else "")
+
+
+def rule_condition_fingerprints(rule):
+    """전략식 1개의 켜진 조건행 지문 목록 (행 순서, 중복 제거)."""
+    out = []
+    rows = rule.get("rows") if isinstance(rule, dict) else None
+    for row in (rows or []):
+        fp = row_fingerprint(row)
+        if fp and fp not in out:
+            out.append(fp)
+    return out
+
+
+def detect_exit_overlap(slots, enabled_only=True):
+    """exit(청산) 슬롯과 take_profit/stop_loss 슬롯 사이에 같은 조건 줄이 겹치는지 검출한다.
+
+    부이 사원 #1512: 기존 매도 조건식(exit 의 legacy_sell)에 pnl_pct >= 7 / pnl_pct <= -4 가
+    그대로 들어 있고 익절·손절 카드에도 같은 조건이 있으면 함께 켜졌을 때 매도가 두 번 나갈 수 있다.
+    엔진 연결 전(그리고 UI 경고)에 이 함수로 겹침을 미리 잡는다. 순수 함수 — 상태를 바꾸지 않는다.
+
+    반환: 겹침 1건당
+      {"fingerprint": str, "key": str, "params": dict,
+       "slots": [겹친 슬롯… (EXIT_SLOT_PRIORITY 순)],
+       "hits": [{"slot", "rule_id", "rule_name"}, …]}
+    · 조건 지문은 row_fingerprint(row) — (key, params)·bar_offset·tf 가 모두 같아야 같은 줄이다.
+    · 서로 다른 매도 슬롯(예: exit ↔ take_profit)에 같은 줄이 있을 때만 겹침이다 — 같은 슬롯 안 중복은 제외.
+    · enabled_only=True(기본)면 꺼진 식(enabled=False)은 보지 않는다.
+    · 겹침이 없으면 [] — 예: 청산에 시간·장마감(time_window)만 있으면 0건.
+    """
+    sl = normalize_strategy_slots(slots, strict=False)
+    index, order = {}, []
+    for slot in EXIT_SLOT_PRIORITY:
+        for rule in sl[slot]:
+            if enabled_only and not rule.get("enabled"):
+                continue
+            for row in (rule.get("rows") or []):
+                fp = row_fingerprint(row)
+                if not fp:
+                    continue
+                if fp not in index:
+                    params = row.get("params") if isinstance(row.get("params"), dict) else {}
+                    index[fp] = {"fingerprint": fp, "key": str(row.get("key") or ""),
+                                 "params": copy.deepcopy(params), "hits": []}
+                    order.append(fp)
+                hit = {"slot": slot, "rule_id": rule["id"], "rule_name": rule["name"]}
+                if hit not in index[fp]["hits"]:
+                    index[fp]["hits"].append(hit)
+    out = []
+    for fp in order:
+        item = index[fp]
+        slots_seen = []
+        for slot in EXIT_SLOT_PRIORITY:
+            if any(h["slot"] == slot for h in item["hits"]):
+                slots_seen.append(slot)
+        if len(slots_seen) < 2:
+            continue
+        rec = dict(item)
+        rec["slots"] = slots_seen
+        out.append(rec)
+    return out
+
+
+def _norm_position_id(position_id):
+    """보유 사이클(position_id) 정규화 — None·빈 문자열은 None(기존 동작 유지), 값은 공백 정리."""
+    if position_id is None:
+        return None
+    s = str(position_id).strip()
+    return s or None
+
+
+def exit_cycle_key(trade_date, code, strategy_id, cycle_id=None, position_id=None):
+    """청산 사이클 1개의 멱등 키 — `YYYYMMDD:code:strategy_id:cycle[:cycle_id][:pos:{position_id}]`.
+
+    cycle_id 를 안 주면 `default` — 그날 그 전략·종목 전체를 하나의 청산 사이클로 본다(가장 안전).
+    평가 회차마다 다른 cycle_id(예: 시각·회차 번호)를 주면 회차별 1회로 좁혀진다.
+    position_id(보유 사이클 — 예: pos-1 → 전량 손절 → 같은 날 재매수 pos-2)를 주면 키 끝에
+    `:pos:{position_id}` 가 붙어 보유 사이클별로 분리된다. None·빈 문자열이면 기존 형식 그대로다.
+    """
+    td = re.sub(r"[^0-9]", "", str(trade_date or ""))
+    if not _TD_RE.match(td):
+        raise ValueError("trade_date 는 YYYYMMDD 8자리여야 합니다.")
+    cid = _exec_part(cycle_id, "cycle_id") if cycle_id not in (None, "") else CYCLE_ID_DEFAULT
+    key = ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"), "cycle", cid))
+    pid = _norm_position_id(position_id)
+    if pid is None:
+        return key
+    return key + ":pos:" + _exec_part(pid, "position_id")
+
+
+def exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id=None, position_id=None):
+    """매도 주문 1건의 멱등 키 — `exit_cycle_key(...):slot:rule_id`.
+
+    같은 청산 사이클에서 같은 주문이 두 번 나가지 않게 하는 키다(ExecutionGuard 에 기록).
+    position_id 를 주면 `exit_cycle_key(..., position_id)` 를 그대로 써서 보유 사이클별로 분리된다.
+    """
+    if slot not in EXIT_SLOTS:
+        raise ValueError(f"매도 주문 키의 슬롯은 {', '.join(EXIT_SLOTS)} 중 하나여야 합니다 (입력 '{slot}').")
+    return (exit_cycle_key(trade_date, code, strategy_id, cycle_id, position_id) + ":" + slot
+            + ":" + _exec_part(rule_id, "rule_id"))
+
+
+def _matched_fingerprints(rule, matched=None):
+    """발동한 조건 지문 집합 — matched(지문 또는 행 id 목록)가 있으면 그것만, 없으면 식의 켜진 행 전체."""
+    fps = rule_condition_fingerprints(rule)
+    if matched is None:
+        return set(fps)
+    by_id = {}
+    for row in (rule.get("rows") or []):
+        fp = row_fingerprint(row)
+        if fp and row.get("id"):
+            by_id[str(row.get("id"))] = fp
+    if isinstance(matched, (str, bytes)):
+        matched = [matched]
+    out = set()
+    for m in (matched or []):
+        s = str(m)
+        if s in fps:
+            out.add(s)
+        elif s in by_id:
+            out.add(by_id[s])
+    return out or set(fps)
+
+
+def pending_sell_qty(open_orders, code=None):
+    """미체결·진행 중(pending / in_flight) 매도 주문의 남은 수량 합계 (#1566 ③).
+
+    open_orders: 주문 목록[{…}] — 각 주문은 선택 키를 가진다.
+      · side: "sell"/"S" (매수 "buy"/"B" 는 제외 · 없으면 매도로 본다)
+      · state 또는 status: pending · in_flight · submitted · open · partial … (OPEN_ORDER_STATES)
+        끝난 상태(filled · rejected · cancelled · failed …)는 제외 · 없으면 살아 있는 주문으로 본다(보수적)
+      · code: 있으면 code 인자와 다를 때 제외
+      · 남은 수량: remaining_qty → pending_qty → unfilled_qty → (qty/quantity/order_qty − filled_qty)
+    이 합계를 qty_held 에서 빼면 지금 새로 매도할 수 있는 수량이다(resolve_exit_orders 의 pending_qty).
+    """
+    if not open_orders:
+        return 0
+    want_code = str(code).strip() if code not in (None, "") else None
+    total = 0
+    for o in open_orders:
+        if not isinstance(o, dict):
+            continue
+        side = str(o.get("side") or "").strip().lower()
+        if side in ("buy", "b", "매수"):
+            continue
+        if want_code and str(o.get("code") or "").strip() and str(o.get("code")).strip() != want_code:
+            continue
+        state = str(o.get("state") or o.get("status") or "").strip().lower()
+        if state in CLOSED_ORDER_STATES:
+            continue
+        rem = None
+        for k in ("remaining_qty", "pending_qty", "unfilled_qty"):
+            if o.get(k) not in (None, ""):
+                rem = _int_or_none(o.get(k))
+                break
+        if rem is None:
+            qty = 0
+            for k in ("qty", "quantity", "order_qty"):
+                if o.get(k) not in (None, ""):
+                    qty = _int_or_none(o.get(k)) or 0
+                    break
+            filled = _int_or_none(o.get("filled_qty")) or 0
+            rem = qty - filled
+        total += max(0, int(rem or 0))
+    return total
+
+
+def resolve_exit_orders(slots, qty_held, triggered=None, initial_qty=None, *,
+                        trade_date=None, code=None, strategy_id=None, cycle_id=None,
+                        guard=None, single_exit_per_cycle=False, dedupe_shared_condition=True,
+                        pending_qty=None, open_orders=None, position_id=None):
+    """매도계열 주문을 우선순위·수량 클램프·중복 가드와 함께 확정한다 (#1544 · #1566).
+
+    · 순서: EXIT_SLOT_PRIORITY(stop_loss → exit → take_profit) → 슬롯 안 priority.
+    · 수량: plan_exit_sells 와 같은 resolve_sell_qty 로 계산하며 합계는 매도 가능 수량 이내다.
+      매도 가능 수량 = qty_held − 미체결(in_flight/pending) 수량(pending_qty 또는 open_orders — 둘 다 주면 pending_qty 우선).
+      잔량이 0이 되면 뒤 슬롯 주문은 `remaining_qty_zero`, 미체결 주문이 보유를 덮고 있으면
+      `pending_in_flight` 로 스킵한다(미체결 동안 같은 수량 재주문 없음 — #1566 ③).
+    · 중복 차단(모두 skipped 에 사유 코드를 남긴다):
+        - dedupe_shared_condition=True(기본): 같은 사이클에서 앞서 '주문된' 식과 조건 줄 지문이
+          하나라도 겹치면 `duplicate_condition` (예: exit legacy_sell 의 pnl>=7 과 take_profit 의 pnl>=7).
+        - run_once=True 인 식이 같은 날 같은 (종목·전략·슬롯·식)로 이미 실행됐으면 `already_executed_today`
+          (execution_key).
+        - 같은 cycle_key 의 같은 주문(exit_order_key)이 이미 실행됐으면 `duplicate_order_in_cycle`
+          — 같은 사이클 재호출·재시작에도 주문 0건.
+        - single_exit_per_cycle=True: 한 청산 사이클에 첫 주문 1건만 허용하고 나머지는
+          `single_exit_per_cycle` (exit_cycle_key).
+    · position_id(보유 사이클 — 부이 사원 #1614): 주면 execution_key·exit_cycle_key·exit_order_key
+      끝에 `:pos:{position_id}` 가 붙어 같은 날 전량 손절 뒤 같은 종목 재매수(새 보유 사이클)는
+      앞 보유 사이클의 run_once·사이클 기록에 막히지 않는다. None·빈 문자열이면 기존과 100% 동일
+      (그날 그 종목·전략 = 1개 보유 사이클로 보아 안전 차단).
+    · trade_date·code·strategy_id 를 주면 주문마다 order_key·cycle_key·exec_key 를 붙인다.
+      guard(ExecutionGuard 인스턴스)를 주면 **실제로 내보낸 주문의 키만** 기록한다 —
+      주문 시도 전에 기록해야 응답 유실 뒤 재주문이 없다. status 는 `ExecutionGuard.to_dict()` 로
+      meta[rule_slot_exec:{YYYYMMDD}:{code}] 에 저장해 재시작 뒤 그대로 복원한다.
+    · 주문이 거절·취소·미체결 뒤 부분 체결만 남았으면 `release_exit_order(...)` 로 키를 풀어
+      남은 수량을 다시 매도할 수 있게 한다 — 가드가 손절을 막지 않는다 (#1566 ④).
+    · 반환: {"orders", "skipped", "hold_qty", "pending_qty", "sellable_qty", "total_qty", "remaining_qty",
+             "cycle_key", "single_exit_per_cycle", "position_id"}
+      orders 원소: {slot, rule_id, name, ratio_pct, ratio_basis, order_type, qty, run_once,
+                    order_key, cycle_key, exec_key}
+      skipped 원소: {slot, rule_id, name, reason, detail}
+    """
+    held = max(0, int(qty_held or 0))
+    init = held if initial_qty is None else max(0, int(initial_qty or 0))
+    pending = 0
+    if pending_qty is not None:
+        pending = max(0, _int_or_none(pending_qty) or 0)
+    elif open_orders:
+        pending = pending_sell_qty(open_orders, code=code)
+    sellable = max(0, held - pending)
+    ids_given = all(v not in (None, "") for v in (trade_date, code, strategy_id))
+    if guard is not None and not isinstance(guard, ExecutionGuard):
+        raise ValueError("guard 는 ExecutionGuard 인스턴스여야 합니다 (직렬화 상태는 ExecutionGuard.from_dict 로 복원).")
+    if guard is not None and not ids_given:
+        raise ValueError("guard(중복 매도 가드)를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
+    if cycle_id is not None and not ids_given:
+        raise ValueError("cycle_id 를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
+    pid = _norm_position_id(position_id)
+    if pid is not None and not ids_given:
+        raise ValueError("position_id 를 쓰려면 trade_date · code · strategy_id 가 모두 필요합니다.")
+
+    sl = normalize_strategy_slots(slots, strict=False)
+    matched_map = {}
+    if triggered is not None:
+        for t in triggered:
+            if isinstance(t, dict) and t.get("matched") is not None:
+                rid = t.get("id") if t.get("id") is not None else t.get("rule_id")
+                matched_map[(str(t.get("slot") or ""), str(rid if rid is not None else ""))] = t.get("matched")
+
+    cyc_key = exit_cycle_key(trade_date, code, strategy_id, cycle_id, pid) if ids_given else None
+    cycle_used = bool(guard is not None and cyc_key and guard.is_done(cyc_key))
+    left = sellable
+    orders, skipped = [], []
+    ordered_fps = set()
+
+    def _skip(slot, rule, reason, detail=None):
+        skipped.append({"slot": slot, "rule_id": rule["id"], "name": rule["name"], "reason": reason,
+                        "detail": detail or EXIT_SKIP_LABELS.get(reason, reason)})
+
+    for slot, rule in order_exit_rules(sl, triggered=triggered):
+        rid = rule["id"]
+        if single_exit_per_cycle and cycle_used:
+            _skip(slot, rule, "single_exit_per_cycle")
+            continue
+        if pending > 0 and left <= 0:
+            _skip(slot, rule, "pending_in_flight")
+            continue
+        if left <= 0:
+            _skip(slot, rule, "remaining_qty_zero")
+            continue
+        fps = _matched_fingerprints(rule, matched_map.get((slot, rid)))
+        if dedupe_shared_condition and fps and (fps & ordered_fps):
+            _skip(slot, rule, "duplicate_condition",
+                  detail=EXIT_SKIP_LABELS["duplicate_condition"] + " · 겹친 조건: "
+                         + ", ".join(sorted(fps & ordered_fps)))
+            continue
+        exec_k = order_k = None
+        if ids_given:
+            exec_k = execution_key(trade_date, code, strategy_id, slot, rid, pid)
+            order_k = exit_order_key(trade_date, code, strategy_id, slot, rid, cycle_id, pid)
+            if guard is not None:
+                if guard.is_done(order_k):
+                    _skip(slot, rule, "duplicate_order_in_cycle",
+                          detail=EXIT_SKIP_LABELS["duplicate_order_in_cycle"] + f" ({order_k})")
+                    continue
+                if rule.get("run_once", True) and guard.is_done(exec_k):
+                    _skip(slot, rule, "already_executed_today",
+                          detail=EXIT_SKIP_LABELS["already_executed_today"] + f" ({exec_k})")
+                    continue
+        use_init = init if rule.get("ratio_basis") == "initial_qty" else None
+        qty = resolve_sell_qty(left, rule["ratio_pct"], rule.get("ratio_basis") or "remaining_qty",
+                               initial_qty=use_init)
+        if qty <= 0:
+            _skip(slot, rule, "zero_qty")
+            continue
+        orders.append({"slot": slot, "rule_id": rid, "name": rule["name"],
+                       "ratio_pct": rule["ratio_pct"], "ratio_basis": rule["ratio_basis"],
+                       "order_type": rule["order_type"], "qty": qty, "run_once": rule["run_once"],
+                       "order_key": order_k, "cycle_key": cyc_key, "exec_key": exec_k})
+        left -= qty
+        if fps:
+            ordered_fps |= fps
+        if guard is not None:
+            if rule.get("run_once", True):
+                guard.mark(exec_k)
+            guard.mark(order_k)
+            guard.mark(cyc_key)
+            cycle_used = True
+
+    return {"orders": orders, "skipped": skipped, "hold_qty": held,
+            "pending_qty": pending, "sellable_qty": sellable,
+            "total_qty": sellable - left, "remaining_qty": left,
+            "cycle_key": cyc_key, "single_exit_per_cycle": bool(single_exit_per_cycle),
+            "position_id": pid}
+
+
+def release_exit_order(guard, trade_date, code, strategy_id, slot, rule_id, cycle_id=None,
+                       release_exec=True, position_id=None):
+    """거절·취소·부분 체결 뒤 남은 수량을 다시 매도할 수 있게 가드 키를 푼다 (#1566 ④).
+
+    resolve_exit_orders 가 주문을 내보낼 때 기록한 exit_order_key · execution_key (run_once) ·
+    exit_cycle_key(single_exit_per_cycle) 를 지운다. 주문이 **접수되어 살아 있는 동안(pending/in_flight)**
+    에는 부르지 않는다 — 미체결 중 재주문을 막는 것은 resolve_exit_orders 의 pending_qty 가 한다.
+    · 거절·취소(아무것도 체결 안 됨): release_exec=True 그대로 호출 → 같은 규칙·같은 날 다시 매도 가능
+    · 부분 체결(예: 100주 중 30주 체결, 남은 70주 취소): 남은 70주(qty_held)로 다시 매도 가능
+    · release_exec=False 면 주문 키만 풀고 run_once(같은 날 1회) 기록은 남긴다.
+    · position_id(보유 사이클 — 부이 사원 #1614)를 주면 그 보유 사이클의 키만 푼다 — 다른 보유
+      사이클(pos-2 등)의 기록에는 영향을 주지 않는다. None·빈 문자열이면 기존과 동일하다.
+    반환: 지운 키 목록(없었으면 []). guard 는 ExecutionGuard 인스턴스만 받는다.
+    """
+    if not isinstance(guard, ExecutionGuard):
+        raise ValueError("guard 는 ExecutionGuard 인스턴스여야 합니다.")
+    if slot not in EXIT_SLOTS:
+        raise ValueError(f"매도 주문 키의 슬롯은 {', '.join(EXIT_SLOTS)} 중 하나여야 합니다 (입력 '{slot}').")
+    pid = _norm_position_id(position_id)
+    keys = [exit_order_key(trade_date, code, strategy_id, slot, rule_id, cycle_id, pid),
+            exit_cycle_key(trade_date, code, strategy_id, cycle_id, pid)]
+    if release_exec:
+        keys.append(execution_key(trade_date, code, strategy_id, slot, rule_id, pid))
+    released = []
+    for k in keys:
+        if guard.unmark(k):
+            released.append(k)
+    return released
+
+
 # ------------------------------------------------------------------ 하위 호환 변환
 def _legacy_blocks_of(src):
     if not isinstance(src, dict):
@@ -778,29 +1181,50 @@ def _exec_part(value, field):
     return re.sub(r"[\s:]+", "_", s)
 
 
-def execution_key(trade_date, code, strategy_id, slot, rule_id):
-    """1회 실행 식별 키 — `YYYYMMDD:code:strategy_id:slot:rule_id`.
+def execution_key(trade_date, code, strategy_id, slot, rule_id, position_id=None):
+    """1회 실행 식별 키 — `YYYYMMDD:code:strategy_id:slot:rule_id[:pos:{position_id}]`.
 
     (trade_date, code, strategy_id, slot, rule_id) 다섯 값이 모두 다르면 다른 실행으로 본다.
+    position_id(보유 사이클 — 부이 사원 #1614)가 주어지면 키 끝에 `:pos:{position_id}` 를 붙여
+    같은 날 전량 손절 뒤 재매수한 새 보유 사이클이 앞 보유 사이클의 run_once 기록에 막히지 않게 한다.
+    position_id 가 None·빈 문자열이면 기존 형식과 100% 동일하다(하위 호환).
     """
     if slot not in SLOTS:
         raise ValueError(f"실행 키 슬롯은 {', '.join(SLOTS)} 중 하나여야 합니다 (입력 '{slot}').")
     td = re.sub(r"[^0-9]", "", str(trade_date or ""))
     if not _TD_RE.match(td):
         raise ValueError("trade_date 는 YYYYMMDD 8자리여야 합니다.")
-    return ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"),
-                     slot, _exec_part(rule_id, "rule_id")))
+    key = ":".join((td, _exec_part(code, "code"), _exec_part(strategy_id, "strategy_id"),
+                    slot, _exec_part(rule_id, "rule_id")))
+    pid = _norm_position_id(position_id)
+    if pid is None:
+        return key
+    return key + ":pos:" + _exec_part(pid, "position_id")
 
 
 def parse_execution_key(key):
-    """execution_key 문자열 → {trade_date, code, strategy_id, slot, rule_id}. 형식이 틀리면 ValueError."""
+    """execution_key 문자열 → {trade_date, code, strategy_id, slot, rule_id[, position_id]}.
+
+    기존 5절 형식은 position_id 키 없이 그대로 돌려준다(하위 호환).
+    보유 사이클 키(`...:slot:rule_id:pos:{position_id}`, 7절)는 position_id 를 함께 돌려준다.
+    형식이 틀리면 ValueError.
+    """
     parts = str(key or "").split(":")
+    position_id = None
+    if len(parts) == 7:
+        if parts[5] != "pos" or not parts[6]:
+            raise ValueError(f"실행 키 형식이 올바르지 않습니다: '{key}'")
+        position_id = parts[6]
+        parts = parts[:5]
     if len(parts) != 5:
         raise ValueError(f"실행 키 형식이 올바르지 않습니다: '{key}'")
     td, code, strategy_id, slot, rule_id = parts
     if not _TD_RE.match(td) or slot not in SLOTS or not (code and strategy_id and rule_id):
         raise ValueError(f"실행 키 형식이 올바르지 않습니다: '{key}'")
-    return {"trade_date": td, "code": code, "strategy_id": strategy_id, "slot": slot, "rule_id": rule_id}
+    out = {"trade_date": td, "code": code, "strategy_id": strategy_id, "slot": slot, "rule_id": rule_id}
+    if position_id is not None:
+        out["position_id"] = position_id
+    return out
 
 
 def execution_meta_key(trade_date, code):
@@ -844,6 +1268,14 @@ class ExecutionGuard:
 
     def mark(self, key):
         self._done.add(str(key))
+
+    def unmark(self, key):
+        """기록된 키를 하나 지운다(없으면 False) — 거절·취소·부분 체결 뒤 재매도 허용(#1566 ④)."""
+        key = str(key)
+        if key in self._done:
+            self._done.discard(key)
+            return True
+        return False
 
     def try_consume(self, key, run_once=True):
         """실행 허용이면 True(그리고 run_once=True 면 기록), 이미 했으면 False."""

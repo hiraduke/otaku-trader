@@ -5,6 +5,7 @@
 ========================================================
 #498 ③ · #501 · #503 · 부이 사원 #508 검수 기준 6개 반영
 시황 계층: #498 ⑤ · 비니 총괄 #513 · 부이 사원 #514 · 시황×관점×대응×복기 #516 · #518 추가 4개 태그
+중복 매도 차단 가드: #1544 · 부이 사원 #1512 — 조건 겹침 탐지 · 동일 청산 사이클 1회 실행 제한
 설계 문서: docs/four-slot-1n-schema-v1.md   모듈: rule_slots.py
 
 실행:  python selftest_four_slot.py
@@ -1124,6 +1125,458 @@ def t12_시황태그UI연동():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _guard_card_slots():
+    """부이 사원 #1512 시나리오 — 기존 매도 조건식(legacy_sell: pnl>=7 · pnl<=-4 · 고점-3%)이 exit 에 있고,
+    같은 조건이 take_profit(pnl>=7) · stop_loss(pnl<=-4) 카드에도 겹쳐 있는 카드."""
+    rc = {"buy": {"rows": []}, "sell": {"rows": [
+        row("pnl_pct", op=">=", value=7), row("pnl_pct", op="<=", value=-4),
+        row("high_drop_pct", op="<=", value=-3)]}}
+    sl = rs.legacy_to_slots(rc)
+    sl["exit"][0]["ratio_pct"] = 50.0
+    sl["take_profit"] = [{"id": "tp_7", "name": "평단 +7% 익절", "priority": 10, "ratio_pct": 50,
+                         "rows": [tp_row(7)]}]
+    sl["stop_loss"] = [{"id": "sl_4", "name": "평단 -4% 손절", "priority": 10, "ratio_pct": 50,
+                       "rows": [sl_row(-4)]}]
+    return sl
+
+
+def t13_중복매도_가드():
+    print("\n[13] 중복 매도 차단 가드 — 조건 겹침 탐지 · 동일 청산 사이클 1회 제한 (#1544 · 부이 #1512 · #1566 검수 5가지)")
+
+    # --- 1) 조건 지문 · detect_exit_overlap
+    fp_a = rs.row_fingerprint({"key": "pnl_pct", "params": {"value": 7, "op": ">="}})
+    fp_b = rs.row_fingerprint({"key": "pnl_pct", "params": {"op": ">=", "value": 7}})
+    check("row_fingerprint — params 키 순서와 무관하게 같은 지문", fp_a == fp_b and fp_a.startswith("pnl_pct|"))
+    check("row_fingerprint — 꺼진 행(on=False)·빈 행은 None",
+          rs.row_fingerprint({"key": "pnl_pct", "on": False}) is None
+          and rs.row_fingerprint({}) is None)
+    check("row_fingerprint — 조건 값이 다르면 다른 지문 · bar_offset·tf 가 다르면 다른 지문",
+          rs.row_fingerprint(tp_row(7)) != rs.row_fingerprint(tp_row(8))
+          and rs.row_fingerprint(tp_row(7)) != rs.row_fingerprint({"key": "pnl_pct", "params": {"op": ">=", "value": 7}, "tf": "1m"})
+          and rs.row_fingerprint(tp_row(7)) != rs.row_fingerprint({"key": "pnl_pct", "params": {"op": ">=", "value": 7}, "bar_offset": 1}))
+
+    sl_ov = _guard_card_slots()
+    ov = rs.detect_exit_overlap(sl_ov)
+    check("detect_exit_overlap — legacy_sell(pnl>=7, pnl<=-4) ↔ take_profit/stop_loss 정확히 2건 검출",
+          len(ov) == 2, str([(o["key"], o["params"], o["slots"]) for o in ov]))
+    by_params = {(o["key"], o["params"]["op"], o["params"]["value"]): o for o in ov}
+    o7 = by_params.get(("pnl_pct", ">=", 7.0))
+    o4 = by_params.get(("pnl_pct", "<=", -4.0))
+    check("겹침 pnl>=7 — exit(legacy_sell) ↔ take_profit(tp_7) · slots 는 EXIT_SLOT_PRIORITY 순",
+          o7 is not None and o7["slots"] == ["exit", "take_profit"]
+          and {(h["slot"], h["rule_id"]) for h in o7["hits"]} == {("exit", "legacy_sell"), ("take_profit", "tp_7")})
+    check("겹침 pnl<=-4 — stop_loss(sl_4) ↔ exit(legacy_sell)",
+          o4 is not None and o4["slots"] == ["stop_loss", "exit"]
+          and {(h["slot"], h["rule_id"]) for h in o4["hits"]} == {("stop_loss", "sl_4"), ("exit", "legacy_sell")})
+    check("겹침에 없는 조건(고점 대비 -3% 은 legacy_sell 에만)은 검출되지 않음",
+          all(o["key"] != "high_drop_pct" for o in ov))
+
+    time_only = {
+        "exit": [{"id": "legacy_sell", "name": "장마감 청산", "priority": 10, "ratio_pct": 100,
+                  "rows": [row("time_window", start="15:20", end="15:30")]}],
+        "take_profit": [{"id": "tp_7", "priority": 10, "ratio_pct": 50, "rows": [tp_row(7)]}],
+        "stop_loss": [{"id": "sl_4", "priority": 10, "ratio_pct": 50, "rows": [sl_row(-4)]}],
+    }
+    check("시간/장마감(time_window)만 있는 청산 → 중복 0건", rs.detect_exit_overlap(time_only) == [])
+    check("빈 슬롯 → 중복 0건", rs.detect_exit_overlap({}) == [])
+
+    same_slot = {"take_profit": [
+        {"id": "tp_a", "rows": [tp_row(7)]}, {"id": "tp_b", "rows": [tp_row(7)]}]}
+    check("같은 슬롯 안 중복은 겹침(detect_exit_overlap)으로 세지 않음", rs.detect_exit_overlap(same_slot) == [])
+
+    off_rule = copy.deepcopy(sl_ov)
+    off_rule["take_profit"][0]["enabled"] = False
+    check("꺼진 식(enabled=False)은 기본(enabled_only=True) 검출에서 제외 · enabled_only=False 면 검출",
+          len(rs.detect_exit_overlap(off_rule)) == 1
+          and len(rs.detect_exit_overlap(off_rule, enabled_only=False)) == 2)
+    off_row = copy.deepcopy(sl_ov)
+    off_row["take_profit"][0]["rows"][0]["on"] = False
+    check("꺼진 조건행(on=False)은 겹침에서 제외 → pnl>=7 겹침 사라짐", len(rs.detect_exit_overlap(off_row)) == 1)
+
+    # --- 2) 멱등 키
+    ck = rs.exit_cycle_key("2026-12-27", "005930", "swing_breakout", "c1")
+    check("exit_cycle_key — YYYYMMDD:code:strategy:cycle:cycle_id", ck == "20261227:005930:swing_breakout:cycle:c1", ck)
+    check("exit_cycle_key — cycle_id 없으면 default(그날 그 전략·종목 = 한 청산 사이클)",
+          rs.exit_cycle_key("20261227", "005930", "swing_breakout") == "20261227:005930:swing_breakout:cycle:default")
+    ok = rs.exit_order_key("20261227", "005930", "swing_breakout", "exit", "legacy_sell", "c1")
+    check("exit_order_key — exit_cycle_key:slot:rule_id",
+          ok == "20261227:005930:swing_breakout:cycle:c1:exit:legacy_sell", ok)
+    ok_parse_err, _m = raises(rs.parse_execution_key, ck)
+    check("cycle 키는 실행 키(execution_key) 형식과 구분됨 — parse_execution_key 는 오류", ok_parse_err)
+    bad_slot, _m = raises(rs.exit_order_key, "20261227", "005930", "s", "buy", "b1", "c1")
+    bad_date, _m = raises(rs.exit_cycle_key, "2026122", "005930", "s", "c1")
+    check("exit_order_key — 매수 슬롯·잘못된 날짜는 오류", bad_slot and bad_date)
+
+    # --- 3) 동시 발동 — 우선순위·클램프·잔량 0 차단
+    distinct = {
+        "stop_loss": [{"id": "sl", "name": "손절 40%", "priority": 100, "ratio_pct": 40, "rows": [sl_row(-4)]}],
+        "exit": [{"id": "ex", "name": "청산 30%", "priority": 5, "ratio_pct": 30,
+                  "rows": [row("time_window", start="15:20", end="15:30")]}],
+        "take_profit": [{"id": "tp", "name": "익절 50%", "priority": 1, "ratio_pct": 50, "rows": [tp_row(7)]}],
+    }
+    r = rs.resolve_exit_orders(distinct, 100)
+    check("동시 발동 — 우선순위 stop_loss → exit → take_profit 순서",
+          [o["slot"] for o in r["orders"]] == ["stop_loss", "exit", "take_profit"])
+    check("동시 발동 — 합계 매도 수량 <= 보유 100주 (40 + 18 + 21 = 79주, 잔량 21주)",
+          [o["qty"] for o in r["orders"]] == [40, 18, 21] and r["total_qty"] == 79
+          and r["remaining_qty"] == 21 and r["total_qty"] <= r["hold_qty"] == 100,
+          f"{[o['qty'] for o in r['orders']]} total={r['total_qty']}")
+    check("resolve_exit_orders(가드 없음) — 수량은 기존 plan_exit_sells 와 동일(하위 호환)",
+          [o["qty"] for o in r["orders"]] == [p["qty"] for p in rs.plan_exit_sells(distinct, 100)[0]])
+
+    full_stop = {
+        "stop_loss": [{"id": "sl_all", "priority": 10, "ratio_pct": 100, "rows": [sl_row(-4)]}],
+        "exit": [{"id": "ex_all", "priority": 10, "ratio_pct": 100,
+                  "rows": [row("time_window", start="15:20", end="15:30")]}],
+        "take_profit": [{"id": "tp_all", "priority": 10, "ratio_pct": 100, "rows": [tp_row(7)]}],
+    }
+    r2 = rs.resolve_exit_orders(full_stop, 25)
+    check("손절 100% 먼저 25주 전량 → 잔량 0 이후 exit·take_profit 주문 차단(remaining_qty_zero)",
+          [(o["slot"], o["qty"]) for o in r2["orders"]] == [("stop_loss", 25)]
+          and r2["remaining_qty"] == 0 and r2["total_qty"] == 25
+          and [(s["slot"], s["reason"]) for s in r2["skipped"]]
+          == [("exit", "remaining_qty_zero"), ("take_profit", "remaining_qty_zero")],
+          str([(s["slot"], s["reason"]) for s in r2["skipped"]]))
+
+    # --- 4) 같은 조건 줄 중복 발동 차단 (legacy_sell + take_profit/stop_loss)
+    sl_ov = _guard_card_slots()
+    r3 = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "exit", "id": "legacy_sell"}, {"slot": "take_profit", "id": "tp_7"}])
+    check("legacy_sell(exit) + take_profit 이 같은 pnl>=7 로 동시 발동 → exit 먼저 50주, take_profit 중복 차단",
+          [(o["slot"], o["rule_id"], o["qty"]) for o in r3["orders"]] == [("exit", "legacy_sell", 50)]
+          and r3["total_qty"] == 50
+          and [(s["slot"], s["rule_id"], s["reason"]) for s in r3["skipped"]]
+          == [("take_profit", "tp_7", "duplicate_condition")],
+          str([(s["slot"], s["reason"]) for s in r3["skipped"]]))
+    check("duplicate_condition 스킵 사유에 겹친 조건 지문이 detail 로 남는다",
+          "pnl_pct" in r3["skipped"][0]["detail"] and "겹친 조건" in r3["skipped"][0]["detail"])
+
+    r4 = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "stop_loss", "id": "sl_4"}, {"slot": "exit", "id": "legacy_sell"}])
+    check("stop_loss(pnl<=-4) 먼저 50주 → 같은 줄을 가진 legacy_sell(exit) 은 duplicate_condition 차단",
+          [(o["slot"], o["rule_id"], o["qty"]) for o in r4["orders"]] == [("stop_loss", "sl_4", 50)]
+          and [(s["slot"], s["reason"]) for s in r4["skipped"]] == [("exit", "duplicate_condition")])
+
+    r5 = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "exit", "id": "legacy_sell"}, {"slot": "take_profit", "id": "tp_7"}],
+        dedupe_shared_condition=False)
+    check("dedupe_shared_condition=False → 조건 겹침 차단을 끄고 잔량 클램프만 적용(50 + 25주)",
+          [(o["slot"], o["qty"]) for o in r5["orders"]] == [("exit", 50), ("take_profit", 25)]
+          and r5["total_qty"] == 75)
+
+    r6 = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "exit", "id": "legacy_sell", "matched": ["C"]}, {"slot": "take_profit", "id": "tp_7"}])
+    check("발동 조건(matched=행 C 고점대비)을 주면 겹치지 않는 take_profit 은 정상 주문(50 + 25주)",
+          [(o["slot"], o["qty"]) for o in r6["orders"]] == [("exit", 50), ("take_profit", 25)]
+          and r6["total_qty"] == 75, str([(o["slot"], o["qty"]) for o in r6["orders"]]))
+
+    r7 = rs.resolve_exit_orders(sl_ov, 100)
+    check("triggered 없음(전부 발동 취급) — 어떤 경우에도 총 매도 수량 <= 보유 수량",
+          r7["total_qty"] <= 100 and sum(o["qty"] for o in r7["orders"]) == r7["total_qty"]
+          and r7["total_qty"] + r7["remaining_qty"] == 100)
+
+    # --- 5) 동일 사이클 재호출 · run_once · 재시작 · single_exit_per_cycle
+    IDS = dict(trade_date="20261227", code="005930", strategy_id="swing_breakout")
+    g = rs.ExecutionGuard()
+    c1 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c1", guard=g, **IDS)
+    check("가드 첫 호출 — 주문에 order_key·cycle_key·exec_key 가 붙는다",
+          len(c1["orders"]) == 1 and c1["orders"][0]["qty"] == 40
+          and c1["orders"][0]["order_key"] == "20261227:005930:swing_breakout:cycle:c1:stop_loss:sl"
+          and c1["orders"][0]["cycle_key"] == "20261227:005930:swing_breakout:cycle:c1"
+          and c1["orders"][0]["exec_key"] == "20261227:005930:swing_breakout:stop_loss:sl")
+    c1_again = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                      cycle_id="c1", guard=g, **IDS)
+    check("같은 cycle_key 재호출 → 중복 매도 주문 0건 (duplicate_order_in_cycle)",
+          c1_again["orders"] == [] and c1_again["total_qty"] == 0
+          and [(s["slot"], s["reason"]) for s in c1_again["skipped"]] == [("stop_loss", "duplicate_order_in_cycle")],
+          str([(s["slot"], s["reason"]) for s in c1_again["skipped"]]))
+    c2 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c2", guard=g, **IDS)
+    check("run_once=True 규칙 — 같은 날 새 사이클(c2) 재호출도 already_executed_today 로 차단",
+          c2["orders"] == [] and [(s["slot"], s["reason"]) for s in c2["skipped"]]
+          == [("stop_loss", "already_executed_today")])
+
+    always = {"take_profit": [{"id": "tp_always", "name": "상시 익절", "priority": 10, "ratio_pct": 50,
+                              "run_once": False, "rows": [tp_row(7)]}]}
+    gb = rs.ExecutionGuard()
+    a1 = rs.resolve_exit_orders(always, 100, cycle_id="c1", guard=gb, **IDS)
+    a2 = rs.resolve_exit_orders(always, 100, cycle_id="c1", guard=gb, **IDS)
+    a3 = rs.resolve_exit_orders(always, 100, cycle_id="c2", guard=gb, **IDS)
+    a4 = rs.resolve_exit_orders(always, 100, cycle_id="c3", guard=gb, trade_date="20261228", code="005930",
+                                strategy_id="swing_breakout")
+    check("run_once=False — 같은 사이클 재호출은 차단(duplicate_order_in_cycle), 새 사이클은 허용",
+          len(a1["orders"]) == 1 and a1["orders"][0]["qty"] == 50
+          and a2["orders"] == [] and a2["skipped"][0]["reason"] == "duplicate_order_in_cycle"
+          and len(a3["orders"]) == 1 and a3["orders"][0]["qty"] == 50)
+    check("다음 날짜(20261228)는 새 실행으로 허용", len(a4["orders"]) == 1)
+
+    # 재시작 안전 — 가드 상태를 JSON 으로 저장·복원한 뒤 같은 사이클 재호출 → 0건, 새 사이클 run_once → 차단
+    blob = json.dumps(g.to_dict(), ensure_ascii=False)
+    g_restarted = rs.ExecutionGuard.from_dict(json.loads(blob))
+    cr = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c1", guard=g_restarted, **IDS)
+    cr2 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                 cycle_id="c9", guard=g_restarted, **IDS)
+    check("재시작(가드 JSON 복원) 뒤 같은 사이클 재호출 → 0건 · 새 사이클 run_once → already_executed_today",
+          cr["orders"] == [] and cr["skipped"][0]["reason"] == "duplicate_order_in_cycle"
+          and cr2["orders"] == [] and cr2["skipped"][0]["reason"] == "already_executed_today")
+
+    # cycle_id 없음 → 그날 그 전략·종목 전체가 한 사이클(default)
+    gd = rs.ExecutionGuard()
+    d1 = rs.resolve_exit_orders(always, 100, guard=gd, **IDS)
+    d2 = rs.resolve_exit_orders(always, 100, guard=gd, **IDS)
+    check("cycle_id 없음 — 그날 default 사이클 1회 · 재호출 0건",
+          len(d1["orders"]) == 1 and d1["orders"][0]["cycle_key"].endswith(":cycle:default")
+          and d2["orders"] == [] and d2["skipped"][0]["reason"] == "duplicate_order_in_cycle")
+
+    gs = rs.ExecutionGuard()
+    s1 = rs.resolve_exit_orders(distinct, 100, cycle_id="c1", guard=gs, single_exit_per_cycle=True, **IDS)
+    s2 = rs.resolve_exit_orders(distinct, 100, cycle_id="c1", guard=gs, single_exit_per_cycle=True, **IDS)
+    check("single_exit_per_cycle=True — 한 청산 사이클에 첫 주문(stop_loss 40주) 1건만, 나머지 차단",
+          [(o["slot"], o["qty"]) for o in s1["orders"]] == [("stop_loss", 40)]
+          and [(s["slot"], s["reason"]) for s in s1["skipped"]]
+          == [("exit", "single_exit_per_cycle"), ("take_profit", "single_exit_per_cycle")],
+          str([(s["slot"], s["reason"]) for s in s1["skipped"]]))
+    check("single_exit_per_cycle=True — 같은 사이클 재호출도 0건",
+          s2["orders"] == [] and all(s["reason"] == "single_exit_per_cycle" for s in s2["skipped"]))
+
+    sk_reasons = {s["reason"] for s in (r2["skipped"] + r3["skipped"] + c1_again["skipped"] + c2["skipped"]
+                                         + a2["skipped"] + s1["skipped"])}
+    check("모든 스킵 사유 코드에 설명(EXIT_SKIP_LABELS)이 있다", sk_reasons <= set(rs.EXIT_SKIP_LABELS))
+
+    bad1, _m = raises(rs.resolve_exit_orders, distinct, 100, guard=rs.ExecutionGuard())
+    bad2, _m = raises(rs.resolve_exit_orders, distinct, 100, cycle_id="c1")
+    bad3, _m = raises(rs.resolve_exit_orders, distinct, 100, guard={}, **IDS)
+    check("guard/cycle_id 에 trade_date·code·strategy_id 없으면 오류 · guard 는 ExecutionGuard 만",
+          bad1 and bad2 and bad3)
+    check("보유 0주 → 주문 없음(모두 remaining_qty_zero)",
+          rs.resolve_exit_orders(distinct, 0)["orders"] == []
+          and all(s["reason"] == "remaining_qty_zero" for s in rs.resolve_exit_orders(distinct, 0)["skipped"]))
+    check("가드 없이도 같은 조건 줄 중복은 차단된다(순수 함수 기본값)",
+          rs.resolve_exit_orders(sl_ov, 100, triggered=[
+              {"slot": "exit", "id": "legacy_sell"}, {"slot": "take_profit", "id": "tp_7"}])["orders"][0]["slot"] == "exit"
+          and len(rs.resolve_exit_orders(sl_ov, 100, triggered=[
+              {"slot": "exit", "id": "legacy_sell"}, {"slot": "take_profit", "id": "tp_7"}])["orders"]) == 1)
+
+    # --- 6) 부이 사원 #1566 검수 기준 5가지 (번호별 1:1)
+    # ① take_profit ↔ exit(legacy_sell) 같은 조건 동시 발동 → 같은 수량 주문은 1건 확실히
+    r_1 = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "take_profit", "id": "tp_7"}, {"slot": "exit", "id": "legacy_sell"}])
+    r_1b = rs.resolve_exit_orders(sl_ov, 100, triggered=[
+        {"slot": "take_profit", "id": "tp_7"}, {"slot": "exit", "id": "legacy_sell"}], dedupe_shared_condition=False)
+    check("#1566 ① 익절(take_profit) + 청산(exit/legacy_sell) 같은 조건 pnl>=7 동시 발동 → 주문 1건만(exit 50주 · take_profit 중복 차단)",
+          len(r_1["orders"]) == 1 and r_1["orders"][0]["slot"] == "exit" and r_1["orders"][0]["qty"] == 50
+          and [(s["slot"], s["reason"]) for s in r_1["skipped"]] == [("take_profit", "duplicate_condition")]
+          and r_1["total_qty"] == 50,
+          str([(o["slot"], o["qty"]) for o in r_1["orders"]]))
+    check("#1566 ① (대조군) dedupe_shared_condition=False 면 잔량 클램프로 50+25주 — 기본값에서만 같은 조건 중복을 막는다",
+          [(o["slot"], o["qty"]) for o in r_1b["orders"]] == [("exit", 50), ("take_profit", 25)]
+          and r_1b["total_qty"] == 75)
+
+    # ② 1차 익절 50% 뒤 청산 발동 → 남은 수량(50%)만 매도
+    tp_then_exit = {
+        "take_profit": [{"id": "tp_half", "name": "1차 익절 50%", "priority": 10, "ratio_pct": 50,
+                         "rows": [tp_row(7)]}],
+        "exit": [{"id": "ex_close", "name": "장마감 청산", "priority": 10, "ratio_pct": 100,
+                  "rows": [row("time_window", start="15:20", end="15:30")]}],
+    }
+    g_tp = rs.ExecutionGuard()
+    e1 = rs.resolve_exit_orders(tp_then_exit, 100, triggered=[{"slot": "take_profit", "id": "tp_half"}],
+                                cycle_id="c1", guard=g_tp, **IDS)
+    e2 = rs.resolve_exit_orders(tp_then_exit, 50, triggered=[{"slot": "exit", "id": "ex_close"}],
+                                cycle_id="c2", guard=g_tp, **IDS)
+    e3 = rs.resolve_exit_orders(tp_then_exit, 50)
+    check("#1566 ② 1차 익절 50%(100주 중 50주) 뒤 청산 발동 → 남은 50주만 매도(잔량 0)",
+          [(o["slot"], o["qty"]) for o in e1["orders"]] == [("take_profit", 50)]
+          and [(o["slot"], o["qty"]) for o in e2["orders"]] == [("exit", 50)]
+          and e2["total_qty"] == 50 and e2["remaining_qty"] == 0
+          and [(o["slot"], o["qty"]) for o in e3["orders"]] == [("exit", 50)],
+          str([(o["slot"], o["qty"]) for o in e2["orders"]]))
+
+    # ③ 미체결 주문(pending_qty · in_flight) 있는 동안 같은 수량 재주문 없음
+    mixed_open = [
+        {"side": "sell", "state": "in_flight", "remaining_qty": 40},
+        {"side": "sell", "status": "pending", "qty": 100, "filled_qty": 30},
+        {"side": "sell", "state": "filled", "qty": 50},
+        {"side": "sell", "state": "rejected", "qty": 50},
+        {"side": "buy", "state": "pending", "qty": 30},
+        {"side": "sell", "state": "pending", "code": "000660", "qty": 20},
+    ]
+    check("pending_sell_qty — in_flight·pending 매도만 합산(체결·거절·매수·다른 종목 제외 · qty−filled_qty 계산)",
+          rs.pending_sell_qty(mixed_open, code="005930") == 40 + 70
+          and rs.pending_sell_qty([]) == 0 and rs.pending_sell_qty(None) == 0)
+    g_pd = rs.ExecutionGuard()
+    p1 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c1", guard=g_pd, pending_qty=100, **IDS)
+    p1b = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                 cycle_id="c2", guard=g_pd,
+                                 open_orders=[{"side": "sell", "state": "in_flight", "remaining_qty": 100}], **IDS)
+    p1c = rs.resolve_exit_orders(distinct, 100, pending_qty=150)
+    check("#1566 ③ 미체결 100주(in_flight) 있는 동안 → 매도 주문 0건(pending_in_flight) · 다음 사이클도 0건 · 보유 초과 미체결도 0건",
+          p1["orders"] == [] and p1["pending_qty"] == 100 and p1["sellable_qty"] == 0
+          and [(s["slot"], s["reason"]) for s in p1["skipped"]] == [("stop_loss", "pending_in_flight")]
+          and p1b["orders"] == [] and p1b["skipped"][0]["reason"] == "pending_in_flight"
+          and p1c["orders"] == [] and p1c["sellable_qty"] == 0)
+    g_pd2 = rs.ExecutionGuard()
+    p2 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c3", guard=g_pd2, pending_qty=40, **IDS)
+    check("#1566 ③ 미체결 40주 + 보유 100주 → 매도 가능 60주만: 손절 40% → 24주만 주문(60 기준)",
+          [(o["slot"], o["qty"]) for o in p2["orders"]] == [("stop_loss", 24)]
+          and p2["sellable_qty"] == 60 and p2["total_qty"] == 24 and p2["remaining_qty"] == 36
+          and p2["total_qty"] <= p2["sellable_qty"])
+
+    # ④ 주문 거절·부분 체결이면 남은 수량은 다시 매도 가능 (가드가 손절을 막으면 안 됨)
+    stop_only = {"stop_loss": [{"id": "sl_all", "name": "전량 손절", "priority": 10, "ratio_pct": 100,
+                               "rows": [sl_row(-4)]}]}
+    g_rj = rs.ExecutionGuard()
+    q1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_rj, **IDS)
+    q_block = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_rj, **IDS)
+    rel = rs.release_exit_order(g_rj, slot="stop_loss", rule_id="sl_all", cycle_id="c1", **IDS)
+    q_retry = rs.resolve_exit_orders(stop_only, 100, cycle_id="c3", guard=g_rj, **IDS)
+    check("#1566 ④ 주문 거절 → release_exit_order 로 키를 풀면 같은 날 손절이 100주(남은 수량)를 다시 매도한다",
+          [(o["slot"], o["qty"]) for o in q1["orders"]] == [("stop_loss", 100)]
+          and q_block["orders"] == [] and q_block["skipped"][0]["reason"] == "already_executed_today"
+          and len(rel) == 3 and q_retry["orders"][0]["qty"] == 100
+          and not g_rj.is_done("20261227:005930:swing_breakout:cycle:c1:stop_loss:sl_all"),
+          f"rel={len(rel)}")
+    g_pf = rs.ExecutionGuard()
+    f1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_pf, **IDS)
+    f_pending = rs.resolve_exit_orders(stop_only, 70, cycle_id="c2", guard=g_pf,
+                                       open_orders=[{"side": "sell", "state": "in_flight", "remaining_qty": 70}], **IDS)
+    rel2 = rs.release_exit_order(g_pf, slot="stop_loss", rule_id="sl_all", cycle_id="c1", **IDS)
+    f_after = rs.resolve_exit_orders(stop_only, 70, cycle_id="c3", guard=g_pf, **IDS)
+    check("#1566 ④ 부분 체결(100주 주문 중 30주 체결 · 70주 in_flight) 동안 0건 → 잔여 취소·release 뒤 남은 70주만 재매도",
+          [(o["slot"], o["qty"]) for o in f1["orders"]] == [("stop_loss", 100)]
+          and f_pending["orders"] == [] and f_pending["skipped"][0]["reason"] == "pending_in_flight"
+          and len(rel2) == 3
+          and [(o["slot"], o["qty"]) for o in f_after["orders"]] == [("stop_loss", 70)])
+    g_rk = rs.ExecutionGuard()
+    rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_rk, **IDS)
+    rel_keep = rs.release_exit_order(g_rk, slot="stop_loss", rule_id="sl_all", cycle_id="c1", release_exec=False, **IDS)
+    after_keep = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_rk, **IDS)
+    check("#1566 ④ release_exec=False(주문 키만) → run_once 기록은 남아 같은 날 재실행 차단 · 없는 키 unmark 는 False",
+          len(rel_keep) == 2 and after_keep["orders"] == []
+          and after_keep["skipped"][0]["reason"] == "already_executed_today"
+          and g_rk.unmark("no-such-key") is False)
+    g_tpr = rs.ExecutionGuard()
+    rs.resolve_exit_orders(sl_ov, 100, triggered=[{"slot": "take_profit", "id": "tp_7"}],
+                           cycle_id="c1", guard=g_tpr, **IDS)
+    rs.release_exit_order(g_tpr, slot="take_profit", rule_id="tp_7", cycle_id="c1", **IDS)
+    after_tp_reject = rs.resolve_exit_orders(sl_ov, 100, triggered=[{"slot": "stop_loss", "id": "sl_4"}],
+                                             cycle_id="c2", guard=g_tpr, **IDS)
+    check("#1566 ④ 익절 주문 거절 뒤에도 손절은 막히지 않는다(다음 사이클에서 50주 매도)",
+          [(o["slot"], o["qty"]) for o in after_tp_reject["orders"]] == [("stop_loss", 50)])
+    bad_rel, _m = raises(rs.release_exit_order, {}, slot="stop_loss", rule_id="x", **IDS)
+    bad_rel_slot, _m = raises(rs.release_exit_order, rs.ExecutionGuard(), slot="buy", rule_id="x", **IDS)
+    check("release_exit_order — guard 타입·매수 슬롯은 오류", bad_rel and bad_rel_slot)
+
+    # ⑤ 재시작 후에도 '1회 실행' 기록 유지 — meta[rule_slot_exec:{YYYYMMDD}:{code}] 직렬화 왕복
+    g_rs = rs.ExecutionGuard()
+    rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                           cycle_id="c1", guard=g_rs, **IDS)
+    meta_key = rs.execution_meta_key("20261227", "005930")
+    meta = {meta_key: g_rs.to_dict()}
+    blob = json.dumps(meta, ensure_ascii=False)
+    loaded = json.loads(blob)
+    g_restart = rs.ExecutionGuard.from_dict(loaded[meta_key])
+    x1 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c1", guard=g_restart, **IDS)
+    x2 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c9", guard=g_restart, **IDS)
+    x3 = rs.resolve_exit_orders(distinct, 100, triggered=[{"slot": "stop_loss", "id": "sl"}],
+                                cycle_id="c10", guard=g_restart,
+                                trade_date="20261228", code="005930", strategy_id="swing_breakout")
+    check("#1566 ⑤ meta[rule_slot_exec:{YYYYMMDD}:{code}] JSON 저장→재로드(재시작) 뒤에도 같은 날 run_once 재실행 차단 · 다음 날은 허용",
+          meta_key == "rule_slot_exec:20261227:005930"
+          and x1["orders"] == [] and x1["skipped"][0]["reason"] == "duplicate_order_in_cycle"
+          and x2["orders"] == [] and x2["skipped"][0]["reason"] == "already_executed_today"
+          and len(x3["orders"]) == 1 and x3["orders"][0]["qty"] == 40,
+          f"x1={x1['orders']} x2={x2['skipped'][:1]} x3={x3['orders']}")
+
+    # --- 7) 보유 사이클(position_id) 분리 — 부이 사원 #1614
+    pk_base = rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all")
+    check("#1614 position_id=None·빈 문자열 — execution_key 기존 형식 그대로(하위 호환)",
+          rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", None) == pk_base
+          and rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", "") == pk_base
+          and pk_base == "20261227:005930:swing_breakout:stop_loss:sl_all", pk_base)
+    pk1 = rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", "pos-1")
+    pk2 = rs.execution_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", "pos-2")
+    check("#1614 position_id — execution_key 끝에 :pos:{position_id}, 보유 사이클별로 다른 키",
+          pk1 == "20261227:005930:swing_breakout:stop_loss:sl_all:pos:pos-1"
+          and pk2 == "20261227:005930:swing_breakout:stop_loss:sl_all:pos:pos-2" and pk1 != pk2, pk1)
+    check("#1614 parse_execution_key — position_id 키 왕복 · 기존 키엔 position_id 키 없음",
+          rs.parse_execution_key(pk1) == {**rs.parse_execution_key(pk_base), "position_id": "pos-1"}
+          and "position_id" not in rs.parse_execution_key(pk_base))
+    ck1 = rs.exit_cycle_key("20261227", "005930", "swing_breakout", None, "pos-1")
+    ck2 = rs.exit_cycle_key("20261227", "005930", "swing_breakout", None, "pos-2")
+    ok1 = rs.exit_order_key("20261227", "005930", "swing_breakout", "stop_loss", "sl_all", None, "pos-1")
+    check("#1614 exit_cycle_key·exit_order_key — position_id 없으면 기존 형식 · 있으면 :pos:{position_id}",
+          rs.exit_cycle_key("20261227", "005930", "swing_breakout", None, None)
+          == "20261227:005930:swing_breakout:cycle:default"
+          and ck1 == "20261227:005930:swing_breakout:cycle:default:pos:pos-1"
+          and ok1 == "20261227:005930:swing_breakout:cycle:default:pos:pos-1:stop_loss:sl_all"
+          and ck1 != ck2)
+
+    g_pos = rs.ExecutionGuard()
+    p1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_pos, position_id="pos-1", **IDS)
+    p1_same = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_pos, position_id="pos-1", **IDS)
+    p2 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c3", guard=g_pos, position_id="pos-2", **IDS)
+    check("#1614 같은 날 pos-1 손절(100주) 뒤 같은 종목 재매수 pos-2 → 같은 run_once=True 손절이 막히지 않고 정상 주문(100주)",
+          [(o["slot"], o["qty"]) for o in p1["orders"]] == [("stop_loss", 100)]
+          and p1["orders"][0]["exec_key"] == pk1
+          and p1_same["orders"] == [] and p1_same["skipped"][0]["reason"] == "already_executed_today"
+          and [(o["slot"], o["qty"]) for o in p2["orders"]] == [("stop_loss", 100)]
+          and p2["orders"][0]["exec_key"] == pk2
+          and p2["orders"][0]["order_key"].endswith(":pos:pos-2:stop_loss:sl_all")
+          and p2["position_id"] == "pos-2",
+          str([(o["slot"], o["qty"]) for o in p2["orders"]]) + " | " + str(p1_same["skipped"][:1]))
+    p2_again = rs.resolve_exit_orders(stop_only, 100, cycle_id="c4", guard=g_pos, position_id="pos-2", **IDS)
+    check("#1614 pos-2 안 재실행은 같은 run_once 규칙으로 차단(already_executed_today)",
+          p2_again["orders"] == [] and p2_again["skipped"][0]["reason"] == "already_executed_today")
+
+    # 재시작(JSON 직렬화→복원) 뒤에도 pos-1·pos-2 각각 기록 유지
+    blob_pos = json.dumps(g_pos.to_dict(), ensure_ascii=False)
+    g_pos_r = rs.ExecutionGuard.from_dict(json.loads(blob_pos))
+    pos1_keys = [k for k in g_pos_r.keys() if ":pos:pos-1" in k]
+    pos2_keys = [k for k in g_pos_r.keys() if ":pos:pos-2" in k]
+    r1_pos = rs.resolve_exit_orders(stop_only, 100, cycle_id="c5", guard=g_pos_r, position_id="pos-1", **IDS)
+    r2_pos = rs.resolve_exit_orders(stop_only, 100, cycle_id="c6", guard=g_pos_r, position_id="pos-2", **IDS)
+    check("#1614 재시작(ExecutionGuard to_dict→JSON→from_dict) 뒤 pos-1·pos-2 기록 각각 유지 — 두 사이클 모두 재실행 차단",
+          len(pos1_keys) == 3 and len(pos2_keys) == 3
+          and r1_pos["orders"] == [] and r1_pos["skipped"][0]["reason"] == "already_executed_today"
+          and r2_pos["orders"] == [] and r2_pos["skipped"][0]["reason"] == "already_executed_today",
+          f"pos1={len(pos1_keys)} pos2={len(pos2_keys)}")
+
+    # position_id=None 기존 호출 하위 호환 — 같은 날 같은 규칙 재실행 차단
+    g_none = rs.ExecutionGuard()
+    n1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_none, **IDS)
+    n2 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_none, **IDS)
+    n3 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_none, **IDS)
+    check("#1614 position_id=None 기존 호출 하위 호환 — 같은 날 같은 규칙 재실행 차단(새 사이클 already_executed_today · 같은 사이클 duplicate_order_in_cycle)",
+          len(n1["orders"]) == 1 and n1["orders"][0]["exec_key"] == pk_base
+          and n1["orders"][0]["order_key"] == "20261227:005930:swing_breakout:cycle:c1:stop_loss:sl_all"
+          and n2["orders"] == [] and n2["skipped"][0]["reason"] == "already_executed_today"
+          and n3["orders"] == [] and n3["skipped"][0]["reason"] == "duplicate_order_in_cycle")
+
+    # pos-1 release_exit_order → pos-1 키만 풀리고 pos-2 기록은 영향 없음
+    g_rel_pos = rs.ExecutionGuard()
+    rp1 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c1", guard=g_rel_pos, position_id="pos-1", **IDS)
+    rp2 = rs.resolve_exit_orders(stop_only, 100, cycle_id="c2", guard=g_rel_pos, position_id="pos-2", **IDS)
+    rel_pos1 = rs.release_exit_order(g_rel_pos, slot="stop_loss", rule_id="sl_all", cycle_id="c1",
+                                     position_id="pos-1", **IDS)
+    rp2_after = rs.resolve_exit_orders(stop_only, 100, cycle_id="c3", guard=g_rel_pos, position_id="pos-2", **IDS)
+    rp1_after = rs.resolve_exit_orders(stop_only, 100, cycle_id="c4", guard=g_rel_pos, position_id="pos-1", **IDS)
+    check("#1614 pos-1 release_exit_order → pos-1 키만 풀리고(pos-1 재매도 허용) pos-2 기록은 그대로 재실행 차단",
+          len(rp1["orders"]) == 1 and len(rp2["orders"]) == 1 and len(rel_pos1) == 3
+          and all(":pos:pos-1" in k for k in rel_pos1)
+          and rp2_after["orders"] == [] and rp2_after["skipped"][0]["reason"] == "already_executed_today"
+          and len(rp1_after["orders"]) == 1 and rp1_after["orders"][0]["qty"] == 100,
+          f"rel={rel_pos1}")
+    bad_pos, _m = raises(rs.resolve_exit_orders, stop_only, 100, position_id="pos-1")
+    check("#1614 position_id 만 주고 trade_date·code·strategy_id 없으면 오류", bad_pos)
+
+
 def main():
     print("4슬롯 1:N 스키마 v1 단위 검증 (rule_slots.py)")
     t1_상수_빈슬롯()
@@ -1138,6 +1591,7 @@ def main():
     t10_시황관점대응복기()
     t11_시황태그4종()
     t12_시황태그UI연동()
+    t13_중복매도_가드()
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
     print("\n" + "=" * 60)
