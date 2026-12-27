@@ -257,7 +257,7 @@ def resample_to(bars, target):
 class Series:
     """봉 배열 하나로 계산한 지표 캐시. 조건식 평가가 O(1)로 값을 꺼내 쓴다."""
 
-    def __init__(self, bars, extra=None, tf=""):
+    def __init__(self, bars, extra=None, tf="", daily=None):
         self.bars = bars or []
         self.n = len(self.bars)
         self.d = [str(b.get("d") or b.get("date") or "") for b in self.bars]
@@ -274,12 +274,89 @@ class Series:
                   for b in self.bars]
         self.extra = extra or {}
         self._c = {}
+        # 전일 일봉 종가(daily_prev_close) 산출용 — 날짜 경계(YYYYMMDD)와 연결 일봉 Series
+        self.dates = [_date8(x)[:8] for x in self.d]
+        self.daily = daily
+        self._dpc = {}
         inv = self.extra.get("investor") or {}
         rows = inv.get("rows") if isinstance(inv, dict) else (inv if isinstance(inv, list) else [])
         self.inv_rows = sorted([r for r in (rows or []) if isinstance(r, dict)],
                                key=lambda r: _date8(r.get("date")))
         self.inv_dates = [_date8(r.get("date")) for r in self.inv_rows]
         self.index_data = self.extra.get("index") or None
+
+    # ---- 전일 일봉 종가 (분봉 오작동 방지)
+    def bar_kind(self):
+        """봉 주기 분류 — 'daily' | 'intraday' | 'weekly' (tf 미지정이면 봉 시각 모양으로 짐작)."""
+        if self.tf == "1w":
+            return "weekly"
+        if self.tf == "1d":
+            return "daily"
+        if self.tf in TF_MINUTES:
+            return "intraday"
+        if not any(self.dates):
+            return ""
+        return "daily" if _guess_tf(self) == "1d" else "intraday"
+
+    def is_intraday(self):
+        """분봉 시리즈인지 — 분봉에서는 직전 분봉 종가를 '전일 종가'로 쓰지 않는다."""
+        return self.bar_kind() == "intraday"
+
+    @staticmethod
+    def _prev_close_by_date(dates, closes, trade_date):
+        """날짜 목록(YYYYMMDD)에서 trade_date 보다 엄격히 이전인 마지막 거래일의 종가(없으면 None)."""
+        best_d, best_c = "", None
+        for dd, cc in zip(dates or [], closes or []):
+            dd, cc = str(dd or "")[:8], _f(cc)
+            if dd and dd < trade_date and cc > 0 and dd >= best_d:
+                best_d, best_c = dd, cc
+        return best_c
+
+    def daily_prev_close_at(self, i, pos=None):
+        """i번째 봉의 '전일 일봉 종가' — 그 봉의 거래일(YYYYMMDD)보다 이전인 마지막 거래일의 종가.
+
+        분봉 시리즈에서도 직전 분봉 종가가 아니라 날짜 경계의 이전 거래일 종가를 쓴다.
+        찾는 순서: pos['daily_prev_close'](명시값) → extra['daily_prev_close'] 날짜→종가 매핑 →
+        연결된 일봉 Series(self.daily) → extra['daily_bars']/['daily'] → 이 시리즈 안의 이전 거래일 마지막 봉 →
+        extra['daily_prev_close'] 단일 숫자(시리즈에 이전 거래일 봉이 없을 때만).
+        주봉·이전 거래일 데이터 없음은 None — 절대 직전 분봉 종가로 대체하지 않는다.
+        """
+        if i < 0 or i >= self.n:
+            return None
+        if isinstance(pos, dict):
+            v = _f(pos.get("daily_prev_close"), 0.0)
+            if v > 0:
+                return v
+        if self.tf == "1w":
+            return None
+        trade_date = self.dates[i] if i < len(self.dates) else ""
+        if not trade_date:
+            return None
+        if trade_date in self._dpc:
+            return self._dpc[trade_date]
+        extra = self.extra if isinstance(self.extra, dict) else {}
+        dpc = extra.get("daily_prev_close")
+        val = None
+        if isinstance(dpc, dict) and dpc:
+            pairs = [(_date8(k)[:8], _f(v)) for k, v in dpc.items() if _date8(k)]
+            val = self._prev_close_by_date([p[0] for p in pairs], [p[1] for p in pairs], trade_date)
+        if val is None and isinstance(self.daily, Series):
+            val = self._prev_close_by_date(self.daily.dates, self.daily.c, trade_date)
+        if val is None:
+            db = extra.get("daily_bars") or extra.get("daily")
+            if isinstance(db, list) and db:
+                dlist = [b for b in db if isinstance(b, dict)]
+                dd = [_date8(b.get("d") or b.get("date"))[:8] for b in dlist]
+                cc = [_f(b.get("c")) for b in dlist]
+                val = self._prev_close_by_date(dd, cc, trade_date)
+        if val is None:
+            val = self._prev_close_by_date(self.dates, self.c, trade_date)
+        if val is None and not isinstance(dpc, dict):
+            v = _f(dpc, 0.0)
+            if v > 0:
+                val = v
+        self._dpc[trade_date] = val
+        return val
 
     # ---- 기본 지표
     def ma(self, n):
@@ -809,7 +886,8 @@ def _ev_pnl_pct(s, p, i, pos):
 # ---- 항목↔항목 비교 (만능 비교) -----------------------------------------
 ITEM_OPTIONS = [
     ["close", "현재가(종가)"], ["open", "시가"], ["high", "고가"], ["low", "저가"],
-    ["prev_close", "전일 종가"], ["prev_high", "전일 고가"], ["prev_low", "전일 저가"],
+    ["prev_close", "전일 종가"], ["daily_prev_close", "전일 일봉 종가"],
+    ["prev_high", "전일 고가"], ["prev_low", "전일 저가"],
     ["my_avg", "내 평단가"], ["avg_price", "N일 기간평균가격"],
     ["ma5", "MA5"], ["ma20", "MA20"], ["ma60", "MA60"], ["ma120", "MA120"],
     ["vwma50", "VWMA50"], ["bb_upper", "볼린저 상단"], ["bb_mid", "볼린저 중앙"], ["bb_lower", "볼린저 하단"],
@@ -849,7 +927,17 @@ def _item_value(key, s, i, pos, period, params=None):
         return s.h[i], f"고가 {s.h[i]:,.0f}원"
     if key == "low":
         return s.l[i], f"저가 {s.l[i]:,.0f}원"
+    if key == "daily_prev_close":
+        v = s.daily_prev_close_at(i, pos)
+        if v is None:
+            return None, "전일 일봉 종가 없음"
+        return v, f"전일 일봉 종가 {v:,.0f}원"
     if key in ("prev_close", "prev_high", "prev_low"):
+        if key == "prev_close" and s.is_intraday():
+            v = s.daily_prev_close_at(i, pos)
+            if v is None:
+                return None, "전일 일봉 종가 없음"
+            return v, f"전일 일봉 종가 {v:,.0f}원"
         if i <= 0:
             return None, "전일 봉 없음"
         src = {"prev_close": s.c, "prev_high": s.h, "prev_low": s.l}[key]
@@ -939,15 +1027,27 @@ def _ev_avg_price_gap(s, p, i, pos):
 
 
 REF_LABEL = {"open": "시가", "high": "고가", "low": "저가",
-             "prev_close": "전일종가", "prev_high": "전일고가", "prev_low": "전일저가"}
+             "prev_close": "전일종가", "daily_prev_close": "전일 일봉 종가",
+             "prev_high": "전일고가", "prev_low": "전일저가"}
 
 
 def _ev_price_vs_ref(s, p, i, pos):
-    """가격 기준 비교 — 종가가 시가/고가/저가/전일종가/전일고가/전일저가 대비 몇 %."""
+    """가격 기준 비교 — 종가가 시가/고가/저가/전일종가/전일 일봉 종가/전일고가/전일저가 대비 몇 %.
+
+    분봉 시리즈에서는 ref='prev_close' 도 직전 분봉 종가가 아니라 '전일 일봉 종가'(날짜 경계 이전 거래일
+    마지막 봉 종가·명시 전달값)로 비교하고, 없으면 False / '전일 일봉 종가 없음' 으로 안전 폴백한다.
+    일봉 시리즈의 prev_close 는 기존처럼 직전 일봉 종가다.
+    """
     ref = str(p.get("ref") or "open")
     op, v = p.get("op", ">="), _f(p.get("value"), 0.0)
     base = s.c[i]
-    if ref == "high":
+    rlabel = None
+    if ref == "daily_prev_close" or (ref == "prev_close" and s.is_intraday()):
+        r = s.daily_prev_close_at(i, pos)
+        rlabel = "전일 일봉 종가"
+        if not r:
+            return False, "전일 일봉 종가 없음"
+    elif ref == "high":
         r = s.h[i]
     elif ref == "low":
         r = s.l[i]
@@ -963,7 +1063,7 @@ def _ev_price_vs_ref(s, p, i, pos):
         return False, "비교할 가격이 없습니다"
     val = (base / r - 1.0) * 100.0
     ok = _cmp(val, op, v)
-    return bool(ok), (f"종가 {base:,.0f}원 vs {REF_LABEL.get(ref, ref)} {r:,.0f}원 = "
+    return bool(ok), (f"종가 {base:,.0f}원 vs {rlabel or REF_LABEL.get(ref, ref)} {r:,.0f}원 = "
                       f"{val:+.2f}% {OP_LABEL.get(op, op)} {v:g}%")
 
 
@@ -1317,6 +1417,16 @@ def _eztp_item_value(ref, s, i, pos):
             return s.h[j], f"고가 {s.h[j]:,.0f}원"
         if key == "low":
             return s.l[j], f"저가 {s.l[j]:,.0f}원"
+        if key == "daily_prev_close":
+            v = s.daily_prev_close_at(j, pos)
+            if v is None:
+                return None, "전일 일봉 종가 없음"
+            return v, f"전일 일봉 종가 {v:,.0f}원"
+        if key == "prev_close" and s.is_intraday():
+            v = s.daily_prev_close_at(j, pos)
+            if v is None:
+                return None, "전일 일봉 종가 없음"
+            return v, f"전일 일봉 종가 {v:,.0f}원"
         if key in ("prev_close", "prev_open", "prev_high", "prev_low"):
             if j <= 0:
                 return None, "전일 봉 없음"
@@ -2494,10 +2604,11 @@ CATALOG = [
                 {"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 1, "max": 240}],
      "eval": _ev_avg_price_gap, "lines": ["ma"]},
     {"key": "price_vs_ref", "label": "가격 기준 비교 (시가·고가·저가·전일)", "group": "가격·등락",
-     "desc": "종가가 시가/고가/저가/전일종가/전일고가/전일저가 대비 몇 %인지 — 돌파·양봉 판단",
+     "desc": "종가가 시가/고가/저가/전일종가/전일 일봉 종가/전일고가/전일저가 대비 몇 %인지 — 돌파·손절 판단. 분봉에서 '전일 일봉 종가'는 직전 분봉이 아니라 날짜 경계의 이전 거래일 종가(없으면 X)",
      "params": [{"k": "ref", "label": "비교 대상", "type": "select", "def": "open",
                  "options": [["open", "시가"], ["high", "고가"], ["low", "저가"],
-                             ["prev_close", "전일종가"], ["prev_high", "전일고가"], ["prev_low", "전일저가"]]},
+                             ["prev_close", "전일종가"], ["daily_prev_close", "전일 일봉 종가"],
+                             ["prev_high", "전일고가"], ["prev_low", "전일저가"]]},
                 _op_param(), {"k": "value", "label": "등락률", "type": "num", "def": 0.0, "unit": "%", "step": 0.5}],
      "eval": _ev_price_vs_ref, "lines": ["ma"]},
     {"key": "candle_shape", "label": "캔들 모양 (양봉·음봉·꼬리)", "group": "가격·등락",
@@ -2819,12 +2930,29 @@ class MtfContext:
                                   (resample_to(s5m, "15m") if s5m else []))
         s1d = src.get("1d") or (resample_to(s1m, "1d") if s1m else [])
         s1w = src.get("1w") or (resample_to(s1d, "1w") if s1d else [])
+        # 전일 일봉 종가(daily_prev_close) 산출용 일봉 시리즈 — 분봉 시리즈에 연결한다.
+        # 없으면 분봉의 prev_close/daily_prev_close 는 '전일 일봉 종가 없음'으로 안전 폴백한다.
+        self.daily_series = Series(s1d, extra=base.extra, tf="1d") if len(s1d) >= 2 else None
+        if self.daily_series is None:
+            if getattr(base, "bar_kind", lambda: "")() == "daily":
+                self.daily_series = base
+            elif isinstance(getattr(base, "daily", None), Series):
+                self.daily_series = base.daily
+        if getattr(base, "bar_kind", lambda: "")() == "intraday" and getattr(base, "daily", None) is None:
+            base.daily = self.daily_series
         for t, bars, why in (("1m", s1m, "1분봉 미수집"),
                              ("5m", s5m, "1분봉 미수집"),
                              ("15m", s15m, "분봉 미수집"),
                              ("1d", s1d, "일봉 미수집"),
                              ("1w", s1w, "일봉 데이터 부족")):
-            s = Series(bars, extra=base.extra, tf=t) if len(bars) >= 2 else None
+            if len(bars) < 2:
+                s = None
+            elif t == "1d" and self.daily_series is not None and self.daily_series.tf == "1d" \
+                    and self.daily_series is not base and self.daily_series.n == len(bars):
+                s = self.daily_series
+            else:
+                daily_ref = self.daily_series if t in ("1m", "5m", "15m") else None
+                s = Series(bars, extra=base.extra, tf=t, daily=daily_ref)
             self.series[t] = s
             if s is None:
                 self.reason[t] = why
@@ -3122,6 +3250,16 @@ def simulate(rules, bars, extra=None, fees=True, inds=None, bars_by_tf=None, bas
     rules = normalize_rules(rules, strict=False)
     bars = [b for b in (bars or []) if isinstance(b, dict)]
     s = Series(bars, extra=extra, tf=base_tf)
+    # 분봉 기준 시뮬레이션 — 함께 받은 일봉(bars_by_tf['1d'])을 전일 일봉 종가 산출용으로 연결한다
+    if s.is_intraday() and s.daily is None and isinstance(bars_by_tf, dict):
+        dbars = bars_by_tf.get("1d")
+        if dbars is None:
+            for _k, _v in bars_by_tf.items():
+                if normalize_tf(_k) == "1d":
+                    dbars = _v
+                    break
+        if dbars and len(dbars) >= 2:
+            s.daily = Series([b for b in dbars if isinstance(b, dict)], extra=extra, tf="1d")
     n = s.n
     buy_rows = (rules.get("buy") or {}).get("rows") or []
     sell_rows = (rules.get("sell") or {}).get("rows") or []
