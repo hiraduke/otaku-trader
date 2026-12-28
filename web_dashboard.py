@@ -129,6 +129,10 @@ try:
 except Exception:                                    # pragma: no cover - 방어용
     trader_presets = None
 try:
+    import auto_reload_ui                               # #2473·#2483 /api/health code_hash 자동 새로고침 hook(스크립트 주입만)
+except Exception:                                    # pragma: no cover - 방어용
+    auto_reload_ui = None
+try:
     import data_collector
 except Exception:                                    # pragma: no cover
     data_collector = None
@@ -26771,6 +26775,7 @@ updateModeBadge();
 paintTopModeButtons();
 refreshWsChip();
 setInterval(refreshWsChip, 5000);
+__AUTO_RELOAD_JS__
 </script>
 </body>
 </html>
@@ -26789,6 +26794,10 @@ if four_slot_ui is not None:                            # #917 4슬롯 UI 탭·�
 else:                                                   # pragma: no cover - 방어용
     for _fs_mk in ("__FOUR_SLOT_UI_TAB__", "__FOUR_SLOT_UI_BODY__", "__FOUR_SLOT_UI_CSS__", "__FOUR_SLOT_UI_JS__"):
         HTML = HTML.replace(_fs_mk, "")
+if auto_reload_ui is not None:                          # #2473·#2483 /api/health code_hash 자동 새로고침 스크립트 주입
+    HTML = auto_reload_ui.inject(HTML)
+else:                                                   # pragma: no cover - 방어용
+    HTML = HTML.replace("__AUTO_RELOAD_JS__", "")
 
 
 # ---------------------------------------------------------------- v2.0.3: 분봉 DB 읽기 전용 조회/내보내기
