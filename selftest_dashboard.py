@@ -409,7 +409,13 @@ def t5_수동주문():
     st, r, _ = post("/api/manual_order?x=1", {"mode": "dry", "code": "005930", "side": "buy",
                                               "type": "market", "qty": 10})
     check("DRY 매수 200", st == 200 and r.get("ok"), str(r.get("error"))[:100])
-    check("DRY 매수는 실제 주문 없음 문구", "실제 주문은 나가지 않았습니다" in (r.get("message") or ""))
+    # #3800: 가상 체결은 입력가가 아니라 호가 순회 평균가(VWAP) 기준 · 메시지에 평균가·호가 근거 표시
+    check("#3800 DRY 매수 메시지 — '가상 연습 매수 · 종목 N주 · 평균 ○원 (1호가 …)' + 호가 소스",
+          "가상 연습 매수" in (r.get("message") or "") and "평균" in (r.get("message") or "")
+          and "호가" in (r.get("message") or "") and (r.get("fill") or {}).get("qty") == 10
+          and r.get("orderbook_source") in ("실시간 호가", "참고 생성 호가")
+          and "1호가 " in ((r.get("fill") or {}).get("reason") or ""),
+          str(r.get("message"))[:120])
     con = sqlite3.connect(os.path.join(WORK, "run", "trades_dryrun.db"))
     con.row_factory = sqlite3.Row
     rows = [dict(x) for x in con.execute("SELECT * FROM fills WHERE code='005930' ORDER BY id")]
