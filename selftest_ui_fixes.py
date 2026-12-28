@@ -1508,6 +1508,13 @@ def t5_chart_order_lines():
               and "function mordAcctTag(o)" in src and 'mord-tag.cmode' in src and "+ mordAcctTag(o)" in src
               and "toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);" in src,
               "")
+        check("#3588 하단 상태줄 — 실전 모드 '주문은 확인창 없이 즉시 전송됩니다.' · 옛 '주문·시작 전에 확인 팝업' 문구 제거 · 출처 한 줄 배지 CSS",
+              "실전 계좌 모드 — 실제 자금이 주문됩니다. 주문은 확인창 없이 즉시 전송됩니다." in src
+              and "주문·시작 전에 확인 팝업이 한 번 뜹니다" not in src
+              and "#myOrdTable td.mord-src{white-space:nowrap" in src
+              and "#myOrdTable .mord-tag{font-size:8px;padding:0 2px}" in src
+              and "class=\"mord-src-line\"" in src and "API 키 미등록" in src,
+              "")
         check("#3517 미체결 주문선 드래그 — pointerup 즉시 doModify(/api/order_modify) 호출 · 같은 가격이면 호출 없음 · 실패 시 pmod 삭제+원래 가격 복귀",
               "doModify(p, newPrice, curModeName());" in js
               and "newPrice === Math.round(Number(p.price))" in js
@@ -2096,6 +2103,8 @@ def t5_chart_order_lines():
             const xb = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]');
             if (xb) xb.click();
             // (f) #3537 주문 이력 계좌 구분 배지 — 가상/모의/실전 + 활성 계좌 끝 4자리
+            const prevMid0 = midTab;
+            showMidTab('ord'); await wait(220);
             mkState();
             renderMyOrders({orders: [
               {ts: '2026-12-28T10:00:00', code: '005930', name: '테스트', side: 'buy', qty: 1, filled: 1, remaining: 0, price: 1000, status: '전량체결', source: 'manual', odno: 'M1', mode: 'dry'},
@@ -2104,6 +2113,30 @@ def t5_chart_order_lines():
             ]});
             out.mordTags = [...document.querySelectorAll('#myOrdTable .mord-tag.cmode')].map(e => e.textContent.trim());
             out.mordCount = document.querySelectorAll('#myOrdTable .mord-tr').length;
+            // #3588 출처 한 줄 배지 — 3줄 쌓임 없음(두 배지 같은 줄) · 1440에서 8칸 잘림 0
+            out.srcCells = [...document.querySelectorAll('#myOrdTable tbody td.mord-src')].map(td => {
+              const tags = [...td.querySelectorAll('.mord-tag')];
+              const rs = tags.map(t => t.getBoundingClientRect());
+              return {n: tags.length, ws: getComputedStyle(td).whiteSpace, h: Math.round(td.getBoundingClientRect().height),
+                      oneLine: rs.length > 0 && rs.every(r => Math.abs(r.top - rs[0].top) < 1.5),
+                      clip: td.scrollWidth > td.clientWidth + 1};
+            });
+            out.tblClip = [...document.querySelectorAll('#myOrdTable thead th, #myOrdTable tbody td')].filter(td => td.scrollWidth > td.clientWidth + 1).map(td => td.innerText.trim());
+            out.tblWrapClip = $('myOrdWrap').scrollWidth > $('myOrdWrap').clientWidth + 1;
+            // #3588 ordExec ↔ 내 주문 배지가 같은 state.keys 활성 계좌를 쓰는지 확인
+            mkState(); paintOrdExec();
+            out.ordExecReal = $('ordExec').innerText;
+            state.keys.real.accounts[0].has_key = false; paintOrdExec();
+            out.ordExecNoKey = $('ordExec').innerText;
+            state.keys.real.accounts[0].has_key = true;
+            // #3588 최악 폭(긴 수량·가격·상태·자동매매 출처)에서도 1440 8칸 잘림 0
+            renderMyOrders({orders: [
+              {ts: '2026-12-28T10:03:00', code: '005930', name: '테스트', side: 'buy', qty: 1000, filled: 1000, remaining: 0, price: 1256000, status: '전량체결', source: 'bot', odno: 'W1', mode: 'real'}
+            ]});
+            out.worstClip = [...document.querySelectorAll('#myOrdTable thead th, #myOrdTable tbody td')].filter(td => td.scrollWidth > td.clientWidth + 1).map(td => td.innerText.trim());
+            out.worstWrapClip = $('myOrdWrap').scrollWidth > $('myOrdWrap').clientWidth + 1;
+            out.worstH = Math.round(document.querySelector('#myOrdTable tbody tr').getBoundingClientRect().height);
+            showMidTab(prevMid0 || 'period');
             window.api = origApi; window.toast = origToast;
             setModeQuiet('live'); await waitMode('live');
             return out;
@@ -2151,6 +2184,17 @@ def t5_chart_order_lines():
               and "취소했습니다" in inst["liveCancel"]["toast"]
               and inst["mordCount"] == 3 and inst["mordTags"] == ["가상", "모의 0001", "실전 7801"],
               str({k: inst.get(k) for k in ("dryBuy", "dryCancel", "liveBuy", "liveCancel", "mordTags")})[:420])
+        check("#3588 내 주문 출처 배지 한 줄 — 수동+계좌 배지가 같은 줄(3줄 쌓임 없음) · 1440에서 8칸 잘림 0(최악 폭 포함) · 표 가로 넘침 0",
+              len(inst["srcCells"]) == 3
+              and all(c["n"] == 2 and c["oneLine"] and c["ws"] == "nowrap" and not c["clip"] and c["h"] <= 26 for c in inst["srcCells"])
+              and inst["tblClip"] == [] and not inst["tblWrapClip"]
+              and inst["worstClip"] == [] and not inst["worstWrapClip"] and inst["worstH"] <= 26,
+              str({k: inst.get(k) for k in ("srcCells", "tblClip", "tblWrapClip", "worstClip", "worstWrapClip", "worstH")})[:420])
+        check("#3588 호가 주문 박스 ↔ 내 주문 계좌 표시 일치 — 둘 다 state.keys 활성 계좌(실계좌·12345678-01 / 배지 실전 7801) 사용 · 키만 없으면 'API 키 미등록'(계좌 미지정 아님)",
+              "실계좌" in inst["ordExecReal"] and "12345678-01" in inst["ordExecReal"] and "계좌 미지정" not in inst["ordExecReal"]
+              and inst["mordTags"][2] == "실전 7801"
+              and "API 키 미등록" in inst["ordExecNoKey"] and "계좌 미지정" not in inst["ordExecNoKey"],
+              str({k: inst.get(k) for k in ("ordExecReal", "ordExecNoKey", "mordTags")})[:320])
         check("Playwright 차트 주문선 페이지 오류 0건", not errs, str(errs[:3])[:200])
 
         # --- 12) #3731·#3732 호가 클릭마다 매수·매도 멀티 라인 독립 추가 — 가상 연습 4클릭(같은 가격 재클릭 포함) → 4개 라인 동시 표시 · 라벨 겹침 회피 · 개별 [×] 삭제 · 종목 전환 분리 · 3모드 확인창 0회
