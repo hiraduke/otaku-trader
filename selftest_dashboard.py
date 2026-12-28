@@ -3530,10 +3530,11 @@ def t25_strategy_ui_cleanup_3227():
           and '"매수전략 · 매도전략 · "' in src and 'ez: "전략편집"' in src
           and "EZTP 전략 편집" not in page_strat,
           "")
-    check("#3223 사이드바 라벨 '전략' → '매수전략 · 매도전략' (12px 최소 글자 크기 유지 · 좁은 레일 두 줄 허용)",
+    check("#3487 사이드바 라벨 '매수/매도' 1줄 고정 (12px 유지 · white-space:nowrap로 꺾임 없음 · title에 매수전략 · 매도전략 유지)",
           '<button data-page="strategy" title="매수전략 · 매도전략 — 전략편집"' in src
-          and '<span class="rail-2line">매수전략 · 매도전략</span>' in src
-          and '.rail button .rail-2line{font-size:12px' in src,
+          and '<span class="rail-oneline">매수/매도</span>' in src
+          and '.rail button .rail-oneline{font-size:12px' in src
+          and 'white-space:nowrap' in src.split('.rail button .rail-oneline{', 1)[1].split('}', 1)[0],
           "")
     ed = src.split("function editStrategy(sid){", 1)[1].split("function duplicateStrategy(sid){", 1)[0]
     check("#3224 [수정] 클릭 → 옛 조건식 빌더(rule)가 아니라 새 전략편집(ez) 화면으로 바로 이동 · 그 전략 열기",
