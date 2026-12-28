@@ -1676,7 +1676,7 @@ def t5_chart_order_lines():
         # --- 1) #3517·#3525 호가창(.ob-row) 클릭 → 확인창 없이 즉시 가상 연습 주문 전송 + 차트 라인 즉시 생성 (기존 주문창 동기화도 그대로)
         row = pg.evaluate("""(() => {
             const rows = [...document.querySelectorAll('#obWrap .ob-row')];
-            const r = rows.find(x => Number(x.dataset.px) === 25600) || rows[10];
+            const r = rows.find(x => Number(x.dataset.px) === 25650) || rows[10];
             const bb = r.getBoundingClientRect();
             return {px: r.dataset.px, x: bb.x + bb.width / 2, y: bb.y + bb.height / 2};
         })()""")
@@ -1688,13 +1688,13 @@ def t5_chart_order_lines():
         st1c, st1t = _req(base, "/api/state?mode=dry")
         st1j = json.loads(st1t) if st1c == 200 else {}
         f1 = (st1j.get("fills") or [])[-1] if (st1j.get("fills") or []) else {}
-        check("#3517·#3525 호가창 25,600 클릭 → 확인창 0회 · 즉시 가상 연습 매수 10주·25,600원 전송(/api/manual_order 기록) · 짧은 토스트",
+        check("#3517·#3525 호가창 매도1호가 25,650 클릭(호가 순회 #3800) → 확인창 0회 · 즉시 가상 연습 매수 10주 · 지정가 25,650원 전송 · 매도1호가 25,650 체결 · 짧은 토스트",
               not one["modal"] and one["title"] != "가상 연습 주문" and one["items"] >= 1
               and "가상 연습 매수" in one["toast"] and "10주" in one["toast"]
-              and "지정가 25,600원" in one["toast"] and "기록했습니다" in one["toast"]
+              and "지정가 25,650원" in one["toast"] and "기록했습니다" in one["toast"]
               and "bad" not in (one["cls"] or "")
               and st1c == 200 and f1.get("side") == "buy" and int(f1.get("qty") or 0) == 10
-              and int(round(float(f1.get("price") or 0))) == 25600,
+              and int(round(float(f1.get("price") or 0))) == 25650,
               f"{one} fill={str(f1)[:160]}")
         d1 = pg.evaluate("""(() => {
             const it = document.querySelector('#chartOrderLines .col-item.col-draft');
@@ -1703,16 +1703,16 @@ def t5_chart_order_lines():
             const tag = it.querySelector('.col-tag'), tr = tag.getBoundingClientRect();
             const bar = it.querySelector('.col-bar');
             return {tagTxt: tag.innerText.replace(/\\n/g, ' ').trim(), top: parseFloat(it.style.top),
-                    yFor: CH._geom.yFor(25600), dashed: cs.borderTopStyle, lw: cs.borderTopWidth,
+                    yFor: CH._geom.yFor(25650), dashed: cs.borderTopStyle, lw: cs.borderTopWidth,
                     barDisp: getComputedStyle(bar).display, open: it.classList.contains('open'),
                     ordType: ORD.type, ordPrice: $('ordPrice').value,
                     tagXY: {x: tr.x + tr.width / 2, y: tr.y + tr.height / 2},
                     draft: ChartOrderLines.draft(), dlg: it.querySelector('[data-f="badge"]').innerText};
         })()""")
-        check("#2597·#3517 호가창 25,600 클릭 → 차트에 라인 즉시 생성 · 라벨 '매수 10주 · 25,600'(좌측 수량·가격) · 가격 위치 정확(Y= yFor(25600) ±0.6px)",
-              not d1.get("none") and d1["tagTxt"] == "매수 10주 · 25,600" and abs(d1["top"] - d1["yFor"]) <= 0.6
-              and d1["draft"] == {"code": "005930", "side": "buy", "price": 25600, "qty": 10}
-              and d1["ordType"] == "limit" and d1["ordPrice"] == "25600",
+        check("#2597·#3517 호가창 25,650 클릭 → 차트에 라인 즉시 생성 · 라벨 '매수 10주 · 25,650'(좌측 수량·가격) · 가격 위치 정확(Y= yFor(25650) ±0.6px)",
+              not d1.get("none") and d1["tagTxt"] == "매수 10주 · 25,650" and abs(d1["top"] - d1["yFor"]) <= 0.6
+              and d1["draft"] == {"code": "005930", "side": "buy", "price": 25650, "qty": 10}
+              and d1["ordType"] == "limit" and d1["ordPrice"] == "25650",
               str(d1)[:260])
         check("#2598 평소 상태 — 1px 얇은 점선 · 작은 라벨만 · 컨트롤 바는 닫혀 있음(display none)",
               d1.get("lw") == "1px" and d1.get("dashed") == "dashed" and d1.get("barDisp") == "none"
@@ -1745,7 +1745,7 @@ def t5_chart_order_lines():
               h1["open"] and h1["disp"] == "flex"
               and h1["btns"][:2] == ["매수", "매도"] and h1["btns"][-2:] == ["주문", "×"]
               and all(x in h1["btns"] for x in ("10%", "25%", "50%", "100%"))
-              and h1["price"] == "25600" and h1["qty"] == "10" and h1["est"] == "예상 256,000원"
+              and h1["price"] == "25650" and h1["qty"] == "10" and h1["est"] == "예상 256,500원"
               and h1["inBox"], str(h1)[:260])
 
         # --- 3) 매수/매도 토글 · 수량 입력 → 라벨·예상금액 갱신
@@ -1754,8 +1754,8 @@ def t5_chart_order_lines():
         s1 = pg.evaluate("""(() => { const it = document.querySelector('#chartOrderLines .col-item.col-draft');
             return {side: ChartOrderLines.draft().side, cls: it.className, tag: it.querySelector('.col-tag').innerText.replace(/\\n/g,' ').trim(),
                     sellLine: getComputedStyle(it.querySelector('.col-line')).borderTopColor}; })()""")
-        check("#2599 [매도] 토글 → 라벨 '매도 10주 · 25,600' · 파랑 선 색(#7fb6ff 계열)로 전환",
-              s1["side"] == "sell" and "sell" in s1["cls"] and s1["tag"] == "매도 10주 · 25,600"
+        check("#2599 [매도] 토글 → 라벨 '매도 10주 · 25,650' · 파랑 선 색(#7fb6ff 계열)로 전환",
+              s1["side"] == "sell" and "sell" in s1["cls"] and s1["tag"] == "매도 10주 · 25,650"
               and "127, 182, 255" in s1["sellLine"], str(s1)[:200])
         pg.click('#chartOrderLines [data-act="side"][data-side="buy"]')
         pg.fill('#chartOrderLines input[data-f="qty"]', "7")
@@ -1763,8 +1763,8 @@ def t5_chart_order_lines():
         s2 = pg.evaluate("""(() => { const it = document.querySelector('#chartOrderLines .col-item.col-draft');
             return {qty: ChartOrderLines.draft().qty, tag: it.querySelector('.col-tag').innerText.replace(/\\n/g,' ').trim(),
                     est: it.querySelector('[data-f="est"]').innerText}; })()""")
-        check("#2599 [매수] 토글 복귀 · 수량 7 입력 → 라벨 '매수 7주 · 25,600' · 예상 179,200원",
-              s2["qty"] == 7 and s2["tag"] == "매수 7주 · 25,600" and s2["est"] == "예상 179,200원", str(s2)[:200])
+        check("#2599 [매수] 토글 복귀 · 수량 7 입력 → 라벨 '매수 7주 · 25,650' · 예상 179,550원",
+              s2["qty"] == 7 and s2["tag"] == "매수 7주 · 25,650" and s2["est"] == "예상 179,550원", str(s2)[:200])
 
         # --- 4) 위아래 드래그 → 가격 실시간 이동 + KRX 호가 단위 스냅 · 차트 팬/확대와 충돌 없음
         before = pg.evaluate("(() => ({view: JSON.stringify(CH.view), selBox: CH.selBox, yScale: CH.yScale}))()")
@@ -1781,13 +1781,13 @@ def t5_chart_order_lines():
         time.sleep(0.35)
         dg = pg.evaluate("""(() => { const d = ChartOrderLines.draft(); const it = document.querySelector('#chartOrderLines .col-item.col-draft');
             const t = Math.round(d.price), tick = ChartOrderLines.tickSize(t);
-            return {price: d.price, tick: tick, aligned: t % tick === 0, moved: t !== 25600,
+            return {price: d.price, tick: tick, aligned: t % tick === 0, moved: t !== 25650,
                     top: parseFloat(it.style.top), yFor: CH._geom.yFor(d.price),
                     view: JSON.stringify(CH.view), selBox: CH.selBox, yScale: CH.yScale,
                     open: it.classList.contains('open'), inp: it.querySelector('input[data-f="price"]').value,
                     tag: it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim()}; })()""")
         check("#2600 드래그 중 실시간 가격 이동(Y좌표→가격) · KRX 호가 단위 스냅(50원 단위) · 손을 떼도 라인·가격 유지",
-              mid["d"]["price"] != 25600 and dg["moved"] and dg["aligned"] and dg["tick"] == 50
+              mid["d"]["price"] != 25650 and dg["moved"] and dg["aligned"] and dg["tick"] == 50
               and abs(dg["top"] - dg["yFor"]) <= 0.7 and dg["open"]
               and dg["inp"] == str(dg["price"]) and dg["tag"] == f"매수 7주 · {dg['price']:,}",
               str(dg)[:240])
@@ -1829,10 +1829,11 @@ def t5_chart_order_lines():
         st_json = json.loads(st_txt) if st_code == 200 else {}
         fills_now = st_json.get("fills") or []
         hit_fill = next((f for f in fills_now if f.get("side") == "buy" and int(f.get("qty") or 0) == 7
-                         and int(round(float(f.get("price") or 0))) == drag_price), None)
-        check("#2600 가상 원장에 드래그 가격·7주 모의 체결 기록 — 기존 /api/manual_order 경로 그대로",
+                         and int(round(float(f.get("price") or 0))) == 25650), None)
+        check("#3800·#2600 가상 원장에 7주 모의 체결 기록 — 드래그 지정가(높음)여도 매도1호가 25,650 호가 순회로 체결(주문가 그대로가 아님) · 사유에 호가 근거",
               st_code == 200 and hit_fill is not None
-              and "수동" in str(hit_fill.get("reason") or ""),
+              and "수동" in str(hit_fill.get("reason") or "")
+              and "1호가 25,650×7" in str(hit_fill.get("reason") or ""),
               str(fills_now[-2:])[:240])
 
         # --- 7) 빠른 % 버튼(가용 예수금 10%) + [×] 초안 닫기
@@ -2251,8 +2252,11 @@ def t5_chart_order_lines():
               and multi["rows"] == [["buy", 25600, 5], ["sell", 25650, 5], ["buy", 25550, 5], ["sell", 25600, 5]]
               and len(click_obs) == 4 and all(not c.get("modal") and not c.get("missing") for c in click_obs)
               and all(c["n"] == i + 1 and c["dom"] == i + 1 for i, c in enumerate(click_obs))
-              and any("가상 연습 매수" in c["toast"] for c in click_obs)
-              and any("가상 연습 매도" in c["toast"] for c in click_obs),
+              # #3800: 호가 순회 가상 체결 — 매수 25,600(<매도1호가 25,650)·매도 25,650(>매수1호가 25,600)·매수 25,550은 거절 토스트, 매도 25,600(>=매수1호가)만 체결
+              and "체결 안 됨 — 주문가가 매도 1호가(25,650원)보다 낮습니다." in click_obs[0]["toast"]
+              and "체결 안 됨 — 주문가가 매수 1호가(25,600원)보다 높습니다." in click_obs[1]["toast"]
+              and "체결 안 됨 — 주문가가 매도 1호가(25,650원)보다 낮습니다." in click_obs[2]["toast"]
+              and "가상 연습 매도" in click_obs[3]["toast"],
               str({k: multi.get(k) for k in ("ids", "rows", "domIds", "modal")})[:360])
         check("#3731 라벨 겹침 회피 — 같은 가격·인접 가격 4개 라벨이 서로 겹치지 않고 모두 차트 안에 보인다(세로 오프셋 적용)",
               not multi["overlaps"] and multi["inLayer"] and len(multi["tags"]) == 4

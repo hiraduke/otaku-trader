@@ -4479,6 +4479,75 @@ class BotRunner:
 
 
 # ---------------------------------------------------------------- 수동 주문
+def _walk_orderbook(book, side, limit_px, qty):
+    """#3800 가상(DRY) 수동 체결 — 호가창 잔량을 1호가부터 순회해 체결 레벨·VWAP을 계산한다.
+
+    · 매수: 매도 호가(asks)를 1호가(가장 낮은 가격)부터 오름차순 순회, 지정가면 `호가 <= limit_px` 인 레벨만 체결.
+    · 매도: 매수 호가(bids)를 1호가(가장 높은 가격)부터 내림차순 순회, 지정가면 `호가 >= limit_px` 인 레벨만 체결.
+    · 시장가(limit_px is None): 가격 상한·하한 없이 전 레벨 순회.
+    · 레벨마다 take = min(남은수량, 호가잔량) · 잔량(vol) <= 0 인 레벨은 건너뛴다.
+    반환: {"levels": [(price, qty), ...], "filled_qty", "remaining_qty",
+           "amount": Σ(price×qty), "vwap": int(round(amount / filled_qty))}
+    vwap 반올림 기준은 **원 단위 반올림(Python round)** 으로 고정한다 (호가 단위 스냅 아님).
+    """
+    side = "sell" if str(side or "").lower() == "sell" else "buy"
+    rows = []
+    for lv in ((book or {}).get("bids" if side == "sell" else "asks") or []):
+        if isinstance(lv, dict):
+            p, v = _int(lv.get("price")), _int(lv.get("qty"))
+        elif isinstance(lv, (list, tuple)) and len(lv) >= 2:
+            p, v = _int(lv[0]), _int(lv[1])
+        else:
+            continue
+        if p <= 0 or v <= 0:
+            continue
+        rows.append((p, v))
+    rows.sort(key=lambda x: x[0], reverse=(side == "sell"))
+    need = max(_int(qty), 0)
+    rem = need
+    levels, amount = [], 0
+    for p, v in rows:
+        if rem <= 0:
+            break
+        if limit_px is not None:
+            if side == "buy" and p > limit_px:
+                break
+            if side == "sell" and p < limit_px:
+                break
+        take = min(rem, v)
+        if take <= 0:
+            continue
+        levels.append((p, take))
+        amount += p * take
+        rem -= take
+    filled_qty = need - rem
+    vwap = int(round(amount / filled_qty)) if filled_qty > 0 else 0
+    return {"levels": levels, "filled_qty": filled_qty, "remaining_qty": rem,
+            "amount": amount, "vwap": vwap}
+
+
+def _book_best_price(book, side):
+    """호가 1호가 — 매수는 매도1호가(가장 낮은 asks), 매도는 매수1호가(가장 높은 bids). 유효 레벨이 없으면 None."""
+    raw = (book or {}).get("bids" if side == "sell" else "asks") or []
+    prices = [_int(x.get("price")) for x in raw
+              if isinstance(x, dict) and _int(x.get("price")) > 0 and _int(x.get("qty")) > 0]
+    if not prices:
+        return None
+    return max(prices) if side == "sell" else min(prices)
+
+
+def _orderbook_level_desc(levels):
+    """체결 근거 표기 — '1호가 54,100×5 · 2호가 54,200×5' (호가 순번은 1호가부터)."""
+    return " · ".join(f"{i}호가 {p:,}×{q:,}" for i, (p, q) in enumerate(levels or [], 1))
+
+
+def _dry_fill_message(side_lbl, disp, filled, rem, vwap, level_desc):
+    """가상 체결 토스트 문구 — 잔량이 남으면 '체결 ○주 · 잔량 ○주 취소'를 표시한다."""
+    if rem > 0:
+        return f"가상 연습 {side_lbl} · {disp} 체결 {filled}주 · 잔량 {rem}주 취소 · 평균 {vwap:,}원"
+    return f"가상 연습 {side_lbl} · {disp} {filled}주 · 평균 {vwap:,}원 ({level_desc})"
+
+
 class ManualTrader:
     """대시보드의 수동 매수/매도.
 
@@ -4575,11 +4644,12 @@ class ManualTrader:
                 raise ValueError("한 번에 100만 주를 넘길 수 없습니다.")
 
             if side == "sell":
+                # #3803: 보유 수량 부족·0주 가상 매도 차단 (비율 매도와 같은 기준 · 의도치 않은 공매도 방지)
                 held = _int((pos or {}).get("qty"), 0)
                 if held <= 0:
-                    raise ValueError(f"{code} 는 보유 중이 아닙니다. 매도할 수량이 없습니다.")
+                    raise ValueError("보유 수량이 없어 매도할 수 없습니다.")
                 if qty > held:
-                    raise ValueError(f"보유 수량({held}주)보다 많이 매도할 수 없습니다.")
+                    raise ValueError(f"보유 수량({held}주)이 부족해 매도할 수 없습니다.")
 
             est_price = px if px else (ref or 0)
             est_amount = qty * est_price
@@ -4589,35 +4659,80 @@ class ManualTrader:
                                  est_amount, settings, db_file, pos)
             return self._live(mode, side, code, name, qty, otype, px, ref, ref_src, est_amount)
 
-    # ---- DRY-RUN: 로컬 모의 체결
+    # ---- DRY-RUN: 로컬 모의 체결 (#3800: 호가 순회 · VWAP · 미체결 거절 · 보유 부족 매도 차단)
+    def _dry_orderbook(self, code, side):
+        """가상 체결 호가 소스 — ① 실시간 H0STASP0 10호가(cfg['_obs'], ts 8초 이내) ② 참고 생성 10호가.
+
+        /api/orderbook 과 같은 8초 기준을 쓴다. 둘 다 없거나 해당 방향 유효 레벨이 없으면 (None, "") → 호출부에서 체결 거절.
+        """
+        obs = (self.cfg.get("_obs") or {}).get(code)
+        if isinstance(obs, dict):
+            try:
+                fresh = (time.time() - float(obs.get("ts") or 0)) <= 8.0
+            except (TypeError, ValueError):
+                fresh = False
+            if fresh and _book_best_price(obs, side) is not None:
+                return obs, "실시간 호가"
+        market = self.cfg.get("market")
+        if market is not None:
+            try:
+                ob = market.orderbook(code, "dry")
+                if isinstance(ob, dict) and _book_best_price(ob, side) is not None:
+                    return ob, ("참고 생성 호가" if ob.get("source") == "generated" else "호가")
+            except Exception:
+                pass
+        return None, ""
+
     def _dry(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount,
              settings, db_file, pos):
         if _kb is None:
             raise MarketUnavailable("매매 실행 엔진을 찾지 못해 원장에 기록할 수 없습니다.")
-        price = px if otype == "limit" else (ref or 0)
-        if not price:
-            raise ValueError("기준 가격을 알 수 없습니다. 지정가로 가격을 넣어 주세요.")
+        side_lbl = "매수" if side == "buy" else "매도"
+        disp = name or code
         td = datetime.now().strftime("%Y%m%d")
         store = _kb.Store(db_file)
         journal = _kb.Journal(self.cfg["data_dir"], "DRY")
         now_iso = datetime.now().isoformat(timespec="seconds")
         try:
+            cur_pos = store.get_position(code) or {}
+            # #3803: 보유 수량 부족·0주 가상 매도 차단 (비율 매도와 동일 기준 · 의도치 않은 공매도 방지)
+            held = 0
+            if side == "sell":
+                held = _int(cur_pos.get("qty"), 0) if str(cur_pos.get("status") or "OPEN") == "OPEN" else 0
+                if held <= 0:
+                    raise ValueError("보유 수량이 없어 매도할 수 없습니다.")
+                if qty > held:
+                    raise ValueError(f"보유 수량({held}주)이 부족해 매도할 수 없습니다.")
+
+            # #3800: 주문가(px)를 그대로 체결가로 쓰지 않고, 호가 잔량을 1호가부터 순회해 VWAP으로 체결한다.
+            book, book_src = self._dry_orderbook(code, side)
+            walk = _walk_orderbook(book, side, (px if otype == "limit" else None), qty)
+            if not walk["levels"]:
+                best = _book_best_price(book, side)
+                if best is None:
+                    raise ValueError("호가 데이터가 없어 가상 체결할 수 없습니다.")
+                if side == "buy":
+                    raise ValueError(f"체결 안 됨 — 주문가가 매도 1호가({best:,}원)보다 낮습니다.")
+                raise ValueError(f"체결 안 됨 — 주문가가 매수 1호가({best:,}원)보다 높습니다.")
+
+            filled, rem = walk["filled_qty"], walk["remaining_qty"]
+            amount, vwap = walk["amount"], walk["vwap"]
+            level_desc = _orderbook_level_desc(walk["levels"])
             if side == "buy":
-                amount = qty * price
                 fee = amount * BUY_FEE
                 cash = dry_account(db_file, settings, [])["cash"]
                 if amount + fee > cash + 1:
                     raise ValueError(f"가상 예수금이 부족합니다 (필요 {int(amount + fee):,}원 / "
                                      f"보유 {cash:,}원). 가상 연습 가상계좌 기준입니다.")
-                reason = f"수동 매수(모의·대시보드{'·지정가 가정' if otype == 'limit' else ''})"
-                store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=qty,
-                               price=price, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
+                reason = f"수동 매수(모의·대시보드·호가체결 {level_desc})"
+                store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=filled,
+                               price=vwap, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
                                reason=reason, odno="MANUAL", mode="DRY")
-                cur = store.get_position(code) or {}
+                cur = cur_pos
                 cur_qty = _int(cur.get("qty"), 0)
                 cur_avg = _float(cur.get("avg_price"), 0.0)
-                new_qty = cur_qty + qty
-                new_avg = (cur_avg * cur_qty + price * qty) / new_qty if new_qty else price
+                new_qty = cur_qty + filled
+                new_avg = (cur_avg * cur_qty + amount) / new_qty if new_qty else vwap
                 store.save_position({
                     "code": code, "name": name or cur.get("name", ""), "qty": new_qty,
                     "avg_price": round(new_avg, 4), "opened_date": cur.get("opened_date") or td,
@@ -4625,38 +4740,35 @@ class ManualTrader:
                     "stop_px": floor_tick(new_avg * (1 + _float(settings.get("stop_loss_pct"), -4.0) / 100.0)),
                     "ladder_done": cur.get("ladder_done") or "[]", "status": "OPEN",
                     "updated_at": now_iso})
-                journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=qty,
-                            price=price, amount=round(amount), fee=round(fee, 2),
+                journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=filled,
+                            price=vwap, amount=round(amount), fee=round(fee, 2),
                             status="체결", odno="MANUAL", reason=reason)
-                msg = (f"가상 연습 모의 매수 {qty}주 @ {price:,}원으로 기록했습니다. "
-                       f"실제 주문은 나가지 않았습니다.")
-                fill = {"side": "buy", "qty": qty, "price": price, "amount": round(amount),
+                msg = _dry_fill_message("매수", disp, filled, rem, vwap, level_desc)
+                fill = {"side": "buy", "qty": filled, "price": vwap, "amount": round(amount),
                         "pnl": 0, "reason": reason}
             else:
-                held = _int((pos or {}).get("qty"), 0)
-                avg = _float((pos or {}).get("avg_price"), price)
-                amount = qty * price
+                avg = _float(cur_pos.get("avg_price"), vwap)
                 fee = amount * SELL_FEE
                 tax = amount * SELL_TAX
-                pnl = (price - avg) * qty - fee - tax
-                reason = f"수동 매도(모의·대시보드{'·지정가 가정' if otype == 'limit' else ''})"
-                store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=qty,
-                               price=price, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
-                               pnl=round(pnl, 2), reason=reason, odno="MANUAL", mode="DRY")
-                left = held - qty
-                cur = dict(pos or {})
+                pnl = (vwap - avg) * filled - fee - tax
+                reason = f"수동 매도(모의·대시보드·호가체결 {level_desc})"
+                # #3800: 실현손익은 원 단위 정수로 기록(수수료·세금 소수 차이가 전략별 합계 반올림과 어긋나지 않게)
+                store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=filled,
+                               price=vwap, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
+                               pnl=round(pnl), reason=reason, odno="MANUAL", mode="DRY")
+                left = held - filled
+                cur = dict(cur_pos or {})
                 if left > 0:
                     cur.update(qty=left, updated_at=now_iso)
                 else:
                     cur.update(qty=0, status="CLOSED", updated_at=now_iso)
                 if cur.get("code"):
                     store.save_position(cur)
-                journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=qty,
-                            price=price, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
-                            pnl=round(pnl, 2), status="체결", odno="MANUAL", reason=reason)
-                msg = (f"가상 연습 모의 매도 {qty}주 @ {price:,}원으로 기록했습니다 "
-                       f"(실현손익 {round(pnl):,}원). 실제 주문은 나가지 않았습니다.")
-                fill = {"side": "sell", "qty": qty, "price": price, "amount": round(amount),
+                journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=filled,
+                            price=vwap, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
+                            pnl=round(pnl), status="체결", odno="MANUAL", reason=reason)
+                msg = _dry_fill_message("매도", disp, filled, rem, vwap, level_desc)
+                fill = {"side": "sell", "qty": filled, "price": vwap, "amount": round(amount),
                         "pnl": round(pnl), "reason": reason}
         finally:
             try:
@@ -4664,7 +4776,10 @@ class ManualTrader:
             except Exception:
                 pass
         return {"ok": True, "mode": "dry", "message": msg, "fill": fill,
-                "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount)}
+                "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount),
+                "filled_qty": filled, "remaining_qty": rem, "vwap": vwap,
+                "levels": [{"level": i, "price": p, "qty": q} for i, (p, q) in enumerate(walk["levels"], 1)],
+                "orderbook_source": book_src}
 
     # ---- LIVE-PAPER: 한투 모의주문
     def _live(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount):
@@ -4971,7 +5086,50 @@ def watchlist_held_codes(cfg):
     return held
 
 
-def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalog=None):
+def _eval_current_price(code, data_dir, cfg=None):
+    """#3800 평가가 보정 — daily_summary 보유종목.현재가가 없을 때 가상 보유도 평단으로 떨어지지 않게
+    가용한 시세로 현재가를 찾는다 (네트워크 호출 없음).
+
+    우선순위: ① 실시간 웹소켓 호가(cfg['_obs'], 8초 이내) 매수·매도 1호가 중간값
+             ② 시세 캐시(cfg['market'].cached_quote, 10분 이내 — WS 틱·최근 조회 현재가)
+             ③ 최근 일봉 종가(data_dir/_dashboard/chart_{code}.json 마지막 봉 c)
+    아무것도 없으면 (None, "") → 호출부가 avg_price로 최종 폴백한다.
+    """
+    code = str(code or "").upper()
+    obs = ((cfg or {}).get("_obs") or {}).get(code)
+    if isinstance(obs, dict):
+        try:
+            fresh = (time.time() - float(obs.get("ts") or 0)) <= 8.0
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh:
+            bids = [_int(x.get("price")) for x in (obs.get("bids") or [])
+                    if isinstance(x, dict) and _int(x.get("price")) > 0]
+            asks = [_int(x.get("price")) for x in (obs.get("asks") or [])
+                    if isinstance(x, dict) and _int(x.get("price")) > 0]
+            if bids and asks:
+                return int(round((max(bids) + min(asks)) / 2)), "실시간 호가"
+            if bids or asks:
+                return (max(bids) if bids else min(asks)), "실시간 호가"
+    market = (cfg or {}).get("market")
+    if market is not None and hasattr(market, "cached_quote"):
+        try:
+            q = market.cached_quote(code, max_age=600.0) or {}
+            px = _int(q.get("price"))
+            if px > 0:
+                return px, ("실시간 현재가" if q.get("ws") else "최근 현재가")
+        except Exception:
+            pass
+    cache = read_json(os.path.join(data_dir, "_dashboard", f"chart_{code}.json"), {}) or {}
+    bars = cache.get("bars") or []
+    if bars:
+        px = _int((bars[-1] or {}).get("c"))
+        if px > 0:
+            return px, "최근 일봉 종가"
+    return None, ""
+
+
+def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalog=None, cfg=None):
     """모드 DB 하나의 보유종목 목록 — build_state · 모드별 비교표(§14) 공용."""
     summary = read_json(os.path.join(data_dir, meta["summary"]), {}) or {}
     last_px, last_ret = {}, {}
@@ -4989,6 +5147,13 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalo
         avg = _float(p.get("avg_price"))
         cur = last_px.get(str(p["code"]))
         cur_f = _float(cur) if cur not in (None, "") else None
+        if cur_f is not None and cur_f <= 0:
+            cur_f = None
+        cur_src = "자동매매 마지막 확인가" if cur_f is not None else ""
+        if cur_f is None:
+            # #3800: 수동 가상 매수처럼 요약 파일에 현재가가 없어도 시세(호가/현재가 캐시/최근 일봉 종가)로 보정
+            fb, cur_src = _eval_current_price(p["code"], data_dir, cfg)
+            cur_f = _float(fb) if fb else None
         ret = None
         if cur_f and avg > 0:
             ret = round((cur_f / avg - 1) * 100, 2)
@@ -5007,7 +5172,7 @@ def _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalo
         positions.append({
             "code": p["code"], "name": p.get("name") or "",
             "qty": _int(p.get("qty")), "avg_price": avg,
-            "current": cur_f, "ret_pct": ret,
+            "current": cur_f, "current_source": cur_src, "ret_pct": ret,
             "value": round((cur_f or avg) * _int(p.get("qty"))) if (cur_f or avg) else 0,
             "pnl_amount": round((cur_f - avg) * _int(p.get("qty"))) if cur_f else None,
             "peak_close": _float(p.get("peak_close")),
@@ -5173,7 +5338,7 @@ def _realized_by_symbol(db_file, strategy_of, catalog=None):
     return out
 
 
-def _mode_tables(data_dir, ladder_cfg, strategy_of, catalog=None):
+def _mode_tables(data_dir, ladder_cfg, strategy_of, catalog=None, cfg=None):
     """§14 모드 비교용 — 가상 연습·모의 매매·실전 매매 세 모드의 보유종목·체결내역·종목별 실현손익.
     행마다 mode 키를 붙인다(프론트에서 '전체' 필터일 때 한 표에 모드 색 배지로 구분)."""
     out = {}
@@ -5185,7 +5350,7 @@ def _mode_tables(data_dir, ladder_cfg, strategy_of, catalog=None):
             continue
         try:
             out[m] = {
-                "positions": [dict(p, mode=m) for p in _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog)],
+                "positions": [dict(p, mode=m) for p in _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog, cfg=cfg)],
                 "fills": [dict(f, mode=m, raw_mode=f.get("mode") or m) for f in _fills_for_mode(mdb, strategy_of, catalog=catalog)],
                 "realized_by_symbol": [dict(r, mode=m) for r in _realized_by_symbol(mdb, strategy_of, catalog)],
             }
@@ -5202,7 +5367,7 @@ def _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of, catalog=
         meta = MODE_META[m]
         mdb = db_path_for(data_dir, m)
         try:
-            pos = _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog) if os.path.exists(mdb) else []
+            pos = _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog, cfg=cfg) if os.path.exists(mdb) else []
             sells = query(mdb, "SELECT pnl, trade_date FROM fills WHERE side='sell'") or [] if os.path.exists(mdb) else []
             r_today = sum(_float(r.get("pnl")) for r in sells if str(r.get("trade_date") or "") == td)
             r_total = sum(_float(r.get("pnl")) for r in sells)
@@ -5246,7 +5411,7 @@ def build_state(cfg, mode, local_direct=False, role=None):
     # ---- 보유(positions) + 마지막으로 확인한 현재가(daily_summary)
     ladder_cfg = settings.get("ladder") or DEFAULT_SETTINGS["ladder"]
     ladder_labels = [f"+{float(lvl):g}%" for lvl, _ in ladder_cfg]
-    positions = _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalog)
+    positions = _positions_for_mode(db_file, data_dir, meta, ladder_cfg, strategy_of, catalog, cfg=cfg)
 
     # ---- 로그(오늘 → 없으면 가장 최근 로그)
     log_file = os.path.join(data_dir, "logs", f"bot_{today:%Y%m%d}.log")
@@ -5417,7 +5582,7 @@ def build_state(cfg, mode, local_direct=False, role=None):
         "fills": fills,
         "realized_by_symbol": realized_by_symbol,
         # §14 모드 비교용 표(가상·모의·실전 행 구분) · §14-8 잔고 카드 독립 계좌 선택
-        "tables_by_mode": _mode_tables(data_dir, ladder_cfg, strategy_of, catalog),
+        "tables_by_mode": _mode_tables(data_dir, ladder_cfg, strategy_of, catalog, cfg=cfg),
         "accounts_by_mode": _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of, catalog),
         "logs": {"file": os.path.basename(log_file) if os.path.exists(log_file) else "",
                  "lines": log_text.splitlines()[-300:]},
@@ -16162,7 +16327,7 @@ $("ordSubmit").onclick = () => {
   const payload = {mode, code, side, type, qty, amount: qty?null:amount, price};
   if (mode === "live") payload.confirm = "LIVE";
   if (mode === "real") payload.confirm_real = true;
-  toast(orderInstantToast(mode, side, nm, qty, type, px));
+  if (mode !== "dry") toast(orderInstantToast(mode, side, nm, qty, type, px));   /* #3800: 가상은 서버가 돌려준 체결 결과(VWAP·거절)를 응답 토스트로 보여 준다 */
   sendOrder(payload, nm);
 };
 async function sendOrder(payload, nm){
@@ -16171,7 +16336,13 @@ async function sendOrder(payload, nm){
     const m = String((payload && payload.mode) || mode || "dry");
     const tpx = (payload.type === "limit") ? payload.price : ((r && r.ref_price) || 0);
     const odno = (r && r.order && r.order.odno) || "";
-    toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);
+    if (m === "dry" && r && r.fill && r.message){
+      /* #3800: 가상 체결은 호가 순회 평균가(VWAP)·잔량 취소 문구를 서버 응답 그대로 토스트한다 */
+      toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
+        onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+    } else {
+      toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);
+    }
     $("ordQty").value = ""; $("ordAmount").value = "";
     await refresh();
     if (CH.symbol) loadChart(CH.symbol, true);

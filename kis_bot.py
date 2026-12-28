@@ -5289,6 +5289,15 @@ class Bot:
         if args.check:
             return self.run_check()
 
+        # #3800: 00:02 처럼 장외 시각에 가상(--dry-run) 워커가 기동되면 15:30까지 장중 루프를 도는 대신
+        #   정규장(08:00~15:30) 밖임을 알리고 정상 종료(0)한다. --force · --once · --scan-only · --now(시험용)는 기존대로.
+        #   모의·실전(NXT 프리마켓 08:00~ · 애프터마켓 ~20:00)에는 이 가드를 적용하지 않는다.
+        if (self.mode == "DRY" and not (args.force or args.once or args.now or args.scan_only)
+                and not (dtime(8, 0) <= now.time() <= parse_hhmm(sess["close"]))):
+            self.log(f"장외 시간({now:%H:%M}) 기동 — 가상 연습은 정규장(08:00~{sess['close']}) 밖에서 "
+                     "감시를 시작하지 않고 정상 종료합니다")
+            return 0
+
         self.ensure_api(need_account=self.live_trading)
         self.ensure_plan(refresh=args.refresh_plan)
 

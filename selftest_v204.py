@@ -11622,6 +11622,294 @@ def t_strategy_cleanup_3227_ui():
 
 
 
+# ---------------------------------------------------------------- #3800·#3803 가상 체결 호가 순회(VWAP)
+def t_dry_orderbook_vwap_3800():
+    """#3800·#3803 — 가상(DRY) 수동 체결 호가 순회·VWAP·미체결 지정가 거절·보유 부족 매도 차단·
+    평가가 폴백 보정·00:02 장의 실행 가드 단위 검증."""
+    print("\n[15-b] #3800·#3803 가상 체결 호가 순회(VWAP)·미체결 거절·매도 차단·평가가 보정·장의 가드")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import kis_bot as kb
+    tmp = os.path.join(WORK, "_drywalk_3800")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    wl = os.path.join(tmp, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"},
+                           {"code": "000660", "name": "SK하이닉스", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 10_000_000}},
+              open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+
+    class FakeMarket:
+        def __init__(self, book):
+            self.book = book
+            self.calls = 0
+        def orderbook(self, code, mode="dry", quote_kind=None):
+            self.calls += 1
+            return json.loads(json.dumps(self.book))
+        def cached_quote(self, code, max_age=600.0, kind=None):
+            return None
+
+    class EmptyMarket:
+        def orderbook(self, code, mode="dry", quote_kind=None):
+            return {"asks": [], "bids": [], "source": "generated"}
+        def cached_quote(self, code, max_age=600.0, kind=None):
+            return None
+
+    BOOK = {"source": "generated", "asks": [{"price": 54100, "qty": 5}, {"price": 54200, "qty": 5},
+                                            {"price": 54300, "qty": 100}],
+            "bids": [{"price": 54000, "qty": 5}, {"price": 53900, "qty": 5},
+                     {"price": 53800, "qty": 100}]}
+
+    # ---- 1) _walk_orderbook 순회 계산
+    w1 = wd._walk_orderbook(BOOK, "buy", 60500, 10)
+    check("#3800 호가 순회 매수 — 지정가 60,500이어도 매도1호가 54,100×5 → 2호가 54,200×5 순회 · VWAP 54,150 · 잔량 0",
+          w1["levels"] == [(54100, 5), (54200, 5)] and w1["filled_qty"] == 10 and w1["remaining_qty"] == 0
+          and w1["amount"] == 541500 and w1["vwap"] == 54150, str(w1)[:200])
+    w2 = wd._walk_orderbook(BOOK, "buy", 54150, 10)
+    check("#3800 지정가 부분 순회 — 호가 <= 54,150 레벨만(1호가 5주) 체결 · 잔량 5주",
+          w2["levels"] == [(54100, 5)] and w2["filled_qty"] == 5 and w2["remaining_qty"] == 5, str(w2)[:160])
+    w3 = wd._walk_orderbook({"asks": [{"price": 54100, "qty": 2}, {"price": 54200, "qty": 1}]}, "buy", None, 3)
+    check("#3800 평균가 원 단위 반올림 고정 — 162,400/3 = 54,133.33… → round 54,133 (호가 단위 스냅 아님)",
+          w3["amount"] == 162400 and w3["vwap"] == 54133 == int(round(162400 / 3)), str(w3)[:160])
+    w4 = wd._walk_orderbook(BOOK, "sell", 53500, 12)
+    check("#3800 매도 대칭 — 매수1호가 54,000×5 → 2호가 53,900×5 → 3호가 53,800×2 순회 · VWAP 53,925",
+          w4["levels"] == [(54000, 5), (53900, 5), (53800, 2)] and w4["filled_qty"] == 12
+          and w4["remaining_qty"] == 0 and w4["amount"] == 647100 and w4["vwap"] == 53925, str(w4)[:200])
+    w5 = wd._walk_orderbook(BOOK, "sell", 53900, 10)
+    check("#3800 지정가 매도 — 호가 >= 53,900 레벨만(1·2호가) 체결 · VWAP 53,950",
+          w5["filled_qty"] == 10 and w5["vwap"] == 53950 and w5["remaining_qty"] == 0, str(w5)[:140])
+    thin = {"asks": [{"price": 54100 + i * 100, "qty": 1} for i in range(10)]}
+    w6 = wd._walk_orderbook(thin, "buy", None, 25)
+    check("#3800 10호가 소진 부분 체결 — 10호가×1주만 체결(10주) · 잔량 15주 취소",
+          w6["filled_qty"] == 10 and w6["remaining_qty"] == 15 and len(w6["levels"]) == 10, str(w6)[:160])
+    w7 = wd._walk_orderbook({"asks": [{"price": 54100, "qty": 0}, {"price": 54200, "qty": 3}]}, "buy", None, 5)
+    check("#3800 잔량 0 호가 레벨은 건너뜀", w7["levels"] == [(54200, 3)] and w7["remaining_qty"] == 2, str(w7)[:120])
+    w8 = wd._walk_orderbook({"asks": []}, "buy", 60500, 5)
+    check("#3800 빈 호가 → 체결 0 · 잔량 그대로 (호출부에서 거절)",
+          w8["levels"] == [] and w8["filled_qty"] == 0 and w8["remaining_qty"] == 5 and w8["vwap"] == 0,
+          str(w8)[:120])
+
+    # ---- 2) ManualTrader 가상 체결
+    cfg = {"data_dir": tmp, "default_mode": "dry", "watchlist": wl, "market": FakeMarket(BOOK)}
+    tr = wd.ManualTrader(cfg)
+    r1 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
+    f1 = r1.get("fill") or {}
+    check("#3800 가상 지정가 매수 60,500×10 → 54,100/54,200 순회 체결(평균 54,150) · VWAP 1행 · 사유에 호가 근거 · 평균가 토스트",
+          r1.get("ok") and f1.get("qty") == 10 and f1.get("price") == 54150 and f1.get("amount") == 541500
+          and "1호가 54,100×5" in (f1.get("reason") or "") and "2호가 54,200×5" in (f1.get("reason") or "")
+          and r1.get("message") == "가상 연습 매수 · 삼성전자 10주 · 평균 54,150원 (1호가 54,100×5 · 2호가 54,200×5)",
+          str(r1)[:240])
+    dbdry = os.path.join(tmp, "trades_dryrun.db")
+    con = sqlite3.connect(dbdry)
+    con.row_factory = sqlite3.Row
+    rows = [dict(x) for x in con.execute("SELECT * FROM fills WHERE code='005930'")]
+    pos = dict(con.execute("SELECT * FROM positions WHERE code='005930'").fetchone())
+    con.close()
+    check("#3800 체결 기록은 레벨별 여러 행이 아니라 VWAP 1행 · 보유 평단 54,150 반영",
+          len(rows) == 1 and rows[0]["side"] == "buy" and rows[0]["qty"] == 10 and rows[0]["price"] == 54150
+          and rows[0]["reason"].startswith("수동 매수(모의·대시보드·호가체결 ")
+          and pos["qty"] == 10 and abs(pos["avg_price"] - 54150) < 0.01, str(rows)[:200])
+
+    errs = {}
+    for key, body in (
+            ("bad_buy", {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 54000}),
+            ("bad_sell", {"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 1, "price": 54500})):
+        try:
+            tr.order(body)
+            errs[key] = ""
+        except Exception as e:  # noqa: BLE001
+            errs[key] = str(e)
+    con = sqlite3.connect(dbdry)
+    n_fill = con.execute("SELECT COUNT(*) FROM fills WHERE code='005930'").fetchone()[0]
+    con.close()
+    check("#3800 즉시 체결 불가 지정가 거절 — 매수 54,000(매도1호가 54,100 미만) / 매도 54,500(매수1호가 54,000 초과) · 기록 0행",
+          errs["bad_buy"] == "체결 안 됨 — 주문가가 매도 1호가(54,100원)보다 낮습니다."
+          and errs["bad_sell"] == "체결 안 됨 — 주문가가 매수 1호가(54,000원)보다 높습니다." and n_fill == 1,
+          str(errs)[:200] + f" fills={n_fill}")
+
+    # 보유 수량 부족·0주 가상 매도 차단 (#3803)
+    try:
+        tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "market", "qty": 999})
+        e_over = ""
+    except Exception as e:  # noqa: BLE001
+        e_over = str(e)
+    try:
+        tr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "market", "qty": 1})
+        e_zero = ""
+    except Exception as e:  # noqa: BLE001
+        e_zero = str(e)
+    check("#3803 보유 부족·보유 0주 가상 매도 차단 — '보유 수량(10주)이 부족해…' / '보유 수량이 없어…'",
+          e_over == "보유 수량(10주)이 부족해 매도할 수 없습니다."
+          and e_zero == "보유 수량이 없어 매도할 수 없습니다.", f"{e_over} / {e_zero}")
+
+    r3 = tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 10, "price": 53900})
+    check("#3800 가상 지정가 매도 대칭 — 54,000×5 + 53,900×5 순회 · 평균 53,950 · 잔량 0 · 전량 매도 후 CLOSED",
+          (r3.get("fill") or {}).get("qty") == 10 and (r3.get("fill") or {}).get("price") == 53950
+          and r3.get("message") == "가상 연습 매도 · 삼성전자 10주 · 평균 53,950원 (1호가 54,000×5 · 2호가 53,900×5)",
+          str(r3)[:240])
+    con = sqlite3.connect(dbdry)
+    con.row_factory = sqlite3.Row
+    pos2 = dict(con.execute("SELECT * FROM positions WHERE code='005930'").fetchone())
+    con.close()
+    check("#3800 전량 매도 후 보유 CLOSED·수량 0 · 이후 추가 매도는 차단",
+          pos2["status"] == "CLOSED" and pos2["qty"] == 0, str(pos2)[:120])
+    try:
+        tr._dry("dry", "sell", "005930", "삼성전자", 1, "market", 0, None, "", 0,
+                {"virtual_cash": 10_000_000, "stop_loss_pct": -4.0}, dbdry, pos2)
+        e_dry0 = ""
+    except Exception as e:  # noqa: BLE001
+        e_dry0 = str(e)
+    check("#3803 _dry() 자체 보유 0주 선검사 — 기록 없이 차단", e_dry0 == "보유 수량이 없어 매도할 수 없습니다.", e_dry0)
+
+    # 10호가 소진 부분 체결 + 잔량 취소 토스트
+    cfg_thin = dict(cfg, market=FakeMarket(thin))
+    tr2 = wd.ManualTrader(cfg_thin)
+    r2 = tr2.order({"mode": "dry", "code": "000660", "side": "buy", "type": "market", "qty": 25})
+    check("#3800 10호가 소진 부분 체결 — '체결 10주 · 잔량 15주 취소' 토스트 · 기록은 체결분 10주만 · 평균 54,550",
+          (r2.get("fill") or {}).get("qty") == 10 and r2.get("remaining_qty") == 15
+          and r2.get("message") == "가상 연습 매수 · SK하이닉스 체결 10주 · 잔량 15주 취소 · 평균 54,550원"
+          and (r2.get("fill") or {}).get("price") == 54550, str(r2)[:240])
+    try:
+        tr2._dry("dry", "sell", "000660", "SK하이닉스", 99, "market", 0, None, "", 0,
+                 {"virtual_cash": 10_000_000, "stop_loss_pct": -4.0}, os.path.join(tmp, "trades_dryrun.db"), None)
+        e_dry_over = ""
+    except Exception as e:  # noqa: BLE001
+        e_dry_over = str(e)
+    check("#3803 _dry() 자체 보유 수량 부족 선검사 — '보유 수량(10주)이 부족해 매도할 수 없습니다.'",
+          e_dry_over == "보유 수량(10주)이 부족해 매도할 수 없습니다.", e_dry_over)
+
+    # 예수금 부족 차단
+    tmp_low = os.path.join(WORK, "_drywalk_3800_low")
+    shutil.rmtree(tmp_low, ignore_errors=True)
+    os.makedirs(tmp_low, exist_ok=True)
+    wl_low = os.path.join(tmp_low, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 1000}}, open(wl_low, "w", encoding="utf-8"), ensure_ascii=False)
+    tr_low = wd.ManualTrader(dict(cfg, data_dir=tmp_low, watchlist=wl_low))
+    try:
+        tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
+        e_cash = ""
+    except Exception as e:  # noqa: BLE001
+        e_cash = str(e)
+    con = sqlite3.connect(os.path.join(tmp_low, "trades_dryrun.db"))
+    n_low = con.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
+    con.close()
+    check("#3800 예수금 부족 차단 — 체결 금액+수수료 > 가상 예수금이면 기록 없이 거절",
+          e_cash.startswith("가상 예수금이 부족합니다") and n_low == 0, f"{e_cash} fills={n_low}")
+
+    # 호가 비어 있음(거절) · 8초 초과(참고 생성 호가 폴백) · 8초 이내 실시간 호가 우선
+    tr3 = wd.ManualTrader(dict(cfg, market=EmptyMarket()))
+    try:
+        tr3.order({"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 1})
+        e_empty = ""
+    except Exception as e:  # noqa: BLE001
+        e_empty = str(e)
+    tr4 = wd.ManualTrader(dict(cfg, market=FakeMarket({"asks": [], "bids": []})))
+    try:
+        tr4.order({"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 1})
+        e_empty2 = ""
+    except Exception as e:  # noqa: BLE001
+        e_empty2 = str(e)
+    check("#3800 호가 자체가 비어 있으면(유효 레벨 0건) 체결 거절 — '호가 데이터가 없어 가상 체결할 수 없습니다.'",
+          e_empty == "호가 데이터가 없어 가상 체결할 수 없습니다."
+          and e_empty2 == "호가 데이터가 없어 가상 체결할 수 없습니다.", f"{e_empty} / {e_empty2}")
+
+    cfg_obs = dict(cfg, _obs={"005930": {"ts": time.time() - 9.0, "asks": [{"price": 1, "qty": 1}], "bids": []}})
+    tr5 = wd.ManualTrader(cfg_obs)
+    r4 = tr5.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 3, "price": 60000})
+    check("#3800 실시간 호가 8초 초과 → 참고 생성 호가(54,100…) 폴백",
+          r4.get("orderbook_source") == "참고 생성 호가" and r4.get("vwap") == 54100, str(r4)[:160])
+    cfg_obs["_obs"]["005930"] = {"ts": time.time() - 1.0, "asks": [{"price": 53500, "qty": 10}],
+                                  "bids": [{"price": 53400, "qty": 10}]}
+    r5 = tr5.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 3, "price": 60000})
+    check("#3800 실시간 호가 8초 이내 우선 — 53,500×3 체결 · 호가 소스 '실시간 호가'",
+          r5.get("orderbook_source") == "실시간 호가" and r5.get("vwap") == 53500, str(r5)[:160])
+
+    # ---- 3) 평가가 폴백 보정 (_positions_for_mode · dry_account)
+    evdir = os.path.join(WORK, "_drywalk_3800_eval")
+    shutil.rmtree(evdir, ignore_errors=True)
+    os.makedirs(evdir, exist_ok=True)
+    edb = os.path.join(evdir, "trades_dryrun.db")
+    st = kb.Store(edb)
+    st.add_fill(trade_date="20261229", code="005930", name="삼성전자", side="buy", qty=10, price=60500,
+                amount=605000, fee=90.75, tax=0.0, pnl=0.0,
+                reason="수동 매수(모의·대시보드·호가체결 1호가 60,500×10)", odno="MANUAL", mode="DRY")
+    st.save_position({"code": "005930", "name": "삼성전자", "qty": 10, "avg_price": 60500.0,
+                      "opened_date": "20261229", "peak_close": 60500.0, "stop_px": 58000,
+                      "ladder_done": "[]", "status": "OPEN", "updated_at": "2026-12-29T00:05:00"})
+    st.conn.close()
+    emeta = wd.MODE_META["dry"]
+    eladder = wd.DEFAULT_SETTINGS["ladder"]
+    p0 = wd._positions_for_mode(edb, evdir, emeta, eladder, {})
+    check("#3800 평가가 보정 전 — 요약·시세 모두 없으면 current 없음(최종 폴백은 avg_price)",
+          bool(p0) and p0[0]["current"] is None, str(p0)[:120])
+    os.makedirs(os.path.join(evdir, "_dashboard"), exist_ok=True)
+    json.dump({"code": "005930", "bars": [{"d": "20261226", "c": 51900}]},
+              open(os.path.join(evdir, "_dashboard", "chart_005930.json"), "w", encoding="utf-8"))
+    p1 = wd._positions_for_mode(edb, evdir, emeta, eladder, {})
+    acct = wd.dry_account(edb, {"virtual_cash": 10_000_000}, p1)
+    check("#3800 평가가 폴백 보정 — 요약 현재가 없을 때 최근 일봉 종가 51,900으로 평가 · 주식평가 519,000원 · 평가손익 -86,000원",
+          p1[0]["current"] == 51900 and p1[0]["pnl_amount"] == -86000 and p1[0]["current_source"] == "최근 일봉 종가"
+          and acct["stock_value"] == 519000 and acct["unrealized"] == -86000, str(acct)[:200])
+    cfg_e = {"_obs": {"005930": {"ts": time.time(), "asks": [{"price": 52200, "qty": 5}],
+                                     "bids": [{"price": 52000, "qty": 5}]}},
+             "market": FakeMarket(BOOK)}
+    p2 = wd._positions_for_mode(edb, evdir, emeta, eladder, {}, cfg=cfg_e)
+    check("#3800 평가가 보정 — 실시간 호가(8초 이내) 우선 · 매수·매도1호가 중간값 52,100",
+          p2[0]["current"] == 52100 and p2[0]["current_source"] == "실시간 호가", str(p2[0])[:160])
+
+    # ---- 4) 00:02 장외 실행 가드 (kis_bot --dry-run)
+    gdir = os.path.join(WORK, "_drywalk_3800_guard")
+    shutil.rmtree(gdir, ignore_errors=True)
+    os.makedirs(gdir, exist_ok=True)
+    gwl = os.path.join(gdir, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {}}, open(gwl, "w", encoding="utf-8"), ensure_ascii=False)
+    gargs = kb.parse_args(["--dry-run", "--watchlist", gwl, "--data-dir", gdir, "--quiet", "--no-ws"])
+    gbot = kb.Bot(gargs)
+    gbot.now_fn = lambda: datetime.datetime(2026, 12, 29, 0, 2, 7)
+    rc_g = gbot.run()
+    glog = open(gbot.log_path, encoding="utf-8").read()
+    check("#3800 00:02 장외 가상(--dry-run) 기동 → 장중 루프 대신 안내 로그 후 정상 종료(0)",
+          rc_g == 0 and "장외 시간(00:02) 기동" in glog
+          and "감시를 시작하지 않고 정상 종료" in glog, glog[-180:])
+
+    class _StopGuard(Exception):
+        pass
+
+    def _hit_ensure(**_k):
+        raise _StopGuard()
+
+    gbot2 = kb.Bot(gargs)
+    gbot2.now_fn = lambda: datetime.datetime(2026, 12, 29, 10, 5, 0)
+    gbot2.ensure_api = _hit_ensure
+    try:
+        gbot2.run()
+        in_sess = "no-raise"
+    except _StopGuard:
+        in_sess = "passed"
+    gargs_once = kb.parse_args(["--dry-run", "--once", "--watchlist", gwl, "--data-dir", gdir, "--quiet", "--no-ws"])
+    gbot3 = kb.Bot(gargs_once)
+    gbot3.now_fn = lambda: datetime.datetime(2026, 12, 29, 0, 2, 7)
+    gbot3.ensure_api = _hit_ensure
+    try:
+        gbot3.run()
+        once_sess = "no-raise"
+    except _StopGuard:
+        once_sess = "passed"
+    check("#3800 정규장(10:05)·--once(--now 없음) 기동은 장외 가드에 막히지 않고 기존 경로 진행",
+          in_sess == "passed" and once_sess == "passed", f"{in_sess} / {once_sess}")
+
+    # ---- 5) 화면 토스트 — 서버 응답(VWAP·잔량) 문구 사용 분기
+    try:
+        html = req("/")[1].decode("utf-8", "replace")
+        check("#3800 가상 응답 토스트 — 서버 message(VWAP·잔량) 표시 분기 + 가상 사전 '기록했습니다' 토스트 제거",
+              'if (m === "dry" && r && r.fill && r.message){' in html
+              and 'if (mode !== "dry") toast(orderInstantToast(mode, side, nm, qty, type, px));' in html, "")
+    except Exception as e:  # noqa: BLE001
+        check("#3800 화면 토스트 분기 HTML 확인", False, str(e)[:120])
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -11644,6 +11932,7 @@ def main():
         t_kis_throttle_ws()
         t_chart_tf()
         t_perf_compare()
+        t_dry_orderbook_vwap_3800()
         t_accounts_token(run_dir)
         t_multiworker(run_dir)
         t_worker_notice(run_dir)
