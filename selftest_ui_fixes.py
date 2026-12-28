@@ -1341,6 +1341,20 @@ def t5_chart_order_lines():
               and ".col-item.sell .col-line{border-top-color:rgba(127,182,255,.88)}" in css
               and ".col-bar{display:none;" in css and ".col-item.open .col-bar{display:flex}" in css,
               "")
+        check("#2800 주문선 라벨 위치 분리(CSS) — .col-tag 우측 4px → 좌측 4px(left:4px;right:auto) · 컨트롤 바는 기존 우측 그대로",
+              ".col-tag{position:absolute;left:4px;right:auto;top:-10px;" in css
+              and ".col-tag{position:absolute;right:4px" not in css
+              and ".col-bar{display:none;position:absolute;right:4px;top:-42px;" in css,
+              "")
+        check("#2800 라벨 색·스타일 구분(CSS) — 상태 점(::before 7px 원형 · 50%) · 선색 왼쪽 3px 강조 테두리 · 반투명 틴트 배경(미체결=속 찬 ●, 초안=빈 링)",
+              ".col-badge::before{content:\"\";display:inline-block;width:7px;height:7px;border-radius:50%" in css
+              and "border:1.5px solid #ff9fb0;background:transparent" in css
+              and ".col-item.col-pending .col-badge::before{background:#ff9fb0" in css
+              and ".col-item.sell.col-pending .col-badge::before{background:#86bcff" in css
+              and "border:1px solid rgba(212,144,156,.82);border-left-width:3px" in css
+              and "background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%)" in css
+              and "background:linear-gradient(90deg,rgba(127,182,255,.20),rgba(13,17,23,.92) 62%)" in css,
+              "")
         import re as _re
         _fss = [float(x) for x in _re.findall(r"font-size:([0-9.]+)px", css)]
         check("#3424·#3426 가격선·컨트롤 바 글자 크기 최소 12px — 메인 화면 '모든 보이는 글자 12px 이상' 규칙 준수",
@@ -1553,6 +1567,14 @@ def t5_chart_order_lines():
         check("#2598 평소 상태 — 1px 얇은 점선 · 작은 라벨만 · 컨트롤 바는 닫혀 있음(display none)",
               d1.get("lw") == "1px" and d1.get("dashed") == "dashed" and d1.get("barDisp") == "none"
               and not d1.get("open"), f"{d1.get('lw')} {d1.get('dashed')} {d1.get('barDisp')}")
+        ddot = pg.evaluate("""(() => { const b = document.querySelector('#chartOrderLines .col-item.col-draft .col-badge');
+            const cs = getComputedStyle(b, '::before');
+            return {bg: cs.backgroundColor, bw: cs.borderTopWidth, w: cs.width, h: cs.height, r: cs.borderRadius,
+                    tagLeft: getComputedStyle(document.querySelector('#chartOrderLines .col-item.col-draft .col-tag')).left}; })()""")
+        check("#2800 초안 라벨 — 차트 왼쪽 끝(left:4px) + 빈 링 상태 점(○: 속 비어 있음 · 테두리 점)으로 미체결(●)과 구분",
+              ddot["tagLeft"] == "4px" and ddot["w"] == "7px" and ddot["h"] == "7px" and ddot["r"] == "50%"
+              and ddot["bg"] in ("rgba(0, 0, 0, 0)", "transparent")
+              and float(str(ddot["bw"]).replace("px", "")) >= 1, str(ddot))
 
         # --- 2) 마우스 오버 → 인라인 컨트롤 바 펼침
         pg.mouse.move(d1["tagXY"]["x"], d1["tagXY"]["y"])
@@ -1696,6 +1718,29 @@ def t5_chart_order_lines():
               pd and pd["id"] == "0000001234" and pd["tag"] == "미체결 매수 10주 · 25,400"
               and abs(pd["top"] - pd["yFor"]) <= 0.6 and pd["style"] == "solid" and pd["lw"] == "1px",
               str(pd)[:240])
+
+        # --- 8b) #2800: 미체결 주문선 라벨 ↔ 우측 가격축 전략 라벨(◂ 25,400 (수동)) 위치·스타일 분리
+        sep = pg.evaluate("""(() => {
+            const it = document.querySelector('#chartOrderLines .col-item.col-pending');
+            const tag = it.querySelector('.col-tag'), tr = tag.getBoundingClientRect();
+            const cv = document.getElementById('chart').getBoundingClientRect();
+            const g = CH._geom || {}, pm = g.panM || {};
+            const gd = (g.guideLabels || []).find(l => Math.abs(l.price - 25400) < 1) || null;
+            const cs = getComputedStyle(tag), bcs = getComputedStyle(it.querySelector('.col-badge'), '::before');
+            return {rel: {x: Math.round(tr.x - cv.x), right: Math.round(tr.right - cv.x), y: Math.round(tr.y - cv.y)},
+                    panMid: pm.x + pm.w / 2, guide: gd ? {text: gd.text, triX: gd.triX, y: gd.y} : null,
+                    hGap: gd ? Math.round(gd.triX - (tr.right - cv.x)) : null,
+                    left: cs.left, right: cs.right, borderLeftW: cs.borderLeftWidth, borderColor: cs.borderTopColor,
+                    dotBg: bcs.backgroundColor, dotRadius: bcs.borderRadius, dotW: bcs.width, dotH: bcs.height};
+        })()""")
+        check("#2800 미체결 주문선 라벨은 차트 왼쪽 끝에 분리 — 우측 가격축 전략 라벨('◂ 25,400 (수동)')과 같은 줄 인접 아님(가로 간격 300px+)",
+              sep["guide"] is not None and "25,400" in sep["guide"]["text"]
+              and sep["rel"]["right"] < sep["panMid"] and sep["hGap"] is not None and sep["hGap"] >= 300
+              and sep["left"] == "4px", str(sep)[:260])
+        check("#2800 미체결 라벨 상태 점(●) — 속 찬 7px 원형 점 + 선색 왼쪽 3px 강조 테두리로 진입전략 붉은 삼각 라벨과 구분",
+              sep["dotRadius"] == "50%" and sep["dotW"] == "7px" and sep["dotH"] == "7px"
+              and sep["dotBg"] not in ("rgba(0, 0, 0, 0)", "transparent") and sep["borderLeftW"] == "3px",
+              str(sep)[:260])
 
         # --- 9) 미체결 라인 호버 → 컨트롤 바(정정가·정정·취소 ×) · 드래그 → 정정가 제안 · [정정] → 확인 → /api/order_modify
         pg.mouse.move(pd["xy"]["x"], pd["xy"]["y"])
