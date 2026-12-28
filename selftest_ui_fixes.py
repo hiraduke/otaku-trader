@@ -1357,13 +1357,14 @@ def t5_chart_order_lines():
               and "const d = addDraft(code, sideNow, px, qty);" in js
               and "S.draft.price = px" not in js and "S.draft = {" not in js,
               "")
-        check("#3517·#3525·#3731 원클릭 HTS — 호가 클릭(instant) 시 가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 POST /api/manual_order + 클릭한 그 라인 유지/정리(가상 유지 · 모의·실전은 미체결로 연동) · 실전 confirm_real = true · 모의 confirm LIVE 전달",
+        check("#3517·#3525·#3731·#3965 원클릭 HTS — 호가 클릭(instant) 시 가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 POST /api/manual_order + 즉시 체결이면 클릭한 그 라인 유지 · 미체결 접수(가상 대기 포함)는 /api/my_orders 미체결 라인으로 연동 · 실전 confirm_real = true · 모의 confirm LIVE 전달",
               "function oneClickSubmit(id)" in js and "if (instant) oneClickSubmit(d.id);" in js
               and "if (m.instant) oneClickSubmit(m.d.id);" in js
               and "if (m === \"real\") payload.confirm_real = true;" in js
               and 'if (m === "live") payload.confirm = "LIVE";' in js
               and "doSubmit(payload, nm, m === \"dry\", d.id);" in js
-              and "if (keepLine){" in js and "if (draftId) removeDraft(draftId);" in js
+              and "const pendingDry = !!(pm === \"dry\" && r && r.pending);" in js
+              and "if (keepLine && !pendingDry){" in js and "if (draftId) removeDraft(draftId);" in js
               and "confirmReal(" not in js,
               "")
         check("#3731·#3732 멀티 라인 JS — 매 클릭 고유 id 초안 추가(S.drafts) · 개별 [×]는 그 라인만 제거 · 라벨 겹침 회피(layoutTags) · 종목 전환 시 타 종목 라인 정리 · drafts() API",
@@ -1608,8 +1609,8 @@ def t5_chart_order_lines():
             dry_rej = None
         except Exception as e:  # noqa: BLE001
             dry_rej = str(e)
-        check("#2601 가상(dry) 모드는 미체결 취소 거부 — '즉시 원장 기록이라 미체결 없음' 안내",
-              dry_rej and "미체결 주문이 없습니다" in dry_rej, str(dry_rej)[:120])
+        check("#3965 가상(dry) 취소 — 없는 주문번호(ODC1)는 가상 대기 큐(orders·pending) 조회 후 '미체결 주문을 찾지 못했습니다' 안내",
+              dry_rej and "미체결 주문을 찾지 못했습니다" in dry_rej, str(dry_rej)[:120])
         cres = wd.cancel_pending_order(bcfg, {"mode": "live", "code": "005930", "odno": "ODC1"})
         mo2 = wd.build_my_orders(bcfg, "live", 30)
         by2 = {o["odno"]: o for o in mo2["orders"]}
@@ -2068,7 +2069,7 @@ def t5_chart_order_lines():
             const dryAct = document.querySelector('#toast .tst-act');
             if (dryAct) dryAct.click();
             await wait(60);
-            out.dryCancel = {n: cancelCalls.length, toast: $('toast').innerText};
+            out.dryCancel = {n: cancelCalls.length, call: cancelCalls[0] || null, toast: $('toast').innerText};
             mkState(); ORD.side = 'sell'; updateOrderForm();
             $('ordPrice').value = '25500'; $('ordQty').value = '3'; updateOrderForm();
             calls.length = 0; toasts.length = 0;
@@ -2192,9 +2193,10 @@ def t5_chart_order_lines():
               and any("실전 매수" in m and "10주" in m and f"지정가 {inst['chartReal']['rowPx']:,}원" in m for m in inst["chartReal"]["toast"])
               and inst["chartReal"]["draft"] is None,
               str({k: inst.get(k) for k in ("realBuy", "chartReal")})[:340])
-        check("#3537 주문 성공 토스트 [취소] 버튼 + 주문 이력 계좌 배지 — 가상은 즉시 체결 안내(요청 0) · 모의는 방향·수량·가격 표시 + 클릭 시 기존 POST /api/order_cancel · 이력 배지 가상/모의 0001/실전 7801",
-              inst["dryBuy"]["actTxt"] == "취소" and inst["dryCancel"]["n"] == 0
-              and "즉시 체결되어 취소할 미체결 주문이 없습니다" in inst["dryCancel"]["toast"]
+        check("#3537·#3965 주문 성공 토스트 [취소] 버튼 + 주문 이력 계좌 배지 — 가상은 주문번호가 있으면 [취소]로 POST /api/order_cancel(mode dry) 취소 · 모의는 방향·수량·가격 표시 + 클릭 시 기존 POST /api/order_cancel · 이력 배지 가상/모의 0001/실전 7801",
+              inst["dryBuy"]["actTxt"] == "취소" and inst["dryCancel"]["n"] == 1
+              and inst["dryCancel"]["call"] == {"mode": "dry", "code": "005930", "odno": "T1"}
+              and "취소했습니다" in inst["dryCancel"]["toast"]
               and inst["liveBuy"]["actTxt"] == "취소"
               and "모의 매수" in inst["liveBuy"]["toastTxt"] and "2주" in inst["liveBuy"]["toastTxt"]
               and "25,500원" in inst["liveBuy"]["toastTxt"] and "취소" in inst["liveBuy"]["toastTxt"]
@@ -2216,16 +2218,18 @@ def t5_chart_order_lines():
               str({k: inst.get(k) for k in ("ordExecReal", "ordExecNoKey", "mordTags")})[:320])
         check("Playwright 차트 주문선 페이지 오류 0건", not errs, str(errs[:3])[:200])
 
-        # --- 12) #3731·#3732 호가 클릭마다 매수·매도 멀티 라인 독립 추가 — 가상 연습 4클릭(같은 가격 재클릭 포함) → 4개 라인 동시 표시 · 라벨 겹침 회피 · 개별 [×] 삭제 · 종목 전환 분리 · 3모드 확인창 0회
+        # --- 12) #3965·#3731 가상 연습 호가 클릭 — 즉시 체결 불가 가격은 거절 대신 미체결 대기 라인(DRY-주문번호)으로 접수,
+        #        즉시 체결 가능 가격은 바로 체결(기존 #3517 라인 유지) · 미체결 라인 정정/취소가 가상 대기 큐에 반영
         pg.evaluate("setModeQuiet('dry')")
         pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
         time.sleep(0.4)
         pg.evaluate("""(() => {
-            for (let k = 0; k < 20; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); }
+            for (let k = 0; k < 40; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); }
             ORD.code = '005930'; $('ordCode').value = '005930'; ORD.type = 'limit';
             $('ordQty').value = '5'; updateOrderForm();
         })()""")
-        click_seq = [("buy", "25600"), ("sell", "25650"), ("buy", "25550"), ("sell", "25600")]
+        time.sleep(0.3)
+        click_seq = [("buy", "25600"), ("sell", "25650"), ("buy", "25550"), ("buy", "25650")]
         click_obs = []
         for sd, pxs in click_seq:
             r = pg.evaluate("""(([side, px]) => {
@@ -2239,83 +2243,133 @@ def t5_chart_order_lines():
                 click_obs.append({"missing": True, "px": r["px"]})
                 continue
             pg.mouse.click(r["x"], r["y"])
-            time.sleep(0.3)
+            time.sleep(0.45)
+            time.sleep(0.35)
             click_obs.append(pg.evaluate("""(() => ({modal: $('mask').classList.contains('on'),
                 toast: $('toast').innerText, n: ChartOrderLines.drafts().length,
-                dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length}))()"""))
-        multi = pg.evaluate("""(() => {
+                dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length,
+                pend: ChartOrderLines.pending().length,
+                pendDom: [...document.querySelectorAll('#chartOrderLines .col-item.col-pending')].map(it => it.dataset.id)}))()"""))
+        dryp = pg.evaluate("""(() => {
+            const ps = ChartOrderLines.pending();
+            const its = [...document.querySelectorAll('#chartOrderLines .col-item.col-pending')];
+            const tags = its.map(it => ({id: it.dataset.id,
+                txt: it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim()}));
             const ds = ChartOrderLines.drafts();
-            const its = [...document.querySelectorAll('#chartOrderLines .col-item.col-draft')];
-            const tags = its.map(it => {
-                const t = it.querySelector('.col-tag'), r = t.getBoundingClientRect();
-                return {id: it.dataset.id, txt: t.innerText.replace(/\\n/g, ' ').trim(),
-                        x: r.x, y: r.y, right: r.right, bottom: r.bottom, topCss: t.style.top};
-            });
-            const overlaps = [];
-            for (let i = 0; i < tags.length; i++) for (let j = i + 1; j < tags.length; j++) {
-                const a = tags[i], b = tags[j];
-                const ox = Math.min(a.right, b.right) - Math.max(a.x, b.x);
-                const oy = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
-                if (ox > 1 && oy > 1) overlaps.push([a.id, b.id, Math.round(ox), Math.round(oy)]);
-            }
-            const layer = document.getElementById('chartOrderLines').getBoundingClientRect();
-            return {n: ds.length, ids: ds.map(d => d.id), uniq: new Set(ds.map(d => d.id)).size,
-                    rows: ds.map(d => [d.side, d.price, d.qty]),
-                    domIds: its.map(it => it.dataset.id), tags: tags, overlaps: overlaps,
-                    inLayer: tags.every(t => t.x >= layer.x - 1 && t.right <= layer.right + 1 && t.y >= layer.y - 1 && t.bottom <= layer.bottom + 1),
-                    modal: $('mask').classList.contains('on')};
+            return {pendN: ps.length, pendIds: ps.map(x => x.odno), pendDom: its.map(it => it.dataset.id),
+                    pendTags: tags, draftN: ds.length,
+                    draftRows: ds.map(d => [d.side, d.price, d.qty])};
         })()""")
-        check("#3731·#3732 가상 연습 호가 클릭 4회(매수 25,600 · 매도 25,650 · 매수 25,550 · 매도 25,600 같은 가격 재클릭) → 기존 라인 유지 + 독립 라인 4개 동시 표시(고유 id 4개 · 매수 2·매도 2)",
-              multi["n"] == 4 and multi["uniq"] == 4 and multi["domIds"] == multi["ids"]
-              and multi["rows"] == [["buy", 25600, 5], ["sell", 25650, 5], ["buy", 25550, 5], ["sell", 25600, 5]]
-              and len(click_obs) == 4 and all(not c.get("modal") and not c.get("missing") for c in click_obs)
-              and all(c["n"] == i + 1 and c["dom"] == i + 1 for i, c in enumerate(click_obs))
-              # #3800: 호가 순회 가상 체결 — 매수 25,600(<매도1호가 25,650)·매도 25,650(>매수1호가 25,600)·매수 25,550은 거절 토스트, 매도 25,600(>=매수1호가)만 체결
-              and "체결 안 됨 — 주문가가 매도 1호가(25,650원)보다 낮습니다." in click_obs[0]["toast"]
-              and "체결 안 됨 — 주문가가 매수 1호가(25,600원)보다 높습니다." in click_obs[1]["toast"]
-              and "체결 안 됨 — 주문가가 매도 1호가(25,650원)보다 낮습니다." in click_obs[2]["toast"]
-              and "가상 연습 매도" in click_obs[3]["toast"],
-              str({k: multi.get(k) for k in ("ids", "rows", "domIds", "modal")})[:360])
-        check("#3731 라벨 겹침 회피 — 같은 가격·인접 가격 4개 라벨이 서로 겹치지 않고 모두 차트 안에 보인다(세로 오프셋 적용)",
-              not multi["overlaps"] and multi["inLayer"] and len(multi["tags"]) == 4
-              and sorted(t["txt"] for t in multi["tags"]) == sorted(["매수 5주 · 25,600", "매도 5주 · 25,650", "매수 5주 · 25,550", "매도 5주 · 25,600"])
-              and any(t["topCss"] not in ("", "-10px") for t in multi["tags"]),
-              str({k: multi.get(k) for k in ("tags", "overlaps", "inLayer")})[:380])
-
-        # 개별 라인 독립 조작 — 2번째 라인(매도 25,650)에만 호버 → 그 라인만 open · 드래그 → 그 라인만 가격 변경 · [×] → 그 라인만 제거
-        t2 = next(t for t in multi["tags"] if t["txt"] == "매도 5주 · 25,650")
-        t2x, t2y = (t2["x"] + t2["right"]) / 2, (t2["y"] + t2["bottom"]) / 2
-        pg.mouse.move(t2x, t2y)
+        check("#3965 가상 연습 호가 클릭 — 즉시 체결 불가 가격(매수 25,600·매도 25,650·매수 25,550)은 거절 대신 미체결 대기 접수 · 서버 문구 토스트 · 차트에 미체결 라인 표시",
+              len(click_obs) == 4 and all(not c.get("modal") and not c.get("missing") for c in click_obs)
+              and "미체결 대기 — 지정가 25,600원 (매도 1호가 25,650원)" in click_obs[0]["toast"]
+              and "미체결 대기 — 지정가 25,650원 (매수 1호가 25,600원)" in click_obs[1]["toast"]
+              and "미체결 대기 — 지정가 25,550원 (매도 1호가 25,650원)" in click_obs[2]["toast"]
+              and click_obs[0]["n"] == 0 and click_obs[0]["pend"] == 1
+              and click_obs[1]["n"] == 0 and click_obs[1]["pend"] == 2
+              and click_obs[2]["n"] == 0 and click_obs[2]["pend"] == 3
+              and "가상 연습 매수" in click_obs[3]["toast"] and "평균 25,650원" in click_obs[3]["toast"]
+              and click_obs[3]["n"] == 1 and click_obs[3]["pend"] == 3,
+              str(click_obs)[:420])
+        check("#3965 가상 미체결 라인 — 고유 주문번호 3개(DRY-…)가 같은 모양 미체결 라인으로 표시 · 대기 접수 클릭은 초안 라인을 남기지 않음(중복 0) · 즉시 체결 클릭만 초안 라인 유지",
+              dryp["pendN"] == 3 and len(set(dryp["pendIds"])) == 3 and dryp["pendDom"] == dryp["pendIds"]
+              and all(str(x).startswith("DRY-") for x in dryp["pendIds"])
+              and sorted(t["txt"] for t in dryp["pendTags"]) == sorted(["미체결 매수 5주 · 25,600", "미체결 매도 5주 · 25,650", "미체결 매수 5주 · 25,550"])
+              and dryp["draftN"] == 1 and dryp["draftRows"] == [["buy", 25650, 5]],
+              str(dryp)[:380])
+        # 가상 미체결 라인 정정 — 컨트롤 바 정정가 입력 + [정정] → 확인창 → /api/order_modify(dry) → 체결 불가 가격은 대기 유지
+        buy_id = next(t["id"] for t in dryp["pendTags"] if t["txt"] == "미체결 매수 5주 · 25,550")
+        bxy = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", buy_id)
+        pg.mouse.move(bxy["x"], bxy["y"])
+        time.sleep(0.4)
+        pg.fill('#chartOrderLines .col-item[data-id="' + buy_id + '"] input[data-f="price"]', "25450")
+        time.sleep(0.25)
+        pg.click('#chartOrderLines .col-item[data-id="' + buy_id + '"] [data-act="modify"]')
         time.sleep(0.35)
-        hov = pg.evaluate("(() => [...document.querySelectorAll('#chartOrderLines .col-item')].map(it => ({id: it.dataset.id, open: it.classList.contains('open')})))()")
-        open_ids = [h["id"] for h in hov if h["open"]]
-        check("#3731 개별 호버 — 여러 라인 중 마우스를 올린 라인(매도 25,650) 컨트롤 바만 열림(다른 라인 영향 없음)",
-              open_ids == [t2["id"]], f"{open_ids} vs {t2['id']}")
-        pg.mouse.down()
-        pg.mouse.move(t2x, t2y - 25, steps=5)
-        time.sleep(0.12)
-        pg.mouse.up()
-        time.sleep(0.45)
-        after_drag = pg.evaluate("(() => ChartOrderLines.drafts().map(d => ({id: d.id, side: d.side, price: d.price, qty: d.qty})))()")
-        check("#3731 개별 드래그 — 끌어 옮긴 한 라인(매도 25,650)만 가격 변경 · 나머지 3개 라인은 가격·방향 그대로",
-              len(after_drag) == 4 and after_drag[1]["id"] == t2["id"] and after_drag[1]["price"] != 25650
-              and after_drag[1]["side"] == "sell" and after_drag[1]["price"] % 50 == 0
-              and [after_drag[i]["price"] for i in (0, 2, 3)] == [25600, 25550, 25600]
-              and [after_drag[i]["side"] for i in (0, 2, 3)] == ["buy", "buy", "sell"],
-              str(after_drag))
-        t2b = pg.evaluate("""((id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
-            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })""", t2["id"])
-        pg.mouse.move(t2b["x"], t2b["y"])
+        mod_ask = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, ok: $('mOk').innerText}))()")
+        pg.click("#mOk")
+        time.sleep(0.8)
+        try:
+            pg.evaluate("ChartOrderLines._loadPending(true)")
+        except Exception:
+            pass
+        time.sleep(0.4)
+        after_mod = pg.evaluate("""(id) => { const p = ChartOrderLines.pending().find(x => x.odno === id);
+            return {exists: !!p, price: p ? p.price : null, remaining: p ? p.remaining : null,
+                    toast: $('toast').innerText}; }""", buy_id)
+        check("#3965 가상 미체결 정정 — 정정가 25,450(매도1호가 25,650 미만)은 체결되지 않고 대기 유지 · 같은 주문번호·새 가격 갱신 · 토스트",
+              mod_ask["on"] and mod_ask["title"] == "미체결 주문 정정"
+              and after_mod["exists"] and after_mod["price"] == 25450 and after_mod["remaining"] == 5
+              and ("미체결 주문을 25,450원으로 정정했습니다 (주문번호 " + buy_id + ").") in after_mod["toast"],
+              str(after_mod)[:280])
+        # 정정가를 즉시 체결 가능한 가격(25,700 ≥ 매도1호가 25,650)으로 바꾸면 정정과 동시에 호가 순회 VWAP 체결 · 대기 큐에서 제거
+        pg.mouse.move(bxy["x"], bxy["y"])
+        time.sleep(0.4)
+        pg.fill('#chartOrderLines .col-item[data-id="' + buy_id + '"] input[data-f="price"]', "25700")
+        time.sleep(0.25)
+        pg.click('#chartOrderLines .col-item[data-id="' + buy_id + '"] [data-act="modify"]')
         time.sleep(0.35)
-        pg.click(f'#chartOrderLines .col-item[data-id="{t2["id"]}"] [data-act="close"]')
-        time.sleep(0.35)
-        after_del = pg.evaluate("(() => ({ds: ChartOrderLines.drafts().map(d => ({id: d.id, side: d.side, price: d.price})), dom: [...document.querySelectorAll('#chartOrderLines .col-item')].map(it => it.dataset.id), modal: $('mask').classList.contains('on')}))()")
-        check("#3731 개별 [×] 삭제 — 클릭한 2번째 라인만 제거되고 나머지 3개 라인 그대로 유지(확인창 없음 · 초안 라인)",
-              len(after_del["ds"]) == 3 and after_del["ds"][0]["id"] == multi["ids"][0]
-              and after_del["ds"][1]["id"] == multi["ids"][2] and after_del["ds"][2]["id"] == multi["ids"][3]
-              and after_del["dom"] == [multi["ids"][0], multi["ids"][2], multi["ids"][3]]
-              and [(d["side"], d["price"]) for d in after_del["ds"]] == [("buy", 25600), ("buy", 25550), ("sell", 25600)]
-              and not after_del["modal"], str(after_del))
+        pg.click("#mOk")
+        time.sleep(0.9)
+        try:
+            pg.evaluate("ChartOrderLines._loadPending(true)")
+        except Exception:
+            pass
+        time.sleep(0.4)
+        after_fill = pg.evaluate("""(id) => ({exists: ChartOrderLines.pending().some(x => x.odno === id),
+            n: ChartOrderLines.pending().length, toast: $('toast').innerText,
+            ids: ChartOrderLines.pending().map(x => x.odno)})""", buy_id)
+        check("#3965 가상 미체결 정정 → 즉시 체결 전환 — 정정가 25,700(매도1호가 25,650 이상)은 바로 호가 순회 체결 · 미체결 라인 제거 · 체결 토스트",
+              not after_fill["exists"] and after_fill["n"] == 2
+              and "미체결 주문을 25,700원으로 정정해 체결했습니다" in after_fill["toast"]
+              and "평균 25,650원" in after_fill["toast"],
+              str(after_fill)[:300])
+        # 가상 미체결 라인 [×] → 취소 확인 → /api/order_cancel(dry) → 가상 대기 큐·라인 제거
+        sell_id = next(t["id"] for t in dryp["pendTags"] if t["txt"] == "미체결 매도 5주 · 25,650")
+        sxy = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", sell_id)
+        pg.mouse.move(sxy["x"], sxy["y"])
+        time.sleep(0.4)
+        pg.click('#chartOrderLines .col-item[data-id="' + sell_id + '"] [data-act="close"]')
+        time.sleep(0.4)
+        can_ask = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, ok: $('mOk').innerText}))()")
+        pg.click("#mOk")
+        time.sleep(0.8)
+        try:
+            pg.evaluate("ChartOrderLines._loadPending(true)")
+        except Exception:
+            pass
+        time.sleep(0.4)
+        after_can = pg.evaluate("""(id) => ({exists: ChartOrderLines.pending().some(x => x.odno === id),
+            n: ChartOrderLines.pending().length, toast: $('toast').innerText})""", sell_id)
+        check("#3965 가상 미체결 취소 — 확인창 '미체결 주문 취소' → 가상 대기 큐에서 제거 · 라인 사라짐 · 취소 토스트",
+              can_ask["on"] and can_ask["title"] == "미체결 주문 취소" and can_ask["ok"] == "주문 취소"
+              and not after_can["exists"] and after_can["n"] == 1
+              and ("미체결 주문을 취소했습니다 (주문번호 " + sell_id + ").") in after_can["toast"],
+              str(after_can)[:280])
+        # 남은 초안 라인 정리(즉시 체결 클릭으로 남은 매수 25,650 초안) — 뒤 종목 전환·툴바 테스트와 섞이지 않게
+        pg.evaluate("""(() => { for (let k = 0; k < 10; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); } })()""")
+        time.sleep(0.25)
+        # 남은 가상 미체결 1건(매수 25,600)도 [×] → 확인으로 정리 — 뒤 테스트와 섞이지 않게
+        left_id = pg.evaluate("(() => { const p = ChartOrderLines.pending()[0]; return p ? p.odno : ''; })()")
+        if left_id:
+            lxy = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                if (!it) return null; const r = it.querySelector('.col-tag').getBoundingClientRect();
+                return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", left_id)
+            if lxy:
+                pg.mouse.move(lxy["x"], lxy["y"])
+                time.sleep(0.4)
+                pg.click('#chartOrderLines .col-item[data-id="' + left_id + '"] [data-act="close"]')
+                time.sleep(0.35)
+                if pg.evaluate("$('mask').classList.contains('on')"):
+                    pg.click("#mOk")
+                    time.sleep(0.7)
+                    try:
+                        pg.evaluate("ChartOrderLines._loadPending(true)")
+                    except Exception:
+                        pass
+                    time.sleep(0.35)
 
         # 12b) 종목 전환 시 이전 종목 라인 정리 — 005930 라인 2개 → 000660 전환(0개) → 005930 복귀(이전 라인 되살아나지 않음)
         sw = pg.evaluate("""(() => {

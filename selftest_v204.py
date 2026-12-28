@@ -11951,22 +11951,23 @@ def t_dry_orderbook_vwap_3800():
           and rows[0]["reason"].startswith("수동 매수(모의·대시보드·호가체결 ")
           and pos["qty"] == 10 and abs(pos["avg_price"] - 54150) < 0.01, str(rows)[:200])
 
-    errs = {}
-    for key, body in (
-            ("bad_buy", {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 54000}),
-            ("bad_sell", {"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 1, "price": 54500})):
-        try:
-            tr.order(body)
-            errs[key] = ""
-        except Exception as e:  # noqa: BLE001
-            errs[key] = str(e)
+    # #3965: 즉시 체결 불가 지정가는 거절하지 않고 가상 미체결 대기 큐에 접수한다 (PR #108의 거절을 대체)
+    rp_buy = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 54000})
+    rp_sell = tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 1, "price": 54500})
     con = sqlite3.connect(dbdry)
     n_fill = con.execute("SELECT COUNT(*) FROM fills WHERE code='005930'").fetchone()[0]
+    n_pend = con.execute("SELECT COUNT(*) FROM pending WHERE code='005930'").fetchone()[0]
     con.close()
-    check("#3800 즉시 체결 불가 지정가 거절 — 매수 54,000(매도1호가 54,100 미만) / 매도 54,500(매수1호가 54,000 초과) · 기록 0행",
-          errs["bad_buy"] == "체결 안 됨 — 주문가가 매도 1호가(54,100원)보다 낮습니다."
-          and errs["bad_sell"] == "체결 안 됨 — 주문가가 매수 1호가(54,000원)보다 높습니다." and n_fill == 1,
-          str(errs)[:200] + f" fills={n_fill}")
+    check("#3965 즉시 체결 불가 지정가 → 거절 대신 미체결 대기 접수 — 매수 54,000(매도1호가 미만)·매도 54,500(매수1호가 초과) · 체결 기록 0행",
+          rp_buy.get("ok") and (rp_buy.get("pending") or {}).get("status") == "접수"
+          and (rp_buy.get("pending") or {}).get("price") == 54000
+          and rp_buy.get("message") == "가상 연습 매수 · 삼성전자 1주 · 미체결 대기 — 지정가 54,000원 (매도 1호가 54,100원)"
+          and rp_sell.get("ok") and (rp_sell.get("pending") or {}).get("price") == 54500
+          and rp_sell.get("message") == "가상 연습 매도 · 삼성전자 1주 · 미체결 대기 — 지정가 54,500원 (매수 1호가 54,000원)"
+          and n_fill == 1 and n_pend == 2, str(rp_buy)[:200] + " / " + str(rp_sell)[:160])
+    # 대기 주문 정리 — 뒤 매도 검사·잔고 확인에 예약이 남지 않게 취소한다
+    wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": rp_buy["pending"]["odno"]})
+    wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": rp_sell["pending"]["odno"]})
 
     # 보유 수량 부족·0주 가상 매도 차단 (#3803)
     try:
@@ -12152,6 +12153,271 @@ def t_dry_orderbook_vwap_3800():
 
 
 # ---------------------------------------------------------------- #3828 PR #108 후속 화면 (평가가 폴백 배지·장외 상태줄)
+def t_dry_open_queue_3965():
+    """#3965 가상(DRY) 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·예약 검사·장외 대기·손절 가드 회귀."""
+    print("\n[15-b2] #3965 가상 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·예약·장외 대기")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    tmp = os.path.join(WORK, "_dryopen_3965")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    wl = os.path.join(tmp, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"},
+                           {"code": "000660", "name": "SK하이닉스", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 10_000_000}},
+              open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+
+    BOOK = {"source": "generated",
+            "asks": [{"price": 54100, "qty": 5}, {"price": 54200, "qty": 5}, {"price": 54300, "qty": 100}],
+            "bids": [{"price": 54000, "qty": 5}, {"price": 53900, "qty": 5}, {"price": 53800, "qty": 100}]}
+
+    class FakeMarket:
+        def __init__(self, book):
+            self.book = book
+        def orderbook(self, code, mode="dry", quote_kind=None):
+            return json.loads(json.dumps(self.book))
+        def cached_quote(self, code, max_age=600.0, kind=None):
+            return None
+
+    cfg = {"data_dir": tmp, "default_mode": "dry", "watchlist": wl, "market": FakeMarket(BOOK)}
+    tr = wd.ManualTrader(cfg)
+    cfg["trader"] = tr
+    dbdry = os.path.join(tmp, "trades_dryrun.db")
+    sess = datetime.datetime(2026, 12, 29, 10, 30)       # 화요일 정규장 시간대
+
+    def _db():
+        con = sqlite3.connect(dbdry)
+        con.row_factory = sqlite3.Row
+        return con
+
+    # ---- 1) 즉시 체결 가능한 매수는 기존 호가 순회 VWAP 체결 유지
+    r0 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
+    check("#3965 기존 동작 유지 — 즉시 체결 가능(매수 지정가 ≥ 매도1호가)은 즉시 호가 순회 VWAP 체결",
+          r0.get("ok") and (r0.get("fill") or {}).get("price") == 54150 and r0.get("pending") is None,
+          str(r0)[:200])
+
+    # ---- 2) 매도 1호가 미만 매수 지정가 → 거절 없이 미체결 대기 접수
+    rb = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 54000})
+    pb = rb.get("pending") or {}
+    con = _db()
+    n_fill = con.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
+    o_row = dict(con.execute("SELECT * FROM orders WHERE odno=?", (pb.get("odno"),)).fetchone() or {})
+    p_row = dict(con.execute("SELECT * FROM pending WHERE odno=?", (pb.get("odno"),)).fetchone() or {})
+    con.close()
+    check("#3965 매도1호가 미만 매수 지정가(54,000) → 거절 아닌 미체결 대기 접수 — 응답 pending·서버 문구·체결 0행 · 가상 원장 orders·pending 저장",
+          rb.get("ok") and rb.get("fill") is None and "fill" not in rb
+          and pb.get("status") == "접수" and pb.get("qty") == 10 and pb.get("remaining") == 10 and pb.get("price") == 54000
+          and str(pb.get("odno") or "").startswith("DRY-")
+          and rb.get("message") == "가상 연습 매수 · 삼성전자 10주 · 미체결 대기 — 지정가 54,000원 (매도 1호가 54,100원)"
+          and n_fill == 1 and o_row.get("status") == "SENT" and o_row.get("price") == 54000
+          and p_row.get("side") == "buy" and p_row.get("expect_price") == 54000 and p_row.get("qty") == 10,
+          str(rb)[:260] + f" orders={o_row} pending={p_row}")
+    mo1 = wd.build_my_orders(cfg, "dry", 30)
+    my1 = {o["odno"]: o for o in mo1["orders"]}
+    check("#3965 내 주문(/api/my_orders)에 미체결 대기 주문 표시 — 상태 '접수' · 잔량 10 · 지정가 54,000 · odno DRY-… (차트 미체결 라인 필터 통과)",
+          (my1.get(pb.get("odno")) or {}).get("status") == "접수"
+          and (my1.get(pb.get("odno")) or {}).get("remaining") == 10
+          and (my1.get(pb.get("odno")) or {}).get("price") == 54000.0
+          and (my1.get(pb.get("odno")) or {}).get("source") == "manual"
+          and pb.get("odno") not in ("MANUAL", "SIM"), str(my1.get(pb.get("odno")))[:200])
+
+    # ---- 3) 매수1호가 초과 매도 지정가(익절) → 미체결 대기 접수 · 예약 수량으로 중복 매도 차단
+    rs = tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 5, "price": 54500})
+    ps = rs.get("pending") or {}
+    check("#3965 익절(매수1호가 위 매도 지정가 54,500) → 미체결 대기 접수 — 서버 문구·대기 주문번호",
+          rs.get("ok") and ps.get("side") == "sell" and ps.get("price") == 54500 and ps.get("qty") == 5
+          and rs.get("message") == "가상 연습 매도 · 삼성전자 5주 · 미체결 대기 — 지정가 54,500원 (매수 1호가 54,000원)",
+          str(rs)[:220])
+    try:
+        tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 6, "price": 54600})
+        e_resell = ""
+    except Exception as e:  # noqa: BLE001
+        e_resell = str(e)
+    check("#3965 미체결 매도 예약 수량 중복 차단 — 보유 10주 중 5주 예약 → 6주 매도는 '5주까지' 안내로 거절",
+          e_resell == "보유 수량(10주) 중 미체결 매도 예약 5주를 빼면 5주까지 매도할 수 있습니다.", e_resell)
+    try:
+        tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 999, "price": 54500})
+        e_over = ""
+    except Exception as e:  # noqa: BLE001
+        e_over = str(e)
+    try:
+        tr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "limit", "qty": 1, "price": 54500})
+        e_zero = ""
+    except Exception as e:  # noqa: BLE001
+        e_zero = str(e)
+    check("#3803 회귀 — 0주·보유 수량 초과 매도 차단 정책 유지",
+          e_over == "보유 수량(10주)이 부족해 매도할 수 없습니다."
+          and e_zero == "보유 수량이 없어 매도할 수 없습니다.", f"{e_over} / {e_zero}")
+
+    # ---- 4) 장외·주말에는 자동 체결하지 않고 대기 유지
+    off = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 22, 0))
+    wk = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2027, 1, 2, 10, 0))
+    check("#3965 장외(22:00)·주말 자동 체결 금지 — 장외 가드와 같은 시간대 기준으로 대기 유지",
+          off.get("filled") == [] and off.get("skipped") == "장외 — 대기 유지" and wk.get("filled") == []
+          and len(wd._dry_open_orders(dbdry)) == 2, str(off)[:120] + " / " + str(wk)[:120])
+
+    # ---- 5) 호가가 지정가에 닿지 않으면 대기 유지
+    nr = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=sess)
+    check("#3965 호가가 지정가에 닿지 않으면 체결 없이 대기 유지 — checked 2 · filled 0",
+          nr.get("checked") == 2 and nr.get("filled") == [], str(nr)[:160])
+
+    # ---- 6) 호가 도달 시 자동 VWAP 체결 — 부분 체결 후 잔량은 대기, 2차 호가로 전량 체결
+    book_p1 = {"asks": [{"price": 54000, "qty": 4}], "bids": []}
+    m1 = wd.match_dry_open_orders(cfg, code="005930", book=book_p1, now=sess)
+    f1 = (m1.get("filled") or [{}])[0]
+    con = _db()
+    pend_mid = [dict(x) for x in con.execute("SELECT * FROM pending WHERE odno=?", (pb["odno"],))]
+    o_mid = dict(con.execute("SELECT status FROM orders WHERE odno=?", (pb["odno"],)).fetchone() or {})
+    con.close()
+    check("#3965 매수 대기 호가 도달 — 매도호가 54,000×4에 4주 부분 체결(VWAP 54,000) · 잔량 6주는 대기 유지 · 체결 기록 odno=DRY-…",
+          m1.get("checked") == 2 and f1.get("odno") == pb["odno"] and f1.get("qty") == 4
+          and f1.get("price") == 54000 and f1.get("remaining") == 6
+          and len(pend_mid) == 1 and o_mid.get("status") == "SENT"
+          and any(x["odno"] == pb["odno"] for x in wd._dry_open_orders(dbdry)), str(m1)[:220])
+    book_p2 = {"asks": [{"price": 53900, "qty": 10}], "bids": []}
+    m2 = wd.match_dry_open_orders(cfg, code="005930", book=book_p2, now=sess)
+    f2 = (m2.get("filled") or [{}])[0]
+    con = _db()
+    fills_b = [dict(x) for x in con.execute("SELECT * FROM fills WHERE odno=? ORDER BY id", (pb["odno"],))]
+    pos_b = dict(con.execute("SELECT * FROM positions WHERE code='005930'").fetchone())
+    o_done = dict(con.execute("SELECT status FROM orders WHERE odno=?", (pb["odno"],)).fetchone() or {})
+    p_left = con.execute("SELECT COUNT(*) FROM pending WHERE odno=?", (pb["odno"],)).fetchone()[0]
+    con.close()
+    check("#3965 잔량 6주 2차 호가 도달 체결(53,900) — 체결 내역 2행(odno=DRY-…)·평단 갱신·orders FILLED·pending 제거",
+          f2.get("qty") == 6 and f2.get("price") == 53900 and f2.get("remaining") == 0
+          and len(fills_b) == 2 and fills_b[0]["qty"] == 4 and fills_b[1]["qty"] == 6
+          and all(str(x["reason"]).startswith("수동 매수(모의·대시보드·미체결 체결 ") for x in fills_b)
+          and o_done.get("status") == "FILLED" and p_left == 0
+          and pos_b["qty"] == 20 and abs(pos_b["avg_price"] - 54045) < 0.01,
+          f"{f2} pos={pos_b} orders={o_done} pending={p_left} fills={fills_b}")
+
+    # ---- 7) 매도 대기(익절) 호가 도달 → VWAP 체결 + 잔고 반영
+    book_s = {"asks": [], "bids": [{"price": 54500, "qty": 5}]}
+    m3 = wd.match_dry_open_orders(cfg, code="005930", book=book_s, now=sess)
+    f3 = (m3.get("filled") or [{}])[0]
+    con = _db()
+    pos_s = dict(con.execute("SELECT * FROM positions WHERE code='005930'").fetchone())
+    fill_s = dict(con.execute("SELECT * FROM fills WHERE odno=? ORDER BY id DESC LIMIT 1", (ps["odno"],)).fetchone() or {})
+    o_s = dict(con.execute("SELECT status FROM orders WHERE odno=?", (ps["odno"],)).fetchone() or {})
+    con.close()
+    check("#3965 매도 대기(익절) 호가 도달 → 54,500 VWAP 체결 · 실현손익 기록 · 보유 15주로 반영·orders FILLED",
+          f3.get("odno") == ps["odno"] and f3.get("qty") == 5 and f3.get("price") == 54500 and f3.get("remaining") == 0
+          and fill_s.get("side") == "sell" and fill_s.get("qty") == 5 and fill_s.get("price") == 54500
+          and round(float(fill_s.get("pnl") or 0)) > 0 and o_s.get("status") == "FILLED"
+          and pos_s["qty"] == 15, f"{f3} pos={pos_s} fill={fill_s}")
+    check("#3965 대기 큐 모두 정리 — 미체결 대기 0건", len(wd._dry_open_orders(dbdry)) == 0, str(wd._dry_open_orders(dbdry)))
+
+    # ---- 8) 미체결 정정 — 대기 유지(가격만 변경) · 같은 가격 거부 · 즉시 체결 전환
+    r3 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 3, "price": 53000})
+    p3 = r3.get("pending") or {}
+    try:
+        wd.modify_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": p3["odno"], "price": 53000, "qty": 3})
+        e_same = ""
+    except Exception as e:  # noqa: BLE001
+        e_same = str(e)
+    m_keep = wd.modify_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": p3["odno"], "price": 53200, "qty": 3})
+    mo2 = {o["odno"]: o for o in wd.build_my_orders(cfg, "dry", 30)["orders"]}
+    check("#3965 미체결 정정(체결 불가 가격 53,200) — 대기 유지·같은 주문번호·새 가격 갱신 · 같은 가격 정정은 거부",
+          e_same == "가격이 기존과 같아 정정할 내용이 없습니다."
+          and m_keep.get("ok") and m_keep.get("filled") is False and m_keep.get("price") == 53200
+          and m_keep.get("message") == f"미체결 주문을 53,200원으로 정정했습니다 (주문번호 {p3['odno']})."
+          and (mo2.get(p3["odno"]) or {}).get("price") == 53200.0
+          and (mo2.get(p3["odno"]) or {}).get("remaining") == 3,
+          f"same={e_same} res={m_keep} my={mo2.get(p3['odno'])}")
+    m_fill = wd.modify_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": p3["odno"], "price": 54100, "qty": 3})
+    con = _db()
+    o3 = dict(con.execute("SELECT status FROM orders WHERE odno=?", (p3["odno"],)).fetchone() or {})
+    f3m = dict(con.execute("SELECT * FROM fills WHERE odno=? ORDER BY id DESC LIMIT 1", (p3["odno"],)).fetchone() or {})
+    p3left = con.execute("SELECT COUNT(*) FROM pending WHERE odno=?", (p3["odno"],)).fetchone()[0]
+    con.close()
+    check("#3965 미체결 정정 → 즉시 체결 전환(54,100 ≥ 매도1호가) — 호가 순회 VWAP 체결·대기 큐 제거·체결 내역 기록",
+          m_fill.get("ok") and m_fill.get("filled") is True and m_fill.get("price") == 54100
+          and m_fill.get("filled_qty") == 3 and m_fill.get("vwap") == 54100
+          and "정정해 체결했습니다" in (m_fill.get("message") or "") and "평균 54,100원" in (m_fill.get("message") or "")
+          and o3.get("status") == "FILLED" and p3left == 0
+          and f3m.get("qty") == 3 and f3m.get("price") == 54100
+          and "미체결 정정 체결" in str(f3m.get("reason") or ""),
+          str(m_fill)[:240] + f" fill={f3m}")
+
+    # ---- 9) 미체결 취소 — 큐 제거 · 없는 주문번호는 안내
+    r4 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 2, "price": 51000})
+    p4 = r4.get("pending") or {}
+    c1 = wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": p4["odno"]})
+    con = _db()
+    o4 = dict(con.execute("SELECT status FROM orders WHERE odno=?", (p4["odno"],)).fetchone() or {})
+    p4left = con.execute("SELECT COUNT(*) FROM pending WHERE odno=?", (p4["odno"],)).fetchone()[0]
+    con.close()
+    mo3 = {o["odno"]: o for o in wd.build_my_orders(cfg, "dry", 30)["orders"]}
+    try:
+        wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": p4["odno"]})
+        e_none = ""
+    except Exception as e:  # noqa: BLE001
+        e_none = str(e)
+    check("#3965 미체결 취소 — 가상 대기 큐(orders·pending) 제거·상태 취소 · 이미 취소된 주문 재취소는 안내",
+          c1.get("ok") and c1.get("message") == f"미체결 주문을 취소했습니다 (주문번호 {p4['odno']})."
+          and o4.get("status") == "CANCELED" and p4left == 0
+          and (mo3.get(p4["odno"]) or {}).get("status") == "취소"
+          and len(wd._dry_open_orders(dbdry)) == 0
+          and "미체결 주문을 찾지 못했습니다" in e_none, str(c1)[:180] + f" / {e_none[:80]}")
+
+    # ---- 10) 재시작 유지 — 새 ManualTrader 인스턴스에서도 대기 주문이 남는다
+    r5 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 52000})
+    tr2 = wd.ManualTrader(dict(cfg))
+    open2 = wd._dry_open_orders(dbdry)
+    check("#3965 재시작 유지 — 가상 원장 DB에 저장되어 새 인스턴스·재시작 후에도 미체결 대기 주문 유지",
+          len(open2) == 1 and open2[0]["odno"] == (r5.get("pending") or {}).get("odno")
+          and open2[0]["price"] == 52000 and open2[0]["remaining"] == 1 and tr2 is not None,
+          str(open2)[:160])
+
+    # ---- 11) 예수금 예약 — 미체결 매수 예약 금액을 빼고 주문 가능액을 검사
+    tmp_low = os.path.join(WORK, "_dryopen_3965_low")
+    shutil.rmtree(tmp_low, ignore_errors=True)
+    os.makedirs(tmp_low, exist_ok=True)
+    wl_low = os.path.join(tmp_low, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 600000}}, open(wl_low, "w", encoding="utf-8"), ensure_ascii=False)
+    cfg_low = {"data_dir": tmp_low, "default_mode": "dry", "watchlist": wl_low, "market": FakeMarket(BOOK)}
+    tr_low = wd.ManualTrader(cfg_low)
+    p_low = tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 54000})
+    try:
+        tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 2, "price": 54000})
+        e_res = ""
+    except Exception as e:  # noqa: BLE001
+        e_res = str(e)
+    check("#3965 미체결 매수 예약 금액 — 예수금 600,000에 54,000×10 대기 예약 후 추가 매수는 주문 가능액 부족으로 거절",
+          p_low.get("ok") and "미체결 매수 예약" in e_res and e_res.startswith("가상 예수금이 부족합니다")
+          and len(wd._dry_open_orders(os.path.join(tmp_low, "trades_dryrun.db"))) == 1, e_res[:160])
+
+    # ---- 12) 화면·트리거 배선 (정적)
+    try:
+        src = open(DASH, encoding="utf-8").read()
+        col_src = open(os.path.join(HERE, "chart_order_lines.py"), encoding="utf-8").read()
+        check("#3965 자동 체결 트리거 배선 — 실시간 호가 콜백·체결 틱 콜백·/api/my_orders 폴링에서 match_dry_open_orders 호출",
+              "_dry_match_on_quote(cfg, code, book=store[code], book_src=\"실시간 호가\")" in src
+              and "_dry_match_on_quote(cfg, code, book=None)" in src
+              and 'match_dry_open_orders(self.cfg)' in src
+              and "def match_dry_open_orders(" in src and "def _dry_match_on_quote(" in src
+              and 'if path == "/api/order_modify":' in src and 'if path == "/api/order_cancel":' in src
+              and "if mode == \"dry\":\n        return _dry_cancel_pending(cfg, code, odno, o)" in src
+              and "if mode == \"dry\":\n        return _modify_dry_pending(cfg, code, odno, o, body)" in src, "")
+        check("#3965 화면 — 가상 미체결 대기 토스트 [취소](/api/order_cancel dry) · 드래그 정정(/api/order_modify dry) · 대기 접수 시 초안 라인 제거(미체결 라인으로 대체)",
+              'if (m === "dry" && r && r.pending && r.message){' in src
+              and "onClick: () => cancelRecentOrderApi(\"dry\", (payload && payload.code) || \"\", r.order && r.order.odno)});" in src
+              and "onClick: () => cancelRecentOrderApi(\"dry\", code, odno)});" in src
+              and 'else if (pm === "dry" && r && r.pending && r.message){' in col_src
+              and "cancelRecentOrderApi(\"dry\", (payload && payload.code) || chCode(), r.order && r.order.odno);" in col_src
+              and "const pendingDry = !!(pm === \"dry\" && r && r.pending);" in col_src
+              and "if (keepLine && !pendingDry){" in col_src
+              and "return r;" in col_src, "")
+        check("#3782·#3965 손절 계획선 안전 가드 회귀 없음 — 손절(sl) 드래그·[주문] 모두 즉시 매도 차단 유지",
+              'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in col_src
+              and "function isSlPlan(d){ return !!d && kindNorm(d.kind, d.side) === \"sl\"; }" in col_src
+              and col_src.count("if (blockSlOrder(d)) return;") == 2
+              and "function blockSlOrder(d){" in col_src and "if (!isSlPlan(d)) return false;" in col_src, "")
+    except Exception as e:  # noqa: BLE001
+        check("#3965 화면·트리거 정적 확인", False, str(e)[:120])
+
+
 def t_pr108_followup_3828_ui():
     print("\n[15-c] #3828 평가가 폴백 배지 · 장외 '장외 — 실행 안 함' 상태줄 (Playwright UI)")
     try:
@@ -12251,6 +12517,7 @@ def main():
         t_chart_tf()
         t_perf_compare()
         t_dry_orderbook_vwap_3800()
+        t_dry_open_queue_3965()
         t_pr108_followup_3828_ui()
         t_accounts_token(run_dir)
         t_multiworker(run_dir)
