@@ -10990,7 +10990,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-gbtn.del,.ce-cbtn.del{color:#e7a4ab;border-color:#4e2a31}
 .ce-conditem{display:flex;align-items:flex-start;gap:3px;min-width:0}
 .ce-conditem .ce-condrow{flex:1 1 auto;min-width:0}
-.ce-condacts{display:inline-flex;gap:3px;flex:0 0 auto;padding-top:2px}
+/* #3565 조건 줄 [수정]·[삭제]는 평소 숨기고 마우스 오버·포커스 때만 노출(자리·폭은 예약해 덜컹거림 0) */
+.ce-condacts{display:inline-flex;gap:3px;flex:0 0 auto;padding-top:2px;opacity:0;visibility:hidden;transition:opacity .12s ease}
+.ce-conditem:hover .ce-condacts,.ce-conditem:focus-within .ce-condacts{opacity:1;visibility:visible}
+@media (hover:none){.ce-condacts{opacity:1;visibility:visible}}
 .ce-cat-btn{white-space:normal;overflow-wrap:anywhere}
 .ce-tabc-rows{display:flex;flex-direction:column;gap:1px;padding:3px 4px 0}
 .ce-condrow{display:flex;align-items:flex-start;gap:5px;width:100%;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:#dbe3ec;padding:3px 5px;cursor:pointer;font:inherit}
@@ -11620,10 +11623,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         </div>
         <div class="ce-col ce-cat-col">
           <div class="ce-col-h">지표 목록</div>
-          <div class="ce-target" id="ceMarketTarget" role="group" aria-label="지표 목록 대상 — 종목 / 코스피 / 코스닥">
-            <button type="button" data-mt="stock" class="on" title="종목 지표">종목</button><button type="button" data-mt="kospi" title="코스피 시장 조건 지표">코스피</button><button type="button" data-mt="kosdaq" title="코스닥 시장 조건 지표">코스닥</button>
+          <!-- #3569 코스피·코스닥 탭 삭제 — 지표 목록은 종목 하나만. 시장 조건은 아래 [시장 조건 + 시장 조건]으로 추가하고 카드에서 코스피/코스닥을 고른다 -->
+          <div class="ce-target" id="ceMarketTarget" role="group" aria-label="지표 목록 대상 — 종목">
+            <button type="button" data-mt="stock" class="on" title="종목 지표">종목</button>
           </div>
           <input type="search" id="ceSearch" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
+          <!-- #3569·#3579 하단 시장 조건 바를 지표 목록 안으로 이동 -->
+          <div class="ce-marketrow" id="ceMarketRow">
+            <span class="ce-market-t">시장 조건</span>
+            <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
+          </div>
           <div class="ce-cat" id="ceCatalog"></div>
         </div>
         <div class="ce-col ce-detail-col">
@@ -11631,22 +11640,24 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <div class="ce-ezhead">
             <span class="ce-side-badge buy" id="ceSideBadge">매수</span>
             <input type="text" id="ceCondName" class="ce-name-in" maxlength="120" placeholder="조건명" title="조건명을 바꾸면 기본 설정 탭의 이름과 함께 저장됩니다">
-            <select id="ceTabSel" class="ce-tabsel" title="탭" aria-label="탭"></select>
-            <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기">v1 · 만듦</span>
+            <!-- #3564·#3569 그룹 드롭다운·버전 타임스탬프는 화면에서 제거(기존 JS 가 참조하므로 숨김 요소로 유지) -->
+            <select id="ceTabSel" class="ce-tabsel" title="탭" aria-label="탭" hidden></select>
+            <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기" hidden></span>
+            <span class="grow"></span>
+            <!-- #3564 하단 저장바를 우상단 머리줄로 이동 -->
+            <button type="button" class="btn ghost xs" id="ceRevert" title="마지막으로 저장된 조건식으로 되돌립니다">되돌리기</button>
+            <button type="button" class="btn primary xs" id="ceSave" title="조건식 편집 내용을 저장합니다">조건식 저장</button>
+            <!-- #3564 하단 회색 상태줄 제거 — 미저장 편집 감지(#2486)용으로 화면 밖에만 둔다 -->
+            <span class="msg ce-msg-off" id="ceMsg" role="status">조건 스위치는 누르면 바로 저장됩니다</span>
           </div>
-          <!-- #2529 2열 통합 — 중복이던 '조건식 N줄'(읽기 전용 빈 박스) 칼럼을 없애고 [줄 설정 = 실제 편집 카드 1열] + [미리보기(한글 요약) 1열]만 두고, 아래에 전폭 타점 차트 -->
-          <!-- #3195 대표님 스케치 정본: 상하 2단 카드가 문장을 그대로 읽히게 되므로 우측 '미리보기' 영역은 제거하고 편집 카드를 전폭으로 -->
+          <!-- #3564 2열 재배치 — ① 좌: A~E 편집 카드 / 우: 수식 패널  ② 아래 전폭: 타점 차트(높이 확장) -->
           <div class="ce-ez3" id="ceEz3">
             <div class="ce-ez3-col ce-ez3-set" id="ceEditCol">
               <div class="ce-ez3-h" id="ceRowCnt">조건식 0줄</div>
               <div class="ce-setlist" id="ceDetail"></div>
             </div>
-          <!-- #2529·#2610 대표 스케치: 시장 조건 · 수식 관계식 바를 상단 조건 편집 박스 바로 아래 · 타점 차트 바로 위로 올리고 가로 100% 확장 -->
-          <div class="ce-ez3-foot" id="ceEzFoot">
-            <div class="ce-marketrow">
-              <span class="ce-market-t">시장 조건</span>
-              <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
-            </div>
+          <!-- #3564 수식 패널을 A~E 오른쪽 열로 이동 -->
+          <div class="ce-ez3-col ce-ez3-formula" id="ceEzFoot">
             <div class="ce-formula">
               <div class="ce-formula-h"><span>수식</span><span class="ce-expr-show" id="ceExprShow"></span><button type="button" class="btn ghost xs" id="ceExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button></div>
               <div class="ce-chips" id="ceChips"></div>
@@ -11691,15 +11702,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
                 <div class="ce-ex-foot"><span id="ceExFoot">봉을 받은 0종목에서 찾음</span></div>
               </div>
             </div>
-            <div class="ce-chart-hover" id="ceChartHover"><span class="ph-hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
+            <div class="ce-chart-hover" id="ceChartHover"></div>
           </div><!-- /ceChartWrap -->
           </div><!-- /ceEz3 -->
           <div class="se-err" id="ceError" hidden></div>
-          <div class="ce-detail-foot">
-            <span class="msg" id="ceMsg">조건 스위치는 누르면 바로 저장됩니다</span>
-            <button type="button" class="btn ghost xs" id="ceRevert" title="마지막으로 저장된 조건식으로 되돌립니다">되돌리기</button>
-            <button type="button" class="btn primary xs" id="ceSave" title="조건식 편집 내용을 저장합니다">조건식 저장</button>
-          </div>
         </div>
       </div>
     </div>
@@ -12804,21 +12810,17 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-detail-col{overflow:hidden;display:flex;flex-direction:column}
 /* #6531 위 3열(기본조건·미리보기·세부조건)은 높이를 제한하고 각 칸이 따로 세로 스크롤 — 아래 타점 차트가 남는 높이를 채운다 */
 /* #6881 eztpc.com 정본 배치 — 왼쪽 조건식 칼럼(화면 아래까지) | 오른쪽 영역(위 미리보기│줄 설정, 아래 타점 차트) */
-/* #2529·#2610 대표 스케치 3단 정본 — ① 상단: [줄 설정=편집 카드 1열] | [미리보기 1열] (중복 '조건식 N줄' 칼럼 제거)
-   ② 중단: 시장 조건 · 수식 관계식 바 가로 100%   ③ 하단: 타점 차트 가로 100% (세로 살짝 축소 — 한 화면에 3단이 스크롤 없이) */
-.ce-ez3{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto minmax(190px,38%);min-height:0;flex:1 1 auto;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
-.ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:0}
-.ce-ez3 > .ce-ez3-prev{grid-column:2;grid-row:1;border-right:0}
-.ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2;position:static;display:flex;align-items:center;gap:3px 12px;flex-wrap:wrap;padding:3px 10px;border-top:1px solid var(--line);background:#12171d;box-shadow:none;min-width:0}
-.ce-ez3 > .ce-ez3-foot .ce-marketrow{padding:0 10px 0 0;border-right:1px solid var(--line);margin:0;flex:0 0 auto}
-.ce-ez3 > .ce-ez3-foot .ce-formula{border-top:0;padding:0;background:transparent;flex:1 1 320px;min-width:0;display:flex;align-items:center;gap:2px 8px;flex-wrap:wrap}
-.ce-ez3 > .ce-ez3-foot .ce-formula-h{gap:5px}
-.ce-ez3 > .ce-ez3-foot .ce-formula-h .btn{margin-left:0}
-.ce-ez3 > .ce-ez3-foot .ce-chips{flex:1 1 220px;min-width:0;margin:0;padding:1px 3px}
-.ce-ez3 > .ce-ez3-foot .ce-formula-foot{margin:0;flex:0 0 auto}
-.ce-ez3 > .ce-ez3-foot .ce-expr-note{flex:1 1 100%;margin:1px 0}
-.ce-ez3 > .ce-ez3-foot #ceExprRaw{flex:1 1 220px}
-.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3;min-width:0;min-height:190px;overflow:hidden;border-top:1px solid var(--line);background:#0d1218}
+/* #3564·#3569 2열 재배치 정본 — ① 상단 좌 [A~E 편집 카드 1.35fr] | 우 [수식 패널 0.9fr(min 280px)]  ② 하단 전폭 [타점 차트] (세로 확장) */
+.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,54.5%);min-height:0;flex:1 1 auto;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
+.ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:1px solid var(--line)}
+.ce-ez3 > .ce-ez3-formula{grid-column:2;grid-row:1;border-right:0;background:#10151b}
+.ce-ez3 > .ce-ez3-formula .ce-formula{border-top:0;padding:6px 8px;background:transparent;display:flex;flex-direction:column;gap:5px;min-width:0}
+.ce-ez3 > .ce-ez3-formula .ce-formula-h{flex-wrap:wrap;gap:4px 6px}
+.ce-ez3 > .ce-ez3-formula .ce-formula-h .btn{margin-left:auto}
+.ce-ez3 > .ce-ez3-formula .ce-expr-show{flex:1 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.ce-ez3 > .ce-ez3-formula .ce-chips{margin:0}
+.ce-ez3 > .ce-ez3-formula .ce-formula-foot{margin:0}
+.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:2;min-width:0;min-height:300px;overflow:hidden;border-top:1px solid var(--line);background:#0d1218}
 .ce-ez3 .ce-chart-box{min-height:0}
 .ce-ez3 .ce-chart-bar{padding:1px 10px;gap:5px;flex-wrap:nowrap;overflow:hidden;min-width:0}
 .ce-ez3 .ce-chart-bar > *{flex:0 0 auto;white-space:nowrap}
@@ -13212,6 +13214,31 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
+/* #3564 하단 안내줄 제거 — 봉 호버 정보가 없을 때는 줄 자체를 감춘다(호버 시에만 표시) */
+.ce-chart-hover:empty{display:none}
+.ce-chart-hover:has(.ph-hint){display:none}
+/* #3564 조건 카드 컴팩트 — 머리줄(그립·[A]·켜짐·×)을 카드 오른쪽 위로 겹치고 2단 입력줄 높이를 19px 로 줄여 1440×900 에서도 A~E 5줄과 확장된 타점 차트가 함께 보이게 한다 */
+/* #3564 레거시 A~E 카드는 열 폭을 고정(항목 1fr·값 72px·연산자 66px)해 폰트가 달라도 5장 열 좌표·폭이 정확히 같게 유지한다 */
+.ce-2grid.ce-leg2{grid-template-columns:14px 68px 52px minmax(110px,1fr) 30px 72px 66px;max-width:560px}
+.ce-2grid.ce-leg2 .ce-opsel{width:100%;max-width:100%;min-width:0}
+@media (max-width:900px){.ce-2grid.ce-leg2{grid-template-columns:14px 46px 34px minmax(56px,1fr) auto minmax(0,auto) auto;max-width:none}}
+.ce-setrow.legacy,.ce-setrow.eztp{position:relative;padding:1px 5px 2px}
+.ce-setrow.legacy > .ce-edit-head,.ce-setrow.eztp > .ce-edit-head{position:absolute;right:4px;top:1px;z-index:3;gap:2px;align-items:center;width:auto}
+.ce-setrow.legacy > .ce-edit-head .ce-edit-grow,.ce-setrow.eztp > .ce-edit-head .ce-edit-grow{display:none}
+.ce-setrow.legacy .ce-ltr,.ce-setrow.eztp .ce-ltr{width:17px;height:17px;font-size:10.5px}
+.ce-2grid{gap:2px 4px}
+.ce-2grid .ce-tfsel,.ce-2grid .ce-opsel,.ce-2grid .ce-offl,.ce-2grid .ce-offl input,.ce-rhs,.ce-rhs input[type=number],.ce-2item select,.ce-2item .ce-setp input,.ce-2item .ce-setp select,.ce-2grid .ce-leg-c4 select,.ce-2grid .ce-leg-c4 .ce-setp input,.ce-2grid .ce-leg-range select,.ce-2grid .ce-leg-range .ce-setp input,.ce-2grid .ce-leg-range input[type=time].ce-time-in,.ce-2ph{height:19px;min-height:19px}
+.ce-2grid .ce-rel,.ce-2grid .ce-leg-basis{line-height:19px}
+.ce-setlist{gap:3px;padding:1px 6px}
+.ce-ez3-h{padding:0 10px 0 12px;font-size:11px;line-height:18px}
+.ce-ezhead .btn.xs{height:24px;padding:0 8px}
+.ce-joinline{height:9px;line-height:9px;font-size:9.5px}
+.ce-joinbadge{font-size:9.5px;line-height:11px;padding:0 6px}
+.ce-msg-off{position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;white-space:nowrap;pointer-events:none;clip:rect(0 0 0 0)}
+/* #3569 시장 조건 바 — 지표 목록 안으로 이동 */
+.ce-cat-col .ce-marketrow{display:flex;align-items:center;gap:6px;padding:4px 8px 5px;border-bottom:1px solid var(--line);background:#12171d;flex:0 0 auto}
+.ce-cat-col .ce-marketrow .btn{height:20px;padding:0 6px;font-size:10.5px}
+.ce-cat-col .ce-target button{flex:0 0 auto;padding:2px 14px}
 /* #6867·#6871 찾은 예시 — 차트 안 왼쪽 위 2열×5행 카드(버튼 뒤에 숨기지 않음) · 클릭 시 그 종목 차트로 바로 전환 */
 .ce-ex-card{position:absolute;left:8px;top:8px;z-index:4;width:min(430px,calc(100% - 16px));border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:11px;color:#cbd5e1;pointer-events:none}
 /* #1977 ①: 전략이 0개('조건 없음')면 찾은 예시 카드·상태 문구를 숨긴다 */
@@ -13255,8 +13282,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   .ce-3col{flex:0 0 auto;overflow:visible}
   .ce-list-col,.ce-cat-col{max-height:360px}
   .ce-ez3{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;flex:0 0 auto;min-height:0;overflow:visible}
-  .ce-ez3 > .ce-ez3-set,.ce-ez3 > .ce-ez3-prev,.ce-ez3 > .ce-ez3-foot,.ce-ez3 > .ce-chart{grid-column:1;grid-row:auto}
+  .ce-ez3 > .ce-ez3-set,.ce-ez3 > .ce-ez3-prev,.ce-ez3 > .ce-ez3-foot,.ce-ez3 > .ce-ez3-formula,.ce-ez3 > .ce-chart{grid-column:1;grid-row:auto}
   .ce-ez3 > .ce-ez3-set{border-right:0}
+  .ce-ez3 > .ce-ez3-formula{border-left:0;border-top:1px solid var(--line)}
   .ce-ez3 > .ce-chart{min-height:268px}
   .ce-ez3-col{height:auto;min-height:150px;max-height:260px;overflow-y:auto;border-right:0;border-bottom:1px solid var(--line)}
   .ce-ez3-col:last-child{border-bottom:0}
@@ -13273,10 +13301,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   .ce-list-col,.ce-cat-col{max-height:none;overflow:visible}
   .ce-ez-list,.ce-cat{flex:0 0 auto;overflow:visible}
   .ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}
-  .ce-ez3 > .ce-ez3-set,.ce-ez3 > .ce-ez3-prev,.ce-ez3 > .ce-ez3-foot,.ce-ez3 > .ce-chart{grid-column:1;grid-row:auto}
+  .ce-ez3 > .ce-ez3-set,.ce-ez3 > .ce-ez3-prev,.ce-ez3 > .ce-ez3-foot,.ce-ez3 > .ce-ez3-formula,.ce-ez3 > .ce-chart{grid-column:1;grid-row:auto}
   .ce-ez3 > .ce-chart{min-height:268px}
-  .ce-ez3 > .ce-ez3-foot{flex-wrap:wrap}
-  .ce-ez3 > .ce-ez3-foot .ce-marketrow{border-right:0;padding-right:0}
+  .ce-ez3 > .ce-ez3-formula{flex-wrap:wrap}
   .ce-detail-col{overflow:visible}
   .ce-ezhead{flex-wrap:wrap}
   .ce-ezhead .ce-name-in{min-width:0;flex:1 1 100%}
@@ -21359,7 +21386,7 @@ function cePickExample(code){
 }
 function ceChartTfLabel(t){ return (({"1m": "1분봉", "5m": "5분봉", "15m": "15분봉", "D": "일봉"})[t] || t || "일봉"); }
 function ceChartInds(){ try { return prevInds(); } catch(e){ return []; } }
-function ceChartHint(){ return `<span class="ph-hint">봉에 마우스를 올리면 여기에 표시됩니다</span>`; }
+function ceChartHint(){ return ""; }
 function ceChartHoverHtml(r, b, idx){
   const prev = r.bars[idx - 1];
   const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
@@ -25665,10 +25692,10 @@ function cePaintChrome(){
   if (nmIn && document.activeElement !== nmIn) nmIn.value = st ? (st.name || "") : "";
   const vt = $("ceVerTag");
   if (vt){
-    /* #1898 ①: 편집할 전략이 없으면 'v8 · … 만듦' 버전 표기를 숨긴다 */
-    if (!st){ vt.hidden = true; vt.textContent = ""; }
+    /* #1898 ①: 편집할 전략이 없으면 버전 표기를 비운다 — #3564버전 타임스탬프는 화면에서 제거(숨김 요소로만 유지) */
+    vt.hidden = true;
+    if (!st) vt.textContent = "";
     else {
-      vt.hidden = false;
       const h = SE.history || []; const ts = h.length ? String(h[0].ts || "") : ""; const v = h.length + 1;
       const m = ts.match(/^\d{4}-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/);
       const when = m ? `${("0" + m[1]).slice(-2)}-${("0" + m[2]).slice(-2)} ${("0" + m[3]).slice(-2)}:${m[4]}` : "";
@@ -26943,7 +26970,7 @@ function ceRenderEzCondList(){
     const sellRows = sells.map(row).join("") + slotSells.map(mirrorRow).join("");
     /* #1748 ①: 전략 그룹 카드에 이름 변경·삭제 버튼 상시 노출 · #3227: 빈 상태 '조건 없음' 안내문구 제거(이름만 깔끔히) */
     html += `<div class="ce-tabcard" data-ezcard="${esc(g.id)}">` +
-      `<div class="ce-tabc-h"><b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sellTotal}</span>` +
+      `<div class="ce-tabc-h"><b>${esc(g.label)}</b><span class="ce-tabc-cnt" title="매수 ${buys.length} · 매도 ${sellTotal}">${buys.length} · ${sellTotal}</span>` +
       `<span class="ce-gacts">` +
         `<button type="button" class="ce-gbtn" data-ezgren="${esc(g.id)}" title="그룹 이름 변경">이름 변경</button>` +
         `<button type="button" class="ce-gbtn del" data-ezgrdel="${esc(g.id)}" title="이 그룹 탭 삭제 — 안의 조건은 남은 그룹으로 이동합니다">삭제</button>` +

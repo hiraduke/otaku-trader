@@ -90,11 +90,12 @@ def t1_static():
           and "scrollIntoView(" not in src.split("function ceRevealRowSelection(idx, center){")[1].split("function ceScrollToRow(")[0]
           and "col.scrollTop = Math.max(0, Math.min(col.scrollHeight - col.clientHeight, Math.round(target)));" in src
           and "ceRevealRowSelection(idx, true);" in src and "ceSyncLock(500);" in src, "")
-    check("#1748 ①② 좌측 레일 그룹 카드 이름 변경·삭제 + 조건 줄 이름 변경·삭제 버튼 상시 노출 · 저장 연결",
+    check("#1748 ①② 좌측 레일 그룹 카드 이름 변경·삭제 상시 노출 + 조건 줄 이름 변경·삭제는 마우스 오버·포커스 때만(#3565) · 저장 연결",
           all(k in src for k in ("data-ezgren=", "data-ezgrdel=", "data-ezcondren=", "data-ezconddel=",
                                  "function ceRenameGroup(gid){", "function ceDeleteGroup(gid){",
                                  "function ceRenameCondition(sid){", "function ceDeleteCondition(sid){",
-                                 ".ce-gbtn,.ce-cbtn{font-size:10.5px", ".ce-condacts{display:inline-flex")), "")
+                                 ".ce-gbtn,.ce-cbtn{font-size:10.5px", ".ce-condacts{display:inline-flex",
+                                 ".ce-conditem:hover .ce-condacts,.ce-conditem:focus-within .ce-condacts{opacity:1;visibility:visible}")), "")
     check("#2529·#1748 ③ 칸 폭 — 조건 목록 250px(1~2줄 간결) · 지표 목록 270px · 900px 이하 세로 스택(가로 잘림 0) + 검색/항목 줄바꿈",
           ".ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr)" in src
           and "@media (max-width:900px){\n  .ce-3col{grid-template-columns:minmax(0,1fr)" in src
@@ -102,18 +103,18 @@ def t1_static():
           and "max-width:158px" in src and 'data-cejv="AND"' in src, "")
     check("#1710 안전 정지는 기존 strategy_enabled 게이트만 사용(별도 kis_bot 신규 게이트 없음)",
           "strategy_auto_off" in src and '_st_out["strategy_enabled"] = False' in src, "")
-    check("#1898 실검수 3건 CSS/JS — 0개 요약·버전표기 숨김·버튼 비활성 / 900px 이하 고정높이 해제 · #2529 2열 그리드·전폭 차트",
+    check("#1898 실검수 3건 CSS/JS — 0개 요약·버전표기 숨김·버튼 비활성 / 900px 이하 고정높이 해제 · #3564 2열 그리드(좌 편집·우 수식)·아래 전폭 차트",
           "function paintStratCrudEnabled(enabled){" in src and "paintStrategyPickInfo(null);" in src
-          and "if (!st){ vt.hidden = true; vt.textContent = \"\"; }" in src
+          and "vt.hidden = true;" in src and "if (!st) vt.textContent = \"\";" in src
           and ".ce-list-col,.ce-cat-col{max-height:none;overflow:visible}" in src
           and ".ce-ez-list,.ce-cat{flex:0 0 auto;overflow:visible}" in src
           and ".ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}" in src
-          and ".ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2;position:static" in src
+          and ".ce-ez3 > .ce-ez3-formula{grid-column:2;grid-row:1;border-right:0;background:#10151b}" in src
           and "@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){" in src
           and ".ce-ez3 > .ce-chart .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
-          and ".ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3" in src
-          and ".ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2" in src
-          and "grid-template-rows:minmax(0,1fr) auto minmax(190px,38%)" in src, "")
+          and ".ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:2" in src
+          and ".ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:1px solid var(--line)}" in src
+          and "grid-template-rows:minmax(0,1fr) minmax(300px,54.5%)" in src, "")
     check("#1977 ①·② 후속 — 0개일 때 찾은 예시·타점 상태 문구 숨김/초기화 · 900px 이하 행 높이 맞춤·풋터 여백 해제",
           ".ce-ex-card[hidden]{display:none}" in src
           and "const noSt = !ceStrategy();" in src and "box.hidden = noSt;" in src
@@ -374,13 +375,20 @@ def t3_playwright():
             const cbtns = [...document.querySelectorAll('#ceEzCondList .ce-condacts button')];
             const vis = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 18 && r.height > 12; };
             return {cards: cards.length, gN: gbtns.length, gVis: gbtns.filter(vis).length, gTxt: gbtns.map(x => x.innerText.trim()),
-                    cN: cbtns.length, cVis: cbtns.filter(vis).length, cTxt: [...new Set(cbtns.map(x => x.innerText.trim()))]};
+                    cN: cbtns.length, cVis: cbtns.filter(vis).length, cTxt: [...new Set(cbtns.map(x => x.textContent.trim()))]};
         })()""")
         check("#1748 ① 좌측 레일 그룹 카드(스윙·단타)에 '이름 변경'·'삭제' 버튼 상시 노출",
               rail["cards"] == 2 and rail["gN"] == 4 and rail["gVis"] == 4
               and rail["gTxt"].count("이름 변경") == 2 and rail["gTxt"].count("삭제") == 2, str(rail)[:200])
-        check("#1748 ② 좌측 레일 조건 줄(7개)마다 '수정'·'삭제' 버튼 상시 노출",
-              rail["cN"] == 14 and rail["cVis"] == 14 and rail["cTxt"] == ["수정", "삭제"], str(rail)[:200])
+        check("#1748 ②·#3565 좌측 레일 조건 줄(7개)마다 '수정'·'삭제' 버튼 — 평소 숨김(마우스 오버 때만 노출)",
+              rail["cN"] == 14 and rail["cVis"] == 0 and rail["cTxt"] == ["수정", "삭제"], str(rail)[:200])
+        pg.hover("#ceEzCondList .ce-conditem")
+        time.sleep(0.35)
+        hov_rail = pg.evaluate("""(() => {
+            const vis = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05 && r.width > 18 && r.height > 12; };
+            return [...document.querySelectorAll('#ceEzCondList .ce-condacts')].filter(vis).length;
+        })()""")
+        check("#3565 조건 줄에 마우스를 올리면 그 줄의 [수정]·[삭제] 버튼이 나타난다", hov_rail == 1, str(hov_rail))
 
         # --- 단타 매도 규칙 선택 → A·B·C 컴팩트 + 값 표시
         pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
@@ -414,28 +422,34 @@ def t3_playwright():
               and not any(t == "기본" for t in comp["tfs"]),
               f"railH={comp['railH']} txt={comp['railTxt']!r} keys={comp['keys'][:3]} tfs={comp['tfs']}")
 
-        # --- #2529·#3195 1440px 조건 편집 — 우측 미리보기 패널 제거 · 편집 카드 1열 전폭 · 타점 차트는 그 아래 전폭
+        # --- #3564 1440px 조건 편집 — 좌 A~E 편집 카드 | 우 수식 패널 2열 · 타점 차트는 그 아래 전폭(확장)
         c_chart = pg.evaluate("""(() => {
             const setCol = document.querySelector('.ce-ez3-set');
+            const fCol = document.querySelector('.ce-ez3-formula');
             const prevCol = document.querySelector('.ce-ez3-prev');
             const ez3 = document.getElementById('ceEz3');
             const chart = document.getElementById('ceChartWrap').getBoundingClientRect();
             const boxm = document.getElementById('ceChartBox').getBoundingClientRect();
             const sr = setCol.getBoundingClientRect(), er = ez3.getBoundingClientRect();
+            const fr = fCol ? fCol.getBoundingClientRect() : null;
             const sRows = [...document.querySelectorAll('#ceDetail .ce-setrow')];
             const pItems = [...document.querySelectorAll('#ceSentence .ce-prev-item')];
             const joins = [...document.querySelectorAll('#ceDetail .ce-joinbadge')].length;
             return {nS: sRows.length, nP: pItems.length, joins, prevGone: prevCol === null,
-                    fullWidth: Math.abs(sr.width - er.width) <= 4,
-                    chartBelow: sr.bottom <= chart.top + 0.5,
-                    chartFull: Math.abs(chart.left - sr.left) <= 1 && Math.abs(chart.right - sr.right) <= 2,
+                    twoCol: !!fr && fr.left >= sr.right - 2 && Math.abs(fr.top - sr.top) <= 2 && fr.width >= 280,
+                    setNarrow: sr.width < er.width * 0.68,
+                    chartBelow: Math.max(sr.bottom, fr ? fr.bottom : 0) <= chart.top + 0.5,
+                    chartFull: Math.abs(chart.left - er.left) <= 1 && Math.abs(chart.right - er.right) <= 2,
                     chartBoxH: Math.round(boxm.height), chartW: Math.round(chart.width),
+                    chipsInFormula: !!(fCol && fCol.querySelector('#ceChips')),
+                    footGone: document.querySelector('.ce-detail-foot') === null,
                     condColGone: document.querySelector('.ce-ez3-cond') === null && document.getElementById('ceList') === null};
         })()""")
-        check("#2529·#1898·#3195 1440px 조건 편집 — 중복 '조건식 N줄' 칼럼 제거 · 우측 미리보기 패널 제거(#3195) · 편집 카드 1열 전폭 · 카드 사이 그리고(AND) 배지 · 타점 차트는 그 아래 전폭 · 차트 높이 180px 이상",
-              c_chart["nS"] == 6 and c_chart["nP"] == 0 and c_chart["joins"] >= 1 and c_chart["prevGone"] and c_chart["fullWidth"]
-              and c_chart["chartBelow"] and c_chart["chartFull"] and c_chart["chartBoxH"] >= 180 and c_chart["condColGone"],
-              str(c_chart)[:260])
+        check("#3564 1440px 조건 편집 — 중복 칼럼·우측 미리보기 제거 · 좌 편집 카드 | 우 수식 패널 2열(수식 칩은 우측) · 카드 사이 그리고(AND) 배지 · 타점 차트는 그 아래 전폭 · 하단 저장바 제거 · 차트 높이 300px 이상",
+              c_chart["nS"] == 6 and c_chart["nP"] == 0 and c_chart["joins"] >= 1 and c_chart["prevGone"] and c_chart["twoCol"]
+              and c_chart["setNarrow"] and c_chart["chartBelow"] and c_chart["chartFull"] and c_chart["chartBoxH"] >= 300
+              and c_chart["chipsInFormula"] and c_chart["footGone"] and c_chart["condColGone"],
+              str(c_chart)[:320])
 
         # --- #2529 2번: [E] 시간대 입력칸 폭 — HH:MM + 오전/오후 잘림 없음
         pg.evaluate("""(() => { const st = ceStrategy(); const rules = ceRules(st); const sel = ceEnsureSel(st);
@@ -482,7 +496,7 @@ def t3_playwright():
         })()""")
         time.sleep(0.6)
         measure = """(idx) => {
-            const cols = [...document.querySelectorAll('#stratEditMask .ce-ez3-col')];
+            const cols = [...document.querySelectorAll('#stratEditMask .ce-ez3-set')];
             return cols.map(c => {
                 const els = [...c.querySelectorAll('[data-ezrow=\"' + idx + '\"]')].filter(e => e.getClientRects().length);
                 const el = els[0] || c.querySelector('.ce-prev-block[data-cepblock=\"' + idx + '\"]');
@@ -921,15 +935,18 @@ def t3_playwright():
                         tipFormula: tip.indexOf('수식 ') >= 0,
                         tipWarn: tip.indexOf('4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도') >= 0};
             });
-            return {headAll: (mkt || {}).innerText || '', ms: ms};
+            return {headAll: (mkt || {}).innerText || '',
+                    countTxt: (mkt && mkt.querySelector('.ce-tabc-cnt') ? mkt.querySelector('.ce-tabc-cnt').textContent : ''),
+                    countTitle: (mkt && mkt.querySelector('.ce-tabc-cnt') ? (mkt.querySelector('.ce-tabc-cnt').getAttribute('title') || '') : ''), ms: ms};
         })()""")
-        check("#2464·#2564·#3227 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장(이름 · 자동 매도) · 주황 안내·'4슬롯 탭에서 편집' 배지 없음 · 수식·분할 안내는 툴팁에만",
+        check("#2464·#2564·#3227·#3565 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장(이름 · 자동 매도) · 주황 안내·'4슬롯 탭에서 편집' 배지 없음 · 수식·분할 안내는 툴팁에만 · 그룹 머리줄은 숫자만",
               (not mirror_rail.get("missing")) and len(mirror_rail.get("ms") or []) == 3
               and all(m["sid"].startswith("trader_") and m["vis"] and (not m["warn"]) and (not m["note"])
                       and "자동 매도" in m["txt"] and "4슬롯 탭에서 편집" not in m["txt"]
                       and "4슬롯 50%" not in m["txt"]
                       and m["tipFormula"] and m["tipWarn"] for m in mirror_rail["ms"])
-              and "매도 3" in mirror_rail.get("headAll", "") and "(4슬롯" not in mirror_rail.get("headAll", ""),
+              and "매도 3" in mirror_rail.get("countTitle", "") and "매수" not in mirror_rail.get("countTxt", "")
+              and "(4슬롯" not in mirror_rail.get("headAll", ""),
               str(mirror_rail)[:320])
 
         # #2464 홍인기 상단 요약 — 기본 파라미터 50억↑ 대신 4슬롯 조건식의 대금 100억↑
