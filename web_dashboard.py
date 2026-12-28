@@ -29637,7 +29637,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if auth is None:
                     return self._json({"ok": False, "auth_unavailable": True,
                                        "error": "인원 제한 기능을 사용할 수 없습니다."}, 503)
-                if self._is_remote():
+                # #3079: 서울 서버 모드(OTAKU_SERVER_MODE=1) admin 세션은 원격에서도 동시 접속 한도 저장 허용
+                # (그 외 원격 · viewer · 비로그인은 기존처럼 차단 — 아래 admin 확인·인증 게이트 유지)
+                if self._is_remote() and not (server_mode_enabled()
+                                              and getattr(self, "_role", None) == "admin"):
                     return self._deny_remote("동시 접속 인원 설정")
                 if self._current_role() != "admin":
                     return self._json({"ok": False, "error": "운영자만 바꿀 수 있습니다."}, 403)
@@ -29805,21 +29808,32 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/manual_order":
                 # v2.0.6 (#1341·#1355·#1384): 수동 주문은 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단
                 # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 원격 admin 도 실전(mode=real) 수동 주문 허용
+                # #3079: 서울 서버 모드(OTAKU_SERVER_MODE=1) + admin 세션은 모의(dry·live) 수동 주문 원격 허용
+                #        (실전(real)은 기존 PR #85 스위치·confirm_real 확인 구조 그대로)
                 _role = getattr(self, "_role", None)
-                _m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                _m_eff = str((body or {}).get("mode") or (self.cfg.get("default_mode") or "dry")).strip().lower()
+                _m_real = _m_eff == "real"
                 if _m_real and live_trading_locked(role=_role):
                     return self._deny_live_locked("실전 수동 주문")
-                if not self._is_local_direct() and not (_m_real and self._admin_real_orders_session()):
+                _remote_paper_ok = bool(self._is_remote() and _role == "admin"
+                                        and server_mode_enabled() and not _m_real)
+                if (not self._is_local_direct()
+                        and not (_m_real and self._admin_real_orders_session())
+                        and not _remote_paper_ok):
                     return self._deny_remote("수동 주문")
                 return self._handle_manual(body or {})
             if path == "/api/order_cancel":
                 # #2597~#2601: 미체결 주문 취소 — 수동 주문과 같은 로컬 직접 접속 전용·실전 잠금
                 # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 원격 admin 도 실전(mode=real) 취소 허용
+                # #3079: 서울 서버 모드 + admin 세션은 모의(dry·live) 미체결 취소 원격 허용
                 _role = getattr(self, "_role", None)
-                _m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                _m_eff = str((body or {}).get("mode") or (self.cfg.get("default_mode") or "dry")).strip().lower()
+                _m_real = _m_eff == "real"
                 if live_trading_locked(role=_role) and _m_real:
                     return self._deny_live_locked("실전 미체결 주문 취소")
                 if _m_real and self._admin_real_orders_session():
+                    return self._json(cancel_pending_order(self.cfg, body or {}))
+                if self._is_remote() and _role == "admin" and server_mode_enabled() and not _m_real:
                     return self._json(cancel_pending_order(self.cfg, body or {}))
                 if not self._is_local_direct():
                     return self._deny_remote("미체결 주문 취소")
@@ -29827,18 +29841,29 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/order_modify":
                 # #2597~#2601: 미체결 주문 가격 정정 — 수동 주문과 같은 로컬 직접 접속 전용·실전 잠금
                 # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 원격 admin 도 실전(mode=real) 정정 허용
+                # #3079: 서울 서버 모드 + admin 세션은 모의(dry·live) 미체결 정정 원격 허용
                 _role = getattr(self, "_role", None)
-                _m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                _m_eff = str((body or {}).get("mode") or (self.cfg.get("default_mode") or "dry")).strip().lower()
+                _m_real = _m_eff == "real"
                 if live_trading_locked(role=_role) and _m_real:
                     return self._deny_live_locked("실전 미체결 주문 정정")
                 if _m_real and self._admin_real_orders_session():
+                    return self._json(modify_pending_order(self.cfg, body or {}))
+                if self._is_remote() and _role == "admin" and server_mode_enabled() and not _m_real:
                     return self._json(modify_pending_order(self.cfg, body or {}))
                 if not self._is_local_direct():
                     return self._deny_remote("미체결 주문 정정")
                 return self._json(modify_pending_order(self.cfg, body or {}))
             if path == "/api/corp_action_hold/release":
-                # 권리 보류 해제는 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단(원격 가드 목록 무변경)
-                if not self._is_local_direct():
+                # #3079: 서울 서버 모드 + admin 세션은 원격 허용 · 실전(real)은 실전 잠금 유지 · 그 외 원격은 계속 차단
+                _role = getattr(self, "_role", None)
+                _ca_eff = str((body or {}).get("mode") or (self.cfg.get("default_mode") or "dry")).strip().lower()
+                if _ca_eff == "real" and live_trading_locked(role=_role):
+                    return self._deny_live_locked("권리 보류 해제(실전)")
+                if self._is_remote():
+                    if not (_role == "admin" and server_mode_enabled()):
+                        return self._deny_remote("권리 보류 해제")
+                elif not self._is_local_direct():
                     return self._deny_remote("권리 보류 해제")
                 return self._handle_corp_action_release(body or {})
             if path == "/api/keys":
@@ -29848,12 +29873,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if self._is_remote() and _role == "admin":
                     # 서울 병행 모드(OTAKU_SERVER_MODE=1)에서는 모의투자(paper) 계좌 관리만 허용한다.
                     # #2643: admin 세션 + 실계좌 키 스위치 ON 이면 실계좌(real) 계좌 관리도 허용한다.
-                    # 토큰 초기화·알 수 없는 동작은 스위치 ON 이어도 계속 차단한다.
+                    # #3079: 서울 서버 모드 admin 은 접근토큰 초기화(reset_token)도 허용한다(키 저장·조회 아님).
                     paper_ok = bool(server_mode_enabled() and remote_guard is not None
                                     and remote_guard.is_paper_keys_management(body or {}))
                     real_ok = bool(remote_guard is not None and allow_real_keys_enabled()
                                    and remote_guard.is_admin_keys_management(body or {}))
-                    if not (paper_ok or real_ok):
+                    _act = str((body or {}).get("action") or "").strip().lower()
+                    reset_ok = bool(server_mode_enabled()
+                                    and _act in ("reset_token", "token_reset", "clear_token"))
+                    if not (paper_ok or real_ok or reset_ok):
                         return self._deny_remote("계좌 키 변경")
                 return self._handle_keys(body or {})
             if path == "/api/strategy_backtest":

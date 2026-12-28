@@ -825,8 +825,8 @@ def t_remote_admin(run_dir):
 # ---------------------------------------------------------------- 7-2. v2.0.5 PR E 원격 가드
 
 def t_remote_guard_server_mode_2379():
-    """#2419·#2421·#2425 — OTAKU_SERVER_MODE=1 + admin 비-실전 운영 기능 허용 · viewer/실전/차단 유지."""
-    print("\n[7-2a] #2419·#2421·#2425 — OTAKU_SERVER_MODE=1 + admin 운영 기능 허용 · viewer 403 · 실전·shutdown·tunnel 차단 유지")
+    """#2419·#2421·#2425 → #3079 — OTAKU_SERVER_MODE=1 + admin 운영·일반 기능 허용 · viewer/실전/차단 유지."""
+    print("\n[7-2a] #2419·#2421·#2425·#3079 — OTAKU_SERVER_MODE=1 + admin 운영·일반 기능 허용 · viewer 403 · 실전·shutdown 차단 유지")
     import remote_guard as rg
     import web_dashboard as wd
     old = os.environ.get("OTAKU_SERVER_MODE")
@@ -842,6 +842,69 @@ def t_remote_guard_server_mode_2379():
                 bad.append((_p, d.reason_code))
         check("#2425 ① admin + OTAKU_SERVER_MODE=1 — collect_data·nightly_run/stop·tier_scan·nxt_eval·strategies/watchlist import 허용",
               not bad, str(bad))
+        # #3079 대표 지시 — admin 잔여 원격 제한 해제 (외부 접속 통로·직원 접속 인증·일반 기능·모의 주문)
+        j3079_cases = [
+            ("GET", "/api/stock_finder", None),
+            ("GET", "/api/tape", None),
+            ("GET", "/api/my_orders", None),
+            ("GET", "/api/staff_access", None),
+            ("GET", "/api/staff_access/logs", None),
+            ("POST", "/api/tunnel/start", {}),
+            ("POST", "/api/tunnel/stop", {}),
+            ("POST", "/api/staff_access/invite", {"name": "피클"}),
+            ("POST", "/api/staff_access/approve", {"request_id": "req_1"}),
+            ("POST", "/api/staff_access/delete", {"id": "alw_1"}),
+            ("POST", "/api/staff_access/apikey", {"label": "검수"}),
+            ("POST", "/api/staff_access/apikey/revoke", {"id": "key_1"}),
+            ("POST", "/api/stock_finder/conditions", {"action": "save"}),
+            ("POST", "/api/stock_finder/scan", {}),
+            ("POST", "/api/order_simulate", {"code": "005930"}),
+            ("POST", "/api/ws_watch", {"code": "005930"}),
+            ("POST", "/api/auth/sessions/limit", {"max_sessions": 5}),
+            ("POST", "/api/corp_action_hold/release", {"mode": "dry", "code": "005930"}),
+            ("POST", "/api/control", {"action": "clear_restore"}),
+            ("POST", "/api/keys", {"action": "reset_token"}),
+            ("POST", "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1}),
+            ("POST", "/api/manual_order", {"mode": "live", "code": "005930", "side": "buy", "qty": 1}),
+            ("POST", "/api/order_cancel", {"mode": "dry", "code": "005930", "odno": "1"}),
+            ("POST", "/api/order_modify", {"mode": "live", "code": "005930", "odno": "1", "price": 10000}),
+        ]
+        j3079_bad = []
+        for _m, _p, _b in j3079_cases:
+            d = rg.check_remote_access(_m, _p, "admin", _b, is_remote=True)
+            if not (d.allowed and d.reason_code in ("remote_server_mode_admin_allowed", "remote_paper_keys_allowed")
+                    and d.audit.get("server_mode") is True and d.audit.get("admin_operational") is True):
+                j3079_bad.append((_m, _p, d.reason_code))
+        check("#3079 admin + OTAKU_SERVER_MODE=1 — tunnel/start·stop · 직원 접속 인증(초대·승인·삭제·API 키 발급/폐기·현황/로그) · "
+              "stock_finder(조회·조건·스캔) · tape · my_orders · order_simulate · ws_watch · sessions/limit · corp_action_hold/release · "
+              "control clear_restore · keys reset_token · manual_order/order_cancel/order_modify(dry·live) 허용",
+              not j3079_bad, str(j3079_bad)[:240])
+        # #3079 — viewer 는 새로 열린 엔드포인트도 전부 403 (읽기 전용 경계 유지)
+        j3079_viewer_bad = []
+        for _m, _p, _b in j3079_cases:
+            d = rg.check_remote_access(_m, _p, "viewer", _b, is_remote=True)
+            if d.allowed or d.status_code != 403:
+                j3079_viewer_bad.append((_m, _p, d.reason_code))
+        check("#3079 viewer + OTAKU_SERVER_MODE=1 — 해제된 모든 엔드포인트 403 차단 유지",
+              not j3079_viewer_bad, str(j3079_viewer_bad)[:200])
+        # #3079 — 비로그인은 해제된 엔드포인트도 401 레이어(remote_auth_required)로 차단
+        j3079_anon_bad = []
+        for _m, _p, _b in j3079_cases:
+            d = rg.check_remote_access(_m, _p, None, _b, is_remote=True)
+            if d.allowed or d.reason_code != "remote_auth_required":
+                j3079_anon_bad.append((_m, _p, d.reason_code))
+        check("#3079 비로그인 + OTAKU_SERVER_MODE=1 — 해제된 엔드포인트도 remote_auth_required(auth 게이트 401) 차단",
+              not j3079_anon_bad, str(j3079_anon_bad)[:200])
+        # #3079 — 해제는 서버 모드 admin 한정 (서버 모드가 아닌 일반 원격 정책은 종전 그대로)
+        d_non_srv = rg.check_remote_access("POST", "/api/tunnel/start", "admin", {}, is_remote=True,
+                                           server_mode=False)
+        d_non_srv_sf = rg.check_remote_access("GET", "/api/stock_finder", "admin", is_remote=True,
+                                              server_mode=False)
+        d_non_srv_mo = rg.check_remote_access("POST", "/api/manual_order", "admin", {"mode": "dry"},
+                                              is_remote=True, server_mode=False)
+        check("#3079 서버 모드가 아닌 일반 원격 admin — tunnel·stock_finder·manual_order(dry) 기존 차단 유지",
+              (not d_non_srv.allowed) and (not d_non_srv_sf.allowed) and (not d_non_srv_mo.allowed),
+              f"{d_non_srv.reason_code}/{d_non_srv_sf.reason_code}/{d_non_srv_mo.reason_code}")
         d_off = rg.check_remote_access("POST", "/api/collect_data", "admin", {}, is_remote=True, server_mode=False)
         check("#2425 ① 서버 모드 아님(server_mode=False) — collect_data 403 유지(기존 동작 불변)",
               (not d_off.allowed) and d_off.reason_code == "remote_backend_task_blocked", d_off.reason_code)
@@ -856,10 +919,12 @@ def t_remote_guard_server_mode_2379():
                 vbad.append((_p, d.reason_code))
         check("#2425 ② viewer + OTAKU_SERVER_MODE=1 — 운영 기능 403 차단(읽기 전용 유지)",
               not vbad, str(vbad))
-        # ③ admin + 서버 모드에서도 실전 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown/tunnel 403 유지
+        # ③ admin + 서버 모드에서도 실전 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown·restart·비밀번호 변경 403 유지
         blocks = [
             ("POST", "/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1}),
-            ("POST", "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1}),
+            ("POST", "/api/manual_order", {"code": "005930", "side": "buy", "qty": 1}),
+            ("POST", "/api/order_cancel", {"mode": "real", "code": "005930", "odno": "1"}),
+            ("POST", "/api/order_modify", {"mode": "real", "code": "005930", "odno": "1", "price": 10000}),
             ("POST", "/api/control", {"action": "start_real", "confirm_real": True}),
             ("POST", "/api/control", {"action": "once", "mode": "real", "confirm_real": True}),
             ("POST", "/api/control", {"action": "resume"}),
@@ -869,14 +934,12 @@ def t_remote_guard_server_mode_2379():
                                    "real": {"app_key": "X", "app_secret": "Y", "account": "1"}}),
             ("POST", "/api/keys", {"action": "select_account", "kind": "real", "id": "real_1"}),
             ("POST", "/api/keys", {"action": "delete_account", "kind": "real", "id": "real_1"}),
-            ("POST", "/api/keys", {"action": "reset_token"}),
             ("POST", "/api/keys", {"paper": {"app_key": "X", "app_secret": "Y", "account": "1"}}),
             ("POST", "/api/keys", {"real": {"app_key": "X", "app_secret": "Y", "account": "1"}}),
             ("POST", "/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}}),
             ("POST", "/api/settings", {"settings": {"scanner": {"x": [{"allow_real_nxt": True}]}}}),
             ("POST", "/api/shutdown", {}),
-            ("POST", "/api/tunnel/start", {}),
-            ("POST", "/api/tunnel/stop", {}),
+            ("POST", "/api/restart", {}),
             ("POST", "/api/auth/password", {"role": "admin", "password": "x"}),
         ]
         leak = []
@@ -884,7 +947,8 @@ def t_remote_guard_server_mode_2379():
             d = rg.check_remote_access(_m, _p, "admin", _b, is_remote=True)
             if d.allowed:
                 leak.append((_p, _b.get("action") if isinstance(_b, dict) else ""))
-        check("#2425 ③ admin + OTAKU_SERVER_MODE=1 에서도 실전 주문·start_real·once(real)·resume·실계좌 키 입력·allow_real_nxt·shutdown·tunnel 403 유지",
+        check("#3079 admin + OTAKU_SERVER_MODE=1 에서도 실전 주문(real)·start_real·once(real)·resume·실계좌 키 입력·allow_real_nxt·"
+              "shutdown·restart·비밀번호 변경 403 유지",
               not leak, str(leak)[:160])
         # 모의(paper) 계좌 관리 4동작은 PR #72 범위 그대로 허용
         d_paper = rg.check_remote_access("POST", "/api/keys", "admin",

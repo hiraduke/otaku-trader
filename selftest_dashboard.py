@@ -2470,8 +2470,8 @@ def t21_서버모드_실전잠금(run_dir):
             check("서버 모드 원격 admin 실계좌 삭제 시도 — 403 forbidden_remote_action 차단",
                   st == 403 and rdel.get("error") == "forbidden_remote_action", f"http={st}")
             st, rrst, _ = rreq("/api/keys", {"action": "reset_token"}, cookie=ack)
-            check("서버 모드 원격 admin 토큰 초기화(reset_token) — 403 forbidden_remote_action 차단",
-                  st == 403 and rrst.get("error") == "forbidden_remote_action", f"http={st}")
+            check("#3079 서버 모드 원격 admin 토큰 초기화(reset_token) — 토큰 캐시만 초기화 · 200 허용(키 저장·조회 아님)",
+                  st == 200 and rrst.get("ok") is True and "msg" not in str(rrst.get("error") or ""), f"http={st}")
             st, r_sr, _ = rreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack)
             check("서버 모드 원격 admin 실전 시작(start_real) — 403 forbidden_remote_action 차단",
                   st == 403 and r_sr.get("error") == "forbidden_remote_action", f"http={st}")
@@ -2703,6 +2703,7 @@ def t21b_서버스위치_관리자토글(run_dir):
     env_sw.update({"OTAKU_SERVER_MODE": "1", "OTAKU_LIVE_TRADING_ENABLED": "false",
                    "KIS_DASH_LOCAL_BYPASS": "0", "OTAKU_ADMIN_PASSWORD": admin_pw,
                    "OTAKU_VIEWER_PASSWORD": viewer_pw,
+                   "OTAKU_CLOUDFLARED": os.path.join(sw_run, "missing-cloudflared"),
                    "KIS_KEYS_FILE": os.path.join(sw_run, ".kis_keys.json")})
     sw_base = f"http://127.0.0.1:{sw_port}"
     proc_holder = {"p": None}
@@ -2786,6 +2787,15 @@ def t21b_서버스위치_관리자토글(run_dir):
             check("비로그인 요청 401 유지 — /api/server_switches GET·POST · /api/keys GET·POST · /api/control · /api/manual_order",
                   all(s == 401 for s in (st_gs, st_ps, st_k1, st_k2, st_c1, st_m1)),
                   str((st_gs, st_ps, st_k1, st_k2, st_c1, st_m1)))
+            # #3079: 비로그인 원격 요청은 새로 해제한 엔드포인트도 401 유지
+            na_sa, _, _ = sreq("/api/staff_access", remote=True)
+            na_in, _, _ = sreq("/api/staff_access/invite", {"name": "피클"}, remote=True)
+            na_tn, _, _ = sreq("/api/tunnel/start", {}, remote=True)
+            na_sf, _, _ = sreq("/api/stock_finder", remote=True)
+            na_lim, _, _ = sreq("/api/auth/sessions/limit", {"max_sessions": 5}, remote=True)
+            check("#3079 비로그인 원격 요청 401 유지 — /api/staff_access·staff_access/invite·tunnel/start·stock_finder·auth/sessions/limit",
+                  all(s == 401 for s in (na_sa, na_in, na_tn, na_sf, na_lim)),
+                  str((na_sa, na_in, na_tn, na_sf, na_lim)))
             st_a, j_a, ack = slogin("스위치관리자", admin_pw)
             st_v, j_v, vck = slogin("스위치조회자", viewer_pw)
             check("admin·viewer 로그인 200(역할 구분)",
@@ -2802,6 +2812,118 @@ def t21b_서버스위치_관리자토글(run_dir):
             vm, vmj, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1}, cookie=vck, remote=True)
             check("viewer 403 유지 — /api/server_switches GET·POST · 실계좌 키 저장 · 실전 시작 · 실전 수동 주문",
                   all(s == 403 for s in (vg, vp, vk, vc, vm)), str((vg, vp, vk, vc, vm)))
+            # #3079: viewer 는 새로 해제한 엔드포인트도 전부 403 유지
+            v_sf, _, _ = sreq("/api/stock_finder", cookie=vck, remote=True)
+            v_sa, _, _ = sreq("/api/staff_access", cookie=vck, remote=True)
+            v_in, _, _ = sreq("/api/staff_access/invite", {"name": "피클"}, cookie=vck, remote=True)
+            v_tn, _, _ = sreq("/api/tunnel/start", {}, cookie=vck, remote=True)
+            v_lim, _, _ = sreq("/api/auth/sessions/limit", {"max_sessions": 5}, cookie=vck, remote=True)
+            v_mo, _, _ = sreq("/api/manual_order", {"mode": "dry", "code": CODE, "side": "buy", "qty": 1},
+                              cookie=vck, remote=True)
+            v_cr, _, _ = sreq("/api/control", {"action": "clear_restore"}, cookie=vck, remote=True)
+            check("#3079 viewer 403 유지 — stock_finder·staff_access(현황·초대)·tunnel/start·sessions/limit·manual_order(dry)·control clear_restore",
+                  all(s == 403 for s in (v_sf, v_sa, v_in, v_tn, v_lim, v_mo, v_cr)),
+                  str((v_sf, v_sa, v_in, v_tn, v_lim, v_mo, v_cr)))
+            # ---- #3079 서버 모드 원격 admin — 외부 접속 통로·직원 접속 인증·일반 기능 해제 확인
+            a_tn_stop, jtn_stop, _ = sreq("/api/tunnel/stop", {}, cookie=ack, remote=True)
+            a_tn_start, jtn_start, _ = sreq("/api/tunnel/start", {}, cookie=ack, remote=True)
+            check("#3079 원격 admin — /api/tunnel/stop·start 가 원격 가드에 막히지 않는다(403 forbidden_remote_action 아님 · 도구 없음 안내 또는 200)",
+                  a_tn_stop == 200 and a_tn_stop != 403 and jtn_stop.get("error") != "forbidden_remote_action"
+                  and a_tn_start in (200, 400) and a_tn_start != 403
+                  and jtn_start.get("error") != "forbidden_remote_action"
+                  and jtn_start.get("remote_blocked") is not True,
+                  f"stop={a_tn_stop} start={a_tn_start} {str(jtn_start)[:80]}")
+            # 직원 접속 인증 — 초대 링크 생성 → 승인 대기 → 승인 → 허용목록 삭제 → 접속용 API 키 발급/폐기
+            a_inv, jinv, _ = sreq("/api/staff_access/invite", {"name": "피클"}, cookie=ack, remote=True)
+            inv_path = str(jinv.get("path") or "")
+            a_ov, jov, _ = sreq("/api/staff_access", cookie=ack, remote=True)
+            a_logs, jlogs, _ = sreq("/api/staff_access/logs", cookie=ack, remote=True)
+            check("#3079·#3085 원격 admin — 직원 1회용 초대 링크 생성 200(이름 '피클') · 현황/로그 조회 200",
+                  a_inv == 200 and jinv.get("ok") is True
+                  and ((jinv.get("invite") or {}).get("name") == "피클")
+                  and inv_path.startswith("/staff-invite/") and "?" not in inv_path
+                  and a_ov == 200 and jov.get("ok") is True
+                  and a_logs == 200 and jlogs.get("ok") is True and jlogs.get("read_only") is True,
+                  f"invite={a_inv} ov={a_ov} logs={a_logs}")
+            _st_open, _, _ = sreq(inv_path, None, method="POST", remote=True)
+            a_ov2, jov2, _ = sreq("/api/staff_access", cookie=ack, remote=True)
+            _pend = (jov2.get("pending") or [])
+            _p0 = _pend[0] if _pend else {}
+            from datetime import datetime as _dt, timedelta as _td
+            _fmt = lambda d: d.strftime("%Y-%m-%d %H:%M:%S")
+            a_apv, japv, _ = sreq("/api/staff_access/approve",
+                                   {"request_id": _p0.get("id"),
+                                    "from": _fmt(_dt.now() - _td(minutes=2)),
+                                    "to": _fmt(_dt.now() + _td(hours=2))},
+                                   cookie=ack, remote=True)
+            _alw_id = ((japv.get("entry") or {}).get("id") or "")
+            a_del, jdel, _ = sreq("/api/staff_access/delete", {"id": _alw_id}, cookie=ack, remote=True)
+            check("#3079·#3085 원격 admin — 직원 초대 열기→승인 대기 등록→승인 200→허용목록 삭제 200",
+                  _st_open == 200 and _p0.get("name") == "피클" and a_apv == 200 and japv.get("ok") is True
+                  and ((japv.get("entry") or {}).get("state") == "active") and bool(_alw_id)
+                  and a_del == 200 and jdel.get("ok") is True,
+                  f"open={_st_open} pend={len(_pend)} apv={a_apv} del={a_del}")
+            a_ak, jak, _ = sreq("/api/staff_access/apikey", {"label": "검수용"}, cookie=ack, remote=True)
+            _kid = ((jak.get("key") or {}).get("id") or "")
+            a_rv, jrv, _ = sreq("/api/staff_access/apikey/revoke", {"id": _kid}, cookie=ack, remote=True)
+            check("#3079·#3085 원격 admin — 접속용 API 키 발급 200(원문은 발급 응답 1회) → 폐기 200 · 현황 목록은 마스킹만",
+                  a_ak == 200 and jak.get("ok") is True and bool(_kid)
+                  and bool(jak.get("token")) and str(jak.get("token")) not in json.dumps(jov, ensure_ascii=False)
+                  and a_rv == 200 and jrv.get("ok") is True,
+                  f"issue={a_ak} revoke={a_rv}")
+            # 일반 기능 — 종목 찾기·주문 시뮬레이션·WS 동적 구독·복원 목록 지우기·동시 접속 한도
+            a_sf, jsf, _ = sreq("/api/stock_finder", cookie=ack, remote=True)
+            a_sfs, jsfs, _ = sreq("/api/stock_finder/scan", {}, cookie=ack, remote=True)
+            a_os, jos, _ = sreq("/api/order_simulate", {"code": CODE, "side": "buy", "mode": "dry"}, cookie=ack, remote=True)
+            a_ww, jww, _ = sreq("/api/ws_watch", {"code": CODE}, cookie=ack, remote=True)
+            a_clr, jclr, _ = sreq("/api/control", {"action": "clear_restore"}, cookie=ack, remote=True)
+            a_lim, jlim, _ = sreq("/api/auth/sessions/limit", {"max_sessions": 10}, cookie=ack, remote=True)
+            check("#3079 원격 admin — stock_finder GET·scan · order_simulate · ws_watch · control clear_restore · sessions/limit 원격 가드 통과(403 forbidden_remote_action 아님)",
+                  a_sf == 200 and jsf.get("ok") is True
+                  and all(s != 403 for s in (a_sfs, a_os, a_ww, a_clr, a_lim))
+                  and all((j.get("error") != "forbidden_remote_action") for j in (jsfs, jos, jww, jclr, jlim))
+                  and jclr.get("ok") is True and jlim.get("ok") is True,
+                  f"sf={a_sf} sfs={a_sfs} os={a_os} ww={a_ww} clr={a_clr} lim={a_lim}")
+            # shutdown·restart·비밀번호 변경은 서버 모드 원격 admin 에서도 계속 403
+            a_sd, jsd, _ = sreq("/api/shutdown", {}, cookie=ack, remote=True)
+            a_rs, jrs, _ = sreq("/api/restart", {}, cookie=ack, remote=True)
+            a_pw, jpw, _ = sreq("/api/auth/password", {"role": "admin", "password": "x"}, cookie=ack, remote=True)
+            check("#3079 원격 admin — shutdown·restart·auth/password 는 계속 403 차단(shutdown 은 복구 불가로 유지)",
+                  a_sd == 403 and a_sd != 200 and jsd.get("reason_code") == "remote_shutdown_blocked"
+                  and a_rs == 403 and a_pw == 403,
+                  f"shutdown={a_sd} restart={a_rs} pw={a_pw}")
+            # 모의(dry·live) 수동 주문·미체결 정정·취소·권리 보류 해제 — 가드 통과(실전 경로 아님)
+            a_mo_dry, jmo_dry, _ = sreq("/api/manual_order",
+                                        {"mode": "dry", "code": CODE, "side": "buy", "qty": 1},
+                                        cookie=ack, remote=True)
+            a_mo_live, jmo_live, _ = sreq("/api/manual_order",
+                                          {"mode": "live", "code": CODE, "side": "buy", "qty": 1, "confirm": "LIVE"},
+                                          cookie=ack, remote=True)
+            a_oc, joc, _ = sreq("/api/order_cancel", {"mode": "dry", "code": CODE, "odno": "NO-SUCH"},
+                                cookie=ack, remote=True)
+            a_om, jom, _ = sreq("/api/order_modify", {"mode": "live", "code": CODE, "odno": "NO-SUCH", "price": 10000},
+                                cookie=ack, remote=True)
+            a_ca, jca, _ = sreq("/api/corp_action_hold/release", {"mode": "dry", "code": CODE},
+                                cookie=ack, remote=True)
+            check("#3079 원격 admin — 모의(dry·live) manual_order·order_cancel·order_modify·corp_action_hold/release 가 원격 가드 403 아님(비즈니스 응답 200/400/404/503)",
+                  all(s != 403 for s in (a_mo_dry, a_mo_live, a_oc, a_om, a_ca))
+                  and all((j.get("error") != "forbidden_remote_action" and j.get("remote_blocked") is not True)
+                          for j in (jmo_dry, jmo_live, joc, jom, jca)),
+                  f"dry={a_mo_dry}({str(jmo_dry.get('error') or 'ok')[:40]}) live={a_mo_live} oc={a_oc} om={a_om} ca={a_ca}")
+            # 실전(real) 수동 주문·미체결 정정·취소·권리 보류 해제는 기본 OFF 에서 계속 차단
+            a_mo_real2, jmo_real2, _ = sreq("/api/manual_order",
+                                            {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "confirm_real": True},
+                                            cookie=ack, remote=True)
+            a_oc_real2, joc_real2, _ = sreq("/api/order_cancel", {"mode": "real", "code": CODE, "odno": "X1"},
+                                            cookie=ack, remote=True)
+            a_om_real2, jom_real2, _ = sreq("/api/order_modify",
+                                            {"mode": "real", "code": CODE, "odno": "X1", "price": 10000},
+                                            cookie=ack, remote=True)
+            a_ca_real2, jca_real2, _ = sreq("/api/corp_action_hold/release", {"mode": "real", "code": CODE},
+                                            cookie=ack, remote=True)
+            check("#3079 원격 admin — 실전(real) manual_order·order_cancel·order_modify·corp_action_hold/release 는 기본 OFF 에서 계속 403 차단",
+                  all(s == 403 for s in (a_mo_real2, a_oc_real2, a_om_real2, a_ca_real2)),
+                  str((a_mo_real2, a_oc_real2, a_om_real2, a_ca_real2)))
             # admin 스위치 조회 — 기본 OFF
             g0, jg0, _ = sreq("/api/server_switches", cookie=ack)
             sw0 = (jg0.get("switches") or {})
@@ -2899,9 +3021,9 @@ def t21b_서버스위치_관리자토글(run_dir):
             leg, jleg, _ = sreq("/api/keys", {"real": {"app_key": LEG_KEY, "app_secret": LEG_SECRET, "account": LEG_ACCT}},
                                 cookie=ack, remote=True)
             blobl = json.dumps(jleg, ensure_ascii=False)
-            check("실계좌 키 스위치 ON — select_account·set_enabled·구형 {real:{...}} 저장 200 · 토큰 초기화(reset_token)는 계속 403 차단 · 평문 미노출",
+            check("실계좌 키 스위치 ON — select_account·set_enabled·구형 {real:{...}} 저장 200 · 토큰 초기화(reset_token)는 #3079 서버 모드 admin 허용(200) · 평문 미노출",
                   sel == 200 and jsel.get("ok") is True and en == 200 and jen.get("enabled") is True
-                  and res_tok == 403 and leg == 200 and jleg.get("ok") is True
+                  and res_tok == 200 and jrt.get("ok") is True and leg == 200 and jleg.get("ok") is True
                   and LEG_KEY not in blobl and LEG_SECRET not in blobl and LEG_ACCT not in blobl,
                   str((sel, en, res_tok, leg)))
             # 실계좌 키 디스크 반영 + 저장소 밖 평문 누출 없음
