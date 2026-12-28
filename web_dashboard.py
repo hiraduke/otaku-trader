@@ -12281,6 +12281,12 @@ function fourSlotSummaryParts(st){
   parts.push("기본 파라미터 사용 안 함");
   return parts;
 }
+/* #2464·#2511: 4슬롯 카드의 매도(익절·손절·청산) 미러 행 수 — 조건식 탭과 기본 설정 탭 왼쪽 목록의 매도 개수를 같게 센다 */
+function fourSlotSellMirrorCount(st){
+  if (!isFourSlotStrategy(st)) return 0;
+  const blk = ((st.rule_conditions || {}).sell || {});
+  return (Array.isArray(blk.rows) ? blk.rows.length : 0);
+}
 function seFieldUsedByStrategy(st, f){
   if (!f) return true;
   /* #2464: 4슬롯 카드(rule_slots)는 4슬롯 조건식만으로 판단한다 — 사용하지 않는 기본 파라미터 칸을 숨긴다(저장값 보존) */
@@ -23210,9 +23216,12 @@ function seRenderList(){
     const folded = !!SE.listFold[g];
     const b = byGrp[g];
     const onAll = b.buy.concat(b.sell).filter(x => x.enabled !== false).length;
+    /* #2511: 조건식 탭과 같은 기준으로 4슬롯 카드의 매도 미러도 매도 개수에 포함한다 */
+    const slotSells = b.buy.filter(st => fourSlotSellMirrorCount(st) > 0);
+    const sellCnt = b.sell.length + slotSells.length;
     return `<div class="se-grp${folded ? " folded" : ""}">` +
       `<button type="button" class="se-grp-h" data-segrp="${esc(g)}" aria-expanded="${folded ? "false" : "true"}" title="${esc(groupLabel(g))} 그룹 ${folded ? "펼치기" : "접기"}">` +
-      `<span class="se-ga">${folded ? "▸" : "▾"}</span><span class="se-gt">${esc(groupLabel(g))} · 매수 ${b.buy.length} · 매도 ${b.sell.length}</span><span class="se-gc">켜진 전략 ${onAll}건</span></button>` +
+      `<span class="se-ga">${folded ? "▸" : "▾"}</span><span class="se-gt">${esc(groupLabel(g))} · 매수 ${b.buy.length} · 매도 ${sellCnt}${slotSells.length ? " (4슬롯 " + slotSells.length + ")" : ""}</span><span class="se-gc">켜진 전략 ${onAll}건</span></button>` +
       `<div class="se-grp-items">${subHtml(g, "buy", b.buy)}${subHtml(g, "sell", b.sell)}</div></div>`;
   }).join("") || `<div class="se-empty"><b>조건 없음</b> — 전략·조건이 없습니다.</div>`;
   if (host){
@@ -25133,11 +25142,6 @@ function ceRenderEzCondList(){
   };
   /* #2464: 4슬롯 카드(rule_slots)의 매도(익절·손절·청산) 미러 — 조건식 탭 매도 칸에 읽기 전용으로 보여 준다.
      실제 편집·평가는 [4슬롯] 탭 몫이며, 여기서는 매도 조건이 0개로 보이는 오해를 막는다. */
-  const slotSellCount = st => {
-    if (!isFourSlotStrategy(st)) return 0;
-    const blk = ((st.rule_conditions || {}).sell || {});
-    return (Array.isArray(blk.rows) ? blk.rows.length : 0);
-  };
   const mirrorRow = (st) => `<div class="ce-mirroritem" data-ezmirror="${esc(st.id)}">` +
     `<div class="ce-mirrorrow" title="4슬롯 카드의 매도(익절·손절·청산) 조건식 미러입니다 — 실제 편집·평가는 [4슬롯] 탭에서 합니다">` +
       `<span class="ce-cbadge sell">매도</span>` +
@@ -25148,7 +25152,7 @@ function ceRenderEzCondList(){
   groups.forEach(g => {
     const buys = all.filter(st => stratGroupOf(st) === g.id && stratSideOf(st) === "buy");
     const sells = all.filter(st => stratGroupOf(st) === g.id && stratSideOf(st) === "sell");
-    const slotSells = buys.filter(st => slotSellCount(st) > 0);
+    const slotSells = buys.filter(st => fourSlotSellMirrorCount(st) > 0);
     const sellTotal = sells.length + slotSells.length;
     const sellRows = sells.map(row).join("") + slotSells.map(mirrorRow).join("");
     /* #1748 ①: 전략 그룹 카드에 이름 변경·삭제 버튼 상시 노출 */

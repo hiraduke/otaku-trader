@@ -126,8 +126,11 @@ def t1_static():
           and "sf-draft" in src and "수치 근거 없음·임시값" in src, "")
     check("#2464 4슬롯 카드 매도 미러 노출·상단 요약 일치·시황 상자 문구 수정 소스 확인",
           "function isFourSlotStrategy(" in src and "function fourSlotSummaryParts(" in src
+          and "function fourSlotSellMirrorCount(" in src
           and "ce-mirroritem" in src and "slotSells" in src and "4슬롯 매도" in src
-          and "참고용 원문이며" in fs and "꺼짐(표시만) 카드이며 자동 주문에 쓰지 않습니다" not in fs, "")
+          and "참고용 원문이며" in fs and "꺼짐(표시만) 카드이며 자동 주문에 쓰지 않습니다" not in fs
+          and ".fs-slot{border:1px solid var(--line2);border-radius:6px;background:var(--panel);overflow:hidden;flex:0 0 auto}" in fs
+          and ".fs-cond{flex:1 1 100%;font-size:10.5px;color:#8f9aa8;white-space:normal;overflow:visible;text-overflow:clip" in fs, "")
 
 
 # ---------------------------------------------------------------- [2] 백엔드 단위
@@ -865,12 +868,16 @@ def t3_playwright():
             hasTrField: !!document.querySelector('#seFields [data-sekey="min_avg_tr_value"]'),
             note: (document.querySelector('#seSlotUnusedNote') || {}).innerText || '',
             keys: [...document.querySelectorAll('#seFields [data-sekey]')].map(e => e.dataset.sekey),
+            listHead: [...document.querySelectorAll('#seList .se-grp-h')].map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()),
         }))()""")
         check("#2464 홍인기 기본 설정 — 상단 요약 100억↑ · 미사용 기본 파라미터 칸 숨김(50억 미표시) · '기본 파라미터 사용 안 함' 안내",
               "대금 100억↑" in hong_basic["sum"] and "50억" not in hong_basic["sum"]
               and (not hong_basic["hasTrField"]) and "기본 파라미터 사용 안 함" in hong_basic["note"]
               and "min_avg_tr_value" not in hong_basic["keys"] and "budget_per_symbol" in hong_basic["keys"],
               str(hong_basic)[:280])
+        check("#2511 기본 설정 탭 왼쪽 목록 단타 머리글 — 조건식 탭과 같은 '매수 4 · 매도 3 (4슬롯 3)'",
+              any("단타" in h and "매수 4 · 매도 3" in h and "4슬롯 3" in h for h in hong_basic["listHead"]),
+              str(hong_basic["listHead"])[:240])
 
         # #2464 4슬롯 탭 시황 상자 문구 — 꺼짐(표시만) 카드 안내 제거 · [모의 초안] 조건식 평가 안내
         pg.evaluate("(() => { const b = document.querySelector('#seTabs [data-setab=\"slots\"]'); if (b) b.click(); })()")

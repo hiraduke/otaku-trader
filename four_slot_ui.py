@@ -407,7 +407,7 @@ def ui_css():
 .fs-load-err{display:flex;flex-direction:column;align-items:center;gap:6px;margin:8px 0;border:1px solid #6d2f3a;background:#2a1418;color:#ffb3bd;border-radius:6px;padding:12px 14px;font-size:12px;line-height:1.6;text-align:center}
 .fs-load-err b{color:#ffd0d6;font-size:12.5px}
 .fs-load-err .fs-load-msg{white-space:pre-wrap;word-break:break-word}
-.fs-slot{border:1px solid var(--line2);border-radius:6px;background:var(--panel);overflow:hidden}
+.fs-slot{border:1px solid var(--line2);border-radius:6px;background:var(--panel);overflow:hidden;flex:0 0 auto}
 .fs-slot-h{display:flex;align-items:center;gap:6px;padding:5px 8px;background:#161c23;border-bottom:1px solid var(--line);flex-wrap:wrap;row-gap:4px}
 .fs-slot-badge{display:inline-flex;align-items:center;justify-content:center;min-width:34px;padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:600;line-height:1.5;color:#fff}
 .fs-slot-badge.buy{background:#8a3d46}
@@ -458,7 +458,7 @@ def ui_css():
 .fs-f select,.fs-addform select{height:22px;background:#141a21;border:1px solid var(--line2);border-radius:3px;color:var(--text);font-size:11px;padding:0 4px}
 .fs-fixed{font-size:10.5px;color:#9fb4cc;border:1px solid var(--line2);border-radius:3px;padding:1px 5px;background:#12171d}
 .fs-once input{vertical-align:-1px}
-.fs-cond{flex:1 1 100%;font-size:10.5px;color:#8f9aa8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fs-cond{flex:1 1 100%;font-size:10.5px;color:#8f9aa8;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.45}
 .fs-addform{border:1px solid #3c5878;border-radius:5px;background:#111a24;padding:6px 8px;display:flex;flex-direction:column;gap:5px}
 .fs-addform-h{font-size:11.5px;font-weight:600;color:#cfe2f7}
 .fs-addform-grid{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;font-size:11px;color:#c3cbd5}

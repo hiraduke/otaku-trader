@@ -2921,7 +2921,8 @@ def t_pr43_basic_log_drawer_ws():
           and 'if (side === "buy" && sec.title === "손절 · 익절") return;' in src
           and 'replace(/,/g, "").trim()' in src
           and 'host.querySelectorAll("input[data-sesep]")' in src
-          and 'se-subgrp-h' in src and '· 매수 ${b.buy.length} · 매도 ${b.sell.length}' in src
+          and 'se-subgrp-h' in src and '· 매수 ${b.buy.length} · 매도 ${sellCnt}' in src
+          and 'fourSlotSellMirrorCount' in src
           and '켜진 전략 ${onAll}건' in src and 'data-segrp="${esc(key)}"' in src
           and '.se-subgrp.folded .se-subgrp-items{display:none}' in src, "")
     check("#6877 매수/매도 맞춤 숨김은 표시만 — seCollect 는 그려진 칸만 읽고(숨긴 칸 값 보존) 콤마를 지우고 숫자로 바꿔 읽는다",
