@@ -3586,6 +3586,113 @@ def t25_strategy_ui_cleanup_3227():
           "")
 
 
+def t26_post_origin_3370():
+    """#3370 /staff-invite [승인 요청] POST — 리버스 프록시(HTTPS 외부 도메인 → 127.0.0.1) 뒤 같은 출처만 허용."""
+    print("\n[26] #3370 /staff-invite POST 출처 검증 — X-Forwarded-Host·Host 정규화 같은 출처 허용 · 타 도메인·위조 출처 403 차단")
+    from email.message import Message
+    import web_dashboard as wd
+
+    def _hdr_ok(hs):
+        m = Message()
+        for k, v in hs.items():
+            m[k] = v
+        h = object.__new__(wd.DashboardHandler)
+        h.headers = m
+        return h._origin_ok()
+
+    proxy = {"Host": "127.0.0.1:8765", "X-Forwarded-Host": "trader.34-64-247-231.sslip.io",
+             "X-Forwarded-Proto": "https"}
+    cases = [
+        ("프록시 외부 도메인 Origin 허용", {**proxy, "Origin": "https://trader.34-64-247-231.sslip.io"}, True),
+        ("타 도메인 Origin 차단", {**proxy, "Origin": "https://evil.example"}, False),
+        ("접미사 우회(suffix) 차단", {**proxy, "Origin": "https://trader.34-64-247-231.sslip.io.evil.com"}, False),
+        ("스킴 다운그레이드(http) 차단", {**proxy, "Origin": "http://trader.34-64-247-231.sslip.io"}, False),
+        ("다른 포트 차단", {**proxy, "Origin": "https://trader.34-64-247-231.sslip.io:8443"}, False),
+        ("Origin null 차단", {**proxy, "Origin": "null"}, False),
+        ("빈 Origin 차단", {**proxy, "Origin": ""}, False),
+        ("로컬 직접 접속(http://localhost:8765) 허용", {**proxy, "Origin": "http://localhost:8765"}, True),
+        ("X-Forwarded-Host 멀티 값 첫 값 trim 허용",
+         {"Host": "127.0.0.1:8765", "X-Forwarded-Host": " trader.34-64-247-231.sslip.io , 127.0.0.1:8765",
+          "X-Forwarded-Proto": "https, http", "Origin": "https://trader.34-64-247-231.sslip.io"}, True),
+        ("Referer 동일 도메인 허용", {**proxy, "Referer": "https://trader.34-64-247-231.sslip.io/staff-invite/abc"}, True),
+        ("Referer 타 도메인 차단", {**proxy, "Referer": "https://evil.example/x"}, False),
+    ]
+    fails = [nm for nm, hs, want in cases if _hdr_ok(hs) is not want]
+    check("#3370 출처 판정 단위 — 프록시 Origin 허용 · evil·접미사 우회·스킴 다운그레이드·다른 포트·null·빈 Origin 차단 · 로컬 localhost 허용 · XFH 멀티값 첫 값 · Referer 검사",
+          not fails, str(fails))
+
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+
+    def _new_invite(name):
+        st, inv, _ = post("/api/staff_access/invite", {"name": name})
+        inv_id = ((inv or {}).get("invite") or {}).get("id") or ""
+        return st, ((inv or {}).get("path") or ""), inv_id
+
+    def _used(inv_id):
+        ov = get("/api/staff_access")[1] or {}
+        row = [x for x in (ov.get("invites") or []) if x.get("id") == inv_id]
+        return bool(row and row[0].get("used"))
+
+    proxy_headers = {"CF-Connecting-IP": "203.0.113.91", "User-Agent": ua,
+                     "Origin": "https://trader.34-64-247-231.sslip.io",
+                     "X-Forwarded-Host": "trader.34-64-247-231.sslip.io", "X-Forwarded-Proto": "https"}
+    st, p1, id1 = _new_invite("출처프록시검증")
+    st_p, pg1, _ = post_raw(p1, "confirm=1", headers=proxy_headers)
+    h1 = str(pg1.get("_raw") or "")
+    check("#3370 리버스 프록시 뒤 /staff-invite [승인 요청] POST — Host 127.0.0.1:8765 · X-Forwarded-Host trader… · Origin https://trader… 200 승인 대기 등록",
+          st == 200 and p1.startswith("/staff-invite/") and st_p == 200 and "승인 대기" in h1 and "출처프록시검증" in h1,
+          f"invite={st} post={st_p} body={h1[:60]}")
+
+    st, p2, id2 = _new_invite("출처타도메인검증")
+    st_p2, pg2, _ = post_raw(p2, "confirm=1", headers={**proxy_headers, "Origin": "https://evil.example"})
+    h2 = str(pg2.get("_raw") or "")
+    st_g2, pg_g2, _ = get(p2, headers={**proxy_headers, "CF-Connecting-IP": "203.0.113.92"})
+    check("#3370 타 도메인 Origin(https://evil.example) POST 403 차단 · 초대 토큰 미소모(used False) · GET 미리보기 200 유지",
+          st == 200 and st_p2 == 403 and "허용되지 않은 출처입니다" in h2
+          and _used(id2) is False and st_g2 == 200 and "승인 요청" in str(pg_g2.get("_raw") or ""),
+          f"post={st_p2} used={_used(id2)} get={st_g2}")
+
+    st, p3, id3 = _new_invite("출처접미사검증")
+    st_p3, pg3, _ = post_raw(p3, "confirm=1",
+                             headers={**proxy_headers, "Origin": "https://trader.34-64-247-231.sslip.io.evil.com"})
+    h3 = str(pg3.get("_raw") or "")
+    check("#3370 접미사 우회 Origin(https://trader….sslip.io.evil.com) POST 403 차단 · 토큰 미소모",
+          st == 200 and st_p3 == 403 and "허용되지 않은 출처입니다" in h3 and _used(id3) is False,
+          f"post={st_p3} used={_used(id3)}")
+
+    st, p4, id4 = _new_invite("출처로컬검증")
+    st_p4, pg4, _ = post_raw(p4, "confirm=1", headers={"User-Agent": ua, "Origin": "http://localhost:%d" % PORT})
+    h4 = str(pg4.get("_raw") or "")
+    check("#3370 로컬 직접 접속 Origin(http://localhost:PORT) POST 200 승인 대기 등록",
+          st == 200 and st_p4 == 200 and "승인 대기" in h4 and "출처로컬검증" in h4,
+          f"post={st_p4} body={h4[:60]}")
+
+    st, p5, id5 = _new_invite("출처리퍼러검증")
+    ref_headers = {k: v for k, v in proxy_headers.items() if k != "Origin"}
+    ref_headers["Referer"] = "https://trader.34-64-247-231.sslip.io/staff-invite/preview"
+    st_p5, pg5, _ = post_raw(p5, "confirm=1", headers=ref_headers)
+    h5 = str(pg5.get("_raw") or "")
+    check("#3370 Origin 없이 Referer(https://trader…/staff-invite/…)만 있는 POST — 같은 출처 200 승인 대기 등록",
+          st == 200 and st_p5 == 200 and "승인 대기" in h5 and "출처리퍼러검증" in h5,
+          f"post={st_p5} body={h5[:60]}")
+
+    st, p6, id6 = _new_invite("출처리퍼러차단")
+    bad_ref_headers = {k: v for k, v in proxy_headers.items() if k != "Origin"}
+    bad_ref_headers["Referer"] = "https://evil.example/staff-invite/preview"
+    st_p6, pg6, _ = post_raw(p6, "confirm=1", headers=bad_ref_headers)
+    h6 = str(pg6.get("_raw") or "")
+    check("#3370 타 도메인 Referer(https://evil.example/…) POST 403 차단 · 토큰 미소모",
+          st == 200 and st_p6 == 403 and "허용되지 않은 출처입니다" in h6 and _used(id6) is False,
+          f"post={st_p6} used={_used(id6)}")
+
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#3370 보안 보존 — remote_guard.py·실전 잠금(allow_real_nxt)·인증 게이트 코드 유지 · 출처 거부 문구 1곳",
+          os.path.exists(os.path.join(HERE, "remote_guard.py")) and "allow_real_nxt" in src
+          and "def _gate(self, method, path):" in src and "def _remote_guard(self, method, path, body=None):" in src
+          and src.count("허용되지 않은 출처입니다.") == 1,
+          "")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -3642,6 +3749,7 @@ def main():
         t22_health_autoreload()
         t23_live_minute_bar_2958()
         t25_strategy_ui_cleanup_3227()
+        t26_post_origin_3370()
     finally:
         dash.terminate()
         mock.terminate()
