@@ -10,7 +10,9 @@
 (`__CHART_ORDER_LINES_CSS__` · `__CHART_ORDER_LINES_JS__`)에 한 번에 끼워 넣는다.
 
   · 10호가창(.ob-row) 클릭 → 메인 차트 해당 가격에 드래그 가능한 초안 가격선 생성
-  · 평소: 1px 얇은 선 + 작은 라벨(매수 10주 · 25,600)
+  · #3731·#3732: 호가를 클릭할 때마다 기존 라인을 덮어쓰지 않고 독립된 라인(고유 id)을 멀티로 추가한다.
+    같은 가격을 다시 클릭하거나 매수·매도를 섞어 여러 번 클릭해도 각각 따로 유지·조작(호버/드래그/정정/[×] 삭제)된다.
+  · 평소: 1px 얇은 선 + 작은 라벨(매수 10주 · 25,600) — 가까운 가격의 라벨은 세로로 비켜 겹침을 피한다.
   · #2800: 주문선 라벨은 차트 왼쪽 끝에 배치한다 — 우측 가격축의 캔버스 라벨
     (`◂ 26,300 (진입전략)` / `(수동)`)·현재가 배지와 같은 줄에 나란히 붙지 않게 위치를 분리하고,
     라벨에 상태 점(● 미체결 / ○ 초안) + 선색 왼쪽 강조 테두리 + 반투명 틴트 배경으로 구분한다.
@@ -87,7 +89,7 @@ _CSS = r"""
 /* #2800: 주문선 라벨은 차트 왼쪽 끝(left)에 붙인다 — 우측 가격축의 캔버스 라벨(◂ 26,300 (진입전략) / (수동))·현재가 배지와
    같은 줄에 나란히 붙어 겹쳐 보이지 않게 위치를 분리. 라벨에는 상태 점(●: 미체결=속 찬 점 · 초안=빈 링)과
    선색을 이은 왼쪽 강조 테두리·반투명 틴트 배경으로 '내 주문선'임을 한눈에 구분한다. */
-.col-tag{position:absolute;left:4px;right:auto;top:-10px;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 7px 0 5px;border-radius:3px;background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%);border:1px solid rgba(212,144,156,.82);border-left-width:3px;color:#e8edf4;font-size:12px;line-height:18px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
+.col-tag{position:absolute;left:4px;right:auto;top:-10px;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 7px 0 5px;border-radius:3px;background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%);border:1px solid rgba(212,144,156,.82);border-left-width:3px;color:#e8edf4;font-size:12px;line-height:18px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums;z-index:2}
 .col-item.sell .col-tag{border-color:rgba(127,182,255,.82);background:linear-gradient(90deg,rgba(127,182,255,.20),rgba(13,17,23,.92) 62%)}
 .col-badge{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:#ffd2d8}
 .col-badge::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;box-sizing:border-box;border:1.5px solid #ff9fb0;background:transparent;flex:0 0 auto}
@@ -101,7 +103,7 @@ _CSS = r"""
 .col-item.mod .col-tag{border-color:rgba(229,192,123,.85);background:linear-gradient(90deg,rgba(229,192,123,.18),rgba(13,17,23,.92) 62%)}
 .col-item.open .col-tag{border-color:#dbe5f2;background:rgba(23,31,42,.98)}
 .col-item.open .col-line{border-top-style:solid}
-.col-bar{display:none;position:absolute;right:4px;top:-42px;align-items:center;gap:5px;height:30px;padding:0 6px;border-radius:5px;background:rgba(15,20,27,.97);border:1px solid rgba(160,180,210,.40);box-shadow:0 4px 14px rgba(0,0,0,.5);color:#dde3eb;font-size:12px;white-space:nowrap;pointer-events:auto}
+.col-bar{display:none;position:absolute;right:4px;top:-42px;align-items:center;gap:5px;height:30px;padding:0 6px;border-radius:5px;background:rgba(15,20,27,.97);border:1px solid rgba(160,180,210,.40);box-shadow:0 4px 14px rgba(0,0,0,.5);color:#dde3eb;font-size:12px;white-space:nowrap;pointer-events:auto;z-index:3}
 .col-item.open .col-bar{display:flex}
 .col-bar.below{top:13px}
 .col-side{display:inline-flex;border:1px solid #33404f;border-radius:3px;overflow:hidden}
@@ -137,22 +139,42 @@ _JS = r"""
    기존 전역(CH·ORD·OB·state·mode·$·esc·n·won·api·toast·ask·confirmReal·ordExecInfo)을 그대로 쓴다. */
 const ChartOrderLines = (function(){
   "use strict";
-  const ID_DRAFT = "draft";
   const PEND_STATUSES = ["접수", "부분체결", "정정"];
   const S = {
     inited: false,
     symbol: "", modeName: "",
-    draft: null,
+    drafts: [], draftSeq: 0,          /* #3731·#3732: 호가 클릭마다 독립 라인을 멀티로 쌓는다 */
     pending: [],
     pmod: {},
     active: "", editing: "", dragging: "",
     drag: null,
     closeTimer: null,
     pendingAt: 0, pendingBusy: false, pendingSeq: 0,
-    pendingDraft: null,
+    pendingDrafts: [],                /* #3731·#3732: 다른 종목 호가 클릭 대기열(멀티) */
   };
 
   function D(id){ return document.getElementById(id); }
+  function nextDraftId(){ S.draftSeq += 1; return "d" + S.draftSeq; }
+  function draftById(id){
+    for (let i = 0; i < S.drafts.length; i++) if (S.drafts[i].id === id) return S.drafts[i];
+    return null;
+  }
+  function addDraft(code, side, price, qty){
+    const d = {id: nextDraftId(), code: String(code || "").toUpperCase(),
+               side: normSide(side), price: Math.max(0, Math.round(Number(price) || 0)),
+               qty: Math.max(0, Math.floor(Number(qty) || 0))};
+    S.drafts.push(d);
+    return d;
+  }
+  function removeDraft(id){
+    const i = S.drafts.findIndex(x => x.id === id);
+    if (i < 0) return false;
+    S.drafts.splice(i, 1);
+    if (S.active === id) S.active = "";
+    if (S.editing === id) S.editing = "";
+    if (S.dragging === id) S.dragging = "";
+    return true;
+  }
   function chCode(){ try { return String((typeof CH !== "undefined" && CH && CH.symbol) || "").toUpperCase(); } catch(e){ return ""; } }
   function curModeName(){
     try { if (typeof state !== "undefined" && state && state.mode) return String(state.mode).toLowerCase(); } catch(e){}
@@ -250,9 +272,11 @@ const ChartOrderLines = (function(){
   /* ---------- 화면 모델 ---------- */
   function items(){
     const out = [];
-    if (S.draft) out.push({id: ID_DRAFT, kind: "draft", side: normSide(S.draft.side),
-                           price: Number(S.draft.price) || 0, qty: Math.max(0, Math.floor(Number(S.draft.qty) || 0)),
-                           code: S.draft.code});
+    S.drafts.forEach(d => {
+      out.push({id: d.id, kind: "draft", side: normSide(d.side),
+                price: Number(d.price) || 0, qty: Math.max(0, Math.floor(Number(d.qty) || 0)),
+                code: d.code});
+    });
     S.pending.forEach(p => {
       const prop = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
       out.push({id: p.odno, kind: "pending", side: normSide(p.side), price: Number(p.price),
@@ -261,7 +285,8 @@ const ChartOrderLines = (function(){
     return out;
   }
   function findItem(id){
-    if (id === ID_DRAFT) return S.draft ? {kind: "draft", price: S.draft.price, qty: S.draft.qty, side: S.draft.side} : null;
+    const d = draftById(id);
+    if (d) return {kind: "draft", price: d.price, qty: d.qty, side: d.side, code: d.code};
     const p = S.pending.find(x => x.odno === id);
     if (!p) return null;
     const prop = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
@@ -348,6 +373,37 @@ const ChartOrderLines = (function(){
     });
   }
 
+  /* #3731·#3732: 여러 라인이 가까운 가격에 생길 때 라벨이 서로 완전히 가려지지 않도록
+     정렬된 순서대로 세로 빈자리(+22/-22px …)를 찾아 비켜 배치한다. 라인 자체 위치(상단)는 그대로 둔다. */
+  function layoutTags(spots, panM){
+    const LH = 20, GAP = 2, STEP = LH + GAP;
+    const yMin = ((panM && panM.y != null) ? panM.y : 0) + 2;
+    const yMax = ((panM && panM.y != null) ? panM.y + panM.h : 1e9) - 2;
+    spots.sort((a, b) => (a.yc - b.yc) || (a.order - b.order));
+    const placed = [];
+    spots.forEach(o => {
+      const tag = o.item.querySelector(".col-tag");
+      if (!tag) return;
+      let off = 0, found = false;
+      for (let k = 0; k < 17; k++){
+        const cand = (k === 0) ? 0 : ((k % 2) ? 1 : -1) * Math.ceil(k / 2) * STEP;
+        const top = o.yc + cand - LH / 2;
+        // k=0(기본 자리)은 겹치지 않으면 경계와 무관하게 그대로 둔다(차트 밖으로 클램프된 단일 라벨은 기존 위치 유지)
+        if (k > 0 && (top < yMin || top + LH > yMax)) continue;
+        if (!placed.some(p => top < p.bottom + GAP && (top + LH) > p.top - GAP)){
+          off = cand; found = true; break;
+        }
+      }
+      if (!found){
+        // 공간이 부족해도 완전히 같은 자리에 겹치지 않게 마지막 후보(가장 아래)로 비켜 둔다
+        const k = 16;
+        off = ((k % 2) ? 1 : -1) * Math.ceil(k / 2) * STEP;
+      }
+      tag.style.top = (off - LH / 2) + "px";
+      placed.push({top: o.yc + off - LH / 2, bottom: o.yc + off + LH / 2});
+    });
+  }
+
   function position(){
     const el = layer(); if (!el) return;
     const bg = boxGeom();
@@ -356,7 +412,8 @@ const ChartOrderLines = (function(){
     el.style.display = "";
     el.style.left = bg.dx + "px"; el.style.top = bg.dy + "px";
     el.style.width = bg.w + "px"; el.style.height = bg.h + "px";
-    items().forEach(it => {
+    const spots = [];
+    items().forEach((it, idx) => {
       const item = itemEl(it.id); if (!item) return;
       const price = (it.kind === "pending") ? it.proposed : it.price;
       let y = priceToY(price);
@@ -371,7 +428,9 @@ const ChartOrderLines = (function(){
       item.classList.toggle("clamp-bot", y > panM.y + panM.h);
       const bar = item.querySelector(".col-bar");
       if (bar) bar.classList.toggle("below", (yc - panM.y) < 54);
+      spots.push({item: item, yc: yc, order: idx});
     });
+    layoutTags(spots, panM);
   }
 
   function rebuild(){
@@ -438,8 +497,12 @@ const ChartOrderLines = (function(){
     if (document.activeElement && document.activeElement.blur){ try { document.activeElement.blur(); } catch(e){} }
     clearCloseTimer(); openItem(id);
     const cv = D("chart"); if (!cv) return;
-    const startPrice = (it.kind === "pending") ? it.price : it.price;
-    S.drag = {id: id, kind: it.kind, startClientY: ev.clientY, startPrice: startPrice, moved: false};
+    const startPrice = it.price;
+    /* #3731: 라벨이 겹침 회피로 세로로 비켜 있을 수 있어, 잡은 지점과 선 사이 간격을 보정해 드래그 시작 시 가격이 튀지 않게 한다 */
+    const cvRect = cv.getBoundingClientRect();
+    const lineY = priceToY(startPrice);
+    const grabOff = (lineY == null || !isFinite(lineY)) ? 0 : (ev.clientY - cvRect.top - lineY);
+    S.drag = {id: id, kind: it.kind, startClientY: ev.clientY, startPrice: startPrice, grabOff: grabOff, moved: false};
     S.dragging = id;
     document.body.classList.add("col-dragging");
     window.addEventListener("pointermove", onDragMove, true);
@@ -452,12 +515,12 @@ const ChartOrderLines = (function(){
     ev.preventDefault(); ev.stopPropagation();
     const cv = D("chart"), g = geom(); if (!cv || !g) return;
     const rect = cv.getBoundingClientRect();
-    const y = Math.max(g.panM.y + 1, Math.min(g.panM.y + g.panM.h - 1, ev.clientY - rect.top));
+    const d = S.drag;
+    const y = Math.max(g.panM.y + 1, Math.min(g.panM.y + g.panM.h - 1, ev.clientY - rect.top - (d.grabOff || 0)));
     const price = snapPrice(yToPrice(y));
     if (!(price > 0)) return;
-    const d = S.drag;
     if (Math.abs(ev.clientY - d.startClientY) > 0) d.moved = true;
-    if (d.kind === "draft" && S.draft) S.draft.price = price;
+    if (d.kind === "draft"){ const df = draftById(d.id); if (df) df.price = price; }
     else if (d.kind === "pending") S.pmod[d.id] = price;
     paint(); position();
   }
@@ -475,6 +538,10 @@ const ChartOrderLines = (function(){
     if (S.active !== d.id) openItem(d.id);
     /* #3517: 미체결 주문선은 마우스를 놓는 순간(pointerup) 확인창 없이 즉시 정정한다.
        드래그 전후 가격이 같으면 호출하지 않는다. pointercancel 이면 제안값만 되돌린다. */
+    if (d.kind === "draft" && ev && ev.type === "pointercancel"){
+      const df = draftById(d.id); if (df) df.price = d.startPrice;
+      paint(); position();
+    }
     if (d.kind === "pending"){
       if (ev && ev.type === "pointercancel"){
         delete S.pmod[d.id]; paint(); position();
@@ -502,9 +569,10 @@ const ChartOrderLines = (function(){
     const id = item.dataset.id, act = btn.dataset.act;
     ev.preventDefault(); ev.stopPropagation();
     if (act === "side"){
-      if (S.draft){ S.draft.side = normSide(btn.dataset.side); paint(); position(); }
-    } else if (act === "pct"){ applyPct(Number(btn.dataset.pct) || 0); }
-    else if (act === "submit"){ submitDraft(); }
+      const d = draftById(id);
+      if (d){ d.side = normSide(btn.dataset.side); paint(); position(); }
+    } else if (act === "pct"){ applyPct(id, Number(btn.dataset.pct) || 0); }
+    else if (act === "submit"){ submitDraft(id); }
     else if (act === "modify"){ submitModify(id); }
     else if (act === "close"){ onCloseClick(id); }
   }
@@ -518,13 +586,14 @@ const ChartOrderLines = (function(){
     if (!t || !t.dataset || t.dataset.f == null) return;
     const id = itemIdOf(t); if (!id) return;
     const raw = String(t.value || "").replace(/[^0-9]/g, "");
+    const d = draftById(id);
     if (t.dataset.f === "price"){
       const v = Math.floor(Number(raw) || 0);
-      if (id === ID_DRAFT && S.draft){ if (v > 0) S.draft.price = v; }
+      if (d){ if (v > 0) d.price = v; }
       else if (S.pending.some(x => x.odno === id)){ if (v > 0) S.pmod[id] = v; }
       paint(); position();
-    } else if (t.dataset.f === "qty" && id === ID_DRAFT && S.draft){
-      S.draft.qty = Math.max(0, Math.floor(Number(raw) || 0));
+    } else if (t.dataset.f === "qty" && d){
+      d.qty = Math.max(0, Math.floor(Number(raw) || 0));
       paint(); position();
     }
   }
@@ -534,18 +603,19 @@ const ChartOrderLines = (function(){
     const id = itemIdOf(t); if (!id) return;
     const raw = String(t.value || "").replace(/[^0-9]/g, "");
     const v = Math.floor(Number(raw) || 0);
+    const d = draftById(id);
     if (t.dataset.f === "price"){
-      if (id === ID_DRAFT && S.draft){
-        S.draft.price = snapPrice(v > 0 ? v : S.draft.price);
-        t.value = String(Math.round(S.draft.price));
+      if (d){
+        d.price = snapPrice(v > 0 ? v : d.price);
+        t.value = String(Math.round(d.price));
       } else if (S.pending.some(x => x.odno === id)){
         const base = (S.pmod[id] != null) ? S.pmod[id] : 0;
         S.pmod[id] = snapPrice(v > 0 ? v : (base > 0 ? base : 1));
         t.value = String(Math.round(S.pmod[id]));
       }
-    } else if (t.dataset.f === "qty" && id === ID_DRAFT && S.draft){
-      S.draft.qty = Math.max(1, v || 1);
-      t.value = String(S.draft.qty);
+    } else if (t.dataset.f === "qty" && d){
+      d.qty = Math.max(1, v || 1);
+      t.value = String(d.qty);
     }
     paint(); position();
   }
@@ -569,8 +639,8 @@ const ChartOrderLines = (function(){
     }
   }
 
-  function applyPct(pct){
-    const d = S.draft; if (!d || !(pct > 0)) return;
+  function applyPct(id, pct){
+    const d = draftById(id); if (!d || !(pct > 0)) return;
     const price = Math.max(1, Math.round(Number(d.price) || 0));
     if (normSide(d.side) === "sell"){
       const held = heldQty(d.code || chCode());
@@ -590,10 +660,8 @@ const ChartOrderLines = (function(){
   }
 
   function onCloseClick(id){
-    if (id === ID_DRAFT){
-      S.draft = null;
-      if (S.active === ID_DRAFT) S.active = "";
-      if (S.editing === ID_DRAFT) S.editing = "";
+    if (draftById(id)){
+      removeDraft(id);
       rebuild();
       return;
     }
@@ -653,8 +721,8 @@ const ChartOrderLines = (function(){
     }
   }
 
-  function submitDraft(){
-    const d = S.draft; if (!d) return;
+  function submitDraft(id){
+    const d = draftById(id); if (!d) return;
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
     if (!(Number(d.qty) > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return; }
@@ -675,9 +743,9 @@ const ChartOrderLines = (function(){
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     toast(instantOrderToast(m, side, nm, qty, price));
-    doSubmit(payload, nm);
+    doSubmit(payload, nm, false, d.id);
   }
-  async function doSubmit(payload, nm, keepLine){
+  async function doSubmit(payload, nm, keepLine, draftId){
     try {
       const r = await api("/api/manual_order", {method: "POST", body: JSON.stringify(payload)});
       const pm = String((payload && payload.mode) || curModeName()).toLowerCase();
@@ -692,11 +760,11 @@ const ChartOrderLines = (function(){
                                 (payload && payload.qty) || 0, (payload && payload.price) || 0, true));
       }
       if (keepLine){
-        /* #3517: 원클릭 가상 연습 주문 — 차트에 라인을 즉시 그대로 남긴다(좌측 수량·가격 표시) */
+        /* #3517·#3731: 원클릭 가상 연습 주문 — 클릭한 그 라인을 차트에 그대로 남긴다(좌측 수량·가격 표시) */
         rebuild();
       } else {
-        S.draft = null;
-        if (S.active === ID_DRAFT){ S.active = ""; S.editing = ""; }
+        /* #3731·#3732: 모의·실전은 접수된 주문이 /api/my_orders 미체결 라인으로 표시되므로 그 임시 초안 라인만 제거한다(다른 라인은 유지) */
+        if (draftId) removeDraft(draftId);
         rebuild();
       }
       try { refresh(); } catch(e){}
@@ -753,23 +821,23 @@ const ChartOrderLines = (function(){
     const cur = chCode();
     if (cur && cur !== code && typeof selectSymbol === "function"){
       // 호가창 종목과 메인 차트 종목이 다르면 차트를 호가창 종목으로 먼저 맞추고 그 종목에 선을 만든다
-      S.pendingDraft = {code: code, side: sideNow, price: px, qty: qty, at: Date.now(), instant: !!instant};
+      S.pendingDrafts.push({code: code, side: sideNow, price: px, qty: qty, at: Date.now(), instant: !!instant});
       try { selectSymbol(code); } catch(e){}
       toast(code + " 차트로 맞추고 주문선을 만듭니다");
       return;
     }
-    if (!S.draft) S.draft = {code: code, side: sideNow, price: px, qty: qty};
-    else { S.draft.price = px; S.draft.code = code; }
+    /* #3731·#3732: 호가 버튼을 클릭할 때마다 기존 라인을 덮어쓰지 않고 새 독립 라인(고유 id)을 멀티로 추가한다 */
+    const d = addDraft(code, sideNow, px, qty);
     if (cur && S.symbol !== cur) S.symbol = cur;
     rebuild();
-    if (instant) oneClickSubmit();
+    if (instant) oneClickSubmit(d.id);
   }
 
   /* #3517·#3532: 원클릭 HTS — 호가 가격을 클릭하면 그 가격에 바로 주문한다.
      가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 전송(차트에 라인 즉시 생성 · 좌측에 수량·가격 표시 · 짧은 토스트).
      서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
-  function oneClickSubmit(){
-    const d = S.draft; if (!d) return;
+  function oneClickSubmit(id){
+    const d = draftById(id); if (!d) return;
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)) return;
     let qty = Math.floor(Number(d.qty) || 0);
@@ -788,7 +856,7 @@ const ChartOrderLines = (function(){
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     toast(instantOrderToast(m, side, nm, qty, price));
-    doSubmit(payload, nm, m === "dry");       // 가상 연습은 차트에 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
+    doSubmit(payload, nm, m === "dry", d.id);  // 가상 연습은 클릭한 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
   }
 
   /* ---------- drawChart 훅: 기하 동기화 ---------- */
@@ -805,18 +873,23 @@ const ChartOrderLines = (function(){
     const sym = chCode();
     if (sym && sym !== S.symbol){
       S.symbol = sym;
-      if (S.draft && String(S.draft.code || "").toUpperCase() !== sym) S.draft = null;
+      /* #3731·#3732: 다른 종목으로 전환하면 이전 종목의 멀티 초안 라인을 정리해 섞이지 않게 한다(기존 단일 초안 규칙과 동일) */
+      S.drafts = S.drafts.filter(d => String(d.code || "").toUpperCase() === sym);
       S.pmod = {}; S.pending = []; S.active = ""; S.editing = ""; S.dragging = ""; S.drag = null;
       rebuild();
       S.pendingAt = 0;
       loadPending(true);
     }
-    if (S.pendingDraft && S.pendingDraft.code === sym && (Date.now() - S.pendingDraft.at) < 15000){
-      const pd = S.pendingDraft; S.pendingDraft = null;
-      if (!S.draft) S.draft = {code: sym, side: pd.side, price: pd.price, qty: pd.qty};
-      else { S.draft.code = sym; S.draft.side = pd.side; S.draft.price = pd.price; S.draft.qty = pd.qty; }
-      rebuild();
-      if (pd.instant) oneClickSubmit();     // #3517: 다른 종목이었어도 차트 전환 직후 호가 클릭 주문을 보낸다
+    if (S.pendingDrafts.length){
+      const now = Date.now();
+      S.pendingDrafts = S.pendingDrafts.filter(pd => (now - pd.at) < 15000);
+      const ready = S.pendingDrafts.filter(pd => pd.code === sym);
+      if (ready.length){
+        S.pendingDrafts = S.pendingDrafts.filter(pd => pd.code !== sym);
+        const made = ready.map(pd => ({d: addDraft(sym, pd.side, pd.price, pd.qty), instant: !!pd.instant}));
+        rebuild();
+        made.forEach(m => { if (m.instant) oneClickSubmit(m.d.id); });  // #3517: 다른 종목이었어도 차트 전환 직후 호가 클릭 주문을 보낸다
+      }
     }
     const md = curModeName();
     if (md !== S.modeName){ S.modeName = md; S.pendingAt = 0; }
@@ -860,7 +933,9 @@ const ChartOrderLines = (function(){
     yToPrice: yToPrice,
     state: function(){ return S; },
     pending: function(){ return S.pending.slice(); },
-    draft: function(){ return S.draft ? Object.assign({}, S.draft) : null; },
+    draft: function(){ const d = S.drafts.length ? S.drafts[S.drafts.length - 1] : null;
+                       return d ? {code: d.code, side: d.side, price: d.price, qty: d.qty} : null; },
+    drafts: function(){ return S.drafts.map(d => ({id: d.id, code: d.code, side: d.side, price: d.price, qty: d.qty})); },
     _loadPending: loadPending,
     _position: position,
   };
