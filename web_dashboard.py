@@ -8770,7 +8770,7 @@ input::placeholder{color:#4f596a}
 .mord-row{display:grid;grid-template-columns:62px 46px 34px minmax(0,1fr) 62px 72px 58px 66px;gap:3px;align-items:center;padding:2px 5px;border-bottom:1px solid #141a21;font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mord-row>span{overflow:hidden;text-overflow:ellipsis}
 .mord-row.head{color:#7f8da8;background:#0b0f15;font-size:10px}
-.mord-tag{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;line-height:14px}
+.mord-tag{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;line-height:14px;white-space:nowrap}
 .mord-tag.manual{background:#1d2c3d;color:#8fc1ff;border:1px solid #2f4f73}
 .mord-tag.bot{background:#2a2440;color:#c4b1ff;border:1px solid #4b3f78}
 /* #3537: 내 주문(주문 이력) 계좌 구분 배지 — 가상(초록)/모의(파랑)/실전(빨강) + 계좌 끝 4자리 */
@@ -8778,8 +8778,19 @@ input::placeholder{color:#4f596a}
 .mord-tag.cmode.dry{background:#143226;color:#8ff0cc;border-color:#2c6b52}
 .mord-tag.cmode.live{background:#1a2c44;color:#a9cdff;border-color:#345a88}
 .mord-tag.cmode.real{background:#3a1c22;color:#ffb3bd;border-color:#75343f}
-/* 출처 칸은 수동/자동매매 + 계좌 배지를 줄바꿈해 보여 준다(칸이 좁아 잘리지 않게) */
-#myOrdTable td.mord-src{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5}
+/* #3588: 출처 칸은 '수동 실전 4084'처럼 한 줄로 — 배지가 3줄로 쌓이지 않게 줄바꿈 금지 */
+#myOrdTable td.mord-src{white-space:nowrap;overflow:visible;text-overflow:clip;line-height:1.2}
+#myOrdTable td.mord-src .mord-src-line{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;vertical-align:middle}
+#myOrdTable td.mord-src .mord-tag.cmode{margin-left:0}
+/* #3588: 내 주문 표는 8칸이라 한 줄 출처 배지를 넣고도 1440px에서 모든 칸이 잘리지 않게 글자·여백을 조밀하게 맞춘다 */
+#myOrdTable{table-layout:auto}
+#myOrdTable td,#myOrdTable th{padding:3px 0}
+#myOrdTable td{font-size:10px}
+#myOrdTable thead th{font-size:10px}
+#myOrdTable .mord-tag{font-size:8px;padding:0 2px}
+#myOrdTable .mord-st{font-size:10px;padding:0 2px}
+@media (min-width:1500px){#myOrdTable td,#myOrdTable th{padding:3px 1px}#myOrdTable td{font-size:11px}#myOrdTable .mord-st{font-size:10.5px}}
+@media (min-width:1900px){#myOrdTable td,#myOrdTable th{padding:3px 4px}#myOrdTable td{font-size:13px}#myOrdTable thead th{font-size:12px}#myOrdTable .mord-tag{font-size:11px;padding:0 4px}#myOrdTable .mord-st{font-size:12px;padding:0 4px}}
 .mord-st{padding:0 4px;border-radius:3px;line-height:14px;display:inline-block}
 .mord-st.recv{background:#1b222c;color:#a9b7c8}
 .mord-st.partial{background:#2a2412;color:#e0b050}
@@ -8998,7 +9009,7 @@ tr.blocked td{color:#c8b0b8}
 /* #3968~#3971 수동 주문 실행 구분 배지 */
 .ord-exec{display:flex;flex-direction:column;gap:1px;padding:5px 8px;margin:0 0 5px;border-radius:5px;border:1px solid var(--line2);background:#141a21;line-height:1.3}
 .ord-exec .oe-mode{font-size:14px;font-weight:700;letter-spacing:.1px}
-.ord-exec .oe-acct{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ord-exec .oe-acct{font-size:12px;color:var(--muted);white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.25}
 .ord-exec.mode-dry{border-color:#2f6b57;background:#12241d}
 .ord-exec.mode-dry .oe-mode{color:#7fe0b6}
 .ord-exec.mode-live{border-color:#2f5590;background:#111f33}
@@ -13616,7 +13627,7 @@ function updateModeBadge(){
   }
   if (mode === "real"){
     const h = $("ctrlHint");
-    if (h) h.textContent = "실전 계좌 모드 — 실제 자금이 주문됩니다. 주문·시작 전에 확인 팝업이 한 번 뜹니다.";
+    if (h) h.textContent = "실전 계좌 모드 — 실제 자금이 주문됩니다. 주문은 확인창 없이 즉시 전송됩니다.";
   }
 }
 function setMode(next){
@@ -15888,17 +15899,19 @@ function ordExecInfo(){
   const acctNo = act ? String(act.account || "") : "";
   const hasAcct = !!act;
   const keyOk = !!(hasAcct && (act.has_key || (m === "dry")));
-  let modeTxt, cls, blockMsg = "";
+  let modeTxt, cls, blockMsg = "", blockTag = "";
   if (m === "dry"){ modeTxt = "가상 연습 (실제 돈 아님)"; cls = "mode-dry"; }
   else if (m === "live"){
     modeTxt = "모의 매매"; cls = "mode-live";
-    if (!hasAcct || !act.has_key) blockMsg = "모의 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 모의투자 계좌를 먼저 저장·선택해 주세요.";
+    if (!hasAcct){ blockMsg = "모의 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 모의투자 계좌를 먼저 저장·선택해 주세요."; blockTag = "계좌 미지정"; }
+    else if (!act.has_key){ blockMsg = "모의 매매 계좌에 API 키가 등록되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 키를 먼저 입력해 주세요."; blockTag = "API 키 미등록"; }
   } else {
     modeTxt = "실전 매매 (실제 돈)"; cls = "mode-real";
-    if (!hasAcct || !act.has_key) blockMsg = "실전 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 실전 계좌를 먼저 저장·선택해 주세요.";
+    if (!hasAcct){ blockMsg = "실전 매매 계좌가 지정되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 실전 계좌를 먼저 저장·선택해 주세요."; blockTag = "계좌 미지정"; }
+    else if (!act.has_key){ blockMsg = "실전 매매 계좌에 API 키가 등록되어 있지 않아 주문을 보낼 수 없습니다 — 설정 > 증권사 API 관리에서 키를 먼저 입력해 주세요."; blockTag = "API 키 미등록"; }
   }
   const acctTxt = hasAcct ? `${acctLabel || "계좌"}${acctNo ? " · " + acctNo : ""}` : (m === "dry" ? "가상 원장 (계좌 불필요)" : "지정된 계좌 없음");
-  return {m, modeTxt, cls, acctTxt, blockMsg, hasAcct, keyOk};
+  return {m, modeTxt, cls, acctTxt, blockMsg, blockTag, hasAcct, keyOk};
 }
 function ordExecModeHtml(txt){
   // #6761: '가상 연습 (실제 돈 아님)' 같은 괄호 설명이 단어 중간에서 줄바꿈되지 않게 괄호 부분을 통째로 묶는다
@@ -15912,7 +15925,7 @@ function paintOrdExec(){
   const info = ordExecInfo();
   el.className = "ord-exec " + (info.blockMsg ? "unknown" : info.cls);
   const em = $("ordExecMode"), ea = $("ordExecAcct");
-  if (em) em.innerHTML = ordExecModeHtml(info.modeTxt + (info.blockMsg ? " — 계좌 미지정" : ""));
+  if (em) em.innerHTML = ordExecModeHtml(info.modeTxt + (info.blockTag ? " — " + info.blockTag : ""));
   if (ea) ea.textContent = "대상 계좌: " + info.acctTxt;
   el.title = info.blockMsg || (info.modeTxt + " · 대상 계좌: " + info.acctTxt);
 }
@@ -19458,7 +19471,7 @@ function renderMyOrders(data){
   wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody>` +
     rows.map(o => {
       const ts = String(o.ts || "").replace("T", " ").slice(11, 19) || String(o.trade_date || "").slice(4, 8);
-      const src = (o.source === "manual" ? `<span class="mord-tag manual">수동</span>` : `<span class="mord-tag bot">자동매매</span>`) + mordAcctTag(o);
+      const src = `<span class="mord-src-line">` + (o.source === "manual" ? `<span class="mord-tag manual">수동</span>` : `<span class="mord-tag bot" title="자동매매 주문">자동</span>`) + mordAcctTag(o) + `</span>`;
       const side = o.side === "buy" ? `<span style="color:#d4909c">매수</span>` : `<span style="color:#9db2c8">매도</span>`;
       const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
       const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
