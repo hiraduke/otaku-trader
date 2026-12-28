@@ -9866,6 +9866,9 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .rail button{border:1px solid var(--line2);border-radius:5px;background:transparent;transition:background .12s,color .12s,border-color .12s}
 .rail>button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
 .rail button.on,.rail button.on:hover{background:#33465e;border-color:#43566d;color:#fff}
+/* #3223: 왼쪽 레일 '전략' 메뉴 라벨을 매수전략 · 매도전략 두 줄로 표시(좁은 세로 레일 폭 안에 들어오게) */
+.rail button .rail-2line{font-size:12px;line-height:1.2;white-space:normal;word-break:keep-all;text-align:center;max-width:48px;letter-spacing:-.1px}
+@media (max-width:1100px){.rail button .rail-2line{max-width:none;white-space:nowrap;letter-spacing:.2px}}
 /* #8452: 버전 정보 드로어 — 좌측 밖에서 우측으로 슬라이딩해 좌측 세로 메뉴 바로 옆에 붙는다(레일을 가리지 않는다). 닫으면 우→좌로 되돌아간다 */
 .ver-backdrop{position:fixed;top:0;right:0;bottom:0;left:var(--ver-x,0px);background:rgba(4,7,12,.58);opacity:0;pointer-events:none;transition:opacity .2s ease;z-index:58}
 .ver-backdrop.on{opacity:1;pointer-events:auto}
@@ -10964,44 +10967,43 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-ez-title{padding:7px 10px 2px;font-size:14px;font-weight:700;color:#e8eef5;flex:0 0 auto}
 .ce-ez-sub{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 5px 10px;font-size:12px;color:#b9c6d6;border-bottom:1px solid var(--line);flex:0 0 auto}
 .ce-fold-btn{width:20px;height:20px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:#c3cad4;font-size:12px;line-height:1;cursor:pointer;padding:0}
-.ce-ez-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px 6px 10px;display:flex;flex-direction:column;gap:8px}
-.ce-tabcard{border:1px solid #2b3644;border-radius:6px;background:#10161d;padding:0 0 4px}
-.ce-tabc-h{display:flex;align-items:center;justify-content:space-between;gap:4px 6px;padding:6px 8px 5px;border-bottom:1px solid #1e2833;flex-wrap:wrap}
-.ce-tabc-h b{font-size:12.5px;color:#e8eef5;font-weight:700}
+.ce-ez-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px 6px 10px;display:flex;flex-direction:column;gap:6px}
+.ce-tabcard{border:1px solid #2b3644;border-radius:6px;background:#10161d;padding:0 0 5px}
+.ce-tabc-h{display:flex;align-items:center;justify-content:space-between;gap:3px 6px;padding:6px 8px 4px;border-bottom:1px solid #1e2833;flex-wrap:wrap}
+.ce-tabc-h b{font-size:13px;color:#e8eef5;font-weight:700}
 .ce-tabc-h span{font-size:12px;color:#7f8b99;white-space:nowrap}
 /* #1748 ①②: 조건 설정 좌측 레일 — 그룹 카드 이름 변경·삭제, 조건 줄 이름 변경·삭제 버튼 상시 노출 */
 .ce-tabc-h .ce-gacts{display:inline-flex;gap:3px;flex:0 0 auto;margin-left:auto}
-.ce-gbtn,.ce-cbtn{font-size:10.5px;line-height:1.5;padding:1px 6px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:#c3ceda;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+.ce-gbtn,.ce-cbtn{font-size:10.5px;line-height:1.45;padding:1px 5px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:#c3ceda;cursor:pointer;white-space:nowrap;flex:0 0 auto}
 .ce-gbtn:hover,.ce-cbtn:hover{border-color:#4b6a8f;color:#fff}
 .ce-gbtn.del,.ce-cbtn.del{color:#e7a4ab;border-color:#4e2a31}
 .ce-conditem{display:flex;align-items:flex-start;gap:3px;min-width:0}
 .ce-conditem .ce-condrow{flex:1 1 auto;min-width:0}
 .ce-condacts{display:inline-flex;gap:3px;flex:0 0 auto;padding-top:2px}
 .ce-cat-btn{white-space:normal;overflow-wrap:anywhere}
-.ce-tabc-rows{display:flex;flex-direction:column;gap:2px;padding:4px 4px 0}
-.ce-condrow{display:flex;align-items:flex-start;gap:5px;width:100%;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:#dbe3ec;padding:4px 5px;cursor:pointer;font:inherit}
+.ce-tabc-rows{display:flex;flex-direction:column;gap:1px;padding:3px 4px 0}
+.ce-condrow{display:flex;align-items:flex-start;gap:5px;width:100%;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:#dbe3ec;padding:3px 5px;cursor:pointer;font:inherit}
 .ce-condrow:hover{background:#161f29}
 .ce-tabc-empty{font-size:11px;color:var(--muted);padding:3px 5px;line-height:1.5}
-/* #2464: 4슬롯 카드의 매도 조건식 미러(읽기 전용) — 조건식 탭 매도 칸이 '조건 없음'으로 보이지 않게 */
-/* #2464·#2529·#2564: 4슬롯 매도 미러 — 왼쪽 조건 목록 1~2줄 간결화 + 50% 분할 익절 전용 안내 */
+/* #2464·#3227: 4슬롯 카드의 매도(익절·손절·청산) 미러 — 목록에는 이름만 깔끔히(설명·배지는 마우스 오버 title 로만) */
 .ce-mirroritem{display:flex;flex-direction:column;gap:1px;min-width:0}
-.ce-mirrorrow{flex:1 1 auto;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;padding:3px 5px;border:1px dashed #3a4a5c;border-radius:4px;background:#121a22;color:#dbe3ec}
-.ce-mirror-note{flex:0 0 auto;font-size:10px;line-height:1.6;color:#8d9aab;border:1px solid #33455a;border-radius:3px;padding:0 4px;white-space:nowrap}
-.ce-mirror-warn{font-size:10px;line-height:1.45;color:#e6b090;padding:0 4px 2px;word-break:keep-all}
+.ce-mirrorrow{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:5px;padding:3px 5px;border:1px solid transparent;border-radius:4px;color:#dbe3ec;font-size:12.5px;line-height:1.4}
+.ce-mirrorrow:hover{background:#161f29}
 .ce-mirrorrow .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 5px}
 .ce-mirrorrow .sc-formula .sf-off,.ce-mirrorrow .sc-formula .sf-preset{font-size:12px}
 .ce-condrow.sel{border-color:#e0b13a!important;background:#1b1c17;box-shadow:0 0 0 1px rgba(224,177,58,.35) inset}
-.ce-condrow.off .ce-cname{color:#9aa6b2}
-.ce-cbadge{flex:0 0 auto;display:inline-block;border-radius:3px;padding:0 5px;font-size:12px;line-height:1.6;font-weight:700;white-space:nowrap;margin-top:1px}
+.ce-condrow.off .ce-cname,.ce-mirrorrow.off .ce-cname{color:#9aa6b2}
+.ce-cbadge{flex:0 0 auto;display:inline-block;border-radius:3px;padding:0 5px;font-size:12px;line-height:1.5;font-weight:700;white-space:nowrap;margin-top:1px}
 .ce-cbadge.buy{background:#5a1f25;color:#ffd7dc;border:1px solid #8a3f49}
 .ce-cbadge.sell{background:#17304f;color:#cfe2fb;border:1px solid #2f5590}
-.ce-cname{flex:1 1 auto;min-width:0;font-size:12px;line-height:1.45;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+.ce-cname{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 /* #2370·#2375: 조건 목록 왼쪽 레일에서도 전략 이름 아래에 수식을 바로 표시 */
 .ce-ctext{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
 .ce-condrow .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 5px}
 .ce-condrow .sc-formula .sf-off,.ce-condrow .sc-formula .sf-preset{font-size:12px}
-.ce-addcond{display:block;width:calc(100% - 8px);margin:4px 4px 2px;border:1px solid #33404f;border-radius:4px;background:#121821;color:#c3ceda;font-size:12px;line-height:1.7;cursor:pointer;text-align:center;white-space:nowrap}
+.ce-addcond{display:block;width:calc(100% - 8px);margin:4px 4px 2px;border:1px solid #33404f;border-radius:4px;background:#121821;color:#c3ceda;font-size:12px;line-height:1.55;padding:2px 0;cursor:pointer;text-align:center;white-space:nowrap}
 .ce-addcond:hover{border-color:#4b6a8f;color:#fff}
+.ce-addcond.ce-addgrp{margin:4px 0 6px;border-style:dashed;background:transparent;color:#cbd5e1}
 .ce-list-col.folded .ce-ez-title,.ce-list-col.folded .ce-ez-list{display:none}
 .ce-list-col.folded .ce-ez-sub{border-bottom:0;padding:6px 2px;justify-content:center}
 .ce-list-col.folded .ce-ez-sub>span{display:none}
@@ -11099,7 +11101,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   <!-- v2.0.4 (9번): 좌측 사이드바 상단 로고 제거 → 상단 바 맨 왼쪽 헤더 슬롯(#hdrSlot)으로 이동 -->
   <!-- #4112: 각 메뉴 앞에 심플한 단색 선 아이콘(inline SVG 16px, stroke currentColor) -->
   <button data-page="main" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg><span>메인</span></button>
-  <button data-page="strategy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>전략</span></button>
+  <button data-page="strategy" title="매수전략 · 매도전략 — 전략편집"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="rail-2line">매수전략 · 매도전략</span></button>
   <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/></svg><span>설정</span></button>
   <!-- #4072: 버전 정보/업데이트 내역 메뉴를 로고 클릭에서 떼어 내 좌측 세로 메뉴 하단으로 · #4056: 프로그램 다시 켜기/끄기도 여기 하단 구분 영역 -->
   <div class="rail-bottom" id="railBottom" role="group" aria-label="버전 정보 · 프로그램 다시 켜기/끄기">
@@ -11503,8 +11505,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 <div class="page" id="page-strategy" hidden>
   <div class="strat-topbar" id="stratTopbar">
     <div class="subtabs pgsubtabs" data-page="strategy" id="strategySubtabs">
-      <button data-sub="ez" class="on" title="EZTP 전략 편집 — 인라인 조건식·미리보기·주문 설정 (팝업 없음)">EZTP 전략 편집</button>
-      <button data-sub="rule" title="기존 조건식 빌더 · 타점 차트 · 만족 종목 검사 · 미리보기 차트">조건식 빌더 · 타점 차트</button>
+      <button data-sub="ez" class="on" title="전략편집 — 인라인 조건식·미리보기·주문 설정 (팝업 없음)">전략편집</button>
       <button data-sub="strat" title="자금·호가·재매수·멀티 설정">자금·호가·재매수·멀티 설정</button>
     </div>
     <span class="grow"></span>
@@ -11515,7 +11516,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
     <span class="strat-pick-info sub" id="stratPickInfo"></span>
     <span class="grow"></span>
     <span class="strat-crud" id="stratCrud">
-      <button class="btn primary xs" id="btnStratEdit" title="EZTP 전략 편집 화면으로 이동 — 전략 탭 안 인라인(팝업/모달 없음)">EZTP 편집</button>
+      <button class="btn primary xs" id="btnStratEdit" title="전략편집 화면으로 이동 — 전략 탭 안 인라인(팝업/모달 없음)">전략편집</button>
       <button class="btn ghost xs" id="btnStratNew" title="새 전략과 조건식 만들기">+ 새 전략</button>
       <button class="btn ghost xs" id="btnStratCopy" title="선택한 전략과 조건식 복사">복사</button>
       <button class="btn ghost xs" id="btnStratRename" title="선택한 전략 이름 바꾸기">이름</button>
@@ -11523,11 +11524,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
     </span>
   </div>
   <!-- #5312·#5317: 전략 편집을 팝업/모달에서 꺼내 전략 탭 안 인라인 워크스페이스로 옮겼다 -->
-<section class="panel strat-edit-inline" id="stratEditMask" data-inline="1" aria-label="EZTP 전략 편집">
+<section class="panel strat-edit-inline" id="stratEditMask" data-inline="1" aria-label="전략편집">
   <div class="se-inline-wrap" aria-labelledby="seTitle">
     <!-- #6848 상단 3층 중복 줄 압축 — 제목·설명 줄과 [미리보기 차트·만족 종목 검사]·[자금·호가·재매수·멀티 설정] 중복 버튼을 없애고 탭 한 줄만 남긴다(위 #stratTopbar 소탭과 2층 구조) -->
     <div class="panel-head se-head">
-      <h2 id="seTitle" class="se-h-compact">EZTP 전략 편집</h2>
+      <h2 id="seTitle" class="se-h-compact">전략편집</h2>
       <div class="se-tabs" id="seTabs" role="tablist" aria-label="전략 편집 탭">
         <button type="button" class="se-tab on" data-setab="basic" role="tab" title="전략별 이름·사용 여부·기본 파라미터 (1단계)">기본 설정</button>
         <button type="button" class="se-tab" data-setab="cond" role="tab" title="3단 조건식 편집기 — 왼쪽 조건 목록 · 가운데 지표 목록 · 오른쪽 세부 설정과 읽는 문장">조건식</button>
@@ -12344,7 +12345,7 @@ __FOUR_SLOT_UI_BODY__
             <input type="text" id="newGroupLabel" placeholder="새 그룹 이름 (예: 중장기)" maxlength="12">
             <button class="btn xs" id="btnStructAddGroup">+ 그룹 추가</button>
           </div>
-          <div class="struct-note">그룹을 지우면 그 안의 전략도 함께 지워집니다. 그룹·전략은 0개까지 삭제할 수 있고, 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</div>
+          <div class="struct-note">그룹을 지우면 그 안의 전략은 남은 첫 그룹으로 옮겨집니다(전략 데이터는 삭제하지 않습니다). 빈 그룹은 0개까지 삭제할 수 있고, 그룹·전략이 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</div>
         </div>
         <div class="struct-col struct-strats">
           <div class="struct-h">전략 <span class="sub">행을 끌어 순서 이동 · 그룹과 구분은 펼친 버튼으로 바로 선택</span></div>
@@ -13633,7 +13634,7 @@ async function api(path, opt){
 let currentSub = "";
 function screenLabel(){
   try{
-    if (page === "strategy") return "전략 · " + ({ez: "EZTP 전략 편집", rule: "조건식 빌더", strat: "자금·호가 설정"}[currentSub] || "EZTP 전략 편집");
+    if (page === "strategy") return "매수전략 · 매도전략 · " + ({ez: "전략편집", rule: "조건식 빌더", strat: "자금·호가 설정"}[currentSub] || "전략편집");
     if (page === "settings") return "설정 · " + ({keys:"증권사 API 관리", collect:"자료받기", money:"계좌 설정", security:"접속관리"}[currentSub] || currentSub || "");
     if (page === "perf") return "성과";
     return "메인";
@@ -14333,7 +14334,7 @@ function addStrategy(side, gid){
      </div>`, "primary");
 }
 function editStrategy(sid){
-  // #2542: 메인 왼쪽 카드의 [수정] → 전략 탭(조건식 빌더)으로 이동하고 그 전략을 드롭다운에서 선택
+  // #3224: 메인 왼쪽 카드의 [수정] → 전략 탭의 전략편집(ez) 화면으로 바로 이동해 그 전략을 연다
   const st = ((state && state.strategies) || []).find(x => x.id === sid);
   if (!st){ structOpen(sid); return; }
   RULE.strategyId = sid;
@@ -14342,8 +14343,8 @@ function editStrategy(sid){
   try { localStorage.setItem("kisDashStratGroup", stratGroup); } catch(e){}
   stratFocusId = sid;
   showPage("strategy");
-  showPageSub("strategy", "rule");
-  applyStrategyPick(sid, {backtest: true});
+  showPageSub("strategy", "ez");
+  try { openStratEdit(sid); } catch(e){}
 }
 function duplicateStrategy(sid){
   const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
@@ -14518,14 +14519,18 @@ function renderStructureEditor(){
   gHost.querySelectorAll("[data-gdel]").forEach(btn => {
     btn.onclick = () => {
       const gid = btn.dataset.gdel;
-      /* #1710·#1716: 그룹도 0개까지 삭제 허용 — 0개면 '조건 없음' · 자동매매 미실행 */
+      /* #1710·#1716: 그룹 0개까지 삭제 허용 · #3227: 안의 전략은 지우지 않고 남은 첫 그룹으로 이동 */
       const n = structCounts(gid).n;
-      const lastGrp = d.groups.length <= 1;
-      ask("그룹 삭제", `<b>${esc(groupLabel(gid))}</b> 그룹과 그 안의 전략 <b>${n}개</b>를 함께 지웁니다.` +
+      const rest = d.groups.filter(x => x.id !== gid);
+      const dest = rest[0] || null;
+      const lastGrp = rest.length === 0;
+      if (lastGrp && n > 0){ toast("마지막 그룹은 전략이 있어 삭제할 수 없습니다 — 전략을 먼저 삭제해 주세요.", true); return; }
+      ask("그룹 삭제", `<b>${esc(groupLabel(gid))}</b> 그룹 탭을 삭제합니다.` +
+          (n && dest ? `<br><span style="color:#b9c6d6;font-size:12px">이 그룹의 전략 ${n}개는 '${esc(dest.label)}' 그룹으로 이동합니다.</span>` : "") +
           (lastGrp ? `<br><span style="color:#d4909c;font-size:12px">마지막 그룹입니다 — 그룹이 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</span>` : "") +
           `<br><span style="color:#8b929b;font-size:12px">[저장]을 눌러야 반영됩니다.</span>`, "삭제", () => {
-        d.groups = d.groups.filter(x => x.id !== gid);
-        d.list = d.list.filter(st => stratGroupOf(st) !== gid);
+        d.groups = rest;
+        if (dest) d.list.forEach(st => { if (stratGroupOf(st) === gid) st.group = dest.id; });
         if (stratGroup === gid || !d.groups.some(x => x.id === stratGroup)) stratGroup = (d.groups[0] || {}).id || "";
         renderStructureEditor();
       }, "", "danger");
@@ -24990,8 +24995,6 @@ async function seSave(){
     showPageSub("strategy", "ez");
     openStratEdit(sid);
   };
-  if ($("seGoRuleLegacy")) $("seGoRuleLegacy").onclick = () => showPageSub("strategy", "rule");
-  if ($("seGoStratLegacy")) $("seGoStratLegacy").onclick = () => showPageSub("strategy", "strat");
 })();
 
 /* ================= 전략 편집 2단계 (EZTP 스타일) — 3단 조건식 편집기 · 조건 활성 즉시 저장 · 탭 매수/매도 전체 활성 확인창 · 버전 이력 ================= */
@@ -26745,8 +26748,7 @@ function ceRenderEzCondList(){
   const all = (SE.list || []);
   const row = (st) => {
     const side = stratSideOf(st), on = st.enabled !== false, sel = st.id === SE.sel;
-    /* #2527·#2529 3번: 왼쪽 조건 목록 1~2줄 간결화 — [매수] 이름 [초안] [수정] [삭제]
-       긴 수식 전문과 '수치 근거 없음·임시값' 배지는 왼쪽에서 빼고, 마우스 오버 툴팁·오른쪽 편집/미리보기에서만 보여 준다. */
+    /* #3227·#3257·#3261: 왼쪽 조건 목록은 배지+이름만 — 수식·초안·임시값 설명은 마우스 오버(title)에만 보여 준다 */
     let tip = st.name || st.id;
     try {
       const info = stratCondInfo(st, side);
@@ -26761,29 +26763,26 @@ function ceRenderEzCondList(){
       `<button type="button" class="ce-condrow ${side}${sel ? " sel" : ""}${on ? "" : " off"}" data-ezcond="${esc(st.id)}" title="${esc(tip)}">` +
         `<span class="ce-cbadge ${side}">${side === "buy" ? "매수" : "매도"}</span>` +
         `<span class="ce-cname">${esc(st.name || st.id)}</span>` +
-        (st && st.draft === true ? `<span class="ce-cdraft" title="초안·모의 전용 — 대표님 확인 전 기본 꺼짐 · 실제 주문 전 검토·수정 필요">초안</span>` : "") +
       `</button>` +
       `<span class="ce-condacts">` +
         `<button type="button" class="ce-cbtn" data-ezcondren="${esc(st.id)}" title="이 조건 이름 변경">수정</button>` +
         `<button type="button" class="ce-cbtn del" data-ezconddel="${esc(st.id)}" title="이 조건 삭제">삭제</button>` +
       `</span></div>`;
   };
-  /* #2464: 4슬롯 카드(rule_slots)의 매도(익절·손절·청산) 미러 — 조건식 탭 매도 칸에 읽기 전용으로 보여 준다.
-     실제 편집·평가는 [4슬롯] 탭 몫이며, 여기서는 매도 조건이 0개로 보이는 오해를 막는다. */
-  /* #2564 3번: 평면 조건식 미러의 익절1 OR 익절2 혼선 해소 — 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도 안내를 함께 표기 */
+  /* #2464·#3227: 4슬롯 카드(rule_slots)의 매도(익절·손절·청산) 미러 — 조건식 탭 매도 칸에는 이름만 깔끔히.
+     분할 익절 안내·편집 위치 설명은 주황 문구·배지 없이 마우스 오버(title)로만 보여 준다(#3257·#3261). */
   const mirrorRow = (st) => {
-    let tip = "4슬롯 카드의 매도(익절·손절·청산) 조건식 미러입니다 — 실제 편집·평가는 [4슬롯] 탭에서 합니다";
+    let tip = (st.name || st.id) + " 자동 매도 — 4슬롯 매도(익절·손절·청산) 조건. 실제 편집은 [4슬롯] 탭에서 합니다";
     try {
       const info = stratCondInfo(st, "sell");
-      if (info.state === "ok") tip = "[4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 수식 " + info.expr + " — " + info.sentences.join(" · ") + " — 실제 편집·평가는 [4슬롯] 탭에서 합니다";
+      if (info.state === "ok") tip = (st.name || st.id) + " 자동 매도 — 수식 " + info.expr + " — " + info.sentences.join(" · ") +
+        " — [4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 실제 편집은 [4슬롯] 탭에서 합니다";
     } catch(e){}
     return `<div class="ce-mirroritem" data-ezmirror="${esc(st.id)}">` +
-      `<div class="ce-mirrorrow" title="${esc(tip)}">` +
+      `<div class="ce-mirrorrow${st.enabled === false ? " off" : ""}" title="${esc(tip)}">` +
         `<span class="ce-cbadge sell">매도</span>` +
-        `<span class="ce-cname">${esc(st.name || st.id)} · 4슬롯 매도</span>` +
-        `<span class="ce-mirror-note">4슬롯 탭에서 편집</span>` +
-      `</div>` +
-      `<div class="ce-mirror-warn" title="평면 조건식 미러는 익절1·익절2를 OR로 이어 단독 실행하면 1차(+3~4%)에서 전량 매도됩니다 — 분할 익절은 [4슬롯] 탭의 50% 익절 전용">[4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도]</div></div>`;
+        `<span class="ce-cname">${esc(st.name || st.id)} · 자동 매도</span>` +
+      `</div></div>`;
   };
   let html = "";
   groups.forEach(g => {
@@ -26792,20 +26791,22 @@ function ceRenderEzCondList(){
     const slotSells = buys.filter(st => fourSlotSellMirrorCount(st) > 0);
     const sellTotal = sells.length + slotSells.length;
     const sellRows = sells.map(row).join("") + slotSells.map(mirrorRow).join("");
-    /* #1748 ①: 전략 그룹 카드에 이름 변경·삭제 버튼 상시 노출 */
+    /* #1748 ①: 전략 그룹 카드에 이름 변경·삭제 버튼 상시 노출 · #3227: 빈 상태 '조건 없음' 안내문구 제거(이름만 깔끔히) */
     html += `<div class="ce-tabcard" data-ezcard="${esc(g.id)}">` +
-      `<div class="ce-tabc-h"><b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sellTotal}${slotSells.length ? " (4슬롯 " + slotSells.length + ")" : ""}</span>` +
+      `<div class="ce-tabc-h"><b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sellTotal}</span>` +
       `<span class="ce-gacts">` +
         `<button type="button" class="ce-gbtn" data-ezgren="${esc(g.id)}" title="그룹 이름 변경">이름 변경</button>` +
-        `<button type="button" class="ce-gbtn del" data-ezgrdel="${esc(g.id)}" title="이 그룹과 안의 조건 삭제 (0개까지 허용)">삭제</button>` +
+        `<button type="button" class="ce-gbtn del" data-ezgrdel="${esc(g.id)}" title="이 그룹 탭 삭제 — 안의 조건은 남은 그룹으로 이동합니다">삭제</button>` +
       `</span></div>` +
-      `<div class="ce-tabc-rows">${buys.map(row).join("") || `<div class="ce-tabc-empty">조건 없음</div>`}</div>` +
+      `<div class="ce-tabc-rows">${buys.map(row).join("")}</div>` +
       `<button type="button" class="ce-addcond" data-ezadd="buy" data-ezgrp="${esc(g.id)}">+ 매수 조건 추가</button>` +
-      `<div class="ce-tabc-rows">${sellRows || `<div class="ce-tabc-empty">조건 없음</div>`}</div>` +
+      `<div class="ce-tabc-rows">${sellRows}</div>` +
       `<button type="button" class="ce-addcond" data-ezadd="sell" data-ezgrp="${esc(g.id)}">+ 매도 조건 추가</button>` +
       `</div>`;
   });
-  host.innerHTML = html || `<div class="ce-empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다. [화면 탭 바꾸기]에서 그룹·전략을 추가하세요.</div>`;
+  /* #3233·#3234: 여기서도 그룹 메뉴탭(스윙·단타·테스트 등) 추가·삭제 — 맨 아래 [+ 그룹 추가] */
+  html += `<button type="button" class="ce-addcond ce-addgrp" data-ezaddgrp="1" title="새 그룹 탭 추가 — 스윙·단타·테스트처럼 이름을 정해 추가합니다">+ 그룹 추가</button>`;
+  host.innerHTML = html;
   host.querySelectorAll("[data-ezcond]").forEach(b => {
     b.onclick = () => {
       const st = (SE.list || []).find(x => x.id === b.dataset.ezcond); if (!st) return;
@@ -26815,6 +26816,7 @@ function ceRenderEzCondList(){
     };
   });
   host.querySelectorAll("[data-ezadd]").forEach(b => { b.onclick = () => ceAddEzCondition(b.dataset.ezgrp, b.dataset.ezadd); });
+  host.querySelectorAll("[data-ezaddgrp]").forEach(b => { b.onclick = () => ceAddGroup(); });
   host.querySelectorAll("[data-ezgren]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceRenameGroup(b.dataset.ezgren); }; });
   host.querySelectorAll("[data-ezgrdel]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceDeleteGroup(b.dataset.ezgrdel); }; });
   host.querySelectorAll("[data-ezcondren]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceRenameCondition(b.dataset.ezcondren); }; });
@@ -26884,24 +26886,54 @@ function ceRenameGroup(gid){
     return true;
   }, "", "primary");
 }
+function ceAddGroup(){
+  /* #3233·#3234: 조건 목록 여기서도 그룹 메뉴탭(스윙·단타·테스트 등) 추가 — 저장 즉시 새로고침 후에도 유지 */
+  if (stratGroups().length >= 8){ toast("그룹 탭은 최대 8개까지 만들 수 있습니다.", true); return; }
+  ask("그룹 추가", `<div style="font-size:12px;color:#b9c6d6;margin-bottom:5px">새 그룹 탭 이름을 적습니다 (예: 중장기).</div><input type="text" id="ceGrAddInp" maxlength="12" style="width:200px;max-width:100%" placeholder="그룹 이름">`, "추가", async () => {
+    const inp = $("ceGrAddInp"); const label = String((inp && inp.value) || "").trim().slice(0, 12);
+    if (!label){ toast("그룹 이름을 적어 주세요.", true); return false; }
+    if (stratGroups().length >= 8){ toast("그룹 탭은 최대 8개까지 만들 수 있습니다.", true); return false; }
+    if (stratGroups().some(x => x.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); return false; }
+    let gid = "";
+    do { gid = "g_" + Date.now().toString(36).slice(-6) + Math.floor(Math.random() * 10); } while (stratGroups().some(x => x.id === gid));
+    const gs = stratGroups().map(x => ({id: x.id, label: x.label})).concat([{id: gid, label}]);
+    try { seCollect(); } catch(e){}
+    try {
+      await saveGroups(gs, JSON.parse(JSON.stringify(SE.list || [])), `'${label}' 그룹을 추가했습니다.`);
+      await seReloadMeta(true);
+      try { if (page === "strategy") renderStrategyPage(); } catch(e){}
+      ceRenderAll(); if (SE.tab === "basic") seRender();
+    } catch(e){ toast(String((e && e.message) || e), true); return false; }
+    return true;
+  }, "", "primary");
+}
 function ceDeleteGroup(gid){
   const g = stratGroups().find(x => x.id === gid); if (!g) return;
   const list = SE.list || [];
   const mine = list.filter(st => stratGroupOf(st) === gid);
-  const nextGroups = stratGroups().filter(x => x.id !== gid).map(x => ({id: x.id, label: x.label}));
-  const lastGrp = nextGroups.length === 0;
-  ask("그룹 삭제", `<b>${esc(g.label)}</b> 그룹을 삭제합니다.` +
-      (mine.length ? `<br><span style="color:#d4909c;font-size:12px">이 그룹의 조건 ${mine.length}개도 함께 삭제됩니다.</span>` : "") +
-      (lastGrp ? `<br><span style="color:#d4909c;font-size:12px">마지막 그룹입니다 — 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</span>` : ""), "삭제", async () => {
+  const remain = stratGroups().filter(x => x.id !== gid).map(x => ({id: x.id, label: x.label}));
+  const dest = remain[0] || null;
+  /* #3227: 그룹 탭을 지워도 저장된 조건 데이터는 삭제하지 않는다 — 남은 첫 그룹으로 이동.
+     마지막 그룹에 조건이 남아 있으면 조건이 사라지므로 삭제를 막는다(빈 그룹만 0개까지 허용). */
+  if (!remain.length && mine.length){
+    toast("마지막 그룹은 조건이 있어 삭제할 수 없습니다 — 조건을 먼저 삭제해 주세요.", true);
+    return;
+  }
+  ask("그룹 삭제", `<b>${esc(g.label)}</b> 그룹 탭을 삭제합니다.` +
+      (mine.length && dest ? `<br><span style="color:#b9c6d6;font-size:12px">이 그룹의 조건 ${mine.length}개는 '${esc(dest.label)}' 그룹으로 이동합니다.</span>` : "") +
+      (!remain.length ? `<br><span style="color:#d4909c;font-size:12px">마지막 그룹입니다 — 그룹이 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</span>` : ""), "삭제", async () => {
     try { seCollect(); } catch(e){}
-    const curList = JSON.parse(JSON.stringify(SE.list || [])).filter(st => stratGroupOf(st) !== gid);
+    const curList = JSON.parse(JSON.stringify(SE.list || [])).map(st => {
+      if (stratGroupOf(st) === gid && dest) st.group = dest.id;
+      return st;
+    });
     try {
-      await saveGroups(nextGroups, curList, lastGrp ? `'${g.label}' 그룹을 삭제했습니다 — 조건 없음 상태(자동매매 미실행)` : `'${g.label}' 그룹을 삭제했습니다.`);
+      await saveGroups(remain, curList, `'${g.label}' 그룹 탭을 삭제했습니다.`);
       SE.list = curList;
       await seReloadMeta();
     } catch(e){ toast(String((e && e.message) || e), true); return false; }
-    if (SE.condGroup === gid) SE.condGroup = (nextGroups[0] || {}).id || "";
-    if (stratGroup === gid){ stratGroup = (nextGroups[0] || {}).id || ""; try { localStorage.setItem("kisDashStratGroup", stratGroup); } catch(e){} }
+    if (SE.condGroup === gid) SE.condGroup = (remain[0] || {}).id || "";
+    if (stratGroup === gid){ stratGroup = (remain[0] || {}).id || ""; try { localStorage.setItem("kisDashStratGroup", stratGroup); } catch(e){} }
     if (!(SE.list || []).some(x => x.id === SE.sel)) SE.sel = ((SE.list || [])[0] || {}).id || "";
     const cur = ceStrategy();
     SE.selCond = cur ? ceFirstSelection(ceCurSideOf(cur)) : null;
@@ -26911,7 +26943,7 @@ function ceDeleteGroup(gid){
   }, "", "danger");
 }
 function ceAddEzCondition(gid, side){
-  if (!stratGroups().some(g => g.id === gid)){ toast("전략 그룹이 없습니다 — [탭 추가] 또는 [화면 탭 바꾸기]에서 그룹을 먼저 만드세요.", true); return; }
+  if (!stratGroups().some(g => g.id === gid)){ toast("전략 그룹이 없습니다 — [+ 그룹 추가]로 그룹을 먼저 만드세요.", true); return; }
   const list = JSON.parse(JSON.stringify(SE.list || []));
   const base = list.find(x => stratGroupOf(x) === gid) || list[0];
   let st;

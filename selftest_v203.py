@@ -1124,7 +1124,7 @@ def t_ui():
         pg.evaluate("showPage('strategy')")
         time.sleep(1.0)
         labels = pg.evaluate("""(() => ({nav: [...document.querySelectorAll('#strategySubtabs button')].map(b=>b.textContent.trim())}))()""")
-        check("#938 전략 편집 탭 삭제 — 전략 화면 소탭은 조건식 빌더 · 자금·호가만", labels["nav"] == ["EZTP 전략 편집", "조건식 빌더 · 타점 차트", "자금·호가·재매수·멀티 설정"], str(labels)[:120])
+        check("#938·#3227 전략 화면 소탭 — 전략편집 · 자금·호가만(옛 조건식 빌더 · 타점 차트 탭 숨김)", labels["nav"] == ["전략편집", "자금·호가·재매수·멀티 설정"], str(labels)[:120])
         pg.evaluate("structOpen()")
         time.sleep(0.5)
         pop = pg.evaluate("""(() => ({on: document.getElementById('tabSettingsMask').classList.contains('on'),

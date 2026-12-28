@@ -3511,6 +3511,81 @@ def t24_cond_2row_3178():
           f"ids {sorted(set(om) ^ set(hm))[:5]}")
 
 
+def t25_strategy_ui_cleanup_3227():
+    """#3219~#3261·#3227·#3237·#3247·#3260·#3267 — 전략 화면 무주석·무안내문구 대청소 + 조건식 빌더 탭 숨김 + 그룹 탭 추가/삭제 + [수정] → 전략편집(ez)"""
+    print("\n[25] #3227·#3231·#3233·#3257·#3258·#3261 전략 UI 대청소 — 정적 검사")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    page_strat = src.split('<div class="page" id="page-strategy" hidden>')[1].split('<div class="page" id="page-settings"')[0]
+    check("#3219·#3222·#3227 옛 '조건식 빌더 · 타점 차트' 탭 버튼 숨김 · 내부 RULE 패널·drawSimChart·규칙 엔진 보존",
+          'data-sub="rule"' not in page_strat
+          and 'id="rulePanel"' in page_strat and 'id="ruleRows"' in page_strat and 'id="prevChart"' in page_strat
+          and "function drawSimChart(" in src and "function drawPrevChart(" in src
+          and 'strategy: {ez: ["stratEditMask"], rule: ["rulePanel"], strat: ["stratPanel"]}' in src,
+          "")
+    check("#3231 상단 탭·제목 'EZTP 전략 편집' → '전략편집' (소탭·seTitle·btnStratEdit·screenLabel)",
+          '<button data-sub="ez" class="on"' in page_strat and '>전략편집</button>' in page_strat
+          and '<h2 id="seTitle" class="se-h-compact">전략편집</h2>' in page_strat
+          and 'aria-label="전략편집"' in page_strat
+          and 'id="btnStratEdit" title="전략편집 화면으로 이동' in page_strat
+          and '"매수전략 · 매도전략 · "' in src and 'ez: "전략편집"' in src
+          and "EZTP 전략 편집" not in page_strat,
+          "")
+    check("#3223 사이드바 라벨 '전략' → '매수전략 · 매도전략' (12px 최소 글자 크기 유지 · 좁은 레일 두 줄 허용)",
+          '<button data-page="strategy" title="매수전략 · 매도전략 — 전략편집"' in src
+          and '<span class="rail-2line">매수전략 · 매도전략</span>' in src
+          and '.rail button .rail-2line{font-size:12px' in src,
+          "")
+    ed = src.split("function editStrategy(sid){", 1)[1].split("function duplicateStrategy(sid){", 1)[0]
+    check("#3224 [수정] 클릭 → 옛 조건식 빌더(rule)가 아니라 새 전략편집(ez) 화면으로 바로 이동 · 그 전략 열기",
+          'showPageSub("strategy", "ez")' in ed and "openStratEdit(sid)" in ed
+          and 'showPageSub("strategy", "rule")' not in ed
+          and 'showPageSub("strategy", "rule")' not in src,
+          "")
+    ecl = src.split("function ceRenderEzCondList(){", 1)[1].split("function ceSaveStrategyList(", 1)[0]
+    check("#3257·#3261 목록 무주석 — 주황 [4슬롯 50% …] 안내·'4슬롯 탭에서 편집' 배지·빈 '조건 없음' 문구·초안 배지 제거 · 설명은 마우스 오버 title 로만",
+          "ce-mirror-warn" not in ecl and "ce-mirror-note" not in ecl and "ce-tabc-empty" not in ecl
+          and "ce-cdraft" not in ecl and "조건 없음 —" not in ecl
+          and "4슬롯 탭에서 편집" not in ecl and "[4슬롯 50% 분할 익절 전용" not in ecl.split("title=")[0]
+          and "title=" in ecl and "4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도" in ecl
+          and " · 4슬롯 매도" not in ecl and "· 자동 매도" in ecl
+          and "(4슬롯 \" + slotSells.length" not in ecl and "매수 ${buys.length} · 매도 ${sellTotal}</span>" in ecl,
+          "")
+    check("#3258 표본(530) 느낌 — 목록 글자 12.5px·줄간격 1.4·여백 정리 · 매도 미러도 같은 줄 모양(점선 박스·주황줄 없음)",
+          ".ce-cname{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;white-space:normal" in src
+          and ".ce-tabc-h b{font-size:13px;color:#e8eef5;font-weight:700}" in src
+          and ".ce-mirrorrow{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:5px;padding:3px 5px;border:1px solid transparent" in src,
+          "")
+    cag = src.split("function ceAddGroup(){", 1)[1].split("function ceDeleteGroup(gid){", 1)[0]
+    delg = src.split("function ceDeleteGroup(gid){", 1)[1].split("function ceAddEzCondition(", 1)[0]
+    check("#3233·#3234 그룹 메뉴탭 추가 — 목록 맨 아래 [+ 그룹 추가] 버튼 · 이름 입력 확인창 · strategy_groups 저장(새로고침 유지) · 최대 8개·중복 검사",
+          'data-ezaddgrp="1"' in ecl and '+ 그룹 추가' in ecl and "ceAddGroup()" in ecl
+          and "function ceAddGroup(){" in src and "ask(\"그룹 추가\"" in cag
+          and "saveGroups(gs" in cag and "strategy_groups" in src
+          and "그룹 탭은 최대 8개까지 만들 수 있습니다." in cag
+          and "같은 이름의 그룹이 있습니다." in cag,
+          "")
+    check("#3227 그룹 탭 삭제 — 확인창 후 저장된 조건 데이터는 지우지 않고 남은 첫 그룹으로 이동 · 마지막 그룹에 조건이 있으면 삭제 차단",
+          "ask(\"그룹 삭제\"" in delg and "saveGroups(remain, curList" in delg
+          and "st.group = dest.id" in delg
+          and ".filter(st => stratGroupOf(st) !== gid)" not in delg
+          and "마지막 그룹은 조건이 있어 삭제할 수 없습니다" in delg
+          and "으로 이동합니다" in delg,
+          "")
+    chk = src.split("function ceDeleteGoal(", 1)[0] if "function ceDeleteGoal(" in src else src
+    check("#3227 화면 탭 바꾸기 구조 편집의 그룹 삭제도 조건을 함께 지우지 않고 남은 첫 그룹으로 이동",
+          "const rest = d.groups.filter(x => x.id !== gid);" in src
+          and "if (dest) d.list.forEach(st => { if (stratGroupOf(st) === gid) st.group = dest.id; });" in src
+          and "d.list = d.list.filter(st => stratGroupOf(st) !== gid);" not in src
+          and "남은 첫 그룹으로 옮겨집니다" in src,
+          "")
+    check("#3227 보존 범위 — 실전 스위치(allow_real_nxt) · remote_guard.py · drawSimChart 공용 렌더 · 호가창 CSS 무변경 확인(소스 내 존재)",
+          "allow_real_nxt" in src and "function drawSimChart(" in src
+          and os.path.exists(os.path.join(HERE, "remote_guard.py"))
+          and os.path.exists(os.path.join(HERE, "rule_engine.py"))
+          and os.path.exists(os.path.join(HERE, "rule_slots.py")),
+          "")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -3566,6 +3641,7 @@ def main():
         t21b_서버스위치_관리자토글(run)
         t22_health_autoreload()
         t23_live_minute_bar_2958()
+        t25_strategy_ui_cleanup_3227()
     finally:
         dash.terminate()
         mock.terminate()

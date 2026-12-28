@@ -1660,8 +1660,8 @@ def t_ui():
               top["modeBtns"] == ["all", "dry", "live", "real"] and top["cmpBtn"]
               and not top["pgTabs"] and top["pgVis"] in ("absent", "none") and not top["inHeader"],
               str(top["modeBtns"]) + " | " + str(top["pgTabs"]) + " | " + str(top["pgVis"]))
-        check("왼쪽 세로 레일 복구 — [메인][전략][설정] + 하단 [버전 정보][다시 켜기][끄기](#4056·#4072) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
-              top["railVis"] == "flex" and top["railBtns"] == ["메인", "전략", "설정", "버전 정보", "다시 켜기", "끄기"]
+        check("왼쪽 세로 레일 복구 — [메인][매수전략 · 매도전략][설정] + 하단 [버전 정보][다시 켜기][끄기](#4056·#4072·#3223) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
+              top["railVis"] == "flex" and top["railBtns"] == ["메인", "매수전략 · 매도전략", "설정", "버전 정보", "다시 켜기", "끄기"]
               and top["railOn"] == ["main"] and 40 <= top["railW"] <= 90
               and 0 <= top["railLeft"] < top["pagesLeft"],
               str({k: top[k] for k in ("railVis", "railBtns", "railOn", "railW", "railLeft", "pagesLeft")}))
@@ -3654,7 +3654,7 @@ def t_ui():
                     const q = b.getBoundingClientRect();
                     return {p: b.dataset.page, t: b.textContent.trim(), l: Math.round(q.left), r: Math.round(q.right),
                             w: Math.round(q.width), h: Math.round(q.height)}; }))()""")
-                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "전략", "설정", "버전 정보", "다시 켜기", "끄기"]
+                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "매수전략 · 매도전략", "설정", "버전 정보", "다시 켜기", "끄기"]
                            and all(b["l"] >= 0 and b["r"] <= lay["innerW"] and b["h"] >= 24 and b["w"] >= 40 for b in btns))
                 if vw >= 1101:
                     # 1560px↑ 와이드 세로 레일 · 1101~1559px 축소 세로 레일(같은 왼쪽 자리)
@@ -6572,21 +6572,25 @@ def t_ux_upgrade():
         after_edit = pg.evaluate("""(() => {
             const sid = document.getElementById('stratPick').value;
             const st = (state.strategies||[]).find(x=>x.id===sid) || {};
-            const card = document.querySelector(`#stratList .strat-card[data-id="${sid}"]`);
-            const onb = document.querySelector('#ruleSide button.on');
-            return {page, ruleHidden: document.getElementById('rulePanel').hidden,
+            const onb = document.querySelector('#strategySubtabs button.on');
+            const ezOn = document.querySelector('#stratEditMask');
+            return {page, currentSub, ruleHidden: document.getElementById('rulePanel').hidden,
                     substate: !document.getElementById('stratPanel').hidden,
+                    ezHidden: ezOn ? ezOn.hidden : true, seOpen: !!(typeof SE !== 'undefined' && SE && SE.open),
+                    seSel: (typeof SE !== 'undefined' && SE) ? SE.sel : '',
                     pick: sid, side: RULE.side, stSide: st.side || '', stGroup: stratGroupOf(st),
-                    stratGroup, focus: !!(card && card.classList.contains('focus')),
-                    groupTab: (document.querySelector('#stratGroupTabs button.on') || {}).textContent || '',
-                    sideOn: onb ? onb.dataset.side : ''};
+                    stratGroup, subTab: onb ? onb.dataset.sub : '', subTxt: onb ? onb.textContent.trim() : '',
+                    sideOn: onb ? onb.dataset.sub : ''};
         })()""")
-        check("#2542 메인 카드 [수정] 클릭 → 전략 탭 조건식 빌더로 이동 · 그 전략이 드롭다운에 선택 · 조건식 탭/그룹 탭/카드 강조 일치",
-              bool(card) and after_edit["page"] == "strategy" and not after_edit["ruleHidden"] and not after_edit["substate"]
-              and after_edit["pick"] == card["sid"] and after_edit["side"] == card["side"]
-              and after_edit["stSide"] == card["side"] and after_edit["sideOn"] == card["side"]
+        check("#2542·#3224 메인 카드 [수정] 클릭 → 전략 탭 전략편집(ez) 화면으로 바로 이동 · 그 전략이 열리고 드롭다운에 선택 · 옛 조건식 빌더 화면 숨김",
+              bool(card) and after_edit["page"] == "strategy" and after_edit["currentSub"] == "ez"
+              and after_edit["ruleHidden"] and not after_edit["substate"]
+              and (not after_edit["ezHidden"]) and after_edit["seOpen"]
+              and after_edit["pick"] == card["sid"] and after_edit["seSel"] == card["sid"]
+              and after_edit["side"] == card["side"]
+              and after_edit["stSide"] == card["side"]
               and after_edit["stratGroup"] == after_edit["stGroup"]
-              and card["group"] in after_edit["groupTab"] and after_edit["focus"], str(after_edit)[:280])
+              and after_edit["subTab"] == "ez" and after_edit["subTxt"] == "전략편집", str(after_edit)[:300])
         # --- (17) #2591~#2604 대표님 실기 피드백 4건 — 구분선 제거 · 폰트 통일 · 관심종목 잘림/말풍선 정리
         sep_bat = [open(os.path.join(HERE, fn), encoding="utf-8").read() for fn in ("set_keys_windows.bat", "바로가기_설치.bat")]
         check("#2591·#2592 화면 출력 '====' 구분선 완전 제거 — 봇 시작·요약·상태·대시보드 콘솔·배치 출력",
@@ -11069,6 +11073,168 @@ def t_server_switches_2644_ui():
             pass
 
 
+def t_strategy_cleanup_3227_ui():
+    print("\n[20c] #3227·#3231·#3233·#3234·#3257·#3258·#3261 전략 UI 대청소 — 전략편집 탭 · 무주석 목록 · 그룹 탭 추가/삭제(데이터 보존·새로고침 유지) · [수정] → 전략편집(ez)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    st0, s0, _ = jreq("/api/settings")
+    orig_groups = json.loads(json.dumps((s0.get("settings") or {}).get("strategy_groups") or []))
+    orig_strats = json.loads(json.dumps(s0.get("strategies") or []))
+    try:
+        # 앞선 테스트(예: EZTP 프리셋 불러오기 8탭·74건)가 남긴 상태와 무관하게 돌도록 결정적 픽스처로 시작한다
+        #   그룹 3개(스윙·단타·테스트) + 4슬롯 트레이더 3인(홍인기만 스윙 그룹 · 매도 미러 4줄)
+        import trader_presets as _tp
+        rows = json.loads(json.dumps(_tp.preset_strategy_rows()))
+        for _r in rows:
+            _r["enabled"] = False
+        rows[0]["group"] = "swing"
+        fix_groups = [{"id": "swing", "label": "스윙"}, {"id": "scalp", "label": "단타"}, {"id": "test", "label": "테스트"}]
+        st, _r0, _ = jreq("/api/settings", {"settings": {"strategy_groups": fix_groups}, "strategies": rows})
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.strategies && state.strategies.length > 0", timeout=20000)
+        time.sleep(1.0)
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && (SE.list || []).length > 0", timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate("(() => { const b = document.querySelector('#seTabs [data-setab=\"cond\"]'); if (b) b.click(); })()")
+        time.sleep(0.8)
+        nav = pg.evaluate("""(() => ({
+            subs: [...document.querySelectorAll('#strategySubtabs button')].map(b => b.textContent.trim()),
+            subz: [...document.querySelectorAll('#strategySubtabs button')].map(b => b.dataset.sub),
+            ruleBtn: !!document.querySelector('#strategySubtabs [data-sub="rule"]'),
+            ruleHidden: document.getElementById('rulePanel').hidden,
+            ezHidden: document.getElementById('stratEditMask').hidden,
+            seTitle: (document.getElementById('seTitle') || {}).textContent || '',
+            rail: (document.querySelector('#rail button[data-page="strategy"]') || {}).innerText || '',
+            pageTab: (document.querySelector('#strategySubtabs button.on') || {}).innerText || ''
+        }))()""")
+        check("#3227·#3231·#3223 전략 화면 소탭은 [전략편집, 자금·호가·재매수·멀티 설정] · 옛 조건식 빌더 버튼 없음 · 레일 라벨 '매수전략 · 매도전략' · 제목 '전략편집'",
+              nav["subs"] == ["전략편집", "자금·호가·재매수·멀티 설정"] and nav["subz"] == ["ez", "strat"]
+              and (not nav["ruleBtn"]) and nav["ruleHidden"] and (not nav["ezHidden"])
+              and nav["seTitle"].strip() == "전략편집" and nav["pageTab"].strip() == "전략편집"
+              and " ".join(nav["rail"].split()) == "매수전략 · 매도전략",
+              str(nav)[:260])
+        cl = pg.evaluate("""(() => {
+            const host = document.getElementById('ceEzCondList');
+            const txt = (host.innerText || '');
+            const rows = [...host.querySelectorAll('.ce-condrow, .ce-mirrorrow')].map(r => (r.innerText || '').replace(/\\s+/g, ' ').trim());
+            const heads = [...host.querySelectorAll('.ce-tabc-h')].map(h => (h.innerText || '').replace(/\\s+/g, ' ').trim());
+            const addg = host.querySelector('[data-ezaddgrp]');
+            return {mirrorWarn: host.querySelectorAll('.ce-mirror-warn').length,
+                    mirrorNote: host.querySelectorAll('.ce-mirror-note').length,
+                    empty: host.querySelectorAll('.ce-tabc-empty').length,
+                    draft: host.querySelectorAll('.ce-cdraft').length,
+                    hasOrange: txt.indexOf('[4슬롯 50%') >= 0,
+                    hasEditBadge: txt.indexOf('4슬롯 탭에서 편집') >= 0,
+                    has45: txt.indexOf('(4슬롯') >= 0, hasCondEmpty: txt.indexOf('조건 없음') >= 0,
+                    hasAuto: txt.indexOf('자동 매도') >= 0,
+                    addgTxt: addg ? addg.textContent.trim() : '', addgTitle: addg ? (addg.getAttribute('title') || '') : '',
+                    sample: rows.slice(0, 4), heads: heads};
+        })()""")
+        check("#3257·#3261 조건 목록 무주석 — 주황 50% 문구·'4슬롯 탭에서 편집' 배지·빈 '조건 없음'·초안 배지 0건 · 매도 미러는 '· 자동 매도' · [+ 그룹 추가] 버튼(title 툴팁)",
+              cl["mirrorWarn"] == 0 and cl["mirrorNote"] == 0 and cl["empty"] == 0 and cl["draft"] == 0
+              and (not cl["hasOrange"]) and (not cl["hasEditBadge"]) and (not cl["has45"]) and (not cl["hasCondEmpty"])
+              and cl["hasAuto"] and cl["addgTxt"] == "+ 그룹 추가" and cl["addgTitle"] != "",
+              str(cl)[:320])
+        # 그룹 탭 추가 → 저장 → 새로고침 후에도 유지
+        pg.evaluate("document.querySelector('#ceEzCondList [data-ezaddgrp]').click()")
+        time.sleep(0.5)
+        pg.fill("#ceGrAddInp", "임시3227")
+        pg.click("#mOk")
+        pg.wait_for_function("stratGroups().some(g => g.label === '임시3227')", timeout=15000)
+        time.sleep(0.6)
+        st1, s1, _ = jreq("/api/settings")
+        g1 = (s1.get("settings") or {}).get("strategy_groups") or []
+        check("#3233·#3234 [+ 그룹 추가] → 이름 입력 확인창 → 새 그룹 탭이 strategy_groups 에 저장",
+              any(g.get("label") == "임시3227" for g in g1), str(g1)[:200])
+        # 조건이 있는 그룹 삭제 → 확인창 후 남은 첫 그룹으로 이동 (데이터 유지)
+        st, cur, _ = jreq("/api/settings")
+        strats = json.loads(json.dumps(cur.get("strategies") or []))
+        g1id = next(g["id"] for g in g1 if g["label"] == "임시3227")
+        tpl = strats[0] if strats else None
+        tmp = json.loads(json.dumps(tpl)) if tpl else {"rule_conditions": {"buy": {"rows": []}, "sell": {"rows": []}}, "params": {}}
+        tmp["id"] = "st_tmp3227"; tmp["name"] = "임시 3227 조건"; tmp["group"] = g1id; tmp["side"] = "buy"; tmp["enabled"] = False
+        strats.append(tmp)
+        st, r, _ = jreq("/api/settings", {"strategies": strats})
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && (SE.list || []).some(x => x.id === 'st_tmp3227')", timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate(f"document.querySelector('#ceEzCondList [data-ezgrdel=\"{g1id}\"]').click()")
+        time.sleep(0.5)
+        mtxt = pg.evaluate("(document.getElementById('mBody') || {}).innerText || ''")
+        pg.click("#mOk")
+        pg.wait_for_function(f"!stratGroups().some(g => g.id === '{g1id}')", timeout=15000)
+        time.sleep(0.8)
+        st2, s2, _ = jreq("/api/settings")
+        g2 = (s2.get("settings") or {}).get("strategy_groups") or []
+        moved = next((x for x in (s2.get("strategies") or []) if x.get("id") == "st_tmp3227"), None)
+        first_id = next((g["id"] for g in g2 if g["id"] != g1id), "")
+        check("#3227 그룹 탭 삭제 — 확인창에 '이동합니다' 안내 · 저장된 조건은 삭제되지 않고 남은 첫 그룹으로 이동",
+              "임시3227" in mtxt and "이동합니다" in mtxt
+              and (not any(g.get("id") == g1id for g in g2))
+              and moved is not None and moved.get("group") == first_id,
+              str({"modal": mtxt[:80], "groups": [g["id"] for g in g2], "moved": (moved or {}).get("group"), "first": first_id})[:260])
+        # 정리: 임시 조건 제거(원복)
+        st, r, _ = jreq("/api/settings", {"strategies": [x for x in (s2.get("strategies") or []) if x.get("id") != "st_tmp3227"]})
+        # 새로고침 유지: 페이지 리로드 후에도 그룹 목록 그대로
+        pg.reload(wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.strategies", timeout=20000)
+        time.sleep(1.2)
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open", timeout=20000)
+        time.sleep(0.8)
+        g_after_reload = pg.evaluate("stratGroups().map(g => g.label)")
+        exp_labels = [g["label"] for g in g2]
+        check("#3233·#3234 그룹 탭 목록 — 새로고침 후에도 저장된 그룹 그대로 유지",
+              g_after_reload == exp_labels, str(g_after_reload)[:160])
+        # [수정] 클릭 → 전략편집(ez) 화면
+        pg.evaluate("showPage('main')")
+        time.sleep(1.0)
+        clicked = pg.evaluate("""(() => {
+            stratGroup = 'swing'; try { localStorage.setItem('kisDashStratGroup', 'swing'); } catch(e){}
+            renderStrategySummary(state);
+            const c = document.querySelector('#stratSum .strat-card');
+            if (!c) return null;
+            const sid = c.dataset.sid;
+            c.querySelector('[data-act="edit"]').click();
+            return sid;
+        })()""")
+        time.sleep(1.8)
+        pg.wait_for_function("page === 'strategy' && currentSub === 'ez' && typeof SE !== 'undefined' && SE && SE.open", timeout=15000)
+        ed = pg.evaluate("""(() => ({
+            page, currentSub, ruleHidden: document.getElementById('rulePanel').hidden,
+            ezHidden: document.getElementById('stratEditMask').hidden,
+            sel: SE.sel, pick: (document.getElementById('stratPick') || {}).value || '',
+            tab: (document.querySelector('#strategySubtabs button.on') || {}).innerText || ''
+        }))()""")
+        check("#3224 메인 카드 [수정] 클릭 → 옛 조건식 빌더가 아니라 전략편집(ez) 화면으로 이동 · 클릭한 전략이 열림",
+              bool(clicked) and ed["page"] == "strategy" and ed["currentSub"] == "ez"
+              and ed["ruleHidden"] and (not ed["ezHidden"]) and ed["sel"] == clicked and ed["pick"] == clicked
+              and ed["tab"].strip() == "전략편집", str(ed)[:240] + " / " + str(clicked))
+        check("#3227 전략 UI 대청소 브라우저 페이지 오류 없음", not errors, str(errors[:2])[:160])
+    finally:
+        try:
+            jreq("/api/settings", {"strategies": orig_strats, "settings": {"strategy_groups": orig_groups}})
+        except Exception:
+            pass
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -11117,6 +11283,7 @@ def main():
         t_cond_2row_sketch_3178_ui()
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()
+        t_strategy_cleanup_3227_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)

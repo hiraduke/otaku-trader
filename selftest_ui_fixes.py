@@ -688,10 +688,10 @@ def t3_playwright():
             sel: SE.sel,
         }))()""")
         api_cond = json.loads(_req(base, "/api/settings")[1])
-        check("#1710 조건 전부 삭제(0개) 허용 — 저장 후 전략 0 · 화면 곳곳에 '조건 없음' 안내 · 오류 없음",
+        check("#1710·#3227 조건 전부 삭제(0개) 허용 — 저장 후 전략 0 · 오른쪽 편집에 '조건 없음' 안내 · 왼쪽 목록은 빈 안내문구 없이 깔끔 · 오류 없음",
               st_after_cond["n"] == 0 and len(api_cond.get("strategies") or []) == 0
               and "조건 없음" in st_after_cond["ceDetail"] and st_after_cond["cePrevGone"]
-              and "조건 없음" in st_after_cond["rail"]
+              and "조건 없음 —" not in st_after_cond["rail"] and "+ 그룹 추가" in st_after_cond["rail"]
               and st_after_cond["sel"] == "",
               f"n={st_after_cond['n']} api={len(api_cond.get('strategies') or [])}")
 
@@ -708,8 +708,9 @@ def t3_playwright():
         st_after_grp = pg.evaluate("({groups: stratGroups(), rail: (document.getElementById('ceEzCondList') || {}).innerText})")
         doc_zero = json.load(open(wl_path, encoding="utf-8"))
         api_zero = json.loads(_req(base, "/api/settings")[1])
-        check("#1710·#1716 그룹 전부 삭제(0개) 허용 — 저장 · '조건 없음' · 전략·그룹 0개 · 자동매매 안전 정지(strategy_enabled false)",
-              st_after_grp["groups"] == [] and "조건 없음" in st_after_grp["rail"]
+        check("#1710·#1716·#3227 그룹 전부 삭제(0개) 허용 — 저장 · 빈 목록에는 [+ 그룹 추가]만 · 전략·그룹 0개 · 자동매매 안전 정지(strategy_enabled false)",
+              st_after_grp["groups"] == [] and "조건 없음 —" not in st_after_grp["rail"]
+              and st_after_grp["rail"].strip() == "+ 그룹 추가"
               and api_zero.get("settings", {}).get("strategy_groups") == []
               and len(api_zero.get("strategies") or []) == 0
               and (doc_zero.get("settings") or {}).get("strategy_enabled") is False
@@ -899,36 +900,34 @@ def t3_playwright():
               fm_rail["n"] >= 4 and all(x["h"] <= 66 and (not x["hasFormulaInText"]) and (not x["noteInText"])
                                         and x["tipFormula"] for x in fm_rail["out"]),
               str(fm_rail)[:300])
-        check("#2386·#2529 조건 목록 3인 — [초안] 배지 표시 · 툴팁에 [모의 초안]·'수치 근거 없음·임시값'·수식",
-              len(tr_rail) == 3 and all(x["draft"] and x["tipNote"] and x["tipFormula"] for x in tr_rail),
+        check("#2386·#2529·#3227 조건 목록 3인 — 배지 없이 이름만(초안 배지 제거) · 툴팁에 [모의 초안]·'수치 근거 없음·임시값'·수식",
+              len(tr_rail) == 3 and all((not x["draft"]) and x["tipNote"] and x["tipFormula"] for x in tr_rail),
               str([(x.get("nm"), x.get("txt"), x.get("tip")) for x in tr_rail])[:300])
 
-        # #2464·#2564 조건식 탭 단타 카드 매도 칸 — 4슬롯 카드의 매도 미러 3장 표시 · 50% 분할 익절 전용 안내
+        # #2464·#2564·#3227 조건식 탭 단타 카드 매도 칸 — 4슬롯 매도 미러 3장 · 이름+자동 매도만(주황 안내·4슬롯 탭에서 편집 배지 제거 · 안내는 툴팁에만)
         mirror_rail = pg.evaluate("""(() => {
             const card = document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard="scalp"]');
             if (!card) return {missing: true};
-            const head = (card.querySelector('.ce-tabc-h span') || {}).innerText || '';
             const mkt = card.querySelector('.ce-tabc-h');
             const ms = [...card.querySelectorAll('.ce-mirroritem')].map(m => {
-                const w = m.querySelector('.ce-mirror-warn');
                 const rr = m.querySelector('.ce-mirrorrow');
-                const wr = w ? w.getBoundingClientRect() : {height: 0, width: 0};
                 const rowr = rr ? rr.getBoundingClientRect() : {height: 0, width: 0};
                 const tip = rr ? (rr.getAttribute('title') || '') : '';
                 return {sid: m.dataset.ezmirror || '', txt: (m.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
-                        warn: w ? w.innerText.trim() : '', tip: tip.slice(0, 120),
-                        vis: !!w && !!rr && getComputedStyle(w).display !== 'none' && wr.height > 8 && wr.width > 10 && rowr.height > 10,
-                        tipFormula: tip.indexOf('수식 ') >= 0};
+                        warn: m.querySelector('.ce-mirror-warn') ? 1 : 0, note: m.querySelector('.ce-mirror-note') ? 1 : 0,
+                        tip: tip.slice(0, 300), vis: !!rr && rowr.height > 10 && rowr.width > 10,
+                        tipFormula: tip.indexOf('수식 ') >= 0,
+                        tipWarn: tip.indexOf('4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도') >= 0};
             });
-            const empty = [...card.querySelectorAll('.ce-tabc-empty')].map(e => e.innerText);
-            return {head: head, headAll: (mkt || {}).innerText || '', ms: ms, emptyText: empty.join('|')};
+            return {headAll: (mkt || {}).innerText || '', ms: ms};
         })()""")
-        check("#2464·#2564 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장 표시(매도 0·조건 없음 아님) · [4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 안내 · 수식은 툴팁에",
+        check("#2464·#2564·#3227 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장(이름 · 자동 매도) · 주황 안내·'4슬롯 탭에서 편집' 배지 없음 · 수식·분할 안내는 툴팁에만",
               (not mirror_rail.get("missing")) and len(mirror_rail.get("ms") or []) == 3
-              and all(m["sid"].startswith("trader_") and m["vis"]
-                      and "4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도" in m["warn"]
-                      and m["tipFormula"] and "4슬롯 매도" in m["txt"] for m in mirror_rail["ms"])
-              and "매도 3" in mirror_rail.get("headAll", "") and "조건 없음" not in mirror_rail.get("emptyText", ""),
+              and all(m["sid"].startswith("trader_") and m["vis"] and (not m["warn"]) and (not m["note"])
+                      and "자동 매도" in m["txt"] and "4슬롯 탭에서 편집" not in m["txt"]
+                      and "4슬롯 50%" not in m["txt"]
+                      and m["tipFormula"] and m["tipWarn"] for m in mirror_rail["ms"])
+              and "매도 3" in mirror_rail.get("headAll", "") and "(4슬롯" not in mirror_rail.get("headAll", ""),
               str(mirror_rail)[:320])
 
         # #2464 홍인기 상단 요약 — 기본 파라미터 50억↑ 대신 4슬롯 조건식의 대금 100억↑
