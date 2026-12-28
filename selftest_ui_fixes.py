@@ -857,6 +857,21 @@ def t3_playwright():
               and "기본 파라미터 사용 안 함" in hong_info["pick"] and "50억" not in hong_info["pick"],
               hong_info["pick"][:220])
 
+        # #2464 기본 설정 탭 — 미사용 기본 파라미터 칸(평균 거래대금 하한 50억 등) 숨김 · 상단 요약 100억↑
+        pg.evaluate("(() => { const b = document.querySelector('#seTabs [data-setab=\"basic\"]'); if (b) b.click(); })()")
+        time.sleep(1.1)
+        hong_basic = pg.evaluate("""(() => ({
+            sum: (document.getElementById('seSummary') || {}).textContent || '',
+            hasTrField: !!document.querySelector('#seFields [data-sekey="min_avg_tr_value"]'),
+            note: (document.querySelector('#seSlotUnusedNote') || {}).innerText || '',
+            keys: [...document.querySelectorAll('#seFields [data-sekey]')].map(e => e.dataset.sekey),
+        }))()""")
+        check("#2464 홍인기 기본 설정 — 상단 요약 100억↑ · 미사용 기본 파라미터 칸 숨김(50억 미표시) · '기본 파라미터 사용 안 함' 안내",
+              "대금 100억↑" in hong_basic["sum"] and "50억" not in hong_basic["sum"]
+              and (not hong_basic["hasTrField"]) and "기본 파라미터 사용 안 함" in hong_basic["note"]
+              and "min_avg_tr_value" not in hong_basic["keys"] and "budget_per_symbol" in hong_basic["keys"],
+              str(hong_basic)[:280])
+
         # #2464 4슬롯 탭 시황 상자 문구 — 꺼짐(표시만) 카드 안내 제거 · [모의 초안] 조건식 평가 안내
         pg.evaluate("(() => { const b = document.querySelector('#seTabs [data-setab=\"slots\"]'); if (b) b.click(); })()")
         time.sleep(1.2)

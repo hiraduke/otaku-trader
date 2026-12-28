@@ -12283,6 +12283,8 @@ function fourSlotSummaryParts(st){
 }
 function seFieldUsedByStrategy(st, f){
   if (!f) return true;
+  /* #2464: 4슬롯 카드(rule_slots)는 4슬롯 조건식만으로 판단한다 — 사용하지 않는 기본 파라미터 칸을 숨긴다(저장값 보존) */
+  if (f.scope === "params" && isFourSlotStrategy(st)) return false;
   return !(f.scope === "params" && isEztpStrategy(st) && EZTP_UNUSED_PARAM_KEYS.indexOf(f.key) >= 0);
 }
 
@@ -23042,6 +23044,8 @@ function seRenderFields(){
   //   매도 전략에서는 '진입 · 매수' 섹션이 숨겨지므로 섹션 밖에 둬서 매수·매도 모두에서 보이게 한다.
   if (isEztpStrategy(st)){
     html += `<div class="se-ez-unused" id="seEztpUnusedNote" title="EZTP 프리셋 전략은 조건식(조건식 탭)의 조건 줄만으로 매수·매도를 판단합니다. 거래량 배수·돌파 상승률·돌파 확인 일수는 계산에 쓰지 않아 칸을 숨겼습니다(저장된 값은 그대로 보존).">기본 파라미터 사용 안 함</div>`;
+  } else if (isFourSlotStrategy(st)){
+    html += `<div class="se-ez-unused" id="seSlotUnusedNote" title="4슬롯 카드는 [4슬롯] 탭의 조건식만으로 매매를 판단합니다. 거래량 배수·돌파 상승률·평균 거래대금 하한·익절 래더 등 기본 파라미터는 계산에 쓰지 않아 칸을 숨겼습니다(저장된 값은 그대로 보존).">기본 파라미터 사용 안 함</div>`;
   }
   host.innerHTML = html;
   // #6874: 큰 금액 입력 중 자동 콤마 + 만/억 보조 표기 갱신
