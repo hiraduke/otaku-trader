@@ -1884,10 +1884,11 @@ def t_strategy_tab_inline_eztp():
           and '<section class="panel strat-edit-inline" id="stratEditMask" data-inline="1"' in page_strat
           and 'class="modal strat-edit-modal"' not in page_strat
           and 'aria-modal="true"' not in page_strat.split('id="stratEditMask"')[1][:600], "")
-    check("#5312 좌측 전략 탭 소탭 — EZTP 전략 편집(기본 .on) · 조건식 빌더 · 타점 차트 · 자금·호가·재매수·멀티 설정",
-          '<button data-sub="ez" class="on"' in page_strat and '버튼 data-sub="rule"' not in page_strat
-          and 'data-sub="rule"' in page_strat and 'data-sub="strat"' in page_strat
+    check("#5312·#3227 좌측 전략 탭 소탭 — 전략편집(기본 .on) · 자금·호가·재매수·멀티 설정 (옛 조건식 빌더 · 타점 차트 메뉴 버튼 제거 · rulePanel 은 보존)",
+          '<button data-sub="ez" class="on"' in page_strat and '>전략편집</button>' in page_strat
+          and 'data-sub="rule"' not in page_strat and 'data-sub="strat"' in page_strat
           and 'strategy: {ez: ["stratEditMask"], rule: ["rulePanel"], strat: ["stratPanel"]}' in src
+          and 'id="rulePanel"' in page_strat
           and 'if (pg === "strategy") return showPageSub(pg, "ez")' in src, "")
     check("#5315·#5323 EZTP 4구역 — 좌측 조건 목록·전략 목록(순서·복사·삭제·활성) / 지표 목록(종목·코스피·코스닥 토글·검색) / 세부 설정·줄 설정",
           all(k in page_strat for k in ('id="seListInline"', 'id="ceEditCol"', 'id="ceCatalog"', 'id="ceMarketTarget"',
@@ -1919,7 +1920,7 @@ def t_strategy_tab_inline_eztp():
                                         'id="prevMatches"', 'id="prevChart"', 'id="prevBox"', 'id="stratPanel"',
                                         'id="bulkBox"', 'id="stratList"'))
           and 'id="seGoRuleLegacy"' not in src and 'id="seGoStratLegacy"' not in src
-          and 'data-sub="rule"' in page_strat and 'data-sub="strat"' in page_strat, "")
+          and 'data-sub="ez"' in page_strat and 'data-sub="strat"' in page_strat, "")
     check("#5315 버전 이력/되살리기 · 주문 설정 2단(계정 공통 + 전략별 매수/매도 · 가상 주문 미리 테스트) 인라인 유지",
           all(k in page_strat for k in ('data-setab="history"', 'id="seHistList"', 'data-setab="order"',
                                         'id="orCommonFields"', 'id="orTableBody"', 'id="orSimBtn"', 'id="seTabs"'))
@@ -2233,7 +2234,7 @@ def t_pr30_eztp_presets_and_menu():
                                 'ce-cbadge ${side}', '${side === "buy" ? "매수" : "매도"}</span>', 'ce-cname', '+ 매수 조건 추가', '+ 매도 조건 추가',
                                 'ce-condrow ${side}${sel ? " sel" : ""}'))
           and '.ce-condrow.sel{border-color:#e0b13a' in src
-          and '.ce-cname{flex:1 1 auto;min-width:0;font-size:12px;line-height:1.45;white-space:normal' in src
+          and '.ce-cname{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;white-space:normal' in src
           and 'function ceAddEzCondition(' in src and 'ceRenderEzCondList();' in src, "")
     check("#5459 좌측 레일에서 기존 '전략 목록 · 연결된 매수 조건 목록 · ▲▼복사삭제' 목록은 숨기고 조건식 줄(#ceList)은 세부 칸 위 '조건식 N줄'로 이동",
           'id="seListInline"' in cls and 'id="ceLinkedBuy"' in cls and '<div hidden>' in cls
