@@ -15,8 +15,12 @@
   · #3743·#3745·#3747·#3750: 차트 바로 위 1줄 툴바 — 앞쪽 수량(주)/비율(%) 입력창 + 매수·매도·익절·손절
     드롭다운(현재가 기준 ±% 오프셋을 KRX 호가 단위로 스냅). 고를 때마다(같은 값을 다시 골라도) 새 독립 라인이
     멀티로 추가되고, 라인을 왼쪽 버튼으로 누른 채 끄는 동안은 주문을 보내지 않다가 손을 떼는 순간(pointerup)
-    그 위치의 가격과 툴바 수량/비율로 POST /api/manual_order 를 보낸다. 익절·손절은 조건부 예약주문 API 가
+    그 위치의 가격과 툴바 수량/비율로 POST /api/manual_order 를 보낸다. 익절은 조건부 예약주문 API 가
     없어 지정가 매도 주문으로 전송한다(PR 본문에 한계 명시).
+  · #3782(부이 차장 #3779): 손절(sl) 라인은 현재가 아래 지정가 매도가 즉시 체결될 위험이 있어 조건부 감시(스톱)
+    API 연동 전까지 차트에 계획선 표시·드래그만 허용한다 — pointerup·[주문] 클릭 시 POST /api/manual_order 를
+    절대 보내지 않고 토스트 `손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다` 만 표시한다
+    (라벨은 `(계획)` 표기, [×] 삭제는 기존대로 주문 0건).
   · 평소: 1px 얇은 선 + 작은 라벨(매수 10주 · 25,600) — 가까운 가격의 라벨은 세로로 비켜 겹침을 피한다.
   · #2800: 주문선 라벨은 차트 왼쪽 끝에 배치한다 — 우측 가격축의 캔버스 라벨
     (`◂ 26,300 (진입전략)` / `(수동)`)·현재가 배지와 같은 줄에 나란히 붙지 않게 위치를 분리하고,
@@ -220,6 +224,8 @@ const ChartOrderLines = (function(){
      매수·손절은 현재가 아래(- 호가), 매도·익절은 현재가 위(+ 호가) — % 오프셋을 KRX 호가 단위로 스냅한 가격에 선을 만든다. */
   const QUICK_KINDS = ["buy", "sell", "tp", "sl"];
   const QUICK_TXT = {buy: "매수", sell: "매도", tp: "익절", sl: "손절"};
+  /* #3782: 손절 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 주문 전송을 절대 차단 */
+  const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";
   const QUICK_OPTS = {
     buy:  [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -4.0, -5.0],
     sell: [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0],
@@ -234,7 +240,7 @@ const ChartOrderLines = (function(){
     if (k === "buy") return "현재가 기준 -% 아래 가격에 매수 주문선 추가 — 고르면 선이 생기고, 선을 눌러 끌었다 놓으면 주문합니다";
     if (k === "sell") return "현재가 기준 +% 위 가격에 매도 주문선 추가 — 고르면 선이 생기고, 선을 눌러 끌었다 놓으면 주문합니다";
     if (k === "tp") return "익절 — 현재가 기준 +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 손을 떼면 그 가격에 지정가 매도 주문)";
-    return "손절 — 현재가 기준 -% 아래 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 손을 떼면 그 가격에 지정가 매도 주문)";
+    return "손절 — 현재가 기준 -% 아래 가격에 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 조건부 감시(스톱) API 연동 전까지 드래그로 위치만 옮기고 주문을 보내지 않습니다";
   }
   /* 현재가 기준 — 기존 orderRef() 우선(호가 현재가 · 보유 현재가 · 최근 봉 종가), 없으면 호가·차트 종가 */
   function curPriceNow(){
@@ -361,6 +367,13 @@ const ChartOrderLines = (function(){
   function itemHtml(it){
     const isP = it.kind === "pending";
     const qk = it.qkind || it.side;
+    const isSl = (qk === "sl");
+    const tagTitle = isSl
+      ? "계획선 — 손절 조건 감시는 준비 중입니다 · 즉시 매도 차단 · 위아래로 끌어 위치만 옮깁니다"
+      : "위아래로 끌어 가격을 옮깁니다 · 마우스를 올리면 주문 컨트롤이 열립니다";
+    const goTitle = isSl
+      ? "손절은 계획선 표시만 — 조건 감시 준비 중이라 주문을 보내지 않습니다"
+      : "이 가격·수량으로 주문합니다";
     const cls = ["col-item", isP ? "col-pending" : "col-draft", it.side === "sell" ? "sell" : "buy",
                  "kind-" + qk, (!isP && it.source === "quick") ? "colq-draft" : ""].join(" ");
     let bar;
@@ -379,7 +392,7 @@ const ChartOrderLines = (function(){
         + `<button type="button" data-act="pct" data-pct="100" title="가용 예수금/보유 수량의 100%">100%</button>`
         + `</span>`
         + `<span class="col-est" data-f="est"></span>`
-        + `<button type="button" class="col-go ${it.side === "sell" ? "sell" : "buy"}" data-act="submit" title="이 가격·수량으로 주문합니다">주문</button>`
+        + `<button type="button" class="col-go ${it.side === "sell" ? "sell" : "buy"}" data-act="submit" title="${goTitle}">주문</button>`
         + `<button type="button" class="col-x" data-act="close" aria-label="초안 주문선 닫기" title="초안 주문선을 닫습니다">×</button>`
         + `</div>`;
     } else {
@@ -394,7 +407,7 @@ const ChartOrderLines = (function(){
     return `<div class="${cls}" data-id="${esc(it.id)}" data-kind="${it.kind}">`
       + `<div class="col-hit" aria-hidden="true"></div>`
       + `<div class="col-line"></div>`
-      + `<div class="col-tag" title="위아래로 끌어 가격을 옮깁니다 · 마우스를 올리면 주문 컨트롤이 열립니다">`
+      + `<div class="col-tag" title="${tagTitle}">`
       +   `<span class="col-badge" data-f="badge"></span><span class="col-tag-txt" data-f="txt"></span>`
       + `</div>`
       + bar
@@ -431,7 +444,8 @@ const ChartOrderLines = (function(){
         item.classList.toggle("kind-sell", qk === "sell");
         if (badge) badge.textContent = kindTxt(qk);
         if (txt) txt.textContent = n(Math.round(it.qty)) + "주 · " + n(Math.round(it.price))
-                                   + (it.pct != null ? " (" + pctTxt(it.pct) + ")" : "");
+                                   + (it.pct != null ? " (" + pctTxt(it.pct) + ")" : "")
+                                   + (qk === "sl" ? " (계획)" : "");
         const sb = item.querySelectorAll(".col-sb");
         for (let i = 0; i < sb.length; i++) sb[i].classList.toggle("on", sb[i].dataset.side === it.side);
         const inp = item.querySelector('.col-bar input[data-f="price"]');
@@ -813,8 +827,18 @@ const ChartOrderLines = (function(){
     }
   }
 
+  /* #3782: 손절(sl) 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 허용 — 주문 전송을 절대 차단한다 */
+  function isSlPlan(d){ return !!d && kindNorm(d.kind, d.side) === "sl"; }
+  function blockSlOrder(d){
+    if (!isSlPlan(d)) return false;
+    toast(SL_GUARD_MSG, true);
+    paint(); position();
+    return true;
+  }
+
   function submitDraft(id){
     const d = draftById(id); if (!d) return;
+    if (blockSlOrder(d)) return;                 // #3782: 손절은 [주문] 버튼을 눌러도 절대 전송하지 않는다(계획선 유지)
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
     if (!(Number(d.qty) > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return; }
@@ -969,7 +993,7 @@ const ChartOrderLines = (function(){
     QUICK_KINDS.forEach(k => {
       h += `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
     });
-    h += `<span class="colq-hint" id="chartQuickHint" title="선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절·손절은 조건부 예약주문이 아니라 지정가 매도 주문입니다.">현재가 기준 · 손을 떼면 주문</span>`;
+    h += `<span class="colq-hint" id="chartQuickHint" title="선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">현재가 기준 · 손을 떼면 주문 · 손절은 계획선</span>`;
     bar.innerHTML = h;
     host.parentNode.insertBefore(bar, host);        // 차트 바로 위 1줄
     return bar;
@@ -1006,10 +1030,10 @@ const ChartOrderLines = (function(){
     const hint = D("chartQuickHint");
     if (hint){
       hint.textContent = cur > 0
-        ? ("현재가 기준 · 손을 떼면 주문")
+        ? "현재가 기준 · 손을 떼면 주문 · 손절은 계획선"
         : "현재가를 확인할 수 없습니다 · 호가를 불러온 뒤 다시 선택해 주세요";
       hint.title = cur > 0
-        ? ("현재가 " + won(Math.round(cur)) + " 기준 — 선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절·손절은 조건부 예약주문이 아니라 지정가 매도 주문입니다.")
+        ? ("현재가 " + won(Math.round(cur)) + " 기준 — 선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
         : "호가를 불러온 뒤 다시 선택해 주세요";
     }
   }
@@ -1058,16 +1082,25 @@ const ChartOrderLines = (function(){
     d.kind = kind; d.pct = pct; d.source = "quick"; d.needOrder = true;
     if (S.symbol !== code) S.symbol = code;
     rebuild();
-    toast(kindTxt(kind) + " " + pctTxt(pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
-          + ((kind === "tp" || kind === "sl") ? " (지정가 매도)" : "")
-          + " — 선을 눌러 끌었다 놓으면 주문");
+    if (kind === "sl"){
+      /* #3782: 손절은 계획선으로만 추가 — 즉시 매도(지정가 매도) 주문으로 이어지지 않는다 */
+      toast("손절 " + pctTxt(pct) + " 계획선 추가 · " + n(qty) + "주 · " + won(target)
+            + " (계획선) — " + SL_GUARD_MSG);
+    } else {
+      toast(kindTxt(kind) + " " + pctTxt(pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
+            + ((kind === "tp") ? " (지정가 매도)" : "")
+            + " — 선을 눌러 끌었다 놓으면 주문");
+    }
   }
 
   /* #3743: 왼쪽 버튼을 누르고 있는 동안(onDragMove)에는 아무것도 보내지 않고, 손을 떼는 순간(pointerup)
      현재 위치의 가격(KRX 호가 스냅)과 앞쪽 입력창의 수량/비율로 POST /api/manual_order 를 보낸다.
-     익절·손절은 조건부 예약주문 API 가 없어 지정가 매도(side:"sell") 주문으로 전송한다. */
+     익절은 조건부 예약주문 API 가 없어 지정가 매도(side:"sell") 주문으로 전송한다.
+     #3782: 손절(sl)은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 여기서 절대 전송하지 않고
+     차단 토스트만 띄운다(라인은 계획선으로 유지). */
   function submitQuickDraft(id){
     const d = draftById(id); if (!d || !d.needOrder) return;
+    if (blockSlOrder(d)) return;                 // #3782: 손절은 pointerup 에서도 절대 전송하지 않는다
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
     const price = snapPrice(d.price);
