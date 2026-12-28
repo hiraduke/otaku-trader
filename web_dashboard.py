@@ -3356,6 +3356,7 @@ class MarketData:
                   "low": int(round(_float(tick.get("low"), px))),
                   "prev_close": prev_close, "volume": int(_float(tick.get("acc_volume"))),
                   "change_pct": round(chg_pct, 2), "ws": True,
+                  "tick_time": str(tick.get("time") or "").strip(),        # #3933: 마지막 WS 틱 체결시각(HHMMSS) — 정규장/애프터 마감가 구분용
                   "temp_stop_yn": q.get("temp_stop_yn", "N"), "mang_issu_yn": q.get("mang_issu_yn", "N"),
                   "status_code": q.get("status_code", "00"), "market_warn_code": q.get("market_warn_code", "00"),
                   "delisting_yn": q.get("delisting_yn", "N")})
@@ -6077,6 +6078,233 @@ def _today_live_daily_bar(cfg, code):
             "v": round(v, 2), "t": round(t, 2), "live": True, "src": src}
 
 
+# ---------------------------------------------------------------- #3933: 차트 기준가 단일 헬퍼
+# 차트 헤더 현재가 · 빠른주문 드롭다운 % 계산 · 주문선 % 라벨 · 마지막 캔들 종가 배지가 함께 쓰는 단일 기준가.
+# 우선순위: ① 현재 호가/체결(실시간) ② 애프터/NXT 마감가 ③ 정규장 마감가 ④ 차트 마지막 봉 종가
+#   · 실시간      = WS 체결 틱(120초 안) · WS 호가 · 정규장 중 최신 시세
+#   · 애프터 마감 = 수집된 NXT 분봉(bars_nxt_minute)의 가장 최근 애프터(15:40~20:00) 봉 종가 · 애프터 시간대 WS 틱
+#   · 정규장 마감 = 수집된 정규장 분봉(bars_minute 1m) 마지막 봉(≤15:30) 종가 · 최근 현재가 캐시(stck_prpr)
+#   · 차트 종가   = 차트 마지막 봉 종가(로컬 수집본) — 51,900 처럼 옛 값일 수 있어 가장 낮은 우선순위
+# 날짜가 더 최신인 후보를 먼저 고르고, 같은 날짜 안에서 이 우선순위를 따른다.
+REF_PRICE_LABEL = {"live": "실시간", "after_close": "애프터 마감",
+                   "regular_close": "정규장 마감", "chart_close": "차트 종가"}
+REF_PRICE_RANK = {"live": 0, "after_close": 1, "regular_close": 2, "chart_close": 3}
+_REF_PRICE_MEM = {}
+_REF_PRICE_LOCK = threading.Lock()
+
+
+def _ref_session_now(now=None):
+    """KST 거래 세션 — pre 08:00~08:50 · regular 09:00~15:30 · after 15:40~20:00 · closed (nxt_strategy 와 같은 구간)."""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return "closed"
+    hm = now.hour * 100 + now.minute
+    if 800 <= hm <= 850:
+        return "pre"
+    if 900 <= hm <= 1530:
+        return "regular"
+    if 1540 <= hm <= 2000:
+        return "after"
+    return "closed"
+
+
+def _ref_quote_date(now):
+    """최근 현재가 캐시가 가리키는 정규장 거래일 — 15:30 이후면 오늘, 그 밖(장 시작 전·주말)은 직전 평일."""
+    d = now.date()
+    hm = now.hour * 100 + now.minute
+    if now.weekday() < 5 and hm >= 1530:
+        return d.strftime("%Y%m%d")
+    d = d - timedelta(days=1)
+    while d.weekday() >= 5:
+        d = d - timedelta(days=1)
+    return d.strftime("%Y%m%d")
+
+
+def _ref_ts_parts(ts):
+    s = str(ts or "")
+    return (s[:8], s[8:12]) if len(s) >= 12 else ("", "")
+
+
+def _ref_day_ohlc(rows, d8, price, fallback_open=None):
+    """같은 거래일(d8)의 분봉들로 표시용 일봉 OHLC 를 만든다 — 종가는 기준가(price)로 덮는다."""
+    day = [b for b in (rows or []) if str(b.get("d") or "")[:8] == d8 and _float(b.get("c")) > 0]
+    if day:
+        o = _float(day[0].get("o")) or _float(day[0].get("c")) or price
+        hi = [_float(b.get("h")) or _float(b.get("c")) or price for b in day]
+        lo = [x for x in ((_float(b.get("l")) or _float(b.get("c"))) for b in day) if x > 0]
+        h = max(max(hi), price, o)
+        l = min(min(lo) if lo else price, price, o)
+        return {"d": d8, "o": round(o, 2), "h": round(h, 2), "l": round(l, 2), "c": price}
+    if fallback_open and fallback_open > 0:
+        return {"d": d8, "o": round(fallback_open, 2), "h": round(max(fallback_open, price), 2),
+                "l": round(min(fallback_open, price), 2), "c": price}
+    return None
+
+
+def resolve_ref_price(cfg, code, last_bar_close=None, prev_bar_close=None, last_bar_date="",
+                      live_price=None, now=None, cache_ttl=0.0):
+    """#3933 차트 기준가 — 우선순위 ①실시간 ②애프터/NXT 마감 ③정규장 마감 ④차트 마지막 봉 종가.
+
+    반환: {"price", "source", "label", "as_of", "date", "prev_close", "change_pct", "bar", "session"}
+    bar = 그 거래일 표시용 일봉 OHLC(화면 렌더링 계층에서 마지막 캔들 종가·배지에 반영 · 수집 파일은 그대로).
+    """
+    code = str(code or "").strip().upper()
+    now = now or datetime.now()
+    ck = None
+    if cache_ttl and code and last_bar_close is None:
+        ck = (code, now.strftime("%Y%m%d%H%M"))
+        with _REF_PRICE_LOCK:
+            hit = _REF_PRICE_MEM.get(ck)
+        if hit and (time.monotonic() - hit[0]) <= cache_ttl:
+            return dict(hit[1])
+
+    sess = _ref_session_now(now)
+    today = now.strftime("%Y%m%d")
+    market = cfg.get("market") if isinstance(cfg, dict) else None
+    data_dir = (cfg.get("data_dir") if isinstance(cfg, dict) else "") or ""
+    last_bar_date = str(last_bar_date or "")[:8]
+    cands = []
+
+    # 시세 캐시(현재가) — 실시간 판정 · 전일 종가 · 정규장/애프터 마감가 폴백에 쓴다
+    q = None
+    try:
+        if market is not None and hasattr(market, "cached_quote"):
+            q = market.cached_quote(code, max_age=120.0)
+    except Exception:
+        q = None
+    q_long = q
+    if not q_long:
+        try:
+            if market is not None and hasattr(market, "cached_quote"):
+                q_long = market.cached_quote(code, max_age=7 * 86400.0)
+        except Exception:
+            q_long = None
+
+    # ---- ① 현재 호가/체결(실시간) — 방금 받은 WS 호가(호가 응답) · WS 체결 틱(120초 안) · 정규장 중 최신 시세
+    lp = _float(live_price)
+    if lp > 0:
+        cands.append({"price": int(round(lp)), "source": "live", "date": today,
+                      "as_of": now.strftime("%m-%d %H:%M")})
+    if q and _float(q.get("price")) > 0 and sess in ("pre", "regular", "after") \
+            and ((q.get("ws") is True) or sess == "regular"):
+        cands.append({"price": int(round(_float(q.get("price")))), "source": "live", "date": today,
+                      "as_of": now.strftime("%m-%d %H:%M")})
+
+    # ---- ② 애프터/NXT 마감가 · ③ 정규장 마감가 — 로컬 수집 분봉(sqlite)
+    nxt_rows, min_rows = [], []
+    if data_collector is not None and data_dir:
+        try:
+            nxt_rows = data_collector.get_nxt_minute(data_dir, code, limit=8000) or []
+        except Exception:
+            nxt_rows = []
+        try:
+            min_rows = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=1500) or []
+        except Exception:
+            min_rows = []
+
+    after = None
+    for b in reversed(nxt_rows):
+        d8, tm = _ref_ts_parts(b.get("d"))
+        if d8 and "1540" <= tm <= "2000" and _float(b.get("c")) > 0:
+            after = (d8, tm, int(round(_float(b.get("c")))))
+            break
+    if after:
+        d8, tm, ap = after
+        try:
+            age_days = (now.date() - datetime.strptime(d8, "%Y%m%d").date()).days
+        except ValueError:
+            age_days = 9999
+        if 0 <= age_days <= 14 and (not last_bar_date or d8 >= last_bar_date):
+            cands.append({"price": ap, "source": "after_close", "date": d8,
+                          "as_of": f"{d8[4:6]}-{d8[6:8]} 20:00"})
+
+    reg = None
+    for b in reversed(min_rows):
+        d8, tm = _ref_ts_parts(b.get("d"))
+        if d8 and "0900" <= tm <= "1530" and _float(b.get("c")) > 0:
+            reg = (d8, tm, int(round(_float(b.get("c")))))
+            break
+    if reg:
+        d8, tm, rp = reg
+        try:
+            age_days = (now.date() - datetime.strptime(d8, "%Y%m%d").date()).days
+        except ValueError:
+            age_days = 9999
+        if 0 <= age_days <= 14 and (not last_bar_date or d8 >= last_bar_date):
+            cands.append({"price": rp, "source": "regular_close", "date": d8,
+                          "as_of": f"{d8[4:6]}-{d8[6:8]} {tm[:2]}:{tm[2:]}"})
+
+    # 현재가 캐시 폴백 — 마지막 WS 틱의 체결시각(tick_time)으로 정규장/애프터 마감을 구분
+    q_px = _float((q_long or {}).get("price"))
+    if q_px > 0 and sess in ("closed", "after"):
+        q_tt = str((q_long or {}).get("tick_time") or "")[:4]
+        q_src = None
+        qd = _ref_quote_date(now)
+        if (q_long or {}).get("ws") is True and q_tt and "1540" <= q_tt <= "2000":
+            q_src = "after_close"
+        elif (q_long or {}).get("ws") is True and q_tt and "0900" <= q_tt <= "1530":
+            q_src = "regular_close"
+        elif not (q_long or {}).get("ws"):
+            q_src = "regular_close"            # REST 현재가(stck_prpr 등)
+        if q_src and not any(c.get("source") == q_src and c.get("date") == qd for c in cands):
+            try:
+                age_days = (now.date() - datetime.strptime(qd, "%Y%m%d").date()).days
+            except ValueError:
+                age_days = 9999
+            if 0 <= age_days <= 14 and (not last_bar_date or qd >= last_bar_date):
+                cands.append({"price": int(round(q_px)), "source": q_src, "date": qd,
+                              "as_of": f"{qd[4:6]}-{qd[6:8]} " + ("20:00" if q_src == "after_close" else "15:30")})
+
+    # ---- ④ 차트 마지막 봉 종가
+    if _float(last_bar_close) > 0:
+        cands.append({"price": int(round(_float(last_bar_close))), "source": "chart_close",
+                      "date": last_bar_date, "as_of": ""})
+
+    if not cands:
+        return None
+
+    # 날짜가 더 최신인 후보를 먼저 고르고, 같은 날짜 안에서는 우선순위(실시간 > 애프터 > 정규장 > 차트)
+    dmax = max(str(c.get("date") or "") for c in cands)
+    pool = [c for c in cands if str(c.get("date") or "") == dmax] or cands
+    pool.sort(key=lambda c: REF_PRICE_RANK.get(c.get("source"), 9))
+    best = dict(pool[0])
+    price = int(round(_float(best.get("price")) or 0))
+    best["price"] = price
+    best["label"] = REF_PRICE_LABEL.get(best.get("source"), best.get("source") or "")
+
+    # 전일 종가 · 등락률 — 차트 마지막 봉과 같은 날이면 그 직전 봉, 더 최신 날이면 차트 마지막 봉 종가 기준
+    prev = None
+    if best.get("date") and best.get("date") == last_bar_date and _float(prev_bar_close) > 0:
+        prev = _float(prev_bar_close)
+    elif best.get("date") and last_bar_date and best["date"] > last_bar_date and _float(last_bar_close) > 0:
+        prev = _float(last_bar_close)
+    elif _float((q_long or {}).get("prev_close")) > 0:
+        prev = _float(q_long.get("prev_close"))
+    if prev and prev > 0:
+        best["prev_close"] = int(round(prev))
+        best["change_pct"] = round((price / prev - 1.0) * 100.0, 2)
+    else:
+        best["prev_close"] = None
+        best["change_pct"] = None
+
+    # 표시용 일봉 OHLC — 클라이언트가 마지막 캔들 종가·종가 배지를 이 기준가로 맞춘다(수집 파일 원본은 그대로)
+    bar = None
+    if best.get("date"):
+        fb_open = (_float(last_bar_close) or None) if (last_bar_date and best["date"] > last_bar_date) else None
+        bar = _ref_day_ohlc(list(min_rows) + list(nxt_rows), best["date"], price, fallback_open=fb_open)
+    best["bar"] = bar
+    best["session"] = sess
+    best["ok"] = True
+    best["code"] = code
+
+    if ck:
+        with _REF_PRICE_LOCK:
+            if len(_REF_PRICE_MEM) > 400:
+                _REF_PRICE_MEM.clear()
+            _REF_PRICE_MEM[ck] = (time.monotonic(), dict(best))
+    return best
+
+
 def build_chart(cfg, code, mode, days=300, tf="D"):
     """차트 데이터. bars_cache.db 에 있으면 네트워크 없이 즉시 반환한다."""
     code = (code or "").strip().upper()
@@ -6352,12 +6580,25 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                 lines[f"target{i + 1}"] = {"price": px_t,
                                            "label": f"+{lvl:g}%", "target": True}
 
+    # #3933: 차트 헤더 현재가·드롭다운 %·주문선 % 라벨·마지막 캔들 배지 공용 단일 기준가
+    ref_price = None
+    try:
+        _lb = bars[-1] if bars else None
+        _pb = bars[-2] if len(bars) > 1 else None
+        ref_price = resolve_ref_price(cfg, code, last_bar_close=(_lb or {}).get("c"),
+                                      prev_bar_close=(_pb or {}).get("c"),
+                                      last_bar_date=str((_lb or {}).get("d") or "")[:8],
+                                      now=datetime.now())
+    except Exception:
+        ref_price = None
+
     return {
         "ok": True, "code": code, "name": name, "market": market,
         "source": source, "fetched_at": fetched_at, "stale": stale, "warn": warn,
         "market_basis": "KRX 정규장 일봉", "live_today": bool(live_today),
         "live_today_src": (live_today or {}).get("src") or "",
         "tf": tf, "bars": bars, "ind": ind,
+        "ref": ref_price,
         "symbol_strategy": _grp_code,
         "markers": {"buys": buys, "sells": sells, "unfilled": unfilled, "by_mode": by_mode},
         "lines": lines,
@@ -10611,6 +10852,26 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-checks input[type=checkbox]{accent-color:var(--accent);cursor:pointer;margin:0;width:12px;height:12px}
 .ch-checks .ch-tr-line{width:52px;padding:1px 5px;font-size:12px;text-align:right}
 .ch-checks .seg.mini button{padding:2px 7px;font-size:12px;min-height:22px}
+/* #3933·#3927: [진입가·평단·손절·거래대금 기준·하단] 줄을 차트 헤더 2줄([전체 봉] 오른쪽)로 이동 — 한 줄 유지·가로 넘침 0 */
+.ch-row2 .chctrl{flex:1 1 auto;min-width:0}
+.ch-row2 .ch-search{flex:0 1 150px;min-width:60px}
+.ch-row2 .ch-search input{width:100%;min-width:0}
+.ch-row2 .ch-checks{flex:0 0 auto;margin-left:4px;padding-left:6px;gap:2px 4px}
+.ch-row2 .ch-checks label{gap:2px}
+.ch-row2 .ch-checks input[type=checkbox]{width:11px;height:11px}
+.ch-row2 .ch-checks .ch-tr-line{width:40px;padding:1px 3px}
+.ch-row2 .ch-checks .seg.mini button{padding:1px 5px;min-height:20px}
+@media (max-width:1500px){.ch-row2 .chctrl .btn.xs{padding:2px 4px}}
+@media (max-width:640px){.ch-row2 .ch-checks{margin-left:0;padding-left:0;border-left:0;gap:2px 6px}
+  .ch-row2 .ch-checks .ch-tr-line{width:52px}
+  .ch-row2 .ch-checks .seg.mini button{padding:2px 7px;min-height:22px}}
+/* #3933: 차트 헤더 현재가 출처 배지 — 실시간 / 애프터 마감 / 정규장 마감 / 차트 종가 */
+.chart-head .px-src{display:inline-flex;align-items:center;padding:0 5px;border-radius:3px;font-size:12px;line-height:18px;border:1px solid var(--line2);color:var(--muted);background:#0f1318;white-space:nowrap;flex:0 0 auto}
+.chart-head .px-src.live{color:#ffd2d8;border-color:rgba(212,144,156,.65);background:rgba(212,144,156,.12)}
+.chart-head .px-src.after{color:#cfe4ff;border-color:rgba(127,182,255,.6);background:rgba(127,182,255,.12)}
+.chart-head .px-src.reg{color:#dbe5f2;border-color:#3d5068;background:#182230}
+.chart-head .px-src.chart{color:#9aa5b1}
+.chart-head .px-src[hidden]{display:none}
 /* #2941 5번: 범례 한 줄에 진입가·평단·손절·거래대금 기준·전략 체크까지 한눈에 — 간격을 좁혀 줄바꿈 없이 */
 .chart-legend.legend-top{gap:5px;row-gap:3px}
 .chart-legend.legend-top .csf-item{padding:0 5px}
@@ -11511,6 +11772,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
         <div class="ch-row ch-row1">
           <span class="sym" id="chSym">차트</span>
           <span class="px" id="chPx"></span>
+          <span class="px-src" id="chPxSrc" hidden></span>
           <span class="meta" id="chMeta">종목을 클릭하면 차트가 열립니다</span>
           <span id="chInv" class="meta inv"></span>
         </div>
@@ -11545,6 +11807,19 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <!-- 종목 찾기(조건검색) 열기 — 종목 검색칸 옆 「+」 -->
             <button type="button" class="btn ghost xs" id="btnStockFinder" title="종목 찾기 — 검색 조건으로 종목 찾기">+</button>
             <button class="btn ghost xs" id="chFit" title="전체 봉 보기 — 확대·이동 초기화">전체 봉</button>
+            <!-- #3933·#3927: [진입가·평단·손절·거래대금 기준·하단] 옵션 줄을 [전체 봉] 오른쪽으로 이동 -->
+            <span class="ch-checks" id="chChecks" title="차트 표시 항목 — 진입가·평단·손절·거래대금 기준·하단 패널">
+              <label><input type="checkbox" id="indEntry" checked>진입가</label>
+              <label><input type="checkbox" id="indCost" checked>평단·손절</label>
+              <label title="거래대금 기준 (억)"><input type="checkbox" id="indTrLine" checked> 거래대금 기준
+                <input type="number" class="ch-tr-line" id="chTrLine" min="1" max="100000" step="1" value="100" title="거래대금 기준 (억)">억</label>
+              <label style="display:inline-flex;align-items:center;gap:4px">하단
+                <span class="seg mini" data-for="bottomMode" title="하단 패널에 거래대금(억) 또는 거래량을 표시">
+                  <button data-v="value" class="on">거래대금(억)</button><button data-v="volume">거래량</button>
+                </span>
+                <input type="hidden" id="bottomMode" value="value">
+              </label>
+            </span>
           </span>
         </div>
       </div>
@@ -11573,19 +11848,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <span class="csf-list" id="chStratList"></span>
           <button type="button" class="btn ghost xs" id="btnChStratToggle" title="모든 전략 체크박스 켜기/끄기">전체 끄기</button>
         </div>
-        <!-- #2941 5번: 과밀·잘림 정리 — 진입가·평단·손절·거래대금 기준·하단 선택을 범례 줄 한 묶음으로 이동 -->
-        <span class="ch-checks" id="chChecks" title="차트 표시 항목 — 진입가·평단·손절·거래대금 기준·하단 패널">
-          <label><input type="checkbox" id="indEntry" checked>진입가</label>
-          <label><input type="checkbox" id="indCost" checked>평단·손절</label>
-          <label title="거래대금 기준 (억)"><input type="checkbox" id="indTrLine" checked> 거래대금 기준
-            <input type="number" class="ch-tr-line" id="chTrLine" min="1" max="100000" step="1" value="100" title="거래대금 기준 (억)">억</label>
-          <label style="display:inline-flex;align-items:center;gap:4px">하단
-            <span class="seg mini" data-for="bottomMode" title="하단 패널에 거래대금(억) 또는 거래량을 표시">
-              <button data-v="value" class="on">거래대금(억)</button><button data-v="volume">거래량</button>
-            </span>
-            <input type="hidden" id="bottomMode" value="value">
-          </label>
-        </span>
+        <!-- #2941 5번 → #3933·#3927: 진입가·평단·손절·거래대금 기준·하단 선택은 차트 헤더 2줄([전체 봉] 오른쪽)로 이동 -->
         <span id="chSource" style="margin-left:auto"></span>
       </div>
       <div class="chart-box" id="chartBox">
@@ -15128,6 +15391,7 @@ async function loadQuotes(force){
     LQ.liveCount = Number((r && r.live_count) || 0);
     LQ.liveAt = Date.now();
     try { if (typeof applyLiveQuoteToChart === "function") applyLiveQuoteToChart(); } catch(e){}
+    try { if (typeof paintChartRef === "function") paintChartRef(); } catch(e){}
     renderLeft();
     paintWlLiveNote();
     const got = Object.keys(r.quotes || {}).length;
@@ -16088,6 +16352,148 @@ function orderRef(){
   if (plan && plan.limit_px) return {price:plan.limit_px, src:"진입 지정가", pos};
   return {price:null, src:"기준가 없음", pos};
 }
+/* ===== #3933: 차트 기준가 단일 헬퍼 =====
+   차트 헤더 현재가 · 빠른주문 드롭다운 % 계산 · 주문선 % 라벨 · 마지막 캔들 종가 배지가 함께 쓰는 단일 기준가.
+   우선순위: ① 현재 호가/체결(실시간) ② 애프터/NXT 마감가 ③ 정규장 마감가 ④ 차트 마지막 봉 종가.
+   서버 /api/chart·/api/orderbook 의 ref 가 ②③④를 계산해 내려주고, 화면은 실시간 호가·체결 틱이 살아 있으면 ①을 앞에 세운다. */
+const CHART_REF_LABEL = {live:"실시간", after_close:"애프터 마감", regular_close:"정규장 마감", chart_close:"차트 종가"};
+const CHART_REF_RANK = {live:0, after_close:1, regular_close:2, chart_close:3};
+let _chartRefKey = "";
+function _kstYmd(d){
+  d = d || new Date();
+  const p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}`;
+}
+function chartRefQuote(){
+  const sym = String((CH && CH.symbol) || "").toUpperCase();
+  const cand = [];
+  const push = o => { if (o && Number(o.price) > 0 && isFinite(Number(o.price))) cand.push(o); };
+  const today = _kstYmd();
+  // ① 실시간 — 방금 받은 WS 호가(10호가) · 공유 실시간 체결 틱(120초 안)
+  try {
+    if (sym && typeof OB !== "undefined" && OB && OB.data && String(OB.code || "").toUpperCase() === sym
+        && OB.data.source === "ws" && Number(OB.data.price) > 0){
+      push({price: Number(OB.data.price), source: "live", date: today,
+            as_of: String(OB.data.time || ""), prev_close: Number(OB.data.prev_close) || null});
+    }
+  } catch(e){}
+  try {
+    const q = (typeof LQ !== "undefined" && LQ && LQ.data) ? LQ.data[sym] : null;
+    if (q && q.live === true && Number(q.price) > 0 && !(q.live_age != null && Number(q.live_age) > 120)){
+      push({price: Number(q.price), source: "live", date: today,
+            as_of: String(q.live_time || ""), prev_close: Number(q.prev_close) || null});
+    }
+  } catch(e){}
+  // ②③ 서버 기준가 — 호가 응답(가장 자주 갱신) → 차트 응답
+  try {
+    if (typeof OB !== "undefined" && OB && OB.data && OB.data.ref
+        && String(OB.code || "").toUpperCase() === sym) push(OB.data.ref);
+  } catch(e){}
+  try { if (CH && CH.data && CH.data.ref) push(CH.data.ref); } catch(e){}
+  // ④ 차트 마지막 봉 종가
+  try {
+    const b = (CH && CH.data && CH.data.bars) || [];
+    if (b.length && Number(b[b.length-1].c) > 0)
+      push({price: Number(b[b.length-1].c), source: "chart_close", date: String(b[b.length-1].d || "").slice(0,8), as_of: ""});
+  } catch(e){}
+  if (!cand.length) return {price:0, source:"", label:"", as_of:"", date:"", prev_close:null, bar:null};
+  // 날짜가 더 최신인 후보 우선, 같은 날짜 안에서는 우선순위(실시간 > 애프터 > 정규장 > 차트)
+  const dmax = cand.reduce((m, c) => { const d = String(c.date || ""); return d > m ? d : m; }, "");
+  let pool = cand.filter(c => String(c.date || "") === dmax);
+  if (!pool.length) pool = cand;
+  pool.sort((a, b) => (CHART_REF_RANK[a.source] != null ? CHART_REF_RANK[a.source] : 9)
+                     - (CHART_REF_RANK[b.source] != null ? CHART_REF_RANK[b.source] : 9));
+  const best = Object.assign({}, pool[0]);
+  best.price = Math.round(Number(best.price));
+  best.label = best.label || CHART_REF_LABEL[best.source] || "";
+  return best;
+}
+function chartRefChangePct(ref){
+  const price = Number(ref && ref.price);
+  if (!(price > 0)) return null;
+  const bars = (CH && CH.data && CH.data.bars) || [];
+  const bd = String((ref && ref.date) || "").slice(0, 8);
+  if (bars.length >= 2 && bd && String(bars[bars.length-1].d || "").slice(0,8) === bd){
+    const pv = Number(bars[bars.length-2].c);
+    if (pv > 0) return (price / pv - 1) * 100;
+  }
+  if (ref && ref.prev_close && Number(ref.prev_close) > 0) return (price / Number(ref.prev_close) - 1) * 100;
+  return null;
+}
+/* #3933: 기준가가 차트 마지막 일봉 종가와 다르면(실시간·애프터/정규장 마감) 마지막 캔들 종가·종가 배지도 같은 기준가로 맞춘다.
+   화면 메모리(CH.data.bars)만 덮어쓰는 렌더링 계층 처리 — 로컬 일봉 수집본 파일은 건드리지 않는다. */
+function applyChartRefOverlay(ref){
+  try {
+    const d = CH.data; if (!d || !Array.isArray(d.bars) || !d.bars.length || !ref || !(Number(ref.price) > 0)) return false;
+    const tf = String(CH.tf || d.tf || "D");
+    if (tf !== "D") return false;
+    const bars = d.bars;
+    if (CH.refOverlay){
+      const o = CH.refOverlay;
+      if (o.appended && bars.length > o.baseLen) bars.length = o.baseLen;
+      if (o.baseLast && bars.length) Object.assign(bars[bars.length-1], o.baseLast);
+      CH.refOverlay = null;
+    }
+    const rdate = String(ref.date || "").slice(0,8);
+    const last = bars[bars.length-1];
+    const lastDate = String(last.d || "").slice(0,8);
+    const price = Math.round(Number(ref.price));
+    if (!price || !rdate) return false;
+    if (ref.source === "chart_close" && price === Number(last.c)) return false;
+    if (rdate === lastDate){
+      CH.refOverlay = {baseLen: bars.length, baseLast: Object.assign({}, last), appended: false};
+      last.c = price;
+      last.h = Math.max(Number(last.h) || price, price);
+      last.l = Math.min(Number(last.l) || price, price);
+      last.ref_overlay = ref.source;
+      CH.series = {};
+      return true;
+    }
+    if (rdate > lastDate){
+      const rb = (ref.bar && typeof ref.bar === "object") ? ref.bar : null;
+      const o0 = (rb && Number(rb.o) > 0) ? Number(rb.o) : Number(last.c);
+      const h0 = Math.max((rb && Number(rb.h)) || price, price, o0);
+      const l0 = Math.min((rb && Number(rb.l)) || price, price, o0);
+      CH.refOverlay = {baseLen: bars.length, baseLast: null, appended: true};
+      bars.push({d: rdate, o: o0, h: h0, l: l0, c: price,
+                 v: (rb && Number(rb.v)) || 0, t: (rb && Number(rb.t)) || 0, ref_overlay: ref.source});
+      CH.series = {};
+      return true;
+    }
+  } catch(e){}
+  return false;
+}
+/* #3933: 헤더 현재가·출처 배지·마지막 캔들 오버레이·드롭다운 기준가를 한 번에 맞춘다. */
+function paintChartRef(force, skipDraw){
+  try {
+    const ref = chartRefQuote();
+    const sym = String((CH && CH.symbol) || "");
+    const key = [sym, ref.source, Math.round(ref.price), ref.as_of, ref.date].join("|");
+    if (!force && key === _chartRefKey) return ref;
+    _chartRefKey = key;
+    const changed = applyChartRefOverlay(ref);
+    const pxEl = $("chPx");
+    if (pxEl && ref.price > 0){
+      const chg = chartRefChangePct(ref);
+      pxEl.innerHTML = `<span class="${chg == null ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"))}">${won(ref.price)} (${pct(chg == null ? 0 : chg)})</span>`;
+    }
+    const bdg = $("chPxSrc");
+    if (bdg){
+      const s = ref.source || "";
+      bdg.textContent = ref.label || "";
+      bdg.dataset.src = s;
+      bdg.className = "px-src" + (s === "live" ? " live" : (s === "after_close" ? " after" : (s === "regular_close" ? " reg" : (s === "chart_close" ? " chart" : ""))));
+      bdg.title = (ref.price > 0)
+        ? `기준가 ${won(ref.price)} · ${ref.label}${ref.as_of ? " · " + ref.as_of : ""} — 차트 헤더·빠른주문 %·주문선 % 공용 기준가`
+        : "";
+      bdg.hidden = !ref.label;
+    }
+    try { if (window.ChartOrderLines && ChartOrderLines._fillQuick) ChartOrderLines._fillQuick(true); } catch(e){}
+    try { if (window.ChartOrderLines && ChartOrderLines._position) ChartOrderLines._position(); } catch(e){}
+    if (changed && !skipDraw){ try { if (typeof drawChart === "function") drawChart(); } catch(e){} }
+    return ref;
+  } catch(e){ return null; }
+}
 function updateObSel(){
   const selPx = ORD.type === "limit" ? Number(($("ordPrice")||{}).value||0) : 0;
   document.querySelectorAll("#obWrap .ob-row").forEach(x => {
@@ -16262,6 +16668,7 @@ function renderOrderbook(){
   if (askTot) askTot.textContent = "합계 " + n(d.total_ask || 0) + "주";
   if (bidTot) bidTot.textContent = "합계 " + n(d.total_bid || 0) + "주";
   paintOrdRef();   // #2540: 헤더·테두리와 함께 좌측 '기준가 … (호가 현재가)'도 같은 d.price로 즉시 동기화
+  try { if (typeof paintChartRef === "function") paintChartRef(); } catch(e){}   // #3933: 호가 응답의 ref(기준가)로 헤더·드롭다운·배지 동기화
   document.querySelectorAll("#obWrap .ob-row").forEach(el => {
     el.onclick = () => {
       const px = Number(el.dataset.px || 0);
@@ -17000,6 +17407,7 @@ async function loadChart(code, force){
     const r = await api(`/api/chart?code=${encodeURIComponent(code)}&mode=${mode}&days=${days}&tf=${CH.tf}`);
     if (__loadSeq !== CH_LOAD.seq) return;          // 더 최신에 요청한 종목이 이미 있으면 이 응답은 버린다
     CH.data = r; CH.symbol = code; CH.view = null; CH.follow = true; CH.series = {}; CH.hoverVals = null; CH.liveState = {};
+    CH.refOverlay = null; _chartRefKey = "";
     // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원
     try { localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
     if ($("chMarkerBox")) $("chMarkerBox").hidden = true;
@@ -17014,16 +17422,19 @@ async function loadChart(code, force){
     const chg = prev.c ? (last.c/prev.c-1)*100 : 0;
     $("chPx").innerHTML = `<span class="${chg>0?"up":(chg<0?"down":"zero")}">${won(last.c)} (${pct(chg)})</span>`;
     $("chSource").textContent = r.warn ? r.warn : "";
+    /* #3933: 헤더 현재가·출처 배지·마지막 캔들 종가 배지를 단일 기준가(ref)로 맞춘 뒤 그린다 */
+    try { _chartRefKey = ""; paintChartRef(true, true); } catch(e){}
     drawChart();
     paintChartInfo(null);
     updateOrderForm();                      // 좌측 종목 클릭 → 우측 호가 주문창 종목·현재가 동기화
     renderPositions(state||{positions:[]});
     loadInvestor(code);
   }catch(e){
-    CH.data = null; CH.symbol = code;
+    CH.data = null; CH.symbol = code; CH.refOverlay = null; _chartRefKey = "";
     $("chSym").textContent = "차트";
     $("chMeta").textContent = "";
     $("chPx").textContent = "";
+    { const sb = $("chPxSrc"); if (sb){ sb.textContent = ""; sb.hidden = true; } }
     { const ce = $("chartEmpty"); if (ce){ ce.hidden = false; ce.innerHTML = `차트를 열지 못했습니다.<br><b>${esc(e.message)}</b>`; } }
     drawChart();
     toast(e.message, true);
@@ -30395,6 +30806,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if s["code"] == code and s["name"]:
                         ob["name"] = s["name"]      # 관심종목 이름을 우선 표시
                         break
+                # #3933: 차트 헤더·빠른주문 %·주문선 % 라벨 공용 기준가 — 호가 응답에 같이 내려 화면이 자주 받아 간다
+                try:
+                    _live_px = ob.get("price") if ob.get("source") == "ws" else None
+                    ob["ref"] = resolve_ref_price(self.cfg, code, live_price=_live_px,
+                                                  now=datetime.now(), cache_ttl=4.0)
+                except Exception:
+                    ob["ref"] = None
                 self._json(ob)
             elif path in ("/api/control", "/api/manual_order", "/api/order_cancel", "/api/order_modify"):
                 self._err("이 주소는 POST 로만 사용합니다.", 405)
