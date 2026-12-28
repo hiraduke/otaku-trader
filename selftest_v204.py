@@ -10412,6 +10412,186 @@ def t_cond_2row_sketch_3178_ui():
         except Exception: pass
 
 
+def t_cond_2row_legacy_3489_ui():
+    print("\n[20c] #3489 조건식 빌더 카드(시가 갭·가격 기준 비교·거래대금·시간대) 전체 상하 2단 수직 정렬 — 값·다른 지표 전환 · 시간대 · 저장/재로딩 · 390px")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    orig = None
+    TID = "trader_hongingi"
+    try:
+        meta = jreq("/api/settings")[1]
+        orig = json.loads(json.dumps(meta["strategies"]))
+        strats = json.loads(json.dumps(orig))
+        tgt = next((x for x in strats if x.get("id") == TID), None)
+        if tgt is None:
+            tgt = next(x for x in strats if isinstance(x.get("rule_conditions"), dict))
+            TID = tgt["id"]
+        rows_new = [
+            {"id": "A", "on": True, "join": "AND", "key": "gap_pct", "tf": "1d", "bar_offset": 0,
+             "params": {"op": ">", "value": 0.0}},
+            {"id": "B", "on": True, "join": "AND", "key": "price_vs_ref", "tf": "1d", "bar_offset": 0,
+             "params": {"ref": "daily_prev_close", "op": ">=", "value": -1.5}},
+            {"id": "C", "on": True, "join": "AND", "key": "price_vs_ref", "tf": "1d", "bar_offset": 0,
+             "params": {"ref": "daily_prev_close", "op": "<=", "value": 1.5}},
+            {"id": "D", "on": True, "join": "AND", "key": "trade_value", "tf": "1d", "bar_offset": 0,
+             "params": {"op": ">=", "value": 100.0}},
+            {"id": "E", "on": True, "join": "AND", "key": "time_window", "tf": "1m", "bar_offset": 0,
+             "params": {"start": "09:05", "end": "11:30"}},
+        ]
+        if not isinstance(tgt.get("rule_conditions"), dict): tgt["rule_conditions"] = {}
+        tgt["rule_conditions"]["buy"] = {"rows": rows_new}
+        tgt["rule_conditions"]["expr"] = ""
+        st0, r0, _ = jreq("/api/settings", {"strategies": strats, "strategy_id": TID})
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.8)
+        pg.evaluate("""(sid) => { const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
+            if (typeof stratGroupOf === 'function') SE.condGroup = stratGroupOf(st);
+            SE.sel = sid; SE.selCond = null; ceRenderAll(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow.legacy').length === 5", timeout=20000)
+        time.sleep(0.6)
+        MEAS = r"""(() => {
+            const cards = [...document.querySelectorAll('#ceDetail .ce-setrow.legacy')];
+            const R = e => { if (!e) return null; const b = e.getBoundingClientRect();
+                return {l: Math.round(b.left), r: Math.round(b.right), w: Math.round(b.width), t: Math.round(b.top), b: Math.round(b.bottom)}; };
+            return {n: cards.length, docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                cards: cards.map(c => {
+                    const grid = c.querySelector('.ce-2grid.ce-leg2');
+                    const key = c.querySelector('.ce-keysel');
+                    const tf = c.querySelector('select.ce-tfsel');
+                    const off = c.querySelector('.ce-offl');
+                    const item = c.querySelector('.ce-leg-def');
+                    const c4 = c.querySelector('.ce-leg-c4');
+                    const rel = c.querySelector('.ce-rel');
+                    const rhs = c.querySelector('.ce-rhs');
+                    const op = c.querySelector('select.ce-opsel');
+                    const range = c.querySelector('.ce-leg-range');
+                    const times = [...c.querySelectorAll('input[type=time]')].map(t => ({
+                        v: t.value, w: Math.round(t.getBoundingClientRect().width), sw: t.scrollWidth, cw: t.clientWidth}));
+                    const ref = c.querySelector('select.ce-leg-c4, .ce-leg-c4 select');
+                    return {L: (c.querySelector('.ce-ltr') || {}).textContent, h: Math.round(c.getBoundingClientRect().height),
+                        ov: c.scrollWidth - c.clientWidth, hasGrid: !!grid,
+                        nKids: grid ? grid.children.length : -1,
+                        nums: [...c.querySelectorAll('.ce-num')].map(e => e.textContent.trim()),
+                        key: key ? key.options[key.selectedIndex].text : '',
+                        tf: tf ? tf.options[tf.selectedIndex].text : '', off: off ? off.querySelector('input').value : '',
+                        tfR: R(tf), offR: R(off), itemR: R(item), c4R: R(c4), relR: R(rel), rhsR: R(rhs), opR: R(op), rangeR: R(range),
+                        modeBtns: [...c.querySelectorAll('.ce-mode button')].map(b => b.textContent.trim() + (b.classList.contains('on') ? '*' : '')),
+                        val: (c.querySelector('.ce-rhs input') || {}).value, ref: ref ? ref.options[ref.selectedIndex].text : '',
+                        opv: op ? op.options[op.selectedIndex].text : '', times: times,
+                        opts: op ? [...op.options].map(o => o.text) : []};
+                })};
+        })()"""
+        m = pg.evaluate(MEAS)
+        cs = m["cards"]
+        A, B, C, D, E = cs[0], cs[1], cs[2], cs[3], cs[4]
+        check("#3489 레거시 조건 카드 5장 전부 상하 2단(.ce-2grid.ce-leg2) — ①·② 표식 · 카드 높이 100px 이하 · 가로 넘침 0 · 페이지 오류 0",
+              st0 == 200 and m["n"] == 5 and all(c["hasGrid"] and c["nums"] == ["①", "②"] and c["ov"] == 0 for c in cs)
+              and all(0 < c["h"] <= 100 for c in cs) and m["docOv"] == 0 and not errors,
+              str([(c["L"], c["h"], c["ov"], c["nKids"]) for c in cs])[:240])
+        def col_eq(k, idxs, tol=1, width=True):
+            ls = [(cs[i][k] or {}).get("l") for i in idxs]
+            ws = [(cs[i][k] or {}).get("w") for i in idxs]
+            if any(v is None for v in ls): return False
+            if max(ls) - min(ls) > tol: return False
+            if not width: return True
+            if any(v is None for v in ws): return False
+            return max(ws) - min(ws) <= tol
+        # 글꼴 반올림으로 1px 이내 차이는 허용 — 그리드 수직선(x)이 카드마다 같아야 한다
+        check("#3489 수직 열 정렬 — 5장 모두 봉주기·몇봉전·① 항목 x·폭 일치(±1px) · A~D의 ② 비교기준·수치·연산자 x 일치(그리드 수직선 유지)",
+              col_eq("tfR", [0, 1, 2, 3, 4]) and col_eq("offR", [0, 1, 2, 3, 4]) and col_eq("itemR", [0, 1, 2, 3, 4])
+              and col_eq("c4R", [0, 1, 2, 3], width=False) and col_eq("rhsR", [0, 1, 2, 3], width=False)
+              and col_eq("opR", [0, 1, 2, 3], width=False),
+              str({k: [(cs[i][k] or {}).get("l") for i in range(5)] for k in ("tfR", "offR", "itemR", "c4R", "rhsR", "opR")})[:320])
+        check("#3489 A~E 값 그대로 — A 시가 갭 0% > · B/C 가격 기준 비교(전일 일봉 종가) -1.5% ≥ / 1.5% ≤ · D 당일 누적 거래대금 100억 ≥ · E 시간대 1분봉 09:05~11:30",
+              "시가 갭" in A["key"] and str(A["val"]) == "0" and A["opv"] == ">"
+              and "가격 기준 비교" in B["key"] and B["ref"] == "전일 일봉 종가" and str(B["val"]) == "-1.5" and B["opv"] == "≥"
+              and "가격 기준 비교" in C["key"] and C["ref"] == "전일 일봉 종가" and str(C["val"]) == "1.5" and C["opv"] == "≤"
+              and "당일 누적 거래대금" in D["key"] and str(D["val"]) == "100" and D["opv"] == "≥"
+              and "시간대" in E["key"] and E["tf"] == "1분봉" and [t["v"] for t in E["times"]] == ["09:05", "11:30"],
+              str([(c["key"], c["ref"], c["val"], c["opv"], [t["v"] for t in c["times"]]) for c in cs])[:360])
+        check("#3489 시간대 카드 — 카드 높이 다른 카드와 동일 · 시간 입력칸 폭 96px 이상·잘림 0 · ② 우변 전환(값/다른 지표) 버튼 유지 · 연산자 기호(≥/≤/>/≤) 표시",
+              E["h"] == A["h"] and len(E["times"]) == 2 and all(t["w"] >= 96 and t["sw"] <= t["cw"] + 1 for t in E["times"])
+              and all("값*" in c["modeBtns"] and "다른 지표" in c["modeBtns"] for c in cs)
+              and all(c["opts"] == [">", "≥", "<", "≤", "상향돌파", "하향돌파", "="] for c in cs[:4]),
+              f"h={E['h']}/{A['h']} times={E['times']} opts={cs[0]['opts']}")
+        # --- 저장 → 새로 열기: A 값 0 → 0.5 로 바꿔 저장, 나머지 줄 값·키·스키마 그대로 확인
+        pg.evaluate("""() => { const el = document.querySelectorAll('#ceDetail .ce-setrow.legacy')[0].querySelector('.ce-rhs input[data-cep="value"]');
+            el.focus(); el.value = '0.5'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        time.sleep(0.4)
+        pg.evaluate("document.getElementById('ceSave').click()")
+        pg.wait_for_function("(() => { const m = document.getElementById('ceMsg'); return m && /저장 완료/.test(m.textContent || ''); })()", timeout=20000)
+        time.sleep(0.6)
+        saved = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"]["buy"]["rows"]
+        check("#3489 편집 저장 — A 시가 갭 값 0.5% 저장 · B~E 키·연산자·값·ref·tf·bar_offset·시간대 그대로 (스키마 파괴 0건)",
+              len(saved) == 5 and saved[0]["key"] == "gap_pct" and float(saved[0]["params"]["value"]) == 0.5
+              and saved[0]["params"]["op"] == ">" and saved[0]["tf"] == "1d"
+              and saved[1]["key"] == "price_vs_ref" and saved[1]["params"]["ref"] == "daily_prev_close" and float(saved[1]["params"]["value"]) == -1.5
+              and saved[2]["params"]["op"] == "<=" and float(saved[2]["params"]["value"]) == 1.5
+              and saved[3]["key"] == "trade_value" and float(saved[3]["params"]["value"]) == 100.0 and saved[3]["tf"] == "1d"
+              and saved[4]["key"] == "time_window" and saved[4]["params"]["start"] == "09:05" and saved[4]["params"]["end"] == "11:30" and saved[4]["tf"] == "1m",
+              json.dumps(saved, ensure_ascii=False)[:320])
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.8)
+        pg.evaluate("""(sid) => { const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
+            if (typeof stratGroupOf === 'function') SE.condGroup = stratGroupOf(st);
+            SE.sel = sid; SE.selCond = null; ceRenderAll(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow.legacy').length === 5", timeout=20000)
+        time.sleep(0.5)
+        m2 = pg.evaluate(MEAS)
+        c2 = m2["cards"]
+        check("#3489 저장 후 다시 열기 — A 값 0.5% · B/C ref 전일 일봉 종가 · E 시간대 09:05~11:30 그대로 2단 카드로 복원",
+              str(c2[0]["val"]) == "0.5" and c2[1]["ref"] == "전일 일봉 종가" and c2[2]["ref"] == "전일 일봉 종가"
+              and [t["v"] for t in c2[4]["times"]] == ["09:05", "11:30"],
+              str([(c["val"], c["ref"], [t["v"] for t in c["times"]]) for c in c2])[:240])
+        # --- 우변 '다른 지표' 전환 → compare_items 도 같은 2단 그리드
+        pg.evaluate("""() => { const c = document.querySelectorAll('#ceDetail .ce-setrow.legacy')[3];
+            const b = c.querySelector('[data-cemode="indicator"]'); if (b) b.click(); }""")
+        time.sleep(0.7)
+        mcmp = pg.evaluate(MEAS)
+        dCmp = mcmp["cards"][3]
+        check("#3489 우변 '다른 지표' 전환 — D 카드가 compare_items 2단 카드(② 다른 지표* · 왼쪽/오른쪽 지표 선택 · ×배수 · 연산자)로 바뀌고 가로 넘침 0",
+              "항목끼리 비교" in dCmp["key"] and "다른 지표*" in dCmp["modeBtns"] and dCmp["hasGrid"] and dCmp["ov"] == 0
+              and dCmp["h"] <= 140,
+              str({k: dCmp.get(k) for k in ("key", "modeBtns", "h", "ov")})[:220])
+        # --- 390px 모바일 — 가로 넘침 0 · 카드 170px 이하
+        pg.set_viewport_size({"width": 390, "height": 844}); time.sleep(0.8)
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.8)
+        pg.evaluate("""(sid) => { const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
+            if (typeof stratGroupOf === 'function') SE.condGroup = stratGroupOf(st);
+            SE.sel = sid; SE.selCond = null; ceRenderAll(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow.legacy').length === 5", timeout=20000)
+        time.sleep(0.5)
+        m390 = pg.evaluate(MEAS)
+        check("#3489 390px 모바일 — 문서·카드 가로 넘침 0 · 카드 높이 170px 이하 · 시간대 입력칸 잘림 0",
+              m390["docOv"] == 0 and all(c["ov"] == 0 and c["h"] <= 170 for c in m390["cards"])
+              and all(t["sw"] <= t["cw"] + 1 for t in m390["cards"][4]["times"]) and not errors,
+              str([(c["L"], c["h"], c["ov"]) for c in m390["cards"]]) + f" docOv={m390['docOv']} errs={errors[:1]}")
+        pg.screenshot(path=os.path.join(WORK, "cond_2row_3489_after.png"))
+        pg.close()
+    finally:
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
+        except Exception:
+            pass
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def t_health_autoreload_2473_ui():
     print("\n[21] #2473·#2483 · #2486 검수 기준 /api/health code_hash 자동 새로고침 — 기준값 · 편집/모달/dirty 대기 · 해시당 1회 · 실패/타임아웃 무시 · 탭·전략·종목 복원")
     sys.path.insert(0, HERE)
@@ -11359,6 +11539,7 @@ def main():
         t_pr40_confirm_hover_ui()
         t_cond_on_toggle_1225_ui()
         t_cond_2row_sketch_3178_ui()
+        t_cond_2row_legacy_3489_ui()
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()
         t_strategy_cleanup_3227_ui()
