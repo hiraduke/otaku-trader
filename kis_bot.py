@@ -88,6 +88,10 @@ try:                                   # #1697: 4슬롯 엔진 연결 — rule_s
     import rule_slots
 except Exception:                      # pragma: no cover
     rule_slots = None
+try:                                   # #2768: KIS 정량 3종(CTTR·VI·호가 잔량비) 정규화·신선도 검사
+    import kis_quant
+except Exception:                      # pragma: no cover
+    kis_quant = None
 
 VERSION = "2.0.5"
 
@@ -115,16 +119,17 @@ TR_INDEX_DAILY = "FHKST03030200"  # 업종·지수 기간별 시세 (조회 전�
 TR_MINUTE = "FHKST03010200"       # 주식 일별·분봉 조회 (조회 전용)
 TR_INDEX_PRICE = "FHPUP02100000"  # 업종·지수 현재가 (조회 전용)
 TR_ORDERBOOK = "FHKST01010200"     # 주식현재가 호가/예상체결 (조회 전용 · 10단계 호가)
+TR_VI_STATUS = "FHPST01390000"     # 변동성완화장치(VI) 현황 (조회 전용) — #2768
 
 ALLOWED_TR_IDS = frozenset({
     TR_BUY_PAPER, TR_SELL_PAPER, TR_CANCEL_PAPER, TR_BALANCE_PAPER, TR_FILLS_PAPER, TR_PSBL_PAPER,
     TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR,
-    TR_INDEX_DAILY, TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK,
+    TR_INDEX_DAILY, TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK, TR_VI_STATUS,
 })
 
 # 실전 모드에서 허용하는 TR — 실전 매매 5종 + 조회용 시세 TR(모의/실전 공통)
 REAL_QUOTE_TR_IDS = frozenset({TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR, TR_INDEX_DAILY,
-                               TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK})
+                               TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK, TR_VI_STATUS})
 REAL_ALLOWED_TR_IDS = frozenset({TR_BUY_REAL, TR_SELL_REAL, TR_CANCEL_REAL, TR_BALANCE_REAL,
                                  TR_FILLS_REAL, TR_PSBL_REAL}) | REAL_QUOTE_TR_IDS
 
@@ -1178,6 +1183,9 @@ class KisApi:
             "status_code": str(o.get("iscd_stat_cls_code") or "").strip(),        # 종목상태구분
             "market_warn_code": str(o.get("mrkt_warn_cls_code") or "").strip(),    # 시장경고(01 주의/02 경고/03 위험)
             "delisting_yn": str(o.get("delng_yn") or "").strip().upper(),         # 상장폐지 여부(있으면)
+            # #2768: 시세 응답에 VI 코드가 있으면 함께 싣는다(없으면 빈 값 — VI 데이터 없음 처리)
+            "vi_cls_code": str(o.get("vi_cls_code") or "").strip().upper(),
+            "ovtm_vi_cls_code": str(o.get("ovtm_vi_cls_code") or "").strip().upper(),
         }
 
     def orderbook(self, code: str) -> dict:
@@ -1238,7 +1246,36 @@ class KisApi:
             "bids": bids,
             "total_ask": to_i(o1.get("total_askp_rsqn")) or sum(a["qty"] for a in asks),
             "total_bid": to_i(o1.get("total_bidp_rsqn")) or sum(b["qty"] for b in bids),
+            # #2768: 실호가(REST kis) 출처·수신 시각·VI 코드 — quant_from_orderbook·VI 폴백에 그대로 쓴다
+            "source": "kis",
+            "observed_at": time.time(),
+            "vi_cls_code": str(o2.get("vi_cls_code") or "").strip().upper(),
+            "ovtm_vi_cls_code": str(o2.get("ovtm_vi_cls_code") or "").strip().upper(),
         }
+
+    def vi_status(self, date_yyyymmdd=None, market="0", rank="0", div="0"):
+        """변동성완화장치(VI) 현황 조회 (FHPST01390000) — #2768 REST 폴백.
+
+        반환: kis_quant.parse_vi_status_output 결과 {"source", "rows", "by_code", "observed_at"}.
+        응답 output 은 단일 dict 또는 list 일 수 있다. 조회 전용 TR 이다.
+        """
+        tr = TR_VI_STATUS
+        day = str(date_yyyymmdd or datetime.now().strftime("%Y%m%d")).strip()
+        status, parsed = self._http(
+            "GET", "/uapi/domestic-stock/v1/quotations/inquire-vi-status",
+            headers=self._headers(tr),
+            params={"FID_DIV_CLS_CODE": str(div), "FID_COND_SCR_DIV_CODE": "20139",
+                    "FID_MRKT_CLS_CODE": str(market), "FID_INPUT_ISCD": "",
+                    "FID_RANK_SORT_CLS_CODE": str(rank), "FID_INPUT_DATE_1": day,
+                    "FID_TRGT_CLS_CODE": "", "FID_TRGT_EXLS_CLS_CODE": ""},
+            tr_id=tr,
+        )
+        if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
+            c, m = self._msg(parsed)
+            raise KisError("VI 현황", status, c, m)
+        if kis_quant is None:
+            return {"source": f"kis_rest:{tr}", "rows": [], "by_code": {}, "observed_at": time.time()}
+        return kis_quant.parse_vi_status_output(parsed, tr_id=tr, observed_at=time.time())
 
     def daily(self, code: str, days: int = 140, end=None) -> list:
         """기간별 일봉. 오름차순 [{"date","o","h","l","c","v"}, ...]
@@ -2263,6 +2300,13 @@ class Bot:
         self._last_cycle_at = 0.0
         self.ws_feed = None
         self.ws_state = {"connected": False, "ticks": 0, "error": ""}
+        # #2768: KIS 정량 3종(CTTR·VI·호가 잔량비) 실시간 스냅샷 — 종목별 최신 값 하나(과거 봉 이력 아님)
+        self._quant_lock = threading.Lock()
+        self._quant_by_code = {}
+        self._quant_rest_at = {}
+        self._quant_vi_rest_at = 0.0
+        self._quant_conn_prev = None
+        self._quant_reconn_prev = 0
         # #2460: 단일 WS 허브 틱 공유 — 이 봇은 허브가 보낸 공유 틱을 읽는 스레드를 별도로 돌린다
         self._shared_thread = None
         self._shared_stop = False
@@ -2306,6 +2350,212 @@ class Bot:
             added += 1
         if added:
             self.log(f"1군 동적 편입 종목 {added}개 합류 (tier_state.json)")
+
+    # ---- #2768: KIS 정량 3종(CTTR·VI·호가 잔량비) 실시간 주입 --------------------
+    QUANT_ITEM_KEYS = ("cttr", "vi_active", "orderbook_bid_ask_ratio")
+
+    def _quant_clear(self, reason=""):
+        """종목별 정량 스냅샷 캐시를 비운다 — WS 끊김·재연결·봇 종료 시. 돌아온 틱 전까지 조건은 False + '데이터 없음'."""
+        with self._quant_lock:
+            had = bool(self._quant_by_code)
+            self._quant_by_code.clear()
+        if had and reason:
+            try:
+                self.log(f"  · 실시간 정량 캐시 폐기 — {reason}")
+            except Exception:
+                pass
+
+    def _quant_merge(self, code, patch):
+        """종목 스냅샷에 quant 조각을 병합한다(항목별 갱신 — 다른 항목의 값·시각은 보존)."""
+        code = str(code or "").strip().upper()
+        if not code or not isinstance(patch, dict) or not patch:
+            return
+        with self._quant_lock:
+            cur = dict(self._quant_by_code.get(code) or {})
+            cur.update(patch)
+            self._quant_by_code[code] = cur
+
+    def _quant_get(self, code):
+        with self._quant_lock:
+            snap = self._quant_by_code.get(str(code or "").strip().upper())
+            return dict(snap) if isinstance(snap, dict) else {}
+
+    def _quant_extra(self, code):
+        """rule_engine.Series(extra=...)에 넘기는 quant extra — require_timestamp=True 고정(실시간 경로).
+
+        실시간 데이터 수신 시각이 없거나 만료된 값이 조건에 섞이지 않도록 항상 True를 넘긴다(#2186).
+        """
+        return {"quant": self._quant_get(code), "quant_require_timestamp": True}
+
+    def _quant_note_tick(self, tick):
+        """체결 틱 → CTTR(실값만)·SHNU_RATE·VI_STND_PRC(참고가) 스냅샷 갱신.
+
+        틱에 cttr 키가 아예 없으면(구형 공유 틱 등) 기존 CTTR을 건드리지 않는다 —
+        키가 있고 값이 None이면 이전 값으로 대체하지 않고 None으로 둔다(추정치 금지).
+        """
+        if kis_quant is None or not isinstance(tick, dict):
+            return
+        try:
+            code = str(tick.get("code") or "").strip().upper()
+            if not code or "cttr" not in tick:
+                return
+            q = kis_quant.quant_from_tick(tick)
+            keep = ("cttr", "cttr_source", "cttr_error", "cttr_observed_at", "shnu_rate", "vi_stnd_prc")
+            self._quant_merge(code, {k: q[k] for k in keep if k in q})
+        except Exception:
+            pass
+
+    def _quant_note_orderbook(self, book):
+        """실호가 dict(WS H0STASP0 · REST FHKST01010200) → 호가 잔량비 스냅샷 갱신.
+        생성 호가·출처 불명은 절대 넣지 않는다.
+        """
+        if kis_quant is None or not isinstance(book, dict):
+            return
+        try:
+            kind, _why = kis_quant.orderbook_provenance(book)
+            if kind != "real":
+                return
+            code = str(book.get("code") or "").strip().upper()
+            if not code:
+                return
+            q = kis_quant.quant_from_orderbook(book)
+            keep = ("orderbook_bid_ask_ratio", "orderbook_total_bid", "orderbook_total_ask",
+                    "orderbook_source", "orderbook_real", "orderbook_error", "orderbook_observed_at")
+            self._quant_merge(code, {k: q[k] for k in keep if k in q})
+        except Exception:
+            pass
+
+    def _quant_note_vi_state(self, state, code_hint=""):
+        """장운영정보(WS H0STMKO0/H0NXMKO0/H0UNMKO0) 상태 dict → VI 스냅샷 갱신.
+        VI_STND_PRC(기준가)는 발동 여부가 아니므로 쓰지 않는다.
+        """
+        if kis_quant is None or not isinstance(state, dict):
+            return
+        try:
+            code = str(state.get("code") or code_hint or "").strip().upper()
+            if not code:
+                return
+            raw = str(state.get("vi_cls_code") or "").strip().upper()
+            act = kis_quant.parse_vi_cls_code(raw)
+            if act is None:
+                return
+            ts = kis_quant.normalize_ts(state.get("observed_at"))
+            patch = {"vi_active": act, "vi_cls_code": raw, "vi_error": "",
+                     "vi_source": str(state.get("source") or "kis_ws:H0STMKO0")}
+            if ts is not None:
+                patch["vi_observed_at"] = ts
+            self._quant_merge(code, patch)
+        except Exception:
+            pass
+
+    def _on_ws_orderbook(self, book):
+        """RealtimeFeed(on_orderbook=...) 콜백 — 실호가 WS 수신 즉시 잔량비 스냅샷 갱신."""
+        self._quant_note_orderbook(book)
+
+    def _on_ws_market(self, state):
+        """RealtimeFeed(on_market=...) 콜백 — 장운영정보 WS 수신 즉시 VI 스냅샷 갱신."""
+        self._quant_note_vi_state(state)
+
+    def _quant_note_rest_price_or_book(self, code, payload):
+        """REST 시세·호가 응답의 vi_cls_code → VI 스냅샷 폴백 갱신(관측 시각은 응답의 observed_at/지금)."""
+        if kis_quant is None or not isinstance(payload, dict):
+            return
+        try:
+            raw = str(payload.get("vi_cls_code") or "").strip().upper()
+            act = kis_quant.parse_vi_cls_code(raw)
+            if act is None:
+                return
+            ts = kis_quant.normalize_ts(payload.get("observed_at")) or time.time()
+            src = str(payload.get("source") or "kis_rest")
+            if src == "kis":
+                src = "kis_rest:FHKST01010200"
+            self._quant_merge(code, {"vi_active": act, "vi_cls_code": raw, "vi_error": "",
+                                     "vi_source": src, "vi_observed_at": ts})
+        except Exception:
+            pass
+
+    def _quant_needed_items(self):
+        """활성 조건식이 실제로 쓰는 정량 항목 집합 — 쓰지 않는 봇은 REST 조회·WS 구독을 늘리지 않는다."""
+        keys = set(self.QUANT_ITEM_KEYS)
+        items = set()
+
+        def scan(obj, depth=0):
+            if depth > 14:
+                return
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if isinstance(k, str) and k in keys:
+                        items.add(k)
+                    scan(v, depth + 1)
+            elif isinstance(obj, (list, tuple)):
+                for x in obj:
+                    scan(x, depth + 1)
+            elif isinstance(obj, str) and obj in keys:
+                items.add(obj)
+
+        try:
+            scan(self.cfg.get("rule_conditions") or {})
+            for c in self._four_slot_cards():
+                if rule_slots is not None:
+                    scan(rule_slots.strategy_slots_of(c))
+                else:
+                    scan(c.get("rule_slots"))
+        except Exception:
+            pass
+        return items
+
+    def _refresh_quant_rest(self, codes, items):
+        """WS 정량 스냅샷이 없거나 오래된 종목만 REST 폴백(호가 FHKST01010200 · VI FHPST01390000)으로 보충한다.
+        실패·미구현(모의서버 등)은 조용히 넘긴다 — 조건은 기존처럼 '데이터 없음'으로 안전 폴백.
+        """
+        if kis_quant is None or not items:
+            return
+        codes = [str(c or "").strip().upper() for c in (codes or []) if str(c or "").strip()]
+        if not codes:
+            return
+        now = time.time()
+        need_ob = "orderbook_bid_ask_ratio" in items
+        need_vi = "vi_active" in items
+        try:
+            api = self.ensure_api()
+        except Exception:
+            return
+        if api is None:
+            return
+        # ---- VI 현황 목록(FHPST01390000) — 전체 종목 한 번에, 20초에 한 번만
+        if need_vi and (now - float(self._quant_vi_rest_at or 0.0)) >= 20.0:
+            self._quant_vi_rest_at = now
+            try:
+                doc = api.vi_status(self.td()) or {}
+                by_code = doc.get("by_code") or {}
+                for c in codes:
+                    row = by_code.get(c)
+                    if isinstance(row, dict):
+                        self._quant_note_vi_state({**row, "source": doc.get("source") or "kis_rest:FHPST01390000"}, code_hint=c)
+            except Exception:
+                pass
+        for code in codes:
+            snap = self._quant_get(code)
+            want_call = False
+            if need_ob:
+                ob_ts = kis_quant.normalize_ts(snap.get("orderbook_observed_at")) or 0.0
+                if snap.get("orderbook_real") is not True or (now - ob_ts) > 20.0:
+                    want_call = True
+            if need_vi:
+                vi_ts = kis_quant.normalize_ts(snap.get("vi_observed_at")) or 0.0
+                if str(snap.get("vi_cls_code") or "").upper() not in ("Y", "N") or (now - vi_ts) > 20.0:
+                    want_call = True
+            if not want_call:
+                continue
+            if (now - float(self._quant_rest_at.get(code, 0.0) or 0.0)) < 15.0:
+                continue
+            self._quant_rest_at[code] = now
+            try:
+                book = api.orderbook(code)
+            except Exception:
+                continue
+            self._quant_note_orderbook(book)
+            self._quant_note_rest_price_or_book(code, book)
 
     # ---- v2.0.3: 실시간 웹소켓 (ws_client) — #2460 단일 허브 틱 공유 ------------------
     def _ws_public_error(self, msg):
@@ -2456,7 +2706,8 @@ class Bot:
             approval = ws_client.issue_approval_key(key, secret, base, timeout=8.0)
             codes = [s["code"] for s in self.watch][:getattr(ws_client, "MAX_SUBSCRIBE", 40)]
             tr = getattr(ws_client, "TR_DOMESTIC", "H0STCNT0")
-            feed = ws_client.RealtimeFeed(paper=(self.mode != "REAL"), on_tick=self._on_ws_tick)
+            feed = ws_client.RealtimeFeed(paper=(self.mode != "REAL"), on_tick=self._on_ws_tick,
+                                          on_orderbook=self._on_ws_orderbook, on_market=self._on_ws_market)
             # #2460: 대시보드가 허브면 양보하고 공유 틱을 읽는다 · 대시보드가 없을 때만 이 봇이 허브가 된다
             st = feed.start(approval, codes, tr_id=tr, owner_key=key, role="bot", steal_from=()) or {}
             if not st.get("connected"):
@@ -2483,6 +2734,17 @@ class Bot:
                 except Exception:
                     self._shared_writer = None
             self.log(f"실시간 시세 허브 연결 — {len(codes)}종목 체결 틱을 가상·모의·실전이 함께 씁니다 ({tr})")
+            # #2768: 조건식이 쓰는 정량 항목만 WS 구독을 추가한다(남은 41건 한도 안 — 모자라면 REST 폴백).
+            try:
+                need_q = self._quant_needed_items()
+                prefs = [p["code"] for p in self.open_positions()]
+                prefs += [w["code"] for w in self.watch if w["code"] not in prefs]
+                if "orderbook_bid_ask_ratio" in need_q and prefs:
+                    feed.subscribe_orderbook(prefs[0])
+                if "vi_active" in need_q and prefs:
+                    feed.subscribe_market_status(prefs)
+            except Exception:
+                pass
         except Exception as e:
             self.ws_state["connected"] = False
             self.ws_state["error"] = str(e)[:120]
@@ -2505,6 +2767,7 @@ class Bot:
             feed = self.ws_feed
             connected = False
             err = ""
+            st = {}
             if feed is not None:
                 try:
                     st = feed.status() or {}
@@ -2522,6 +2785,16 @@ class Bot:
                 self.ws_state["connected"] = False
                 if err:
                     self.ws_state["error"] = err[:120]
+            # #2768: WS 끊김·재연결 시 정량 스냅샷을 즉시 폐기한다(2차 방어선은 30/60초 만료).
+            reconn = int(st.get("reconnects") or 0) if feed is not None else 0
+            if self._quant_conn_prev is None:
+                self._quant_conn_prev = bool(self.ws_state.get("connected"))
+            elif self._quant_conn_prev and not self.ws_state.get("connected"):
+                self._quant_clear("실시간 시세 연결 끊김")
+            if reconn != self._quant_reconn_prev:
+                self._quant_clear("실시간 시세 재연결")
+            self._quant_conn_prev = bool(self.ws_state.get("connected"))
+            self._quant_reconn_prev = reconn
             if (not self.ws_state.get("connected") and self._shared_thread is None
                     and not getattr(self.args, "no_ws", False) and not getattr(self.args, "mock_base", None)):
                 if now - float(getattr(self, "_ws_retry_at", 0.0) or 0.0) >= 60.0:
@@ -2559,7 +2832,9 @@ class Bot:
         정상 틱마다 깨우면 30초 폴링 대기가 무력화된다 — 기준은 같은 종목의 직전 틱이 아니라
         마지막 wake/cycle 이후 쿨다운으로 두고, 시간 경과만으로는 깨우지 않는다.
         #2460: 이 봇이 허브면 받은 틱을 공유 파일로 내보내 다른 모드 봇도 함께 깨운다.
+        #2768: 틱의 KIS CTTR(실값)을 종목 정량 스냅샷에 즉시 반영한다.
         """
+        self._quant_note_tick(tick)
         try:
             w = self._shared_writer
             if w is not None and not self._ws_from_shared:
@@ -2641,6 +2916,7 @@ class Bot:
         self._hub_feed = False
         self.ws_feed = None
         self.ws_state["connected"] = False
+        self._quant_clear("봇 종료·WS 중지")
 
     # ---- v2.0.3: D-NXT · 거래소/세션 게이트 ---------------------------
     def order_exchange(self, code, now=None):
@@ -2832,9 +3108,10 @@ class Bot:
             return bar_cache[code]
 
         def eval_ctx_of(code, bars):
-            """기준 일봉 Series(tf='1d') + MtfContext — 켜진 행이 분봉을 쓸 때만 캐시를 읽는다."""
+            """기준 일봉 Series(tf='1d') + MtfContext — 켜진 행이 분봉을 쓸 때만 캐시를 읽는다.
+            #2768: 종목 정량 스냅샷(CTTR·VI·호가 잔량비)을 require_timestamp=True로 주입한다."""
             if code not in eval_cache:
-                s = rule_engine.Series(bars, tf="1d")
+                s = rule_engine.Series(bars, extra=self._quant_extra(code), tf="1d")
                 by_tf = {"1d": bars}
                 if need_min:
                     by_tf.update(self._minute_bars_for(code, need_min))
@@ -3167,7 +3444,7 @@ class Bot:
 
         def ctx_of(code, bars):
             if code not in eval_cache:
-                s = rule_engine.Series(bars, tf="1d")
+                s = rule_engine.Series(bars, extra=self._quant_extra(code), tf="1d")
                 by_tf = {"1d": bars}
                 if need_min:
                     by_tf.update(self._minute_bars_for(code, need_min))
@@ -4900,6 +5177,16 @@ class Bot:
             except KisError as e:
                 self.log(f"  ! {code} 현재가 실패: {e}")
         self._last_prices.update(prices)
+        # #2768: 조건식이 정량 3종을 쓸 때만 REST 폴백으로 호가·VI 스냅샷을 보충한다(실패는 무시).
+        try:
+            need_q = self._quant_needed_items()
+            if need_q:
+                for _c, _q in prices.items():
+                    if isinstance(_q, dict) and str(_q.get("vi_cls_code") or "").strip():
+                        self._quant_note_rest_price_or_book(_c, {**_q, "source": "kis_rest:FHKST01010100"})
+                self._refresh_quant_rest(sorted(codes), need_q)
+        except Exception:
+            pass
         self._corp_logged = set()
         self.check_corp_action_events(prices)       # 권리 이벤트(-30% 초과 갭) 의심 종목 자동 보류
         self.update_extremes(prices)

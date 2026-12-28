@@ -74,6 +74,11 @@ STALE_REASON = {"cttr": "체결강도 데이터 오래됨(만료)", "orderbook":
                 "vi": "VI 데이터 오래됨(만료)"}
 MISSING_TS_REASON = {"cttr": "체결강도 수신 시각 없음", "orderbook": "호가 수신 시각 없음",
                      "vi": "VI 수신 시각 없음"}
+# #2186: 수신 시각이 미래인 값은 시계 오차 허용 범위(FUTURE_TOLERANCE_S)를 넘으면 거부한다.
+# (만료 검사식 now - ts > max_age 는 미래값에서 음수가 되어 그대로 통과해 버리는 구멍을 막는다.)
+FUTURE_TOLERANCE_S = 5.0
+FUTURE_TS_REASON = {"cttr": "체결강도 수신 시각이 미래 — 거부", "orderbook": "호가 수신 시각이 미래 — 거부",
+                    "vi": "VI 수신 시각이 미래 — 거부"}
 TS_KEYS = ("observed_at", "ts", "received_at")
 
 
@@ -127,6 +132,18 @@ def _positive_age(v, name):
     f = float(v)
     if not math.isfinite(f) or f <= 0:
         raise ValueError(f"max_age_s({name})는 0 이하 불가 — 만료 검사를 끌 수 없음: {v!r}")
+    return f
+
+
+def resolve_future_tolerance_s(future_tolerance_s=None):
+    """미래 수신 시각 허용 오차(초) — None이면 FUTURE_TOLERANCE_S. 음수·NaN·무한대는 ValueError."""
+    if future_tolerance_s is None:
+        return float(FUTURE_TOLERANCE_S)
+    if isinstance(future_tolerance_s, bool) or not isinstance(future_tolerance_s, (int, float)):
+        raise ValueError(f"future_tolerance_s는 0 이상의 수만 허용: {future_tolerance_s!r}")
+    f = float(future_tolerance_s)
+    if not math.isfinite(f) or f < 0:
+        raise ValueError(f"future_tolerance_s는 0 이상의 유한수만 허용: {future_tolerance_s!r}")
     return f
 
 
@@ -493,18 +510,24 @@ def _observed_ts(extra, pos, specific_key, obj=None):
     return None
 
 
-def _fresh(item, ts, now, max_age, require_timestamp):
-    """(통과?, 사유) — 시각 없음은 require_timestamp=True일 때만 막고, 시각이 있으면 max_age 초과 시 막는다."""
+def _fresh(item, ts, now, max_age, require_timestamp, future_tolerance=None):
+    """(통과?, 사유) — 시각 없음은 require_timestamp=True일 때만 막고,
+    미래 시각은 허용 오차(`future_tolerance`, 기본 FUTURE_TOLERANCE_S)를 넘으면 거부, 오래된 시각은 max_age 초과 시 막는다.
+    경계값(now + 허용 오차 == ts, now - ts == max_age)은 통과한다."""
     if ts is None:
         if require_timestamp:
             return False, MISSING_TS_REASON[item]
         return True, ""
+    tol = resolve_future_tolerance_s(future_tolerance)
+    if ts - now > tol:
+        return False, FUTURE_TS_REASON[item]
     if now - ts > max_age:
         return False, STALE_REASON[item]
     return True, ""
 
 
-def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_timestamp=False):
+def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_timestamp=False,
+                    future_tolerance_s=None):
     """`Series.extra`(+pos 명시값) → 조건 평가기가 쓰는 정규화 quant 스냅샷.
 
     신선도(stale) — #2114·#2117:
@@ -518,6 +541,9 @@ def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_t
     - 수신 시각이 **없는** 스냅샷(시각 없이 값만 넘기는 기존 호출·단위 테스트)은 `require_timestamp=False`(기본)면
       그대로 통과한다. `require_timestamp=True`(인자 또는 extra/pos의 `quant_require_timestamp`/`require_timestamp`=True)면
       `MISSING_TS_REASON`(`"체결강도 수신 시각 없음"` 등)으로 막는다. 실시간 경로는 True 권장.
+    - 수신 시각이 **미래**면(시계 오차 허용 `future_tolerance_s`, 기본 `FUTURE_TOLERANCE_S`=5초를 넘으면)
+      `FUTURE_TS_REASON`(`"체결강도 수신 시각이 미래 — 거부"` 등)으로 거부한다(#2186).
+      밀리초 epoch(1e11 초과)는 `normalize_ts()`가 epoch 초로 나눠 정규화하므로 초 단위와 같은 신선도 판정을 받는다.
 
     반환 키:
       cttr, cttr_source, cttr_error, cttr_observed_at, cttr_stale, shnu_rate,
@@ -542,6 +568,7 @@ def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_t
         now = time.time()
     out["now_ts"] = now
     ages = resolve_max_age_s(max_age_s)
+    f_tol = resolve_future_tolerance_s(future_tolerance_s)
     if not require_timestamp:
         for k in ("quant_require_timestamp", "require_timestamp"):
             rt = _lookup(k, extra, pos)
@@ -559,7 +586,7 @@ def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_t
     elif cttr is not None and cttr >= 0:
         ts = _observed_ts(extra, pos, "cttr_observed_at")
         out["cttr_observed_at"] = ts
-        fresh, why = _fresh("cttr", ts, now, ages["cttr"], require_timestamp)
+        fresh, why = _fresh("cttr", ts, now, ages["cttr"], require_timestamp, f_tol)
         if not fresh:
             out["cttr_error"] = why
             out["cttr_stale"] = why == STALE_REASON["cttr"]
@@ -589,7 +616,7 @@ def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_t
         out["vi_cls_code"] = code_s or ("Y" if vi_active else "N")
         ts = _observed_ts(extra, pos, "vi_observed_at")
         out["vi_observed_at"] = ts
-        fresh, why = _fresh("vi", ts, now, ages["vi"], require_timestamp)
+        fresh, why = _fresh("vi", ts, now, ages["vi"], require_timestamp, f_tol)
         if not fresh:
             out["vi_error"] = why
             out["vi_stale"] = why == STALE_REASON["vi"]
@@ -619,7 +646,7 @@ def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_t
         elif pr["ratio"] is None:
             out["orderbook_error"] = "호가 데이터 없음"
         else:
-            fresh, why = _fresh("orderbook", ts, now, ages["orderbook"], require_timestamp)
+            fresh, why = _fresh("orderbook", ts, now, ages["orderbook"], require_timestamp, f_tol)
             if not fresh:
                 out["orderbook_bid_ask_ratio"] = None
                 out["orderbook_error"] = why
@@ -646,7 +673,7 @@ def normalize_quant(extra=None, pos=None, now_ts=None, max_age_s=None, require_t
                 out["orderbook_total_ask"] = _num(_lookup("orderbook_total_ask", extra, pos))
                 out["orderbook_source"] = ob_src or "kis"
                 out["orderbook_real"] = True
-                fresh, why = _fresh("orderbook", ts, now, ages["orderbook"], require_timestamp)
+                fresh, why = _fresh("orderbook", ts, now, ages["orderbook"], require_timestamp, f_tol)
                 if not fresh:
                     out["orderbook_error"] = why
                     out["orderbook_stale"] = why == STALE_REASON["orderbook"]

@@ -6,7 +6,7 @@
 - 외부 설치 0개: socket / ssl / hashlib / base64 / struct / select 만 사용
 - RFC6455 프레임 인코딩·디코딩 (마스킹, 126/127 확장 길이, 핑/퐁/클로즈, 분할 프레임)
 - 한투 실시간 웹소켓: 모의 ws://ops.koreainvestment.com:31000 / 실전 :21000
-  구독 TR: H0STCNT0 (국내주식 실시간체결가) · H0UNCNT0 (통합 실시간체결가) · H0NXCNT0 (NXT 실시간체결가) · H0STASP0 (국내주식 실시간 호가·10단계)
+  구독 TR: H0STCNT0 (국내주식 실시간체결가) · H0UNCNT0 (통합 실시간체결가) · H0NXCNT0 (NXT 실시간체결가) · H0STASP0 (국내주식 실시간 호가·10단계) · H0STMKO0/H0NXMKO0/H0UNMKO0 (장운영정보·VI 발동/해제 — #2768)
   최대 41종목 구독(체결+호가+통보 합산), 체결 틱 수신 → on_tick 콜백 (전략 엔진·분봉 조립·킬스위치/손절/익절 평가 트리거)
   호가(H0STASP0)는 화면에 연 종목 1개만 구독하고 종목이 바뀌면 이전 종목 구독을 해지한다(한도 보호 · 체결 우선).
 - 한투가 암호화(encrypted=Y)로 보내는 체결 데이터는 순수 파이썬 AES-256-CBC 로 복호화한다.
@@ -41,6 +41,7 @@ TR_DOMESTIC = "H0STCNT0"       # 국내주식 실시간체결가
 TR_UNIFIED = "H0UNCNT0"        # 통합(KRX+NXT) 실시간체결가
 TR_NXT = "H0NXCNT0"            # 국내주식 실시간체결가(NXT) — #2059
 TR_ORDERBOOK = "H0STASP0"      # #6801 국내주식 실시간 호가(10단계)
+TR_MARKET_KRX = "H0STMKO0"     # #2059 장운영정보(KRX) — VI_CLS_CODE 등
 SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED, TR_NXT, TR_ORDERBOOK)
 # #2059: 공식 H0STCNT0/H0UNCNT0 체결가 컬럼은 47개(0..46, MARKET_CLS_CODE 포함).
 # 기존 코드가 쓰던 46개(0..45) 페이로드도 같은 순서의 앞부분이라 함께 호환한다.
@@ -326,6 +327,13 @@ class SharedTickWriter:
                     "time": str((tick or {}).get("time") or ""),
                     "ts": now, "seq": self._seq,
                 }
+                # #2768: 공유 틱에도 KIS 정량(CTTR·SHNU_RATE·VI_STND_PRC)과 수신 시각을 실어 보낸다 —
+                #   대시보드 허브가 받은 틱을 봇이 그대로 quant 스냅샷으로 주입할 수 있게 한다.
+                for k in ("tr_id", "shnu_rate", "vi_stnd_prc", "observed_at"):
+                    if k in (tick or {}) and (tick or {}).get(k) is not None:
+                        ev[k] = tick.get(k)
+                if "cttr" in (tick or {}):
+                    ev["cttr"] = (tick or {}).get("cttr")      # None 이면 None 그대로 — 이전 값 대체 금지
                 self._ticks[code] = ev
                 self._events.append(ev)
                 if len(self._events) > 500:
@@ -926,12 +934,13 @@ class KisRealtimeClient:
 
     def __init__(self, approval_key, paper=True, tr_id=TR_DOMESTIC, on_tick=None, log=None,
                  host=None, port=None, max_reconnects=2, owner_key=None, role="client", steal_from=(),
-                 key_refresher=None, on_orderbook=None):
+                 key_refresher=None, on_orderbook=None, on_market=None):
         self.approval_key = approval_key
         self.paper = bool(paper)
         self.tr_id = tr_id if tr_id in SUPPORTED_TR else TR_DOMESTIC
         self.on_tick = on_tick
         self.on_orderbook = on_orderbook     # #6801 H0STASP0 실시간 호가 콜백
+        self.on_market = on_market           # #2768 장운영정보(VI 발동/해제) 상태 콜백
         self.log = log
         self.host = host or WS_HOST
         self.port = int(port or (WS_PORT_PAPER if paper else WS_PORT_REAL))
@@ -955,7 +964,10 @@ class KisRealtimeClient:
         self._aes = None
         self._last_ticks = {}
         self._last_books = {}                        # #6801 종목별 최신 H0STASP0 호가
+        self._last_markets = {}                      # #2768 종목별 최신 장운영정보(VI 상태)
         self._ob_code = ""                           # #6801·#6809 호가 구독은 화면에 연 종목 1개만
+        self._mk_codes = []                          # #2768 장운영정보(VI) 구독 종목(한도 안에서)
+        self._mk_tr_id = TR_MARKET_KRX
         self._stats = {
             "connected": False, "started": False, "tr_id": self.tr_id, "paper": self.paper,
             "url": self.url(), "subscribed": 0, "ticks": 0, "callback_errors": 0,
@@ -964,6 +976,7 @@ class KisRealtimeClient:
             "reconnect_backoff": 0, "reconnect_round": 0,
             "key_refresh_count": 0, "key_refreshed_at": "",
             "books": 0, "last_book_at": "", "ob_code": "", "ob_subscribed": False, "ob_limited": False,
+            "markets": 0, "last_market_at": "", "mk_subscribed": 0, "mk_limited": False,
         }
 
     def url(self):
@@ -1031,8 +1044,8 @@ class KisRealtimeClient:
         with self._lock:
             same = (self._ob_code == code and bool(self._stats.get("ob_subscribed")))
             if not same:
-                # 체결 구독 수 + 호가 1건이 41건 한도 안인지 (같은 종목이어도 TR 이 다르면 별도 등록)
-                if len(self._codes) + 1 > MAX_SUBSCRIBE:
+                # 체결 구독 수 + 장운영정보 구독 수 + 호가 1건이 41건 한도 안인지 (같은 종목이어도 TR 이 다르면 별도 등록)
+                if len(self._codes) + len(self._mk_codes) + 1 > MAX_SUBSCRIBE:
                     self._stats["ob_limited"] = True
                     self._stats["ob_subscribed"] = False
                     self._stats["ob_code"] = ""
@@ -1066,6 +1079,51 @@ class KisRealtimeClient:
             if code:
                 return self._last_books.get(str(code).upper())
             return dict(self._last_books)
+
+    def last_market(self, code=None):
+        """#2768 종목별 최신 장운영정보(VI 상태) — 없으면 None."""
+        with self._lock:
+            if code:
+                return self._last_markets.get(str(code).upper())
+            return dict(self._last_markets)
+
+    def subscribe_market_status(self, codes, tr_id=TR_MARKET_KRX):
+        """#2768 장운영정보(VI 발동/해제) WS 구독 — 체결·호가 구독 뒤 남은 41건 한도 안에서만.
+
+        한투 WS 1접속은 체결·호가·장운영정보 합산 41건 한도다. 체결을 우선하고,
+        한도가 차면 초과 종목은 구독하지 않고 REST 폴백(FHPST01390000·호가 output2 vi_cls_code)에 맡긴다.
+        """
+        tid = str(tr_id or TR_MARKET_KRX).upper()
+        if tid not in kis_quant.MARKET_STATUS_FIELDS:
+            return {"ok": False, "error": f"지원하지 않는 장운영정보 TR: {tid}"}
+        clean = []
+        for c in codes or []:
+            c = str(c or "").strip().upper()
+            if re.fullmatch(r"[0-9A-Z]{6}", c) and c not in clean:
+                clean.append(c)
+        with self._lock:
+            room = MAX_SUBSCRIBE - len(self._codes) - (1 if self._ob_code else 0)
+            room = max(0, room)
+            take = clean[:room]
+            limited = len(clean) > len(take)
+            ws = self._ws
+            connected = bool(ws is not None and self._stats.get("connected") and not self._stop)
+            sent = 0
+            if connected:
+                for c in take:
+                    try:
+                        self._send_subscribe(c, "1", tr_id=tid)
+                        sent += 1
+                        time.sleep(0.04)
+                    except Exception as e:
+                        self._set_error(f"장운영정보 구독 실패({c}): {type(e).__name__}: {e}")
+                        break
+            self._mk_codes = take
+            self._mk_tr_id = tid
+            self._stats["mk_subscribed"] = len(take)
+            self._stats["mk_limited"] = bool(limited)
+            return {"ok": True, "tr_id": tid, "requested": len(clean), "subscribed": len(take),
+                    "limited": bool(limited), "connected": connected, "sent": sent}
 
     def subscribe_symbol(self, code):
         """#6521 동적 구독 — 화면에서 연 종목을 실시간 구독에 추가한다(최대 41종목, 가득 차면 오래된 동적 종목 우선 교체)."""
@@ -1110,13 +1168,19 @@ class KisRealtimeClient:
         try:
             with self._lock:
                 codes_now = list(self._codes)      # 동적 구독 변경과 엯키지 않게 복사본으로 순회
-                ob_code = self._ob_code if (self._ob_code and len(codes_now) + 1 <= MAX_SUBSCRIBE) else ""
+                mk_codes_now = list(self._mk_codes)
+                ob_code = (self._ob_code if (self._ob_code and len(codes_now) + len(mk_codes_now) + 1 <= MAX_SUBSCRIBE)
+                           else "")
             for i, code in enumerate(codes_now):
                 self._send_subscribe(code, "1")
                 time.sleep(0.04)
             if ob_code:
                 # #6801 재연결 시에도 화면에 연 종목의 호가 구독을 다시 신청한다
                 self._send_subscribe(ob_code, "1", tr_id=TR_ORDERBOOK)
+            for mcode in mk_codes_now[:max(0, MAX_SUBSCRIBE - len(codes_now) - (1 if ob_code else 0))]:
+                # #2768 재연결 시 장운영정보(VI) 구독도 다시 신청한다
+                self._send_subscribe(mcode, "1", tr_id=self._mk_tr_id)
+                time.sleep(0.04)
         except Exception:
             try:
                 ws.close()
@@ -1311,6 +1375,24 @@ class KisRealtimeClient:
             if rt and rt != "0":
                 self._set_error(str(body.get("msg1") or body.get("msg_cd") or "구독 오류"))
             return
+        if parsed["kind"] == "market":
+            # #2768 장운영정보(VI 발동/해제) 수신 — H0UNMKO0은 종목코드 컬럼이 없어
+            #   한 종목만 구독한 경우 그 구독 종목코드를 매핑한다.
+            for st in parsed.get("states") or []:
+                if not st.get("code") and len(self._mk_codes) == 1:
+                    st["code"] = self._mk_codes[0]
+                with self._lock:
+                    self._stats["markets"] = int(self._stats.get("markets") or 0) + 1
+                    self._stats["last_market_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    if st.get("code"):
+                        self._last_markets[st["code"]] = st
+                if self.on_market:
+                    try:
+                        self.on_market(st)
+                    except Exception:
+                        with self._lock:
+                            self._stats["callback_errors"] += 1
+            return
         if parsed["kind"] == "orderbook":
             # #6801 H0STASP0 실시간 호가 수신
             for bk in parsed.get("books") or []:
@@ -1375,17 +1457,19 @@ class KisRealtimeClient:
 class RealtimeFeed:
     """대시보드용 웹소켓 피드 관리자 — 상태 조회·틱 콜백·안전 폴백."""
 
-    def __init__(self, paper=True, on_tick=None, on_orderbook=None):
+    def __init__(self, paper=True, on_tick=None, on_orderbook=None, on_market=None):
         self.paper = bool(paper)
         self.on_tick = on_tick
         self.on_orderbook = on_orderbook      # #6801 H0STASP0 실시간 호가 콜백
+        self.on_market = on_market            # #2768 장운영정보(VI 발동/해제) 상태 콜백
         self.client = None
         self._state = {"started": False, "connected": False, "ticks": 0, "last_tick_at": "",
                        "last_error": "", "last_error_at": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
                        "fallback": "REST 폴링", "url": "", "reconnects": 0,
                        "reconnect_backoff": 0, "reconnect_round": 0,
                        "key_refresh_count": 0, "key_refreshed_at": "",
-                       "books": 0, "last_book_at": "", "ob_code": "", "ob_subscribed": False, "ob_limited": False}
+                       "books": 0, "last_book_at": "", "ob_code": "", "ob_subscribed": False, "ob_limited": False,
+                       "markets": 0, "last_market_at": "", "mk_subscribed": 0, "mk_limited": False}
 
     def start(self, approval_key, codes, tr_id=TR_DOMESTIC, owner_key=None, role="dashboard",
               steal_from=(), key_refresher=None):
@@ -1401,8 +1485,14 @@ class RealtimeFeed:
             if self.on_orderbook:
                 self.on_orderbook(book)
 
+        def _mk_cb(st):
+            self._state["markets"] = int(self._state.get("markets") or 0) + 1
+            self._state["last_market_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if self.on_market:
+                self.on_market(st)
+
         client = KisRealtimeClient(approval_key, paper=self.paper, tr_id=tr_id, on_tick=_cb,
-                                   on_orderbook=_ob_cb,
+                                   on_orderbook=_ob_cb, on_market=_mk_cb,
                                    owner_key=owner_key, role=role, steal_from=steal_from,
                                    key_refresher=key_refresher)
         self._state["started"] = True
@@ -1459,6 +1549,16 @@ class RealtimeFeed:
                     "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
         return res
 
+    def subscribe_market_status(self, codes, tr_id=TR_MARKET_KRX):
+        """#2768 장운영정보(VI 발동/해제) 구독 — 남은 41건 한도 안에서만, 나머지는 REST 폴백."""
+        if self.client is None:
+            return {"ok": True, "connected": False, "subscribed": 0, "limited": False,
+                    "note": "웹소켓 미연결 — VI는 REST 폴백"}
+        try:
+            return self.client.subscribe_market_status(codes, tr_id=tr_id)
+        except Exception as e:
+            return {"ok": False, "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
+
     def stop(self):
         if self.client is not None:
             try:
@@ -1487,6 +1587,10 @@ class RealtimeFeed:
                        "ob_code": c.get("ob_code", st.get("ob_code", "")),
                        "ob_subscribed": c.get("ob_subscribed", st.get("ob_subscribed", False)),
                        "ob_limited": c.get("ob_limited", st.get("ob_limited", False)),
+                       "markets": c.get("markets", st.get("markets", 0)),
+                       "last_market_at": c.get("last_market_at") or st.get("last_market_at", ""),
+                       "mk_subscribed": c.get("mk_subscribed", st.get("mk_subscribed", 0)),
+                       "mk_limited": c.get("mk_limited", st.get("mk_limited", False)),
                        "url": c.get("url", st.get("url"))})
         st["fallback"] = "REST 폴링" if not st.get("connected") else "실시간 웹소켓"
         return st

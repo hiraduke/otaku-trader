@@ -1,5 +1,12 @@
 # KIS 정량 3종(체결강도 CTTR · VI 발동 · 호가 잔량비) 파서·조건 설계
 
+> **후속 연결 반영(2026-12-28, #2768)**: §4의 `kis_bot.py` 실시간 연결을 후속 PR에서 구현했다 —
+> 체결 틱(CTTR)·호가 WS(H0STASP0 잔량비)·장운영정보 WS(H0STMKO0/H0NXMKO0/H0UNMKO0 VI)와
+> REST 폴백(FHKST01010200·FHPST01390000)을 종목 스냅샷(`Bot._quant_by_code`)에 모아
+> `eval_strategy_signals()`·`eval_four_slot_signals()`의 `Series(extra={"quant": …, "quant_require_timestamp": True})`로 주입한다.
+> 미래 수신 시각은 `FUTURE_TOLERANCE_S`(기본 5초) 초과 시 거부하고 밀리초 epoch는 초로 정규화한다.
+> 화면 라벨의 `(실시간 연결 전)` 문구는 조건식 UI PR과의 파일 겹침을 피하려 이번 PR에서 정리하지 않았다(별도 정리 대상).
+
 > 기준: `hiraduke/otaku-trader` `main` `1051bf5` (PR #70 직후) · #2059 · 병합 전 보강 #2114·#2117
 > 범위: 파서·정규화·조건 평가기·문장 라벨 추가까지. **`kis_bot.py` 등 안전 게이트 5파일은 0줄 diff**
 > (실제 매매 연결은 추후 별도 PR — 아래 "추후 kis_bot 연결 체크포인트" 참고)
