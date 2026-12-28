@@ -3362,6 +3362,152 @@ def t23_live_minute_bar_2958():
         shutil.rmtree(td, ignore_errors=True)
 
 
+def t24_cond_2row_3178():
+    print("\n[24] #3163·#3178·#3183~#3186 조건편집 상하 2단 스케치 정본 — 봉 주기 6종(3·10·15분 리샘플) · 6종 조건 개별 저장·재로딩·엔진 평가")
+    import rule_engine as re_
+    src = open(DASH, encoding="utf-8").read()
+    st, s0, _ = get("/api/settings")
+    eztp0 = s0.get("eztp") or {}
+    tfs = [o[1] for o in (eztp0.get("tfs") or [])]
+    check("#3183·#3184 EZTP 봉 주기 드롭다운 6종 — 1분봉·3분봉·5분봉·10분봉·15분봉·일봉",
+          tfs == ["1분봉", "3분봉", "5분봉", "10분봉", "15분봉", "일봉"], str(tfs))
+    ops = [o[0] for o in (eztp0.get("ops") or [])]
+    check("#3163·#3170 EZTP 비교 연산자 8종 — 상향돌파·하향이탈 정식 노출",
+          len(ops) == 8 and ops[:6] == ["gt", "gte", "lt", "lte", "eq", "between"] and ops[-2:] == ["cross_up", "cross_down"], str(ops))
+    check("#3164·#3172·#3178·#3195 스케치 정본 정적 검사 — 상단 헤더 타이틀 없음 · 우측 미리보기 패널 제거 · 2단 수직 그리드(ce-2grid) · 봉주기 드롭다운(eztfsel) · 보다+수치+조건 · ezOps 숨김 필터·노란 안내·시안 문구 없음",
+          'id="cePreviewSentence"' not in src and 'id="ceSentence"' not in src
+          and 'class="ce-2grid"' in src and 'data-eztfsel=' in src and 'function ceEztpTfSel(' in src
+          and '<span class="ce-rel">보다</span>' in src and 'class="ce-rhs"' in src and 'class="ce-opsel"' in src
+          and 'function ezOps(){ return ezAllOps(); }' in src
+          and '엔진 지원 중' not in src and '지원 구분' not in src
+          and '기간 시작' in src and 'ceEztpParamsHtml' in src
+          # #3260 지표 목록 무주석 — 항목 아래 회색 수식 주석(<small>) 제거, 이름만 1줄
+          and 'rows.length > 1 ? "두 줄 조건 (AND)' not in src
+          and 'data-eztptpl="${esc(t.id)}"' in src and '}>${esc(t.label)}</button>' in src,
+          "")
+    # 6종 조건 개별 1건씩 — 숫자 비교 / 지표 vs 지표 / 보정 % / 기간 지표 / 상향돌파 / 하향이탈
+    conds = [
+        ("숫자 비교", {"left": {"item": "close", "tf": "1m", "offset": 0, "params": {}}, "op": "gte",
+                    "right": {"kind": "value", "value": 70000, "unit": "원"}}),
+        ("지표 vs 지표", {"left": {"item": "close", "tf": "3m", "offset": 0, "params": {}}, "op": "gt",
+                       "right": {"kind": "item", "item": "open", "tf": "1d", "offset": 1, "params": {}, "pct": 0}}),
+        ("보정 %", {"left": {"item": "close", "tf": "5m", "offset": 2, "params": {}}, "op": "gte",
+                  "right": {"kind": "item", "item": "prev_close", "tf": "5m", "offset": 1, "params": {}, "pct": 1}}),
+        ("기간 지표", {"left": {"item": "close", "tf": "1m", "offset": 0, "params": {}}, "op": "gte",
+                    "right": {"kind": "item", "item": "period_high", "tf": "1m", "offset": 0,
+                              "params": {"rangeStart": 20, "barsAgo": 1}, "pct": 0}}),
+        ("상향돌파", {"left": {"item": "close", "tf": "1m", "offset": 0, "params": {}}, "op": "cross_up",
+                   "right": {"kind": "item", "item": "vwma", "tf": "5m", "offset": 1,
+                             "params": {"period": 20}, "pct": 0}}),
+        ("하향이탈", {"left": {"item": "close", "tf": "10m", "offset": 0, "params": {}}, "op": "cross_down",
+                   "right": {"kind": "item", "item": "vwma", "tf": "15m", "offset": 0,
+                             "params": {"period": 20}, "pct": 0}}),
+    ]
+    st0, s_before, _ = get("/api/settings")
+    orig = json.loads(json.dumps(s_before.get("strategies") or [], ensure_ascii=False))
+    strats = json.loads(json.dumps(orig, ensure_ascii=False))
+    sw = next(x for x in strats if x["id"] == "swing_breakout")
+    sw["rule_conditions"]["buy"] = {"rows": [
+        {"id": "ABCDEF"[k], "on": True, "join": "AND", "key": "eztp", "tf": rw["left"]["tf"], "params": {"eztp": rw}}
+        for k, (_nm, rw) in enumerate(conds)]}
+    st, r, _ = post("/api/settings", {"strategies": strats, "strategy_id": "swing_breakout"})
+    check("#3168 조건 유형 6종(숫자 비교·지표 vs 지표·보정%·기간 지표·상향돌파·하향이탈) 각 1건씩 /api/settings 저장 200",
+          st == 200 and r.get("ok"), str(r)[:160])
+    st, s1, _ = get("/api/settings")
+    sw1 = next(x for x in (s1.get("strategies") or []) if x["id"] == "swing_breakout")
+    rows1 = sw1["rule_conditions"]["buy"]["rows"]
+    ezr = [x["params"]["eztp"] for x in rows1]
+    check("#3168 저장 후 재로딩 — 6종 조건 값 그대로 유지 (숫자 70000원 / 지표 open 1d 1봉 전 / 보정 +1% / 기간 최고가 시작 20~끝 1봉 전 / 상향돌파 VWMA 5분 1봉 전 / 하향이탈 15분봉 VWMA)",
+          len(ezr) == 6
+          and ezr[0]["right"]["kind"] == "value" and ezr[0]["right"]["value"] == 70000 and ezr[0]["right"]["unit"] == "원" and ezr[0]["left"]["tf"] == "1m"
+          and ezr[1]["right"]["item"] == "open" and ezr[1]["right"]["tf"] == "1d" and ezr[1]["right"]["offset"] == 1 and ezr[1]["left"]["tf"] == "3m"
+          and ezr[2]["right"]["item"] == "prev_close" and ezr[2]["right"]["tf"] == "5m" and ezr[2]["right"]["pct"] == 1 and ezr[2]["left"]["offset"] == 2
+          and ezr[3]["right"]["item"] == "period_high" and ezr[3]["right"]["params"].get("rangeStart") == 20 and ezr[3]["right"]["params"].get("barsAgo") == 1
+          and ezr[4]["op"] == "cross_up" and ezr[4]["right"]["item"] == "vwma" and ezr[4]["right"]["tf"] == "5m" and ezr[4]["right"]["params"].get("period") == 20
+          and ezr[5]["op"] == "cross_down" and ezr[5]["left"]["tf"] == "10m" and ezr[5]["right"]["tf"] == "15m",
+          json.dumps(ezr, ensure_ascii=False)[:260])
+    # 1) 정규화 — 3m·10m·15m 통과, 모르는 값은 1d 안전 변환
+    n3 = re_.normalize_eztp_cond({"left": {"item": "close", "tf": "3m"}, "op": "gte", "right": {"kind": "value", "value": 1}})
+    n10 = re_.normalize_eztp_cond({"left": {"item": "close", "tf": "10m"}, "op": "gte", "right": {"kind": "value", "value": 1}})
+    n15 = re_.normalize_eztp_cond({"left": {"item": "close", "tf": "15m"}, "op": "gte", "right": {"kind": "value", "value": 1}})
+    n99 = re_.normalize_eztp_cond({"left": {"item": "close", "tf": "99m"}, "op": "gte", "right": {"kind": "value", "value": 1}})
+    check("#3184 rule_engine EZTP 봉 주기 3m·10m·15m 정규화 통과 · 모르는 값은 일봉(1d) 안전 변환",
+          n3["left"]["tf"] == "3m" and n10["left"]["tf"] == "10m" and n15["left"]["tf"] == "15m" and n99["left"]["tf"] == "1d", "")
+    # 2) 실제 리샘플 — 1분봉 60개 → 3분봉 20 · 5분봉 12 · 10분봉 6 · 15분봉 4
+    b1m = [{"d": (f"2026122809{i:02d}" if i < 60 else f"2026122810{i - 60:02d}"), "o": 100 + i, "h": 101 + i,
+            "l": 99 + i, "c": 100 + i, "v": 1000, "t": 100000} for i in range(60)]
+    rc = {tf: len(re_.resample_to(b1m, tf)) for tf in ("3m", "5m", "10m", "15m")}
+    check("#3184 rule_engine.resample_to 3·5·10·15분봉 실제 리샘플 — 1분봉 60봉에서 20/12/6/4봉",
+          rc == {"3m": 20, "5m": 12, "10m": 6, "15m": 4}, str(rc))
+
+    def _ev(rw, bars, i, base_tf="1d", by_tf=None):
+        nr = re_.normalize_rules({"buy": {"rows": [{"id": "A", "on": True, "join": "AND", "key": "eztp",
+                                                "params": {"eztp": rw}}]}, "sell": {"rows": []}}, strict=True)
+        s = re_.Series(bars, tf=base_tf)
+        mtf = re_.MtfContext(s, by_tf or {}, base_tf) if by_tf is not None else None
+        out = re_.eval_rows(nr["buy"]["rows"], s, i, None, "", mtf=mtf)
+        return out["items"][0]
+
+    def _db(cs):
+        return [{"d": f"202601{i + 1:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": c, "v": 1000, "t": 101000}
+                for i, c in enumerate(cs)]
+
+    e_num = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "gte", "right": {"kind": "value", "value": 70000, "unit": "원"}},
+                _db([69000, 70000, 71000]), 1)
+    e_num_no = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "gte", "right": {"kind": "value", "value": 70000, "unit": "원"}},
+                   _db([69000, 70000, 71000]), 0)
+    check("#3168 [숫자 비교] 엔진 평가 — 종가 ≥ 70,000원 참/거짓과 읽는 문장('종가 70,000원 ≥ 70,000원')",
+          e_num["ok"] is True and e_num_no["ok"] is False and "70,000원" in e_num["text"], e_num["text"])
+    e_item = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "gt",
+                  "right": {"kind": "item", "item": "open", "tf": "1d", "offset": 1, "pct": 0}}, _db([100, 111]), 1)
+    check("#3168 [지표 vs 지표] 엔진 평가 — 현재 종가 > 1봉 전 시가 참과 문장",
+          e_item["ok"] is True and "시가" in e_item["text"], e_item["text"])
+    e_pct = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "gte",
+                 "right": {"kind": "item", "item": "open", "tf": "1d", "offset": 1, "pct": 1}}, _db([100, 111]), 1)
+    check("#3168 [보정 %] 엔진 평가 — 1봉 전 시가 +1% 기준 비교 참과 '+1%' 문장",
+          e_pct["ok"] is True and "+1%" in e_pct["text"], e_pct["text"])
+    e_ph = _ev(conds[3][1], b1m, 19, base_tf="1m")
+    check("#3168 [기간 지표] 엔진 평가 — 기간 최고가(시작 20~끝 1봉 전) 비교 참과 문장",
+          e_ph["ok"] is True and "기간 최고가" in e_ph["text"], e_ph["text"])
+    e_up = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "cross_up",
+                "right": {"kind": "value", "value": 11, "unit": "원"}}, _db([10, 10, 12, 12]), 2)
+    e_up_no = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "cross_up",
+                   "right": {"kind": "value", "value": 11, "unit": "원"}}, _db([10, 10, 12, 12]), 3)
+    e_dn = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "cross_down",
+                "right": {"kind": "value", "value": 10, "unit": "원"}}, _db([12, 12, 9, 9]), 2)
+    e_dn_no = _ev({"left": {"item": "close", "tf": "1d", "offset": 0}, "op": "cross_down",
+                   "right": {"kind": "value", "value": 10, "unit": "원"}}, _db([12, 12, 9, 9]), 3)
+    check("#3168 [상향돌파·하향이탈] 엔진 평가 — 직전 봉 대비 뚫은 바로 그 1봉만 참(다음 봉 계속 위에 있어도 거짓)",
+          e_up["ok"] is True and e_up_no["ok"] is False and "상향돌파" in e_up["text"]
+          and e_dn["ok"] is True and e_dn_no["ok"] is False and "하향이탈" in e_dn["text"],
+          f"{e_up['text']} / {e_dn['text']}")
+    e_3m = _ev({"left": {"item": "close", "tf": "3m", "offset": 0}, "op": "gt",
+                "right": {"kind": "item", "item": "open", "tf": "10m", "offset": 1, "pct": 0}}, b1m, 59, base_tf="1m", by_tf={"1m": b1m})
+    e_3m_no = _ev({"left": {"item": "close", "tf": "3m", "offset": 0}, "op": "gte",
+                   "right": {"kind": "value", "value": 0, "unit": "원"}}, _db([100, 101]), 1, base_tf="1d", by_tf={})
+    m_av = re_.MtfContext(re_.Series(_db([100, 101]), tf="1d"), {"1m": b1m}, "1d").available()
+    check("#3184 3분봉·10분봉 조건 실제 평가(1분봉에서 MtfContext 리샘플) · 자료 없으면 다른 주기로 바꾸지 않고 '3분봉 데이터 없음'",
+          e_3m["ok"] is True and "3분봉" in (e_3m.get("tf_label") or "") + e_3m["text"]
+          and e_3m_no["ok"] is False and "3분봉 데이터 없음" in e_3m_no["text"]
+          and m_av.get("3m") == 20 and m_av.get("10m") == 6 and m_av.get("15m") == 4,
+          f"{e_3m['text']} / {e_3m_no['text'][:60]} / {m_av}")
+    # 3) 기존 저장 조건 100% 호환 — 원본 전략(홍인기·불개미·서희파더·기본 스윙/단타) 그대로 복원·재로딩
+    st, r2, _ = post("/api/settings", {"strategies": orig, "strategy_id": "swing_breakout"})
+    st, s2, _ = get("/api/settings")
+    after = json.loads(json.dumps(s2.get("strategies") or [], ensure_ascii=False))
+    hm = {x["id"]: x for x in after}
+    om = {x["id"]: x for x in orig}
+    same_keys = set(hm) == set(om)
+    check("#3168 기존 저장 전략 100% 호환 — 원본 복원 후 홍인기·불개미·서희파더·기본 전략의 조건식·4슬롯 값이 바이트 단위로 그대로 유지",
+          st == 200 and r2.get("ok") and same_keys and all(
+              json.dumps(hm.get(k, {}).get("rule_conditions"), sort_keys=True, ensure_ascii=False) ==
+              json.dumps(om.get(k, {}).get("rule_conditions"), sort_keys=True, ensure_ascii=False)
+              and json.dumps(hm.get(k, {}).get("rule_slots"), sort_keys=True, ensure_ascii=False) ==
+              json.dumps(om.get(k, {}).get("rule_slots"), sort_keys=True, ensure_ascii=False)
+              for k in om),
+          f"ids {sorted(set(om) ^ set(hm))[:5]}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -3407,6 +3553,7 @@ def main():
         t15_전략명_일시_구DB()
         t16_전략편집1단계()
         t17_전략편집2단계()
+        t24_cond_2row_3178()
         t18_전략편집3단계()
         t19_다운로드로그_테마()
         t20_시황태그(run)

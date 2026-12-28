@@ -48,11 +48,14 @@ GROUPS = ["가격·등락", "거래량·거래대금", "지표·추세", "수급
 TF_OPTIONS = [["1m", "1분봉"], ["5m", "5분봉"], ["15m", "15분봉"],
               ["1d", "일봉"], ["1w", "주봉"]]
 TF_LABEL = dict(TF_OPTIONS)
+TF_LABEL.update({"3m": "3분봉", "10m": "10분봉"})     # #3184 EZTP 봉 주기 드롭다운 — 3분봉·10분봉(1분봉에서 리샘플)
 TF_DEFAULT = "1d"
-TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15}
+TF_MINUTES = {"1m": 1, "3m": 3, "5m": 5, "10m": 10, "15m": 15}
 TF_ALIAS = {"": "", "기본": "", "default": "", "base": "",
             "1m": "1m", "m1": "1m", "1": "1m", "1분": "1m", "1분봉": "1m", "분봉": "1m",
+            "3m": "3m", "m3": "3m", "3": "3m", "3분": "3m", "3분봉": "3m",
             "5m": "5m", "m5": "5m", "5": "5m", "5분": "5m", "5분봉": "5m",
+            "10m": "10m", "m10": "10m", "10": "10m", "10분": "10m", "10분봉": "10m",
             "15m": "15m", "m15": "15m", "15": "15m", "15분": "15m", "15분봉": "15m",
             "d": "1d", "1d": "1d", "day": "1d", "daily": "1d", "일": "1d", "일봉": "1d",
             "w": "1w", "1w": "1w", "week": "1w", "weekly": "1w", "주": "1w", "주봉": "1w"}
@@ -121,7 +124,7 @@ def _date8(d):
 
 
 def normalize_tf(v):
-    """봉 주기 값 → '' | '1m' | '5m' | '15m' | '1d' | '1w' (모르는 값은 '기본')."""
+    """봉 주기 값 → '' | '1m' | '3m' | '5m' | '10m' | '15m' | '1d' | '1w' (모르는 값은 '기본')."""
     s = str(v or "").strip().lower().replace(" ", "")
     return TF_ALIAS.get(s, "")
 
@@ -203,7 +206,7 @@ def _agg(chunk, d):
 
 
 def resample_to(bars, target):
-    """봉 배열을 target 주기로 묶는다 (1분봉→5·15분·일봉, 일봉→주봉).
+    """봉 배열을 target 주기로 묶는다 (1분봉→3·5·10·15분·일봉, 일봉→주봉).
 
     분봉은 버킷 시작 시각(ts), 일봉·주봉은 마지막 봉 날짜를 `d` 로 씁니다.
     """
@@ -211,7 +214,7 @@ def resample_to(bars, target):
     bars = [b for b in (bars or []) if isinstance(b, dict)]
     if not bars or target in ("", "1m"):
         return list(bars)
-    if target in ("5m", "15m"):
+    if target in ("3m", "5m", "10m", "15m"):
         step = TF_MINUTES[target]
         groups, order = {}, []
         for b in bars:
@@ -1227,8 +1230,10 @@ def _op_param(label="조건", default=">="):
 #  · 비교(op)               : 보다 크다/이상/보다 작다/이하/같다/사이 (+ 상향돌파/하향이탈)
 #  · ② 오른쪽               : 숫자(값) 또는 다른 지표(+ 보정 %)
 # 기존 CATALOG 조건(key 변경 없음)과 같은 rule_conditions rows 안에 함께 저장된다.
-EZTP_TF_OPTIONS = [["1m", "1분봉"], ["5m", "5분봉"], ["1d", "일봉"]]
-EZTP_TF_ALIAS = {"", "1d", "1m", "5m", "15m", "1d", "1w", "daily", "day", "min1", "min5"}
+EZTP_TF_OPTIONS = [["1m", "1분봉"], ["3m", "3분봉"], ["5m", "5분봉"],
+                   ["10m", "10분봉"], ["15m", "15분봉"], ["1d", "일봉"]]
+EZTP_TF_KEYS = {t[0] for t in EZTP_TF_OPTIONS}
+EZTP_TF_ALIAS = {"", "1d", "1m", "3m", "5m", "10m", "15m", "1w", "daily", "day", "min1", "min3", "min5", "min10", "min15"}
 EZTP_OPS = [
     ["gt", "보다 크다"], ["gte", "이상"], ["lt", "보다 작다"],
     ["lte", "이하"], ["eq", "같다"], ["between", "사이"],
@@ -1428,7 +1433,7 @@ def normalize_eztp_cond(raw):
             raise ValueError("오른쪽 지표를 골라 주세요")
         out["item"] = item
         tf = normalize_tf(src.get("tf"))
-        if tf in ("1m", "5m", "1d"):
+        if tf in EZTP_TF_KEYS:
             out["tf"] = tf
         else:
             out["tf"] = "1d"
@@ -3047,7 +3052,10 @@ class MtfContext:
             if t and bars:
                 src[t] = [b for b in bars if isinstance(b, dict)]
         s1m = src.get("1m") or []
+        s3m = src.get("3m") or (resample_to(s1m, "3m") if s1m else [])
         s5m = src.get("5m") or (resample_to(s1m, "5m") if s1m else [])
+        s10m = src.get("10m") or (resample_to(s1m, "10m") if s1m else
+                                  (resample_to(s5m, "10m") if s5m else []))
         s15m = src.get("15m") or (resample_to(s1m, "15m") if s1m else
                                   (resample_to(s5m, "15m") if s5m else []))
         s1d = src.get("1d") or (resample_to(s1m, "1d") if s1m else [])
@@ -3063,7 +3071,9 @@ class MtfContext:
         if getattr(base, "bar_kind", lambda: "")() == "intraday" and getattr(base, "daily", None) is None:
             base.daily = self.daily_series
         for t, bars, why in (("1m", s1m, "1분봉 미수집"),
+                             ("3m", s3m, "1분봉 미수집"),
                              ("5m", s5m, "1분봉 미수집"),
+                             ("10m", s10m, "분봉 미수집"),
                              ("15m", s15m, "분봉 미수집"),
                              ("1d", s1d, "일봉 미수집"),
                              ("1w", s1w, "일봉 데이터 부족")):
@@ -3073,7 +3083,7 @@ class MtfContext:
                     and self.daily_series is not base and self.daily_series.n == len(bars):
                 s = self.daily_series
             else:
-                daily_ref = self.daily_series if t in ("1m", "5m", "15m") else None
+                daily_ref = self.daily_series if t in ("1m", "3m", "5m", "10m", "15m") else None
                 s = Series(bars, extra=base.extra, tf=t, daily=daily_ref)
             self.series[t] = s
             if s is None:
@@ -3520,10 +3530,10 @@ def simulate(rules, bars, extra=None, fees=True, inds=None, bars_by_tf=None, bas
     lines += indicator_lines(inds, s, {l["name"] for l in lines})
     return {"ok": True, "stats": stats, "trades": trades, "markers": markers,
             "bars": bar_out, "lines": lines, "rules": rules, "bar_count": n,
-            "mtf": {"used": [t for t in ("1m", "5m", "15m", "1d", "1w") if t in used_tf],
-                    "labels": [TF_LABEL.get(t, t) for t in ("1m", "5m", "15m", "1d", "1w") if t in used_tf],
+            "mtf": {"used": [t for t in ("1m", "3m", "5m", "10m", "15m", "1d", "1w") if t in used_tf],
+                    "labels": [TF_LABEL.get(t, t) for t in ("1m", "3m", "5m", "10m", "15m", "1d", "1w") if t in used_tf],
                     "available": mtf.available() if mtf is not None else {},
-                    "missing": [TF_LABEL.get(t, t) for t in ("1m", "5m", "15m", "1d", "1w")
+                    "missing": [TF_LABEL.get(t, t) for t in ("1m", "3m", "5m", "10m", "15m", "1d", "1w")
                                 if t in used_tf and mtf is not None and mtf.series.get(t) is None
                                 and mtf.base_tf != t]}}
 

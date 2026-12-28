@@ -2968,27 +2968,25 @@ def t_ui():
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.9)
             g1920 = _ce0593()
-            check("#2529 1920×1080 EZTP 조건 편집 — 2열 통합: [줄 설정=편집 카드 | 미리보기] 나란히, 아래 전폭 타점 차트 · 각 칸 따로 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 동시 펼침 · 중복 '조건식 N줄' 칼럼 없음",
+            check("#2529·#3195 1920×1080 EZTP 조건 편집 — 우측 미리보기 패널 제거 후 편집 카드 1열 전폭 · 아래 전폭 타점 차트 · 편집 칸 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 동시 펼침 · 중복 '조건식 N줄' 칼럼 없음",
                   g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2 and g1920["ezOverflowX"] <= 0
-                  and g1920["condRows"] == 3 and g1920["prevItems"] == 3 and g1920["setRows"] == 3 and g1920["letters"] == "ABC"
-                  and g1920["prevOY"] == "auto" and g1920["setOY"] == "auto"
+                  and g1920["condRows"] == 3 and g1920["prevItems"] == 0 and g1920["setRows"] == 3 and g1920["letters"] == "ABC"
+                  and g1920["prev"] is None and g1920["sentence"] is None and g1920["setOY"] == "auto"
                   and g1920["ezScroll"] <= 2
                   and g1920["head"]["b"] <= g1920["ez3"]["t"] + 2 and g1920["ez3"]["t"] >= g1920["head"]["t"]
-                  and g1920["set"]["r"] <= g1920["prev"]["l"] + 2 and abs(g1920["set"]["t"] - g1920["prev"]["t"]) <= 2
-                  and g1920["set"]["w"] >= 500 and g1920["prev"]["w"] >= 340
-                  and g1920["set"]["b"] <= g1920["ez3"]["b"] + 2 and g1920["prev"]["b"] <= g1920["ez3"]["b"] + 2
-                  and g1920["sentence"]["l"] >= g1920["prev"]["l"] and g1920["sentence"]["r"] <= g1920["prev"]["r"] + 1
+                  and g1920["set"]["w"] >= 700
+                  and g1920["set"]["b"] <= g1920["ez3"]["b"] + 2
                   and g1920["detail"]["l"] >= g1920["set"]["l"] and g1920["detail"]["r"] <= g1920["set"]["r"] + 1
-                  # #2610 3단: ① 상단 2열 → ② 중단 수식 관계식 바(가로 100%, 두 열 아래) → ③ 하단 타점 차트(가로 100%, 수식 바 아래)
-                  and g1920["footrow"]["t"] >= g1920["set"]["b"] - 2 and g1920["footrow"]["t"] >= g1920["prev"]["b"] - 2
-                  and abs(g1920["footrow"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["footrow"]["r"] - g1920["prev"]["r"]) <= 2
+                  # #2610 3단: ① 상단 1열 편집 → ② 중단 수식 관계식 바(가로 100%) → ③ 하단 타점 차트(가로 100%, 수식 바 아래)
+                  and g1920["footrow"]["t"] >= g1920["set"]["b"] - 2
+                  and abs(g1920["footrow"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["footrow"]["r"] - g1920["set"]["r"]) <= 2
                   and g1920["market"]["t"] >= g1920["footrow"]["t"] - 2 and g1920["market"]["b"] <= g1920["footrow"]["b"] + 2
                   and g1920["formula"]["t"] >= g1920["footrow"]["t"] - 2 and g1920["formula"]["b"] <= g1920["footrow"]["b"] + 2
                   and g1920["chips"]["l"] >= g1920["footrow"]["l"] - 1 and g1920["chips"]["r"] <= g1920["footrow"]["r"] + 1
-                  and g1920["chart"]["t"] >= g1920["footrow"]["b"] - 2 and g1920["chart"]["t"] >= g1920["prev"]["b"] - 2 and g1920["chart"]["t"] >= g1920["set"]["b"] - 2
-                  and abs(g1920["chart"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["chart"]["r"] - g1920["prev"]["r"]) <= 2
+                  and g1920["chart"]["t"] >= g1920["footrow"]["b"] - 2 and g1920["chart"]["t"] >= g1920["set"]["b"] - 2
+                  and abs(g1920["chart"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["chart"]["r"] - g1920["set"]["r"]) <= 2
                   and g1920["chart"]["r"] <= g1920["col"]["r"] + 2
-                  and g1920["box"]["h"] >= 240 and g1920["box"]["w"] >= g1920["set"]["w"] + g1920["prev"]["w"] - 6
+                  and g1920["box"]["h"] >= 240 and g1920["box"]["w"] >= g1920["set"]["w"] - 6
                   and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["h"] >= 230 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
                   and g1920["box"]["b"] <= g1920["foot"]["t"] + 2 and g1920["foot"]["b"] <= g1920["vh"],
                   json.dumps({k: g1920[k] for k in ("head", "ez3", "prev", "set", "footrow", "chips", "chart", "box", "cv", "foot", "condRows", "letters", "docOverflow", "colScroll", "prevOY", "setOY")}, ensure_ascii=False)[:1600])
@@ -3000,7 +2998,7 @@ def t_ui():
                 rows.forEach((r, i) => { r.id = ceLetter(i); });
                 rules[side].expr = '';
                 SE.selCond = {side: side, idx: 0}; ceRenderAll();
-                const cols = ['.ce-ez3-set', '.ce-ez3-prev'].map(s => document.querySelector(s));
+                const cols = ['.ce-ez3-set'].map(s => document.querySelector(s));
                 cols.forEach(c => { c.scrollTop = 99999; });
                 const ez3 = document.getElementById('ceEz3');
                 const box = document.getElementById('ceChartBox');
@@ -3014,10 +3012,10 @@ def t_ui():
                     boxH: Math.round(box.getBoundingClientRect().height),
                     docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
             })()""")
-            check("#2529 25행(A~Y) 규칙 — 2열(편집 카드·미리보기) 모두 25줄 동시 표시 · 두 칸 모두 따로 세로 스크롤(scrollTop>0 · scrollHeight≫clientHeight) · 바깥 영역(#ceEz3)은 스크롤 없음 · 차트 250px↑ 유지 · 가로 넘침 0",
-                  _n25["list"] == 25 and _n25["prev"] == 25 and _n25["set"] == 25 and _n25["letters"][0] == "A" and _n25["letters"][-1] == "Y"
-                  and all(_n25["colSh"][k] > _n25["colCh"][k] + 200 for k in range(2))
-                  and all(_n25["colTop"][k] > 0 for k in range(2))
+            check("#2529·#3195 25행(A~Y) 규칙 — 편집 카드 1열에 25줄 동시 표시 · 따로 세로 스크롤(scrollTop>0 · scrollHeight≫clientHeight) · 바깥 영역(#ceEz3)은 스크롤 없음 · 차트 250px↑ 유지 · 가로 넘침 0",
+                  _n25["list"] == 25 and _n25["prev"] == 0 and _n25["set"] == 25 and _n25["letters"][0] == "A" and _n25["letters"][-1] == "Y"
+                  and all(_n25["colSh"][k] > _n25["colCh"][k] + 200 for k in range(1))
+                  and all(_n25["colTop"][k] > 0 for k in range(1))
                   and _n25["sh"] <= _n25["ch"] + 2 and _n25["top"] == 0 and _n25["ovx"] <= 0 and _n25["docOv"] == 0
                   and _n25["boxH"] >= 230,
                   json.dumps(_n25, ensure_ascii=False)[:300])
@@ -3034,14 +3032,12 @@ def t_ui():
                   and ec4["boxH"] >= 268 and ec4["colScroll"] <= 2 and ec4["pageScrollMax"] >= 0,
                   f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} pageScrollMax={ec4['pageScrollMax']} docOv={ec4['docOverflow']}")
             g1280 = _ce0593()
-            check("#2529·#6635 1280×1024 — 좁은 화면에서는 2열을 세로로 이어 붙여(스택) 가로 넘침·잘림 없이 표시 · 편집/미리보기 칸 최소 높이 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤 · 차트 전폭 268px↑",
+            check("#2529·#6635·#3195 1280×1024 — 편집 카드 1열 세로 스택(미리보기 패널 제거) 가로 넘침·잘림 없이 표시 · 편집 칸 최소 높이 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤 · 차트 전폭 268px↑",
                   g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["ezOverflowX"] <= 0
-                  and g1280["condRows"] == 3 and g1280["prevItems"] == 3 and g1280["setRows"] == 3
-                  and g1280["prev"]["t"] >= g1280["set"]["b"] - 2
-                  and g1280["prevOY"] == "auto" and g1280["setOY"] == "auto"
-                  and g1280["prevMinH"] == "150px" and g1280["setMinH"] == "150px"
-                  and g1280["prev"]["h"] >= 150 and g1280["set"]["h"] >= 150
-                  and g1280["prev"]["h"] <= 262 and g1280["set"]["h"] <= 262
+                  and g1280["condRows"] == 3 and g1280["prevItems"] == 0 and g1280["setRows"] == 3
+                  and g1280["prev"] is None and g1280["setOY"] == "auto"
+                  and g1280["setMinH"] == "150px"
+                  and g1280["set"]["h"] >= 150 and g1280["set"]["h"] <= 262
                   and g1280["ezScroll"] >= 0 and g1280["pageScrollMax"] >= 0
                   and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
                   and g1280["box"]["h"] >= 268 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
@@ -3066,10 +3062,10 @@ def t_ui():
             pg.set_viewport_size({"width": 1280, "height": 800})
             time.sleep(0.9)
             g800 = _ce0593()
-            check("#2529·#6531 1280×800 — 가로 넘침 0 · 2열(편집·미리보기) 각 칸 세로 스크롤로 전체 내용 유지 · 차트 박스 268px↑(좁은 화면도 ≥268) · 차트 캔버스가 박스에 맞음",
+            check("#2529·#6531·#3195 1280×800 — 가로 넘침 0 · 편집 카드 1열 세로 스크롤로 전체 내용 유지 · 차트 박스 268px↑(좁은 화면도 ≥268) · 차트 캔버스가 박스에 맞음",
                   g800["docOverflow"] == 0 and g800["colOverflowX"] <= 0 and g800["ezOverflowX"] <= 0
                   and g800["box"]["h"] >= 268
-                  and g800["prevOY"] == "auto" and g800["setOY"] == "auto"
+                  and g800["setOY"] == "auto"
                   and abs(g800["chart"]["w"] - g800["col"]["w"]) <= 4
                   and g800["cv"]["h"] <= g800["box"]["h"] + 4,
                   json.dumps({k: g800[k] for k in ("chart", "box", "cv", "fit", "docOverflow", "colScroll")}, ensure_ascii=False)[:300])
@@ -9389,7 +9385,7 @@ def t_owner_feedback_1223_ui():
                 const ez3 = q('#ceEz3'), col = q('#stratEditMask .ce-detail-col');
                 const rows = [...document.querySelectorAll('#ceDetail .ce-setrow')];
                 const letters = rows.map(r => (r.querySelector('.ce-ltr') || {}).textContent || '');
-                const cols = ['.ce-ez3-set', '.ce-ez3-prev'].map(s => q(s));
+                const cols = ['.ce-ez3-set'].map(s => q(s));
                 cols.forEach(c => { if (c) c.scrollTop = 99999; });
                 return {rows: rows.length, letters,
                     prevItems: document.querySelectorAll('#ceSentence .ce-prev-item').length,
@@ -9403,13 +9399,13 @@ def t_owner_feedback_1223_ui():
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     fit: col.className, vh: innerHeight, vw: innerWidth};
             })()""")
-            check("#2529 25줄(A~Y) 조건식 — 2열(편집 카드·미리보기) 모두 25줄 동시 표시 · 두 칸 각각 내부 세로 스크롤(overflow-y:auto · scrollHeight>clientHeight · scrollTop>0) · A~Y 25줄",
-                  bool(cond) and cond["rows"] == 25 and cond["prevItems"] == 25 and cond["setRows"] == 25
+            check("#2529·#3195 25줄(A~Y) 조건식 — 편집 카드 1열에 25줄 동시 표시 · 따로 세로 스크롤(overflow-y:auto · scrollHeight>clientHeight · scrollTop>0) · A~Y 25줄",
+                  bool(cond) and cond["rows"] == 25 and cond["prevItems"] == 0 and cond["setRows"] == 25
                   and cond["letters"][0] == "A" and cond["letters"][-1] == "Y"
-                  and all(cond["colOY"][k] == "auto" and cond["colSH"][k] > cond["colCH"][k] + 100 and cond["colTop"][k] > 0 for k in range(2))
+                  and all(cond["colOY"][k] == "auto" and cond["colSH"][k] > cond["colCH"][k] + 100 and cond["colTop"][k] > 0 for k in range(1))
                   and cond["scrollH"] <= cond["clientH"] + 2 and cond["ezOverflowX"] <= 0,
                   str({k: cond.get(k) for k in ("rows", "prevItems", "setRows", "overflowY", "scrollH", "clientH", "scrollTop", "colSH", "colCH", "colTop", "ezOverflowX", "letters")})[:280])
-            check("#2529 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 두 칸만 세로 스크롤(바깥 칼럼·그리드 영역 스크롤 0) · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
+            check("#2529 25줄 조건식에서도 1920×1080 레이아웃 안 밀림 — 편집 칸만 세로 스크롤(바깥 칼럼·그리드 영역 스크롤 0) · 가로 넘침 0 · 타점 차트·저장 버튼 화면 안",
                   cond["colScroll"] <= 2 and cond["docOverflow"] == 0 and cond["colOverflowX"] <= 0
                   and cond["chart"]["b"] <= cond["vh"] and cond["foot"]["b"] <= cond["vh"]
                   and cond["chart"]["h"] >= 250,
@@ -9427,7 +9423,7 @@ def t_owner_feedback_1223_ui():
                         ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
                         pageScrollMax: ps ? (ps.scrollHeight - ps.clientHeight) : -1, pageScrollTop: 0,
                         fit: col.className, docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
-                const cols = ['.ce-ez3-set', '.ce-ez3-prev'].map(s => q(s));
+                const cols = ['.ce-ez3-set'].map(s => q(s));
                 cols.forEach(c => { if (c) c.scrollTop = 120; });
                 res.cols = cols.map(c => c ? {oy: getComputedStyle(c).overflowY, sh: c.scrollHeight, ch: c.clientHeight, top: c.scrollTop} : null);
                 cols.forEach(c => { if (c) c.scrollTop = 0; });
@@ -9437,7 +9433,7 @@ def t_owner_feedback_1223_ui():
                 if (ps){ ps.scrollTop = 150; res.pageScrollTop = ps.scrollTop; ps.scrollTop = 0; }
                 return res;
             })()""")
-            check("#2529·#6635 1280×1024에서도 25줄은 2칸 각자 내부 스크롤 유지 · 넘치는 만큼 페이지 전체 스크롤 · 가로 넘침 0",
+            check("#2529·#6635·#3195 1280×1024에서도 25줄은 편집 칸 1열 내부 스크롤 유지 · 넘치는 만큼 페이지 전체 스크롤 · 가로 넘침 0",
                   cond1280["scrollH"] <= cond1280["clientH"] + 2
                   and cond1280["ezScrollTop"] == 0 and cond1280["colScroll"] <= 2
                   and all(c and c["oy"] == "auto" and c["sh"] > c["ch"] + 50 and c["top"] > 0 for c in cond1280["cols"])
@@ -10157,6 +10153,215 @@ def t_cond_on_toggle_1225_ui():
         try:
             if orig is not None:
                 jreq("/api/settings", {"strategies": orig, "strategy_id": TID or "swing_breakout"})
+        except Exception:
+            pass
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
+def t_cond_2row_sketch_3178_ui():
+    print("\n[20b] #3163·#3178·#3183~#3186·#3195 조건편집 상하 2단 스케치 정본 — 수직 열 정렬 · 봉주기 6종 드롭다운 · 조건 드롭다운 8종 · 우측 미리보기 제거 · 저장 후 재오픈")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    orig = None
+    TID = "swing_breakout"
+    try:
+        meta = jreq("/api/settings")[1]
+        orig = json.loads(json.dumps(meta["strategies"]))
+        strats = json.loads(json.dumps(orig))
+        tgt = next((x for x in strats if x.get("id") == TID), None)
+        if tgt is None:
+            tgt = next(x for x in strats if isinstance(x.get("rule_conditions"), dict)); TID = tgt["id"]
+        if not isinstance(tgt.get("rule_conditions"), dict): tgt["rule_conditions"] = {}
+        if not isinstance(tgt["rule_conditions"].get("buy"), dict): tgt["rule_conditions"]["buy"] = {"rows": []}
+        rows_new = [
+            {"left": {"item": "close", "tf": "1m", "offset": 0}, "op": "gte", "right": {"kind": "value", "value": 70000, "unit": "원"}},
+            {"left": {"item": "close", "tf": "5m", "offset": 0}, "op": "gte", "right": {"kind": "item", "item": "open", "tf": "1d", "offset": 1, "pct": 1}},
+            {"left": {"item": "close", "tf": "1m", "offset": 0}, "op": "gte", "right": {"kind": "item", "item": "period_high", "tf": "1m", "offset": 0, "pct": 0, "params": {"rangeStart": 20, "barsAgo": 1}}},
+            {"left": {"item": "close", "tf": "1m", "offset": 0}, "op": "cross_up", "right": {"kind": "item", "item": "vwma", "tf": "5m", "offset": 1, "pct": 0, "params": {"period": 20}}},
+            {"left": {"item": "close", "tf": "10m", "offset": 0}, "op": "cross_down", "right": {"kind": "item", "item": "vwma", "tf": "15m", "offset": 0, "pct": 0, "params": {"period": 20}}},
+        ]
+        tgt["rule_conditions"]["buy"] = {"rows": [
+            {"id": "ABCDE"[k], "on": True, "join": "AND", "key": "eztp", "tf": rw["left"]["tf"], "params": {"eztp": rw}}
+            for k, rw in enumerate(rows_new)]}
+        tgt["rule_conditions"]["expr"] = ""
+        st0, r0, _ = jreq("/api/settings", {"strategies": strats, "strategy_id": TID})
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.8)
+        pg.evaluate("""(tid) => { const c = document.querySelector('#ceEzCondList [data-ezcond="' + tid + '"]'); if (c) c.click(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow.eztp').length === 5", timeout=20000)
+        time.sleep(0.6)
+        MEAS = """(() => {
+            const cards = [...document.querySelectorAll('#ceDetail .ce-setrow.eztp')];
+            const r = e => { if (!e) return null; const b = e.getBoundingClientRect();
+                return {l: Math.round(b.left), r: Math.round(b.right), w: Math.round(b.width), t: Math.round(b.top), b: Math.round(b.bottom)}; };
+            const selInfo = s => s ? {id: s.id, v: s.value, txt: s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : '',
+                opts: [...s.options].map(o => o.text), rect: r(s)} : null;
+            const out = cards.map(c => {
+                const grid = c.querySelector('.ce-2grid');
+                const opts = c.querySelector('select.ce-opsel');
+                const rhs = c.querySelector('.ce-rhs');
+                return {
+                    nKids: grid ? grid.children.length : 0,
+                    nums: [...c.querySelectorAll('.ce-num')].map(e => e.textContent.trim()),
+                    leftTf: selInfo(c.querySelector('select[data-eztfsel="left"]')),
+                    rightTf: selInfo(c.querySelector('select[data-eztfsel="right"]')),
+                    offs: [...c.querySelectorAll('input[data-ezoff]')].map(i => ({id: i.id, v: i.value, rect: r(i)})),
+                    items: [...c.querySelectorAll('.ce-2item select')].map(selInfo),
+                    rels: [...c.querySelectorAll('.ce-rel')].map(e => e.textContent.trim()),
+                    relRects: [...c.querySelectorAll('.ce-rel')].map(r),
+                    op: selInfo(opts), opOpts: opts ? [...opts.options].map(o => o.text) : [],
+                    rhs: r(rhs),
+                    pct: (c.querySelector('input[data-ezf="pct"]') || {}).value,
+                    hasPct: !!c.querySelector('input[data-ezf="pct"]'),
+                    val: (c.querySelector('input[data-ezf="val"]') || {}).value,
+                    hasVal: !!c.querySelector('input[data-ezf="val"]'),
+                    params: [...c.querySelectorAll('[data-ezparam]')].map(i => ({k: i.dataset.ezparam, v: i.value,
+                        label: ((i.closest('label') || {}).textContent || '').replace(/\\s+/g, ' ').trim()})),
+                    text: c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 240),
+                    overflow: c.scrollWidth - c.clientWidth
+                };
+            });
+            const ez3 = document.getElementById('ceEz3');
+            return {n: cards.length,
+                prevPanel: !!document.getElementById('cePreviewSentence'), sentence: !!document.getElementById('ceSentence'),
+                ez3Cols: ez3 ? getComputedStyle(ez3).gridTemplateColumns : '',
+                setW: Math.round(document.getElementById('ceEditCol').getBoundingClientRect().width),
+                ez3W: Math.round(ez3.getBoundingClientRect().width),
+                rowH: cards.map(c => Math.round(c.getBoundingClientRect().height)),
+                cards: out, docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                headText: (document.querySelector('.ce-ez3-h') || {}).textContent || ''};
+        })()"""
+        m = pg.evaluate(MEAS)
+        cA, cB, cC, cD, cE = m["cards"]
+        six_tf = ["1분봉", "3분봉", "5분봉", "10분봉", "15분봉", "일봉"]
+        eight_op = [">", "≥", "<", "≤", "=", "사이", "상향돌파", "하향이탈"]
+        catm = pg.evaluate("""(() => ({n: document.querySelectorAll('#ceCatalog .ce-cat-btn').length,
+            smalls: document.querySelectorAll('#ceCatalog .ce-cat-btn small').length,
+            heights: [...document.querySelectorAll('#ceCatalog .ce-cat-btn')].map(b => Math.round(b.getBoundingClientRect().height)),
+            grpInfo: document.querySelectorAll('#ceCatalog .ce-ezg-h .ce-ezinfo').length}))()""")
+        check("#3260 지표 목록 무주석 — 항목 아래 회색 수식 주석(<small>) 0건 · 이름만 표시 · 그룹 헤더 ⓘ 유지 · 항목 높이 컴팩트(≤44px)",
+              catm["n"] >= 10 and catm["smalls"] == 0 and catm["grpInfo"] >= 1 and max(catm["heights"]) <= 44, str(catm)[:240])
+        check("#3195 우측 미리보기 패널 통째로 제거 — #cePreviewSentence·#ceSentence 없음 · 편집 카드 1열이 전폭(ez3W-2 이내) · 가로 넘침 0",
+              st0 == 200 and m["n"] == 5 and m["prevPanel"] is False and m["sentence"] is False
+              and m["setW"] >= m["ez3W"] - 4 and m["docOv"] == 0,
+              str({k: m[k] for k in ("n", "prevPanel", "sentence", "setW", "ez3W", "docOv")})[:240])
+        check("#3178 상하 2단 카드 5장 — 줄마다 ①·② 표식과 14칸 그리드 · 모든 카드 가로 넘침 0 · 카드 높이 170px 이하",
+              all(c["nKids"] == 14 and c["nums"] == ["①", "②"] and c["overflow"] == 0 for c in m["cards"])
+              and all(0 < h <= 170 for h in m["rowH"]), str(m["rowH"]))
+        check("#3183·#3184 봉 주기 드롭다운 6종(1분봉·3분봉·5분봉·10분봉·15분봉·일봉) — 카드마다 왼쪽 봉 주기 선택칸에 전부 노출",
+              all((c["leftTf"] or {}).get("opts") == six_tf for c in m["cards"]),
+              str([(c["leftTf"] or {}).get("opts") for c in m["cards"]][:2]))
+        check("#3163·#3170 조건선택 드롭다운 8종 — ≥ / > / ≤ / < / = / 사이 / 상향돌파 / 하향이탈 · 상향돌파(card D)·하향이탈(card E) 선택값 유지",
+              all(c["opOpts"] == eight_op for c in m["cards"])
+              and cD["op"]["v"] == "cross_up" and cD["op"]["txt"] == "상향돌파"
+              and cE["op"]["v"] == "cross_down" and cE["op"]["txt"] == "하향이탈",
+              f"{cA['opOpts']} / {cD['op']} / {cE['op']}")
+        check("#3178 수직 열 정렬 — 카드 B: ① 5분봉·0봉·종가 가 / ② 1봉 전 시가 보다 1% ≥ · 봉주기·몇봉전·항목·가/보다 칸이 위아래 같은 x·같은 폭",
+              cB["leftTf"]["txt"] == "5분봉" and cB["rightTf"]["txt"] == "일봉"
+              and cB["leftTf"]["rect"]["l"] == cB["rightTf"]["rect"]["l"] and cB["leftTf"]["rect"]["w"] == cB["rightTf"]["rect"]["w"]
+              and len(cB["offs"]) == 2 and cB["offs"][0]["rect"]["l"] == cB["offs"][1]["rect"]["l"]
+              and cB["items"][0]["txt"] == "종가" and cB["items"][1]["txt"] == "시가"
+              and cB["items"][0]["rect"]["l"] == cB["items"][1]["rect"]["l"]
+              and cB["rels"] == ["가", "보다"] and cB["relRects"][0]["l"] == cB["relRects"][1]["l"]
+              and cB["hasPct"] and str(cB["pct"]) == "1" and cB["op"]["v"] == "gte",
+              str({k: cB.get(k) for k in ("leftTf", "rightTf", "offs", "items", "rels", "relRects", "pct")})[:420])
+        check("#3163·#3178 숫자 모드 — ② 봉주기·몇봉전 칸 감춤(자리만 유지) · ② 항목 '숫자'·값 70000·원 · ① '1분봉 0봉 종가 가'",
+              cA["leftTf"]["txt"] == "1분봉" and cA["rightTf"] is None and len(cA["offs"]) == 1
+              and cA["items"][1]["txt"] == "숫자" and cA["hasVal"] and str(cA["val"]) == "70000"
+              and cA["rels"] == ["가", "보다"] and cA["op"]["v"] == "gte",
+              str({k: cA.get(k) for k in ("leftTf", "rightTf", "offs", "items", "val", "rels")})[:320])
+        check("#3203·#3207 기간 지표(기간 최고가) 카드 — 항목 옆 한글 라벨 '기간 시작 20 봉 전 ~ 끝 1 봉 전' 입력칸 표시 · VWMA 카드 '기간 20 봉'",
+              cC["items"][1]["txt"] == "기간 최고가"
+              and any(x["k"] == "rangeStart" and x["v"] == "20" and "기간 시작" in x["label"] for x in cC["params"])
+              and any(x["k"] == "barsAgo" and x["v"] == "1" and "끝" in x["label"] for x in cC["params"])
+              and "기간 최고가" in cC["text"]
+              and any(x["k"] == "period" and x["v"] == "20" and "기간" in x["label"] for x in cD["params"])
+              and cD["rightTf"]["txt"] == "5분봉" and str(cD["offs"][1]["v"]) == "1"
+              and cE["leftTf"]["txt"] == "10분봉" and cE["rightTf"]["txt"] == "15분봉",
+              f"C={cC['params']} D={cD['params']} E={(cE['leftTf'] or {}).get('txt')}/{(cE['rightTf'] or {}).get('txt')}")
+        # --- 편집 → 저장 → 새로 열기: card A 를 숫자→지표(3분봉·2봉 전 close)로 바꾸고, card D op 상향돌파→하향이탈, 저장
+        pg.evaluate("""() => { const c = document.querySelectorAll('#ceDetail .ce-setrow.eztp')[0];
+            const sel = c.querySelector('select[data-ezf="right"]'); sel.value = 'close';
+            sel.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        pg.wait_for_function("!!document.getElementById('ezRightTf_0')", timeout=10000)
+        time.sleep(0.4)
+        pg.evaluate("""() => { const sel = document.getElementById('ezRightTf_0'); sel.value = '3m';
+            sel.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        time.sleep(0.4)
+        pg.evaluate("""() => { const sel = document.getElementById('ezLeftTf_0'); sel.value = '10m';
+            sel.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        time.sleep(0.4)
+        pg.evaluate("""() => { const el = document.getElementById('ezLeftOff_0'); el.focus(); el.value = '2';
+            el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        time.sleep(0.4)
+        pg.evaluate("""() => { const el = document.getElementById('ezPct_0'); if (el){ el.focus(); el.value = '2.5';
+            el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); } }""")
+        time.sleep(0.3)
+        pg.evaluate("""() => { const c = document.querySelectorAll('#ceDetail .ce-setrow.eztp')[3];
+            const o = c.querySelector('select.ce-opsel'); o.value = 'cross_down';
+            o.dispatchEvent(new Event('change', {bubbles:true})); }""")
+        time.sleep(0.5)
+        pg.evaluate("document.getElementById('ceSave').click()")
+        pg.wait_for_function("(() => { const m = document.getElementById('ceMsg'); return m && /저장 완료/.test(m.textContent || ''); })()", timeout=20000)
+        time.sleep(0.6)
+        saved = next(x for x in jreq("/api/settings")[1]["strategies"] if x["id"] == TID)["rule_conditions"]["buy"]["rows"]
+        se = [x["params"]["eztp"] for x in saved]
+        check("#3168 카드 편집 → 저장 — card A 10분봉 2봉 전 종가 ≥ 3분봉 0봉 전 종가 +2.5% · card D 하향이탈로 실제 저장",
+              se[0]["left"]["tf"] == "10m" and se[0]["left"]["offset"] == 2 and se[0]["right"]["kind"] == "item"
+              and se[0]["right"]["item"] == "close" and se[0]["right"]["tf"] == "3m" and se[0]["right"]["offset"] == 0
+              and se[0]["right"]["pct"] == 2.5 and se[3]["op"] == "cross_down",
+              json.dumps(se[0], ensure_ascii=False)[:260])
+        # 새로 열기(페이지 리로드) → 저장된 조건이 그대로 새 카드로 열림
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.6)
+        pg.evaluate("""(tid) => { const c = document.querySelector('#ceEzCondList [data-ezcond="' + tid + '"]'); if (c) c.click(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow.eztp').length === 5", timeout=20000)
+        time.sleep(0.6)
+        m2 = pg.evaluate(MEAS)
+        dA, dD = m2["cards"][0], m2["cards"][3]
+        check("#3168 저장 후 다시 열기 — card A '10분봉 2봉 전 종가 가 / 3분봉 0봉 전 종가 보다 2.5% ≥' · card D '하향이탈' 값 그대로 복원",
+              dA["leftTf"]["txt"] == "10분봉" and str(dA["offs"][0]["v"]) == "2" and dA["rightTf"]["txt"] == "3분봉"
+              and dA["items"][0]["txt"] == "종가" and dA["items"][1]["txt"] == "종가"
+              and dA["leftTf"]["rect"]["l"] == dA["rightTf"]["rect"]["l"]
+              and dA["items"][0]["rect"]["l"] == dA["items"][1]["rect"]["l"]
+              and dA["rels"] == ["가", "보다"] and dA["relRects"][0]["l"] == dA["relRects"][1]["l"]
+              and dA["hasPct"] and str(dA["pct"]) == "2.5"
+              and dD["op"]["v"] == "cross_down" and dD["op"]["txt"] == "하향이탈",
+              str({k: dA.get(k) for k in ("leftTf", "rightTf", "offs", "items", "rels", "pct")})[:320])
+        # 기존 저장 전략(4슬롯 프리셋 등) 도 새 카드에서 정상 열림
+        existed = pg.evaluate("(SE.list || []).map(x => x.id)")
+        orig_ids = {x.get("id") for x in orig if x.get("id")}
+        other = next((x.get("id") for x in orig if x.get("id") and x.get("id") != TID
+                      and (((x.get("rule_conditions") or {}).get("buy") or {}).get("rows") or [])), None)
+        osel, orows = None, 0
+        if other:
+            pg.evaluate("(sid) => { if (typeof seSelect === 'function') seSelect(sid); }", other)
+            time.sleep(0.7)
+            osel = pg.evaluate("SE.sel")
+            orows = pg.evaluate("document.querySelectorAll('#ceDetail .ce-setrow').length")
+        check("#3168 기존 저장 전략 호환 — 테스트 전 저장 전략 id 집합이 목록에 그대로 유지 · 다른 기존 전략도 새 카드로 정상 열림 · 페이지 오류 0",
+              orig_ids <= set(existed) and (other is None or (osel == other and orows > 0)) and not errors,
+              f"orig={len(orig_ids)} existed={len(existed)} other={other} rows={orows} errs={errors[:2]}")
+        pg.screenshot(path=os.path.join(WORK, "cond_2row_3178_after.png"))
+        pg.close()
+    finally:
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
         except Exception:
             pass
         try: browser.close()
@@ -10894,6 +11099,7 @@ def main():
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
         t_cond_on_toggle_1225_ui()
+        t_cond_2row_sketch_3178_ui()
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
