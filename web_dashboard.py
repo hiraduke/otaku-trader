@@ -12874,6 +12874,25 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-rhs .ce-w{font-size:10.5px;color:#9fb0c4}
 .ce-2grid .ce-opsel{width:auto;min-width:46px;max-width:84px;height:22px;font-size:11px;padding:0 2px;margin:0}
 .ce-2ph{display:block;min-height:22px}
+/* #3489 조건식 빌더 카드(시가 갭·가격 기준 비교·거래대금·시간대 등 전 유형) — PR #95와 같은 .ce-2grid 7열 수직선에 ① 기준 / ② 비교 대상 2단으로 통일 */
+.ce-2grid.ce-leg2 .ce-2item select.ce-keysel{width:100%;min-width:0;max-width:100%;flex:1 1 auto}
+.ce-2grid.ce-leg2 .ce-2item{flex-wrap:wrap;gap:2px 4px}
+.ce-2grid .ce-leg-mode{display:inline-flex;align-items:center;grid-column:span 2;min-width:0}
+.ce-2grid .ce-leg-mode .ce-mode button{font-size:10px;padding:1px 5px;line-height:1.6}
+.ce-2grid .ce-leg-c4{display:flex;align-items:center;gap:2px 3px;min-width:0;white-space:nowrap;overflow:hidden}
+.ce-2grid .ce-leg-c4 .ce-setp{font-size:10px;gap:2px;white-space:nowrap;min-width:0}
+.ce-2grid .ce-leg-c4 .ce-setp input{width:38px;min-width:0;height:22px;font-size:11px;padding:0 2px;margin:0;text-align:right}
+.ce-2grid .ce-leg-c4 .ce-setp i{font-size:10px;color:#7f8b99}
+.ce-2grid .ce-leg-c4 .ce-w{font-size:10.5px;color:#9fb0c4;white-space:nowrap}
+.ce-2grid .ce-leg-c4 select{width:100%;min-width:0;height:22px;font-size:11px;padding:0 2px;margin:0}
+.ce-2grid .ce-leg-basis{font-size:10.5px;color:#9fb0c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:22px;min-width:0;display:block}
+.ce-2grid .ce-leg-range{grid-column:4 / -1;display:flex;align-items:center;gap:2px 4px;min-width:0;flex-wrap:wrap}
+.ce-2grid .ce-leg-range .ce-setp{font-size:10px;gap:2px;white-space:nowrap;min-width:0}
+.ce-2grid .ce-leg-range .ce-setp input{width:38px;min-width:0;height:22px;font-size:11px;padding:0 2px;margin:0;text-align:right}
+.ce-2grid .ce-leg-range .ce-setp i{font-size:10px;color:#7f8b99}
+.ce-2grid .ce-leg-range select{height:22px;font-size:10.5px;padding:0 2px;margin:0;min-width:0;max-width:160px}
+.ce-2grid .ce-leg-range .ce-w{font-size:10.5px;color:#9fb0c4;white-space:nowrap}
+.ce-2grid .ce-leg-range input[type=time].ce-time-in{flex:1 1 96px;min-width:72px;max-width:120px;width:auto;height:22px;font-size:11px;padding:0 2px;text-align:center}
 @media (max-width:900px){
   .ce-2grid{grid-template-columns:14px 46px 34px minmax(56px,1fr) auto minmax(0,auto) auto;gap:3px 2px;max-width:none}
   .ce-2item select{min-width:56px;max-width:100%;flex:0 0 auto}
@@ -12885,6 +12904,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   .ce-2item .ce-setp input{width:30px}
   .ce-rhs input[type=number]{width:40px}
   .ce-rhs .ce-w{font-size:10px}
+  .ce-2grid .ce-leg-mode .ce-mode button{font-size:9.5px;padding:1px 4px}
+  .ce-2grid .ce-leg-basis{font-size:9.5px}
+  .ce-2grid .ce-leg-c4 .ce-setp,.ce-2grid .ce-leg-range .ce-setp{font-size:9.5px}
+  .ce-2grid .ce-leg-c4 .ce-setp input,.ce-2grid .ce-leg-range .ce-setp input{width:30px;font-size:10px}
+  .ce-2grid .ce-leg-range input[type=time].ce-time-in{min-width:64px;font-size:10px;padding:0 1px}
 }
 /* 카드 사이 연결선 + 그리고(AND)/또는(OR) 배지 — 누르면 전환 (#2481·#2529) */
 .ce-joinline{display:flex;align-items:center;gap:6px;padding:0 2px;color:#6f7f92;font-size:10px;line-height:1.2;height:15px}
@@ -26306,107 +26330,164 @@ function ceSimpleHtml(sp, row){
     `<div class="ce-inline" title="지금은 숫자 값과 비교합니다 — [다른 지표]를 누르면 지표끼리 비교로 바뀝니다"><span>우변</span><span class="ce-mode"><button type="button" class="on" data-cemode="value">값</button><button type="button" data-cemode="indicator">다른 지표</button></span>` +
     `<span class="sub">지금은 숫자 값과 비교합니다 — [다른 지표]를 누르면 지표끼리 비교로 바뀝니다.</span></div>`;
 }
-/* #2529 통합 편집 카드(조건식 빌더 조건) — 사람이 읽는 문장 순서: [지표명] [비교 대상] [연산자] [수치] [단위]
-   2줄차 compact: 봉 주기 · 몇 봉 전 · 파라미터(기간 등) · 우변 [값][다른 지표] (#2486 세부 항목 유지) */
-function ceLegacySentenceParts(row){
-  const k = row.key, p = row.params || {};
-  const op = () => `<select class="ce-ops" data-cep="op" title="비교 연산자">${SE_OPS.map(o => `<option value="${esc(o[0])}"${String(p.op || ">=") === o[0] ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select>`;
-  const num = (kk, unit) => ceParamNumHtml(k, p, kk, unit);
-  const sel = (kk, cls) => ceParamSelHtml(k, p, kk, cls);
-  let main = "", note = "";
-  switch (k){
-    case "change_pct": main = `<span class="ce-w">등락률이</span> ${op()} ${num("value", "%")}`; break;
-    case "gap_pct": main = `${op()} ${num("value", "%")}`; note = "전일 종가 대비 당일 시가"; break;
-    case "price_range": main = `${num("min", "원")} <span class="ce-w">~</span> ${num("max", "원")}`; break;
-    case "new_high": main = `<span class="ce-w">최근</span> ${num("period", "봉")} <span class="ce-w">최고가 이상</span>`; break;
-    case "volume_multiple": main = `<span class="ce-w">직전</span> ${num("period", "봉")} <span class="ce-w">평균의</span> ${num("value", "배")} ${op()}`; break;
-    case "trade_value": main = `${op()} ${num("value", "억")}`; note = "일봉 0봉 전 · 장 시작~현재 누적"; break;
-    case "trade_value_prev": main = `${op()} ${num("value", "억")}`; note = "전일 확정 · 일봉 1봉 전"; break;
-    case "trade_value_bar": main = `${op()} ${num("value", "억")}`; note = "선택한 봉 1개(단일 봉)"; break;
-    case "avg_trade_value": main = `<span class="ce-w">직전</span> ${num("period", "봉")} <span class="ce-w">평균</span> ${op()} ${num("value", "억")}`; break;
-    case "cttr": main = `${op()} ${num("value", "%")} <span class="ce-subtxt">(실시간 연결 전)</span>`; break;
-    case "ma_align": main = `<span class="ce-w">MA</span>${num("short", "")} <span class="ce-w">&gt; MA</span>${num("mid", "")} <span class="ce-w">&gt; MA</span>${num("long", "")}`; break;
-    case "rsi_op": main = `<span class="ce-w">RSI(</span>${num("period", "")}<span class="ce-w">)</span> ${op()} ${num("value", "")}`; break;
-    case "envelope": main = `${num("period", "봉")} <span class="ce-w">이동평균 ±</span>${num("pct", "%")} ${sel("band")} ${op()}`; break;
-    case "ma_align3": main = `<span class="ce-w">MA</span>${num("p1", "")}·<span class="ce-w">MA</span>${num("p2", "")}·<span class="ce-w">MA</span>${num("p3", "")} ${sel("mode")}`; break;
-    case "ma_above": main = `${num("period", "봉")} <span class="ce-w">이동평균(MA)</span> ${op()}`; break;
-    case "ma_golden": main = `<span class="ce-w">MA</span>${num("short", "")} <span class="ce-w">가 MA</span>${num("long", "")} <span class="ce-w">상향돌파</span>`; break;
-    case "ema_above": main = `<span class="ce-w">EMA(</span>${num("period", "")}<span class="ce-w">)</span> ${op()}`; break;
-    case "vwma_breakout": main = `<span class="ce-w">VWMA(</span>${num("period", "")}<span class="ce-w">)</span> ${op()}`; break;
-    case "vwma_rising": main = `<span class="ce-w">VWMA(</span>${num("period", "")}<span class="ce-w">)가</span> ${num("lookback", "봉")} <span class="ce-w">전보다 높음</span>`; break;
-    case "bollinger_breakout": main = `<span class="ce-w">볼린저(</span>${num("period", "")}<span class="ce-w">,</span> ${num("k", "")}<span class="ce-w">)</span> ${sel("band")}`; break;
-    case "bollinger_position": main = `<span class="ce-w">볼린저(</span>${num("period", "")}<span class="ce-w">,</span> ${num("k", "")}<span class="ce-w">) 위치</span> ${op()} ${num("value", "%")}`; break;
-    case "rsi_range": main = `<span class="ce-w">RSI(</span>${num("period", "")}<span class="ce-w">)</span> ${num("min", "")} <span class="ce-w">~</span> ${num("max", "")}`; break;
-    case "ichimoku": main = `${sel("mode")} <span class="ce-w">(</span>${num("tenkan", "")}<span class="ce-w">·</span>${num("kijun", "")}<span class="ce-w">·</span>${num("senkou", "")}<span class="ce-w">)</span>`; break;
-    case "foreign_net_buy": main = `<span class="ce-w">최근</span> ${num("days", "일")} <span class="ce-w">외국인 순매수 &gt; 0</span>`; break;
-    case "inst_net_buy": main = `<span class="ce-w">최근</span> ${num("days", "일")} <span class="ce-w">기관 순매수 &gt; 0</span>`; break;
-    case "both_supply": main = `<span class="ce-w">최근</span> ${num("days", "일")} <span class="ce-w">외국인·기관 동반 순매수</span>`; break;
-    case "orderbook_bid_ask_ratio": main = `${op()} ${num("value", "배")} <span class="ce-subtxt">(실시간 연결 전)</span>`; break;
-    case "pnl_pct": main = `<span class="ce-w">평단 대비</span> ${op()} ${num("value", "%")}`; break;
-    case "avg_price_gap_pct": main = `${num("period", "봉")} <span class="ce-w">평균 가격 대비</span> ${op()} ${num("value", "%")}`; break;
-    case "price_vs_ref": main = `${sel("ref")} <span class="ce-w">대비</span> ${op()} ${num("value", "%")}`; break;
-    case "candle_shape": main = `${sel("shape")}`; break;
-    case "vi_active": main = `${sel("state")} <span class="ce-subtxt">(실시간 연결 전)</span>`; break;
-    case "holding": main = `${sel("state")}`; break;
-    case "my_avg_gap_pct": main = `<span class="ce-w">내 평단가 대비</span> ${op()} ${num("value", "%")}`; break;
-    case "high_drop_pct": main = `<span class="ce-w">매수 후 고점 대비</span> ${op()} ${num("value", "%")}`; break;
-    case "low_rebound_pct": main = `<span class="ce-w">매수 후 최저점 대비</span> ${op()} ${num("value", "%")}`; break;
-    case "hold_bars": main = `<span class="ce-w">보유</span> ${op()} ${num("value", "봉")}`; break;
-    case "time_window": main = `${ceParamTimeHtml(k, p, "start", null)} <span class="ce-w">~</span> ${ceParamTimeHtml(k, p, "end", null)}`; break;
-    case "compare_items": {
-      const left = String(p.left || "close"), right = String(p.right || "prev_high");
-      const items = sel2 => ceItemList().map(o => `<option value="${esc(o[0])}"${o[0] === sel2 ? " selected" : ""}>${esc(o[1])}</option>`).join("");
-      const cmps = ceCmpList().map(o => `<option value="${esc(o[0])}"${o[0] === String(p.op || ">=") ? " selected" : ""}>${esc(o[1])}</option>`).join("");
-      main = `<select class="ce-refsel" data-cep="left" title="왼쪽 지표">${items(left)}</select>` +
-        `<select class="ce-ops" data-cep="op" title="비교">${cmps}</select>` +
-        `<select class="ce-refsel" data-cep="right" title="오른쪽 지표">${items(right)}</select>` +
-        `<span class="ce-w">×</span> <input type="number" data-cep="mult" step="0.1" value="${esc(p.mult == null ? 1 : p.mult)}"> <span class="ce-w">배</span>`;
-      break;
-    }
-    default: main = ceParamsHtml(ceSpec(k) || {}, row); break;
-  }
-  return {main: main, note: note};
+/* #3489 조건식 빌더(시가 갭·가격 기준 비교·거래대금·시간대 등) 통합 편집 카드 — 대표님 스케치 정본 상하 2단 수직 정렬:
+   ① [봉 주기 ▾] [0 봉] [지표/조건 ▾ + 기준 파라미터]
+   ② [값|다른 지표] [비교 기준/대상] [수치·단위 또는 범위] [연산자 ▾]
+   · PR #95 EZTP 카드와 같은 .ce-2grid 7열 수직선을 그대로 쓴다 · 회색 주석 없음 · 기존 row.key·params·tf 스키마 그대로 유지 */
+const CE_OP_SHORT = {">": ">", ">=": "≥", "<": "<", "<=": "≤", "==": "=", cross_up: "상향돌파", cross_down: "하향돌파"};
+function ceLegacyParamVal(key, p, k){
+  const ps = ceSpecParam(key, k) || {};
+  const v = (p && p[k] !== undefined && p[k] !== null && p[k] !== "") ? p[k] : (ps.def != null ? ps.def : "");
+  return {ps: ps, v: v};
+}
+function ceLegacyNumRaw(key, p, k){
+  const o = ceLegacyParamVal(key, p, k), ps = o.ps || {};
+  const step = ps.type === "int" ? "1" : (ps.step || "any");
+  return `<input type="number" data-cep="${esc(k)}" step="${esc(step)}"${ps.min != null ? ` min="${ps.min}"` : ""}${ps.max != null ? ` max="${ps.max}"` : ""} value="${esc(o.v)}" title="${esc(ps.label || k)}">`;
+}
+function ceLegacyNumLabel(key, p, k, unitOverride){
+  const o = ceLegacyParamVal(key, p, k), ps = o.ps || {};
+  const step = ps.type === "int" ? "1" : (ps.step || "any");
+  const u = unitOverride !== undefined ? unitOverride : (ps.unit || "");
+  return `<label class="ce-setp" title="${esc(ps.label || k)}">${esc(ps.label || k)} <input type="number" data-cep="${esc(k)}" step="${esc(step)}"${ps.min != null ? ` min="${ps.min}"` : ""}${ps.max != null ? ` max="${ps.max}"` : ""} value="${esc(o.v)}">${u ? `<i>${esc(u)}</i>` : ""}</label>`;
+}
+function ceLegacySel(key, p, k, cls, title){
+  const o = ceLegacyParamVal(key, p, k), ps = o.ps || {};
+  const opts = ps.options || [];
+  return `<select class="${cls || "ce-refsel"}" data-cep="${esc(k)}" title="${esc(title || ps.label || k)}">` +
+    opts.map(x => `<option value="${esc(x[0])}"${String(x[0]) === String(o.v) ? " selected" : ""}>${esc(x[1])}</option>`).join("") + `</select>`;
+}
+function ceLegacyTime(key, p, k){
+  const o = ceLegacyParamVal(key, p, k), ps = o.ps || {};
+  return `<input type="time" class="ce-time-in" data-cep="${esc(k)}" value="${esc(o.v)}" title="${esc(ps.label || k)} HH:MM">`;
+}
+function ceLegacyOpSel(row, opts){
+  const p = row.params || {};
+  const sp = ceSpec(row.key) || {};
+  const defOp = ((sp.params || []).find(x => x.k === "op") || {}).def;
+  const cur = String((p.op != null && p.op !== "") ? p.op : (defOp != null ? defOp : ">="));
+  const list = opts || SE_OPS;
+  return `<select class="ce-opsel ce-ops" data-cep="op" title="비교 연산자">` +
+    list.map(o => `<option value="${esc(o[0])}"${o[0] === cur ? " selected" : ""}>${esc(CE_OP_SHORT[o[0]] || o[1])}</option>`).join("") + `</select>`;
+}
+function ceLegacyRhsVal(key, p){
+  const o = ceLegacyParamVal(key, p, "value"), ps = o.ps || {};
+  const step = ps.type === "int" ? "1" : (ps.step || "any");
+  const unit = ps.unit || "";
+  return `<span class="ce-rhs"><input type="number" data-cep="value" step="${esc(step)}" value="${esc(o.v)}" title="${esc(ps.label || "값")}">${unit ? `<span class="ce-w">${esc(unit)}</span>` : ""}</span>`;
+}
+function ceLegacyModeHtml(row){
+  const ind = row.key === "compare_items";
+  return `<span class="ce-leg-mode"><span class="ce-mode">` +
+    `<button type="button" data-cemode="value"${ind ? "" : ` class="on"`} title="숫자 값과 비교">값</button>` +
+    `<button type="button" data-cemode="indicator"${ind ? ` class="on"` : ""} title="다른 지표와 비교로 바꾸기">다른 지표</button>` +
+    `</span></span>`;
 }
 function ceLegacySetHtml(row, side, i){
   const on = row.on !== false;
   const selc = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i ? " sel" : "";
-  const parts = ceLegacySentenceParts(row);
-  const sp = ceSpec(row.key) || {};
-  const fixedKey = !!(sp.fixed_tf || "").trim();
-  const p = row.params || {};
-  /* 2줄차 compact — 세부 옵션(봉 주기·몇 봉 전·파라미터·우변 모드) */
-  let sub = "";
-  let extraParams = "";
-  if (row.key === "compare_items"){
-    const l = String(p.left || "close"), r = String(p.right || "prev_high");
-    const usesPeriod = ["avg_volume", "avg_trade_value", "avg_price"].indexOf(l) >= 0 || ["avg_volume", "avg_trade_value", "avg_price"].indexOf(r) >= 0;
-    const usesPct = l === "env_upper" || l === "env_lower" || r === "env_upper" || r === "env_lower";
-    /* #2564: prev_high 비교에서 쓰지 않는 period·pct 는 화면에 노출하지 않는다 */
-    if (usesPeriod) extraParams += `<label class="ce-setp">기간 <input type="number" data-cep="period" step="1" min="1" max="240" value="${esc(p.period == null ? 20 : p.period)}"><i>봉</i></label>`;
-    if (usesPct) extraParams += `<label class="ce-setp">엔벨로프 <input type="number" data-cep="pct" step="0.5" value="${esc(p.pct == null ? 10 : p.pct)}"><i>%</i></label>`;
+  const k = row.key, p = row.params || {}, sp = ceSpec(k) || {};
+  const fixedTf = String(sp.fixed_tf || "").trim();
+  const tfCur = fixedTf || row.tf || ceDefaultTf(k);
+  const tfAll = ceTfList();
+  const tfOpts = fixedTf ? (tfAll.some(o => o[0] === fixedTf) ? tfAll.filter(o => o[0] === fixedTf) : [[fixedTf, ceTfLabel(fixedTf)]]) : tfAll;
+  const tfSel = `<select class="ce-tfsel" data-cetf="${i}" title="봉 주기${fixedTf ? " (고정)" : ""}">` +
+    tfOpts.map(o => `<option value="${esc(o[0])}"${o[0] === tfCur ? " selected" : ""}>${esc(o[1])}</option>`).join("") + `</select>`;
+  const offVal = fixedTf ? 0 : (Number(row.bar_offset) || 0);
+  const offIn = fixedTf
+    ? `<label class="ce-offl" title="몇 봉 전 (고정)"><input type="number" value="${offVal}" disabled><span>봉</span></label>`
+    : `<label class="ce-offl" title="몇 봉 전"><input type="number" data-ceoff="${i}" min="0" max="20" step="1" value="${offVal}"><span>봉</span></label>`;
+  const basis = t => `<span class="ce-leg-basis" title="${esc(t)}">${esc(t)}</span>`;
+  let def = "", c4 = "", rel = "", rhs = "", op = "", range = null;
+  switch (k){
+    case "change_pct": c4 = basis("전일 종가"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "gap_pct": c4 = basis("전일 종가"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "price_range": range = ceLegacyNumLabel(k, p, "min") + `<span class="ce-w">~</span>` + ceLegacyNumLabel(k, p, "max"); break;
+    case "new_high": c4 = `<label class="ce-setp"><span class="ce-w">최근</span> ${ceLegacyNumRaw(k, p, "period")} <i>봉</i> <span class="ce-w">최고가</span></label>`; break;
+    case "volume_multiple": def = ceLegacyNumLabel(k, p, "period"); c4 = basis("평균 거래량"); rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "trade_value": rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "trade_value_prev": rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "trade_value_bar": rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "avg_trade_value": def = ceLegacyNumLabel(k, p, "period"); c4 = basis("평균 거래대금"); rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "cttr": rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;  /* 실시간 연결 전 — 지표 이름 라벨에 표시 */
+    case "ma_align":
+      range = `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "short")}</label><span class="ce-w">&gt;</span>` +
+        `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "mid")}</label><span class="ce-w">&gt;</span>` +
+        `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "long")}</label>`; break;
+    case "rsi_op": def = ceLegacyNumLabel(k, p, "period"); rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "envelope": def = ceLegacyNumLabel(k, p, "period") + ceLegacyNumLabel(k, p, "pct"); c4 = ceLegacySel(k, p, "band", "ce-refsel ce-leg-basis", "밴드"); op = ceLegacyOpSel(row); break;
+    case "ma_align3":
+      range = `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "p1")}</label><span class="ce-w">·</span>` +
+        `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "p2")}</label><span class="ce-w">·</span>` +
+        `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "p3")}</label>` + ceLegacySel(k, p, "mode", "ce-refsel", "배열"); break;
+    case "ma_above": c4 = `<label class="ce-setp">${ceLegacyNumRaw(k, p, "period")} <i>봉</i> <span class="ce-w">이동평균(MA)</span></label>`; op = ceLegacyOpSel(row); break;
+    case "ma_golden":
+      range = `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "short")}</label><span class="ce-w">가</span>` +
+        `<label class="ce-setp"><span class="ce-w">MA</span> ${ceLegacyNumRaw(k, p, "long")}</label><span class="ce-w">상향돌파</span>`; break;
+    case "ema_above": c4 = `<label class="ce-setp">${ceLegacyNumRaw(k, p, "period")} <i>봉</i> <span class="ce-w">EMA</span></label>`; op = ceLegacyOpSel(row); break;
+    case "vwma_breakout": c4 = `<label class="ce-setp">${ceLegacyNumRaw(k, p, "period")} <i>봉</i> <span class="ce-w">VWMA</span></label>`; op = ceLegacyOpSel(row); break;
+    case "vwma_rising": def = ceLegacyNumLabel(k, p, "period"); c4 = `<label class="ce-setp">${ceLegacyNumRaw(k, p, "lookback")} <i>봉</i> <span class="ce-w">전보다 높음</span></label>`; break;
+    case "bollinger_breakout": def = ceLegacyNumLabel(k, p, "period") + ceLegacyNumLabel(k, p, "k"); c4 = ceLegacySel(k, p, "band", "ce-refsel ce-leg-basis", "밴드"); break;
+    case "bollinger_position": def = ceLegacyNumLabel(k, p, "period") + ceLegacyNumLabel(k, p, "k"); rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "rsi_range": def = ceLegacyNumLabel(k, p, "period"); range = ceLegacyNumLabel(k, p, "min") + `<span class="ce-w">~</span>` + ceLegacyNumLabel(k, p, "max"); break;
+    case "ichimoku": def = ceLegacyNumLabel(k, p, "tenkan") + ceLegacyNumLabel(k, p, "kijun") + ceLegacyNumLabel(k, p, "senkou"); c4 = ceLegacySel(k, p, "mode", "ce-refsel ce-leg-basis", "조건"); break;
+    case "foreign_net_buy": case "inst_net_buy": case "both_supply":
+      c4 = `<label class="ce-setp"><span class="ce-w">최근</span> ${ceLegacyNumRaw(k, p, "days")} <i>일</i></label>`; break;
+    case "orderbook_bid_ask_ratio": rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;  /* 실시간 연결 전 — 지표 이름 라벨에 표시 */
+    case "pnl_pct": c4 = basis("평단"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "avg_price_gap_pct": def = ceLegacyNumLabel(k, p, "period"); c4 = basis("평균 가격"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "price_vs_ref": c4 = ceLegacySel(k, p, "ref", "ce-refsel ce-leg-basis", "비교 대상"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "candle_shape": c4 = ceLegacySel(k, p, "shape", "ce-refsel ce-leg-basis", "모양"); break;
+    case "vi_active": c4 = ceLegacySel(k, p, "state", "ce-refsel ce-leg-basis", "상태"); break;  /* 실시간 연결 전 — 지표 이름 라벨에 표시 */
+    case "holding": c4 = ceLegacySel(k, p, "state", "ce-refsel ce-leg-basis", "상태"); break;
+    case "my_avg_gap_pct": c4 = basis("내 평단가"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "high_drop_pct": c4 = basis("매수 후 고점"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "low_rebound_pct": c4 = basis("매수 후 최저점"); rel = "대비"; rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "hold_bars": rhs = ceLegacyRhsVal(k, p); op = ceLegacyOpSel(row); break;
+    case "time_window": range = ceLegacyTime(k, p, "start") + `<span class="ce-w">~</span>` + ceLegacyTime(k, p, "end"); break;
+    case "compare_items": {
+      const left = String(p.left || "close"), right = String(p.right || "prev_high");
+      const items = sel2 => ceItemList().map(o => `<option value="${esc(o[0])}"${o[0] === sel2 ? " selected" : ""}>${esc(o[1])}</option>`).join("");
+      const usesPeriod = ["avg_volume", "avg_trade_value", "avg_price"].indexOf(left) >= 0 || ["avg_volume", "avg_trade_value", "avg_price"].indexOf(right) >= 0;
+      const usesPct = left === "env_upper" || left === "env_lower" || right === "env_upper" || right === "env_lower";
+      def = `<select class="ce-refsel ce-leg-item" data-cep="left" title="왼쪽 지표">${items(left)}</select>` +
+        (usesPeriod ? `<label class="ce-setp">기간 <input type="number" data-cep="period" step="1" min="1" max="240" value="${esc(p.period == null ? 20 : p.period)}" title="기간"><i>봉</i></label>` : "") +
+        (usesPct ? `<label class="ce-setp">엔벨로프 <input type="number" data-cep="pct" step="0.5" value="${esc(p.pct == null ? 10 : p.pct)}" title="엔벨로프"><i>%</i></label>` : "");
+      c4 = `<select class="ce-refsel ce-leg-basis" data-cep="right" title="오른쪽 지표">${items(right)}</select>`;
+      rel = "보다";
+      rhs = `<span class="ce-rhs"><span class="ce-w">×</span><input type="number" data-cep="mult" step="0.1" value="${esc(p.mult == null ? 1 : p.mult)}" title="× 배수"><span class="ce-w">배</span></span>`;
+      op = ceLegacyOpSel(row, ceCmpList()); break;
+    }
+    default: {
+      const sp2 = ceSpec(k) || {};
+      (sp2.params || []).forEach(ps => {
+        if (ps.k === "op") op = ceLegacyOpSel(row);
+        else if (ps.k === "value") rhs = ceLegacyRhsVal(k, p);
+        else if (ps.type === "select") def += ceLegacySel(k, p, ps.k, "ce-refsel", ps.label);
+        else if (ps.type === "time") def += ceLegacyTime(k, p, ps.k);
+        else if (ps.type === "num" || ps.type === "int") def += ceLegacyNumLabel(k, p, ps.k);
+      });
+      if (rhs && !op) op = ceLegacyOpSel(row);
+      break;
+    }
   }
-  const tfOpts = ceTfList().map(o => `<option value="${esc(o[0])}"${o[0] === (row.tf || ceDefaultTf(row.key)) ? " selected" : ""}>${esc(o[1])}</option>`).join("");
-  if (fixedKey){
-    sub += `<span class="ce-subnote">${esc(parts.note || "일봉 고정")}</span>`;
-  } else {
-    sub += `<label class="ce-offl">봉 주기 <select data-cetf="${i}" title="봉 주기 — 모든 행은 명시적 봉 주기">${tfOpts}</select></label>`;
-    sub += `<label class="ce-offl">몇 봉 전 <input type="number" data-ceoff="${i}" min="0" max="20" step="1" value="${esc(row.bar_offset || 0)}"></label>`;
-    if (parts.note) sub += `<span class="ce-subnote">${esc(parts.note)}</span>`;
-  }
-  if (extraParams) sub += extraParams;
-  if (row.key === "compare_items"){
-    sub += `<span class="ce-mode"><button type="button" data-cemode="value" title="오른쪽을 숫자 값으로 비교">값</button><button type="button" class="on" data-cemode="indicator" title="오른쪽을 다른 지표로 비교">다른 지표</button></span>`;
-  } else {
-    sub += `<span class="ce-offl">우변 <span class="ce-mode"><button type="button" class="on" data-cemode="value" title="숫자 값과 비교">값</button><button type="button" data-cemode="indicator" title="다른 지표와 비교로 바꾸기">다른 지표</button></span></span>`;
-  }
+  const ph = `<span class="ce-2ph" aria-hidden="true"></span>`;
+  const row1 = `<span class="ce-num">①</span>` + tfSel + offIn +
+    `<span class="ce-2item ce-leg-def">${ceKeySelectHtml(row, i)}${def}</span>` + ph + ph + ph;
+  const row2 = range
+    ? `<span class="ce-num">②</span>` + ceLegacyModeHtml(row) + `<span class="ce-leg-range">${range}</span>`
+    : `<span class="ce-num">②</span>` + ceLegacyModeHtml(row) +
+      `<span class="ce-leg-c4">${c4}</span>` +
+      (rel ? `<span class="ce-rel">${esc(rel)}</span>` : ph) +
+      (rhs || ph) + (op || ph);
   return `<div class="ce-setrow legacy${on ? "" : " off"}${selc}" data-ezrow="${i}" data-cecond="${side}:${i}">` +
     `<div class="ce-edit-head">` +
       `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
       `<span class="ce-ltr lc${i % 8}">${ceLetter(i)}</span>` +
-      `<div class="ce-edit-sent">${ceKeySelectHtml(row, i)}${parts.main}</div>` +
+      `<span class="ce-edit-grow"></span>` +
       ceOnBtnHtml(side, i, on) + ceDelBtnHtml(side, i) +
     `</div>` +
-    `<div class="ce-edit-sub">${sub}</div>` +
+    `<div class="ce-2grid ce-leg2">${row1}${row2}</div>` +
   `</div>`;
 }
 /* 시장 조건(지수) 편집 카드 — 이전에 왼쪽 '조건식 N줄' 칼럼에만 있던 편집칸을 통합 카드로 옮겼다 (#2529) */

@@ -3388,6 +3388,15 @@ def t24_cond_2row_3178():
           and 'rows.length > 1 ? "두 줄 조건 (AND)' not in src
           and 'data-eztptpl="${esc(t.id)}"' in src and '}>${esc(t.label)}</button>' in src,
           "")
+    check("#3489 조건식 빌더 카드 전체 상하 2단 — 시가 갭·가격 기준 비교·거래대금·시간대 등 레거시 카드도 PR #95와 같은 .ce-2grid.ce-leg2 7열 수직 정렬 · ①·② · 우변 값/다른 지표 전환 · 시간대 범위 · 옛 가로 1줄/회색 주석 제거",
+          'class="ce-2grid ce-leg2"' in src and 'function ceLegacyModeHtml(' in src
+          and 'class="ce-leg-range"' in src and 'class="ce-leg-c4"' in src
+          and 'function ceLegacyOpSel(' in src and 'CE_OP_SHORT' in src
+          and 'function ceLegacySetHtml(' in src
+          and 'ce-edit-sent' not in src.split('function ceLegacySetHtml(')[1].split('/* 시장 조건(지수)')[0]
+          and 'ce-edit-sub' not in src.split('function ceLegacySetHtml(')[1].split('/* 시장 조건(지수)')[0]
+          and 'class="ce-subnote"' not in src.split('function ceLegacySetHtml(')[1].split('/* 시장 조건(지수)')[0],
+          "")
     # 6종 조건 개별 1건씩 — 숫자 비교 / 지표 vs 지표 / 보정 % / 기간 지표 / 상향돌파 / 하향이탈
     conds = [
         ("숫자 비교", {"left": {"item": "close", "tf": "1m", "offset": 0, "params": {}}, "op": "gte",
