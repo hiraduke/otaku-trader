@@ -7033,15 +7033,33 @@ def t_ux_upgrade():
             const oe = document.getElementById('ordExec');
             setModeQuiet('dry'); updateOrderForm();
             out.ordDry = oe ? oe.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordDryCls = oe ? oe.className : '';
-            // 확인창에 실행 구분·계좌 큰 글씨 포함 (가상)
+            // #3517: 가상 연습 수동 주문은 확인 모달 없이 즉시 전송 + 토스트 (api 는 가로채 실제 주문은 보내지 않는다)
+            const oApi4 = window.api; const oToast4 = window.toast; const calls4 = [], tst4 = [];
+            window.api = async (u, o) => { if (String(u).includes('/api/manual_order')){ calls4.push(JSON.parse((o && o.body) || '{}')); return {ok: true, message: 'OK'}; } return oApi4(u, o); };
+            window.toast = (m, bad) => tst4.push(String(m));
             document.getElementById('ordCode').value = '005930'; document.getElementById('ordQty').value = '1';
             document.getElementById('ordSubmit').click(); await wait(30);
-            out.confirmTxt = document.getElementById('mBody').innerText.replace(/\s+/g, ' ').trim();
-            closeModal();
+            out.dryInstant = {modal: document.getElementById('mask').classList.contains('on'), n: calls4.length,
+                              call: calls4[0] || null, toast: tst4.slice()};
+            window.api = oApi4; window.toast = oToast4;
             setModeQuiet('live'); updateOrderForm();
             out.ordLive = oe ? oe.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordLiveCls = oe ? oe.className : '';
             setModeQuiet('real'); updateOrderForm();
             out.ordReal = oe ? oe.innerText.replace(/\s+/g, ' ').trim() : ''; out.ordRealCls = oe ? oe.className : '';
+            // #3532: 실전도 확인 모달 없이 즉시 전송 (실전 계좌 가정 주입 · api 가로채 실제 주문은 보내지 않는다)
+            const oState4 = state; const calls4r = [], tst4r = [];
+            state = JSON.parse(JSON.stringify(state || {}));
+            state.keys = state.keys || {};
+            state.keys.real = {accounts: [{id: 'r1', label: '실계좌', account: '12345678-01', has_key: true}], active: 'r1'};
+            window.api = async (u, o) => { if (String(u).includes('/api/manual_order')){ calls4r.push(JSON.parse((o && o.body) || '{}')); return {ok: true, message: 'OK'}; } return oApi4(u, o); };
+            window.toast = (m, bad) => tst4r.push(String(m));
+            updateOrderForm();
+            document.getElementById('ordCode').value = '005930'; document.getElementById('ordQty').value = '1';
+            document.getElementById('ordSubmit').click(); await wait(30);
+            out.realInstant = {modal: document.getElementById('mask').classList.contains('on'), n: calls4r.length,
+                               call: calls4r[0] || null, toast: tst4r.slice()};
+            window.api = oApi4; window.toast = oToast4;
+            state = oState4; setModeQuiet('real'); updateOrderForm();
             // 5) #3972 [시작] 막힘 시 침묵하지 않음 + 실전 잠금 안내
             const oCtl = window.control; const ctlCalls = [];
             window.control = async (a) => { ctlCalls.push(a); return null; };
@@ -7093,14 +7111,20 @@ def t_ux_upgrade():
         check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · 래더 칩 잘림 없음",
               pr14b["mordClickable"] and pr14b["mordSel"] == "005930" and pr14b["midOneLine"] and pr14b["ladderFits"],
               str({k: pr14b.get(k) for k in ("mordClickable","mordSel","midOneLine","ladderFits","midGeo")})[:400])
-        check("#3968~#3971 수동 주문 실행 구분 — '가상 연습 (실제 돈 아님)'/'모의 매매'/'실전 매매 (실제 돈)' 배지+대상 계좌 · 확인창에도 크게 · 계좌 미지정 시 주문 차단",
+        check("#3968~#3971 + #3517·#3532 수동 주문 실행 구분 — 가상·모의·실전 배지 · 가상·실전 모두 확인 모달 없이 즉시 요청+토스트(실전 confirm_real:true) · 계좌 미지정 시 주문 차단",
               "가상 연습 (실제 돈 아님)" in pr14b["ordDry"] and "대상 계좌" in pr14b["ordDry"] and "mode-dry" in pr14b["ordDryCls"]
               and "모의 매매" in pr14b["ordLive"] and "mode-live" in pr14b["ordLiveCls"]
               and "실전 매매 (실제 돈)" in pr14b["ordReal"] and ("mode-real" in pr14b["ordRealCls"] or "계좌 미지정" in pr14b["ordReal"])
-              and "가상 연습 (실제 돈 아님)" in pr14b["confirmTxt"] and "대상 계좌: " in pr14b["confirmTxt"]
+              and (not (pr14b.get("dryInstant") or {}).get("modal")) and (pr14b.get("dryInstant") or {}).get("n") == 1
+              and ((pr14b.get("dryInstant") or {}).get("call") or {}).get("mode") == "dry"
+              and any("가상 연습 매수" in m for m in (pr14b.get("dryInstant") or {}).get("toast", []))
+              and (not (pr14b.get("realInstant") or {}).get("modal")) and (pr14b.get("realInstant") or {}).get("n") == 1
+              and ((pr14b.get("realInstant") or {}).get("call") or {}).get("mode") == "real"
+              and ((pr14b.get("realInstant") or {}).get("call") or {}).get("confirm_real") is True
+              and any("실전 매수" in m for m in (pr14b.get("realInstant") or {}).get("toast", []))
               and "계좌 미지정" in pr14b["ordNoAcct"] and "unknown" in pr14b["ordNoAcctCls"]
               and any("계좌가 지정되어 있지 않아" in m for m in pr14b["blockToast"]) and pr14b["blockApi"] is False,
-              str({k: pr14b.get(k) for k in ("ordDry","ordDryCls","ordLive","ordLiveCls","ordReal","ordRealCls","confirmTxt","ordNoAcct","ordNoAcctCls","blockToast","blockApi")})[:600])
+              str({k: pr14b.get(k) for k in ("ordDry","ordDryCls","ordLive","ordLiveCls","ordReal","ordRealCls","dryInstant","realInstant","ordNoAcct","ordNoAcctCls","blockToast","blockApi")})[:600])
         check("#3972 [시작]·실전 잠금 무반응 해소 — 실행 중 [시작]은 aria-disabled+is-disabled로 두되 클릭 시 이유 토스트 · 잠금 안내 모달 '지금은 시작하지 않았습니다' + [확인]만",
               pr14b["startAria"] == "true" and pr14b["startOffCls"] and any("자동매매가 이미 실행 중" in m or "자동매매가 실행 중입니다" in m for m in pr14b["startToast"])
               and pr14b["ctlCalls"] == [] and "잠금" in pr14b["lockTitle"] and "지금은 시작하지 않았습니다" in pr14b["lockTitle"]

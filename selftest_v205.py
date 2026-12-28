@@ -873,10 +873,11 @@ def t_ui_polish_static():
           and "tr.mord-tr.clickable{cursor:pointer}" in src
           and ".mid-tables>.panel-head{flex-wrap:nowrap" in src
           and "#posTable .pos-basis .ladder{flex-wrap:nowrap" in src and "#posTable .pc-name" not in "" or "#posTable .pc-basis{width:38%}" in src, "")
-    check("#3968~#3971 수동 주문 실행 구분 — #ordExec 배지(가상 연습 (실제 돈 아님)/모의 매매/실전 매매 (실제 돈)) + 대상 계좌 · 확인창 execHtml · 계좌 미지정 시 주문 차단",
+    check("#3968~#3971 + #3517·#3532·#3537 수동 주문 실행 구분 — #ordExec 배지(가상 연습 (실제 돈 아님)/모의 매매/실전 매매 (실제 돈)) + 대상 계좌 · 3모드 확인 모달 없이 즉시 전송([취소] 버튼 토스트) · 계좌 미지정 시 주문 차단",
           'id="ordExec"' in src and "function ordExecInfo()" in src and "function paintOrdExec()" in src
           and '"가상 연습 (실제 돈 아님)"' in src and '"모의 매매"' in src and '"실전 매매 (실제 돈)"' in src
-          and "const execHtml = " in src and "if (ex.blockMsg){ toast(ex.blockMsg, true);" in src, "")
+          and "const execHtml = " not in src and "function orderInstantToast(" in src and "function toastOrderResult(" in src
+          and "if (ex.blockMsg){ toast(ex.blockMsg, true);" in src, "")
     check("#3972 [시작]·실전 잠금 무반응 해소 — btnStart aria-disabled+is-disabled + 클릭 시 이유 토스트 · 잠금 안내문 '지금은 시작하지 않았습니다' · 저장 복원은 현재 모드 포함 시에만",
           'aria-disabled' in src and '_sb.classList.toggle("is-disabled", _startBlocked);' in src
           and "자동매매가 실행 중입니다 — 멈추려면 [자동매매 멈추기]를 누르세요" in src

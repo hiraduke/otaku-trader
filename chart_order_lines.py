@@ -160,6 +160,13 @@ const ChartOrderLines = (function(){
   }
   function sideTxt(side){ return side === "sell" ? "매도" : "매수"; }
   function normSide(side){ return side === "sell" ? "sell" : "buy"; }
+  /* #3517·#3532: 가상 연습·모의·실전 수동 주문 즉시 전송 토스트 — 모드 · 종목 · 구분 · 수량 · 가격 */
+  function instantOrderToast(m, side, nm, qty, price, done){
+    const tag = (m === "real") ? "실전" : ((m === "live") ? "모의" : "가상 연습");
+    const tail = done ? ((m === "dry") ? " — 기록했습니다" : " — 전송했습니다") : "";
+    return tag + " " + sideTxt(side) + " · " + (nm || "종목") + " " + n(Math.floor(Number(qty) || 0))
+         + "주 · 지정가 " + won(Math.round(Number(price) || 0)) + tail;
+  }
 
   /* ---------- KRX 호가 단위 (2023 개정 · 서버 tick_size 와 같은 규칙) ---------- */
   function tickSize(p){
@@ -466,7 +473,24 @@ const ChartOrderLines = (function(){
     const el = itemEl(d.id);
     const hover = el && el.matches && el.matches(":hover");
     if (S.active !== d.id) openItem(d.id);
-    if (d.moved && d.kind === "pending") toast("가격을 옮겼습니다 — [정정]을 누르면 미체결 주문을 정정합니다.");
+    /* #3517: 미체결 주문선은 마우스를 놓는 순간(pointerup) 확인창 없이 즉시 정정한다.
+       드래그 전후 가격이 같으면 호출하지 않는다. pointercancel 이면 제안값만 되돌린다. */
+    if (d.kind === "pending"){
+      if (ev && ev.type === "pointercancel"){
+        delete S.pmod[d.id]; paint(); position();
+      } else {
+        const p = S.pending.find(x => x.odno === d.id);
+        if (p){
+          const rawProp = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
+          const newPrice = snapPrice(rawProp);
+          if (!(newPrice > 0) || newPrice === Math.round(Number(p.price))){
+            delete S.pmod[p.odno]; paint(); position();      // 같은 가격이면 정정 호출 없음
+          } else {
+            doModify(p, newPrice, curModeName());
+          }
+        }
+      }
+    }
     if (!hover) scheduleClose(d.id, 2200);
   }
 
@@ -613,10 +637,20 @@ const ChartOrderLines = (function(){
     try {
       const r = await api("/api/order_modify", {method: "POST",
         body: JSON.stringify({mode: m, code: p.code || chCode(), odno: p.odno, price: newPrice, qty: p.remaining})});
-      toast(r.message || "미체결 주문을 정정했습니다.");
       delete S.pmod[p.odno];
+      if (r && r.new_odno && r.price != null){
+        const i = S.pending.findIndex(x => x.odno === p.odno);
+        if (i >= 0) S.pending[i] = Object.assign({}, S.pending[i], {odno: String(r.new_odno), price: Math.round(Number(r.price) || newPrice)});
+      }
+      toast(r.message || "미체결 주문을 정정했습니다.");
+      rebuild();
       await loadPending(true);
-    } catch(e){ toast((e && e.message) || "미체결 주문을 정정하지 못했습니다.", true); }
+    } catch(e){
+      /* #3517: 정정 실패 시 선·라벨을 원래 가격으로 되돌리고 짧은 실패 토스트 */
+      delete S.pmod[p.odno];
+      paint(); position();
+      toast((e && e.message) || "미체결 주문을 정정하지 못했습니다.", true);
+    }
   }
 
   function submitDraft(){
@@ -633,38 +667,38 @@ const ChartOrderLines = (function(){
     if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
     const m = curModeName();
     const side = normSide(d.side);
-    const amt = price * qty;
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
-    const execHtml = ex ? `<span class="ord-confirm-exec ${ex.cls}">${esc(ex.modeTxt)}</span><span class="ord-confirm-acct">대상 계좌: ${esc(ex.acctTxt)}</span>` : "";
-    const summary = `<div class="sum">
-        <div class="r"><span>종목</span><span>${esc(nm)}</span></div>
-        <div class="r"><span>구분</span><span>${sideTxt(side)} · 지정가 ${won(price)}</span></div>
-        <div class="r"><span>수량</span><span>${n(qty)}주</span></div>
-        <div class="r"><span>예상금액</span><span><b>${won(amt)}</b></span></div>
-      </div>`;
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 버튼 클릭 (차트 가격선)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
-    if (m === "real"){
-      confirmReal("실전 주문 확인",
-        execHtml + "<b style='color:#ffe1e4'>실전 계좌로 실제 주문이 나갑니다. 실제 자금으로 체결·정산됩니다.</b>" + summary,
-        "실전 주문 전송", () => doSubmit(Object.assign({}, payload, {confirm_real: true})));
-    } else if (m === "live"){
-      ask("모의 매매 주문 확인",
-        execHtml + "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b> 주문·체결은 실제로 일어납니다." + summary,
-        "주문 전송", () => doSubmit(Object.assign({}, payload, {confirm: "LIVE"})), "", "live");
-    } else {
-      ask("가상 연습 주문",
-        execHtml + "실제 주문은 나가지 않고 <b>원장에 모의 체결만</b> 기록합니다." + summary,
-        "모의 기록", () => doSubmit(payload), "", "primary");
-    }
+    /* #3532: 가상 연습·모의·실전 3모드 모두 프론트 확인 모달 없이 클릭 즉시 전송 + 짧은 토스트.
+       서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
+    if (m === "real") payload.confirm_real = true;
+    if (m === "live") payload.confirm = "LIVE";
+    toast(instantOrderToast(m, side, nm, qty, price));
+    doSubmit(payload, nm);
   }
-  async function doSubmit(payload){
+  async function doSubmit(payload, nm, keepLine){
     try {
       const r = await api("/api/manual_order", {method: "POST", body: JSON.stringify(payload)});
-      toast((r && r.message) || "처리했습니다.");
-      S.draft = null;
-      if (S.active === ID_DRAFT){ S.active = ""; S.editing = ""; }
-      rebuild();
+      const pm = String((payload && payload.mode) || curModeName()).toLowerCase();
+      const pmNorm = (pm === "real") ? "real" : (pm === "live" ? "live" : "dry");
+      const odno = (r && r.order && r.order.odno) || "";
+      if (typeof toastOrderResult === "function"){
+        /* #3537: 주문 성공 토스트 — 방향·수량·가격 + [취소] 버튼(미체결이면 /api/order_cancel, 즉시 체결이면 안내) */
+        toastOrderResult(pmNorm, (payload && payload.side) || "buy", nm, (payload && payload.qty) || 0,
+                         "limit", (payload && payload.price) || 0, (payload && payload.code) || chCode(), odno, true);
+      } else {
+        toast(instantOrderToast(pmNorm, (payload && payload.side) || "buy", nm,
+                                (payload && payload.qty) || 0, (payload && payload.price) || 0, true));
+      }
+      if (keepLine){
+        /* #3517: 원클릭 가상 연습 주문 — 차트에 라인을 즉시 그대로 남긴다(좌측 수량·가격 표시) */
+        rebuild();
+      } else {
+        S.draft = null;
+        if (S.active === ID_DRAFT){ S.active = ""; S.editing = ""; }
+        rebuild();
+      }
       try { refresh(); } catch(e){}
       try { if (typeof loadOrderbook === "function") loadOrderbook(true); } catch(e){}
       loadPending(true);
@@ -706,8 +740,8 @@ const ChartOrderLines = (function(){
     finally { if (seq === S.pendingSeq) S.pendingBusy = false; }
   }
 
-  /* ---------- 호가창 클릭 → 초안 주문선 ---------- */
-  function onOrderbookClick(price, rowSide){
+  /* ---------- 호가창 클릭 → 초안 주문선 (+ #3517 원클릭 HTS: 가상 연습·모의는 즉시 주문 전송) ---------- */
+  function onOrderbookClick(price, rowSide, instant){
     const px = Math.round(Number(price) || 0);
     if (!(px > 0)) return;
     const sideNow = (typeof ORD !== "undefined" && ORD && ORD.side === "sell") ? "sell" : "buy";
@@ -719,7 +753,7 @@ const ChartOrderLines = (function(){
     const cur = chCode();
     if (cur && cur !== code && typeof selectSymbol === "function"){
       // 호가창 종목과 메인 차트 종목이 다르면 차트를 호가창 종목으로 먼저 맞추고 그 종목에 선을 만든다
-      S.pendingDraft = {code: code, side: sideNow, price: px, qty: qty, at: Date.now()};
+      S.pendingDraft = {code: code, side: sideNow, price: px, qty: qty, at: Date.now(), instant: !!instant};
       try { selectSymbol(code); } catch(e){}
       toast(code + " 차트로 맞추고 주문선을 만듭니다");
       return;
@@ -728,6 +762,33 @@ const ChartOrderLines = (function(){
     else { S.draft.price = px; S.draft.code = code; }
     if (cur && S.symbol !== cur) S.symbol = cur;
     rebuild();
+    if (instant) oneClickSubmit();
+  }
+
+  /* #3517·#3532: 원클릭 HTS — 호가 가격을 클릭하면 그 가격에 바로 주문한다.
+     가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 전송(차트에 라인 즉시 생성 · 좌측에 수량·가격 표시 · 짧은 토스트).
+     서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
+  function oneClickSubmit(){
+    const d = S.draft; if (!d) return;
+    const code = String(d.code || chCode() || "").toUpperCase();
+    if (!/^[0-9A-Z]{6}$/.test(code)) return;
+    let qty = Math.floor(Number(d.qty) || 0);
+    if (!(qty > 0)) { qty = 10; d.qty = qty; }
+    const price = snapPrice(d.price);
+    if (!(price > 0)) return;
+    d.price = price; d.qty = qty; paint(); position();
+    let ex = null;
+    try { ex = ordExecInfo(); } catch(e){ ex = null; }
+    if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
+    const m = curModeName();
+    const side = normSide(d.side);
+    const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
+    const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
+    try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (호가 가격 원클릭)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
+    if (m === "real") payload.confirm_real = true;
+    if (m === "live") payload.confirm = "LIVE";
+    toast(instantOrderToast(m, side, nm, qty, price));
+    doSubmit(payload, nm, m === "dry");       // 가상 연습은 차트에 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
   }
 
   /* ---------- drawChart 훅: 기하 동기화 ---------- */
@@ -755,6 +816,7 @@ const ChartOrderLines = (function(){
       if (!S.draft) S.draft = {code: sym, side: pd.side, price: pd.price, qty: pd.qty};
       else { S.draft.code = sym; S.draft.side = pd.side; S.draft.price = pd.price; S.draft.qty = pd.qty; }
       rebuild();
+      if (pd.instant) oneClickSubmit();     // #3517: 다른 종목이었어도 차트 전환 직후 호가 클릭 주문을 보낸다
     }
     const md = curModeName();
     if (md !== S.modeName){ S.modeName = md; S.pendingAt = 0; }
