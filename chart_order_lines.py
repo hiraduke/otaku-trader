@@ -1,0 +1,799 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+차트 가격선 드래그 주문 — 초안/미체결 주문선 UI 모듈 (#2597~#2601)
+==============================================================================
+비니 #2597~#2600 · 피클 본부장 #2601 배정.
+
+메인 차트 위에 **수평 주문 가격선**을 겹쳐 그리는 화면 조각(CSS·JS)을 한 모듈로 모은다.
+`four_slot_ui.inject()` 와 같은 방식으로 `web_dashboard.HTML` 안의 자리표시자 두 개
+(`__CHART_ORDER_LINES_CSS__` · `__CHART_ORDER_LINES_JS__`)에 한 번에 끼워 넣는다.
+
+  · 10호가창(.ob-row) 클릭 → 메인 차트 해당 가격에 드래그 가능한 초안 가격선 생성
+  · 평소: 1px 얇은 선 + 작은 라벨(매수 10주 · 25,600)
+  · 마우스 오버·편집·드래그 중: 인라인 컨트롤 바([매수/매도]·[가격]·[수량]·빠른 %·[주문]·[×])
+  · 위아래 드래그 → 차트 Y좌표를 가격으로 변환 + KRX 호가 단위 자동 스냅
+  · 미체결 주문선: GET /api/my_orders → 드래그·입력 정정(POST /api/order_modify) · × 취소(POST /api/order_cancel)
+  · 주문 전송은 기존 수동 주문 API(POST /api/manual_order)를 그대로 호출한다.
+
+이 모듈은 서버측 상태를 따로 만들지 않는다 — 화면 DOM 오버레이(캔버스 위 div 레이어)라서
+기존 캔버스 드로잉 호출 횟수·팬/확대 드래그 로직을 건드리지 않는다.
+"""
+from __future__ import annotations
+
+MARKER_CSS = "__CHART_ORDER_LINES_CSS__"
+MARKER_JS = "__CHART_ORDER_LINES_JS__"
+
+#: KRX 호가 단위 (2023 개정) — web_dashboard.tick_size · kis_bot.tick_size · JS orTickSize 와 같은 규칙
+TICK_RULES = (
+    (2_000, 1),
+    (5_000, 5),
+    (20_000, 10),
+    (50_000, 50),
+    (200_000, 100),
+    (500_000, 500),
+)
+
+
+def snap_tick(price):
+    """드래그·입력 가격을 KRX 호가 단위에 맞춘다 (화면 JS `snapPrice` 와 같은 규칙)."""
+    v = max(1, int(round(float(price or 0))))
+    t = tick_size(v)
+    s = max(1, int(round(v / t)) * t)
+    t2 = tick_size(s)
+    if t2 != t:
+        s = max(1, int(round(s / t2)) * t2)
+    return s
+
+
+def tick_size(price):
+    """KRX 호가 단위 (2023 개정)."""
+    p = float(price or 0)
+    for limit, tick in TICK_RULES:
+        if p < limit:
+            return tick
+    return 1_000
+
+
+def order_lines_css():
+    return _CSS
+
+
+def order_lines_js():
+    return _JS
+
+
+def inject(page_html):
+    """web_dashboard.HTML 안의 자리표시자 2개에 차트 주문선 CSS·스크립트를 끼워 넣는다."""
+    if not isinstance(page_html, str):
+        return page_html
+    out = page_html.replace(MARKER_CSS, order_lines_css())
+    out = out.replace(MARKER_JS, order_lines_js())
+    return out
+
+
+_CSS = r"""
+/* ===== 차트 가격선 드래그 주문 (#2597~#2601) — chart_order_lines.py ===== */
+.col-layer{position:absolute;left:0;top:0;z-index:8;pointer-events:none;overflow:hidden}
+.col-item{position:absolute;left:0;width:100%;height:0;pointer-events:none}
+.col-hit{position:absolute;left:0;right:0;top:-6px;height:12px;pointer-events:auto;cursor:ns-resize;touch-action:none;background:transparent}
+.col-line{position:absolute;left:0;right:0;top:0;height:0;border-top:1px dashed rgba(212,144,156,.88);pointer-events:none}
+.col-item.sell .col-line{border-top-color:rgba(127,182,255,.88)}
+.col-item.col-pending .col-line{border-top-style:solid}
+.col-item.clamped .col-line{opacity:.55}
+.col-tag{position:absolute;right:4px;top:-10px;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 7px 0 6px;border-radius:3px;background:rgba(13,17,23,.86);border:1px solid rgba(212,144,156,.45);color:#e8edf4;font-size:12px;line-height:18px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
+.col-item.sell .col-tag{border-color:rgba(127,182,255,.45)}
+.col-badge{font-weight:600;color:#ffd2d8}
+.col-item.sell .col-badge{color:#cfe4ff}
+.col-item.col-pending .col-badge{background:rgba(212,144,156,.20);padding:0 3px;border-radius:2px}
+.col-item.sell.col-pending .col-badge{background:rgba(127,182,255,.20)}
+.col-item.mod .col-line{border-top-style:dashed;border-top-color:#e5c07b}
+.col-item.mod .col-tag{border-color:rgba(229,192,123,.85)}
+.col-item.open .col-tag{border-color:#dbe5f2;background:rgba(23,31,42,.98)}
+.col-item.open .col-line{border-top-style:solid}
+.col-bar{display:none;position:absolute;right:4px;top:-42px;align-items:center;gap:5px;height:30px;padding:0 6px;border-radius:5px;background:rgba(15,20,27,.97);border:1px solid rgba(160,180,210,.40);box-shadow:0 4px 14px rgba(0,0,0,.5);color:#dde3eb;font-size:12px;white-space:nowrap;pointer-events:auto}
+.col-item.open .col-bar{display:flex}
+.col-bar.below{top:13px}
+.col-side{display:inline-flex;border:1px solid #33404f;border-radius:3px;overflow:hidden}
+.col-sb{border:0;background:#161d26;color:#93a1b3;font-size:12px;padding:1px 7px;cursor:pointer;line-height:18px}
+.col-sb.on.buy{background:#5c3540;color:#ffd2d8}
+.col-sb.on.sell{background:#25405f;color:#cfe4ff}
+.col-f{display:inline-flex;align-items:center;gap:3px;color:#8b98a8;font-size:12px}
+.col-f input{width:64px;height:22px;padding:0 4px;border:1px solid #33404f;border-radius:3px;background:#0e131a;color:#e6ebf2;font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+.col-f input[data-f="qty"]{width:44px}
+.col-quick{display:inline-flex;gap:2px}
+.col-quick button{border:1px solid #2d3947;border-radius:3px;background:#161d26;color:#9fb0c5;font-size:12px;padding:1px 4px;cursor:pointer;line-height:18px}
+.col-quick button:hover{background:#22303f;color:#e6edf5}
+.col-est{color:#8fa0b3;font-size:12px;font-variant-numeric:tabular-nums}
+.col-pend-lbl{color:#93a1b3;font-size:12px}
+.col-pend-lbl b{color:#dde5ee}
+.col-go{border:0;border-radius:3px;font-size:12px;font-weight:600;padding:2px 9px;cursor:pointer;line-height:18px;color:#fff}
+.col-go.buy{background:#b05462}
+.col-go.sell{background:#3f77b8}
+.col-go:disabled{background:#2b3440;color:#69747f;cursor:default}
+.col-go.ready{background:#9a7b3f;color:#fff}
+.col-x{border:0;background:transparent;color:#8b98a8;font-size:16px;line-height:18px;padding:0 3px;cursor:pointer}
+.col-x:hover{color:#ff9aa5}
+body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:none;-webkit-user-select:none}
+@media (max-width:1200px){.col-quick{display:none}}
+@media (max-width:760px){.col-est{display:none}}
+"""
+
+
+_JS = r"""
+/* ===== 차트 가격선 드래그 주문 (#2597~#2601) — chart_order_lines.py =====
+   호가창(.ob-row) 클릭 → 차트 가격선 초안 · 드래그로 가격 이동(KRX 호가 단위 스냅)
+   · 미체결 주문선(+정정/취소) · [주문]은 기존 /api/manual_order 호출.
+   기존 전역(CH·ORD·OB·state·mode·$·esc·n·won·api·toast·ask·confirmReal·ordExecInfo)을 그대로 쓴다. */
+const ChartOrderLines = (function(){
+  "use strict";
+  const ID_DRAFT = "draft";
+  const PEND_STATUSES = ["접수", "부분체결", "정정"];
+  const S = {
+    inited: false,
+    symbol: "", modeName: "",
+    draft: null,
+    pending: [],
+    pmod: {},
+    active: "", editing: "", dragging: "",
+    drag: null,
+    closeTimer: null,
+    pendingAt: 0, pendingBusy: false, pendingSeq: 0,
+    pendingDraft: null,
+  };
+
+  function D(id){ return document.getElementById(id); }
+  function chCode(){ try { return String((typeof CH !== "undefined" && CH && CH.symbol) || "").toUpperCase(); } catch(e){ return ""; } }
+  function curModeName(){
+    try { if (typeof state !== "undefined" && state && state.mode) return String(state.mode).toLowerCase(); } catch(e){}
+    try { return String((typeof mode !== "undefined" && mode) || "dry").toLowerCase(); } catch(e){ return "dry"; }
+  }
+  function sideTxt(side){ return side === "sell" ? "매도" : "매수"; }
+  function normSide(side){ return side === "sell" ? "sell" : "buy"; }
+
+  /* ---------- KRX 호가 단위 (2023 개정 · 서버 tick_size 와 같은 규칙) ---------- */
+  function tickSize(p){
+    const v = Number(p) || 0;
+    if (v < 2000) return 1;
+    if (v < 5000) return 5;
+    if (v < 20000) return 10;
+    if (v < 50000) return 50;
+    if (v < 200000) return 100;
+    if (v < 500000) return 500;
+    return 1000;
+  }
+  function snapPrice(raw){
+    const v = Math.max(1, Number(raw) || 0);
+    const t = tickSize(v);
+    let s = Math.max(1, Math.round(v / t) * t);
+    const t2 = tickSize(s);
+    if (t2 !== t) s = Math.max(1, Math.round(s / t2) * t2);
+    return s;
+  }
+
+  /* ---------- 차트 좌표 ---------- */
+  function geom(){
+    try { const g = CH && CH._geom; return (g && g.panM && g.yFor) ? g : null; } catch(e){ return null; }
+  }
+  function yToPrice(y){
+    const g = geom(); if (!g || g.yTop == null || g.yBot == null) return 0;
+    const ratio = (g.panM.y + g.panM.h - y) / Math.max(1, g.panM.h);
+    const p = g.yBot + ratio * (g.yTop - g.yBot);
+    return p > 0 ? p : 0;
+  }
+  function priceToY(price){
+    const g = geom(); if (!g) return null;
+    try { return g.yFor(Number(price)); } catch(e){ return null; }
+  }
+
+  /* ---------- 가용 잔고·보유수량 ---------- */
+  function heldQty(code){
+    try {
+      const arr = (typeof state !== "undefined" && state && state.positions) || [];
+      const c = String(code || "").toUpperCase();
+      const p = arr.find(x => String(x.code || "").toUpperCase() === c);
+      return p ? Math.max(0, Math.floor(Number(p.qty) || 0)) : 0;
+    } catch(e){ return 0; }
+  }
+  function availCash(m){
+    try {
+      if (typeof state === "undefined" || !state) return null;
+      const bm = state.accounts_by_mode && state.accounts_by_mode[m];
+      if (bm && bm.cash != null && isFinite(Number(bm.cash))) return Number(bm.cash);
+      if (state.mode === m && state.account && state.account.cash != null && isFinite(Number(state.account.cash))) return Number(state.account.cash);
+    } catch(e){}
+    return null;
+  }
+
+  /* ---------- 레이어 DOM ---------- */
+  function layer(){
+    const host = D("chartBox"); if (!host) return null;
+    let el = D("chartOrderLines");
+    if (!el){
+      el = document.createElement("div");
+      el.id = "chartOrderLines"; el.className = "col-layer";
+      el.setAttribute("aria-label", "차트 주문 가격선");
+      host.appendChild(el);
+    }
+    return el;
+  }
+  function itemList(){ const el = layer(); return el ? Array.prototype.slice.call(el.children) : []; }
+  function itemEl(id){
+    const all = itemList();
+    for (let i = 0; i < all.length; i++) if (all[i].dataset.id === id) return all[i];
+    return null;
+  }
+  function boxGeom(){
+    const g = geom(), cv = D("chart"), host = D("chartBox");
+    if (!g || !cv || !host) return null;
+    const cr = cv.getBoundingClientRect(), br = host.getBoundingClientRect();
+    return {dx: cr.left - br.left, dy: cr.top - br.top, w: g.W, h: g.H, g: g};
+  }
+
+  /* ---------- 화면 모델 ---------- */
+  function items(){
+    const out = [];
+    if (S.draft) out.push({id: ID_DRAFT, kind: "draft", side: normSide(S.draft.side),
+                           price: Number(S.draft.price) || 0, qty: Math.max(0, Math.floor(Number(S.draft.qty) || 0)),
+                           code: S.draft.code});
+    S.pending.forEach(p => {
+      const prop = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
+      out.push({id: p.odno, kind: "pending", side: normSide(p.side), price: Number(p.price),
+                proposed: prop, qty: p.qty, remaining: p.remaining, odno: p.odno, code: p.code, name: p.name || ""});
+    });
+    return out;
+  }
+  function findItem(id){
+    if (id === ID_DRAFT) return S.draft ? {kind: "draft", price: S.draft.price, qty: S.draft.qty, side: S.draft.side} : null;
+    const p = S.pending.find(x => x.odno === id);
+    if (!p) return null;
+    const prop = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
+    return {kind: "pending", price: prop, original: Number(p.price), side: p.side, qty: p.qty, remaining: p.remaining};
+  }
+
+  function itemHtml(it){
+    const isP = it.kind === "pending";
+    const cls = ["col-item", isP ? "col-pending" : "col-draft", it.side === "sell" ? "sell" : "buy"].join(" ");
+    let bar;
+    if (!isP){
+      bar = `<div class="col-bar" role="group" aria-label="차트 주문선 컨트롤">`
+        + `<span class="col-side" role="group" aria-label="매수·매도 선택">`
+        + `<button type="button" class="col-sb buy${it.side === "buy" ? " on" : ""}" data-act="side" data-side="buy" title="매수로 전환">매수</button>`
+        + `<button type="button" class="col-sb sell${it.side === "sell" ? " on" : ""}" data-act="side" data-side="sell" title="매도로 전환">매도</button>`
+        + `</span>`
+        + `<label class="col-f" title="주문 가격 — 호가 단위로 자동 맞춤">가격 <input type="text" inputmode="numeric" autocomplete="off" data-f="price" value="${Math.round(it.price)}" aria-label="주문 가격"></label>`
+        + `<label class="col-f" title="주문 수량">수량 <input type="text" inputmode="numeric" autocomplete="off" data-f="qty" value="${Math.round(it.qty)}" aria-label="주문 수량"></label>`
+        + `<span class="col-quick" role="group" aria-label="빠른 수량">`
+        + `<button type="button" data-act="pct" data-pct="10" title="가용 예수금/보유 수량의 10%">10%</button>`
+        + `<button type="button" data-act="pct" data-pct="25" title="가용 예수금/보유 수량의 25%">25%</button>`
+        + `<button type="button" data-act="pct" data-pct="50" title="가용 예수금/보유 수량의 50%">50%</button>`
+        + `<button type="button" data-act="pct" data-pct="100" title="가용 예수금/보유 수량의 100%">100%</button>`
+        + `</span>`
+        + `<span class="col-est" data-f="est"></span>`
+        + `<button type="button" class="col-go ${it.side === "sell" ? "sell" : "buy"}" data-act="submit" title="이 가격·수량으로 주문합니다">주문</button>`
+        + `<button type="button" class="col-x" data-act="close" aria-label="초안 주문선 닫기" title="초안 주문선을 닫습니다">×</button>`
+        + `</div>`;
+    } else {
+      bar = `<div class="col-bar" role="group" aria-label="미체결 주문 컨트롤">`
+        + `<span class="col-pend-lbl">미체결 잔량 <b data-f="rem">${n(it.remaining)}</b>주</span>`
+        + `<label class="col-f" title="정정할 가격 — 끌거나 입력한 뒤 [정정]을 누릅니다">정정가 <input type="text" inputmode="numeric" autocomplete="off" data-f="price" value="${Math.round(it.proposed)}" aria-label="정정 가격"></label>`
+        + `<span class="col-est" data-f="delta"></span>`
+        + `<button type="button" class="col-go" data-act="modify" title="이 가격으로 미체결 주문을 정정합니다">정정</button>`
+        + `<button type="button" class="col-x" data-act="close" aria-label="미체결 주문 취소" title="미체결 주문을 취소합니다">×</button>`
+        + `</div>`;
+    }
+    return `<div class="${cls}" data-id="${esc(it.id)}" data-kind="${it.kind}">`
+      + `<div class="col-hit" aria-hidden="true"></div>`
+      + `<div class="col-line"></div>`
+      + `<div class="col-tag" title="위아래로 끌어 가격을 옮깁니다 · 마우스를 올리면 주문 컨트롤이 열립니다">`
+      +   `<span class="col-badge" data-f="badge"></span><span class="col-tag-txt" data-f="txt"></span>`
+      + `</div>`
+      + bar
+      + `</div>`;
+  }
+
+  /* ---------- 상태 → DOM ---------- */
+  function paint(){
+    const el = layer(); if (!el) return;
+    items().forEach(it => {
+      const item = itemEl(it.id); if (!item) return;
+      const isSell = it.side === "sell";
+      item.classList.toggle("sell", isSell);
+      item.classList.toggle("buy", !isSell);
+      const badge = item.querySelector('[data-f="badge"]');
+      const txt = item.querySelector('[data-f="txt"]');
+      if (it.kind === "pending"){
+        const changed = Math.round(it.proposed) !== Math.round(it.price);
+        item.classList.toggle("mod", changed);
+        if (badge) badge.textContent = "미체결 " + sideTxt(it.side);
+        if (txt) txt.textContent = n(it.qty) + "주 · " + n(Math.round(it.price)) + (changed ? " → " + n(Math.round(it.proposed)) : "");
+        const inp = item.querySelector('.col-bar input[data-f="price"]');
+        if (inp && document.activeElement !== inp) inp.value = String(Math.round(it.proposed));
+        const delta = item.querySelector('[data-f="delta"]');
+        if (delta) delta.textContent = changed ? ("정정 " + (it.proposed - it.price > 0 ? "+" : "") + n(Math.round(it.proposed - it.price)) + "원") : "그대로";
+        const go = item.querySelector('[data-act="modify"]');
+        if (go){ go.disabled = !changed; go.classList.toggle("ready", changed); }
+        const rem = item.querySelector('[data-f="rem"]'); if (rem) rem.textContent = n(it.remaining);
+      } else {
+        if (badge) badge.textContent = sideTxt(it.side);
+        if (txt) txt.textContent = n(Math.round(it.qty)) + "주 · " + n(Math.round(it.price));
+        const sb = item.querySelectorAll(".col-sb");
+        for (let i = 0; i < sb.length; i++) sb[i].classList.toggle("on", sb[i].dataset.side === it.side);
+        const inp = item.querySelector('.col-bar input[data-f="price"]');
+        if (inp && document.activeElement !== inp) inp.value = String(Math.round(it.price));
+        const qinp = item.querySelector('.col-bar input[data-f="qty"]');
+        if (qinp && document.activeElement !== qinp) qinp.value = String(Math.round(it.qty));
+        const est = item.querySelector('[data-f="est"]');
+        if (est) est.textContent = "예상 " + won(Math.round(it.price * it.qty));
+        const go = item.querySelector('[data-act="submit"]');
+        if (go){ go.className = "col-go " + (isSell ? "sell" : "buy"); go.textContent = "주문"; }
+      }
+    });
+  }
+
+  function position(){
+    const el = layer(); if (!el) return;
+    const bg = boxGeom();
+    if (!bg){ el.style.display = "none"; return; }
+    const g = bg.g, panM = g.panM;
+    el.style.display = "";
+    el.style.left = bg.dx + "px"; el.style.top = bg.dy + "px";
+    el.style.width = bg.w + "px"; el.style.height = bg.h + "px";
+    items().forEach(it => {
+      const item = itemEl(it.id); if (!item) return;
+      const price = (it.kind === "pending") ? it.proposed : it.price;
+      let y = priceToY(price);
+      if (y == null || !isFinite(y)) y = panM.y + panM.h / 2;
+      const clamped = (y < panM.y || y > panM.y + panM.h);
+      const yc = Math.max(panM.y + 1, Math.min(panM.y + panM.h - 1, y));
+      item.style.left = panM.x + "px";
+      item.style.width = panM.w + "px";
+      item.style.top = (Math.round(yc * 100) / 100) + "px";
+      item.classList.toggle("clamped", clamped);
+      item.classList.toggle("clamp-top", y < panM.y);
+      item.classList.toggle("clamp-bot", y > panM.y + panM.h);
+      const bar = item.querySelector(".col-bar");
+      if (bar) bar.classList.toggle("below", (yc - panM.y) < 54);
+    });
+  }
+
+  function rebuild(){
+    const el = layer(); if (!el) return;
+    const list = items();
+    if (!list.length){ el.innerHTML = ""; S.active = ""; S.editing = ""; return; }
+    el.innerHTML = list.map(itemHtml).join("");
+    itemList().forEach(elm => {
+      const id = elm.dataset.id;
+      elm.addEventListener("mouseenter", () => { clearCloseTimer(); openItem(id); });
+      elm.addEventListener("mouseleave", () => { if (S.active === id || S.dragging === id) scheduleClose(id, 300); });
+      elm.addEventListener("pointerdown", ev => onItemPointerDown(ev, id));
+      if (S.active === id) elm.classList.add("open");
+    });
+    paint(); position();
+  }
+
+  /* ---------- 바 열기/닫기 ---------- */
+  function clearCloseTimer(){ if (S.closeTimer){ clearTimeout(S.closeTimer); S.closeTimer = null; } }
+  function openItem(id){
+    clearCloseTimer();
+    if (S.active && S.active !== id){ const prev = itemEl(S.active); if (prev) prev.classList.remove("open"); }
+    S.active = id;
+    const el = itemEl(id); if (el) el.classList.add("open");
+    // 주문선에 마우스를 올리면 차트 크로스헤어 안내가 겹치지 않게 정리
+    try {
+      if (typeof CH !== "undefined" && CH && (CH.hover != null || CH.my != null || CH.hoverMarker)){
+        CH.hover = null; CH.my = null; CH.hoverMarker = null;
+        if (typeof paintChartInfo === "function") paintChartInfo(null);
+        if (typeof drawChart === "function") drawChart();
+      }
+    } catch(e){}
+  }
+  function closeBar(id){
+    clearCloseTimer();
+    const el = itemEl(id); if (el) el.classList.remove("open");
+    if (S.active === id) S.active = "";
+    if (S.editing === id){
+      S.editing = "";
+      const a = document.activeElement;
+      if (a && a.blur && el && el.contains(a)){ try { a.blur(); } catch(e){} }
+    }
+  }
+  function scheduleClose(id, ms){
+    clearCloseTimer();
+    S.closeTimer = setTimeout(() => {
+      if (S.dragging === id || S.drag) return;
+      if (S.editing === id) return;
+      const el = itemEl(id);
+      if (el && el.contains(document.activeElement) && document.activeElement !== document.body) return;
+      if (S.active === id) closeBar(id);
+    }, (ms == null) ? 280 : ms);
+  }
+
+  /* ---------- 드래그: 위아래로 가격 이동 + 호가 단위 스냅 ---------- */
+  function onMouseWhileDrag(ev){ if (S.drag){ ev.stopPropagation(); } }
+
+  function onItemPointerDown(ev, id){
+    const t = ev.target;
+    if (t && t.closest && t.closest(".col-bar")) return;      // 컨트롤 바 입력·버튼은 드래그 대상이 아니다
+    if (ev.button != null && ev.button !== 0) return;
+    const it = findItem(id); if (!it) return;
+    ev.preventDefault(); ev.stopPropagation();
+    if (document.activeElement && document.activeElement.blur){ try { document.activeElement.blur(); } catch(e){} }
+    clearCloseTimer(); openItem(id);
+    const cv = D("chart"); if (!cv) return;
+    const startPrice = (it.kind === "pending") ? it.price : it.price;
+    S.drag = {id: id, kind: it.kind, startClientY: ev.clientY, startPrice: startPrice, moved: false};
+    S.dragging = id;
+    document.body.classList.add("col-dragging");
+    window.addEventListener("pointermove", onDragMove, true);
+    window.addEventListener("pointerup", onDragEnd, true);
+    window.addEventListener("pointercancel", onDragEnd, true);
+    window.addEventListener("mousemove", onMouseWhileDrag, true);
+  }
+  function onDragMove(ev){
+    if (!S.drag) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const cv = D("chart"), g = geom(); if (!cv || !g) return;
+    const rect = cv.getBoundingClientRect();
+    const y = Math.max(g.panM.y + 1, Math.min(g.panM.y + g.panM.h - 1, ev.clientY - rect.top));
+    const price = snapPrice(yToPrice(y));
+    if (!(price > 0)) return;
+    const d = S.drag;
+    if (Math.abs(ev.clientY - d.startClientY) > 0) d.moved = true;
+    if (d.kind === "draft" && S.draft) S.draft.price = price;
+    else if (d.kind === "pending") S.pmod[d.id] = price;
+    paint(); position();
+  }
+  function onDragEnd(ev){
+    if (!S.drag) return;
+    try { ev.stopPropagation(); } catch(e){}
+    window.removeEventListener("pointermove", onDragMove, true);
+    window.removeEventListener("pointerup", onDragEnd, true);
+    window.removeEventListener("pointercancel", onDragEnd, true);
+    window.removeEventListener("mousemove", onMouseWhileDrag, true);
+    document.body.classList.remove("col-dragging");
+    const d = S.drag; S.drag = null; S.dragging = "";
+    const el = itemEl(d.id);
+    const hover = el && el.matches && el.matches(":hover");
+    if (S.active !== d.id) openItem(d.id);
+    if (d.moved && d.kind === "pending") toast("가격을 옮겼습니다 — [정정]을 누르면 미체결 주문을 정정합니다.");
+    if (!hover) scheduleClose(d.id, 2200);
+  }
+
+  /* ---------- 컨트롤 바 동작 ---------- */
+  function onLayerClick(ev){
+    const btn = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
+    if (!btn) return;
+    const item = btn.closest(".col-item"); if (!item) return;
+    const id = item.dataset.id, act = btn.dataset.act;
+    ev.preventDefault(); ev.stopPropagation();
+    if (act === "side"){
+      if (S.draft){ S.draft.side = normSide(btn.dataset.side); paint(); position(); }
+    } else if (act === "pct"){ applyPct(Number(btn.dataset.pct) || 0); }
+    else if (act === "submit"){ submitDraft(); }
+    else if (act === "modify"){ submitModify(id); }
+    else if (act === "close"){ onCloseClick(id); }
+  }
+
+  function itemIdOf(t){
+    const item = t && t.closest ? t.closest(".col-item") : null;
+    return item ? item.dataset.id : "";
+  }
+  function onLayerInput(ev){
+    const t = ev.target;
+    if (!t || !t.dataset || t.dataset.f == null) return;
+    const id = itemIdOf(t); if (!id) return;
+    const raw = String(t.value || "").replace(/[^0-9]/g, "");
+    if (t.dataset.f === "price"){
+      const v = Math.floor(Number(raw) || 0);
+      if (id === ID_DRAFT && S.draft){ if (v > 0) S.draft.price = v; }
+      else if (S.pending.some(x => x.odno === id)){ if (v > 0) S.pmod[id] = v; }
+      paint(); position();
+    } else if (t.dataset.f === "qty" && id === ID_DRAFT && S.draft){
+      S.draft.qty = Math.max(0, Math.floor(Number(raw) || 0));
+      paint(); position();
+    }
+  }
+  function onLayerChange(ev){
+    const t = ev.target;
+    if (!t || !t.dataset || t.dataset.f == null) return;
+    const id = itemIdOf(t); if (!id) return;
+    const raw = String(t.value || "").replace(/[^0-9]/g, "");
+    const v = Math.floor(Number(raw) || 0);
+    if (t.dataset.f === "price"){
+      if (id === ID_DRAFT && S.draft){
+        S.draft.price = snapPrice(v > 0 ? v : S.draft.price);
+        t.value = String(Math.round(S.draft.price));
+      } else if (S.pending.some(x => x.odno === id)){
+        const base = (S.pmod[id] != null) ? S.pmod[id] : 0;
+        S.pmod[id] = snapPrice(v > 0 ? v : (base > 0 ? base : 1));
+        t.value = String(Math.round(S.pmod[id]));
+      }
+    } else if (t.dataset.f === "qty" && id === ID_DRAFT && S.draft){
+      S.draft.qty = Math.max(1, v || 1);
+      t.value = String(S.draft.qty);
+    }
+    paint(); position();
+  }
+  function onLayerFocusIn(ev){
+    const id = itemIdOf(ev.target); if (!id) return;
+    S.editing = id; clearCloseTimer(); openItem(id);
+  }
+  function onLayerFocusOut(ev){
+    const id = itemIdOf(ev.target); if (!id) return;
+    setTimeout(() => {
+      const el = itemEl(id), a = document.activeElement;
+      if (el && a && el.contains(a)) return;
+      if (S.editing === id) S.editing = "";
+      if (S.active === id && !S.drag) scheduleClose(id, 240);
+    }, 0);
+  }
+  function onLayerKeyDown(ev){
+    if (ev.key === "Enter" && ev.target && ev.target.tagName === "INPUT"){
+      ev.preventDefault(); ev.stopPropagation();
+      try { ev.target.blur(); } catch(e){}
+    }
+  }
+
+  function applyPct(pct){
+    const d = S.draft; if (!d || !(pct > 0)) return;
+    const price = Math.max(1, Math.round(Number(d.price) || 0));
+    if (normSide(d.side) === "sell"){
+      const held = heldQty(d.code || chCode());
+      if (held <= 0){ toast("이 종목은 보유 수량이 없습니다.", true); return; }
+      let q = (pct >= 100) ? held : Math.floor(held * pct / 100);
+      if (q < 1){ toast("보유 수량이 적어 " + pct + "%를 1주로 채우지 못합니다.", true); return; }
+      d.qty = q;
+    } else {
+      const m = curModeName();
+      const cash = availCash(m);
+      if (cash == null || !(cash > 0)){ toast("가용 예수금을 알 수 없습니다 — 잔고를 먼저 불러와 주세요.", true); return; }
+      const q = Math.floor(cash * pct / 100 / price);
+      if (q < 1){ toast("예수금으로 1주도 살 수 없습니다 (" + pct + "%).", true); return; }
+      d.qty = q;
+    }
+    paint(); position();
+  }
+
+  function onCloseClick(id){
+    if (id === ID_DRAFT){
+      S.draft = null;
+      if (S.active === ID_DRAFT) S.active = "";
+      if (S.editing === ID_DRAFT) S.editing = "";
+      rebuild();
+      return;
+    }
+    const p = S.pending.find(x => x.odno === id); if (!p) return;
+    const m = curModeName();
+    const html = `<div class="sum">
+        <div class="r"><span>종목</span><span>${esc(p.name || chCode())}</span></div>
+        <div class="r"><span>미체결</span><span>${sideTxt(p.side)} · 잔량 ${n(p.remaining)}주 · ${won(Math.round(p.price))}</span></div>
+        <div class="r"><span>주문번호</span><span>${esc(p.odno)}</span></div>
+      </div><b style="color:#ffe1e4">이 미체결 주문을 취소합니다.</b>`;
+    ask("미체결 주문 취소", html, "주문 취소", () => doCancel(p, m), "", "danger");
+  }
+  async function doCancel(p, m){
+    try {
+      const r = await api("/api/order_cancel", {method: "POST",
+        body: JSON.stringify({mode: m, code: p.code || chCode(), odno: p.odno})});
+      toast(r.message || "미체결 주문을 취소했습니다.");
+      delete S.pmod[p.odno];
+      await loadPending(true);
+    } catch(e){ toast((e && e.message) || "미체결 주문을 취소하지 못했습니다.", true); }
+  }
+
+  function submitModify(odno){
+    const p = S.pending.find(x => x.odno === odno); if (!p) return;
+    const cur = (S.pmod[odno] != null) ? Number(S.pmod[odno]) : Number(p.price);
+    const newPrice = snapPrice(cur);
+    if (newPrice === Math.round(Number(p.price))){
+      toast("가격이 기존과 같습니다 — 위아래로 끌거나 정정가를 바꿔 주세요.", true);
+      return;
+    }
+    const m = curModeName();
+    const html = `<div class="sum">
+        <div class="r"><span>종목</span><span>${esc(p.name || chCode())}</span></div>
+        <div class="r"><span>미체결</span><span>${sideTxt(p.side)} · 잔량 ${n(p.remaining)}주</span></div>
+        <div class="r"><span>가격</span><span>${won(Math.round(p.price))} → <b>${won(newPrice)}</b></span></div>
+        <div class="r"><span>주문번호</span><span>${esc(p.odno)}</span></div>
+      </div>`;
+    ask("미체결 주문 정정", html, "정정 전송", () => doModify(p, newPrice, m), "", "primary");
+  }
+  async function doModify(p, newPrice, m){
+    try {
+      const r = await api("/api/order_modify", {method: "POST",
+        body: JSON.stringify({mode: m, code: p.code || chCode(), odno: p.odno, price: newPrice, qty: p.remaining})});
+      toast(r.message || "미체결 주문을 정정했습니다.");
+      delete S.pmod[p.odno];
+      await loadPending(true);
+    } catch(e){ toast((e && e.message) || "미체결 주문을 정정하지 못했습니다.", true); }
+  }
+
+  function submitDraft(){
+    const d = S.draft; if (!d) return;
+    const code = String(d.code || chCode() || "").toUpperCase();
+    if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
+    if (!(Number(d.qty) > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return; }
+    const price = snapPrice(d.price);
+    const qty = Math.floor(Number(d.qty) || 0);
+    if (!(price > 0)){ toast("가격을 넣어 주세요.", true); return; }
+    d.price = price; d.qty = qty; paint(); position();
+    let ex = null;
+    try { ex = ordExecInfo(); } catch(e){ ex = null; }
+    if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
+    const m = curModeName();
+    const side = normSide(d.side);
+    const amt = price * qty;
+    const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
+    const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
+    const execHtml = ex ? `<span class="ord-confirm-exec ${ex.cls}">${esc(ex.modeTxt)}</span><span class="ord-confirm-acct">대상 계좌: ${esc(ex.acctTxt)}</span>` : "";
+    const summary = `<div class="sum">
+        <div class="r"><span>종목</span><span>${esc(nm)}</span></div>
+        <div class="r"><span>구분</span><span>${sideTxt(side)} · 지정가 ${won(price)}</span></div>
+        <div class="r"><span>수량</span><span>${n(qty)}주</span></div>
+        <div class="r"><span>예상금액</span><span><b>${won(amt)}</b></span></div>
+      </div>`;
+    try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 버튼 클릭 (차트 가격선)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
+    if (m === "real"){
+      confirmReal("실전 주문 확인",
+        execHtml + "<b style='color:#ffe1e4'>실전 계좌로 실제 주문이 나갑니다. 실제 자금으로 체결·정산됩니다.</b>" + summary,
+        "실전 주문 전송", () => doSubmit(Object.assign({}, payload, {confirm_real: true})));
+    } else if (m === "live"){
+      ask("모의 매매 주문 확인",
+        execHtml + "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b> 주문·체결은 실제로 일어납니다." + summary,
+        "주문 전송", () => doSubmit(Object.assign({}, payload, {confirm: "LIVE"})), "", "live");
+    } else {
+      ask("가상 연습 주문",
+        execHtml + "실제 주문은 나가지 않고 <b>원장에 모의 체결만</b> 기록합니다." + summary,
+        "모의 기록", () => doSubmit(payload), "", "primary");
+    }
+  }
+  async function doSubmit(payload){
+    try {
+      const r = await api("/api/manual_order", {method: "POST", body: JSON.stringify(payload)});
+      toast((r && r.message) || "처리했습니다.");
+      S.draft = null;
+      if (S.active === ID_DRAFT){ S.active = ""; S.editing = ""; }
+      rebuild();
+      try { refresh(); } catch(e){}
+      try { if (typeof loadOrderbook === "function") loadOrderbook(true); } catch(e){}
+      loadPending(true);
+    } catch(e){ toast((e && e.message) || "주문을 보내지 못했습니다.", true); }
+  }
+
+  /* ---------- 미체결 주문 조회 (/api/my_orders) ---------- */
+  async function loadPending(force){
+    const code = chCode();
+    if (!code || !(CH.data && CH.data.bars && CH.data.bars.length)){
+      if (S.pending.length){ S.pending = []; S.pmod = {}; rebuild(); }
+      return;
+    }
+    if (S.pendingBusy) return;
+    if (!force && Date.now() - S.pendingAt < 2000) return;
+    const md = curModeName();
+    S.pendingBusy = true; const seq = ++S.pendingSeq;
+    try {
+      const r = await api(`/api/my_orders?mode=${encodeURIComponent(md)}`);
+      if (seq !== S.pendingSeq) return;
+      if (md !== curModeName() || code !== chCode()) return;
+      const rows = (r && r.orders) || [];
+      const list = rows.filter(o => String(o.code || "").toUpperCase() === code
+            && PEND_STATUSES.indexOf(String(o.status || "")) >= 0
+            && Math.floor(Number(o.remaining) || 0) > 0
+            && Number(o.price) > 0
+            && o.odno && o.odno !== "MANUAL" && o.odno !== "SIM")
+        .map(o => ({odno: String(o.odno), code: code, side: normSide(o.side),
+                    price: Math.round(Number(o.price) || 0), qty: Math.floor(Number(o.qty) || 0),
+                    remaining: Math.floor(Number(o.remaining) || 0),
+                    ord_orgno: o.ord_orgno || "", source: o.source || "", name: o.name || ""}));
+      const sig = JSON.stringify(list.map(x => [x.odno, x.side, x.price, x.remaining]));
+      const old = JSON.stringify(S.pending.map(x => [x.odno, x.side, x.price, x.remaining]));
+      S.pending = list;
+      Object.keys(S.pmod).forEach(k => { if (!list.some(x => x.odno === k)) delete S.pmod[k]; });
+      if (sig !== old) rebuild(); else position();
+      S.pendingAt = Date.now();
+    } catch(e){ /* 미체결 조회 실패는 조용히 무시 — 선 없음 */ }
+    finally { if (seq === S.pendingSeq) S.pendingBusy = false; }
+  }
+
+  /* ---------- 호가창 클릭 → 초안 주문선 ---------- */
+  function onOrderbookClick(price, rowSide){
+    const px = Math.round(Number(price) || 0);
+    if (!(px > 0)) return;
+    const sideNow = (typeof ORD !== "undefined" && ORD && ORD.side === "sell") ? "sell" : "buy";
+    const code = String(((typeof OB !== "undefined" && OB && OB.code) || (typeof ORD !== "undefined" && ORD && ORD.code) || "")).toUpperCase();
+    if (!/^[0-9A-Z]{6}$/.test(code)) return;
+    let qty = 0;
+    try { const q = D("ordQty"); qty = Math.floor(Number(q && q.value) || 0); } catch(e){}
+    if (!(qty > 0)) qty = 10;               // 기본 10주 — 컨트롤 바에서 바로 바꿀 수 있다
+    const cur = chCode();
+    if (cur && cur !== code && typeof selectSymbol === "function"){
+      // 호가창 종목과 메인 차트 종목이 다르면 차트를 호가창 종목으로 먼저 맞추고 그 종목에 선을 만든다
+      S.pendingDraft = {code: code, side: sideNow, price: px, qty: qty, at: Date.now()};
+      try { selectSymbol(code); } catch(e){}
+      toast(code + " 차트로 맞추고 주문선을 만듭니다");
+      return;
+    }
+    if (!S.draft) S.draft = {code: code, side: sideNow, price: px, qty: qty};
+    else { S.draft.price = px; S.draft.code = code; }
+    if (cur && S.symbol !== cur) S.symbol = cur;
+    rebuild();
+  }
+
+  /* ---------- drawChart 훅: 기하 동기화 ---------- */
+  function sync(){
+    if (typeof CH === "undefined") return;
+    const el = layer(); if (!el) return;
+    if (!CH.data || !CH.data.bars || !CH.data.bars.length){
+      if (el.childElementCount) el.innerHTML = "";
+      el.style.display = "none";
+      return;
+    }
+    if (!geom()) return;
+    el.style.display = "";
+    const sym = chCode();
+    if (sym && sym !== S.symbol){
+      S.symbol = sym;
+      if (S.draft && String(S.draft.code || "").toUpperCase() !== sym) S.draft = null;
+      S.pmod = {}; S.pending = []; S.active = ""; S.editing = ""; S.dragging = ""; S.drag = null;
+      rebuild();
+      S.pendingAt = 0;
+      loadPending(true);
+    }
+    if (S.pendingDraft && S.pendingDraft.code === sym && (Date.now() - S.pendingDraft.at) < 15000){
+      const pd = S.pendingDraft; S.pendingDraft = null;
+      if (!S.draft) S.draft = {code: sym, side: pd.side, price: pd.price, qty: pd.qty};
+      else { S.draft.code = sym; S.draft.side = pd.side; S.draft.price = pd.price; S.draft.qty = pd.qty; }
+      rebuild();
+    }
+    const md = curModeName();
+    if (md !== S.modeName){ S.modeName = md; S.pendingAt = 0; }
+    if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")){
+      loadPending(false);
+    }
+    position();
+  }
+
+  /* ---------- 초기화 ---------- */
+  function init(){
+    if (S.inited) return;
+    S.inited = true;
+    const el = layer();
+    if (el){
+      el.addEventListener("click", onLayerClick);
+      el.addEventListener("input", onLayerInput);
+      el.addEventListener("change", onLayerChange);
+      el.addEventListener("focusin", onLayerFocusIn);
+      el.addEventListener("focusout", onLayerFocusOut);
+      el.addEventListener("keydown", onLayerKeyDown);
+    }
+    document.addEventListener("keydown", ev => {
+      if (ev.key !== "Escape") return;
+      const mask = D("mask");
+      if (mask && mask.classList.contains("on")) return;      // 모달이 열려 있으면 모달만 닫는다
+      if (S.active) closeBar(S.active);
+    });
+    window.addEventListener("resize", () => { try { position(); } catch(e){} });
+    setInterval(() => {
+      try { if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(false); } catch(e){}
+    }, 2500);
+    sync();
+  }
+
+  const apiOut = {
+    sync: sync,
+    onOrderbookClick: onOrderbookClick,
+    snapPrice: snapPrice,
+    tickSize: tickSize,
+    yToPrice: yToPrice,
+    state: function(){ return S; },
+    pending: function(){ return S.pending.slice(); },
+    draft: function(){ return S.draft ? Object.assign({}, S.draft) : null; },
+    _loadPending: loadPending,
+    _position: position,
+  };
+  window.ChartOrderLines = apiOut;
+  try { init(); } catch(e){ if (window.console && console.warn) console.warn("ChartOrderLines init:", e); }
+  return apiOut;
+})();
+"""

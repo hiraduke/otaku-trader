@@ -125,6 +125,10 @@ try:
 except Exception:                                    # pragma: no cover - 방어용
     four_slot_ui = None
 try:
+    import chart_order_lines                           # #2597~#2601 차트 가격선 드래그 주문선 CSS·JS 주입 모듈
+except Exception:                                    # pragma: no cover - 방어용
+    chart_order_lines = None
+try:
     import trader_presets                               # #1697·#1711~#1714 학습 트레이더 3인 4슬롯 프리셋 명세 원문
 except Exception:                                    # pragma: no cover - 방어용
     trader_presets = None
@@ -4206,7 +4210,8 @@ class ManualTrader:
                             status="SENT", note=note)
             store.add_pending(code=code, side=side, qty=qty,
                               expect_price=(px if otype == "limit" else (ref or 0)),
-                              odno=resp.get("odno", ""), note=note)
+                              odno=resp.get("odno", ""), note=note,
+                              ord_orgno=resp.get("ord_orgno", ""))   # #2597~#2601: 미체결 취소·정정에 필요한 조직번호
         finally:
             try:
                 store.conn.close()
@@ -5775,6 +5780,15 @@ def build_my_orders(cfg, mode="dry", limit=30):
         od = str(f.get("odno") or "")
         if od and od not in ("SIM", "MANUAL"):
             filled_by_odno[od] = filled_by_odno.get(od, 0.0) + _float(f.get("qty"))
+    # #2597~#2601: 미체결 취소·정정(KIS order-rvsecncl)에 쓰는 KRX_FWDG_ORD_ORGNO — pending 행에서 찾는다
+    org_by_odno = {}
+    try:
+        for p_ in (query(db_file, "SELECT odno, ord_orgno FROM pending ORDER BY id DESC LIMIT 300") or []):
+            od_ = str(p_.get("odno") or "")
+            if od_ and od_ not in org_by_odno:
+                org_by_odno[od_] = str(p_.get("ord_orgno") or "")
+    except Exception:
+        org_by_odno = {}
     merged = {}
     order_ids = []
     for o in rows:                      # 최신이 먼저 — 같은 odno 는 최신 행만 유지(정정 시 최신 주문이 기준)
@@ -5812,6 +5826,7 @@ def build_my_orders(cfg, mode="dry", limit=30):
                     "price": _float(o.get("price")), "qty": qty, "filled": filled, "remaining": remain,
                     "status": status, "raw_status": raw_st, "source": _order_source(o), "note": note,
                     "fail_text": (fail_reason_text(note + " " + raw_st) if status == "거부" else ""),
+                    "ord_orgno": org_by_odno.get(str(o.get("odno") or ""), ""),
                     "mode": mode, "odno_key": od})
     # 가상연습 수동 체결(odno=MANUAL)은 orders 행이 없으므로 원장 체결에서 전량체결 주문으로 만든다
     if mode == "dry":
@@ -5834,6 +5849,154 @@ def build_my_orders(cfg, mode="dry", limit=30):
     out.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
     return {"ok": True, "mode": mode, "count": len(out), "orders": out[:limit],
             "basis": "broker_response+ledger_fills", "updated_at": now_str()}
+
+
+# ---------------------------------------------------------------- #2597~#2601: 미체결 주문선 정정·취소 (로컬 전용)
+def _pending_remaining_order(cfg, mode, code, odno):
+    """현재 미체결(접수·부분체결·정정) 주문 1건을 내 주문 목록에서 찾는다."""
+    res = build_my_orders(cfg, mode, 200)
+    for o in (res.get("orders") or []):
+        if (str(o.get("odno") or "") == str(odno)
+                and str(o.get("code") or "").upper() == str(code)
+                and str(o.get("status") or "") in ("접수", "부분체결", "정정")
+                and _int(o.get("remaining"), 0) > 0):
+            return o
+    return None
+
+
+def modify_kis_order(api, code, odno, qty, price, ord_orgno=""):
+    """KIS 주식주문 정정취소(정정 · RVSE_CNCL_DVSN_CD=01).
+
+    kis_bot.KisApi.cancel_order(취소 · 02)와 같은 TR_ID·같은 엔드포인트(order-rvsecncl)를 쓰며
+    이 저장소에는 아직 정정 헬퍼가 없어 web_dashboard 안에 최소 구현으로 둔다 (kis_bot.py 무변경).
+    """
+    if not odno:
+        raise ValueError("주문번호(odno)가 필요합니다.")
+    tr_id = "TTTC0013U" if str(getattr(api, "mode", "")).lower() == "real" else "VTTC0013U"
+    body = {
+        "CANO": getattr(api, "cano", ""), "ACNT_PRDT_CD": getattr(api, "prdt", ""),
+        "KRX_FWDG_ORD_ORGNO": str(ord_orgno or ""), "ORGN_ODNO": str(odno),
+        "ORD_DVSN": "00", "RVSE_CNCL_DVSN_CD": "01",
+        "ORD_QTY": str(int(qty)), "ORD_UNPR": str(int(price)),
+        "QTY_ALL_ORD_YN": "N", "EXCG_ID_DVSN_CD": "KRX",
+    }
+    headers = api._headers(tr_id)
+    status, parsed = api._http("POST", "/uapi/domestic-stock/v1/trading/order-rvsecncl",
+                               headers=headers, body=body, tr_id=tr_id, retry=False)
+    msg_fn = getattr(api, "_msg", None)
+    if callable(msg_fn):
+        c, m = msg_fn(parsed)
+    else:
+        c = str((parsed or {}).get("msg_cd") or "") if isinstance(parsed, dict) else ""
+        m = str((parsed or {}).get("msg1") or "").strip() if isinstance(parsed, dict) else ""
+    ok = status == 200 and isinstance(parsed, dict) and str(parsed.get("rt_cd")) == "0"
+    out = ((parsed or {}).get("output") or {}) if isinstance(parsed, dict) else {}
+    return {"ok": ok, "http": status, "msg_cd": c, "msg1": m, "tr_id": tr_id,
+            "odno": str(out.get("ODNO") or ""), "ord_orgno": str(out.get("KRX_FWDG_ORD_ORGNO") or "")}
+
+
+def _open_order_store(cfg, mode):
+    if _kb is None or not hasattr(_kb, "Store"):
+        raise MarketUnavailable("매매 실행 엔진을 찾지 못해 주문 원장을 열 수 없습니다.")
+    return _kb.Store(db_path_for(cfg["data_dir"], mode))
+
+
+def _order_body_common(cfg, body):
+    b = body if isinstance(body, dict) else {}
+    mode = str(b.get("mode") or cfg.get("default_mode") or "dry").strip().lower()
+    if mode not in MODE_META:
+        raise ValueError("mode 는 dry, live, real 중 하나여야 합니다.")
+    if mode == "dry":
+        raise ValueError("가상 연습(가상 원장)은 주문이 즉시 기록되어 정정·취소할 미체결 주문이 없습니다.")
+    code = str(b.get("code") or "").strip().upper()
+    if code.isdigit() and len(code) < 6:
+        code = code.zfill(6)
+    if not CODE_RE.match(code):
+        raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
+    odno = str(b.get("odno") or "").strip()
+    if not odno:
+        raise ValueError("주문번호(odno)가 필요합니다.")
+    o = _pending_remaining_order(cfg, mode, code, odno)
+    if not o:
+        raise ValueError("해당 종목·주문번호의 미체결 주문을 찾지 못했습니다(이미 체결·취소되었을 수 있습니다).")
+    return mode, code, odno, o
+
+
+def cancel_pending_order(cfg, body):
+    """미체결 주문 취소 — 기존 kis_bot.KisApi.cancel_order(주식주문 정정취소 02)를 그대로 호출한다."""
+    mode, code, odno, o = _order_body_common(cfg, body)
+    api = cfg["market"].api("real" if mode == "real" else "paper")
+    remain = max(0, _int(o.get("remaining"), 0))
+    resp = api.cancel_order(code, odno, remain, str(o.get("ord_orgno") or ""))
+    if not resp.get("ok"):
+        raise RuntimeError("취소가 거절되었습니다: " + (f"{resp.get('msg_cd', '')} {resp.get('msg1', '')}".strip() or "사유 없음"))
+    store = _open_order_store(cfg, mode)
+    try:
+        store.set_order_status(odno, "CANCELED")
+        store.clear_pending_odno(odno)
+    finally:
+        try:
+            store.conn.close()
+        except Exception:
+            pass
+    return {"ok": True, "mode": mode, "odno": odno, "code": code,
+            "message": f"미체결 주문을 취소했습니다 (주문번호 {odno}).",
+            "broker": {"tr_id": resp.get("tr_id", ""), "msg_cd": resp.get("msg_cd", ""), "msg1": resp.get("msg1", "")}}
+
+
+def modify_pending_order(cfg, body):
+    """미체결 주문 가격 정정 — KIS order-rvsecncl 정정 코드(01)를 호출하고 원장·pending 을 새 주문번호로 옮긴다."""
+    mode, code, odno, o = _order_body_common(cfg, body)
+    raw_price = _int((body or {}).get("price"), 0)
+    if raw_price <= 0:
+        raise ValueError("정정할 가격을 1원 이상 넣어 주세요.")
+    new_price = (chart_order_lines.snap_tick(raw_price) if chart_order_lines is not None
+                 else max(1, int(round(raw_price))))
+    remain = max(0, _int(o.get("remaining"), 0))
+    qty = _int((body or {}).get("qty"), remain) or remain
+    qty = max(1, min(qty, remain)) if remain > 0 else qty
+    if new_price == int(round(_float(o.get("price"), 0))) and qty == remain:
+        raise ValueError("가격이 기존과 같아 정정할 내용이 없습니다.")
+    api = cfg["market"].api("real" if mode == "real" else "paper")
+    resp = modify_kis_order(api, code, odno, qty, new_price, str(o.get("ord_orgno") or ""))
+    if not resp.get("ok"):
+        raise RuntimeError("정정이 거절되었습니다: " + (f"{resp.get('msg_cd', '')} {resp.get('msg1', '')}".strip() or "사유 없음"))
+    new_odno = str(resp.get("odno") or "")
+    new_orgno = str(resp.get("ord_orgno") or "")
+    td = datetime.now().strftime("%Y%m%d")
+    store = _open_order_store(cfg, mode)
+    try:
+        store.set_order_status(odno, "CANCELED")      # 기존 주문은 정정으로 대체됨
+        if new_odno and new_odno != odno:
+            note = (str(o.get("note") or "수동 주문") + " · 차트 정정").strip()
+            store.add_order(trade_date=td, code=code, name=o.get("name") or "", side=o.get("side") or "buy",
+                            qty=qty, price=new_price, ord_dvsn="00", tr_id=resp.get("tr_id", ""),
+                            odno=new_odno, status="SENT", note=note)
+            try:
+                store.conn.execute(
+                    "UPDATE pending SET odno=?, expect_price=?, qty=?, "
+                    "ord_orgno=CASE WHEN ?<>'' THEN ? ELSE ord_orgno END WHERE odno=?",
+                    (new_odno, new_price, qty, new_orgno, new_orgno, odno))
+                store.conn.commit()
+            except sqlite3.Error:
+                pass
+        else:
+            # 증권사가 같은 주문번호를 돌려준 경우 — 가격·수량만 갱신
+            try:
+                store.conn.execute("UPDATE orders SET price=?, qty=?, status='SENT' WHERE odno=?", (new_price, qty, odno))
+                store.conn.execute("UPDATE pending SET expect_price=?, qty=? WHERE odno=?", (new_price, qty, odno))
+                store.conn.commit()
+            except sqlite3.Error:
+                pass
+    finally:
+        try:
+            store.conn.close()
+        except Exception:
+            pass
+    return {"ok": True, "mode": mode, "code": code, "odno": odno, "new_odno": new_odno or odno,
+            "price": new_price, "qty": qty,
+            "message": f"미체결 주문을 {new_price:,}원으로 정정했습니다 (새 주문번호 {new_odno or odno}).",
+            "broker": {"tr_id": resp.get("tr_id", ""), "msg_cd": resp.get("msg_cd", ""), "msg1": resp.get("msg1", "")}}
 
 
 def _ws_tick_callback(cfg):
@@ -10082,6 +10245,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;padding:2px 5px!important}
 </style>
 <style id="fourSlotCss">__FOUR_SLOT_UI_CSS__</style>
+<style id="chartOrderLinesCss">__CHART_ORDER_LINES_CSS__</style>
 </head>
 <body>
 
@@ -10382,6 +10546,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       </div>
       <div class="chart-box" id="chartBox">
         <canvas id="chart" height="620"></canvas>
+        <div class="col-layer" id="chartOrderLines" aria-label="차트 주문 가격선"></div>
         <div class="rsi-handle" id="rsiHandle" hidden title="위아래로 끌어 RSI 패널 높이 조절 (더블클릭: 기본 높이)"></div>
         <div class="chart-empty" id="chartEmpty" hidden></div>
         <div class="ch-info ch-info-float" id="chHover" hidden><span class="hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
@@ -14928,6 +15093,8 @@ function renderOrderbook(){
       const ref = orderRef();
       const heldTxt = ORD.side === "sell" ? ` · 보유 ${n(ref && ref.pos ? ref.pos.qty : 0)}주` : "";
       toast(`${n(px)}원을 지정가로 넣었습니다${heldTxt}`);
+      // #2597~#2601: 호가창 클릭 → 메인 차트 수평 주문선(초안) 생성/이동 (기존 주문창 동기화는 그대로)
+      try { if (window.ChartOrderLines) ChartOrderLines.onOrderbookClick(px, el.dataset.side); } catch(e){}
     };
   });
 }
@@ -16270,6 +16437,7 @@ function drawChart(){
     const chv = $("chHover"); if (chv) chv.hidden = true;   // #3813·#3817: 빈 차트에서는 마우스 오버 안내 박스를 숨겨 안내문과 겹침 방지
     g.fillStyle = "#8b929b"; g.font = "13px sans-serif";
     g.fillText("종목을 클릭하거나 코드를 넣어 차트를 여세요.", 20, 40);
+    try { if (window.ChartOrderLines) ChartOrderLines.sync(); } catch(e){}   // #2597~#2601: 빈 차트에서는 주문선 레이어 숨김
     return;
   }
   { const chv = $("chHover"); if (chv) chv.hidden = !(CH.hover != null); }
@@ -16359,6 +16527,7 @@ function drawChart(){
   const X = i => PL + slot*(i+0.5);
   const Y = v => panM.y + panM.h - (v-yBot)/(yTop-yBot||1)*panM.h;
   CH._geom.xFor = X; CH._geom.yFor = Y;
+  CH._geom.yTop = yTop; CH._geom.yBot = yBot;      // #2597~#2601: 주문선 드래그 Y↔가격 변환용 가격 범위
 
   // ---- 배경/격자 (전략 가로선이 닿는 Y축 자리는 숫자를 비워 글자가 겹치지 않게)
   g.fillStyle = "#111519";
@@ -17065,6 +17234,7 @@ function drawChart(){
     }
   }
   updateIndLegendVals(valsNow);
+  try { if (window.ChartOrderLines) ChartOrderLines.sync(); } catch(e){}   // #2597~#2601: 차트 기하 동기화(주문선 위치 갱신)
 }
 
 /* ---------- 크로스헤어 이벤트 ---------- */
@@ -26839,6 +27009,7 @@ loadWatchlist().then(() => { try { restoreLastChart(); } catch(e){} });
 loadReturns(true);
 loadKeys();
 if (typeof loadAuthStatus === "function") loadAuthStatus().then(r => { if (r && r.role === "viewer") toast("조회 전용 권한입니다 — 조회·백테스트만 가능합니다."); });
+__CHART_ORDER_LINES_JS__
 __FOUR_SLOT_UI_JS__
 /* ---- 시작 호출 (#2379: SE·RULE·FourSlotUI 등 모든 선언이 끝난 뒤 실행) ---- */
 showPage(page);
@@ -26869,6 +27040,11 @@ if auto_reload_ui is not None:                          # #2473·#2483 /api/heal
     HTML = auto_reload_ui.inject(HTML)
 else:                                                   # pragma: no cover - 방어용
     HTML = HTML.replace("__AUTO_RELOAD_JS__", "")
+if chart_order_lines is not None:                       # #2597~#2601 차트 가격선 드래그 주문선 CSS·스크립트 주입
+    HTML = chart_order_lines.inject(HTML)
+else:                                                   # pragma: no cover - 방어용
+    for _col_mk in ("__CHART_ORDER_LINES_CSS__", "__CHART_ORDER_LINES_JS__"):
+        HTML = HTML.replace(_col_mk, "")
 
 
 # ---------------------------------------------------------------- v2.0.3: 분봉 DB 읽기 전용 조회/내보내기
@@ -28271,7 +28447,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         ob["name"] = s["name"]      # 관심종목 이름을 우선 표시
                         break
                 self._json(ob)
-            elif path in ("/api/control", "/api/manual_order"):
+            elif path in ("/api/control", "/api/manual_order", "/api/order_cancel", "/api/order_modify"):
                 self._err("이 주소는 POST 로만 사용합니다.", 405)
             else:
                 self._json({"ok": False, "error": "없는 주소입니다: " + path}, 404)
@@ -28489,6 +28665,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if not self._is_local_direct():
                     return self._deny_remote("수동 주문")
                 return self._handle_manual(body or {})
+            if path == "/api/order_cancel":
+                # #2597~#2601: 미체결 주문 취소 — 수동 주문과 같은 로컬 직접 접속 전용·실전 잠금
+                if live_trading_locked() and str((body or {}).get("mode") or "").strip().lower() == "real":
+                    return self._deny_live_locked("실전 미체결 주문 취소")
+                if not self._is_local_direct():
+                    return self._deny_remote("미체결 주문 취소")
+                return self._json(cancel_pending_order(self.cfg, body or {}))
+            if path == "/api/order_modify":
+                # #2597~#2601: 미체결 주문 가격 정정 — 수동 주문과 같은 로컬 직접 접속 전용·실전 잠금
+                if live_trading_locked() and str((body or {}).get("mode") or "").strip().lower() == "real":
+                    return self._deny_live_locked("실전 미체결 주문 정정")
+                if not self._is_local_direct():
+                    return self._deny_remote("미체결 주문 정정")
+                return self._json(modify_pending_order(self.cfg, body or {}))
             if path == "/api/corp_action_hold/release":
                 # 권리 보류 해제는 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단(원격 가드 목록 무변경)
                 if not self._is_local_direct():
