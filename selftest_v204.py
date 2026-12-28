@@ -2842,7 +2842,7 @@ def t_ui():
                 const ez3 = q('#ceEz3');
                 return {col: rc('#stratEditMask .ce-detail-col'), head: rc('.ce-ezhead'), ez3: rc('#ceEz3'),
                     cond: null, prev: rc('.ce-ez3-prev'), set: rc('.ce-ez3-set'),
-                    list: rc('#ceDetail'), chips: rc('#ceChips'), formula: rc('#ceEzFoot .ce-formula'), market: rc('#ceEzFoot .ce-marketrow'),
+                    list: rc('#ceDetail'), chips: rc('#ceChips'), formula: rc('#ceEzFoot .ce-formula'), market: rc('.ce-cat-col .ce-marketrow'),
                     footrow: rc('#ceEzFoot'),
                     detail: rc('#ceDetail'), sentence: rc('#ceSentence'),
                     chart: rc('#ceChartWrap'), box: rc('#ceChartBox'), foot: rc('.ce-detail-foot'), cv: rc('#ceChart'),
@@ -2976,7 +2976,7 @@ def t_ui():
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.9)
             g1920 = _ce0593()
-            check("#2529·#3195 1920×1080 EZTP 조건 편집 — 우측 미리보기 패널 제거 후 편집 카드 1열 전폭 · 아래 전폭 타점 차트 · 편집 칸 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 동시 펼침 · 중복 '조건식 N줄' 칼럼 없음",
+            check("#3564·#2529·#3195 1920×1080 조건 편집 — 좌 편집 카드 | 우 수식 패널 2열 · 아래 전폭 타점 차트 · 편집 칸 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 동시 펼침 · 중복 '조건식 N줄' 칼럼 없음",
                   g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2 and g1920["ezOverflowX"] <= 0
                   and g1920["condRows"] == 3 and g1920["prevItems"] == 0 and g1920["setRows"] == 3 and g1920["letters"] == "ABC"
                   and g1920["prev"] is None and g1920["sentence"] is None and g1920["setOY"] == "auto"
@@ -2985,18 +2985,19 @@ def t_ui():
                   and g1920["set"]["w"] >= 700
                   and g1920["set"]["b"] <= g1920["ez3"]["b"] + 2
                   and g1920["detail"]["l"] >= g1920["set"]["l"] and g1920["detail"]["r"] <= g1920["set"]["r"] + 1
-                  # #2610 3단: ① 상단 1열 편집 → ② 중단 수식 관계식 바(가로 100%) → ③ 하단 타점 차트(가로 100%, 수식 바 아래)
-                  and g1920["footrow"]["t"] >= g1920["set"]["b"] - 2
-                  and abs(g1920["footrow"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["footrow"]["r"] - g1920["set"]["r"]) <= 2
-                  and g1920["market"]["t"] >= g1920["footrow"]["t"] - 2 and g1920["market"]["b"] <= g1920["footrow"]["b"] + 2
+                  # #3564 2열 정본: ① 상단 [좌 편집 카드 | 우 수식 패널] → ② 하단 전폭 타점 차트 · 시장 조건 바는 지표 목록(왼쪽 칸) 안 · 하단 저장바 제거
+                  and abs(g1920["footrow"]["t"] - g1920["set"]["t"]) <= 2
+                  and g1920["footrow"]["l"] >= g1920["set"]["r"] - 2 and g1920["footrow"]["r"] <= g1920["ez3"]["r"] + 2
                   and g1920["formula"]["t"] >= g1920["footrow"]["t"] - 2 and g1920["formula"]["b"] <= g1920["footrow"]["b"] + 2
+                  and g1920["formula"]["w"] >= 280
                   and g1920["chips"]["l"] >= g1920["footrow"]["l"] - 1 and g1920["chips"]["r"] <= g1920["footrow"]["r"] + 1
-                  and g1920["chart"]["t"] >= g1920["footrow"]["b"] - 2 and g1920["chart"]["t"] >= g1920["set"]["b"] - 2
-                  and abs(g1920["chart"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["chart"]["r"] - g1920["set"]["r"]) <= 2
+                  and g1920["market"]["l"] >= 0 and g1920["market"]["r"] <= g1920["col"]["l"] + 1
+                  and g1920["chart"]["t"] >= g1920["set"]["b"] - 2 and g1920["chart"]["t"] >= g1920["footrow"]["b"] - 2
+                  and abs(g1920["chart"]["l"] - g1920["set"]["l"]) <= 2 and abs(g1920["chart"]["r"] - g1920["ez3"]["r"]) <= 2
                   and g1920["chart"]["r"] <= g1920["col"]["r"] + 2
-                  and g1920["box"]["h"] >= 240 and g1920["box"]["w"] >= g1920["set"]["w"] - 6
-                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["h"] >= 230 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
-                  and g1920["box"]["b"] <= g1920["foot"]["t"] + 2 and g1920["foot"]["b"] <= g1920["vh"],
+                  and g1920["box"]["h"] >= 300 and g1920["box"]["w"] >= g1920["ez3"]["w"] - 6
+                  and abs(g1920["cv"]["h"] - g1920["box"]["h"]) <= 6 and g1920["cv"]["h"] >= 290 and g1920["cv"]["b"] <= g1920["chart"]["b"] + 2
+                  and g1920["ez3"]["b"] <= g1920["vh"] and g1920["foot"] is None,
                   json.dumps({k: g1920[k] for k in ("head", "ez3", "prev", "set", "footrow", "chips", "chart", "box", "cv", "foot", "condRows", "letters", "docOverflow", "colScroll", "prevOY", "setOY")}, ensure_ascii=False)[:1600])
             # 25행(A~Y) 규칙 — 3열 모두 25줄 동시 펼침 · 3열 각 칸이 따로 스크롤(바깥 영역·차트는 그대로) · 가로 넘침 0
             _n25 = pg.evaluate("""(() => {
@@ -3040,7 +3041,7 @@ def t_ui():
                   and ec4["boxH"] >= 268 and ec4["colScroll"] <= 2 and ec4["pageScrollMax"] >= 0,
                   f"cv={ec4['rect']} boxH={ec4['boxH']} painted={ec4['painted']} colScroll={ec4['colScroll']} pageScrollMax={ec4['pageScrollMax']} docOv={ec4['docOverflow']}")
             g1280 = _ce0593()
-            check("#2529·#6635·#3195 1280×1024 — 편집 카드 1열 세로 스택(미리보기 패널 제거) 가로 넘침·잘림 없이 표시 · 편집 칸 최소 높이 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤 · 차트 전폭 268px↑",
+            check("#3564·#6635·#3195 1280×1024 — 1컬럼 세로 스택(편집 카드→수식→차트) 가로 넘침·잘림 없이 표시 · 편집 칸 최소 높이 150px~최대 260px 자기 스크롤 · 넘치는 만큼 페이지 전체 스크롤 · 차트 전폭 268px↑",
                   g1280["docOverflow"] == 0 and g1280["colOverflowX"] <= 0 and g1280["ezOverflowX"] <= 0
                   and g1280["condRows"] == 3 and g1280["prevItems"] == 0 and g1280["setRows"] == 3
                   and g1280["prev"] is None and g1280["setOY"] == "auto"
@@ -3048,23 +3049,24 @@ def t_ui():
                   and g1280["set"]["h"] >= 150 and g1280["set"]["h"] <= 262
                   and g1280["ezScroll"] >= 0 and g1280["pageScrollMax"] >= 0
                   and abs(g1280["chart"]["w"] - g1280["col"]["w"]) <= 4
-                  and g1280["box"]["h"] >= 268 and g1280["box"]["b"] <= g1280["foot"]["t"] + 2
+                  and g1280["box"]["h"] >= 268 and g1280["box"]["b"] <= g1280["ez3"]["b"] + 2
                   and g1280["cv"]["h"] <= g1280["box"]["h"] + 4 and g1280["cv"]["b"] <= g1280["chart"]["b"] + 2
-                  and g1280["foot"]["b"] <= g1280["col"]["b"] + 2,
+                  and g1280["ez3"]["b"] <= g1280["col"]["b"] + 2 and g1280["foot"] is None,
                   json.dumps({k: g1280[k] for k in ("prev", "set", "chart", "box", "foot", "cv", "fit", "docOverflow", "colScroll", "prevOY", "pageScrollMax")}, ensure_ascii=False)[:340])
             ps1280 = pg.evaluate("""(() => {
                 const ps = document.getElementById('page-strategy');
-                const before = ps.scrollTop; ps.scrollTop = ps.scrollHeight;
-                const foot = document.querySelector('#stratEditMask .ce-detail-foot').getBoundingClientRect();
+                const before = ps.scrollTop; const pr = ps.getBoundingClientRect();
+                ps.scrollTop = 0;
+                const saveBtn = document.getElementById('ceSave').getBoundingClientRect();
+                const saveIn = saveBtn.bottom <= pr.bottom + 4 && saveBtn.top >= pr.top - 4;
+                ps.scrollTop = ps.scrollHeight;
                 const chart = document.getElementById('ceChartBox').getBoundingClientRect();
-                const pr = ps.getBoundingClientRect();
                 const out = {max: Math.round(ps.scrollHeight - ps.clientHeight), top: Math.round(ps.scrollTop),
-                    footIn: foot.bottom <= pr.bottom + 4 && foot.top >= pr.top - 4,
-                    chartIn: chart.bottom <= pr.bottom + 4 && chart.top >= pr.top - 4};
+                    saveIn: saveIn, chartIn: chart.bottom <= pr.bottom + 4 && chart.top >= pr.top - 4};
                 ps.scrollTop = before; return out;
             })()""")
-            check("#6635 1280×1024 세로 스택 — 넘치는 만큼 페이지(#page-strategy) 전체 스크롤로 내려가 아래 타점 차트·조건식 저장 버튼까지 닿는다",
-                  ps1280["max"] >= 0 and (ps1280["max"] == 0 or (ps1280["top"] > 0 and ps1280["footIn"] and ps1280["chartIn"])),
+            check("#6635·#3564 1280×1024 세로 스택 — 넘치는 만큼 페이지(#page-strategy) 전체 스크롤로 내려가 아래 타점 차트까지 닿고, 우상단 조건식 저장 버튼은 화면 안에 있다",
+                  ps1280["max"] >= 0 and (ps1280["max"] == 0 or (ps1280["top"] > 0 and ps1280["saveIn"] and ps1280["chartIn"])),
                   str(ps1280))
             # 1280×800 — 가로 넘침 0 · 3칸 각자 스크롤 · 차트 박스 최소 높이 유지 · 화면 안
             pg.set_viewport_size({"width": 1280, "height": 800})
@@ -9194,6 +9196,7 @@ def t_pr30_eztp_preset_menu_ui():
               sub: (document.querySelector('.ce-ez-sub span') || {}).innerText,
               labels: cards.map(c => (c.querySelector('.ce-tabc-h b') || {}).innerText.trim()),
               counts: cards.map(c => (c.querySelector('.ce-tabc-h span') || {}).innerText.trim()),
+              countTitles: cards.map(c => (c.querySelector('.ce-tabc-cnt') || {}).title || ''),
               card0rows: first ? [...first.querySelectorAll('.ce-condrow')].map(r => r.querySelector('.ce-cbadge').innerText.trim() + '|' + r.querySelector('.ce-cname').innerText.trim()) : [],
               addBtns: first ? [...first.querySelectorAll('.ce-addcond')].map(b => b.innerText.trim()) : [],
               sel: (document.querySelector('#ceEzCondList .ce-condrow.sel .ce-cname') || {}).innerText,
@@ -9203,10 +9206,11 @@ def t_pr30_eztp_preset_menu_ui():
               legHidden: !!(document.querySelector('#seListInline') && document.querySelector('#seListInline').closest('[hidden]')),
             };
         })()""")
-        check("#5459~#5472 좌측 레일 '조건 설정 → 조건 목록' — 탭마다 카드 1장(6장) · '단타 매수 6 · 매도 13' · 빨간 매수/파란 매도 배지 + 전체 이름 · '+ 매수 조건 추가'/'+ 매도 조건 추가' · 선택 행 노란 테두리",
+        check("#5459~#5472·#3565 좌측 레일 '조건 설정 → 조건 목록' — 탭마다 카드 1장(6장) · 숫자만 '6 · 13'(툴팁에 매수 6 · 매도 13) · 빨간 매수/파란 매도 배지 + 전체 이름 · '+ 매수 조건 추가'/'+ 매도 조건 추가' · 선택 행 노란 테두리",
               ezl["title"] == "조건 설정" and ezl["sub"] == "조건 목록"
               and ezl["labels"][:6] == ["단타", "스윙(추세눌림)", "스윙(추세돌파)", "스윙(순환매매)", "상따", "스윙(거래대금돌파)"]
-              and ezl["counts"][0] == "매수 6 · 매도 13" and ezl["counts"][1] == "매수 1 · 매도 12"
+              and ezl["counts"][0] == "6 · 13" and ezl["counts"][1] == "1 · 12"
+              and "매수 6 · 매도 13" in ezl["countTitles"][0] and "매수 1 · 매도 12" in ezl["countTitles"][1]
               and len(ezl["card0rows"]) == 19 and ezl["card0rows"][0] == "매수|단타 5분봉 돌파매수 (vwma 50)"
               and ezl["card0rows"][1] == "매수|단타 분봉 돌파매수(지수 상승)"
               and ezl["card0rows"][6] == "매도|단타 수익 일부 청산(+4% 50%물량)"
@@ -9460,7 +9464,7 @@ def t_owner_feedback_1223_ui():
                     scrollTop: ez3.scrollTop, ezOverflowX: ez3.scrollWidth - ez3.clientWidth,
                     colOY: cols.map(c => c ? getComputedStyle(c).overflowY : ''),
                     colSH: cols.map(c => c ? c.scrollHeight : 0), colCH: cols.map(c => c ? c.clientHeight : 0), colTop: cols.map(c => c ? c.scrollTop : 0),
-                    chart: rc(q('#ceChartWrap')), foot: rc(q('.ce-detail-foot')), ez3: rc(ez3),
+                    chart: rc(q('#ceChartWrap')), foot: rc(q('.ce-ezhead')), ez3: rc(ez3),
                     colScroll: col.scrollHeight - col.clientHeight, colOverflowX: col.scrollWidth - col.clientWidth,
                     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                     fit: col.className, vh: innerHeight, vw: innerWidth};
@@ -10321,10 +10325,13 @@ def t_cond_2row_sketch_3178_ui():
             grpInfo: document.querySelectorAll('#ceCatalog .ce-ezg-h .ce-ezinfo').length}))()""")
         check("#3260 지표 목록 무주석 — 항목 아래 회색 수식 주석(<small>) 0건 · 이름만 표시 · 그룹 헤더 ⓘ 유지 · 항목 높이 컴팩트(≤44px)",
               catm["n"] >= 10 and catm["smalls"] == 0 and catm["grpInfo"] >= 1 and max(catm["heights"]) <= 44, str(catm)[:240])
-        check("#3195 우측 미리보기 패널 통째로 제거 — #cePreviewSentence·#ceSentence 없음 · 편집 카드 1열이 전폭(ez3W-2 이내) · 가로 넘침 0",
+        mf = pg.evaluate("""(() => { const f = document.querySelector('.ce-ez3-formula'); if (!f) return null; const r = f.getBoundingClientRect();
+            const e = document.querySelector('.ce-ez3-set').getBoundingClientRect();
+            return {w: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right), setRight: Math.round(e.right), hasChips: !!f.querySelector('#ceChips')}; })()""")
+        check("#3564 우측 미리보기 패널 통째로 제거 — #cePreviewSentence·#ceSentence 없음 · 좌 편집 카드 | 우 수식 패널 2열(좌 전폭 아님) · 가로 넘침 0",
               st0 == 200 and m["n"] == 5 and m["prevPanel"] is False and m["sentence"] is False
-              and m["setW"] >= m["ez3W"] - 4 and m["docOv"] == 0,
-              str({k: m[k] for k in ("n", "prevPanel", "sentence", "setW", "ez3W", "docOv")})[:240])
+              and m["setW"] < m["ez3W"] - 4 and mf is not None and mf["left"] >= mf["setRight"] - 2 and mf["hasChips"] and m["docOv"] == 0,
+              str({k: m[k] for k in ("n", "prevPanel", "sentence", "setW", "ez3W", "docOv")})[:200] + " " + str(mf)[:160])
         check("#3178 상하 2단 카드 5장 — 줄마다 ①·② 표식과 14칸 그리드 · 모든 카드 가로 넘침 0 · 카드 높이 170px 이하",
               all(c["nKids"] == 14 and c["nums"] == ["①", "②"] and c["overflow"] == 0 for c in m["cards"])
               and all(0 < h <= 170 for h in m["rowH"]), str(m["rowH"]))

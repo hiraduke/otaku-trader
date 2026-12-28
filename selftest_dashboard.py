@@ -3570,7 +3570,7 @@ def t25_strategy_ui_cleanup_3227():
           and "4슬롯 탭에서 편집" not in ecl and "[4슬롯 50% 분할 익절 전용" not in ecl.split("title=")[0]
           and "title=" in ecl and "4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도" in ecl
           and " · 4슬롯 매도" not in ecl and "· 자동 매도" in ecl
-          and "(4슬롯 \" + slotSells.length" not in ecl and "매수 ${buys.length} · 매도 ${sellTotal}</span>" in ecl,
+          and "(4슬롯 \" + slotSells.length" not in ecl and '<span class="ce-tabc-cnt" title="매수 ${buys.length} · 매도 ${sellTotal}">${buys.length} · ${sellTotal}' in ecl,
           "")
     check("#3258 표본(530) 느낌 — 목록 글자 12.5px·줄간격 1.4·여백 정리 · 매도 미러도 같은 줄 모양(점선 박스·주황줄 없음)",
           ".ce-cname{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;white-space:normal" in src
