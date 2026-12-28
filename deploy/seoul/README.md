@@ -59,7 +59,7 @@
   → 관리자가 화면에서 바꾼 값은 JSON 으로 저장되어 서버 재시작 후에도 유지된다(초기화하려면 파일을 지우거나 화면에서 OFF).
   → `server_lock.py --require-lock` CLI 는 `.env` 기준 기본 잠금만 검사한다(런타임 토글 저장 파일은 보지 않는다).
 - **보안 경계는 항상 유지**: 비로그인 `401`, `viewer` 역할 `403`, API 응답의 키·시크릿·계좌번호 평문 비노출(끝 4자리 마스킹·상태값만).
-- `deploy/seoul/verify-paper.sh` 의 실전 잠금 검사는 스위치가 **OFF** 인 상태를 전제로 한다(스위치를 켜 두면 admin 실전 차단 검사는 의도적으로 실패한다).
+- `deploy/seoul/verify-paper.sh` 는 **읽기 전용 검증**(계좌·설정·스위치 변경 없음)이다 — GET 조회와 로컬 파일 읽기만 하며 로그인·POST·재시작이 없다. 관리자 스위치가 **ON** 인 운영 상태에서도 안전하게 실행되며, 스위치 ON/OFF 는 `_dashboard/server_switches.json` 관찰값으로만 보고하고 실패 조건으로 삼지 않는다.
 
 ## 설치 절차 (비니 총괄본부장 · 서버 root)
 
@@ -129,9 +129,13 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo /opt/otaku/trader/app/deploy/seoul/verify-paper.sh
 ```
 
-확인 항목: 서비스 가동 · `/api/health` 잠금 · 환경변수 `KIS_REAL_*` 0줄 · 관리자 로그인 뒤에도
-`start_real`/`once(real)`/`resume`/`select_real`/`manual_order(real)`/실계좌 키 저장/`allow_real_nxt` 전부 **403 `live_trading_locked`** ·
-`GET /api/settings` 200(전략 편집 유지) · 외부 주소 무인증 차단 · 포털 `/api/health` 200 `status=ok`.
+확인 항목(**읽기 전용 검증 — 계좌·설정·스위치 변경 없음** · GET 조회와 파일 읽기만, 로그인·POST·재시작 없음):
+서비스 가동 · `/api/health` 잠금(`server_mode=true` · `live_trading_locked=true` · `live_lock_reason=server_paper_only`) ·
+환경변수 `OTAKU_SERVER_MODE=1`·`OTAKU_LIVE_TRADING_ENABLED=false`·비밀번호 자리표시자(`CHANGE_ME`) 없음 ·
+`server_lock.py --require-lock` exit 0(환경변수 기준 기본 잠금) · `/api/auth/status` 로그인 필요(`local_bypass=false`) ·
+무인증 GET(`/api/state`·`/api/settings`·`/api/server_switches`·`/api/keys`) 401/403 차단 · 외부 주소 `/api/health` 잠금 ·
+포털 `/api/health` 200 `status=ok`. 관리자 스위치(`allow_real_keys`·`allow_admin_real_orders`) 상태는 관찰값으로만 보고한다.
+비정상 응답(401/500 등)이 나와도 상태를 수정하지 않고 FAIL 로 기록한 뒤 종료 코드만 반환한다.
 
 수동 확인 예:
 
@@ -179,6 +183,6 @@ sudo rm -f /etc/nginx/sites-enabled/otaku-trader.conf && sudo nginx -t && sudo s
 | `otaku-trader.env.example` | 환경변수 템플릿 (실전 잠금 2줄 · 비밀번호 자리표시자 · 실계좌 키 금지 주석) |
 | `nginx-otaku-trader.conf` | 포털과 분리된 nginx `server` 블록 (`trader.34-64-247-231.sslip.io`, 443 · 별도 인증서) |
 | `install-paper.sh` | 서버 설치·갱신 스크립트 (실계좌 키·잠금 검사 · 포털 무변경 · 헬스 확인) |
-| `verify-paper.sh` | 검증 스크립트 (잠금 · 차단 403 · 전략 편집 유지 · 외부 인증 · 포털 무영향) |
+| `verify-paper.sh` | 읽기 전용 검증 스크립트 (GET 조회만 · 잠금 · 무인증 차단 · 외부 인증 · 포털 무영향 · 스위치 상태 관찰 · 계좌·설정·스위치 변경 없음) |
 | `trader_ci_deploy.sh` | 2단계 자동 배포용 서버 forced command 스크립트 (비니 확인 후 설치) |
 | `deploy-seoul-trader.yml.template` | 2단계 자동 배포 워크플로 템플릿 (시크릿 없으면 무동작 · 비니 확인 뒤 `.github/workflows/deploy-seoul-trader.yml` 로 복사) |
