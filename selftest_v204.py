@@ -10344,9 +10344,18 @@ def t_cond_2row_sketch_3178_ui():
               str({k: dA.get(k) for k in ("leftTf", "rightTf", "offs", "items", "rels", "pct")})[:320])
         # 기존 저장 전략(4슬롯 프리셋 등) 도 새 카드에서 정상 열림
         existed = pg.evaluate("(SE.list || []).map(x => x.id)")
-        check("#3168 기존 저장 전략 호환 — 목록의 다른 전략(홍인기·불개미·서희파더 등)도 그대로 남아 있고 페이지 오류 0",
-              all(k in existed for k in ("trader_hongingi", "trader_bulgaemi", "trader_seohuifather")) and not errors,
-              f"existed={existed[:8]} errs={errors[:2]}")
+        orig_ids = {x.get("id") for x in orig if x.get("id")}
+        other = next((x.get("id") for x in orig if x.get("id") and x.get("id") != TID
+                      and (((x.get("rule_conditions") or {}).get("buy") or {}).get("rows") or [])), None)
+        osel, orows = None, 0
+        if other:
+            pg.evaluate("(sid) => { if (typeof seSelect === 'function') seSelect(sid); }", other)
+            time.sleep(0.7)
+            osel = pg.evaluate("SE.sel")
+            orows = pg.evaluate("document.querySelectorAll('#ceDetail .ce-setrow').length")
+        check("#3168 기존 저장 전략 호환 — 테스트 전 저장 전략 id 집합이 목록에 그대로 유지 · 다른 기존 전략도 새 카드로 정상 열림 · 페이지 오류 0",
+              orig_ids <= set(existed) and (other is None or (osel == other and orows > 0)) and not errors,
+              f"orig={len(orig_ids)} existed={len(existed)} other={other} rows={orows} errs={errors[:2]}")
         pg.screenshot(path=os.path.join(WORK, "cond_2row_3178_after.png"))
         pg.close()
     finally:
