@@ -2782,6 +2782,43 @@ def append_dashboard_log(data_dir, mode, message):
         return False
 
 
+# ---------------------------------------------------------------- #2958·#2959 실시간 1분봉 버킷
+LIVE_MINUTE_DONE_MAX = 15          # 완성된 실시간 1분봉 링버퍼 보존 개수(캐시 90초 지연 사이 유실 방지)
+
+
+def _tick_minute_bucket(tick, now=None):
+    """체결 틱 시각을 KST 분 버킷 문자열(YYYYMMDDHHMM · 12자리)로 정규화한다.
+
+    우선순위: tick['bsop_date'](YYYYMMDD)+tick['time'](HHMMSS) → tick['ts'](epoch) → 현재 KST 시각.
+    시각이 없거나 이상하면 지금 시각으로 폴백한다(호출부에서 절대 예외가 나지 않게)."""
+    try:
+        tick = tick if isinstance(tick, dict) else {}
+        now = now or datetime.now()
+        raw_t = re.sub(r"\D", "", str(tick.get("time") or ""))
+        raw_d = re.sub(r"\D", "", str(tick.get("bsop_date") or tick.get("date") or ""))
+        ts = _float(tick.get("ts"))
+        date8 = raw_d[:8] if len(raw_d) >= 8 else ""
+        if not date8 and ts > 0:
+            try:
+                date8 = datetime.fromtimestamp(ts).strftime("%Y%m%d")
+            except (OSError, OverflowError, ValueError):
+                date8 = ""
+        if not date8:
+            date8 = now.strftime("%Y%m%d")
+        if len(raw_t) >= 4:
+            hh, mm = int(raw_t[:2]), int(raw_t[2:4])
+            if 0 <= hh <= 23 and 0 <= mm <= 59:
+                return date8 + raw_t[:4]
+        if ts > 0:
+            try:
+                return datetime.fromtimestamp(ts).strftime("%Y%m%d%H%M")
+            except (OSError, OverflowError, ValueError):
+                pass
+        return now.strftime("%Y%m%d%H%M")
+    except Exception:
+        return (now or datetime.now()).strftime("%Y%m%d%H%M")
+
+
 class MarketData:
     """일봉·현재가·잔고. 같은 KisApi 인스턴스를 재사용해 토큰 발급을 아낀다."""
 
@@ -2808,6 +2845,9 @@ class MarketData:
         self._qkey_val = False
         self._price = {}
         self._price_lock = threading.Lock()
+        # #2958·#2959: WS 체결 틱으로 조립하는 메모리 1분봉 — (code, kind) → {cur, done[]}
+        self._live_bars = {}
+        self._live_bars_lock = threading.Lock()
         self._q_busy = False
         self._bal_lock = threading.Lock()
         self._bal_busy = {"live": False, "real": False}
@@ -2835,6 +2875,8 @@ class MarketData:
             self._qkey_val = False
         with self._price_lock:
             self._price = {}
+        with self._live_bars_lock:
+            self._live_bars = {}
 
     # ---- #2949 조회 키 우선순위 (시세·호가·차트·캔들 전용 — 주문·잔고 api() 는 별도 유지)
     def quote_source(self):
@@ -3031,12 +3073,157 @@ class MarketData:
                 else:
                     raise MarketUnavailable(
                         f"분봉을 가져오지 못했습니다: {msg} — 일봉으로 보여 드립니다.")
+        # #2958·#2959: 캐시 지연(최대 90초) 사이에도 WS 틱으로 만든 진행 중·직전 완성 1분봉을 시간순으로 병합
+        #   → 같은 분이면 고가·저가·종가를 실시간으로 갱신, 새 분이면 즉시 append (1봉 누락 방지)
+        try:
+            raw = self.merge_live_minute_rows(raw, self.live_minute_rows(code))
+        except Exception:
+            pass
         n = {"1m": 1, "5m": 5, "15m": 15}.get(tf, 1)
         bars = resample_bars(raw, n) if n > 1 else raw
         return bars, source, at, stale, warn
 
+    # ---- #2958·#2959 실시간 1분봉(메모리 버킷) ----------------------------------
+    @staticmethod
+    def merge_live_minute_rows(rows, live_rows):
+        """캐시된 1분봉 목록에 메모리 실시간 1분봉을 시간순으로 병합한다.
+
+        · 같은 분(d)이면 기존 봉을 보존하며 high=max · low=min · close=실시간 종가 · volume=max(캐시, 실시간)
+        · 새 분이면 시간순 위치에 append(기존 봉은 손상하지 않는다)
+        · 일봉·주봉(8자리 날짜) 등 분봉이 아닌 봉은 그대로 둔다."""
+        base = [dict(r) for r in (rows or []) if isinstance(r, dict)]
+        live = [r for r in (live_rows or []) if isinstance(r, dict)]
+        if not live:
+            return base
+        # 일봉·주봉·월봉(8자리 날짜 등)처럼 분봉이 아닌 데이터에는 절대 섞지 않는다
+        if any(len(str(r.get("d") or r.get("date") or "")) != 12 for r in base):
+            return base
+        by_d, order = {}, []
+        for r in base:
+            d = str(r.get("d") or r.get("date") or "")
+            if not d:
+                continue
+            if d not in by_d:
+                order.append(d)
+            by_d[d] = {"d": d, "o": _float(r.get("o")), "h": _float(r.get("h")),
+                       "l": _float(r.get("l")), "c": _float(r.get("c")),
+                       "v": _float(r.get("v")),
+                       "t": _float(r.get("t")) or _float(r.get("c")) * _float(r.get("v"))}
+        added = []
+        for lr in live:
+            d = str(lr.get("d") or lr.get("bucket") or "")
+            if len(d) != 12 or not d.isdigit():
+                continue
+            lc = _float(lr.get("c"))
+            if lc <= 0:
+                continue
+            lo_ = _float(lr.get("o")) or lc
+            lh_ = _float(lr.get("h")) or lc
+            ll_ = _float(lr.get("l")) or lc
+            lv = max(0.0, _float(lr.get("v")))
+            lt = _float(lr.get("t")) or lc * lv
+            cur = by_d.get(d)
+            if cur is None:
+                by_d[d] = {"d": d, "o": lo_, "h": lh_, "l": ll_, "c": lc, "v": lv, "t": lt}
+                if d not in order:
+                    added.append(d)
+            else:
+                cur["o"] = _float(cur.get("o")) or lo_
+                cur["h"] = max(_float(cur.get("h")) or 0.0, lh_, lc)
+                lows = [x for x in (_float(cur.get("l")), ll_, lc) if x > 0]
+                cur["l"] = min(lows) if lows else 0.0
+                cur["c"] = lc
+                cur["v"] = max(_float(cur.get("v")), lv)
+                cur["t"] = max(_float(cur.get("t")) or 0.0, lt)
+        if not added:
+            return [by_d[d] for d in order]
+        return [by_d[d] for d in sorted(set(order) | set(added))]
+
+    def live_minute_rows(self, code, kind=None):
+        """메모리 실시간 1분봉(완성 버킷 링버퍼 + 진행 중 버킷)을 시간순으로 반환한다."""
+        code = str(code or "").upper()
+        if not code:
+            return []
+        out = {}
+        with self._live_bars_lock:
+            for (c, k), st in self._live_bars.items():
+                if c != code or (kind is not None and k != kind):
+                    continue
+                buckets = list(st.get("done") or [])
+                if st.get("cur"):
+                    buckets.append(st["cur"])
+                for b in buckets:
+                    ts = str((b or {}).get("bucket") or "")
+                    if len(ts) != 12 or not ts.isdigit():
+                        continue
+                    o, h, l, c2 = _float(b.get("o")), _float(b.get("h")), _float(b.get("l")), _float(b.get("c"))
+                    if c2 <= 0:
+                        continue
+                    v, t = max(0.0, _float(b.get("v"))), _float(b.get("t")) or c2 * max(0.0, _float(b.get("v")))
+                    upd = _float(b.get("upd"))
+                    prev = out.get(ts)
+                    if prev is None:
+                        out[ts] = {"d": ts, "o": o or c2, "h": h or c2, "l": l or c2, "c": c2,
+                                   "v": v, "t": t, "upd": upd}
+                    else:
+                        prev["h"] = max(prev["h"], h or c2)
+                        lows = [x for x in (prev["l"], l or c2) if x > 0]
+                        prev["l"] = min(lows) if lows else c2
+                        if v >= prev["v"]:
+                            prev.update({"o": prev["o"] or o or c2, "c": c2, "v": v, "t": t})
+                        prev["upd"] = max(prev.get("upd") or 0.0, upd)
+        return [out[k] for k in sorted(out)]
+
+    def live_current_bar(self, code, kind=None):
+        """지금 진행 중인 실시간 1분봉 1개(없으면 None) — /api/quotes 가 차트 즉시 갱신용으로 내려준다."""
+        rows = self.live_minute_rows(code, kind)
+        return rows[-1] if rows else None
+
+    def _apply_live_minute(self, code, kind, px, tick):
+        """체결 틱을 메모리 1분봉 버킷에 즉시 반영 — 분이 바뀌면 직전 완성 버킷을 링버퍼에 보존한다."""
+        bucket = _tick_minute_bucket(tick)
+        if len(bucket) != 12 or not bucket.isdigit() or px <= 0:
+            return
+        qty = max(0.0, _float((tick or {}).get("volume")))
+        val = px * qty
+        now = time.time()
+        with self._live_bars_lock:
+            st = self._live_bars.get((code, kind))
+            if st is None:
+                st = {"cur": None, "done": []}
+                self._live_bars[(code, kind)] = st
+            cur = st.get("cur")
+            if cur is None:
+                st["cur"] = {"bucket": bucket, "o": px, "h": px, "l": px, "c": px,
+                             "v": qty, "t": val, "upd": now}
+                return
+            cb = str(cur.get("bucket") or "")
+            if bucket > cb:
+                st.setdefault("done", []).append(dict(cur))
+                if len(st["done"]) > LIVE_MINUTE_DONE_MAX:
+                    st["done"] = st["done"][-LIVE_MINUTE_DONE_MAX:]
+                st["cur"] = {"bucket": bucket, "o": px, "h": px, "l": px, "c": px,
+                             "v": qty, "t": val, "upd": now}
+            elif bucket == cb:
+                cur["h"] = max(_float(cur.get("h")), px)
+                lows = [x for x in (_float(cur.get("l")), px) if x > 0]
+                cur["l"] = min(lows) if lows else px
+                cur["c"] = px
+                cur["v"] = _float(cur.get("v")) + qty
+                cur["t"] = _float(cur.get("t")) + val
+                cur["upd"] = now
+            # bucket < cb: 뒤늦게 도착한 이전 분 틱 — 현재 버킷(진행 중 봉)을 거스르지 않도록 무시
+
     def chart_bars(self, code, days=160, tf="D"):
         """차트용 봉 데이터. tf: 1m / 5m / 15m / D / W / M"""
+        if str(tf or "").endswith("m") and tf_minutes(tf):
+            # #2958·#2959: 분봉 집계는 실시간 1분봉이 병합된 minute_bars() 를 원봉으로 쓴다
+            #   → 1분봉뿐 아니라 3/5/10/15분봉에서도 진행 중 봉·분 롤오버가 즉시 반영된다.
+            mins = tf_minutes(tf) or 1
+            mbars, source, at, stale, warn = self.minute_bars(code, "1m")
+            if mins > 1:
+                mbars = resample_bars(mbars, mins)
+            return (mbars[-days:] if days else mbars), source, at, stale, warn
         def norm(rows):
             """kis_bot 일봉({'date':...}) → 차트용({'d':...}) 로 맞춘다."""
             out = []
@@ -3166,6 +3353,11 @@ class MarketData:
                   "delisting_yn": q.get("delisting_yn", "N")})
         with self._price_lock:
             self._price[(code, kind)] = (now, q)
+        # #2958·#2959: 현재가 캐시만이 아니라 진행 중 1분봉(o/h/l/c/v)도 즉시 갱신한다
+        try:
+            self._apply_live_minute(code, kind, px, tick)
+        except Exception:
+            pass
 
     # ---- 여러 종목 현재가: 캐시에 있는 값은 바로, 없는 종목은 백그라운드에서 채운다
     def quotes(self, codes, kind=None, max_age=90):
@@ -5318,6 +5510,48 @@ def resample_bars(bars, n, step=1):
     return out
 
 
+def _minute_bucket_key(ts, size):
+    """분봉 시각 문자열(YYYYMMDDHHMM) → resample_bars 와 같은 (날짜, 버킷 시작 분) 키."""
+    s = re.sub(r"\D", "", str(ts or ""))
+    size = int(size or 0)
+    if len(s) < 12 or size <= 0:
+        return None
+    try:
+        minutes = int(s[8:10]) * 60 + int(s[10:12])
+    except ValueError:
+        return None
+    bucket = _MARKET_OPEN_MIN + ((minutes - _MARKET_OPEN_MIN) // size) * size
+    return (s[:8], bucket)
+
+
+def _merge_resampled_minute_base(base_rows, tail_rows, size):
+    """#2958·#2959: base_tf(5m/60m 등) 봉 목록에 1분봉에서 다시 묶은 tail 봉을 합친다.
+
+    마지막 base 버킷과 같은 버킷이면 tail 봉으로 갱신(진행 중 봉 반영), 더 새 버킷이면 뒤에 append한다.
+    마지막 버킷보다 과거 버킷은 기존 봉을 보존하려고 건드리지 않는다."""
+    out = list(base_rows or [])
+    if not out or not tail_rows:
+        return out
+    idx, last_key = {}, None
+    for i, r in enumerate(out):
+        k = _minute_bucket_key(r.get("d") or r.get("date"), size)
+        if k is not None and k not in idx:
+            idx[k] = i
+        if k is not None:
+            last_key = k
+    for tr in tail_rows:
+        k = _minute_bucket_key(tr.get("d"), size)
+        if k is None or k < last_key:
+            continue
+        if k in idx:
+            out[idx[k]] = dict(tr)
+        else:
+            out.append(dict(tr))
+            idx[k] = len(out) - 1
+            last_key = k
+    return out
+
+
 def resample_daily(bars, tf):
     """일봉 → 주봉/월봉."""
     if tf not in ("W", "M"):
@@ -5419,12 +5653,29 @@ def _fast_chart_bars(cfg, code, tf):
             if tf.endswith("m"):
                 mins = tf_minutes(tf) or 1
                 base_tf, mul = _minute_tf_base(mins)
+                live_rows = []
+                if market is not None and hasattr(market, "live_minute_rows"):
+                    try:
+                        live_rows = market.live_minute_rows(code)
+                    except Exception:
+                        live_rows = []
                 raw_rows = data_collector.get_minute_bars(data_dir, code, tf=base_tf,
                                                            limit=min(60000, (2500 + CHART_LOOKBACK_PAD) * max(1, mul)))
                 if len(raw_rows) < 2 and base_tf != "1m":
                     # #3484: 5m 행이 비어 있으면 1m 에서 직접 묶는다(15분=15개·30분=30개)
                     raw_rows = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=min(60000, (2500 + CHART_LOOKBACK_PAD) * max(1, mins)))
                     base_tf, mul = "1m", mins
+                if live_rows:
+                    # #2958·#2959: WS 틱으로 만든 실시간 1분봉을 원봉에 병합 — 진행 중 봉 갱신·분 롤오버가
+                    #   1분봉뿐 아니라 3/5/10/15…분봉 차트에도 즉시 반영된다.
+                    if base_tf == "1m":
+                        raw_rows = MarketData.merge_live_minute_rows(raw_rows, live_rows)
+                    else:
+                        base_min = tf_minutes(base_tf) or 5
+                        tail_1m = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=1200)
+                        tail_merged = MarketData.merge_live_minute_rows(tail_1m, live_rows)
+                        tail_base = resample_bars(tail_merged, base_min) if base_min > 1 else tail_merged
+                        raw_rows = _merge_resampled_minute_base(raw_rows, tail_base, base_min)
                 sql_bars = resample_bars(raw_rows, mul, tf_minutes(base_tf) or 1) if mul > 1 else raw_rows
             else:
                 sql_bars = data_collector.get_daily_bars(data_dir, code, limit=CHART_BARS + CHART_LOOKBACK_PAD)
@@ -14373,6 +14624,8 @@ async function loadQuotes(force){
   ((watchlist && watchlist.symbols) || []).forEach(x => codes.add(x.code));
   ((state && state.plan && (state.plan.qualified || []).concat(state.plan.excluded || [])) || []).forEach(r => codes.add(r.code));
   ((state && state.positions) || []).forEach(p => codes.add(p.code));
+  // #2958·#2959: 지금 보고 있는 차트 종목도 함께 받아야 그 종목의 실시간 분봉 캔들이 즉시 갱신된다
+  if (CH.symbol && /^[0-9A-Z]{6}$/i.test(String(CH.symbol))) codes.add(String(CH.symbol).toUpperCase());
   const list = [...codes].filter(Boolean).slice(0, 80);
   if (!list.length) return;
   LQ.busy = true; LQ.at = Date.now();
@@ -14381,6 +14634,7 @@ async function loadQuotes(force){
     LQ.data = Object.assign({}, LQ.data, r.quotes || {});
     LQ.liveCount = Number((r && r.live_count) || 0);
     LQ.liveAt = Date.now();
+    try { if (typeof applyLiveQuoteToChart === "function") applyLiveQuoteToChart(); } catch(e){}
     renderLeft();
     paintWlLiveNote();
     const got = Object.keys(r.quotes || {}).length;
@@ -15879,7 +16133,7 @@ function computeIndSeries(it, bars){
 function getIndSeries(it){
   const bars = CH.data.bars;
   const last = bars[bars.length-1] || {};
-  const key = [CH.symbol, CH.tf, bars.length, bars[0].d, last.d, it.id, it.type, it.period, it.mult].join("|");
+  const key = [CH.symbol, CH.tf, bars.length, bars[0].d, last.d, last.c, it.id, it.type, it.period, it.mult].join("|");
   if (!CH.series[key]) CH.series[key] = computeIndSeries(it, bars);
   return CH.series[key];
 }
@@ -16201,7 +16455,7 @@ async function loadChart(code, force){
     const days = 2500;
     const r = await api(`/api/chart?code=${encodeURIComponent(code)}&mode=${mode}&days=${days}&tf=${CH.tf}`);
     if (__loadSeq !== CH_LOAD.seq) return;          // 더 최신에 요청한 종목이 이미 있으면 이 응답은 버린다
-    CH.data = r; CH.symbol = code; CH.view = null; CH.follow = true; CH.series = {}; CH.hoverVals = null;
+    CH.data = r; CH.symbol = code; CH.view = null; CH.follow = true; CH.series = {}; CH.hoverVals = null; CH.liveState = {};
     // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원
     try { localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
     if ($("chMarkerBox")) $("chMarkerBox").hidden = true;
@@ -16230,6 +16484,113 @@ async function loadChart(code, force){
     drawChart();
     toast(e.message, true);
   }
+}
+/* ---------- #2958·#2959: 실시간 체결 틱 → 분봉 차트 진행 중 캔들 즉시 갱신 · 새 분 롤오버 ----------
+   서버 /api/quotes 응답의 live_bar(진행 중 1분봉 o/h/l/c/v)와 live_bucket(틱 시각 분)만 사용한다.
+   · 분봉(1·3·5·10·15…m)만 대상 — 일/주/월봉은 절대 건드리지 않는다.
+   · 같은 분(버킷)이면 마지막 캔들의 고가·저가·종가(+거래량)만 갱신, 새 분이면 새 봉을 append 하고 재렌더한다.
+   · 오래된 틱(120초 초과)·뒤늦은 이전 분 틱·다른 종목 응답은 무시한다. */
+function applyLiveQuoteToChart(){
+  const d = CH.data, sym = String(CH.symbol || "").toUpperCase();
+  if (!d || !Array.isArray(d.bars) || !d.bars.length || !sym) return false;
+  if (String(d.code || "").toUpperCase() !== sym) return false;
+  const tf = String(CH.tf || d.tf || "D");
+  const tfm = /^(\d{1,3})m$/.exec(tf);
+  if (!tfm) return false;                                    // 일/주/월봉 가드
+  const stepMin = Math.max(1, parseInt(tfm[1], 10) || 1);
+  if (stepMin > 480) return false;
+  const q = (typeof LQ !== "undefined" && LQ.data) ? LQ.data[sym] : null;
+  if (!q || q.live !== true) return false;                    // 실시간 체결 틱에서 온 시세만
+  const lb = (q.live_bar && typeof q.live_bar === "object") ? q.live_bar : null;
+  let ld = lb ? String(lb.d || "").replace(/\D/g, "") : "";
+  if (ld.length !== 12 && q.live_bucket) ld = String(q.live_bucket).replace(/\D/g, "");
+  if (ld.length !== 12) return false;
+  const c0 = lb ? Number(lb.c) : Number(q.price);
+  const lpx = (c0 > 0) ? c0 : Number(q.price);
+  if (!(lpx > 0)) return false;
+  const nowSec = Date.now() / 1000;
+  const upd = lb ? Number(lb.upd) : NaN;
+  if (isFinite(upd) && upd > 0 && nowSec - upd > 120) return false;      // 오래된 틱 무시
+  if (!lb && q.live_age != null && Number(q.live_age) > 120) return false;
+  // 목표 주기 버킷 시작(장 시작 09:00 기준 — 서버 resample_bars 와 같은 규칙)
+  const ANCHOR = 9 * 60;
+  const bkeyOf = (dt) => {
+    const s = String(dt || "").replace(/\D/g, "");
+    if (s.length < 12) return null;
+    const mn = parseInt(s.slice(8, 10), 10) * 60 + parseInt(s.slice(10, 12), 10);
+    if (!isFinite(mn)) return null;
+    const st = ANCHOR + Math.floor((mn - ANCHOR) / stepMin) * stepMin;
+    return s.slice(0, 8) + ":" + String(st).padStart(4, "0");
+  };
+  const liveKey = bkeyOf(ld);
+  const bars = d.bars, last = bars[bars.length - 1];
+  const lastKey = bkeyOf(last && last.d);
+  if (!liveKey || !lastKey) return false;                     // 마지막 봉이 분봉이 아니면 중단
+  if (liveKey < lastKey) return false;                        // 뒤늦은 이전 분 틱 — 과거 봉 보호
+  const lo = lb && Number(lb.o) > 0 ? Number(lb.o) : lpx;
+  const lh = lb && Number(lb.h) > 0 ? Number(lb.h) : lpx;
+  const ll = lb && Number(lb.l) > 0 ? Number(lb.l) : lpx;
+  const lv = lb && Number(lb.v) > 0 ? Number(lb.v) : 0;
+  const lt = lb && Number(lb.t) > 0 ? Number(lb.t) : lpx * lv;
+  const lhigh = Math.max(lh, lpx), llow = Math.min(ll, lpx);
+  CH.liveState = CH.liveState || {};
+  const stKey = sym + "|" + tf + "|" + liveKey;
+  let changed = false;
+  if (liveKey === lastKey){
+    const h0 = Number(last.h) > 0 ? Number(last.h) : lpx;
+    const l0 = Number(last.l) > 0 ? Number(last.l) : lpx;
+    const nh = Math.max(h0, lhigh), nl = Math.min(l0, llow);
+    if (stepMin === 1){
+      // 1분봉: 서버 메모리 1분봉과 같은 값으로 맞춘다(고가 max·저가 min·종가 실시간·거래량 max)
+      const nv = Math.max(Number(last.v) || 0, lv);
+      const nt = Math.max(Number(last.t) || 0, lt);
+      if (nh !== h0 || nl !== l0 || lpx !== Number(last.c) || nv !== Number(last.v) || nt !== Number(last.t)){
+        last.h = nh; last.l = nl; last.c = lpx; last.v = nv; last.t = nt;
+        if (ld > String(last.d || "")) last.d = ld;
+        changed = true;
+      }
+    } else {
+      // 3·5·10·15…분봉: 진행 중 1분봉을 합산 — 현재 분 이전 누적(base)을 보존해 거래량을 이어 붙인다
+      let st = CH.liveState[stKey];
+      if (!st || !st.liveD){
+        st = {liveD: ld, baseV: Math.max(0, (Number(last.v) || 0) - lv),
+              baseT: Math.max(0, (Number(last.t) || 0) - lt), liveV: lv, liveT: lt};
+        CH.liveState[stKey] = st;
+      } else if (ld < st.liveD){
+        st = null;                                             // 뒤늦은 이전 분 — 거래량은 건드리지 않는다
+      } else if (ld > st.liveD){
+        st.baseV += Number(st.liveV) || 0; st.baseT += Number(st.liveT) || 0;
+        st.liveD = ld; st.liveV = lv; st.liveT = lt;
+      } else {
+        st.liveV = lv; st.liveT = lt;
+      }
+      const nv = st ? Math.max(Number(last.v) || 0, st.baseV + lv) : (Number(last.v) || 0);
+      const nt = st ? Math.max(Number(last.t) || 0, st.baseT + lt) : (Number(last.t) || 0);
+      if (nh !== h0 || nl !== l0 || lpx !== Number(last.c) || nv !== Number(last.v) || nt !== Number(last.t)){
+        last.h = nh; last.l = nl; last.c = lpx; last.v = nv; last.t = nt;
+        if (ld > String(last.d || "")) last.d = ld;
+        changed = true;
+      }
+    }
+  } else {
+    // 새 분(롤오버): 새 봉을 append — 중복 방지(liveKey > lastKey 일 때만)
+    bars.push({d: ld, o: lo, h: lhigh, l: llow, c: lpx, v: lv, t: lt, live: true});
+    CH.liveState[stKey] = {liveD: ld, baseV: 0, baseT: 0, liveV: lv, liveT: lt};
+    changed = true;
+  }
+  if (!changed) return false;
+  Object.keys(CH.liveState).forEach(k => {
+    if (k.indexOf(sym + "|" + tf + "|") === 0 && k !== stKey) delete CH.liveState[k];
+  });
+  CH.series = {};                                              // 마지막 봉 가격이 바뀌었으니 지표 캐시 무효화
+  try {
+    const prev = bars.length > 1 ? bars[bars.length - 2] : last;
+    const chg = prev && prev.c ? (last.c / prev.c - 1) * 100 : 0;
+    const el = $("chPx");
+    if (el) el.innerHTML = `<span class="${chg>0?"up":(chg<0?"down":"zero")}">${won(last.c)} (${pct(chg)})</span>`;
+  } catch(e){}
+  if (typeof page === "undefined" || page === "main"){ try { drawChart(); } catch(e){} }
+  return true;
 }
 /* ---------- 차트 헤더 종목 검색 — 관심종목에 없어도 전체 KRX 종목을 이름으로 열기 ---------- */
 const CHS = {timer: null, seq: 0, items: [], sel: -1, q: ""};
@@ -29098,6 +29459,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     cur["live"] = True
                     try:
                         cur["live_age"] = round(max(0.0, time.time() - float(t.get("ts") or 0)), 1)
+                    except Exception:
+                        pass
+                    # #2958·#2959: 차트 즉시 갱신용 — 틱이 속한 분 버킷과 서버 메모리 진행 중 1분봉(o/h/l/c/v)
+                    try:
+                        cur["live_bucket"] = _tick_minute_bucket(t)
+                        cur["live_seq"] = int(_float(t.get("seq")))
+                        cur["live_volume"] = int(_float(t.get("volume")))
+                        cur["live_time"] = str(t.get("time") or "")
+                        lb = self.cfg["market"].live_current_bar(c)
+                        if lb:
+                            cur["live_bar"] = {"d": lb.get("d"), "o": lb.get("o"), "h": lb.get("h"),
+                                               "l": lb.get("l"), "c": lb.get("c"), "v": lb.get("v"),
+                                               "t": lb.get("t"), "upd": lb.get("upd")}
                     except Exception:
                         pass
                     out[c] = cur
