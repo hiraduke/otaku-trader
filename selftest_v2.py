@@ -2860,12 +2860,402 @@ def unit_kis_quant():
 
 
 
+def unit_pr71_live_wire():
+    print("\n[U12] PR #71 후속 실시간 주입 — CTTR·VI·호가 잔량비 · require_timestamp=True · 미래/밀리초 수신 시각 (#2768)")
+    import argparse
+    import math as _math
+    import kis_bot as kb
+
+    # ---------- ① 미래 수신 시각 허용 오차·거부 · 밀리초 정규화 · require_timestamp 빈 값 거부
+    check("① 미래 시각 허용 오차 상수 — FUTURE_TOLERANCE_S=5초 · 미래 거부 사유 3종",
+          kis_quant.FUTURE_TOLERANCE_S == 5.0
+          and kis_quant.FUTURE_TS_REASON["cttr"] == "체결강도 수신 시각이 미래 — 거부"
+          and kis_quant.FUTURE_TS_REASON["orderbook"] == "호가 수신 시각이 미래 — 거부"
+          and kis_quant.FUTURE_TS_REASON["vi"] == "VI 수신 시각이 미래 — 거부",
+          str(kis_quant.FUTURE_TS_REASON))
+    ms_sec = 1795750000.0
+    iso_ms = kis_quant.normalize_ts("2026-12-28T12:00:00.123+09:00")
+    iso_exp = _now_dt.fromisoformat("2026-12-28T12:00:00.123+09:00").timestamp()
+    check("① 밀리초(ms) 수신 시각 정규화 — int/float/문자열 ms → epoch 초(÷1000) · ISO 밀리초 문자열도 소수 포함",
+          kis_quant.normalize_ts(int(ms_sec * 1000)) == ms_sec
+          and abs(kis_quant.normalize_ts(ms_sec * 1000.0) - ms_sec) < 1e-9
+          and kis_quant.normalize_ts(str(int(ms_sec * 1000))) == ms_sec
+          and abs(iso_ms - iso_exp) < 1e-6,
+          f"{kis_quant.normalize_ts(int(ms_sec * 1000))} / {iso_ms} vs {iso_exp}")
+    q_base = {"cttr": 125.5, "cttr_source": "kis_ws:H0STCNT0", "vi_cls_code": "Y",
+              "vi_source": "kis_ws:H0STMKO0", "orderbook_bid_ask_ratio": 1.18,
+              "orderbook_source": "kis_ws:H0STASP0"}
+    q_edge = {**q_base, "cttr_observed_at": 1005.0, "vi_observed_at": 1005.0, "orderbook_observed_at": 1005.0}
+    nq_edge = kis_quant.normalize_quant({"quant": q_edge}, now_ts=1000.0)
+    q_fut = {**q_base, "cttr_observed_at": 1005.01, "vi_observed_at": 1005.01, "orderbook_observed_at": 1005.01}
+    nq_fut = kis_quant.normalize_quant({"quant": q_fut}, now_ts=1000.0)
+    ev_fut = rule_engine.eval_rows([
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ], rule_engine.Series([{"d": "20261225", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+                          {"d": "20261226", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+                          {"d": "20261227", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10}],
+                         extra={"quant": q_fut, "now_ts": 1000.0}), 2)
+    check("① 미래 시각 경계(now+5.0초 == ts)는 통과 · 5.01초 초과는 값 None + '미래 — 거부' 3종 + 평가기 False",
+          nq_edge["cttr"] == 125.5 and nq_edge["vi_active"] is True
+          and abs(nq_edge["orderbook_bid_ask_ratio"] - 1.18) < 1e-9
+          and nq_fut["cttr"] is None and nq_fut["cttr_error"] == kis_quant.FUTURE_TS_REASON["cttr"]
+          and nq_fut["vi_active"] is None and nq_fut["vi_error"] == kis_quant.FUTURE_TS_REASON["vi"]
+          and nq_fut["orderbook_bid_ask_ratio"] is None
+          and nq_fut["orderbook_error"] == kis_quant.FUTURE_TS_REASON["orderbook"]
+          and ev_fut["ok"] is False
+          and [x["text"] for x in ev_fut["items"]] == [kis_quant.FUTURE_TS_REASON["cttr"],
+                                                         kis_quant.FUTURE_TS_REASON["vi"],
+                                                         kis_quant.FUTURE_TS_REASON["orderbook"]],
+          f"{nq_edge['cttr']} / {nq_fut['cttr_error']} / {[x['text'] for x in ev_fut['items']]}")
+    nq_tol = kis_quant.normalize_quant({"quant": {**q_base, "cttr_observed_at": 1008.0}}, now_ts=1000.0,
+                                       future_tolerance_s=10.0)
+    bad_tol = 0
+    for _bad in (-1, float("nan"), float("inf"), True, "5"):
+        try:
+            kis_quant.normalize_quant({"quant": q_base}, now_ts=1000.0, future_tolerance_s=_bad)
+        except ValueError:
+            bad_tol += 1
+    check("① future_tolerance_s 지정(10초 → +8초 통과) · 음수·NaN·무한대·bool·문자열은 ValueError",
+          nq_tol["cttr"] == 125.5 and bad_tol == 5, f"tol={nq_tol['cttr']} bad={bad_tol}")
+    q_ms_ok = {**q_base, "cttr_observed_at": int(1795750000.0 * 1000),
+               "vi_observed_at": str(int(1795750000.0 * 1000)), "orderbook_observed_at": 1795750000000}
+    nq_ms_ok = kis_quant.normalize_quant({"quant": q_ms_ok}, now_ts=1795750020.0)
+    nq_ms_stale = kis_quant.normalize_quant({"quant": q_ms_ok}, now_ts=1795750031.0)
+    check("① ms 수신 시각 신선도 — 20초 경과 통과(체결강도·호가) · 31초 경과 만료('…오래됨(만료)'), VI(60초)는 통과",
+          nq_ms_ok["cttr"] == 125.5 and nq_ms_ok["vi_active"] is True
+          and nq_ms_ok["cttr_observed_at"] == 1795750000.0
+          and nq_ms_stale["cttr"] is None and nq_ms_stale["cttr_error"] == "체결강도 데이터 오래됨(만료)"
+          and nq_ms_stale["orderbook_bid_ask_ratio"] is None
+          and nq_ms_stale["orderbook_error"] == "호가 데이터 오래됨(만료)"
+          and nq_ms_stale["vi_active"] is True,
+          f"{nq_ms_ok['cttr_observed_at']} / {nq_ms_stale['cttr_error']} / vi={nq_ms_stale['vi_active']}")
+    q_empty_ts = {"cttr": 125.5, "cttr_source": "kis_ws:H0STCNT0", "cttr_observed_at": "",
+                  "vi_cls_code": "Y", "vi_observed_at": "   ",
+                  "orderbook_bid_ask_ratio": 1.18, "orderbook_source": "kis_ws:H0STASP0",
+                  "orderbook_observed_at": None}
+    nq_empty_ts = kis_quant.normalize_quant({"quant": q_empty_ts}, now_ts=1000.0, require_timestamp=True)
+    check("① 타임스탬프 빈 값(''·공백·None) → require_timestamp=True에서 3종 모두 '…수신 시각 없음'으로 거부",
+          nq_empty_ts["cttr"] is None and nq_empty_ts["cttr_error"] == "체결강도 수신 시각 없음"
+          and nq_empty_ts["vi_active"] is None and nq_empty_ts["vi_error"] == "VI 수신 시각 없음"
+          and nq_empty_ts["orderbook_bid_ask_ratio"] is None
+          and nq_empty_ts["orderbook_error"] == "호가 수신 시각 없음",
+          str([nq_empty_ts["cttr_error"], nq_empty_ts["vi_error"], nq_empty_ts["orderbook_error"]]))
+
+    # ---------- ② WS 공유 틱 CTTR 보존 · 장운영정보(VI) 콜백 라우팅
+    shared_path = os.path.join(WORK, "pr71_shared_ticks.json")
+    try:
+        os.remove(shared_path)
+    except OSError:
+        pass
+    sw = ws_client.SharedTickWriter(path=shared_path, flush_interval=0.0)
+    t_now = time.time()
+    sw.push({"code": "059270", "price": 130, "change_pct": 1.2, "volume": 10, "acc_volume": 1000,
+             "time": "100000", "tr_id": "H0STCNT0", "cttr": 125.5, "shnu_rate": 55.5,
+             "vi_stnd_prc": 9000, "observed_at": t_now})
+    sw.flush()
+    with open(shared_path, encoding="utf-8") as f:
+        sdoc = json.load(f)
+    sev = ((sdoc.get("events") or [{}])[0])
+    check("② 공유 틱(SharedTickWriter)에 CTTR·SHNU_RATE·VI_STND_PRC·tr_id·observed_at 보존 — 봇이 허브 틱에서도 CTTR 주입 가능",
+          sev.get("cttr") == 125.5 and sev.get("shnu_rate") == 55.5 and sev.get("vi_stnd_prc") == 9000
+          and sev.get("tr_id") == "H0STCNT0" and abs(float(sev.get("observed_at") or 0) - t_now) < 1e-6,
+          str(sev))
+    mk_seen = []
+    cli = ws_client.KisRealtimeClient("dummy-approval-key-1234", on_market=lambda st: mk_seen.append(dict(st)))
+    cli._handle("0|H0STMKO0|001|" + "^".join(["059270", "N", "", "1", "2", "", "", "55", "Y", "N", "J"]))
+    cli._mk_codes = ["059270"]
+    cli._handle("0|H0UNMKO0|001|" + "^".join(["N", "", "1", "2", "", "", "55", "N", "N", "J"]))
+    check("② KisRealtimeClient 장운영정보 수신 → on_market 콜백(H0STMKO0 종목코드·VI=Y) · H0UNMKO0(코드 없음)는 단일 구독 종목코드로 매핑(VI=N)",
+          len(mk_seen) == 2 and mk_seen[0].get("code") == "059270" and mk_seen[0].get("vi_active") is True
+          and mk_seen[1].get("code") == "059270" and mk_seen[1].get("vi_active") is False,
+          str([(x.get("code"), x.get("vi_cls_code")) for x in mk_seen]))
+    cli._codes = [f"{i:06d}" for i in range(40)]
+    cli._ob_code = ""
+    r1 = cli.subscribe_market_status(["059270", "005930"])
+    cli._ob_code = "059270"
+    r2 = cli.subscribe_market_status(["005930"])
+    check("② 장운영정보 구독 한도 — 체결 40종목이면 남은 1건 · 호가 구독이 있으면 0건(초과 구독 안 함, REST 폴백)",
+          r1.get("subscribed") == 1 and r1.get("limited") is True
+          and r2.get("subscribed") == 0 and r2.get("limited") is True,
+          f"r1={r1} r2={r2}")
+
+    # ---------- ③ 봇 실시간 주입 — CTTR·VI·호가 잔량비 · require_timestamp=True
+    base_tmp = os.path.join(WORK, "pr71_live")
+    shutil.rmtree(base_tmp, ignore_errors=True)
+    os.makedirs(base_tmp, exist_ok=True)
+    C_ = "059270"
+    TD_ = "20261230"
+    d29 = [{"date": f"202612{dd:02d}", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1000}
+           for dd in range(1, 30)]
+    buy_strat = [{"id": "s_buy", "name": "정량 매수", "enabled": True, "side": "buy"}]
+    quant_rows = [
+        {"on": True, "join": "AND", "key": "cttr", "params": {"op": ">=", "value": 100}},
+        {"on": True, "join": "AND", "key": "vi_active", "params": {"state": "active"}},
+        {"on": True, "join": "AND", "key": "orderbook_bid_ask_ratio", "params": {"op": ">=", "value": 1.0}},
+    ]
+    quant_rule = {"buy": {"rows": quant_rows}, "sell": {"rows": []}}
+    d = os.path.join(base_tmp, "bot")
+    os.makedirs(d, exist_ok=True)
+    wl = {"symbols": [{"code": C_, "name": "해성", "market": "KOSDAQ", "strategy": "swing"}],
+          "settings": {"rule_conditions": quant_rule}, "strategies": buy_strat}
+    wp = os.path.join(d, "watchlist.json")
+    with open(wp, "w", encoding="utf-8") as f:
+        json.dump(wl, f, ensure_ascii=False)
+    ns = argparse.Namespace(dry_run=True, live_paper=False, live_real=False, confirm_real=False,
+                            once=False, scan_only=False, status=False, check=False,
+                            watchlist=wp, data_dir=d, mock_base=None, now="2026-12-30 10:00", force=True,
+                            refresh_plan=False, budget=None, max_positions=None, interval=None,
+                            rate_limit=None, intraday_exits=False, quiet=True, no_ws=True)
+    b = kb.Bot(ns)
+    b.logs = []
+    b.log = lambda msg: b.logs.append(str(msg))
+    b._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+
+    def q_at(px):
+        return {C_: {"price": px, "open": px, "high": px + 1, "low": px - 1, "volume": 1000}}
+
+    def eval_bot_now():
+        return b.eval_strategy_signals(q_at(130))
+
+    ev0 = b._quant_extra(C_)
+    sig0 = eval_bot_now()
+    check("③ 봇 quant extra — require_timestamp=True 고정 주입 · 수신 전 스냅샷은 비어 있고 매수 신호 없음",
+          ev0.get("quant_require_timestamp") is True and ev0.get("quant") == {}
+          and sig0["buy"] == [] and b._quant_needed_items() == set(kb.Bot.QUANT_ITEM_KEYS),
+          f"extra={ev0} buy={sig0['buy']} need={b._quant_needed_items()}")
+    now1 = time.time()
+    b._on_ws_tick({"code": C_, "price": 130.0, "cttr": 125.5, "shnu_rate": 55.5,
+                   "tr_id": "H0STCNT0", "observed_at": now1})
+    s1 = b._quant_get(C_)
+    sig1 = eval_bot_now()
+    check("③ 체결 틱 → CTTR 실값(kis_ws:H0STCNT0)·수신 시각 스냅샷 주입 · VI·호가 미수신이라 아직 매수 신호 없음",
+          s1.get("cttr") == 125.5 and s1.get("cttr_source") == "kis_ws:H0STCNT0"
+          and abs(float(s1.get("cttr_observed_at") or 0) - now1) < 1e-6 and sig1["buy"] == [],
+          f"snap={s1} buy={sig1['buy']}")
+    now2 = time.time()
+    b._on_ws_orderbook({"code": C_, "tr_id": "H0STASP0", "total_bid": 650, "total_ask": 550,
+                        "asks": [], "bids": [], "observed_at": now2})
+    s2 = b._quant_get(C_)
+    sig2 = eval_bot_now()
+    check("③ 호가 WS(H0STASP0) → 실호가 잔량비 650÷550=1.1818(kis_ws:H0STASP0)·수신 시각 주입 · VI 아직 없어 매수 신호 없음",
+          abs(float(s2.get("orderbook_bid_ask_ratio") or 0) - 650 / 550) < 1e-3
+          and s2.get("orderbook_source") == "kis_ws:H0STASP0" and s2.get("orderbook_real") is True
+          and abs(float(s2.get("orderbook_observed_at") or 0) - now2) < 1e-6 and sig2["buy"] == [],
+          f"snap={s2} buy={sig2['buy']}")
+    now3 = time.time()
+    b._on_ws_market({"code": C_, "vi_cls_code": "Y", "source": "kis_ws:H0STMKO0",
+                     "tr_id": "H0STMKO0", "observed_at": now3})
+    s3 = b._quant_get(C_)
+    sig3 = eval_bot_now()
+    check("③ VI 장운영정보 WS(VI_CLS_CODE=Y) → vi_active=True 주입 · 3종 모두 충족 시 봇 매수 신호 1건(rate 1.0)",
+          s3.get("vi_active") is True and s3.get("vi_cls_code") == "Y"
+          and s3.get("vi_source") == "kis_ws:H0STMKO0" and len(sig3["buy"]) == 1
+          and sig3["buy"][0]["code"] == C_ and sig3["buy"][0]["rate"] == 1.0,
+          f"vi={s3.get('vi_active')} buy={sig3['buy']}")
+    # CTTR 추정치(체결창 strength) 금지 — 틱에 strength 만 있거나 cttr 키가 없으면 CTTR 을 덮어쓰지 않는다
+    b._on_ws_tick({"code": C_, "price": 130.0, "strength": 999.0, "observed_at": time.time()})
+    b._on_ws_tick({"code": C_, "price": 130.0, "cttr": None, "tr_id": "H0NXCNT0", "observed_at": time.time()})
+    s_est = b._quant_get(C_)
+    check("③ 추정치 금지 — strength 만 있는 틱은 기존 CTTR 유지 · cttr=None 틱은 이전 값 대체 없이 None(사유 '체결강도 데이터 없음')",
+          s_est.get("cttr") is None and s_est.get("cttr_error") == "체결강도 데이터 없음"
+          and s_est.get("cttr") != 999.0, str(s_est)[:200])
+
+    # require_timestamp=True 가 봇 평가 경로에서 실제로 걸리는지 — 값만 있고 시각 없는 스냅샷은 거부돼야 한다
+    b._quant_clear()
+    b._quant_merge(C_, {"cttr": 150.0, "cttr_source": "kis_ws:H0STCNT0", "vi_cls_code": "Y",
+                       "vi_source": "kis_ws:H0STMKO0", "orderbook_bid_ask_ratio": 1.5,
+                       "orderbook_source": "kis_ws:H0STASP0"})
+    vb = [{"d": "20261225", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+          {"d": "20261226", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+          {"d": "20261227", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10}]
+    res_nt = rule_engine.eval_rows(quant_rows, rule_engine.Series(vb, extra=b._quant_extra(C_), tf="1d"), 2)
+    sig_nt = eval_bot_now()
+    check("③ 봇 eval extra(require_timestamp=True) — 시각 없는 quant 스냅샷은 값이 있어도 '…수신 시각 없음' 3종 · 매수 신호 없음",
+          res_nt["ok"] is False and [x["text"] for x in res_nt["items"]]
+          == ["체결강도 수신 시각 없음", "VI 수신 시각 없음", "호가 수신 시각 없음"]
+          and sig_nt["buy"] == [],
+          f"{ [x['text'] for x in res_nt['items']] } buy={sig_nt['buy']}")
+    b._quant_merge(C_, {"cttr_observed_at": "", "vi_observed_at": "  ", "orderbook_observed_at": None})
+    res_emp = rule_engine.eval_rows(quant_rows, rule_engine.Series(vb, extra=b._quant_extra(C_), tf="1d"), 2)
+    check("③ 타임스탬프 빈 값(''·공백·None)으로 주입된 스냅샷도 봇 평가에서 '…수신 시각 없음' 3종으로 거부",
+          res_emp["ok"] is False and all(x["text"] in ("체결강도 수신 시각 없음", "VI 수신 시각 없음", "호가 수신 시각 없음")
+                                         for x in res_emp["items"]),
+          str([x["text"] for x in res_emp["items"]]))
+
+    # ---------- ④ 미래값(future timestamp)·밀리초(ms) 봇 경로 단위 테스트
+    b._quant_clear()
+    fut = time.time() + 120.0
+    b._on_ws_tick({"code": C_, "price": 130.0, "cttr": 125.5, "tr_id": "H0STCNT0", "observed_at": fut})
+    b._on_ws_orderbook({"code": C_, "tr_id": "H0STASP0", "total_bid": 650, "total_ask": 550,
+                        "asks": [], "bids": [], "observed_at": fut})
+    b._on_ws_market({"code": C_, "vi_cls_code": "Y", "source": "kis_ws:H0STMKO0", "observed_at": fut})
+    res_fut = rule_engine.eval_rows(quant_rows, rule_engine.Series(vb, extra=b._quant_extra(C_), tf="1d"), 2)
+    check("④ 봇 경로 미래 수신 시각(+120초) — 3종 모두 '…미래 — 거부' · 매수 신호 없음",
+          res_fut["ok"] is False and [x["text"] for x in res_fut["items"]]
+          == [kis_quant.FUTURE_TS_REASON["cttr"], kis_quant.FUTURE_TS_REASON["vi"],
+              kis_quant.FUTURE_TS_REASON["orderbook"]] and eval_bot_now()["buy"] == [],
+          f"{ [x['text'] for x in res_fut['items']] } buy={eval_bot_now()['buy']}")
+    b._quant_clear()
+    ms_now = int(time.time() * 1000)
+    b._on_ws_tick({"code": C_, "price": 130.0, "cttr": 125.5, "tr_id": "H0STCNT0", "observed_at": ms_now})
+    b._on_ws_orderbook({"code": C_, "tr_id": "H0STASP0", "total_bid": 650, "total_ask": 550,
+                        "asks": [], "bids": [], "observed_at": ms_now})
+    b._on_ws_market({"code": C_, "vi_cls_code": "Y", "source": "kis_ws:H0STMKO0", "observed_at": ms_now})
+    sms = b._quant_get(C_)
+    sig_ms = eval_bot_now()
+    check("④ 봇 경로 ms 수신 시각 — epoch 초로 정규화(cttr/vi/orderbook_observed_at) · 신선도 통과 · 매수 신호 1건",
+          abs(float(sms.get("cttr_observed_at") or 0) - ms_now / 1000.0) < 1e-6
+          and abs(float(sms.get("vi_observed_at") or 0) - ms_now / 1000.0) < 1e-6
+          and abs(float(sms.get("orderbook_observed_at") or 0) - ms_now / 1000.0) < 1e-6
+          and len(sig_ms["buy"]) == 1, f"snap_ts={sms.get('cttr_observed_at')} buy={sig_ms['buy']}")
+    b._quant_clear()
+    ms_old = int((time.time() - 100.0) * 1000)
+    b._on_ws_tick({"code": C_, "price": 130.0, "cttr": 125.5, "tr_id": "H0STCNT0", "observed_at": ms_old})
+    b._on_ws_orderbook({"code": C_, "tr_id": "H0STASP0", "total_bid": 650, "total_ask": 550,
+                        "asks": [], "bids": [], "observed_at": ms_old})
+    b._on_ws_market({"code": C_, "vi_cls_code": "Y", "source": "kis_ws:H0STMKO0", "observed_at": ms_old})
+    res_ms_old = rule_engine.eval_rows(quant_rows, rule_engine.Series(vb, extra=b._quant_extra(C_), tf="1d"), 2)
+    check("④ 봇 경로 오래된 ms 수신 시각(100초 전) — ms 정규화 뒤 만료 판정('…오래됨(만료)' 3종) · 매수 신호 없음",
+          res_ms_old["ok"] is False and [x["text"] for x in res_ms_old["items"]]
+          == ["체결강도 데이터 오래됨(만료)", "VI 데이터 오래됨(만료)", "호가 데이터 오래됨(만료)"]
+          and eval_bot_now()["buy"] == [],
+          str([x["text"] for x in res_ms_old["items"]]))
+
+    # ---------- ⑤ WS 끊김·재연결 캐시 폐기 · 생성 호가 거부 · REST 폴백
+    class _FakeFeed:
+        def __init__(self, connected=True, reconnects=0):
+            self.connected = connected
+            self.reconnects = reconnects
+
+        def status(self):
+            return {"connected": self.connected, "last_error": "", "reconnects": self.reconnects}
+
+    def add_fresh():
+        b._quant_clear()
+        t0 = time.time()
+        b._on_ws_tick({"code": C_, "price": 130.0, "cttr": 125.5, "tr_id": "H0STCNT0", "observed_at": t0})
+        b._on_ws_orderbook({"code": C_, "tr_id": "H0STASP0", "total_bid": 650, "total_ask": 550,
+                            "asks": [], "bids": [], "observed_at": t0})
+        b._on_ws_market({"code": C_, "vi_cls_code": "Y", "source": "kis_ws:H0STMKO0", "observed_at": t0})
+
+    add_fresh()
+    b._quant_conn_prev = None
+    b._quant_reconn_prev = 0
+    ff = _FakeFeed(True, 0)
+    b.ws_feed = ff
+    b._ws_keepalive()
+    kept1 = bool(b._quant_get(C_))
+    ff.connected = False
+    b._ws_keepalive()
+    dropped = b._quant_get(C_)
+    add_fresh()
+    ff.connected = True
+    ff.reconnects = 1
+    b._ws_keepalive()
+    cleared_re = b._quant_get(C_)
+    b.ws_feed = None
+    check("⑤ WS 정상 유지 중 캐시 보존 · 연결 끊김(connected False) 시 폐기 · 재연결(reconnects 증가) 시 폐기",
+          kept1 and dropped == {} and cleared_re == {}, f"kept={kept1} drop={dropped} re={cleared_re}")
+    add_fresh()
+    b._stop_ws()
+    check("⑤ WS 중지(_stop_ws) 시 정량 캐시 폐기", b._quant_get(C_) == {})
+    b._quant_clear()
+    b._on_ws_orderbook({"code": C_, "source": "generated", "generated": True, "total_bid": 650,
+                        "total_ask": 550, "note": "실제 호가가 아닌 참고용"})
+    check("⑤ 생성 호가(generated)는 _on_ws_orderbook이 거부 — 스냅샷에 넣지 않음", b._quant_get(C_) == {})
+
+    class _FakeApi:
+        def __init__(self, vi_code=None, raise_ob=False):
+            self.ob_calls = []
+            self.vi_calls = []
+            self.vi_code = vi_code
+            self.raise_ob = raise_ob
+
+        def orderbook(self, code):
+            self.ob_calls.append(code)
+            if self.raise_ob:
+                raise kb.KisError("호가", 404, "", "mock") if hasattr(kb, "KisError") else RuntimeError("no")
+            book = {"code": code, "source": "kis", "observed_at": time.time(), "total_bid": 700,
+                    "total_ask": 500, "asks": [], "bids": []}
+            if self.vi_code:
+                book["vi_cls_code"] = self.vi_code
+            return book
+
+        def vi_status(self, td):
+            self.vi_calls.append(td)
+            return {"source": "kis_rest:FHPST01390000", "rows": [], "observed_at": time.time(),
+                    "by_code": {C_: {"code": C_, "vi_cls_code": "Y", "observed_at": time.time()}}}
+
+    b._quant_clear()
+    fa = _FakeApi(vi_code="N")
+    b.ensure_api = lambda *a, **k: fa
+    b._refresh_quant_rest([C_], {"orderbook_bid_ask_ratio"})
+    sr = b._quant_get(C_)
+    check("⑤ REST 폴백 — 호가(FHKST01010200) 실호가 700÷500=1.4 잔량비 · VI 코드(N) 주입 · source 'kis' 기록",
+          abs(float(sr.get("orderbook_bid_ask_ratio") or 0) - 1.4) < 1e-9
+          and sr.get("orderbook_source") == "kis_rest:kis" and sr.get("vi_cls_code") == "N"
+          and sr.get("vi_active") is False and fa.ob_calls == [C_],
+          f"snap={sr} calls={fa.ob_calls}")
+    b._quant_clear()
+    fa2 = _FakeApi(raise_ob=True)
+    b.ensure_api = lambda *a, **k: fa2
+    b._refresh_quant_rest([C_], {"vi_active"})
+    sv = b._quant_get(C_)
+    check("⑤ REST VI 폴백(FHPST01390000) — 종목별 by_code VI=Y 주입 · 호가 호출 없이 VI만 조회",
+          sv.get("vi_active") is True and sv.get("vi_source") == "kis_rest:FHPST01390000"
+          and fa2.vi_calls == [TD_] and fa2.ob_calls == [], f"snap={sv} vi={fa2.vi_calls} ob={fa2.ob_calls}")
+
+    # ---------- ⑥ KisApi 조회 메서드(VI 현황·호가 부가 필드) — 네트워크 없이 요청 형식·파싱 검증
+    api_v = object.__new__(kb.KisApi)
+    cap_v = {}
+
+    def _fake_http_v(method, path, headers=None, params=None, body=None, tr_id=None, retry=True):
+        cap_v.update(method=method, path=path, params=params, tr_id=tr_id)
+        return 200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "ok",
+                     "output": [{"hts_kor_isnm": "해성", "mksc_shrn_iscd": C_, "vi_cls_code": "Y",
+                                 "vi_kind_code": "1", "vi_prc": "10500", "vi_stnd_prc": "9000",
+                                 "vi_count": "1", "cntg_vi_hour": "093015", "bsop_date": "20261228"}]}
+
+    api_v._http = _fake_http_v
+    api_v._headers = lambda tr: {"tr_id": tr}
+    api_v._msg = lambda parsed: ("", "")
+    vdoc = api_v.vi_status("20261228")
+    check("⑥ KisApi.vi_status — inquire-vi-status · TR FHPST01390000 · FID_COND_SCR_DIV_CODE=20139 · 발동(Y) 파싱 · 조회 TR 허용 목록(모의·실전)",
+          cap_v.get("tr_id") == "FHPST01390000" and cap_v.get("path") == "/uapi/domestic-stock/v1/quotations/inquire-vi-status"
+          and (cap_v.get("params") or {}).get("FID_COND_SCR_DIV_CODE") == "20139"
+          and (cap_v.get("params") or {}).get("FID_INPUT_DATE_1") == "20261228"
+          and vdoc["by_code"][C_]["vi_active"] is True
+          and kb.assert_paper_tr("FHPST01390000") is None and kb.assert_real_tr("FHPST01390000") is None,
+          f"{cap_v} / {list(vdoc['by_code'])}")
+    api_o = object.__new__(kb.KisApi)
+
+    def _fake_http_o(*a, **k):
+        return 200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "ok",
+                     "output1": {"aspr_acpt_hour": "100000", "total_askp_rsqn": "550",
+                                 "total_bidp_rsqn": "650", "askp1": "101", "askp_rsqn1": "100",
+                                 "bidp1": "100", "bidp_rsqn1": "100"},
+                     "output2": {"stck_prpr": "100", "stck_sdpr": "99", "vi_cls_code": "Y",
+                                 "ovtm_vi_cls_code": "N"}}
+
+    api_o._http = _fake_http_o
+    api_o._headers = lambda tr: {}
+    api_o._msg = lambda parsed: ("", "")
+    ob_o = api_o.orderbook(C_)
+    check("⑥ KisApi.orderbook 부가 필드 — source='kis'(실호가) · observed_at 수신 시각 · output2 vi_cls_code/ovtm_vi_cls_code",
+          ob_o.get("source") == "kis" and isinstance(ob_o.get("observed_at"), float)
+          and ob_o.get("vi_cls_code") == "Y" and ob_o.get("ovtm_vi_cls_code") == "N"
+          and kis_quant.orderbook_provenance(ob_o)[0] == "real", str({k: ob_o.get(k) for k in ("source", "vi_cls_code", "ovtm_vi_cls_code")}))
+
+
 def main():
     print(f"작업 폴더: {WORK}")
     os.makedirs(WORK, exist_ok=True)
     unit_rule_engine()
     unit_ws()
     unit_kis_quant()
+    unit_pr71_live_wire()
     unit_collector()
     unit_resample_bars()
     unit_bot_mtf()
