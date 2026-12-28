@@ -2280,13 +2280,13 @@ def t5_chart_order_lines():
               str(dryp)[:380])
         # 가상 미체결 라인 정정 — 컨트롤 바 정정가 입력 + [정정] → 확인창 → /api/order_modify(dry) → 체결 불가 가격은 대기 유지
         buy_id = next(t["id"] for t in dryp["pendTags"] if t["txt"] == "미체결 매수 5주 · 25,550")
-        bxy = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
-            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", buy_id)
-        pg.mouse.move(bxy["x"], bxy["y"])
-        time.sleep(0.4)
-        pg.fill('#chartOrderLines .col-item[data-id="' + buy_id + '"] input[data-f="price"]', "25450")
-        time.sleep(0.25)
-        pg.click('#chartOrderLines .col-item[data-id="' + buy_id + '"] [data-act="modify"]')
+        pg.evaluate("""(id) => {
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const inp = it.querySelector('.col-bar input[data-f="price"]');
+            inp.value = '25450';
+            inp.dispatchEvent(new Event('input', {bubbles: true}));
+            it.querySelector('[data-act="modify"]').click();
+        }""", buy_id)
         time.sleep(0.35)
         mod_ask = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, ok: $('mOk').innerText}))()")
         pg.click("#mOk")
@@ -2305,13 +2305,13 @@ def t5_chart_order_lines():
               and ("미체결 주문을 25,450원으로 정정했습니다 (주문번호 " + buy_id + ").") in after_mod["toast"],
               str(after_mod)[:280])
         # 정정가를 즉시 체결 가능한 가격(25,700 ≥ 매도1호가 25,650)으로 바꾸면 정정과 동시에 호가 순회 VWAP 체결 · 대기 큐에서 제거
-        bxy2 = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
-            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", buy_id)
-        pg.mouse.move(bxy2["x"], bxy2["y"])
-        time.sleep(0.4)
-        pg.fill('#chartOrderLines .col-item[data-id="' + buy_id + '"] input[data-f="price"]', "25700")
-        time.sleep(0.25)
-        pg.click('#chartOrderLines .col-item[data-id="' + buy_id + '"] [data-act="modify"]')
+        pg.evaluate("""(id) => {
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const inp = it.querySelector('.col-bar input[data-f="price"]');
+            inp.value = '25700';
+            inp.dispatchEvent(new Event('input', {bubbles: true}));
+            it.querySelector('[data-act="modify"]').click();
+        }""", buy_id)
         time.sleep(0.35)
         pg.click("#mOk")
         time.sleep(0.9)
