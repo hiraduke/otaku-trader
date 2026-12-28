@@ -73,11 +73,13 @@ def t1_static():
           src.count("조건 없음") >= 8 and "<b>조건 없음</b>" in fs
           and "function stratGroups(){" in src and 'hasOwnProperty.call(s, "strategy_groups")' in src
           and "if (!groups.length) stratGroup = \"\";" in src, "")
-    check("#1710 ② 카드 버튼 겹침 수정 — 수정·복사·삭제는 제목 줄과 분리된 둘째 줄(sc-ctl-row) 상시 표시 · absolute overlay 제거",
-          '<div class="sc-ctl sc-ctl-row">' in src
-          and '.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important' in src
-          and '.strat-card .sc-ctl-row{display:flex!important}' in src
-          and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src, "")
+    check("#3259·#3261 (528 표본) 카드 1줄 컴팩트 — 수정·복사·삭제는 평소 숨기고 마우스 오버/포커스 때만 토글 왼쪽에 absolute · 빈 점선 안내문구 제거 · 수식·초안은 카드 title 툴팁으로만",
+          '<span class="sc-ctl"' in src
+          and '.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%)' in src
+          and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}' in src
+          and 'sc-ctl-row' not in src
+          and 'strat-empty' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
+          and '수치 근거 없음·임시값' in src and 'stratCondInfo(st, side)' in src, "")
     check("#1719·#2529 조건식 카드 — 왼쪽 조건 목록 1~2줄 간결([매수] 이름 [초안] [수정] [삭제] · 수식·임시값 배지 제거·툴팁) · 통합 편집 카드 입력칸 · 높이 재계산 시 스크롤 위치 보존",
           "function ceLegacySetHtml(row, side, i){" in src and "ce-cdraft" in src
           and 'class="ce-txt-val"' not in src and "function ceLegacyValueText(" not in src
@@ -121,12 +123,14 @@ def t1_static():
           and "if (window.innerWidth <= 900){\n    setList.style.paddingBottom = \"\";\n    prevHost.style.paddingBottom = \"\";\n    return;\n  }" in src, "")
 
 
-    check("#2370·#2375·#2386 수식 바로 표시 — stratCondHtml 이 전략 카드·조건 목록·전략 목록에 쓰이고, .sc-formula 는 overflow hidden/말줄임 없이 줄바꿈",
-          "function stratCondHtml(" in src and "stratCondHtml(st, side)" in src
+    check("#2370·#2375·#2386 + #3259 수식 표시 — 조건 목록·전략 목록에는 stratCondHtml(.sc-formula) 그대로 · 메인 좌측 카드는 카드 title 툴팁으로만 · .sc-formula 는 overflow hidden/말줄임 없이 줄바꿈",
+          "function stratCondHtml(" in src
           and "stratCondHtml(st, \"buy\")" in src and "stratCondHtml(st, \"sell\")" in src
           and ".sc-formula{display:block" in src and "overflow:visible;text-overflow:clip" in src
           and "수식 미설정 — 조건 0줄" in src
-          and "sf-draft" in src and "수치 근거 없음·임시값" in src, "")
+          and "sf-draft" in src and "수치 근거 없음·임시값" in src
+          and "수식 ${info.expr}" in src
+          and "stratCondHtml(st, side)" not in src.split("function stratMiniCard(")[1].split("function renderStrategyTabs()")[0], "")
     check("#2464 4슬롯 카드 매도 미러 노출·상단 요약 일치·시황 상자 문구 수정 소스 확인",
           "function isFourSlotStrategy(" in src and "function fourSlotSummaryParts(" in src
           and "function fourSlotSellMirrorCount(" in src
@@ -594,37 +598,38 @@ def t3_playwright():
         if not opened:
             pg.click("#btnStratMenu")
             time.sleep(0.6)
+        pg.mouse.move(5, 5); time.sleep(0.3)
         card_js = """(() => {
             const cards = [...document.querySelectorAll('#stratSum .strat-card')];
             const out = cards.slice(0, 4).map(c => {
-                const b = c.querySelector('.sc-top b'), ctl = c.querySelector('.sc-ctl');
-                if (!b || !ctl) return {bad: true};
-                const br = b.getBoundingClientRect(), xr = ctl.getBoundingClientRect(), cr = c.getBoundingClientRect();
-                const tot = br.left < xr.right - 1 && br.right > xr.left + 1 && br.top < xr.bottom - 1 && br.bottom > xr.top + 1;
-                const btns = [...ctl.querySelectorAll('button')].map(x => ({t: x.innerText.trim(), w: Math.round(x.getBoundingClientRect().width),
-                    vis: getComputedStyle(x).display !== 'none' && x.getBoundingClientRect().width > 0}));
-                return {overlap: tot, below: xr.top >= br.bottom - 1, inCard: xr.left >= cr.left - 1 && xr.right <= cr.right + 1,
-                        btns, abs: getComputedStyle(ctl).position === 'absolute', h: Math.round(cr.height),
-                        titleW: Math.round(br.width)};
+                const b = c.querySelector('.sc-top b'), ctl = c.querySelector('.sc-ctl'), tg = c.querySelector('.sc-en');
+                if (!b || !ctl || !tg) return {bad: true};
+                const br = b.getBoundingClientRect(), cr = c.getBoundingClientRect(), tr = tg.getBoundingClientRect();
+                return {ctlVis: getComputedStyle(ctl).display !== 'none',
+                        shown: c.querySelectorAll('.sc-formula, .sf-draft, .sf-draft-note, .sc-ctl-row').length,
+                        h: Math.round(cr.height), topH: Math.round(c.querySelector('.sc-top').getBoundingClientRect().height),
+                        inCard: tr.left >= cr.left - 1 && tr.right <= cr.right + 1, titleW: Math.round(br.width),
+                        txt: (c.innerText || '').replace(/\\s+/g, ' ').trim(), title: c.getAttribute('title') || ''};
             });
             return out;
         })()"""
         c1440 = pg.evaluate(card_js)
-        check("#1710 ② 1440 좌측 전략 카드 — 수정·복사·삭제가 제목 아래 둘째 줄에 상시 표시 · 제목과 겹침 0 · 카드 안",
-              len(c1440) >= 1 and all(not x.get("bad") and (not x["overlap"]) and x["below"] and x["inCard"]
-                                      and (not x["abs"]) and [b["t"] for b in x["btns"]] == ["수정", "복사", "삭제"]
-                                      and all(b["vis"] for b in x["btns"]) and x["titleW"] >= 60 for x in c1440),
+        check("#3259·#3261 1440 좌측 전략 카드 — 1줄 컴팩트(⋮⋮·이름·토글만) · 수식·초안 배지 미노출 · 버튼 평소 숨김 · 상세는 title 툴팁",
+              len(c1440) >= 1 and all(not x.get("bad") and (not x["ctlVis"]) and x["shown"] == 0
+                                      and x["h"] <= 60 and x["topH"] <= 40 and x["inCard"] and x["titleW"] >= 60
+                                      and "수식 " in x["title"] and "수식 " not in x["txt"] for x in c1440),
               str(c1440)[:280])
         pg.set_viewport_size({"width": 390, "height": 844})
         time.sleep(0.7)
         if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
             pg.click("#btnStratMenu")
             time.sleep(0.6)
+        pg.mouse.move(5, 5); time.sleep(0.3)
         c390 = pg.evaluate(card_js)
         w390 = pg.evaluate("({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")
-        check("#1710 ② 390 좌측 전략 카드 — 버튼 2줄 배치 유지 · 제목과 겹침 0 · 가로 넘침 0",
-              len(c390) >= 1 and all(not x.get("bad") and (not x["overlap"]) and x["below"] and x["inCard"]
-                                     and all(b["vis"] for b in x["btns"]) and x["titleW"] >= 50 for x in c390)
+        check("#3259 390 좌측 전략 카드 — 1줄 컴팩트 유지 · 수식 미노출 · 가로 넘침 0",
+              len(c390) >= 1 and all(not x.get("bad") and (not x["ctlVis"]) and x["shown"] == 0
+                                     and x["inCard"] and x["titleW"] >= 50 and "수식 " in x["title"] for x in c390)
               and w390["sw"] == w390["cw"] == 390, str(c390)[:220] + " | " + str(w390))
         if pg.evaluate("document.body.classList.contains('strat-drawer-open')"):
             pg.click("#btnStratClose")
@@ -838,27 +843,25 @@ def t3_playwright():
         fm_main = pg.evaluate("""(() => {
             const cards = [...document.querySelectorAll('#stratSum .strat-card')];
             const info = c => {
-                const f = c.querySelector('.sc-formula'); if (!f) return {sid: c.dataset.sid, missing: true};
-                const cs = getComputedStyle(f); const r = f.getBoundingClientRect();
-                const txt = f.innerText.replace(/\\s+/g, ' ').trim();
+                const r = c.getBoundingClientRect();
+                const txt = c.innerText.replace(/\\s+/g, ' ').trim();
+                const tip = c.getAttribute('title') || '';
                 return {sid: c.dataset.sid, draft: c.dataset.sid.startsWith('trader_'), txt: txt.slice(0, 120),
-                        vis: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 20 && r.height > 10,
-                        ws: cs.whiteSpace, ov: cs.overflow, to: cs.textOverflow,
-                        clip: f.scrollWidth > f.clientWidth + 1 || f.scrollHeight > f.clientHeight + 1,
-                        hasDraft: txt.includes('[모의 초안]'), hasNote: txt.includes('수치 근거 없음·임시값'),
-                        hasFormula: txt.startsWith('[모의 초안]') ? txt.includes('수식 ') : txt.startsWith('수식 ')};
+                        h: Math.round(r.height),
+                        shownFormula: c.querySelectorAll('.sc-formula, .sf-draft, .sf-draft-note').length,
+                        hasFormula: txt.indexOf('수식 ') >= 0, hasDraft: txt.indexOf('[모의 초안]') >= 0, hasNote: txt.indexOf('수치 근거 없음·임시값') >= 0,
+                        tipFormula: tip.indexOf('수식 ') >= 0, tipDraft: tip.indexOf('[모의 초안]') >= 0, tipNote: tip.indexOf('수치 근거 없음·임시값') >= 0};
             };
             return {n: cards.length, items: cards.map(info)};
         })()""")
         tr_main = [x for x in fm_main["items"] if x.get("draft")]
-        check("#2370·#2375 메인 좌측 전략 카드 전부에 .sc-formula(수식) 바로 표시 · 클릭·펼침 없음 · overflow hidden/말줄임/잘림 없음",
+        check("#3259·#3261 메인 좌측 전략 카드 — 수식·초안 배지·'수치 근거 없음·임시값' 미노출(1줄 컴팩트) · 상세는 카드 title 툴팁으로만",
               fm_main["n"] >= 4 and len(fm_main["items"]) == fm_main["n"]
-              and all((not x.get("missing")) and x.get("vis") and x.get("ws") != "nowrap" and x.get("ov") != "hidden"
-                      and x.get("to") != "ellipsis" and (not x.get("clip")) and x.get("hasFormula") for x in fm_main["items"]),
+              and all(x["shownFormula"] == 0 and (not x["hasFormula"]) and (not x["hasDraft"]) and (not x["hasNote"])
+                      and x["tipFormula"] and x["h"] <= 60 for x in fm_main["items"]),
               str(fm_main)[:300])
-        check("#2386·#2393 3인(홍인기·불개미·서희파더) 카드 — [모의 초안] + '수치 근거 없음·임시값' + 수식이 바로 보임",
-              len(tr_main) == 3 and all(x.get("vis") and x.get("hasDraft") and x.get("hasNote") and x.get("hasFormula")
-                                        and x.get("txt", "").find("수식 ") >= 0 for x in tr_main),
+        check("#2386·#2393 3인(홍인기·불개미·서희파더) 카드 — title 툴팁에 [모의 초안] + '수치 근거 없음·임시값' + 수식·조건 문장 · 본문엔 배지 없음",
+              len(tr_main) == 3 and all(x["tipDraft"] and x["tipNote"] and x["tipFormula"] and x["shownFormula"] == 0 for x in tr_main),
               str([x.get("txt") for x in tr_main])[:300])
 
         # 0줄 전략은 거짓 수식 없이 '수식 미설정'으로 표시
@@ -869,14 +872,13 @@ def t3_playwright():
                 rule_conditions: {buy: {rows: []}, sell: {rows: []}}}]);
             renderStrategySummary(state);
             const c = document.querySelector('#stratSum .strat-card[data-sid="tmp_empty_zero"]');
-            const f = c ? c.querySelector('.sc-formula') : null;
-            const out = {txt: f ? f.innerText.replace(/\\s+/g, ' ').trim() : '', cls: f ? f.className : ''};
+            const out = {tip: c ? (c.getAttribute('title') || '') : '', txt: c ? c.innerText.replace(/\\s+/g, ' ').trim() : ''};
             state.strategies = (state.strategies || []).filter(x => x.id !== 'tmp_empty_zero');
             renderStrategySummary(state);
             return Object.assign(out, {restored: (state.strategies || []).length === before});
         })()""")
-        check("#2375 0줄 전략 카드 — 수식 미설정(조건 0줄)으로 정직 표시 · 거짓 수식 없음",
-              "수식 미설정" in fm_zero["txt"] and "조건 0줄" in fm_zero["txt"] and fm_zero["restored"], str(fm_zero)[:160])
+        check("#2375 + #3259 0줄 전략 카드 — 본문엔 이름만 · title 툴팁에 '수식 미설정 — 조건 0줄'로 정직 표시 · 거짓 수식 없음",
+              "수식 미설정 — 조건 0줄" in fm_zero["tip"] and "수식 " not in fm_zero["txt"] and fm_zero["restored"], str(fm_zero)[:160])
 
         # 전략 편집 조건식 탭 왼쪽 조건 목록 — #2527·#2529 3번: 1~2줄 간결([매수] 이름 [초안] [수정] [삭제]) · 수식 전문은 툴팁·오른쪽 편집/미리보기에서만
         pg.evaluate("showPage('strategy')")
@@ -976,14 +978,14 @@ def t3_playwright():
         fm_390 = pg.evaluate("""(() => {
             const cards = [...document.querySelectorAll('#stratSum .strat-card')];
             const bad = [];
-            cards.forEach(c => { const f = c.querySelector('.sc-formula'); if (!f) { bad.push(c.dataset.sid + ':missing'); return; }
-                const cs = getComputedStyle(f), r = f.getBoundingClientRect();
-                if (cs.display === 'none' || r.width < 20 || r.height < 8) bad.push(c.dataset.sid + ':hidden');
-                if (f.scrollWidth > f.clientWidth + 1) bad.push(c.dataset.sid + ':hclip'); });
+            cards.forEach(c => { const r = c.getBoundingClientRect();
+                if (c.querySelector('.sc-formula, .sf-draft, .sf-draft-note')) bad.push(c.dataset.sid + ':formula');
+                if (getComputedStyle(c).display === 'none' || r.width < 100 || r.height < 20) bad.push(c.dataset.sid + ':hidden');
+                if (c.scrollWidth > c.clientWidth + 1) bad.push(c.dataset.sid + ':hclip'); });
             const d = document.documentElement;
             return {n: cards.length, bad, sw: d.scrollWidth, cw: d.clientWidth};
         })()""")
-        check("#2370 390px 메인 전략 카드 — 수식이 줄바꿈되어 전부 보임 · 가로 넘침 0",
+        check("#3259 390px 메인 전략 카드 — 1줄 컴팩트 · 수식 미노출 · 가로 넘침 0",
               fm_390["n"] >= 4 and fm_390["bad"] == [] and fm_390["sw"] == fm_390["cw"] == 390, str(fm_390)[:220])
         if pg.evaluate("document.body.classList.contains('strat-drawer-open')"):
             pg.click("#btnStratClose"); time.sleep(0.4)

@@ -9066,9 +9066,14 @@ def t_pr30_eztp_preset_menu_ui():
             const btns = c0 ? [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})) : [];
             const idxCard = cards.find(c => c.querySelector('.sc-idx'));
             const ctl = c0 ? c0.querySelector('.sc-ctl') : null;
+            const tg = c0 ? c0.querySelector('.sc-en') : null;
             const tb = c0 ? c0.querySelector('.sc-top b').getBoundingClientRect() : null;
             const xr0 = ctl ? ctl.getBoundingClientRect() : null;
             const tot = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+            const info = cards.map(c => ({sid: c.dataset.sid, h: Math.round(c.getBoundingClientRect().height),
+                    title: c.getAttribute('title') || '', txt: (c.innerText || '').replace(/\\s+/g, ' ').trim(),
+                    formulaN: c.querySelectorAll('.sc-formula, .sf-draft, .sf-draft-note, .sc-ctl-row').length,
+                    drag: !!c.querySelector('.sc-drag'), sw: !!c.querySelector('.sc-en')}));
             return {tab: (document.querySelector('#stratVtabs .strat-vtab.active .vt-txt') || {}).innerText,
                     bTxt: b ? b.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
                     sTxt: sl ? sl.querySelector('.strat-sec-h').innerText.replace(/\\s+/g, ' ') : '',
@@ -9078,17 +9083,22 @@ def t_pr30_eztp_preset_menu_ui():
                     topH: c0 ? Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height) : 0,
                     overlapTitle: tot(tb, xr0), belowTitle: !!(tb && xr0 && xr0.top >= tb.bottom - 1),
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
-                    idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : ''};
+                    idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : '', info: info};
         })()""")
-        check("#5452·#6739·#6744·#8497·#8498 메인 좌하단 헤더 — 전략 탭 이름 + '6개 중 0개 켜짐'·'종목 N'·'+ 조건 추가'·▲(접기) · 매도 '13개 중 0개/1개 켜짐'·'종목 N'('몫' 표기 제거)",
-              "6개 중 0개 켜짐" in menu["bTxt"] and "단타" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 조건 추가" in menu["bTxt"]
-              and "▲" in menu["bTxt"] and "매도 조건" in menu["sTxt"] and "개 중" in menu["sTxt"] and "종목 " in menu["sTxt"] and "몫" not in menu["sTxt"]
-              and "+ 조건 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
-        check("#1710 ② 카드 — 수정·복사·삭제 버튼이 제목 줄과 분리된 둘째 줄(sc-ctl-row)에 상시 표시 · 제목을 가리지 않음 · 활성 스위치 · 지수 배지(단타 분봉 돌파매수(지수 상승))",
-              menu["cards"] == 19 and [x["t"] for x in menu["btns"]] == ["수정", "복사", "삭제"]
-              and all(x["vis"] for x in menu["btns"]) and menu["ctlDisp"] == "flex" and menu["hasCtlRow"]
-              and not menu["overlapTitle"] and menu["belowTitle"]
-              and menu["swVis"] and menu["idxTxt"] == "지수", str(menu)[:300])
+        check("#5452·#6739·#6744·#8497·#8498 + #3259 메인 좌하단 헤더 — 전략 탭 이름 + '활성 0/n'·'종목 N'·'+ 추가'·▲(접기) · 매도 '활성 0/…'·'종목 N'('몫' 표기 제거)",
+              re.search(r"활성 0/\d+", menu["bTxt"]) is not None and "단타" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 추가" in menu["bTxt"]
+              and "▲" in menu["bTxt"] and "매도 조건" in menu["sTxt"] and re.search(r"활성 0/\d+", menu["sTxt"]) is not None and "종목 " in menu["sTxt"] and "몫" not in menu["sTxt"]
+              and "+ 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
+        check("#3259·#3261 (528 표본) 메인 좌측 전략 카드 1줄 컴팩트 — ⋮⋮ 핸들 + 이름 + ON/OFF 토글만 · 수식·[모의 초안]·'수치 근거 없음·임시값'·조건 박스 미노출 · 상세는 title 툴팁으로만 · 버튼은 평소 숨김",
+              menu["cards"] >= 10 and len(menu["info"]) == menu["cards"]
+              and all(c["drag"] and c["sw"] and c["formulaN"] == 0 for c in menu["info"])
+              and all(c["h"] <= 90 for c in menu["info"])
+              and all(("수식 " in c["title"]) and ("수식 " not in c["txt"]) and ("[모의 초안]" not in c["txt"])
+                      and ("수치 근거 없음" not in c["txt"]) for c in menu["info"])
+              and menu["ctlDisp"] == "none" and (not menu["hasCtlRow"])
+              and menu["swVis"] and menu["idxTxt"] == "지수",
+              str({"n": menu["cards"], "ctlDisp": menu["ctlDisp"], "hasCtlRow": menu["hasCtlRow"], "swVis": menu["swVis"], "idx": menu["idxTxt"],
+                   "bad": [c["sid"] for c in menu["info"] if not (c["drag"] and c["sw"] and c["formulaN"] == 0 and c["h"] <= 90 and "수식 " in c["title"] and "수식 " not in c["txt"] and "[모의 초안]" not in c["txt"] and "수치 근거 없음" not in c["txt"])]})[:320])
         pg.hover('#stratSum .strat-card')
         time.sleep(0.35)
         hov = pg.evaluate("""(() => {
@@ -9098,19 +9108,18 @@ def t_pr30_eztp_preset_menu_ui():
             const cr = c0.getBoundingClientRect(), xr = ctl ? ctl.getBoundingClientRect() : null;
             const tg = c0.querySelector('.sc-en').getBoundingClientRect();
             const tb = c0.querySelector('.sc-top b').getBoundingClientRect();
-            const tot = (a, b) => !!a && !!b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
             return {ctlDisp: ctl ? getComputedStyle(ctl).display : 'none',
                     btns: [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})),
                     cardH: Math.round(cr.height), topH: Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height),
                     inCard: !!xr && xr.left >= cr.left - 1 && xr.right <= cr.right + 1 && xr.top >= cr.top - 1 && xr.bottom <= cr.bottom + 1,
-                    overlapTitle: tot(tb, xr), belowTitle: !!(xr && xr.top >= tb.bottom - 1), titleFull: tb.width >= 60,
+                    leftOfToggle: !!(xr && tg && xr.right <= tg.left + 1), titleFull: tb.width >= 60,
                     ctlW: xr ? Math.round(xr.width) : 0, abs: !!ctl && getComputedStyle(ctl).position === 'absolute'};
         })()""")
-        check("#1710 ② 카드에 마우스를 올려도 2줄 배치 그대로 — 버튼이 absolute 로 제목을 덮지 않고 카드 높이·줄 높이 변화 없음",
-              bool(hov) and hov["ctlDisp"] == "flex" and all(x["vis"] for x in hov["btns"])
+        check("#3259·#3261 카드에 마우스를 올리면 수정·복사·삭제가 토글 왼쪽에 겹쳐 표시(absolute) · 평소 1줄 카드 높이·이름 폭 그대로",
+              bool(hov) and hov["ctlDisp"] in ("flex", "inline-flex") and all(x["vis"] for x in hov["btns"])
               and [x["t"] for x in hov["btns"]] == ["수정", "복사", "삭제"]
-              and hov["inCard"] and (not hov["abs"]) and (not hov["overlapTitle"]) and hov["belowTitle"] and hov["titleFull"]
-              and hov["ctlW"] > 60 and hov["cardH"] == menu["cardH"] and hov["topH"] == menu["topH"] and hov["topH"] <= 46,
+              and hov["inCard"] and hov["abs"] and hov["leftOfToggle"] and hov["titleFull"]
+              and hov["ctlW"] > 60 and hov["cardH"] == menu["cardH"] and hov["topH"] == menu["topH"] and hov["topH"] <= 40,
               str(hov)[:300])
         pg.mouse.move(4, 4); time.sleep(0.25)
         pg.click('#stratSum .strat-sec[data-side-sec="sell"] .st-col'); time.sleep(0.35)
@@ -11198,9 +11207,64 @@ def t_strategy_cleanup_3227_ui():
         exp_labels = [g["label"] for g in g2]
         check("#3233·#3234 그룹 탭 목록 — 새로고침 후에도 저장된 그룹 그대로 유지",
               g_after_reload == exp_labels, str(g_after_reload)[:160])
+        # --- #3259·#3261 (528 표본) 메인 좌측 전략 카드 1줄 컴팩트 회귀 검증
+        pg.evaluate("showPage('main'); stratGroup = 'swing'; try { localStorage.setItem('kisDashStratGroup', 'swing'); } catch(e){}; renderStrategySummary(state);")
+        time.sleep(0.6)
+        if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
+            pg.click("#btnStratMenu"); time.sleep(0.7)
+        pg.evaluate("stratGroup = 'swing'; renderStrategySummary(state);")
+        pg.mouse.move(5, 5)
+        time.sleep(0.5)
+        compact = pg.evaluate("""(() => {
+            const cards = [...document.querySelectorAll('#stratSum .strat-card')];
+            const c = cards[0];
+            const sellSec = document.querySelector('#stratSum .strat-sec[data-side-sec="sell"]');
+            const sellBody = sellSec ? sellSec.querySelector('.strat-sec-body') : null;
+            return {n: cards.length, sid: c ? c.dataset.sid : '',
+                    txt: c ? c.innerText.replace(/\\s+/g, ' ').trim() : '',
+                    title: c ? (c.getAttribute('title') || '') : '',
+                    h: c ? Math.round(c.getBoundingClientRect().height) : 0,
+                    hBad: c ? c.querySelectorAll('.sc-formula, .sf-draft, .sf-draft-note, .sc-ctl-row').length : -1,
+                    visBtns: c ? [...c.querySelectorAll('.sc-ctl button')].filter(x => getComputedStyle(x).display !== 'none' && x.getBoundingClientRect().width > 0).length : -1,
+                    ctlDisp: c ? getComputedStyle(c.querySelector('.sc-ctl')).display : '',
+                    drag: !!(c && c.querySelector('.sc-drag')), sw: !!(c && c.querySelector('.sc-en')),
+                    cardHtmlHasFormula: c ? (c.innerHTML.indexOf('sc-formula') >= 0) : true,
+                    sellTxt: sellBody ? sellBody.innerText.trim() : '',
+                    sellEmptyN: sellSec ? sellSec.querySelectorAll('.strat-empty').length : -1};
+        })()""")
+        check("#3259·#3261 메인 좌측 카드 1줄 컴팩트 — 홍인기(모의 초안) 카드에 ⋮⋮·이름·토글만 · 수식·[모의 초안]·'수치 근거 없음·임시값'·조건 박스·버튼 미노출 · 상세는 title 툴팁으로만",
+              compact["n"] >= 1 and compact["drag"] and compact["sw"]
+              and compact["hBad"] == 0 and compact["visBtns"] == 0 and (not compact["cardHtmlHasFormula"]) and compact["ctlDisp"] == "none"
+              and compact["h"] <= 40
+              and compact["txt"].startswith("⋮⋮ 홍인기")
+              and "수식 " not in compact["txt"] and "[모의 초안]" not in compact["txt"] and "수치 근거 없음" not in compact["txt"]
+              and "[모의 초안]" in compact["title"] and "수치 근거 없음·임시값" in compact["title"]
+              and "수식 A AND B AND C AND D AND E" in compact["title"] and "시가 갭이 0% 초과" in compact["title"],
+              str(compact)[:360])
+        check("#3259 빈 매도 조건 칸 — 점선 안내문구('조건 없음 — … 조건가 … 만드세요') 제거 · 빈 칸에 .strat-empty 없음 · 헤더 '활성 0/0'만",
+              compact["sellEmptyN"] == 0 and compact["sellTxt"] == ""
+              and "조건가" not in compact["sellTxt"] and "만드세요" not in compact["sellTxt"], str(compact)[:240])
+        # 토글·클릭 동작 회귀: 토글 버튼 클릭 → 즉시 ON/OFF 반영 → 원복, 카드 본문 클릭도 토글
+        before_on = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
+        pg.click('#stratSum .strat-card .sc-en')
+        time.sleep(0.35)
+        after_on = pg.evaluate("(() => { const c = document.querySelector('#stratSum .strat-card'); const s = c.querySelector('.sc-en'); return {checked: s.getAttribute('aria-checked'), cls: c.className, txt: s.innerText.trim()}; })()")
+        pg.click('#stratSum .strat-card .sc-en')
+        time.sleep(0.8)
+        restored = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
+        pg.mouse.move(5, 5); time.sleep(0.2)
+        pg.click('#stratSum .strat-card .sc-drag')
+        time.sleep(0.35)
+        body_on = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
+        pg.click('#stratSum .strat-card .sc-drag')
+        time.sleep(0.8)
+        body_restored = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
+        check("#3259·#3261 카드 토글 클릭·카드 클릭 — ON/OFF 즉시 반영(aria-checked · 켜짐/꺼짐 · on/off 클래스) 후 원복 가능",
+              before_on == "false" and after_on["checked"] == "true" and after_on["txt"] == "켜짐"
+              and "on" in after_on["cls"].split() and restored == before_on
+              and body_on == "true" and body_restored == before_on,
+              str({"before": before_on, "after": after_on, "restored": restored, "body": [body_on, body_restored]})[:240])
         # [수정] 클릭 → 전략편집(ez) 화면
-        pg.evaluate("showPage('main')")
-        time.sleep(1.0)
         clicked = pg.evaluate("""(() => {
             stratGroup = 'swing'; try { localStorage.setItem('kisDashStratGroup', 'swing'); } catch(e){}
             renderStrategySummary(state);
