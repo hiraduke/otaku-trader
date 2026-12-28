@@ -5294,7 +5294,7 @@ class Bot:
         #   모의·실전(NXT 프리마켓 08:00~ · 애프터마켓 ~20:00)에는 이 가드를 적용하지 않는다.
         if (self.mode == "DRY" and not (args.force or args.once or args.now or args.scan_only)
                 and not (dtime(8, 0) <= now.time() <= parse_hhmm(sess["close"]))):
-            self.log(f"장외 시간({now:%H:%M}) 기동 — 가상 연습은 정규장(08:00~{sess['close']}) 밖에서 "
+            self.log(f"장외 — 실행 안 함 · 장외 시간({now:%H:%M}) 기동 — 가상 연습은 정규장(08:00~{sess['close']}) 밖에서 "
                      "감시를 시작하지 않고 정상 종료합니다")
             return 0
 

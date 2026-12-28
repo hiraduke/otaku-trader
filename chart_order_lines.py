@@ -902,7 +902,8 @@ const ChartOrderLines = (function(){
        서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    toast(instantOrderToast(m, side, nm, qty, price));
+    /* #3828: 가상 연습은 서버 응답 message(VWAP·잔량·거절 사유)를 우선 토스트 — 주문가 사전 토스트 생략 */
+    if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));
     doSubmit(payload, nm, false, d.id);
   }
   async function doSubmit(payload, nm, keepLine, draftId){
@@ -911,7 +912,11 @@ const ChartOrderLines = (function(){
       const pm = String((payload && payload.mode) || curModeName()).toLowerCase();
       const pmNorm = (pm === "real") ? "real" : (pm === "live" ? "live" : "dry");
       const odno = (r && r.order && r.order.odno) || "";
-      if (typeof toastOrderResult === "function"){
+      /* #3828: 가상 연습 성공 토스트 — 주문가 문구 대신 서버 응답 message(VWAP·잔량 취소)를 우선 표시 */
+      if (pm === "dry" && r && r.fill && r.message){
+        toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
+          onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+      } else if (typeof toastOrderResult === "function"){
         /* #3537: 주문 성공 토스트 — 방향·수량·가격 + [취소] 버튼(미체결이면 /api/order_cancel, 즉시 체결이면 안내) */
         toastOrderResult(pmNorm, (payload && payload.side) || "buy", nm, (payload && payload.qty) || 0,
                          "limit", (payload && payload.price) || 0, (payload && payload.code) || chCode(), odno, true);
@@ -1016,7 +1021,7 @@ const ChartOrderLines = (function(){
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (호가 가격 원클릭)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    toast(instantOrderToast(m, side, nm, qty, price));
+    if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));
     doSubmit(payload, nm, m === "dry", d.id);  // 가상 연습은 클릭한 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
   }
 
@@ -1166,7 +1171,7 @@ const ChartOrderLines = (function(){
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     d.needOrder = false;                          // 중복 전송 방지
-    toast(instantOrderToast(m, side, nm, qty, price));
+    if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));
     doSubmit(payload, nm, m === "dry", d.id).then(ok => {
       if (ok === false){ const df = draftById(d.id); if (df) df.needOrder = true; }   // 실패 시 다시 끌어 놓아 재시도
     });

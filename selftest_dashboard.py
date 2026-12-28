@@ -3721,6 +3721,129 @@ def t26_post_origin_3370():
           "")
 
 
+# ---------------------------------------------------------------- #3828 PR #108 후속 (평가가 폴백 배지·장외 상태줄·차트 토스트)
+def t_pr108_followup_3828(run_dir):
+    print("\n[27] #3828 PR #108 후속 — 평가가 폴백 배지 · 장외 '장외 — 실행 안 함' 상태줄 · 차트 주문선 서버 토스트")
+    req = urllib.request.Request(BASE + "/")
+    html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "replace")
+    check("#3828 평가가 폴백 배지 — CSS·JS 헬퍼(종가/호가/캐시/평단 기준) · 보유종목·계좌 카드에 표시 연결",
+          ".eval-src{" in html and "function evalBasis(p){" in html and "function evalBasisBadge(p){" in html
+          and '"최근 일봉 종가": "종가 기준"' in html and '"실시간 호가": "호가 기준"' in html
+          and '"실시간 현재가": "캐시 기준", "최근 현재가": "캐시 기준"' in html and '"평단 기준"' in html
+          and "evalBasisBadge(p)" in html and "${evalNote}" in html,
+          "")
+    st, s, _ = get("/api/state?mode=dry")
+    pos = (s.get("positions") or [{}])[0]
+    check("#3828 평가가 폴백 — 정상 현재가 보유는 current_source='자동매매 마지막 확인가'로 내려와 화면에 배지 없음",
+          st == 200 and pos.get("current") == 11250 and pos.get("current_source") == "자동매매 마지막 확인가",
+          str(pos.get("current_source")))
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import datetime as _dt
+    ftmp = os.path.join(WORK, "_followup_3828_eval")
+    shutil.rmtree(ftmp, ignore_errors=True)
+    os.makedirs(os.path.join(ftmp, "_dashboard"), exist_ok=True)
+    json.dump({"bars": [{"d": "20261229", "c": 51900}]},
+              open(os.path.join(ftmp, "_dashboard", "chart_005930.json"), "w", encoding="utf-8"))
+
+    class _Mkt:
+        def __init__(self, q=None):
+            self.q = q
+
+        def cached_quote(self, code, max_age=600.0):
+            return self.q
+
+    e1 = wd._eval_current_price("005930", ftmp, {"market": _Mkt(None), "_obs": {}})
+    e2 = wd._eval_current_price("005930", ftmp, {"market": _Mkt({"price": 52100, "ws": True}), "_obs": {}})
+    e3 = wd._eval_current_price("005930", ftmp, {"market": _Mkt({"price": 52200}), "_obs": {}})
+    _ob = {"ts": time.time(), "bids": [{"price": 51800, "qty": 1}], "asks": [{"price": 52000, "qty": 1}]}
+    e4 = wd._eval_current_price("005930", ftmp, {"market": _Mkt(None), "_obs": {"005930": _ob}})
+    e5 = wd._eval_current_price("000660", ftmp, {"market": _Mkt(None), "_obs": {}})
+    check("#3828 평가가 폴백 소스 — 호가 중간값 '실시간 호가' · 캐시 현재가 '실시간/최근 현재가' · 일봉 종가 '최근 일봉 종가' · 없으면 (None,'') → 화면이 호가/캐시/종가/평단 기준으로 매핑",
+          e1 == (51900, "최근 일봉 종가") and e2 == (52100, "실시간 현재가")
+          and e3 == (52200, "최근 현재가") and e4 == (51900, "실시간 호가")
+          and e5 == (None, ""), str([e1, e2, e3, e4, e5])[:220])
+
+    import kis_bot as kb
+    gtmp = os.path.join(WORK, "_followup_3828_guard")
+    shutil.rmtree(gtmp, ignore_errors=True)
+    os.makedirs(gtmp, exist_ok=True)
+    gwl = os.path.join(gtmp, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI"}], "settings": {}},
+              open(gwl, "w", encoding="utf-8"), ensure_ascii=False)
+    gargs = kb.parse_args(["--dry-run", "--watchlist", gwl, "--data-dir", gtmp, "--quiet", "--no-ws"])
+    gbot = kb.Bot(gargs)
+    gbot.now_fn = lambda: _dt.datetime(2026, 12, 29, 0, 2, 7)
+    rc = gbot.run()
+    glog = open(gbot.log_path, encoding="utf-8").read()
+    check("#3828 00:02 장외 가드 — 로그에 '장외 — 실행 안 함' 포함(기존 안내 문구 유지) · 정상 종료(0)",
+          rc == 0 and "장외 — 실행 안 함" in glog and "장외 시간(00:02) 기동" in glog
+          and "감시를 시작하지 않고 정상 종료" in glog, glog[-160:])
+
+    rtmp = os.path.join(WORK, "_followup_3828_runner")
+    shutil.rmtree(rtmp, ignore_errors=True)
+    os.makedirs(rtmp, exist_ok=True)
+    runner = wd.BotRunner(rtmp)
+    w = runner.workers["dry"]
+    os.makedirs(runner.dir, exist_ok=True)
+
+    class _FakeProc:
+        pid = 987654
+
+        def wait(self):
+            return 0
+
+        def poll(self):
+            return 0
+
+    with open(w.console, "w", encoding="utf-8") as f:
+        f.write("[2026-12-29 00:02:07] [가상] 장외 — 실행 안 함 · 장외 시간(00:02) 기동 — 가상 연습은 "
+                "정규장(08:00~15:30) 밖에서 감시를 시작하지 않고 정상 종료합니다\n")
+    runner._watch(w, _FakeProc(), "dry", False)
+    rt = json.load(open(w.runtime, encoding="utf-8"))
+    stx = runner.status("dry")
+    check("#3828 _watch — 장외 가드 정상 종료(0)면 last_result·exit_reason '장외 — 실행 안 함' · 상태 응답에 반영",
+          rt.get("last_exit_code") == 0 and rt.get("last_result") == "장외 — 실행 안 함"
+          and rt.get("exit_reason") == "장외 — 실행 안 함"
+          and stx.get("last_result") == "장외 — 실행 안 함" and stx.get("exit_reason") == "장외 — 실행 안 함",
+          str(rt)[:200])
+    with open(w.console, "w", encoding="utf-8") as f:
+        f.write("[2026-12-29 10:00:00] [가상] 오늘 장 마감 — 종료\n")
+    runner._watch(w, _FakeProc(), "dry", False)
+    rt2 = json.load(open(w.runtime, encoding="utf-8"))
+    check("#3828 _watch — 일반 정상 종료는 기존 그대로 '정상 종료'(장외 문구로 덮어쓰지 않음)",
+          rt2.get("last_result") == "정상 종료" and "장외 — 실행 안 함" not in str(rt2.get("exit_reason") or ""),
+          str(rt2)[:160])
+
+    rp = os.path.join(run_dir, "_dashboard", "runtime_dry.json")
+    os.makedirs(os.path.dirname(rp), exist_ok=True)
+    orig = open(rp, encoding="utf-8").read() if os.path.exists(rp) else None
+    try:
+        cur = json.loads(orig) if orig else {}
+        cur.update({"pid": None, "last_exit_code": 0, "last_result": "장외 — 실행 안 함",
+                    "exit_reason": "장외 — 실행 안 함", "last_stopped_ts": time.time(),
+                    "last_stopped_at": "2026-12-29 00:02:07"})
+        json.dump(cur, open(rp, "w", encoding="utf-8"), ensure_ascii=False)
+        stn, sn, _ = get("/api/state?mode=dry")
+        notes = sn.get("notices") or []
+        wdry = ((sn.get("bot") or {}).get("workers") or {}).get("dry") or {}
+        check("#3828 상태바 notices — 장외 가드 종료 이유 '장외 — 실행 안 함' 표시",
+              stn == 200 and any("가상 연습 자동매매가 종료되었습니다" in x and "장외 — 실행 안 함" in x for x in notes)
+              and wdry.get("exit_reason") == "장외 — 실행 안 함",
+              str([x for x in notes if "종료" in x])[:200])
+    finally:
+        if orig is not None:
+            open(rp, "w", encoding="utf-8").write(orig)
+        elif os.path.exists(rp):
+            os.remove(rp)
+
+    check("#3828 차트 주문선 토스트 — 가상 사전 주문가 토스트 생략(3곳) · 성공 시 서버 message(VWAP·잔량) 우선 토스트",
+          html.count('if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));') == 3
+          and 'if (pm === "dry" && r && r.fill && r.message){' in html
+          and 'toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",' in html,
+          "")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -3778,6 +3901,7 @@ def main():
         t23_live_minute_bar_2958()
         t25_strategy_ui_cleanup_3227()
         t26_post_origin_3370()
+        t_pr108_followup_3828(run)
     finally:
         dash.terminate()
         mock.terminate()

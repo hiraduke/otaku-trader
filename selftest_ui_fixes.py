@@ -1681,17 +1681,22 @@ def t5_chart_order_lines():
             return {px: r.dataset.px, x: bb.x + bb.width / 2, y: bb.y + bb.height / 2};
         })()""")
         pg.mouse.click(row["x"], row["y"])
-        time.sleep(0.5)
+        try:
+            pg.wait_for_function("$('toast').innerText.includes('가상 연습') && $('toast').innerText.includes('평균')", timeout=4000)
+        except Exception:
+            pass
+        time.sleep(0.3)
         one = pg.evaluate("""(() => ({modal: $('mask').classList.contains('on'), title: ($('mTitle')||{}).textContent || '',
             toast: $('toast').innerText, cls: $('toast').className,
             items: document.querySelectorAll('#chartOrderLines .col-item').length}))()""")
         st1c, st1t = _req(base, "/api/state?mode=dry")
         st1j = json.loads(st1t) if st1c == 200 else {}
         f1 = (st1j.get("fills") or [])[-1] if (st1j.get("fills") or []) else {}
-        check("#3517·#3525 호가창 매도1호가 25,650 클릭(호가 순회 #3800) → 확인창 0회 · 즉시 가상 연습 매수 10주 · 지정가 25,650원 전송 · 매도1호가 25,650 체결 · 짧은 토스트",
+        check("#3517·#3525·#3828 호가창 매도1호가 25,650 클릭(호가 순회 #3800) → 확인창 0회 · 즉시 가상 연습 매수 10주 · 매도1호가 25,650 체결 · 서버 응답 토스트(VWAP·호가 근거, 주문가 문구 아님)",
               not one["modal"] and one["title"] != "가상 연습 주문" and one["items"] >= 1
               and "가상 연습 매수" in one["toast"] and "10주" in one["toast"]
-              and "지정가 25,650원" in one["toast"] and "기록했습니다" in one["toast"]
+              and "평균 25,650원" in one["toast"] and "호가 " in one["toast"]
+              and "지정가 25,650원" not in one["toast"] and "기록했습니다" not in one["toast"]
               and "bad" not in (one["cls"] or "")
               and st1c == 200 and f1.get("side") == "buy" and int(f1.get("qty") or 0) == 10
               and int(round(float(f1.get("price") or 0))) == 25650,
@@ -1811,19 +1816,23 @@ def t5_chart_order_lines():
         pg.mouse.move(tg2["x"], tg2["y"])
         time.sleep(0.4)
         pg.click('#chartOrderLines [data-act="submit"]')
-        time.sleep(0.12)
+        try:
+            pg.wait_for_function("$('toast').innerText.includes('7주') && $('toast').innerText.includes('평균')", timeout=4000)
+        except Exception:
+            pass
         imm = pg.evaluate("""(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, toast: $('toast').innerText}))()""")
-        check("#3517 가상 연습 [주문] → 확인 모달('가상 연습 주문')이 뜨지 않고 클릭 즉시 전송 · 토스트에 가상 연습·구분·수량·가격",
-              not imm["on"] and imm["title"] != "가상 연습 주문" and "가상 연습" in imm["toast"]
-              and "7주" in imm["toast"] and f"{drag_price:,}원" in imm["toast"], str(imm)[:200])
+        check("#3517·#3828 가상 연습 [주문] → 확인 모달('가상 연습 주문') 없이 즉시 전송 · 서버 응답 토스트(가상 연습·수량·평균가·호가 근거)",
+              not imm["on"] and imm["title"] != "가상 연습 주문" and "가상 연습 매수" in imm["toast"]
+              and "7주" in imm["toast"] and "평균 25,650원" in imm["toast"] and "호가 " in imm["toast"]
+              and "지정가 " not in imm["toast"], str(imm)[:200])
         time.sleep(0.9)
         sub = pg.evaluate("""(() => ({draft: ChartOrderLines.draft(), items: document.querySelectorAll('#chartOrderLines .col-item').length,
             toast: $('toast').innerText, cls: $('toast').className, maskOn: $('mask').classList.contains('on'),
             nm: (CH.data && CH.data.code==='005930' && CH.data.name) || '005930'}))()""")
-        check("#3517 가상 연습 [주문] 완료 — 확인 모달 없음 · 토스트 '가상 연습 매수 · {종목} 7주 · 지정가 {가격}원 — 기록했습니다' · 초안선 제거",
+        check("#3517·#3828 가상 연습 [주문] 완료 — 확인 모달 없음 · 서버 응답 토스트 '가상 연습 매수 · {종목} 7주 · 평균 25,650원 (1호가 25,650×7)' · 초안선 제거",
               sub["draft"] is None and sub["items"] == 0 and not sub["maskOn"]
               and "가상 연습 매수" in sub["toast"] and f"{sub['nm']} 7주" in sub["toast"]
-              and f"지정가 {drag_price:,}원" in sub["toast"] and "기록했습니다" in sub["toast"]
+              and "평균 25,650원" in sub["toast"] and "1호가 25,650×7" in sub["toast"]
               and "bad" not in (sub["cls"] or ""), str(sub)[:260])
         st_code, st_txt = _req(base, "/api/state?mode=dry")
         st_json = json.loads(st_txt) if st_code == 200 else {}

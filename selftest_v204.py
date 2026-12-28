@@ -11910,6 +11910,83 @@ def t_dry_orderbook_vwap_3800():
         check("#3800 화면 토스트 분기 HTML 확인", False, str(e)[:120])
 
 
+# ---------------------------------------------------------------- #3828 PR #108 후속 화면 (평가가 폴백 배지·장외 상태줄)
+def t_pr108_followup_3828_ui():
+    print("\n[15-c] #3828 평가가 폴백 배지 · 장외 '장외 — 실행 안 함' 상태줄 (Playwright UI)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    pg = b.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+    try:
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.settings && typeof renderPositions === 'function'", timeout=15000)
+        time.sleep(0.8)
+        r = pg.evaluate("""(() => {
+            const oState = state, oF = TBLF.mode, oA = ACCTM;
+            const mk = (code, name, src, cur) => ({code: code, name: name, qty: 10, avg_price: 10000, opened_date: '20261229',
+                strategy: 'swing', mode: 'dry', stop_px: 9600, ladder_labels: ['+7%','+12%','+18%','+25%'],
+                ladder_flags: [false,false,false,false], current: cur, current_source: src});
+            TBLF.mode = 'all';
+            renderPositions({mode: 'dry', settings: {ladder: [[7,1],[12,2],[18,3],[25,4]]}, positions: [
+                mk('000001', '정상현재가', '자동매매 마지막 확인가', 10500),
+                mk('000002', '일봉종가', '최근 일봉 종가', 10500),
+                mk('000003', '호가중간', '실시간 호가', 10500),
+                mk('000004', '캐시시세', '최근 현재가', 10500),
+                mk('000005', '평단폴백', '', null),
+                {code: '000006', name: '배지없음', qty: 5, avg_price: 10000, opened_date: '20261229', strategy: 'swing', mode: 'dry'}
+            ]});
+            const rows = [...document.querySelectorAll('#posTable tbody tr.pos-tr')].map(tr => ({
+                name: tr.querySelector('.pos-name b').textContent,
+                badge: (tr.querySelector('.pos-name .eval-src') || {}).textContent || ''
+            }));
+            ACCTM = 'dry';
+            renderAcctPanel({mode: 'dry', settings: {},
+                accounts_by_mode: {dry: {cash: 1000, stock_value: 5000, total: 6000, unrealized: 100, realized_today: 0, realized_total: 0, holdings: 2}},
+                tables_by_mode: {dry: {positions: [mk('000002', '일봉종가', '최근 일봉 종가', 10500), mk('000005', '평단폴백', '', null)], fills: [], realized_by_symbol: []}}});
+            const acctFb = [...document.querySelectorAll('#acct2 .eval-src')].map(x => x.textContent);
+            renderAcctPanel({mode: 'dry', settings: {},
+                accounts_by_mode: {dry: {cash: 1000, stock_value: 5000, total: 6000, unrealized: 0, realized_today: 0, realized_total: 0, holdings: 1}},
+                tables_by_mode: {dry: {positions: [mk('000001', '정상현재가', '자동매매 마지막 확인가', 10500)], fills: [], realized_by_symbol: []}}});
+            const acctNormal = document.querySelectorAll('#acct2 .eval-src').length;
+            const s = JSON.parse(JSON.stringify(oState || {}));
+            s.bot = Object.assign({}, s.bot || {}, {running: false, running_modes: [], last_result: '장외 — 실행 안 함', last_exit_code: 0,
+                workers: {dry: {running: false, label: '가상 연습', last_result: '장외 — 실행 안 함', exit_reason: '장외 — 실행 안 함', last_exit_code: 0, last_stopped_ts: Date.now() / 1000}}});
+            const oHint = (document.getElementById('ctrlHint') || {}).textContent || '';
+            renderBot(s);
+            const hint = (document.getElementById('ctrlHint') || {}).textContent || '';
+            renderBot(oState || {});
+            if (document.getElementById('ctrlHint')) document.getElementById('ctrlHint').textContent = oHint;
+            ACCTM = oA; TBLF.mode = oF; renderPositions(oState || {positions: []}); renderAcctPanel(oState || {});
+            return {rows: rows, acctFb: acctFb, acctNormal: acctNormal, hint: hint};
+        })()""")
+        by = {x["name"]: x["badge"] for x in r["rows"]}
+        check("#3828 평가가 폴백 배지 — 보유종목 행: 종가 기준·호가 기준·캐시 기준·평단 기준 표시 · 정상 현재가·배지 필드 없음은 배지 없음(깔끔 유지)",
+              by.get("정상현재가") == "" and by.get("일봉종가") == "종가 기준" and by.get("호가중간") == "호가 기준"
+              and by.get("캐시시세") == "캐시 기준" and by.get("평단폴백") == "평단 기준" and by.get("배지없음") == "",
+              str(by))
+        check("#3828 평가가 폴백 배지 — 계좌 잔고 카드: 가상 주식평가에만 폴백 기준 배지(종가 기준 · 평단 기준) · 정상 현재가만 있으면 배지 없음",
+              r["acctFb"] == ["종가 기준 · 평단 기준"] and r["acctNormal"] == 0, str(r["acctFb"])[:120])
+        check("#3828 장외 가드 상태줄 — 하단 상태줄에 '장외 — 실행 안 함' 표시(가상 연습 자동매매 종료 — 장외 — 실행 안 함)",
+              "장외 — 실행 안 함" in (r["hint"] or "") and "가상 연습" in (r["hint"] or ""), str(r["hint"])[:120])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#3828 후속 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try: b.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -11933,6 +12010,7 @@ def main():
         t_chart_tf()
         t_perf_compare()
         t_dry_orderbook_vwap_3800()
+        t_pr108_followup_3828_ui()
         t_accounts_token(run_dir)
         t_multiworker(run_dir)
         t_worker_notice(run_dir)
