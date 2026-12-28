@@ -1433,8 +1433,18 @@ def t5_chart_order_lines():
               and "if (blockSlOrder(d)) return;" in js and js.count("if (blockSlOrder(d)) return;") == 2
               and "toast(SL_GUARD_MSG, true);" in js
               and "계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)" in js
-              and "손절은 계획선 표시만 — 조건 감시 준비 중이라 주문을 보내지 않습니다" in js
+              and "조건 감시 준비 중 — 즉시 매도되지 않습니다" in js
               and '(qk === "sl" ? " (계획)" : "")' in js,
+              "")
+        check("#3787 부이 3건 폴리싱 정적 — 드래그·입력·현재가 갱신 시 라벨 % 재계산(pctFromRef·recalcDraftPct·recalcAllPcts) · 손절 [주문] 회색 비활성 스타일(col-sl-disabled·aria-disabled=true) + 클릭 토스트 유지(disabled 속성 없음) · 툴바 안내문 '손 떼면 주문 · 손절은 계획선'",
+              "function liveRefPrice(){" in js and "function pctFromRef(price, ref){" in js
+              and "function recalcDraftPct(d){" in js and "function recalcAllPcts(){" in js
+              and "recalcDraftPct(df);" in js and "recalcDraftPct(d);" in js
+              and "if (!force && S.drafts.length && recalcAllPcts()) paint();" in js
+              and ".col-go.col-sl-disabled" in css and "col-sl-disabled" in js
+              and 'aria-disabled="true"' in js and "<button disabled" not in js
+              and "손 떼면 주문 · 손절은 계획선" in js
+              and "현재가 기준 · 손을 떼면 주문 · 손절은 계획선" not in js,
               "")
         check("#2598 평소 상태 CSS — 1px 얇은 점선 가격선(매수 로즈/매도 블루) + 작은 라벨 태그 · 호버/열림 때만 컨트롤 바 표시",
               ".col-line{" in css and "border-top:1px dashed rgba(212,144,156,.88)" in css
@@ -2414,6 +2424,8 @@ def t5_chart_order_lines():
                     segs: segs, val: inp ? inp.value : '', nSel: sels.length, sels: sels,
                     afterInput: !!(inp && firstSelect && inp.getBoundingClientRect().right <= firstSelect.left + 1),
                     hint: (document.getElementById('chartQuickHint') || {}).innerText || '', fs: fs,
+                    hintSw: (document.getElementById('chartQuickHint') || {}).scrollWidth || 0,
+                    hintCw: (document.getElementById('chartQuickHint') || {}).clientWidth || 0,
                     curPrice: ChartOrderLines._curPrice(), modal: $('mask').classList.contains('on')};
         })()""")
         check("#3747·#3745 차트 바로 위 1줄 툴바 렌더 — 앞쪽 수량(주)/비율(%) 토글 + 숫자 입력(10) + 그 오른쪽에 매수·매도·익절·손절 4개 드롭다운 · chartBox 바로 앞 · 높이 1줄(≤34px) · 글자 12px 이상",
@@ -2422,8 +2434,21 @@ def t5_chart_order_lines():
               and [s["kind"] for s in tb["sels"]] == ["buy", "sell", "tp", "sl"]
               and [s["ph"] for s in tb["sels"]] == ["매수 ▾", "매도 ▾", "익절 ▾", "손절 ▾"]
               and [x["t"] for x in tb["segs"]] == ["수량(주)", "비율(%)"] and tb["segs"][0]["on"] and not tb["segs"][1]["on"]
-              and tb["fs"] >= 12 and "현재가 기준" in tb["hint"] and tb["curPrice"] == 25600,
+              and tb["fs"] >= 12 and "손 떼면 주문" in tb["hint"] and "손절은 계획선" in tb["hint"]
+              and tb["curPrice"] == 25600,
               str(tb)[:420])
+        check("#3787 도구줄 안내문 1440px 말줄임 없음 — '손 떼면 주문 · 손절은 계획선' 전체 표시(scrollWidth <= clientWidth · '…' 없음) · 상세 설명은 title 유지",
+              tb["hint"].strip() == "손 떼면 주문 · 손절은 계획선"
+              and tb["hintCw"] > 0 and tb["hintSw"] <= tb["hintCw"] + 1,
+              str({k: tb.get(k) for k in ("hint", "hintSw", "hintCw")})[:240])
+        hindt = pg.evaluate("""(() => { const h = document.getElementById('chartQuickHint');
+            return {title: h.title, txt: h.innerText.trim(), sw: h.scrollWidth, cw: h.clientWidth,
+                    vw: window.innerWidth}; })()""")
+        check("#3787 안내문 상세 설명 title 유지 — 최초 안내문(ensureQuickBar)도 '손 떼면 주문 · 손절은 계획선' · '…' 없음 · title 에 현재가·손절 계획선 차단 설명",
+              hindt["vw"] == 1440 and hindt["txt"] == "손 떼면 주문 · 손절은 계획선" and "…" not in hindt["txt"]
+              and "선을 왼쪽 버튼으로" in hindt["title"] and "손절은 계획선 표시" in hindt["title"]
+              and hindt["sw"] <= hindt["cw"] + 1,
+              str(hindt)[:240])
         qtitles = pg.evaluate("""(() => ({sl: document.getElementById('chartQuickSel_sl').title,
             tp: document.getElementById('chartQuickSel_tp').title,
             hint: document.getElementById('chartQuickHint').title}))()""")
@@ -2665,10 +2690,11 @@ def t5_chart_order_lines():
             if (!d) return {none: true};
             const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
             const r = it.querySelector('.col-tag').getBoundingClientRect();
+            const gb = it.querySelector('[data-act="submit"]') || {};
             return {id: d.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: d.price, qty: d.qty,
                     n: ChartOrderLines.drafts().length, calls: window.__qCalls.length,
                     tag: it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim(),
-                    goTitle: (it.querySelector('[data-act="submit"]') || {}).title || ''};
+                    goTitle: gb.title || '', goCls: gb.className || '', goAria: gb.getAttribute('aria-disabled') || ''};
         })()""")
         if sl0.get("none"):
             check("#3782 손절(sl) 라인 준비", False, "sl draft 없음")
@@ -2683,8 +2709,18 @@ def t5_chart_order_lines():
             time.sleep(0.45)
             sl_up = pg.evaluate(r"""(id) => {
                 const d = ChartOrderLines.drafts().find(x => x.id === id);
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const rf = (typeof orderRef === 'function') ? orderRef() : null;
+                const ref = (rf && Number(rf.price) > 0) ? Number(rf.price) : 0;
+                const expPct = (d && ref > 0) ? ((d.price - ref) / ref) * 100 : null;
+                let expTxt = '';
+                if (expPct != null){ let v = Math.abs(expPct) < 0.05 ? 0 : expPct;
+                    expTxt = (v > 0 ? '+' : '') + v.toFixed(1) + '%'; }
                 return {calls: window.__qCalls.length, n: ChartOrderLines.drafts().length,
-                        exists: !!d, price: d ? d.price : null, needOrder: d ? d.needOrder : null,
+                        exists: !!d, price: d ? d.price : null, pct: d ? d.pct : null, needOrder: d ? d.needOrder : null,
+                        ref: ref, expPct: expPct, expTxt: expTxt,
+                        tagTxt: it ? it.querySelector('.col-tag-txt').innerText.trim() : '',
+                        tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
                         modal: $('mask').classList.contains('on'), toasts: window.__qToasts.slice(-4)};
             }""", sl0["id"])
             check("#3782 손절(sl) 라인 드래그 해제(pointerup) — /api/manual_order 요청 0건 · '손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다' 토스트 · 라인은 계획선으로 유지(가격만 이동 · 라벨 (계획) · [주문] title 안내)",
@@ -2692,8 +2728,42 @@ def t5_chart_order_lines():
                   and sl_up["exists"] and sl_up["n"] == sl0["n"] and sl_up["needOrder"] is True
                   and sl_up["price"] != sl0["price"]
                   and any("손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in t for t in sl_up["toasts"])
-                  and not sl_up["modal"] and "(계획)" in sl0["tag"] and "보내지 않습니다" in sl0["goTitle"],
+                  and not sl_up["modal"] and "(계획)" in sl0["tag"]
+                  and sl0["goTitle"] == "조건 감시 준비 중 — 즉시 매도되지 않습니다"
+                  and "col-sl-disabled" in sl0["goCls"] and sl0["goAria"] == "true",
                   str(sl_up) + " start=" + str(sl0)[:220])
+            check("#3787 드래그 후 라벨 % 재계산 — 손절 라인을 다른 가격으로 옮기면 현재가(orderRef) 대비 ((d.price-ref)/ref)*100 으로 d.pct·라벨 %가 실시간 갱신(초기 % 잔존 0)",
+                  sl_up["ref"] > 0 and sl_up["expPct"] is not None
+                  and sl_up["pct"] is not None and abs(sl_up["pct"] - sl_up["expPct"]) < 0.01
+                  and ("(" + sl_up["expTxt"] + ")") in sl_up["tagTxt"]
+                  and sl_up["price"] != sl0["price"],
+                  str({k: sl_up.get(k) for k in ("price", "pct", "ref", "expPct", "expTxt", "tagTxt")})[:300])
+            ref_chg = pg.evaluate(r"""(id) => {
+                const old = OB.data.price;
+                OB.data.price = 26000;
+                try { ChartOrderLines.sync(); } catch(e){}
+                const d1 = ChartOrderLines.drafts().find(x => x.id === id);
+                const it1 = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const exp1 = (d1 && d1.price) ? ((d1.price - 26000) / 26000) * 100 : null;
+                let txt1 = '';
+                if (exp1 != null){ let v = Math.abs(exp1) < 0.05 ? 0 : exp1;
+                    txt1 = (v > 0 ? '+' : '') + v.toFixed(1) + '%'; }
+                const r1 = {pct: d1 ? d1.pct : null, exp: exp1, txt: txt1,
+                           tagTxt: it1 ? it1.querySelector('.col-tag-txt').innerText.trim() : ''};
+                OB.data.price = old;
+                try { ChartOrderLines.sync(); } catch(e){}
+                const d2 = ChartOrderLines.drafts().find(x => x.id === id);
+                const oldRef = (orderRef() && Number(orderRef().price)) || 0;
+                const expBack = (d2 && oldRef > 0) ? ((d2.price - oldRef) / oldRef) * 100 : null;
+                return {r1: r1, backPct: d2 ? d2.pct : null, expBack: expBack};
+            }""", sl0["id"])
+            check("#3787 현재가 갱신 시 라벨 % 재렌더 — 호가 현재가가 26,000원으로 바뀌면 d.pct·라벨이 새 현재가 기준으로 재계산되고, 원래 현재가로 돌아오면 원복",
+                  ref_chg["r1"]["exp"] is not None and ref_chg["r1"]["pct"] is not None
+                  and abs(ref_chg["r1"]["pct"] - ref_chg["r1"]["exp"]) < 0.01
+                  and ("(" + ref_chg["r1"]["txt"] + ")") in ref_chg["r1"]["tagTxt"]
+                  and ref_chg["expBack"] is not None and ref_chg["backPct"] is not None
+                  and abs(ref_chg["backPct"] - ref_chg["expBack"]) < 0.01,
+                  str(ref_chg)[:300])
             # 호버 컨트롤 바 [주문] 버튼 클릭 → 여전히 0건 + 동일 차단 토스트
             pg.evaluate("window.__qToasts.length = 0")
             sl1 = pg.evaluate("""(id) => {
@@ -2707,8 +2777,12 @@ def t5_chart_order_lines():
                 const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
                 const b = it.querySelector('[data-act="submit"]');
                 const r = b ? b.getBoundingClientRect() : null;
+                const cs = b ? getComputedStyle(b) : null;
                 return {open: it.classList.contains('open'), txt: b ? b.innerText.trim() : '',
                         title: b ? b.title : '', disp: b ? getComputedStyle(b).display : '',
+                        cls: b ? b.className : '', aria: b ? b.getAttribute('aria-disabled') : '',
+                        disabled: b ? b.disabled : null,
+                        bg: cs ? cs.backgroundColor : '', color: cs ? cs.color : '', cursor: cs ? cs.cursor : '',
                         x: r ? r.x + r.width / 2 : null, y: r ? r.y + r.height / 2 : null};
             }""", sl0["id"])
             if sl_btn["x"] is not None:
@@ -2720,12 +2794,19 @@ def t5_chart_order_lines():
                         modal: $('mask').classList.contains('on'), toasts: window.__qToasts.slice(-4)};
             }""", sl0["id"])
             check("#3782 손절 라인 호버 컨트롤 바 [주문] 버튼 클릭 — /api/manual_order 요청 0건 · 동일 차단 토스트 · 라인 유지(계획선)",
-                  sl_btn["open"] and sl_btn["txt"] == "주문" and "계획선" in sl_btn["title"]
-                  and "보내지 않습니다" in sl_btn["title"]
+                  sl_btn["open"] and sl_btn["txt"] == "주문"
+                  and sl_btn["title"] == "조건 감시 준비 중 — 즉시 매도되지 않습니다"
                   and sl_click["calls"] == sl0["calls"] and sl_click["exists"] and sl_click["n"] == sl0["n"]
                   and any("손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in t for t in sl_click["toasts"])
                   and not sl_click["modal"],
                   str({"btn": sl_btn, "after": sl_click})[:400])
+            check("#3787 손절 호버 [주문] 비활성 회색 스타일 — col-sl-disabled · aria-disabled=true · 활성 매도 파랑(rgb(63, 119, 184)) 아님 · disabled 속성 없이 클릭 가능(안내 토스트 유지)",
+                  "col-sl-disabled" in (sl_btn.get("cls") or "")
+                  and sl_btn.get("aria") == "true" and sl_btn.get("disabled") is False
+                  and sl_btn.get("bg") == "rgb(43, 52, 64)" and sl_btn.get("bg") != "rgb(63, 119, 184)"
+                  and sl_btn.get("color") == "rgb(105, 116, 127)"
+                  and "not-allowed" in (sl_btn.get("cursor") or ""),
+                  str({k: sl_btn.get(k) for k in ("cls", "aria", "disabled", "bg", "color", "cursor", "title")})[:300])
             # [×] 버튼 클릭 → 기존대로 계획선 삭제 + 주문 0건
             pg.mouse.move(sl1["x"], sl1["y"])
             time.sleep(0.35)
