@@ -1660,8 +1660,8 @@ def t_ui():
               top["modeBtns"] == ["all", "dry", "live", "real"] and top["cmpBtn"]
               and not top["pgTabs"] and top["pgVis"] in ("absent", "none") and not top["inHeader"],
               str(top["modeBtns"]) + " | " + str(top["pgTabs"]) + " | " + str(top["pgVis"]))
-        check("왼쪽 세로 레일 복구 — [메인][매수전략 · 매도전략][설정] + 하단 [버전 정보][다시 켜기][끄기](#4056·#4072·#3223) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
-              top["railVis"] == "flex" and top["railBtns"] == ["메인", "매수전략 · 매도전략", "설정", "버전 정보", "다시 켜기", "끄기"]
+        check("왼쪽 세로 레일 복구 — [메인][매수/매도][설정] + 하단 [버전 정보][다시 켜기][끄기](#4056·#4072·#3487) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
+              top["railVis"] == "flex" and top["railBtns"] == ["메인", "매수/매도", "설정", "버전 정보", "다시 켜기", "끄기"]
               and top["railOn"] == ["main"] and 40 <= top["railW"] <= 90
               and 0 <= top["railLeft"] < top["pagesLeft"],
               str({k: top[k] for k in ("railVis", "railBtns", "railOn", "railW", "railLeft", "pagesLeft")}))
@@ -3654,7 +3654,21 @@ def t_ui():
                     const q = b.getBoundingClientRect();
                     return {p: b.dataset.page, t: b.textContent.trim(), l: Math.round(q.left), r: Math.round(q.right),
                             w: Math.round(q.width), h: Math.round(q.height)}; }))()""")
-                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "매수전략 · 매도전략", "설정", "버전 정보", "다시 켜기", "끄기"]
+                lab = pg4.evaluate("""(() => {
+                    const b = document.querySelector('#rail button[data-page="strategy"]');
+                    const s = b ? b.querySelector('span') : null;
+                    if (!b || !s) return null;
+                    const br = b.getBoundingClientRect(), sr = s.getBoundingClientRect();
+                    const cs = getComputedStyle(s), lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+                    return {txt: (s.innerText || '').trim(), title: b.title || '',
+                            lines: Math.round(sr.height / lh), sw: s.scrollWidth, cw: s.clientWidth,
+                            fit: sr.left >= br.left - 0.5 && sr.right <= br.right + 0.5};
+                })()""")
+                lab_ok = (bool(lab) and lab["txt"] == "매수/매도" and lab["lines"] == 1 and (lab["fit"] if vw >= 1101 else True)
+                          and lab["sw"] <= lab["cw"] + 1 and "매수전략 · 매도전략" in lab["title"])
+                check(f"#3487 좌측 사이드바 '매수/매도' 1줄 고정 — 줄바꿈·가운데점 없음 · 버튼 폭 안 · title 유지 @ {vw}×{vh}",
+                      lab_ok, str(lab))
+                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "매수/매도", "설정", "버전 정보", "다시 켜기", "끄기"]
                            and all(b["l"] >= 0 and b["r"] <= lay["innerW"] and b["h"] >= 24 and b["w"] >= 40 for b in btns))
                 if vw >= 1101:
                     # 1560px↑ 와이드 세로 레일 · 1101~1559px 축소 세로 레일(같은 왼쪽 자리)
@@ -11128,11 +11142,11 @@ def t_strategy_cleanup_3227_ui():
             rail: (document.querySelector('#rail button[data-page="strategy"]') || {}).innerText || '',
             pageTab: (document.querySelector('#strategySubtabs button.on') || {}).innerText || ''
         }))()""")
-        check("#3227·#3231·#3223 전략 화면 소탭은 [전략편집, 자금·호가·재매수·멀티 설정] · 옛 조건식 빌더 버튼 없음 · 레일 라벨 '매수전략 · 매도전략' · 제목 '전략편집'",
+        check("#3227·#3231·#3487 전략 화면 소탭은 [전략편집, 자금·호가·재매수·멀티 설정] · 옛 조건식 빌더 버튼 없음 · 레일 라벨 '매수/매도' · 제목 '전략편집'",
               nav["subs"] == ["전략편집", "자금·호가·재매수·멀티 설정"] and nav["subz"] == ["ez", "strat"]
               and (not nav["ruleBtn"]) and nav["ruleHidden"] and (not nav["ezHidden"])
               and nav["seTitle"].strip() == "전략편집" and nav["pageTab"].strip() == "전략편집"
-              and " ".join(nav["rail"].split()) == "매수전략 · 매도전략",
+              and " ".join(nav["rail"].split()) == "매수/매도",
               str(nav)[:260])
         cl = pg.evaluate("""(() => {
             const host = document.getElementById('ceEzCondList');
