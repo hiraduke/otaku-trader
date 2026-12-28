@@ -2795,8 +2795,17 @@ class MarketData:
         self.index_path = os.path.join(self.dir, "index_state.json")
         self._api = None
         self._api_real = None
+        self._api_quote_real = None      # #2949 실전 조회 전용 인스턴스(주문·잔고 인스턴스와 분리, 조회 간격만 다름)
         self._api_lock = threading.Lock()
         self._api_real_lock = threading.Lock()
+        self._api_quote_lock = threading.Lock()
+        # #2949 quote_source 해석 — build_config 가 watchlist 설정 getter 를 붙인다
+        self.settings_getter = None
+        self._qsrc_lock = threading.Lock()
+        self._qk_ts = 0.0
+        self._qk_val = ""
+        self._qkey_ts = 0.0
+        self._qkey_val = False
         self._price = {}
         self._price_lock = threading.Lock()
         self._q_busy = False
@@ -2817,8 +2826,126 @@ class MarketData:
             self._api = None
         with self._api_real_lock:
             self._api_real = None
+        with self._api_quote_lock:
+            self._api_quote_real = None
+        with self._qsrc_lock:
+            self._qk_ts = 0.0
+            self._qk_val = ""
+            self._qkey_ts = 0.0
+            self._qkey_val = False
         with self._price_lock:
             self._price = {}
+
+    # ---- #2949 조회 키 우선순위 (시세·호가·차트·캔들 전용 — 주문·잔고 api() 는 별도 유지)
+    def quote_source(self):
+        """watchlist 설정의 quote_source — auto(기본) / paper / real_readonly."""
+        getter = self.settings_getter
+        qsrc = "auto"
+        if callable(getter):
+            try:
+                st = getter() or {}
+                qsrc = str((st or {}).get("quote_source") or "auto").strip().lower()
+            except Exception:
+                qsrc = "auto"
+        if qsrc not in ("auto", "paper", "real_readonly"):
+            qsrc = "auto"
+        return qsrc
+
+    def _has_real_key(self):
+        """실전 키가 실제로 저장돼 있는지 (짧은 TTL 캐시 — 키 저장 시 reset_api 가 비운다)."""
+        if self._api_real is not None or self._api_quote_real is not None:
+            return True
+        now = time.time()
+        with self._qsrc_lock:
+            if self._qkey_ts and (now - self._qkey_ts) < 2.0:
+                return self._qkey_val
+        key = secret = ""
+        try:
+            if _kb is not None and hasattr(_kb, "credentials"):
+                key, secret, _acc = _kb.credentials("real")
+            else:
+                key = os.environ.get("KIS_REAL_APP_KEY", "").strip()
+                secret = os.environ.get("KIS_REAL_APP_SECRET", "").strip()
+        except Exception:
+            key = secret = ""
+        val = bool(str(key or "").strip() and str(secret or "").strip())
+        with self._qsrc_lock:
+            self._qkey_val, self._qkey_ts = val, now
+        return val
+
+    def quote_kind(self):
+        """#2949 조회 전용 키 종류 — 실전 키(4084)가 있으면 무조건 실전 우선, 없으면 paper 폴백.
+
+        quote_source=paper → 항상 paper · auto → 실전 키 있으면 real, 없으면 paper ·
+        real_readonly → 실전 키 있으면 real(없으면 paper 폴백). 로컬 모의서버(mock_base)는 항상 paper.
+        """
+        now = time.time()
+        with self._qsrc_lock:
+            if self._qk_val and (now - self._qk_ts) < 2.0:
+                return self._qk_val
+        qsrc = self.quote_source()
+        if self.mock_base or qsrc == "paper":
+            kind = "paper"
+        elif self._has_real_key():
+            kind = "real"
+        else:
+            kind = "paper"
+        with self._qsrc_lock:
+            self._qk_val, self._qk_ts = kind, now
+        return kind
+
+    def quote_api(self):
+        """#2949 시세·호가·차트·캔들 조회 전용 KisApi — 실전 키가 있으면 실전 인스턴스(조회 간격 별도).
+
+        잔고·주문·취소·정정은 절대 이 인스턴스를 쓰지 않고 api("real"/"paper") 를 그대로 쓴다.
+        """
+        if self.quote_kind() == "real":
+            return self._real_quote_api()
+        return self.api("paper")
+
+    def _quote_rate_limit(self):
+        """실전 조회 전용 인스턴스의 호출 간격(초) — 기본 0.20(1초 5건, 공유 하한 MIN_SHARED_GAP 과 동일)."""
+        val = None
+        getter = self.settings_getter
+        if callable(getter):
+            try:
+                val = (getter() or {}).get("real_quote_rate_limit_seconds")
+            except Exception:
+                val = None
+        try:
+            v = float(val) if val not in (None, "") else 0.20
+        except (TypeError, ValueError):
+            v = 0.20
+        return max(0.20, min(2.0, v))
+
+    def _real_quote_api(self):
+        """#2949 실전 조회 전용 KisApi — api("real", 주문·잔고용 0.75초)과 인스턴스를 분리한다."""
+        with self._api_quote_lock:
+            cur = self._api_quote_real
+            if cur is not None:
+                return cur
+        if _kb is not None and hasattr(_kb, "credentials"):
+            key, secret, account = _kb.credentials("real")
+        else:
+            key = os.environ.get("KIS_REAL_APP_KEY", "").strip()
+            secret = os.environ.get("KIS_REAL_APP_SECRET", "").strip()
+            account = os.environ.get("KIS_REAL_ACCOUNT", "").strip()
+        if not key or not secret:
+            raise MarketUnavailable(
+                "실전투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
+                "실전투자 키를 저장하면 실전 시세·호가를 조회합니다.")
+        if _kb is None:
+            raise MarketUnavailable("매매 실행 엔진을 찾지 못해 시세를 부를 수 없습니다.")
+        base = self.mock_base or REAL_BASE
+        try:
+            api = _kb.KisApi(key, secret, account, base=base,
+                             rate_limit=(0.0 if self.mock_base else self._quote_rate_limit()),
+                             log=_kb.Log(), mode="real")
+        except Exception as e:
+            raise MarketUnavailable(f"한투 API 준비 실패: {e}")
+        with self._api_quote_lock:
+            self._api_quote_real = api
+        return api
 
     def api(self, kind="paper"):
         """kind='paper'(기본) 또는 'real'. 실전 API 는 KIS_REAL_* 키를 따로 쓴다."""
@@ -2875,7 +3002,7 @@ class MarketData:
             _t0 = time.time()
             _attempted = False
             try:
-                api = self.api()
+                api = self.quote_api()
                 _attempted = True
                 got = api.minute(code)
                 if not got:
@@ -2939,7 +3066,7 @@ class MarketData:
         _t0 = time.time()
         _attempted = False
         try:
-            api = self.api()
+            api = self.quote_api()
             _attempted = True
             # 한 번에 받는 기간(달력일). 실제 API는 한 번에 100봉 남짓이라 여러 번 이어 받는다.
             window = 160
@@ -2985,9 +3112,10 @@ class MarketData:
                 return bars[-days:], "cache", fetched_at, True, msg
             raise MarketUnavailable(f"일봉을 가져오지 못했습니다: {msg}")
 
-    def cached_quote(self, code, max_age=120.0, kind="paper"):
+    def cached_quote(self, code, max_age=120.0, kind=None):
         """네트워크 없이 최근 캐시된 현재가(WS 틱·REST 조회)만 반환한다."""
         try:
+            kind = kind or self.quote_kind()
             with self._price_lock:
                 hit = self._price.get((str(code or "").upper(), kind))
             if not hit or time.time() - hit[0] > max_age:
@@ -2997,8 +3125,9 @@ class MarketData:
             return None
 
     # ---- 현재가 (짧은 캐시)
-    def price(self, code, max_age=15, kind="paper"):
+    def price(self, code, max_age=15, kind=None):
         now = time.time()
+        kind = kind or self.quote_kind()
         key = (code, kind)
         with self._price_lock:
             hit = self._price.get(key)
@@ -3009,12 +3138,17 @@ class MarketData:
             self._price[key] = (now, q)
         return q
 
-    def apply_tick(self, tick, kind="paper"):
-        """실시간 웹소켓 체결 틱을 현재가 캐시에 바로 반영 (REST 폴링 폴백과 동일 캐시)."""
+    def apply_tick(self, tick, kind=None):
+        """실시간 웹소켓 체결 틱을 현재가 캐시에 바로 반영 (REST 폴링 폴백과 동일 캐시).
+
+        #2949: kind 를 주지 않으면 조회 키(quote_kind)와 같은 칸에 쌓는다 — 조회 키만 real 로 바꾸면
+        WS 틱이 real 응답에 안 보이던 문제를 막는다.
+        """
         code = str((tick or {}).get("code") or "").upper()
         px = _float((tick or {}).get("price"))
         if not code or px <= 0:
             return
+        kind = kind or self.quote_kind()
         now = time.time()
         with self._price_lock:
             prev_q = (self._price.get((code, kind)) or (0, {}))[1] or {}
@@ -3034,8 +3168,9 @@ class MarketData:
             self._price[(code, kind)] = (now, q)
 
     # ---- 여러 종목 현재가: 캐시에 있는 값은 바로, 없는 종목은 백그라운드에서 채운다
-    def quotes(self, codes, kind="paper", max_age=90):
+    def quotes(self, codes, kind=None, max_age=90):
         now = time.time()
+        kind = kind or self.quote_kind()
         out, missing = {}, []
         with self._price_lock:
             for c in codes:
@@ -3117,10 +3252,10 @@ class MarketData:
         for mk in ("KOSPI", "KOSDAQ"):
             rec = {"market": mk, "updated_at": now_str(), "error": ""}
             try:
-                bars = self.api().index_daily(mk, 30)
+                bars = self.quote_api().index_daily(mk, 30)
                 closes = [b["c"] for b in bars]
                 ma20 = sma(closes, 20)[-1] if len(closes) >= 20 else None
-                px = self.api().index_price(mk)
+                px = self.quote_api().index_price(mk)
                 rec.update({"last": closes[-1] if closes else None, "ma20": ma20,
                             "above_ma20": (bool(ma20) and bool(closes) and closes[-1] > ma20),
                             "change_pct": px.get("change_pct")})
@@ -3149,7 +3284,7 @@ class MarketData:
         _t0 = time.time()
         _attempted = False
         try:
-            api = self.api()
+            api = self.quote_api()
             _attempted = True
             got = api.investor(code, days)
             if got:
@@ -6227,8 +6362,20 @@ def _ws_orderbook_callback(cfg):
 
 
 def _ws_feed_kind(cfg):
-    """대시보드 실시간 웹소켓이 쓸 키 종류 — 실전 전환은 default_mode 로만 결정된다(실전 잠금과 별개)."""
-    return "real" if cfg.get("default_mode") == "real" else "paper"
+    """대시보드 실시간 웹소켓이 쓸 키 종류 — #2949: 조회 키 우선순위(quote_source)와 같은 기준.
+
+    default_mode='real' 이거나 시세 조회 키가 실전 우선(실전 키 4084 있음)이면 real(:21000 · :21000 승인키),
+    아니면 paper(:31000). 실전 잠금·주문 경로와는 별개다(주문은 api("real"/"paper") 를 따로 쓴다).
+    """
+    if cfg.get("default_mode") == "real":
+        return "real"
+    market = cfg.get("market")
+    try:
+        if market is not None and hasattr(market, "quote_kind") and market.quote_kind() == "real":
+            return "real"
+    except Exception:
+        pass
+    return "paper"
 
 
 def _ws_credentials(cfg):
@@ -6306,7 +6453,8 @@ def start_dashboard_ws_feed(cfg, force=False):
             return ws_client.issue_approval_key(key, secret, base, timeout=8.0)
         # #2370: 대시보드 피드는 봇보다 낮은 우선순위 — 봇이 먼저 쓰면 점유를 뺏지 않는다
         feed.start(approval, codes[:ws_client.MAX_SUBSCRIBE], tr_id=ws_client.TR_DOMESTIC,
-                   owner_key=key, role="dashboard", key_refresher=_key_refresher)
+                   owner_key=key, role="dashboard", key_refresher=_key_refresher,
+                   paper=(kind != "real"))
     except Exception as e:
         feed.note_error(f"웹소켓 연결 실패: {str(e)[:120]} — REST 폴링 폴백")
     return feed.status()
@@ -6385,7 +6533,13 @@ def build_ws_status(cfg):
     st["ws_available"] = ws_client is not None
     st["tr_labels"] = {"H0STCNT0": "국내주식 실시간체결가", "H0UNCNT0": "통합(KRX+NXT) 실시간체결가",
                        "H0STASP0": "국내주식 실시간 호가(10단계)"}
-    st["port"] = ws_client.WS_PORT_PAPER if (cfg.get("default_mode") != "real") else ws_client.WS_PORT_REAL if ws_client else 0
+    st["port"] = (ws_client.WS_PORT_REAL if kind == "real" else ws_client.WS_PORT_PAPER) if ws_client else 0
+    st["feed_paper"] = bool(getattr(cfg.get("feed"), "paper", kind != "real"))
+    try:
+        st["quote_kind"] = cfg["market"].quote_kind() if cfg.get("market") is not None else ""
+        st["quote_source"] = cfg["market"].quote_source() if cfg.get("market") is not None else ""
+    except Exception:
+        pass
     if st.get("connected"):
         st["note"] = "연결됨 — 틱 수신 즉시 전략·분봉·손절/익절 평가를 깨웁니다"
         st["badge"] = "실시간 연결 정상"
@@ -7194,7 +7348,7 @@ def build_strategy_backtest(cfg, body):
             notes["investor"] = "수급 데이터 없음: " + (str(e)[:80] or type(e).__name__)
     if active_keys & {"index_trend"} and market in ("KOSPI", "KOSDAQ"):
         try:
-            ix = cfg["market"].api().index_daily(market, 40)
+            ix = cfg["market"].quote_api().index_daily(market, 40)
             extra["index"] = {"closes": [b.get("c") for b in ix],
                               "dates": [b.get("date") for b in ix], "name": market}
         except Exception as e:
@@ -7473,6 +7627,22 @@ def _ws_subscribe_watchlist_symbol(cfg, code):
         return res
     except Exception as e:
         return {"ok": False, "code": code, "watched": False, "subscribed": False,
+                "error": f"{type(e).__name__}: {e}"[:120]}
+
+
+def _ws_unsubscribe_watchlist_symbol(cfg, code):
+    """#2887 관심종목 삭제 직후 실시간 웹소켓 구독을 해지해 41건 한도를 돌려받는다.
+
+    미연결이어도 구독 목록에서는 빼 둔다 — 다음 재연결(또는 호가 구독)이 자리를 쓴다.
+    """
+    code = str(code or "").strip().upper()
+    feed = (cfg or {}).get("feed")
+    if not code or feed is None or not hasattr(feed, "unsubscribe_symbol"):
+        return {"ok": True, "code": code, "removed": False, "note": "웹소켓 모듈 없음"}
+    try:
+        return dict(feed.unsubscribe_symbol(code) or {})
+    except Exception as e:
+        return {"ok": False, "code": code, "removed": False,
                 "error": f"{type(e).__name__}: {e}"[:120]}
 
 
@@ -15289,6 +15459,7 @@ function renderOrderbook(){
     if ($("obWrap")) $("obWrap").classList.add("ob-idle");
     hostA.innerHTML = `<div class="ob-empty">${msg}</div>`;
     hostB.innerHTML = `<div class="ob-empty">${OB.err ? "지금 사려는 값을 표시할 수 없습니다." : "매수 호가가 여기에 표시됩니다."}</div>`;
+    hostA.dataset.sig = ""; hostB.dataset.sig = "";
     if (nowName) nowName.textContent = "—";
     if (nowPx) nowPx.textContent = "—";
     if (nowChg){ nowChg.textContent = ""; nowChg.className = "ob-chg"; }
@@ -15303,8 +15474,27 @@ function renderOrderbook(){
   const selPx = ORD.type === "limit" ? Number($("ordPrice").value||0) : 0;
   const curPx = obPxNum(d.price);   // #2488: 호가 갱신·현재가 변동 때마다 다시 계산 → 이전 행 해제·새 행 강조
   if ($("obWrap")) $("obWrap").classList.remove("ob-idle");
+  /* #2887: 호가 가격·단계 구성이 그대로면 행을 다시 만들지 않고 잔량·막대·강조만 바꿔 0.7초 갱신의 innerHTML 재생성 비용을 없엔다 */
+  const obSig = (OB.code||code) + "|" + asks.map(x=>x.level+":"+x.price).join(",") + "|" + bids.map(x=>x.level+":"+x.price).join(",");
+  if (hostA.dataset.sig === obSig && hostB.dataset.sig === obSig
+      && hostA.children.length === asks.length && hostB.children.length === bids.length && asks.length){
+    const patchObRows = (host, rows) => {
+      rows.forEach((x, i) => {
+        const el = host.children[i]; if (!el) return;
+        const px = obPxNum(x.price);
+        const w = Math.max(2, Math.round((Number(x.qty)||0)/Math.max(1,maxQ)*100));
+        const qEl = el.querySelector(".ob-qty"); if (qEl) qEl.textContent = n(x.qty);
+        const bEl = el.querySelector(".ob-bars i"); if (bEl) bEl.style.width = w + "%";
+        el.classList.toggle("ob-cur", !!(curPx > 0 && px > 0 && px === curPx));
+        el.classList.toggle("sel", !!(selPx && px === selPx));
+      });
+    };
+    patchObRows(hostA, asks); patchObRows(hostB, bids);
+  } else {
   hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx,curPx)).join("");
   hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx,curPx)).join("");
+  hostA.dataset.sig = obSig; hostB.dataset.sig = obSig;
+  }
   const nm = d.name || ((CH.data && CH.data.code===code) ? CH.data.name : "") || code;
   if (nowName) nowName.textContent = nm;
   if (nowPx) nowPx.textContent = d.price ? won(d.price) : "—";
@@ -15343,7 +15533,10 @@ async function loadOrderbook(force){
   if (!/^[0-9A-Z]{6}$/.test(code)){ OB.code=""; OB.data=null; OB.err=""; renderOrderbook(); return; }
   if (!force && OB.busy) return;
   // #6801: 실시간 웹소켓 호가(H0STASP0)면 0.7초 간격, REST 폴백이면 3.5초 간격
-  if (!force && OB.data && OB.code === code && Date.now() - OB.at < (OB.data.source === "ws" ? 700 : 3500)) return;
+  // #2887: 구독은 살아 있는데 첫 H0STASP0 가 아직 안 온 대기 구간(ws_pending)도 0.7초로 빨리 다시 묻는다
+  const _obGap = (OB.data && OB.data.source === "ws" ? 700 : 3500);
+  const _obGap2 = (OB.data && OB.data.ws_pending) ? 700 : _obGap;
+  if (!force && OB.data && OB.code === code && Date.now() - OB.at < _obGap2) return;
   OB.busy = true; const seq = ++obSeq;
   try{
     const r = await api(`/api/orderbook?code=${encodeURIComponent(code)}&mode=${mode}`);
@@ -15358,7 +15551,8 @@ async function loadOrderbook(force){
 }
 if ($("obRefresh")) $("obRefresh").onclick = () => { loadOrderbook(true); toast("호가를 새로 조회합니다."); };
 /* #6801: 실시간 웹소켓 호가가 들어오고 있을 때만 빠른 갱신(0.7초) — REST 폴백이면 이 타이머는 아무 일도 하지 않는다 */
-setInterval(() => { try { if (document.visibilityState === "visible" && !$("page-main").hidden && ORD.code && OB.data && OB.data.source === "ws") loadOrderbook(); } catch(e){} }, 700);
+/* #2887: 호가 구독 직후 첫 H0STASP0 를 기다리는 ws_pending 구간도 빠른 갱신 대상 */
+setInterval(() => { try { if (document.visibilityState === "visible" && !$("page-main").hidden && ORD.code && OB.data && (OB.data.source === "ws" || OB.data.ws_pending)) loadOrderbook(); } catch(e){} }, 700);
 
 ["ordQty","ordAmount","ordPrice"].forEach(id=>$(id).addEventListener("input", updateOrderForm));
 let obDebounce = null;
@@ -18837,7 +19031,7 @@ function renderSettingsPage(){
       <div class="sgrid">
         <div class="f2"><label title="시세·호가를 어느 키로 조회할지">시세 조회 전용 실전키 분리</label>
           <select data-k="quote_source" data-text="1" title="시세 조회 전용 실전키를 쓰면 모의 계좌의 호출 제한을 아끼고 비교가 정확해집니다">
-            <option value="auto"${(st.quote_source||"auto")==="auto"?" selected":""}>자동 (보는 모드의 키로 조회)</option>
+            <option value="auto"${(st.quote_source||"auto")==="auto"?" selected":""}>자동 (실전 키 있으면 실전 우선, 없으면 모의)</option>
             <option value="paper"${st.quote_source==="paper"?" selected":""}>모의투자 키로만 조회</option>
             <option value="real_readonly"${st.quote_source==="real_readonly"?" selected":""}>시세 조회 전용 실전키 (실전 키로 시세·호가만 조회)</option>
           </select></div>
@@ -27749,7 +27943,7 @@ def build_tier_scan(cfg, body=None):
         symbols = normalize_symbols(doc)
         quotes = {}
         try:
-            quotes = cfg["market"].quotes([s["code"] for s in symbols], kind="paper") or {}
+            quotes = cfg["market"].quotes([s["code"] for s in symbols]) or {}
         except Exception:
             quotes = {}
         tr_rows, chg_rows = [], []
@@ -28910,7 +29104,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     live_n += 1
                 payload = {"ok": True, "mode": m, "quotes": out, "asked": len(codes),
                            "live_count": live_n,
-                           "quote_source": qsrc, "quote_key": ("real_readonly" if qsrc == "real_readonly" else kind)}
+                           "quote_source": qsrc, "quote_key": ("real_readonly" if qsrc == "real_readonly" else kind),
+                           "quote_kind": kind}
                 # #6761: 원격(터널) 접속에서는 /api/tape 가 차단되어 있으므로, 이미 허용된 /api/quotes 에
                 #   실시간 체결 틱(tape)을 함께 실어 보낼 수 있게 한다 (tape=종목코드&tape_since=seq).
                 #   로컬 직접 접속은 그대로 /api/tape 를 250ms 로 폴링한다.
@@ -28931,11 +29126,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 qkind, qsrc = self._quote_kind(m)
                 # #6801·#6809: H0STASP0 실시간 호가 — 화면에 연 종목 1개만 구독(종목이 바뀌면 이전 종목 해지 · 41건 한도 보호)
                 feed = self.cfg.get("feed")
+                ob_sub = {}
                 if feed is not None and hasattr(feed, "subscribe_orderbook"):
                     try:
-                        feed.subscribe_orderbook(code)
+                        ob_sub = dict(feed.subscribe_orderbook(code) or {})
                     except Exception:
-                        pass
+                        ob_sub = {}
                 ob = None
                 ws_book = (self.cfg.get("_obs") or {}).get(code)
                 if isinstance(ws_book, dict) and ws_book.get("asks") and ws_book.get("bids"):
@@ -28963,10 +29159,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                               "total_ask": _int(ws_book.get("total_ask")) or sum(a["qty"] for a in asks),
                               "total_bid": _int(ws_book.get("total_bid")) or sum(b["qty"] for b in bids)}
                 if ob is None:
-                    ob = self.cfg["market"].orderbook(code, m, quote_kind=("real" if qsrc == "real_readonly" else None))
+                    ob = self.cfg["market"].orderbook(code, m, quote_kind=(qkind if qkind == "real" else None))
                     # #6809: 실시간 호가가 아니면(미연결·한도 초과·구독 직후) 화면에 '호가 실시간 아님' 표시
                     ob["note"] = ("호가 실시간 아님" + (" · " + ob["note"] if ob.get("note") else ""))
                 ob["quote_source"] = qsrc
+                ob["quote_kind"] = qkind
+                # #2887: 호가 화면 고속화 — 구독은 살아 있는데 아직 첫 H0STASP0 가 안 온 순간에는
+                #   프론트가 0.7초 간격으로 다시 물어 빠르게 WS 로 바꿔 타게 한다(기존 3.5초 고정 대기 제거).
+                try:
+                    ob["ob_subscribed"] = bool(ob_sub.get("ob_subscribed"))
+                    ob["ob_limited"] = bool(ob_sub.get("limited"))
+                    ob["ws_pending"] = bool(ob.get("source") != "ws" and ob_sub.get("ob_subscribed") and not ob_sub.get("limited"))
+                except Exception:
+                    ob["ws_pending"] = False
                 doc, _ = load_watchlist_doc(self.cfg["watchlist"])
                 for s in normalize_symbols(doc):
                     if s["code"] == code and s["name"]:
@@ -29581,13 +29786,37 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 cur = ""
             if cur:
                 parts.append(f"({cur})")
+        # #2949: 시세 조회 키(quote_source)가 바뀌면 캐시된 API·현재가를 비우고 실시간 웹소켓도 새 키 기준으로 재연결한다.
+        try:
+            old_qsrc = str(resolved_settings(doc).get("quote_source") or "auto").lower()
+            new_qsrc = str(settings.get("quote_source") or "auto").lower()
+        except Exception:
+            old_qsrc = new_qsrc = "auto"
+        quote_changed = (old_qsrc != new_qsrc)
+        if quote_changed:
+            try:
+                self.cfg["market"].reset_api()
+            except Exception:
+                pass
+            try:
+                reload_dashboard_ws_feed(self.cfg, force=True)
+            except Exception:
+                pass
         self._log_activity("settings_save", button=" · ".join(parts),
                            screen="전략 · 조건식/전략 저장", detail="ok")
-        return self._json({"ok": True,
-                           "message": "저장했습니다. 다음 자동매매 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작해야 반영).",
-                           "warnings": [w for w in [max_positions_warning(settings)] if w],
-                           "settings": flat_settings(settings),
-                           "strategies": strategies_from_doc(new_doc, settings)})
+        out = {"ok": True,
+               "message": "저장했습니다. 다음 자동매매 확인 때부터 적용됩니다 (실행 중인 자동매매는 재시작해야 반영).",
+               "warnings": [w for w in [max_positions_warning(settings)] if w],
+               "settings": flat_settings(settings),
+               "strategies": strategies_from_doc(new_doc, settings)}
+        if quote_changed:
+            out["quote_source_changed"] = True
+            try:
+                out["ws"] = build_ws_status(self.cfg)
+                out["message"] += " 시세 조회 키가 바뀌어 조회 캐시를 비우고 실시간 연결을 다시 맞춥니다."
+            except Exception:
+                pass
+        return self._json(out)
 
     # ---- 종목 찾기(조건검색) — 검색 조건 저장·삭제 (비매매 설정 · watchlist.json 의 stock_finder_conditions 만 변경)
     def _handle_stock_finder_conditions(self, body):
@@ -29697,7 +29926,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if not remain:
                 return self._err("관심종목이 0개가 되면 자동매매가 실행되지 않습니다. 최소 1종목은 남겨 주세요.", 400)
             save_symbols(path, doc, remain)
-            return self._json({"ok": True, "message": f"{del_name or '종목'} 를 삭제했습니다.", "count": len(remain)})
+            ws_off = {}
+            if not any(s["code"] == code for s in remain):
+                ws_off = _ws_unsubscribe_watchlist_symbol(self.cfg, code)
+            return self._json({"ok": True, "message": f"{del_name or '종목'} 를 삭제했습니다.", "count": len(remain),
+                               "ws": ws_off})
 
         if action == "clear":
             # #5577·#5580·#5595~#5599: 섹션(스윙/단타) 전체 삭제 — 보유·자동매매 중인 종목은 제외하고 안전하게 남긴다.
@@ -29727,6 +29960,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                       if not (normalize_symbol_strategy(s.get("strategy")) == _st
                               and str(s.get("code") or "").upper() in _drop_codes)]
             save_symbols(path, doc, remain)
+            _remain_codes = {str(s.get("code") or "").upper() for s in remain}
+            for _c in sorted(_drop_codes - _remain_codes):
+                _ws_unsubscribe_watchlist_symbol(self.cfg, _c)
             msg = f"{_lbl} 관심종목 {len(_drop)}종목을 삭제했습니다"
             if _keep:
                 msg += f" · 보유·자동매매 {len(_keep)}종목은 유지했습니다"
@@ -29854,15 +30090,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return self._json(res)
 
     def _quote_kind(self, mode):
-        """v2.0.4: quote_source 설정 — real_readonly 면 시세·호가를 실전 실전키(조회 전용)로 조회."""
+        """#2949 시세·호가 조회 키 — 실전 키(4084)가 있으면 모드와 무관하게 실전 우선, 없으면 paper 폴백.
+
+        quote_source: auto(기본) / paper / real_readonly. 주문·잔고(api("real"/"paper"))와는 무관하다.
+        """
+        market = self.cfg.get("market")
         try:
-            doc, _ = load_watchlist_doc(self.cfg["watchlist"])
-            qsrc = str(resolved_settings(doc).get("quote_source") or "auto").lower()
+            qsrc = market.quote_source() if market is not None else "auto"
+            kind = market.quote_kind() if market is not None else "paper"
         except Exception:
             qsrc = "auto"
-        if qsrc == "real_readonly":
-            return "real", qsrc
-        return ("real" if mode == "real" else "paper"), qsrc
+            kind = "real" if mode == "real" else "paper"
+        if mode == "real" and qsrc == "paper":
+            kind = "real"      # 실전 화면은 quote_source=paper 라도 실전 키로 조회
+        return kind, qsrc
 
     # ---- API 키 저장 (값은 응답에 절대 포함하지 않는다)
     def _handle_keys(self, body):
@@ -30354,6 +30595,11 @@ def build_config(args):
             pass
     runner = BotRunner(data_dir, watchlist=watchlist if args.watchlist else None)
     market = MarketData(data_dir, mock_base=args.mock_base)
+    # #2949: 시세·호가·차트·캔들 조회 키 우선순위(quote_source) 를 watchlist 설정에서 매번 읽는다
+    def _market_settings_getter():
+        d, _ = load_watchlist_doc(watchlist)
+        return resolved_settings(d)
+    market.settings_getter = _market_settings_getter
     cfg = {
         "data_dir": data_dir,
         "watchlist": watchlist,
@@ -30376,10 +30622,10 @@ def build_config(args):
 
         cfg["collector"] = data_collector.CollectorService(
             data_dir, _symbols_getter, _settings_getter,
-            api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
+            api_getter=lambda: market.quote_api(), use_public=not bool(market.mock_base))
         # #2592 관심·후보종목 캔들 캐시 선충전 큐 (단일 백그라운드 워커 · 스로틀 · 중복 방지)
         cfg["prefetch"] = data_collector.CachePrefetchService(
-            data_dir, api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
+            data_dir, api_getter=lambda: market.quote_api(), use_public=not bool(market.mock_base))
     if ws_client is not None:
         cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg),
                                               on_orderbook=_ws_orderbook_callback(cfg))

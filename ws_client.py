@@ -47,7 +47,11 @@ SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED, TR_NXT, TR_ORDERBOOK)
 # 기존 코드가 쓰던 46개(0..45) 페이로드도 같은 순서의 앞부분이라 함께 호환한다.
 FIELDS_PER_RECORD = 47
 FIELDS_PER_RECORD_LEGACY = 46   # 구형 46필드(0..45) 호환
-FIELDS_PER_ORDERBOOK_RECORD = 59  # H0STASP0 호가 필드 수 (매도 10·매수 10·잔량 20·총잔량 4 + 시간외)
+FIELDS_PER_ORDERBOOK_RECORD = 59  # H0STASP0 KRX 기본 호가 필드 수 (매도 10·매수 10·잔량 20·총잔량 4 + 시간외·예상·증감)
+# #2887: 시장·공식 예제별 H0STASP0 레코드 길이 — KRX 59 · 공식 예제 63 · NXT/통합 65~66(끝에 중간가 6필드).
+# 앞 45칸(종목코드·호가·잔량·총잔량)은 모든 길이에서 같다. count=2 이상일 때 레코드 경계를 정확히 잡는다.
+ORDERBOOK_RECORD_SIZES = (59, 63, 65, 66)
+ORDERBOOK_MIN_RECORD_FIELDS = 45
 
 # #6521: 재연결 지수 백오프(초) — 30초 고정 무한 재시도 대신 5→10→20→40→60(상한)
 RECONNECT_BACKOFF_SEC = (5, 10, 20, 40, 60)
@@ -764,16 +768,19 @@ def _parse_domestic_tick(fields):
 
 
 def _parse_domestic_orderbook(fields):
-    """#6801 H0STASP0 실시간 호가 필드(59개) → 표준 호가 dict.
+    """#6801 H0STASP0 실시간 호가 필드(59/63/65/66컬럼) → 표준 호가 dict.
 
     반환: {"code", "time", "asks": [{"level":1..10,"price","qty"}] (1호가=가장 낮은 매도호가),
            "bids": [...] (1호가=가장 높은 매수호가), "total_ask", "total_bid"}
-    필드 위치(KIS 규격): 0 종목코드 · 1 영업시간 · 3~12 매도호가1~10 · 13~22 매수호가1~10 ·
-    23~32 매도호가잔량1~10 · 33~42 매수호가잔량1~10 · 43 총매도잔량 · 44 총매수잔량
+    필드 위치(KIS 규격 — 모든 시장·길이에서 앞 45칸은 같다): 0 종목코드 · 1 영업시간 · 2 시간구분 ·
+    3~12 매도호가1~10 · 13~22 매수호가1~10 · 23~32 매도호가잔량1~10 · 33~42 매수호가잔량1~10 ·
+    43 총매도잔량 · 44 총매수잔량 · 45~46 시간외 총매도/총매수잔량 · 47~52 예상체결 · 53 누적거래량 ·
+    54~55 총잔량증감 · 56~57 시간외 총잔량증감 · 58 매매구분 · 59~64 중간가(KMID/NMID, 65/66컬럼)
     """
     if len(fields) < 15:
         return None
     f = list(fields) + [""] * max(0, FIELDS_PER_ORDERBOOK_RECORD - len(fields))
+    field_count = len(fields)
     code = str(f[0]).strip().upper()
     if not code:
         return None
@@ -797,10 +804,25 @@ def _parse_domestic_orderbook(fields):
     total_bid = _q(f[44]) or sum(b["qty"] for b in bids)
     # #2059: 호가 잔량비(매수총잔량 ÷ 매도총잔량) — 실호가 WS 스냅샷. 매도잔량 0이면 None + 사유
     ratio, ratio_msg = kis_quant.compute_bid_ask_ratio(total_bid, total_ask)
-    return {"code": code, "time": str(f[1]).strip(), "asks": asks, "bids": bids,
-            "total_ask": total_ask, "total_bid": total_bid, "tr_id": TR_ORDERBOOK,
-            "bid_ask_ratio": ratio, "bid_ask_ratio_source": f"kis_ws:{TR_ORDERBOOK}",
-            "bid_ask_ratio_reason": "" if ratio is not None else ratio_msg}
+    out = {"code": code, "time": str(f[1]).strip(), "asks": asks, "bids": bids,
+           "total_ask": total_ask, "total_bid": total_bid, "tr_id": TR_ORDERBOOK,
+           "bid_ask_ratio": ratio, "bid_ask_ratio_source": f"kis_ws:{TR_ORDERBOOK}",
+           "bid_ask_ratio_reason": "" if ratio is not None else ratio_msg,
+           "field_count": int(field_count)}
+    # #2887: 45번 뒤 선택 필드 — 있는 칸만 읽는다(59컬럼 KRX ↔ 65/66컬럼 NXT·통합 모두 안전).
+    if field_count > 44:
+        out["ovtm_total_ask"] = _q(f[45]) if field_count > 45 else 0
+        out["ovtm_total_bid"] = _q(f[46]) if field_count > 46 else 0
+        out["antc_price"] = _q(f[47]) if field_count > 47 else 0
+        out["accum_volume"] = _q(f[53]) if field_count > 53 else 0
+        out["total_ask_icdc"] = _q(f[54]) if field_count > 54 else 0
+        out["total_bid_icdc"] = _q(f[55]) if field_count > 55 else 0
+    if field_count > 59:
+        out["kmid_price"] = _q(f[59]) if field_count > 59 else 0
+        out["kmid_total"] = _q(f[60]) if field_count > 60 else 0
+        out["nmid_price"] = _q(f[62]) if field_count > 62 else 0
+        out["nmid_total"] = _q(f[63]) if field_count > 63 else 0
+    return out
 
 
 def parse_kis_message(raw, aes=None, observed_at=None):
@@ -870,10 +892,30 @@ def parse_kis_message(raw, aes=None, observed_at=None):
     # count 개 레코드 (공식 47필드 우선, 구형 46필드 호환 — 맞지 않으면 1레코드로 처리)
     chunks = []
     if tr_id == TR_ORDERBOOK:
-        # #6801 H0STASP0 실시간 호가 — 59필드씩 분할해 호가 dict 로 만든다
-        if count > 1 and len(raw_fields) >= count * FIELDS_PER_ORDERBOOK_RECORD:
+        # #6801·#2887 H0STASP0 실시간 호가 — 레코드당 59/63/65/66컬럼을 정확히 가려 count개를 모두 읽는다.
+        #  (기존 59 고정 분할은 63/65/66컬럼 응답에서 2번째 레코드가 어긋나 종목코드가 비며 통째로 버려졌다)
+        total_fields = len(raw_fields)
+        size = 0
+        if count > 1:
+            for cand in ORDERBOOK_RECORD_SIZES:
+                if total_fields == count * cand:
+                    size = cand
+                    break
+            if not size:
+                #  끝에 빈 칸이 하나 더 붙는 등 정확히 나누어떨어지지 않을 때: 레코드당 칸수에 가장 가까운 길이
+                per = total_fields // count
+                near = [c for c in ORDERBOOK_RECORD_SIZES if 0 <= per - c <= 2]
+                if near:
+                    size = near[-1]
+                elif total_fields % count == 0 and per >= ORDERBOOK_MIN_RECORD_FIELDS:
+                    size = per
+        if not size:
+            size = total_fields if total_fields >= ORDERBOOK_MIN_RECORD_FIELDS else FIELDS_PER_ORDERBOOK_RECORD
+        if count > 1 and size > 0 and total_fields >= count * size:
             for k in range(count):
-                chunks.append(raw_fields[k * FIELDS_PER_ORDERBOOK_RECORD:(k + 1) * FIELDS_PER_ORDERBOOK_RECORD])
+                chunks.append(raw_fields[k * size:(k + 1) * size])
+        elif size > 0:
+            chunks.append(raw_fields[:size])
         else:
             chunks.append(raw_fields[:FIELDS_PER_ORDERBOOK_RECORD])
         books = []
@@ -1125,23 +1167,41 @@ class KisRealtimeClient:
             return {"ok": True, "tr_id": tid, "requested": len(clean), "subscribed": len(take),
                     "limited": bool(limited), "connected": connected, "sent": sent}
 
+    def _pick_evict_tick(self):
+        """#2887: 41건 한도에서 내보낼 체결 구독 1개 — 화면에 연 호가 종목(_ob_code)은 지키고,
+        최근 추가·조회 종목(_codes 뒤쪽)을 지키도록 가장 오래된(_codes 앞쪽) 종목부터 고른다."""
+        for c in self._codes:
+            if c and c != self._ob_code:
+                return c
+        return self._codes[0] if self._codes else ""
+
     def subscribe_symbol(self, code):
-        """#6521 동적 구독 — 화면에서 연 종목을 실시간 구독에 추가한다(최대 41종목, 가득 차면 오래된 동적 종목 우선 교체)."""
+        """#6521 동적 구독 — 화면에서 연 종목을 실시간 구독에 추가한다.
+
+        한투 WS 1접속 한도(MAX_SUBSCRIBE=41)는 체결·호가·통보 **합산**이다(#2887):
+        호가(H0STASP0) 구독이 살아 있으면 그 1건도 예산에 넣어, 새 종목을 넣을 때
+        합산이 41을 넘으면 오래된 체결 1개를 해지해 자리를 만든다(현재 보고 있는 호가 종목은 유지).
+        """
         code = str(code or "").strip().upper()
         if not re.fullmatch(r"[0-9A-Z]{6}", code):
             return {"ok": False, "watched": False, "error": "종목코드는 영문·숫자 6자리여야 합니다."}
         with self._lock:
             existed = code in self._codes
-            evicted = None
+            evicted, evicted_all = None, []
             if existed:
                 self._codes.remove(code)
                 self._codes.append(code)
             else:
-                if len(self._codes) >= MAX_SUBSCRIBE:
-                    ev = next((c for c in self._codes if c in self._dynamic_codes), self._codes[0])
+                ob_slots = (1 if self._ob_code else 0) + len(getattr(self, "_mk_codes", None) or [])
+                while self._codes and len(self._codes) + ob_slots + 1 > MAX_SUBSCRIBE:
+                    ev = self._pick_evict_tick()
+                    if not ev:
+                        break
                     self._codes.remove(ev)
                     self._dynamic_codes.discard(ev)
-                    evicted = ev
+                    evicted_all.append(ev)
+                    if evicted is None:
+                        evicted = ev
                 self._codes.append(code)
                 self._dynamic_codes.add(code)
             ws = self._ws
@@ -1149,8 +1209,8 @@ class KisRealtimeClient:
             sent, err = False, ""
             if connected and not existed:
                 try:
-                    if evicted:
-                        self._send_unsubscribe(evicted)
+                    for ev in evicted_all:
+                        self._send_unsubscribe(ev)
                         time.sleep(0.04)
                     self._send_subscribe(code, "1")
                     sent = True
@@ -1158,8 +1218,32 @@ class KisRealtimeClient:
                     err = self._set_error(f"구독 추가 실패({code}): {type(e).__name__}: {e}")
             self._stats["subscribed"] = len(self._codes)
             return {"ok": True, "code": code, "added": not existed, "evicted": evicted,
-                    "connected": connected, "sent": sent, "watched": True,
+                    "evicted_all": evicted_all, "connected": connected, "sent": sent, "watched": True,
                     "subscribed": len(self._codes), "error": err}
+
+    def unsubscribe_symbol(self, code):
+        """#2887 관심종목 삭제 시 체결 구독 해지 — 한도(41건)를 비워 새 종목·호가가 들어올 자리를 만든다."""
+        code = str(code or "").strip().upper()
+        if not code:
+            return {"ok": False, "code": code, "removed": False, "error": "종목코드가 비어 있습니다."}
+        with self._lock:
+            if code not in self._codes:
+                return {"ok": True, "code": code, "removed": False, "sent": False,
+                        "subscribed": len(self._codes)}
+            self._codes.remove(code)
+            self._dynamic_codes.discard(code)
+            ws = self._ws
+            connected = bool(ws is not None and self._stats.get("connected") and not self._stop)
+            sent, err = False, ""
+            if connected:
+                try:
+                    self._send_unsubscribe(code)
+                    sent = True
+                except Exception as e:
+                    err = self._set_error(f"구독 해지 실패({code}): {type(e).__name__}: {e}")
+            self._stats["subscribed"] = len(self._codes)
+            return {"ok": True, "code": code, "removed": True, "sent": sent,
+                    "connected": connected, "subscribed": len(self._codes), "error": err}
 
     def _connect(self):
         ws = PureWebSocket(self.host, self.port, path="/", timeout=10.0)
@@ -1465,6 +1549,7 @@ class RealtimeFeed:
         self.client = None
         self._state = {"started": False, "connected": False, "ticks": 0, "last_tick_at": "",
                        "last_error": "", "last_error_at": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
+                       "paper": self.paper,
                        "fallback": "REST 폴링", "url": "", "reconnects": 0,
                        "reconnect_backoff": 0, "reconnect_round": 0,
                        "key_refresh_count": 0, "key_refreshed_at": "",
@@ -1472,7 +1557,11 @@ class RealtimeFeed:
                        "markets": 0, "last_market_at": "", "mk_subscribed": 0, "mk_limited": False}
 
     def start(self, approval_key, codes, tr_id=TR_DOMESTIC, owner_key=None, role="dashboard",
-              steal_from=(), key_refresher=None):
+              steal_from=(), key_refresher=None, paper=None):
+        # #2949: quote_source 실전 우선이면 같은 세션에서 실전(:21000)로 붙도록 재연결 시 kind 를 바꿔 준다
+        if paper is not None:
+            self.paper = bool(paper)
+            self._state["paper"] = self.paper
         def _cb(tick):
             self._state["ticks"] = self._state.get("ticks", 0) + 1
             self._state["last_tick_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1498,6 +1587,7 @@ class RealtimeFeed:
         self._state["started"] = True
         self._state["url"] = client.url()
         self._state["tr_id"] = tr_id
+        self._state["paper"] = self.paper
         try:
             client.start(codes)
             self.client = client
@@ -1532,6 +1622,17 @@ class RealtimeFeed:
                     "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
         res["watched"] = bool(res.get("ok"))
         return res
+
+    def unsubscribe_symbol(self, code):
+        """#2887 관심종목 삭제 → 실시간 구독 해지(미연결이면 목록만 정리)."""
+        code = str(code or "").strip().upper()
+        if self.client is None:
+            return {"ok": True, "code": code, "removed": False, "sent": False, "connected": False}
+        try:
+            return self.client.unsubscribe_symbol(code)
+        except Exception as e:
+            return {"ok": False, "code": code, "removed": False,
+                    "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
 
     def subscribe_orderbook(self, code):
         """#6801·#6809 H0STASP0 실시간 호가 — 화면에 연 종목 1개만 구독(이전 종목은 해지).
