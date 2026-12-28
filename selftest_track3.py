@@ -391,12 +391,133 @@ def t5_korean_titles_and_unverified_guard():
           ok_direct["enabled"] is True and ok_direct["ratio_pct"] == 30.0, str(ok_direct))
 
 
+def t6_three_presets_sell_mirror_and_engine():
+    print("\n[6] 3인 프리셋 — rule_conditions 매도 미러 + 4슬롯 엔진(모의) 매도 슬롯 실제 발동 (#2464)")
+    rows = tp.preset_strategy_rows()
+    for r in rows:
+        rc = r["rule_conditions"]
+        sell_rows = rc["sell"]["rows"]
+        buy_rows = rc["buy"]["rows"]
+        expr = str(rc["sell"].get("expr") or "")
+        keys = [x["key"] for x in sell_rows]
+        check(f"{r['name']} — rule_conditions 매도 미러 채워짐(행 {len(sell_rows)}줄 · OR 결합 수식 · 익절/손절/청산 키)",
+              len(sell_rows) >= 1 and len(buy_rows) >= 1 and " OR " in expr.upper()
+              and ("pnl_pct" in keys or "price_vs_ref" in keys) and "time_window" in keys,
+              f"buy={len(buy_rows)} sell={len(sell_rows)} expr={expr} keys={keys}")
+        sl = r["rule_slots"]
+        check(f"{r['name']} — 4슬롯 매도(익절·손절·청산) 규칙 켜짐 · 카드 자체는 꺼짐(enabled=False)",
+              r["enabled"] is False
+              and all(x["enabled"] is True for s in ("take_profit", "stop_loss", "exit") for x in sl[s]), "")
+        tp2 = sl["take_profit"][1]
+        check(f"{r['name']} — 익절 2단(initial_qty 50%) 이름·note 가 실제 비율 기준과 일치(최초 수량 50% · '잔량 전량' 없음) (#2540)",
+              tp2["ratio_pct"] == 50.0 and tp2["ratio_basis"] == "initial_qty"
+              and "최초 수량 50%" in tp2["name"] and "잔량 전량" not in tp2["name"]
+              and "최초" in tp2["note"] and "남은 잔량 기준 100" not in tp2["note"],
+              f"name={tp2['name']} note={tp2['note'][:80]}")
+
+    import argparse
+    import kis_bot as kb
+    C = "059270"
+    TD = "20261228"
+    hist = [{"date": f"202612{d:02d}", "o": 10000, "h": 10050, "l": 9950, "c": 10000, "v": 1000000}
+            for d in range(1, 21)]
+
+    def minute_bars(last_hm):
+        return [{"d": "202612280900", "o": 10000, "h": 10050, "l": 9950, "c": 10000, "v": 1000},
+                {"d": "202612281000", "o": 10000, "h": 10050, "l": 9950, "c": 10000, "v": 1000},
+                {"d": f"20261228{last_hm}", "o": 10000, "h": 10050, "l": 9950, "c": 10000, "v": 1000}]
+
+    base = tempfile.mkdtemp(prefix="otk_preset_engine_")
+
+    def run_case(tag, card, last_hm, px):
+        d = os.path.join(base, tag)
+        os.makedirs(d, exist_ok=True)
+        wl = {"symbols": [{"code": C, "name": "해성", "market": "KOSDAQ", "strategy": "swing"}],
+              "settings": {"budget_per_entry": 1_000_000, "virtual_cash": 10_000_000,
+                           "no_rebuy_after_stop": False, "per_symbol_daily_buys": 0},
+              "strategies": [card]}
+        wp = os.path.join(d, "watchlist.json")
+        with open(wp, "w", encoding="utf-8") as f:
+            json.dump(wl, f, ensure_ascii=False)
+        ns = argparse.Namespace(dry_run=True, live_paper=False, live_real=False, confirm_real=False,
+                                once=False, scan_only=False, status=False, check=False, watchlist=wp,
+                                data_dir=d, mock_base=None, now="2026-12-28 10:00", force=True,
+                                refresh_plan=False, budget=None, max_positions=None, interval=None,
+                                rate_limit=None, intraday_exits=False, quiet=True, no_ws=True)
+        b = kb.Bot(ns)
+        b.logs = []
+        b.log = lambda m: b.logs.append(str(m))
+        b._daily_bars_for = lambda code, td: [dict(x) for x in hist]
+        mb = minute_bars(last_hm)
+        b._minute_bars_for = lambda code, tfs, limit=2500: {"1m": [dict(x) for x in mb]}
+        b.store.save_position({"code": C, "name": "해성", "qty": 100, "avg_price": 10000.0,
+                               "opened_date": TD, "peak_close": 0, "stop_px": 0, "ladder_done": "",
+                               "status": "OPEN", "updated_at": "",
+                               "position_id": f"pos-{TD}-{C}-1", "initial_qty": 100})
+        q = {"price": px, "open": px, "high": px, "low": px, "volume": 100000}
+        sig = b.eval_four_slot_signals({C: q})
+        if sig["exit"]:
+            b.try_four_slot_exits({C: q}, sig["exit"])
+        trig = [(t["slot"], t["id"]) for e in sig["exit"] for t in e["triggered"]]
+        sells = [(int(f["qty"]), f["reason"]) for f in b.store.fills() if f["side"] == "sell"]
+        p = b.store.get_position(C) or {}
+        return b, trig, sells, p
+
+    # 시험 가격 — 전일 일봉 종가 10,000 · 평단 10,000 · 보유 100주
+    cases = {
+        "trader_hongingi": ("홍인기", 10350, 9890, 10100),
+        "trader_bulgaemi": ("불개미", 10350, 9690, 10100),
+        "trader_seohuifather": ("서희파더", 10450, 9640, 10100),
+    }
+    totals = {"tp": 0, "sl": 0, "ex": 0, "qty": 0}
+    try:
+        for r in rows:
+            name, px_tp, px_sl, px_ex = cases[r["id"]]
+            card = copy.deepcopy(r)
+            card["enabled"] = True              # 대표님이 확인 후 켠 상태(모의·가상)
+            # ① 익절 — 평단 +3%(서희파더 +4%) 이상 → 50% 분할 매도
+            b, trig, sells, p = run_case(r["id"] + "_tp", copy.deepcopy(card), "1000", px_tp)
+            ok_tp = (trig and trig[0][0] == "take_profit" and len(sells) == 1 and sells[0][0] == 50
+                     and "4슬롯 익절" in sells[0][1] and p.get("qty") == 50 and p.get("status") == "OPEN")
+            check(f"{name} — 4슬롯 엔진(가상) 익절 슬롯 발동 → 50% 매도 시뮬레이션 · 잔량 50주", ok_tp,
+                  f"trig={trig} sells={sells} pos={p.get('qty')}/{p.get('status')}")
+            totals["tp"] += 1 if ok_tp else 0
+            totals["qty"] += sells[0][0] if sells else 0
+            # legacy 2슬롯 경로는 rule_slots 카드를 평가하지 않는다(중복 평가 0)
+            check(f"{name} — rule_slots 카드는 기존 2슬롯 경로(_enabled_strategies)에서 제외 · 4슬롯 카드로만 평가",
+                  b._enabled_strategies("buy") == [] and b._enabled_strategies("sell") == []
+                  and [c.get("id") for c in b._four_slot_cards()] == [r["id"]],
+                  f"buy={len(b._enabled_strategies('buy'))} cards={[c.get('id') for c in b._four_slot_cards()]}")
+            # ② 손절 — 전일종가 -1.0%(홍인기) / 평단 -3.0%(불개미) / -3.5%(서희파더) → 전량 매도
+            b, trig, sells, p = run_case(r["id"] + "_sl", copy.deepcopy(card), "1000", px_sl)
+            ok_sl = (trig and trig[0][0] == "stop_loss" and len(sells) == 1 and sells[0][0] == 100
+                     and "4슬롯 손절" in sells[0][1] and p.get("qty") == 0 and p.get("status") == "CLOSED")
+            check(f"{name} — 4슬롯 엔진(가상) 손절 슬롯 발동 → 전량 100주 매도 · 보유 CLOSED", ok_sl,
+                  f"trig={trig} sells={sells} pos={p.get('qty')}/{p.get('status')}")
+            totals["sl"] += 1 if ok_sl else 0
+            totals["qty"] += sells[0][0] if sells else 0
+            # ③ 청산 — 15:15 1분봉 time_window → 전량 매도
+            b, trig, sells, p = run_case(r["id"] + "_ex", copy.deepcopy(card), "1515", px_ex)
+            ok_ex = (trig and trig[0][0] == "exit" and len(sells) == 1 and sells[0][0] == 100
+                     and "4슬롯 청산" in sells[0][1] and p.get("qty") == 0 and p.get("status") == "CLOSED")
+            check(f"{name} — 4슬롯 엔진(가상) 청산 슬롯(15:15 1분봉) 발동 → 전량 100주 매도 · 보유 CLOSED", ok_ex,
+                  f"trig={trig} sells={sells} pos={p.get('qty')}/{p.get('status')}")
+            totals["ex"] += 1 if ok_ex else 0
+            totals["qty"] += sells[0][0] if sells else 0
+        check("3인 × (익절·손절·청산) 9/9 슬롯 발동 · 모의 매도 주문 9건(합계 수량 750주)",
+              totals["tp"] == 3 and totals["sl"] == 3 and totals["ex"] == 3 and totals["qty"] == 750,
+              str(totals))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     t1_bad_default_seed_removed()
     t2_remote_examples_allowed()
     t3_trader_presets()
     t4_seed_and_storage()
     t5_korean_titles_and_unverified_guard()
+    t6_three_presets_sell_mirror_and_engine()
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)
     print("\n" + "=" * 60)

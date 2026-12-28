@@ -159,10 +159,11 @@ DRAFT_SLOTS = {
              "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
              "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 3.0}}],
              "note": "명세 원문 '반등 시 분할 또는 전량'(비율 null) — 모의 초안 +3.0% 50%."},
-            {"id": "take_profit_02", "name": "+6.0% 잔량 전량 익절", "priority": 20,
+            {"id": "take_profit_02", "name": "최초 수량 50% 익절 (+6.0%)", "priority": 20,
              "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
              "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 6.0}}],
-             "note": "모의 초안 +6.0% 잔량 전량 익절(남은 잔량 기준 100%)."},
+             "note": "모의 초안 +6.0% 조건 — 최초 매수 수량의 50%를 익절합니다. 1차 50% 체결 뒤 잔량 전부와 같은 수량이고, "
+                     "1차 미체결 상태로 +6.0%에 닿으면 최초 수량의 절반만 매도합니다."},
         ],
         "stop_loss": [{
             "id": "stop_loss_01", "name": "전일 종가 -1.0% 이탈 전량 손절", "priority": 10,
@@ -205,10 +206,11 @@ DRAFT_SLOTS = {
              "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
              "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 3.0}}],
              "note": "명세 원문 +2~4% 범위 → 모의 초안 중앙값 +3.0% 50%."},
-            {"id": "take_profit_02", "name": "2차 +7.0% 잔량 전량 익절", "priority": 20,
+            {"id": "take_profit_02", "name": "2차 최초 수량 50% 익절 (+7.0%)", "priority": 20,
              "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
              "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}}],
-             "note": "명세 원문 +6~8% 이상 분할 → 모의 초안 중앙값 +7.0%. 최초 수량의 50% — 1차 50% 뒤 남은 잔량 · 비율 합계 100%."},
+             "note": "명세 원문 +6~8% 이상 분할 → 모의 초안 중앙값 +7.0%. 최초 수량의 50% — 1차 50% 체결 뒤 잔량 전부와 같은 수량, "
+                     "1차 미체결 시 최초 수량의 절반만 매도합니다."},
         ],
         "stop_loss": [{
             "id": "stop_loss_01", "name": "평단 -3.0% 이탈 전량 손절", "priority": 10,
@@ -243,10 +245,11 @@ DRAFT_SLOTS = {
              "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
              "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 4.0}}],
              "note": "명세 원문 '전고점 부근 소량 분할, 일부 보유'(비율 null) — 모의 초안 +4.0% 50%."},
-            {"id": "take_profit_02", "name": "+8.0% 잔량 전량 익절", "priority": 20,
+            {"id": "take_profit_02", "name": "최초 수량 50% 익절 (+8.0%)", "priority": 20,
              "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
              "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 8.0}}],
-             "note": "모의 초안 +8.0% 잔량 전량 익절(최초 수량의 50% — 1차 50% 뒤 남은 잔량 · 비율 합계 100%)."},
+             "note": "모의 초안 +8.0% 조건 — 최초 매수 수량의 50%를 익절합니다(1차 50% 체결 뒤 잔량 전부와 같은 수량 · "
+                     "1차 미체결 시 최초 수량의 절반만 매도)."},
         ],
         "stop_loss": [{
             "id": "stop_loss_01", "name": "평단 -3.5% 이탈 전량 손절", "priority": 10,
