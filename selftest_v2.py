@@ -3249,6 +3249,208 @@ def unit_pr71_live_wire():
           and kis_quant.orderbook_provenance(ob_o)[0] == "real", str({k: ob_o.get(k) for k in ("source", "vi_cls_code", "ovtm_vi_cls_code")}))
 
 
+def unit_stage1_quote_ws():
+    """#2949 1단계 — 실전 키(4084) 조회 우선 quote_api · :21000 WS 연동 · H0STASP0 63컬럼 다중 레코드 ·
+    관심종목 삭제 unsubscribe · 41건 슬롯 예산(체결+호가 합산) · 주문 api() 분리 유지."""
+    print("\n[U10] #2949 1단계 — 조회 키 일원화 · 호가 63컬럼 파싱 · WS 구독 슬롯 정리")
+    import tempfile
+    src = open(DASH, encoding="utf-8").read()
+    ws_src = open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
+
+    def _ob_fields(code, n, base=10500.0):
+        f = [code, "093015", "0"]
+        f += [str(int(base) + i) for i in range(10)]
+        f += [str(int(base) - 10 - i) for i in range(10)]
+        f += [str(10 + i) for i in range(10)]
+        f += [str(20 + i) for i in range(10)]
+        f += ["550", "650", "5", "7"]                       # 43 총매도 · 44 총매수 · 45~ 시간외/증감
+        f += ["0"] * max(0, n - len(f))
+        return f[:n]
+
+    # ---- 1) H0STASP0 63컬럼 · count=2 (2번째 레코드가 어긋나 버리던 버그)
+    f63a, f63b = _ob_fields("005930", 63), _ob_fields("000660", 63, 20500.0)
+    p1 = ws_client.parse_kis_message("0|H0STASP0|002|" + "^".join(f63a + f63b))
+    b1 = p1.get("books") or []
+    check("#2949 H0STASP0 63컬럼 count=2 — 두 번째 레코드까지 살아 남음(종목코드·가격 정확 · field_count=63)",
+          p1.get("kind") == "orderbook" and len(b1) == 2 and [b["code"] for b in b1] == ["005930", "000660"]
+          and b1[1]["asks"][0]["price"] == 20500 and b1[1]["bids"][0]["price"] == 20490
+          and all(b.get("field_count") == 63 for b in b1), str([(b["code"], b.get("field_count")) for b in b1]))
+    # 63컬럼 1레코드
+    p1s = ws_client.parse_kis_message("0|H0STASP0|001|" + "^".join(f63a))
+    check("#2949 H0STASP0 63컬럼 1레코드 — 10호가·총잔량 그대로 파싱",
+          len(p1s.get("books") or []) == 1 and p1s["books"][0]["total_ask"] == 550
+          and p1s["books"][0]["total_bid"] == 650 and p1s["books"][0]["field_count"] == 63,
+          str((p1s.get("books") or [{}])[0].get("field_count")))
+    # 65컬럼(NXT/통합: 끝에 중간가 KMID/NMID 6필드) count=2
+    f65a = _ob_fields("005930", 59) + ["100", "200", "1", "300", "400", "2"]
+    f65b = _ob_fields("000660", 59, 20500.0) + ["110", "210", "1", "310", "410", "2"]
+    p2 = ws_client.parse_kis_message("0|H0STASP0|002|" + "^".join(f65a + f65b))
+    b2 = p2.get("books") or []
+    check("#2949 H0STASP0 65컬럼 count=2 — 2레코드 모두 + 중간가(KMID) 파싱",
+          len(b2) == 2 and [b["code"] for b in b2] == ["005930", "000660"]
+          and b2[0].get("kmid_price") == 100 and b2[1].get("kmid_price") == 110
+          and b2[1]["asks"][0]["price"] == 20500, str([(b["code"], b.get("kmid_price")) for b in b2]))
+    # 기존 59컬럼 count=2 호환
+    p3 = ws_client.parse_kis_message("0|H0STASP0|002|" + "^".join(_ob_fields("005930", 59) + _ob_fields("000660", 59)))
+    check("#2949 H0STASP0 59컬럼(KRX) count=2 호환 유지",
+          len(p3.get("books") or []) == 2 and p3["books"][1]["code"] == "000660")
+
+    # ---- 2) quote_source auto 실전 우선 (실전 키 있으면 어느 모드든 real · 없으면 paper)
+    real_wd_kb = wd._kb
+
+    class _FakeKeys:
+        has_real = True
+
+        @classmethod
+        def credentials(cls, kind="paper"):
+            if kind == "real":
+                return (("REALKEY", "REALSECRET", "12345678-01") if cls.has_real else ("", "", ""))
+            return ("PAPERKEY", "PAPERSECRET", "50123456-01")
+
+    try:
+        wd._kb = _FakeKeys
+        md = wd.MarketData(tempfile.mkdtemp())
+        md.settings_getter = lambda: {"quote_source": "auto"}
+        check("#2949 MarketData.quote_kind — 자동(auto) · 실전 키 있으면 real 우선", md.quote_kind() == "real", md.quote_kind())
+        md.settings_getter = lambda: {"quote_source": "paper"}
+        md.reset_api()
+        check("#2949 quote_source=paper 면 실전 키가 있어도 paper", md.quote_kind() == "paper", md.quote_kind())
+        md.settings_getter = lambda: {"quote_source": "real_readonly"}
+        md.reset_api()
+        check("#2949 quote_source=real_readonly · 실전 키 있으면 real", md.quote_kind() == "real", md.quote_kind())
+        _FakeKeys.has_real = False
+        md.settings_getter = lambda: {"quote_source": "auto"}
+        md.reset_api()
+        check("#2949 auto · 실전 키 없으면 paper 폴백", md.quote_kind() == "paper", md.quote_kind())
+        _FakeKeys.has_real = True
+        md.settings_getter = lambda: {"quote_source": "auto"}
+        md.reset_api()
+        # quote_api() 가 조회용 실전 인스턴스를 따로 타는지 (주문/잔고 api("real") 와 별개)
+        md._real_quote_api = lambda: "REAL-QUOTE-API"
+        md.api = lambda kind="paper": f"{kind}-API"
+        check("#2949 quote_api() — auto+실전키가면 실전 조회 전용 인스턴스(_real_quote_api)", md.quote_api() == "REAL-QUOTE-API")
+        md.settings_getter = lambda: {"quote_source": "paper"}
+        md.reset_api()
+        check("#2949 quote_api() — paper 면 api(\"paper\") 그대로", md.quote_api() == "paper-API")
+        # apply_tick kind 정렬 — 실전 조회 키면 WS 틱이 (종목, real) 칸에 쌓인다
+        md2 = wd.MarketData(tempfile.mkdtemp())
+        md2.settings_getter = lambda: {"quote_source": "auto"}
+        md2.apply_tick({"code": "005930", "price": 71000, "change_pct": 1.5, "volume": 10})
+        check("#2949 apply_tick — 조회 키(real)와 같은 칸에 틱 반영 · cached_quote 로 읽힘",
+              (("005930", "real") in md2._price) and (("005930", "paper") not in md2._price)
+              and (md2.cached_quote("005930") or {}).get("price") == 71000,
+              str(list(md2._price)))
+        # 로컬 모의서버(mock_base)는 실전 키가 있어도 paper
+        md3 = wd.MarketData(tempfile.mkdtemp(), mock_base="http://127.0.0.1:1")
+        md3.settings_getter = lambda: {"quote_source": "real_readonly"}
+        check("#2949 모의 테스트 서버 모드(mock_base)는 항상 paper", md3.quote_kind() == "paper", md3.quote_kind())
+    finally:
+        wd._kb = real_wd_kb
+
+    # ---- 3) 조회 경로 일원화 · 주문 경로 완전 분리 (소스 계약)
+    check("#2949 조회 일원화 — quote_api() 메서드 · minute_bars/chart_bars/refresh_indices/investor/수집기·프리페치 적용",
+          "def quote_api(self):" in src and "def quote_kind(self):" in src and "def quote_source(self):" in src
+          and src.count("api = self.quote_api()") >= 3 and "self.quote_api().index_daily" in src
+          and "api_getter=lambda: market.quote_api()" in src
+          and 'cfg["market"].quotes([s["code"] for s in symbols])' in src)
+    def _block(s, head, stop_at_next_def=True):
+        i = s.find(head)
+        if i < 0:
+            return ""
+        j = s.find("\n    def ", i + len(head)) if stop_at_next_def else -1
+        return s[i:j] if j > 0 else s[i:i + 8000]
+    bal_block = _block(src, "    def refresh_balance(self")
+    check("#2949 주문·잔고 분리 — refresh_balance 는 api(\"real\"/\"paper\") 명시 · quote_api 미사용",
+          'self.api("real" if real else "paper").balance()' in bal_block and "quote_api" not in bal_block,
+          bal_block[:80])
+    check("#2949 주문·잔고 분리 — ManualTrader._live · 취소/정정 api(\"real\"/\"paper\") 명시",
+          src.count('self.cfg["market"].api("real" if real else "paper")') >= 1
+          and src.count('cfg["market"].api("real" if mode == "real" else "paper")') >= 2)
+    check("#2949 실전 잠금 게이트 문구 유지 — 'LIVE'·confirm_real 확인",
+          'confirm:"LIVE"' in src and "confirm_real" in src and "live_trading_locked" in src)
+
+    # ---- 4) :21000 실전 WS 연동 (quote_source 실전 우선이면 WS kind·port 도 real)
+    class _FakeMarket:
+        mock_base = None
+
+        def quote_kind(self):
+            return "real"
+
+        def quote_source(self):
+            return "auto"
+    try:
+        wk = wd._ws_feed_kind({"default_mode": "dry", "market": _FakeMarket()})
+        md_paper = wd.MarketData(tempfile.mkdtemp())
+        md_paper.settings_getter = lambda: {"quote_source": "paper"}
+        wp = wd._ws_feed_kind({"default_mode": "dry", "market": md_paper})
+        check("#2949 _ws_feed_kind — quote_source 실전 우선이면 dry 모드에서도 real(:21000), 아니면 paper",
+              wk == "real" and wp == "paper" and wd._ws_feed_kind({"default_mode": "real"}) == "real", f"{wk}/{wp}")
+        cfg_ws = {"default_mode": "dry", "market": _FakeMarket()}
+        st_ws = wd.build_ws_status(cfg_ws)
+        check("#2949 build_ws_status — 실전 우선이면 key_kind=real · port=21000(WS_PORT_REAL)",
+              st_ws.get("key_kind") == "real" and st_ws.get("port") == ws_client.WS_PORT_REAL,
+              f"{st_ws.get('key_kind')}/{st_ws.get('port')}")
+    except Exception as e:
+        check("#2949 _ws_feed_kind · build_ws_status 실전 연동", False, f"{type(e).__name__}: {e}")
+    check("#2949 WS 재연결 — feed.start(paper=...) 로 kind 전달 · quote_source 저장 시 reset_api+reload",
+          "paper=(kind != \"real\")" in src and "paper=None" in ws_src and "self.paper = bool(paper)" in ws_src
+          and "quote_source_changed" in src and "# #2949: 시세 조회 키(quote_source)가 바뀌면" in src)
+
+    # ---- 5) 신규 관심종목 동적 구독 · 삭제 unsubscribe · 41건 슬롯 예산(체결+호가 합산)
+    sent_msgs = []
+
+    class _FakeWs:
+        def send_text(self, s):
+            sent_msgs.append(json.loads(s))
+
+    cli = ws_client.KisRealtimeClient("APPROVAL-T", paper=True)
+    cli._codes = [f"{i:06d}" for i in range(40)]
+    cli._ob_code = "000000"                    # 화면에 연 호가 종목 = 가장 오래된 종목
+    cli._stats["connected"] = True
+    cli._ws = _FakeWs()
+    r_add = cli.subscribe_symbol("999999")      # 체결 40 + 호가 1 = 41 가득 → 새 종목 추가
+    subs_add = [(m["header"]["tr_type"], m["body"]["input"]["tr_key"]) for m in sent_msgs]
+    check("#2949 41건 예산(체결+호가 합산) — 40관종+호가1 상태에서 신규 관종 추가 시 오래된 체결1개 해지 · 호가 종목(_ob_code)은 유지",
+          r_add.get("ok") and r_add.get("added") and r_add.get("evicted") == "000001"
+          and "000000" in cli._codes and cli._ob_code == "000000" and len(cli._codes) == 40
+          and subs_add == [("2", "000001"), ("1", "999999")] and cli._ob_code not in r_add.get("evicted_all"),
+          f"{r_add} subs={subs_add} n={len(cli._codes)}")
+    sent_msgs.clear()
+    r_del = cli.unsubscribe_symbol("999999")
+    r_del2 = cli.unsubscribe_symbol("999999")  # 이미 없음 — 전송 안 함
+    check("#2949 관심종목 삭제 시 unsubscribe — 체결 구독 tr_type=2 전송·목록 제거 · 없는 종목은 재전송 안 함",
+          r_del.get("removed") and r_del.get("sent") and len(cli._codes) == 39
+          and [(m["header"]["tr_type"], m["body"]["input"]["tr_key"]) for m in sent_msgs] == [("2", "999999")]
+          and r_del2.get("removed") is False and r_del2.get("sent") is False,
+          f"{r_del} / {r_del2}")
+    sent_msgs.clear()
+    # 40관종 + 호가1 에서 삭제 뒤 다시 추가 → 해지 없이 자리 생김(체결 41 → 호가 여유)
+    cli._codes = [f"{i:06d}" for i in range(1, 40)]
+    r_add2 = cli.subscribe_symbol("888888")
+    check("#2949 관종 삭제 뒤 빈자리 — 해지 없이 새 종목 체결 구독(호가 1건 예산 유지)",
+          r_add2.get("evicted") is None and len(cli._codes) == 40
+          and [(m["header"]["tr_type"], m["body"]["input"]["tr_key"]) for m in sent_msgs] == [("1", "888888")],
+          f"{r_add2}")
+    feed_u = ws_client.RealtimeFeed(paper=False)
+    feed_u.client = ws_client.KisRealtimeClient("APPROVAL-U", paper=False)
+    feed_u.client._codes = ["005930", "000660"]
+    fu = feed_u.unsubscribe_symbol("000660")
+    check("#2949 RealtimeFeed.unsubscribe_symbol — 클라이언트 구독 목록에서 제거 · 실전 paper=False 유지",
+          fu.get("ok") and "000660" not in feed_u.client._codes and feed_u.paper is False,
+          f"{fu}")
+    # _handle_watchlist 삭제·전체삭제 경로가 unsubscribe 를 부르는지(소스 계약)
+    wl_block = src[src.find("def _handle_watchlist(self, body):"):src.find("def _handle_import(self, body):")]
+    check("#2949 _handle_watchlist 삭제·전체삭제 — _ws_unsubscribe_watchlist_symbol 호출",
+          "_ws_unsubscribe_watchlist_symbol(self.cfg, code)" in wl_block
+          and "_ws_unsubscribe_watchlist_symbol(self.cfg, _c)" in wl_block, wl_block[-120:].replace("\n", " "))
+
+    # ---- 6) 호가창 고속화(첫 응답 REST → WS 전환 대기 구간 · innerHTML 재생성 완화)
+    check("#2949 호가창 고속화 — ws_pending 이면 0.7초 재조회 · 행 구조가 같은 호가는 innerHTML 재생성 없이 갱신",
+          "OB.data.ws_pending" in src and '"ws_pending"' in src
+          and "patchObRows" in src and "hostA.dataset.sig" in src
+          and "OB.data.source === \"ws\" ? 700 : 3500" in src)
+
+
 def main():
     print(f"작업 폴더: {WORK}")
     os.makedirs(WORK, exist_ok=True)
@@ -3256,6 +3458,7 @@ def main():
     unit_ws()
     unit_kis_quant()
     unit_pr71_live_wire()
+    unit_stage1_quote_ws()
     unit_collector()
     unit_resample_bars()
     unit_bot_mtf()

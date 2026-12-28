@@ -511,7 +511,10 @@ DEFAULT_SETTINGS = {
     "poll_seconds": 30,
     "pending_timeout_minutes": 30,       # 미체결 지정가 주문 자동 취소 기준(분) — pending 고착으로 슬롯·예수금 잠식 방지
     "rate_limit_seconds": 0.75,         # 모의투자 API 유량 보호 (0.75초 간격)
-    "quote_source": "auto",             # v2.0.4: 시세·호가 조회 키 — auto(모드 따름) / paper / real_readonly(시세 조회 전용 실전키)
+    # #2949: 실전 조회 전용 KisApi 호출 간격(초) — 주문·잔고(0.75초)와 인스턴스를 분리해 조회만 이 간격을 쓴다.
+    #  공유 최소 간격(kis_bot.MIN_SHARED_GAP=0.20)이 하한이라 0.20 미만은 적용되지 않는다.
+    "real_quote_rate_limit_seconds": 0.20,
+    "quote_source": "auto",             # v2.0.4: 시세·호가 조회 키 — auto(실전 키 있으면 실전 우선, 없으면 모의) / paper / real_readonly(시세 조회 전용 실전키)
     "no_rebuy_same_day": True,          # 당일 동일 종목 재매수 금지
     "order_type": "limit",              # 주문 호가 방식: limit 지정가 / market 시장가
     "order_offset_ticks": 0,            # 지정가 호가 오프셋 (0=현재가, -1=한 호가 아래, +1=한 호가 위)
