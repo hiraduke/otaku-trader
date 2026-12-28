@@ -1579,12 +1579,18 @@ def t_ui():
         # --- #901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음(매도/매수 칸 같은 높이로 채움)
         ob1 = pg.evaluate("""(() => {
             const w = document.getElementById('obWrap'), ask = document.getElementById('obAsks'), bid = document.getElementById('obBids');
+            const bh = w.querySelector('.ob-side-h.bid');
             const m = () => {
               const wr = w.getBoundingClientRect(), ar = ask.getBoundingClientRect(), br = bid.getBoundingClientRect();
+              const hr = bh ? bh.getBoundingClientRect() : null;
               return {idle: w.classList.contains('ob-idle'), wrapBottom: Math.round(wr.bottom), bidsBottom: Math.round(br.bottom),
                       askH: Math.round(ar.height), bidH: Math.round(br.height),
                       bidText: (bid.innerText || '').trim().slice(0, 60), askText: (ask.innerText || '').trim().slice(0, 40),
-                      gapBelowBids: Math.round(wr.bottom - br.bottom), wrapH: Math.round(wr.height),
+                      gapBelowBids: Math.round(wr.bottom - br.bottom),
+                      bidHdrTop: hr ? Math.round(hr.top) : null, bidHdrBottom: hr ? Math.round(hr.bottom) : null,
+                      gapBelowBidHdr: hr ? Math.round(wr.bottom - hr.bottom) : null,
+                      bidHdrUnderBids: !!hr && hr.top >= br.bottom - 1 && hr.top <= br.bottom + 2,
+                      wrapH: Math.round(wr.height),
                       rows: bid.querySelectorAll('.ob-row').length};
             };
             const loaded = m();
@@ -1593,11 +1599,13 @@ def t_ui():
             ORD.code = oCode; renderOrderbook();
             return {loaded, idle};
         })()""")
-        check("#901·#4903·#4904 첫 화면 오른쪽 호가창 — 자동 복원으로 호가 10단 표시(매도/매수 같은 높이) · 빈 호가창(.ob-idle)은 매수호가 아래 빈 여백 없이 균등 채움",
+        check("#901·#4903·#4904·#2994 첫 화면 오른쪽 호가창 — 자동 복원으로 호가 10단 표시(매도/매수 같은 높이) · 매수 호가 합계 줄은 매수 10호가 아래 · 빈 호가창(.ob-idle)은 합계 줄 아래 빈 여백 없이 균등 채움",
               (not ob1["loaded"]["idle"]) and ob1["loaded"]["rows"] > 0 and ob1["loaded"]["askH"] > 40
               and abs(ob1["loaded"]["askH"] - ob1["loaded"]["bidH"]) <= 2
               and ob1["loaded"]["askText"] != "" and ob1["loaded"]["bidText"] != ""
-              and ob1["idle"]["idle"] and ob1["idle"]["gapBelowBids"] <= 2 and abs(ob1["idle"]["askH"] - ob1["idle"]["bidH"]) <= 2
+              and ob1["loaded"]["bidHdrUnderBids"]
+              and ob1["idle"]["idle"] and ob1["idle"]["gapBelowBidHdr"] <= 2 and ob1["idle"]["bidHdrUnderBids"]
+              and abs(ob1["idle"]["askH"] - ob1["idle"]["bidH"]) <= 2
               and ob1["idle"]["bidText"] != "" and ob1["idle"]["askH"] > 40 and ob1["idle"]["wrapH"] > 80,
               str(ob1)[:420])
 

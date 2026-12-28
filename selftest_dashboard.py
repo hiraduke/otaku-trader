@@ -195,7 +195,10 @@ def t1_화면():
     check("수동 매수/매도 UI", "수동 매수 / 매도" in html and "ordSubmit" in html)
     check("우측 3단 순서: 로그 → 호가 → 잔고",
           html.index("panel log-panel") < html.index("panel order-panel") < html.index("panel acct-panel"))
-    check("10호가 호가주문창 UI", all(k in html for k in ("호가 주문", "obAsks", "obBids", "obNowPx", "ob-wrap")))
+    check("#2994·#2995 10호가 호가주문창 UI — 중앙 기준가(현재가) 행 없음 · 매수 호가 합계 줄은 매수 10호가 아래 · 가격 옆 전일대비 상승률% 칸",
+          all(k in html for k in ("호가 주문", "obAsks", "obBids", "obAskTot", "obBidTot", "ob-wrap", "obPctOf", "ob-pct"))
+          and 'id="obNowRow"' not in html and "ob-now-row" not in html
+          and html.index('class="ob-side-h ask"') < html.index('id="obAsks"') < html.index('id="obBids"') < html.index('class="ob-side-h bid"'))
     check("좌측 관심종목 스윙/단타 분리 UI (탭 없이 한 목록 · 종목명 검색 추가 · #7095 입력창 항상 보임·버튼 삭제)",
           all(k in html for k in ("관심종목", "스윙", "단타", "scalpList", "wlQuery",
                                   "wl-results", "symbol_search"))

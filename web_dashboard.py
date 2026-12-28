@@ -8782,7 +8782,7 @@ input::placeholder{color:#4f596a}
 .mord-st.modify{background:#1d2b3a;color:#8ab6e8}
 /* #901: 종목 미선택(첫 화면)에는 매도호가·매수호가 칸을 같은 높이로 나눠 채워 매수호가 아래 빈 여백이 남지 않게 한다 */
 .ob-wrap.ob-idle{display:flex;flex-direction:column}
-.ob-wrap.ob-idle .ob-side-h,.ob-wrap.ob-idle .ob-now-row{flex:0 0 auto}
+.ob-wrap.ob-idle .ob-side-h{flex:0 0 auto}
 .ob-wrap.ob-idle .ob-rows{flex:1 1 0;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .ob-wrap.ob-idle .ob-empty{padding:6px 10px}
 .ob-side-h{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:2px 6px;font-size:9.5px;font-weight:500;letter-spacing:.1px;background:#12161b;border-bottom:1px solid var(--line)}
@@ -8790,7 +8790,7 @@ input::placeholder{color:#4f596a}
 .ob-side-h.bid{color:#d69098}
 .ob-side-h i{font-style:normal;font-weight:600;color:var(--dim);font-size:9px}
 .ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
-.ob-row{display:grid;grid-template-columns:22px 66px 1fr 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
+.ob-row{display:grid;grid-template-columns:22px 66px auto minmax(0,1fr) 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
 .ob-row:hover{background:#1b212a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
 /* #2488·#2537: 현재가와 일치하는 호가 행 전체 강조 — inset box-shadow 0.5px(DPR2 1물리픽셀·DPR1 AA 절반)로 가장 가는 테두리, 레이아웃 밀림 0px (outline 은 크로미움에서 0.5px도 1px로 스냅되어 제외) */
@@ -8798,6 +8798,7 @@ input::placeholder{color:#4f596a}
 .ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
 .ob-row .ob-px{text-align:right;font-weight:500}
+.ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:2px}
 .ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden}
 .ob-row .ob-bars i{position:absolute;top:0;bottom:0;left:0;display:block;border-radius:2px;opacity:.55}
 .ob-row .ob-qty{text-align:right;color:#b9c4d6;font-size:10px}
@@ -8805,10 +8806,6 @@ input::placeholder{color:#4f596a}
 .ob-row.ask .ob-bars i{background:#5f87b8}
 .ob-row.bid .ob-px{color:#d4909c}
 .ob-row.bid .ob-bars i{background:#c8656f}
-.ob-now-row{display:flex;align-items:center;gap:6px;padding:4px 6px;background:#1a2432;border-top:1px solid #2c3c4e;border-bottom:1px solid #2c3c4e;font-variant-numeric:tabular-nums}
-.ob-now-row .ob-now-name{flex:1;min-width:0;font-size:10.5px;font-weight:500;color:#c3cad4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ob-now-row b{font-size:14px;font-weight:500;color:#fff;white-space:nowrap}
-.ob-now-row .ob-chg{font-size:10.5px;font-weight:500;white-space:nowrap}
 .ob-empty{padding:16px 10px;text-align:center;color:var(--muted);font-size:10.5px;line-height:1.55}
 .ob-empty b{color:var(--text)}
 .ticket{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:3px}
@@ -9813,7 +9810,7 @@ body,button,input,select,textarea,option,.btn,.btn.xs,.btn.sm,.subtabs button,.p
 .logbox{font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;font-size:13px;line-height:1.55;padding:6px 9px;background:#0d1115}
 .logbox .tl-row, .logbox .tl-row .tl-x b, .logbox .tl-row .tl-x .code, .logbox .tl-row .badge, .logbox .tl-row b{font-weight:400}
 /* 숫자 칸 — 시세·호가·체결창·잔고 tabular-nums */
-.num,.lrow .l-px b,.lrow .l-chg,.lrow .l-mult,.ob-wrap,.ob-row,.ob-now-row,.tape-box,.tape-sum b,.tape-row,.tape-row b,
+.num,.lrow .l-px b,.lrow .l-chg,.lrow .l-mult,.ob-wrap,.ob-row,.tape-box,.tape-sum b,.tape-row,.tape-row b,
 .acct2-grid,.al .v,.ch-info,.ch-info .v,.cstat b,.ret-list,.perf-list,.mord-row,.dt td.num,.rv-stat b,.pstat b,.lrow{font-variant-numeric:tabular-nums}
 /* EZT 박스·버튼 — 차분한 무채색 다크 · 1px 테두리 · 넉넉한 padding · 절제된 라운드 */
 .panel,.left-box,.gbox,.collect-box,.bulk-box,.rule-row,.strat-card,.modal,.tape-box,.acct-list-head,.tunnel-url{border-radius:8px}
@@ -10156,7 +10153,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding:3px 4px}
 /* #2631 폰트 사이즈 통일 — 좌·중·우 세 창 같은 항목 같은 크기: 본문·숫자·버튼·탭 13px / 표 헤더·보조 라벨 12px */
 body,button,input,select,textarea,option,
 .btn,.tabs button,.subtabs button,.pgsubtabs button,.pagetabs button,.seg button,.ch-mode-btn,
-.logbox,.tape-box,.tape-row,.tape-row b,.ob-row,.ob-now-row,.mord-row,
+.logbox,.tape-box,.tape-row,.tape-row b,.ob-row,.mord-row,
 .al .v,.cstat b,.ch-info,.ch-info .v,.ret-row,.ret-row .rn b,.num,.dt td,.dt td.num,
 .lrow .l-name b,.lrow .l-px b,.lrow .l-chg,.lrow .l-mult{font-size:13px}
 table.dt.dock-table{font-size:13px}
@@ -10459,21 +10456,19 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .order-cols>.ticket .seg{border-radius:3px}
 .order-cols>.ticket .seg button{padding:2px 4px;font-size:11.5px}
 .order-cols>.ticket .calc{grid-column:auto;flex-wrap:wrap;gap:1px 6px;font-size:10.5px;padding:2px 5px;line-height:1.45}
+.order-cols>.ticket .calc span{word-break:keep-all}
 .order-cols>.ticket .ticket-foot{display:flex;gap:3px;margin-top:2px;position:sticky;bottom:0;background:var(--panel);padding-top:2px}
 .order-cols>.ticket #ordSubmit{flex:1 1 auto;min-width:0;white-space:nowrap;min-height:28px;font-size:12.5px;line-height:1.2;padding:5px 4px;display:inline-flex;align-items:center;justify-content:center}
 .order-cols>.ticket #ordAll{white-space:nowrap;min-height:28px;padding:5px 6px;flex:0 0 auto}
-.order-cols>.ob-wrap{flex:0 0 43%;width:43%;min-width:0;min-height:0;max-height:none}
+.order-cols>.ob-wrap{flex:0 0 50%;width:50%;min-width:0;min-height:0;max-height:none}
 .order-cols>.ob-wrap .ob-side-h{padding:2px 4px;gap:2px;font-size:11px;white-space:nowrap;overflow:hidden}
 .order-cols>.ob-wrap .ob-side-h i{display:none}
-.order-cols>.ob-wrap .ob-row{grid-template-columns:11px minmax(0,1fr) minmax(0,.55fr) auto;gap:2px;padding:0 3px;font-size:12.5px}
+.order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(12px,.5fr) auto;gap:1px;padding:0 1px;font-size:12.5px}
 .order-cols>.ob-wrap .ob-row .ob-lv{font-size:8px}
-.order-cols>.ob-wrap .ob-now-row{padding:3px 4px;gap:3px}
-.order-cols>.ob-wrap .ob-now-row b{font-size:12.5px}
-.order-cols>.ob-wrap .ob-now-row .ob-now-chg,.order-cols>.ob-wrap .ob-now-row .ob-chg{font-size:11px}
 .ord-split{flex:0 0 4px;cursor:col-resize;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(120,160,205,.28),transparent)}
 .ord-split:hover,.ord-split.drag{background:rgba(120,160,205,.35)}
 @media (max-width:1280px){
-  .order-cols>.ob-wrap{flex-basis:42%;width:42%}
+  .order-cols>.ob-wrap{flex-basis:49%;width:49%}
   .order-cols>.ticket{min-width:112px}
 }
 /* (9) 하단 좌측 전략 메뉴 #3239~#3245 — 세로 탭 + 1px 라인 묶음 + 다른 칸과 같은 배경 + 매수/매도 토글 + 몫 + 추가 */
@@ -10613,8 +10608,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .field label,.hold-chip{font-size:12px}
 .order-cols>.ticket .seg button,.seg.mini button{font-size:12px}
 .order-cols>.ticket .calc,.order-cols>.ticket .calc b{font-size:12px}
-.order-cols>.ob-wrap .ob-side-h,.order-cols>.ob-wrap .ob-now-row .ob-now-chg,.order-cols>.ob-wrap .ob-now-row .ob-chg{font-size:12px}
-.ob-src,.ob-empty,.ob-now-row .ob-now-name,.ob-row .ob-qty,.ob-row .ob-lv,.ch-hint-sr,.ch-scroll-lbl{font-size:12px}
+.order-cols>.ob-wrap .ob-side-h{font-size:12px}
+.ob-src,.ob-empty,.ob-row .ob-qty,.ob-row .ob-lv,.ch-hint-sr,.ch-scroll-lbl{font-size:12px}
 .strat-side-toggle button,.strat-vadd,.st-add,.sc-en,.strat-card .sc-en,.sc-mok,.strat-hint,.strat-sec-h .btn,.tbl-filter-now,.tbl-filter-now b,.csf-item{font-size:12px}
 .strat-vmng{width:auto;min-width:52px;padding:0 5px;font-size:12px}
 .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px}
@@ -11465,13 +11460,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
               <div class="ob-wrap ob-idle" id="obWrap">
                 <div class="ob-side-h ask"><span>매도 호가</span><i>10호가 → 1호가</i><b id="obAskTot"></b></div>
                 <div class="ob-rows" id="obAsks"><div class="ob-empty">종목을 누르거나 종목코드를 넣으면 <b>10호가</b>가 표시됩니다.</div></div>
-                <div class="ob-now-row" id="obNowRow">
-                  <span class="ob-now-name" id="obNowName">—</span>
-                  <b id="obNowPx">—</b>
-                  <span class="ob-chg" id="obNowChg"></span>
-                </div>
-                <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
+                <!-- #2994·#2995: 중앙 기준가(현재가) 행 삭제 · 매수 호가 합계 줄은 매수 10호가 아래로 이동 -->
                 <div class="ob-rows" id="obBids"><div class="ob-empty">매수 호가가 여기에 표시됩니다.</div></div>
+                <div class="ob-side-h bid"><span>매수 호가</span><i>1호가 → 10호가</i><b id="obBidTot"></b></div>
               </div>
             </div>
           </div>
@@ -12627,10 +12618,9 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
 .ob-row .ob-qty{font-size:13px}
 .ob-row .ob-lv{font-size:12px}
 .ob-side-h,.order-cols>.ob-wrap .ob-side-h{font-size:12.5px}
-.order-cols>.ob-wrap .ob-now-row b{font-size:13px}
-.order-cols>.ob-wrap .ob-now-row .ob-now-name{font-size:12.5px}
-.order-cols>.ob-wrap .ob-now-row .ob-now-chg,.order-cols>.ob-wrap .ob-now-row .ob-chg{font-size:12.5px}
-.order-cols>.ob-wrap .ob-row{grid-template-columns:11px minmax(0,1fr) minmax(34px,.6fr) auto;gap:2px;padding:0 2px}
+.ob-row .ob-pct{font-size:12px}
+.order-cols>.ob-wrap .ob-row .ob-qty{font-size:12px}
+.order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(12px,.5fr) auto;gap:1px;padding:0 1px}
 .tape-box,.tape-row,.tape-row b{font-size:13px}
 .tape-head{font-size:12.5px}
 .tape-sum{font-size:12.5px}
@@ -15938,19 +15928,25 @@ function obPxNum(v){
   const num = Number(s);
   return isFinite(num) ? num : 0;
 }
-function obRowHtml(x, side, maxQ, selPx, curPx){
+/* #2995: 호가 가격 옆 전일대비 상승률% — 전일종가(prev_close)가 없으면 빈칸으로 안전 처리 */
+function obPctOf(px, prevClose){
+  if (!(prevClose > 0) || !(px > 0)) return null;
+  const ch = Math.round((px / prevClose - 1) * 10000) / 100 || 0;
+  return {txt: pct(ch), cls: cls(ch), ch};
+}
+function obRowHtml(x, side, maxQ, selPx, curPx, prevClose){
   const w = Math.max(2, Math.round((Number(x.qty)||0)/Math.max(1,maxQ)*100));
   const px = obPxNum(x.price);
   const isCur = curPx > 0 && px > 0 && px === curPx;   // #2488: 현재가 일치 행만 강조(0·null·NaN·불일치는 강조 없음)
+  const chg = obPctOf(px, prevClose);                  // #2995: 가격 옆 전일대비 상승률%
   return `<div class="ob-row ${side}${selPx && px===selPx ? " sel" : ""}${isCur ? " ob-cur" : ""}" data-side="${side}" data-px="${px}" data-lv="${x.level}"${isCur ? ' data-cur="1"' : ""} title="클릭하면 주문 단가에 입력됩니다 · ${n(x.price)}원">
-      <span class="ob-lv">${x.level}</span><span class="ob-px">${n(x.price)}</span>
+      <span class="ob-lv">${x.level}</span><span class="ob-px">${n(x.price)}</span><span class="ob-pct${chg ? " " + chg.cls : ""}">${chg ? chg.txt : ""}</span>
       <span class="ob-bars"><i style="width:${w}%"></i></span><span class="ob-qty">${n(x.qty)}</span></div>`;
 }
 function renderOrderbook(){
   const hostA = $("obAsks"), hostB = $("obBids");
   if (!hostA || !hostB) return;
   const d = OB.data, code = (ORD.code||"").toUpperCase();
-  const nowName = $("obNowName"), nowPx = $("obNowPx"), nowChg = $("obNowChg");
   const srcEl = $("obSrc"), askTot = $("obAskTot"), bidTot = $("obBidTot");
   if (!d || OB.code !== code){
     const msg = OB.err ? `지금 사려는 값·팔려는 값을 불러오지 못했습니다.<br><b>${esc(OB.err)}</b>`
@@ -15959,9 +15955,6 @@ function renderOrderbook(){
     hostA.innerHTML = `<div class="ob-empty">${msg}</div>`;
     hostB.innerHTML = `<div class="ob-empty">${OB.err ? "지금 사려는 값을 표시할 수 없습니다." : "매수 호가가 여기에 표시됩니다."}</div>`;
     hostA.dataset.sig = ""; hostB.dataset.sig = "";
-    if (nowName) nowName.textContent = "—";
-    if (nowPx) nowPx.textContent = "—";
-    if (nowChg){ nowChg.textContent = ""; nowChg.className = "ob-chg"; }
     if (srcEl) srcEl.textContent = "종목을 누르거나 종목코드를 넣으세요";
     if (askTot) askTot.textContent = ""; if (bidTot) bidTot.textContent = "";
     paintOrdRef();   // #2540: 호가가 비면 기준가도 다른 출처/—로 되돌린다
@@ -15972,9 +15965,10 @@ function renderOrderbook(){
   const maxQ = Math.max(1, ...(d.asks||[]).map(x=>Number(x.qty)||0), ...(d.bids||[]).map(x=>Number(x.qty)||0));
   const selPx = ORD.type === "limit" ? Number($("ordPrice").value||0) : 0;
   const curPx = obPxNum(d.price);   // #2488: 호가 갱신·현재가 변동 때마다 다시 계산 → 이전 행 해제·새 행 강조
+  const prevClose = obPxNum(d.prev_close);   // #2995: 가격 옆 전일대비 상승률% 계산 기준(없으면 0 → 미표시)
   if ($("obWrap")) $("obWrap").classList.remove("ob-idle");
   /* #2887: 호가 가격·단계 구성이 그대로면 행을 다시 만들지 않고 잔량·막대·강조만 바꿔 0.7초 갱신의 innerHTML 재생성 비용을 없엔다 */
-  const obSig = (OB.code||code) + "|" + asks.map(x=>x.level+":"+x.price).join(",") + "|" + bids.map(x=>x.level+":"+x.price).join(",");
+  const obSig = (OB.code||code) + "|" + asks.map(x=>x.level+":"+x.price).join(",") + "|" + bids.map(x=>x.level+":"+x.price).join(",") + "|" + prevClose;
   if (hostA.dataset.sig === obSig && hostB.dataset.sig === obSig
       && hostA.children.length === asks.length && hostB.children.length === bids.length && asks.length){
     const patchObRows = (host, rows) => {
@@ -15990,17 +15984,9 @@ function renderOrderbook(){
     };
     patchObRows(hostA, asks); patchObRows(hostB, bids);
   } else {
-  hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx,curPx)).join("");
-  hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx,curPx)).join("");
+  hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx,curPx,prevClose)).join("");
+  hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx,curPx,prevClose)).join("");
   hostA.dataset.sig = obSig; hostB.dataset.sig = obSig;
-  }
-  const nm = d.name || ((CH.data && CH.data.code===code) ? CH.data.name : "") || code;
-  if (nowName) nowName.textContent = nm;
-  if (nowPx) nowPx.textContent = d.price ? won(d.price) : "—";
-  if (nowChg){
-    const ch = d.change_pct;
-    nowChg.textContent = (ch==null||isNaN(ch)) ? "" : pct(ch);
-    nowChg.className = "ob-chg " + cls(ch);
   }
   if (srcEl){
     let t = d.time ? String(d.time) : "";
@@ -24296,7 +24282,7 @@ function tsortTick(){
 
 /* ---------- #3252 수동주문(좌) | 10호가(우, 폭 축소) — 폭·위치 localStorage 유지 ---------- */
 const ORDS = {
-  obPct: (() => { try { const v = parseFloat(localStorage.getItem("kisDashOrdObW")); return (isFinite(v) && v >= 28 && v <= 60) ? v : 43; } catch(e){ return 43; } })(),
+  obPct: (() => { try { const v = parseFloat(localStorage.getItem("kisDashOrdObW")); return (isFinite(v) && v >= 28 && v <= 60) ? v : 50; } catch(e){ return 50; } })(),
   swap: (() => { try { return localStorage.getItem("kisDashOrdSwap") === "1"; } catch(e){ return false; } })()
 };
 function applyOrdLayout(){
@@ -24335,7 +24321,7 @@ function applyOrdLayout(){
 applyOrdLayout();
 /* 호가창 폭 설정 저장 — 폭 조절 뒤 브라우저(localStorage)에 기억해 새로고침해도 유지 */
 function setOrdObPct(p){
-  ORDS.obPct = Math.max(30, Math.min(58, Number(p) || 43));
+  ORDS.obPct = Math.max(30, Math.min(58, Number(p) || 50));
   applyOrdLayout();
   try { localStorage.setItem("kisDashOrdObW", String(Math.round(ORDS.obPct * 10) / 10)); } catch(e){}
   return ORDS.obPct;
