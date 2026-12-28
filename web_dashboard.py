@@ -8773,6 +8773,13 @@ input::placeholder{color:#4f596a}
 .mord-tag{display:inline-block;padding:0 4px;border-radius:3px;font-size:9.5px;line-height:14px}
 .mord-tag.manual{background:#1d2c3d;color:#8fc1ff;border:1px solid #2f4f73}
 .mord-tag.bot{background:#2a2440;color:#c4b1ff;border:1px solid #4b3f78}
+/* #3537: 내 주문(주문 이력) 계좌 구분 배지 — 가상(초록)/모의(파랑)/실전(빨강) + 계좌 끝 4자리 */
+.mord-tag.cmode{margin-left:3px;border:1px solid #33404f;background:#161d26;color:#93a1b3}
+.mord-tag.cmode.dry{background:#143226;color:#8ff0cc;border-color:#2c6b52}
+.mord-tag.cmode.live{background:#1a2c44;color:#a9cdff;border-color:#345a88}
+.mord-tag.cmode.real{background:#3a1c22;color:#ffb3bd;border-color:#75343f}
+/* 출처 칸은 수동/자동매매 + 계좌 배지를 줄바꿈해 보여 준다(칸이 좁아 잘리지 않게) */
+#myOrdTable td.mord-src{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5}
 .mord-st{padding:0 4px;border-radius:3px;line-height:14px;display:inline-block}
 .mord-st.recv{background:#1b222c;color:#a9b7c8}
 .mord-st.partial{background:#2a2412;color:#e0b050}
@@ -9023,6 +9030,9 @@ tr.blocked td{color:#c8b0b8}
 .ch-info .ch-tr b.down{color:#9db2c8}
 #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 #toast.bad{border-color:#4e2a31;background:#241a1d;color:#e0b3bb}
+/* #3537: 주문 성공 토스트의 [취소] 버튼(미체결 주문 취소 연결) */
+#toast .tst-act{margin-left:9px;border:1px solid #4a5f79;border-radius:3px;background:#233043;color:#e6edf5;font-size:12px;font-weight:600;padding:1px 8px;cursor:pointer;line-height:17px;vertical-align:middle}
+#toast .tst-act:hover{background:#2f4560;border-color:#6c8fb5}
 .foot{color:#4c5566;font-size:11px;text-align:right;padding:0;flex:0 0 auto}
 /* ---------- 페이지 맨 아래 상태바 (일반 안내·힌트 전용) ---------- */
 .statusbar{display:flex;align-items:center;gap:12px;padding:3px 12px;min-height:24px;background:#0f1318;border-top:1px solid var(--line2);flex:0 0 auto;overflow:hidden}
@@ -13558,7 +13568,19 @@ function eok(v){ if(v==null||v==="") return "—"; return (Number(v)/1e8).toFixe
 function pct(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+x.toFixed(2)+"%"; }
 function cls(v){ if(v==null||v==="") return "zero"; const x=Number(v); return x>0?"up":(x<0?"down":"zero"); }
 function signedWon(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+n(x)+"원"; }
-function toast(msg, bad){ const t=$("toast"); t.textContent=msg; t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, 4200); }
+function toast(msg, bad, action){ const t=$("toast");
+  if (action && action.label){
+    /* #3537: 토스트 안 [취소] 같은 동작 버튼(예: 방금 접수한 미체결 주문 취소) */
+    t.textContent = "";
+    const s = document.createElement("span"); s.className = "tst-txt"; s.textContent = String(msg == null ? "" : msg);
+    const b = document.createElement("button"); b.type = "button"; b.className = "tst-act"; b.textContent = action.label;
+    if (action.title) b.title = action.title;
+    b.onclick = (ev) => { try { ev.stopPropagation(); } catch(e){} t.className = ""; clearTimeout(t._h); try { if (typeof action.onClick === "function") action.onClick(); } catch(e){} };
+    t.appendChild(s); t.appendChild(b);
+  } else {
+    t.textContent = msg;
+  }
+  t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, action ? 7000 : 4200); }
 function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleString("ko-KR",{hour12:false}); }
 /* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ---------- */
 const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null};
@@ -16049,7 +16071,8 @@ function renderOrderbook(){
       const heldTxt = ORD.side === "sell" ? ` · 보유 ${n(ref && ref.pos ? ref.pos.qty : 0)}주` : "";
       toast(`${n(px)}원을 지정가로 넣었습니다${heldTxt}`);
       // #2597~#2601: 호가창 클릭 → 메인 차트 수평 주문선(초안) 생성/이동 (기존 주문창 동기화는 그대로)
-      try { if (window.ChartOrderLines) ChartOrderLines.onOrderbookClick(px, el.dataset.side); } catch(e){}
+      // #3517·#3525·#3532: 원클릭 HTS — 가상 연습·모의·실전 3모드 모두 호가 가격 클릭 즉시 주문 전송 + 차트 라인 즉시 생성
+      try { if (window.ChartOrderLines) ChartOrderLines.onOrderbookClick(px, el.dataset.side, true); } catch(e){}
     };
   });
 }
@@ -16093,6 +16116,38 @@ document.querySelectorAll("#ordSide button").forEach(b=>{ b.onclick = ()=>{ ORD.
 document.querySelectorAll("#ordType button").forEach(b=>{ b.onclick = ()=>{ ORD.type=b.dataset.type; updateOrderForm(); }; });
 $("ordAll").onclick = ()=>{ const ref = orderRef(); if (ref&&ref.pos) { $("ordQty").value = ref.pos.qty; updateOrderForm(); toast(`보유 ${n(ref.pos.qty)}주를 수량에 넣었습니다.`); } else toast("보유 수량이 없습니다.", true); };
 
+/* #3517·#3532: 가상 연습·모의·실전 수동 주문 즉시 전송 토스트 — 모드 · 종목 · 구분 · 수량 · 가격 */
+function orderInstantToast(m, side, name, qty, type, px, done){
+  const tag = (m === "live") ? "모의" : (m === "real" ? "실전" : "가상 연습");
+  const sd = (side === "sell") ? "매도" : "매수";
+  const priceTxt = (type === "limit") ? ("지정가 " + won(px)) : (px ? ("시장가 " + won(px)) : "시장가");
+  const tail = done ? ((m === "dry") ? " — 기록했습니다" : " — 전송했습니다") : "";
+  return tag + " " + sd + " · " + (name || "종목") + " " + n(Math.floor(Number(qty) || 0)) + "주 · " + priceTxt + tail;
+}
+/* #3537: 방금 접수한 미체결 주문을 토스트 [취소] 버튼에서 바로 취소한다 (기존 /api/order_cancel) */
+async function cancelRecentOrderApi(m, code, odno){
+  try{
+    const r = await api("/api/order_cancel", {method:"POST", body:JSON.stringify({mode:m, code:code, odno:odno})});
+    toast(r.message || "미체결 주문을 취소했습니다.");
+    try { await refresh(); } catch(e){}
+    try { if (typeof loadOrderbook === "function") loadOrderbook(true); } catch(e){}
+    try { if (window.ChartOrderLines && ChartOrderLines._loadPending) ChartOrderLines._loadPending(true); } catch(e){}
+  }catch(e){ toast((e && e.message) || "미체결 주문을 취소하지 못했습니다.", true); }
+}
+function toastOrderResult(m, side, nm, qty, type, px, code, odno, done){
+  const msg = orderInstantToast(m, side, nm, qty, type, px, done);
+  if (m === "dry"){
+    /* 가상 연습은 즉시 원장 기록(체결) — 취소할 미체결 주문이 없다는 안내만 보여 준다 */
+    toast(msg, false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
+      onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+  } else if (odno){
+    toast(msg, false, {label: "취소", title: "방금 접수한 미체결 주문을 취소합니다",
+      onClick: () => cancelRecentOrderApi(m, code, odno)});
+  } else {
+    toast(msg, false, {label: "취소", title: "취소할 미체결 주문이 없습니다",
+      onClick: () => toast("취소할 미체결 주문이 없습니다.")});
+  }
+}
 $("ordSubmit").onclick = () => {
   const code = ($("ordCode").value||"").trim().toUpperCase();
   if (!/^[0-9A-Z]{6}$/.test(code)) { toast("종목코드를 6자리 넣어 주세요.", true); return; }
@@ -16107,38 +16162,25 @@ $("ordSubmit").onclick = () => {
   if (!qty && amount && px) qty = Math.floor(amount/px);
   if (!qty) { toast("수량을 넣어 주세요 (금액으로 계산할 수 있습니다).", true); return; }
   if (type==="limit" && !price) { toast("지정가를 넣어 주세요.", true); return; }
-  const amt = px ? px*qty : 0;
   const nm = (CH.data && CH.data.code===code && CH.data.name) || "종목";
   // #2816~#2823: 매수/매도 버튼 클릭 기록 (실제 주문 전송은 서버 /api/manual_order 에서 따로 기록)
   logUiAction("order_click", `${side==="buy"?"매수":"매도"} 주문 버튼 클릭`, {symbol: code, screen: "메인 · 호가 주문",
     detail: `${type==="limit"?"지정가":"시장가"} ${qty}주 · ${mode==="real"?"실전":mode==="live"?"모의":"가상"}`});
-  const summary = `<div class="sum">
-      <div class="r"><span>종목</span><span>${esc(nm)}</span></div>
-      <div class="r"><span>구분</span><span>${side==="buy"?"매수":"매도"} · ${type==="limit"?"지정가 "+won(price):"시장가"}</span></div>
-      <div class="r"><span>수량</span><span>${n(qty)}주</span></div>
-      <div class="r"><span>기준가</span><span>${px?won(px):"—"}</span></div>
-      <div class="r"><span>예상금액</span><span><b>${amt?won(amt):"—"}</b></span></div>
-    </div>`;
-  const execHtml = `<span class="ord-confirm-exec ${ex.cls}">${esc(ex.modeTxt)}</span><span class="ord-confirm-acct">대상 계좌: ${esc(ex.acctTxt)}</span>`;
-  if (mode === "real"){
-    confirmReal("실전 주문 확인",
-      execHtml + "<b style='color:#ffe1e4'>실전 계좌로 실제 주문이 나갑니다. 실제 자금으로 체결·정산됩니다.</b>" + summary,
-      "실전 주문 전송",
-      () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price, confirm_real:true}); });
-  } else if (mode === "live"){
-    ask("모의 매매 주문 확인",
-      execHtml + "<b style='color:#d4909c'>모의투자 계좌로 실제 주문이 나갑니다.</b> 주문·체결은 실제로 일어납니다." + summary,
-      "주문 전송", () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price, confirm:"LIVE"}); }, "", "live");
-  } else {
-    ask("가상 연습 주문",
-      execHtml + "실제 주문은 나가지 않고 <b>원장에 모의 체결만</b> 기록합니다." + summary,
-      "모의 기록", () => { sendOrder({mode, code, side, type, qty, amount: qty?null:amount, price}); }, "", "primary");
-  }
+  /* #3532: 가상 연습·모의·실전 3모드 모두 프론트 확인 모달 없이 클릭 즉시 /api/manual_order 전송 + 짧은 토스트.
+     서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
+  const payload = {mode, code, side, type, qty, amount: qty?null:amount, price};
+  if (mode === "live") payload.confirm = "LIVE";
+  if (mode === "real") payload.confirm_real = true;
+  toast(orderInstantToast(mode, side, nm, qty, type, px));
+  sendOrder(payload, nm);
 };
-async function sendOrder(payload){
+async function sendOrder(payload, nm){
   try{
     const r = await api("/api/manual_order", {method:"POST", body:JSON.stringify(payload)});
-    toast(r.message || "처리했습니다.");
+    const m = String((payload && payload.mode) || mode || "dry");
+    const tpx = (payload.type === "limit") ? payload.price : ((r && r.ref_price) || 0);
+    const odno = (r && r.order && r.order.odno) || "";
+    toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);
     $("ordQty").value = ""; $("ordAmount").value = "";
     await refresh();
     if (CH.symbol) loadChart(CH.symbol, true);
@@ -19407,6 +19449,23 @@ function startTapePoll(){
 /* ---------- #2387·#2388: 내 주문(수동·봇) 진행 상태 — 주문번호 기준 병합 · 접수 → 부분체결 → 전량체결 ---------- */
 const MYORD = {data:null, started:false};
 function mordStCls(st){ return {"접수":"recv","부분체결":"partial","전량체결":"filled","거부":"reject","취소":"cancel","정정":"modify"}[st] || "recv"; }
+function mordAcctTag(o){
+  /* #3537: 주문 이력에 계좌 구분(가상/모의/실전 + 활성 계좌 끝 4자리)을 남긴다 */
+  const md = String((o && o.mode) || (state && state.mode) || "dry").toLowerCase();
+  const m = (md === "real") ? "real" : (md === "live" ? "live" : "dry");
+  const label = (m === "real") ? "실전" : (m === "live" ? "모의" : "가상");
+  let tail = "";
+  try {
+    if (m !== "dry"){
+      const kind = (m === "real") ? "real" : "paper";
+      const ks = (state && state.keys && state.keys[kind]) || {};
+      const act = (ks.accounts || []).find(a => a.id === ks.active) || null;
+      const digits = String((act && act.account) || "").replace(/[^0-9]/g, "");
+      if (digits) tail = digits.slice(-4);
+    }
+  } catch(e){}
+  return `<span class="mord-tag cmode ${m}" title="주문 계좌 구분: ${label}${tail ? " · 계좌 " + tail : ""}">${label}${tail ? " " + tail : ""}</span>`;
+}
 function renderMyOrders(data){
   const wrap = $("myOrdWrap"); if (!wrap) return;
   if (data) MYORD.data = data;
@@ -19417,12 +19476,12 @@ function renderMyOrders(data){
   wrap.innerHTML = `<table class="dt dock-table" id="myOrdTable">${head}<tbody>` +
     rows.map(o => {
       const ts = String(o.ts || "").replace("T", " ").slice(11, 19) || String(o.trade_date || "").slice(4, 8);
-      const src = o.source === "manual" ? `<span class="mord-tag manual">수동</span>` : `<span class="mord-tag bot">자동매매</span>`;
+      const src = (o.source === "manual" ? `<span class="mord-tag manual">수동</span>` : `<span class="mord-tag bot">자동매매</span>`) + mordAcctTag(o);
       const side = o.side === "buy" ? `<span style="color:#d4909c">매수</span>` : `<span style="color:#9db2c8">매도</span>`;
       const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
       const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
       const tip = [o.odno ? "주문번호 " + o.odno : "", o.note || "", o.fail_text || ""].filter(Boolean).join(" · ");
-      return `<tr class="mord-tr clickable" data-code="${esc(o.code || "")}" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "—")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
+      return `<tr class="mord-tr clickable" data-code="${esc(o.code || "")}" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr mord-src">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "—")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
     }).join("") + `</tbody></table>`;
   wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]").forEach(el => {
     if (el.dataset.code) el.onclick = () => selectSymbol(el.dataset.code);

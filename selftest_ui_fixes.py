@@ -1327,7 +1327,7 @@ def t5_chart_order_lines():
         js = col.order_lines_js()
         css = col.order_lines_css()
         check("#2597·#2601 JS — 호가창 클릭 훅(onOrderbookClick) · drawChart 기하 동기화 훅(ChartOrderLines.sync) · yTop/yBot 좌표",
-              "ChartOrderLines.onOrderbookClick(px, el.dataset.side)" in src
+              "ChartOrderLines.onOrderbookClick(px, el.dataset.side, true)" in src
               and "ChartOrderLines.sync();" in src
               and "CH._geom.yTop = yTop; CH._geom.yBot = yBot;" in src
               and "function onOrderbookClick(" in js
@@ -1336,6 +1336,15 @@ def t5_chart_order_lines():
               "ORD.type = \"limit\";" in src and "$(\"ordPrice\").value = px;" in src
               and "selectSymbol(code)" in js and "S.pendingDraft" in js
               and "if (!S.draft) S.draft = {code: code, side: sideNow, price: px, qty: qty};" in js,
+              "")
+        check("#3517·#3525 원클릭 HTS — 호가 클릭(instant) 시 가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 POST /api/manual_order + 차트 라인 즉시 생성(실전 confirm_real = true · 모의 confirm LIVE 전달)",
+              "function oneClickSubmit()" in js and "if (instant) oneClickSubmit();" in js
+              and "if (pd.instant) oneClickSubmit();" in js
+              and "if (m === \"real\") payload.confirm_real = true;" in js
+              and 'if (m === "live") payload.confirm = "LIVE";' in js
+              and "doSubmit(payload, nm, m === \"dry\");" in js
+              and "if (keepLine){" in js
+              and "confirmReal(" not in js,
               "")
         check("#2598 평소 상태 CSS — 1px 얇은 점선 가격선(매수 로즈/매도 블루) + 작은 라벨 태그 · 호버/열림 때만 컨트롤 바 표시",
               ".col-line{" in css and "border-top:1px dashed rgba(212,144,156,.88)" in css
@@ -1382,10 +1391,29 @@ def t5_chart_order_lines():
               and "window.addEventListener(\"pointermove\", onDragMove, true);" in js
               and "window.addEventListener(\"mousemove\", onMouseWhileDrag, true);" in js,
               "")
-        check("#2600 주문 전송 — 기존 /api/manual_order 재사용 · 모드별 확인(가상 ask·모의 confirm LIVE·실전 confirmReal)",
+        check("#3517·#3532 주문 전송 — 기존 /api/manual_order 재사용 · 가상 연습·모의·실전 3모드 모두 확인창 없이 즉시(모의 confirm LIVE · 실전 confirm_real = true 전달)",
               'await api("/api/manual_order", {method: "POST", body: JSON.stringify(payload)})' in js
-              and 'confirm: "LIVE"' in js and "confirm_real: true" in js
-              and 'ask("가상 연습 주문"' in js and "confirmReal(" in js and "ordExecInfo()" in js,
+              and 'if (m === "live") payload.confirm = "LIVE";' in js
+              and "if (m === \"real\") payload.confirm_real = true;" in js
+              and "ordExecInfo()" in js and "confirmReal(" not in js
+              and 'ask("가상 연습 주문"' not in js and 'ask("모의 매매 주문 확인"' not in js
+              and "function instantOrderToast(" in js and 'toast(instantOrderToast(m, side, nm, qty, price))' in js
+              and 'if (typeof toastOrderResult === "function"){' in js and 'toastOrderResult(pmNorm, (payload && payload.side) || "buy", nm,' in js
+              and "const odno = (r && r.order && r.order.odno) || \"\";" in js,
+              "")
+        check("#3537 주문 성공 토스트 [취소] 버튼 + 주문 이력 계좌 구분 배지 — toast 동작 버튼(tst-act) · cancelRecentOrderApi(/api/order_cancel) · mordAcctTag(가상/모의/실전+끝4자리)",
+              'className = "tst-act"' in src and "function cancelRecentOrderApi(m, code, odno)" in src
+              and "function toastOrderResult(m, side, nm, qty, type, px, code, odno, done)" in src
+              and 'label: "취소"' in src and '/api/order_cancel' in src and "가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다." in src
+              and "function mordAcctTag(o)" in src and 'mord-tag.cmode' in src and "+ mordAcctTag(o)" in src
+              and "toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);" in src,
+              "")
+        check("#3517 미체결 주문선 드래그 — pointerup 즉시 doModify(/api/order_modify) 호출 · 같은 가격이면 호출 없음 · 실패 시 pmod 삭제+원래 가격 복귀",
+              "doModify(p, newPrice, curModeName());" in js
+              and "newPrice === Math.round(Number(p.price))" in js
+              and "가격을 옮겼습니다 — [정정]을 누르면" not in js
+              and "/* #3517: 정정 실패 시 선·라벨을 원래 가격으로 되돌리고 짧은 실패 토스트 */\n      delete S.pmod[p.odno];\n      paint(); position();" in js
+              and "if (ev && ev.type === \"pointercancel\")" in js,
               "")
         check("#2601 미체결 주문선 — /api/my_orders 조회 · 같은 모양 선 + '미체결 매수' 배지 · 드래그 정정(/api/order_modify) · × 취소(/api/order_cancel)",
               'api(`/api/my_orders?mode=${encodeURIComponent(md)}`)' in js
@@ -1538,7 +1566,7 @@ def t5_chart_order_lines():
                              timeout=20000)
         time.sleep(0.6)
 
-        # --- 1) 호가창(.ob-row) 클릭 → 차트 초안 가격선 즉시 생성 (기존 주문창 동기화도 그대로)
+        # --- 1) #3517·#3525 호가창(.ob-row) 클릭 → 확인창 없이 즉시 가상 연습 주문 전송 + 차트 라인 즉시 생성 (기존 주문창 동기화도 그대로)
         row = pg.evaluate("""(() => {
             const rows = [...document.querySelectorAll('#obWrap .ob-row')];
             const r = rows.find(x => Number(x.dataset.px) === 25600) || rows[10];
@@ -1546,7 +1574,21 @@ def t5_chart_order_lines():
             return {px: r.dataset.px, x: bb.x + bb.width / 2, y: bb.y + bb.height / 2};
         })()""")
         pg.mouse.click(row["x"], row["y"])
-        time.sleep(0.4)
+        time.sleep(0.5)
+        one = pg.evaluate("""(() => ({modal: $('mask').classList.contains('on'), title: ($('mTitle')||{}).textContent || '',
+            toast: $('toast').innerText, cls: $('toast').className,
+            items: document.querySelectorAll('#chartOrderLines .col-item').length}))()""")
+        st1c, st1t = _req(base, "/api/state?mode=dry")
+        st1j = json.loads(st1t) if st1c == 200 else {}
+        f1 = (st1j.get("fills") or [])[-1] if (st1j.get("fills") or []) else {}
+        check("#3517·#3525 호가창 25,600 클릭 → 확인창 0회 · 즉시 가상 연습 매수 10주·25,600원 전송(/api/manual_order 기록) · 짧은 토스트",
+              not one["modal"] and one["title"] != "가상 연습 주문" and one["items"] >= 1
+              and "가상 연습 매수" in one["toast"] and "10주" in one["toast"]
+              and "지정가 25,600원" in one["toast"] and "기록했습니다" in one["toast"]
+              and "bad" not in (one["cls"] or "")
+              and st1c == 200 and f1.get("side") == "buy" and int(f1.get("qty") or 0) == 10
+              and int(round(float(f1.get("price") or 0))) == 25600,
+              f"{one} fill={str(f1)[:160]}")
         d1 = pg.evaluate("""(() => {
             const it = document.querySelector('#chartOrderLines .col-item.col-draft');
             if (!it) return {none: true};
@@ -1560,7 +1602,7 @@ def t5_chart_order_lines():
                     tagXY: {x: tr.x + tr.width / 2, y: tr.y + tr.height / 2},
                     draft: ChartOrderLines.draft(), dlg: it.querySelector('[data-f="badge"]').innerText};
         })()""")
-        check("#2597 호가창 25,600 클릭 → 차트에 초안 가격선 생성 · 라벨 '매수 10주 · 25,600' · 가격 위치 정확(Y= yFor(25600) ±0.6px)",
+        check("#2597·#3517 호가창 25,600 클릭 → 차트에 라인 즉시 생성 · 라벨 '매수 10주 · 25,600'(좌측 수량·가격) · 가격 위치 정확(Y= yFor(25600) ±0.6px)",
               not d1.get("none") and d1["tagTxt"] == "매수 10주 · 25,600" and abs(d1["top"] - d1["yFor"]) <= 0.6
               and d1["draft"] == {"code": "005930", "side": "buy", "price": 25600, "qty": 10}
               and d1["ordType"] == "limit" and d1["ordPrice"] == "25600",
@@ -1657,31 +1699,34 @@ def t5_chart_order_lines():
               not cl["open"] and cl["disp"] == "none" and cl["n"] == 1, str(cl)[:160])
         drag_price = dg["price"]
 
-        # --- 6) [주문] → 기존 가상 ask 확인 → /api/manual_order 기록 (수량 7주 · 드래그 가격)
+        # --- 6) #3517 [주문] → 가상 연습 확인창 없이 즉시 /api/manual_order 기록 (수량 7주 · 드래그 가격) + 짧은 토스트
         tg2 = pg.evaluate("(() => { const r = document.querySelector('#chartOrderLines .col-item.col-draft .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
         pg.mouse.move(tg2["x"], tg2["y"])
         time.sleep(0.4)
         pg.click('#chartOrderLines [data-act="submit"]')
-        time.sleep(0.4)
-        mdl = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, body: $('mBody').innerText, ok: $('mOk').innerText}))()")
-        check("#2600 [주문] → 기존 가상 연습 확인창(가격·수량·예상금액 요약) 호출",
-              mdl["on"] and mdl["title"] == "가상 연습 주문"
-              and f"{drag_price:,}원" in mdl["body"] and "7주" in mdl["body"] and "예상금액" in mdl["body"],
-              mdl["title"] + " " + mdl["body"][:100].replace("\n", " "))
-        pg.click("#mOk")
+        time.sleep(0.12)
+        imm = pg.evaluate("""(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, toast: $('toast').innerText}))()""")
+        check("#3517 가상 연습 [주문] → 확인 모달('가상 연습 주문')이 뜨지 않고 클릭 즉시 전송 · 토스트에 가상 연습·구분·수량·가격",
+              not imm["on"] and imm["title"] != "가상 연습 주문" and "가상 연습" in imm["toast"]
+              and "7주" in imm["toast"] and f"{drag_price:,}원" in imm["toast"], str(imm)[:200])
         time.sleep(0.9)
         sub = pg.evaluate("""(() => ({draft: ChartOrderLines.draft(), items: document.querySelectorAll('#chartOrderLines .col-item').length,
-            toast: $('toast').innerText}))()""")
-        check("#2600 주문 전송 완료 — /api/manual_order 응답 메시지 토스트 · 초안선 제거",
-              sub["draft"] is None and sub["items"] == 0 and "기록했습니다" in sub["toast"], str(sub)[:200])
+            toast: $('toast').innerText, cls: $('toast').className, maskOn: $('mask').classList.contains('on'),
+            nm: (CH.data && CH.data.code==='005930' && CH.data.name) || '005930'}))()""")
+        check("#3517 가상 연습 [주문] 완료 — 확인 모달 없음 · 토스트 '가상 연습 매수 · {종목} 7주 · 지정가 {가격}원 — 기록했습니다' · 초안선 제거",
+              sub["draft"] is None and sub["items"] == 0 and not sub["maskOn"]
+              and "가상 연습 매수" in sub["toast"] and f"{sub['nm']} 7주" in sub["toast"]
+              and f"지정가 {drag_price:,}원" in sub["toast"] and "기록했습니다" in sub["toast"]
+              and "bad" not in (sub["cls"] or ""), str(sub)[:260])
         st_code, st_txt = _req(base, "/api/state?mode=dry")
         st_json = json.loads(st_txt) if st_code == 200 else {}
-        last_fill = (st_json.get("fills") or [])[-1] if (st_json.get("fills") or []) else {}
+        fills_now = st_json.get("fills") or []
+        hit_fill = next((f for f in fills_now if f.get("side") == "buy" and int(f.get("qty") or 0) == 7
+                         and int(round(float(f.get("price") or 0))) == drag_price), None)
         check("#2600 가상 원장에 드래그 가격·7주 모의 체결 기록 — 기존 /api/manual_order 경로 그대로",
-              st_code == 200 and last_fill.get("side") == "buy" and int(last_fill.get("qty") or 0) == 7
-              and int(round(float(last_fill.get("price") or 0))) == drag_price
-              and "수동" in str(last_fill.get("reason") or ""),
-              str(last_fill)[:200])
+              st_code == 200 and hit_fill is not None
+              and "수동" in str(hit_fill.get("reason") or ""),
+              str(fills_now[-2:])[:240])
 
         # --- 7) 빠른 % 버튼(가용 예수금 10%) + [×] 초안 닫기
         pg.evaluate("ChartOrderLines.onOrderbookClick(25600)")
@@ -1743,7 +1788,7 @@ def t5_chart_order_lines():
               and sep["dotBg"] not in ("rgba(0, 0, 0, 0)", "transparent") and sep["borderLeftW"] == "3px",
               str(sep)[:260])
 
-        # --- 9) 미체결 라인 호버 → 컨트롤 바(정정가·정정·취소 ×) · 드래그 → 정정가 제안 · [정정] → 확인 → /api/order_modify
+        # --- 9) #3517 미체결 라인 드래그 → pointerup 즉시 확인창 없이 /api/order_modify 정정
         pg.mouse.move(pd["xy"]["x"], pd["xy"]["y"])
         time.sleep(0.4)
         ph = pg.evaluate("""(() => { const it = document.querySelector('#chartOrderLines .col-item.col-pending');
@@ -1758,42 +1803,31 @@ def t5_chart_order_lines():
               ph["open"] and ph["disp"] == "flex" and "미체결 잔량 10주" in ph["txt"] and "정정가" in ph["txt"]
               and ph["inp"] == "25400" and ph["modDis"] is True and ph["hasClose"]
               and "정정" in ph["txt"] and "×" in ph["txt"], str(ph)[:240])
+        mods_before = len(httpd.fake_market.fapi.modifies)
         pg.mouse.move(ph["xy"]["x"], ph["xy"]["y"])
         pg.mouse.down()
         pg.mouse.move(ph["xy"]["x"], ph["xy"]["y"] - 25, steps=6)
         time.sleep(0.15)
+        midp = pg.evaluate("(() => { const st = ChartOrderLines.state(); return {prop: st.pmod['0000001234'], modal: $('mask').classList.contains('on')}; })()")
         pg.mouse.up()
-        time.sleep(0.35)
-        pdr = pg.evaluate("""(() => { const it = document.querySelector('#chartOrderLines .col-item.col-pending');
-            const st = ChartOrderLines.state(); const prop = st.pmod['0000001234'];
-            return {prop: prop, tick: ChartOrderLines.tickSize(prop), aligned: Math.round(prop) % ChartOrderLines.tickSize(prop) === 0,
-                    cls: it.className, tag: it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim(),
-                    modDis: it.querySelector('[data-act="modify"]').disabled, delta: it.querySelector('[data-f="delta"]').innerText,
-                    pendingStill: ChartOrderLines.pending().length}; })()""")
-        check("#2601 미체결 라인 위아래 드래그 → 정정가 제안 이동(호가 스냅) · 원장 가격은 그대로 · '→ 새 가격' 표시 · [정정] 활성화",
-              pdr["prop"] and pdr["prop"] != 25400 and pdr["aligned"] and pdr["modDis"] is False
-              and "→" in pdr["tag"] and "25,400" in pdr["tag"] and pdr["delta"].startswith("정정 +")
-              and pdr["pendingStill"] == 1, str(pdr)[:240])
-        pg.click('#chartOrderLines .col-pending [data-act="modify"]')
-        time.sleep(0.4)
-        mm = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, body: $('mBody').innerText, ok: $('mOk').innerText}))()")
-        check("#2601 [정정] → 확인창(기존 가격 → 새 가격 · 주문번호) → 확인 시에만 전송",
-              mm["on"] and mm["title"] == "미체결 주문 정정"
-              and "25,400원" in mm["body"] and "0000001234" in mm["body"] and mm["ok"] == "정정 전송",
-              mm["title"] + " " + mm["body"][:100].replace("\n", " "))
-        pg.click("#mOk")
+        time.sleep(0.08)
+        after_up = pg.evaluate("(() => ({modal: $('mask').classList.contains('on'), title: $('mTitle').innerText, toast: $('toast').innerText}))()")
         time.sleep(1.1)
         mods = httpd.fake_market.fapi.modifies
         mbody = (mods[-1] if mods else {}).get("body") or {}
         pm2 = pg.evaluate("""(() => { const its = [...document.querySelectorAll('#chartOrderLines .col-item.col-pending')];
             return {n: its.length, list: its.map(it => ({id: it.dataset.id, tag: it.querySelector('.col-tag').innerText.replace(/\\n/g,' ').trim()})),
-                    toast: $('toast').innerText}; })()""")
-        check("#2601 정정 전송 — KIS order-rvsecncl(RVSE_CNCL_DVSN_CD=01 · ORGNO=0000001234 · 새 가격) 호출 · 차트가 새 주문번호·새 가격으로 갱신",
-              httpd.fake_market.fapi.modifies and mbody.get("RVSE_CNCL_DVSN_CD") == "01"
-              and mbody.get("ORGN_ODNO") == "0000001234" and int(mbody.get("ORD_UNPR") or 0) == int(pdr["prop"])
+                    toast: $('toast').innerText, cls: $('toast').className}; })()""")
+        check("#3517 미체결 라인 드래그 — pointerup 즉시 확인창('미체결 주문 정정') 없이 /api/order_modify 호출(호가 스냅) · 새 주문번호·새 가격으로 선 갱신 · 성공 토스트",
+              midp["prop"] and midp["prop"] != 25400 and not midp["modal"]
+              and not after_up["modal"] and after_up["title"] != "미체결 주문 정정"
+              and len(mods) == mods_before + 1
+              and mbody.get("RVSE_CNCL_DVSN_CD") == "01"
+              and mbody.get("ORGN_ODNO") == "0000001234" and int(mbody.get("ORD_UNPR") or 0) == int(midp["prop"])
               and pm2["n"] == 1 and pm2["list"][0]["id"] == "0000009999"
-              and pm2["list"][0]["tag"] == f"미체결 매수 10주 · {int(pdr['prop']):,}" and "정정했습니다" in pm2["toast"],
-              f"{pm2} body={mbody}")
+              and pm2["list"][0]["tag"] == f"미체결 매수 10주 · {int(midp['prop']):,}"
+              and "정정했습니다" in pm2["toast"] and "bad" not in (pm2["cls"] or ""),
+              f"{midp} {after_up} mods={len(mods)} {pm2} body={mbody}")
 
         # --- 10) 미체결 라인 [×] → 취소 확인 → /api/order_cancel (기존 cancel_order)
         px2 = pg.evaluate("(() => { const r = document.querySelector('#chartOrderLines .col-item.col-pending .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
@@ -1811,6 +1845,212 @@ def t5_chart_order_lines():
         check("#2601 취소 전송 — 기존 api.cancel_order(code, odno, 잔량, ord_orgno) 호출 · 차트 미체결선 제거",
               len(cans) == 1 and cans[0] == {"code": "005930", "odno": "0000009999", "qty": 10, "ord_orgno": "00950"}
               and pc2["n"] == 0 and "취소했습니다" in pc2["toast"], f"{cans} {pc2}")
+
+        # --- 10b) #3517 미체결 라인 재표시 → 같은 가격(이동 없음) 드래그는 정정 호출 없음 · 실패 시 원래 가격 원복
+        if wd._kb is not None and hasattr(wd._kb, "Store"):
+            lst2 = wd._kb.Store(wd.db_path_for(run_dir, "live"))
+            lst2.add_order(trade_date=ltd, code="005930", name="테스트", side="buy", qty=10, price=25400,
+                           ord_dvsn="00", tr_id="VTTC0802U", odno="0000002222", status="SENT",
+                           note="수동 매수(대시보드, 지정가)")
+            lst2.add_pending(trade_date=ltd, code="005930", side="buy", qty=10, expect_price=25400,
+                             odno="0000002222", note="수동 매수(대시보드, 지정가)", ord_orgno="00950")
+            lst2.conn.close()
+        pg.evaluate("ChartOrderLines._loadPending(true)")
+        pg.wait_for_function("!!document.querySelector('#chartOrderLines .col-pending[data-id=\"0000002222\"]')", timeout=15000)
+        time.sleep(0.4)
+        py2 = pg.evaluate("(() => { const r = document.querySelector('#chartOrderLines .col-pending[data-id=\"0000002222\"] .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
+        pg.mouse.move(py2["x"], py2["y"])
+        time.sleep(0.4)
+        mods_before2 = len(httpd.fake_market.fapi.modifies)
+        pg.mouse.down()
+        time.sleep(0.1)
+        pg.mouse.up()
+        time.sleep(0.7)
+        same = pg.evaluate("""(() => ({n: document.querySelectorAll('#chartOrderLines .col-pending').length,
+            tag: (document.querySelector('#chartOrderLines .col-pending .col-tag') || {}).innerText ? document.querySelector('#chartOrderLines .col-pending .col-tag').innerText.replace(/\\n/g,' ').trim() : '',
+            pmod: ChartOrderLines.state().pmod['0000002222'] ?? null, modal: $('mask').classList.contains('on')}))()""")
+        check("#3517 미체결 라인 드래그 전후 가격이 같으면 /api/order_modify 호출 없음 — 선·가격 그대로 · 확인창 없음",
+              len(httpd.fake_market.fapi.modifies) == mods_before2 and same["n"] == 1
+              and same["tag"] == "미체결 매수 10주 · 25,400" and same["pmod"] is None and not same["modal"], str(same))
+        pg.evaluate("""(() => { window.__origApi2 = window.api; window.__modFail = 1;
+            window.api = async (u, o) => {
+              if (String(u).includes('/api/order_modify') && window.__modFail > 0){
+                window.__modFail--; throw new Error('정정 거부 테스트');
+              }
+              return window.__origApi2(u, o);
+            }; })()""")
+        pg.mouse.move(py2["x"], py2["y"])
+        time.sleep(0.35)
+        pg.mouse.down()
+        pg.mouse.move(py2["x"], py2["y"] - 25, steps=6)
+        time.sleep(0.15)
+        fail_prop = pg.evaluate("(() => ChartOrderLines.state().pmod['0000002222'] || null)()")
+        pg.mouse.up()
+        time.sleep(0.8)
+        fr = pg.evaluate("""(() => ({n: document.querySelectorAll('#chartOrderLines .col-pending').length,
+            tag: (document.querySelector('#chartOrderLines .col-pending .col-tag') || {}).innerText ? document.querySelector('#chartOrderLines .col-pending .col-tag').innerText.replace(/\\n/g,' ').trim() : '',
+            cls: (document.querySelector('#chartOrderLines .col-pending') || {}).className || '',
+            pmod: ChartOrderLines.state().pmod['0000002222'] ?? null,
+            toast: $('toast').innerText, toastCls: $('toast').className,
+            modal: $('mask').classList.contains('on')}))()""")
+        pg.evaluate("(() => { window.api = window.__origApi2; })()")
+        check("#3517 미체결 정정 실패 — 선·라벨이 원래 가격(25,400)으로 즉시 원복 · 짧은 실패 토스트 · 확인창 없음",
+              fail_prop and fail_prop != 25400 and fr["n"] == 1 and fr["tag"] == "미체결 매수 10주 · 25,400"
+              and fr["pmod"] is None and "mod" not in (fr["cls"] or "").split()
+              and "정정 거부 테스트" in fr["toast"] and "bad" in (fr["toastCls"] or "") and not fr["modal"],
+              f"{fail_prop} {fr}")
+
+        # --- 11) #3517·#3525·#3532·#3537 수동 주문 즉시 UX 회귀 — 가상·모의·실전 3모드 확인 모달 없음 + 즉시 요청 + 토스트([취소]) · 주문 이력 계좌 배지
+        inst = pg.evaluate(r"""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const waitMode = async (m) => { for (let i = 0; i < 80 && (!state || state.mode !== m); i++) await wait(40); };
+            const out = {};
+            const origApi = window.api, origToast = window.toast, oState = state;
+            const calls = [], toasts = [], cancelCalls = [];
+            window.toast = (m, bad, act) => { toasts.push({m: String(m), bad: !!bad}); origToast(m, bad, act); };
+            const mockApi = async (u, o) => {
+              if (String(u).includes('/api/manual_order')){
+                calls.push(JSON.parse((o && o.body) || '{}'));
+                return {ok: true, message: 'OK', ref_price: 25600, order: {odno: 'T1'}};
+              }
+              if (String(u).includes('/api/order_cancel')){
+                cancelCalls.push(JSON.parse((o && o.body) || '{}'));
+                return {ok: true, message: '미체결 주문을 취소했습니다.'};
+              }
+              return origApi(u, o);
+            };
+            window.api = mockApi;
+            const mask = $('mask');
+            const mkState = () => {
+              state = JSON.parse(JSON.stringify(oState || state || {}));
+              state.mode = mode;
+              state.keys = state.keys || {};
+              state.keys.paper = {accounts: [{id: 'p1', label: '모의계좌', account: '50000000-01', has_key: true}], active: 'p1'};
+              state.keys.real = {accounts: [{id: 'r1', label: '실계좌', account: '12345678-01', has_key: true}], active: 'r1'};
+            };
+            out.nm = (CH.data && CH.data.code === '005930' && CH.data.name) || '종목';
+            // (a) 티켓 가상 연습 매수 · 매도 — 확인 모달 없음 + 즉시 요청 + 토스트
+            setModeQuiet('dry'); await waitMode('dry'); mkState();
+            ORD.code = '005930'; ORD.type = 'limit'; ORD.side = 'buy';
+            $('ordCode').value = '005930'; $('ordPrice').value = '25500'; $('ordQty').value = '3'; updateOrderForm();
+            calls.length = 0; toasts.length = 0;
+            $('ordSubmit').click(); await wait(150);
+            out.dryBuy = {modal: mask.classList.contains('on'), n: calls.length, call: calls[0] || null,
+                          toast: toasts.map(t => t.m), finalToast: $('toast').innerText, cls: $('toast').className,
+                          actTxt: (document.querySelector('#toast .tst-act') || {}).textContent || ''};
+            // #3537 가상 토스트 [취소] 클릭 → 즉시 체결이라 취소 불가 안내 토스트 (order_cancel 호출 없음)
+            const dryAct = document.querySelector('#toast .tst-act');
+            if (dryAct) dryAct.click();
+            await wait(60);
+            out.dryCancel = {n: cancelCalls.length, toast: $('toast').innerText};
+            mkState(); ORD.side = 'sell'; updateOrderForm();
+            $('ordPrice').value = '25500'; $('ordQty').value = '3'; updateOrderForm();
+            calls.length = 0; toasts.length = 0;
+            $('ordSubmit').click(); await wait(150);
+            out.drySell = {modal: mask.classList.contains('on'), n: calls.length, call: calls[0] || null, toast: toasts.map(t => t.m)};
+            // (b) 티켓 모의 매수 — 확인 모달 없음 + confirm:'LIVE' 즉시 요청 + '모의' 토스트
+            setModeQuiet('live'); await waitMode('live'); mkState();
+            ORD.side = 'buy'; ORD.type = 'limit'; updateOrderForm();
+            $('ordCode').value = '005930'; $('ordPrice').value = '25500'; $('ordQty').value = '2'; updateOrderForm();
+            calls.length = 0; toasts.length = 0;
+            $('ordSubmit').click(); await wait(150);
+            out.liveBuy = {modal: mask.classList.contains('on'), n: calls.length, call: calls[0] || null, toast: toasts.map(t => t.m),
+                           actTxt: (document.querySelector('#toast .tst-act') || {}).textContent || '',
+                           toastTxt: $('toast').innerText};
+            // #3537 모의 토스트 [취소] 클릭 → 기존 POST /api/order_cancel(mode=live, code, odno)
+            const liveAct = document.querySelector('#toast .tst-act');
+            if (liveAct) liveAct.click();
+            await wait(200);
+            out.liveCancel = {n: cancelCalls.length, call: cancelCalls[0] || null, toast: $('toast').innerText};
+            // (c) #3532 티켓 실전 — 다른 모드와 동일하게 확인 모달 없음 · 즉시 요청(confirm_real:true) + '실전' 토스트
+            setModeQuiet('real'); await waitMode('real'); mkState(); updateOrderForm();
+            $('ordCode').value = '005930'; $('ordPrice').value = '25500'; $('ordQty').value = '1'; updateOrderForm();
+            calls.length = 0; toasts.length = 0;
+            $('ordSubmit').click(); await wait(150);
+            out.realBuy = {modal: mask.classList.contains('on'), n: calls.length, call: calls[0] || null,
+                           toast: toasts.map(t => t.m), cls: $('toast').className};
+            // (d) #3525 .ob-row 호가 클릭 → 모의: 확인 모달 없음 + 즉시 요청(confirm LIVE) + 차트 라인 즉시 생성 + '모의' 토스트
+            setModeQuiet('live'); await waitMode('live'); mkState(); updateOrderForm();
+            const xb0 = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (xb0) xb0.click();
+            ORD.side = 'buy'; ORD.type = 'limit'; updateOrderForm();
+            const ordQtyEl = $('ordQty'); if (ordQtyEl) ordQtyEl.value = '';
+            calls.length = 0; toasts.length = 0;
+            const rowLive = document.querySelector('#obWrap .ob-row[data-px="25600"]') || document.querySelector('#obWrap .ob-row');
+            const rowPx = rowLive ? Number(rowLive.dataset.px) : 0;
+            if (rowLive) rowLive.click();
+            await wait(180);
+            out.chartLive = {modal: mask.classList.contains('on'), n: calls.length, call: calls[0] || null,
+                             toast: toasts.map(t => t.m), draft: ChartOrderLines.draft(), rowPx: rowPx,
+                             items: document.querySelectorAll('#chartOrderLines .col-item').length};
+            // (e) #3525·#3532 .ob-row 호가 클릭 → 실전: 확인 모달 없음 · 즉시 요청(confirm_real:true) + 차트 라인 즉시 생성 + '실전' 토스트
+            setModeQuiet('real'); await waitMode('real'); mkState(); updateOrderForm();
+            ORD.side = 'buy'; ORD.type = 'limit'; updateOrderForm();
+            const ordQtyEl2 = $('ordQty'); if (ordQtyEl2) ordQtyEl2.value = '';
+            calls.length = 0; toasts.length = 0;
+            const rowReal = document.querySelector('#obWrap .ob-row[data-px="25600"]') || document.querySelector('#obWrap .ob-row');
+            const rowPx2 = rowReal ? Number(rowReal.dataset.px) : 0;
+            if (rowReal) rowReal.click();
+            await wait(180);
+            out.chartReal = {modal: mask.classList.contains('on'), n: calls.length, call: calls[0] || null,
+                             toast: toasts.map(t => t.m), rowPx: rowPx2, draft: ChartOrderLines.draft()};
+            const xb = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]');
+            if (xb) xb.click();
+            // (f) #3537 주문 이력 계좌 구분 배지 — 가상/모의/실전 + 활성 계좌 끝 4자리
+            mkState();
+            renderMyOrders({orders: [
+              {ts: '2026-12-28T10:00:00', code: '005930', name: '테스트', side: 'buy', qty: 1, filled: 1, remaining: 0, price: 1000, status: '전량체결', source: 'manual', odno: 'M1', mode: 'dry'},
+              {ts: '2026-12-28T10:01:00', code: '005930', name: '테스트', side: 'sell', qty: 2, filled: 0, remaining: 2, price: 2000, status: '접수', source: 'manual', odno: 'M2', mode: 'live'},
+              {ts: '2026-12-28T10:02:00', code: '005930', name: '테스트', side: 'buy', qty: 3, filled: 0, remaining: 3, price: 3000, status: '접수', source: 'manual', odno: 'M3', mode: 'real'}
+            ]});
+            out.mordTags = [...document.querySelectorAll('#myOrdTable .mord-tag.cmode')].map(e => e.textContent.trim());
+            out.mordCount = document.querySelectorAll('#myOrdTable .mord-tr').length;
+            window.api = origApi; window.toast = origToast;
+            setModeQuiet('live'); await waitMode('live');
+            return out;
+        })()""")
+        check("#3517 가상 연습 수동 주문(티켓 매수·매도) — 확인 모달 없음 · 클릭 즉시 /api/manual_order 요청 · 토스트 '가상 연습 {매수/매도} · {종목} 3주 · 지정가 25,500원'",
+              not inst["dryBuy"]["modal"] and inst["dryBuy"]["n"] == 1
+              and inst["dryBuy"]["call"] == {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 3, "amount": None, "price": 25500}
+              and any("가상 연습 매수" in m and f"{inst['nm']} 3주" in m and "지정가 25,500원" in m for m in inst["dryBuy"]["toast"])
+              and not inst["drySell"]["modal"] and inst["drySell"]["n"] == 1
+              and (inst["drySell"]["call"] or {}).get("side") == "sell"
+              and any("가상 연습 매도" in m and f"{inst['nm']} 3주" in m and "지정가 25,500원" in m for m in inst["drySell"]["toast"]),
+              str(inst.get("dryBuy"))[:320])
+        check("#3517·#3525 모의 수동 주문(티켓 매수·호가 .ob-row 클릭) — 확인 모달 없음 · 즉시 요청(confirm:'LIVE') · 차트 라인 즉시 생성 · 토스트 '모의 ...'",
+              not inst["liveBuy"]["modal"] and inst["liveBuy"]["n"] == 1
+              and (inst["liveBuy"]["call"] or {}).get("mode") == "live" and (inst["liveBuy"]["call"] or {}).get("confirm") == "LIVE"
+              and any("모의 매수" in m and f"{inst['nm']} 2주" in m and "지정가 25,500원" in m for m in inst["liveBuy"]["toast"])
+              and inst["chartLive"]["rowPx"] and not inst["chartLive"]["modal"] and inst["chartLive"]["n"] == 1
+              and (inst["chartLive"]["call"] or {}).get("mode") == "live"
+              and (inst["chartLive"]["call"] or {}).get("confirm") == "LIVE"
+              and (inst["chartLive"]["call"] or {}).get("price") == inst["chartLive"]["rowPx"]
+              and any("모의 매수" in m and "10주" in m and f"지정가 {inst['chartLive']['rowPx']:,}원" in m for m in inst["chartLive"]["toast"])
+              and inst["chartLive"]["draft"] is None and inst["chartLive"]["items"] >= 1,
+              str({k: inst.get(k) for k in ("liveBuy", "chartLive")})[:340])
+        check("#3517·#3532 실전 수동 주문(티켓·호가 .ob-row 클릭) — 다른 모드와 동일하게 확인 모달 없음 · 즉시 요청(confirm_real:true) + '실전' 토스트 · 차트 라인 즉시 생성",
+              not inst["realBuy"]["modal"] and inst["realBuy"]["n"] == 1
+              and (inst["realBuy"]["call"] or {}).get("mode") == "real"
+              and (inst["realBuy"]["call"] or {}).get("confirm_real") is True
+              and any("실전 매수" in m and f"{inst['nm']} 1주" in m and "지정가 25,500원" in m for m in inst["realBuy"]["toast"])
+              and "bad" not in (inst["realBuy"].get("cls") or "")
+              and inst["chartReal"]["rowPx"] and not inst["chartReal"]["modal"] and inst["chartReal"]["n"] == 1
+              and (inst["chartReal"]["call"] or {}).get("mode") == "real"
+              and (inst["chartReal"]["call"] or {}).get("confirm_real") is True
+              and (inst["chartReal"]["call"] or {}).get("price") == inst["chartReal"]["rowPx"]
+              and any("실전 매수" in m and "10주" in m and f"지정가 {inst['chartReal']['rowPx']:,}원" in m for m in inst["chartReal"]["toast"])
+              and inst["chartReal"]["draft"] is None,
+              str({k: inst.get(k) for k in ("realBuy", "chartReal")})[:340])
+        check("#3537 주문 성공 토스트 [취소] 버튼 + 주문 이력 계좌 배지 — 가상은 즉시 체결 안내(요청 0) · 모의는 방향·수량·가격 표시 + 클릭 시 기존 POST /api/order_cancel · 이력 배지 가상/모의 0001/실전 7801",
+              inst["dryBuy"]["actTxt"] == "취소" and inst["dryCancel"]["n"] == 0
+              and "즉시 체결되어 취소할 미체결 주문이 없습니다" in inst["dryCancel"]["toast"]
+              and inst["liveBuy"]["actTxt"] == "취소"
+              and "모의 매수" in inst["liveBuy"]["toastTxt"] and "2주" in inst["liveBuy"]["toastTxt"]
+              and "25,500원" in inst["liveBuy"]["toastTxt"] and "취소" in inst["liveBuy"]["toastTxt"]
+              and inst["liveCancel"]["n"] == 1
+              and inst["liveCancel"]["call"] == {"mode": "live", "code": "005930", "odno": "T1"}
+              and "취소했습니다" in inst["liveCancel"]["toast"]
+              and inst["mordCount"] == 3 and inst["mordTags"] == ["가상", "모의 0001", "실전 7801"],
+              str({k: inst.get(k) for k in ("dryBuy", "dryCancel", "liveBuy", "liveCancel", "mordTags")})[:420])
         check("Playwright 차트 주문선 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback

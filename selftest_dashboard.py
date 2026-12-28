@@ -466,6 +466,15 @@ def t5_수동주문():
     con.close()
     check("LIVE 주문 원장 기록", bool(orows) and orows[0]["tr_id"] == "VTTC0802U")
     check("LIVE 주문은 pending 에 남김", bool(pends) and pends[0]["side"] == "buy")
+    # #3517: 가상 연습(dry) manual_order 는 지정가여도 즉시 모의 체결만 원장에 기록하고 미체결 선(pending)을 남기지 않는다(의도된 동작)
+    con = sqlite3.connect(os.path.join(WORK, "run", "trades_dryrun.db"))
+    con.row_factory = sqlite3.Row
+    dry_pend = [dict(x) for x in con.execute("SELECT * FROM pending")]
+    dry_fills = [dict(x) for x in con.execute("SELECT odno, reason FROM fills WHERE odno='MANUAL'")]
+    con.close()
+    check("#3517 가상 연습 manual_order 는 즉시 체결 기록 — 지정가 포함 pending 0건 · odno=MANUAL · 미체결 주문이 없어 드래그 정정은 모의(live) 주문에서 테스트",
+          len(dry_pend) == 0 and len(dry_fills) >= 4 and all(f["odno"] == "MANUAL" for f in dry_fills),
+          f"pending={len(dry_pend)} manual_fills={len(dry_fills)}")
 
 
 def t6_관심종목():
@@ -2679,15 +2688,18 @@ def t21b_서버스위치_관리자토글(run_dir):
           and ".settings-stack.keys-cols .gbox .grp .sub{min-width:0;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}" in _html
           and "@media (max-width:1620px){.settings-stack.keys-cols{grid-template-columns:1fr}}" in _html
           and "@media (min-width:1621px) and (max-width:1850px){" in _html)
-    # 부이 #2606·#2800 확인 — 실전 주문 스위치 ON 이어도 차트 드래그 주문·기본 주문의 실전 확인 팝업(confirmReal) 유지
+    # #3517·#3532 확인 — 가상·모의·실전 3모드 모두 수동 주문 프론트 확인창 없이 즉시 전송(차트 드래그 주문·기본 주문)
+    #   (서버 확인값 confirm_real:true · confirm:"LIVE" 는 그대로 전달 · confirmReal 함수 자체·자동매매 시작 확인은 유지)
     try:
         import chart_order_lines as col
         _djs = col.order_lines_js()
     except Exception:
         _djs = ""
-    check("실전 주문 확인 팝업 유지 — 차트 가격선 드래그 주문도 mode=real 이면 confirmReal('실전 주문 확인') 팝업 + confirm_real:true 전송(스위치와 무관 · 기본 주문 팝업도 유지)",
-          'if (m === "real")' in _djs and 'confirmReal("실전 주문 확인"' in _djs and "confirm_real: true" in _djs
-          and 'confirmReal("실전 주문 확인"' in _html and "confirm_real:true" in _html,
+    check("#3517·#3532 실전 주문 프론트 확인창 제거 — 차트 가격선 주문·기본 주문 모두 confirmReal('실전 주문 확인') 없이 즉시 전송(confirm_real:true · confirm:\"LIVE\" 는 그대로 전달)",
+          'if (m === "real")' in _djs and "confirm_real = true" in _djs and "payload.confirm = \"LIVE\"" in _djs
+          and 'confirmReal("실전 주문 확인"' not in _djs
+          and 'confirmReal("실전 주문 확인"' not in _html and "confirm_real:true" in _html
+          and "function confirmReal(" in _html,
           f"drag_js={len(_djs)}")
 
     # 5) 실제 서버(서버 모드 · 로그인 필수) HTTP 검증
