@@ -8612,7 +8612,7 @@ input::placeholder{color:#4f596a}
 .ret-row .rp{text-align:right;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ret-row .rr{text-align:right;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap}
 .ret-empty{padding:12px 8px;text-align:center;color:var(--muted);font-size:10.5px;line-height:1.5}
-.chart-head{display:flex;align-items:center;gap:5px;padding:3px 5px;border-bottom:1px solid var(--line2);background:var(--panel2);flex-wrap:nowrap;flex:0 0 auto;min-height:27px;overflow:hidden}
+.chart-head{display:flex;align-items:center;gap:5px;padding:2px 6px 3px;border-bottom:1px solid var(--line2);background:var(--panel2);flex-wrap:nowrap;flex:0 0 auto;min-height:0;overflow:visible}
 .chart-head .sym{font-size:13px;font-weight:500;white-space:nowrap}
 .chart-head .meta{color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
 .chart-head .px{font-weight:500;font-size:12.5px;white-space:nowrap}
@@ -10368,9 +10368,37 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 #chStratList .csf-item.off{opacity:.55;color:#6b7889;text-decoration:line-through;text-decoration-thickness:1px;text-decoration-color:#6b7889}
 #chStratList .csf-item.off i{background:transparent;border:1.5px dashed #5c6a7d}
 #chStratList .csf-item:focus-within{outline:1px solid #5c8ac4;outline-offset:1px}
-/* (6) 반투명 캔들 정보창 — 차트 위에 떠서 마우스를 따라 움직인다 (불투명도 .88 · 1px 테두리) */
-.ch-info.ch-info-float{position:absolute;left:8px;top:8px;z-index:6;pointer-events:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.30);border-radius:5px;background:rgba(13,17,23,.88);max-width:calc(100% - 150px);min-height:0;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:2px 7px;flex:0 0 auto}
+/* (6) 반투명 캔들 정보창 — #2941 2번: 마우스를 따라다니지 않고 차트 좌상단에 고정되는 세로 반투명 박스 */
+.ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:6;display:flex;flex-direction:column;align-items:stretch;gap:0;pointer-events:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(11,16,23,.82);max-width:236px;min-width:168px;min-height:0;box-shadow:0 2px 12px rgba(0,0,0,.35);padding:5px 8px 6px;flex:0 0 auto;white-space:normal;overflow:visible;font-size:12px;line-height:1.45}
 .ch-info.ch-info-float .hint{color:#8b96a6}
+/* #2941 2번: 좌상단 고정 십자선 툴팁 — 날짜/OHLC/등락%/거래량/거래대금/활성 지표값 세로 정렬 */
+.ch-info .ch-ti-h{display:flex;align-items:baseline;gap:6px;padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid rgba(160,180,210,.18);color:#e7ecf2;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ch-info .ch-ti-h b{color:#f8fafc;font-weight:600}
+.ch-info .ch-ti-h .tf{color:#8b98a8;font-size:12px}
+.ch-info .ch-ti-h .chg{margin-left:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.ch-info .ch-ti-h .chg.up{color:#ff7a86}
+.ch-info .ch-ti-h .chg.down{color:#6ea8ff}
+.ch-info .ch-ti-ohlc{display:grid;grid-template-columns:1fr 1fr;gap:0 8px;padding-bottom:2px}
+.ch-info .ch-ti-ohlc span{display:flex;justify-content:space-between;gap:5px;white-space:nowrap}
+.ch-info .ch-ti-ohlc .k{font-style:normal;color:#8b98a8;font-size:12px;margin:0}
+.ch-info .ch-ti-ohlc .v{color:#e6edf5;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.ch-info .ch-ti-r{display:flex;align-items:center;gap:5px;white-space:nowrap;line-height:1.55;font-size:12px}
+.ch-info .ch-ti-r .k{color:#8b98a8;margin:0;font-size:12px}
+.ch-info .ch-ti-r .v{margin-left:auto;color:#e6edf5;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.ch-info .ch-ti-dot{width:7px;height:7px;border-radius:2px;flex:0 0 auto;display:inline-block}
+.ch-info .ch-ti-sep{height:1px;background:rgba(160,180,210,.16);margin:3px 0}
+/* #2941 5번: 상단 컨트롤 바 정리 — 진입가·평단·손절·거래대금 기준·하단 선택을 범례 줄 오른쪽에 한 묶음으로 */
+.ch-checks{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:2px;white-space:nowrap;flex:0 0 auto;padding-left:8px;margin-left:2px;border-left:1px solid var(--line2)}
+.ch-checks label{display:inline-flex;align-items:center;gap:3px;cursor:pointer;user-select:none;white-space:nowrap;font-size:12px;color:var(--muted)}
+.ch-checks input[type=checkbox]{accent-color:var(--accent);cursor:pointer;margin:0;width:12px;height:12px}
+.ch-checks .ch-tr-line{width:52px;padding:1px 5px;font-size:12px;text-align:right}
+.ch-checks .seg.mini button{padding:2px 7px;font-size:12px;min-height:22px}
+/* #2941 5번: 범례 한 줄에 진입가·평단·손절·거래대금 기준·전략 체크까지 한눈에 — 간격을 좁혀 줄바꿈 없이 */
+.chart-legend.legend-top{gap:5px;row-gap:3px}
+.chart-legend.legend-top .csf-item{padding:0 5px}
+.ch-mode-toggles{gap:3px}
+.ch-row1{min-height:19px}
+.ch-row2{min-height:21px}
 /* #3813·#3817: 차트 미선택(빈 차트) 상태에서는 마우스 오버 안내 박스를 숨겨 아래 안내문과 겹치지 않게 */
 .ch-info.ch-info-float[hidden]{display:none}
 /* (7) 지표 설정 모달 — 왼쪽 지표 목록(분봉별 체크·추가·삭제) + 오른쪽 세부(이름·상/중/하단선·근접 강조) */
@@ -11252,19 +11280,6 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <!-- #4965·#4967: RSI 체크박스 옆 아이콘 버튼(RSI 글자 없이 접기/펼치기) · RSI 지표 없으면 hidden -->
           <button class="btn ghost xs rsi-toggle" id="btnRsiToggle" title="RSI 패널 접기 — 접힌 상태는 저장됩니다" aria-label="RSI 패널 접기">접기</button>
         </div>
-        <span class="sep"></span>
-        <label><input type="checkbox" id="indEntry" checked>진입가</label>
-        <label><input type="checkbox" id="indCost" checked>평단·손절</label>
-        <label title="거래대금 기준 (억)"><input type="checkbox" id="indTrLine" checked> 거래대금 기준
-          <input type="number" class="ch-tr-line" id="chTrLine" min="1" max="100000" step="1" value="100" title="거래대금 기준 (억)">억</label>
-        <span class="sep"></span>
-        <label style="display:inline-flex;align-items:center;gap:4px">하단
-          <span class="seg mini" data-for="bottomMode" title="하단 패널에 거래대금(억) 또는 거래량을 표시">
-            <button data-v="value" class="on">거래대금(억)</button><button data-v="volume">거래량</button>
-          </span>
-          <input type="hidden" id="bottomMode" value="value">
-        </label>
-        <span class="grow"></span>
       </div>
       <div class="chart-legend legend-top" id="chartLegend">
         <span class="ch-mode-toggles" id="chModeToggles" title="계좌 모드별 매수(>)·매도(<)·미체결(◇) 타점을 켜고 끕니다">
@@ -11283,6 +11298,19 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
           <span class="csf-list" id="chStratList"></span>
           <button type="button" class="btn ghost xs" id="btnChStratToggle" title="모든 전략 체크박스 켜기/끄기">전체 끄기</button>
         </div>
+        <!-- #2941 5번: 과밀·잘림 정리 — 진입가·평단·손절·거래대금 기준·하단 선택을 범례 줄 한 묶음으로 이동 -->
+        <span class="ch-checks" id="chChecks" title="차트 표시 항목 — 진입가·평단·손절·거래대금 기준·하단 패널">
+          <label><input type="checkbox" id="indEntry" checked>진입가</label>
+          <label><input type="checkbox" id="indCost" checked>평단·손절</label>
+          <label title="거래대금 기준 (억)"><input type="checkbox" id="indTrLine" checked> 거래대금 기준
+            <input type="number" class="ch-tr-line" id="chTrLine" min="1" max="100000" step="1" value="100" title="거래대금 기준 (억)">억</label>
+          <label style="display:inline-flex;align-items:center;gap:4px">하단
+            <span class="seg mini" data-for="bottomMode" title="하단 패널에 거래대금(억) 또는 거래량을 표시">
+              <button data-v="value" class="on">거래대금(억)</button><button data-v="volume">거래량</button>
+            </span>
+            <input type="hidden" id="bottomMode" value="value">
+          </label>
+        </span>
         <span id="chSource" style="margin-left:auto"></span>
       </div>
       <div class="chart-box" id="chartBox">
@@ -16164,16 +16192,37 @@ const IND_TYPES = [
   {v:"ichimoku", label:"일목균형표 (전환·기준선)", mult:false},
   {v:"rsi", label:"RSI", mult:false}
 ];
+/* #2941 4번: 선명도·대비 — 기본 이평선을 흰·노랑·초록 계열 또렷한 색으로, 보조지표도 밝고 선명하게 */
+const IND_CRISP_DEFAULTS = {"bb0":"#e2e8f0", "ma1":"#ffffff", "ma2":"#facc15", "ma3":"#22c55e", "vwma0":"#f472b6", "rsi0":"#c084fc"};
+const IND_LEGACY_COLORS = {"bb0":["#c9a86a","#9aa0b8"], "ma1":["#b0a35f"], "ma2":["#8fae8b"], "ma3":["#b5839b"], "vwma0":["#c0866a"], "rsi0":["#a98bd0"]};
 function defaultInds(){
   return [
-    {id:"bb0",   type:"bb",   period:10, mult:1, enabled:true, color:"#c9a86a",
-     lines:{up:{show:true,color:"#c9a86a",width:1.2,line:"solid"}, mid:{show:true,color:"#9aa0b8",width:1.1,line:"dash"}, lo:{show:true,color:"#c9a86a",width:1.2,line:"solid"}}},
-    {id:"ma1",   type:"ma",   period:5,  mult:1, enabled:true, color:"#b0a35f"},
-    {id:"ma2",   type:"ma",   period:20, mult:1, enabled:true, color:"#8fae8b"},
-    {id:"ma3",   type:"ma",   period:60, mult:1, enabled:true, color:"#b5839b"},
-    {id:"vwma0", type:"vwma", period:50, mult:1, enabled:true, color:"#c0866a"},
-    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#a98bd0"}
+    {id:"bb0",   type:"bb",   period:10, mult:1, enabled:true, color:"#e2e8f0",
+     lines:{up:{show:true,color:"#cbd5e1",width:1.0,line:"solid"}, mid:{show:true,color:"#94a3b8",width:1.0,line:"dash"}, lo:{show:true,color:"#cbd5e1",width:1.0,line:"solid"}}},
+    {id:"ma1",   type:"ma",   period:5,  mult:1, enabled:true, color:"#ffffff", width:1.5},
+    {id:"ma2",   type:"ma",   period:20, mult:1, enabled:true, color:"#facc15", width:1.5},
+    {id:"ma3",   type:"ma",   period:60, mult:1, enabled:true, color:"#22c55e", width:1.5},
+    {id:"vwma0", type:"vwma", period:50, mult:1, enabled:true, color:"#f472b6", width:1.5},
+    {id:"rsi0",  type:"rsi",  period:14, mult:1, enabled:true, color:"#c084fc", width:1.4}
   ];
+}
+/* #2941 4번: 예전 기본 색이 localStorage 에 그대로 저장돼 있어도 새 선명 색으로 한 번 올려 준다(사용자가 직접 고른 색은 유지) */
+function migrateIndColors(arr){
+  (arr || []).forEach(it => {
+    if (!it) return;
+    const old = IND_LEGACY_COLORS[it.id]; if (!old) return;
+    const cur = String(it.color || "").toLowerCase();
+    if (!old.includes(cur)) return;
+    it.color = IND_CRISP_DEFAULTS[it.id] || it.color;
+    if (it.type === "bb" && it.lines && typeof it.lines === "object"){
+      const nd = defaultInds().find(x => x.id === it.id);
+      ["up","mid","lo"].forEach(k => {
+        if (it.lines[k] && nd && nd.lines && nd.lines[k] && old.includes(String(it.lines[k].color || "").toLowerCase()))
+          it.lines[k].color = nd.lines[k].color;
+      });
+    }
+  });
+  return arr;
 }
 function indTypeLabel(t){ const f = IND_TYPES.find(x=>x.v===t); return f ? f.label : t; }
 function indLabel(it){
@@ -16225,6 +16274,7 @@ function loadInds(){
   // #4401·#4402: 거래대금 차트 이평라인(tra) 제거 — 저장된 옛 항목도 조용히 버린다(MA로 바꿔 그리지 않음)
   if (Array.isArray(arr)) arr = arr.filter(x => x && x.type !== "tra");
   if (!Array.isArray(arr) || !arr.length) arr = defaultInds();
+  migrateIndColors(arr);
   CH.inds = arr.map(normalizeInd);
 }
 function saveInds(){ localStorage.setItem("kisDashChartInds", JSON.stringify(CH.inds || [])); }
@@ -17640,7 +17690,8 @@ function drawChart(){
 
   // ---- 볼린저·기타 지표 (#3223·#3225: 선별 표시·색·굵기·실선/점선/파선 · 근접 강조 ±N%) — 근접 강조는 선이 현재가 보다 가까울 때(0=끔)
   const line = (arr, color, width, dash, emph) => {
-    g.save(); g.strokeStyle = color; g.lineWidth = (width||1) + (emph ? 0.9 : 0); g.globalAlpha = emph ? 0.98 : 0.65;
+    /* #2941 4번: 흐린 회색톤 금지 — 선을 선명하게(불투명도 .94, 기본 굵기 1.4) */
+    g.save(); g.strokeStyle = color; g.lineWidth = (width||1.4) + (emph ? 0.9 : 0); g.globalAlpha = emph ? 1 : 0.94;
     if (emph){ g.shadowColor = color; g.shadowBlur = 6; }
     if (dash) g.setLineDash(dash);
     g.beginPath();
@@ -17687,7 +17738,7 @@ function drawChart(){
       });
       return;
     }
-    (s.lines || []).forEach(ln => line(slc(ln.arr), ln.color || it.color, it.width || 1.2,
+    (s.lines || []).forEach(ln => line(slc(ln.arr), ln.color || it.color, it.width || 1.5,
       (it.line && it.line !== "solid") ? dashOf(it.line) : ln.dash, nearOf(it, slc(ln.arr))));
   });
 
@@ -18080,7 +18131,7 @@ function drawChart(){
       };
       zoneFill(v => v > rUp, rUp, "rgba(255,184,48,.46)");      // 과매수 — 밝은 앰버
       zoneFill(v => v < rLo, rLo, "rgba(56,226,255,.36)");      // 과매도 — 밝은 시안
-      g.save(); g.strokeStyle = it.color; g.lineWidth = Math.max(0.3, Number(it.width) || 1.1); g.beginPath();
+      g.save(); g.strokeStyle = it.color; g.lineWidth = Math.max(0.3, Number(it.width) || 1.4); g.beginPath();
       let st = false;
       rr.forEach((v,i)=>{
         if (v==null){ st=false; return; }
@@ -18100,16 +18151,30 @@ function drawChart(){
                                       : (tfX === "M" ? dt.slice(0,4)+"."+dt.slice(4,6)
                                                      : dt.slice(0,4)+"."+dt.slice(4,6)+"."+dt.slice(6,8));
   const labW = g.measureText(fmtX(bars[N-1].d)).width;
+  // #2941 3번: 십자선 날짜 배지 자리를 먼저 잡고, 그 자리와 겹치는 X축 눈금 글자는 건너뛴다 (겹침 0 · 같은 포맷)
+  let _xBadge = null;
+  if (CH.hover != null && CH.hover >= 0 && CH.hover < N){
+    const _bi = CH.hover, _bx = X(_bi), _btxt = fmtX(bars[_bi].d);
+    const _bw = Math.ceil(g.measureText(_btxt).width) + 14;
+    const _bx0 = Math.max(panM.x, Math.min(panM.x + panM.w - _bw, _bx - _bw/2));
+    _xBadge = {i: _bi, x: _bx, text: _btxt, w: _bw, x0: _bx0, y: panV.y + panV.h + 2, h: 20};
+  }
+  const _xBadgeHit = (txt, tx) => {
+    if (!_xBadge) return false;
+    const tw = g.measureText(txt).width;
+    return (tx + tw/2) > (_xBadge.x0 - 4) && (tx - tw/2) < (_xBadge.x0 + _xBadge.w + 4);
+  };
   const rrTicks = rrAxisTicks(bars, tfX, X, PL, labW, slot, W);
   if (rrTicks.length){
-    rrTicks.forEach(t => g.fillText(t.text, t.x, H-6));
+    rrTicks.forEach(t => { if (!_xBadgeHit(t.text, t.x)) g.fillText(t.text, t.x, H-6); });
   } else {
     // (폴백) 라운드 눈금을 만들 수 없는 특수 주기 — 기존 인덱스 간격 라벨
     const step = Math.max(Math.max(1, Math.floor(N/8)), Math.ceil((labW + 14) / Math.max(slot, 0.01)));
     for (let i=N-1;i>=0;i-=step){
       const lx = X(i);
       if (lx < PL + labW/2 + 1) break;
-      g.fillText(fmtX(bars[i].d), lx, H-6);
+      const txt = fmtX(bars[i].d);
+      if (!_xBadgeHit(txt, lx)) g.fillText(txt, lx, H-6);
     }
   }
 
@@ -18139,17 +18204,15 @@ function drawChart(){
       g.fillText(tagTxt, tx + 5, ty + 13.5);
       }
     }
-    // x축 날짜 배지
-    const dlab = bars[i].d.length >= 12
-        ? bars[i].d.slice(0,4)+"-"+bars[i].d.slice(4,6)+"-"+bars[i].d.slice(6,8)+" "+bars[i].d.slice(8,10)+":"+bars[i].d.slice(10,12)
-        : bars[i].d.slice(0,4)+"-"+bars[i].d.slice(4,6)+"-"+bars[i].d.slice(6,8);
-    g.font = "12.5px ui-monospace,Menlo,monospace";
-    const dw = g.measureText(dlab).width + 14;
-    let dx0 = x - dw/2;
-    dx0 = Math.max(panM.x, Math.min(panM.x+panM.w-dw, dx0));
-    g.fillStyle = "#2a3644"; g.fillRect(dx0, panV.y+panV.h+2, dw, 20);
-    g.fillStyle = "#d3d9e2"; g.textAlign = "center";
-    g.fillText(dlab, dx0+dw/2, panV.y+panV.h+16);
+    // x축 날짜 배지 — #2941 3번: 축과 같은 포맷(YYYY.MM.DD 등) · 겹치는 축 눈금은 위에서 건너뜀 · 배경 불투명
+    if (_xBadge){
+      g.setLineDash([]);
+      g.fillStyle = "#1f2b3a"; g.fillRect(_xBadge.x0, _xBadge.y, _xBadge.w, _xBadge.h);
+      g.fillStyle = "#3d5a78"; g.fillRect(_xBadge.x0, _xBadge.y, _xBadge.w, 1); g.fillRect(_xBadge.x0, _xBadge.y + _xBadge.h - 1, _xBadge.w, 1);
+      g.fillRect(_xBadge.x0, _xBadge.y, 1, _xBadge.h); g.fillRect(_xBadge.x0 + _xBadge.w - 1, _xBadge.y, 1, _xBadge.h);
+      g.fillStyle = "#e3ecf6"; g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign = "center";
+      g.fillText(_xBadge.text, _xBadge.x0 + _xBadge.w/2, _xBadge.y + 14.5);
+    }
     g.setLineDash([]);
     g.fillStyle = "#5f87b8"; g.beginPath(); g.arc(x, Y(b.c), 3, 0, Math.PI*2); g.fill();
     g.restore();
@@ -18181,19 +18244,24 @@ function drawChart(){
     const sx1 = Math.max(panM.x, Math.min(panM.x + panM.w, Math.max(sb.x0, sb.x1)));
     if (sx1 - sx0 > 1){
       g.save();
+      // #2941 1번·#2945: 드래그 확대 음영은 맨 위(RSI 패널 상단) ~ 맨 아래(거래대금 패널 하단)까지
+      //   패널 사이 틈까지 빈 곳 없이 하나의 연속 수직 반투명 음영으로 그린다 (패널별 사각 박스 금지)
+      const shTop = showRsi ? panR.y : panM.y;
+      const shBot = panV.y + panV.h;
       g.fillStyle = "rgba(107,143,184,.22)";
-      g.fillRect(sx0, panM.y, sx1 - sx0, panM.h);
-      // #2506: 드래그 선택 박스 외곽선(strokeRect) 제거 — 반투명 음영·N봉 확대 배지·OHLCV 툴팁은 그대로 유지
-      if (panV.h > 0){ g.fillStyle = "rgba(107,143,184,.14)"; g.fillRect(sx0, panV.y, sx1 - sx0, panV.h); }
+      g.fillRect(sx0, shTop, sx1 - sx0, shBot - shTop);
+      // #2506: 드래그 선택 박스 외곽선(strokeRect) 제거 · #2941 1번: 배지는 캔들을 가리지 않게 RSI 패널 안의 얇은 배지로
       const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
       if (i1 >= i0 || sb.dir === -1){
         const lab = (sb.dir === -1) ? "축소" : `${i1 - i0 + 1}봉 확대`;
-        g.font = "12.5px \"Malgun Gothic\",sans-serif"; g.textAlign = "center";
-        const tw = g.measureText(lab).width + 12;
+        g.font = "12px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+        const tw = g.measureText(lab).width + 14;
         const lx = Math.max(panM.x + tw/2, Math.min(panM.x + panM.w - tw/2, (sx0 + sx1) / 2));
-        g.fillStyle = "rgba(16,22,30,.92)"; g.fillRect(lx - tw/2, panM.y + 4, tw, 21);
-        g.fillStyle = "#cfe0f2"; g.fillText(lab, lx, panM.y + 19);
+        const by = shTop + 3;
+        g.fillStyle = "rgba(13,17,23,.72)"; g.fillRect(lx - tw/2, by, tw, 17);
+        g.fillStyle = "#dce8f6"; g.fillText(lab, lx, by + 9);
+        g.textBaseline = "alphabetic";
       }
       g.restore();
     }
@@ -18203,21 +18271,57 @@ function drawChart(){
 }
 
 /* ---------- 크로스헤어 이벤트 ---------- */
-function chInfoBar(b, prev, tag){
+/* #2941 2번: 십자선 툴팁용 활성 지표값 줄 — MA·EMA·WMA·VWMA·BB·ENV·일목·RSI 빠짐없이 */
+function chInfoIndRows(idx){
+  const out = [];
+  const tf = CH.tf || (CH.data && CH.data.tf) || "D";
+  (CH.inds || []).filter(it => it.enabled && indVisibleAt(it, tf)).forEach(it => {
+    const s = getIndSeries(it); if (!s) return;
+    const dot = `<i class="ch-ti-dot" style="background:${it.color}"></i>`;
+    const nm = esc(indLabel(it));
+    let val = "—";
+    if (it.type === "bb" || it.type === "env"){
+      const vals = [];
+      const up = s.up ? s.up[idx] : null, mid = s.mid ? s.mid[idx] : null, lo = s.lo ? s.lo[idx] : null;
+      if (up != null && isFinite(up)) vals.push(px(Math.round(up)));
+      if (mid != null && isFinite(mid)) vals.push(px(Math.round(mid)));
+      if (lo != null && isFinite(lo)) vals.push(px(Math.round(lo)));
+      val = vals.length ? vals.join(" / ") : "—";
+    } else if (it.type === "ichimoku"){
+      const t = s.ten ? s.ten[idx] : null, b2 = s.base ? s.base[idx] : null;
+      val = `전 ${t!=null ? px(Math.round(t)) : "—"} · 기 ${b2!=null ? px(Math.round(b2)) : "—"}`;
+    } else if (it.type === "rsi"){
+      const v = s.rsi ? s.rsi[idx] : null;
+      val = v!=null ? Number(v).toFixed(1) : "—";
+    } else {
+      const vals = ((s.lines || [])).map(ln => (ln.arr && ln.arr[idx] != null && isFinite(ln.arr[idx])) ? px(Math.round(ln.arr[idx])) : "—");
+      val = vals.length ? vals.join(" / ") : "—";
+    }
+    out.push(`<div class="ch-ti-r ind">${dot}<span class="k">${nm}</span><span class="v">${val}</span></div>`);
+  });
+  return out.join("");
+}
+function chInfoBar(b, prev, tag, idx){
   if (!b) return "";
   const chg = (prev && prev.c) ? (b.c/prev.c - 1) * 100 : null;
   const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
-  const dd = b.d && b.d.length >= 12
-    ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}`
-    : `${(b.d||"").slice(0,4)}-${(b.d||"").slice(4,6)}-${(b.d||"").slice(6,8)}`;
-  const chgHtml = chg == null ? "" : ` <span class="${chg>=0?"up":"down"}">(${chg>=0?"+":""}${chg.toFixed(2)}%)</span>`;
-  return `<span class="dt">${esc(dd)}</span>${tag ? ` <span class="hint">${esc(tag)}</span>` : ""}` +
-    `<span class="k">시</span><span class="v">${px(b.o)}</span>` +
-    `<span class="k">고</span><span class="v">${px(b.h)}</span>` +
-    `<span class="k">저</span><span class="v">${px(b.l)}</span>` +
-    `<span class="k">종</span><span class="v">${px(b.c)}</span>${chgHtml}` +
-    `<span class="sep">·</span><span class="k">대금</span><span class="v">${eok(tv)}</span>` +
-    `<span class="sep">·</span><span class="k">거래량</span><span class="v">${px(b.v)}</span>`;
+  const dts = String(b.d || "");
+  const tf0 = CH.tf || (CH.data && CH.data.tf) || "D";
+  const dd = dts.length >= 12
+    ? `${dts.slice(0,4)}.${dts.slice(4,6)}.${dts.slice(6,8)} ${dts.slice(8,10)}:${dts.slice(10,12)}`
+    : (tf0 === "M" ? `${dts.slice(0,4)}.${dts.slice(4,6)}` : `${dts.slice(0,4)}.${dts.slice(4,6)}.${dts.slice(6,8)}`);
+  const chgHtml = chg == null ? "" : `<span class="chg ${chg>=0?"up":"down"}">${chg>=0?"+":""}${chg.toFixed(2)}%</span>`;
+  const indHtml = (typeof idx === "number" && idx >= 0) ? chInfoIndRows(idx) : "";
+  return `<div class="ch-ti-h"><b>${esc(dd)}</b>${tag ? `<span class="tf">${esc(tag)}</span>` : ""}${chgHtml}</div>` +
+    `<div class="ch-ti-ohlc">` +
+      `<span><i class="k">시</i><b class="v">${px(b.o)}</b></span>` +
+      `<span><i class="k">고</i><b class="v">${px(b.h)}</b></span>` +
+      `<span><i class="k">저</i><b class="v">${px(b.l)}</b></span>` +
+      `<span><i class="k">종</i><b class="v">${px(b.c)}</b></span>` +
+    `</div>` +
+    `<div class="ch-ti-r"><span class="k">거래량</span><span class="v">${px(b.v)}</span></div>` +
+    `<div class="ch-ti-r"><span class="k">거래대금</span><span class="v">${eok(tv)}</span></div>` +
+    (indHtml ? `<div class="ch-ti-sep"></div>${indHtml}` : "");
 }
 /* #4077~#4092: 차트 타점 안내 — 봉(캔들)과 삼각형 포인트를 분리한다.
    · 봉 호버: 날짜·시·고·저·종·대금·거래량 줄만 (OHLC)
@@ -18304,7 +18408,7 @@ function paintChartInfo(idx, hm){
   }
   host.classList.remove("mk-only");
   const b = d.bars[idx];
-  host.innerHTML = chInfoBar(b, d.bars[idx-1], "");
+  host.innerHTML = chInfoBar(b, d.bars[idx-1], "", idx);
 }
 function indTipHtml(idx){
   const out = [];
@@ -18427,20 +18531,14 @@ function paintMarkerBubble(h){
   box.style.left = Math.round(left) + "px";
   box.style.top = Math.round(top) + "px";
 }
-/* #3232 반통명 캔들 정보창 — 마우스를 따라 움직이고 가장자리에서 안쪽으로 반전 (우측 가격축 라벨 위로는 올리지 않음) */
+/* #2941 2번: 십자선 툴팁은 마우스를 따라다니지 않고 차트 좌상단 고정 세로 박스 (좌측 상단 주문선 라벨과 겹치지 않게 고정 좌표) */
 function positionChartInfo(ev){
   const host = $("chHover"), box = $("chartBox"); if (!host || !box) return;
-  const br = box.getBoundingClientRect();
-  const x = (ev ? ev.clientX : br.left + 12) - br.left;
-  const y = (ev ? ev.clientY : br.top + 12) - br.top;
-  const w = host.offsetWidth || 260, h = host.offsetHeight || 22;
-  let left = x + 14, top = y - h - 12;
-  const AXIS = 88;   // #3959: 우측 가격축 눈금(14,766 / -32.42% 등)과 겹치지 않게 그 만큼은 비워 둔다
-  const maxL = Math.max(4, br.width - w - AXIS), maxT = Math.max(4, br.height - h - 6);
-  if (left > maxL) left = x - w - 14;
-  if (top < 4) top = y + 18;
-  host.style.left = Math.max(4, Math.min(maxL, left)) + "px";
-  host.style.top = Math.max(4, Math.min(maxT, top)) + "px";
+  const AXIS = 88;   // #3959: 우측 가격축 눈금(가격·등락%) 쪽은 비워 두고 좌상단 고정 박스는 좌측에만 둡니다
+  host.style.left = "8px";
+  host.style.top = "8px";
+  host.style.right = "auto";
+  host.style.bottom = "auto";
 }
 /* v2.0.4 (18번): 차트 타점·미체결 ◇ 클릭 → 체결가 차이·실패 사유·당시 로그 연결 */
 async function chPickMarker(ev){
