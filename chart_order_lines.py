@@ -11,6 +11,9 @@
 
   · 10호가창(.ob-row) 클릭 → 메인 차트 해당 가격에 드래그 가능한 초안 가격선 생성
   · 평소: 1px 얇은 선 + 작은 라벨(매수 10주 · 25,600)
+  · #2800: 주문선 라벨은 차트 왼쪽 끝에 배치한다 — 우측 가격축의 캔버스 라벨
+    (`◂ 26,300 (진입전략)` / `(수동)`)·현재가 배지와 같은 줄에 나란히 붙지 않게 위치를 분리하고,
+    라벨에 상태 점(● 미체결 / ○ 초안) + 선색 왼쪽 강조 테두리 + 반투명 틴트 배경으로 구분한다.
   · 마우스 오버·편집·드래그 중: 인라인 컨트롤 바([매수/매도]·[가격]·[수량]·빠른 %·[주문]·[×])
   · 위아래 드래그 → 차트 Y좌표를 가격으로 변환 + KRX 호가 단위 자동 스냅
   · 미체결 주문선: GET /api/my_orders → 드래그·입력 정정(POST /api/order_modify) · × 취소(POST /api/order_cancel)
@@ -81,14 +84,21 @@ _CSS = r"""
 .col-item.sell .col-line{border-top-color:rgba(127,182,255,.88)}
 .col-item.col-pending .col-line{border-top-style:solid}
 .col-item.clamped .col-line{opacity:.55}
-.col-tag{position:absolute;right:4px;top:-10px;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 7px 0 6px;border-radius:3px;background:rgba(13,17,23,.86);border:1px solid rgba(212,144,156,.45);color:#e8edf4;font-size:12px;line-height:18px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
-.col-item.sell .col-tag{border-color:rgba(127,182,255,.45)}
-.col-badge{font-weight:600;color:#ffd2d8}
+/* #2800: 주문선 라벨은 차트 왼쪽 끝(left)에 붙인다 — 우측 가격축의 캔버스 라벨(◂ 26,300 (진입전략) / (수동))·현재가 배지와
+   같은 줄에 나란히 붙어 겹쳐 보이지 않게 위치를 분리. 라벨에는 상태 점(●: 미체결=속 찬 점 · 초안=빈 링)과
+   선색을 이은 왼쪽 강조 테두리·반투명 틴트 배경으로 '내 주문선'임을 한눈에 구분한다. */
+.col-tag{position:absolute;left:4px;right:auto;top:-10px;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 7px 0 5px;border-radius:3px;background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%);border:1px solid rgba(212,144,156,.82);border-left-width:3px;color:#e8edf4;font-size:12px;line-height:18px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}
+.col-item.sell .col-tag{border-color:rgba(127,182,255,.82);background:linear-gradient(90deg,rgba(127,182,255,.20),rgba(13,17,23,.92) 62%)}
+.col-badge{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:#ffd2d8}
+.col-badge::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;box-sizing:border-box;border:1.5px solid #ff9fb0;background:transparent;flex:0 0 auto}
+.col-item.sell .col-badge::before{border-color:#86bcff}
 .col-item.sell .col-badge{color:#cfe4ff}
-.col-item.col-pending .col-badge{background:rgba(212,144,156,.20);padding:0 3px;border-radius:2px}
+.col-item.col-pending .col-badge{background:rgba(212,144,156,.20);padding:0 4px 0 3px;border-radius:2px}
+.col-item.col-pending .col-badge::before{background:#ff9fb0;box-shadow:0 0 0 2px rgba(212,144,156,.30)}
 .col-item.sell.col-pending .col-badge{background:rgba(127,182,255,.20)}
+.col-item.sell.col-pending .col-badge::before{background:#86bcff;box-shadow:0 0 0 2px rgba(127,182,255,.30)}
 .col-item.mod .col-line{border-top-style:dashed;border-top-color:#e5c07b}
-.col-item.mod .col-tag{border-color:rgba(229,192,123,.85)}
+.col-item.mod .col-tag{border-color:rgba(229,192,123,.85);background:linear-gradient(90deg,rgba(229,192,123,.18),rgba(13,17,23,.92) 62%)}
 .col-item.open .col-tag{border-color:#dbe5f2;background:rgba(23,31,42,.98)}
 .col-item.open .col-line{border-top-style:solid}
 .col-bar{display:none;position:absolute;right:4px;top:-42px;align-items:center;gap:5px;height:30px;padding:0 6px;border-radius:5px;background:rgba(15,20,27,.97);border:1px solid rgba(160,180,210,.40);box-shadow:0 4px 14px rgba(0,0,0,.5);color:#dde3eb;font-size:12px;white-space:nowrap;pointer-events:auto}
