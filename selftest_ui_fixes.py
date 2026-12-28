@@ -1370,9 +1370,81 @@ def t5_chart_order_lines():
               and "function removeDraft(id){" in js and "S.drafts.splice(i, 1);" in js
               and "S.drafts.forEach(d => {" in js
               and "if (draftById(id)){\n      removeDraft(id);" in js
-              and "function layoutTags(spots, panM){" in js and "tag.style.top = (off - LH / 2) + \"px\";" in js
+              and "function layoutTags(spots, panM){" in js and "p.tag.style.top = (Math.round((p.top - p.o.yc) * 100) / 100) + \"px\";" in js
               and "S.drafts = S.drafts.filter(d => String(d.code || \"\").toUpperCase() === sym);" in js
               and "drafts: function(){ return S.drafts.map(" in js,
+              "")
+        check("#3753 layoutTags — 가격 내림차순(위=높은 가격 · 아래=낮은 가격) 순서 유지 · 같은 가격은 매도 위·매수 아래 → 생성순 · 위→아래 밀기/아래→위 당기기",
+              "spots.sort((a, b) => ((b.price || 0) - (a.price || 0))" in js
+              and "|| (sideRank(a.side) - sideRank(b.side))" in js and "|| (a.order - b.order));" in js
+              and "const sideRank = s => (s === \"sell\" ? 0 : 1);" in js
+              and "spots.push({item: item, yc: yc, order: idx, price: price, side: it.side, bot: (y > panM.y + panM.h)});" in js
+              and "const minTop = placed[i - 1].top + LH + GAP;" in js
+              and "const gH = (function(){ try { const g = geom(); return (g && g.H) ? Number(g.H) : 0; } catch(e){ return 0; } })();" in js
+              and "if (pushed && lastP && !lastP.o.bot && (lastP.top + LH) > yMax){" in js
+              and "const maxTop = placed[i + 1].top - LH - GAP;" in js,
+              "")
+        check("#3747 차트 바로 위 1줄 툴바 — 앞쪽 수량(주)/비율(%) 토글 + 숫자 입력창(chartQuickVal) · chartBox 바로 앞에 삽입 · 가상·모의·실전 공통",
+              'class="colq-seg"' in js and 'data-unit="qty"' in js and 'data-unit="pct"' in js
+              and ">수량(주)</button>" in js and ">비율(%)</button>" in js
+              and 'id="chartQuickVal"' in js and "function clampQuickVal(v){" in js
+              and 'S.quick.unit = (b.dataset.unit === "pct") ? "pct" : "qty";' in js
+              and "quick: {unit: \"qty\", val: 10}," in js and "host.parentNode.insertBefore(bar, host);" in js
+              and ".colq-bar{display:flex;align-items:center;" in css and ".colq-seg{" in css and ".colq-inp{" in css,
+              "")
+        check("#3745 4개 드롭다운 리스트박스 — 매수·매도·익절·손절(현재가 기준 % · KRX 호가 스냅 목표가 라벨) · 옵션 부호 매수/손절 -, 매도/익절 +",
+              "const QUICK_KINDS = [\"buy\", \"sell\", \"tp\", \"sl\"];" in js
+              and "buy:  [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -4.0, -5.0]," in js
+              and "sell: [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]," in js
+              and "tp:   [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]," in js
+              and "sl:   [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -4.0, -5.0]," in js
+              and 'class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}"' in js
+              and "function curPriceNow()" in js and "const target = cur > 0 ? snapPrice(cur * (1 + p / 100)) : 0;" in js
+              and '(pctTxt(p) + " · " + n(target) + "원")' in js
+              and "function quickKindTitle(k)" in js and "조건부 예약주문 아님" in js
+              and "function fillQuickOptions(force){" in js and "try { fillQuickOptions(false); } catch(e){}" in js,
+              "")
+        check("#3750 반복 선택 멀티 라인 — 고른 뒤 셀렉트는 즉시 플레이스홀더 복귀(t.value = \"\") · 기존 라인 유지하고 고유 id 새 라인 추가 · 익절(초록)/손절(주황) 색 구분",
+              't.value = "";' in js and "onQuickSelect(kind, Number(val));" in js
+              and "d.kind = kind; d.pct = pct; d.source = \"quick\"; d.needOrder = true;" in js
+              and "const d = addDraft(code, kindSide(kind), target, qty);" in js
+              and "kindTxt(qk)" in js and "pctTxt(it.pct)" in js
+              and "if (!(qty > 0)) return;" in js
+              and ".col-item.kind-tp .col-line{border-top-color:rgba(99,224,174,.92)}" in css
+              and ".col-item.kind-sl .col-line{border-top-color:rgba(255,143,107,.92)}" in css
+              and ".col-item.kind-tp .col-side,.col-item.kind-sl .col-side{display:none}" in css,
+              "")
+        check("#3743 왼쪽 버튼 누름·드래그 중 주문 0건 → 손을 떼는 순간(pointerup) 주문 · pointercancel/[×] 삭제는 0건 · 기존 /api/manual_order 재사용(새 백엔드 API 없음 · 익절·손절=지정가 매도)",
+              "function submitQuickDraft(id){" in js
+              and "else if (df && df.needOrder){" in js and "submitQuickDraft(d.id);" in js
+              and "if (ev && ev.type === \"pointercancel\"){" in js
+              and "if (df) df.price = d.startPrice;" in js
+              and "d.needOrder = false;" in js and "function quickQty(kind, price, warn){" in js
+              and "const qty = quickQty(kind, price, true);" in js and "const price = snapPrice(d.price);" in js
+              and "const side = kindSide(kind);" in js
+              and "function kindSide(k){ return k === \"buy\" ? \"buy\" : \"sell\"; }" in js
+              and "/api/manual_order" not in js.split("function onDragMove(ev){")[1].split("function onDragEnd(ev){")[0]
+              and "submitQuickDraft" not in js.split("function onDragMove(ev){")[1].split("function onDragEnd(ev){")[0]
+              and "function doSubmit(payload, nm, keepLine, draftId){" in js,
+              "")
+        check("#3782 손절(sl) 안전 가드 정적 — SL_GUARD_MSG · submitQuickDraft/submitDraft 둘 다 blockSlOrder 로 전송 전 return · 라벨 (계획) · 손절 셀렉트/툴바 title '즉시 매도 차단(조건 감시 준비 중)'",
+              'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js
+              and "function isSlPlan(d){" in js and "function blockSlOrder(d){" in js
+              and "if (blockSlOrder(d)) return;" in js and js.count("if (blockSlOrder(d)) return;") == 2
+              and "toast(SL_GUARD_MSG, true);" in js
+              and "계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)" in js
+              and "조건 감시 준비 중 — 즉시 매도되지 않습니다" in js
+              and '(qk === "sl" ? " (계획)" : "")' in js,
+              "")
+        check("#3787 부이 3건 폴리싱 정적 — 드래그·입력·현재가 갱신 시 라벨 % 재계산(pctFromRef·recalcDraftPct·recalcAllPcts) · 손절 [주문] 회색 비활성 스타일(col-sl-disabled·aria-disabled=true) + 클릭 토스트 유지(disabled 속성 없음) · 툴바 안내문 '손 떼면 주문 · 손절은 계획선'",
+              "function liveRefPrice(){" in js and "function pctFromRef(price, ref){" in js
+              and "function recalcDraftPct(d){" in js and "function recalcAllPcts(){" in js
+              and "recalcDraftPct(df);" in js and "recalcDraftPct(d);" in js
+              and "if (!force && S.drafts.length && recalcAllPcts()) paint();" in js
+              and ".col-go.col-sl-disabled" in css and "col-sl-disabled" in js
+              and 'aria-disabled="true"' in js and "<button disabled" not in js
+              and "손 떼면 주문 · 손절은 계획선" in js
+              and "현재가 기준 · 손을 떼면 주문 · 손절은 계획선" not in js,
               "")
         check("#2598 평소 상태 CSS — 1px 얇은 점선 가격선(매수 로즈/매도 블루) + 작은 라벨 태그 · 호버/열림 때만 컨트롤 바 표시",
               ".col-line{" in css and "border-top:1px dashed rgba(212,144,156,.88)" in css
@@ -2317,6 +2389,478 @@ def t5_chart_order_lines():
               and [(c.get("side"), c.get("price")) for c in real_multi["calls"]] == [("buy", 25600), ("sell", 25650)]
               and real_multi["modals"] == [False, False] and not real_multi["modal"]
               and real_multi["drafts"] == 0 and real_multi["d"] is None, str(real_multi)[:420])
+
+        # --- 13) #3743·#3745·#3747·#3750 차트 바로 위 1줄 툴바 — 수량/비율 입력 + 매수·매도·익절·손절 드롭다운
+        #        · 반복 선택 멀티 라인 · 왼쪽 버튼 누르고 끄는 동안 주문 0건 → 손을 떼면(pointerup) 1건 · pointercancel 0건
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.4)
+        pg.evaluate("""(() => {
+            for (let k = 0; k < 40; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); }
+            ORD.code = '005930'; $('ordCode').value = '005930'; ORD.type = 'limit';
+            const i = document.getElementById('chartQuickVal');
+            if (i && i.value !== '10'){ i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); }
+            const q = document.querySelector('#chartQuickBar [data-unit="qty"]'); if (q) q.click();
+            ChartOrderLines._fillQuick(true);
+        })()""")
+        time.sleep(0.3)
+        tb = pg.evaluate(r"""(() => {
+            const bar = document.getElementById('chartQuickBar');
+            if (!bar) return {none: true};
+            const br = bar.getBoundingClientRect(), box = document.getElementById('chartBox').getBoundingClientRect();
+            const sels = [...bar.querySelectorAll('select.colq-sel')].map(s => ({
+                id: s.id, kind: s.dataset.kind, aria: s.getAttribute('aria-label'),
+                ph: s.options[0] ? s.options[0].textContent : '', opts: [...s.options].slice(1).map(o => o.textContent)}));
+            const segs = [...bar.querySelectorAll('[data-unit]')].map(b => ({u: b.dataset.unit, t: b.innerText.trim(), on: b.classList.contains('on')}));
+            const inp = document.getElementById('chartQuickVal');
+            const leaves = [...bar.querySelectorAll('*')].filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0
+                && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()));
+            const fs = Math.min(...leaves.map(e => parseFloat(getComputedStyle(e).fontSize)));
+            const firstSelect = sels.length ? document.getElementById(sels[0].id).getBoundingClientRect() : null;
+            return {above: br.bottom <= box.top + 1 && (box.top - br.bottom) < 6,
+                    sameParent: bar.parentElement === document.getElementById('chartBox').parentElement,
+                    beforeBox: !!(bar.compareDocumentPosition(document.getElementById('chartBox')) & Node.DOCUMENT_POSITION_FOLLOWING),
+                    oneLine: Math.round(br.height) <= 34, h: Math.round(br.height),
+                    segs: segs, val: inp ? inp.value : '', nSel: sels.length, sels: sels,
+                    afterInput: !!(inp && firstSelect && inp.getBoundingClientRect().right <= firstSelect.left + 1),
+                    hint: (document.getElementById('chartQuickHint') || {}).innerText || '', fs: fs,
+                    hintSw: (document.getElementById('chartQuickHint') || {}).scrollWidth || 0,
+                    hintCw: (document.getElementById('chartQuickHint') || {}).clientWidth || 0,
+                    curPrice: ChartOrderLines._curPrice(), modal: $('mask').classList.contains('on')};
+        })()""")
+        check("#3747·#3745 차트 바로 위 1줄 툴바 렌더 — 앞쪽 수량(주)/비율(%) 토글 + 숫자 입력(10) + 그 오른쪽에 매수·매도·익절·손절 4개 드롭다운 · chartBox 바로 앞 · 높이 1줄(≤34px) · 글자 12px 이상",
+              not tb.get("none") and tb["above"] and tb["sameParent"] and tb["beforeBox"] and tb["oneLine"]
+              and tb["val"] == "10" and tb["nSel"] == 4 and tb["afterInput"] and not tb["modal"]
+              and [s["kind"] for s in tb["sels"]] == ["buy", "sell", "tp", "sl"]
+              and [s["ph"] for s in tb["sels"]] == ["매수 ▾", "매도 ▾", "익절 ▾", "손절 ▾"]
+              and [x["t"] for x in tb["segs"]] == ["수량(주)", "비율(%)"] and tb["segs"][0]["on"] and not tb["segs"][1]["on"]
+              and tb["fs"] >= 12 and "손 떼면 주문" in tb["hint"] and "손절은 계획선" in tb["hint"]
+              and tb["curPrice"] == 25600,
+              str(tb)[:420])
+        check("#3787 도구줄 안내문 1440px 말줄임 없음 — '손 떼면 주문 · 손절은 계획선' 전체 표시(scrollWidth <= clientWidth · '…' 없음) · 상세 설명은 title 유지",
+              tb["hint"].strip() == "손 떼면 주문 · 손절은 계획선"
+              and tb["hintCw"] > 0 and tb["hintSw"] <= tb["hintCw"] + 1,
+              str({k: tb.get(k) for k in ("hint", "hintSw", "hintCw")})[:240])
+        hindt = pg.evaluate("""(() => { const h = document.getElementById('chartQuickHint');
+            return {title: h.title, txt: h.innerText.trim(), sw: h.scrollWidth, cw: h.clientWidth,
+                    vw: window.innerWidth}; })()""")
+        check("#3787 안내문 상세 설명 title 유지 — 최초 안내문(ensureQuickBar)도 '손 떼면 주문 · 손절은 계획선' · '…' 없음 · title 에 현재가·손절 계획선 차단 설명",
+              hindt["vw"] == 1440 and hindt["txt"] == "손 떼면 주문 · 손절은 계획선" and "…" not in hindt["txt"]
+              and "선을 왼쪽 버튼으로" in hindt["title"] and "손절은 계획선 표시" in hindt["title"]
+              and hindt["sw"] <= hindt["cw"] + 1,
+              str(hindt)[:240])
+        qtitles = pg.evaluate("""(() => ({sl: document.getElementById('chartQuickSel_sl').title,
+            tp: document.getElementById('chartQuickSel_tp').title,
+            hint: document.getElementById('chartQuickHint').title}))()""")
+        check("#3782 손절 안내 문구 — 손절 셀렉트 title · 툴바 툴팁 — '계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)' · 익절 안내는 기존 지정가 매도 그대로",
+              "계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)" in qtitles["sl"]
+              and "손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)" in qtitles["hint"]
+              and "지정가 매도 주문" in qtitles["tp"],
+              str(qtitles)[:400])
+        _qpct = lambda p: (("+" if p > 0 else "") + f"{p:.1f}% · " + f"{col.snap_tick(25600 * (1 + p / 100)):,}원")
+        _qneg = [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -4.0, -5.0]
+        _qpos = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
+        _qexp = {"buy": [_qpct(p) for p in _qneg], "sl": [_qpct(p) for p in _qneg],
+                 "sell": [_qpct(p) for p in _qpos], "tp": [_qpct(p) for p in _qpos]}
+        check("#3745 4개 드롭다운 옵션 — 매수/손절은 현재가 기준 -0.5~-5.0%, 매도/익절은 +0.5~+5.0% · 각 항목에 KRX 호가 스냅 목표가 라벨(예: -0.5% · 25,450원 · +2.0% · 26,100원)",
+              all(s["opts"] == _qexp[s["kind"]] for s in tb["sels"])
+              and _qexp["buy"][1] == "-1.0% · 25,350원" and _qexp["sell"][0] == "+0.5% · 25,750원"
+              and _qexp["tp"][3] == "+2.0% · 26,100원" and _qexp["sl"][3] == "-2.0% · 25,100원",
+              str({s["kind"]: s["opts"][:3] for s in tb["sels"]})[:320])
+        # 매수·매도·익절·손절 순서대로 선택(손절은 매수와 같은 가격 -1.0% → 같은 가격에서 매도(손절)가 매수 위)
+        for _k, _v in (("buy", "-1.0"), ("sell", "1.0"), ("tp", "2.0"), ("sl", "-1.0")):
+            pg.select_option(f"#chartQuickSel_{_k}", value=_v)
+            time.sleep(0.28)
+        q4 = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts();
+            const its = [...document.querySelectorAll('#chartOrderLines .colq-draft')];
+            const tags = its.map(it => { const t = it.querySelector('.col-tag'), r = t.getBoundingClientRect();
+                return {id: it.dataset.id, cls: it.className, txt: t.innerText.replace(/\n/g, ' ').trim(),
+                        x: r.x, y: r.y, right: r.right, bottom: r.bottom}; });
+            const overlaps = [];
+            for (let i = 0; i < tags.length; i++) for (let j = i + 1; j < tags.length; j++) {
+                const a = tags[i], b = tags[j];
+                const ox = Math.min(a.right, b.right) - Math.max(a.x, b.x);
+                const oy = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
+                if (ox > 1 && oy > 1) overlaps.push([a.id, b.id]);
+            }
+            const selVals = ['buy','sell','tp','sl'].map(k => document.getElementById('chartQuickSel_' + k).value);
+            const layer = document.getElementById('chartOrderLines').getBoundingClientRect();
+            const colOf = kind => { const it = its.find(x => x.classList.contains('kind-' + kind)); if (!it) return null;
+                const cs = getComputedStyle(it.querySelector('.col-tag'));
+                const bs = getComputedStyle(it.querySelector('.col-badge'), '::before');
+                return {border: cs.borderTopColor, dot: bs.borderTopColor}; };
+            return {n: ds.length, ids: ds.map(d => d.id), uniq: new Set(ds.map(d => d.id)).size,
+                    rows: ds.map(d => [d.kind, d.side, d.price, d.qty, d.pct, d.source, d.needOrder]),
+                    tags: tags, overlaps: overlaps, selVals: selVals,
+                    topDown: tags.slice().sort((a, b) => a.y - b.y).map(t => t.id),
+                    inLayer: tags.every(t => t.x >= layer.x - 1 && t.right <= layer.right + 1 && t.y >= layer.y - 1 && t.bottom <= layer.bottom + 1),
+                    kindCls: its.map(it => ['kind-buy','kind-sell','kind-tp','kind-sl'].filter(c => it.classList.contains(c))),
+                    colours: {buy: colOf('buy'), sell: colOf('sell'), tp: colOf('tp'), sl: colOf('sl')},
+                    modal: $('mask').classList.contains('on'), toast: $('toast').innerText};
+        })()""")
+        check("#3745·#3750 드롭다운 4종 선택 → 매수(-1.0%)·매도(+1.0%)·익절(+2.0%)·손절(-1.0%) 독립 라인 4개 멀티 생성(방향 매수1·매도3 · 목표가 25,350·25,850·26,100·25,350 호가 스냅 · 10주) · 셀렉트는 매 선택 후 플레이스홀더 복귀 · 확인창 0회",
+              q4["n"] == 4 and q4["uniq"] == 4 and q4["selVals"] == [""] * 4
+              and q4["rows"] == [["buy", "buy", 25350, 10, -1, "quick", True],
+                                 ["sell", "sell", 25850, 10, 1, "quick", True],
+                                 ["tp", "sell", 26100, 10, 2, "quick", True],
+                                 ["sl", "sell", 25350, 10, -1, "quick", True]]
+              and q4["kindCls"] == [["kind-buy"], ["kind-sell"], ["kind-tp"], ["kind-sl"]]
+              and sorted(t["txt"] for t in q4["tags"]) == sorted(["매수 10주 · 25,350 (-1.0%)", "매도 10주 · 25,850 (+1.0%)",
+                                                               "익절 10주 · 26,100 (+2.0%)", "손절 10주 · 25,350 (-1.0%) (계획)"])
+              and not q4["modal"] and "계획선 추가" in q4["toast"]
+              and "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in q4["toast"],
+              str(q4)[:420])
+        check("#3745 익절(초록)·손절(주황) 색 구분 — 4종 라인·라벨·배지 점 색이 서로 다르다(매수 로즈 · 매도 파랑 · 익절 초록 #63e0ae · 손절 주황 #ff8f6b)",
+              len({v["border"] for v in q4["colours"].values() if v}) == 4
+              and len({v["dot"] for v in q4["colours"].values() if v}) == 4
+              and "99, 224, 174" in q4["colours"]["tp"]["dot"] and "255, 143, 107" in q4["colours"]["sl"]["dot"],
+              str(q4["colours"])[:300])
+        check("#3753 라벨 쌓기 순서 — 가격 내림차순(위=높은 가격): 익절 26,100 → 매도 25,850 → 손절 25,350 → 매수 25,350(같은 가격은 매도(손절)가 매수 위) · 겹침 0 · 모두 차트 안",
+              q4["topDown"] == [q4["ids"][2], q4["ids"][1], q4["ids"][3], q4["ids"][0]]
+              and not q4["overlaps"] and q4["inLayer"],
+              str({"top": q4["topDown"], "ids": q4["ids"], "ov": q4["overlaps"]})[:300])
+        # 같은 값 반복 선택 → 셀렉트가 플레이스홀더로 돌아가 매번 새 라인(기존 라인 유지)
+        pg.select_option("#chartQuickSel_tp", value="2.0")
+        time.sleep(0.3)
+        rep = pg.evaluate("""(() => ({n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(d => d.id),
+            uniq: new Set(ChartOrderLines.drafts().map(d => d.id)).size,
+            tp: ChartOrderLines.drafts().filter(d => d.kind === 'tp').map(d => [d.price, d.qty, d.pct]),
+            dom: document.querySelectorAll('#chartOrderLines .colq-draft').length,
+            selVal: document.getElementById('chartQuickSel_tp').value, toast: $('toast').innerText}))()""")
+        check("#3750 같은 값 반복 선택 — 익절 +2.0%를 두 번 골라도 기존 라인 유지 + 고유 id 새 라인 추가(총 5개 · 익절 2개 · 같은 26,100) · 셀렉트는 고른 뒤 바로 플레이스홀더",
+              rep["n"] == 5 and rep["uniq"] == 5 and rep["dom"] == 5
+              and rep["tp"] == [[26100, 10, 2], [26100, 10, 2]] and rep["selVal"] == ""
+              and "익절 +2.0% 주문선 추가" in rep["toast"], str(rep)[:300])
+        # 왼쪽 버튼을 누르고 끄는 동안 0건 → 손을 떼는 순간(pointerup) 1건 (가상 연습)
+        rel = pg.evaluate(r"""(() => {
+            window.__qCalls = []; window.__qToasts = [];
+            if (!window.__qOrigApi){ window.__qOrigApi = window.api; window.__qOrigToast = window.toast; }
+            window.api = async (u, o) => {
+              if (String(u).includes('/api/manual_order')) {
+                window.__qCalls.push(JSON.parse((o && o.body) || '{}'));
+                return {ok: true, message: 'OK', ref_price: 25600, order: {odno: 'Q' + window.__qCalls.length}};
+              }
+              return window.__qOrigApi(u, o);
+            };
+            window.toast = (m, bad, act) => { window.__qToasts.push(String(m)); return window.__qOrigToast(m, bad, act); };
+            const buyLine = ChartOrderLines.drafts().find(d => d.kind === 'buy');
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + buyLine.id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect();
+            return {id: buyLine.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: buyLine.price};
+        })()""")
+        pg.mouse.move(rel["x"], rel["y"])
+        time.sleep(0.3)
+        pg.mouse.down()
+        pg.mouse.move(rel["x"], rel["y"] - 24, steps=6)
+        time.sleep(0.2)
+        during = pg.evaluate("(() => ({calls: window.__qCalls.length, price: (ChartOrderLines.drafts().find(d => d.id === '" + rel["id"] + "') || {}).price}))()")
+        check("#3743 왼쪽 버튼을 누르고 끄는 동안(pointerdown·drag) 주문 절대 미발송 — /api/manual_order 요청 0건 · 선 가격만 실시간 이동(호가 스냅)",
+              during["calls"] == 0 and during["price"] != rel["price"] and during["price"] % 50 == 0,
+              str(during) + f" start={rel['price']}")
+        pg.mouse.up()
+        time.sleep(0.5)
+        up = pg.evaluate(r"""(() => {
+            const d = ChartOrderLines.drafts().find(x => x.id === '""" + rel["id"] + r"""');
+            return {calls: window.__qCalls.slice(), price: d ? d.price : null, needOrder: d ? d.needOrder : null,
+                    n: ChartOrderLines.drafts().length, modal: $('mask').classList.contains('on'),
+                    toasts: window.__qToasts.slice(-4)};
+        })()""")
+        check("#3743 왼쪽 버튼을 떼는 순간(pointerup) 정확히 1건 — 현재 위치 가격(KRX 호가 스냅)·앞쪽 입력창 수량(10주)으로 POST /api/manual_order · 가상 연습은 라인 유지(needOrder=false) · 확인창 0회",
+              len(up["calls"]) == 1 and up["calls"][0] == {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": up["price"]}
+              and up["needOrder"] is False and up["n"] == 5 and not up["modal"]
+              and any("가상 연습 매수" in t for t in up["toasts"]),
+              str(up)[:420])
+        # 주문이 이미 나간 라인(needOrder=false)을 다시 끌어 놓아도 중복 발송 없음
+        rel2 = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", rel["id"])
+        pg.mouse.move(rel2["x"], rel2["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(rel2["x"], rel2["y"] - 16, steps=4)
+        time.sleep(0.15)
+        pg.mouse.up()
+        time.sleep(0.4)
+        dup = pg.evaluate("(() => ({calls: window.__qCalls.length, n: ChartOrderLines.drafts().length}))()")
+        check("#3743 주문이 이미 나간 라인(needOrder=false)은 다시 끌어 놓아도 중복 발송하지 않음 — 요청 그대로 1건 · 라인 5개 유지",
+              dup["calls"] == 1 and dup["n"] == 5, str(dup))
+        # pointercancel — 제스처 취소 시 주문 0건 + 가격 원복
+        pg.select_option("#chartQuickSel_sell", value="0.5")
+        time.sleep(0.28)
+        cn = pg.evaluate(r"""(() => { const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect();
+            return {id: d.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: d.price}; })()""")
+        pg.mouse.move(cn["x"], cn["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(cn["x"], cn["y"] - 26, steps=5)
+        time.sleep(0.15)
+        pg.evaluate("window.dispatchEvent(new PointerEvent('pointercancel', {bubbles: true}))")
+        time.sleep(0.15)
+        pg.mouse.up()
+        time.sleep(0.4)
+        canc = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '""" + cn["id"] + r"""');
+            return {calls: window.__qCalls.length, price: d ? d.price : null, needOrder: d ? d.needOrder : null,
+                    n: ChartOrderLines.drafts().length, modal: $('mask').classList.contains('on')}; })()""")
+        check("#3743 pointercancel — 드래그 중 제스처가 취소되면 주문 0건 유지 · 선 가격은 원래 목표가(25,750)로 원복 · 라인 유지(needOrder=true) · 확인창 0회",
+              canc["calls"] == 1 and canc["price"] == cn["price"] == 25750 and canc["needOrder"] is True
+              and canc["n"] == 6 and not canc["modal"], str(canc))
+        # [×] 버튼은 호버 시 컨트롤 바와 함께 노출 · 클릭하면 주문 없이 그 라인만 삭제
+        pg.mouse.move(cn["x"], cn["y"])
+        time.sleep(0.35)
+        hov_x = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '""" + cn["id"] + r"""');
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
+            const b = it.querySelector('[data-act="close"]'); const r = b ? b.getBoundingClientRect() : null;
+            const bar = it.querySelector('.col-bar');
+            return {open: it.classList.contains('open'), barDisp: getComputedStyle(bar).display,
+                    btn: r ? {w: r.width, h: r.height, x: r.x + r.width / 2, y: r.y + r.height / 2, txt: b.innerText.trim(), disp: getComputedStyle(b).display} : null}; })()""")
+        if hov_x["btn"]:
+            pg.mouse.click(hov_x["btn"]["x"], hov_x["btn"]["y"])
+            time.sleep(0.35)
+        delx = pg.evaluate(r"""(() => ({n: ChartOrderLines.drafts().length, calls: window.__qCalls.length,
+            ids: ChartOrderLines.drafts().map(d => d.id), modal: $('mask').classList.contains('on')}))()""")
+        check("#3743·#3753 [×] 버튼은 호버 시 컨트롤 바와 함께 노출(display flex) · 클릭하면 주문 없이 그 라인만 삭제(요청 그대로 1건)",
+              hov_x["open"] and hov_x["barDisp"] == "flex" and hov_x["btn"] and hov_x["btn"]["txt"] == "×"
+              and hov_x["btn"]["w"] > 0 and hov_x["btn"]["h"] > 0
+              and delx["n"] == 5 and cn["id"] not in delx["ids"] and delx["calls"] == 1 and not delx["modal"],
+              str({"hov": hov_x, "del": delx})[:360])
+        # 비율(%) 모드 — 매수는 가용 예수금 기준, 매도·익절·손절은 보유수량 기준 · 계산 불가 시 안내 토스트만(기본 수량 fallback 없음)
+        pg.evaluate(r"""(() => {
+            document.querySelector('#chartQuickBar [data-unit="pct"]').click();
+            const i = document.getElementById('chartQuickVal');
+            i.value = '25'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+        })()""")
+        time.sleep(0.2)
+        pg.select_option("#chartQuickSel_buy", value="-2.0")
+        time.sleep(0.3)
+        ratio = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            const cash = (state.accounts_by_mode && state.accounts_by_mode.dry) ? Number(state.accounts_by_mode.dry.cash) : 0;
+            const qs = ChartOrderLines.quickState();
+            const unitBtn = document.querySelector('#chartQuickBar [data-unit="pct"]');
+            return {kind: d.kind, price: d.price, qty: d.qty, pct: d.pct, cash: cash,
+                    expQty: Math.floor(cash * 25 / 100 / d.price), unit: qs.unit, val: qs.val,
+                    pctOn: unitBtn.classList.contains('on'), n: ds.length}; })()""")
+        check("#3747 비율(%) 모드 — 매수 -2.0% 선택 시 가용 예수금의 25% ÷ 목표가(호가 스냅 25,100)로 수량 계산 · 라인 생성",
+              ratio["unit"] == "pct" and ratio["val"] == 25 and ratio["pctOn"] and ratio["cash"] > 0
+              and ratio["kind"] == "buy" and ratio["price"] == 25100 and ratio["qty"] == ratio["expQty"] and ratio["qty"] > 0
+              and ratio["n"] == 6, str(ratio)[:320])
+        pg.evaluate("(() => { window.__qPosSave = state.positions; state.positions = []; })()")
+        pg.select_option("#chartQuickSel_sl", value="-1.5")
+        time.sleep(0.3)
+        ratio_fail = pg.evaluate("(() => ({n: ChartOrderLines.drafts().length, toast: $('toast').innerText, cls: $('toast').className, modal: $('mask').classList.contains('on')}))()")
+        pg.evaluate("(() => { if (window.__qPosSave) state.positions = window.__qPosSave; })()")
+        check("#3747 비율(%) 계산 불가 — 보유 수량이 없는 종목의 손절·익절은 안내 토스트만 띄우고 기본 수량 fallback 없이 라인을 만들지 않는다",
+              ratio_fail["n"] == ratio["n"] and "보유 수량이 없어" in ratio_fail["toast"] and "25%" in ratio_fail["toast"]
+              and not ratio_fail["modal"] and ("bad" in (ratio_fail["cls"] or "")), str(ratio_fail)[:320])
+        # 비율 모드 드래그 → pointerup 시 그 위치 가격으로 비율 재계산된 수량으로 주문
+        rl = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.kind === 'buy' && x.needOrder);
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect();
+            return {id: d.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: d.price, qty: d.qty}; })()""")
+        pg.mouse.move(rl["x"], rl["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(rl["x"], rl["y"] - 18, steps=5)
+        time.sleep(0.15)
+        mid2 = pg.evaluate("window.__qCalls.length")
+        pg.mouse.up()
+        time.sleep(0.5)
+        rup = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '""" + rl["id"] + r"""');
+            const cash = (state.accounts_by_mode && state.accounts_by_mode.dry) ? Number(state.accounts_by_mode.dry.cash) : 0;
+            const call = window.__qCalls[window.__qCalls.length - 1] || {};
+            return {calls: window.__qCalls.length, price: d ? d.price : null, qty: d ? d.qty : null, call: call,
+                    expQty: Math.floor(cash * 25 / 100 / (d ? d.price : 1)), needOrder: d ? d.needOrder : null,
+                    modal: $('mask').classList.contains('on')}; })()""")
+        check("#3743·#3747 비율(%) 드래그 → 떼는 순간(pointerup) 현재 위치 가격 기준으로 비율 재계산된 수량으로 정확히 1건 주문(가격 호가 스냅 · 확인창 0회)",
+              mid2 == 1 and rup["calls"] == 2 and rup["call"].get("price") == rup["price"]
+              and rup["call"].get("qty") == rup["qty"] == rup["expQty"] and rup["call"].get("side") == "buy"
+              and rup["call"].get("mode") == "dry" and rup["needOrder"] is False and not rup["modal"], str(rup)[:360])
+        # --- 14) #3782 손절(sl) 즉시 체결 방지 안전 가드 — 계획선 표시·드래그만 · pointerup/[주문] 절대 전송 0건
+        pg.evaluate(r"""(() => {
+            window.__qToasts.length = 0;
+            const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            const q = document.querySelector('#chartQuickBar [data-unit="qty"]'); if (q) q.click();
+        })()""")
+        time.sleep(0.25)
+        sl0 = pg.evaluate(r"""(() => {
+            const d = ChartOrderLines.drafts().find(x => x.kind === 'sl' && x.needOrder);
+            if (!d) return {none: true};
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect();
+            const gb = it.querySelector('[data-act="submit"]') || {};
+            return {id: d.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: d.price, qty: d.qty,
+                    n: ChartOrderLines.drafts().length, calls: window.__qCalls.length,
+                    tag: it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim(),
+                    goTitle: gb.title || '', goCls: gb.className || '', goAria: gb.getAttribute('aria-disabled') || ''};
+        })()""")
+        if sl0.get("none"):
+            check("#3782 손절(sl) 라인 준비", False, "sl draft 없음")
+        else:
+            pg.mouse.move(sl0["x"], sl0["y"])
+            time.sleep(0.3)
+            pg.mouse.down()
+            pg.mouse.move(sl0["x"], sl0["y"] - 22, steps=6)
+            time.sleep(0.2)
+            sl_during = pg.evaluate("window.__qCalls.length")
+            pg.mouse.up()
+            time.sleep(0.45)
+            sl_up = pg.evaluate(r"""(id) => {
+                const d = ChartOrderLines.drafts().find(x => x.id === id);
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const rf = (typeof orderRef === 'function') ? orderRef() : null;
+                const ref = (rf && Number(rf.price) > 0) ? Number(rf.price) : 0;
+                const expPct = (d && ref > 0) ? ((d.price - ref) / ref) * 100 : null;
+                let expTxt = '';
+                if (expPct != null){ let v = Math.abs(expPct) < 0.05 ? 0 : expPct;
+                    expTxt = (v > 0 ? '+' : '') + v.toFixed(1) + '%'; }
+                return {calls: window.__qCalls.length, n: ChartOrderLines.drafts().length,
+                        exists: !!d, price: d ? d.price : null, pct: d ? d.pct : null, needOrder: d ? d.needOrder : null,
+                        ref: ref, expPct: expPct, expTxt: expTxt,
+                        tagTxt: it ? it.querySelector('.col-tag-txt').innerText.trim() : '',
+                        tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                        modal: $('mask').classList.contains('on'), toasts: window.__qToasts.slice(-4)};
+            }""", sl0["id"])
+            check("#3782 손절(sl) 라인 드래그 해제(pointerup) — /api/manual_order 요청 0건 · '손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다' 토스트 · 라인은 계획선으로 유지(가격만 이동 · 라벨 (계획) · [주문] title 안내)",
+                  sl_during == sl0["calls"] and sl_up["calls"] == sl0["calls"]
+                  and sl_up["exists"] and sl_up["n"] == sl0["n"] and sl_up["needOrder"] is True
+                  and sl_up["price"] != sl0["price"]
+                  and any("손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in t for t in sl_up["toasts"])
+                  and not sl_up["modal"] and "(계획)" in sl0["tag"]
+                  and sl0["goTitle"] == "조건 감시 준비 중 — 즉시 매도되지 않습니다"
+                  and "col-sl-disabled" in sl0["goCls"] and sl0["goAria"] == "true",
+                  str(sl_up) + " start=" + str(sl0)[:220])
+            check("#3787 드래그 후 라벨 % 재계산 — 손절 라인을 다른 가격으로 옮기면 현재가(orderRef) 대비 ((d.price-ref)/ref)*100 으로 d.pct·라벨 %가 실시간 갱신(초기 % 잔존 0)",
+                  sl_up["ref"] > 0 and sl_up["expPct"] is not None
+                  and sl_up["pct"] is not None and abs(sl_up["pct"] - sl_up["expPct"]) < 0.01
+                  and ("(" + sl_up["expTxt"] + ")") in sl_up["tagTxt"]
+                  and sl_up["price"] != sl0["price"],
+                  str({k: sl_up.get(k) for k in ("price", "pct", "ref", "expPct", "expTxt", "tagTxt")})[:300])
+            ref_chg = pg.evaluate(r"""(id) => {
+                const old = OB.data.price;
+                OB.data.price = 26000;
+                try { ChartOrderLines.sync(); } catch(e){}
+                const d1 = ChartOrderLines.drafts().find(x => x.id === id);
+                const it1 = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const exp1 = (d1 && d1.price) ? ((d1.price - 26000) / 26000) * 100 : null;
+                let txt1 = '';
+                if (exp1 != null){ let v = Math.abs(exp1) < 0.05 ? 0 : exp1;
+                    txt1 = (v > 0 ? '+' : '') + v.toFixed(1) + '%'; }
+                const r1 = {pct: d1 ? d1.pct : null, exp: exp1, txt: txt1,
+                           tagTxt: it1 ? it1.querySelector('.col-tag-txt').innerText.trim() : ''};
+                OB.data.price = old;
+                try { ChartOrderLines.sync(); } catch(e){}
+                const d2 = ChartOrderLines.drafts().find(x => x.id === id);
+                const oldRef = (orderRef() && Number(orderRef().price)) || 0;
+                const expBack = (d2 && oldRef > 0) ? ((d2.price - oldRef) / oldRef) * 100 : null;
+                return {r1: r1, backPct: d2 ? d2.pct : null, expBack: expBack};
+            }""", sl0["id"])
+            check("#3787 현재가 갱신 시 라벨 % 재렌더 — 호가 현재가가 26,000원으로 바뀌면 d.pct·라벨이 새 현재가 기준으로 재계산되고, 원래 현재가로 돌아오면 원복",
+                  ref_chg["r1"]["exp"] is not None and ref_chg["r1"]["pct"] is not None
+                  and abs(ref_chg["r1"]["pct"] - ref_chg["r1"]["exp"]) < 0.01
+                  and ("(" + ref_chg["r1"]["txt"] + ")") in ref_chg["r1"]["tagTxt"]
+                  and ref_chg["expBack"] is not None and ref_chg["backPct"] is not None
+                  and abs(ref_chg["backPct"] - ref_chg["expBack"]) < 0.01,
+                  str(ref_chg)[:300])
+            # 호버 컨트롤 바 [주문] 버튼 클릭 → 여전히 0건 + 동일 차단 토스트
+            pg.evaluate("window.__qToasts.length = 0")
+            sl1 = pg.evaluate("""(id) => {
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const r = it.querySelector('.col-tag').getBoundingClientRect();
+                return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+            }""", sl0["id"])
+            pg.mouse.move(sl1["x"], sl1["y"])
+            time.sleep(0.4)
+            sl_btn = pg.evaluate("""(id) => {
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const b = it.querySelector('[data-act="submit"]');
+                const r = b ? b.getBoundingClientRect() : null;
+                const cs = b ? getComputedStyle(b) : null;
+                return {open: it.classList.contains('open'), txt: b ? b.innerText.trim() : '',
+                        title: b ? b.title : '', disp: b ? getComputedStyle(b).display : '',
+                        cls: b ? b.className : '', aria: b ? b.getAttribute('aria-disabled') : '',
+                        disabled: b ? b.disabled : null,
+                        bg: cs ? cs.backgroundColor : '', color: cs ? cs.color : '', cursor: cs ? cs.cursor : '',
+                        x: r ? r.x + r.width / 2 : null, y: r ? r.y + r.height / 2 : null};
+            }""", sl0["id"])
+            if sl_btn["x"] is not None:
+                pg.mouse.click(sl_btn["x"], sl_btn["y"])
+                time.sleep(0.45)
+            sl_click = pg.evaluate("""(id) => {
+                const d = ChartOrderLines.drafts().find(x => x.id === id);
+                return {calls: window.__qCalls.length, n: ChartOrderLines.drafts().length, exists: !!d,
+                        modal: $('mask').classList.contains('on'), toasts: window.__qToasts.slice(-4)};
+            }""", sl0["id"])
+            check("#3782 손절 라인 호버 컨트롤 바 [주문] 버튼 클릭 — /api/manual_order 요청 0건 · 동일 차단 토스트 · 라인 유지(계획선)",
+                  sl_btn["open"] and sl_btn["txt"] == "주문"
+                  and sl_btn["title"] == "조건 감시 준비 중 — 즉시 매도되지 않습니다"
+                  and sl_click["calls"] == sl0["calls"] and sl_click["exists"] and sl_click["n"] == sl0["n"]
+                  and any("손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in t for t in sl_click["toasts"])
+                  and not sl_click["modal"],
+                  str({"btn": sl_btn, "after": sl_click})[:400])
+            check("#3787 손절 호버 [주문] 비활성 회색 스타일 — col-sl-disabled · aria-disabled=true · 활성 매도 파랑(rgb(63, 119, 184)) 아님 · disabled 속성 없이 클릭 가능(안내 토스트 유지)",
+                  "col-sl-disabled" in (sl_btn.get("cls") or "")
+                  and sl_btn.get("aria") == "true" and sl_btn.get("disabled") is False
+                  and sl_btn.get("bg") == "rgb(43, 52, 64)" and sl_btn.get("bg") != "rgb(63, 119, 184)"
+                  and sl_btn.get("color") == "rgb(105, 116, 127)"
+                  and "not-allowed" in (sl_btn.get("cursor") or ""),
+                  str({k: sl_btn.get(k) for k in ("cls", "aria", "disabled", "bg", "color", "cursor", "title")})[:300])
+            # [×] 버튼 클릭 → 기존대로 계획선 삭제 + 주문 0건
+            pg.mouse.move(sl1["x"], sl1["y"])
+            time.sleep(0.35)
+            sl_x = pg.evaluate("""(id) => {
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const b = it.querySelector('[data-act="close"]');
+                const r = b ? b.getBoundingClientRect() : null;
+                return r ? {x: r.x + r.width / 2, y: r.y + r.height / 2} : null;
+            }""", sl0["id"])
+            if sl_x:
+                pg.mouse.click(sl_x["x"], sl_x["y"])
+                time.sleep(0.4)
+            sl_del = pg.evaluate("""(id) => ({n: ChartOrderLines.drafts().length, calls: window.__qCalls.length,
+                exists: ChartOrderLines.drafts().some(x => x.id === id), modal: $('mask').classList.contains('on')})""", sl0["id"])
+            check("#3782 손절 라인 [×] 버튼 클릭 — 기존대로 계획선 삭제 + 주문 0건",
+                  sl_x is not None and not sl_del["exists"] and sl_del["n"] == sl0["n"] - 1
+                  and sl_del["calls"] == sl0["calls"] and not sl_del["modal"], str(sl_del))
+        # 회귀 — 기존 매도·익절 드래그 → pointerup 은 그대로 1건 주문(가드가 다른 종류를 막지 않음)
+        guard_ok = True; guard_detail = []
+        for _k, _side in (("tp", "sell"), ("sell", "sell")):
+            pg.select_option(f"#chartQuickSel_{_k}", value="0.5")
+            time.sleep(0.3)
+            ln = pg.evaluate("""(k) => {
+                const ds = ChartOrderLines.drafts().filter(x => x.kind === k && x.needOrder);
+                const d = ds[ds.length - 1] || null;
+                if (!d) return null;
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
+                const r = it.querySelector('.col-tag').getBoundingClientRect();
+                return {id: d.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: d.price,
+                        calls: window.__qCalls.length};
+            }""", _k)
+            if not ln:
+                guard_ok = False; guard_detail.append((_k, "no-line")); continue
+            pg.mouse.move(ln["x"], ln["y"])
+            time.sleep(0.25)
+            pg.mouse.down()
+            pg.mouse.move(ln["x"], ln["y"] - 18, steps=5)
+            time.sleep(0.15)
+            pg.mouse.up()
+            time.sleep(0.45)
+            res = pg.evaluate("""(id) => {
+                const d = ChartOrderLines.drafts().find(x => x.id === id);
+                return {calls: window.__qCalls.length, last: window.__qCalls[window.__qCalls.length - 1] || {},
+                        price: d ? d.price : null, needOrder: d ? d.needOrder : null,
+                        modal: $('mask').classList.contains('on')};
+            }""", ln["id"])
+            ok = (res["calls"] == ln["calls"] + 1 and res["last"].get("side") == _side
+                  and res["last"].get("qty") == 10 and res["last"].get("price") == res["price"]
+                  and res["last"].get("mode") == "dry" and res["needOrder"] is False and not res["modal"])
+            guard_ok = guard_ok and ok
+            guard_detail.append((_k, res))
+        check("#3782 회귀 — 기존 매도·익절 드래그 → pointerup 은 그대로 정확히 1건 주문(가드가 다른 종류를 막지 않음)",
+              guard_ok, str(guard_detail)[:400])
+        pg.evaluate("(() => { if (window.__qOrigApi) window.api = window.__qOrigApi; if (window.__qOrigToast) window.toast = window.__qOrigToast; })()")
         pg.evaluate("setModeQuiet('live')")
         pg.wait_for_function("state && state.mode==='live'", timeout=15000)
         time.sleep(0.3)

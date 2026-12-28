@@ -17520,7 +17520,11 @@ function drawChart(){
   const o = CH.opts || {}, d = CH.data;
   const box = $("chartBox");
   const W = Math.max(320, box.clientWidth - 12);
-  const H = Math.max(320, Math.round(box.clientHeight - 8));
+  /* #3745: 차트 바로 위 빠른주문 툴바가 차트 높이를 조금 줄여도 캔버스가 box 밖으로 잘려
+     포인터 이벤트를 잃지 않게 — box 높이가 충분(240px↑)하면 그대로 맞추고, 아주 작을 때만
+     (1366×768 좁은 화면·390 모바일 0 높이) 기존처럼 320px 최소 높이를 유지한다. */
+  { const _boxH = Math.round(box.clientHeight - 8);
+    var H = (_boxH >= 240) ? _boxH : Math.max(320, _boxH); }
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
   cv.style.width = W+"px"; cv.style.height = H+"px";
