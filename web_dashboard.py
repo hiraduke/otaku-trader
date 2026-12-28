@@ -9331,7 +9331,6 @@ table.msum-table tbody tr.msum-row-gap td{background:rgba(120,40,52,.10)}
 .strat-vtab.active{z-index:2;background:#161e19;color:#eaf1ea;border-color:#2e3d31;border-right:0;box-shadow:none}
 .strat-vadd{width:auto;min-width:22px;height:20px;border:1px dashed var(--line2);border-radius:3px;background:transparent;color:var(--muted);font-size:11px;line-height:1.1;cursor:pointer;padding:0 4px;flex:0 0 auto;white-space:nowrap}
 .strat-vadd:hover{color:#fff;border-color:#43566d}
-.strat-vbottom{margin-top:auto;display:flex;flex-direction:column;gap:2px;align-items:center;padding:3px 0 1px;flex:0 0 auto}
 .strat-vmng{width:52px;height:20px;display:inline-flex;align-items:center;justify-content:center;gap:2px;border:1px solid var(--line2);border-radius:3px;background:#12161b;color:var(--muted);font-size:9.5px;line-height:1;padding:0 2px;cursor:pointer;flex:0 0 auto;white-space:nowrap}
 /* #3816: 사용자 용어 정리 — '탭 설정'을 '화면 탭 바꾸기'로 바꾸고 좁은 세로 탭 칸(64px) 안에서 두 줄로 접어 보이게 */
 .strat-vtabs .strat-vmng{width:auto;min-width:52px;max-width:70px;height:auto;min-height:20px;padding:2px 3px;white-space:normal;line-height:1.15;text-align:center;overflow-wrap:anywhere}
@@ -9935,10 +9934,10 @@ body.real-mode .topbar{border-bottom-color:var(--amber-line)}
 .mord-st.reject{background:#2a2114;color:var(--amber-text);border:1px solid var(--amber-line)}
 .warn-line{display:block;margin-top:5px;padding:6px 8px;border:1px solid var(--amber-line);border-radius:6px;background:var(--amber-bg);color:var(--amber-text);font-size:12.5px;line-height:1.5}
 /* (1) 우측 3단 — 체결정보(왼쪽) + 호가 주문(오른쪽) 나란히 · 로그/잔고는 합산 폭에 칼정렬 · (5) 좌측 사이드바 확대 */
-.hts-grid{grid-template-columns:284px minmax(0,1fr) 484px}
-@media (max-width:1500px){.hts-grid{grid-template-columns:284px minmax(0,1fr) 484px}}
-@media (max-width:1280px){.hts-grid{grid-template-columns:258px minmax(0,1fr) 434px}}
-@media (min-width:1560px){.hts-grid{grid-template-columns:306px minmax(0,1fr) 512px}}
+.hts-grid{grid-template-columns:clamp(248px,17.2vw,330px) minmax(0,1fr) clamp(360px,20.8vw,400px)}
+@media (max-width:1500px){.hts-grid{grid-template-columns:clamp(248px,17.2vw,330px) minmax(0,1fr) clamp(360px,20.8vw,400px)}}
+@media (max-width:1280px){.hts-grid{grid-template-columns:clamp(248px,17.2vw,330px) minmax(0,1fr) clamp(360px,20.8vw,400px)}}
+@media (min-width:1560px){.hts-grid{grid-template-columns:clamp(248px,17.2vw,330px) minmax(0,1fr) clamp(360px,20.8vw,400px)}}
 @media (max-width:1500px){.mid-row{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}}
 @media (max-width:1280px){.mid-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media (max-width:1100px){.mid-row{grid-template-columns:minmax(0,1fr)}}
@@ -10954,9 +10953,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #3259·#3261 (대표님 528 표본): 메인 좌측 전략 카드는 1줄 컴팩트 — ⋮⋮ 핸들 + 전략명 + ON/OFF 토글만.
    수정·복사·삭제는 평소 숨기고 마우스 오버(:hover)·키보드 포커스(:focus-within) 때만 토글 왼쪽에 겹쳐 띄운다
    (버튼 기능 설명은 title 툴팁으로만 — #3261). */
-.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%);z-index:2;align-items:center;gap:3px;padding:1px 2px 1px 4px;border-radius:4px;background:#10161d}
-.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}
-.sc-ctl button{font-size:12px;padding:0 6px;height:20px;line-height:1.3}
+.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%);z-index:2;align-items:center;gap:4px;padding:1px 4px 1px 20px;border-radius:0 4px 4px 0;background:linear-gradient(90deg,rgba(33,44,57,0) 0,var(--sc-hov,#212c39) 18px,var(--sc-hov,#212c39) 100%)}
+.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex;animation:scCtlFade .14s ease-out}
+@keyframes scCtlFade{from{opacity:.25}to{opacity:1}}
+.sc-ctl button{font-size:12px;padding:0 8px;height:22px;line-height:1.3;border-radius:5px;border:1px solid #33414f;background:#11161d;color:#d6dfe9}
+.strat-card .sc-ctl button.del{min-width:22px;padding:0;font-size:15px;border-color:transparent;background:transparent;color:#a9b6c5}
+.strat-card .sc-ctl button.del:hover{background:#2b1d22;border-color:#5a3d42;color:#ffd7dc}
 /* #6735·#6739·#6745: 평소 카드에는 전략 전체 이름 + 우측 토글만 — 긴 이름은 두 줄까지 접어 전체 이름을 보여 준다 */
 .strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.3}
 .sc-idx{flex:0 0 auto;border:1px solid #4b6a8f;color:#a9c7ea;background:#132234;border-radius:3px;font-size:10.5px;line-height:1.5;padding:0 4px;white-space:nowrap}
@@ -11037,11 +11039,54 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar{width:7px;height:0}
 .strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar-thumb{background:#5a6a7e;border-radius:4px}
 .strat-sum>.strat-sec>.strat-sec-body::-webkit-scrollbar-track{background:transparent}
-/* #6989~#6991 좌측 세로 전략 그룹 탭 가로 폭 확대 — '스윙(거래대금돌파)' 끝 괄호까지 온전히 표시 */
-.strat-vtabs{flex:0 0 122px!important;min-width:122px;padding:0 0 6px 0}
-.strat-vtab{min-height:32px;padding:3px 4px 3px 8px;font-size:12px}
-.strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.25}
-.strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;padding:2px 5px!important}
+/* #3534·#3552 (대표님 att 592): 좌측 세로 전략 탭 레일 슬림화 — EZTP처럼 매끈한 라운드 탭 + 탭 목록 바로 아래 [+ | 톱니] 도구줄 */
+.strat-vtabs{flex:0 0 52px!important;width:52px;min-width:0!important;max-width:52px;padding:3px 4px 0 4px!important;gap:4px;align-items:stretch}
+.strat-vtab{min-height:32px;padding:4px 2px;margin-right:0;font-size:12px;line-height:1.2;border:1px solid #2a3644!important;border-radius:6px!important;background:#101821;color:#93a1b1}
+.strat-vtab::before{display:none}
+.strat-vtab:first-child{border-top:1px solid #2a3644!important}
+.strat-vtab:hover{background:#18222e!important;border-color:#3b4d62!important;color:#dbe5ef}
+.strat-vtab.active{background:#1d3245!important;border-color:#4a7ca3!important;color:#eaf3fb!important;box-shadow:inset 0 0 0 1px rgba(90,167,199,.22)}
+.strat-vtab.off{opacity:.75;background:#0d131a!important;border-color:#222d39!important;color:#6c7784}
+.strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.22;word-break:break-all}
+.strat-join{display:none!important}
+.strat-vtabs .strat-vtools{display:flex;align-items:center;justify-content:center;flex:0 0 auto;margin-top:2px;padding:0;border:1px solid #2a3644;border-radius:6px;background:#0e141b;overflow:hidden}
+.strat-vtabs .strat-vtool{flex:1 1 0;min-width:0;height:26px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:0;background:transparent;color:#c3cfdc;font-size:17px;line-height:1;padding:0;cursor:pointer}
+.strat-vtabs .strat-vtool:hover{background:#1b2735;color:#fff}
+.strat-vtabs .strat-vsep{width:1px;height:14px;background:#2a3644;flex:0 0 auto}
+.strat-vtabs .strat-vtool svg{width:14px;height:14px}
+/* 탭 관리 1열 컴팩트 모달 (#3553~#3555 · 대표님 att 594) */
+.modal.tabmanage-modal{width:min(420px,calc(100vw - 12px))!important;max-width:420px}
+.tabmanage-modal .tabmanage-body{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px 10px 10px;max-height:min(300px,calc(100vh - 110px));overflow-y:auto;scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.tabmanage-modal #structGroupList{display:flex;flex-direction:column;gap:5px;min-height:0;flex:0 0 auto}
+.tabmanage-modal .tm-row{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:3px 4px 3px 6px;border:1px solid var(--bd-card);border-radius:6px;background:var(--bg-card)}
+.tabmanage-modal .tm-row.dragging{opacity:.45}
+.tabmanage-modal .tm-row.drop-here{border-color:#6fa8dc}
+.tabmanage-modal .struct-grip{color:#7b8898;font-size:14px;letter-spacing:-1px;cursor:grab;user-select:none;flex:0 0 auto}
+.tabmanage-modal .tm-row input.tm-name{flex:1 1 auto;min-width:0;width:auto;height:26px;padding:2px 7px;margin:0;border:1px solid #33414f;border-radius:4px;background:#10161d;color:#e6edf5;font-size:13px}
+.tabmanage-modal .tm-row input.tm-name:focus{outline:none;border-color:#5b82ad;box-shadow:0 0 0 2px rgba(91,130,173,.22)}
+.tabmanage-modal .tm-cnt{flex:0 0 auto;color:#9fb0c3;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tabmanage-modal .tm-del{flex:0 0 auto;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:4px;background:transparent;color:#aeb9c6;font-size:16px;line-height:1;cursor:pointer;padding:0}
+.tabmanage-modal .tm-del:hover{border-color:#5a3d42;background:#2b1d22;color:#ffd7dc}
+.tabmanage-modal .tabmanage-add{display:flex;align-items:center;gap:5px;width:100%;max-width:none!important;margin-top:3px;padding-top:7px;border-top:1px dashed #2a3644}
+.tabmanage-modal .tabmanage-add input{flex:1 1 auto!important;min-width:0!important;max-width:none!important;width:auto;height:28px;padding:3px 8px;margin:0;font-size:12.5px}
+.tabmanage-modal .tabmanage-add .btn{flex:0 0 auto;white-space:nowrap}
+.tabmanage-modal .struct-note{flex:0 0 auto;margin-top:2px;color:#8d9aab;font-size:12px;line-height:1.5;word-break:keep-all}
+/* 우측 패널 400px(1440 360px)에 맞춘 체결정보·주문 칸 폭 — 넘침 0 · 4구역 비율 유지 */
+.right-mid>.tape-panel#tapeBox{flex:0 0 104px;width:104px}
+.right-mid .tape-head{padding:4px 4px;gap:2px}
+.order-cols>.ob-wrap{flex:0 0 56%;width:56%}
+@media (max-width:1100px){.right-mid>.tape-panel#tapeBox{flex:0 0 152px;width:152px}.right-mid .tape-head{padding:4px 8px;gap:4px}.order-cols>.ob-wrap{flex:0 0 50%;width:50%}}
+@media (max-width:1559.98px){.order-cols>.ticket{min-width:94px}}
+@media (min-width:1560px){.order-cols>.ticket{min-width:104px}}
+/* #3558~#3560 (대표님 att 595→596): 전략 행 심플 스위치 — 내부 켜짐/꺼짐 글자 제거 · 호버 버튼 배경 그라데이션 페이드 */
+.strat-card{--sc-hov:#212c39}
+.strat-card.on:hover{--sc-hov:#25405a}
+.strat-card .sc-sw-txt,.strat-card .sc-en .sc-sw-txt{display:none!important}
+.strat-card .sc-top .sc-en{width:38px;height:22px;min-height:22px;border-radius:999px;background:#161d26!important;border:1px solid #33414f!important;position:relative;display:inline-flex;align-items:center;flex:0 0 auto;margin-left:2px;cursor:pointer}
+.strat-card .sc-top .sc-en.on{background:#2a5f7a!important;border-color:#5aa7c7!important}
+.strat-card .sc-top .sc-en .sc-sw-knob{position:absolute;left:3px;top:3px;margin-left:0!important;width:14px;height:14px;border-radius:50%;background:#788899;transition:left .12s,background .12s}
+.strat-card .sc-top .sc-en.on .sc-sw-knob{left:19px;margin-left:0!important;background:#f2fbff}
+.strat-card .sc-top .sc-en:hover{border-color:#5aa7c7!important}
 /* #3259·#3261 (대표님 528 표본): 메인 좌측 전략 카드 1줄 컴팩트 — ⋮⋮ + 전략명 + ON/OFF 토글만 (표본의 밀도·여백·글자 크기)
    수식·조건 요약·[모의 초안]·‘수치 근거 없음·임시값’은 카드 마우스 오버 title 툴팁으로만 보여 준다. */
 .strat-sum>.strat-sec>.strat-sec-body{gap:5px}
@@ -11183,12 +11228,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
       <!-- 와이드 화면(1560px↑)에서만 보이는 하단 전략 요약 -->
       <section class="left-box left-strat" id="stratBox">
         <div class="left-box-head">
-          <h3>전략</h3>
           <span class="sub" id="stratSub"></span>
           <button type="button" class="strat-drawer-close" id="btnStratClose" title="전략 메뉴 접기">닫기</button>
         </div>
         <div class="strat-body-wrap" id="stratWrap">
-          <div class="strat-vtabs" id="stratVtabs" title="전략 그룹 탭 — 스윙/단타/추가 그룹 · 맨 아래 + · "></div>
+          <div class="strat-vtabs" id="stratVtabs" title="전략 그룹 탭 — 끌어서 순서 이동 · 아래 + 탭 추가 · 톱니 탭 관리"></div>
           <div class="strat-sum" id="stratSum"></div>
           <span class="strat-join" id="stratJoin" aria-hidden="true"></span>
         </div>
@@ -12355,38 +12399,23 @@ __FOUR_SLOT_UI_BODY__
 </footer>
 
 <div class="mask tabset-mask" id="tabSettingsMask" aria-hidden="true">
-  <div class="modal tabset-modal" role="dialog" aria-modal="true" aria-labelledby="tabSettingsTitle">
+  <div class="modal tabset-modal tabmanage-modal" role="dialog" aria-modal="true" aria-labelledby="tabSettingsTitle">
     <div class="panel-head tabset-head">
-      <h2 id="tabSettingsTitle">화면 탭 바꾸기 <span class="sub">그룹·전략 편집 — 그룹 탭을 누르면 오른쪽 전략이 그 그룹으로 바뀝니다</span></h2>
+      <h2 id="tabSettingsTitle">탭 관리</h2>
       <span class="grow"></span>
       <span class="msg rule-msg" id="structMsg"></span>
-      <button class="btn primary xs" id="btnSaveStructure">저장</button>
-      <button class="btn ghost xs" id="btnReloadStructure">되돌리기</button>
-      <button class="btn ghost xs" id="btnCloseStructure" title="화면 탭 바꾸기 닫기 (Esc) — 저장하지 않은 바뀜은 버려집니다">닫기</button>
+      <button class="btn primary xs" id="btnSaveStructure" title="바뀐 탭 이름·순서·추가·삭제를 저장합니다">저장</button>
+      <button class="btn ghost xs" id="btnReloadStructure" title="저장하지 않은 바뀜을 버리고 최신 상태로 되돌립니다">되돌리기</button>
+      <button class="btn ghost xs" id="btnCloseStructure" title="탭 관리 닫기 (Esc) — 저장하지 않은 바뀜은 버려집니다">닫기</button>
     </div>
     <section id="structurePanel">
-      <div class="body struct-body">
-        <div class="struct-col struct-groups">
-          <div class="struct-h">그룹 탭 <span class="sub">클릭: 그 그룹만 보기 · 이름 변경 버튼 · 끌어서 순서 이동</span></div>
-          <div class="struct-group-list" id="structGroupList"></div>
-          <div class="struct-addrow">
-            <input type="text" id="newGroupLabel" placeholder="새 그룹 이름 (예: 중장기)" maxlength="12">
-            <button class="btn xs" id="btnStructAddGroup">+ 그룹 추가</button>
-          </div>
-          <div class="struct-note">그룹을 지우면 그 안의 전략은 남은 첫 그룹으로 옮겨집니다(전략 데이터는 삭제하지 않습니다). 빈 그룹은 0개까지 삭제할 수 있고, 그룹·전략이 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</div>
+      <div class="body struct-body tabmanage-body">
+        <div class="struct-group-list" id="structGroupList"></div>
+        <div class="struct-addrow tabmanage-add">
+          <input type="text" id="newGroupLabel" placeholder="새 탭 이름" maxlength="12" aria-label="새 탭 이름">
+          <button class="btn xs" id="btnStructAddGroup" title="새 탭을 만듭니다">+ 만들기</button>
         </div>
-        <div class="struct-col struct-strats">
-          <div class="struct-h">전략 <span class="sub">행을 끌어 순서 이동 · 그룹과 구분은 펼친 버튼으로 바로 선택</span></div>
-          <div class="struct-strat-list" id="structStratList"></div>
-          <div class="struct-addrow wrap">
-            <input type="text" id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="120">
-            <div class="seg mini" id="newStratSide"><button data-side="buy" class="on">매수</button><button data-side="sell">매도</button></div>
-            <div class="seg mini" id="newStratMode"><button data-mode="empty" class="on">빈 전략</button><button data-mode="copy">기존 복제</button></div>
-            <select id="newStratCopyFrom" title="복제할 기존 전략" hidden></select>
-            <button class="btn primary xs" id="btnStructAddStrat">+ 전략 추가</button>
-          </div>
-          <div class="struct-note">빈 전략은 매수·매도 조건만 새로 시작합니다 (숫자는 기본값). 구조를 저장한 뒤 [자금·호가·재매수·멀티 설정]에서 세부 값을 채우세요.</div>
-        </div>
+        <div class="struct-note">탭을 지워도 그 안의 전략은 남은 첫 탭으로 옮겨집니다(전략 데이터는 삭제하지 않습니다). 탭·전략이 모두 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</div>
       </div>
     </section>
   </div>
@@ -13435,6 +13464,30 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 @media (max-width:1100px){.mkt-tags-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:520px){.mkt-tags-grid{grid-template-columns:minmax(0,1fr)}.mkt-tags-head{gap:4px 8px}.mkt-tags-title{font-size:13.5px}.mkt-tags-meta{font-size:11.5px}#stratPanel>.panel-head .sub{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}}
 </style>
+<style id="eztpWidths3534Css">
+/* #3534·#3558~#3560 (대표님 att 588·595→596) — 후행 스타일(ui100-polish) 뒤에서 4구역 폭 마무리 덮어쓰기 */
+@media (min-width:1560px){
+  .order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(13px,.32fr) auto!important;gap:1px!important;padding:0 1px!important;font-size:13px!important}
+  .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px!important}
+  .order-cols>.ob-wrap .ob-row .ob-px{font-size:13px!important}
+  .order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:12px!important}
+  .order-cols>.ob-wrap .ob-row .ob-qty{padding-right:2px}
+}
+@media (min-width:1101px){
+  .right-mid .tape-head{flex-wrap:wrap;row-gap:0;padding:4px 2px;gap:2px;font-size:12px}
+  .right-mid .tape-head span{white-space:normal;line-height:1.15;letter-spacing:-.4px}
+}
+@media (min-width:1101px) and (max-width:1559.98px){
+  .order-cols>.ob-wrap{flex:0 0 58%!important;width:58%!important}
+  .order-cols>.ticket{min-width:88px!important}
+  .order-cols>.ticket #ordSubmit{padding:5px 2px!important}
+  .order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(13px,.32fr) auto!important;gap:1px!important;padding:0 1px!important;font-size:12px!important}
+  .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px!important}
+  .order-cols>.ob-wrap .ob-row .ob-px{font-size:12px!important}
+  .order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:12px!important}
+  .order-cols>.ob-wrap .ob-row .ob-qty{padding-right:2px}
+}
+</style>
 
 <script>
 "use strict";
@@ -14036,11 +14089,11 @@ function stratMiniCard(st, side, gid){
       (isIdx ? `<span class="sc-idx" title="지수 조건">지수</span>` : "") +
       `<b>${esc(st.name || st.id)}</b>` +
       `<span class="sc-ctl" role="group" aria-label="이 전략 작업 (마우스 올리면 표시)">` +
-        `<button type="button" data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
-        `<button type="button" data-act="dup" title="복제 (다른 그룹으로도 복제)">복사</button>` +
-        `<button type="button" class="del" data-act="del" title="이 전략 삭제">삭제</button>` +
+        `<button type="button" data-act="edit" title="수정 — 이름·그룹 편집 (전략 편집)">수정</button>` +
+        `<button type="button" data-act="dup" title="복사 (다른 그룹으로도 복제)">복사</button>` +
+        `<button type="button" class="del" data-act="del" title="삭제" aria-label="삭제">×</button>` +
       `</span>` +
-      `<button class="sc-en${on ? " on" : ""}" data-act="toggle" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(st.name || st.id)} 활성 ${on ? "켜짐" : "꺼짐"}" title="${on ? "활성 켜짐 — 누르면 꺼집니다" : "활성 꺼짐 — 누르면 켜집니다"}"><span class="sc-sw-txt">${on ? "켜짐" : "꺼짐"}</span><span class="sc-sw-knob"></span></button>` +
+      `<button class="sc-en${on ? " on" : ""}" data-act="toggle" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(st.name || st.id)} 활성 ${on ? "켜짐" : "꺼짐"}" title="${on ? "활성 켜짐 — 누르면 꺼집니다" : "활성 꺼짐 — 누르면 켜집니다"}"><span class="sc-sw-knob"></span></button>` +
     `</div>` +
     `</div>`;
 }
@@ -14063,10 +14116,10 @@ function renderStrategyTabs(){
     })();
     return `<button class="strat-vtab ${st.cls}${g.id === stratGroup ? " active" : ""}" data-sg="${esc(g.id)}" draggable="true" title="${esc(tip)}"><span class="vt-txt">${vlab}</span></button>`;
   }).join("") +
-    `<div class="strat-vbottom">` +
-      `<button class="strat-vadd" id="btnAddGroup" title="새 탭 추가 (예: 중장기)">탭 추가</button>` +
-      `<button class="strat-vadd" id="btnStratEditV" title="전략 편집 — 이름·사용 여부·기본 파라미터">전략 편집</button>` +
-      `<button class="strat-vmng" id="btnGroupManage" title="화면 탭 바꾸기 — 그룹·전략을 한 화면에서 추가·이름 변경·삭제·순서 이동">${GEAR_SVG}<span>화면 탭 바꾸기</span></button>` +
+    `<div class="strat-vtools" role="group" aria-label="탭 추가 · 탭 관리">` +
+      `<button type="button" class="strat-vtool" id="btnAddGroup" title="탭 추가 — 새 전략 그룹 탭을 만듭니다" aria-label="탭 추가">+</button>` +
+      `<span class="strat-vsep" aria-hidden="true"></span>` +
+      `<button type="button" class="strat-vtool" id="btnGroupManage" title="탭 관리 — 탭 이름·순서·삭제" aria-label="탭 관리">${GEAR_SVG}</button>` +
     `</div>`;
   host.querySelectorAll(".strat-vtab").forEach(b => {
     b.onclick = () => {
@@ -14097,7 +14150,6 @@ function renderStrategyTabs(){
     b.addEventListener("dragend", () => { b.classList.remove("dragging"); GDRAG.kind = ""; GDRAG.id = null; });
   });
   const add = host.querySelector("#btnAddGroup"); if (add) add.onclick = addGroupTab;
-  const sev = host.querySelector("#btnStratEditV"); if (sev) sev.onclick = () => openStratEdit();
   const mng = host.querySelector("#btnGroupManage"); if (mng) mng.onclick = openGroupManage;
   // 폴더 탭: 선택한 그룹의 상태(매수/매도 ON)를 오른쪽 패널 테두리와 연결띠에 반영
   const wrap = $("stratWrap");
@@ -14251,7 +14303,7 @@ function renderStrategySummary(s){
       const from = arr.findIndex(x => x.id === GDRAG.id), to = arr.findIndex(x => x.id === card.dataset.sid);
       if (from < 0 || to < 0) return;
       const a = arr[from];
-      if (stratGroupOf(a) !== stratGroupOf(arr[to]) || stratSideOf(a) !== stratSideOf(arr[to])){ toast("같은 그룹·같은 구분 안에서만 옮길 수 있습니다 — 다른 그룹으로는 [화면 탭 바꾸기]에서 옮기세요.", true); return; }
+      if (stratGroupOf(a) !== stratGroupOf(arr[to]) || stratSideOf(a) !== stratSideOf(arr[to])){ toast("같은 그룹·같은 구분 안에서만 옮길 수 있습니다 — 다른 그룹으로는 [탭 관리]에서 옮기세요.", true); return; }
       const [mv] = arr.splice(from, 1);
       arr.splice(to, 0, mv);
       GDRAG.id = null;
@@ -14299,7 +14351,6 @@ function paintStrategyToggleNow(sid){
     sw.classList.toggle("on", on); sw.setAttribute("aria-checked", on ? "true" : "false");
     sw.setAttribute("aria-label", `${st.name || st.id} 활성 ${on ? "켜짐" : "꺼짐"}`);
     sw.title = on ? "활성 켜짐 — 누르면 꺼집니다" : "활성 꺼짐 — 누르면 켜집니다";
-    const tx = sw.querySelector(".sc-sw-txt"); if (tx) tx.textContent = on ? "켜짐" : "꺼짐";
   });
   /* 머리글 'N개 중 N개 켜짐' · 그룹 탭 상태 · 드롭다운 등 켜짐/꺼짐에 딸린 표시도 같은 순간에 맞춘다 */
   if (typeof renderStrategySummary === "function") renderStrategySummary(state || {});
@@ -14389,7 +14440,7 @@ function groupOptionsHtml(selected){
 function addStrategy(side, gid){
   const sideNm = side === "buy" ? "매수" : "매도";
   const cg = gid || stratGroup;
-  if (!cg || !stratGroups().some(g => g.id === cg)){ toast("전략 그룹이 없습니다 — [탭 추가] 또는 [화면 탭 바꾸기]에서 그룹을 먼저 만드세요.", true); openGroupManage(); return; }
+  if (!cg || !stratGroups().some(g => g.id === cg)){ toast("전략 그룹이 없습니다 — 세로 탭 레일의 [ + ] 또는 [탭 관리]에서 탭을 먼저 만드세요.", true); openGroupManage(); return; }
   const list = strategiesPayload();
   const inGrp = list.filter(x => stratGroupOf(x) === cg).length;
   const defName = `${groupLabel(cg)} ${sideNm} 전략${inGrp ? " " + (inGrp + 1) : ""}`;
@@ -14462,8 +14513,8 @@ function structOpen(focusId, opts){
   placeTabsetModal();
   if (opts && opts.newGroup) setTimeout(() => { const i = $("newGroupLabel"); if (i) i.focus(); }, 80);
   if (focusId) setTimeout(() => {
-    const el = document.querySelector(`#structStratList .struct-srow[data-id="${focusId}"]`);
-    if (el){ el.scrollIntoView({block: "center"}); el.classList.add("focus"); setTimeout(()=>el.classList.remove("focus"), 2000); }
+    const el = document.querySelector(`#structGroupList input[data-glabel="${focusId}"]`);
+    if (el){ el.focus(); el.select(); }
   }, 80);
 }
 /* #1286~#1290: 탭 설정 창을 매수·매도 전략 박스 오른쪽 옆에 붙여 우측으로 펼친다 (화면 안으로 클램프) */
@@ -14509,108 +14560,61 @@ function closeStructPopup(){
 }
 function structCounts(gid){
   const l = (structDraft && structDraft.list) || [];
-  return {n: l.filter(st => stratGroupOf(st) === gid).length,
-          on: l.filter(st => stratGroupOf(st) === gid && st.enabled !== false).length};
+  const mine = l.filter(st => stratGroupOf(st) === gid);
+  return {n: mine.length,
+          buy: mine.filter(st => stratSideOf(st) !== "sell").length,
+          sell: mine.filter(st => stratSideOf(st) === "sell").length,
+          on: mine.filter(st => st.enabled !== false).length};
 }
 function renderStructureEditor(){
   const d = structDraft; if (!d) return;
-  const gHost = $("structGroupList"), sHost = $("structStratList");
-  if (!gHost || !sHost) return;
-  // v2.0.3: 그룹을 누르면 오른쪽 전략 목록을 그 그룹만 필터링 · [전체] 선택 시만 전체 노출
-  const allOn = !d.filter || d.filter === "all";
-  gHost.innerHTML = `<div class="struct-grow struct-all${allOn ? " on" : ""}" data-gfilter="all" title="전체 전략 보기">
-      <span class="struct-grip" style="visibility:hidden">⋮⋮</span><span style="flex:1;font-size:12px">전체</span>
-      <span class="gbadge">${d.list.length}개 · 켜짐 ${d.list.filter(x => x.enabled !== false).length}</span>
-    </div>` + d.groups.map(g => {
+  const gHost = $("structGroupList"); if (!gHost) return;
+  /* #3553~#3555 (대표님 att 594): 탭 관리 — 1열 카드 목록(⋮⋮ 핸들 · 전체 폭 이름 입력 · 매수 n · 매도 m · × 삭제) */
+  gHost.innerHTML = d.groups.map(g => {
     const c = structCounts(g.id);
-    const on = d.filter === g.id;
-    const editing = structEditGroup === g.id;
-    return `<div class="struct-grow${on ? " on" : ""}" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true" title="클릭: 이 그룹만 보기 · 이름 변경 버튼: 이름 변경">
-      <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
-      ${editing ? `<input type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" title="그룹 이름 (Enter 저장 · Esc 취소)">`
-                : `<span class="struct-glabel" data-gname="${esc(g.id)}">${esc(g.label)}</span>`}
-      <span class="gbadge">${c.n}개 · ON ${c.on}</span>
-      <button class="gedit" data-gedit="${esc(g.id)}" title="그룹 이름 변경">이름 변경</button>
-      <button class="del" data-gdel="${esc(g.id)}" title="이 그룹과 그 안의 전략 삭제 (0개까지 허용)">삭제</button>
-    </div>`;
-  }).join("");
-  const shownList = allOn ? d.list : d.list.filter(st => stratGroupOf(st) === d.filter);
-  if (allOn) sHost.innerHTML = d.list.map(st => {
-    const gid = stratGroupOf(st), side = stratSideOf(st);
-    return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
-      <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
-      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120">
-      <div class="side-chips"><div class="seg mini" data-sside="${esc(st.id)}">
-        <button data-side="buy" class="${side === "buy" ? "on buy" : ""}">매수</button>
-        <button data-side="sell" class="${side === "sell" ? "on sell" : ""}">매도</button></div></div>
-      <div class="grp-chips">${d.groups.map(g => `<button class="struct-chip${g.id === gid ? " on" : ""}" data-sset="${esc(st.id)}" data-gid="${esc(g.id)}" title="${esc(g.label)} 그룹으로 옮깁니다">${esc(g.label)}</button>`).join("")}</div>
-      <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
-    </div>`;
-  }).join("") || `<div class="strat-empty">전략이 없습니다.</div>`;
-  else sHost.innerHTML = shownList.map(st => {
-    const gid = stratGroupOf(st), side = stratSideOf(st);
-    return `<div class="struct-srow ${side}" data-id="${esc(st.id)}" draggable="true">
-      <span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>
-      <input class="nm" type="text" data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120">
-      <div class="side-chips"><div class="seg mini" data-sside="${esc(st.id)}">
-        <button data-side="buy" class="${side === "buy" ? "on buy" : ""}">매수</button>
-        <button data-side="sell" class="${side === "sell" ? "on sell" : ""}">매도</button></div></div>
-      <div class="grp-chips">${d.groups.map(g => `<button class="struct-chip${g.id === gid ? " on" : ""}" data-sset="${esc(st.id)}" data-gid="${esc(g.id)}" title="${esc(g.label)} 그룹으로 옮깁니다">${esc(g.label)}</button>`).join("")}</div>
-      <button class="del" data-sdel="${esc(st.id)}" title="이 전략 삭제">삭제</button>
-    </div>`;
-  }).join("") || `<div class="strat-empty">이 그룹에 전략이 없습니다.</div>`;
-  // #940·#941: 그룹 행 전체(글자 포함) 클릭 = 그 그룹만 보기 · 버튼(이름 변경·삭제)과 편집 입력칸 클릭만 제외
-  gHost.querySelectorAll("[data-gfilter]").forEach(row => {
-    row.addEventListener("click", ev => {
-      if (ev.target && ev.target.closest && ev.target.closest("button, input")) return;
-      const fid = row.dataset.gfilter;
-      d.filter = (fid === "all") ? "all" : (d.filter === fid ? "all" : fid);
-      structEditGroup = null;
-      renderStructureEditor();
-    });
-  });
-  /* #941: 그룹 이름 변경은 별도 동작(이름 변경 버튼)으로 분리 — 클릭은 바로 그룹 전환 */
-  gHost.querySelectorAll("[data-gedit]").forEach(btn => {
-    btn.onclick = (ev) => {
-      ev.stopPropagation();
-      structEditGroup = btn.dataset.gedit;
-      renderStructureEditor();
-      setTimeout(() => { const i = gHost.querySelector(`input[data-glabel="${structEditGroup}"]`); if (i){ i.focus(); i.select(); } }, 20);
-    };
-  });
+    return `<div class="struct-grow tm-row" data-gid="${esc(g.id)}" data-gfilter="${esc(g.id)}" draggable="true">` +
+      `<span class="struct-grip" title="끌어서 순서 이동">⋮⋮</span>` +
+      `<input class="tm-name" type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12" placeholder="탭 이름" title="탭 이름 (Enter 저장 · Esc 취소)" aria-label="탭 이름">` +
+      `<span class="tm-cnt" title="이 탭의 매수·매도 전략 수">매수 ${c.buy} · 매도 ${c.sell}</span>` +
+      `<button type="button" class="tm-del" data-gdel="${esc(g.id)}" title="이 탭 삭제 — 안의 전략은 남은 첫 탭으로 옮겨집니다" aria-label="${esc(g.label)} 탭 삭제">×</button>` +
+    `</div>`;
+  }).join("") || `<div class="strat-empty">탭이 없습니다 — 아래 [새 탭 이름]으로 만드세요.</div>`;
   gHost.querySelectorAll("input[data-glabel]").forEach(inp => {
     const gid = inp.dataset.glabel;
     inp.onclick = (ev) => ev.stopPropagation();
     inp.onkeydown = (ev) => {
       if (ev.key === "Enter"){ ev.preventDefault(); inp.blur(); }
-      else if (ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); structEditGroup = null; renderStructureEditor(); }
+      else if (ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); renderStructureEditor(); }
     };
     inp.onblur = () => {
-      if (structEditGroup !== gid) return;
-      const g = d.groups.find(x => x.id === gid);
-      const label = (inp.value || "").trim().slice(0, 12);
-      if (g && !label){ toast("그룹 이름을 비울 수 없습니다.", true); }
-      else if (g && label !== g.label){
-        if (d.groups.some(x => x.id !== gid && x.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); }
-        else g.label = label;
+      const g = d.groups.find(x => x.id === gid); if (!g) return;
+      const raw = (inp.value || "").trim();
+      if (!raw){ toast("탭 이름을 비울 수 없습니다.", true); inp.value = g.label; return; }
+      const label = raw.slice(0, 12);
+      if (label === g.label){ inp.value = g.label; return; }
+      if (d.groups.some(x => x.id !== gid && x.label === label)){
+        toast("같은 이름의 탭이 있습니다.", true); inp.value = g.label; return;
       }
-      structEditGroup = null;
-      renderStructureEditor();
+      g.label = label;
+      inp.value = label;
+      refreshTabsetPlacement();
     };
   });
-  /* 그룹 삭제 · 순서 */
+  /* 탭 삭제 (#1710·#1716 탭 0개까지 허용 · #3227 안의 전략은 남은 첫 탭으로 이동) */
   gHost.querySelectorAll("[data-gdel]").forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
       const gid = btn.dataset.gdel;
-      /* #1710·#1716: 그룹 0개까지 삭제 허용 · #3227: 안의 전략은 지우지 않고 남은 첫 그룹으로 이동 */
       const n = structCounts(gid).n;
+      const dg = d.groups.find(x => x.id === gid);
+      const glabel = (dg && dg.label) || groupLabel(gid);
       const rest = d.groups.filter(x => x.id !== gid);
       const dest = rest[0] || null;
       const lastGrp = rest.length === 0;
-      if (lastGrp && n > 0){ toast("마지막 그룹은 전략이 있어 삭제할 수 없습니다 — 전략을 먼저 삭제해 주세요.", true); return; }
-      ask("그룹 삭제", `<b>${esc(groupLabel(gid))}</b> 그룹 탭을 삭제합니다.` +
-          (n && dest ? `<br><span style="color:#b9c6d6;font-size:12px">이 그룹의 전략 ${n}개는 '${esc(dest.label)}' 그룹으로 이동합니다.</span>` : "") +
-          (lastGrp ? `<br><span style="color:#d4909c;font-size:12px">마지막 그룹입니다 — 그룹이 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</span>` : "") +
+      if (lastGrp && n > 0){ toast("마지막 탭은 전략이 있어 삭제할 수 없습니다 — 전략을 먼저 삭제해 주세요.", true); return; }
+      ask("탭 삭제", `<b>${esc(glabel)}</b> 탭을 삭제합니다.` +
+          (n && dest ? `<br><span style="color:#b9c6d6;font-size:12px">이 탭의 전략 ${n}개는 '${esc(dest.label)}' 탭으로 이동합니다.</span>` : "") +
+          (lastGrp ? `<br><span style="color:#d4909c;font-size:12px">마지막 탭입니다 — 탭이 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</span>` : "") +
           `<br><span style="color:#8b929b;font-size:12px">[저장]을 눌러야 반영됩니다.</span>`, "삭제", () => {
         d.groups = rest;
         if (dest) d.list.forEach(st => { if (stratGroupOf(st) === gid) st.group = dest.id; });
@@ -14619,6 +14623,7 @@ function renderStructureEditor(){
       }, "", "danger");
     };
   });
+  /* 탭 순서 드래그 */
   gHost.querySelectorAll(".struct-grow").forEach(row => {
     const gid = row.dataset.gid;
     row.addEventListener("dragstart", ev => {
@@ -14641,88 +14646,20 @@ function renderStructureEditor(){
     });
     row.addEventListener("dragend", () => { row.classList.remove("dragging"); STRUCT_DRAG.kind = ""; STRUCT_DRAG.id = null; });
   });
-  /* 전략 이름 · 구분 · 그룹 · 삭제 · 순서 */
-  sHost.querySelectorAll("[data-sname]").forEach(inp => {
-    inp.onchange = () => { const st = d.list.find(x => x.id === inp.dataset.sname); if (st) st.name = (inp.value || "").trim().slice(0, 120) || st.name; };
-  });
-  sHost.querySelectorAll("[data-sside] button").forEach(btn => {
-    btn.onclick = () => {
-      const st = d.list.find(x => x.id === btn.parentElement.dataset.sside); if (!st) return;
-      st.side = btn.dataset.side;
-      renderStructureEditor();
-    };
-  });
-  sHost.querySelectorAll("[data-sset]").forEach(btn => {
-    btn.onclick = () => {
-      const st = d.list.find(x => x.id === btn.dataset.sset); if (!st) return;
-      st.group = btn.dataset.gid;
-      renderStructureEditor();
-    };
-  });
-  sHost.querySelectorAll("[data-sdel]").forEach(btn => {
-    btn.onclick = () => {
-      /* #1710: 마지막 1개까지 삭제 허용 */
-      const st = d.list.find(x => x.id === btn.dataset.sdel);
-      const lastOne = d.list.length <= 1;
-      ask("전략 삭제", `<b>${esc((st || {}).name || btn.dataset.sdel)}</b> 전략을 지웁니다. [저장]을 눌러야 반영됩니다.` +
-          (lastOne ? `<br><span style="color:#d4909c;font-size:12px">마지막 전략입니다 — 0개가 되면 '조건 없음' 상태로 자동매매가 실행되지 않습니다.</span>` : ""), "삭제", () => {
-        d.list = d.list.filter(x => x.id !== btn.dataset.sdel);
-        renderStructureEditor();
-      }, "", "danger");
-    };
-  });
-  sHost.querySelectorAll(".struct-srow").forEach(row => {
-    const sid = row.dataset.id;
-    row.addEventListener("dragstart", ev => {
-      const dt = window.__downTarget;
-      if (dt && dt.closest && dt.closest("button, input, select, textarea, label")){ ev.preventDefault(); return; }
-      STRUCT_DRAG.kind = "s"; STRUCT_DRAG.id = sid;
-      if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", sid); }catch(e){} }
-      row.classList.add("dragging");
-    });
-    row.addEventListener("dragover", ev => { if (STRUCT_DRAG.kind === "s" && STRUCT_DRAG.id !== sid){ ev.preventDefault(); } });
-    row.addEventListener("drop", ev => {
-      ev.preventDefault();
-      if (STRUCT_DRAG.kind !== "s" || !STRUCT_DRAG.id || STRUCT_DRAG.id === sid) return;
-      const from = d.list.findIndex(x => x.id === STRUCT_DRAG.id), to = d.list.findIndex(x => x.id === sid);
-      if (from < 0 || to < 0) return;
-      const [mv] = d.list.splice(from, 1); d.list.splice(to, 0, mv);
-      STRUCT_DRAG.id = null;
-      renderStructureEditor();
-    });
-    row.addEventListener("dragend", () => { row.classList.remove("dragging"); STRUCT_DRAG.kind = ""; STRUCT_DRAG.id = null; });
-  });
-  /* 새 전략 추가줄 */
-  const sideBar = $("newStratSide"), modeBar = $("newStratMode"), copySel = $("newStratCopyFrom");
-  if (sideBar) sideBar.querySelectorAll("button").forEach(b => { b.onclick = () => {
-    d.side = b.dataset.side;
-    sideBar.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
-    if (b.dataset.side === "buy"){ b.classList.add("buy"); } 
-  }; });
-  if (modeBar) modeBar.querySelectorAll("button").forEach(b => { b.onclick = () => {
-    d.mode = b.dataset.mode;
-    modeBar.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
-    if (copySel) copySel.hidden = (d.mode !== "copy");
-  }; });
-  if (copySel){
-    copySel.innerHTML = d.list.map(st => `<option value="${esc(st.id)}">${esc(st.name || st.id)} (${groupLabel(stratGroupOf(st))} · ${stratSideOf(st) === "sell" ? "매도" : "매수"})</option>`).join("");
-    copySel.hidden = d.mode !== "copy";
-    copySel.onchange = () => { d.copyFrom = copySel.value; };
-  }
   const msg = $("structMsg"); if (msg) msg.textContent = "";
-  refreshTabsetPlacement();   // #1324~#1327: 항목 추가·삭제·토글 뒤에도 패널 위치를 박스 오른쪽에 다시 맞춘다
+  refreshTabsetPlacement();   // #1324~#1327: 항목 추가·삭제 뒤에도 패널 위치를 박스 오른쪽에 다시 맞춘다
 }
 function structAddGroup(){
   const inp = $("newGroupLabel"); if (!inp || !structDraft) return;
   const label = (inp.value || "").trim().slice(0, 12);
-  if (!label){ toast("그룹 이름을 적어 주세요.", true); return; }
-  if (structDraft.groups.length >= 8){ toast("그룹은 최대 8개입니다.", true); return; }
-  if (structDraft.groups.some(g => g.label === label)){ toast("같은 이름의 그룹이 있습니다.", true); return; }
+  if (!label){ toast("탭 이름을 적어 주세요.", true); return; }
+  if (structDraft.groups.length >= 8){ toast("탭은 최대 8개입니다.", true); return; }
+  if (structDraft.groups.some(g => g.label === label)){ toast("같은 이름의 탭이 있습니다.", true); return; }
   const gid = "g_" + Date.now().toString(36).slice(-6) + Math.floor(Math.random()*9);
   structDraft.groups.push({id: gid, label});
   inp.value = "";
   renderStructureEditor();
-  toast(`'${label}' 그룹을 추가했습니다 — [저장]을 누르면 반영됩니다.`);
+  toast(`'${label}' 탭을 추가했습니다 — [저장]을 누르면 반영됩니다.`);
 }
 function structAddStrat(){
   const d = structDraft; if (!d) return;
@@ -14753,8 +14690,8 @@ async function structSave(){
   const d = structDraft; if (!d) return;
   /* #1710·#1716: 전략 그룹·조건 0개까지 저장 허용 */
   const labels = d.groups.map(g => g.label.trim());
-  if (labels.some(x => !x)){ toast("그룹 이름을 비울 수 없습니다.", true); return; }
-  if (new Set(labels).size !== labels.length){ toast("같은 이름의 그룹이 있습니다.", true); return; }
+  if (labels.some(x => !x)){ toast("탭 이름을 비울 수 없습니다.", true); return; }
+  if (new Set(labels).size !== labels.length){ toast("같은 이름의 탭이 있습니다.", true); return; }
   const gids = d.groups.map(g => g.id);
   const list = d.list.filter(st => gids.includes(stratGroupOf(st))).map(st => Object.assign({}, st, {group: stratGroupOf(st)}));
   try{
@@ -20017,7 +19954,7 @@ function stratHead(st, side){
     <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "자동매매 적용 중" : "준비 중"}</span>
     <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
     <span class="grow"></span>
-    <span class="sub">그룹·복제·삭제는 [화면 탭 바꾸기]</span>
+    <span class="sub">탭 이름·순서·삭제는 [탭 관리]</span>
   </div>`;
 }
 /* 매수 설정 카드 — 자금·횟수·운영시간·호가·멀티 */
@@ -20170,7 +20107,7 @@ function paintStrategies(){
     tabs.innerHTML = groups.map(g => {
       const mine = list.filter(st => stratGroupOf(st) === g.id);
       return `<button data-g="${esc(g.id)}" class="${g.id === stratGroup ? "on" : ""}">${esc(g.label)} <span class="cnt">${mine.length}</span></button>`;
-    }).join("") + `<button class="btn ghost xs" id="btnStructOpen" title="화면 탭 바꾸기 — 그룹·전략 추가·복제·삭제·그룹 이동">${GEAR_SVG}화면 탭 바꾸기</button>`;
+    }).join("") + `<button class="btn ghost xs" id="btnStructOpen" title="탭 관리 — 탭 이름·순서·삭제">${GEAR_SVG}탭 관리</button>`;
     tabs.querySelectorAll("button[data-g]").forEach(b => {
       b.onclick = () => { stratDraft = collectStrategies(); stratGroup = b.dataset.g; localStorage.setItem("kisDashStratGroup", stratGroup); paintStrategies(); };
     });
@@ -20184,11 +20121,11 @@ function paintStrategies(){
   const noGrp = !groups.length;
   host.innerHTML =
     `<div class="strat-col buy"><div class="col-h">매수 설정 <span class="sub">${esc(glabel)} · ${buys.length}개</span></div>` +
-      (buys.map(stratBuyCard).join("") || (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다. [화면 탭 바꾸기]에서 그룹을 만들고 전략을 추가하세요.</div>`
-                                                    : `<div class="empty">이 그룹에 매수 전략이 없습니다 — [화면 탭 바꾸기]에서 추가하세요.</div>`)) + `</div>` +
+      (buys.map(stratBuyCard).join("") || (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다. [탭 관리]에서 탭을 만들고 전략을 추가하세요.</div>`
+                                                    : `<div class="empty">이 그룹에 매수 전략이 없습니다 — [탭 관리]에서 추가하세요.</div>`)) + `</div>` +
     `<div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(glabel)} · ${sells.length}개</span></div>` +
       (sells.map(stratSellCard).join("") || (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다.</div>`
-                                                     : `<div class="empty">이 그룹에 매도 전략이 없습니다 — [화면 탭 바꾸기]에서 추가하세요.</div>`)) + `</div>`;
+                                                     : `<div class="empty">이 그룹에 매도 전략이 없습니다 — [탭 관리]에서 추가하세요.</div>`)) + `</div>`;
   bindSegFields(host);
   const focusSid = stratFocusId || RULE.strategyId;
   const focusEl = focusSid ? host.querySelector(`.strat-card[data-id="${focusSid}"]`) : null;
@@ -21610,7 +21547,7 @@ async function persistStrategyCrud(list, selectId, msg){
   }catch(e){ toast(e.message, true); return false; }
 }
 function newStrategyFlow(){
-  if (!stratGroups().length){ toast("전략 그룹이 없습니다 — [탭 추가] 또는 [화면 탭 바꾸기]에서 그룹을 먼저 만드세요.", true); openGroupManage(); return; }
+  if (!stratGroups().length){ toast("전략 그룹이 없습니다 — 세로 탭 레일의 [ + ] 또는 [탭 관리]에서 탭을 먼저 만드세요.", true); openGroupManage(); return; }
   const cur = curStrategy();
   const cg = cur ? stratGroupOf(cur) : stratGroup;
   const side = cur ? stratSideOf(cur) : (RULE.side || "buy");
@@ -24409,7 +24346,7 @@ function tsortTick(){
 
 /* ---------- #3252 수동주문(좌) | 10호가(우, 폭 축소) — 폭·위치 localStorage 유지 ---------- */
 const ORDS = {
-  obPct: (() => { try { const v = parseFloat(localStorage.getItem("kisDashOrdObW")); return (isFinite(v) && v >= 28 && v <= 60) ? v : 50; } catch(e){ return 50; } })(),
+  obPct: (() => { try { const v = parseFloat(localStorage.getItem("kisDashOrdObW")); return (isFinite(v) && v >= 28 && v <= 60) ? v : 56; } catch(e){ return 56; } })(),
   swap: (() => { try { return localStorage.getItem("kisDashOrdSwap") === "1"; } catch(e){ return false; } })()
 };
 function applyOrdLayout(){
@@ -24448,7 +24385,7 @@ function applyOrdLayout(){
 applyOrdLayout();
 /* 호가창 폭 설정 저장 — 폭 조절 뒤 브라우저(localStorage)에 기억해 새로고침해도 유지 */
 function setOrdObPct(p){
-  ORDS.obPct = Math.max(30, Math.min(58, Number(p) || 50));
+  ORDS.obPct = Math.max(30, Math.min(58, Number(p) || 56));
   applyOrdLayout();
   try { localStorage.setItem("kisDashOrdObW", String(Math.round(ORDS.obPct * 10) / 10)); } catch(e){}
   return ORDS.obPct;
@@ -24940,7 +24877,7 @@ function seRender(){
     if (nm0) nm0.value = ""; if (en0) en0.checked = false;
     if (gb0){ gb0.textContent = "조건 없음"; gb0.className = "se-gb"; }
     const f0 = $("seFields");
-    if (f0) f0.innerHTML = `<div class="se-empty"><b>조건 없음</b> — 전략·조건이 없습니다. [화면 탭 바꾸기]에서 그룹·전략을 추가하면 여기에 조건이 표시되고, 조건이 없으면 자동매매가 실행되지 않습니다.</div>`;
+    if (f0) f0.innerHTML = `<div class="se-empty"><b>조건 없음</b> — 전략·조건이 없습니다. [탭 관리]에서 탭·전략을 추가하면 여기에 조건이 표시되고, 조건이 없으면 자동매매가 실행되지 않습니다.</div>`;
     SE.basicShown = true;
     try { sePaintSummary(null); } catch(e){}
     try { sePaintErrors([]); } catch(e){}

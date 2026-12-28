@@ -3598,7 +3598,7 @@ def t25_strategy_ui_cleanup_3227():
           "const rest = d.groups.filter(x => x.id !== gid);" in src
           and "if (dest) d.list.forEach(st => { if (stratGroupOf(st) === gid) st.group = dest.id; });" in src
           and "d.list = d.list.filter(st => stratGroupOf(st) !== gid);" not in src
-          and "남은 첫 그룹으로 옮겨집니다" in src,
+          and "남은 첫 탭으로 옮겨집니다" in src,
           "")
     check("#3227 보존 범위 — 실전 스위치(allow_real_nxt) · remote_guard.py · drawSimChart 공용 렌더 · 호가창 CSS 무변경 확인(소스 내 존재)",
           "allow_real_nxt" in src and "function drawSimChart(" in src
