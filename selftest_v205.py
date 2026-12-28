@@ -3558,6 +3558,465 @@ def t_minute_bars_max_retention():
         shutil.rmtree(d5, ignore_errors=True)
 
 
+def t_cache_prefetch_2592():
+    print("\n[25] #2592·#2582·#2586·#2587·#2589 관심·후보종목 캔들 캐시 선충전 · 승격 갭 메우기 · WS 구독")
+    import threading
+    import time
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    import web_dashboard as wd
+    import data_collector as dc
+    import tier_manager as tm_mod
+
+    src = _read("web_dashboard.py")
+    check("#2592 정적 — _handle_watchlist add: WS 구독 → 백그라운드 큐 순서 · 응답 ws/prefetch 필드 · 전역 선충전 서비스 · UI 실패 토스트 폴링",
+          "ws_res = _ws_subscribe_watchlist_symbol(self.cfg, sym[\"code\"])" in src
+          and src.index("ws_res = _ws_subscribe_watchlist_symbol(self.cfg, sym[\"code\"])")
+              < src.index("pf = _prefetch_submit(self.cfg, [sym], reason=\"watchlist\")")
+          and 'cfg["prefetch"] = data_collector.CachePrefetchService(' in src
+          and "function pollPrefetchNotice(" in src and "prefetch.notices" in src
+          and 'if (st === "failed"){ toast(' in src
+          and "pollPrefetchNotice(pf.queued[0]" in src and "pollPrefetchNotice(pf2.queued[0]" in src, "")
+
+    # 0) 장중·장외 판정
+    d0 = datetime(2026, 12, 28, 10, 0)   # 월요일 장중
+    check("#2592 장 판정 — 12/28(월) 10:00 장중 · 08:40/16:00/토요일(12/26)/휴장일(12/25) 장외 · expected_cache_edge",
+          dc.is_trading_session_kst(d0) is True
+          and dc.is_trading_session_kst(datetime(2026, 12, 28, 8, 40)) is False
+          and dc.is_trading_session_kst(datetime(2026, 12, 28, 16, 0)) is False
+          and dc.is_trading_session_kst(datetime(2026, 12, 26, 10, 0)) is False
+          and dc.is_trading_session_kst(datetime(2026, 12, 25, 10, 0)) is False
+          and dc.expected_cache_edge(d0) == ("20261228", "202612281000")
+          and dc.expected_cache_edge(datetime(2026, 12, 28, 16, 0)) == ("20261228", "202612281530")
+          and dc.expected_cache_edge(datetime(2026, 12, 28, 8, 0)) == ("20261224", "202612241530")
+          and dc.expected_cache_edge(datetime(2026, 12, 26, 12, 0)) == ("20261224", "202612241530"), "")
+
+    class _FakeFeed:
+        def __init__(self, codes=None):
+            self.codes = list(codes or [])
+            self.calls = []
+
+        def subscribe_symbol(self, code):
+            self.calls.append(code)
+            if code not in self.codes:
+                self.codes.append(code)
+            return {"ok": True, "code": code, "added": True, "watched": True,
+                    "subscribed": len(self.codes), "connected": True, "sent": True}
+
+        def status(self):
+            return {"subscribed": len(self.codes), "subscribed_codes": list(self.codes), "connected": True}
+
+    class _FakeH:
+        def __init__(self, cfg):
+            self.cfg = cfg
+            self.sent = None
+
+        def _log_activity(self, *a, **k):
+            pass
+
+        def _json(self, obj, code=200):
+            self.sent = (obj, code)
+            return obj
+
+        def _err(self, msg, code=400):
+            self.sent = ({"ok": False, "error": msg}, code)
+            return self.sent[0]
+
+    def make_bars(now_dt, code):
+        days, d = [], now_dt.date()
+        for i in range(5):
+            while d.weekday() >= 5:
+                d -= timedelta(days=1)
+            days.append({"date": d.strftime("%Y%m%d"), "o": 100.0, "h": 101.0, "l": 99.0,
+                         "c": 100.0 + i, "v": 100.0, "t": 10000.0})
+            d -= timedelta(days=1)
+        days = sorted(days, key=lambda x: x["date"])
+        mins, t = [], datetime(now_dt.year, now_dt.month, now_dt.day, 9, 0)
+        while t <= now_dt:
+            mins.append({"ts": t.strftime("%Y%m%d%H%M"), "o": 100.0, "h": 101.0, "l": 99.0,
+                         "c": 100.0 + (t.minute % 10), "v": 10.0})
+            t += timedelta(minutes=1)
+        return days, mins
+
+    tmp = tempfile.mkdtemp(prefix="otk_v205_pf_")
+    orig_fc = dc.naver_fchart
+    try:
+        wl = os.path.join(tmp, "watchlist.json")
+        shutil.copyfile(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        data_dir = os.path.join(tmp, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        dt10 = datetime(2026, 12, 28, 10, 0)
+
+        # 1) 관심종목 신규 추가(캐시 없음) — 즉시 응답 + WS 구독 즉시 + 백그라운드 1종목 전체 수집(collect_once 재사용)
+        calls = []
+
+        def fake_fchart(code, tf, count=300, timeout=6.0, include_after=False):
+            calls.append((code, tf, count))
+            time.sleep(0.15)
+            days, mins = make_bars(dt10, code)
+            return days if tf == "day" else mins
+
+        dc.naver_fchart = fake_fchart
+        events = []
+        feed = _FakeFeed()
+        orig_sub = feed.subscribe_symbol
+
+        def _sub(code):
+            events.append(("ws", code))
+            return orig_sub(code)
+
+        feed.subscribe_symbol = _sub
+
+        def recording_collect(item, reason):
+            events.append(("collect", item["code"]))
+            return dc.collect_symbol_prefetch(data_dir, item, use_public=True, reason=reason,
+                                              trigger=reason, now=dt10, fchart=None)
+
+        svc = dc.CachePrefetchService(data_dir, use_public=True, throttle_sec=0.01, cooldown_sec=30,
+                                      now_fn=lambda: dt10, collect_fn=recording_collect)
+        cfg = {"watchlist": wl, "data_dir": data_dir, "market": SimpleNamespace(mock_base=None),
+               "feed": feed, "prefetch": svc}
+        fh = _FakeH(cfg)
+        t0 = time.time()
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000777", "name": "신규종목",
+                                                   "market": "KOSPI", "strategy": "swing"})
+        elapsed = time.time() - t0
+        resp, st_code = fh.sent
+        check("관심종목 신규 추가 — 즉시 응답(수집 0.15s 대기 전 반환) · WS 구독 즉시 등록(subscribed 1) · prefetch queued · 응답 ws/prefetch 필드",
+              st_code == 200 and elapsed < 0.4 and resp.get("ok")
+              and resp["ws"]["subscribed"] is True and resp["ws"]["watched"] is True
+              and feed.status()["subscribed"] == 1 and "000777" in feed.status()["subscribed_codes"]
+              and resp["prefetch"].get("queued") == ["000777"]
+              and "백그라운드" in resp["message"],
+              f"elapsed={elapsed:.3f} ws={resp.get('ws')} pf={resp.get('prefetch')}")
+        done = svc.wait(5.0)
+        b1 = dc.symbol_cache_bounds(data_dir, "000777")
+        calls1 = list(calls)
+        check("신규 추가 백그라운드 수집 — 기존 collect_once 재사용(1종목) · 호출 순서 WS 구독 → 수집 · 일봉·1분봉 캐시 채움",
+              done and b1["daily_count"] > 0 and b1["minute_count"] > 0
+              and events == [("ws", "000777"), ("collect", "000777")]
+              and calls1 and all(c[0] == "000777" for c in calls1)
+              and svc.notice("000777")["state"] == "done", f"bounds={b1} events={events} calls={calls1[:4]}")
+
+        # 2) 후보→관종 승격(기존 캐시 09:30) — WS 구독 즉시 + REST 증분 갭 메우기(중복 upsert, 전체 재수집 X)
+        data_dir2 = os.path.join(tmp, "data2")
+        os.makedirs(data_dir2, exist_ok=True)
+        db2 = dc.cache_db_path(data_dir2)
+        dc.ensure_schema(db2)
+        code2 = "000888"
+        dc.save_daily_bars_counted(db2, code2, [{"date": "20261224", "o": 1, "h": 1, "l": 1, "c": 100.0, "v": 10.0}], "seed")
+        dc.save_minute_bars(db2, code2, [{"ts": "202612280930", "o": 100.0, "h": 100.0, "l": 100.0,
+                                          "c": 100.0, "v": 5.0}], "seed")
+        dt1045 = datetime(2026, 12, 28, 10, 45)
+        calls2 = []
+
+        def fake_fc2(code, tf, count=300, timeout=6.0, include_after=False):
+            calls2.append((tf, count))
+            if tf == "day":
+                return [{"date": "20261224", "o": 1, "h": 1, "l": 1, "c": 105.0, "v": 11.0},
+                        {"date": "20261228", "o": 1, "h": 1, "l": 1, "c": 110.0, "v": 12.0}]
+            out, t = [], datetime(2026, 12, 28, 9, 30)
+            while t <= dt1045:
+                out.append({"ts": t.strftime("%Y%m%d%H%M"), "o": 100.0, "h": 101.0, "l": 99.0,
+                            "c": 200.0 if (t.hour == 9 and t.minute == 30) else 100.0 + (t.minute % 7),
+                            "v": 5.0})
+                t += timedelta(minutes=1)
+            return out
+
+        ev2 = []
+        feed2 = _FakeFeed(["000888"])
+        orig_sub2 = feed2.subscribe_symbol
+
+        def _sub2(c):
+            ev2.append(("ws", c))
+            return orig_sub2(c)
+
+        feed2.subscribe_symbol = _sub2
+
+        def rec_collect2(item, reason):
+            ev2.append(("collect", item["code"]))
+            return dc.collect_symbol_prefetch(data_dir2, item, use_public=True, reason=reason,
+                                              trigger=reason, now=dt1045, fchart=fake_fc2)
+
+        svc2 = dc.CachePrefetchService(data_dir2, use_public=True, throttle_sec=0.01, cooldown_sec=30,
+                                       now_fn=lambda: dt1045, collect_fn=rec_collect2)
+        cfg2 = {"watchlist": wl, "data_dir": data_dir2, "market": SimpleNamespace(mock_base=None),
+                "feed": feed2, "prefetch": svc2}
+        fh2 = _FakeH(cfg2)
+        wd.DashboardHandler._handle_watchlist(fh2, {"action": "add", "code": "000888", "name": "승격종목",
+                                                    "market": "KOSDAQ", "strategy": "swing"})
+        resp2, st2 = fh2.sent
+        svc2.wait(5.0)
+        b2 = dc.symbol_cache_bounds(data_dir2, code2)
+        bars_0930 = [x for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500) if x["d"] == "202612280930"]
+        n_obj = svc2.notice("000888") or {}
+        check("후보→관종 승격 — WS 구독 즉시 등록 후 증분 수집(순서) · 마지막 캐시 09:30~10:45 빈 구간만 수집(일봉·분봉 count 작게, 전체 재수집 X)",
+              st2 == 200 and resp2["ws"]["subscribed"] is True
+              and ev2 == [("ws", "000888"), ("collect", "000888")]
+              and calls2 and all(tf in ("day", "minute") for tf, c in calls2)
+              and any(tf == "day" and c < 100 for tf, c in calls2)
+              and any(tf == "minute" and c < 300 for tf, c in calls2)
+              and n_obj.get("mode") == "incremental",
+              f"ev={ev2} calls={calls2} notice={str(n_obj)[:180]}")
+        check("갭 메우기 결과 — 1분봉 09:30~10:45 76개 시각이 중복 없이 1줄 · 09:30 겹친 봉은 upsert로 값 갱신(200) · 마지막 10:45",
+              b2["minute_count"] == 76 and b2["minute_last"] == "202612281045"
+              and len(bars_0930) == 1 and bars_0930[0]["c"] == 200.0
+              and b2["daily_count"] == 2 and b2["daily_last"] == "20261228"
+              and len({x["d"] for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500)}) == 76,
+              f"b2={b2} b0930={bars_0930}")
+
+        # 같은 시각 겹침 upsert 시험 — 10:50~10:51 재수집(10:50 겹침)
+        def fake_fc3(code, tf, count=300, timeout=6.0, include_after=False):
+            if tf == "day":
+                return [{"date": "20261228", "o": 1, "h": 1, "l": 1, "c": 120.0, "v": 12.0}]
+            return [{"ts": "202612281045", "o": 1, "h": 1, "l": 1, "c": 300.0, "v": 5.0},
+                    {"ts": "202612281046", "o": 1, "h": 1, "l": 1, "c": 301.0, "v": 5.0},
+                    {"ts": "202612281047", "o": 1, "h": 1, "l": 1, "c": 302.0, "v": 5.0},
+                    {"ts": "202612281048", "o": 1, "h": 1, "l": 1, "c": 303.0, "v": 5.0},
+                    {"ts": "202612281049", "o": 1, "h": 1, "l": 1, "c": 304.0, "v": 5.0},
+                    {"ts": "202612281050", "o": 1, "h": 1, "l": 1, "c": 305.0, "v": 5.0}]
+
+        r_up = dc.collect_symbol_prefetch(data_dir2, {"code": code2, "name": "승격종목"}, use_public=True,
+                                          reason="watchlist", now=datetime(2026, 12, 28, 10, 50), fchart=fake_fc3)
+        b_up = dc.symbol_cache_bounds(data_dir2, code2)
+        bars_1045 = [x for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500) if x["d"] == "202612281045"]
+        check("같은 시각 겹침 upsert — 마지막 시각(10:45)이 다시 와도 봉이 두 줄이 되지 않고 값이 덮어쓰기(300) · 76→81개",
+              r_up["ok"] and b_up["minute_count"] == 81 and b_up["minute_last"] == "202612281050"
+              and len(bars_1045) == 1 and bars_1045[0]["c"] == 300.0
+              and len({x["d"] for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500)}) == 81,
+              f"up={r_up.get('message')} b_up={b_up} b1045={bars_1045}")
+
+        # 3) 실시간 봉과 REST 봉이 섞여도 1줄 · 나중 값 덮어쓰기 일관
+        dc.upsert_live_minute_bar(data_dir2, code2, {"ts": "202612281050", "o": 1, "h": 2, "l": 1,
+                                                     "c": 777.0, "v": 9.0}, source="ws")
+        n50 = dc.symbol_cache_bounds(data_dir2, code2)["minute_count"]
+        bars_1050 = [x for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500) if x["d"] == "202612281050"]
+
+        def fake_fc4(code, tf, count=300, timeout=6.0, include_after=False):
+            if tf == "day":
+                return [{"date": "20261228", "o": 1, "h": 1, "l": 1, "c": 120.0, "v": 12.0}]
+            return [{"ts": "202612281050", "o": 1, "h": 1, "l": 1, "c": 555.0, "v": 5.0},
+                    {"ts": "202612281051", "o": 1, "h": 1, "l": 1, "c": 556.0, "v": 5.0}]
+
+        r_mix = dc.collect_symbol_prefetch(data_dir2, {"code": code2, "name": "승격종목"}, use_public=True,
+                                           reason="watchlist", now=datetime(2026, 12, 28, 10, 51), fchart=fake_fc4)
+        b_mix = dc.symbol_cache_bounds(data_dir2, code2)
+        bars_1050_2 = [x for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500) if x["d"] == "202612281050"]
+        check("실시간 봉 + REST 봉 혼재 — 같은 시각(10:50) 1줄 유지 · REST 가 나중이면 REST 값(555)으로 덮어쓰기",
+              n50 == 81 and len(bars_1050) == 1 and bars_1050[0]["c"] == 777.0
+              and r_mix["ok"] and b_mix["minute_count"] == 82
+              and len(bars_1050_2) == 1 and bars_1050_2[0]["c"] == 555.0,
+              f"n50={n50} b1050={bars_1050} b1050_2={bars_1050_2} b_mix={b_mix}")
+        dc.upsert_live_minute_bar(data_dir2, code2, {"ts": "202612281051", "o": 1, "h": 1, "l": 1,
+                                                     "c": 888.0, "v": 3.0}, source="ws")
+        bars_1051 = [x for x in dc.get_minute_bars(data_dir2, code2, "1m", limit=500) if x["d"] == "202612281051"]
+        check("실시간 봉이 REST 뒤에 와도 같은 시각 1줄 · 실시간 값(888)으로 덮어쓰기 일관(중복 봉 없음)",
+              len(bars_1051) == 1 and bars_1051[0]["c"] == 888.0
+              and dc.symbol_cache_bounds(data_dir2, code2)["minute_count"] == 82, str(bars_1051))
+
+        # 4) 실패 처리 — 예외 미전파 · 관심종목 추가 성공 · notice failed · UI 토스트 경로
+        def fail_fc(code, tf, count=300, timeout=6.0, include_after=False):
+            raise RuntimeError("network down")
+
+        resf = dc.collect_symbol_prefetch(data_dir2, {"code": code2, "name": "승격종목"}, use_public=True,
+                                          reason="watchlist", now=datetime(2026, 12, 28, 11, 0), fchart=fail_fc)
+        check("수집 실패 — 예외를 밖으로 내지 않고 ok False · error 문구 · 실패 메시지",
+              resf["ok"] is False and resf["mode"] == "incremental"
+              and "network down" in resf["error"] and "실패" in resf["message"], str(resf)[:200])
+
+        svc3 = dc.CachePrefetchService(
+            data_dir, throttle_sec=0.0, cooldown_sec=0,
+            collect_fn=lambda item, reason: (_ for _ in ()).throw(RuntimeError("boom")))
+        feed3 = _FakeFeed()
+        cfg3 = {"watchlist": wl, "data_dir": data_dir, "market": SimpleNamespace(mock_base=None),
+                "feed": feed3, "prefetch": svc3}
+        fh3 = _FakeH(cfg3)
+        wd.DashboardHandler._handle_watchlist(fh3, {"action": "add", "code": "000999", "name": "실패종목",
+                                                    "market": "KOSPI", "strategy": "swing"})
+        svc3.wait(5.0)
+        resp3, st3 = fh3.sent
+        n3 = svc3.notice("000999") or {}
+        payload3 = wd.DashboardHandler._watchlist_payload(fh3)
+        n3p = next((x for x in (payload3.get("prefetch") or {}).get("notices") or []
+                    if x.get("code") == "000999"), {})
+        syms3 = [s["code"] for s in wd.normalize_symbols(wd.load_watchlist_doc(wl)[0])]
+        check("수집 실패 — 관심종목 추가는 200 성공 · 예외 미전파 · notice state=failed · GET /api/watchlist prefetch.notices 로 토스트 안내 가능",
+              st3 == 200 and resp3.get("ok") and "000999" in syms3
+              and n3.get("state") == "failed" and "실패" in n3.get("message", "")
+              and n3p.get("state") == "failed" and svc3.stats["failed"] == 1, str(n3)[:200])
+
+        # 5) 중복 방지 — 연속 추가·삭제·재추가: 진행 중이면 재요청 0, 끝난 뒤 cooldown 안 재요청도 0 · 응답 지연 없음
+        wl4 = os.path.join(tmp, "wl4.json")
+        shutil.copyfile(os.path.join(HERE, "defaults", "watchlist.example.json"), wl4)
+        gate, started = threading.Event(), threading.Event()
+        calls4 = []
+
+        def gated_collect(item, reason):
+            calls4.append(item["code"])
+            started.set()
+            gate.wait(3.0)
+            return {"ok": True, "mode": "full", "skipped": False, "message": "ok"}
+
+        svc4 = dc.CachePrefetchService(data_dir, throttle_sec=0.0, cooldown_sec=30, collect_fn=gated_collect)
+        feed4 = _FakeFeed()
+        cfg4 = {"watchlist": wl4, "data_dir": data_dir, "market": SimpleNamespace(mock_base=None),
+                "feed": feed4, "prefetch": svc4}
+        fh4 = _FakeH(cfg4)
+        ta = time.time()
+        wd.DashboardHandler._handle_watchlist(fh4, {"action": "add", "code": "000555", "name": "중복종목",
+                                                    "market": "KOSPI", "strategy": "swing"})
+        e1 = time.time() - ta
+        started.wait(2.0)
+        wd.DashboardHandler._handle_watchlist(fh4, {"action": "delete", "code": "000555"})
+        tb = time.time()
+        wd.DashboardHandler._handle_watchlist(fh4, {"action": "add", "code": "000555", "name": "중복종목",
+                                                    "market": "KOSPI", "strategy": "swing"})
+        e2 = time.time() - tb
+        resp4b, st4b = fh4.sent
+        gate.set()
+        svc4.wait(5.0)
+        wd.DashboardHandler._handle_watchlist(fh4, {"action": "delete", "code": "000555"})
+        wd.DashboardHandler._handle_watchlist(fh4, {"action": "add", "code": "000555", "name": "중복종목",
+                                                    "market": "KOSPI", "strategy": "swing"})
+        resp4c, st4c = fh4.sent
+        svc4.wait(2.0)
+        check("중복 방지 — 추가→삭제→재추가(진행 중) 재요청 already · cooldown 안 재추가도 already · 실제 수집 1회 · 두 재추가 모두 즉시 응답",
+              e1 < 0.3 and e2 < 0.3
+              and st4b == 200 and resp4b["prefetch"].get("queued") == []
+              and resp4b["prefetch"].get("already") == ["000555"]
+              and st4c == 200 and resp4c["prefetch"].get("queued") == []
+              and resp4c["prefetch"].get("already") == ["000555"]
+              and calls4 == ["000555"] and svc4.stats["submitted"] == 1,
+              f"e1={e1:.3f} e2={e2:.3f} calls={calls4} pfb={resp4b.get('prefetch')} pfc={resp4c.get('prefetch')}")
+
+        # 6) 후보종목 편입 — 캔들 캐시만 백그라운드 선충전 · WS 구독 제외(subscribed 전·후 동일) · 재스캔 중복 방지
+        d5 = os.path.join(tmp, "data5")
+        os.makedirs(d5, exist_ok=True)
+        wl5 = os.path.join(tmp, "wl5.json")
+        with open(wl5, "w", encoding="utf-8") as f:
+            json.dump({"symbols": [{"code": "000100", "name": "기존", "market": "KOSPI", "strategy": "swing"}],
+                       "settings": {}, "strategies": []}, f, ensure_ascii=False)
+        scfg = {"top_n": 3, "sources": ["tr"], "min_avg_tr_value": 0, "min_change_pct": 1.0,
+                "max_change_pct": 25.0, "min_price": 1000}
+        tm5 = tm_mod.TierManager(os.path.join(d5, "_dashboard", "tier_state.json"), scfg)
+        feed5 = _FakeFeed(["000100"])
+        cand_calls = []
+
+        def cand_collect(item, reason):
+            cand_calls.append((item["code"], reason))
+            return {"ok": True, "mode": "full", "skipped": False, "message": "선충전"}
+
+        svc5 = dc.CachePrefetchService(d5, throttle_sec=0.02, cooldown_sec=0, collect_fn=cand_collect)
+        cfg5 = {"watchlist": wl5, "data_dir": d5, "tier": tm5, "feed": feed5, "prefetch": svc5,
+                "market": SimpleNamespace(mock_base=None)}
+        sub_before = feed5.status()["subscribed"]
+        src_rows = [
+            {"code": "000210", "name": "후보일", "price": 5000, "change_pct": 5.0, "tr_value": 30_000_000_000},
+            {"code": "000220", "name": "후보이", "price": 6000, "change_pct": 6.0, "tr_value": 20_000_000_000},
+            {"code": "000230", "name": "후보삼", "price": 7000, "change_pct": 7.0, "tr_value": 10_000_000_000},
+        ]
+        r1 = wd.build_tier_scan(cfg5, {"config": scfg, "sources": {"tr": src_rows}})
+        svc5.wait(5.0)
+        sub_after = feed5.status()["subscribed"]
+        check("후보종목 편입 — 새 2군 후보 3종목이 같은 백그라운드 큐로 캔들 캐시 선충전(reason=candidate) · WS 구독 0건 · subscribed 수 전·후 동일(1→1)",
+              r1["ok"] and sorted(x[0] for x in cand_calls) == ["000210", "000220", "000230"]
+              and all(x[1] == "candidate" for x in cand_calls)
+              and feed5.calls == [] and sub_before == sub_after == 1
+              and sorted(r1["prefetch"]["queued"]) == ["000210", "000220", "000230"],
+              str(r1.get("prefetch"))[:160])
+        r2 = wd.build_tier_scan(cfg5, {"config": scfg, "sources": {"tr": src_rows}})
+        check("후보종목 재스캔 — 이미 2군에 있는 종목은 다시 넣지 않음(중복 방지 · 수집 3회 그대로)",
+              r2["prefetch"].get("queued") == [] and len(cand_calls) == 3,
+              str(r2.get("prefetch"))[:160])
+        src_rows2 = src_rows + [{"code": "000240", "name": "후보사", "price": 8000, "change_pct": 8.0,
+                                 "tr_value": 40_000_000_000}]
+        r3b = wd.build_tier_scan(cfg5, {"config": scfg, "sources": {"tr": src_rows2}})
+        svc5.wait(5.0)
+        check("후보종목 새 편입 — 새로 들어온 000240 1종목만 큐에 · WS 구독 여전히 0건",
+              r3b["prefetch"].get("queued") == ["000240"]
+              and feed5.calls == [] and feed5.status()["subscribed"] == sub_before,
+              str(r3b.get("prefetch"))[:160])
+
+        # 6b) 한 번에 큰 수 대량 편입 — submit 즉시 · 워커 1개(동시 요청 최대 1) · 스로틀
+        calls_t = []
+        active = {"n": 0, "max": 0}
+        lock = threading.Lock()
+
+        def slow_collect(item, reason):
+            with lock:
+                active["n"] += 1
+                active["max"] = max(active["max"], active["n"])
+            time.sleep(0.01)
+            with lock:
+                active["n"] -= 1
+            calls_t.append(item["code"])
+            return {"ok": True, "skipped": False, "message": "ok"}
+
+        svc_t = dc.CachePrefetchService(d5, throttle_sec=0.05, cooldown_sec=0, collect_fn=slow_collect)
+        batch = [{"code": f"00030{i}", "name": f"대량{i}"} for i in range(8)]
+        t0 = time.time()
+        sres = svc_t.submit(batch, reason="candidate")
+        sub_elapsed = time.time() - t0
+        svc_t.wait(5.0)
+        total_elapsed = time.time() - t0
+        check("대량 편입 8종목 — submit 즉시 반환 · 워커 1개(동시 요청 최대 1) · 작업 사이 스로틀(>=7×0.05s) · 8종목 모두 처리",
+              sres["queued"] == [b["code"] for b in batch] and sub_elapsed < 0.05
+              and active["max"] == 1 and len(calls_t) == 8
+              and total_elapsed >= 7 * 0.05 * 0.8
+              and svc_t.stats["max_concurrent"] == 1,
+              f"submit={sub_elapsed:.3f} total={total_elapsed:.3f} max={active['max']}")
+
+        # 7) 장외 판정 — 캐시 있으면 증분 0 · 빈 후보는 보류 · 빈 관심종목 첫 추가는 1회 전체 수집(예외)
+        calls_out = []
+
+        def fc_out(code, tf, count=300, timeout=6.0, include_after=False):
+            calls_out.append((tf, count))
+            if tf == "day":
+                return [{"date": "20261224", "o": 1, "h": 1, "l": 1, "c": 100.0, "v": 10.0}]
+            return [{"ts": "202612241530", "o": 1, "h": 1, "l": 1, "c": 100.0, "v": 10.0}]
+
+        r_out1 = dc.collect_symbol_prefetch(data_dir2, {"code": code2, "name": "승격종목"}, use_public=True,
+                                            reason="watchlist", now=datetime(2026, 12, 28, 18, 0), fchart=fc_out)
+        r_out2 = dc.collect_symbol_prefetch(os.path.join(tmp, "data_empty"), {"code": "000444", "name": "빈후보"},
+                                            use_public=True, reason="candidate",
+                                            now=datetime(2026, 12, 26, 12, 0), fchart=fc_out)
+        r_out4 = dc.collect_symbol_prefetch(data_dir2, {"code": code2, "name": "승격종목"}, use_public=True,
+                                            reason="watchlist", now=datetime(2026, 12, 26, 12, 0), fchart=fc_out)
+        check("장외 판정 — 저녁(18:00)·토요일(12/26): 캐시가 있으면 증분 수집 0(네트워크 호출 없음) · 캐시가 완전히 빈 후보종목은 장외 선충전 보류",
+              r_out1["skipped"] is True and r_out1["mode"] == "after_hours"
+              and r_out4["skipped"] is True and r_out4["mode"] == "after_hours"
+              and r_out2["skipped"] is True and r_out2["mode"] == "after_hours"
+              and calls_out == [], f"{r_out1.get('mode')} {r_out4.get('mode')} {r_out2.get('mode')} calls={calls_out}")
+
+        dc.naver_fchart = fake_fchart
+        empty_dir2 = os.path.join(tmp, "data_empty2")
+        r_out3 = dc.collect_symbol_prefetch(empty_dir2, {"code": "000445", "name": "빈관종", "market": "KOSPI"},
+                                            use_public=True, reason="watchlist",
+                                            now=datetime(2026, 12, 26, 12, 0), fchart=fc_out)
+        b_out = dc.symbol_cache_bounds(empty_dir2, "000445")
+        check("장외 첫 관심종목 추가(캐시 완전히 빈 경우 예외) — 기존 collect_once 로 1회 전체 수집해 차트 데이터 확보",
+              r_out3["ok"] is True and r_out3["mode"] == "full"
+              and b_out["daily_count"] > 0 and b_out["minute_count"] > 0, str(r_out3)[:160])
+
+        # 8) 장중 캐시 최신이면 추가 수집 없음(fresh)
+        calls_fresh = []
+
+        def fc_fresh(code, tf, count=300, timeout=6.0, include_after=False):
+            calls_fresh.append((tf, count))
+            return []
+
+        # data_dir2 는 마지막 10:51 — now 10:51 장중: 일봉 20261228·분봉 10:51 로 최신
+        r_fresh = dc.collect_symbol_prefetch(data_dir2, {"code": code2, "name": "승격종목"}, use_public=True,
+                                             reason="watchlist", now=datetime(2026, 12, 28, 10, 51),
+                                             fchart=fc_fresh)
+        check("장중 캐시 최신 — 마지막 봉이 현재 시각과 맞으면 추가 수집 0(네트워크 호출 없음)",
+              r_fresh["skipped"] is True and r_fresh["mode"] == "fresh" and calls_fresh == [],
+              f"{r_fresh.get('mode')} calls={calls_fresh}")
+    finally:
+        dc.naver_fchart = orig_fc
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -3582,6 +4041,7 @@ def main():
 
 
     t_minute_bars_max_retention()
+    t_cache_prefetch_2592()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
