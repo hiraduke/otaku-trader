@@ -10854,14 +10854,14 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-checks .seg.mini button{padding:2px 7px;font-size:12px;min-height:22px}
 /* #3933·#3927: [진입가·평단·손절·거래대금 기준·하단] 줄을 차트 헤더 2줄([전체 봉] 오른쪽)로 이동 — 한 줄 유지·가로 넘침 0 */
 .ch-row2 .chctrl{flex:1 1 auto;min-width:0}
-.ch-row2 .ch-search{flex:0 1 150px;min-width:92px}
+.ch-row2 .ch-search{flex:0 1 150px;min-width:60px}
 .ch-row2 .ch-search input{width:100%;min-width:0}
-.ch-row2 .ch-checks{flex:0 0 auto;margin-left:4px;padding-left:6px;gap:2px 5px}
+.ch-row2 .ch-checks{flex:0 0 auto;margin-left:4px;padding-left:6px;gap:2px 4px}
 .ch-row2 .ch-checks label{gap:2px}
 .ch-row2 .ch-checks input[type=checkbox]{width:11px;height:11px}
-.ch-row2 .ch-checks .ch-tr-line{width:42px;padding:1px 3px}
+.ch-row2 .ch-checks .ch-tr-line{width:40px;padding:1px 3px}
 .ch-row2 .ch-checks .seg.mini button{padding:1px 5px;min-height:20px}
-@media (max-width:1500px){.ch-row2 .chctrl .btn.xs{padding:3px 6px}}
+@media (max-width:1500px){.ch-row2 .chctrl .btn.xs{padding:2px 4px}}
 @media (max-width:640px){.ch-row2 .ch-checks{margin-left:0;padding-left:0;border-left:0;gap:2px 6px}
   .ch-row2 .ch-checks .ch-tr-line{width:52px}
   .ch-row2 .ch-checks .seg.mini button{padding:2px 7px;min-height:22px}}

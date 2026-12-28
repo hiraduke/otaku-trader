@@ -3448,6 +3448,7 @@ def t8_chart_refprice_3933():
               s1["vw"] == 1440 and s1["docSw"] == 1440 and s1["inRow2"] and not s1["inLegend"]
               and s1["afterFit"] and s1["sameLine"] and s1["row2"]["h"] <= 34
               and s1["checks"]["h"] <= 30 and s1["checksSw"] <= s1["checksCw"] + 1
+              and s1["checks"]["r"] <= s1["row2"]["r"] + 1
               and s1["legend"]["h"] <= 44,
               str({k: s1.get(k) for k in ("vw", "docSw", "inRow2", "inLegend", "afterFit", "sameLine", "row2", "fit", "checks", "checksSw", "checksCw", "legend")})[:400])
 
@@ -3481,7 +3482,8 @@ def t8_chart_refprice_3933():
         check("#3927 1920px — #chChecks 가 [전체 봉] 오른쪽 한 줄(높이 ≤ 34 · 같은 줄 · 범례 제거) · 가로 넘침 0",
               s1920["vw"] == 1920 and s1920["docSw"] == 1920 and s1920["inRow2"] and not s1920["inLegend"]
               and s1920["afterFit"] and s1920["sameLine"] and s1920["row2"]["h"] <= 34
-              and s1920["checks"]["h"] <= 30 and s1920["checksSw"] <= s1920["checksCw"] + 1,
+              and s1920["checks"]["h"] <= 30 and s1920["checksSw"] <= s1920["checksCw"] + 1
+              and s1920["checks"]["r"] <= s1920["row2"]["r"] + 1,
               str({k: s1920.get(k) for k in ("vw", "docSw", "row2", "fit", "checks", "checksSw", "checksCw")})[:300])
 
         pg.set_viewport_size({"width": 390, "height": 844})
