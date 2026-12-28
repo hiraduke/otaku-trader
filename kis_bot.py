@@ -195,7 +195,8 @@ def save_keys(data, base_dir=None):
 
 # ---------------------------------------------------------------- v2.0.4 멀티 계좌 저장 리스트
 ACCOUNT_KINDS = ("paper", "real")
-ACCOUNT_FIELDS = ("app_key", "app_secret", "account")
+# #2949 2단계: hts_id(HTS ID — 체결통보 H0STCNI0/H0STCNI9 구독용 · 선택) 추가. 비어 있으면 기존과 동일하게 동작한다.
+ACCOUNT_FIELDS = ("app_key", "app_secret", "account", "hts_id")
 
 
 def _acct_enabled(v, default=True):
@@ -218,6 +219,7 @@ def _clean_account(acc, idx=0, kind="paper"):
     for f in ACCOUNT_FIELDS:
         v = acc.get(f)
         out[f] = str(v).strip()[:200] if isinstance(v, str) else ""
+    out["hts_id"] = out.get("hts_id", "")[:64]
     out["enabled"] = _acct_enabled(acc.get("enabled"), True)
     if not out["label"]:
         out["label"] = f"{'모의' if kind == 'paper' else '실전'} {idx + 1}"
@@ -254,6 +256,13 @@ def list_accounts(kind=None, base_dir=None, masked=True):
         s = str(v or "")
         return (f"등록됨(끝 4자리 {s[-4:]})" if s else "미등록")
 
+    def mask_hts(v):
+        # #2949 2단계: HTS ID 는 앞 2글자만 노출하고 나머지를 가린다
+        s = str(v or "").strip()
+        if not s:
+            return "미등록"
+        return (s[:2] + "****") if len(s) >= 2 else "****"
+
     out = {}
     for k in kinds:
         lst = _accounts_lists(data, k)
@@ -267,7 +276,8 @@ def list_accounts(kind=None, base_dir=None, masked=True):
                    "enabled": bool(a.get("enabled", True)),
                    "has_key": bool(a.get("app_key") and a.get("app_secret")),
                    "account": mask(a.get("account")), "app_key": mask(a.get("app_key")),
-                   "app_secret": mask(a.get("app_secret"))}
+                   "app_secret": mask(a.get("app_secret")),
+                   "hts_id": mask_hts(a.get("hts_id")), "has_hts_id": bool(str(a.get("hts_id") or "").strip())}
             rows.append(row)
         out[k] = {"active": active, "accounts": rows}
     return out[kind] if kind else out
@@ -297,16 +307,25 @@ def save_account(kind, acc, base_dir=None, select=False):
         have = {a["id"] for a in lst}
         while f"{kind}_{seq}" in have:
             seq += 1
-        row = {"id": f"{kind}_{seq}", "label": "", "app_key": "", "app_secret": "", "account": ""}
+        row = {"id": f"{kind}_{seq}", "label": "", "app_key": "", "app_secret": "", "account": "", "hts_id": ""}
         lst.append(row)
     idx = lst.index(row)
-    clean = _clean_account({**row, **(acc or {}), "id": row["id"]}, idx, kind)
-    for f in ("label", "app_key", "app_secret", "account"):
+    inc_acc = dict(acc or {})
+    if "hts_id" in inc_acc:
+        hv = inc_acc.get("hts_id")
+        if hv is None:
+            inc_acc["hts_id"] = ""                         # None → 명시적 해제
+        elif not str(hv).strip():
+            inc_acc.pop("hts_id")                           # 빈 칸 → 기존 HTS ID 유지
+    clean = _clean_account({**row, **inc_acc, "id": row["id"]}, idx, kind)
+    for f in ("label", "app_key", "app_secret", "account", "hts_id"):
         v = (acc or {}).get(f)
         if isinstance(v, str) and v.strip():
             clean[f] = v.strip()[:200]
             if f == "label":
                 clean[f] = clean[f][:30]
+            if f == "hts_id":
+                clean[f] = clean[f][:64]
     lst[idx] = clean
     data["accounts"][kind] = lst
     if not isinstance(data.get("active"), dict):
@@ -408,6 +427,27 @@ def credentials(kind="paper", base_dir=None, account_id=None):
     secret = secret or str(f.get("app_secret") or "").strip() or os.environ.get(es, "").strip()
     account = account or str(f.get("account") or "").strip() or os.environ.get(ea, "").strip()
     return key, secret, account
+
+
+def account_hts_id(kind="paper", base_dir=None, account_id=None):
+    """#2949 2단계 계좌의 HTS ID(체결통보 H0STCNI0/H0STCNI9 구독용 · 선택) — 활성/지정 계좌 → legacy 순."""
+    k = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, k)
+    chosen = None
+    if lst:
+        want = str(account_id or "").strip()
+        if not want:
+            act = (data.get("active") or {}).get(k) if isinstance(data.get("active"), dict) else ""
+            want = str(act or "")
+        chosen = next((a for a in lst if a["id"] == want), None) or lst[0]
+    hts = ""
+    if chosen is not None:
+        hts = str(chosen.get("hts_id") or "").strip()
+    if not hts:
+        f = data.get(k) if isinstance(data.get(k), dict) else {}
+        hts = str(f.get("hts_id") or "").strip()
+    return hts
 
 
 # ---------------------------------------------------------------- v2.0.4 접근토큰 분리 캐시 (env, app_key_hash)

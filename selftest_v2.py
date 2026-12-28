@@ -3451,6 +3451,309 @@ def unit_stage1_quote_ws():
           and "OB.data.source === \"ws\" ? 700 : 3500" in src)
 
 
+def unit_stage2_notice_ws():
+    """#2949 2단계 — H0STCNI0/H0STCNI9 실시간 체결통보(평문·암호문 파싱·TR별 AES 키 분리·subscribe_notice·
+    재연결 재구독·41건 예산) · kis_bot hts_id 저장/마스킹 · on_notice 중복 방지/상태 노출."""
+    print("\n[U11] #2949 2단계 — 실시간 체결통보(H0STCNI0/H0STCNI9) · HTS ID")
+    import tempfile
+    import kis_bot as kb
+    src = open(DASH, encoding="utf-8").read()
+
+    KEY_T, IV_T = "T" * 32, "t" * 16
+    KEY_N, IV_N = "N" * 32, "n" * 16
+    KEY_S, IV_S = "S" * 32, "s" * 16
+    NOTICE_FILL_CT = ('Ue6VK5E1TA4UD4/AWRmBwjKNFPjccVlOtqdInBBKCb+Jgg9WngxkkZYPWpkmvQQjBlmt4X6nvrwGxt9QSDxvgsnB5MFGxvzFQ7XtMP353xh13Db6CqGYskz2iFt5WnHnbE6khsQfqpAqHEC7dq3Ha6GaT7E9tpK818np1pospYIq5r4JgmMeik+8qc3PnO3Q')
+    NOTICE_ACCEPT_CT = ('Ue6VK5E1TA4UD4/AWRmBwq2/STJ9VHSr0Lm2Imu9ooF7neWVXdWIu8tRsdQtMgc3lCY2Ga1eniCJcOjjf96kclnqwPDDkvH3hX7wSAUPCWf/KaLr4PTJ1XFuNw3wBd1z8XBu6cSoLx52t2+wOMGgO2BFD4Oe/UhJlsdaTzlsaZo=')
+    TICK_CT = ('0+E6TeMTHh+O5SV/WFH8pj1Uk7U54NZch7EAGcQMF6MiVX1O1jZesHJa7CmHYHI1STx8T/zBTQhV9ZA2Sh6nZCrkhhR3r8YaGFdhBo2/2kE/UJwtokpbNO1Va4cC/wbvQ/B1xRmkeilBI0uDOBYy4hN0pZ9b9a2lNnaOZpf+0LVHfxExed3Mt9HgpJh7Q7yVh4lbsezLOX6jQAGxh/BbSQUi/KnnF1gtczAcv5j7fno=')
+    NOTICE_SHARED_CT = ('5qxEU9Ciwlqn3A6rtTRAaLyY4ZlDqqCBCE7HfXYAJJPKjP2stl/HSziHS/IpLmLqf7fd6/kKWttU5kci9yeIKoK2zCMktJFQ8yUuZ1MpEx70P9/MH60nr6BT+oL476C6W9iI12Gob1OHo7QCH0brQnUqCill5hsLLxIMLZhNlPvuLwYYgn+PrgLemycGzBq3')
+
+    def _nf(code="005930", name="삼성전자", odno="0000012345", seln="02", cntg_yn="2",
+            qty="10", price="71000", order_qty="10", order_price="71000", rfus="0", acpt="2"):
+        if cntg_yn == "2":
+            f = ["HTSID01", "50123456", odno, "0000000000", seln, "00", "00", "00", code,
+                 qty, price, "093015", rfus, cntg_yn, acpt, "00000", order_qty, "계좌명", "0", "00",
+                 "Y", " ", "00", " ", name, order_price]
+        else:
+            f = ["HTSID01", "50123456", odno, "0000000000", seln, "00", "00", "00", code,
+                 order_qty, order_price, "093015", rfus, cntg_yn, acpt, "00000", order_qty, "계좌명", "0", "00",
+                 "Y", " ", "00", " ", name, "0"]
+        return f
+
+    # ---- 1) 상수 · 평문 파싱 (H0STCNI0 실전 · H0STCNI9 모의)
+    check("#2949 2단계 SUPPORTED_TR 에 H0STCNI0/H0STCNI9 포함(기존 0건 → other 폐기 해소)",
+          "H0STCNI0" in ws_client.SUPPORTED_TR and "H0STCNI9" in ws_client.SUPPORTED_TR
+          and ws_client.TR_NOTICE_REAL == "H0STCNI0" and ws_client.TR_NOTICE_PAPER == "H0STCNI9")
+    p_fill = ws_client.parse_kis_message("0|H0STCNI0|001|" + "^".join(_nf()))
+    nt0 = (p_fill.get("notices") or [{}])[0]
+    check("#2949 2단계 H0STCNI0 평문 체결통보(CNTG_YN=2) — 계좌/주문번호/종목/매수·매도/체결수량·단가/주문수량·가격/종목명 파싱",
+          p_fill.get("kind") == "notice" and p_fill.get("tr_id") == "H0STCNI0" and len(p_fill.get("notices") or []) == 1
+          and nt0.get("cntg_yn") == "2" and nt0.get("notice_type") == "fill" and nt0.get("side") == "buy"
+          and nt0.get("code") == "005930" and nt0.get("name") == "삼성전자" and nt0.get("oder_no") == "0000012345"
+          and nt0.get("cntg_qty") == 10 and nt0.get("cntg_unpr") == 71000.0
+          and nt0.get("order_qty") == 10 and nt0.get("order_price") == 71000.0 and nt0.get("field_count") == 26,
+          str(nt0)[:220])
+    p_acc = ws_client.parse_kis_message("0|H0STCNI9|001|" + "^".join(_nf(code="000660", name="SK하이닉스", seln="01", cntg_yn="1",
+                                                                   order_qty="5", order_price="20500", acpt="1")))
+    na = (p_acc.get("notices") or [{}])[0]
+    check("#2949 2단계 H0STCNI9 평문 주문접수 통보(CNTG_YN=1) — 체결수량 0 · 주문수량/주문가격은 9·10번 칸 · 매도(side=sell) · notice_type=accept",
+          p_acc.get("kind") == "notice" and na.get("notice_type") == "accept" and na.get("cntg_qty") == 0
+          and na.get("order_qty") == 5 and na.get("order_price") == 20500.0 and na.get("side") == "sell"
+          and na.get("code") == "000660" and na.get("tr_id") == "H0STCNI9", str(na)[:220])
+    p_rej = ws_client.parse_kis_message("0|H0STCNI0|001|" + "^".join(_nf(cntg_yn="1", rfus="1", acpt="1")))
+    nr = (p_rej.get("notices") or [{}])[0]
+    check("#2949 2단계 거부 통보(RFUS_YN=1) — notice_type=reject · rejected True",
+          nr.get("notice_type") == "reject" and nr.get("rejected") is True, str(nr.get("rfus_yn")))
+    p_short = ws_client.parse_kis_message("0|H0STCNI0|001|" + "^".join(_nf()[:9]))
+    check("#2949 2단계 짧은 통보(9컴럼)도 종목코드가 있으면 해석 · 8컴럼 이하는 버림",
+          len(p_short.get("notices") or []) == 1 and ws_client._parse_domestic_notice(_nf()[:8]) is None,
+          str(p_short.get("notices"))[:120])
+
+    # ---- 2) 암호문 파싱 · TR별 AES 키 분리 · 공용 키 폴백
+    aes_map = {"H0STCNT0": (KEY_T.encode(), IV_T.encode()), "H0STCNI0": (KEY_N.encode(), IV_N.encode()),
+               "__default__": (KEY_T.encode(), IV_T.encode())}
+    pe = ws_client.parse_kis_message("1|H0STCNI0|001|" + NOTICE_FILL_CT, aes=aes_map)
+    ne = (pe.get("notices") or [{}])[0]
+    check("#2949 2단계 암호화 체결통보(encrypt_flag=1) — TR별 AES 키 맵에서 H0STCNI0 키로 복호화·파싱",
+          pe.get("kind") == "notice" and ne.get("cntg_qty") == 10 and ne.get("cntg_unpr") == 71000.0
+          and ne.get("code") == "005930" and ne.get("name") == "삼성전자", str(pe)[:180])
+    pe2 = ws_client.parse_kis_message("1|H0STCNI0|001|" + NOTICE_FILL_CT,
+                                      aes={"H0STCNT0": (KEY_T.encode(), IV_T.encode()),
+                                           "__default__": (KEY_N.encode(), IV_N.encode())})
+    pe3 = ws_client.parse_kis_message("1|H0STCNI0|001|" + NOTICE_SHARED_CT, aes=(KEY_S.encode(), IV_S.encode()))
+    pe4 = ws_client.parse_kis_message("1|H0STCNI0|001|" + NOTICE_ACCEPT_CT,
+                                      aes={"H0STCNI0": (KEY_N.encode(), IV_N.encode())})
+    check("#2949 2단계 AES 폴백 — 통보 전용 키가 없으면 공용(__default__) 키로 · 기존 튜플(aes=(key,iv)) 공용 방식도 그대로 동작",
+          len(pe2.get("notices") or []) == 1 and (pe2["notices"][0].get("code") == "005930")
+          and len(pe3.get("notices") or []) == 1 and (pe3["notices"][0].get("cntg_qty") == 10)
+          and len(pe4.get("notices") or []) == 1 and (pe4["notices"][0].get("notice_type") == "accept"),
+          f"pe2={len(pe2.get('notices') or [])} pe3={len(pe3.get('notices') or [])} pe4={len(pe4.get('notices') or [])}")
+
+    # 클라이언트 _handle — TR별 키 저장 + 통보 키 응답이 틱 키를 덮어쓰지 않음
+    ctrl_tick = json.dumps({"header": {"tr_id": "H0STCNT0", "tr_key": "005930"},
+                            "body": {"rt_cd": "0", "msg1": "SUBSCRIBE SUCCESS",
+                                     "output": {"iv": IV_T, "key": KEY_T}}})
+    ctrl_notice = json.dumps({"header": {"tr_id": "H0STCNI0", "tr_key": "HTSID01"},
+                              "body": {"rt_cd": "0", "msg1": "SUBSCRIBE SUCCESS",
+                                       "output": {"iv": IV_N, "key": KEY_N}}})
+    got_notices, got_ticks = [], []
+    cli_n = ws_client.KisRealtimeClient("APPROVAL-STAGE2-1234", paper=False,
+                                        on_notice=got_notices.append, on_tick=got_ticks.append)
+    cli_n._handle(ctrl_tick)
+    cli_n._handle(ctrl_notice)
+    check("#2949 2단계 TR별 AES 키/IV 딕셔너리 분리 — H0STCNT0·H0STCNI0 각각 보관 · 기존 _aes 는 최신 키 호환",
+          cli_n._aes_by_tr.get("H0STCNT0", (b"", b""))[0] == KEY_T.encode()
+          and cli_n._aes_by_tr.get("H0STCNI0", (b"", b""))[0] == KEY_N.encode()
+          and cli_n._aes == (KEY_N.encode(), IV_N.encode()),
+          str(list(cli_n._aes_by_tr.keys())))
+    cli_n._handle("1|H0STCNI0|001|" + NOTICE_FILL_CT)
+    cli_n._handle("1|H0STCNT0|001|" + TICK_CT)
+    st_n = cli_n.status()
+    check("#2949 2단계 통보 키 응답 뒤에도 틱 복호화 정상(틱 키 덮어쓰기 방지) · on_notice 콜백 · notice_count/notice_tr/notice_last_at 노출",
+          len(got_notices) == 1 and got_notices[0].get("cntg_qty") == 10
+          and len(got_ticks) == 1 and got_ticks[0].get("code") == "005930" and got_ticks[0].get("price") == 71000
+          and st_n.get("notice_count") == 1 and st_n.get("notice_tr") == "H0STCNI0" and bool(st_n.get("notice_last_at"))
+          and (cli_n.last_notice() or {}).get("cntg_yn") == "2",
+          f"notices={len(got_notices)} ticks={len(got_ticks)} st={st_n.get('notice_count')}/{st_n.get('notice_tr')}")
+    # 헤더에 tr_id 가 없는 키 응답 폴백(_recent)
+    cli_rec = ws_client.KisRealtimeClient("APPROVAL-STAGE2B", paper=False, on_notice=got_notices.append)
+    got_notices.clear()
+    cli_rec._handle(json.dumps({"body": {"rt_cd": "0", "output": {"iv": IV_T, "key": KEY_T}}}))
+    cli_rec._handle(json.dumps({"body": {"rt_cd": "0", "output": {"iv": IV_N, "key": KEY_N}}}))
+    cli_rec._handle("1|H0STCNI0|001|" + NOTICE_FILL_CT)
+    check("#2949 2단계 헤더 TR 이 없는 키 응답도 최근 키 후보(_recent) 폴백으로 통보 복호화",
+          len(got_notices) == 1 and got_notices[0].get("code") == "005930", str(len(got_notices)))
+
+    # ---- 3) subscribe_notice / unsubscribe_notice · 재연결 재구독 · 41건 예산
+    sent = []
+
+    class _FW:
+        def send_text(self, s):
+            sent.append(json.loads(s))
+
+    cp = ws_client.KisRealtimeClient("APPROVAL-P-1234", paper=True)
+    cp._codes = [f"{i:06d}" for i in range(40)]
+    cp._ob_code = "000000"
+    cp._stats["connected"] = True
+    cp._ws = _FW()
+    rn = cp.subscribe_notice("my_hts_id_01")
+    fr = [(m["header"]["tr_type"], m["body"]["input"]["tr_id"], m["body"]["input"]["tr_key"]) for m in sent]
+    check("#2949 2단계 subscribe_notice — 6자리 종목코드 검사 우회(HTS ID 영문 포함) · paper 기본 H0STCNI9 · tr_key=HTS ID · 41건 예산으로 오래된 체결 1개 해지(호가 종목 유지)",
+          rn.get("ok") and rn.get("tr_id") == "H0STCNI9" and rn.get("hts_id") == "my****"
+          and rn.get("evicted") == "000001" and cp._ob_code == "000000" and len(cp._codes) == 39
+          and cp.status().get("notice_subscribed") is True and cp.status().get("notice_tr") == "H0STCNI9"
+          and fr == [("2", "H0STCNT0", "000001"), ("1", "H0STCNI9", "my_hts_id_01")], f"{rn} fr={fr}")
+    sent.clear()
+    cr = ws_client.KisRealtimeClient("APPROVAL-R-1234", paper=False)
+    cr._stats["connected"] = True
+    cr._ws = _FW()
+    rr = cr.subscribe_notice("HTSID01")
+    rr_rep = cr.subscribe_notice("HTSID01")            # 같은 HTS/TR 재요청 — 중복 등록 안 함
+    check("#2949 2단계 subscribe_notice — real(paper=False) 기본 H0STCNI0 · 같은 HTS/TR 재요청은 중복 등록 없음",
+          rr.get("ok") and rr.get("tr_id") == "H0STCNI0" and rr_rep.get("added") is False
+          and len(cr._notice_subs) == 1
+          and [(m["header"]["tr_type"], m["body"]["input"]["tr_id"], m["body"]["input"]["tr_key"]) for m in sent]
+          == [("1", "H0STCNI0", "HTSID01")], f"{rr} / {rr_rep}")
+    sent.clear()
+    bad1 = cr.subscribe_notice("")
+    bad2 = cr.subscribe_notice("a b")
+    bad3 = cr.subscribe_notice("HTSID01", tr_id="H0STASP0")
+    check("#2949 2단계 subscribe_notice — 빈 HTS ID · 공백 포함 · 체결통보가 아닌 TR 은 거부",
+          bad1.get("ok") is False and bad2.get("ok") is False and bad3.get("ok") is False and not sent,
+          f"{bad1.get('error')} / {bad2.get('error')} / {bad3.get('error')}")
+    ru = cr.unsubscribe_notice("HTSID01")
+    check("#2949 2단계 unsubscribe_notice — tr_type=2 · 같은 tr_id/tr_key(HTS ID) 해지 · notice_subscribed False",
+          ru.get("ok") and ru.get("removed") and ru.get("notice_subscribed") is False and not cr._notice_subs
+          and [(m["header"]["tr_type"], m["body"]["input"]["tr_id"], m["body"]["input"]["tr_key"]) for m in sent]
+          == [("2", "H0STCNI0", "HTSID01")], f"{ru}")
+    # 41건 예산 — 체결 40 + 통보 1 = 41 이면 호가 구독 거절 · 체결 추가 시 통보 슬롯을 지킨다
+    cb = ws_client.KisRealtimeClient("APPROVAL-B-1234", paper=False)
+    cb._codes = [f"{i:06d}" for i in range(40)]
+    cb._ob_code = ""
+    cb._stats["connected"] = True
+    cb._ws = _FW()
+    r40 = cb.subscribe_notice("HTSID01")
+    rob = cb.subscribe_orderbook("005930")
+    check("#2949 2단계 41건 슬롯 예산 — 체결 40 + 통보 1 = 41 이면 호가 구독은 한도 초과로 거절(REST 폴백) · 통보 구독은 해지 없이 유지",
+          r40.get("ok") and r40.get("evicted") is None and len(cb._codes) == 40 and len(cb._notice_subs) == 1
+          and rob.get("ok") is False and rob.get("limited") is True and rob.get("ob_subscribed") is False,
+          f"{r40} / {rob}")
+    # 재연결(_connect) 자동 재구독
+    sent_r = []
+
+    class _FWS:
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def send_text(self, s):
+            sent_r.append(json.loads(s))
+
+    cli_r = ws_client.KisRealtimeClient("APPROVAL-RC-1234", paper=False)
+    cli_r._codes = ["005930"]
+    cli_r._notice_subs = [{"hts_id": "HTSID01", "tr_id": "H0STCNI0"}]
+    orig_pws = ws_client.PureWebSocket
+    try:
+        ws_client.PureWebSocket = lambda *a, **k: _FWS()
+        cli_r._connect()
+    finally:
+        ws_client.PureWebSocket = orig_pws
+    fr_r = [(m["header"]["tr_type"], m["body"]["input"]["tr_id"], m["body"]["input"]["tr_key"]) for m in sent_r]
+    check("#2949 2단계 재연결(_connect) 시 _notice_subs 자동 재구독 — H0STCNI0 · tr_key=HTS ID · notice_subscribed True",
+          ("1", "H0STCNI0", "HTSID01") in fr_r and ("1", "H0STCNT0", "005930") in fr_r
+          and cli_r.status().get("notice_subscribed") is True and cli_r.status().get("notice_tr") == "H0STCNI0",
+          str(fr_r))
+    # RealtimeFeed 래퍼 · 상태 노출
+    feed_n = ws_client.RealtimeFeed(paper=True)
+    feed_n.client = ws_client.KisRealtimeClient("APPROVAL-FD-1234", paper=True)
+    rfn = feed_n.subscribe_notice("HTSID01")
+    stn = feed_n.status()
+    check("#2949 2단계 RealtimeFeed.subscribe_notice · status() — notice_subscribed/notice_count/notice_last_at/notice_tr 노출",
+          rfn.get("ok") and "notice_subscribed" in stn and "notice_count" in stn
+          and "notice_last_at" in stn and stn.get("notice_tr") == "H0STCNI9" and rfn.get("hts_id") == "HT****",
+          f"{rfn} st={stn.get('notice_subscribed')}/{stn.get('notice_tr')}")
+
+    # ---- 4) kis_bot hts_id 저장 · 마스킹 · 기존 호환
+    tmpdir = tempfile.mkdtemp()
+    _old_kf = os.environ.pop("KIS_KEYS_FILE", None)
+    try:
+        _p, clean, _act = kb.save_account("paper", {"label": "모의 HTS", "app_key": "PKEY1234", "app_secret": "PSEC5678",
+                                                     "account": "50123456-01", "hts_id": "sb_star01"}, base_dir=tmpdir)
+        la = kb.list_accounts("paper", base_dir=tmpdir)
+        row = (la.get("accounts") or [{}])[0]
+        cred = kb.credentials("paper", base_dir=tmpdir)
+        check("#2949 2단계 kis_bot hts_id 저장 · list_accounts 마스킹(앞 2글자+****) · account_hts_id() 원문 · credentials() 3-tuple 유지",
+              "hts_id" in kb.ACCOUNT_FIELDS and clean.get("hts_id") == "sb_star01"
+              and row.get("hts_id") == "sb****" and row.get("has_hts_id") is True
+              and kb.account_hts_id("paper", base_dir=tmpdir) == "sb_star01"
+              and len(cred) == 3 and cred[2] == "50123456-01" and cred[0] == "PKEY1234", f"{row} cred={cred}")
+        kb.save_account("paper", {"id": clean["id"], "label": "모의 HTS", "hts_id": ""}, base_dir=tmpdir)
+        keep = kb.account_hts_id("paper", base_dir=tmpdir)
+        kb.save_account("paper", {"id": clean["id"], "label": "모의 HTS", "hts_id": None}, base_dir=tmpdir)
+        cleared = kb.account_hts_id("paper", base_dir=tmpdir)
+        _p2, clean2, _ = kb.save_account("real", {"label": "실전 기본", "app_key": "RKEY1234", "app_secret": "RSEC5678",
+                                                  "account": "60987654-01"}, base_dir=tmpdir)
+        lr = kb.list_accounts("real", base_dir=tmpdir)
+        rrow = (lr.get("accounts") or [{}])[0]
+        check("#2949 2단계 hts_id 선택 필드 — 빈 칸은 기존 값 유지 · None 은 해제 · hts_id 없이 저장해도 기존과 100% 호환(미등록)",
+              keep == "sb_star01" and cleared == "" and clean2.get("hts_id") == ""
+              and rrow.get("hts_id") == "미등록" and rrow.get("has_hts_id") is False,
+              f"keep={keep} cleared={cleared!r} real_row={rrow.get('hts_id')}")
+    finally:
+        if _old_kf is not None:
+            os.environ["KIS_KEYS_FILE"] = _old_kf
+
+    # ---- 5) 대시보드 on_notice 중복 방지 · 주문별 상태 · ws_status 노출
+    cfg_n = {}
+    cb_n = wd._ws_notice_callback(cfg_n)
+    nt_fill = {"tr_id": "H0STCNI0", "oder_no": "0000012345", "cntg_yn": "2", "cntg_qty": 10, "cntg_unpr": 71000.0,
+               "order_qty": 10, "order_price": 71000.0, "code": "005930", "name": "삼성전자", "side": "buy",
+               "time": "093015", "notice_type": "fill", "rejected": False, "acnt_no": "50123456", "cust_id": "HTSID01"}
+    cb_n(nt_fill)
+    cb_n(dict(nt_fill))                       # 같은 통보 재수신 → 중복 무시
+    cb_n(dict(nt_fill, cntg_qty=5))           # 부분체결(다른 수량) → 새 통보
+    evs = cfg_n.get("_notice_events") or []
+    check("#2949 2단계 on_notice 중복 방지 — 주문번호+CNTG_YN+체결수량 키로 idempotent · _notice_events 버퍼 · _notice_by_odno 누적 체결수량 · 계좌번호/고객ID 미보관",
+          len(evs) == 2 and cfg_n.get("_notice_dupes") == 1
+          and cfg_n["_notice_by_odno"]["0000012345"]["filled_qty"] == 15
+          and "acnt_no" not in evs[0] and "cust_id" not in evs[0],
+          f"events={len(evs)} dupes={cfg_n.get('_notice_dupes')} by={cfg_n.get('_notice_by_odno')}")
+
+    class _FeedStub:
+        def status(self):
+            return {"connected": True, "started": True, "ticks": 1, "last_error": "", "last_error_at": "",
+                    "subscribed": 2, "tr_id": "H0STCNT0", "notice_subscribed": True, "notice_count": 2,
+                    "notice_last_at": "2026-12-28 09:30:15", "notice_tr": "H0STCNI0", "notice_limited": False,
+                    "notice_hts": "sb****"}
+
+    class _FakeKbN:
+        @staticmethod
+        def credentials(kind="paper"):
+            return (("K", "S", "50123456-01") if kind == "paper" else ("", "", ""))
+
+        @staticmethod
+        def account_hts_id(kind="paper"):
+            return "sb_star01" if kind == "paper" else ""
+
+        @staticmethod
+        def load_token_cache():
+            return {}
+
+    orig_kb_wd = wd._kb
+    try:
+        wd._kb = _FakeKbN
+        st_ws = wd.build_ws_status({"_notice_events": evs, "_notice_total": 2, "_notice_dupes": 1,
+                                    "market": None, "feed": _FeedStub()})
+    finally:
+        wd._kb = orig_kb_wd
+    check("#2949 2단계 build_ws_status — 체결통보 상태(notice_subscribed·notice_count·notice_last_at·notice_tr·notice_last·hts_id_registered·tr_labels H0STCNI0/9) 노출",
+          st_ws.get("notice_subscribed") is True and st_ws.get("notice_count") == 2
+          and st_ws.get("notice_last_at") == "2026-12-28 09:30:15" and st_ws.get("notice_tr") == "H0STCNI0"
+          and st_ws.get("hts_id_registered") is True and st_ws.get("notice_expected_tr") == "H0STCNI9"
+          and (st_ws.get("notice_last") or {}).get("code") == "005930"
+          and "H0STCNI0" in (st_ws.get("tr_labels") or {}) and "H0STCNI9" in (st_ws.get("tr_labels") or {}),
+          f"notice={st_ws.get('notice_subscribed')}/{st_ws.get('notice_count')}/{st_ws.get('notice_tr')} hts={st_ws.get('hts_id_registered')}")
+
+    # ---- 6) 화면·서버 소스 계약 (HTS ID 입력란 · 자동 구독 · 통보 연결 · 안전 게이트 무변경)
+    check("#2949 2단계 계좌 관리 화면 — 'HTS ID (체결통보용 · 선택)' 입력란(모의·실전) + 미입력 안내 문구 + KEY_FIELDS/saveAcct hts_id",
+          src.count("HTS ID (체결통보용 · 선택)") >= 2
+          and "체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작" in src
+          and 'id="keyPaperHtsId"' in src and 'id="keyRealHtsId"' in src
+          and '["paper","hts_id","keyPaperHtsId","stPaperHtsId"]' in src
+          and '["real","hts_id","keyRealHtsId","stRealHtsId"]' in src
+          and "hts_id: htsId.trim()" in src)
+    feed_start_block = src[src.find("def start_dashboard_ws_feed(cfg, force=False):"):src.find("def reload_dashboard_ws_feed")]
+    cfg_feed_block = src[src.find('cfg["feed"] = ws_client.RealtimeFeed('):src.find('cfg["feed"] = ws_client.RealtimeFeed(') + 400]
+    check("#2949 2단계 WS 시작 시 HTS ID 자동 구독(notice_hts_id/H0STCNI0·9) · RealtimeFeed on_notice 콜백 · _ws_feed_sig hts_id 포함 · build_my_orders 통보 덧붙임",
+          "notice_hts_id=_ws_hts_id(kind)" in feed_start_block
+          and "notice_tr_id=_ws_notice_tr(kind)" in feed_start_block
+          and "on_notice=_ws_notice_callback(cfg)" in cfg_feed_block
+          and "def _ws_feed_sig(kind, key, secret, hts_id=\"\"):" in src
+          and '_nt = (cfg.get("_notice_by_odno") or {}).get' in src,
+          feed_start_block[-160:].replace("\n", " "))
+
+
 def main():
     print(f"작업 폴더: {WORK}")
     os.makedirs(WORK, exist_ok=True)
@@ -3459,6 +3762,7 @@ def main():
     unit_kis_quant()
     unit_pr71_live_wire()
     unit_stage1_quote_ws()
+    unit_stage2_notice_ws()
     unit_collector()
     unit_resample_bars()
     unit_bot_mtf()
