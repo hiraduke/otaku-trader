@@ -8527,13 +8527,25 @@ input::placeholder{color:#4f596a}
 .key-status{display:block;font-size:9.5px;color:#86bfa8;margin:0 0 3px 92px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .key-status.none{color:var(--dim)}
 .keys-note{color:var(--dim);font-size:9.5px;margin-top:4px;line-height:1.45}
-/* #2644 admin 전용 서버 스위치 영역 */
-.srv-switch-box{margin-top:10px;border-top:2px solid #6b4d2f;background:#171310;padding:8px 10px 9px;border-radius:8px}
-.srv-switch-box .grp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}
-.srv-switch-box .sv-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:3px 0}
-.srv-switch-box .keys-note{display:block}
-.srv-switch-box .keys-note span{display:block}
-.srv-switch-box code{font-size:9.5px;color:#9db4cf}
+/* #2644 → #2924: admin 전용 서버 스위치 영역 — 증권사 API 관리 상단(모의·실전 카드 위)에 크게 배치 */
+.gbox.srv-switch-box{margin:0 0 10px;padding:12px 14px 10px;border:1px solid #7a5a33;border-top:3px solid #d09a52;background:#1b1510;border-radius:8px;box-sizing:border-box;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.gbox.srv-switch-box .grp{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;line-height:1.4;font-size:17px!important;font-weight:700;color:#ffe6bd;min-width:0;max-width:100%}
+.gbox.srv-switch-box .grp .real-flag{font-size:12.5px!important;padding:1px 8px;flex:0 0 auto}
+.gbox.srv-switch-box .grp .sub{display:inline;flex:1 1 auto;min-width:0;max-width:100%;font-size:13px!important;font-weight:500;color:#d7c3a4;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.srv-switch-box .sv-rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0;max-width:100%}
+.srv-switch-box .collect-row.sv-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0;padding:10px 12px;border:1px solid #5b4630;border-radius:7px;background:#241c14;box-sizing:border-box;min-width:0;max-width:100%}
+.srv-switch-box .sv-row label.chk{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:0;border:0;background:none;font-size:15px!important;font-weight:700;color:#fbf3e6;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+.srv-switch-box .sv-row label.chk input[type=checkbox]{width:18px;height:18px;margin:0;flex:0 0 auto;accent-color:#e0a352;cursor:pointer}
+.srv-switch-box .sv-row .chk-state{display:inline-block;flex:0 0 auto;min-width:56px;padding:2px 12px;border-radius:999px;font-size:14px!important;font-weight:700;line-height:1.5;text-align:center;letter-spacing:.02em;box-sizing:border-box}
+.srv-switch-box .sv-row .chk-state.on{color:#e9fff5;background:#145c3d;border:1px solid #48d39a}
+.srv-switch-box .sv-row .chk-state.off{color:#e6ebf1;background:#3a424c;border:1px solid #727f8d}
+.srv-switch-box .sv-row .sv-src{flex:1 1 auto;min-width:0;max-width:100%;margin-left:auto;text-align:right;font-size:12.5px!important;color:#d3c2aa;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.gbox.srv-switch-box .keys-note{display:block;margin-top:9px;font-size:12.5px!important;line-height:1.6;color:#cbbba4;white-space:normal;overflow-wrap:anywhere}
+.gbox.srv-switch-box .keys-note span{display:block;overflow-wrap:anywhere}
+.gbox.srv-switch-box code{font-size:12px;color:#a9c6e4;overflow-wrap:anywhere}
+.gbox.srv-switch-box .savebar{margin-top:6px;padding:2px 0 0;border:0;background:none;position:static}
+.gbox.srv-switch-box .msg{font-size:12.5px;color:#bfe6d3}
+@media (max-width:1150px){.srv-switch-box .sv-rows{grid-template-columns:1fr}}
 .chart-box{position:relative;flex:1;min-height:0;padding:0;overflow:hidden}
 /* 차트를 1px도 가리지 않는 바깥 1줄 정보 바 (마우스를 올린 봉의 시·고·저·종·대금·거래량) */
 .ch-info{flex:0 0 auto;display:flex;align-items:center;gap:0;padding:2px 6px;border-top:1px solid rgba(255,255,255,.05);
@@ -9443,7 +9455,7 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .settings-stack.keys-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;max-width:none;width:100%}
 .settings-stack.keys-cols .gbox{min-width:0;width:auto}
 .settings-stack.keys-cols .keys-note{grid-column:1/-1}
-@media (max-width:1560px){.settings-stack.keys-cols{grid-template-columns:1fr}}
+@media (max-width:1620px){.settings-stack.keys-cols{grid-template-columns:1fr}}
 .settings-stack .gbox .sgrid{max-width:620px}
 .cards-col{display:flex;flex-direction:column;gap:8px}
 /* 18번: 비교 뷰 · 차트 타점 상세 */
@@ -10376,6 +10388,25 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .settings-stack.keys-cols .key-status{margin:0 0 3px 82px}
 .settings-stack.keys-cols .savebar{margin-top:4px;gap:5px;flex-wrap:wrap}
 @media (max-width:1280px){.settings-stack.keys-cols .acct-table th,.settings-stack.keys-cols .acct-table td{padding:4px 3px;font-size:12px}}
+/* #2924·#2927: 설정 → 증권사 API 관리 2열 카드 가로 잘림 방지 — 컨테이너·카드 min-width:0 · box-sizing:border-box · overflow-wrap · 반응형 열 폭 */
+.settings-stack.keys-cols{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.settings-stack.keys-cols>.gbox{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word}
+.settings-stack.keys-cols .gbox .grp{min-width:0;max-width:100%}
+.settings-stack.keys-cols .gbox .grp .sub{min-width:0;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.settings-stack.keys-cols .key-row{min-width:0}
+.settings-stack.keys-cols .key-row input{min-width:0;box-sizing:border-box}
+.settings-stack.keys-cols .key-status{max-width:100%;overflow-wrap:anywhere}
+.settings-stack.keys-cols .acct-list{max-width:100%;box-sizing:border-box}
+.settings-stack.keys-cols .keys-note{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+/* 2열로 좁아지는 1621~1850px 구간 — 저장된 계좌 표의 고정 열 폭을 줄여 '계좌 이름·계좌번호' 칸이 잘리지 않게 한다 */
+@media (min-width:1621px) and (max-width:1850px){
+  .settings-stack.keys-cols .acct-table th:nth-child(1),.settings-stack.keys-cols .acct-table td:nth-child(1){width:76px}
+  .settings-stack.keys-cols .acct-table th:nth-child(2),.settings-stack.keys-cols .acct-table td:nth-child(2){width:56px}
+  .settings-stack.keys-cols .acct-table th:nth-child(4),.settings-stack.keys-cols .acct-table td:nth-child(4){width:132px}
+  .settings-stack.keys-cols .acct-table th:nth-child(5),.settings-stack.keys-cols .acct-table td:nth-child(5){width:132px}
+  .settings-stack.keys-cols .acct-table th:nth-child(6),.settings-stack.keys-cols .acct-table td:nth-child(6){width:88px}
+  .settings-stack.keys-cols .acct-table th:nth-child(7),.settings-stack.keys-cols .acct-table td:nth-child(7){width:78px}
+}
 .ch-marker-bubble .cb-mode.mode-chip{line-height:1.45}
 /* #3421~#3426·#3446: 설정 화면 맨 아래 — 현재 화면 폭·높이·배율 한 줄 */
 .settings-vpinfo{margin:6px 2px 2px;padding:5px 9px;border:1px solid var(--line2);border-radius:5px;background:#10151b;color:#aab6c6;font-size:12px;line-height:1.4;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -11688,6 +11719,29 @@ __FOUR_SLOT_UI_BODY__
       <span class="sub" id="keysFileSub"></span>
     </div>
     <div class="body">
+      <!-- #2924: admin 전용 서버 스위치 2개 — 모의·실전 계좌 카드 위(상단)에 크게 배치 · ON/OFF 배지·글자 확대(동작·API·권한 로직 100% 동일) -->
+      <div class="gbox srv-switch-box" id="serverSwitchesBox" hidden>
+        <div class="grp"><span class="real-flag">admin</span>서버 스위치 <span class="sub">admin 세션 전용 · 재시작 없이 즉시 ON/OFF · 기본값 OFF · ON 은 한국어 확인 팝업 필수</span></div>
+        <div class="sv-rows">
+          <div class="collect-row sv-row">
+            <label class="chk" for="swAllowRealKeys"><input type="checkbox" id="swAllowRealKeys" data-sw="allow_real_keys"><span class="sv-name">실계좌 API 키 등록·조회 허용</span></label>
+            <span class="chk-state off" id="swAllowRealKeysState">꺼짐</span>
+            <span class="sub sv-src" id="swAllowRealKeysSrc"></span>
+          </div>
+          <div class="collect-row sv-row">
+            <label class="chk" for="swAllowAdminRealOrders"><input type="checkbox" id="swAllowAdminRealOrders" data-sw="allow_admin_real_orders"><span class="sv-name">admin 실전 매수·매도 주문 허용</span></label>
+            <span class="chk-state off" id="swAllowAdminRealOrdersState">꺼짐</span>
+            <span class="sub sv-src" id="swAllowAdminRealOrdersSrc"></span>
+          </div>
+        </div>
+        <p class="keys-note">
+          <span>· <b>실계좌 API 키 등록·조회 허용</b>: 켜면 admin 세션이 실계좌(real) 계좌를 저장·선택·삭제·조회할 수 있습니다(원문은 저장소에만 남고 화면에는 끝 4자리만 표시).</span>
+          <span>· <b>admin 실전 매수·매도 주문 허용</b>: 켜면 admin 세션이 실전 수동 주문·실전 자동매매 시작·1회 점검·재개·NXT 허용 변경을 할 수 있습니다. 두 스위치는 서로 독립입니다.</span>
+          <span>· 우선순위: 관리자 설정 화면 토글(저장 JSON, 재시작 후에도 유지) &gt; .env 환경변수(<code>OTAKU_SERVER_ALLOW_REAL_KEYS</code> / <code>OTAKU_ALLOW_ADMIN_REAL_ORDERS</code>) &gt; 기본값 OFF. 저장된 토글이 없으면 .env 값이 초기값입니다.</span>
+          <span>· 비로그인 401 · 조회 전용(viewer) 403 · 키 원문 비노출은 스위치와 무관하게 그대로 유지됩니다.</span>
+        </p>
+        <div class="savebar"><span class="msg" id="serverSwitchesMsg"></span></div>
+      </div>
       <div class="settings-stack keys-cols">
         <div class="gbox gbox-paper">
           <div class="grp"><span class="paper-flag">모의</span>모의투자 계좌 <span class="sub">한국투자 모의투자 — 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
@@ -11718,26 +11772,6 @@ __FOUR_SLOT_UI_BODY__
           <span>· 계좌를 저장하면 캐시된 접근토큰을 즉시 폐기해 재시작 없이 새 키로 바로 토큰을 발급받습니다.</span>
           <span>· 같은 이름·다른 이름으로 여러 계좌를 등록해 체크(주문 대상)·[기본 지정](기본 조회·주문 계좌)으로 바꿔 가며 가상 연습·모의·실전을 동시에 실행할 수 있습니다.</span>
         </p>
-      </div>
-      <div class="gbox srv-switch-box" id="serverSwitchesBox" hidden>
-        <div class="grp"><span class="real-flag">admin</span>서버 스위치 <span class="sub">admin 세션 전용 · 재시작 없이 즉시 ON/OFF · 기본값 OFF · ON 은 한국어 확인 팝업 필수</span></div>
-        <div class="collect-row sv-row">
-          <label class="chk"><input type="checkbox" id="swAllowRealKeys" data-sw="allow_real_keys"> 실계좌 API 키 등록·조회 허용</label>
-          <span class="chk-state off" id="swAllowRealKeysState">꺼짐</span>
-          <span class="sub" id="swAllowRealKeysSrc"></span>
-        </div>
-        <div class="collect-row sv-row">
-          <label class="chk"><input type="checkbox" id="swAllowAdminRealOrders" data-sw="allow_admin_real_orders"> admin 실전 매수·매도 주문 허용</label>
-          <span class="chk-state off" id="swAllowAdminRealOrdersState">꺼짐</span>
-          <span class="sub" id="swAllowAdminRealOrdersSrc"></span>
-        </div>
-        <p class="keys-note">
-          <span>· <b>실계좌 API 키 등록·조회 허용</b>: 켜면 admin 세션이 실계좌(real) 계좌를 저장·선택·삭제·조회할 수 있습니다(원문은 저장소에만 남고 화면에는 끝 4자리만 표시).</span>
-          <span>· <b>admin 실전 매수·매도 주문 허용</b>: 켜면 admin 세션이 실전 수동 주문·실전 자동매매 시작·1회 점검·재개·NXT 허용 변경을 할 수 있습니다. 두 스위치는 서로 독립입니다.</span>
-          <span>· 우선순위: 관리자 설정 화면 토글(저장 JSON, 재시작 후에도 유지) &gt; .env 환경변수(<code>OTAKU_SERVER_ALLOW_REAL_KEYS</code> / <code>OTAKU_ALLOW_ADMIN_REAL_ORDERS</code>) &gt; 기본값 OFF. 저장된 토글이 없으면 .env 값이 초기값입니다.</span>
-          <span>· 비로그인 401 · 조회 전용(viewer) 403 · 키 원문 비노출은 스위치와 무관하게 그대로 유지됩니다.</span>
-        </p>
-        <div class="savebar"><span class="msg" id="serverSwitchesMsg"></span></div>
       </div>
     </div>
     <div class="savebar">

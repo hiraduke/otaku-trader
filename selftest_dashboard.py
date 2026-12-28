@@ -2656,6 +2656,26 @@ def t21b_서버스위치_관리자토글(run_dir):
     check("스위치 화면 문구 — 두 스위치 독립 · 우선순위(관리자 토글 > .env > 기본값 OFF) · 401/403·키 원문 비노출 유지 안내",
           all(k in _html for k in ("OTAKU_SERVER_ALLOW_REAL_KEYS", "OTAKU_ALLOW_ADMIN_REAL_ORDERS",
                                    "두 스위치는 서로 독립", "재시작 후에도 유지", "비로그인 401", "viewer) 403")))
+    # #2924·#2927: 서버 스위치 상단(모의·실전 카드 위) 이동 + ON/OFF 배지·글자 확대 + 2열 카드 가로 잘림 방지
+    _sw_pos = _html.index('id="serverSwitchesBox"')
+    check("#2924 서버 스위치 영역이 모의·실전 계좌 카드(settings-stack keys-cols)보다 위(상단)에 배치 — DOM 순서상 스위치 → 카드",
+          _html.index('id="keysPanel"') < _sw_pos
+          and _sw_pos < _html.index('class="settings-stack keys-cols"')
+          and _sw_pos < _html.index('id="acctListPaper"')
+          and '<div class="sv-rows">' in _html and 'class="sv-name"' in _html)
+    check("#2924 서버 스위치 가독성 확대 — 제목 17px · 스위치 이름 15px · ON/OFF 배지 14px(켜짐 초록/꺼짐 회색 대비) · 설명 12.5px 이상",
+          ".gbox.srv-switch-box .grp{" in _html and "font-size:17px!important" in _html
+          and ".srv-switch-box .sv-row label.chk{" in _html and "font-size:15px!important" in _html
+          and ".srv-switch-box .sv-row .chk-state{" in _html and "font-size:14px!important" in _html
+          and ".srv-switch-box .sv-row .chk-state.on{color:#e9fff5;background:#145c3d;border:1px solid #48d39a}" in _html
+          and ".srv-switch-box .sv-row .chk-state.off{color:#e6ebf1;background:#3a424c;border:1px solid #727f8d}" in _html
+          and ".gbox.srv-switch-box .keys-note{display:block;margin-top:9px;font-size:12.5px!important" in _html)
+    check("#2927 2열 카드 가로 잘림 방지 — 컨테이너·카드 min-width:0 · box-sizing:border-box · overflow-wrap:anywhere · 1620px 이하 1열 전환 · 1621~1850px 열 폭 축소",
+          ".settings-stack.keys-cols{width:100%;max-width:100%;min-width:0;box-sizing:border-box}" in _html
+          and ".settings-stack.keys-cols>.gbox{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word}" in _html
+          and ".settings-stack.keys-cols .gbox .grp .sub{min-width:0;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}" in _html
+          and "@media (max-width:1620px){.settings-stack.keys-cols{grid-template-columns:1fr}}" in _html
+          and "@media (min-width:1621px) and (max-width:1850px){" in _html)
     # 부이 #2606·#2800 확인 — 실전 주문 스위치 ON 이어도 차트 드래그 주문·기본 주문의 실전 확인 팝업(confirmReal) 유지
     try:
         import chart_order_lines as col
