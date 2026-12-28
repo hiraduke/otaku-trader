@@ -6472,6 +6472,11 @@ def build_stock_finder_scan(cfg, body):
     items.sort(key=lambda x: (-(x.get("trade_value") or 0), x["code"]))
     out.update({"items": items[:FINDER_MAX_RESULTS], "count": len(items), "scanned": scanned,
                 "skipped": skipped, "filtered": skipped})
+    # #2586·#2587: 조건검색 결과로 찾은 종목도 후보종목처럼 캔들 캐시만 백그라운드 선충전(WS 구독 제외)
+    _pf = _prefetch_submit(cfg, [{"code": x["code"], "name": x.get("name") or "",
+                                  "market": x.get("market") or ""} for x in out["items"]],
+                           reason="candidate")
+    out["prefetch"] = _pf
     return out
 
 
@@ -7136,6 +7141,52 @@ def build_collect_status(cfg, log_query=None, themes=False, minutes=False, minut
                 except Exception:
                     pass
     return st
+
+
+def _prefetch_service(cfg):
+    """cfg 에 붙은 관심·후보종목 캔들 캐시 선충전 큐 (#2592)."""
+    return (cfg or {}).get("prefetch")
+
+
+def _ws_subscribe_watchlist_symbol(cfg, code):
+    """관심종목 추가 직후 실시간 웹소켓 구독 목록(subscribed)에 즉시 등록한다 (#2582·#2589).
+
+    증분 수집보다 먼저 불린다 — 추가 시점 이후 체결부터 바로 수신한다.
+    """
+    code = str(code or "").strip().upper()
+    feed = (cfg or {}).get("feed")
+    if feed is None or not hasattr(feed, "subscribe_symbol"):
+        return {"ok": True, "code": code, "watched": False, "subscribed": False,
+                "note": "웹소켓 모듈 없음 — REST 폴링 유지"}
+    try:
+        res = dict(feed.subscribe_symbol(code) or {})
+        res["subscribed"] = bool(res.get("watched"))
+        res.setdefault("code", code)
+        return res
+    except Exception as e:
+        return {"ok": False, "code": code, "watched": False, "subscribed": False,
+                "error": f"{type(e).__name__}: {e}"[:120]}
+
+
+def _prefetch_submit(cfg, symbols, reason="watchlist"):
+    """캔들 캐시 선충전 큐에 넣는다 — 즉시 반환, 응답을 막지 않고 실패해도 예외를 내지 않는다.
+
+    모의 테스트 서버 모드(mock_base)에서는 수집하지 않는다(시험 캐시 보호).
+    후보종목(reason='candidate')은 여기서도 WS 구독을 하지 않는다(#2587).
+    """
+    svc = _prefetch_service(cfg)
+    if svc is None:
+        return {"ok": True, "queued": [], "already": [], "pending": 0, "skipped": "no_service"}
+    market = (cfg or {}).get("market")
+    if market is not None and getattr(market, "mock_base", None):
+        return {"ok": True, "queued": [], "already": [], "pending": 0, "skipped": "mock_mode"}
+    try:
+        res = dict(svc.submit(symbols or [], reason=reason) or {})
+        res["ok"] = True
+        return res
+    except Exception as e:
+        return {"ok": False, "queued": [], "already": [], "pending": 0,
+                "skipped": "error", "error": f"{type(e).__name__}: {e}"[:120]}
 
 
 def run_collect_data(cfg, body):
@@ -17646,6 +17697,22 @@ function onWlQuery(){
   if (!t){ paintWlResults([], ""); return; }
   WLS.timer = setTimeout(() => searchSymbols(t), 120);
 }
+/* #2592 캔들 캐시 선충전 — 백그라운드 수집 실패만 토스트로 조용히 안내(성공·건너뜀은 조용히) */
+function pollPrefetchNotice(code, name, tries){
+  tries = (tries == null) ? 24 : tries;
+  if (!code || tries <= 0) return;
+  setTimeout(async () => {
+    try {
+      const r = await api("/api/watchlist");
+      const ns = (r && r.prefetch && r.prefetch.notices) || [];
+      const n = ns.find(x => x && x.code === code);
+      const st = n && n.state;
+      if (st === "failed"){ toast((name ? name + " " : "") + (n.message || "캔들 캐시 자동 수집에 실패했습니다 — 자료받기에서 다시 받아 주세요."), true); return; }
+      if (st === "done" || st === "skipped") return;
+    } catch(e){}
+    pollPrefetchNotice(code, name, tries - 1);
+  }, 1500);
+}
 async function addSearchedSymbol(it){
   if (!it || !it.code) return;
   const stgy = WLS.strategy || it.strategy || "swing";
@@ -17655,6 +17722,8 @@ async function addSearchedSymbol(it){
   try{
     const r = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"add", code: it.code, name: it.name || "", market: it.market, strategy: stgy})});
     toast(r.message || `${it.name || "종목"} 추가했습니다.`);
+    const pf = r.prefetch || {};
+    if (pf.queued && pf.queued.length) pollPrefetchNotice(pf.queued[0], it.name || it.code);
     await loadWatchlist(); refresh();
     const q = $("wlQuery"); if (q) q.value = "";
     WLS.query = "";
@@ -26599,6 +26668,8 @@ async function sfAddStock(code){
   try {
     const r = await api("/api/watchlist", {method: "POST", body: JSON.stringify({action: "add", code: it.code, name: it.name || "", market: it.market || "", strategy: "swing"})});
     toast((r.message || ((it.name || it.code) + " 를 관심종목에 담았습니다.")) + " (자동매매·주문은 켜지지 않습니다)");
+    const pf2 = r.prefetch || {};
+    if (pf2.queued && pf2.queued.length) pollPrefetchNotice(pf2.queued[0], it.name || it.code);
     await loadWatchlist();
     if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code);
     sfPaintResults();
@@ -27032,6 +27103,12 @@ def build_tier_scan(cfg, body=None):
         sources = {"tr": tr_rows, "change": chg_rows, "popular": body.get("popular") or [],
                    "daily": daily_rows}
     scan = tier_manager.scan_tier2(sources, scfg, now=datetime.now())
+    prev_t2 = set()
+    try:
+        prev_t2 = {str(r.get("code") or "").upper()
+                   for r in ((getattr(tm, "state", {}) or {}).get("tier2") or []) if isinstance(r, dict)}
+    except Exception:
+        prev_t2 = set()
     tm.update_tier2(scan["rows"])
     # ---- 1군 평가: 켜진(ON) 매수 전략만 기준. 점수 = 가중치 × 근접도 + 가중치 × 조건 충족률
     strategies = strategies_from_doc(doc, settings) if doc else []
@@ -27067,10 +27144,25 @@ def build_tier_scan(cfg, body=None):
             scores[code] = {"name": row.get("name") or "", "price": px, "target_price": round(tgt, 2) if tgt else 0,
                             "proximity": prox, "rule_rate": rate}
     res = tm.select(scores, held_codes=held)
+    # #2586·#2587: 후보종목(2군) 새 편입 + 1군 편입 종목은 캔들 캐시만 백그라운드 선충전 — WS 구독 제외
+    cand_syms, cand_codes = [], set()
+    for row in scan["rows"]:
+        c = str(row.get("code") or "").upper()
+        if c and c not in prev_t2 and c not in cand_codes:
+            cand_syms.append({"code": c, "name": row.get("name") or "", "market": row.get("market") or ""})
+            cand_codes.add(c)
+    for c in res.get("entered") or []:
+        cu = str(c or "").upper()
+        if cu and cu not in cand_codes:
+            ent = next((r for r in (res.get("tier1") or [])
+                        if str(r.get("code") or "").upper() == cu), {})
+            cand_syms.append({"code": cu, "name": ent.get("name") or "", "market": ""})
+            cand_codes.add(cu)
+    pf = _prefetch_submit(cfg, cand_syms, reason="candidate")
     return {"ok": True, "scan": {k: scan.get(k) for k in ("scanned", "matched", "excluded", "sources", "asof")},
             "tier2": scan["rows"][:60], "tier1": res["tier1"], "entered": res["entered"],
             "exited": res["exited"], "locked": res["locked"], "count": res["count"],
-            "strategies_on": [s.get("name") for s in on_buy], "config": scfg}
+            "strategies_on": [s.get("name") for s in on_buy], "config": scfg, "prefetch": pf}
 
 
 def build_tier_status(cfg):
@@ -28747,10 +28839,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             by[s.get("market") if s.get("market") in ("KOSPI", "KOSDAQ") else "기타"] += 1
             by_strategy[normalize_symbol_strategy(s.get("strategy"))] += 1
         held = watchlist_held_codes(self.cfg)
+        _pf = _prefetch_service(self.cfg)
         return {"ok": True, "path": os.path.basename(path), "count": len(symbols),
                 "by_market": by, "by_strategy": by_strategy, "symbols": symbols,
                 "held": list(held.values()), "held_count": len(held),
-                "settings": doc.get("settings") or {}, "error": err}
+                "settings": doc.get("settings") or {}, "error": err,
+                "prefetch": (_pf.status() if _pf is not None else None)}
 
     def _export_watchlist(self):
         path = self.cfg["watchlist"]
@@ -28788,8 +28882,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._err(f"{sym['code']} 는 이미 관심종목({_sl})에 있습니다.", 409)
             symbols.append(sym)
             save_symbols(path, doc, symbols)
-            return self._json({"ok": True, "message": f"{sym['name']} 를 추가했습니다.",
-                               "symbol": sym, "count": len(symbols)})
+            # #2582·#2589 동작 순서 ①: 실시간 웹소켓 구독(subscribed) 목록에 즉시 등록
+            ws_res = _ws_subscribe_watchlist_symbol(self.cfg, sym["code"])
+            # #2582·#2589 동작 순서 ②: 1종목 캔들 캐시 점검·수집은 백그라운드 큐로(응답은 즉시)
+            pf = _prefetch_submit(self.cfg, [sym], reason="watchlist")
+            msg = f"{sym['name']} 를 추가했습니다."
+            if pf.get("queued"):
+                msg += " · 캔들 캐시를 백그라운드에서 확인·수집 중입니다."
+            return self._json({"ok": True, "message": msg, "symbol": sym, "count": len(symbols),
+                               "ws": ws_res, "prefetch": pf})
 
         if action == "delete":
             code = (body.get("code") or "").strip().upper()
@@ -29485,6 +29586,9 @@ def build_config(args):
         cfg["collector"] = data_collector.CollectorService(
             data_dir, _symbols_getter, _settings_getter,
             api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
+        # #2592 관심·후보종목 캔들 캐시 선충전 큐 (단일 백그라운드 워커 · 스로틀 · 중복 방지)
+        cfg["prefetch"] = data_collector.CachePrefetchService(
+            data_dir, api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
     if ws_client is not None:
         cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg),
                                               on_orderbook=_ws_orderbook_callback(cfg))

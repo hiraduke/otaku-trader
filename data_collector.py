@@ -1710,6 +1710,450 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
     return res
 
 
+# ------------------------------------------------------------------ #2592 관심·후보종목 캔들 캐시 선충전
+PREFETCH_THROTTLE_SEC = 0.5        # 선충전 작업 사이 대기 — 동시 요청 1개(한투·공개 시세 과호출 방지)
+PREFETCH_COOLDOWN_SEC = 30.0       # 같은 종목 재요청(연속 추가·삭제·재추가) 중복 방지 시간
+
+
+def symbol_cache_bounds(data_dir, code):
+    """한 종목의 캐시 경계 — 일봉/1분봉 마지막 시각과 건수 (읽기 전용)."""
+    code = str(code or "").strip().upper()
+    out = {"code": code, "daily_count": 0, "daily_last": "",
+           "minute_count": 0, "minute_last": "", "minute_5m_count": 0}
+    db = cache_db_path(data_dir)
+    if not code or not os.path.exists(db):
+        return out
+    try:
+        con = connect(db)
+        try:
+            r = con.execute("SELECT COUNT(*), MAX(date) FROM bars_daily WHERE code=?", (code,)).fetchone()
+            if r:
+                out["daily_count"] = int(r[0] or 0)
+                out["daily_last"] = str(r[1] or "")
+            r = con.execute("SELECT COUNT(*), MAX(ts) FROM bars_minute WHERE code=? AND tf='1m'", (code,)).fetchone()
+            if r:
+                out["minute_count"] = int(r[0] or 0)
+                out["minute_last"] = str(r[1] or "")
+            r = con.execute("SELECT COUNT(*) FROM bars_minute WHERE code=? AND tf='5m'", (code,)).fetchone()
+            out["minute_5m_count"] = int(r[0] or 0) if r else 0
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        pass
+    return out
+
+
+def _is_trading_day(d, holidays=None):
+    return d.weekday() < 5 and d.strftime("%Y-%m-%d") not in _holiday_set(holidays)
+
+
+def is_trading_session_kst(now=None, holidays=None):
+    """거래일 정규장 시간(09:00~15:30) 여부 — 장외에는 증분·선충전을 새로 돌리지 않는 판정."""
+    now = now or datetime.now()
+    if not _is_trading_day(now.date(), holidays):
+        return False
+    mins = now.hour * 60 + now.minute
+    return 9 * 60 <= mins <= 15 * 60 + 30
+
+
+def expected_cache_edge(now=None, holidays=None):
+    """지금 시점에 캐시가 갖춰야 할 마지막 봉 시각 — (일봉 YYYYMMDD, 1분봉 YYYYMMDDHHMM)."""
+    now = now or datetime.now()
+    hol = _holiday_set(holidays)
+    d = now.date()
+    mins = now.hour * 60 + now.minute
+    if _is_trading_day(d, hol) and mins >= 9 * 60:
+        if mins <= 15 * 60 + 30:
+            return d.strftime("%Y%m%d"), d.strftime("%Y%m%d") + now.strftime("%H%M")
+        return d.strftime("%Y%m%d"), d.strftime("%Y%m%d") + "1530"
+    prev = d - timedelta(days=1)
+    while not _is_trading_day(prev, hol):
+        prev -= timedelta(days=1)
+    p8 = prev.strftime("%Y%m%d")
+    return p8, p8 + "1530"
+
+
+def collect_symbol_prefetch(data_dir, sym, api_getter=None, use_public=True, trigger="watchlist",
+                            reason="watchlist", now=None, fchart=None):
+    """관심종목 추가·후보종목 편입 시 1종목 캔들 캐시를 점검·보충한다 (#2582·#2586·#2587·#2589).
+
+    · 캐시가 전혀 없으면 기존 collect_once(자료받기·예약 수집) 경로로 그 1종목만 1회 수집(전체).
+    · 캐시가 있으면 거래일 장중(09:00~15:30)에만 마지막 캐시 시각 ~ 지금 빈 구간을 증분 1회 수집.
+      같은 시각은 INSERT OR REPLACE upsert 라 봉이 두 줄로 늘지 않는다(전체 재수집 금지).
+    · 장외에는 캐시가 있는 종목을 새로 긁지 않는다(관심종목 첫 추가로 캐시가 완전히 비어 있을 때만 1회 수집).
+    실패해도 예외를 밖으로 내지 않고 결과 dict 의 ok=False·error 로 돌려준다.
+    """
+    now = now or datetime.now()
+    fchart = fchart or naver_fchart
+    code = str((sym or {}).get("code") or "").strip().upper()
+    name = str((sym or {}).get("name") or "")
+    started = time.time()
+    out = {"ok": True, "code": code, "name": name, "mode": "", "skipped": False,
+           "daily_new": 0, "daily_rows": 0, "minute_new": 0, "minute_rows": 0,
+           "minute_5m_rows": 0, "filled_from": "", "message": "", "error": ""}
+    if not code:
+        out.update(ok=False, mode="error", error="종목코드 없음", message="캔들 캐시 수집 실패 — 종목코드 없음")
+        return out
+    try:
+        db = cache_db_path(data_dir)
+        ensure_schema(db)
+        info = symbol_cache_bounds(data_dir, code)
+        empty = info["daily_count"] == 0 and info["minute_count"] == 0
+        session = is_trading_session_kst(now)
+        if empty:
+            if not session and reason != "watchlist":
+                out.update(mode="after_hours", skipped=True,
+                           message="장외 — 후보종목 캔들 캐시 선충전은 장중으로 보류")
+                return out
+            # 기존 collect_once 경로 재사용 — 그 1종목만 1회 수집
+            res = collect_once(data_dir, [{"code": code, "name": name,
+                                           "market": str((sym or {}).get("market") or "")}],
+                               api_getter=api_getter, use_public=use_public, scope="watchlist",
+                               include_minute=True, trigger=trigger)
+            ok = bool(res.get("symbols_ok"))
+            out.update(ok=ok, mode="full", daily_rows=int(res.get("daily_rows") or 0),
+                       daily_new=int(res.get("daily_new") or 0),
+                       minute_rows=int(res.get("minute_1m_rows") or 0),
+                       minute_5m_rows=int(res.get("minute_5m_rows") or 0),
+                       minute_new=int(res.get("minute_new") or 0),
+                       message=str(res.get("message") or ""))
+            if ok:
+                new_all = int(out["daily_new"]) + int(out["minute_new"])
+                out["message"] = (f"캔들 캐시 1종목 수집 완료 — 일봉 +{out['daily_new']} · "
+                                  f"1m +{out['minute_new']}봉" if new_all > 0 else "캔들 캐시 확인 완료 — 신규 봉 없음")
+            else:
+                fails = res.get("failed") or []
+                err = (fails[0].get("error") if fails and isinstance(fails[0], dict) else "") or "수집 응답 없음"
+                out["error"] = str(err)[:160]
+                out["message"] = f"캔들 캐시 수집 실패 — {out['error'][:80]}"
+            return out
+
+        if not session:
+            out.update(mode="after_hours", skipped=True,
+                       message="장외 — 기존 캐시 유지(추가 수집 없음)")
+            return out
+
+        exp_daily, exp_minute = expected_cache_edge(now)
+        need_daily = (info["daily_count"] == 0
+                      or (bool(info["daily_last"]) and info["daily_last"] < exp_daily))
+        need_minute = (info["minute_count"] == 0
+                       or (bool(info["minute_last"]) and info["minute_last"] < exp_minute))
+        if not need_daily and not need_minute:
+            out.update(mode="fresh", skipped=True, message="캐시 최신 — 추가 수집 없음")
+            return out
+
+        api_holder = {"api": None, "tried": False}
+
+        def get_api():
+            if not api_holder["tried"]:
+                api_holder["tried"] = True
+                try:
+                    api_holder["api"] = api_getter() if api_getter is not None else None
+                except Exception:
+                    api_holder["api"] = None
+            return api_holder["api"]
+
+        # ---- 일봉: 마지막 캐시 날짜 이후(겹치는 마지막 날짜 1봉 포함 upsert)만
+        daily_bars, dsrc = [], ""
+        if need_daily:
+            last_d = info["daily_last"]
+            if info["daily_count"] == 0:
+                cnt_d = MAX_DAILY_BARS
+            else:
+                try:
+                    gap_days = max(0, (datetime.strptime(exp_daily, "%Y%m%d")
+                                       - datetime.strptime(last_d, "%Y%m%d")).days)
+                except ValueError:
+                    gap_days = 10
+                cnt_d = max(5, min(MAX_DAILY_BARS, gap_days + 5))
+            if use_public:
+                try:
+                    rows = fchart(code, "day", cnt_d, timeout=6.0) or []
+                    if rows:
+                        daily_bars, dsrc = rows, "naver"
+                except Exception as e:
+                    out["error"] = "naver:" + (str(e)[:60] or type(e).__name__)
+            if not daily_bars:
+                api = get_api()
+                if api is not None:
+                    try:
+                        if info["daily_count"] == 0:
+                            rows = _kis_daily_full(api, code, cnt_d)
+                        else:
+                            try:
+                                rows = api.daily(code, days=140)
+                            except TypeError:
+                                rows = api.daily(code)
+                        if rows:
+                            daily_bars, dsrc = list(rows), "kis"
+                    except Exception as e:
+                        out["error"] = "kis:" + (str(e)[:60] or type(e).__name__)
+            if daily_bars and last_d:
+                daily_bars = [b for b in daily_bars
+                              if _norm_date(b.get("date") or b.get("d")) >= last_d]
+            if daily_bars:
+                n_all, n_new = save_daily_bars_counted(db, code, daily_bars, dsrc)
+                out["daily_rows"], out["daily_new"] = int(n_all), int(n_new)
+
+        # ---- 분봉: 마지막 캐시 시각 이후(겹치는 마지막 1봉 포함 upsert)만
+        if need_minute:
+            last_ts = info["minute_last"]
+            if info["minute_count"] == 0 or not last_ts:
+                cnt_m = MAX_MINUTE_BARS
+            else:
+                try:
+                    gap_min = max(1, int((datetime.strptime(exp_minute, "%Y%m%d%H%M")
+                                          - datetime.strptime(last_ts[:12], "%Y%m%d%H%M")
+                                          ).total_seconds() // 60))
+                except ValueError:
+                    gap_min = 60
+                cnt_m = max(60, min(MAX_MINUTE_BARS, gap_min + 30))
+            mins, msrc = None, ""
+            api = get_api()
+            if api is not None:
+                try:
+                    rows = api.minute(code)
+                    if rows:
+                        mins = [{"ts": b.get("date") or b.get("ts"), "o": b.get("o"), "h": b.get("h"),
+                                 "l": b.get("l"), "c": b.get("c"), "v": b.get("v")} for b in rows]
+                        msrc = "kis"
+                except Exception as e:
+                    out["error"] = "kis-min:" + (str(e)[:60] or type(e).__name__)
+            if use_public and (not mins or len(mins) < cnt_m):
+                try:
+                    rows = fchart(code, "minute", cnt_m, timeout=8.0) or []
+                    if rows:
+                        nrows = [{"ts": b.get("ts"), "o": b.get("o"), "h": b.get("h"),
+                                  "l": b.get("l"), "c": b.get("c"), "v": b.get("v")} for b in rows]
+                        if mins:
+                            mins = merge_minute_bars(mins, nrows)
+                            msrc = "kis+naver"
+                        else:
+                            mins, msrc = nrows, "naver"
+                except Exception as e:
+                    out["error"] = "naver-min:" + (str(e)[:60] or type(e).__name__)
+            if mins and info["minute_count"] > 0 and last_ts:
+                mins = [b for b in mins
+                        if _norm_ts(b.get("ts") or b.get("date")) >= last_ts[:12]]
+            if mins:
+                m1, m5, mnew = save_minute_bars(db, code, mins, msrc)
+                out["minute_rows"], out["minute_5m_rows"], out["minute_new"] = int(m1), int(m5), int(mnew)
+
+        rows_total = out["daily_rows"] + out["minute_rows"]
+        new_total = out["daily_new"] + out["minute_new"]
+        if rows_total <= 0:
+            out["ok"] = False
+            out["mode"] = "incremental"
+            out["error"] = out["error"] or "빈 구간 수집 응답 없음"
+            out["message"] = f"캔들 캐시 빈 구간 수집 실패 — {out['error'][:80]}"
+        else:
+            out["ok"] = True
+            out["mode"] = "incremental"
+            out["filled_from"] = (info["minute_last"] if need_minute and info["minute_count"] > 0
+                                   else (info["daily_last"] if need_daily else ""))
+            if new_total > 0:
+                out["message"] = (f"캐시 빈 구간 증분 수집 — 일봉 +{out['daily_new']} · "
+                                   f"1m +{out['minute_new']}봉")
+            else:
+                out["message"] = "캐시 빈 구간 확인 — 신규 봉 없음(중복 시각 upsert)"
+        # 다운로드 로그(관심종목 수집과 같은 기록) — 실패해도 결과는 그대로
+        try:
+            tfs = []
+            if out["daily_rows"]:
+                tfs.append("1d")
+            if out["minute_rows"]:
+                tfs += ["1m", "5m"]
+            if out["ok"]:
+                st_log, dup = ("done", 0) if new_total > 0 else ("skip", 1)
+                why = out["message"]
+            else:
+                st_log, dup = "fail", 0
+                why = out["error"] or out["message"]
+            if reason == "candidate":
+                why = "후보종목 선충전 · " + why
+            else:
+                why = "관심종목 추가 자동 · " + why
+            record_download_logs(data_dir, [{
+                "kind": "watchlist", "code": code, "name": name,
+                "tf": "·".join(tfs) or "1d·1m·5m", "status": st_log, "rows": rows_total,
+                "duration_ms": int(round((time.time() - started) * 1000)), "dup": dup,
+                "reason": why[:180], "trigger": trigger}])
+        except Exception:
+            pass
+    except Exception as e:
+        out.update(ok=False, mode="error", error=f"{type(e).__name__}: {e}"[:160],
+                   message=f"캔들 캐시 자동 수집 실패 — {type(e).__name__}")
+    out["elapsed_ms"] = int(round((time.time() - started) * 1000))
+    return out
+
+
+class CachePrefetchService:
+    """관심·후보종목 캔들 캐시 선충전 큐 — 백그라운드 스레드 1개(동시 요청 1)·스로틀·중복 방지.
+
+    · submit() 은 즉시 돌아온다(응답 지연 없음).
+    · 같은 종목이 대기·실행 중이거나 최근(cooldown) 처리됐으면 다시 넣지 않는다.
+    · 실패해도 예외를 밖으로 내지 않고 notices(code) 로 안내 문구만 남긴다.
+    · 관심종목(reason='watchlist') 작업은 후보종목 작업보다 먼저 처리한다.
+    """
+
+    def __init__(self, data_dir, api_getter=None, use_public=True, throttle_sec=PREFETCH_THROTTLE_SEC,
+                 cooldown_sec=PREFETCH_COOLDOWN_SEC, fchart=None, now_fn=None, collect_fn=None,
+                 max_notices=30):
+        self.data_dir = data_dir
+        self.api_getter = api_getter
+        self.use_public = bool(use_public)
+        self.throttle_sec = max(0.0, float(throttle_sec or 0.0))
+        self.cooldown_sec = max(0.0, float(cooldown_sec or 0.0))
+        self.fchart = fchart
+        self.now_fn = now_fn or datetime.now
+        self.collect_fn = collect_fn
+        self.max_notices = max(1, int(max_notices or 30))
+        self._lock = threading.RLock()
+        self._queue = []
+        self._inflight = set()
+        self._last_attempt = {}
+        self._notices = {}
+        self._worker = None
+        self._busy = False
+        self._done = threading.Event()
+        self._done.set()
+        self.stats = {"submitted": 0, "completed": 0, "failed": 0, "skipped_dup": 0,
+                      "active": 0, "max_concurrent": 0}
+
+    def submit(self, symbols, reason="watchlist"):
+        """대기열에 넣고 즉시 반환. 반환: {ok, queued[], already[], pending}."""
+        now_m = time.monotonic()
+        queued, already = [], []
+        with self._lock:
+            for sym in symbols or []:
+                if isinstance(sym, str):
+                    sym = {"code": sym}
+                if not isinstance(sym, dict):
+                    continue
+                code = str(sym.get("code") or "").strip().upper()
+                if not code:
+                    continue
+                if code in self._inflight or (
+                        self.cooldown_sec > 0
+                        and (now_m - self._last_attempt.get(code, -1e9)) < self.cooldown_sec):
+                    already.append(code)
+                    self.stats["skipped_dup"] += 1
+                    continue
+                self._inflight.add(code)
+                self._last_attempt[code] = now_m
+                self._queue.append({"code": code, "name": str(sym.get("name") or ""),
+                                    "market": str(sym.get("market") or ""), "reason": str(reason or "watchlist")})
+                self._notices[code] = {"code": code, "name": str(sym.get("name") or ""),
+                                       "state": "queued", "ok": None, "skipped": False, "mode": "",
+                                       "message": "대기 중 — 캔들 캐시 확인 예정", "error": "",
+                                       "daily_new": 0, "minute_new": 0, "daily_rows": 0, "minute_rows": 0,
+                                       "reason": str(reason or "watchlist"),
+                                       "at": self.now_fn().strftime("%Y-%m-%d %H:%M:%S")}
+                queued.append(code)
+                self.stats["submitted"] += 1
+            while len(self._notices) > self.max_notices:
+                self._notices.pop(next(iter(self._notices)))
+            if queued and not self._busy:
+                self._busy = True
+                self._done.clear()
+                self._worker = threading.Thread(target=self._run, daemon=True, name="cache-prefetch")
+                self._worker.start()
+            pending = len(self._queue)
+        return {"ok": True, "queued": queued, "already": already, "pending": pending,
+                "reason": str(reason or "watchlist")}
+
+    def _run(self):
+        try:
+            while True:
+                with self._lock:
+                    if not self._queue:
+                        return
+                    # 관심종목 작업을 후보종목보다 먼저
+                    idx = next((i for i, x in enumerate(self._queue) if x.get("reason") == "watchlist"), 0)
+                    item = self._queue.pop(idx)
+                    code = item["code"]
+                    self.stats["active"] += 1
+                    if self.stats["active"] > self.stats["max_concurrent"]:
+                        self.stats["max_concurrent"] = self.stats["active"]
+                    prev = self._notices.get(code) or {}
+                    self._notices[code] = dict(prev, state="running", message="캔들 캐시 확인·수집 중…",
+                                               at=self.now_fn().strftime("%Y-%m-%d %H:%M:%S"))
+                try:
+                    if self.collect_fn is not None:
+                        res = self.collect_fn(item, item.get("reason") or "watchlist")
+                    else:
+                        res = collect_symbol_prefetch(
+                            self.data_dir,
+                            {"code": code, "name": item.get("name") or "", "market": item.get("market") or ""},
+                            api_getter=self.api_getter, use_public=self.use_public,
+                            trigger=item.get("reason") or "watchlist", reason=item.get("reason") or "watchlist",
+                            now=self.now_fn(), fchart=self.fchart)
+                    if not isinstance(res, dict):
+                        res = {"ok": bool(res), "message": ""}
+                except Exception as e:
+                    res = {"ok": False, "mode": "error", "error": f"{type(e).__name__}: {e}"[:160],
+                           "message": f"캔들 캐시 자동 수집 실패 — {type(e).__name__}"}
+                self._finish(item, res)
+                with self._lock:
+                    self._inflight.discard(code)
+                    self._last_attempt[code] = time.monotonic()
+                    more = bool(self._queue)
+                if more and self.throttle_sec > 0:
+                    time.sleep(self.throttle_sec)
+        finally:
+            with self._lock:
+                self._busy = False
+                if not self._queue:
+                    self._done.set()
+                elif self._worker is not None:      # 예기치 않은 종료 — 남은 대기열 재시작
+                    self._busy = True
+                    self._done.clear()
+                    self._worker = threading.Thread(target=self._run, daemon=True, name="cache-prefetch")
+                    self._worker.start()
+
+    def _finish(self, item, res):
+        code = item["code"]
+        ok = bool(res.get("ok"))
+        skipped = bool(res.get("skipped"))
+        state = "failed" if not ok else ("skipped" if skipped else "done")
+        msg = str(res.get("message") or ("캔들 캐시 준비 완료" if ok else "캔들 캐시 자동 수집 실패"))
+        with self._lock:
+            self._notices[code] = {
+                "code": code, "name": item.get("name") or "", "state": state, "ok": ok,
+                "skipped": skipped, "mode": str(res.get("mode") or ""), "message": msg,
+                "error": str(res.get("error") or ""), "filled_from": str(res.get("filled_from") or ""),
+                "daily_new": int(res.get("daily_new") or 0), "minute_new": int(res.get("minute_new") or 0),
+                "daily_rows": int(res.get("daily_rows") or 0), "minute_rows": int(res.get("minute_rows") or 0),
+                "reason": item.get("reason") or "",
+                "at": self.now_fn().strftime("%Y-%m-%d %H:%M:%S")}
+            self.stats["active"] = max(0, self.stats["active"] - 1)
+            self.stats["completed"] += 1
+            if not ok:
+                self.stats["failed"] += 1
+        if not ok:
+            try:
+                print(f"[캔들 캐시 선충전] {code} 실패: {msg}", flush=True)
+            except Exception:
+                pass
+
+    def notice(self, code):
+        with self._lock:
+            n = self._notices.get(str(code or "").strip().upper())
+            return dict(n) if n else None
+
+    def status(self):
+        with self._lock:
+            notices = [dict(x) for x in list(self._notices.values())[-self.max_notices:]]
+            return {"ok": True, "queued": len(self._queue), "running": bool(self._busy),
+                    "inflight": sorted(self._inflight), "throttle_sec": self.throttle_sec,
+                    "cooldown_sec": self.cooldown_sec, "stats": dict(self.stats),
+                    "notices": notices}
+
+    def wait(self, timeout=None):
+        """대기열이 비고 작업이 끝날 때까지 기다린다(시험·종료 정리용)."""
+        return self._done.wait(timeout)
+
+
 # ------------------------------------------------------------------ 서비스(스케줄러·상태)
 class CollectorService:
     """대시보드/봇에서 쓰는 수집 서비스 — 상태 파일, 수동 실행, 자동 스케줄."""
