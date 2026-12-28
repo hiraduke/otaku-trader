@@ -2130,20 +2130,22 @@ def t_pr30_eztp_presets_and_menu():
           and 'id="ceEztpPresetBtn"' in src and "function ceLoadEztpPreset()" in src
           and 'body: JSON.stringify({eztp_preset: true})' in src, "")
 
-    # 4) #5449·#5452 메인 좌하단 메뉴 — 라이브 EZTP 좌하단과 같은 배지·대상 수·+ 조건 추가·접기·카드 버튼
+    # 4) #5449·#5452 + #3259·#3261 (528 표본) 메인 좌하단 메뉴 — ⋮⋮ + 이름 + 토글 1줄 컴팩트 카드 · 상세는 title 툴팁 · 헤더 '활성 n/m'·대상 수·+ 추가·접기
     sm = src.split("function stratMiniCard(st, side, gid){", 1)[1].split("function renderStrategyTabs()", 1)[0]
     rs = src.split("function renderStrategySummary(s){", 1)[1].split("function strategiesPayload()", 1)[0]
-    check("#5452 + #5582·#5589·#5590 + #1710 ② 메인 좌하단 카드 — 수정 · 복사 · 삭제 버튼은 제목 줄과 분리된 둘째 줄(.sc-ctl.sc-ctl-row)에 상시 표시 · 활성 스위치 · 지수 배지 · 끌기 핸들(⋮⋮)",
+    check("#3259·#3261 + #5452 메인 좌하단 카드 — ⋮⋮ 핸들 + 전략명 + ON/OFF 토글만(1줄) · 수정·복사·삭제는 마우스 오버 때만(.sc-ctl) · 지수 배지 · 카드 title 툴팁에 수식·[모의 초안]·'수치 근거 없음·임시값'",
           all(k in sm for k in ('data-act="edit"', 'data-act="dup"', 'data-act="del"', '>수정<', '>복사<', '>삭제<',
-                                'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮'))
-          and 'sc-ctl sc-ctl-row' in sm
-          and sm.index('class="sc-top"') < sm.index('sc-ctl-row')
+                                'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮', 'class="sc-ctl"',
+                                'stratCondInfo(st, side)', '수식 ${info.expr}', '수치 근거 없음·임시값'))
+          and 'sc-ctl-row' not in sm and 'stratCondHtml(st, side)' not in sm
+          and '.sc-formula' not in sm
           and 'function stratIsIndex(' in src, "")
-    check("#8488·#8490·#8491·#8496~#8498 메인 좌하단 헤더 — 꺼짐 배지 없음 · 켜짐 요약('N개 중 N개 켜짐') · 대상 수(매수 종목 ${wlCnt} / 매도 종목 ${holdCnt}) · + 조건 추가 · ▲ 접기 · 하단 안내문 없음",
-          all(k in rs for k in ('종목 ${wlCnt}', '종목 ${holdCnt}', '+ 조건 추가', 'data-col-side', 'st-col',
+    check("#8488·#8490·#8491·#8496~#8498 + #3259 메인 좌하단 헤더 — 꺼짐 배지 없음 · 켜짐 요약('활성 n/m') · 대상 수(매수 종목 ${wlCnt} / 매도 종목 ${holdCnt}) · + 추가 · ▲ 접기 · 하단 안내문·빈 점선 안내문 없음",
+          all(k in rs for k in ('종목 ${wlCnt}', '종목 ${holdCnt}', '+ 추가', 'data-col-side', 'st-col',
                                 'toggleStratSecFold(', 'isStratSecFolded(', 'strat-sec-body',
-                                '개 중 ${onCnt}개 켜짐'))
+                                '활성 ${onCnt}/${mine.length}'))
           and 'const holdCnt = (state && Array.isArray(state.positions)) ? state.positions.length : 0;' in rs
+          and 'strat-empty' not in rs
           and '탭 ${sideKr} 표시 꺼짐' not in rs and 'st-badge' not in rs and 'st-off-wrap' not in rs
           and '몫 ${lotsCnt}' not in rs and 'strat-hint' not in rs and '카드 누르면 켜짐·꺼짐' not in rs
           and 'st-off-banner' not in rs and 'strat-off-note' not in rs
@@ -2206,10 +2208,12 @@ def t_pr30_eztp_presets_and_menu():
           and 'class="ce-mk-key"' in src
           and 'g.fillStyle = "#58a189"' not in src and 'g.fillStyle = "#b79a52"' not in src
           and '▲ 매수 자리' not in src and '▼ 매도 자리' not in src and '▲ 매수 체결가' not in src and '▼ 매도 체결가' not in src, "")
-    check("#1710 ② 메뉴 CSS — 수정·복사·삭제는 제목 줄과 분리된 둘째 줄(sc-ctl-row)에 상시 표시(absolute overlay 아님) · 대상 수/접기 버튼 스타일(꺼짐 배지 CSS 는 #8491로 제거)",
-          '.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important' in src
-          and '.strat-card .sc-ctl-row{display:flex!important}' in src
-          and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src
+    check("#3259·#3261 메뉴 CSS — 수정·복사·삭제는 평소 숨기고 마우스 오버/포커스 때만 토글 왼쪽에 겹쳐 표시(absolute) · 1줄 컴팩트 카드(min-height 34px·이름 13px) · 대상 수/접기 버튼 스타일(꺼짐 배지 CSS 는 #8491로 제거)",
+          '.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%)' in src
+          and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}' in src
+          and 'sc-ctl-row' not in src
+          and '.strat-card{min-height:34px;justify-content:center;padding:4px 8px}' in src
+          and '.strat-card .sc-top b{font-size:13px;line-height:1.32' in src
           and '.strat-sec .st-badge' not in src
           and '.strat-sec .st-target' in src and '.strat-sec .st-col' in src, "")
     check("#5341 유지 — strategyMenuStructure 단일 소스(메인 좌하단 · 전략 탭 인라인 편집 공용) + EZTP 탭별 전략 목록 필터",
@@ -2276,11 +2280,11 @@ def t_owner_feedback_1223_static():
           and 'const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});' in src
           and 'toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();' in src
           and 'if action == "delete":' in src, "")
-    check("#1710 ② 좌하단 전략 카드 수정·복사·삭제 — 제목 줄 아래 둘째 줄(sc-ctl-row)에 상시 표시 · 제목 겹침 없음(행 높이·이름 폭 온전)",
-          '.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important' in src
-          and '.strat-card .sc-ctl-row{display:flex!important}' in src
-          and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src
-          and 'class="sc-ctl sc-ctl-row"' in src.split('function stratMiniCard(st, side, gid){')[1].split('function renderStrategyTabs()')[0], "")
+    check("#3259·#3261 좌하단 전략 카드 수정·복사·삭제 — 평소 숨김 · 마우스 오버/포커스 때만 토글 왼쪽에 absolute 로 표시 · 평소에는 ⋮⋮·이름·토글만(1줄)",
+          '.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%)' in src
+          and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}' in src
+          and 'sc-ctl-row' not in src
+          and 'class="sc-ctl"' in src.split('function stratMiniCard(st, side, gid){')[1].split('function renderStrategyTabs()')[0], "")
     check("#5591~#5593·#5595 + #2529 조건식 기본조건 — 25줄(A~Y) 허용(16→26) · 2열 편집 영역(#ceEz3)만 세로 스크롤(차트·저장 버튼 고정) · 편집 카드에 조건 줄·수식·괄호로 묶기",
           'MAX_ROWS = 28' in rule and 'rows.length > 28' in src
           and 'rows.length >= 28' in src and 'rows.length + tpl.rows.length > 28' in src
@@ -2729,18 +2733,18 @@ def t_pr42_fixes():
           and '이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.' in src
           and src.count("이번 업데이트 이후 새로 실행된 수집·백업부터 기록됩니다.") >= 3, "")
 
-    # 3) 좌하단 카드 — #1710 ②: 수정·복사·삭제는 제목 줄과 분리된 둘째 줄에 상시 표시(absolute overlay 금지) · 전체 이름 두 줄 허용
-    check("#1710 ② 좌하단 카드 — 수정·복사·삭제는 둘째 줄(sc-ctl-row)에 상시 표시 · absolute overlay 아님 · 제목 전체 이름(두 줄까지) + 우측 토글",
-          '.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important' in src
-          and '.strat-card .sc-ctl-row{display:flex!important}' in src
-          and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src
+    # 3) 좌하단 카드 — #3259·#3261 (528 표본): ⋮⋮·이름·토글만(1줄 컴팩트) · 수정·복사·삭제는 마우스 오버 때만 · 수식·초안은 title 툴팁
+    check("#3259·#3261 좌하단 카드 — 수정·복사·삭제는 마우스 오버 때만 absolute 로 표시 · 평소 1줄(⋮⋮·이름·토글) · 이름은 자연스럽게 줄바꿈",
+          '.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%)' in src
+          and '.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}' in src
+          and 'sc-ctl-row' not in src
           and '.strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal' in src
           and 'word-break:keep-all;line-height:1.3}' in src, "")
     # 4) 머리글 단순화 · 전략 탭 이름 표시 (#6744 → #6817 반복 문구 제거로 배지·툴팁만 남김)
-    check("#6739·#6743 머리글 — 전략 탭(그룹) 이름(st-grp) + 'N개 중 N개 켜짐' 요약(#8491로 탭 꺼짐 배지 제거) · 카드 툴팁에 조건 요약",
+    check("#6739·#6743 + #3259 머리글 — 전략 탭(그룹) 이름(st-grp) + '활성 n/m' 요약(#8491로 탭 꺼짐 배지 제거) · 카드 툴팁에 수식·조건 상세",
           'class="st-grp"' in src and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
           and '탭 ${sideKr} 표시 꺼짐' not in src
-          and 'condSum = `조건 ${rr.length}줄`' in src, "")
+          and '수식 ${info.expr}' in src and 'info.sentences.join(" · ")' in src, "")
     # 5) 레일 하단 버튼 위로 · 전략 칸 왼쪽 확장
     check("#6727·#6728 버전 정보·다시 켜기·끄기를 설정 바로 아래로(margin-top:auto 제거) + 끄기 위 여백 · 기존 확인창 유지",
           '.rail .rail-bottom{display:flex;flex-direction:column;gap:3px;margin-top:4px;' in src

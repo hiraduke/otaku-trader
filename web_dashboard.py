@@ -10941,11 +10941,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #6727·#6735·#6739·#6745: 수정·복사·삭제는 마우스 오버(:hover) · 키보드 포커스(:focus-within) 때만 보인다.
    터치(pointer:coarse) 여부와 상관없이 평소에는 숨겨 전략 전체 이름이 보이게 한다 — 대표님 PC(터치 인식)
    환경에서 항상 노출되어 이름이 0px로 잘리던 문제 수정. */
-/* #1710 ②: 좌측 카드 버튼 겹침 수정 — 제목 줄(끌기·지수·이름·켜짐)과 버튼 줄(수정·복사·삭제)을 2줄로 분리해 제목을 가리지 않는다 */
-.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important;background:transparent!important;padding:0!important;border-radius:0;box-shadow:none!important;gap:4px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:3px}
-.strat-card .sc-ctl-row{display:flex!important}
-.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:flex!important;gap:4px;align-items:center}
-.sc-ctl button{font-size:10.5px;padding:0 6px;height:21px;line-height:1.35}
+/* #3259·#3261 (대표님 528 표본): 메인 좌측 전략 카드는 1줄 컴팩트 — ⋮⋮ 핸들 + 전략명 + ON/OFF 토글만.
+   수정·복사·삭제는 평소 숨기고 마우스 오버(:hover)·키보드 포커스(:focus-within) 때만 토글 왼쪽에 겹쳐 띄운다
+   (버튼 기능 설명은 title 툴팁으로만 — #3261). */
+.strat-card .sc-ctl{display:none;position:absolute;right:58px;top:50%;transform:translateY(-50%);z-index:2;align-items:center;gap:3px;padding:1px 2px 1px 4px;border-radius:4px;background:#10161d}
+.strat-card:hover .sc-ctl,.strat-card:focus-within .sc-ctl{display:inline-flex}
+.sc-ctl button{font-size:12px;padding:0 6px;height:20px;line-height:1.3}
 /* #6735·#6739·#6745: 평소 카드에는 전략 전체 이름 + 우측 토글만 — 긴 이름은 두 줄까지 접어 전체 이름을 보여 준다 */
 .strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;line-height:1.3}
 .sc-idx{flex:0 0 auto;border:1px solid #4b6a8f;color:#a9c7ea;background:#132234;border-radius:3px;font-size:10.5px;line-height:1.5;padding:0 4px;white-space:nowrap}
@@ -11028,6 +11029,17 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-vtab{min-height:32px;padding:3px 4px 3px 8px;font-size:12px}
 .strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.25}
 .strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;padding:2px 5px!important}
+/* #3259·#3261 (대표님 528 표본): 메인 좌측 전략 카드 1줄 컴팩트 — ⋮⋮ + 전략명 + ON/OFF 토글만 (표본의 밀도·여백·글자 크기)
+   수식·조건 요약·[모의 초안]·‘수치 근거 없음·임시값’은 카드 마우스 오버 title 툴팁으로만 보여 준다. */
+.strat-sum>.strat-sec>.strat-sec-body{gap:5px}
+.strat-card{min-height:34px;justify-content:center;padding:4px 8px}
+.strat-card .sc-top{min-height:24px;gap:6px}
+.strat-card .sc-top .sc-drag{font-size:13px;color:#6f7b89;letter-spacing:-1px;padding-right:0}
+.strat-card .sc-top b{font-size:13px;line-height:1.32;flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;overflow-wrap:anywhere}
+.strat-card .sc-top .sc-en{width:48px;height:24px;min-height:24px}
+.strat-card .sc-top .sc-en .sc-sw-knob{top:3px;width:16px;height:16px}
+.strat-card .sc-top .sc-en.on .sc-sw-knob{left:29px}
+.strat-sec-h .st-add{padding:0 7px}
 </style>
 <style id="fourSlotCss">__FOUR_SLOT_UI_CSS__</style>
 <style id="chartOrderLinesCss">__CHART_ORDER_LINES_CSS__</style>
@@ -13930,33 +13942,32 @@ function stratMiniCard(st, side, gid){
     : [`익절 ${(p.ladder || []).map(x => `+${x[0]}% ${x[1]}%`).join(" → ") || "—"}`,
        `트레일 −${n(tr.drop_low_pct == null ? 4 : tr.drop_low_pct, 1)}% / −${n(tr.drop_high_pct == null ? 7 : tr.drop_high_pct, 1)}%`,
        `손절 −${n(Math.abs(p.stop_loss_pct == null ? -4 : p.stop_loss_pct), 1)}%${p.close_at_close ? " · 종가 청산" : ""}`]);
-  // #6739·#6743: 수정을 누르기 전 카드에서도 전략명·조건 요약을 확인할 수 있게 툴팁에 조건 줄 수와 첫 조건 문장을 넣는다
-  let condSum = "";
-  try {
-    const rr = ((st.rule_conditions || {})[side] || {}).rows || [];
-    if (rr.length){
-      const first = rr[0] ? ceRowSentence(rr[0]) : "";
-      condSum = `조건 ${rr.length}줄` + (first ? ` — ${first}` : "") + " · ";
-    }
-  } catch(e){}
+  /* #3259·#3261 (대표님 528 표본): 메인 좌측 전략 카드는 1줄 컴팩트 — `⋮⋮` 핸들 + 전략명 + ON/OFF 토글만.
+     카드에서 뺀 [모의 초안]·'수치 근거 없음·임시값'·수식·조건 상세는 카드 마우스 오버 title 툴팁으로만 보여 준다
+     (클릭해 편집 화면으로 들어가면 저장된 조건·수식 그대로 확인·수정 가능). */
+  const info = stratCondInfo(st, side);
+  let detailTip = "";
+  if (st && st.draft === true) detailTip += "[모의 초안] 수치 근거 없음·임시값 · ";
+  if (info.state === "ok"){
+    detailTip += `수식 ${info.expr}` + (info.sentences.length ? ` — ${info.sentences.join(" · ")}` : "") + (info.off ? ` · 꺼짐 ${info.off}줄 제외` : "");
+  } else if (info.rows){
+    detailTip += `수식 미설정 — 조건 ${info.rows}줄 모두 꺼짐(평가 제외)`;
+  } else {
+    detailTip += "수식 미설정 — 조건 0줄";
+  }
+  if (info.presetCards) detailTip += ` · 4슬롯 프리셋 카드 ${info.presetCards}개 · 초안·모의 전용`;
   const tip = `${on ? "켜짐 — 누르면 꺼짐" : "꺼짐 — 누르면 켜짐"} · 끌어서 순서 이동`;
-  /* #3526~#3533: 카드에는 ⠿ 핸들 + 이름만 · 오른쪽 알약형 토글 스위치(ON 초록/OFF 어두움) · 수정·복사·삭제(×)는 hover 시 토글 왼쪽에만 */
-  /* #5449·#5452 라이브처럼 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 · 활성 스위치 (+ 지수 배지) */
-  /* #5449·#5452 라이브처럼 카드마다 항상 보이는 버튼 — 수정 · 복사 · 삭제 · 활성 스위치 (+ 지수 배지)
-     좌측 패널 폭(약 300px)에서 이름이 잘리지 않게 버튼은 둘째 줄에 둔다 */
-  return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + condSum + (st.name || st.id) + " · " + sum.join(" · "))}">` +
+  /* #3526~#3533 + #3259·#3261: 수정·복사·삭제는 평소 숨기고 마우스 오버/키보드 포커스 때만 토글 왼쪽에 겹쳐 표시 — 평소 카드에는 핸들·이름·토글만 */
+  return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + detailTip + " · " + (st.name || st.id) + " · " + sum.join(" · "))}">` +
     `<div class="sc-top"><span class="sc-drag" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
       (isIdx ? `<span class="sc-idx" title="지수 조건">지수</span>` : "") +
-      `<b title="${esc((st.name || st.id) + " · " + condSum + sum.join(" · "))}">${esc(st.name || st.id)}</b>` +
+      `<b>${esc(st.name || st.id)}</b>` +
+      `<span class="sc-ctl" role="group" aria-label="이 전략 작업 (마우스 올리면 표시)">` +
+        `<button type="button" data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
+        `<button type="button" data-act="dup" title="복제 (다른 그룹으로도 복제)">복사</button>` +
+        `<button type="button" class="del" data-act="del" title="이 전략 삭제">삭제</button>` +
+      `</span>` +
       `<button class="sc-en${on ? " on" : ""}" data-act="toggle" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(st.name || st.id)} 활성 ${on ? "켜짐" : "꺼짐"}" title="${on ? "활성 켜짐 — 누르면 꺼집니다" : "활성 꺼짐 — 누르면 켜집니다"}"><span class="sc-sw-txt">${on ? "켜짐" : "꺼짐"}</span><span class="sc-sw-knob"></span></button>` +
-    `</div>` +
-    /* #2370·#2375: 전략 이름 바로 아래에 수식(조건식)을 바로 표시 — 클릭·펼침 없이 보인다 */
-    stratCondHtml(st, side) +
-    /* #1710 ②: 수정·복사·삭제 버튼은 제목 줄과 분리된 둘째 줄에 상시 표시 — 제목을 가리지 않는다 */
-    `<div class="sc-ctl sc-ctl-row">` +
-      `<button type="button" data-act="edit" title="이름·그룹 편집 (전략 편집)">수정</button>` +
-      `<button type="button" data-act="dup" title="복제 (다른 그룹으로도 복제)">복사</button>` +
-      `<button type="button" class="del" data-act="del" title="이 전략 삭제">삭제</button>` +
     `</div>` +
     `</div>`;
 }
@@ -14098,9 +14109,9 @@ function renderStrategySummary(s){
     const onCnt = mine.filter(st => st.enabled !== false).length;
     const sideOn = !isSideOff(gid, side);
     const folded = isStratSecFolded(side);
-    // #6817·#8490·#8491: 꺼짐 배지('탭 매수/매도 표시 꺼짐')는 자리만 차지해서 넣지 않는다 — 켜져 있을 때만 'N개 중 N개 켜짐' 요약을 표시
+    // #6817·#8490·#8491 + #3259 (528 표본): 꺼짐 배지는 넣지 않고, 켜져 있을 때만 '활성 n/m' 요약을 표시
     const subHtml = sideOn
-      ? `<span class="sub" title="켜진 규칙 / 전체 규칙">${mine.length}개 중 ${onCnt}개 켜짐</span>`
+      ? `<span class="sub" title="켜진 규칙 / 전체 규칙">활성 ${onCnt}/${mine.length}</span>`
       : "";
     const target = side === "buy"
       ? `<span class="st-target" title="이 탭의 매수 대상 관심종목 수">종목 ${wlCnt}</span>`
@@ -14112,12 +14123,11 @@ function renderStrategySummary(s){
     return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}${folded ? " folded" : ""}" data-side-sec="${side}">` +
       `<div class="strat-sec-h"><span class="st-t"><span class="st-grp" title="지금 보는 전략 탭(그룹)">${esc(glabel)}</span>${noGroup ? "조건 없음" : title} ${subHtml2}</span>` +
         `<span class="st-r">${target}` +
-        `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 조건 카드 추가">+ 조건 추가</button>` +
+        `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 조건 카드 추가">+ 추가</button>` +
         `<button type="button" class="st-col" data-col-side="${side}" aria-expanded="${folded ? "false" : "true"}" title="${folded ? "조건 펼치기" : "조건 접기"}">${folded ? "▼" : "▲"}</button></span></div>` +
       `<div class="strat-sec-body"${folded ? " hidden" : ""}>` +
-      (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("")
-                   : (noGroup ? `<div class="strat-empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다. [탭 추가] 또는 [화면 탭 바꾸기]에서 그룹을 만들고 [+ 조건 추가]로 조건을 넣으세요. 조건이 없으면 자동매매가 실행되지 않습니다.</div>`
-                               : `<div class="strat-empty"><b>조건 없음</b> — ${esc(glabel)} ${title}가 없습니다. [+ 조건 추가]로 만드세요.</div>`)) +
+      /* #3259 (528 표본): 빈 매수/매도 조건에도 장황한 점선 안내문구를 넣지 않는다 — 헤더의 '활성 0/0'만으로 충분 */
+      (mine.length ? mine.map(st => stratMiniCard(st, side, gid)).join("") : "") +
       `</div></div>`;
   };
   host.innerHTML = block("buy") + block("sell");
