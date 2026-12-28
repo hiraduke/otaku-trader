@@ -2758,8 +2758,9 @@ def t_pr42_fixes():
           and '.strat-card .sc-top b{flex:1 1 auto;min-width:0;white-space:normal' in src
           and 'word-break:keep-all;line-height:1.3}' in src, "")
     # 4) 머리글 단순화 · 전략 탭 이름 표시 (#6744 → #6817 반복 문구 제거로 배지·툴팁만 남김)
-    check("#6739·#6743 + #3259 머리글 — 전략 탭(그룹) 이름(st-grp) + '활성 n/m' 요약(#8491로 탭 꺼짐 배지 제거) · 카드 툴팁에 수식·조건 상세",
-          'class="st-grp"' in src and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
+    check("#6739·#6743 + #3259 + #3915 머리글 — 중복 그룹 배지(st-grp) 삭제 · '활성 n/m' 요약(#8491로 탭 꺼짐 배지 제거) · 카드 툴팁에 수식·조건 상세",
+          'class="st-grp"' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
+          and 'strat-off-note' not in src.split("function renderStrategySummary(s){")[1].split("function strategiesPayload()")[0]
           and '탭 ${sideKr} 표시 꺼짐' not in src
           and '수식 ${info.expr}' in src and 'info.sentences.join(" · ")' in src, "")
     # 5) 레일 하단 버튼 위로 · 전략 칸 왼쪽 확장

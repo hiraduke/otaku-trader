@@ -5103,6 +5103,8 @@ def t_ui_1359():
         check("#1341·#1355·#1384 외부 터널 상태(real_trade_local=false)면 실전매매 버튼 잠금 표시(.locked · 툴팁 '잠금')",
               lockbtn["locked"] and lockbtn["flag"] is False and "잠금" in lockbtn["title"], str(lockbtn))
         btn3 = pg.evaluate("""(async () => {
+            /* #3915 CI 안정화: 가짜 실행 상태 관찰(260ms×2) 동안 3초 /api/state 폴링이 덮어쓰지 않게 잠시 멈춤 */
+            window.__b3OrigRefresh = refresh; refresh = async () => {}; __refreshSeq++; clearTimeout(timer);
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live','real'],
                 workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:true,label:'실전 매매'}}});
@@ -5115,7 +5117,10 @@ def t_ui_1359():
                         border: cs.borderTopColor, bg: cs.backgroundColor, locked: b.classList.contains('locked'),
                         lbl: (b.querySelector('.tb-lbl') || {}).textContent || ''}; };
             const r = {dry: info('dry'), live: info('live'), real: info('real')};
-            state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260)); return r;
+            state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260));
+            refresh = window.__b3OrigRefresh; delete window.__b3OrigRefresh;
+            clearTimeout(timer); timer = setTimeout(refresh, 3000);
+            return r;
         })()""")
         check("#1333·#2402·#2405·#2406 3개 모두 실행 중 — 다크 배경 유지 + 테두리만 모드색(가상 초록·모의 파랑·실전 빨강) + 은은한 네온 글로우 + ● 불릿·활성 글자",
               all(btn3[m]["on"] and btn3[m]["dotRun"] for m in ("dry", "live", "real"))
@@ -5126,7 +5131,7 @@ def t_ui_1359():
               and all(btn3[m]["dotGlow"] and btn3[m]["dotGlow"] != "none" for m in ("dry", "live", "real"))
               and btn3["dry"]["lbl"] == "가상 가동 중" and btn3["live"]["lbl"] == "모의 가동 중" and btn3["real"]["lbl"] == "실전 가동 중"
               and not any(btn3[m]["locked"] for m in ("dry", "live", "real")), str(btn3)[:340])
-        pg.evaluate("""(() => { const s = JSON.parse(JSON.stringify(state));
+        pg.evaluate("""(() => { clearTimeout(timer); const s = JSON.parse(JSON.stringify(state));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
               workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
             state = s; render(s); })()""")
@@ -5937,10 +5942,74 @@ def t_ux_upgrade():
                       gm["vtVisible"] and 44 <= gm["vt"]["w"] <= 58 and gm["card"]["w"] >= 300 and gm["cardFill"]
                       and 400 <= gm["chart"]["x"] <= 416 and 1500 <= gm["chart"]["r"] <= 1520
                       and 1510 <= gm["right"]["x"] <= 1524 and gm["docOver"] <= 0 and not gm["boxOver"], str(gm)[:320])
+                # --- #3915 (대표님 att 666): 상단 바 그룹 라벨 좌측 끝 · 상단 바/관심종목 박스/조건 박스 왼쪽 라인 일치 · 세로 탭 여백·간격 · 중복 라벨 삭제
+                g15 = pg.evaluate("""(() => {
+                    const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {l: Math.round(b.left*10)/10, r: Math.round(b.right*10)/10, w: Math.round(b.width*10)/10, t: Math.round(b.top*10)/10, b: Math.round(b.bottom*10)/10}; };
+                    const box = document.getElementById('stratBox'), head = box.querySelector('.left-box-head');
+                    const shg = document.querySelector('#stratHeadCtl .sh-group');
+                    const toggles = [...document.querySelectorAll('#stratHeadCtl .sh-tg')];
+                    const wl = document.querySelector('.col-left .left-split .left-box');
+                    const sum = document.getElementById('stratSum'), vt = document.getElementById('stratVtabs');
+                    const tabs = [...vt.querySelectorAll('.strat-vtab')], tools = vt.querySelector('.strat-vtools');
+                    const secs = [...document.querySelectorAll('#stratSum .strat-sec')];
+                    const hr = head.getBoundingClientRect(), sr = sum.getBoundingClientRect(), wr = wl ? wl.getBoundingClientRect() : null;
+                    const br = box.getBoundingClientRect();
+                    const tr = tabs.length ? tabs[0].getBoundingClientRect() : null;
+                    return {headL: Math.round(hr.left), sumL: Math.round(sr.left), wlL: wr ? Math.round(wr.left) : null,
+                            headW: Math.round(hr.width), sumW: Math.round(sr.width),
+                            cardW: (() => { const c = document.querySelector('#stratSum .strat-card'); return c ? Math.round(c.getBoundingClientRect().width) : 0; })(),
+                            shg: R(shg), toggles: toggles.map(x => R(x)),
+                            tab: R(tabs[0]), tools: R(tools), tabsN: tabs.length,
+                            vtabGap: tabs.length > 1 ? Math.round(tabs[1].getBoundingClientRect().top - tabs[0].getBoundingClientRect().bottom) : null,
+                            vtW: Math.round(vt.getBoundingClientRect().width),
+                            leftSpace: tr ? Math.round(tr.left - (br.left + 1)) : null,
+                            rightSpace: tr ? Math.round(sr.left - tr.right) : null,
+                            grpBadges: document.querySelectorAll('#stratSum .strat-sec-h .st-grp').length,
+                            hdrTexts: secs.map(s => (s.querySelector('.strat-sec-h') || {}).innerText.replace(/\\s+/g, ' ').trim()),
+                            sumOver: sum.scrollWidth - sum.clientWidth, vtOver: vt.scrollWidth - vt.clientWidth,
+                            shgFirst: !!(shg && toggles.length && shg.getBoundingClientRect().right <= toggles[0].getBoundingClientRect().left + 1),
+                            shgAtLeft: !!(shg && Math.abs(shg.getBoundingClientRect().left - (hr.left + 4)) <= 2),
+                            togglesRight: !!(toggles.length && Math.abs(toggles[toggles.length-1].getBoundingClientRect().right - (hr.right - 4)) <= 3)};
+                })()""")
+                check("#3915 1920 전략 상단 바 — 활성 탭 라벨('단타') 좌측 끝 · 매수/매도 토글은 우측 끝 유지 · 상단 바 왼쪽 라인이 위쪽 관심종목 박스·아래 조건 박스와 일치(차이 0px)",
+                      g15["headL"] == g15["sumL"] and g15["headL"] == g15["wlL"] and g15["shg"] and g15["shg"]["w"] > 0
+                      and g15["shgFirst"] and g15["shgAtLeft"] and g15["togglesRight"]
+                      and g15["sumOver"] <= 0 and g15["vtOver"] <= 0, str(g15)[:420])
+                check("#3915 1920 세로 탭 버튼 좌우 여백 균형(좌우 13px)·버튼 간격 5px·레일 52px 유지 · 조건 카드 폭 300px 이상 · 조건 헤더 중복 '단타' 배지 삭제",
+                      g15["tab"] and 40 <= g15["tab"]["w"] <= 48 and g15["vtabGap"] == 5 and 44 <= g15["vtW"] <= 58
+                      and abs(g15["leftSpace"] - g15["rightSpace"]) <= 1
+                      and g15["cardW"] >= 300 and g15["grpBadges"] == 0 
+                      and all(t.startswith("매수 조건") or t.startswith("매도 조건") for t in g15["hdrTexts"]), str(g15)[:420])
             else:
                 check("#3533·#3534 1440 4구역 비율 — 좌측 248 · 우측 360(전 484) · 차트 1000 이상 · 레일 56 · 가로 넘침 0",
                       abs(gm["rail"]["w"] - 56) <= 1 and abs(gm["left"]["w"] - 248) <= 2 and abs(gm["right"]["w"] - 360) <= 2
                       and gm["chart"]["w"] >= 1000 and gm["docOver"] <= 0 and not gm["boxOver"], str(gm)[:320])
+                # --- #3915 1440: 전략 메뉴 드로어에서도 같은 정렬 규칙(상단 바·조건 박스 왼쪽 라인 일치 · 탭 좌우 여백 균형 · 중복 배지 0)
+                pg.click("#btnStratMenu"); time.sleep(0.6)
+                g15d = pg.evaluate("""(() => {
+                    const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {l: Math.round(b.left), r: Math.round(b.right), w: Math.round(b.width)}; };
+                    const box = document.getElementById('stratBox'), head = box.querySelector('.left-box-head'), sum = document.getElementById('stratSum');
+                    const shg = document.querySelector('#stratHeadCtl .sh-group');
+                    const toggles = [...document.querySelectorAll('#stratHeadCtl .sh-tg')];
+                    const br = box.getBoundingClientRect(), hr = head.getBoundingClientRect(), sr = sum.getBoundingClientRect();
+                    const tr = (document.querySelector('#stratVtabs .strat-vtab') || {getBoundingClientRect: () => null}).getBoundingClientRect();
+                    return {open: document.body.classList.contains('strat-drawer-open'), box: R(box),
+                            headL: Math.round(hr.left), sumL: Math.round(sr.left), headR: Math.round(hr.right),
+                            tab: R(document.querySelector('#stratVtabs .strat-vtab')), shg: R(shg),
+                            togR: toggles.length ? Math.round(toggles[toggles.length-1].getBoundingClientRect().right) : -1,
+                            leftSpace: tr ? Math.round(tr.left - (br.left + 1)) : null,
+                            rightSpace: tr ? Math.round(sr.left - tr.right) : null,
+                            grpBadges: document.querySelectorAll('#stratSum .strat-sec-h .st-grp').length,
+                            over: box.scrollWidth - box.clientWidth,
+                            hdr: (document.querySelector('#stratSum .strat-sec-h') || {}).innerText.replace(/\\s+/g, ' ').trim()};
+                })()""")
+                check("#3915 1440 전략 메뉴 드로어 — 상단 바·조건 박스 왼쪽 라인 일치 · 탭 좌우 여백 균형 · 단타 좌측 끝 · 토글 우측 · 중복 배지 0 · 넘침 0",
+                      g15d["open"] and g15d["headL"] == g15d["sumL"] and abs(g15d["leftSpace"] - g15d["rightSpace"]) <= 1
+                      and g15d["shg"] and 0 < g15d["shg"]["l"] - g15d["headL"] <= 8
+                      and g15d["togR"] <= g15d["headR"] and g15d["grpBadges"] == 0 and g15d["over"] <= 0
+                      and "매수 조건" in g15d["hdr"] and "단타" not in g15d["hdr"], str(g15d)[:360])
+                pg.click("#btnStratClose"); time.sleep(0.4)
+                check("#3915 1440 전략 메뉴 드로어 닫힘", pg.evaluate("!document.body.classList.contains('strat-drawer-open')"))
         pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.5)
         # --- (2) 상단 헤더 서버 버튼 — 간격·확인창·영향 범위 1줄
         hdr = pg.evaluate("""(() => {
@@ -5972,6 +6041,9 @@ def t_ux_upgrade():
               and not hdr["footerHas"] and hdr["verTxt"] == "버전 정보" and hdr["restartTxt"] == "다시 켜기" and hdr["stopSrvTxt"] == "끄기"
               and all(hdr["icons"]), str(hdr)[:300])
         mods = pg.evaluate("""(async () => {
+            /* #3915 CI 안정화: 가짜 실행 상태를 넣고 40ms 뒤에 읽는 동안 3초 /api/state 폴링(refresh → state=__s)이
+               끼어들면 중지 창은 '2개', 다시 켜기 창은 '없음'(서버의 실제 정지 상태)으로 갈린다 — 관찰 동안만 폴링을 멈춘다. */
+            window.__modsOrigRefresh = refresh; refresh = async () => {}; __refreshSeq++; clearTimeout(timer);
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'],
                 workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:false,label:'실전 매매'}}});
@@ -5983,6 +6055,8 @@ def t_ux_upgrade():
                 closeModal();
             }
             state = orig; render(orig);
+            refresh = window.__modsOrigRefresh; delete window.__modsOrigRefresh;
+            clearTimeout(timer); timer = setTimeout(refresh, 3000);
             return out;
         })()""")
         check("#2400·#2408·#2220 [프로그램 끄기]·[프로그램 다시 켜기] 오클릭 방지 확인창 + 영향 범위 1줄('실전·모의·가상 연습 자동매매도 함께 멈춥니다') + 실행 중 모드 수(2개) 표시",
@@ -6025,6 +6099,8 @@ def t_ux_upgrade():
               str(r3_active["stop"])[:200])
         # --- (3) 모드 버튼 활성 스타일
         mode_ui = pg.evaluate("""(async () => {
+            /* #3915 CI 안정화: 가짜 실행 상태 관찰(120ms) 동안 3초 /api/state 폴링이 state 를 덮어쓰지 않게 잠시 멈춤 */
+            window.__muOrigRefresh = refresh; refresh = async () => {}; __refreshSeq++; clearTimeout(timer);
             const orig = state; const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live','real'],
                 workers:{dry:{running:true,label:'가상 연습'}, live:{running:true,label:'모의 매매'}, real:{running:true,label:'실전 매매'}}});
@@ -6036,6 +6112,8 @@ def t_ux_upgrade():
                         lbl: b.querySelector('.tb-lbl').textContent, on: b.classList.contains('on')}; };
             const r = {dry: info('dry'), live: info('live'), real: info('real')};
             state = orig; render(orig); paintTopModeButtons();
+            refresh = window.__muOrigRefresh; delete window.__muOrigRefresh;
+            clearTimeout(timer); timer = setTimeout(refresh, 3000);
             return r;
         })()""")
         check("#2402·#2405·#2408 활성 모드 버튼 — 배경 전체 색칠 금지(다크 톤) + ● 불릿·테두리만 모드색(초록/파랑/빨강) + 은은한 네온 글로우 + 활성 글자",
@@ -6263,7 +6341,7 @@ def t_ux_upgrade():
             const triDirs = []; let triPath = null;
             ctx.moveTo = function(x, y) { lastM = [x, y]; triPath = [[x, y]]; return omove(x, y); };
             ctx.lineTo = function(x, y) {
-                if (lastM && Math.abs(y - lastM[1]) < 0.5 && Math.abs(x - lastM[0]) > 300) horizLong.push(Math.round(y));
+                if (lastM && Math.abs(y - lastM[1]) < 0.5 && Math.abs(x - lastM[0]) > 300) horizLong.push({y: Math.round(y), dash: JSON.stringify(ctx.getLineDash()), stroke: String(ctx.strokeStyle || "").toLowerCase()});
                 if (triPath && triPath.length < 3) {
                     const pv = triPath[triPath.length-1];
                     if (Math.abs(Math.abs(x - pv[0]) - 6.5) < 0.6 && Math.abs(Math.abs(y - pv[1]) - 4.5) < 0.6) {
@@ -6307,7 +6385,14 @@ def t_ux_upgrade():
             const pendLb = guideLabels.find(l => (l.items || []).some(it => it.kind === 'pending')) || {};
             const pendItem = (pendLb.items || [])[0] || {};
             const guideDash = dashes['[4,3]'] || 0;
-            const guideLineAtRaw = guideLabels.some(lb => horizLong.some(hy => Math.abs(hy - lb.rawY) < 1.5));
+            /* #3915·#3933: '기준 가로 점선 없음' 검사 — 가격 눈금(#1e242c) · BB/MA 지표 실선도 긴 가로선으로 잡히고,
+               #3933 기준가 오버레이로 마지막 캔들 기준가가 바뀌면 가이드 rawY 가 그 선과 1~2px 우연히 겹친다(그림은 정상).
+               금지 대상인 '가이드 가로선'만 본다: 가이드 라벨 색으로 그린 긴 가로선이거나 대시 가로선([4,3])인 경우. */
+            const _gc = new Set();
+            guideLabels.forEach(l => { const add = c => { if (c) _gc.add(String(c).toLowerCase()); };
+                add(l.color); (l.items || []).forEach(it => add(it.color)); });
+            const guideLineAtRaw = guideLabels.some(lb => horizLong.some(hy => Math.abs(hy.y - lb.rawY) < 1.5
+                && (hy.dash === '[4,3]' || _gc.has(String(hy.stroke || '').toLowerCase()))));
             const labelXOk = firstCalls.length >= 4 && firstCalls.every(c => c.x === plotRight + 14);
             const triOk = guideLabels.length >= 4 && guideLabels.every(lb => lb.triX === plotRight + 4 && lb.triY === lb.y - 4);
             const triLeftOk = triDirs.length >= 4 && triDirs.every(d => d.tipX < d.baseX && Math.abs((d.baseX - d.tipX) - 6.5) < 0.01
@@ -6356,7 +6441,8 @@ def t_ux_upgrade():
             const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 20);
             return {labels, ys, minGap, inCanvas, merged, buyNear, sellNear, pendItem, pendText: pendLb.text || '', pendY: pendLb.y || 0,
                     guideDash, nearTimer, farTimer, sellNear2, sellTimer, sellFarTimer, guideLabels, guideLineAtRaw, labelXOk,
-                    triOk, triLeftOk, triCount: triDirs.length, orderOk, triGapOk, plotRight, horizLong: horizLong.slice(0, 20),
+                    triOk, triLeftOk, triCount: triDirs.length, orderOk, triGapOk, plotRight, horizLong: horizLong.map(h => h.y).slice(0, 20),
+                    guideColors: [..._gc],
                     helperMerge: hg.length === 1 ? hg[0].suffix : '', lay};
         })()""")
         check("#6835·#6836·#6839 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·거돌' 통합 · 출처 약칭(단타·스윙·수동) · 미체결(수동) 예정선 · 겹치면 최소 20px 세로 오프셋 · 금액 +14px · 앞 삼각형(◂) · 가격 순서 유지 · 가로 점선 0",
@@ -6972,6 +7058,8 @@ def t_ux_upgrade():
               extra_rt["cl"] and extra_rt["cl"]["body"] == "증권사 요청이 많아 잠시 기다립니다 (재시도 1/3)" and "EGW00201" in (extra_rt["cl"]["detail"] or ""), str(extra_rt.get("cl"))[:200])
         pr14b = pg.evaluate(r"""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
+            /* #3915 CI 안정화: 가짜 state 로 주문·시작 버튼을 관찰하는 동안 3초 /api/state 폴링이 덮어쓰지 않게 잠시 멈춤 */
+            window.__p14OrigRefresh = refresh; refresh = async () => {}; __refreshSeq++; clearTimeout(timer);
             const out = {};
             // 1) #3954·#3958 관심종목 시세 대기/반영 안내 + flash
             const oLQ = JSON.parse(JSON.stringify(LQ.data || {})); const ob = LQ.busy; LQ.busy = true;
@@ -7114,6 +7202,8 @@ def t_ux_upgrade():
             state = oState; mode = oMode; localStorage.setItem('kisDashMode', mode); updateOrderForm();
             setRealTradeLocal(!!(oState && oState.real_trade_local === true)); renderBot(oState);
             showMidTab('period'); renderPositions(oState || {positions: []});
+            refresh = window.__p14OrigRefresh; delete window.__p14OrigRefresh;
+            clearTimeout(timer); timer = setTimeout(refresh, 3000);
             return out;
         })()""")
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
@@ -8083,6 +8173,14 @@ def t_ux_upgrade():
         pr17t = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const orig = state;
+            /* #3915 CI 안정화: 이 검사는 클라이언트 state 를 잠시 가짜 실행 상태로 바꿔 [전체] 토글 불빛을 관찰한다.
+               3초 주기 /api/state 폴링(refresh → state=__s)이 240ms 관찰 창 안에 들어오면 서버의 실제(정지) 상태로
+               state 가 덮어써져 cls:'' 로 간헐 실패한다(로컬 재현 2/10). 관찰 동안만 폴링을 멈추고(__refreshSeq 로
+               이미 날아간 응답도 폐기) 끝나면 원래 refresh 로 다시 건다 — 검사 조건·기대값은 그대로다. */
+            window.__pr17refresh = refresh;
+            refresh = async () => {};
+            __refreshSeq++;
+            clearTimeout(timer);
             const q = m => document.querySelector(`#tabs button[data-mode="${m}"]`);
             const mk = (modes) => { const s = JSON.parse(JSON.stringify(orig)); s.real_trade_local = true;
               s.bot = Object.assign({}, s.bot || {}, {running: modes.length > 0, running_modes: modes,
@@ -8115,7 +8213,7 @@ def t_ux_upgrade():
               and "on" in (pr17t["all"]["cls"] or "").split() and pr17t["all"]["pressed"] == "true"
               and pr17t["all"]["dotSum"] >= 400 and "none" not in (pr17t["all"]["dotShadow"] or "")
               and pr17t["all"]["borderCol"] == "rgb(63, 157, 119)" and pr17t["all"]["bg"] == "rgb(18, 36, 29)", str(pr17t)[:420])
-        pg.evaluate("(() => { state = window.__pr17orig; delete window.__pr17orig; setRealTradeLocal(!!(state && state.real_trade_local === true)); renderBot(state); paintTopModeButtons(); })()")
+        pg.evaluate("(() => { state = window.__pr17orig; delete window.__pr17orig; setRealTradeLocal(!!(state && state.real_trade_local === true)); renderBot(state); paintTopModeButtons(); if (window.__pr17refresh){ refresh = window.__pr17refresh; delete window.__pr17refresh; refresh(); } })()")
         _js17bar = """(() => {
             const box = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el);
               return {h: Math.round(r.height), w: Math.round(r.width), top: Math.round(r.top), padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight)}; };
@@ -9146,8 +9244,9 @@ def t_pr30_eztp_preset_menu_ui():
                     colVis: b ? vis(b.querySelector('.st-col')) : false,
                     idxTxt: idxCard ? idxCard.querySelector('.sc-idx').innerText.trim() : '', info: info};
         })()""")
-        check("#5452·#6739·#6744·#8497·#8498 + #3259 메인 좌하단 헤더 — 전략 탭 이름 + '활성 0/n'·'종목 N'·'+ 추가'·▲(접기) · 매도 '활성 0/…'·'종목 N'('몫' 표기 제거)",
-              re.search(r"활성 0/\d+", menu["bTxt"]) is not None and "단타" in menu["bTxt"] and "종목" in menu["bTxt"] and "+ 추가" in menu["bTxt"]
+        check("#5452·#6739·#6744·#8497·#8498 + #3259 + #3915 메인 좌하단 헤더 — 상단 바와 중복되는 전략 탭 이름 없이 '매수 조건'+'활성 0/n'·'종목 N'·'+ 추가'·▲(접기) · 매도 '활성 0/…'·'종목 N'('몫' 표기 제거)",
+              re.search(r"활성 0/\d+", menu["bTxt"]) is not None and "단타" not in menu["bTxt"] and menu["bTxt"].startswith("매수 조건")
+              and "종목" in menu["bTxt"] and "+ 추가" in menu["bTxt"]
               and "▲" in menu["bTxt"] and "매도 조건" in menu["sTxt"] and re.search(r"활성 0/\d+", menu["sTxt"]) is not None and "종목 " in menu["sTxt"] and "몫" not in menu["sTxt"]
               and "+ 추가" in menu["sTxt"] and menu["colVis"], str(menu)[:240])
         check("#3259·#3261 (528 표본) 메인 좌측 전략 카드 1줄 컴팩트 — ⋮⋮ 핸들 + 이름 + ON/OFF 토글만 · 수식·[모의 초안]·'수치 근거 없음·임시값'·조건 박스 미노출 · 상세는 title 툴팁으로만 · 버튼은 평소 숨김",
@@ -9195,18 +9294,19 @@ def t_pr30_eztp_preset_menu_ui():
         offbadge = pg.evaluate("""(() => { const b = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]'); const sub = b.querySelector('.sub'); const bd = b.querySelector('.st-badge, .st-off-wrap, .strat-hint');
             const hdr = b.querySelector('.strat-sec-h');
             const grp = b.querySelector('.st-grp'); const stt = b.querySelector('.st-t');
-            const gr = grp ? grp.getBoundingClientRect() : null; const tr = stt ? stt.getBoundingClientRect() : null;
+            const tr = stt ? stt.getBoundingClientRect() : null;
             return {sub: sub ? sub.innerText : '', badge: bd ? bd.innerText.trim() : '', dim: b.classList.contains('dim'),
                     hdr: hdr ? hdr.innerText.replace(/\\s+/g, ' ') : '',
                     badgeOff: /탭 (매수|매도) 표시 꺼짐/.test(hdr ? hdr.innerText : ''),
-                    sameRow: !!(gr && tr && Math.abs((gr.top + gr.bottom) / 2 - (tr.top + tr.bottom) / 2) <= 4),
+                    hasGrp: !!grp, sttW: tr ? Math.round(tr.width) : 0,
                     hasBanner: !!b.querySelector('.st-off-banner'), hasNote: !!b.querySelector('.strat-off-note'),
                     hasMumchum: /멈춤/.test(hdr ? hdr.innerText : '')}; })()""")
-        check("#8490~#8493 매수 탭 스위치 끄면 '탭 매수 표시 꺼짐' 배지 없이 음영만 · '단타' 옆 같은 줄에 '매수 조건' · 헤더에 '멈춤' 없음",
+        check("#8490~#8493·#3915 매수 탭 스위치 끄면 '탭 매수 표시 꺼짐' 배지 없이 음영만 · 헤더에 중복 그룹 배지(.st-grp) 삭제하고 '매수 조건'만 · 헤더에 '멈춤' 없음",
               offbadge["badge"] == "" and not offbadge["badgeOff"] and "멈춤" not in offbadge["hdr"]
               and not offbadge["hasBanner"] and not offbadge["hasNote"]
               and not offbadge["hasMumchum"] and offbadge["dim"]
-              and "단타" in offbadge["hdr"] and "매수 조건" in offbadge["hdr"] and offbadge["sameRow"], str(offbadge)[:260])
+              and not offbadge["hasGrp"] and "단타" not in offbadge["hdr"] and "매수 조건" in offbadge["hdr"]
+              and offbadge["sttW"] > 0, str(offbadge)[:260])
         pg.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
         # 전략 탭 인라인 EZTP 편집 — 6탭 · 탭별 전략 목록 · 타점 차트 10,000원 표기
         pg.click("#rail button[data-page='strategy']")
