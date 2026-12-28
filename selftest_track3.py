@@ -408,6 +408,12 @@ def t6_three_presets_sell_mirror_and_engine():
         check(f"{r['name']} — 4슬롯 매도(익절·손절·청산) 규칙 켜짐 · 카드 자체는 꺼짐(enabled=False)",
               r["enabled"] is False
               and all(x["enabled"] is True for s in ("take_profit", "stop_loss", "exit") for x in sl[s]), "")
+        tp2 = sl["take_profit"][1]
+        check(f"{r['name']} — 익절 2단(initial_qty 50%) 이름·note 가 실제 비율 기준과 일치(최초 수량 50% · '잔량 전량' 없음) (#2540)",
+              tp2["ratio_pct"] == 50.0 and tp2["ratio_basis"] == "initial_qty"
+              and "최초 수량 50%" in tp2["name"] and "잔량 전량" not in tp2["name"]
+              and "최초" in tp2["note"] and "남은 잔량 기준 100" not in tp2["note"],
+              f"name={tp2['name']} note={tp2['note'][:80]}")
 
     import argparse
     import kis_bot as kb
