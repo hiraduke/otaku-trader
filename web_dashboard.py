@@ -29278,16 +29278,120 @@ class DashboardHandler(BaseHTTPRequestHandler):
                    "role": getattr(self, "_role", None) or "anonymous", "status": int(code),
                    "remote": bool(remote)})
 
+    # ---- #3370: POST 출처(Origin/Referer) 검증 — 리버스 프록시(HTTPS 외부 도메인 → 127.0.0.1) 뒤에서도
+    #      같은 출처만 허용한다. Host · X-Forwarded-Host(첫 값) · X-Forwarded-Proto 를 scheme+host+port 로
+    #      정규화해 정확히 같을 때만 통과시킨다(부분일치·접미사 우회·타 도메인 CSRF 금지).
+    @staticmethod
+    def _split_host_port(raw):
+        """'host[:port]' · '[::1]:port' · 'scheme://host[:port]' 를 (host_lower, port|None, valid) 로 나눈다."""
+        text = str(raw or "").strip().lower()
+        if not text:
+            return "", None, False
+        if "://" in text:
+            text = urllib.parse.urlsplit(text).netloc
+        if not text:
+            return "", None, False
+        if text.startswith("["):
+            end = text.find("]")
+            if end < 0:
+                return "", None, False
+            host = text[1:end]
+            rest = text[end + 1:]
+            if rest and not rest.startswith(":"):
+                return "", None, False
+            port_text = rest[1:] if rest.startswith(":") else ""
+        else:
+            host = text
+            port_text = ""
+            if text.count(":") == 1:
+                host, port_text = text.split(":", 1)
+        host = host.strip().rstrip(".")
+        if not host or any(ch in host for ch in " /\\@?#"):
+            return "", None, False
+        port = None
+        if port_text:
+            if not port_text.isdigit():
+                return "", None, False
+            port = int(port_text)
+            if not (0 < port < 65536):
+                return "", None, False
+        return host, port, True
+
+    @staticmethod
+    def _first_header_value(raw):
+        """콤마 구분 멀티 값(X-Forwarded-Host/Proto)에서 첫 값만 trim 해 돌려준다."""
+        return str(raw or "").split(",", 1)[0].strip()
+
+    @classmethod
+    def _allowed_origins(cls, headers):
+        """이 요청에서 같은 출처로 인정할 (scheme, host, port, loopback_ok) 목록."""
+        loop_names = ("127.0.0.1", "localhost", "::1")
+        scheme_raw = cls._first_header_value(headers.get("X-Forwarded-Proto")).lower()
+        proxy_scheme = scheme_raw if scheme_raw in ("http", "https") else ""
+        allowed = []
+
+        def _add(raw_host):
+            host, port, ok = cls._split_host_port(raw_host)
+            if not ok:
+                return
+            loop = host in loop_names
+            if loop:
+                schemes = ("http", "https")      # 로컬 직접 접속(http) · 프록시 경유(https) 모두 같은 기계
+            elif proxy_scheme:
+                schemes = (proxy_scheme,)
+            else:
+                schemes = ("http", "https")      # 프록시가 스킴을 알려주지 않으면 호스트 기준으로만 본다
+            for sc in schemes:
+                allowed.append((sc, host, port if port is not None else (443 if sc == "https" else 80), loop))
+
+        _add(headers.get("Host"))
+        fwd_host = cls._first_header_value(headers.get("X-Forwarded-Host"))
+        if fwd_host:
+            _add(fwd_host)
+        return allowed
+
+    @classmethod
+    def _origin_value_matches(cls, value, allowed, allow_path=False):
+        try:
+            parts = urllib.parse.urlsplit(str(value or "").strip())
+        except ValueError:
+            return False
+        scheme = (parts.scheme or "").lower()
+        host = (parts.hostname or "").lower().rstrip(".")
+        if scheme not in ("http", "https") or not host:
+            return False
+        if parts.username is not None or parts.password is not None:
+            return False
+        try:
+            port = parts.port
+        except ValueError:
+            return False
+        if port is None:
+            port = 443 if scheme == "https" else 80
+        if not allow_path:
+            # Origin 헤더는 scheme://host[:port] 까지만 — 경로·질의·조각이 붙으면 위조로 본다
+            if parts.path not in ("", "/") or parts.query or parts.fragment:
+                return False
+        for sc, ehost, eport, loop in allowed:
+            if scheme == sc and port == eport and (host == ehost or (loop and host in ("127.0.0.1", "localhost", "::1"))):
+                return True
+        return False
+
     def _origin_ok(self):
-        """다른 사이트에서 로컬 대시보드를 조작하지 못하게 막는다. (같은 호스트·터널 도메인은 허용)"""
-        origin = self.headers.get("Origin") or ""
-        if not origin:
-            return True
-        host = urllib.parse.urlparse(origin).hostname or ""
-        if host in ("127.0.0.1", "localhost", "::1"):
-            return True
-        req_host = (self.headers.get("Host") or "").split(":")[0].strip().lower()
-        return bool(req_host and host.lower() == req_host)
+        """다른 사이트에서 로컬 대시보드를 조작하지 못하게 막는다. (#3370 같은 출처 Host·X-Forwarded-Host 허용)"""
+        headers = self.headers
+        allowed = self._allowed_origins(headers)
+        if "Origin" in headers:
+            origin = str(headers.get("Origin") or "").strip()
+            if not origin:
+                return False                      # 빈 Origin — 위조/비정상 요청 차단
+            return self._origin_value_matches(origin, allowed, allow_path=False)
+        if "Referer" in headers:
+            referer = str(headers.get("Referer") or "").strip()
+            if not referer:
+                return False
+            return self._origin_value_matches(referer, allowed, allow_path=True)
+        return True
 
     def _parse_json_body(self):
         try:
