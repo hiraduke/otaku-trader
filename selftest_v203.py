@@ -1176,7 +1176,11 @@ def t_ui():
         check("시뮬 봉 주기 — select 제거 · 펼침 버튼 6개(1분/5분/15분/일봉/주봉/월봉)",
               not tabs["sel"] and tabs["labels"] == ["1분", "5분", "15분", "일봉", "주봉", "월봉"], str(tabs))
         pg.click('#prevTfTabs button[data-tf="5m"]')
-        time.sleep(2.0)
+        # #3229 CI 안정화: 고정 2초 대기 대신 5분봉 전환·시뮬 통계 갱신 완료까지 폴링(최대 15초) — 느린 CI 러너에서 간헐 실패 방지
+        try:
+            pg.wait_for_function("RULE.tf === '5m' && document.getElementById('prevStats') && document.getElementById('prevStats').innerText.includes('5분')", timeout=15000)
+        except Exception:
+            pass
         check("시뮬 봉 주기 버튼 클릭 → 5분봉으로 전환", pg.evaluate("RULE.tf") == "5m"
               and "5분" in pg.evaluate("document.getElementById('prevStats').innerText"))
         pg.click('#prevTfTabs button[data-tf="D"]')

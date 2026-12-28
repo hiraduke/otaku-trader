@@ -1022,12 +1022,17 @@ def t4_orderbook_cur_price():
           and "el.textContent = ref && ref.price ? won(ref.price)+\" (\"+ref.src+\")\" : \"—\";" in src.split("function paintOrdRef(){", 1)[1].split("}", 1)[0]
           and src.count("paintOrdRef();") >= 3,
           f"paintOrdRef calls={src.count('paintOrdRef();')}")
+    check("#3189 현재가 강조 행 잔량 막대 — 강조 배경(#1b2a3d) 위에서도 검은 사각형이 아니라 반투명 트랙 + 진한 색 막대 · 잔량 막대와 숫자 사이 3px 여백",
+          ".ob-row.ob-cur .ob-bars{background:rgba(216,222,233,.14)}" in src
+          and ".ob-row.ob-cur .ob-bars i{opacity:.8}" in src
+          and "overflow:hidden;margin-right:3px}" in src,
+          "")
     check("#2488 JS — 가격 숫자 정규화(콤마 제거) · 현재가 0/null/NaN 불일치 시 강조 없음 · 매도·매수 양쪽에 현재가 전달",
           "function obPxNum(v){" in src and 'replace(/[^0-9.+-]/g, "")' in src
           and "const isCur = curPx > 0 && px > 0 && px === curPx;" in src
           and '${isCur ? " ob-cur" : ""}' in src and 'data-cur="1"' in src
           and "const curPx = obPxNum(d.price);" in src
-          and 'obRowHtml(x,"ask",maxQ,selPx,curPx)' in src and 'obRowHtml(x,"bid",maxQ,selPx,curPx)' in src,
+          and 'obRowHtml(x,"ask",maxQ,selPx,curPx,prevClose)' in src and 'obRowHtml(x,"bid",maxQ,selPx,curPx,prevClose)' in src,
           "")
     try:
         from playwright.sync_api import sync_playwright
@@ -1071,7 +1076,7 @@ def t4_orderbook_cur_price():
         check("#2537 현재가 10,000 == 매수 1호가 행 1건만 강조 — 행 전체(호가·바·잔량) 덮음 · inset box-shadow 0.5px 초슬림 테두리 · outline 없음",
               first["n"] == 20 and first["curN"] == 1 and first["px"] == "10000" and first["side"] == "bid"
               and first["curAttr"] == "1" and "10,000" in (first["pxTxt"] or "")
-              and first["rowW"] > first["barsW"] > 20 and first["barsW"] > 0
+              and first["rowW"] > first["barsW"] > 12 and first["barsW"] > 0   # #2995: 가격 옆 상승률% 칸이 들어와 막대 최소 폭 기준 20→12 (겹침 없이 보임)
               and first["olStyle"] == "none"
               and first["bs"] == "rgb(216, 222, 233) 0px 0px 0px 0.5px inset"
               and first["bg"] == "rgb(27, 42, 61)",
@@ -1152,14 +1157,15 @@ def t4_orderbook_cur_price():
             const cur = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')];
             return {n: cur.length, px: cur[0] ? cur[0].dataset.px : null, side: cur[0] ? cur[0].dataset.side : null,
                     old: [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].some(r => r.dataset.px === '10000'),
-                    nowPx: (document.getElementById('obNowPx') || {}).innerText || '',
+                    curTxt: cur[0] ? cur[0].querySelector('.ob-px').innerText.trim() : '',
+                    nowRow: !!document.getElementById('obNowRow') || !!document.querySelector('#obWrap .ob-now-row'),
                     ordRef: (document.getElementById('ordRef') || {}).innerText || ''};
         })()""")
         check("#2488 실시간 호가 갱신 — 서버 현재가 25,650 변경 시 새 일치 행(매수1 25,650)으로 테두리 이동 · 이전 행 해제",
               live1["n"] == 1 and live1["px"] == "25650" and live1["side"] == "bid" and live1["old"] is False
-              and "25,650" in live1["nowPx"], str(live1)[:200])
-        check("#2540 호가 갱신 시 헤더·테두리·좌측 기준가 3곳 모두 25,650 일치",
-              "25,650" in live1["nowPx"] and live1["px"] == "25650" and live1["ordRef"] == "25,650원 (호가 현재가)",
+              and "25,650" in live1["curTxt"], str(live1)[:200])
+        check("#2540·#2995 호가 갱신 시 테두리·좌측 기준가 2곳 모두 25,650 일치 · 중앙 기준가(현재가) 행 없음",
+              live1["px"] == "25650" and live1["ordRef"] == "25,650원 (호가 현재가)" and live1["nowRow"] is False,
               str(live1)[:240])
 
         # --- 6) #2540 25,650 → 25,600 이동: 헤더·테두리·좌측 기준가 3곳 모두 25,600으로 동기화
@@ -1171,12 +1177,12 @@ def t4_orderbook_cur_price():
             const cur = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')];
             return {n: cur.length, px: cur[0] ? cur[0].dataset.px : null, side: cur[0] ? cur[0].dataset.side : null,
                     old: [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].some(r => r.dataset.px === '25650'),
-                    nowPx: (document.getElementById('obNowPx') || {}).innerText || '',
+                    curTxt: cur[0] ? cur[0].querySelector('.ob-px').innerText.trim() : '',
                     ordRef: (document.getElementById('ordRef') || {}).innerText || ''};
         })()""")
-        check("#2540 25,650→25,600 이동 시 헤더·테두리·좌측 기준가 3곳 모두 25,600 일치 · 이전 25,650 행 해제",
+        check("#2540 25,650→25,600 이동 시 테두리·좌측 기준가 2곳 모두 25,600 일치 · 이전 25,650 행 해제",
               moved["n"] == 1 and moved["px"] == "25600" and moved["side"] == "bid" and moved["old"] is False
-              and "25,600" in moved["nowPx"] and moved["ordRef"] == "25,600원 (호가 현재가)",
+              and "25,600" in moved["curTxt"] and moved["ordRef"] == "25,600원 (호가 현재가)",
               str(moved)[:240])
 
         # --- 7) #2540 지정가 선택 행·수동 지정가 입력값은 호가 갱신으로 깨지지 않고 유지 (선택 행 + 현재가 행 box-shadow 병존)
@@ -1206,12 +1212,12 @@ def t4_orderbook_cur_price():
                     ordPrice: (document.getElementById('ordPrice') || {}).value,
                     ordType: ORD.type,
                     ordRef: (document.getElementById('ordRef') || {}).innerText || '',
-                    nowPx: (document.getElementById('obNowPx') || {}).innerText || ''};
+                    curTxt: cur[0] ? cur[0].querySelector('.ob-px').innerText.trim() : ''};
         })()""")
-        check("#2540·#2488 호가가 25,700으로 갱신돼도 지정가 입력값 25600·선택 행은 그대로, 헤더·테두리·기준가는 25,700 동기화",
+        check("#2540·#2488 호가가 25,700으로 갱신돼도 지정가 입력값 25600·선택 행은 그대로, 테두리·기준가는 25,700 동기화",
               keep["curPx"] == "25700" and keep["selPx"] == "25600" and keep["ordPrice"] == "25600"
               and keep["ordType"] == "limit" and keep["ordRef"] == "25,700원 (호가 현재가)"
-              and "25,700" in keep["nowPx"], str(keep)[:260])
+              and "25,700" in keep["curTxt"], str(keep)[:260])
 
         # --- 8) #2540 호가가 비었을 때(종목코드 변경) 기준가 표시가 호가 현재가로 남지 않고 —로 정리
         pg.evaluate("ORD.type='market'; $('ordPrice').value=''; ORD.code=''; $('ordCode').value=''; OB.data=null; OB.code=''; renderOrderbook();")
@@ -1219,6 +1225,70 @@ def t4_orderbook_cur_price():
         empty = pg.evaluate("(() => ({ordRef: (document.getElementById('ordRef') || {}).innerText || '', cur: document.querySelectorAll('#obWrap .ob-row.ob-cur').length}))()")
         check("#2540 호가가 비면 좌측 기준가도 '—'로 정리(이전 호가 현재가 잔존 없음)·테두리 0건",
               empty["ordRef"] == "—" and empty["cur"] == 0, str(empty)[:200])
+
+        # --- 9) #2994·#2995 호가창 3건 — 매수 합계 하단 이동 · 중앙 기준가 삭제 · 가격 옆 전일대비 상승률%
+        httpd.fake_market.ob_price = 10000
+        pg.evaluate("ORD.type='market'; $('ordPrice').value=''; ORD.code='005930'; $('ordCode').value='005930'; loadOrderbook(true);")
+        pg.wait_for_function("OB.data && OB.code === '005930' && OB.data.price === 10000 && document.querySelectorAll('#obWrap .ob-row').length === 20", timeout=20000)
+        time.sleep(0.4)
+        chg = pg.evaluate("""(() => {
+            const wrap = document.getElementById('obWrap');
+            const rows = [...document.querySelectorAll('#obWrap .ob-row')];
+            const askH = wrap.querySelector('.ob-side-h.ask').getBoundingClientRect();
+            const bidH = wrap.querySelector('.ob-side-h.bid').getBoundingClientRect();
+            const asksR = document.getElementById('obAsks').getBoundingClientRect();
+            const bidsR = document.getElementById('obBids').getBoundingClientRect();
+            const noNow = !document.getElementById('obNowRow') && !wrap.querySelector('.ob-now-row');
+            const orderOk = askH.bottom <= asksR.top + 1 && bidsR.bottom <= bidH.top + 1;
+            // 전일종가 10,000 설정 → 매수(10,000 이하)는 down/−, 매도(10,010↑)는 up/+, 10,000 행은 0.00%
+            const keepPrev = OB.data.prev_close;
+            OB.data.prev_close = 10000; renderOrderbook();
+            const r2 = [...document.querySelectorAll('#obWrap .ob-row')];
+            const pick = r => { const p = r.querySelector('.ob-pct'); const px = r.querySelector('.ob-px');
+                const pr = p ? p.getBoundingClientRect() : null, xr = px.getBoundingClientRect(), rr = r.getBoundingClientRect();
+                const bEl = r.querySelector('.ob-bars'), qEl = r.querySelector('.ob-qty');
+                const br = bEl ? bEl.getBoundingClientRect() : null, qr = qEl ? qEl.getBoundingClientRect() : null;
+                return {side: r.dataset.side, lv: r.dataset.lv, px: r.dataset.px, txt: p ? p.innerText.trim() : '',
+                        cls: p ? p.className : '', color: p ? getComputedStyle(p).color : '',
+                        gap: pr ? Math.round((pr.left - xr.right) * 10) / 10 : null,
+                        inRow: pr ? (pr.right <= rr.right + 1 && pr.left >= xr.left - 1 && pr.width > 24) : false,
+                        barQtyGap: (br && qr) ? Math.round((qr.left - br.right) * 10) / 10 : null,
+                        barBg: bEl ? getComputedStyle(bEl).backgroundColor : '',
+                        rowOverflow: r.scrollWidth > r.clientWidth + 1, fs: p ? parseFloat(getComputedStyle(p).fontSize) : 0};
+            };
+            const m = r2.map(pick);
+            const b1 = m.find(x => x.side === 'bid' && x.px === '10000');
+            const b2 = m.find(x => x.side === 'bid' && x.px === '9990') || m.find(x => x.side === 'bid' && x.lv !== '1');
+            const a1 = m.find(x => x.side === 'ask' && x.lv === '1');
+            // 전일종가 없음 → 빈칸(미표시)
+            OB.data.prev_close = 0; renderOrderbook();
+            const noneTxt = [...document.querySelectorAll('#obWrap .ob-pct')].map(e => e.innerText.trim());
+            OB.data.prev_close = keepPrev; renderOrderbook();
+            return {noNow, orderOk, bidHdrTxt: wrap.querySelector('.ob-side-h.bid').innerText.replace(/\s+/g, ' ').trim(),
+                    b1, b2, a1, n: m.length, inRowAll: m.every(x => x.inRow), overflowAny: m.some(x => x.rowOverflow),
+                    noneAllEmpty: noneTxt.length === 20 && noneTxt.every(t => t === ''),
+                    minBarQtyGap: Math.min(...m.map(x => x.barQtyGap == null ? 0 : x.barQtyGap)),
+                    curBarBg: (m.find(x => x.px === '10000') || {}).barBg || '',
+                    normalBarBg: (m.find(x => x.px !== '10000') || {}).barBg || '',
+                    wrapW: Math.round(wrap.getBoundingClientRect().width)};
+        })()""")
+        check("#2995 중앙 기준가(현재가) 행 삭제 — #obNowRow·.ob-now-row 없음",
+              chg["noNow"] is True, str(chg)[:200])
+        check("#2994 매수 호가 합계 줄이 매수 10호가 아래로 이동 — 매도 호가 헤더 위·매수 호가 헤더 아래(ask헤더 < asks < bids < bid헤더)",
+              chg["orderOk"] is True and "합계" in chg["bidHdrTxt"], str(chg)[:200])
+        check("#2995 가격 옆 전일대비 상승률% — 하락 행 down/음수, 보합 행 zero/'0.00%', 상승 행 up/+·행 안에 겹침·잘림 없음",
+              chg["n"] == 20 and chg["b1"]["txt"] == "0.00%" and "zero" in chg["b1"]["cls"]
+              and chg["b2"]["txt"].startswith("-") and "down" in chg["b2"]["cls"]
+              and chg["a1"]["txt"].startswith("+") and "up" in chg["a1"]["cls"]
+              and chg["inRowAll"] and not chg["overflowAny"],
+              str({k: chg.get(k) for k in ("b1", "b2", "a1", "inRowAll", "overflowAny")})[:360])
+        check("#2995 양수 빨강(--up)·음수 파랑(--down)·보합 회색 색 구분 · 전일종가 없을 때 20행 모두 빈칸(미표시)",
+              chg["a1"]["color"] == "rgb(200, 101, 111)" and chg["b2"]["color"] == "rgb(95, 135, 184)"
+              and chg["noneAllEmpty"] is True, str({k: chg.get(k) for k in ("a1", "b2")})[:260])
+        check("#3189 현재가 강조 행 잔량 막대 트랙 — 검은 사각형(#0f1318) 아님(반투명 밝은 트랙) · 모든 행 잔량 막대와 숫자 사이 3px 이상 여백(겹침 없음)",
+              chg["curBarBg"] != "rgb(15, 19, 24)" and chg["curBarBg"] != "rgba(0, 0, 0, 0)"
+              and chg["normalBarBg"] == "rgb(15, 19, 24)" and chg["minBarQtyGap"] >= 3.0,
+              str({k: chg.get(k) for k in ("curBarBg", "normalBarBg", "minBarQtyGap")})[:260])
         check("Playwright 호가창 현재가 행 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback

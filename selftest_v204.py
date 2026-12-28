@@ -1579,12 +1579,18 @@ def t_ui():
         # --- #901 첫 화면 오른쪽 호가창 — 매수호가 아래 빈 여백 없음(매도/매수 칸 같은 높이로 채움)
         ob1 = pg.evaluate("""(() => {
             const w = document.getElementById('obWrap'), ask = document.getElementById('obAsks'), bid = document.getElementById('obBids');
+            const bh = w.querySelector('.ob-side-h.bid');
             const m = () => {
               const wr = w.getBoundingClientRect(), ar = ask.getBoundingClientRect(), br = bid.getBoundingClientRect();
+              const hr = bh ? bh.getBoundingClientRect() : null;
               return {idle: w.classList.contains('ob-idle'), wrapBottom: Math.round(wr.bottom), bidsBottom: Math.round(br.bottom),
                       askH: Math.round(ar.height), bidH: Math.round(br.height),
                       bidText: (bid.innerText || '').trim().slice(0, 60), askText: (ask.innerText || '').trim().slice(0, 40),
-                      gapBelowBids: Math.round(wr.bottom - br.bottom), wrapH: Math.round(wr.height),
+                      gapBelowBids: Math.round(wr.bottom - br.bottom),
+                      bidHdrTop: hr ? Math.round(hr.top) : null, bidHdrBottom: hr ? Math.round(hr.bottom) : null,
+                      gapBelowBidHdr: hr ? Math.round(wr.bottom - hr.bottom) : null,
+                      bidHdrUnderBids: !!hr && hr.top >= br.bottom - 1 && hr.top <= br.bottom + 2,
+                      wrapH: Math.round(wr.height),
                       rows: bid.querySelectorAll('.ob-row').length};
             };
             const loaded = m();
@@ -1593,11 +1599,13 @@ def t_ui():
             ORD.code = oCode; renderOrderbook();
             return {loaded, idle};
         })()""")
-        check("#901·#4903·#4904 첫 화면 오른쪽 호가창 — 자동 복원으로 호가 10단 표시(매도/매수 같은 높이) · 빈 호가창(.ob-idle)은 매수호가 아래 빈 여백 없이 균등 채움",
+        check("#901·#4903·#4904·#2994 첫 화면 오른쪽 호가창 — 자동 복원으로 호가 10단 표시(매도/매수 같은 높이) · 매수 호가 합계 줄은 매수 10호가 아래 · 빈 호가창(.ob-idle)은 합계 줄 아래 빈 여백 없이 균등 채움",
               (not ob1["loaded"]["idle"]) and ob1["loaded"]["rows"] > 0 and ob1["loaded"]["askH"] > 40
               and abs(ob1["loaded"]["askH"] - ob1["loaded"]["bidH"]) <= 2
               and ob1["loaded"]["askText"] != "" and ob1["loaded"]["bidText"] != ""
-              and ob1["idle"]["idle"] and ob1["idle"]["gapBelowBids"] <= 2 and abs(ob1["idle"]["askH"] - ob1["idle"]["bidH"]) <= 2
+              and ob1["loaded"]["bidHdrUnderBids"]
+              and ob1["idle"]["idle"] and ob1["idle"]["gapBelowBidHdr"] <= 2 and ob1["idle"]["bidHdrUnderBids"]
+              and abs(ob1["idle"]["askH"] - ob1["idle"]["bidH"]) <= 2
               and ob1["idle"]["bidText"] != "" and ob1["idle"]["askH"] > 40 and ob1["idle"]["wrapH"] > 80,
               str(ob1)[:420])
 
@@ -8180,6 +8188,7 @@ def t_ux_upgrade():
         pr15seq = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const origApi = window.api, origRefresh = window.refresh; const calls = [];
+            try { clearTimeout(timer); } catch(e) {}   // #3229 CI 안정화: 3초 폴링(refresh)과의 경쟁 방지 — 테스트 중 상태 치환과 실제 응답이 겹치지 않게
             window.api = async (u, o) => { const bd = JSON.parse((o && o.body) || '{}'); if (u === '/api/control') calls.push(bd.action || 'other'); return {ok:true}; };
             window.refresh = async () => {};
             const origState = state;
@@ -8209,6 +8218,7 @@ def t_ux_upgrade():
             out.localStop = calls.slice(); calls.length = 0;
             window.api = origApi; window.refresh = origRefresh; closeModal();
             state = origState; renderBot(state); paintTopModeButtons();
+            try { timer = setTimeout(refresh, 3000); } catch(e) {}
             return out;
         })()""")
         check("#4107·#4111 [전체] 동작 — 외부 터널: 가상+모의만 시작 후 '실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다.' 안내 · 모두 켜지면 모두 중지 · 로컬: 일부만 켜짐(dry)에서 누르면 확인창 후 남은 모의·실전 시작 · 모두 켜짐(실전 포함)에서 누르면 '손절이 걸리지 않습니다' 확인창 후 모두 중지",
@@ -9032,7 +9042,12 @@ def t_pr30_eztp_preset_menu_ui():
         pg.on("console", lambda m: errors.append("console:" + m.text)
               if m.type == "error" and "Failed to load resource" not in m.text else None)
         pg.goto(BASE + "/", wait_until="domcontentloaded")
-        time.sleep(3.0)
+        # #3229 CI 안정화: 고정 3초 대기 대신 EZTP 프리셋(ez_) 전략이 state 에 실려 렌더될 때까지 폴링(최대 20초) — 느린 CI 러너에서 간헐 실패 방지
+        try:
+            pg.wait_for_function("typeof state !== 'undefined' && state && state.strategies && state.strategies.some(s => String(s.id || '').startsWith('ez_'))", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.5)
         pg.evaluate("stratGroup = 'scalp'; renderStrategySummary(state);")
         time.sleep(0.5)
         vtabs = pg.evaluate("[...document.querySelectorAll('#stratVtabs .strat-vtab .vt-txt')].map(e => e.innerText.trim())")
