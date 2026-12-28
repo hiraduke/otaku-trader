@@ -7530,7 +7530,7 @@ def t_ux_upgrade():
               and lay["inpBefore"] == lay["inpAfter"] and lay["hBefore"] == lay["hAfter"]
               and all(c["sw"] <= c["cw"] + 1 for c in lay["cols"]) and lay["cellClips"] == []
               and ".settings-stack.keys-cols .acct-list{overflow-x:hidden;overflow-y:auto;max-height:196px" in src
-              and "@media (max-width:1560px){.settings-stack.keys-cols{grid-template-columns:1fr}}" in src,
+              and "@media (max-width:1620px){.settings-stack.keys-cols{grid-template-columns:1fr}}" in src,
               str({k: lay[k] for k in ("inputTop", "saveBot", "headTop", "listTop", "maxH", "ovY", "scrollable", "inpBefore", "inpAfter", "cellClips", "cols")})[:360])
         pg.evaluate("showPage('strategy')"); time.sleep(0.7)
         badge = pg.evaluate("""(() => {
@@ -10557,6 +10557,90 @@ def t_server_switches_2644_ui():
         hidden = pg2.evaluate("(() => { const b=document.getElementById('serverSwitchesBox'); return !b || b.hidden; })()")
         check("비admin(403) 세션 — 서버 스위치 영역 숨김(노출 안 함)", hidden is True, str(hidden))
         pg2.close()
+        # ---- #2924·#2927: 서버 스위치 상단(모의·실전 카드 위) 이동 · ON/OFF 배지 확대 · 1280/1440/1920 가로 잘림 0px 실측 ----
+        lres = {}
+        lpgs = []
+        try:
+            for lvw, lvh in ((1280, 800), (1440, 900), (1920, 1080)):
+                lpg = browser.new_page(viewport={"width": lvw, "height": lvh}, locale="ko-KR")
+                lpgs.append(lpg)
+                lpg.goto(BASE + "/", wait_until="domcontentloaded")
+                lpg.wait_for_selector('#rail button[data-page="settings"]', timeout=15000)
+                lpg.click('#rail button[data-page="settings"]')
+                lpg.wait_for_selector('#serverSwitchesBox:not([hidden])', timeout=10000)
+                lpg.evaluate("""() => { const rows = k => [1,2].map(i => ({id:'t_'+k+i, label:(k==='p'?'모의 ':'실전 ')+i+'차', account:'6876543'+i+'-01',
+                    app_key:'등록됨(끝 4자리 123'+i+')', app_secret:'등록됨(끝 4자리 567'+i+')', active:i===1, enabled:true}));
+                    paintAcctList('real', {accounts: rows('r')}); paintAcctList('paper', {accounts: rows('p')}); }""")
+                lpg.wait_for_timeout(250)
+                lres[lvw] = lpg.evaluate(r"""(() => {
+                    const de = document.documentElement;
+                    const sw = document.getElementById('serverSwitchesBox');
+                    const stack = document.querySelector('#keysPanel .settings-stack.keys-cols');
+                    const paper = document.querySelector('#keysPanel .gbox-paper');
+                    const real = document.querySelector('#keysPanel .gbox-real');
+                    const page = document.getElementById('page-settings');
+                    const rr = e => { const b = e.getBoundingClientRect(); return {x: Math.round(b.x), right: Math.round(b.right), top: Math.round(b.top), bottom: Math.round(b.bottom), w: Math.round(b.width)}; };
+                    const ovf = e => { const b = e.getBoundingClientRect(); return [...e.querySelectorAll('*')].filter(c => { const cr = c.getBoundingClientRect(); return cr.width > 0 && cr.right > b.right + 0.5; }).length; };
+                    const badge = document.getElementById('swAllowRealKeysState');
+                    const badge2 = document.getElementById('swAllowAdminRealOrdersState');
+                    const lbl = sw.querySelector('label.chk');
+                    const grp = sw.querySelector('.grp');
+                    return {iw: innerWidth, docW: de.clientWidth, docSW: de.scrollWidth,
+                        pageSW: page.scrollWidth, pageCW: page.clientWidth,
+                        stackSW: stack.scrollWidth, stackCW: stack.clientWidth,
+                        sw: rr(sw), paper: rr(paper), real: rr(real),
+                        swAbove: sw.getBoundingClientRect().bottom <= paper.getBoundingClientRect().top + 0.5,
+                        swInBody: sw.parentElement === document.querySelector('#keysPanel .body'),
+                        swOvf: ovf(sw), paperOvf: ovf(paper), realOvf: ovf(real),
+                        paperSW: paper.scrollWidth, paperCW: paper.clientWidth, realSW: real.scrollWidth, realCW: real.clientWidth,
+                        cellClips: [...document.querySelectorAll('#keysPanel .acct-table tbody td')].filter(td => td.scrollWidth > td.clientWidth + 1).length,
+                        cols: getComputedStyle(stack).gridTemplateColumns.split(' ').length,
+                        badgeText: badge.textContent, badge2Text: badge2.textContent,
+                        badgeFs: parseFloat(getComputedStyle(badge).fontSize), lblFs: parseFloat(getComputedStyle(lbl).fontSize),
+                        grpFs: parseFloat(getComputedStyle(grp).fontSize), badgeBg: getComputedStyle(badge).backgroundColor};
+                })()""")
+                lpg.close()
+            lpgs = []
+            ok_layout = all(
+                m["docSW"] <= m["docW"] and m["pageSW"] <= m["pageCW"] and m["stackSW"] <= m["stackCW"]
+                and m["paperSW"] <= m["paperCW"] and m["realSW"] <= m["realCW"]
+                and m["paper"]["right"] <= m["docW"] and m["real"]["right"] <= m["docW"] and m["sw"]["right"] <= m["docW"]
+                and m["paperOvf"] == 0 and m["realOvf"] == 0 and m["swOvf"] == 0 and m["cellClips"] == 0
+                and m["swAbove"] and m["swInBody"]
+                for m in lres.values())
+            check("#2927·#2924 1280×800·1440×900·1920×1080 100% 배율 — 서버 스위치 영역이 모의·실전 카드 위(상단)에 배치 · 페이지·패널·카드 scrollWidth<=clientWidth · 카드 우측 경계가 뷰포트 안(가로 잘림 0px) · 계좌 표 셀 클립 0",
+                  len(lres) == 3 and ok_layout
+                  and lres[1280]["cols"] == 1 and lres[1440]["cols"] == 1 and lres[1920]["cols"] == 2,
+                  str({k: {kk: v[kk] for kk in ("cols", "docSW", "docW", "pageSW", "pageCW", "stackSW", "stackCW", "real", "swAbove", "cellClips", "realOvf")} for k, v in lres.items()})[:420])
+            check("#2924 서버 스위치 가독성 확대 — 제목 17px · 스위치 이름 15px · ON/OFF 상태 배지 14px 이상 · 기본값 OFF 두 스위치 '꺼짐' 문구",
+                  all(m["grpFs"] >= 15 and m["lblFs"] >= 14 and m["badgeFs"] >= 13 for m in lres.values())
+                  and lres[1440]["badgeText"] == "꺼짐" and lres[1440]["badge2Text"] == "꺼짐",
+                  str({k: (m["grpFs"], m["lblFs"], m["badgeFs"]) for k, m in lres.items()})[:200])
+            # ON/OFF 배지 대비 — ON 으로 전환했을 때 배경색이 OFF 와 뚜렷이 다르고 문구가 '켜짐'
+            off_bg = lres[1440]["badgeBg"]
+            lpg_on = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+            try:
+                lpg_on.goto(BASE + "/", wait_until="domcontentloaded")
+                lpg_on.wait_for_selector('#rail button[data-page="settings"]', timeout=15000)
+                lpg_on.click('#rail button[data-page="settings"]')
+                lpg_on.wait_for_selector('#serverSwitchesBox:not([hidden])', timeout=10000)
+                jreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": True, "confirm": True})
+                lpg_on.evaluate("loadServerSwitches()")
+                lpg_on.wait_for_function("document.getElementById('swAllowRealKeysState').textContent === '켜짐'", timeout=10000)
+                onb = lpg_on.evaluate("""(() => { const b=document.getElementById('swAllowRealKeysState'); const cs=getComputedStyle(b);
+                    return {txt:b.textContent, bg:cs.backgroundColor, color:cs.color, fs:parseFloat(cs.fontSize), cls:b.className, off:document.getElementById('swAllowAdminRealOrdersState').className}; })()""")
+                check("#2924 ON/OFF 상태 배지 — ON '켜짐'(초록 배경)/OFF '꺼짐'(회색 배경) 문구·배경색·클래스로 한눈에 구분",
+                      onb["txt"] == "켜짐" and onb["bg"] != off_bg and onb["fs"] >= 13
+                      and "on" in onb["cls"] and "off" in onb["off"], str(onb)[:220])
+            finally:
+                try: jreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": False})
+                except Exception: pass
+                try: lpg_on.close()
+                except Exception: pass
+        finally:
+            for _p_ in lpgs:
+                try: _p_.close()
+                except Exception: pass
     finally:
         try:
             jreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": False})

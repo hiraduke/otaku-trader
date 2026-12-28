@@ -718,7 +718,7 @@ def t_ui_polish_static():
           and 'if (f){ lsub.textContent = ""; lsub.title = "로그 파일: " + f; }' in src
           and "오늘 기록" not in src
           and '.acct-list{overflow-x:hidden;overflow-y:auto;max-height:196px' in src
-          and '@media (max-width:1560px){.settings-stack.keys-cols{grid-template-columns:1fr}}' in src
+          and '@media (max-width:1620px){.settings-stack.keys-cols{grid-template-columns:1fr}}' in src
           and src.index('id="btnSaveRealAcct"') < src.index('id="acctListReal"')
           and src.index('id="btnSavePaperAcct"') < src.index('id="acctListPaper"')
           and ".sc-sel-badge{" in src and 'sb.textContent = "선택됨"' in src
