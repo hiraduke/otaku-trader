@@ -222,7 +222,7 @@ def _make_chart_bars(n=220, base=25600):
     return bars
 
 
-def _start_server(ob_price=10000, with_bars=False, bar_base=None):
+def _start_server(ob_price=10000, with_bars=False, bar_base=None, quote=None):
     run_dir = os.path.join(WORK, "run")
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir, exist_ok=True)
@@ -296,7 +296,7 @@ def _start_server(ob_price=10000, with_bars=False, bar_base=None):
         def chart_bars(self, *a, **k): return ([], "mock", "", False, "")
         def minute_bars(self, *a, **k): return ([], "mock", "", False, "")
         def orderbook(self, code, mode="dry", quote_kind=None): return wd.generate_orderbook(code, self.ob_price, name="테스트")
-        def cached_quote(self, code, max_age=180.0): return None
+        def cached_quote(self, code, max_age=180.0): return dict(self.quote) if getattr(self, "quote", None) else None
         # #2597~#2601: 모의(live) 모드 상태 조회용 잔고 스냅샷
         def balance_snapshot(self, mode="live"):
             return {"ok": True, "cash": 10_000_000, "stock_value": 0, "total_value": 10_000_000,
@@ -307,6 +307,7 @@ def _start_server(ob_price=10000, with_bars=False, bar_base=None):
 
     cfg["runner"] = FakeRunner()
     cfg["market"] = FakeMarket()
+    cfg["market"].quote = quote      # #3933: 실시간/장외 시세 캐시 시나리오용(기본 None)
     cfg["trader"] = wd.ManualTrader(cfg)
     for k in ("collector", "nightly", "feed", "access"):
         cfg[k] = None
@@ -2804,8 +2805,9 @@ def t5_chart_order_lines():
                   and sl_up["price"] != sl0["price"],
                   str({k: sl_up.get(k) for k in ("price", "pct", "ref", "expPct", "expTxt", "tagTxt")})[:300])
             ref_chg = pg.evaluate(r"""(id) => {
-                const old = OB.data.price;
-                OB.data.price = 26000;
+                /* #3933: 기준가는 '현재 호가/체결(실시간)' 이 최우선 — 화면이 실시간 호가(WS)로 받은 현재가가 26,000원으로 바뀌면 라벨 % 재계산 */
+                const old = OB.data.price, oldSrc = OB.data.source;
+                OB.data.price = 26000; OB.data.source = "ws";
                 try { ChartOrderLines.sync(); } catch(e){}
                 const d1 = ChartOrderLines.drafts().find(x => x.id === id);
                 const it1 = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
@@ -2815,7 +2817,7 @@ def t5_chart_order_lines():
                     txt1 = (v > 0 ? '+' : '') + v.toFixed(1) + '%'; }
                 const r1 = {pct: d1 ? d1.pct : null, exp: exp1, txt: txt1,
                            tagTxt: it1 ? it1.querySelector('.col-tag-txt').innerText.trim() : ''};
-                OB.data.price = old;
+                OB.data.price = old; OB.data.source = oldSrc;
                 try { ChartOrderLines.sync(); } catch(e){}
                 const d2 = ChartOrderLines.drafts().find(x => x.id === id);
                 const oldRef = (orderRef() && Number(orderRef().price)) || 0;
@@ -3264,6 +3266,250 @@ def t7_mobile_390_snap_pct():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [8] #3933 차트 기준가 단일화 · 상단 옵션 줄 이동 (#3927)
+def t8_chart_refprice_3933():
+    print("\n[8] #3933 차트 기준가 단일화 — 실시간 > 애프터 마감 > 정규장 마감 > 차트 종가 · 출처 배지 · 마지막 캔들 반영 · [전체 봉] 우측 옵션 줄 이동(#3927)")
+    import datetime as _dt
+    from datetime import datetime as _dtn
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    try:
+        import chart_order_lines as col
+    except Exception:  # noqa: BLE001
+        col = None
+    js = col.order_lines_js() if col is not None else ""
+
+    # ---- 1) 정적 검사
+    i_tf = src.find('<span class="chctrl" id="chTf">')
+    i_chk = src.find('<span class="ch-checks" id="chChecks"')
+    i_legend = src.find('<div class="chart-legend legend-top" id="chartLegend">')
+    check("#3933 정적 — 서버 단일 기준가 헬퍼(resolve_ref_price · 우선순위 실시간 > 애프터 마감 > 정규장 마감 > 차트 종가) · /api/chart·/api/orderbook ref · 클라 chartRefQuote·applyChartRefOverlay·paintChartRef · 헤더 배지 #chPxSrc",
+          "def resolve_ref_price(" in src
+          and 'REF_PRICE_LABEL = {"live": "실시간", "after_close": "애프터 마감",' in src
+          and '"regular_close": "정규장 마감", "chart_close": "차트 종가"}' in src
+          and "def _ref_session_now(" in src and "def _ref_quote_date(" in src
+          and 'ob["ref"] = resolve_ref_price(' in src and '"ref": ref_price,' in src
+          and "function chartRefQuote()" in src and "function applyChartRefOverlay(ref)" in src
+          and "function paintChartRef(force, skipDraw)" in src and "CHART_REF_RANK" in src
+          and '<span class="px-src" id="chPxSrc" hidden></span>' in src
+          and "chartRefQuote()" in js and "function refInfoNow()" in js,
+          "")
+    check("#3933·#3927 정적 — chart_order_lines 기준가가 단일 헬퍼(chartRefQuote) 사용(curPriceNow·liveRefPrice) · 드롭다운 툴팁에 기준가 출처 표시 · #chChecks 가 #chTf(차트 헤더 2줄, [전체 봉] 뒤)로 이동해 #chartLegend 에서 제거",
+          i_tf >= 0 and i_chk > i_tf and i_legend > i_chk
+          and src.count('id="chChecks"') == 1
+          and "function curPriceNow(){" in js and "const ri = refInfoNow();" in js
+          and "function liveRefPrice(){" in js
+          and 'sel.title = quickKindTitle(k) + (refTxt ? " · " + refTxt : "");' in js
+          and '.ch-row2 .ch-checks{flex:0 0 auto;' in src
+          and '@media (max-width:640px){#chChecks{flex:0 1 auto;min-width:0;max-width:100%;white-space:normal}}' in src,
+          f"tf={i_tf} chk={i_chk} legend={i_legend}")
+
+    # ---- 2) 백엔드 단위 — resolve_ref_price (차트 51,900 + 정규장 54,800 / 애프터 54,100 / 실시간)
+    ftmp = os.path.join(WORK, "_refprice_3933")
+    shutil.rmtree(ftmp, ignore_errors=True); os.makedirs(ftmp, exist_ok=True)
+    import data_collector as dc
+    db = dc.cache_db_path(ftmp)
+
+    class _MQ:
+        def __init__(self): self.q = None
+        def cached_quote(self, code, max_age=180.0): return dict(self.q) if self.q else None
+
+    mq = _MQ()
+    fcfg = {"market": mq, "data_dir": ftmp}
+    now_pre = _dtn(2026, 12, 29, 7, 45)
+    r0 = wd.resolve_ref_price(fcfg, "005930", last_bar_close=51900, prev_bar_close=44396,
+                              last_bar_date="20261224", now=now_pre)
+    check("#3933 백엔드 — 로컬 일봉 종가 51,900 만 있을 때: 기준가 51,900 · '차트 종가' (가장 낮은 우선순위)",
+          r0 and r0["price"] == 51900 and r0["source"] == "chart_close" and r0["label"] == "차트 종가",
+          str(r0)[:200])
+    dc.save_minute_bars(db, "005930", [
+        {"ts": "202612280900", "o": 50000, "h": 50100, "l": 49900, "c": 50000, "v": 100},
+        {"ts": "202612281200", "o": 51000, "h": 52000, "l": 50800, "c": 51500, "v": 200},
+        {"ts": "202612281530", "o": 54000, "h": 55000, "l": 53900, "c": 54800, "v": 300}])
+    r1 = wd.resolve_ref_price(fcfg, "005930", last_bar_close=51900, prev_bar_close=44396,
+                              last_bar_date="20261224", now=now_pre)
+    check("#3933 백엔드 — 정규장 15:30 마감 54,800(수집 1m) 이 차트 51,900 보다 우선 → 기준가 54,800 · '정규장 마감' · 차트 마지막 봉(51,900) 대비 +5.59%",
+          r1 and r1["price"] == 54800 and r1["source"] == "regular_close" and r1["label"] == "정규장 마감"
+          and r1["prev_close"] == 51900 and r1["change_pct"] == 5.59
+          and r1["bar"] and r1["bar"]["d"] == "20261228" and r1["bar"]["c"] == 54800,
+          str(r1)[:260])
+    dc.save_nxt_minute(db, "005930", [
+        {"ts": "202612281540", "o": 54800, "h": 54900, "l": 54700, "c": 54750, "v": 50},
+        {"ts": "202612281810", "o": 54500, "h": 54600, "l": 54300, "c": 54400, "v": 80},
+        {"ts": "202612282000", "o": 54200, "h": 54250, "l": 54050, "c": 54100, "v": 90}])
+    r2 = wd.resolve_ref_price(fcfg, "005930", last_bar_close=51900, prev_bar_close=44396,
+                              last_bar_date="20261224", now=now_pre)
+    check("#3933 백엔드 — 애프터 20:00 마감 54,100(NXT 수집) 이 있으면 같은 날짜 안에서 정규장 54,800 보다 우선 → 기준가 54,100 · '애프터 마감'",
+          r2 and r2["price"] == 54100 and r2["source"] == "after_close" and r2["label"] == "애프터 마감"
+          and r2["bar"] and r2["bar"]["d"] == "20261228" and r2["bar"]["c"] == 54100,
+          str(r2)[:260])
+    r4 = wd.resolve_ref_price(fcfg, "005930", last_bar_close=51900, prev_bar_close=44396,
+                              last_bar_date="20261224", live_price=54500, now=now_pre)
+    check("#3933 백엔드 — 방금 받은 WS 호가(live_price 54,500) 가 있으면 '실시간' 이 최우선 → 기준가 54,500",
+          r4 and r4["price"] == 54500 and r4["source"] == "live" and r4["label"] == "실시간", str(r4)[:200])
+    mq.q = {"price": 54300, "ws": True, "prev_close": 54800, "tick_time": "101500"}
+    r3 = wd.resolve_ref_price(fcfg, "005930", last_bar_close=51900, prev_bar_close=44396,
+                              last_bar_date="20261224", now=_dtn(2026, 12, 29, 10, 30))
+    check("#3933 백엔드 — 정규장 중 실시간 WS 체결 54,300 이 살아 있으면 최우선 '실시간' → 기준가 54,300",
+          r3 and r3["price"] == 54300 and r3["source"] == "live" and r3["label"] == "실시간", str(r3)[:200])
+    mq.q = None
+
+    # ---- 3) Playwright 실화면 — 1440/1920 한 줄 배치(#3927) · 헤더=드롭다운=주문선=마지막 캔들 기준가 일치(#3933) · 390px
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#3933 기준가)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54800, with_bars=True, bar_base=51900)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#3933 기준가)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_db = dc.cache_db_path(os.path.join(WORK, "run"))
+    _now = _dtn.now()
+    _d = _now.date()
+    if _now.weekday() >= 5 or (_now.hour * 100 + _now.minute) < 900:
+        _d -= _dt.timedelta(days=1)
+        while _d.weekday() >= 5:
+            _d -= _dt.timedelta(days=1)
+    d8 = _d.strftime("%Y%m%d")
+
+    def _reg(close):
+        if os.path.exists(run_db):
+            os.remove(run_db)
+        dc.save_minute_bars(run_db, "005930", [
+            {"ts": d8 + "0900", "o": 50000, "h": 50100, "l": 49900, "c": 50000, "v": 100},
+            {"ts": d8 + "1200", "o": 51000, "h": 52000, "l": 50800, "c": 51500, "v": 200},
+            {"ts": d8 + "1530", "o": 54000, "h": 55000, "l": 53900, "c": close, "v": 300}])
+
+    def _nxt(close):
+        dc.save_nxt_minute(run_db, "005930", [
+            {"ts": d8 + "1540", "o": 54800, "h": 54900, "l": 54700, "c": 54750, "v": 50},
+            {"ts": d8 + "2000", "o": 54200, "h": 54250, "l": 54050, "c": close, "v": 90}])
+
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        _reg(54800)
+        wd._REF_PRICE_MEM.clear()
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.5)
+
+        def _snap():
+            return pg.evaluate(r"""(() => {
+                const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {x:+b.x.toFixed(0), y:+b.y.toFixed(0), w:+b.width.toFixed(0), h:+b.height.toFixed(0), r:+b.right.toFixed(0), b:+b.bottom.toFixed(0)}; };
+                const q = s => document.querySelector(s);
+                const ref = chartRefQuote();
+                const bars = CH.data.bars || [];
+                const last = bars[bars.length-1] || {}, prev = bars[bars.length-2] || {};
+                const chk = q('#chChecks'), row2 = q('.ch-row2'), fit = q('#chFit'), legend = q('#chartLegend');
+                const cr = chk ? chk.getBoundingClientRect() : null, fr = fit ? fit.getBoundingClientRect() : null;
+                return {vw: innerWidth, docSw: document.documentElement.scrollWidth,
+                        chPx: (q('#chPx')||{}).innerText || '', srcTxt: (q('#chPxSrc')||{}).innerText || '',
+                        srcHidden: (q('#chPxSrc')||{}).hidden, srcCls: (q('#chPxSrc')||{}).className || '',
+                        ref: ref, cur: ChartOrderLines._curPrice(), refInfo: ChartOrderLines._refInfo(),
+                        last: {d: last.d, c: last.c, o: last.o, h: last.h, l: last.l}, prev: {d: prev.d, c: prev.c},
+                        badge: (CH._geom && CH._geom.priceBadge) ? CH._geom.priceBadge.text : null,
+                        buyOpts: [...(q('#chartQuickSel_buy')||{options:[]}).options].map(o => o.textContent),
+                        buyTitle: (q('#chartQuickSel_buy')||{}).title || '',
+                        hintTitle: (q('#chartQuickHint')||{}).title || '',
+                        row2: R(row2), fit: R(fit), checks: R(chk), checksSw: chk ? chk.scrollWidth : -1,
+                        checksCw: chk ? chk.clientWidth : -1, legend: R(legend),
+                        inRow2: !!(row2 && chk && row2.contains(chk) && q('#chTf').contains(chk)),
+                        inLegend: !!(legend && chk && legend.contains(chk)),
+                        afterFit: !!(cr && fr && cr.left >= fr.right - 1),
+                        sameLine: !!(cr && fr && Math.abs((cr.top + cr.bottom)/2 - (fr.top + fr.bottom)/2) <= 8)};
+            })()""")
+
+        s1 = _snap()
+        check("#3933 실화면(1440) 정규장 마감 시나리오 — 차트 51,900 + 정규장 54,800 → 헤더 54,800원 · 배지 '정규장 마감' · 드롭다운·주문선 기준 54,800 · 마지막 캔들·종가 배지 54,800 (모순 0)",
+              s1["ref"]["price"] == 54800 and s1["ref"]["source"] == "regular_close"
+              and "54,800원" in s1["chPx"] and s1["srcTxt"] == "정규장 마감" and not s1["srcHidden"]
+              and s1["cur"] == 54800 and s1["refInfo"] and s1["refInfo"]["price"] == 54800
+              and s1["buyOpts"][1] == "-0.5% · 54,500원" and s1["buyOpts"][2] == "-1.0% · 54,300원"
+              and "기준 54,800원 (정규장 마감)" in s1["buyTitle"]
+              and s1["last"]["c"] == 54800 and s1["last"]["d"] == d8 and s1["prev"]["c"] == 51900
+              and s1["badge"] == "54,800",
+              str({k: s1.get(k) for k in ("chPx", "srcTxt", "ref", "cur", "last", "prev", "badge", "buyOpts")})[:420])
+        check("#3933·#3927 실화면(1440) 헤더 2줄 한 줄 배치 — #chChecks 가 #chTf([전체 봉] 오른쪽) 한 줄(row2 높이 ≤ 34) · 범례에서 제거 · 가로 넘침 0",
+              s1["vw"] == 1440 and s1["docSw"] == 1440 and s1["inRow2"] and not s1["inLegend"]
+              and s1["afterFit"] and s1["sameLine"] and s1["row2"]["h"] <= 34
+              and s1["checks"]["h"] <= 30 and s1["checksSw"] <= s1["checksCw"] + 1
+              and s1["legend"]["h"] <= 44,
+              str({k: s1.get(k) for k in ("vw", "docSw", "inRow2", "inLegend", "afterFit", "sameLine", "row2", "fit", "checks", "checksSw", "checksCw", "legend")})[:400])
+
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        d1 = pg.evaluate("(() => { const d = ChartOrderLines.drafts()[0]; const t = document.querySelector('#chartOrderLines .colq-draft .col-tag'); return {price: d && d.price, pct: d && d.pct, tag: t ? t.innerText.replace(/\\s+/g,' ').trim() : ''}; })()")
+        check("#3933 주문선 % 라벨도 헤더·드롭다운과 같은 기준가 — 54,800 기준 매수 -1.0% → 54,300 · -0.9%",
+              d1["price"] == 54300 and abs((d1["pct"] or 0) + 0.9124) < 0.05 and "54,300" in d1["tag"] and "(-0.9%)" in d1["tag"], str(d1))
+        pg.evaluate("(() => { for (let k = 0; k < 20; k++){ const x = document.querySelector('#chartOrderLines .colq-draft [data-act=\"close\"]'); if (!x) break; x.click(); } })()")
+
+        _nxt(54100)
+        wd._REF_PRICE_MEM.clear()
+        pg.evaluate("loadOrderbook(true)")
+        time.sleep(1.2)
+        s2 = _snap()
+        check("#3933 실화면(1440) 애프터 마감 시나리오 — 차트 51,900 + 정규장 54,800 + 애프터 54,100 → 헤더 54,100원 · 배지 '애프터 마감' · 드롭다운 기준 54,100(-0.5% 53,800원) · 마지막 캔들·종가 배지 54,100",
+              s2["ref"]["price"] == 54100 and s2["ref"]["source"] == "after_close"
+              and "54,100원" in s2["chPx"] and s2["srcTxt"] == "애프터 마감"
+              and s2["cur"] == 54100 and s2["buyOpts"][1] == "-0.5% · 53,800원"
+              and s2["last"]["c"] == 54100 and s2["prev"]["c"] == 51900 and s2["badge"] == "54,100",
+              str({k: s2.get(k) for k in ("chPx", "srcTxt", "ref", "cur", "last", "prev", "badge", "buyOpts")})[:420])
+        pg.select_option("#chartQuickSel_sell", value="1.0")
+        time.sleep(0.35)
+        d2 = pg.evaluate("(() => { const d = ChartOrderLines.drafts()[0]; const t = document.querySelector('#chartOrderLines .colq-draft .col-tag'); return {price: d && d.price, pct: d && d.pct, tag: t ? t.innerText.replace(/\\s+/g,' ').trim() : ''}; })()")
+        check("#3933 애프터 기준 주문선 % — 54,100 기준 매도 +1.0% → 54,600 · +0.9%",
+              d2["price"] == 54600 and abs((d2["pct"] or 0) - 0.9242) < 0.05 and "54,600" in d2["tag"] and "(+0.9%)" in d2["tag"], str(d2))
+
+        pg.set_viewport_size({"width": 1920, "height": 1000})
+        time.sleep(0.8)
+        s1920 = _snap()
+        check("#3927 1920px — #chChecks 가 [전체 봉] 오른쪽 한 줄(높이 ≤ 34 · 같은 줄 · 범례 제거) · 가로 넘침 0",
+              s1920["vw"] == 1920 and s1920["docSw"] == 1920 and s1920["inRow2"] and not s1920["inLegend"]
+              and s1920["afterFit"] and s1920["sameLine"] and s1920["row2"]["h"] <= 34
+              and s1920["checks"]["h"] <= 30 and s1920["checksSw"] <= s1920["checksCw"] + 1,
+              str({k: s1920.get(k) for k in ("vw", "docSw", "row2", "fit", "checks", "checksSw", "checksCw")})[:300])
+
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.9)
+        pg.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.2)
+        m390 = _snap()
+        check("#3927·#3870 390px 모바일 — #chChecks 줄바꿈으로 화면 안(오른쪽 잘림 0: right ≤ 390 · scrollWidth ≤ clientWidth) · 페이지 가로 넘침 0",
+              m390["vw"] == 390 and m390["docSw"] == 390 and m390["inRow2"]
+              and m390["checks"]["r"] <= 390.5 and m390["checks"]["x"] >= 0
+              and m390["checksSw"] <= m390["checksCw"] + 1,
+              str({k: m390.get(k) for k in ("vw", "docSw", "checks", "checksSw", "checksCw")})[:300])
+        check("#3933 Playwright 1440·1920·390 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #3933 기준가 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -3272,6 +3518,7 @@ def main():
     t5_chart_order_lines()
     t6_live_bar_chart()
     t7_mobile_390_snap_pct()
+    t8_chart_refprice_3933()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

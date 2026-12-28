@@ -2403,11 +2403,13 @@ def t_ui():
               and len(_e4["bottom"]) >= 2, str(_e4)[:320])
         _e5 = pg.evaluate(r"""(() => {
             const q = s => document.querySelector(s);
-            const leg = q('#chartLegend'), chk = q('#chChecks');
+            const leg = q('#chartLegend'), chk = q('#chChecks'), row2 = q('.ch-row2'), fit = q('#chFit'), ctrl = q('#chTf');
             const ids = ['indEntry','indCost','indTrLine','chTrLine','bottomMode'].map(id => !!document.getElementById(id));
             const inLegend = !!(chk && chk.parentElement === leg);
+            const inRow2 = !!(chk && row2 && row2.contains(chk) && ctrl && ctrl.contains(chk));
+            const cr = chk ? chk.getBoundingClientRect() : null, fr = fit ? fit.getBoundingClientRect() : null;
             const order = [...leg.children].map(c => c.id || c.className || '');
-            const csfIdx = order.indexOf('chStratFilter'), chkIdx = order.findIndex(x => x === 'chChecks' || x === 'ch-checks'), srcIdx = order.indexOf('chSource');
+            const srcIdx = order.indexOf('chSource');
             const small = [...document.querySelectorAll('#chartLegend *, .ind-bar *, .chart-head *')]
                 .filter(el => el.children.length === 0 && (el.innerText || '').trim())
                 .map(el => ({t: el.innerText.trim().slice(0, 14), fs: parseFloat(getComputedStyle(el).fontSize)}))
@@ -2418,11 +2420,16 @@ def t_ui():
                 .filter(el => { const r = el.getBoundingClientRect(), p = el.closest('.chart-head,.ind-bar,#chartLegend').getBoundingClientRect();
                     return r.top < p.top - 0.5 || r.bottom > p.bottom + 0.5 || r.left < p.left - 0.5 || r.right > p.right + 0.5; })
                 .map(el => (el.innerText || el.id || '').trim().slice(0, 16));
-            return {ids, inLegend, order, csfBeforeChk: csfIdx >= 0 && chkIdx > csfIdx, chkBeforeSrc: chkIdx >= 0 && srcIdx > chkIdx,
-                    small, clipped, symTopGap: +(sr.top - hr.top).toFixed(1), headRows: document.querySelectorAll('.chart-head .ch-row').length};
+            return {ids, inLegend, inRow2, afterFit: !!(cr && fr && cr.left >= fr.right - 1),
+                    sameLine: !!(cr && fr && Math.abs((cr.top + cr.bottom)/2 - (fr.top + fr.bottom)/2) <= 8),
+                    row2H: row2 ? Math.round(row2.getBoundingClientRect().height) : -1,
+                    chkH: chk ? Math.round(cr.height) : -1,
+                    order, srcIdx, small, clipped, symTopGap: +(sr.top - hr.top).toFixed(1),
+                    headRows: document.querySelectorAll('.chart-head .ch-row').length};
         })()""")
-        check("#2941 5번 상단 컨트롤 바 정리 — 진입가·평단·손절·거래대금 기준·하단 선택이 #chartLegend 한 묶음(전략 체크 뒤 · chSource 앞) · 12px 이상 · 잘림 0 · 위쪽 여유 · 차트 바 2줄",
-              all(_e5["ids"]) and _e5["inLegend"] and _e5["csfBeforeChk"] and _e5["chkBeforeSrc"]
+        check("#3933·#3927 상단 옵션 줄 이동 — 진입가·평단·손절·거래대금 기준·하단 선택(#chChecks)이 차트 헤더 2줄(#chTf, [전체 봉] 오른쪽) 한 줄 · 범례에서 제거 · 12px 이상 · 잘림 0 · 위쪽 여유 · 차트 바 2줄",
+              all(_e5["ids"]) and (not _e5["inLegend"]) and _e5["inRow2"] and _e5["afterFit"] and _e5["sameLine"]
+              and _e5["row2H"] <= 34 and _e5["chkH"] <= 30
               and not _e5["small"] and not _e5["clipped"] and _e5["symTopGap"] >= 0 and _e5["headRows"] == 2, str(_e5)[:360])
 
         # --- #866 조건식 빌더 · 타점차트 드래그 시 차트 사라짐 수정

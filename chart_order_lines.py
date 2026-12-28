@@ -248,8 +248,19 @@ const ChartOrderLines = (function(){
     if (k === "tp") return "익절 — 현재가 기준 +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 손을 떼면 그 가격에 지정가 매도 주문)";
     return "손절 — 현재가 기준 -% 아래 가격에 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 조건부 감시(스톱) API 연동 전까지 드래그로 위치만 옮기고 주문을 보내지 않습니다";
   }
-  /* 현재가 기준 — 기존 orderRef() 우선(호가 현재가 · 보유 현재가 · 최근 봉 종가), 없으면 호가·차트 종가 */
+  /* #3933: 기준가 — 차트 헤더 현재가와 같은 단일 헬퍼(chartRefQuote) 우선.
+     우선순위: 현재 호가/체결(실시간) > 애프터/NXT 마감 > 정규장 마감 > 차트 마지막 봉 종가.
+     헤더 현재가·드롭다운 % 계산·주문선 % 라벨이 항상 같은 값을 쓴다. */
+  function refInfoNow(){
+    try { if (typeof chartRefQuote === "function"){
+            const r = chartRefQuote();
+            if (r && Number(r.price) > 0) return {price: Number(r.price), label: String(r.label || ""), as_of: String(r.as_of || ""), source: String(r.source || "")}; }
+    } catch(e){}
+    return null;
+  }
   function curPriceNow(){
+    const ri = refInfoNow();
+    if (ri) return ri.price;
     try { const r = (typeof orderRef === "function") ? orderRef() : null;
           if (r && Number(r.price) > 0) return Number(r.price); } catch(e){}
     try { const d = (typeof CH !== "undefined" && CH) ? CH.data : null; const b = d && d.bars;
@@ -257,8 +268,10 @@ const ChartOrderLines = (function(){
     try { if (typeof OB !== "undefined" && OB && OB.data && Number(OB.data.price) > 0) return Number(OB.data.price); } catch(e){}
     return 0;
   }
-  /* #3787: 드래그·입력·현재가 갱신 시 라벨 %를 현재가(orderRef) 대비 실제 값으로 재계산 — ref 유효할 때만 */
+  /* #3787·#3933: 드래그·입력·현재가 갱신 시 라벨 %를 단일 기준가(chartRefQuote) 대비 실제 값으로 재계산 — ref 유효할 때만 */
   function liveRefPrice(){
+    const ri = refInfoNow();
+    if (ri) return ri.price;
     try { const r = (typeof orderRef === "function") ? orderRef() : null;
           if (r && Number(r.price) > 0) return Number(r.price); } catch(e){}
     return 0;
@@ -1060,13 +1073,16 @@ const ChartOrderLines = (function(){
   function fillQuickOptions(force){
     const bar = D("chartQuickBar"); if (!bar) return;
     const cur = curPriceNow();
-    const sig = String(chCode()) + "|" + String(Math.round(cur));
+    const ri = refInfoNow();
+    const rlbl = ri ? (ri.label || "") : "";
+    const sig = String(chCode()) + "|" + String(Math.round(cur)) + "|" + rlbl;
     if (!force && sig === S.quickSig) return;
     const af = document.activeElement;
     if (!force && af && af.classList && af.classList.contains("colq-sel")) return;   // 펼친 목록은 건드리지 않는다
     S.quickSig = sig;
     /* #3787: 현재가가 바뀌면 라벨 %를 새 현재가 기준으로 다시 계산해 라벨을 다시 그린다 */
     if (!force && S.drafts.length && recalcAllPcts()) paint();
+    const refTxt = (cur > 0) ? ("기준 " + won(Math.round(cur)) + (rlbl ? " (" + rlbl + ")" : "")) : "";
     QUICK_KINDS.forEach(k => {
       const sel = D("chartQuickSel_" + k); if (!sel) return;
       const keep = sel.value;
@@ -1079,6 +1095,8 @@ const ChartOrderLines = (function(){
       sel.innerHTML = html;
       sel.value = keep;
       if (sel.value !== keep) sel.value = "";
+      /* #3933: 드롭다운 툴팁에 지금 % 계산에 쓰는 기준가와 출처(실시간/애프터 마감/정규장 마감/차트 종가)를 명시 */
+      sel.title = quickKindTitle(k) + (refTxt ? " · " + refTxt : "");
     });
     const hint = D("chartQuickHint");
     if (hint){
@@ -1086,7 +1104,7 @@ const ChartOrderLines = (function(){
         ? "손 떼면 주문 · 손절은 계획선"
         : "현재가를 확인할 수 없습니다 · 호가를 불러온 뒤 다시 선택해 주세요";
       hint.title = cur > 0
-        ? ("현재가 " + won(Math.round(cur)) + " 기준 — 선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
+        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
         : "호가를 불러온 뒤 다시 선택해 주세요";
     }
   }
@@ -1305,6 +1323,7 @@ const ChartOrderLines = (function(){
     quickState: function(){ return {unit: S.quick.unit, val: S.quick.val}; },
     _fillQuick: fillQuickOptions,
     _curPrice: curPriceNow,
+    _refInfo: refInfoNow,
     _loadPending: loadPending,
     _position: position,
   };
