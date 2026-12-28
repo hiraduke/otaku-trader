@@ -480,6 +480,15 @@ def t_accounts_token(run_dir):
         "app_secret": "PAPERSECRETAAAA1111", "account": "50000001-01"}})
     check("모의 계좌 A 저장 200", st == 200 and r.get("ok") and (r.get("saved") or {}).get("label") == "모의 A", str(r)[:90])
     id_a = (r.get("saved") or {}).get("id")
+    # #2379 ②: 모의 계좌 저장 응답·상태 배지가 저장된 키와 일치하고, 실제 미연결이면 '연결 정상'으로 거짓 표시하지 않는다
+    st_ws, ws_saved, _ = jreq("/api/ws_status")
+    ws_saved2 = jreq("/api/ws_status")[1]
+    check("#2379 ② 모의 계좌 저장 뒤 /api/keys 응답 ws · /api/ws_status — key_registered 반영 · 거짓 '실시간 연결 정상' 아님 · 재조회 동일",
+          (r.get("ws") or {}).get("key_registered") is True
+          and st_ws == 200 and ws_saved.get("key_registered") is True
+          and ws_saved.get("connected") is False and bool(ws_saved.get("badge"))
+          and "실시간 연결 정상" not in (ws_saved.get("badge") or "")
+          and ws_saved.get("badge") == ws_saved2.get("badge"), str(ws_saved.get("badge")))
     st, r, _ = jreq("/api/keys", {"action": "save_account", "account": {
         "kind": "paper", "label": "모의 B", "app_key": "PAPERKEYBBBB2222",
         "app_secret": "PAPERSECRETBBBB2222", "account": "50000002-01"}})
@@ -554,6 +563,16 @@ def t_accounts_token(run_dir):
     check("kis_bot — EGW00123 토큰 만료 시 캐시 파기·재발급 재시도", "EGW00123" in src and "invalidate_token" in src)
     # 레거시 키 복원 (이후 테스트용)
     jreq("/api/keys", {"action": "delete_account", "kind": "paper", "id": id_a})
+    ws_gone = jreq("/api/ws_status")[1]
+    _kacc = jreq("/api/keys")[1]
+    _paper_accs = (((_kacc.get("accounts") or {}).get("paper") or {}).get("accounts") or [])
+    ws_gone2 = jreq("/api/ws_status")[1]
+    check("#2379 ② 모의 계좌 삭제 후 — 저장 계좌 0개 · /api/ws_status 거짓 '실시간 연결 정상' 없음 · 재조회 값 동일",
+          len(_paper_accs) == 0 and ws_gone.get("connected") is False
+          and "실시간 연결 정상" not in str(ws_gone.get("badge") or "")
+          and ws_gone.get("key_registered") == ws_gone2.get("key_registered")
+          and ws_gone.get("badge") == ws_gone2.get("badge"),
+          f"accs={len(_paper_accs)} badge={ws_gone.get('badge')} reg={ws_gone.get('key_registered')}")
     # --- #1293 데이터 형태 점검: 예전 단일 계좌 형식(.kis_keys.json 최상위 paper/real 만 있는 파일)도 저장 계좌 목록으로 보여야 함
     leg_path = os.path.join(WORK, "legacy_keys_1293.json")
     with open(leg_path, "w", encoding="utf-8") as _f:
@@ -805,6 +824,88 @@ def t_remote_admin(run_dir):
 
 # ---------------------------------------------------------------- 7-2. v2.0.5 PR E 원격 가드
 
+def t_remote_guard_server_mode_2379():
+    """#2419·#2421·#2425 — OTAKU_SERVER_MODE=1 + admin 비-실전 운영 기능 허용 · viewer/실전/차단 유지."""
+    print("\n[7-2a] #2419·#2421·#2425 — OTAKU_SERVER_MODE=1 + admin 운영 기능 허용 · viewer 403 · 실전·shutdown·tunnel 차단 유지")
+    import remote_guard as rg
+    import web_dashboard as wd
+    old = os.environ.get("OTAKU_SERVER_MODE")
+    os.environ["OTAKU_SERVER_MODE"] = "1"
+    try:
+        allowed_paths = ["/api/collect_data", "/api/nightly_run", "/api/nightly_stop", "/api/tier_scan",
+                         "/api/nxt_eval", "/api/strategies/import", "/api/watchlist/import"]
+        bad = []
+        for _p in allowed_paths:
+            d = rg.check_remote_access("POST", _p, "admin", {"scope": "watchlist"}, is_remote=True)
+            if not (d.allowed and d.reason_code == "remote_server_mode_admin_allowed"
+                    and d.audit.get("server_mode") is True and d.audit.get("admin_operational") is True):
+                bad.append((_p, d.reason_code))
+        check("#2425 ① admin + OTAKU_SERVER_MODE=1 — collect_data·nightly_run/stop·tier_scan·nxt_eval·strategies/watchlist import 허용",
+              not bad, str(bad))
+        d_off = rg.check_remote_access("POST", "/api/collect_data", "admin", {}, is_remote=True, server_mode=False)
+        check("#2425 ① 서버 모드 아님(server_mode=False) — collect_data 403 유지(기존 동작 불변)",
+              (not d_off.allowed) and d_off.reason_code == "remote_backend_task_blocked", d_off.reason_code)
+        _src_guard = __import__("inspect").getsource(wd.DashboardHandler._remote_guard)
+        check("#2425 ① 대시보드 원격 가드가 server_mode=server_mode_enabled() 를 함께 전달",
+              "server_mode=server_mode_enabled()" in _src_guard)
+        # ② viewer + 서버 모드 → 403
+        vbad = []
+        for _p in allowed_paths:
+            d = rg.check_remote_access("POST", _p, "viewer", {"scope": "watchlist"}, is_remote=True)
+            if d.allowed or d.status_code != 403:
+                vbad.append((_p, d.reason_code))
+        check("#2425 ② viewer + OTAKU_SERVER_MODE=1 — 운영 기능 403 차단(읽기 전용 유지)",
+              not vbad, str(vbad))
+        # ③ admin + 서버 모드에서도 실전 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown/tunnel 403 유지
+        blocks = [
+            ("POST", "/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1}),
+            ("POST", "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1}),
+            ("POST", "/api/control", {"action": "start_real", "confirm_real": True}),
+            ("POST", "/api/control", {"action": "once", "mode": "real", "confirm_real": True}),
+            ("POST", "/api/control", {"action": "resume"}),
+            ("POST", "/api/keys", {"action": "save_account", "select": True,
+                                   "account": {"kind": "real", "label": "실전", "app_key": "X", "app_secret": "Y", "account": "1"}}),
+            ("POST", "/api/keys", {"action": "save_account", "account": {"kind": "paper", "label": "혼합"},
+                                   "real": {"app_key": "X", "app_secret": "Y", "account": "1"}}),
+            ("POST", "/api/keys", {"action": "select_account", "kind": "real", "id": "real_1"}),
+            ("POST", "/api/keys", {"action": "delete_account", "kind": "real", "id": "real_1"}),
+            ("POST", "/api/keys", {"action": "reset_token"}),
+            ("POST", "/api/keys", {"paper": {"app_key": "X", "app_secret": "Y", "account": "1"}}),
+            ("POST", "/api/keys", {"real": {"app_key": "X", "app_secret": "Y", "account": "1"}}),
+            ("POST", "/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}}),
+            ("POST", "/api/settings", {"settings": {"scanner": {"x": [{"allow_real_nxt": True}]}}}),
+            ("POST", "/api/shutdown", {}),
+            ("POST", "/api/tunnel/start", {}),
+            ("POST", "/api/tunnel/stop", {}),
+            ("POST", "/api/auth/password", {"role": "admin", "password": "x"}),
+        ]
+        leak = []
+        for _m, _p, _b in blocks:
+            d = rg.check_remote_access(_m, _p, "admin", _b, is_remote=True)
+            if d.allowed:
+                leak.append((_p, _b.get("action") if isinstance(_b, dict) else ""))
+        check("#2425 ③ admin + OTAKU_SERVER_MODE=1 에서도 실전 주문·start_real·once(real)·resume·실계좌 키 입력·allow_real_nxt·shutdown·tunnel 403 유지",
+              not leak, str(leak)[:160])
+        # 모의(paper) 계좌 관리 4동작은 PR #72 범위 그대로 허용
+        d_paper = rg.check_remote_access("POST", "/api/keys", "admin",
+                                         {"action": "save_account", "select": True,
+                                          "account": {"kind": "paper", "label": "모의", "app_key": "K",
+                                                      "app_secret": "S", "account": "A"}}, is_remote=True)
+        check("#2425 ③ 서버 모드 admin 모의(paper) 계좌 관리만 계속 허용(PR #72 범위 유지)",
+              d_paper.allowed and d_paper.reason_code == "remote_paper_keys_allowed", d_paper.reason_code)
+        d_anon = rg.check_remote_access("POST", "/api/collect_data", None, {}, is_remote=True)
+        check("#2425 ① 비로그인 외부 요청은 서버 모드에서도 차단(auth_required · HTTP 401 레이어)",
+              (not d_anon.allowed) and d_anon.reason_code == "remote_auth_required", d_anon.reason_code)
+        check("#2425 ③ 실전 잠금 유지 — OTAKU_SERVER_MODE=1 이면 로컬 직접 접속도 server_mode · live_trading_locked True",
+              wd.server_mode_enabled() is True and wd.live_trading_locked() is True,
+              f"server_mode={wd.server_mode_enabled()} locked={wd.live_trading_locked()}")
+    finally:
+        if old is None:
+            os.environ.pop("OTAKU_SERVER_MODE", None)
+        else:
+            os.environ["OTAKU_SERVER_MODE"] = old
+
+
 def t_remote_guard(run_dir):
     print("\n[7-2] v2.0.5 PR E — 원격 허용목록 가드 · 위험 엔드포인트 차단 · allow_real_nxt 재귀 보호")
     ip = "203.0.113.30"
@@ -953,6 +1054,99 @@ def t_remote_guard(run_dir):
           dv.allowed is False and dv.http_error().get("error") == "forbidden_remote_action", dv.reason_code)
     check("원격 viewer POST /api/keys 모의 계좌 저장 — 차단 유지",
           _rg.check_remote_access("POST", "/api/keys", "viewer", pap_ok[0], is_remote=True).allowed is False, "")
+
+
+def t_ws_badge_2379(run_dir):
+    """#2379 ② — 모의 계좌 저장·선택·삭제 시 서버 재시작 없이 실시간 웹소켓 키 재로드 + 사실 배지."""
+    print("\n[7-2b] #2379 ② 모의계좌 저장 → 웹소켓 키 재로드(서버 재시작 없음) · 상단 배지 사실 일치 · 실전 잠금 유지")
+    import types
+    import web_dashboard as wd
+    import kis_bot as kb
+    old_kf = os.environ.get("KIS_KEYS_FILE")
+    kf = os.path.join(WORK, "keys_2379_v204.json")
+    try:
+        os.remove(kf)
+    except OSError:
+        pass
+    os.environ["KIS_KEYS_FILE"] = kf
+    orig_issue = getattr(wd.ws_client, "issue_approval_key", None) if wd.ws_client is not None else None
+    try:
+        class _FakeFeed:
+            def __init__(self):
+                self.client = None
+                self.state = {"started": False, "connected": False, "ticks": 0, "last_error": "",
+                              "last_error_at": "", "subscribed": 0, "tr_id": "H0STCNT0", "fallback": "REST 폴링"}
+                self.starts = []
+                self.stopped = 0
+            def note_error(self, msg):
+                self.state["started"] = True; self.state["connected"] = False; self.state["last_error"] = msg
+            def start(self, approval, codes, **kw):
+                self.starts.append({"approval": approval, "owner_key": kw.get("owner_key"), "codes": list(codes)})
+                self.state.update({"started": True, "connected": True, "last_error": ""}); self.client = object()
+                return self.status()
+            def stop(self):
+                self.client = None; self.state["connected"] = False; self.state["started"] = False; self.stopped += 1
+            def status(self):
+                return dict(self.state)
+        feed = _FakeFeed()
+        cfg = {"feed": feed, "market": types.SimpleNamespace(mock_base=None),
+               "watchlist": os.path.join(run_dir, "watchlist.json"), "default_mode": "dry",
+               "data_dir": run_dir, "_ws_feed_sig": ""}
+        if orig_issue is not None:
+            wd.ws_client.issue_approval_key = lambda key, secret, base, timeout=8.0: "APPROVAL-" + str(key)[-4:]
+        wd.start_dashboard_ws_feed(cfg)
+        s0 = wd.build_ws_status(cfg)
+        check("#2379 ② 키 없음(기동 직후) — badge 'paper 키 미등록 — 실시간 웹소켓 미연결' · connected false",
+              s0["connected"] is False and s0["key_registered"] is False
+              and s0["badge"] == "paper 키 미등록 — 실시간 웹소켓 미연결", str(s0["badge"]))
+        kb.save_account("paper", {"label": "대표 모의", "app_key": "PAPERKEY9874AAAA",
+                                  "app_secret": "PAPERSECRET9874BBBB", "account": "50009874-01"}, select=True)
+        s1 = wd.build_ws_status(cfg)
+        check("#2379 ② 저장 직후(재연결 전) — 'paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)' · '연결 정상' 아님",
+              s1["key_registered"] is True and s1["account_registered"] is True and s1["connected"] is False
+              and s1["badge"] == "paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)"
+              and "키 미등록" not in str(s1.get("last_error") or ""), str(s1["badge"]))
+        wd.reload_dashboard_ws_feed(cfg, force=True)
+        for _ in range(60):
+            if feed.starts:
+                break
+            time.sleep(0.05)
+        s2 = wd.build_ws_status(cfg)
+        check("#2379 ② 서버 재시작 없이 새 키로 재연결 — owner_key·approval 새 키 · '실시간 연결 정상'",
+              len(feed.starts) >= 1 and feed.starts[-1]["owner_key"] == "PAPERKEY9874AAAA"
+              and feed.starts[-1]["approval"].endswith("AAAA")
+              and s2["connected"] is True and s2["badge"] == "실시간 연결 정상",
+              str(feed.starts[-1] if feed.starts else None)[:120])
+        _p, clean2, _ = kb.save_account("paper", {"label": "둘째 모의", "app_key": "PAPERKEY1111CCCC",
+                                                 "app_secret": "PAPERSECRET1111DDDD", "account": "50001111-01"})
+        kb.select_account("paper", clean2["id"])
+        wd.reload_dashboard_ws_feed(cfg, force=True)
+        for _ in range(60):
+            if len(feed.starts) >= 2:
+                break
+            time.sleep(0.05)
+        check("#2379 ② 계좌 선택 변경 — 키 재로드 후 새 키로 재연결 · 기존 클라이언트 stop",
+              len(feed.starts) >= 2 and feed.starts[-1]["owner_key"] == "PAPERKEY1111CCCC" and feed.stopped >= 1,
+              str(feed.starts[-1] if feed.starts else None)[:120])
+        for a in kb.list_accounts("paper").get("accounts") or []:
+            kb.delete_account("paper", a["id"])
+        wd.reload_dashboard_ws_feed(cfg, force=True)
+        s3 = wd.build_ws_status(cfg)
+        check("#2379 ② 계좌 삭제로 키가 사라지면 — connected false · 'paper 키 미등록' 배지",
+              s3["connected"] is False and s3["key_registered"] is False
+              and s3["badge"] == "paper 키 미등록 — 실시간 웹소켓 미연결", str(s3["badge"]))
+        h = wd.HTML
+        check("#2379 ② 실전 잠금 표시 유지 — 상단 실전 버튼 locked · dry 는 paper 키만 사용 · 실전은 별도 default_mode",
+              'data-mode="real" class="real locked"' in h
+              and wd._ws_feed_kind({"default_mode": "dry"}) == "paper"
+              and wd._ws_feed_kind({"default_mode": "real"}) == "real")
+    finally:
+        if orig_issue is not None and wd.ws_client is not None:
+            wd.ws_client.issue_approval_key = orig_issue
+        if old_kf is None:
+            os.environ.pop("KIS_KEYS_FILE", None)
+        else:
+            os.environ["KIS_KEYS_FILE"] = old_kf
 
 
 def t_dash_auth_fail_closed():
@@ -5957,6 +6151,115 @@ def t_ux_upgrade():
               wsc_ui.get("inHeader") and wsc_ui["on"]["txt"] == "실시간 연결 정상" and "on" in wsc_ui["on"]["cls"]
               and wsc_ui["off"]["txt"] == "30초 조회로 전환" and "off" in wsc_ui["off"]["cls"]
               and "허브" in wsc_ui["on"]["title"] and "30초 조회" in wsc_ui["off"]["title"], str(wsc_ui)[:220])
+        # --- #2379 긴급 버그 3건 — 홍인기 4슬롯 탭 렌더 · 오류/타임아웃 [다시 시도] · 상단 배지 사실 일치
+        pg.evaluate("showPage('strategy'); showPageSub('strategy','ez')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && typeof FourSlotUI !== 'undefined'", timeout=20000)
+        time.sleep(0.4)
+        _prev_sel = pg.evaluate("SE.sel")
+        _has_hong = pg.evaluate("(SE.list || []).some(x => x.id === 'trader_hongingi')")
+        check("#2379 ① 실화면 준비 — 4슬롯 편집 화면·홍인기 카드 존재", _has_hong and True, str(_has_hong))
+        if _has_hong:
+            pg.evaluate("seSelect('trader_hongingi')")
+            time.sleep(0.3)
+            pg.locator('#seTabs .se-tab[data-setab="slots"]').click()
+            pg.wait_for_function("document.querySelectorAll('#fsSlots .fs-card').length >= 4", timeout=10000)
+            time.sleep(0.3)
+            hong = pg.evaluate("""(() => {
+                const st = (SE.list || []).find(x => x.id === 'trader_hongingi') || {};
+                const rules = Object.values(st.rule_slots || {}).flat();
+                return {
+                    strat: (document.getElementById('fsStrat') || {}).textContent || '',
+                    cards: document.querySelectorAll('#fsSlots .fs-card').length,
+                    expectCards: rules.length,
+                    displayOnly: document.querySelectorAll('#fsSlots .fs-card.display-only').length,
+                    expectDisplay: rules.filter(r => r && r.display_only === true).length,
+                    mkt: !!document.querySelector('#fsSlots .fs-mkt'),
+                    notice: (document.getElementById('fsNotice') || {}).textContent || '',
+                    loading: (document.getElementById('fsSlots') || {}).textContent.indexOf('불러오는 중') >= 0,
+                };
+            })()""")
+            check("#2379 ① 실화면 — [매수 · 단타] 홍인기 4슬롯 탭: 전체 카드 렌더 · 시황 관점 · '불러오는 중' 아님",
+                  "홍인기" in hong["strat"] and hong["expectCards"] >= 4
+                  and hong["cards"] == hong["expectCards"] and hong["displayOnly"] == hong["expectDisplay"]
+                  and hong["mkt"] and hong["loading"] is False, str(hong)[:200])
+            check("#2379 ③ 실화면 — 안내 문구 PR #66 반영(가상·모의 사용 · 실전 미실행) · 구 '후속 작업' 없음",
+                  "PR #66" in hong["notice"] and "가상·모의 매매에 사용됨 · 실전 미실행" in hong["notice"]
+                  and "allow_real_nxt=False" in hong["notice"]
+                  and "글로벌 손절" in hong["notice"] and "추가매수" in hong["notice"]
+                  and "후속 작업" not in hong["notice"] and "아직 실제 주문에 쓰이지 않음" not in hong["notice"]
+                  and "조건식 탭의 기존 매수·매도 조건을 따릅니다" not in hong["notice"],
+                  hong["notice"][:160])
+            # render 예외 → 한국어 오류 + [다시 시도] → 복구
+            pg.evaluate("""(() => {
+                const st = (SE.list || []).find(x => x.id === 'trader_hongingi');
+                window.__mvOrig = st.market_view;
+                Object.defineProperty(st, 'market_view', { configurable: true, get(){ throw new Error('테스트 렌더 오류'); } });
+                FourSlotUI.onShow();
+            })()""")
+            time.sleep(0.3)
+            err = pg.evaluate("""(() => ({
+                errBox: !!document.querySelector('#fsSlots [data-fsloaderr]'),
+                btn: !!document.querySelector('#fsSlots [data-fsretry]'),
+                txt: (document.querySelector('#fsSlots [data-fsloaderr]') || {}).innerText || '',
+                loading: (document.getElementById('fsSlots') || {}).textContent.indexOf('불러오는 중') >= 0,
+            }))()""")
+            check("#2379 ① 실화면 — render 예외 시 '불러오는 중' 대신 한국어 오류 문구 + [다시 시도] 버튼",
+                  err["errBox"] and err["btn"] and "4슬롯을 불러오지 못했습니다" in err["txt"] and err["loading"] is False,
+                  str(err)[:200])
+            pg.evaluate("""(() => {
+                const st = (SE.list || []).find(x => x.id === 'trader_hongingi');
+                delete st.market_view; st.market_view = window.__mvOrig || {};
+            })()""")
+            pg.click('#fsSlots [data-fsretry]')
+            pg.wait_for_function("document.querySelectorAll('#fsSlots .fs-card').length >= 4", timeout=10000)
+            check("#2379 ① 실화면 — [다시 시도] 클릭 → 4슬롯 카드 정상 복구",
+                  pg.evaluate("(() => { const st = (SE.list || []).find(x => x.id === 'trader_hongingi') || {}; const n = Object.values(st.rule_slots || {}).flat().length; return n >= 4 && document.querySelectorAll('#fsSlots .fs-card').length === n; })()"))
+            # 타임아웃 경로
+            pg.evaluate("FourSlotUI.META.load_timeout_ms = 250; SE.open = false; FourSlotUI.onShow();")
+            time.sleep(0.7)
+            to = pg.evaluate("""(() => ({
+                errBox: !!document.querySelector('#fsSlots [data-fsloaderr]'),
+                btn: !!document.querySelector('#fsSlots [data-fsretry]'),
+                loading: (document.getElementById('fsSlots') || {}).textContent.indexOf('불러오는 중') >= 0,
+            }))()""")
+            check("#2379 ① 실화면 — 로딩 타임아웃 시 '불러오는 중' 대신 오류 문구 + [다시 시도] 버튼",
+                  to["errBox"] and to["btn"] and to["loading"] is False, str(to))
+            pg.evaluate("FourSlotUI.META.load_timeout_ms = 4000; SE.open = true;")
+            pg.click('#fsSlots [data-fsretry]')
+            pg.wait_for_function("document.querySelectorAll('#fsSlots .fs-card').length >= 4", timeout=10000)
+            check("#2379 ① 실화면 — 타임아웃 뒤 [다시 시도] → 정상 복구",
+                  pg.evaluate("(() => { const st = (SE.list || []).find(x => x.id === 'trader_hongingi') || {}; const n = Object.values(st.rule_slots || {}).flat().length; return n >= 4 && document.querySelectorAll('#fsSlots .fs-card').length === n; })()"))
+            pg.evaluate("(s) => { SE.sel = s; SE.tab = 'cond'; try { seRender(); } catch(e){} }", _prev_sel)
+        badge_ui = pg.evaluate("""(async () => {
+            const orig = window.api; const el = document.getElementById('hdrWsChip');
+            const out = {};
+            window.api = async (u) => String(u).includes('/api/ws_status') ? {
+                connected: false, shared_ticks: {available: false}, key_registered: true, key_kind: 'paper',
+                badge: 'paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)', note: '미연결 — 기존 REST 폴링으로 자동 폴백 중',
+                last_error: '실시간 웹소켓 연결 대기 — REST 폴링 폴백', token_cache_count: 1 } : orig(u);
+            await refreshWsChip();
+            out.reg = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = async (u) => String(u).includes('/api/ws_status') ? {
+                connected: false, shared_ticks: {available: false}, key_registered: false, key_kind: 'paper',
+                badge: 'paper 키 미등록 — 실시간 웹소켓 미연결', note: '미연결 — 기존 REST 폴링으로 자동 폴백 중' } : orig(u);
+            await refreshWsChip();
+            out.none = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = async (u) => String(u).includes('/api/ws_status') ? {
+                connected: true, shared_ticks: {available: true, codes: 38, age: 1} } : orig(u);
+            await refreshWsChip();
+            out.on = {txt: el.textContent, cls: el.className, title: el.title};
+            window.api = orig; await refreshWsChip();
+            return out;
+        })()""")
+        check("#2379 ② 실화면 상단 배지 — 모의 키 등록됨이면 'paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)' · 키 미등록이면 미등록 문구 · 실제 연결 시에만 '실시간 연결 정상'",
+              badge_ui["reg"]["txt"] == "paper 키 등록됨 — 실시간 웹소켓 미연결 (연결 대기)"
+              and "off" in badge_ui["reg"]["cls"] and "캐시된 토큰 1개" in badge_ui["reg"]["title"]
+              and badge_ui["none"]["txt"] == "paper 키 미등록 — 실시간 웹소켓 미연결"
+              and badge_ui["on"]["txt"] == "실시간 연결 정상" and "on" in badge_ui["on"]["cls"],
+              str(badge_ui["reg"])[:200])
+        check("#2379 ② 실전 잠금 표시 유지 — 기본 화면 실전 버튼 locked 표시 유지(static HTML) · 실전 전환은 원격 가드가 계속 차단",
+              'data-mode="real" class="real locked"' in html
+              and "allow_real_nxt" in src)
         check("#2429·#2430·#2431 차트 조작 — 휠 날짜 이동 유지 · 오른쪽 드래그 박스 확대/왼쪽 드래그 축소 · 하단 +−◀▶전체 버튼 · 드래그 안내",
               all(x in src for x in ("chartZoom(", "chartPan(", "chartResetView(", "applyChartDragZoom(", "CH.selBox"))
               and all(x in html for x in ('id="chZoomIn"', 'id="chZoomOut"', 'id="chPanLeft"', 'id="chPanRight"', 'id="chReset"', 'id="chDragHelp"'))
@@ -9644,8 +9947,10 @@ def main():
         t_tunnel()
         t_remote_admin(run_dir)
         t_remote_guard(run_dir)
+        t_remote_guard_server_mode_2379()
         t_real_local_unlock(run_dir)
         t_real_local_gate()
+        t_ws_badge_2379(run_dir)
         t_dash_auth_fail_closed()
         t_restore_1359()
         t_exit_2353(run_dir)

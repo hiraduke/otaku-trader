@@ -57,13 +57,19 @@ RATIO_BASIS_LABELS = {
 }
 ORDER_TYPE_LABELS = {"limit": "지정가", "market": "시장가"}
 RATIO_SUM_WARN_PCT = 100.0                             # #1398: 켜진 카드 비율 합계가 이 값을 넘으면 경고
-# #1398 ⑦ — 이 탭 설정이 실제 주문에 쓰이는지 화면에 사실대로 안내 (rule_slots 는 아직 주문 엔진 미연결)
+# #2379 ③ — PR #66 에서 4슬롯 주문 엔진이 연결됐다. 실제로 되는 범위만 사실대로 안내하고,
+#           아직 안 되는 것(실전 미실행·보유 중 추가매수·시황 관점 게이팅)은 그대로 안 된다고 적는다.
 ORDER_ENGINE_NOTICE = (
-    "지금은 4슬롯 화면 편집·저장 전용이며, "
-    "실제 주문은 [조건식] 탭의 기존 매수·매도 조건을 따릅니다. "
-    "4슬롯 주문 엔진 연결은 후속 작업입니다."
+    "PR #66에서 4슬롯 주문 엔진이 연결됐습니다 — 가상 연습(DRY)·모의 매매(LIVE)에서는 "
+    "4슬롯 카드를 켜면 켜진 전략식(매수·익절·손절·청산)을 평가해 매수·매도 주문 호출까지 실행합니다 "
+    "(보유 사이클 position_id · 식별 비율 · 1회 실행 반영). "
+    "실전(REAL) 모드에서는 실행되지 않고 실전 주문 잠금(allow_real_nxt=False)도 그대로 유지됩니다. "
+    "글로벌 손절·보유 중 추가매수(분할 진입)·시황 관점 게이팅은 4슬롯 엔진에 아직 연결되지 않았고, "
+    "기존 글로벌 손절·익절 래더·트레일링·종가 청산은 그대로 별도로 함께 동작합니다. "
+    "꺼진 카드와 표시만(미확인 값) 카드는 평가·주문하지 않습니다."
 )
-ORDER_ENGINE_NOTICE_SHORT = "아직 실제 주문에 쓰이지 않음"
+ORDER_ENGINE_NOTICE_SHORT = "가상·모의 매매에 사용됨 · 실전 미실행"
+LOAD_TIMEOUT_MS = 4000                                 # #2379 ①: 4슬롯 탭이 '불러오는 중…'에 멈추지 않게 하는 감시 한도
 # #1449 후속 — 슬롯×조건키별 '전략식 추가' 기본 조건 파라미터 (그 외 조건은 카탈로그 기본값 유지)
 #   익절 pnl_pct ≥ +7% · 손절 pnl_pct ≤ -4% — 손절 카드에 ≥ 7% 가 들어가던 기본값 버그 수정
 DEFAULT_CONDITION_PARAMS = {
@@ -140,6 +146,7 @@ def ui_meta():
         "ratio_sum_warn_pct": RATIO_SUM_WARN_PCT,
         "order_engine_notice": ORDER_ENGINE_NOTICE,
         "order_engine_notice_short": ORDER_ENGINE_NOTICE_SHORT,
+        "load_timeout_ms": LOAD_TIMEOUT_MS,
         "catalog": _simple_catalog(),
     }
 
@@ -354,7 +361,7 @@ def tab_button_html():
     """전략 편집 탭 줄(#seTabs)에 들어가는 「4슬롯」 탭 버튼."""
     return (
         f'<button type="button" class="se-tab" data-setab="slots" role="tab" '
-        f'title="4슬롯 전략식 — 매수·익절·손절·청산 각각 1:N 카드 · 식별 비율·비율 기준·1회 실행 토글 · 빈 슬롯은 {EMPTY_SLOT_TEXT} · 아직 실제 주문에는 쓰이지 않음">'
+        f'title="4슬롯 전략식 — 매수·익절·손절·청산 각각 1:N 카드 · 식별 비율·비율 기준·1회 실행 토글 · 빈 슬롯은 {EMPTY_SLOT_TEXT} · {ORDER_ENGINE_NOTICE_SHORT}">'
         f'{TAB_LABEL}</button>'
     )
 
@@ -397,6 +404,9 @@ def ui_css():
 .fs-err{margin:6px 10px 0;border:1px solid #6d2f3a;background:#2a1418;color:#ffb3bd;border-radius:6px;padding:7px 10px;font-size:12px;line-height:1.6;white-space:pre-wrap}
 .fs-slots{flex:1 1 auto;min-height:0;overflow:auto;padding:8px 10px 12px;display:flex;flex-direction:column;gap:10px}
 .fs-empty{color:var(--muted);font-size:12px;padding:16px;text-align:center}
+.fs-load-err{display:flex;flex-direction:column;align-items:center;gap:6px;margin:8px 0;border:1px solid #6d2f3a;background:#2a1418;color:#ffb3bd;border-radius:6px;padding:12px 14px;font-size:12px;line-height:1.6;text-align:center}
+.fs-load-err b{color:#ffd0d6;font-size:12.5px}
+.fs-load-err .fs-load-msg{white-space:pre-wrap;word-break:break-word}
 .fs-slot{border:1px solid var(--line2);border-radius:6px;background:var(--panel);overflow:hidden}
 .fs-slot-h{display:flex;align-items:center;gap:6px;padding:5px 8px;background:#161c23;border-bottom:1px solid var(--line);flex-wrap:wrap;row-gap:4px}
 .fs-slot-badge{display:inline-flex;align-items:center;justify-content:center;min-width:34px;padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:600;line-height:1.5;color:#fff}
@@ -524,7 +534,7 @@ const FourSlotUI = (function(){
   const EMPTY_TEXT = META.empty_text;
   const CAT_BY_KEY = {};
   (META.catalog || []).forEach(c => { CAT_BY_KEY[c.key] = c; });
-  const state = {adding: "", addKey: {}, addVals: {}, addRatio: {}, addOnce: {}, addName: {}, busy: false, dirty: {}};
+  const state = {adding: "", addKey: {}, addVals: {}, addRatio: {}, addOnce: {}, addName: {}, busy: false, dirty: {}, loadSeq: 0, loadTimer: null};
 
   function deep(v){ return JSON.parse(JSON.stringify(v)); }
   function cur(){ return (typeof SE !== "undefined" && SE && Array.isArray(SE.list)) ? (SE.list.find(x => x.id === SE.sel) || null) : null; }
@@ -637,6 +647,24 @@ const FourSlotUI = (function(){
     box.textContent = "저장할 수 없습니다 — 아래 값을 고쳐 주세요.\n· " + errs.join("\n· ");
   }
   function setMsg(t){ const m = $("fsMsg"); if (m) m.textContent = t; }
+  /* #2379 ① — '불러오는 중…'에 영원히 멈추지 않게: 실패·타임아웃이면 한국어 오류 + [다시 시도]를 보여 준다 */
+  function clearLoadTimer(){ if (state.loadTimer){ clearTimeout(state.loadTimer); state.loadTimer = null; } }
+  function paintLoadError(msg){
+    const host = $("fsSlots"); if (!host) return;
+    host.innerHTML = `<div class="fs-load-err" data-fsloaderr="1" role="alert">` +
+      `<b>4슬롯을 불러오지 못했습니다</b>` +
+      `<span class="fs-load-msg">${esc(msg || "알 수 없는 오류가 발생했습니다.")}</span>` +
+      `<button type="button" class="btn primary xs" data-fsretry="1" title="4슬롯 화면을 다시 불러옵니다">다시 시도</button></div>`;
+  }
+  function showLoadError(msg){
+    clearLoadTimer();
+    state.loadSeq += 1;
+    paintLoadError(msg);
+  }
+  function safeRender(){
+    try { render(); paintErr([]); clearLoadTimer(); state.loadSeq += 1; return true; }
+    catch(e){ showLoadError(String((e && e.message) || e)); return false; }
+  }
 
   function cardHtml(slot, r){
     /* #1711~#1714: 표시만(꺼짐) 카드 — null·미확인 원문 설명 그대로, 조건식·비율 편집 없는 읽기 표시 */
@@ -919,8 +947,9 @@ const FourSlotUI = (function(){
   }
 
   function onClick(ev){
-    const t = ev.target && ev.target.closest ? ev.target.closest("[data-fsadd],[data-fsdel],[data-fsaddok],[data-fsaddcancel]") : null;
+    const t = ev.target && ev.target.closest ? ev.target.closest("[data-fsadd],[data-fsdel],[data-fsaddok],[data-fsaddcancel],[data-fsretry]") : null;
     if (!t) return;
+    if (t.hasAttribute("data-fsretry")){ try { retry(); } catch(e){ showLoadError(String((e && e.message) || e)); } return; }
     const slot = t.dataset.fsslot || t.dataset.fsadd || t.dataset.fsaddok || t.dataset.fsaddcancel;
     if (t.hasAttribute("data-fsadd")){
       state.adding = slot; render();
@@ -1029,16 +1058,63 @@ const FourSlotUI = (function(){
       }
       state.adding = "";
       state.dirty = {};
-      render(); paintErr([]);
+      if (!safeRender()) return;
       setMsg("저장된 값으로 다시 불러왔습니다.");
-    } catch(e){ toast(String((e && e.message) || e), true); }
+    } catch(e){ const m = String((e && e.message) || e); toast(m, true); showLoadError(m); }
     finally { state.busy = false; }
   }
 
   function onShow(){
+    const host = $("fsSlots");
+    clearLoadTimer();
+    state.loadSeq += 1;
+    const seq = state.loadSeq;
     try { if (typeof seCollect === "function") seCollect(); } catch(e){}
     state.adding = "";
-    render(); paintErr([]);
+    /* #2379 ①: 전략 편집 데이터를 아직 못 읽었을 때(SE.open=false)도 '불러오는 중…'에 영원히 머물지 않는다 */
+    if (typeof SE === "undefined" || !SE || !SE.open){
+      if (host) host.innerHTML = `<div class="fs-empty">불러오는 중…</div>`;
+      state.loadTimer = setTimeout(function(){
+        if (state.loadSeq === seq){
+          paintLoadError((typeof SE !== "undefined" && SE && SE.loadErr) ||
+            "전략 편집 정보를 아직 불러오지 못했습니다 — 저장된 전략을 다시 불러온 뒤 [다시 시도]를 눌러 주세요.");
+        }
+      }, (META.load_timeout_ms || 4000));
+      return;
+    }
+    const ok = safeRender();
+    if (!ok) return;
+    if (host && /불러오는 중/.test(host.textContent || "")){
+      state.loadTimer = setTimeout(function(){
+        if (state.loadSeq === seq) paintLoadError("4슬롯 화면을 그리지 못했습니다 — [다시 시도]를 눌러 주세요.");
+      }, (META.load_timeout_ms || 4000));
+    }
+  }
+
+  async function retry(){
+    clearLoadTimer();
+    state.loadSeq += 1;
+    const seq = state.loadSeq;
+    const host = $("fsSlots");
+    if (host) host.innerHTML = `<div class="fs-empty">불러오는 중…</div>`;
+    state.loadTimer = setTimeout(function(){
+      if (state.loadSeq === seq) paintLoadError("전략을 다시 불러오는 중입니다 — 응답이 없으면 잠시 뒤 [다시 시도]를 눌러 주세요.");
+    }, (META.load_timeout_ms || 4000) * 2);
+    try {
+      if (typeof SE === "undefined" || !SE || !SE.open || !(SE.list || []).length){
+        if (typeof openStratEdit === "function"){
+          const want = (typeof RULE !== "undefined" && RULE && RULE.strategyId) || (SE && SE.sel) || null;
+          await openStratEdit(want);
+        }
+      }
+    } catch(e){ /* openStratEdit 내부에서 오류를 표시한다 */ }
+    if (state.loadSeq !== seq) return;   /* 그 사이 onShow 가 다시 그렸다 */
+    if (typeof SE === "undefined" || !SE || !SE.open){
+      showLoadError((typeof SE !== "undefined" && SE && SE.loadErr) ||
+        "저장된 전략 정보를 불러오지 못했습니다 — 서버 상태를 확인한 뒤 [다시 시도]를 눌러 주세요.");
+      return;
+    }
+    onShow();
   }
 
   (function init(){
@@ -1054,6 +1130,6 @@ const FourSlotUI = (function(){
     const rl = $("fsReload"); if (rl) rl.onclick = reload;
   })();
 
-  return {render, onShow, reload, save, slotsOf, validateSlots, META, _state: state};
+  return {render, onShow, reload, save, slotsOf, validateSlots, showLoadError, retry, META, _state: state};
 })();
 """
