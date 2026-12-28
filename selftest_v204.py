@@ -10437,6 +10437,152 @@ def t_health_autoreload_2473_ui():
 
 
 
+def t_server_switches_2644_ui():
+    """#2644 — admin 설정 화면 서버 스위치 토글 UI (Playwright) · 한국어 confirm 팝업 · OFF 즉시 반영 · 비admin 숨김."""
+    print("\n[22] #2643·#2644 admin 설정 화면 서버 스위치 토글 — 한국어 확인 팝업 · 즉시 ON/OFF · viewer 숨김")
+    st, j, _ = jreq("/api/server_switches")
+    check("로컬 admin GET /api/server_switches 200 — 기본값 OFF",
+          st == 200 and j.get("ok") is True
+          and (j.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is False
+          and (j.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is False,
+          f"http={st}")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    sw_file = os.path.join(WORK, "run", "_dashboard", "server_switches.json")
+    pg = None
+    try:
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        # confirm 팝업은 하나의 리스너로만 처리한다(중복 핸들러로 인한 already-handled 오류 방지)
+        dialogs = []
+        dlg_accept = {"v": True}
+
+        def _on_dialog(d):
+            dialogs.append(d.message)
+            try:
+                if dlg_accept["v"]:
+                    d.accept()
+                else:
+                    d.dismiss()
+            except Exception:
+                pass
+        pg.on("dialog", _on_dialog)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_selector('#rail button[data-page="settings"]', timeout=15000)
+        pg.click('#rail button[data-page="settings"]')
+        pg.wait_for_selector('#serverSwitchesBox:not([hidden])', timeout=10000)
+        vis = pg.is_visible('#serverSwitchesBox')
+        st0 = pg.inner_text('#swAllowRealKeysState').strip()
+        st1 = pg.inner_text('#swAllowAdminRealOrdersState').strip()
+        src0 = pg.inner_text('#swAllowRealKeysSrc').strip()
+        check("설정 → 증권사 API 관리에 admin 전용 서버 스위치 영역 표시 — 두 스위치 꺼짐 · 기본값 OFF 안내",
+              vis and pg.is_checked('#swAllowRealKeys') is False and pg.is_checked('#swAllowAdminRealOrders') is False
+              and st0 == "꺼짐" and st1 == "꺼짐" and "기본값 OFF" in src0,
+              f"vis={vis} state={st0}/{st1} src={src0}")
+        # ① ON 전환 — 한국어 confirm 팝업 · 취소(dismiss)하면 꺼진 상태 유지
+        n0 = len(dialogs)
+        dlg_accept["v"] = False
+        pg.click("#swAllowRealKeys")
+        pg.wait_for_timeout(500)
+        dlg = dialogs[n0:]
+        st_after_dismiss, j_dis, _ = jreq("/api/server_switches")
+        check("스위치 ON 클릭 → 한국어 confirm 팝업('켜시겠습니까') · 취소하면 꺼짐 유지(요청 미전송)",
+              len(dlg) == 1 and "켜시겠습니까" in dlg[0] and "실계좌 API 키" in dlg[0]
+              and pg.is_checked('#swAllowRealKeys') is False
+              and pg.inner_text('#swAllowRealKeysState').strip() == "꺼짐"
+              and (j_dis.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is False,
+              (dlg[0][:60] if dlg else "no-dialog"))
+        # ② 확인(accept) → 즉시 ON · source 관리자 토글(저장됨)
+        n1 = len(dialogs)
+        dlg_accept["v"] = True
+        pg.click("#swAllowRealKeys")
+        pg.wait_for_function("document.getElementById('swAllowRealKeysState').textContent === '켜짐'", timeout=10000)
+        dlg2 = dialogs[n1:]
+        st_on, j_on, _ = jreq("/api/server_switches")
+        check("확인(accept) → 즉시 ON · 상태 배지 '켜짐' · source=runtime(관리자 토글 저장됨) · 다른 스위치는 꺼짐 유지",
+              len(dlg2) == 1 and "켜시겠습니까" in dlg2[0]
+              and pg.is_checked('#swAllowRealKeys') is True
+              and "관리자 토글" in pg.inner_text('#swAllowRealKeysSrc')
+              and st_on == 200 and (j_on.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is True
+              and (j_on.get("switches") or {}).get("allow_real_keys", {}).get("source") == "runtime"
+              and (j_on.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is False,
+              f"http={st_on} dlg={len(dlg2)}")
+        # ③ OFF — 확인 팝업 없이 즉시
+        n2 = len(dialogs)
+        pg.click("#swAllowRealKeys")
+        pg.wait_for_function("document.getElementById('swAllowRealKeysState').textContent === '꺼짐'", timeout=10000)
+        dlg3 = dialogs[n2:]
+        st_off, j_off, _ = jreq("/api/server_switches")
+        check("스위치 OFF — 확인 팝업 없이 즉시 반영 · 배지 '꺼짐' · API enabled=false",
+              len(dlg3) == 0 and pg.is_checked('#swAllowRealKeys') is False
+              and st_off == 200 and (j_off.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is False,
+              f"dialogs={len(dlg3)}")
+        # ④ allow_admin_real_orders 토글 — 한국어 확인 팝업 · ON → OFF
+        n3 = len(dialogs)
+        pg.click("#swAllowAdminRealOrders")
+        pg.wait_for_function("document.getElementById('swAllowAdminRealOrdersState').textContent === '켜짐'", timeout=10000)
+        dlg4 = dialogs[n3:]
+        st_on2, j_on2, _ = jreq("/api/server_switches")
+        check("실전 주문 스위치 ON — 한국어 confirm 팝업('켜시겠습니까' · '실전 매수·매도 주문') · 즉시 ON · allow_real_keys 는 꺼짐 유지(독립)",
+              len(dlg4) == 1 and "켜시겠습니까" in dlg4[0] and "실전 매수·매도 주문" in dlg4[0]
+              and pg.is_checked('#swAllowAdminRealOrders') is True
+              and st_on2 == 200 and (j_on2.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is True
+              and (j_on2.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is False,
+              f"http={st_on2}")
+        pg.click("#swAllowAdminRealOrders")
+        pg.wait_for_function("document.getElementById('swAllowAdminRealOrdersState').textContent === '꺼짐'", timeout=10000)
+        st_off2, j_off2, _ = jreq("/api/server_switches")
+        check("실전 주문 스위치 OFF — 즉시 반영 · 두 스위치 모두 꺼짐 복귀",
+              st_off2 == 200 and (j_off2.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is False
+              and pg.is_checked('#swAllowAdminRealOrders') is False, f"http={st_off2}")
+        check("스위치 토글 중 페이지 스크립트 오류 없음", not errs, str(errs)[:120])
+        pg.close()
+        # ⑤ 비admin(403) 응답이면 스위치 영역이 숨겨진다 — viewer·비로그인 로그인 화면에 노출되지 않음
+        pg2 = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg2.route("**/api/server_switches*", lambda route: route.fulfill(
+            status=403, content_type="application/json", body='{"ok":false,"error":"운영자(admin)만 볼 수 있습니다."}'))
+        pg2.goto(BASE + "/", wait_until="domcontentloaded")
+        pg2.wait_for_selector('#rail button[data-page="settings"]', timeout=15000)
+        pg2.click('#rail button[data-page="settings"]')
+        pg2.wait_for_timeout(800)
+        hidden = pg2.evaluate("(() => { const b=document.getElementById('serverSwitchesBox'); return !b || b.hidden; })()")
+        check("비admin(403) 세션 — 서버 스위치 영역 숨김(노출 안 함)", hidden is True, str(hidden))
+        pg2.close()
+    finally:
+        try:
+            jreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": False})
+            jreq("/api/server_switches", {"switch": "allow_admin_real_orders", "enabled": False})
+        except Exception:
+            pass
+        try:
+            if os.path.exists(sw_file):
+                os.remove(sw_file)
+        except OSError:
+            pass
+        try:
+            if pg is not None:
+                pg.close()
+        except Exception:
+            pass
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -10483,6 +10629,7 @@ def main():
         t_pr40_confirm_hover_ui()
         t_cond_on_toggle_1225_ui()
         t_health_autoreload_2473_ui()
+        t_server_switches_2644_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)

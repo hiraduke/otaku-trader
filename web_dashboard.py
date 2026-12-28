@@ -202,38 +202,175 @@ def server_mode_enabled():
     return _live_lock_env_flag("OTAKU_SERVER_MODE") is True
 
 
-def live_trading_locked():
+# ---- #2643·#2644: 관리자 전용 서버 스위치 2개 (기본값 false · OFF 면 기존 잠금 100% 유지)
+#   allow_real_keys          OTAKU_SERVER_ALLOW_REAL_KEYS     admin 세션 실계좌 API 키 저장·조회
+#   allow_admin_real_orders  OTAKU_ALLOW_ADMIN_REAL_ORDERS    admin 세션 실전 매수·매도 주문 경로
+#   우선순위: 관리자 설정 화면 토글(런타임 · 저장 JSON) > .env 환경변수 > 기본값 false
+_SERVER_SWITCH_NAMES = ("allow_real_keys", "allow_admin_real_orders")
+_SERVER_SWITCH_ENV = {"allow_real_keys": "OTAKU_SERVER_ALLOW_REAL_KEYS",
+                      "allow_admin_real_orders": "OTAKU_ALLOW_ADMIN_REAL_ORDERS"}
+_SERVER_SWITCH_LABELS = {"allow_real_keys": "실계좌 API 키 등록·조회 허용",
+                         "allow_admin_real_orders": "admin 실전 매수·매도 주문 허용"}
+_FALLBACK_SWITCHES = {}          # server_lock 모듈을 못 읽을 때만 쓰는 인메모리 토글
+
+
+def _fallback_switch_env(name):
+    raw = os.environ.get(_SERVER_SWITCH_ENV.get(name, ""))
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+    return text in _LIVE_LOCK_TRUTHY
+
+
+def server_switch_value(name):
+    """스위치 최종 상태 — 런타임 토글 > .env > 기본값 false."""
+    if name not in _SERVER_SWITCH_NAMES:
+        return False
+    if server_lock is not None and hasattr(server_lock, "switch_value"):
+        try:
+            return bool(server_lock.switch_value(name))
+        except Exception:
+            pass
+    if name in _FALLBACK_SWITCHES:
+        return bool(_FALLBACK_SWITCHES[name])
+    return _fallback_switch_env(name) is True
+
+
+def server_switch_source(name):
+    """스위치 값 출처 — runtime(관리자 토글) / env / default."""
+    if server_lock is not None and hasattr(server_lock, "switch_source"):
+        try:
+            return str(server_lock.switch_source(name) or "default")
+        except Exception:
+            pass
+    if name in _FALLBACK_SWITCHES:
+        return "runtime"
+    return "env" if _fallback_switch_env(name) is not None else "default"
+
+
+def allow_real_keys_enabled():
+    """실계좌(real) API 키 등록·조회 허용 스위치."""
+    return server_switch_value("allow_real_keys")
+
+
+def allow_admin_real_orders_enabled():
+    """admin 세션 실전 매수·매도 주문 허용 스위치."""
+    return server_switch_value("allow_admin_real_orders")
+
+
+def server_switches_payload():
+    """관리자 화면·API 용 서버 스위치 상태 (비밀값 없음)."""
+    if server_lock is not None and hasattr(server_lock, "switch_status"):
+        try:
+            st = dict(server_lock.switch_status() or {})
+            st["ok"] = True
+            return st
+        except Exception:
+            pass
+    out = {}
+    for name in _SERVER_SWITCH_NAMES:
+        out[name] = {"label": _SERVER_SWITCH_LABELS[name],
+                     "enabled": bool(server_switch_value(name)),
+                     "env": _SERVER_SWITCH_ENV[name],
+                     "env_value": _fallback_switch_env(name),
+                     "source": server_switch_source(name),
+                     "default": False, "confirm_to_enable": True}
+    return {"ok": True, "switches": out,
+            "stored": {k: bool(v) for k, v in _FALLBACK_SWITCHES.items()},
+            "persist_file": "", "priority": "runtime_toggle_saved_json > env > default_false",
+            "note": "우선순위: 관리자 설정 화면 토글 > .env 환경변수 > 기본값 OFF."}
+
+
+def set_server_switch(name, value, actor="admin"):
+    """관리자 토글 — 프로세스 즉시 반영(+ server_lock 이 저장 JSON 경로를 알면 재시작 보존)."""
+    if name not in _SERVER_SWITCH_NAMES:
+        raise ValueError("알 수 없는 서버 스위치입니다: %s" % (name,))
+    if server_lock is not None and hasattr(server_lock, "set_switch"):
+        try:
+            st = dict(server_lock.set_switch(name, bool(value), actor=actor) or {})
+            st["ok"] = True
+            return st
+        except ValueError:
+            raise
+        except Exception:
+            pass
+    _FALLBACK_SWITCHES[name] = bool(value)
+    return server_switches_payload()
+
+
+def live_trading_locked(role=None):
     """서울 병행 1단계 실전매매 잠금 여부(환경변수 + server_lock.py).
 
     · OTAKU_SERVER_MODE=1 → 항상 잠금(로컬 직접 접속·SSH 터널로도 풀리지 않는다).
     · OTAKU_LIVE_TRADING_ENABLED / LIVE_TRADING_ENABLED 가 명시 거짓 → 잠금.
     · 환경변수가 없으면(대표님 로컬 PC 기본값) → 잠금 아님(기존 동작 유지).
+    · #2643·#2644: role == "admin" 이고 실전 주문 스위치가 ON 일 때만 잠금 해제.
+      기본값 OFF 면 role 유무와 무관하게 기존과 100% 동일하다.
     server_lock.py 를 못 읽어도 환경변수만으로 같은 판정을 한다(fail-safe).
     """
     if server_lock is not None:
         try:
-            return bool(server_lock.live_trading_locked())
+            return bool(server_lock.live_trading_locked(role=role))
+        except TypeError:
+            try:
+                return bool(server_lock.live_trading_locked())
+            except Exception:
+                pass
         except Exception:
             pass
     if _live_lock_env_flag("OTAKU_SERVER_MODE") is True:
-        return True
-    for _name in ("OTAKU_LIVE_TRADING_ENABLED", "LIVE_TRADING_ENABLED"):
-        _v = _live_lock_env_flag(_name)
-        if _v is not None and _v is not True:
-            return True
-    return False
+        base = True
+    else:
+        base = False
+        for _name in ("OTAKU_LIVE_TRADING_ENABLED", "LIVE_TRADING_ENABLED"):
+            _v = _live_lock_env_flag(_name)
+            if _v is not None and _v is not True:
+                base = True
+                break
+    if base and str(role or "").strip().lower() == "admin" and allow_admin_real_orders_enabled():
+        return False
+    return base
 
 
-def live_lock_reason():
+def real_keys_locked(role=None):
+    """실계좌(real) API 키 저장·조회 경로 잠금 — admin + 실계좌 키 스위치 ON 일 때만 해제.
+
+    실전 주문 스위치와 독립이다. 기본 잠금이 아닌 로컬 PC 기존 동작은 그대로 허용.
+    """
+    if server_lock is not None and hasattr(server_lock, "real_keys_locked"):
+        try:
+            return bool(server_lock.real_keys_locked(role=role))
+        except Exception:
+            pass
+    base = live_trading_locked()
+    if base and str(role or "").strip().lower() == "admin" and allow_real_keys_enabled():
+        return False
+    return base
+
+
+def real_keys_access_allowed(role=None):
+    return not real_keys_locked(role)
+
+
+def live_lock_reason(role=None):
     """실전 잠금 사유 코드 — 잠금이 아니면 빈 문자열."""
     if server_lock is not None:
         try:
-            return str(server_lock.lock_reason() or "")
+            return str(server_lock.lock_reason(role=role) or "")
+        except TypeError:
+            try:
+                return str(server_lock.lock_reason() or "")
+            except Exception:
+                pass
         except Exception:
             pass
+    if not live_trading_locked(role=role):
+        return ""
     if server_mode_enabled():
         return "server_paper_only"
-    return "live_trading_disabled_by_env" if live_trading_locked() else ""
+    return "live_trading_disabled_by_env"
 
 
 def _keys_touch_real_account(body):
@@ -3771,10 +3908,12 @@ class BotRunner:
         return ("모의투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
                 "키를 저장한 뒤 다시 시도해 주세요.")
 
-    def start(self, mode, once=False, force=False, account_id=None):
+    def start(self, mode, once=False, force=False, account_id=None, admin_real_orders=False):
         if mode not in MODE_META:
             raise ValueError("모드를 알 수 없습니다")
-        if mode == "real" and live_trading_locked():
+        # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 admin_real_orders=True 로 호출된다.
+        # 기본값(False)이거나 스위치 OFF 면 기존과 똑같이 실전매매를 거부한다.
+        if mode == "real" and live_trading_locked(role=("admin" if admin_real_orders else None)):
             raise PermissionError("서버 병행(모의·전략 편집 전용) 모드에서는 실전매매를 시작할 수 없습니다. "
                                   "실전매매 게이트가 잠겨 있습니다(OTAKU_SERVER_MODE=1).")
         with self._lock:
@@ -4743,7 +4882,7 @@ def _accounts_by_mode(cfg, data_dir, settings, ladder_cfg, strategy_of, catalog=
     return out
 
 
-def build_state(cfg, mode, local_direct=False):
+def build_state(cfg, mode, local_direct=False, role=None):
     data_dir = cfg["data_dir"]
     meta = MODE_META[mode]
     today = datetime.now().date()
@@ -4958,8 +5097,9 @@ def build_state(cfg, mode, local_direct=False):
         "notices": notices,
         # v2.0.6 (#1341·#1355·#1384): 실전매매는 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널은 잠금
         # 서울 병행 1단계: OTAKU_SERVER_MODE=1 이면 로컬 직접 접속(SSH 터널 포함)이어도 실전 잠금
-        "real_trade_local": bool(local_direct and not live_trading_locked()),
-        "live_trading_locked": bool(live_trading_locked()),
+        # #2643·#2644: admin 세션이고 실전 주문 스위치 ON 이면 role 기준으로 잠금 해제(기본값 OFF 면 기존과 동일)
+        "real_trade_local": bool(local_direct and not live_trading_locked(role=role)),
+        "live_trading_locked": bool(live_trading_locked(role=role)),
         "server_mode": bool(server_mode_enabled()),
     }
 
@@ -7966,6 +8106,13 @@ input::placeholder{color:#4f596a}
 .key-status{display:block;font-size:9.5px;color:#86bfa8;margin:0 0 3px 92px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .key-status.none{color:var(--dim)}
 .keys-note{color:var(--dim);font-size:9.5px;margin-top:4px;line-height:1.45}
+/* #2644 admin 전용 서버 스위치 영역 */
+.srv-switch-box{margin-top:10px;border-top:2px solid #6b4d2f;background:#171310;padding:8px 10px 9px;border-radius:8px}
+.srv-switch-box .grp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+.srv-switch-box .sv-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:3px 0}
+.srv-switch-box .keys-note{display:block}
+.srv-switch-box .keys-note span{display:block}
+.srv-switch-box code{font-size:9.5px;color:#9db4cf}
 .chart-box{position:relative;flex:1;min-height:0;padding:0;overflow:hidden}
 /* 차트를 1px도 가리지 않는 바깥 1줄 정보 바 (마우스를 올린 봉의 시·고·저·종·대금·거래량) */
 .ch-info{flex:0 0 auto;display:flex;align-items:center;gap:0;padding:2px 6px;border-top:1px solid rgba(255,255,255,.05);
@@ -11150,6 +11297,26 @@ __FOUR_SLOT_UI_BODY__
           <span>· 계좌를 저장하면 캐시된 접근토큰을 즉시 폐기해 재시작 없이 새 키로 바로 토큰을 발급받습니다.</span>
           <span>· 같은 이름·다른 이름으로 여러 계좌를 등록해 체크(주문 대상)·[기본 지정](기본 조회·주문 계좌)으로 바꿔 가며 가상 연습·모의·실전을 동시에 실행할 수 있습니다.</span>
         </p>
+      </div>
+      <div class="gbox srv-switch-box" id="serverSwitchesBox" hidden>
+        <div class="grp"><span class="real-flag">admin</span>서버 스위치 <span class="sub">admin 세션 전용 · 재시작 없이 즉시 ON/OFF · 기본값 OFF · ON 은 한국어 확인 팝업 필수</span></div>
+        <div class="collect-row sv-row">
+          <label class="chk"><input type="checkbox" id="swAllowRealKeys" data-sw="allow_real_keys"> 실계좌 API 키 등록·조회 허용</label>
+          <span class="chk-state off" id="swAllowRealKeysState">꺼짐</span>
+          <span class="sub" id="swAllowRealKeysSrc"></span>
+        </div>
+        <div class="collect-row sv-row">
+          <label class="chk"><input type="checkbox" id="swAllowAdminRealOrders" data-sw="allow_admin_real_orders"> admin 실전 매수·매도 주문 허용</label>
+          <span class="chk-state off" id="swAllowAdminRealOrdersState">꺼짐</span>
+          <span class="sub" id="swAllowAdminRealOrdersSrc"></span>
+        </div>
+        <p class="keys-note">
+          <span>· <b>실계좌 API 키 등록·조회 허용</b>: 켜면 admin 세션이 실계좌(real) 계좌를 저장·선택·삭제·조회할 수 있습니다(원문은 저장소에만 남고 화면에는 끝 4자리만 표시).</span>
+          <span>· <b>admin 실전 매수·매도 주문 허용</b>: 켜면 admin 세션이 실전 수동 주문·실전 자동매매 시작·1회 점검·재개·NXT 허용 변경을 할 수 있습니다. 두 스위치는 서로 독립입니다.</span>
+          <span>· 우선순위: 관리자 설정 화면 토글(저장 JSON, 재시작 후에도 유지) &gt; .env 환경변수(<code>OTAKU_SERVER_ALLOW_REAL_KEYS</code> / <code>OTAKU_ALLOW_ADMIN_REAL_ORDERS</code>) &gt; 기본값 OFF. 저장된 토글이 없으면 .env 값이 초기값입니다.</span>
+          <span>· 비로그인 401 · 조회 전용(viewer) 403 · 키 원문 비노출은 스위치와 무관하게 그대로 유지됩니다.</span>
+        </p>
+        <div class="savebar"><span class="msg" id="serverSwitchesMsg"></span></div>
       </div>
     </div>
     <div class="savebar">
@@ -18408,6 +18575,10 @@ function showPageSub(pg, key){
     try { if (typeof loadAuthSessions === "function") loadAuthSessions(); } catch(e){}
     try { if (typeof loadStaffAccess === "function") loadStaffAccess(); } catch(e){}
   }
+  if (pg === "settings" && key === "keys"){
+    // #2644 admin 전용 서버 스위치 상태 — admin 이 아니면 영역이 숨겨진다(401·403)
+    try { if (typeof loadServerSwitches === "function") loadServerSwitches(); } catch(e){}
+  }
   if (pg === "settings" && key === "collect"){
     // #4928~#4934 다운로드 로그(읽기 전용) · #5164 1 업종·테마 관리 · #7007 종목별 분봉 보관 현황 — 자료받기 탭을 열 때 불러온다
     try { if (typeof loadDownloadLog === "function") loadDownloadLog(); } catch(e){}
@@ -18754,6 +18925,71 @@ async function loadKeys(){
   }catch(e){ const m = $("keysMsg"); if (m) m.textContent = "키 상태를 불러오지 못했습니다: " + e.message; }
 }
 if ($("btnReloadKeys")) $("btnReloadKeys").onclick = loadKeys;
+/* ---------- #2644 admin 전용 서버 스위치 (기본 OFF · ON 전환은 한국어 confirm 팝업 필수) ---------- */
+const SERVER_SWITCHES = {
+  allow_real_keys: {chk:"swAllowRealKeys", state:"swAllowRealKeysState", src:"swAllowRealKeysSrc",
+    label:"실계좌 API 키 등록·조회 허용",
+    confirm:"서버 스위치를 켭니다 — '실계좌 API 키 등록·조회 허용'을(를) 켜시겠습니까?\n\n켜는 즉시 admin 세션이 실계좌(real) API 키를 저장·조회할 수 있게 됩니다(키 원문은 화면에 표시되지 않습니다). 재시작은 필요 없습니다."},
+  allow_admin_real_orders: {chk:"swAllowAdminRealOrders", state:"swAllowAdminRealOrdersState", src:"swAllowAdminRealOrdersSrc",
+    label:"admin 실전 매수·매도 주문 허용",
+    confirm:"서버 스위치를 켭니다 — 'admin 실전 매수·매도 주문 허용'을(를) 켜시겠습니까?\n\n켜는 즉시 admin 세션이 실전 수동 주문·실전 자동매매 시작·1회 점검·재개를 실행할 수 있게 됩니다. 실제 자금이 주문될 수 있습니다. 재시작은 필요 없습니다."}
+};
+function paintServerSwitch(key, info){
+  const m = SERVER_SWITCHES[key]; if (!m) return;
+  const on = !!(info && info.enabled);
+  const chk = $(m.chk);
+  if (chk && document.activeElement !== chk) chk.checked = on;
+  paintChkState(m.chk, m.state, on);
+  const src = $(m.src);
+  if (src){
+    const s = (info && info.source) || "default";
+    src.textContent = s === "runtime" ? "관리자 토글 값(저장됨)" : (s === "env" ? ".env 환경변수 값" : "기본값 OFF");
+  }
+}
+function paintServerSwitches(r){
+  const box = $("serverSwitchesBox"); if (!box) return;
+  if (!r || !r.ok || !r.switches){ box.hidden = true; return; }
+  box.hidden = false;
+  Object.keys(SERVER_SWITCHES).forEach(k => paintServerSwitch(k, (r.switches || {})[k]));
+}
+async function loadServerSwitches(){
+  const box = $("serverSwitchesBox"); if (!box) return;
+  try{
+    const r = await api("/api/server_switches");
+    paintServerSwitches(r);
+  }catch(e){
+    // admin 이 아니면(401·403) 스위치 영역을 숨긴다 — viewer·비로그인에게 노출하지 않는다
+    box.hidden = true;
+  }
+}
+async function toggleServerSwitch(key, chkEl){
+  const m = SERVER_SWITCHES[key]; if (!m || !chkEl) return;
+  const want = !!chkEl.checked;
+  if (want){
+    // ON 전환은 한국어 확인 팝업(confirm) 필수 — 취소하면 켜지 않는다
+    if (!window.confirm(m.confirm)){
+      chkEl.checked = false; paintChkState(m.chk, m.state, false); return;
+    }
+  }
+  const msg = $("serverSwitchesMsg");
+  chkEl.disabled = true;
+  try{
+    const r = await api("/api/server_switches", {method:"POST",
+      body: JSON.stringify({switch: key, enabled: want, confirm: want === true})});
+    paintServerSwitches(r);
+    if (msg) msg.textContent = r.message || "저장했습니다.";
+    toast(r.message || (m.label + (want ? " 켜짐" : " 꺼짐")));
+    try { loadKeys(); refresh(); if (typeof loadAuthStatus === "function") loadAuthStatus(); } catch(e){}
+  }catch(e){
+    chkEl.checked = !want; paintChkState(m.chk, m.state, !want);
+    if (msg) msg.textContent = "실패: " + e.message;
+    toast(e.message, true);
+  }finally{ chkEl.disabled = false; }
+}
+Object.keys(SERVER_SWITCHES).forEach(k => {
+  const el = $(SERVER_SWITCHES[k].chk);
+  if (el) el.onchange = () => toggleServerSwitch(k, el);
+});
 if ($("btnTokenReset")) $("btnTokenReset").onclick = async () => {
   try{
     const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"reset_token"})});
@@ -27900,6 +28136,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception:
             return False
 
+    def _admin_real_orders_session(self):
+        """#2643·#2644: admin 로그인 세션 + 실전 주문 스위치 ON 이면 True(기본값 OFF → 항상 False)."""
+        return bool(getattr(self, "_role", None) == "admin" and allow_admin_real_orders_enabled())
+
+    def _admin_real_keys_session(self):
+        """#2643·#2644: admin 로그인 세션 + 실계좌 키 스위치 ON 이면 True(기본값 OFF → 항상 False)."""
+        return bool(getattr(self, "_role", None) == "admin" and allow_real_keys_enabled())
+
     def _dash_role(self):
         """기존 dash_auth 비밀번호 로그인·로컬 통과 역할. 직원 접속 인증(#4918)과 구분한다."""
         auth = self.cfg.get("auth")
@@ -28305,8 +28549,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 m = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
                 if m not in MODE_META:
                     return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
+                _role = getattr(self, "_role", None)
+                _real_ok = self._is_local_direct() or self._admin_real_orders_session()
                 self._json(build_state(self.cfg, m,
-                                       local_direct=self._is_local_direct() and not live_trading_locked()))
+                                       local_direct=_real_ok and not live_trading_locked(role=_role),
+                                       role=_role))
             elif path == "/api/watchlist":
                 self._json(self._watchlist_payload())
             elif path == "/api/symbol_search":
@@ -28337,6 +28584,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "eztp_presets": rule_engine.eztp_presets_payload() if rule_engine is not None else {},
                             "collect_presets": ([{"time": t, "label": l} for t, l in data_collector.PRESETS]
                                                 if data_collector is not None else [])})
+            elif path == "/api/server_switches":
+                # #2644: admin 전용 — 서버 스위치 2개 상태 조회 (비밀값 없음 · viewer 403 · 비로그인 401)
+                if getattr(self, "_role", None) != "admin":
+                    return self._json({"ok": False, "role": getattr(self, "_role", None),
+                                       "error": "운영자(admin)만 볼 수 있습니다."}, 403)
+                self._json(server_switches_payload())
             elif path == "/api/rules":
                 doc, _ = load_watchlist_doc(self.cfg["watchlist"])
                 settings = resolved_settings(doc) if doc else {}
@@ -28397,10 +28650,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                 e = vr.get("entry") or {}
                                 staff_meta = {"staff": True, "staff_name": e.get("name") or "",
                                               "staff_from": e.get("from") or "", "staff_to": e.get("to") or ""}
-                    _live_locked = live_trading_locked()
+                    _live_locked = live_trading_locked(role=role)
+                    _real_ok = self._is_local_direct() or (role == "admin" and allow_admin_real_orders_enabled())
                     payload = {"ok": True, "required": bool(required), "remote": bool(self._is_remote()),
                                 "local_direct": bool(self._is_local_direct()),
-                                "real_trade_local": bool(self._is_local_direct() and not _live_locked),
+                                "real_trade_local": bool(_real_ok and not _live_locked),
                                 "live_trading_locked": bool(_live_locked),
                                 "server_mode": bool(server_mode_enabled()),
                                 "local_bypass": bool(auth.local_bypass), "authenticated": bool(role),
@@ -28514,11 +28768,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
                            {"Content-Disposition": f'attachment; filename="{fname}"'})
             elif path == "/api/keys":
                 keys_path = _kb.keys_file_path() if (_kb is not None and hasattr(_kb, "keys_file_path")) else ""
-                self._json({"ok": True, "keys": key_status(),
-                            "accounts": (_kb.list_accounts() if (_kb is not None and hasattr(_kb, "list_accounts")) else {}),
-                            "token_cache": self._token_cache_status(),
-                            "file": "이 PC 키 보관함",
-                            "exists": bool(keys_path and os.path.exists(keys_path))})
+                _role = getattr(self, "_role", None)
+                _keys_payload = {"ok": True, "keys": key_status(),
+                                 "accounts": (_kb.list_accounts() if (_kb is not None and hasattr(_kb, "list_accounts")) else {}),
+                                 "token_cache": self._token_cache_status(),
+                                 "file": "이 PC 키 보관함",
+                                 "exists": bool(keys_path and os.path.exists(keys_path))}
+                # #2643·#2644: 실계좌 키 스위치 OFF(기본값)이고 기본 잠금 상태면 실계좌 키 목록은 내려보내지 않는다.
+                #   (대표님 로컬 PC 기본 동작은 그대로 · 키 원문은 어느 경우에도 마스킹 값만 내려간다)
+                if not real_keys_access_allowed(_role):
+                    _accs = dict(_keys_payload.get("accounts") or {})
+                    _accs.pop("real", None)
+                    _keys_payload["accounts"] = _accs
+                    _ks = dict(_keys_payload.get("keys") or {})
+                    _ks.pop("real", None)
+                    _keys_payload["keys"] = _ks
+                    _keys_payload["real_keys_allowed"] = False
+                    _keys_payload["real_keys_note"] = ("실계좌 API 키 조회·저장은 admin 설정 화면의 "
+                                                      "'실계좌 API 키 등록·조회 허용' 스위치를 켜야 허용됩니다.")
+                else:
+                    _keys_payload["real_keys_allowed"] = True
+                self._json(_keys_payload)
             elif path == "/api/strategies/export":
                 return self._export_config()
             elif path == "/api/investor":
@@ -28746,6 +29016,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "message": "로그아웃했습니다."})
             if path == "/api/auth/password":
                 return self._handle_auth_password(body or {})
+            if path == "/api/server_switches":
+                # #2644: admin 전용 — 서버 스위치 2개 ON/OFF 즉시 반영(ON 은 confirm: true 필수)
+                return self._handle_server_switches(body or {})
             if path == "/api/auth/sessions/limit":
                 auth = self.cfg.get("auth")
                 if auth is None:
@@ -28899,11 +29172,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/control":
                 act = str((body or {}).get("action") or "").strip().lower()
                 m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
-                if live_trading_locked() and (act in ("start_real", "resume", "select_real")
-                                              or (act == "once" and m_real)):
+                _role = getattr(self, "_role", None)
+                _sw_real = self._admin_real_orders_session()
+                if live_trading_locked(role=_role) and (act in ("start_real", "resume", "select_real")
+                                                        or (act == "once" and m_real)):
                     return self._deny_live_locked("실전 시작·재개·전환")
                 if act == "start_real" or (act == "once" and m_real) or act == "resume":
-                    if not self._is_local_direct():
+                    if not self._is_local_direct() and not _sw_real:
                         return self._deny_remote("실전 시작·재개")
                 return self._handle_control(body or {})
             if path == "/api/watchlist":
@@ -28916,22 +29191,35 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._handle_config_import(body or {})
             if path == "/api/manual_order":
                 # v2.0.6 (#1341·#1355·#1384): 수동 주문은 대표님 로컬 PC 직접 접속에서만 허용 · 외부 터널 차단
-                if live_trading_locked() and str((body or {}).get("mode") or "").strip().lower() == "real":
+                # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 원격 admin 도 실전(mode=real) 수동 주문 허용
+                _role = getattr(self, "_role", None)
+                _m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                if _m_real and live_trading_locked(role=_role):
                     return self._deny_live_locked("실전 수동 주문")
-                if not self._is_local_direct():
+                if not self._is_local_direct() and not (_m_real and self._admin_real_orders_session()):
                     return self._deny_remote("수동 주문")
                 return self._handle_manual(body or {})
             if path == "/api/order_cancel":
                 # #2597~#2601: 미체결 주문 취소 — 수동 주문과 같은 로컬 직접 접속 전용·실전 잠금
-                if live_trading_locked() and str((body or {}).get("mode") or "").strip().lower() == "real":
+                # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 원격 admin 도 실전(mode=real) 취소 허용
+                _role = getattr(self, "_role", None)
+                _m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                if live_trading_locked(role=_role) and _m_real:
                     return self._deny_live_locked("실전 미체결 주문 취소")
+                if _m_real and self._admin_real_orders_session():
+                    return self._json(cancel_pending_order(self.cfg, body or {}))
                 if not self._is_local_direct():
                     return self._deny_remote("미체결 주문 취소")
                 return self._json(cancel_pending_order(self.cfg, body or {}))
             if path == "/api/order_modify":
                 # #2597~#2601: 미체결 주문 가격 정정 — 수동 주문과 같은 로컬 직접 접속 전용·실전 잠금
-                if live_trading_locked() and str((body or {}).get("mode") or "").strip().lower() == "real":
+                # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 원격 admin 도 실전(mode=real) 정정 허용
+                _role = getattr(self, "_role", None)
+                _m_real = str((body or {}).get("mode") or "").strip().lower() == "real"
+                if live_trading_locked(role=_role) and _m_real:
                     return self._deny_live_locked("실전 미체결 주문 정정")
+                if _m_real and self._admin_real_orders_session():
+                    return self._json(modify_pending_order(self.cfg, body or {}))
                 if not self._is_local_direct():
                     return self._deny_remote("미체결 주문 정정")
                 return self._json(modify_pending_order(self.cfg, body or {}))
@@ -28941,13 +29229,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return self._deny_remote("권리 보류 해제")
                 return self._handle_corp_action_release(body or {})
             if path == "/api/keys":
-                if live_trading_locked() and _keys_touch_real_account(body or {}):
+                _role = getattr(self, "_role", None)
+                if _keys_touch_real_account(body or {}) and real_keys_locked(_role):
                     return self._deny_live_locked("실계좌 API 키 저장·변경")
-                if self._is_remote() and getattr(self, "_role", None) == "admin":
+                if self._is_remote() and _role == "admin":
                     # 서울 병행 모드(OTAKU_SERVER_MODE=1)에서는 모의투자(paper) 계좌 관리만 허용한다.
-                    # 실계좌(real) 키·토큰 초기화·구형 덮어쓰기 본문은 그대로 차단한다.
-                    if not (server_mode_enabled() and remote_guard is not None
-                            and remote_guard.is_paper_keys_management(body or {})):
+                    # #2643: admin 세션 + 실계좌 키 스위치 ON 이면 실계좌(real) 계좌 관리도 허용한다.
+                    # 토큰 초기화·알 수 없는 동작은 스위치 ON 이어도 계속 차단한다.
+                    paper_ok = bool(server_mode_enabled() and remote_guard is not None
+                                    and remote_guard.is_paper_keys_management(body or {}))
+                    real_ok = bool(remote_guard is not None and allow_real_keys_enabled()
+                                   and remote_guard.is_admin_keys_management(body or {}))
+                    if not (paper_ok or real_ok):
                         return self._deny_remote("계좌 키 변경")
                 return self._handle_keys(body or {})
             if path == "/api/strategy_backtest":
@@ -29166,6 +29459,50 @@ class DashboardHandler(BaseHTTPRequestHandler):
                            "settings": flat_settings(settings),
                            "strategies": strategies_from_doc(new_doc, settings)})
 
+    # ---- #2644: admin 전용 서버 스위치 (재시작 없이 즉시 ON/OFF)
+    def _handle_server_switches(self, body):
+        """admin 세션만 — 서버 스위치 2개를 재시작 없이 즉시 반영.
+
+        · ON 전환은 한국어 확인(confirm: true) 필수 · OFF 는 확인 없이 즉시
+        · 응답에는 스위치 상태(불리언·라벨)만 담고 키·시크릿·계좌번호는 절대 넣지 않는다.
+        """
+        if getattr(self, "_role", None) != "admin":
+            return self._json({"ok": False, "error": "운영자(admin)만 바꿀 수 있습니다."}, 403)
+        b = body if isinstance(body, dict) else {}
+        name = str(b.get("switch") or b.get("key") or b.get("name") or "").strip()
+        if name not in _SERVER_SWITCH_NAMES:
+            return self._err("switch 는 allow_real_keys 또는 allow_admin_real_orders 중 하나여야 합니다.", 400)
+        if "enabled" not in b:
+            return self._err("enabled 값(켜기 true / 끄기 false)이 필요합니다.", 400)
+        raw = b.get("enabled")
+        if isinstance(raw, str):
+            want = raw.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            want = bool(raw)
+        if want is True and b.get("confirm") is not True:
+            return self._json({"ok": False, "confirm_required": True,
+                               "error": "스위치를 켜려면 한국어 확인(confirm: true)이 필요합니다. "
+                                        "켜는 즉시 해당 경로가 열립니다."}, 400)
+        try:
+            st = set_server_switch(name, want, actor="admin")
+        except ValueError as e:
+            return self._err(str(e), 400)
+        except OSError as e:
+            return self._err(f"서버 스위치를 저장하지 못했습니다: {e}", 500)
+        self._log_auth_event("server_switch", self._client_ip(),
+                             {"switch": name, "enabled": bool(want),
+                              "source": ((st.get("switches") or {}).get(name) or {}).get("source", "")})
+        try:
+            self._log_activity("server_switch", button="서버 스위치 " + ("켜기" if want else "끄기"),
+                               screen="설정 · 서버 스위치", detail=f"{name}={'on' if want else 'off'}")
+        except Exception:
+            pass
+        label = _SERVER_SWITCH_LABELS.get(name, name)
+        st["ok"] = True
+        st["message"] = (f"서버 스위치 「{label}」을(를) 켰습니다. 즉시 반영됩니다." if want
+                         else f"서버 스위치 「{label}」을(를) 껐습니다. 즉시 차단됩니다.")
+        return self._json(st)
+
     def _handle_settings(self, body):
         # #5164 1: 업종·테마(커스텀) 수동 관리 — 기존 /api/settings POST 경로를 그대로 쓴다(원격 admin 허용 유지)
         themes_req = body.get("themes") if isinstance(body.get("themes"), dict) else None
@@ -29204,8 +29541,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         guarded_path = find_allow_real_nxt_path(patch)
         if guarded_path is None:
             guarded_path = find_allow_real_nxt_path(strategies)
-        local_direct = self._is_local_direct() and not live_trading_locked()
-        if guarded_path is not None and live_trading_locked():
+        # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 이면 allow_real_nxt 변경 허용(confirm_real 은 그대로 필요)
+        _role = getattr(self, "_role", None)
+        _ord_locked = live_trading_locked(role=_role)
+        _real_ok = self._is_local_direct() or self._admin_real_orders_session()
+        local_direct = _real_ok and not _ord_locked
+        if guarded_path is not None and _ord_locked:
             return self._deny_live_locked(f"실전 야간(NXT) 허용 변경({guarded_path})")
         if guarded_path is not None and not local_direct:
             return self._deny_remote(f"실전 야간(NXT) 허용 변경({guarded_path})")
@@ -29749,7 +30090,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if action == "start_real":
             if body.get("confirm_real") is not True:
                 return self._err("실전 매매는 확인(confirm_real: true)이 있어야 시작합니다. 실제 자금이 주문됩니다.", 400)
-            info = runner.start("real", once=False, account_id=acct)
+            # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 일 때만 admin_real_orders=True 를 넘긴다.
+            # 기본값(스위치 OFF)에는 기존 호출 모양 그대로 runner.start(mode, once, account_id) 이다.
+            _real_kw = {"admin_real_orders": True} if self._admin_real_orders_session() else {}
+            info = runner.start("real", once=False, account_id=acct, **_real_kw)
             runner.clear_restore_modes()
             return self._json({"ok": True, "message": f"실전 자동매매를 시작했습니다 (PID {info['pid']}). 실제 자금이 주문됩니다.",
                                "bot": runner.status()})
@@ -29759,7 +30103,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._err("mode 는 dry, live, real 중 하나여야 합니다.", 400)
             if m == "real" and body.get("confirm_real") is not True:
                 return self._err("실전 1회 점검은 확인(confirm_real: true)이 있어야 합니다.", 400)
-            info = runner.start(m, once=True, account_id=acct)
+            _real_kw = {"admin_real_orders": True} if (m == "real" and self._admin_real_orders_session()) else {}
+            info = runner.start(m, once=True, account_id=acct, **_real_kw)
             return self._json({"ok": True, "message": f"1회 점검을 시작했습니다 ({MODE_META[m]['label']}). "
                                                       f"진행 상황은 로그에서 보입니다.",
                                "bot": runner.status()})
@@ -30040,6 +30385,12 @@ def build_config(args):
                                               on_orderbook=_ws_orderbook_callback(cfg))
     # ---- v2.0.3: 외부 접속 잠금 · 접근 로그 · 2군/1군 · 야간 백업 · NXT
     dash_dir = os.path.join(data_dir, "_dashboard")
+    # #2644: 관리자 전용 서버 스위치 저장 파일(_dashboard/server_switches.json) — 재시작 후에도 유지
+    if server_lock is not None and hasattr(server_lock, "configure_switch_store"):
+        try:
+            server_lock.configure_switch_store(os.path.join(dash_dir, "server_switches.json"))
+        except Exception:
+            pass
     local_bypass = not bool(getattr(args, "no_local_bypass", False))
     if os.environ.get("KIS_DASH_LOCAL_BYPASS", "").strip().lower() in ("0", "false", "no"):
         local_bypass = False
