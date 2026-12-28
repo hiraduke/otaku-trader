@@ -7841,6 +7841,9 @@ input::placeholder{color:#4f596a}
 .ob-row{display:grid;grid-template-columns:22px 66px 1fr 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
 .ob-row:hover{background:#1b212a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
+/* #2488: 현재가와 일치하는 호가 행 전체 강조 — outline 은 레이아웃을 밀지 않아 행 높이·총 높이 변동 0px */
+.ob-row.ob-cur{background:#1b2a3d;outline:1px solid #d8dee9;outline-offset:-1px}
+.ob-row.sel.ob-cur{background:#233043}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
 .ob-row .ob-px{text-align:right;font-weight:500}
 .ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden}
@@ -14756,9 +14759,19 @@ function updateOrderForm(){
 }
 
 /* ---------- 10호가 렌더 ---------- */
-function obRowHtml(x, side, maxQ, selPx){
+/* #2488: 호가 가격·현재가를 숫자로 정규화 — "25,650" · "25650" · 25650 모두 같은 값으로 비교 */
+function obPxNum(v){
+  if (v === null || v === undefined || v === "") return 0;
+  const s = String(v).replace(/[^0-9.+-]/g, "");
+  if (!s) return 0;
+  const num = Number(s);
+  return isFinite(num) ? num : 0;
+}
+function obRowHtml(x, side, maxQ, selPx, curPx){
   const w = Math.max(2, Math.round((Number(x.qty)||0)/Math.max(1,maxQ)*100));
-  return `<div class="ob-row ${side}${selPx && Number(x.price)===selPx ? " sel" : ""}" data-side="${side}" data-px="${Number(x.price)||0}" data-lv="${x.level}" title="클릭하면 주문 단가에 입력됩니다 · ${n(x.price)}원">
+  const px = obPxNum(x.price);
+  const isCur = curPx > 0 && px > 0 && px === curPx;   // #2488: 현재가 일치 행만 강조(0·null·NaN·불일치는 강조 없음)
+  return `<div class="ob-row ${side}${selPx && px===selPx ? " sel" : ""}${isCur ? " ob-cur" : ""}" data-side="${side}" data-px="${px}" data-lv="${x.level}"${isCur ? ' data-cur="1"' : ""} title="클릭하면 주문 단가에 입력됩니다 · ${n(x.price)}원">
       <span class="ob-lv">${x.level}</span><span class="ob-px">${n(x.price)}</span>
       <span class="ob-bars"><i style="width:${w}%"></i></span><span class="ob-qty">${n(x.qty)}</span></div>`;
 }
@@ -14785,9 +14798,10 @@ function renderOrderbook(){
   const bids = (d.bids||[]);                      // 매수 1호가 → 10호가
   const maxQ = Math.max(1, ...(d.asks||[]).map(x=>Number(x.qty)||0), ...(d.bids||[]).map(x=>Number(x.qty)||0));
   const selPx = ORD.type === "limit" ? Number($("ordPrice").value||0) : 0;
+  const curPx = obPxNum(d.price);   // #2488: 호가 갱신·현재가 변동 때마다 다시 계산 → 이전 행 해제·새 행 강조
   if ($("obWrap")) $("obWrap").classList.remove("ob-idle");
-  hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx)).join("");
-  hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx)).join("");
+  hostA.innerHTML = asks.map(x=>obRowHtml(x,"ask",maxQ,selPx,curPx)).join("");
+  hostB.innerHTML = bids.map(x=>obRowHtml(x,"bid",maxQ,selPx,curPx)).join("");
   const nm = d.name || ((CH.data && CH.data.code===code) ? CH.data.name : "") || code;
   if (nowName) nowName.textContent = nm;
   if (nowPx) nowPx.textContent = d.price ? won(d.price) : "—";

@@ -221,6 +221,7 @@ def _start_server():
     class FakeMarket:
         mock_base = None
         dir = run_dir
+        ob_price = 10000   # #2488: 테스트에서 현재가를 바꿔 실시간 이동을 확인한다
         def __init__(self): self.fapi = FakeApi()
         def api(self, kind="paper"): return self.fapi
         def price(self, code): return {"price": 10000, "name": "테스트"}
@@ -229,7 +230,7 @@ def _start_server():
         def request_index_refresh(self): pass
         def chart_bars(self, *a, **k): return ([], "mock", "", False, "")
         def minute_bars(self, *a, **k): return ([], "mock", "", False, "")
-        def orderbook(self, code, mode="dry", quote_kind=None): return wd.generate_orderbook(code, 10000, name="테스트")
+        def orderbook(self, code, mode="dry", quote_kind=None): return wd.generate_orderbook(code, self.ob_price, name="테스트")
         def cached_quote(self, code, max_age=180.0): return None
 
     cfg["runner"] = FakeRunner()
@@ -242,6 +243,7 @@ def _start_server():
     port = s.getsockname()[1]
     s.close()
     httpd = wd.bind_server(port, cfg, tries=1)
+    httpd.fake_market = cfg["market"]   # #2488: 테스트에서 호가 현재가를 바꿀 수 있게 노출
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return httpd, port, wl
 
@@ -860,10 +862,170 @@ def t3_playwright():
         except Exception: pass
 
 
+def t4_orderbook_cur_price():
+    """#2488: 호가창 현재가 행 전체 테두리 강조 — 정규화 비교 · 실시간 이동 · 0px 밀림 · 테두리 0건."""
+    print("\n[4] 호가창 현재가 행 강조 (#2488) — 숫자 정규화 · 실시간 이동 · 0px 밀림 · 예외 시 테두리 0건")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#2488 CSS — 현재가 일치 행 outline 1px solid 밝은 테두리(행 전체·-1px 안쪽)로 레이아웃 밀림 0px",
+          ".ob-row.ob-cur{background:#1b2a3d;outline:1px solid #d8dee9;outline-offset:-1px}" in src
+          and ".ob-row.ob-cur{" in src and "border:1px solid" not in src.split(".ob-row.ob-cur{", 1)[1].split("}", 1)[0],
+          "")
+    check("#2488 JS — 가격 숫자 정규화(콤마 제거) · 현재가 0/null/NaN 불일치 시 강조 없음 · 매도·매수 양쪽에 현재가 전달",
+          "function obPxNum(v){" in src and 'replace(/[^0-9.+-]/g, "")' in src
+          and "const isCur = curPx > 0 && px > 0 && px === curPx;" in src
+          and '${isCur ? " ob-cur" : ""}' in src and 'data-cur="1"' in src
+          and "const curPx = obPxNum(d.price);" in src
+          and 'obRowHtml(x,"ask",maxQ,selPx,curPx)' in src and 'obRowHtml(x,"bid",maxQ,selPx,curPx)' in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(호가창 현재가 행)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server()
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(호가창 현재가 행)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; loadOrderbook(true);")
+        pg.wait_for_function("OB.data && OB.code === '005930' && document.querySelectorAll('#obWrap .ob-row').length === 20", timeout=20000)
+        time.sleep(0.5)
+
+        # --- 1) 현재가 10,000 == 매수 1호가(생성 호가 bid1) 행만 강조
+        first = pg.evaluate("""(() => {
+            const rows = [...document.querySelectorAll('#obWrap .ob-row')];
+            const cur = rows.filter(r => r.classList.contains('ob-cur'));
+            const r = cur[0] || null;
+            const cs = r ? getComputedStyle(r) : null;
+            return {n: rows.length, curN: cur.length, px: r ? r.dataset.px : null, side: r ? r.dataset.side : null,
+                    curAttr: r ? r.dataset.cur : null, pxTxt: r ? r.querySelector('.ob-px').innerText.trim() : null,
+                    qtyTxt: r ? r.querySelector('.ob-qty').innerText.trim() : null,
+                    barsW: r ? Math.round(r.querySelector('.ob-bars').getBoundingClientRect().width) : 0,
+                    rowW: r ? Math.round(r.getBoundingClientRect().width) : 0,
+                    olStyle: cs ? cs.outlineStyle : null, olW: cs ? parseFloat(cs.outlineWidth) : 0,
+                    olOff: cs ? parseFloat(cs.outlineOffset) : 0, olCol: cs ? cs.outlineColor : null,
+                    bg: cs ? cs.backgroundColor : null};
+        })()""")
+        check("#2488 현재가 10,000 == 매수 1호가 행 1건만 강조 — 행 전체(호가·바·잔량) 덮음 · 1px solid 밝은 테두리",
+              first["n"] == 20 and first["curN"] == 1 and first["px"] == "10000" and first["side"] == "bid"
+              and first["curAttr"] == "1" and "10,000" in (first["pxTxt"] or "")
+              and first["rowW"] > first["barsW"] > 20 and first["barsW"] > 0
+              and first["olStyle"] == "solid" and first["olW"] == 1 and first["olOff"] == -1
+              and first["olCol"] == "rgb(216, 222, 233)",
+              str(first)[:300])
+
+        # --- 2) 테두리 강조 유무에 따른 행·호가창 높이/위치 0px 밀림
+        geo = pg.evaluate("""(() => {
+            const snap = () => ({
+                asksH: document.getElementById('obAsks').offsetHeight,
+                bidsH: document.getElementById('obBids').offsetHeight,
+                wrapH: document.getElementById('obWrap').offsetHeight,
+                wrapScrollH: document.getElementById('obWrap').scrollHeight,
+                rows: [...document.querySelectorAll('#obWrap .ob-row')].map(r => {
+                    const b = r.getBoundingClientRect();
+                    return [r.dataset.side, r.dataset.px, Math.round(b.top * 100) / 100, Math.round(b.height * 100) / 100];
+                })});
+            const keep = OB.data.price;
+            const withCur = snap();
+            OB.data.price = 0; renderOrderbook();
+            const noCur = snap();
+            const curRowsNo = document.querySelectorAll('#obWrap .ob-row.ob-cur').length;
+            OB.data.price = keep; renderOrderbook();
+            const restored = document.querySelectorAll('#obWrap .ob-row.ob-cur').length;
+            return {withCur, noCur, curRowsNo, restored};
+        })()""")
+        check("#2488 행 높이·위치·호가창 총 높이 밀림 0px — 강조 유무로 행 rect·offsetTop·컨테이너 높이 완전 동일",
+              geo["withCur"] == geo["noCur"] and geo["curRowsNo"] == 0 and geo["restored"] == 1,
+              f"curNo={geo['curRowsNo']} restored={geo['restored']}")
+
+        # --- 3) 현재가 0 · null · NaN · 불일치 값 → 테두리 0건
+        none = pg.evaluate("""(() => {
+            const keep = OB.data.price;
+            const out = {};
+            for (const [k, v] of [['zero', 0], ['null', null], ['nan', 'NaN'], ['empty', ''], ['nomatch', 10005]]) {
+                OB.data.price = v; renderOrderbook();
+                out[k] = document.querySelectorAll('#obWrap .ob-row.ob-cur').length;
+            }
+            OB.data.price = keep; renderOrderbook();
+            out.back = document.querySelectorAll('#obWrap .ob-row.ob-cur').length;
+            return out;
+        })()""")
+        check("#2488 현재가 0·null·NaN·빈값·호가 불일치 → 어떤 행에도 테두리 0건(기존 강조 복원)",
+              all(none[k] == 0 for k in ("zero", "null", "nan", "empty", "nomatch")) and none["back"] == 1,
+              str(none)[:200])
+
+        # --- 4) 콤마/문자열 가격 정규화 비교 + 현재가 이동(이전 행 해제·새 행 강조)
+        norm = pg.evaluate("""(() => {
+            const keep = OB.data.price;
+            OB.data.price = "10,000"; renderOrderbook();
+            const strCur = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].map(r => r.dataset.side + ':' + r.dataset.px);
+            // 호가 행 가격이 콤마 문자열이어도 숫자로 일치하면 강조
+            const origBid = OB.data.bids[0].price;
+            OB.data.bids[0].price = "10,000"; OB.data.price = 10000; renderOrderbook();
+            const rowComma = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].map(r => r.dataset.px);
+            OB.data.bids[0].price = origBid;
+            // 현재가 이동: 10,000(매수1) → 9,950(매수6)
+            OB.data.price = 9950; renderOrderbook();
+            const moved = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].map(r => r.dataset.side + ':' + r.dataset.px + ':' + r.querySelector('.ob-px').innerText.trim());
+            const oldHas = [...document.querySelectorAll('#obWrap .ob-row')].some(r => r.dataset.px === '10000' && r.classList.contains('ob-cur'));
+            // 현재가 이동: 9,950 → 10,010(매도1)
+            OB.data.price = 10010; renderOrderbook();
+            const movedAsk = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].map(r => r.dataset.side + ':' + r.dataset.px);
+            OB.data.price = keep; renderOrderbook();
+            return {strCur, rowComma, moved, oldHas, movedAsk};
+        })()""")
+        check("#2488 콤마·문자열 정규화 — 현재가 '10,000'·호가 '10,000' 문자열도 숫자 일치로 강조",
+              norm["strCur"] == ["bid:10000"] and norm["rowComma"] == ["10000"], str(norm)[:200])
+        check("#2488 현재가 이동 — 10,000 → 9,950(매수) 이동 시 이전 행 해제·새 행만 강조 · 10,010(매도1)도 강조",
+              norm["moved"] == ["bid:9950:9,950"] and norm["oldHas"] is False and norm["movedAsk"] == ["ask:10010"],
+              str(norm)[:240])
+
+        # --- 5) 실제 호가 갱신(서버 현재가 변경 → loadOrderbook) 시 테두리 즉시 이동
+        httpd.fake_market.ob_price = 10200
+        pg.evaluate("loadOrderbook(true)")
+        pg.wait_for_function("OB.data && OB.data.price === 10200", timeout=15000)
+        time.sleep(0.4)
+        live = pg.evaluate("""(() => {
+            const cur = [...document.querySelectorAll('#obWrap .ob-row.ob-cur')];
+            return {n: cur.length, px: cur[0] ? cur[0].dataset.px : null, side: cur[0] ? cur[0].dataset.side : null,
+                    old: [...document.querySelectorAll('#obWrap .ob-row.ob-cur')].some(r => r.dataset.px === '10000'),
+                    nowPx: (document.getElementById('obNowPx') || {}).innerText || ''};
+        })()""")
+        check("#2488 실시간 호가 갱신 — 서버 현재가 10,200 변경 시 새 일치 행(매수1 10,200)으로 테두리 이동 · 이전 행 해제",
+              live["n"] == 1 and live["px"] == "10200" and live["side"] == "bid" and live["old"] is False
+              and "10,200" in live["nowPx"], str(live)[:200])
+        check("Playwright 호가창 현재가 행 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright 호가창 현재가 행 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
     t3_playwright()
+    t4_orderbook_cur_price()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
