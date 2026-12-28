@@ -787,7 +787,7 @@ def t_ui_polish_static():
           and '설정 > 증권사 API 관리에서' in src and '설정 탭의 증권사 API 관리에서' in src, "")
     check("#3812·#3813·#3817 우기 지적 — 로그인 화면 '주세요. 인증되면' 띄어쓰기(web_dashboard 서빙 시 보정 · dash_auth 0줄 유지) · 조건 드롭다운 라벨 축약+칸 확장 · 계좌 표 '실행 구분' 한 줄 고정",
           'replace("주세요.<br>인증되면", "주세요. <br>인증되면")' in src
-          and '"label": "평균 거래량 대비 배수"' in _read("rule_engine.py")
+          and '"label": "해당 봉 거래량 (직전 N봉 평균 대비 배수)"' in _read("rule_engine.py")   # #2562 거래량 배수도 '해당 봉·직전 N봉 평균' 기준을 이름에 드러냄
           and "minmax(120px,184px)" in src
           and ".settings-stack.keys-cols .acct-table th:nth-child(2){white-space:nowrap;word-break:normal}" in src, "")
     check("#3816·#3817 호가 주문 문구 — '종목코드 6자리' placeholder · '지금 사려는 값·팔려는 값을 불러오지 못했습니다' 오류 안내 (6자리 코드 입력 유지)",
@@ -1453,8 +1453,8 @@ def t_strategy_edit_phase2():
         {"d": "202612150902", "o": 102, "h": 112, "l": 101, "c": 110, "v": 2000, "t": 200000},
         {"d": "202612150903", "o": 110, "h": 113, "l": 109, "c": 111, "v": 1500, "t": 150000},
     ]
-    s = re_.Series(bars)
-    e = [re_.eval_rows(nr["buy"]["rows"], s, i) for i in (1, 2, 3)]
+    s = re_.Series(bars, tf="1d")
+    e = [re_.eval_rows(nr["buy"]["rows"], s, i) for i in (1, 2, 3)]   # #2561: 모든 행 명시적 tf(1d) · s.tf='1d' 기준 봉과 같으면 이 봉으로 평가
     check("상향돌파 판정 — 전 봉 미충족·이번 봉 처음 기준 이상일 때만 참",
           (not e[0]["ok"]) and e[1]["ok"] and (not e[2]["ok"]) and "상향돌파" in e[1]["items"][0]["text"],
           f"{[x['ok'] for x in e]} {e[1]['items'][0]['text']}")
@@ -1465,7 +1465,7 @@ def t_strategy_edit_phase2():
         {"d": "202612150900", "o": 100, "h": 101, "l": 99, "c": 102, "v": 1000, "t": 100000},
         {"d": "202612150901", "o": 102, "h": 103, "l": 97, "c": 99, "v": 1000, "t": 100000},
     ]
-    s2 = re_.Series(bars2)
+    s2 = re_.Series(bars2, tf="1d")
     e2 = re_.eval_rows(nr2["buy"]["rows"], s2, 1)
     check("하향돌파 판정 — 전 봉 기준 이상 · 이번 봉 기준 이하로 처음 내려올 때 참",
           e2["ok"] and "하향돌파" in e2["items"][0]["text"], e2["items"][0]["text"])
@@ -1530,7 +1530,7 @@ def t_strategy_edit_phase2():
     check("전략 편집 모달 — 탭 3개(기본 설정·조건식·버전 이력)와 3단 조건식 편집기 영역",
           all(k in src for k in ('data-setab="basic"', 'data-setab="cond"', 'data-setab="history"',
                                 'data-setabbody="basic"', 'data-setabbody="cond"', 'data-setabbody="history"',
-                                'id="ceList"', 'id="ceCatalog"', 'id="ceDetail"', 'id="ceSentence"',
+                                'id="ceCatalog"', 'id="ceDetail"', 'id="ceSentence"', 'id="ceEditCol"',
                                 'id="ceTabSel"', 'id="ceEz3"', 'id="ceMaster"',
                                 'id="ceAddBuy"', 'id="ceAddSell"', 'id="ceSave"', 'id="ceRevert"')), "")
     check("조건식 편집기 — 조건 목록(추가·삭제·복제·순서 이동)·지표 검색·세부 설정·읽는 문장 함수",
@@ -1540,8 +1540,10 @@ def t_strategy_edit_phase2():
     check("조건 활성 스위치 즉시 저장 — ceToggleOn 이 /api/settings 로 저장하고 실패 시 원복·한국어 오류",
           'async function ceToggleOn(' in src and '저장 실패 — 원래 상태로 되돌렸습니다' in src
           and 'cePaintCondError([msg])' in src and 'row.on = before' in src, "")
-    check("#8471·#8472·#8474 조건식 줄 토글 배지 — 켜진 줄에도 '켜짐'(.ce-on.on · aria-checked=true) 배지 렌더(eztp·시장·legacy 3종 카드 모두) · 꺼진 줄만 렌더하던 회귀 제거",
-          src.count('<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}"') == 3
+    check("#8471·#8472·#8474·#2529 조건식 줄 토글 배지 — 켜진 줄에도 '켜짐'(.ce-on.on · aria-checked=true) 배지 렌더(통합 편집 카드 eztp·시장·legacy 3종 모두 ceOnBtnHtml 공용) · 꺼진 줄만 렌더하던 회귀 제거",
+          'function ceOnBtnHtml(side, i, on){' in src
+          and src.count('<button type="button" class="ce-on${on ? " on" : ""}" data-ce-on="${side}:${i}" role="switch" aria-checked="${on ? "true" : "false"}"') == 1
+          and src.count('ceOnBtnHtml(side, i, on)') >= 3
           and 'data-ce-on="${side}:${i}" role="switch" aria-checked="false"' not in src
           and '(on ? "" : `<button type="button" class="ce-on" data-ce-on' not in src
           and '.ce-on.on{border-color:#2f6a52;background:#123227;color:#8fe3b8}' in src
@@ -1770,8 +1772,8 @@ def t_strategy_edit_phase3():
           'validate_order_rules(name, st, raw.get("order_rules"), errors)' in src
           and 'parse_order_settings(patch["order_settings"], oerrs)' in src
           and 'order_settings' in src and 'order_rules' in src, "")
-    check("1·2단계 호환 — 기본 설정 13필드·조건식 3단 편집기·버전 이력·되살리기 그대로",
-          all(k in src for k in ('STRATEGY_EDIT_FIELDS', 'id="seFields"', 'id="ceList"', 'id="ceSentence"',
+    check("1·2단계 호환 — 기본 설정 13필드·조건식 2열 편집기(#2529)·버전 이력·되살리기 그대로",
+          all(k in src for k in ('STRATEGY_EDIT_FIELDS', 'id="seFields"', 'id="ceEditCol"', 'id="ceSentence"',
                                  'id="seHistList"', 'function ceSave(', 'function seConfirmRestore(')), "")
 
 
@@ -1846,7 +1848,7 @@ def t_strategy_tab_inline_eztp():
               and r0["params"]["eztp"]["right"]["item"] == "bb_upper", str(errs)[:120])
         bars = [{"d": f"2026121509{i:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 100 + i, "v": 1000 + i * 10, "t": 100000}
                 for i in range(40)]
-        sel = re_.Series(bars)
+        sel = re_.Series(bars, tf="1d")
         rules = re_.normalize_rules(sw2["rule_conditions"], strict=True)
         ev = re_.eval_rows(rules["buy"]["rows"], sel, 39)
         check("EZTP 조건 평가 — rule_engine 이 볼린저 상단·사이 비교를 실제 계산해 O/X 문장 반환",
@@ -1887,7 +1889,7 @@ def t_strategy_tab_inline_eztp():
           and 'strategy: {ez: ["stratEditMask"], rule: ["rulePanel"], strat: ["stratPanel"]}' in src
           and 'if (pg === "strategy") return showPageSub(pg, "ez")' in src, "")
     check("#5315·#5323 EZTP 4구역 — 좌측 조건 목록·전략 목록(순서·복사·삭제·활성) / 지표 목록(종목·코스피·코스닥 토글·검색) / 세부 설정·줄 설정",
-          all(k in page_strat for k in ('id="seListInline"', 'id="ceList"', 'id="ceCatalog"', 'id="ceMarketTarget"',
+          all(k in page_strat for k in ('id="seListInline"', 'id="ceEditCol"', 'id="ceCatalog"', 'id="ceMarketTarget"',
                                         'data-mt="stock"', 'data-mt="kospi"', 'data-mt="kosdaq"',
                                         'id="ceSearch"', 'id="ceDetail"', 'id="ceEz3"', 'id="ceLinkedBuy"'))
           and all(k in src for k in ('function seMoveStrategy(', 'function seDupStrategy(', 'function seDelStrategy(',
@@ -2019,7 +2021,7 @@ def t_pr30_eztp_presets_and_menu():
           f"{re_._eztp_num_text(10000)} / {re_._eztp_num_text(1000000)}")
     bars = [{"d": f"2026121509{i:02d}", "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 100 + i,
              "v": 1000 + i * 10, "t": 100000} for i in range(40)]
-    sel = re_.Series(bars)
+    sel = re_.Series(bars, tf="1d")
     def _ev_once(right, op="gte"):
         row = {"id": "A", "on": True, "join": "AND", "key": "eztp",
                "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0}, "op": op, "right": right}}}
@@ -2147,32 +2149,38 @@ def t_pr30_eztp_presets_and_menu():
           and '.strat-sec.dim .strat-sec-h .st-t{display:inline-flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:3px 5px;' in src
           and 'flex-direction:column;align-items:flex-start;gap:2px;color:#9aa7b6' not in src
           and '.strat-sec-h .st-grp{font-size:12.5px;font-weight:700;color:#fff;background:#1d3a5c;border:1px solid #3d6d8f;border-radius:3px;padding:0 5px;line-height:1.5;white-space:nowrap;flex:0 0 auto}' in src, "")
-    # #5624~#5628 eztpc.com 3열 조건 편집기 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트
+    # #2529 2열 통합 조건 편집기 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + [줄 설정=편집 카드 1열] | [미리보기 1열] + 아래 전폭 타점 차트
     detpane = src.split('<div class="ce-col ce-detail-col">', 1)[1].split('<div class="se-tabbody" data-setabbody="history"', 1)[0]
-    check("#5624~#5628 EZTP 3열 조건 편집 — 머리줄(매수/매도 배지·조건명·탭 드롭다운·버전) + 조건식 | 미리보기 | 줄 설정 3열 + 아래 전폭 타점 차트",
+    check("#2529 EZTP 2열 통합 조건 편집 — 머리줄 + [줄 설정=편집 카드 | 미리보기] 2열 + 아래 전폭 타점 차트 · 중복 '조건식 N줄' 칼럼(#ceList·ce-ez3-cond) 제거",
           all(k in detpane for k in ('class="ce-ezhead"', 'id="ceSideBadge"', 'id="ceCondName"', 'id="ceTabSel"', 'id="ceVerTag"'))
           and detpane.index('class="ce-ezhead"') < detpane.index('id="ceEz3"')
-          and detpane.index('class="ce-ez3-col ce-ez3-cond"') < detpane.index('id="ceList"') < detpane.index('id="ceAddMarket"') < detpane.index('id="ceChips"')
-          and detpane.index('class="ce-ez3-col ce-ez3-prev"') < detpane.index('id="ceSentence"')
+          and 'ce-ez3-cond' not in detpane and 'id="ceList"' not in detpane and 'ce-ezright' not in detpane
           and detpane.index('class="ce-ez3-col ce-ez3-set"') < detpane.index('id="ceDetail"')
-          and detpane.index('id="ceList"') < detpane.index('id="cePreviewSentence"') < detpane.index('id="ceDetail"')
-          and detpane.index('id="ceDetail"') < detpane.index('id="ceChartWrap"') < detpane.index('id="ceError"')
-          and 'grid-template-columns:minmax(340px,34fr) minmax(0,66fr)' in src
-          and 'function ceEztpCardHtml(' in src and 'function ceRenderEztpDetail(' in src
-          and 'class="ce-row eztp' in src and 'class="ce-setrow eztp' in src and 'class="ce-prev-item' in src, "")
-    check("EZTP 3열 — 모든 줄(A·B·C…) 동시 펼침 인라인 편집(① 드롭다운+가/이 · ② 드롭다운+값/보정 %+비교+× · 줄 설정 봉 주기 1분봉|5분봉|일봉·봉 전·기간/배수) · 클릭-선택 단일 편집 사이드바 제거",
+          and detpane.index('id="ceDetail"') < detpane.index('id="ceAddMarket"') < detpane.index('id="ceChips"')
+          and detpane.index('class="ce-ez3-col ce-ez3-prev"') < detpane.index('id="ceSentence"')
+          and detpane.index('id="ceRowCnt"') < detpane.index('id="ceDetail"') < detpane.index('id="cePreviewSentence"')
+          and detpane.index('id="cePreviewSentence"') < detpane.index('id="ceEzFoot"') < detpane.index('id="ceChartWrap"') < detpane.index('id="ceError"')
+          and '.ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2' in src
+          and '.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,60fr) minmax(0,40fr);grid-template-rows:minmax(0,1fr) auto minmax(190px,38%)' in src
+          and '.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3' in src
+          and 'function ceRenderEztpDetail(' in src
+          and 'class="ce-setrow eztp' in src and 'class="ce-prev-item' in src
+          and 'function ceRenderList(' not in src, "")
+    check("#2529 통합 편집 카드 — 모든 줄(A·B·C…) 사람이 읽는 문장 순서 인라인 편집(지표 선택 · 비교 · 수치 · 봉 주기·몇 봉 전 2줄차 compact) · 카드 사이 그리고(AND)/또는(OR) 배지 · 괄호 묶음 상자",
           'ce-detail-top' not in detpane and 'ce-detail-tl' not in detpane and 'ce-detail-tr' not in detpane
           and 'function ceOnFieldInput(' in src and 'function ceOnFieldChange(' in src and 'function ceOnCondClick(' in src
           and 'ceEztpJosa(' in src and 'data-ezf="left"' in src and 'data-ezf="right"' in src and 'data-ezf="op"' in src
           and 'data-eztfbtn=' in src and 'data-ezoff="left"' in src and 'data-ezparam=' in src
           and 'class="ce-x"' in src and '+ 시장 조건' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(340px,34fr) minmax(0,66fr)' in src
-          and '.ce-ezright{display:flex;flex-direction:column' in src and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
+          and 'function ceEditExprTree(' in src and 'class="ce-joinbadge' in src and '그리고 (AND)' in src and '또는 (OR)' in src
+          and 'data-ceexprtok=' in src and 'class="ce-edit-group lvl' in src and 'ce-edit-group-h' in src
+          and 'function ceLegacySetHtml(' in src and 'function ceMarketEditCardHtml(' in src and 'ceOnBtnHtml(side, i, on)' in src
           and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
           and '@media (max-width:1400px)' in src, "")
-    check("#6523·#6531 3열 세로 스크롤·타점 차트 확대 — 위 3열(기본조건·미리보기·세부조건) 각 칸 따로 스크롤(overflow-y:auto) · 고정 268/228/186px 해제 · 아래 타점 차트가 남는 높이를 채우고 최소 360px 확보",
+    check("#6523·#6531 세로 스크롤·타점 차트 확대 — 편집·미리보기 각 칸 따로 스크롤(overflow-y:auto) · 고정 268/228/186px 해제 · 아래 전폭 타점 차트가 그리드 행을 채우고 최소 230px 확보",
           'MAX_ROWS = 28' in _read("rule_engine.py") and '최대 28개' in src and '>= 28' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(340px,34fr) minmax(0,66fr);min-height:0;flex:1 1 auto' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,60fr) minmax(0,40fr);grid-template-rows:minmax(0,1fr) auto minmax(190px,38%);min-height:0;flex:1 1 auto' in src
           and '.ce-ez3-col{min-width:0;min-height:0;height:100%;overflow-y:auto' in src
           and '.ce-ez3-col::-webkit-scrollbar-thumb' in src
           and '.ce-chart{flex:1 1 auto;height:auto' in src
@@ -2268,12 +2276,12 @@ def t_owner_feedback_1223_static():
           and '.strat-card .sc-ctl-row{display:flex!important}' in src
           and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src
           and 'class="sc-ctl sc-ctl-row"' in src.split('function stratMiniCard(st, side, gid){')[1].split('function renderStrategyTabs()')[0], "")
-    check("#5591~#5593·#5595 + #5624~#5628 조건식 기본조건 — 25줄(A~Y) 허용(16→26) · 3열 영역(#ceEz3)만 세로 스크롤(차트·저장 버튼 고정) · 조건식 칸에 조건 줄·수식·괄호로 묶기",
+    check("#5591~#5593·#5595 + #2529 조건식 기본조건 — 25줄(A~Y) 허용(16→26) · 2열 편집 영역(#ceEz3)만 세로 스크롤(차트·저장 버튼 고정) · 편집 카드에 조건 줄·수식·괄호로 묶기",
           'MAX_ROWS = 28' in rule and 'rows.length > 28' in src
           and 'rows.length >= 28' in src and 'rows.length + tpl.rows.length > 28' in src
           and 'function ceLetter(i){' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(340px,34fr) minmax(0,66fr)' in src
-          and '.ce-ezright{display:flex;flex-direction:column' in src and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,60fr) minmax(0,40fr)' in src
+          and '.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3' in src
           and 'overflow-y:auto' in src.split('.ce-ez3-col{', 1)[1][:200]
           and '.ce-chart{flex:1 1 auto;height:auto' in src
           and 'id="ceEz3"' in src and 'id="ceWrapParen"' in src, "")
@@ -2284,13 +2292,12 @@ def t_owner_feedback_1223_static():
           and '.ce-prev-group{' in src and '.ce-prev-group.lvl1' in src and '.ce-prev-group.lvl2' in src
           and 'ce-prev-group lvl${Math.min(depth, 3)}' in src
           and '괄호를 누르면 풀림' in src, "")
-    check("#6865·#6866 카드 테두리 명도·배경 톤·간격 확대 + 3열 같은 행 높이 정렬(공통 행 묶음) + 좌측 머리줄 패딩",
-          '.ce-row{display:flex;align-items:flex-start;gap:4px;padding:5px 5px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
-          and '.ce-prev-item{display:flex;align-items:flex-start;gap:5px;padding:5px 6px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
-          and '.ce-setrow{display:flex;align-items:flex-start;gap:5px;padding:3px 5px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
+    check("#6865·#6866·#2529 카드 테두리 명도·배경 톤·간격 + 2열 같은 행 높이 정렬(편집 카드 ↔ 미리보기 같은 줄) + 좌측 머리줄 패딩",
+          '.ce-prev-item{display:flex;align-items:flex-start;gap:5px;padding:5px 6px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
+          and '.ce-setrow{display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:3px 5px;border:1px solid #3c4d63;border-radius:5px;background:#151e29' in src
           and 'function ceAlignRowHeights(' in src and 'class="ce-prev-block"' in src
-          and '.ce-cardlist{display:flex;flex-direction:column;gap:6px' in src
-          and '.ce-setlist{display:flex;flex-direction:column;gap:6px' in src
+          and 'const rows = [...setList.querySelectorAll(":scope > .ce-setrow[data-ezrow]")];' in src
+          and '.ce-setlist{display:flex;flex-direction:column;gap:4px' in src
           and '.ce-ez3-h{padding:2px 10px 2px 12px' in src, "")
     _ex_region = src.split('def _cached_scan_bars(')[1].split('def build_collect_status(')[0] if 'def _cached_scan_bars(' in src else ""
     check("#6867·#6869·#6871·#6872 찾은 예시 — 저장 캐시 봉만 사용(증권사 API 호출 0) · 자료 없음 구분 · 2열×5행 자동 노출 · 클릭 시 차트 전환·매수/매도 타점 + 충족 N봉·N구간 이동",
@@ -2304,12 +2311,12 @@ def t_owner_feedback_1223_static():
           and 'function cePaintMatchNav(' in src and 'id="ceMatchNav"' in src
           and 'ceScheduleExamples' in src and '계산 중' in src and '봉을 받은 ${CEX.searched}종목에서 찾음' in src
           and 'if (ok) sideMarks.push({i: i, d: b.d, side: sideNow, price: Number(b.c) || 0});' in src, "")
-    check("#6881 eztpc.com 정본 배치 — 조건 목록 → 지표 목록 → [조건식(화면 아래까지) | 오른쪽 영역(위 미리보기│줄 설정, 아래 타점 차트)]",
-          'class="ce-ezright"' in src and 'class="ce-ezright-top"' in src
-          and '.ce-ezright{display:flex;flex-direction:column' in src
-          and '.ce-ezright-top{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr)' in src
-          and '.ce-ezright .ce-chart{flex:1 1 60%' in src
-          and '#6881 eztpc.com 정본 배치' in src, "")
+    check("#6881·#2529 배치 — 조건 목록 → 지표 목록 → [줄 설정(편집 카드) | 미리보기] 2열 → 아래 전폭 타점 차트 (중복 '조건식 N줄' 칼럼 제거)",
+          'class="ce-ezright"' not in src and 'class="ce-ezright-top"' not in src
+          and '.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3' in src
+          and '.ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:1px solid var(--line)}' in src
+          and '.ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2' in src
+          and '#2529·#2610 대표 스케치 3단 정본' in src and 'id="ceEditCol"' in src, "")
     # #6925·#6927·#6928 PR #46 검수 지적 5건 보완 — 정적 확인
     check("#6927 찾은 예시 — 계산 중에는 '만족 종목 없음' 문구를 숨기고 계산 완료 후 0건일 때만 노출",
           'if (CEX.busy){\n      list.innerHTML = `<div class="ce-ex-empty">계산 중… (저장된 봉 자료만 사용)</div>`;' in src

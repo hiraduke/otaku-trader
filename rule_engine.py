@@ -43,10 +43,12 @@ LINE_COLORS = ["#e0b050", "#7fb2e5", "#c98bd8", "#62c1a6", "#d98c8c",
 GROUPS = ["가격·등락", "거래량·거래대금", "지표·추세", "수급·지수", "보유·청산·시간"]
 
 # ---- 조건 행별 봉 주기 (멀티 타임프레임)
-# "" = 기본(차트 주기), 1m/5m/15m = 분봉, 1d = 일봉, 1w = 주봉
-TF_OPTIONS = [["", "기본"], ["1m", "1분봉"], ["5m", "5분봉"], ["15m", "15분봉"],
+# #2561: '기본'(빈 값) 옵션 제거 — 모든 조건 행은 반드시 명시적 봉 주기(1분봉/5분봉/15분봉/일봉/주봉)를 갖는다.
+#   저장된 빈 tf(tf=""·누락)는 normalize_rules 가 안전 기본값 '1d'(일봉)로 명시 변환한다.
+TF_OPTIONS = [["1m", "1분봉"], ["5m", "5분봉"], ["15m", "15분봉"],
               ["1d", "일봉"], ["1w", "주봉"]]
 TF_LABEL = dict(TF_OPTIONS)
+TF_DEFAULT = "1d"
 TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15}
 TF_ALIAS = {"": "", "기본": "", "default": "", "base": "",
             "1m": "1m", "m1": "1m", "1": "1m", "1분": "1m", "1분봉": "1m", "분봉": "1m",
@@ -599,10 +601,29 @@ def _ev_volume_multiple(s, p, i, pos):
 
 
 def _ev_trade_value(s, p, i, pos):
+    """당일 누적 거래대금 (억) — 일봉 0봉 전(오늘 장 시작~현재) 거래대금 누적."""
     op, v = p.get("op", ">="), _f(p.get("value"), 100.0)
     tv = s.t[i] / 1e8
     ok = _cmp(tv, op, v)
-    return bool(ok), f"거래대금 {tv:,.0f}억 {OP_LABEL.get(op, op)} {v:g}억"
+    return bool(ok), f"당일 누적 거래대금 {tv:,.0f}억 {OP_LABEL.get(op, op)} {v:g}억"
+
+
+def _ev_trade_value_prev(s, p, i, pos):
+    """전일 거래대금 (억) — 일봉 1봉 전(전 거래일 확정) 거래대금 (#2562)."""
+    op, v = p.get("op", ">="), _f(p.get("value"), 100.0)
+    if i <= 0:
+        return False, "전일 거래대금 없음 (전 거래일 일봉 없음)"
+    tv = s.t[i - 1] / 1e8
+    ok = _cmp(tv, op, v)
+    return bool(ok), f"전일 거래대금 {tv:,.0f}억 {OP_LABEL.get(op, op)} {v:g}억"
+
+
+def _ev_trade_value_bar(s, p, i, pos):
+    """해당 봉 거래대금 (억) — 선택한 봉 주기(1분봉/5분봉/15분봉) 단일 봉 1개의 거래대금 (#2562)."""
+    op, v = p.get("op", ">="), _f(p.get("value"), 100.0)
+    tv = s.t[i] / 1e8
+    ok = _cmp(tv, op, v)
+    return bool(ok), f"해당 봉 거래대금 {tv:,.2f}억 {OP_LABEL.get(op, op)} {v:g}억"
 
 
 def _ev_avg_trade_value(s, p, i, pos):
@@ -945,8 +966,8 @@ ITEM_OPTIONS = [
     ["my_avg", "내 평단가"], ["avg_price", "N일 기간평균가격"],
     ["ma5", "MA5"], ["ma20", "MA20"], ["ma60", "MA60"], ["ma120", "MA120"],
     ["vwma50", "VWMA50"], ["bb_upper", "볼린저 상단"], ["bb_mid", "볼린저 중앙"], ["bb_lower", "볼린저 하단"],
-    ["volume", "당일 거래량"], ["avg_volume", "N일 평균 거래량"],
-    ["trade_value", "당일 거래대금"], ["avg_trade_value", "N일 평균 거래대금"],
+    ["volume", "해당 봉 거래량"], ["avg_volume", "직전 N봉 평균 거래량"],
+    ["trade_value", "해당 봉 거래대금"], ["avg_trade_value", "직전 N봉 평균 거래대금"],
     ["rsi14", "RSI(14)"], ["env_upper", "엔벨로프 상단"], ["env_lower", "엔벨로프 하단"],
     ["cttr", "체결강도(CTTR · 실시간 연결 전)"], ["vi_active", "VI 발동(발동=1 · 실시간 연결 전)"],
     ["orderbook_bid_ask_ratio", "호가 잔량비(매수/매도 · 실시간 연결 전)"],
@@ -2556,15 +2577,21 @@ CATALOG = [
      "desc": "종가가 최근 N봉 최고가 이상", "params": [{"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 2, "max": 240}],
      "eval": _ev_new_high, "lines": []},
     # --- 거래량·거래대금
-    {"key": "volume_multiple", "label": "평균 거래량 대비 배수", "group": "거래량·거래대금",
-     "desc": "거래량 ÷ 직전 N봉 평균 거래량 (기간 5/10/20/60 등 직접 지정)", "params": [_op_param(),
+    {"key": "volume_multiple", "label": "해당 봉 거래량 (직전 N봉 평균 대비 배수)", "group": "거래량·거래대금",
+     "desc": "해당 봉 거래량 ÷ 직전 N봉 평균 거래량 (기간 5/10/20/60 등 직접 지정)", "params": [_op_param(),
                                                      {"k": "value", "label": "배수", "type": "num", "def": 5.0, "unit": "배", "step": 0.5},
                                                      {"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 1, "max": 240}],
      "eval": _ev_volume_multiple, "lines": []},
-    {"key": "trade_value", "label": "당일 거래대금 (억)", "group": "거래량·거래대금",
-     "desc": "종가 × 거래량 (억원)", "params": [_op_param(), {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10}],
-     "eval": _ev_trade_value, "lines": []},
-    {"key": "avg_trade_value", "label": "기간 평균 거래대금 (억)", "group": "거래량·거래대금",
+    {"key": "trade_value", "label": "당일 누적 거래대금 (억)", "group": "거래량·거래대금",
+     "desc": "당일 누적 거래대금 (일봉 0봉 전 = 장 시작~현재) — tf='1d' 고정", "params": [_op_param(), {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10}],
+     "eval": _ev_trade_value, "lines": [], "fixed_tf": "1d"},
+    {"key": "trade_value_prev", "label": "전일 거래대금 (억)", "group": "거래량·거래대금",
+     "desc": "전일 확정 거래대금 (일봉 1봉 전) — tf='1d' 고정", "params": [_op_param(), {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10}],
+     "eval": _ev_trade_value_prev, "lines": [], "fixed_tf": "1d"},
+    {"key": "trade_value_bar", "label": "해당 봉 거래대금 (억)", "group": "거래량·거래대금",
+     "desc": "선택한 봉(1분봉/5분봉/15분봉) 단일 봉 1개의 거래대금 (예: 5분봉 0봉 전)", "params": [_op_param(), {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10}],
+     "eval": _ev_trade_value_bar, "lines": [], "default_tf": "5m"},
+    {"key": "avg_trade_value", "label": "직전 N봉 평균 거래대금 (억)", "group": "거래량·거래대금",
      "desc": "직전 N봉 평균 거래대금 (기간 직접 지정)", "params": [_op_param(),
                                              {"k": "value", "label": "거래대금", "type": "num", "def": 100.0, "unit": "억", "step": 10},
                                              {"k": "period", "label": "기간", "type": "int", "def": 20, "unit": "봉", "min": 1, "max": 240}],
@@ -2723,7 +2750,7 @@ CATALOG = [
     {"key": "time_window", "label": "시간대 (HH:MM~HH:MM)", "group": "보유·청산·시간",
      "desc": "봉 시각이 이 시간대 안인지 (분봉)", "params": [{"k": "start", "label": "시작", "type": "time", "def": "09:00"},
                                                    {"k": "end", "label": "종료", "type": "time", "def": "15:00"}],
-     "eval": _ev_time_window, "lines": []},
+     "eval": _ev_time_window, "lines": [], "default_tf": "1m"},
     # --- EZTP 1:1 조건 (① 지표 · 비교 · ② 지표/값) — 기준서 2026-12-22
     {"key": "eztp", "label": "EZTP 조건 (①·②·비교)", "group": "EZTP",
      "desc": "EZTP 기준서 1:1 조건 — 왼쪽 지표(①) · 비교 기호 · 오른쪽 지표/값(② · 보정 %)",
@@ -2739,7 +2766,9 @@ def catalog_payload():
     out = []
     for c in CATALOG:
         out.append({"key": c["key"], "label": c["label"], "group": c["group"], "desc": c["desc"],
-                    "params": [dict(p) for p in c["params"]], "lines": list(c.get("lines") or [])})
+                    "params": [dict(p) for p in c["params"]], "lines": list(c.get("lines") or []),
+                    "default_tf": c.get("fixed_tf") or c.get("default_tf") or TF_DEFAULT,
+                    "fixed_tf": c.get("fixed_tf") or ""})
     return out
 
 
@@ -2866,9 +2895,17 @@ def normalize_rules(rules, strict=True):
                 "params": params,
                 "bar_offset": max(0, min(20, _i(raw.get("bar_offset"), 0))),
             }
-            tf = normalize_tf(raw.get("tf"))                       # 조건 행별 봉 주기 (기본/1분/5분/15분/일/주)
-            if tf:
-                row_out["tf"] = tf
+            tf = normalize_tf(raw.get("tf"))                       # 조건 행별 봉 주기 (1분/5분/15분/일/주 — '기본' 없음, #2561)
+            if key in ("trade_value", "trade_value_prev"):
+                # #2562: 당일 누적 거래대금 · 전일 거래대금은 일봉(0봉 전) 기준으로 고정 — 이름이 곧 계산 기준
+                tf = "1d"
+                row_out["bar_offset"] = 0
+            if key == "eztp" and not tf:
+                # EZTP 조건 행의 주기는 ①·② 항목이 각자 갖는다 — 행 tf 는 왼쪽 ① 지표 주기를 표시용으로 남긴다
+                tf = normalize_tf(((params.get("eztp") or {}).get("left") or {}).get("tf")) or TF_DEFAULT
+            if not tf:
+                tf = TF_DEFAULT                                   # #2561: 누락·빈 tf('기본') → 안전 기본 일봉
+            row_out["tf"] = tf
             clean_rows.append(row_out)
         # id 는 위치 기준 A,B,C… 로 다시 매긴다 (첫 행의 join 은 표시용 AND)
         for i, r in enumerate(clean_rows):
@@ -3108,17 +3145,25 @@ def rows_tfs(rows):
     for r in rows or []:
         if not isinstance(r, dict) or r.get("on", True) is False:
             continue
-        tf = normalize_tf(r.get("tf"))
-        if tf:
-            out.add(tf)
-            continue
         if r.get("key") == "eztp":
+            # #2561: EZTP 조건은 ①·② 항목의 tf 가 실제 평가 주기 — 행 tf(왼쪽 ① 표시용)만으로 끝내지 않는다
             ez = ((r.get("params") or {}).get("eztp") or {})
+            got = set()
             for ref in (ez.get("left"), ez.get("right")):
                 if isinstance(ref, dict) and ref.get("kind", "item") != "value":
                     t = normalize_tf(ref.get("tf"))
                     if t:
-                        out.add(t)
+                        got.add(t)
+            if got:
+                out |= got
+            else:
+                tf = normalize_tf(r.get("tf"))
+                if tf:
+                    out.add(tf)
+            continue
+        tf = normalize_tf(r.get("tf"))
+        if tf:
+            out.add(tf)
     return out
 
 
@@ -3134,8 +3179,12 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
     """한 봉에서 조건 행 목록을 평가하고 결합 결과(AND 우선, OR 나중)를 돌려준다.
 
     mtf(MtfContext) 가 있으면 행의 tf 에 맞는 주기 봉으로, 없으면 기준 봉으로 평가합니다.
+    #2561: 모든 행은 명시적 tf 를 갖는다(기본 일봉 1d). 행의 tf 가 기준 봉과 같은 주기면
+    MtfContext 가 없어도 기준 봉으로 평가한다(기존 '기본' 동작과 호환).
     """
     items = []
+    base_tf_now = (normalize_tf(getattr(s, "tf", "")) or _guess_tf(s)
+                   or (normalize_tf(getattr(mtf, "base_tf", "")) if mtf is not None else ""))
     for idx, row in enumerate(rows or []):
         if not row.get("on", True):
             continue
@@ -3144,10 +3193,28 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
             continue
         off = max(0, _i(row.get("bar_offset"), 0))            # 봉전 (0=현재봉, 1=1봉전 …)
         tf = normalize_tf(row.get("tf"))
-        label = TF_LABEL.get(tf, "") if tf else ""
+        label = TF_LABEL.get(tf, tf) if tf else ""
         src_s, base_i, why = s, i, ""
+        row_params = row.get("params") or {}
+        if row.get("key") == "eztp":
+            # #6696~#6711·#2561: EZTP 조건은 ①·② 각 항목의 tf 가 기준 — 행 tf 는 표시용(왼쪽 ① 지표 주기)
+            _btf = base_tf_now or tf
+            try:
+                ok, text = spec["eval"](s, row_params, i - off, pos,
+                                        mtf=mtf, base_i=i, base_tf=_btf)
+            except Exception as e:
+                ok, text = False, "평가 오류(%s)" % type(e).__name__
+            prefix = ("[%d봉전] " % off if off else "")
+            items.append({"id": row.get("id") or _letter(idx),
+                          "join": str(row.get("join") or "AND").upper(),
+                          "key": row.get("key"), "label": spec["label"],
+                          "ok": bool(ok), "text": prefix + str(text), "bar_offset": off,
+                          "tf": tf, "tf_label": label})
+            continue
         if tf:
-            if mtf is None:
+            if tf == base_tf_now:
+                src_s, base_i, why = s, i, ""
+            elif mtf is None:
                 why = "[%s 데이터 없음] 다른 주기 봉이 전달되지 않았습니다" % label
             else:
                 src_s, base_i, why = mtf.resolve(tf, i)
@@ -3156,7 +3223,6 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
             prefix = ""
         else:
             ii = base_i - off
-            row_params = row.get("params") or {}
             pos_arg = mtf.pos_for(tf, pos, i) if (tf and mtf is not None) else pos
             op_spec = _simple_op_spec(spec)
             op_val = str(row_params.get("op") or "") if (op_spec is not None and op_spec.get("type") == "op") else ""
@@ -3180,16 +3246,8 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
                     ok, text = False, "평가 오류(%s)" % type(e).__name__
             else:
                 try:
-                    if row.get("key") == "eztp":
-                        # #6696~#6711: ①·② 각각의 봉 주기(tf)를 살려 평가 — 기준 주기 밖이면 mtf 로 풀어 준다
-                        # #498 ①: Series 에 tf 가 없어도 MtfContext 의 base_tf 를 기준 주기로 쓴다
-                        _btf = tf or (getattr(s, "tf", "") or _guess_tf(s)
-                                      or (getattr(mtf, "base_tf", "") if mtf is not None else ""))
-                        ok, text = spec["eval"](src_s, row_params, ii, pos_arg,
-                                                mtf=(mtf if not tf else None), base_i=i, base_tf=_btf)
-                    else:
-                        ok, text = spec["eval"](src_s, row_params, ii, pos_arg)
-                except Exception as e:                        # 한 조건 오류로 전체가 멈추지 않게
+                    ok, text = spec["eval"](src_s, row_params, ii, pos_arg)
+                except Exception as e:
                     ok, text = False, "평가 오류(%s)" % type(e).__name__
             prefix = ("[%s] " % label if tf else "") + ("[%d봉전] " % off if off else "")
         items.append({"id": row.get("id") or _letter(idx),
@@ -3213,7 +3271,6 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
             groups[-1].append(it)
     result = any(all(x["ok"] for x in g) for g in groups)
     return {"ok": bool(result), "items": items}
-
 
 def _line_specs(row, s):
     """조건 행이 쓰는 가격축 지표선 목록 → [(name, values, style)]"""
@@ -3254,11 +3311,14 @@ def _line_specs(row, s):
 
 def collect_lines(rules, s, mtf=None):
     lines, seen = [], set()
+    base_tf_now = normalize_tf(getattr(s, "tf", "")) or _guess_tf(s)
     for side in ("buy", "sell"):
         for row in (rules.get(side) or {}).get("rows") or []:
             if not row.get("on", True):
                 continue
             tf = normalize_tf(row.get("tf"))
+            if tf == base_tf_now:
+                tf = ""
             label = TF_LABEL.get(tf, "") if tf else ""
             src_s = s
             if tf and mtf is not None:
@@ -3348,20 +3408,23 @@ def simulate(rules, bars, extra=None, fees=True, inds=None, bars_by_tf=None, bas
     n = s.n
     buy_rows = (rules.get("buy") or {}).get("rows") or []
     sell_rows = (rules.get("sell") or {}).get("rows") or []
+    base_tf_now = normalize_tf(base_tf) or _guess_tf(s)
     used_tf = set()
     for r in list(buy_rows) + list(sell_rows):
-        if r.get("on", True) is not False:
-            t = normalize_tf(r.get("tf"))
-            if t:
-                used_tf.add(t)
-            elif r.get("key") == "eztp":
-                # #6696~#6711: EZTP 조건 ①·② 각각의 봉 주기(1분봉·5분봉·일봉)도 다른 주기 데이터가 필요하다
-                ez = ((r.get("params") or {}).get("eztp") or {})
-                for ref in (ez.get("left"), ez.get("right")):
-                    if isinstance(ref, dict) and ref.get("kind", "item") != "value":
-                        tt = normalize_tf(ref.get("tf"))
-                        if tt:
-                            used_tf.add(tt)
+        if r.get("on", True) is False:
+            continue
+        if r.get("key") == "eztp":
+            # #6696~#6711·#2561: EZTP 조건 ①·② 각각의 봉 주기(1분봉·5분봉·일봉)도 다른 주기 데이터가 필요하다
+            ez = ((r.get("params") or {}).get("eztp") or {})
+            for ref in (ez.get("left"), ez.get("right")):
+                if isinstance(ref, dict) and ref.get("kind", "item") != "value":
+                    tt = normalize_tf(ref.get("tf"))
+                    if tt and tt != base_tf_now:
+                        used_tf.add(tt)
+            continue
+        t = normalize_tf(r.get("tf"))
+        if t and t != base_tf_now:          # 기준 봉과 같은 주기는 따로 받을 필요 없다 (#2561 명시 tf 기본 1d)
+            used_tf.add(t)
     mtf = MtfContext(s, bars_by_tf, base_tf) if used_tf else None
     cost = ROUND_TRIP_COST if fees else 0.0
     pos = None

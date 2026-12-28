@@ -195,10 +195,11 @@ def unit_rule_engine():
         {"key": "change_pct", "params": {}},
     ]}, "sell": {"rows": []}})
     rows_tf = r_tf["buy"]["rows"]
-    check("tf 정규화: 'W'→'1w' 저장 · 모르는 값은 기본('tf' 키 없음) · 미지정도 키 없음",
-          rows_tf[0].get("tf") == "1w" and "tf" not in rows_tf[1] and "tf" not in rows_tf[2]
-          and rule_engine.tf_payload()["options"][0] == ["", "기본"]
-          and [o[1] for o in rule_engine.tf_payload()["options"]] == ["기본", "1분봉", "5분봉", "15분봉", "일봉", "주봉"],
+    check("#2561 tf 정규화: 'W'→'1w' 저장 · 모르는 값('3h')·미지정은 안전 기본 '1d' 명시 · '기본' 옵션 제거",
+          rows_tf[0].get("tf") == "1w" and rows_tf[1].get("tf") == "1d" and rows_tf[2].get("tf") == "1d"
+          and [o[0] for o in rule_engine.tf_payload()["options"]] == ["1m", "5m", "15m", "1d", "1w"]
+          and [o[1] for o in rule_engine.tf_payload()["options"]] == ["1분봉", "5분봉", "15분봉", "일봉", "주봉"]
+          and "기본" not in [o[1] for o in rule_engine.tf_payload()["options"]],
           str([r.get("tf") for r in rows_tf]))
     rules_mtf = {"buy": {"rows": [
         {"on": True, "join": "AND", "key": "volume_multiple", "params": {"op": ">=", "value": 1.0, "period": 20}},
@@ -1242,9 +1243,10 @@ def integration():
     check("GET /api/rules — catalog·rules·default_rules·fee_pct", st == 200 and r.get("catalog") and r.get("rules")
           and r.get("default_rules") and r.get("fee_pct") == 0.23)
     tfo = (r.get("tf_options") or {})
-    check("GET /api/rules — 행별 봉 주기 목록(기본/1분봉/5분봉/15분봉/일봉/주봉)",
-          [o[1] for o in (tfo.get("options") or [])] == ["기본", "1분봉", "5분봉", "15분봉", "일봉", "주봉"]
-          and tfo.get("labels", {}).get("1w") == "주봉", str(tfo.get("options"))[:120])
+    check("#2561 GET /api/rules — 행별 봉 주기 목록(1분봉/5분봉/15분봉/일봉/주봉 · '기본' 없음)",
+          [o[1] for o in (tfo.get("options") or [])] == ["1분봉", "5분봉", "15분봉", "일봉", "주봉"]
+          and tfo.get("labels", {}).get("1w") == "주봉"
+          and "기본" not in [o[1] for o in (tfo.get("options") or [])], str(tfo.get("options"))[:120])
 
     # ---- 조건식 저장 / 검증
     custom_rules = {
@@ -1332,11 +1334,11 @@ def integration():
 
     # ---- 5분봉 백테스트 (수집 캐시 사용 + VWMA(50) 조건)
     rules_5m = {"buy": {"rows": [
-        {"on": True, "join": "AND", "key": "vwma_breakout", "params": {"op": ">=", "period": 20}},
-        {"on": True, "join": "AND", "key": "rsi_range", "params": {"period": 14, "min": 30, "max": 80}},
+        {"on": True, "join": "AND", "key": "vwma_breakout", "tf": "5m", "params": {"op": ">=", "period": 20}},
+        {"on": True, "join": "AND", "key": "rsi_range", "tf": "5m", "params": {"period": 14, "min": 30, "max": 80}},
     ]}, "sell": {"rows": [
-        {"on": True, "join": "AND", "key": "pnl_pct", "params": {"op": ">=", "value": 1.0}},
-        {"on": True, "join": "OR", "key": "pnl_pct", "params": {"op": "<=", "value": -1.0}},
+        {"on": True, "join": "AND", "key": "pnl_pct", "tf": "5m", "params": {"op": ">=", "value": 1.0}},
+        {"on": True, "join": "OR", "key": "pnl_pct", "tf": "5m", "params": {"op": "<=", "value": -1.0}},
     ]}}
     st, bt5, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "5m", "rules": rules_5m})
     check("POST /api/strategy_backtest (5분봉 · 수집 캐시) 200",
@@ -1364,8 +1366,8 @@ def integration():
     st, r, _ = jhttp("/api/settings", {"settings": {"rule_conditions": mtf_rules}})
     st2, s2, _ = jhttp("/api/settings")
     saved_mtf = ((s2.get("settings") or {}).get("rule_conditions") or {}).get("buy", {}).get("rows") or []
-    check("조건식 tf 저장/불러오기 (주봉·5분봉 유지 · 미지정 행은 tf 없음)",
-          st == 200 and [x.get("tf") for x in saved_mtf] == [None, "1w", "5m"],
+    check("#2561 조건식 tf 저장/불러오기 (주봉·5분봉 유지 · 미지정 행은 명시적 기본 일봉 '1d')",
+          st == 200 and [x.get("tf") for x in saved_mtf] == ["1d", "1w", "5m"],
           str([x.get("tf") for x in saved_mtf]))
     st, bt_mtf, _ = jhttp("/api/strategy_backtest", {"code": CODE, "tf": "D", "rules": mtf_rules})
     last_buy = ((bt_mtf.get("bars") or [{}])[-1].get("buy") or [])
