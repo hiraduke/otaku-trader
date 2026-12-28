@@ -1718,12 +1718,176 @@ def t5_chart_order_lines():
 
 
 
+def t6_live_bar_chart():
+    """#2958·#2959: 실시간 체결 틱 → 분봉 차트 진행 중 캔들 즉시 갱신 · 분 롤오버 append · 가드 (Playwright)."""
+    print("\n[6] 실시간 분봉 캔들 즉시 갱신·롤오버 (#2958·#2959) — 같은 분 갱신 · 새 분 append · 중복·과거·주기 가드")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#2958·#2959 정적 — applyLiveQuoteToChart 정의 · loadQuotes 가 호출 · 시세 응답에 live_bar/live_bucket 포함",
+          "function applyLiveQuoteToChart(){" in src
+          and 'if (typeof applyLiveQuoteToChart === "function") applyLiveQuoteToChart();' in src
+          and 'cur["live_bucket"] = _tick_minute_bucket(t)' in src and 'cur["live_bar"] = {"d": lb.get("d")' in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(실시간 캔들)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server()
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(실시간 캔들)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+
+        # 1) 1분봉 같은 분 갱신 — 고가 max · 저가 min · 종가 실시간 · 시가 보존 · chPx 배지 즉시 갱신
+        r1 = pg.evaluate(r"""(() => {
+            CH.symbol = "229640"; CH.tf = "1m"; CH.view = null; CH.follow = true; CH.series = {}; CH.liveState = {};
+            CH.data = {code: "229640", tf: "1m", name: "LS에코에너지", bars: [
+                {d: "202612281129", o: 55200, h: 55300, l: 55100, c: 55300, v: 100, t: 5530000},
+                {d: "202612281130", o: 55300, h: 55350, l: 55250, c: 55300, v: 80, t: 4424000}
+            ], ind: {}, lines: {}, markers: {by_mode: {}}, source: "cache(sqlite)"};
+            const now = Date.now() / 1000;
+            LQ.data = {"229640": {code: "229640", price: 55200, live: true,
+                live_bar: {d: "202612281130", o: 55250, h: 55400, l: 55100, c: 55200, v: 30, t: 1656000, upd: now}}};
+            const changed = applyLiveQuoteToChart();
+            const last = CH.data.bars[CH.data.bars.length - 1];
+            return {changed, n: CH.data.bars.length, d: last.d, o: last.o, h: last.h, l: last.l, c: last.c, v: last.v,
+                    px: ($("chPx") || {}).innerText || ""};
+        })()""")
+        check("#2958 같은 분(11:30) 실시간 틱 → 마지막 캔들 고가 55,400·저가 55,100·종가 55,200 갱신(시가 55,300 보존·봉 추가 없음) · 종목 현재가 배지 55,200",
+              r1["changed"] is True and r1["n"] == 2 and r1["d"] == "202612281130" and r1["o"] == 55300
+              and r1["h"] == 55400 and r1["l"] == 55100 and r1["c"] == 55200
+              and "55,200" in r1["px"], str(r1)[:260])
+
+        # 2) 같은 분에 더 높은 새 체결 → 종가·고가 즉시 다시 갱신(중복 봉 0)
+        r2 = pg.evaluate(r"""(() => {
+            const now = Date.now() / 1000;
+            LQ.data["229640"].live_bar = {d: "202612281130", o: 55250, h: 55600, l: 55100, c: 55600, v: 45, t: 2502000, upd: now};
+            const changed = applyLiveQuoteToChart();
+            const last = CH.data.bars[CH.data.bars.length - 1];
+            return {changed, n: CH.data.bars.length, h: last.h, l: last.l, c: last.c, px: ($("chPx") || {}).innerText || ""};
+        })()""")
+        check("#2958 같은 분 추가 체결(55,600) → 종가·고가 55,600 으로 즉시 갱신 · 봉 수 2 유지(중복 생성 0) · 배지 55,600",
+              r2["changed"] is True and r2["n"] == 2 and r2["h"] == 55600
+              and r2["c"] == 55600 and "55,600" in r2["px"], str(r2)[:200])
+
+        # 3) 분 롤오버(11:31) → 새 봉 즉시 append · 기존 봉은 그대로
+        r3 = pg.evaluate(r"""(() => {
+            const now = Date.now() / 1000;
+            LQ.data["229640"].live_bar = {d: "202612281131", o: 55600, h: 55600, l: 55500, c: 55500, v: 5, t: 277500, upd: now};
+            const changed = applyLiveQuoteToChart();
+            const bars = CH.data.bars, last = bars[bars.length - 1], prev = bars[bars.length - 2];
+            return {changed, n: bars.length, ld: last.d, lo: last.o, lc: last.c, lv: last.v,
+                    pd: prev.d, pc: prev.c, ph: prev.h};
+        })()""")
+        check("#2959 분이 바뀌면(11:31 틱) 새 봉이 즉시 append — 봉 3개 · 새 봉 o/h/l/c=55,600/55,600/55,500/55,500 · 직전 11:30 봉(종가 55,600) 보존",
+              r3["changed"] is True and r3["n"] == 3 and r3["ld"] == "202612281131"
+              and r3["lo"] == 55600 and r3["lc"] == 55500 and r3["lv"] == 5
+              and r3["pd"] == "202612281130" and r3["pc"] == 55600 and r3["ph"] == 55600,
+              str(r3)[:260])
+
+        # 4) 같은 롤오버 틱 재수신(2초 폴링) → 중복 봉 생성 0 · 뒤늦은 이전 분 틱 무시
+        r4 = pg.evaluate(r"""(() => {
+            const now = Date.now() / 1000;
+            const same = applyLiveQuoteToChart();
+            const nAfterSame = CH.data.bars.length;
+            LQ.data["229640"].live_bar = {d: "202612281130", o: 55250, h: 55600, l: 55100, c: 55100, v: 99, t: 5454, upd: now};
+            const old = applyLiveQuoteToChart();
+            return {same, nAfterSame, old, n: CH.data.bars.length, lastC: CH.data.bars[CH.data.bars.length-2].c};
+        })()""")
+        check("#2958 같은 틱 재수신·뒤늦은 이전 분(11:30) 틱 → 중복 봉 0 · 과거 봉(11:30 종가 55,600) 손상 0",
+              r4["same"] is False and r4["nAfterSame"] == 3 and r4["old"] is False
+              and r4["n"] == 3 and r4["lastC"] == 55600, str(r4))
+
+        # 5) 5분봉 — 새 버킷 append 후 같은 버킷의 다음 분 틱은 그 봉을 갱신(거래량 누적)
+        r5 = pg.evaluate(r"""(() => {
+            CH.tf = "5m"; CH.liveState = {}; CH.series = {};
+            CH.data = {code: "229640", tf: "5m", bars: [
+                {d: "202612281129", o: 55000, h: 55300, l: 54900, c: 55300, v: 500, t: 27000000}
+            ], ind: {}, lines: {}, markers: {by_mode: {}}};
+            const now = Date.now() / 1000;
+            LQ.data["229640"].live_bar = {d: "202612281130", o: 55300, h: 55400, l: 55200, c: 55400, v: 30, t: 1662000, upd: now};
+            const a = applyLiveQuoteToChart();
+            const n1 = CH.data.bars.length;
+            LQ.data["229640"].live_bar = {d: "202612281131", o: 55400, h: 55500, l: 55300, c: 55500, v: 7, t: 388500, upd: now};
+            const b2 = applyLiveQuoteToChart();
+            const bars = CH.data.bars, last = bars[bars.length - 1];
+            return {a, n1, b2, n: bars.length, d: last.d, h: last.h, l: last.l, c: last.c, v: last.v};
+        })()""")
+        check("#2958 5분봉 — 새 5분 버킷(11:30) append 후 다음 분(11:31) 틱은 같은 봉 갱신: 고가 55,500·저가 55,200·종가 55,500·거래량 30+7=37",
+              r5["a"] is True and r5["n1"] == 2 and r5["b2"] is True and r5["n"] == 2
+              and r5["d"] == "202612281131" and r5["h"] == 55500 and r5["l"] == 55200
+              and r5["c"] == 55500 and r5["v"] == 37, str(r5)[:260])
+
+        # 6) 일봉 가드 — 일/주/월봉 차트는 절대 건드리지 않는다
+        r6 = pg.evaluate(r"""(() => {
+            CH.tf = "D";
+            CH.data = {code: "229640", tf: "D", bars: [
+                {d: "20261225", o: 54000, h: 55000, l: 53800, c: 54500, v: 100000, t: 0},
+                {d: "20261228", o: 54500, h: 55300, l: 54400, c: 55000, v: 90000, t: 0}
+            ], ind: {}, lines: {}, markers: {by_mode: {}}};
+            const now = Date.now() / 1000;
+            LQ.data["229640"].live_bar = {d: "202612281131", o: 55400, h: 55600, l: 55000, c: 55600, v: 7, t: 388500, upd: now};
+            const ch = applyLiveQuoteToChart();
+            const last = CH.data.bars[CH.data.bars.length - 1];
+            return {ch, n: CH.data.bars.length, d: last.d, c: last.c, h: last.h, tf: CH.tf};
+        })()""")
+        check("#2958 일봉 차트 가드 — 실시간 틱이 와도 일봉 캔들·봉 수·종가/고가 절대 불변",
+              r6["ch"] is False and r6["n"] == 2 and r6["d"] == "20261228"
+              and r6["c"] == 55000 and r6["h"] == 55300, str(r6))
+
+        # 7) 오래된 틱(120초 초과)·live 아님·다른 종목 → 무시
+        r7 = pg.evaluate(r"""(() => {
+            CH.tf = "1m";
+            CH.data = {code: "229640", tf: "1m", bars: [
+                {d: "202612281130", o: 55300, h: 55350, l: 55250, c: 55300, v: 80, t: 4424000}
+            ], ind: {}, lines: {}, markers: {by_mode: {}}};
+            const now = Date.now() / 1000;
+            LQ.data["229640"].live_bar = {d: "202612281131", o: 55300, h: 55300, l: 55300, c: 55300, v: 1, t: 100, upd: now - 300};
+            const stale = applyLiveQuoteToChart();
+            LQ.data["229640"].live_bar = {d: "202612281131", o: 55300, h: 55300, l: 55300, c: 55300, v: 1, t: 100, upd: now};
+            LQ.data["229640"].live = false;
+            const notLive = applyLiveQuoteToChart();
+            LQ.data["229640"].live = true;
+            CH.symbol = "005930";
+            const other = applyLiveQuoteToChart();
+            return {stale, notLive, other, n: CH.data.bars.length};
+        })()""")
+        check("#2958 가드 — 120초 지난 틱·live=false(REST 값)·다른 종목 → 모두 무시(봉 추가·변경 0)",
+              r7["stale"] is False and r7["notLive"] is False and r7["other"] is False and r7["n"] == 1, str(r7))
+        check("실시간 캔들 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright 실시간 캔들 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
     t3_playwright()
     t4_orderbook_cur_price()
     t5_chart_order_lines()
+    t6_live_bar_chart()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

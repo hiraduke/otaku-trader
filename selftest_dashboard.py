@@ -3090,6 +3090,136 @@ def t22_health_autoreload():
                                 "storeDel(VIEW_KEY)", "showPage", "showPageSub", "seSelect", "seSetTab", "selectSymbol"))
           and "input.value" not in js and "password" not in js.lower())
 
+def t23_live_minute_bar_2958():
+    print("\n[23] #2958·#2959 실시간 캔들 미갱신·1봉 누락 — WS 틱 1분봉 즉시 반영 · 분 롤오버 · 3/5/15분봉 · 캐시 지연 보존 · 일/주/월봉 무오염")
+    import tempfile
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import data_collector as dc
+
+    td = tempfile.mkdtemp(prefix="livebar2958_")
+    try:
+        code = "229640"      # LS에코에너지 — 대표님 제보 종목
+        md = wd.MarketData(td)
+        cache_rows = [
+            {"d": "202612281127", "o": 55000, "h": 55300, "l": 54900, "c": 55200, "v": 1000, "t": 55200000},
+            {"d": "202612281128", "o": 55200, "h": 55400, "l": 55100, "c": 55300, "v": 1200, "t": 66360000},
+            {"d": "202612281129", "o": 55300, "h": 55400, "l": 55200, "c": 55300, "v": 800, "t": 44240000},
+        ]
+        wd.write_json_atomic(os.path.join(md.dir, f"minute_{code}.json"),
+                             {"code": code, "fetched_at": wd.now_str(), "fetched_at_ts": time.time(), "rows": cache_rows})
+
+        def tick(t, px, vol=10, day="20261228"):
+            return {"code": code, "time": t, "bsop_date": day, "price": px, "volume": vol}
+
+        # ① 같은 분(11:30) 다수 틱 — 시가·고가·저가·종가·거래량 합산
+        md.apply_tick(tick("113001", 55200, 10))
+        md.apply_tick(tick("113010", 55400, 5))
+        md.apply_tick(tick("113020", 55100, 7))
+        md.apply_tick(tick("113030", 55250, 3))
+        bars, src, at, stale, warn = md.minute_bars(code, "1m")
+        b = bars[-1]
+        check("#2958① 같은 분 다수 틱 → 1분봉 o=첫 틱(55,200)·h=최고(55,400)·l=최저(55,100)·c=마지막(55,250)·v=합산(25) · 90초 캐시 유효(source=cache)",
+              src == "cache" and b["d"] == "202612281130" and b["o"] == 55200 and b["h"] == 55400
+              and b["l"] == 55100 and b["c"] == 55250 and b["v"] == 25,
+              f"{src} {b}")
+
+        # ② 캐시 생존 상태로 다음 분(+1분) 틱 → 새 분봉 즉시 append (1봉 누락 재현 차단)
+        md.apply_tick(tick("113101", 55200, 4))
+        bars2, src2, *_ = md.minute_bars(code, "1m")
+        check("#2959② 90초 캐시 생존 중 다음 분(11:31) 55,200 틱 → minute_bars 에 새 분봉 즉시 append(직전 11:30=55,250 보존) — LS에코에너지 1봉 누락 재현 차단",
+              src2 == "cache" and len(bars2) == 5 and bars2[-2]["d"] == "202612281130"
+              and bars2[-2]["c"] == 55250 and bars2[-1]["d"] == "202612281131"
+              and bars2[-1]["o"] == 55200 and bars2[-1]["c"] == 55200 and bars2[-1]["v"] == 4,
+              f"{len(bars2)} {bars2[-2:]}")
+
+        # ④ 직전 완성 버킷 보존 — 캐시 갱신 전 3분 연속 틱에도 중간 분봉 유실 0건
+        md.apply_tick(tick("113201", 55300, 6))
+        bars3, *_ = md.minute_bars(code, "1m")
+        ds = [x["d"] for x in bars3]
+        check("#2958④ 캐시 갱신 전 3분 연속(11:30·11:31·11:32) 틱 → 중간 분봉 유실 0건 · 직전 완성 버킷 링버퍼 보존",
+              all(d in ds for d in ("202612281130", "202612281131", "202612281132"))
+              and len(ds) == len(set(ds)), str(ds))
+
+        # ③ 3분봉·5분봉·15분봉 집계에도 진행 중 봉·롤오버 반영
+        m5, *_ = md.minute_bars(code, "5m")
+        b5 = m5[-1]
+        check("#2958③ minute_bars 5분봉 집계 — 진행 중 봉(11:30~11:34)에 실시간 고가/저가/종가 반영(종가 55,300)",
+              b5["d"] == "202612281132" and b5["c"] == 55300 and b5["h"] == 55400
+              and b5["l"] == 55100, str(b5))
+        c5, *_ = md.chart_bars(code, days=160, tf="5m")
+        check("#2958③ chart_bars(5m) — 실시간 1분봉 병합 결과와 동일(같은 봉 종가 55,300 · 새 봉 시각 11:32)",
+              c5[-1]["d"] == "202612281132" and c5[-1]["c"] == 55300 and c5[-1]["o"] == b5["o"], str(c5[-1]))
+
+        # sqlite(bars_cache.db) 1분봉 시드 — 실제 차트 경로(_fast_chart_bars) 검증
+        for i in range(150):     # 09:00 ~ 11:29
+            mm_ = 9 * 60 + i
+            ts = "20261228%02d%02d" % (mm_ // 60, mm_ % 60)
+            v = 55200 if ts < "202612281129" else 55300
+            dc.upsert_live_minute_bar(td, code, {"ts": ts, "o": v - 100, "h": v + 200, "l": v - 200, "c": v, "v": 100})
+        cfg = {"data_dir": td, "market": md}
+        f5, fsrc, _ = wd._fast_chart_bars(cfg, code, "5m")
+        check("#2958③ _fast_chart_bars(5m · sqlite) — 진행 중 5분봉에 실시간 틱 반영(종가 55,300 · 고가 55,400 · 저가 55,100)",
+              bool(f5) and fsrc == "cache(sqlite)" and f5[-1]["d"] == "202612281132"
+              and f5[-1]["c"] == 55300 and f5[-1]["h"] == 55400 and f5[-1]["l"] == 55100,
+              f"{fsrc} {(f5 or [{}])[-1]}")
+        f15, _, _ = wd._fast_chart_bars(cfg, code, "15m")
+        check("#2958③ _fast_chart_bars(15m · 5분봉 base) — 1분봉에서 다시 묶은 진행 중 15분봉이 즉시 반영(종가 55,300)",
+              bool(f15) and f15[-1]["c"] == 55300 and f15[-1]["h"] >= 55400
+              and str(f15[-1]["d"]).startswith("2026122811"), str((f15 or [{}])[-1]))
+        f1, _, _ = wd._fast_chart_bars(cfg, code, "1m")
+        check("#2958 _fast_chart_bars(1m · sqlite) — 마지막 1분봉이 실시간 진행 봉(11:32 · 55,300)으로 갱신",
+              bool(f1) and f1[-1]["d"] == "202612281132" and f1[-1]["c"] == 55300,
+              str((f1 or [{}])[-1]))
+
+        # 롤오버 후 이전 분봉의 완성 값 보존 확인 (11:33 틱 → 11:32 완성 봉 close=55,300 그대로)
+        md.apply_tick(tick("113301", 55150, 2))
+        f1b, _, _ = wd._fast_chart_bars(cfg, code, "1m")
+        check("#2958 분 롤오버(11:33 틱) — 직전 11:32 봉(종가 55,300)은 손상 없이 유지되고 11:33 새 봉이 뒤에 append",
+              bool(f1b) and len(f1b) == len(f1) + 1 and f1b[-2]["d"] == "202612281132"
+              and f1b[-2]["c"] == 55300 and f1b[-1]["d"] == "202612281133" and f1b[-1]["c"] == 55150,
+              f"{len(f1)}→{len(f1b)} {(f1b or [])[-2:]}")
+        cur_live = md.live_current_bar(code)
+        check("#2958 /api/quotes 용 live_current_bar — 진행 중 1분봉(11:33) o/h/l/c/v·upd 반환 · 틱 시각 버킷 정규화(HHMMSS+bsop_date→12자리, 누락 시 현재 분 폴백)",
+              bool(cur_live) and cur_live.get("d") == "202612281133" and cur_live.get("c") == 55150
+              and float(cur_live.get("upd") or 0) > 0
+              and wd._tick_minute_bucket({"time": "093005", "bsop_date": "20261228"}) == "202612280930"
+              and len(wd._tick_minute_bucket({})) == 12,
+              str(cur_live))
+
+        # ⑤ 일/주/월봉 무오염
+        daily = [{"d": "202612%02d" % d, "o": 50000 + d, "h": 50500 + d, "l": 49500 + d, "c": 50200 + d, "v": 100000, "t": 0}
+                 for d in range(1, 26)]
+        wd.write_json_atomic(os.path.join(md.dir, f"chart_{code}.json"),
+                             {"code": code, "fetched_at": wd.now_str(), "bars": daily})
+        d_bars, d_src, *_ = md.chart_bars(code, days=160, tf="D")
+        check("#2958⑤ 일봉(chart_bars D) — 실시간 1분봉이 섞이지 않음(모든 봉 8자리 날짜 · 건수·종가 그대로)",
+              d_src == "cache" and len(d_bars) == len(daily) and all(len(x["d"]) == 8 for x in d_bars)
+              and d_bars[-1]["c"] == daily[-1]["c"], f"{d_src} {len(d_bars)}")
+        merged_d = wd.MarketData.merge_live_minute_rows(daily, md.live_minute_rows(code))
+        check("#2958⑤ merge_live_minute_rows 에 일봉을 넣어도 그대로 — 분봉이 아닌 봉은 절대 섞지 않는다",
+              merged_d == daily, f"{len(merged_d)} vs {len(daily)}")
+        wk, mo = wd.resample_daily(daily, "W"), wd.resample_daily(daily, "M")
+        check("#2958⑤ 주봉·월봉 집계(resample_daily) — 실시간 틱 존재와 무관하게 8자리 날짜·기존 값 유지(왜곡 0)",
+              wk and mo and all(len(x["d"]) == 8 for x in wk + mo)
+              and mo[-1]["c"] == daily[-1]["c"], f"W{len(wk)} M{len(mo)}")
+
+        # 프론트 가드 정적 확인 (렌더 HTML)
+        html = wd.HTML
+        check("#2958·#2959 프론트 — applyLiveQuoteToChart 정의 · loadQuotes 에서 호출 · 차트 종목을 /api/quotes 요청에 포함",
+              "function applyLiveQuoteToChart(){" in html
+              and "applyLiveQuoteToChart();" in html
+              and "if (CH.symbol && /^[0-9A-Z]{6}$/i.test(String(CH.symbol))) codes.add" in html)
+        fn = html.split("function applyLiveQuoteToChart(){", 1)[1].split("/* ---------- 차트 헤더 종목 검색", 1)[0]
+        check("#2958·#2959 프론트 가드 — 분봉만(정규식 m) · live===true · 120초 초과 틱 무시 · 뒤늦은 이전 분 틱 무시 · 롤오버 append",
+              "/^(\\d{1,3})m$/.exec(tf)" in fn and "q.live !== true" in fn
+              and "nowSec - upd > 120" in fn and "liveKey < lastKey" in fn
+              and "liveKey === lastKey" in fn and "bars.push({d: ld" in fn
+              and "drawChart()" in fn and "chPx" in fn)
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -3143,6 +3273,7 @@ def main():
         t21_서버모드_실전잠금(run)
         t21b_서버스위치_관리자토글(run)
         t22_health_autoreload()
+        t23_live_minute_bar_2958()
     finally:
         dash.terminate()
         mock.terminate()
