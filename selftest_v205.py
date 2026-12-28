@@ -767,18 +767,20 @@ def t_ui_polish_static():
     check("#3813 외부 접속 잠금 로그인 현황 '동명' — 지금 접속 중(active)인 세션만 기준으로 셈 (끊긴 과거 세션 제외)",
           "AUTH_SESS.forEach(s => { if (s.active) nameCount[s.name]" in src
           and "const same = !!(s.active && nameCount[s.name] > 1);" in src, "")
-    check("#3807·#8494·#8495 전략 메뉴 하단 안내 — '몫=1회 진입금액'·'카드 누르면 켜짐·꺼짐 …' 안내문 제거 · '탭 추가'·'화면 탭 바꾸기' 버튼",
+    check("#3534·#3552 전략 메뉴 세로 탭 레일 — '전략' 라벨 제거 · 탭 목록 바로 아래 [+ | 톱니] 도구줄(btnAddGroup·btnGroupManage, 전략 편집 버튼 제거) · 탭 관리 모달",
           "몫=1회" not in src
           and "카드 누르면 켜짐·꺼짐 · 끌어서 순서 이동 · 수정·복사·삭제 버튼" not in src and 'class="strat-hint"' not in src
-          and ">탭 추가</button>" in src and "<span>화면 탭 바꾸기</span>" in src
-          and 'id="tabSettingsTitle">화면 탭 바꾸기' in src and "⚙" not in src, "")
+          and 'class="strat-vtools"' in src and 'id="btnAddGroup"' in src and 'id="btnGroupManage"' in src
+          and 'btnStratEditV' not in src and 'strat-vbottom' not in src
+          and 'id="tabSettingsTitle">탭 관리' in src and "⚙" not in src, "")
     check("#3816·#4283 사용자 용어 — 지금 보는 계좌: 전체 · 설정 탭 4종(#4283 최종: 증권사 API 관리/자료받기/계좌 설정/접속관리) · 켜짐·꺼짐 상태 표시",
           '>증권사 API 관리</button>' in src and '>자료받기</button>' in src
           and '>계좌 설정</button>' in src and '>접속관리</button>' in src
           and '>증권사 연결 열쇠</button>' not in src and '>시세 가져오는 시간</button>' not in src
           and '>전체 돈과 안전장치</button>' not in src and '>밖에서 들어올 때 비밀번호</button>' not in src
           and '<span class="sh-state">${on ? "켜짐" : "꺼짐"}</span>' in src
-          and '<span class="sc-sw-txt">${on ? "켜짐" : "꺼짐"}</span>' in src, "")
+          and 'aria-label="${esc(st.name || st.id)} 활성 ${on ? "켜짐" : "꺼짐"}"' in src
+          and '<span class="sc-sw-txt">' not in src, "")
     check("#4283·#4275·#4278·#4279 설정 4탭 이름이 탭·섹션 제목·화면 안내에 일관 적용",
           '<button data-sub="keys" class="on" title="증권사 API 관리' in src and '<h2>증권사 API 관리 ' in src
           and '<h2>자료받기 ' in src and '<h2>계좌 설정 ' in src and '<h2>접속관리 ' in src
@@ -1141,8 +1143,8 @@ def t_strategy_edit_phase1():
         check("전략 편집 모달 — 저장·되돌리기·기본값으로 초기화 버튼",
               'id="seSave"' in src and 'id="seRevert"' in src and 'id="seResetDefault"' in src
               and '>기본값으로 초기화<' in src and '>되돌리기<' in src, "")
-        check("전략 편집 모달 — 진입점 2곳(전략 페이지 상단·좌측 전략 메뉴) + 함수 연결",
-              'id="btnStratEdit"' in src and 'id="btnStratEditV"' in src
+        check("전략 편집 모달 — 진입점(전략 페이지 상단) + 좌측 전략 메뉴는 [탭 관리]로 분리 + 함수 연결",
+              'id="btnStratEdit"' in src and 'id="btnGroupManage"' in src and 'id="btnStratEditV"' not in src
               and 'function openStratEdit(' in src and 'function closeStratEdit(' in src
               and 'function seValidate(' in src and 'function sePaintPreview(' in src
               and 'function seCollect(' in src and 'function seResetDefault(' in src
@@ -2141,11 +2143,11 @@ def t_pr30_eztp_presets_and_menu():
     sm = src.split("function stratMiniCard(st, side, gid){", 1)[1].split("function renderStrategyTabs()", 1)[0]
     rs = src.split("function renderStrategySummary(s){", 1)[1].split("function strategiesPayload()", 1)[0]
     check("#3259·#3261 + #5452 메인 좌하단 카드 — ⋮⋮ 핸들 + 전략명 + ON/OFF 토글만(1줄) · 수정·복사·삭제는 마우스 오버 때만(.sc-ctl) · 지수 배지 · 카드 title 툴팁에 수식·[모의 초안]·'수치 근거 없음·임시값'",
-          all(k in sm for k in ('data-act="edit"', 'data-act="dup"', 'data-act="del"', '>수정<', '>복사<', '>삭제<',
+          all(k in sm for k in ('data-act="edit"', 'data-act="dup"', 'data-act="del"', '>수정<', '>복사<', '>×<', 'title="삭제"',
                                 'data-act="toggle"', 'role="switch"', 'sc-idx', '지수', '⋮⋮', 'class="sc-ctl"',
                                 'stratCondInfo(st, side)', '수식 ${info.expr}', '수치 근거 없음·임시값'))
           and 'sc-ctl-row' not in sm and 'stratCondHtml(st, side)' not in sm
-          and '.sc-formula' not in sm
+          and '.sc-formula' not in sm and '<span class="sc-sw-txt">' not in sm
           and 'function stratIsIndex(' in src, "")
     check("#8488·#8490·#8491·#8496~#8498 + #3259 메인 좌하단 헤더 — 꺼짐 배지 없음 · 켜짐 요약('활성 n/m') · 대상 수(매수 종목 ${wlCnt} / 매도 종목 ${holdCnt}) · + 추가 · ▲ 접기 · 하단 안내문·빈 점선 안내문 없음",
           all(k in rs for k in ('종목 ${wlCnt}', '종목 ${holdCnt}', '+ 추가', 'data-col-side', 'st-col',
@@ -3055,11 +3057,12 @@ def t_name_len_eztp_unused_1224():
     check("#6905 전략 이름 입력칸 maxlength 30→120 (seName · ceCondName · newStratName · 구조 편집 · 카드 이름 · 이름 바꾸기)",
           'id="seName" maxlength="120"' in src and '전략 이름 (1~120자)' in src
           and 'id="ceCondName" class="ce-name-in" maxlength="120"' in src
-          and 'id="newStratName" placeholder="새 전략 이름 (비우면 자동)" maxlength="120"' in src
+          and 'id="newStratName" placeholder="예: ${esc(defName)}" maxlength="120"' in src
           and src.count('id="newStratName" placeholder="예: ${esc(defName)}" maxlength="120"') == 1
           and 'id="newStratName2" placeholder="예: ${esc(defName)}" maxlength="120"' in src
           and 'id="renameStratName" value="${esc(cur.name || cur.id)}" maxlength="120"' in src
-          and 'data-sname="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120"' in src
+          and 'id="newGroupLabel" placeholder="새 탭 이름" maxlength="12"' in src
+          and 'class="tm-name" type="text" data-glabel="${esc(g.id)}" value="${esc(g.label)}" maxlength="12"' in src
           and 'data-k="name" data-text="1" value="${esc(st.name || st.id)}" maxlength="120"' in src
           and src.count('slice(0, 30)') == 1 and 'action: String(action || "click").slice(0, 30),' in src, "")
     check("#6905 EZTP 미사용 기본 파라미터 칸 숨김 — id ez_ 전략에서 거래량 배수·돌파 상승률·돌파 확인 일수 칸 제외 + 짧은 배지('기본 파라미터 사용 안 함')·상세 툴팁(#6998) · 저장값 보존",
@@ -3127,7 +3130,8 @@ def t_rail_menu_borders_hover():
           and ts_body.index("st.enabled = after;") < ts_body.index("paintStrategyToggleNow(sid);") < ts_body.index("queueStrategyToggle(sid, savedBefore, after);")
           and "function paintStrategyToggleNow(sid){" in src
           and 'sw.classList.toggle("on", on); sw.setAttribute("aria-checked", on ? "true" : "false");' in src
-          and 'tx.textContent = on ? "켜짐" : "꺼짐";' in src, "")
+          and 'sw.setAttribute("aria-label", `${st.name || st.id} 활성 ${on ? "켜짐" : "꺼짐"}`);' in src
+          and 'sc-sw-txt' not in ts_body, "")
     check("#6976~#6979 전략 카드 토글 저장 경합 방지·실패 롤백 — 전략별 최신 의도값(WANT)·중복 없는 큐(Q)를 한 건씩 순차 전송 · 실패한 전략만 이전 값(w.before)으로 되돌리고 오류 토스트",
           "const STRAT_TOGGLE_WANT = {};" in src and "const STRAT_TOGGLE_Q = [];" in src
           and "if (STRAT_TOGGLE_SAVING) return;" in src
@@ -3155,10 +3159,11 @@ def t_rail_menu_borders_hover():
           and 'STRAT_REVEAL = {sid: st.id, side: side};' in src
           and 'if (b) b.scrollTop = b.scrollHeight;' in src
           and 'STRAT_REVEAL = null;' in src, "")
-    check("#6989~#6991 좌측 세로 전략 그룹 탭 가로 폭 확대 — 스윙(거래대금돌파) 끝 괄호가 잘리지 않게 122px + 두 줄 표시(.vt-txt max-height 해제)",
-          '.strat-vtabs{flex:0 0 122px!important;min-width:122px;padding:0 0 6px 0}' in src
-          and '.strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.25}' in src
-          and '.strat-vtabs .strat-vmng{width:auto!important;min-width:0!important;max-width:none!important;' in src, "")
+    check("#3534·#3552 좌측 세로 전략 그룹 탭 가로 폭 축소 — 52px 슬림 레일 · 매끈한 라운드 탭(.vt-txt 줄바꿈) · 탭 목록 바로 아래 [+ | 톱니] 도구줄",
+          '.strat-vtabs{flex:0 0 52px!important;width:52px;min-width:0!important;max-width:52px;padding:3px 4px 0 4px!important;gap:4px;align-items:stretch}' in src
+          and '.strat-vtab .vt-txt{max-height:none;overflow:visible;line-height:1.22;word-break:break-all}' in src
+          and '.strat-vtabs .strat-vtools{display:flex' in src
+          and '.strat-vtabs .strat-vtool{' in src, "")
     check("#6995·#6997 전략이 적어도 틀 높이 고정 — 좌하단 전략 칸 상단 경계·전체 높이 44% 고정(내용 높이로 줄지 않음) · 매수/매도 섹션 반씩 고정 · 카드가 스크롤 대신 줄어들지 않음(flex:0 0 auto)",
           '.col-left .left-strat{display:flex;flex:0 0 auto;height:44%;max-height:44%;min-height:0}' in src
           and '.strat-sum>.strat-sec{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:3px}' in src

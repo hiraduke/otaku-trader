@@ -3158,24 +3158,29 @@ def t_ui():
         # --- 13번 경계선 드래그 · leftStratH 저장
         sp = pg.evaluate("(() => { const s=document.getElementById('leftSplitter'); const b=document.getElementById('stratBox'); const sr=s.getBoundingClientRect(), br=b.getBoundingClientRect(); return {sx:sr.x+sr.width/2, sy:sr.y+sr.height/2, bh:br.height, vis: getComputedStyle(s).display}; })()")
         check("13번 관심종목 ↔ 전략 경계선 표시(와이드)", sp["vis"] != "none" and sp["bh"] > 50, str(sp))
-        # --- #935·#936 매수·매도 전략 아래 [탭 설정] 잘림 없음 · 톱니 아이콘 + 가로 텍스트
+        # --- #3534·#3552 세로 탭 레일 [+ | 톱니] 아이콘 도구줄 · 전략 편집 버튼 제거 · 52px 슬림
         gear = pg.evaluate("""(() => {
-            const m = document.getElementById('btnGroupManage'), b = document.getElementById('stratBox'), t = document.getElementById('stratVtabs');
-            if (!m || !b || !t) return null;
-            const mr = m.getBoundingClientRect(), br = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
-            const svg = m.querySelector('svg'), sp = m.querySelector('span');
-            const cs = getComputedStyle(m), sr = sp ? sp.getBoundingClientRect() : null;
-            return {txt: m.innerText.replace(/\\s+/g, ' ').trim(), svg: !!svg, svgW: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
-                    gapBottom: Math.round(br.bottom - mr.bottom), fits: mr.left >= tr.left - 1 && mr.right <= tr.right + 1,
-                    display: cs.display, ws: cs.whiteSpace, fs: cs.fontSize,
-                    hLine: !!sr && Math.abs((sr.top + sr.height / 2) - (mr.top + mr.height / 2)) < 4,
-                    stroke: svg ? svg.getAttribute('stroke') : ''};
+            const m = document.getElementById('btnGroupManage'), a = document.getElementById('btnAddGroup'), b = document.getElementById('stratBox'), t = document.getElementById('stratVtabs');
+            if (!m || !a || !b || !t) return null;
+            const mr = m.getBoundingClientRect(), ar = a.getBoundingClientRect(), br = b.getBoundingClientRect(), tr = t.getBoundingClientRect();
+            const svg = m.querySelector('svg'), tl = m.closest('.strat-vtools');
+            const cs = getComputedStyle(m), svgr = svg ? svg.getBoundingClientRect() : null;
+            const vtabs = [...t.querySelectorAll('.strat-vtab')], lastB = vtabs.length ? vtabs[vtabs.length-1].getBoundingClientRect().bottom : 0;
+            const tlr = tl ? tl.getBoundingClientRect() : null;
+            return {mTitle: m.title, addTxt: a.innerText.trim(), addTitle: a.title, svg: !!svg, svgW: svgr ? Math.round(svgr.width) : 0,
+                    addW: Math.round(ar.width), gearW: Math.round(mr.width), gapBottom: Math.round(br.bottom - mr.bottom),
+                    fits: ar.left >= tr.left - 1 && ar.right <= tr.right + 1 && mr.left >= tr.left - 1 && mr.right <= tr.right + 1,
+                    tools: !!tl, toolsLabel: tl ? (tl.getAttribute('aria-label') || '') : '', display: cs.display,
+                    stroke: svg ? svg.getAttribute('stroke') : '', vtabEdit: !!document.getElementById('btnStratEditV'),
+                    vtabsW: Math.round(tr.width), belowTabs: !!(tlr && tlr.top >= lastB - 1 && tlr.top - lastB <= 24)};
         })()""")
-        check("#935·#936 [화면 탭 바꾸기] 버튼이 아래쪽 여백으로 잘리지 않고 보임(톱니 SVG+가로 텍스트)",
-              bool(gear) and gear["txt"] == "화면 탭 바꾸기" and gear["svg"] and gear["svgW"] >= 9
-              and gear["gapBottom"] >= 4 and gear["fits"] and gear["ws"] == "normal"
-              and gear["display"] in ("flex", "inline-flex") and gear["hLine"] and gear["stroke"] == "currentColor", str(gear))
-        # --- #938·#939·#940·#941 전략 편집 탭 삭제 · ⚙ 탭 설정 작은 팝업 · 그룹 클릭=전환 / ✎=이름 변경
+        check("#3534·#3552 세로 탭 레일 — 탭 목록 바로 아래 [+ | 톱니] 아이콘 도구줄(+ = 탭 추가 · 톱니 = 탭 관리) · 전략 편집 버튼 제거 · 레일 52px 슬림 · 잘림 없음",
+              bool(gear) and gear["addTxt"] == "+" and gear["svg"] and gear["svgW"] >= 9 and gear["addW"] >= 16 and gear["gearW"] >= 16
+              and "탭 추가" in gear["addTitle"] and "탭 관리" in gear["mTitle"] and "탭 추가" in gear["toolsLabel"]
+              and gear["gapBottom"] >= 4 and gear["fits"] and gear["tools"] and gear["belowTabs"]
+              and gear["display"] in ("flex", "inline-flex") and gear["stroke"] == "currentColor"
+              and (not gear["vtabEdit"]) and 44 <= gear["vtabsW"] <= 56, str(gear))
+        # --- #3534·#3553~#3555 ⚙ 탭 관리 모달 — 1열 카드 목록(⋮⋮ · 탭 이름 입력 · 매수 n · 매도 m · ×) + 새 탭 이름 · + 만들기
         pg.click("#btnGroupManage"); time.sleep(0.5)
         pop = pg.evaluate("""(() => {
             const m = document.getElementById('tabSettingsMask'), p = document.getElementById('structurePanel');
@@ -3185,63 +3190,60 @@ def t_ui():
             return {on: m.classList.contains('on'), w: Math.round(mr.width), h: Math.round(mr.height),
                     pVis: !!(p && pr && pr.height > 80 && pr.width > 300),
                     nav, title: document.getElementById('tabSettingsTitle').innerText.trim(), page,
-                    close: !!document.getElementById('btnCloseStructure')};
+                    close: !!document.getElementById('btnCloseStructure'),
+                    hasStratList: !!document.getElementById('structStratList')};
         })()""")
-        check("#938 전략 편집 탭 삭제 · #939 ⚙ 탭 설정 → 작은 팝업(모달)으로 열림(전체 화면 이동 없음)",
+        check("#3534·#3555 탭 관리 모달 열림(전체 화면 이동 없음) · 제목 '탭 관리' · 폭 ≤ 480 · 옛 전략 2열 목록 제거",
               "전략 편집" not in pop["nav"] and pop["on"] and pop["pVis"] and pop["close"]
-              and 600 <= pop["w"] <= 1100 and pop["h"] <= 940 and "화면 탭 바꾸기" in pop["title"] and pop["page"] == "main",
-              str(pop)[:180])
+              and 300 <= pop["w"] <= 480 and pop["h"] <= 600 and pop["title"] == "탭 관리" and pop["page"] == "main"
+              and (not pop["hasStratList"]), str(pop)[:180])
         tab_layout = pg.evaluate("""(() => {
             const m = document.getElementById('tabSettingsMask');
             const c = m.querySelector('.tabset-modal'), sb = document.getElementById('stratBox');
             const mr = c.getBoundingClientRect(), sr = sb.getBoundingClientRect();
             const body = c.querySelector('.struct-body').getBoundingClientRect();
-            const grp = c.querySelector('.struct-col.struct-groups').getBoundingClientRect();
-            const nm = document.getElementById('newStratName').getBoundingClientRect();
-            const add = document.getElementById('newStratName').closest('.struct-addrow').getBoundingClientRect();
+            const rows = [...document.querySelectorAll('#structGroupList .tm-row')];
+            const inps = rows.map(r => r.querySelector('input.tm-name')).filter(Boolean).map(i => i.getBoundingClientRect().width);
+            const addInp = document.getElementById('newGroupLabel').getBoundingClientRect();
+            const add = document.getElementById('newGroupLabel').closest('.struct-addrow').getBoundingClientRect();
             return {ml: Math.round(mr.left), mr: Math.round(mr.right), mt: Math.round(mr.top), mb: Math.round(mr.bottom),
                     mw: Math.round(mr.width), mh: Math.round(mr.height),
-                    sl: Math.round(sr.left), sr: Math.round(sr.right), sb: Math.round(sr.bottom), st: Math.round(sr.top),
-                    bodyR: Math.round(body.right), grpW: Math.round(grp.width),
-                    nmW: Math.round(nm.width), addR: Math.round(add.right), vw: innerWidth, vh: innerHeight};
+                    sr: Math.round(sr.right), sb: Math.round(sr.bottom),
+                    bodyR: Math.round(body.right), addR: Math.round(add.right),
+                    rows: rows.length, minInpW: inps.length ? Math.round(Math.min(...inps)) : 0, addW: Math.round(addInp.width), vw: innerWidth, vh: innerHeight};
         })()""")
-        check("#1286 탭 설정 — 매수·매도 전략 박스 오른쪽 옆에서 우측으로 펼침 · 화면 안 클램프(상태바 안 덮음)",
+        check("#3534·#3555 탭 관리 — 매수·매도 전략 박스 오른쪽 옆 · 화면 안 클램프 · 탭 이름 입력칸이 잘리지 않게 전체 폭 확보(≥150px)",
               abs(tab_layout["ml"] - tab_layout["sr"]) <= 2
               and tab_layout["ml"] > tab_layout["vw"] * 0.15 and tab_layout["mr"] <= tab_layout["vw"] - 6
               and tab_layout["mt"] >= 0 and tab_layout["mb"] <= tab_layout["vh"] - 6
-              and tab_layout["mb"] <= tab_layout["sb"] + 2, str(tab_layout))
-        check("#1288~#1290 탭 설정 — 우측 빈 공간 없음: 창이 내용 폭(fit-content)에 맞고 전략 이름·새 전략 칸이 늘어나지 않음",
-              600 <= tab_layout["mw"] <= 880 and tab_layout["mh"] <= 600
-              and tab_layout["mr"] - tab_layout["bodyR"] <= 12
-              and tab_layout["mr"] - tab_layout["addR"] <= 12
-              and tab_layout["grpW"] <= 230 and tab_layout["nmW"] <= 180, str(tab_layout))
-        rows_all = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
-        pg.click('#structGroupList [data-gfilter="scalp"] .struct-glabel'); time.sleep(0.3)
-        f1 = pg.evaluate("""(() => ({n: document.querySelectorAll('#structStratList .struct-srow').length,
-            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length,
-            active: (document.activeElement || {}).tagName || '',
-            on: (document.querySelector('#structGroupList .struct-grow.on[data-gfilter]') || {dataset:{}}).dataset.gfilter}))()""")
-        check("#940·#944 그룹 이름 글자 단일 클릭 → 이름 수정/입력칸 모드 없이 그 그룹만 즉시 필터(행 전체 클릭 동작)",
-              f1["n"] < rows_all and f1["n"] >= 1 and f1["on"] == "scalp" and f1["inp"] == 0 and f1["active"] != "INPUT", str(f1))
-        pg.click('#structGroupList [data-gfilter="all"]'); time.sleep(0.3)
-        f1b = pg.evaluate("""(() => ({n: document.querySelectorAll('#structStratList .struct-srow').length,
-            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length,
-            active: (document.activeElement || {}).tagName || ''}))()""")
-        check("#944 [전체] 행 단일 클릭 → 전체 전략 전환만(입력칸·밑줄 편집 모드 없음)",
-              f1b["n"] == rows_all and f1b["inp"] == 0 and f1b["active"] != "INPUT", str(f1b))
-        pg.click('#structGroupList [data-gfilter="scalp"] .struct-glabel'); time.sleep(0.3)
-        pg.click('#structGroupList [data-gedit="scalp"]'); time.sleep(0.3)
+              and tab_layout["mb"] <= tab_layout["sb"] + 2
+              and tab_layout["rows"] >= 2 and tab_layout["minInpW"] >= 150 and tab_layout["addW"] >= 150, str(tab_layout))
+        rows_info = pg.evaluate("""(() => [...document.querySelectorAll('#structGroupList .tm-row')].map(r => {
+            const inp = r.querySelector('input.tm-name'), cnt = r.querySelector('.tm-cnt'), del = r.querySelector('.tm-del'), grip = r.querySelector('.struct-grip');
+            return {v: inp ? inp.value : '', cnt: cnt ? cnt.textContent.trim() : '', del: del ? del.textContent.trim() : '', delTitle: del ? del.title : '', grip: grip ? grip.textContent.trim() : ''};
+        }))()""")
+        check("#3534·#3555 탭 관리 각 행 — ⋮⋮ 드래그 핸들 + 탭 이름 입력 + '매수 n · 매도 m' + × 삭제 버튼",
+              len(rows_info) >= 2 and all(x["grip"] == "⋮⋮" and x["v"] and x["cnt"].startswith("매수 ") and "매도 " in x["cnt"]
+                                          and x["del"] == "×" and x["delTitle"] == "이 탭 삭제 — 안의 전략은 남은 첫 탭으로 옮겨집니다" for x in rows_info), str(rows_info)[:200])
         ed = pg.evaluate("""(() => { const i=document.querySelector('#structGroupList input[data-glabel="scalp"]'); const s=i?getComputedStyle(i):null;
-            return {present: !!i, minW: s?s.minWidth:null, flex: s?s.flexGrow:null, n: document.querySelectorAll('#structStratList .struct-srow').length}; })()""")
-        check("#941 이름 변경은 분리된 ✎ 버튼 — 편집 입력칸 등장(필터 유지 · min-width:0 · flex:1)",
-              ed["present"] and ed["minW"] == "0px" and ed["flex"] in ("1", "1 1 0%") and ed["n"] == f1["n"], str(ed))
+            return {present: !!i, val: i?i.value:null, minW: s?s.minWidth:null, flex: s?s.flexGrow:null}; })()""")
+        check("#3534·#3555 탭 이름은 인라인 입력칸에서 바로 수정(min-width:0 · flex:1)", ed["present"] and ed["val"] == "단타" and ed["minW"] == "0px" and ed["flex"] in ("1", "1 1 0%"), str(ed))
         pg.fill('#structGroupList input[data-glabel="scalp"]', "단타X")
         pg.press('#structGroupList input[data-glabel="scalp"]', "Enter"); time.sleep(0.3)
-        renamed = pg.evaluate("""(() => ({labels: [...document.querySelectorAll('#structGroupList .struct-glabel')].map(e=>e.textContent.trim()),
-            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length}))()""")
-        check("#941 ✎ 편집 입력칸에서 이름 변경(Enter) → 그룹 이름 갱신", "단타X" in renamed["labels"] and renamed["inp"] == 0, str(renamed))
+        renamed = pg.evaluate("""(() => ({val: document.querySelector('#structGroupList input[data-glabel="scalp"]').value,
+            draft: (structDraft.groups.find(g => g.id === 'scalp') || {}).label}))()""")
+        check("#3534·#3555 인라인 입력칸에서 이름 변경(Enter) → 초안 탭 이름 갱신", renamed["val"] == "단타X" and renamed["draft"] == "단타X", str(renamed))
+        pg.fill("#newGroupLabel", "임시탑")
+        pg.click("#btnStructAddGroup"); time.sleep(0.3)
+        added = pg.evaluate("(() => ({n: document.querySelectorAll('#structGroupList .tm-row').length, last: ([...document.querySelectorAll('#structGroupList input[data-glabel]')].pop()||{}).value}))()")
+        check("#3534·#3555 [새 탭 이름] 입력 + [+ 만들기] → 목록 맨 아래 새 탭 추가", added["n"] == tab_layout["rows"] + 1 and added["last"] == "임시탑", str(added))
+        pg.click('#structGroupList .tm-row:last-child .tm-del'); time.sleep(0.4)
+        ask_txt = pg.evaluate("(document.getElementById('mBody') || {}).innerText || ''")
+        pg.click("#mOk"); time.sleep(0.3)
+        deleted = pg.evaluate("document.querySelectorAll('#structGroupList .tm-row').length")
+        check("#3534·#3555 탭 × 삭제 → 확인창(전략 보존 안내) 뒤 목록에서 제거", "임시탑" in ask_txt and "탭을 삭제합니다" in ask_txt and deleted == tab_layout["rows"], f"{ask_txt[:60]} / n={deleted}")
         pg.click("#btnCloseStructure"); time.sleep(0.3)
-        check("#939 탭 설정 팝업 [닫기] → 팝업 닫힘(페이지 유지)",
+        check("#3534 탭 관리 [닫기] → 팝업 닫힘(페이지 유지, 저장 안 한 초안은 버려짐)",
               pg.evaluate("!document.getElementById('tabSettingsMask').classList.contains('on') && page === 'main'"))
         pg.mouse.move(sp["sx"], sp["sy"])
         pg.mouse.down()
@@ -3922,7 +3924,7 @@ def t_ui():
             })()""")
             check("#3615~·#6729 1920 — [전략 메뉴] 버튼 숨김 · #stratBox 가 왼쪽 레일 자리까지 확장(레일 왼쪽 정렬 · 폭 320px↑)",
                   wide["btnDisp"] == "none" and wide["boxDisp"] == "flex" and wide["boxPos"] == "relative"
-                  and wide["l"] < 20 and 300 <= wide["w"] <= 380, str(wide))
+                  and wide["l"] < 20 and 300 <= wide["w"] <= 420, str(wide))
             pg7.evaluate("try { localStorage.removeItem('kisDashStratSideOff'); STRAT_SIDE_OFF = {}; renderStrategySummary(state); } catch(e){}")
             pg7.evaluate("document.querySelector('#stratHeadCtl button.sh-sw[data-ss=\"buy\"]').click()"); time.sleep(0.5)
             a_off = pg7.evaluate("""(() => { const sec = document.querySelector('#stratSum .strat-sec[data-side-sec="buy"]');
@@ -5027,44 +5029,28 @@ def t_ui_1359():
         time.sleep(0.5)
         ts = pg.evaluate("""(() => {
             const m = document.getElementById('tabSettingsMask'), box = m.querySelector('.tabset-modal');
-            const gl = document.getElementById('structGroupList'), sl = document.getElementById('structStratList');
             const body = box.querySelector('.struct-body');
+            const gl = document.getElementById('structGroupList');
             const sb = document.getElementById('stratBox').getBoundingClientRect();
             const br = box.getBoundingClientRect(), cs = el => getComputedStyle(el);
             return {on: m.classList.contains('on'), left: Math.round(br.left), right: Math.round(br.right),
                     bottom: Math.round(br.bottom), top: Math.round(br.top), vw: innerWidth, vh: innerHeight,
                     sbRight: Math.round(sb.right), sbBottom: Math.round(sb.bottom),
-                    gl: {oy: cs(gl).overflowY, mh: cs(gl).maxHeight, ch: gl.clientHeight, sh: gl.scrollHeight, sw: cs(gl).scrollbarWidth, n: gl.children.length},
-                    sl: {oy: cs(sl).overflowY, mh: cs(sl).maxHeight, ch: sl.clientHeight, sh: sl.scrollHeight, sw: cs(sl).scrollbarWidth, n: sl.children.length},
+                    n: gl.querySelectorAll('.tm-row').length,
                     body: {oy: cs(body).overflowY, ch: body.clientHeight, sh: body.scrollHeight, mh: cs(body).maxHeight}};
         })()""")
-        check("#1324~#1326 탭 설정 그룹 탭 목록(#structGroupList) — 고정 높이 + 세로 스크롤바(보임: thin, 8개에서 스크롤)",
-              ts["on"] and ts["gl"]["oy"] == "auto" and ts["gl"]["mh"] != "none"
-              and ts["gl"]["sh"] > ts["gl"]["ch"] and ts["gl"]["sw"] == "thin"
-              and ts["gl"]["n"] >= 9, str(ts["gl"]))
-        check("#1327 탭 설정 매매전략 목록(#structStratList) — 고정 높이 + 세로 스크롤바(보임: thin, 18개에서 스크롤)",
-              ts["sl"]["oy"] == "auto" and ts["sl"]["mh"] != "none"
-              and ts["sl"]["sh"] > ts["sl"]["ch"] and ts["sl"]["sw"] == "thin"
-              and ts["sl"]["n"] >= 18, str(ts["sl"]))
-        check("#1324~#1327 탭 설정 목록이 늘어나도 팝업은 전략 박스 오른쪽·화면 안에 유지(placeTabsetModal 재호출)",
+        check("#1324~#3534 탭 관리 목록 — 탭이 8개 이상이면 모달 본문이 세로 스크롤(overflow-y:auto · max-height 300px 이하 · 넘침 없음)", ts["on"] and ts["n"] >= 8
+              and ts["body"]["oy"] == "auto" and ts["body"]["sh"] > ts["body"]["ch"] and ts["body"]["mh"] != "none" and ts["body"]["ch"] <= 302, str(ts["body"]))
+        check("#1324~#1327 탭 관리 목록이 늘어나도 팝업은 전략 박스 오른쪽·화면 안에 유지(placeTabsetModal 재호출)",
               abs(ts["left"] - ts["sbRight"]) <= 2 and ts["bottom"] <= ts["sbBottom"] + 2
               and ts["bottom"] <= ts["vh"] - 6 and ts["right"] <= ts["vw"] - 6,
               str({k: ts[k] for k in ("left", "sbRight", "bottom", "sbBottom", "top", "vh")}))
-        pg.click('#structGroupList [data-gfilter="g1359_1"] .struct-glabel')
-        time.sleep(0.35)
-        pos2 = pg.evaluate("""(() => { const b = document.querySelector('#tabSettingsMask .tabset-modal').getBoundingClientRect();
-            const sb = document.getElementById('stratBox').getBoundingClientRect();
-            return {left: Math.round(b.left), sbRight: Math.round(sb.right), bottom: Math.round(b.bottom), sbBottom: Math.round(sb.bottom), on: document.getElementById('tabSettingsMask').classList.contains('on')}; })()""")
-        check("#1324~#1327 탭 설정 필터(토글) 뒤에도 placeTabsetModal 재호출로 박스 오른쪽 위치 유지",
-              pos2["on"] and abs(pos2["left"] - pos2["sbRight"]) <= 2
-              and pos2["bottom"] <= pos2["sbBottom"] + 2, str(pos2))
-        pg.click('#structGroupList [data-gfilter="all"]')
-        time.sleep(0.3)
         pg.screenshot(path=os.path.join(shot_dir, "1359_2_tabsettings_scroll.png"))
         pg.click("#btnCloseStructure")
         time.sleep(0.3)
 
         btn = pg.evaluate("""(async () => {
+            clearTimeout(timer);   /* 3초 자동 refresh 가 테스트 중 state 를 덮지 않게 잠시 멈춤 */
             const orig = state;
             const s = JSON.parse(JSON.stringify(orig));
             s.bot = Object.assign({}, s.bot || {}, {running:true, running_modes:['dry','live'], restore_modes:[],
@@ -5086,6 +5072,7 @@ def t_ui_1359():
                        localFlag: (typeof REAL_TRADE_LOCAL !== 'undefined') ? REAL_TRADE_LOCAL : null,
                        stateLocal: !!(state && state.real_trade_local)};
             state = orig; render(orig); await new Promise(r2 => setTimeout(r2, 260));
+            clearTimeout(timer); timer = setTimeout(refresh, 3000);
             return r;
         })()""")
         check("#1332~#1333·#2402·#2405 가상+모의 동시 실행 — 두 버튼 모두 .on · 배경은 차분한 다크 톤 유지(전체 색칠 금지) · ● 불릿 점등(.dot.run) · 활성 글자 '가상 가동 중/모의 가동 중'",
@@ -5899,27 +5886,54 @@ def t_ux_upgrade():
                         besideChart: tape.left >= chart.right - 2,
                         alignLog: Math.abs(log.width - cr.width) <= 1 && Math.abs(acct.width - cr.width) <= 1,
                         alignSum: Math.abs(cr.width - (tape.width + order.width + 4)) <= 2,
-                        orderKept: (innerWidth >= 1560 && Math.abs(order.width - 356) <= 1) || (innerWidth <= 1280 && Math.abs(order.width - 296) <= 1),
+                        orderKept: (innerWidth >= 1560 && Math.abs(order.width - 291) <= 1.5) || (innerWidth <= 1280 && Math.abs(order.width - 252) <= 1.5),
                         hdrOverflow: q('.topbar').scrollWidth <= q('.topbar').clientWidth + 1,
                         docOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
                         accFit: accFit, sumOver: sumOver, headFit: headFit,
                         headTxt: head ? [...head.children].map(s => s.textContent) : [],
-                        leftW: Math.round(r(q('.col-left')).width)};
+                        leftW: Math.round(r(q('.col-left')).width),
+                        clR: Math.round(r(q('.col-left')).right), chartL: Math.round(chart.left), chartR: Math.round(chart.right),
+                        crL: Math.round(cr.left), vtabW: Math.round(r(q('#stratVtabs')).width)};
             })()""")
         m19, m12 = meas[1920], meas[1280]
-        check("#2396~#2398·#6835 1920px — 체결정보(152px)+호가 주문(356px) 나란히 · 로그·잔고 512px 합산 폭 칼정렬 · 차트 남는 폭 1000px 이상",
+        check("#3533·#3534·#6835 1920px EZTP 4구역 가로너비 — 좌측 330(75~405) · 가운데 차트 408~1514(1105) · 우측 1517~1916(399) · 탭 레일 52 · 체결정보(104)+호가 주문(291) 나란히 · 로그·잔고 칼정렬 · 넘침 0",
               m19["tapeLeftOfOrder"] and m19["besideChart"] and m19["alignLog"] and m19["alignSum"] and m19["orderKept"]
-              and m19["tapeW"] == 152 and m19["crW"] == 512 and m19["chartW"] >= 1000 and m19["hdrOverflow"] and m19["docOverflow"], str(m19))
-        check("#2396~#2398·#6835 1280px(작은 화면) — 체결정보(134px)+호가 주문(296px) · 로그·잔고 434px 칼정렬 · 차트 남는 폭 740px 이상 · 한 박스만 삐져나오지 않음",
+              and m19["tapeW"] == 104 and abs(m19["crW"] - 399) <= 1 and abs(m19["leftW"] - 330) <= 1
+              and m19["chartW"] >= 1100 and 395 <= m19["clR"] <= 410 and 400 <= m19["chartL"] <= 416
+              and 1500 <= m19["chartR"] <= 1520 and 1510 <= m19["crL"] <= 1524
+              and 46 <= m19["vtabW"] <= 58 and m19["hdrOverflow"] and m19["docOverflow"], str(m19)[:380])
+        check("#3533·#3534·#6835 1280px(작은 화면) — 체결정보(104)+호가 주문(252) · 로그·잔고 360px 칼정렬 · 좌측 248px · 차트 남는 폭 800px 이상 · 한 박스만 삐져나오지 않음",
               m12["tapeLeftOfOrder"] and m12["besideChart"] and m12["alignLog"] and m12["alignSum"] and m12["orderKept"]
-              and m12["tapeW"] == 134 and m12["crW"] == 434 and m12["chartW"] >= 740 and m12["hdrOverflow"] and m12["docOverflow"], str(m12))
+              and m12["tapeW"] == 104 and m12["crW"] == 360 and m12["chartW"] >= 800 and m12["leftW"] >= 240 and m12["hdrOverflow"] and m12["docOverflow"], str(m12)[:380])
         check("#6835 체결정보 패널 폭 확보 — 누적거래량 1,234,567,890 같은 긴 숫자도 잘리지 않고(넘치면 다음 줄) · 체결가·순간체결량 머리글 잘림 없음 (1920·1280)",
               m19["accFit"] and m12["accFit"] and not m19["sumOver"] and not m12["sumOver"]
               and m19["headFit"] and m12["headFit"] and m19["headTxt"] == ["체결가", "순간체결량"] and m12["headTxt"] == ["체결가", "순간체결량"],
               str({k: (m19.get(k), m12.get(k)) for k in ("accFit", "sumOver", "headFit", "headTxt")})[:360])
-        check("#2409·#2410 좌측 사이드바 확대(맨 왼쪽 세로 레일 유지) — 1920 306px · 1280 258px(이전 276/240) · 레일 그대로",
-              m19["leftW"] >= 300 and m12["leftW"] >= 250
+        check("#2409·#2410·#3534 좌측 사이드바(맨 왼쪽 세로 레일 유지) — 1920 330px · 1280 248px · 레일 그대로",
+              m19["leftW"] >= 320 and m12["leftW"] >= 240
               and pg.evaluate("getComputedStyle(document.getElementById('rail')).display") == "flex")
+        # --- #3533·#3534 EZTP 4구역 가로너비 회귀(1920·1440): 탭 레일 52 슬림·전략 카드 확장·차트/우측 경계선 정렬·가로 넘침 0
+        for _vw, _vh in ((1440, 900), (1920, 1080)):
+            pg.set_viewport_size({"width": _vw, "height": _vh}); time.sleep(0.8)
+            gm = pg.evaluate("""(() => {
+                const q = s => document.querySelector(s); const R = s => { const e = q(s); if (!e) return null; const r = e.getBoundingClientRect(); return {x: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width)}; };
+                const card = q('#stratSum .strat-card'), sum = q('#stratSum'), vt = q('#stratVtabs');
+                return {vw: innerWidth, rail: R('#rail'), left: R('.col-left'), chart: R('.chart-panel'), right: R('.col-right'),
+                        vt: R('#stratVtabs'), sum: R('#stratSum'), card: R('#stratSum .strat-card'),
+                        vtVisible: !!(vt && vt.getBoundingClientRect().width > 0),
+                        cardFill: !!(card && sum && card.getBoundingClientRect().width >= sum.getBoundingClientRect().width - 34),
+                        docOver: document.documentElement.scrollWidth - innerWidth,
+                        boxOver: ['#rail', '.col-left', '.col-right', '#stratBox', '#stratVtabs', '#stratSum', '#tapeBox', '.order-panel', '.chart-panel'].filter(s => { const e = q(s); return e && e.getBoundingClientRect().width > 0 && e.scrollWidth > e.clientWidth + 1; })};
+            })()""")
+            if _vw == 1920:
+                check("#3533·#3534 1920 4구역 가로너비 회귀 — 탭 레일 52 슬림(전 122) · 전략 카드 318(전 224) 확장이 stratSum 폭 꽉 채움 · 차트 408~1514 · 우측 1517~1916 · 가로 넘침 0",
+                      gm["vtVisible"] and 44 <= gm["vt"]["w"] <= 58 and gm["card"]["w"] >= 300 and gm["cardFill"]
+                      and 400 <= gm["chart"]["x"] <= 416 and 1500 <= gm["chart"]["r"] <= 1520
+                      and 1510 <= gm["right"]["x"] <= 1524 and gm["docOver"] <= 0 and not gm["boxOver"], str(gm)[:320])
+            else:
+                check("#3533·#3534 1440 4구역 비율 — 좌측 248 · 우측 360(전 484) · 차트 1000 이상 · 레일 56 · 가로 넘침 0",
+                      abs(gm["rail"]["w"] - 56) <= 1 and abs(gm["left"]["w"] - 248) <= 2 and abs(gm["right"]["w"] - 360) <= 2
+                      and gm["chart"]["w"] >= 1000 and gm["docOver"] <= 0 and not gm["boxOver"], str(gm)[:320])
         pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.5)
         # --- (2) 상단 헤더 서버 버튼 — 간격·확인창·영향 범위 1줄
         hdr = pg.evaluate("""(() => {
@@ -7684,7 +7698,7 @@ def t_ux_upgrade():
               and ".mk{display:inline-block;width:11px" not in src, str(segt)[:320])
         check("#3373~#3378·#3406 1280×800 — `금액 (원) · 수량 비우면 계산` 라벨 잘림 없음(줄바꿈 허용) · 매수주문 버튼 보이고 가리지 않음(최상위 클릭 대상)",
               segt["lab"]["clipped"] is False and segt["lab"]["leftOk"] and "금액 (원)" in segt["lab"]["txt"] and "수량 비우면 계산" in segt["lab"]["txt"]
-              and segt["sub"]["visible"] and segt["sub"]["onTop"] and segt["sub"]["w"] >= 80 and segt["sub"]["h"] >= 24, str({k: segt[k] for k in ("lab", "sub")})[:260])
+              and segt["sub"]["visible"] and segt["sub"]["onTop"] and segt["sub"]["w"] >= 42 and segt["sub"]["h"] >= 24, str({k: segt[k] for k in ("lab", "sub")})[:260])
 
         # (2) 계좌 표 3열 분리 — 주문 대상 / 기본 조회·주문 / 수정·삭제 + 안내 + 실전 추가 체크 확인창·마지막 실전 해제 차단
         pg.evaluate("showPage('settings'); showPageSub('settings', 'keys')"); time.sleep(0.5)
@@ -9148,16 +9162,19 @@ def t_pr30_eztp_preset_menu_ui():
             const cr = c0.getBoundingClientRect(), xr = ctl ? ctl.getBoundingClientRect() : null;
             const tg = c0.querySelector('.sc-en').getBoundingClientRect();
             const tb = c0.querySelector('.sc-top b').getBoundingClientRect();
+            const delB = c0.querySelector('.sc-ctl button.del');
             return {ctlDisp: ctl ? getComputedStyle(ctl).display : 'none',
+                    bg: ctl ? getComputedStyle(ctl).backgroundImage : '', delTitle: delB ? delB.title : '',
                     btns: [...c0.querySelectorAll('.sc-ctl button')].map(x => ({t: x.innerText.trim(), vis: vis(x)})),
                     cardH: Math.round(cr.height), topH: Math.round(c0.querySelector('.sc-top').getBoundingClientRect().height),
                     inCard: !!xr && xr.left >= cr.left - 1 && xr.right <= cr.right + 1 && xr.top >= cr.top - 1 && xr.bottom <= cr.bottom + 1,
                     leftOfToggle: !!(xr && tg && xr.right <= tg.left + 1), titleFull: tb.width >= 60,
                     ctlW: xr ? Math.round(xr.width) : 0, abs: !!ctl && getComputedStyle(ctl).position === 'absolute'};
         })()""")
-        check("#3259·#3261 카드에 마우스를 올리면 수정·복사·삭제가 토글 왼쪽에 겹쳐 표시(absolute) · 평소 1줄 카드 높이·이름 폭 그대로",
+        check("#3558~#3560 카드에 마우스를 올리면 [수정][복사][×]가 토글 왼쪽에 그라데이션 페이드 배경으로 겹쳐 표시(absolute) · 평소 1줄 카드 높이·이름 폭 그대로",
               bool(hov) and hov["ctlDisp"] in ("flex", "inline-flex") and all(x["vis"] for x in hov["btns"])
-              and [x["t"] for x in hov["btns"]] == ["수정", "복사", "삭제"]
+              and [x["t"] for x in hov["btns"]] == ["수정", "복사", "×"]
+              and hov["delTitle"] == "삭제" and hov["bg"].startswith("linear-gradient")
               and hov["inCard"] and hov["abs"] and hov["leftOfToggle"] and hov["titleFull"]
               and hov["ctlW"] > 60 and hov["cardH"] == menu["cardH"] and hov["topH"] == menu["topH"] and hov["topH"] <= 40,
               str(hov)[:300])
@@ -11473,7 +11490,7 @@ def t_strategy_cleanup_3227_ui():
         before_on = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
         pg.click('#stratSum .strat-card .sc-en')
         time.sleep(0.35)
-        after_on = pg.evaluate("(() => { const c = document.querySelector('#stratSum .strat-card'); const s = c.querySelector('.sc-en'); return {checked: s.getAttribute('aria-checked'), cls: c.className, txt: s.innerText.trim()}; })()")
+        after_on = pg.evaluate("(() => { const c = document.querySelector('#stratSum .strat-card'); const s = c.querySelector('.sc-en'); return {checked: s.getAttribute('aria-checked'), cls: c.className, txt: s.innerText.trim(), aria: s.getAttribute('aria-label') || '', title: s.title || ''}; })()")
         pg.click('#stratSum .strat-card .sc-en')
         time.sleep(0.8)
         restored = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
@@ -11484,8 +11501,8 @@ def t_strategy_cleanup_3227_ui():
         pg.click('#stratSum .strat-card .sc-drag')
         time.sleep(0.8)
         body_restored = pg.evaluate("document.querySelector('#stratSum .strat-card .sc-en').getAttribute('aria-checked')")
-        check("#3259·#3261 카드 토글 클릭·카드 클릭 — ON/OFF 즉시 반영(aria-checked · 켜짐/꺼짐 · on/off 클래스) 후 원복 가능",
-              before_on == "false" and after_on["checked"] == "true" and after_on["txt"] == "켜짐"
+        check("#3259·#3261·#3558 카드 토글 클릭·카드 클릭 — ON/OFF 즉시 반영(심플 스위치: 내부 글자 없음 · aria-checked·aria-label·title 로 켜짐/꺼짐 · on/off 클래스) 후 원복 가능",
+              before_on == "false" and after_on["checked"] == "true" and after_on["txt"] == "" and "켜짐" in after_on["aria"] and "켜짐" in after_on["title"]
               and "on" in after_on["cls"].split() and restored == before_on
               and body_on == "true" and body_restored == before_on,
               str({"before": before_on, "after": after_on, "restored": restored, "body": [body_on, body_restored]})[:240])

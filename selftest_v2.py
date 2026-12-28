@@ -1213,9 +1213,9 @@ def integration():
     need_html = ["조건식 빌더", "영웅문 스타일", "ruleRows", "prevChart", "prevHover", "btnRunBacktest",
                  "btnExportAnalysis", "btnExportAnalysisMd", "btnExportLogAnalysis",
                  "자료받기", "collectEnabled", "collectPreset", "collectTime", "btnCollectNow",
-                 "collectStats", "wsChip", "stratVtabs", "btnGroupManage", "sc-en", "sc-ctl",
-                 "전략 편집", "structGroupList", "structStratList", "btnStructAddGroup", "btnStructAddStrat",
-                 "빈 전략", "기존 복제", "prevOx", "btnScanRules", "rule-grip", "bulkBox", "chQuery", "btnSound",
+                 "collectStats", "wsChip", "stratVtabs", "btnGroupManage", "btnAddGroup", "strat-vtools", "sc-en", "sc-ctl",
+                 "탭 관리", "structGroupList", "btnStructAddGroup", "newGroupLabel",
+                 "prevOx", "btnScanRules", "rule-grip", "bulkBox", "chQuery", "btnSound",
                  "data-side=\"buy\""]
     check("v2 UI 요소 존재 (조건식 빌더·미리보기·수집 카드·그룹 탭·카드 도구·분석 버튼·구조 편집)",
           all(k in html for k in need_html), str([k for k in need_html if k not in html])[:100])

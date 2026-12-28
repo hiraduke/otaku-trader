@@ -368,27 +368,23 @@ def run_checks(pg):
     tone = pg.evaluate("""(() => {
         const t = document.querySelector('.strat-vtab.active');
         const s = document.getElementById('stratSum');
-        return [getComputedStyle(t).backgroundColor, getComputedStyle(s).backgroundColor];
+        const cs = getComputedStyle(t);
+        return {bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, panelBg: getComputedStyle(s).backgroundColor, w: Math.round(t.closest('#stratVtabs').getBoundingClientRect().width)};
     })()""")
-    check("선택 탭과 우측 패널 배경이 같은 톤", tone[0] == tone[1], str(tone))
+    check("#3534·#3552 세로 탭 — EZTP처럼 라운드(6px) 강조 탭 · 패널에 이어 붙는 폴더 모양 대신 독립 탭 · 레일 폭 52px 슬림", tone["radius"] == "6px" and tone["bg"] != tone["panelBg"] and 40 <= tone["w"] <= 56, str(tone))
     pg.click("#btnGroupManage")
     time.sleep(0.8)
-    check("#938·#939 ⚙ 탭 설정 클릭 → 전략 편집이 작은 팝업(모달)으로 열림(#tabSettingsMask.on · 확인창 #mask 아님)",
-          pg.evaluate("(() => { const m=document.getElementById('tabSettingsMask'), c=m?m.querySelector('.tabset-modal'):null, p=document.getElementById('structurePanel'); const r=c?c.getBoundingClientRect():null; return !!(m && m.classList.contains('on') && c && r.width < 1200 && r.height < 900 && p && p.getBoundingClientRect().height > 100 && !document.getElementById('mask').classList.contains('on')); })()"))
+    check("#3534·#3552 ⚙ 탭 관리 클릭 → 작은 팝업(모달)으로 열림(#tabSettingsMask.on · 확인창 #mask 아님)",
+          pg.evaluate("(() => { const m=document.getElementById('tabSettingsMask'), c=m?m.querySelector('.tabset-modal'):null, p=document.getElementById('structurePanel'); const r=c?c.getBoundingClientRect():null; return !!(m && m.classList.contains('on') && c && r.width < 560 && r.height < 900 && p && p.getBoundingClientRect().height > 100 && !document.getElementById('mask').classList.contains('on')); })()"))
     pg.fill("#newGroupLabel", "검증그룹")
     pg.click("#btnStructAddGroup")
     time.sleep(0.4)
-    check("구조 편집에서 그룹 추가(임시)", pg.evaluate("document.querySelectorAll('#structGroupList .struct-grow').length >= 3"))
-    pg.fill("#newStratName", "빈 검증 전략")
-    pg.click("#btnStructAddStrat")
-    time.sleep(0.3)
-    pcards = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
-    check("빈 새 전략 추가", pcards >= 1, f"{pcards}개 행")
+    check("탭 관리에서 탭 추가(임시)", pg.evaluate("document.querySelectorAll('#structGroupList .struct-grow').length >= 3"))
     pg.click("#btnSaveStructure")
     time.sleep(1.5)
     st2 = jhttp("/api/settings")[1]
     labels = [g["label"] for g in (st2.get("settings", {}).get("strategy_groups") or [])]
-    check("구조 저장 → 그룹·전략 반영", "검증그룹" in labels, str(labels))
+    check("탭 관리 저장 → 새 탭 반영", "검증그룹" in labels, str(labels))
     # 원복
     jhttp("/api/settings", {"settings": {"strategy_groups": [{"id": "swing", "label": "스윙"}, {"id": "scalp", "label": "단타"}]}})
 

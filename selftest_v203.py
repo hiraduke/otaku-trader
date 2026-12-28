@@ -1130,42 +1130,28 @@ def t_ui():
         pop = pg.evaluate("""(() => ({on: document.getElementById('tabSettingsMask').classList.contains('on'),
              save: document.getElementById('btnSaveStructure').textContent.trim(),
              close: !!document.getElementById('btnCloseStructure'),
-             title: document.getElementById('tabSettingsTitle').innerText}))()""")
-        check("#939 ⚙ 화면 탭 바꾸기 팝업 열림 · 제목 '화면 탭 바꾸기' · 버튼 '저장'·'닫기'", pop["on"] and pop["close"]
-              and pop["save"] == "저장" and "화면 탭 바꾸기" in pop["title"] and "전략 편집" in pop["title"], str(pop)[:120])
-        all_n = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
-        has_all = pg.evaluate("!!document.querySelector('#structGroupList [data-gfilter=\"all\"]')")
-        check("구조 편집에 [전체] 선택칸 존재", has_all)
-        pg.click('#structGroupList [data-gfilter="scalp"] .struct-glabel')
-        time.sleep(0.4)
-        filtered = pg.evaluate("""(() => ({
-            n: document.querySelectorAll('#structStratList .struct-srow').length,
-            inp: document.querySelectorAll('#structGroupList input[data-glabel]').length,
-            on: (document.querySelector('#structGroupList .struct-grow.on[data-gfilter]') || {dataset:{}}).dataset.gfilter,
-            chips: [...document.querySelectorAll('#structStratList .struct-srow .struct-chip.on')].map(x=>x.textContent.trim())}))()""")
-        check("#940 그룹 이름 글자 클릭 → 이름 수정 대신 해당 그룹만 즉시 필터링", filtered["n"] < all_n and filtered["n"] >= 1
-              and filtered["inp"] == 0 and filtered["on"] == "scalp"
-              and all(c == "단타" for c in filtered["chips"]), f"{all_n}→{filtered['n']} {filtered}")
-        pg.click('#structGroupList [data-gfilter="all"]')
-        time.sleep(0.4)
-        back_n = pg.evaluate("document.querySelectorAll('#structStratList .struct-srow').length")
-        check("[전체] 선택 → 전체 전략 노출", back_n == all_n, f"{filtered['n']}→{back_n}/{all_n}")
-        pg.click('#structGroupList [data-gedit="scalp"]')
-        time.sleep(0.4)
+             title: document.getElementById('tabSettingsTitle').innerText,
+             rows: [...document.querySelectorAll('#structGroupList .tm-row')].map(r=>({v:(r.querySelector('input.tm-name')||{}).value, cnt:(r.querySelector('.tm-cnt')||{}).textContent, del:(r.querySelector('.tm-del')||{}).textContent, w:Math.round((r.querySelector('input.tm-name')||{getBoundingClientRect:()=>({width:0})}).getBoundingClientRect().width)})),
+             addInp: !!document.getElementById('newGroupLabel'), addBtn: (document.getElementById('btnStructAddGroup')||{}).textContent}))()""")
+        check("#3534·#3555 탭 관리 팝업 열림 · 제목 '탭 관리' · 버튼 '저장'·'닫기' · 1열 카드 목록(이름 입력·매수 n · 매도 m·×)", pop["on"] and pop["close"]
+              and pop["save"] == "저장" and pop["title"].strip() == "탭 관리" and len(pop["rows"]) == 2
+              and all(r["w"] >= 140 and r["cnt"].startswith("매수 ") and "매도 " in r["cnt"] and r["del"] == "×" for r in pop["rows"])
+              and pop["addInp"] and "+ 만들기" in pop["addBtn"], str(pop)[:200])
+        check("#3534·#3555 탭 관리 — 옛 2열(전략 목록·[전체] 필터) 제거된 1열 구성",
+              not pg.evaluate("!!document.getElementById('structStratList') || !!document.querySelector('#structGroupList .struct-glabel')"))
         ginput = pg.evaluate("""(() => { const i=document.querySelector('#structGroupList input[data-glabel="scalp"]'); const s=i?getComputedStyle(i):null;
-             return {present: !!i, minW: s?s.minWidth:null, flex: s?s.flexGrow:null, overflow: s?s.overflow:null,
-                     n: document.querySelectorAll('#structStratList .struct-srow').length}; })()""")
-        check("#941 그룹 이름 변경은 분리된 ✎ 버튼 — 편집 입력칸 등장(필터 유지 · min-width:0 · flex:1)",
-              ginput["present"] and ginput["minW"] == "0px" and ginput["flex"] in ("1", "1 1 0%")
-              and ginput["n"] == all_n, str(ginput))
+             return {present: !!i, minW: s?s.minWidth:null, flex: s?s.flexGrow:null, val: i?i.value:null}; })()""")
+        check("#3534·#3555 탭 이름 입력칸이 잘리지 않게 전체 폭 확보(min-width:0 · flex:1)",
+              ginput["present"] and ginput["minW"] == "0px" and ginput["flex"] in ("1", "1 1 0%") and ginput["val"] == "단타", str(ginput))
         pg.fill('#structGroupList input[data-glabel="scalp"]', "단타X")
         pg.press('#structGroupList input[data-glabel="scalp"]', "Enter")
         time.sleep(0.3)
-        renamed = pg.evaluate("(() => ({labels: [...document.querySelectorAll('#structGroupList .struct-glabel')].map(e=>e.textContent.trim()), inp: document.querySelectorAll('#structGroupList input[data-glabel]').length}))()")
-        check("#941 ✎ 편집 입력칸에서 이름 변경(Enter) → 그룹 이름 갱신", "단타X" in renamed["labels"] and renamed["inp"] == 0, str(renamed))
+        renamed = pg.evaluate("""(() => ({val: document.querySelector('#structGroupList input[data-glabel="scalp"]').value,
+              draft: (structDraft.groups.find(g=>g.id==='scalp')||{}).label}))()""")
+        check("#3534·#3555 인라인 탭 이름 변경(Enter) → 초안 탭 이름 갱신", renamed["val"] == "단타X" and renamed["draft"] == "단타X", str(renamed))
         pg.click("#btnCloseStructure")
         time.sleep(0.4)
-        check("#939 탭 설정 [닫기] → 팝업 닫힘", pg.evaluate("!document.getElementById('tabSettingsMask').classList.contains('on')"))
+        check("#3534 탭 관리 [닫기] → 팝업 닫힘", pg.evaluate("!document.getElementById('tabSettingsMask').classList.contains('on')"))
         pg.evaluate("showPage('strategy')")
 
         # 4) 조건식 빌더 · 시뮬 차트 · 만족종목 필터
