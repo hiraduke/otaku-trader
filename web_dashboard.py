@@ -519,6 +519,14 @@ def key_status():
             "registered": bool(key and secret),
             "label": "시세 조회 전용 실전키" if kind == "real" else "모의투자 키",
         }
+        # #2949 2단계: HTS ID(체결통보용 · 선택) — 앞 2글자 마스킹만 내보낸다
+        try:
+            _hts = str(_kb.account_hts_id(kind) or "").strip() if (_kb is not None and hasattr(_kb, "account_hts_id")) else ""
+            out[kind]["hts_id"] = ((_hts[:2] + "****") if len(_hts) >= 2 else ("****" if _hts else "미등록"))
+            out[kind]["has_hts_id"] = bool(_hts)
+        except Exception:
+            out[kind]["hts_id"] = "미등록"
+            out[kind]["has_hts_id"] = False
         try:
             if _kb is not None and hasattr(_kb, "list_accounts"):
                 info = _kb.list_accounts(kind) or {}
@@ -6352,13 +6360,18 @@ def build_my_orders(cfg, mode="dry", limit=30):
         if filled <= 0 and status == "전량체결":
             filled = qty
         remain = max(0, qty - filled)
-        out.append({"odno": str(o.get("odno") or ""), "ts": o.get("ts") or "", "trade_date": o.get("trade_date") or "",
-                    "code": o.get("code") or "", "name": o.get("name") or "", "side": o.get("side") or "",
-                    "price": _float(o.get("price")), "qty": qty, "filled": filled, "remaining": remain,
-                    "status": status, "raw_status": raw_st, "source": _order_source(o), "note": note,
-                    "fail_text": (fail_reason_text(note + " " + raw_st) if status == "거부" else ""),
-                    "ord_orgno": org_by_odno.get(str(o.get("odno") or ""), ""),
-                    "mode": mode, "odno_key": od})
+        row = {"odno": str(o.get("odno") or ""), "ts": o.get("ts") or "", "trade_date": o.get("trade_date") or "",
+               "code": o.get("code") or "", "name": o.get("name") or "", "side": o.get("side") or "",
+               "price": _float(o.get("price")), "qty": qty, "filled": filled, "remaining": remain,
+               "status": status, "raw_status": raw_st, "source": _order_source(o), "note": note,
+               "fail_text": (fail_reason_text(note + " " + raw_st) if status == "거부" else ""),
+               "ord_orgno": org_by_odno.get(str(o.get("odno") or ""), ""),
+               "mode": mode, "odno_key": od}
+        # #2949 2단계: 실시간 체결통보(H0STCNI0/9)가 이 주문번호로 들어온 게 있으면 함께 보여 준다(DB 미변경)
+        _nt = (cfg.get("_notice_by_odno") or {}).get(str(o.get("odno") or "")) if cfg else None
+        if _nt:
+            row["notice"] = dict(_nt)
+        out.append(row)
     # 가상연습 수동 체결(odno=MANUAL)은 orders 행이 없으므로 원장 체결에서 전량체결 주문으로 만든다
     if mode == "dry":
         seen_manual = set()
@@ -6612,6 +6625,103 @@ def _ws_orderbook_callback(cfg):
     return on_book
 
 
+_NOTICE_EVENTS_MAX = 50       # #2949 2단계: 대시보드가 메모리에 보관하는 최근 체결통보 건수
+_NOTICE_SEEN_MAX = 500        # 중복 방지 키 보관 상한(오래된 것부터 버림)
+
+
+def _notice_dedupe_key(nt):
+    """#2949 2단계 체결통보 중복 방지 키 — 주문번호 + 체결여부(CNTG_YN) + 체결수량."""
+    return (f"{str(nt.get('oder_no') or '').strip()}|"
+            f"{str(nt.get('cntg_yn') or '').strip()}|"
+            f"{int(_float(nt.get('cntg_qty')))}")
+
+
+def _notice_event_view(nt):
+    """화면·상태 응답에 내보낼 체결통보 요약 — 계좌번호·고객ID 같은 민감값은 뺀다."""
+    return {
+        "key": _notice_dedupe_key(nt),
+        "at": now_str(),
+        "tr_id": str(nt.get("tr_id") or ""),
+        "code": str(nt.get("code") or "").upper(),
+        "name": str(nt.get("name") or ""),
+        "side": str(nt.get("side") or ""),
+        "notice_type": str(nt.get("notice_type") or ""),
+        "cntg_yn": str(nt.get("cntg_yn") or ""),
+        "cntg_qty": int(_float(nt.get("cntg_qty"))),
+        "cntg_unpr": _float(nt.get("cntg_unpr")),
+        "order_qty": int(_float(nt.get("order_qty"))),
+        "order_price": _float(nt.get("order_price")),
+        "time": str(nt.get("time") or ""),
+        "oder_no": str(nt.get("oder_no") or ""),
+        "rejected": bool(nt.get("rejected")),
+    }
+
+
+def _ws_notice_callback(cfg):
+    """#2949 2단계 H0STCNI0/H0STCNI9 실시간 체결통보 → 메모리 이벤트 버퍼·주문별 상태.
+
+    - cfg['_notice_events'] : 최근 50건 버퍼(민감값 제외)
+    - cfg['_notice_by_odno'] : 주문번호별 누적 체결수량·마지막 통보 요약(내 주문 표시에 덧붙임)
+    - 주문번호+CNTG_YN+체결수량 키로 중복 통보는 무시한다(idempotent).
+    - orders/fills/pending DB 는 봇 프로세스가 잔고 동기화로 기록하므로 여기서는 스키마를 건드리지 않고
+      메모리 상태만 즉시 반영한다.
+    """
+    lock = threading.Lock()
+
+    def on_notice(nt):
+        try:
+            ev = _notice_event_view(nt)
+            key = ev["key"]
+            with lock:
+                seen = cfg.setdefault("_notice_seen", {})
+                if key in seen:
+                    cfg["_notice_dupes"] = int(cfg.get("_notice_dupes") or 0) + 1
+                    return
+                seen[key] = time.time()
+                if len(seen) > _NOTICE_SEEN_MAX:
+                    for k in sorted(seen.keys(), key=lambda x: float(seen.get(x) or 0))[:-_NOTICE_SEEN_MAX]:
+                        seen.pop(k, None)
+                events = cfg.setdefault("_notice_events", [])
+                events.append(ev)
+                if len(events) > _NOTICE_EVENTS_MAX:
+                    del events[:-_NOTICE_EVENTS_MAX]
+                cfg["_notice_total"] = int(cfg.get("_notice_total") or 0) + 1
+                od = str(nt.get("oder_no") or "").strip()
+                if od:
+                    by = cfg.setdefault("_notice_by_odno", {})
+                    prev = by.get(od) or {"filled_qty": 0}
+                    filled = int(_float(prev.get("filled_qty")))
+                    if str(nt.get("cntg_yn") or "").strip() == "2":
+                        filled += int(_float(nt.get("cntg_qty")))
+                    by[od] = {"oder_no": od, "code": ev["code"], "name": ev["name"], "side": ev["side"],
+                              "order_qty": ev["order_qty"], "order_price": ev["order_price"],
+                              "filled_qty": filled, "last_type": ev["notice_type"],
+                              "last_time": ev["time"], "at": ev["at"]}
+                    if len(by) > 200:
+                        for k in list(by.keys())[:-200]:
+                            by.pop(k, None)
+        except Exception:
+            pass
+    return on_notice
+
+
+def _ws_hts_id(kind):
+    """#2949 2단계 체결통보 구독용 HTS ID(선택) — 활성 계좌의 hts_id, 없으면 빈 문자열."""
+    try:
+        if _kb is not None and hasattr(_kb, "account_hts_id"):
+            return str(_kb.account_hts_id(kind) or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _ws_notice_tr(kind):
+    """#2949 2단계 계좌 종류별 체결통보 TR — 실전 H0STCNI0 · 모의 H0STCNI9."""
+    if ws_client is None:
+        return ""
+    return ws_client.TR_NOTICE_REAL if kind == "real" else ws_client.TR_NOTICE_PAPER
+
+
 def _ws_feed_kind(cfg):
     """대시보드 실시간 웹소켓이 쓸 키 종류 — #2949: 조회 키 우선순위(quote_source)와 같은 기준.
 
@@ -6649,11 +6759,11 @@ def _ws_credentials(cfg):
     return kind, str(key or "").strip(), str(secret or "").strip(), str(account or "").strip()
 
 
-def _ws_feed_sig(kind, key, secret):
-    """키 변경 여부를 구분하는 지문(원문 비노출)."""
+def _ws_feed_sig(kind, key, secret, hts_id=""):
+    """키·HTS ID 변경 여부를 구분하는 지문(원문 비노출)."""
     if not key or not secret:
         return ""
-    return hashlib.sha256((str(kind) + "|" + str(key) + "|" + str(secret)).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256((str(kind) + "|" + str(key) + "|" + str(secret) + "|" + str(hts_id or "")).encode("utf-8")).hexdigest()[:16]
 
 
 _WS_FEED_LOCK = threading.Lock()
@@ -6677,7 +6787,7 @@ def start_dashboard_ws_feed(cfg, force=False):
             cfg["_ws_feed_sig"] = ""
         feed.note_error(f"{kind} 키 미등록 — 실시간 웹소켓 미연결 (REST 폴링 폴백)")
         return None
-    sig = _ws_feed_sig(kind, key, secret)
+    sig = _ws_feed_sig(kind, key, secret, _ws_hts_id(kind))
     with _WS_FEED_LOCK:
         if not force and cfg.get("_ws_feed_sig") == sig:
             return feed.status()
@@ -6703,9 +6813,11 @@ def start_dashboard_ws_feed(cfg, force=False):
         def _key_refresher():
             return ws_client.issue_approval_key(key, secret, base, timeout=8.0)
         # #2370: 대시보드 피드는 봇보다 낮은 우선순위 — 봇이 먼저 쓰면 점유를 뺏지 않는다
+        # #2949 2단계: 계좌에 HTS ID 가 있으면 체결통보(H0STCNI0/H0STCNI9)도 함께 구독한다
         feed.start(approval, codes[:ws_client.MAX_SUBSCRIBE], tr_id=ws_client.TR_DOMESTIC,
                    owner_key=key, role="dashboard", key_refresher=_key_refresher,
-                   paper=(kind != "real"))
+                   paper=(kind != "real"), notice_hts_id=_ws_hts_id(kind),
+                   notice_tr_id=_ws_notice_tr(kind))
     except Exception as e:
         feed.note_error(f"웹소켓 연결 실패: {str(e)[:120]} — REST 폴링 폴백")
     return feed.status()
@@ -6733,7 +6845,7 @@ def reload_dashboard_ws_feed(cfg, force=True):
             pass
         feed.note_error(f"{kind} 키 미등록 — 실시간 웹소켓 미연결 (REST 폴링 폴백)")
         return feed.status()
-    sig = _ws_feed_sig(kind, key, secret)
+    sig = _ws_feed_sig(kind, key, secret, _ws_hts_id(kind))
     with _WS_FEED_LOCK:
         if not force and cfg.get("_ws_feed_sig") == sig:
             return feed.status()
@@ -6783,8 +6895,25 @@ def build_ws_status(cfg):
     st["mock"] = bool(cfg.get("market") is not None and cfg["market"].mock_base)
     st["ws_available"] = ws_client is not None
     st["tr_labels"] = {"H0STCNT0": "국내주식 실시간체결가", "H0UNCNT0": "통합(KRX+NXT) 실시간체결가",
-                       "H0STASP0": "국내주식 실시간 호가(10단계)"}
+                       "H0STASP0": "국내주식 실시간 호가(10단계)",
+                       "H0STCNI0": "국내주식 실시간 체결통보(실전)",
+                       "H0STCNI9": "국내주식 실시간 체결통보(모의)"}
     st["port"] = (ws_client.WS_PORT_REAL if kind == "real" else ws_client.WS_PORT_PAPER) if ws_client else 0
+    # #2949 2단계: 체결통보 구독 상태 — HTS ID 등록 여부(마스킹값)·구독 TR·실시간 건수/시각
+    try:
+        st["hts_id_registered"] = bool(_ws_hts_id(kind))
+    except Exception:
+        st["hts_id_registered"] = False
+    st["notice_expected_tr"] = _ws_notice_tr(kind)
+    st["notice_subscribed"] = bool(st.get("notice_subscribed"))
+    st["notice_count"] = int(st.get("notice_count") or 0)
+    st["notice_last_at"] = str(st.get("notice_last_at") or "")
+    st["notice_tr"] = str(st.get("notice_tr") or "")
+    _nev = cfg.get("_notice_events") or []
+    st["notice_buffer"] = len(_nev)
+    st["notice_total"] = int(cfg.get("_notice_total") or 0)
+    st["notice_dupes"] = int(cfg.get("_notice_dupes") or 0)
+    st["notice_last"] = dict(_nev[-1]) if _nev else None
     st["feed_paper"] = bool(getattr(cfg.get("feed"), "paper", kind != "real"))
     try:
         st["quote_kind"] = cfg["market"].quote_kind() if cfg.get("market") is not None else ""
@@ -10383,6 +10512,9 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .settings-stack.keys-cols .acct-table .acct-name{display:table-cell}
 .settings-stack.keys-cols .acct-table .acct-name .acct-acc{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 .settings-stack.keys-cols .key-row{grid-template-columns:76px minmax(0,1fr);gap:6px;margin:3px 0}
+.settings-stack.keys-cols .key-row.hts-row{grid-template-columns:118px minmax(0,1fr)}
+.settings-stack.keys-cols .key-row.hts-row label{white-space:normal;line-height:1.25}
+.settings-stack.keys-cols .key-row.hts-row + .key-status{margin-left:124px}
 .settings-stack.keys-cols .key-row input{width:100%;max-width:none;padding:4px 7px}
 .settings-stack.keys-cols .key-row input.short{max-width:none}
 .settings-stack.keys-cols .key-status{margin:0 0 3px 82px}
@@ -11752,6 +11884,8 @@ __FOUR_SLOT_UI_BODY__
           <div class="key-status none" id="stPaperAppSecret">미등록</div>
           <div class="key-row"><label for="keyPaperAccount">계좌번호</label><input type="text" class="short" id="keyPaperAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAccount">미등록</div>
+          <div class="key-row hts-row"><label for="keyPaperHtsId">HTS ID (체결통보용 · 선택)</label><input type="text" class="short" id="keyPaperHtsId" placeholder="체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작" maxlength="64" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stPaperHtsId">미등록</div>
           <div class="savebar"><button class="btn primary xs" id="btnSavePaperAcct">모의 계좌 저장</button><button class="btn ghost xs" id="btnNewPaperAcct">새 계좌로 추가</button><span class="msg" id="paperAcctMsg"></span></div>
           <div class="acct-list" id="acctListPaper"></div>
         </div>
@@ -11764,6 +11898,8 @@ __FOUR_SLOT_UI_BODY__
           <div class="key-status none" id="stRealAppSecret">미등록</div>
           <div class="key-row"><label for="keyRealAccount">계좌번호</label><input type="text" class="short" id="keyRealAccount" placeholder="예: 50123456-01" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAccount">미등록</div>
+          <div class="key-row hts-row"><label for="keyRealHtsId">HTS ID (체결통보용 · 선택)</label><input type="text" class="short" id="keyRealHtsId" placeholder="체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작" maxlength="64" autocomplete="off" spellcheck="false"></div>
+          <div class="key-status none" id="stRealHtsId">미등록</div>
           <div class="savebar"><button class="btn primary xs" id="btnSaveRealAcct">실전 계좌 저장</button><button class="btn ghost xs" id="btnNewRealAcct">새 계좌로 추가</button><span class="msg" id="realAcctMsg"></span></div>
           <div class="acct-list" id="acctListReal"></div>
         </div>
@@ -11771,6 +11907,7 @@ __FOUR_SLOT_UI_BODY__
           <span>· 입력한 키는 이 PC의 키 보관함에만 저장되고(외부로 나가지 않음) 환경변수보다 우선 적용됩니다. 저장된 원문은 다시 화면에 보여 주지 않고 <b>등록됨(끝 4자리)</b>만 표시합니다.</span>
           <span>· 계좌를 저장하면 캐시된 접근토큰을 즉시 폐기해 재시작 없이 새 키로 바로 토큰을 발급받습니다.</span>
           <span>· 같은 이름·다른 이름으로 여러 계좌를 등록해 체크(주문 대상)·[기본 지정](기본 조회·주문 계좌)으로 바꿔 가며 가상 연습·모의·실전을 동시에 실행할 수 있습니다.</span>
+          <span>· HTS ID(체결통보용 · 선택): 입력하면 이 계좌의 실시간 체결통보(실전 H0STCNI0 · 모의 H0STCNI9)를 받아 대시보드에 바로 표시합니다. 체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작합니다.</span>
         </p>
       </div>
     </div>
@@ -19478,9 +19615,11 @@ const KEY_FIELDS = [
   ["paper","app_key","keyPaperAppKey","stPaperAppKey"],
   ["paper","app_secret","keyPaperAppSecret","stPaperAppSecret"],
   ["paper","account","keyPaperAccount","stPaperAccount"],
+  ["paper","hts_id","keyPaperHtsId","stPaperHtsId"],
   ["real","app_key","keyRealAppKey","stRealAppKey"],
   ["real","app_secret","keyRealAppSecret","stRealAppSecret"],
-  ["real","account","keyRealAccount","stRealAccount"]
+  ["real","account","keyRealAccount","stRealAccount"],
+  ["real","hts_id","keyRealHtsId","stRealHtsId"]
 ];
 function paintKeys(k, fileLabel){
   if (!k) return;
@@ -19494,7 +19633,11 @@ function paintKeys(k, fileLabel){
     }
     const inp = $(inputId);
     if (inp){
-      inp.placeholder = (txt === "미등록") ? (field === "account" ? "예: 계좌번호 8-2자리" : "새 값 입력") : "바꾸려면 새 값 입력";
+      if (field === "hts_id"){
+        inp.placeholder = (txt === "미등록") ? "체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작" : "바꾸려면 새 값 입력";
+      } else {
+        inp.placeholder = (txt === "미등록") ? (field === "account" ? "예: 계좌번호 8-2자리" : "새 값 입력") : "바꾸려면 새 값 입력";
+      }
       inp.value = "";
     }
   });
@@ -23605,6 +23748,7 @@ function paintAcctList(kind, info){
         const pfx = kind2 === "paper" ? "Paper" : "Real";
         if ($("key"+pfx+"Label")) $("key"+pfx+"Label").value = a.label || "";
         if ($("key"+pfx+"Account")) $("key"+pfx+"Account").value = "";
+        if ($("key"+pfx+"HtsId")) $("key"+pfx+"HtsId").value = "";
         if ($(kind2+"AcctMsg")) $(kind2+"AcctMsg").textContent = `'${a.label || id}' 수정 중 — 새로 넣을 값만 입력하세요 (빈 칸은 그대로)`;
       }
     };
@@ -23616,14 +23760,15 @@ async function saveAcct(kind){
   const appKey = ($("key"+pfx+"AppKey") || {}).value || "";
   const secret = ($("key"+pfx+"AppSecret") || {}).value || "";
   const acct = ($("key"+pfx+"Account") || {}).value || "";
-  if (!label.trim() && !appKey.trim() && !secret.trim() && !acct.trim()){ toast("저장할 계좌 이름이나 키 값이 없습니다.", true); return; }
-  const acc = {kind, label: label.trim(), app_key: appKey.trim(), app_secret: secret.trim(), account: acct.trim()};
+  const htsId = ($("key"+pfx+"HtsId") || {}).value || "";
+  if (!label.trim() && !appKey.trim() && !secret.trim() && !acct.trim() && !htsId.trim()){ toast("저장할 계좌 이름이나 키 값이 없습니다.", true); return; }
+  const acc = {kind, label: label.trim(), app_key: appKey.trim(), app_secret: secret.trim(), account: acct.trim(), hts_id: htsId.trim()};
   if (KEYS_EDIT[kind]) acc.id = KEYS_EDIT[kind];
   try{
     const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"save_account", account: acc, select: true})});
     toast(r.message || "계좌를 저장했습니다.");
     if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
-    ["Label","AppKey","AppSecret","Account"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
+    ["Label","AppKey","AppSecret","Account","HtsId"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
     KEYS_EDIT[kind] = null;
     const nextEl = $("key"+pfx+"Label"); if (nextEl) try { nextEl.focus(); } catch(e){}
     loadKeys(); refresh(); try { refreshWsChip(); } catch(e){}
@@ -23634,7 +23779,7 @@ if ($("btnSaveRealAcct")) $("btnSaveRealAcct").onclick = () => saveAcct("real");
 function resetAcctForm(kind){
   const pfx = kind === "paper" ? "Paper" : "Real";
   KEYS_EDIT[kind] = null;
-  ["Label","AppKey","AppSecret","Account"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
+  ["Label","AppKey","AppSecret","Account","HtsId"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
   if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "새 계좌로 저장합니다 — 이름과 키를 넣고 [계좌 저장]을 누르세요.";
   const nx = $("key"+pfx+"Label"); if (nx) try { nx.focus(); } catch(e){}
 }
@@ -23692,7 +23837,8 @@ async function refreshWsChip(){
     if (ok){
       el.className = "ws-chip on hdr-ws";
       el.textContent = "실시간 연결 정상";
-      el.title = "실시간 시세 1세션 허브 연결 중" + (sh.codes ? ` · ${sh.codes}종목 수신` : "") + (sh.age != null ? ` · ${sh.age}초 전 수신` : "");
+      el.title = "실시간 시세 1세션 허브 연결 중" + (sh.codes ? ` · ${sh.codes}종목 수신` : "") + (sh.age != null ? ` · ${sh.age}초 전 수신` : "")
+        + (w.notice_subscribed ? ` · 체결통보 ${w.notice_tr || ""} ${Number(w.notice_count) || 0}건` + (w.notice_last_at ? ` (마지막 ${w.notice_last_at})` : "") : "");
     } else {
       el.className = "ws-chip off hdr-ws";
       /* #2379 ②: 저장된 계좌·키 등록 상태와 일치하는 배지 — 실제 웹소켓이 미연결이면 '연결됨'이라고 쓰지 않는다 */
@@ -30625,10 +30771,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             inc = body["account"]
             kind = str(inc.get("kind") or body.get("kind") or "paper").strip().lower()
             kind = "real" if kind == "real" else "paper"
-            for fld in ("app_key", "app_secret", "account", "label"):
+            for fld in ("app_key", "app_secret", "account", "label", "hts_id"):
                 v = inc.get(fld)
                 if isinstance(v, str) and (len(v) > 200 or any(ord(ch) < 32 for ch in v)):
                     return self._err("키 값에 쓸 수 없는 문자가 있습니다.", 400)
+            _hv = inc.get("hts_id")
+            if isinstance(_hv, str) and _hv.strip() and any(ch.isspace() or ch in "^|" for ch in _hv.strip()):
+                return self._err("HTS ID 에는 공백·^·| 를 쓸 수 없습니다.", 400)
             try:
                 path, clean, active_id = _kb.save_account(kind, inc, select=bool(body.get("select")))
             except OSError as e:
@@ -31064,7 +31213,8 @@ def build_config(args):
             data_dir, api_getter=lambda: market.quote_api(), use_public=not bool(market.mock_base))
     if ws_client is not None:
         cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg),
-                                              on_orderbook=_ws_orderbook_callback(cfg))
+                                              on_orderbook=_ws_orderbook_callback(cfg),
+                                              on_notice=_ws_notice_callback(cfg))
     # ---- v2.0.3: 외부 접속 잠금 · 접근 로그 · 2군/1군 · 야간 백업 · NXT
     dash_dir = os.path.join(data_dir, "_dashboard")
     # #2644: 관리자 전용 서버 스위치 저장 파일(_dashboard/server_switches.json) — 재시작 후에도 유지

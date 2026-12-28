@@ -42,7 +42,14 @@ TR_UNIFIED = "H0UNCNT0"        # 통합(KRX+NXT) 실시간체결가
 TR_NXT = "H0NXCNT0"            # 국내주식 실시간체결가(NXT) — #2059
 TR_ORDERBOOK = "H0STASP0"      # #6801 국내주식 실시간 호가(10단계)
 TR_MARKET_KRX = "H0STMKO0"     # #2059 장운영정보(KRX) — VI_CLS_CODE 등
-SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED, TR_NXT, TR_ORDERBOOK)
+TR_NOTICE_REAL = "H0STCNI0"    # #2949 2단계 국내주식 실시간 체결통보(실전) — tr_key = HTS ID · 암호화
+TR_NOTICE_PAPER = "H0STCNI9"   # #2949 2단계 국내주식 실시간 체결통보(모의)
+NOTICE_TR_IDS = (TR_NOTICE_REAL, TR_NOTICE_PAPER)
+SUPPORTED_TR = (TR_DOMESTIC, TR_UNIFIED, TR_NXT, TR_ORDERBOOK, TR_NOTICE_REAL, TR_NOTICE_PAPER)
+# #2949 2단계: H0STCNI0/H0STCNI9 공식 컬럼 26개(0..25) — CUST_ID … ODER_PRC.
+#  실응답은 끝 3필드(CRDT_LOAN_DATE·CNTG_ISNM40·ODER_PRC)가 빠진 23컬럼일 수 있어 최소 9번(종목코드)까지만 필수로 본다.
+FIELDS_PER_NOTICE_RECORD = 26
+NOTICE_MIN_FIELDS = 9
 # #2059: 공식 H0STCNT0/H0UNCNT0 체결가 컬럼은 47개(0..46, MARKET_CLS_CODE 포함).
 # 기존 코드가 쓰던 46개(0..45) 페이로드도 같은 순서의 앞부분이라 함께 호환한다.
 FIELDS_PER_RECORD = 47
@@ -767,6 +774,97 @@ def _parse_domestic_tick(fields):
     }
 
 
+def _mask_hts_id(v):
+    """HTS ID 마스킹 — 화면·상태 응답에는 앞 2글자만 남기고 가린다."""
+    s = str(v or "").strip()
+    if not s:
+        return "미등록"
+    return (s[:2] + "****") if len(s) >= 2 else "****"
+
+
+def _parse_domestic_notice(fields, tr_id=TR_NOTICE_REAL, observed_at=None):
+    """#2949 2단계 H0STCNI0/H0STCNI9 실시간 체결통보 1레코드 → 표준 통보 dict.
+
+    KIS 공식 컬럼 순서(0..25):
+      0 CUST_ID · 1 ACNT_NO · 2 ODER_NO · 3 OODER_NO · 4 SELN_BYOV_CLS · 5 RCTF_CLS ·
+      6 ODER_KIND · 7 ODER_COND · 8 STCK_SHRN_ISCD · 9 CNTG_QTY · 10 CNTG_UNPR · 11 STCK_CNTG_HOUR ·
+      12 RFUS_YN · 13 CNTG_YN · 14 ACPT_YN · 15 BRNC_NO · 16 ODER_QTY · 17 ACNT_NAME ·
+      18 ORD_COND_PRC · 19 ORD_EXG_GB · 20 POPUP_YN · 21 FILLER · 22 CRDT_CLS · 23 CRDT_LOAN_DATE ·
+      24 CNTG_ISNM40 · 25 ODER_PRC
+    - CNTG_YN: '2' = 체결, '1' = 주문·정정·취소·거부 접수. 체결이 아닐 때 9번 칸은 주문수량, 10번 칸은
+      주문가격 의미일 수 있어(공식 주석) CNTG_YN 에 따라 체결수량/단가와 주문수량/가격을 나눠 읽는다.
+    - 실응답 컬럼 수·의미(특히 CNTG_YN=1 의 9·10번 칸)는 실계좌/모의계좌 수신 전까지 미확인이다.
+    """
+    if len(fields) < NOTICE_MIN_FIELDS:
+        return None
+    n = len(fields)
+    f = list(fields)
+
+    def g(i):
+        return str(f[i]).strip() if 0 <= i < n else ""
+
+    code = g(8).upper()
+    if not code:
+        return None
+    cntg_yn = g(13)
+    is_fill = (cntg_yn == "2")
+    if is_fill:
+        cntg_qty = int(_num(g(9)))
+        cntg_unpr = _num(g(10))
+        order_qty = int(_num(g(16) or g(9)))
+        order_price = _num(g(25) or g(10))
+    else:
+        cntg_qty = 0
+        cntg_unpr = 0.0
+        order_qty = int(_num(g(9) or g(16)))
+        order_price = _num(g(10) or g(25))
+    rfus_yn = g(12)
+    rejected = rfus_yn.upper() in ("1", "Y", "TRUE")
+    acpt_yn = g(14)
+    if rejected:
+        notice_type = "reject"
+    elif is_fill:
+        notice_type = "fill"
+    elif cntg_yn == "1" or acpt_yn in ("1", "2"):
+        notice_type = "accept"
+    else:
+        notice_type = "other"
+    seln = g(4)
+    side = "sell" if seln == "01" else ("buy" if seln == "02" else "")
+    return {
+        "tr_id": tr_id,
+        "cust_id": g(0),
+        "acnt_no": g(1),
+        "oder_no": g(2),
+        "ooder_no": g(3),
+        "seln_byov_cls": seln,
+        "side": side,
+        "rctf_cls": g(5),
+        "oder_kind": g(6),
+        "oder_cond": g(7),
+        "code": code,
+        "name": g(24),
+        "cntg_qty": cntg_qty,
+        "cntg_unpr": cntg_unpr,
+        "order_qty": order_qty,
+        "order_price": order_price,
+        "time": g(11),
+        "rfus_yn": rfus_yn,
+        "rejected": bool(rejected),
+        "cntg_yn": cntg_yn,
+        "acpt_yn": acpt_yn,
+        "brnc_no": g(15),
+        "acnt_name": g(17),
+        "ord_cond_prc": g(18),
+        "ord_exg_gb": g(19),
+        "crdt_cls": g(22),
+        "cntg_isnm40": g(24),
+        "notice_type": notice_type,
+        "field_count": int(n),
+        "observed_at": observed_at,
+    }
+
+
 def _parse_domestic_orderbook(fields):
     """#6801 H0STASP0 실시간 호가 필드(59/63/65/66컬럼) → 표준 호가 dict.
 
@@ -825,6 +923,67 @@ def _parse_domestic_orderbook(fields):
     return out
 
 
+def _normalize_aes_pair(p):
+    """AES (key, iv) 쌍 정규화 — bytes 튜플 또는 {'key','iv'} 문자열 dict."""
+    if isinstance(p, (tuple, list)) and len(p) >= 2 and p[0] and p[1]:
+        k, iv = p[0], p[1]
+        if isinstance(k, str):
+            k = k.encode("utf-8")
+        if isinstance(iv, str):
+            iv = iv.encode("utf-8")
+        return (k, iv)
+    if isinstance(p, dict) and p.get("key") and p.get("iv"):
+        return (str(p["key"]).encode("utf-8"), str(p["iv"]).encode("utf-8"))
+    return None
+
+
+def _aes_candidates(aes, tr_id=""):
+    """#2949 2단계: 복호화에 시도할 AES 키/IV 후보 목록 — TR 전용 키 우선, 공용 키 폴백.
+
+    aes 는 (key, iv) 튜플(기존 공용 방식) 또는 {tr_id: (key, iv), "__default__": (key, iv),
+    "_recent": [...]} 딕셔너리(TR별 분리)를 모두 받는다. 실응답에서 체결통보(H0STCNI0/9)와 시세가
+    같은 키를 주는지 TR별로 다른 키를 주는지 확인되지 않았으므로, 통보가 틱/호가 키를 덮어쓰지 않으면서도
+    어느 방식이든 풀리도록 TR 전용 → 공용 → 최근 키 순으로 안전하게 시도한다.
+    """
+    cands = []
+    tid = str(tr_id or "").strip().upper()
+    if isinstance(aes, dict):
+        for k in (tid, tid.upper(), "__default__", "*"):
+            p = _normalize_aes_pair(aes.get(k)) if k else None
+            if p and p not in cands:
+                cands.append(p)
+        for p in (aes.get("_recent") or []):
+            np = _normalize_aes_pair(p)
+            if np and np not in cands:
+                cands.append(np)
+        for k, v in aes.items():
+            if k in ("_recent",):
+                continue
+            p = _normalize_aes_pair(v)
+            if p and p not in cands:
+                cands.append(p)
+        return cands
+    p = _normalize_aes_pair(aes)
+    return [p] if p else []
+
+
+def _looks_like_kis_fields(fields, tr_id=""):
+    """복호화 결과가 해당 TR 의 KIS 필드 모양인지 — 잘못된 키로 푼 쓰레기를 걸러내는 품질 판별."""
+    if not fields:
+        return False
+    if any("\ufffd" in str(x) for x in fields[:min(len(fields), 9)]):
+        return False
+    tid = str(tr_id or "").strip().upper()
+    code_re = re.compile(r"[0-9A-Z]{6}")
+    if tid in NOTICE_TR_IDS:
+        return len(fields) >= NOTICE_MIN_FIELDS and bool(code_re.fullmatch(str(fields[8]).strip().upper()))
+    if tid in (TR_DOMESTIC, TR_UNIFIED, TR_NXT, TR_ORDERBOOK):
+        return len(fields) >= 15 and bool(code_re.fullmatch(str(fields[0]).strip().upper()))
+    if tid in kis_quant.MARKET_STATUS_FIELDS:
+        return len(fields) >= 9
+    return len(fields) > 1
+
+
 def parse_kis_message(raw, aes=None, observed_at=None):
     """한투 웹소켓 메시지 1개를 해석한다.
 
@@ -833,10 +992,12 @@ def parse_kis_message(raw, aes=None, observed_at=None):
       {"kind": "tick", "tr_id": "...", "ticks": [...]}  체결가 데이터
       {"kind": "orderbook", "tr_id": "H0STASP0", "books": [...]}  실시간 호가 데이터
       {"kind": "market", "tr_id": "H0STMKO0", "states": [...]}   장운영정보(VI 발동/해제) 데이터
+      {"kind": "notice", "tr_id": "H0STCNI0", "notices": [...]}  #2949 2단계 실시간 체결통보 데이터
       {"kind": "other", "raw": "..."}
-    aes = (key_bytes, iv_bytes) — encrypted=1 데이터 복호화용.
+    aes = (key_bytes, iv_bytes) 공용 — 또는 {tr_id: (key, iv), "__default__": (key, iv)} TR별 딕셔너리.
+      encrypted=1 데이터 복호화용.
     observed_at: 수신 시각(epoch 초 또는 ISO-8601) — 생략하면 지금 시각(`time.time()`).
-      해석된 체결 틱·호가·장운영정보 상태 dict에 `observed_at`(epoch 초 float)으로 싣는다.
+      해석된 체결 틱·호가·장운영정보·체결통보 dict에 `observed_at`(epoch 초 float)으로 싣는다.
       `kis_quant.normalize_quant`가 이 시각으로 신선도(만료)를 검사한다(#2114·#2117).
     """
     recv_ts = kis_quant.normalize_ts(observed_at)
@@ -864,15 +1025,57 @@ def parse_kis_message(raw, aes=None, observed_at=None):
         count = 1
     raw_fields = body.split("^")
     if enc == "1":
-        if not aes or not aes[0] or not aes[1]:
+        pairs = _aes_candidates(aes, tr_id)
+        if not pairs:
             raise WsProtocolError("암호화된 실시간 데이터인데 AES 키/IV 가 없습니다.")
-        dec_fields = []
-        for v in raw_fields:
+        dec_fields = None
+        first_fields = None
+        last_err = None
+        for _kb_aes, _iv_aes in pairs:
             try:
-                dec_fields.extend(decrypt_kis_field(v, aes[0], aes[1]).split("^"))
+                tmp = []
+                for v in raw_fields:
+                    tmp.extend(decrypt_kis_field(v, _kb_aes, _iv_aes).split("^"))
+                if first_fields is None:
+                    first_fields = tmp
+                if _looks_like_kis_fields(tmp, tr_id):
+                    dec_fields = tmp
+                    break
             except Exception as e:
-                raise WsProtocolError(f"실시간 데이터 복호화 실패: {type(e).__name__}")
+                last_err = e
+        if dec_fields is None:
+            if first_fields is not None:
+                dec_fields = first_fields      # 모양 판별을 못 거친 경우에도 기존처럼 첫 결과로 해석한다
+            else:
+                raise WsProtocolError(f"실시간 데이터 복호화 실패: {type(last_err).__name__}")
         raw_fields = dec_fields
+    # #2949 2단계: H0STCNI0(실전)/H0STCNI9(모의) 실시간 체결통보 — 공식 26컬럼(끝 3필드는 생략될 수 있음)
+    if tr_id in NOTICE_TR_IDS:
+        total_fields = len(raw_fields)
+        size = 0
+        if count > 1:
+            for cand in (FIELDS_PER_NOTICE_RECORD, FIELDS_PER_NOTICE_RECORD - 1,
+                         FIELDS_PER_NOTICE_RECORD - 2, FIELDS_PER_NOTICE_RECORD - 3):
+                if total_fields == count * cand:
+                    size = cand
+                    break
+            if not size and total_fields % count == 0 and total_fields // count >= NOTICE_MIN_FIELDS:
+                size = total_fields // count
+        if not size:
+            size = total_fields
+        nchunks = []
+        if count > 1 and size > 0 and total_fields >= count * size:
+            for k in range(count):
+                nchunks.append(raw_fields[k * size:(k + 1) * size])
+        else:
+            nchunks.append(raw_fields[:size])
+        notices = []
+        for ch in nchunks:
+            nt = _parse_domestic_notice(ch, tr_id=tr_id, observed_at=recv_ts)
+            if nt and nt.get("code"):
+                notices.append(nt)
+        return {"kind": "notice", "tr_id": tr_id, "notices": notices, "raw_count": count,
+                "field_count": len(raw_fields), "observed_at": recv_ts}
     # #2059: 장운영정보 WS(VI 발동/해제) — 공식 11컬럼(H0STMKO0/H0NXMKO0)·10컬럼(H0UNMKO0)
     if tr_id in kis_quant.MARKET_STATUS_FIELDS:
         size = len(kis_quant.MARKET_STATUS_FIELDS[tr_id])
@@ -976,13 +1179,14 @@ class KisRealtimeClient:
 
     def __init__(self, approval_key, paper=True, tr_id=TR_DOMESTIC, on_tick=None, log=None,
                  host=None, port=None, max_reconnects=2, owner_key=None, role="client", steal_from=(),
-                 key_refresher=None, on_orderbook=None, on_market=None):
+                 key_refresher=None, on_orderbook=None, on_market=None, on_notice=None):
         self.approval_key = approval_key
         self.paper = bool(paper)
         self.tr_id = tr_id if tr_id in SUPPORTED_TR else TR_DOMESTIC
         self.on_tick = on_tick
         self.on_orderbook = on_orderbook     # #6801 H0STASP0 실시간 호가 콜백
         self.on_market = on_market           # #2768 장운영정보(VI 발동/해제) 상태 콜백
+        self.on_notice = on_notice           # #2949 2단계 H0STCNI0/H0STCNI9 실시간 체결통보 콜백
         self.log = log
         self.host = host or WS_HOST
         self.port = int(port or (WS_PORT_PAPER if paper else WS_PORT_REAL))
@@ -1004,12 +1208,17 @@ class KisRealtimeClient:
         self._stop = False
         self._lock = threading.RLock()
         self._aes = None
+        self._aes_owner_tr = ""                      # _aes 를 마지막으로 받은 TR(직접 대입 호환 판별용)
+        self._aes_by_tr = {}                         # #2949 2단계 TR별 AES 키/IV — 통보 키가 틱/호가 키를 덮어쓰지 않게
+        self._aes_recent = []                        # 헤더에 TR 이 없는 키 응답을 위한 최근 키 후보(최대 4개)
         self._last_ticks = {}
         self._last_books = {}                        # #6801 종목별 최신 H0STASP0 호가
         self._last_markets = {}                      # #2768 종목별 최신 장운영정보(VI 상태)
         self._ob_code = ""                           # #6801·#6809 호가 구독은 화면에 연 종목 1개만
         self._mk_codes = []                          # #2768 장운영정보(VI) 구독 종목(한도 안에서)
         self._mk_tr_id = TR_MARKET_KRX
+        self._notice_subs = []                       # #2949 2단계 체결통보 구독 [{"hts_id", "tr_id"}] — 41건 예산 포함
+        self._last_notice = None
         self._stats = {
             "connected": False, "started": False, "tr_id": self.tr_id, "paper": self.paper,
             "url": self.url(), "subscribed": 0, "ticks": 0, "callback_errors": 0,
@@ -1019,7 +1228,25 @@ class KisRealtimeClient:
             "key_refresh_count": 0, "key_refreshed_at": "",
             "books": 0, "last_book_at": "", "ob_code": "", "ob_subscribed": False, "ob_limited": False,
             "markets": 0, "last_market_at": "", "mk_subscribed": 0, "mk_limited": False,
+            "notice_subscribed": False, "notice_count": 0, "notice_last_at": "", "notice_tr": "",
+            "notice_limited": False, "notice_hts": "미등록",
         }
+
+    def _aes_map(self):
+        """parse_kis_message 에 넘길 TR별 AES 키 맵(기존 공용 키는 __default__ 로 폴백).
+
+        기존 코드 호환: 호출자가 `_aes` 를 직접 바꿔 넣으면(예: 시험·수동 교체) 그 TR 전용 키보다
+        공용 `_aes` 를 우선하도록 해당 TR 칸을 비운다.
+        """
+        m = dict(self._aes_by_tr)
+        if self._aes is not None:
+            owner = self._aes_owner_tr
+            if owner and m.get(owner) != self._aes:
+                m.pop(owner, None)
+            m["__default__"] = self._aes
+        if self._aes_recent:
+            m["_recent"] = list(self._aes_recent)
+        return m or None
 
     def url(self):
         return f"ws://{self.host}:{self.port}"
@@ -1087,7 +1314,7 @@ class KisRealtimeClient:
             same = (self._ob_code == code and bool(self._stats.get("ob_subscribed")))
             if not same:
                 # 체결 구독 수 + 장운영정보 구독 수 + 호가 1건이 41건 한도 안인지 (같은 종목이어도 TR 이 다르면 별도 등록)
-                if len(self._codes) + len(self._mk_codes) + 1 > MAX_SUBSCRIBE:
+                if len(self._codes) + len(self._mk_codes) + len(self._notice_subs) + 1 > MAX_SUBSCRIBE:
                     self._stats["ob_limited"] = True
                     self._stats["ob_subscribed"] = False
                     self._stats["ob_code"] = ""
@@ -1144,7 +1371,7 @@ class KisRealtimeClient:
             if re.fullmatch(r"[0-9A-Z]{6}", c) and c not in clean:
                 clean.append(c)
         with self._lock:
-            room = MAX_SUBSCRIBE - len(self._codes) - (1 if self._ob_code else 0)
+            room = MAX_SUBSCRIBE - len(self._codes) - (1 if self._ob_code else 0) - len(self._notice_subs)
             room = max(0, room)
             take = clean[:room]
             limited = len(clean) > len(take)
@@ -1166,6 +1393,112 @@ class KisRealtimeClient:
             self._stats["mk_limited"] = bool(limited)
             return {"ok": True, "tr_id": tid, "requested": len(clean), "subscribed": len(take),
                     "limited": bool(limited), "connected": connected, "sent": sent}
+
+    def subscribe_notice(self, hts_id, tr_id=None):
+        """#2949 2단계 H0STCNI0(실전)·H0STCNI9(모의) 실시간 체결통보 구독.
+
+        tr_key 는 종목코드가 아니라 **HTS ID** 라서 6자리 종목코드 검사를 거치지 않는다.
+        - tr_id 생략 시 paper 면 H0STCNI9, real(paper=False)이면 H0STCNI0.
+        - 41건 슬롯 예산(체결+호가+장운영정보+통보 합산)에 1건을 잡는다. 자리가 없으면
+          화면에 연 호가 종목이 아닌 가장 오래된 체결 구독 1개를 해지해 자리를 만든다.
+        - 계좌·세션당 통보 구독은 1건만 유지하고, 다른 HTS ID/TR 로 다시 부르면 기존 구독을 교체한다.
+        - 미연결이면 목록(_notice_subs)에만 등록하고 재연결(_connect) 시 자동 재구독한다.
+        """
+        hts = str(hts_id or "").strip()
+        if not hts or len(hts) > 64 or any(ch.isspace() or ch in "^|" or ord(ch) < 32 for ch in hts):
+            return {"ok": False, "error": "HTS ID 형식이 올바르지 않습니다(공백·^·| 없이 입력)."}
+        tid = str(tr_id or "").strip().upper() or (TR_NOTICE_PAPER if self.paper else TR_NOTICE_REAL)
+        if tid not in NOTICE_TR_IDS:
+            return {"ok": False, "error": f"지원하지 않는 체결통보 TR: {tid}"}
+        with self._lock:
+            cur = self._notice_subs[0] if self._notice_subs else None
+            same = bool(cur and cur.get("hts_id") == hts and cur.get("tr_id") == tid)
+            ws = self._ws
+            connected = bool(ws is not None and self._stats.get("connected") and not self._stop)
+            if same:
+                sent = False
+                if connected and not self._stats.get("notice_subscribed"):
+                    try:
+                        self._send_subscribe(hts, "1", tr_id=tid)
+                        sent = True
+                    except Exception as e:
+                        err = self._set_error(f"체결통보 구독 실패: {type(e).__name__}: {e}")
+                        return {"ok": False, "tr_id": tid, "hts_id": _mask_hts_id(hts), "error": err}
+                if sent:
+                    self._stats["notice_subscribed"] = True
+                self._stats["notice_tr"] = tid
+                self._stats["notice_hts"] = _mask_hts_id(hts)
+                return {"ok": True, "hts_id": _mask_hts_id(hts), "tr_id": tid, "added": False,
+                        "sent": sent, "connected": connected, "limited": False,
+                        "notice_subscribed": bool(self._stats.get("notice_subscribed"))}
+            # 슬롯 예산 — 기존 통보 슬롯은 교체되므로 제외하고 센다
+            other_slots = len(self._codes) + len(self._mk_codes) + (1 if self._ob_code else 0)
+            evicted, evicted_all = None, []
+            while self._codes and other_slots + 1 > MAX_SUBSCRIBE:
+                ev = self._pick_evict_tick()
+                if not ev:
+                    break
+                self._codes.remove(ev)
+                self._dynamic_codes.discard(ev)
+                evicted_all.append(ev)
+                other_slots -= 1
+                if evicted is None:
+                    evicted = ev
+            if other_slots + 1 > MAX_SUBSCRIBE:
+                self._stats["notice_limited"] = True
+                return {"ok": False, "limited": True, "tr_id": tid, "hts_id": _mask_hts_id(hts),
+                        "notice_subscribed": bool(self._stats.get("notice_subscribed")),
+                        "error": "실시간 구독 한도(41건)에 걸려 체결통보를 구독하지 못했습니다"}
+            sent = False
+            if connected:
+                try:
+                    if cur:
+                        self._send_subscribe(cur["hts_id"], "2", tr_id=cur["tr_id"])
+                        time.sleep(0.04)
+                    for ev in evicted_all:
+                        self._send_unsubscribe(ev)
+                        time.sleep(0.04)
+                    self._send_subscribe(hts, "1", tr_id=tid)
+                    sent = True
+                except Exception as e:
+                    err = self._set_error(f"체결통보 구독 실패: {type(e).__name__}: {e}")
+                    return {"ok": False, "tr_id": tid, "hts_id": _mask_hts_id(hts), "sent": False,
+                            "connected": connected, "error": err}
+            self._notice_subs = [{"hts_id": hts, "tr_id": tid}]
+            self._stats["notice_subscribed"] = bool(sent)
+            self._stats["notice_tr"] = tid
+            self._stats["notice_hts"] = _mask_hts_id(hts)
+            self._stats["notice_limited"] = False
+            self._stats["subscribed"] = len(self._codes)
+            return {"ok": True, "hts_id": _mask_hts_id(hts), "tr_id": tid, "added": True, "sent": sent,
+                    "connected": connected, "limited": False, "evicted": evicted,
+                    "evicted_all": evicted_all, "notice_subscribed": self._stats["notice_subscribed"]}
+
+    def unsubscribe_notice(self, hts_id=None):
+        """#2949 2단계 체결통보 구독 해지 — hts_id 를 주면 일치하는 구독만, 생략하면 전부 해지한다."""
+        want = str(hts_id or "").strip()
+        with self._lock:
+            cur = list(self._notice_subs)
+            targets = [s for s in cur if (not want or s.get("hts_id") == want)]
+            if not targets:
+                return {"ok": True, "removed": False, "sent": False,
+                        "notice_subscribed": bool(self._stats.get("notice_subscribed"))}
+            ws = self._ws
+            connected = bool(ws is not None and self._stats.get("connected") and not self._stop)
+            sent, err = False, ""
+            if connected:
+                try:
+                    for s in targets:
+                        self._send_subscribe(s["hts_id"], "2", tr_id=s["tr_id"])
+                    sent = True
+                except Exception as e:
+                    err = self._set_error(f"체결통보 해지 실패: {type(e).__name__}: {e}")
+            self._notice_subs = [s for s in cur if s not in targets]
+            self._stats["notice_subscribed"] = bool(self._notice_subs and self._stats.get("notice_subscribed"))
+            if not self._notice_subs:
+                self._stats["notice_tr"] = ""
+            return {"ok": True, "removed": True, "sent": sent, "connected": connected,
+                    "notice_subscribed": bool(self._stats.get("notice_subscribed")), "error": err}
 
     def _pick_evict_tick(self):
         """#2887: 41건 한도에서 내보낼 체결 구독 1개 — 화면에 연 호가 종목(_ob_code)은 지키고,
@@ -1192,7 +1525,8 @@ class KisRealtimeClient:
                 self._codes.remove(code)
                 self._codes.append(code)
             else:
-                ob_slots = (1 if self._ob_code else 0) + len(getattr(self, "_mk_codes", None) or [])
+                ob_slots = ((1 if self._ob_code else 0) + len(getattr(self, "_mk_codes", None) or [])
+                            + len(getattr(self, "_notice_subs", None) or []))
                 while self._codes and len(self._codes) + ob_slots + 1 > MAX_SUBSCRIBE:
                     ev = self._pick_evict_tick()
                     if not ev:
@@ -1253,17 +1587,23 @@ class KisRealtimeClient:
             with self._lock:
                 codes_now = list(self._codes)      # 동적 구독 변경과 엯키지 않게 복사본으로 순회
                 mk_codes_now = list(self._mk_codes)
-                ob_code = (self._ob_code if (self._ob_code and len(codes_now) + len(mk_codes_now) + 1 <= MAX_SUBSCRIBE)
-                           else "")
+                notice_now = list(self._notice_subs)    # #2949 2단계 재연결 시 체결통보 자동 재구독
+                notice_slots = len(notice_now)
+                ob_code = (self._ob_code if (self._ob_code and len(codes_now) + len(mk_codes_now) + notice_slots + 1
+                                             <= MAX_SUBSCRIBE) else "")
             for i, code in enumerate(codes_now):
                 self._send_subscribe(code, "1")
                 time.sleep(0.04)
             if ob_code:
                 # #6801 재연결 시에도 화면에 연 종목의 호가 구독을 다시 신청한다
                 self._send_subscribe(ob_code, "1", tr_id=TR_ORDERBOOK)
-            for mcode in mk_codes_now[:max(0, MAX_SUBSCRIBE - len(codes_now) - (1 if ob_code else 0))]:
+            for mcode in mk_codes_now[:max(0, MAX_SUBSCRIBE - len(codes_now) - (1 if ob_code else 0) - notice_slots)]:
                 # #2768 재연결 시 장운영정보(VI) 구독도 다시 신청한다
                 self._send_subscribe(mcode, "1", tr_id=self._mk_tr_id)
+                time.sleep(0.04)
+            for nsub in notice_now:
+                # #2949 2단계 재연결 시 체결통보(H0STCNI0/9) 구독을 다시 신청한다 — tr_key 는 HTS ID
+                self._send_subscribe(nsub["hts_id"], "1", tr_id=nsub["tr_id"])
                 time.sleep(0.04)
         except Exception:
             try:
@@ -1278,6 +1618,9 @@ class KisRealtimeClient:
             self._stats["ob_code"] = ob_code
             if not ob_code:
                 self._ob_code = ""
+            self._stats["notice_subscribed"] = bool(notice_now)
+            if notice_now:
+                self._stats["notice_tr"] = notice_now[0].get("tr_id") or self._stats.get("notice_tr", "")
             self._stats["connected_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self._stats["subscribed"] = len(self._codes)
             self._stats["last_error"] = ""
@@ -1304,7 +1647,7 @@ class KisRealtimeClient:
             c = str(c).strip().upper()
             if c and c not in clean:
                 clean.append(c)
-        clean = clean[:MAX_SUBSCRIBE]
+        clean = clean[:max(0, MAX_SUBSCRIBE - len(self._notice_subs))]
         if not clean:
             raise WsError("구독할 종목코드가 없습니다.")
         if self._thread and self._thread.is_alive():
@@ -1442,7 +1785,7 @@ class KisRealtimeClient:
 
     def _handle(self, raw):
         try:
-            parsed = parse_kis_message(raw, aes=self._aes)
+            parsed = parse_kis_message(raw, aes=self._aes_map())
         except Exception as e:
             self._set_error(f"메시지 해석 오류: {e}")
             return
@@ -1452,12 +1795,38 @@ class KisRealtimeClient:
             out = body.get("output") if isinstance(body.get("output"), dict) else {}
             if out.get("key") and out.get("iv"):
                 try:
-                    self._aes = (str(out["key"]).encode("utf-8"), str(out["iv"]).encode("utf-8"))
+                    pair = (str(out["key"]).encode("utf-8"), str(out["iv"]).encode("utf-8"))
+                    hdr = data.get("header") if isinstance(data.get("header"), dict) else {}
+                    tr_hdr = str(hdr.get("tr_id") or body.get("tr_id") or "").strip().upper()
+                    with self._lock:
+                        self._aes = pair                         # 기존 호환 — 공용 최신 키
+                        self._aes_owner_tr = tr_hdr
+                        self._aes_recent = ([pair] + [p for p in self._aes_recent if p != pair])[:4]
+                        self._aes_by_tr.setdefault("__default__", pair)
+                        if tr_hdr:
+                            # #2949 2단계 TR별 분리 — 통보(H0STCNI0/9) 키 응답이 틱/호가 키를 덮어쓰지 않는다
+                            self._aes_by_tr[tr_hdr] = pair
                 except Exception:
                     pass
             rt = str(body.get("rt_cd") if body.get("rt_cd") is not None else "")
             if rt and rt != "0":
                 self._set_error(str(body.get("msg1") or body.get("msg_cd") or "구독 오류"))
+            return
+        if parsed["kind"] == "notice":
+            # #2949 2단계 H0STCNI0/H0STCNI9 실시간 체결통보 수신
+            tr_seen = str(parsed.get("tr_id") or self._stats.get("notice_tr") or "")
+            for nt in parsed.get("notices") or []:
+                with self._lock:
+                    self._stats["notice_count"] = int(self._stats.get("notice_count") or 0) + 1
+                    self._stats["notice_last_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    self._stats["notice_tr"] = tr_seen
+                    self._last_notice = nt
+                if self.on_notice:
+                    try:
+                        self.on_notice(nt)
+                    except Exception:
+                        with self._lock:
+                            self._stats["callback_errors"] += 1
             return
         if parsed["kind"] == "market":
             # #2768 장운영정보(VI 발동/해제) 수신 — H0UNMKO0은 종목코드 컬럼이 없어
@@ -1531,6 +1900,11 @@ class KisRealtimeClient:
                 return self._last_ticks.get(str(code).upper())
             return dict(self._last_ticks)
 
+    def last_notice(self):
+        """#2949 2단계 마지막으로 받은 체결통보(없으면 None)."""
+        with self._lock:
+            return dict(self._last_notice) if isinstance(self._last_notice, dict) else None
+
     def status(self):
         with self._lock:
             st = dict(self._stats)
@@ -1541,11 +1915,12 @@ class KisRealtimeClient:
 class RealtimeFeed:
     """대시보드용 웹소켓 피드 관리자 — 상태 조회·틱 콜백·안전 폴백."""
 
-    def __init__(self, paper=True, on_tick=None, on_orderbook=None, on_market=None):
+    def __init__(self, paper=True, on_tick=None, on_orderbook=None, on_market=None, on_notice=None):
         self.paper = bool(paper)
         self.on_tick = on_tick
         self.on_orderbook = on_orderbook      # #6801 H0STASP0 실시간 호가 콜백
         self.on_market = on_market            # #2768 장운영정보(VI 발동/해제) 상태 콜백
+        self.on_notice = on_notice            # #2949 2단계 H0STCNI0/H0STCNI9 실시간 체결통보 콜백
         self.client = None
         self._state = {"started": False, "connected": False, "ticks": 0, "last_tick_at": "",
                        "last_error": "", "last_error_at": "", "subscribed": 0, "tr_id": TR_DOMESTIC,
@@ -1554,10 +1929,12 @@ class RealtimeFeed:
                        "reconnect_backoff": 0, "reconnect_round": 0,
                        "key_refresh_count": 0, "key_refreshed_at": "",
                        "books": 0, "last_book_at": "", "ob_code": "", "ob_subscribed": False, "ob_limited": False,
-                       "markets": 0, "last_market_at": "", "mk_subscribed": 0, "mk_limited": False}
+                       "markets": 0, "last_market_at": "", "mk_subscribed": 0, "mk_limited": False,
+                       "notice_subscribed": False, "notice_count": 0, "notice_last_at": "", "notice_tr": "",
+                       "notice_limited": False, "notice_hts": "미등록"}
 
     def start(self, approval_key, codes, tr_id=TR_DOMESTIC, owner_key=None, role="dashboard",
-              steal_from=(), key_refresher=None, paper=None):
+              steal_from=(), key_refresher=None, paper=None, notice_hts_id="", notice_tr_id=None):
         # #2949: quote_source 실전 우선이면 같은 세션에서 실전(:21000)로 붙도록 재연결 시 kind 를 바꿔 준다
         if paper is not None:
             self.paper = bool(paper)
@@ -1580,10 +1957,23 @@ class RealtimeFeed:
             if self.on_market:
                 self.on_market(st)
 
+        def _nt_cb(nt):
+            self._state["notice_count"] = int(self._state.get("notice_count") or 0) + 1
+            self._state["notice_last_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self._state["notice_tr"] = str(nt.get("tr_id") or self._state.get("notice_tr") or "")
+            if self.on_notice:
+                self.on_notice(nt)
+
         client = KisRealtimeClient(approval_key, paper=self.paper, tr_id=tr_id, on_tick=_cb,
-                                   on_orderbook=_ob_cb, on_market=_mk_cb,
+                                   on_orderbook=_ob_cb, on_market=_mk_cb, on_notice=_nt_cb,
                                    owner_key=owner_key, role=role, steal_from=steal_from,
                                    key_refresher=key_refresher)
+        # #2949 2단계: HTS ID 가 있으면 연결 전에 등록해 두고 첫 연결·재연결(_connect) 시 자동 구독한다
+        if notice_hts_id:
+            try:
+                client.subscribe_notice(notice_hts_id, tr_id=notice_tr_id)
+            except Exception:
+                pass
         self._state["started"] = True
         self._state["url"] = client.url()
         self._state["tr_id"] = tr_id
@@ -1660,6 +2050,38 @@ class RealtimeFeed:
         except Exception as e:
             return {"ok": False, "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
 
+    def subscribe_notice(self, hts_id, tr_id=None):
+        """#2949 2단계 H0STCNI0/H0STCNI9 실시간 체결통보 구독 — tr_key 는 HTS ID(종목코드 검사 없음)."""
+        hts = str(hts_id or "").strip()
+        if not hts:
+            return {"ok": False, "hts_id": "미등록", "error": "HTS ID가 비어 있습니다."}
+        if self.client is None:
+            return {"ok": True, "hts_id": _mask_hts_id(hts), "connected": False, "sent": False,
+                    "notice_subscribed": False, "note": "웹소켓 미연결 — 체결통보 구독 대기"}
+        try:
+            res = self.client.subscribe_notice(hts, tr_id=tr_id)
+        except Exception as e:
+            return {"ok": False, "hts_id": _mask_hts_id(hts),
+                    "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
+        if res.get("ok"):
+            self._state["notice_tr"] = res.get("tr_id") or self._state.get("notice_tr", "")
+            self._state["notice_hts"] = _mask_hts_id(hts)
+            self._state["notice_subscribed"] = bool(res.get("notice_subscribed"))
+            self._state["notice_limited"] = bool(res.get("limited"))
+        return res
+
+    def unsubscribe_notice(self, hts_id=None):
+        """#2949 2단계 체결통보 구독 해지(미연결이면 목록만 정리)."""
+        if self.client is None:
+            self._state["notice_subscribed"] = False
+            return {"ok": True, "removed": False, "sent": False, "connected": False}
+        try:
+            res = self.client.unsubscribe_notice(hts_id)
+        except Exception as e:
+            return {"ok": False, "error": sanitize_ws_error(f"{type(e).__name__}: {e}")}
+        self._state["notice_subscribed"] = bool(res.get("notice_subscribed"))
+        return res
+
     def stop(self):
         if self.client is not None:
             try:
@@ -1692,6 +2114,12 @@ class RealtimeFeed:
                        "last_market_at": c.get("last_market_at") or st.get("last_market_at", ""),
                        "mk_subscribed": c.get("mk_subscribed", st.get("mk_subscribed", 0)),
                        "mk_limited": c.get("mk_limited", st.get("mk_limited", False)),
+                       "notice_subscribed": c.get("notice_subscribed", st.get("notice_subscribed", False)),
+                       "notice_count": c.get("notice_count", st.get("notice_count", 0)),
+                       "notice_last_at": c.get("notice_last_at") or st.get("notice_last_at", ""),
+                       "notice_tr": c.get("notice_tr", st.get("notice_tr", "")),
+                       "notice_limited": c.get("notice_limited", st.get("notice_limited", False)),
+                       "notice_hts": c.get("notice_hts", st.get("notice_hts", "미등록")),
                        "url": c.get("url", st.get("url"))})
         st["fallback"] = "REST 폴링" if not st.get("connected") else "실시간 웹소켓"
         return st
