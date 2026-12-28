@@ -2299,6 +2299,124 @@ def t_ui():
         pg.click('#chTf button[data-tf="D"]')
         time.sleep(2.0)
 
+        # --- #2941·#2945 EZTP 정본 차트 5종 폴리싱 회귀 검사
+        pg.evaluate("chartResetView()")
+        time.sleep(0.3)
+        _ez = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const g = CH._geom;
+            const prev = {hover: CH.hover, my: CH.my, hoverMarker: CH.hoverMarker, selBox: CH.selBox};
+            const plain = s => String(s).replace(/\s+/g, '');
+            // 1) 드래그 확대 음영 — RSI 상단 ~ 거래대금 하단 단일 연속 수직 음영
+            CH.hover = null; CH.my = null; CH.hoverMarker = null;
+            const x0 = g.panM.x + g.plotW * 0.30, x1 = x0 + g.plotW * 0.28;
+            CH.selBox = {x0: x0, x1: x1, dir: 1};
+            const fills = [], texts = [], strokes = [];
+            let oFR = ctx.fillRect, oFT = ctx.fillText, oSR = ctx.strokeRect;
+            ctx.fillRect = function(x, y, w, h){ fills.push({x, y, w, h, fill: String(ctx.fillStyle)}); return oFR.apply(this, arguments); };
+            ctx.fillText = function(t, x, y){ texts.push({t: String(t), x, y}); return oFT.apply(this, arguments); };
+            ctx.strokeRect = function(){ strokes.push(1); return oSR.apply(this, arguments); };
+            try { drawChart(); } finally { delete ctx.fillRect; delete ctx.fillText; delete ctx.strokeRect; }
+            CH.selBox = null;
+            const shade = fills.filter(f => plain(f.fill) === 'rgba(107,143,184,0.22)' && Math.abs(f.w - (x1 - x0)) <= 1.5);
+            const sh = shade[0] || null;
+            const rsiTop = g.panR && g.panR.h > 0 ? g.panR.y : g.panM.y, volBot = g.panV.y + g.panV.h;
+            const badge = texts.filter(t => /봉 확대$/.test(t.t))[0] || null;
+            const d1 = {shadeCount: shade.length, topGap: sh ? +(sh.y - rsiTop).toFixed(2) : null,
+                        botGap: sh ? +(volBot - (sh.y + sh.h)).toFixed(2) : null,
+                        stroke0: strokes.length, badge: badge ? badge.t : '', badgeInRsi: badge ? badge.y <= g.panM.y : false};
+            // 2) 선명 대비 기본색 + 옛 저장 색 migration
+            const defs = defaultInds(); const cols = {}; defs.forEach(d => cols[d.id] = String(d.color).toLowerCase());
+            const mig = migrateIndColors([{id:'ma1', type:'ma', color:'#b0a35f'}, {id:'ma2', type:'ma', color:'#8fae8b'},
+                                          {id:'ma3', type:'ma', color:'#b5839b'}, {id:'custom', type:'ma', color:'#123456'}]);
+            const d2 = {ma1: cols.ma1, ma2: cols.ma2, ma3: cols.ma3, bb: cols.bb0, vwma: cols.vwma0, rsi: cols.rsi0,
+                        mig1: mig[0].color, mig2: mig[1].color, mig3: mig[2].color, custom: mig[3].color};
+            // 3) 십자선 툴팁 — 좌상단 고정 세로 반투명 박스 + 지표값 전부
+            const origInds = CH.inds;
+            CH.inds = defaultInds().map(normalizeInd); CH.series = {};
+            const vi = CH.view.start + Math.min(20, CH.view.count - 1);
+            CH.hover = vi; CH.my = g.panM.y + g.panM.h * 0.5; CH.hoverMarker = null;
+            drawChart(); paintChartInfo(vi, null); positionChartInfo(null);
+            const hv = document.getElementById('chHover');
+            const htxt = (hv.innerText || '').replace(/\s+/g, ' ').trim();
+            const hb = hv.getBoundingClientRect(), bx = document.getElementById('chartBox').getBoundingClientRect();
+            const d3 = {hidden: hv.hidden, text: htxt, left: hv.style.left, top: hv.style.top,
+                        boxRelLeft: Math.round(hb.left - bx.left), boxRelTop: Math.round(hb.top - bx.top),
+                        w: Math.round(hb.width), h: Math.round(hb.height), pos: getComputedStyle(hv).position, flexDir: getComputedStyle(hv).flexDirection,
+                        otags: [...document.querySelectorAll('#chartOrderLines .col-tag')].map(el => {
+                            const r = el.getBoundingClientRect();
+                            return {t: el.innerText.replace(/\s+/g, ' ').trim(),
+                                    overlap: hb.left < r.right - 0.5 && hb.right > r.left + 0.5 && hb.top < r.bottom - 0.5 && hb.bottom > r.top + 0.5};
+                        })};
+            // 4) X축 겹침 0 — 호버 전 축 눈금 위치를 잡고, 그 눈금 근처 봉을 호버해 배지·축 글자 겹침 검사
+            CH.hover = null; CH.my = null; drawChart();
+            const ax = [];
+            oFT = ctx.fillText;
+            ctx.fillText = function(t, x, y){ if (y >= cv.clientHeight - 12) ax.push({t: String(t), x, w: ctx.measureText(String(t)).width}); return oFT.apply(this, arguments); };
+            try { drawChart(); } finally { delete ctx.fillText; }
+            const tickNear = ax.slice().sort((a, b) => Math.abs(a.x - (g.panM.x + g.plotW / 2)) - Math.abs(b.x - (g.panM.x + g.plotW / 2)))[0] || {x: g.panM.x + g.plotW / 2};
+            const idxNear = Math.max(CH.view.start, Math.min(CH.view.start + CH.view.count - 1, Math.round((tickNear.x - g.PL) / g.slot - 0.5)));
+            CH.hover = idxNear; CH.my = g.panM.y + g.panM.h * 0.4;
+            const bt = [];
+            oFT = ctx.fillText;
+            ctx.fillText = function(t, x, y){ bt.push({t: String(t), x, y, w: ctx.measureText(String(t)).width}); return oFT.apply(this, arguments); };
+            try { drawChart(); } finally { delete ctx.fillText; }
+            const bottom = bt.filter(t => t.y >= cv.clientHeight - 20);
+            const boxes = bottom.map(t => ({t: t.t, l: t.x - t.w / 2, r: t.x + t.w / 2, top: t.y - 12, bot: t.y + 3}));
+            let ov = 0;
+            for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++)
+                if (boxes[i].l < boxes[j].r - 0.5 && boxes[i].r > boxes[j].l + 0.5 && boxes[i].top < boxes[j].bot - 0.5 && boxes[i].bot > boxes[j].top + 0.5) ov++;
+            const axisBefore = ax.map(t => t.t).filter(t => /^\d{4}\.\d{2}\.\d{2}$/.test(t));
+            const dotBottom = bottom.map(t => t.t).filter(t => /^\d{4}\.\d{2}\.\d{2}$/.test(t));
+            const d4 = {axisBefore: axisBefore.length, dotBottom: dotBottom.length, overlaps: ov, bottom: bottom.map(t => t.t), hoverIdx: idxNear};
+            CH.hover = prev.hover; CH.my = prev.my; CH.hoverMarker = prev.hoverMarker; CH.selBox = prev.selBox;
+            CH.inds = origInds; CH.series = {};
+            if (CH.hover == null) paintChartInfo(null, null);
+            drawChart();
+            return {d1, d2, d3, d4};
+        })()""")
+        _e1, _e2, _e3, _e4 = _ez["d1"], _ez["d2"], _ez["d3"], _ez["d4"]
+        check("#2941·#2945 드래그 확대 음영 — RSI 패널 상단~거래대금 패널 하단 단일 연속 수직 음영(gap 0px) · 외곽선 0 · 얇은 'N봉 확대' 배지(RSI 안)",
+              _e1["shadeCount"] == 1 and _e1["topGap"] == 0 and _e1["botGap"] == 0 and _e1["stroke0"] == 0
+              and bool(re.match(r"^\d+봉 확대$", _e1["badge"])) and _e1["badgeInRsi"], str(_e1))
+        check("#2941 4번 선명 대비 — 기본 이평선 흰/노랑/초록(#ffffff/#facc15/#22c55e) · VWMA·RSI·BB 밝은 색 · 옛 기본색 저장분 migration · 사용자 지정색 유지",
+              _e2["ma1"] == "#ffffff" and _e2["ma2"] == "#facc15" and _e2["ma3"] == "#22c55e"
+              and _e2["vwma"] == "#f472b6" and _e2["rsi"] == "#c084fc" and _e2["bb"] == "#e2e8f0"
+              and _e2["mig1"] == "#ffffff" and _e2["mig2"] == "#facc15" and _e2["mig3"] == "#22c55e"
+              and _e2["custom"] == "#123456", str(_e2))
+        check("#2941 2번 십자선 툴팁 — 좌상단 고정(8px,8px) 세로 반투명 박스(column · 높이 180↑) · 날짜/시·고·저·종/등락%/거래량/거래대금 + BB·MA5·MA20·MA60·VWMA·RSI 전부 · 주문선 라벨 겹침 0",
+              (not _e3["hidden"]) and _e3["pos"] == "absolute" and _e3["left"] == "8px" and _e3["top"] == "8px"
+              and _e3["boxRelLeft"] == 8 and _e3["boxRelTop"] == 8 and _e3["flexDir"] == "column" and _e3["h"] >= 180 and _e3["w"] <= 260
+              and all(k in _e3["text"] for k in ("시 ", "고 ", "저 ", "종 ", "거래량", "거래대금", "%", "BB(10,1)", "MA 5", "MA 20", "MA 60", "VWMA(50)", "RSI(14)"))
+              and re.search(r"^\d{4}\.\d{2}\.\d{2} ", _e3["text"]) is not None
+              and not any(o["overlap"] for o in _e3["otags"]), str(_e3)[:420])
+        check("#2941 3번 X축 날짜 — 십자선 날짜 배지 YYYY.MM.DD 통일 · 겹치는 축 눈금 건너뛰어 겹침 0건",
+              _e4["overlaps"] == 0 and _e4["axisBefore"] >= 2 and _e4["dotBottom"] >= 1
+              and len(_e4["bottom"]) >= 2, str(_e4)[:320])
+        _e5 = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const leg = q('#chartLegend'), chk = q('#chChecks');
+            const ids = ['indEntry','indCost','indTrLine','chTrLine','bottomMode'].map(id => !!document.getElementById(id));
+            const inLegend = !!(chk && chk.parentElement === leg);
+            const order = [...leg.children].map(c => c.id || c.className || '');
+            const csfIdx = order.indexOf('chStratFilter'), chkIdx = order.findIndex(x => x === 'chChecks' || x === 'ch-checks'), srcIdx = order.indexOf('chSource');
+            const small = [...document.querySelectorAll('#chartLegend *, .ind-bar *, .chart-head *')]
+                .filter(el => el.children.length === 0 && (el.innerText || '').trim())
+                .map(el => ({t: el.innerText.trim().slice(0, 14), fs: parseFloat(getComputedStyle(el).fontSize)}))
+                .filter(x => x.fs < 12);
+            const head = q('.chart-head'), sym = q('.chart-head .sym');
+            const hr = head.getBoundingClientRect(), sr = sym.getBoundingClientRect();
+            const clipped = [...document.querySelectorAll('.chart-head .btn, .ind-bar .ind-chip, #chartLegend > *')]
+                .filter(el => { const r = el.getBoundingClientRect(), p = el.closest('.chart-head,.ind-bar,#chartLegend').getBoundingClientRect();
+                    return r.top < p.top - 0.5 || r.bottom > p.bottom + 0.5 || r.left < p.left - 0.5 || r.right > p.right + 0.5; })
+                .map(el => (el.innerText || el.id || '').trim().slice(0, 16));
+            return {ids, inLegend, order, csfBeforeChk: csfIdx >= 0 && chkIdx > csfIdx, chkBeforeSrc: chkIdx >= 0 && srcIdx > chkIdx,
+                    small, clipped, symTopGap: +(sr.top - hr.top).toFixed(1), headRows: document.querySelectorAll('.chart-head .ch-row').length};
+        })()""")
+        check("#2941 5번 상단 컨트롤 바 정리 — 진입가·평단·손절·거래대금 기준·하단 선택이 #chartLegend 한 묶음(전략 체크 뒤 · chSource 앞) · 12px 이상 · 잘림 0 · 위쪽 여유 · 차트 바 2줄",
+              all(_e5["ids"]) and _e5["inLegend"] and _e5["csfBeforeChk"] and _e5["chkBeforeSrc"]
+              and not _e5["small"] and not _e5["clipped"] and _e5["symTopGap"] >= 0 and _e5["headRows"] == 2, str(_e5)[:360])
+
         # --- #866 조건식 빌더 · 타점차트 드래그 시 차트 사라짐 수정
         pg.evaluate("showPage('strategy'); showPageSub('strategy','rule')")
         pg.wait_for_function("typeof RULE !== 'undefined' && RULE.sim && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
