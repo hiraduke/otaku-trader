@@ -2424,9 +2424,13 @@ def t_stock_finder_search():
           and "종목 스캔 중 · 거름 0 · 받는 중 0 / " in src
           and "종목 스캔(기준일 " in src and "PC 저장 " in src
           and "total_cached != null ? r.total_cached" in src and "r.data_date || r.base_date" in src, "")
-    check("안전 게이트 4파일 무변경(종목 찾기 코드 없음) — kis_bot.py·remote_guard.py·nxt_strategy.py·dash_auth.py",
-          all(("stock_finder" not in _read(f) and "sfOpen" not in _read(f) and "종목 찾기" not in _read(f))
-              for f in ("kis_bot.py", "remote_guard.py", "nxt_strategy.py", "dash_auth.py")), "")
+    # #3079: remote_guard.py 는 admin 원격 허용목록에 /api/stock_finder 계열 엔드포인트 문자열만 추가됐다(핸들러·UI 코드 없음).
+    _rg_src = _read("remote_guard.py")
+    check("안전 게이트 4파일 — kis_bot·nxt_strategy·dash_auth 에 종목 찾기 코드 없음 · remote_guard 는 #3079 원격 허용목록 엔드포인트 문자열만",
+          all(x not in _rg_src for x in ("sfOpen", "build_stock_finder", "save_finder_condition", "load_finder_conditions"))
+          and "/api/stock_finder" in _rg_src
+          and all(("stock_finder" not in _read(f) and "sfOpen" not in _read(f) and "종목 찾기" not in _read(f))
+                  for f in ("kis_bot.py", "nxt_strategy.py", "dash_auth.py")), "")
 
     d = tempfile.mkdtemp(prefix="otk_v205_sf_")
     try:

@@ -20,7 +20,6 @@ Policy
     /api/strategy_examples (read-only cached-bar simulation — no orders),
     /api/control (action matrix), /api/settings (without ``allow_real_nxt``).
 * Explicitly blocked for ALL remote callers (viewer and admin):
-    POST /api/tunnel/start, /api/tunnel/stop
     POST /api/strategies/import, /api/watchlist/import
     POST /api/nightly_run, /api/nightly_stop
     POST /api/collect_data, /api/tier_scan, /api/nxt_eval
@@ -30,13 +29,21 @@ Policy
     POST /api/control with start_real / resume / once(mode=real) / unknown
     POST /api/settings whose payload contains ``allow_real_nxt`` at ANY depth
 * 서울 서버 병행 모드(``OTAKU_SERVER_MODE=1``) + admin 로그인 세션에 한해 아래 비-실전
-  운영 기능만 허용한다 (#2419·#2421·#2425):
+  운영·일반 기능을 허용한다 (#2419·#2421·#2425 · #3079):
     POST /api/collect_data, /api/nightly_run, /api/nightly_stop,
          /api/tier_scan, /api/nxt_eval,
          /api/strategies/import, /api/watchlist/import
     POST /api/keys — 모의(paper) 계좌 관리 4동작만 (PR #72 범위 그대로)
-  실전(real) 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown·tunnel 은 서버 모드에서도
-  계속 차단한다. viewer 는 서버 모드에서도 403 이다.
+    #3079: POST /api/tunnel/start, /api/tunnel/stop — 외부 접속 통로(터널) 켜기/끄기
+    #3079: POST /api/staff_access/invite, /approve, /delete, /apikey, /apikey/revoke — 직원 접속 인증
+    #3079: GET /api/staff_access, /api/staff_access/logs, /api/stock_finder, /api/tape, /api/my_orders
+    #3079: POST /api/stock_finder/conditions, /api/stock_finder/scan, /api/order_simulate,
+         /api/ws_watch, /api/auth/sessions/limit, /api/corp_action_hold/release,
+         /api/control(clear_restore), /api/keys(reset_token — 토큰 캐시 초기화만)
+    #3079: POST /api/manual_order, /api/order_cancel, /api/order_modify — 모의(dry·live) 한정
+  실전(real) 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown·restart·비밀번호 변경은 서버
+  모드에서도 계속 차단한다(실전 주문·실계좌 키는 PR #85 admin 스위치 ON 일 때만 — 기존 구조 그대로).
+  viewer 는 서버 모드에서도 403 이다.
 * 관리자 전용 스위치 2개 (#2643·#2644 · 기본값 OFF = 기존 차단 100% 그대로):
   · `allow_real_keys`(OTAKU_SERVER_ALLOW_REAL_KEYS / admin 설정 토글) ON + admin 세션:
     POST /api/keys 실계좌(real) 계좌 관리(save_account·select_account·delete_account·set_enabled,
@@ -179,7 +186,8 @@ REMOTE_BLOCKED_POST_ENDPOINTS = {
 #: 서울 서버 병행 모드(OTAKU_SERVER_MODE=1) + admin 로그인 세션에서만 허용하는 비-실전 운영 기능.
 #: 시세 수집·야간 백업·스캔·평가·전략/관심종목 가져오기 — 주문·실전 전환·실계좌 키 입력은
 #: 이 목록에 넣지 않는다(#2419·#2421·#2425). 실전 잠금(live_trading_locked·allow_real_nxt=False)은
-#: 유지되며 shutdown·tunnel·manual_order·auth/password 는 서버 모드에서도 계속 차단한다.
+#: 유지되며 shutdown·auth/password 는 서버 모드에서도 계속 차단한다.
+#: #3079: 외부 접속 통로(터널) 켜기/끄기를 admin·서버 모드에 한해 이 목록으로 옮겼다.
 REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST = frozenset(
     {
         "/api/collect_data",
@@ -189,19 +197,65 @@ REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST = frozenset(
         "/api/nxt_eval",
         "/api/strategies/import",
         "/api/watchlist/import",
+        # #3079: 외부 접속 통로(터널) 토글 — admin 세션 전용 (viewer 403 · 비로그인 401 유지)
+        "/api/tunnel/start",
+        "/api/tunnel/stop",
     }
 )
 
 #: 서버 모드에서도 절대 차단을 유지하는 엔드포인트(위 일괄 허용보다 우선).
+#: #3079: tunnel 은 admin·서버 모드 허용 목록으로 이동했고, shutdown 은 서울 서버 프로세스를
+#: 영구 종료해 복구 불가(os._exit(0) → systemd Restart=on-failure 로 재기동되지 않음)라 계속 차단한다.
 REMOTE_ALWAYS_BLOCKED_POST_ENDPOINTS = frozenset(
     {
         "/api/shutdown",
-        "/api/tunnel/start",
-        "/api/tunnel/stop",
         "/api/manual_order",
         "/api/auth/password",
     }
 )
+
+#: #3079 — 서울 서버 병행 모드(OTAKU_SERVER_MODE=1) + admin 세션에서 해제하는 일반 조회.
+#: 모두 읽기 전용이며, /api/staff_access* 는 핸들러에서 admin 역할을 다시 확인한다.
+#: viewer 는 viewer 허용목록에 없으므로 서버 모드에서도 403 이다.
+REMOTE_SERVER_MODE_ADMIN_GET_ALLOWLIST = frozenset(
+    {
+        "/api/stock_finder",
+        "/api/tape",
+        "/api/my_orders",
+        "/api/staff_access",
+        "/api/staff_access/logs",
+    }
+)
+
+#: #3079 — 서울 서버 병행 모드(OTAKU_SERVER_MODE=1) + admin 세션에서 해제하는 일반 기능 POST.
+#: 직원 접속 인증(1회용 초대·승인·허용목록 삭제·접속용 API 키 발급/폐기)·종목 찾기·주문 시뮬레이션·
+#: 실시간 동적 구독·동시 접속 한도 저장·권리 보류 해제. 실전(real) 주문·실계좌 키·allow_real_nxt·
+#: shutdown·restart·비밀번호 변경은 넣지 않는다.
+REMOTE_SERVER_MODE_ADMIN_EXTRA_POST_ALLOWLIST = frozenset(
+    {
+        "/api/staff_access/invite",
+        "/api/staff_access/approve",
+        "/api/staff_access/delete",
+        "/api/staff_access/apikey",
+        "/api/staff_access/apikey/revoke",
+        "/api/stock_finder/conditions",
+        "/api/stock_finder/scan",
+        "/api/order_simulate",
+        "/api/ws_watch",
+        "/api/auth/sessions/limit",
+        "/api/corp_action_hold/release",
+    }
+)
+
+#: #3079 — 서버 모드 admin 이 원격으로 실행할 수 있는 모의(가상 dry·모의투자 live) 주문 모드.
+#: 실전(real) 은 PR #85 `allow_admin_real_orders` 스위치 ON + confirm_real 확인 구조를 그대로 쓴다.
+REMOTE_SERVER_MODE_ADMIN_ORDER_MODES = frozenset({"dry", "live"})
+
+#: #3079 — 서버 모드 admin 이 원격으로 실행할 수 있는 /api/keys 동작(토큰 캐시 초기화만 · 키 저장·조회 없음).
+REMOTE_SERVER_MODE_ADMIN_KEYS_ACTIONS = frozenset({"reset_token", "token_reset", "clear_token"})
+
+#: #3079 — 서버 모드 admin 이 원격으로 실행할 수 있는 /api/control 추가 동작(복원 목록 지우기).
+REMOTE_SERVER_MODE_ADMIN_CONTROL_ACTIONS = frozenset({"clear_restore"})
 
 #: POST /api/control actions allowed from a remote admin session.
 REMOTE_CONTROL_ALLOWED_ACTIONS = frozenset(
@@ -695,6 +749,13 @@ def check_remote_access(
                 REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
                 extra_audit={"action": "manual_order", "mode": mode, "admin_real_orders": True},
             )
+        # #3079: 서울 서버 모드 + admin 세션 — 모의(dry·live) 수동 주문 허용 (실전은 위 스위치 경로만)
+        if m == "POST" and srv and r == "admin" and mode in REMOTE_SERVER_MODE_ADMIN_ORDER_MODES:
+            return _allow(
+                REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"server_mode": True, "admin_operational": True,
+                             "action": "manual_order", "mode": mode},
+            )
         return _block(
             REASON_MANUAL_ORDER_BLOCKED, method=m, path=p, role=r, is_remote=True,
             extra_audit={"action": "manual_order", "mode": mode},
@@ -709,6 +770,13 @@ def check_remote_access(
             return _allow(
                 REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
                 extra_audit={"action": p.rsplit("/", 1)[-1], "mode": mode, "admin_real_orders": True},
+            )
+        # #3079: 서울 서버 모드 + admin 세션 — 모의(dry·live) 미체결 정정·취소 허용
+        if m == "POST" and srv and r == "admin" and mode in REMOTE_SERVER_MODE_ADMIN_ORDER_MODES:
+            return _allow(
+                REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"server_mode": True, "admin_operational": True,
+                             "action": p.rsplit("/", 1)[-1], "mode": mode},
             )
 
     if p == "/api/auth/password":
@@ -739,12 +807,21 @@ def check_remote_access(
                 extra_audit={"admin_real_keys": True,
                              "action": _normalize_str(payload.get("action")) or "legacy"},
             )
+        # #3079: 서울 서버 모드 admin — 접근토큰 초기화만 허용 (키·시크릿 저장·조회 아님 · 원문 비노출)
+        if (m == "POST" and p == "/api/keys" and r == "admin" and srv
+                and _normalize_str(payload.get("action")) in REMOTE_SERVER_MODE_ADMIN_KEYS_ACTIONS):
+            return _allow(
+                REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"server_mode": True, "admin_operational": True,
+                             "action": _normalize_str(payload.get("action"))},
+            )
         return _block(REASON_KEYS_WRITE_BLOCKED, method=m, path=p, role=r, is_remote=True)
 
     if m == "POST" and p in REMOTE_BLOCKED_POST_ENDPOINTS:
         # #2419·#2421·#2425: 서울 서버 모드(OTAKU_SERVER_MODE=1) + admin 로그인 세션에 한해
         # 비-실전 운영 기능(수집·야간백업·스캔·평가·가져오기)만 허용한다.
-        # shutdown·tunnel·manual_order·auth/password 는 서버 모드에서도 계속 차단한다.
+        # #3079: tunnel(외부 접속 통로) 토글도 admin·서버 모드에 한해 허용 목록으로 이동.
+        # shutdown·manual_order·auth/password 는 서버 모드에서도 계속 차단한다.
         if (srv and r == "admin" and p in REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST
                 and p not in REMOTE_ALWAYS_BLOCKED_POST_ENDPOINTS):
             return _allow(
@@ -834,6 +911,12 @@ def check_remote_access(
                 REASON_CONTROL_ACTION_BLOCKED, method=m, path=p, role=r, is_remote=True,
                 extra_audit={"action": action, "mode": mode},
             )
+        # #3079: 서울 서버 모드 admin — '복원 목록 지우기'(clear_restore) 허용
+        if action in REMOTE_SERVER_MODE_ADMIN_CONTROL_ACTIONS and srv and r == "admin":
+            return _allow(
+                REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"server_mode": True, "admin_operational": True, "action": action},
+            )
         return _block(
             REASON_CONTROL_ACTION_NOT_ALLOWED, method=m, path=p, role=r, is_remote=True,
             extra_audit={"action": action, "mode": mode},
@@ -851,9 +934,23 @@ def check_remote_access(
     if m == "GET" and p in REMOTE_ADMIN_GET_ALLOWLIST:
         return _allow(REASON_REMOTE_READ_ALLOWED, method=m, path=p, role=r, is_remote=True)
 
+    # 8-b) #3079: 서울 서버 모드 admin — 일반 조회(종목 찾기·체결 테이프·내 주문·직원 접속 인증 현황/로그)
+    if m == "GET" and srv and r == "admin" and p in REMOTE_SERVER_MODE_ADMIN_GET_ALLOWLIST:
+        return _allow(
+            REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+            extra_audit={"server_mode": True, "admin_operational": True, "action": p},
+        )
+
     # 9) Admin POST allowlist.
     if m == "POST" and p in REMOTE_ADMIN_POST_ALLOWLIST:
         return _allow(REASON_REMOTE_POST_ALLOWED, method=m, path=p, role=r, is_remote=True)
+
+    # 9-b) #3079: 서울 서버 모드 admin — 접속관리·종목 찾기·주문 시뮬레이션·WS 동적 구독·동시 접속 한도
+    if m == "POST" and srv and r == "admin" and p in REMOTE_SERVER_MODE_ADMIN_EXTRA_POST_ALLOWLIST:
+        return _allow(
+            REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED, method=m, path=p, role=r, is_remote=True,
+            extra_audit={"server_mode": True, "admin_operational": True, "action": p},
+        )
 
     # 10) Default deny — fail-closed.
     return _block(REASON_ENDPOINT_NOT_ALLOWED, method=m, path=p, role=r, is_remote=True)
@@ -925,6 +1022,11 @@ __all__ = [
     "REMOTE_ADMIN_POST_ALLOWLIST",
     "REMOTE_BLOCKED_POST_ENDPOINTS",
     "REMOTE_SERVER_MODE_ADMIN_POST_ALLOWLIST",
+    "REMOTE_SERVER_MODE_ADMIN_GET_ALLOWLIST",
+    "REMOTE_SERVER_MODE_ADMIN_EXTRA_POST_ALLOWLIST",
+    "REMOTE_SERVER_MODE_ADMIN_ORDER_MODES",
+    "REMOTE_SERVER_MODE_ADMIN_KEYS_ACTIONS",
+    "REMOTE_SERVER_MODE_ADMIN_CONTROL_ACTIONS",
     "REMOTE_ALWAYS_BLOCKED_POST_ENDPOINTS",
     "REMOTE_CONTROL_ALLOWED_ACTIONS",
     "REMOTE_CONTROL_BLOCKED_ACTIONS",
