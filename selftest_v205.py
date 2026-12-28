@@ -2177,12 +2177,20 @@ def t_pr30_eztp_presets_and_menu():
           and detpane.index('id="ceRowCnt"') < detpane.index('id="ceDetail"')
           and detpane.index('id="ceDetail"') < detpane.index('id="ceEzFoot"') < detpane.index('id="ceChartWrap"') < detpane.index('id="ceError"')
           and 'ce-marketrow' not in detpane and 'ce-detail-foot' not in detpane
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,54.5%)' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,48%)' in src
           and '.ce-ez3 > .ce-ez3-formula{grid-column:2;grid-row:1' in src
           and '.ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:2' in src
           and 'function ceRenderEztpDetail(' in src
           and 'class="ce-setrow eztp' in src and 'class="ce-prev-item' in src
           and 'function ceRenderList(' not in src, "")
+    check("#3642 실검수 후속 3건 — 1440×900 A~E 전부 노출(차트 행 48%) · 1100px↓ 메뉴 막대 top:0·조건 편집 scroll-margin-top · 900px↓ 카드 머리줄 흐름 배치(겹침 0) · 찾은 예시 기본 접힘 + 요약 배지 클릭 펼침",
+          'grid-template-rows:minmax(0,1fr) minmax(300px,48%)' in src
+          and '@media (max-width:1100px){\n  main>.rail{top:0}\n  .ce-detail-col,.ce-3col,.ce-ezhead,.ce-ez3-set,.ce-ez3-formula,#ceChartWrap{scroll-margin-top:56px}\n}' in src
+          and '.ce-setrow.legacy > .ce-edit-head,.ce-setrow.eztp > .ce-edit-head{position:static;right:auto;top:auto;width:100%;padding:0 0 2px;gap:4px}' in src
+          and 'folded: true' in src and 'id="ceExHead"' in src and 'id="ceExFold"' in src
+          and 'CEX.folded = !CEX.folded' in src and 'aria-expanded' in src
+          and '.ce-ex-card.folded .ce-ex-sub{display:none}' in src
+          and '.ce-ex-item,.ce-ex-h{pointer-events:auto}' in src, "")
     check("#2529 통합 편집 카드 — 모든 줄(A·B·C…) 사람이 읽는 문장 순서 인라인 편집(지표 선택 · 비교 · 수치 · 봉 주기·몇 봉 전 2줄차 compact) · 카드 사이 그리고(AND)/또는(OR) 배지 · 괄호 묶음 상자",
           'ce-detail-top' not in detpane and 'ce-detail-tl' not in detpane and 'ce-detail-tr' not in detpane
           and 'function ceOnFieldInput(' in src and 'function ceOnFieldChange(' in src and 'function ceOnCondClick(' in src
@@ -2196,7 +2204,7 @@ def t_pr30_eztp_presets_and_menu():
           and '@media (max-width:1400px)' in src, "")
     check("#6523·#6531 세로 스크롤·타점 차트 확대 — 편집·미리보기 각 칸 따로 스크롤(overflow-y:auto) · 고정 268/228/186px 해제 · 아래 전폭 타점 차트가 그리드 행을 채우고 최소 230px 확보",
           'MAX_ROWS = 28' in _read("rule_engine.py") and '최대 28개' in src and '>= 28' in src
-          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,54.5%);min-height:0;flex:1 1 auto' in src
+          and '.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,48%);min-height:0;flex:1 1 auto' in src
           and '.ce-ez3-col{min-width:0;min-height:0;height:100%;overflow-y:auto' in src
           and '.ce-ez3-col::-webkit-scrollbar-thumb' in src
           and '.ce-chart{flex:1 1 auto;height:auto' in src
