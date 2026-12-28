@@ -2070,6 +2070,7 @@ def t5_chart_order_lines():
             if (dryAct) dryAct.click();
             await wait(60);
             out.dryCancel = {n: cancelCalls.length, call: cancelCalls[0] || null, toast: $('toast').innerText};
+            cancelCalls.length = 0;      // #3965: 가상 [취소]가 실제 /api/order_cancel 을 호출하므로 모의 취소 기록과 분리한다
             mkState(); ORD.side = 'sell'; updateOrderForm();
             $('ordPrice').value = '25500'; $('ordQty').value = '3'; updateOrderForm();
             calls.length = 0; toasts.length = 0;
@@ -2304,7 +2305,9 @@ def t5_chart_order_lines():
               and ("미체결 주문을 25,450원으로 정정했습니다 (주문번호 " + buy_id + ").") in after_mod["toast"],
               str(after_mod)[:280])
         # 정정가를 즉시 체결 가능한 가격(25,700 ≥ 매도1호가 25,650)으로 바꾸면 정정과 동시에 호가 순회 VWAP 체결 · 대기 큐에서 제거
-        pg.mouse.move(bxy["x"], bxy["y"])
+        bxy2 = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", buy_id)
+        pg.mouse.move(bxy2["x"], bxy2["y"])
         time.sleep(0.4)
         pg.fill('#chartOrderLines .col-item[data-id="' + buy_id + '"] input[data-f="price"]', "25700")
         time.sleep(0.25)
