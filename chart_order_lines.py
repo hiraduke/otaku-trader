@@ -154,6 +154,8 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px}
 .colq-hint{flex:0 1 auto;min-width:0;font-size:12px;color:#7f8b9a;white-space:nowrap;margin-left:auto;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:1000px){.colq-hint{display:none}}
+/* #3870: 390px 모바일 — 1줄 툴바가 가로로 넘쳐 매도▾ 이후(익절·손절)가 화면 밖으로 잘리던 문제 — 줄바꿈으로 전부 화면 안에 표시 */
+@media (max-width:680px){.colq-bar{flex-wrap:wrap}}
 /* #3745 익절(초록)·손절(주황) 주문선 — 매수(로즈)·매도(파랑)와 구분되는 색 */
 .col-item.kind-tp .col-line{border-top-color:rgba(99,224,174,.92)}
 .col-item.kind-tp .col-tag{border-color:rgba(99,224,174,.82);background:linear-gradient(90deg,rgba(99,224,174,.20),rgba(13,17,23,.92) 62%)}
@@ -1130,15 +1132,18 @@ const ChartOrderLines = (function(){
     const qty = quickQty(kind, target, true);
     if (!(qty > 0)) return;                       // 계산 불가 → 안내 토스트만, 기본 수량 fallback 없이 선을 만들지 않는다
     const d = addDraft(code, kindSide(kind), target, qty);
-    d.kind = kind; d.pct = pct; d.source = "quick"; d.needOrder = true;
+    d.kind = kind; d.source = "quick"; d.needOrder = true;
+    /* #3870: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 드래그 재계산과 같은 헬퍼(pctFromRef).
+       54,100 기준 매도 +1.0% → 54,600 스냅 → +0.9% · 매수 -1.0% → 53,600 → -0.9% */
+    d.pct = pctFromRef(target, cur);
     if (S.symbol !== code) S.symbol = code;
     rebuild();
     if (kind === "sl"){
       /* #3782: 손절은 계획선으로만 추가 — 즉시 매도(지정가 매도) 주문으로 이어지지 않는다 */
-      toast("손절 " + pctTxt(pct) + " 계획선 추가 · " + n(qty) + "주 · " + won(target)
+      toast("손절 " + pctTxt(d.pct) + " 계획선 추가 · " + n(qty) + "주 · " + won(target)
             + " (계획선) — " + SL_GUARD_MSG);
     } else {
-      toast(kindTxt(kind) + " " + pctTxt(pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
+      toast(kindTxt(kind) + " " + pctTxt(d.pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
             + ((kind === "tp") ? " (지정가 매도)" : "")
             + " — 선을 눌러 끌었다 놓으면 주문");
     }

@@ -222,7 +222,7 @@ def _make_chart_bars(n=220, base=25600):
     return bars
 
 
-def _start_server(ob_price=10000, with_bars=False):
+def _start_server(ob_price=10000, with_bars=False, bar_base=None):
     run_dir = os.path.join(WORK, "run")
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir, exist_ok=True)
@@ -319,8 +319,9 @@ def _start_server(ob_price=10000, with_bars=False):
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     if with_bars:
         # #2597~#2601: 일봉 캐시 파일 — _fast_chart_bars 가 네트워크 없이 바로 읽는다 (FakeMarket.dir=run_dir)
+        # #3870: bar_base 로 현재가(ob_price)와 같은 기준의 합성 차트를 만든다(54,100 스냅 % 검증)
         cache = {"code": "005930", "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                 "bars": _make_chart_bars()}
+                 "bars": _make_chart_bars(base=(bar_base or 25600))}
         json.dump(cache, open(os.path.join(run_dir, "chart_005930.json"), "w", encoding="utf-8"), ensure_ascii=False)
     return httpd, port, wl
 
@@ -1406,7 +1407,8 @@ def t5_chart_order_lines():
               "")
         check("#3750 반복 선택 멀티 라인 — 고른 뒤 셀렉트는 즉시 플레이스홀더 복귀(t.value = \"\") · 기존 라인 유지하고 고유 id 새 라인 추가 · 익절(초록)/손절(주황) 색 구분",
               't.value = "";' in js and "onQuickSelect(kind, Number(val));" in js
-              and "d.kind = kind; d.pct = pct; d.source = \"quick\"; d.needOrder = true;" in js
+              and "d.kind = kind; d.source = \"quick\"; d.needOrder = true;" in js
+              and "d.pct = pctFromRef(target, cur);" in js
               and "const d = addDraft(code, kindSide(kind), target, qty);" in js
               and "kindTxt(qk)" in js and "pctTxt(it.pct)" in js
               and "if (!(qty > 0)) return;" in js
@@ -1445,6 +1447,12 @@ def t5_chart_order_lines():
               and 'aria-disabled="true"' in js and "<button disabled" not in js
               and "손 떼면 주문 · 손절은 계획선" in js
               and "현재가 기준 · 손을 떼면 주문 · 손절은 계획선" not in js,
+              "")
+        check("#3870 스냅 후 % 라벨 재계산·390px 모바일 정적 — 드롭다운 생성 직후 pctFromRef(target, cur) 로 실제 등락률(선택값 d.pct = pct 잔존 0) · 390px 툴바 줄바꿈(@media 680px .colq-bar flex-wrap:wrap) · 모바일 #chartBox min-height · #chChecks 줄바꿈",
+              "d.pct = pctFromRef(target, cur);" in js and "d.pct = pct;" not in js
+              and "@media (max-width:680px){.colq-bar{flex-wrap:wrap}}" in css
+              and "@media (max-width:1100px){#chartBox{min-height:clamp(260px,42vh,360px)}}" in src
+              and "@media (max-width:640px){#chChecks{flex:0 1 auto;min-width:0;max-width:100%;white-space:normal}}" in src,
               "")
         check("#2598 평소 상태 CSS — 1px 얇은 점선 가격선(매수 로즈/매도 블루) + 작은 라벨 태그 · 호버/열림 때만 컨트롤 바 표시",
               ".col-line{" in css and "border-top:1px dashed rgba(212,144,156,.88)" in css
@@ -2548,7 +2556,7 @@ def t5_chart_order_lines():
                 const bs = getComputedStyle(it.querySelector('.col-badge'), '::before');
                 return {border: cs.borderTopColor, dot: bs.borderTopColor}; };
             return {n: ds.length, ids: ds.map(d => d.id), uniq: new Set(ds.map(d => d.id)).size,
-                    rows: ds.map(d => [d.kind, d.side, d.price, d.qty, d.pct, d.source, d.needOrder]),
+                    rows: ds.map(d => [d.kind, d.side, d.price, d.qty, (d.pct == null ? null : Math.round(d.pct * 10000) / 10000), d.source, d.needOrder]),
                     tags: tags, overlaps: overlaps, selVals: selVals,
                     topDown: tags.slice().sort((a, b) => a.y - b.y).map(t => t.id),
                     inLayer: tags.every(t => t.x >= layer.x - 1 && t.right <= layer.right + 1 && t.y >= layer.y - 1 && t.bottom <= layer.bottom + 1),
@@ -2558,10 +2566,10 @@ def t5_chart_order_lines():
         })()""")
         check("#3745·#3750 드롭다운 4종 선택 → 매수(-1.0%)·매도(+1.0%)·익절(+2.0%)·손절(-1.0%) 독립 라인 4개 멀티 생성(방향 매수1·매도3 · 목표가 25,350·25,850·26,100·25,350 호가 스냅 · 10주) · 셀렉트는 매 선택 후 플레이스홀더 복귀 · 확인창 0회",
               q4["n"] == 4 and q4["uniq"] == 4 and q4["selVals"] == [""] * 4
-              and q4["rows"] == [["buy", "buy", 25350, 10, -1, "quick", True],
-                                 ["sell", "sell", 25850, 10, 1, "quick", True],
-                                 ["tp", "sell", 26100, 10, 2, "quick", True],
-                                 ["sl", "sell", 25350, 10, -1, "quick", True]]
+              and q4["rows"] == [["buy", "buy", 25350, 10, -0.9766, "quick", True],
+                                 ["sell", "sell", 25850, 10, 0.9766, "quick", True],
+                                 ["tp", "sell", 26100, 10, 1.9531, "quick", True],
+                                 ["sl", "sell", 25350, 10, -0.9766, "quick", True]]
               and q4["kindCls"] == [["kind-buy"], ["kind-sell"], ["kind-tp"], ["kind-sl"]]
               and sorted(t["txt"] for t in q4["tags"]) == sorted(["매수 10주 · 25,350 (-1.0%)", "매도 10주 · 25,850 (+1.0%)",
                                                                "익절 10주 · 26,100 (+2.0%)", "손절 10주 · 25,350 (-1.0%) (계획)"])
@@ -2582,12 +2590,12 @@ def t5_chart_order_lines():
         time.sleep(0.3)
         rep = pg.evaluate("""(() => ({n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(d => d.id),
             uniq: new Set(ChartOrderLines.drafts().map(d => d.id)).size,
-            tp: ChartOrderLines.drafts().filter(d => d.kind === 'tp').map(d => [d.price, d.qty, d.pct]),
+            tp: ChartOrderLines.drafts().filter(d => d.kind === 'tp').map(d => [d.price, d.qty, Math.round(d.pct * 10000) / 10000]),
             dom: document.querySelectorAll('#chartOrderLines .colq-draft').length,
             selVal: document.getElementById('chartQuickSel_tp').value, toast: $('toast').innerText}))()""")
         check("#3750 같은 값 반복 선택 — 익절 +2.0%를 두 번 골라도 기존 라인 유지 + 고유 id 새 라인 추가(총 5개 · 익절 2개 · 같은 26,100) · 셀렉트는 고른 뒤 바로 플레이스홀더",
               rep["n"] == 5 and rep["uniq"] == 5 and rep["dom"] == 5
-              and rep["tp"] == [[26100, 10, 2], [26100, 10, 2]] and rep["selVal"] == ""
+              and rep["tp"] == [[26100, 10, 1.9531], [26100, 10, 1.9531]] and rep["selVal"] == ""
               and "익절 +2.0% 주문선 추가" in rep["toast"], str(rep)[:300])
         # 왼쪽 버튼을 누르고 끄는 동안 0건 → 손을 떼는 순간(pointerup) 1건 (가상 연습)
         rel = pg.evaluate(r"""(() => {
@@ -3101,6 +3109,161 @@ def t6_live_bar_chart():
         except Exception: pass
 
 
+def t7_mobile_390_snap_pct():
+    """#3870: 호가 스냅 후 % 라벨 실제 등락률 재계산 + 390px 모바일 차트·빠른주문 줄 복구 (Playwright)."""
+    print("\n[7] 390px 모바일 차트·빠른주문 줄 복구 + 스냅 후 % 라벨 재계산 (#3870)")
+    try:
+        import chart_order_lines as col
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#3870)", False, f"{type(e).__name__}: {e}")
+        return
+
+    def _txt(p):
+        v = 0.0 if abs(p) < 0.05 else p
+        return ("+" if v > 0 else "") + f"{v:.1f}%"
+
+    prows = []
+    for sel_pct in (1.0, -1.0, 2.0, -2.0):
+        tgt = col.snap_tick(54100 * (1 + sel_pct / 100))
+        actual = (tgt - 54100) / 54100 * 100
+        prows.append((sel_pct, tgt, round(actual, 4), _txt(actual)))
+    check("#3870 백엔드 — 54,100 기준 호가 스냅 가격·실제 등락률: 매도 +1.0%→54,600(+0.9%) · 매수 -1.0%→53,600(-0.9%) · 익절 +2.0%→55,200(+2.0%) · 손절 -2.0%→53,000(-2.0%)",
+          prows == [(1.0, 54600, 0.9242, "+0.9%"), (-1.0, 53600, -0.9242, "-0.9%"),
+                    (2.0, 55200, 2.0333, "+2.0%"), (-2.0, 53000, -2.0333, "-2.0%")],
+          str(prows))
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(390px·스냅 %)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=True, bar_base=54100)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(390px·스냅 %)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.4)
+        pg.evaluate("""(() => {
+            for (let k = 0; k < 40; k++){ const btn = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!btn) break; btn.click(); }
+            const i = document.getElementById('chartQuickVal');
+            if (i && i.value !== '10'){ i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); }
+            const q = document.querySelector('#chartQuickBar [data-unit="qty"]'); if (q) q.click();
+            ChartOrderLines._fillQuick(true);
+        })()""")
+        time.sleep(0.3)
+        snap_toasts = {}
+        for _k, _v in (("buy", "-1.0"), ("sell", "1.0"), ("tp", "2.0"), ("sl", "-2.0")):
+            pg.select_option(f"#chartQuickSel_{_k}", value=_v)
+            time.sleep(0.28)
+            snap_toasts[_k] = pg.evaluate("$('toast').innerText")
+        snap = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts();
+            const its = [...document.querySelectorAll('#chartOrderLines .colq-draft')];
+            const tags = its.map(it => it.querySelector('.col-tag').innerText.replace(/\s+/g, ' ').trim());
+            const bar = document.getElementById('chartQuickBar');
+            const br = bar.getBoundingClientRect();
+            return {rows: ds.map(d => [d.kind, d.side, d.price, d.qty, (d.pct == null ? null : Math.round(d.pct * 10000) / 10000)]),
+                    tags: tags.sort(), toast: $('toast').innerText,
+                    selVals: ['buy','sell','tp','sl'].map(k => document.getElementById('chartQuickSel_' + k).value),
+                    barH: Math.round(br.height), barSw: bar.scrollWidth, barCw: bar.clientWidth,
+                    vw: window.innerWidth};
+        })()""")
+        check("#3870 스냅 후 % 라벨(1440px) — 54,100 기준 매도 +1.0%→54,600 은 (+0.9%) · 매수 -1.0%→53,600 은 (-0.9%) · 익절 55,200 (+2.0%) · 손절 53,000 (-2.0%) (계획) · 선택값(±1.0%) 잔존 0",
+              snap["rows"] == [["buy", "buy", 53600, 10, -0.9242], ["sell", "sell", 54600, 10, 0.9242],
+                               ["tp", "sell", 55200, 10, 2.0333], ["sl", "sell", 53000, 10, -2.0333]]
+              and snap["tags"] == sorted(["매수 10주 · 53,600 (-0.9%)", "매도 10주 · 54,600 (+0.9%)",
+                                          "익절 10주 · 55,200 (+2.0%)", "손절 10주 · 53,000 (-2.0%) (계획)"])
+              and snap["selVals"] == [""] * 4 and snap["vw"] == 1440,
+              str(snap)[:420])
+        check("#3870 스냅 후 토스트도 실제 스냅 % 표시 — 매수 -0.9%·53,600원 · 매도 +0.9%·54,600원 · 익절 +2.0%·55,200원 · 손절 -2.0%·53,000원 · 1440px 툴바 1줄 유지(높이 ≤34px · 가로 넘침 0)",
+              "매수 -0.9% 주문선 추가" in snap_toasts["buy"] and "53,600원" in snap_toasts["buy"]
+              and "매도 +0.9% 주문선 추가" in snap_toasts["sell"] and "54,600원" in snap_toasts["sell"]
+              and "익절 +2.0% 주문선 추가" in snap_toasts["tp"] and "55,200원" in snap_toasts["tp"]
+              and "손절 -2.0% 계획선 추가" in snap_toasts["sl"] and "53,000원" in snap_toasts["sl"]
+              and snap["barH"] <= 34 and snap["barSw"] <= snap["barCw"] + 1,
+              str({k: snap.get(k) for k in ("barH", "barSw", "barCw")}) + " | " + str(snap_toasts)[:300])
+
+        # ---- 390px 모바일 — 차트 상자 높이 복구(캔버스 렌더링) · 빠른주문 줄 4개 드롭다운 전부 화면 안 · 가로 넘침 0
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.9)
+        pg.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.3)
+        m390 = pg.evaluate(r"""(() => {
+            const R = e => { const b = e.getBoundingClientRect(); return {x: +b.x.toFixed(1), y: +b.y.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1), r: +b.right.toFixed(1), b: +b.bottom.toFixed(1)}; };
+            const q = s => document.querySelector(s);
+            const qb = q('#chartQuickBar'), box = q('#chartBox'), cv = q('#chart');
+            const qbR = R(qb), boxR = R(box), cr = R(cv);
+            const sels = ['buy','sell','tp','sl'].map(k => { const e = q('#chartQuickSel_' + k); const r = R(e);
+                return {id: e.id, txt: e.options[0] ? e.options[0].textContent : '', rect: r,
+                        inBar: r.x >= qbR.x - 0.5 && r.r <= qbR.r + 0.5 && r.w > 20 && r.h > 0,
+                        inVw: r.x >= 0 && r.r <= window.innerWidth + 0.5 && r.w > 20}; });
+            let painted = 0, distinct = 0;
+            try {
+              const g = cv.getContext('2d');
+              const im = g.getImageData(0, 0, cv.width, cv.height).data;
+              const seen = new Set();
+              for (let i = 0; i < im.length; i += 4 * 97){
+                if (im[i + 3] > 0){ painted++; seen.add((im[i] >> 4) + ',' + (im[i+1] >> 4) + ',' + (im[i+2] >> 4)); }
+              }
+              distinct = seen.size;
+            } catch(e){}
+            const chk = q('#chChecks'), leg = q('#chartLegend');
+            return {vw: window.innerWidth, docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth,
+                    box: boxR, cvRect: cr, cvW: cv.width, cvH: cv.height, painted: painted, distinct: distinct,
+                    canvasInBox: cr.y >= boxR.y - 1 && cr.b <= boxR.b + 1 && cr.h > 200,
+                    qb: qbR, qbSw: qb.scrollWidth, qbCw: qb.clientWidth, sels: sels,
+                    chk: chk ? {r: R(chk), sw: chk.scrollWidth, cw: chk.clientWidth, legR: leg ? R(leg) : null} : null};
+        })()""")
+        check("#3870 390px 모바일 — #chartBox 높이 > 200px(0px 빈 영역 복구) · 캔버스가 상자 안에서 > 200px 로 그려지고 픽셀 렌더링(색 종류 3+) · 페이지 가로 넘침 0",
+              m390["vw"] == 390 and m390["docSw"] == m390["docCw"] == 390
+              and m390["box"]["h"] > 200 and m390["canvasInBox"] and m390["cvW"] > 0 and m390["cvH"] > 0
+              and m390["painted"] > 20 and m390["distinct"] >= 3,
+              str({k: m390.get(k) for k in ("vw", "docSw", "docCw", "box", "cvRect", "cvW", "cvH", "painted", "distinct", "canvasInBox")})[:420])
+        check("#3870 390px 모바일 빠른주문 줄 — #chartQuickBar 가로 넘침 0(scrollWidth ≤ clientWidth, 667→380 해소) · 매수·매도·익절·손절 4개 드롭다운 모두 줄 안·화면 안에 온전히 보임",
+              m390["qbSw"] <= m390["qbCw"] + 1
+              and [s["txt"] for s in m390["sels"]] == ["매수 ▾", "매도 ▾", "익절 ▾", "손절 ▾"]
+              and all(s["inBar"] and s["inVw"] for s in m390["sels"]),
+              str({"qb": m390.get("qb"), "sw": m390.get("qbSw"), "cw": m390.get("qbCw"), "sels": m390.get("sels")})[:420])
+        chk390 = m390.get("chk") or {}
+        check("#3870 390px 모바일 범례 #chChecks — 줄바꿈으로 폭 안에 들어옴(오른쪽 잘림 0: right ≤ 390 · scrollWidth ≤ clientWidth)",
+              chk390.get("r") is not None
+              and chk390["r"]["r"] <= 390.5 and chk390["r"]["x"] >= 0
+              and chk390["sw"] <= chk390["cw"] + 1,
+              str(chk390)[:300])
+        check("#3870 Playwright 390px·스냅 % 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright 390px·스냅 % 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -3108,6 +3271,7 @@ def main():
     t4_orderbook_cur_price()
     t5_chart_order_lines()
     t6_live_bar_chart()
+    t7_mobile_390_snap_pct()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

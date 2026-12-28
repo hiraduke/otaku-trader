@@ -8865,6 +8865,11 @@ input::placeholder{color:#4f596a}
 .gbox.srv-switch-box .msg{font-size:12.5px;color:#bfe6d3}
 @media (max-width:1150px){.srv-switch-box .sv-rows{grid-template-columns:1fr}}
 .chart-box{position:relative;flex:1;min-height:0;padding:0;overflow:hidden}
+/* #3870: 390px 모바일 — 세로 스택(≤1100px)에서는 차트 패널 높이가 auto 라 flex:1·min-height:0 인 .chart-box 가 0px 로 접혀
+   캔버스가 안 보였다. 모바일에서만 최소 높이를 확보해 캔들 차트가 렌더링되게 한다(1440px 데스크톱 레이아웃 영향 0).
+   #chChecks 범례는 flex:0 0 auto 라 390px 에서 오른쪽이 잘리므로 폭 안에서 줄바꿈되게 한다. */
+@media (max-width:1100px){#chartBox{min-height:clamp(260px,42vh,360px)}}
+@media (max-width:640px){#chChecks{flex:0 1 auto;min-width:0;max-width:100%;white-space:normal}}
 /* 차트를 1px도 가리지 않는 바깥 1줄 정보 바 (마우스를 올린 봉의 시·고·저·종·대금·거래량) */
 .ch-info{flex:0 0 auto;display:flex;align-items:center;gap:0;padding:2px 6px;border-top:1px solid rgba(255,255,255,.05);
   background:#0f1419;color:#c3cad4;font-size:10.5px;line-height:1.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:21px}
