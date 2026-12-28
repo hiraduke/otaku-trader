@@ -2067,6 +2067,48 @@ def t_ui():
               and left_sel["box"]["dir"] == -1 and "축소" in left_sel["texts"]
               and z2["count"] > z1["count"] and z2["selBox"] is None,
               f"{z1['count']} → {z2} sel={left_sel['box']} texts={left_sel['texts'][-3:]}")
+        # #2506: 드래그 선택 박스 외곽선 제거 — 반투명 음영·'N봉 확대' 배지·OHLCV 툴팁은 유지
+        dz_border = pg.evaluate("""(() => {
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const prev = {hover: CH.hover, my: CH.my, hoverMarker: CH.hoverMarker, selBox: CH.selBox};
+            CH.hover = null; CH.my = null; CH.hoverMarker = null;
+            const g0 = CH._geom || {}, rect = cv.getBoundingClientRect();
+            const plw = g0.plotW || (rect.width - 82);
+            const x0 = (g0.PL != null ? g0.PL : 4) + plw * 0.35, x1 = x0 + plw * 0.25;
+            CH.selBox = {x0: x0, x1: x1, dir: 1};
+            const strokes = [], fills = [], texts = [];
+            const oSR = ctx.strokeRect, oFR = ctx.fillRect, oFT = ctx.fillText;
+            ctx.strokeRect = function(x, y, w, h){ strokes.push([x, y, w, h]); return oSR.apply(this, arguments); };
+            ctx.fillRect = function(x, y, w, h){ fills.push({x: x, y: y, w: w, h: h, fill: String(ctx.fillStyle)}); return oFR.apply(this, arguments); };
+            ctx.fillText = function(t, x, y){ texts.push(String(t)); return oFT.apply(this, arguments); };
+            try { drawChart(); } finally { delete ctx.strokeRect; delete ctx.fillRect; delete ctx.fillText; }
+            CH.selBox = prev.selBox; CH.hover = prev.hover; CH.my = prev.my; CH.hoverMarker = prev.hoverMarker;
+            drawChart();
+            const plain = f => f.fill.replace(/\\s+/g, '');
+            const shade = fills.filter(f => plain(f).indexOf('rgba(107,143,184,0.22)') === 0 && Math.abs(f.w - (x1 - x0)) <= 1);
+            const lab = texts.filter(t => /\\d+봉 확대$/.test(t));
+            const vi = CH.view ? (CH.view.start + Math.min(3, CH.view.count - 1)) : 0;
+            paintChartInfo(vi, null);
+            const hov = document.getElementById('chHover');
+            const tip = {hidden: hov.hidden, text: (hov.innerText || '').replace(/\\s+/g, ' ').trim()};
+            paintChartInfo(null, null);
+            return {strokes: strokes, shade: shade.length, lab: lab, tip: tip};
+        })()""")
+        check("#2506 차트 드래그 확대 선택 박스 외곽선 제거 — drawChart 선택 박스 strokeRect 0회 · 반투명 음영 fillRect 유지 · 'N봉 확대' 배지 유지 · OHLCV 툴팁 표시 유지",
+              len(dz_border["strokes"]) == 0 and dz_border["shade"] >= 1 and len(dz_border["lab"]) >= 1
+              and (not dz_border["tip"]["hidden"])
+              and all(k in dz_border["tip"]["text"] for k in ("시", "고", "저", "종", "거래량")),
+              str(dz_border)[:260])
+        _src2506 = open(DASH, encoding="utf-8").read()
+        _i2506 = _src2506.index("if (CH.selBox){")
+        _mainblk = _src2506[_i2506:_i2506 + 1200]
+        _i2506s = _src2506.index("if (S.selBox){")
+        _simblk = _src2506[_i2506s:_i2506s + 900]
+        check("#2506 드래그 선택 박스 소스 — 메인·타점 차트 모두 strokeRect 호출 없음 · 음영 fillRect(107,143,184) · '봉 확대'/'축소' 배지 유지",
+              "g.strokeRect(" not in _mainblk and "g.strokeRect(" not in _simblk
+              and "rgba(107,143,184,.22)" in _mainblk and "rgba(107,143,184,.22)" in _simblk
+              and "봉 확대" in _mainblk and "봉 확대" in _simblk,
+              f"main_stroke={'g.strokeRect(' in _mainblk} sim_stroke={'g.strokeRect(' in _simblk}")
         # 하단 컨트롤 버튼: + 확대 / - 축소 / ◀ ▶ 이동 / 전체 초기화
         pg.click("#chZoomIn"); time.sleep(0.25)
         c_in = pg.evaluate("CH.view.count")

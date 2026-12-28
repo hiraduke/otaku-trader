@@ -16986,8 +16986,7 @@ function drawChart(){
       g.save();
       g.fillStyle = "rgba(107,143,184,.22)";
       g.fillRect(sx0, panM.y, sx1 - sx0, panM.h);
-      g.strokeStyle = "rgba(143,180,220,.88)"; g.lineWidth = 1; g.setLineDash([]);
-      g.strokeRect(sx0 + 0.5, panM.y + 0.5, Math.max(0, sx1 - sx0 - 1), panM.h - 1);
+      // #2506: 드래그 선택 박스 외곽선(strokeRect) 제거 — 반투명 음영·N봉 확대 배지·OHLCV 툴팁은 그대로 유지
       if (panV.h > 0){ g.fillStyle = "rgba(107,143,184,.14)"; g.fillRect(sx0, panV.y, sx1 - sx0, panV.h); }
       const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
@@ -19427,8 +19426,7 @@ function drawSimChart(cv, box, S){
     if (sx1 - sx0 > 1){
       g.save();
       g.fillStyle = "rgba(107,143,184,.22)"; g.fillRect(sx0, PT, sx1 - sx0, plotH);
-      g.strokeStyle = "rgba(143,180,220,.88)"; g.lineWidth = 1; g.setLineDash([]);
-      g.strokeRect(sx0 + 0.5, PT + 0.5, Math.max(0, sx1 - sx0 - 1), plotH - 1);
+      // #2506: 드래그 선택 박스 외곽선(strokeRect) 제거 — 반투명 음영·N봉 확대 배지·OHLCV 툴팁은 그대로 유지
       const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
       if (i1 >= i0 || sb.dir === -1){
