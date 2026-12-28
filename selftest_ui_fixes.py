@@ -410,25 +410,26 @@ def t3_playwright():
               and not any(t == "기본" for t in comp["tfs"]),
               f"railH={comp['railH']} txt={comp['railTxt']!r} keys={comp['keys'][:3]} tfs={comp['tfs']}")
 
-        # --- #2529 2열 배치 (1440): [줄 설정 편집 카드 | 미리보기] 나란히 · 타점 차트는 두 열 아래 전폭(덮지 않음)
+        # --- #2529·#3195 1440px 조건 편집 — 우측 미리보기 패널 제거 · 편집 카드 1열 전폭 · 타점 차트는 그 아래 전폭
         c_chart = pg.evaluate("""(() => {
             const setCol = document.querySelector('.ce-ez3-set');
             const prevCol = document.querySelector('.ce-ez3-prev');
+            const ez3 = document.getElementById('ceEz3');
             const chart = document.getElementById('ceChartWrap').getBoundingClientRect();
             const boxm = document.getElementById('ceChartBox').getBoundingClientRect();
-            const sr = setCol.getBoundingClientRect(), pr = prevCol.getBoundingClientRect();
+            const sr = setCol.getBoundingClientRect(), er = ez3.getBoundingClientRect();
             const sRows = [...document.querySelectorAll('#ceDetail .ce-setrow')];
             const pItems = [...document.querySelectorAll('#ceSentence .ce-prev-item')];
             const joins = [...document.querySelectorAll('#ceDetail .ce-joinbadge')].length;
-            return {nS: sRows.length, nP: pItems.length, joins,
-                    sideBySide: Math.abs(sr.top - pr.top) <= 2 && pr.left >= sr.right - 1 && pr.right <= innerWidth + 1,
-                    chartBelow: sr.bottom <= chart.top + 0.5 && pr.bottom <= chart.top + 0.5,
-                    chartFull: Math.abs(chart.left - sr.left) <= 1 && Math.abs(chart.right - pr.right) <= 2,
+            return {nS: sRows.length, nP: pItems.length, joins, prevGone: prevCol === null,
+                    fullWidth: Math.abs(sr.width - er.width) <= 4,
+                    chartBelow: sr.bottom <= chart.top + 0.5,
+                    chartFull: Math.abs(chart.left - sr.left) <= 1 && Math.abs(chart.right - sr.right) <= 2,
                     chartBoxH: Math.round(boxm.height), chartW: Math.round(chart.width),
                     condColGone: document.querySelector('.ce-ez3-cond') === null && document.getElementById('ceList') === null};
         })()""")
-        check("#2529·#1898 1440px 2열 배치 — 중복 '조건식 N줄' 칼럼 제거 · [편집 카드 | 미리보기] 나란히 · 카드 사이 그리고(AND) 배지 · 타점 차트는 두 열 아래 전폭 · 차트 높이 180px 이상",
-              c_chart["nS"] == 6 and c_chart["nP"] == 6 and c_chart["joins"] >= 1 and c_chart["sideBySide"]
+        check("#2529·#1898·#3195 1440px 조건 편집 — 중복 '조건식 N줄' 칼럼 제거 · 우측 미리보기 패널 제거(#3195) · 편집 카드 1열 전폭 · 카드 사이 그리고(AND) 배지 · 타점 차트는 그 아래 전폭 · 차트 높이 180px 이상",
+              c_chart["nS"] == 6 and c_chart["nP"] == 0 and c_chart["joins"] >= 1 and c_chart["prevGone"] and c_chart["fullWidth"]
               and c_chart["chartBelow"] and c_chart["chartFull"] and c_chart["chartBoxH"] >= 180 and c_chart["condColGone"],
               str(c_chart)[:260])
 
@@ -490,20 +491,20 @@ def t3_playwright():
         pg.evaluate("document.querySelector('#ceDetail .ce-setrow[data-ezrow=\"15\"]').click()")
         time.sleep(0.8)
         m1 = pg.evaluate(measure, 15)
-        check("#1726·#2529 편집 카드 칸에서 16번째 줄 클릭 → 두 칸 모두 그 줄이 보이게 각 칸 scrollTop 이동 + 선택 강조(sel)",
-              len(m1) == 2 and all(x["vis"] and x["sel"] and x["st"] > 0 for x in m1), str(m1))
-        pg.evaluate("document.querySelector('#ceSentence .ce-prev-item[data-ezrow=\"4\"]').click()")
+        check("#1726·#2529·#3195 편집 카드 칸에서 16번째 줄 클릭 → 편집 칸 1열이 그 줄이 보이게 scrollTop 이동 + 선택 강조(sel)",
+              len(m1) == 1 and all(x["vis"] and x["sel"] and x["st"] > 0 for x in m1), str(m1))
+        pg.evaluate("document.querySelector('#ceDetail .ce-setrow[data-ezrow=\"4\"]').click()")
         time.sleep(0.8)
         m2 = pg.evaluate(measure, 4)
         s2 = pg.evaluate("SE.selCond")
-        check("#1726·#2529 미리보기 칸에서 5번째 줄 클릭 → 두 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
-              s2 == {"side": "sell", "idx": 4} and len(m2) == 2 and all(x["vis"] and x["sel"] for x in m2), f"{s2} {m2}")
+        check("#1726·#2529 편집 카드 칸에서 5번째 줄 클릭 → 그 줄로 자동 스크롤 + 선택 강조",
+              s2 == {"side": "sell", "idx": 4} and len(m2) == 1 and all(x["vis"] and x["sel"] for x in m2), f"{s2} {m2}")
         pg.evaluate("document.querySelector('#ceDetail .ce-setrow[data-ezrow=\"22\"]').click()")
         time.sleep(0.8)
         m3 = pg.evaluate(measure, 22)
         s3 = pg.evaluate("SE.selCond")
-        check("#1726·#2529 편집 카드 칸에서 23번째 줄 클릭 → 두 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
-              s3 == {"side": "sell", "idx": 22} and len(m3) == 2 and all(x["vis"] and x["sel"] for x in m3), f"{s3} {m3}")
+        check("#1726·#2529 편집 카드 칸에서 23번째 줄 클릭 → 그 줄로 자동 스크롤 + 선택 강조",
+              s3 == {"side": "sell", "idx": 22} and len(m3) == 1 and all(x["vis"] and x["sel"] for x in m3), f"{s3} {m3}")
         pg.click("#ceRevert")
         time.sleep(0.7)
         pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
@@ -539,7 +540,6 @@ def t3_playwright():
                 cat: document.querySelector('.ce-cat-col'),
                 detail: document.querySelector('.ce-detail-col'),
                 set: document.querySelector('.ce-ez3-set'),
-                prev: document.querySelector('.ce-ez3-prev'),
             };
             const out = {};
             Object.entries(cols).forEach(([k, el]) => {
@@ -559,36 +559,30 @@ def t3_playwright():
                     catSh: catEl.scrollHeight, catCh: catEl.clientHeight,
                     docH: document.documentElement.scrollHeight};
         })()""")
-        check("#1898 ②·#2529 390px — 조건 목록·지표 목록·편집/미리보기 칸 고정 높이 해제(max-height none · overflow visible · 내부 스크롤 없음) · '단타' 그룹 카드와 A~F 여섯 줄 모두 잘리지 않고 세로로 흐름",
+        check("#1898 ②·#2529·#3195 390px — 조건 목록·지표 목록·편집 칸 고정 높이 해제(max-height none · overflow visible · 내부 스크롤 없음) · '단타' 그룹 카드와 A~F 여섯 줄 모두 잘리지 않고 세로로 흐름",
               all(v["mh"] == "none" and v["ov"] == "visible" and v["sh"] <= v["ch"] + 2 for v in l390b["out"].values())
               and l390b["listSh"] <= l390b["listCh"] + 2 and l390b["catSh"] <= l390b["catCh"] + 2
               and l390b["cardsN"] == 2 and l390b["cardsMaxBottom"] <= l390b["listColBottom"] + 1
               and l390b["rowsN"] == 6 and l390b["rowsMaxBottom"] <= l390b["setBottom"] + 1
               and l390b["out"]["list"]["b"] <= l390b["out"]["cat"]["t"] + 2
               and l390b["out"]["cat"]["b"] <= l390b["out"]["set"]["t"] + 2
-              and l390b["out"]["set"]["b"] <= l390b["out"]["prev"]["t"] + 2,
+              and "prev" not in l390b["out"],
               str(l390b)[:400])
 
         # --- #1977 ②: 390px — ceAlignRowHeights 의 행 높이 맞춤(min-height)·풋터 여백이 남아 있지 않고
         #     미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이가 없다
         l390c = pg.evaluate("""(() => {
-            const prevB = [...document.querySelectorAll('#ceSentence > .ce-prev-block')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
-            const prevI = [...document.querySelectorAll('#ceSentence .ce-prev-item')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
             const setH = [...document.querySelectorAll('#ceDetail .ce-setrow')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
-            const prevHost = document.getElementById('ceSentence'), setHost = document.getElementById('ceDetail');
-            return {prevB, prevI, setH,
-                    prevPb: prevHost.style.paddingBottom || '', setPb: setHost.style.paddingBottom || '',
-                    prevPbC: parseFloat(getComputedStyle(prevHost).paddingBottom) || 0,
+            const setHost = document.getElementById('ceDetail');
+            return {setH, setPb: setHost.style.paddingBottom || '',
                     setPbC: parseFloat(getComputedStyle(setHost).paddingBottom) || 0,
+                    prevHost: !!document.getElementById('ceSentence'),
                     docH: document.documentElement.scrollHeight};
         })()""")
-        check("#1977 ②·#2529 390px — 편집·미리보기 행 높이 맞춤(min-height) 해제 · 풋터 높이만큼의 아래 빈 여백 제거 · 미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이 0 · 잘림 없음",
-              len(l390c["setH"]) == 6 and len(l390c["prevI"]) == 6
+        check("#1977 ②·#2529·#3195 390px — 편집 카드 행 높이 맞춤(min-height) 해제 · 풋터 높이만큼의 아래 빈 여백 제거 · 미리보기 패널 없음 · 잘림 없음",
+              len(l390c["setH"]) == 6
               and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["setH"])
-              and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["prevI"])
-              and all(x["mh"] == "" for x in l390c["prevB"])
-              and l390c["prevPb"] == "" and l390c["setPb"] == ""
-              and l390c["prevPbC"] <= 12 and l390c["setPbC"] <= 12,
+              and l390c["setPb"] == "" and l390c["setPbC"] <= 12 and l390c["prevHost"] is False,
               str(l390c)[:300])
 
         # --- 카드 버튼 2줄(겹침 0) — 1440 · 390
@@ -688,7 +682,7 @@ def t3_playwright():
         st_after_cond = pg.evaluate("""(() => ({
             n: (SE.list || []).length,
             ceRowCnt: (document.getElementById('ceRowCnt') || {}).innerText,
-            cePrev: (document.getElementById('ceSentence') || {}).innerText,
+            cePrevGone: document.getElementById('ceSentence') === null,
             ceDetail: (document.getElementById('ceDetail') || {}).innerText,
             rail: (document.getElementById('ceEzCondList') || {}).innerText,
             sel: SE.sel,
@@ -696,8 +690,8 @@ def t3_playwright():
         api_cond = json.loads(_req(base, "/api/settings")[1])
         check("#1710 조건 전부 삭제(0개) 허용 — 저장 후 전략 0 · 화면 곳곳에 '조건 없음' 안내 · 오류 없음",
               st_after_cond["n"] == 0 and len(api_cond.get("strategies") or []) == 0
-              and "조건 없음" in st_after_cond["ceDetail"] and "조건 없음" in st_after_cond["cePrev"]
-              and "조건 없음" in st_after_cond["ceDetail"] and "조건 없음" in st_after_cond["rail"]
+              and "조건 없음" in st_after_cond["ceDetail"] and st_after_cond["cePrevGone"]
+              and "조건 없음" in st_after_cond["rail"]
               and st_after_cond["sel"] == "",
               f"n={st_after_cond['n']} api={len(api_cond.get('strategies') or [])}")
 

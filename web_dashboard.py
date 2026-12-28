@@ -3087,7 +3087,7 @@ class MarketData:
             raw = self.merge_live_minute_rows(raw, self.live_minute_rows(code))
         except Exception:
             pass
-        n = {"1m": 1, "5m": 5, "15m": 15}.get(tf, 1)
+        n = {"1m": 1, "3m": 3, "5m": 5, "10m": 10, "15m": 15}.get(tf, 1)
         bars = resample_bars(raw, n) if n > 1 else raw
         return bars, source, at, stale, warn
 
@@ -7206,12 +7206,20 @@ def build_stock_finder_payload(cfg):
 
 
 def _finder_minute_bars(data_dir, code, tfs, base8):
-    """기준일(장 마감) 이하 분봉만 — 캐시에서 읽기 전용 (조건 줄 봉 주기 1m/5m 용)."""
+    """기준일(장 마감) 이하 분봉만 — 캐시에서 읽기 전용 (조건 줄 봉 주기 1m/3m/5m/10m/15m 용).
+    3m·10m·15m 은 1m(또는 5m)에서 MtfContext 가 리샘플하므로 원봉만 읽는다."""
     out = {}
     if data_collector is None or not tfs:
         return out
     lim = int(base8) * 10000 + int(getattr(rule_engine, "MARKET_CLOSE", 1530))
+    want = set()
     for tf in tfs:
+        t = str(tf)
+        if t in ("1m", "3m", "5m", "10m", "15m"):
+            want.add("1m")
+            if t in ("5m", "10m", "15m"):
+                want.add("5m")
+    for tf in sorted(want):
         try:
             raw = data_collector.get_minute_bars(data_dir, code, tf, limit=1200)
         except Exception:
@@ -7263,7 +7271,7 @@ def build_stock_finder_scan(cfg, body):
         old = names.get(s["code"], ("", ""))
         if not old[0]:
             names[s["code"]] = (s.get("name") or "", s.get("market") or old[1])
-    need_tfs = sorted({r.get("tf") for r in rows if r.get("tf") in ("1m", "5m")})
+    need_tfs = sorted({r.get("tf") for r in rows if r.get("tf") in ("1m", "3m", "5m", "10m", "15m")})
     any_tf = any(r.get("tf") for r in rows)
     items = []
     scanned = skipped = 0
@@ -7622,13 +7630,13 @@ def build_order_simulate(cfg, body):
 
 def _rules_need_daily_prev_close(rules, base_tf=""):
     """조건식이 분봉에서 전일 일봉 종가(prev_close/daily_prev_close)를 쓰는지 — 일봉 자료를 함께 넘길지 판단."""
-    base_min = str(base_tf or "").strip() in ("1m", "5m", "15m")
+    base_min = str(base_tf or "").strip() in ("1m", "3m", "5m", "10m", "15m")
     for side in ("buy", "sell"):
         for r in (rules.get(side) or {}).get("rows") or []:
             if not r.get("on", True):
                 continue
             tf = str(r.get("tf") or "").strip()
-            row_min = (tf in ("1m", "5m", "15m")) or (not tf and base_min)
+            row_min = (tf in ("1m", "3m", "5m", "10m", "15m")) or (not tf and base_min)
             if not row_min:
                 continue
             p = r.get("params") or {}
@@ -7646,7 +7654,7 @@ def _rules_need_daily_prev_close(rules, base_tf=""):
                         continue
                     rtf = str(ref.get("tf") or "").strip()
                     if str(ref.get("item") or "") in ("prev_close", "daily_prev_close") \
-                            and ((rtf in ("1m", "5m", "15m")) or (not rtf and row_min)):
+                            and ((rtf in ("1m", "3m", "5m", "10m", "15m")) or (not rtf and row_min)):
                         return True
     return False
 
@@ -7660,8 +7668,8 @@ def build_strategy_backtest(cfg, body):
     if not CODE_RE.match(code):
         raise ValueError("종목코드는 영문·숫자 6자리여야 합니다.")
     tf = str(body.get("tf") or "D").strip()
-    if tf not in ("D", "W", "M", "1m", "5m", "15m"):
-        raise ValueError("tf 는 D/5m/1m/15m/W/M 중 하나입니다.")
+    if tf not in ("D", "W", "M", "1m", "3m", "5m", "10m", "15m"):
+        raise ValueError("tf 는 D/1m/3m/5m/10m/15m/W/M 중 하나입니다.")
     raw_rules = body.get("rules")
     doc, _ = load_watchlist_doc(cfg["watchlist"])
     settings = resolved_settings(doc)
@@ -7673,10 +7681,10 @@ def build_strategy_backtest(cfg, body):
     name = (symbols.get(code) or {}).get("name") or ""
     market = (symbols.get(code) or {}).get("market") or ""
     source, warn, fetched_at, stale, bars = "cache", "", "", False, []
-    if tf in ("1m", "5m", "15m"):
+    if tf in ("1m", "3m", "5m", "10m", "15m"):
         # #3484~#3486: 15분봉도 1분봉에서 리샘플해 과거 300봉을 채운다 — 이전에는 수집 DB 를 건너뛰고 실시간 1분 캐시(며칠 전 1봉)만 리샘플해 2봉만 나왔다
         if data_collector is not None:
-            mins = {"1m": 1, "5m": 5, "15m": 15}.get(tf, 1)
+            mins = {"1m": 1, "3m": 3, "5m": 5, "10m": 10, "15m": 15}.get(tf, 1)
             base_tf, mul = _minute_tf_base(mins)
             raw_rows = data_collector.get_minute_bars(cfg["data_dir"], code, tf=base_tf, limit=min(60000, 2500 * max(1, mul)))
             if len(raw_rows) < 2 and base_tf != "1m":
@@ -7687,9 +7695,9 @@ def build_strategy_backtest(cfg, body):
                 source = "cache(sqlite)"
         if len(bars) < 30:
             try:
-                got, src, at, stale, warn = cfg["market"].minute_bars(code, "1m" if tf == "15m" else tf)
-                if tf == "15m" and got:
-                    got = resample_bars(got, 15)
+                got, src, at, stale, warn = cfg["market"].minute_bars(code, "1m" if tf in ("1m", "3m", "5m", "10m", "15m") else tf)
+                if got and tf in ("3m", "5m", "10m", "15m"):
+                    got = resample_bars(got, {"3m": 3, "5m": 5, "10m": 10, "15m": 15}[tf])
                 # 수집 캐시에 이미 있는 봉보다 적으면(예: 15분봉 2봉) 그대로 덮지 않고 캐시를 유지한다
                 if got and (not bars or len(got) > len(bars)):
                     bars, source, fetched_at = got, src, at
@@ -7770,7 +7778,7 @@ def build_strategy_backtest(cfg, body):
                     notes["mtf"] = "일봉 데이터 없음: " + (str(e)[:60] or type(e).__name__)
         if len(daily_src) >= 2:
             bars_by_tf["1d"] = daily_src[-CHART_BARS:]
-    if need_tf & {"1m", "5m", "15m"}:
+    if need_tf & {"1m", "3m", "5m", "10m", "15m"}:
         one = bars if tf == "1m" else []
         if not one and data_collector is not None:
             one = data_collector.get_minute_bars(cfg["data_dir"], code, tf="1m", limit=2500)
@@ -7814,8 +7822,8 @@ def _cached_scan_bars(cfg, code, tf, rules):
         except Exception:
             return []
 
-    if tf in ("1m", "5m", "15m"):
-        mins = {"1m": 1, "5m": 5, "15m": 15}.get(tf, 1)
+    if tf in ("1m", "3m", "5m", "10m", "15m"):
+        mins = {"1m": 1, "3m": 3, "5m": 5, "10m": 10, "15m": 15}.get(tf, 1)
         base_tf, mul = _minute_tf_base(mins)
         raw = _min(base_tf, min(60000, 2500 * max(1, mul)))
         if len(raw) < 2 and base_tf != "1m":
@@ -7833,8 +7841,17 @@ def _cached_scan_bars(cfg, code, tf, rules):
     need_tf = set()
     for sd in ("buy", "sell"):
         for r in (rules.get(sd) or {}).get("rows") or []:
-            if r.get("on", True) and r.get("tf"):
+            if not r.get("on", True):
+                continue
+            if r.get("tf"):
                 need_tf.add(str(r.get("tf")))
+            if r.get("key") == "eztp" and rule_engine is not None:
+                ez = ((r.get("params") or {}).get("eztp") or {})
+                for ref in (ez.get("left"), ez.get("right")):
+                    if isinstance(ref, dict) and ref.get("kind", "item") != "value":
+                        tt = rule_engine.normalize_tf(ref.get("tf"))
+                        if tt:
+                            need_tf.add(tt)
     if _rules_need_daily_prev_close(rules, tf):
         need_tf.add("1d")
     if need_tf & {"1d", "1w"}:
@@ -7844,7 +7861,7 @@ def _cached_scan_bars(cfg, code, tf, rules):
             daily_src = []
         if len(daily_src) >= 2:
             by_tf["1d"] = daily_src[-CHART_BARS:]
-    if need_tf & {"1m", "5m", "15m"}:
+    if need_tf & {"1m", "3m", "5m", "10m", "15m"}:
         one = bars if tf == "1m" else _min("1m", 2500)
         if len(one) >= 2:
             by_tf["1m"] = one[-400:]
@@ -7868,7 +7885,7 @@ def build_strategy_examples(cfg, body):
     rules = rule_engine.normalize_rules(raw_rules, strict=False)
     side = "sell" if str(body.get("side") or "").strip().lower() == "sell" else "buy"
     tf = str(body.get("tf") or "D").strip()
-    if tf not in ("D", "W", "M", "1m", "5m", "15m"):
+    if tf not in ("D", "W", "M", "1m", "3m", "5m", "10m", "15m"):
         tf = "D"
     symbols = normalize_symbols(doc) if doc else []
     limit = max(1, min(80, _int(body.get("limit"), 80)))
@@ -11602,15 +11619,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <span class="ce-vertag" id="ceVerTag" title="저장할 때마다 이력이 쌓입니다 — [버전 이력] 탭에서 되살리기">v1 · 만듦</span>
           </div>
           <!-- #2529 2열 통합 — 중복이던 '조건식 N줄'(읽기 전용 빈 박스) 칼럼을 없애고 [줄 설정 = 실제 편집 카드 1열] + [미리보기(한글 요약) 1열]만 두고, 아래에 전폭 타점 차트 -->
+          <!-- #3195 대표님 스케치 정본: 상하 2단 카드가 문장을 그대로 읽히게 되므로 우측 '미리보기' 영역은 제거하고 편집 카드를 전폭으로 -->
           <div class="ce-ez3" id="ceEz3">
             <div class="ce-ez3-col ce-ez3-set" id="ceEditCol">
               <div class="ce-ez3-h" id="ceRowCnt">조건식 0줄</div>
               <div class="ce-setlist" id="ceDetail"></div>
-            </div>
-            <div class="ce-ez3-col ce-ez3-prev" id="cePreviewSentence">
-              <!-- #6866 미리보기 머리줄에 안내 문구를 합쳐 행 시작 높이를 편집 카드와 맞춘다 -->
-              <div class="ce-ez3-h ce-prev-h">미리보기 <span class="ce-prev-sub" id="cePreviewSide">아래를 모두 충족하면 매수 신호</span></div>
-              <div class="ce-sentence" id="ceSentence"></div>
             </div>
           <!-- #2529·#2610 대표 스케치: 시장 조건 · 수식 관계식 바를 상단 조건 편집 박스 바로 아래 · 타점 차트 바로 위로 올리고 가로 100% 확장 -->
           <div class="ce-ez3-foot" id="ceEzFoot">
@@ -12779,8 +12792,8 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #6881 eztpc.com 정본 배치 — 왼쪽 조건식 칼럼(화면 아래까지) | 오른쪽 영역(위 미리보기│줄 설정, 아래 타점 차트) */
 /* #2529·#2610 대표 스케치 3단 정본 — ① 상단: [줄 설정=편집 카드 1열] | [미리보기 1열] (중복 '조건식 N줄' 칼럼 제거)
    ② 중단: 시장 조건 · 수식 관계식 바 가로 100%   ③ 하단: 타점 차트 가로 100% (세로 살짝 축소 — 한 화면에 3단이 스크롤 없이) */
-.ce-ez3{display:grid;grid-template-columns:minmax(0,60fr) minmax(0,40fr);grid-template-rows:minmax(0,1fr) auto minmax(190px,38%);min-height:0;flex:1 1 auto;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
-.ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:1px solid var(--line)}
+.ce-ez3{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto minmax(190px,38%);min-height:0;flex:1 1 auto;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
+.ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:0}
 .ce-ez3 > .ce-ez3-prev{grid-column:2;grid-row:1;border-right:0}
 .ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2;position:static;display:flex;align-items:center;gap:3px 12px;flex-wrap:wrap;padding:3px 10px;border-top:1px solid var(--line);background:#12171d;box-shadow:none;min-width:0}
 .ce-ez3 > .ce-ez3-foot .ce-marketrow{padding:0 10px 0 0;border-right:1px solid var(--line);margin:0;flex:0 0 auto}
@@ -12835,6 +12848,40 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-edit-sent .ce-on,.ce-edit-head .ce-x{flex:0 0 auto}
 .ce-edit-head .ce-ltr{margin-top:0}
 .ce-edit-head .ce-grip{color:#4d5866;font-size:10px;cursor:grab;flex:0 0 auto;line-height:20px}
+.ce-edit-grow{flex:1 1 auto;min-width:0}
+/* #3163·#3178 대표님 스케치 정본 — 상하 2단 수직 열 정렬 (① 봉주기·몇봉전·항목 · ② 봉주기·몇봉전·항목·보다·수치·조건) */
+.ce-2grid{display:grid;grid-template-columns:14px 68px 52px minmax(110px,210px) 30px minmax(0,auto) auto;align-items:start;gap:3px 4px;min-width:0;width:100%;max-width:660px}
+.ce-2grid > *{min-width:0}
+.ce-2grid .ce-num{margin:4px 0 0}
+.ce-2grid .ce-tfsel{width:100%;height:22px;font-size:11px;padding:0 1px;margin:0}
+.ce-2grid .ce-offl{gap:2px;font-size:10px;min-height:22px}
+.ce-2grid .ce-offl input{width:30px;height:22px;font-size:11px;padding:0 2px;margin:0;text-align:right}
+.ce-2grid .ce-offl span{font-size:10px;color:#9fb0c4}
+.ce-2item{display:flex;flex-wrap:wrap;align-items:center;gap:2px 3px;min-width:0}
+.ce-2item select{height:22px;font-size:11px;padding:0 2px;margin:0;min-width:70px;max-width:170px;flex:0 0 auto}
+.ce-2item .ce-setp{font-size:10px;gap:2px;white-space:nowrap}
+.ce-2item .ce-setp input{width:38px;min-width:0;height:22px;font-size:11px;padding:0 2px;margin:0;text-align:right}
+.ce-2item .ce-setp select{height:22px;font-size:10.5px;padding:0 2px;margin:0}
+.ce-2item .ce-setp i{font-size:10px;color:#7f8b99}
+.ce-2item .ce-psep{color:#7f8b99}
+.ce-2grid .ce-rel{font-size:11px;color:#9fb0c4;white-space:nowrap;line-height:22px}
+.ce-rhs{display:inline-flex;align-items:center;gap:2px;min-width:0;min-height:22px;white-space:nowrap;justify-content:flex-end}
+.ce-rhs input[type=number]{width:46px;min-width:0;height:22px;font-size:11px;padding:0 2px;margin:0;text-align:right}
+.ce-rhs .ce-w{font-size:10.5px;color:#9fb0c4}
+.ce-2grid .ce-opsel{width:auto;min-width:46px;max-width:84px;height:22px;font-size:11px;padding:0 2px;margin:0}
+.ce-2ph{display:block;min-height:22px}
+@media (max-width:900px){
+  .ce-2grid{grid-template-columns:14px 46px 34px minmax(56px,1fr) auto minmax(0,auto) auto;gap:3px 2px;max-width:none}
+  .ce-2item select{min-width:56px;max-width:100%;flex:0 0 auto}
+  .ce-2grid .ce-tfsel,.ce-2item select,.ce-2grid .ce-opsel{font-size:10.5px}
+  .ce-2grid .ce-tfsel{padding:0}
+  .ce-2grid .ce-offl input{width:30px}
+  .ce-2grid .ce-opsel{min-width:40px;max-width:72px;font-size:10px;padding:0 1px}
+  .ce-2item .ce-setp{font-size:9.5px}
+  .ce-2item .ce-setp input{width:30px}
+  .ce-rhs input[type=number]{width:40px}
+  .ce-rhs .ce-w{font-size:10px}
+}
 /* 카드 사이 연결선 + 그리고(AND)/또는(OR) 배지 — 누르면 전환 (#2481·#2529) */
 .ce-joinline{display:flex;align-items:center;gap:6px;padding:0 2px;color:#6f7f92;font-size:10px;line-height:1.2;height:15px}
 .ce-joinline::before,.ce-joinline::after{content:"";flex:1 1 auto;height:1px;background:#2a3745}
@@ -25014,12 +25061,10 @@ function ceValText(v){
 function ezItems(){ return (SE.eztp && Array.isArray(SE.eztp.items)) ? SE.eztp.items : []; }
 function ezExtraItems(){ return (SE.eztp && Array.isArray(SE.eztp.extra_items)) ? SE.eztp.extra_items : []; }
 function ezItem(key){ const it = ezItems().find(x => x.key === key) || ezExtraItems().find(x => x.key === key); return it || {key: key, label: String(key || ""), unit: "원", params: [], cat: "기타"}; }
-/* #5385 라이브 대조: 비교 드롭다운은 6종만 (보다 크다·이상·보다 작다·이하·같다·사이) — 상향돌파·하향이탈은 없음 */
-function ezOps(){ const all = (SE.eztp && Array.isArray(SE.eztp.ops) && SE.eztp.ops.length) ? SE.eztp.ops
-  : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]];
-  const six = all.filter(o => o[0] !== "cross_up" && o[0] !== "cross_down"); return six.length ? six : all; }
+/* #3163~#3170 대표님 스케치 정본: 비교 연산자 8종 전부 정식 노출 — 상향돌파(cross_up)·하향이탈(cross_down) 포함(엔진 평가 지원 확인) */
 function ezAllOps(){ return (SE.eztp && Array.isArray(SE.eztp.ops) && SE.eztp.ops.length) ? SE.eztp.ops
-  : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]]; }
+  : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"],["cross_up","상향돌파"],["cross_down","하향이탈"]]; }
+function ezOps(){ return ezAllOps(); }
 function ezOpLabel(op){ const f = ezAllOps().find(o => o[0] === op); return f ? f[1] : ({">": "보다 크다", ">=": "이상", "<": "보다 작다", "<=": "이하", "==": "같다", cross_up: "상향돌파", cross_down: "하향이탈", between: "사이"}[op] || op); }
 function ezOpSym(op){ return ({gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=", between: "사이", cross_up: "상향돌파", cross_down: "하향이탈"}[op] || op); }
 /* #5385 eztpc 자연어 비교 문구 — 오른쪽이 지표면 위/아래/돌파/이탈/사이/같다, 숫자면 보다 크다/이상/… */
@@ -25029,7 +25074,7 @@ function ezOpWord(op, rightKind){
 function ezOpOptText(op, rightKind){
   return ezOpLabel(op);
 }
-function ezTfs(){ return (SE.eztp && Array.isArray(SE.eztp.tfs) && SE.eztp.tfs.length) ? SE.eztp.tfs : [["1m","1분봉"],["5m","5분봉"],["1d","일봉"]]; }
+function ezTfs(){ return (SE.eztp && Array.isArray(SE.eztp.tfs) && SE.eztp.tfs.length) ? SE.eztp.tfs : [["1m","1분봉"],["3m","3분봉"],["5m","5분봉"],["10m","10분봉"],["15m","15분봉"],["1d","일봉"]]; }
 function ezTfLabel(tf){ const f = ezTfs().find(o => o[0] === (tf || "1d")); return f ? f[1] : "일봉"; }
 function ezTemplates(){ return (SE.eztp && Array.isArray(SE.eztp.templates)) ? SE.eztp.templates : []; }
 function ezDefaultParams(itemKey){ const p = {}; (ezItem(itemKey).params || []).forEach(ps => { p[ps.k] = ps.def; }); return p; }
@@ -25156,14 +25201,17 @@ function ceEztpParamsHtml(ref, which, idx){
   const it = ezItem(ref.item); const ps = it.params || [];
   if (!ps.length) return "";
   const id = idx == null ? "" : String(idx);
+  /* #3203·#3207 기간형 지표 파라미터를 한글로 읽기 쉽게 — 기간 시작 FROM ~ 끝 TO(봉 전) / 기간 N 봉 */
+  const pLabel = p => (p.k === "rangeStart" ? "기간 시작" : (p.k === "barsAgo" ? "끝" : (p.label || p.k)));
   return ps.map(p => {
     const v = (ref.params && ref.params[p.k] != null) ? ref.params[p.k] : p.def;
+    const pre = p.k === "barsAgo" ? `<span class="ce-psep">~ </span>` : "";
     if (p.type === "select"){
       let opts = (p.options || []).slice();
       if (p.k === "buyConditionId") opts = [["", "수동/전체 매수 조건"]].concat(ceLinkedBuys().map(x => [x.id, x.label]));
-      return `<label class="ce-setp">${esc(p.label)} <select data-ezparam="${esc(p.k)}" data-ezwhich="${which}" data-ezi="${id}">${opts.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>`;
+      return `<label class="ce-setp">${pre}${esc(pLabel(p))} <select data-ezparam="${esc(p.k)}" data-ezwhich="${which}" data-ezi="${id}">${opts.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select></label>`;
     }
-    return `<label class="ce-setp">${esc(p.label)} <input type="number" data-ezparam="${esc(p.k)}" data-ezwhich="${which}" data-ezi="${id}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}">${p.unit ? `<i>${esc(p.unit)}</i>` : ""}</label>`;
+    return `<label class="ce-setp">${pre}${esc(pLabel(p))} <input type="number" data-ezparam="${esc(p.k)}" data-ezwhich="${which}" data-ezi="${id}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}">${p.unit ? `<i>${esc(p.unit)}</i>` : ""}</label>`;
   }).join("");
 }
 /* 왼쪽 '조건식' 열 — 줄마다 ① 지표·조사(가/이) · ② 비교 대상(지표 또는 숫자)+값/보정 %+비교 · × 삭제 */
@@ -25189,7 +25237,17 @@ function ceParamTimeHtml(key, p, k, id){
   return `<input type="time" class="ce-time-in" data-cep="${esc(k)}"${id ? ` id="${id}"` : ""} value="${esc(v)}" title="${esc((ps.label || k) + " HH:MM")}">`;
 }
 
-/* 오른쪽 '줄 설정' 통합 편집 카드 — EZTP ①·②·비교: 1줄차 사람이 읽는 문장 순서(① 지표 · 비교 · ② 지표/숫자), 2줄차 봉 주기·몇 봉 전·파라미터 compact (#2529) */
+/* #3163·#3178 대표님 스케치 정본 — EZTP 조건 카드 상하 2단 수직 정렬:
+   ① [봉 주기 ▾] [0] 봉 [종가 ▾] (기간 등 파라미터)   가
+   ② [봉 주기 ▾] [1] 봉 [종가 ▾] (기간 등 파라미터)   보다 [ 1 % ] [ >= ▾ ]
+   · 상단 열 제목 타이틀 없음 · 우측 중복 설명 문장 없음
+   · 분봉 선택은 드롭다운(#3183) · 숫자 모드일 때 ② 봉 주기·몇 봉 전 칸은 자리만 유지하고 비움 */
+function ceEztpTfSel(which, cur, idx){
+  const id = idx == null ? "" : String(idx);
+  const nm = which === "left" ? "① 봉 주기" : "② 봉 주기";
+  return `<select class="ce-tfsel" data-eztfsel="${which}" data-eztf="${which}" data-ezi="${id}" id="ez${which === "left" ? "Left" : "Right"}Tf_${id}" title="${nm} — ${esc(ezTfs().map(o => o[1]).join("·"))}">` +
+    ezTfs().map(o => `<option value="${esc(o[0])}"${o[0] === (cur || "1d") ? " selected" : ""}>${esc(o[1])}</option>`).join("") + `</select>`;
+}
 function ceRenderEztpDetail(row, side, i){
   const e = ezNorm(row);
   const L = ceLetter(i);
@@ -25198,10 +25256,11 @@ function ceRenderEztpDetail(row, side, i){
   const acctL = itL.cat === "계좌";
   const on = row.on !== false;
   const selc = SE.selCond && SE.selCond.side === side && SE.selCond.idx === i ? " sel" : "";
-  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(ezOpLabel(o[0]))}</option>`).join("");
+  const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(ezOpSym(o[0]))}</option>`).join("");
   const rightSel = right.kind === "item" ? right.item : "__num__";
   const rightOpts = ceEztpItemOpts(rightSel) + `<option value="__num__"${rightSel === "__num__" ? " selected" : ""}>숫자</option>`;
   const unit = right.kind === "value" ? (right.unit || itL.unit || "원") : "%";
+  const ph = `<span class="ce-2ph" aria-hidden="true"></span>`;
   let rhs = "";
   if (right.kind === "item"){
     if (e.op === "between"){
@@ -25214,28 +25273,35 @@ function ceRenderEztpDetail(row, side, i){
   } else {
     rhs = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(right.value)}"><span class="ce-w">${esc(unit)}</span>`;
   }
-  let sub = `<span class="ce-offl">① 봉 주기 ${ceEztpTfSeg("left", left.tf, i)}</span>`;
-  if (!acctL) sub += `<label class="ce-offl">① 몇 봉 전 <input type="number" data-ezoff="left" data-ezi="${i}" id="ezLeftOff_${i}" min="0" max="500" step="1" value="${esc(left.offset || 0)}"><span>봉 전</span></label>`;
-  sub += ceEztpParamsHtml(left, "left", i);
+  const lParams = ceEztpParamsHtml(left, "left", i);
+  const tfL = acctL ? ph : ceEztpTfSel("left", left.tf, i);
+  const offL = acctL ? ph : `<label class="ce-offl" title="① 몇 봉 전"><input type="number" data-ezoff="left" data-ezi="${i}" id="ezLeftOff_${i}" min="0" max="500" step="1" value="${esc(left.offset || 0)}"><span>봉</span></label>`;
+  let tfR = ph, offR = ph, rParams = "";
   if (right.kind === "item"){
     const itR = ezItem(right.item);
-    if (itR.cat !== "계좌") sub += `<span class="ce-offl">② 봉 주기 ${ceEztpTfSeg("right", right.tf, i)}</span><label class="ce-offl">② 몇 봉 전 <input type="number" data-ezoff="right" data-ezi="${i}" id="ezRightOff_${i}" min="0" max="500" step="1" value="${esc(right.offset || 0)}"><span>봉 전</span></label>`;
-    sub += ceEztpParamsHtml(right, "right", i);
+    if (itR.cat !== "계좌"){
+      tfR = ceEztpTfSel("right", right.tf, i);
+      offR = `<label class="ce-offl" title="② 몇 봉 전"><input type="number" data-ezoff="right" data-ezi="${i}" id="ezRightOff_${i}" min="0" max="500" step="1" value="${esc(right.offset || 0)}"><span>봉</span></label>`;
+    }
+    rParams = ceEztpParamsHtml(right, "right", i);
   }
   return `<div class="ce-setrow eztp${on ? "" : " off"}${selc}" data-ezrow="${i}" data-cecond="${side}:${i}">` +
     `<div class="ce-edit-head">` +
       `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
       `<span class="ce-ltr lc${i % 8}">${L}</span>` +
-      `<div class="ce-edit-sent">` +
-        `<select class="ce-keysel" data-ezf="left" data-ezi="${i}" id="ezLeftItem_${i}" title="① 기준 지표">${ceEztpItemOpts(left.item)}</select>` +
-        `<span class="ce-josa">${ceEztpJosa(itL.label)}</span>` +
-        `<select class="ce-ops" data-ezf="op" data-ezi="${i}" id="ezOp_${i}" title="비교">${opOpts}</select>` +
-        `<select class="ce-refsel" data-ezf="right" data-ezi="${i}" id="ezRightItem_${i}" title="② 비교 대상">${rightOpts}</select>` +
-        rhs +
-      `</div>` +
+      `<span class="ce-edit-grow"></span>` +
       ceOnBtnHtml(side, i, on) + ceDelBtnHtml(side, i) +
     `</div>` +
-    `<div class="ce-edit-sub">${sub}</div>` +
+    `<div class="ce-2grid">` +
+      `<span class="ce-num">①</span>` + tfL + offL +
+      `<span class="ce-2item"><select class="ce-keysel" data-ezf="left" data-ezi="${i}" id="ezLeftItem_${i}" title="① 기준 지표">${ceEztpItemOpts(left.item)}</select>${lParams}</span>` +
+      `<span class="ce-rel">${ceEztpJosa(itL.label)}</span>` + ph + ph +
+      `<span class="ce-num">②</span>` + tfR + offR +
+      `<span class="ce-2item"><select class="ce-refsel" data-ezf="right" data-ezi="${i}" id="ezRightItem_${i}" title="② 비교 대상">${rightOpts}</select>${rParams}</span>` +
+      `<span class="ce-rel">보다</span>` +
+      `<span class="ce-rhs">${rhs}</span>` +
+      `<select class="ce-opsel" data-ezf="op" data-ezi="${i}" id="ezOp_${i}" title="비교">${opOpts}</select>` +
+    `</div>` +
   `</div>`;
 }
 function ceAddEztpTemplate(id, forceSide){
@@ -25433,8 +25499,8 @@ function ceWrapParen(){
 let CE_SCROLL_SYNC_UNTIL = 0;
 function ceSyncLock(ms){ CE_SCROLL_SYNC_UNTIL = Math.max(CE_SCROLL_SYNC_UNTIL, Date.now() + (ms || 60)); }
 function ceColScrollers(){
-  /* #2529 2열 통합 — [줄 설정=편집 카드 1열] · [미리보기 1열]만 남았다 */
-  return [".ce-ez3-set", ".ce-ez3-prev"].map(s => document.querySelector(s)).filter(Boolean);
+  /* #3195 우측 미리보기 영역 제거 — 편집 카드 1열만 남았다 */
+  return [".ce-ez3-set"].map(s => document.querySelector(s)).filter(Boolean);
 }
 function ceBindColSync(){
   const cols = ceColScrollers();
@@ -25852,6 +25918,15 @@ function ceOnFieldChange(ev){
   if (el.id === "ceTabSel") return;
   const ctx = ceRowOf(el); if (!ctx) return;
   const row = ctx.row, idx = ctx.idx;
+  if (el.tagName === "SELECT" && el.dataset && el.dataset.eztfsel !== undefined){
+    if (row.key !== "eztp") return;
+    const e = ezNorm(row);
+    const ref = el.dataset.eztfsel === "left" ? e.left : e.right;
+    ref.tf = el.value || "1d";
+    ceMarkDirty("봉 주기를 바꿨습니다 (저장 전)");
+    ceRenderAll();
+    return;
+  }
   if (el.tagName === "SELECT" && el.dataset && el.dataset.ezf !== undefined){
     if (row.key !== "eztp") return;
     const e = ezNorm(row);

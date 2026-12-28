@@ -3017,14 +3017,14 @@ class Bot:
         봇은 일봉 기준으로 평가하므로 분봉만 돌려준다 — 15m 는 MtfContext 가 1m/5m 에서 리샘플한다.
         캐시·공급원이 없으면 빈 dict (호출부가 '데이터 없음 → 미충족'으로 안전하게 처리).
         """
-        want = {str(t) for t in (tfs or []) if str(t) in ("1m", "5m", "15m")}
+        want = {str(t) for t in (tfs or []) if str(t) in ("1m", "3m", "5m", "10m", "15m")}
         if not want or data_collector is None:
             return {}
         read = set()
-        if "1m" in want:
+        if "1m" in want or "3m" in want or "10m" in want:
             read.add("1m")
-        if "5m" in want:
-            read.update(("1m", "5m"))          # 5m 이 비었으면 1m 에서 리샘플
+        if want & {"5m", "10m", "15m"}:
+            read.update(("1m", "5m"))          # 5m·10m·15m 은 1m/5m 에서 MtfContext 가 리샘플
         if "15m" in want:
             read.update(("1m", "5m"))
         out = {}
@@ -3142,7 +3142,7 @@ class Bot:
         if active_rows:
             _tfs_fn = getattr(rule_engine, "rows_tfs", None)
             if _tfs_fn is not None:
-                need_min = set(_tfs_fn(active_rows)) & {"1m", "5m", "15m"}
+                need_min = set(_tfs_fn(active_rows)) & {"1m", "3m", "5m", "10m", "15m"}
 
         def bars_of(code):
             if code not in bar_cache:
@@ -3475,7 +3475,7 @@ class Bot:
             sl = rule_slots.strategy_slots_of(c)
             en = {slot: [r for r in sl[slot] if r["enabled"]] for slot in rule_slots.SLOTS}
             card_slots.append((c, sl, en))
-            need_min |= (rule_slots.slot_rules_tfs(sl) & {"1m", "5m", "15m"})
+            need_min |= (rule_slots.slot_rules_tfs(sl) & {"1m", "3m", "5m", "10m", "15m"})
         out["cards"] = [str(c.get("id") or "") for c in cards]
         bar_cache, eval_cache = {}, {}
 
