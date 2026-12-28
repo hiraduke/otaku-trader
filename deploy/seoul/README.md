@@ -39,6 +39,28 @@
 - 로컬 PC(환경변수 없음)는 기존 동작 그대로다: `live_trading_locked` 는 `false`, 실전매매 로컬 게이트도 그대로.
 - 모의(dry·live) · 전략 편집 · 설정 저장 · 백테스트 · 조회는 정상 동작한다.
 
+## 관리자 전용 스위치 2개 (#2643 · #2644 · 기본값 OFF)
+
+기본값은 둘 다 `false` 이며, OFF 일 때 위 3중 잠금과 `remote_guard` 차단은 **100% 그대로**다.
+
+| 스위치 | 환경변수 | ON 일 때 admin 세션에서 허용되는 것 |
+|---|---|---|
+| `allow_real_keys` | `OTAKU_SERVER_ALLOW_REAL_KEYS` | 실계좌(`real`) API 키 저장·조회(`/api/keys` `save_account`·`select_account`·`delete_account`·`set_enabled`, 구형 `{real:{...}}` 포함 · `reset_token` 은 계속 차단) |
+| `allow_admin_real_orders` | `OTAKU_ALLOW_ADMIN_REAL_ORDERS` | 실전 매수·매도 주문 경로(`/api/manual_order` mode=real · `/api/control` `start_real`·`once(real)`·`resume`·`select_real` · `/api/settings` `allow_real_nxt` 변경 · `/api/order_cancel`·`/api/order_modify` mode=real) |
+
+- 두 스위치는 서로 독립이다. 한쪽만 ON 이면 다른 쪽 경로는 계속 잠긴다.
+- **실전 주문 스위치(`allow_admin_real_orders`)는 대표님이 계좌에 입금하신 뒤에만 켜 주세요**(부이 #2606).
+  스위치를 켜도 실전 주문 확인은 그대로다 — 차트 가격선 드래그 주문·기본 주문 모두 `confirmReal("실전 주문 확인")` 팝업을 거치고,
+  서버도 `confirm_real: true` 없는 실전 주문은 400 으로 거절한다(스위치 ON 이어도 동일).
+- admin 로그인 세션의 **설정 화면 → 증권사 API 관리 → 서버 스위치** 토글이며, 재시작 없이 즉시 반영된다.
+  ON 으로 켜는 것은 한국어 확인 팝업(`confirm`)과 API `confirm: true` 가 필수고, OFF 는 확인 없이 즉시다.
+- **우선순위**: 관리자 화면 토글 값(`_dashboard/server_switches.json` 저장) > `.env` 환경변수 > 기본값 OFF.
+  → 저장된 관리자 토글이 없으면 `.env` 값이 초기값이고, 그것도 없으면 OFF 다.
+  → 관리자가 화면에서 바꾼 값은 JSON 으로 저장되어 서버 재시작 후에도 유지된다(초기화하려면 파일을 지우거나 화면에서 OFF).
+  → `server_lock.py --require-lock` CLI 는 `.env` 기준 기본 잠금만 검사한다(런타임 토글 저장 파일은 보지 않는다).
+- **보안 경계는 항상 유지**: 비로그인 `401`, `viewer` 역할 `403`, API 응답의 키·시크릿·계좌번호 평문 비노출(끝 4자리 마스킹·상태값만).
+- `deploy/seoul/verify-paper.sh` 의 실전 잠금 검사는 스위치가 **OFF** 인 상태를 전제로 한다(스위치를 켜 두면 admin 실전 차단 검사는 의도적으로 실패한다).
+
 ## 설치 절차 (비니 총괄본부장 · 서버 root)
 
 ### 1) 소스 받기 (이 PR이 `main` 에 들어간 뒤)

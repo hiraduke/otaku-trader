@@ -37,6 +37,16 @@ Policy
     POST /api/keys — 모의(paper) 계좌 관리 4동작만 (PR #72 범위 그대로)
   실전(real) 주문·전환·실계좌 키 입력·allow_real_nxt·shutdown·tunnel 은 서버 모드에서도
   계속 차단한다. viewer 는 서버 모드에서도 403 이다.
+* 관리자 전용 스위치 2개 (#2643·#2644 · 기본값 OFF = 기존 차단 100% 그대로):
+  · `allow_real_keys`(OTAKU_SERVER_ALLOW_REAL_KEYS / admin 설정 토글) ON + admin 세션:
+    POST /api/keys 실계좌(real) 계좌 관리(save_account·select_account·delete_account·set_enabled,
+    구형 {real:{...}} 덮어쓰기 포함)만 허용한다. reset_token·토큰 초기화는 계속 차단.
+  · `allow_admin_real_orders`(OTAKU_ALLOW_ADMIN_REAL_ORDERS / admin 설정 토글) ON + admin 세션:
+    POST /api/manual_order(mode=real), /api/control start_real·once(real)·resume,
+    POST /api/settings allow_real_nxt 변경, POST /api/order_cancel·/api/order_modify(mode=real)
+    만 허용한다. manual_order 의 confirm_real 확인은 스위치 ON 이어도 그대로 필요하다.
+  · GET/POST /api/server_switches — admin 세션만 허용(스위치 상태 조회·토글).
+    viewer 403 · 비로그인 401 은 그대로다.
 * Anything else remote is denied (HTTP 403) with a structured audit record.
 
 The module is pure standard library and imports nothing from the dashboard.
@@ -135,6 +145,7 @@ REMOTE_ADMIN_GET_ALLOWLIST = frozenset(
         "/api/balance",
         "/api/quotes",
         "/api/orderbook",
+        "/api/server_switches",
     }
 )
 
@@ -252,6 +263,10 @@ REASON_REMOTE_SETTINGS_ALLOWED = "remote_settings_allowed"
 REASON_REMOTE_POST_ALLOWED = "remote_post_allowed"
 REASON_REMOTE_PAPER_KEYS_ALLOWED = "remote_paper_keys_allowed"
 REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED = "remote_server_mode_admin_allowed"
+#: #2643·#2644 — admin 전용 스위치 ON 시 허용 사유 코드 (기본값 OFF 면 나오지 않는다)
+REASON_REMOTE_REAL_KEYS_ALLOWED = "remote_admin_real_keys_allowed"
+REASON_REMOTE_REAL_ORDERS_ALLOWED = "remote_admin_real_orders_allowed"
+REASON_REMOTE_SERVER_SWITCHES_ALLOWED = "remote_admin_server_switches_allowed"
 
 REASON_REMOTE_AUTH_REQUIRED = "remote_auth_required"
 REASON_REMOTE_ADMIN_ONLY = "remote_admin_only"
@@ -280,6 +295,9 @@ _REASON_TEXT_KO = {
     REASON_REMOTE_POST_ALLOWED: "외부 접속 admin 허용 쓰기 엔드포인트입니다.",
     REASON_REMOTE_PAPER_KEYS_ALLOWED: "외부 접속 admin 의 모의투자(paper) 계좌 관리만 허용합니다.",
     REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED: "서울 서버 모드의 원격 admin 허용 운영 기능입니다(실전 주문·실전 전환·실계좌 키는 계속 차단).",
+    REASON_REMOTE_REAL_KEYS_ALLOWED: "관리자 스위치(실계좌 API 키 허용)가 켜진 admin 세션의 실계좌 계좌 관리 요청입니다.",
+    REASON_REMOTE_REAL_ORDERS_ALLOWED: "관리자 스위치(실전 주문 허용)가 켜진 admin 세션의 실전 주문 경로 요청입니다.",
+    REASON_REMOTE_SERVER_SWITCHES_ALLOWED: "admin 세션의 서버 스위치 조회·변경 요청입니다.",
     REASON_REMOTE_AUTH_REQUIRED: "외부 접속은 로그인과 역할 확인이 필요합니다.",
     REASON_REMOTE_ADMIN_ONLY: "외부 접속에서 이 역할에는 허용되지 않는 엔드포인트입니다.",
     REASON_MANUAL_ORDER_BLOCKED: "외부 접속에서는 수동 주문이 모든 모드에서 차단됩니다.",
@@ -485,6 +503,44 @@ def is_paper_keys_management(body: Any) -> bool:
     return True
 
 
+def _server_switch_enabled(name: str) -> bool:
+    """관리자 전용 스위치 최종 상태 — server_lock 의 런타임 토글 > 환경변수 > 기본값 false.
+
+    server_lock 을 불러올 수 없으면 환경변수만으로 같은 기준으로 판정한다(fail-safe: 기본 OFF).
+    """
+    try:
+        import server_lock  # 같은 폴더 · 표준 라이브러리 전용
+        if hasattr(server_lock, "switch_value"):
+            return bool(server_lock.switch_value(name))
+    except Exception:
+        pass
+    env_name = {
+        "allow_real_keys": "OTAKU_SERVER_ALLOW_REAL_KEYS",
+        "allow_admin_real_orders": "OTAKU_ALLOW_ADMIN_REAL_ORDERS",
+    }.get(name, "")
+    return str(os.environ.get(env_name, "")).strip().lower() in ("1", "true", "yes", "on", "y")
+
+
+def is_admin_keys_management(body: Any) -> bool:
+    """관리자 스위치(실계좌 키 허용) ON 일 때 admin 이 쓸 수 있는 계좌 키 관리 요청인지.
+
+    허용: ``save_account``(account dict 필요) · ``select_account`` · ``delete_account`` ·
+    ``set_enabled``, 그리고 action 없는 구형 ``{"paper": {...}}`` / ``{"real": {...}}`` 덮어쓰기.
+    ``reset_token``·알 수 없는 action 은 계속 False(차단).
+    """
+    payload = _as_payload_dict(body)
+    action = _normalize_str(payload.get("action"))
+    if action in REMOTE_KEYS_PAPER_ACTIONS:
+        if action == "save_account" and not isinstance(payload.get("account"), Mapping):
+            return False
+        return True
+    if action is None:
+        for kind in ("paper", "real"):
+            if isinstance(payload.get(kind), Mapping):
+                return True
+    return False
+
+
 def find_key_path(obj: Any, target_key: str = REAL_NXT_SETTING_KEY, prefix: str = "") -> Optional[str]:
     """Recursively search for ``target_key`` in dicts/lists.
 
@@ -632,10 +688,28 @@ def check_remote_access(
     # 4) Explicit remote blocks (checked for viewer and admin alike).
     if p == "/api/manual_order":
         mode = _extract_control_mode(payload)
+        # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 일 때만 실전 수동 주문 경로 허용
+        if r == "admin" and mode == REMOTE_CONTROL_REAL_MODE and _server_switch_enabled(
+                "allow_admin_real_orders"):
+            return _allow(
+                REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"action": "manual_order", "mode": mode, "admin_real_orders": True},
+            )
         return _block(
             REASON_MANUAL_ORDER_BLOCKED, method=m, path=p, role=r, is_remote=True,
             extra_audit={"action": "manual_order", "mode": mode},
         )
+
+    # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 일 때만 실전 미체결 정정·취소 경로 허용
+    # (스위치 OFF · viewer · mode!=real 은 기존과 동일하게 아래 기본 거부로 흘려보낸다)
+    if p in ("/api/order_cancel", "/api/order_modify"):
+        mode = _extract_control_mode(payload)
+        if (m == "POST" and r == "admin" and mode == REMOTE_CONTROL_REAL_MODE
+                and _server_switch_enabled("allow_admin_real_orders")):
+            return _allow(
+                REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"action": p.rsplit("/", 1)[-1], "mode": mode, "admin_real_orders": True},
+            )
 
     if p == "/api/auth/password":
         return _block(REASON_PASSWORD_CHANGE_BLOCKED, method=m, path=p, role=r, is_remote=True)
@@ -655,6 +729,15 @@ def check_remote_access(
                 REASON_REMOTE_PAPER_KEYS_ALLOWED, method=m, path=p, role=r, is_remote=True,
                 extra_audit={"paper_account_only": True,
                              "action": _normalize_str(payload.get("action"))},
+            )
+        # #2643·#2644: admin 세션 + 실계좌 키 스위치 ON 일 때만 실계좌(real) 계좌 관리 허용
+        if (m == "POST" and p == "/api/keys" and r == "admin"
+                and _server_switch_enabled("allow_real_keys")
+                and is_admin_keys_management(payload)):
+            return _allow(
+                REASON_REMOTE_REAL_KEYS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"admin_real_keys": True,
+                             "action": _normalize_str(payload.get("action")) or "legacy"},
             )
         return _block(REASON_KEYS_WRITE_BLOCKED, method=m, path=p, role=r, is_remote=True)
 
@@ -682,6 +765,13 @@ def check_remote_access(
     if p == "/api/settings" and m == "POST":
         setting_path = find_key_path(payload, REAL_NXT_SETTING_KEY)
         if setting_path is not None:
+            # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 일 때만 allow_real_nxt 변경 허용
+            if r == "admin" and _server_switch_enabled("allow_admin_real_orders"):
+                return _allow(
+                    REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit={"setting": REAL_NXT_SETTING_KEY, "setting_path": setting_path,
+                                 "admin_real_orders": True},
+                )
             return _block(
                 REASON_ALLOW_REAL_NXT_BLOCKED, method=m, path=p, role=r, is_remote=True,
                 extra_audit={"setting": REAL_NXT_SETTING_KEY, "setting_path": setting_path},
@@ -691,12 +781,26 @@ def check_remote_access(
                 REASON_REMOTE_SETTINGS_ALLOWED, method=m, path=p, role=r, is_remote=True,
             )
 
+    # #2643·#2644: admin 세션의 서버 스위치 조회·변경 — viewer 는 아래 viewer 분기에서 403
+    if p == "/api/server_switches" and m == "POST":
+        if r == "admin":
+            return _allow(
+                REASON_REMOTE_SERVER_SWITCHES_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                extra_audit={"admin_only": True},
+            )
+
     # 6) POST /api/control action matrix (admin only).
     if p == "/api/control" and m == "POST":
         action = _normalize_str(payload.get("action"))
         mode = _extract_control_mode(payload)
         if action == REMOTE_CONTROL_ONCE_ACTION:
             if mode == REMOTE_CONTROL_REAL_MODE:
+                # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 일 때만 once(real) 허용
+                if r == "admin" and _server_switch_enabled("allow_admin_real_orders"):
+                    return _allow(
+                        REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                        extra_audit={"action": action, "mode": mode, "admin_real_orders": True},
+                    )
                 return _block(
                     REASON_CONTROL_ONCE_REAL_BLOCKED, method=m, path=p, role=r, is_remote=True,
                     extra_audit={"action": action, "mode": mode},
@@ -720,6 +824,12 @@ def check_remote_access(
             return _block(REASON_REMOTE_ADMIN_ONLY, method=m, path=p, role=r, is_remote=True,
                           extra_audit=extra)
         if action in REMOTE_CONTROL_BLOCKED_ACTIONS:
+            # #2643·#2644: admin 세션 + 실전 주문 스위치 ON 일 때만 start_real·resume 허용
+            if r == "admin" and _server_switch_enabled("allow_admin_real_orders"):
+                return _allow(
+                    REASON_REMOTE_REAL_ORDERS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit={"action": action, "mode": mode, "admin_real_orders": True},
+                )
             return _block(
                 REASON_CONTROL_ACTION_BLOCKED, method=m, path=p, role=r, is_remote=True,
                 extra_audit={"action": action, "mode": mode},
@@ -821,6 +931,7 @@ __all__ = [
     "REMOTE_KEYS_PAPER_ACTIONS",
     "KEYS_RESPONSE_REDACT_FIELDS",
     "is_paper_keys_management",
+    "is_admin_keys_management",
     "GuardDecision",
     "RemoteAccessDenied",
     "check_remote_access",

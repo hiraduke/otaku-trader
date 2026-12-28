@@ -2530,6 +2530,535 @@ def t21_서버모드_실전잠금(run_dir):
 
 
 
+def t21b_서버스위치_관리자토글(run_dir):
+    """#2643·#2644 — 실계좌 키·실전 주문 스위치(기본 OFF) + admin 설정 토글·확인 팝업·401/403 유지 검증."""
+    import tempfile
+    print("\n[21-b] #2643·#2644 — 서버 스위치 2개(기본 OFF · admin 토글 · 한국어 확인 팝업 · 401/403 유지)")
+    sys.path.insert(0, HERE)
+    import server_lock as sl
+    import remote_guard as rg
+    import web_dashboard as wd
+
+    # 1) server_lock 단위 판정 — 기본값 false · 기존 잠금 100% 동일
+    check("스위치 기본값 false — env 없음 → allow_real_keys·allow_admin_real_orders 모두 OFF",
+          sl.switch_value("allow_real_keys", {}) is False
+          and sl.switch_value("allow_admin_real_orders", {}) is False)
+    check("기본 false — 서버 모드 잠금 기존과 동일(role 없음·admin·viewer 모두 잠금 · 실계좌 키도 잠금)",
+          sl.live_trading_locked({"OTAKU_SERVER_MODE": "1"}) is True
+          and sl.live_trading_locked({"OTAKU_SERVER_MODE": "1"}, role="admin") is True
+          and sl.live_trading_locked({"OTAKU_SERVER_MODE": "1"}, role="viewer") is True
+          and sl.real_keys_locked({"OTAKU_SERVER_MODE": "1"}, role="admin") is True)
+    check("env OTAKU_ALLOW_ADMIN_REAL_ORDERS=true — admin 만 실전 잠금 해제 · 비로그인/viewer 는 잠금 유지",
+          sl.live_trading_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_ALLOW_ADMIN_REAL_ORDERS": "true"}, role="admin") is False
+          and sl.live_trading_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_ALLOW_ADMIN_REAL_ORDERS": "true"}) is True
+          and sl.live_trading_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_ALLOW_ADMIN_REAL_ORDERS": "true"}, role="viewer") is True)
+    check("스위치 독립 — 실전 주문 스위치만 ON 이면 실계좌 키는 계속 잠금 · 실계좌 키 스위치만 ON 이면 실전 주문은 계속 잠금",
+          sl.real_keys_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_ALLOW_ADMIN_REAL_ORDERS": "true"}, role="admin") is True
+          and sl.live_trading_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}, role="admin") is True)
+    check("env OTAKU_SERVER_ALLOW_REAL_KEYS=true — admin 실계좌 키 잠금만 해제(viewer 는 잠금 유지)",
+          sl.real_keys_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}, role="admin") is False
+          and sl.real_keys_locked({"OTAKU_SERVER_MODE": "1", "OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}, role="viewer") is True)
+    check("로컬 PC(env 없음) 기존 동작 유지 — live_trading_locked·real_keys_locked 모두 False",
+          sl.live_trading_locked({}) is False and sl.real_keys_locked({}, role="admin") is False)
+
+    # 2) 저장 JSON · 재시작 보존 · 우선순위(관리자 토글 > .env > 기본값 OFF)
+    td_sw = tempfile.mkdtemp(prefix="srv_sw_")
+    try:
+        sf = os.path.join(td_sw, "server_switches.json")
+        sl.configure_switch_store(sf)
+        sl.set_switch("allow_real_keys", True)
+        try:
+            disk_sw = json.load(open(sf, encoding="utf-8"))
+        except Exception:
+            disk_sw = {}
+        check("관리자 토글 저장 JSON — server_switches.json 에 즉시 기록(updated_at 포함 · 키·시크릿 없음)",
+              (disk_sw.get("switches") or {}).get("allow_real_keys") is True and bool(disk_sw.get("updated_at")),
+              str(disk_sw.get("switches")))
+        sl.reset_runtime_switches()
+        check("메모리만 비우면(파일 미로드) env 기본값 OFF 로 돌아감", sl.switch_value("allow_real_keys", {}) is False)
+        sl.configure_switch_store(sf)
+        check("재시작 시뮬레이션(같은 저장 파일 재로드) — 저장된 관리자 토글 값이 유지되고 env 보다 우선",
+              sl.switch_value("allow_real_keys", {}) is True
+              and sl.switch_source("allow_real_keys", {}) == "runtime")
+        sl.set_switch("allow_real_keys", False)
+        sl.reset_runtime_switches()
+        sl.configure_switch_store(sf)
+        check("토글 OFF 저장 후 재로드 — 저장된 관리자 OFF 가 env true 보다 우선해 OFF 유지",
+              sl.switch_value("allow_real_keys", {"OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}) is False)
+        sl.configure_switch_store(os.path.join(td_sw, "fresh.json"))
+        check("저장 파일이 없으면 .env true 가 초기값 ON (source=env)",
+              sl.switch_value("allow_real_keys", {"OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}) is True
+              and sl.switch_source("allow_real_keys", {"OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}) == "env")
+    finally:
+        sl.configure_switch_store(None)
+        sl.reset_runtime_switches()
+        shutil.rmtree(td_sw, ignore_errors=True)
+
+    # 3) remote_guard 단위 판정 — 기본 OFF 차단 · 런타임 토글 ON/OFF 즉시 반영 · viewer/비로그인 불변
+    def _rg_allowed(role):
+        cases = [("POST", "/api/control", {"action": "start_real", "confirm_real": True}),
+                 ("POST", "/api/control", {"action": "once", "mode": "real", "confirm_real": True}),
+                 ("POST", "/api/control", {"action": "resume"}),
+                 ("POST", "/api/manual_order", {"mode": "real", "code": "005930", "side": "buy", "qty": 1}),
+                 ("POST", "/api/order_cancel", {"mode": "real", "code": "005930", "odno": "1"}),
+                 ("POST", "/api/order_modify", {"mode": "real", "code": "005930", "odno": "1", "price": 10000}),
+                 ("POST", "/api/keys", {"action": "save_account", "account": {"kind": "real", "app_key": "X", "app_secret": "Y", "account": "1"}}),
+                 ("POST", "/api/keys", {"real": {"app_key": "X"}}),
+                 ("POST", "/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}})]
+        return [(p, rg.check_remote_access(m, p, role, b, is_remote=True).allowed) for m, p, b in cases]
+
+    sl.reset_runtime_switches()
+    check("remote_guard 기본 OFF — admin 도 실전 주문·real 수동주문·실계좌 키·allow_real_nxt 모두 차단(기존 동작 · select_real 화면전환은 가드 통과 후 대시보드 잠금) ",
+          all(not ok for _, ok in _rg_allowed("admin")))
+    check("remote_guard select_real 은 기존과 동일하게 가드 허용(화면 전환 전용) · 스위치와 무관",
+          rg.check_remote_access("POST", "/api/control", "admin", {"action": "select_real", "confirm_real": True}, is_remote=True).allowed)
+    sl.set_switch("allow_admin_real_orders", True)
+    _a_ord = _rg_allowed("admin")
+    check("remote_guard 실전 주문 스위치만 ON — admin start_real·once(real)·resume·manual_order(real)·allow_real_nxt 허용 · 실계좌 키는 계속 차단",
+          all(ok for p, ok in _a_ord if p != "/api/keys") and all(not ok for p, ok in _a_ord if p == "/api/keys"))
+    check("실전 주문 스위치 ON 이어도 미체결 정정·취소는 mode=real admin 만 허용 — mode=live·viewer·mode 없음은 차단",
+          rg.check_remote_access("POST", "/api/order_cancel", "admin", {"mode": "real", "code": "005930", "odno": "1"}, is_remote=True).allowed
+          and rg.check_remote_access("POST", "/api/order_modify", "admin", {"mode": "real", "code": "005930", "odno": "1", "price": 10000}, is_remote=True).allowed
+          and not rg.check_remote_access("POST", "/api/order_cancel", "admin", {"mode": "live", "code": "005930", "odno": "1"}, is_remote=True).allowed
+          and not rg.check_remote_access("POST", "/api/order_cancel", "viewer", {"mode": "real", "code": "005930", "odno": "1"}, is_remote=True).allowed
+          and not rg.check_remote_access("POST", "/api/order_cancel", "admin", {"code": "005930", "odno": "1"}, is_remote=True).allowed)
+    check("실전 주문 스위치 ON 이어도 viewer·비로그인은 실전 경로 403 유지",
+          all(not ok for _, ok in _rg_allowed("viewer")) and all(not ok for _, ok in _rg_allowed(None)))
+    sl.set_switch("allow_real_keys", True)
+    d_keys = rg.check_remote_access("POST", "/api/keys", "admin",
+                                    {"action": "save_account", "account": {"kind": "real", "label": "x", "app_key": "K"}},
+                                    is_remote=True)
+    d_reset = rg.check_remote_access("POST", "/api/keys", "admin", {"action": "reset_token"}, is_remote=True)
+    check("remote_guard 실계좌 키 스위치 ON — admin 실계좌 save_account 허용(remote_admin_real_keys_allowed) · 토큰 초기화·viewer 는 계속 차단",
+          d_keys.allowed and d_keys.reason_code == "remote_admin_real_keys_allowed"
+          and not d_reset.allowed
+          and not rg.check_remote_access("POST", "/api/keys", "viewer", {"action": "save_account", "account": {"kind": "real", "app_key": "K"}}, is_remote=True).allowed)
+    check("remote_guard /api/server_switches — admin GET/POST 허용 · viewer·비로그인 차단",
+          rg.check_remote_access("GET", "/api/server_switches", "admin", is_remote=True).allowed
+          and rg.check_remote_access("POST", "/api/server_switches", "admin", {"switch": "allow_real_keys"}, is_remote=True).allowed
+          and not rg.check_remote_access("GET", "/api/server_switches", "viewer", is_remote=True).allowed
+          and not rg.check_remote_access("POST", "/api/server_switches", "viewer", {}, is_remote=True).allowed
+          and not rg.check_remote_access("GET", "/api/server_switches", None, is_remote=True).allowed)
+    sl.set_switch("allow_admin_real_orders", False)
+    sl.set_switch("allow_real_keys", False)
+    check("토글 OFF 즉시 반영 — remote_guard 다시 전부 차단(기존 동작)", all(not ok for _, ok in _rg_allowed("admin")))
+    sl.reset_runtime_switches()
+
+    # 4) 화면 소스 정적 검증 — admin 전용 스위치 영역 · 한국어 confirm 팝업 · 토글 API 연결
+    _html = wd.HTML
+    check("설정 화면에 admin 전용 서버 스위치 영역(기본 hidden · 재시작 불필요 안내 · 비로그인/viewer 비노출) 존재",
+          'id="serverSwitchesBox"' in _html and 'serverSwitchesBox" hidden' in _html
+          and 'id="swAllowRealKeys"' in _html and 'id="swAllowAdminRealOrders"' in _html
+          and "loadServerSwitches" in _html and '"/api/server_switches"' in _html)
+    check("스위치 ON 전환은 한국어 확인 팝업(window.confirm) 필수 · 취소하면 꺼진 상태 유지 · API 에도 confirm:true 전송",
+          "window.confirm(m.confirm)" in _html and "켜시겠습니까" in _html
+          and "chkEl.checked = false" in _html and "confirm: want === true" in _html)
+    check("스위치 화면 문구 — 두 스위치 독립 · 우선순위(관리자 토글 > .env > 기본값 OFF) · 401/403·키 원문 비노출 유지 안내",
+          all(k in _html for k in ("OTAKU_SERVER_ALLOW_REAL_KEYS", "OTAKU_ALLOW_ADMIN_REAL_ORDERS",
+                                   "두 스위치는 서로 독립", "재시작 후에도 유지", "비로그인 401", "viewer) 403")))
+    # 부이 #2606·#2800 확인 — 실전 주문 스위치 ON 이어도 차트 드래그 주문·기본 주문의 실전 확인 팝업(confirmReal) 유지
+    try:
+        import chart_order_lines as col
+        _djs = col.order_lines_js()
+    except Exception:
+        _djs = ""
+    check("실전 주문 확인 팝업 유지 — 차트 가격선 드래그 주문도 mode=real 이면 confirmReal('실전 주문 확인') 팝업 + confirm_real:true 전송(스위치와 무관 · 기본 주문 팝업도 유지)",
+          'if (m === "real")' in _djs and 'confirmReal("실전 주문 확인"' in _djs and "confirm_real: true" in _djs
+          and 'confirmReal("실전 주문 확인"' in _html and "confirm_real:true" in _html,
+          f"drag_js={len(_djs)}")
+
+    # 5) 실제 서버(서버 모드 · 로그인 필수) HTTP 검증
+    sw_port = PORT + 14
+    sw_run = os.path.join(WORK, "serverswitches")
+    shutil.rmtree(sw_run, ignore_errors=True)
+    os.makedirs(sw_run, exist_ok=True)
+    shutil.copyfile(os.path.join(WORK, "run", "watchlist.json"), os.path.join(sw_run, "watchlist.json"))
+    admin_pw = "SwitchAdmin-2468"
+    viewer_pw = "SwitchViewer-1357"
+    env_sw = dict(ENV)
+    for _k in ("OTAKU_SERVER_ALLOW_REAL_KEYS", "OTAKU_ALLOW_ADMIN_REAL_ORDERS",
+               "KIS_REAL_APP_KEY", "KIS_REAL_APP_SECRET", "KIS_REAL_ACCOUNT",
+               "KIS_PAPER_APP_KEY", "KIS_PAPER_APP_SECRET", "KIS_PAPER_ACCOUNT"):
+        env_sw.pop(_k, None)
+    env_sw.update({"OTAKU_SERVER_MODE": "1", "OTAKU_LIVE_TRADING_ENABLED": "false",
+                   "KIS_DASH_LOCAL_BYPASS": "0", "OTAKU_ADMIN_PASSWORD": admin_pw,
+                   "OTAKU_VIEWER_PASSWORD": viewer_pw,
+                   "KIS_KEYS_FILE": os.path.join(sw_run, ".kis_keys.json")})
+    sw_base = f"http://127.0.0.1:{sw_port}"
+    proc_holder = {"p": None}
+
+    def start_sw_server(run_dir, env_extra=None):
+        e = dict(env_sw)
+        if env_extra:
+            e.update(env_extra)
+        os.makedirs(run_dir, exist_ok=True)
+        if not os.path.exists(os.path.join(run_dir, "watchlist.json")):
+            shutil.copyfile(os.path.join(WORK, "run", "watchlist.json"), os.path.join(run_dir, "watchlist.json"))
+        e["KIS_KEYS_FILE"] = os.path.join(run_dir, ".kis_keys.json")
+        proc_holder["p"] = subprocess.Popen(
+            [sys.executable, DASH, "--port", str(sw_port), "--strict-port", "--no-local-bypass",
+             "--data-dir", run_dir, "--watchlist", os.path.join(run_dir, "watchlist.json"),
+             "--mock-base", MOCK_BASE, "--no-browser"],
+            env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return wait_http(sw_base + "/api/health")
+
+    def stop_sw_server():
+        p = proc_holder.get("p")
+        if p is None:
+            return
+        p.terminate()
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        proc_holder["p"] = None
+
+    def sreq(path, data=None, cookie=None, remote=False, method=None):
+        h = {"Content-Type": "application/json"}
+        if remote:
+            h["CF-Connecting-IP"] = "203.0.113.88"
+            h["X-Forwarded-For"] = "203.0.113.88"
+        if cookie:
+            h["Cookie"] = cookie
+        b = json.dumps(data).encode() if data is not None else None
+        rq = urllib.request.Request(sw_base + path, data=b, headers=h,
+                                    method=method or ("POST" if b is not None else "GET"))
+        try:
+            with urllib.request.urlopen(rq, timeout=15) as r:
+                raw = r.read().decode()
+                try:
+                    j = json.loads(raw or "{}")
+                except ValueError:
+                    j = {"_raw": raw[:200]}
+                return r.status, j, dict(r.headers)
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode()
+            try:
+                j = json.loads(raw or "{}")
+            except ValueError:
+                j = {"_raw": raw[:200]}
+            return e.code, j, dict(e.headers)
+
+    def slogin(name, pw, remote=False):
+        st_l, j_l, hd_l = sreq("/api/auth/login", {"visitor_name": name, "password": pw}, remote=remote)
+        return st_l, j_l, (hd_l.get("Set-Cookie") or "").split(";")[0].strip()
+
+    REAL_KEY = "TESTKEY-ONLY-0001"
+    REAL_SECRET = "TESTSECRET-ONLY-0002"
+    REAL_ACCT = "00000000-01"
+    LEG_KEY = "TESTLEGACY-ONLY-0004"
+    LEG_SECRET = "TESTLEGACY-ONLY-0005"
+    LEG_ACCT = "00000000-02"
+    try:
+        if not start_sw_server(sw_run):
+            check("서버 스위치 시험용 서버 기동(--no-local-bypass · 서버 모드 · 127.0.0.1)", False)
+        else:
+            st, h, _ = sreq("/api/health")
+            check("기본 상태 /api/health — server_mode=true · live_trading_locked=true(스위치 OFF 기본 잠금)",
+                  st == 200 and h.get("server_mode") is True and h.get("live_trading_locked") is True, f"http={st}")
+            # 비로그인 401
+            st_gs, _, _ = sreq("/api/server_switches")
+            st_ps, _, _ = sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": True, "confirm": True})
+            st_k1, _, _ = sreq("/api/keys")
+            st_k2, _, _ = sreq("/api/keys", {"action": "save_account", "account": {"kind": "real", "app_key": "X"}})
+            st_c1, _, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True})
+            st_m1, _, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1})
+            check("비로그인 요청 401 유지 — /api/server_switches GET·POST · /api/keys GET·POST · /api/control · /api/manual_order",
+                  all(s == 401 for s in (st_gs, st_ps, st_k1, st_k2, st_c1, st_m1)),
+                  str((st_gs, st_ps, st_k1, st_k2, st_c1, st_m1)))
+            st_a, j_a, ack = slogin("스위치관리자", admin_pw)
+            st_v, j_v, vck = slogin("스위치조회자", viewer_pw)
+            check("admin·viewer 로그인 200(역할 구분)",
+                  st_a == 200 and j_a.get("role") == "admin" and bool(ack)
+                  and st_v == 200 and j_v.get("role") == "viewer" and bool(vck),
+                  f"admin={st_a} viewer={st_v}")
+            # viewer 403
+            vg, vj, _ = sreq("/api/server_switches", cookie=vck, remote=True)
+            vp, vpj, _ = sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": True, "confirm": True},
+                              cookie=vck, remote=True)
+            vk, vkj, _ = sreq("/api/keys", {"action": "save_account", "account": {"kind": "real", "app_key": "X"}},
+                              cookie=vck, remote=True)
+            vc, vcj, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=vck, remote=True)
+            vm, vmj, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1}, cookie=vck, remote=True)
+            check("viewer 403 유지 — /api/server_switches GET·POST · 실계좌 키 저장 · 실전 시작 · 실전 수동 주문",
+                  all(s == 403 for s in (vg, vp, vk, vc, vm)), str((vg, vp, vk, vc, vm)))
+            # admin 스위치 조회 — 기본 OFF
+            g0, jg0, _ = sreq("/api/server_switches", cookie=ack)
+            sw0 = (jg0.get("switches") or {})
+            check("admin GET /api/server_switches — 기본값 둘 다 OFF · source=default · env 변수명 안내 · 비밀값 없음",
+                  g0 == 200 and jg0.get("ok") is True
+                  and sw0.get("allow_real_keys", {}).get("enabled") is False
+                  and sw0.get("allow_admin_real_orders", {}).get("enabled") is False
+                  and sw0.get("allow_real_keys", {}).get("source") == "default"
+                  and sw0.get("allow_real_keys", {}).get("env") == "OTAKU_SERVER_ALLOW_REAL_KEYS"
+                  and sw0.get("allow_admin_real_orders", {}).get("env") == "OTAKU_ALLOW_ADMIN_REAL_ORDERS",
+                  f"http={g0} {str(sw0)[:120]}")
+            # 기본 OFF 잠금 그대로
+            k_def, jkd, _ = sreq("/api/keys", {"action": "save_account", "select": True,
+                                               "account": {"kind": "real", "label": "실계좌시도", "app_key": REAL_KEY,
+                                                           "app_secret": REAL_SECRET, "account": REAL_ACCT}}, cookie=ack, remote=True)
+            lk_def, jlkd, _ = sreq("/api/keys", {"action": "save_account", "select": True,
+                                                "account": {"kind": "real", "label": "실계좌시도", "app_key": REAL_KEY,
+                                                            "app_secret": REAL_SECRET, "account": REAL_ACCT}}, cookie=ack)
+            cr_def, jcrd, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack, remote=True)
+            cl_def, jcld, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack)
+            cs_def, jcsd, _ = sreq("/api/control", {"action": "select_real", "confirm_real": True}, cookie=ack, remote=True)
+            mr_def, jmrd, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                                         "confirm_real": True}, cookie=ack, remote=True)
+            oc_def, jocd, _ = sreq("/api/order_cancel", {"mode": "real", "code": CODE, "odno": "X1"}, cookie=ack, remote=True)
+            nx_def, jnxd, _ = sreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True},
+                                   cookie=ack, remote=True)
+            check("기본 OFF — 원격 admin 실계좌 키 저장·start_real·manual_order(real)·order_cancel(real)·allow_real_nxt 모두 403 차단 · select_real 은 403 live_trading_locked",
+                  k_def == 403 and jkd.get("error") == "forbidden_remote_action"
+                  and cr_def == 403 and jcrd.get("error") == "forbidden_remote_action"
+                  and cs_def == 403 and jcsd.get("live_trading_locked") is True
+                  and mr_def == 403 and jmrd.get("error") == "forbidden_remote_action"
+                  and oc_def == 403 and jocd.get("error") == "forbidden_remote_action"
+                  and nx_def == 403 and jnxd.get("error") == "forbidden_remote_action",
+                  str((k_def, cr_def, cs_def, mr_def, oc_def, nx_def)))
+            check("기본 OFF — 로그인 admin 로컬 직접 접속도 start_real·실계좌 키 저장 403 live_trading_locked(기존 잠금 100% 유지)",
+                  lk_def == 403 and jlkd.get("live_trading_locked") is True
+                  and cl_def == 403 and jcld.get("live_trading_locked") is True,
+                  str((lk_def, cl_def)))
+            kd_get, jkdg, _ = sreq("/api/keys", cookie=ack, remote=True)
+            check("기본 OFF — GET /api/keys 는 200 이지만 실계좌 키 목록 비노출(real_keys_allowed=false) · 저장된 실계좌 없음",
+                  kd_get == 200 and jkdg.get("real_keys_allowed") is False
+                  and not ((jkdg.get("accounts") or {}).get("real"))
+                  and not ((jkdg.get("keys") or {}).get("real")),
+                  f"http={kd_get}")
+            # ON 은 confirm 필수 + 잘못된 스위치 거절
+            nc, jnc, _ = sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": True}, cookie=ack, remote=True)
+            bad, jbad, _ = sreq("/api/server_switches", {"switch": "no_such", "enabled": True, "confirm": True}, cookie=ack, remote=True)
+            check("스위치 ON 은 확인(confirm: true) 필수 — 없으면 400 confirm_required · 한국어 안내 · 잘못된 스위치 이름 400",
+                  nc == 400 and jnc.get("confirm_required") is True and "한국어 확인" in (jnc.get("error") or "")
+                  and bad == 400, f"{nc}/{bad}")
+            # allow_real_keys ON
+            onk, jonk, _ = sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": True, "confirm": True},
+                                cookie=ack, remote=True)
+            check("admin 원격 토글 — allow_real_keys ON 확인하면 200 · enabled=true · source=runtime · 즉시 반영",
+                  onk == 200 and jonk.get("ok") is True
+                  and (jonk.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is True
+                  and (jonk.get("switches") or {}).get("allow_real_keys", {}).get("source") == "runtime"
+                  and (jonk.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is False,
+                  f"http={onk}")
+            # 실계좌 키 저장·조회·선택·삭제 (스위치 ON)
+            k1, jk1, _ = sreq("/api/keys", {"action": "save_account", "select": True,
+                                            "account": {"kind": "real", "label": "검증실계좌", "app_key": REAL_KEY,
+                                                        "app_secret": REAL_SECRET, "account": REAL_ACCT}}, cookie=ack, remote=True)
+            blob1 = json.dumps(jk1, ensure_ascii=False)
+            real_id = ((jk1.get("saved") or {}).get("id") or "")
+            check("실계좌 키 스위치 ON — 원격 admin 실계좌 save_account 200 · 응답에 키·시크릿·계좌번호 평문 미노출(끝 4자리 마스킹만)",
+                  k1 == 200 and jk1.get("ok") is True and (jk1.get("saved") or {}).get("kind") == "real" and bool(real_id)
+                  and REAL_KEY not in blob1 and REAL_SECRET not in blob1 and REAL_ACCT not in blob1
+                  and (jk1.get("keys") or {}).get("real", {}).get("app_key") == "등록됨(끝 4자리 0001)"
+                  and (jk1.get("keys") or {}).get("real", {}).get("account") == "등록됨(끝 4자리 0-01)",
+                  f"http={k1} {str(jk1)[:120]}")
+            k2, jk2, _ = sreq("/api/keys", cookie=ack, remote=True)
+            blob2 = json.dumps(jk2, ensure_ascii=False)
+            accts_real = ((jk2.get("accounts") or {}).get("real") or {}).get("accounts") or []
+            row_real = next((x for x in accts_real if x.get("id") == real_id), None)
+            check("실계좌 키 스위치 ON — GET /api/keys 에 실계좌 목록 포함 · 키·시크릿·계좌번호 평문 미노출(끝 4자리만)",
+                  k2 == 200 and jk2.get("real_keys_allowed") is True and row_real is not None
+                  and row_real.get("app_key") == "등록됨(끝 4자리 0001)"
+                  and row_real.get("app_secret") == "등록됨(끝 4자리 0002)"
+                  and row_real.get("account") == "등록됨(끝 4자리 0-01)"
+                  and REAL_KEY not in blob2 and REAL_SECRET not in blob2 and REAL_ACCT not in blob2,
+                  f"http={k2} rows={len(accts_real)}")
+            # 주문 스위치는 아직 OFF → 실전 주문 경로는 계속 차단(독립)
+            ind1, jind1, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack, remote=True)
+            ind2, jind2, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack)
+            ind3, jind3, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "confirm_real": True},
+                                  cookie=ack, remote=True)
+            check("스위치 독립 — 실계좌 키 스위치만 ON 이면 실전 주문(start_real 원격/로컬 · manual_order) 계속 차단",
+                  ind1 == 403 and jind1.get("error") == "forbidden_remote_action"
+                  and ind2 == 403 and jind2.get("live_trading_locked") is True
+                  and ind3 == 403, str((ind1, ind2, ind3)))
+            sel, jsel, _ = sreq("/api/keys", {"action": "select_account", "kind": "real", "id": real_id}, cookie=ack, remote=True)
+            en, jen, _ = sreq("/api/keys", {"action": "set_enabled", "kind": "real", "id": real_id, "enabled": True}, cookie=ack, remote=True)
+            res_tok, jrt, _ = sreq("/api/keys", {"action": "reset_token"}, cookie=ack, remote=True)
+            leg, jleg, _ = sreq("/api/keys", {"real": {"app_key": LEG_KEY, "app_secret": LEG_SECRET, "account": LEG_ACCT}},
+                                cookie=ack, remote=True)
+            blobl = json.dumps(jleg, ensure_ascii=False)
+            check("실계좌 키 스위치 ON — select_account·set_enabled·구형 {real:{...}} 저장 200 · 토큰 초기화(reset_token)는 계속 403 차단 · 평문 미노출",
+                  sel == 200 and jsel.get("ok") is True and en == 200 and jen.get("enabled") is True
+                  and res_tok == 403 and leg == 200 and jleg.get("ok") is True
+                  and LEG_KEY not in blobl and LEG_SECRET not in blobl and LEG_ACCT not in blobl,
+                  str((sel, en, res_tok, leg)))
+            # 실계좌 키 디스크 반영 + 저장소 밖 평문 누출 없음
+            try:
+                disk_keys = json.load(open(os.path.join(sw_run, ".kis_keys.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                disk_keys = {}
+            disk_real = (disk_keys.get("accounts") or {}).get("real") or []
+            check("실계좌 키 디스크 반영(.kis_keys.json) — 스위치 ON 저장 성공 확인",
+                  any(a.get("id") == real_id and a.get("app_key") == REAL_KEY for a in disk_real)
+                  or (disk_keys.get("real") or {}).get("app_key") in (REAL_KEY, LEG_KEY),
+                  str(len(disk_real)))
+            leaked = []
+            for _root, _dirs, _files in os.walk(sw_run):
+                for _fn in _files:
+                    _fp = os.path.join(_root, _fn)
+                    if os.path.abspath(_fp) == os.path.abspath(os.path.join(sw_run, ".kis_keys.json")):
+                        continue
+                    try:
+                        _txt = open(_fp, "r", encoding="utf-8", errors="ignore").read()
+                    except OSError:
+                        continue
+                    if any(s in _txt for s in (REAL_KEY, REAL_SECRET, REAL_ACCT, LEG_KEY, LEG_SECRET, LEG_ACCT)):
+                        leaked.append(os.path.relpath(_fp, sw_run))
+            check("실계좌 키 평문 — 키 저장소(.kis_keys.json) 밖 접근·활동·스위치 저장 파일 어디에도 남지 않음",
+                  not leaked, str(leaked)[:120])
+            # 실계좌 키 원복(삭제) — 이후 주문 스위치 시험에 키 없이 시작_real 경로 확인
+            d1, jd1, _ = sreq("/api/keys", {"action": "delete_account", "kind": "real", "id": real_id}, cookie=ack, remote=True)
+            for _ in range(4):
+                _g, _jg, _ = sreq("/api/keys", cookie=ack, remote=True)
+                _ids = [a.get("id") for a in (((_jg.get("accounts") or {}).get("real") or {}).get("accounts") or [])]
+                if not _ids:
+                    break
+                for _aid in _ids:
+                    sreq("/api/keys", {"action": "delete_account", "kind": "real", "id": _aid}, cookie=ack, remote=True)
+            check("실계좌 계좌 삭제(delete_account) 200 · 실계좌 목록 0개",
+                  d1 == 200 and jd1.get("remain") == 0, f"http={d1} remain={jd1.get('remain')}")
+
+            # allow_admin_real_orders ON
+            ono, jono, _ = sreq("/api/server_switches", {"switch": "allow_admin_real_orders", "enabled": True, "confirm": True},
+                                cookie=ack, remote=True)
+            check("admin 원격 토글 — allow_admin_real_orders ON 확인하면 200 · 즉시 반영(실계좌 키 스위치는 유지)",
+                  ono == 200 and (jono.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is True
+                  and (jono.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is True, f"http={ono}")
+            stt, jstt, _ = sreq("/api/state?mode=real", cookie=ack, remote=True)
+            check("실전 주문 스위치 ON — 원격 admin /api/state real_trade_local=true · live_trading_locked=false(화면 실전 열림)",
+                  stt == 200 and jstt.get("real_trade_local") is True and jstt.get("live_trading_locked") is False,
+                  f"http={stt} real_trade_local={jstt.get('real_trade_local')} locked={jstt.get('live_trading_locked')}")
+            selr, jselr, _ = sreq("/api/control", {"action": "select_real", "confirm_real": True}, cookie=ack, remote=True)
+            resm, jresm, _ = sreq("/api/control", {"action": "resume"}, cookie=ack, remote=True)
+            check("실전 주문 스위치 ON — 원격 admin select_real·resume 200 허용(기존 403 차단 해제)",
+                  selr == 200 and jselr.get("ok") is True and selr != 403
+                  and resm == 200 and jresm.get("ok") is True, str((selr, resm)))
+            # start_real·once(real) — 가드·잠금 통과 후 키 없음 안내(400)까지 도달하는지 확인(봇 프로세스는 키 없음으로 시작 안 됨)
+            sr1, jsr1, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack, remote=True)
+            sr2, jsr2, _ = sreq("/api/control", {"action": "once", "mode": "real", "confirm_real": True}, cookie=ack, remote=True)
+            check("실전 주문 스위치 ON — 원격 admin start_real·once(real) 이 403 잠금/가드가 아니라 키 없음 안내(400)까지 통과",
+                  sr1 == 400 and "실전투자 키가 없습니다" in (jsr1.get("error") or "")
+                  and sr2 == 400 and "실전투자 키가 없습니다" in (jsr2.get("error") or "")
+                  and jsr1.get("live_trading_locked") is not True
+                  and jsr2.get("live_trading_locked") is not True, str((sr1, sr2, str(jsr1)[:80])))
+            # allow_real_nxt 변경(confirm_real 필수) + 실전 수동 주문(mock)
+            nxt_on, jnxt, _ = sreq("/api/settings", {"settings": {"nxt": {"allow_real_nxt": True}}, "confirm_real": True},
+                                   cookie=ack, remote=True)
+            check("실전 주문 스위치 ON — 원격 admin allow_real_nxt 변경(confirm_real) 200 허용",
+                  nxt_on == 200 and jnxt.get("ok") is True
+                  and ((jnxt.get("settings") or {}).get("nxt") or {}).get("allow_real_nxt") is True,
+                  f"http={nxt_on} {str((jnxt.get('settings') or {}).get('nxt'))[:100]}")
+            # 실전 주문 확인(confirm_real)은 스위치 ON 이어도 그대로 필요 · 미체결 정정·취소(real) 허용
+            mo_nc, jmo_nc, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1},
+                                    cookie=ack, remote=True)
+            oc_on, joc_on, _ = sreq("/api/order_cancel", {"mode": "real", "code": CODE, "odno": "NO-SUCH"}, cookie=ack, remote=True)
+            om_on, jom_on, _ = sreq("/api/order_modify", {"mode": "real", "code": CODE, "odno": "NO-SUCH", "price": 10000, "qty": 1},
+                                    cookie=ack, remote=True)
+            check("실전 주문 스위치 ON 이어도 confirm_real 없는 실전 주문은 400 거절(확인 절차 유지) · 실전 미체결 취소·정정은 가드·잠금 통과(미체결 없음 400)",
+                  mo_nc == 400 and "확인" in (jmo_nc.get("error") or "") and jmo_nc.get("live_trading_locked") is not True
+                  and oc_on == 400 and "미체결" in (joc_on.get("error") or "")
+                  and om_on == 400 and "미체결" in (jom_on.get("error") or ""),
+                  f"nc={mo_nc} cancel={oc_on} modify={om_on} {str(jmo_nc)[:80]}")
+            # 수동 실전 주문은 실전 키가 필요하므로 테스트용 임시 실계좌 키 저장(모의 서버용 MOCKKEY) 후 mock 주문
+            k_tmp, jkt, _ = sreq("/api/keys", {"action": "save_account", "select": True,
+                                               "account": {"kind": "real", "label": "검증주문용", "app_key": "MOCKKEY",
+                                                           "app_secret": "MOCKSECRET", "account": REAL_ACCT}}, cookie=ack, remote=True)
+            mo, jmo, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                                    "confirm_real": True}, cookie=ack, remote=True)
+            blobm = json.dumps(jmo, ensure_ascii=False)
+            check("실전 주문 스위치 ON — 원격 admin 실전 수동 주문(mode=real · confirm_real) 200 허용(mock) · 응답에 키 평문 미노출",
+                  k_tmp == 200 and mo == 200 and jmo.get("ok") is True
+                  and "MOCKKEY" not in blobm and "MOCKSECRET" not in blobm and REAL_ACCT not in blobm,
+                  f"key={k_tmp} order={mo} {str(jmo)[:100]}")
+            # viewer 는 스위치 ON 상태에서도 403 유지
+            vg2, _, _ = sreq("/api/server_switches", cookie=vck, remote=True)
+            vk2, _, _ = sreq("/api/keys", {"action": "save_account", "account": {"kind": "real", "app_key": "X"}}, cookie=vck, remote=True)
+            vmo, _, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "confirm_real": True},
+                             cookie=vck, remote=True)
+            vst, jvst, _ = sreq("/api/state?mode=real", cookie=vck, remote=True)
+            check("스위치 ON 상태에서도 viewer 403 · state real_trade_local=false 유지",
+                  vg2 == 403 and vk2 == 403 and vmo == 403
+                  and vst == 200 and jvst.get("real_trade_local") is False, str((vg2, vk2, vmo)))
+            # 임시 실계좌 키 삭제
+            delr, jdelr, _ = sreq("/api/keys", {"action": "delete_account", "kind": "real", "id": ((jkt.get("saved") or {}).get("id") or "")},
+                                  cookie=ack, remote=True)
+            # OFF → 즉시 차단
+            offo, joffo, _ = sreq("/api/server_switches", {"switch": "allow_admin_real_orders", "enabled": False},
+                                  cookie=ack, remote=True)
+            sr3, jsr3, _ = sreq("/api/control", {"action": "start_real", "confirm_real": True}, cookie=ack, remote=True)
+            sel3, jsel3, _ = sreq("/api/control", {"action": "select_real", "confirm_real": True}, cookie=ack, remote=True)
+            mo3, jmo3, _ = sreq("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1, "confirm_real": True},
+                                cookie=ack, remote=True)
+            oc3, joc3, _ = sreq("/api/order_cancel", {"mode": "real", "code": CODE, "odno": "NO-SUCH"}, cookie=ack, remote=True)
+            st3, jst3, _ = sreq("/api/state?mode=real", cookie=ack, remote=True)
+            check("실전 주문 스위치 OFF — 확인 없이 즉시 200 반영 · start_real·manual_order·select_real·order_cancel 다시 403 차단 · state real_trade_local=false",
+                  offo == 200 and (joffo.get("switches") or {}).get("allow_admin_real_orders", {}).get("enabled") is False
+                  and sr3 == 403 and mo3 == 403 and sel3 == 403 and jsel3.get("live_trading_locked") is True
+                  and oc3 == 403
+                  and st3 == 200 and jst3.get("real_trade_local") is False and jst3.get("live_trading_locked") is True,
+                  f"offo={offo!r} en={((joffo.get('switches') or {}).get('allow_admin_real_orders') or {}).get('enabled')!r} "
+                  f"sr3={sr3!r} sel3={sel3!r} jsel3_locked={jsel3.get('live_trading_locked')!r} mo3={mo3!r} oc3={oc3!r} st3={st3!r} "
+                  f"rtl={jst3.get('real_trade_local')!r} locked={jst3.get('live_trading_locked')!r} ok={joffo.get('ok')!r}")
+            # 실계좌 키 스위치 OFF → 즉시 차단 · 목록 비노출
+            offk, joffk, _ = sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": False}, cookie=ack, remote=True)
+            k_off, jk_off, _ = sreq("/api/keys", {"action": "save_account", "account": {"kind": "real", "label": "차단시도", "app_key": REAL_KEY,
+                                                                          "app_secret": REAL_SECRET, "account": REAL_ACCT}}, cookie=ack, remote=True)
+            g_off, jg_off, _ = sreq("/api/keys", cookie=ack, remote=True)
+            check("실계좌 키 스위치 OFF — 즉시 200 반영 · 원격 실계좌 키 저장 403 차단 · GET /api/keys real_keys_allowed=false(실계좌 목록 비노출)",
+                  offk == 200 and (joffk.get("switches") or {}).get("allow_real_keys", {}).get("enabled") is False
+                  and k_off == 403 and g_off == 200 and jg_off.get("real_keys_allowed") is False
+                  and not ((jg_off.get("accounts") or {}).get("real")), str((offk, k_off, g_off)))
+            # 저장 파일 반영 확인
+            try:
+                sdisk = json.load(open(os.path.join(sw_run, "_dashboard", "server_switches.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                sdisk = {}
+            check("toggle 저장 파일(_dashboard/server_switches.json) — 변경된 최종 값(OFF/OFF) 기록",
+                  (sdisk.get("switches") or {}).get("allow_real_keys") is False
+                  and (sdisk.get("switches") or {}).get("allow_admin_real_orders") is False, str(sdisk)[:120])
+            # 재시작 보존 — allow_real_keys 만 ON 후 서버 재시작
+            sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": True, "confirm": True}, cookie=ack, remote=True)
+            stop_sw_server()
+            if not start_sw_server(sw_run):
+                check("스위치 재시작 시험용 서버 재기동", False)
+            else:
+                st_a2, j_a2, ack2 = slogin("스위치관리자", admin_pw)
+                g2, jg2, _ = sreq("/api/server_switches", cookie=ack2)
+                sw2 = jg2.get("switches") or {}
+                check("재시작 후 보존 — 저장 JSON 의 allow_real_keys ON 이 유지(source=runtime) · allow_admin_real_orders 는 OFF · /api/health 기본 잠금은 true",
+                      st_a2 == 200 and g2 == 200
+                      and sw2.get("allow_real_keys", {}).get("enabled") is True
+                      and sw2.get("allow_real_keys", {}).get("source") == "runtime"
+                      and sw2.get("allow_admin_real_orders", {}).get("enabled") is False,
+                      f"http={g2} {str(sw2)[:120]}")
+                sreq("/api/server_switches", {"switch": "allow_real_keys", "enabled": False}, cookie=ack2)
+                stop_sw_server()
+        # .env true 초기값 ON — 새 데이터 폴더(저장 파일 없음) · env OTAKU_SERVER_ALLOW_REAL_KEYS=true
+        stop_sw_server()
+        sw_env_run = os.path.join(WORK, "serverswitches_env")
+        shutil.rmtree(sw_env_run, ignore_errors=True)
+        os.makedirs(sw_env_run, exist_ok=True)
+        if not start_sw_server(sw_env_run, env_extra={"OTAKU_SERVER_ALLOW_REAL_KEYS": "true"}):
+            check(".env 초기값 시험용 서버 기동", False)
+        else:
+            st_a3, j_a3, ack3 = slogin("스위치관리자", admin_pw)
+            g3, jg3, _ = sreq("/api/server_switches", cookie=ack3)
+            sw3 = jg3.get("switches") or {}
+            k3, jk3, _ = sreq("/api/keys", cookie=ack3, remote=True)
+            check(".env OTAKU_SERVER_ALLOW_REAL_KEYS=true · 저장 파일 없음 — 초기값 ON(source=env) · 다른 스위치는 기본 OFF · admin /api/keys real_keys_allowed=true",
+                  st_a3 == 200 and g3 == 200
+                  and sw3.get("allow_real_keys", {}).get("enabled") is True
+                  and sw3.get("allow_real_keys", {}).get("source") == "env"
+                  and sw3.get("allow_admin_real_orders", {}).get("enabled") is False
+                  and k3 == 200 and jk3.get("real_keys_allowed") is True,
+                  f"http={g3} {str(sw3)[:140]}")
+            stop_sw_server()
+    finally:
+        stop_sw_server()
+
+
 def t22_health_autoreload():
     print("\n[22] #2473·#2483·#2486 /api/health code_hash 자동 새로고침 — 기존 필드 재사용 · 정적 가드 · HTML hook 주입")
     import hashlib
@@ -2612,6 +3141,7 @@ def main():
         t16_staff_access(run)
         t17_pr40_perf_ws_confirm(run)
         t21_서버모드_실전잠금(run)
+        t21b_서버스위치_관리자토글(run)
         t22_health_autoreload()
     finally:
         dash.terminate()
