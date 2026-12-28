@@ -9983,6 +9983,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-condrow{display:flex;align-items:flex-start;gap:5px;width:100%;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:#dbe3ec;padding:4px 5px;cursor:pointer;font:inherit}
 .ce-condrow:hover{background:#161f29}
 .ce-tabc-empty{font-size:11px;color:var(--muted);padding:3px 5px;line-height:1.5}
+/* #2464: 4슬롯 카드의 매도 조건식 미러(읽기 전용) — 조건식 탭 매도 칸이 '조건 없음'으로 보이지 않게 */
+.ce-mirroritem{display:flex;align-items:flex-start;gap:4px;min-width:0}
+.ce-mirrorrow{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:5px;padding:4px 5px;border:1px dashed #3a4a5c;border-radius:4px;background:#121a22;color:#dbe3ec}
+.ce-mirror-note{flex:0 0 auto;font-size:10.5px;line-height:1.7;color:#8d9aab;border:1px solid #33455a;border-radius:3px;padding:0 4px;white-space:nowrap;margin-top:2px}
+.ce-mirrorrow .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 5px}
+.ce-mirrorrow .sc-formula .sf-off,.ce-mirrorrow .sc-formula .sf-preset{font-size:12px}
 .ce-condrow.sel{border-color:#e0b13a!important;background:#1b1c17;box-shadow:0 0 0 1px rgba(224,177,58,.35) inset}
 .ce-condrow.off .ce-cname{color:#9aa6b2}
 .ce-cbadge{flex:0 0 auto;display:inline-block;border-radius:3px;padding:0 5px;font-size:12px;line-height:1.6;font-weight:700;white-space:nowrap;margin-top:1px}
@@ -12256,6 +12262,25 @@ document.addEventListener("dragstart", e => {
 /* #6905: EZTP 프리셋 전략(id ez_)은 조건식(rule_conditions rows)만으로 판단한다 — 확정돌파 기본 파라미터는 계산에 쓰지 않아 칸을 숨긴다(저장값은 보존) */
 const EZTP_UNUSED_PARAM_KEYS = ["volume_multiple", "min_rise_pct", "breakout_lookback_days"];
 function isEztpStrategy(st){ return !!(st && /^ez_/.test(String(st.id || ""))); }
+/* #2464: 4슬롯 카드(rule_slots 보유)는 4슬롯 엔진 경로만 사용한다 — 쓰지 않는 기본 파라미터(대금 50억↑ 등)를
+   요약에 보여 주지 않고 4슬롯 조건식 기준으로 요약한다. 매수 조건식에 거래대금 조건이 있으면 그 값을 그대로 쓴다(100억↑). */
+function isFourSlotStrategy(st){ return !!(st && st.rule_slots && typeof st.rule_slots === "object"); }
+function fourSlotSummaryParts(st){
+  const rs = (st && st.rule_slots && typeof st.rule_slots === "object") ? st.rule_slots : {};
+  const cnt = s => (Array.isArray(rs[s]) ? rs[s] : []).filter(r => r && r.enabled !== false).length;
+  const parts = [`4슬롯 조건식 기준(매수 ${cnt("buy")}·익절 ${cnt("take_profit")}·손절 ${cnt("stop_loss")}·청산 ${cnt("exit")})`];
+  try {
+    const buyRows = (((st.rule_conditions || {}).buy || {}).rows || []);
+    const tv = buyRows.find(r => r && r.key === "trade_value" && r.on !== false);
+    if (tv){
+      const tvp = tv.params || {};
+      const v = Number(tvp.value);
+      if (isFinite(v) && v > 0) parts.push(`대금 ${n(v)}억${String(tvp.op || ">=") === ">" ? " 초과" : "↑"}`);
+    }
+  } catch(e){}
+  parts.push("기본 파라미터 사용 안 함");
+  return parts;
+}
 function seFieldUsedByStrategy(st, f){
   if (!f) return true;
   return !(f.scope === "params" && isEztpStrategy(st) && EZTP_UNUSED_PARAM_KEYS.indexOf(f.key) >= 0);
@@ -12763,6 +12788,10 @@ function stratMiniCard(st, side, gid){
   // #6905: EZTP 프리셋 전략은 조건식(rule_conditions)만으로 판단 — 쓰지 않는 확정돌파 기본 파라미터(거래량 3배·상승 +5% 등)를 요약에 넣지 않는다
   const sum = isEztpStrategy(st)
     ? [`조건식 ${((((st.rule_conditions || {})[side] || {}).rows) || []).length}줄로 판단 · 기본 파라미터 사용 안 함`,
+       `${won(st.budget_per_symbol)} × ${st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음"}`,
+       `${st.session_start || "09:00"}~${st.session_end || "15:00"}`]
+    : isFourSlotStrategy(st)
+    ? [...fourSlotSummaryParts(st),
        `${won(st.budget_per_symbol)} × ${st.max_positions > 0 ? st.max_positions + "종목" : "제한 없음"}`,
        `${st.session_start || "09:00"}~${st.session_end || "15:00"}`]
     : (side === "buy"
@@ -18688,6 +18717,10 @@ function strategyPickSummary(st){
     const rc = (st.rule_conditions || {})[sd] || {};
     const nrows = (rc.rows || []).length;
     return `조건식 ${nrows}줄${rc.expr ? " · 수식" : ""} · 기본 파라미터 사용 안 함 · ${on}`;
+  }
+  /* #2464: 4슬롯 카드는 4슬롯 조건식만으로 판단 — 기본 파라미터 요약(대금 50억↑) 대신 조건식 값(대금 100억↑)을 보여 준다 */
+  if (isFourSlotStrategy(st)){
+    return `${fourSlotSummaryParts(st).join(" · ")} · ${on}`;
   }
   if (stratSideOf(st) === "sell"){
     const lad = (p.ladder || []).map(x => `+${n(x[0])}% ${n(x[1])}%`).join(" → ") || "—";
@@ -25094,20 +25127,36 @@ function ceRenderEzCondList(){
         `<button type="button" class="ce-cbtn del" data-ezconddel="${esc(st.id)}" title="이 조건 삭제">삭제</button>` +
       `</span></div>`;
   };
+  /* #2464: 4슬롯 카드(rule_slots)의 매도(익절·손절·청산) 미러 — 조건식 탭 매도 칸에 읽기 전용으로 보여 준다.
+     실제 편집·평가는 [4슬롯] 탭 몫이며, 여기서는 매도 조건이 0개로 보이는 오해를 막는다. */
+  const slotSellCount = st => {
+    if (!isFourSlotStrategy(st)) return 0;
+    const blk = ((st.rule_conditions || {}).sell || {});
+    return (Array.isArray(blk.rows) ? blk.rows.length : 0);
+  };
+  const mirrorRow = (st) => `<div class="ce-mirroritem" data-ezmirror="${esc(st.id)}">` +
+    `<div class="ce-mirrorrow" title="4슬롯 카드의 매도(익절·손절·청산) 조건식 미러입니다 — 실제 편집·평가는 [4슬롯] 탭에서 합니다">` +
+      `<span class="ce-cbadge sell">매도</span>` +
+      `<span class="ce-ctext"><span class="ce-cname">${esc(st.name || st.id)} · 4슬롯 매도</span>${stratCondHtml(st, "sell")}</span>` +
+    `</div>` +
+    `<span class="ce-mirror-note">4슬롯 탭에서 편집</span></div>`;
   let html = "";
   groups.forEach(g => {
     const buys = all.filter(st => stratGroupOf(st) === g.id && stratSideOf(st) === "buy");
     const sells = all.filter(st => stratGroupOf(st) === g.id && stratSideOf(st) === "sell");
+    const slotSells = buys.filter(st => slotSellCount(st) > 0);
+    const sellTotal = sells.length + slotSells.length;
+    const sellRows = sells.map(row).join("") + slotSells.map(mirrorRow).join("");
     /* #1748 ①: 전략 그룹 카드에 이름 변경·삭제 버튼 상시 노출 */
     html += `<div class="ce-tabcard" data-ezcard="${esc(g.id)}">` +
-      `<div class="ce-tabc-h"><b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sells.length}</span>` +
+      `<div class="ce-tabc-h"><b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sellTotal}${slotSells.length ? " (4슬롯 " + slotSells.length + ")" : ""}</span>` +
       `<span class="ce-gacts">` +
         `<button type="button" class="ce-gbtn" data-ezgren="${esc(g.id)}" title="그룹 이름 변경">이름 변경</button>` +
         `<button type="button" class="ce-gbtn del" data-ezgrdel="${esc(g.id)}" title="이 그룹과 안의 조건 삭제 (0개까지 허용)">삭제</button>` +
       `</span></div>` +
       `<div class="ce-tabc-rows">${buys.map(row).join("") || `<div class="ce-tabc-empty">조건 없음</div>`}</div>` +
       `<button type="button" class="ce-addcond" data-ezadd="buy" data-ezgrp="${esc(g.id)}">+ 매수 조건 추가</button>` +
-      `<div class="ce-tabc-rows">${sells.map(row).join("") || `<div class="ce-tabc-empty">조건 없음</div>`}</div>` +
+      `<div class="ce-tabc-rows">${sellRows || `<div class="ce-tabc-empty">조건 없음</div>`}</div>` +
       `<button type="button" class="ce-addcond" data-ezadd="sell" data-ezgrp="${esc(g.id)}">+ 매도 조건 추가</button>` +
       `</div>`;
   });

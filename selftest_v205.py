@@ -2217,7 +2217,7 @@ def t_pr30_eztp_presets_and_menu():
           and '«</button>' in cls and 'function ceToggleCondListFold(' in src, "")
     ecl = src.split('function ceRenderEzCondList(){', 1)[1].split('function ceAddEzCondition(', 1)[0]
     check("#5459 탭마다 카드 1장 — 탭 이름 + '매수 N · 매도 N' · 빨간 매수/파란 매도 배지 + 전체 이름(여러 줄) · '+ 매수 조건 추가'/'+ 매도 조건 추가' · 선택 행 노란 테두리",
-          all(k in ecl for k in ('<div class="ce-tabcard"', '<b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sells.length}</span>',
+          all(k in ecl for k in ('<div class="ce-tabcard"', '<b>${esc(g.label)}</b><span>매수 ${buys.length} · 매도 ${sellTotal}',
                                 'ce-cbadge ${side}', '${side === "buy" ? "매수" : "매도"}</span>', 'ce-cname', '+ 매수 조건 추가', '+ 매도 조건 추가',
                                 'ce-condrow ${side}${sel ? " sel" : ""}'))
           and '.ce-condrow.sel{border-color:#e0b13a' in src

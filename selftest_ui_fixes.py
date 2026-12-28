@@ -124,6 +124,10 @@ def t1_static():
           and ".sc-formula{display:block" in src and "overflow:visible;text-overflow:clip" in src
           and "수식 미설정 — 조건 0줄" in src
           and "sf-draft" in src and "수치 근거 없음·임시값" in src, "")
+    check("#2464 4슬롯 카드 매도 미러 노출·상단 요약 일치·시황 상자 문구 수정 소스 확인",
+          "function isFourSlotStrategy(" in src and "function fourSlotSummaryParts(" in src
+          and "ce-mirroritem" in src and "slotSells" in src and "4슬롯 매도" in src
+          and "참고용 원문이며" in fs and "꺼짐(표시만) 카드이며 자동 주문에 쓰지 않습니다" not in fs, "")
 
 
 # ---------------------------------------------------------------- [2] 백엔드 단위
@@ -821,6 +825,45 @@ def t3_playwright():
         check("#2386·#2393 조건 목록 3인 — [모의 초안]·'수치 근거 없음·임시값'·수식 노출(이름만 보이지 않음)",
               len(tr_rail) == 3 and all(x.get("vis") and x.get("draft") and x.get("note") for x in tr_rail),
               str([(x.get("nm"), x.get("txt")) for x in tr_rail])[:300])
+
+        # #2464 조건식 탭 단타 카드 매도 칸 — 4슬롯 카드의 매도 미러 3장 표시(매도 0·조건 없음 아님)
+        mirror_rail = pg.evaluate("""(() => {
+            const card = document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard="scalp"]');
+            if (!card) return {missing: true};
+            const head = (card.querySelector('.ce-tabc-h span') || {}).innerText || '';
+            const mkt = card.querySelector('.ce-tabc-h');
+            const ms = [...card.querySelectorAll('.ce-mirroritem')].map(m => {
+                const f = m.querySelector('.sc-formula');
+                const rr = f ? f.getBoundingClientRect() : {height: 0, width: 0};
+                return {sid: m.dataset.ezmirror || '', txt: (m.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 140),
+                        vis: !!f && getComputedStyle(f).display !== 'none' && rr.height > 8 && rr.width > 10};
+            });
+            const empty = [...card.querySelectorAll('.ce-tabc-empty')].map(e => e.innerText);
+            return {head: head, headAll: (mkt || {}).innerText || '', ms: ms, emptyText: empty.join('|')};
+        })()""")
+        check("#2464 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장 표시(매도 0·조건 없음 아님) · 수식 보임",
+              (not mirror_rail.get("missing")) and len(mirror_rail.get("ms") or []) == 3
+              and all(m["sid"].startswith("trader_") and m["vis"] and "수식 " in m["txt"]
+                      and "4슬롯 매도" in m["txt"] for m in mirror_rail["ms"])
+              and "매도 3" in mirror_rail.get("headAll", "") and "조건 없음" not in mirror_rail.get("emptyText", ""),
+              str(mirror_rail)[:320])
+
+        # #2464 홍인기 상단 요약 — 기본 파라미터 50억↑ 대신 4슬롯 조건식의 대금 100억↑
+        pg.select_option("#stratPick", "trader_hongingi")
+        time.sleep(0.8)
+        hong_info = pg.evaluate("({pick: (document.getElementById('stratPickInfo') || {}).textContent || ''})")
+        check("#2464 홍인기 상단 요약 — 4슬롯 조건식 기준 · 대금 100억↑ · 기본 파라미터 사용 안 함(50억↑ 미표시)",
+              "4슬롯 조건식 기준" in hong_info["pick"] and "대금 100억↑" in hong_info["pick"]
+              and "기본 파라미터 사용 안 함" in hong_info["pick"] and "50억" not in hong_info["pick"],
+              hong_info["pick"][:220])
+
+        # #2464 4슬롯 탭 시황 상자 문구 — 꺼짐(표시만) 카드 안내 제거 · [모의 초안] 조건식 평가 안내
+        pg.evaluate("(() => { const b = document.querySelector('#seTabs [data-setab=\"slots\"]'); if (b) b.click(); })()")
+        time.sleep(1.2)
+        mkt_note = pg.evaluate("(() => { const n = document.querySelector('#fsTabBody .fs-mkt-note'); return n ? n.innerText : ''; })()")
+        check("#2464 4슬롯 시황 상자 문구 — '꺼짐(표시만)·쓰지 않음' 대신 참고용 원문·[모의 초안] 조건식 평가 안내",
+              "참고용 원문" in mkt_note and "꺼짐(표시만)" not in mkt_note and "[모의 초안]" in mkt_note
+              and "쓰지 않습니다" not in mkt_note, mkt_note[:200])
 
         # 390px — 가로 넘침 없음 · 수식 줄바꿈 표시
         pg.set_viewport_size({"width": 390, "height": 844})

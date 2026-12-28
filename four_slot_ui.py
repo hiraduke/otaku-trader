@@ -805,7 +805,7 @@ const FourSlotUI = (function(){
         `<div class="fs-mkt-h"><b>시황 관점</b> <span class="sub">${esc(String(mv['명세'] || '부이 사원 #1711~#1713 실검수 명세 원문'))}</span></div>` +
         `<div class="fs-mkt-body">${mvRows}</div>` +
         (mvSrc ? `<div class="fs-mkt-src">출처: ${mvSrc}</div>` : '') +
-        `<div class="fs-mkt-note">원문에 null·미확인으로 적힌 값은 확정하지 않았습니다 — 꺼짐(표시만) 카드이며 자동 주문에 쓰지 않습니다.</div>` +
+        `<div class="fs-mkt-note">원문에 null·미확인으로 적힌 값은 확정하지 않았습니다 — 시황 관점은 참고용 원문이며, 자동 주문은 아래 [모의 초안] 조건식(수치 근거 없음·임시값)만으로 평가합니다.</div>` +
       `</section>`;
     }
     SLOTS.forEach(slot => {
