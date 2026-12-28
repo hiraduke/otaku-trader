@@ -7841,9 +7841,9 @@ input::placeholder{color:#4f596a}
 .ob-row{display:grid;grid-template-columns:22px 66px 1fr 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
 .ob-row:hover{background:#1b212a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
-/* #2488: 현재가와 일치하는 호가 행 전체 강조 — outline 은 레이아웃을 밀지 않아 행 높이·총 높이 변동 0px */
-.ob-row.ob-cur{background:#1b2a3d;outline:1px solid #d8dee9;outline-offset:-1px}
-.ob-row.sel.ob-cur{background:#233043}
+/* #2488·#2537: 현재가와 일치하는 호가 행 전체 강조 — inset box-shadow 0.5px(DPR2 1물리픽셀·DPR1 AA 절반)로 가장 가는 테두리, 레이아웃 밀림 0px (outline 은 크로미움에서 0.5px도 1px로 스냅되어 제외) */
+.ob-row.ob-cur{background:#1b2a3d;box-shadow:inset 0 0 0 0.5px #d8dee9}
+.ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
 .ob-row .ob-px{text-align:right;font-weight:500}
 .ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden}
@@ -14713,6 +14713,12 @@ function updateObSel(){
     x.classList.toggle("sel", !!selPx && Number(x.dataset.px) === selPx);
   });
 }
+/* #2540: 좌측 주문 패널 '기준가 … (호가 현재가)' 표시 — 호가 갱신으로 현재가가 바뀌면 renderOrderbook()에서도 즉시 다시 그린다(지정가 입력칸·선택 행은 건드리지 않음) */
+function paintOrdRef(){
+  const el = $("ordRef"); if (!el) return;
+  const ref = orderRef();
+  el.textContent = ref && ref.price ? won(ref.price)+" ("+ref.src+")" : "—";
+}
 function ordExecInfo(){
   const m = (mode === "live") ? "live" : (mode === "real" ? "real" : "dry");
   const kind = (m === "real") ? "real" : "paper";
@@ -14766,7 +14772,7 @@ function updateOrderForm(){
   $("ordMode").textContent = MODES[mode].label + " · " + (mode==="dry"?"모의 기록":(mode==="real"?"실전 주문":"실제 모의주문"));
   paintOrdExec();
   const ref = orderRef();
-  $("ordRef").textContent = ref && ref.price ? won(ref.price)+" ("+ref.src+")" : "—";
+  paintOrdRef();
   const held = ref && ref.pos ? ref.pos.qty : 0;
   $("ordHeld").textContent = ref && ref.pos ? held+"주" : "0주";
   // 매도 탭에서는 보유 수량을 크고 분명하게 (칩 클릭·전량 버튼으로 바로 채우기)
@@ -14829,6 +14835,7 @@ function renderOrderbook(){
     if (nowChg){ nowChg.textContent = ""; nowChg.className = "ob-chg"; }
     if (srcEl) srcEl.textContent = "종목을 누르거나 종목코드를 넣으세요";
     if (askTot) askTot.textContent = ""; if (bidTot) bidTot.textContent = "";
+    paintOrdRef();   // #2540: 호가가 비면 기준가도 다른 출처/—로 되돌린다
     return;
   }
   const asks = (d.asks||[]).slice().reverse();   // 매도 10호가 → 1호가
@@ -14855,6 +14862,7 @@ function renderOrderbook(){
   }
   if (askTot) askTot.textContent = "합계 " + n(d.total_ask || 0) + "주";
   if (bidTot) bidTot.textContent = "합계 " + n(d.total_bid || 0) + "주";
+  paintOrdRef();   // #2540: 헤더·테두리와 함께 좌측 '기준가 … (호가 현재가)'도 같은 d.price로 즉시 동기화
   document.querySelectorAll("#obWrap .ob-row").forEach(el => {
     el.onclick = () => {
       const px = Number(el.dataset.px || 0);
