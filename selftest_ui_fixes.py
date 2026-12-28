@@ -114,7 +114,7 @@ def t1_static():
           and ".ce-ez3 > .ce-chart .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
           and ".ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:2" in src
           and ".ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:1px solid var(--line)}" in src
-          and "grid-template-rows:minmax(0,1fr) minmax(300px,54.5%)" in src, "")
+          and "grid-template-rows:minmax(0,1fr) minmax(300px,48%)" in src, "")
     check("#1977 ①·② 후속 — 0개일 때 찾은 예시·타점 상태 문구 숨김/초기화 · 900px 이하 행 높이 맞춤·풋터 여백 해제",
           ".ce-ex-card[hidden]{display:none}" in src
           and "const noSt = !ceStrategy();" in src and "box.hidden = noSt;" in src

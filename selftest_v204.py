@@ -10626,7 +10626,88 @@ def t_cond_2row_legacy_3489_ui():
               m390["docOv"] == 0 and all(c["ov"] == 0 and c["h"] <= 170 for c in m390["cards"])
               and all(t["sw"] <= t["cw"] + 1 for t in m390["cards"][4]["times"]) and not errors,
               str([(c["L"], c["h"], c["ov"]) for c in m390["cards"]]) + f" docOv={m390['docOv']} errs={errors[:1]}")
+        # --- #3642 실검수 후속 (390×844) — 메뉴 막대 겹침 0 · E 카드 이름 겹침 0 · 찾은 예시 기본 접힘
+        m390b = pg.evaluate("""(() => {
+            const q = s => document.querySelector(s);
+            const R = e => { const b = e.getBoundingClientRect(); return {t: Math.round(b.top), b: Math.round(b.bottom), l: Math.round(b.left), r: Math.round(b.right)}; };
+            const cards = [...document.querySelectorAll('#ceDetail .ce-setrow.legacy')];
+            const cE = cards[4], key = cE.querySelector('.ce-keysel'), head = cE.querySelector('.ce-edit-head');
+            const kr = key.getBoundingClientRect(), hr = head.getBoundingClientRect();
+            const ovX = Math.max(0, Math.min(kr.right, hr.right) - Math.max(kr.left, hr.left));
+            const ovY = Math.max(0, Math.min(kr.bottom, hr.bottom) - Math.max(kr.top, hr.top));
+            const ex = q('#ceExamples'), exList = q('#ceExList');
+            q('.ce-detail-col').scrollIntoView({block: 'start'});
+            const rail = R(q('#rail')), col = R(q('.ce-detail-col')), cA = R(cards[0]);
+            return {keyHeadOverlap: (ovX > 0 && ovY > 0), ovX: Math.round(ovX), ovY: Math.round(ovY),
+                keyW: Math.round(kr.width), keySW: key.scrollWidth, keyCW: key.clientWidth,
+                headPos: getComputedStyle(head).position,
+                rail: rail, colTop: col.t, cardATop: cA.t, covered: cA.t < rail.b,
+                exFolded: ex.classList.contains('folded'), exListH: Math.round(exList.getBoundingClientRect().height),
+                exTitle: q('#ceExTitle').textContent, exBtn: q('#ceExFold').textContent,
+                docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+        })()""")
+        time.sleep(0.4)
+        m390c = pg.evaluate("""(() => { const R = e => { const b = e.getBoundingClientRect(); return {t: Math.round(b.top), b: Math.round(b.bottom)}; };
+            const rail = R(document.querySelector('#rail')), cA = R(document.querySelector('#ceDetail .ce-setrow.legacy'));
+            return {rail: rail, cardATop: cA.t, cardABottom: cA.b, covered: cA.t < rail.b, vh: innerHeight}; })()""")
+        check("#3642 390×844 메뉴 막대 — 스크롤 시 화면 맨 위(top 0)에 고정 · 조건 편집으로 이동해도 A 카드 윗줄(지표 선택줄)이 막대에 가리지 않음 · 가로 넘침 0",
+              m390c["rail"]["t"] == 0 and m390c["cardATop"] >= m390c["rail"]["b"] and not m390c["covered"]
+              and m390b["colTop"] >= 0 and m390b["docOv"] == 0, str({"b": m390b, "c": m390c})[:320])
+        check("#3642 390×844 E 카드 — 머리줄(켜짐·×)이 카드 위 줄로 내려가 시간대 이름 select 와 겹침 0(rect 교차 0) · select 폭 유지 · 잘림 0",
+              m390b["headPos"] == "static" and (not m390b["keyHeadOverlap"]) and m390b["keyW"] >= 180
+              and m390b["keySW"] <= m390b["keyCW"] + 1, str(m390b)[:320])
+        check("#3642 찾은 예시 기본 접힘 — 목록은 기본 숨김(folded · 펼치기 버튼) · 요약 배지에 '찾은 예시 N' 표시",
+              m390b["exFolded"] and m390b["exListH"] == 0 and m390b["exTitle"].startswith("찾은 예시 ")
+              and m390b["exBtn"] == "펼치기", str(m390b)[:240])
+        pg.click("#ceExHead"); time.sleep(0.4)
+        ex_open = pg.evaluate("""(() => { const ex = document.getElementById('ceExamples'), l = document.getElementById('ceExList');
+            return {folded: ex.classList.contains('folded'), listH: Math.round(l.getBoundingClientRect().height), btn: document.getElementById('ceExFold').textContent};
+        })()""")
+        check("#3642 찾은 예시 요약 배지 클릭 → 목록 펼침(접힘 해제 · 목록 높이 > 0 · 버튼 '접기')",
+              (not ex_open["folded"]) and ex_open["listH"] > 0 and ex_open["btn"] == "접기", str(ex_open))
+        pg.click("#ceExFold"); time.sleep(0.4)
+        ex_fold = pg.evaluate("""(() => { const ex = document.getElementById('ceExamples'), l = document.getElementById('ceExList');
+            return {folded: ex.classList.contains('folded'), listH: Math.round(l.getBoundingClientRect().height), btn: document.getElementById('ceExFold').textContent};
+        })()""")
+        check("#3642 찾은 예시 토글 버튼 클릭 → 다시 기본 접힘(목록 숨김 · 버튼 '펼치기')",
+              ex_fold["folded"] and ex_fold["listH"] == 0 and ex_fold["btn"] == "펼치기", str(ex_fold))
+        pg.evaluate("window.scrollTo(0, 0)"); time.sleep(0.3)
         pg.screenshot(path=os.path.join(WORK, "cond_2row_3489_after.png"))
+
+        # --- #3642 실검수 후속 (1440×900) — 스크롤 0 상태에서 A~E 5장 잘림 없이 한 화면에 전부 노출
+        pg.set_viewport_size({"width": 1440, "height": 900}); time.sleep(0.8)
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.8)
+        pg.evaluate("""(sid) => { const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
+            if (typeof stratGroupOf === 'function') SE.condGroup = stratGroupOf(st);
+            SE.sel = sid; SE.selCond = null; ceRenderAll(); }""", TID)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow.legacy').length === 5", timeout=20000)
+        time.sleep(0.6)
+        fit = pg.evaluate("""(() => {
+            const q = s => document.querySelector(s);
+            const cards = [...document.querySelectorAll('#ceDetail .ce-setrow.legacy')];
+            const set = q('.ce-ez3-set'), setR = set.getBoundingClientRect();
+            const ex = q('#ceExamples'), exList = q('#ceExList');
+            return {n: cards.length, setB: Math.round(setR.bottom), setScroll: set.scrollHeight - set.clientHeight,
+                lastB: Math.round(cards[cards.length - 1].getBoundingClientRect().bottom),
+                cardsInSet: cards.every(c => { const r = c.getBoundingClientRect(); return r.bottom <= setR.bottom + 0.5 && r.top >= setR.top - 0.5; }),
+                chartBoxH: Math.round(q('#ceChartBox').getBoundingClientRect().height),
+                chartBottom: Math.round(q('#ceChartWrap').getBoundingClientRect().bottom), vh: innerHeight,
+                exFolded: ex.classList.contains('folded'), exListH: Math.round(exList.getBoundingClientRect().height),
+                exTitle: q('#ceExTitle').textContent, exBtn: q('#ceExFold').textContent,
+                docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth, winY: window.scrollY};
+        })()""")
+        check("#3642 1440×900 조건식 탭 — 스크롤 0에서 A~E 5장 윗줄·아랫줄 모두 편집 영역 안(잘림 0 · 편집칸 스크롤 0) · 차트 박스 유지·화면 안 · 찾은 예시 기본 접힘",
+              fit["n"] == 5 and fit["cardsInSet"] and fit["setScroll"] <= 0 and fit["lastB"] <= fit["setB"]
+              and fit["exFolded"] and fit["exListH"] == 0 and fit["exTitle"].startswith("찾은 예시 ")
+              and fit["chartBoxH"] >= 250 and fit["chartBottom"] <= fit["vh"] and fit["docOv"] == 0,
+              str(fit)[:360])
+        pg.click("#ceExHead"); time.sleep(0.4)
+        ex_open2 = pg.evaluate("""(() => { const ex = document.getElementById('ceExamples'), l = document.getElementById('ceExList');
+            return {folded: ex.classList.contains('folded'), listH: Math.round(l.getBoundingClientRect().height), btn: document.getElementById('ceExFold').textContent}; })()""")
+        check("#3642 1440×900 찾은 예시 요약 배지 클릭 → 목록 펼침(접힘 해제 · 목록 높이 > 0)",
+              (not ex_open2["folded"]) and ex_open2["listH"] > 0 and ex_open2["btn"] == "접기", str(ex_open2))
+        pg.screenshot(path=os.path.join(WORK, "cond_2row_3489_1440x900_exopen.png"))
         pg.close()
     finally:
         try:

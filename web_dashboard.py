@@ -11736,7 +11736,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
             <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas>
               <!-- #6867·#6871 eztpc.com 정본 — 차트 안 왼쪽 위에 '찾은 예시' 2열×5행 목록을 바로 노출(버튼 뒤에 숨기지 않음) -->
               <div class="ce-ex-card" id="ceExamples" aria-label="찾은 예시">
-                <div class="ce-ex-h">
+                <div class="ce-ex-h" id="ceExHead" role="button" tabindex="0" aria-expanded="false" title="눌러서 찾은 예시 목록 펼치기/접기">
                   <b id="ceExTitle">찾은 예시 0</b>
                   <span class="ce-ex-sub" id="ceExSub">저장된 봉 자료로 찾습니다 · 계산 중…</span>
                   <span class="grow"></span>
@@ -12840,7 +12840,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #6531 위 3열(기본조건·미리보기·세부조건)은 높이를 제한하고 각 칸이 따로 세로 스크롤 — 아래 타점 차트가 남는 높이를 채운다 */
 /* #6881 eztpc.com 정본 배치 — 왼쪽 조건식 칼럼(화면 아래까지) | 오른쪽 영역(위 미리보기│줄 설정, 아래 타점 차트) */
 /* #3564·#3569 2열 재배치 정본 — ① 상단 좌 [A~E 편집 카드 1.35fr] | 우 [수식 패널 0.9fr(min 280px)]  ② 하단 전폭 [타점 차트] (세로 확장) */
-.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,54.5%);min-height:0;flex:1 1 auto;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
+.ce-ez3{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);grid-template-rows:minmax(0,1fr) minmax(300px,48%);min-height:0;flex:1 1 auto;overflow:hidden;border-bottom:1px solid var(--line);align-items:stretch}
 .ce-ez3 > .ce-ez3-set{grid-column:1;grid-row:1;border-right:1px solid var(--line)}
 .ce-ez3 > .ce-ez3-formula{grid-column:2;grid-row:1;border-right:0;background:#10151b}
 .ce-ez3 > .ce-ez3-formula .ce-formula{border-top:0;padding:6px 8px;background:transparent;display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -13272,8 +13272,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-ex-card{position:absolute;left:8px;top:8px;z-index:4;width:min(430px,calc(100% - 16px));border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:11px;color:#cbd5e1;pointer-events:none}
 /* #1977 ①: 전략이 0개('조건 없음')면 찾은 예시 카드·상태 문구를 숨긴다 */
 .ce-ex-card[hidden]{display:none}
-.ce-ex-item,.ce-ex-h button{pointer-events:auto}
+.ce-ex-item,.ce-ex-h{pointer-events:auto}
 .ce-ex-h{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid #1f2a38}
+/* #3642 찾은 예시 기본 접힘 — 접힌 요약 배지(찾은 예시 N · 펼치기)를 눌러 펼친다 */
+.ce-ex-card.folded .ce-ex-h{cursor:pointer}
+.ce-ex-card.folded .ce-ex-sub{display:none}
+.ce-ex-card.folded .ce-ex-h{padding:3px 6px;border-bottom:0}
 .ce-ex-h b{font-size:11.5px;color:#e6eef8;white-space:nowrap}
 .ce-ex-h .se-ex-sub,.ce-ex-sub{font-size:10.5px;color:#8b98a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ce-ex-h .btn{padding:0 6px;height:18px;font-size:10px;margin-left:auto;flex:0 0 auto}
@@ -13339,6 +13343,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   .ce-conditem{flex-wrap:wrap}
   .ce-condacts{margin-left:22px;padding-top:0}
   .ce-gbtn,.ce-cbtn{min-height:32px;padding:4px 8px;font-size:11.5px}
+}
+/* #3642 실검수 후속 — 1100px↓ 메뉴 막대는 스크롤 시 화면 맨 위에 붙는다(헤더가 스크롤로 사라진 뒤 96px 공중에 떠서 카드 윗줄을 덮던 문제) · 조건 편집으로 이동할 때도 막대 아래에서 시작 */
+@media (max-width:1100px){
+  main>.rail{top:0}
+  .ce-detail-col,.ce-3col,.ce-ezhead,.ce-ez3-set,.ce-ez3-formula,#ceChartWrap{scroll-margin-top:56px}
+}
+/* #3642 390px — 조건 카드 머리줄(그립·[A]·켜짐·×)을 카드 위 줄로 내려 지표 선택줄(시간대 이름 포함)과 겹침 0 */
+@media (max-width:900px){
+  .ce-setrow.legacy > .ce-edit-head,.ce-setrow.eztp > .ce-edit-head{position:static;right:auto;top:auto;width:100%;padding:0 0 2px;gap:4px}
+  .ce-setrow.legacy > .ce-edit-head .ce-edit-grow,.ce-setrow.eztp > .ce-edit-head .ce-edit-grow{display:block;flex:1 1 auto}
 }
 /* #1710·#1716: 조건 없음(그룹·전략 0개) 상태 안내 */
 .strat-vempty{flex:1 1 auto;border:1px dashed #4a5566;border-radius:5px;background:#10151b;color:#b6c2d0;font-size:12px;line-height:1.6;padding:8px 10px;margin:2px 0}
@@ -21206,7 +21220,7 @@ const CECH = {sim: null, view: null, hover: null, hoverY: null, yScale: 1, follo
               _geom: null, _markerLabels: [], _drag: null, tf: "D", code: "", timer: null, seq: 0, rev: 0,
               minH: 150, oxPanel: false, emptyText: "조건식을 계산하면 여기에 매수·매도 타점이 표시됩니다."};
 /* #6867·#6869·#6871·#6872 찾은 예시 — 저장된 봉 자료만으로 관심종목을 계산해 차트 안 2열×5행 목록으로 보여 준다 */
-const CEX = {seq: 0, timer: null, side: "buy", items: [], total: 0, searched: 0, missing: 0, as_of: "", folded: false,
+const CEX = {seq: 0, timer: null, side: "buy", items: [], total: 0, searched: 0, missing: 0, as_of: "", folded: true,
              focus: 0, marks: [], busy: false, error: ""};
 function ceFmtDateShort(d){
   const s = String(d || "").replace(/[^0-9]/g, "");
@@ -21251,6 +21265,8 @@ function cePaintExamples(){
   const noSt = !ceStrategy();
   box.hidden = noSt;
   box.classList.toggle("folded", !!CEX.folded);
+  const head = $("ceExHead");
+  if (head) head.setAttribute("aria-expanded", CEX.folded ? "false" : "true");
   if (fold) fold.textContent = CEX.folded ? "펼치기" : "접기";
   if (noSt){
     if (title) title.textContent = "";
@@ -21487,7 +21503,11 @@ function ceScheduleChart(ms){
   if ($("ceChartRefresh")) $("ceChartRefresh").onclick = () => { ceScheduleChart(0); ceScheduleExamples(0); };
   if ($("ceMatchPrev")) $("ceMatchPrev").onclick = () => ceGoMatch(-1);
   if ($("ceMatchNext")) $("ceMatchNext").onclick = () => ceGoMatch(1);
-  if ($("ceExFold")) $("ceExFold").onclick = () => { CEX.folded = !CEX.folded; cePaintExamples(); };
+  if ($("ceExFold")) $("ceExFold").onclick = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); CEX.folded = !CEX.folded; cePaintExamples(); };
+  if ($("ceExHead")) {
+    $("ceExHead").onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest("#ceExFold")) return; CEX.folded = !CEX.folded; cePaintExamples(); };
+    $("ceExHead").onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); CEX.folded = !CEX.folded; cePaintExamples(); } };
+  }
   if ($("ceExList")) $("ceExList").addEventListener("click", ev => {
     const b = ev.target && ev.target.closest ? ev.target.closest("[data-excode]") : null;
     if (b) cePickExample(b.dataset.excode);
