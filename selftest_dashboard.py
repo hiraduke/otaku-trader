@@ -2529,6 +2529,38 @@ def t21_서버모드_실전잠금(run_dir):
     check("로컬 PC 기본값 env 복원 — live_trading_locked() False(기존 동작 유지)", wd.live_trading_locked() is False)
 
 
+
+def t22_health_autoreload():
+    print("\n[22] #2473·#2483·#2486 /api/health code_hash 자동 새로고침 — 기존 필드 재사용 · 정적 가드 · HTML hook 주입")
+    import hashlib
+    sys.path.insert(0, HERE)
+    import auto_reload_ui as aru
+    js = aru.AUTO_RELOAD_JS
+    st, h, _ = get("/api/health")
+    local_hash = hashlib.sha256(open(DASH, "rb").read()).hexdigest()[:12]
+    check("/api/health — 기존 code_hash 필드 재사용(web_dashboard.py SHA-256 앞 12자) · 기준값과 일치",
+          st == 200 and h.get("code_hash") == local_hash and len(local_hash) == 12, str(h.get("code_hash")))
+    html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
+    check("렌더 HTML — 자동 새로고침 hook 주입(window.TraderAutoReload · 지금 새로고침 배너 · 일회성 view 키) · 자리표시자 잔여 없음",
+          "window.TraderAutoReload" in html and "trader-autoreload-banner" in html
+          and "trader-autoreload-reloaded-hash" in html and "trader-autoreload-view" in html
+          and "__AUTO_RELOAD_JS__" not in html)
+    check("#2486② 폴링 20초 · 6초 타임아웃 · cache no-store · 실패/5xx/누락 무시 · 기준값은 최초 /api/health 응답",
+          aru.POLL_MS == 20000 and aru.HEALTH_TIMEOUT_MS == 6000 and 'cache:"no-store"' in js
+          and "AbortController" in js and "d.code_hash" in js and "!res.ok" in js
+          and "최초 성공한 /api/health 응답" in js and "visibilitychange" in js)
+    check("#2486① 편집/모달/dirty 가드 — 포커스 편집칸(input·textarea·select·contenteditable) · 모달/드로어(.mask·role=dialog·.open) · RULE.dirty·SE.orderDirty·#fsDirty·'저장 전' 문구",
+          all(k in js for k in ("focusedEditable", "contenteditable", "TEXTAREA", "SELECT", "openDialog",
+                                ".mask", "ret-drawer", "ver-drawer", "RULE.dirty", "SE.orderDirty",
+                                "fsDirty", "저장 전", "저장을 눌러")))
+    check("#2486② 해시당 1회 자동 새로고침(sessionStorage 해시 목록) · 이미 리로드한 해시는 수동 '지금 새로고침'만",
+          "alreadyReloaded" in js and "markReloaded" in js and "trader-autoreload-reloaded-hashes" in js
+          and "지금 새로고침" in js)
+    check("#2486③ 리로드 직전 보던 탭·패널(page·sub)·선택 전략(SE.sel·SE.tab·selCond)·종목(CH.symbol) 저장 → 리로드 직후 1회 복원 뒤 키 정리 · 입력값/주문/비밀값 미저장",
+          all(k in js for k in ("captureView", "restoreView", "applyView", "trader-autoreload-view",
+                                "storeDel(VIEW_KEY)", "showPage", "showPageSub", "seSelect", "seSetTab", "selectSymbol"))
+          and "input.value" not in js and "password" not in js.lower())
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -2580,6 +2612,7 @@ def main():
         t16_staff_access(run)
         t17_pr40_perf_ws_confirm(run)
         t21_서버모드_실전잠금(run)
+        t22_health_autoreload()
     finally:
         dash.terminate()
         mock.terminate()
