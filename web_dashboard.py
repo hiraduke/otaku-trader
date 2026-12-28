@@ -8795,11 +8795,13 @@ input::placeholder{color:#4f596a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
 /* #2488·#2537: 현재가와 일치하는 호가 행 전체 강조 — inset box-shadow 0.5px(DPR2 1물리픽셀·DPR1 AA 절반)로 가장 가는 테두리, 레이아웃 밀림 0px (outline 은 크로미움에서 0.5px도 1px로 스냅되어 제외) */
 .ob-row.ob-cur{background:#1b2a3d;box-shadow:inset 0 0 0 0.5px #d8dee9}
+.ob-row.ob-cur .ob-bars{background:rgba(216,222,233,.14)}
+.ob-row.ob-cur .ob-bars i{opacity:.8}
 .ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
 .ob-row .ob-px{text-align:right;font-weight:500}
 .ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:2px}
-.ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden}
+.ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden;margin-right:3px}
 .ob-row .ob-bars i{position:absolute;top:0;bottom:0;left:0;display:block;border-radius:2px;opacity:.55}
 .ob-row .ob-qty{text-align:right;color:#b9c4d6;font-size:10px}
 .ob-row.ask .ob-px{color:#9db2c8}
