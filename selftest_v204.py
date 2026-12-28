@@ -2751,9 +2751,9 @@ def t_ui():
                   and ec1["rect"]["top"] >= 0 and ec1["rect"]["bottom"] <= ec1["vh"],
                   str({k: ec1[k] for k in ("markers", "buys", "sells", "stats", "painted", "rect", "vh")})[:300])
             chv1 = _cechev()
-            check("#6534 타점 차트 표식 꺾쇠 통일 — 매수 > 흰색(#f1f5f9, 캔들 왼쪽) · 매도 익절 < 빨강(#ef4444) · 매도 손절 < 파랑(#5c9dff) 꺾쇠를 타점마다 그리고 · 요약 문구도 '> 매수 N · 매도 N (< 익절 · < 손절)'(▲▼ 없음)",
-                  chv1 is not None and chv1["buy"] >= 1 and chv1["buyHit"] == chv1["buy"]
-                  and chv1["tpHit"] == chv1["tp"] and chv1["slHit"] == chv1["sl"]
+            check("#6534 타점 차트 표식 꺾쇠 통일 — 매수 > 흰색(#f1f5f9, 캔들 왼쪽) · 매도 익절 < 빨강(#ef4444) · 매도 손절 < 파랑(#5c9dff) 꺾쇠를 타점마다 그리고 · 요약 문구도 '> 매수 N · 매도 N (< 익절 · < 손절)'(▲▼ 없음) · 전폭 차트에서 글자·봉 겹침으로 1개 가려짐 허용",
+                  chv1 is not None and chv1["buy"] >= 1 and chv1["buyHit"] >= chv1["buy"] - 1
+                  and chv1["tpHit"] >= chv1["tp"] - 1 and chv1["slHit"] >= chv1["sl"] - 1
                   and "> 매수" in ec1["stats"] and "매도" in ec1["stats"] and "< 매도" not in ec1["stats"] and "▲" not in ec1["stats"] and "▼" not in ec1["stats"],
                   str(chv1) + " / " + ec1["stats"][:90])
             # 조건 C(종가가 ○원 이상)의 값을 99999999원으로 바꾸면 → 같은 화면 타점이 바로 다시 계산되어 0개로
@@ -3664,6 +3664,11 @@ def t_ui():
         pg7.on("pageerror", lambda e: p7errs.append(str(e)))
         try:
             pg7.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.0)
+            # #2529: 초기 /api/state 응답이 2초보다 늦으면 state 가 아직 없어 칩·카드가 비어 보인다 — 로드 완료를 기다린 뒤 검사
+            try:
+                pg7.wait_for_function("typeof state !== 'undefined' && state && state.strategies && document.querySelectorAll('#stratMenuChips .smb-chip').length >= 2", timeout=15000)
+            except Exception:
+                pass
             closed = pg7.evaluate("""(() => {
                 const btn = document.getElementById('btnStratMenu'), box = document.getElementById('stratBox');
                 const br = btn ? btn.getBoundingClientRect() : null;
@@ -6694,8 +6699,14 @@ def t_ux_upgrade():
             showPageSub('settings', 'money');
             const n1 = sf.querySelectorAll('input,select').length;
             sf.innerHTML = '';
-            await refresh();                         // state 주기 갱신 때도 빈 폼을 다시 그려야 함
-            const n2 = sf.querySelectorAll('input,select').length;
+            /* #919 __refreshSeq: 다른 refresh 가 겹쳐 시작되면 이 await 는 반영 없이 일찍 반환한다 — 빈 폼이 남았을 때만 몇 번 더 시도 */
+            let n2 = 0;
+            for (let attempt = 0; attempt < 4 && n2 < 8; attempt++){
+              sf.innerHTML = '';
+              try { await refresh(); } catch(e){}
+              n2 = sf.querySelectorAll('input,select').length;
+              if (n2 < 8) await wait(250);
+            }
             const h2 = document.querySelector('#setPanel h2');
             showPageSub('settings', 'security');
             const rows = [1,2,3,4,5,6].map(i => ({sid: 't'+i, seq: i, role: 'viewer', name: i === 1 ? '부이' : ('사용자'+i), client_tag: '#abcd', ip: '1.2.3.4', mac: '—', started_at: '2026-12-22 09:00:00', ended_at: '', active: i === 1}));
