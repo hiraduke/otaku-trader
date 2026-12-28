@@ -4317,6 +4317,7 @@ class BotRunner:
             pass
         # #919: 워커가 곧바로 종료된 이유(주말/휴장일 · 키 없음 · API 오류 등)를 콘솔에서 뽑아 화면 안내에 쓴다
         reason = ""
+        _lines = []
         try:
             _cpath = w.console if os.path.exists(w.console) else self.console
             _lines = [ln.strip() for ln in tail_text(_cpath).splitlines() if ln.strip() and not ln.strip().startswith("====")]
@@ -4329,6 +4330,11 @@ class BotRunner:
                 reason = _lines[-1][:200]
         except Exception:
             reason = ""
+        # #3828: 00:02 장외 가드로 가상 연습(DRY)이 정상 종료(0)한 경우 — '돌았다'고 오해하지 않게
+        #   상태줄(notices·ctrlHint)과 마지막 실행 결과에 '장외 — 실행 안 함'을 남긴다.
+        off_hours = (mode == "dry" and rc == 0 and any("장외 — 실행 안 함" in ln for ln in _lines))
+        if off_hours:
+            reason = "장외 — 실행 안 함"
         if not reason:
             reason = msg
         try:
@@ -4349,7 +4355,8 @@ class BotRunner:
             return
         w.proc = None                          # v2.0.3: 종료된 프로세스 핸들 정리
         invalidate_scan_cache()                # v2.0.3: 스캔 캐시 즉시 초기화 → 시작 버튼 즉시 활성
-        self._save_runtime(mode, last_exit_code=rc, last_result=msg,
+        self._save_runtime(mode, last_exit_code=rc,
+                           last_result=("장외 — 실행 안 함" if off_hours else msg),
                            exit_reason=reason, last_stopped_ts=time.time(),
                            last_stopped_at=now_str(), once=once, pid=None)
 
@@ -10214,6 +10221,8 @@ tr.mord-tr.clickable:hover td{background:#1b2330}
 #posTable .pb-stop{white-space:nowrap}
 /* 권리 이벤트(액면분할·권리락) 보류 배지·수동 해제 — 보류 중인 종목에만 표시 */
 .ca-badge{display:inline-block;margin-left:4px;padding:0 5px;border-radius:3px;font-size:9px;font-weight:700;line-height:15px;vertical-align:1px;background:#5a2a1a;color:#ffb38a;border:1px solid #b4532a;white-space:nowrap}
+/* #3828: 평가가 폴백 배지 — 요약 현재가 대신 시세·평단으로 평가한 종목/계좌에만 붙는 짧은 기준 표시 */
+.eval-src{display:inline-block;margin-left:4px;padding:0 5px;border-radius:3px;font-size:12px;font-weight:600;line-height:15px;vertical-align:1px;background:#1c2c40;color:#9ec7f5;border:1px solid #36587f;white-space:nowrap}
 .ca-rel{margin-left:4px;padding:0 5px;height:16px;line-height:14px;font-size:9px;border-radius:3px;border:1px solid #b4532a;background:#2a1a12;color:#ffb38a;cursor:pointer;vertical-align:1px}
 .ca-rel:hover{background:#3c2318}
 table.dt.dock-table tbody tr.sel td{background:#1e2733}
@@ -14042,6 +14051,13 @@ function renderAcctPanel(s){
   const c = (s && s.cards) || {};
   const isLiveAcct = (showM === "live" || showM === "real");
   const host = $("acct2"); if (!host) return;
+  /* #3828: 평가가 폴백 배지 — 요약 현재가가 없어 다른 시세·평단으로 평가한 가상 계좌에만 기준 배지를 붙인다(정상 현재가는 배지 없음) */
+  const posDry = (showM === "dry") ? ((((s && s.tables_by_mode) || {}).dry || {}).positions
+      || (normMode((s && s.mode) || mode) === "dry" ? ((s && s.positions) || []) : [])) : [];
+  const evalLabs = [];
+  posDry.forEach(p => { const lb = evalBasis(p); if (lb && evalLabs.indexOf(lb) < 0) evalLabs.push(lb); });
+  const evalNote = evalLabs.length
+    ? ` <span class="eval-src" title="요약 현재가가 없는 종목은 다른 시세·평단으로 평가했습니다">${esc(evalLabs.join(" · "))}</span>` : "";
   const unreal = a.unrealized, sv = a.stock_value;
   const cost = (sv != null && unreal != null) ? (sv - unreal) : null;
   const ret = (cost && cost > 0) ? (unreal / cost * 100) : null;
@@ -14056,7 +14072,7 @@ function renderAcctPanel(s){
   const srcNote = errTxt || (isLiveAcct ? (showM === "real" ? "실전계좌 한투 잔고" : "모의계좌 한투 잔고") : "가상예수금");
   host.innerHTML =
     row("예수금", a.cash == null ? "—" : `<span class="num">${won(a.cash)}</span>`, srcNote + (a.stale ? " · 갱신 지연" : "")) +
-    row("주식평가", sv == null ? "—" : `<span class="num">${won(sv)}</span>`, "보유 " + (a.holdings || 0) + "종목") +
+    row("주식평가", sv == null ? "—" : `<span class="num">${won(sv)}</span>${evalNote}`, "보유 " + (a.holdings || 0) + "종목") +
     row("총자산", a.total == null ? "—" : `<span class="num">${won(a.total)}</span>`, "예수금 + 주식평가") +
     row("평가손익", unreal == null ? "—" : `<span class="num ${cls(unreal)}">${signedWon(unreal)}${ret == null ? "" : " · " + pct(ret)}</span>`, ret == null ? "" : "매입가 대비 " + pct(ret)) +
     row("당일 실현손익", rt == null ? "—" : `<span class="num ${cls(rt)}">${signedWon(rt)}</span>`, buys != null ? "매수 " + buys + " · 매도 " + sells : "") +
@@ -14963,6 +14979,24 @@ paintTblFilter();
 /* #3465·#3474·#3476·#3479: 상단 표 탭 개수 표기 — 99 이상은 99+ 상한(폭 고정 유지) */
 function midCntText(v){ const n = Number(v) || 0; return n > 99 ? "99+" : String(n); }
 
+/* #3828: 평가가 폴백 배지 — 요약 현재가(daily_summary)가 아닌 시세로 평가했을 때만 짧은 기준 배지를 붙인다.
+   정상 현재가('자동매매 마지막 확인가')는 배지 없음 · 시세도 없어 평단으로 평가되면 '평단 기준'. */
+const EVAL_SRC_SHORT = {"최근 일봉 종가": "종가 기준", "실시간 호가": "호가 기준",
+                        "실시간 현재가": "캐시 기준", "최근 현재가": "캐시 기준"};
+const EVAL_SRC_TITLE = {"종가 기준": "요약 현재가가 없어 최근 일봉 종가로 평가", "호가 기준": "요약 현재가가 없어 실시간 호가 중간값으로 평가",
+                        "캐시 기준": "요약 현재가가 없어 최근 캐시 현재가로 평가", "평단 기준": "평가할 시세가 없어 평단가로 평가"};
+function evalBasis(p){
+  if (!p || !Object.prototype.hasOwnProperty.call(p, "current_source")) return "";
+  const s = String(p.current_source == null ? "" : p.current_source);
+  if (!s) return p.current ? "" : "평단 기준";
+  return EVAL_SRC_SHORT[s] || "";
+}
+function evalBasisBadge(p){
+  const lb = evalBasis(p);
+  if (!lb) return "";
+  return ` <span class="eval-src" title="${esc(EVAL_SRC_TITLE[lb] || lb)}">${esc(lb)}</span>`;
+}
+
 function renderPositions(s){
   // #2458·#2459: 보유종목도 다른 탭과 같은 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측) — 지연가(현재 ○○원) 제거, 진입 정보만 간결하게
   const rows = tblRowsFor(s, "positions");
@@ -14989,10 +15023,12 @@ function renderPositions(s){
     ? ` <span class="ca-badge" title="권리 이벤트(액면분할·권리락 등) 의심${p.corp_action_gap_pct != null ? ` · ${esc(p.corp_action_gap_pct)}%` : ""}${p.corp_action_reason ? " · " + esc(p.corp_action_reason) : ""} — 이 종목만 자동 손절·추가매수·매도 보류 중">권리 확인 중</span>`
       + `<button class="ca-rel" data-code="${esc(p.code)}" data-name="${esc(p.name || "")}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
     : "";
-  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 */
+  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 · #3828 평가가 폴백 배지는 해당 종목에만 */
   const nameCell = p => p.corp_action_hold
-    ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${caBadge(p)}</td>`
-    : `<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>`;
+    ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${evalBasisBadge(p)}${caBadge(p)}</td>`
+    : (evalBasis(p)
+      ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${evalBasisBadge(p)}</td>`
+      : `<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>`);
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipLabel(p.mode || md))}</span></td>
@@ -15898,6 +15934,11 @@ function renderBot(s){
     const _stopW = Object.keys(ws).map(m => ws[m]).find(w => w && !w.running && w.exit_reason
         && w.last_stopped_ts && (Date.now() / 1000 - Number(w.last_stopped_ts)) <= 300);
     if (_stopW) $("ctrlHint").textContent = `${_stopW.label || "자동매매"} 자동매매 종료 — ${_stopW.exit_reason}`.slice(0,160);
+  }catch(e){}
+  /* #3828: 장외 가드로 정상 종료된 가상 연습은 다시 시작하기 전까지 상태줄에 '장외 — 실행 안 함'을 남긴다 */
+  try{
+    const _ohW = Object.keys(ws).map(m => ws[m]).find(w => w && !w.running && w.exit_reason === "장외 — 실행 안 함");
+    if (_ohW && !b.running) $("ctrlHint").textContent = `${_ohW.label || "자동매매"} 자동매매 종료 — 장외 — 실행 안 함`.slice(0,160);
   }catch(e){}
   /* #2358·#2366: [중지]·[서버 종료] 직후 한 줄 종료 상태를 잠시 고정 표시 — 종료 중 → 모두 종료됨 */
   try{
