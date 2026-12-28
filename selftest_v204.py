@@ -8188,6 +8188,7 @@ def t_ux_upgrade():
         pr15seq = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const origApi = window.api, origRefresh = window.refresh; const calls = [];
+            try { clearTimeout(timer); } catch(e) {}   // #3229 CI 안정화: 3초 폴링(refresh)과의 경쟁 방지 — 테스트 중 상태 치환과 실제 응답이 겹치지 않게
             window.api = async (u, o) => { const bd = JSON.parse((o && o.body) || '{}'); if (u === '/api/control') calls.push(bd.action || 'other'); return {ok:true}; };
             window.refresh = async () => {};
             const origState = state;
@@ -8217,6 +8218,7 @@ def t_ux_upgrade():
             out.localStop = calls.slice(); calls.length = 0;
             window.api = origApi; window.refresh = origRefresh; closeModal();
             state = origState; renderBot(state); paintTopModeButtons();
+            try { timer = setTimeout(refresh, 3000); } catch(e) {}
             return out;
         })()""")
         check("#4107·#4111 [전체] 동작 — 외부 터널: 가상+모의만 시작 후 '실전은 외부 접속에서는 켤 수 없어 가상·모의만 시작했습니다.' 안내 · 모두 켜지면 모두 중지 · 로컬: 일부만 켜짐(dry)에서 누르면 확인창 후 남은 모의·실전 시작 · 모두 켜짐(실전 포함)에서 누르면 '손절이 걸리지 않습니다' 확인창 후 모두 중지",
@@ -9040,7 +9042,12 @@ def t_pr30_eztp_preset_menu_ui():
         pg.on("console", lambda m: errors.append("console:" + m.text)
               if m.type == "error" and "Failed to load resource" not in m.text else None)
         pg.goto(BASE + "/", wait_until="domcontentloaded")
-        time.sleep(3.0)
+        # #3229 CI 안정화: 고정 3초 대기 대신 EZTP 프리셋(ez_) 전략이 state 에 실려 렌더될 때까지 폴링(최대 20초) — 느린 CI 러너에서 간헐 실패 방지
+        try:
+            pg.wait_for_function("typeof state !== 'undefined' && state && state.strategies && state.strategies.some(s => String(s.id || '').startsWith('ez_'))", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.5)
         pg.evaluate("stratGroup = 'scalp'; renderStrategySummary(state);")
         time.sleep(0.5)
         vtabs = pg.evaluate("[...document.querySelectorAll('#stratVtabs .strat-vtab .vt-txt')].map(e => e.innerText.trim())")
