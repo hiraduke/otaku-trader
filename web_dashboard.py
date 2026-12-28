@@ -129,6 +129,10 @@ try:
 except Exception:                                    # pragma: no cover - 방어용
     trader_presets = None
 try:
+    import auto_reload_ui                               # #2473·#2483 /api/health code_hash 자동 새로고침 hook(스크립트 주입만)
+except Exception:                                    # pragma: no cover - 방어용
+    auto_reload_ui = None
+try:
     import data_collector
 except Exception:                                    # pragma: no cover
     data_collector = None
@@ -6473,6 +6477,11 @@ def build_stock_finder_scan(cfg, body):
     items.sort(key=lambda x: (-(x.get("trade_value") or 0), x["code"]))
     out.update({"items": items[:FINDER_MAX_RESULTS], "count": len(items), "scanned": scanned,
                 "skipped": skipped, "filtered": skipped})
+    # #2586·#2587: 조건검색 결과로 찾은 종목도 후보종목처럼 캔들 캐시만 백그라운드 선충전(WS 구독 제외)
+    _pf = _prefetch_submit(cfg, [{"code": x["code"], "name": x.get("name") or "",
+                                  "market": x.get("market") or ""} for x in out["items"]],
+                           reason="candidate")
+    out["prefetch"] = _pf
     return out
 
 
@@ -7137,6 +7146,52 @@ def build_collect_status(cfg, log_query=None, themes=False, minutes=False, minut
                 except Exception:
                     pass
     return st
+
+
+def _prefetch_service(cfg):
+    """cfg 에 붙은 관심·후보종목 캔들 캐시 선충전 큐 (#2592)."""
+    return (cfg or {}).get("prefetch")
+
+
+def _ws_subscribe_watchlist_symbol(cfg, code):
+    """관심종목 추가 직후 실시간 웹소켓 구독 목록(subscribed)에 즉시 등록한다 (#2582·#2589).
+
+    증분 수집보다 먼저 불린다 — 추가 시점 이후 체결부터 바로 수신한다.
+    """
+    code = str(code or "").strip().upper()
+    feed = (cfg or {}).get("feed")
+    if feed is None or not hasattr(feed, "subscribe_symbol"):
+        return {"ok": True, "code": code, "watched": False, "subscribed": False,
+                "note": "웹소켓 모듈 없음 — REST 폴링 유지"}
+    try:
+        res = dict(feed.subscribe_symbol(code) or {})
+        res["subscribed"] = bool(res.get("watched"))
+        res.setdefault("code", code)
+        return res
+    except Exception as e:
+        return {"ok": False, "code": code, "watched": False, "subscribed": False,
+                "error": f"{type(e).__name__}: {e}"[:120]}
+
+
+def _prefetch_submit(cfg, symbols, reason="watchlist"):
+    """캔들 캐시 선충전 큐에 넣는다 — 즉시 반환, 응답을 막지 않고 실패해도 예외를 내지 않는다.
+
+    모의 테스트 서버 모드(mock_base)에서는 수집하지 않는다(시험 캐시 보호).
+    후보종목(reason='candidate')은 여기서도 WS 구독을 하지 않는다(#2587).
+    """
+    svc = _prefetch_service(cfg)
+    if svc is None:
+        return {"ok": True, "queued": [], "already": [], "pending": 0, "skipped": "no_service"}
+    market = (cfg or {}).get("market")
+    if market is not None and getattr(market, "mock_base", None):
+        return {"ok": True, "queued": [], "already": [], "pending": 0, "skipped": "mock_mode"}
+    try:
+        res = dict(svc.submit(symbols or [], reason=reason) or {})
+        res["ok"] = True
+        return res
+    except Exception as e:
+        return {"ok": False, "queued": [], "already": [], "pending": 0,
+                "skipped": "error", "error": f"{type(e).__name__}: {e}"[:120]}
 
 
 def run_collect_data(cfg, body):
@@ -7849,9 +7904,9 @@ input::placeholder{color:#4f596a}
 .ob-row{display:grid;grid-template-columns:22px 66px 1fr 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
 .ob-row:hover{background:#1b212a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
-/* #2488: 현재가와 일치하는 호가 행 전체 강조 — outline 은 레이아웃을 밀지 않아 행 높이·총 높이 변동 0px */
-.ob-row.ob-cur{background:#1b2a3d;outline:1px solid #d8dee9;outline-offset:-1px}
-.ob-row.sel.ob-cur{background:#233043}
+/* #2488·#2537: 현재가와 일치하는 호가 행 전체 강조 — inset box-shadow 0.5px(DPR2 1물리픽셀·DPR1 AA 절반)로 가장 가는 테두리, 레이아웃 밀림 0px (outline 은 크로미움에서 0.5px도 1px로 스냅되어 제외) */
+.ob-row.ob-cur{background:#1b2a3d;box-shadow:inset 0 0 0 0.5px #d8dee9}
+.ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
 .ob-row .ob-px{text-align:right;font-weight:500}
 .ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden}
@@ -14785,6 +14840,12 @@ function updateObSel(){
     x.classList.toggle("sel", !!selPx && Number(x.dataset.px) === selPx);
   });
 }
+/* #2540: 좌측 주문 패널 '기준가 … (호가 현재가)' 표시 — 호가 갱신으로 현재가가 바뀌면 renderOrderbook()에서도 즉시 다시 그린다(지정가 입력칸·선택 행은 건드리지 않음) */
+function paintOrdRef(){
+  const el = $("ordRef"); if (!el) return;
+  const ref = orderRef();
+  el.textContent = ref && ref.price ? won(ref.price)+" ("+ref.src+")" : "—";
+}
 function ordExecInfo(){
   const m = (mode === "live") ? "live" : (mode === "real" ? "real" : "dry");
   const kind = (m === "real") ? "real" : "paper";
@@ -14838,7 +14899,7 @@ function updateOrderForm(){
   $("ordMode").textContent = MODES[mode].label + " · " + (mode==="dry"?"모의 기록":(mode==="real"?"실전 주문":"실제 모의주문"));
   paintOrdExec();
   const ref = orderRef();
-  $("ordRef").textContent = ref && ref.price ? won(ref.price)+" ("+ref.src+")" : "—";
+  paintOrdRef();
   const held = ref && ref.pos ? ref.pos.qty : 0;
   $("ordHeld").textContent = ref && ref.pos ? held+"주" : "0주";
   // 매도 탭에서는 보유 수량을 크고 분명하게 (칩 클릭·전량 버튼으로 바로 채우기)
@@ -14901,6 +14962,7 @@ function renderOrderbook(){
     if (nowChg){ nowChg.textContent = ""; nowChg.className = "ob-chg"; }
     if (srcEl) srcEl.textContent = "종목을 누르거나 종목코드를 넣으세요";
     if (askTot) askTot.textContent = ""; if (bidTot) bidTot.textContent = "";
+    paintOrdRef();   // #2540: 호가가 비면 기준가도 다른 출처/—로 되돌린다
     return;
   }
   const asks = (d.asks||[]).slice().reverse();   // 매도 10호가 → 1호가
@@ -14927,6 +14989,7 @@ function renderOrderbook(){
   }
   if (askTot) askTot.textContent = "합계 " + n(d.total_ask || 0) + "주";
   if (bidTot) bidTot.textContent = "합계 " + n(d.total_bid || 0) + "주";
+  paintOrdRef();   // #2540: 헤더·테두리와 함께 좌측 '기준가 … (호가 현재가)'도 같은 d.price로 즉시 동기화
   document.querySelectorAll("#obWrap .ob-row").forEach(el => {
     el.onclick = () => {
       const px = Number(el.dataset.px || 0);
@@ -17058,8 +17121,7 @@ function drawChart(){
       g.save();
       g.fillStyle = "rgba(107,143,184,.22)";
       g.fillRect(sx0, panM.y, sx1 - sx0, panM.h);
-      g.strokeStyle = "rgba(143,180,220,.88)"; g.lineWidth = 1; g.setLineDash([]);
-      g.strokeRect(sx0 + 0.5, panM.y + 0.5, Math.max(0, sx1 - sx0 - 1), panM.h - 1);
+      // #2506: 드래그 선택 박스 외곽선(strokeRect) 제거 — 반투명 음영·N봉 확대 배지·OHLCV 툴팁은 그대로 유지
       if (panV.h > 0){ g.fillStyle = "rgba(107,143,184,.14)"; g.fillRect(sx0, panV.y, sx1 - sx0, panV.h); }
       const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
@@ -17707,6 +17769,22 @@ function onWlQuery(){
   if (!t){ paintWlResults([], ""); return; }
   WLS.timer = setTimeout(() => searchSymbols(t), 120);
 }
+/* #2592 캔들 캐시 선충전 — 백그라운드 수집 실패만 토스트로 조용히 안내(성공·건너뜀은 조용히) */
+function pollPrefetchNotice(code, name, tries){
+  tries = (tries == null) ? 24 : tries;
+  if (!code || tries <= 0) return;
+  setTimeout(async () => {
+    try {
+      const r = await api("/api/watchlist");
+      const ns = (r && r.prefetch && r.prefetch.notices) || [];
+      const n = ns.find(x => x && x.code === code);
+      const st = n && n.state;
+      if (st === "failed"){ toast((name ? name + " " : "") + (n.message || "캔들 캐시 자동 수집에 실패했습니다 — 자료받기에서 다시 받아 주세요."), true); return; }
+      if (st === "done" || st === "skipped") return;
+    } catch(e){}
+    pollPrefetchNotice(code, name, tries - 1);
+  }, 1500);
+}
 async function addSearchedSymbol(it){
   if (!it || !it.code) return;
   const stgy = WLS.strategy || it.strategy || "swing";
@@ -17716,6 +17794,8 @@ async function addSearchedSymbol(it){
   try{
     const r = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"add", code: it.code, name: it.name || "", market: it.market, strategy: stgy})});
     toast(r.message || `${it.name || "종목"} 추가했습니다.`);
+    const pf = r.prefetch || {};
+    if (pf.queued && pf.queued.length) pollPrefetchNotice(pf.queued[0], it.name || it.code);
     await loadWatchlist(); refresh();
     const q = $("wlQuery"); if (q) q.value = "";
     WLS.query = "";
@@ -19499,8 +19579,7 @@ function drawSimChart(cv, box, S){
     if (sx1 - sx0 > 1){
       g.save();
       g.fillStyle = "rgba(107,143,184,.22)"; g.fillRect(sx0, PT, sx1 - sx0, plotH);
-      g.strokeStyle = "rgba(143,180,220,.88)"; g.lineWidth = 1; g.setLineDash([]);
-      g.strokeRect(sx0 + 0.5, PT + 0.5, Math.max(0, sx1 - sx0 - 1), plotH - 1);
+      // #2506: 드래그 선택 박스 외곽선(strokeRect) 제거 — 반투명 음영·N봉 확대 배지·OHLCV 툴팁은 그대로 유지
       const rel0 = (sx0 - PL) / plotW, rel1 = (sx1 - PL) / plotW;
       const i0 = Math.max(0, Math.floor(rel0 * N)), i1 = Math.min(N - 1, Math.ceil(rel1 * N) - 1);
       if (i1 >= i0 || sb.dir === -1){
@@ -26845,6 +26924,8 @@ async function sfAddStock(code){
   try {
     const r = await api("/api/watchlist", {method: "POST", body: JSON.stringify({action: "add", code: it.code, name: it.name || "", market: it.market || "", strategy: "swing"})});
     toast((r.message || ((it.name || it.code) + " 를 관심종목에 담았습니다.")) + " (자동매매·주문은 켜지지 않습니다)");
+    const pf2 = r.prefetch || {};
+    if (pf2.queued && pf2.queued.length) pollPrefetchNotice(pf2.queued[0], it.name || it.code);
     await loadWatchlist();
     if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code);
     sfPaintResults();
@@ -27021,6 +27102,7 @@ updateModeBadge();
 paintTopModeButtons();
 refreshWsChip();
 setInterval(refreshWsChip, 5000);
+__AUTO_RELOAD_JS__
 </script>
 </body>
 </html>
@@ -27039,6 +27121,10 @@ if four_slot_ui is not None:                            # #917 4슬롯 UI 탭·�
 else:                                                   # pragma: no cover - 방어용
     for _fs_mk in ("__FOUR_SLOT_UI_TAB__", "__FOUR_SLOT_UI_BODY__", "__FOUR_SLOT_UI_CSS__", "__FOUR_SLOT_UI_JS__"):
         HTML = HTML.replace(_fs_mk, "")
+if auto_reload_ui is not None:                          # #2473·#2483 /api/health code_hash 자동 새로고침 스크립트 주입
+    HTML = auto_reload_ui.inject(HTML)
+else:                                                   # pragma: no cover - 방어용
+    HTML = HTML.replace("__AUTO_RELOAD_JS__", "")
 
 
 # ---------------------------------------------------------------- v2.0.3: 분봉 DB 읽기 전용 조회/내보내기
@@ -27273,6 +27359,12 @@ def build_tier_scan(cfg, body=None):
         sources = {"tr": tr_rows, "change": chg_rows, "popular": body.get("popular") or [],
                    "daily": daily_rows}
     scan = tier_manager.scan_tier2(sources, scfg, now=datetime.now())
+    prev_t2 = set()
+    try:
+        prev_t2 = {str(r.get("code") or "").upper()
+                   for r in ((getattr(tm, "state", {}) or {}).get("tier2") or []) if isinstance(r, dict)}
+    except Exception:
+        prev_t2 = set()
     tm.update_tier2(scan["rows"])
     # ---- 1군 평가: 켜진(ON) 매수 전략만 기준. 점수 = 가중치 × 근접도 + 가중치 × 조건 충족률
     strategies = strategies_from_doc(doc, settings) if doc else []
@@ -27308,10 +27400,25 @@ def build_tier_scan(cfg, body=None):
             scores[code] = {"name": row.get("name") or "", "price": px, "target_price": round(tgt, 2) if tgt else 0,
                             "proximity": prox, "rule_rate": rate}
     res = tm.select(scores, held_codes=held)
+    # #2586·#2587: 후보종목(2군) 새 편입 + 1군 편입 종목은 캔들 캐시만 백그라운드 선충전 — WS 구독 제외
+    cand_syms, cand_codes = [], set()
+    for row in scan["rows"]:
+        c = str(row.get("code") or "").upper()
+        if c and c not in prev_t2 and c not in cand_codes:
+            cand_syms.append({"code": c, "name": row.get("name") or "", "market": row.get("market") or ""})
+            cand_codes.add(c)
+    for c in res.get("entered") or []:
+        cu = str(c or "").upper()
+        if cu and cu not in cand_codes:
+            ent = next((r for r in (res.get("tier1") or [])
+                        if str(r.get("code") or "").upper() == cu), {})
+            cand_syms.append({"code": cu, "name": ent.get("name") or "", "market": ""})
+            cand_codes.add(cu)
+    pf = _prefetch_submit(cfg, cand_syms, reason="candidate")
     return {"ok": True, "scan": {k: scan.get(k) for k in ("scanned", "matched", "excluded", "sources", "asof")},
             "tier2": scan["rows"][:60], "tier1": res["tier1"], "entered": res["entered"],
             "exited": res["exited"], "locked": res["locked"], "count": res["count"],
-            "strategies_on": [s.get("name") for s in on_buy], "config": scfg}
+            "strategies_on": [s.get("name") for s in on_buy], "config": scfg, "prefetch": pf}
 
 
 def build_tier_status(cfg):
@@ -28988,10 +29095,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             by[s.get("market") if s.get("market") in ("KOSPI", "KOSDAQ") else "기타"] += 1
             by_strategy[normalize_symbol_strategy(s.get("strategy"))] += 1
         held = watchlist_held_codes(self.cfg)
+        _pf = _prefetch_service(self.cfg)
         return {"ok": True, "path": os.path.basename(path), "count": len(symbols),
                 "by_market": by, "by_strategy": by_strategy, "symbols": symbols,
                 "held": list(held.values()), "held_count": len(held),
-                "settings": doc.get("settings") or {}, "error": err}
+                "settings": doc.get("settings") or {}, "error": err,
+                "prefetch": (_pf.status() if _pf is not None else None)}
 
     def _export_watchlist(self):
         path = self.cfg["watchlist"]
@@ -29029,8 +29138,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self._err(f"{sym['code']} 는 이미 관심종목({_sl})에 있습니다.", 409)
             symbols.append(sym)
             save_symbols(path, doc, symbols)
-            return self._json({"ok": True, "message": f"{sym['name']} 를 추가했습니다.",
-                               "symbol": sym, "count": len(symbols)})
+            # #2582·#2589 동작 순서 ①: 실시간 웹소켓 구독(subscribed) 목록에 즉시 등록
+            ws_res = _ws_subscribe_watchlist_symbol(self.cfg, sym["code"])
+            # #2582·#2589 동작 순서 ②: 1종목 캔들 캐시 점검·수집은 백그라운드 큐로(응답은 즉시)
+            pf = _prefetch_submit(self.cfg, [sym], reason="watchlist")
+            msg = f"{sym['name']} 를 추가했습니다."
+            if pf.get("queued"):
+                msg += " · 캔들 캐시를 백그라운드에서 확인·수집 중입니다."
+            return self._json({"ok": True, "message": msg, "symbol": sym, "count": len(symbols),
+                               "ws": ws_res, "prefetch": pf})
 
         if action == "delete":
             code = (body.get("code") or "").strip().upper()
@@ -29726,6 +29842,9 @@ def build_config(args):
         cfg["collector"] = data_collector.CollectorService(
             data_dir, _symbols_getter, _settings_getter,
             api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
+        # #2592 관심·후보종목 캔들 캐시 선충전 큐 (단일 백그라운드 워커 · 스로틀 · 중복 방지)
+        cfg["prefetch"] = data_collector.CachePrefetchService(
+            data_dir, api_getter=lambda: market.api(), use_public=not bool(market.mock_base))
     if ws_client is not None:
         cfg["feed"] = ws_client.RealtimeFeed(paper=(args.mode != "real"), on_tick=_ws_tick_callback(cfg),
                                               on_orderbook=_ws_orderbook_callback(cfg))

@@ -2067,6 +2067,48 @@ def t_ui():
               and left_sel["box"]["dir"] == -1 and "축소" in left_sel["texts"]
               and z2["count"] > z1["count"] and z2["selBox"] is None,
               f"{z1['count']} → {z2} sel={left_sel['box']} texts={left_sel['texts'][-3:]}")
+        # #2506: 드래그 선택 박스 외곽선 제거 — 반투명 음영·'N봉 확대' 배지·OHLCV 툴팁은 유지
+        dz_border = pg.evaluate("""(() => {
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const prev = {hover: CH.hover, my: CH.my, hoverMarker: CH.hoverMarker, selBox: CH.selBox};
+            CH.hover = null; CH.my = null; CH.hoverMarker = null;
+            const g0 = CH._geom || {}, rect = cv.getBoundingClientRect();
+            const plw = g0.plotW || (rect.width - 82);
+            const x0 = (g0.PL != null ? g0.PL : 4) + plw * 0.35, x1 = x0 + plw * 0.25;
+            CH.selBox = {x0: x0, x1: x1, dir: 1};
+            const strokes = [], fills = [], texts = [];
+            const oSR = ctx.strokeRect, oFR = ctx.fillRect, oFT = ctx.fillText;
+            ctx.strokeRect = function(x, y, w, h){ strokes.push([x, y, w, h]); return oSR.apply(this, arguments); };
+            ctx.fillRect = function(x, y, w, h){ fills.push({x: x, y: y, w: w, h: h, fill: String(ctx.fillStyle)}); return oFR.apply(this, arguments); };
+            ctx.fillText = function(t, x, y){ texts.push(String(t)); return oFT.apply(this, arguments); };
+            try { drawChart(); } finally { delete ctx.strokeRect; delete ctx.fillRect; delete ctx.fillText; }
+            CH.selBox = prev.selBox; CH.hover = prev.hover; CH.my = prev.my; CH.hoverMarker = prev.hoverMarker;
+            drawChart();
+            const plain = f => f.fill.replace(/\\s+/g, '');
+            const shade = fills.filter(f => plain(f).indexOf('rgba(107,143,184,0.22)') === 0 && Math.abs(f.w - (x1 - x0)) <= 1);
+            const lab = texts.filter(t => /\\d+봉 확대$/.test(t));
+            const vi = CH.view ? (CH.view.start + Math.min(3, CH.view.count - 1)) : 0;
+            paintChartInfo(vi, null);
+            const hov = document.getElementById('chHover');
+            const tip = {hidden: hov.hidden, text: (hov.innerText || '').replace(/\\s+/g, ' ').trim()};
+            paintChartInfo(null, null);
+            return {strokes: strokes, shade: shade.length, lab: lab, tip: tip};
+        })()""")
+        check("#2506 차트 드래그 확대 선택 박스 외곽선 제거 — drawChart 선택 박스 strokeRect 0회 · 반투명 음영 fillRect 유지 · 'N봉 확대' 배지 유지 · OHLCV 툴팁 표시 유지",
+              len(dz_border["strokes"]) == 0 and dz_border["shade"] >= 1 and len(dz_border["lab"]) >= 1
+              and (not dz_border["tip"]["hidden"])
+              and all(k in dz_border["tip"]["text"] for k in ("시", "고", "저", "종", "거래량")),
+              str(dz_border)[:260])
+        _src2506 = open(DASH, encoding="utf-8").read()
+        _i2506 = _src2506.index("if (CH.selBox){")
+        _mainblk = _src2506[_i2506:_i2506 + 1200]
+        _i2506s = _src2506.index("if (S.selBox){")
+        _simblk = _src2506[_i2506s:_i2506s + 900]
+        check("#2506 드래그 선택 박스 소스 — 메인·타점 차트 모두 strokeRect 호출 없음 · 음영 fillRect(107,143,184) · '봉 확대'/'축소' 배지 유지",
+              "g.strokeRect(" not in _mainblk and "g.strokeRect(" not in _simblk
+              and "rgba(107,143,184,.22)" in _mainblk and "rgba(107,143,184,.22)" in _simblk
+              and "봉 확대" in _mainblk and "봉 확대" in _simblk,
+              f"main_stroke={'g.strokeRect(' in _mainblk} sim_stroke={'g.strokeRect(' in _simblk}")
         # 하단 컨트롤 버튼: + 확대 / - 축소 / ◀ ▶ 이동 / 전체 초기화
         pg.click("#chZoomIn"); time.sleep(0.25)
         c_in = pg.evaluate("CH.view.count")
@@ -9930,6 +9972,460 @@ def t_cond_on_toggle_1225_ui():
         except Exception: pass
 
 
+def t_health_autoreload_2473_ui():
+    print("\n[21] #2473·#2483 · #2486 검수 기준 /api/health code_hash 자동 새로고침 — 기준값 · 편집/모달/dirty 대기 · 해시당 1회 · 실패/타임아웃 무시 · 탭·전략·종목 복원")
+    sys.path.insert(0, HERE)
+    import auto_reload_ui as aru
+    js = aru.AUTO_RELOAD_JS
+    check("#2473 자동 새로고침 스크립트 — /api/health · code_hash · cache no-store · AbortController 타임아웃 · sessionStorage 해시 가드 · visibilitychange · 모달(.mask·role=dialog·drawer) · 편집칸(input/textarea/select/contenteditable) 가드",
+          all(k in js for k in ("/api/health", "code_hash", 'cache:"no-store"', "AbortController",
+                                "sessionStorage", "trader-autoreload-reloaded-hash", "trader-autoreload-reloaded-hashes",
+                                "visibilitychange", "location.reload()", ".mask", 'role=\\"dialog\\"', "ret-drawer",
+                                "ver-drawer", "contenteditable", "TEXTAREA", "SELECT")))
+    check("#2473 폴링 주기 20~30초 범위(20초) · 타임아웃 6초 · 편집 대기 재확인 주기 · 기준값은 최초 /api/health 응답의 code_hash · 5xx/누락/실패 무시",
+          aru.POLL_MS == 20000 and ("var POLL_MS = %d;" % aru.POLL_MS) in js
+          and aru.HEALTH_TIMEOUT_MS == 6000 and ("var HEALTH_TIMEOUT_MS = %d;" % aru.HEALTH_TIMEOUT_MS) in js
+          and "PENDING_RECHECK_MS" in js and "최초 성공한 /api/health 응답" in js
+          and "d.code_hash" in js and "!/res.ok" not in js and "!res.ok" in js)
+    check("#2486① 저장 안 한 값(dirty) 검사 — RULE.dirty · SE.orderDirty · #fsDirty 배지 · '저장 전' 안내 문구(ceMsg·orMsg·seMsg·ruleMsg)",
+          all(k in js for k in ("RULE.dirty", "SE.orderDirty", "fsDirty", "저장 전", "저장을 눌러", "미저장",
+                                '["ceMsg", "orMsg", "seMsg", "ruleMsg"]')))
+    check("#2486① 열린 모달·주문 확인창 검사 — .mask(on) · role=dialog · aria-modal · 드로어(.open/.on · aria-hidden=true 무시)",
+          all(k in js for k in ("openDialog", "isOpenOverlay", 'aria-hidden', "ret-drawer", "ver-drawer", "classList.contains(\"on\")")))
+    check("#2486② 같은 code_hash 세션당 1회 가드 — 자동 리로드 해시 목록(JSON) + 마지막 해시 기록 · 이미 리로드한 해시는 수동 버튼만",
+          "RELOADED_KEY" in js and "alreadyReloaded" in js and "markReloaded" in js
+          and "function reloadedList()" in js and "이 세션에서 이미 이 해시로" in js)
+    check("#2486③ 보던 탭·전략·종목 복원 — 일회성 키(trader-autoreload-view) 저장·1회 복원·즉시 정리 · 허용한 UI 식별자만 기록(입력값·주문·비밀값 미포함)",
+          all(k in js for k in ("trader-autoreload-view", "captureView", "restoreView", "applyView",
+                                "showPage", "showPageSub", "seSelect", "seSetTab", "selectSymbol",
+                                "SE.selCond", "CH.symbol", "storeDel(VIEW_KEY)"))
+          and "input.value" not in js and "password" not in js.lower())
+    st, h, _ = jreq("/api/health")
+    local_hash = hashlib.sha256(open(DASH, "rb").read()).hexdigest()[:12]
+    check("#2473 /api/health — 기존 code_hash 필드 재사용(web_dashboard.py 해시 12자) · 기준값과 일치",
+          st == 200 and h.get("code_hash") == local_hash and len(local_hash) == 12, str(h.get("code_hash")))
+    st, raw, _ = req("/")
+    html = raw.decode("utf-8", "replace")
+    check("#2473 렌더 HTML — 자동 새로고침 hook 주입(TraderAutoReload · 지금 새로고침 배너) · 자리표시자 잔여 없음",
+          "window.TraderAutoReload" in html and "trader-autoreload-banner" in html
+          and "trader-autoreload-reloaded-hash" in html and "trader-autoreload-view" in html
+          and "__AUTO_RELOAD_JS__" not in html)
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+
+    def _new_page():
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        # 페이지가 실제로 다시 로드됐는지 세는 표식(sessionStorage 는 새로고침 뒤에도 남는다)
+        pg.add_init_script("window.__arNav=(Number(sessionStorage.getItem('__arNav')||'0')+1);sessionStorage.setItem('__arNav',String(window.__arNav));")
+        return pg, errs
+
+    def _nav(pg):
+        return pg.evaluate("Number(sessionStorage.getItem('__arNav')||'0')")
+
+    def _wait_reload(pg, nav_before, tries=60):
+        for _ in range(tries):
+            try:
+                if _nav(pg) > nav_before:
+                    return True
+            except Exception:
+                pass
+            pg.wait_for_timeout(100)
+        return False
+
+    def _wait_known(pg, want, timeout=15000):
+        pg.wait_for_function("window.TraderAutoReload && window.TraderAutoReload._state().known === " + json.dumps(want), timeout=timeout)
+
+    def _banner(pg):
+        return pg.evaluate("(() => { const b=document.getElementById('trader-autoreload-banner'); return b ? {text:b.innerText, manual:b.getAttribute('data-manual'), hash:b.getAttribute('data-hash')} : null; })()")
+
+    def _install_route(pg, ctl):
+        def handler(route):
+            if ctl.get("hits") is not None:
+                ctl["hits"] += 1
+            mode = ctl["mode"]
+            if mode == "pass":
+                route.continue_()
+            elif mode == "500":
+                route.fulfill(status=500, content_type="application/json", body='{"ok":false}')
+            elif mode == "503":
+                route.fulfill(status=503, content_type="application/json", body='{"ok":false,"error":"starting"}')
+            elif mode == "abort":
+                route.abort()
+            elif mode == "nocode":
+                route.fulfill(status=200, content_type="application/json", body='{"ok":true,"version":"2.0.5"}')
+            elif mode == "badjson":
+                route.fulfill(status=200, content_type="text/html", body='<html>not json</html>')
+            else:
+                route.fulfill(status=200, content_type="application/json",
+                              body=json.dumps({"ok": True, "code_hash": ctl["hash"]}))
+        pg.route("**/api/health*", handler)
+
+    FINDTEXT = """(() => {
+        const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+        const okType = e => e.isContentEditable || e.tagName === 'TEXTAREA'
+          || ['text','search','number','password','email','url','tel'].includes(String(e.getAttribute('type') || 'text').toLowerCase());
+        const el = [...document.querySelectorAll('input, textarea, [contenteditable="true"]')].find(e => vis(e) && !e.disabled && okType(e));
+        if(!el) return null;
+        if(!el.id) el.id = '__arTestInput';
+        el.focus();
+        return {id: el.id, tag: el.tagName, type: el.getAttribute('type') || ''};
+    })()"""
+
+    try:
+        # ---------- A: 기준값 · 실패/타임아웃/5xx/누락/깨진 응답 무시 · 변경 감지 자동 새로고침 · 해시당 1회 · 지금 새로고침 ----------
+        ctl = {"mode": "pass", "hash": ""}
+        pg, errs = _new_page()
+        _install_route(pg, ctl)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        _wait_known(pg, local_hash)
+        s0 = pg.evaluate("TraderAutoReload._state()")
+        check("#2473 페이지 로드 — 최초 /api/health 응답의 code_hash 를 기준값으로 기억 · 대기 없음 · 편집 아님",
+              s0["known"] == local_hash and s0["pending"] == "" and s0["started"] and s0["editing"] is False,
+              str(s0)[:160])
+        nav0 = _nav(pg)
+        for mode, label in (("500", "5xx"), ("503", "503(재시작 중)"), ("abort", "네트워크 실패"),
+                            ("nocode", "code_hash 누락"), ("badjson", "JSON 아님")):
+            ctl["mode"] = mode
+            pg.evaluate("TraderAutoReload.checkNow()")
+            pg.wait_for_timeout(300)
+        s1 = pg.evaluate("TraderAutoReload._state()")
+        check("#2486② /api/health 5xx·503·네트워크 실패·code_hash 누락·비JSON 응답 — 조용히 무시(기준값 유지 · pending 없음 · 리로드 없음 · 페이지 오류 없음)",
+              s1["known"] == local_hash and s1["pending"] == "" and s1["blocked"] == "" and _nav(pg) == nav0 and not errs,
+              f"nav {nav0}->{_nav(pg)} state={str(s1)[:100]} errs={errs[:1]}")
+        ctl["mode"] = "changed"; ctl["hash"] = "aaaabbbbcccc"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        did = _wait_reload(pg, nav0)
+        _wait_known(pg, "aaaabbbbcccc")
+        rel_key = pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')")
+        rel_list = pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hashes')")
+        check("#2473 code_hash 변경(편집 아님) — 조용히 location.reload() 1회 · 바뀐 해시를 sessionStorage 기록 · 새 기준값으로 재설정",
+              did and rel_key == "aaaabbbbcccc" and "aaaabbbbcccc" in (rel_list or "")
+              and pg.evaluate("TraderAutoReload._state().known") == "aaaabbbbcccc" and not errs,
+              f"nav {nav0}->{_nav(pg)} key={rel_key} list={rel_list} errs={errs[:1]}")
+        # 무한 리로드 방지 — 이 세션이 이미 자동 새로고침한 해시가 다시 보이면 자동 리로드 금지, 수동 버튼만
+        nav1 = _nav(pg)
+        ctl["hash"] = "ddddeeeeffff"
+        pg.evaluate("sessionStorage.setItem('trader-autoreload-reloaded-hashes', JSON.stringify(['aaaabbbbcccc','ddddeeeeffff']))")
+        pg.evaluate("TraderAutoReload.checkNow()")
+        pg.wait_for_timeout(900)
+        s2 = pg.evaluate("TraderAutoReload._state()")
+        bn = _banner(pg)
+        check("#2486② 무한 리로드 방지 — 같은 해시로 이미 자동 새로고침한 세션은 다시 자동 리로드하지 않고 '지금 새로고침' 수동 버튼만 표시",
+              s2["blocked"] == "ddddeeeeffff" and s2["pending"] == "" and _nav(pg) == nav1
+              and bn and bn["manual"] == "1" and "지금 새로고침" in bn["text"],
+              f"state={str(s2)[:100]} nav={_nav(pg)} banner={str(bn)[:80]}")
+        pg.click("#trader-autoreload-banner-now")
+        did2 = _wait_reload(pg, nav1)
+        _wait_known(pg, "ddddeeeeffff")
+        check("#2473 '지금 새로고침' 버튼 — 수동 리로드 1회 수행 · 기록 갱신",
+              did2 and pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')") == "ddddeeeeffff" and not errs,
+              f"nav {nav1}->{_nav(pg)} errs={errs[:1]}")
+        # 같은 세션에서 앞서 리로드한 해시(aaaabbbbcccc)가 다시 보이면 자동 리로드 금지(해시당 최대 1회)
+        nav2 = _nav(pg)
+        ctl["hash"] = "aaaabbbbcccc"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        pg.wait_for_timeout(900)
+        s3 = pg.evaluate("TraderAutoReload._state()")
+        check("#2486② 해시당 최대 1회 — 이 세션에서 이미 자동 새로고침한 다른 해시(aaaabbbbcccc)로 돌아가도 자동 리로드하지 않음",
+              s3["blocked"] == "aaaabbbbcccc" and s3["pending"] == "" and _nav(pg) == nav2,
+              f"state={str(s3)[:100]} nav={_nav(pg)}")
+        pg.close()
+
+        # ---------- B: ① 편집/입력/모달/드로어/dirty 대기 → 해제되면 자동 새로고침 ----------
+        ctl = {"mode": "pass", "hash": ""}
+        pg, errs = _new_page()
+        _install_route(pg, ctl)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        _wait_known(pg, local_hash)
+
+        # (1) 포커스된 입력칸 — 빈 칸이어도 입력 중으로 보고 대기
+        navA = _nav(pg)
+        inp = pg.evaluate(FINDTEXT)
+        check("#2486① 입력칸 포커스 — 포커스된 input·textarea·select·contenteditable 는 편집 중으로 판단",
+              bool(inp) and pg.evaluate("TraderAutoReload.isEditing()") is True
+              and pg.evaluate("(() => { const prev=document.activeElement; const s=document.querySelector('select'); if(!s) return true; s.focus(); const r=TraderAutoReload.isEditing(); s.blur(); if(prev && prev.focus) prev.focus(); return r; })()") is True,
+              str(inp))
+        ctl["mode"] = "changed"; ctl["hash"] = "edit11112222"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        pg.wait_for_timeout(1200)
+        sE = pg.evaluate("TraderAutoReload._state()")
+        bnE = _banner(pg)
+        check("#2486① 편집 중(포커스) — 새 code_hash 는 pending 으로 보류 · 리로드 안 함 · 입력 완료 안내 배너",
+              sE["pending"] == "edit11112222" and _nav(pg) == navA and bnE and bnE["manual"] == "0" and "입력" in bnE["text"],
+              f"state={str(sE)[:110]} nav={_nav(pg)} banner={str(bnE)[:70]}")
+        pg.evaluate("document.activeElement && document.activeElement.blur()")
+        didE = _wait_reload(pg, navA)
+        _wait_known(pg, "edit11112222")
+        check("#2473 포커스 해제 — 대기하던 새 버전을 다시 확인하고 조용히 자동 새로고침",
+              didE and pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')") == "edit11112222" and not errs,
+              f"nav {navA}->{_nav(pg)} errs={errs[:1]}")
+
+        # (2) 사용자가 고쳐 쓴 입력칸에 내용이 남음(dirty) — 포커스가 없어도 보류, 비우면 해제
+        navB = _nav(pg)
+        dirty_eid = pg.evaluate("""(() => { const el = document.querySelector('input[type=text], input[type=search], input:not([type])') || [...document.querySelectorAll('input')][0]; if(!el.id) el.id='__arTestInput'; el.focus(); el.value='abc'; el.dispatchEvent(new Event('input', {bubbles:true})); el.blur(); return el.id; })()""")
+        pg.wait_for_timeout(150)
+        sD = pg.evaluate("TraderAutoReload._state()")
+        check("#2486① dirty — 사용자가 고쳐 쓴 입력칸에 내용이 남으면 포커스가 없어도 편집 중으로 판단",
+              sD["editing"] is True and sD["edited"] >= 1, str(sD)[:120])
+        ctl["hash"] = "dirty1112222"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        pg.wait_for_timeout(1200)
+        check("#2486① dirty — 새 code_hash 를 보류하고 리로드하지 않음",
+              pg.evaluate("TraderAutoReload._state().pending") == "dirty1112222" and _nav(pg) == navB,
+              f"nav={_nav(pg)} pending={pg.evaluate('TraderAutoReload._state().pending')}")
+        pg.evaluate("""(eid) => { const el = document.getElementById(eid); if(!el) return false; el.value=''; el.dispatchEvent(new Event('input', {bubbles:true})); return true; }""", dirty_eid)
+        didD = _wait_reload(pg, navB)
+        _wait_known(pg, "dirty1112222")
+        check("#2473 입력칸을 비우면(idle) — 대기하던 새 버전으로 조용히 자동 새로고침",
+              didD and pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')") == "dirty1112222" and not errs,
+              f"nav {navB}->{_nav(pg)} errs={errs[:1]}")
+
+        # (3) 열린 모달(.mask) — 모달이 닫히면 자동 새로고침
+        navC = _nav(pg)
+        pg.evaluate("document.getElementById('mask').classList.add('on')")
+        check("#2486① 열린 모달(.mask·주문 확인창 ask) — 편집 중으로 판단",
+              pg.evaluate("TraderAutoReload.isEditing()") is True)
+        ctl["hash"] = "modal1112222"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        pg.wait_for_timeout(1200)
+        check("#2486① 열린 모달 — 새 code_hash 보류 · 리로드 안 함",
+              pg.evaluate("TraderAutoReload._state().pending") == "modal1112222" and _nav(pg) == navC,
+              f"nav={_nav(pg)}")
+        pg.evaluate("document.getElementById('mask').classList.remove('on')")
+        didC = _wait_reload(pg, navC)
+        _wait_known(pg, "modal1112222")
+        check("#2473 모달 닫힘 — 대기하던 새 버전으로 조용히 자동 새로고침",
+              didC and pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')") == "modal1112222" and not errs,
+              f"nav {navC}->{_nav(pg)} errs={errs[:1]}")
+
+        # (4) ① 드로어(버전 정보·전략 그룹 표) · 주문 확인 모달 · ② 편집기 dirty(SE.list↔SE.saved · RULE.dirty · #fsDirty) 판단
+        chk = pg.evaluate("""(() => {
+            const out = {};
+            out.base = TraderAutoReload.isEditing() === false;
+            try { openVersionHistory(); out.verOpen = TraderAutoReload.isEditing(); closeVersionHistory(); out.verClosed = TraderAutoReload.isEditing() === false; } catch(e){ out.verErr = String(e); }
+            try { retDrawerSet(true); out.retOpen = TraderAutoReload.isEditing(); retDrawerSet(false); out.retClosed = TraderAutoReload.isEditing() === false; } catch(e){ out.retErr = String(e); }
+            try {
+                const m = document.getElementById('mask'); m.classList.add('on');
+                const t = document.getElementById('mTitle'); const old = t ? t.textContent : '';
+                if (t) t.textContent = '주문 확인';
+                out.orderConfirm = TraderAutoReload.isEditing();
+                m.classList.remove('on'); if (t) t.textContent = old;
+            } catch(e){ out.orderErr = String(e); }
+            try {
+                SE.orderDirty = true; out.orderDirty = TraderAutoReload.isEditing(); SE.orderDirty = false;
+                out.orderClean = TraderAutoReload.isEditing() === false;
+            } catch(e){ out.seErr = String(e); }
+            try {
+                RULE.dirty = true; out.ruleDirty = TraderAutoReload.isEditing(); RULE.dirty = false;
+            } catch(e){ out.ruleErr = String(e); }
+            return out;
+        })()""")
+        check("#2486① 열린 드로어(버전 정보·전략 그룹 표)·주문 확인 모달·편집기 저장 안 됨(SE.orderDirty · RULE.dirty) — 모두 편집 중으로 판단 · 닫힘/저장됨은 해제",
+              chk.get("base") is True and chk.get("verOpen") is True and chk.get("verClosed") is True
+              and chk.get("retOpen") is True and chk.get("retClosed") is True
+              and chk.get("orderConfirm") is True and chk.get("orderDirty") is True and chk.get("orderClean") is True
+              and chk.get("ruleDirty") is True,
+              str(chk)[:260])
+        # 4슬롯 탭의 '● 저장 안 됨' 배지(#fsDirty)가 보이면 편집 중으로 판단(실제 슬롯 탭에서 확인)
+        fs_chk = pg.evaluate("""async () => {
+            showPage('strategy');
+            await new Promise(r => { let n = 0; const iv = setInterval(() => { if (typeof SE !== 'undefined' && SE.open && SE.inited && (SE.list || []).length) { clearInterval(iv); r(); } else if (++n > 100) { clearInterval(iv); r(); } }, 100); });
+            await new Promise(r => setTimeout(r, 400));
+            const out = {};
+            // 조건 편집기 '저장 전' 안내 문구(#ceMsg)가 보이면 저장 안 한 편집이 있다
+            try {
+                seSetTab('cond'); await new Promise(r => setTimeout(r, 500));
+                const m = document.getElementById('ceMsg'); const old = m ? m.textContent : '';
+                if (m) m.textContent = '수정됨 — 조건을 바꿨습니다 (저장 전)';
+                out.ceVisible = !!(m && m.getClientRects().length > 0);
+                out.ceDirty = TraderAutoReload.isEditing();
+                if (m) m.textContent = old;
+                await new Promise(r => setTimeout(r, 100));
+                out.ceClean = TraderAutoReload.isEditing() === false;
+            } catch(e){ out.ceErr = String(e); }
+            // 4슬롯 탭의 '● 저장 안 됨' 배지(#fsDirty)
+            try {
+                seSetTab('slots'); await new Promise(r => setTimeout(r, 1200));
+                const d = document.getElementById('fsDirty');
+                if (!d) return {err: 'no fsDirty'};
+                const old = d.hidden; d.hidden = false;
+                out.visibleOnSlots = d.getClientRects().length > 0;
+                out.dirty = TraderAutoReload.isEditing();
+                d.hidden = true;
+                out.cleanAfterHide = TraderAutoReload.isEditing() === false;
+                d.hidden = old;
+            } catch(e){ out.fsErr = String(e); }
+            return out;
+        }""")
+        check("#2486① 조건 편집기 '저장 전' 안내 문구(#ceMsg) · 4슬롯 '● 저장 안 됨' 배지(#fsDirty) — 보이면 편집 중으로 판단 · 해제되면 아님",
+              fs_chk.get("ceVisible") is True and fs_chk.get("ceDirty") is True and fs_chk.get("ceClean") is True
+              and fs_chk.get("visibleOnSlots") is True and fs_chk.get("dirty") is True and fs_chk.get("cleanAfterHide") is True,
+              str(fs_chk)[:220])
+        # 다음 RULE.dirty 시험은 메인 화면에서 — 슬롯 탭의 #fsDirty 배지(전략 데이터에 따라 열자마자 보일 수 있음)와 분리
+        pg.evaluate("showPage('main')")
+        pg.wait_for_timeout(400)
+        navR = _nav(pg)
+        pg.evaluate("RULE.dirty = true")
+        ctl["hash"] = "rule11122222"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        pg.wait_for_timeout(1200)
+        check("#2486① 저장 안 됨 상태 — 새 code_hash 보류 · 리로드 안 함",
+              pg.evaluate("TraderAutoReload._state().pending") == "rule11122222" and _nav(pg) == navR,
+              f"nav={_nav(pg)}")
+        pg.evaluate("RULE.dirty = false")
+        pg.wait_for_function("!TraderAutoReload._state().editing", timeout=5000)
+        didR = _wait_reload(pg, navR)
+        _wait_known(pg, "rule11122222")
+        check("#2473 저장 안 됨 해제 — 대기하던 새 버전으로 조용히 자동 새로고침 · 페이지 오류 없음",
+              didR and pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')") == "rule11122222" and not errs,
+              f"nav {navR}->{_nav(pg)} errs={errs[:1]}")
+        pg.close()
+
+        # ---------- C: 숨김 탭 — 확인 생략, 복귀(visibilitychange) 시 즉시 확인 ----------
+        ctl = {"mode": "pass", "hash": "", "hits": 0}
+        pg, errs = _new_page()
+        _install_route(pg, ctl)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        _wait_known(pg, local_hash)
+        pg.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});")
+        hits0 = ctl["hits"]
+        pg.evaluate("TraderAutoReload.checkNow(); TraderAutoReload.checkNow();")
+        pg.wait_for_timeout(300)
+        check("#2473 숨김 탭(document.hidden) — /api/health 확인을 생략(불필요한 호출 없음)",
+              ctl["hits"] == hits0, f"hits {hits0}->{ctl['hits']}")
+        navH = _nav(pg)
+        ctl["mode"] = "changed"; ctl["hash"] = "hidden111222"
+        pg.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'});document.dispatchEvent(new Event('visibilitychange'));")
+        didH = _wait_reload(pg, navH)
+        _wait_known(pg, "hidden111222")
+        check("#2473 탭 복귀(visibilitychange) — 즉시 /api/health 확인 후 바뀐 code_hash 로 자동 새로고침 · 페이지 오류 없음",
+              didH and pg.evaluate("sessionStorage.getItem('trader-autoreload-reloaded-hash')") == "hidden111222" and not errs,
+              f"nav {navH}->{_nav(pg)} errs={errs[:1]}")
+        pg.close()
+
+        # ---------- D: ③ 자동 새로고침 뒤 보던 탭/패널·선택 전략·선택 종목 유지 ----------
+        ctl = {"mode": "pass", "hash": ""}
+        pg, errs = _new_page()
+        _install_route(pg, ctl)
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        _wait_known(pg, local_hash)
+        # 관심종목·기본 차트 종목은 페이지 로드 뒤 비동기로 채워진다 — 빈 목록으로 시험하지 않도록 기다린다
+        pg.wait_for_function("typeof watchlist !== 'undefined' && watchlist && Array.isArray(watchlist.symbols) && watchlist.symbols.length > 0 && typeof CH !== 'undefined' && CH && CH.symbol", timeout=20000)
+        # 선택 종목(관심종목 두 번째 종목)으로 바꾼 뒤 리로드 → 같은 종목 유지
+        codes = pg.evaluate("((watchlist && watchlist.symbols) || []).map(x => String(x.code || '')).filter(Boolean)")
+        cur_sym = pg.evaluate("CH.symbol || ''")
+        alt_sym = next((c for c in codes if c != cur_sym), "")
+        if alt_sym:
+            pg.evaluate("(c) => selectSymbol(c)", alt_sym)
+            pg.wait_for_function("(c) => CH.symbol === c", arg=alt_sym, timeout=15000)
+        want_sym = alt_sym or cur_sym
+        # captureView 는 허용한 UI 식별자만 반환(입력값·주문·비밀값 없음)
+        cv = pg.evaluate("TraderAutoReload.captureView()")
+        allowed = {"page", "sub", "strategy", "strategyTab", "strategyGroup", "condSide", "condIdx", "symbol"}
+        check("#2486③ captureView — 허용한 UI 식별자(page·sub·strategy·strategyTab·condSide/Idx·symbol)만 저장(입력값·주문·비밀값 없음)",
+              isinstance(cv, dict) and set(cv.keys()) <= allowed and cv.get("symbol") == want_sym,
+              str(cv)[:160])
+        navV = _nav(pg)
+        ctl["mode"] = "changed"; ctl["hash"] = "view11112222"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        didV = _wait_reload(pg, navV)
+        _wait_known(pg, "view11112222")
+        pg.wait_for_function("(c) => CH.symbol === c", arg=want_sym, timeout=15000)
+        view_key_after = pg.evaluate("sessionStorage.getItem('trader-autoreload-view')")
+        check("#2486③ 종목 유지 — 자동 새로고침 뒤 선택 종목(CH.symbol) 유지 · 일회성 view 키 정리됨",
+              didV and pg.evaluate("CH.symbol") == want_sym and view_key_after is None and not errs,
+              f"symbol={pg.evaluate('CH.symbol')} want={want_sym} key={view_key_after} errs={errs[:1]}")
+        # 전략 탭 + 선택 전략 + 전략 소탭 + 조건 선택 유지
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE.open && SE.inited && (SE.list || []).length > 0", timeout=20000)
+        ids = pg.evaluate("(SE.list || []).map(x => x.id)")
+        sids = pg.evaluate("(SE.saved || []).map(x => x.id)")
+        pg.wait_for_timeout(300)
+        pick_sid = ids[1] if len(ids) > 1 else (ids[0] if ids else "")
+        # 조건이 2줄 이상인 전략을 우선 골라 조건 선택(selCond)까지 복원 시험
+        rich = pg.evaluate("""(() => {
+            const lists = SE.list || [];
+            const ordered = lists.slice(1).concat(lists.slice(0, 1));
+            for (const st of ordered) {
+              const rc = st.rule_conditions || {};
+              for (const side of ['buy','sell']) {
+                const rows = (rc[side] && rc[side].rows) || [];
+                if (rows.length >= 2) return {id: st.id, side: side, idx: 1};
+              }
+            }
+            return null;
+        })()""")
+        if rich:
+            pick_sid = rich["id"]
+        if pick_sid:
+            pg.evaluate("(sid) => { if (typeof seSelect === 'function') seSelect(sid); }", pick_sid)
+            pg.wait_for_timeout(500)
+        pg.evaluate("(t) => { if (typeof seSetTab === 'function') seSetTab(t); }", "cond")
+        pg.wait_for_timeout(700)
+        if rich:
+            pg.evaluate("(p) => { if (typeof ceSelectCond === 'function') ceSelectCond(p.side, p.idx);}", {"side": rich["side"], "idx": rich["idx"]})
+            pg.wait_for_timeout(300)
+        expected = pg.evaluate("({page: (typeof page !== 'undefined' ? page : ''), sub: (typeof currentSub !== 'undefined' ? currentSub : ''), sid: SE.sel, tab: SE.tab, cond: SE.selCond, sym: CH.symbol})")
+        cv2 = pg.evaluate("TraderAutoReload.captureView()")
+        check("#2486③ 전략 화면 captureView — page=strategy · 선택 전략(SE.sel) · 전략 탭(SE.tab) · 조건 선택(selCond) · 종목 기록",
+              cv2.get("page") == "strategy" and cv2.get("strategy") == expected["sid"]
+              and cv2.get("strategyTab") == expected["tab"] and cv2.get("symbol") == expected["sym"]
+              and (not rich or (cv2.get("condSide") == rich["side"] and cv2.get("condIdx") == rich["idx"])),
+              f"capture={str(cv2)[:130]} expected={str(expected)[:130]}")
+        navW = _nav(pg)
+        ctl["hash"] = "view22223333"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        didW = _wait_reload(pg, navW)
+        _wait_known(pg, "view22223333")
+        pg.wait_for_function("""(e) => (typeof page !== 'undefined' && page === 'strategy') && typeof SE !== 'undefined' && SE.open && SE.inited
+            && SE.sel === e.sid && SE.tab === e.tab && CH.symbol === e.sym""", arg=expected, timeout=20000)
+        if rich:
+            pg.wait_for_function("(e) => SE.selCond && SE.selCond.side === e.side && Number(SE.selCond.idx) === Number(e.idx)",
+                                 arg=rich, timeout=10000)
+        after = pg.evaluate("({page: (typeof page !== 'undefined' ? page : ''), sid: SE.sel, tab: SE.tab, cond: SE.selCond, sym: CH.symbol, viewKey: sessionStorage.getItem('trader-autoreload-view')})")
+        check("#2486③ 전략 화면 리로드 뒤 복원 — 보던 전략 탭(page=strategy) · 선택 전략(SE.sel) · 전략 탭(SE.tab) · 조건 선택(selCond) · 종목 유지 · 일회성 키 정리",
+              didW and after["page"] == "strategy" and after["sid"] == expected["sid"] and after["tab"] == expected["tab"]
+              and after["sym"] == expected["sym"] and after["viewKey"] is None
+              and (not rich or (after["cond"] and after["cond"].get("side") == rich["side"] and int(after["cond"].get("idx")) == int(rich["idx"])))
+              and not errs,
+              f"after={str(after)[:170]} want={str(expected)[:110]} rich={rich} errs={errs[:1]}")
+        # 설정 화면 소탭(패널) 유지
+        pg.evaluate("showPage('settings')")
+        pg.wait_for_timeout(400)
+        pg.evaluate("showPageSub('settings', 'collect')")
+        pg.wait_for_timeout(500)
+        navS = _nav(pg)
+        ctl["hash"] = "view33334444"
+        pg.evaluate("TraderAutoReload.checkNow()")
+        didS = _wait_reload(pg, navS)
+        _wait_known(pg, "view33334444")
+        pg.wait_for_function("(typeof page !== 'undefined' && page === 'settings') && (typeof currentSub !== 'undefined' && currentSub === 'collect')", timeout=20000)
+        st_after = pg.evaluate("({page: (typeof page !== 'undefined' ? page : ''), sub: (typeof currentSub !== 'undefined' ? currentSub : ''), shown: !!(document.getElementById('collectPanel') && !document.getElementById('collectPanel').hidden), viewKey: sessionStorage.getItem('trader-autoreload-view')})")
+        check("#2486③ 설정 화면 패널 유지 — 보던 소탭(settings·collect)과 패널 표시 유지 · 일회성 키 정리 · 페이지 오류 없음",
+              didS and st_after["page"] == "settings" and st_after["sub"] == "collect" and st_after["shown"] is True
+              and st_after["viewKey"] is None and not errs,
+              f"after={str(st_after)[:130]} errs={errs[:1]}")
+        pg.close()
+    except Exception as e:
+        check("#2473 자동 새로고침 실화면 시험 실행", False, str(e)[:200])
+    finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -9975,6 +10471,7 @@ def main():
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
         t_cond_on_toggle_1225_ui()
+        t_health_autoreload_2473_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
