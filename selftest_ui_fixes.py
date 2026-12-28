@@ -78,49 +78,52 @@ def t1_static():
           and '.strat-card .sc-ctl{position:static!important;right:auto!important;top:auto!important;transform:none!important;z-index:auto!important;display:flex!important' in src
           and '.strat-card .sc-ctl-row{display:flex!important}' in src
           and '.strat-card .sc-ctl{position:absolute!important;right:58px' not in src, "")
-    check("#1719 조건식 카드 컴팩트화 + 값 표시 — 왼쪽 카드에 값 배지(ce-txt-val) · 줄 설정 입력칸 한 줄 컴팩트 · 높이 재계산 시 스크롤 위치 보존",
-          "function ceLegacyValueText(row){" in src and 'class="ce-txt-val"' in src
-          and ".ce-setrow.legacy .ce-grid{display:flex;flex-wrap:wrap;gap:3px 6px;align-items:center}" in src
-          and ".ce-setrow.legacy .ce-inline .sub{display:none}" in src
+    check("#1719·#2529 조건식 카드 — 왼쪽 조건 목록 1~2줄 간결([매수] 이름 [초안] [수정] [삭제] · 수식·임시값 배지 제거·툴팁) · 통합 편집 카드 입력칸 · 높이 재계산 시 스크롤 위치 보존",
+          "function ceLegacySetHtml(row, side, i){" in src and "ce-cdraft" in src
+          and 'class="ce-txt-val"' not in src and "function ceLegacyValueText(" not in src
+          and ".ce-setrow{display:flex;flex-direction:column;align-items:stretch" in src
           and "const keepTops = ceColScrollers().map(c => c.scrollTop);" in src, "")
-    check("#1726 3단 선택 연동 스크롤 — 어느 칸에서 선택해도 세 칸 모두 그 줄이 보이게 scrollIntoView + sel 강조",
-          "function ceRevealRowSelection(idx, center){" in src and 'el.scrollIntoView({block: center ? "center" : "nearest"})' in src
+    check("#1726·#2529 2열 선택 연동 스크롤 — 어느 칸에서 선택해도 두 칸 모두 그 줄이 보이게 각 칸 scrollTop 만 이동(바깥 페이지 scrollIntoView 금지 → 상단 서브탭 잘림 방지) + sel 강조",
+          "function ceRevealRowSelection(idx, center){" in src
+          and "scrollIntoView(" not in src.split("function ceRevealRowSelection(idx, center){")[1].split("function ceScrollToRow(")[0]
+          and "col.scrollTop = Math.max(0, Math.min(col.scrollHeight - col.clientHeight, Math.round(target)));" in src
           and "ceRevealRowSelection(idx, true);" in src and "ceSyncLock(500);" in src, "")
     check("#1748 ①② 좌측 레일 그룹 카드 이름 변경·삭제 + 조건 줄 이름 변경·삭제 버튼 상시 노출 · 저장 연결",
           all(k in src for k in ("data-ezgren=", "data-ezgrdel=", "data-ezcondren=", "data-ezconddel=",
                                  "function ceRenameGroup(gid){", "function ceDeleteGroup(gid){",
                                  "function ceRenameCondition(sid){", "function ceDeleteCondition(sid){",
                                  ".ce-gbtn,.ce-cbtn{font-size:10.5px", ".ce-condacts{display:inline-flex")), "")
-    check("#1748 ③ 지표 목록 칸 폭 확대(300/280) + 900px 이하 3칸 세로 스택(가로 잘림 0) + 검색/항목 줄바꿈",
-          ".ce-3col{display:grid;grid-template-columns:300px 280px minmax(0,1fr)" in src
+    check("#2529·#1748 ③ 칸 폭 — 조건 목록 250px(1~2줄 간결) · 지표 목록 270px · 900px 이하 세로 스택(가로 잘림 0) + 검색/항목 줄바꿈",
+          ".ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr)" in src
           and "@media (max-width:900px){\n  .ce-3col{grid-template-columns:minmax(0,1fr)" in src
           and ".ce-cat-btn{white-space:normal;overflow-wrap:anywhere}" in src
-          and "max-width:158px" in src and ">그리고</option>" in src, "")
+          and "max-width:158px" in src and 'data-cejv="AND"' in src, "")
     check("#1710 안전 정지는 기존 strategy_enabled 게이트만 사용(별도 kis_bot 신규 게이트 없음)",
           "strategy_auto_off" in src and '_st_out["strategy_enabled"] = False' in src, "")
-    check("#1898 실검수 3건 CSS/JS — 0개 요약·버전표기 숨김·버튼 비활성 / 900px 이하 고정높이 해제 / 1440급 상단높이 확보",
+    check("#1898 실검수 3건 CSS/JS — 0개 요약·버전표기 숨김·버튼 비활성 / 900px 이하 고정높이 해제 · #2529 2열 그리드·전폭 차트",
           "function paintStratCrudEnabled(enabled){" in src and "paintStrategyPickInfo(null);" in src
           and "if (!st){ vt.hidden = true; vt.textContent = \"\"; }" in src
           and ".ce-list-col,.ce-cat-col{max-height:none;overflow:visible}" in src
           and ".ce-ez-list,.ce-cat{flex:0 0 auto;overflow:visible}" in src
           and ".ce-ez3-col{height:auto;min-height:0;max-height:none;overflow:visible}" in src
-          and ".ce-ez3-foot{position:static}" in src
+          and ".ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2;position:static" in src
           and "@media (min-width:1401px) and (max-width:1500px) and (min-height:960px){" in src
-          and ".ce-ezright .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
-          and "topHost.style.minHeight = Math.min(need, maxAllowed) + \"px\";" in src, "")
+          and ".ce-ez3 > .ce-chart .ce-chart-box{min-height:clamp(140px,18vh,360px)}" in src
+          and ".ce-ez3 > .ce-chart{grid-column:1 / -1;grid-row:3" in src
+          and ".ce-ez3 > .ce-ez3-foot{grid-column:1 / -1;grid-row:2" in src
+          and "grid-template-rows:minmax(0,1fr) auto minmax(190px,38%)" in src, "")
     check("#1977 ①·② 후속 — 0개일 때 찾은 예시·타점 상태 문구 숨김/초기화 · 900px 이하 행 높이 맞춤·풋터 여백 해제",
           ".ce-ex-card[hidden]{display:none}" in src
           and "const noSt = !ceStrategy();" in src and "box.hidden = noSt;" in src
           and "if (!ceStrategy()){\n    CEX.busy = false; CEX.error = \"\"; CEX.items = []; CEX.total = 0; CEX.searched = 0; CEX.missing = 0; CEX.as_of = \"\";" in src
           and "clearTimeout(CECH.timer); CECH.seq++; CECH.sim = null; CECH.view = null; CECH.hover = null;" in src
           and 'ceChartStatus("", "");' in src
-          and "if (window.innerWidth <= 900){\n    prevHost.style.paddingBottom = \"\";\n    setList.style.paddingBottom = \"\";\n    if (topHost) topHost.style.minHeight = \"\";\n    return;\n  }" in src, "")
+          and "if (window.innerWidth <= 900){\n    setList.style.paddingBottom = \"\";\n    prevHost.style.paddingBottom = \"\";\n    return;\n  }" in src, "")
 
 
     check("#2370·#2375·#2386 수식 바로 표시 — stratCondHtml 이 전략 카드·조건 목록·전략 목록에 쓰이고, .sc-formula 는 overflow hidden/말줄임 없이 줄바꿈",
           "function stratCondHtml(" in src and "stratCondHtml(st, side)" in src
           and "stratCondHtml(st, \"buy\")" in src and "stratCondHtml(st, \"sell\")" in src
-          and "stratCondHtml(st, side)}</span></button>" in src
           and ".sc-formula{display:block" in src and "overflow:visible;text-overflow:clip" in src
           and "수식 미설정 — 조건 0줄" in src
           and "sf-draft" in src and "수치 근거 없음·임시값" in src, "")
@@ -315,57 +318,73 @@ def t3_playwright():
 
         # --- 단타 매도 규칙 선택 → A·B·C 컴팩트 + 값 표시
         pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
-        pg.wait_for_function("SE.sel === 'scalp_sell' && document.querySelectorAll('#ceList .ce-row').length === 6", timeout=15000)
+        pg.wait_for_function("SE.sel === 'scalp_sell' && document.querySelectorAll('#ceDetail .ce-setrow').length === 6", timeout=15000)
         time.sleep(0.7)
         comp = pg.evaluate("""(() => {
-            const rows = [...document.querySelectorAll('#ceList .ce-row')];
             const sets = [...document.querySelectorAll('#ceDetail .ce-setrow')];
-            const vals = [...document.querySelectorAll('#ceList .ce-row .ce-txt-val')].map(e => e.innerText.trim());
-            const valIn = document.querySelector('#ceDetail .ce-setrow.sel input[data-cep=\"value\"]');
+            const vals = sets.map(s => { const v = s.querySelector('input[data-cep=\"value\"]'); return v ? v.value : null; });
+            const keys = sets.map(s => { const k = s.querySelector('.ce-keysel'); return k ? k.options[k.selectedIndex].text : ''; });
+            const tfs = sets.map(s => { const t = s.querySelector('select[data-cetf]'); return t ? t.options[t.selectedIndex].text : ''; });
+            const valIn = document.querySelector('#ceDetail .ce-setrow input[data-cep=\"value\"]');
             const setCol = document.querySelector('.ce-ez3-set');
             const rr = valIn ? valIn.getBoundingClientRect() : null, cr = setCol ? setCol.getBoundingClientRect() : null;
             const clip = sets.filter(s => s.scrollWidth > s.clientWidth + 1).length;
-            return {rowH: rows.map(r => Math.round(r.getBoundingClientRect().height)),
-                    setH: sets.map(s => Math.round(s.getBoundingClientRect().height)),
-                    vals, txts: rows.map(r => (r.querySelector('.ce-txt') || {}).innerText.replace(/\\n/g, ' ').trim()),
+            const rail = [...document.querySelectorAll('#ceEzCondList .ce-condrow')].find(b => b.dataset.ezcond === 'scalp_sell');
+            return {setH: sets.map(s => Math.round(s.getBoundingClientRect().height)),
+                    vals, keys, tfs, clip,
+                    railH: rail ? Math.round(rail.getBoundingClientRect().height) : -1,
+                    railTxt: rail ? rail.innerText.replace(/\\s+/g, ' ').trim() : '',
+                    railTip: rail ? (rail.getAttribute('title') || '') : '',
                     valIn: !!valIn && !!rr && rr.width > 20 && !!cr && rr.left >= cr.left - 1 && rr.right <= cr.right + 1
                            && rr.top >= cr.top - 1 && rr.bottom <= cr.bottom + 1,
-                    val: valIn ? valIn.value : null, clip};
+                    val: valIn ? valIn.value : null};
         })()""")
-        check("#1719 조건식 카드 컴팩트(1440) — 6줄 카드 높이 140px 이하(기존 219px 이상) · 가로 잘림 0",
-              max(comp["rowH"]) <= 140 and max(comp["setH"]) <= 140 and comp["clip"] == 0,
-              f"rowH={comp['rowH']} setH={comp['setH']} clip={comp['clip']}")
-        check("#1719 왼쪽 조건 카드에 설정값 표시 — ≤ -5% · ≥ 10% · ≥ 1봉 배지 · 줄 설정 값 입력칸(-5) 바로 보임",
-              comp["vals"][:6] == ["≤ -5%", "≥ 10%", "≤ -5%", "≥ 10%", "≥ 1봉", "≥ 1봉"]
-              and "≤ -5%" in comp["txts"][0] and comp["valIn"] and str(comp["val"]) == "-5",
-              str(comp["vals"]) + " | " + str(comp["txts"][0]) + f" | val={comp['val']} in={comp['valIn']}")
+        check("#2529 통합 편집 카드(1440) — 6줄 카드 높이 140px 이하 · 가로 잘림 0 · 사람이 읽는 문장 순서 인라인 편집칸에 값(-5) 바로 보임",
+              len(comp["setH"]) == 6 and max(comp["setH"]) <= 140 and comp["clip"] == 0 and comp["valIn"] and str(comp["val"]) == "-5",
+              f"setH={comp['setH']} clip={comp['clip']} val={comp['val']} in={comp['valIn']}")
+        check("#2529 왼쪽 조건 목록 1~2줄 간결 — 선택 줄 66px 이하 · 수식 전문·'수치 근거 없음·임시값' 배지는 왼쪽에서 제거(툴팁에만) · 통합 카드 지표 이름·명시적 봉 주기 노출",
+              comp["railH"] > 0 and comp["railH"] <= 66 and "수식" not in comp["railTxt"] and "임시값" not in comp["railTxt"]
+              and "수식" in comp["railTip"] and all(k for k in comp["keys"]) and all(t for t in comp["tfs"])
+              and not any(t == "기본" for t in comp["tfs"]),
+              f"railH={comp['railH']} txt={comp['railTxt']!r} keys={comp['keys'][:3]} tfs={comp['tfs']}")
 
-        # --- #1898 ③: 1440px 타점 차트와 '줄 설정' C 겹침 해소 — A·B·C 세 줄이 통째로 보이고 차트가 C 아래를 덮지 않는다
+        # --- #2529 2열 배치 (1440): [줄 설정 편집 카드 | 미리보기] 나란히 · 타점 차트는 두 열 아래 전폭(덮지 않음)
         c_chart = pg.evaluate("""(() => {
             const setCol = document.querySelector('.ce-ez3-set');
             const prevCol = document.querySelector('.ce-ez3-prev');
             const chart = document.getElementById('ceChartWrap').getBoundingClientRect();
             const boxm = document.getElementById('ceChartBox').getBoundingClientRect();
             const sr = setCol.getBoundingClientRect(), pr = prevCol.getBoundingClientRect();
-            const sRows = [...document.querySelectorAll('#ceDetail > .ce-setrow')];
-            const pRows = [...document.querySelectorAll('#ceSentence > .ce-prev-block')];
-            const cS = sRows[2] ? sRows[2].getBoundingClientRect() : null;
-            const cP = pRows[2] ? pRows[2].getBoundingClientRect() : null;
-            const fits = (el, col) => !!el && el.top >= col.top - 1 && el.bottom <= col.bottom + 1;
-            return {nS: sRows.length, nP: pRows.length,
-                    setColBottom: Math.round(sr.bottom), prevColBottom: Math.round(pr.bottom),
-                    chartTop: Math.round(chart.top), chartBoxH: Math.round(boxm.height),
-                    cSet: cS ? [Math.round(cS.top), Math.round(cS.bottom)] : null,
-                    cPrev: cP ? [Math.round(cP.top), Math.round(cP.bottom)] : null,
-                    setCVisible: fits(cS, sr), prevCVisible: fits(cP, pr),
-                    noOverlap: sr.bottom <= chart.top + 0.5 && pr.bottom <= chart.top + 0.5
-                               && (cS ? cS.bottom <= chart.top + 0.5 : false)
-                               && (cP ? cP.bottom <= chart.top + 0.5 : false)};
+            const sRows = [...document.querySelectorAll('#ceDetail .ce-setrow')];
+            const pItems = [...document.querySelectorAll('#ceSentence .ce-prev-item')];
+            const joins = [...document.querySelectorAll('#ceDetail .ce-joinbadge')].length;
+            return {nS: sRows.length, nP: pItems.length, joins,
+                    sideBySide: Math.abs(sr.top - pr.top) <= 2 && pr.left >= sr.right - 1 && pr.right <= innerWidth + 1,
+                    chartBelow: sr.bottom <= chart.top + 0.5 && pr.bottom <= chart.top + 0.5,
+                    chartFull: Math.abs(chart.left - sr.left) <= 1 && Math.abs(chart.right - pr.right) <= 2,
+                    chartBoxH: Math.round(boxm.height), chartW: Math.round(chart.width),
+                    condColGone: document.querySelector('.ce-ez3-cond') === null && document.getElementById('ceList') === null};
         })()""")
-        check("#1898 ③ 1440px — 타점 차트가 '줄 설정' C 아래를 덮지 않는다(A·B·C 세 줄 통째로 보임 · 차트는 그 아래 · 차트 높이 유지)",
-              c_chart["nS"] >= 3 and c_chart["nP"] >= 3 and c_chart["setCVisible"] and c_chart["prevCVisible"]
-              and c_chart["noOverlap"] and c_chart["chartBoxH"] >= 180,
+        check("#2529·#1898 1440px 2열 배치 — 중복 '조건식 N줄' 칼럼 제거 · [편집 카드 | 미리보기] 나란히 · 카드 사이 그리고(AND) 배지 · 타점 차트는 두 열 아래 전폭 · 차트 높이 180px 이상",
+              c_chart["nS"] == 6 and c_chart["nP"] == 6 and c_chart["joins"] >= 1 and c_chart["sideBySide"]
+              and c_chart["chartBelow"] and c_chart["chartFull"] and c_chart["chartBoxH"] >= 180 and c_chart["condColGone"],
               str(c_chart)[:260])
+
+        # --- #2529 2번: [E] 시간대 입력칸 폭 — HH:MM + 오전/오후 잘림 없음
+        pg.evaluate("""(() => { const st = ceStrategy(); const rules = ceRules(st); const sel = ceEnsureSel(st);
+            const blk = rules[sel.side]; blk.rows.push({id: ceLetter(blk.rows.length), on: true, join: 'AND', key: 'time_window', tf: '1m', params: {start: '09:05', end: '11:30'}});
+            blk.expr = ''; SE.selCond = {side: sel.side, idx: blk.rows.length - 1}; ceRenderAll(); })()""")
+        time.sleep(0.5)
+        tw = pg.evaluate("""(() => { const ins = [...document.querySelectorAll('#ceDetail input[type=time]')];
+            return ins.map(el => { const r = el.getBoundingClientRect(); return {v: el.value, w: Math.round(r.width), sw: el.scrollWidth, cw: el.clientWidth,
+                ok: el.scrollWidth <= el.clientWidth + 1 && r.width >= 96}; }); })()""")
+        check("#2529 [E] 시간대 입력칸 폭 확대 — 09:05·11:30 이 HH:MM·오전/오후까지 잘리지 않음(입력칸 폭 96px 이상 · scrollWidth 잘림 0)",
+              len(tw) == 2 and tw[0]["v"] == "09:05" and tw[1]["v"] == "11:30" and all(x["ok"] for x in tw), str(tw))
+        pg.click("#ceRevert")
+        time.sleep(0.6)
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
+        pg.wait_for_function("SE.sel === 'scalp_sell' && document.querySelectorAll('#ceDetail .ce-setrow').length === 6", timeout=10000)
+        time.sleep(0.5)
 
         # --- 지표 목록 칸 폭 (1440) — 안내·항목 잘림 0
         cat = pg.evaluate("""(() => {
@@ -406,27 +425,27 @@ def t3_playwright():
                         sel: /(^|\\s)sel(\\s|$)/.test(el.className || ''), st: Math.round(c.scrollTop)};
             });
         }"""
-        pg.evaluate("document.querySelector('#ceList .ce-row[data-ezrow=\"15\"]').click()")
+        pg.evaluate("document.querySelector('#ceDetail .ce-setrow[data-ezrow=\"15\"]').click()")
         time.sleep(0.8)
         m1 = pg.evaluate(measure, 15)
-        check("#1726 조건식 칸에서 16번째 줄 클릭 → 세 칸 모두 그 줄이 보이게 scrollIntoView 자동 스크롤 + 선택 강조(sel)",
-              all(x["vis"] and x["sel"] and x["st"] > 0 for x in m1), str(m1))
+        check("#1726·#2529 편집 카드 칸에서 16번째 줄 클릭 → 두 칸 모두 그 줄이 보이게 각 칸 scrollTop 이동 + 선택 강조(sel)",
+              len(m1) == 2 and all(x["vis"] and x["sel"] and x["st"] > 0 for x in m1), str(m1))
         pg.evaluate("document.querySelector('#ceSentence .ce-prev-item[data-ezrow=\"4\"]').click()")
         time.sleep(0.8)
         m2 = pg.evaluate(measure, 4)
         s2 = pg.evaluate("SE.selCond")
-        check("#1726 미리보기 칸에서 5번째 줄 클릭 → 세 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
-              s2 == {"side": "sell", "idx": 4} and all(x["vis"] and x["sel"] for x in m2), f"{s2} {m2}")
+        check("#1726·#2529 미리보기 칸에서 5번째 줄 클릭 → 두 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
+              s2 == {"side": "sell", "idx": 4} and len(m2) == 2 and all(x["vis"] and x["sel"] for x in m2), f"{s2} {m2}")
         pg.evaluate("document.querySelector('#ceDetail .ce-setrow[data-ezrow=\"22\"]').click()")
         time.sleep(0.8)
         m3 = pg.evaluate(measure, 22)
         s3 = pg.evaluate("SE.selCond")
-        check("#1726 줄 설정 칸에서 23번째 줄 클릭 → 세 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
-              s3 == {"side": "sell", "idx": 22} and all(x["vis"] and x["sel"] for x in m3), f"{s3} {m3}")
+        check("#1726·#2529 편집 카드 칸에서 23번째 줄 클릭 → 두 칸 모두 그 줄로 자동 스크롤 + 선택 강조",
+              s3 == {"side": "sell", "idx": 22} and len(m3) == 2 and all(x["vis"] and x["sel"] for x in m3), f"{s3} {m3}")
         pg.click("#ceRevert")
         time.sleep(0.7)
         pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
-        pg.wait_for_function("document.querySelectorAll('#ceList .ce-row').length === 6", timeout=10000)
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow').length === 6", timeout=10000)
         time.sleep(0.6)
 
         # --- 390px 레이아웃 (지표 목록 잘림 0 · 3칸 세로 스택 · 카드 컴팩트)
@@ -435,7 +454,7 @@ def t3_playwright():
         l390 = pg.evaluate("""(() => {
             const cols = [...document.querySelectorAll('#stratEditMask .ce-3col > .ce-col')];
             const cr = cols.map(c => { const r = c.getBoundingClientRect(); return {w: Math.round(r.width), l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom)}; });
-            const rows = [...document.querySelectorAll('#ceList .ce-row')].map(r => Math.round(r.getBoundingClientRect().height));
+            const rows = [...document.querySelectorAll('#ceDetail .ce-setrow')].map(r => Math.round(r.getBoundingClientRect().height));
             const s = document.getElementById('ceSearch');
             const catBtns = [...document.querySelectorAll('.ce-cat-btn')];
             const clip = catBtns.filter(b => b.scrollWidth > b.clientWidth + 1).length;
@@ -443,7 +462,7 @@ def t3_playwright():
                     cols: cr, rowH: rows, searchClipped: s.scrollWidth > s.clientWidth + 1, clip,
                     catBtnN: catBtns.length};
         })()""")
-        check("#1748 ③·#1719 390px — 3칸(조건 목록·지표 목록·편집) 세로 스택 · 화면 밖 가로 넘침 0 · 지표 검색/항목 잘림 0 · 카드 170px 이하",
+        check("#1748 ③·#2529 390px — 3칸(조건 목록·지표 목록·편집) 세로 스택 · 화면 밖 가로 넘침 0 · 지표 검색/항목 잘림 0 · 편집 카드 170px 이하",
               l390["docSw"] == 390 and l390["docCw"] == 390
               and all(0 <= c["l"] and c["r"] <= 390 and c["w"] > 150 for c in l390["cols"][:2])
               and l390["cols"][2]["w"] > 150
@@ -451,14 +470,14 @@ def t3_playwright():
               and not l390["searchClipped"] and l390["clip"] == 0 and max(l390["rowH"]) <= 170,
               str({**l390, "cols": l390["cols"]})[:300])
 
-        # --- #1898 ②: 390px 모바일 — 고정 높이 해제로 조건 목록('단타' 그룹)·지표 목록·조건식 카드(A~F)가 잘리지 않고 세로로 흐른다
+        # --- #1898 ②: 390px 모바일 — 고정 높이 해제로 조건 목록('단타' 그룹)·지표 목록·편집 카드(A~F)가 잘리지 않고 세로로 흐른다
         l390b = pg.evaluate("""(() => {
             const cols = {
                 list: document.getElementById('ceCondListCol'),
                 cat: document.querySelector('.ce-cat-col'),
-                cond: document.querySelector('.ce-ez3-cond'),
-                prev: document.querySelector('.ce-ez3-prev'),
+                detail: document.querySelector('.ce-detail-col'),
                 set: document.querySelector('.ce-ez3-set'),
+                prev: document.querySelector('.ce-ez3-prev'),
             };
             const out = {};
             Object.entries(cols).forEach(([k, el]) => {
@@ -469,46 +488,44 @@ def t3_playwright():
             const listEl = document.getElementById('ceEzCondList');
             const listColBottom = cols.list.getBoundingClientRect().bottom;
             const cards = [...listEl.querySelectorAll('.ce-tabcard')].map(c => Math.round(c.getBoundingClientRect().bottom));
-            const condBottom = cols.cond.getBoundingClientRect().bottom;
-            const rows = [...document.querySelectorAll('#ceList > .ce-row')].map(e => Math.round(e.getBoundingClientRect().bottom));
+            const setBottom = cols.set.getBoundingClientRect().bottom;
+            const rows = [...document.querySelectorAll('#ceDetail .ce-setrow')].map(e => Math.round(e.getBoundingClientRect().bottom));
             const catEl = document.getElementById('ceCatalog');
             return {out, listSh: listEl.scrollHeight, listCh: listEl.clientHeight,
                     cardsN: cards.length, cardsMaxBottom: cards.length ? Math.max(...cards) : 0, listColBottom: Math.round(listColBottom),
-                    rowsN: rows.length, rowsMaxBottom: rows.length ? Math.max(...rows) : 0, condBottom: Math.round(condBottom),
+                    rowsN: rows.length, rowsMaxBottom: rows.length ? Math.max(...rows) : 0, setBottom: Math.round(setBottom),
                     catSh: catEl.scrollHeight, catCh: catEl.clientHeight,
                     docH: document.documentElement.scrollHeight};
         })()""")
-        check("#1898 ② 390px — 조건 목록·지표 목록·조건식 칸 고정 높이 해제(max-height none · overflow visible · 내부 스크롤 없음) · '단타' 그룹 카드와 A~F 여섯 줄 모두 잘리지 않고 세로로 흐름",
+        check("#1898 ②·#2529 390px — 조건 목록·지표 목록·편집/미리보기 칸 고정 높이 해제(max-height none · overflow visible · 내부 스크롤 없음) · '단타' 그룹 카드와 A~F 여섯 줄 모두 잘리지 않고 세로로 흐름",
               all(v["mh"] == "none" and v["ov"] == "visible" and v["sh"] <= v["ch"] + 2 for v in l390b["out"].values())
               and l390b["listSh"] <= l390b["listCh"] + 2 and l390b["catSh"] <= l390b["catCh"] + 2
               and l390b["cardsN"] == 2 and l390b["cardsMaxBottom"] <= l390b["listColBottom"] + 1
-              and l390b["rowsN"] == 6 and l390b["rowsMaxBottom"] <= l390b["condBottom"] + 1
+              and l390b["rowsN"] == 6 and l390b["rowsMaxBottom"] <= l390b["setBottom"] + 1
               and l390b["out"]["list"]["b"] <= l390b["out"]["cat"]["t"] + 2
-              and l390b["out"]["cat"]["b"] <= l390b["out"]["cond"]["t"] + 2,
+              and l390b["out"]["cat"]["b"] <= l390b["out"]["set"]["t"] + 2
+              and l390b["out"]["set"]["b"] <= l390b["out"]["prev"]["t"] + 2,
               str(l390b)[:400])
 
         # --- #1977 ②: 390px — ceAlignRowHeights 의 행 높이 맞춤(min-height)·풋터 여백이 남아 있지 않고
         #     미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이가 없다
         l390c = pg.evaluate("""(() => {
-            const condH = [...document.querySelectorAll('#ceList > .ce-row')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
             const prevB = [...document.querySelectorAll('#ceSentence > .ce-prev-block')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
-            const prevI = [...document.querySelectorAll('#ceSentence .ce-prev-item')].map(e => Math.round(e.getBoundingClientRect().height));
-            const setH = [...document.querySelectorAll('#ceDetail > .ce-setrow')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
+            const prevI = [...document.querySelectorAll('#ceSentence .ce-prev-item')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
+            const setH = [...document.querySelectorAll('#ceDetail .ce-setrow')].map(e => ({h: Math.round(e.getBoundingClientRect().height), mh: e.style.minHeight || ''}));
             const prevHost = document.getElementById('ceSentence'), setHost = document.getElementById('ceDetail');
-            const topHost = document.querySelector('.ce-ezright-top');
-            return {condH, prevB, prevI, setH,
+            return {prevB, prevI, setH,
                     prevPb: prevHost.style.paddingBottom || '', setPb: setHost.style.paddingBottom || '',
                     prevPbC: parseFloat(getComputedStyle(prevHost).paddingBottom) || 0,
                     setPbC: parseFloat(getComputedStyle(setHost).paddingBottom) || 0,
-                    topMh: (topHost && topHost.style) ? (topHost.style.minHeight || '') : 'x',
                     docH: document.documentElement.scrollHeight};
         })()""")
-        check("#1977 ② 390px — 조건식·미리보기·줄 설정 행 높이 맞춤(min-height) 해제 · 풋터 높이만큼의 아래 빈 여백 제거 · 미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이 0 · 잘림 없음",
-              len(l390c["condH"]) == 6 and len(l390c["prevB"]) == 6 and len(l390c["setH"]) == 6
-              and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["condH"])
+        check("#1977 ②·#2529 390px — 편집·미리보기 행 높이 맞춤(min-height) 해제 · 풋터 높이만큼의 아래 빈 여백 제거 · 미리보기 카드가 아이템 높이에 맞게 줄어 빈 높이 0 · 잘림 없음",
+              len(l390c["setH"]) == 6 and len(l390c["prevI"]) == 6
               and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["setH"])
-              and all(x["mh"] == "" and x["h"] - l390c["prevI"][i] <= 40 for i, x in enumerate(l390c["prevB"]))
-              and l390c["prevPb"] == "" and l390c["setPb"] == "" and l390c["topMh"] == ""
+              and all(x["mh"] == "" and 0 < x["h"] <= 170 for x in l390c["prevI"])
+              and all(x["mh"] == "" for x in l390c["prevB"])
+              and l390c["prevPb"] == "" and l390c["setPb"] == ""
               and l390c["prevPbC"] <= 12 and l390c["setPbC"] <= 12,
               str(l390c)[:300])
 
@@ -608,7 +625,7 @@ def t3_playwright():
             time.sleep(0.8)
         st_after_cond = pg.evaluate("""(() => ({
             n: (SE.list || []).length,
-            ceList: (document.getElementById('ceList') || {}).innerText,
+            ceRowCnt: (document.getElementById('ceRowCnt') || {}).innerText,
             cePrev: (document.getElementById('ceSentence') || {}).innerText,
             ceDetail: (document.getElementById('ceDetail') || {}).innerText,
             rail: (document.getElementById('ceEzCondList') || {}).innerText,
@@ -617,7 +634,7 @@ def t3_playwright():
         api_cond = json.loads(_req(base, "/api/settings")[1])
         check("#1710 조건 전부 삭제(0개) 허용 — 저장 후 전략 0 · 화면 곳곳에 '조건 없음' 안내 · 오류 없음",
               st_after_cond["n"] == 0 and len(api_cond.get("strategies") or []) == 0
-              and "조건 없음" in st_after_cond["ceList"] and "조건 없음" in st_after_cond["cePrev"]
+              and "조건 없음" in st_after_cond["ceDetail"] and "조건 없음" in st_after_cond["cePrev"]
               and "조건 없음" in st_after_cond["ceDetail"] and "조건 없음" in st_after_cond["rail"]
               and st_after_cond["sel"] == "",
               f"n={st_after_cond['n']} api={len(api_cond.get('strategies') or [])}")
@@ -707,7 +724,7 @@ def t3_playwright():
         if has_add:
             pg.evaluate("document.querySelector('#ceEzCondList [data-ezadd=\"buy\"]').click()")
             time.sleep(0.8)
-        rec = pg.evaluate("({groups: stratGroups(), n: (SE.list || []).length, name: (SE.list[0] || {}).name, cond: document.querySelectorAll('#ceList .ce-row').length})")
+        rec = pg.evaluate("({groups: stratGroups(), n: (SE.list || []).length, name: (SE.list[0] || {}).name, cond: document.querySelectorAll('#ceDetail .ce-setrow').length})")
         check("#1710 빈 상태 복구 — [탭 추가]로 그룹 복구 저장 후 '+ 매수 조건 추가'로 첫 조건 생성",
               has_add and len(rec["groups"]) == 1 and rec["n"] == 1 and rec["name"] == "새 조건" and rec["cond"] == 1,
               str(rec)[:160])
@@ -804,50 +821,57 @@ def t3_playwright():
         check("#2375 0줄 전략 카드 — 수식 미설정(조건 0줄)으로 정직 표시 · 거짓 수식 없음",
               "수식 미설정" in fm_zero["txt"] and "조건 0줄" in fm_zero["txt"] and fm_zero["restored"], str(fm_zero)[:160])
 
-        # 전략 편집 조건식 탭 왼쪽 조건 목록 — 3인 포함 모든 조건 줄 이름 아래에 수식 바로 표시
+        # 전략 편집 조건식 탭 왼쪽 조건 목록 — #2527·#2529 3번: 1~2줄 간결([매수] 이름 [초안] [수정] [삭제]) · 수식 전문은 툴팁·오른쪽 편집/미리보기에서만
         pg.evaluate("showPage('strategy')")
         time.sleep(1.6)
         fm_rail = pg.evaluate("""(() => {
             const rows = [...document.querySelectorAll('#ceEzCondList .ce-condrow')];
             const out = rows.map(r => {
-                const f = r.querySelector('.sc-formula'); const nm = (r.querySelector('.ce-cname') || {}).innerText || '';
-                if (!f) return {sid: r.dataset.ezcond, nm, missing: true};
-                const cs = getComputedStyle(f); const rr = f.getBoundingClientRect();
-                const txt = f.innerText.replace(/\\s+/g, ' ').trim();
-                return {sid: r.dataset.ezcond, nm, txt: txt.slice(0, 100), vis: cs.display !== 'none' && rr.height > 8 && rr.width > 10,
-                        ov: cs.overflow, clip: f.scrollWidth > f.clientWidth + 1,
-                        draft: txt.includes('[모의 초안]'), note: txt.includes('수치 근거 없음·임시값')};
+                const nm = (r.querySelector('.ce-cname') || {}).innerText || '';
+                const txt = r.innerText.replace(/\\s+/g, ' ').trim();
+                const tip = r.getAttribute('title') || '';
+                const rr = r.getBoundingClientRect();
+                return {sid: r.dataset.ezcond, nm, txt: txt.slice(0, 80), tip: tip.slice(0, 120), h: Math.round(rr.height),
+                        draft: !!r.querySelector('.ce-cdraft'),
+                        hasFormulaInText: txt.indexOf('수식 ') >= 0, noteInText: txt.indexOf('임시값') >= 0,
+                        tipFormula: tip.indexOf('수식 ') >= 0, tipNote: tip.indexOf('수치 근거 없음·임시값') >= 0};
             });
             return {n: rows.length, out};
         })()""")
         tr_rail = [x for x in fm_rail["out"] if str(x.get("sid", "")).startswith("trader_")]
-        check("#2370·#2375 조건식 탭 조건 목록 — 모든 전략 이름 아래 수식 바로 표시(숨김·잘림 없음)",
-              fm_rail["n"] >= 4 and all((not x.get("missing")) and x.get("vis") and x.get("ov") != "hidden"
-                                        and (not x.get("clip")) for x in fm_rail["out"]),
+        check("#2527·#2529 3번 조건식 탭 조건 목록 1~2줄 간결 — 긴 수식 전문·'수치 근거 없음·임시값' 배지 제거(왼쪽) · 수식은 툴팁에만",
+              fm_rail["n"] >= 4 and all(x["h"] <= 66 and (not x["hasFormulaInText"]) and (not x["noteInText"])
+                                        and x["tipFormula"] for x in fm_rail["out"]),
               str(fm_rail)[:300])
-        check("#2386·#2393 조건 목록 3인 — [모의 초안]·'수치 근거 없음·임시값'·수식 노출(이름만 보이지 않음)",
-              len(tr_rail) == 3 and all(x.get("vis") and x.get("draft") and x.get("note") for x in tr_rail),
-              str([(x.get("nm"), x.get("txt")) for x in tr_rail])[:300])
+        check("#2386·#2529 조건 목록 3인 — [초안] 배지 표시 · 툴팁에 [모의 초안]·'수치 근거 없음·임시값'·수식",
+              len(tr_rail) == 3 and all(x["draft"] and x["tipNote"] and x["tipFormula"] for x in tr_rail),
+              str([(x.get("nm"), x.get("txt"), x.get("tip")) for x in tr_rail])[:300])
 
-        # #2464 조건식 탭 단타 카드 매도 칸 — 4슬롯 카드의 매도 미러 3장 표시(매도 0·조건 없음 아님)
+        # #2464·#2564 조건식 탭 단타 카드 매도 칸 — 4슬롯 카드의 매도 미러 3장 표시 · 50% 분할 익절 전용 안내
         mirror_rail = pg.evaluate("""(() => {
             const card = document.querySelector('#ceEzCondList .ce-tabcard[data-ezcard="scalp"]');
             if (!card) return {missing: true};
             const head = (card.querySelector('.ce-tabc-h span') || {}).innerText || '';
             const mkt = card.querySelector('.ce-tabc-h');
             const ms = [...card.querySelectorAll('.ce-mirroritem')].map(m => {
-                const f = m.querySelector('.sc-formula');
-                const rr = f ? f.getBoundingClientRect() : {height: 0, width: 0};
-                return {sid: m.dataset.ezmirror || '', txt: (m.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 140),
-                        vis: !!f && getComputedStyle(f).display !== 'none' && rr.height > 8 && rr.width > 10};
+                const w = m.querySelector('.ce-mirror-warn');
+                const rr = m.querySelector('.ce-mirrorrow');
+                const wr = w ? w.getBoundingClientRect() : {height: 0, width: 0};
+                const rowr = rr ? rr.getBoundingClientRect() : {height: 0, width: 0};
+                const tip = rr ? (rr.getAttribute('title') || '') : '';
+                return {sid: m.dataset.ezmirror || '', txt: (m.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 160),
+                        warn: w ? w.innerText.trim() : '', tip: tip.slice(0, 120),
+                        vis: !!w && !!rr && getComputedStyle(w).display !== 'none' && wr.height > 8 && wr.width > 10 && rowr.height > 10,
+                        tipFormula: tip.indexOf('수식 ') >= 0};
             });
             const empty = [...card.querySelectorAll('.ce-tabc-empty')].map(e => e.innerText);
             return {head: head, headAll: (mkt || {}).innerText || '', ms: ms, emptyText: empty.join('|')};
         })()""")
-        check("#2464 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장 표시(매도 0·조건 없음 아님) · 수식 보임",
+        check("#2464·#2564 조건식 탭 단타 카드 — 4슬롯 매도 미러 3장 표시(매도 0·조건 없음 아님) · [4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 안내 · 수식은 툴팁에",
               (not mirror_rail.get("missing")) and len(mirror_rail.get("ms") or []) == 3
-              and all(m["sid"].startswith("trader_") and m["vis"] and "수식 " in m["txt"]
-                      and "4슬롯 매도" in m["txt"] for m in mirror_rail["ms"])
+              and all(m["sid"].startswith("trader_") and m["vis"]
+                      and "4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도" in m["warn"]
+                      and m["tipFormula"] and "4슬롯 매도" in m["txt"] for m in mirror_rail["ms"])
               and "매도 3" in mirror_rail.get("headAll", "") and "조건 없음" not in mirror_rail.get("emptyText", ""),
               str(mirror_rail)[:320])
 

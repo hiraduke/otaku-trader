@@ -191,12 +191,15 @@ def t3_trader_presets():
           and [x["ratio_pct"] for x in b_tp] == [50.0, 50.0]
           and "2~4%" in b_tp[0].get("note", "") and "6~8%" in b_tp[1].get("note", ""), str(b_tp)[:200])
     b_buy = b["rule_slots"]["buy"]
-    check("불개미 매수 초안 — 2개 식 50%+50% (20분 지지 MA20 1분봉 근사 / 전일고가 상향돌파 재돌파 근사) · 미지원 note",
-          [x["ratio_pct"] for x in b_buy] == [50.0, 50.0]
-          and any(r["key"] == "ma_above" and r.get("tf") == "1m" and int(r["params"].get("period")) == 20
-                  for x in b_buy for r in x["rows"])
-          and any(r["key"] == "compare_items" and r["params"].get("op") == "cross_up"
-                  and r["params"].get("right") == "prev_high" for x in b_buy for r in x["rows"])
+    check("#2561·#2564 불개미 매수 초안 — 중복 거래대금 줄 제거 후 1개 식 100% · A(당일 누적 거래대금 1d ≥100억) AND (B 1분봉 MA20 OR C 일봉 전일고가 상향돌파) · 수식 A AND (B OR C)",
+          len(b_buy) == 1 and b_buy[0]["ratio_pct"] == 100.0
+          and [r["key"] for r in b_buy[0]["rows"]] == ["trade_value", "ma_above", "compare_items"]
+          and b_buy[0]["rows"][0].get("tf") == "1d" and float(b_buy[0]["rows"][0]["params"].get("value")) == 100.0
+          and b_buy[0]["rows"][1].get("tf") == "1m" and int(b_buy[0]["rows"][1]["params"].get("period")) == 20
+          and b_buy[0]["rows"][2].get("tf") == "1d" and b_buy[0]["rows"][2]["params"].get("op") == "cross_up"
+          and b_buy[0]["rows"][2]["params"].get("right") == "prev_high"
+          and b_buy[0].get("expr") == "A AND (B OR C)"
+          and sum(1 for x in b_buy for r in x["rows"] if r["key"] == "trade_value") == 1
           and "미지원" in b_buy[0].get("note", ""), str(b_buy)[:220])
     b_ex = b["rule_slots"]["exit"][0]
     check("불개미 청산 초안 — 15:15 시간 청산 + 지수 하락장 판정 미지원을 note 에 정직히 표기",
@@ -221,6 +224,15 @@ def t3_trader_presets():
           and [x["ratio_pct"] for x in s_tp] == [50.0, 50.0]
           and float(s_sl[0]["rows"][0]["params"]["value"]) == -3.5
           and s["rule_slots"]["exit"][0]["rows"][0]["params"].get("start") == "15:15", str(s["rule_slots"])[:200])
+    all_rows = [(r["name"], slot, rw) for r in rows for slot in ("buy", "take_profit", "stop_loss", "exit")
+                for x in r["rule_slots"][slot] for rw in (x.get("rows") or [])]
+    check("#2561 3인 23줄 전부 명시적 봉 주기(1분봉/5분봉/15분봉/일봉/주봉) — 누락 0 · '기본' 없음",
+          len(all_rows) == 23 and all(rw.get("tf") in ("1m", "5m", "15m", "1d", "1w") for _n, _s, rw in all_rows),
+          str([(n, s, rw.get("key"), rw.get("tf")) for n, s, rw in all_rows if rw.get("tf") not in ("1m", "5m", "15m", "1d", "1w")]))
+    check("#2564 서희파더 매수 A(전일 등락률 ≥15%·1봉 전)는 tf='1d' 명시 — 1분봉 차트에서 '1분 전 +15%' 오작동 방지",
+          any(r["key"] == "change_pct" and r.get("tf") == "1d" and int(r.get("bar_offset") or 0) == 1
+              for _n, _s, r in all_rows if _n == "서희파더"),
+          str([(s, rw.get("key"), rw.get("tf"), rw.get("bar_offset")) for n, s, rw in all_rows if n == "서희파더"][:3]))
     check("출처 링크 원문 포함",
           "https://www.youtube.com/watch?v=CNt4swngSjU" in h["market_view"].get("출처", [])
           and "https://www.youtube.com/watch?v=Y7GMgin5GyI" in b["market_view"].get("출처", [])

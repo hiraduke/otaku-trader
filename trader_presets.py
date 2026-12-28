@@ -138,37 +138,39 @@ _NOTE_PREFIX = "⚠ " + DRAFT_NOTE + " — "
 #:   · 시간 조건은 `time_window` 행(tf="1m")으로 넣는다 — bot 이 1분봉 캐시를 함께 읽어 평가한다.
 #:     (1분봉 캐시가 없으면 '1분봉 미수집'으로 미충족 처리 — 거짓으로 통과시키지 않는다)
 #:   · 엔진 미지원 세부 조건은 note 에 적는다(거짓 구현 금지).
+DRAFT_VER = 2
+
 DRAFT_SLOTS = {
     "trader_hongingi": {
         "buy": [{
             "id": "buy_01",
             "name": "당일 갭상승 · 전일종가 ±1.5% 눌림 · 거래대금 100억↑",
             "priority": 10, "ratio_pct": 100, "ratio_basis": "budget", "order_type": "limit",
+            "expr": "A AND B AND C AND D AND E",
             "rows": [
-                {"id": "A", "key": "gap_pct", "params": {"op": ">", "value": 0.0}},
-                {"id": "B", "key": "price_vs_ref", "params": {"ref": "daily_prev_close", "op": ">=", "value": -1.5}},
-                {"id": "C", "key": "price_vs_ref", "params": {"ref": "daily_prev_close", "op": "<=", "value": 1.5}},
-                {"id": "D", "key": "trade_value", "params": {"op": ">=", "value": 100.0}},
+                {"id": "A", "key": "gap_pct", "tf": "1d", "params": {"op": ">", "value": 0.0}},
+                {"id": "B", "key": "price_vs_ref", "tf": "1d", "params": {"ref": "daily_prev_close", "op": ">=", "value": -1.5}},
+                {"id": "C", "key": "price_vs_ref", "tf": "1d", "params": {"ref": "daily_prev_close", "op": "<=", "value": 1.5}},
+                {"id": "D", "key": "trade_value", "tf": "1d", "params": {"op": ">=", "value": 100.0}},
                 {"id": "E", "key": "time_window", "tf": "1m", "params": {"start": "09:05", "end": "11:30"}},
             ],
             "note": "명세 원문: 당일 시가 갭상승 + 주도 테마 대장주 / 현재가≈전일 종가(허용폭 null) → ±1.5% 눌림. "
-                    "주도 테마 대장주 판별은 엔진 미지원. 진입 시간 09:05~11:30 은 1분봉 time_window 조건.",
+                    "주도 테마 대장주 판별은 엔진 미지원. D 는 당일 누적 거래대금(일봉 0봉 전) 100억↑, E 는 1분봉 time_window 09:05~11:30.",
         }],
         "take_profit": [
             {"id": "take_profit_01", "name": "+3.0% 50% 분할 익절", "priority": 10,
              "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
-             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 3.0}}],
+             "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": ">=", "value": 3.0}}],
              "note": "명세 원문 '반등 시 분할 또는 전량'(비율 null) — 모의 초안 +3.0% 50%."},
-            {"id": "take_profit_02", "name": "최초 수량 50% 익절 (+6.0%)", "priority": 20,
+            {"id": "take_profit_02", "name": "+6.0% 최초 수량 50% 익절", "priority": 20,
              "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
-             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 6.0}}],
-             "note": "모의 초안 +6.0% 조건 — 최초 매수 수량의 50%를 익절합니다. 1차 50% 체결 뒤 잔량 전부와 같은 수량이고, "
-                     "1차 미체결 상태로 +6.0%에 닿으면 최초 수량의 절반만 매도합니다."},
+             "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": ">=", "value": 6.0}}],
+             "note": "모의 초안 +6.0% 최초 수량 50% 익절 — 1차 50% 뒤 남은 잔량 기준."},
         ],
         "stop_loss": [{
             "id": "stop_loss_01", "name": "전일 종가 -1.0% 이탈 전량 손절", "priority": 10,
             "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
-            "rows": [{"id": "A", "key": "price_vs_ref",
+            "rows": [{"id": "A", "key": "price_vs_ref", "tf": "1d",
                       "params": {"ref": "daily_prev_close", "op": "<=", "value": -1.0}}],
             "note": "⚠ 전일 종가 기준 손절 -1%입니다. 엔진의 평단 손익률(pnl_pct)이 아니라 "
                     "전일 일봉 종가(daily_prev_close) 대비 -1.0% 이하에서 전량 손절합니다.",
@@ -182,40 +184,36 @@ DRAFT_SLOTS = {
         }],
     },
     "trader_bulgaemi": {
-        "buy": [
-            {"id": "buy_01", "name": "20분 지지 후 눌림 매수 (50%)", "priority": 10,
-             "ratio_pct": 50, "ratio_basis": "budget", "order_type": "limit",
-             "rows": [
-                 {"id": "A", "key": "trade_value", "params": {"op": ">=", "value": 100.0}},
-                 {"id": "B", "key": "ma_above", "tf": "1m", "params": {"op": ">=", "period": 20}},
-             ],
-             "note": "명세 원문: 거래대금 100억↑ + 20~30분 이상 지지 확인 후 눌림. '눌림' 정밀 판정은 엔진 미지원 — "
-                     "1분봉 20봉(20분) 이동평균 위 지지(종가 ≥ MA20)로 근사. '주도 테마 대장주' 판별도 미지원."},
-            {"id": "buy_02", "name": "전고점 재돌파 매수 (50%)", "priority": 20,
-             "ratio_pct": 50, "ratio_basis": "budget", "order_type": "limit",
-             "rows": [
-                 {"id": "A", "key": "trade_value", "params": {"op": ">=", "value": 100.0}},
-                 {"id": "B", "key": "compare_items",
-                  "params": {"left": "close", "op": "cross_up", "right": "prev_high", "mult": 1.0}},
-             ],
-             "note": "명세 원문: 전고점 재돌파 때 추가(비율 null) — 모의 초안 50% + 50%. "
-                     "'전고점'은 전일 고가(prev_high) 상향돌파로 근사."},
-        ],
+        "buy": [{
+            "id": "buy_01",
+            "name": "당일 누적 거래대금 100억↑ + (1분봉 20분 지지 OR 일봉 전고점 재돌파) 매수",
+            "priority": 10, "ratio_pct": 100, "ratio_basis": "budget", "order_type": "limit",
+            "expr": "A AND (B OR C)",
+            "rows": [
+                {"id": "A", "key": "trade_value", "tf": "1d", "params": {"op": ">=", "value": 100.0}},
+                {"id": "B", "key": "ma_above", "tf": "1m", "params": {"op": ">=", "period": 20}},
+                {"id": "C", "key": "compare_items", "tf": "1d",
+                 "params": {"left": "close", "op": "cross_up", "right": "prev_high", "mult": 1.0}},
+            ],
+            "note": "명세 원문: 거래대금 100억↑ + (20~30분 지지 확인 후 눌림 / 전고점 재돌파 때 추가). "
+                    "'눌림' 정밀 판정은 엔진 미지원 — 1분봉 20봉(20분) 이동평균 위 지지(종가 ≥ MA20)로 근사, "
+                    "'전고점'은 일봉 전일 고가(prev_high) 상향돌파로 근사. '주도 테마 대장주' 판별도 미지원. "
+                    "A/C 중복 거래대금 줄을 A(당일 누적 거래대금·일봉 0봉 전) 하나로 합치고 수식 A AND (B OR C) 로 묶었습니다.",
+        }],
         "take_profit": [
             {"id": "take_profit_01", "name": "1차 +3.0% 50% 분할 익절", "priority": 10,
              "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
-             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 3.0}}],
+             "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": ">=", "value": 3.0}}],
              "note": "명세 원문 +2~4% 범위 → 모의 초안 중앙값 +3.0% 50%."},
-            {"id": "take_profit_02", "name": "2차 최초 수량 50% 익절 (+7.0%)", "priority": 20,
+            {"id": "take_profit_02", "name": "2차 +7.0% 최초 수량 50% 익절", "priority": 20,
              "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
-             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 7.0}}],
-             "note": "명세 원문 +6~8% 이상 분할 → 모의 초안 중앙값 +7.0%. 최초 수량의 50% — 1차 50% 체결 뒤 잔량 전부와 같은 수량, "
-                     "1차 미체결 시 최초 수량의 절반만 매도합니다."},
+             "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": ">=", "value": 7.0}}],
+             "note": "명세 원문 +6~8% 이상 분할 → 모의 초안 중앙값 +7.0%. 최초 수량의 50% — 1차 50% 뒤 남은 잔량 · 비율 합계 100%."},
         ],
         "stop_loss": [{
             "id": "stop_loss_01", "name": "평단 -3.0% 이탈 전량 손절", "priority": 10,
             "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
-            "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": "<=", "value": -3.0}}],
+            "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": "<=", "value": -3.0}}],
             "note": "명세 원문 '지지선 이탈 시 즉시 축소·정리'(비율 null) — 모의 초안 평단 -3.0% 전량 손절.",
         }],
         "exit": [{
@@ -231,30 +229,30 @@ DRAFT_SLOTS = {
         "buy": [{
             "id": "buy_01", "name": "전일 +15%↑ · 당일 시가 양봉 눌림 재돌파 매수", "priority": 10,
             "ratio_pct": 100, "ratio_basis": "budget", "order_type": "limit",
+            "expr": "A AND B AND C",
             "rows": [
-                {"id": "A", "key": "change_pct", "bar_offset": 1, "params": {"op": ">=", "value": 15.0}},
-                {"id": "B", "key": "price_vs_ref", "params": {"ref": "open", "op": ">=", "value": 0.0}},
+                {"id": "A", "key": "change_pct", "tf": "1d", "bar_offset": 1, "params": {"op": ">=", "value": 15.0}},
+                {"id": "B", "key": "price_vs_ref", "tf": "1d", "params": {"ref": "open", "op": ">=", "value": 0.0}},
                 {"id": "C", "key": "time_window", "tf": "1m", "params": {"start": "09:05", "end": "10:00"}},
             ],
             "note": "명세 원문: 전일 상한가+당일 강한 테마 주도주 · 10시 이후 단타 자제. 테마·제외 5종(적자·관리/환기·증자·"
-                    "일정 테마·스팩) 판별은 엔진 미지원 — 전일 등락률 +15%↑(1봉전)로 근사. '눌림 재돌파'는 당일 시가 이상 "
+                    "일정 테마·스팩) 판별은 엔진 미지원 — 전일 등락률 +15%↑(일봉 1봉 전)로 근사. '눌림 재돌파'는 당일 시가 이상 "
                     "양봉(종가 ≥ 시가)으로 근사, 10시 이후 진입 금지는 1분봉 time_window.",
         }],
         "take_profit": [
             {"id": "take_profit_01", "name": "+4.0% 50% 분할 익절", "priority": 10,
              "ratio_pct": 50, "ratio_basis": "remaining_qty", "order_type": "market",
-             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 4.0}}],
+             "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": ">=", "value": 4.0}}],
              "note": "명세 원문 '전고점 부근 소량 분할, 일부 보유'(비율 null) — 모의 초안 +4.0% 50%."},
-            {"id": "take_profit_02", "name": "최초 수량 50% 익절 (+8.0%)", "priority": 20,
+            {"id": "take_profit_02", "name": "+8.0% 최초 수량 50% 익절", "priority": 20,
              "ratio_pct": 50, "ratio_basis": "initial_qty", "order_type": "market",
-             "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": ">=", "value": 8.0}}],
-             "note": "모의 초안 +8.0% 조건 — 최초 매수 수량의 50%를 익절합니다(1차 50% 체결 뒤 잔량 전부와 같은 수량 · "
-                     "1차 미체결 시 최초 수량의 절반만 매도)."},
+             "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": ">=", "value": 8.0}}],
+             "note": "모의 초안 +8.0% 최초 수량 50% 익절 — 1차 50% 뒤 남은 잔량 · 비율 합계 100%."},
         ],
         "stop_loss": [{
             "id": "stop_loss_01", "name": "평단 -3.5% 이탈 전량 손절", "priority": 10,
             "ratio_pct": 100, "ratio_basis": "remaining_qty", "order_type": "market",
-            "rows": [{"id": "A", "key": "pnl_pct", "params": {"op": "<=", "value": -3.5}}],
+            "rows": [{"id": "A", "key": "pnl_pct", "tf": "1d", "params": {"op": "<=", "value": -3.5}}],
             "note": "명세 원문 '지지 기준 가격대 하향 이탈·추가매수 뒤 부진'(비율 null) — 모의 초안 평단 -3.5% 전량 손절.",
         }],
         "exit": [{
@@ -284,13 +282,15 @@ def is_preset_id(sid):
 
 
 def _with_row_defaults(rows):
-    """조건 행에 기본 필드(id·on·join·params)를 채운 깊은 사본."""
+    """조건 행에 기본 필드(id·on·join·tf·params)를 채운 깊은 사본.
+
+    #2561: '기본' 봉 주기 없음 — 모든 행이 명시적 tf(1분봉/5분봉/15분봉/일봉/주봉)를 갖는다.
+    """
     out = []
     for i, row in enumerate(rows or []):
         r = {"id": chr(65 + i) if i < 26 else f"C{i}", "on": True, "join": "AND",
              "key": row["key"], "params": copy.deepcopy(row.get("params") or {})}
-        if row.get("tf"):
-            r["tf"] = str(row["tf"])
+        r["tf"] = str(row.get("tf") or "1d")
         if row.get("bar_offset"):
             r["bar_offset"] = int(row["bar_offset"])
         out.append(r)
@@ -315,6 +315,8 @@ def _slot_rules(sid):
                 "order_type": d.get("order_type") or _ORDER_TYPE[slot],
                 "rows": _with_row_defaults(d.get("rows") or []),
             }
+            if d.get("expr"):
+                r["expr"] = str(d["expr"])
             note = str(d.get("note") or "")
             r["note"] = ((_NOTE_PREFIX + note) if note else ("⚠ " + DRAFT_NOTE))[:_NOTE_MAX]
             cards.append(r)
@@ -354,6 +356,7 @@ def preset_strategy_rows():
             "supported": True,
             "enabled": False,              # 기본 꺼짐 — 대표님 확인 후 켜기
             "draft": True,                 # [모의 초안] 배지 표식
+            "draft_ver": DRAFT_VER,        # #2561·#2562·#2564 초안 개정판(명시 tf·거래대금 3종·불개미 중복 정리)
             "session_start": s_start,
             "session_end": s_end,
             "rule_slots": slots,
@@ -385,3 +388,28 @@ def is_legacy_placeholder_row(st):
     if not rules:
         return False
     return all(x.get("display_only") is True and (x.get("rows") or []) == [] for x in rules)
+
+
+def is_old_draft_preset_row(st):
+    """#2561·#2562·#2564 이전 초안(draft_ver < DRAFT_VER) 프리셋 카드인지 — 새 초안으로 한 번 교체한다.
+
+    · 꺼진 [모의 초안] 카드이면서 규칙 이름이 모두 '[모의 초안]' 접두인 경우만 True
+      (사용자가 이름·켜기를 바꾼 카드는 건드리지 않는다).
+    """
+    if not isinstance(st, dict) or str(st.get("id") or "") not in PRESET_IDS:
+        return False
+    if st.get("enabled"):
+        return False
+    if st.get("draft") is not True:
+        return False
+    try:
+        ver = int(st.get("draft_ver") or 1)
+    except Exception:
+        ver = 1
+    if ver >= DRAFT_VER:
+        return False
+    slots = st.get("rule_slots") if isinstance(st.get("rule_slots"), dict) else {}
+    rules = [x for k in SLOT_ORDER for x in (slots.get(k) or []) if isinstance(x, dict)]
+    if not rules:
+        return False
+    return all(str(x.get("name") or "").startswith(DRAFT_TAG) for x in rules)
