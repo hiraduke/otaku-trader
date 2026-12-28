@@ -10249,6 +10249,12 @@ def t_cond_2row_sketch_3178_ui():
         cA, cB, cC, cD, cE = m["cards"]
         six_tf = ["1분봉", "3분봉", "5분봉", "10분봉", "15분봉", "일봉"]
         eight_op = [">", "≥", "<", "≤", "=", "사이", "상향돌파", "하향이탈"]
+        catm = pg.evaluate("""(() => ({n: document.querySelectorAll('#ceCatalog .ce-cat-btn').length,
+            smalls: document.querySelectorAll('#ceCatalog .ce-cat-btn small').length,
+            heights: [...document.querySelectorAll('#ceCatalog .ce-cat-btn')].map(b => Math.round(b.getBoundingClientRect().height)),
+            grpInfo: document.querySelectorAll('#ceCatalog .ce-ezg-h .ce-ezinfo').length}))()""")
+        check("#3260 지표 목록 무주석 — 항목 아래 회색 수식 주석(<small>) 0건 · 이름만 표시 · 그룹 헤더 ⓘ 유지 · 항목 높이 컴팩트(≤44px)",
+              catm["n"] >= 10 and catm["smalls"] == 0 and catm["grpInfo"] >= 1 and max(catm["heights"]) <= 44, str(catm)[:240])
         check("#3195 우측 미리보기 패널 통째로 제거 — #cePreviewSentence·#ceSentence 없음 · 편집 카드 1열이 전폭(ez3W-2 이내) · 가로 넘침 0",
               st0 == 200 and m["n"] == 5 and m["prevPanel"] is False and m["sentence"] is False
               and m["setW"] >= m["ez3W"] - 4 and m["docOv"] == 0,

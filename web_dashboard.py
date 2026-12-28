@@ -12775,12 +12775,11 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-cat details{border-bottom:1px solid #1c232b;padding:2px 0}
 .ce-cat summary{cursor:pointer;font-size:11.5px;color:#9fb0c4;padding:4px 2px;user-select:none}
 .ce-cat summary span{color:var(--muted);font-size:10.5px;margin-left:3px}
-.ce-cat-btn{display:block;width:100%;text-align:left;background:#12171d;border:1px solid var(--line);border-radius:4px;color:#d6dbe2;font-size:11.5px;padding:4px 6px;margin:2px 0;cursor:pointer;line-height:1.4}
+.ce-cat-btn{display:block;width:100%;text-align:left;background:#12171d;border:1px solid var(--line);border-radius:4px;color:#d6dbe2;font-size:11.5px;padding:3px 6px;margin:1px 0;cursor:pointer;line-height:1.35}
 .ce-cat-btn:hover{border-color:#5b8fd6;background:#16243a}
 .ce-cat-btn.off{opacity:.32;cursor:default;pointer-events:none;filter:grayscale(.4)}
 .ce-ezoff{font-style:normal;font-weight:400;font-size:10px;color:#e0c07a;margin-left:4px}
 .ce-cat summary .ce-ezoff{color:#e0c07a}
-.ce-cat-btn small{display:block;color:var(--muted);font-size:10px;line-height:1.35;margin-top:1px}
 /* 오른쪽 세부 설정 + 읽는 문장 */
 /* eztpc.com 조건 설정 화면과 같은 3열 조건 편집기 — 머리줄(배지·조건명·탭·버전) · 조건식 | 미리보기 | 줄 설정 · 아래 전폭 타점 차트 */
 .ce-ezhead{display:flex;align-items:center;gap:7px;padding:3px 10px;border-bottom:1px solid var(--line);background:#12171d;flex:0 0 auto;min-width:0;flex-wrap:wrap}
@@ -26193,20 +26192,20 @@ function ceRenderCatalog(){
         const quickItems = QUICK.map(k => byKey[k]).filter(Boolean);
         if (quickItems.length){
           legacyHtml += `<details class="ce-cat-g" data-ezcat="quick" open><summary>자주 쓰는 조건 (조건식 빌더) <span>${quickItems.length}</span></summary>` +
-            quickItems.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}<small>${esc(c.desc || "")}</small></button>`).join("") + `</details>`;
+            quickItems.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}</button>`).join("") + `</details>`;
         }
         const restLegacy = SE.catalog.filter(c => c && QUICK.indexOf(c.key) < 0 && c.key !== "eztp");
         if (restLegacy.length){
           const isOpen = Object.prototype.hasOwnProperty.call(openMap, "ez:legacy") ? openMap["ez:legacy"] : false;
           legacyHtml += `<details class="ce-cat-g" data-ezcat="legacy"${isOpen ? " open" : ""}><summary>기존 조건식 빌더 조건 (고급) <span>${restLegacy.length}</span></summary>` +
-            restLegacy.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}<small>${esc(c.desc || "")}</small></button>`).join("") + `</details>`;
+            restLegacy.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}</button>`).join("") + `</details>`;
         }
       } else {
         /* #2476 1번: 검색어가 있으면 조건식 빌더 조건(legacy)도 함께 검색된다 — 전에는 검색 중 숨겨져 '시가 갭'·'시간대'를 못 찾았다 */
         const legacyHits = SE.catalog.filter(c => c && c.key !== "eztp" && hayOf(c).indexOf(q) >= 0);
         if (legacyHits.length){
           legacyHtml += `<details class="ce-cat-g" data-ezcat="legacy" open><summary>조건식 빌더 조건 (검색 결과) <span>${legacyHits.length}</span></summary>` +
-            legacyHits.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}<small>${esc(c.desc || "")}</small></button>`).join("") + `</details>`;
+            legacyHits.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}</button>`).join("") + `</details>`;
         }
       }
     }
@@ -26224,7 +26223,7 @@ function ceRenderCatalog(){
         groups.map(g => `<div class="ce-ezg-h" title="${esc(g.name)}"><span>${esc(g.name)}</span><i class="ce-ezinfo" title="${esc(cat)} · ${esc(g.name)} — 누르면 조건 줄이 추가됩니다">ⓘ</i></div>` +
           g.items.map(t => {
             const off = !!(catOff || (idxMode && IDX_OFF_TPL.indexOf(t.id) >= 0));
-            return `<button type="button" class="ce-cat-btn${off ? " off" : ""}" data-eztptpl="${esc(t.id)}"${off ? ` disabled title="${esc(catOff || "지수에 없음")}"` : ` title="${esc(cat + " · " + g.name + " — " + t.label)}"`}>${esc(t.label)}<small>${esc(t.rows.length > 1 ? "두 줄 조건 (AND) · " + ezTplSummary(t.rows[1]) : ezTplSummary(t.rows[0]))}</small></button>`;
+            return `<button type="button" class="ce-cat-btn${off ? " off" : ""}" data-eztptpl="${esc(t.id)}"${off ? ` disabled title="${esc(catOff || "지수에 없음")}"` : ` title="${esc(cat + " · " + g.name + " — " + t.label)}"`}>${esc(t.label)}</button>`;
           }).join("")).join("") +
         `</details>`;
     });
@@ -26253,7 +26252,7 @@ function ceRenderCatalog(){
   host.innerHTML = groups.length ? groups.map(g => {
     const isOpen = !!q || (Object.prototype.hasOwnProperty.call(openMap, g.name) ? openMap[g.name] : defOpen.indexOf(g.name) >= 0);
     return `<details class="ce-cat-g" data-cecat="${esc(g.name)}"${isOpen ? " open" : ""}><summary>${esc(g.name)} <span>${g.items.length}</span></summary>` +
-      g.items.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}<small>${esc(c.desc || "")}</small></button>`).join("") +
+      g.items.map(c => `<button type="button" class="ce-cat-btn" data-cecatkey="${esc(c.key)}" title="${esc(c.desc || c.label)}">${esc(c.label)}</button>`).join("") +
       `</details>`;
   }).join("") : `<div class="ce-empty">검색 결과가 없습니다 — 다른 낱말로 찾아보세요.</div>`;
   host.querySelectorAll("[data-cecatkey]").forEach(b => { b.onclick = () => ceAddCond(b.dataset.cecatkey); });

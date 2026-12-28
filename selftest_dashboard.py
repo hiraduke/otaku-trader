@@ -3380,7 +3380,10 @@ def t24_cond_2row_3178():
           and '<span class="ce-rel">보다</span>' in src and 'class="ce-rhs"' in src and 'class="ce-opsel"' in src
           and 'function ezOps(){ return ezAllOps(); }' in src
           and '엔진 지원 중' not in src and '지원 구분' not in src
-          and '기간 시작' in src and 'ceEztpParamsHtml' in src,
+          and '기간 시작' in src and 'ceEztpParamsHtml' in src
+          # #3260 지표 목록 무주석 — 항목 아래 회색 수식 주석(<small>) 제거, 이름만 1줄
+          and 'rows.length > 1 ? "두 줄 조건 (AND)' not in src
+          and 'data-eztptpl="${esc(t.id)}"' in src and '}>${esc(t.label)}</button>' in src,
           "")
     # 6종 조건 개별 1건씩 — 숫자 비교 / 지표 vs 지표 / 보정 % / 기간 지표 / 상향돌파 / 하향이탈
     conds = [
