@@ -810,7 +810,7 @@ const ChartOrderLines = (function(){
           if (!(newPrice > 0) || newPrice === Math.round(Number(p.price))){
             delete S.pmod[p.odno]; paint(); position();      // 같은 가격이면 정정 호출 없음
           } else {
-            doModify(p, newPrice, curModeName());
+            doModify(p, newPrice, curModeName(), true);     // #4152: 드래그→pointerup 정정은 조용히 반영(성공 토스트 없음)
           }
         }
       }
@@ -963,7 +963,7 @@ const ChartOrderLines = (function(){
       </div>`;
     ask("미체결 주문 정정", html, "정정 전송", () => doModify(p, newPrice, m), "", "primary");
   }
-  async function doModify(p, newPrice, m){
+  async function doModify(p, newPrice, m, silent){
     try {
       const r = await api("/api/order_modify", {method: "POST",
         body: JSON.stringify({mode: m, code: p.code || chCode(), odno: p.odno, price: newPrice, qty: p.remaining})});
@@ -972,7 +972,9 @@ const ChartOrderLines = (function(){
         const i = S.pending.findIndex(x => x.odno === p.odno);
         if (i >= 0) S.pending[i] = Object.assign({}, S.pending[i], {odno: String(r.new_odno), price: Math.round(Number(r.price) || newPrice)});
       }
-      toast(r.message || "미체결 주문을 정정했습니다.");
+      /* #4152: 드래그→pointerup 정정(silent=true)은 조용히 반영(성공 토스트 없음) —
+         [정정] 버튼+확인창 경로(#3965)는 서버 응답 문구를 토스트로 유지, 실제 실패는 catch 에서 토스트 */
+      if (!silent) toast(r.message || "미체결 주문을 정정했습니다.");
       rebuild();
       await loadPending(true);
     } catch(e){
@@ -1016,21 +1018,23 @@ const ChartOrderLines = (function(){
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 버튼 클릭 (차트 가격선)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
-    /* #3532: 가상 연습·모의·실전 3모드 모두 프론트 확인 모달 없이 클릭 즉시 전송 + 짧은 토스트.
+    /* #3532: 가상 연습·모의·실전 3모드 모두 프론트 확인 모달 없이 클릭 즉시 전송.
        서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    /* #3828: 가상 연습은 서버 응답 message(VWAP·잔량·거절 사유)를 우선 토스트 — 주문가 사전 토스트 생략 */
-    if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));
-    doSubmit(payload, nm, false, d.id);
+    /* #3828·#4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)과 진짜 에러만 doSubmit 응답에서 알린다 */
+    doSubmit(payload, nm, false, d.id).then(ok => {
+      const df = draftById(id);
+      if (df) df.needOrder = true;   // #4100: 라인이 남아 있으면(거부) 드래그→떼기로 다시 주문 가능
+    });
   }
   async function doSubmit(payload, nm, keepLine, draftId){
     try {
       const r = await api("/api/manual_order", {method: "POST", body: JSON.stringify(payload)});
       const pm = String((payload && payload.mode) || curModeName()).toLowerCase();
-      const pmNorm = (pm === "real") ? "real" : (pm === "live" ? "live" : "dry");
-      const odno = (r && r.order && r.order.odno) || "";
-      /* #3828: 가상 연습 성공 토스트 — 주문가 문구 대신 서버 응답 message(VWAP·잔량 취소)를 우선 표시 */
+      /* #3828·#4152: 소리·알림은 실제 체결(filled) 때만 — 가상 연습은 주문 즉시 체결이므로 서버 응답 message(VWAP·잔량)를
+         체결 메시지로 토스트한다. 모의·실전의 주문 접수(미체결 대기)는 토스트 없이 조용히 반영한다
+         (체결되면 state.fills 폴링의 체결음·체결 표에 나타난다). */
       if (pm === "dry" && r && r.fill && r.message){
         toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
           onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
@@ -1039,13 +1043,6 @@ const ChartOrderLines = (function(){
         toast(String(r.message), false, {label: "취소", title: "방금 접수한 가상 미체결 주문을 취소합니다",
           onClick: () => { if (typeof cancelRecentOrderApi === "function")
             cancelRecentOrderApi("dry", (payload && payload.code) || chCode(), r.order && r.order.odno); }});
-      } else if (typeof toastOrderResult === "function"){
-        /* #3537: 주문 성공 토스트 — 방향·수량·가격 + [취소] 버튼(미체결이면 /api/order_cancel, 즉시 체결이면 안내) */
-        toastOrderResult(pmNorm, (payload && payload.side) || "buy", nm, (payload && payload.qty) || 0,
-                         "limit", (payload && payload.price) || 0, (payload && payload.code) || chCode(), odno, true);
-      } else {
-        toast(instantOrderToast(pmNorm, (payload && payload.side) || "buy", nm,
-                                (payload && payload.qty) || 0, (payload && payload.price) || 0, true));
       }
       const pendingDry = !!(pm === "dry" && r && r.pending);
       if (keepLine && !pendingDry){
@@ -1118,6 +1115,7 @@ const ChartOrderLines = (function(){
     }
     /* #3731·#3732: 호가 버튼을 클릭할 때마다 기존 라인을 덮어쓰지 않고 새 독립 라인(고유 id)을 멀티로 추가한다 */
     const d = addDraft(code, sideNow, px, qty);
+    d.needOrder = true;               // #4100: 호가 클릭선도 드래그→떼면 즉시 주문(드롭다운선과 동일 규칙으로 통일)
     if (cur && S.symbol !== cur) S.symbol = cur;
     rebuild();
     if (instant) oneClickSubmit(d.id);
@@ -1150,8 +1148,16 @@ const ChartOrderLines = (function(){
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (호가 가격 원클릭)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));
-    doSubmit(payload, nm, m === "dry", d.id);  // 가상 연습은 클릭한 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
+    /* #4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)·진짜 에러만 doSubmit 응답에서 알린다 */
+    /* #4100: 호가 클릭선(source:book)도 드롭다운선·미체결선과 똑같이 — 별도 [주문] 버튼 없이
+       그 라인을 드래그해 놓는 순간(pointerup) 주문되도록 생성 시점부터 무장(needOrder=true).
+       원클릭 주문은 지금 이 자리에서 바로 보내고, 전송 중에는 in-flight 가드로 중복 발송을 막은 뒤
+       전송이 끝나고 라인이 남아 있으면(가상 유지 · 거부) 다시 무장한다. */
+    d.needOrder = false;
+    doSubmit(payload, nm, m === "dry", d.id).then(ok => {
+      const df = draftById(d.id);
+      if (df) df.needOrder = true;
+    });  // 가상 연습은 클릭한 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
   }
 
   /* ---------- #3743·#3745·#3747·#3750: 차트 바로 위 1줄 툴바 (수량/비율 입력 + 매수·매도·익절·손절 드롭다운) ---------- */
@@ -1197,12 +1203,14 @@ const ChartOrderLines = (function(){
     const ri = refInfoNow();
     const rlbl = ri ? (ri.label || "") : "";
     const sig = String(chCode()) + "|" + String(Math.round(cur)) + "|" + rlbl;
-    if (!force && sig === S.quickSig) return;
+    const sigChanged = (sig !== S.quickSig);
+    if (!force && !sigChanged) return;
     const af = document.activeElement;
     if (!force && af && af.classList && af.classList.contains("colq-sel")) return;   // 펼친 목록은 건드리지 않는다
     S.quickSig = sig;
-    /* #3787: 현재가가 바뀌면 라벨 %를 새 현재가 기준으로 다시 계산해 라벨을 다시 그린다 */
-    if (!force && S.drafts.length && recalcAllPcts()) paint();
+    /* #3787·#4100: 현재가·기준가 출처가 바뀌면 라벨 %를 새 기준가로 다시 계산 — 실시간 WS 틱으로 paintChartRef 가
+       force=true 로 불러도(sig 가 실제로 바뀐 경우) 주문선 % 라벨이 헤더·드롭다운과 같은 기준가를 따라간다 */
+    if (sigChanged && S.drafts.length && recalcAllPcts()) paint();
     const refTxt = (cur > 0) ? ("기준 " + won(Math.round(cur)) + (rlbl ? " (" + rlbl + ")" : "")) : "";
     QUICK_KINDS.forEach(k => {
       const sel = D("chartQuickSel_" + k); if (!sel) return;
@@ -1302,8 +1310,15 @@ const ChartOrderLines = (function(){
     if (!(price > 0)){ toast("가격을 확인할 수 없습니다.", true); return; }
     const kind = kindNorm(d.kind, d.side);
     const side = kindSide(kind);
-    let qty = quickQty(kind, price, true);
-    if (!(qty > 0)) return;                       // 비율 계산 불가 → 주문하지 않고 선을 그대로 둔다
+    /* #4100: 상단 드롭다운 라인은 앞쪽 수량/비율 입력창 기준 · 호가 클릭 라인(원클릭 거부 후 드래그 재시도)은 라인 자체 수량 기준 */
+    let qty = 0;
+    if (d.source === "quick"){
+      qty = quickQty(kind, price, true);
+      if (!(qty > 0)) return;                     // 비율 계산 불가 → 주문하지 않고 선을 그대로 둔다
+    } else {
+      qty = Math.floor(Number(d.qty) || 0);
+      if (!(qty > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return; }
+    }
     if (side === "sell"){
       const cq = sellClampQty(code, qty);
       if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
@@ -1319,10 +1334,11 @@ const ChartOrderLines = (function(){
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${kindTxt(kind)} 주문 (차트 상단 드롭다운 선 · 손을 뗌)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    d.needOrder = false;                          // 중복 전송 방지
-    if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));
+    d.needOrder = false;                          // 전송 중 중복 발송 방지(in-flight 가드)
+    /* #4100: 전송이 끝난 뒤 라인이 남아 있으면(가상 유지 · 거부) 다시 무장 — 어느 주문선이든 드래그→떼면 즉시 주문 */
     doSubmit(payload, nm, m === "dry", d.id).then(ok => {
-      if (ok === false){ const df = draftById(d.id); if (df) df.needOrder = true; }   // 실패 시 다시 끌어 놓아 재시도
+      const df = draftById(d.id);
+      if (df) df.needOrder = true;
     });
   }
 
@@ -1399,6 +1415,7 @@ const ChartOrderLines = (function(){
       if (ready.length){
         S.pendingDrafts = S.pendingDrafts.filter(pd => pd.code !== sym);
         const made = ready.map(pd => ({d: addDraft(sym, pd.side, pd.price, pd.qty), instant: !!pd.instant}));
+        made.forEach(m => { m.d.needOrder = true; });                     // #4100: 호가 클릭선도 드래그→떼면 주문(통일)
         rebuild();
         made.forEach(m => { if (m.instant) oneClickSubmit(m.d.id); });  // #3517: 다른 종목이었어도 차트 전환 직후 호가 클릭 주문을 보낸다
       }
