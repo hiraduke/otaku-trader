@@ -1446,10 +1446,11 @@ def t5_chart_order_lines():
               and "submitQuickDraft" not in js.split("function onDragMove(ev){")[1].split("function onDragEnd(ev){")[0]
               and "function doSubmit(payload, nm, keepLine, draftId){" in js,
               "")
-        check("#3782 손절(sl) 안전 가드 정적 — SL_GUARD_MSG · submitQuickDraft/submitDraft 둘 다 blockSlOrder 로 전송 전 return · 라벨 (계획) · 손절 셀렉트/툴바 title '즉시 매도 차단(조건 감시 준비 중)'",
+        check("#3782 손절(sl) 안전 가드 정적 — SL_GUARD_MSG · submitQuickDraft(submitQuickDraftAsync)/submitDraft 둘 다 blockSlOrder 로 전송 전 return · 라벨 (계획) · 손절 셀렉트/툴바 title '즉시 매도 차단(조건 감시 준비 중)'",
               'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js
               and "function isSlPlan(d){" in js and "function blockSlOrder(d){" in js
-              and "if (blockSlOrder(d)) return;" in js and js.count("if (blockSlOrder(d)) return;") == 2
+              and "if (blockSlOrder(d)) return;" in js
+              and "if (blockSlOrder(d)) return {ok: false, blocked: true};" in js
               and "toast(SL_GUARD_MSG, true);" in js
               and "계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)" in js
               and "조건 감시 준비 중 — 즉시 매도되지 않습니다" in js
@@ -5790,6 +5791,412 @@ def t14_eztp_log_cond_4622():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [15] #4719 차트 주문·계획선 다중 선택 일괄 이동
+def t15_orderline_multiselect_4719():
+    """#4719 차트 주문·계획선 다중 선택 일괄 이동 — 라벨 박스 클릭 선택 토글 · 같은 가격 폭 동시 미리보기 · pointerup 일괄 정정/전송 · 손절 가드 유지."""
+    print("\n[15] #4719 차트 주문·계획선 다중 선택 일괄 이동 — 라벨 박스 클릭 선택 토글 · 동시 미리보기 이동 · pointerup 일괄 주문/정정 · 손절 가드")
+    try:
+        import chart_order_lines as col
+    except Exception as e:  # noqa: BLE001
+        col = None
+        check("chart_order_lines 모듈 로드(#4719)", False, f"{type(e).__name__}: {e}")
+    if col is not None:
+        js = col.order_lines_js()
+        css = col.order_lines_css()
+        check("#4719 정적 — 다중 선택 상태(S.selected) · 단순 클릭 토글(toggleSelect · DRAG_TH=4) · 같은 가격 폭 미리보기(groupDeltaPrice) · 일괄 실행(runGroupDrop · submitQuickDraftAsync) · ESC·빈 영역·종목 변경 초기화",
+              "selected: []," in js
+              and "function toggleSelect(id){" in js and "const DRAG_TH = 4;" in js
+              and "function groupDeltaPrice(g, delta){" in js
+              and "const np = (m.id === d.id) ? price : groupDeltaPrice(m, delta);" in js
+              and "d.deltaPrice = delta;" in js
+              and "async function runGroupDrop(d){" in js and "async function submitQuickDraftAsync(id){" in js
+              and "if (S.selected.length){ clearSelection(); return; }" in js
+              and 'if (t.closest("#chartBox") || t.id === "chart") clearSelection();' in js
+              and "S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */" in js
+              and "if (S.selected.length) S.selected = S.selected.filter(id => list.some(x => x.id === id));" in js
+              and "if (!d.moved){" in js and 'if (ev && ev.type !== "pointercancel") toggleSelect(d.id);' in js, "")
+        check("#4719 정적 — 선택 강조(금색 테두리·글로우·col-line 2px·✓ 체크 ::before·aria-pressed) · 선택 안내 띠(col-selbar) · 손절 가드 유지(isSlPlan → blocked · 요약에 SL_GUARD_MSG)",
+              ".col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;box-shadow:0 0 0 1px rgba(255,209,102,.85),0 0 12px rgba(255,209,102,.55)" in css
+              and ".col-item.col-selected .col-line{border-top-width:2px;border-top-style:solid;border-top-color:#ffd166" in css
+              and '.col-item.col-selected .col-selchk::before{content:"✓"}' in css
+              and ".col-selbar.on{display:flex}" in css
+              and 'class="col-tag" role="button" aria-pressed="false"' in js
+              and 'tagSel.setAttribute("aria-pressed", selNow ? "true" : "false");' in js
+              and "if (isSlPlan(df)){ blocked += 1; continue; }" in js
+              and '손절 계획선 " + n(blocked) + "건은 위치만 이동 — 즉시 매도 차단(" + SL_GUARD_MSG + ")"' in js
+              and 'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4719)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=True, bar_base=54100)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4719)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    # 모의(live) DB 에 미체결 2건 — 일괄 정정 검증용
+    if wd._kb is not None and hasattr(wd._kb, "Store"):
+        lst = wd._kb.Store(wd.db_path_for(run_dir, "live"))
+        ltd = time.strftime("%Y%m%d")
+        for od_, sd_, px_ in (("0000004711", "buy", 53800), ("0000004712", "sell", 54400)):
+            lst.add_order(trade_date=ltd, code="005930", name="테스트", side=sd_, qty=10, price=px_,
+                          ord_dvsn="00", tr_id="VTTC0802U", odno=od_, status="SENT",
+                          note="수동 주문(대시보드, 지정가)")
+            lst.add_pending(trade_date=ltd, code="005930", side=sd_, qty=10, expect_price=px_,
+                            odno=od_, note="수동 주문(대시보드, 지정가)", ord_orgno="00950")
+        lst.conn.close()
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.5)
+        pg.evaluate(r"""(() => {
+            window.__mCalls = []; window.__mToasts = [];
+            window.__mToast0 = window.toast;
+            window.toast = (m, bad, act) => { window.__mToasts.push({m: String(m), bad: !!bad}); return window.__mToast0(m, bad, act); };
+            const oa = window.api;
+            window.api = async (u, o) => {
+              const s = String(u);
+              if (s.includes('/api/manual_order') || s.includes('/api/order_modify')){
+                const bd = JSON.parse((o && o.body) || '{}');
+                window.__mCalls.push({u: s, body: bd});
+                if (s.includes('/api/manual_order')) return {ok: true, message: '가상 연습 매수 · 테스트 10주', fill: true, ref_price: 54100, order: {odno: 'M' + window.__mCalls.length}};
+                return {ok: true, price: bd.price, qty: bd.qty, message: '미체결 주문을 정정했습니다.'};
+              }
+              return oa(u, o);
+            };
+            window.__tagC = (id) => { const t = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-tag'); if (!t) return null; const r = t.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; };
+            window.__info = () => {
+              const bars = [...document.querySelectorAll('#chartOrderLines .col-item')].map(it => {
+                const tag = it.querySelector('.col-tag'), line = it.querySelector('.col-line'), chk = it.querySelector('.col-selchk');
+                return {id: it.dataset.id, cls: it.className, sel: it.classList.contains('col-selected'),
+                        aria: tag.getAttribute('aria-pressed'), border: getComputedStyle(tag).borderTopColor,
+                        lw: getComputedStyle(line).borderTopWidth,
+                        chkDisp: chk ? getComputedStyle(chk).display : '', chkContent: chk ? getComputedStyle(chk, '::before').content : '',
+                        tagTxt: tag.innerText.replace(/\n/g, ' ').trim()};
+              });
+              const sb = document.getElementById('chartOrderSelBar');
+              const cs = sb ? getComputedStyle(sb) : null;
+              return {sel: ChartOrderLines.selected(), bars,
+                      selbarOn: !!(sb && sb.classList.contains('on')), selbarDisp: cs ? cs.display : '',
+                      selbar: sb ? sb.innerText.replace(/\s+/g, ' ').trim() : '',
+                      toast: $('toast').innerText, toastCls: $('toast').className,
+                      calls: window.__mCalls.slice(), toasts: window.__mToasts.slice(),
+                      drafts: ChartOrderLines.drafts(), pending: ChartOrderLines.pending(),
+                      pmod: JSON.parse(JSON.stringify(ChartOrderLines.state().pmod || {})), modal: $('mask').classList.contains('on')};
+            };
+        })()""")
+
+        def _tagc(tid):
+            # 차트 밖(상단 헤더)으로 포인터를 치워 #chHover 호버 카드로 인한 라벨 밀림을 없앤 뒤 좌표를 잰다
+            pg.mouse.move(720, 24)
+            time.sleep(0.1)
+            return pg.evaluate("__tagC('%s')" % tid)
+
+        def _click_tag(tid):
+            c = _tagc(tid)
+            pg.mouse.click(c["x"], c["y"])
+            time.sleep(0.3)
+            return pg.evaluate("__info()")
+
+        # 1) 세 선 준비 — 매수 -2.0% · 매수 -0.5% · 손절 -1.0% 계획선
+        for _sel, _val in (("chartQuickSel_buy", "-2.0"), ("chartQuickSel_buy", "-0.5"), ("chartQuickSel_sl", "-1.0")):
+            pg.select_option("#" + _sel, value=_val)
+            time.sleep(0.3)
+        d0 = pg.evaluate("ChartOrderLines.drafts()")
+        ok0 = len(d0) == 3 and [x["kind"] for x in d0] == ["buy", "buy", "sl"] and all(x["needOrder"] for x in d0)
+        check("#4719 준비 — dry 매수 -2.0% · 매수 -0.5% · 손절 -1.0% 계획선 3개(수량 10주 · 모두 드래그→주문 대기)", ok0, str(d0)[:280])
+        if not ok0:
+            return
+        ids = [d0[0]["id"], d0[1]["id"], d0[2]["id"]]
+
+        # 2) 라벨 박스 단순 클릭 → 다중 선택(token) · 금색 강조·✓·aria-pressed · 주문 0건
+        st1 = _click_tag(ids[0])
+        b1 = st1["bars"][0]
+        check("#4719 라벨 박스 단순 클릭 → 다중 선택 ON — selected=[선1] · col-selected 금색 테두리(rgb(255,209,102)) · ✓ 체크(::before) · aria-pressed=true · col-line 2px · 안내 띠 '일괄 선택 1개' · 주문 요청 0건",
+              st1["sel"] == [ids[0]] and b1["sel"] and b1["aria"] == "true"
+              and b1["border"] == "rgb(255, 209, 102)" and b1["lw"] == "2px"
+              and b1["chkDisp"] in ("flex", "inline-flex") and "✓" in (b1["chkContent"] or "")
+              and st1["selbarOn"] and st1["selbarDisp"] == "flex" and "일괄 선택 1개" in st1["selbar"]
+              and "선택 1개" in st1["toast"] and len(st1["calls"]) == 0
+              and all(not x["sel"] for x in st1["bars"][1:]),
+              str({"sel": st1["sel"], "b1": b1, "selbar": st1["selbar"], "toast": st1["toast"], "calls": len(st1["calls"])})[:420])
+
+        # 3) 두 번째 박스 클릭 → 선택 누적 2개
+        st2 = _click_tag(ids[1])
+        check("#4719 두 번째 박스 클릭 → 선택 2개(토글 누적) — 둘 다 col-selected·aria-pressed=true · 안내 띠 '일괄 선택 2개' · 선택 안 된 세 번째 선은 그대로",
+              st2["sel"] == [ids[0], ids[1]] and st2["bars"][0]["sel"] and st2["bars"][1]["sel"]
+              and not st2["bars"][2]["sel"] and st2["bars"][2]["aria"] == "false"
+              and "일괄 선택 2개" in st2["selbar"] and len(st2["calls"]) == 0,
+              str({"sel": st2["sel"], "selbar": st2["selbar"]})[:260])
+
+        # 4) 내부 버튼(컨트롤 바) 클릭은 선택 토글 제외
+        pg.click('#chartOrderLines .col-item[data-id="%s"] [data-act="side"][data-side="buy"]' % ids[1])
+        time.sleep(0.25)
+        st3 = pg.evaluate("__info()")
+        check("#4719 내부 버튼(컨트롤 바 [매수]) 클릭은 다중 선택 토글에서 제외 — 선택 그대로 [선1, 선2] · 주문 요청 0건",
+              st3["sel"] == [ids[0], ids[1]] and len(st3["calls"]) == 0, str({"sel": st3["sel"], "calls": len(st3["calls"])})[:220])
+
+        # 5) 이미 선택된 박스 다시 클릭 → 선택 해제(토글)
+        st4 = _click_tag(ids[0])
+        check("#4719 이미 선택된 박스 다시 클릭 → 선택 해제(토글) — selected=[선2] · 선1 aria-pressed=false · 안내 띠 '일괄 선택 1개' · 주문 0건",
+              st4["sel"] == [ids[1]] and not st4["bars"][0]["sel"] and st4["bars"][0]["aria"] == "false"
+              and st4["bars"][1]["sel"] and "일괄 선택 1개" in st4["selbar"] and len(st4["calls"]) == 0,
+              str({"sel": st4["sel"], "selbar": st4["selbar"]})[:240])
+
+        # 6) ESC → 일괄 선택 해제
+        pg.keyboard.press("Escape")
+        time.sleep(0.3)
+        st5 = pg.evaluate("__info()")
+        check("#4719 ESC → 다중 선택 일괄 해제 — selected=[] · col-selected 0 · 안내 띠 숨김 · 토스트 '일괄 선택을 해제했습니다' · 주문 0건",
+              st5["sel"] == [] and not any(x["sel"] for x in st5["bars"])
+              and not st5["selbarOn"] and "일괄 선택을 해제했습니다" in st5["toast"] and len(st5["calls"]) == 0,
+              str({"sel": st5["sel"], "selbarOn": st5["selbarOn"], "toast": st5["toast"]})[:260])
+
+        # 7) 다시 2개 선택 → 차트 빈 영역 클릭 → 일괄 선택 해제
+        st6a = _click_tag(ids[0])
+        _click_tag(ids[1])
+        st6a = pg.evaluate("__info()")
+        emp = pg.evaluate(r"""(() => {
+            const r = document.getElementById('chart').getBoundingClientRect();
+            for (let fy = 0.15; fy < 0.9; fy += 0.05){
+              const x = r.x + r.width * 0.72, y = r.y + r.height * fy;
+              const el = document.elementFromPoint(x, y);
+              if (el && el.id === 'chart') return {x: x, y: y, fy: fy};
+            }
+            return null;
+        })()""")
+        if emp:
+            pg.mouse.click(emp["x"], emp["y"])
+        time.sleep(0.3)
+        st6 = pg.evaluate("__info()")
+        check("#4719 선택된 선이 있을 때 차트 빈 영역 클릭 → 일괄 선택 해제 — selected=[] · 안내 띠 숨김 · 토스트 '일괄 선택을 해제했습니다' · 주문 요청 0건",
+              st6a["sel"] == [ids[0], ids[1]] and emp is not None and st6["sel"] == []
+              and not st6["selbarOn"] and "일괄 선택을 해제했습니다" in st6["toast"] and len(st6["calls"]) == 0,
+              str({"before": st6a["sel"], "emp": emp, "after": st6["sel"], "toast": st6["toast"]})[:300])
+
+        # 8) 두 선 다시 선택 → 하나를 드래그하면 선택된 모든 선이 같은 가격 폭(Δ)으로 동시 미리보기 이동 → pointerup 일괄 주문
+        _click_tag(ids[0])
+        st7 = _click_tag(ids[1])
+        start = {x["id"]: x["price"] for x in st7["drafts"]}
+        qty0 = {x["id"]: x["qty"] for x in st7["drafts"]}
+        sl_kind = next(x for x in st7["drafts"] if x["kind"] == "sl")
+        sl0 = sl_kind["price"]
+        ncall0 = len(st7["calls"])
+        c = pg.evaluate("__tagC('%s')" % ids[0])
+        pg.mouse.move(c["x"], c["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(c["x"], c["y"] - 30, steps=6)
+        time.sleep(0.2)
+        mid = pg.evaluate("__info()")
+        midp = {x["id"]: x["price"] for x in mid["drafts"]}
+        delta = midp[ids[0]] - start[ids[0]]
+        check("#4719 선택된 선 하나를 드래그 → 선택된 모든 선이 같은 가격 폭(Δ)으로 실시간 함께 이동(미리보기) · 선택 안 된 손절선은 그대로 · 드래그 중 주문/정정 요청 0건 · 각 선 호가 단위 스냅",
+              delta != 0 and midp[ids[1]] - start[ids[1]] == delta
+              and midp[sl_kind["id"]] == sl0
+              and all(p % col.tick_size(p) == 0 for p in (midp[ids[0]], midp[ids[1]]))
+              and len(mid["calls"]) == ncall0 and not mid["modal"],
+              str({"delta": delta, "midp": midp, "start": start, "calls": len(mid["calls"]) - ncall0})[:360])
+        pg.mouse.up()
+        time.sleep(1.2)
+        st8 = pg.evaluate("__info()")
+        calls8 = [x for x in st8["calls"][ncall0:] if "/api/manual_order" in x["u"]]
+        tog8 = [t for t in st8["toasts"] if "일괄 이동" in t["m"]]
+        check("#4719 pointerup → 선택된 모든 선에 대해 일괄 주문 전송 — /api/manual_order 2건(선1→선2 순서 · 각 선의 새 가격 · buy · dry) · 요약 토스트 '일괄 이동 +Δ원 · 주문 2건' · 라인 유지·재무장",
+              len(calls8) == 2
+              and calls8[0]["body"]["price"] == midp[ids[0]] and calls8[1]["body"]["price"] == midp[ids[1]]
+              and calls8[0]["body"]["qty"] == qty0[ids[0]] and calls8[1]["body"]["qty"] == qty0[ids[1]]
+              and all(x["body"]["side"] == "buy" and x["body"]["mode"] == "dry" for x in calls8)
+              and len(tog8) == 1 and ("일괄 이동 +" in tog8[0]["m"] or "일괄 이동 -" in tog8[0]["m"])
+              and "주문 2건" in tog8[0]["m"] and tog8[0]["bad"] is False
+              and st8["toast"].startswith("일괄 이동") and "주문 2건" in st8["toast"]
+              and all(x["needOrder"] for x in st8["drafts"]) and not st8["modal"],
+              str({"calls8": calls8, "tog8": tog8, "drafts": st8["drafts"]})[:520])
+
+        # 9) 손절 계획선을 그룹에 포함 → 위치는 함께 이동하되 즉시 매도 주문은 차단(#3782 가드 유지)
+        _click_tag(ids[1])
+        st9 = _click_tag(ids[2])
+        n0 = len(st9["calls"])
+        p_start = {x["id"]: x["price"] for x in st9["drafts"]}
+        c = pg.evaluate("__tagC('%s')" % ids[0])
+        pg.mouse.move(c["x"], c["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(c["x"], c["y"] - 20, steps=5)
+        time.sleep(0.2)
+        mid9 = pg.evaluate("__info()")
+        mp9 = {x["id"]: x["price"] for x in mid9["drafts"]}
+        d9 = mp9[ids[0]] - p_start[ids[0]]
+        check("#4719 손절 계획선이 선택 그룹에 포함돼도 위치는 함께 이동 — 미리보기에서 매수선·손절선 같은 가격 폭(Δ) · 드래그 중 요청 0건",
+              sorted(st9["sel"]) == sorted([ids[0], ids[2]]) and d9 != 0
+              and mp9[ids[2]] - p_start[ids[2]] == d9 and len(mid9["calls"]) == n0,
+              str({"sel": st9["sel"], "d9": d9, "mp9": mp9, "p_start": p_start})[:320])
+        pg.mouse.up()
+        time.sleep(1.2)
+        st9b = pg.evaluate("__info()")
+        orders9 = [x for x in st9b["calls"][n0:] if "/api/manual_order" in x["u"]]
+        tog9 = [t for t in st9b["toasts"] if "일괄 이동" in t["m"]]
+        sl9 = next(x for x in st9b["drafts"] if x["kind"] == "sl")
+        check("#4719 손절(sl) 가드 유지 — 그룹에 손절 계획선이 있어도 즉시 매도 주문 0건(매수선 1건만) · 요약 토스트 '손절 계획선 1건은 위치만 이동 — 즉시 매도 차단' + '손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다' · 손절선은 옮긴 가격으로 계획선 유지",
+              len(orders9) == 1 and orders9[0]["body"]["side"] == "buy" and orders9[0]["body"]["price"] == mp9[ids[0]]
+              and not any(x["body"].get("side") == "sell" for x in orders9)
+              and tog9 and "손절 계획선 1건" in tog9[-1]["m"] and "즉시 매도 차단" in tog9[-1]["m"]
+              and "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in tog9[-1]["m"] and tog9[-1]["bad"] is True
+              and sl9["price"] == mp9[ids[2]] and sl9["needOrder"] is True and sl9["kind"] == "sl",
+              str({"orders9": orders9, "tog9": tog9, "sl9": sl9})[:520])
+
+        # 10) 선택되지 않은 선을 드래그 → 기존 단일 드래그 호환
+        q_start = {x["id"]: x["price"] for x in st9b["drafts"]}
+        n1 = len(st9b["calls"])
+        c = pg.evaluate("__tagC('%s')" % ids[1])
+        pg.mouse.move(c["x"], c["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(c["x"], c["y"] - 16, steps=5)
+        time.sleep(0.2)
+        mid10 = pg.evaluate("__info()")
+        mp10 = {x["id"]: x["price"] for x in mid10["drafts"]}
+        d10 = mp10[ids[1]] - q_start[ids[1]]
+        pg.mouse.up()
+        time.sleep(1.0)
+        st10 = pg.evaluate("__info()")
+        orders10 = [x for x in st10["calls"][n1:] if "/api/manual_order" in x["u"]]
+        check("#4719 선택되지 않은 선을 드래그 → 기존 단일 드래그 호환 — 그 선만 이동(선택된 선1·손절 가격 불변) · /api/manual_order 1건 · 일괄 요약 토스트 없음",
+              d10 != 0 and mp10[ids[0]] == q_start[ids[0]] and mp10[ids[2]] == q_start[ids[2]]
+              and len(orders10) == 1 and orders10[0]["body"]["price"] == mp10[ids[1]]
+              and "일괄 이동" not in st10["toast"],
+              str({"d10": d10, "orders10": orders10, "toast": st10["toast"]})[:420])
+
+        # 11) 움직임 없는 단순 클릭은 주문이 아니라 선택 토글 (드래그 임계 4px)
+        n2 = len(st10["calls"])
+        st11 = _click_tag(ids[1])
+        check("#4719 needOrder 라인을 움직임 없이 단순 클릭 → 주문 대신 다중 선택 토글만 — 요청 0건 · 선택 3개 · 토스트 '선택 3개'",
+              len(st11["calls"]) == n2 and sorted(st11["sel"]) == sorted(ids) and "선택 3개" in st11["toast"]
+              and all(x["needOrder"] for x in st11["drafts"]),
+              str({"sel": st11["sel"], "calls": len(st11["calls"]) - n2, "toast": st11["toast"]})[:260])
+        _click_tag(ids[1])
+
+        # 12) 종목 변경 → 다중 선택 상태 자동 초기화
+        symc = pg.evaluate(r"""(() => {
+            const before = ChartOrderLines.selected().length;
+            const o = {sym: CH.symbol, code: CH.data.code};
+            CH.symbol = '000660'; CH.data.code = '000660'; ChartOrderLines.sync();
+            const sb = document.getElementById('chartOrderSelBar');
+            const after = {sel: ChartOrderLines.selected().length, on: !!(sb && sb.classList.contains('on')),
+                           items: document.querySelectorAll('#chartOrderLines .col-item').length};
+            CH.symbol = o.sym; CH.data.code = o.code; ChartOrderLines.sync();
+            return {before: before, after: after, backSel: ChartOrderLines.selected().length,
+                    backItems: document.querySelectorAll('#chartOrderLines .col-item').length};
+        })()""")
+        time.sleep(0.3)
+        check("#4719 종목 변경(005930→000660) → 다중 선택 상태 자동 초기화(selected=[] · 안내 띠 숨김) · 원래 종목 복귀 후에도 선택 0",
+              symc["before"] > 0 and symc["after"]["sel"] == 0 and symc["after"]["on"] is False
+              and symc["after"]["items"] == 0 and symc["backSel"] == 0,
+              str(symc)[:260])
+
+        # 13) 모의(live) — 미체결 2건 + 계획선 1개를 다중 선택해 일괄 정정 + 일괄 주문
+        pg.evaluate("setModeQuiet('live')")
+        pg.wait_for_function("state && state.mode==='live'", timeout=15000)
+        for _ in range(8):
+            pg.evaluate("ChartOrderLines._loadPending(true)")
+            time.sleep(0.35)
+            if pg.evaluate("ChartOrderLines.pending().length") >= 2:
+                break
+        st13 = pg.evaluate("__info()")
+        pids = sorted(x["odno"] for x in st13["pending"])
+        check("#4719 모의(live) 미체결 2건 준비 — 미체결 매수 10주 · 53,800 / 미체결 매도 10주 · 54,400 라인이 차트에 표시",
+              pids == ["0000004711", "0000004712"]
+              and sorted(x["tagTxt"] for x in st13["bars"] if x["id"] in pids) == sorted(["미체결 매수 10주 · 53,800", "미체결 매도 10주 · 54,400"]),
+              str(st13["pending"])[:260])
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        st14 = pg.evaluate("__info()")
+        d14 = [x for x in st14["drafts"] if x["kind"] == "buy" and x["needOrder"]]
+        check("#4719 모의 모드 계획선 1개 추가 — 매수 -1.0% 주문 대기 라인", len(d14) >= 1, str(st14["drafts"])[:200])
+        if pids == ["0000004711", "0000004712"] and d14:
+            did = d14[-1]["id"]
+            _click_tag("0000004711")
+            _click_tag("0000004712")
+            st15 = _click_tag(did)
+            check("#4719 모의 모드 — 미체결 2건 + 계획선 1개, 라벨 박스 클릭으로 3개 다중 선택(미체결선·계획선 모두 선택 가능)",
+                  sorted(st15["sel"]) == sorted(["0000004711", "0000004712", did]) and st15["selbarOn"]
+                  and "일괄 선택 3개" in st15["selbar"], str(st15["selbar"])[:200])
+            n3 = len(st15["calls"])
+            dr0 = d14[-1]["price"]
+            # 모의 계좌를 지정해 ordExecInfo 차단(계좌 미지정) 없이 주문 전송 경로까지 검증
+            pg.evaluate("""(() => { state.keys = state.keys || {};
+                state.keys.paper = {accounts: [{id: 'p1', label: '모의계좌', account: '50000000-01', has_key: true}], active: 'p1'};
+                try { paintOrdExec(); updateOrderForm(); } catch(e){} })()""")
+            time.sleep(0.1)
+            c = pg.evaluate("__tagC('0000004711')")
+            pg.mouse.move(c["x"], c["y"])
+            time.sleep(0.25)
+            pg.mouse.down()
+            pg.mouse.move(c["x"], c["y"] - 25, steps=5)
+            time.sleep(0.25)
+            mid15 = pg.evaluate("__info()")
+            pm = mid15["pmod"]
+            dr15 = next((x for x in mid15["drafts"] if x["id"] == did), None)
+            p1n = pm.get("0000004711")
+            p2n = pm.get("0000004712")
+            dlt = (p1n - 53800) if p1n is not None else 0
+            check("#4719 모의 모드 미리보기 — 미체결 매수·미체결 매도·계획선 3개가 모두 같은 가격 폭(Δ)으로 함께 이동 · 드래그 중 주문/정정 요청 0건",
+                  dlt != 0 and p2n is not None and p2n - 54400 == dlt
+                  and dr15 is not None and dr15["price"] - dr0 == dlt
+                  and all(p % col.tick_size(p) == 0 for p in (p1n, p2n, dr15["price"]))
+                  and len(mid15["calls"]) == n3,
+                  str({"dlt": dlt, "pmod": pm, "draft": dr15, "calls": len(mid15["calls"]) - n3})[:420])
+            pg.mouse.up()
+            time.sleep(1.3)
+            st16 = pg.evaluate("__info()")
+            addc = st16["calls"][n3:]
+            mods16 = [x for x in addc if "/api/order_modify" in x["u"]]
+            ords16 = [x for x in addc if "/api/manual_order" in x["u"]]
+            tog16 = [t for t in st16["toasts"] if "일괄 이동" in t["m"]]
+            check("#4719 pointerup → 일괄 정정(미체결 2건: /api/order_modify 각 새 가격·qty 10·live) + 일괄 주문(계획선 1건: /api/manual_order buy·live·confirm LIVE) 순서대로 실행 · 요약 토스트 '주문 1건 · 미체결 정정 2건'",
+                  len(mods16) == 2 and len(ords16) == 1
+                  and mods16[0]["body"].get("odno") == "0000004711" and mods16[1]["body"].get("odno") == "0000004712"
+                  and mods16[0]["body"].get("price") == p1n and mods16[1]["body"].get("price") == p2n
+                  and all(x["body"].get("qty") == 10 and x["body"].get("mode") == "live" for x in mods16)
+                  and ords16[0]["body"].get("price") == dr15["price"] and ords16[0]["body"].get("side") == "buy"
+                  and ords16[0]["body"].get("mode") == "live" and ords16[0]["body"].get("confirm") == "LIVE"
+                  and tog16 and "일괄 이동" in tog16[-1]["m"] and "주문 1건" in tog16[-1]["m"] and "미체결 정정 2건" in tog16[-1]["m"] and tog16[-1]["bad"] is False
+                  and st16["toast"].startswith("일괄 이동") and not st16["modal"],
+                  str({"mods16": mods16, "ords16": ords16, "tog16": tog16})[:560])
+        check("#4719 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4719 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
+
 def main():
     t1_static()
     t2_backend()
@@ -5809,6 +6216,7 @@ def main():
     t9_supply_ko_4066()
     t11_holdings_logs_4362()
     t14_eztp_log_cond_4622()
+    t15_orderline_multiselect_4719()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
