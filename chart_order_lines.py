@@ -186,6 +186,33 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .col-item.kind-sl .col-badge::before{border-color:#ff8f6b}
 /* 익절·손절 라인은 구분이 고정(매도)이라 컨트롤 바의 [매수/매도] 토글을 숨긴다 */
 .col-item.kind-tp .col-side,.col-item.kind-sl .col-side{display:none}
+/* ===== #4153·#4155·#4156: 차트 우클릭 미체결 팝업 (다크 · 원클릭 취소 · 전부 취소) ===== */
+.col-ctx{position:fixed;left:0;top:0;z-index:9999;display:none;flex-direction:column;min-width:230px;max-width:min(330px,calc(100vw - 16px));max-height:calc(100vh - 16px);padding:0;border:1px solid #3b4c60;border-radius:8px;background:#0f141b;box-shadow:0 12px 32px rgba(0,0,0,.62);color:#e6edf5;font-size:12px;overflow:hidden}
+.col-ctx.on{display:flex}
+.col-ctx-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid #253140;background:#131a23}
+.col-ctx-title{font-weight:700;font-size:12px;color:#e8eef5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.col-ctx-sub{flex:0 0 auto;color:#93a1b3;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.col-ctx-list{overflow-y:auto;max-height:min(48vh,320px);scrollbar-width:thin;scrollbar-color:#46566a transparent}
+.col-ctx-empty{padding:14px 12px;color:#8b98a8;text-align:center;font-size:12px;line-height:1.5}
+.col-ctx-row{display:flex;align-items:center;gap:7px;padding:6px 8px;border-bottom:1px solid #1c2632}
+.col-ctx-row:last-child{border-bottom:0}
+.col-ctx-side{flex:0 0 auto;font-weight:700;font-size:12px;line-height:18px;padding:0 5px;border-radius:3px}
+.col-ctx-side.buy{background:#3a2026;color:#ffb3bd}
+.col-ctx-side.sell{background:#1d3048;color:#a9cdff}
+.col-ctx-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;line-height:1.4}
+.col-ctx-line1{white-space:nowrap;font-variant-numeric:tabular-nums;color:#e8eef5;font-weight:600}
+.col-ctx-line2{font-size:12px;color:#8f9db0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.col-ctx-mode{display:inline-block;font-style:normal;font-size:12px;font-weight:700;line-height:16px;padding:0 4px;border-radius:3px;margin-left:5px;vertical-align:1px;border:1px solid #3b4c60}
+.col-ctx-mode.dry{background:#12241d;color:#7fe0b6;border-color:#2f6b57}
+.col-ctx-mode.live{background:#111f33;color:#9cc7ff;border-color:#2f5590}
+.col-ctx-mode.real{background:#2a1418;color:#ff9aa4;border-color:#8a3f49}
+.col-ctx-x{flex:0 0 auto;border:1px solid #7a3b45;border-radius:4px;background:#3a1e24;color:#ffc2ca;font-size:12px;font-weight:700;padding:3px 8px;cursor:pointer;line-height:16px}
+.col-ctx-x:hover{background:#542a32;color:#fff}
+.col-ctx-x:disabled,.col-ctx-all:disabled{opacity:.5;cursor:default}
+.col-ctx-foot{display:flex;align-items:center;justify-content:flex-end;padding:6px 8px;border-top:1px solid #253140;background:#111821}
+.col-ctx-all{border:1px solid #7a3b45;border-radius:5px;background:#3a1e24;color:#ffd2d8;font-size:12px;font-weight:700;padding:5px 10px;cursor:pointer;line-height:16px}
+.col-ctx-all:hover{background:#542a32}
+@media (max-width:680px){.col-ctx{max-width:calc(100vw - 16px)}}
 """
 
 
@@ -211,6 +238,8 @@ const ChartOrderLines = (function(){
     quick: {val: 10, pct: 0, side: ""},  /* #4294: 차트 바로 위 툴바 — 매수·매도 수량·가능수량·비율(%) 드롭다운 */
     quickSig: "",                     /* #3745: 현재가 기준 드롭다운 옵션 라벨 갱신 서명 */
     acctMode: "",                     /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 화면 모드와 동기화 */
+    ctxOpen: false, ctxRows: [], ctxX: 0, ctxY: 0, ctxBusy: false, ctxSeq: 0,   /* #4153·#4155·#4156: 차트 우클릭 미체결 팝업 */
+    cancelling: {},                   /* #4258: 같은 주문번호 중복 취소 방지(요청 중) */
   };
 
   function D(id){ return document.getElementById(id); }
@@ -935,21 +964,213 @@ const ChartOrderLines = (function(){
     }
     const p = S.pending.find(x => x.odno === id); if (!p) return;
     const m = curModeName();
-    const html = `<div class="sum">
-        <div class="r"><span>종목</span><span>${esc(p.name || chCode())}</span></div>
-        <div class="r"><span>미체결</span><span>${sideTxt(p.side)} · 잔량 ${n(p.remaining)}주 · ${won(Math.round(p.price))}</span></div>
-        <div class="r"><span>주문번호</span><span>${esc(p.odno)}</span></div>
-      </div><b style="color:#ffe1e4">이 미체결 주문을 취소합니다.</b>`;
-    ask("미체결 주문 취소", html, "주문 취소", () => doCancel(p, m), "", "danger");
+    /* #4258: 미체결 주문 취소는 확인 모달 없이 즉시 실행 + 결과 토스트(가상·모의·실전 동일) */
+    doCancel(p, m);
   }
   async function doCancel(p, m){
+    if (S.cancelling[p.odno]) return;              /* #4258: 같은 주문번호 중복 취소 방지 */
+    S.cancelling[p.odno] = true;
     try {
       const r = await api("/api/order_cancel", {method: "POST",
         body: JSON.stringify({mode: m, code: p.code || chCode(), odno: p.odno})});
       toast(r.message || "미체결 주문을 취소했습니다.");
       delete S.pmod[p.odno];
       await loadPending(true);
+      if (S.ctxOpen){                            /* 우클릭 팝업이 열려 있으면 목록도 함께 갱신 */
+        const rows = await fetchCtxPending();
+        if (rows != null && S.ctxOpen){
+          S.ctxRows = rows;
+          if (!S.ctxRows.length) closeCtx(); else renderCtx();
+        }
+      }
     } catch(e){ toast((e && e.message) || "미체결 주문을 취소하지 못했습니다.", true); }
+    finally { delete S.cancelling[p.odno]; }
+  }
+
+  /* ---------- #4153·#4155·#4156: 차트 우클릭(contextmenu) 미체결 팝업 ----------
+     메인 차트 안에서 우클릭하면 현재 종목의 미체결(매수·매도·익절·손절 대기) 목록을 다크 팝업으로 보여 준다.
+     · 각 행 원클릭 [취소] — 확인 모달 없이 즉시 POST /api/order_cancel(행의 모드 그대로)
+     · [전부 취소] — 현재 종목의 미체결 전부 취소 요청 + 결과 토스트
+     · 바깥 클릭 / Esc / 취소 후 목록이 비면 닫힘 · 화면 경계(우측·하단) 클램핑 · 브라우저 기본 메뉴 억제 */
+  const CTX_MODES = ["dry", "live", "real"];
+  const CTX_MODE_TXT = {dry: "가상", live: "모의", real: "실전"};
+  function ctxEl(){
+    let el = D("chartCtxMenu");
+    if (!el){
+      el = document.createElement("div");
+      el.id = "chartCtxMenu"; el.className = "col-ctx";
+      el.setAttribute("role", "menu");
+      el.setAttribute("aria-label", "차트 우클릭 미체결 주문 목록");
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+  function ctxRowsFrom(rows, mode, code){
+    const out = [];
+    (rows || []).forEach(o => {
+      const odno = String(o.odno || "");
+      if (String(o.code || "").toUpperCase() !== code) return;
+      if (PEND_STATUSES.indexOf(String(o.status || "")) < 0) return;
+      if (!(Math.floor(Number(o.remaining) || 0) > 0)) return;
+      if (!(Number(o.price) > 0)) return;
+      if (!odno || odno === "MANUAL" || odno === "SIM") return;
+      out.push({odno: odno, code: code, side: normSide(o.side),
+                price: Math.round(Number(o.price) || 0),
+                qty: Math.floor(Number(o.qty) || 0),
+                remaining: Math.floor(Number(o.remaining) || 0),
+                status: String(o.status || ""),
+                mode: (CTX_MODES.indexOf(mode) >= 0) ? mode : curModeName(),
+                name: o.name || "", ord_orgno: o.ord_orgno || ""});
+    });
+    return out;
+  }
+  async function fetchCtxPending(){
+    const code = chCode();
+    const seq = ++S.ctxSeq;
+    const got = await Promise.all(CTX_MODES.map(md =>
+      api(`/api/my_orders?mode=${encodeURIComponent(md)}&limit=200`)
+        .then(r => (r && r.orders) || [])
+        .catch(() => [])));
+    if (seq !== S.ctxSeq) return null;              /* 닫혔거나 다시 열림 — 늦게 온 응답은 버린다 */
+    if (code !== chCode()) return null;
+    const out = [];
+    CTX_MODES.forEach((md, i) => { ctxRowsFrom(got[i], md, code).forEach(x => out.push(x)); });
+    return out;
+  }
+  function ctxHtml(rows){
+    const code = chCode();
+    const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
+    const cnt = rows.length;
+    let h = `<div class="col-ctx-head"><span class="col-ctx-title">미체결 주문 · ${esc(nm)}</span>`
+          + `<span class="col-ctx-sub">${cnt ? n(cnt) + "건" : "없음"}</span></div>`;
+    if (!cnt){
+      return h + `<div class="col-ctx-empty">현재 종목의 미체결 주문이 없습니다.</div>`;
+    }
+    h += `<div class="col-ctx-list" role="group" aria-label="미체결 주문 목록">` + rows.map(x => {
+      const mt = CTX_MODE_TXT[x.mode] || x.mode;
+      const partial = x.remaining !== x.qty;
+      return `<div class="col-ctx-row" data-odno="${esc(x.odno)}" data-mode="${esc(x.mode)}">`
+        + `<span class="col-ctx-side ${x.side}">${sideTxt(x.side)}</span>`
+        + `<span class="col-ctx-main">`
+        +   `<span class="col-ctx-line1">${won(x.price)} · ${n(x.remaining)}주<em class="col-ctx-mode ${esc(x.mode)}">${esc(mt)}</em></span>`
+        +   `<span class="col-ctx-line2">${esc(x.name || nm)} · ${esc(x.odno)}${partial ? " · 주문 " + n(x.qty) + "주" : ""}</span>`
+        + `</span>`
+        + `<button type="button" class="col-ctx-x" data-ctx="cancel" title="이 미체결 주문을 확인창 없이 즉시 취소합니다">취소</button>`
+        + `</div>`;
+    }).join("") + `</div>`;
+    h += `<div class="col-ctx-foot"><button type="button" class="col-ctx-all" data-ctx="cancel-all" title="이 종목의 미체결 주문을 확인창 없이 모두 취소합니다">전부 취소 (${n(cnt)})</button></div>`;
+    return h;
+  }
+  function ctxPlace(x, y){                           /* 화면 경계(우측·하단) 클램핑 — 390px 모바일 포함 */
+    const el = ctxEl();
+    const pad = 8;
+    const w = el.offsetWidth || 240, h = el.offsetHeight || 120;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+    const left = Math.max(pad, Math.min(Number(x) || 0, vw - w - pad));
+    const top = Math.max(pad, Math.min(Number(y) || 0, vh - h - pad));
+    el.style.left = Math.round(left) + "px";
+    el.style.top = Math.round(top) + "px";
+  }
+  function renderCtx(){
+    const el = ctxEl();
+    el.innerHTML = ctxHtml(S.ctxRows);
+    el.querySelectorAll("[data-ctx]").forEach(b => { b.disabled = !!S.ctxBusy; });
+    if (S.ctxOpen) ctxPlace(S.ctxX, S.ctxY);
+  }
+  async function openCtxAt(clientX, clientY){
+    const code = chCode();
+    if (!/^[0-9A-Z]{6}$/.test(code)) return;
+    S.ctxOpen = true; S.ctxRows = []; S.ctxX = clientX; S.ctxY = clientY; S.ctxBusy = false;
+    const el = ctxEl();
+    el.innerHTML = `<div class="col-ctx-head"><span class="col-ctx-title">미체결 주문 · ${esc(code)}</span>`
+                 + `<span class="col-ctx-sub">불러오는 중…</span></div>`;
+    el.classList.add("on");
+    ctxPlace(clientX, clientY);
+    const rows = await fetchCtxPending();
+    if (rows == null || !S.ctxOpen || code !== chCode()) return;
+    S.ctxRows = rows;
+    renderCtx();
+  }
+  function closeCtx(){
+    if (!S.ctxOpen) return;
+    S.ctxOpen = false; S.ctxRows = []; S.ctxBusy = false;
+    S.ctxSeq += 1;
+    const el = D("chartCtxMenu"); if (el) el.classList.remove("on");
+  }
+  async function reloadCtxAfterChange(){
+    try { await loadPending(true); } catch(e){}
+    if (!S.ctxOpen) return;
+    const rows = await fetchCtxPending();
+    if (rows == null || !S.ctxOpen) return;
+    S.ctxRows = rows;
+    if (!S.ctxRows.length){ closeCtx(); return; }   /* 취소 후 목록이 비면 자연스럽게 닫힘 */
+    renderCtx();
+  }
+  async function ctxCancelOne(row){
+    if (S.ctxBusy || !row) return;
+    S.ctxBusy = true; renderCtx();
+    try {
+      const r = await api("/api/order_cancel", {method: "POST",
+        body: JSON.stringify({mode: row.mode, code: row.code || chCode(), odno: row.odno})});
+      delete S.pmod[row.odno];
+      toast((r && r.message) || "미체결 주문을 취소했습니다.");
+    } catch(e){ toast((e && e.message) || "미체결 주문을 취소하지 못했습니다.", true); }
+    S.ctxBusy = false;
+    await reloadCtxAfterChange();
+  }
+  async function ctxCancelAll(){
+    if (S.ctxBusy || !S.ctxRows.length) return;
+    const rows = S.ctxRows.slice();
+    S.ctxBusy = true; renderCtx();
+    let okN = 0, failN = 0, firstErr = "";
+    for (let i = 0; i < rows.length; i++){
+      const row = rows[i];
+      try {
+        await api("/api/order_cancel", {method: "POST",
+          body: JSON.stringify({mode: row.mode, code: row.code || chCode(), odno: row.odno})});
+        delete S.pmod[row.odno];
+        okN += 1;
+      } catch(e){
+        failN += 1;
+        if (!firstErr) firstErr = (e && e.message) || "취소 실패";
+      }
+    }
+    S.ctxBusy = false;
+    if (okN && !failN) toast("미체결 주문 " + n(okN) + "건을 모두 취소했습니다.");
+    else if (okN) toast("미체결 주문 " + n(okN) + "건 취소 · " + n(failN) + "건 실패 — " + firstErr, true);
+    else toast(firstErr || "미체결 주문을 취소하지 못했습니다.", true);
+    await reloadCtxAfterChange();
+  }
+  function bindCtxMenu(){
+    const el = ctxEl();
+    el.addEventListener("click", ev => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-ctx]") : null;
+      if (!btn) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (btn.disabled) return;
+      if (btn.dataset.ctx === "cancel-all"){ ctxCancelAll(); return; }
+      const rowEl = btn.closest(".col-ctx-row"); if (!rowEl) return;
+      const row = S.ctxRows.find(x => x.odno === rowEl.dataset.odno && x.mode === rowEl.dataset.mode);
+      if (row) ctxCancelOne(row);
+    });
+    document.addEventListener("contextmenu", ev => {
+      const t = ev.target;
+      if (t && t.closest && t.closest(".col-ctx")){ ev.preventDefault(); return; }
+      if (!t || !t.closest) return;
+      if (t.closest(".col-bar")) return;                 /* 주문선 입력칸은 브라우저 기본 메뉴 유지 */
+      if (!t.closest("#chartBox")) return;
+      if (typeof page !== "undefined" && page !== "main") return;
+      ev.preventDefault();                               /* 브라우저 기본 우클릭 메뉴 억제 */
+      openCtxAt(ev.clientX, ev.clientY);
+    });
+    document.addEventListener("pointerdown", ev => {
+      if (!S.ctxOpen) return;
+      const m = D("chartCtxMenu");
+      if (m && m.contains(ev.target)) return;
+      closeCtx();
+    }, true);
+    window.addEventListener("resize", () => { if (S.ctxOpen) ctxPlace(S.ctxX, S.ctxY); });
   }
 
   function submitModify(odno){
@@ -1459,6 +1680,7 @@ const ChartOrderLines = (function(){
     const sym = chCode();
     if (sym && sym !== S.symbol){
       S.symbol = sym;
+      try { closeCtx(); } catch(e){}            /* #4153: 종목이 바뀌면 우클릭 미체결 팝업도 닫는다 */
       /* #3731·#3732: 다른 종목으로 전환하면 이전 종목의 멀티 초안 라인을 정리해 섞이지 않게 한다(기존 단일 초안 규칙과 동일) */
       S.drafts = S.drafts.filter(d => String(d.code || "").toUpperCase() === sym);
       S.pmod = {}; S.pending = []; S.active = ""; S.editing = ""; S.dragging = ""; S.drag = null;
@@ -1500,6 +1722,7 @@ const ChartOrderLines = (function(){
       el.addEventListener("keydown", onLayerKeyDown);
     }
     bindQuickBar();
+    bindCtxMenu();
     try { syncQuickAcct(); } catch(e){}
     /* #4294: 수동 주문 구분(매수/매도) 전환 시 가능수량·비율 수량을 새 구분 기준으로 갱신 */
     document.addEventListener("click", ev => {
@@ -1510,6 +1733,7 @@ const ChartOrderLines = (function(){
     }, true);
     document.addEventListener("keydown", ev => {
       if (ev.key !== "Escape") return;
+      if (S.ctxOpen){ closeCtx(); return; }                   /* #4155: Esc → 우클릭 미체결 팝업 닫기 */
       const mask = D("mask");
       if (mask && mask.classList.contains("on")) return;      // 모달이 열려 있으면 모달만 닫는다
       if (S.active) closeBar(S.active);
