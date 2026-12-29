@@ -7634,16 +7634,18 @@ def t_ux_upgrade():
               and mkz["denseH"] < mkz["arrowH"] and mkz["densePrice"] == 0 and mkz["denseLabels"] == 0 and mkz["denseArrowN"] == 4,
               str({k: mkz.get(k) for k in ("denseSlot","denseH","arrowH","densePrice","denseLabels","denseArrowN")})[:300])
 
-        # --- #3252 주문(좌)·10호가(우) · 1280 매수주문 버튼 유지 · 폭/위치 localStorage 유지
+        # --- #3252·#4411·#4413 주문 폼 숨김(10호가 전체 폭) · 위치 맞바꾸기 토글·localStorage 유지
         ord = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const oPct = ORDS.obPct, oSwap = ORDS.swap;
             const lsOldW = localStorage.getItem('kisDashOrdObW'), lsOldS = localStorage.getItem('kisDashOrdSwap');
             const wrap = document.querySelector('.order-cols');
             const tk = document.querySelector('.order-cols > .ticket'), ob = document.getElementById('obWrap');
-            const a = tk.getBoundingClientRect(), b = ob.getBoundingClientRect();
+            const wr = wrap.getBoundingClientRect(), b = ob.getBoundingClientRect();
+            const tkDisp = getComputedStyle(tk).display;
+            const spDisp = getComputedStyle(document.getElementById('ordSplit')).display;
+            const fullW = Math.abs(wr.width - b.width) <= 2;
             const sub = document.getElementById('ordSubmit').getBoundingClientRect();
-            const leftFirst = a.right <= b.left + 4;
             // 폭 설정 — setOrdObPct 로 바꿔 저장(새로고침 유지용 localStorage) · 위치 맞바꾸기 버튼
             setOrdObPct(36);
             const lsW = localStorage.getItem('kisDashOrdObW'), obBasis = ob.style.flexBasis;
@@ -7654,12 +7656,15 @@ def t_ux_upgrade():
             setOrdObPct(oPct); ORDS.swap = oSwap; applyOrdLayout();
             try { if (lsOldW == null) localStorage.removeItem('kisDashOrdObW'); else localStorage.setItem('kisDashOrdObW', lsOldW);
                   if (lsOldS == null) localStorage.removeItem('kisDashOrdSwap'); else localStorage.setItem('kisDashOrdSwap', lsOldS); } catch(e){}
-            return {leftFirst, ticketW: Math.round(a.width), obW: Math.round(b.width), subW: Math.round(sub.width), subTxt: document.getElementById('ordSubmit').textContent.trim(),
-                    subVis: sub.width > 40 && sub.height > 12, dir, lsW, lsS, obBasis, splitter: !!document.getElementById('ordSplit'), swapBtn: !!document.getElementById('btnOrdSwap')};
+            return {tkDisp, spDisp, fullW, colsW: Math.round(wr.width), obW: Math.round(b.width), subW: Math.round(sub.width),
+                    subTxt: document.getElementById('ordSubmit').textContent.trim(),
+                    subVis: sub.width > 40 && sub.height > 12, dir, lsW, lsS, obBasis,
+                    splitter: !!document.getElementById('ordSplit'), swapBtn: !!document.getElementById('btnOrdSwap')};
         })()""")
-        check("#3252 우측 중단 — 수동주문(좌) | 10호가(우, 폭 축소) · 매수주문 버튼 보임 · 호가 폭/위치 맞바꾸기 localStorage 유지",
-              ord["leftFirst"] and ord["splitter"] and ord["swapBtn"] and ord["subVis"] and ord["subTxt"] in ("매수주문", "매수 주문")
-              and ord["dir"] == "row-reverse" and ord["lsS"] == "1" and ord["lsW"] == "36" and ord["obBasis"] == "36%"
+        check("#3252·#4411·#4413 우측 중단 — 왼쪽 수동주문 폼·폭 조절 막대 숨김 · 10호가가 주문 칸 전체 폭 · 위치 맞바꾸기 토글·localStorage 유지",
+              ord["tkDisp"] == "none" and ord["spDisp"] == "none" and ord["fullW"] and ord["splitter"] and ord["swapBtn"]
+              and ord["subTxt"] in ("매수주문", "매수 주문") and ord["subVis"] is False
+              and ord["dir"] == "row-reverse" and ord["lsS"] == "1" and ord["lsW"] == "36" and ord["obBasis"] == "100%"
               and "order-cols" in src and "kisDashOrdObW" in src and "kisDashOrdSwap" in src, str(ord)[:300])
         # --- #3274·#3275 스윙↔단타 양방향 전환 — 전략 화면 그룹 탭 · 잔고·수익률 전략 탭 · 좌측 전략 그룹 탭에서 아래 표가 사라지지 않는다
         sw2 = pg.evaluate("""(async () => {
@@ -7755,6 +7760,9 @@ def t_ux_upgrade():
         pg.set_viewport_size({"width": 1280, "height": 800}); time.sleep(0.8)
         segt = pg.evaluate("""(() => {
             const out = {vw: innerWidth, vh: innerHeight};
+            const tkEl = document.querySelector('.order-cols > .ticket');
+            out.tkHidden = getComputedStyle(tkEl).display === 'none';
+            tkEl.style.setProperty('display', 'flex', 'important');
             const segInfo = id => {
               const s = document.getElementById(id); if (!s) return null;
               const bs = [...s.querySelectorAll('button')];
@@ -7778,22 +7786,24 @@ def t_ux_upgrade():
             const lr = lab.getBoundingClientRect(); const tk = document.querySelector('.order-cols > .ticket').getBoundingClientRect();
             const sb = document.getElementById('ordSubmit'); const sub = sb.getBoundingClientRect();
             const el = document.elementFromPoint(sub.left + sub.width / 2, sub.top + sub.height / 2);
-            return Object.assign(out, {side: segInfo('ordSide'), type: segInfo('ordType'), states,
+            const res = Object.assign(out, {side: segInfo('ordSide'), type: segInfo('ordType'), states,
               lab: {txt: lab.innerText.replace(/\\s+/g, ' ').trim(), clipped: lab.scrollWidth > lab.clientWidth + 1, leftOk: lr.left >= tk.left - 1, w: Math.round(lr.width), sw: lab.scrollWidth, cw: lab.clientWidth},
               sub: {txt: sb.innerText.trim(), visible: sub.bottom <= innerHeight && sub.top >= 0, w: Math.round(sub.width), h: Math.round(sub.height),
                     onTop: !!(el && (el.id === 'ordSubmit' || (el.closest && el.closest('#ordSubmit'))))}});
+            tkEl.style.removeProperty('display');
+            return res;
         })()""")
         _sd = segt["side"]; _st = segt["type"]
-        check("#3373~#3378·#3381·#3388 선택 버튼(.seg) 전체 면적 채움 — .seg display:flex/align-items:stretch · 버튼 display:flex·min-height 24px·line-height 고정 · 매수/매도·시장가/지정가 4개 버튼 모두 선택 배경 불투명·같은 높이",
-              bool(_sd) and bool(_st) and _sd["display"] == "flex" and _sd["ai"] == "stretch" and _st["display"] == "flex" and _st["ai"] == "stretch"
+        check("#3373~#3378·#3381·#3388·#4411 선택 버튼(.seg) 전체 면적 채움 — .seg display:flex/align-items:stretch · 버튼 display:flex·min-height 24px·line-height 고정 · 매수/매도·시장가/지정가 4개 버튼 모두 선택 배경 불투명·같은 높이 (수동주문 폼은 기본 숨김)",
+              segt["tkHidden"] is True and bool(_sd) and bool(_st) and _sd["display"] == "flex" and _sd["ai"] == "stretch" and _st["display"] == "flex" and _st["ai"] == "stretch"
               and all(b["h"] >= 24 and b["disp"] == "flex" and b["minH"] == "24px" and b["lh"] != "normal" for b in _sd["btns"] + _st["btns"])
               and _sd["btns"][0]["h"] == _sd["btns"][1]["h"] == _st["btns"][0]["h"] == _st["btns"][1]["h"] == 24
               and all(v["sideBg"] not in ("rgba(0, 0, 0, 0)", "transparent") and v["typeBg"] not in ("rgba(0, 0, 0, 0)", "transparent")
                       and v["sideH"] == v["typeH"] >= 24 for v in segt["states"].values())
               and ".seg{display:flex;align-items:stretch;min-height:24px;" in src and ".seg button.on.mk{background:#33415a" in src
               and ".mk{display:inline-block;width:11px" not in src, str(segt)[:320])
-        check("#3373~#3378·#3406 1280×800 — `금액 (원) · 수량 비우면 계산` 라벨 잘림 없음(줄바꿈 허용) · 매수주문 버튼 보이고 가리지 않음(최상위 클릭 대상)",
-              segt["lab"]["clipped"] is False and segt["lab"]["leftOk"] and "금액 (원)" in segt["lab"]["txt"] and "수량 비우면 계산" in segt["lab"]["txt"]
+        check("#3373~#3378·#3406·#4411 1280×800 — `금액 (원) · 수량 비우면 계산` 라벨 잘림 없음(줄바꿈 허용) · 매수주문 버튼 가리지 않음(숨긴 폼을 펼쳤을 때 기준)",
+              segt["tkHidden"] is True and segt["lab"]["clipped"] is False and segt["lab"]["leftOk"] and "금액 (원)" in segt["lab"]["txt"] and "수량 비우면 계산" in segt["lab"]["txt"]
               and segt["sub"]["visible"] and segt["sub"]["onTop"] and segt["sub"]["w"] >= 42 and segt["sub"]["h"] >= 24, str({k: segt[k] for k in ("lab", "sub")})[:260])
 
         # (2) 계좌 표 3열 분리 — 주문 대상 / 기본 조회·주문 / 수정·삭제 + 안내 + 실전 추가 체크 확인창·마지막 실전 해제 차단
@@ -9350,10 +9360,16 @@ def t_pr30_eztp_preset_menu_ui():
         pg.evaluate("ceAddEztpTemplate('close_gte', 'buy')"); time.sleep(0.5)
         pg.evaluate("""(() => { const card = document.querySelector('#ceDetail .ce-setrow.sel'); const el = card ? card.querySelector('[data-ezf="val"]') : null; if (!el) return; el.focus(); el.value = '10000'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()""")
         pg.wait_for_function("CECH.rev >= 2 && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=20000)
-        time.sleep(0.8)
+        pg.wait_for_function("CECH.sim && CECH.sim.bars && CECH.sim.bars.some(b => JSON.stringify(b.buy || []).includes('10,000'))", timeout=20000)
+        time.sleep(0.5)
         r = pg.evaluate("(() => { const rr = document.getElementById('ceChart').getBoundingClientRect(); return {l: rr.left, t: rr.top, w: rr.width, h: rr.height}; })()")
-        pg.mouse.move(r["l"] + r["w"] * 0.55, r["t"] + r["h"] * 0.35); time.sleep(0.7)
-        hov = pg.evaluate("document.getElementById('ceChartHover').innerText")
+        hov = ""
+        for _try in range(3):
+            pg.mouse.move(r["l"] + r["w"] * 0.55, r["t"] + r["h"] * 0.35); time.sleep(0.7)
+            hov = pg.evaluate("document.getElementById('ceChartHover').innerText")
+            if "10,000" in hov:
+                break
+            pg.mouse.move(4, 4); time.sleep(0.3)
         check("#5445 타점 차트 봉 정보 조건 줄 값 — '10,000원' 표시 · 지수 표기(1e+04) 없음",
               "10,000" in hov and "1e+04" not in hov.lower() and "1e+" not in hov.lower(), str(hov)[:200])
         check("#5448·#5452 두 화면 페이지 오류 0건", not errors, str(errors[:2])[:160])
@@ -13101,6 +13117,102 @@ def t_pr108_followup_3828_ui():
         except Exception: pass
 
 
+def t_orderbook_4403_4411_ui():
+    print("\n[15-d] #4403·#4411·#4413 호가표 3칸(가격·전일대비%·잔량) 좌측 정렬 · 앞자리 잘림/겹침 0 · 호가 주문 전체 폭(수동주문 폼 숨김)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    pg = b.new_page(viewport={"width": 1440, "height": 950}, locale="ko-KR")
+    try:
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("ORD.code='%s'; document.getElementById('ordCode').value='%s'; ORD.type='market'; loadOrderbook(true);" % (CODE, CODE))
+        pg.wait_for_function("OB.data && OB.data.asks && OB.data.asks.length === 10 && document.querySelectorAll('#obWrap .ob-row').length === 20", timeout=20000)
+        time.sleep(0.4)
+        src = open(DASH, encoding="utf-8").read()
+        check("#4403·#4411·#4413 정적 — 가격·전일대비%·잔량 모두 좌측 정렬 · 잔량 막대는 잔량 칸 아래 띠 · 수동주문 폼·폭 조절 막대 숨김 · 10호가 전체 폭",
+              ".ob-row .ob-px{text-align:left;" in src and ".ob-row .ob-pct{text-align:left;" in src
+              and ".ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:left;" in src
+              and ".ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;" in src
+              and ".order-cols>.ticket,.order-cols>.ord-split{display:none!important}" in src
+              and ".order-cols>.ob-wrap{flex:1 1 100%!important;width:100%!important}" in src
+              and "grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)" in src
+              and ".ob-wrap:not(.ob-idle) #obBids{position:relative}" in src
+              and ".ob-wrap:not(.ob-idle) #obBids::before{content:\"\";position:absolute;left:0;right:0;top:-1px;height:2px;background:#5a7596;z-index:2;pointer-events:none}" in src
+              and 'ob.style.flexBasis = "100%"; ob.style.width = "100%";' in src, "")
+        for vw in (1920, 1440, 1280):
+            pg.set_viewport_size({"width": vw, "height": 950})
+            time.sleep(0.35)
+            r = pg.evaluate("""(() => {
+                OB.data.prev_close = Math.round(OB.data.price * 0.93);
+                const setQ = (arr, vals) => vals.forEach((q, k) => { if (arr[k]) arr[k].qty = q; });
+                setQ(OB.data.asks, [1574, 1552, 1515, 1404, 1041]);
+                setQ(OB.data.bids, [1552, 1404, 1041, 1574, 1515]);
+                renderOrderbook();
+                const wrap = document.getElementById('obWrap');
+                const wr = wrap.getBoundingClientRect();
+                const col = document.querySelector('.order-cols');
+                const cr = col.getBoundingClientRect();
+                const tk = document.querySelector('.order-cols > .ticket');
+                const sp = document.getElementById('ordSplit');
+                const rows = [...document.querySelectorAll('#obWrap .ob-row')];
+                const rectTxt = el => { const rg = document.createRange(); rg.selectNodeContents(el); return rg.getBoundingClientRect(); };
+                const out = {vw: innerWidth, wrapW: Math.round(wr.width), colsW: Math.round(cr.width),
+                    tkDisp: getComputedStyle(tk).display, spDisp: sp ? getComputedStyle(sp).display : 'none',
+                    rows: rows.length, clipped: 0, overlap: 0, barOverNum: 0, barMinW: 999, badTextAlign: 0, sample: null};
+                const lefts = {px: [], pct: [], qty: []};
+                for (const r of rows) {
+                    const px = r.querySelector('.ob-px'), pct = r.querySelector('.ob-pct'), qty = r.querySelector('.ob-qty'), bars = r.querySelector('.ob-bars');
+                    if (!px || !pct || !qty || !bars) { out.clipped++; continue; }
+                    for (const [k, el] of [['px', px], ['pct', pct], ['qty', qty]]) {
+                        if (getComputedStyle(el).textAlign !== 'left') out.badTextAlign++;
+                        if (!(el.textContent || '').trim()) continue;
+                        const tr = rectTxt(el), er = el.getBoundingClientRect(), br = bars.getBoundingClientRect();
+                        lefts[k].push(Math.round(tr.left * 10) / 10);
+                        if (tr.left < er.left - 1 || tr.right > er.right + 1 || tr.left < wr.left - 0.5 || tr.right > wr.right + 0.5) out.clipped++;
+                        if (el.scrollWidth > el.clientWidth + 1) out.clipped++;
+                        if (tr.bottom > br.top + 0.5 && tr.top < br.bottom - 0.5) out.barOverNum++;
+                        if (k === 'qty') out.barMinW = Math.min(out.barMinW, Math.round(br.width));
+                    }
+                    const pr = rectTxt(px), cr2 = rectTxt(pct), qr = rectTxt(qty);
+                    if (pr.right > cr2.left + 0.5) out.overlap++;
+                    if (cr2.right > qr.left + 0.5) out.overlap++;
+                    if (!out.sample) out.sample = {px: px.textContent.trim(), pct: pct.textContent.trim(), qty: qty.textContent.trim(),
+                        pxL: Math.round(pr.left * 10) / 10, pctL: Math.round(cr2.left * 10) / 10, qtyL: Math.round(qr.left * 10) / 10};
+                }
+                const spread = a => a.length ? Math.round((Math.max(...a) - Math.min(...a)) * 10) / 10 : 0;
+                out.alignSpread = {px: spread(lefts.px), pct: spread(lefts.pct), qty: spread(lefts.qty)};
+                out.barMinW = out.barMinW === 999 ? 0 : out.barMinW;
+                out.fullW = Math.abs(wr.width - cr.width) <= 2;
+                const bd = getComputedStyle(document.getElementById('obBids'), '::before');
+                out.divider = bd.height + ' ' + bd.backgroundColor + ' ' + bd.content;
+                return out;
+            })()""")
+            ok = (r["rows"] == 20 and r["tkDisp"] == "none" and r["spDisp"] == "none" and r["fullW"]
+                  and r["divider"].startswith("2px rgb(90, 117, 150)")
+                  and r["clipped"] == 0 and r["overlap"] == 0 and r["barOverNum"] == 0 and r["barMinW"] > 12
+                  and r["badTextAlign"] == 0 and all(v <= 1 for v in r["alignSpread"].values()))
+            check(f"#4403·#4411·#4413·#4432 {vw}px — 호가 3칸 좌측 정렬(세로 시작선 일치) · 숫자 앞자리 잘림 0 · 칸 겹침 0 · 잔량 막대 수치 겹침 0(폭 >12px) · 매도/매수 경계 구분선 2px · 수동주문 폼 숨김 · 10호가 전체 폭",
+                  ok, str(r)[:400])
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        check("#4403·#4411·#4413 호가표 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try: b.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -13141,6 +13253,7 @@ def main():
         t_restore_1359()
         t_exit_2353(run_dir)
         t_ui()
+        t_orderbook_4403_4411_ui()
         t_ux_upgrade()
         t_ui_polish_1800()
         t_ui_1359()
