@@ -2390,7 +2390,7 @@ def t_owner_feedback_1223_static():
 
 # ---------------------------------------------------------------- 9. 종목 찾기(조건검색) 1차 — 검색 조건 CRUD · 지금 찾기 · 담기 규칙
 def t_stock_finder_search():
-    print("\n[9] 종목 찾기(조건검색) 1차 — 종목 검색칸 + · 검색/경고/일일 추천 탭 · 검색 조건 설정(11줄 #2 수식) · 지금 찾기 · 담기 중복 방지 · 자동매매 미활성")
+    print("\n[9] 종목 찾기(조건검색) — #4822 EZTP 정렬(우측 패널·기본 조건 2건·정렬) · 검색 조건 CRUD · 지금 찾기 · 담기 중복 방지 · 자동매매 미활성")
     import datetime
     import web_dashboard as wd
     import rule_engine as re_
@@ -2401,26 +2401,55 @@ def t_stock_finder_search():
     check("종목 검색칸 옆 「+」 버튼 — id=btnStockFinder (chQuery 바로 뒤)",
           'id="chQuery"' in html and html.index('id="chQuery"') < html.index('id="btnStockFinder"')
           and 'id="btnStockFinder"' in html and '종목 찾기' in html[html.index('id="btnStockFinder"') - 160:html.index('id="btnStockFinder"')], "")
-    check("「종목 찾기」 창 — 탭 「검색」「경고」「일일 추천」 + 닫기 × · role=dialog",
-          'id="stockFinderMask"' in html and 'id="sfTitle">종목 찾기' in html
+    check("#4822 좌측 관심종목 검색창 우측 「+」 — id=btnStockFinderWl (wlQuery 바로 뒤) · 차트 헤더 + 유지 · 둘 다 sfOpen 연결",
+          'id="wlQuery"' in html and html.index('id="wlQuery"') < html.index('id="btnStockFinderWl"')
+          and 'id="btnStockFinderWl"' in html and 'id="btnStockFinder"' in html
+          and 'const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();' in src, "")
+    check("「종목 찾기」 창 — 제목 없음(aria-label) · 탭 「검색」「경고」「일일 추천」(밑줄 활성) + 닫기 × · role=dialog",
+          'id="stockFinderMask"' in html and 'aria-label="종목 찾기"' in html
+          and 'id="sfTitle"' not in html
           and all(x in html for x in ('data-sftab="search" role="tab"', 'data-sftab="warn" role="tab"', 'data-sftab="daily" role="tab"'))
           and '>검색</button>' in html and '>경고</button>' in html and '>일일 추천</button>' in html
           and 'id="sfClose"' in html and 'role="dialog" aria-modal="true"' in html, "")
     fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
-    check("검색 탭 항목 — 검색 조건 고르기 · 수정 · 새로 만들기 · 삭제 × · 기준일 고르기 · 장 마감 기준 · 봉 날짜 · 지금 찾기",
-          all(x in fin for x in ("검색 조건 고르기", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
-                                  "기준일 고르기", "장 마감 기준", "봉 날짜", 'id="sfRun"', ">지금 찾기<"))
-          and ">수정<" in fin and ">새로 만들기<" in fin, "")
-    check("결과 표 열 — 종목 / 현재가·등락률 / 거래대금 / 담기 · 작은 캔들 차트 없음(canvas 0)",
-          all((">" + h + "<") in fin for h in ("종목", "현재가·등락률", "거래대금", "담기"))
-          and "<canvas" not in fin and "캔들" not in fin, "")
+    check("#4822 우측 도킹 패널 CSS — #stockFinderMask 만 justify-content:flex-end·padding:0 · .sf-modal 451px·100vh · 공용 .mask/.modal 무수정",
+          '#stockFinderMask{z-index:57;justify-content:flex-end;align-items:stretch;padding:0;background:rgba(4,7,12,.45)}' in src
+          and '#stockFinderMask .sf-modal{width:451px;max-width:100vw;height:100vh;max-height:100vh;border-radius:0;' in src
+          and '.mask{position:fixed;inset:0;background:rgba(4,7,12,.72);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}' in src
+          and '.modal{background:var(--panel);border:1px solid var(--line2);border-radius:6px;max-width:440px;width:100%;padding:16px}' in src, "")
+    check("검색 탭 항목 — 검색 조건 · 수정 · 새로 만들기 · 삭제 × 별도 줄 · 지금 찾기 · 장 마감 기준·봉 날짜 스위치 (기준일 고르기·수식줄·안내문 없음)",
+          all(x in fin for x in ("검색 조건", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
+                                  "장 마감 기준", "봉 날짜", 'id="sfRun"', ">지금 찾기<"))
+          and ">수정<" in fin and ">새로 만들기<" in fin
+          and "검색 조건 고르기" not in fin and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
+          and 'id="sfCondFormula"' not in fin and 'id="sfNote"' not in fin and "sf-note" not in fin
+          and 'class="sf-delrow"' in fin and fin.index('id="sfCondDel"') > fin.index('id="sfCondNew"')
+          and fin.index('id="sfRun"') < fin.index('id="sfCloseBasis"') < fin.index('id="sfBarDate"')
+          and 'class="sf-sw"' in fin, "")
+    check("결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 / 담기 · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
+          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금", "담기"))
+          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">담기</th>' in fin
+          and "<canvas" not in fin and "캔들" not in fin
+          and 'id="sfResWrap" hidden' in fin and '<thead id="sfResHead" hidden>' in fin
+          and "「지금 찾기」를 누르면" not in src, "")
     check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
           fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
-    check("검색 탭 안내 문구 — 사용자 화면에 「미확인」·「원본」 없음 · 「장 마감 기준」= PC에 저장된 일봉의 기준일 종가로 찾습니다 · 「봉 날짜」= 결과 요약에 기준일 표시",
+    check("#4822 기준일 고르기 드롭다운 제거(최신 기준일 고정, API base_date 유지) · 「장 마감 기준」·「봉 날짜」 스위치 툴팁 유지 · 「미확인」·「원본」 없음",
           "PC에 저장된 일봉의 기준일 종가로 찾습니다" in fin and "결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다" in fin
-          and "PC에 저장된 일봉의 기준일을 고릅니다" in fin and "미확인" not in fin and "원본" not in fin, "")
-    check("담기 규칙 안내 — 왼쪽 관심종목 목록에만 추가 · 자동매매·전략 활성화·주문 없음",
-          "왼쪽 관심종목 목록에만 추가" in fin and "자동매매 시작·전략 활성화·주문은 하지 않습니다" in fin, "")
+          and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
+          and 'base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || "")' in src
+          and "미확인" not in fin and "원본" not in fin, "")
+    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 담기 버튼 툴팁에 「왼쪽 관심종목에 담기 — 자동매매·주문은 켜지지 않습니다」",
+          'id="sfNote"' not in fin and "sf-note" not in src
+          and "왼쪽 관심종목에 담기 — 자동매매·주문은 켜지지 않습니다" in src
+          and "자동매매 시작·전략 활성화·주문은 하지 않습니다" not in src, "")
+    check("#4709 결과 행 정렬 — 1열 종목명/코드 2줄 좌측 · 2열 현재가(원 없음)/등락률 2줄 우측 · 3열 거래대금 우측 tabular-nums · 시장 배지 제거 · 5019.8억 한 자리",
+          'table.sf-res th.num,table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}' in src
+          and '<td><div class="sf-name">${esc(it.name || it.code)}</div><div class="sf-code">${esc(it.code)}</div></td>' in src
+          and '<td class="num sf-pricecell"><div class="sf-price">${priceTxt}</div><div class="sf-chg ${cls}">${chgt}</div></td>' in src
+          and 'const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");' in src
+          and 'return (n / 1e8).toFixed(1) + "억"' in src
+          and 'marketBadge(it.market' not in src[src.index("function sfPaintResults("):src.index("async function sfRun(")], "")
 
     # 2) 정적 — 검색 조건 설정 편집 창
     ed = html[html.index('id="sfEditMask"'):html.index('id="sfEditMask"') + 6000]
@@ -2451,11 +2480,13 @@ def t_stock_finder_search():
     check("담기 중복 방지 — 이미 관심종목·중복 시 안내 + 버튼 「담김」(disabled)",
           "이미 관심종목에 있습니다 — 중복으로 담지 않습니다." in src and 'has ? "담김" : "+"' in src
           and "이미 관심종목에 있습니다 (중복 담기 방지)" in src, "")
-    check("진행 표시 — 실행 중 「PC 저장 N종목 스캔 중 · 거름 0 · 받는 중 0 / N」 · 완료 「HH:MM 기준 · N 종목 · PC 저장 N종목 스캔(기준일 YYYY-MM-DD)」",
-          "거름 0 · 받는 중 0 / " in src and " 기준 · " in src
-          and "종목 스캔 중 · 거름 0 · 받는 중 0 / " in src
-          and "종목 스캔(기준일 " in src and "PC 저장 " in src
-          and "total_cached != null ? r.total_cached" in src and "r.data_date || r.base_date" in src, "")
+    check("진행 표시 — 실행 중 「찾는 중…」 · 완료 「{HH:MM} · {M}/{D}({요일})[ 장 마감 기준] · {N} 종목」 (스캔 내부 수치 제거)",
+          'sfPaintStatus("찾는 중…");' in src
+          and 'const dl = sfDateLabel(r.base_date);' in src
+          and 'if (r.close_basis) st += " 장 마감 기준";' in src
+          and 'st += " · " + Number(r.count || 0).toLocaleString("ko-KR") + " 종목";' in src
+          and 'const wd = ["일", "월", "화", "수", "목", "금", "토"][new Date(Date.UTC(' in src
+          and "거름 0 · 받는 중 0" not in src and "종목 스캔(기준일 " not in src and "PC 저장 " not in src, "")
     # #3079: remote_guard.py 는 admin 원격 허용목록에 /api/stock_finder 계열 엔드포인트 문자열만 추가됐다(핸들러·UI 코드 없음).
     _rg_src = _read("remote_guard.py")
     check("안전 게이트 4파일 — kis_bot·nxt_strategy·dash_auth 에 종목 찾기 코드 없음 · remote_guard 는 #3079 원격 허용목록 엔드포인트 문자열만",
@@ -2632,6 +2663,52 @@ def t_stock_finder_search():
               and pay["universe_count"] == 5 and pay["total_cached"] == 5 and pay["data_date"] == b1_iso
               and pay["max_rows"] == 28
               and len(pay["eztp"]["items"]) == 28 and len(pay["eztp"]["templates"]) >= 50, "")
+
+        # 6-2) #4822 기본 검색 조건 시드 — 키가 없을 때만 2건(추세상승·대량거래 발생 종목), 삭제 후 재시드 없음
+        wl2 = os.path.join(d, "watchlist_seed.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl2)
+        doc_s0, _ = wd.load_watchlist_doc(wl2)
+        snap_s = json.dumps({"settings": doc_s0.get("settings") or {}, "strategies": doc_s0.get("strategies") or [],
+                             "symbols": wd.normalize_symbols(doc_s0)}, ensure_ascii=False, sort_keys=True)
+        pay2 = wd.build_stock_finder_payload({"watchlist": wl2, "data_dir": data_dir})
+        names2 = [c["name"] for c in pay2["conditions"]]
+        doc_s1, _ = wd.load_watchlist_doc(wl2)
+        saved_s = doc_s1.get(wd.FINDER_COND_KEY)
+        trend = pay2["conditions"][0] if names2 and names2[0] == "추세상승" else {}
+        vol = pay2["conditions"][1] if len(pay2["conditions"]) > 1 else {}
+        trow = ((trend.get("rows") or [{}])[0].get("params") or {}).get("eztp") or {}
+        check("#4822 기본 조건 시드 — stock_finder_conditions 키가 없을 때만 「추세상승」·「대량거래 발생 종목」 2건 저장 · symbols/settings/strategies 불변",
+              wd.FINDER_COND_KEY not in doc_s0
+              and names2 == ["추세상승", "대량거래 발생 종목"]
+              and isinstance(saved_s, list) and len(saved_s) == 2
+              and json.dumps({"settings": doc_s1.get("settings") or {}, "strategies": doc_s1.get("strategies") or [],
+                              "symbols": wd.normalize_symbols(doc_s1)}, ensure_ascii=False, sort_keys=True) == snap_s,
+              str(names2))
+        check("기본 조건 1 「추세상승」 — 종가(일봉 0봉) > 볼린저 상단(일봉 0봉, period 10, stdDev 1) · 수식은 파생 A",
+              trow.get("left", {}).get("item") == "close" and trow.get("op") == "gt"
+              and trow.get("right", {}).get("item") == "bb_upper"
+              and trow.get("right", {}).get("params", {}).get("period") == 10
+              and float(trow.get("right", {}).get("params", {}).get("stdDev")) == 1.0
+              and trend.get("expr") == "" and len(trend.get("rows") or []) == 1, str(trow)[:160])
+        check("기본 조건 2 「대량거래 발생 종목」 — 11줄 A~K · 수식 ((A AND B) OR … (I AND J)) AND K · K=거래대금 100억 이상",
+              len(vol.get("rows") or []) == 11 and vol.get("expr") == expr2
+              and vol["rows"][10]["params"]["eztp"]["right"]["value"] == 10000000000.0
+              and vol["rows"][0]["params"]["eztp"]["right"]["pct"] == 500.0, "")
+        scan_trend = wd.build_stock_finder_scan({"watchlist": wl2, "data_dir": data_dir}, {"id": "sf_default_trend_up"})
+        check("기본 조건 「추세상승」으로 지금 찾기 실행 — 기본 시드 id 로 스캔 ok · 상승 일봉 종목이 추세상승에 걸림",
+              scan_trend.get("ok") is True and scan_trend.get("id") == "sf_default_trend_up"
+              and scan_trend.get("count", 0) >= 1 and len(scan_trend.get("items") or []) >= 1,
+              f"count={scan_trend.get('count')}")
+        pay2b = wd.build_stock_finder_payload({"watchlist": wl2, "data_dir": data_dir})
+        check("기본 조건 시드 멱등 — 다시 열어도 2건 그대로(중복 추가 없음)",
+              [c["name"] for c in pay2b["conditions"]] == ["추세상승", "대량거래 발생 종목"], "")
+        for cid_d in [c["id"] for c in wd.load_finder_conditions(doc_s1)]:
+            cur_doc, _ = wd.load_watchlist_doc(wl2)
+            wd.delete_finder_condition(wl2, cur_doc, cid_d)
+        doc_s2, _ = wd.load_watchlist_doc(wl2)
+        pay2c = wd.build_stock_finder_payload({"watchlist": wl2, "data_dir": data_dir})
+        check("기본 조건 삭제 후 재시드 없음 — 키가 있고 []이면 사용자가 지운 조건을 되살리지 않음",
+              doc_s2.get(wd.FINDER_COND_KEY) == [] and pay2c["conditions"] == [], str(pay2c.get("conditions"))[:80])
 
         # 7) 담기 — 기존 /api/watchlist add 경로 재사용 · 중복 409 · 자동매매 스위치 불변
         class _FakeH:
