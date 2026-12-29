@@ -4580,6 +4580,246 @@ def t10_dry_drag_direct_4100():
         try: httpd.shutdown(); httpd.server_close()
         except Exception: pass
 
+def t12_markers_hover_4266():
+    """#4266 — 봉 왼쪽 ▸ 매수 · 봉 오른쪽 ◂ 매도(채운 삼각형, 봉 몸통 바깥 고정) + #4251 3번 좌상단 호버 카드 ↔ 주문선 라벨 비겹침."""
+    print("\n[12] #4266·#4251 3번 — 체결 타점 화살표(봉 왼쪽 ▸ 매수 / 봉 오른쪽 ◂ 매도) · 호버 요약 카드 ↔ 주문선 라벨 겹침 해소")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    col = open(os.path.join(HERE, "chart_order_lines.py"), encoding="utf-8").read()
+    check("#4266 정적 — drawChart 화살표는 봉 몸통 바깥 좌/우 고정(bx0-MK_GAP / bx0+글자폭+MK_GAP) · old inBody/cx 분기 제거 · 채운 삼각형(▸/◂)+어두운 halo · 라벨 뒤에 화살표를 다시 그림",
+          "const MK_GAP = 1.25;" in src
+          and "const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;" in src
+          and "inBody ? bg.x0 - 0.5 : bg.cx - 0.5" not in src
+          and "inBody ? bg.x0 + bg.w + 0.5 : bg.cx + 0.5" not in src
+          and "tri(); g.strokeStyle = MK_HALO; g.lineWidth = 3.4; g.stroke();" in src
+          and "tri(); g.fillStyle = color; g.fill();" in src
+          and "tri(); g.strokeStyle = color;" in src
+          and src.index("mkSellArrows.forEach(a => mkDrawArrow") > src.index("mkSellArrows.push({grp: grp")
+          and "const tip = dir > 0 ? (bx0 - 1.25) : (bx1 + 1.25);" in src
+          and '"▸ 매수"' not in src and ">▸ 매수</span>" in src and ">◂ 익절</span>" in src and ">◂ 손절</span>" in src,
+          "")
+    check("#4251 3번 정적 — #chHover z-index 8(col-layer 와 같은 층·뒤 DOM → 라벨 위) · paintChartInfo 가 바뀔 때마다 ChartOrderLines._position 재배치 · layoutTags 가 #chHover 사각형을 피해 라벨을 카드 오른쪽(자리 없으면 아래)으로",
+          ".ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:8;" in src
+          and "function chHoverRelayoutOrderTags(){" in src
+          and "ChartOrderLines._position()" in src
+          and src.split("function paintChartInfo(idx, hm){")[1].split("function indTipHtml")[0].count("chHoverRelayoutOrderTags();") >= 4
+          and 'D("chHover")' in col and "slideLeft = safe.r + 4;" in col
+          and "p.tag.style.left = " in col and "safe.b + GAP" in col,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4266)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=True, bar_base=54100)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4266)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    import sqlite3
+    bars = _make_chart_bars(base=54100)
+    rows = []
+
+    def add(i, side, price, qty, reason, od):
+        rows.append((f"{bars[i]['d']}T0931", bars[i]["d"], "005930", "삼성전자", side, qty, round(price), round(price) * qty,
+                     30, 0, 0 if side == "buy" else 500, reason, od, "dry"))
+    add(180, "buy", (bars[180]["o"] + bars[180]["c"]) / 2, 10, "수동 매수", "M426601")            # 봉 매수(몸통)
+    for j, p in enumerate([bars[186]["l"], bars[186]["l"] * 1.004, (bars[186]["o"] + bars[186]["c"]) / 2]):
+        add(186, "buy", p, 5, "수동 매수", f"M42661{j}")                                         # 같은 봉 매수 3건(꼬리 가격 포함)
+    add(192, "buy", bars[192]["h"] * 0.999, 8, "전략매수[스윙]", "M426620")
+    add(192, "sell", bars[192]["h"], 8, "익절 +7% 래더", "M426621")
+    for j in range(6):
+        add(198, "sell", bars[198]["h"] * (0.998 - 0.002 * j), 3, "수동 매도", f"M42663{j}")      # '수동 외 5' 병합
+    add(204, "buy", bars[204]["c"], 10, "수동 매수", "M426640")
+    add(204, "sell", bars[204]["l"], 5, "손절 -4%", "M426641")
+    add(204, "sell", bars[204]["l"] * 1.003, 5, "손절 -4%", "M426642")
+    add(210, "sell", bars[210]["h"] * 0.999, 7, "종가 청산", "M426650")
+    sdb = wd.db_path_for(run_dir, "dry")
+    con = sqlite3.connect(sdb)
+    try:
+        con.executescript(wd.SCHEMA_SQL)
+        con.executemany("INSERT INTO fills (ts,trade_date,code,name,side,qty,price,amount,fee,tax,pnl,reason,odno,mode) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        con.commit()
+    finally:
+        con.close()
+
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR", device_scale_factor=1)
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("setModeQuiet('dry')")
+        time.sleep(0.5)
+        pg.evaluate("CH.tf='D'; localStorage.setItem('kisDashChTf','D'); paintChTfButtons(); selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>100", timeout=20000)
+        time.sleep(0.7)
+
+        # 차트 60봉 확대 + 주문선 초안 4개(차트 상단 좌측 호버 카드 자리)
+        pg.evaluate(r"""(() => {
+            const tot = CH.data.bars.length;
+            CH.view = {start: tot - 60, count: 60, total: tot}; CH.follow = false; drawChart();
+            const bars = CH.data.bars.slice(CH.view.start, CH.view.start + 60);
+            const hi = Math.max(...bars.map(b => b.h)), lo = Math.min(...bars.map(b => b.l));
+            const rng = hi - lo;
+            ORD.code = '005930'; ORD.qty = 10;
+            ORD.side = 'sell'; ChartOrderLines.onOrderbookClick(Math.round(hi - rng * 0.03), 'sell');
+            ORD.side = 'sell'; ChartOrderLines.onOrderbookClick(Math.round(hi - rng * 0.065), 'sell');
+            ORD.side = 'buy';  ChartOrderLines.onOrderbookClick(Math.round(hi - rng * 0.10), 'buy');
+            ORD.side = 'buy';  ChartOrderLines.onOrderbookClick(Math.round(hi - rng * 0.14), 'buy');
+        })()""")
+        time.sleep(0.6)
+        pg.evaluate("ChartOrderLines._position()")
+        time.sleep(0.3)
+
+        # --- A) 캔버스 계측: 채운 삼각형 화살표 위치(봉 몸통 좌/우 바깥) · 라벨보다 화살표가 나중에 그려짐
+        mk = pg.evaluate(r"""(() => {
+            document.getElementById('chHover').hidden = true; paintChartInfo(null);
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const g = CH._geom, bars = CH.data.bars;
+            let path = [], strokes = [], fills = [], texts = [], ops = [];
+            const oMove = ctx.moveTo, oLine = ctx.lineTo, oStr = ctx.stroke, oFill = ctx.fill, oBP = ctx.beginPath, oCP = ctx.closePath, oFT = ctx.fillText, oMe = ctx.measureText, oST = ctx.strokeText;
+            ctx.beginPath = function(){ path = []; return oBP.call(ctx); };
+            ctx.moveTo = function(x, y){ path.push({x, y}); return oMove.call(ctx, x, y); };
+            ctx.lineTo = function(x, y){ path.push({x, y}); return oLine.call(ctx, x, y); };
+            ctx.closePath = function(){ return oCP.call(ctx); };
+            const MK = ['#f1f5f9', '#5c9dff', '#ef4444'];
+            const inPlot = () => path.every(p => p.x >= g.panM.x - 1 && p.x <= g.panM.x + g.panM.w + 1 && p.y >= g.panM.y - 1 && p.y <= g.panM.y + g.panM.h + 1);
+            const isMk = c => MK.includes(String(c).toLowerCase()) && path.length === 3 && inPlot();
+            ctx.stroke = function(){ const c = String(ctx.strokeStyle).toLowerCase();
+                if (isMk(c)){ strokes.push({col: c, pts: path.slice()}); ops.push(['ms', c]); } path = []; return oStr.call(ctx); };
+            ctx.fill = function(){ const c = String(ctx.fillStyle).toLowerCase();
+                if (isMk(c)){ fills.push({col: c, pts: path.slice()}); } path = []; return oFill.call(ctx); };
+            ctx.fillText = function(t, x, y){ const s = String(t);
+                if (/^(익절|손절|청산|수동|매도)/.test(s)){ texts.push({t: s, x: x, y: y, w: oMe.call(ctx, s).width}); ops.push(['t', s]); }
+                return oFT.call(ctx, t, x, y); };
+            ctx.strokeText = function(t, x, y){ return oST.call(ctx, t, x, y); };
+            drawChart();
+            ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.stroke = oStr; ctx.fill = oFill; ctx.beginPath = oBP; ctx.closePath = oCP; ctx.fillText = oFT; ctx.strokeText = oST;
+            const arrows = strokes.map(o => {
+              const dir = o.col === '#f1f5f9' ? 1 : -1;
+              const tip = o.pts.reduce((m, p) => dir > 0 ? (p.x > m.x ? p : m) : (p.x < m.x ? p : m), o.pts[0]);
+              return {dir: dir, col: o.col, tipX: +tip.x.toFixed(2), tipY: +tip.y.toFixed(2),
+                      x0: Math.min(...o.pts.map(p => p.x)), x1: Math.max(...o.pts.map(p => p.x)),
+                      y0: Math.min(...o.pts.map(p => p.y)), y1: Math.max(...o.pts.map(p => p.y))};
+            });
+            const tot = CH.data.bars.length, vs = CH.view.start;
+            const loc = gi => gi - vs;
+            const bodyOf = gi => { const bg = g.bodyGeom(loc(gi)); return {bx0: +bg.x0.toFixed(2), bx1: +(bg.x0 + bg.w).toFixed(2), cx: +bg.cx.toFixed(2)}; };
+            const yOf = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
+            const nearT = (a, tipX, tipY) => Math.abs(a.tipX - tipX) <= 0.8 && Math.abs(a.tipY - tipY) <= 1.0;
+            const B = {180: bodyOf(180), 186: bodyOf(186), 192: bodyOf(192), 198: bodyOf(198), 204: bodyOf(204), 210: bodyOf(210)};
+            const exp = [
+              ['buy180', 1, B[180].bx0 - 1.25, yOf((bars[180].o + bars[180].c) / 2)],
+              ['buy186', 1, B[186].bx0 - 1.25, yOf(bars[186].l)],
+              ['buy192', 1, B[192].bx0 - 1.25, yOf(bars[192].h * 0.999)],
+              ['sell192', -1, B[192].bx1 + 1.25, yOf(bars[192].h)],
+              ['sell198', -1, B[198].bx1 + 1.25, yOf(bars[198].h * 0.998)],
+              ['buy204', 1, B[204].bx0 - 1.25, yOf(bars[204].c)],
+              ['sell204', -1, B[204].bx1 + 1.25, yOf(bars[204].l)],
+              ['sell210', -1, B[210].bx1 + 1.25, yOf(bars[210].h * 0.999)]
+            ].map(([nm, dir, tx, ty]) => ({nm, ok: !!arrows.find(a => a.dir === dir && nearT(a, tx, ty))}));
+            const firstMkStroke = ops.findIndex(o => o[0] === 'ms');
+            const lastLabel = ops.map((o, i) => o[0] === 't' ? i : -1).reduce((m, i) => Math.max(m, i), -1);
+            const lbl = texts.find(t => t.t === '수동 외 5');
+            const arr198 = arrows.find(a => a.dir === -1 && nearT(a, B[198].bx1 + 1.25, yOf(bars[198].h * 0.998)));
+            const arrBuy186 = arrows.find(a => a.dir === 1 && nearT(a, B[186].bx0 - 1.25, yOf(bars[186].l)));
+            const filledOk = arrows.every(a => fills.some(f => {
+              const fx0 = Math.min(...f.pts.map(p => p.x)), fx1 = Math.max(...f.pts.map(p => p.x));
+              const fy0 = Math.min(...f.pts.map(p => p.y)), fy1 = Math.max(...f.pts.map(p => p.y));
+              return f.col === a.col && Math.abs(fx0 - a.x0) <= 0.01 && Math.abs(fx1 - a.x1) <= 0.01
+                     && Math.abs(fy0 - a.y0) <= 0.01 && Math.abs(fy1 - a.y1) <= 0.01;
+            }));
+            const lblClear = !!(lbl && arr198 && ((lbl.y + 2.8) < arr198.y0 - 0.5 || (lbl.y - 11.5) > arr198.y1 + 0.5));
+            const arrowTop = lastLabel >= 0 && firstMkStroke > lastLabel;
+            return {arrows: arrows.length, fills: fills.length, filledOk: filledOk,
+                    exp: exp, allExp: exp.every(e => e.ok), labels: texts.map(t => t.t),
+                    firstMkStroke: firstMkStroke, lastLabel: lastLabel,
+                    labelBeforeArrows: lastLabel >= 0 && firstMkStroke > lastLabel,
+                    lblClear: lblClear, arrowTop: arrowTop,
+                    buy186LeftOfBody: !!(arrBuy186 && arrBuy186.tipX < B[186].bx0),
+                    sell198RightOfBody: !!(arr198 && arr198.tipX > B[198].bx1),
+                    b186: B[186], b198: B[198], lblY: lbl ? +lbl.y.toFixed(1) : null, arr198: arr198 || null,
+                    arrowH: arrows.length ? +(arrows[0].y1 - arrows[0].y0).toFixed(2) : null,
+                    arrowW: arrows.length ? +(arrows[0].x1 - arrows[0].x0).toFixed(2) : null};
+        })()""")
+        check("#4266 실화면 — 채운 삼각형 화살표 8개(봉+방향당 1개 · 스트로크 8 + 채움 8) · 매수는 봉 몸통 왼쪽(bx0-1.25) ▸ · 매도는 봉 몸통 오른쪽(bx1+1.25) ◂ — 꼬리 가격 체결(186·192·198)도 몸통 바깥 고정",
+              mk["arrows"] == 8 and mk["fills"] == 8 and mk["filledOk"] and mk["allExp"]
+              and mk["buy186LeftOfBody"] and mk["sell198RightOfBody"]
+              and mk["b186"]["bx0"] - 1.25 < mk["b186"]["bx0"] and mk["b198"]["bx1"] + 1.25 > mk["b198"]["bx1"]
+              and mk["arrowH"] is not None and 8.0 <= mk["arrowH"] <= 13.0
+              and mk["arrowW"] is not None and 6.5 <= mk["arrowW"] <= 8.5,
+              str({k: mk.get(k) for k in ("arrows", "fills", "allExp", "exp", "arrowH", "arrowW", "b186", "b198")})[:420])
+        check("#4266 같은 봉 병합 라벨 '수동 외 5' 위·뒤에 화살표가 또렷 — 매도 라벨을 먼저, 모든 화살표를 나중에 그려 라벨이 마커를 덮지 않음(첫 마커 스트로크 > 마지막 매도 라벨) · 화살표 자체는 봉 오른쪽 바깥",
+              "수동 외 5" in mk["labels"] and mk["labelBeforeArrows"] and mk["arrowTop"] and mk["sell198RightOfBody"],
+              str({k: mk.get(k) for k in ("labels", "labelBeforeArrows", "arrowTop", "lblClear", "lblY", "arr198")})[:320])
+
+        # --- B) 호버 요약 카드 ↔ 주문선 라벨 비겹침 (카드가 보이면 라벨이 카드 오른쪽으로 비킴 · 사라지면 원복)
+        pos = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('chart'), r = cv.getBoundingClientRect(), g = CH._geom;
+            return {x: r.left + g.PL + g.slot * 25.5, y: r.top + g.panM.y + g.panM.h * 0.5};
+        })()""")
+        pg.mouse.move(pos["x"], pos["y"])
+        time.sleep(0.5)
+        hov = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const R = e => { const b = e.getBoundingClientRect(); return {l: +b.left.toFixed(1), t: +b.top.toFixed(1), r: +b.right.toFixed(1), b: +b.bottom.toFixed(1)}; };
+            const hv = q('#chHover'), lay = q('#chartOrderLines');
+            const hr = hv && !hv.hidden ? R(hv) : null;
+            const tags = [...document.querySelectorAll('#chartOrderLines .col-tag')].map(t => {
+                const b = R(t), cs = getComputedStyle(t);
+                return {txt: t.innerText.replace(/\s+/g, ' ').trim(), rect: b, inlineLeft: t.style.left || '',
+                        leftPx: Math.round(parseFloat(cs.left) || 0), topPx: Math.round(parseFloat(cs.top) || 0),
+                        overlaps: !!hr && !(b.r <= hr.l + 0.5 || b.l >= hr.r - 0.5 || b.b <= hr.t + 0.5 || b.t >= hr.b - 0.5)};
+            });
+            return {hidden: hv.hidden, hoverRect: hr, hoverZ: hv ? getComputedStyle(hv).zIndex : '',
+                    layerZ: lay ? getComputedStyle(lay).zIndex : '', n: tags.length, tags: tags,
+                    overlapN: tags.filter(t => t.overlaps).length,
+                    slidN: tags.filter(t => hr && t.rect.l >= hr.r - 0.5 && t.inlineLeft !== '').length,
+                    legend: [...document.querySelectorAll('#chartLegend > span')].map(e => e.innerText.replace(/\s+/g, ' ').trim()).filter(t => /매수|익절|손절/.test(t)),
+                    docSw: document.documentElement.scrollWidth, vw: innerWidth};
+        })()""")
+        check("#4251 3번 실화면(1440) 호버 — #chHover 표시 · z-index 8(col-layer 8 과 같은 층·뒤 DOM) · 주문선 라벨 4개 모두 카드와 겹침 0 · 라벨이 카드 오른쪽으로 비켜(>= 카드 right) · 가로 넘침 0",
+              hov["hidden"] is False and hov["hoverRect"] is not None
+              and int(hov["hoverZ"]) >= int(hov["layerZ"]) == 8
+              and hov["n"] == 4 and hov["overlapN"] == 0 and hov["slidN"] >= 2
+              and hov["docSw"] == hov["vw"] == 1440,
+              str({k: hov.get(k) for k in ("hidden", "hoverRect", "hoverZ", "layerZ", "n", "overlapN", "slidN")})[:360])
+        check("#4266 차트 범례도 채운 화살표 기준 — ▸ 매수 · ◂ 익절 · ◂ 손절",
+              hov["legend"] == ["▸ 매수", "◂ 익절", "◂ 손절"], str(hov["legend"]))
+        # 호버 해제 — 카드 숨김 + 라벨 원위치(left 빈 값 → CSS 4px)
+        pg.evaluate("CH.hover=null; CH.my=null; CH.hoverMarker=null; paintChartInfo(null); drawChart();")
+        time.sleep(0.3)
+        after = pg.evaluate(r"""(() => {
+            const hv = document.getElementById('chHover');
+            const tags = [...document.querySelectorAll('#chartOrderLines .col-tag')].map(t => t.style.left || '');
+            return {hidden: hv.hidden, lefts: tags};
+        })()""")
+        check("#4251 3번 호버 해제 — 카드 숨김 · 라벨 left 인라인 제거(기본 left:4px 로 원복)",
+              after["hidden"] is True and all(x == "" for x in after["lefts"]), str(after)[:200])
+        check("#4266 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4266 타점·호버 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
+
 
 def t11_ctxmenu_pending_4258():
     print("\n[11] #4258 미체결 취소 확인 모달 제거 · #4153·#4155·#4156 차트 우클릭 미체결 팝업(원클릭 취소·전부 취소·경계 클램핑)")
@@ -4864,6 +5104,7 @@ def main():
     t9_live_ws_sync_4100()
     t10_dry_drag_direct_4100()
     t11_ctxmenu_pending_4258()
+    t12_markers_hover_4266()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

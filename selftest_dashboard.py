@@ -2247,7 +2247,7 @@ def t17_pr40_perf_ws_confirm(run_dir):
           and '#page-strategy{overflow-y:auto}' in src
           and src.count('strokeStyle = MK_HALO') == 1 and src.count('strokeStyle = SIM_MK_HALO') == 1
           and 'const MK_HALO = "#0b1220";' in src and 'const SIM_MK_HALO = "#0b1220";' in src
-          and "lineWidth = MK_LW + 3.2" in src and "lineWidth = SIM_MK_LW + 3.2" in src)
+          and "g.strokeStyle = MK_HALO; g.lineWidth = 3.4; g.stroke();" in src and "lineWidth = SIM_MK_LW + 3.2" in src)
     wsc_src = open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
     dcsrc = open(os.path.join(HERE, "data_collector.py"), encoding="utf-8").read()
     check("#6664 쉬운 말 3건 — '실시간 끊김 — 일정 간격 조회로 대신 표시 중' · '다른 프로그램이 실시간 연결을 가져갔습니다' · '장 시작 전 자동 중단(08:30)'(KST 제거)",
