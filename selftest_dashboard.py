@@ -2711,6 +2711,16 @@ def t21b_서버스위치_관리자토글(run_dir):
           and 'confirmReal("실전 주문 확인"' not in _html and "confirm_real:true" in _html
           and "function confirmReal(" in _html,
           f"drag_js={len(_djs)}")
+    check("#4294 차트 위 빠른주문 줄 — 비율(%) 드롭다운(5·10·20·30·40·50·100%) · 매수·매도 수량 입력칸 + 매수·매도 가능수량 표시칸 2칸 · 매수/매도 전환·비율 선택 시 가능수량 기준 자동 계산(sellAvail 연동) · 직접 입력 유지",
+          'id="chartQuickPct"' in _djs and "const QUICK_PCTS = [5, 10, 20, 30, 40, 50, 100];" in _djs
+          and '<option value="${p}">${p}%</option>' in _djs
+          and 'id="chartQuickVal"' in _djs and 'id="chartQuickAvail"' in _djs
+          and "매수·매도 수량" in _djs and "매수·매도 가능수량" in _djs
+          and "function applyQuickPct(pct, warn){" in _djs and "function syncQuickSide(){" in _djs
+          and "const a = sellAvail(chCode());" in _djs and "Math.floor(a.avail * p / 100)" in _djs
+          and "const avail = Math.floor(cash / price);" in _djs and "S.quick.pct = 0;" in _djs
+          and 'class="colq-seg"' not in _djs,
+          f"drag_js={len(_djs)}")
 
     # 5) 실제 서버(서버 모드 · 로그인 필수) HTTP 검증
     sw_port = PORT + 14
