@@ -2760,11 +2760,12 @@ def t21b_서버스위치_관리자토글(run_dir):
             p.kill()
         proc_holder["p"] = None
 
-    def sreq(path, data=None, cookie=None, remote=False, method=None):
+    def sreq(path, data=None, cookie=None, remote=False, method=None, ip=None):
         h = {"Content-Type": "application/json"}
         if remote:
-            h["CF-Connecting-IP"] = "203.0.113.88"
-            h["X-Forwarded-For"] = "203.0.113.88"
+            rip = ip or "203.0.113.88"
+            h["CF-Connecting-IP"] = rip
+            h["X-Forwarded-For"] = rip
         if cookie:
             h["Cookie"] = cookie
         b = json.dumps(data).encode() if data is not None else None
@@ -3223,6 +3224,113 @@ def t21b_서버스위치_관리자토글(run_dir):
                   and k3 == 200 and jk3.get("real_keys_allowed") is True,
                   f"http={g3} {str(sw3)[:140]}")
             stop_sw_server()
+
+        # ---- #4132·#4140 세션 30일 슬라이딩 연장 · 재시작 뒤 쿠키 유지 · 잠김 상태에서도 정확한 비밀번호 즉시 통과
+        sess_run = os.path.join(WORK, "session4132")
+        shutil.rmtree(sess_run, ignore_errors=True)
+        os.makedirs(sess_run, exist_ok=True)
+        sess_env = {"OTAKU_SESSION_SLIDE_SEC": "1"}
+        if not start_sw_server(sess_run, env_extra=sess_env):
+            check("#4132·#4140 세션 시험용 서버 기동", False)
+        else:
+            st_l, j_l, hd_l = sreq("/api/auth/login", {"visitor_name": "세션대표", "password": admin_pw}, remote=True)
+            sc_l = hd_l.get("Set-Cookie") or ""
+            ck_l = sc_l.split(";")[0].strip()
+            check("#4132 로그인 쿠키 — Max-Age=2592000(30일) · HttpOnly · SameSite=Lax",
+                  st_l == 200 and "otk_session=" in sc_l and "Max-Age=2592000" in sc_l
+                  and "HttpOnly" in sc_l and "SameSite=Lax" in sc_l, sc_l[:160])
+            try:
+                _sdoc = json.load(open(os.path.join(sess_run, "_dashboard", "sessions.json"), encoding="utf-8"))
+                _srows = _sdoc.get("sessions") or []
+            except (OSError, ValueError):
+                _srows = []
+            _srow = next((r for r in _srows if r.get("name") == "세션대표"), {})
+            _spath = os.path.join(sess_run, "_dashboard", "sessions.json")
+            _sdiff = float(_srow.get("expires_ts") or 0) - float(_srow.get("started_ts") or 0)
+            check("#4132 세션 저장소 — expires_ts - started_ts == 2592000(30일) · sessions.json 권한 0600",
+                  bool(_srow) and abs(_sdiff - 2592000) < 1
+                  and os.path.exists(_spath) and (os.stat(_spath).st_mode & 0o777) == 0o600,
+                  f"diff={_sdiff}")
+            time.sleep(1.2)      # OTAKU_SESSION_SLIDE_SEC=1 — 슬라이딩 간격 경과
+            st_s1, j_s1, hd_s1 = sreq("/api/state?mode=dry", cookie=ck_l, remote=True)
+            sc_s1 = hd_s1.get("Set-Cookie") or ""
+            ck_s1 = sc_s1.split(";")[0].strip()
+            check("#4132 활동 시 슬라이딩 연장 — 응답 Set-Cookie(otk_session 갱신 · Max-Age=2592000 · HttpOnly · SameSite=Lax) · 새 쿠키 값",
+                  st_s1 == 200 and "otk_session=" in sc_s1 and "Max-Age=2592000" in sc_s1
+                  and "HttpOnly" in sc_s1 and "SameSite=Lax" in sc_s1 and bool(ck_s1) and ck_s1 != ck_l,
+                  sc_s1[:160])
+            if not ck_s1:
+                ck_s1 = ck_l
+            try:
+                _sdoc2 = json.load(open(_spath, encoding="utf-8"))
+                _srow2 = next((r for r in (_sdoc2.get("sessions") or []) if r.get("sid") == _srow.get("sid")), {})
+            except (OSError, ValueError):
+                _srow2 = {}
+            check("#4132 슬라이딩 연장 후 sessions.json expires_ts 갱신(now+30일) · renewed_ts 기록",
+                  bool(_srow2) and float(_srow2.get("expires_ts") or 0) > float(_srow.get("expires_ts") or 0)
+                  and float(_srow2.get("renewed_ts") or 0) >= float(_srow.get("started_ts") or 0),
+                  f"{_srow.get('expires_ts')} -> {_srow2.get('expires_ts')}")
+            st_s2, _, _ = sreq("/api/state?mode=dry", cookie=ck_s1, remote=True)
+            check("#4132 갱신된 쿠키로 계속 인증 200", st_s2 == 200, str(st_s2))
+            # 서버 종료 버튼 경로(/api/shutdown · 로컬 직접) → 정상 종료(재시작) 뒤 기존 쿠키 유지 확인
+            st_sd, j_sd, _ = sreq("/api/shutdown", {"stop_bots": False}, cookie=ck_s1)
+            p_sd = proc_holder.get("p")
+            if p_sd is not None:
+                try:
+                    p_sd.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    p_sd.kill()
+                proc_holder["p"] = None
+            if not start_sw_server(sess_run, env_extra=sess_env):
+                check("#4132 재시작 뒤 세션 시험용 서버 재기동", False)
+            else:
+                st_ck, j_ck, _ = sreq("/api/auth/status", cookie=ck_s1, remote=True)
+                st_st, j_st, _ = sreq("/api/state?mode=dry", cookie=ck_s1, remote=True)
+                check("#4132 서버 종료·재시작 뒤에도 기존 유효 otk_session 쿠키 그대로 로그인 유지(재로그인 불필요)",
+                      st_sd == 200 and st_ck == 200 and j_ck.get("authenticated") is True
+                      and j_ck.get("role") == "admin" and st_st == 200 and j_st.get("ok") is not False,
+                      f"sd={st_sd} status={st_ck} auth={j_ck.get('authenticated')} role={j_ck.get('role')} state={st_st}")
+                # #4140 HTTP — 틀린 비번 5회 잠김 뒤에도 정확한 비밀번호는 즉시 200 · 카운터 초기화
+                ip_l = "203.0.113.77"
+                codes_l = []
+                for _i in range(5):
+                    cst, _, _ = sreq("/api/auth/login", {"visitor_name": "잠금검사", "password": "wrong-pw"},
+                                     remote=True, ip=ip_l)
+                    codes_l.append(cst)
+                st_ok_l, j_ok_l, hd_ok_l = sreq("/api/auth/login",
+                                               {"visitor_name": "잠금검사", "password": admin_pw},
+                                               remote=True, ip=ip_l)
+                ck_ok_l = (hd_ok_l.get("Set-Cookie") or "").split(";")[0].strip()
+                check("#4140 5회 실패 잠김 상태에서도 정확한 비밀번호는 즉시 로그인 200 · 실패 카운터 초기화",
+                      codes_l[:4] == [401, 401, 401, 401] and codes_l[4] == 429
+                      and st_ok_l == 200 and j_ok_l.get("ok") is True and j_ok_l.get("role") == "admin"
+                      and bool(ck_ok_l), f"{codes_l} -> {st_ok_l}")
+                st_w_after, j_w_after, _ = sreq("/api/auth/login", {"visitor_name": "잠금검사", "password": "wrong-pw"},
+                                                remote=True, ip=ip_l)
+                check("#4140 잠김 해제 후 틀린 비밀번호는 다시 401(1/5) — 카운터 초기화 확인",
+                      st_w_after == 401 and "1/5" in str(j_w_after.get("error") or ""), str(st_w_after))
+                ip_l2 = "203.0.113.78"
+                for _i in range(5):
+                    sreq("/api/auth/login", {"visitor_name": "잠금검사", "password": "wrong-pw"}, remote=True, ip=ip_l2)
+                st_w2, j_w2, hd_w2 = sreq("/api/auth/login", {"visitor_name": "잠금검사", "password": "wrong-pw"},
+                                          remote=True, ip=ip_l2)
+                hdr_w2 = {k.lower(): v for k, v in hd_w2.items()}
+                check("#4140 틀린 비밀번호 연속 시도는 잠김 유지 — 6회째 429 · Retry-After 헤더",
+                      st_w2 == 429 and "retry-after" in hdr_w2, f"{st_w2} {str(j_w2)[:60]}")
+                # 명시적 로그아웃 즉시 무효화 — 재시작 뒤에도 되살아나지 않는다
+                st_lo, _, hd_lo = sreq("/api/auth/logout", {}, cookie=ck_s1, remote=True)
+                sc_lo = hd_lo.get("Set-Cookie") or ""
+                st_after_lo, _, _ = sreq("/api/state?mode=dry", cookie=ck_s1, remote=True)
+                check("#4132 명시적 로그아웃 시 해당 세션 즉시 무효화 — 쿠키 Max-Age=0 · 같은 쿠키 재요청 401",
+                      st_lo == 200 and "Max-Age=0" in sc_lo and st_after_lo == 401,
+                      f"logout={st_lo} after={st_after_lo}")
+                stop_sw_server()
+                if start_sw_server(sess_run, env_extra=sess_env):
+                    st_after_lo2, _, _ = sreq("/api/state?mode=dry", cookie=ck_s1, remote=True)
+                    check("#4132 로그아웃한 세션은 재시작 뒤에도 무효 유지(401)", st_after_lo2 == 401, str(st_after_lo2))
+                    stop_sw_server()
+                else:
+                    check("#4132 로그아웃 뒤 재시작 시험용 서버 기동", False)
     finally:
         stop_sw_server()
 

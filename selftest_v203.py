@@ -231,7 +231,8 @@ def t_security(run_dir):
     st, j, _ = jreq("/api/settings", headers={"X-Forwarded-For": "198.51.100.2"})
     check("X-Forwarded-For 헤더도 외부로 간주(401)", st == 401)
 
-    # --- 로그인 실패 5회 → 300초 차단 (IP 별)
+    # --- #4140: 로그인 실패 5회 → 300초 지연은 '틀린 비밀번호' 연속 시도에만 적용
+    #            정확한 비밀번호는 잠김 상태에서도 언제든 즉시 통과 + 실패 카운터/잠김 상태 초기화
     ip_bf = "203.0.113.50"
     codes = []
     for i in range(5):
@@ -239,11 +240,26 @@ def t_security(run_dir):
                         headers=remote_headers(ip=ip_bf))
         codes.append(st)
     check("로그인 실패 1~4회 401 · 5회째 429 차단", codes[:4] == [401, 401, 401, 401] and codes[4] == 429, str(codes))
-    st, j, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_bf))
-    check("차단 중에는 맞는 비밀번호도 429 · Retry-After", st == 429 and "Retry-After" in j or st == 429, str(st))
-    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "Abcd-admin-1234"}, headers=remote_headers(ip=ip_bf))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "Abcd-admin-1234"},
+                      headers=remote_headers(ip=ip_bf))
+    bf_cookie, _ = cookie_from(hdr)
+    check("#4140 잠김 상태에서도 정확한 비밀번호는 즉시 200 로그인 통과 · 실패 카운터/잠김 초기화",
+          st == 200 and j.get("ok") is True and j.get("role") == "admin" and bool(bf_cookie), str(j)[:80])
+    st_bf_wrong, j_bf_wrong, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "wrong-password"},
+                                      headers=remote_headers(ip=ip_bf))
+    check("#4140 정확한 비밀번호 성공 후 실패 카운터 초기화 — 틀린 비밀번호 다시 401(1/5)",
+          st_bf_wrong == 401 and "1/5" in str(j_bf_wrong.get("error") or ""), str(j_bf_wrong.get("error"))[:60])
+    if bf_cookie:
+        jreq("/api/auth/logout", {}, headers=remote_headers(ip=ip_bf, cookie=bf_cookie))
+    ip_bf2 = "203.0.113.52"
+    for i in range(5):
+        st, j, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "wrong-password"},
+                        headers=remote_headers(ip=ip_bf2))
+    st, j, hdr = jreq("/api/auth/login", {"visitor_name": "보안테스트", "password": "wrong-password"},
+                      headers=remote_headers(ip=ip_bf2))
     hdr_l = {k.lower(): v for k, v in hdr.items()}
-    check("차단 응답에 Retry-After 헤더", st == 429 and "retry-after" in hdr_l, str(st))
+    check("#4140 틀린 비밀번호 연속 시도는 잠김 유지 — 6회째 429 · Retry-After 헤더",
+          st == 429 and "retry-after" in hdr_l, str(st))
     st, j, _ = jreq("/api/auth/login", {"visitor_name": "보안테스트2", "password": "wrong"}, headers=remote_headers(ip="203.0.113.51"))
     check("다른 IP 는 차단되지 않음(401)", st == 401)
 
@@ -255,6 +271,16 @@ def t_security(run_dir):
     check("쿠키 HttpOnly · SameSite=Lax · HTTP 라 Secure 없음",
           "HttpOnly" in sc_admin and "SameSite=Lax" in sc_admin and "otk_session=" in sc_admin
           and "; Secure" not in sc_admin, sc_admin[:120])
+    # #4132: 세션 쿠키 Max-Age 30일 · sessions.json 만료 시각 = 시작 + 30일
+    try:
+        _sdoc = json.load(open(os.path.join(run_dir, "_dashboard", "sessions.json"), encoding="utf-8"))
+        _srow = next((r for r in (_sdoc.get("sessions") or []) if r.get("name") == "대표님"), {})
+    except (OSError, ValueError):
+        _srow = {}
+    check("#4132 세션 30일 — 로그인 쿠키 Max-Age=2592000 · sessions.json expires_ts - started_ts == 2592000",
+          "Max-Age=2592000" in sc_admin and bool(_srow)
+          and abs(float(_srow.get("expires_ts") or 0) - float(_srow.get("started_ts") or 0) - 2592000) < 1,
+          f"diff={float(_srow.get('expires_ts') or 0) - float(_srow.get('started_ts') or 0)}")
 
     # --- HTTPS 전달(X-Forwarded-Proto=https) 때만 Secure
     st, j, hdr = jreq("/api/auth/login", {"visitor_name": "조회손님", "password": "View-5678"},
@@ -1245,6 +1271,72 @@ def t_ui():
             pass
 
 
+def t_session_4132_unit():
+    print("\n[2-3] #4132·#4140 세션 30일 슬라이딩 · 재시작 유지 · 잠김 상태에서도 정확한 비밀번호 즉시 통과")
+    sys.path.insert(0, HERE)
+    import dash_auth as da
+    check("#4132 SESSION_TTL_SEC == 30일(2592000초)", da.SESSION_TTL_SEC == 30 * 24 * 3600, str(da.SESSION_TTL_SEC))
+    d = tempfile.mkdtemp(prefix="otk_v203_sess_")
+    try:
+        ap = os.path.join(d, "auth.json")
+        a = da.AuthManager(ap, local_bypass=False)
+        a.set_password("admin", "Abcd-admin-1234")
+        a.set_max_sessions(0)
+        t0 = 1_800_000_000
+        r = a.login("세션주인", "Abcd-admin-1234", "203.0.113.20", client_id="c_aaaa1111", now=t0)
+        ck = a.issue_cookie_value("admin", now=r["record"]["started_ts"], sid=r["sid"])
+        check("#4132 로그인 세션 30일 — 기존 12시간이던 시점(+13시간)에도 쿠키 유효",
+              r["ok"] and a.verify_cookie_value(ck, now=t0 + 13 * 3600) == "admin", "")
+        sl = a.slide_session_cookie(ck, now=t0 + 13 * 3600)
+        hdr = a.cookie_header(sl["value"], secure=True) if sl else ""
+        check("#4132 활동 시 슬라이딩 연장 — exp=활동시각+30일 · 새 쿠키 · Set-Cookie Max-Age=2592000(HttpOnly·SameSite=Lax·Secure 유지)",
+              bool(sl) and sl["renewed"] is True and bool(sl["value"]) and sl["value"] != ck
+              and sl["exp"] == int(t0 + 13 * 3600) + 30 * 24 * 3600
+              and "Max-Age=2592000" in hdr and "HttpOnly" in hdr and "SameSite=Lax" in hdr and "Secure" in hdr,
+              hdr[:120])
+        sl2 = a.slide_session_cookie(sl["value"], now=t0 + 13 * 3600 + 30)
+        check("#4132 기본 1시간 간격 안에는 쿠키 재발급 없음", sl2 is not None and sl2["renewed"] is False,
+              str(sl2 and sl2.get("renewed")))
+        check("#4132 연장된 쿠키는 20일 뒤에도 유효(슬라이딩으로 만료 30일 연장)",
+              a.verify_cookie_value(sl["value"], now=t0 + 20 * 24 * 3600) == "admin", "")
+        a2 = da.AuthManager(ap, local_bypass=False)
+        check("#4132 서버 재시작 시뮬레이션(새 AuthManager) — 기존 유효 쿠키 그대로 로그인 유지",
+              a2.verify_cookie_value(sl["value"], now=t0 + 20 * 24 * 3600 + 5) == "admin", "")
+        a2.sessions.end_all("session_end", now=t0 + 20 * 24 * 3600 + 10)
+        a3 = da.AuthManager(ap, local_bypass=False)
+        check("#4132 서버 종료(session_end) 뒤 재기동 — 만료 전 세션은 로그아웃 전까지 유지(되살림)",
+              a3.verify_cookie_value(sl["value"], now=t0 + 20 * 24 * 3600 + 20) == "admin", "")
+        a3.logout(r["sid"], now=t0 + 20 * 24 * 3600 + 30)
+        a4 = da.AuthManager(ap, local_bypass=False)
+        check("#4132 명시적 로그아웃 — 세션 즉시 무효 · 재시작 뒤에도 되살아나지 않음",
+              a4.verify_cookie_value(sl["value"], now=t0 + 20 * 24 * 3600 + 40) is None
+              and (a4.sessions.get(r["sid"]) or {}).get("end_reason") == "logout", "")
+        check("#4132 만료된 세션은 슬라이딩 연장되지 않음",
+              a4.slide_session_cookie(sl["value"], now=t0 + 51 * 24 * 3600) is None, "")
+        sp = os.path.join(d, "sessions.json")
+        mode_ok = os.path.exists(sp) and (os.stat(sp).st_mode & 0o777) == 0o600
+        check("#4132 sessions.json 원자적 저장 · 권한 0600", mode_ok,
+              oct(os.stat(sp).st_mode & 0o777) if os.path.exists(sp) else "missing")
+        # #4140 단위
+        b = da.AuthManager(os.path.join(d, "lock.json"), local_bypass=False)
+        b.set_password("admin", "Abcd-admin-1234")
+        b.set_max_sessions(0)
+        ip = "203.0.113.60"
+        sts = [b.login("주인", "wrong-pw", ip, now=t0 + i)["status"] for i in range(5)]
+        locked_wrong = b.login("주인", "wrong-pw", ip, now=t0 + 10)
+        ok_correct = b.login("주인", "Abcd-admin-1234", ip, now=t0 + 11)
+        check("#4140 틀린 비밀번호 5회 실패 → 429 잠김 · 6회째 틀린 비밀번호도 429 지연 유지 · 정확한 비밀번호는 즉시 200 통과",
+              sts == [401, 401, 401, 401, 429] and locked_wrong["status"] == 429
+              and ok_correct["ok"] is True and ok_correct["role"] == "admin", f"{sts} -> {ok_correct.get('status')}")
+        check("#4140 정확한 비밀번호 성공 시 실패 카운터·잠김 상태 초기화",
+              b.failure_count(ip) == 0 and b.blocked_for(ip, now=t0 + 12) == 0
+              and b.login("주인", "wrong-pw", ip, now=t0 + 13)["status"] == 401, "")
+        check("#4140 이름 미입력은 정확한 비밀번호여도 400 거부 유지",
+              b.login("", "Abcd-admin-1234", ip, now=t0 + 14)["status"] == 400, "")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -1261,6 +1353,7 @@ def main():
         t_version()
         t_security(run_dir)
         t_auth_sessions(run_dir)
+        t_session_4132_unit()
         t_export(run_dir)
         t_scanner_tier()
         t_tier_api()

@@ -8,7 +8,12 @@ OTAKU TRADER v2.0.4 — 대시보드 외부 접속 잠금 (비밀번호 · 역�
   · 로컬 127.0.0.1 은 프록시 헤더(CF-Connecting-IP / X-Forwarded-For)가 없을 때만 통과(local_bypass).
   · 역할 분리: admin(전체) / viewer(조회 전용 — 화면·차트·분봉 조회·백테스트만 허용,
     주문·설정·계좌성 /api/performance 등은 403).
-  · 로그인 실패 5회 → 300초 일시 차단(429).
+  · 로그인 실패 5회 → 300초 일시 차단(429). 단, 정확한 비밀번호는 잠김 상태에서도 언제든 즉시 통과하고
+    실패 카운터·잠김 상태를 초기화한다(#4140 — 주인 계정 5회 잠금 금지, 틀린 비밀번호 연속 시도만 지연).
+  · 세션 유효기간 30일 · 인증된 활동 시마다 만료 시각을 now+30일로 슬라이딩 자동 연장하고
+    갱신이 필요하면 응답 Set-Cookie(Max-Age=30일)도 다시 내려 브라우저 쿠키가 만료되지 않게 한다(#4132).
+  · 세션은 _dashboard/sessions.json 에 원자적(0600) 영속 저장되어 서버 재시작·배포 뒤에도
+    로그아웃 전까지 유효한 otk_session 쿠키가 그대로 살아 있다(#4132).
   · 쿠키는 X-Forwarded-Proto == "https" 일 때만 Secure 적용(로컬 HTTP 겸용).
   · 원격 조회 로그를 _dashboard/access_log.jsonl 에 기록.
 표준 라이브러리만 사용합니다.
@@ -32,7 +37,8 @@ CLIENT_COOKIE = "otk_client"
 ROLES = ("admin", "viewer")
 FAIL_MAX = 5
 FAIL_WINDOW_SEC = 300          # 5회 실패 시 차단 시간
-SESSION_TTL_SEC = 12 * 3600
+SESSION_TTL_SEC = 30 * 24 * 3600  # #4132: 30일 세션 (활동 시 슬라이딩 자동 연장)
+SESSION_SLIDE_INTERVAL_SEC = 3600  # #4132: 슬라이딩 연장·쿠키 재발급 간격 (기본 1시간 경과 시)
 PBKDF2_ITER = 120_000
 DEFAULT_MAX_SESSIONS = 10      # 동시 접속 인원 기본 상한 (0 = 제한 없음)
 MAX_NAME_LEN = 20
@@ -108,6 +114,17 @@ VIEWER_POST_ALLOW = {"/api/strategy_backtest", "/api/rule_scan", "/api/strategy_
 
 def _now_iso():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def session_slide_interval_sec():
+    """#4132: 슬라이딩 연장·쿠키 재발급 최소 간격(초). 기본 1시간, OTAKU_SESSION_SLIDE_SEC 로 조정 가능."""
+    try:
+        raw = str(os.environ.get("OTAKU_SESSION_SLIDE_SEC", "") or "").strip()
+        if raw:
+            return max(0, int(raw))
+    except (TypeError, ValueError):
+        pass
+    return int(SESSION_SLIDE_INTERVAL_SEC)
 
 
 def hash_password(password, salt=None, iterations=PBKDF2_ITER):
@@ -232,7 +249,22 @@ class SessionStore:
             except (OSError, ValueError):
                 out = []
         # #3283: 접속 기록 영구 보관 — 상한으로 잘라 버리지 않는다
+        # #4132: 서버 재시작·배포 뒤에도 유효 쿠키 유지 — 명시적 로그아웃(logout)이 아닌
+        #        서버 종료(session_end)로 끊긴 세션은 아직 만료 전이면 다시 활성으로 되살린다.
+        #        (종전 버전이 종료 시 end_all("session_end") 로 끊어 둔 세션도 배포 후 그대로 이어진다.)
+        now = time.time()
+        revived = False
+        for r in out:
+            if (r.get("active") is False and r.get("end_reason") == "session_end"
+                    and float(r.get("expires_ts") or 0) > now):
+                r["active"] = True
+                r["ended_ts"] = None
+                r["ended_at"] = ""
+                r["end_reason"] = ""
+                revived = True
         self.sessions = out
+        if revived:
+            self._save()
 
     def _save(self):
         if not self.path:
@@ -242,6 +274,10 @@ class SessionStore:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"sessions": self.sessions}, f, ensure_ascii=False, indent=1)
+            try:
+                os.chmod(tmp, 0o600)      # #4132: 세션 파일 권한 0600 (토큰·sid 원문은 저장하지 않음)
+            except OSError:
+                pass
             os.replace(tmp, self.path)
         except OSError:
             pass
@@ -266,7 +302,7 @@ class SessionStore:
 
     def start(self, role, name, client_id, ip="", ua="", ttl=SESSION_TTL_SEC, now=None):
         now = time.time() if now is None else float(now)
-        exp = now + int(ttl)
+        exp = int(now) + int(ttl)      # 쿠키 exp(int(now)+ttl) 와 정확히 일치시킨다
         with self._lock:
             self.purge_expired(now)
             sid = secrets.token_hex(9)
@@ -310,6 +346,37 @@ class SessionStore:
             if rec and rec.get("active") is not False:
                 rec["last_seen_ts"] = now
                 rec["last_seen"] = _iso_from_ts(now)
+
+    def extend(self, sid, now=None, ttl=SESSION_TTL_SEC, slide_interval=None):
+        """#4132: 유효한 활성 세션의 만료 시각을 now+ttl(30일)로 슬라이딩 연장한다.
+
+        마지막 연장(없으면 시작) 이후 slide_interval(기본 1시간) 이상 지났거나 남은 기간이
+        그만큼 줄어든 경우에만 갱신한다. 반환: {"renewed": bool, "record": dict} 또는 None(무효/만료).
+        """
+        now = time.time() if now is None else float(now)
+        now_i = int(now)
+        interval = session_slide_interval_sec() if slide_interval is None else max(0, int(slide_interval))
+        with self._lock:
+            rec = self.get(sid)
+            if not rec or rec.get("active") is False:
+                return None
+            exp = float(rec.get("expires_ts") or 0)
+            if exp <= now:
+                return None
+            new_exp = now_i + int(ttl)
+            last = float(rec.get("renewed_ts") or rec.get("started_ts") or 0)
+            if (now - last) >= interval or (new_exp - exp) >= interval:
+                rec["expires_ts"] = new_exp
+                rec["expires_at"] = _iso_from_ts(new_exp)
+                rec["renewed_ts"] = now
+                rec["renewed_at"] = _iso_from_ts(now)
+                rec["last_seen_ts"] = now
+                rec["last_seen"] = _iso_from_ts(now)
+                self._save()
+                return {"renewed": True, "record": dict(rec)}
+            rec["last_seen_ts"] = now
+            rec["last_seen"] = _iso_from_ts(now)
+            return {"renewed": False, "record": dict(rec)}
 
     def end(self, sid, reason="logout", now=None, end_ts=None):
         now = time.time() if now is None else float(now)
@@ -623,6 +690,32 @@ class AuthManager:
             self.sessions.touch(rec["sid"], now)
             return dict(rec)
 
+    def slide_session_cookie(self, value, now=None, slide_interval=None):
+        """#4132: 유효한 otk_session 쿠키로 활동하면 세션 만료를 now+30일로 슬라이딩 연장하고,
+        갱신 시 응답 Set-Cookie 로 다시 내려줄 새 쿠키 값("value")을 돌려준다.
+        반환: {"renewed": bool, "value": str, "exp": int, "record": dict} 또는 None(무효·만료).
+        """
+        now = time.time() if now is None else float(now)
+        info = self.parse_cookie_token(value, now, allow_expired=False)
+        if not info or not info.get("sid"):
+            return None
+        sid = info["sid"]
+        with self._lock:
+            rec = self.sessions.get(sid)
+            if not rec or rec.get("active") is False or rec.get("role") != info["role"]:
+                return None
+            res = self.sessions.extend(sid, now=now, ttl=SESSION_TTL_SEC, slide_interval=slide_interval)
+            if not res:
+                exp = float(rec.get("expires_ts") or info.get("exp") or now)
+                self.sessions.end(sid, "expired", now=now, end_ts=exp)
+                return None
+            rec_new = res["record"]
+            out = {"renewed": bool(res.get("renewed")), "value": "",
+                   "exp": int(rec_new.get("expires_ts") or 0), "record": rec_new}
+            if out["renewed"]:
+                out["value"] = self.issue_cookie_value(info["role"], ttl=SESSION_TTL_SEC, now=now, sid=sid)
+            return out
+
     def cookie_header(self, value, max_age=SESSION_TTL_SEC, secure=False):
         parts = [f"{COOKIE_NAME}={value}", "Path=/", "HttpOnly", "SameSite=Lax",
                  f"Max-Age={int(max_age)}"]
@@ -644,15 +737,18 @@ class AuthManager:
         if not name:
             return {"ok": False, "status": 400, "reason": "name_required",
                     "error": "이름을 입력해 주세요."}
-        wait = self.blocked_for(ip, now)
-        if wait > 0:
-            return {"ok": False, "status": 429, "reason": "blocked", "wait_s": wait,
-                    "error": f"로그인 실패가 많아 잠겼습니다. {wait}초 후 다시 시도해 주세요."}
         if not self.has_any_password():
             return {"ok": False, "status": 401, "reason": "no_password",
                     "error": "아직 비밀번호가 없습니다. PC(로컬) 대시보드의 설정 탭 [외부 접속 잠금]에서 먼저 비밀번호를 정해 주세요."}
+        # #4140: 정확한 비밀번호를 먼저 확인한다 — 잠김 상태(5회 실패)에서도 주인 계정의 정확한 비밀번호는
+        #        언제든 즉시 로그인 통과하고 실패 카운터·잠김 상태를 초기화한다 (주인 계정 5회 잠금 금지).
+        #        틀린 비밀번호 연속 시도만 지연·잠금(5회 → 300초)한다.
         role = self.check_password(password)
         if not role:
+            wait = self.blocked_for(ip, now)
+            if wait > 0:
+                return {"ok": False, "status": 429, "reason": "blocked", "wait_s": wait,
+                        "error": f"로그인 실패가 많아 잠겼습니다. {wait}초 후 다시 시도해 주세요."}
             r = self.record_fail(ip, now)
             if r.get("blocked"):
                 return {"ok": False, "status": 429, "reason": "password_blocked", "wait_s": FAIL_WINDOW_SEC,
