@@ -1381,14 +1381,14 @@ def t5_chart_order_lines():
               and "S.drafts.forEach(d => {" in js
               and "if (draftById(id)){\n      removeDraft(id);" in js
               and "function layoutTags(spots, panM){" in js and "p.tag.style.top = (Math.round((p.top - p.o.yc) * 100) / 100) + \"px\";" in js
-              and "S.drafts = S.drafts.filter(d => String(d.code || \"\").toUpperCase() === sym);" in js
+              and "S.drafts = restoreDrafts(sym);" in js and "function restoreDrafts(sym){" in js
               and "drafts: function(){ return S.drafts.map(" in js,
               "")
         check("#3753 layoutTags — 가격 내림차순(위=높은 가격 · 아래=낮은 가격) 순서 유지 · 같은 가격은 매도 위·매수 아래 → 생성순 · 위→아래 밀기/아래→위 당기기",
               "spots.sort((a, b) => ((b.price || 0) - (a.price || 0))" in js
               and "|| (sideRank(a.side) - sideRank(b.side))" in js and "|| (a.order - b.order));" in js
               and "const sideRank = s => (s === \"sell\" ? 0 : 1);" in js
-              and "spots.push({item: item, yc: yc, order: idx, price: price, side: it.side, bot: (y > panM.y + panM.h)});" in js
+              and "spots.push({item: item, yc: yc, order: idx, price: price, side: it.side, top: clampTop, bot: clampBot});" in js
               and "const minTop = placed[i - 1].top + LH + GAP;" in js
               and "const gH = (function(){ try { const g = geom(); return (g && g.H) ? Number(g.H) : 0; } catch(e){ return 0; } })();" in js
               and "if (pushed && lastP && !lastP.o.bot && (lastP.top + LH) > yMax){" in js
@@ -5090,6 +5090,178 @@ def t11_ctxmenu_pending_4258():
         except Exception: pass
 
 
+def t13_orderlines_refresh_4386():
+    """#4386: 새로고침 후 매수·매도·익절·손절 주문선(초안·계획선) + 미체결 주문선 즉시 복원 · 차트 Y범위 밖 주문선 상/하단 화살표 배지."""
+    print("\n[13] #4386 새로고침 후 주문선 복원(localStorage 초안·계획선 + 미체결 재조회) · Y범위 밖 상/하단 화살표 배지")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    try:
+        import chart_order_lines as col
+        js = col.order_lines_js()
+        css = col.order_lines_css()
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#4386)", False, f"{type(e).__name__}: {e}")
+        return
+    check("#4386 정적 — localStorage 초안·계획선 보관(DRAFT_KEY·saveDrafts·restoreDrafts) · 차트 준비/응답 수신 시 재조회(pendingAgain) · Y범위 밖 화살표(.col-dir ▲▼) · 우측 라벨 범위 밖 고정(off)",
+          'const DRAFT_KEY = "kisDashOrderLineDrafts";' in js
+          and "function saveDrafts(){" in js and "function restoreDrafts(sym){" in js
+          and "pendingAgain: false" in js and "if (S.pendingAgain){ S.pendingAgain = false; loadPending(true); }" in js
+          and ".col-dir{display:none;font-size:12px;line-height:1;font-weight:700;color:inherit}" in css
+          and ".col-item.clamped .col-dir{display:inline-block}" in css
+          and 'const off = (y < panM.y - 2) ? "up" : ((y > panM.y + panM.h + 2) ? "down" : "");' in src
+          and 'text: (off === "up" ? "▲" : (off === "down" ? "▼" : ""))' in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4386)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4386)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    # 가상(dry) 미체결 대기 — 현재가(25,600)보다 크게 낮은 10,000원 지정가 매수 → 차트 Y범위 아래(▼ 고정 대상)
+    stc, stt = _req(base, "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy",
+                                                "type": "limit", "qty": 10, "price": 10000})
+    dry_pend = False
+    try:
+        dry_pend = bool(json.loads(stt).get("pending", {}).get("odno") == "DRY-000001")
+    except Exception:
+        dry_pend = False
+    # 모의(live) 미체결 매수 1건 — 새로고침 후 모의 모드에서도 복원되는지 확인
+    live_ok = False
+    if wd._kb is not None and hasattr(wd._kb, "Store"):
+        lst = wd._kb.Store(wd.db_path_for(run_dir, "live"))
+        ltd = time.strftime("%Y%m%d")
+        lst.add_order(trade_date=ltd, code="005930", name="테스트", side="buy", qty=10, price=25400,
+                      ord_dvsn="00", tr_id="VTTC0802U", odno="0000001234", status="SENT",
+                      note="수동 매수(대시보드, 지정가)")
+        lst.add_pending(trade_date=ltd, code="005930", side="buy", qty=10, expect_price=25400,
+                        odno="0000001234", note="수동 매수(대시보드, 지정가)", ord_orgno="00950")
+        lst.conn.close()
+        live_ok = True
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.8)
+        pg.wait_for_function("ChartOrderLines.pending().length >= 1", timeout=8000)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        for _k, _v in (("buy", "-1.0"), ("sell", "1.0"), ("tp", "2.0"), ("sl", "-2.0")):
+            pg.select_option(f"#chartQuickSel_{_k}", value=_v)
+            time.sleep(0.2)
+        before = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty, d.source, d.needOrder]);
+            return {pend: ChartOrderLines.pending().length, ds: ds,
+                    items: document.querySelectorAll('#chartOrderLines .col-item').length,
+                    store: JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || 'null')};
+        })()""")
+        check("#4386 새로고침 전 — 빠른주문 드롭다운 4종(매수·매도·익절·손절) 라인 + 가상 미체결 1건 표시 · 4종 라인이 localStorage(kisDashOrderLineDrafts)에 저장",
+              dry_pend and before["pend"] == 1 and len(before["ds"]) == 4 and before["items"] == 5
+              and before["store"] and before["store"].get("code") == "005930" and len(before["store"].get("drafts") or []) == 4,
+              str(before)[:400])
+
+        # --- 새로고침 → 초안·계획선 4종 + 가상 미체결 라인이 즉시 다시 그려진다
+        pg.reload(wait_until="domcontentloaded")
+        try:
+            pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                                 " && ChartOrderLines.pending().length === 1 && ChartOrderLines.drafts().length === 4", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.5)
+        after = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty, d.source, d.needOrder]);
+            const its = [...document.querySelectorAll('#chartOrderLines .col-item')];
+            const pendIt = its.find(x => x.dataset.kind === 'pending');
+            return {pend: ChartOrderLines.pending().length, ds: ds, items: its.length,
+                    nDraft: document.querySelectorAll('#chartOrderLines .col-draft').length,
+                    pendTag: pendIt ? pendIt.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    pendCls: pendIt ? pendIt.className : '',
+                    pendDir: pendIt ? pendIt.querySelector('.col-dir').textContent : ''};
+        })()""")
+        check("#4386 새로고침 후 즉시 복원 — 매수·매도·익절·손절 라인 4개(가격·수량·needOrder 그대로) + 가상(dry) 미체결 주문선 1건이 다시 그려짐(총 5개 · 페이지 오류 0)",
+              after["pend"] == 1 and sorted(after["ds"]) == sorted(before["ds"]) and len(after["ds"]) == 4
+              and after["items"] == 5 and after["nDraft"] == 4
+              and after["pendTag"] == "▼ 미체결 매수 10주 · 10,000"
+              and "clamp-bot" in after["pendCls"] and after["pendDir"] == "▼" and not errs,
+              str(after)[:400])
+
+        # --- 차트 Y범위 밖 라인 — 상/하단 가장자리 고정 + ▲/▼ 화살표 + 잘림 없음 · 우측 라벨(미체결)도 ▼ 와 함께 가장자리에 고정
+        clamp = pg.evaluate(r"""(() => {
+            ChartOrderLines.onOrderbookClick(40000, 'ask', false);
+            ChartOrderLines.onOrderbookClick(5000, 'ask', false);
+            const layer = document.getElementById('chartOrderLines').getBoundingClientRect();
+            const items = [...document.querySelectorAll('#chartOrderLines .col-item')];
+            const info = it => { const t = it.querySelector('.col-tag'); const r = t.getBoundingClientRect();
+                const d = it.querySelector('.col-dir');
+                return {dir: d.textContent, disp: getComputedStyle(d).display,
+                        txt: t.innerText.replace(/\n/g, ' ').trim(), title: t.title,
+                        inLayer: r.top >= layer.top - 1 && r.bottom <= layer.bottom + 1}; };
+            const top = items.find(x => x.classList.contains('clamp-top'));
+            const bots = items.filter(x => x.classList.contains('clamp-bot'));
+            const g = CH._geom || {};
+            const gl = (g.guideLabels || []).filter(l => l.kind === 'pending')
+                .map(l => ({text: l.text, off: l.off, y: l.y, rawY: l.rawY}));
+            return {top: top ? info(top) : null, bots: bots.map(info), nBot: bots.length,
+                    gl: gl, panM: {y: g.panM ? g.panM.y : 0, h: g.panM ? g.panM.h : 0}};
+        })()""")
+        check("#4386 차트 Y범위 밖 주문선 — 위(40,000)는 상단 가장자리 ▲ · 아래(5,000·미체결 10,000)는 하단 가장자리 ▼ 배지로 잘림 없이 표시(라벨 레이어 안 · 툴팁에 범위 밖 안내)",
+              clamp["top"] and clamp["top"]["dir"] == "▲" and clamp["top"]["disp"] != "none"
+              and clamp["top"]["txt"].startswith("▲") and clamp["top"]["inLayer"]
+              and "범위" in clamp["top"]["title"]
+              and clamp["nBot"] >= 2 and all(x["dir"] == "▼" and x["disp"] != "none" and x["txt"].startswith("▼")
+                                             and x["inLayer"] and "범위" in x["title"] for x in clamp["bots"]),
+              str(clamp)[:420])
+        check("#4386 차트 우측 라벨 범위 밖 고정 — Y범위 아래 미체결 예정선(10,000)이 버려지지 않고 ▼ 화살표와 함께 차트 하단 안쪽에 표시(off=down · y가 차트 안)",
+              len(clamp["gl"]) >= 1 and any(x["off"] == "down" and x["text"].startswith("▼") and "10,000" in x["text"]
+                                           and clamp["panM"]["y"] <= x["y"] <= clamp["panM"]["y"] + clamp["panM"]["h"] for x in clamp["gl"]),
+              str(clamp["gl"])[:300])
+
+        # --- 모의(live) 모드 새로고침 — 저장된 모드(live)와 /api/my_orders 미체결 주문선이 그대로 복원
+        if live_ok:
+            pg.evaluate("localStorage.setItem('kisDashMode', 'live')")
+            pg.reload(wait_until="domcontentloaded")
+            try:
+                pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                                     " && ChartOrderLines.pending().some(x => x.odno === '0000001234')", timeout=20000)
+            except Exception:
+                pass
+            time.sleep(0.4)
+            live = pg.evaluate(r"""(() => ({mode: mode, smode: state && state.mode,
+                pend: ChartOrderLines.pending().map(x => [x.odno, x.side, x.price, x.remaining]),
+                dom: document.querySelectorAll('#chartOrderLines .col-pending').length}))()""")
+            check("#4386 모의(paper) 모드 새로고침 — 미체결 주문(0000001234 · 매수 25,400 · 10주)이 /api/my_orders 응답 그대로 차트에 복원",
+                  live["mode"] == "live" and live["smode"] == "live"
+                  and ["0000001234", "buy", 25400, 10] in live["pend"] and live["dom"] >= 1,
+                  str(live)[:300])
+        check("#4386 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4386 주문선 복원·범위 밖 배지 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -5105,6 +5277,7 @@ def main():
     t10_dry_drag_direct_4100()
     t11_ctxmenu_pending_4258()
     t12_markers_hover_4266()
+    t13_orderlines_refresh_4386()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
