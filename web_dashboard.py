@@ -9819,23 +9819,27 @@ input::placeholder{color:#4f596a}
 .ch-info .up{color:#d4909c}
 .ch-info .down{color:#9db2c8}
 #chart{position:absolute;left:4px;top:2px;display:block}
-/* #4144 좌측 슬라이딩 일봉(D) 패널 — 접힘: 좌측 얇은 탭(22px)만 보임 · 열림: 좌측 폭 272~320px 슬라이드 · 메인 차트와 같은 렌더러로 그림 */
-.ch-daily-drawer{position:absolute;left:0;top:0;bottom:0;width:clamp(272px,24%,320px);display:flex;z-index:9;pointer-events:auto;transform:translateX(calc(-100% + 22px));transition:transform .28s cubic-bezier(.4,0,.2,1)}
+/* #4144 좌측 슬라이딩 일봉(D) 패널 — 메인 차트와 같은 렌더러 · #4739 상단 문구 줄 제거(높이를 메인 차트와 동일하게 정렬) · 우측 경계를 끌어 폭 조절 · 확장/접기 핸들은 관심종목 > 핸들과 같은 스타일/경계선 */
+.ch-daily-drawer{position:absolute;left:0;top:0;bottom:0;width:clamp(272px,24%,320px);display:flex;z-index:9;pointer-events:auto;transform:translateX(-100%);transition:transform .28s cubic-bezier(.4,0,.2,1)}
 .ch-daily-drawer.open{transform:translateX(0);box-shadow:6px 0 18px rgba(0,0,0,.5)}
+.ch-daily-drawer.dragging{transition:none}
 .ch-daily-inner{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;background:#0f1318;border-left:1px solid var(--line2);border-right:1px solid var(--line2)}
-.ch-daily-head{display:flex;align-items:center;gap:6px;padding:1px 5px 2px 7px;border-bottom:1px solid var(--line2);background:var(--panel2);flex:0 0 auto;min-height:0}
-.ch-daily-head b{font-size:12.5px;color:#dbe5f2;white-space:nowrap}
-.ch-daily-head .d-sym{flex:1 1 auto;min-width:0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ch-daily-head .d-x{flex:0 0 auto;border:0;background:transparent;color:var(--muted);font-size:14px;line-height:1;cursor:pointer;padding:0 4px;border-radius:3px}
-.ch-daily-head .d-x:hover{background:#1b2430;color:#e3ecf6}
 .ch-daily-box{position:relative;flex:1 1 auto;min-height:0;overflow:hidden}
-#dChart{position:absolute;left:0;top:0;display:block}
+#dChart{position:absolute;left:0;top:2px;display:block}
 .ch-daily-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:var(--muted);font-size:12px;background:#0f1318}
 .ch-daily-empty[hidden]{display:none}
-.ch-daily-tab{flex:0 0 22px;width:22px;border:0;border-left:1px solid var(--line2);border-right:1px solid var(--line2);background:#18222e;color:#cbd5e1;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;font-size:12px;font-weight:600;letter-spacing:3px;line-height:1}
-.ch-daily-tab:hover{background:#22303f;color:#fff}
-.ch-daily-drawer.open .ch-daily-tab{background:#22303f;color:#e8f0fa}
-.ch-daily-tab .d-chev{display:inline-block;font-size:12px;margin-top:5px;letter-spacing:0;opacity:.8}
+/* #4739 일봉 패널 우측 경계 폭 조절 손잡이 — 열림 상태에서만 보이고 좌우로 끌어 패널 폭을 조절한다 */
+.ch-daily-resize{position:absolute;top:0;right:-5px;bottom:0;width:10px;cursor:ew-resize;z-index:11;touch-action:none}
+.ch-daily-resize::after{content:"";position:absolute;top:50%;left:3px;width:2px;height:34px;transform:translateY(-50%);border-radius:1px;background:#33455a;opacity:0;transition:opacity .12s}
+.ch-daily-resize:hover::after,.ch-daily-resize.dragging::after{opacity:.9}
+.ch-daily-drawer:not(.open) .ch-daily-resize{display:none}
+/* #4739 일봉 확장/접기 핸들 — 위 관심종목 > 핸들(.ret-drawer-handle)과 같은 작은 경계선 버튼 · 같은 수직 경계선 위치(넓은 화면) */
+.hts-grid{position:relative}
+.ch-daily-handle{position:absolute;left:0;top:0;width:18px;height:46px;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;color:#9fb0c3;font-size:12px;font-weight:700;line-height:1;cursor:pointer;padding:0;z-index:12;box-shadow:0 1px 4px rgba(0,0,0,.45);transition:background .12s,color .12s;touch-action:none}
+.ch-daily-handle:hover,.ch-daily-handle:focus-visible{background:#2a3a4d;color:#fff;border-color:#4a5f78}
+.ch-daily-handle.open{background:#33465e;color:#fff}
+.ch-daily-handle.dragging{cursor:ew-resize}
+.ch-daily-handle .d-chev{display:inline-block;font-size:12px;line-height:1}
 @media (max-width:760px){.ch-daily-drawer{width:min(86vw,320px)}}
 .ret-head{flex-wrap:wrap;row-gap:2px}
 .ret-head h2{white-space:nowrap}
@@ -11529,7 +11533,9 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 #chStratList .csf-item.off i{background:transparent;border:1.5px dashed #5c6a7d}
 #chStratList .csf-item:focus-within{outline:1px solid #5c8ac4;outline-offset:1px}
 /* (6) 반투명 캔들 정보창 — #2941 2번: 마우스를 따라다니지 않고 차트 좌상단에 고정되는 세로 반투명 박스 */
-.ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:8;display:flex;flex-direction:column;align-items:stretch;gap:0;pointer-events:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(11,16,23,.82);max-width:236px;min-width:168px;min-height:0;box-shadow:0 2px 12px rgba(0,0,0,.35);padding:5px 8px 6px;flex:0 0 auto;white-space:normal;overflow:visible;font-size:12px;line-height:1.45}
+.ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:8;display:flex;flex-direction:column;align-items:stretch;gap:0;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(11,16,23,.82);max-width:236px;min-width:168px;min-height:0;box-shadow:0 2px 12px rgba(0,0,0,.35);padding:5px 8px 6px;flex:0 0 auto;white-space:normal;overflow:visible;font-size:12px;line-height:1.45}
+/* #4739 호버 정보창을 마우스로 끌어 옮기는 동안 grabbing 커서·테두리 강조 */
+.ch-info.ch-info-float.dragging{cursor:grabbing;border-color:rgba(150,185,225,.62);box-shadow:0 4px 18px rgba(0,0,0,.55)}
 .ch-info.ch-info-float .hint{color:#8b96a6}
 /* #2941 2번: 좌상단 고정 십자선 툴팁 — 날짜/OHLC/등락%/거래량/거래대금/활성 지표값 세로 정렬 */
 .ch-info .ch-ti-h{display:flex;align-items:baseline;gap:6px;padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid rgba(160,180,210,.18);color:#e7ecf2;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -12579,21 +12585,20 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
       </div>
       <div class="chart-box" id="chartBox">
         <canvas id="chart" height="620"></canvas>
-        <!-- #4144 좌측 슬라이딩 일봉(D) 패널 — 좌측 끝 탭(일봉) 클릭으로 열고 닫기 · 현재 종목 연동 · 메인 차트와 같은 렌더러/타점 -->
+        <!-- #4144·#4739 좌측 슬라이딩 일봉(D) 패널 — 상단 문구 줄 제거로 메인 차트와 높이 정렬 · 현재 종목 연동 · 메인 차트와 같은 렌더러/타점 · 우측 경계를 끌어 폭 조절 -->
         <div class="ch-daily-drawer" id="chDailyDrawer" aria-label="좌측 일봉(D) 패널">
           <div class="ch-daily-inner">
-            <div class="ch-daily-head"><b>일봉</b><span class="d-sym" id="dChartSym"></span><button type="button" class="d-x" id="dChartClose" title="일봉 패널 접기" aria-label="일봉 패널 접기">×</button></div>
             <div class="ch-daily-box" id="dChartBox">
               <canvas id="dChart"></canvas>
               <div class="ch-daily-empty" id="dChartEmpty" hidden></div>
             </div>
           </div>
-          <button type="button" class="ch-daily-tab" id="chDailyTab" title="일봉(D) 패널 열기 — 좌측 끝 탭 클릭" aria-label="일봉(D) 패널 열기·닫기" aria-expanded="false"><span>일봉</span><span class="d-chev" id="dChartChev">›</span></button>
+          <div class="ch-daily-resize" id="chDailyResize" title="좌우로 끌어 일봉 패널 폭을 조절합니다"></div>
         </div>
         <div class="col-layer" id="chartOrderLines" aria-label="차트 주문 가격선"></div>
         <div class="rsi-handle" id="rsiHandle" hidden title="위아래로 끌어 RSI 패널 높이 조절 (더블클릭: 기본 높이)"></div>
         <div class="chart-empty" id="chartEmpty" hidden></div>
-        <div class="ch-info ch-info-float" id="chHover" hidden><span class="hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
+        <div class="ch-info ch-info-float" id="chHover" hidden title="끌어서 옮기기 · 더블클릭하면 기본 위치로"><span class="hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
         <div class="ch-marker-bubble" id="chMarkerBubble" hidden></div>
         <div class="ch-guide-tip" id="chGuideTip" hidden></div>
       </div>
@@ -12616,6 +12621,9 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
         <span class="ch-hint-sr" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(14) 위 70 / 아래 30 · 타점에 마우스를 올리면 말풍선 · 누르면 체결가 차이·사유·당시 로그</span>
       </div>
     </section>
+
+    <!-- #4739 일봉 슬라이딩 확장/접기 핸들 — 관심종목 경계선 > 핸들과 같은 스타일 · 같은 수직 경계선 위치(넓은 화면) -->
+    <button type="button" class="ch-daily-handle" id="chDailyTab" title="일봉" aria-label="일봉 패널 열기·닫기" aria-controls="chDailyDrawer" aria-expanded="false"><span class="d-chev" id="dChartChev">&gt;</span></button>
 
     <!-- 우측 컬럼: (상) 실시간 로그 → (중) 10호가 호가 주문 → (하) 계좌 잔고 요약 -->
     <aside class="col-right">
@@ -16521,39 +16529,21 @@ function renderLeft(){
   loadQuotes();
   paintLeftBox("scalpList", scalpRows, posMap, noWl);
 }
-/* #5577·#5580·#5595~#5599 관심종목 섹션별 전체 삭제 — 확인창에 섹션·건수·보유·자동매매 제외 종목을 보여 주고, 취소하면 아무것도 바꾸지 않는다 */
-function wlHeldSet(){
-  return new Set(((watchlist && watchlist.held) || []).map(h => h && String(h.code || "").toUpperCase()).filter(Boolean));
-}
-function openWatchlistClearConfirm(strategy){
+/* #5577·#5580·#5595~#5599 → #4784·#4785·#4789: 관심종목 섹션별 전체 삭제 — 확인 모달·안내 문구 없이 클릭 즉시 실행하고 결과만 토스트로 알린다(개별 삭제 #8563~#8565와 같은 기준).
+   보유·자동매매 중인 종목은 서버(clear)가 안전하게 제외해 남기고, 응답 메시지의 삭제·유지 건수를 그대로 토스트에 보여 준다. */
+async function clearWatchlistSection(strategy){
   const sec = strategy === "scalp" ? "scalp" : "swing";
   const secName = sec === "scalp" ? "단타" : "스윙";
   const wl = (watchlist && watchlist.symbols) || [];
-  const secRows = wl.filter(s => normalize_symbol_strategy_js(s && s.strategy) === sec);
-  const total = secRows.length;
+  const total = wl.filter(s => normalize_symbol_strategy_js(s && s.strategy) === sec).length;
   if (!total){ toast(`${secName} 관심종목이 이미 비어 있습니다.`); return; }
-  const held = wlHeldSet();
-  const keep = secRows.filter(s => held.has(String(s.code || "").toUpperCase()));
-  const del = total - keep.length;
-  const names = keep.slice(0, 5).map(s => s.name || s.code).join(", ") + (keep.length > 5 ? ` 외 ${keep.length - 5}종목` : "");
-  const remainAfter = (wl.length - total) + keep.length;
-  const keepHtml = keep.length
-    ? `<div style="margin-top:6px;color:#ffd98a;font-size:12px">· 보유·자동매매 중인 <b>${keep.length}종목</b>은 안전하게 제외되어 남습니다${names ? ` (${esc(names)})` : ""}</div>`
-    : `<div style="margin-top:6px;color:#8b929b;font-size:12px">· 보유·자동매매 중인 종목은 없습니다 — <b>${total}종목</b>이 모두 삭제됩니다</div>`;
-  const zeroWarn = remainAfter === 0
-    ? `<div style="margin-top:6px;color:#e0a1a9;font-size:12px">· 삭제 후 관심종목이 0종목이 됩니다. 관심종목이 0개가 되면 자동매매가 실행되지 않습니다.</div>` : "";
-  const body = `<div><b>${secName} 관심종목 ${total}종목</b>을 관심종목에서 삭제합니다.</div>` +
-    `<div style="margin-top:6px">· 이번에 삭제: <b>${del}종목</b> · 보유·자동매매 제외 후 남는 ${secName}: <b>${keep.length}종목</b></div>` + keepHtml + zeroWarn +
-    `<div style="margin-top:8px;color:#8b929b;font-size:11.5px">이 작업은 <b>${secName}</b> 섹션만 대상으로 합니다 · 취소하면 아무것도 바뀌지 않습니다.</div>`;
-  ask(`${secName} 전체 삭제`, body, del ? `${secName} ${del}종목 삭제` : "확인", del ? async () => {
-    try {
-      const x = await api("/api/watchlist", {method:"POST", body: JSON.stringify({action:"clear", strategy: sec})});
-      toast(x.message || `${secName} 관심종목을 정리했습니다.`); await loadWatchlist(); refresh();
-    } catch(err){ toast(err.message, true); return false; }
-  } : null, "", "danger");
+  try {
+    const x = await api("/api/watchlist", {method:"POST", body: JSON.stringify({action:"clear", strategy: sec})});
+    toast(x.message || `${secName} 관심종목을 정리했습니다.`); await loadWatchlist(); refresh();
+  } catch(err){ toast(err.message, true); }
 }
 function normalize_symbol_strategy_js(v){ return String(v || "").toLowerCase() === "scalp" ? "scalp" : "swing"; }
-document.querySelectorAll("[data-wl-clear]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); openWatchlistClearConfirm(b.dataset.wlClear); }; });
+document.querySelectorAll("[data-wl-clear]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); clearWatchlistSection(b.dataset.wlClear); }; });
 
 function renderFills(s){
   // #2458·#2459: 체결내역도 통일 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측) · §14 모드 칸(색 배지) + 모드 필터
@@ -17768,7 +17758,9 @@ const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, in
   rsiFrac: (()=>{ try{ const v = parseFloat(localStorage.getItem("kisDashRsiFrac")); return (isFinite(v) && v >= 0.06 && v <= 0.32) ? v : 0.13; }catch(e){ return 0.13; } })(),
   // #2951~#2957: RSI 과매수(위)/과매도(아래) 기준선 — 기본 70/30 · 지표 설정에서 변경 · localStorage 유지
   rsiLevels: (() => { try { const o = JSON.parse(localStorage.getItem("kisDashRsiLevels") || "null") || {}; const up = Number(o.upper), lo = Number(o.lower); return {upper: (up > 50 && up < 100) ? up : 70, lower: (lo > 0 && lo < 50) ? lo : 30}; } catch(e){ return {upper: 70, lower: 30}; } })(),
-  marker:null};
+  marker:null,
+  hoverPos:null            // #4739 호버 정보창 드래그 위치(null = 기본 위치 · 차트 상자 기준 px)
+};
 const CH_MODE_COLORS = {dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"};
 /* #3225·#3231~#3235: 상단 전략 체크박스 필터 (스윙/단타/수동·외부) — localStorage 유지 */
 try { const _cs = JSON.parse(localStorage.getItem("kisDashChartStrats") || "null"); CH.strats = (_cs && typeof _cs === "object") ? _cs : {}; } catch(e){ CH.strats = {}; }
@@ -19165,42 +19157,139 @@ async function loadDailyDrawer(code){
     if (seq !== DCH_LOAD.seq) return;
     DCH.data = r; DCH.symbol = sym; DCH.view = null; DCH.series = {}; DCH._sig = "";
     const em = $("dChartEmpty"); if (em) em.hidden = true;
-    const ds = $("dChartSym");
-    if (ds) ds.textContent = `${r.name || sym} · D ${(r.bars || []).length}봉`;
+    chDailyUpdateHandle();
     drawDailyDrawer(true);
   }catch(e){
     if (seq !== DCH_LOAD.seq) return;
     DCH.data = null; DCH.symbol = sym; DCH._sig = "";
     const em = $("dChartEmpty"); if (em){ em.hidden = false; em.textContent = `일봉 데이터를 불러오지 못했습니다 — ${e.message}`; }
-    const ds = $("dChartSym"); if (ds) ds.textContent = sym;
+    chDailyUpdateHandle();
     const cv = $("dChart"); if (cv){ try { cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); } catch(_e){} }
   }
 }
+/* #4739 일봉 패널 폭 조절 — 우측 경계/핸들을 좌우로 끌어 폭을 바꾸고 localStorage(kisDashDailyDrawerW)에 저장한다 */
+const DCH_W = {KEY: "kisDashDailyDrawerW", MIN: 200, MAX: 620, FRAC: 0.62, saved: null, cur: null};
+function chDailyLimits(){
+  const box = $("chartBox");
+  const bw = box ? box.clientWidth : 1000;
+  const max = Math.max(240, Math.min(DCH_W.MAX, Math.round(bw * DCH_W.FRAC)));
+  return {min: Math.min(DCH_W.MIN, max), max: max};
+}
+function chDailyApplyWidth(w, save){
+  const dr = $("chDailyDrawer"); if (!dr) return;
+  if (w == null || !isFinite(Number(w))){ dr.style.width = ""; DCH_W.cur = null; }
+  else {
+    const lim = chDailyLimits();
+    const px = Math.max(lim.min, Math.min(lim.max, Math.round(Number(w))));
+    dr.style.width = px + "px";
+    DCH_W.cur = px;
+    if (save){ DCH_W.saved = px; try { localStorage.setItem(DCH_W.KEY, String(px)); } catch(e){} }
+  }
+  chDailyPlaceHandle();
+  if (DCH._open) drawDailyDrawer();
+  try { if (typeof chartInfoApplyPos === "function") chartInfoApplyPos(); } catch(e){}
+}
+/* #4739 일봉 확장/접기 핸들 위치 — 닫힘: 위 관심종목 > 핸들(.ret-drawer-handle: left:-11px)과 같은 수직 경계선 · 열림: 일봉 패널 오른쪽 경계 */
+function chDailyPlaceHandle(){
+  const tab = $("chDailyTab"), grid = document.querySelector(".hts-grid"), box = $("chartBox"), dr = $("chDailyDrawer");
+  if (!tab || !grid || !box || !dr) return;
+  const gr = grid.getBoundingClientRect(), br = box.getBoundingClientRect();
+  if (!gr.width || !br.height) return;
+  const HW = 18;
+  /* 열림 상태는 슬라이드 transition 중에도 흔들리지 않게 transform 이 아닌 실제 폭(offsetWidth)과 차트 상자 왼쪽으로 계산한다 */
+  let x = DCH._open ? (br.left - gr.left + dr.offsetWidth - HW / 2) : (br.left - gr.left - 12);
+  x = Math.max(0, Math.min(Math.max(0, gr.width - HW), x));
+  tab.style.left = Math.round(x) + "px";
+  tab.style.top = Math.round(br.top - gr.top + br.height / 2) + "px";
+}
+function chDailyUpdateHandle(){
+  const tab = $("chDailyTab"), chev = $("dChartChev"); if (!tab) return;
+  const open = !!DCH._open;
+  const nm = (DCH.data && DCH.data.name) ? DCH.data.name : "";
+  const sym = DCH.symbol || "";
+  const nb = (DCH.data && DCH.data.bars) ? DCH.data.bars.length : 0;
+  const info = (nm || sym) ? ` · 일봉 ${nm || sym}${nb ? ` D ${nb}봉` : ""}` : "";
+  tab.title = (open ? "일봉 패널 접기" : "일봉 패널 열기") + info + " — 클릭 · 좌우로 끌어 폭 조절";
+  tab.setAttribute("aria-label", (open ? "일봉 패널 접기" : "일봉 패널 열기") + info);
+  if (chev) chev.textContent = open ? "<" : ">";
+}
 function chDailySetOpen(open){
-  const dr = $("chDailyDrawer"), tab = $("chDailyTab"), chev = $("dChartChev");
+  const dr = $("chDailyDrawer"), tab = $("chDailyTab");
   if (!dr) return;
   DCH._open = !!open;
   dr.classList.toggle("open", !!open);
-  if (tab){ tab.setAttribute("aria-expanded", open ? "true" : "false");
-    tab.title = open ? "일봉(D) 패널 접기 — 좌측 탭 클릭" : "일봉(D) 패널 열기 — 좌측 끝 탭 클릭"; }
-  if (chev) chev.textContent = open ? "‹" : "›";
+  if (tab){ tab.classList.toggle("open", !!open); tab.setAttribute("aria-expanded", open ? "true" : "false"); }
+  chDailyUpdateHandle();
   try { localStorage.setItem("kisDashDailyDrawer", open ? "1" : "0"); } catch(e){}
+  chDailyPlaceHandle();
   if (open){
     const sym = CH.symbol || "";
     if (sym && (DCH.symbol !== sym || !DCH.data)) loadDailyDrawer(sym);
     else { DCH._sig = ""; drawDailyDrawer(true); }
   }
+  try { if (typeof chartInfoApplyPos === "function") chartInfoApplyPos(); } catch(e){}
 }
 (function bindDailyDrawer(){
-  const tab = $("chDailyTab"), x = $("dChartClose");
-  if (tab) tab.onclick = () => chDailySetOpen(!DCH._open);
-  if (x) x.onclick = () => chDailySetOpen(false);
+  const tab = $("chDailyTab"), dr = $("chDailyDrawer"), grip = $("chDailyResize");
+  if (!dr) return;
+  /* #4739 핸들 하나로 클릭(열기/닫기)과 좌우 드래그(폭 조절)를 겸한다 — 3px 이상 움직여야 드래그로 보고, 그 아래는 클릭으로 본다.
+     열린 상태의 우측 경계 손잡이(chDailyResize)는 폭 조절 전용이라 클릭 토글과 서로 간섭하지 않는다. */
+  let drag = null;
+  function dragStart(ev, canToggle){
+    if (ev.button != null && ev.button !== 0) return;
+    if (DCH._open){
+      const r = dr.getBoundingClientRect();
+      drag = {x0: ev.clientX, w0: r.width, moved: false, toggle: !!canToggle, el: ev.currentTarget};
+    } else {
+      if (!canToggle) return;
+      drag = {x0: ev.clientX, w0: 0, moved: false, toggle: true, el: ev.currentTarget};
+    }
+  }
+  function dragMove(ev){
+    if (!drag) return;
+    if (!DCH._open || !drag.w0) return;
+    const dx = ev.clientX - drag.x0;
+    if (!drag.moved && Math.abs(dx) < 3) return;
+    drag.moved = true;
+    dr.classList.add("dragging"); if (grip) grip.classList.add("dragging");
+    chDailyApplyWidth(drag.w0 + dx, false);
+  }
+  function dragEnd(){
+    if (!drag) return;
+    const d = drag; drag = null;
+    dr.classList.remove("dragging"); if (grip) grip.classList.remove("dragging");
+    if (d.moved){
+      chDailyApplyWidth(DCH_W.cur, true);
+      try { logUiAction("click", "일봉 패널 폭 조절", {detail: String(DCH_W.cur)}); } catch(e){}
+    } else if (d.toggle){
+      chDailySetOpen(!DCH._open);
+    }
+  }
+  if (tab){
+    tab.addEventListener("pointerdown", ev => { ev.preventDefault(); ev.stopPropagation(); dragStart(ev, true); });
+    tab.addEventListener("click", ev => { if (ev.detail === 0) chDailySetOpen(!DCH._open); });   // 키보드 Enter/Space
+  }
+  if (grip) grip.addEventListener("pointerdown", ev => { if (!DCH._open) return; ev.preventDefault(); ev.stopPropagation(); dragStart(ev, false); });
+  window.addEventListener("pointermove", dragMove);
+  window.addEventListener("pointerup", dragEnd);
+  window.addEventListener("pointercancel", dragEnd);
   document.addEventListener("keydown", ev => {
     if (ev.key !== "Escape" || !DCH._open) return;
     const t = ev.target && ev.target.tagName;
     if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
     chDailySetOpen(false);
   });
+  try {
+    const sw = Number(localStorage.getItem(DCH_W.KEY));
+    if (isFinite(sw) && sw > 0){ DCH_W.saved = sw; chDailyApplyWidth(sw, false); }
+  } catch(e){}
+  dr.addEventListener("transitionend", ev => { if (ev.propertyName === "transform") chDailyPlaceHandle(); });
+  window.addEventListener("resize", () => {
+    if (DCH_W.saved != null) chDailyApplyWidth(DCH_W.saved, false);
+    else chDailyPlaceHandle();
+    try { if (typeof chartInfoApplyPos === "function") chartInfoApplyPos(); } catch(e){}
+  });
+  chDailyPlaceHandle();
   try { if (localStorage.getItem("kisDashDailyDrawer") === "1") chDailySetOpen(true); } catch(e){}
 })();
 
@@ -19218,7 +19307,8 @@ function drawChart(opt){
   /* #3745: 차트 바로 위 빠른주문 툴바가 차트 높이를 조금 줄여도 캔버스가 box 밖으로 잘려
      포인터 이벤트를 잃지 않게 — box 높이가 충분(240px↑)하면 그대로 맞추고, 아주 작을 때만
      (1366×768 좁은 화면·390 모바일 0 높이) 기존처럼 320px 최소 높이를 유지한다. */
-  { const _boxH = Math.round(box.clientHeight - (__daily ? 0 : 8));
+  /* #4739: 일봉 패널도 메인 차트와 같은 높이(_boxH)를 써서 RSI·캔들·거래대금 3단이 수평으로 정확히 맞는다 */
+  { const _boxH = Math.round(box.clientHeight - 8);
     var H = __daily ? Math.max(180, _boxH) : ((_boxH >= 240) ? _boxH : Math.max(320, _boxH)); }
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
@@ -20223,11 +20313,12 @@ function paintChartInfo(idx, hm){
   // #4078·#4079: 삼각형 포인트를 호버했을 때는 매수·매도 정보 줄만 (OHLC 줄 제외)
   if (hm && (hm.side === "buy" || hm.side === "sell")){
     const html = chMarkerPointHtml(hm);
-    if (html){ host.classList.add("mk-only"); host.innerHTML = html; chHoverRelayoutOrderTags(); return; }
+    if (html){ host.classList.add("mk-only"); host.innerHTML = html; chartInfoApplyPos(); chHoverRelayoutOrderTags(); return; }
   }
   host.classList.remove("mk-only");
   const b = d.bars[idx];
   host.innerHTML = chInfoBar(b, d.bars[idx-1], "", idx);
+  chartInfoApplyPos();   // #4739 내용이 바뀜에 따라 크기가 달라져도 왼쪽 경계·차트 안으로 클램프 유지
   chHoverRelayoutOrderTags();
 }
 function indTipHtml(idx){
@@ -20350,14 +20441,94 @@ function paintMarkerBubble(h){
   box.style.top = Math.round(top) + "px";
 }
 /* #2941 2번: 십자선 툴팁은 마우스를 따라다니지 않고 차트 좌상단 고정 세로 박스 (좌측 상단 주문선 라벨과 겹치지 않게 고정 좌표) */
-function positionChartInfo(ev){
+/* #4739 호버 정보창(#chHover) — 차트 왼쪽 경계(일봉 패널·확장/접기 핸들 포함) 밖으로 잘리지 않게 클램프하고 마우스로 끌어 옮길 수 있게 한다.
+   기본 위치는 일봉 핸들/열린 패널 오른쪽 바깥 · 더블클릭하면 기본 위치로 복귀 · 사용자가 끈으면 그 자리를 기억(경계 안으로 클램프)한다. */
+function chartInfoMinLeft(){
+  const box = $("chartBox"); if (!box) return 8;
+  const br = box.getBoundingClientRect();
+  let minL = 8;
+  const dr = $("chDailyDrawer");
+  if (dr){
+    if (DCH._open || dr.classList.contains("open")){
+      minL = Math.max(minL, Math.ceil(dr.getBoundingClientRect().right - br.left) + 6);
+    } else {
+      const hd = $("chDailyTab");
+      const hr = hd ? hd.getBoundingClientRect() : null;
+      if (hr && hr.width > 0) minL = Math.max(minL, Math.ceil(hr.right - br.left) + 4);
+    }
+  }
+  return minL;
+}
+function chartInfoClamp(x, y){
+  const box = $("chartBox"), host = $("chHover");
+  if (!box || !host) return {x: Math.round(x), y: Math.round(y)};
+  const W = box.clientWidth, H = box.clientHeight;
+  const w = host.offsetWidth || 200, h = host.offsetHeight || 120;
+  const minL = chartInfoMinLeft(), minT = 8;
+  const maxL = Math.max(minL, W - w - 8), maxT = Math.max(minT, H - h - 8);
+  return {x: Math.round(Math.max(minL, Math.min(maxL, x))), y: Math.round(Math.max(minT, Math.min(maxT, y)))};
+}
+function chartInfoApplyPos(){
   const host = $("chHover"), box = $("chartBox"); if (!host || !box) return;
-  const AXIS = 88;   // #3959: 우측 가격축 눈금(가격·등락%) 쪽은 비워 두고 좌상단 고정 박스는 좌측에만 둡니다
-  host.style.left = "8px";
-  host.style.top = "8px";
+  if (host.hidden) return;
+  const p = CH.hoverPos || {x: chartInfoMinLeft(), y: 8};
+  const c = chartInfoClamp(p.x, p.y);
+  host.style.left = c.x + "px";
+  host.style.top = c.y + "px";
   host.style.right = "auto";
   host.style.bottom = "auto";
 }
+function positionChartInfo(ev){
+  chartInfoApplyPos();
+}
+/* #4739 호버 정보창 드래그 이동 — 잡으면 grab/grabbing 커서, 차트 안에서만 움직이고(클램프), 더블클릭하면 기본 위치로 복귀 */
+(function bindChartInfoDrag(){
+  const host = $("chHover"); if (!host) return;
+  let drag = null;
+  host.addEventListener("pointerdown", ev => {
+    if (ev.button != null && ev.button !== 0) return;
+    if (host.hidden) return;
+    const box = $("chartBox"); if (!box) return;
+    const hr = host.getBoundingClientRect();
+    drag = {dx: ev.clientX - hr.left, dy: ev.clientY - hr.top, id: ev.pointerId};
+    host.classList.add("dragging");
+    try { host.setPointerCapture(ev.pointerId); } catch(e){}
+    ev.preventDefault(); ev.stopPropagation();
+  });
+  host.addEventListener("pointermove", ev => {
+    if (!drag) return;
+    const box = $("chartBox"); if (!box) return;
+    const br = box.getBoundingClientRect();
+    const c = chartInfoClamp(ev.clientX - br.left - drag.dx, ev.clientY - br.top - drag.dy);
+    CH.hoverPos = {x: c.x, y: c.y};
+    host.style.left = c.x + "px";
+    host.style.top = c.y + "px";
+    chHoverRelayoutOrderTags();
+  });
+  const end = ev => {
+    if (!drag) return;
+    try { host.releasePointerCapture(drag.id); } catch(e){}
+    drag = null;
+    host.classList.remove("dragging");
+    chHoverRelayoutOrderTags();
+  };
+  host.addEventListener("pointerup", end);
+  host.addEventListener("pointercancel", end);
+  host.addEventListener("dblclick", ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    CH.hoverPos = null;
+    chartInfoApplyPos();
+    chHoverRelayoutOrderTags();
+  });
+  /* #4739 정보창 위로 마우스를 옮겨도(= canvas mouseleave) 박스가 사라지지 않게 유지 — 차트 밖으로 나가면 숨김 */
+  host.addEventListener("mouseleave", ev => {
+    if (drag) return;
+    const cv = $("chart");
+    if (ev && ev.relatedTarget && ev.relatedTarget === cv) return;
+    CH.hover = null; CH.my = null; CH.hoverMarker = null; CH.hoverGuide = null;
+    paintMarkerBubble(null); paintChartInfo(null); paintGuideTip(null); drawChart();
+  });
+})();
 /* v2.0.4 (18번): 차트 타점·미체결 ◇ 클릭 → 체결가 차이·실패 사유·당시 로그 연결 */
 async function chPickMarker(ev){
   const d = CH.data; if (!d || !d.bars || !d.bars.length) return;
@@ -20646,7 +20817,12 @@ function bindChartTouch(cv, o){
     paintMarkerBubble(null);
     drawChart();
   });
-  cv.addEventListener("mouseleave", ()=>{ CH.hover=null; CH.my=null; CH.hoverMarker=null; CH.hoverGuide=null; paintMarkerBubble(null); paintChartInfo(null); paintGuideTip(null); drawChart(); });
+  cv.addEventListener("mouseleave", ev => {
+    /* #4739 정보창(#chHover)을 잡으러 그 위로 마우스를 옮긴 경우에는 정보창을 유지한다 */
+    const hv = $("chHover");
+    if (hv && ev && ev.relatedTarget && (ev.relatedTarget === hv || (hv.contains && hv.contains(ev.relatedTarget)))) return;
+    CH.hover=null; CH.my=null; CH.hoverMarker=null; CH.hoverGuide=null; paintMarkerBubble(null); paintChartInfo(null); paintGuideTip(null); drawChart();
+  });
   let rt=null;
   window.addEventListener("resize", ()=>{ clearTimeout(rt); rt=setTimeout(drawChart, 120); });
   // v2.0.5 PR-D2: 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌 · 탭 = 타점 상세
@@ -25751,7 +25927,11 @@ if ($("btnNewRealAcct")) $("btnNewRealAcct").onclick = () => resetAcctForm("real
 if (window.ResizeObserver){
   let roChartT = null, roPrevT = null, roCeT = null;
   const ro = new ResizeObserver(() => {
-    clearTimeout(roChartT); roChartT = setTimeout(() => { if (typeof drawChart === "function" && CH.data) drawChart(); }, 60);
+    clearTimeout(roChartT); roChartT = setTimeout(() => {
+      if (typeof drawChart === "function" && CH.data) drawChart();
+      /* #4739 차트 상자 크기가 바뀌면 일봉 확장/접기 핸들 위치·일봉 패널·호버 정보창 클램프도 다시 맞춘다 */
+      try { if (typeof chDailyPlaceHandle === "function") chDailyPlaceHandle(); if (typeof DCH !== "undefined" && DCH._open) drawDailyDrawer(); if (typeof chartInfoApplyPos === "function") chartInfoApplyPos(); } catch(e){}
+    }, 60);
     clearTimeout(roPrevT); roPrevT = setTimeout(() => { if (page === "strategy" && RULE.sim) drawPrevChart(); }, 60);
   });
   if ($("chartBox")) ro.observe($("chartBox"));
