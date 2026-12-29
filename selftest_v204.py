@@ -6270,11 +6270,12 @@ def t_ux_upgrade():
             showMidTab('period');
             return {pos: posOut, tabs: tabs};
         })()""")
-        check("#2458·#2459 보유종목 — 통일 표 형식(th 중앙) · 지연가 '현재 ○○원' 제거 · 모드·종목·전략·수량·평단·매수일·손절/익절 기준만",
-              dock["pos"]["th"] == ["모드", "종목", "전략", "수량", "평단", "매수일", "손절 / 익절 기준"]
+        check("#2458·#2459 → #4362·#4251 보유종목 — 통일 표 형식(th 중앙) · 지연가 '현재 ○○원' 제거 · 모드·종목·전략·수량·평단·수익률·수익금액·매수일(손절/익절 기준 삭제 · 수익 2컬럼 추가)",
+              dock["pos"]["th"] == ["모드", "종목", "전략", "수량", "평단", "수익률", "수익금액", "매수일"]
               and dock["pos"]["thCenter"] and not dock["pos"]["hasCurrent"]
               and dock["pos"]["tdAlign"][0] == "center" and dock["pos"]["tdAlign"][2] == "center"
-              and dock["pos"]["tdAlign"][3] == "right" and dock["pos"]["tdAlign"][4] == "right", str(dock["pos"])[:260])
+              and dock["pos"]["tdAlign"][3] == "right" and dock["pos"]["tdAlign"][4] == "right"
+              and dock["pos"]["tdAlign"][5] == "right" and dock["pos"]["tdAlign"][6] == "right", str(dock["pos"])[:260])
         check("#2458·#2459 하단 잔고·수익률 탭 전체 통일 표 형식 — 일자별·보유종목·종목별 실현손익·체결내역·내 주문 모두 <table> + <th> 중앙 제목 줄",
               all(dock["tabs"][t]["table"] and dock["tabs"][t]["ths"] >= 5 and dock["tabs"][t]["thCenter"] for t in ("period", "pos", "pnl", "fl", "ord")),
               str(dock["tabs"])[:200])
@@ -7134,11 +7135,11 @@ def t_ux_upgrade():
             const mt = document.getElementById('midTabs'), rf = document.getElementById('btnLogRefresh');
             out.midOneLine = !!(mt && rf && Math.abs(mt.getBoundingClientRect().top - rf.getBoundingClientRect().top) < 12);
             try { const ph = mt ? mt.closest('.panel-head') : null; out.midGeo = {mt: Math.round(mt.getBoundingClientRect().top), rf: Math.round(rf.getBoundingClientRect().top), phH: ph ? Math.round(ph.getBoundingClientRect().height) : 0, phW: ph ? Math.round(ph.getBoundingClientRect().width) : 0, mtW: mt ? Math.round(mt.getBoundingClientRect().width) : 0, wrap: ph ? getComputedStyle(ph).flexWrap : ''}; } catch(e){}
-            // 래더 칩 잘림 없음
+            // #4362: 손절/익절 기준(래더 칩) 컬럼 삭제 — 표 안에 래더 칩 0개 · 8컬럼(수익률·수익금액 포함) 자리 넘침 없음
             renderPositions({mode: 'dry', settings: {ladder: [[7,1],[12,2],[18,3],[25,4]]}, positions: [{code: '059270', name: '해성에어로보틱스', strategy: 'swing', qty: 87, avg_price: 21400, opened_date: '20261222', held_days: 0, stop_px: 20500, ladder_labels: ['+7%','+12%','+18%','+25%'], ladder_flags: [true, false, false, false]}]});
-            const stepEls = [...document.querySelectorAll('#posTable .pos-tr .step')];
-            const lastStep = stepEls[stepEls.length - 1];
-            out.ladderFits = !!(lastStep && lastStep.getBoundingClientRect().right <= lastStep.closest('td').getBoundingClientRect().right + 1);
+            const posTblEl = document.getElementById('posTable');
+            out.ladderFits = !!(posTblEl && document.querySelectorAll('#posTable .step, #posTable .pos-basis').length === 0
+                                && posTblEl.scrollWidth <= posTblEl.clientWidth + 1);
             // 4) #3968~#3971 수동 주문 실행 구분 배지
             const oMode = mode;
             const oe = document.getElementById('ordExec');
@@ -7221,7 +7222,7 @@ def t_ux_upgrade():
               and "체결가 120원" in pr14b.get("mkSellTxt", "") and "전략명" not in pr14b.get("mkSellTxt", "")
               and pr14b.get("mkBuyRows") == 2 and pr14b.get("mkRows") == 1 and "매도 1건" in pr14b.get("mkBadge", "")
               and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:520])
-        check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · 래더 칩 잘림 없음",
+        check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · #4362 손절/익절 기준 컬럼 삭제(래더 칩 0개)",
               pr14b["mordClickable"] and pr14b["mordSel"] == "005930" and pr14b["midOneLine"] and pr14b["ladderFits"],
               str({k: pr14b.get(k) for k in ("mordClickable","mordSel","midOneLine","ladderFits","midGeo")})[:400])
         check("#3968~#3971 + #3517·#3532 수동 주문 실행 구분 — 가상·모의·실전 배지 · 가상·실전 모두 확인 모달 없이 즉시 요청+토스트(실전 confirm_real:true) · 계좌 미지정 시 주문 차단",
@@ -7942,7 +7943,7 @@ def t_ux_upgrade():
         })()""")
         check("#3414 우선주 `(우)` 표기 유지 — 코드 없이도 종목명에 (우)가 남아 같은 이름 종목과 구분 가능", "삼성전자우 (우)" in pref and "005935" not in pref, pref[:80])
 
-        # (4) 매매 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략(매수 줄 매수전략·— · 매도 줄 매도전략·부호/색)
+        # (4) 매매 로그 열 순서 — 시간 → 종목명 → (매수: 수량·체결가 / 매도: 수익률·수익금액) → 전략 → 상세(#4268)
         lgo = pg.evaluate("""(() => {
             const s = {fills: [
                 {ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'},
@@ -7955,21 +7956,29 @@ def t_ux_upgrade():
                 time: (r.querySelector('.tl-t') || {}).innerText || '', name: (r.querySelector('.tl-name') || {}).innerText || '',
                 ret: (r.querySelector('.tl-ret') || {}).innerText || '', retCls: (r.querySelector('.tl-ret') || {}).className || '',
                 pnl: (r.querySelector('.tl-pnl') || {}).innerText || '', pnlCls: (r.querySelector('.tl-pnl') || {}).className || '',
-                strat: ((r.querySelector('.tl-strat') || {}).innerText || '').replace(/\\s+/g, ' ').trim(), txt: r.innerText.replace(/\\s+/g, ' ').trim(), title: r.title}));
+                strat: ((r.querySelector('.tl-strat') || {}).innerText || '').replace(/\\s+/g, ' ').trim(), txt: r.innerText.replace(/\\s+/g, ' ').trim(), title: r.title,
+                detail: (r.querySelector('.tl-detail') || {}).innerText || '',
+                detailDisp: (r.querySelector('.tl-detail') ? getComputedStyle(r.querySelector('.tl-detail')).display : ''),
+                detailW: (r.querySelector('.tl-detail') ? Math.round(r.querySelector('.tl-detail').getBoundingClientRect().width) : 0),
+                nameClips: (() => { const el = r.querySelector('.tl-name'); return el ? el.scrollWidth > el.clientWidth + 1 : true; })(),
+                rowOverflow: r.scrollWidth > r.clientWidth + 1}));
             showLogTab('all'); showLogMode('all'); renderLogs(state || {});
             return out;
         })()""")
         _buy = next((r for r in lgo if "매수전략" in r["strat"]), None)
         _scalp = next((r for r in lgo if "매도전략" in r["strat"] and "익절" in r["strat"]), None)
         _manual = next((r for r in lgo if "매도전략" in r["strat"] and "수동" in r["strat"]), None)
-        check("#3398·#3403~#3405·#3409 → #4626~#4633·#4638 매수·매도 로그 열 순서 — 시간 → 종목명 → 수익률 → 수익금액 → 전략 · 매수 줄 수익률·수익금액 `—`(0%·공백 혼용 없음) · 매수전략/매도전략 자리에 실제 전략명(탭 이름 스윙/단타 아님 · 전략명 없는 진입 기록은 이전 기록)",
+        check("#3398·#3403~#3405·#3409 → #4626~#4633·#4638 → #4268 매수·매도 로그 — 시간→종목명→값→전략→상세(2줄 늘 보임) · 매수 줄은 `— —` 대신 실제 수량·체결가(10주·70,000원) · 매도 줄은 수익률·수익금액(부호/색) · 매수전략/매도전략 자리 실제 전략명 · 상세·종목명 잘림 없음",
               len(lgo) == 3 and all(r["cls"][:6] == ["tl-t", "tl-side", "tl-name", "tl-ret", "tl-pnl", "tl-strat"] for r in lgo)
               and bool(_buy) and bool(_scalp) and bool(_manual)
-              and _buy["name"] == "삼성전자" and _buy["ret"] == "—" and _buy["pnl"] == "—" and "zero" in _buy["retCls"] and "zero" in _buy["pnlCls"]
-              and _buy["strat"] == "매수전략 이전 기록" and _buy["ret"] != "0%"
+              and _buy["name"] == "삼성전자" and _buy["ret"] == "10주" and _buy["pnl"] == "70,000원" and "fqty" in _buy["retCls"] and "fpx" in _buy["pnlCls"]
+              and _buy["strat"] == "매수전략 이전 기록" and "—" not in (_buy["ret"] + _buy["pnl"])
+              and _buy["detail"] == "700,000원" and _buy["detailDisp"] != "none" and _buy["detailW"] > 0 and not _buy["nameClips"] and not _buy["rowOverflow"]
               and _scalp["ret"] == "+5.50%" and _scalp["pnl"] == "+38,587원" and "up" in _scalp["retCls"] and "up" in _scalp["pnlCls"] and _scalp["strat"] == "매도전략 익절"
+              and _scalp["detail"] == "10주 @74,000원 · 740,000원" and _scalp["detailDisp"] != "none" and _scalp["detailW"] > 0
               and _manual["ret"] == "-1.48%" and _manual["pnl"] == "-3,000원" and "down" in _manual["retCls"] and "down" in _manual["pnlCls"] and _manual["strat"] == "매도전략 수동 매도"
-              and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:360])
+              and all(r["detailDisp"] != "none" and not r["rowOverflow"] for r in lgo)
+              and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:420])
 
         # #4626~#4633·#4638·#4640~#4641 전략명 표기(JS)·로그 표 일시/내용 중앙 정렬 (JS 실행)
         newui = pg.evaluate("""(() => {
@@ -8425,31 +8434,43 @@ def t_ux_upgrade():
               "err" not in pr15s and pr15s["w50"]["hid"] is False and "41" in pr15s["w50"]["txt"] and "저장은" in pr15s["w50"]["txt"]
               and pr15s["w0"]["hid"] is True and pr15s["label"].endswith("0=제한 없음) 종목") and "0" in pr15s["note"]
               and pr15s["savedMp"] == 50 and "경고" in pr15s["setMsg"], str(pr15s)[:360])
-        # 보유종목 표 — 종목 열 확대·래더 한 줄·중복 필터 문구 제거
+        # 보유종목 표 — #4362·#4251 종목·모드 비겹침 · 수익률·수익금액 2컬럼 · 손절/익절 기준 삭제 · 중복 필터 문구 제거
         pos15 = pg.evaluate("""(() => {
             const oState = state;
             showMidTab('pos'); showPage('main');
             renderPositions({mode:'dry', settings:{ladder:[[7,1],[12,2],[18,3],[25,4]]}, tables_by_mode:{dry:{positions:[
-              {code:'059270', name:'해성에어로보틱스', strategy:'swing', qty:87, avg_price:21400, opened_date:'20261222', held_days:0, mode:'dry', stop_px:20500, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[true,false,false,false]},
-              {code:'005930', name:'삼성전자', strategy:'scalp', qty:10, avg_price:70000, opened_date:'20261222', held_days:0, mode:'dry', stop_px:67000, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[false,false,false,false]}], pnl:[], fills:[]}}});
+              {code:'229640', name:'LS에코에너지', strategy:'swing', strategy_name:'수동 매수', qty:10, avg_price:58000, current:59900, ret_pct:3.28, pnl_amount:19000, opened_date:'20261224', held_days:5, mode:'dry', stop_px:55680, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[true,false,false,false]},
+              {code:'005930', name:'삼성전자', strategy:'scalp', strategy_name:'RSI 돌파 매수', qty:10, avg_price:70000, current:68800, ret_pct:-1.71, pnl_amount:-12000, opened_date:'20261227', held_days:2, mode:'dry', stop_px:67000, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[false,false,false,false]}], pnl:[], fills:[]}}});
             const nm = document.querySelector('#posTable .pos-name');
-            const lad = document.querySelector('#posTable .pos-tr .ladder') || document.querySelector('#posTable .ladder');
-            const steps = lad ? [...lad.querySelectorAll('.step')] : [];
-            const tops = steps.map(s => Math.round(s.getBoundingClientRect().top));
-            const lastTd = steps.length ? steps[steps.length-1].closest('td') : null;
+            const nmB = document.querySelector('#posTable .pos-name b');
+            const chip = document.querySelector('#posTable .mode-chip');
             const cols = document.querySelectorAll('#posTable colgroup col').length;
+            const ths = [...document.querySelectorAll('#posTable thead th')].map(x => x.innerText.trim());
+            const trs = [...document.querySelectorAll('#posTable tbody tr.pos-tr')];
+            const rets = trs.map(tr => tr.children[5] ? {t: tr.children[5].innerText.trim(), cls: tr.children[5].className} : null);
+            const pnls = trs.map(tr => tr.children[6] ? {t: tr.children[6].innerText.trim(), cls: tr.children[6].className} : null);
             const mt = document.getElementById('midTabs'), rf = document.getElementById('btnLogRefresh');
-            const r = {hasCols: cols === 7, nameW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
-                       nameFits: nm ? nm.scrollWidth <= nm.clientWidth + 1 : false,
-                       ladderOne: tops.length === 4 && new Set(tops).size === 1,
-                       stepFit: steps.length && lastTd ? steps[steps.length-1].getBoundingClientRect().right <= lastTd.getBoundingClientRect().right + 1 : false,
+            const r = {hasCols: cols === 8, ths: ths,
+                       nameW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
+                       nameFits: !!(nm && nmB && nmB.getBoundingClientRect().right <= nm.getBoundingClientRect().right + 0.5),
+                       chipNoOverlap: !!(chip && nm && chip.getBoundingClientRect().right <= nm.getBoundingClientRect().left + 0.5),
+                       chipTxt: chip ? chip.innerText.trim() : '',
+                       noBasis: document.querySelectorAll('#posTable .step, #posTable .pos-basis').length === 0 && !/손절/.test(document.getElementById('posWrap').innerText),
+                       rets: rets, pnls: pnls,
                        noFilterTxt: !document.getElementById('tblFilterNow') && !/지금 보는 계좌/.test(document.getElementById('tblFilterWrap').innerText),
                        midOne: !!(mt && rf && Math.abs(mt.getBoundingClientRect().top - rf.getBoundingClientRect().top) < 12)};
             state = oState; renderPositions(oState || {positions: []});
             return r;
         })()""")
-        check("#4099 보유종목 표 — 종목 열 확대(해성에어로보틱스 잘림 없음) · 손절/익절 래더 칩 한 줄 유지(칸 안 수용) · '지금 보는 계좌' 중복 문구 제거(버튼만) · 상단 표 탭 줄 한 줄",
-              pos15["hasCols"] and pos15["nameFits"] and pos15["ladderOne"] and pos15["stepFit"] and pos15["noFilterTxt"] and pos15["midOne"], str(pos15)[:320])
+        check("#4099 → #4362·#4251 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · 손절/익절 기준 삭제 · 모드 배지↔종목명 비겹침 · 종목명(LS에코에너지) 잘림 없음 · 수익률·수익금액 색(양수 up·음수 down) · '지금 보는 계좌' 중복 문구 제거 · 상단 표 탭 줄 한 줄",
+              pos15["hasCols"] and pos15["ths"][3:] == ["수량", "평단", "수익률", "수익금액", "매수일"]
+              and pos15["chipNoOverlap"] and pos15["chipTxt"] == "가상 연습" and pos15["nameW"] >= 70 and pos15["nameFits"]
+              and pos15["noBasis"] and pos15["noFilterTxt"] and pos15["midOne"]
+              and pos15["rets"][0]["t"] == "+3.28%" and "up" in pos15["rets"][0]["cls"]
+              and pos15["pnls"][0]["t"] == "+19,000원" and "up" in pos15["pnls"][0]["cls"]
+              and pos15["rets"][1]["t"] == "-1.71%" and "down" in pos15["rets"][1]["cls"]
+              and pos15["pnls"][1]["t"] == "-12,000원" and "down" in pos15["pnls"][1]["cls"],
+              str(pos15)[:420])
         # 하위 탭 가독성 + 화면 노출 글자에 컬러 이모지 0건
         pg.evaluate("showPage('settings'); showPageSub('settings','keys')"); time.sleep(0.6)
         pr15c = pg.evaluate("""(() => {

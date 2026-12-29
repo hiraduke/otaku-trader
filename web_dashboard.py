@@ -10033,7 +10033,6 @@ tr.blocked td{color:#c8b0b8}
 .tl-row.fill .tl-strat{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px}
 .tl-row.fill .tl-slab{font-style:normal;font-size:10.5px;color:#8b96a6;white-space:nowrap}
 .tl-row.fill .tl-detail{flex:1 1 40px;min-width:0;color:#6f7885;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:1500px){.tl-row.fill .tl-detail{display:none}.tl-row.fill .tl-name{flex:1 1 auto}}
 .tl-empty{padding:14px 10px;text-align:center;color:var(--muted);line-height:1.6}
 .tl-empty b{color:var(--text)}
 /* .log-panel flex 규칙은 우측 컬럼 정의(위)에서 상단 배치에 맞게 지정한다 */
@@ -11095,19 +11094,8 @@ tr.mord-tr.clickable:hover td{background:#1b2330}
 .mid-tables .tbl-mode-seg button{padding:1px 5px;font-size:12px}
 .mid-tables #btnLogRefresh{flex:0 0 auto}
 #posTable{table-layout:fixed;width:100%}
-#posTable .pc-mode{width:46px}
-#posTable .pc-strat{width:36px}
-#posTable .pc-qty{width:46px}
-#posTable .pc-avg{width:58px}
-#posTable .pc-date{width:58px}
-#posTable .pc-basis{width:38%}
 #posTable thead th,#posTable tbody td{padding-left:4px;padding-right:4px}
 #posTable td.pos-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#posTable td:last-child,#posTable th:last-child{white-space:nowrap;overflow:hidden}
-#posTable .pos-basis{flex-wrap:nowrap;gap:4px;max-width:100%}
-#posTable .pos-basis .ladder{flex-wrap:nowrap;row-gap:0;gap:2px;min-width:0}
-#posTable .pos-basis .step{padding:0 2px;min-width:0;font-size:9px}
-#posTable .pb-stop{white-space:nowrap}
 /* 권리 이벤트(액면분할·권리락) 보류 배지·수동 해제 — 보류 중인 종목에만 표시 */
 .ca-badge{display:inline-block;margin-left:4px;padding:0 5px;border-radius:3px;font-size:9px;font-weight:700;line-height:15px;vertical-align:1px;background:#5a2a1a;color:#ffb38a;border:1px solid #b4532a;white-space:nowrap}
 /* #3828: 평가가 폴백 배지 — 요약 현재가 대신 시세·평단으로 평가한 종목/계좌에만 붙는 짧은 기준 표시 */
@@ -11122,8 +11110,6 @@ table.dt.dock-table td.l{text-align:left}
 .mode-chip.mode-dry{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
 .mode-chip.mode-live{color:#c2d9f5;border-color:#2f5590;background:#111f33}
 .mode-chip.mode-real{color:#f2cdd1;border-color:#8a3f49;background:#2a1418}
-.pos-basis{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
-.pos-basis b{color:var(--text);font-weight:500}
 .logbox .tl-row{cursor:default}
 /* #2469 상단 WS 연결 상태 한 칸 */
 .hdr-ws{flex:0 0 auto;font-size:11.5px;padding:2px 7px;border-radius:5px;white-space:nowrap;border:1px solid var(--line2);line-height:1.35}
@@ -11247,7 +11233,7 @@ body,button,input,select,textarea,option,
 table.dt.dock-table{font-size:13px}
 table.dt.dock-table thead th,.dt th,.dt thead th,.tape-head,.tape-title,
 .sub,.panel-head .sub,.left-box-head .sub,.cstat i,.cstat span,.stat i,.kv i,.ind-bar,.ind-chip,.ret-sum,.chart-head .meta{font-size:12px}
-.hdr-ws,.mode-chip,.pos-basis,.al .k{font-size:12px}
+.hdr-ws,.mode-chip,.al .k{font-size:12px}
 .tl-row .tl-x .code{font-size:12px}
 .tape-tag,.mord-tag{font-size:11px}
 /* 설정 탭 계좌 표는 #1293 촘촘한 칸 폭 유지(12px) — CI 폰트 환경에서도 상자 폭 안에 수용 */
@@ -11757,7 +11743,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .tl-row.fill .tl-pnl{flex:0 0 66px;font-size:12px}
 .tl-row.fill .tl-side .badge{padding:0 2px}
 .tl-row.fill .tl-strat{gap:2px}
-.tl-row.fill .tl-detail{display:none}
 .lrow .l-name{min-width:0}
 .lrow .l-name b{white-space:normal;line-height:1.25;word-break:keep-all;overflow:visible;text-overflow:clip}
 .ret-row.five,.ret-list-head.five{grid-template-columns:minmax(0,1fr) minmax(0,.45fr) minmax(0,.45fr) minmax(70px,.95fr) minmax(0,.6fr)}
@@ -14644,6 +14629,42 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
   .order-cols>.ob-wrap .ob-row .ob-px,.order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:10px!important}
 }
 </style>
+<style id="ui4362Css">
+/* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화 */
+#posTable{font-size:12px}
+#posTable tbody td{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+#posTable .pc-mode{width:64px}
+#posTable .pc-name{width:auto}
+#posTable .pc-strat{width:60px}
+#posTable .pc-qty{width:32px}
+#posTable .pc-avg{width:52px}
+#posTable .pc-ret{width:44px}
+#posTable .pc-pnl{width:57px}
+#posTable .pc-date{width:38px}
+#posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap}
+#posTable tbody td{padding-left:1px;padding-right:1px}
+#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#posTable td .sb{font-size:12px;padding:0 3px;box-sizing:border-box}
+#posTable td.pos-name b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+#posTable td.pos-date-td{line-height:1.15}
+#posTable .pos-held{display:block;font-size:12px;color:var(--muted);line-height:1.15}
+/* #4268·#4277 체결 로그 행 — 종목명·수량·체결가·상세 2줄 배치(상세 늘 보이게) · 다크 툴팁 */
+#logBox .tl-row.fill{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"t side name ret pnl" "detail detail detail strat strat";align-items:center;column-gap:4px;row-gap:0;white-space:normal;overflow:hidden;padding:2px 3px 2px 9px}
+#logBox .tl-row.fill .tl-t{grid-area:t}
+#logBox .tl-row.fill .tl-side{grid-area:side}
+#logBox .tl-row.fill .tl-name{grid-area:name;min-width:0;max-width:100%;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+#logBox .tl-row.fill .tl-ret{grid-area:ret;min-width:0;flex:none;white-space:nowrap}
+#logBox .tl-row.fill .tl-pnl{grid-area:pnl;min-width:0;flex:none;white-space:nowrap}
+#logBox .tl-row.fill .tl-ret.fqty,#logBox .tl-row.fill .tl-pnl.fpx{color:#dbe5f0}
+#logBox .tl-row.fill .tl-strat{grid-area:strat;justify-content:flex-end;min-width:0;overflow:hidden}
+#logBox .tl-row.fill .tl-strat .sb-name{max-width:84px}
+#logBox .tl-row.fill .tl-detail{grid-area:detail;display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#8d99a8;font-size:12px}
+#logBox .tl-row.fill .tl-detail:empty{display:none}
+.dark-tip{position:fixed;z-index:9999;max-width:380px;padding:6px 9px;border-radius:6px;background:#101720;border:1px solid #2c3a4b;color:#e6edf5;font-size:12px;line-height:1.5;box-shadow:0 8px 22px rgba(0,0,0,.6);pointer-events:none;white-space:normal;word-break:break-word;text-align:left}
+.dark-tip[hidden]{display:none}
+/* #4268 4번: 하단 `자동 스크롤 · 분석 로그 · 3초마다 갱신` 줄 아래 잘림 — 위아래 여백 확보 */
+.log-panel>.toolbar{padding:3px 6px 4px;min-height:35px;box-sizing:border-box}
+</style>
 
 <script>
 "use strict";
@@ -15976,21 +15997,20 @@ function renderPositions(s){
   const ps = $("posSub"); if (ps) ps.textContent = midCntText(rows.length);
   if ($("posRight")) $("posRight").textContent = "";
   const wrap = $("posWrap"); if (!wrap) return;
-  /* #4099: 종목 열 폭 확대 · 수량/평단 여백 조절 · 손절/익절 기준 한 줄 — 고정 열 너비 + 남는 폭은 종목·기준이 나눠 갖는다 */
-  const head = `<colgroup><col class="pc-mode"><col class="pc-name"><col class="pc-strat"><col class="pc-qty"><col class="pc-avg"><col class="pc-date"><col class="pc-basis"></colgroup>` +
-    `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="c-ctr">매수일</th><th>손절 / 익절 기준</th></tr></thead>`;
+  /* #4362·#4251: 손절/익절 기준 컬럼 삭제 · 평단과 매수일 사이 수익률·수익금액 2컬럼 추가 · 모드 배지 폭 확보 · 전략/평단 말줄임 완화 */
+  const head = `<colgroup><col class="pc-mode"><col class="pc-name"><col class="pc-strat"><col class="pc-qty"><col class="pc-avg"><col class="pc-ret"><col class="pc-pnl"><col class="pc-date"></colgroup>` +
+    `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="num">수익률</th><th class="num">수익금액</th><th class="c-ctr">매수일</th></tr></thead>`;
   if (!rows.length){
-    wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody><tr class="empty-row"><td colspan="7">보유 종목이 없습니다 — 자동매매가 후보를 매수하면 여기에 나타납니다.</td></tr></tbody></table>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody><tr class="empty-row"><td colspan="8">보유 종목이 없습니다 — 자동매매가 후보를 매수하면 여기에 나타납니다.</td></tr></tbody></table>`;
     return;
   }
   const md = String((s.mode || mode || "dry"));
   const op = p => p.opened_date ? p.opened_date.slice(4,6)+"."+p.opened_date.slice(6,8) : "—";
-  const stdLadder = ((s.settings || {}).ladder || []).map(x => "+" + x[0] + "%").join(" ");
-  const basis = p => {
-    const labs = (p.ladder_labels || []).map((lb, i) => `<span class="step ${p.ladder_flags && p.ladder_flags[i] ? "done" : ""}" title="${esc(lb)} ${p.ladder_flags && p.ladder_flags[i] ? "완료" : "미완료"}">${esc(lb)}</span>`).join(" ");
-    return `<span class="pos-basis"><span class="pb-stop">손절 <b>${p.stop_px ? won(p.stop_px) : "—"}</b></span>`
-      + ((labs || stdLadder) ? `<span class="ladder">${labs || esc(stdLadder)}</span>` : "") + `</span>`;
-  };
+  /* #4362: 수익률·수익금액 — 서버 ret_pct·pnl_amount 우선, 없으면 현재가·평단으로 계산(시세가 없으면 —) */
+  const pret = p => (p.ret_pct != null && p.ret_pct !== "") ? Number(p.ret_pct)
+    : ((p.current != null && Number(p.avg_price) > 0) ? (Number(p.current) / Number(p.avg_price) - 1) * 100 : null);
+  const pamt = p => (p.pnl_amount != null && p.pnl_amount !== "") ? Number(p.pnl_amount)
+    : ((p.current != null && Number(p.avg_price) > 0) ? (Number(p.current) - Number(p.avg_price)) * (Number(p.qty) || 0) : null);
   /* 권리 이벤트 보류 종목에만 배지·수동 해제 버튼 (보류가 아니면 기존과 완전히 동일) */
   const caBadge = p => p.corp_action_hold
     ? ` <span class="ca-badge" title="권리 이벤트(액면분할·권리락 등) 의심${p.corp_action_gap_pct != null ? ` · ${esc(p.corp_action_gap_pct)}%` : ""}${p.corp_action_reason ? " · " + esc(p.corp_action_reason) : ""} — 이 종목만 자동 손절·추가매수·매도 보류 중">권리 확인 중</span>`
@@ -16009,8 +16029,9 @@ function renderPositions(s){
       <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략")}</td>
       <td class="num">${n(p.qty)}주</td>
       <td class="num">${won(p.avg_price)}</td>
-      <td class="c-ctr">${op(p)}${p.held_days!=null?` <span class="dim">(${p.held_days}일)</span>`:""}</td>
-      <td class="l">${basis(p)}</td>
+      <td class="num ${cls(pret(p))}">${pct(pret(p))}</td>
+      <td class="num ${cls(pamt(p))}">${signedWon(pamt(p))}</td>
+      <td class="c-ctr pos-date-td">${op(p)}${p.held_days!=null?`<span class="pos-held">${p.held_days}일</span>`:""}</td>
     </tr>`).join("") + `</tbody></table>`;
   wrap.querySelectorAll(".pos-tr[data-code]").forEach(el=>{
     el.onclick = () => selectSymbol(el.dataset.code);
@@ -16636,19 +16657,25 @@ function tlRow(it, showDate){
     const f = it.fill;
     const isSell = f.side === "sell";
     const ret = fillRetPct(f);
-    const retTxt = isSell ? pct(ret) : "—";
-    const pnlTxt = isSell ? signedWon(f.pnl) : "—";
-    const retCls = isSell ? cls(ret) : "zero";
-    const pnlCls = isSell ? cls(f.pnl) : "zero";
+    /* #4268: 매수 줄은 수익률·수익금액이 없어 `—`로 비던 자리를 실제 수량·체결가로 보여 준다(매도 줄은 기존 수익률·수익금액 그대로) */
+    const qtyTxt = n(f.qty) + "주";
+    const pxTxt = won(f.price);
+    const retTxt = isSell ? pct(ret) : qtyTxt;
+    const pnlTxt = isSell ? signedWon(f.pnl) : pxTxt;
+    const retCls = isSell ? cls(ret) : "fqty";
+    const pnlCls = isSell ? cls(f.pnl) : "fpx";
     const strat = f.strategy || rowStrategy(f.code, f.reason);
     const sLab = isSell ? "매도전략" : "매수전략";
     /* #4626~#4633·#4638: 탭 이름(스윙/단타) 대신 실제 매수·매도 전략 이름 */
     const sName = strategyNameFor(f, isSell ? "sell" : "buy", strat === "scalp" ? "scalp" : "swing");
     const sideLbl = f.side_label || (isSell ? "매도" : "매수");
     const name = f.name || "—";
-    const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원` + (f.reason ? ` · ${f.reason}` : "");
-    const tip = `${tlTimeLabel(it)} · ${sideLbl} · ${name} · ${retTxt} · ${pnlTxt} · ${sLab} ${sName} · ${detail} · 클릭하면 이 종목 차트로 바뀝니다`;
-    /* #3398·#3403~#3405·#3409: 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략(매수 줄=매수전략, 매도 줄=매도전략) */
+    const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원` + ((f.reason && String(f.reason).trim() !== String(sName).trim()) ? ` · ${f.reason}` : "");
+    /* #4268: 둘째 줄 상세 — 매수 줄은 수량·체결가를 첫 줄에 보여 주므로 금액만, 매도 줄은 수량·체결가·금액을 보여 준다(늘 보이게) */
+    const detailShow = isSell ? `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원` : `${n(f.amount)}원`;
+    /* #4277: 툴팁은 다크 커스텀 툴팁으로 표시 — 같은 수량·가격을 두 번 적지 않게 정리 */
+    const tip = `${tlTimeLabel(it)} · ${sideLbl} · ${name} · ${sLab} ${sName} · ${detail}` + (isSell ? ` · 수익률 ${retTxt} · 수익금 ${pnlTxt}` : "") + " · 클릭하면 이 종목 차트로 바뀝니다";
+    /* #3398·#3403~#3405·#3409: 시간 → (모드·구분) → 종목명 → (매수: 수량·체결가 / 매도: 수익률·수익금액) → 전략 → 상세(둘째 줄) */
     return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}${dateCls}" data-code="${esc(f.code || "")}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
       `<span class="tl-t">${tlTimeCell(it, showDate)}</span>` +
       `<span class="tl-side">${modeBadge(it.mode)}<span class="badge ${isSell ? "ok" : "info"}">${esc(sideLbl)}</span></span>` +
@@ -16656,7 +16683,7 @@ function tlRow(it, showDate){
       `<span class="tl-ret num ${retCls}">${esc(retTxt)}</span>` +
       `<span class="tl-pnl num ${pnlCls}">${esc(pnlTxt)}</span>` +
       `<span class="tl-strat"><em class="tl-slab">${sLab}</em>${stratChip(strat, sName, sLab + " " + sName)}</span>` +
-      `<span class="tl-detail">${esc(detail)}</span></div>`;
+      `<span class="tl-detail">${esc(detailShow)}</span></div>`;
   }
   const lst = logStrategy(it.body);
   const lsnm = logStratName(it.body);
@@ -16675,6 +16702,62 @@ function tlRow(it, showDate){
   return `<div class="tl-row ${it.kind}${it.mode ? " mode-" + it.mode : ""}${isRateSum ? " rate-sum" : ""}${codeM ? " clickable" : ""}${dateCls}"${codeM ? ` data-code="${esc(codeM)}"` : ""} data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(bodyShow)}" title="${esc(fullTitle.trim())}">` +
          `<span class="tl-t">${tlTimeCell(it, showDate)}</span><span class="tl-x">${sb}${esc(bodyShow)}</span></div>`;
 }
+/* #4277: 로그 행 호버 툴팁 — 브라우저 기본 흰색 툴팁 대신 다크 테마(어두운 배경·앓은 테두리·밝은 글자·최대 폭 제한) 커스텀 툴팁 */
+const DTIP = {el: null};
+function darkTipEl(){
+  let t = $("darkTip");
+  if (!t){
+    t = document.createElement("div");
+    t.id = "darkTip"; t.className = "dark-tip"; t.setAttribute("role", "tooltip"); t.hidden = true;
+    document.body.appendChild(t);
+  }
+  return t;
+}
+function darkTipHide(){
+  DTIP.el = null;
+  const t = $("darkTip"); if (t) t.hidden = true;
+}
+function darkTipPlace(x, y){
+  const t = $("darkTip"); if (!t || t.hidden) return;
+  const pad = 8, r = t.getBoundingClientRect();
+  let lx = x + 14, ty = y + 16;
+  if (lx + r.width > window.innerWidth - pad) lx = Math.max(pad, x - r.width - 12);
+  if (ty + r.height > window.innerHeight - pad) ty = Math.max(pad, y - r.height - 12);
+  t.style.left = Math.round(lx) + "px"; t.style.top = Math.round(ty) + "px";
+}
+function darkTipShow(el, text, x, y){
+  if (!text){ darkTipHide(); return; }
+  const t = darkTipEl();
+  t.textContent = text; t.hidden = false;
+  DTIP.el = el;
+  darkTipPlace(x, y);
+}
+function darkTipTarget(node){
+  if (!node || !node.closest) return null;
+  return node.closest("#logBox .tl-row[data-dtip], #logBox .tl-row[title]");
+}
+document.addEventListener("mouseover", (ev) => {
+  const el = darkTipTarget(ev.target); if (!el) return;
+  const tip = el.getAttribute("data-dtip") || el.getAttribute("title") || "";
+  if (!tip) return;
+  if (!el.hasAttribute("data-dtip")) el.setAttribute("data-dtip", tip);   // 기존 말풍선 CSS 규칙과 겹치지 않게 별도 속성 이름
+  el.removeAttribute("title");        // 기본 흰색 툴팁이 겹쳐 뜨지 않게 잠시 벗긴다(마우스를 떼면 복구)
+  darkTipShow(el, tip, ev.clientX, ev.clientY);
+});
+document.addEventListener("mousemove", (ev) => {
+  if (!DTIP.el) return;
+  if (!document.contains(DTIP.el)){ darkTipHide(); return; }
+  darkTipPlace(ev.clientX, ev.clientY);
+});
+document.addEventListener("mouseout", (ev) => {
+  const el = darkTipTarget(ev.target);
+  if (!el || el !== DTIP.el) return;
+  if (ev.relatedTarget && el.contains(ev.relatedTarget)) return;
+  darkTipHide();
+  if (!el.hasAttribute("title")){ const t = el.getAttribute("data-dtip"); if (t) el.setAttribute("title", t); }
+});
+document.addEventListener("scroll", () => darkTipHide(), true);
+window.addEventListener("blur", () => darkTipHide());
 function paintNewLogsBtn(){
   const b = $("btnNewLogs"); if (!b) return;
   if (LOGW.newCount > 0){ b.hidden = false; b.textContent = `새 로그 ${LOGW.newCount}개`; }
@@ -16695,6 +16778,7 @@ if ($("logBox")) $("logBox").addEventListener("scroll", () => {
 if ($("autoScroll")) $("autoScroll").addEventListener("change", () => { LOGW.ready = false; LOGW.newCount = 0; paintNewLogsBtn(); renderLogs(state || {}); });
 function renderLogs(s){
   const box = $("logBox"); if (!box) return;
+  darkTipHide();
   let {lines, fills, all} = logItems(s);
   // #2177·#2189: 모드별 필터(모두 | 가상 | 모의 | 실전) — 해당 모드 줄만 남긴다
   const _lm = ["all", "dry", "live", "real"].includes(LOGW.mode) ? LOGW.mode : "all";
