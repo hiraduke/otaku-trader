@@ -8116,7 +8116,7 @@ def build_rule_scan(cfg, body):
 # ---------------------------------------------------------------- 종목 찾기(조건검색) — 저장 조건 · 지금 찾기 (읽기 전용 · 주문·자동매매 없음)
 FINDER_COND_KEY = "stock_finder_conditions"
 FINDER_NAME_MAX = 30
-FINDER_ACCOUNT_ITEMS = frozenset({"avg_price", "holding_peak", "holding_low", "buy_price", "days_since_buy"})
+FINDER_ACCOUNT_ITEMS = frozenset({"avg_price", "holding_peak", "holding_low", "buy_price", "days_since_buy", "close_avg_point"})
 FINDER_BARS_LIMIT = 260
 FINDER_MIN_BARS = 30
 FINDER_MAX_RESULTS = 500
@@ -8454,8 +8454,10 @@ def build_stock_finder_scan(cfg, body):
         old = names.get(s["code"], ("", ""))
         if not old[0]:
             names[s["code"]] = (s.get("name") or "", s.get("market") or old[1])
-    need_tfs = sorted({r.get("tf") for r in rows if r.get("tf") in ("1m", "3m", "5m", "10m", "15m")})
-    any_tf = any(r.get("tf") for r in rows)
+    # #5126: 행 tf 는 ①(왼쪽) 주기 표시용 — ②(오른쪽) 지표만 분봉이어도 그 주기를 수집한다.
+    _req_tfs = rule_engine.rows_tfs(rows)
+    need_tfs = sorted(t for t in _req_tfs if t in ("1m", "3m", "5m", "10m", "15m"))
+    any_tf = bool(_req_tfs) or any(r.get("tf") for r in rows)
     items = []
     scanned = skipped = 0
     sql = ("SELECT code,date,o,h,l,c,v,t FROM ("
