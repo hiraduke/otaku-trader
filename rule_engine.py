@@ -1508,6 +1508,9 @@ def _eztp_item_value(ref, s, i, pos):
     key = str(ref.get("item") or "close")
     off = max(0, _i(ref.get("offset"), 0))
     p = ref.get("params") if isinstance(ref.get("params"), dict) else {}
+    # 전일 계열(prev_*)은 지표 이름 자체가 '1봉 전'을 뜻한다 — 봉 전(offset)을 또 차감하지 않는다.
+    # offset 0(템플릿 기본)과 offset 1('전일 종가(일봉 1봉 전)') 모두 i-1, offset 2 는 i-2.
+    prev_back = max(1, off)
     j = i - off
     if j < 0 or j >= s.n:
         return None, "봉 없음"
@@ -1522,20 +1525,21 @@ def _eztp_item_value(ref, s, i, pos):
         if key == "low":
             return s.l[j], f"저가 {s.l[j]:,.0f}원"
         if key == "daily_prev_close":
-            v = s.daily_prev_close_at(j, pos)
+            v = s.daily_prev_close_at(i - (prev_back - 1), pos)
             if v is None:
                 return None, "전일 일봉 종가 없음"
             return v, f"전일 일봉 종가 {v:,.0f}원"
         if key == "prev_close" and s.is_intraday():
-            v = s.daily_prev_close_at(j, pos)
+            v = s.daily_prev_close_at(i - (prev_back - 1), pos)
             if v is None:
                 return None, "전일 일봉 종가 없음"
             return v, f"전일 일봉 종가 {v:,.0f}원"
         if key in ("prev_close", "prev_open", "prev_high", "prev_low"):
-            if j <= 0:
+            jp = i - prev_back
+            if jp < 0 or jp >= s.n:
                 return None, "전일 봉 없음"
             k = {"prev_close": "c", "prev_open": "o", "prev_high": "h", "prev_low": "l"}[key]
-            v = getattr(s, k)[j - 1]
+            v = getattr(s, k)[jp]
             return v, f"{el} {v:,.0f}원"
         if key in ("period_high", "period_low"):
             ln = max(0, _i(p.get("rangeStart"), 20))

@@ -2802,6 +2802,262 @@ console.log(JSON.stringify(out));
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_finder_5126_fixes():
+    print("\n[26] #5126 종목찾기 1차 버그수정 — prev_close 이중 차감 · close_avg_point 차단 · need_tfs right.tf · 59개 템플릿 전수 검증 · selftest_v205 CI 편입")
+    import copy
+    import datetime
+    import web_dashboard as wd
+    import rule_engine as re_
+    import data_collector as dc
+    src = _read("web_dashboard.py")
+    wf = _read(".github/workflows/selftest.yml")
+
+    _wf_v205 = ("python selftest_v205.py" in wf and "selftest_v205" in wf)
+    _r204_v205 = "selftest_v205.py" in _read("selftest_v204.py")
+    check("#5126 CI 편입 — .github/workflows/selftest.yml 에 selftest_v205 단계 포함(또는 selftest_v204 가 selftest_v205.py 실행)",
+          _wf_v205 or _r204_v205, f"workflow={_wf_v205} v204={_r204_v205}")
+
+    # 1) prev_* 이중 차감 — 합성 일봉: offset 0·1 모두 i-1, offset 2 는 i-2
+    day = [{"d": f"202601{k + 1:02d}", "o": 1000.0 + k, "h": 2000.0 + k, "l": 500.0 + k,
+            "c": 1000.0 + k, "v": 100 + k, "t": (1000.0 + k) * (100 + k)} for k in range(40)]
+    day[-3]["c"], day[-2]["c"], day[-1]["c"] = 20000.0, 10000.0, 11500.0
+    sd = re_.Series(day, tf="1d")
+    i_last = sd.n - 1
+    prev_ok, prev_detail = True, {}
+    for item, attr in (("prev_close", "c"), ("prev_open", "o"), ("prev_high", "h"), ("prev_low", "l")):
+        arr = getattr(sd, attr)
+        v0 = re_._eztp_item_value({"item": item, "offset": 0}, sd, i_last, None)[0]
+        v1 = re_._eztp_item_value({"item": item, "offset": 1}, sd, i_last, None)[0]
+        v2 = re_._eztp_item_value({"item": item, "offset": 2}, sd, i_last, None)[0]
+        prev_ok = prev_ok and (v0 == arr[i_last - 1] and v1 == arr[i_last - 1] and v2 == arr[i_last - 2])
+        prev_detail[item] = (v0, v1, v2, arr[i_last - 1], arr[i_last - 2])
+    check("#5126 prev_close·prev_open·prev_high·prev_low 이중 차감 수정 — offset 0·1 모두 i-1 · offset 2 는 i-2",
+          prev_ok, str(prev_detail)[:200])
+    d0 = re_._eztp_item_value({"item": "daily_prev_close", "offset": 0}, sd, i_last, None)[0]
+    d1 = re_._eztp_item_value({"item": "daily_prev_close", "offset": 1}, sd, i_last, None)[0]
+    d2 = re_._eztp_item_value({"item": "daily_prev_close", "offset": 2}, sd, i_last, None)[0]
+    check("#5126 daily_prev_close — offset 0·1 모두 전일 종가(i-1) · offset 2 는 i-2",
+          d0 == sd.c[i_last - 1] and d1 == sd.c[i_last - 1] and d2 == sd.c[i_last - 2],
+          f"{d0}/{d1}/{d2} vs {sd.c[i_last - 1]}/{sd.c[i_last - 2]}")
+
+    # 분봉 — prev_close·daily_prev_close 는 전일 일봉 종가 · prev_high/low/open 은 직전 분봉
+    mb = []
+    for k in range(5):
+        mb.append({"d": f"202601300{900 + k:03d}", "o": 100.0 + k, "h": 110.0 + k, "l": 90.0 + k,
+                   "c": 100.0 + k, "v": 10, "t": 1000.0})
+    for k in range(10):
+        mb.append({"d": f"2026013109{k:02d}", "o": 200.0 + k, "h": 210.0 + k, "l": 190.0 + k,
+                   "c": 200.0 + k, "v": 10, "t": 1000.0})
+    sm = re_.Series(mb, tf="1m")
+    im = sm.n - 1
+    pc0 = re_._eztp_item_value({"item": "prev_close", "offset": 0}, sm, im, None)[0]
+    pc1 = re_._eztp_item_value({"item": "prev_close", "offset": 1}, sm, im, None)[0]
+    dc1 = re_._eztp_item_value({"item": "daily_prev_close", "offset": 1}, sm, im, None)[0]
+    ph0 = re_._eztp_item_value({"item": "prev_high", "offset": 0}, sm, im, None)[0]
+    ph1 = re_._eztp_item_value({"item": "prev_high", "offset": 1}, sm, im, None)[0]
+    ph2 = re_._eztp_item_value({"item": "prev_high", "offset": 2}, sm, im, None)[0]
+    prev_day_close = sm.c[4]
+    check("#5126 분봉 — prev_close·daily_prev_close offset 0·1 모두 전일 일봉 종가 · prev_high offset 0·1 은 직전 분봉(i-1)·offset 2 는 i-2",
+          pc0 == prev_day_close and pc1 == prev_day_close and dc1 == prev_day_close
+          and ph0 == sm.h[im - 1] and ph1 == sm.h[im - 1] and ph2 == sm.h[im - 2],
+          f"pc={pc0}/{pc1}/{dc1} prev_day={prev_day_close} ph={ph0}/{ph1}/{ph2}")
+
+    d = tempfile.mkdtemp(prefix="otk_v205_5126_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+
+        def ezrow(left, op, right):
+            return {"on": True, "join": "AND", "key": "eztp",
+                    "params": {"eztp": {"left": left, "op": op, "right": right}}, "tf": "1d"}
+
+        # 2) 장대양봉검색 — 종가(일봉 0봉 전) ≥ 전일 종가(일봉 1봉 전)의 +10%
+        jang_rows = [ezrow({"item": "close", "tf": "1d", "offset": 0}, "gte",
+                           {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10})]
+        jang, jang_problem = wd.save_finder_condition(wl, doc, {"name": "장대양봉검색", "rows": jang_rows})
+        check("#5126 장대양봉검색 조건 저장 — ② 전일 종가 offset 1·보정 +10% 그대로 정규화(검색 조건 통과)",
+              bool(jang) and jang_problem is None
+              and jang["rows"][0]["params"]["eztp"]["right"]["item"] == "prev_close"
+              and jang["rows"][0]["params"]["eztp"]["right"]["offset"] == 1
+              and jang["rows"][0]["params"]["eztp"]["right"]["pct"] == 10.0, str(jang_problem))
+        doc, _ = wd.load_watchlist_doc(wl)
+
+        # 3) close_avg_point — 계좌 지표로 차단(조용한 0 종목 방지)
+        cap_r = wd.save_finder_condition(wl, doc, {"name": "평단지점", "rows": [ezrow(
+            {"item": "close", "tf": "1d", "offset": 0}, "gte",
+            {"kind": "item", "item": "close_avg_point", "tf": "1d", "offset": 1, "pct": 0, "params": {"point": 50}})]})[1]
+        cap_l = wd.save_finder_condition(wl, doc, {"name": "평단지점L", "rows": [ezrow(
+            {"item": "close_avg_point", "tf": "1d", "offset": 0}, "gte",
+            {"kind": "value", "value": 10000, "unit": "원"})]})[1]
+        raw_doc = {wd.FINDER_COND_KEY: [{"name": "평단지점", "rows": [ezrow(
+            {"item": "close", "tf": "1d", "offset": 0}, "gte",
+            {"kind": "item", "item": "close_avg_point", "tf": "1d", "offset": 1, "pct": 0, "params": {"point": 50}})]}]}
+        check("#5126 close_avg_point 가 FINDER_ACCOUNT_ITEMS 포함 — ①·② 어느 쪽이든 검색 조건 저장 거부(계좌 지표) · 이미 저장된 손상 조건은 불러오기에서 건너뜀",
+              "close_avg_point" in wd.FINDER_ACCOUNT_ITEMS
+              and cap_r and "계좌 지표" in cap_r and "종가~평균단가 지점" in cap_r
+              and cap_l and "계좌 지표" in cap_l
+              and wd.load_finder_conditions(raw_doc) == [],
+              f"r={cap_r} l={cap_l}")
+
+        # 4) ②번 지표만 1분봉 — right.tf 보존·need_tfs 포함
+        rt_rows = [ezrow({"item": "trade_value", "tf": "1d", "offset": 0}, "gte",
+                         {"kind": "item", "item": "trade_value", "tf": "1m", "offset": 0, "pct": 0})]
+        rt_cond, rt_problem = wd.save_finder_condition(wl, doc, {"name": "②오른쪽 1분봉", "rows": rt_rows})
+        rt_rows_n = (rt_cond or {}).get("rows") or []
+        check("#5126 ②번 지표만 1분봉 — normalize_finder_rows 가 right.tf(1m) 보존 · rows_tfs 가 1d+1m · 행 tf 는 ① 표시용 1d",
+              bool(rt_cond) and rt_problem is None and bool(rt_rows_n)
+              and rt_rows_n[0].get("tf") == "1d"
+              and rt_rows_n[0]["params"]["eztp"]["right"].get("tf") == "1m"
+              and re_.rows_tfs(rt_rows_n) == {"1d", "1m"},
+              f"{rt_problem} {rt_rows_n[0]['params']['eztp']['right'] if rt_rows_n else None}")
+        check("#5126 build_stock_finder_scan — need_tfs 를 rule_engine.rows_tfs(rows) 로 산출해 ②번 지표 분봉 주기도 수집",
+              "rule_engine.rows_tfs(rows)" in src and "_req_tfs" in src
+              and "need_tfs = sorted(t for t in _req_tfs" in src, "")
+
+        # 5) 합성 캐시 — 장대양봉·②번 1분봉 지금 찾기
+        data_dir = os.path.join(d, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        db = dc.cache_db_path(data_dir)
+        dc.ensure_schema(db)
+        d_start = datetime.date(2026, 10, 1)
+
+        def mk_bars(last_closes):
+            out, dd = [], d_start
+            while len(out) < 37:
+                if dd.weekday() < 5:
+                    out.append({"d": dd.strftime("%Y%m%d"), "o": 10000.0, "h": 10100.0, "l": 9900.0,
+                                "c": 10000.0, "v": 100000, "t": 1_000_000_000.0})
+                dd += datetime.timedelta(days=1)
+            for j, cc in enumerate(last_closes):
+                out[-3 + j].update({"o": cc * 0.95, "h": cc * 1.01, "l": cc * 0.94, "c": cc,
+                                    "v": 100000, "t": 1_000_000_000.0 * (j + 1)})
+            return out
+
+        b101 = mk_bars([20000.0, 10000.0, 11500.0])
+        b102 = mk_bars([9000.0, 10000.0, 10500.0])
+        b103 = mk_bars([8000.0, 10000.0, 11000.0])
+        for code, bars_ in (("000101", b101), ("000102", b102), ("000103", b103)):
+            dc.save_daily_bars(db, code, bars_)
+        base8 = b101[-1]["d"]
+        scan_jang = wd.build_stock_finder_scan({"watchlist": wl, "data_dir": data_dir}, {"id": jang["id"]})
+        _s101 = re_.Series(b101, tf="1d")
+        _v_prev1 = re_._eztp_item_value({"item": "prev_close", "offset": 1}, _s101, _s101.n - 1, None)[0]
+        jang_codes = sorted(x["code"] for x in scan_jang["items"])
+        check("#5126 장대양봉검색 지금 찾기 — 000101(전전일 20,000·전일 10,000·오늘 11,500) 과 000103(+10.0%) 만 · count > 0 · prev_close offset 1 은 i-1(10,000) 사용(i-2 20,000 아님)",
+              scan_jang.get("ok") is True and scan_jang.get("count") == 2
+              and jang_codes == ["000101", "000103"]
+              and _v_prev1 == 10000.0 and _v_prev1 != b101[-3]["c"],
+              f"count={scan_jang.get('count')} codes={jang_codes} prev1={_v_prev1}")
+
+        b104 = mk_bars([9900.0, 10000.0, 10100.0])
+        b104[-1]["t"] = 20_000_000_000.0
+        b105 = mk_bars([9900.0, 10000.0, 10100.0])
+        b105[-1]["t"] = 20_000_000_000.0
+        dc.save_daily_bars(db, "000104", b104)
+        dc.save_daily_bars(db, "000105", b105)
+        mbars = [{"ts": f"{base8}09{k:02d}", "o": 10100, "h": 10110, "l": 10090, "c": 10100,
+                  "v": 10, "t": 115000} for k in range(30)]
+        dc.save_minute_bars(db, "000104", mbars)
+        scan_rt = wd.build_stock_finder_scan({"watchlist": wl, "data_dir": data_dir}, {"id": rt_cond["id"]})
+        rt_codes = [x["code"] for x in scan_rt["items"]]
+        check("#5126 ②번 지표만 1분봉 조건 지금 찾기 — 1분봉이 있는 000104 만 매칭 · 1분봉 없는 000105 는 비교 불가로 제외(need_tfs 에 1m 포함)",
+              scan_rt.get("ok") is True and scan_rt.get("count") == 1 and rt_codes == ["000104"],
+              f"count={scan_rt.get('count')} codes={rt_codes}")
+
+        # 6) EZTP 59개 템플릿 전수 검증
+        templates = re_.EZTP_TEMPLATES
+        check("#5126 EZTP 템플릿 전수 목록 — 59개(중복 id 없음) · eztp_payload 도 59개 그대로",
+              len(templates) == 59 and len({t["id"] for t in templates}) == 59
+              and len(re_.eztp_payload().get("templates") or []) == 59, f"{len(templates)}")
+
+        def _fill(ez):
+            ez = copy.deepcopy(ez)
+            r = ez.get("right") or {}
+            if r.get("kind") == "item":
+                if r.get("pct") is None:
+                    r["pct"] = 0
+                if ez.get("op") == "between" and r.get("pct2") is None:
+                    r["pct2"] = 10
+            else:
+                if r.get("value") is None:
+                    r["value"] = 100
+                if ez.get("op") == "between" and r.get("value2") is None:
+                    r["value2"] = 200
+            return ez
+
+        tb = []
+        for k in range(80):
+            base = 1000.0 + k * 20.0
+            tb.append({"d": f"2026{k // 28 + 1:02d}{k % 28 + 1:02d}", "o": base - 5, "h": base + 30,
+                       "l": base - 30, "c": base + 10, "v": 100000 + k * 100, "t": 1_000_000_000 + k * 1000})
+        ts = re_.Series(tb, tf="1d")
+        ti = ts.n - 1
+
+        tpl_norm_fail, tpl_eval_fail, tpl_gate_fail, acct_ids = [], [], [], []
+        for tpl in templates:
+            rows_n = []
+            has_acct = False
+            for raw in tpl["rows"]:
+                ez = _fill(raw)
+                for side in ("left", "right"):
+                    ref = ez.get(side) or {}
+                    if ref.get("kind") != "value" and str(ref.get("item") or "") in wd.FINDER_ACCOUNT_ITEMS:
+                        has_acct = True
+                try:
+                    nz = re_.normalize_eztp_cond(ez)
+                except Exception as e:
+                    tpl_norm_fail.append((tpl["id"], type(e).__name__ + ":" + str(e)[:40]))
+                    continue
+                rows_n.append({"on": True, "join": "AND", "key": "eztp", "params": {"eztp": nz}, "tf": "1d"})
+            if not rows_n:
+                continue
+            if has_acct:
+                acct_ids.append(tpl["id"])
+                try:
+                    wd.normalize_finder_rows(rows_n, "")
+                    tpl_gate_fail.append(tpl["id"])
+                except ValueError as e:
+                    if "계좌 지표" not in str(e):
+                        tpl_gate_fail.append(tpl["id"])
+            else:
+                try:
+                    wd.normalize_finder_rows(rows_n, "")
+                except ValueError as e:
+                    tpl_gate_fail.append((tpl["id"], str(e)[:50]))
+                for r in rows_n:
+                    try:
+                        ok, txt = re_._ev_eztp(ts, r["params"], ti, None, mtf=None, base_i=ti, base_tf="1d")
+                        if not isinstance(ok, bool) or not isinstance(txt, str) or not txt:
+                            tpl_eval_fail.append((tpl["id"], str(txt)[:40]))
+                    except Exception as e:
+                        tpl_eval_fail.append((tpl["id"], type(e).__name__))
+        check("#5126 EZTP 59개 템플릿 전수 검증 — 전 템플릿 정규화 통과 · 계좌 지표 10개(close_avg_point 포함)는 종목찾기 저장 거부 · 나머지 49개 템플릿 합성 일봉 평가 무예외(bool+문구 반환)",
+              not tpl_norm_fail and not tpl_eval_fail and not tpl_gate_fail
+              and len(acct_ids) == 10 and "close_avg_point" in acct_ids
+              and len(acct_ids) + 49 == 59,
+              f"norm={tpl_norm_fail[:3]} eval={tpl_eval_fail[:3]} gate={tpl_gate_fail[:3]} acct={len(acct_ids)}")
+
+        prev_tpls = [t for t in templates
+                     if any((r.get("right") or {}).get("item") in ("prev_close", "prev_open", "prev_high", "prev_low")
+                            for r in t["rows"])]
+        pt_ok = sorted(t["id"] for t in prev_tpls) == ["break_prev_day_high", "break_prev_day_low",
+                                                        "close_above_prev_close", "close_below_prev_close"]
+        for t in prev_tpls:
+            for raw in t["rows"]:
+                ez = _fill(raw)
+                for off in (0, 1):
+                    ez2 = copy.deepcopy(ez)
+                    ez2["right"]["offset"] = off
+                    nz = re_.normalize_eztp_cond(ez2)
+                    rv, _rt = re_._eztp_item_value(nz["right"], ts, ti, None)
+                    attr = {"prev_close": "c", "prev_high": "h", "prev_low": "l"}[nz["right"]["item"]]
+                    pt_ok = pt_ok and rv == getattr(ts, attr)[ti - 1]
+        check("#5126 prev_* 템플릿 4개(전일 종가 위/아래·전일 고가 돌파·전일 저가 이탈) — offset 0·1 모두 i-1 값으로 평가(이중 차감 없음)",
+              pt_ok, str(sorted(t["id"] for t in prev_tpls)))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
 
 def t_pr42_fixes():
     print("\n[15] #6696~#6716·#6727~#6745 PR #42 — EZTP 본문 백필 · 로그인 표 · 자료수신 안내 · 좌하단 카드/레일")
@@ -4168,6 +4424,7 @@ def main():
     t_pr30_eztp_presets_and_menu()
     t_owner_feedback_1223_static()
     t_stock_finder_search()
+    t_finder_5126_fixes()
     t_download_log_theme()
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()
