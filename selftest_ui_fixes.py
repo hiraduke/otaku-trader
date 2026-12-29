@@ -5365,6 +5365,251 @@ def t9_supply_ko_4066():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [11] #4362·#4251 보유종목 표 개편 · #4268 체결 로그 · #4277 다크 툴팁
+def t11_holdings_logs_4362():
+    """#4362·#4251 보유종목 표(수익률·수익금액 2컬럼 · 손절/익절 기준 삭제 · 모드 비겹침) + #4268 체결 로그 수량·체결가·종목명 + #4277 다크 툴팁 + #4268 4번 하단 줄 잘림."""
+    print("\n[11] #4362·#4251·#4268·#4277 보유종목 표 개편 · 체결 로그 가독성 · 다크 툴팁")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#4362·#4251 정적 — 보유종목 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · pc-ret/pc-pnl colgroup · 손절/익절 기준(pc-basis·basis·pos-basis) 삭제 · 수익색 cls()",
+          '<th class="num">수익률</th><th class="num">수익금액</th>' in src
+          and '<col class="pc-ret"><col class="pc-pnl">' in src
+          and 'pc-basis' not in src and 'pos-basis' not in src and '손절 / 익절 기준' not in src
+          and 'const pret = p =>' in src and 'const pamt = p =>' in src
+          and '${pct(pret(p))}' in src and '${signedWon(pamt(p))}' in src
+          and '${cls(pret(p))}' in src and '${cls(pamt(p))}' in src
+          and '#posTable .pc-mode{width:64px}' in src and '#posTable .pc-strat{width:60px}' in src
+          and '#posTable .pc-ret{width:44px}' in src and '#posTable .pc-pnl{width:57px}' in src
+          and '#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
+          and '#posTable .pos-held{' in src,
+          "")
+    check("#4268 정적 — 체결 로그 매수 줄 `— —` 대신 실제 수량·체결가(qtyTxt/pxTxt · fqty/fpx) · 상세(tl-detail) 늘 보임(숨김 규칙 제거 · 두 줄 그리드) · 종목명 폭 확보",
+          'const qtyTxt = n(f.qty) + "주";' in src and 'const pxTxt = won(f.price);' in src
+          and 'const retTxt = isSell ? pct(ret) : qtyTxt;' in src and 'const pnlTxt = isSell ? signedWon(f.pnl) : pxTxt;' in src
+          and '"fqty"' in src and '"fpx"' in src
+          and 'const detailShow = isSell ?' in src
+          and '#logBox .tl-row.fill{display:grid;' in src
+          and 'grid-template-areas:"t side name ret pnl" "detail detail detail strat strat"' in src
+          and '#logBox .tl-row.fill .tl-detail{grid-area:detail;display:block;' in src
+          and '.tl-row.fill .tl-detail{display:none}' not in src
+          and '#logBox .tl-row.fill .tl-name{grid-area:name;min-width:0;max-width:100%;' in src,
+          "")
+    check("#4277 정적 — 다크 커스텀 툴팁(#darkTip · 어두운 배경·얇은 테두리·밝은 글자·max-width:380px) · 호버 시 기본 title 잠시 벗김 → 떼면 복구 · 로그 행만 대상",
+          '.dark-tip{position:fixed;z-index:9999;max-width:380px;' in src
+          and 'background:#101720;border:1px solid #2c3a4b;color:#e6edf5' in src
+          and 't.id = "darkTip"' in src and 'function darkTipShow(' in src and 'function darkTipHide(' in src
+          and 'el.removeAttribute("title")' in src and 'el.setAttribute("title", t)' in src
+          and 'node.closest("#logBox .tl-row[data-dtip], #logBox .tl-row[title]")' in src
+          and 'data-tip' not in src.split("function darkTipTarget(")[1].split("function paintNewLogsBtn")[0]
+          and 'darkTipHide();\n  let {lines, fills, all} = logItems(s);' in src,
+          "")
+    check("#4268 4번 정적 — 하단 `자동 스크롤 · 분석 로그 · 3초마다 갱신` 줄(.log-panel>.toolbar) 위아래 여백 · min-height 35px",
+          '.log-panel>.toolbar{padding:3px 6px 4px;min-height:35px;box-sizing:border-box}' in src, "")
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4362)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=False)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4362)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.settings && typeof renderPositions === 'function'", timeout=20000)
+        time.sleep(0.9)
+        try:
+            pg.evaluate("clearTimeout(timer)")   # 3초 자동 갱신이 테스트 중 화면을 덮지 않게
+        except Exception:
+            pass
+        time.sleep(0.3)
+
+        pos = pg.evaluate(r"""(() => {
+            const fake = {mode:'dry', settings:{ladder:[[2,0.3],[4,0.4]]}, tables_by_mode:{dry:{positions:[
+              {code:'229640', name:'LS에코에너지', strategy:'swing', strategy_name:'수동 매수', qty:10, avg_price:58000, current:59900, ret_pct:3.28, pnl_amount:19000, opened_date:'20261224', held_days:5, mode:'dry', stop_px:55680, ladder_labels:['+2%','+4%'], ladder_flags:[false,false]},
+              {code:'005930', name:'삼성전자', strategy:'scalp', strategy_name:'RSI 돌파 매수', qty:3, avg_price:71300, current:70100, ret_pct:-1.68, pnl_amount:-3600, opened_date:'20261227', held_days:2, mode:'dry', stop_px:68450, ladder_labels:['+2%','+4%'], ladder_flags:[false,false]}], fills:[], realized_by_symbol:[]}}};
+            showPage('main'); showMidTab('pos'); renderPositions(fake);
+            const R = e => e.getBoundingClientRect();
+            const tbl = document.getElementById('posTable');
+            const ths = [...tbl.querySelectorAll('thead th')].map(x => x.innerText.trim());
+            const trs = [...tbl.querySelectorAll('tbody tr.pos-tr')];
+            const chip = tbl.querySelector('.mode-chip'), nm = tbl.querySelector('.pos-name'), nmB = tbl.querySelector('.pos-name b');
+            const c1 = trs[0].children, c2 = trs[1].children;
+            const out = {
+              ths, cols: tbl.querySelectorAll('colgroup col').length,
+              noBasis: tbl.querySelectorAll('.step, .pos-basis').length === 0 && !/손절|익절 기준/.test(tbl.innerText),
+              chipTxt: chip ? chip.innerText.trim() : '',
+              noOverlap: !!(chip && nm && R(chip).right <= R(nm).left + 0.5),
+              nameTxt: nmB ? nmB.innerText.trim() : '', nameW: nm ? Math.round(R(nm).width) : 0,
+              nameFits: !!(nm && nmB && R(nmB).right <= R(nm).right + 0.5),
+              tblOver: tbl.scrollWidth > tbl.clientWidth + 1, tblSw: tbl.scrollWidth, tblCw: tbl.clientWidth,
+              ret1: c1[5].innerText.trim(), ret1Cls: c1[5].className, pnl1: c1[6].innerText.trim(), pnl1Cls: c1[6].className,
+              ret2: c2[5].innerText.trim(), ret2Cls: c2[5].className, pnl2: c2[6].innerText.trim(), pnl2Cls: c2[6].className,
+              pnl1Clip: c1[6].scrollWidth > c1[6].clientWidth + 1,
+              ret1Clip: c1[5].scrollWidth > c1[5].clientWidth + 1,
+              date1: c1[7].innerText.replace(/\s+/g, ' ').trim(),
+              nodeCount: trs.length
+            };
+            renderPositions(state || {});
+            return out;
+        })()""")
+        check("#4362·#4251 1440px 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · `손절/익절 기준` 없음 · `가상 연습` 배지↔`LS에코에너지` 비겹침 · 종목명 잘림 없음 · 표 가로 넘침 0",
+              pos["ths"] == ["모드", "종목", "전략", "수량", "평단", "수익률", "수익금액", "매수일"]
+              and pos["cols"] == 8 and pos["noBasis"] and pos["nodeCount"] == 2
+              and pos["chipTxt"] == "가상 연습" and pos["noOverlap"] and pos["nameW"] >= 70
+              and pos["nameTxt"] == "LS에코에너지" and pos["nameFits"] and not pos["tblOver"]
+              and pos["date1"].startswith("12.24") and "5일" in pos["date1"],
+              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1")})[:360])
+        check("#4362·#4251 수익률·수익금액 — 양수 빨강(up)·음수 파랑(down) 기존 수익색 규칙 · 값 잘림 없음",
+              pos["ret1"] == "+3.28%" and "up" in pos["ret1Cls"] and pos["pnl1"] == "+19,000원" and "up" in pos["pnl1Cls"]
+              and pos["ret2"] == "-1.68%" and "down" in pos["ret2Cls"] and pos["pnl2"] == "-3,600원" and "down" in pos["pnl2Cls"]
+              and not pos["ret1Clip"] and not pos["pnl1Clip"],
+              str({k: pos[k] for k in ("ret1", "ret1Cls", "pnl1", "pnl1Cls", "ret2", "ret2Cls", "pnl2", "pnl2Cls")})[:300])
+
+        lg = pg.evaluate(r"""(() => {
+            const s = {fills: [
+                {ts:'2026-12-29T11:42:10', code:'229640', name:'LS에코에너지', side:'buy', side_label:'매수', strategy:'manual', strategy_name:'수동 매수', qty:10, price:58000, amount:580000, pnl:0, reason:'수동 매수', mode:'dry'},
+                {ts:'2026-12-29T10:15:33', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', strategy_name:'익절 래더 +2%', qty:3, price:74200, amount:222600, pnl:7800, reason:'전략매도[익절 래더 +2%](시뮬레이션)', mode:'dry'},
+                {ts:'2026-12-29T09:03:21', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'scalp', strategy_name:'RSI 돌파 매수', qty:3, price:71300, amount:213900, pnl:0, reason:'전략매수[RSI 돌파 매수](시뮬레이션)', mode:'dry'}],
+              logs:{file:'bot_20261229.log', lines:['[2026-12-29 09:00:01] [가상] 자동매매 감시 시작 — 가상 연습']}};
+            showLogTab('trade'); showLogMode('all'); renderLogs(s);
+            const R = e => e.getBoundingClientRect();
+            return [...document.querySelectorAll('#logBox .tl-row.fill')].map(r => {
+              const q = c => r.querySelector(c) || {};
+              const d = q('.tl-detail'), nm = q('.tl-name'), st = q('.tl-strat'), rt = q('.tl-ret'), pn = q('.tl-pnl');
+              return {cls: [...r.children].map(c => c.className.split(' ')[0]),
+                name: nm.innerText || '', nameClip: !!(nm && nm.scrollWidth > nm.clientWidth + 1), nameW: nm ? Math.round(R(nm).width) : 0,
+                ret: rt.innerText || '', retCls: rt.className || '', pnl: pn.innerText || '', pnlCls: pn.className || '',
+                detail: d.innerText || '', detailDisp: d ? getComputedStyle(d).display : '',
+                detailW: d ? Math.round(R(d).width) : 0,
+                detailBelow: !!(d && nm && R(d).top >= R(nm).bottom - 1),
+                rowOver: r.scrollWidth > r.clientWidth + 1,
+                stratRight: st ? Math.round(R(st).right) : 0, rowRight: Math.round(R(r).right),
+                title: r.title || ''};
+            });
+        })()""")
+        b1 = lg[0] if len(lg) > 0 else {}
+        s1 = lg[1] if len(lg) > 1 else {}
+        b2 = lg[2] if len(lg) > 2 else {}
+        check("#4268 체결 로그 — 매수 줄 `— —` 대신 실제 수량·체결가(10주·58,000원) · 종목명(LS에코에너지) 잘림 없음 · 상세(580,000원) 둘째 줄 늘 보임 · 행 넘침 0 · 7요소 순서 유지",
+              len(lg) == 3
+              and all(r["cls"][:6] == ["tl-t", "tl-side", "tl-name", "tl-ret", "tl-pnl", "tl-strat"] for r in lg)
+              and b1.get("name") == "LS에코에너지" and not b1.get("nameClip") and b1.get("nameW", 0) >= 70
+              and b1.get("ret") == "10주" and b1.get("pnl") == "58,000원"
+              and "—" not in (b1.get("ret", "") + b1.get("pnl", ""))
+              and "fqty" in b1.get("retCls", "") and "fpx" in b1.get("pnlCls", "")
+              and b1.get("detail") == "580,000원" and b1.get("detailDisp") == "block"
+              and b1.get("detailW", 0) > 0 and b1.get("detailBelow") and not b1.get("rowOver")
+              and b2.get("ret") == "3주" and b2.get("pnl") == "71,300원" and not b2.get("rowOver"),
+              str(b1)[:420])
+        check("#4268 체결 로그 매도 줄 — 수익률·수익금액(부호/색) 그대로 · 상세 `3주 @74,200원 · 222,600원` 늘 보임 · 행 넘침 0",
+              s1.get("name") == "삼성전자" and s1.get("ret") == "+3.63%" and s1.get("pnl") == "+7,800원"
+              and "up" in s1.get("retCls", "") and "up" in s1.get("pnlCls", "")
+              and s1.get("detail") == "3주 @74,200원 · 222,600원" and s1.get("detailDisp") == "block"
+              and s1.get("detailW", 0) > 0 and s1.get("detailBelow") and not s1.get("rowOver")
+              and s1.get("stratRight", 0) <= s1.get("rowRight", 0) + 1,
+              str(s1)[:420])
+
+        # #4277 다크 툴팁 — 체결 로그 행 호버
+        first = pg.query_selector("#logBox .tl-row.fill")
+        bb = first.bounding_box()
+        pg.mouse.move(bb["x"] + 140, bb["y"] + bb["height"] / 2)
+        pg.mouse.move(bb["x"] + 150, bb["y"] + bb["height"] / 2 + 2)
+        time.sleep(0.35)
+        tip = pg.evaluate(r"""(() => {
+            const t = document.getElementById('darkTip');
+            const r = document.querySelector('#logBox .tl-row.fill');
+            if (!t) return {exists: false};
+            const cs = getComputedStyle(t), b = t.getBoundingClientRect();
+            const m = (cs.backgroundColor.match(/\d+/g) || []).slice(0, 3).map(Number);
+            return {exists: true, hidden: t.hidden, text: t.textContent,
+                    bg: cs.backgroundColor, maxc: Math.max(...m), color: cs.color,
+                    borderW: cs.borderTopWidth, maxW: cs.maxWidth,
+                    w: Math.round(b.width), x: Math.round(b.x), y: Math.round(b.y),
+                    right: Math.round(b.right), bottom: Math.round(b.bottom),
+                    vw: innerWidth, vh: innerHeight, rowTitle: r ? r.title : null,
+                    rowDataTip: r ? r.getAttribute('data-dtip') : null,
+                    rowOver: r ? r.scrollWidth > r.clientWidth + 1 : null};
+        })()""")
+        check("#4277 체결 로그 행 호버 — 흰색 기본 툴팁 대신 다크 커스텀 툴팁(어두운 배경·얇은 테두리·max-width 380px·화면 안) · 호버 중 기본 title 벗김(흰 툴팁 중복 0)",
+              tip.get("exists") and not tip.get("hidden") and tip.get("maxc", 255) < 60
+              and tip.get("borderW") == "1px" and tip.get("maxW") == "380px"
+              and tip.get("w", 999) <= 380 and tip.get("x", -1) >= 0 and tip.get("right", 9999) <= tip.get("vw", 0) + 1
+              and tip.get("y", -1) >= 0 and tip.get("bottom", 9999) <= tip.get("vh", 0) + 1
+              and "LS에코에너지" in tip.get("text", "") and "58,000원" in tip.get("text", "")
+              and tip.get("rowTitle") == "" and "LS에코에너지" in (tip.get("rowDataTip") or "")
+              and tip.get("rowOver") is False,
+              str(tip)[:420])
+        pg.mouse.move(400, 650)
+        time.sleep(0.3)
+        aft = pg.evaluate(r"""(() => { const t = document.getElementById('darkTip'); const r = document.querySelector('#logBox .tl-row.fill');
+            return {hidden: t ? t.hidden : null, title: r ? r.title : ''}; })()""")
+        check("#4277 툴팁에서 벗어나면 숨김 + 기본 title 복구(다음 호버·접근성 유지)",
+              aft.get("hidden") is True and "LS에코에너지" in (aft.get("title") or ""), str(aft)[:200])
+
+        sysrow = pg.evaluate(r"""(() => {
+            const s = {fills: [], logs:{file:'bot_20261229.log', lines:['[2026-12-29 09:00:01] [가상] 자동매매 감시 시작 — 가상 연습', '[2026-12-29 09:01:02] [가상] ▲ 매수 조건 충족 — 229640 LS에코에너지 [수동 매수 · 5/5]']}};
+            showLogTab('all'); showLogMode('all'); renderLogs(s);
+            return document.querySelectorAll('#logBox .tl-row').length;
+        })()""")
+        sr = pg.query_selector("#logBox .tl-row:not(.fill)")
+        if sr:
+            sb = sr.bounding_box()
+            pg.mouse.move(sb["x"] + 200, sb["y"] + sb["height"] / 2)
+            time.sleep(0.3)
+        tip2 = pg.evaluate(r"""(() => { const t = document.getElementById('darkTip'); if (!t) return {exists:false};
+            const cs = getComputedStyle(t), b = t.getBoundingClientRect();
+            const m = (cs.backgroundColor.match(/\d+/g) || [255]).slice(0, 3).map(Number);
+            return {exists:true, hidden:t.hidden, maxc: Math.max(...m),
+                    w: Math.round(b.width), right: Math.round(b.right), vw: innerWidth, text: t.textContent}; })()""")
+        check("#4277 전체 탭 일반 로그 줄 호버도 다크 툴팁(어두운 배경·폭 380 제한·화면 안)",
+              sysrow >= 2 and tip2.get("exists") and not tip2.get("hidden") and tip2.get("maxc", 255) < 60
+              and tip2.get("w", 999) <= 380 and tip2.get("right", 9999) <= tip2.get("vw", 0) + 1,
+              str(tip2)[:260])
+        pg.mouse.move(400, 650)
+
+        tb = pg.evaluate(r"""(() => {
+            const R = e => { const b = e.getBoundingClientRect(); return {top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height)}; };
+            const panel = document.querySelector('.log-panel'), tbar = panel ? panel.querySelector(':scope > .toolbar') : null;
+            if (!panel || !tbar) return {ok:false};
+            const cs = getComputedStyle(tbar);
+            return {ok: true, padTop: cs.paddingTop, padBottom: cs.paddingBottom, minH: cs.minHeight,
+                    panel: R(panel), tbar: R(tbar), tbarScrollH: tbar.scrollHeight, tbarClientH: tbar.clientHeight,
+                    btn: R(document.getElementById('btnExportLogAnalysis')),
+                    refreshTxt: R(tbar.lastElementChild)};
+        })()""")
+        check("#4268 4번 하단 줄(`자동 스크롤 · 분석 로그 · 3초마다 갱신`) 아래 잘림 0 — .log-panel>.toolbar 위아래 여백(3px/4px) · 분석 로그 버튼·갱신 문구가 패널 밑선 위에 여유 있게 안착",
+              tb.get("ok") and tb.get("padBottom") == "4px" and tb.get("padTop") == "3px"
+              and tb.get("tbar", {}).get("bottom", 0) <= tb.get("panel", {}).get("bottom", 0)
+              and tb.get("btn", {}).get("bottom", 9999) <= tb.get("panel", {}).get("bottom", 0) - 2
+              and tb.get("refreshTxt", {}).get("bottom", 9999) <= tb.get("panel", {}).get("bottom", 0) - 2
+              and tb.get("tbarScrollH", 999) <= tb.get("tbarClientH", 0) + 1,
+              str({k: tb.get(k) for k in ("padTop", "padBottom", "panel", "tbar", "btn", "refreshTxt")})[:420])
+        check("#4362·#4268·#4277 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4362·#4268·#4277 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -5382,6 +5627,7 @@ def main():
     t12_markers_hover_4266()
     t13_orderlines_refresh_4386()
     t9_supply_ko_4066()
+    t11_holdings_logs_4362()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

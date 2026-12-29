@@ -701,7 +701,7 @@ def t_ui_polish_static():
     check("매매 로그 열 순서 — 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략(매수전략/매도전략) · 매수 줄 — · 매도 줄 부호·색",
           'class="tl-name"' in src and 'class="tl-ret num ' in src and 'class="tl-pnl num ' in src
           and 'const sLab = isSell ? "매도전략" : "매수전략";' in src
-          and 'const retTxt = isSell ? pct(ret) : "—";' in src and 'const pnlTxt = isSell ? signedWon(f.pnl) : "—";' in src
+          and 'const retTxt = isSell ? pct(ret) : qtyTxt;' in src and 'const pnlTxt = isSell ? signedWon(f.pnl) : pxTxt;' in src
           and ".tl-row.fill .tl-slab{font-size:12px}" in src, "")
     check("본문 최대 폭 2160px 가운데 정렬 · 설정 맨 아래 화면 폭/높이/배율 한 줄(실시간 갱신) · 최소 글자 12px · 상단 표 탭 숫자 폭 고정·`99+` 상한 · `표시: ○○ 내역만` 문구 · 로그 시각 여유·파일명 `오늘 기록`",
           "main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}" in src
@@ -874,7 +874,7 @@ def t_ui_polish_static():
           and 'wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]")' in src
           and "tr.mord-tr.clickable{cursor:pointer}" in src
           and ".mid-tables>.panel-head{flex-wrap:nowrap" in src
-          and "#posTable .pos-basis .ladder{flex-wrap:nowrap" in src and "#posTable .pc-name" not in "" or "#posTable .pc-basis{width:38%}" in src, "")
+          and "#posTable .pc-name" not in "" or "#posTable .pc-name{width:auto}" in src, "")
     check("#3968~#3971 + #3517·#3532·#3537 수동 주문 실행 구분 — #ordExec 배지(가상 연습 (실제 돈 아님)/모의 매매/실전 매매 (실제 돈)) + 대상 계좌 · 3모드 확인 모달 없이 즉시 전송([취소] 버튼 토스트) · 계좌 미지정 시 주문 차단",
           'id="ordExec"' in src and "function ordExecInfo()" in src and "function paintOrdExec()" in src
           and '"가상 연습 (실제 돈 아님)"' in src and '"모의 매매"' in src and '"실전 매매 (실제 돈)"' in src
@@ -1002,7 +1002,7 @@ def t_ui_polish_static():
           and "updateOrderForm();" in _rl and "loadOrderbook(true);" in _rl and "loadChart(code, true)" in _rl
           and "scrollIntoView" not in _rl
           and "const CH_LOAD = {seq: 0};" in src and "#posTable{table-layout:fixed;width:100%}" in src
-          and "#posTable .pc-basis{width:38%}" in src and "id=\"tblModeFilter\"" in src and "지금 보는 계좌" not in src, "")
+          and "#posTable .pc-pnl{width:57px}" in src and "id=\"tblModeFilter\"" in src and "지금 보는 계좌" not in src, "")
 
     check("#4157·#4159·#4161 계좌 요약 카드 — 맨 아래 `계좌 | [모의 매매]` 행 통째 삭제 · '화면과 따로' 문구 제거 · 왼쪽 라벨 패딩 정돈 · 예수금 값(한투 D+2) 변경 없음",
           'row("계좌"' not in src and "화면과 따로" not in src
