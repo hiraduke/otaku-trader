@@ -11549,6 +11549,19 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .strat-card .sc-top .sc-en .sc-sw-knob{top:3px;width:16px;height:16px}
 .strat-card .sc-top .sc-en.on .sc-sw-knob{left:29px}
 .strat-sec-h .st-add{padding:0 7px}
+/* #3915 (대표님 att 666): ① 상단 바 그룹 라벨 좌측 끝 이동 ② 상단 바·위쪽 관심종목 박스·아래 조건 박스 왼쪽 라인 일치 ③ 세로 탭 버튼 좌우 여백·간격 */
+.strat-head-ctl{flex:1 1 auto;min-width:0;justify-content:flex-end}
+#stratBox .left-box-head #stratSub:empty{display:none}
+.sh-group{margin-right:auto}
+@media (min-width:1560px){
+  #stratBox .left-box-head{margin-left:70px}
+  #stratBox .strat-vtabs{margin-left:9px;gap:5px}
+  #stratBox .strat-sum{margin-left:9px;padding-left:5px;padding-right:5px}
+  .col-left .left-split{padding-left:0;padding-right:0}
+}
+body.strat-drawer-open #stratBox .left-box-head{margin-left:70px}
+body.strat-drawer-open #stratBox .strat-vtabs{margin-left:9px;gap:5px}
+body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;padding-right:5px}
 </style>
 <style id="fourSlotCss">__FOUR_SLOT_UI_CSS__</style>
 <style id="chartOrderLinesCss">__CHART_ORDER_LINES_CSS__</style>
@@ -14719,8 +14732,9 @@ function renderStrategySummary(s){
     // #8492·#8493: '단타' 배지 옆 같은 줄에 '매수 조건/매도 조건'을 인라인으로 둔다
     const noGroup = !groups.length;
     const subHtml2 = noGroup ? `<span class="sub" title="전략 그룹·조건이 0개입니다 — 자동매매가 실행되지 않습니다">조건 없음</span>` : subHtml;
+    // #3915: 그룹(탭) 라벨 배지는 상단 바 왼쪽에 이미 표시되므로 조건 카드 헤더에서는 중복 표시하지 않는다(대표님 att 666 빨간 X)
     return `<div class="strat-sec ${side}${sideOn ? "" : " dim"}${folded ? " folded" : ""}" data-side-sec="${side}">` +
-      `<div class="strat-sec-h"><span class="st-t"><span class="st-grp" title="지금 보는 전략 탭(그룹)">${esc(glabel)}</span>${noGroup ? "조건 없음" : title} ${subHtml2}</span>` +
+      `<div class="strat-sec-h"><span class="st-t">${noGroup ? "조건 없음" : title} ${subHtml2}</span>` +
         `<span class="st-r">${target}` +
         `<button type="button" class="st-add" data-add-side="${side}" title="${esc(glabel)} ${title}에 새 조건 카드 추가">+ 추가</button>` +
         `<button type="button" class="st-col" data-col-side="${side}" aria-expanded="${folded ? "false" : "true"}" title="${folded ? "조건 펼치기" : "조건 접기"}">${folded ? "▼" : "▲"}</button></span></div>` +
