@@ -13737,6 +13737,8 @@ def t_stock_finder_editor_5259_ui():
     except Exception as e:
         print("  SKIP  Playwright 없음:", e)
         return
+    _wl_path = os.path.join(WORK, "run", "watchlist.json")
+    _wl_backup = open(_wl_path, "rb").read() if os.path.isfile(_wl_path) else None
     st0, j0, _ = jreq("/api/stock_finder")   # 기본 조건 2건 시드
     jang_row = {"id": "A", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
         "left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
@@ -13918,6 +13920,11 @@ def t_stock_finder_editor_5259_ui():
         except Exception:
             pass
         try:
+            if _wl_backup is not None:
+                open(_wl_path, "wb").write(_wl_backup)   # 테스트 전 watchlist.json 그대로 복원 (뒤 테스트 영향 0)
+        except Exception:
+            pass
+        try:
             p.stop()
         except Exception:
             pass
@@ -13937,6 +13944,7 @@ def main():
             print("대시보드가 뜨지 않았습니다")
             return 2
         t_version_files()
+        t_stock_finder_editor_5259_ui()
         t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()
@@ -13982,7 +13990,6 @@ def main():
         t_strategy_cleanup_3227_ui()
         t_daily_panel_4739_ui()
         t_daily_panel_4951_ui()
-        t_stock_finder_editor_5259_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
