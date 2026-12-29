@@ -13729,6 +13729,200 @@ def t_daily_panel_4951_ui():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- #5259·#5264 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기 단일 원본 마운트 재사용 UI
+def t_stock_finder_editor_5259_ui():
+    print("\n[15-2] #5259·#5264 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기 단일 원본 마운트(복사본 없음) · 1분봉~일봉 드롭다운 · 좌측 잘림 없음(1280/1440/1680/1920) · 타점차트 표시 · 저장/취소/신규 생성")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    st0, j0, _ = jreq("/api/stock_finder")   # 기본 조건 2건 시드
+    jang_row = {"id": "A", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
+        "left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+        "op": "gt",
+        "right": {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10, "params": {}}}}}
+    stj, jj, _ = jreq("/api/stock_finder/conditions", {"action": "save", "id": "", "name": "장대양봉", "rows": [jang_row], "expr": ""})
+    cid = ((jj.get("condition") or {}).get("id")) or ""
+    check("#5259 준비 — 대표 캡처(att 954)의 「장대양봉」 조건을 ce 편집기 행 모양 그대로 저장",
+          stj == 200 and bool(cid), str(jj)[:160])
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.6)
+        pg.evaluate("sfOpen()")
+        time.sleep(1.2)
+        pg.evaluate("SF.selId = (SF.data.conditions.find(c => c.name === '장대양봉') || {}).id || ''; sfPaintConditions(); sfOpenEditor('edit')")
+        time.sleep(0.9)
+
+        # 1) 단일 원본 — 전략편집 조건식 편집기 몸통(.se-tabbody[data-setabbody="cond"])이 모달 안으로 옮겨 붙어 재사용됨
+        reuse = pg.evaluate("""(() => {
+          const q = s => document.querySelector(s);
+          return {inModal: !!q('#sfEditMask .sf-edit-body > .se-tabbody[data-setabbody="cond"]'),
+                  inStrat: !!q('#stratEditMask .se-tabbody[data-setabbody="cond"]'),
+                  chartVis: q('#ceChartWrap') ? getComputedStyle(q('#ceChartWrap')).display : '',
+                  oldRows: !!q('#sfRows'), oldCat: !!q('#sfCatalog'), oldChips: !!q('#sfChips'),
+                  name: (q('#ceCondName') || {}).value || '',
+                  cards: document.querySelectorAll('#ceDetail .ce-setrow').length,
+                  tfSelects: [...document.querySelectorAll('#sfEditMask select.ce-tfsel')].map(s => ({tag: s.tagName, opts: [...s.options].map(o => o.textContent), v: s.value})),
+                  prevBox: !!q('#sfPrevBox'), prevAll: (q('#sfPrevBox') || {}).innerText || '',
+                  segBtns: document.querySelectorAll('#sfEditMask .sf-seg').length,
+                  toggleShown: (() => { const el = q('#sfEditMask .ce-setrow .ce-on'); return !!el && el.offsetWidth > 0; })()};
+        })()""")
+        check("#5259 단일 원본 마운트 — #ceDetail·#ceCondName·#ceChartWrap 이 #sfEditMask 모달 안으로 이동한 같은 DOM(전략편집에 복사본 없음) · 구버전 sf* 편집기(#sfRows·#sfCatalog·#sfChips) 없음 · 장대양봉 조건명·1줄 카드·미리보기 로드",
+              reuse["inModal"] and not reuse["inStrat"] and not reuse["oldRows"] and not reuse["oldCat"] and not reuse["oldChips"]
+              and reuse["name"] == "장대양봉" and reuse["cards"] == 1 and reuse["prevBox"]
+              and "미리보기" in reuse["prevAll"] and "전일 종가" in reuse["prevAll"] and "검색" in reuse["prevAll"]
+              and reuse["toggleShown"] is False, str(reuse)[:380])
+        check("#5254 1분봉~일봉 드롭다운 — 전략편집 ce 편집기의 봉 주기 <select class=\"ce-tfsel\"> 그대로: 1분봉·3분봉·5분봉·10분봉·15분봉·일봉 · 현재 일봉 · 가로 버튼(.sf-seg) 0개",
+              len(reuse["tfSelects"]) >= 2 and all(x["tag"] == "SELECT" for x in reuse["tfSelects"])
+              and all(x["opts"] == ["1분봉", "3분봉", "5분봉", "10분봉", "15분봉", "일봉"] for x in reuse["tfSelects"])
+              and all(x["v"] == "1d" for x in reuse["tfSelects"]) and reuse["segBtns"] == 0, str(reuse["tfSelects"])[:260])
+
+        # 2) 4개 뷰포트 — 좌측 잘림 없음(rect.left >= 0 · right <= vw) + 타점차트 실제 표시/비잘림/그려짐
+        lay_ok = True
+        lay_detail = {}
+        chart_ok = True
+        chart_detail = {}
+        for w in (1280, 1440, 1680, 1920):
+            pg.set_viewport_size({"width": w, "height": 900})
+            time.sleep(0.4)
+            try:
+                pg.wait_for_function("document.getElementById('ceChartStats') && document.getElementById('ceChartStats').textContent.length > 0", timeout=12000)
+            except Exception:
+                pass
+            time.sleep(0.25)
+            r = pg.evaluate("""(() => {
+              const q = s => document.querySelector(s);
+              const box = el => { if (!el) return null; const b = el.getBoundingClientRect(); return {l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+              const cv = q('#ceChart');
+              return {vw: innerWidth, vh: innerHeight, modal: box(q('#sfEditMask .sf-edit-modal')), title: box(q('#sfEditTitle')),
+                      search: box(q('#ceSearch')), cat: box(q('#ceCatalog')), name: box(q('#ceCondName')), detail: box(q('#ceDetail')),
+                      prev: box(q('#sfPrevBox')), chart: box(q('#ceChartWrap')), chartBox: box(q('#ceChartBox')), canvas: box(cv),
+                      chartStats: (q('#ceChartStats') || {}).textContent || '', chartDisplay: q('#ceChartWrap') ? getComputedStyle(q('#ceChartWrap')).display : '',
+                      canvasImg: cv && cv.width > 0 ? cv.toDataURL().length : 0};
+            })()""")
+            ok_l = all(r[k] and r[k]["l"] >= 0 and r[k]["r"] <= r["vw"]
+                       for k in ("modal", "title", "search", "cat", "name", "detail", "prev"))
+            ok_c = bool(r["chart"] and r["chart"]["w"] > 200 and r["chart"]["h"] >= 200 and r["chartDisplay"] != "none"
+                        and r["chart"]["l"] >= 0 and r["chart"]["r"] <= r["vw"]
+                        and r["chart"]["b"] <= r["modal"]["b"] + 1 and r["chart"]["b"] <= r["vh"]
+                        and r["canvas"] and r["canvas"]["l"] >= 0 and r["canvas"]["r"] <= r["vw"]
+                        and r["canvas"]["b"] <= r["chart"]["b"] + 2
+                        and "매수" in r["chartStats"] and r["canvasImg"] > 3000)
+            lay_ok = lay_ok and ok_l
+            chart_ok = chart_ok and ok_c
+            lay_detail[str(w)] = {"ok": ok_l, "title": (r["title"] or {}).get("l"), "cat": (r["cat"] or {}).get("l"), "modal": (r["modal"] or {}).get("l")}
+            chart_detail[str(w)] = {"ok": ok_c, "chart": r["chart"], "stats": r["chartStats"][:60], "img": r["canvasImg"]}
+        check("#5259 좌측 잘림 없음 — 1280/1440/1680/1920 모두 모달·제목(#sfEditTitle)·지표 검색(#ceSearch)·지표 목록(#ceCatalog)·조건명·조건식·미리보기 rect.left >= 0 · right <= viewport",
+              lay_ok, str(lay_detail)[:300])
+        check("#5264 타점차트 표시 — 4개 뷰포트 모두 #ceChartWrap 표시(display≠none)·뷰포트 안·모달 안(하단 비잘림) · canvas 그려짐 · 통계 '… 봉 · > 매수 N' 표시",
+              chart_ok, str(chart_detail)[:340])
+
+        # 3) 봉 주기 드롭다운 변경 → 상태 반영 · 취소 → 저장 안 됨 + 편집기 몸통 복귀
+        pg.set_viewport_size({"width": 1440, "height": 900})
+        time.sleep(0.3)
+        pg.evaluate("(() => { const s = document.getElementById('ezLeftTf_0'); s.value = '5m'; s.dispatchEvent(new Event('change', {bubbles:true})); })()")
+        time.sleep(0.35)
+        tf_moved = pg.evaluate("SE.finderEdit.rule_conditions.buy.rows[0].params.eztp.left.tf")
+        pg.evaluate("(() => { const s = document.getElementById('ezLeftTf_0'); s.value = '1d'; s.dispatchEvent(new Event('change', {bubbles:true})); })()")
+        time.sleep(0.35)
+        tf_back = pg.evaluate("SE.finderEdit.rule_conditions.buy.rows[0].params.eztp.left.tf")
+        pg.fill("#ceCondName", "장대양봉X")
+        pg.click("#sfEditCancel")
+        time.sleep(0.5)
+        after_cancel = pg.evaluate("""(() => ({modalOn: document.getElementById('sfEditMask').classList.contains('on'),
+             home: !!document.querySelector('#stratEditMask .se-tabbody[data-setabbody="cond"]'),
+             inModal: !!document.querySelector('#sfEditMask .se-tabbody'), prev: !!document.getElementById('sfPrevBox')}))()""")
+        stc, jc, _ = jreq("/api/stock_finder")
+        names_c = [c["name"] for c in jc.get("conditions", [])]
+        check("#5259 봉 주기 드롭다운 변경 → ce 편집기 상태 반영(left.tf 1d→5m) · 취소 → 저장 안 됨(장대양봉X 없음) · 편집기 몸통 즉시 #stratEditMask 로 복귀",
+              tf_moved == "5m" and tf_back == "1d" and not after_cancel["modalOn"] and after_cancel["home"]
+              and not after_cancel["inModal"] and not after_cancel["prev"]
+              and "장대양봉" in names_c and "장대양봉X" not in names_c,
+              f"{tf_moved}/{tf_back}/{after_cancel}/{names_c}")
+
+        # 4) 다시 열어 저장 — 기존 장대양봉 값 손실 없이 저장
+        pg.evaluate("SF.selId = (SF.data.conditions.find(c => c.name === '장대양봉') || {}).id || ''; sfPaintConditions(); sfOpenEditor('edit')")
+        time.sleep(0.7)
+        pg.click("#sfEditSave")
+        time.sleep(1.0)
+        sts, js2, _ = jreq("/api/stock_finder")
+        c_saved = next((c for c in js2.get("conditions", []) if c["name"] == "장대양봉"), None)
+        e2 = (((c_saved or {}).get("rows") or [{}])[0].get("params") or {}).get("eztp") or {}
+        check("#5259 장대양봉 수정 없이 저장 — 모달 닫힘 · 편집기 몸통 #stratEditMask 복귀 · 종가 > 전일 종가 +10%(pct 10·offset 1·일봉) 1줄 조건 그대로(데이터 손실 0)",
+              c_saved is not None and len(c_saved.get("rows") or []) == 1
+              and e2.get("left", {}).get("item") == "close" and e2.get("left", {}).get("tf") == "1d"
+              and e2.get("op") == "gt" and e2.get("right", {}).get("item") == "prev_close"
+              and e2.get("right", {}).get("offset") == 1 and float(e2.get("right", {}).get("pct")) == 10.0
+              and pg.evaluate("!document.getElementById('sfEditMask').classList.contains('on') && !!document.querySelector('#stratEditMask .se-tabbody[data-setabbody=\"cond\"]')"),
+              str(e2)[:200])
+
+        # 5) 새로 만들기 — 빈 값 거부 → 값 채우면 저장 · 장대양봉 그대로
+        pg.evaluate("document.getElementById('sfCondNew').click()")
+        time.sleep(0.6)
+        pg.evaluate("document.querySelector('#ceCatalog [data-eztptpl=\"close_gte\"]').click()")
+        time.sleep(0.5)
+        pg.fill("#ceCondName", "새조건5259")
+        pg.click("#sfEditSave")
+        time.sleep(0.5)
+        blank_err = pg.evaluate("({hidden: document.getElementById('sfEditErr').hidden, text: document.getElementById('sfEditErr').textContent})")
+        pg.evaluate("(() => { const el = document.getElementById('ezVal_0'); el.value = '5000'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()")
+        time.sleep(0.3)
+        pg.click("#sfEditSave")
+        time.sleep(1.0)
+        stn, jn, _ = jreq("/api/stock_finder")
+        c_new = next((c for c in jn.get("conditions", []) if c["name"] == "새조건5259"), None)
+        en = (((c_new or {}).get("rows") or [{}])[0].get("params") or {}).get("eztp") or {}
+        check("#5259 「새로 만들기」 — 값이 빈 줄 저장 거부(한국어 안내) · 값 5,000원 채워 저장 성공 · 기존 장대양봉 유지",
+              (not blank_err["hidden"]) and "값이 빈 줄이 있습니다" in blank_err["text"]
+              and c_new is not None and en.get("left", {}).get("item") == "close"
+              and en.get("right", {}).get("value") == 5000.0
+              and any(c["name"] == "장대양봉" for c in jn.get("conditions", [])), f"{blank_err} / {en}")
+
+        # 6) 전략편집 화면 정상 — 마운트 복귀 후 같은 ce 편집기(조건 목록·카드·타점차트) 그대로 동작
+        pg.evaluate("showPage('strategy')")
+        time.sleep(0.5)
+        pg.evaluate("openStratEdit('')")
+        time.sleep(1.6)
+        pg.evaluate("seSetTab('cond')")
+        time.sleep(1.2)
+        strat = pg.evaluate("""(() => { const q = s => document.querySelector(s);
+          const tb = q('#stratEditMask .se-tabbody[data-setabbody="cond"]');
+          return {inStrat: !!tb, hidden: tb ? tb.hidden : null,
+                  cards: document.querySelectorAll('#stratEditMask #ceDetail .ce-setrow').length, listCol: !!q('#stratEditMask .ce-list-col'),
+                  chart: !!q('#stratEditMask #ceChartWrap'), modalOn: document.getElementById('sfEditMask').classList.contains('on')}; })()""")
+        check("#5259 단일 원본 복귀 — 닫은 뒤 전략편집 화면에서 같은 ce 편집기(조건 목록·카드·타점차트)가 그대로 동작(숨김 아님·모달 닫힘)",
+              strat["inStrat"] and strat["hidden"] is False and strat["cards"] > 0 and strat["listCol"] and strat["chart"] and not strat["modalOn"], str(strat))
+        check("#5259·#5264 UI 오류 없음 — 페이지 예외 0건", len(errs) == 0, str(errs[:3]))
+    except Exception as e:
+        check("#5259 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            stq, jq, _ = jreq("/api/stock_finder")
+            for c in jq.get("conditions", []):
+                if c["name"] in ("장대양봉", "새조건5259"):
+                    jreq("/api/stock_finder/conditions", {"action": "delete", "id": c["id"]})
+        except Exception:
+            pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -13788,6 +13982,7 @@ def main():
         t_strategy_cleanup_3227_ui()
         t_daily_panel_4739_ui()
         t_daily_panel_4951_ui()
+        t_stock_finder_editor_5259_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
