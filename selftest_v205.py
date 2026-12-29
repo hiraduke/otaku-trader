@@ -1779,10 +1779,12 @@ def t_strategy_edit_phase3():
           'validate_order_rules(name, st, raw.get("order_rules"), errors)' in src
           and 'parse_order_settings(patch["order_settings"], oerrs)' in src
           and 'order_settings' in src and 'order_rules' in src, "")
-    check("1·2단계 호환 — 기본 설정 13필드·조건식 2열 편집기(#2529)·버전 이력·되살리기 그대로",
+    _html3 = wd.HTML
+    _strat_inline_html = _html3[_html3.index('id="stratEditMask"'):_html3.index('id="rulePanel"')]
+    check("1·2단계 호환 — 기본 설정 13필드·조건식 2열 편집기(#2529)·버전 이력·되살리기 그대로 (미리보기 #ceSentence 는 #5259 종목 찾기 모달 전용 — 전략편집 인라인에는 없음)",
           all(k in src for k in ('STRATEGY_EDIT_FIELDS', 'id="seFields"', 'id="ceEditCol"',
                                  'id="seHistList"', 'function ceSave(', 'function seConfirmRestore('))
-          and 'id="ceSentence"' not in src, "")
+          and 'id="ceSentence"' not in _strat_inline_html, "")
 
 
 
@@ -2476,20 +2478,45 @@ def t_stock_finder_search():
           and 'return (n / 1e8).toFixed(1) + "억"' in src
           and 'marketBadge(it.market' not in src[src.index("function sfPaintResults("):src.index("async function sfRun(")], "")
 
-    # 2) 정적 — 검색 조건 설정 편집 창
-    ed = html[html.index('id="sfEditMask"'):html.index('id="sfEditMask"') + 6000]
-    check("「검색 조건 설정」 편집 창 — 지표 검색·지표 목록·접기 « · 조건명 · 조건식 · 수식 칩 · 괄호로 묶기 · 직접 입력 · 미리보기 · 취소/저장 (#6826 군더더기 안내 제거)",
-          all(x in ed for x in ("검색 조건 설정", "지표 검색 (예: 거래량, 볼린저)",
-                                 'id="sfCatFold"', ">«<", 'id="sfEditName"', 'id="sfRows"', "수식",
-                                 'id="sfWrapParen"', "선택한 조건 괄호로 묶기", 'id="sfExprToggle"', "직접 입력",
-                                 'id="sfPreview"', "미리보기", 'id="sfEditCancel"', ">취소<", 'id="sfEditSave"', ">저장<"))
-          and "지표 누르면 줄이 추가됩니다" not in ed
-          and "아래를 모두 충족하면 검색" in html and "값이 빈 줄이 있습니다 (값을 입력해 주세요) · 고치면 바로 그립니다" in src
-          and "검색에서는 비활성" in src and "몇 봉 전" in src, "")
-    check("편집 창 — EZTP 지표 목록 템플릿·①·②·비교·줄 설정 재사용 (MAX_ROWS 26 → #2 11줄 A~K 수용)",
-          "function sfAddTemplate(" in src and "sfTemplates()" in src and "sfDefaultParams(" in src
-          and "①" in src and "②" in src and "⋮⋮ 순서 변경" in src
+    # 2) 정적 — 검색 조건 설정 편집 창 (#5259·#5264 전략편집 조건식 편집기 그대로 재사용 · 1분봉~일봉 드롭다운 · 좌측 잘림 수정 · 타점차트 포함)
+    ed = html[html.index('id="sfEditMask"'):html.index('id="sfEditMask"') + 3000]
+    check("#5259 「검색 조건 설정」 편집 창 — 중복 sf* 편집기 제거 · 전략편집 조건식 편집기 몸통(#sfEditBody)을 옮겨 붙여 그대로 재사용 · 제목·취소/저장",
+          all(x in ed for x in ("검색 조건 설정", 'id="sfEditBody"', 'id="sfEditCancel"', ">취소<", 'id="sfEditSave"', ">저장<"))
+          and all(x not in html for x in ('id="sfRows"', 'id="sfCatalog"', 'id="sfChips"', 'id="sfEditLeft"', 'id="sfEditName"',
+                                          'id="sfPreview"', 'id="sfItemQuery"', 'id="sfCatFold"', 'id="sfExprRaw"', 'id="sfWrapParen"'))
+          and all(x not in src for x in ("function sfRowHtml(", "function sfRenderEditor(", "function sfAddTemplate(",
+                                         "function sfPreviewHtml(", "function sfRenderCatalog(", "function sfRenderChips(",
+                                         ".sf-edit-left{width:250px"))
+          and "function sfMountCeEditor(" in src and "function sfUnmountCeEditor(" in src and "SF_CE_HOME" in src
+          and ".se-tabbody[data-setabbody='cond']" in src
+          and "SE.finderMode = true" in src and "rule_conditions: {buy: {rows: data.rows, expr: data.expr}, sell: {rows: []}}" in src
+          and "ceRenderAll();" in src[src.index("function sfOpenEditor("):src.index("function sfCloseEditor(")]
+          and "if (SE.finderMode) return SE.finderEdit || null;" in src
+          and "if (SE.finderMode) return SE.finderSaved || null;" in src
+          and 'data-setabbody' not in ed, "")
+    check("#5254·#5255·#5259 편집 창 — 전략편집 ce 조건식 편집기 그대로 재사용: EZTP 지표 목록 템플릿(ceAddEztpTemplate) · ①·②·비교 카드(ceRenderEztpDetail) · 1분봉~일봉 봉 주기 <select>(ceEztpTfSel) · 수식(ceExprTokens) · 미리보기(cePaintSentence) · MAX_ROWS 28",
+          "function ceAddEztpTemplate(" in src and "function ceRenderEztpDetail(" in src
+          and "function ceEztpTfSel(" in src and '<select class="ce-tfsel" data-eztfsel=' in src
+          and 'ezTfs().map(o => `<option value=' in src
+          and re_.EZTP_TF_OPTIONS == [["1m", "1분봉"], ["3m", "3분봉"], ["5m", "5분봉"], ["10m", "10분봉"], ["15m", "15분봉"], ["1d", "일봉"]]
+          and "①" in src and "②" in src and "몇 봉 전" in src and "function ceExprTokens(" in src
+          and "function cePaintSentence(" in src and 'const sideKr = SE.finderMode ? "검색"' in src
+          and "검색에서는 비활성" in src and "if (!SE.finderMode && Array.isArray(SE.catalog) && SE.catalog.length){" in src
+          and "sf-seg" not in ed and "sf-tpl" not in ed
           and re_.MAX_ROWS == 28 and re_.MAX_ROWS >= 11, f"MAX_ROWS={re_.MAX_ROWS}")
+    check("#5259·#5264 좌측 잘림 수정 + 타점차트 포함 — 모달 폭을 뷰포트 안으로 제한 · ce 3열은 지표 목록|조건식 2열 · 타점차트(#ceChartWrap)는 숨기지 않고 표시·재계산 · 차트 리사이즈 재맞춤",
+          '#sfEditMask{padding:12px;justify-content:center;overflow:auto}' in src
+          and '#sfEditMask .sf-edit-modal{width:min(1080px,calc(100vw - 24px));max-width:min(1080px,calc(100vw - 24px));min-width:0;height:min(900px,calc(100vh - 24px));max-height:calc(100vh - 24px)}' in src
+          and '#sfEditMask .ce-3col{grid-template-columns:260px minmax(0,1fr)}' in src
+          and '#sfEditMask .ce-topbar,#sfEditMask .ce-list-col,#sfEditMask .ce-ex-card,' in src
+          and '#sfEditMask .ce-chart{min-width:0;min-height:260px}' in src
+          and '#sfEditMask .ce-ez3 > .ce-chart{min-height:260px}' in src
+          and ".ce-ez3{grid-template-rows:minmax(0,1fr)}" not in src[src.index("#sfEditMask .ce-3col"):src.index("#sfEditMask .ce-3col") + 900]
+          and 'async function ceRunChart(){\n  if (!SE.finderMode){\n    if (!SE.open || SE.tab !== "cond") return;' in src
+          and 'const col = document.querySelector("#stratEditMask .ce-detail-col, #sfEditMask .ce-detail-col");' in src
+          and 'if (!SE.finderMode && !(SE.open && SE.tab === "cond" && !($("stratEditMask") || {}).hidden)) return false;' in src
+          and "if (SE.finderMode) return;   /* #5259 종목 찾기 모드에서는 찾은 예시" in src
+          and "아래를 모두 충족하면" in src and "값이 빈 줄이 있습니다 (값을 입력해 주세요)" in src, "")
 
     # 3) 정적 — JS 배선 (모달·탭·수식·삭제 확인·중복 방지·담기)
     check("JS 배선 — 종목 찾기 열기/닫기·탭 전환·조건 저장/삭제/지금 찾기 API 경로",
@@ -2814,17 +2841,31 @@ def t_stock_finder_search():
         if not node:
             node = shutil.which("node")
         if node:
-            a = src.index("function sfExprTokens(")
-            b_ = src.index("function sfPreviewHtml(")
-            js_fn = src[a:b_]
+            # #5259 전략편집 ce 편집기의 결합 수식 도우미(ceExprTokens/ceExprAst/ceEffExpr/ceSetExpr) — 종목 찾기 모드가 그대로 쓴다
+            la = src.index("function ceLetter(i){")
+            celetter = src[la:src.index("\n", la) + 1]
+            a = src.index("function ceExprTokens(expr)")
+            b_ = src.index("function ceUnwrapParenAt(i){")
+            js_fn = celetter + src[a:b_]
             test_js = js_fn + r"""
+function ceRules(st){
+  if (!st.rule_conditions || typeof st.rule_conditions !== "object") st.rule_conditions = {buy: {rows: []}, sell: {rows: []}};
+  ["buy", "sell"].forEach(sd => { if (!st.rule_conditions[sd] || typeof st.rule_conditions[sd] !== "object") st.rule_conditions[sd] = {rows: []}; if (!Array.isArray(st.rule_conditions[sd].rows)) st.rule_conditions[sd].rows = []; });
+  return st.rule_conditions;
+}
 const out = {};
-out.wrap = sfWrapLetters("A AND B OR C AND D", ["A", "B"]);
-out.unwrap = sfWrapLetters("( A AND B ) OR C", ["A", "B"]);
-const p1 = sfParseExpr("((A AND B) OR (C AND D)) AND K");
-out.p1 = p1 ? {root: p1.root.t, used: p1.used.slice().sort().join(""), inner: p1.root.items[0].t} : null;
-out.bad = sfParseExpr("A AND (B OR");
-out.orRoot = (sfParseExpr("A OR B") || {root: {}}).root.t;
+const rows = [{on: true, join: "AND"}, {on: true, join: "AND"}, {on: true, join: "OR"}, {on: true, join: "AND"}, {on: false, join: "AND"}];
+out.tokens = ceExprTokens("((A AND B) OR (C AND D)) AND E");
+out.eff = ceEffExpr({rows: rows, expr: "((A AND B) OR (C AND D)) AND E"});
+out.def = ceActiveDefaultExpr(rows);
+const ast = ceExprAst(out.tokens);
+out.root = ast.t; out.left = ast.l.t;
+out.off = ceEffExpr({rows: rows.map((r, i) => i === 3 ? Object.assign({}, r, {on: false}) : r), expr: "A AND D"});
+out.bad = (() => { try { ceExprAst(ceExprTokens("A AND (B OR")); return "ok"; } catch(e){ return "err"; } })();
+const blk = {rows: [{on: true, join: "AND"}]};
+ceSetExpr(blk, blk.rows, "A"); out.setDef = ("expr" in blk);
+ceSetExpr(blk, blk.rows, "A OR B"); out.setExpr = blk.expr || "";
+out.rules = ceRulesForEval({rule_conditions: {buy: {rows: rows.map(r => Object.assign({params: {}}, r)), expr: "A OR B"}, sell: {rows: []}}});
 console.log(JSON.stringify(out));
 """
             try:
@@ -2832,10 +2873,13 @@ console.log(JSON.stringify(out));
                 j = json.loads((out_n.stdout or "{}").strip().splitlines()[-1]) if out_n.returncode == 0 and out_n.stdout.strip() else {}
             except Exception:
                 j = {}
-            check("수식 도우미(JS 실행) — 괄호 묶기/풀기 · #2 수식 파싱(AND 안에 OR 두 묶음 + K) · 깨진 수식 null",
-                  j.get("wrap") == "( A AND B ) OR C AND D" and j.get("unwrap") == "A AND B OR C"
-                  and j.get("p1") == {"root": "and", "used": "ABCDK", "inner": "or"}
-                  and j.get("bad") is None and j.get("orRoot") == "or", str(j))
+            check("전략편집 수식 도우미(JS 실행) — ceExprTokens·ceExprAst(AND 안에 OR 두 묶음) · 꺼진 조건 제외(ceEffExpr) · 기본 수식 저장 생략/직접 수식 유지(ceSetExpr) · 깨진 수식 err",
+                  j.get("tokens") == ["(", "(", "A", "AND", "B", ")", "OR", "(", "C", "AND", "D", ")", ")", "AND", "E"]
+                  and j.get("eff") == "A AND B OR C AND D" and j.get("def") == "A AND B OR C AND D"
+                  and j.get("root") == "and" and j.get("left") == "or"
+                  and j.get("off") == "A" and j.get("bad") == "err"
+                  and j.get("setDef") is False and j.get("setExpr") == "A OR B"
+                  and (j.get("rules") or {}).get("buy", {}).get("expr") == "A OR B", str(j))
         else:
             print("  SKIP  Node 없음 — 수식 도우미 JS 실행 생략")
     finally:
@@ -3243,11 +3287,12 @@ def t_pr43_basic_log_drawer_ws():
           'function seSyncTopPicker()' in src and 'seSyncTopPicker();' in src
           and 'RULE.strategyId = st.id;' in src and 'paintStrategyPickInfo(st);' in src
           and 'SE.sel !== sid && (SE.list || []).some(x => x.id === sid)) seSelect(sid)' in src, "")
-    check("#6762 AND/OR 혼합 수식 미리보기 — '수식의 그리고/또는 조합을 충족하면' (전체 OR·전체 AND 는 기존 문구)",
-          '수식의 그리고/또는 조합을 충족하면 ${sideKr} 신호' in src
-          and 'orAny && andAny' in src and '아래를 모두 충족하면 ${sideKr} 신호' in src
-          and '다음 중 하나 이상 충족하면 ${sideKr} 신호' in src
-          and 'function sfNodeHas(' in src and '수식의 그리고/또는 조합을 충족하면 검색' in src, "")
+    check("#6762 AND/OR 혼합 수식 미리보기 — '수식의 그리고/또는 조합을 충족하면' (전체 OR·전체 AND 는 기존 문구 · #5259 종목 찾기 모드는 '검색')",
+          '수식의 그리고/또는 조합을 충족하면 ${tail}' in src
+          and 'orAny && andAny' in src and '아래를 모두 충족하면 ${tail}' in src
+          and '다음 중 하나 이상 충족하면 ${tail}' in src
+          and 'const tail = SE.finderMode ? "검색" : `${sideKr} 신호`;' in src
+          and "function ceExprAst(" in src, "")
 
     # 2) 로그 EGW00201 요약 · 飮공 갈림 · 체결정보 틱
     check("#6761 로그 EGW00201 — 같은 재시도 안내는 한 줄로 묶어 ×N회·최근 시각 표시(한 줄 문구는 기존 유지)",
@@ -4552,7 +4597,114 @@ def main():
     t_owner_feedback_1223_static()
     t_stock_finder_search()
     t_finder_5126_fixes()
+
+
+# ---------------------------------------------------------------- 27. 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기 재사용(#5259) 데이터 호환
+def t_finder_5259_editor_compat():
+    print("\n[27] #5259 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기 재사용 · 장대양봉 등 기존 조건 로드/저장/신규 호환 · 좌측 잘림·타점차트 정적 확인")
+    import web_dashboard as wd
+    src = _read("web_dashboard.py")
+    html = wd.HTML
+    d = tempfile.mkdtemp(prefix="otk_v205_5259_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+
+        def ez(left, op, right):
+            return {"id": "A", "on": True, "join": "AND", "key": "eztp", "tf": "1d",
+                    "params": {"eztp": {"left": left, "op": op, "right": right}}}
+
+        # 1) 대표 캡처(att 954)의 「장대양봉」 — ce 편집기가 보내는 행 모양(id·on·join·key·tf·params.eztp) 그대로 저장
+        jang = ez({"item": "close", "tf": "1d", "offset": 0, "params": {}}, "gt",
+                  {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10, "params": {}})
+        saved, prob = wd.save_finder_condition(wl, doc, {"name": "장대양봉", "rows": [jang], "expr": ""})
+        doc2, _ = wd.load_watchlist_doc(wl)
+        got = next((c for c in wd.load_finder_conditions(doc2) if c["id"] == (saved or {}).get("id")), None)
+        e = (got or {}).get("rows", [{}])[0].get("params", {}).get("eztp", {})
+        check("#5259 ce 편집기 행 모양 그대로 「장대양봉」 저장 → 다시 읽기 — 종가(일봉 0봉 전) > 전일 종가(일봉 1봉 전) +10% · 이름·줄·tf 보존",
+              bool(saved) and prob is None and got is not None and got["name"] == "장대양봉"
+              and len(got["rows"]) == 1 and got["rows"][0]["key"] == "eztp" and got["rows"][0]["tf"] == "1d"
+              and e.get("left", {}).get("item") == "close" and e.get("left", {}).get("tf") == "1d"
+              and e.get("op") == "gt" and e.get("right", {}).get("item") == "prev_close"
+              and e.get("right", {}).get("offset") == 1 and float(e.get("right", {}).get("pct")) == 10.0,
+              f"{prob} / {e}")
+
+        # 2) 11줄 + 괄호 수식(대량거래형) 왕복
+        rows = []
+        for k in range(5):
+            rows.append(ez({"item": "trade_value", "tf": "1d", "offset": k, "params": {}}, "gte",
+                           {"kind": "item", "item": "trade_value", "tf": "1d", "offset": k + 1, "pct": 500, "params": {}}))
+            rows.append(ez({"item": "close", "tf": "1d", "offset": k, "params": {}}, "gt",
+                           {"kind": "item", "item": "open", "tf": "1d", "offset": k, "pct": 10, "params": {}}))
+        rows.append(ez({"item": "trade_value", "tf": "1d", "offset": 0, "params": {}}, "gte",
+                       {"kind": "value", "value": 10000000000, "unit": "원"}))
+        for i, r in enumerate(rows):
+            r["id"] = wd.finder_letter(i)
+        expr = "((A AND B) OR (C AND D) OR (E AND F) OR (G AND H) OR (I AND J)) AND K"
+        s2, p2 = wd.save_finder_condition(wl, doc2, {"name": "장대양봉 11줄", "rows": rows, "expr": expr})
+        doc3, _ = wd.load_watchlist_doc(wl)
+        g2 = next((c for c in wd.load_finder_conditions(doc3) if c["id"] == (s2 or {}).get("id")), None)
+        check("#5259 11줄 + 괄호 수식(대량거래형) 왕복 — 줄 A~K 11개·수식 그대로·join/offset/pct/params 유지",
+              bool(s2) and p2 is None and g2 is not None and len(g2["rows"]) == 11
+              and [r["id"] for r in g2["rows"]] == list("ABCDEFGHIJK")
+              and g2["expr"] == expr and g2["rows"][0]["params"]["eztp"]["right"]["pct"] == 500.0
+              and g2["rows"][9]["params"]["eztp"]["left"]["offset"] == 4
+              and g2["rows"][10]["params"]["eztp"]["right"]["value"] == 10000000000.0, f"{p2}")
+
+        # 3) 꺼진 조건(on:false) 왕복 보존 + 같은 id 수정(이름 변경)시 created_at 유지
+        rows3 = json.loads(json.dumps(rows, ensure_ascii=False))
+        rows3[3]["on"] = False
+        s3, p3 = wd.save_finder_condition(wl, doc3, {"id": s2["id"], "name": "장대양봉 수정", "rows": rows3, "expr": expr})
+        doc4, _ = wd.load_watchlist_doc(wl)
+        g3 = next((c for c in wd.load_finder_conditions(doc4) if c["id"] == (s3 or {}).get("id")), None)
+        check("#5259 같은 id 수정 저장 — 이름만 바꿔도 줄(11개)·수식 보존 · created_at 유지 · 새 id 미생성 · 종목 찾기 행은 항상 켜짐(on:true)으로 정규화(편집 창은 켜짐/꺼짐 토글 숨김)",
+              bool(s3) and p3 is None and g3 is not None and g3["name"] == "장대양봉 수정"
+              and g3["id"] == s2["id"] and g3["created_at"] == s2["created_at"]
+              and g3["rows"][3]["on"] is True and len(g3["rows"]) == 11 and g3["expr"] == expr
+              and "#sfEditMask .ce-edit-head .ce-on{display:none!important}" in src, f"{p3}")
+
+        # 4) 신규 생성 — 값 빈 줄 거부 → 값 채우면 생성 (ce 편집기 「새로 만들기」 경로)
+        blank = wd.save_finder_condition(wl, doc4, {"name": "새조건", "rows": [ez(
+            {"item": "close", "tf": "1d", "offset": 0, "params": {}}, "gte", {"kind": "value", "value": None, "unit": "원"})]})
+        fresh, fp = wd.save_finder_condition(wl, doc4, {"name": "새조건", "rows": [ez(
+            {"item": "close", "tf": "1d", "offset": 0, "params": {}}, "gte", {"kind": "value", "value": 5000, "unit": "원"})], "expr": ""})
+        check("#5259 신규 생성 — 값 빈 줄은 거부 · 종가 ≥ 5,000원 조건 저장 성공 · 장대양봉 조건은 그대로",
+              bool(blank[1]) and "값이 비어" in blank[1] and bool(fresh) and fp is None
+              and fresh["rows"][0]["params"]["eztp"]["right"]["value"] == 5000.0
+              and len(wd.load_finder_conditions(wd.load_watchlist_doc(wl)[0])) == 3, f"{blank[1]} / {fp}")
+
+        # 5) 정적 — 재사용·드롭다운·타점차트·좌측 잘림 수정 표식
+        check("#5259·#5264 정적 — ce 편집기 몸통 재사용(sfMountCeEditor·SE.finderMode) · 1분봉~일봉 <select class=\"ce-tfsel\"> · 미리보기 #ceSentence · 타점차트 표시 · 모달 폭 뷰포트 제한",
+              "function sfMountCeEditor(" in src and "SE.finderMode = true" in src
+              and "if (SE.finderMode) return SE.finderEdit || null;" in src
+              and 'class="ce-tfsel"' in src and "ezTfs()" in src
+              and 'box.id = "sfPrevBox"' in src and 'box.className = "sf-prevbox"' in src
+              and 'id="cePreviewSide"' in src and 'id="ceSentence"' in src
+              and '#sfEditMask .ce-chart{min-width:0;min-height:260px}' in src
+              and '#sfEditMask .sf-edit-modal{width:min(1080px,calc(100vw - 24px))' in src
+              and 'id="sfEditMask"' in html and 'id="sfEditBody"' in html and 'id="sfRows"' not in html, "")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def main():
+    t_dash_auth()
+    t_staff_access_unit()
+    t_strategy_rule_crud()
+    t_chart_boundary_and_ui()
+    t_chart_symbol_name_fallback()
+    t_ui_polish_static()
+    t_strategy_edit_phase1()
+    t_strategy_edit_phase2()
+    t_strategy_edit_phase3()
+    t_strategy_tab_inline_eztp()
+    t_pr30_eztp_presets_and_menu()
+    t_owner_feedback_1223_static()
+    t_stock_finder_search()
+    t_finder_5126_fixes()
     t_finder_5277_base_date()
+    t_finder_5259_editor_compat()
     t_download_log_theme()
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()

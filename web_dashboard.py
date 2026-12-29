@@ -13846,58 +13846,33 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
 @media (hover:none){table.sf-res td .sf-add{opacity:1}}
 .sf-empty{padding:14px 8px;color:var(--muted);font-size:11.5px;text-align:center}
 .sf-unconf{padding:26px 12px;text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
-/* 조건 설정 편집 창 */
-.sf-edit-body{display:flex;gap:8px;padding:8px 10px;overflow:hidden;flex:1 1 auto;min-height:0}
-.sf-edit-left{width:250px;flex:0 0 auto;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line2);padding-right:8px}
-.sf-edit-left.folded{display:none}
-.sf-col-h{font-size:11.5px;color:var(--text);margin:0 0 4px;display:flex;align-items:center;gap:5px}
-.sf-col-h .sub{font-size:10px;color:var(--muted)}
-.sf-fold-btn{border:1px solid var(--line2);background:var(--panel2);color:var(--muted);border-radius:3px;font-size:10.5px;padding:0 5px;cursor:pointer;line-height:1.4}
-.sf-catalog{overflow:auto;flex:1 1 auto;min-height:0;border:1px solid #3d4a5b;border-radius:4px;padding:4px;background:#0e1318;margin-top:4px}
-.sf-cat{font-size:11px;color:#dde2e8;margin:6px 0 2px;font-weight:600}
-.sf-cat-sub{font-size:10.5px;color:var(--muted);margin:3px 0 1px}
-.sf-tpl{display:inline-flex;margin:1px 2px 1px 0;padding:1px 5px;font-size:10.5px;border-radius:3px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);cursor:pointer}
-.sf-tpl:hover{filter:brightness(1.2)}
-.sf-tpl:disabled{opacity:.4;cursor:not-allowed}
-.sf-edit-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-.sf-edit-top{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
-.sf-edit-top input[type=text]{width:240px}
-.sf-rowcnt{font-size:11px;color:#c2c8d1;border:1px solid var(--line2);border-radius:3px;padding:1px 6px}
-.sf-sub-note{font-size:10.5px;color:var(--muted)}
-.sf-rows{overflow:auto;flex:1 1 auto;min-height:110px;max-height:34vh;border:1px solid #3d4a5b;border-radius:4px;padding:4px;background:#0e1318}
-.sf-row{border:1px solid var(--line2);border-radius:4px;margin-bottom:4px;background:#12171d}
-.sf-row-head{display:flex;align-items:center;gap:4px;padding:3px 5px;border-bottom:1px solid var(--line)}
-.sf-drag{cursor:grab;color:var(--muted);letter-spacing:-1px;user-select:none}
-.sf-letter{display:inline-flex;min-width:18px;justify-content:center;color:#e0b050;flex:0 0 auto}
-.sf-row-sent{font-size:11px;color:#c2c8d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto}
-.sf-row-body{padding:5px 6px;display:flex;flex-direction:column;gap:4px}
-.sf-line{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11px}
-.sf-line .sf-dot{display:inline-flex;width:16px;justify-content:center;color:var(--muted);font-size:11px;flex:0 0 auto}
-.sf-line select,.sf-line input[type=number]{padding:1px 4px;font-size:11px}
-.sf-line input[type=number]{width:78px}
-.sf-line .sf-unit{color:var(--muted);font-size:10.5px}
-.sf-seg{display:inline-flex;gap:0;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
-.sf-seg button{border:0;background:var(--panel2);color:var(--muted);font-size:10.5px;padding:2px 5px;cursor:pointer}
-.sf-seg button.on{background:#33465e;color:#fff}
-.sf-mini{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:var(--muted)}
-.sf-row-sentline{color:#c2c8d1}
-.sf-formula{border:1px solid #3d4a5b;border-radius:4px;padding:5px 6px;margin-top:5px;background:#0e1318}
-.sf-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:4px}
-.sf-chip{border:1px solid var(--line2);background:var(--panel2);color:var(--text);border-radius:3px;padding:1px 7px;font-size:11px;cursor:pointer}
-.sf-chip.op{color:var(--muted);font-size:10.5px}
-.sf-chip.sel{background:#4a3f22;border-color:#b79a52;color:#fff}
-.sf-formula-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.sf-expr-show{font-size:10.5px;color:var(--muted);word-break:break-all}
-.sf-preview{border:1px solid #3d4a5b;border-radius:4px;padding:5px 6px;margin-top:5px;background:#0e1318;font-size:11.5px;line-height:1.7;max-height:150px;overflow:auto}
-.sf-pv-grp{display:inline-block;border:1px solid var(--line2);border-radius:3px;padding:1px 4px;margin:1px 2px;vertical-align:top}
-.sf-pv-lab{color:#b79a52;font-size:10.5px;margin-right:3px}
-.sf-pv-sep{color:var(--muted);font-size:10.5px;margin:0 3px}
-.sf-pv-leaf b{color:#e0b050}
-.sf-pv-blank{color:#d4909c;margin-bottom:3px}
-.sf-err{margin-top:5px;padding:5px 7px;border:1px solid #4e2a31;background:#1d1416;color:#d4909c;border-radius:4px;font-size:11px;white-space:pre-line}
+/* #5259 검색 조건 설정 — 중복 sf* 편집기를 걷어내고 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"] · ce-*)를 종목 찾기 모드로 그대로 재사용.
+   좌측 잘림 없음: 모달 폭을 뷰포트 안(min(1080px, 100vw - 24px))으로 제한하고, 안쪽 ce 3열은 목록 열을 접어 지표 목록 | 조건식 2열로 쓴다 */
+#sfEditMask{padding:12px;justify-content:center;overflow:auto}
+#sfEditMask .sf-edit-modal{width:min(1080px,calc(100vw - 24px));max-width:min(1080px,calc(100vw - 24px));min-width:0;height:min(900px,calc(100vh - 24px));max-height:calc(100vh - 24px)}
+#sfEditMask .sf-edit-body{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1 1 auto;padding:0;overflow:hidden}
+#sfEditMask .sf-edit-body > .se-tabbody{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden}
+#sfEditMask .ce-topbar,#sfEditMask .ce-list-col,#sfEditMask .ce-ex-card,
+#sfEditMask .ce-ezhead #ceSideBadge,#sfEditMask .ce-ezhead #ceSave,#sfEditMask .ce-ezhead #ceRevert,
+#sfEditMask .ce-target,#sfEditMask .ce-marketrow{display:none!important}
+#sfEditMask .ce-3col{grid-template-columns:260px minmax(0,1fr)}
+#sfEditMask .ce-3col > .ce-col{min-width:0}
+/* #5264 대표님 — 타점차트까지 전략편집과 똑같이 보이게: .ce-ez3 2행(편집·수식 / 타점차트) 규격 유지, 차트 잘림 방지 */
+#sfEditMask .ce-chart{min-width:0;min-height:260px}
+#sfEditMask .ce-ez3 > .ce-chart{min-height:260px}
+#sfEditMask .ce-chart-bar{flex-wrap:wrap;min-width:0}
+#sfEditMask .ce-ezhead{padding-left:8px}
+#sfEditMask .ce-ezhead .ce-name-in{min-width:120px;flex:1 1 auto}
+/* #5259 종목 찾기 검색 조건은 저장 시 모든 줄이 켜짐(on:true)으로 정규화된다 — 켜짐/꺼짐 토글은 숨겨 화면과 저장값이 어긋나지 않게 한다 */
+#sfEditMask .ce-edit-head .ce-on{display:none!important}
+#sfEditMask .ce-ez3-formula{overflow-y:auto}
+.sf-prevbox{margin-top:8px;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#0e1318;min-width:0}
+.sf-prevbox .ce-preview-side{color:var(--muted);font-size:10.5px;font-weight:400}
+#sfEditMask #ceSentence{font-size:11.5px;line-height:1.7;margin-top:4px}
+.sf-err{margin:0 12px 4px;padding:5px 7px;border:1px solid #4e2a31;background:#1d1416;color:#d4909c;border-radius:4px;font-size:11px;white-space:pre-line}
 .sf-foot{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line2);flex:0 0 auto}
 .sf-foot .msg{font-size:10.5px;color:var(--muted);flex:1 1 auto}
-.sf-edit-foot-holder{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line2);flex:0 0 auto}
+@media (max-width:900px){#sfEditMask{padding:8px}#sfEditMask .sf-edit-modal{width:calc(100vw - 16px);max-width:calc(100vw - 16px);height:calc(100vh - 16px);max-height:calc(100vh - 16px)}#sfEditMask .ce-3col{grid-template-columns:minmax(0,1fr)}#sfEditMask .ce-cat-col{border-right:0}}
 </style>
 <div class="mask" id="stockFinderMask" aria-hidden="true">
   <div class="modal sf-modal" role="dialog" aria-modal="true" aria-label="종목 찾기">
@@ -13952,7 +13927,7 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
   </div>
 </div>
 
-<!-- 검색 조건 설정 — EZTP 조건 행(①·②·비교)·수식 칩·미리보기 재사용 (검색에서는 계좌 지표 비활성) -->
+<!-- 검색 조건 설정 — 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"])를 종목 찾기 모드로 그대로 재사용한다 (#5255·#5259). 편집기 몸통은 sfOpenEditor 가 이 자리(#sfEditBody)로 옮겨 붙이고 닫을 때 제자리로 돌린다 -->
 <div class="mask" id="sfEditMask" aria-hidden="true">
   <div class="modal sf-modal sf-edit-modal" role="dialog" aria-modal="true" aria-labelledby="sfEditTitle">
     <div class="sf-head">
@@ -13961,40 +13936,8 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
       <span class="grow"></span>
       <button type="button" class="btn ghost xs" id="sfEditClose" title="검색 조건 설정 닫기 (Esc) — 저장하지 않은 바뀜은 버립니다">×</button>
     </div>
-    <div class="sf-edit-body">
-      <div class="sf-edit-left" id="sfEditLeft">
-        <div class="sf-col-h">지표 목록
-          <span class="grow"></span>
-          <button type="button" class="sf-fold-btn" id="sfCatFold" title="지표 목록 접기/펼치기" aria-label="지표 목록 접기">«</button>
-        </div>
-        <input type="search" id="sfItemQuery" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
-        <div class="sf-catalog" id="sfCatalog"></div>
-      </div>
-      <div class="sf-edit-main">
-        <div class="sf-edit-top">
-          <label class="sf-l">조건명 <input type="text" id="sfEditName" maxlength="30" placeholder="조건명" autocomplete="off" spellcheck="false"></label>
-          <span class="sf-rowcnt" id="sfEditCount">조건식 0줄</span>
-          <span class="sf-sub-note" id="sfEditLimit"></span>
-        </div>
-        <div class="sf-col-h">조건식 <span class="sub">⋮⋮ 순서 변경 · 글자 A · ① 값 · ② 값 · 숫자 · 비교 · 삭제</span></div>
-        <div class="sf-rows" id="sfRows"></div>
-        <div class="sf-formula">
-          <div class="sf-col-h">수식 <span class="sub" id="sfFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span></div>
-          <div class="sf-chips" id="sfChips"></div>
-          <div class="sf-formula-row">
-            <button type="button" class="btn ghost xs" id="sfWrapParen" title="선택한 조건 칩을 괄호로 묶기 / 괄호 풀기">선택한 조건 괄호로 묶기</button>
-            <button type="button" class="btn ghost xs" id="sfExprToggle" title="수식을 직접 입력으로 전환">직접 입력</button>
-            <span class="sf-expr-show" id="sfExprShow"></span>
-          </div>
-          <input type="text" id="sfExprRaw" hidden placeholder="예: ((A AND B) OR (C AND D)) AND K" autocomplete="off" spellcheck="false">
-        </div>
-        <div class="sf-preview">
-          <div class="sf-col-h">미리보기 <span class="sub" id="sfPreviewSide">아래를 모두 충족하면 검색</span></div>
-          <div id="sfPreview"></div>
-        </div>
-        <div class="sf-err" id="sfEditErr" hidden></div>
-      </div>
-    </div>
+    <div class="sf-edit-body" id="sfEditBody"></div>
+    <div class="sf-err" id="sfEditErr" hidden></div>
     <div class="sf-foot">
       <span class="msg" id="sfEditMsg">저장하면 「검색 조건」 목록에 나타납니다 (저장 전)</span>
       <button type="button" class="btn ghost xs" id="sfEditCancel" title="저장하지 않고 닫습니다 — 아무것도 바뀌지 않습니다">취소</button>
@@ -23811,6 +23754,7 @@ function cePaintExamples(){
   }
 }
 function ceScheduleExamples(ms){
+  if (SE.finderMode) return;   /* #5259 종목 찾기 모드에서는 찾은 예시(관심종목 스캔)를 쓰지 않는다 */
   clearTimeout(CEX.timer);
   CEX.seq++;   /* #6927 진행 중이던 옛 계산 응답은 버린다 — 새 '계산 중…' 표시가 옛 결과로 덮이지 않게 */
   /* #1977 ①: 전략이 0개('조건 없음')면 계산을 걸지 않고 '계산 중…' 표시도 남기지 않는다 */
@@ -23825,6 +23769,7 @@ function ceScheduleExamples(ms){
   CEX.timer = setTimeout(() => { try { ceRunExamples(); } catch(e){} }, ms == null ? 700 : ms);
 }
 async function ceRunExamples(){
+  if (SE.finderMode) return;
   if (!SE.open || SE.tab !== "cond") return;
   const st = ceStrategy(); if (!st) return;
   const sel = ceEnsureSel(st);
@@ -23898,7 +23843,7 @@ function drawCeChart(){
 /* #6531 타점 차트 확대 — 위 3열은 각자 세로 스크롤하고, 아래 타점 차트가 남는 높이를 채운다.
    차트 상자 최소 높이는 CSS(360px · 좁은 화면 220px)가 지키고, 여기서는 상자 실제 높이에 맞춰 캔버스 최소 높이를 맞춘다 — 높이가 바뀌면 true */
 function ceFitChart(){
-  const col = document.querySelector("#stratEditMask .ce-detail-col"); if (!col) return false;
+  const col = document.querySelector("#stratEditMask .ce-detail-col, #sfEditMask .ce-detail-col"); if (!col) return false;
   const box = col.querySelector("#ceChartBox"); if (!box) return false;
   const boxH = Math.round(box.clientHeight || 0);
   const ch = CECH._boxH !== boxH;
@@ -23951,8 +23896,10 @@ function ceRenderChartControls(){
   }
 }
 async function ceRunChart(){
-  if (!SE.open || SE.tab !== "cond") return;
-  const host = $("stratEditMask"); if (host && host.hidden) return;
+  if (!SE.finderMode){
+    if (!SE.open || SE.tab !== "cond") return;
+    const host = $("stratEditMask"); if (host && host.hidden) return;
+  }
   const st = ceStrategy();
   if (!st){
     /* #1977 ①: 전략이 0개('조건 없음')면 이전 타점 계산 오류('059270 봉 데이터 부족' 등)를 지우고 빈 차트로 되돌린다 */
@@ -24015,7 +23962,7 @@ function ceScheduleChart(ms){
   bindSimChartEvents(cv, box, info, CECH, {
     draw: drawCeChart, hint: ceChartHint(), hoverHtml: ceChartHoverHtml,
     resize: () => {
-      if (!(SE.open && SE.tab === "cond" && !($("stratEditMask") || {}).hidden)) return false;
+      if (!SE.finderMode && !(SE.open && SE.tab === "cond" && !($("stratEditMask") || {}).hidden)) return false;
       try { ceFitChart(); } catch(e){}
       return true;
     },
@@ -26978,7 +26925,7 @@ function chHintShow(on){
 
 
 /* ================= 전략 편집 1단계 (EZTP 스타일) — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 ================= */
-const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false, tab: "cond", history: [], catalog: null, ruleByKey: null, ruleItems: [], ruleCmp: [], tfOptions: null, condGroup: "", selCond: null, catQuery: "", openCats: {}, busyToggle: false, orderSettings: null, savedOrderSettings: null, orderSide: "buy", orderSim: null, symbols: null, orderCode: "", orderPrice: 50000, orderClock: "", orderToday: 0, orderDirty: false, eztp: null, inited: false, marketTarget: "stock", chipSel: []};
+const SE = {open: false, sel: "", list: [], saved: [], spec: null, defaults: null, busy: false, tab: "cond", history: [], catalog: null, ruleByKey: null, ruleItems: [], ruleCmp: [], tfOptions: null, condGroup: "", selCond: null, catQuery: "", openCats: {}, busyToggle: false, orderSettings: null, savedOrderSettings: null, orderSide: "buy", orderSim: null, symbols: null, orderCode: "", orderPrice: 50000, orderClock: "", orderToday: 0, orderDirty: false, eztp: null, inited: false, marketTarget: "stock", chipSel: [], finderMode: false, finderEdit: null, finderSaved: null};
 const SE_TOGGLE_DEF = {close_at_close: false, no_rebuy_after_stop: true};
 function seCur(){ return (SE.list || []).find(x => x.id === SE.sel) || null; }
 function seSavedCur(){ return (SE.saved || []).find(x => x.id === SE.sel) || null; }
@@ -27639,8 +27586,15 @@ function ceCmpList(){ return (SE.ruleCmp && SE.ruleCmp.length) ? SE.ruleCmp : SE
 function ceItemLabel(k){ const f = ceItemList().find(o => o[0] === k); return f ? f[1] : String(k || ""); }
 function ceSpec(key){ return (SE.ruleByKey && SE.ruleByKey[key]) || null; }
 function ceLetter(i){ let s = "", n = i; while (true){ s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; if (n < 0) break; } return s; }
-function ceStrategy(){ return (SE.list || []).find(x => x.id === SE.sel) || null; }
-function ceSavedStrategy(){ return (SE.saved || []).find(x => x.id === SE.sel) || null; }
+function ceStrategy(){
+  /* #5259 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기를 그대로 쓰되 편집 대상만 SE.finderEdit 로 바꾼다 */
+  if (SE.finderMode) return SE.finderEdit || null;
+  return (SE.list || []).find(x => x.id === SE.sel) || null;
+}
+function ceSavedStrategy(){
+  if (SE.finderMode) return SE.finderSaved || null;
+  return (SE.saved || []).find(x => x.id === SE.sel) || null;
+}
 function ceRules(st){
   if (!st) return null;
   if (!st.rule_conditions || typeof st.rule_conditions !== "object") st.rule_conditions = {buy: {rows: []}, sell: {rows: []}};
@@ -27924,7 +27878,8 @@ function ceAddEztpTemplate(id, forceSide){
   });
   SE.marketTarget = "stock";
   SE.selCond = {side, idx: at}; SE.chipSel = [];
-  ceMarkDirty(`${side === "buy" ? "매수" : "매도"} 조건 ${ceLetter(at)}${tpl.rows.length > 1 ? "~" + ceLetter(at + tpl.rows.length - 1) : ""} 추가 (${tpl.label}) — 값을 정하고 저장을 눌러 반영하세요`, side);
+  const sw = SE.finderMode ? "검색" : (side === "buy" ? "매수" : "매도");
+  ceMarkDirty(`${sw} 조건 ${ceLetter(at)}${tpl.rows.length > 1 ? "~" + ceLetter(at + tpl.rows.length - 1) : ""} 추가 (${tpl.label}) — 값을 정하고 저장을 눌러 반영하세요`, side);
   ceRenderAll();
   ceAfterAdd(side, at);
 }
@@ -28276,7 +28231,7 @@ function cePaintChrome(){
   }
   const er = $("ceExprRaw"); if (er && document.activeElement !== er) er.value = String(blk.expr || "");
   // #6867 조건식을 바꾸면 찾은 예시를 저장 자료로 다시 계산(입력이 끝난 뒤 한 번만)
-  try { ceScheduleExamples(); } catch(e){}
+  if (!SE.finderMode){ try { ceScheduleExamples(); } catch(e){} }
   // 연결된 매수 조건 목록 (숨김 영역 · 있으면 갱신)
   const lb = $("ceLinkedBuy"); const lc = $("ceLinkedCnt");
   if (lb){
@@ -28286,7 +28241,7 @@ function cePaintChrome(){
       : `<div class="ce-empty" style="padding:4px 2px">이 그룹에 매수 조건이 없습니다.</div>`;
     lb.querySelectorAll("[data-cebuy]").forEach(el => { el.onclick = () => { const id = el.dataset.cebuy; const k = id.lastIndexOf(":"); const sid = id.slice(0, k), idx = Number(id.slice(k + 1)); SE.sel = sid; SE.selCond = {side: "buy", idx: idx}; ceRenderAll(); }; });
   }
-  // #5369~#5371 조건을 바꾸면 같은 화면 안 타점 차트를 곧바로 다시 계산 (타이핑 중에는 잠깐 디바운스)
+  // #5369~#5371 조건을 바꾸면 같은 화면 안 타점 차트를 곧바로 다시 계산 (타이핑 중에는 잠깐 디바운스) — #5264 종목 찾기 모드도 타점차트 표시
   try { ceScheduleChart(); } catch(e){}
 }
 function ceRowSentence(row){
@@ -28356,7 +28311,8 @@ function cePaintCondError(errs){
   box.hidden = false;
   box.textContent = "저장할 수 없습니다 — 아래 값을 고쳐 주세요.\n· " + errs.join("\n· ");
 }
-function ceMarkDirty(msg, side){ const m = $("ceMsg"); if (m){ m.textContent = msg; if (m.dataset) m.dataset.side = (side === "buy" || side === "sell") ? side : ""; } }
+function ceMarkDirty(msg, side){ const m = $("ceMsg"); if (m){ m.textContent = msg; if (m.dataset) m.dataset.side = (side === "buy" || side === "sell") ? side : ""; }
+  const sm = SE.finderMode ? $("sfEditMsg") : null; if (sm) sm.textContent = msg; }
 /* #5448 EZTP 라이브 전략 프리셋 불러오기 — 기존 전략은 보존하고 6탭·74조건을 꺼짐 상태로 합친다.
    #6595: 바로 적용되지 않도록 확인창을 먼저 띄우고, 처리 중에는 버튼에 '불러오는 중…'을 표시한다 */
 async function ceLoadEztpPreset(){
@@ -28459,7 +28415,7 @@ function ceFitNum(el){
   } catch(e){}
 }
 function ceFitNumberInputs(){
-  document.querySelectorAll('#stratEditMask .ce-detail-col input[type="number"]').forEach(ceFitNum);
+  document.querySelectorAll('#stratEditMask .ce-detail-col input[type="number"], #sfEditMask .ce-detail-col input[type="number"]').forEach(ceFitNum);
 }
 function ceOnFieldInput(ev){
   const el = ev.target;
@@ -28789,7 +28745,8 @@ function ceRenderCatalog(){
     let html = "", legacyHtml = "";
     /* #2476·#2481·#2529·#2562: 조건식 빌더의 주요 지표를 EZTP 지표 목록 맨 위에 같은 이름으로 바로 노출·검색 가능하게 한다(스크롤 없이 보임).
        시가 갭 (%) · 가격 기준 비교 · 당일 누적/전일/해당 봉 거래대금 · 시간대 4종(거래대금은 3종 분리) */
-    if (Array.isArray(SE.catalog) && SE.catalog.length){
+    /* #5259 종목 찾기 모드에서는 EZTP 지표만 — 검색 조건 저장(normalize_finder_rows)은 EZTP 행만 받는다 */
+    if (!SE.finderMode && Array.isArray(SE.catalog) && SE.catalog.length){
       const QUICK = ["gap_pct", "price_vs_ref", "trade_value", "trade_value_prev", "trade_value_bar", "time_window"];
       const byKey = {}; SE.catalog.forEach(c => { if (c && c.key) byKey[c.key] = c; });
       const hayOf = c => [c.label, c.desc || "", c.group || "", c.key].join(" ").toLowerCase();
@@ -28822,7 +28779,7 @@ function ceRenderCatalog(){
       const isOpen = !!q || (Object.prototype.hasOwnProperty.call(openMap, key) ? openMap[key] : defOpen.indexOf(cat) >= 0);
       const groups = [];
       items.forEach(t => { let g = groups.find(x => x.name === t.group); if (!g){ g = {name: t.group, items: []}; groups.push(g); } g.items.push(t); });
-      const catOff = idxMode && IDX_OFF_CATS[cat];
+      const catOff = (idxMode && IDX_OFF_CATS[cat]) || (SE.finderMode && cat === "계좌" ? "검색에서는 비활성" : "");
       const catLabel = catOff ? `${cat} <em class="ce-ezoff">${esc(catOff)}</em>` : cat;
       html += `<details class="ce-cat-g${catOff ? " idx-off" : ""}" data-ezcat="${esc(cat)}"${isOpen ? " open" : ""}><summary>${catLabel} <span>${items.length}</span></summary>` +
         groups.map(g => `<div class="ce-ezg-h" title="${esc(g.name)}"><span>${esc(g.name)}</span><i class="ce-ezinfo" title="${esc(cat)} · ${esc(g.name)} — 누르면 조건 줄이 추가됩니다">ⓘ</i></div>` +
@@ -29218,7 +29175,7 @@ function cePaintSentence(){
   const rules = ceRules(st);
   const sel = ceEnsureSel(st);
   const side = sel.side;
-  const sideKr = side === "buy" ? "매수" : "매도";
+  const sideKr = SE.finderMode ? "검색" : (side === "buy" ? "매수" : "매도");
   const blk = rules[side]; const rows = blk.rows || [];
   const expr = String(blk.expr || "").trim();
   /* #6925 꺼진 조건은 평가(rule_engine.eval_rows)에서 건너뛰므로 미리보기 목록에서도 빼고 아래 '꺼짐 · 제외됨' 줄로 따로 보여 준다 */
@@ -29231,10 +29188,11 @@ function cePaintSentence(){
   const ps = $("cePreviewSide");
   if (ps){
     let t;
-    if (activeRows.length <= 1 || expr) t = `아래를 충족하면 ${sideKr} 신호`;
-    else if (orAny && andAny) t = `수식의 그리고/또는 조합을 충족하면 ${sideKr} 신호`;   // #6762: AND·OR 혼합 수식은 전체 OR·전체 AND 로 읽지 않는다
-    else if (orAny) t = `다음 중 하나 이상 충족하면 ${sideKr} 신호`;
-    else t = `아래를 모두 충족하면 ${sideKr} 신호`;
+    const tail = SE.finderMode ? "검색" : `${sideKr} 신호`;
+    if (activeRows.length <= 1 || expr) t = `아래를 충족하면 ${tail}`;
+    else if (orAny && andAny) t = `수식의 그리고/또는 조합을 충족하면 ${tail}`;   // #6762: AND·OR 혼합 수식은 전체 OR·전체 AND 로 읽지 않는다
+    else if (orAny) t = `다음 중 하나 이상 충족하면 ${tail}`;
+    else t = `아래를 모두 충족하면 ${tail}`;
     if (offRows.length) t += ` · 꺼짐 ${offRows.length}개 제외`;
     ps.textContent = t;
   }
@@ -29306,7 +29264,7 @@ function ceSyncScrollToMaster(){
   });
 }
 function ceAlignRowHeights(){
-  if (!SE.open || SE.tab !== "cond") return;
+  if (!SE.finderMode && (!SE.open || SE.tab !== "cond")) return;
   const setList = document.querySelector("#ceDetail");
   const prevHost = document.querySelector("#ceSentence");
   if (!setList || !prevHost) return;
@@ -29797,14 +29755,16 @@ function ceToggleCondListFold(){
   if (folded) col.style.width = "34px"; else col.style.width = "";
 }
 function ceRenderAll(){
-  if (!SE.open) return;
+  if (!SE.open && !SE.finderMode) return;
   /* #6925 꺼진 조건이 수식에 남아 있으면 실제 평가(rule_engine) 기준으로 정리한다 — 꺼진 조건은 수식에서 제외 */
   try { const _st = ceStrategy(); if (_st && _st.rule_conditions){ ['buy', 'sell'].forEach(sd => { const b = _st.rule_conditions[sd]; if (b && Array.isArray(b.rows)) ceNormalizeBlockExpr(b); }); } } catch(e){}
   try { ceFitChart(); } catch(e){}
-  try { seRenderList(); } catch(e){}
-  try { ceRenderEzCondList(); } catch(e){}
-  ceRenderGroupTabs();
-  ceRenderMaster();
+  if (!SE.finderMode){
+    try { seRenderList(); } catch(e){}
+    try { ceRenderEzCondList(); } catch(e){}
+    ceRenderGroupTabs();
+    ceRenderMaster();
+  }
   ceRenderCatalog();
   ceRenderDetail();
   cePaintSentence();
@@ -29823,6 +29783,15 @@ async function ceToggleOn(side, idx){
   const st = ceStrategy(); if (!st) return;
   const rules = ceRules(st); const rows = rules[side] && rules[side].rows;
   if (!rows || !rows[idx]) return;
+  if (SE.finderMode){
+    /* #5259 종목 찾기 검색 조건 — 조건 켜짐/꺼짐은 저장 전 편집 상태로만 바꾼다 (자동매매 설정 무변경) */
+    const row0 = rows[idx];
+    row0.on = row0.on === false;
+    try { ceSyncExprOnToggle(rules[side], row0, idx, row0.on !== false); } catch(e){}
+    ceMarkDirty(`조건 ${ceLetter(idx)} ${row0.on !== false ? "켜짐" : "꺼짐"} (저장 전)`, side);
+    ceRenderAll();
+    return;
+  }
   seCollect();
   const row = rows[idx];
   const before = row.on !== false;
@@ -30602,7 +30571,7 @@ function orRenderAll(){
 })();
 /* ================= 종목 찾기(조건검색) — 검색 조건 저장·수정·지금 찾기·관심종목 담기 ================= */
 const SF = {open: false, tab: "search", data: null, selId: "", res: null, busy: false,
-            edit: null, editOpen: false, chipSel: [], catQuery: "", target: "swing", addBusy: false};
+            editOpen: false, target: "swing", addBusy: false};
 
 function sfEztp(){ return (SF.data && SF.data.eztp) || (window.SE && SE.eztp) || {}; }
 function sfItems(){ const p = sfEztp(); return Array.isArray(p.items) ? p.items : []; }
@@ -30611,7 +30580,6 @@ function sfItem(key){ return sfItems().find(x => x.key === key) || sfExtraItems(
 function sfOps(){ const p = sfEztp(); const all = (Array.isArray(p.ops) && p.ops.length) ? p.ops : [["gt","보다 크다"],["gte","이상"],["lt","보다 작다"],["lte","이하"],["eq","같다"],["between","사이"]];
   const six = all.filter(o => o[0] !== "cross_up" && o[0] !== "cross_down"); return six.length ? six : all; }
 function sfTfs(){ const p = sfEztp(); return (Array.isArray(p.tfs) && p.tfs.length) ? p.tfs : [["1m","1분봉"],["5m","5분봉"],["1d","일봉"]]; }
-function sfTemplates(){ const p = sfEztp(); return Array.isArray(p.templates) ? p.templates : []; }
 function sfTfLabel(tf){ const f = sfTfs().find(o => o[0] === (tf || "1d")); return f ? f[1] : "일봉"; }
 function sfNum(v, unit){
   const x = Number(v);
@@ -30621,9 +30589,7 @@ function sfNum(v, unit){
 }
 function sfOpLabel(op){ const f = sfOps().find(o => o[0] === op) || (sfEztp().ops || []).find(o => o[0] === op);
   return f ? f[1] : ({">":"보다 크다",">=":"이상","<":"보다 작다","<=":"이하","==":"같다",between:"사이",cross_up:"상향돌파",cross_down:"하향이탈"}[op] || op); }
-function sfOpSym(op){ return ({gt:">",gte:"≥",lt:"<",lte:"≤",eq:"=",between:"사이",cross_up:"상향돌파",cross_down:"하향이탈"}[op] || op); }
 function sfOpWord(op, rightKind){ if (rightKind === "item") return ({gt:"위",gte:"위",lt:"아래",lte:"아래",eq:"같다",between:"사이"}[op] || sfOpLabel(op)); return sfOpLabel(op); }
-function sfOpOptText(op, rightKind){ if (rightKind === "item") return ({gt:"위",gte:"위 (이상)",lt:"아래",lte:"아래 (이하)",eq:"같다",between:"사이"}[op] || sfOpLabel(op)); return sfOpLabel(op); }
 function sfDefaultParams(itemKey){ const p = {}; (sfItem(itemKey).params || []).forEach(ps => { p[ps.k] = ps.def; }); return p; }
 function sfNormRef(ref){
   const r = (ref && typeof ref === "object") ? ref : {};
@@ -30694,294 +30660,100 @@ function sfRowBlank(row){
   return e.op === "between" && (r.value2 === "" || r.value2 == null);
 }
 function sfLetter(i){ return ceLetter(i); }
-function sfDerivedExpr(rows){
-  return (rows || []).map((r, i) => i === 0 ? sfLetter(i) : (String(r.join || "AND").toUpperCase() === "OR" ? "OR " : "AND ") + sfLetter(i)).join(" ");
-}
-function sfEffectiveExpr(edit){ if (!edit) return ""; const x = String(edit.expr || "").trim(); return x || sfDerivedExpr(edit.rows); }
-function sfExprTokens(expr){ return String(expr || "").replace(/\(/g, " ( ").replace(/\)/g, " ) ").trim().split(/\s+/).filter(Boolean); }
-function sfWrapLetters(expr, letters){
-  const toks = sfExprTokens(expr);
-  if (!toks.length || !letters || !letters.length) return expr;
-  const order = letters.slice().sort((a, b) => toks.indexOf(a) - toks.indexOf(b));
-  const first = order[0], last = order[order.length - 1];
-  const p1 = toks.indexOf(first), p2 = toks.lastIndexOf(last);
-  if (p1 < 0 || p2 < 0 || p2 < p1) return expr;
-  if (toks[p1 - 1] === "(" && toks[p2 + 1] === ")"){ toks.splice(p2 + 1, 1); toks.splice(p1 - 1, 1); }
-  else { toks.splice(p2 + 1, 0, ")"); toks.splice(p1, 0, "("); }
-  return toks.join(" ");
-}
-function sfParseExpr(expr){
-  const toks = sfExprTokens(expr).map(t => { const u = String(t).toUpperCase();
-    if (u === "AND" || u === "OR" || t === "(" || t === ")") return (t === "(" || t === ")") ? t : u;
-    return /^[A-Za-z][A-Za-z0-9]*$/.test(t) ? u : null; });
-  if (!toks.length || toks.some(t => t == null)) return null;
-  let pos = 0; const used = [];
-  const peek = () => toks[pos];
-  const take = () => toks[pos++];
-  function factor(){
-    const t = peek();
-    if (t == null || t === ")") throw new Error("bad");
-    if (t === "("){ take(); const node = orExpr(); if (peek() !== ")") throw new Error("paren"); take(); return node; }
-    if (t === "AND" || t === "OR") throw new Error("op");
-    take(); used.push(t); return {t: "id", id: t};
-  }
-  function andExpr(){ const items = [factor()]; while (peek() === "AND"){ take(); items.push(factor()); } return items.length === 1 ? items[0] : {t: "and", items: items}; }
-  function orExpr(){ const items = [andExpr()]; while (peek() === "OR"){ take(); items.push(andExpr()); } return items.length === 1 ? items[0] : {t: "or", items: items}; }
-  try { const root = orExpr(); if (pos < toks.length) return null; return {root: root, used: used}; } catch(e){ return null; }
-}
-function sfNodeHas(node, t){
-  if (!node) return false;
-  if (node.t === t) return true;
-  return (node.items || []).some(ch => sfNodeHas(ch, t));
-}
-function sfPreviewHtml(edit){
-  const rows = edit.rows || [];
-  if (!rows.length) return {side: "아래를 모두 충족하면 검색", html: `<span class="sub">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 눌러 추가하세요.</span>`};
-  const sent = {}; rows.forEach((r, i) => { sent[sfLetter(i)] = sfRowSentence(r); });
-  const blankRows = rows.map((r, i) => sfRowBlank(r) ? sfLetter(i) : null).filter(Boolean);
-  const blankMsg = blankRows.length ? `<div class="sf-pv-blank">값이 빈 줄이 있습니다 (값을 입력해 주세요) · 고치면 바로 그립니다 — ${esc(blankRows.join(", "))}</div>` : "";
-  const custom = String(edit.expr || "").trim();
-  if (custom){
-    const parsed = sfParseExpr(custom);
-    if (parsed){
-      const nodeHtml = (node) => {
-        if (node.t === "id") return `<span class="sf-pv-leaf"><b>${esc(node.id)}</b> ${esc(sent[node.id] || "")}</span>`;
-        const lab = node.t === "and" ? "다음을 모두 충족" : "다음 중 하나 이상 충족";
-        const sep = node.t === "and" ? "그리고" : "또는";
-        const inner = node.items.map(ch => nodeHtml(ch)).join(`<span class="sf-pv-sep">${sep}</span>`);
-        return `<span class="sf-pv-grp sf-pv-${node.t}"><span class="sf-pv-lab">${lab}</span>${inner}</span>`;
-      };
-      const root = parsed.root;
-      const hasOr = sfNodeHas(root, "or"), hasAnd = sfNodeHas(root, "and");
-      const sideTxt = (hasOr && hasAnd) ? "수식의 그리고/또는 조합을 충족하면 검색"
-        : (hasOr ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색");
-      return {side: sideTxt, html: blankMsg + nodeHtml(root)};
-    }
-    return {side: "아래를 모두 충족하면 검색", html: blankMsg + `<span class="sf-pv-blank">수식을 읽을 수 없습니다 — 괄호와 AND/OR, 조건 글자(A, B …)를 확인해 주세요.</span>`};
-  }
-  const lines = rows.map((r, i) => {
-    const L = sfLetter(i);
-    const join = i === 0 ? "" : `<span class="sf-pv-sep">${String(r.join || "AND").toUpperCase() === "OR" ? "또는" : "그리고"}</span>`;
-    return `${join}<span class="sf-pv-leaf"><b>${L}</b> ${esc(sent[L] || "")}</span>`;
-  }).join(" ");
-  const joins2 = rows.slice(1).map(r => String(r.join || "AND").toUpperCase());
-  const anyOr = joins2.indexOf("OR") >= 0, anyAnd = joins2.indexOf("AND") >= 0;
-  const sideTxt2 = (anyOr && anyAnd) ? "수식의 그리고/또는 조합을 충족하면 검색"
-    : (anyOr ? "아래 중 하나 이상을 충족하면 검색" : "아래를 모두 충족하면 검색");
-  return {side: sideTxt2, html: blankMsg + lines};
-}
-function sfParamHtml(ref, which, i){
-  const it = sfItem(ref.item); const ps = (it.params || []).filter(p => p.k !== "buyConditionId");
-  if (!ps.length) return "";
-  return ps.map(p => {
-    const v = (ref.params && ref.params[p.k] != null) ? ref.params[p.k] : p.def;
-    if (p.type === "select"){
-      const opts = (p.options || []).map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(v) ? " selected" : ""}>${esc(o[1])}</option>`).join("");
-      return `<label class="sf-mini">${esc(p.label)}<select data-sfi="${i}" data-sff="param:${which}:${esc(p.k)}">${opts}</select></label>`;
-    }
-    return `<label class="sf-mini">${esc(p.label)}<input type="number" data-sfi="${i}" data-sff="param:${which}:${esc(p.k)}" step="${p.type === "int" ? "1" : (p.step || "any")}"${p.min != null ? ` min="${p.min}"` : ""}${p.max != null ? ` max="${p.max}"` : ""} value="${esc(v)}">${p.unit ? `<span class="sf-unit">${esc(p.unit)}</span>` : ""}</label>`;
-  }).join("");
-}
-function sfItemOpts(sel){
-  const list = sfItems().slice();
-  if (sel && !list.some(it => it.key === sel)){ const ex = sfExtraItems().find(it => it.key === sel); if (ex) list.push(ex); }
-  return list.map(it => `<option value="${esc(it.key)}"${it.key === sel ? " selected" : ""}>${esc(it.label)}</option>`).join("");
-}
-function sfRowHtml(row, i){
-  const e = sfNorm(row);
-  const L = e.left, R = e.right;
-  const tfSeg = (which, cur) => `<span class="sf-seg">` + sfTfs().map(o => `<button type="button" data-sfi="${i}" data-sff="tf:${which}" data-tf="${esc(o[0])}" class="${o[0] === (cur || "1d") ? "on" : ""}" title="${esc(o[1])}">${esc(o[1])}</button>`).join("") + `</span>`;
-  const opOpts = sfOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(sfOpOptText(o[0], R.kind))}</option>`).join("");
-  const joinHtml = i === 0 ? `<span class="sf-mini">첫 줄</span>`
-    : `<label class="sf-mini">앞 조건과 <select data-sfi="${i}" data-sff="join" title="앞 조건과의 결합"><option value="AND"${String(row.join || "AND").toUpperCase() === "AND" ? " selected" : ""}>그리고 (AND — 모두 충족)</option><option value="OR"${String(row.join || "AND").toUpperCase() === "OR" ? " selected" : ""}>또는 (OR — 하나라도 충족)</option></select></label>`;
-  const unitTxt = esc(R.unit || sfItem(L.item).unit || "");
-  const rightHtml = R.kind === "item"
-    ? `<select data-sfi="${i}" data-sff="rightItem" title="비교 지표">${sfItemOpts(R.item)}</select>${tfSeg("right", R.tf)}
-       <label class="sf-mini">봉 전 <input type="number" data-sfi="${i}" data-sff="rightOff" min="0" max="500" step="1" value="${esc(R.offset || 0)}"></label>
-       <label class="sf-mini">보정 % <input type="number" data-sfi="${i}" data-sff="pct" step="0.5" placeholder="0" value="${esc(R.pct === "" || R.pct == null ? "" : R.pct)}"></label>
-       ${e.op === "between" ? `<label class="sf-mini">~ <input type="number" data-sfi="${i}" data-sff="pct2" step="0.5" placeholder="0" value="${esc(R.pct2 === "" || R.pct2 == null ? "" : R.pct2)}"></label>` : ""}
-       ${sfParamHtml(R, "right", i)}`
-    : `<label class="sf-mini">값 <input type="number" data-sfi="${i}" data-sff="value" step="any" style="width:120px" value="${esc(R.value === "" || R.value == null ? "" : R.value)}"><span class="sf-unit">${unitTxt}</span></label>
-       ${e.op === "between" ? `<label class="sf-mini">~ <input type="number" data-sfi="${i}" data-sff="value2" step="any" style="width:120px" value="${esc(R.value2 === "" || R.value2 == null ? "" : R.value2)}"><span class="sf-unit">${unitTxt}</span></label>` : ""}`;
-  const sent = sfRowSentence(row);
-  return `<div class="sf-row" data-sfi="${i}" draggable="true">
-    <div class="sf-row-head">
-      <span class="sf-drag" title="끌어서 순서를 바꿉니다">⋮⋮</span><b class="sf-letter">${sfLetter(i)}</b>
-      <span class="sf-row-sent" title="${esc(sent)}">${esc(sent)}</span>
-      <button type="button" class="btn ghost xs" data-sfi="${i}" data-sfact="up" title="위로">▲</button>
-      <button type="button" class="btn ghost xs" data-sfi="${i}" data-sfact="down" title="아래로">▼</button>
-      <button type="button" class="btn ghost xs sf-del" data-sfi="${i}" data-sfact="del" title="${sfLetter(i)}줄 삭제">삭제</button>
-    </div>
-    <div class="sf-row-body">
-      <div class="sf-line"><span class="sf-dot">①</span>
-        <select data-sfi="${i}" data-sff="leftItem" title="기준 지표">${sfItemOpts(L.item)}</select>
-        ${tfSeg("left", L.tf)}
-        <label class="sf-mini">몇 봉 전 <input type="number" data-sfi="${i}" data-sff="leftOff" min="0" max="500" step="1" value="${esc(L.offset || 0)}"></label>
-        ${sfParamHtml(L, "left", i)}
-      </div>
-      <div class="sf-line"><span class="sf-dot">②</span>
-        <span class="sf-seg"><button type="button" data-sfi="${i}" data-sff="kind" data-kind="value" class="${R.kind === "value" ? "on" : ""}" title="숫자 값과 비교">숫자</button><button type="button" data-sfi="${i}" data-sff="kind" data-kind="item" class="${R.kind === "item" ? "on" : ""}" title="다른 지표와 비교">지표</button></span>
-        ${rightHtml}
-      </div>
-      <div class="sf-line"><label class="sf-mini">비교 <select data-sfi="${i}" data-sff="op" title="비교 기호">${opOpts}</select></label>
-        ${joinHtml}
-        <span class="sf-mini sf-row-sentline">읽는 문장: ${esc(sent)}</span>
-      </div>
-    </div>
-  </div>`;
-}
-function sfRenderCatalog(){
-  const host = $("sfCatalog"); if (!host) return;
-  const q = String(SF.catQuery || "").trim().toLowerCase();
-  const cats = [];
-  sfTemplates().forEach(t => {
-    const cat = t.cat || "기타";
-    let c = cats.find(x => x.cat === cat); if (!c){ c = {cat: cat, groups: []}; cats.push(c); }
-    const grp = t.group || cat; let g = c.groups.find(x => x.g === grp); if (!g){ g = {g: grp, items: []}; c.groups.push(g); }
-    g.items.push(t);
-  });
-  let html = "";
-  cats.forEach(c => {
-    const off = c.cat === "계좌";
-    const shown = c.groups.map(g => ({g: g.g, items: q ? g.items.filter(t => (t.label + " " + g.g + " " + c.cat).toLowerCase().includes(q)) : g.items })).filter(g => g.items.length);
-    if (!shown.length) return;
-    html += `<div class="sf-cat">${esc(c.cat)}${off ? ` <span class="sub">검색에서는 비활성</span>` : ""}</div>`;
-    shown.forEach(g => {
-      html += `<div class="sf-cat-sub">${esc(g.g)}</div>`;
-      html += g.items.map(t => {
-        const multi = (t.rows || []).length > 1 ? (t.rows.length + "줄이 추가됩니다 — ") : "";
-        return `<button type="button" class="sf-tpl" data-sftpl="${esc(t.id)}"${off ? ` disabled title="계좌 지표 — 검색에서는 비활성"` : ` title="${esc(multi + t.label)}"`}>${esc(t.label)}</button>`;
-      }).join("");
-    });
-  });
-  host.innerHTML = html || `<div class="sf-empty">「${esc(SF.catQuery)}」와 맞는 지표가 없습니다.</div>`;
-}
-function sfRenderChips(){
-  const host = $("sfChips"); if (!host || !SF.edit) return;
-  const rows = SF.edit.rows || [];
-  if (!rows.length){ host.innerHTML = `<span class="sub" style="font-size:11px;color:var(--muted)">조건을 추가하면 A · B · C 칩이 여기에 생깁니다</span>`; return; }
-  const custom = !!(SF.edit.expr || "").trim();
-  let h = "";
-  rows.forEach((r, i) => {
-    const L = sfLetter(i); const sel = SF.chipSel.indexOf(L) >= 0;
-    if (i > 0){
-      const or = String(r.join || "AND").toUpperCase() === "OR";
-      h += `<button type="button" class="sf-chip op" data-sfop="${i}" title="앞 조건과의 결합을 바꿉니다 — 누르면 그리고 ↔ 또는${custom ? " (직접 입력 수식은 지워집니다)" : ""}">${or ? "또는" : "그리고"}</button>`;
-    }
-    h += `<button type="button" class="sf-chip letter${sel ? " sel" : ""}" data-sfchip="${L}" title="${esc(L + " — " + sfRowSentence(r))}">${L}</button>`;
-  });
-  h += `<span class="sf-chip" style="cursor:default;border-style:dashed">→ 이 때 검색</span>`;
-  host.innerHTML = h;
-}
-function sfRenderEditor(){
-  if (!SF.edit) return;
-  const rows = SF.edit.rows || [];
-  const host = $("sfRows");
-  if (host) host.innerHTML = rows.length ? rows.map((r, i) => sfRowHtml(r, i)).join("")
-    : `<div class="sf-empty">조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 눌러 추가하세요.</div>`;
-  const nm = $("sfEditName"); if (nm && document.activeElement !== nm) nm.value = SF.edit.name || "";
-  const cnt = $("sfEditCount"); if (cnt) cnt.textContent = `조건식 ${rows.length}줄`;
-  const lim = $("sfEditLimit"); if (lim) lim.textContent = `최대 ${(SF.data && SF.data.max_rows) || 28}줄`;
-  sfRenderChips();
-  const eff = sfEffectiveExpr(SF.edit);
-  const custom = !!(SF.edit.expr || "").trim();
-  const es = $("sfExprShow"); if (es) es.textContent = custom ? ("수식(직접 입력): " + eff) : (rows.length ? ("수식: " + eff) : "수식: —");
-  const er = $("sfExprRaw"); if (er && document.activeElement !== er) er.value = String(SF.edit.expr || "");
-  const pv = sfPreviewHtml(SF.edit);
-  const ps = $("sfPreviewSide"); if (ps) ps.textContent = pv.side;
-  const pvh = $("sfPreview"); if (pvh) pvh.innerHTML = pv.html;
-}
-function sfSoftPaint(){
-  if (!SF.edit) return;
-  const rows = SF.edit.rows || [];
-  document.querySelectorAll("#sfRows .sf-row").forEach((el, i) => {
-    const r = rows[i]; if (!r) return;
-    sfNorm(r);
-    const sent = sfRowSentence(r);
-    const sp = el.querySelector(".sf-row-sent"); if (sp){ sp.textContent = sent; sp.title = sent; }
-    const sl = el.querySelector(".sf-row-sentline"); if (sl) sl.textContent = "읽는 문장: " + sent;
-  });
-  sfRenderChips();
-  const eff = sfEffectiveExpr(SF.edit);
-  const custom = !!(SF.edit.expr || "").trim();
-  const es = $("sfExprShow"); if (es) es.textContent = custom ? ("수식(직접 입력): " + eff) : (rows.length ? ("수식: " + eff) : "수식: —");
-  const pv = sfPreviewHtml(SF.edit);
-  const ps = $("sfPreviewSide"); if (ps) ps.textContent = pv.side;
-  const pvh = $("sfPreview"); if (pvh) pvh.innerHTML = pv.html;
-}
+
+/* #5259 검색 조건 설정 편집 창 — 중복 sf* 편집기를 걷어내고 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"] · ce-*)를
+   종목 찾기 모드(SE.finderMode)로 그대로 재사용한다. 편집기 몸통은 열 때 #sfEditBody 로 옮겨 붙이고 닫을 때 제자리로 돌린다. */
+let SF_CE_HOME = null;
 function sfEditMsg2(msg){ const m = $("sfEditMsg"); if (m) m.textContent = msg; }
 function sfEditErr(msg){ const b = $("sfEditErr"); if (!b) return; if (!msg){ b.hidden = true; b.textContent = ""; return; } b.hidden = false; b.textContent = msg; }
-function sfSetRightKind(e, kind){
-  if (kind === "item"){
-    e.right = {kind: "item", item: "prev_close", tf: e.left.tf || "1d", offset: 0, params: sfDefaultParams("prev_close"), pct: ""};
-    if (e.op === "between") e.right.pct2 = "";
-  } else {
-    e.right = {kind: "value", value: "", unit: sfItem(e.left.item).unit || "원"};
-    if (e.op === "between") e.right.value2 = "";
-  }
+function sfMountCeEditor(){
+  const body = document.querySelector("#stratEditMask .se-tabbody[data-setabbody='cond']");
+  const host = $("sfEditBody");
+  if (!body || !host) return false;
+  if (!SF_CE_HOME) SF_CE_HOME = {node: body, parent: body.parentNode, next: body.nextSibling};
+  if (body.parentNode !== host) host.appendChild(body);
+  body.hidden = false;
+  return true;
 }
-function sfAddTemplate(tid){
-  if (!SF.edit) return;
-  const t = sfTemplates().find(x => x.id === tid); if (!t) return;
-  const add = t.rows || [];
-  const max = Number((SF.data && SF.data.max_rows) || 28);
-  if (!add.length) return;
-  const rows = SF.edit.rows;
-  if (rows.length + add.length > max){ toast(`조건식은 최대 ${max}줄까지 넣을 수 있습니다.`, true); return; }
-  add.forEach(rw => {
-    const cp = JSON.parse(JSON.stringify(rw || {}));
-    const row = {on: true, join: "AND", key: "eztp", params: {eztp: cp}};
-    const e = sfNorm(row);
-    e.left.tf = e.left.tf || "1d";
-    if (e.right && e.right.kind === "item") e.right.tf = e.right.tf || e.left.tf;
-    row.tf = e.left.tf;
-    rows.push(row);
-  });
-  if (String(SF.edit.expr || "").trim()){ SF.edit.expr = ""; sfEditMsg2("줄을 추가해 직접 입력 수식을 지웠습니다 — 수식을 다시 적어 주세요 (저장 전)"); }
-  else sfEditMsg2(`줄 ${add.length}개를 추가했습니다 (${t.label}) — 값을 정하고 [저장]을 눌러 주세요`);
-  sfEditErr("");
-  sfRenderEditor();
-  const host = $("sfRows"); if (host) host.scrollTop = host.scrollHeight;
+function sfUnmountCeEditor(){
+  if (SF_CE_HOME){
+    const h = SF_CE_HOME; SF_CE_HOME = null;
+    try {
+      if (h.next && h.next.parentNode === h.parent) h.parent.insertBefore(h.node, h.next);
+      else h.parent.appendChild(h.node);
+      h.node.hidden = !(SE.open && SE.tab === "cond");
+    } catch(e){}
+  }
+  const pb = $("sfPrevBox"); if (pb) pb.remove();
+}
+function sfEnsurePreviewBox(){
+  const foot = $("ceEzFoot");
+  if (!foot || $("sfPrevBox")) return;
+  const box = document.createElement("div");
+  box.id = "sfPrevBox"; box.className = "sf-prevbox";
+  box.innerHTML = `<div class="ce-formula-h"><span>미리보기</span><span class="preview-side" id="cePreviewSide"></span></div><div id="ceSentence"></div>`;
+  foot.appendChild(box);
 }
 function sfOpenEditor(mode){
+  let data;
   if (mode === "edit"){
     const c = sfSelectedCond();
     if (!c){ toast("먼저 「검색 조건」에서 조건을 골라 주세요.", true); return; }
-    SF.edit = {id: c.id, name: c.name || "", rows: JSON.parse(JSON.stringify(c.rows || [])), expr: c.expr || ""};
+    data = {id: c.id, name: c.name || "", rows: JSON.parse(JSON.stringify(c.rows || [])), expr: c.expr || ""};
   } else {
-    SF.edit = {id: "", name: "", rows: [], expr: ""};
+    data = {id: "", name: "", rows: [], expr: ""};
   }
-  (SF.edit.rows || []).forEach(r => sfNorm(r));
-  SF.chipSel = []; SF.catQuery = ""; SF.editOpen = true;
-  const q = $("sfItemQuery"); if (q) q.value = "";
-  const left = $("sfEditLeft"); if (left) left.classList.remove("folded");
-  const fold = $("sfCatFold"); if (fold){ fold.textContent = "«"; }
+  if (!sfMountCeEditor()){ toast("조건식 편집기를 열지 못했습니다.", true); return; }
+  SE.finderMode = true;
+  SE.finderEdit = {id: data.id || "", name: data.name, side: "buy", enabled: false,
+                   rule_conditions: {buy: {rows: data.rows, expr: data.expr}, sell: {rows: []}}};
+  SE.finderSaved = JSON.parse(JSON.stringify(SE.finderEdit.rule_conditions));
+  SE.selCond = {side: "buy", idx: 0};
+  SE.chipSel = []; SE.catQuery = ""; SE.marketTarget = "stock";
+  (SE.finderEdit.rule_conditions.buy.rows || []).forEach(r => { try { ezNorm(r); } catch(e){} });
+  if ($("ceSearch")) $("ceSearch").value = "";
+  const nmIn = $("ceCondName"); if (nmIn){ nmIn.maxLength = 30; nmIn.value = data.name || ""; }
+  const ceErr = $("ceError"); if (ceErr){ ceErr.hidden = true; ceErr.textContent = ""; }
   sfEditErr("");
-  sfEditMsg2(SF.edit.id ? "수정 — 바꾼 뒤 [저장]을 눌러 주세요 (저장 전)" : "새 검색 조건 — 조건명과 줄을 만든 뒤 [저장]을 눌러 주세요 (저장 전)");
-  const m = $("sfEditMask"); if (m) m.classList.add("on");
-  sfRenderCatalog(); sfRenderEditor();
-  const nm = $("sfEditName"); if (nm) setTimeout(() => { try { nm.focus(); } catch(e){} }, 50);
+  sfEditMsg2(data.id ? "수정 — 바꾼 뒤 [저장]을 눌러 주세요 (저장 전)" : "새 검색 조건 — 조건명과 조건을 만든 뒤 [저장]을 눌러 주세요 (저장 전)");
+  SF.editOpen = true;
+  const m = $("sfEditMask"); if (m){ m.classList.add("on"); m.setAttribute("aria-hidden", "false"); }
+  sfEnsurePreviewBox();
+  ceRenderAll();
+  setTimeout(() => { try { const nm = $("ceCondName"); if (nm) nm.focus(); } catch(e){} }, 50);
 }
-function sfCloseEditor(){ SF.editOpen = false; SF.edit = null; const m = $("sfEditMask"); if (m) m.classList.remove("on"); }
+function sfCloseEditor(){
+  const wasOpen = SF.editOpen || SE.finderMode;
+  try { clearTimeout(CECH.timer); CECH.seq++; } catch(e){}
+  SE.finderMode = false; SE.finderEdit = null; SE.finderSaved = null; SE.selCond = null; SE.chipSel = [];
+  SF.editOpen = false;
+  const m = $("sfEditMask"); if (m){ m.classList.remove("on"); m.setAttribute("aria-hidden", "true"); }
+  const nmIn = $("ceCondName"); if (nmIn){ nmIn.maxLength = 120; nmIn.value = ""; }
+  const ceErr = $("ceError"); if (ceErr){ ceErr.hidden = true; ceErr.textContent = ""; }
+  sfEditErr("");
+  sfUnmountCeEditor();
+  if (wasOpen && SE.open && typeof page !== "undefined" && page === "strategy"){ try { ceRenderAll(); } catch(e){} }
+}
 async function sfSaveEditor(){
-  if (!SF.edit) return;
-  const name = String(($("sfEditName") || {}).value || "").trim();
-  const rows = SF.edit.rows || [];
+  if (!SE.finderMode || !SE.finderEdit) return;
+  const name = String(($("ceCondName") || {}).value || "").trim();
+  const blk = (SE.finderEdit.rule_conditions || {}).buy || {rows: []};
+  const rows = blk.rows || [];
   if (!name){ sfEditErr("조건명을 적어 주세요."); return; }
-  if (!rows.length){ sfEditErr("조건 줄이 없습니다 — 왼쪽 「지표 목록」에서 지표를 눌러 줄을 추가해 주세요."); return; }
-  const blanks = rows.map((r, i) => sfRowBlank(r) ? sfLetter(i) : null).filter(Boolean);
-  if (blanks.length){ sfEditErr(`값이 빈 줄이 있습니다 (값을 입력해 주세요) — ${blanks.join(", ")}줄`); return; }
-  const custom = String(SF.edit.expr || "").trim();
+  if (!rows.length){ sfEditErr("검색 조건이 없습니다 — 가운데 「지표 목록」에서 지표를 눌러 조건을 추가해 주세요."); return; }
+  const blanks = rows.map((r, i) => sfRowBlank(r) ? ceLetter(i) : null).filter(Boolean);
+  if (blanks.length){ sfEditErr("값이 빈 줄이 있습니다 (값을 입력해 주세요) — " + blanks.join(", ") + "줄"); return; }
+  const custom = String(blk.expr || "").trim();
   if (custom){
-    const parsed = sfParseExpr(custom);
-    if (!parsed){ sfEditErr("수식을 읽을 수 없습니다 — 괄호와 AND/OR, 조건 글자(A, B …)를 확인해 주세요."); return; }
-    const have = rows.map((r, i) => sfLetter(i));
-    const miss = parsed.used.filter(x => have.indexOf(x) < 0);
-    if (miss.length){ sfEditErr(`수식에 없는 조건 ${miss.join(", ")} — 있는 조건 글자는 ${have.join(", ")} 입니다.`); return; }
+    try { ceExprAst(ceExprTokens(custom)); } catch(e){ sfEditErr("수식을 읽을 수 없습니다 — 괄호와 AND/OR, 조건 글자(A, B …)를 확인해 주세요."); return; }
+    const have = rows.map((r, i) => ceLetter(i));
+    const miss = ceExprTokens(custom).filter(t => !/^(AND|OR|\(|\))$/i.test(t)).map(t => String(t).toUpperCase()).filter(L => have.indexOf(L) < 0);
+    if (miss.length){ sfEditErr("수식에 없는 조건 " + miss.join(", ") + " — 있는 조건 글자는 " + have.join(", ") + " 입니다."); return; }
   }
+  rows.forEach(r => { try { const e = ezNorm(r); if (e && e.left) r.tf = e.left.tf || r.tf || "1d"; } catch(e){} });
   const btn = $("sfEditSave"); if (btn) btn.disabled = true;
   try {
-    const r = await api("/api/stock_finder/conditions", {method: "POST", body: JSON.stringify({action: "save", id: SF.edit.id || "", name: name, rows: rows, expr: custom})});
+    const r = await api("/api/stock_finder/conditions", {method: "POST", body: JSON.stringify({action: "save", id: SE.finderEdit.id || "", name: name, rows: rows, expr: custom})});
     SF.data.conditions = r.conditions || [];
     SF.selId = (r.condition && r.condition.id) || SF.selId;
     sfCloseEditor();
@@ -31196,99 +30968,6 @@ function sfSetTab(tab){
   document.querySelectorAll("#stockFinderMask [data-sftabbody]").forEach(p => { p.hidden = p.dataset.sftabbody !== SF.tab; });
 }
 (function sfBind(){
-  const rowsHost = $("sfRows");
-  if (rowsHost){
-    rowsHost.addEventListener("click", (ev) => {
-      if (!SF.edit) return;
-      const b = ev.target.closest("[data-sfact], [data-sff='kind'], [data-sff^='tf:']");
-      if (!b) return;
-      const i = Number(b.dataset.sfi); const row = SF.edit.rows[i]; if (!row) return;
-      if (b.dataset.sfact){
-        const act = b.dataset.sfact;
-        if (act === "del"){ SF.edit.rows.splice(i, 1); SF.edit.expr = ""; SF.chipSel = []; sfEditErr(""); sfEditMsg2(`${sfLetter(i)}줄을 지웠습니다 (저장 전)`); sfRenderEditor(); }
-        else if (act === "up" && i > 0){ const a = SF.edit.rows; const t = a[i - 1]; a[i - 1] = a[i]; a[i] = t; SF.edit.expr = ""; sfRenderEditor(); }
-        else if (act === "down" && i < SF.edit.rows.length - 1){ const a = SF.edit.rows; const t = a[i + 1]; a[i + 1] = a[i]; a[i] = t; SF.edit.expr = ""; sfRenderEditor(); }
-        return;
-      }
-      const e = sfNorm(row);
-      if (b.dataset.sff === "kind"){ const k = b.dataset.kind || "value"; if (e.right && e.right.kind === k) return; sfSetRightKind(e, k); sfRenderEditor(); return; }
-      if (String(b.dataset.sff || "").startsWith("tf:")){ const tf = b.dataset.tf || "1d"; e.left.tf = tf; if (e.right && e.right.kind === "item") e.right.tf = tf; row.tf = tf; sfRenderEditor(); return; }
-    });
-    const onField = (ev) => {
-      if (!SF.edit) return;
-      const el = ev.target.closest("[data-sff]"); if (!el) return;
-      const i = Number(el.dataset.sfi); const row = SF.edit.rows[i]; if (!row) return;
-      const e = sfNorm(row); const f = String(el.dataset.sff || "");
-      if (f === "leftItem"){ e.left = sfNormRef({item: el.value, tf: e.left.tf, params: sfDefaultParams(el.value)}); row.tf = e.left.tf; sfRenderEditor(); return; }
-      if (f === "rightItem"){ sfSetRightKind(e, "item"); e.right.item = el.value; e.right.tf = e.left.tf; e.right.params = sfDefaultParams(el.value); sfRenderEditor(); return; }
-      if (f === "op"){ e.op = el.value; if (e.op !== "between"){ delete e.right.value2; delete e.right.pct2; } sfRenderEditor(); return; }
-      if (f === "join"){ row.join = el.value === "OR" ? "OR" : "AND";
-        if (String(SF.edit.expr || "").trim()){ SF.edit.expr = ""; SF.chipSel = []; sfEditMsg2("앞 조건과의 결합을 바꿔 직접 입력 수식을 지웠습니다 (저장 전)"); }
-        sfRenderEditor(); return; }
-      if (f === "leftOff"){ e.left.offset = Math.max(0, Math.min(500, Math.round(Number(el.value) || 0))); }
-      else if (f === "rightOff"){ e.right.offset = Math.max(0, Math.min(500, Math.round(Number(el.value) || 0))); }
-      else if (f === "value"){ e.right.value = el.value === "" ? "" : Number(el.value); }
-      else if (f === "value2"){ e.right.value2 = el.value === "" ? "" : Number(el.value); }
-      else if (f === "pct"){ e.right.pct = el.value === "" ? "" : Number(el.value); }
-      else if (f === "pct2"){ e.right.pct2 = el.value === "" ? "" : Number(el.value); }
-      else if (f.startsWith("param:")){
-        const parts = f.split(":"); const which = parts[1]; const k = parts[2];
-        const ref = which === "right" ? e.right : e.left; if (!ref) return;
-        if (!ref.params || typeof ref.params !== "object") ref.params = {};
-        const ps = (sfItem(ref.item).params || []).find(x => x.k === k) || {};
-        if (ps.type === "select") ref.params[k] = el.value;
-        else if (ps.type === "int") ref.params[k] = Math.round(Number(el.value) || 0);
-        else ref.params[k] = Number(el.value) || 0;
-      } else return;
-      sfSoftPaint();
-    };
-    rowsHost.addEventListener("input", onField);
-    rowsHost.addEventListener("change", onField);
-    let dragIdx = null;
-    rowsHost.addEventListener("dragstart", (ev) => { const el = ev.target.closest(".sf-row"); if (!el) return; dragIdx = Number(el.dataset.sfi); try { ev.dataTransfer.setData("text/plain", String(dragIdx)); } catch(e){} });
-    rowsHost.addEventListener("dragover", (ev) => { if (dragIdx != null) ev.preventDefault(); });
-    rowsHost.addEventListener("drop", (ev) => {
-      const el = ev.target.closest(".sf-row"); if (!el || dragIdx == null || !SF.edit) return;
-      ev.preventDefault();
-      const to = Number(el.dataset.sfi);
-      if (to !== dragIdx){ const a = SF.edit.rows; const moved = a.splice(dragIdx, 1)[0]; a.splice(to, 0, moved); SF.edit.expr = ""; sfRenderEditor(); }
-      dragIdx = null;
-    });
-    rowsHost.addEventListener("dragend", () => { dragIdx = null; });
-  }
-  const chips = $("sfChips");
-  if (chips) chips.addEventListener("click", (ev) => {
-    if (!SF.edit) return;
-    const c = ev.target.closest("[data-sfchip]");
-    if (c){ const L = c.dataset.sfchip; const k = SF.chipSel.indexOf(L); if (k >= 0) SF.chipSel.splice(k, 1); else { SF.chipSel.push(L); SF.chipSel.sort(); } sfRenderChips(); return; }
-    const o = ev.target.closest("[data-sfop]");
-    if (o){ const i = Number(o.dataset.sfop); const row = SF.edit.rows[i]; if (!row) return; row.join = String(row.join || "AND").toUpperCase() === "OR" ? "AND" : "OR";
-      if (String(SF.edit.expr || "").trim()){ SF.edit.expr = ""; SF.chipSel = []; sfEditMsg2("결합을 바꿔 직접 입력 수식을 지웠습니다 (저장 전)"); }
-      sfRenderEditor(); }
-  });
-  const wrapBtn = $("sfWrapParen");
-  if (wrapBtn) wrapBtn.onclick = () => {
-    if (!SF.edit) return;
-    if (!SF.chipSel.length){ toast("괄호로 묶을 조건 칩(A·B…)을 먼저 눌러 골라 주세요.", true); return; }
-    const eff = sfEffectiveExpr(SF.edit);
-    const next = sfWrapLetters(eff, SF.chipSel.slice());
-    if (next === eff){ toast("선택한 조건 글자를 수식에서 찾지 못했습니다.", true); return; }
-    SF.edit.expr = next; SF.chipSel = []; sfEditMsg2("결합 수식을 괄호로 묶었습니다 (저장 전)"); sfRenderEditor();
-  };
-  const exBtn = $("sfExprToggle");
-  if (exBtn) exBtn.onclick = () => { const el = $("sfExprRaw"); if (!el) return; el.hidden = !el.hidden; if (!el.hidden){ if (!el.value) el.value = sfEffectiveExpr(SF.edit); el.focus(); } };
-  const exRaw = $("sfExprRaw");
-  if (exRaw) exRaw.addEventListener("input", () => { if (!SF.edit) return; SF.edit.expr = String(exRaw.value || "").trim(); sfSoftPaint(); });
-  const cat = $("sfCatalog");
-  if (cat) cat.addEventListener("click", (ev) => { const b = ev.target.closest("[data-sftpl]"); if (!b || b.disabled || !SF.edit) return; sfAddTemplate(b.dataset.sftpl); });
-  const iq = $("sfItemQuery");
-  if (iq) iq.addEventListener("input", () => { SF.catQuery = iq.value || ""; sfRenderCatalog(); });
-  const fold = $("sfCatFold");
-  if (fold) fold.onclick = () => {
-    const left = $("sfEditLeft"); if (!left) return;
-    const folded = left.classList.toggle("folded");
-    fold.textContent = folded ? "»" : "«"; fold.title = folded ? "지표 목록 펼치기" : "지표 목록 접기";
-  };
   const b = $("btnStockFinder"); if (b) b.onclick = () => sfOpen();
   const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();
   if ($("sfClose")) $("sfClose").onclick = sfClose;
@@ -31303,7 +30982,6 @@ function sfSetTab(tab){
   document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });
   if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;
   if ($("sfEditClose")) $("sfEditClose").onclick = () => sfCloseEditor();
-  if ($("sfEditName")) $("sfEditName").addEventListener("input", () => { if (SF.edit) SF.edit.name = $("sfEditName").value || ""; });
   if ($("sfEditCancel")) $("sfEditCancel").onclick = () => sfCloseEditor();
   if ($("sfEditSave")) $("sfEditSave").onclick = sfSaveEditor;
   if ($("sfEditMask")) $("sfEditMask").addEventListener("click", (e) => { if (e.target === $("sfEditMask")) sfCloseEditor(); });

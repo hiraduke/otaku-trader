@@ -3534,7 +3534,9 @@ def t24_cond_2row_3178():
     check("#3163·#3170 EZTP 비교 연산자 8종 — 상향돌파·하향이탈 정식 노출",
           len(ops) == 8 and ops[:6] == ["gt", "gte", "lt", "lte", "eq", "between"] and ops[-2:] == ["cross_up", "cross_down"], str(ops))
     check("#3164·#3172·#3178·#3195 스케치 정본 정적 검사 — 상단 헤더 타이틀 없음 · 우측 미리보기 패널 제거 · 2단 수직 그리드(ce-2grid) · 봉주기 드롭다운(eztfsel) · 보다+수치+조건 · ezOps 숨김 필터·노란 안내·시안 문구 없음",
-          'id="cePreviewSentence"' not in src and 'id="ceSentence"' not in src
+          'id="cePreviewSentence"' not in src
+          and 'id="ceSentence"' not in src.split('id="stratEditMask"', 1)[1].split('id="rulePanel"', 1)[0]
+          and 'function sfEnsurePreviewBox(' in src
           and 'class="ce-2grid"' in src and 'data-eztfsel=' in src and 'function ceEztpTfSel(' in src
           and '<span class="ce-rel">보다</span>' in src and 'class="ce-rhs"' in src and 'class="ce-opsel"' in src
           and 'function ezOps(){ return ezAllOps(); }' in src
