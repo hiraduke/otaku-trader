@@ -656,13 +656,35 @@ const ChartOrderLines = (function(){
     spots.sort((a, b) => ((b.price || 0) - (a.price || 0))
                       || (sideRank(a.side) - sideRank(b.side))
                       || (a.order - b.order));
+    /* #4251 3번: 차트 좌상단 호버 요약 카드(#chHover)가 보이면 그 자리(왼쪽 위)를 피해 주문선 라벨을
+       카드 오른쪽으로 비켜 놓는다(자리가 없으면 카드 아래로). 카드와 라벨이 서로 가리지 않게 한다. */
+    let safe = null;
+    try {
+      const hv = D("chHover"), lay = layer();
+      if (hv && !hv.hidden && lay && hv.getClientRects().length){
+        const hr = hv.getBoundingClientRect(), lr = lay.getBoundingClientRect();
+        if (hr.width > 0 && hr.height > 0 && lr.width > 0 && lr.height > 0)
+          safe = {l: hr.left - lr.left, r: hr.right - lr.left, t: hr.top - lr.top, b: hr.bottom - lr.top};
+      }
+    } catch(e){}
+    const itemLeft = (panM && panM.x != null) ? panM.x : 0;
+    const plotRight = (panM && panM.w != null) ? (panM.x + panM.w) : 1e9;
+    const tagLeft0 = itemLeft + 4;   /* .col-tag{left:4px} + .col-item left:panM.x */
     const placed = spots.map(o => {
       const tag = o.item.querySelector(".col-tag");
       if (!tag) return null;
       /* #3753: 보이는 가격 범위 아래로 벗어난 라벨(clamp-bot)은 차트 맨 아래에 붙여
          좌상단 십자선 툴팁(#chHover)과 겹치지 않게 한다 */
       const baseTop = o.bot ? ((gH > LH + 8) ? (gH - LH - 2) : o.yc - LH / 2) : (o.yc - LH / 2);
-      return {o: o, tag: tag, top: baseTop};
+      let left = null, top = baseTop;
+      const tw = tag.offsetWidth || 80;
+      if (safe && tagLeft0 < safe.r + 3 && (tagLeft0 + tw) > safe.l - 3
+          && baseTop < safe.b + GAP && (baseTop + LH) > safe.t - 3){
+        const slideLeft = safe.r + 4;                     // 카드 오른쪽 바깥
+        if (slideLeft + tw <= plotRight - 2) left = slideLeft - itemLeft;   // 가로로 비킬 자리 있음
+        else top = Math.max(baseTop, safe.b + GAP);       // 없으면 카드 아래로
+      }
+      return {o: o, tag: tag, tw: tw, top: top, left: left};
     }).filter(Boolean);
     let pushed = false;
     for (let i = 1; i < placed.length; i++){
@@ -677,8 +699,22 @@ const ChartOrderLines = (function(){
         if (placed[i].top > maxTop) placed[i].top = maxTop;
       }
     }
+    if (safe){
+      /* 아래→위 당김으로 카드 안에 다시 들어오지 않게 — 카드 아래로 내린 라벨은 하한을 다시 적용 */
+      let prevTop = -1e9;
+      for (let i = 0; i < placed.length; i++){
+        const p = placed[i];
+        const stillLeft = p.left == null;
+        const floor = (stillLeft && tagLeft0 < safe.r + 3 && (p.top + LH) > safe.t - 3) ? (safe.b + GAP) : -1e9;
+        const minTop = Math.max(prevTop + LH + GAP, floor);
+        if (p.top < minTop) p.top = minTop;
+        prevTop = p.top;
+      }
+    }
     placed.forEach(p => {
       p.tag.style.top = (Math.round((p.top - p.o.yc) * 100) / 100) + "px";
+      if (p.left != null) p.tag.style.left = (Math.round(p.left * 100) / 100) + "px";
+      else p.tag.style.left = "";        /* 카드가 없을 때는 CSS 기본 left:4px */
     });
   }
 

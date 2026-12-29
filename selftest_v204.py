@@ -7090,14 +7090,14 @@ def t_ux_upgrade():
             out.hoverHidden = hv ? hv.hidden : true;
             out.barHoverHasTrade = /▲ 매수|▼ 매도/.test(out.hoverTxt);
             const g = CH._geom;
-            // #5526·#5641: 꺾쇠 위치 — 매수 101은 몸통(100~105) 안 → 몸통 왼쪽 가장자리 · 매도 120은 몸통 밖(꼬리) → 꼬리 실선 cx
+            // #4266: 화살표 위치 — 봉 왼쪽 = 매수 ▸(몸통 왼쪽 바깥) · 봉 오른쪽 = 매도 ◂(몸통 오른쪽 바깥) · 체결가가 꼬리여도 봉 좌/우 고정
             const bg0 = g.bodyGeom(0);
             const cx0 = bg0.cx;
             const bx0 = bg0.x0, bx1 = bg0.x0 + bg0.w, bwv = bg0.w;
             const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
             const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
             const buyAY = clampY(101), sellAY = clampY(120);
-            const buyMidX = (bx0 - 0.5) - cw / 2, sellMidX = (cx0 + 0.5) + cw / 2;
+            const buyMidX = (bx0 - 1.25) - cw / 2, sellMidX = (bx1 + 1.25) + cw / 2;
             out.lineMidHit = !!markerHitTest(buyMidX, Math.round(buyAY) - 40);
             const hb = markerHitTest(buyMidX, buyAY);
             out.triHitBuy = !!(hb && hb.side === 'buy');
@@ -7477,10 +7477,9 @@ def t_ux_upgrade():
             const dotArcs = arcs.filter(o => MK.includes(o.col) || MK.includes(o.sc)).length;   // 캔들 위 점 0개 (#5522·#5523)
             const dotFills = fills.filter(o => MK.includes(o.col) && o.pts.length < 3).length;
             const baseArrows = mkArrows();
-            // 기대 자리 (#5526): k 매수 primary=저가(꼬리) → 꼬리 실선 cx-0.5 · k 매도 primary=고가(꼬리) → cx+0.5
-            //              k2 매수 primary=몸통 중간 → 몸통 왼쪽 가장자리 bx0-0.5 · k3 매도 primary=고가(꼬리) → cx+0.5
-            const buy1 = {x: G1.cx - 0.5, y: clampY(b.l)}, sell1 = {x: G1.cx + 0.5, y: clampY(b.h)};
-            const buy2 = {x: G2.bx0 - 0.5, y: clampY(mid2)}, sell3 = {x: G3.cx + 0.5, y: clampY(b3.h)};
+            // 기대 자리 (#4266): 봉 왼쪽 = 매수 ▸ · 봉 오른쪽 = 매도 ◂ — 체결가가 꼬리(저가·고가)든 몸통이든 몸통 바깥 좌/우 고정
+            const buy1 = {x: G1.bx0 - 1.25, y: clampY(b.l)}, sell1 = {x: G1.bx1 + 1.25, y: clampY(b.h)};
+            const buy2 = {x: G2.bx0 - 1.25, y: clampY(mid2)}, sell3 = {x: G3.bx1 + 1.25, y: clampY(b3.h)};
             const near = (a, t) => Math.abs(a.tipX - t.x) <= 0.6 && Math.abs(a.tipY - t.y) <= 0.8;
             const aBuy1 = baseArrows.find(a => a.dir > 0 && near(a, buy1));
             const aSell1 = baseArrows.find(a => a.dir < 0 && near(a, sell1));
@@ -7561,8 +7560,8 @@ def t_ux_upgrade():
             return {dashedMk, dotArcs, dotFills, arrows: baseArrows.length, aBuy1: !!aBuy1, aSell1: !!aSell1, aBuy2: !!aBuy2, aSell3: !!aSell3,
                     buy1Col: aBuy1 ? aBuy1.col : null, sell1Col: aSell1 ? aSell1.col : null, buy2Col: aBuy2 ? aBuy2.col : null, sell3Col: aSell3 ? aSell3.col : null,
                     arrowH, arrowW, slot: +g.slot.toFixed(1),
-                    sell1TipX: aSell1 ? aSell1.tipX : null, sell1Cx: G1.cx, buy1TipX: aBuy1 ? aBuy1.tipX : null, buy1Cx: G1.cx,
-                    buy2TipX: aBuy2 ? aBuy2.tipX : null, buy2Bx0: G2.bx0, sell3TipX: aSell3 ? aSell3.tipX : null, sell3Cx: G3.cx,
+                    sell1TipX: aSell1 ? aSell1.tipX : null, sell1Cx: G1.cx, sell1Bx1: G1.bx1, buy1TipX: aBuy1 ? aBuy1.tipX : null, buy1Cx: G1.cx, buy1Bx0: G1.bx0,
+                    buy2TipX: aBuy2 ? aBuy2.tipX : null, buy2Bx0: G2.bx0, sell3TipX: aSell3 ? aSell3.tipX : null, sell3Cx: G3.cx, sell3Bx1: G3.bx1,
                     sLabels: sLabels.map(t => t.t), sLabelCols: sLabels.map(t => ({t: t.t, col: t.col})), overlap, lblAboveWick,
                     pUnchecked: pUnchecked.length,
                     sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
@@ -7578,15 +7577,15 @@ def t_ux_upgrade():
                     cntBuyHoverChecked: cntTxt(pCheckedBuyHover, b.l),
                     denseSlot, denseH, densePrice, denseLabels, denseArrowN: denseArrows.length, leg};
         })()""")
-        check("#5641·#5644·#5650 차트 타점 꺾쇠 — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 꺾쇠 4개(봉+방향당 1개 · 둘레 3점 path) · 끝 스냅: 꼬리 매수 cx-0.5·매도 cx+0.5, 몸통 매수 bx0-0.5 · 높이=첫 체결가 · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
+        check("#4266·#5641 차트 타점 화살표(▸/◂) — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 채운 삼각형 4개(봉+방향당 1개 · 3점 path) · 봉 왼쪽 매수 bx0-1.25·봉 오른쪽 매도 bx1+1.25(꼬리 체결도 몸통 바깥 고정) · 높이=첫 체결가 · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
               mkz["dashedMk"] == 0 and mkz["dotArcs"] == 0 and mkz["dotFills"] == 0 and mkz["arrows"] == 4
               and mkz["aBuy1"] and mkz["aSell1"] and mkz["aBuy2"] and mkz["aSell3"]
               and mkz["buy1Col"] == "#f1f5f9" and mkz["buy2Col"] == "#f1f5f9"
               and mkz["sell1Col"] == "#5c9dff" and mkz["sell3Col"] == "#ef4444"
-              and mkz["sell1TipX"] is not None and abs(mkz["sell1TipX"] - (mkz["sell1Cx"] + 0.5)) <= 0.6
-              and mkz["buy1TipX"] is not None and abs(mkz["buy1TipX"] - (mkz["buy1Cx"] - 0.5)) <= 0.6
-              and mkz["buy2TipX"] is not None and abs(mkz["buy2TipX"] - (mkz["buy2Bx0"] - 0.5)) <= 0.6
-              and mkz["sell3TipX"] is not None and abs(mkz["sell3TipX"] - (mkz["sell3Cx"] + 0.5)) <= 0.6
+              and mkz["sell1TipX"] is not None and abs(mkz["sell1TipX"] - (mkz["sell1Bx1"] + 1.25)) <= 0.6
+              and mkz["buy1TipX"] is not None and abs(mkz["buy1TipX"] - (mkz["buy1Bx0"] - 1.25)) <= 0.6
+              and mkz["buy2TipX"] is not None and abs(mkz["buy2TipX"] - (mkz["buy2Bx0"] - 1.25)) <= 0.6
+              and mkz["sell3TipX"] is not None and abs(mkz["sell3TipX"] - (mkz["sell3Bx1"] + 1.25)) <= 0.6
               and mkz["arrowH"] is not None and 8.0 <= mkz["arrowH"] <= 13.0 and mkz["arrowW"] is not None and 6.5 <= mkz["arrowW"] <= 8.5
               and mkz["sLabels"].count("손절 외 2") == 1 and mkz["sLabels"].count("익절") == 1 and len(mkz["sLabels"]) == 2 and not mkz["overlap"],
               str(mkz)[:400])
@@ -7606,10 +7605,10 @@ def t_ux_upgrade():
               and any(x["t"] == "손절 외 2" and x["col"].lower() == "#5c9dff" for x in mkz["sLabelCols"])
               and mkz["buy1Col"] == "#f1f5f9" and mkz["sell3Col"] == "#ef4444" and mkz["sell1Col"] == "#5c9dff",
               str(mkz.get("sLabelCols"))[:340])
-        check("#5641 차트 범례 스와치 — 흰 > 매수 · 빨간 < 익절 · 파란 < 손절 + 각 스와치 title 에 색·라벨 안내 + 타점 가격 보이기 체크",
-              any("> 매수" in x["txt"] and "241, 245, 249" in x["sw"] for x in mkz["leg"]["spans"])
-              and any("< 익절" in x["txt"] and "239, 68, 68" in x["sw"] for x in mkz["leg"]["spans"])
-              and any("< 손절" in x["txt"] and "92, 157, 255" in x["sw"] for x in mkz["leg"]["spans"])
+        check("#4266 차트 범례 스와치 — 흰 ▸ 매수(봉 왼쪽) · 빨간 ◂ 익절(봉 오른쪽) · 파란 ◂ 손절 + 각 스와치 title 에 색·라벨 안내 + 타점 가격 보이기 체크",
+              any("▸ 매수" in x["txt"] and "241, 245, 249" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("◂ 익절" in x["txt"] and "239, 68, 68" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("◂ 손절" in x["txt"] and "92, 157, 255" in x["sw"] for x in mkz["leg"]["spans"])
               and any("익절 라벨도 빨강" in t for t in mkz["leg"]["titles"])
               and any("손절 라벨도 파랑" in t for t in mkz["leg"]["titles"])
               and mkz["leg"]["hasCk"] and "타점 가격 보이기" in mkz["leg"]["ckLabel"], str(mkz["leg"])[:360])
