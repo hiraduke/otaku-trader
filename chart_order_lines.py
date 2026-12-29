@@ -17,6 +17,10 @@
     멀티로 추가되고, 라인을 왼쪽 버튼으로 누른 채 끄는 동안은 주문을 보내지 않다가 손을 떼는 순간(pointerup)
     그 위치의 가격과 툴바 수량/비율로 POST /api/manual_order 를 보낸다. 익절은 조건부 예약주문 API 가
     없어 지정가 매도 주문으로 전송한다(PR 본문에 한계 명시).
+  · #4948·#4952·#4956(대표님 지시): 비율 드롭다운은 단일 유지 — 비율을 골라도 수량 입력칸을 덮어쓰지 않고
+    비율칸에 고른 수치(10%·20% …)만 표시한다. 이어서 매수·매도·익절·손절을 고르면(타이틀 클릭 포함)
+    매수는 예수금 ÷ 현재가 기준 매수 가능 수량, 매도·익절·손절은 보유 − 미체결 매도 가용 수량(#4251·#4261·#4262)
+    기준으로 비율을 계산해 수량 입력칸에 넣는다. 가능수량 표시도 매수 가능/매도 가능으로 구분한다.
   · #3782(부이 차장 #3779): 손절(sl) 라인은 현재가 아래 지정가 매도가 즉시 체결될 위험이 있어 조건부 감시(스톱)
     API 연동 전까지 차트에 계획선 표시·드래그만 허용한다 — pointerup·[주문] 클릭 시 POST /api/manual_order 를
     절대 보내지 않고 토스트 `손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다` 만 표시한다
@@ -153,7 +157,7 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 @media (max-width:760px){.col-est{display:none}}
 /* ===== #3743·#3745·#3747·#3750: 차트 바로 위 1줄 툴바 — 비율(%) 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운 ===== */
 .colq-bar{display:flex;align-items:center;gap:4px 3px;flex-wrap:nowrap;padding:2px 5px;border-top:1px solid var(--line2);background:#12161b;color:#c3cad4;font-size:12px;flex:0 0 auto}
-/* #4294: 비율(%) 드롭다운(5·10·20·30·40·50·100%) · 매수·매도 수량 입력칸 · 매수·매도 가능수량 자동 산정 표시 */
+/* #4294·#4948·#4952·#4956: 비율 드롭다운(단일 · 5·10·20·30·40·50·100%) · 매수·매도 수량 입력칸 · 매수·매도 가능수량 자동 산정 표시 */
 .colq-pct{flex:0 0 auto;height:26px;padding:0 2px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#ffd2d8;font-size:12px;cursor:pointer}
 .colq-pct option{background:#12161b;color:#e6ebf2;font-size:12px}
 .colq-f{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;color:#8b98a8;font-size:12px;white-space:nowrap}
@@ -255,7 +259,7 @@ const ChartOrderLines = (function(){
     closeTimer: null,
     pendingAt: 0, pendingBusy: false, pendingSeq: 0, pendingAgain: false,
     pendingDrafts: [],                /* #3731·#3732: 다른 종목 호가 클릭 대기열(멀티) */
-    quick: {val: 10, pct: 0, side: ""},  /* #4294: 차트 바로 위 툴바 — 매수·매도 수량·가능수량·비율(%) 드롭다운 */
+    quick: {val: 10, pct: 0, side: ""},  /* #4294·#4952·#4956: 차트 바로 위 툴바 — 수량 입력칸 + 비율(비율 선택은 수량칸을 덮어쓰지 않음) */
     quickSig: "",                     /* #3745: 현재가 기준 드롭다운 옵션 라벨 갱신 서명 */
     acctMode: "",                     /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 화면 모드와 동기화 */
     ctxOpen: false, ctxRows: [], ctxX: 0, ctxY: 0, ctxBusy: false, ctxSeq: 0,   /* #4153·#4155·#4156: 차트 우클릭 미체결 팝업 */
@@ -392,7 +396,7 @@ const ChartOrderLines = (function(){
      매수·손절은 현재가 아래(- 호가), 매도·익절은 현재가 위(+ 호가) — % 오프셋을 KRX 호가 단위로 스냅한 가격에 선을 만든다. */
   const QUICK_KINDS = ["buy", "sell", "tp", "sl"];
   const QUICK_TXT = {buy: "매수", sell: "매도", tp: "익절", sl: "손절"};
-  /* #4294: 비율(%) 드롭다운 옵션 — 현재 구분(매수/매도)의 가능 수량을 기준으로 수량을 계산한다 */
+  /* #4294·#4948: 비율 드롭다운 옵션(단일) — 고른 구분(매수→예수금 / 매도·익절·손절→보유 가용수량) 기준으로 수량을 계산한다 */
   const QUICK_PCTS = [5, 10, 20, 30, 40, 50, 100];
   /* #3782: 손절 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 주문 전송을 절대 차단 */
   const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";
@@ -1693,7 +1697,7 @@ const ChartOrderLines = (function(){
     });  // 가상 연습은 클릭한 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
   }
 
-  /* ---------- #3743·#3745·#3747·#3750·#4294: 차트 바로 위 1줄 툴바 (비율(%) 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운) ---------- */
+  /* ---------- #3743·#3745·#3747·#3750·#4294·#4948: 차트 바로 위 1줄 툴바 (비율 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운) ---------- */
   function ensureQuickBar(){
     let bar = D("chartQuickBar");
     if (bar) return bar;
@@ -1701,7 +1705,7 @@ const ChartOrderLines = (function(){
     bar = document.createElement("div");
     bar.id = "chartQuickBar"; bar.className = "colq-bar";
     bar.setAttribute("role", "toolbar");
-    bar.setAttribute("aria-label", "차트 바로 위 빠른 주문 — 수동 계좌 선택·비율(%) 드롭다운·매수·매도 수량·가능수량과 매수·매도·익절·손절 드롭다운");
+    bar.setAttribute("aria-label", "차트 바로 위 빠른 주문 — 수동 계좌 선택·비율 드롭다운·매수·매도 수량·가능수량과 매수·매도·익절·손절 드롭다운");
     /* #4242·#4243: 맨 앞 고정 `수동: [가상 / 모의 / 실전]` 드롭다운 — 오른쪽 호가 주문 칸 실행 구분·대상 계좌와 양방향 동기화 */
     let h = `<span class="colq-man mode-dry" id="chartQuickAcctWrap">`
       + `<label class="colq-man-lbl" for="chartQuickAcct">수동:</label>`
@@ -1709,14 +1713,14 @@ const ChartOrderLines = (function(){
       + `<select class="colq-acct" id="chartQuickAcct" aria-label="수동 주문 계좌 선택 — 가상 / 모의 / 실전">`
       + `<option value="dry">가상</option><option value="live">모의</option><option value="real">실전</option>`
       + `</select></span>`
-      /* #4294: 비율(%) 드롭다운 + 매수·매도 수량 입력칸 + 매수·매도 가능수량 자동 산정 표시 */
-      + `<select id="chartQuickPct" class="colq-pct" aria-label="비율(%) 선택 — 가능 수량 기준으로 수량 자동 계산" title="비율(%) — 현재 구분(매수/매도)의 가능 수량을 기준으로 수량을 계산합니다">`
+      /* #4294·#4948·#4952: 비율 드롭다운(단일) + 매수·매도 수량 입력칸 + 매수·매도 가능수량 자동 산정 표시 */
+      + `<select id="chartQuickPct" class="colq-pct" aria-label="비율 선택 — 매수는 예수금, 매도·익절·손절은 보유 가용수량 기준" title="비율 — 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 구분의 가능수량(매수 예수금 ÷ 현재가 · 매도 보유 − 미체결 매도) 기준으로 수량을 계산합니다">`
       + `<option value="">비율(%)</option>`
       + QUICK_PCTS.map(p => `<option value="${p}">${p}%</option>`).join("")
       + `</select>`
-      + `<label class="colq-f" title="매수·매도 수량 — 직접 입력하거나 비율(%)을 고르면 자동으로 계산됩니다">수량`
-      + `<input type="text" id="chartQuickVal" class="colq-inp" inputmode="numeric" autocomplete="off" spellcheck="false" value="10" aria-label="매수·매도 수량" title="매수·매도 수량 — 직접 입력하거나 비율(%)을 고르면 자동으로 계산됩니다"></label>`
-      + `<span class="colq-avail buy" id="chartQuickAvailWrap" aria-label="매수·매도 가능수량" title="매수·매도 가능수량"><span class="colq-avail-lbl">가능</span><b id="chartQuickAvail">—</b></span>`;
+      + `<label class="colq-f" id="chartQuickValLbl" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다">수량`
+      + `<input type="text" id="chartQuickVal" class="colq-inp" inputmode="numeric" autocomplete="off" spellcheck="false" value="10" aria-label="매수·매도 수량" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다"></label>`
+      + `<span class="colq-avail buy" id="chartQuickAvailWrap" aria-label="매수·매도 가능수량" title="매수·매도 가능수량"><span class="colq-avail-lbl" id="chartQuickAvailLbl">매수 가능</span><b id="chartQuickAvail">—</b></span>`;
     QUICK_KINDS.forEach(k => {
       h += `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
     });
@@ -1731,9 +1735,12 @@ const ChartOrderLines = (function(){
     return Math.max(1, Math.min(9999999, n0 || 10));
   }
 
-  /* #4294: 현재 구분(매수/매도) — 수동 주문 구분(ORD.side)이 기준. */
-  function quickSide(){ return (typeof ORD !== "undefined" && ORD && ORD.side === "sell") ? "sell" : "buy"; }
-  /* #4294: 매수 가능 수량 = 현재 모드 예수금 ÷ 기준가(현재가) · 매도 가능 수량 = sellAvail(보유 − 미체결 매도 합) */
+  /* #4294·#4948: 가능수량 기준 구분 — 마지막으로 고른 빠른주문 구분(매수 → 매수 가능, 매도·익절·손절 → 매도 가능), 없으면 수동 주문 구분(ORD.side) */
+  function quickSide(){
+    if (S.quick.side === "buy" || S.quick.side === "sell") return S.quick.side;
+    return (typeof ORD !== "undefined" && ORD && ORD.side === "sell") ? "sell" : "buy";
+  }
+  /* #4294·#4948: 매수 가능 수량 = 현재 모드 예수금 ÷ 기준가(현재가) · 매도 가능 수량 = sellAvail(보유 − 미체결 매도 합) */
   function quickAvailInfo(side){
     if (side === "sell"){
       const a = sellAvail(chCode());
@@ -1745,57 +1752,96 @@ const ChartOrderLines = (function(){
     if (!(price > 0)) return {ok: false, qty: 0, cash: cash, price: 0};
     return {ok: true, qty: Math.floor(Math.max(0, cash) / price), cash: cash, price: price};
   }
+  /* #4948·#4952: 비율 선택칸은 고른 비율 수치(10%·20% …)를 그대로 보여 준다 — 선택해도 수량 입력칸은 건드리지 않는다 */
+  function syncQuickPctSel(){
+    const sel = D("chartQuickPct");
+    if (!sel) return;
+    const want = S.quick.pct > 0 ? String(S.quick.pct) : "";
+    if (document.activeElement !== sel && sel.value !== want) sel.value = want;
+  }
   function updateQuickAvail(){
     const side = quickSide();
     const info = quickAvailInfo(side);
     const box = D("chartQuickAvail");
     if (box) box.textContent = info.ok ? (n(info.qty) + "주") : "—";
+    const lbl = D("chartQuickAvailLbl");
+    if (lbl) lbl.textContent = side === "sell" ? "매도 가능" : "매수 가능";
     const wrap = D("chartQuickAvailWrap");
     if (wrap){
       wrap.classList.toggle("sell", side === "sell");
       wrap.classList.toggle("buy", side !== "sell");
+      const rTxt = S.quick.pct > 0 ? ((side === "sell" ? "매도 " : "매수 ") + S.quick.pct + "% = "
+                                     + n(quickPctQty(side, S.quick.pct, false)) + "주") : "";
       if (side === "sell"){
-        wrap.title = "매도 가능 수량 — 보유 " + n(info.held) + "주 · 미체결 매도 " + n(info.reserved) + "주 = " + n(info.qty) + "주";
+        wrap.title = "매도 가능 수량 — 보유 " + n(info.held) + "주 · 미체결 매도 " + n(info.reserved) + "주 = " + n(info.qty) + "주"
+                     + (rTxt ? " · " + rTxt : "");
       } else if (info.ok){
-        wrap.title = "매수 가능 수량 — 예수금 " + won(Math.round(info.cash)) + " ÷ " + won(Math.round(info.price)) + " = " + n(info.qty) + "주";
+        wrap.title = "매수 가능 수량 — 예수금 " + won(Math.round(info.cash)) + " ÷ " + won(Math.round(info.price)) + " = " + n(info.qty) + "주"
+                     + (rTxt ? " · " + rTxt : "");
       } else {
         wrap.title = "매수 가능 수량 — 예수금·현재가를 확인할 수 없습니다";
       }
     }
     return info;
   }
-  /* #4294: 비율(%) 선택 — 현재 구분의 가능 수량 × 비율(정수 내림)을 매수·매도 수량 칸에 반영. 계산 불가면 0 + 안내 토스트 */
-  function applyQuickPct(pct, warn){
+  /* #4294·#4948·#4956: 구분(매수/매도)의 가능 수량 × 비율(정수 내림)로 주문 수량을 계산한다. 계산 불가면 0 + 안내 토스트 */
+  function quickPctQty(side, pct, warn){
     const p = Math.max(1, Math.min(100, Math.floor(Number(pct) || 0)));
     if (!(p > 0)) return 0;
-    S.quick.pct = p;
-    let q = 0;
-    if (quickSide() === "sell"){
+    if (side === "sell"){
       const a = sellAvail(chCode());
-      if (a.avail <= 0){ if (warn) toast(sellNoAvailTxt(a), true); updateQuickAvail(); return 0; }
-      q = (p >= 100) ? a.avail : Math.floor(a.avail * p / 100);
-      if (q < 1){ if (warn) toast("매도 가용 수량이 적어 " + p + "%를 1주로 채우지 못합니다.", true); updateQuickAvail(); return 0; }
-    } else {
-      const cash = availCash(curModeName());
-      if (cash == null || !(cash > 0)){ if (warn) toast("가용 예수금을 알 수 없어 " + p + "%를 계산할 수 없습니다 — 잔고를 먼저 불러와 주세요.", true); updateQuickAvail(); return 0; }
-      const price = curPriceNow();
-      if (!(price > 0)){ if (warn) toast("가격을 확인할 수 없습니다.", true); updateQuickAvail(); return 0; }
-      const avail = Math.floor(cash / price);
-      q = (p >= 100) ? avail : Math.floor(avail * p / 100);
-      if (q < 1){ if (warn) toast("예수금으로 1주도 살 수 없습니다 (" + p + "%).", true); updateQuickAvail(); return 0; }
+      if (a.avail <= 0){ if (warn) toast(sellNoAvailTxt(a), true); return 0; }
+      const q = (p >= 100) ? a.avail : Math.floor(a.avail * p / 100);
+      if (q < 1){ if (warn) toast("매도 가용 수량이 적어 " + p + "%를 1주로 채우지 못합니다.", true); return 0; }
+      return q;
     }
-    S.quick.val = q;
-    const inp = D("chartQuickVal");
-    if (inp) inp.value = String(q);
+    const cash = availCash(curModeName());
+    if (cash == null || !(cash > 0)){ if (warn) toast("가용 예수금을 알 수 없어 " + p + "%를 계산할 수 없습니다 — 잔고를 먼저 불러와 주세요.", true); return 0; }
+    const price = curPriceNow();
+    if (!(price > 0)){ if (warn) toast("가격을 확인할 수 없습니다.", true); return 0; }
+    const avail = Math.floor(cash / price);
+    const q = (p >= 100) ? avail : Math.floor(avail * p / 100);
+    if (q < 1){ if (warn) toast("예수금으로 1주도 살 수 없습니다 (" + p + "%).", true); return 0; }
+    return q;
+  }
+  /* #4952: 비율 선택 — 수량 입력칸은 덮어쓰지 않고, 비율칸에 선택한 수치(10%·20% …)만 그대로 보여 준다. */
+  function applyQuickPct(pct, warn){
+    const p = Math.floor(Number(pct) || 0);
+    if (!(p > 0)){ clearQuickPct(); return 0; }
+    S.quick.pct = Math.max(1, Math.min(100, p));
+    syncQuickPctSel();
+    updateQuickAvail();
+    return S.quick.pct;
+  }
+  /* #4952: 비율 해제(수량 직접 입력·플레이스홀더 선택) — 수량 입력칸 값은 그대로 둔다 */
+  function clearQuickPct(){
+    S.quick.pct = 0;
+    syncQuickPctSel();
+    updateQuickAvail();
+  }
+  /* #4956: 매수·매도·익절·손절을 고르면 — 기준 구분을 그 구분으로 바꾸고, 비율이 선택돼 있으면
+     그 구분의 가능수량(매수 = 예수금 ÷ 현재가 · 매도·익절·손절 = 보유 − 미체결 매도 합) × 비율을 계산해 수량 입력칸에 넣는다. */
+  function applyQuickRatioForSide(kind, warn){
+    const side = kindSide(kind);
+    S.quick.side = side;
+    let q = 0;
+    if (S.quick.pct > 0){
+      q = quickPctQty(side, S.quick.pct, warn);
+      if (q > 0){
+        S.quick.val = q;
+        const inp = D("chartQuickVal");
+        if (inp) inp.value = String(q);
+      }
+    }
+    syncQuickPctSel();
     updateQuickAvail();
     return q;
   }
-  /* #4294: 매수/매도 전환 감지 — 선택된 비율(%)이 있으면 새 구분의 가능 수량 기준으로 수량을 다시 계산 */
+  /* #4294·#4948: 가능수량 갱신 — 비율 선택 자체는 수량 입력칸을 건드리지 않는다 */
   function syncQuickSide(){
     const side = quickSide();
     const changed = (side !== S.quick.side);
-    S.quick.side = side;
-    if (changed && S.quick.pct > 0) applyQuickPct(S.quick.pct, false);
+    syncQuickPctSel();
     updateQuickAvail();
     return changed;
   }
@@ -1818,6 +1864,8 @@ const ChartOrderLines = (function(){
     if (sigChanged && S.drafts.length && recalcAllPcts()) paint();
     if (S.drafts.length) saveDrafts();
     const refTxt = (cur > 0) ? ("기준 " + won(Math.round(cur)) + (rlbl ? " (" + rlbl + ")" : "")) : "";
+    const pctSel = D("chartQuickPct");
+    if (pctSel) pctSel.title = "비율 — 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 구분의 가능수량(매수 예수금 ÷ 현재가 · 매도 보유 − 미체결 매도) 기준으로 수량을 계산합니다" + (refTxt ? " · " + refTxt : "");
     QUICK_KINDS.forEach(k => {
       const sel = D("chartQuickSel_" + k); if (!sel) return;
       const keep = sel.value;
@@ -1844,7 +1892,8 @@ const ChartOrderLines = (function(){
     }
   }
 
-  /* #4294: 주문 수량은 매수·매도 수량 칸의 값 — 비율(%)은 그 칸에 미리 계산해 넣고, 직접 입력한 값도 그대로 쓴다.
+  /* #4294·#4956: 주문 수량은 수량 입력칸의 값 — 비율을 고른 뒤 매수·매도·익절·손절을 고를 때 그 비율로 계산한 값이
+     이 칸에 들어오고(applyQuickRatioForSide), 직접 입력한 값도 그대로 쓴다.
      매도는 주문 시 sellClampQty 로 가용 수량(보유 − 미체결 매도 합) 자동 맞춤(#4261) 그대로 유지. */
   function quickQty(kind, price, warn){
     const val = Math.floor(Number(S.quick.val) || 0);
@@ -1862,6 +1911,9 @@ const ChartOrderLines = (function(){
     if (!(cur > 0)){ toast("현재가를 확인할 수 없어 주문선을 만들지 못했습니다.", true); return; }
     const target = snapPrice(cur * (1 + pct / 100));
     if (!(target > 0)){ toast("현재가 기준 목표가를 계산하지 못했습니다.", true); return; }
+    /* #4956: 매수는 예수금(매수 가능금액), 매도·익절·손절은 보유 가용수량 기준으로 비율을 계산해 수량 칸에 넣는다 */
+    const qRatio = applyQuickRatioForSide(kind, true);
+    if (S.quick.pct > 0 && !(qRatio > 0)) return;   // 비율 계산 불가 → 안내 토스트만, 어떤 수량으로도 선을 만들지 않는다
     const qty = quickQty(kind, target, true);
     if (!(qty > 0)) return;                       // 계산 불가 → 안내 토스트만, 기본 수량 fallback 없이 선을 만들지 않는다
     const d = addDraft(code, kindSide(kind), target, qty);
@@ -1897,15 +1949,11 @@ const ChartOrderLines = (function(){
     if (!(price > 0)){ toast("가격을 확인할 수 없습니다.", true); return {ok: false, reason: "가격 확인 불가"}; }
     const kind = kindNorm(d.kind, d.side);
     const side = kindSide(kind);
-    /* #4100: 상단 드롭다운 라인은 앞쪽 수량/비율 입력창 기준 · 호가 클릭 라인(원클릭 거부 후 드래그 재시도)은 라인 자체 수량 기준 */
-    let qty = 0;
-    if (d.source === "quick"){
-      qty = quickQty(kind, price, true);
-      if (!(qty > 0)) return {ok: false, reason: "수량 없음"};   // 비율 계산 불가 → 주문하지 않고 선을 그대로 둔다
-    } else {
-      qty = Math.floor(Number(d.qty) || 0);
-      if (!(qty > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return {ok: false, reason: "수량 없음"}; }
-    }
+    /* #4100·#4956: 상단 드롭다운 라인은 라인 자체 수량 기준(매수·매도·익절·손절을 고를 때 비율로 계산해 넣은 값) ·
+       호가 클릭 라인도 라인 자체 수량 기준(없으면 수량 칸 값으로 폴백) */
+    let qty = Math.floor(Number(d.qty) || 0);
+    if (!(qty > 0)) qty = quickQty(kind, price, true);
+    if (!(qty > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return {ok: false, reason: "수량 없음"}; }
     if (side === "sell"){
       const cq = sellClampQty(code, qty);
       if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return {ok: false, reason: "매도 가용 수량 0주"}; }
@@ -1939,7 +1987,12 @@ const ChartOrderLines = (function(){
       const raw = String(t.value || "").replace(/[^0-9]/g, "");
       if (raw !== t.value) t.value = raw;
       S.quick.val = Math.floor(Number(raw) || 0);
-      S.quick.pct = 0;                          // #4294: 직접 입력하면 비율 자동 계산 해제
+      if (S.quick.pct > 0) clearQuickPct();     // #4952: 수량을 직접 입력하면 비율 선택 해제(수량칸은 그대로)
+    });
+    bar.addEventListener("focusin", ev => {
+      const t = ev.target;
+      if (!t || !t.classList || !t.classList.contains("colq-sel")) return;
+      try { applyQuickRatioForSide(t.dataset.kind, false); } catch(e){}   // #4956·#4959: 매수·매도·익절·손절을 누르면 그 구분 기준으로 수량 칸 갱신
     });
     bar.addEventListener("change", ev => {
       const t = ev.target; if (!t) return;
@@ -1953,10 +2006,11 @@ const ChartOrderLines = (function(){
         return;
       }
       if (t.id === "chartQuickPct"){
-        const val = t.value;
-        t.value = "";                            // 고른 뒤 플레이스홀더 복귀 → 같은 비율을 다시 골라도 다시 계산
-        if (val === "") return;
-        applyQuickPct(Number(val), true);
+        const val = String(t.value || "");
+        if (!val){ clearQuickPct(); return; }
+        const rpct = Number(val);
+        if (!(rpct > 0)){ clearQuickPct(); return; }
+        applyQuickPct(rpct, true);               // #4948·#4952: 선택값 유지(비율칸에 20% 수치 표시) · 수량칸은 건드리지 않는다
         return;
       }
       if (t.classList && t.classList.contains("colq-sel")){
@@ -2036,11 +2090,11 @@ const ChartOrderLines = (function(){
     bindQuickBar();
     bindCtxMenu();
     try { syncQuickAcct(); } catch(e){}
-    /* #4294: 수동 주문 구분(매수/매도) 전환 시 가능수량·비율 수량을 새 구분 기준으로 갱신 */
+    /* #4294·#4948: 수동 주문 구분(매수/매도) 전환 시 가능수량 기준도 새 구분으로 갱신(마지막 빠른주문 구분 기준 초기화) */
     document.addEventListener("click", ev => {
       const t = ev.target;
       if (t && t.closest && t.closest("#ordSide button")){
-        setTimeout(() => { try { syncQuickSide(); } catch(e){} }, 0);
+        setTimeout(() => { S.quick.side = ""; try { syncQuickSide(); } catch(e){} }, 0);
       }
     }, true);
     document.addEventListener("keydown", ev => {

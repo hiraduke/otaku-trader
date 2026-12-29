@@ -13064,17 +13064,19 @@ def t_dry_sell_avail_4248_4251():
               and "def _dry_sell_no_avail_msg(held, reserved):" in dash_src
               and "def _dry_sell_clamp_msg(held, reserved, avail, requested):" in dash_src
               and "quote_kind=qk" in dash_src, "")
-        check("#4294 화면 — 빠른주문 줄 매수·매도 수량·매수·매도 가능수량 2칸 + 비율(%) 드롭다운(5·10·20·30·40·50·100%) · 비율 선택/매수·매도 전환 시 가능 수량(매수 예수금÷현재가 · 매도 sellAvail) 기준 자동 계산 · 직접 입력 유지",
+        check("#4294·#4948·#4952·#4956 화면 — 빠른주문 줄 매수·매도 수량·가능수량(매수 가능/매도 가능 라벨) 2칸 + 비율(%) 단일 드롭다운(5·10·20·30·40·50·100%) · 비율 선택은 수량칸을 덮어쓰지 않고 수치만 표시 · 매수·매도·익절·손절 클릭 시 가능 수량(매수 예수금÷현재가 · 매도 sellAvail) 기준 계산해 수량칸에 입력 · 직접 입력 유지",
               "const QUICK_PCTS = [5, 10, 20, 30, 40, 50, 100];" in col_src
-              and 'id="chartQuickPct"' in col_src and 'id="chartQuickAvail"' in col_src
+              and 'id="chartQuickPct"' in col_src and 'id="chartQuickAvail"' in col_src and 'id="chartQuickAvailLbl"' in col_src
               and 'aria-label="매수·매도 수량"' in col_src and 'aria-label="매수·매도 가능수량"' in col_src
-              and "function applyQuickPct(pct, warn){" in col_src
+              and "function applyQuickPct(pct, warn){" in col_src and "function applyQuickRatioForSide(kind, warn){" in col_src
+              and "function quickPctQty(side, pct, warn){" in col_src and "function clearQuickPct(){" in col_src
               and "const a = sellAvail(chCode());" in col_src
               and "Math.floor(a.avail * p / 100)" in col_src
               and "const avail = Math.floor(cash / price);" in col_src
               and "Math.floor(avail * p / 100)" in col_src
               and "function syncQuickSide(){" in col_src
-              and "if (changed && S.quick.pct > 0) applyQuickPct(S.quick.pct, false);" in col_src
+              and "if (S.quick.pct > 0) clearQuickPct();" in col_src
+              and "applyQuickRatioForSide(t.dataset.kind, false);" in col_src
               and "t.closest(\"#ordSide button\")" in col_src
               and "S.quick.pct = 0;" in col_src
               and "if (t.id === \"chartQuickPct\"){" in col_src
