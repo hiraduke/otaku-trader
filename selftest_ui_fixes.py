@@ -3596,6 +3596,263 @@ def t8_chart_refprice_3933():
         except Exception: pass
 
 
+def t9_daily_drawer_4144():
+    """#4144 좌측 슬라이딩 일봉(D) 패널(메인 동일 렌더러·타점 표시·종목 연동) + 좌측 패딩 잘림 수정(PL 4→30)."""
+    print("\n[9] #4144 좌측 슬라이딩 일봉(D) 패널 · 좌측 패딩 잘림 수정 — 정적 · 1440 실화면(닫힘→열림→종목변경→닫힘→390)")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#4144 정적 — 일봉 패널 DOM/CSS/상태(DCH) · drawChart({daily:true}) 같은 렌더러 재사용 · 종목 변경 시 /api/chart?tf=D 재조회",
+          all(k in src for k in (
+              'id="chDailyDrawer"', 'id="chDailyTab"', 'id="dChart"', 'id="dChartBox"',
+              ".ch-daily-drawer{position:absolute;left:0;top:0;bottom:0;width:clamp(272px,24%,320px)",
+              ".ch-daily-drawer.open{transform:translateX(0)", "writing-mode:vertical-rl",
+              "const DCH = {data:null", "function _chMain(){ return CH; }",
+              "function drawChart(opt){", "const __daily = !!opt.daily;", "const CH = __daily ? DCH : _chMain();",
+              "drawChart({daily:true});", "async function loadDailyDrawer(code){",
+              "&mode=${mode}&days=2500&tf=D`", "getIndSeries(it, CH)", "chDailySetOpen(!DCH._open)"))
+          and 'drawDailyDrawer(); } catch(e){}   // #4144' in src
+          and 'loadDailyDrawer(code); } catch(e){}   // #4144' in src,
+          "")
+    check("#4144 정적 — 좌측 패딩 잘림 수정(PL 4→CHART_PAD_L=30 · 라벨 x=panR.x+4/panV.x+4 · 일봉 패널 PL 12·PR 100) · 30px 여백이 접힌 탭(22px)보다 넓다",
+          "const CHART_PAD_L = 30;" in src
+          and "const PL = __daily ? 12 : CHART_PAD_L, PR = __daily ? 100 : 124, PT = 8, PB = 18;" in src
+          and "const plotW0 = __daily ? Math.max(60, W - 12 - 100) : Math.max(120, W - CHART_PAD_L - 124);" in src
+          and 'g.fillText("거래대금", panV.x+4, panV.y+15);' in src
+          and "panR.x+4 + k*104" in src
+          and 22 < 30,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4144 일봉 패널)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=True, bar_base=54100)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4144 일봉 패널)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    import data_collector as dc
+    import math
+    import sqlite3
+    from datetime import datetime as _dtn, timedelta as _td
+
+    daily_bars = _make_chart_bars(base=54100)
+
+    def _minute_1m(days_n=2, base_px=54100):
+        days = []
+        d = _dtn(2026, 12, 29)
+        while len(days) < days_n:
+            if d.weekday() < 5:
+                days.append(d.strftime("%Y%m%d"))
+            d -= _td(days=1)
+        days.reverse()
+        out = []
+        px = base_px * 0.99
+        step = 0
+        for day in days:
+            for m in range(0, 390):
+                hh = 9 + (m // 60); mm = m % 60
+                chg = 0.0005 * math.sin(step / 21.0) + 0.0003 * math.sin(step / 5.0) + (base_px - px) * 0.0015 / max(px, 1)
+                c = round(px * (1 + chg)); o = round(px)
+                hi = round(max(o, c) * (1 + 0.0008 * abs(math.sin(step * 0.7))))
+                lo = round(min(o, c) * (1 - 0.0008 * abs(math.sin(step * 0.5))))
+                v = round(3000 + abs(math.sin(step * 0.13)) * 12000)
+                out.append({"d": f"{day}{hh:02d}{mm:02d}", "o": o, "h": hi, "l": lo, "c": c, "v": v, "t": c * v})
+                px = c; step += 1
+        k = base_px / out[-1]["c"]
+        for b in out[-40:]:
+            for key in ("o", "h", "l", "c"):
+                b[key] = round(b[key] * k)
+            b["t"] = b["c"] * b["v"]
+        return out
+
+    # 1) 분봉(1m→5분) 캐시 — 메인 차트를 분봉으로 본다
+    cdb = dc.cache_db_path(run_dir)
+    dc.ensure_schema(cdb)
+    for code in ("005930", "000660"):
+        dc.save_minute_tf(cdb, code, "1m", _minute_1m(), source="test")
+    # 2) 000660 일봉 캐시 json — 종목 변경 시 일봉 패널이 새 종목 일봉으로 다시 그리는지
+    json.dump({"code": "000660", "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"), "bars": daily_bars},
+              open(os.path.join(run_dir, "chart_000660.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    # 3) 가상(dry) 상태 DB — 매수 1·익절 1·손절 1 체결 + 보유 평단/손절 + 진입 지정가
+    sdb = wd.db_path_for(run_dir, "dry")
+    con = sqlite3.connect(sdb)
+    try:
+        con.executescript(wd.SCHEMA_SQL)
+        d_buy, d_tp, d_sl = daily_bars[-18]["d"], daily_bars[-11]["d"], daily_bars[-2]["d"]
+        p_buy = round(daily_bars[-18]["c"] * 0.99)
+        p_tp = round(daily_bars[-11]["h"])
+        p_sl = round(daily_bars[-2]["l"] * 0.99)
+        con.executemany("INSERT INTO fills (ts,trade_date,code,name,side,qty,price,amount,fee,tax,pnl,reason,odno,mode) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+            (f"{d_buy}T1012", d_buy, "005930", "삼성전자", "buy", 10, p_buy, p_buy * 10, 78, 0, 0, "전략매수[스윙]", "OD001", "dry"),
+            (f"{d_tp}T0935", d_tp, "005930", "삼성전자", "sell", 5, p_tp, p_tp * 5, 42, 561, 11250, "익절 래더 +7%", "OD002", "dry"),
+            (f"{d_sl}T1102", d_sl, "005930", "삼성전자", "sell", 5, p_sl, p_sl * 5, 37, 502, -10500, "손절 -4%", "OD003", "dry"),
+        ])
+        con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("005930", "삼성전자", 20, 53020, d_buy, daily_bars[-1]["c"], 50900, "[]", "open", "2026-12-29 10:00:00"))
+        con.execute("INSERT INTO plan (trade_date,code,name,market,upper_prev,limit_px,qualified,note,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (daily_bars[-1]["d"], "005930", "삼성전자", "KOSPI", daily_bars[-2]["h"], 52477, 1, "전략매수[스윙]", "wait", "2026-12-29 09:00:00"))
+        con.commit()
+    finally:
+        con.close()
+
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR", device_scale_factor=1)
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("setModeQuiet('dry')")
+        time.sleep(0.4)
+        pg.evaluate("CH.tf='5m'; localStorage.setItem('kisDashChTf','5m'); paintChTfButtons(); selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.tf==='5m' && CH.data.bars && CH.data.bars.length>50", timeout=20000)
+        pg.wait_for_function("DCH.data && DCH.symbol==='005930' && DCH.data.tf==='D' && DCH.data.bars && DCH.data.bars.length>50", timeout=20000)
+        time.sleep(0.6)
+
+        s0 = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const R = e => { const b = e.getBoundingClientRect(); return {x:+b.x.toFixed(1), y:+b.y.toFixed(1), w:+b.width.toFixed(1), h:+b.height.toFixed(1), r:+b.right.toFixed(1)}; };
+            const box = q('#chartBox'), cv = q('#chart'), dr = q('#chDailyDrawer'), tab = q('#chDailyTab');
+            const g = CH._geom || {}, dg = DCH._geom || {};
+            // 메인 캔버스 첫 잉크 열(배경 포함) — PL=30 이면 x=30 부터 칠해진다
+            const ctx = cv.getContext('2d'); const W = cv.width, H = cv.height;
+            const im = ctx.getImageData(0, 0, W, H).data;
+            let firstInk = -1;
+            for (let x = 0; x < W && firstInk < 0; x++) for (let y = 0; y < H; y++) if (im[(y * W + x) * 4 + 3] > 0){ firstInk = x; break; }
+            // 라벨 fillText 좌표 캡처
+            const texts = []; const oFT = ctx.fillText;
+            ctx.fillText = function(t, x, y){ texts.push([String(t), x]); return oFT.apply(this, arguments); };
+            drawChart(); ctx.fillText = oFT;
+            const rsiT = texts.find(x => /^RSI\(/.test(x[0])) || [null, -1];
+            const tvT = texts.find(x => x[0] === "거래대금") || [null, -1];
+            return {vw: innerWidth, docSw: document.documentElement.scrollWidth,
+                    box: R(box), cv: R(cv), dr: R(dr), tab: R(tab), open: dr.classList.contains('open'), tabExp: tab.getAttribute('aria-expanded'),
+                    g: {PL: g.PL, PR: g.PR, plotW: g.plotW, N: g.N, slot: g.slot, W: g.W, H: g.H, panM: g.panM, panR: g.panR, panV: g.panV, panMx: g.panM.x, panRx: g.panR.x, panVx: g.panV.x},
+                    firstInk, rsiX: rsiT[1], rsiTxt: rsiT[0], tvX: tvT[1], tvTxt: tvT[0],
+                    dSym: (q('#dChartSym')||{}).textContent || '',
+                    dData: {sym: DCH.symbol, tf: DCH.data && DCH.data.tf, n: (DCH.data && DCH.data.bars || []).length,
+                            buys: ((DCH.data && DCH.data.markers.by_mode && DCH.data.markers.by_mode.dry || {}).buys || []).length,
+                            sells: ((DCH.data && DCH.data.markers.by_mode && DCH.data.markers.by_mode.dry || {}).sells || []).length}};
+        })()""")
+        check("#4144 닫힘(1440) — 좌측 얇은 탭(일봉 22px)만 노출 · 탭이 차트 라벨 자리를 침범하지 않음(탭 right ≤ 박스 left+22 < 라벨 x)",
+              s0["open"] is False and s0["tabExp"] == "false"
+              and abs(s0["tab"]["w"] - 22) <= 0.6 and abs(s0["tab"]["x"] - s0["box"]["x"]) <= 0.6
+              and abs(s0["dr"]["r"] - (s0["box"]["x"] + 22)) <= 1.0
+              and s0["tab"]["r"] <= s0["box"]["x"] + 23
+              and s0["tab"]["r"] < s0["box"]["x"] + 4 + s0["rsiX"] - 8,
+              f"tab={s0['tab']} dr={s0['dr']} box={s0['box']} rsiX={s0['rsiX']}")
+        check("#4144 좌측 패딩 잘림 수정 — 메인 PL 30(이전 4) · RSI(14)·거래대금 라벨 x=pan+4=34 · 캔버스 첫 잉크 x=30(0~29 빈 여백) · 맨 왼쪽 봉 중심 X(0)=30+slot/2",
+              s0["g"]["PL"] == 30 and s0["g"]["panMx"] == 30 and s0["g"]["panRx"] == 30 and s0["g"]["panVx"] == 30
+              and abs(s0["rsiX"] - 34) < 0.01 and abs(s0["tvX"] - 34) < 0.01
+              and s0["rsiTxt"].startswith("RSI(") and s0["firstInk"] >= 29
+              and (30 + s0["g"]["slot"] / 2) >= 31,
+              str({"PL": s0["g"]["PL"], "firstInk": s0["firstInk"], "rsiX": s0["rsiX"], "rsiTxt": s0["rsiTxt"], "tvX": s0["tvX"], "slot": s0["g"]["slot"]}))
+        check("#4144 종목 연동 — 메인 005930 로드 시 일봉(D) 패널 데이터도 /api/chart?tf=D 자동 로드(삼성전자 일봉 · 매수1/매도2 타점)",
+              s0["dData"]["sym"] == "005930" and s0["dData"]["tf"] == "D" and s0["dData"]["n"] >= 200
+              and s0["dData"]["buys"] == 1 and s0["dData"]["sells"] == 2 and "삼성전자" in s0["dSym"],
+              str(s0["dData"]))
+
+        # 열기 — 좌측 탭 클릭
+        pg.click("#chDailyTab")
+        time.sleep(0.55)
+        s1 = pg.evaluate(r"""(() => {
+            const q = s => document.querySelector(s);
+            const R = e => { const b = e.getBoundingClientRect(); return {x:+b.x.toFixed(1), y:+b.y.toFixed(1), w:+b.width.toFixed(1), h:+b.height.toFixed(1), r:+b.right.toFixed(1)}; };
+            const box = q('#chartBox'), dr = q('#chDailyDrawer'), tab = q('#chDailyTab'), dcv = q('#dChart');
+            const dg = DCH._geom || {};
+            const ctx = dcv.getContext('2d'); const W = dcv.width, H = dcv.height;
+            const im = ctx.getImageData(0, 0, W, H).data;
+            let firstInk = -1;
+            for (let x = 0; x < W && firstInk < 0; x++) for (let y = 0; y < H; y++) if (im[(y * W + x) * 4 + 3] > 0){ firstInk = x; break; }
+            const texts = []; const oFT = ctx.fillText; let strokes = 0; const oS = ctx.stroke;
+            ctx.fillText = function(t, x, y){ texts.push([String(t), x, y]); return oFT.apply(this, arguments); };
+            ctx.stroke = function(){ strokes++; return oS.apply(this, arguments); };
+            DCH._sig = ''; drawChart({daily:true});
+            ctx.fillText = oFT; ctx.stroke = oS;
+            const txt = s => texts.filter(x => x[0] === s).length;
+            const rsiT = texts.find(x => /^RSI\(/.test(x[0])) || [null, -1];
+            const tvT = texts.find(x => x[0] === "거래대금") || [null, -1];
+            return {open: dr.classList.contains('open'), tabExp: tab.getAttribute('aria-expanded'),
+                    dr: R(dr), tab: R(tab), box: R(box), dcv: R(dcv),
+                    dg: {PL: dg.PL, PR: dg.PR, plotW: dg.plotW, N: dg.N, slot: dg.slot, W: dg.W, H: dg.H,
+                         panM: dg.panM, panR: dg.panR, panV: dg.panV, guides: (dg.guideLabels || []).map(g => g.text)},
+                    firstInk, rsiX: rsiT[1], rsiTxt: rsiT[0], tvX: tvT[1], tvTxt: tvT[0],
+                    hasTp: txt("익절") >= 1, hasSl: txt("손절") >= 1, strokes,
+                    nTexts: texts.length, nBars: (DCH.data && DCH.data.bars || []).length};
+        })()""")
+        check("#4144 열림(1440) — 탭 클릭 → 좌측 폭 272px(≈24~27% · 260~320 범위) 슬라이드 열림 · 탭은 패널 오른쪽 끝으로 이동 · aria-expanded true",
+              s1["open"] is True and s1["tabExp"] == "true"
+              and 260 <= s1["dr"]["w"] <= 320
+              and abs(s1["dr"]["x"] - s1["box"]["x"]) <= 1.0
+              and abs(s1["tab"]["r"] - s1["dr"]["r"]) <= 1.0
+              and 0.20 <= (s1["dr"]["w"] / s1["box"]["w"]) <= 0.35,
+              str({"dr": s1["dr"], "tab": s1["tab"], "boxW": s1["box"]["w"], "ratio": round(s1["dr"]["w"] / s1["box"]["w"], 3)}))
+        check("#4144 일봉 패널 = 메인 차트와 같은 렌더러(drawChart({daily:true})) — 캔들·이평·BB·RSI·거래대금 3단 · RSI(14)·거래대금 라벨 좌측 잘림 0 · 일봉 30~45봉",
+              s1["nBars"] >= 200 and 20 <= s1["dg"]["N"] <= 50 and 3.2 <= s1["dg"]["slot"] <= 4.2
+              and s1["dg"]["panM"]["h"] > 100 and s1["dg"]["panR"]["h"] > 30 and s1["dg"]["panV"]["h"] > 30
+              and s1["dg"]["PL"] == 12 and s1["dg"]["PR"] == 100
+              and s1["rsiTxt"].startswith("RSI(14)") and abs(s1["rsiX"] - 16) < 0.01
+              and s1["tvTxt"] == "거래대금" and abs(s1["tvX"] - 16) < 0.01
+              and s1["firstInk"] >= 11 and s1["strokes"] > 10,
+              str({"N": s1["dg"]["N"], "slot": round(s1["dg"]["slot"], 2), "PL": s1["dg"]["PL"], "firstInk": s1["firstInk"], "rsi": s1["rsiTxt"], "rsiX": s1["rsiX"], "tvX": s1["tvX"]}))
+        check("#4144 일봉 패널 타점 표시 = 메인 차트 그대로 — 매수(>/흰색)·매도 익절(</빨강)·손절(</파랑) 꺾쇠 + '익절'·'손절' 라벨 + 우측 축 평단/진입 라벨",
+              s1["hasTp"] and s1["hasSl"]
+              and any("평단" in t for t in s1["dg"]["guides"])
+              and any("스윙" in t for t in s1["dg"]["guides"]),
+              str({"hasTp": s1["hasTp"], "hasSl": s1["hasSl"], "guides": s1["dg"]["guides"]}))
+
+        # 종목 변경 — 000660 (SK하이닉스) 로 일봉 패널도 자동 재조회·재그림
+        pg.evaluate("selectSymbol('000660')")
+        pg.wait_for_function("DCH.symbol==='000660' && DCH.data && DCH.data.code==='000660' && DCH.data.tf==='D' && DCH.data.bars.length>50 && CH.symbol==='000660'", timeout=20000)
+        time.sleep(0.5)
+        s2 = pg.evaluate("({sym: DCH.symbol, code: DCH.data.code, tf: DCH.data.tf, n: DCH.data.bars.length, open: DCH._open, dSym: ($('dChartSym')||{}).textContent||'', geomN: DCH._geom ? DCH._geom.N : 0, drawerOpen: $('chDailyDrawer').classList.contains('open')})")
+        check("#4144 종목 변경 연동 — 000660 선택 → 일봉 패널도 000660 일봉(D)으로 자동 재조회·재그림(열림 유지 · 헤더 종목 000660)",
+              s2["sym"] == "000660" and s2["code"] == "000660" and s2["tf"] == "D" and s2["n"] >= 200
+              and s2["open"] is True and s2["drawerOpen"] is True and s2["geomN"] >= 20 and ("000660" in s2["dSym"] or "SK하이닉스" in s2["dSym"]),
+              str(s2))
+
+        # 닫기 — 탭 다시 클릭
+        pg.click("#chDailyTab")
+        time.sleep(0.5)
+        s3 = pg.evaluate("(() => { const dr=$('chDailyDrawer'), b=$('chartBox').getBoundingClientRect(), r=dr.getBoundingClientRect(); return {open: dr.classList.contains('open'), tabExp: $('chDailyTab').getAttribute('aria-expanded'), relLeft: +(r.left-b.left).toFixed(1), relRight: +(r.right-b.left).toFixed(1), mainSym: CH.symbol, mainN: CH.data.bars.length}; })()")
+        check("#4144 닫기 — 탭 다시 클릭 → 접힘(왼쪽 22px 탭만 남음 · aria-expanded false) · 메인 차트는 그대로(000660 분봉)",
+              s3["open"] is False and s3["tabExp"] == "false"
+              and abs(s3["relRight"] - 22) <= 1.0 and s3["relLeft"] < 0
+              and s3["mainSym"] == "000660" and s3["mainN"] > 50,
+              str(s3))
+
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.9)
+        pg.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.2)
+        s4 = pg.evaluate("(() => { const b=$('chartBox').getBoundingClientRect(), t=$('chDailyTab').getBoundingClientRect(); return {vw: innerWidth, docSw: document.documentElement.scrollWidth, boxW: Math.round(b.width), tabX: Math.round(t.x), tabR: Math.round(t.right), tabIn: t.left >= b.left - 1 && t.right <= b.left + 23}; })()")
+        check("#4144 390px 모바일 — 페이지 가로 넘침 0(docSw 390) · 접힌 일봉 탭은 차트 박스 왼쪽 22px 안",
+              s4["vw"] == 390 and s4["docSw"] == 390 and s4["tabIn"] is True,
+              str(s4))
+        check("#4144 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4144 일봉 패널 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -3605,6 +3862,7 @@ def main():
     t6_live_bar_chart()
     t7_mobile_390_snap_pct()
     t8_chart_refprice_3933()
+    t9_daily_drawer_4144()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
