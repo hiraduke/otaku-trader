@@ -2412,11 +2412,24 @@ def t_stock_finder_search():
           and '>검색</button>' in html and '>경고</button>' in html and '>일일 추천</button>' in html
           and 'id="sfClose"' in html and 'role="dialog" aria-modal="true"' in html, "")
     fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
-    check("#4822 우측 도킹 패널 CSS — #stockFinderMask 만 justify-content:flex-end·padding:0 · .sf-modal 451px·100vh · 공용 .mask/.modal 무수정",
-          '#stockFinderMask{z-index:57;justify-content:flex-end;align-items:stretch;padding:0;background:rgba(4,7,12,.45)}' in src
-          and '#stockFinderMask .sf-modal{width:451px;max-width:100vw;height:100vh;max-height:100vh;border-radius:0;' in src
+    check("#4993 좌측 관심종목 우측 슬라이딩 패널 CSS — #stockFinderMask left:var(--sf-left)·overflow:hidden · .sf-modal 451px·calc(100vw - --sf-left)·100vh · translateX(-100%)→0 sfSlideIn · 640px 이하 전체 폭 · 공용 .mask/.modal 무수정",
+          '#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:rgba(4,7,12,.45);overflow:hidden}' in src
+          and '#stockFinderMask .sf-modal{width:451px;max-width:calc(100vw - var(--sf-left,0px));height:100vh;max-height:100vh;border-radius:0;' in src
+          and '#stockFinderMask.on .sf-modal{animation:sfSlideIn .22s' in src
+          and '@keyframes sfSlideIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}' in src
+          and '@media (max-width:640px){#stockFinderMask{left:0}#stockFinderMask .sf-modal{width:100vw;max-width:100vw}}' in src
+          and 'justify-content:flex-end;align-items:stretch' not in src
           and '.mask{position:fixed;inset:0;background:rgba(4,7,12,.72);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}' in src
           and '.modal{background:var(--panel);border:1px solid var(--line2);border-radius:6px;max-width:440px;width:100%;padding:16px}' in src, "")
+    check("#4993 sfPlacePanel — .col-left getBoundingClientRect().right 로 --sf-left 계산 · sfOpen 에서 호출 · resize 시 재배치 · 좁은 화면(640px 이하·오른쪽 자리 320px 미만) 0 폴백",
+          'function sfPlacePanel(){' in src
+          and 'const box = document.querySelector(".col-left");' in src
+          and 'const r = box.getBoundingClientRect();' in src
+          and 'if (r.width > 0 && r.height > 0) left = Math.round(r.right);' in src
+          and 'if (vw <= 640 || !box || vw - left < 320) left = 0;' in src
+          and 'm.style.setProperty("--sf-left", left + "px");' in src
+          and 'async function sfOpen(){\n  const m = $("stockFinderMask"); if (!m) return;\n  sfPlacePanel();' in src
+          and 'window.addEventListener("resize", sfPlacePanel);' in src, "")
     check("검색 탭 항목 — 검색 조건 · 수정 · 새로 만들기 · 삭제 × 별도 줄 · 지금 찾기 · 장 마감 기준·봉 날짜 스위치 (기준일 고르기·수식줄·안내문 없음)",
           all(x in fin for x in ("검색 조건", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
                                   "장 마감 기준", "봉 날짜", 'id="sfRun"', ">지금 찾기<"))
