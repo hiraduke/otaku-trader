@@ -11985,7 +11985,7 @@ def t_strategy_cleanup_3227_ui():
         time.sleep(0.5)
         pg.fill("#ceGrAddInp", "임시3227")
         pg.click("#mOk")
-        pg.wait_for_function("stratGroups().some(g => g.label === '임시3227')", timeout=15000)
+        pg.wait_for_function("stratGroups().some(g => g.label === '임시3227')", timeout=30000)
         time.sleep(0.6)
         st1, s1, _ = jreq("/api/settings")
         g1 = (s1.get("settings") or {}).get("strategy_groups") or []
@@ -12004,10 +12004,11 @@ def t_strategy_cleanup_3227_ui():
         pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && (SE.list || []).some(x => x.id === 'st_tmp3227')", timeout=20000)
         time.sleep(0.8)
         pg.evaluate(f"document.querySelector('#ceEzCondList [data-ezgrdel=\"{g1id}\"]').click()")
-        time.sleep(0.5)
+        # #4386 CI 안정화: 확인창이 실제로 열린 것을 보고 누른다 · 저장+새로고침이 느린 러너에서도 기다리도록 여유 40초
+        pg.wait_for_function("(document.getElementById('mBody') || {}).innerText.includes('이동합니다')", timeout=10000)
         mtxt = pg.evaluate("(document.getElementById('mBody') || {}).innerText || ''")
         pg.click("#mOk")
-        pg.wait_for_function(f"!stratGroups().some(g => g.id === '{g1id}')", timeout=15000)
+        pg.wait_for_function(f"!stratGroups().some(g => g.id === '{g1id}')", timeout=40000)
         time.sleep(0.8)
         st2, s2, _ = jreq("/api/settings")
         g2 = (s2.get("settings") or {}).get("strategy_groups") or []

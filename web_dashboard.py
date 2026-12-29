@@ -19188,12 +19188,13 @@ function drawChart(opt){
   const _axisLabels = [];
   guideGroups.forEach(grp => {
     const y = Y(grp.price);
-    if (y < panM.y-2 || y > panM.y+panM.h+2) return;
+    /* #4386: 차트 봉 Y범위 밖 주문·예정선(미체결·평단·타점)은 버리지 않고 상/하단 가장자리에 화살표(▲ 위 / ▼ 아래)와 함께 고정 표시 */
+    const off = (y < panM.y - 2) ? "up" : ((y > panM.y + panM.h + 2) ? "down" : "");
     const near = grp.items.some(gv => guideNear(gv));
     _axisLabels.push({
-      price: grp.price, rawY: y, color: grp.color, near: near, kind: grp.kind, items: grp.items,
-      y: Math.max(panM.y + 9, Math.min(panM.y + panM.h - 1, Math.round(y) + 4)),
-      text: px(Math.round(grp.price)) + (grp.suffix ? ` (${grp.suffix})` : ""),
+      price: grp.price, rawY: y, color: grp.color, near: near, kind: grp.kind, items: grp.items, off: off,
+      y: off === "up" ? (panM.y + 9) : (off === "down" ? (panM.y + panM.h - 2) : Math.max(panM.y + 9, Math.min(panM.y + panM.h - 1, Math.round(y) + 4))),
+      text: (off === "up" ? "▲" : (off === "down" ? "▼" : "")) + px(Math.round(grp.price)) + (grp.suffix ? ` (${grp.suffix})` : ""),
     });
   });
   // #7010② → #7090①: 현재가 배지 자리를 먼저 잡고, 겹치는 가격 눈금 숫자는 숨긴다 (배지 우선·항상 표시)
@@ -19291,7 +19292,7 @@ function drawChart(opt){
     usedAxis.push(ly);
     const ty = ly - 4;                       // 글자 기준선(ly)의 세로 가운데 — 충돌로 밀리면 라벨과 함께 움직여 겹치지 않는다
     const tx = panM.x + panM.w + 4;          // 오른쪽 축 여백 안, 삼각형(◂) 꼭짓점 x (뾰족한 끝이 차트를 향한다)
-    if (Math.abs(ly - lb.y) >= 3){
+    if (!lb.off && Math.abs(ly - lb.y) >= 3){
       // 겹쳐서 밀린 라벨은 원래 가격 높이와 라벨을 짧은 꺾은선으로 이어 준다 (가로 점선 아님)
       g.save(); g.strokeStyle = lb.color; g.globalAlpha = 0.6; g.lineWidth = 1;
       g.beginPath(); g.moveTo(panM.x + panM.w, lb.rawY); g.lineTo(tx, ty); g.stroke(); g.restore();
@@ -19305,6 +19306,7 @@ function drawChart(opt){
       _fs -= 0.5; g.font = `${_fs}px ui-monospace,Menlo,monospace`;
     }
     g.globalAlpha = lb.near ? blinkA : 0.92;
+    if (lb.off && !lb.near) g.globalAlpha = 0.82;      // #4386: 범위 밖 고정 라벨은 조금 흐리게
     // #4611: 근접 반짝임 라벨 글자색 — 익절은 밝은 노랑 · 손절은 밝은 빨강 (선 색은 그대로 #4585)
     const nearColor = lb.kind === "sell" ? "#ff8f9a" : "#ffe6a8";
     g.fillStyle = lb.near ? nearColor : lb.color;
@@ -19337,7 +19339,7 @@ function drawChart(opt){
   }
   if (CH._geom) CH._geom.guideLabels = _axisLabels.map((lb, i) => ({price: lb.price, text: lb.text,
     rawY: Math.round(lb.rawY), y: Math.round(_axisYs[i]), triX: panM.x + panM.w + 4, triY: Math.round(_axisYs[i] - 4), color: lb.color,
-    kind: lb.kind,
+    kind: lb.kind, off: lb.off || "",
     items: (lb.items || []).map(it => ({title: it.title || "", alias: it.alias || "", full: it.full || "", detail: it.detail || "",
                                          cond: it.cond || "", side: it.side || "", kind: it.kind || "", color: it.color || ""}))}));
   // #4605: 손절·익절선 근접 중에는 가벼운 주기 리드로우로 반짝임 — 근접이 끝나거나 다른 화면이면 타이머를 정리한다
