@@ -152,6 +152,10 @@ def t3_trader_presets():
               len(rc["buy"]["rows"]) >= 1 and len(rc["sell"]["rows"]) >= 1,
               f"buy={len(rc['buy']['rows'])} sell={len(rc['sell']['rows'])}")
         check(f"{r['name']} — 시황 관점·출처 보존", isinstance(r.get("market_view"), dict) and r["market_view"].get("출처"), "")
+        check(f"{r['name']} — #5126 P1-D 시황 관점(market_view)은 모의 테스트 1차에서 표시용(미연결) 명시",
+              "표시용(미연결)" in str(r["market_view"].get("연결") or "")
+              and "표시용(미연결)" in str(r["market_view"].get("명세") or ""),
+              str(r["market_view"].get("연결"))[:80])
     by = {r["name"]: r for r in rows}
     h = by["홍인기"]
     check("홍인기 시황 관점 원문 그대로",
@@ -162,13 +166,20 @@ def t3_trader_presets():
           and h["market_view"].get("지수문턱") is None, str(h["market_view"])[:120])
     hb = h["rule_slots"]["buy"][0]["rows"]
     hkeys = [x["key"] for x in hb]
-    check("홍인기 매수 초안 — 갭상승(gap_pct>0) + 전일종가 ±1.5%(price_vs_ref daily_prev_close) + 거래대금 100억↑ + 09:05~11:30(time_window 1m)",
+    check("홍인기 매수 초안 — 갭상승(gap_pct>0) + 전일종가 B > -0.5% ~ C ≤ +1.5%(price_vs_ref daily_prev_close · 손절 -1.0%와 안 겹침) + 거래대금 100억↑ + 09:05~15:00(time_window 1m)",
           "gap_pct" in hkeys and "trade_value" in hkeys and "time_window" in hkeys
           and sum(1 for x in hb if x["key"] == "price_vs_ref" and x["params"].get("ref") == "daily_prev_close") == 2
+          and any(x["key"] == "price_vs_ref" and x["params"].get("op") == ">"
+                  and float(x["params"].get("value")) == -0.5 for x in hb)
+          and any(x["key"] == "price_vs_ref" and x["params"].get("op") == "<="
+                  and float(x["params"].get("value")) == 1.5 for x in hb)
           and any(x["key"] == "trade_value" and float(x["params"].get("value")) == 100.0 for x in hb)
           and any(x["key"] == "time_window" and x.get("tf") == "1m"
-                  and x["params"].get("start") == "09:05" and x["params"].get("end") == "11:30" for x in hb),
-          str(hb)[:220])
+                  and x["params"].get("start") == "09:05" and x["params"].get("end") == "15:00" for x in hb)
+          and "11:30 컷 제거" in h["rule_slots"]["buy"][0].get("note", "")
+          and "09:05 시작은 임시값" in h["rule_slots"]["buy"][0].get("note", "")
+          and h.get("session_end") == "15:00",
+          str(hb)[:220] + " note=" + h["rule_slots"]["buy"][0].get("note", "")[:80])
     htp = h["rule_slots"]["take_profit"]
     hsl = h["rule_slots"]["stop_loss"]
     hexit = h["rule_slots"]["exit"]
