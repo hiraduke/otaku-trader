@@ -2725,14 +2725,16 @@ def t21b_서버스위치_관리자토글(run_dir):
           and 'confirmReal("실전 주문 확인"' not in _html and "confirm_real:true" in _html
           and "function confirmReal(" in _html,
           f"drag_js={len(_djs)}")
-    check("#4294 차트 위 빠른주문 줄 — 비율(%) 드롭다운(5·10·20·30·40·50·100%) · 매수·매도 수량 입력칸 + 매수·매도 가능수량 표시칸 2칸 · 매수/매도 전환·비율 선택 시 가능수량 기준 자동 계산(sellAvail 연동) · 직접 입력 유지",
+    check("#4294·#4948·#4952·#4956 차트 위 빠른주문 줄 — 비율(%) 단일 드롭다운(5·10·20·30·40·50·100%) · 비율 선택 시 수량칸을 덮어쓰지 않고 비율칸에 수치 표시 · 매수·매도·익절·손절 클릭 시 그 구분 가능수량(매수 예수금÷현재가 · 매도 sellAvail) × 비율을 계산해 수량칸에 입력 · 직접 입력 유지",
           'id="chartQuickPct"' in _djs and "const QUICK_PCTS = [5, 10, 20, 30, 40, 50, 100];" in _djs
           and '<option value="${p}">${p}%</option>' in _djs
-          and 'id="chartQuickVal"' in _djs and 'id="chartQuickAvail"' in _djs
-          and "매수·매도 수량" in _djs and "매수·매도 가능수량" in _djs
+          and 'id="chartQuickVal"' in _djs and 'id="chartQuickAvail"' in _djs and 'id="chartQuickAvailLbl"' in _djs
+          and "매수·매도 수량" in _djs and "매수·매도 가능수량" in _djs and ">매수 가능</span>" in _djs
           and "function applyQuickPct(pct, warn){" in _djs and "function syncQuickSide(){" in _djs
+          and "function applyQuickRatioForSide(kind, warn){" in _djs and "function quickPctQty(side, pct, warn){" in _djs
           and "const a = sellAvail(chCode());" in _djs and "Math.floor(a.avail * p / 100)" in _djs
           and "const avail = Math.floor(cash / price);" in _djs and "S.quick.pct = 0;" in _djs
+          and "if (t.id === \"chartQuickPct\"){" in _djs and "applyQuickRatioForSide(t.dataset.kind, false);" in _djs
           and 'class="colq-seg"' not in _djs,
           f"drag_js={len(_djs)}")
 

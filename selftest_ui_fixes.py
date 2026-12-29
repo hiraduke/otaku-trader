@@ -1395,16 +1395,19 @@ def t5_chart_order_lines():
               and "if (pushed && lastP && !lastP.o.bot && (lastP.top + LH) > yMax){" in js
               and "const maxTop = placed[i + 1].top - LH - GAP;" in js,
               "")
-        check("#4294·#3747 차트 바로 위 1줄 툴바 — 비율(%) 드롭다운(5·10·20·30·40·50·100%) + 매수·매도 수량 입력칸(chartQuickVal) + 매수·매도 가능수량(chartQuickAvail) · chartBox 바로 앞에 삽입 · 가상·모의·실전 공통",
+        check("#4294·#4948·#4952·#4956 차트 바로 위 1줄 툴바 — 비율(%) 드롭다운(단일 · 5·10·20·30·40·50·100%) + 매수·매도 수량 입력칸(chartQuickVal) + 매수·매도 가능수량(chartQuickAvail · 매수 가능/매도 가능 라벨) · chartBox 바로 앞에 삽입 · 가상·모의·실전 공통",
               'id="chartQuickPct"' in js and "const QUICK_PCTS = [5, 10, 20, 30, 40, 50, 100];" in js
               and '<option value="${p}">${p}%</option>' in js and '<option value="">비율(%)</option>' in js
               and 'id="chartQuickVal"' in js and 'aria-label="매수·매도 수량"' in js
-              and 'id="chartQuickAvail"' in js and 'aria-label="매수·매도 가능수량"' in js and ">가능</span>" in js
+              and 'id="chartQuickAvail"' in js and 'aria-label="매수·매도 가능수량"' in js
+              and 'id="chartQuickAvailLbl"' in js and ">매수 가능</span>" in js
               and 'id="chartQuickAcct"' in js and 'id="chartQuickPct"' in js
               and js.index('id="chartQuickAcct"') < js.index('id="chartQuickPct"') < js.index('id="chartQuickVal"')
               and "function clampQuickVal(v){" in js
               and "quick: {val: 10, pct: 0, side: \"\"}," in js and "host.parentNode.insertBefore(bar, host);" in js
               and "function applyQuickPct(pct, warn){" in js and "function syncQuickSide(){" in js
+              and "function applyQuickRatioForSide(kind, warn){" in js and "function quickPctQty(side, pct, warn){" in js
+              and "function clearQuickPct(){" in js and "function syncQuickPctSel(){" in js
               and "function updateQuickAvail(){" in js and "function quickAvailInfo(side){" in js
               and ".colq-bar{display:flex;align-items:center;" in css and ".colq-pct{" in css
               and ".colq-inp{" in css and ".colq-avail{" in css and ".colq-f{" in css,
@@ -2612,13 +2615,13 @@ def t5_chart_order_lines():
                     hintCw: (document.getElementById('chartQuickHint') || {}).clientWidth || 0,
                     curPrice: ChartOrderLines._curPrice(), modal: $('mask').classList.contains('on')};
         })()""")
-        check("#4294·#3747·#3745 차트 바로 위 1줄 툴바 렌더 — 비율(%) 드롭다운(5·10·20·30·40·50·100%) + 매수·매도 수량 입력(10) + 매수·매도 가능수량 자동 산정 + 그 오른쪽에 매수·매도·익절·손절 4개 드롭다운 · chartBox 바로 앞 · 높이 1줄(≤34px) · 글자 12px 이상",
+        check("#4294·#4948·#3747·#3745 차트 바로 위 1줄 툴바 렌더 — 비율(%) 드롭다운(단일 · 5·10·20·30·40·50·100%) + 매수·매도 수량 입력(10) + '매수 가능' 가능수량 자동 산정 + 그 오른쪽에 매수·매도·익절·손절 4개 드롭다운 · chartBox 바로 앞 · 높이 1줄(≤34px) · 글자 12px 이상",
               not tb.get("none") and tb["above"] and tb["sameParent"] and tb["beforeBox"] and tb["oneLine"]
               and tb["val"] == "10" and tb["nSel"] == 4 and tb["afterInput"] and not tb["modal"]
               and [s["kind"] for s in tb["sels"]] == ["buy", "sell", "tp", "sl"]
               and [s["ph"] for s in tb["sels"]] == ["매수 ▾", "매도 ▾", "익절 ▾", "손절 ▾"]
               and tb["pctPh"] == "비율(%)" and tb["pctOpts"] == ["비율(%)", "5%", "10%", "20%", "30%", "40%", "50%", "100%"]
-              and tb["valLbl"] == "수량" and tb["availLbl"] == "가능"
+              and tb["valLbl"] == "수량" and tb["availLbl"] == "매수 가능"
               and tb["valAria"] == "매수·매도 수량" and tb["availAria"] == "매수·매도 가능수량"
               and tb["side"] == "buy" and tb["availTxt"] == f"{tb['expAvail']:,}주" and tb["expAvail"] > 0
               and tb["fs"] >= 12 and "손 떼면 주문" in tb["hint"] and "손절은 계획선" in tb["hint"]
@@ -2816,7 +2819,15 @@ def t5_chart_order_lines():
               and hov_x["btn"]["w"] > 0 and hov_x["btn"]["h"] > 0
               and delx["n"] == 5 and cn["id"] not in delx["ids"] and delx["calls"] == 2 and not delx["modal"],
               str({"hov": hov_x, "del": delx})[:360])
-        # #4294: 비율(%) 드롭다운 — 현재 구분(매수/매도)의 가능 수량 × 비율(정수 내림)을 매수·매도 수량 칸에 자동 반영
+        # #4948·#4952·#4956: 비율 드롭다운 — 선택 시 수량 칸을 덮어쓰지 않고 비율칸에 선택 수치(20%)만 표시.
+        #   이어서 매수·매도·익절·손절을 고르면 그 구분의 가능수량(매수 예수금÷현재가 · 매도 보유−미체결 매도 합) × 비율을 계산해 수량 칸에 넣는다.
+        pg.evaluate(r"""(() => {
+            ORD.side = 'buy'; updateOrderForm();
+            const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            ChartOrderLines.state().quick.side = ''; ChartOrderLines._syncQuick();
+        })()""")
+        time.sleep(0.3)
         pg.select_option("#chartQuickPct", value="20")
         time.sleep(0.25)
         ratio = pg.evaluate(r"""(() => {
@@ -2824,99 +2835,174 @@ def t5_chart_order_lines():
             const cur = ChartOrderLines._curPrice();
             const qs = ChartOrderLines.quickState();
             const inp = document.getElementById('chartQuickVal');
+            const ps = document.getElementById('chartQuickPct');
             const availQ = Math.floor(cash / cur);
             return {val: qs.val, pct: qs.pct, side: qs.side, inp: inp.value, cash: cash, cur: cur,
                     availQ: availQ, exp: Math.floor(availQ * 20 / 100),
                     availTxt: document.getElementById('chartQuickAvail').innerText,
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
                     availTitle: document.getElementById('chartQuickAvailWrap').title,
-                    pctSel: document.getElementById('chartQuickPct').value};
+                    pctSel: ps.value, pctTxt: ps.selectedOptions[0] ? ps.selectedOptions[0].textContent : ''};
         })()""")
-        check("#4294 비율(%) 드롭다운 — 매수 구분에서 20% 선택 시 매수 가능수량(예수금÷현재가) × 20% 정수 내림이 매수·매도 수량 칸에 자동 반영 · 가능수량 표시 일치 · 드롭다운은 플레이스홀더 복귀",
+        check("#4952 비율 선택만으로는 수량 칸을 덮어쓰지 않음 — 20% 선택 시 비율칸에 '20%' 수치가 남고(플레이스홀더 복귀 안 함) 수량 칸은 10 그대로 · 가능수량 표시는 '매수 가능 (예수금÷현재가)주'",
               ratio["side"] == "buy" and ratio["pct"] == 20 and ratio["cash"] > 0 and ratio["availQ"] > 0
-              and ratio["val"] == ratio["exp"] == int(ratio["inp"]) and ratio["val"] > 0
-              and ratio["availTxt"] == f"{ratio['availQ']:,}주" and f"{ratio['availQ']:,}주" in ratio["availTitle"]
-              and ratio["pctSel"] == "", str(ratio)[:360])
+              and ratio["val"] == 10 and ratio["inp"] == "10"
+              and ratio["pctSel"] == "20" and ratio["pctTxt"] == "20%"
+              and ratio["availTxt"] == f"{ratio['availQ']:,}주" and ratio["availLbl"] == "매수 가능"
+              and f"{ratio['availQ']:,}주" in ratio["availTitle"] and f"매수 20% = {ratio['exp']}주" in ratio["availTitle"],
+              str(ratio)[:400])
         pg.select_option("#chartQuickSel_buy", value="-2.0")
         time.sleep(0.3)
         ratio_line = pg.evaluate(r"""(() => {
             const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
-            return {kind: d.kind, price: d.price, qty: d.qty, pct: d.pct, n: ds.length, want: ChartOrderLines.quickState().val};
+            const ps = document.getElementById('chartQuickPct');
+            return {kind: d.kind, price: d.price, qty: d.qty, pct: d.pct, n: ds.length,
+                    want: ChartOrderLines.quickState().val, inp: document.getElementById('chartQuickVal').value,
+                    pctSel: ps.value, qs: ChartOrderLines.quickState()};
         })()""")
-        check("#4294 비율(%)로 계산된 수량이 주문선 수량 — 매수 -2.0%(호가 스냅 25,100원) 선택 시 수량 칸의 값(78주) 그대로 라인 생성",
+        check("#4956 매수 클릭 — 예수금÷현재가 매수 가능수량 × 20%(정수 내림)를 계산해 수량 칸에 넣고, 매수 -2.0%(호가 스냅 25,100원) 주문선 수량이 그 값과 같다 · 비율칸은 20% 유지",
               ratio_line["kind"] == "buy" and ratio_line["price"] == 25100
-              and ratio_line["qty"] == ratio_line["want"] == ratio["val"]
-              and ratio_line["n"] == 6, str(ratio_line)[:300])
-        # 직접 입력 — 수량 칸에 직접 넣은 값은 그대로 유지되고 주문에 쓰인다(비율 자동 계산 해제)
+              and ratio_line["qty"] == ratio_line["want"] == ratio_line["qs"]["val"] == ratio["exp"] and ratio_line["qty"] > 0
+              and ratio_line["inp"] == str(ratio["exp"]) and ratio_line["pctSel"] == "20" and ratio_line["qs"]["pct"] == 20
+              and ratio_line["n"] == 6, str(ratio_line)[:360])
+        # 직접 입력 — 수량 칸에 직접 넣은 값은 그대로 유지되고 주문에 쓰인다(비율 선택 해제 · 비율칸은 플레이스홀더)
         pg.evaluate(r"""(() => {
             const i = document.getElementById('chartQuickVal');
             i.value = '7'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
         })()""")
         time.sleep(0.2)
-        direct = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value}))()")
-        check("#4294 직접 입력 — 수량 칸에 7을 입력하면 그대로 유지(비율 자동 계산 해제 · pct=0)되고 다음 주문선 수량도 7주",
-              direct["qs"]["val"] == 7 and direct["qs"]["pct"] == 0 and direct["inp"] == "7", str(direct)[:240])
+        direct = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value, pctSel: document.getElementById('chartQuickPct').value}))()")
+        check("#4952 직접 입력 — 수량 칸에 7을 입력하면 그대로 유지(비율 선택 해제 · pct=0 · 비율칸 플레이스홀더 복귀)되고 다음 주문선 수량도 7주",
+              direct["qs"]["val"] == 7 and direct["qs"]["pct"] == 0 and direct["inp"] == "7" and direct["pctSel"] == "", str(direct)[:260])
         pg.select_option("#chartQuickSel_buy", value="-1.0")
         time.sleep(0.3)
         direct_line = pg.evaluate("(() => { const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1]; return {kind: d.kind, price: d.price, qty: d.qty, n: ds.length}; })()")
         check("#4294 직접 입력된 수량으로 주문선 생성 — 매수 -1.0%(호가 스냅 25,350원) 라인 수량 7주",
               direct_line["kind"] == "buy" and direct_line["qty"] == 7 and direct_line["price"] == 25350 and direct_line["n"] == 7,
               str(direct_line)[:240])
-        # 매도 구분 — 매도 가능수량 = sellAvail(보유 − 미체결 매도 합) · 비율 재선택 시 재산정 · 매수/매도 전환 시 재계산
+        # 매도 구분 — 가능수량 = sellAvail(보유 − 미체결 매도 합 70주) · 매도·익절·손절 클릭 시 그 70주 기준으로 비율 계산
         SELL_STATE = ("state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000, current: 25600}];"
                       " ChartOrderLines.state().pending = [{odno: 'P4294', code: '005930', side: 'sell', price: 26000, qty: 30, remaining: 30, name: '테스트'}];")
         pg.evaluate("(() => { window.__qPosSave = state.positions; " + SELL_STATE + " document.querySelector('#ordSide button[data-side=sell]').click(); })()")
         time.sleep(0.35)
         sell_av = pg.evaluate(r"""(() => {
+            """ + SELL_STATE + """
+            ChartOrderLines.state().quick.side = ''; ChartOrderLines._syncQuick();
             const qs = ChartOrderLines.quickState();
             return {side: qs.side, sideOrd: ORD.side, avail: qs.avail, val: qs.val, pct: qs.pct,
                     availTxt: document.getElementById('chartQuickAvail').innerText,
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
                     title: document.getElementById('chartQuickAvailWrap').title,
                     cls: document.getElementById('chartQuickAvailWrap').className};
         })()""")
-        check("#4294 매도 구분 전환 — 가능수량이 sellAvail(보유 100 − 미체결 매도 30 = 70주)로 바뀌고 · 직접 입력한 수량(7)은 그대로(pct=0)",
+        check("#4948·#4294 매도 구분 전환 — 가능수량이 sellAvail(보유 100 − 미체결 매도 30 = 70주)로 바뀌고 '매도 가능'으로 표시 · 직접 입력한 수량(7)은 그대로(pct=0)",
               sell_av["side"] == "sell" and sell_av["sideOrd"] == "sell" and sell_av["avail"]["qty"] == 70
               and sell_av["avail"]["held"] == 100 and sell_av["avail"]["reserved"] == 30
-              and sell_av["availTxt"] == "70주" and "보유 100주" in sell_av["title"] and "미체결 매도 30주" in sell_av["title"]
+              and sell_av["availTxt"] == "70주" and sell_av["availLbl"] == "매도 가능"
+              and "보유 100주" in sell_av["title"] and "미체결 매도 30주" in sell_av["title"]
               and sell_av["val"] == 7 and sell_av["pct"] == 0 and "sell" in sell_av["cls"],
               str(sell_av)[:360])
-        pg.evaluate("(() => { " + SELL_STATE + " const ps = document.getElementById('chartQuickPct'); ps.value = '10'; ps.dispatchEvent(new Event('change', {bubbles: true})); })()")
-        time.sleep(0.2)
-        sell10 = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value}))()")
-        pg.evaluate("(() => { " + SELL_STATE + " const ps = document.getElementById('chartQuickPct'); ps.value = '10'; ps.dispatchEvent(new Event('change', {bubbles: true})); })()")
-        time.sleep(0.2)
-        sell10b = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value, toast: $('toast').innerText}))()")
-        pg.evaluate("(() => { " + SELL_STATE + " const ps = document.getElementById('chartQuickPct'); ps.value = '100'; ps.dispatchEvent(new Event('change', {bubbles: true})); })()")
-        time.sleep(0.2)
-        sell100 = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value}))()")
-        check("#4294 매도 비율 — 10% 선택 시 sellAvail 70주의 10%=7주(정수 내림) · 같은 비율(10%)을 다시 골라도 재산정(드롭다운 플레이스홀더 복귀) · 100%는 70주",
-              sell10["qs"]["val"] == 7 and sell10["inp"] == "7" and sell10["qs"]["pct"] == 10
-              and sell10b["qs"]["val"] == 7 and sell10b["inp"] == "7"
-              and sell100["qs"]["val"] == 70 and sell100["inp"] == "70", str({"a": sell10, "b": sell10b, "c": sell100})[:360])
+        sell10 = pg.evaluate(r"""(() => {
+            const ps = document.getElementById('chartQuickPct');
+            """ + SELL_STATE + """
+            ps.value = '10'; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            const before = {pct: ChartOrderLines.quickState().pct, val: ChartOrderLines.quickState().val,
+                            inp: document.getElementById('chartQuickVal').value, pctSel: ps.value,
+                            pctTxt: ps.selectedOptions[0] ? ps.selectedOptions[0].textContent : ''};
+            const s = document.getElementById('chartQuickSel_sell');
+            s.value = '1.0'; s.dispatchEvent(new Event('change', {bubbles: true}));
+            const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            return {before: before, after: {pct: ChartOrderLines.quickState().pct, val: ChartOrderLines.quickState().val,
+                    inp: document.getElementById('chartQuickVal').value,
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
+                    availTxt: document.getElementById('chartQuickAvail').innerText},
+                    last: {kind: d.kind, price: d.price, qty: d.qty}, n: ds.length};
+        })()""")
+        check("#4948·#4956 매도 비율 — 10% 선택만으로는 수량 칸(7)을 덮어쓰지 않고 비율칸에 '10%' 표시 · 매도 클릭 시 sellAvail 70주 × 10% = 7주를 계산해 수량 칸에 넣고 매도 +1.0% 라인 7주 생성",
+              sell10["before"]["pct"] == 10 and sell10["before"]["inp"] == "7" and sell10["before"]["val"] == 7
+              and sell10["before"]["pctSel"] == "10" and sell10["before"]["pctTxt"] == "10%"
+              and sell10["after"]["val"] == 7 and sell10["after"]["inp"] == "7"
+              and sell10["after"]["availLbl"] == "매도 가능" and sell10["after"]["availTxt"] == "70주"
+              and sell10["last"] == {"kind": "sell", "price": 25850, "qty": 7} and sell10["n"] == 8,
+              str(sell10)[:420])
+        # 익절·손절도 같은 매도 가용수량(70주) 기준으로 비율 계산 — 10% = 7주
+        tp_sl = pg.evaluate(r"""(() => {
+            const out = {};
+            """ + SELL_STATE + """
+            const s1 = document.getElementById('chartQuickSel_tp');
+            s1.value = '2.0'; s1.dispatchEvent(new Event('change', {bubbles: true}));
+            let ds = ChartOrderLines.drafts(); let d = ds[ds.length - 1];
+            out.tp = {kind: d.kind, price: d.price, qty: d.qty, n: ds.length, inp: document.getElementById('chartQuickVal').value};
+            """ + SELL_STATE + """
+            const s2 = document.getElementById('chartQuickSel_sl');
+            s2.value = '-1.0'; s2.dispatchEvent(new Event('change', {bubbles: true}));
+            ds = ChartOrderLines.drafts(); d = ds[ds.length - 1];
+            out.sl = {kind: d.kind, price: d.price, qty: d.qty, n: ds.length, inp: document.getElementById('chartQuickVal').value};
+            return out;
+        })()""")
+        check("#4956 익절·손절 클릭 — 매도와 같은 보유 가용수량(70주) 기준으로 비율 계산(10% → 7주)해 수량 칸에 넣고 익절 +2.0%(26,100원)·손절 -1.0%(25,350원) 라인 7주 생성",
+              tp_sl["tp"] == {"kind": "tp", "price": 26100, "qty": 7, "n": 9, "inp": "7"}
+              and tp_sl["sl"] == {"kind": "sl", "price": 25350, "qty": 7, "n": 10, "inp": "7"},
+              str(tp_sl)[:360])
+        sell100 = pg.evaluate(r"""(() => {
+            const ps = document.getElementById('chartQuickPct');
+            ps.value = '100'; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            """ + SELL_STATE + """
+            const s = document.getElementById('chartQuickSel_sell');
+            s.value = '0.5'; s.dispatchEvent(new Event('change', {bubbles: true}));
+            const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            return {pct: ChartOrderLines.quickState().pct, pctSel: ps.value, val: ChartOrderLines.quickState().val,
+                    inp: document.getElementById('chartQuickVal').value,
+                    last: {kind: d.kind, price: d.price, qty: d.qty}, n: ds.length};
+        })()""")
+        check("#4956 매도 비율 100% — sellAvail 70주 전체가 수량 칸(70)에 들어가고 매도 +0.5% 라인 70주 생성 · 비율칸은 '100%' 유지",
+              sell100["pct"] == 100 and sell100["pctSel"] == "100" and sell100["val"] == 70 and sell100["inp"] == "70"
+              and sell100["last"] == {"kind": "sell", "price": 25750, "qty": 70} and sell100["n"] == 11,
+              str(sell100)[:360])
+        # 매수 구분으로 전환하면(수동 주문 구분 클릭) 가능수량 표시가 매수 가능(390주)으로 돌아오고, 비율 100%로 매수 클릭 시 예수금 전체 390주
         pg.evaluate("(() => { document.querySelector('#ordSide button[data-side=buy]').click(); })()")
         time.sleep(0.35)
-        buy100 = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value, availTxt: document.getElementById('chartQuickAvail').innerText}))()")
-        pg.evaluate("(() => { " + SELL_STATE + " document.querySelector('#ordSide button[data-side=sell]').click(); })()")
-        time.sleep(0.3)
-        back_sell = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value, availTxt: document.getElementById('chartQuickAvail').innerText}))()")
-        check("#4294 매수/매도 전환 시 선택 비율(100%)로 수량 재계산 — 매수 전환 시 매수 가능수량(예수금÷현재가)으로, 다시 매도 전환 시 sellAvail 로 수량 칸 자동 반영",
-              buy100["qs"]["side"] == "buy" and buy100["qs"]["pct"] == 100
-              and buy100["qs"]["val"] == buy100["qs"]["avail"]["qty"] == buy100["qs"]["val"] and buy100["qs"]["val"] > 0
-              and buy100["inp"] == str(buy100["qs"]["val"])
-              and buy100["availTxt"] == f"{buy100['qs']['avail']['qty']:,}주"
-              and back_sell["qs"]["side"] == "sell" and back_sell["qs"]["pct"] == 100
-              and back_sell["qs"]["val"] == 70 and back_sell["inp"] == "70"
-              and back_sell["qs"]["val"] != buy100["qs"]["val"], str({"buy": buy100, "sell": back_sell})[:360])
-        # 매도 가능 0주 — 비율 선택 시 안내 토스트만, 수량 칸은 그대로(계산 불가 → 기본 fill fallback 없음)
-        pg.evaluate("(() => { state.positions = []; ChartOrderLines.state().pending = []; ChartOrderLines._syncQuick(); })()")
-        time.sleep(0.2)
-        pg.select_option("#chartQuickPct", value="10")
-        time.sleep(0.25)
-        sell_zero = pg.evaluate("(() => ({qs: ChartOrderLines.quickState(), inp: document.getElementById('chartQuickVal').value, toast: $('toast').innerText, cls: $('toast').className, availTxt: document.getElementById('chartQuickAvail').innerText}))()")
+        buy100 = pg.evaluate(r"""(() => {
+            const qs = ChartOrderLines.quickState();
+            const before = {side: qs.side, pct: qs.pct, inp: document.getElementById('chartQuickVal').value,
+                            availTxt: document.getElementById('chartQuickAvail').innerText,
+                            availLbl: document.getElementById('chartQuickAvailLbl').innerText, availQty: qs.avail.qty};
+            const s = document.getElementById('chartQuickSel_buy');
+            s.value = '-0.5'; s.dispatchEvent(new Event('change', {bubbles: true}));
+            const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            return {before: before, after: {val: ChartOrderLines.quickState().val, inp: document.getElementById('chartQuickVal').value},
+                    last: {kind: d.kind, price: d.price, qty: d.qty}, n: ds.length};
+        })()""")
+        check("#4948·#4956 매수 구분 전환 후 100% 매수 클릭 — 가능수량 '매수 가능 (예수금÷현재가)주' 표시 · 예수금 기준 매수 가능수량 전체가 수량 칸에 들어가고 매수 -0.5%(25,450원) 라인이 그 수량으로 생성",
+              buy100["before"]["side"] == "buy" and buy100["before"]["pct"] == 100
+              and buy100["before"]["availLbl"] == "매수 가능" and buy100["before"]["availQty"] > 0
+              and buy100["before"]["availTxt"] == f"{buy100['before']['availQty']:,}주" and buy100["before"]["inp"] == "70"
+              and buy100["after"]["val"] == buy100["before"]["availQty"] and buy100["after"]["inp"] == str(buy100["before"]["availQty"])
+              and buy100["last"] == {"kind": "buy", "price": 25450, "qty": buy100["before"]["availQty"]} and buy100["n"] == 12,
+              str(buy100)[:420])
+        # 매도 가능 0주 — 비율을 골라도 수량 칸은 그대로, 매도 클릭 시 안내 토스트만 띄우고 선을 만들지 않는다(임의 수량으로 주문선을 만들지 않음)
+        sell_zero = pg.evaluate(r"""(() => {
+            state.positions = []; ChartOrderLines.state().pending = []; ChartOrderLines._syncQuick();
+            const ps = document.getElementById('chartQuickPct');
+            ps.value = '10'; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            const before = {pct: ChartOrderLines.quickState().pct, inp: document.getElementById('chartQuickVal').value,
+                            n: ChartOrderLines.drafts().length};
+            const s = document.getElementById('chartQuickSel_sell');
+            s.value = '1.0'; s.dispatchEvent(new Event('change', {bubbles: true}));
+            return {before: before, pct: ChartOrderLines.quickState().pct, inp: document.getElementById('chartQuickVal').value,
+                    n: ChartOrderLines.drafts().length, pctSel: ps.value,
+                    toast: $('toast').innerText, cls: $('toast').className,
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
+                    availTxt: document.getElementById('chartQuickAvail').innerText};
+        })()""")
         pg.evaluate("(() => { if (window.__qPosSave) state.positions = window.__qPosSave; ChartOrderLines.state().pending = []; })()")
-        check("#4294·#4261 매도 가능 0주에서 비율 선택 — '매도 가능 수량이 0주입니다 — 보유 0주' 안내 토스트만 띄우고 수량 칸은 그대로(가능수량 0주 표시)",
-              "매도 가능 수량이 0주입니다" in sell_zero["toast"] and "보유 0주" in sell_zero["toast"]
-              and "bad" in (sell_zero["cls"] or "") and sell_zero["qs"]["val"] == 70 and sell_zero["inp"] == "70"
-              and sell_zero["availTxt"] == "0주", str(sell_zero)[:320])
+        check("#4948·#4261 매도 가능 0주에서 비율 10% + 매도 클릭 — '매도 가능 수량이 0주입니다 — 보유 0주' 안내 토스트만 띄우고 수량 칸·주문선 그대로(매도 가능 0주 표시 · 비율칸 '10%' 유지)",
+              sell_zero["before"]["pct"] == 10 and sell_zero["before"]["inp"] == str(buy100["after"]["val"]) and sell_zero["before"]["n"] == 12
+              and sell_zero["pct"] == 10 and sell_zero["inp"] == str(buy100["after"]["val"]) and sell_zero["n"] == 12
+              and sell_zero["pctSel"] == "10"
+              and "매도 가능 수량이 0주입니다" in sell_zero["toast"] and "보유 0주" in sell_zero["toast"]
+              and "bad" in (sell_zero["cls"] or "") and sell_zero["availLbl"] == "매도 가능" and sell_zero["availTxt"] == "0주",
+              str(sell_zero)[:420])
         # 매수 구분 복귀 + 20% 로 수량 세팅 후 드래그 → pointerup 시 수량 칸의 값 그대로 1건 주문
         pg.evaluate("(() => { document.querySelector('#ordSide button[data-side=buy]').click(); })()")
         time.sleep(0.3)
@@ -4230,10 +4316,11 @@ def t9_live_ws_sync_4100():
           and 'try { if (typeof paintChartRef === "function") paintChartRef(); } catch(e){}   // #3933: 호가 응답의 ref(기준가)로 헤더·드롭다운·배지 동기화' in src
           and 'try { if (typeof paintChartRef === "function") paintChartRef(); } catch(e){}\n    renderLeft();' in src,
           "")
-    check("#4100 정적 — chart_order_lines: 현재가·출처가 바뀌면 paintChartRef(force=true) 호출에서도 라벨 % 재계산(sigChanged) · 모든 주문선(호가 클릭선 source:book 포함) 드래그→떼면 즉시 주문하도록 생성·전송 후 무장(needOrder=true) · 재시도는 드래그 라인 자체 수량",
+    check("#4100·#4956 정적 — chart_order_lines: 현재가·출처가 바뀌면 paintChartRef(force=true) 호출에서도 라벨 % 재계산(sigChanged) · 모든 주문선(호가 클릭선 source:book 포함) 드래그→떼면 즉시 주문하도록 생성·전송 후 무장(needOrder=true) · 전송 수량은 라인 자체 수량 기준(없으면 수량칸 값 폴백 — 비율은 클릭 시 수량칸에 계산된 값)",
           "const sigChanged = (sig !== S.quickSig);" in js
           and "if (sigChanged && S.drafts.length && recalcAllPcts()) paint();" in js
-          and "if (d.source === \"quick\"){" in js
+          and "let qty = Math.floor(Number(d.qty) || 0);" in js
+          and "if (!(qty > 0)) qty = quickQty(kind, price, true);" in js
           and "d.needOrder = true;               // #4100: 호가 클릭선도" in js
           and "made.forEach(m => { m.d.needOrder = true; });" in js
           and js.count("if (df) df.needOrder = true;") >= 3,
@@ -6428,6 +6515,272 @@ def t16_strategy_tabs_4703():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [17] #4948·#4952·#4956 빠른주문 비율 — att 871 회귀
+def t17_quick_ratio_4948():
+    print("\n[17] #4948·#4952·#4956 빠른주문 비율 — 비율 선택은 수치만 표시(수량칸 유지) · 매수=예수금 / 매도·익절·손절=보유 가용수량 기준으로 클릭 시 수량칸에 입력")
+    try:
+        import chart_order_lines as col
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#4948)", False, f"{type(e).__name__}: {e}")
+        return
+    js = col.order_lines_js()
+    css = col.order_lines_css()
+    i_ap = js.find("function applyQuickPct(pct, warn){")
+    i_cl = js.find("function clearQuickPct(){")
+    i_ars = js.find("function applyQuickRatioForSide(kind, warn){")
+    i_ss = js.find("function syncQuickSide(){")
+    ap_src = js[i_ap:i_cl] if i_ap >= 0 and i_cl > i_ap else ""
+    ars_src = js[i_ars:i_ss] if i_ars >= 0 and i_ss > i_ars else ""
+    i_pc = js.find('if (t.id === "chartQuickPct"){')
+    pc_src = js[i_pc:i_pc + 600] if i_pc >= 0 else ""
+    check("#4948·#4952 정적 — 비율 드롭다운은 단일(optgroup 분할 없음) · 비율 선택(applyQuickPct)은 수량칸(chartQuickVal)·S.quick.val 을 건드리지 않고 선택값을 유지 · 수량 직접 입력 시 비율 해제",
+          "<optgroup" not in js and "QUICK_PCT_SIDES" not in js
+          and i_ap >= 0 and ap_src and "chartQuickVal" not in ap_src and "S.quick.val" not in ap_src
+          and "S.quick.pct = 0;" in js and "if (S.quick.pct > 0) clearQuickPct();" in js
+          and i_pc >= 0 and 't.value = ""' not in pc_src.split("return;")[0]
+          and "function syncQuickPctSel(){" in js,
+          f"ap={i_ap} cl={i_cl} pc={i_pc}")
+    check("#4956·#4948 정적 — 매수·매도·익절·손절 클릭 시 그 구분의 가능수량 × 비율 계산(매수 예수금÷현재가 · 매도·익절·손절 sellAvail 보유−미체결 매도) 후 수량칸에 입력 · 가능수량 라벨 '매수 가능'/'매도 가능' 구분 · focusin(타이틀 클릭)에서도 계산",
+          i_ars >= 0 and ars_src
+          and "quickPctQty(side, S.quick.pct, warn)" in ars_src
+          and "if (inp) inp.value = String(q);" in ars_src and "S.quick.val = q;" in ars_src
+          and "function quickPctQty(side, pct, warn){" in js
+          and "const a = sellAvail(chCode());" in js and "Math.floor(a.avail * p / 100)" in js
+          and "const avail = Math.floor(cash / price);" in js and "Math.floor(avail * p / 100)" in js
+          and "const side = kindSide(kind);" in ars_src and "S.quick.side = side;" in ars_src
+          and 'lbl.textContent = side === "sell" ? "매도 가능" : "매수 가능";' in js
+          and 'id="chartQuickAvailLbl"' in js
+          and 'if (!t || !t.classList || !t.classList.contains("colq-sel")) return;' in js
+          and "applyQuickRatioForSide(kind, true);" in js
+          and "if (S.quick.pct > 0 && !(qRatio > 0)) return;" in js,
+          f"ars={i_ars}")
+    check("#4952·#4709·#4766 정적 — 상시 설명 문구 추가 없음(안내문 '손 떼면 주문 · 손절은 계획선' 유지) · 수량 입력칸 숫자 우측 정렬(tabular-nums) · 비율 select 문자 좌측 정렬(text-align:right 없음)",
+          ">손 떼면 주문 · 손절은 계획선</span>" in js
+          and ".colq-inp{" in css and "text-align:right;font-variant-numeric:tabular-nums" in css
+          and ".colq-pct{" in css and "text-align:right" not in css.split(".colq-pct{")[1].split("}")[0]
+          and 'id="chartQuickPct"' in js and "비율(%)" in js,
+          f"ap={i_ap} cl={i_cl} pc={i_pc}")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4948)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4948)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.on("console", lambda m: errs.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.5)
+        pg.evaluate("(() => { ORD.side = 'buy'; updateOrderForm(); ChartOrderLines._syncQuick(); })()")
+        time.sleep(0.2)
+        init = pg.evaluate(r"""(() => {
+            const ps = document.getElementById('chartQuickPct');
+            const qs = ChartOrderLines.quickState();
+            const cash = (state.accounts_by_mode && state.accounts_by_mode.dry) ? Number(state.accounts_by_mode.dry.cash) : 0;
+            return {opts: [...ps.options].map(o => o.textContent), groupCount: ps.querySelectorAll('optgroup').length,
+                    selVal: ps.value, val: document.getElementById('chartQuickVal').value,
+                    availQty: qs.avail.qty, expAvail: Math.floor(cash / ChartOrderLines._curPrice()),
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
+                    availTxt: document.getElementById('chartQuickAvail').innerText,
+                    side: qs.side, pct: qs.pct, hint: document.getElementById('chartQuickHint').innerText.trim()};
+        })()""")
+        check("#4948·#4952 초기(att 871 재현) — 단일 비율 드롭다운 '비율(%)' + 5·10·20·30·40·50·100% 7개(optgroup 0) · 가능수량은 '매수 가능 390주'(예수금÷현재가) · 수량 10",
+              init["opts"] == ["비율(%)", "5%", "10%", "20%", "30%", "40%", "50%", "100%"] and init["groupCount"] == 0
+              and init["selVal"] == "" and init["val"] == "10" and init["pct"] == 0 and init["side"] == "buy"
+              and init["availQty"] == init["expAvail"] == 390 and init["availLbl"] == "매수 가능"
+              and init["availTxt"] == "390주" and init["hint"] == "손 떼면 주문 · 손절은 계획선",
+              str(init)[:400])
+        # ① 비율 선택만 — 수량 칸(10)을 덮어쓰지 않고 비율칸에 '20%' 수치만 표시
+        pg.select_option("#chartQuickPct", value="20")
+        time.sleep(0.25)
+        sel20 = pg.evaluate(r"""(() => {
+            const ps = document.getElementById('chartQuickPct');
+            const qs = ChartOrderLines.quickState();
+            return {pct: qs.pct, val: qs.val, inp: document.getElementById('chartQuickVal').value,
+                    selVal: ps.value, selTxt: ps.selectedOptions[0] ? ps.selectedOptions[0].textContent : '',
+                    availTxt: document.getElementById('chartQuickAvail').innerText,
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
+                    title: document.getElementById('chartQuickAvailWrap').title};
+        })()""")
+        check("#4952 비율 20% 선택 — 수량 칸은 10 그대로(덮어쓰기 0) · 비율칸에 '10%' 대신 선택 수치 '20%' 표시(placeholder 복귀 안 함) · 가능수량 표시는 그대로 매수 가능 390주 · title 에 계산값 '매수 20% = 78주'",
+              sel20["pct"] == 20 and sel20["val"] == 10 and sel20["inp"] == "10"
+              and sel20["selVal"] == "20" and sel20["selTxt"] == "20%"
+              and sel20["availTxt"] == "390주" and sel20["availLbl"] == "매수 가능"
+              and "매수 20% = 78주" in sel20["title"], str(sel20)[:360])
+        # ② 매수 타이틀 클릭(focus) → 예수금 기준 20% = 78주가 수량 칸에 들어오고, 매수 -2.0% 선택 → 78주 라인
+        buy_focus = pg.evaluate(r"""(() => {
+            document.getElementById('chartQuickSel_buy').focus();
+            const out = {inp: document.getElementById('chartQuickVal').value, val: ChartOrderLines.quickState().val};
+            document.getElementById('chartQuickSel_buy').blur();
+            return out;
+        })()""")
+        check("#4959·#4956 매수 드롭다운을 클릭(포커스)하면 — 예수금(매수 가능 390주) × 20% = 78주가 바로 수량 칸에 들어온다",
+              buy_focus["inp"] == "78" and buy_focus["val"] == 78, str(buy_focus)[:200])
+        pg.select_option("#chartQuickSel_buy", value="-2.0")
+        time.sleep(0.3)
+        buy_line = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            return {kind: d.kind, price: d.price, qty: d.qty, n: ds.length,
+                    inp: document.getElementById('chartQuickVal').value,
+                    pct: ChartOrderLines.quickState().pct, selVal: document.getElementById('chartQuickPct').value,
+                    toast: $('toast').innerText};
+        })()""")
+        check("#4956 매수 -2.0% 선택 — 매수 가능 수량(예수금÷현재가) 390주 × 20% = 78주 라인(호가 스냅 25,100원) · 수량 칸 78 · 비율칸 '20%' 유지",
+              buy_line["kind"] == "buy" and buy_line["price"] == 25100 and buy_line["qty"] == 78
+              and buy_line["n"] == 1 and buy_line["inp"] == "78" and buy_line["pct"] == 20
+              and buy_line["selVal"] == "20" and "매수 -2.0% 주문선 추가 · 78주" in buy_line["toast"],
+              str(buy_line)[:360])
+        # ③ 매도·익절·손절 — 보유 100주 − 미체결 매도 30주 = 가용 70주 기준 × 비율(10%) = 7주
+        SELL_STATE = ("state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000, current: 25600}];"
+                      " ChartOrderLines.state().pending = [{odno: 'P4948', code: '005930', side: 'sell', price: 26000, qty: 30, remaining: 30, name: '테스트'}];")
+        sell_ops = pg.evaluate(r"""(() => {
+            const ps = document.getElementById('chartQuickPct');
+            """ + SELL_STATE + """
+            ps.value = '10'; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            const afterPct = {pct: ChartOrderLines.quickState().pct, inp: document.getElementById('chartQuickVal').value,
+                              selTxt: ps.selectedOptions[0] ? ps.selectedOptions[0].textContent : ''};
+            const out = {afterPct: afterPct};
+            for (const [kind, val] of [['sell', '1.0'], ['tp', '2.0'], ['sl', '-1.0']]) {
+              """ + SELL_STATE + """
+              const s = document.getElementById('chartQuickSel_' + kind);
+              s.value = val; s.dispatchEvent(new Event('change', {bubbles: true}));
+              const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+              out[kind] = {kind: d.kind, price: d.price, qty: d.qty, n: ds.length,
+                           inp: document.getElementById('chartQuickVal').value,
+                           availLbl: document.getElementById('chartQuickAvailLbl').innerText,
+                           availTxt: document.getElementById('chartQuickAvail').innerText,
+                           title: document.getElementById('chartQuickAvailWrap').title};
+            }
+            return out;
+        })()""")
+        check("#4956 매도·익절·손절 클릭 — 보유 100주 − 미체결 매도 30주 = 가용 70주 기준 × 10% = 7주를 수량 칸에 넣고 매도 +1.0%(25,850원)·익절 +2.0%(26,100원)·손절 -1.0%(25,350원) 라인 7주 생성 · 가능수량 '매도 가능 70주'",
+              sell_ops["afterPct"] == {"pct": 10, "inp": "78", "selTxt": "10%"}
+              and sell_ops["sell"] == {"kind": "sell", "price": 25850, "qty": 7, "n": 2, "inp": "7",
+                                       "availLbl": "매도 가능", "availTxt": "70주",
+                                       "title": sell_ops["sell"]["title"]}
+              and sell_ops["tp"] == {"kind": "tp", "price": 26100, "qty": 7, "n": 3, "inp": "7",
+                                     "availLbl": "매도 가능", "availTxt": "70주",
+                                     "title": sell_ops["tp"]["title"]}
+              and sell_ops["sl"] == {"kind": "sl", "price": 25350, "qty": 7, "n": 4, "inp": "7",
+                                     "availLbl": "매도 가능", "availTxt": "70주",
+                                     "title": sell_ops["sl"]["title"]}
+              and "보유 100주" in sell_ops["sell"]["title"] and "미체결 매도 30주" in sell_ops["sell"]["title"],
+              str(sell_ops)[:520])
+        # ④ 100% 매도 → 가용 70주 전체 · 직접 입력 → 비율 해제
+        full = pg.evaluate(r"""(() => {
+            const ps = document.getElementById('chartQuickPct');
+            """ + SELL_STATE + """
+            ps.value = '100'; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            const s = document.getElementById('chartQuickSel_sell');
+            s.value = '0.5'; s.dispatchEvent(new Event('change', {bubbles: true}));
+            const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
+            const out = {sell100: {qty: d.qty, price: d.price, inp: document.getElementById('chartQuickVal').value,
+                                   selTxt: ps.selectedOptions[0] ? ps.selectedOptions[0].textContent : ''}};
+            const i = document.getElementById('chartQuickVal');
+            i.value = '12'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            out.manual = {pct: ChartOrderLines.quickState().pct, val: ChartOrderLines.quickState().val, inp: i.value,
+                          selVal: ps.value, selTxt: ps.selectedOptions[0] ? ps.selectedOptions[0].textContent : ''};
+            const sb = document.getElementById('chartQuickSel_buy');
+            sb.value = '-1.0'; sb.dispatchEvent(new Event('change', {bubbles: true}));
+            const d2 = ChartOrderLines.drafts(); const d3 = d2[d2.length - 1];
+            out.manualBuy = {kind: d3.kind, price: d3.price, qty: d3.qty};
+            return out;
+        })()""")
+        check("#4956 매도 비율 100% → 가용 70주 전체가 수량 칸에 들어가 70주 라인 · 수량을 직접 입력(12)하면 비율칸은 '비율(%)'로 돌아가고 다음 매수 클릭은 입력값 12주를 그대로 사용",
+              full["sell100"] == {"qty": 70, "price": 25750, "inp": "70", "selTxt": "100%"}
+              and full["manual"] == {"pct": 0, "val": 12, "inp": "12", "selVal": "", "selTxt": "비율(%)"}
+              and full["manualBuy"] == {"kind": "buy", "price": 25350, "qty": 12},
+              str(full)[:420])
+        # ⑤ 1440px 한 줄 레이아웃 — 높이 ≤34px · 안내문 말줄임 없음(#3787) · 자식 겹침/넘침 0
+        lay = pg.evaluate(r"""(() => {
+            const bar = document.getElementById('chartQuickBar');
+            const br = bar.getBoundingClientRect();
+            const hint = document.getElementById('chartQuickHint');
+            const kids = [...bar.children].map(e => { const r = e.getBoundingClientRect();
+                return {id: e.id || e.className, x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height}; });
+            const overlaps = [];
+            for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) {
+                const a = kids[i], b = kids[j];
+                const ox = Math.min(a.r, b.r) - Math.max(a.x, b.x);
+                const oy = Math.min(a.b, b.b) - Math.max(a.y, b.y);
+                if (ox > 0.5 && oy > 0.5) overlaps.push([a.id, b.id, Math.round(ox)]);
+            }
+            const ps = document.getElementById('chartQuickPct').getBoundingClientRect();
+            const av = document.getElementById('chartQuickAvailWrap').getBoundingClientRect();
+            return {vw: window.innerWidth, bh: Math.round(br.height), bsw: bar.scrollWidth, bcw: bar.clientWidth,
+                    hintTxt: hint.innerText.trim(), hsw: hint.scrollWidth, hcw: hint.clientWidth,
+                    overlaps: overlaps, inBar: kids.every(k => k.x >= br.x - 1 && k.r <= br.right + 1),
+                    pctInBar: ps.x >= br.x - 1 && ps.right <= br.right + 1 && ps.width > 40,
+                    availInBar: av.x >= br.x - 1 && av.right <= br.right + 1 && av.width > 40,
+                    fontMin: Math.min(...[...bar.querySelectorAll('select,input,label,span,b')]
+                        .filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0)
+                        .map(e => parseFloat(getComputedStyle(e).fontSize)))};
+        })()""")
+        check("#4948·#3787 1440px 한 줄 레이아웃 — 빠른주문 줄 높이 ≤34px · 가로 넘침 0 · 자식 겹침 0 · 안내문 '손 떼면 주문 · 손절은 계획선' 말줄임 없음 · 비율칸·'매수 가능' 가능수량칸 줄 안에 온전히 표시 · 글자 12px 이상",
+              lay["vw"] == 1440 and lay["bh"] <= 34 and lay["bsw"] <= lay["bcw"] + 1
+              and not lay["overlaps"] and lay["inBar"] and lay["pctInBar"] and lay["availInBar"]
+              and lay["hintTxt"] == "손 떼면 주문 · 손절은 계획선" and lay["hsw"] <= lay["hcw"] + 1
+              and lay["fontMin"] >= 12,
+              str(lay)[:420])
+        # ⑥ 390px 모바일 — 줄바꿈으로 가로 넘침 0 · 비율칸·가능수량칸·4개 드롭다운 모두 화면 안
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.9)
+        pg.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.3)
+        m390 = pg.evaluate(r"""(() => {
+            const bar = document.getElementById('chartQuickBar');
+            const br = bar.getBoundingClientRect();
+            const R = e => { const b = e.getBoundingClientRect(); return {x: +b.x.toFixed(1), r: +b.right.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1)}; };
+            const ids = ['chartQuickAcctWrap', 'chartQuickPct', 'chartQuickAvailWrap', 'chartQuickSel_buy', 'chartQuickSel_sell', 'chartQuickSel_tp', 'chartQuickSel_sl'];
+            const rects = ids.map(id => { const e = document.getElementById(id); const r = R(e);
+                return {id: id, ...r, inBar: r.x >= br.x - 0.5 && r.r <= br.right + 0.5 && r.w > 20 && r.h > 0,
+                        inVw: r.x >= 0 && r.r <= window.innerWidth + 0.5}; });
+            return {vw: window.innerWidth, docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth,
+                    bsw: bar.scrollWidth, bcw: bar.clientWidth, bh: Math.round(br.height),
+                    rects: rects, allIn: rects.every(r => r.inBar && r.inVw),
+                    availLbl: document.getElementById('chartQuickAvailLbl').innerText,
+                    pctTxt: document.getElementById('chartQuickPct').selectedOptions[0] ? document.getElementById('chartQuickPct').selectedOptions[0].textContent : ''};
+        })()""")
+        check("#4948·#3870 390px 모바일 빠른주문 줄 — 페이지 가로 넘침 0(docSw == docCw == 390) · 줄 scrollWidth ≤ clientWidth · 비율칸·가능수량칸·매수·매도·익절·손절 모두 줄 안·화면 안에 온전히 표시",
+              m390["vw"] == 390 and m390["docSw"] == m390["docCw"] == 390
+              and m390["bsw"] <= m390["bcw"] + 1 and m390["allIn"] and m390["bh"] > 34,
+              str(m390)[:460])
+        check("#4948 Playwright 1440/390 빠른주문 비율 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4948 빠른주문 비율 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -6449,6 +6802,7 @@ def main():
     t14_eztp_log_cond_4622()
     t15_orderline_multiselect_4719()
     t16_strategy_tabs_4703()
+    t17_quick_ratio_4948()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
