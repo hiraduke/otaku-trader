@@ -1337,6 +1337,322 @@ def t_session_4132_unit():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def _pool_seed_daily(dc_mod, db, code, pct_last=2.0, days=30):
+    """#5291 테스트용 합성 일봉 — 마지막 거래일(20261229) 등락률 pct_last%."""
+    ds = []
+    day = datetime.date(2026, 12, 29)
+    while len(ds) < days:
+        if day.weekday() < 5:
+            ds.append(day)
+        day -= datetime.timedelta(days=1)
+    ds = list(reversed(ds))
+    bars, px = [], 10000.0
+    for i, dd in enumerate(ds):
+        c = px * (1 + pct_last / 100.0) if i == len(ds) - 1 else px * (1 + 0.001 * ((i % 3) - 1))
+        bars.append({"date": dd.strftime("%Y%m%d"), "o": px, "h": max(px, c) * 1.005,
+                     "l": min(px, c) * 0.995, "c": round(c), "v": 100000})
+        px = round(c)
+    dc_mod.save_daily_bars(db, code, bars)
+
+
+def t_strategy_pool():
+    print("\n[5-2] #5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격 · pin 보호 · 단일 엔진")
+    import sqlite3
+    sys.path.insert(0, HERE)
+    import strategy_pool as sp
+    import data_collector as dc
+    import web_dashboard as wd
+    import kis_bot as kb
+
+    c = sp.normalize_pool_config(None)
+    c2 = sp.normalize_pool_config({"scalp_interval_sec": 5, "swing_interval_sec": 2000, "ws_slots": 99})
+    check("#5291 설정 계약 — WS 슬롯 최대 40 · 단타 스로틀 1분(30~60초) · 스윙 5~15분(300~900초)",
+          c["ws_slots"] == 40 and sp.interval_sec("scalp", c) == 60 and sp.interval_sec("swing", c) == 600
+          and c2["ws_slots"] == 40 and c2["scalp_interval_sec"] == 30 and c2["swing_interval_sec"] == 900)
+
+    d = tempfile.mkdtemp(prefix="otk_pool_")
+    try:
+        db = dc.cache_db_path(d)
+        dc.ensure_schema(db)
+        for i in range(1, 6):
+            _pool_seed_daily(dc, db, f"00010{i}", 2.0)
+            dc.save_minute_bars(db, f"00010{i}", [
+                {"ts": "202612290930", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+                {"ts": "202612291450", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10}])
+        _pool_seed_daily(dc, db, "000106", 0.0)     # 등락 0% → 조건 불충족
+        strategies = [
+            {"id": "st_scalp", "name": "홍인기 테스트", "group": "scalp", "side": "buy", "enabled": True,
+             "rule_conditions": {"buy": {"expr": "A AND B", "rows": [
+                 {"id": "A", "on": True, "join": "AND", "key": "change_pct", "params": {"op": ">=", "value": 1.0}, "tf": "1d"},
+                 {"id": "B", "on": True, "join": "AND", "key": "time_window", "params": {"start": "09:05", "end": "15:00"}, "tf": "1m"}]}}},
+            {"id": "st_swing", "name": "스윙 테스트", "group": "swing", "side": "buy", "enabled": True,
+             "rule_conditions": {"buy": {"expr": "A", "rows": [
+                 {"id": "A", "on": True, "join": "AND", "key": "change_pct", "params": {"op": ">=", "value": 1.0}, "tf": "1d"}]}}},
+            {"id": "st_off", "name": "꺼진 전략", "group": "scalp", "side": "buy", "enabled": False,
+             "rule_conditions": {"buy": {"rows": [{"id": "A", "key": "change_pct", "params": {"op": ">=", "value": 1.0}, "tf": "1d"}]}}},
+            {"id": "st_sell", "name": "매도 전략", "group": "swing", "side": "sell", "enabled": True,
+             "rule_conditions": {"buy": {"rows": [{"id": "A", "key": "change_pct", "params": {"op": ">=", "value": 1.0}, "tf": "1d"}]}}},
+        ]
+        uni = [{"code": f"00010{i}", "name": f"후보{i}", "market": "KOSDAQ", "tr_value": 1e10 * i} for i in range(1, 7)]
+        bp = sp.build_pools(d, strategies, uni, c, now=10000.0)
+        check("1단계 — 켜진 매수 전략(홍인기·불개미·서희파더·스윙)만 자기 조건식으로 전략별 후보 풀 생성(꺼진 전략·매도 전략 제외)",
+              set(bp["pools"]) == {"st_scalp", "st_swing"} and len(bp["pools"]["st_scalp"]["rows"]) == 5
+              and all(r["code"] != "000106" for r in bp["pools"]["st_scalp"]["rows"]), str(list(bp["pools"])))
+        check("1단계 — 조건 충족률(rule_rate·matched/total) 점수 순 정렬 · 분봉 time_window 포함 전 조건 충족 = 1.0",
+              bp["pools"]["st_scalp"]["rows"][0]["rule_rate"] == 1.0
+              and bp["pools"]["st_scalp"]["rows"][0]["matched"] == 2
+              and bp["pools"]["st_scalp"]["rows"][0]["score"] == 1.0
+              and bp["pools"]["st_swing"]["rows"][0]["score"] == 1.0)
+
+        eng_path = os.path.join(d, "_dashboard", "strategy_pool_state.json")
+        eng = sp.StrategyPoolEngine(eng_path, c)
+        symbols = [
+            {"code": "000001", "name": "수동핀", "market": "KOSPI", "strategy": "swing", "pin": True, "source": "manual"},
+            {"code": "000002", "name": "기존관종", "market": "KOSPI", "strategy": "swing"},
+            {"code": "000003", "name": "식은자동", "market": "KOSDAQ", "strategy": "swing", "source": "pool", "pin": False},
+            {"code": "000004", "name": "보유자동", "market": "KOSDAQ", "strategy": "swing", "source": "pool", "pin": False},
+            {"code": "000005", "name": "미체결자동", "market": "KOSDAQ", "strategy": "scalp", "source": "pool", "pin": False},
+        ]
+        eng.state["members"] = {
+            "000003": {"code": "000003", "promoted_at": 1000.0, "last_seen": 1000.0, "score": 0.9},
+            "000004": {"code": "000004", "promoted_at": 1000.0, "last_seen": 1000.0, "score": 0.9},
+            "000005": {"code": "000005", "promoted_at": 1000.0, "last_seen": 1000.0, "score": 0.9},
+        }
+        out = eng.run_cycle(symbols, protected_codes={"000004", "000005"}, pools=bp["pools"], now=10000.0)
+        proms = {s["code"]: s for s in out["promoted"]}
+        codes_now = [s["code"] for s in out["symbols"]]
+        check("2단계 승격 — 스로틀이 끝난 전략 풀에서 점수 ≥ promote_score 종목을 관심종목 빈 슬롯에 승격(source=pool·pin=false·그룹/전략 id)",
+              out["ran"] and sorted(proms) == ["000101", "000102", "000103", "000104", "000105"]
+              and all(proms[k]["source"] == "pool" and proms[k]["pin"] is False
+                      and proms[k]["strategy"] == "scalp" and proms[k]["strategy_id"] == "st_scalp" for k in proms)
+              and out["count"] == len(out["symbols"]) <= 40)
+        check("pin·기존 관심종목 보호 — 식은 자동(000003)만 자동 편출(cold) · 수동 pin(000001)·legacy(000002) 유지",
+              out["evicted"] == ["000003"] and out["evicted_reasons"].get("000003") == "cold"
+              and "000001" in codes_now and "000002" in codes_now and "000003" not in codes_now)
+        check("보유(000004)·미체결(000005) 고정 — 신호가 끊겨도 자동 편출하지 않음",
+              "000004" in codes_now and "000005" in codes_now
+              and "000004" not in out["evicted"] and "000005" not in out["evicted"])
+        check("상태 저장 — members에 승격 종목·last_seen 기록 · last_run 두 그룹 기록",
+              isinstance(eng.state["members"].get("000101"), dict)
+              and eng.state["members"]["000101"].get("last_seen") == 10000.0
+              and eng.state["last_run"].get("scalp") == 10000.0 and eng.state["last_run"].get("swing") == 10000.0)
+
+        r30 = eng.run_cycle(out["symbols"], protected_codes={"000004", "000005"}, pools=None, now=10030.0)
+        r60 = eng.run_cycle(out["symbols"], protected_codes={"000004", "000005"}, pools=None, now=10060.0)
+        r300 = eng.run_cycle(out["symbols"], protected_codes={"000004", "000005"}, pools=None, now=10300.0)
+        r600 = eng.run_cycle(out["symbols"], protected_codes={"000004", "000005"}, pools=None, now=10600.0)
+        check("스로틀 — 30초 뒤 재호출 스킵 · 60초 뒤 단타만 · 300초에도 단타만 · 600초(10분) 뒤 두 그룹",
+              r30["ran"] is False and r30["due_groups"] == []
+              and r60["ran"] is True and r60["due_groups"] == ["scalp"]
+              and r300["due_groups"] == ["scalp"] and r600["due_groups"] == ["scalp", "swing"])
+
+        eng2 = sp.StrategyPoolEngine(os.path.join(d, "_dashboard", "strategy_pool_state_2.json"), c)
+        pinned40 = [{"code": f"1000{i:02d}", "name": f"핀{i}", "market": "KOSPI", "strategy": "swing",
+                     "pin": True, "source": "manual"} for i in range(40)]
+        full = eng2.run_cycle(pinned40, pools=bp["pools"], now=20000.0, force=True)
+        check("WS 40슬롯 — 보호 종목(pin) 40개가 꽉 차면 승격 0 · 보호 종목 편출 0",
+              full["promoted"] == [] and full["evicted"] == [] and len(full["symbols"]) == 40)
+        free = eng2.run_cycle(pinned40[:39], pools=bp["pools"], now=30000.0, force=True)
+        check("WS 40슬롯 — 39개면 빈 슬롯 1개에 최고 점수 1종목만 승격(합계 40)",
+              len(free["promoted"]) == 1 and free["promoted"][0]["code"] == "000101"
+              and len(free["symbols"]) == 40)
+
+        eng3 = sp.StrategyPoolEngine(os.path.join(d, "_dashboard", "strategy_pool_state_3.json"), c)
+        r1 = eng3.run_cycle([], pools=bp["pools"], now=100000.0, force=True)
+        weak_pool = {}
+        for sid in ("st_scalp", "st_swing"):
+            weak_pool[sid] = {"strategy_id": sid, "name": bp["pools"][sid]["name"],
+                              "group": bp["pools"][sid]["group"],
+                              "rows": [r for r in bp["pools"][sid]["rows"] if r["code"] != "000102"]}
+        r2 = eng3.run_cycle(r1["symbols"], pools=weak_pool, now=101000.0)
+        r3 = eng3.run_cycle(r2["symbols"], pools=weak_pool, now=101799.0, force=True)
+        r4 = eng3.run_cycle(r3["symbols"], pools=weak_pool, now=101800.0, force=True)
+        check("식은 종목 — 풀에서 신호가 끊긴 자동 종목은 cold_sec(30분) 전엔 유지 · 경과 시 자동 편출",
+              "000102" in [s["code"] for s in r2["symbols"]] and "000102" in [s["code"] for s in r3["symbols"]]
+              and r4["evicted"] == ["000102"] and r4["evicted_reasons"].get("000102") == "cold"
+              and "000101" in [s["code"] for s in r4["symbols"]], str(r4.get("evicted")))
+
+        wl = os.path.join(d, "watchlist.json")
+        with open(wl, "w", encoding="utf-8") as f:
+            json.dump({"symbols": [{"code": "000001", "name": "기존", "market": "KOSPI", "strategy": "swing"}],
+                       "settings": {}, "strategies": strategies}, f, ensure_ascii=False)
+
+        class _FakeH:
+            def __init__(self, cfg):
+                self.cfg = cfg
+                self.sent = None
+
+            def _log_activity(self, *a, **k):
+                pass
+
+            def _json(self, obj, code=200):
+                self.sent = (obj, code)
+                return obj
+
+            def _err(self, msg, code=400):
+                self.sent = ({"ok": False, "error": msg}, code)
+                return self.sent[0]
+
+        fh = _FakeH({"watchlist": wl, "data_dir": d})
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000777", "name": "수동추가",
+                                                  "market": "KOSDAQ", "strategy": "swing"})
+        doc_after, _ = wd.load_watchlist_doc(wl)
+        added = next((s for s in doc_after["symbols"] if s["code"] == "000777"), {})
+        norm = wd.normalize_symbols(doc_after)
+        check("수동 추가 pin 보호 — /api/watchlist add 종목은 pin:true·source:manual 저장 · normalize_symbols에도 보존",
+              fh.sent and fh.sent[1] == 200 and added.get("pin") is True and added.get("source") == "manual"
+              and any(s["code"] == "000777" and s.get("pin") is True and s.get("source") == "manual" for s in norm)
+              and sp.is_auto_symbol(added) is False, str(added))
+        _doc_chk, _ = wd.load_watchlist_doc(wl)
+        _doc_chk["symbols"].append({"code": "000778", "name": "자동승격", "market": "KOSDAQ", "strategy": "swing",
+                                     "source": "pool", "pin": False})
+        wd.save_symbols(wl, _doc_chk, _doc_chk["symbols"])
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000778", "name": "자동승격",
+                                                  "market": "KOSDAQ", "strategy": "swing"})
+        _doc_chk2, _ = wd.load_watchlist_doc(wl)
+        _up = next((s for s in _doc_chk2["symbols"] if s["code"] == "000778"), {})
+        _first = (fh.sent[1], dict(fh.sent[0])) if fh.sent else (None, {})
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000778", "name": "자동승격",
+                                                  "market": "KOSDAQ", "strategy": "swing"})
+        check("자동 승격 종목을 사람이 추가하면 200 pin 전환(source=manual·pin=true) · 이미 수동 종목이면 409 유지",
+              _first[0] == 200 and _first[1].get("pinned") is True
+              and _up.get("pin") is True and _up.get("source") == "manual"
+              and fh.sent and fh.sent[1] == 409)
+
+        d2 = tempfile.mkdtemp(prefix="otk_pool_db_")
+        try:
+            dry_db = wd.db_path_for(d2, "dry")
+            con = sqlite3.connect(dry_db)
+            con.executescript(
+                "CREATE TABLE positions (code TEXT PRIMARY KEY, name TEXT, qty INTEGER, avg_price REAL, opened_date TEXT, peak_close REAL, stop_px REAL, ladder_done TEXT, status TEXT, updated_at TEXT);"
+                "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL, ord_dvsn TEXT, tr_id TEXT, odno TEXT, status TEXT, note TEXT);"
+                "CREATE TABLE fills (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, trade_date TEXT, code TEXT, name TEXT, side TEXT, qty INTEGER, price REAL, amount REAL, fee REAL, tax REAL, pnl REAL, reason TEXT, odno TEXT, mode TEXT);"
+                "CREATE TABLE pending (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, code TEXT, side TEXT, qty INTEGER, expect_price REAL, odno TEXT, note TEXT);")
+            con.execute("INSERT INTO positions (code,name,qty,avg_price,status) VALUES ('000004','보유자동',10,10000,'OPEN')")
+            con.execute("INSERT INTO orders (ts,trade_date,code,name,side,qty,price,ord_dvsn,tr_id,odno,status,note) VALUES ('2026-12-30 09:00','20261230','000005','미체결자동','buy',10,10000,'00','','DRY-000001','SENT','가상 미체결')")
+            con.execute("INSERT INTO pending (ts,code,side,qty,expect_price,odno,note) VALUES ('2026-12-30 09:00','000005','buy',10,10000,'DRY-000001','가상 미체결')")
+            con.commit()
+            con.close()
+            held = wd.watchlist_held_codes({"data_dir": d2})
+            pend = wd.watchlist_pending_codes({"data_dir": d2})
+            check("보유·미체결 보호 집합 — positions OPEN(보유) + 가상 미체결 대기(pending·orders DRY-) 코드를 읽기 전용으로 뽑는다",
+                  "000004" in held and "000005" in pend and pend["000005"].get("mode") == "dry")
+        finally:
+            shutil.rmtree(d2, ignore_errors=True)
+
+        # ---- 단일 엔진: 사람(대시보드 /api/tier_scan 실행부) + AI(kis_bot Bot._strategy_pool_tick) 모두 run_cycle 호출
+        d3 = tempfile.mkdtemp(prefix="otk_pool_e2e_")
+        try:
+            db3 = dc.cache_db_path(d3)
+            dc.ensure_schema(db3)
+            for i in range(1, 6):
+                _pool_seed_daily(dc, db3, f"00020{i}", 2.0)
+            wl3 = os.path.join(d3, "watchlist.json")
+            with open(wl3, "w", encoding="utf-8") as f:
+                json.dump({"symbols": [{"code": "000001", "name": "수동핀", "market": "KOSPI", "strategy": "swing",
+                                       "pin": True, "source": "manual"}],
+                           "settings": {"strategy_pool": {"swing_interval_sec": 600}},
+                           "strategies": strategies}, f, ensure_ascii=False)
+
+            class _Feed:
+                def __init__(self):
+                    self.calls = []
+                    self.subs = {"000001"}
+
+                def subscribe_symbol(self, code):
+                    self.calls.append(("sub", code))
+                    self.subs.add(code)
+                    return {"watched": True}
+
+                def unsubscribe_symbol(self, code):
+                    self.calls.append(("unsub", code))
+                    self.subs.discard(code)
+                    return {"watched": False}
+
+                def status(self):
+                    return {"subscribed": len(self.subs)}
+
+            class _Svc:
+                def __init__(self):
+                    self.items = []
+
+                def submit(self, syms, reason="watchlist"):
+                    self.items.extend((s["code"], reason) for s in syms)
+                    return {"queued": [s["code"] for s in syms]}
+
+                def status(self):
+                    return {"queued": 0}
+
+            feed = _Feed()
+            svc = _Svc()
+            cfg3 = {"watchlist": wl3, "data_dir": d3, "feed": feed, "prefetch": svc,
+                    "market": types.SimpleNamespace(mock_base=None)}
+            calls = {"n": 0}
+            _orig_rc = sp.run_cycle
+
+            def _spy_rc(*a, **k):
+                calls["n"] += 1
+                return _orig_rc(*a, **k)
+
+            sp.run_cycle = _spy_rc
+            try:
+                uni3 = [{"code": f"00020{i}", "name": f"승격{i}", "market": "KOSDAQ", "tr_value": 1e10 * i}
+                        for i in range(1, 6)]
+                rp = wd.run_strategy_pool_scan(cfg3, {"force": True, "now": 50000.0, "universe": uni3})
+                n_after_wd = calls["n"]
+                doc3, _ = wd.load_watchlist_doc(wl3)
+                syms3 = {s["code"]: s for s in doc3["symbols"]}
+                check("사람 경로(대시보드 /api/tier_scan 실행부) — 승격분 watchlist.json 저장(source=pool·pin=false) · WS 구독·캐시 선충전 호출 · run_cycle 1회",
+                      rp.get("ran") and len(rp.get("promoted") or []) == 5 and n_after_wd == 1
+                      and all(syms3.get(f"00020{i}", {}).get("source") == "pool"
+                              and syms3[f"00020{i}"].get("pin") is False for i in range(1, 6))
+                      and {c for k, c in feed.calls if k == "sub"} == {f"00020{i}" for i in range(1, 6)}
+                      and all(rc == "watchlist" for _, rc in svc.items), str(rp.get("promoted"))[:160])
+
+                d4 = tempfile.mkdtemp(prefix="otk_pool_bot_")
+                try:
+                    db4 = dc.cache_db_path(d4)
+                    dc.ensure_schema(db4)
+                    for i in range(1, 6):
+                        _pool_seed_daily(dc, db4, f"00030{i}", 2.0)
+                    os.makedirs(os.path.join(d4, "_dashboard"), exist_ok=True)
+                    with open(os.path.join(d4, "_dashboard", "tier_state.json"), "w", encoding="utf-8") as f:
+                        json.dump({"tier2": [{"code": f"00030{i}", "name": f"봇후보{i}", "market": "KOSDAQ",
+                                              "tr_value": 1e10 * i} for i in range(1, 6)]}, f, ensure_ascii=False)
+                    wl4 = os.path.join(d4, "watchlist.json")
+                    with open(wl4, "w", encoding="utf-8") as f:
+                        json.dump({"symbols": [{"code": "000001", "name": "수동핀", "market": "KOSPI",
+                                               "strategy": "swing", "pin": True, "source": "manual"}],
+                                   "settings": {}, "strategies": strategies}, f, ensure_ascii=False)
+                    _KST = datetime.timezone(datetime.timedelta(hours=9))
+                    bot = object.__new__(kb.Bot)
+                    bot.args = argparse.Namespace(watchlist=wl4, data_dir=d4)
+                    bot.data_dir = d4
+                    bot.watch = [{"code": "000001", "name": "수동핀", "market": "KOSPI", "strategy": "swing"}]
+                    bot.store = types.SimpleNamespace(pending=lambda: [])
+                    bot.open_positions = lambda: []
+                    bot.log = lambda *a, **k: None
+                    bot.now_fn = lambda: datetime.datetime(2026, 12, 30, 9, 0, tzinfo=_KST)
+                    rb = bot._strategy_pool_tick()
+                    doc4, _ = wd.load_watchlist_doc(wl4)
+                    syms4 = {s["code"]: s for s in doc4["symbols"]}
+                    check("AI 경로(kis_bot Bot._strategy_pool_tick) — 같은 단일 엔진(run_cycle) 호출로 승격 · 봇 감시목록 반영(단타 그룹 제외) · cycle()에서 호출",
+                          bool(rb) and rb.get("ran") and calls["n"] == 2
+                          and all(syms4.get(f"00030{i}", {}).get("source") == "pool" for i in range(1, 6))
+                          and any(s["code"] == "000301" for s in bot.watch)
+                          and all(str(s.get("strategy")) != "scalp" for s in bot.watch)
+                          and "_strategy_pool_tick()" in open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read(),
+                          str(rb.get("promoted"))[:160] if isinstance(rb, dict) else str(rb))
+                finally:
+                    shutil.rmtree(d4, ignore_errors=True)
+            finally:
+                sp.run_cycle = _orig_rc
+        finally:
+            shutil.rmtree(d3, ignore_errors=True)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -1357,6 +1673,7 @@ def main():
         t_export(run_dir)
         t_scanner_tier()
         t_tier_api()
+        t_strategy_pool()
         t_nxt()
         t_stop_and_live(run_dir)
         t_nightly()
