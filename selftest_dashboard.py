@@ -3596,6 +3596,25 @@ def t25_strategy_ui_cleanup_3227():
           and " · 4슬롯 매도" not in ecl and "· 자동 매도" in ecl
           and "(4슬롯 \" + slotSells.length" not in ecl and '<span class="ce-tabc-cnt" title="매수 ${buys.length} · 매도 ${sellTotal}">${buys.length} · ${sellTotal}' in ecl,
           "")
+    check("#4111 [매도] … · 자동 매도 행 회색 잠금 해제 — 클릭 가능한 <button data-ezmirsell> · 선택 표시(.sel) · 클릭 시 ceAutoSellApply 로 rule_slots 의 익절·손절·청산 조건을 매도 블록에 채우고 저장 때 ceAutoSellWriteBack 으로 rule_slots 에 되돌려 쓴다",
+          '<button type="button" class="ce-mirrorrow${st.enabled === false ? " off" : ""}${sel ? " sel" : ""}" data-ezmirsell=' in ecl
+          and 'host.querySelectorAll("[data-ezmirsell]")' in ecl and 'ceAutoSellApply(st)' in ecl
+          and 'ceFirstSelection("sell")' in ecl
+          and "function ceAutoSellBuild(st){" in src and "function ceAutoSellWriteBack(st){" in src
+          and "ceAutoSellWriteBack(st)" in src.split("async function ceSave(){", 1)[1].split("function ceRevert(){", 1)[0]
+          and "button.ce-mirrorrow{background:transparent;font:inherit;width:100%;text-align:left;cursor:pointer}" in src
+          and ".ce-mirrorrow.sel{border-color:#e0b13a!important" in src
+          and '"take_profit", "stop_loss", "exit"' in src.split("function fourSlotSellMirrorCount(st){", 1)[1].split("function seFieldUsedByStrategy", 1)[0],
+          "")
+    check("#4181·#4182 조건식 탭 좌측 목록 전략 이름 직접 클릭 → 인라인 이름 변경(Enter/blur 즉시 저장 · Esc 취소) · 호버 [수정] 버튼 제거(삭제만 유지)",
+          "data-ezcondren" not in ecl and "data-ezconddel=" in ecl
+          and 'data-ezcondname="${esc(st.id)}"' in ecl and 'data-eznamein="${esc(st.id)}"' in ecl
+          and "function ceStartNameEdit(sid){" in src and "function ceCommitNameEdit(inp){" in src
+          and "ceCommitNameEdit(nin)" in ecl and "ceCancelNameEdit()" in ecl
+          and "if (ev.key === \"Enter\"){ ev.preventDefault(); ceCommitNameEdit(nin); }" in ecl
+          and "nin.onblur = () => { if (SE_NAME_EDIT) ceCommitNameEdit(nin); };" in ecl
+          and ".ce-condrow.editing{cursor:default" in src and ".ce-cname-in{flex:1 1 auto;min-width:0;width:100%" in src,
+          "")
     check("#3258 표본(530) 느낌 — 목록 글자 12.5px·줄간격 1.4·여백 정리 · 매도 미러도 같은 줄 모양(점선 박스·주황줄 없음)",
           ".ce-cname{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;white-space:normal" in src
           and ".ce-tabc-h b{font-size:13px;color:#e8eef5;font-weight:700}" in src

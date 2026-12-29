@@ -90,12 +90,18 @@ def t1_static():
           and "scrollIntoView(" not in src.split("function ceRevealRowSelection(idx, center){")[1].split("function ceScrollToRow(")[0]
           and "col.scrollTop = Math.max(0, Math.min(col.scrollHeight - col.clientHeight, Math.round(target)));" in src
           and "ceRevealRowSelection(idx, true);" in src and "ceSyncLock(500);" in src, "")
-    check("#1748 ①② 좌측 레일 그룹 카드 이름 변경·삭제 상시 노출 + 조건 줄 이름 변경·삭제는 마우스 오버·포커스 때만(#3565) · 저장 연결",
-          all(k in src for k in ("data-ezgren=", "data-ezgrdel=", "data-ezcondren=", "data-ezconddel=",
+    check("#1748 ①②·#4181·#4182 좌측 레일 그룹 카드 이름 변경·삭제 상시 노출 + 조건 줄은 호버 삭제만(수정 버튼 제거) · 이름 직접 클릭 인라인 이름 변경(Enter/blur 즉시 저장) · 저장 연결",
+          all(k in src for k in ("data-ezgren=", "data-ezgrdel=", "data-ezconddel=",
                                  "function ceRenameGroup(gid){", "function ceDeleteGroup(gid){",
-                                 "function ceRenameCondition(sid){", "function ceDeleteCondition(sid){",
+                                 "function ceStartNameEdit(sid){", "function ceCommitNameEdit(inp){", "function ceDeleteCondition(sid){",
+                                 "data-ezcondname=", "data-eznamein=", "ce-cname-in",
                                  ".ce-gbtn,.ce-cbtn{font-size:10.5px", ".ce-condacts{display:inline-flex",
                                  ".ce-conditem:hover .ce-condacts,.ce-conditem:focus-within .ce-condacts{opacity:1;visibility:visible}")), "")
+    ecl_ren = src.split("function ceRenderEzCondList(){", 1)[1].split("function ceSaveStrategyList(", 1)[0]
+    check("#4182 호버 [수정] 버튼 제거 — 조건 목록에 data-ezcondren 없음 · 삭제 버튼만 남김 · 이름 클릭(data-ezcondname)으로 인라인 편집",
+          "data-ezcondren" not in ecl_ren and "data-ezconddel=" in ecl_ren
+          and "[data-ezcondname]" in ecl_ren and "ceStartNameEdit(sp.dataset.ezcondname)" in ecl_ren
+          and "ceCancelNameEdit()" in ecl_ren and "ceCommitNameEdit(nin)" in ecl_ren, "")
     check("#2529·#1748 ③ 칸 폭 — 조건 목록 250px(1~2줄 간결) · 지표 목록 270px · 900px 이하 세로 스택(가로 잘림 0) + 검색/항목 줄바꿈",
           ".ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr)" in src
           and "@media (max-width:900px){\n  .ce-3col{grid-template-columns:minmax(0,1fr)" in src
@@ -382,15 +388,15 @@ def t3_playwright():
         check("#1748 ① 좌측 레일 그룹 카드(스윙·단타)에 '이름 변경'·'삭제' 버튼 상시 노출",
               rail["cards"] == 2 and rail["gN"] == 4 and rail["gVis"] == 4
               and rail["gTxt"].count("이름 변경") == 2 and rail["gTxt"].count("삭제") == 2, str(rail)[:200])
-        check("#1748 ②·#3565 좌측 레일 조건 줄(7개)마다 '수정'·'삭제' 버튼 — 평소 숨김(마우스 오버 때만 노출)",
-              rail["cN"] == 14 and rail["cVis"] == 0 and rail["cTxt"] == ["수정", "삭제"], str(rail)[:200])
+        check("#1748 ②·#3565·#4182 좌측 레일 조건 줄(7개)마다 '삭제' 버튼만 — 수정 버튼 없음 · 평소 숨김(마우스 오버 때만 노출)",
+              rail["cN"] == 7 and rail["cVis"] == 0 and rail["cTxt"] == ["삭제"], str(rail)[:200])
         pg.hover("#ceEzCondList .ce-conditem")
         time.sleep(0.35)
         hov_rail = pg.evaluate("""(() => {
             const vis = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05 && r.width > 18 && r.height > 12; };
             return [...document.querySelectorAll('#ceEzCondList .ce-condacts')].filter(vis).length;
         })()""")
-        check("#3565 조건 줄에 마우스를 올리면 그 줄의 [수정]·[삭제] 버튼이 나타난다", hov_rail == 1, str(hov_rail))
+        check("#3565 조건 줄에 마우스를 올리면 그 줄의 [삭제] 버튼이 나타난다", hov_rail == 1, str(hov_rail))
 
         # --- 단타 매도 규칙 선택 → A·B·C 컴팩트 + 값 표시
         pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_sell\"]').click()")
@@ -666,15 +672,16 @@ def t3_playwright():
         check("#1748 ① 그룹 '이름 변경' 버튼 → 모달 입력 → 저장 · 레일 카드 제목 '단타매매'",
               g_ren["lbl"] == "단타매매" and any(g["label"] == "단타매매" for g in g_ren["groups"]), str(g_ren)[:160])
 
-        pg.evaluate("document.querySelector('#ceEzCondList [data-ezcondren=\"scalp_v2\"]').click()")
-        time.sleep(0.45)
-        pg.fill("#ceRenInp", "단타 v2 새이름")
-        pg.click("#mOk")
-        pg.wait_for_function("(SE.list.find(x => x.id === 'scalp_v2') || {}).name === '단타 v2 새이름' && !document.getElementById('mask').classList.contains('on')", timeout=10000)
+        # #4181·#4182 이름 텍스트 직접 클릭 → 인라인 입력칸 → Enter 즉시 저장 (모달 없음)
+        pg.evaluate("document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"scalp_v2\"] [data-ezcondname]').click()")
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein=\"scalp_v2\"]') !== null", timeout=10000)
+        pg.fill("#ceEzCondList input[data-eznamein=\"scalp_v2\"]", "단타 v2 새이름")
+        pg.press("#ceEzCondList input[data-eznamein=\"scalp_v2\"]", "Enter")
+        pg.wait_for_function("(SE.list.find(x => x.id === 'scalp_v2') || {}).name === '단타 v2 새이름'", timeout=10000)
         pg.wait_for_function("[...document.querySelectorAll('#ceEzCondList .ce-cname')].some(e => e.innerText === '단타 v2 새이름')", timeout=10000)
-        c_ren = pg.evaluate("({name: (SE.list.find(x => x.id === 'scalp_v2') || {}).name, rail: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText)})")
-        check("#1748 ② 조건 '수정' 버튼 → 모달 입력 → 저장 · 레일 조건 이름 변경",
-              c_ren["name"] == "단타 v2 새이름" and "단타 v2 새이름" in c_ren["rail"], str(c_ren)[:200])
+        c_ren = pg.evaluate("({name: (SE.list.find(x => x.id === 'scalp_v2') || {}).name, rail: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText), modal: document.getElementById('mask').classList.contains('on')})")
+        check("#4181 조건 이름 직접 클릭 → 인라인 입력칸 · Enter 즉시 저장 (모달 없음) · 레일 조건 이름 변경",
+              c_ren["name"] == "단타 v2 새이름" and "단타 v2 새이름" in c_ren["rail"] and not c_ren["modal"], str(c_ren)[:200])
 
         # 이미 저장되어 있던 '단타 매도 규칙 v7'을 UI 삭제 버튼으로 먼저 삭제 → 저장본에서도 사라짐 확인
         pg.evaluate("document.querySelector('#ceEzCondList [data-ezconddel=\"scalp_sell\"]').click()")
