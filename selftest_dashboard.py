@@ -3981,8 +3981,9 @@ def t_pr108_followup_3828(run_dir):
         elif os.path.exists(rp):
             os.remove(rp)
 
-    check("#3828 차트 주문선 토스트 — 가상 사전 주문가 토스트 생략(3곳) · 성공 시 서버 message(VWAP·잔량) 우선 토스트",
-          html.count('if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));') == 3
+    check("#3828·#4152 차트 주문선 토스트 — 사전 주문가 토스트 제거(모의·실전 주문 접수는 조용히 반영) · 가상 즉시 체결 시 서버 message(VWAP·잔량) 토스트는 유지",
+          html.count('if (m !== "dry") toast(instantOrderToast(m, side, nm, qty, price));') == 0
+          and 'toast(instantOrderToast(' not in html
           and 'if (pm === "dry" && r && r.fill && r.message){' in html
           and 'toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",' in html,
           "")

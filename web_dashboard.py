@@ -14781,7 +14781,7 @@ function toast(msg, bad, action){ const t=$("toast");
   t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, action ? 7000 : 4200); }
 function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleString("ko-KR",{hour12:false}); }
 /* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ---------- */
-const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null};
+const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null, mode: null};
 function soundCtx(){
   try{
     if (!SND.ctx){
@@ -14840,6 +14840,10 @@ paintSoundBtn();
 function fillKeyOf(f){ return [f.ts, f.trade_date, f.code, f.side, f.qty, f.price].join("|"); }
 function watchFillSound(s){
   const fills = (s.fills || []);
+  const mkey = String((s && s.mode) || "");
+  /* #4248: 모드(가상·모의·실전)가 바뀐 순간에는 그 모드의 기존 체결 이력이 새 체결처럼 보이지 않게 조용히 기준만 다시 잡는다 —
+     소리는 주문 요청(pointerup)이나 모드 전환 때가 아니라, 같은 모드에 실제 새 체결(state.fills 신규)이 들어올 때만 운다. */
+  if (SND.mode !== mkey){ SND.mode = mkey; SND.seen = new Set(fills.map(fillKeyOf)); return; }
   if (!fills.length) return;
   const keys = fills.map(fillKeyOf);
   if (!SND.seen){ SND.seen = new Set(keys); return; }      // 첫 화면 로딩은 조용히
@@ -17058,6 +17062,13 @@ function chartRefQuote(){
   const best = Object.assign({}, pool[0]);
   best.price = Math.round(Number(best.price));
   best.label = best.label || CHART_REF_LABEL[best.source] || "";
+  /* #4100: 화면이 만든 실시간 후보(호가 WS · 체결 틱)에는 당일 일봉 OHLC(bar)가 없으므로 같은 날짜의 서버 후보
+     (호가 ref · 차트 ref)의 bar 를 이어받아 — 마지막 일봉을 새로 붙일 때도 시·고·저가 실제 당일 OHLC 가 되게 한다 */
+  if (!best.bar){
+    const sib = pool.find(c => c && c.bar && typeof c.bar === "object"
+                            && String(c.date || "") === String(best.date || ""));
+    if (sib) best.bar = sib.bar;
+  }
   return best;
 }
 function chartRefChangePct(ref){
