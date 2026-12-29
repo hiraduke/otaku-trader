@@ -14726,6 +14726,8 @@ function setMode(next){
   mode = next;
   localStorage.setItem("kisDashMode", mode);
   updateModeBadge();
+  /* #4242·#4243: 화면 실행 구분이 바뀌면 차트 위 빠른주문 줄의 수동 계좌 드롭다운(#chartQuickAcct)도 즉시 따라간다 */
+  try { if (window.ChartOrderLines && ChartOrderLines.syncAcct) ChartOrderLines.syncAcct(); } catch(e){}
   if (mode === "live" && !(state && state.available && state.available.live)){
     toast("모의 매매 기록이 아직 없습니다. 자동매매를 '모의 매매'로 시작하면 쌓입니다.");
   }
@@ -17195,6 +17197,8 @@ function paintOrdExec(){
   if (em) em.innerHTML = ordExecModeHtml(info.modeTxt + (info.blockTag ? " — " + info.blockTag : ""));
   if (ea) ea.textContent = "대상 계좌: " + info.acctTxt;
   el.title = info.blockMsg || (info.modeTxt + " · 대상 계좌: " + info.acctTxt);
+  /* #4242·#4243: 호가 주문 칸의 실행 구분·대상 계좌(계좌 선택·상태 갱신 포함)가 바뀌면 빠른주문 줄 드롭다운도 즉시 동기화 */
+  try { if (window.ChartOrderLines && ChartOrderLines.syncAcct) ChartOrderLines.syncAcct(); } catch(e){}
 }
 function updateOrderForm(){
   $("ordCode").value = ORD.code || $("ordCode").value;

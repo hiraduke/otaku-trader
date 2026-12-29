@@ -152,6 +152,21 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-sel.kind-tp{color:#b8f5dc;border-color:rgba(99,224,174,.6)}
 .colq-sel.kind-sl{color:#ffc9b3;border-color:rgba(255,143,107,.6)}
 .colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px}
+/* #4242·#4243: 빠른주문 줄 맨 앞 수동 주문 계좌 드롭다운 — 가상(초록)·모의(파랑)·실전(빨강) 색 배지·테두리 */
+.colq-man{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;height:26px;padding:0 3px 0 6px;border:1px solid #33404f;border-radius:4px;background:#0e131a}
+.colq-man-lbl{font-size:12px;font-weight:700;color:#aeb8c4;white-space:nowrap}
+.colq-man-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#7f8b9a;flex:0 0 auto}
+.colq-acct{height:20px;padding:0 2px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#d6dde6;font-size:12px;font-weight:700;cursor:pointer;min-width:52px}
+.colq-acct option{background:#12161b;color:#e6ebf2;font-size:12px}
+.colq-man.mode-dry{border-color:#2f6b57;background:#12241d}
+.colq-man.mode-dry .colq-acct{color:#7fe0b6;border-color:#2f6b57;background:#12241d}
+.colq-man.mode-dry .colq-man-dot{background:#63e0ae;box-shadow:0 0 5px rgba(99,224,174,.8)}
+.colq-man.mode-live{border-color:#2f5590;background:#111f33}
+.colq-man.mode-live .colq-acct{color:#9cc7ff;border-color:#2f5590;background:#111f33}
+.colq-man.mode-live .colq-man-dot{background:#6aa9ff;box-shadow:0 0 5px rgba(106,169,255,.8)}
+.colq-man.mode-real{border-color:#8a3f49;background:#2a1418}
+.colq-man.mode-real .colq-acct{color:#ff9aa4;border-color:#8a3f49;background:#2a1418}
+.colq-man.mode-real .colq-man-dot{background:#ff6f80;box-shadow:0 0 5px rgba(255,111,128,.8)}
 .colq-hint{flex:0 1 auto;min-width:0;font-size:12px;color:#7f8b9a;white-space:nowrap;margin-left:auto;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:1000px){.colq-hint{display:none}}
 /* #3870: 390px 모바일 — 1줄 툴바가 가로로 넘쳐 매도▾ 이후(익절·손절)가 화면 밖으로 잘리던 문제 — 줄바꿈으로 전부 화면 안에 표시 */
@@ -191,6 +206,7 @@ const ChartOrderLines = (function(){
     pendingDrafts: [],                /* #3731·#3732: 다른 종목 호가 클릭 대기열(멀티) */
     quick: {unit: "qty", val: 10},    /* #3747: 차트 바로 위 툴바 — 수량(주)/비율(%) 입력 */
     quickSig: "",                     /* #3745: 현재가 기준 드롭다운 옵션 라벨 갱신 서명 */
+    acctMode: "",                     /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 화면 모드와 동기화 */
   };
 
   function D(id){ return document.getElementById(id); }
@@ -221,6 +237,58 @@ const ChartOrderLines = (function(){
   function curModeName(){
     try { if (typeof state !== "undefined" && state && state.mode) return String(state.mode).toLowerCase(); } catch(e){}
     try { return String((typeof mode !== "undefined" && mode) || "dry").toLowerCase(); } catch(e){ return "dry"; }
+  }
+  /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 호가 클릭·차트 드래그 주문이 나가는 계좌이자 오른쪽 [호가 주문]의 실행 구분·대상 계좌.
+     빠른주문 줄 맨 앞 드롭다운(#chartQuickAcct)과 호가 주문 칸(#ordExec·#ordMode)을 양방향으로 즉시 맞춘다. */
+  const ACCT_MODES = ["dry", "live", "real"];
+  const ACCT_TXT = {dry: "가상", live: "모의", real: "실전"};
+  const ACCT_TO_TXT = {dry: "가상으로", live: "모의로", real: "실전으로"};
+  function curAcctMode(){
+    /* 오른쪽 호가 주문 칸(ordExecInfo)과 같은 전역 mode 를 먼저 본다 — 드롭다운을 바꿀 때 refresh 응답을 기다리지 않고 즉시 표시 */
+    let m = "";
+    try { m = String((typeof mode !== "undefined" && mode) || "").toLowerCase(); } catch(e){}
+    if (ACCT_MODES.indexOf(m) < 0){
+      try { m = String((typeof state !== "undefined" && state && state.mode) || "dry").toLowerCase(); } catch(e){ m = "dry"; }
+    }
+    return (m === "live" || m === "real") ? m : "dry";
+  }
+  /* 오른쪽 호가 주문 칸의 계좌/실행 구분 변경(setMode · 계좌 선택 · 상태 갱신)을 드롭다운에 즉시 반영 */
+  function syncQuickAcct(){
+    const sel = D("chartQuickAcct"); if (!sel) return;
+    const m = curAcctMode();
+    if (sel.value !== m) sel.value = m;
+    const wrap = D("chartQuickAcctWrap");
+    [sel, wrap].forEach(e => {
+      if (!e || !e.classList) return;
+      e.classList.remove("mode-dry", "mode-live", "mode-real");
+      e.classList.add("mode-" + m);
+    });
+    let acct = "";
+    try { const info = (typeof ordExecInfo === "function") ? ordExecInfo() : null; if (info && info.acctTxt) acct = String(info.acctTxt); } catch(e){}
+    const tip = "수동 주문 계좌: " + ACCT_TXT[m] + (acct ? " · " + acct : "")
+      + " — 지금 호가 클릭·차트 드래그 주문이 이 계좌로 1건 나갑니다. 바꾸면 오른쪽 [호가 주문]의 실행 구분·대상 계좌와 즉시 동기화됩니다.";
+    sel.title = tip; if (wrap) wrap.title = tip;
+    S.acctMode = m;
+  }
+  /* 빠른주문 줄 맨 앞 드롭다운에서 계좌를 고르면 — 자동매매 시작/중지와 무관하게 화면 실행 구분(mode)만 바꾼다.
+     setMode 가 오른쪽 호가 주문 칸(ordExecInfo·#ordExec·#ordMode)·배지·주문 대상을 즉시 갱신한다. */
+  function applyQuickAcct(next){
+    next = (ACCT_MODES.indexOf(next) >= 0) ? next : "dry";
+    if (curAcctMode() === next){ syncQuickAcct(); return; }
+    try { if (typeof setMode === "function") setMode(next); else if (typeof mode !== "undefined") mode = next; } catch(e){}
+    /* refresh 응답을 기다리는 동안에도 주문 계좌 판별(curModeName — state.mode 우선)이 새 계좌를 쓰게 로컬 상태를 먼저 맞춘다 */
+    try { if (typeof state !== "undefined" && state) state.mode = next; } catch(e){}
+    try { if (typeof paintOrdExec === "function") paintOrdExec(); } catch(e){}
+    try { if (typeof updateOrderForm === "function") updateOrderForm(); } catch(e){}
+    syncQuickAcct();
+    let info = null;
+    try { info = (typeof ordExecInfo === "function") ? ordExecInfo() : null; } catch(e){}
+    if (info && info.blockMsg){
+      toast("수동 주문 계좌: " + ACCT_TXT[next] + " — " + (info.blockTag || "주문할 수 없습니다"), true);
+    } else {
+      toast("수동 주문 계좌를 " + ACCT_TO_TXT[next] + " 바꿨습니다"
+            + (info && info.acctTxt ? " — " + info.acctTxt : "") + " · 오른쪽 호가 주문도 함께 바뀝니다.");
+    }
   }
   function sideTxt(side){ return side === "sell" ? "매도" : "매수"; }
   function normSide(side){ return side === "sell" ? "sell" : "buy"; }
@@ -1094,8 +1162,15 @@ const ChartOrderLines = (function(){
     bar = document.createElement("div");
     bar.id = "chartQuickBar"; bar.className = "colq-bar";
     bar.setAttribute("role", "toolbar");
-    bar.setAttribute("aria-label", "차트 바로 위 빠른 주문 — 수량·비율 입력창과 매수·매도·익절·손절 드롭다운");
-    let h = `<span class="colq-seg" role="group" aria-label="수량(주) 또는 비율(%) 단위">`
+    bar.setAttribute("aria-label", "차트 바로 위 빠른 주문 — 수동 계좌 선택과 수량·비율 입력창, 매수·매도·익절·손절 드롭다운");
+    /* #4242·#4243: 맨 앞 고정 `수동: [가상 / 모의 / 실전]` 드롭다운 — 오른쪽 호가 주문 칸 실행 구분·대상 계좌와 양방향 동기화 */
+    let h = `<span class="colq-man mode-dry" id="chartQuickAcctWrap">`
+      + `<label class="colq-man-lbl" for="chartQuickAcct">수동:</label>`
+      + `<span class="colq-man-dot" aria-hidden="true"></span>`
+      + `<select class="colq-acct" id="chartQuickAcct" aria-label="수동 주문 계좌 선택 — 가상 / 모의 / 실전">`
+      + `<option value="dry">가상</option><option value="live">모의</option><option value="real">실전</option>`
+      + `</select></span>`
+      + `<span class="colq-seg" role="group" aria-label="수량(주) 또는 비율(%) 단위">`
       + `<button type="button" class="colq-u on" data-unit="qty" title="주문 수량(주)으로 입력">수량(주)</button>`
       + `<button type="button" class="colq-u" data-unit="pct" title="예수금(매수)·보유수량(매도·익절·손절) 기준 비율(%)로 입력">비율(%)</button>`
       + `</span>`
@@ -1276,6 +1351,10 @@ const ChartOrderLines = (function(){
         t.value = String(S.quick.val);
         return;
       }
+      if (t.id === "chartQuickAcct"){             // #4242·#4243: 수동 주문 계좌 드롭다운 → 호가 주문 칸 즉시 동기화
+        applyQuickAcct(t.value);
+        return;
+      }
       if (t.classList && t.classList.contains("colq-sel")){
         const kind = t.dataset.kind, val = t.value;
         t.value = "";                              // #3750: 고른 뒤 바로 플레이스홀더로 복귀 → 같은 값 반복 선택도 매번 새 라인
@@ -1292,6 +1371,7 @@ const ChartOrderLines = (function(){
 
   /* ---------- drawChart 훅: 기하 동기화 ---------- */
   function sync(){
+    try { syncQuickAcct(); } catch(e){}
     if (typeof CH === "undefined") return;
     try { fillQuickOptions(false); } catch(e){}
     const el = layer(); if (!el) return;
@@ -1345,6 +1425,7 @@ const ChartOrderLines = (function(){
       el.addEventListener("keydown", onLayerKeyDown);
     }
     bindQuickBar();
+    try { syncQuickAcct(); } catch(e){}
     document.addEventListener("keydown", ev => {
       if (ev.key !== "Escape") return;
       const mask = D("mask");
@@ -1372,6 +1453,9 @@ const ChartOrderLines = (function(){
                                                       kind: kindNorm(d.kind, d.side), pct: d.pct,
                                                       source: d.source || "book", needOrder: !!d.needOrder})); },
     quickState: function(){ return {unit: S.quick.unit, val: S.quick.val}; },
+    acctMode: curAcctMode,        /* #4242·#4243: 지금 수동 주문 계좌(가상/모의/실전) */
+    syncAcct: syncQuickAcct,      /* #4242·#4243: 호가 주문 칸 실행 구분·계좌 변경 → 빠른주문 드롭다운 즉시 동기화 훅 */
+    _applyAcct: applyQuickAcct,
     _fillQuick: fillQuickOptions,
     _curPrice: curPriceNow,
     _refInfo: refInfoNow,

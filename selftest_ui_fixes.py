@@ -3866,6 +3866,235 @@ def t9_daily_drawer_4144():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [10] #4242·#4243 빠른주문 줄 맨 앞 수동 계좌 드롭다운 · 호가 주문 양방향 동기화
+def t10_quickbar_manual_acct_4242():
+    """#4242·#4243: #chartQuickBar 맨 앞 `수동: [가상/모의/실전]` 드롭다운 ↔ 우측 호가 주문 칸 실행 구분·계좌 양방향 동기화 + 1440/390 넘침 0."""
+    print("\n[10] #4242·#4243 빠른주문 줄 맨 앞 수동 계좌 드롭다운 — 호가 주문 양방향 동기화 · 1440/390 넘침 0")
+    try:
+        import chart_order_lines as col
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#4242)", False, f"{type(e).__name__}: {e}")
+        return
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    js = col.order_lines_js()
+    css = col.order_lines_css()
+    check("#4242 정적 — chart_order_lines: #chartQuickBar 맨 앞 `수동:` 라벨 + #chartQuickAcct select(가상/모의/실전) + 모드색 CSS(가상 초록·모의 파랑·실전 빨강) · syncQuickAcct/applyQuickAcct",
+          'let h = `<span class="colq-man mode-dry" id="chartQuickAcctWrap">`\n      + `<label class="colq-man-lbl" for="chartQuickAcct">수동:</label>`' in js
+          and 'id="chartQuickAcct" aria-label="수동 주문 계좌 선택 — 가상 / 모의 / 실전"' in js
+          and '<option value="dry">가상</option><option value="live">모의</option><option value="real">실전</option>' in js
+          and "function curAcctMode()" in js and "function syncQuickAcct()" in js and "function applyQuickAcct(next)" in js
+          and "syncAcct: syncQuickAcct" in js and "acctMode: curAcctMode" in js
+          and ".colq-man.mode-dry .colq-acct{color:#7fe0b6" in css
+          and ".colq-man.mode-live .colq-acct{color:#9cc7ff" in css
+          and ".colq-man.mode-real .colq-acct{color:#ff9aa4" in css,
+          "")
+    check("#4242 정적 — web_dashboard: setMode · paintOrdExec 에서 ChartOrderLines.syncAcct 훅 호출(호가 주문 칸 → 빠른주문 드롭다운 역방향) · 주문 전송은 기존 curModeName() 그대로",
+          src.count("ChartOrderLines.syncAcct") >= 4
+          and "function setMode(next){" in src and "updateModeBadge();\n  /* #4242·#4243:" in src
+          and 'el.title = info.blockMsg || (info.modeTxt + " · 대상 계좌: " + info.acctTxt);\n  /* #4242·#4243:' in src
+          and "function curModeName(){" in js,
+          f"hooks={src.count('ChartOrderLines.syncAcct')}")
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4242)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=True, bar_base=54100)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4242)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.4)
+        pg.evaluate("try { ChartOrderLines._fillQuick(true); } catch(e){}")
+        time.sleep(0.2)
+        s0 = pg.evaluate(r"""(() => {
+            const bar = document.getElementById('chartQuickBar');
+            const wrap = document.getElementById('chartQuickAcctWrap');
+            const sel = document.getElementById('chartQuickAcct');
+            const first = bar ? bar.firstElementChild : null;
+            const br = bar.getBoundingClientRect(), sr = sel.getBoundingClientRect();
+            return {
+              firstIsMan: !!(first && first.id === 'chartQuickAcctWrap'),
+              label: (bar.querySelector('.colq-man-lbl') || {}).innerText || '',
+              opts: sel ? [...sel.options].map(o => [o.value, o.textContent]) : [],
+              val: sel ? sel.value : '', cls: wrap ? wrap.className : '', selCls: sel ? sel.className : '',
+              barH: Math.round(br.height), sw: bar.scrollWidth, cw: bar.clientWidth,
+              inBar: sr.x >= br.x - 0.5 && sr.right <= br.right + 0.5 && sr.width > 20 && sr.height > 0,
+              inVw: sr.x >= 0 && sr.right <= window.innerWidth + 0.5,
+              docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth,
+              ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
+              ordAcct: (document.getElementById('ordExecAcct') || {}).innerText || '',
+              ordSub: (document.getElementById('ordMode') || {}).textContent || '',
+              acct: (typeof ChartOrderLines.acctMode === 'function') ? ChartOrderLines.acctMode() : null,
+              tip: sel ? sel.title : ''
+            };
+        })()""")
+        check("#4242 1440px — #chartQuickBar 첫 자식이 `수동:` 라벨 + 가상/모의/실전 드롭다운(초기 가상·초록 mode-dry) · 1줄(≤34px) · 가로 넘침 0 · 잘림 0 · 우측 호가 주문 실행 구분=가상 연습",
+              s0["firstIsMan"] and s0["label"] == "수동:"
+              and s0["opts"] == [["dry", "가상"], ["live", "모의"], ["real", "실전"]]
+              and s0["val"] == "dry" and "mode-dry" in s0["cls"] and "mode-dry" in s0["selCls"]
+              and s0["barH"] <= 34 and s0["sw"] <= s0["cw"] + 1
+              and s0["docSw"] == s0["docCw"] == 1440 and s0["inBar"] and s0["inVw"]
+              and "가상 연습" in s0["ordMode"] and "대상 계좌:" in s0["ordAcct"]
+              and "가상 연습" in s0["ordSub"] and s0["acct"] == "dry"
+              and "수동 주문 계좌: 가상" in s0["tip"],
+              str(s0)[:520])
+
+        # 1) 드롭다운 → 오른쪽 호가 주문 칸 : 모의 (refresh 응답 전에도 즉시 표시·주문 대상이 바뀌는지 확인)
+        pg.select_option("#chartQuickAcct", "live")
+        imm = pg.evaluate(r"""(() => ({val: document.getElementById('chartQuickAcct').value, mode: mode,
+            smode: state && state.mode, vers: (document.getElementById('hdrVer') || {}).innerText || '',
+            ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
+            ordSub: (document.getElementById('ordMode') || {}).textContent || ''}))()""")
+        check("#4242 즉시성 — 드롭다운에서 고르는 순간(refresh 응답 전) 화면 모드·로컬 state.mode·오른쪽 호가 주문 실행 구분이 바로 모의로 바뀜(주문 계좌 판별 curModeName 호환)",
+              imm["val"] == "live" and imm["mode"] == "live" and imm["smode"] == "live"
+              and "모의 매매" in imm["ordMode"] and "모의" in imm["ordSub"],
+              str(imm)[:300])
+        pg.wait_for_function("state && state.mode==='live'", timeout=15000)
+        time.sleep(0.35)
+        s1 = pg.evaluate(r"""(() => {
+            const wrap = document.getElementById('chartQuickAcctWrap');
+            const sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, cls: wrap.className, selCls: sel.className, mode: mode, smode: state && state.mode,
+                    ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
+                    ordAcct: (document.getElementById('ordExecAcct') || {}).innerText || '',
+                    ordSub: (document.getElementById('ordMode') || {}).textContent || '',
+                    ls: localStorage.getItem('kisDashMode'), acct: ChartOrderLines.acctMode(),
+                    toast: document.getElementById('toast').innerText};
+        })()""")
+        check("#4242 양방향① 드롭다운에서 `모의` 선택 → 우측 호가 주문 실행 구분·계좌·배지·주문 대상 즉시 모의로 변경(파랑 mode-live) · 자동매매 시작/중지 없이 화면 실행 구분만 전환",
+              s1["val"] == "live" and "mode-live" in s1["cls"] and "mode-live" in s1["selCls"]
+              and s1["mode"] == "live" and s1["smode"] == "live" and s1["ls"] == "live" and s1["acct"] == "live"
+              and "모의 매매" in s1["ordMode"] and "대상 계좌:" in s1["ordAcct"]
+              and "모의" in s1["ordSub"] and "수동 주문 계좌" in s1["toast"],
+              str(s1)[:420])
+
+        # 2) 드롭다운 → 실전
+        pg.select_option("#chartQuickAcct", "real")
+        pg.wait_for_function("state && state.mode==='real'", timeout=15000)
+        time.sleep(0.35)
+        s2 = pg.evaluate(r"""(() => {
+            const wrap = document.getElementById('chartQuickAcctWrap');
+            const sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, cls: wrap.className, selCls: sel.className, mode: mode, smode: state && state.mode,
+                    ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
+                    ordAcct: (document.getElementById('ordExecAcct') || {}).innerText || '',
+                    ordSub: (document.getElementById('ordMode') || {}).textContent || '',
+                    acct: ChartOrderLines.acctMode(), toast: document.getElementById('toast').innerText};
+        })()""")
+        check("#4242 양방향② 드롭다운에서 `실전` 선택 → 우측 호가 주문 실행 구분 즉시 실전(빨강 mode-real) · 주문 대상 실전 모드",
+              s2["val"] == "real" and "mode-real" in s2["cls"] and "mode-real" in s2["selCls"]
+              and s2["mode"] == "real" and s2["smode"] == "real" and s2["acct"] == "real"
+              and "실전 매매" in s2["ordMode"] and "대상 계좌:" in s2["ordAcct"]
+              and "실전" in s2["ordSub"],
+              str(s2)[:420])
+
+        # 3) 역방향 — 오른쪽 호가 주문 칸의 실행 구분이 바뀌면(setMode · 계좌 선택/상태 갱신) 드롭다운도 즉시 따라간다
+        pg.evaluate("setModeQuiet('live')")
+        pg.wait_for_function("state && state.mode==='live'", timeout=15000)
+        time.sleep(0.35)
+        s3 = pg.evaluate(r"""(() => {
+            const wrap = document.getElementById('chartQuickAcctWrap');
+            const sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, cls: wrap.className, selCls: sel.className,
+                    ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
+                    ordSub: (document.getElementById('ordMode') || {}).textContent || ''};
+        })()""")
+        check("#4242 양방향③ 우측 호가 주문 칸에서 `모의`로 바뀌면(호가 주문 칸 계좌 선택·상태 갱신) #chartQuickBar 드롭다운도 즉시 모의·파랑 mode-live",
+              s3["val"] == "live" and "mode-live" in s3["cls"] and "mode-live" in s3["selCls"]
+              and "모의 매매" in s3["ordMode"] and "모의" in s3["ordSub"],
+              str(s3)[:300])
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.35)
+        s4 = pg.evaluate(r"""(() => {
+            const wrap = document.getElementById('chartQuickAcctWrap');
+            const sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, cls: wrap.className, ordMode: (document.getElementById('ordExecMode') || {}).innerText || ''};
+        })()""")
+        check("#4242 양방향④ 우측 호가 주문 칸에서 `가상`으로 바뀌면 드롭다운도 즉시 가상·초록 mode-dry",
+              s4["val"] == "dry" and "mode-dry" in s4["cls"] and "가상 연습" in s4["ordMode"],
+              str(s4)[:300])
+
+        # 4) 계좌(active account) 변경도 드롭다운 툴팁·표시에 즉시 반영 — state.keys.paper 활성 계좌를 바꾸고 paintOrdExec 호출
+        s5 = pg.evaluate(r"""(() => {
+            state.keys = state.keys || {};
+            state.keys.paper = {accounts: [{id: 'p1', label: '모의계좌', account: '50000000-01', has_key: true}], active: 'p1'};
+            setModeQuiet('live');
+            paintOrdExec();
+            const sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, tip: sel.title, ordAcct: (document.getElementById('ordExecAcct') || {}).innerText || ''};
+        })()""")
+        time.sleep(0.2)
+        check("#4242 호가 주문 칸 대상 계좌(모의계좌 · 50000000-01)가 드롭다운 툴팁에도 함께 표시 · 계좌 선택 변경 즉시 반영",
+              s5["val"] == "live" and "모의계좌" in s5["tip"] and "50000000-01" in s5["tip"]
+              and "모의계좌" in s5["ordAcct"] and "50000000-01" in s5["ordAcct"],
+              str(s5)[:320])
+
+        # 5) 390px 모바일 — 기존 줄바꿈 규칙 안에서 잘림 0 · 수동 계좌 드롭다운과 4개 드롭다운 모두 화면 안
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.9)
+        pg.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.3)
+        m390 = pg.evaluate(r"""(() => {
+            const R = e => { const b = e.getBoundingClientRect(); return {x: +b.x.toFixed(1), y: +b.y.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1), r: +b.right.toFixed(1)}; };
+            const q = s => document.querySelector(s);
+            const qb = q('#chartQuickBar'); const qbR = R(qb);
+            const acc = q('#chartQuickAcct'), accR = R(acc), lbl = q('.colq-man-lbl');
+            const sels = ['buy','sell','tp','sl'].map(k => { const e = q('#chartQuickSel_' + k); const r = R(e);
+                return {id: e.id, rect: r,
+                        inBar: r.x >= qbR.x - 0.5 && r.r <= qbR.r + 0.5 && r.w > 20 && r.h > 0,
+                        inVw: r.x >= 0 && r.r <= window.innerWidth + 0.5 && r.w > 20}; });
+            return {vw: window.innerWidth, docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth,
+                    qb: qbR, qbSw: qb.scrollWidth, qbCw: qb.clientWidth, qbH: Math.round(qbR.h),
+                    acc: {rect: accR, val: acc.value, inBar: accR.x >= qbR.x - 0.5 && accR.r <= qbR.r + 0.5 && accR.w > 20,
+                          inVw: accR.x >= 0 && accR.r <= window.innerWidth + 0.5},
+                    lbl: lbl ? {txt: lbl.innerText.trim(), r: R(lbl), disp: getComputedStyle(lbl).display} : null,
+                    sels: sels};
+        })()""")
+        check("#4242 390px 모바일 — #chartQuickBar 가로 넘침 0(scrollWidth ≤ clientWidth) · `수동:` 라벨과 계좌 드롭다운이 줄 안·화면 안에 잘림 없이 표시 · 매수·매도·익절·손절 4개 드롭다운도 모두 줄 안·화면 안",
+              m390["vw"] == 390 and m390["docSw"] == m390["docCw"] == 390
+              and m390["qbSw"] <= m390["qbCw"] + 1
+              and m390["lbl"] and m390["lbl"]["txt"] == "수동:" and m390["lbl"]["disp"] != "none"
+              and m390["acc"]["inBar"] and m390["acc"]["inVw"]
+              and all(s["inBar"] and s["inVw"] for s in m390["sels"]),
+              str({"qb": m390.get("qb"), "sw": m390.get("qbSw"), "cw": m390.get("qbCw"),
+                   "acc": m390.get("acc"), "lbl": m390.get("lbl")})[:460])
+        check("#4242 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4242 수동 계좌 드롭다운 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -3876,6 +4105,7 @@ def main():
     t7_mobile_390_snap_pct()
     t8_chart_refprice_3933()
     t9_daily_drawer_4144()
+    t10_quickbar_manual_acct_4242()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
