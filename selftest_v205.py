@@ -798,7 +798,7 @@ def t_ui_polish_static():
           and "종목을 누르거나 종목코드를 넣으면 <b>10호가</b>가 표시됩니다." in src, "")
     check("#3829~#3832 '봇' 글자 제거 — 화면 노출 문자열은 자동매매로 통일(상태·버튼·툴팁·확인창·알림) · 자동매매 시작/멈추기 · 프로그램 다시 켜기/끄기",
           '>자동매매 시작</button>' in src and '>자동매매 멈추기</button>' in src
-          and '<span>다시 켜기</span></button>' in src and '<span>끄기</span></button>' in src
+          and '<span>켜기</span></button>' in src and '<span>끄기</span></button>' in src
           and 'id="railBottom"' in src and 'id="railVersion"' in src
           and "자동매매가 실행 중입니다" in src and "실행 중인 자동매매가 없습니다." in src
           and "봇은 계속 동작" not in src and "봇은 지금도" not in src
