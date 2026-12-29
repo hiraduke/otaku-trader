@@ -30560,6 +30560,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "KisDashboard/" + VERSION
     sys_version = ""
     protocol_version = "HTTP/1.0"
+    _renew_cookie = ""      # #4132: 활동 시 슬라이딩 연장된 otk_session 쿠키(Set-Cookie) — 응답 헤더에 한 번만 붙인다
 
     @property
     def cfg(self):
@@ -30579,7 +30580,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Expires", "0")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        items = extra.items() if isinstance(extra, dict) else (extra or [])
+        items = list(extra.items()) if isinstance(extra, dict) else list(extra or [])
+        renew = getattr(self, "_renew_cookie", "") or ""
+        if renew and not any(str(k).lower() == "set-cookie" and "otk_session=" in str(v) for k, v in items):
+            items.append(("Set-Cookie", renew))
         for k, v in items:
             self.send_header(k, v)
         self.end_headers()
@@ -30763,6 +30767,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "role": "viewer",
                             "error": "조회 전용 권한으로는 쓸 수 없는 기능입니다. 운영자로 로그인해 주세요."}, 403)
                 return False
+        # #4132: 유효한 otk_session 쿠키로 인증된 활동이면 세션 만료를 now+30일로 슬라이딩 연장하고,
+        #        갱신 시 응답 Set-Cookie(Max-Age=2592000 · HttpOnly · SameSite · Secure 유지)로 새 쿠키를 내려
+        #        브라우저 쿠키가 만료되지 않게 한다. (기본 1시간 간격 · OTAKU_SESSION_SLIDE_SEC 로 조정)
+        if role and dash_role is not None:
+            tok = auth.parse_cookie(self.headers.get("Cookie"))
+            if tok:
+                try:
+                    slid = auth.slide_session_cookie(tok)
+                except Exception:
+                    slid = None
+                if slid and slid.get("renewed") and slid.get("value"):
+                    self._renew_cookie = auth.cookie_header(slid["value"], max_age=dash_auth.SESSION_TTL_SEC,
+                                                            secure=auth.is_https(self.headers))
         return True
 
     def _remote_guard(self, method, path, body=None):
@@ -31132,6 +31149,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         self._role = None
+        self._renew_cookie = ""
         if self._staff_public_get(path):
             return
         if not self._gate("GET", path):
@@ -31633,6 +31651,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._origin_ok():
             return self._err("허용되지 않은 출처입니다.", 403)
         self._role = None
+        self._renew_cookie = ""
         if self._staff_public_post(path):
             return
         if not self._gate("POST", path):
@@ -32890,12 +32909,8 @@ def shutdown_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
         except Exception:
             pass
     finally:
-        try:
-            auth = cfg.get("auth")
-            if auth is not None:
-                auth.sessions.end_all("session_end")
-        except Exception:
-            pass
+        # #4132: 서버 종료·재시작 뒤에도 유효한 로그인 세션(otk_session)은 로그아웃 전까지 유지한다.
+        #        (종료 시 세션을 끊지 않는다 — 명시적 로그아웃만 logout() 으로 즉시 무효화)
         try:
             tw = cfg.get("tick_writer")
             if tw is not None:
@@ -32991,12 +33006,8 @@ def restart_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
         except Exception:
             pass
     finally:
-        try:
-            auth = cfg.get("auth")
-            if auth is not None:
-                auth.sessions.end_all("session_end")
-        except Exception:
-            pass
+        # #4132: 서버 종료·재시작 뒤에도 유효한 로그인 세션(otk_session)은 로그아웃 전까지 유지한다.
+        #        (종료 시 세션을 끊지 않는다 — 명시적 로그아웃만 logout() 으로 즉시 무효화)
         try:
             tw = cfg.get("tick_writer")
             if tw is not None:
@@ -33367,12 +33378,8 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\n대시보드를 종료합니다.")
     finally:
-        try:
-            auth = cfg.get("auth")
-            if auth is not None:
-                auth.sessions.end_all("session_end")
-        except Exception:
-            pass
+        # #4132: 서버 종료·재시작 뒤에도 유효한 로그인 세션(otk_session)은 로그아웃 전까지 유지한다.
+        #        (종료 시 세션을 끊지 않는다 — 명시적 로그아웃만 logout() 으로 즉시 무효화)
         httpd.shutdown()
         httpd.server_close()
     return 0
