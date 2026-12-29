@@ -4228,6 +4228,232 @@ def t_pr4273_daily_buy_pid_index_tr(run_dir):
     bot2.store.conn.close()
 
 
+def t_pr5180_bars_cache_stats(run_dir):
+    print("\n[30] #5180·#5195 — bars_cache.db cache_stats 저장 카운터·single-flight·중복 인덱스 DROP INDEX 마이그레이션")
+    import threading
+    sys.path.insert(0, HERE)
+    import data_collector as dc
+    import web_dashboard as wd
+
+    tmp = os.path.join(WORK, "_pr5180")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    db = dc.cache_db_path(tmp)
+    os.makedirs(os.path.dirname(db), exist_ok=True)
+
+    # 1) 기존 DB(구 스키마) — PRIMARY KEY 중복 인덱스 3개 + 카운터 표·트리거 없음 + 행은 직접 INSERT
+    con = sqlite3.connect(db)
+    con.executescript(
+        "CREATE TABLE bars_daily (code TEXT NOT NULL, date TEXT NOT NULL, o REAL, h REAL, l REAL, c REAL, v REAL, t REAL, source TEXT, updated_at TEXT, PRIMARY KEY (code, date));"
+        "CREATE INDEX idx_bars_daily_code_date ON bars_daily (code, date);"
+        "CREATE TABLE bars_minute (code TEXT NOT NULL, tf TEXT NOT NULL, ts TEXT NOT NULL, o REAL, h REAL, l REAL, c REAL, v REAL, t REAL, source TEXT, updated_at TEXT, PRIMARY KEY (code, tf, ts));"
+        "CREATE INDEX idx_bars_minute_code_tf ON bars_minute (code, tf, ts);"
+        "CREATE TABLE symbols (code TEXT PRIMARY KEY, name TEXT, market TEXT, updated_at TEXT);"
+        "CREATE TABLE bars_nxt_minute (code TEXT NOT NULL, ts TEXT NOT NULL, o REAL, h REAL, l REAL, c REAL, v REAL, t REAL, source TEXT, updated_at TEXT, PRIMARY KEY (code, ts));"
+        "CREATE INDEX idx_bars_nxt_minute_code_ts ON bars_nxt_minute (code, ts);"
+    )
+    con.executemany("INSERT OR REPLACE INTO bars_daily VALUES (?,?,1,2,1,2,10,20,'old','')",
+                    [("A", "20261216"), ("A", "20261217"), ("B", "20261215")])
+    con.executemany("INSERT OR REPLACE INTO bars_minute VALUES (?,?,?,1,2,1,2,10,20,'old','')",
+                    [("A", "1m", "202612160900"), ("A", "1m", "202612160901"), ("A", "5m", "202612160900"),
+                     ("B", "1m", "202612170900"), ("A", "60m", "202612161000")])
+    con.executemany("INSERT OR REPLACE INTO bars_nxt_minute VALUES (?,?,1,2,1,2,10,20,'old','')",
+                    [("A", "202612161540"), ("B", "202612161540")])
+    con.executemany("INSERT OR REPLACE INTO symbols VALUES (?,?,?,?)",
+                    [("000001", "가", "KOSPI", ""), ("000002", "나", "KOSDAQ", "")])
+    con.commit()
+    con.close()
+
+    def _raw(dbpath):
+        c = sqlite3.connect(dbpath)
+        try:
+            def _one(q):
+                r = c.execute(q).fetchone()
+                return int((r[0] or 0) if r else 0)
+            return {"daily_rows": _one("SELECT COUNT(*) FROM bars_daily"),
+                    "daily_codes": _one("SELECT COUNT(DISTINCT code) FROM bars_daily"),
+                    "minute_rows": _one("SELECT COUNT(*) FROM bars_minute WHERE tf='1m'"),
+                    "daily_5m_rows": _one("SELECT COUNT(*) FROM bars_minute WHERE tf='5m'"),
+                    "minute_60m_rows": _one("SELECT COUNT(*) FROM bars_minute WHERE tf='60m'"),
+                    "nxt_rows": _one("SELECT COUNT(*) FROM bars_nxt_minute"),
+                    "minute_codes": _one("SELECT COUNT(DISTINCT code) FROM bars_minute"),
+                    "universe": _one("SELECT COUNT(*) FROM symbols"),
+                    "latest_daily_date": c.execute("SELECT MAX(date) FROM bars_daily").fetchone()[0] or "",
+                    "latest_minute_ts": c.execute("SELECT MAX(ts) FROM bars_minute").fetchone()[0] or ""}
+        finally:
+            c.close()
+
+    def _same(a, b):
+        return all(a.get(k) == b.get(k) for k in b)
+
+    dc.clear_cache_stats()
+    st0 = dc.cache_stats(tmp, force=True)
+    raw0 = _raw(db)
+    check("#5180 기존 DB 최초 초기화 — 전수 COUNT 1회로 저장 카운터 생성 · 실제 COUNT(*)·COUNT(DISTINCT)·MAX 와 모두 일치",
+          _same(st0, raw0), f"st={ {k: st0.get(k) for k in raw0} } raw={raw0}")
+    c = sqlite3.connect(db)
+    idx_names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index' "
+                                         "AND tbl_name IN ('bars_daily','bars_minute','bars_nxt_minute')").fetchall()}
+    trg_names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()}
+    c.close()
+    want_auto = {"sqlite_autoindex_bars_daily_1", "sqlite_autoindex_bars_minute_1", "sqlite_autoindex_bars_nxt_minute_1"}
+    check("#5195 DROP INDEX IF EXISTS 마이그레이션 — 기존 DB 의 중복 인덱스 3개 제거 · PRIMARY KEY 자동 인덱스는 유지",
+          not (set(dc.REDUNDANT_CACHE_INDEXES) & idx_names) and want_auto <= idx_names,
+          str(sorted(idx_names)))
+    want_trg = {"trg_cache_stats_daily_ai", "trg_cache_stats_daily_ad", "trg_cache_stats_minute_ai",
+                "trg_cache_stats_minute_ad", "trg_cache_stats_nxt_ai", "trg_cache_stats_nxt_ad",
+                "trg_cache_stats_symbols_ai", "trg_cache_stats_symbols_ad"}
+    check("#5180 증분 카운터 트리거 설치 — bars_daily·bars_minute·bars_nxt_minute·symbols INSERT/DELETE 트리거 8개",
+          want_trg <= trg_names and len(trg_names) == 8, str(sorted(trg_names)))
+
+    # 2) O(1) 조회 — 초기화된 DB 에서는 COUNT(*)/COUNT(DISTINCT)/MAX 전수 스캔 SQL 이 전혀 실행되지 않는다
+    sqls = []
+    orig_connect = dc.connect
+
+    def _traced_connect(p):
+        cn = orig_connect(p)
+        cn.set_trace_callback(lambda s: sqls.append(str(s)))
+        return cn
+
+    dc.connect = _traced_connect
+    try:
+        st_again = dc.cache_stats(tmp, force=True)
+    finally:
+        dc.connect = orig_connect
+    check("#5180 cache_stats O(1) — 카운터가 있으면 COUNT(*)/COUNT(DISTINCT)/MAX 전수 스캔 없이 cache_stats_meta 만 읽는다",
+          _same(st_again, raw0) and not any("COUNT(" in s.upper() for s in sqls)
+          and not any("MAX(" in s.upper() for s in sqls), f"sqls={sqls[:5]}")
+
+    # 3) 쓰기 후 증분 정확도 — 같은 PK upsert(변화 없음)·새 날짜/종목 추가·1m/5m/60m·NXT·symbols
+    dc.save_daily_bars_counted(db, "A", [{"d": "20261217", "o": 9, "h": 9, "l": 9, "c": 9, "v": 9}], "naver")
+    dc.save_daily_bars_counted(db, "C", [{"d": "20261218", "o": 9, "h": 9, "l": 9, "c": 9, "v": 9}], "naver")
+    dc.save_daily_bars(db, "A", [{"d": "20261216", "o": 7, "h": 7, "l": 7, "c": 7, "v": 7}], "naver")
+    dc.save_minute_bars(db, "C", [{"ts": "202612180901", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1},
+                                  {"ts": "202612180902", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}], "naver")
+    dc.save_minute_tf(db, "A", "60m", [{"ts": "202612171000", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}], "naver")
+    dc.upsert_live_minute_bar(tmp, "C", {"ts": "202612180901", "o": 2, "h": 2, "l": 2, "c": 2, "v": 2})
+    dc.save_nxt_minute(db, "C", [{"ts": "202612181540", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}], "naver")
+    dc.save_universe(db, [{"code": "000001", "name": "가2", "market": "KOSPI"},
+                          {"code": "000003", "name": "다", "market": "KOSPI"}])
+    st1 = dc.cache_stats(tmp, force=True)
+    raw1 = _raw(db)
+    check("#5180 증분 카운터 정확도 — upsert 갱신은 수 변화 없음 · 새 행/새 종목만 +1 (일봉·1m·5m·60m·NXT·symbols 전 항목 실제 COUNT 와 일치)",
+          _same(st1, raw1) and st1["daily_rows"] == 4 and st1["daily_codes"] == 3 and st1["minute_rows"] == 5
+          and st1["daily_5m_rows"] == 2 and st1["minute_60m_rows"] == 2 and st1["nxt_rows"] == 3
+          and st1["universe"] == 3 and st1["latest_daily_date"] == "20261218"
+          and st1["latest_minute_ts"] == "202612180902",
+          f"st={ {k: st1.get(k) for k in raw1} } raw={raw1}")
+
+    # 4) 삭제 — 종목 일봉 DELETE(권리 보류 무효화 경로) · 최신 행 삭제 시 MAX 재계산
+    c = sqlite3.connect(db)
+    c.execute("DELETE FROM bars_daily WHERE UPPER(code)=?", ("C",)); c.commit()
+    st2 = dc.cache_stats(tmp, force=True)
+    raw2 = _raw(db)
+    check("#5180 DELETE 트리거 — 종목 일봉 삭제 시 daily_rows·daily_codes·latest_daily_date 감소/재계산",
+          _same(st2, raw2) and st2["daily_rows"] == 3 and st2["daily_codes"] == 2
+          and st2["latest_daily_date"] == "20261217",
+          f"{st2.get('daily_rows')}/{st2.get('daily_codes')}/{st2.get('latest_daily_date')} raw={raw2}")
+    c.execute("DELETE FROM bars_minute WHERE code='C' AND tf='1m' AND ts='202612180902'"); c.commit()
+    c.execute("DELETE FROM bars_nxt_minute WHERE code='C'"); c.commit()
+    c.execute("DELETE FROM symbols WHERE code='000003'"); c.commit()
+    st2b = dc.cache_stats(tmp, force=True)
+    check("#5180 DELETE 트리거 — 분봉·NXT·symbols 삭제도 즉시 반영(전 항목 실제 COUNT 와 일치)",
+          _same(st2b, _raw(db)) and st2b["minute_rows"] == 4 and st2b["nxt_rows"] == 2 and st2b["universe"] == 2,
+          f"1m={st2b.get('minute_rows')} nxt={st2b.get('nxt_rows')} uni={st2b.get('universe')}")
+    c.close()
+
+    # 5) 카운터 손상 시 자동 복구(전수 1회 재계산) — 안전 초기화
+    c = sqlite3.connect(db)
+    c.execute("DELETE FROM cache_stats_meta WHERE k='minute_rows'"); c.commit()
+    c.close()
+    st3 = dc.cache_stats(tmp, force=True)
+    check("#5180 카운터 누락/손상 시 자동 재계산 — meta 가 불완전하면 전수 COUNT 로 다시 채워 실제 값과 일치",
+          _same(st3, _raw(db)) and st3["minute_rows"] == 4, str(st3.get("minute_rows")))
+
+    # 6) single-flight — 같은 DB 를 동시에 여러 요청이 불러도 실제 계산은 1회, 모두 같은 결과
+    sf_dir = os.path.join(tmp, "singleflight")
+    shutil.rmtree(sf_dir, ignore_errors=True)
+    os.makedirs(sf_dir, exist_ok=True)
+    sf_db = dc.cache_db_path(sf_dir)
+    dc.save_daily_bars_counted(sf_db, "005930", [{"d": "20261216", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10}], "naver")
+    dc.clear_cache_stats()
+    orig_compute = dc._cache_stats_compute
+    seen = {"n": 0}
+    seen_lock = threading.Lock()
+
+    def _slow_compute(dbpath):
+        with seen_lock:
+            seen["n"] += 1
+        time.sleep(0.35)
+        return orig_compute(dbpath)
+
+    dc._cache_stats_compute = _slow_compute
+    dc.CACHE_STATS_COMPUTE_COUNT = 0
+    gate = threading.Barrier(9)
+    out = []
+    errs = []
+
+    def _worker(force):
+        try:
+            gate.wait(timeout=5)
+            out.append(dc.cache_stats(sf_dir, force=force, ttl=None if force else 0))
+        except Exception as e:
+            errs.append(f"{type(e).__name__}: {e}")
+
+    th = [threading.Thread(target=_worker, args=(True,)) for _ in range(6)] + \
+         [threading.Thread(target=_worker, args=(False,)) for _ in range(3)]
+    t0 = time.monotonic()
+    for t in th:
+        t.start()
+    for t in th:
+        t.join(timeout=10)
+    elapsed = time.monotonic() - t0
+    dc._cache_stats_compute = orig_compute
+    check("#5180 single-flight — 동시 9요청(force 6·ttl=0 3)도 실제 계산 1회 · 전부 같은 결과 · 완료 후 in-flight 정리",
+          seen["n"] == 1 and dc.CACHE_STATS_COMPUTE_COUNT == 1 and len(out) == 9 and not errs
+          and all(o.get("daily_rows") == 1 for o in out) and not dc.CACHE_STATS_INFLIGHT,
+          f"compute={seen['n']} count={dc.CACHE_STATS_COMPUTE_COUNT} out={len(out)} errs={errs[:2]} elapsed={elapsed:.2f}s")
+
+    # 7) /api/collect_status · /api/nightly_status — 같은 캐시 통계를 공유하고 status() 가 준 cache 를 다시 계산하지 않는다
+    dc.clear_cache_stats(sf_dir)
+    dc.CACHE_STATS_COMPUTE_COUNT = 0
+    c_svc = dc.CollectorService(sf_dir, lambda: [], lambda: {})
+    n_svc = dc.NightlyBackupService(sf_dir, settings_getter=lambda: {})
+    s1 = c_svc.status()
+    s2 = n_svc.status()
+    check("#5180 /api/collect_status·/api/nightly_status 중복 계산 제거 — 두 서비스 상태를 연달아 불러도 cache_stats 실제 계산 1회·같은 값",
+          dc.CACHE_STATS_COMPUTE_COUNT == 1 and s1["cache"]["daily_rows"] == 1 and s2["cache"]["daily_rows"] == 1
+          and s1["cache"]["daily_codes"] == s2["cache"]["daily_codes"] == 1,
+          f"compute={dc.CACHE_STATS_COMPUTE_COUNT}")
+    orig_cs = dc.cache_stats
+    cs_calls = {"n": 0}
+
+    def _counting_cs(*a, **kw):
+        cs_calls["n"] += 1
+        return orig_cs(*a, **kw)
+
+    dc.cache_stats = _counting_cs
+    orig_ws = wd.build_ws_status
+    wd.build_ws_status = lambda cfg: {"connected": False}
+    try:
+        r = wd.build_collect_status({"collector": c_svc, "data_dir": sf_dir})
+    finally:
+        dc.cache_stats = orig_cs
+        wd.build_ws_status = orig_ws
+    check("#5180 build_collect_status — CollectorService.status() 가 이미 담은 cache 를 다시 부르지 않는다(cache_stats 호출 1회)",
+          cs_calls["n"] == 1 and (r.get("cache") or {}).get("daily_rows") == 1, f"calls={cs_calls['n']}")
+
+    # 8) 실제 서버 응답 — /api/nightly_status 도 cache 통계를 같은 형식으로 싣는다
+    st, nb, _ = get("/api/nightly_status")
+    st_c, cs, _ = get("/api/collect_status")
+    nc = nb.get("cache") or {}
+    cc = cs.get("cache") or {}
+    keys = ("daily_rows", "minute_rows", "daily_5m_rows", "minute_60m_rows", "nxt_rows", "size_kb")
+    check("GET /api/nightly_status · /api/collect_status — 두 응답 모두 같은 형식의 cache 통계 포함(저장 카운터 기반)",
+          st == 200 and st_c == 200 and all(k in nc for k in keys) and all(k in cc for k in keys),
+          f"nightly={st} collect={st_c} keys={sorted(nc)[:8]}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -4288,6 +4514,7 @@ def main():
         t_pr108_followup_3828(run)
         t_pr4130_botrunner_paths(run)
         t_pr4273_daily_buy_pid_index_tr(run)
+        t_pr5180_bars_cache_stats(run)
     finally:
         dash.terminate()
         mock.terminate()

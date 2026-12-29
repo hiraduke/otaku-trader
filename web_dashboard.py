@@ -9130,7 +9130,10 @@ def build_collect_status(cfg, log_query=None, themes=False, minutes=False, minut
     st = svc.status()
     st["ws"] = build_ws_status(cfg)
     if data_collector is not None:
-        st["cache"] = data_collector.cache_stats(cfg["data_dir"])
+        # #5180: svc.status() 가 이미 cache 통계를 담고 있다 — 같은 요청에서 cache_stats() 를 두 번 부르지 않는다.
+        #        (CollectorService·NightlyBackupService 가 같은 DB 를 공유 메모·single-flight 로 한 번만 계산한다)
+        if "cache" not in st:
+            st["cache"] = data_collector.cache_stats(cfg["data_dir"])
         # #4928~#4934: 데이터 다운로드 로그(읽기 전용) — ?log=1 일 때만 싣는다(3초 폴링 응답은 가볍게 유지)
         if log_query is not None:
             try:
