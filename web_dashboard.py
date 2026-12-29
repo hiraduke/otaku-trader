@@ -11671,6 +11671,12 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-info .ch-ti-r .v{margin-left:auto;color:#e6edf5;font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .ch-info .ch-ti-dot{width:7px;height:7px;border-radius:2px;flex:0 0 auto;display:inline-block}
 .ch-info .ch-ti-sep{height:1px;background:rgba(160,180,210,.16);margin:3px 0}
+/* #4946 호버 정보창 접기/펼치기 토글 — 헤더 우측 작은 버튼 · 접힌 상태는 헤더 줄만 남기고 본문을 숨김 */
+.ch-info .ch-ti-toggle{flex:0 0 auto;align-self:center;width:16px;height:16px;min-height:0;padding:0;margin:0 0 0 auto;display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(160,180,210,.3);border-radius:3px;background:rgba(255,255,255,.04);color:#9fb0c3;font-size:12px;font-weight:700;line-height:1;cursor:pointer;font-family:ui-monospace,Menlo,monospace}
+.ch-info .ch-ti-toggle:hover,.ch-info .ch-ti-toggle:focus-visible{background:#2a3a4d;color:#fff;border-color:#4a5f78}
+.ch-info .ch-ti-h .chg + .ch-ti-toggle{margin-left:2px}
+.ch-info.ch-info-float.collapsed .ch-ti-body{display:none}
+.ch-info.ch-info-float.collapsed .ch-ti-h{padding-bottom:0;margin-bottom:0;border-bottom:0}
 /* #2941 5번: 상단 컨트롤 바 정리 — 진입가·평단·손절·거래대금 기준·하단 선택을 범례 줄 오른쪽에 한 묶음으로 */
 .ch-checks{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:2px;white-space:nowrap;flex:0 0 auto;padding-left:8px;margin-left:2px;border-left:1px solid var(--line2)}
 .ch-checks label{display:inline-flex;align-items:center;gap:3px;cursor:pointer;user-select:none;white-space:nowrap;font-size:12px;color:var(--muted)}
@@ -19334,6 +19340,7 @@ async function loadDailyDrawer(code){
     const r = await api(`/api/chart?code=${encodeURIComponent(sym)}&mode=${mode}&days=2500&tf=D`);
     if (seq !== DCH_LOAD.seq) return;
     DCH.data = r; DCH.symbol = sym; DCH.view = null; DCH.series = {}; DCH._sig = "";
+    DCH.follow = true; DCH.yScale = 1; DCH.selBox = null;
     const em = $("dChartEmpty"); if (em) em.hidden = true;
     chDailyUpdateHandle();
     drawDailyDrawer(true);
@@ -20382,6 +20389,32 @@ function chInfoIndRows(idx){
   });
   return out.join("");
 }
+/* #4946 차트 호버 정보창 접기/펼치기 — 헤더 줄(날짜·등락률·토글)만 남기고 본문 행을 접는다. 상태는 localStorage(kisDashChartInfoCollapsed)에 저장 */
+const CH_INFO_UI = {KEY: "kisDashChartInfoCollapsed", collapsed: false};
+try { CH_INFO_UI.collapsed = localStorage.getItem(CH_INFO_UI.KEY) === "1"; } catch(e){}
+function chInfoToggleTitle(){ return CH_INFO_UI.collapsed ? "정보창 펼치기" : "정보창 접기"; }
+function chInfoToggleHtml(){
+  const t = chInfoToggleTitle();
+  return `<button type="button" class="ch-ti-toggle" id="chHoverToggle" title="${t}" aria-label="${t}" aria-expanded="${CH_INFO_UI.collapsed ? "false" : "true"}">${CH_INFO_UI.collapsed ? "+" : "−"}</button>`;
+}
+function chInfoSyncCollapsed(){
+  const host = $("chHover"); if (!host) return;
+  host.classList.toggle("collapsed", !!CH_INFO_UI.collapsed);
+  const btn = $("chHoverToggle");
+  if (btn){
+    const t = chInfoToggleTitle();
+    btn.textContent = CH_INFO_UI.collapsed ? "+" : "−";
+    btn.title = t; btn.setAttribute("aria-label", t);
+    btn.setAttribute("aria-expanded", CH_INFO_UI.collapsed ? "false" : "true");
+  }
+}
+function chInfoSetCollapsed(v, save){
+  CH_INFO_UI.collapsed = !!v;
+  if (save){ try { localStorage.setItem(CH_INFO_UI.KEY, CH_INFO_UI.collapsed ? "1" : "0"); } catch(e){} }
+  chInfoSyncCollapsed();
+  try { chartInfoApplyPos(); } catch(e){}
+  try { chHoverRelayoutOrderTags(); } catch(e){}
+}
 function chInfoBar(b, prev, tag, idx){
   if (!b) return "";
   const chg = (prev && prev.c) ? (b.c/prev.c - 1) * 100 : null;
@@ -20393,16 +20426,18 @@ function chInfoBar(b, prev, tag, idx){
     : (tf0 === "M" ? `${dts.slice(0,4)}.${dts.slice(4,6)}` : `${dts.slice(0,4)}.${dts.slice(4,6)}.${dts.slice(6,8)}`);
   const chgHtml = chg == null ? "" : `<span class="chg ${chg>=0?"up":"down"}">${chg>=0?"+":""}${chg.toFixed(2)}%</span>`;
   const indHtml = (typeof idx === "number" && idx >= 0) ? chInfoIndRows(idx) : "";
-  return `<div class="ch-ti-h"><b>${esc(dd)}</b>${tag ? `<span class="tf">${esc(tag)}</span>` : ""}${chgHtml}</div>` +
-    `<div class="ch-ti-ohlc">` +
-      `<span><i class="k">시</i><b class="v">${px(b.o)}</b></span>` +
-      `<span><i class="k">고</i><b class="v">${px(b.h)}</b></span>` +
-      `<span><i class="k">저</i><b class="v">${px(b.l)}</b></span>` +
-      `<span><i class="k">종</i><b class="v">${px(b.c)}</b></span>` +
-    `</div>` +
-    `<div class="ch-ti-r"><span class="k">거래량</span><span class="v">${px(b.v)}</span></div>` +
-    `<div class="ch-ti-r"><span class="k">거래대금</span><span class="v">${eok(tv)}</span></div>` +
-    (indHtml ? `<div class="ch-ti-sep"></div>${indHtml}` : "");
+  return `<div class="ch-ti-h"><b>${esc(dd)}</b>${tag ? `<span class="tf">${esc(tag)}</span>` : ""}${chgHtml}${chInfoToggleHtml()}</div>` +
+    `<div class="ch-ti-body">` +
+      `<div class="ch-ti-ohlc">` +
+        `<span><i class="k">시</i><b class="v">${px(b.o)}</b></span>` +
+        `<span><i class="k">고</i><b class="v">${px(b.h)}</b></span>` +
+        `<span><i class="k">저</i><b class="v">${px(b.l)}</b></span>` +
+        `<span><i class="k">종</i><b class="v">${px(b.c)}</b></span>` +
+      `</div>` +
+      `<div class="ch-ti-r"><span class="k">거래량</span><span class="v">${px(b.v)}</span></div>` +
+      `<div class="ch-ti-r"><span class="k">거래대금</span><span class="v">${eok(tv)}</span></div>` +
+      (indHtml ? `<div class="ch-ti-sep"></div>${indHtml}` : "") +
+    `</div>`;
 }
 /* #4077~#4092: 차트 타점 안내 — 봉(캔들)과 삼각형 포인트를 분리한다.
    · 봉 호버: 날짜·시·고·저·종·대금·거래량 줄만 (OHLC)
@@ -20495,6 +20530,7 @@ function paintChartInfo(idx, hm){
   }
   host.classList.remove("mk-only");
   const b = d.bars[idx];
+  host.classList.toggle("collapsed", !!CH_INFO_UI.collapsed);
   host.innerHTML = chInfoBar(b, d.bars[idx-1], "", idx);
   chartInfoApplyPos();   // #4739 내용이 바뀜에 따라 크기가 달라져도 왼쪽 경계·차트 안으로 클램프 유지
   chHoverRelayoutOrderTags();
@@ -20664,6 +20700,7 @@ function positionChartInfo(ev){
   const host = $("chHover"); if (!host) return;
   let drag = null;
   host.addEventListener("pointerdown", ev => {
+    if (ev.target && ev.target.closest && ev.target.closest(".ch-ti-toggle")){ ev.stopPropagation(); return; }
     if (ev.button != null && ev.button !== 0) return;
     if (host.hidden) return;
     const box = $("chartBox"); if (!box) return;
@@ -20692,7 +20729,18 @@ function positionChartInfo(ev){
   };
   host.addEventListener("pointerup", end);
   host.addEventListener("pointercancel", end);
+  /* #4946 접기/펼치기 토글 — mousedown/pointerdown 이 드래그로 번지지 않게 막고 클릭만 처리한다 */
+  host.addEventListener("mousedown", ev => {
+    if (ev.target && ev.target.closest && ev.target.closest(".ch-ti-toggle")) ev.stopPropagation();
+  });
+  host.addEventListener("click", ev => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest(".ch-ti-toggle") : null;
+    if (!btn) return;
+    ev.preventDefault(); ev.stopPropagation();
+    chInfoSetCollapsed(!CH_INFO_UI.collapsed, true);
+  });
   host.addEventListener("dblclick", ev => {
+    if (ev.target && ev.target.closest && ev.target.closest(".ch-ti-toggle")) return;
     ev.preventDefault(); ev.stopPropagation();
     CH.hoverPos = null;
     chartInfoApplyPos();
@@ -21028,6 +21076,211 @@ function bindChartTouch(cv, o){
       drawChart();
     },
     onTap: x => { try { chPickMarker({clientX: x}); } catch(e){} },
+  });
+})();
+/* #4944·#4951 좌측 일봉(D) 패널 마우스 조작 — 메인 차트와 같은 왼쪽 드래그 축소·오른쪽 드래그 확대 · 우측 가격축 상하 드래그 세로 폭 · 휠 확대/축소 · Shift+드래그/가로휠 좌우 이동 · 더블클릭 기본 보기 복귀 */
+function chDailyViewState(){
+  const cv = $("dChart"), d = DCH.data;
+  if (!cv || !d || !d.bars || !d.bars.length) return null;
+  const rect = cv.getBoundingClientRect();
+  const g = DCH._geom || {};
+  const PL = (g.PL != null) ? g.PL : 12, PR = (g.PR != null) ? g.PR : 100;
+  const plotW = Math.max(40, (g.plotW > 0) ? g.plotW : rect.width - PL - PR);
+  const total = d.bars.length;
+  if (!DCH.view) DCH.view = {start: 0, count: total};
+  const minCount = Math.min(total, mainMinBars(plotW));
+  return {cv: cv, rect: rect, plotW: plotW, PL: PL, PR: PR, total: total, minCount: minCount};
+}
+function chDailySetView(start, count, follow){
+  const st = chDailyViewState(); if (!st) return;
+  const nc = Math.max(st.minCount, Math.min(st.total, Math.round(Number(count) || st.total)));
+  let ns = Math.round(Number(start) || 0);
+  if (!isFinite(ns)) ns = Math.max(0, st.total - nc);
+  ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+  DCH.view = {start: ns, count: nc, total: st.total};
+  DCH.follow = (follow != null) ? !!follow : (ns >= Math.max(0, st.total - nc));
+  DCH.selBox = null;
+  drawChart({daily: true});
+}
+function chDailyZoom(factor, anchorRel){
+  const st = chDailyViewState(); if (!st) return;
+  const v = DCH.view || {start: 0, count: st.total};
+  const rel = anchorRel == null ? 0.5 : Math.max(0, Math.min(1, Number(anchorRel) || 0));
+  const nc = Math.max(st.minCount, Math.min(st.total, Math.round(v.count * factor)));
+  if (nc === v.count) return;
+  const anchor = v.start + rel * v.count;
+  const ns = Math.max(0, Math.min(Math.max(0, st.total - nc), Math.round(anchor - rel * nc)));
+  chDailySetView(ns, nc, ns >= Math.max(0, st.total - nc));
+}
+function chDailyPanBars(delta){
+  const st = chDailyViewState(); if (!st) return;
+  const v = DCH.view || {start: 0, count: st.total};
+  const maxStart = Math.max(0, st.total - v.count);
+  const ns = Math.max(0, Math.min(maxStart, Math.round(v.start + delta)));
+  if (ns === v.start) return;
+  chDailySetView(ns, v.count, ns >= maxStart);
+}
+function chDailyResetView(){
+  if (!DCH.data || !DCH.data.bars || !DCH.data.bars.length) return;
+  DCH.view = null; DCH.follow = true; DCH.yScale = 1; DCH.selBox = null;
+  drawChart({daily: true});
+}
+function chDailyApplyDragZoom(d0, ev){
+  const st = chDailyViewState(); if (!st) return;
+  const v0 = DCH.view || {start: 0, count: st.total};
+  const dx = ev.clientX - d0.x;
+  if (!dx){ drawChart({daily: true}); return; }
+  if (dx > 0){
+    const sb = d0.selBox || DCH.selBox;
+    if (!sb){ drawChart({daily: true}); return; }
+    const plotX0 = Math.max(0, Math.min(st.plotW, Math.min(sb.x0, sb.x1) - st.PL));
+    const plotX1 = Math.max(0, Math.min(st.plotW, Math.max(sb.x0, sb.x1) - st.PL));
+    const rel0 = plotX0 / st.plotW, rel1 = plotX1 / st.plotW;
+    if (rel1 - rel0 < 0.002){ DCH.selBox = null; drawChart({daily: true}); return; }
+    let ns = v0.start + Math.floor(rel0 * v0.count);
+    let nc = Math.max(1, Math.ceil((rel1 - rel0) * v0.count));
+    if (nc < st.minCount){ const mid = ns + nc / 2; nc = st.minCount; ns = Math.round(mid - nc / 2); }
+    ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+    DCH.view = {start: ns, count: nc, total: st.total};
+    DCH.follow = (ns + nc >= st.total);
+  } else {
+    const rel = Math.max(0, Math.min(1, (d0.x - d0.rectLeft - st.PL) / st.plotW));
+    const ratio = Math.max(0.02, Math.abs(dx) / st.plotW);
+    const nc = Math.max(st.minCount, Math.min(st.total, Math.round(v0.count * Math.exp(ratio * 1.8))));
+    if (nc <= v0.count){ DCH.selBox = null; drawChart({daily: true}); return; }
+    const anchor = v0.start + rel * v0.count;
+    let ns = Math.round(anchor - rel * nc);
+    ns = Math.max(0, Math.min(Math.max(0, st.total - nc), ns));
+    DCH.view = {start: ns, count: nc, total: st.total};
+    DCH.follow = (ns >= Math.max(0, st.total - nc));
+  }
+  DCH.selBox = null;
+  drawChart({daily: true});
+}
+(function bindDailyChartEvents(){
+  const cv = $("dChart"), box = $("dChartBox");
+  if (!cv || !box) return;
+  cv.style.cursor = "crosshair";
+  cv.title = "일봉 차트 — 드래그: 오른쪽 확대 / 왼쪽 축소 · 휠: 확대·축소 · Shift+드래그·가로 휠: 좌우 이동 · 더블클릭: 초기화";
+  cv.addEventListener("wheel", ev => {
+    if (!DCH.data || !DCH.data.bars || !DCH.data.bars.length) return;
+    ev.preventDefault();
+    const rect = cv.getBoundingClientRect();
+    const g = DCH._geom || {};
+    const PL = (g.PL != null) ? g.PL : 12, PR = (g.PR != null) ? g.PR : 100;
+    const plotW = Math.max(40, (g.plotW > 0) ? g.plotW : rect.width - PL - PR);
+    const rawY = ev.deltaY || 0, rawX = ev.deltaX || 0;
+    const mag = Math.max(1, Math.min(6, Math.round(Math.max(Math.abs(rawX), Math.abs(rawY)) / 100) || 1));
+    if (ev.shiftKey || (Math.abs(rawX) > Math.abs(rawY))){
+      const raw = (Math.abs(rawX) > Math.abs(rawY)) ? rawX : rawY;
+      if (!raw) return;
+      const v = DCH.view || {start: 0, count: DCH.data.bars.length};
+      const slot = Math.max(1, plotW / Math.max(1, v.count));
+      const shift = (raw > 0 ? 1 : -1) * Math.max(mag, Math.round(24 / slot) * mag);
+      chDailyPanBars(shift);
+      return;
+    }
+    if (!rawY) return;
+    const rel = Math.max(0, Math.min(1, (ev.clientX - rect.left - PL) / plotW));
+    const factor = rawY > 0 ? Math.pow(1.18, mag) : Math.pow(1 / 1.18, mag);
+    chDailyZoom(factor, rel);
+  }, {passive: false});
+  let drag = null;
+  cv.addEventListener("mousedown", ev => {
+    if (!DCH.data || !DCH.data.bars || !DCH.data.bars.length) return;
+    if (ev.button !== 0 && ev.button !== 1) return;
+    const st = chDailyViewState(); if (!st) return;
+    if (!DCH.view) DCH.view = {start: 0, count: st.total};
+    const rect = cv.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    let kind = "select";
+    if (ev.button === 1 || ev.shiftKey) kind = "pan";
+    else if (mx >= st.PL + st.plotW) kind = "yzoom";
+    drag = {kind: kind, x: ev.clientX, y: ev.clientY, start: DCH.view.start, count: DCH.view.count,
+            ys: Number(DCH.yScale || 1), rectLeft: rect.left, moved: false, dir: 0, selBox: null};
+    DCH.selBox = null;
+    cv.style.cursor = kind === "select" ? "crosshair" : (kind === "pan" ? "ew-resize" : "ns-resize");
+    ev.preventDefault();
+  });
+  window.addEventListener("mousemove", ev => {
+    if (!drag || !DCH.view || !DCH.data) return;
+    const rect = cv.getBoundingClientRect();
+    if (drag.kind === "yzoom"){
+      const dy = ev.clientY - drag.y;
+      if (Math.abs(dy) > 1) drag.moved = true;
+      DCH.yScale = Math.max(0.3, Math.min(6, drag.ys * Math.exp(dy / 220)));
+      drawChart({daily: true}); return;
+    }
+    const dx = ev.clientX - drag.x;
+    if (Math.abs(dx) <= 3) return;
+    drag.moved = true;
+    const st = chDailyViewState(); if (!st) return;
+    if (drag.kind === "pan"){
+      const slot = Math.max(1, st.plotW / Math.max(1, DCH.view.count));
+      const shift = Math.round(-dx / slot);
+      const maxStart = Math.max(0, st.total - DCH.view.count);
+      const ns = Math.max(0, Math.min(maxStart, drag.start + shift));
+      DCH.view = {start: ns, count: DCH.view.count, total: st.total};
+      DCH.follow = (ns >= maxStart);
+      DCH.selBox = null;
+      drawChart({daily: true}); return;
+    }
+    drag.dir = dx > 0 ? 1 : -1;
+    if (dx < 0){
+      const total = (DCH.data.bars || []).length;
+      if (DCH.view.count >= total && DCH.view.start <= 0){
+        drag.selBox = null;
+        if (DCH.selBox){ DCH.selBox = null; drawChart({daily: true}); }
+        return;
+      }
+    }
+    const x0 = Math.max(st.PL, Math.min(st.PL + st.plotW, drag.x - rect.left));
+    const x1 = Math.max(st.PL, Math.min(st.PL + st.plotW, ev.clientX - rect.left));
+    drag.selBox = {x0: Math.min(x0, x1), x1: Math.max(x0, x1), dir: dx > 0 ? 1 : -1};
+    DCH.selBox = drag.selBox;
+    drawChart({daily: true});
+  });
+  window.addEventListener("mouseup", ev => {
+    if (!drag) return;
+    const d0 = drag; drag = null; cv.style.cursor = "crosshair";
+    if (d0.kind === "yzoom" || d0.kind === "pan"){ DCH.selBox = null; if (d0.moved) drawChart({daily: true}); return; }
+    if (!d0.moved){ DCH.selBox = null; drawChart({daily: true}); return; }
+    chDailyApplyDragZoom(d0, ev);
+  });
+  cv.addEventListener("dblclick", ev => {
+    if (!DCH.data || !DCH.data.bars || !DCH.data.bars.length) return;
+    ev.preventDefault();
+    chDailyResetView();
+  });
+  /* 터치: 1손가락 좌우 이동 · 2손가락 핀치 확대/축소 (메인 차트와 동일) */
+  bindChartTouch(cv, {
+    hasData: () => !!(DCH.data && DCH.data.bars && DCH.data.bars.length),
+    state: () => {
+      const d = DCH.data; if (!d || !d.bars) return null;
+      const total = d.bars.length;
+      const v = DCH.view || {start: 0, count: total};
+      return {total: total, start: v.start, count: v.count};
+    },
+    left: rect => { const g = DCH._geom; return (g && g.PL != null) ? g.PL : 12; },
+    plotW: rect => { const g = DCH._geom; return (g && g.plotW > 0) ? g.plotW : Math.max(40, rect.width - 112); },
+    minCount: rect => {
+      const g = DCH._geom;
+      const pw = (g && g.plotW > 0) ? g.plotW : Math.max(40, rect.width - 112);
+      return Math.min(DCH.data ? DCH.data.bars.length : 1, mainMinBars(pw));
+    },
+    set: (start, count) => {
+      const d = DCH.data; if (!d || !d.bars) return;
+      const total = d.bars.length;
+      const g = DCH._geom || {};
+      const mc = Math.min(total, mainMinBars(g.plotW || 100));
+      const nc = Math.max(mc, Math.min(total, Math.round(Number(count) || total)));
+      let ns = Math.round(Number(start) || 0);
+      if (!isFinite(ns)) ns = Math.max(0, total - nc);
+      ns = Math.max(0, Math.min(Math.max(0, total - nc), ns));
+      DCH.view = {start: ns, count: nc, total: total};
+      DCH.follow = (ns >= Math.max(0, total - nc));
+      drawChart({daily: true});
+    },
   });
 })();
 

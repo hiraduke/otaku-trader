@@ -13491,6 +13491,244 @@ def t_daily_panel_4739_ui():
         except Exception: pass
 
 
+def t_daily_panel_4951_ui():
+    print("\n[15-f] #4944·#4946 일봉 패널 마우스 확대/축소·좌우 이동 · 차트 호버 정보창 접기/펼치기")
+    src = open(DASH, encoding="utf-8").read()
+    check("#4944·#4946 정적 — 일봉 패널 마우스 조작(휠 확대/축소·드래그 확대/축소·Shift 드래그/가로휠 좌우 이동·더블클릭 초기화) · 호버 정보창 접기/펼치기 토글(localStorage 저장·헤더만 남김·드래그 비간섭)",
+          'function chDailyViewState(){' in src and 'function chDailyZoom(' in src and 'function chDailyPanBars(' in src
+          and 'function chDailyApplyDragZoom(' in src and 'function chDailyResetView(){' in src
+          and '(function bindDailyChartEvents(){' in src and 'cv.addEventListener("wheel"' in src
+          and 'cv.addEventListener("dblclick"' in src and 'chDailyResetView();' in src
+          and 'const CH_INFO_UI = {KEY: "kisDashChartInfoCollapsed"' in src
+          and 'function chInfoToggleHtml(){' in src and 'function chInfoSetCollapsed(' in src
+          and 'class="ch-ti-toggle" id="chHoverToggle"' in src
+          and '.ch-info.ch-info-float.collapsed .ch-ti-body{display:none}' in src
+          and 'ev.target.closest(".ch-ti-toggle")' in src
+          and 'localStorage.setItem(CH_INFO_UI.KEY' in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("setModeQuiet('dry')")
+        time.sleep(0.2)
+        pg.evaluate("localStorage.removeItem('kisDashDailyDrawer'); localStorage.removeItem('kisDashDailyDrawerW'); localStorage.removeItem('kisDashChartInfoCollapsed');")
+        pg.evaluate("selectSymbol('%s')" % CODE)
+        pg.wait_for_function("CH.data && CH.symbol==='%s' && CH.data.bars && CH.data.bars.length>50" % CODE, timeout=20000)
+        pg.wait_for_function("DCH.data && DCH.data.bars && DCH.data.bars.length>50", timeout=20000)
+        time.sleep(0.4)
+        pg.evaluate("chDailySetOpen(true)")
+        time.sleep(0.6)
+
+        d0 = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('dChart'), r = cv.getBoundingClientRect(), g = DCH._geom || {};
+            return {x: r.x, y: r.y, w: r.width, h: r.height, PL: g.PL, PR: g.PR, plotW: g.plotW, N: g.N, open: DCH._open,
+                    view: DCH.view ? {start: DCH.view.start, count: DCH.view.count} : null, cursor: cv.style.cursor, title: cv.title || ''};
+        })()""")
+        check("#4944 일봉 패널 열림(1440) — 캔들 영역·우측 가격축 기하(PL·PR·plotW) · 기본 보기 봉 수 20~60 · 툴팁에 조작 안내(title만)",
+              d0["open"] is True and d0["view"] is not None and d0["PL"] == 12 and d0["PR"] == 100 and d0["plotW"] > 60
+              and 20 <= d0["N"] <= 60 and d0["view"]["count"] == d0["N"]
+              and d0["cursor"] == "crosshair" and "휠" in d0["title"] and "더블클릭" in d0["title"], str(d0)[:300])
+
+        px_plot = lambda rel: d0["x"] + d0["PL"] + d0["plotW"] * rel
+        cy = d0["y"] + 120
+
+        # 휠 위 = 확대 / 휠 아래 = 축소
+        pg.mouse.move(px_plot(0.5), cy)
+        pg.mouse.wheel(0, -120)
+        time.sleep(0.3)
+        w1 = pg.evaluate("({hidden: DCH._geom && !DCH.view, start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N})")
+        check("#4944 일봉 휠 확대 — 일봉 차트 위에서 휠 위(-120) → 표시 봉 수 감소(확대) · 캔버스도 같은 봉 수로 재그림",
+              w1["count"] < d0["view"]["count"] and w1["N"] == w1["count"], str({"d0": d0["view"], "w1": w1})[:240])
+        pg.mouse.wheel(0, 240)
+        time.sleep(0.3)
+        w2 = pg.evaluate("({start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N})")
+        check("#4944 일봉 휠 축소 — 휠 아래(+240) → 표시 봉 수 증가(축소) · 캔버스 재그림",
+              w2["count"] > w1["count"] and w2["N"] == w2["count"], str({"w1": w1, "w2": w2})[:240])
+
+        # 드래그 오른쪽 = 선택 구간 확대 (메인 차트와 동일)
+        pg.mouse.move(px_plot(0.25), cy)
+        pg.mouse.down()
+        pg.mouse.move(px_plot(0.5), cy, steps=3)
+        mid = pg.evaluate("({sel: DCH.selBox})")
+        pg.mouse.move(px_plot(0.75), cy, steps=3)
+        pg.mouse.up()
+        time.sleep(0.3)
+        z1 = pg.evaluate("({start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N, sel: DCH.selBox, follow: DCH.follow})")
+        check("#4944 일봉 드래그 확대 — 플롯 안에서 오른쪽으로 드래그하면 반투명 선택 박스가 표시되고 놓으면 그 구간으로 확대(봉 수 감소 · 선택 박스 제거)",
+              mid["sel"] is not None and z1["count"] < w2["count"] and z1["N"] == z1["count"] and z1["sel"] is None, str({"mid": mid, "w2": w2, "z1": z1})[:300])
+
+        # 드래그 왼쪽 = 축소 (메인 차트와 동일)
+        pg.mouse.move(px_plot(0.7), cy)
+        pg.mouse.down()
+        pg.mouse.move(px_plot(0.45), cy, steps=3)
+        pg.mouse.move(px_plot(0.2), cy, steps=3)
+        pg.mouse.up()
+        time.sleep(0.3)
+        z2 = pg.evaluate("({start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N, sel: DCH.selBox})")
+        check("#4944 일봉 드래그 축소 — 플롯 안에서 왼쪽으로 드래그하면 축소(봉 수 증가) · 캔버스 재그림",
+              z2["count"] > z1["count"] and z2["N"] == z2["count"] and z2["sel"] is None, str({"z1": z1, "z2": z2})[:240])
+
+        # Shift+드래그 = 좌우 이동(팬)
+        pg.keyboard.down("Shift")
+        pg.mouse.move(px_plot(0.35), cy)
+        pg.mouse.down()
+        pg.mouse.move(px_plot(0.5), cy, steps=3)
+        pg.mouse.move(px_plot(0.65), cy, steps=3)
+        pg.mouse.up()
+        pg.keyboard.up("Shift")
+        time.sleep(0.3)
+        z3 = pg.evaluate("({start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N, follow: DCH.follow})")
+        check("#4944 일봉 드래그 좌우 이동(팬) — Shift+드래그 오른쪽 → 같은 봉 수를 유지한 채 과거 방향으로 표시 구간 이동",
+              z3["count"] == z2["count"] and z3["N"] == z3["count"] and z3["start"] < z2["start"], str({"z2": z2, "z3": z3})[:240])
+
+        # Shift+가로 휠 = 좌우 이동
+        pg.mouse.move(px_plot(0.5), cy)
+        pg.keyboard.down("Shift")
+        pg.mouse.wheel(0, 120)
+        pg.keyboard.up("Shift")
+        time.sleep(0.3)
+        z4 = pg.evaluate("({start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N})")
+        check("#4944 일봉 휠 좌우 이동 — Shift+휠 아래 → 같은 봉 수를 유지한 채 최신 방향으로 표시 구간 이동",
+              z4["count"] == z3["count"] and z4["start"] > z3["start"], str({"z3": z3, "z4": z4})[:240])
+
+        # 폭 조절 손잡이 드래그와 간섭 없음 — 폭만 바뀌고 보기 구간(DCH.view)은 그대로
+        rb = pg.evaluate("(()=>{const b=document.getElementById('chDailyResize').getBoundingClientRect(); return {x:b.x+b.width/2, y:b.y+b.height/2};})()")
+        w_before = pg.evaluate("document.getElementById('chDailyDrawer').offsetWidth")
+        pg.mouse.move(rb["x"], rb["y"]); pg.mouse.down(); pg.mouse.move(rb["x"] + 40, rb["y"], steps=3); pg.mouse.up()
+        time.sleep(0.35)
+        z5 = pg.evaluate("({w: document.getElementById('chDailyDrawer').offsetWidth, view: DCH.view ? {start: DCH.view.start, count: DCH.view.count} : null, sel: DCH.selBox, open: DCH._open})")
+        check("#4944 일봉 폭 조절 손잡이와 간섭 없음 — 손잡이 드래그는 패널 폭만 늘리고 일봉 확대/이동 보기 구간(DCH.view)은 그대로",
+              z5["w"] > w_before and z5["open"] is True and z5["view"] == {"start": z4["start"], "count": z4["count"]} and z5["sel"] is None,
+              str({"w_before": w_before, "z4": z4, "z5": z5})[:260])
+
+        # 폭 원복 후 더블클릭 = 기본 보기 복귀
+        pg.evaluate("localStorage.removeItem('kisDashDailyDrawerW'); DCH_W.saved=null; chDailyApplyWidth(null, false);")
+        time.sleep(0.35)
+        pg.mouse.dblclick(px_plot(0.5), cy)
+        time.sleep(0.3)
+        z6 = pg.evaluate("({start: DCH.view.start, count: DCH.view.count, N: DCH._geom.N, follow: DCH.follow, sel: DCH.selBox, xs: DCH.yScale})")
+        check("#4944 일봉 더블클릭 — 기본 보기로 복귀(기본 봉 수·최신 끝 추종·세로 배율 1·선택 박스 제거)",
+              z6["count"] == d0["view"]["count"] and z6["N"] == z6["count"] and z6["follow"] is True
+              and z6["start"] == 340 - z6["count"] and z6["xs"] == 1 and z6["sel"] is None, str({"d0": d0["view"], "z6": z6})[:260])
+
+        # ---- 호버 정보창 접기/펼치기 (#4946) ----
+        def hover_chart(dx=80):
+            return pg.evaluate(r"""((dx) => {
+                const cv = document.getElementById('chart'), r = cv.getBoundingClientRect(), g = CH._geom;
+                cv.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + g.PL + dx, clientY: r.top + g.panM.y + 60, bubbles: true}));
+                const h = document.getElementById('chHover'), b = h.getBoundingClientRect(), btn = document.getElementById('chHoverToggle');
+                const body = h.querySelector('.ch-ti-body');
+                return {hidden: h.hidden, h: +b.height.toFixed(1), w: +b.width.toFixed(1), cls: h.className,
+                        left: h.style.left, top: h.style.top, pos: CH.hoverPos,
+                        btn: btn ? btn.textContent : null, btnTitle: btn ? btn.title : null, btnExp: btn ? btn.getAttribute('aria-expanded') : null,
+                        bodyDisp: body ? getComputedStyle(body).display : null,
+                        ohlc: h.querySelectorAll('.ch-ti-ohlc span').length, rows: h.querySelectorAll('.ch-ti-r').length};
+            })""" + "(%d)" % dx)
+
+        hv0 = hover_chart(80)
+        check("#4946 호버 정보창 기본 펼침 — 헤더 줄 우측에 토글 버튼(−, title '정보창 접기') · 본문(시·고·저·종 4칸 + 거래량·거래대금·지표 행) 표시 · 상시 안내 문구 없음",
+              hv0["hidden"] is False and hv0["btn"] == "−" and hv0["btnTitle"] == "정보창 접기" and hv0["btnExp"] == "true"
+              and hv0["bodyDisp"] == "block" and hv0["ohlc"] == 4 and hv0["rows"] >= 2 and hv0["h"] >= 120
+              and "드래그" not in (pg.evaluate("document.getElementById('chHover').innerText")),
+              str(hv0)[:320])
+
+        tb = pg.evaluate("(()=>{const b=document.getElementById('chHoverToggle').getBoundingClientRect(); return {x:b.x+b.width/2, y:b.y+b.height/2};})()")
+        pg.mouse.click(tb["x"], tb["y"])
+        time.sleep(0.3)
+        hv1 = pg.evaluate(r"""(() => {
+            const h = document.getElementById('chHover'), b = h.getBoundingClientRect(), btn = document.getElementById('chHoverToggle'), body = h.querySelector('.ch-ti-body');
+            return {hidden: h.hidden, h: +b.height.toFixed(1), cls: h.className, left: h.style.left, top: h.style.top, pos: CH.hoverPos,
+                    btn: btn.textContent, btnTitle: btn.title, btnExp: btn.getAttribute('aria-expanded'),
+                    bodyDisp: getComputedStyle(body).display, ls: localStorage.getItem('kisDashChartInfoCollapsed'),
+                    headerVisible: getComputedStyle(h.querySelector('.ch-ti-h')).display !== 'none'};
+        })()""")
+        check("#4946 정보창 접기 — 토글 클릭 시 본문 행(시·고·저·종·거래량·거래대금·BB·RSI)을 숨기고 헤더 줄(날짜·시간 + 등락률 + 펼치기 버튼)만 남김 · 높이 대폭 축소 · localStorage(kisDashChartInfoCollapsed)=1 · 드래그 시작 안 함(위치·hoverPos 그대로)",
+              hv1["hidden"] is False and "collapsed" in hv1["cls"] and hv1["bodyDisp"] == "none" and hv1["headerVisible"] is True
+              and hv1["h"] <= hv0["h"] * 0.35 and hv1["btn"] == "+" and hv1["btnTitle"] == "정보창 펼치기" and hv1["btnExp"] == "false"
+              and hv1["ls"] == "1" and hv1["pos"] is None and hv1["left"] == hv0["left"] and hv1["top"] == hv0["top"], str(hv1)[:340])
+
+        hv2 = hover_chart(140)
+        check("#4946 재호버 유지 — 다른 봉에 다시 올려도 접힌 상태 유지(본문 숨김 · 펼치기 버튼 +)",
+              hv2["hidden"] is False and "collapsed" in hv2["cls"] and hv2["bodyDisp"] == "none" and hv2["btn"] == "+", str(hv2)[:260])
+
+        # 새로고침 후에도 유지
+        pg.reload(wait_until="domcontentloaded")
+        time.sleep(2.0)
+        pg.evaluate("setModeQuiet('dry')")
+        time.sleep(0.2)
+        pg.evaluate("selectSymbol('%s')" % CODE)
+        pg.wait_for_function("CH.data && CH.symbol==='%s' && CH.data.bars && CH.data.bars.length>50" % CODE, timeout=20000)
+        time.sleep(0.4)
+        hv3 = hover_chart(80)
+        check("#4946 새로고침 유지 — localStorage(kisDashChartInfoCollapsed)=1 로 다시 열어도 접힌 상태(본문 숨김 · + 버튼) 유지, 펼친 상태로 되돌아가지 않음",
+              hv3["hidden"] is False and "collapsed" in hv3["cls"] and hv3["bodyDisp"] == "none" and hv3["btn"] == "+"
+              and pg.evaluate("localStorage.getItem('kisDashChartInfoCollapsed')") == "1", str(hv3)[:260])
+
+        # 펼치기 복귀
+        tb = pg.evaluate("(()=>{const b=document.getElementById('chHoverToggle').getBoundingClientRect(); return {x:b.x+b.width/2, y:b.y+b.height/2};})()")
+        pg.mouse.click(tb["x"], tb["y"])
+        time.sleep(0.3)
+        hv4 = pg.evaluate(r"""(() => {
+            const h = document.getElementById('chHover'), b = h.getBoundingClientRect(), btn = document.getElementById('chHoverToggle'), body = h.querySelector('.ch-ti-body');
+            return {hidden: h.hidden, h: +b.height.toFixed(1), cls: h.className, btn: btn.textContent, btnTitle: btn.title,
+                    bodyDisp: getComputedStyle(body).display, ls: localStorage.getItem('kisDashChartInfoCollapsed')};
+        })()""")
+        check("#4946 정보창 펼치기 — 다시 클릭하면 본문 행 전체가 돌아오고 높이 복원 · 버튼 −('정보창 접기') · localStorage=0",
+              hv4["hidden"] is False and "collapsed" not in hv4["cls"] and hv4["bodyDisp"] == "block"
+              and hv4["h"] >= 120 and hv4["h"] == hv0["h"] and hv4["btn"] == "−" and hv4["btnTitle"] == "정보창 접기"
+              and hv4["ls"] == "0", str(hv4)[:280])
+
+        # 드래그 이동 간섭 없음 — 토글 클릭 후에도 헤더(버튼 밖)를 잡아 이동되고, 더블클릭은 기본 위치로 복귀
+        hb = pg.evaluate("(()=>{const b=document.getElementById('chHover').getBoundingClientRect(); return {x:b.x+40, y:b.y+12};})()")
+        pg.mouse.move(hb["x"], hb["y"]); pg.mouse.down(); pg.mouse.move(hb["x"] + 40, hb["y"] + 15, steps=3); pg.mouse.move(hb["x"] + 80, hb["y"] + 30, steps=3); pg.mouse.up()
+        time.sleep(0.3)
+        dv1 = pg.evaluate("({hidden: chHover.hidden, pos: CH.hoverPos, left: chHover.style.left, top: chHover.style.top, cls: chHover.className, collapsed: chHover.classList.contains('collapsed')})")
+        check("#4946 드래그 비간섭 — 토글 버튼이 있어도 정보창 헤더를 잡아 +80,+30px 끌면 그대로 이동(드래그 살아 있음 · dragging 클래스 제거 · 접기 상태 유지)",
+              dv1["hidden"] is False and dv1["pos"] is not None and "dragging" not in dv1["cls"]
+              and dv1["collapsed"] is False and float(dv1["top"].replace("px", "")) >= float(hv0["top"].replace("px", ""))
+              and dv1["top"] != hv0["top"],
+              str(dv1)[:260])
+        # 토글 버튼 위에서 더블클릭은 위치 초기화를 건드리지 않는다
+        pg.evaluate("document.getElementById('chHoverToggle').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))")
+        time.sleep(0.2)
+        dv2 = pg.evaluate("({pos: CH.hoverPos, left: chHover.style.left, top: chHover.style.top})")
+        check("#4946 토글 버튼 더블클릭은 정보창 위치 초기화를 건드리지 않음(hoverPos 유지)",
+              dv2["pos"] is not None and dv2["left"] == dv1["left"] and dv2["top"] == dv1["top"], str(dv2)[:200])
+        # 정보창 본체 더블클릭 → 기본 위치 복귀
+        pg.evaluate("document.getElementById('chHover').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))")
+        time.sleep(0.25)
+        dv3 = pg.evaluate("({pos: CH.hoverPos, left: chHover.style.left, top: chHover.style.top})")
+        check("#4946 정보창 더블클릭 위치 초기화 유지 — 기본 위치(일봉 핸들 오른쪽+4px, 8px)로 복귀",
+              dv3["pos"] is None and dv3["top"] == "8px", str(dv3)[:200])
+
+        check("#4944·#4946 Playwright 페이지 오류 0건(1440)", not errs, str(errs[:3])[:200])
+        pg.evaluate("localStorage.removeItem('kisDashChartInfoCollapsed'); localStorage.removeItem('kisDashDailyDrawer'); localStorage.removeItem('kisDashDailyDrawerW');")
+        pg.close()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        check("#4944·#4946 일봉 패널·호버 정보창 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try: b.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -13549,6 +13787,7 @@ def main():
         t_server_switches_2644_ui()
         t_strategy_cleanup_3227_ui()
         t_daily_panel_4739_ui()
+        t_daily_panel_4951_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
