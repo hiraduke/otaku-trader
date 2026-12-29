@@ -1219,6 +1219,8 @@ class KisApi:
             "low": to_i(o.get("stck_lwpr")),
             "prev_close": to_i(o.get("stck_prdy_clpr")),
             "volume": to_i(o.get("acml_vol")),
+            # #5126 P1-2: 당일 누적 거래대금(원) — 당일 봉 t 로 전달(없으면 _with_today_bar 가 px×vol 로 대체)
+            "trade_value": to_i(o.get("acml_tr_pbmn")),
             "change_pct": float(o.get("prdy_ctrt") or 0) if str(o.get("prdy_ctrt") or "").strip() else 0.0,
             # --- 매수 금지 가드용 원본 플래그 ---------------------------------
             "temp_stop_yn": str(o.get("temp_stop_yn") or "").strip().upper(),   # 거래정지
@@ -2941,7 +2943,8 @@ class Bot:
                 "low": int(round(float(tk.get("low") or px))),
                 "prev_close": int(round(px / (1 + float(tk.get("change_pct") or 0) / 100.0))),
                 "change_pct": float(tk.get("change_pct") or 0),
-                "volume": int(float(tk.get("acc_volume") or 0)), "ws": True}
+                "volume": int(float(tk.get("acc_volume") or 0)),
+                "trade_value": int(float(tk.get("acc_value") or 0)), "ws": True}
 
     def _stop_ws(self):
         try:
@@ -3005,11 +3008,36 @@ class Bot:
         return rows, block.get("expr") or ""
 
     def _daily_bars_for(self, code, td):
+        """전일까지의 일봉 — 당일 봉은 _with_today_bar 가 최신 시세로 합성한다.
+
+        #5126 P1-2: 각 과거 일봉의 거래대금 t 는 실제 누적 거래대금(한투 acml_tr_pbmn → api.daily 의 t)을
+        보존하고, 없을 때만 종가×거래량으로 대체한다.
+        """
         try:
             rows = self.ensure_api().daily(code)
         except Exception:
             return []
-        return [b for b in rows if str(b.get("date") or "") < td]
+        out = []
+        for b in rows:
+            if not isinstance(b, dict):
+                continue
+            if str(b.get("date") or "")[:8] >= td:
+                continue
+            bar = dict(b)
+            if bar.get("t") in (None, ""):
+                tr = bar.get("acml_tr_pbmn")
+                try:
+                    tv = float(str(tr).replace(",", "")) if tr not in (None, "") else 0.0
+                except (TypeError, ValueError):
+                    tv = 0.0
+                if tv <= 0:
+                    try:
+                        tv = float(bar.get("c") or 0) * float(bar.get("v") or 0)
+                    except (TypeError, ValueError):
+                        tv = 0.0
+                bar["t"] = tv
+            out.append(bar)
+        return out
 
     def _minute_bars_for(self, code, tfs, limit=2500):
         """조건식이 쓰는 분봉(1m/5m/15m)을 로컬 분봉 캐시(bars_cache.db)에서 읽는다 (#498 ①).
@@ -3056,11 +3084,33 @@ class Bot:
             seen.add(key)
             self.log(f"  ⊘ 분봉 조건 평가 불가 — {code} {name}: {text[:90]} → 미충족 처리")
 
+    @staticmethod
+    def _today_trade_value(q, px, vol=0.0, fallback=None):
+        """당일 누적 거래대금(원) — 시세의 실제 값(trade_value) 우선, 없거나 0 일 때만 px×vol 로 대체."""
+        try:
+            tv = float((q or {}).get("trade_value") or 0)
+        except (TypeError, ValueError):
+            tv = 0.0
+        if tv > 0:
+            return tv
+        try:
+            fb = float(fallback or 0)
+        except (TypeError, ValueError):
+            fb = 0.0
+        if fb > 0:
+            return fb
+        try:
+            return float(px or 0) * float(vol or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
     def _with_today_bar(self, bars, td, q):
         """일봉 목록 끝에 당일 진행 중인 봉을 현재가로 반영한다.
 
         실제 시세(시·고·저 포함)가 올 때만 합성한다 — 테스트처럼 현재가만 넘어오는
         최소 시세에서는 기존 일봉 평가를 그대로 둔다.
+        #5126 P1-2: 당일 봉 거래대금 t 는 시세의 실제 누적 거래대금(trade_value — REST acml_tr_pbmn ·
+        WS acc_value)을 쓰고, 그 값이 없거나 0 일 때만 px×volume 으로 대체한다.
         """
         out = [dict(b) for b in (bars or []) if isinstance(b, dict)]
         if not out or not isinstance(q, dict):
@@ -3068,7 +3118,7 @@ class Bot:
         px = float(q.get("price") or 0)
         if px <= 0:
             return out
-        last_d = str(out[-1].get("date") or "")
+        last_d = str(out[-1].get("date") or "")[:8]
         if last_d == td:
             b = out[-1]
             o = float(b.get("o") or px)
@@ -3079,6 +3129,7 @@ class Bot:
             v = float(q.get("volume") or 0)
             if v > 0:
                 b["v"] = v
+            b["t"] = self._today_trade_value(q, px, v or float(b.get("v") or 0), b.get("t"))
             return out
         if last_d and last_d > td:
             return out
@@ -3088,8 +3139,9 @@ class Bot:
         h = max(float(q.get("high") or px), px)
         l = float(q.get("low") or px)
         l = min(l, px) if l > 0 else px
-        out.append({"date": td, "o": o, "h": h, "l": l, "c": px,
-                    "v": float(q.get("volume") or 0)})
+        v = float(q.get("volume") or 0)
+        out.append({"date": td, "o": o, "h": h, "l": l, "c": px, "v": v,
+                    "t": self._today_trade_value(q, px, v)})
         return out
 
     def _sell_eval_pos(self, p, bars, td="", cur_px=0.0):

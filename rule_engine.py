@@ -1094,8 +1094,14 @@ def _ev_compare_items(s, p, i, pos):
     if op in ("cross_up", "cross_down"):
         if i <= 0:
             return False, "전 봉이 없어 돌파 판정 불가"
+        lkey, rkey = str(p.get("left") or "close"), str(p.get("right") or "close")
         lp, _l = _item_value(p.get("left"), s, i - 1, pos, per, p)
-        rp, _r = _item_value(p.get("right"), s, i - 1, pos, per, p)
+        if rkey in ("prev_close", "prev_high", "prev_low") and lkey not in ("prev_close", "prev_high", "prev_low"):
+            # #5126 P1-C: 우변 prev_* 는 i-1 봉에서 평가하면 기준선이 한 봉 더 뒤(high[i-2] 등)로 밀려
+            #   현재 비교 기준(high[i-1])과 어긋난다 — 직전 봉도 같은 기준값(rv)과 비교해 기준선을 정렬한다.
+            rp = rv
+        else:
+            rp, _r = _item_value(p.get("right"), s, i - 1, pos, per, p)
         if lp is None or rp is None:
             return False, "전 봉 값이 없어 돌파 판정 불가"
         rp *= mult
@@ -3094,6 +3100,15 @@ class MtfContext:
     def available(self):
         return {t: (s.n if s else 0) for t, s in self.series.items()}
 
+    def _base_is_daily(self):
+        """기준 봉 시리즈가 일봉인지 — 일봉 기준 + 분봉 매핑의 날짜 가드에 쓴다."""
+        if self.base_tf == "1d":
+            return True
+        try:
+            return self.base.bar_kind() == "daily"
+        except Exception:
+            return False
+
     def resolve(self, tf, i):
         """(그 주기 Series, 그 주기 봉 인덱스, 사유문구) — 못 찾으면 사유를 돌려준다."""
         tf = normalize_tf(tf)
@@ -3112,6 +3127,15 @@ class MtfContext:
             tail = (" (첫 봉 %s)" % first) if first else ""
             return None, -1, "[%s 데이터 없음] 기준 봉 %s 이전에 확정된 %s 봉이 없습니다%s" % (
                 label, self.base.d[i] if 0 <= i < self.base.n else "", label, tail)
+        # #5126 P1-1: 일봉 기준 봉에 분봉을 매핑할 때 기준 봉과 같은 날짜의 분봉만 허용한다.
+        #   어제 마지막 분봉(15:15~15:30)이 캐시에 남아 있으면 오늘 09:05에 청산 조건이 즉시 참이 되고,
+        #   어제 오전 분봉이 남아 있으면 오늘 진입 시간 조건이 잘못 통과한다 — 날짜가 다르면 '데이터 없음'.
+        if tf in TF_MINUTES and self._base_is_daily():
+            bdate = self.base.dates[i] if 0 <= i < len(self.base.dates) else ""
+            sdate = sub.dates[j] if 0 <= j < len(sub.dates) else ""
+            if bdate and sdate and bdate != sdate:
+                tail = "(오늘 봉 없음)" if i == self.base.n - 1 else ("(기준일 %s 봉 없음)" % bdate)
+                return None, -1, "[%s 데이터 없음] 최신 봉 %s %s" % (label, sub.d[j], tail)
         return sub, j, ""
 
     def map_index(self, base_i, tf):

@@ -138,24 +138,23 @@ _NOTE_PREFIX = "⚠ " + DRAFT_NOTE + " — "
 #:   · 시간 조건은 `time_window` 행(tf="1m")으로 넣는다 — bot 이 1분봉 캐시를 함께 읽어 평가한다.
 #:     (1분봉 캐시가 없으면 '1분봉 미수집'으로 미충족 처리 — 거짓으로 통과시키지 않는다)
 #:   · 엔진 미지원 세부 조건은 note 에 적는다(거짓 구현 금지).
-DRAFT_VER = 2
+DRAFT_VER = 3
 
 DRAFT_SLOTS = {
     "trader_hongingi": {
         "buy": [{
             "id": "buy_01",
-            "name": "당일 갭상승 · 전일종가 ±1.5% 눌림 · 거래대금 100억↑",
+            "name": "당일 갭상승 · 전일종가 -0.5% 초과 ~ +1.5% 눌림 · 거래대금 100억↑",
             "priority": 10, "ratio_pct": 100, "ratio_basis": "budget", "order_type": "limit",
             "expr": "A AND B AND C AND D AND E",
             "rows": [
                 {"id": "A", "key": "gap_pct", "tf": "1d", "params": {"op": ">", "value": 0.0}},
-                {"id": "B", "key": "price_vs_ref", "tf": "1d", "params": {"ref": "daily_prev_close", "op": ">=", "value": -1.5}},
+                {"id": "B", "key": "price_vs_ref", "tf": "1d", "params": {"ref": "daily_prev_close", "op": ">", "value": -0.5}},
                 {"id": "C", "key": "price_vs_ref", "tf": "1d", "params": {"ref": "daily_prev_close", "op": "<=", "value": 1.5}},
                 {"id": "D", "key": "trade_value", "tf": "1d", "params": {"op": ">=", "value": 100.0}},
-                {"id": "E", "key": "time_window", "tf": "1m", "params": {"start": "09:05", "end": "11:30"}},
+                {"id": "E", "key": "time_window", "tf": "1m", "params": {"start": "09:05", "end": "15:00"}},
             ],
-            "note": "명세 원문: 당일 시가 갭상승 + 주도 테마 대장주 / 현재가≈전일 종가(허용폭 null) → ±1.5% 눌림. "
-                    "주도 테마 대장주 판별은 엔진 미지원. D 는 당일 누적 거래대금(일봉 0봉 전) 100억↑, E 는 1분봉 time_window 09:05~11:30.",
+            "note": "명세 원문: 당일 시가 갭상승 + 주도 테마 대장주 / 현재가≈전일 종가(허용폭 null) → B > -0.5% ~ C ≤ +1.5% 눌림(손절 -1.0%와 안 겹치게 하한 축소). 주도 테마 대장주 판별 엔진 미지원. D 당일 누적 거래대금 100억↑. E 1분봉 09:05~15:00 — 09:05 시작은 임시값(원문 시각 null), 11~12시 이후는 비중 축소라 11:30 컷 제거.",
         }],
         "take_profit": [
             {"id": "take_profit_01", "name": "+3.0% 50% 분할 익절", "priority": 10,
@@ -267,7 +266,7 @@ DRAFT_SLOTS = {
 
 #: 전략 카드에 함께 적는 진입·청산 시간 칸(참고용 — 실제 시간 제한은 time_window 행이 한다)
 DRAFT_SESSION = {
-    "trader_hongingi": ("09:05", "11:30"),
+    "trader_hongingi": ("09:05", "15:00"),
     "trader_bulgaemi": ("09:00", "15:00"),
     "trader_seohuifather": ("09:05", "10:00"),
 }
@@ -346,7 +345,10 @@ def preset_strategy_rows():
         slots = _slot_rules(sid)
         market_view = copy.deepcopy(spec["market"])
         market_view["출처"] = list(spec.get("sources") or [])
-        market_view["명세"] = f"{spec['spec_ref']} · null/미확인 원문 그대로 (+ 모의 초안 수식 탑재)"
+        market_view["명세"] = (f"{spec['spec_ref']} · null/미확인 원문 그대로 (+ 모의 초안 수식 탑재)"
+                               " · 시황 관점은 모의 테스트 1차에서는 표시용(미연결)")
+        # #5126 P1-D: 시황 관점(market_view)은 모의 테스트 1차 범위에서 표시용(미연결) — 매매 조건에 반영하지 않는다
+        market_view["연결"] = "표시용(미연결) — 모의 테스트 1차에서는 매매 조건에 반영하지 않음"
         s_start, s_end = DRAFT_SESSION.get(sid, ("09:00", "15:00"))
         out.append({
             "id": sid,
@@ -356,7 +358,7 @@ def preset_strategy_rows():
             "supported": True,
             "enabled": False,              # 기본 꺼짐 — 대표님 확인 후 켜기
             "draft": True,                 # [모의 초안] 배지 표식
-            "draft_ver": DRAFT_VER,        # #2561·#2562·#2564 초안 개정판(명시 tf·거래대금 3종·불개미 중복 정리)
+            "draft_ver": DRAFT_VER,        # #2561·#2562·#2564 초안 개정판(명시 tf·거래대금 3종·불개미 중복 정리) · #5126 P1(홍인기 밴드·시간창)
             "session_start": s_start,
             "session_end": s_end,
             "rule_slots": slots,

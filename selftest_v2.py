@@ -1164,6 +1164,179 @@ def unit_bot_mtf():
 
 
 # ------------------------------------------------------------------ 통합 테스트 (모의 KIS + 대시보드)
+def unit_p1_5126():
+    print("\n[U11] #5126 전략식 선행 필수 P1 — 1m 날짜 가드 · 당일 거래대금 t · 홍인기 P1-A·B · 불개미 P1-C")
+    import argparse
+    import kis_bot as kb
+    import trader_presets as tp
+
+    base_tmp = os.path.join(WORK, "p1_5126")
+    shutil.rmtree(base_tmp, ignore_errors=True)
+    os.makedirs(base_tmp, exist_ok=True)
+    C_ = "059270"
+    TD_ = "20261230"          # 기준일(오늘)
+    PREV_ = "20261229"        # 전일
+    rows_exit = [{"id": "A", "on": True, "join": "AND", "key": "time_window", "tf": "1m",
+                  "params": {"start": "15:15", "end": "15:30"}}]
+    rows_entry = [{"id": "A", "on": True, "join": "AND", "key": "time_window", "tf": "1m",
+                   "params": {"start": "09:05", "end": "15:00"}}]
+
+    def mbar(day, hm, px=100):
+        return {"d": f"{day}{hm}", "o": px, "h": px + 1, "l": px - 1, "c": px, "v": 1000, "t": px * 1000}
+
+    def dbar(day, o, h, l, c, v=1000, t=100000):
+        return {"d": day, "o": o, "h": h, "l": l, "c": c, "v": v, "t": t}
+
+    # ---- (a) 전일 1분봉만 캐시에 남은 경우 — 오늘 일봉(20261230) 날짜와 달라 거부
+    hist = [dbar(f"202612{dd:02d}", 100, 101, 99, 100) for dd in range(1, 30)]
+    today = dbar(TD_, 101, 101.5, 98.5, 98.93, v=100000, t=20_000_000_000)
+    day_bars = hist + [today]
+    s_day = rule_engine.Series(day_bars, tf="1d")
+    stale = [mbar(PREV_, "0910"), mbar(PREV_, "1525")]
+    mtf_stale = rule_engine.MtfContext(s_day, {"1d": day_bars, "1m": stale}, base_tf="1d")
+    r_exit_stale = rule_engine.eval_rows(rows_exit, s_day, s_day.n - 1, mtf=mtf_stale)
+    check("P1-1(a) 전일 1m 봉(15:25)만 남은 날 — 오늘 15:15~15:30 청산 조건 거짓(09:05 즉시 청산 오발동 차단) · '[1분봉 데이터 없음] ... (오늘 봉 없음)'",
+          r_exit_stale["ok"] is False and "1분봉 데이터 없음" in r_exit_stale["items"][0]["text"]
+          and "오늘 봉 없음" in r_exit_stale["items"][0]["text"],
+          str(r_exit_stale["items"][0]["text"])[:120])
+    r_entry_stale = rule_engine.eval_rows(rows_entry, s_day, s_day.n - 1, mtf=mtf_stale)
+    check("P1-1(a) 전일 1m 봉(09:10)만 남은 날 — 오늘 진입 시간 조건(09:05~15:00)도 거짓(어제 시각으로 통과하지 않음)",
+          r_entry_stale["ok"] is False and "1분봉 데이터 없음" in r_entry_stale["items"][0]["text"],
+          str(r_entry_stale["items"][0]["text"])[:120])
+
+    # ---- (b) 오늘 날짜 1분봉은 그대로 통과
+    today_exit = [mbar(TD_, "0910"), mbar(TD_, "1525")]
+    mtf_exit = rule_engine.MtfContext(s_day, {"1d": day_bars, "1m": today_exit}, base_tf="1d")
+    r_exit_ok = rule_engine.eval_rows(rows_exit, s_day, s_day.n - 1, mtf=mtf_exit)
+    today_entry = [mbar(TD_, "0910"), mbar(TD_, "1320")]
+    mtf_entry = rule_engine.MtfContext(s_day, {"1d": day_bars, "1m": today_entry}, base_tf="1d")
+    r_entry_ok = rule_engine.eval_rows(rows_entry, s_day, s_day.n - 1, mtf=mtf_entry)
+    check("P1-1(b) 오늘(20261230) 1m 봉 — 15:25 청산 조건 참 · 13:20 진입 시간 조건(09:05~15:00) 참",
+          r_exit_ok["ok"] is True and "15:25" in r_exit_ok["items"][0]["text"]
+          and r_entry_ok["ok"] is True and "13:20" in r_entry_ok["items"][0]["text"],
+          f"{r_exit_ok['items'][0]['text'][:60]} / {r_entry_ok['items'][0]['text'][:60]}")
+
+    # ---- (c) 당일 누적 거래대금 t — REST acml_tr_pbmn · WS acc_value → trade_value → 오늘 봉 t
+    api_obj = kb.KisApi("MOCKKEY", "MOCKSECRET", "50123456-01", base="http://127.0.0.1:1", rate_limit=0)
+    api_obj._token = "TEST_TOKEN"
+    api_obj._http = lambda *a, **k: (200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "ok", "output": {
+        "hts_kor_isnm": "해성", "stck_prpr": "10000", "stck_oprc": "10100", "stck_hgpr": "10150",
+        "stck_lwpr": "9900", "stck_prdy_clpr": "10000", "acml_vol": "1000",
+        "acml_tr_pbmn": "45,000,000,000", "prdy_ctrt": "0.0"}})
+    q_rest = api_obj.price(C_)
+    check("P1-2 REST api.price — acml_tr_pbmn 을 trade_value 로 전달(45,000,000,000원)",
+          int(q_rest.get("trade_value") or 0) == 45_000_000_000, str(q_rest.get("trade_value")))
+    api_obj._http = lambda *a, **k: (200, {"rt_cd": "0", "output": {
+        "stck_prpr": "10000", "stck_oprc": "10100", "stck_hgpr": "10150", "stck_lwpr": "9900",
+        "stck_prdy_clpr": "10000", "acml_vol": "1000"}})
+    q_rest2 = api_obj.price(C_)
+    check("P1-2 REST api.price — acml_tr_pbmn 없으면 trade_value 0(→ _with_today_bar 가 px×vol 로 대체)",
+          int(q_rest2.get("trade_value") or 0) == 0, str(q_rest2.get("trade_value")))
+
+    def new_bot(tag, settings, strategies, now="2026-12-30 10:00"):
+        d = os.path.join(base_tmp, tag)
+        os.makedirs(d, exist_ok=True)
+        wl = {"symbols": [{"code": C_, "name": "해성", "market": "KOSDAQ", "strategy": "swing"}],
+              "settings": settings, "strategies": strategies}
+        wp = os.path.join(d, "watchlist.json")
+        with open(wp, "w", encoding="utf-8") as f:
+            json.dump(wl, f, ensure_ascii=False)
+        ns = argparse.Namespace(dry_run=True, live_paper=False, live_real=False, confirm_real=False,
+                                once=False, scan_only=False, status=False, check=False,
+                                watchlist=wp, data_dir=d, mock_base=None, now=now, force=True,
+                                refresh_plan=False, budget=None, max_positions=None, interval=None,
+                                rate_limit=None, intraday_exits=False, quiet=True, no_ws=True)
+        b = kb.Bot(ns)
+        b.logs = []
+        b.log = lambda msg: b.logs.append(str(msg))
+        return b
+
+    b_ws = new_bot("ws_tv", {}, [])
+    b_ws._ws_px[C_] = (time.time(), {"price": 10000, "open": 10100, "high": 10150, "low": 9900,
+                                     "acc_volume": 1000, "acc_value": 45_000_000_000, "change_pct": 0.0})
+    wp = b_ws._ws_price(C_)
+    b_ws._ws_px[C_] = (time.time(), {"price": 10000, "open": 10100, "high": 10150, "low": 9900,
+                                     "acc_volume": 1000, "change_pct": 0.0})
+    wp_no = b_ws._ws_price(C_)
+    check("P1-2 WS _ws_price — 틱 acc_value 를 trade_value 로 전달(45,000,000,000원) · acc_value 없으면 0",
+          int((wp or {}).get("trade_value") or 0) == 45_000_000_000
+          and int((wp_no or {}).get("trade_value") or 0) == 0,
+          f"{wp and wp.get('trade_value')} / {wp_no and wp_no.get('trade_value')}")
+
+    old_bars = [{"date": "20261229", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1000, "t": 100000}]
+    wt = b_ws._with_today_bar(old_bars, TD_, {"price": 10000, "open": 10100, "high": 10150, "low": 9900,
+                                              "volume": 1000, "trade_value": 45_000_000_000})
+    wt_fb = b_ws._with_today_bar(old_bars, TD_, {"price": 10000, "open": 10100, "high": 10150, "low": 9900,
+                                                 "volume": 1000})
+    check("P1-2 _with_today_bar — 오늘 봉 t = 실제 거래대금 450억(px×vol 0.1억 아님) · 실제 값 없을 때만 px×vol 대체",
+          wt[-1]["date"] == TD_ and float(wt[-1].get("t") or 0) == 45_000_000_000
+          and float(wt_fb[-1].get("t") or 0) == 10_000_000.0,
+          f"t={wt[-1].get('t')} / fallback={wt_fb[-1].get('t')}")
+
+    # 봇 평가: 현재가×거래량은 0.1억(100억 미만)이지만 실제 누적 거래대금 200억이면 매수 신호
+    tv_rows = {"buy": {"rows": [{"on": True, "join": "AND", "key": "trade_value", "tf": "1d",
+                                 "params": {"op": ">=", "value": 100.0}}]}, "sell": {"rows": []}}
+    strat_tv = [{"id": "s_tv", "name": "거래대금", "enabled": True, "side": "buy"}]
+    d29 = [{"date": f"202612{dd:02d}", "o": 100, "h": 101, "l": 99, "c": 100, "v": 1000}
+           for dd in range(1, 30)]
+    b_tv = new_bot("tv_real", {"rule_conditions": tv_rows}, strat_tv)
+    b_tv._daily_bars_for = lambda code, td: [dict(x) for x in d29]
+    sig_real = b_tv.eval_strategy_signals({C_: {"price": 10000, "open": 10100, "high": 10150, "low": 9900,
+                                                "volume": 1000, "trade_value": 20_000_000_000}})
+    sig_fb = b_tv.eval_strategy_signals({C_: {"price": 10000, "open": 10100, "high": 10150, "low": 9900,
+                                              "volume": 1000}})
+    check("P1-2 봇 평가 — 실제 거래대금 200억(≥100억)이면 매수 신호 · 같은 가격·거래량이라도 실값 없으면 px×vol 0.1억으로 미충족",
+          len(sig_real["buy"]) == 1 and sig_fb["buy"] == [],
+          f"real={sig_real['buy']} fb={sig_fb['buy']}")
+
+    # ---- (d)(e) 홍인기 P1-A·B — -1.07%에서 매수 False / 손절 True · 13:00 진입 허용(11:30 컷 제거)
+    hong = next(r for r in tp.preset_strategy_rows() if r["id"] == "trader_hongingi")
+    hb = hong["rule_slots"]["buy"][0]["rows"]
+    hsl = hong["rule_slots"]["stop_loss"][0]["rows"]
+    pre = [dbar(f"202612{dd:02d}", 10000, 10050, 9950, 10000, v=1000000, t=10_000_000_000) for dd in range(1, 30)]
+    cur = dbar(TD_, 10100, 10150, 9800, 9893, v=100000, t=20_000_000_000)      # 시가 +1% 갭, 종가 -1.07%
+    bars_h = pre + [cur]
+    s_h = rule_engine.Series(bars_h, tf="1d")
+    mtf_h = rule_engine.MtfContext(s_h, {"1d": bars_h, "1m": [mbar(TD_, "0910"), mbar(TD_, "1300")]}, base_tf="1d")
+    r_buy_sl = rule_engine.eval_rows(hb, s_h, s_h.n - 1, mtf=mtf_h)
+    r_stop_sl = rule_engine.eval_rows(hsl, s_h, s_h.n - 1, mtf=mtf_h)
+    it_buy = {it["id"]: it for it in r_buy_sl["items"]}
+    check("P1-A 홍인기 -1.07% — 매수 밴드 B(> -0.5%) 미충족으로 Buy=False · 손절(≤ -1.0%)은 True(동시 성립 모순 제거)",
+          r_buy_sl["ok"] is False and it_buy["B"]["ok"] is False and it_buy["E"]["ok"] is True
+          and r_stop_sl["ok"] is True,
+          f"buy={r_buy_sl['ok']} B={it_buy['B']['text'][:60]} stop={r_stop_sl['ok']}")
+
+    cur2 = dbar(TD_, 10100, 10120, 9900, 9960, v=100000, t=20_000_000_000)     # 종가 -0.4% (밴드 안)
+    bars_h2 = pre + [cur2]
+    s_h2 = rule_engine.Series(bars_h2, tf="1d")
+    mtf_1300 = rule_engine.MtfContext(s_h2, {"1d": bars_h2, "1m": [mbar(TD_, "0910"), mbar(TD_, "1300")]}, base_tf="1d")
+    r_buy_1300 = rule_engine.eval_rows(hb, s_h2, s_h2.n - 1, mtf=mtf_1300)
+    mtf_1510 = rule_engine.MtfContext(s_h2, {"1d": bars_h2, "1m": [mbar(TD_, "0910"), mbar(TD_, "1510")]}, base_tf="1d")
+    r_buy_1510 = rule_engine.eval_rows(hb, s_h2, s_h2.n - 1, mtf=mtf_1510)
+    check("P1-B 홍인기 13:00 진입 허용(time_window 09:05~15:00) — 밴드 안 종가(-0.4%)면 매수 True · 15:10은 False(전역 15:00 컷)",
+          r_buy_1300["ok"] is True and r_buy_1510["ok"] is False,
+          f"13:00={r_buy_1300['ok']} / 15:10={r_buy_1510['ok']}")
+
+    # ---- (f) 불개미 P1-C — cross_up 기준선 정렬 (전일 고가 상향돌파)
+    b_cross = [dbar("20261228", 9900, 10000, 9800, 9900),
+               dbar("20261229", 10000, 10200, 9900, 10000),      # i-2: 고가 10,200
+               dbar("20261230", 10200, 10500, 10100, 10400),     # i-1: 고가 10,500 · 종가 10,400
+               dbar("20261231", 10450, 10700, 10400, 10620)]     # i  : 종가 10,620 > 전일고가 10,500
+    s_bs = rule_engine.Series(b_cross, tf="1d")
+    ok_bs, txt_bs = rule_engine._ev_compare_items(s_bs, {"left": "close", "op": "cross_up", "right": "prev_high",
+                                                        "mult": 1.0, "period": 20}, s_bs.n - 1, None)
+    b_cross2 = b_cross[:2] + [dbar("20261230", 10200, 10500, 10300, 10600),
+                              dbar("20261231", 10600, 10800, 10500, 10700)]   # 전일 종가가 이미 전일고가 위
+    s_bs2 = rule_engine.Series(b_cross2, tf="1d")
+    ok_bs2, txt_bs2 = rule_engine._ev_compare_items(s_bs2, {"left": "close", "op": "cross_up", "right": "prev_high",
+                                                           "mult": 1.0, "period": 20}, s_bs2.n - 1, None)
+    check("P1-C 불개미 cross_up(전일고가) — 고가 10,200/종가 10,400/고가 10,500/종가 10,620 에서 True(기준선 어긋남 수정) · 이미 전일고가 위였던 종가 10,700 은 False",
+          ok_bs is True and ok_bs2 is False and "상향돌파" in txt_bs,
+          f"{txt_bs} / {txt_bs2}")
+
+    shutil.rmtree(base_tmp, ignore_errors=True)
+
+
 def build_fixture(data_dir):
     import kis_bot as kb
     db = os.path.join(data_dir, "trades_dryrun.db")
@@ -3766,6 +3939,7 @@ def main():
     unit_collector()
     unit_resample_bars()
     unit_bot_mtf()
+    unit_p1_5126()
     unit_bugfix_6()
     unit_exit_2353()
     unit_four_slot_engine()

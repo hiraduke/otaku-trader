@@ -335,6 +335,8 @@ class SharedTickWriter:
                     "change_pct": float((tick or {}).get("change_pct") or 0),
                     "volume": float((tick or {}).get("volume") or 0),
                     "acc_volume": float((tick or {}).get("acc_volume") or 0),
+                    # #5126 P1-2: 누적 거래대금 — 봇 _ws_price 가 당일 봉 t 로 쓴다
+                    "acc_value": float((tick or {}).get("acc_value") or 0),
                     "time": str((tick or {}).get("time") or ""),
                     "ts": now, "seq": self._seq,
                 }
