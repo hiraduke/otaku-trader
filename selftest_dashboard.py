@@ -978,8 +978,9 @@ def t15_전략명_일시_구DB():
     html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
     check("#4638 확인창 종목명 우선 — data-name 부착·dataset.name 사용",
           'data-name="${esc(p.name || "")}"' in html and 'const nm = String(btn.dataset.name || "").trim();' in html)
-    check("#4640·#4641 → #4901·#4902 로그 표 머리 `일시` + 일시는 가운데, 내용은 왼쪽 정렬 CSS",
-          "<span>일시</span><span>내용</span>" in html
+    check("#4640·#4641 → #4901·#4902 → #4622 로그 컬럼 머리 없음(EZTP 상단 1줄 탭+자동 스크롤 · 2줄 알약 필터) · 일시 가운데·내용 왼쪽 정렬 CSS 유지",
+          '<div class="list-head log-head" id="logHead"' not in html
+          and 'id="logSideTabs"' in html and '<label class="sw-wrap log-autoscroll"' in html
           and ".log-head span,.log-head span:first-child{text-align:center}" in html
           and ".log-head span:nth-child(n+2){text-align:left}" in html
           and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:left}" in html

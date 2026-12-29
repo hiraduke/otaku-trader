@@ -5382,16 +5382,22 @@ def t11_holdings_logs_4362():
           and '#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
           and '#posTable .pos-held{' in src,
           "")
-    check("#4268 정적 — 체결 로그 매수 줄 `— —` 대신 실제 수량·체결가(qtyTxt/pxTxt · fqty/fpx) · 상세(tl-detail) 늘 보임(숨김 규칙 제거 · 두 줄 그리드) · 종목명 폭 확보",
-          'const qtyTxt = n(f.qty) + "주";' in src and 'const pxTxt = won(f.price);' in src
-          and 'const retTxt = isSell ? pct(ret) : qtyTxt;' in src and 'const pnlTxt = isSell ? signedWon(f.pnl) : pxTxt;' in src
-          and '"fqty"' in src and '"fpx"' in src
-          and 'const detailShow = isSell ?' in src
-          and '#logBox .tl-row.fill{display:grid;' in src
-          and 'grid-template-areas:"t side name ret pnl" "detail detail detail strat strat"' in src
-          and '#logBox .tl-row.fill .tl-detail{grid-area:detail;display:block;' in src
-          and '.tl-row.fill .tl-detail{display:none}' not in src
-          and '#logBox .tl-row.fill .tl-name{grid-area:name;min-width:0;max-width:100%;' in src,
+    check("#4622 정적 — EZTP 정본 체결 로그(시각·컬러 점·종목명 매수/매도 체결 (N주)·수익률·(전략명)·매수전략 배지+N주·평단 기준) · 상단 1줄 탭+자동 스크롤 · 2줄 전체·매수·매도 알약 필터 · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
+          'const qtyTxt = n(f.qty) + "주";' in src
+          and 'const retTxt = isSell ? pct(ret) : "";' in src
+          and '<span class="tl-dot" aria-hidden="true"></span>' in src
+          and '<span class="tl-act">${esc(sideLbl)} 체결</span>' in src
+          and '<span class="tl-qty">(${esc(qtyTxt)})</span>' in src
+          and '<span class="tl-detail">(${esc(sName)})</span>' in src
+          and '<span class="tl-buyline"><span class="tl-bstrat"' in src
+          and '<span class="tl-avg">${esc(avgTxt)}</span>' in src
+          and '#logBox .tl-row.fill .tl-dot{flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:#ef4444' in src
+          and '#logBox .tl-row.fill.sell .tl-dot{background:#3b82f6' in src
+          and '<label class="sw-wrap log-autoscroll"' in src and 'id="logSideTabs"' in src
+          and 'data-ls="buy"' in src and 'data-ls="sell"' in src
+          and '<div class="list-head log-head" id="logHead"' not in src
+          and 'def _fills_with_buy_info(rows_desc, strategy_of, catalog=None, limit=None):' in src
+          and 'rec["buy_strategy_name"]' in src and 'rec["avg_price"]' in src,
           "")
     check("#4277 정적 — 다크 커스텀 툴팁(#darkTip · 어두운 배경·얇은 테두리·밝은 글자·max-width:380px) · 호버 시 기본 title 잠시 벗김 → 떼면 복구 · 로그 행만 대상",
           '.dark-tip{position:fixed;z-index:9999;max-width:380px;' in src
@@ -5478,45 +5484,46 @@ def t11_holdings_logs_4362():
         lg = pg.evaluate(r"""(() => {
             const s = {fills: [
                 {ts:'2026-12-29T11:42:10', code:'229640', name:'LS에코에너지', side:'buy', side_label:'매수', strategy:'manual', strategy_name:'수동 매수', qty:10, price:58000, amount:580000, pnl:0, reason:'수동 매수', mode:'dry'},
-                {ts:'2026-12-29T10:15:33', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', strategy_name:'익절 래더 +2%', qty:3, price:74200, amount:222600, pnl:7800, reason:'전략매도[익절 래더 +2%](시뮬레이션)', mode:'dry'},
+                {ts:'2026-12-29T10:15:33', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', strategy_name:'익절 래더 +2%', qty:3, price:74200, amount:222600, pnl:7800, reason:'전략매도[익절 래더 +2%](시뮬레이션)', mode:'dry', avg_price:71300, buy_strategy_name:'RSI 돌파 매수', avg_estimated:false},
                 {ts:'2026-12-29T09:03:21', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'scalp', strategy_name:'RSI 돌파 매수', qty:3, price:71300, amount:213900, pnl:0, reason:'전략매수[RSI 돌파 매수](시뮬레이션)', mode:'dry'}],
               logs:{file:'bot_20261229.log', lines:['[2026-12-29 09:00:01] [가상] 자동매매 감시 시작 — 가상 연습']}};
-            showLogTab('trade'); showLogMode('all'); renderLogs(s);
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); renderLogs(s);
             const R = e => e.getBoundingClientRect();
             return [...document.querySelectorAll('#logBox .tl-row.fill')].map(r => {
               const q = c => r.querySelector(c) || {};
-              const d = q('.tl-detail'), nm = q('.tl-name'), st = q('.tl-strat'), rt = q('.tl-ret'), pn = q('.tl-pnl');
+              const d = q('.tl-detail'), nm = q('.tl-name'), rt = q('.tl-ret'), dot = r.querySelector('.tl-dot'), bs = r.querySelector('.tl-bstrat');
               return {cls: [...r.children].map(c => c.className.split(' ')[0]),
-                name: nm.innerText || '', nameClip: !!(nm && nm.scrollWidth > nm.clientWidth + 1), nameW: nm ? Math.round(R(nm).width) : 0,
-                ret: rt.innerText || '', retCls: rt.className || '', pnl: pn.innerText || '', pnlCls: pn.className || '',
+                line1: (q('.tl-head').innerText || '').replace(/\s+/g, ' ').trim(),
+                name: nm.innerText || '', nameClip: !!(nm && nm.scrollWidth > nm.clientWidth + 1),
+                act: q('.tl-act').innerText || '', qty: q('.tl-qty').innerText || '',
+                ret: rt.innerText || '', retCls: rt.className || '',
                 detail: d.innerText || '', detailDisp: d ? getComputedStyle(d).display : '',
-                detailW: d ? Math.round(R(d).width) : 0,
-                detailBelow: !!(d && nm && R(d).top >= R(nm).bottom - 1),
-                rowOver: r.scrollWidth > r.clientWidth + 1,
-                stratRight: st ? Math.round(R(st).right) : 0, rowRight: Math.round(R(r).right),
-                title: r.title || ''};
+                bstrat: bs ? bs.innerText : '', bstratBorder: bs ? getComputedStyle(bs).borderTopWidth : '',
+                bqty: q('.tl-bqty').innerText || '', avg: q('.tl-avg').innerText || '',
+                dotBg: dot ? getComputedStyle(dot).backgroundColor : '', dotW: dot ? Math.round(R(dot).width) : 0,
+                rowOver: r.scrollWidth > r.clientWidth + 1, title: r.title || ''};
             });
         })()""")
-        b1 = lg[0] if len(lg) > 0 else {}
-        s1 = lg[1] if len(lg) > 1 else {}
-        b2 = lg[2] if len(lg) > 2 else {}
-        check("#4268 체결 로그 — 매수 줄 `— —` 대신 실제 수량·체결가(10주·58,000원) · 종목명(LS에코에너지) 잘림 없음 · 상세(580,000원) 둘째 줄 늘 보임 · 행 넘침 0 · 7요소 순서 유지",
+        b1 = lg[0] if len(lg) >= 3 else {}
+        s1 = lg[1] if len(lg) >= 3 else {}
+        b2 = lg[2] if len(lg) >= 3 else {}
+        check("#4622 EZTP 체결 로그 — 좌측 시각+컬러 점(매수 빨강 #ef4444·매도 파랑 #3b82f6) · 1줄 `종목명 매수 체결 (N주)` · 2줄 `(전략명)` · 매수 줄은 수익률 없음 · 종목명 잘림·행 넘침 0",
               len(lg) == 3
-              and all(r["cls"][:6] == ["tl-t", "tl-side", "tl-name", "tl-ret", "tl-pnl", "tl-strat"] for r in lg)
-              and b1.get("name") == "LS에코에너지" and not b1.get("nameClip") and b1.get("nameW", 0) >= 70
-              and b1.get("ret") == "10주" and b1.get("pnl") == "58,000원"
-              and "—" not in (b1.get("ret", "") + b1.get("pnl", ""))
-              and "fqty" in b1.get("retCls", "") and "fpx" in b1.get("pnlCls", "")
-              and b1.get("detail") == "580,000원" and b1.get("detailDisp") == "block"
-              and b1.get("detailW", 0) > 0 and b1.get("detailBelow") and not b1.get("rowOver")
-              and b2.get("ret") == "3주" and b2.get("pnl") == "71,300원" and not b2.get("rowOver"),
-              str(b1)[:420])
-        check("#4268 체결 로그 매도 줄 — 수익률·수익금액(부호/색) 그대로 · 상세 `3주 @74,200원 · 222,600원` 늘 보임 · 행 넘침 0",
-              s1.get("name") == "삼성전자" and s1.get("ret") == "+3.63%" and s1.get("pnl") == "+7,800원"
-              and "up" in s1.get("retCls", "") and "up" in s1.get("pnlCls", "")
-              and s1.get("detail") == "3주 @74,200원 · 222,600원" and s1.get("detailDisp") == "block"
-              and s1.get("detailW", 0) > 0 and s1.get("detailBelow") and not s1.get("rowOver")
-              and s1.get("stratRight", 0) <= s1.get("rowRight", 0) + 1,
+              and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lg)
+              and b1.get("line1") == "LS에코에너지 매수 체결 (10주)" and b1.get("act") == "매수 체결" and b1.get("qty") == "(10주)"
+              and b1.get("name") == "LS에코에너지" and not b1.get("nameClip")
+              and b1.get("detail") == "(수동 매수)" and b1.get("ret") == "" and b1.get("bstrat") == "" and b1.get("avg") == ""
+              and b1.get("dotBg") == "rgb(239, 68, 68)" and b1.get("dotW", 0) >= 6
+              and b2.get("line1") == "삼성전자 매수 체결 (3주)" and b2.get("detail") == "(RSI 돌파 매수)"
+              and not b1.get("rowOver") and not b2.get("rowOver"),
+              str(lg[:2])[:420])
+        check("#4622 EZTP 매도 줄 — `종목명 매도 체결 (N주)` + 수익률(빨강 up) · 3줄 매수전략 얇은 테두리 배지+N주 · 4줄 회색 `평단 N 기준` · 파랑 점 · 행 넘침 0",
+              s1.get("line1") == "삼성전자 매도 체결 (3주) +3.63%" and s1.get("ret") == "+3.63%" and "up" in s1.get("retCls", "")
+              and s1.get("detail") == "(익절 래더 +2%)"
+              and s1.get("bstrat") == "RSI 돌파 매수" and s1.get("bstratBorder") == "1px" and s1.get("bqty") == "3주"
+              and s1.get("avg") == "평단 71,300 기준"
+              and s1.get("dotBg") == "rgb(59, 130, 246)"
+              and not s1.get("rowOver") and "클릭하면 이 종목 차트로 바뀝니다" in s1.get("title", ""),
               str(s1)[:420])
 
         # #4277 다크 툴팁 — 체결 로그 행 호버
@@ -5610,6 +5617,179 @@ def t11_holdings_logs_4362():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [14] #4622 EZTP 체결 로그 · 차트 호버 조건식 줄바꿈
+def t14_eztp_log_cond_4622():
+    """#4622 EZTP 정본 체결 로그(상단 탭+자동 스크롤 · 2줄 전체/매수/매도 알약 필터 · 점·수익률·배지·평단) + 차트 호버 조건식 1줄 1조건 들여쓰기."""
+    print("\n[14] #4622 EZTP 체결 로그 · 차트 호버 조건식 줄바꿈·들여쓰기")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#4622 정적 — 호버 조건식 헤더 1줄 + 각 [A]/[B]/[C]/[D] 를 ce-cond-it 줄로 분리(padding-left:12px) · 「 · 」 구분자 제거 · O/X 색 유지",
+          '<div class="row ce-cond-row"><div class="ce-cond-head"><b>${label}</b> <span class="${okAll ? "ok" : "no"}">${okAll ? "O 만족" : "X 불만족"}</span></div>' in src
+          and 'items.map(it => `<div class="ce-cond-it"><span class="${it.ok ? "ok" : "no"}">[${esc(it.id)}] ${it.ok ? "O" : "X"}</span> ${esc(String(it.text))}</div>`).join("")' in src
+          and '.join(" · ")' not in src.split("function ceChartHoverHtml")[1].split("function ceChartStatus")[0]
+          and '.ce-chart-hover .ce-cond-it{display:block;padding-left:12px;' in src
+          and '.ce-chart-hover .ce-cond-head{display:flex;' in src
+          and '.ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}' in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4622)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=False)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4622)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.settings && typeof renderLogs === 'function'", timeout=20000)
+        time.sleep(0.9)
+        try:
+            pg.evaluate("clearTimeout(timer)")
+        except Exception:
+            pass
+        time.sleep(0.3)
+
+        head = pg.evaluate(r"""(() => {
+            const R = e => e.getBoundingClientRect();
+            const s = {fills: [
+              {ts:'2026-12-29T13:30:32', code:'042000', name:'카페24', side:'buy', side_label:'매수', strategy:'scalp', strategy_name:'단타 분봉 추세선 돌파매수 12/13', qty:8, price:25100, amount:200800, pnl:0, reason:'전략매수[단타 분봉 추세선 돌파매수 12/13](시뮬레이션)', mode:'dry'},
+              {ts:'2026-12-29T09:30:34', code:'229640', name:'빅웨이브로보틱스', side:'sell', side_label:'매도', strategy:'scalp', strategy_name:'단타 손실 전량 청산(-2% 100%물량)', qty:7, price:24600, amount:172200, pnl:-3500, reason:'전략매도[단타 손실 전량 청산(-2% 100%물량)](시뮬레이션)', mode:'dry', avg_price:25100, buy_strategy_name:'단타 분봉 추세선 돌파매수 12/13', avg_estimated:false},
+              {ts:'2026-12-29T09:13:00', code:'229640', name:'빅웨이브로보틱스', side:'sell', side_label:'매도', strategy:'scalp', strategy_name:'수익후 원금보전 전량 청산(+1 100%물량)', qty:8, price:25300, amount:202400, pnl:4700, reason:'전략매도[수익후 원금보전 전량 청산(+1 100%물량)](시뮬레이션)', mode:'dry', avg_price:24700, buy_strategy_name:'단타 분봉 추세선 돌파매수 12/13', avg_estimated:false}
+            ], logs:{file:'bot_20261229.log', lines:['[2026-12-29 09:00:01] [가상] 자동매매 감시 시작 — 가상 연습']}};
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); renderLogs(s);
+            const tabs = [...document.querySelectorAll('#logTabs button')].map(x => x.innerText.trim());
+            const lh = document.querySelector('.log-panel > .panel-head');
+            const sw = lh ? lh.querySelector('#autoScroll') : null;
+            const swWrap = lh ? lh.querySelector('.log-autoscroll') : null;
+            const lt = document.getElementById('logTabs');
+            const side = document.getElementById('logSideTabs');
+            const sideBtns = [...document.querySelectorAll('#logSideTabs button')].map(x => ({t: x.innerText.trim(), br: getComputedStyle(x).borderRadius}));
+            const rows = [...document.querySelectorAll('#logBox .tl-row.fill')];
+            const rowInfo = rows.map(r => {
+              const q = c => r.querySelector(c) || {};
+              const d = q('.tl-detail'), dot = r.querySelector('.tl-dot'), bs = r.querySelector('.tl-bstrat'), rt = r.querySelector('.tl-ret'), avgEl = r.querySelector('.tl-avg');
+              const lines = [...r.querySelectorAll('.tl-body > *')].map(x => Math.round(R(x).top));
+              return {cls: r.className, line1: (q('.tl-head').innerText || '').replace(/\s+/g, ' ').trim(),
+                time: (q('.tl-t').innerText || '').trim(),
+                detail: d.innerText || '', bstrat: bs ? bs.innerText : '', bstratBorder: bs ? getComputedStyle(bs).borderTopWidth : '',
+                bqty: q('.tl-bqty').innerText || '', avg: avgEl ? avgEl.innerText : '',
+                avgColor: avgEl ? getComputedStyle(avgEl).color : '',
+                retCls: rt ? rt.className : '',
+                dotBg: dot ? getComputedStyle(dot).backgroundColor : '',
+                stacked: lines.length === new Set(lines).size && lines.every((y, i) => i === 0 || y > lines[i-1]),
+                over: r.scrollWidth > r.clientWidth + 1};
+            });
+            // 매수/매도 필터 — showLogSide 는 전역 state 를 다시 그리므로 이 가짜 s 를 넣어 둔다
+            const origState = state; state = s;
+            showLogSide('buy'); const buyN = document.querySelectorAll('#logBox .tl-row.fill').length;
+            showLogSide('sell'); const sellRows = [...document.querySelectorAll('#logBox .tl-row.fill')].map(r => r.className);
+            showLogSide('all'); const allN = document.querySelectorAll('#logBox .tl-row.fill').length;
+            // 조건 탭으로 바꾸면 알약 필터 숨김
+            showLogTab('cond'); const sideHiddenCond = side.hidden;
+            showLogTab('trade'); const sideShownTrade = !side.hidden;
+            state = origState; renderLogs(origState || {});
+            return {tabs, swInHead: !!sw, swWrap: swWrap ? swWrap.innerText.trim() : '',
+              swRight: swWrap ? Math.round(R(swWrap).right) : 0, tabsRight: lt ? Math.round(R(lt).right) : 0, headRight: lh ? Math.round(R(lh).right) : 0,
+              sideVisTrade: sideShownTrade, sideHiddenCond, sideBtns,
+              hasLogHead: !!document.getElementById('logHead'),
+              rowInfo, buyN, sellRows, allN};
+        })()""")
+        check("#4622 상단 1줄 — 전체·체결·조건·시스템 탭(좌) + 자동 스크롤 토글(우) · 중복 컬럼 헤더(일시/내용) 없음",
+              head["tabs"] == ["전체", "체결", "조건", "시스템"] and head["swInHead"] and head["swWrap"] == "자동 스크롤"
+              and head["swRight"] > head["tabsRight"] and head["swRight"] <= head["headRight"] + 1
+              and head["hasLogHead"] is False,
+              str({k: head[k] for k in ("tabs", "swInHead", "swWrap", "swRight", "tabsRight", "headRight", "hasLogHead")})[:360])
+        check("#4622 2줄 — 체결 탭에서 전체·매수·매도 둥근 알약 필터(모서리 999px) · 다른 탭에서는 숨김",
+              head["sideVisTrade"] and head["sideHiddenCond"]
+              and [x["t"] for x in head["sideBtns"]] == ["전체", "매수", "매도"]
+              and all(x["br"] == "999px" for x in head["sideBtns"]),
+              str(head["sideBtns"])[:200])
+        ri = head["rowInfo"]
+        r_buy = ri[0] if len(ri) == 3 else {}
+        r_sell = ri[1] if len(ri) == 3 else {}
+        r_gain = ri[2] if len(ri) == 3 else {}
+        check("#4622 체결 행 — 시각 HH:MM:SS + 컬러 점(매수 #ef4444·매도 #3b82f6) · 1줄 `종목명 매수/매도 체결 (N주)`(+수익률) · 2줄 `(전략명)` · 3줄 매도 전략 배지+N주 · 4줄 평단 기준 · 1줄 1요소 세로 배치·넘침 0",
+              len(ri) == 3 and r_buy.get("time") == "13:30:32" and r_buy.get("dotBg") == "rgb(239, 68, 68)"
+              and r_buy.get("line1") == "카페24 매수 체결 (8주)" and r_buy.get("detail") == "(단타 분봉 추세선 돌파매수 12/13)"
+              and r_buy.get("bstrat") == "" and r_buy.get("avg") == ""
+              and r_sell.get("dotBg") == "rgb(59, 130, 246)"
+              and r_sell.get("line1") == "빅웨이브로보틱스 매도 체결 (7주) -1.99%" and "down" in r_sell.get("retCls", "")
+              and r_sell.get("detail") == "(단타 손실 전량 청산(-2% 100%물량))"
+              and r_sell.get("bstrat") == "단타 분봉 추세선 돌파매수 12/13" and r_sell.get("bstratBorder") == "1px"
+              and r_sell.get("bqty") == "7주" and r_sell.get("avg") == "평단 25,100 기준"
+              and r_gain.get("line1") == "빅웨이브로보틱스 매도 체결 (8주) +2.38%" and "up" in r_gain.get("retCls", "")
+              and r_gain.get("avg") == "평단 24,700 기준"
+              and all(x.get("stacked") and not x.get("over") for x in ri),
+              str(ri[:2])[:460])
+        check("#4622 전체·매수·매도 알약 필터 — 매수 1줄만 · 매도 2줄만 · 전체 3줄",
+              head["allN"] == 3 and head["buyN"] == 1 and len(head["sellRows"]) == 2
+              and all("sell" in c for c in head["sellRows"]), str({k: head[k] for k in ("allN", "buyN", "sellRows")})[:200])
+
+        hov = pg.evaluate(r"""(() => {
+            const b = {d:'20260424', o:13760, h:14320, l:13070, c:13930, v:1009738, buy_ok:true, sell_ok:false,
+              buy:[{id:'A', ok:true, text:'[일봉] 당일 누적 거래대금 141억 ≥ 100억'},
+                   {id:'B', ok:false, text:'[일봉] 기준 봉 20260424 이전에 확정된 1분봉이 없습니다'},
+                   {id:'C', ok:true, text:'[일봉] 종가 13,930원 상향돌파 전일 고가 12,880원'},
+                   {id:'D', ok:false, text:'[일봉] 20봉 평균 거래대금 12억 ≥ 100억'}],
+              sell:[{id:'A', ok:false, text:'[일봉] 평단 13,930원 대비 +0.00% ≤ -3%'},
+                    {id:'B', ok:false, text:'[일봉] 기준 봉 이전 확정 1분봉 없음'},
+                    {id:'C', ok:false, text:'[일봉] 평단 13,930원 대비 +0.00% ≥ 3%'},
+                    {id:'D', ok:false, text:'[일봉] 평단 14,000원 대비 +0.00% ≥ 7%'}]};
+            const html = ceChartHoverHtml({markers:[], trades:[], bars:[b]}, b, 0);
+            const probe = document.createElement('div');
+            probe.className = 'ce-chart-hover'; probe.style.left = '20px'; probe.style.top = '20px'; probe.style.right = 'auto';
+            probe.innerHTML = html; document.body.appendChild(probe);
+            const R = e => e.getBoundingClientRect();
+            const rows = [...probe.querySelectorAll('.ce-cond-row')];
+            const heads = rows.map(r => r.querySelector('.ce-cond-head').innerText.replace(/\s+/g, ' ').trim());
+            const its = [...probe.querySelectorAll('.ce-cond-it')];
+            const itsByRow = rows.map(r => [...r.querySelectorAll('.ce-cond-it')].map(x => ({
+              t: x.innerText.replace(/\s+/g, ' ').trim(), top: Math.round(R(x).top), padL: parseFloat(getComputedStyle(x).paddingLeft),
+              disp: getComputedStyle(x).display, h: Math.round(R(x).height)})));
+            const okCol = (probe.querySelector('.ce-cond-it .ok') ? getComputedStyle(probe.querySelector('.ce-cond-it .ok')).color : '');
+            const noCol = (probe.querySelector('.ce-cond-it .no') ? getComputedStyle(probe.querySelector('.ce-cond-it .no')).color : '');
+            const out = {nRows: rows.length, heads, nItems: its.length, itsByRow, okCol, noCol,
+              noSep: !rows.map(r => r.innerText).join(' ').includes(' · '), html};
+            probe.remove();
+            return out;
+        })()""")
+        buy_its = hov["itsByRow"][0] if len(hov.get("itsByRow") or []) == 2 else []
+        sell_its = hov["itsByRow"][1] if len(hov.get("itsByRow") or []) == 2 else []
+        check("#4622 차트 호버 조건식 — 헤더 1줄 `매수 조건 O 만족`·`매도 조건 X 불만족` 아래 [A]/[B]/[C]/[D] 4항목이 1줄 1조건 줄바꿈 · 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 · O 초록·X 빨강 유지",
+              hov["nRows"] == 2 and hov["heads"] == ["매수 조건 O 만족", "매도 조건 X 불만족"]
+              and len(buy_its) == 4 and len(sell_its) == 4 and hov["nItems"] == 8
+              and all(x["padL"] == 12 and x["disp"] == "block" for x in buy_its + sell_its)
+              and len({x["top"] for x in buy_its}) == 4 and len({x["top"] for x in sell_its}) == 4
+              and all(buy_its[i]["top"] < buy_its[i + 1]["top"] for i in range(3))
+              and all(sell_its[i]["top"] < sell_its[i + 1]["top"] for i in range(3))
+              and buy_its[0]["t"].startswith("[A] O ") and buy_its[1]["t"].startswith("[B] X ")
+              and buy_its[2]["t"].startswith("[C] O ") and buy_its[3]["t"].startswith("[D] X ")
+              and hov["noSep"] and hov["okCol"] == "rgb(143, 227, 184)" and hov["noCol"] == "rgb(255, 179, 189)",
+              str({k: hov.get(k) for k in ("nRows", "heads", "nItems", "okCol", "noCol", "noSep")})[:260])
+        check("#4622·#4362 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4622 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -5628,6 +5808,7 @@ def main():
     t13_orderlines_refresh_4386()
     t9_supply_ko_4066()
     t11_holdings_logs_4362()
+    t14_eztp_log_cond_4622()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

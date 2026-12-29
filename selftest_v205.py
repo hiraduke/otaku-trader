@@ -479,7 +479,7 @@ def t_chart_boundary_and_ui():
     check("공통 3단 다중 우선순위 정렬 엔진 — ①②③ 표시 · 오름/내림/해제 · 자동 재번호",
           all(x in src for x in ("function tsortToggle", "function tsortApplyKey", "SORT_RANK_MARKS = [\"①\", \"②\", \"③\"]",
                                  "list.splice(i, 1)", "list[i].dir === \"asc\"", "kisDashSortSpecs"))
-          and 'data-sort-key="watchlist"' in src and 'id="logHead"' in src
+          and 'data-sort-key="watchlist"' in src and 'id="logSideTabs"' in src
           and 'data-sort-key="auth_sessions"' in src and 'data-sort-key="auth_activity"' in src, "")
     # 외부 접속 UI
     check("외부 접속 잠금 화면 — 동시 접속 인원 제한 입력 · 로그인 현황 표(이름/기기·브라우저/접속시간/끊긴 시간 · MAC 열 없음 #6776) · 행 클릭 세부 행위 로그",
@@ -698,11 +698,14 @@ def t_ui_polish_static():
           and '<span class="code">' not in src
           and "data-code=\"${esc(p.code)}\"" in src and "data-code=\"${esc(f.code)}\"" in src
           and "const symShow = e.symbol ? maskCodes(String(e.symbol).trim()) : \"\";" in src, "")
-    check("매매 로그 열 순서 — 시간 → (모드·구분) → 종목명 → 수익률 → 수익금액 → 전략(매수전략/매도전략) · 매수 줄 — · 매도 줄 부호·색",
-          'class="tl-name"' in src and 'class="tl-ret num ' in src and 'class="tl-pnl num ' in src
+    check("매매 로그 EZTP 정본(#4622) — 시각·컬러 점·종목명 매수/매도 체결 (N주)·수익률·(전략명)·매수전략 배지·평단 기준 · 매도 줄 부호·색",
+          'class="tl-name"' in src and 'class="tl-ret num ' in src and 'class="tl-dot"' in src
           and 'const sLab = isSell ? "매도전략" : "매수전략";' in src
-          and 'const retTxt = isSell ? pct(ret) : qtyTxt;' in src and 'const pnlTxt = isSell ? signedWon(f.pnl) : pxTxt;' in src
-          and ".tl-row.fill .tl-slab{font-size:12px}" in src, "")
+          and 'const retTxt = isSell ? pct(ret) : "";' in src
+          and '<span class="tl-act">${esc(sideLbl)} 체결</span>' in src
+          and '<span class="tl-detail">(${esc(sName)})</span>' in src
+          and '<span class="tl-buyline"><span class="tl-bstrat"' in src and '<span class="tl-avg">${esc(avgTxt)}</span>' in src
+          and 'def _fills_with_buy_info(' in src and '.tl-row.fill .tl-slab{font-size:12px}' in src, "")
     check("본문 최대 폭 2160px 가운데 정렬 · 설정 맨 아래 화면 폭/높이/배율 한 줄(실시간 갱신) · 최소 글자 12px · 상단 표 탭 숫자 폭 고정·`99+` 상한 · `표시: ○○ 내역만` 문구 · 로그 시각 여유·파일명 `오늘 기록`",
           "main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}" in src
           and 'id="settingsViewportInfo"' in src and "function paintViewportInfo()" in src
@@ -849,14 +852,14 @@ def t_ui_polish_static():
           and ".ch-info .ch-trades.mk-point{" in src
           and "buy_amount" in src and "profit_pct" in src and "estimated" in src
           and "strategy_name" in src and "Malgun Gothic" in src and "const AXIS = 88;" in src, "")
-    check("#4640·#4641 → #4901·#4902 로그 표 헤더 `시각` → `일시` · 일시(헤더·셀)는 가운데, 내용(헤더·셀)은 왼쪽 정렬 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
-          '<div class="list-head log-head" id="logHead" data-sort-key="log" data-sort-target="logBox"><span>일시</span><span>내용</span></div>' in src
+    check("#4640·#4641 → #4901·#4902 → #4622 로그 표 머리 없음(EZTP 상단 1줄 탭+자동 스크롤 · 2줄 전체/매수/매도 알약 필터) · 일시 가운데·내용 왼쪽 정렬 CSS 유지 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
+          '<div class="list-head log-head" id="logHead"' not in src
           and "<span>시각</span><span>내용</span>" not in src
+          and 'id="logSideTabs"' in src and '<label class="sw-wrap log-autoscroll"' in src
           and ".log-head span,.log-head span:first-child{text-align:center}" in src
           and ".log-head span:nth-child(n+2){text-align:left}" in src
           and ".logbox .tl-row .tl-t{text-align:center}" in src and ".logbox .tl-row .tl-x{text-align:left}" in src
           and ".logbox .tl-row .tl-x{text-align:center}" not in src
-          and ".logbox .tl-row.fill .tl-t,.logbox .tl-row.fill .tl-name,.logbox .tl-row.fill .tl-ret,.logbox .tl-row.fill .tl-pnl{text-align:center}" in src
           and "p.strategy_name || strategyNameFor" in src and "f.strategy_name || strategyNameFor" in src
           and "#4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다" in src and 'data-name="${esc(p.name || "")}"' in src
           and "def _corp_action_holds(db_file):" in src and "def _strategy_name_for(item, side=None, group=\"\", catalog=None):" in src
