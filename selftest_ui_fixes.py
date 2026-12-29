@@ -1431,7 +1431,7 @@ def t5_chart_order_lines():
               and "if (ev && ev.type === \"pointercancel\"){" in js
               and "if (df) df.price = d.startPrice;" in js
               and "d.needOrder = false;" in js and "function quickQty(kind, price, warn){" in js
-              and "const qty = quickQty(kind, price, true);" in js and "const price = snapPrice(d.price);" in js
+              and "let qty = quickQty(kind, price, true);" in js and "const price = snapPrice(d.price);" in js
               and "const side = kindSide(kind);" in js
               and "function kindSide(k){ return k === \"buy\" ? \"buy\" : \"sell\"; }" in js
               and "/api/manual_order" not in js.split("function onDragMove(ev){")[1].split("function onDragEnd(ev){")[0]
@@ -1636,15 +1636,17 @@ def t5_chart_order_lines():
         wcfg = {"data_dir": wdir, "default_mode": "dry", "watchlist": wwl, "market": _FakeMkt4121()}
         wtr = wd.ManualTrader(wcfg)
         r_wb = wtr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 1})
-        r_ws = wtr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "market", "qty": 1})
-        check("#4121 가상(dry) 예수금 부족 매수·보유 0주 매도 — 차단 대신 '[경고] 예수금 부족(가상 연습 매수)'/'[경고] 보유 부족(가상 연습 매도)' 경고 필드·문구와 통과",
+        try:
+            r_ws = wtr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "market", "qty": 1})
+            e_ws4121 = ""
+        except Exception as e:  # noqa: BLE001
+            r_ws, e_ws4121 = {}, str(e)
+        check("#4121 가상(dry) 매수 예수금 부족은 경고 문구와 통과 · #4251·#4261 보유 0주 매도는 '가용 0주' 안내로 차단",
               r_wb.get("ok") and "[경고] 예수금 부족(가상 연습 매수)" in (r_wb.get("warning") or "")
               and (r_wb.get("warn") or "") == (r_wb.get("warning") or "")
               and "[경고] 예수금 부족(가상 연습 매수)" in (r_wb.get("message") or "")
-              and r_ws.get("ok") and "[경고] 보유 부족(가상 연습 매도)" in (r_ws.get("warning") or "")
-              and "[경고] 보유 부족(가상 연습 매도)" in (r_ws.get("message") or "")
-              and (r_ws.get("fill") or {}).get("qty") == 1,
-              f"{str(r_wb)[:160]} / {str(r_ws)[:160]}")
+              and e_ws4121 == "매도 가능 수량이 0주입니다 — 보유 0주 (가상 연습).",
+              f"{str(r_wb)[:160]} / {e_ws4121}")
         cres = wd.cancel_pending_order(bcfg, {"mode": "live", "code": "005930", "odno": "ODC1"})
         mo2 = wd.build_my_orders(bcfg, "live", 30)
         by2 = {o["odno"]: o for o in mo2["orders"]}
@@ -2475,6 +2477,7 @@ def t5_chart_order_lines():
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const origApi = window.api, calls = [], modals = [], toasts = [];
             const origToast = window.toast;
+            const prevPos = state.positions; state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000}];
             window.toast = (m, bad, act) => { toasts.push(String(m)); origToast(m, bad, act); };
             window.api = async (u, o) => {
               if (String(u).includes('/api/manual_order')) {
@@ -2489,6 +2492,7 @@ def t5_chart_order_lines():
               state.keys.paper = {accounts: [{id: 'p1', label: '모의계좌', account: '50000000-01', has_key: true}], active: 'p1'};
               state.keys.real = {accounts: [{id: 'r1', label: '실계좌', account: '12345678-01', has_key: true}], active: 'r1'};
               ORD.side = side; updateOrderForm();
+              state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000}];
               const row = document.querySelector('#obWrap .ob-row[data-px="' + px + '"]');
               if (row) row.click();
               await wait(220);
@@ -2498,7 +2502,7 @@ def t5_chart_order_lines():
                          drafts: ChartOrderLines.drafts().length, draftCls: document.querySelectorAll('#chartOrderLines .col-draft').length,
                          pendDom: [...document.querySelectorAll('#chartOrderLines .col-pending')].map(it => it.dataset.id),
                          pendN: ChartOrderLines.pending().length};
-            window.api = origApi; window.toast = origToast;
+            window.api = origApi; window.toast = origToast; state.positions = prevPos;
             return out;
         })()""")
         check("#3731·#3732 모의 호가 클릭 2회 — 확인창 0회 · 호가 클릭마다 독립 요청(모의 confirm LIVE · 방향·가격별) · 접수 후 초안 라인 누적 0(미체결 3건과 중복 없음)",
@@ -2516,6 +2520,7 @@ def t5_chart_order_lines():
         real_multi = pg.evaluate(r"""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const origApi = window.api, calls = [], modals = [];
+            const prevPos = state.positions; state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000}];
             window.api = async (u, o) => {
               if (String(u).includes('/api/manual_order')) {
                 calls.push(JSON.parse((o && o.body) || '{}'));
@@ -2529,6 +2534,7 @@ def t5_chart_order_lines():
               state.keys.paper = {accounts: [{id: 'p1', label: '모의계좌', account: '50000000-01', has_key: true}], active: 'p1'};
               state.keys.real = {accounts: [{id: 'r1', label: '실계좌', account: '12345678-01', has_key: true}], active: 'r1'};
               ORD.side = side; updateOrderForm();
+              state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000}];
               const row = document.querySelector('#obWrap .ob-row[data-px="' + px + '"]');
               if (row) row.click();
               await wait(220);
@@ -2537,7 +2543,7 @@ def t5_chart_order_lines():
             const out = {calls: calls, modals: modals, modal: $('mask').classList.contains('on'),
                          drafts: ChartOrderLines.drafts().length, d: ChartOrderLines.draft(),
                          dom: document.querySelectorAll('#chartOrderLines .col-item').length};
-            window.api = origApi;
+            window.api = origApi; state.positions = prevPos;
             return out;
         })()""")
         check("#3731·#3732 실전 호가 클릭 2회 — 확인창 0회 · 호가 클릭마다 독립 요청(실전 confirm_real:true) · 접수 후 초안 라인 누적 0",
@@ -2808,8 +2814,8 @@ def t5_chart_order_lines():
         time.sleep(0.3)
         ratio_fail = pg.evaluate("(() => ({n: ChartOrderLines.drafts().length, toast: $('toast').innerText, cls: $('toast').className, modal: $('mask').classList.contains('on')}))()")
         pg.evaluate("(() => { if (window.__qPosSave) state.positions = window.__qPosSave; })()")
-        check("#3747 비율(%) 계산 불가 — 보유 수량이 없는 종목의 손절·익절은 안내 토스트만 띄우고 기본 수량 fallback 없이 라인을 만들지 않는다",
-              ratio_fail["n"] == ratio["n"] and "보유 수량이 없어" in ratio_fail["toast"] and "25%" in ratio_fail["toast"]
+        check("#3747·#4261 비율(%) 계산 불가 — 보유 수량이 없는 종목의 손절·익절은 '매도 가능 수량이 0주' 안내 토스트만 띄우고 기본 수량 fallback 없이 라인을 만들지 않는다",
+              ratio_fail["n"] == ratio["n"] and "매도 가능 수량이 0주입니다" in ratio_fail["toast"] and "보유 0주" in ratio_fail["toast"]
               and not ratio_fail["modal"] and ("bad" in (ratio_fail["cls"] or "")), str(ratio_fail)[:320])
         # 비율 모드 드래그 → pointerup 시 그 위치 가격으로 비율 재계산된 수량으로 주문
         rl = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.kind === 'buy' && x.needOrder);

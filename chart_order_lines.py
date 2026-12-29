@@ -347,6 +347,35 @@ const ChartOrderLines = (function(){
       return p ? Math.max(0, Math.floor(Number(p.qty) || 0)) : 0;
     } catch(e){ return 0; }
   }
+  /* #4251·#4261·#4262: 매도 가용 수량 = max(0, 보유 − 기존 미체결 매도 잔량 합).
+     비율(%) 계산·수량(주) 입력 모두 보유 전체가 아닌 이 가용 수량을 기준으로 하고,
+     넘치면 남은 가용 수량으로 자동 맞춤(clamp), 가용 0주일 때만 가벼운 토스트 안내 후 주문하지 않는다. */
+  function pendingSellQty(code){
+    try {
+      const c = String(code || chCode() || "").toUpperCase();
+      let sum = 0;
+      (S.pending || []).forEach(p => {
+        if (String(p.code || c).toUpperCase() === c && normSide(p.side) === "sell")
+          sum += Math.max(0, Math.floor(Number(p.remaining != null ? p.remaining : p.qty) || 0));
+      });
+      return sum;
+    } catch(e){ return 0; }
+  }
+  function sellAvail(code){
+    const held = heldQty(code || chCode());
+    const reserved = pendingSellQty(code || chCode());
+    return {held: held, reserved: reserved, avail: Math.max(0, held - reserved)};
+  }
+  function sellClampQty(code, qty){
+    const a = sellAvail(code);
+    const q = Math.max(0, Math.floor(Number(qty) || 0));
+    return {qty: Math.min(q, a.avail), clamped: q > a.avail,
+            held: a.held, reserved: a.reserved, avail: a.avail};
+  }
+  function sellNoAvailTxt(a){
+    if (a.held <= 0) return "매도 가능 수량이 0주입니다 — 보유 0주";
+    return "매도 가능 수량이 0주입니다 — 보유 " + n(a.held) + "주 · 미체결 매도 " + n(a.reserved) + "주";
+  }
   function availCash(m){
     try {
       if (typeof state === "undefined" || !state) return null;
@@ -432,10 +461,10 @@ const ChartOrderLines = (function(){
         + `<label class="col-f" title="주문 가격 — 호가 단위로 자동 맞춤">가격 <input type="text" inputmode="numeric" autocomplete="off" data-f="price" value="${Math.round(it.price)}" aria-label="주문 가격"></label>`
         + `<label class="col-f" title="주문 수량">수량 <input type="text" inputmode="numeric" autocomplete="off" data-f="qty" value="${Math.round(it.qty)}" aria-label="주문 수량"></label>`
         + `<span class="col-quick" role="group" aria-label="빠른 수량">`
-        + `<button type="button" data-act="pct" data-pct="10" title="가용 예수금/보유 수량의 10%">10%</button>`
-        + `<button type="button" data-act="pct" data-pct="25" title="가용 예수금/보유 수량의 25%">25%</button>`
-        + `<button type="button" data-act="pct" data-pct="50" title="가용 예수금/보유 수량의 50%">50%</button>`
-        + `<button type="button" data-act="pct" data-pct="100" title="가용 예수금/보유 수량의 100%">100%</button>`
+        + `<button type="button" data-act="pct" data-pct="10" title="가용 예수금/매도 가용 수량의 10%">10%</button>`
+        + `<button type="button" data-act="pct" data-pct="25" title="가용 예수금/매도 가용 수량의 25%">25%</button>`
+        + `<button type="button" data-act="pct" data-pct="50" title="가용 예수금/매도 가용 수량의 50%">50%</button>`
+        + `<button type="button" data-act="pct" data-pct="100" title="가용 예수금/매도 가용 수량의 100%">100%</button>`
         + `</span>`
         + `<span class="col-est" data-f="est"></span>`
         + `<button type="button" class="${goCls}" data-act="submit"${goAria} title="${goTitle}">주문</button>`
@@ -808,10 +837,10 @@ const ChartOrderLines = (function(){
     const d = draftById(id); if (!d || !(pct > 0)) return;
     const price = Math.max(1, Math.round(Number(d.price) || 0));
     if (normSide(d.side) === "sell"){
-      const held = heldQty(d.code || chCode());
-      if (held <= 0){ toast("이 종목은 보유 수량이 없습니다.", true); return; }
-      let q = (pct >= 100) ? held : Math.floor(held * pct / 100);
-      if (q < 1){ toast("보유 수량이 적어 " + pct + "%를 1주로 채우지 못합니다.", true); return; }
+      const a = sellAvail(d.code || chCode());
+      if (a.avail <= 0){ toast(sellNoAvailTxt(a), true); return; }
+      let q = (pct >= 100) ? a.avail : Math.floor(a.avail * pct / 100);
+      if (q < 1){ toast("매도 가용 수량이 적어 " + pct + "%를 1주로 채우지 못합니다.", true); return; }
       d.qty = q;
     } else {
       const m = curModeName();
@@ -902,8 +931,14 @@ const ChartOrderLines = (function(){
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
     if (!(Number(d.qty) > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return; }
     const price = snapPrice(d.price);
-    const qty = Math.floor(Number(d.qty) || 0);
+    let qty = Math.floor(Number(d.qty) || 0);
     if (!(price > 0)){ toast("가격을 넣어 주세요.", true); return; }
+    if (normSide(d.side) === "sell"){
+      const cq = sellClampQty(code, qty);
+      if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
+      if (cq.clamped) toast("매도 수량을 가용 " + n(cq.avail) + "주로 자동 맞췄습니다 (보유 " + n(cq.held) + "주 · 미체결 매도 " + n(cq.reserved) + "주)");
+      qty = cq.qty;
+    }
     d.price = price; d.qty = qty; paint(); position();
     let ex = null;
     try { ex = ordExecInfo(); } catch(e){ ex = null; }
@@ -1037,6 +1072,11 @@ const ChartOrderLines = (function(){
     if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
     const m = curModeName();
     const side = normSide(d.side);
+    if (side === "sell"){
+      const cq = sellClampQty(code, qty);
+      if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
+      qty = cq.qty; d.qty = qty;                   // #4251·#4261: 가용 수량(보유 − 미체결 매도 합)으로 자동 맞춤
+    }
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (호가 가격 원클릭)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
@@ -1126,10 +1166,10 @@ const ChartOrderLines = (function(){
       }
       const p = Math.max(1, Math.min(100, val));
       if (kindSide(kind) === "sell"){
-        const held = heldQty(chCode());
-        if (held <= 0){ if (warn) toast("이 종목은 보유 수량이 없어 " + p + "%를 계산할 수 없습니다.", true); return 0; }
-        const q = (p >= 100) ? held : Math.floor(held * p / 100);
-        if (q < 1){ if (warn) toast("보유 수량이 적어 " + p + "%를 1주로 채우지 못합니다.", true); return 0; }
+        const a = sellAvail(chCode());
+        if (a.avail <= 0){ if (warn) toast(sellNoAvailTxt(a), true); return 0; }
+        const q = (p >= 100) ? a.avail : Math.floor(a.avail * p / 100);
+        if (q < 1){ if (warn) toast("매도 가용 수량이 적어 " + p + "%를 1주로 채우지 못합니다.", true); return 0; }
         return q;
       }
       const cash = availCash(curModeName());
@@ -1186,14 +1226,19 @@ const ChartOrderLines = (function(){
     const price = snapPrice(d.price);
     if (!(price > 0)){ toast("가격을 확인할 수 없습니다.", true); return; }
     const kind = kindNorm(d.kind, d.side);
-    const qty = quickQty(kind, price, true);
+    const side = kindSide(kind);
+    let qty = quickQty(kind, price, true);
     if (!(qty > 0)) return;                       // 비율 계산 불가 → 주문하지 않고 선을 그대로 둔다
-    d.price = price; d.qty = qty; d.side = kindSide(kind); paint(); position();
+    if (side === "sell"){
+      const cq = sellClampQty(code, qty);
+      if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
+      qty = cq.qty;                                // #4251·#4261: 보유·예약을 넘으면 남은 가용 수량으로 자동 맞춤
+    }
+    d.price = price; d.qty = qty; d.side = side; paint(); position();
     let ex = null;
     try { ex = ordExecInfo(); } catch(e){ ex = null; }
     if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
     const m = curModeName();
-    const side = kindSide(kind);
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${kindTxt(kind)} 주문 (차트 상단 드롭다운 선 · 손을 뗌)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
