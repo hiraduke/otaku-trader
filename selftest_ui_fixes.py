@@ -5263,6 +5263,108 @@ def t13_orderlines_refresh_4386():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [9] #4066 수급 조회 실패 한글 안내
+def t9_supply_ko_4066():
+    print("\n[9] #4066 수급 조회 실패 — 영문 예외 원문 노출 제거 · '수급 정보 없음' 한글 안내 통일")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#4066 정적 — loadInvestor catch 는 예외 원문(e.message) 대신 '수급 정보 없음'만 표시 · 상세는 console.warn",
+          'box.innerHTML = `<span style="color:#5f6875">수급 정보 없음</span>`;' in src
+          and 'console.warn("수급 조회 실패", e);' in src
+          and "수급 없음 —" not in src
+          and "String(e.message).slice(0,70)" not in src, "")
+    check("#4066 정적 — build_investor·전략 미리보기 notes 모두 '수급 정보 없음' · 상세는 stderr 로그만",
+          'raise MarketUnavailable("수급 정보 없음")' in src
+          and 'f"[수급] {code} 조회 실패: {type(e).__name__}: {e}\\n"' in src
+          and 'notes["investor"] = "수급 정보 없음"' in src
+          and '수급 데이터 없음: " + (str(e)[:80]' not in src, "")
+
+    class _Mkt:
+        def __init__(self, fn): self.fn = fn
+        def investor(self, code, days=20): return self.fn(code, days)
+
+    def _err(fn):
+        wd._INVESTOR_MEM.clear()
+        try:
+            wd.build_investor({"market": _Mkt(fn)}, "005930", 20)
+            return ""
+        except wd.MarketUnavailable as e:
+            return str(e)
+        except Exception as e:  # noqa: BLE001
+            return "__OTHER__" + type(e).__name__ + ":" + str(e)
+
+    e1 = _err(lambda c, d: (_ for _ in ()).throw(ValueError("not enough values to unpack (expected 5, got 0)")))
+    e2 = _err(lambda c, d: [])                       # 튜플 아닌 빈 목록 스텁(하네스 FakeMarket.investor)
+    e3 = _err(lambda c, d: ([], "mock", "", False, ""))
+    check("#4066 백엔드 — 튜플 언팩 ValueError · 빈 목록 반환 · 빈 행 모두 MarketUnavailable('수급 정보 없음') · 영문 원문 0",
+          e1 == e2 == e3 == "수급 정보 없음", f"{e1!r} {e2!r} {e3!r}")
+
+    wd._INVESTOR_MEM.clear()
+    okp = wd.build_investor({"market": _Mkt(lambda c, d: ([{"date": "20261229", "foreign": 10, "inst": -5}],
+                                                          "mock", "2026-12-29 09:00:00", False, ""))}, "005930", 20)
+    check("#4066 백엔드 — 정상 5-튜플 응답은 그대로(외국인 5일 합 +10 · 기관 5일 합 -5)",
+          okp.get("ok") is True and okp["sum5"]["foreign"] == 10 and okp["sum5"]["inst"] == -5, str(okp)[:160])
+    wd._INVESTOR_MEM.clear()                         # 위 정상 응답 캐시가 실화면 테스트에 스미지 않게
+
+    # ---- Playwright 실화면: FakeMarket.investor([]) → /api/investor 503 → 차트 헤더 #chInv '수급 정보 없음'
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4066 수급 안내)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54800, with_bars=True, bar_base=51900)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4066 수급 안내)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        st, body = _req(base, "/api/investor?code=005930&days=20")
+        j = {}
+        try:
+            j = json.loads(body)
+        except Exception:
+            pass
+        check("#4066 API — 수급 조회 실패 시 503 · error '수급 정보 없음'(영문 예외 원문 없음)",
+              st == 503 and j.get("error") == "수급 정보 없음" and "not enough values" not in body,
+              f"{st} {body[:120]}")
+
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='market'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        pg.wait_for_function("(document.getElementById('chInv')||{}).innerText && "
+                             "document.getElementById('chInv').innerText.includes('수급')", timeout=15000)
+        time.sleep(0.3)
+        inv = pg.evaluate("(() => { const e = document.getElementById('chInv'); const r = e.getBoundingClientRect();"
+                          " return {text: (e.innerText||'').trim(), html: e.innerHTML, vw: innerWidth,"
+                          " docSw: document.documentElement.scrollWidth, r: +r.right.toFixed(1), t: (e.title||'')}; })()")
+        check("#4066 실화면(1440) 차트 헤더 #chInv — '수급 정보 없음' 한글 안내만 · 'not enough values'/'unpack' 노출 0 · 가로 넘침 0",
+              inv["text"] == "수급 정보 없음" and "unpack" not in inv["html"] and "not enough" not in inv["html"]
+              and inv["vw"] == 1440 and inv["docSw"] == 1440 and inv["r"] <= 1440.5
+              and "not enough" not in inv["t"] and "unpack" not in inv["t"], str(inv)[:260])
+        check("#4066 실화면(1440) 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4066 수급 안내 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -5279,6 +5381,7 @@ def main():
     t11_ctxmenu_pending_4258()
     t12_markers_hover_4266()
     t13_orderlines_refresh_4386()
+    t9_supply_ko_4066()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

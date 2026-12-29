@@ -6373,7 +6373,15 @@ def build_investor(cfg, code, days):
         hit = _INVESTOR_MEM.get(key)
     if hit and now - hit[0] < INVESTOR_MEM_TTL_S:
         return hit[1]
-    rows, source, fetched_at, stale, warn = cfg["market"].investor(code, days)
+    # #4066: 수급 조회 실패 시 영문 파이썬 예외 원문(str(e))을 화면·응답으로 내보내지 않는다 — 상세는 stderr 로그에만.
+    try:
+        rows, source, fetched_at, stale, warn = cfg["market"].investor(code, days)
+    except Exception as e:                                     # noqa: BLE001
+        sys.stderr.write(f"[수급] {code} 조회 실패: {type(e).__name__}: {e}\n")
+        sys.stderr.flush()
+        raise MarketUnavailable("수급 정보 없음")
+    if not rows:
+        raise MarketUnavailable("수급 정보 없음")
     f5 = sum(r.get("foreign", 0) for r in rows[-5:])
     i5 = sum(r.get("inst", 0) for r in rows[-5:])
     payload = {"ok": True, "code": code, "rows": rows, "source": source,
@@ -8761,8 +8769,8 @@ def build_strategy_backtest(cfg, body):
         try:
             rows, *_ = cfg["market"].investor(code, 20)
             extra["investor"] = {"rows": rows}
-        except Exception as e:
-            notes["investor"] = "수급 데이터 없음: " + (str(e)[:80] or type(e).__name__)
+        except Exception:
+            notes["investor"] = "수급 정보 없음"           # #4066: 예외 원문은 화면에 내보내지 않는다
     if active_keys & {"index_trend"} and market in ("KOSPI", "KOSDAQ"):
         try:
             ix = cfg["market"].quote_api().index_daily(market, 40)
@@ -18366,7 +18374,8 @@ async function loadInvestor(code){
       `기관 5일 <b class="${cls(s5.inst)}">${signedQ(s5.inst)}</b> `+
       `<span style="color:#5f6875">(${r.source==="cache"?"캐시":(r.source==="mock"?"모의서버":"한투")}${r.stale?" · 갱신 실패":""})</span>`;
   }catch(e){
-    box.innerHTML = `<span style="color:#5f6875">수급 없음 — ${esc(String(e.message).slice(0,70))}</span>`;
+    console.warn("수급 조회 실패", e);                     // #4066: 영문 예외 원문은 콘솔에만 남기고 화면에는 한글 안내만
+    box.innerHTML = `<span style="color:#5f6875">수급 정보 없음</span>`;
   }
 }
 
