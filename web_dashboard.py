@@ -8389,6 +8389,7 @@ def build_stock_finder_payload(cfg):
             "max_rows": int(getattr(rule_engine, "MAX_ROWS", 28) or 28) if rule_engine is not None else 28,
             "server_time": datetime.now().strftime("%H:%M"),
             "eztp": rule_engine.eztp_payload() if rule_engine is not None else {},
+            "finder_account_items": sorted(FINDER_ACCOUNT_ITEMS),   # #5328: 검색 템플릿 비활성 판정(close_avg_point 포함)
             "note": "지금 찾기는 PC에 저장된 일봉만 읽습니다 — 증권사 주문·자동매매 시작·전략 변경 없음"}
 
 
@@ -8445,7 +8446,7 @@ def build_stock_finder_scan(cfg, body):
            "latest_date": latest8, "latest_date_codes": latest_codes,
            "close_basis": close_basis, "bar_date": bar_date,
            "total": universe, "total_cached": universe, "scanned": 0, "skipped": 0, "filtered": 0,
-           "skip_short": 0, "skip_date": 0, "skip_error": 0,
+           "skip_short": 0, "skip_date": 0, "skip_error": 0, "unevaluated": 0,
            "count": 0, "items": [], "note": ""}
     db = _finder_cache_db(cfg["data_dir"])
     if not upper8 or universe <= 0 or not os.path.exists(db):
@@ -8468,6 +8469,7 @@ def build_stock_finder_scan(cfg, body):
     items = []
     scanned = skipped = 0
     skip_short = skip_date = skip_error = 0      # #5253 진단: 0종목 사유 분해(집계만·표시 변화 없음)
+    unevaluated = 0                              # #5328 진단: 평가 불가(데이터 없음·비교 불가)로 빠진 종목 수
     sql = ("SELECT code,date,o,h,l,c,v,t FROM ("
            "SELECT code,date,o,h,l,c,v,t, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn "
            "FROM bars_daily WHERE date <= ?) WHERE rn <= ? ORDER BY code ASC, date ASC")
@@ -8486,7 +8488,7 @@ def build_stock_finder_scan(cfg, body):
         cur_code, bars = None, []
 
         def one(code, bs):
-            nonlocal scanned, skipped, skip_short, skip_date, skip_error
+            nonlocal scanned, skipped, skip_short, skip_date, skip_error, unevaluated
             scanned += 1
             if len(bs) < FINDER_MIN_BARS:
                 skipped += 1
@@ -8507,6 +8509,10 @@ def build_stock_finder_scan(cfg, body):
                 skip_error += 1
                 return
             if not res.get("ok"):
+                # #5328: 조건 불충족과 평가 불가(비교 불가 — 데이터 없음·분봉 미수집·기간 부족 등)를 구분해 센다.
+                #   skipped/filtered 는 기존처럼 짧은 봉·기준일 불일치·오류만 — 기존 응답 호환 유지.
+                if res.get("unevaluated"):
+                    unevaluated += 1
                 return
             i = s.n - 1
             prev = s.c[i - 1] if i > 0 else 0.0
@@ -8530,7 +8536,8 @@ def build_stock_finder_scan(cfg, body):
     items.sort(key=lambda x: (-(x.get("trade_value") or 0), x["code"]))
     out.update({"items": items[:FINDER_MAX_RESULTS], "count": len(items), "scanned": scanned,
                 "skipped": skipped, "filtered": skipped,
-                "skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error})
+                "skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error,
+                "unevaluated": unevaluated})
     # #2586·#2587: 조건검색 결과로 찾은 종목도 후보종목처럼 캔들 캐시만 백그라운드 선충전(WS 구독 제외)
     _pf = _prefetch_submit(cfg, [{"code": x["code"], "name": x.get("name") or "",
                                   "market": x.get("market") or ""} for x in out["items"]],
@@ -28728,6 +28735,15 @@ function ceAddCond(key, forceSide){
 }
 
 /* ----- 가운데: 지표 카탈로그 ----- */
+/* #5328: 종목 찾기(검색)에서는 계좌 지표(FINDER_ACCOUNT_ITEMS)를 쓰는 템플릿도 비활성 — close_avg_point 는 카테고리가 '봉 계산'이라 계좌 카테고리 비활성에 걸리지 않는다 */
+function ceFinderAcctTpl(t){
+  const acct = (SF.data && Array.isArray(SF.data.finder_account_items)) ? SF.data.finder_account_items : [];
+  if (!acct.length) return false;
+  return ((t && t.rows) || []).some(r => ["left", "right"].some(sd => {
+    const x = r && r[sd];
+    return x && x.kind !== "value" && acct.indexOf(String(x.item || "")) >= 0;
+  }));
+}
 function ceRenderCatalog(){
   const host = $("ceCatalog"); if (!host) return;
   const q = String(SE.catQuery || "").trim().toLowerCase();
@@ -28784,8 +28800,9 @@ function ceRenderCatalog(){
       html += `<details class="ce-cat-g${catOff ? " idx-off" : ""}" data-ezcat="${esc(cat)}"${isOpen ? " open" : ""}><summary>${catLabel} <span>${items.length}</span></summary>` +
         groups.map(g => `<div class="ce-ezg-h" title="${esc(g.name)}"><span>${esc(g.name)}</span><i class="ce-ezinfo" title="${esc(cat)} · ${esc(g.name)} — 누르면 조건 줄이 추가됩니다">ⓘ</i></div>` +
           g.items.map(t => {
-            const off = !!(catOff || (idxMode && IDX_OFF_TPL.indexOf(t.id) >= 0));
-            return `<button type="button" class="ce-cat-btn${off ? " off" : ""}" data-eztptpl="${esc(t.id)}"${off ? ` disabled title="${esc(catOff || "지수에 없음")}"` : ` title="${esc(cat + " · " + g.name + " — " + t.label)}"`}>${esc(t.label)}</button>`;
+            const offWhy = catOff || (idxMode && IDX_OFF_TPL.indexOf(t.id) >= 0 ? "지수에 없음" : (SE.finderMode && ceFinderAcctTpl(t) ? "계좌 지표 — 검색에서는 비활성" : ""));
+            const off = !!offWhy;
+            return `<button type="button" class="ce-cat-btn${off ? " off" : ""}" data-eztptpl="${esc(t.id)}"${off ? ` disabled title="${esc(offWhy)}"` : ` title="${esc(cat + " · " + g.name + " — " + t.label)}"`}>${esc(t.label)}</button>`;
           }).join("")).join("") +
         `</details>`;
     });
@@ -30849,6 +30866,7 @@ async function sfRun(){
       st += " · 스캔 " + Number(r.scanned || 0).toLocaleString("ko-KR")
           + " · 거름 " + Number(r.skipped || 0).toLocaleString("ko-KR")
           + " · 전체 " + Number(r.total || 0).toLocaleString("ko-KR");
+      if (Number(r.unevaluated || 0) > 0) st += " · 데이터없음 " + Number(r.unevaluated).toLocaleString("ko-KR");
       if (r.latest_date && r.base_date && String(r.latest_date) !== String(r.base_date))
         st += " · 최신 " + sfDateLabel(r.latest_date) + " 봉 " + Number(r.latest_date_codes || 0).toLocaleString("ko-KR") + "종목";
       sfPaintStatus(st);

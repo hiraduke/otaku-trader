@@ -4512,7 +4512,7 @@ def t_finder_5277_base_date():
           '"latest_date": dates[0] if dates else "", "latest_date_codes": latest_n,' in src
           and '"latest_date": latest8, "latest_date_codes": latest_codes,' in src
           and '"skip_short": 0, "skip_date": 0, "skip_error": 0,' in src
-          and '"skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error})' in src, "")
+          and '"skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error,' in src, "")
 
     d = tempfile.mkdtemp(prefix="otk_v205_5277_")
     try:
@@ -4578,6 +4578,165 @@ def t_finder_5277_base_date():
               res2["base_date"] == "20261229" and res2["skip_date"] == 0
               and res2["count"] == 1 and codes2 == ["000201"],
               f"base={res2.get('base_date')} count={res2.get('count')} codes={codes2} skip_date={res2.get('skip_date')}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def t_finder_5328_fixes():
+    print("\n[28] #5328 종목찾기 소형 수정 3건 — 기간 최고/최저가 20~1봉 전 창 off-by-one · 평가 불가(데이터없음) 구분 집계·상태줄 · close_avg_point UI 비활성")
+    import datetime
+    import web_dashboard as wd
+    import rule_engine as re_
+    import data_collector as dc
+    src = _read("web_dashboard.py")
+    re_src = _read("rule_engine.py")
+
+    # 1) period_high / period_low — rangeStart~barsAgo 봉 전(양 끝 포함)
+    bars = [{"d": f"202601{k + 1:02d}", "o": 100.0, "h": 100.0, "l": 100.0, "c": 100.0, "v": 100, "t": 1000.0}
+            for k in range(40)]
+    i = len(bars) - 1
+    bars[i - 21]["h"], bars[i - 20]["h"], bars[i - 2]["h"], bars[i - 1]["h"], bars[i]["h"] = 999.0, 555.0, 444.0, 333.0, 777.0
+    bars[i - 21]["l"], bars[i - 20]["l"], bars[i - 1]["l"], bars[i]["l"] = 1.0, 10.0, 30.0, 2.0
+    s = re_.Series(bars, tf="1d")
+
+    def _itv(item, params):
+        return re_._eztp_item_value({"item": item, "offset": 0, "params": params}, s, i, None)
+
+    v_hi, _t_hi = _itv("period_high", {"rangeStart": 20, "barsAgo": 1})
+    v_lo, _t_lo = _itv("period_low", {"rangeStart": 20, "barsAgo": 1})
+    check("#5328 period_high/period_low 20~1봉 전 — 정확히 20봉 [i-20..i-1] (i-21 극값 999·1 과 0봉 전 777·2 제외) · 최고 555 · 최저 10",
+          v_hi == max(s.h[i - 20:i]) == 555.0 and v_lo == min(s.l[i - 20:i]) == 10.0
+          and "lo_j = hi_j - max(0, ln - end)" in re_src and "lo_j = hi_j - ln\n" not in re_src,
+          f"hi={v_hi} lo={v_lo} exp={max(s.h[i - 20:i])}/{min(s.l[i - 20:i])}")
+    v_00, _ = _itv("period_high", {"rangeStart": 0, "barsAgo": 0})
+    v_11, _ = _itv("period_high", {"rangeStart": 1, "barsAgo": 1})
+    v_20_10, _ = _itv("period_high", {"rangeStart": 20, "barsAgo": 10})
+    check("#5328 기간 창 경계 — 0~0봉 전 단일 봉 h[i]=777 · 1~1봉 전 h[i-1]=333 · 20~10봉 전 11봉 [i-20..i-10] 최고 555(i-21 999 제외)",
+          v_00 == 777.0 and v_11 == 333.0 and v_20_10 == max(s.h[i - 20:i - 9]) == 555.0,
+          f"0~0={v_00} 1~1={v_11} 20~10={v_20_10}")
+    v_long, _ = _itv("period_high", {"rangeStart": 100, "barsAgo": 1})
+    check("#5328 기간 창 보유 봉 부족 — max(0, lo_j) 경계 유지 · 예외 없음(보유 봉 전체 구간)",
+          v_long == max(s.h[0:i]) == 999.0, f"{v_long}")
+
+    d = tempfile.mkdtemp(prefix="otk_v205_5328_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+
+        def ezrow(left, op, right):
+            return {"on": True, "join": "AND", "key": "eztp", "tf": "1d",
+                    "params": {"eztp": {"left": left, "op": op, "right": right}}}
+
+        # 2) eval_rows — 조건 불충족과 평가 불가(비교 불가·데이터 없음)를 구분
+        row_false = ezrow({"item": "close", "tf": "1d", "offset": 0}, "gte",
+                          {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10})
+        row_true = ezrow({"item": "close", "tf": "1d", "offset": 0}, "gte",
+                         {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 0})
+        row_miss = ezrow({"item": "trade_value", "tf": "1d", "offset": 0}, "gte",
+                         {"kind": "item", "item": "trade_value", "tf": "1m", "offset": 0, "pct": 0})
+        r_false = re_.eval_rows([row_false], s, i, None, "", mtf=None)
+        r_true = re_.eval_rows([row_true], s, i, None, "", mtf=None)
+        r_miss = re_.eval_rows([row_miss], s, i, None, "", mtf=None)
+        check("#5328 eval_rows — 조건 불충족(false)과 1분봉 데이터 없음(비교 불가)을 구분: 평가 불가일 때만 unevaluated=True · ok·items 키 그대로 · 조건 충족(ok=True)에는 붙지 않음",
+              r_false.get("ok") is False and not r_false.get("unevaluated")
+              and r_true.get("ok") is True and not r_true.get("unevaluated")
+              and r_miss.get("ok") is False and r_miss.get("unevaluated") is True
+              and "1분봉 데이터 없음" in r_miss["items"][0]["text"]
+              and "items" in r_false and "items" in r_true,
+              f"false={r_false.get('unevaluated')} true={r_true.get('unevaluated')} miss={r_miss.get('unevaluated')} {r_miss['items'][0]['text'][:60]}")
+        r_expr = re_.eval_rows([row_true, row_miss], s, i, None, "A", mtf=None)
+        check("#5328 eval_rows 수식(expr) 경로도 unevaluated 포함 — A(참) 만으로 통과하면 unevaluated 없음",
+              r_expr.get("ok") is True and not r_expr.get("unevaluated") and r_expr.get("expr") == "A", str(r_expr.get("expr")))
+
+        # build_stock_finder_scan — unevaluated 집계(1분봉 미수집 · avg_volume period=300 기간 부족)
+        cond_m1, p_m1 = wd.save_finder_condition(wl, doc, {"name": "#5328 1분봉 비교", "rows": [row_miss]})
+        doc, _ = wd.load_watchlist_doc(wl)
+        cond_av, p_av = wd.save_finder_condition(wl, doc, {"name": "#5328 평균300", "rows": [ezrow(
+            {"item": "volume", "tf": "1d", "offset": 0}, "gte",
+            {"kind": "item", "item": "avg_volume", "tf": "1d", "offset": 0, "pct": 100, "params": {"period": 300}})]})
+        doc, _ = wd.load_watchlist_doc(wl)
+        cond_j, p_j = wd.save_finder_condition(wl, doc, {"name": "#5328 장대양봉", "rows": [row_false]})
+        doc, _ = wd.load_watchlist_doc(wl)
+
+        data_dir = os.path.join(d, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        db = dc.cache_db_path(data_dir)
+        dc.ensure_schema(db)
+
+        def mk(n, end_date, last_pct=None):
+            out, dd = [], datetime.datetime.strptime(end_date, "%Y%m%d").date()
+            days = []
+            while len(days) < n:
+                if dd.weekday() < 5:
+                    days.append(dd)
+                dd -= datetime.timedelta(days=1)
+            days.reverse()
+            px = 10000.0
+            for dt in days:
+                c = px * 1.001
+                out.append({"d": dt.strftime("%Y%m%d"), "o": px, "h": c * 1.01, "l": px * 0.99,
+                            "c": c, "v": 100000, "t": c * 100000})
+                px = c
+            if last_pct is not None:
+                lc = out[-2]["c"] * (1.0 + last_pct / 100.0)
+                out[-1].update({"o": out[-2]["c"], "h": lc * 1.01, "l": out[-2]["c"] * 0.98, "c": lc})
+            return out
+
+        for code in ("000301", "000302", "000303"):
+            dc.save_daily_bars(db, code, mk(45, "20261228"))
+        base8 = "20261228"
+        cfg_sf = {"watchlist": wl, "data_dir": data_dir}
+        sc_m1 = wd.build_stock_finder_scan(cfg_sf, {"id": cond_m1["id"]})
+        sc_av = wd.build_stock_finder_scan(cfg_sf, {"id": cond_av["id"]})
+        sc_j = wd.build_stock_finder_scan(cfg_sf, {"id": cond_j["id"]})
+        check("#5328 build_stock_finder_scan — 1분봉 미수집 3종목은 skipped 0 그대로 두고 unevaluated 3 으로 따로 셈 · 응답에 unevaluated 키 · count/scanned/skipped/filtered 호환 유지",
+              bool(cond_m1) and p_m1 is None and sc_m1.get("ok") is True
+              and sc_m1["count"] == 0 and sc_m1["scanned"] == 3 and sc_m1["skipped"] == 0 and sc_m1["filtered"] == 0
+              and sc_m1["unevaluated"] == 3 and sc_m1["skip_short"] == 0 and sc_m1["skip_date"] == 0 and sc_m1["skip_error"] == 0,
+              f"count={sc_m1.get('count')} scanned={sc_m1.get('scanned')} skipped={sc_m1.get('skipped')} un={sc_m1.get('unevaluated')}")
+        check("#5328 build_stock_finder_scan — avg_volume period=300 기간 부족(45봉 < 300) 3종목도 데이터없음(unevaluated 3)으로 표시 · 조건 불충족(장대양봉 0종목)은 unevaluated 0",
+              bool(cond_av) and p_av is None and bool(cond_j) and p_j is None
+              and sc_av["count"] == 0 and sc_av["unevaluated"] == 3 and sc_av["skipped"] == 0
+              and sc_j["count"] == 0 and sc_j["unevaluated"] == 0 and sc_j["skipped"] == 0,
+              f"avg300={sc_av.get('unevaluated')} jang={sc_j.get('unevaluated')}")
+        for code in ("000301", "000302"):
+            mbars = [{"ts": f"{base8}09{k:02d}", "o": 10100, "h": 10110, "l": 10090, "c": 10100,
+                      "v": 10, "t": 115000} for k in range(30)]
+            dc.save_minute_bars(db, code, mbars)
+        sc_m1b = wd.build_stock_finder_scan(cfg_sf, {"id": cond_m1["id"]})
+        check("#5328 1분봉을 받은 2종목은 결과에 들어가고(count 2) 1분봉 없는 1종목만 unevaluated 1 로 남음",
+              sc_m1b["count"] == 2 and sc_m1b["unevaluated"] == 1 and sc_m1b["skipped"] == 0,
+              f"count={sc_m1b.get('count')} un={sc_m1b.get('unevaluated')}")
+        check("#5328 응답·상태줄 — 스캔 응답 초기값·최종값에 unevaluated 포함 · 프론트 상태줄은 unevaluated > 0 일 때만 '데이터없음 M' 표시",
+              '\"skip_short\": 0, \"skip_date\": 0, \"skip_error\": 0, \"unevaluated\": 0,' in src
+              and '\"unevaluated\": unevaluated})' in src
+              and 'if (Number(r.unevaluated || 0) > 0) st += " · 데이터없음 " + Number(r.unevaluated).toLocaleString("ko-KR");' in src
+              and 'res.get("unevaluated")' in src, "")
+
+        # 3) close_avg_point UI 비활성 — FINDER_ACCOUNT_ITEMS 를 payload 로 내려 템플릿 버튼 off 판정에 포함
+        pay = wd.build_stock_finder_payload(cfg_sf)
+        acct_js = pay.get("finder_account_items")
+        tpls = (pay.get("eztp") or {}).get("templates") or []
+        acct_set = set(wd.FINDER_ACCOUNT_ITEMS)
+
+        def _tpl_off(t):
+            if t.get("cat") == "계좌":
+                return True
+            return any(((r.get(side) or {}).get("kind") != "value"
+                        and str((r.get(side) or {}).get("item") or "") in acct_set)
+                       for r in (t.get("rows") or []) for side in ("left", "right"))
+
+        off_ids = sorted(t["id"] for t in tpls if _tpl_off(t))
+        check("#5328 종목찾기 payload — finder_account_items(FINDER_ACCOUNT_ITEMS) 포함 · close_avg_point 템플릿(카테고리 '봉 계산')이 계좌 지표 판정으로 비활성 대상(계좌 9 + close_avg_point = 10개)",
+              acct_js == sorted(wd.FINDER_ACCOUNT_ITEMS) and "close_avg_point" in acct_js
+              and "close_avg_point" in off_ids and "open_close_point" not in off_ids
+              and len(off_ids) == 10, f"acct={acct_js} off={off_ids}")
+        check("#5328 ceRenderCatalog(전략편집 단일 원본 · SE.finderMode) off 판정 — 템플릿 ①·② 지표가 finder_account_items 에 있으면 비활성 · 카테고리 '봉 계산'의 close_avg_point 버튼도 disabled",
+              'function ceFinderAcctTpl(t){' in src
+              and 'const acct = (SF.data && Array.isArray(SF.data.finder_account_items)) ? SF.data.finder_account_items : [];' in src
+              and 'SE.finderMode && ceFinderAcctTpl(t) ? "계좌 지표 — 검색에서는 비활성"' in src
+              and 'acct.indexOf(String(x.item || "")) >= 0' in src, "")
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -4705,6 +4864,7 @@ def main():
     t_finder_5126_fixes()
     t_finder_5277_base_date()
     t_finder_5259_editor_compat()
+    t_finder_5328_fixes()
     t_download_log_theme()
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()
