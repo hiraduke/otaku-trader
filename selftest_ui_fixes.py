@@ -1547,11 +1547,12 @@ def t5_chart_order_lines():
               and "/* #3517: 정정 실패 시 선·라벨을 원래 가격으로 되돌리고 짧은 실패 토스트 */\n      delete S.pmod[p.odno];\n      paint(); position();" in js
               and "if (ev && ev.type === \"pointercancel\")" in js,
               "")
-        check("#2601 미체결 주문선 — /api/my_orders 조회 · 같은 모양 선 + '미체결 매수' 배지 · 드래그 정정(/api/order_modify) · × 취소(/api/order_cancel)",
+        check("#2601·#4258 미체결 주문선 — /api/my_orders 조회 · 같은 모양 선 + '미체결 매수' 배지 · 드래그 정정(/api/order_modify) · × 취소는 확인 모달 없이 즉시(/api/order_cancel)",
               'api(`/api/my_orders?mode=${encodeURIComponent(md)}`)' in js
               and '"미체결 " + sideTxt(it.side)' in js
               and 'api("/api/order_modify"' in js and 'api("/api/order_cancel"' in js
-              and 'ask("미체결 주문 정정"' in js and 'ask("미체결 주문 취소"' in js
+              and 'ask("미체결 주문 정정"' in js and 'ask("미체결 주문 취소"' not in js
+              and "/* #4258: 미체결 주문 취소는 확인 모달 없이 즉시 실행 + 결과 토스트(가상·모의·실전 동일) */" in js
               and "PEND_STATUSES = [\"접수\", \"부분체결\", \"정정\"]" in js,
               "")
         check("백엔드 — 로컬 직접 접속 전용·실전 잠금 라우트 /api/order_cancel · /api/order_modify (원격 403)",
@@ -2002,20 +2003,22 @@ def t5_chart_order_lines():
               f"{midp} {after_up} mods={len(mods)} {pm2} body={mbody}")
         pg.evaluate("(() => { if (window.__modOT){ window.toast = window.__modOT; window.__modOT = null; } })()")
 
-        # --- 10) 미체결 라인 [×] → 취소 확인 → /api/order_cancel (기존 cancel_order)
+        # --- 10) #4258: 미체결 라인 [×] → 확인 모달 없이 즉시 /api/order_cancel (기존 cancel_order)
         px2 = pg.evaluate("(() => { const r = document.querySelector('#chartOrderLines .col-item.col-pending .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
         pg.mouse.move(px2["x"], px2["y"])
         time.sleep(0.4)
         pg.click('#chartOrderLines .col-pending [data-act="close"]')
-        time.sleep(0.4)
-        cm = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, ok: $('mOk').innerText}))()")
-        check("#2601 미체결 라인 [×] → 취소 확인창(주문 취소)",
-              cm["on"] and cm["title"] == "미체결 주문 취소" and cm["ok"] == "주문 취소", str(cm))
-        pg.click("#mOk")
-        time.sleep(1.1)
+        time.sleep(0.15)
+        cm = pg.evaluate("(() => ({on: $('mask').classList.contains('on')}))()")
+        check("#4258 미체결 라인 [×] → 취소 확인 모달 없음(즉시 취소 실행)", not cm["on"], str(cm))
+        try:
+            pg.wait_for_function("document.querySelectorAll('#chartOrderLines .col-pending').length === 0", timeout=10000)
+        except Exception:
+            pass
+        time.sleep(0.35)
         cans = httpd.fake_market.fapi.cancels
         pc2 = pg.evaluate("""(() => ({n: document.querySelectorAll('#chartOrderLines .col-pending').length, toast: $('toast').innerText}))()""")
-        check("#2601 취소 전송 — 기존 api.cancel_order(code, odno, 잔량, ord_orgno) 호출 · 차트 미체결선 제거",
+        check("#2601·#4258 취소 전송 — 확인 없이 즉시 기존 api.cancel_order(code, odno, 잔량, ord_orgno) 호출 · 차트 미체결선 제거 · 취소 토스트",
               len(cans) == 1 and cans[0] == {"code": "005930", "odno": "0000009999", "qty": 10, "ord_orgno": "00950"}
               and pc2["n"] == 0 and "취소했습니다" in pc2["toast"], f"{cans} {pc2}")
 
@@ -2374,33 +2377,31 @@ def t5_chart_order_lines():
               and "미체결 주문을 25,700원으로 정정해 체결했습니다" in after_fill["toast"]
               and "평균 25,650원" in after_fill["toast"],
               str(after_fill)[:300])
-        # 가상 미체결 라인 [×] → 취소 확인 → /api/order_cancel(dry) → 가상 대기 큐·라인 제거
+        # 가상 미체결 라인 [×] → #4258 확인 모달 없이 즉시 /api/order_cancel(dry) → 가상 대기 큐·라인 제거
         sell_id = next(t["id"] for t in dryp["pendTags"] if t["txt"] == "미체결 매도 5주 · 25,650")
         sxy = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
             const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", sell_id)
         pg.mouse.move(sxy["x"], sxy["y"])
         time.sleep(0.4)
         pg.click('#chartOrderLines .col-item[data-id="' + sell_id + '"] [data-act="close"]')
-        time.sleep(0.4)
-        can_ask = pg.evaluate("(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, ok: $('mOk').innerText}))()")
-        pg.click("#mOk")
-        time.sleep(0.8)
+        time.sleep(0.15)
+        can_ask = pg.evaluate("(() => ({on: $('mask').classList.contains('on')}))()")
         try:
-            pg.evaluate("ChartOrderLines._loadPending(true)")
+            pg.wait_for_function("!ChartOrderLines.pending().some(x => x.odno === '%s')" % sell_id, timeout=10000)
         except Exception:
             pass
         time.sleep(0.4)
         after_can = pg.evaluate("""(id) => ({exists: ChartOrderLines.pending().some(x => x.odno === id),
             n: ChartOrderLines.pending().length, toast: $('toast').innerText})""", sell_id)
-        check("#3965 가상 미체결 취소 — 확인창 '미체결 주문 취소' → 가상 대기 큐에서 제거 · 라인 사라짐 · 취소 토스트",
-              can_ask["on"] and can_ask["title"] == "미체결 주문 취소" and can_ask["ok"] == "주문 취소"
+        check("#3965·#4258 가상 미체결 취소 — 확인창 없이 즉시 가상 대기 큐에서 제거 · 라인 사라짐 · 취소 토스트",
+              not can_ask["on"]
               and not after_can["exists"] and after_can["n"] == 1
               and ("미체결 주문을 취소했습니다 (주문번호 " + sell_id + ").") in after_can["toast"],
               str(after_can)[:280])
         # 남은 초안 라인 정리(즉시 체결 클릭으로 남은 매수 25,650 초안) — 뒤 종목 전환·툴바 테스트와 섞이지 않게
         pg.evaluate("""(() => { for (let k = 0; k < 10; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); } })()""")
         time.sleep(0.25)
-        # 남은 가상 미체결 1건(매수 25,600)도 [×] → 확인으로 정리 — 뒤 테스트와 섞이지 않게
+        # 남은 가상 미체결 1건(매수 25,600)도 [×] → 확인 모달 없이 즉시 취소로 정리 — 뒤 테스트와 섞이지 않게
         left_id = pg.evaluate("(() => { const p = ChartOrderLines.pending()[0]; return p ? p.odno : ''; })()")
         if left_id:
             lxy = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
@@ -2410,15 +2411,11 @@ def t5_chart_order_lines():
                 pg.mouse.move(lxy["x"], lxy["y"])
                 time.sleep(0.4)
                 pg.click('#chartOrderLines .col-item[data-id="' + left_id + '"] [data-act="close"]')
+                try:
+                    pg.wait_for_function("ChartOrderLines.pending().length === 0", timeout=10000)
+                except Exception:
+                    pass
                 time.sleep(0.35)
-                if pg.evaluate("$('mask').classList.contains('on')"):
-                    pg.click("#mOk")
-                    time.sleep(0.7)
-                    try:
-                        pg.evaluate("ChartOrderLines._loadPending(true)")
-                    except Exception:
-                        pass
-                    time.sleep(0.35)
 
         # 12b) 종목 전환 시 이전 종목 라인 정리 — 005930 라인 2개 → 000660 전환(0개) → 005930 복귀(이전 라인 되살아나지 않음)
         sw = pg.evaluate("""(() => {
@@ -4584,6 +4581,275 @@ def t10_dry_drag_direct_4100():
         except Exception: pass
 
 
+def t11_ctxmenu_pending_4258():
+    print("\n[11] #4258 미체결 취소 확인 모달 제거 · #4153·#4155·#4156 차트 우클릭 미체결 팝업(원클릭 취소·전부 취소·경계 클램핑)")
+    import chart_order_lines as col
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    js = col.order_lines_js()
+    css = col.order_lines_css()
+    check("#4258 static — 미체결 취소 확인 모달(ask) 없이 즉시 doCancel · 중복 취소 방지(S.cancelling) · 결과 토스트",
+          'ask("미체결 주문 취소"' not in js
+          and "/* #4258: 미체결 주문 취소는 확인 모달 없이 즉시 실행 + 결과 토스트(가상·모의·실전 동일) */" in js
+          and "doCancel(p, m);" in js and "if (S.cancelling[p.odno]) return;" in js
+          and 'api("/api/order_cancel"' in js
+          and 'toast(r.message || "미체결 주문을 취소했습니다.");' in js,
+          "")
+    check("#4153·#4155·#4156 static — 차트 contextmenu 미체결 팝업 · 다크 CSS · 행별 [취소] · [전부 취소] · 모드 배지 · Esc/바깥 클릭/빈 목록 닫힘 · 경계 클램핑",
+          'document.addEventListener("contextmenu", ev => {' in js
+          and "ev.preventDefault();" in js
+          and 'el.id = "chartCtxMenu"; el.className = "col-ctx";' in js
+          and 'data-ctx="cancel"' in js and 'data-ctx="cancel-all"' in js
+          and "전부 취소 (" in js and 'const CTX_MODES = ["dry", "live", "real"];' in js
+          and 'const CTX_MODE_TXT = {dry: "가상", live: "모의", real: "실전"};' in js
+          and "function ctxPlace(x, y){" in js
+          and "Math.min(Number(x) || 0, vw - w - pad)" in js
+          and "Math.min(Number(y) || 0, vh - h - pad)" in js
+          and "if (S.ctxOpen){ closeCtx(); return; }" in js
+          and 'document.addEventListener("pointerdown", ev => {' in js
+          and "if (!S.ctxRows.length){ closeCtx(); return; }" in js
+          and ".col-ctx{position:fixed;" in css and ".col-ctx.on{display:flex}" in css
+          and "@media (max-width:680px){.col-ctx{max-width:calc(100vw - 16px)}}" in css,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4258·#4153 우클릭 팝업)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4258·#4153 우클릭 팝업)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    if wd._kb is not None and hasattr(wd._kb, "Store"):
+        lst = wd._kb.Store(wd.db_path_for(run_dir, "live"))
+        ltd = time.strftime("%Y%m%d")
+        lst.add_order(trade_date=ltd, code="005930", name="테스트", side="buy", qty=10, price=25400,
+                      ord_dvsn="00", tr_id="VTTC0802U", odno="0000001234", status="SENT",
+                      note="수동 매수(대시보드, 지정가)")
+        lst.add_pending(trade_date=ltd, code="005930", side="buy", qty=10, expect_price=25400,
+                        odno="0000001234", note="수동 매수(대시보드, 지정가)", ord_orgno="00950")
+        lst.conn.close()
+    c1, t1 = _req(base, "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy",
+                                              "type": "limit", "qty": 5, "price": 25600})
+    c2, t2 = _req(base, "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy",
+                                              "type": "limit", "qty": 3, "price": 25550})
+    j1 = json.loads(t1) if c1 == 200 else {}
+    j2 = json.loads(t2) if c2 == 200 else {}
+    dry_odnos = [str(((j1.get("order") or {}).get("odno") or "")),
+                 str(((j2.get("order") or {}).get("odno") or ""))]
+    check("#4258·#4153 준비 — 가상(dry) 미체결 매수 2건 + 모의(live) 미체결 1건(25,400원 10주)",
+          c1 == 200 and c2 == 200 and bool(j1.get("pending")) and bool(j2.get("pending"))
+          and all(o.startswith("DRY-") for o in dry_odnos), f"{c1} {t1[:160]} | {c2} {t2[:160]}")
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.on("console", lambda m: errs.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        pg.wait_for_function("ChartOrderLines.pending().length === 2", timeout=15000)
+        time.sleep(0.4)
+
+        # 1) 차트 우클릭 → 현재 종목 미체결(가상 2 + 모의 1) 다크 팝업
+        cv = pg.evaluate("(() => { const r = $('chart').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
+        pg.mouse.click(cv["x"], cv["y"], button="right")
+        pg.wait_for_function("$('chartCtxMenu') && $('chartCtxMenu').classList.contains('on')"
+                             " && document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 3", timeout=10000)
+        time.sleep(0.25)
+        ctx1 = pg.evaluate(r"""(() => {
+            const m = $('chartCtxMenu'), r = m.getBoundingClientRect(), cs = getComputedStyle(m);
+            const rows = [...m.querySelectorAll('.col-ctx-row')].map(x => ({
+                odno: x.dataset.odno, mode: x.dataset.mode,
+                side: x.querySelector('.col-ctx-side').innerText.trim(),
+                l1: x.querySelector('.col-ctx-line1').innerText.replace(/\n/g, ' ').trim(),
+                modeTxt: x.querySelector('.col-ctx-mode').innerText.trim(),
+                btn: x.querySelector('[data-ctx="cancel"]').innerText.trim(),
+                btnVis: (() => { const br = x.querySelector('[data-ctx="cancel"]').getBoundingClientRect(); return br.width > 0 && br.height > 0; })()
+            }));
+            const all = m.querySelector('[data-ctx="cancel-all"]');
+            return {on: m.classList.contains('on'), bg: cs.backgroundColor, z: cs.zIndex,
+                    head: m.querySelector('.col-ctx-title').innerText.trim(),
+                    sub: m.querySelector('.col-ctx-sub').innerText.trim(),
+                    rows: rows, all: all ? all.innerText.trim() : '',
+                    rect: {x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom},
+                    vw: window.innerWidth, vh: window.innerHeight,
+                    modal: $('mask').classList.contains('on')};
+        })()""")
+        check("#4153·#4155 우클릭 → 다크 미체결 팝업(현재 종목) — 가상 2건·모의 1건(방향·가격·수량·모드 배지) · 행별 [취소] 버튼 · [전부 취소 (3)] · 확인 모달 0",
+              ctx1["on"] and ctx1["bg"] == "rgb(15, 20, 27)" and ctx1["z"] == "9999"
+              and "미체결 주문" in ctx1["head"] and ctx1["sub"] == "3건"
+              and len(ctx1["rows"]) == 3
+              and sum(1 for r in ctx1["rows"] if r["mode"] == "dry" and r["modeTxt"] == "가상") == 2
+              and sum(1 for r in ctx1["rows"] if r["mode"] == "live" and r["modeTxt"] == "모의") == 1
+              and all(r["btn"] == "취소" and r["btnVis"] for r in ctx1["rows"])
+              and any("25,600" in r["l1"] and "5주" in r["l1"] for r in ctx1["rows"])
+              and any("25,550" in r["l1"] and "3주" in r["l1"] for r in ctx1["rows"])
+              and any("25,400" in r["l1"] and "10주" in r["l1"] for r in ctx1["rows"])
+              and all(r["side"] == "매수" for r in ctx1["rows"])
+              and ctx1["all"] == "전부 취소 (3)"
+              and ctx1["rect"]["x"] >= 8 and ctx1["rect"]["y"] >= 8
+              and ctx1["rect"]["right"] <= ctx1["vw"] - 7.5 and ctx1["rect"]["bottom"] <= ctx1["vh"] - 7.5
+              and not ctx1["modal"], str(ctx1)[:600])
+        # 브라우저 기본 우클릭 메뉴 억제 — contextmenu 이벤트 cancelable + defaultPrevented
+        prev = pg.evaluate(r"""(() => { const cvs = $('chart');
+            const ev = new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 400});
+            const notPrevented = cvs.dispatchEvent(ev);
+            return {prevented: !notPrevented}; })()""")
+        check("#4155 브라우저 기본 우클릭 메뉴 억제 — contextmenu 이벤트 defaultPrevented",
+              prev["prevented"] is True, str(prev))
+        pg.wait_for_function("document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 3", timeout=10000)
+        time.sleep(0.35)
+
+        # 2) 모의(live) 행 [취소] 원클릭 — 확인 모달 없이 즉시 /api/order_cancel
+        live_btn = pg.evaluate(r"""(() => { const row = document.querySelector('#chartCtxMenu .col-ctx-row[data-mode="live"]');
+            if (!row) return null; const r2 = row.querySelector('[data-ctx="cancel"]').getBoundingClientRect();
+            return {x: r2.x + r2.width / 2, y: r2.y + r2.height / 2}; })()""")
+        pg.mouse.click(live_btn["x"], live_btn["y"])
+        time.sleep(0.15)
+        mid = pg.evaluate("(() => ({modal: $('mask').classList.contains('on')}))()")
+        pg.wait_for_function("document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 2", timeout=10000)
+        time.sleep(0.35)
+        cancels = list(httpd.fake_market.fapi.cancels)
+        ctx2 = pg.evaluate(r"""(() => ({
+            rows: [...document.querySelectorAll('#chartCtxMenu .col-ctx-row')].map(x => [x.dataset.mode, x.querySelector('.col-ctx-line1').innerText.replace(/\n/g, ' ').trim()]),
+            sub: $('chartCtxMenu').querySelector('.col-ctx-sub').innerText.trim(),
+            all: $('chartCtxMenu').querySelector('[data-ctx="cancel-all"]').innerText.trim(),
+            open: $('chartCtxMenu').classList.contains('on'),
+            toast: $('toast').innerText, cls: $('toast').className
+        }))()""")
+        check("#4155 행 [취소] 원클릭 — 확인 모달 없이 즉시 /api/order_cancel(live, 0000001234) · 남은 목록 2건(가상)으로 갱신 · 취소 토스트 · 팝업 유지",
+              not mid["modal"] and len(cancels) == 1 and cancels[0].get("odno") == "0000001234"
+              and len(ctx2["rows"]) == 2 and all(m == "dry" for m, _ in ctx2["rows"])
+              and ctx2["sub"] == "2건" and ctx2["all"] == "전부 취소 (2)" and ctx2["open"]
+              and "미체결 주문을 취소했습니다 (주문번호 0000001234)." in ctx2["toast"]
+              and "bad" not in (ctx2["cls"] or ""), f"{mid} {cancels} {ctx2}")
+
+        # 3) [전부 취소] — 확인 모달 없이 가상 2건 모두 취소 → 목록이 비어 팝업 자동 닫힘
+        pg.click('#chartCtxMenu [data-ctx="cancel-all"]')
+        time.sleep(0.2)
+        midall = pg.evaluate("(() => ({modal: $('mask').classList.contains('on')}))()")
+        pg.wait_for_function("!$('chartCtxMenu').classList.contains('on') && ChartOrderLines.pending().length === 0", timeout=12000)
+        time.sleep(0.35)
+        after_all = pg.evaluate(r"""(() => ({
+            open: $('chartCtxMenu').classList.contains('on'),
+            toast: $('toast').innerText, cls: $('toast').className,
+            pend: ChartOrderLines.pending().length,
+            domPend: document.querySelectorAll('#chartOrderLines .col-item.col-pending').length
+        }))()""")
+        st_dry = json.loads(_req(base, "/api/my_orders?mode=dry")[1])
+        dry_pend_left = [o for o in (st_dry.get("orders") or [])
+                         if o.get("status") in ("접수", "부분체결", "정정") and int(o.get("remaining") or 0) > 0]
+        check("#4156 [전부 취소] — 확인 모달 없이 가상 미체결 2건 전부 취소 요청 · 결과 토스트 '미체결 주문 2건을 모두 취소했습니다.' · 목록이 비어 팝업 자동 닫힘 · 차트 미체결선 제거",
+              not midall["modal"] and not after_all["open"]
+              and "미체결 주문 2건을 모두 취소했습니다." in after_all["toast"]
+              and "bad" not in (after_all["cls"] or "")
+              and after_all["pend"] == 0 and after_all["domPend"] == 0 and not dry_pend_left,
+              f"{midall} {after_all} left={dry_pend_left}")
+
+        # 4) Esc 닫힘 — 새 미체결 1건 후 우클릭 → Escape
+        c3, t3 = _req(base, "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy",
+                                                 "type": "limit", "qty": 4, "price": 25600})
+        j3 = json.loads(t3) if c3 == 200 else {}
+        odno3 = str(((j3.get("order") or {}).get("odno") or ""))
+        pg.evaluate("ChartOrderLines._loadPending(true)")
+        pg.wait_for_function("ChartOrderLines.pending().length === 1", timeout=10000)
+        time.sleep(0.3)
+        pg.mouse.click(cv["x"], cv["y"], button="right")
+        pg.wait_for_function("$('chartCtxMenu').classList.contains('on') && document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 1", timeout=10000)
+        time.sleep(0.25)
+        pg.keyboard.press("Escape")
+        time.sleep(0.25)
+        esc1 = pg.evaluate("(() => ({open: $('chartCtxMenu').classList.contains('on')}))()")
+        check("#4155 Esc → 우클릭 미체결 팝업 닫힘", esc1["open"] is False, str(esc1))
+
+        # 5) 바깥 클릭 닫힘
+        pg.mouse.click(cv["x"], cv["y"], button="right")
+        pg.wait_for_function("$('chartCtxMenu').classList.contains('on') && document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 1", timeout=10000)
+        time.sleep(0.25)
+        legend = pg.evaluate("(() => { const r = $('chartLegend').getBoundingClientRect(); return {x: r.x + 6, y: r.y + r.height / 2}; })()")
+        pg.mouse.click(legend["x"], legend["y"])
+        time.sleep(0.25)
+        out1 = pg.evaluate("(() => ({open: $('chartCtxMenu').classList.contains('on')}))()")
+        check("#4155 바깥 클릭 → 우클릭 미체결 팝업 닫힘", out1["open"] is False, str(out1))
+
+        # 6) 미체결 0건이면 안내만([전부 취소] 없음)
+        _req(base, "/api/order_cancel", {"mode": "dry", "code": "005930", "odno": odno3})
+        pg.evaluate("ChartOrderLines._loadPending(true)")
+        pg.wait_for_function("ChartOrderLines.pending().length === 0", timeout=10000)
+        time.sleep(0.25)
+        pg.mouse.click(cv["x"], cv["y"], button="right")
+        pg.wait_for_function("$('chartCtxMenu').classList.contains('on') && $('chartCtxMenu').querySelector('.col-ctx-empty') !== null", timeout=10000)
+        time.sleep(0.25)
+        empty1 = pg.evaluate(r"""(() => ({txt: $('chartCtxMenu').querySelector('.col-ctx-empty').innerText.trim(),
+            all: !!$('chartCtxMenu').querySelector('[data-ctx="cancel-all"]'),
+            sub: $('chartCtxMenu').querySelector('.col-ctx-sub').innerText.trim()}))()""")
+        check("#4155 미체결 0건이면 우클릭 팝업에 '현재 종목의 미체결 주문이 없습니다.' 안내([전부 취소] 없음)",
+              "미체결 주문이 없습니다" in empty1["txt"] and not empty1["all"] and empty1["sub"] == "없음", str(empty1))
+        pg.keyboard.press("Escape")
+        time.sleep(0.2)
+
+        # 7) 390px 모바일 + 화면 우측·하단 경계 클램핑
+        c4, t4 = _req(base, "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy",
+                                                 "type": "limit", "qty": 2, "price": 25600})
+        j4 = json.loads(t4) if c4 == 200 else {}
+        odno4 = str(((j4.get("order") or {}).get("odno") or ""))
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.7)
+        pg.evaluate("$('chartBox').scrollIntoView({block: 'center'}); ChartOrderLines._loadPending(true)")
+        pg.wait_for_function("ChartOrderLines.pending().length === 1", timeout=10000)
+        time.sleep(0.35)
+        edge = pg.evaluate(r"""(() => { const bx = $('chartBox').getBoundingClientRect();
+            return {x: Math.min(bx.right - 2, window.innerWidth - 2), y: Math.min(bx.bottom - 2, window.innerHeight - 2),
+                    bx: {left: bx.left, top: bx.top, right: bx.right, bottom: bx.bottom}, vw: window.innerWidth, vh: window.innerHeight}; })()""")
+        pg.mouse.click(edge["x"], edge["y"], button="right")
+        try:
+            pg.wait_for_function("$('chartCtxMenu').classList.contains('on') && document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 1", timeout=10000)
+        except Exception:
+            pass
+        time.sleep(0.3)
+        mob = pg.evaluate(r"""(() => { const m = $('chartCtxMenu'), r = m.getBoundingClientRect();
+            return {open: m.classList.contains('on'), w: r.width, h: r.height, left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+                    vw: window.innerWidth, vh: window.innerHeight,
+                    rowBtn: !!m.querySelector('[data-ctx="cancel"]')}; })()""")
+        check("#4153·#4155 390px 모바일 · 화면 우측/하단 경계 클램핑 — 팝업이 화면 밖으로 잘리지 않음(left>=8, top>=8, right<=vw-8, bottom<=vh-8, w<=390-16)",
+              mob["open"] and mob["vw"] == 390 and mob["rowBtn"]
+              and mob["left"] >= 7.5 and mob["top"] >= 7.5
+              and mob["right"] <= mob["vw"] - 7.5 and mob["bottom"] <= mob["vh"] - 7.5
+              and mob["w"] <= mob["vw"] - 16 + 0.5,
+              f"{mob} edge={edge}")
+        pg.keyboard.press("Escape")
+        time.sleep(0.2)
+        _req(base, "/api/order_cancel", {"mode": "dry", "code": "005930", "odno": odno4})
+        check("#4258·#4153·#4155·#4156 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4258·#4153 우클릭 팝업 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -4597,6 +4863,7 @@ def main():
     t10_quickbar_manual_acct_4242()
     t9_live_ws_sync_4100()
     t10_dry_drag_direct_4100()
+    t11_ctxmenu_pending_4258()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
