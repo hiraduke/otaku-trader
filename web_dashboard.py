@@ -452,7 +452,7 @@ except Exception:                                   # pragma: no cover - 방어�
         "ranking": "strength",
         "strategy_enabled": True, "budget_total": 0, "max_daily_buys": 0,
         "daily_loss_limit_pct": 0.0, "daily_loss_limit_krw": 0,
-        "per_symbol_daily_buys": 1, "reentry_wait_minutes": 0, "reentry_wait_bars": 0,
+        "per_symbol_daily_buys": 0, "reentry_wait_minutes": 0, "reentry_wait_bars": 0,
         "no_rebuy_after_stop": True, "order_type": "limit", "order_offset_ticks": 0,
         "split_buys": [[0, 100]],
     }
@@ -1426,10 +1426,11 @@ def swing_strategy(settings):
         "side": "buy", "group": "swing",
         "budget_total": _int(settings.get("budget_total"), 0) or 8_000_000,
         "budget_per_symbol": _int(settings.get("budget_per_entry"), 2_000_000),
-        "max_daily_buys": _int(settings.get("max_daily_buys"), 0) or 3,
+        # #4268: 임의 기본 차단 금지(#4121) — 일일 매수 횟수 기본은 0(무제한), 사용자가 1 이상을 넣을 때만 막는다
+        "max_daily_buys": _int(settings.get("max_daily_buys"), 0),
         "max_positions": _int(settings.get("max_positions"), 5),
         "daily_loss_limit_pct": _float(settings.get("daily_loss_limit_pct"), 0.0),
-        "per_symbol_daily_buys": _int(settings.get("per_symbol_daily_buys"), 1),
+        "per_symbol_daily_buys": _int(settings.get("per_symbol_daily_buys"), 0),
         "session_start": sess.get("open", "09:00"),
         "session_end": sess.get("entry_cutoff", "15:00"),
         "params": default_params(settings),
@@ -1440,9 +1441,9 @@ def default_scalp():
     return {
         "id": "scalp_v2", "name": "단타 v2", "supported": False, "enabled": False,
         "side": "buy", "group": "scalp",
-        "budget_total": 2_000_000, "budget_per_symbol": 300_000, "max_daily_buys": 10,
+        "budget_total": 2_000_000, "budget_per_symbol": 300_000, "max_daily_buys": 0,
         "max_positions": 3, "session_start": "09:05", "session_end": "10:00",
-        "daily_loss_limit_pct": 0.0, "per_symbol_daily_buys": 1,
+        "daily_loss_limit_pct": 0.0, "per_symbol_daily_buys": 0,
         "params": {"breakout_lookback_days": 1, "volume_multiple": 3.0, "min_rise_pct": 5.0,
                    "bollinger_period": 10, "bollinger_k": 1.0, "entry_depth_pct": 1.0,
                    "min_avg_tr_value": 5_000_000_000, "stop_loss_pct": -2.0,
@@ -1489,7 +1490,7 @@ def normalize_strategy(s):
     for k in ("budget_total", "budget_per_symbol", "max_daily_buys", "max_positions"):
         out[k] = _int(s.get(k), base.get(k, 0))
     out["daily_loss_limit_pct"] = round(_float(s.get("daily_loss_limit_pct"), base.get("daily_loss_limit_pct", 0.0)), 2)
-    out["per_symbol_daily_buys"] = _int(s.get("per_symbol_daily_buys"), base.get("per_symbol_daily_buys", 1))
+    out["per_symbol_daily_buys"] = _int(s.get("per_symbol_daily_buys"), base.get("per_symbol_daily_buys", 0))
     for k in ("session_start", "session_end"):
         v = str(s.get(k) or base.get(k))
         out[k] = v if re.fullmatch(r"[0-2]\d:[0-5]\d", v) else base.get(k)
@@ -4741,6 +4742,34 @@ def _dry_match_session_open(now=None):
     return DRY_MATCH_OPEN_HM[0] <= hm <= DRY_MATCH_OPEN_HM[1]
 
 
+def _dry_new_position_id(store, td, code, existing=None):
+    """#4268: 가상 체결(대시보드 수동·미체결)도 보유 사이클(position_id)을 발급한다.
+
+    kis_bot._new_position_id 와 같은 규칙(`pos-{YYYYMMDD}-{code}-{seq}` · meta `position_seq:{td}:{code}`)을 쓴다.
+    이 값이 없으면 가상 봇 루프가 '⚠ 보유 사이클(position_id) 없음 — 방어적으로 새로 부여' 경고를 내고 사후 발급했다.
+    기존 보유 사이클(부분 매도·추가매수)은 호출부가 그대로 유지하고, 새 사이클(신규 진입·전량 매도 뒤 재매수)만 발급한다.
+    """
+    if rule_slots is None:
+        return None
+    key = f"position_seq:{td}:{code}"
+    try:
+        seq = int(store.get_meta(key, 0) or 0) + 1
+    except (TypeError, ValueError):
+        seq = 1
+    if existing:
+        try:
+            old_seq = rule_slots.position_id_seq(existing)
+        except Exception:
+            old_seq = None
+        if old_seq and old_seq >= seq:
+            seq = old_seq + 1
+    store.set_meta(key, seq)
+    try:
+        return rule_slots.make_position_id(td, code, seq)
+    except ValueError:
+        return None
+
+
 def _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, walk,
                    odno="MANUAL", fill_kind="호가체결", warnings=None):
     """#3800·#3965·#4121 가상 체결 1건 기록 — 호가 순회 결과(walk)로 체결 내역·보유·일지를 갱신한다.
@@ -4771,12 +4800,19 @@ def _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, wal
         cur_avg = _float(cur_pos.get("avg_price"), 0.0)
         new_qty = cur_qty + filled
         new_avg = (cur_avg * cur_qty + amount) / new_qty if new_qty else vwap
+        # #4268: 보유 사이클(position_id) — 보유 중(부분 매도·추가매수)은 같은 값, 새 진입·전량 매도 뒤 재매수는 새 값
+        cur_open = str(cur_pos.get("status") or "").upper() == "OPEN"
+        cur_pid = ((rule_slots.position_id_of(cur_pos) if rule_slots is not None
+                    else (cur_pos.get("position_id") or None)) if cur_open else None)
+        pid = cur_pid or _dry_new_position_id(store, td, code, existing=cur_pos.get("position_id"))
+        init_qty = ((int(cur_pos.get("initial_qty") or 0) or cur_qty) if cur_open else 0) + filled
         store.save_position({
             "code": code, "name": name or cur_pos.get("name", ""), "qty": new_qty,
             "avg_price": round(new_avg, 4), "opened_date": cur_pos.get("opened_date") or td,
             "peak_close": max(_float(cur_pos.get("peak_close"), 0.0), new_avg),
             "stop_px": floor_tick(new_avg * (1 + _float(settings.get("stop_loss_pct"), -4.0) / 100.0)),
             "ladder_done": cur_pos.get("ladder_done") or "[]", "status": "OPEN",
+            "position_id": pid, "initial_qty": int(init_qty or 0),
             "updated_at": now_iso})
         journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=filled,
                     price=vwap, amount=round(amount), fee=round(fee, 2),
@@ -5982,7 +6018,7 @@ def build_state(cfg, mode, local_direct=False, role=None):
         "max_daily_buys": _int(settings.get("max_daily_buys"), 0),
         "daily_loss_limit_pct": _float(settings.get("daily_loss_limit_pct"), 0.0),
         "daily_loss_limit_krw": _int(settings.get("daily_loss_limit_krw"), 0),
-        "per_symbol_daily_buys": _int(settings.get("per_symbol_daily_buys"), 1),
+        "per_symbol_daily_buys": _int(settings.get("per_symbol_daily_buys"), 0),
         "reentry_wait_minutes": _int(settings.get("reentry_wait_minutes"), 0),
         "reentry_wait_bars": _int(settings.get("reentry_wait_bars"), 0),
         "quote_source": str(settings.get("quote_source") or "auto").lower() if str(settings.get("quote_source") or "auto").lower() in ("auto", "paper", "real_readonly") else "auto",
