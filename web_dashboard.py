@@ -10249,6 +10249,44 @@ tr.blocked td{color:#c8b0b8}
 .strat-col.sell .col-h{color:#9db2c8}
 .strat-col .col-h .sub{font-size:11px;color:var(--dim);font-weight:400}
 #page-strategy #stratPanel .strat-card{margin-bottom:0}
+/* #4703 전략별 탭 메뉴 — 탭 하나 = 전략 한 개 · 탭 안에 매수 설정(좌) + 매도 설정(우) */
+.strat-itabs{display:flex;flex-wrap:wrap;gap:4px;align-items:stretch}
+.strat-itabs[hidden]{display:none}
+.strat-itab{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);border-bottom-color:transparent;border-radius:6px 6px 0 0;background:var(--panel2);padding:4px 12px;font-size:12.5px;line-height:1.35;cursor:pointer;color:var(--muted);font-weight:500}
+.strat-itab:hover{color:#dbe3ec;border-color:#3a4a3f}
+.strat-itab.on{background:#202a24;color:#eef5ef;border-color:#3a4a3f;font-weight:600}
+.strat-itab .it-on{width:7px;height:7px;border-radius:50%;background:#3d4753;flex:0 0 auto}
+.strat-itab .it-on.on{background:#4fbf8f}
+.strat-itab .it-nm{text-align:left;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.strat-itab .it-side{font-size:9.5px;font-weight:500;border-radius:3px;padding:0 4px;border:1px solid var(--line2);line-height:1.5;white-space:nowrap}
+.strat-itab .it-side.buy{color:#e0a1a9}
+.strat-itab .it-side.sell{color:#9db2c8}
+.strat-itab .it-side.both{color:#b9c8a6}
+.strat-tabpane[hidden]{display:none}
+.strat-tabpane>.strat-cols{border-top:1px solid #3a4a3f;padding-top:6px}
+/* #4703 자가 매도 설정 카드(연결된 매도 전략이 없는 매수 전략용) — .strat-card 와 같은 모양 */
+.strat-ocard{border:1px solid var(--line2);border-radius:5px;background:var(--panel);overflow:hidden;margin-bottom:0}
+.strat-ocard .nm-txt{font-weight:500;font-size:12px;color:#fff;padding:2px 2px}
+.strat-ocard .strat-head .sub{font-size:10.5px;color:var(--muted);font-weight:400}
+/* #4703 + #4706 4슬롯 자동 매도(익절·손절·청산) 요약 — 읽기 전용 · [전략편집 → 4슬롯]으로 이동 */
+.strat-fsell{border:1px solid var(--line2);border-radius:5px;background:var(--panel);padding:6px 8px 7px;display:flex;flex-direction:column;gap:5px;min-width:0}
+.strat-fsell .fsl-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;font-weight:600;color:#dbe3ec;text-align:left}
+.strat-fsell .grow{flex:1 1 auto}
+.strat-fsell .fsl-rule{border:1px solid #1e2630;border-radius:4px;background:#10151b;padding:5px 7px;min-width:0}
+.strat-fsell .fsl-rule.off{opacity:.5}
+.strat-fsell .fsl-rule-h{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:11.5px;color:#e6edf5;text-align:left}
+.strat-fsell .fsl-slot{font-size:9.5px;font-weight:600;border-radius:3px;padding:0 5px;border:1px solid var(--line2);color:#9db2c8}
+.strat-fsell .fsl-slot.take_profit{color:#e0c07a;border-color:#5c4d2c}
+.strat-fsell .fsl-slot.stop_loss{color:#e0a1a9;border-color:#5c2a33}
+.strat-fsell .fsl-slot.exit{color:#9db2c8}
+.strat-fsell .fsl-name{font-weight:600;text-align:left}
+.strat-fsell .fsl-meta{margin-left:auto;text-align:right;font-variant-numeric:tabular-nums;font-size:10.5px;color:#9aa3af;white-space:nowrap}
+.strat-fsell .fsl-cond{font-size:11px;color:#b8c2ce;line-height:1.5;margin-top:2px;text-align:left;overflow-wrap:anywhere}
+.strat-fsell .fsl-note{font-size:10.5px;color:var(--dim);text-align:left;line-height:1.5}
+/* #4709 전사 UI 정렬 규칙 — 숫자 = 우측정렬(text-align:right · tabular-nums), 문자 = 좌측정렬(text-align:left) */
+#stratPanel input[type=number],#stratPanel input[inputmode=numeric]{text-align:right;font-variant-numeric:tabular-nums}
+#stratPanel input[data-text="1"],#stratPanel input.nm,#stratPanel select{text-align:left}
+#stratPanel .f2 label,#stratPanel .grp,#stratPanel .subgrp,#stratPanel .setnote,#stratPanel .col-h,#stratPanel .bulk-head,#stratPanel .mkt-tags-title{text-align:left}
 
 /* 성과 탭 */
 .perf-grid{display:grid;grid-template-columns:220px minmax(0,1fr);gap:4px;height:100%}
@@ -13141,7 +13179,9 @@ __FOUR_SLOT_UI_BODY__
       </div>
       <div id="bulkBox" class="bulk-box"></div>
       <div class="subtabs group-tabs" id="stratGroupTabs"></div>
-      <div id="stratList" class="strat-cols"></div>
+      <!-- #4703 전략별 탭 메뉴 — 탭 하나 = 전략 한 개(매수 설정 좌 · 매도 설정 우). 탭을 누르면 그 전략의 매수·매도 설정을 한 화면에서 함께 설정 -->
+      <div class="strat-itabs" id="stratItemTabs" role="tablist" aria-label="전략별 설정 탭"></div>
+      <div id="stratList"></div>
     </div>
     <div class="savebar right">
       <span class="msg" id="stratMsg"></span>
@@ -15329,6 +15369,44 @@ function stratIsIndex(st){
    - 저장된 expr 이 없으면 켜진 조건 줄의 join 순서로 만든 기본 수식(A AND B …)을 쓴다(조건식 편집기 ceEffExpr 과 같은 기준).
    - 조건이 0줄이거나 모든 줄이 꺼져 평가에서 빠지면 거짓 수식을 지어내지 않고 '수식 미설정'으로 표시한다.
    - 학습 트레이더 프리셋의 4슬롯 표시만 카드는 조건식이 아니므로 '초안·모의 전용' 표시와 함께 개수만 알려 준다. */
+/* #4706: 4슬롯(rule_slots) 전략의 조건은 rule_slots 에만 있고 rule_conditions 미러가 비어 있을 수 있다 —
+   미러가 0줄이면 rule_slots 의 켜진 전략식에서 수식·문장을 만들어 '조건 0줄'로 잘못 표시되지 않게 한다. */
+function fourSlotCondBlock(st, side){
+  const out = {rows: [], active: 0, off: 0, sentences: [], expr: ""};
+  try {
+    const rs = (st && st.rule_slots && typeof st.rule_slots === "object" && !Array.isArray(st.rule_slots)) ? st.rule_slots : null;
+    if (!rs) return null;
+    const order = (side === "sell") ? ["stop_loss", "exit", "take_profit"] : ["buy"];
+    const rules = [];
+    order.forEach(slot => (Array.isArray(rs[slot]) ? rs[slot] : []).forEach(r => {
+      if (r && typeof r === "object" && r.enabled !== false && Array.isArray(r.rows) && r.rows.length) rules.push({slot: slot, rule: r});
+    }));
+    if (!rules.length) return null;
+    let n = 0; const parts = [];
+    rules.forEach(x => {
+      const local = x.rule.rows || [];
+      const map = {}; const letters = [];
+      local.forEach(r => {
+        const L = (typeof ceLetter === "function") ? ceLetter(n) : String.fromCharCode(65 + (n % 26));
+        n += 1;
+        const cp = Object.assign({}, r, {id: L});
+        map[String((r && r.id) || "").toUpperCase()] = L; letters.push(L);
+        out.rows.push(cp);
+        if (!(r && r.on === false)){
+          out.active += 1;
+          let s = ""; try { s = ceRowSentence(r); } catch(e){}
+          out.sentences.push(L + (s ? " " + s : ""));
+        } else out.off += 1;
+      });
+      let e = String(x.rule.expr || "").trim();
+      if (e) e = e.replace(/[A-Za-z][A-Za-z0-9_]*/g, w => { const u = w.toUpperCase(); if (u === "AND" || u === "OR") return u; return map[u] || w; });
+      else if (letters.length) e = letters.map((L, i) => i === 0 ? L : ((String((local[i] || {}).join || "AND").toUpperCase() === "OR" ? "OR" : "AND") + " " + L)).join(" ");
+      if (e) parts.push(rules.length > 1 ? "(" + e + ")" : e);
+    });
+    out.expr = parts.join(" OR ").replace(/\s+/g, " ").trim();
+    return out.rows.length ? out : null;
+  } catch(e){ return null; }
+}
 function stratCondInfo(st, side){
   const out = {rows: 0, active: 0, off: 0, expr: "", rawExpr: "", sentences: [], presetCards: 0, state: "empty"};
   try {
@@ -15356,6 +15434,14 @@ function stratCondInfo(st, side){
     }
     const rs = (st && st.rule_slots && typeof st.rule_slots === "object") ? st.rule_slots : null;
     if (rs) Object.keys(rs).forEach(k => { (Array.isArray(rs[k]) ? rs[k] : []).forEach(r => { if (r && r.display_only === true) out.presetCards += 1; }); });
+    /* #4706: rule_conditions 미러가 0줄이면 4슬롯(rule_slots)의 켜진 조건식으로 수식을 보여 준다 */
+    if (!out.rows && rs){
+      const fb = fourSlotCondBlock(st, sd);
+      if (fb && fb.rows.length){
+        out.rows = fb.rows.length; out.active = fb.active; out.off = fb.off;
+        out.sentences = fb.sentences; out.expr = fb.expr; out.rawExpr = fb.expr; out.fromSlots = true;
+      }
+    }
     out.state = (out.expr && out.active > 0) ? "ok" : (out.rows > 0 ? "off" : "empty");
   } catch(e){}
   return out;
@@ -15367,10 +15453,10 @@ function stratCondHtml(st, side){
     ? `<span class="sf-draft" title="초안·모의 전용 — 대표님 확인 전 기본 꺼짐 · 실제 주문 전 검토·수정 필요">[모의 초안]</span>` +
       `<span class="sf-draft-note" title="기존 명세(#1711~#1713)에 없던 모의테스트용 임시값 — 트레이더의 실제 매매 성적·검증된 원문 수식이 아닙니다">수치 근거 없음·임시값</span>` : "";
   if (info.state === "ok"){
-    const rowsTxt = info.sentences.map(s => `<span class="sf-row">${esc(s)}</span>`).join(`<span class="sf-sep"> · </span>`);
+    /* #4766~#4768: 카드에는 한 줄 수식만 — 조건 문장 나열은 호버(title)에만 보여 준다 */
     const offTxt = info.off ? `<span class="sf-off">꺼짐 ${info.off}줄 제외</span>` : "";
     return `<div class="sc-formula${draftTag ? " draft" : ""}" data-formula="ok"${draftTag ? " data-draft=\"1\"" : ""} title="${esc((draftTag ? "[모의 초안] " : "") + "수식 " + info.expr + (info.sentences.length ? " — " + info.sentences.join(" · ") : ""))}">` +
-      `${draftTag}<span class="sf-expr">수식 ${esc(info.expr)}</span><span class="sf-rows">${rowsTxt}</span>${offTxt}</div>`;
+      `${draftTag}<span class="sf-expr">수식 ${esc(info.expr)}</span>${offTxt}</div>`;
   }
   const stateTxt = info.rows
     ? `수식 미설정 — 조건 ${info.rows}줄 모두 꺼짐(평가 제외)`
@@ -21869,7 +21955,6 @@ function stratHead(st, side){
     <span class="tag ${st.supported ? "live" : "soon"}">${st.supported ? "자동매매 적용 중" : "준비 중"}</span>
     <label class="chk"><input type="checkbox" data-k="enabled" data-bool="1" ${on ? "checked" : ""}>전략 사용</label>
     <span class="grow"></span>
-    <span class="sub">탭 이름·순서·삭제는 [탭 관리]</span>
   </div>`;
 }
 /* 매수 설정 카드 — 자금·횟수·운영시간·호가·멀티 */
@@ -21905,13 +21990,10 @@ function stratBuyCard(st){
     </div>
   </div>`;
 }
-/* 매도 설정 카드 — 익절·트레일·손절·재매수 */
-function stratSellCard(st){
+/* 매도 설정 본문 — 익절·트레일·손절·재매수 (매도 전략 카드 · 자가 매도 설정 카드 공용) */
+function stratSellBodyHtml(st){
   const p = st.params || {}, tr = p.trail || {};
-  return `<div class="strat-card" data-id="${esc(st.id)}" data-side="sell" data-group="${esc(stratGroupOf(st))}" data-supported="${st.supported ? 1 : 0}">
-    ${stratHead(st, "sell")}
-    ${stratCondHtml(st, "sell")}
-    <div class="strat-body one">
+  return `<div class="strat-body one">
       <div class="gbox">
         <div class="grp">익절 · 트레일링 · 손절</div>
         ${ladderHtml(p.ladder, "p_")}
@@ -21936,14 +22018,65 @@ function stratSellCard(st){
           ${fld('p_add_buy_max','추가매수 최대 횟수', p.add_buy_max, "회", 1)}
         </div>
       </div>
+    </div>`;
+}
+/* 매도 설정 카드 — 익절·트레일·손절·재매수 */
+function stratSellCard(st){
+  return `<div class="strat-card" data-id="${esc(st.id)}" data-side="sell" data-group="${esc(stratGroupOf(st))}" data-supported="${st.supported ? 1 : 0}">
+    ${stratHead(st, "sell")}
+    ${stratCondHtml(st, "sell")}
+    ${stratSellBodyHtml(st)}
+  </div>`;
+}
+/* #4703 연결된 매도 전략이 없는 매수 전략의 '해당 전략의 매도 설정' 카드 — 같은 전략의 params 를 편집한다(전략 구분 side 는 원래 side 그대로).
+   .strat-card 클래스를 쓰지 않아 [그룹 전략 수 = .strat-card 수] 기존 집계와 겹치지 않게 한다. */
+function stratOwnSellCard(st){
+  return `<div class="strat-ocard" data-id="${esc(st.id)}" data-side="${esc(stratSideOf(st))}" data-own-sell="1" data-group="${esc(stratGroupOf(st))}">
+    <div class="strat-head">
+      <b class="nm-txt">${esc(st.name || st.id)}</b>
+      <span class="badge info">매도</span>
     </div>
+    ${stratCondHtml(st, "sell")}
+    ${stratSellBodyHtml(st)}
+  </div>`;
+}
+/* #4703 + #4706 4슬롯 자동 매도(익절·손절·청산) — 조건식은 rule_slots 에 있어 이 화면에서는 읽기 전용으로 보여 주고 [전략편집 → 4슬롯]으로 보낸다 */
+function stratFourSlotSellHtml(st){
+  const rs = (st && st.rule_slots && typeof st.rule_slots === "object" && !Array.isArray(st.rule_slots)) ? st.rule_slots : {};
+  const SL = [["take_profit", "익절"], ["stop_loss", "손절"], ["exit", "청산"]];
+  let nOn = 0; const cards = [];
+  SL.forEach(pair => {
+    const slot = pair[0], kr = pair[1];
+    (Array.isArray(rs[slot]) ? rs[slot] : []).forEach(r => {
+      if (!r || typeof r !== "object") return;
+      const on = r.enabled !== false; if (on) nOn += 1;
+      const rows = Array.isArray(r.rows) ? r.rows : [];
+      const sent = [];
+      rows.forEach((rw, i) => {
+        if (rw && rw.on === false) return;
+        let s = ""; try { s = ceRowSentence(rw); } catch(e){}
+        sent.push(((typeof ceLetter === "function") ? ceLetter(i) : String.fromCharCode(65 + i)) + (s ? " " + s : ""));
+      });
+      const rp = Number(r.ratio_pct);
+      const ratio = (r.ratio_pct != null && isFinite(rp)) ? (String(Math.round(rp * 10) / 10) + "%") : "";
+      const rb = ({remaining_qty: "남은 수량", initial_qty: "최초 수량", budget: "예산"})[r.ratio_basis] || "";
+      cards.push(`<div class="fsl-rule${on ? "" : " off"}" title="${esc(sent.length ? sent.join(" · ") : "조건 줄 없음")}">` +
+        `<div class="fsl-rule-h"><span class="fsl-slot ${esc(slot)}">${esc(kr)}</span><b class="fsl-name">${esc(r.name || r.id || kr)}</b>` +
+        `<span class="fsl-meta">${on ? "켜짐" : "꺼짐"}${ratio ? " · " + esc(ratio) + (rb ? " " + esc(rb) : "") : ""}${r.run_once ? " · 1회" : ""}</span></div>` +
+        `</div>`);
+    });
+  });
+  return `<div class="strat-fsell" data-id="${esc(st.id)}" data-four-sell="1">
+    <div class="fsl-head"><span class="badge info">매도</span><span>4슬롯 자동 매도</span>
+      <span class="grow"></span><span class="fsl-meta">켜진 규칙 ${nOn}개</span></div>
+    ${cards.length ? cards.join("") : `<div class="fsl-note">4슬롯 매도 규칙 없음</div>`}
+    <div><button type="button" class="btn ghost xs" data-fsedit="${esc(st.id)}" title="전략편집 4슬롯 탭에서 이 전략의 매도 조건식 편집">4슬롯에서 편집</button></div>
   </div>`;
 }
 /* 전체 일괄 설정 — 빈 칸은 전략별 값 유지, 채운 항목만 모든 전략에 복사 */
 function bulkBoxHtml(){
   const num = (k, label, unit) => `<div class="f2"><label>${label}${unit ? ` <span class="u">${unit}</span>` : ""}</label><input type="number" step="any" data-bulk="${k}" placeholder="전략별 유지"></div>`;
   return `<div class="bulk-head">전체 일괄 설정
-      <span class="sub">채운 항목만 모든 매수·매도 전략에 한 번에 적용합니다 (빈 칸은 그대로)</span>
       <span class="grow"></span>
       <button class="btn xs" id="btnBulkApply">모든 전략에 적용</button>
     </div>
@@ -21988,6 +22121,57 @@ function applyBulkToDraft(){
   paintStrategies();
   toast(`전략 ${n}개에 일괄 적용했습니다 — [전략 저장]을 눌러 반영하세요.`);
 }
+/* #4703 전략별 탭 메뉴 — 탭 하나 = 전략 한 개(매수 설정 좌 + 매도 설정 우)
+   짝 규칙: 매도 전략 이름이 '매수전략명+매도' 이거나 '매도'를 뗀 이름이 매수 이름과 같으면 그 탭에 묶는다.
+   그룹에 매수 1개·매도 1개뿐이고 이름이 안 맞으면 그 둘을 묶는다.
+   짝이 없는 매도 전략은 자기 탭으로 따로 둔다 — 어느 전략도 화면에서 빠지지 않는다(설정 유실 0). */
+let STRAT_ITEM_TAB = (() => { try { const o = JSON.parse(localStorage.getItem("kisDashStratItemTab") || "{}"); return (o && typeof o === "object") ? o : {}; } catch(e){ return {}; } })();
+function setStratItemTab(gid, key){
+  STRAT_ITEM_TAB[gid || ""] = key;
+  try { localStorage.setItem("kisDashStratItemTab", JSON.stringify(STRAT_ITEM_TAB)); } catch(e){}
+}
+function stratItemTabsFor(list, gid){
+  const mine = (list || []).filter(st => stratGroupOf(st) === gid);
+  const buys = mine.filter(st => stratSideOf(st) === "buy");
+  const sells = mine.filter(st => stratSideOf(st) === "sell");
+  const sq = s => String(s || "").replace(/\s+/g, "");
+  const pairOf = {}; const used = new Set();
+  buys.forEach(b => {
+    const bn = sq(b.name || b.id);
+    if (!bn) return;
+    const hit = sells.find(s => !used.has(s.id) && (sq(s.name || "") === bn + "매도" || sq(s.name || "").replace(/매도$/, "") === bn));
+    if (hit){ used.add(hit.id); pairOf[b.id] = [hit]; }
+  });
+  if (buys.length === 1 && sells.length === 1 && !used.size){
+    pairOf[buys[0].id] = [sells[0]]; used.add(sells[0].id);
+  }
+  const tabs = buys.map(b => ({key: "b:" + b.id, id: b.id, buy: b, sells: pairOf[b.id] || [], label: b.name || b.id, side: "buy"}));
+  sells.filter(s => !used.has(s.id)).forEach(s => tabs.push({key: "s:" + s.id, id: s.id, buy: null, sells: [s], label: s.name || s.id, side: "sell"}));
+  return tabs;
+}
+function stratItemSideLabel(t){
+  if (t.buy && ((t.sells && t.sells.length) || isFourSlotStrategy(t.buy))) return ["both", "매수+매도"];
+  if (t.buy) return ["buy", "매수"];
+  return ["sell", "매도"];
+}
+function stratTabPaneHtml(t, glabel, activeKey){
+  const b = t.buy, sList = t.sells || [];
+  const fourSell = !sList.length && !!b && isFourSlotStrategy(b);
+  const buyHtml = b ? stratBuyCard(b) : `<div class="empty">매도 전용</div>`;
+  let sellHtml;
+  if (sList.length) sellHtml = sList.map(stratSellCard).join("");
+  else if (fourSell) sellHtml = stratFourSlotSellHtml(b);
+  else if (b) sellHtml = stratOwnSellCard(b);
+  else sellHtml = `<div class="empty">매도 전략 없음</div>`;
+  const buySub = b ? glabel : "";
+  const sellSub = sList.length ? sList.map(s => s.name || s.id).join(" · ") : (fourSell ? "4슬롯" : (b ? "" : ""));
+  return `<div class="strat-tabpane" data-itk="${esc(t.key)}" role="tabpanel"${t.key === activeKey ? "" : " hidden"}>
+    <div class="strat-cols">
+      <div class="strat-col buy"><div class="col-h">매수 설정 <span class="sub">${esc(buySub)}</span></div>${buyHtml}</div>
+      <div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(sellSub)}</span></div>${sellHtml}</div>
+    </div>
+  </div>`;
+}
 function renderStrategyPage(){
   if (!state) return;
   stratDraft = JSON.parse(JSON.stringify(state.strategies || []));
@@ -22030,18 +22214,51 @@ function paintStrategies(){
   }
   const gid = stratGroup, glabel = groupLabel(gid);
   stratDraftGroup = gid;
-  const buys = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === "buy");
-  const sells = list.filter(st => stratGroupOf(st) === gid && stratSideOf(st) === "sell");
   const host = $("stratList");
   const noGrp = !groups.length;
-  host.innerHTML =
-    `<div class="strat-col buy"><div class="col-h">매수 설정 <span class="sub">${esc(glabel)} · ${buys.length}개</span></div>` +
-      (buys.map(stratBuyCard).join("") || (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다. [탭 관리]에서 탭을 만들고 전략을 추가하세요.</div>`
-                                                    : `<div class="empty">이 그룹에 매수 전략이 없습니다 — [탭 관리]에서 추가하세요.</div>`)) + `</div>` +
-    `<div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(glabel)} · ${sells.length}개</span></div>` +
-      (sells.map(stratSellCard).join("") || (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다.</div>`
-                                                     : `<div class="empty">이 그룹에 매도 전략이 없습니다 — [탭 관리]에서 추가하세요.</div>`)) + `</div>`;
+  /* #4703 전략별 탭 — 탭 하나 = 전략 한 개(매수 설정 좌 + 매도 설정 우) */
+  const itabs = noGrp ? [] : stratItemTabsFor(list, gid);
+  let itk = STRAT_ITEM_TAB[gid] || "";
+  /* 메인 카드 [수정]으로 들어올 때는 그 전략이 들어 있는 탭을 먼저 연다 */
+  if (stratFocusId){
+    const pt = itabs.find(t => (t.buy && t.buy.id === stratFocusId) || t.sells.some(s => s.id === stratFocusId));
+    if (pt) itk = pt.key;
+  }
+  if (!itabs.some(t => t.key === itk)) itk = itabs.length ? itabs[0].key : "";
+  const ibar = $("stratItemTabs");
+  if (ibar){
+    ibar.hidden = !itabs.length;
+    ibar.innerHTML = itabs.map(t => {
+      const sl = stratItemSideLabel(t);
+      const st0 = t.buy || t.sells[0] || {};
+      const on = st0.enabled !== false;
+      return `<button type="button" class="strat-itab${t.key === itk ? " on" : ""}" data-itk="${esc(t.key)}" role="tab" aria-selected="${t.key === itk ? "true" : "false"}" title="${esc(t.label)} — ${esc(sl[1])} 설정 (${on ? "켜짐" : "꺼짐"})">` +
+        `<span class="it-on${on ? " on" : ""}" aria-hidden="true"></span><span class="it-nm">${esc(t.label)}</span>` +
+        `<span class="it-side ${sl[0]}">${esc(sl[1])}</span></button>`;
+    }).join("");
+    ibar.querySelectorAll("button.strat-itab").forEach(b => {
+      b.onclick = () => { stratDraft = collectStrategies(); setStratItemTab(gid, b.dataset.itk); paintStrategies(); };
+    });
+  }
+  if (!itabs.length){
+    host.innerHTML = `<div class="strat-cols"><div class="strat-col buy"><div class="col-h">매수 설정 <span class="sub">${esc(glabel)}</span></div>` +
+        (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다. [탭 관리]에서 탭을 만들고 전략을 추가하세요.</div>`
+               : `<div class="empty">이 그룹에 전략이 없습니다 — [탭 관리]에서 추가하세요.</div>`) + `</div>` +
+      `<div class="strat-col sell"><div class="col-h">매도 설정 <span class="sub">${esc(glabel)}</span></div>` +
+        (noGrp ? `<div class="empty"><b>조건 없음</b> — 전략 그룹·조건이 없습니다.</div>`
+               : `<div class="empty">이 그룹에 매도 전략이 없습니다 — [탭 관리]에서 추가하세요.</div>`) + `</div></div>`;
+  } else {
+    host.innerHTML = itabs.map(t => stratTabPaneHtml(t, glabel, itk)).join("");
+  }
   bindSegFields(host);
+  /* #4703 전략별 탭 우측 '4슬롯 자동 매도'의 [4슬롯에서 편집] — 전략편집 4슬롯 탭으로 이동해 이 전략을 연다 */
+  host.querySelectorAll("[data-fsedit]").forEach(b => {
+    b.onclick = () => {
+      try { setStratItemTab(gid, itk); } catch(e){}
+      try { if (typeof SE !== "undefined" && SE) SE.tab = "slots"; } catch(e){}
+      try { editStrategy(b.dataset.fsedit); } catch(e){ toast(String((e && e.message) || e), true); }
+    };
+  });
   const focusSid = stratFocusId || RULE.strategyId;
   const focusEl = focusSid ? host.querySelector(`.strat-card[data-id="${focusSid}"]`) : null;
   if (focusEl){
@@ -22059,20 +22276,38 @@ function paintStrategies(){
 }
 function collectStrategies(){
   // #3274·#3275: 지금 화면에 그려진 그룹 카드만 다시 읽고, 다른 그룹 전략은 드래프트에서 그대로 보존한다
+  // #4706: 화면에 없는 필드(rule_conditions·rule_slots·draft·market_view·order_rules 등)가 저장할 때 지워지지 않게
+  //        prev(저장된 전략)에서 그대로 보존해 덮어쓴다 — 카드 1장에 같은 전략의 매수 카드·자가 매도 설정 카드가 함께 있어도 id로 합친다.
   const curGroup = (stratDraftGroup != null) ? stratDraftGroup : stratGroup;
-  const fresh = [...document.querySelectorAll("#stratList .strat-card")].map(card=>{
+  const byId = new Map();
+  [...document.querySelectorAll("#stratList .strat-card, #stratList .strat-ocard")].forEach(card => {
+    const id = card.dataset.id; if (!id) return;
+    let ent = byId.get(id);
+    if (!ent){
+      const prev = (stratDraft || []).find(x => x.id === id) || {};
+      ent = {prev: prev, base: {}, params: Object.assign({}, prev.params || {}), card: card, main: null};
+      byId.set(id, ent);
+    }
     const base = collectFields(card);
-    const prev = (stratDraft || []).find(x => x.id === card.dataset.id) || {};
-    const params = Object.assign({}, prev.params || {});
-    Object.keys(base).forEach(k=>{
-      if (k.indexOf("p_") === 0){ params[k.slice(2)] = base[k]; delete base[k]; }
+    Object.keys(base).forEach(k => {
+      if (k.indexOf("p_") === 0) ent.params[k.slice(2)] = base[k];
+      else ent.base[k] = base[k];
     });
-    if (card.querySelector('[data-k="p_ladder_p0"]')) params.ladder = collectLadder(card, "p_");
-    if (card.querySelector('[data-k="trail_zone_low_pct"]')) params.trail = collectTrail(card);
+    if (card.querySelector('[data-k="p_ladder_p0"]')) ent.params.ladder = collectLadder(card, "p_");
+    if (card.querySelector('[data-k="trail_zone_low_pct"]')) ent.params.trail = collectTrail(card);
     const grpSel = card.querySelector("select[data-grp]");
-    return Object.assign({id: card.dataset.id, side: card.dataset.side || "buy",
-      group: (grpSel && grpSel.value) || card.dataset.group || curGroup,
-      supported: card.dataset.supported === "1", params}, base);
+    if (grpSel) ent.grpSelVal = grpSel.value;
+    if (card.classList.contains("strat-card")) ent.main = card;
+  });
+  const fresh = [...byId.values()].map(ent => {
+    const card = ent.main || ent.card;
+    const prev = ent.prev || {};
+    return Object.assign({}, prev, {
+      id: card.dataset.id,
+      side: card.dataset.side || prev.side || "buy",
+      group: ent.grpSelVal || card.dataset.group || prev.group || curGroup,
+      supported: card.dataset.supported === "1",
+      params: ent.params}, ent.base);
   });
   const ids = new Set(fresh.map(x => x.id));
   const keep = (stratDraft || []).filter(st => !ids.has(st.id) && stratGroupOf(st) !== curGroup);
@@ -26609,11 +26844,19 @@ function seRenderList(){
   list.forEach(st => { const g = stratGroupOf(st) || ""; if (!byGrp[g]){ byGrp[g] = {buy: [], sell: []}; grpOrder.push(g); } (stratSideOf(st) === "sell" ? byGrp[g].sell : byGrp[g].buy).push(st); });
   const itemHtml = st => {
     const side = stratSideOf(st), on = st.enabled !== false;
-    /* #2370·#2375: 전략 이름 아래에 수식(조건식)을 바로 표시 */
-    return `<button type="button" class="se-item ${side}${st.id === SE.sel ? " on" : ""}" data-sesid="${esc(st.id)}" title="${esc(st.name || st.id)}">` +
+    /* #4766~#4768: 좌측 전략 목록 카드는 전략명만 — 수식·조건 문장·설명 문구는 보이지 않고 호버(title)에만 */
+    let tip = st.name || st.id;
+    try {
+      const info = stratCondInfo(st, side);
+      if (info.state === "ok") tip += " — 수식 " + info.expr + (info.sentences.length ? " — " + info.sentences.join(" · ") : "");
+      else if (info.rows) tip += " — 수식 미설정 — 조건 " + info.rows + "줄 모두 꺼짐(평가 제외)";
+      else tip += " — 수식 미설정 — 조건 0줄";
+      if (st && st.draft === true) tip += " — [모의 초안] 수치 근거 없음·임시값";
+    } catch(e){}
+    return `<button type="button" class="se-item ${side}${st.id === SE.sel ? " on" : ""}" data-sesid="${esc(st.id)}" title="${esc(tip)}">` +
       `<span class="se-dot${on ? " on" : ""}" title="${on ? "켜짐" : "꺼짐"}"></span>` +
       `<span class="se-b">${side === "sell" ? "매도" : "매수"}</span>` +
-      `<span class="se-nt"><span class="se-nm">${esc(st.name || st.id)}</span>${stratCondHtml(st, side)}</span></button>`;
+      `<span class="se-nt"><span class="se-nm">${esc(st.name || st.id)}</span></span></button>`;
   };
   const subHtml = (g, side, items) => {
     if (!items.length) return "";

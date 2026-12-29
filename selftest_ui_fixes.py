@@ -6206,6 +6206,227 @@ def t15_orderline_multiselect_4719():
         except Exception: pass
 
 
+def t16_strategy_tabs_4703():
+    """#4703 전략별 탭 메뉴(매수+매도 한 탭 묶음) · #4706 저장 시 조건식·4슬롯 보존·4슬롯 수식 표시 · #4709 숫자 우측·문자 좌측 정렬."""
+    print("\n[15] #4703 전략별 탭 · #4706 조건식 보존·4슬롯 수식 · #4709 정렬")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#4703 정적 — 전략별 탭 메뉴(#stratItemTabs · stratItemTabsFor · stratTabPaneHtml · 매수+매도) 소스",
+          all(x in src for x in ('id="stratItemTabs"', "function stratItemTabsFor(", "function stratTabPaneHtml(",
+                                'class="strat-itab', "function stratItemSideLabel(", "STRAT_ITEM_TAB",
+                                'role="tabpanel"', "매수+매도", "function stratFourSlotSellHtml(", "function stratOwnSellCard("))
+          and 'id="stratList" class="strat-cols"' not in src, "")
+    check("#4706 정적 — collectStrategies 가 prev(저장된 전략)를 보존해 rule_conditions·rule_slots·draft 를 지우지 않음 · 4슬롯은 rule_slots 로 수식 표시",
+          "function collectStrategies(){" in src
+          and "Object.assign({}, prev, {" in src
+          and "#stratList .strat-card, #stratList .strat-ocard" in src
+          and "function fourSlotCondBlock(st, side){" in src
+          and "const fb = fourSlotCondBlock(st, sd);" in src
+          and "out.fromSlots = true" in src, "")
+    check("#4709 정적 — 이 화면 숫자 입력 우측정렬(text-align:right·tabular-nums) · 문자 입력·라벨 좌측정렬",
+          "#stratPanel input[type=number],#stratPanel input[inputmode=numeric]{text-align:right;font-variant-numeric:tabular-nums}" in src
+          and '#stratPanel input[data-text="1"],#stratPanel input.nm,#stratPanel select{text-align:left}' in src
+          and "#stratPanel .f2 label,#stratPanel .grp,#stratPanel .subgrp,#stratPanel .setnote,#stratPanel .col-h" in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#4703)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, wl_path = _start_server()
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#4703)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.strategies && typeof paintStrategies === 'function'", timeout=20000)
+        time.sleep(0.8)
+        try:
+            pg.evaluate("clearTimeout(timer)")
+        except Exception:
+            pass
+        pg.evaluate("showPage('strategy'); showPageSub('strategy','strat');")
+        time.sleep(0.9)
+        pg.evaluate("stratGroup='scalp'; paintStrategies();")
+        time.sleep(0.3)
+
+        info = pg.evaluate(r"""(() => {
+            const tabs = [...document.querySelectorAll('#stratItemTabs button.strat-itab')].map(x => ({k: x.dataset.itk,
+              nm: (x.querySelector('.it-nm') || {}).innerText || '', side: (x.querySelector('.it-side') || {}).innerText || '',
+              on: x.classList.contains('on'), sel: x.getAttribute('aria-selected')}));
+            const panes = [...document.querySelectorAll('#stratList .strat-tabpane')];
+            const vis = panes.filter(x => !x.hidden);
+            const active = vis[0] || null;
+            const colsOk = !!(active && active.querySelector('.strat-col.buy') && active.querySelector('.strat-col.sell'));
+            const hb = colsOk ? active.querySelector('.strat-col.buy').getBoundingClientRect() : null;
+            const hs = colsOk ? active.querySelector('.strat-col.sell').getBoundingClientRect() : null;
+            const horiz = !!(hb && hs && hb.width > 50 && hs.width > 50 && Math.abs(hb.top - hs.top) < 4 && hs.left > hb.left);
+            return {nTabs: tabs.length, tabs: tabs.map(t => t.nm + ':' + t.side), onList: tabs.filter(t => t.on).map(t => t.k), selN: tabs.filter(t => t.sel === 'true').length,
+                    nPanes: panes.length, visN: vis.length, visK: active ? active.dataset.itk : '', colsOk, horiz,
+                    panelW: Math.round(document.getElementById('stratPanel').getBoundingClientRect().width)};
+        })()""")
+        check("#4703 그룹(단타) 전략별 탭 5개 — 단타 v2(매수)·4슬롯 3인 홍인기·불개미·서희파더(매수+매도) + 짝 없는 매도 전용 '단타 매도 규칙 v7' 별도 탭 · 활성 탭 1개 · 탭마다 매수·매도 2열 한 화면",
+              info["nTabs"] == 5 and info["tabs"] == ["단타 v2:매수", "홍인기:매수+매도", "불개미:매수+매도", "서희파더:매수+매도", "단타 매도 규칙 v7:매도"]
+              and len(info["onList"]) == 1 and info["selN"] == 1
+              and info["nPanes"] == 5 and info["visN"] == 1 and info["colsOk"] and info["horiz"] and info["panelW"] > 600,
+              str(info)[:360])
+
+        # 홍인기 탭 → 매수 카드(좌) + 4슬롯 자동 매도 요약(우)
+        pg.evaluate("document.querySelector('#stratItemTabs button.strat-itab[data-itk=\"b:trader_hongingi\"]').click()")
+        time.sleep(0.4)
+        hong = pg.evaluate(r"""(() => {
+            const pane = document.querySelector('#stratList .strat-tabpane:not([hidden])');
+            const b = pane.querySelector('.strat-col.buy'), s = pane.querySelector('.strat-col.sell');
+            const fs = pane.querySelector('.strat-fsell');
+            const f = pane.querySelector('.sc-formula');
+            return {k: pane.dataset.itk, buyCard: (b.querySelector('.strat-card') || {}).dataset ? b.querySelector('.strat-card').dataset.id : '',
+                    four: !!fs, fourRules: fs ? fs.querySelectorAll('.fsl-rule').length : 0, fourTxt: fs ? fs.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) : '',
+                    formulaTxt: f ? f.innerText.replace(/\s+/g, ' ').trim().slice(0, 90) : '',
+                    editBtn: !!(fs && fs.querySelector('[data-fsedit]'))};
+        })()""")
+        check("#4703 홍인기 탭 — 좌측 매수 설정 카드 + 우측 '4슬롯 자동 매도(익절·손절·청산)' 요약 4규칙 + [4슬롯에서 편집] 버튼 + 수식 표시",
+              hong["k"] == "b:trader_hongingi" and hong["buyCard"] == "trader_hongingi" and hong["four"]
+              and hong["fourRules"] == 4 and "익절" in hong["fourTxt"] and "손절" in hong["fourTxt"] and "청산" in hong["fourTxt"]
+              and hong["editBtn"] and hong["formulaTxt"].startswith("[모의 초안]"), str(hong)[:360])
+
+        # 매도 전용 탭 → 좌측 매수 없음 · 우측 매도 카드
+        pg.evaluate("document.querySelector('#stratItemTabs button.strat-itab[data-itk=\"s:scalp_sell\"]').click()")
+        time.sleep(0.4)
+        sell_only = pg.evaluate(r"""(() => {
+            const pane = document.querySelector('#stratList .strat-tabpane:not([hidden])');
+            const b = pane.querySelector('.strat-col.buy'), s = pane.querySelector('.strat-col.sell');
+            const sc = s.querySelector('.strat-card');
+            return {k: pane.dataset.itk, buyCards: b.querySelectorAll('.strat-card').length,
+                    sellId: sc ? sc.dataset.id : '', sellSide: sc ? sc.dataset.side : '',
+                    emptyTxt: b.innerText.replace(/\s+/g, ' ').trim().slice(0, 60)};
+        })()""")
+        check("#4703 짝 없는 매도 전용 전략은 자기 탭 — 좌측 '매도 전용' 안내 · 우측 매도 설정 카드(scalp_sell)로 접근 가능(설정 유실 0)",
+              sell_only["k"] == "s:scalp_sell" and sell_only["buyCards"] == 0 and sell_only["sellId"] == "scalp_sell"
+              and sell_only["sellSide"] == "sell" and "매도 전용" in sell_only["emptyTxt"], str(sell_only)[:300])
+
+        # 이름 짝 규칙 — '주신단타' 매수 + '주신단타매도' 매도 → 한 탭(매수+매도)
+        pair = pg.evaluate(r"""(() => {
+            const mk = (id, name, side) => ({id: id, name: name, side: side, group: 'scalp', enabled: true, params: {},
+              rule_conditions: {buy: {rows: []}, sell: {rows: []}}});
+            const list = [mk('jstd', '주신단타', 'buy'), mk('jstd_s', '주신단타매도', 'sell'), mk('other', '다른전략', 'buy')];
+            const tabs = stratItemTabsFor(list, 'scalp');
+            return tabs.map(t => ({k: t.key, label: t.label, buys: t.buy ? t.buy.id : '', sells: t.sells.map(s => s.id), side: stratItemSideLabel(t)[1]}));
+        })()""")
+        check("#4703 이름 짝 규칙 — '주신단타' 매수 + '주신단타매도' 매도가 한 탭(매수+매도)으로 묶이고 · 짝 없는 '다른전략'은 자기 탭",
+              len(pair) == 2 and pair[0]["k"] == "b:jstd" and pair[0]["sells"] == ["jstd_s"] and pair[0]["side"] == "매수+매도"
+              and pair[1]["k"] == "b:other", str(pair)[:300])
+
+        # #4709 정렬 — 활성 탭 안 숫자 입력 우측 · 문자(이름) 좌측 · 라벨 좌측
+        pg.evaluate("document.querySelector('#stratItemTabs button.strat-itab[data-itk=\"b:trader_hongingi\"]').click()")
+        time.sleep(0.3)
+        al = pg.evaluate(r"""(() => {
+            const root = document.getElementById('stratPanel');
+            const pane = document.querySelector('#stratList .strat-tabpane:not([hidden])');
+            const bad = []; let nNum = 0, nTxt = 0;
+            pane.querySelectorAll('input').forEach(i => {
+              if (i.type === 'checkbox' || i.type === 'hidden' || i.type === 'time' || i.type === 'file') return;
+              const cs = getComputedStyle(i);
+              if (i.type === 'number' || i.getAttribute('inputmode') === 'numeric'){ nNum++; if (cs.textAlign !== 'right') bad.push('num:' + i.dataset.k + ':' + cs.textAlign); }
+              else { nTxt++; if (cs.textAlign !== 'left') bad.push('txt:' + i.dataset.k + ':' + cs.textAlign); }
+            });
+            const nm = pane.querySelector('input.nm');
+            const lbl = pane.querySelector('.f2 label');
+            const numFont = (() => { const n = [...pane.querySelectorAll('input[type=number]')][0]; return n ? getComputedStyle(n).fontVariantNumeric : ''; })();
+            const bulkNum = getComputedStyle(document.querySelector('#bulkBox input[type=number]')).textAlign;
+            return {nNum, nTxt, bad: bad.slice(0, 10), nmAlign: nm ? getComputedStyle(nm).textAlign : '', lblAlign: lbl ? getComputedStyle(lbl).textAlign : '',
+                    numFont, bulkNum};
+        })()""")
+        check("#4709 이 화면 정렬 — 숫자 입력칸 우측정렬(tabular-nums) · 이름 입력·라벨 좌측정렬 · 일괄 설정 숫자칸도 우측정렬",
+              al["nNum"] > 0 and al["nTxt"] >= 1 and al["bad"] == [] and al["nmAlign"] == "left"
+              and al["lblAlign"] == "left" and "tabular-nums" in (al["numFont"] or "") and al["bulkNum"] == "right", str(al)[:300])
+
+        # 390px 모바일 — 매수·매도 상하 스택 · 가로 넘침 0
+        pg.set_viewport_size({"width": 390, "height": 844})
+        time.sleep(0.5)
+        mob = pg.evaluate(r"""(() => {
+            const pane = document.querySelector('#stratList .strat-tabpane:not([hidden])');
+            const b = pane.querySelector('.strat-col.buy').getBoundingClientRect();
+            const s = pane.querySelector('.strat-col.sell').getBoundingClientRect();
+            const st = document.getElementById('stratPanel').getBoundingClientRect();
+            return {vw: innerWidth, docSW: document.documentElement.scrollWidth, bw: Math.round(b.width), sw: Math.round(s.width),
+                    buyBot: Math.round(b.bottom), sellTop: Math.round(s.top),
+                    stacked: b.width > 50 && s.width > 50 && s.top >= b.bottom - 1, panelRight: Math.round(st.right), over: st.right > innerWidth + 1};
+        })()""")
+        check("#4703 390px — 매수 설정 아래 매도 설정 세로 스택 · 가로 넘침 0",
+              mob["stacked"] and mob["bw"] > 50 and mob["sw"] > 50 and mob["docSW"] <= mob["vw"] + 1 and not mob["over"], str(mob)[:240])
+        pg.set_viewport_size({"width": 1440, "height": 1000})
+        time.sleep(0.4)
+
+        # #4706 4슬롯은 rule_conditions 미러가 0줄이어도 rule_slots 로 수식 표시
+        fb = pg.evaluate(r"""(() => {
+            const st = JSON.parse(JSON.stringify(state.strategies.find(x => x.id === 'trader_hongingi')));
+            st.rule_conditions = {buy: {rows: []}, sell: {rows: []}};
+            const i = stratCondInfo(st, 'buy'), j = stratCondInfo(st, 'sell');
+            return {buyState: i.state, buyRows: i.rows, buyExpr: i.expr.slice(0, 60), buyFrom: !!i.fromSlots,
+                    sellState: j.state, sellRows: j.rows, sellExpr: j.expr.slice(0, 60)};
+        })()""")
+        check("#4706 4슬롯 전략은 rule_conditions 미러가 비어도 rule_slots 에서 매수·매도(익절·손절·청산) 수식을 만들어 표시(거짓 '조건 0줄' 없음)",
+              fb["buyState"] == "ok" and fb["buyRows"] == 5 and fb["buyFrom"] and fb["buyExpr"].startswith("A")
+              and fb["sellState"] == "ok" and fb["sellRows"] == 4 and fb["sellExpr"].startswith("("), str(fb)[:300])
+
+        # #4706 [전략 저장]이 조건식·4슬롯·[모의 초안] 표식을 보존 (예전에는 저장 한 번에 지워졌음)
+        pg.evaluate("""(() => { const c = document.querySelector('#stratList .strat-card[data-id=\"trader_hongingi\"] input[data-k=\"enabled\"]'); c.checked = true; })()""")
+        pg.evaluate("document.getElementById('btnSaveStrat').click()")
+        try:
+            pg.wait_for_function("document.getElementById('stratMsg').textContent.includes('저장 완료')", timeout=15000)
+        except Exception:
+            pass
+        time.sleep(0.6)
+        stc, body = _req(base, "/api/settings")
+        saved = {s["id"]: s for s in (json.loads(body).get("strategies") or [])}
+        h = saved.get("trader_hongingi") or {}
+        b2 = saved.get("trader_bulgaemi") or {}
+        hrc = ((h.get("rule_conditions") or {}).get("buy") or {}).get("rows") or []
+        brc = ((b2.get("rule_conditions") or {}).get("buy") or {}).get("rows") or []
+        check("#4706 [전략 저장] 뒤에도 조건식·4슬롯·[모의 초안] 표식 보존 — 홍인기 rule_conditions 5줄·4슬롯·draft 유지 · 불개미 3줄 유지 · '전략 사용' 체크 저장",
+              stc == 200 and len(hrc) == 5 and len(brc) == 3 and isinstance(h.get("rule_slots"), dict)
+              and h.get("draft") is True and b2.get("draft") is True and h.get("enabled") is True, str({k: h.get(k) for k in ("enabled", "draft")})[:200])
+
+        # #4766~#4768 전략편집 기본 설정 좌측 전략 목록 — 전략명만 · 수식·조건 문장 덩어리 없음(호버 title 에만)
+        pg.evaluate("showPage('strategy'); showPageSub('strategy','ez');")
+        try:
+            pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && document.querySelectorAll('#seList .se-item').length > 0", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.6)
+        ezlist = pg.evaluate(r"""(() => {
+            const items = [...document.querySelectorAll('#seList .se-item')];
+            return {n: items.length, formula: document.querySelectorAll('#seList .se-item .sc-formula, #seList .se-item .sf-draft, #seList .se-item .sf-draft-note').length,
+                    txts: items.slice(0, 6).map(x => x.innerText.replace(/\s+/g, ' ').trim()),
+                    tip: items.length ? (items[0].getAttribute('title') || '') : ''};
+        })()""")
+        check("#4766~#4768 기본 설정 좌측 전략 목록 카드 — 매수/매도 배지·켜짐 점·전략명만(수식·조건 문장·설명 문구 0) · 수식은 호버 title 에만",
+              ezlist["n"] >= 4 and ezlist["formula"] == 0
+              and all(len(t_) <= 24 for t_ in ezlist["txts"]) and "수식" in ezlist["tip"]
+              and "수식" not in " ".join(ezlist["txts"]), str(ezlist)[:300])
+
+        check("#4703·#4706·#4709 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #4703 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
 
 def main():
     t1_static()
@@ -6227,6 +6448,7 @@ def main():
     t11_holdings_logs_4362()
     t14_eztp_log_cond_4622()
     t15_orderline_multiselect_4719()
+    t16_strategy_tabs_4703()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
