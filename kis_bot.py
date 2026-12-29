@@ -115,7 +115,7 @@ TR_PSBL_REAL = "TTTC8908R"       # 실전 주식매수가능금액조회
 TR_QUOTE_PRICE = "FHKST01010100"  # 국내주식 현재가 시세 (조회 전용)
 TR_QUOTE_DAILY = "FHKST03010100"  # 국내주식 기간별 시세(일봉) (조회 전용)
 TR_INVESTOR = "FHKST01010900"     # 국내주식 외국인·기관 순매수 (조회 전용)
-TR_INDEX_DAILY = "FHKST03030200"  # 업종·지수 기간별 시세 (조회 전용)
+TR_INDEX_DAILY = "FHKUP03500100"  # 국내업종 기간별 시세 (조회 전용) — #4130 3번: 해외지수 분봉 FHKST03030200 에서 수정
 TR_MINUTE = "FHKST03010200"       # 주식 일별·분봉 조회 (조회 전용)
 TR_INDEX_PRICE = "FHPUP02100000"  # 업종·지수 현재가 (조회 전용)
 TR_ORDERBOOK = "FHKST01010200"     # 주식현재가 호가/예상체결 (조회 전용 · 10단계 호가)
@@ -567,7 +567,7 @@ DEFAULT_SETTINGS = {
     "max_daily_buys": 0,                # 하루 최대 매수 횟수 (0=무제한)
     "daily_loss_limit_pct": 0.0,        # 일일 손실 한도(%). 기준금액 = 1회진입 × 최대보유. 0=사용 안 함
     "daily_loss_limit_krw": 0,          # 계좌 전체 일일 최대손실 한도(원) — 실현손실이 이 금액 이하면 신규 매수 중단. 0=사용 안 함
-    "per_symbol_daily_buys": 1,         # 종목당 일일 최대 매수 횟수 (0=무제한)
+    "per_symbol_daily_buys": 0,         # 종목당 일일 최대 매수 횟수 (0=무제한) — #4268: 기본 차단 없음
     # --- 추가 진입 필터 / 청산 옵션 (기본은 모두 꺼짐) -----------------------
     "ma_align": False,                  # 이동평균 정배열(5>20>60) 요구
     "above_ma20": False,                # 종가 > 20일선 요구

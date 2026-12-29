@@ -4079,6 +4079,131 @@ def t_pr4130_botrunner_paths(run_dir):
           and os.path.abspath(fixed.data_dir) == os.path.abspath(bdir), f"bare={bare.watchlist} fixed={fixed.watchlist}")
 
 
+def t_pr4273_daily_buy_pid_index_tr(run_dir):
+    print("\n[29] #4268·#4130 — 일일 매수 횟수 기본 0(무제한) · 가상 수동 체결 position_id 발급 · TR_INDEX_DAILY")
+    import argparse
+    import datetime as _dt
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import kis_bot as kb
+
+    # 1) 일일 매수 횟수 — 임의 기본 3회/10회/종목당 1회 차단 제거 (#4121 원칙)
+    sw0 = wd.swing_strategy(wd.DEFAULT_SETTINGS)
+    sc0 = wd.default_scalp()
+    df = wd.strategy_defaults_payload()
+    check("#4268 기본값 — swing_strategy(DEFAULT_SETTINGS) max_daily_buys=0(무제한) · per_symbol_daily_buys=0 (or 3 제거)",
+          sw0.get("max_daily_buys") == 0 and sw0.get("per_symbol_daily_buys") == 0,
+          f"max={sw0.get('max_daily_buys')} per={sw0.get('per_symbol_daily_buys')}")
+    check("#4268 기본값 — default_scalp() max_daily_buys=0 · per_symbol_daily_buys=0 (기존 10/1 제거)",
+          sc0.get("max_daily_buys") == 0 and sc0.get("per_symbol_daily_buys") == 0,
+          f"max={sc0.get('max_daily_buys')} per={sc0.get('per_symbol_daily_buys')}")
+    check("#4268 기본값 — strategy_defaults_payload() swing/scalp 모두 max_daily_buys=0",
+          df["swing"]["max_daily_buys"] == 0 and df["scalp"]["max_daily_buys"] == 0,
+          f"swing={df['swing'].get('max_daily_buys')} scalp={df['scalp'].get('max_daily_buys')}")
+    sw5 = wd.swing_strategy(dict(wd.DEFAULT_SETTINGS, max_daily_buys=5, per_symbol_daily_buys=2))
+    check("#4268 사용자 명시값 — max_daily_buys=5 · per_symbol_daily_buys=2 는 그대로 유지",
+          sw5.get("max_daily_buys") == 5 and sw5.get("per_symbol_daily_buys") == 2,
+          f"max={sw5.get('max_daily_buys')} per={sw5.get('per_symbol_daily_buys')}")
+    ns0 = wd.normalize_strategy({"id": "swing_breakout", "name": "스윙", "enabled": True})
+    check("#4268 normalize_strategy — max_daily_buys 키가 없는 카드도 기본 0",
+          ns0.get("max_daily_buys") == 0 and ns0.get("per_symbol_daily_buys") == 0,
+          f"max={ns0.get('max_daily_buys')} per={ns0.get('per_symbol_daily_buys')}")
+    check("#4268 kis_bot.DEFAULT_SETTINGS — max_daily_buys 0 · per_symbol_daily_buys 0",
+          kb.DEFAULT_SETTINGS.get("max_daily_buys") == 0 and kb.DEFAULT_SETTINGS.get("per_symbol_daily_buys") == 0,
+          f"max={kb.DEFAULT_SETTINGS.get('max_daily_buys')} per={kb.DEFAULT_SETTINGS.get('per_symbol_daily_buys')}")
+
+    # 2) 봇 차단 판정 — 기본 0 이면 당일 매수 4회 뒤에도 차단 없음 · 3을 명시하면 3회째에 차단(문구 유지)
+    tmp = os.path.join(WORK, "_pr4273")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    wl = os.path.join(tmp, "watchlist.json")
+    with open(wl, "w", encoding="utf-8") as f:
+        json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI"}], "settings": {}},
+                  f, ensure_ascii=False)
+    ns = argparse.Namespace(dry_run=True, live_paper=False, live_real=False, confirm_real=False,
+                            once=False, scan_only=False, status=False, check=False,
+                            watchlist=wl, data_dir=tmp, mock_base=None, now="2026-12-29 10:00", force=True,
+                            refresh_plan=False, budget=None, max_positions=None, interval=None,
+                            rate_limit=None, intraday_exits=False, quiet=True, no_ws=True)
+    bot = kb.Bot(ns)
+    logs = []
+    bot.log = lambda msg: logs.append(str(msg))
+    td = bot.td()
+    for i in range(4):
+        bot.store.add_fill(trade_date=td, code="005930", name="삼성전자", side="buy", qty=1,
+                           price=70000, amount=70000, fee=10.5, tax=0.0, pnl=0.0,
+                           reason=f"t{i}", odno="SIM", mode="DRY")
+    check("#4268 기본 0 — 당일 매수 4회 기록 뒤에도 _entry_blocked_by_limits False (일일 매수 횟수 차단 없음)",
+          bot.cfg.get("max_daily_buys") == 0 and bot.cfg.get("per_symbol_daily_buys") == 0
+          and bot._entry_blocked_by_limits(td) is False and not logs, str(logs)[:160])
+    bot.cfg["max_daily_buys"] = 3
+    blocked = bot._entry_blocked_by_limits(td)
+    check("#4268 명시 설정 — max_daily_buys=3 이면 3회 초과 시 차단 · 기존 문구 '일일 최대 매수 횟수(3회)' 유지",
+          blocked is True and any("일일 최대 매수 횟수(3회)" in m for m in logs), str(logs)[-160:])
+
+    # 3) #4130 TR_INDEX_DAILY — 국내업종 기간별시세 공식 tr_id
+    check("#4130 TR_INDEX_DAILY == FHKUP03500100 (국내업종 기간별시세) · ALLOWED/REAL_QUOTE 포함 · 옛 FHKST03030200 없음",
+          kb.TR_INDEX_DAILY == "FHKUP03500100" and kb.TR_INDEX_DAILY in kb.ALLOWED_TR_IDS
+          and kb.TR_INDEX_DAILY in kb.REAL_QUOTE_TR_IDS
+          and "FHKST03030200" not in kb.ALLOWED_TR_IDS and "FHKST03030200" not in kb.REAL_QUOTE_TR_IDS,
+          kb.TR_INDEX_DAILY)
+
+    # 4) #4268 가상 수동·미체결 체결(_dry_exec_fill) — 보유 사이클(position_id) 발급 · 유지 · 재진입 새 값
+    pdir = os.path.join(tmp, "drypid")
+    os.makedirs(pdir, exist_ok=True)
+    db_file = os.path.join(pdir, "trades_dryrun.db")
+    store = kb.Store(db_file)
+    journal = kb.Journal(pdir, "DRY")
+    settings = dict(wd.DEFAULT_SETTINGS)
+    code = "005930"
+    td_now = _dt.datetime.now().strftime("%Y%m%d")
+
+    def _walk(px, qty):
+        return {"levels": [(px, qty)], "filled_qty": qty, "remaining_qty": 0,
+                "amount": float(px * qty), "vwap": float(px)}
+
+    wd._dry_exec_fill(store, journal, settings, db_file, code, "삼성전자", "buy", 10, _walk(10000, 10))
+    p1 = store.get_position(code) or {}
+    want1 = f"pos-{td_now}-{code}-1"
+    check("#4268 가상 수동 매수 체결 — 새 보유에 position_id=pos-{오늘}-{코드}-1 · initial_qty=10 저장",
+          p1.get("position_id") == want1 and int(p1.get("initial_qty") or 0) == 10
+          and str(store.get_meta(f"position_seq:{td_now}:{code}", "")) == "1",
+          f"pid={p1.get('position_id')} init={p1.get('initial_qty')}")
+    wd._dry_exec_fill(store, journal, settings, db_file, code, "삼성전자", "buy", 5, _walk(10500, 5))
+    p2 = store.get_position(code) or {}
+    check("#4268 보유 중 추가매수 — 같은 보유 사이클(position_id) 유지 · initial_qty=15 누적",
+          p2.get("position_id") == want1 and int(p2.get("qty") or 0) == 15
+          and int(p2.get("initial_qty") or 0) == 15, f"pid={p2.get('position_id')} init={p2.get('initial_qty')}")
+    wd._dry_exec_fill(store, journal, settings, db_file, code, "삼성전자", "sell", 5, _walk(11000, 5))
+    p3 = store.get_position(code) or {}
+    check("#4268 부분 매도 — position_id 유지 · qty 10 · OPEN",
+          p3.get("position_id") == want1 and int(p3.get("qty") or 0) == 10 and p3.get("status") == "OPEN",
+          f"pid={p3.get('position_id')} qty={p3.get('qty')}")
+    wd._dry_exec_fill(store, journal, settings, db_file, code, "삼성전자", "sell", 10, _walk(11000, 10))
+    p4 = store.get_position(code) or {}
+    check("#4268 전량 매도 — qty 0 · CLOSED",
+          int(p4.get("qty") or 0) == 0 and p4.get("status") == "CLOSED", f"qty={p4.get('qty')} st={p4.get('status')}")
+    wd._dry_exec_fill(store, journal, settings, db_file, code, "삼성전자", "buy", 3, _walk(9900, 3))
+    p5 = store.get_position(code) or {}
+    want2 = f"pos-{td_now}-{code}-2"
+    check("#4268 전량 매도 뒤 같은 날 재매수 — 새 보유 사이클(position_id=pos-…-2) · initial_qty=3",
+          p5.get("position_id") == want2 and int(p5.get("initial_qty") or 0) == 3
+          and int(p5.get("qty") or 0) == 3, f"pid={p5.get('position_id')} init={p5.get('initial_qty')}")
+    store.conn.close()
+
+    # 5) 가상 봇 루프의 방어 로그가 더 나오지 않는다 — _ensure_position_id 가 기존 값을 그대로 돌려주고 경고 0
+    ns2 = argparse.Namespace(**{**vars(ns), "data_dir": pdir})
+    bot2 = kb.Bot(ns2)
+    logs2 = []
+    bot2.log = lambda msg: logs2.append(str(msg))
+    pp = bot2.store.get_position(code) or {}
+    pid_got = bot2._ensure_position_id(pp)
+    check("#4268 가상 봇 _ensure_position_id — 수동 체결 보유에 'position_id 없음 — 방어적으로' 경고 없이 기존 값 반환",
+          pid_got == want2 and not any("보유 사이클(position_id) 없음" in m for m in logs2),
+          f"pid={pid_got} logs={logs2}")
+    bot2.store.conn.close()
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -4138,6 +4263,7 @@ def main():
         t26_post_origin_3370()
         t_pr108_followup_3828(run)
         t_pr4130_botrunner_paths(run)
+        t_pr4273_daily_buy_pid_index_tr(run)
     finally:
         dash.terminate()
         mock.terminate()
