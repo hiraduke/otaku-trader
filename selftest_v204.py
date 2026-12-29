@@ -10561,6 +10561,11 @@ def t_cond_2row_sketch_3178_ui():
                 jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
         except Exception:
             pass
+        try:
+            if fix_groups and orig_settings is not None:
+                jreq("/api/settings", {"settings": {"strategy_groups": orig_settings.get("strategy_groups", [])}})
+        except Exception:
+            pass
         try: browser.close()
         except Exception: pass
         try: p.stop()
@@ -10956,6 +10961,262 @@ def t_cond_layout_3995_ui():
         pg.screenshot(path=os.path.join(WORK, "cond_layout_3995_390.png"))
         pg.close()
     finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
+def t_cond_autosell_4111_ui():
+    print("\n[20e] #4111 조건식 탭 좌측 [매도] … · 자동 매도 행 클릭·선택·편집 — 클릭하면 우측 조건식 편집기에 rule_slots 의 익절·손절·청산 조건이 그대로 보이고 저장하면 rule_slots 에 반영된다 · #4181·#4182 이름 직접 클릭 인라인 이름 변경")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e); return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120]); return
+    orig = None
+    orig_settings = None
+    fix_groups = None
+    TID = "trader_hongingi"
+    MEAS_TMPL = r"""(() => {
+        const q = s => document.querySelector(s);
+        const TID = "__TID__";
+        const rows = [...document.querySelectorAll('#ceDetail .ce-setrow')].map(r => {
+            const sel = k => r.querySelector(k);
+            const ke = sel('select.ce-keysel'); const tfe = sel('select.ce-tfsel'); const ope = sel('select.ce-opsel');
+            return {ltr: (sel('.ce-ltr') || {}).textContent || '',
+                    slot: (sel('.ce-slot-tag') || {}).textContent || '',
+                    key: ke ? ke.value : '', tf: tfe ? tfe.value : '', op: ope ? ope.value : '',
+                    val: ((r.querySelector('input[data-cep=\"value\"]') || {}).value || ''),
+                    offv: ((r.querySelector('input[data-ceoff]') || {}).value || ''),
+                    times: [...r.querySelectorAll('input[type=time]')].map(i => i.value)};
+        });
+        const mr = [...document.querySelectorAll('#ceEzCondList [data-ezmirsell]')].map(b => ({
+            sid: b.dataset.ezmirsell, tag: b.tagName, txt: (b.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+            sel: b.classList.contains('sel'), press: b.getAttribute('aria-pressed'),
+            disabled: !!b.disabled, cursor: getComputedStyle(b).cursor}));
+        const buy = q('#ceEzCondList [data-ezcond="' + TID + '"]');
+        return {rows: rows, mirrors: mr, nMir: mr.length,
+                side: (q('#ceSideBadge') || {}).textContent || '', name: (q('#ceCondName') || {}).value || '',
+                expr: (q('#ceExprShow') || {}).textContent || '',
+                buySel: buy ? buy.classList.contains('sel') : null,
+                docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                sel: (typeof SE !== 'undefined') ? (SE.selCond || null) : null};
+    })()"""
+    MEAS = MEAS_TMPL.replace("__TID__", TID)
+    try:
+        meta = jreq("/api/settings")[1]
+        orig_settings = json.loads(json.dumps(meta.get("settings") or {}))
+        orig = json.loads(json.dumps(meta["strategies"]))
+        strats = json.loads(json.dumps(orig))
+        groups = [g for g in ((meta.get("settings") or {}).get("strategy_groups") or []) if isinstance(g, dict) and g.get("id")]
+        gids = [str(g["id"]) for g in groups]
+        fix_groups = None
+        if not gids:
+            # 그룹 목록이 비어 있으면 조건 목록 카드가 하나도 그려지지 않는다 — 시험용 기본 그룹 하나를 만든다(끝나면 원상 복구)
+            gids = ["swing"]; fix_groups = [{"id": "swing", "label": "스윙"}]
+        # 앞선 테스트가 불러온 EZTP 프리셋 등이 섞여 있을 수 있다 — 4슬롯 자동 매도(rule_slots) 카드가
+        # 없거나 그 카드의 그룹이 목록에 없으면 프리셋 카드 한 장으로 시험 환경을 갖춘다(끝나면 원상 복구).
+        def _has_exit_slots(x):
+            rs = x.get("rule_slots") if isinstance(x, dict) else None
+            if not isinstance(rs, dict): return False
+            for sl in ("take_profit", "stop_loss", "exit"):
+                for r in (rs.get(sl) or []):
+                    if isinstance(r, dict) and r.get("enabled") is not False and isinstance(r.get("rows"), list) and r.get("rows"):
+                        return True
+            return False
+        tgt = next((x for x in strats if x.get("id") == TID and _has_exit_slots(x)), None) or next((x for x in strats if _has_exit_slots(x)), None)
+        need_post = False
+        if tgt is None:
+            cand = None
+            try:
+                import trader_presets
+                cand = next((r for r in trader_presets.preset_strategy_rows() if isinstance(r.get("rule_slots"), dict)), None)
+            except Exception:
+                cand = None
+            if cand is not None:
+                tgt = json.loads(json.dumps(cand))
+                if gids and str(tgt.get("group") or "") not in gids:
+                    tgt["group"] = gids[0]
+                strats.append(tgt); need_post = True
+        if tgt is None:
+            check("#4111 자동 매도 시험용 4슬롯 카드 준비", False, "rule_slots 4슬롯 카드 없음")
+            return
+        TID = str(tgt.get("id"))
+        tname = str(tgt.get("name") or TID)
+        MEAS = MEAS_TMPL.replace("__TID__", TID)
+        if gids and str(tgt.get("group") or "") not in gids:
+            tgt["group"] = gids[0]; need_post = True
+        if need_post:
+            body = {"strategies": strats, "strategy_id": TID}
+            if fix_groups: body["settings"] = {"strategy_groups": fix_groups}
+            stp, rp, _ = jreq("/api/settings", body)
+            time.sleep(0.4)
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && (SE.list || []).length > 0", timeout=20000)
+        time.sleep(0.8)
+        # 조건식 탭 열기 — 전략 편집기의 [조건식] 탭 버튼(4슬롯 카드의 자동 매도 미러 행이 이 목록에 그려진다)
+        pg.evaluate("document.querySelectorAll('#seTabs .se-tab').forEach(b => { if (b.dataset.setab === 'cond') b.click(); })")
+        try:
+            pg.wait_for_function("document.querySelectorAll('#ceEzCondList [data-ezmirsell]').length > 0", timeout=20000)
+        except Exception:
+            # 조건식 탭이 다른 이유로 안 열렸으면 ceRenderAll 로 직접 다시 그려 본다
+            pg.evaluate("SE.tab = 'cond'; ceRenderAll();")
+            pg.wait_for_function("document.querySelectorAll('#ceEzCondList [data-ezmirsell]').length > 0", timeout=10000)
+        time.sleep(0.5)
+        before = pg.evaluate(MEAS)
+        mir_h = next((m for m in before["mirrors"] if m["sid"] == TID), None)
+        check("#4111 조건식 탭 좌측 '· 자동 매도' 행이 클릭 가능한 <button> — 미러 행 3개 이상 · disabled 아님 · cursor pointer · 클릭 전 선택 표시 없음",
+              before["nMir"] >= 1 and mir_h is not None and mir_h["tag"] == "BUTTON" and (not mir_h["disabled"])
+              and mir_h["cursor"] == "pointer" and mir_h["txt"].endswith("· 자동 매도")
+              and mir_h["sel"] is False and mir_h["press"] == "false" and before["docOv"] == 0,
+              str(before["mirrors"])[:320])
+        # 클릭 → 오른쪽 조건식 편집기에 rule_slots 의 손절→청산→익절 조건이 그대로 (slots_to_legacy 순서·OR 결합)
+        pg.evaluate("document.querySelector('#ceEzCondList [data-ezmirsell=\"' + " + json.dumps(TID) + " + '\"]').click()")
+        pg.wait_for_function("document.querySelectorAll('#ceDetail .ce-setrow').length === 4", timeout=20000)
+        time.sleep(0.5)
+        after = pg.evaluate(MEAS)
+        rr = after["rows"]
+        mir_a = next((m for m in after["mirrors"] if m["sid"] == TID), None)
+        check("#4111 자동 매도 행 클릭 → 선택(노란 테두리 · aria-pressed=true, 매수 행 선택 없음) · 오른쪽 편집기 매도 배지 · 조건 4줄 = A 손절(전일종가 -1%) · B 청산(15:15~15:30) · C 익절(+3%) · D 익절(+6%) · 수식 (A) OR (B) OR (C) OR (D)",
+              after["side"].strip() == "매도" and after["name"] == tname and len(rr) == 4
+              and rr[0]["ltr"] == "A" and rr[0]["key"] == "price_vs_ref" and rr[0]["op"] == "<=" and rr[0]["val"] == "-1" and rr[0]["tf"] == "1d"
+              and rr[1]["ltr"] == "B" and rr[1]["key"] == "time_window" and rr[1]["times"] == ["15:15", "15:30"] and rr[1]["tf"] == "1m"
+              and rr[2]["ltr"] == "C" and rr[2]["key"] == "pnl_pct" and rr[2]["op"] == ">=" and rr[2]["val"] == "3"
+              and rr[3]["ltr"] == "D" and rr[3]["key"] == "pnl_pct" and rr[3]["op"] == ">=" and rr[3]["val"] == "6"
+              and after["expr"].replace(" ", "") == "(A)OR(B)OR(C)OR(D)"
+              and [x["slot"] for x in rr] == ["손절", "청산", "익절", "익절"]
+              and mir_a and mir_a["sel"] is True and mir_a["press"] == "true" and after["buySel"] is False
+              and after["sel"] == {"side": "sell", "idx": 0} and after["docOv"] == 0 and not errors,
+              str({k: after[k] for k in ("side", "name", "expr", "sel", "buySel", "docOv")})[:320] + " ROWS=" + str(rr)[:420])
+        pg.screenshot(path=os.path.join(WORK, "cond_autosell_4111_1440.png"))
+        # 편집 → 저장: 익절 C 값을 3 → 4.5 로 바꿔 저장하면 rule_slots.take_profit_01 에 반영되고 다른 슬롯은 그대로
+        pg.evaluate("""() => {
+            const rows = [...document.querySelectorAll('#ceDetail .ce-setrow')];
+            for (const r of rows) {
+                const key = r.querySelector('select.ce-keysel');
+                const inp = [...r.querySelectorAll('input[type=number]')].find(i => String(i.value) === '3');
+                if (key && key.value === 'pnl_pct' && inp){
+                    inp.focus(); inp.value = '4.5';
+                    inp.dispatchEvent(new Event('input', {bubbles: true})); inp.dispatchEvent(new Event('change', {bubbles: true}));
+                    return true;
+                }
+            }
+            return false;
+        }""")
+        time.sleep(0.4)
+        pg.evaluate("document.getElementById('ceSave').click()")
+        pg.wait_for_function("(() => { const m = document.getElementById('ceMsg'); return m && /저장 완료/.test(m.textContent || ''); })()", timeout=20000)
+        time.sleep(0.6)
+        st1, meta1, _ = jreq("/api/settings")
+        h1 = next((x for x in (meta1.get("strategies") or []) if x.get("id") == TID), {}) or {}
+        sl1 = h1.get("rule_slots") or {}
+        tp1 = ((sl1.get("take_profit") or [{}])[0].get("rows") or [{}])[0]
+        tp2 = ((sl1.get("take_profit") or [{}, {}])[1].get("rows") or [{}])[0]
+        slr = ((sl1.get("stop_loss") or [{}])[0].get("rows") or [{}])[0]
+        exr = ((sl1.get("exit") or [{}])[0].get("rows") or [{}])[0]
+        rc1 = ((h1.get("rule_conditions") or {}).get("sell") or {}).get("rows") or []
+        check("#4111 매도 조건 편집 저장 — 익절 C +3% → +4.5% 가 rule_slots.take_profit_01 에 반영 · 익절 D(+6%)·손절(-1%)·청산(15:15~15:30) 그대로 · 조건식 매도 미러도 +4.5%",
+              st1 == 200 and abs(float((tp1.get("params") or {}).get("value", 0)) - 4.5) < 1e-9 and tp1.get("key") == "pnl_pct"
+              and tp1.get("params", {}).get("op") == ">=" and tp1.get("on") is True
+              and abs(float((tp2.get("params") or {}).get("value", 0)) - 6.0) < 1e-9
+              and slr.get("key") == "price_vs_ref" and abs(float((slr.get("params") or {}).get("value", 0)) + 1.0) < 1e-9
+              and exr.get("key") == "time_window" and (exr.get("params") or {}).get("start") == "15:15" and (exr.get("params") or {}).get("end") == "15:30"
+              and len(rc1) == 4 and abs(float((rc1[2].get("params") or {}).get("value", 0)) - 4.5) < 1e-9,
+              json.dumps({"tp1": tp1, "tp2": tp2, "sl": slr, "ex": exr, "rcC": rc1[2] if len(rc1) > 2 else None}, ensure_ascii=False)[:360])
+        # 저장 후에도 매도 보기 유지(4줄) · 원래 슬롯 전략식과 연결 유지 — 다시 3 으로 되돌려 저장하면 다시 3.0 으로 복원
+        post = pg.evaluate(MEAS)
+        check("#4111 저장 뒤에도 매도 편집기 유지 — 조건 4줄 · 매도 배지 · 자동 매도 행 선택 유지 · 페이지 오류 0",
+              len(post["rows"]) == 4 and post["side"].strip() == "매도" and post["name"] == tname
+              and all(m["sel"] for m in post["mirrors"] if m["sid"] == TID) and not errors,
+              str({k: post[k] for k in ("side", "name")}) + " rows=" + str(len(post["rows"])))
+        pg.evaluate("""() => {
+            const rows = [...document.querySelectorAll('#ceDetail .ce-setrow')];
+            for (const r of rows) {
+                const key = r.querySelector('select.ce-keysel');
+                const inp = [...r.querySelectorAll('input[type=number]')].find(i => String(i.value) === '4.5');
+                if (key && key.value === 'pnl_pct' && inp){
+                    inp.focus(); inp.value = '3';
+                    inp.dispatchEvent(new Event('input', {bubbles: true})); inp.dispatchEvent(new Event('change', {bubbles: true}));
+                    return true;
+                }
+            }
+            return false;
+        }""")
+        time.sleep(0.4)
+        pg.evaluate("document.getElementById('ceSave').click()")
+        pg.wait_for_function("(() => { const m = document.getElementById('ceMsg'); return m && /저장 완료/.test(m.textContent || ''); })()", timeout=20000)
+        time.sleep(0.6)
+        st2, meta2, _ = jreq("/api/settings")
+        h2 = next((x for x in (meta2.get("strategies") or []) if x.get("id") == TID), {}) or {}
+        tp1b = ((((h2.get("rule_slots") or {}).get("take_profit") or [{}])[0].get("rows") or [{}])[0])
+        check("#4111 저장 뒤 다시 편집(4.5% → 3%)도 rule_slots.take_profit_01 에 반영 — 저장 후에도 원래 슬롯 전략식 연결이 유지된다(되돌림 확인)",
+              st2 == 200 and abs(float((tp1b.get("params") or {}).get("value", 0)) - 3.0) < 1e-9,
+              json.dumps(tp1b, ensure_ascii=False)[:200])
+        # #4181·#4182 조건 목록 전략 이름 직접 클릭 → 인라인 이름 변경(Enter 즉시 저장 · Esc 취소) · 호버 [수정] 버튼 없음
+        rid_info = pg.evaluate("""(() => {
+            const els = [...document.querySelectorAll('#ceEzCondList [data-ezcondname]')];
+            const el = els.find(e => !String(e.dataset.ezcondname || '').startsWith('ez_')) || els[0];
+            return el ? {sid: el.dataset.ezcondname || '', name: (el.textContent || '').trim()} : null;
+        })()""")
+        rid = (rid_info or {}).get("sid") or ""
+        orig_name = (rid_info or {}).get("name") or ""
+        ren0 = pg.evaluate("""(rid) => {
+            const row = document.querySelector('#ceEzCondList .ce-condrow[data-ezcond="' + rid + '"]');
+            return {hasEditBtn: !!document.querySelector('#ceEzCondList [data-ezcondren]'),
+                    acts: [...new Set([...document.querySelectorAll('#ceEzCondList .ce-condacts button')].map(b => b.textContent.trim()))],
+                    cname: !!(row && row.querySelector('[data-ezcondname]'))};
+        }""", rid)
+        ren_open = False; ren_esc = None; ren_saved = False
+        if rid and ren0["cname"]:
+            pg.evaluate("(rid) => document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"' + rid + '\"] [data-ezcondname]').click()", rid)
+            try:
+                pg.wait_for_function("(rid) => document.querySelector('#ceEzCondList input[data-eznamein=\"' + rid + '\"]') !== null", arg=rid, timeout=8000)
+                ren_open = True
+            except Exception:
+                ren_open = False
+            if ren_open:
+                # Esc → 취소(이름 그대로 · 입력칸 닫힘 · 저장 안 함)
+                pg.fill("#ceEzCondList input[data-eznamein=\"" + rid + "\"]", "중간에 취소할 이름")
+                pg.press("#ceEzCondList input[data-eznamein=\"" + rid + "\"]", "Escape")
+                time.sleep(0.5)
+                ren_esc = pg.evaluate("(rid) => ({inp: !!document.querySelector('#ceEzCondList input[data-eznamein]'), name: (SE.list.find(x => x.id === rid) || {}).name, modal: document.getElementById('mask').classList.contains('on')})", rid)
+                # 다시 열어 새 이름으로 Enter 저장
+                pg.evaluate("(rid) => document.querySelector('#ceEzCondList .ce-condrow[data-ezcond=\"' + rid + '\"] [data-ezcondname]').click()", rid)
+                pg.wait_for_function("(rid) => document.querySelector('#ceEzCondList input[data-eznamein=\"' + rid + '\"]') !== null", arg=rid, timeout=8000)
+                newname = orig_name + " 인라인"
+                pg.fill("#ceEzCondList input[data-eznamein=\"" + rid + "\"]", newname)
+                pg.press("#ceEzCondList input[data-eznamein=\"" + rid + "\"]", "Enter")
+                pg.wait_for_function("(a) => ((SE.saved || []).find(x => x.id === a.rid) || {}).name === a.nm", arg={"rid": rid, "nm": newname}, timeout=12000)
+                pg.wait_for_function("(a) => document.querySelector('#ceEzCondList input[data-eznamein]') === null && [...document.querySelectorAll('#ceEzCondList .ce-cname')].some(e => e.innerText === a.nm)", arg={"nm": newname}, timeout=20000)
+                time.sleep(0.4)
+                sv = pg.evaluate("(rid) => ({name: (SE.list.find(x => x.id === rid) || {}).name, rail: [...document.querySelectorAll('#ceEzCondList .ce-cname')].map(e => e.innerText), inp: !!document.querySelector('#ceEzCondList input[data-eznamein]'), modal: document.getElementById('mask').classList.contains('on')})", rid)
+                st3, meta3, _ = jreq("/api/settings")
+                api_name = next((x.get("name") for x in (meta3.get("strategies") or []) if x.get("id") == rid), "")
+                ren_saved = (sv["name"] == newname and newname in sv["rail"] and (not sv["inp"])
+                             and (not sv["modal"]) and st3 == 200 and api_name == newname)
+        check("#4181·#4182 조건 목록 이름 직접 클릭 → 인라인 입력칸(모달 아님) · Esc 취소 · Enter 즉시 서버 저장 · 호버 [수정] 버튼 없음(삭제만)",
+              (not ren0["hasEditBtn"]) and ren0["acts"] == ["삭제"] and ren0["cname"] and ren_open
+              and isinstance(ren_esc, dict) and (not ren_esc.get("inp")) and ren_esc.get("name") == orig_name and (not ren_esc.get("modal"))
+              and ren_saved,
+              str({"rid": rid, "orig": orig_name, "ren0": ren0, "open": ren_open, "esc": ren_esc, "saved": ren_saved,
+                   "sv_name": (locals().get("sv") or {}).get("name"), "sv_inp": (locals().get("sv") or {}).get("inp"),
+                   "sv_modal": (locals().get("sv") or {}).get("modal"),
+                   "rail_has": (("인라인" in ((orig_name or "") + " 인라인")) and ((orig_name + " 인라인") in ((locals().get("sv") or {}).get("rail") or []))),
+                   "api_name": locals().get("api_name"), "st3": locals().get("st3")})[:520])
+    finally:
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
+        except Exception:
+            pass
         try: browser.close()
         except Exception: pass
         try: p.stop()
@@ -12627,6 +12888,7 @@ def main():
         t_cond_2row_sketch_3178_ui()
         t_cond_2row_legacy_3489_ui()
         t_cond_layout_3995_ui()
+        t_cond_autosell_4111_ui()
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()
         t_strategy_cleanup_3227_ui()

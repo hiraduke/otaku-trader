@@ -11936,6 +11936,19 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-mirroritem{display:flex;flex-direction:column;gap:1px;min-width:0}
 .ce-mirrorrow{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:5px;padding:3px 5px;border:1px solid transparent;border-radius:4px;color:#dbe3ec;font-size:12.5px;line-height:1.4}
 .ce-mirrorrow:hover{background:#161f29}
+/* #4111: '자동 매도' 미러 행을 누를 수 있는 버튼으로 — 선택 표시는 조건 행과 같은 노란 테두리 */
+button.ce-mirrorrow{background:transparent;font:inherit;width:100%;text-align:left;cursor:pointer}
+button.ce-mirrorrow:hover{background:#161f29}
+button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
+.ce-mirrorrow.sel{border-color:#e0b13a!important;background:#1b1c17;box-shadow:0 0 0 1px rgba(224,177,58,.35) inset}
+/* #4181·#4182: 조건 목록 인라인 이름 편집 — 이름을 누르면 그 자리에서 입력칸(노란 테두리)으로 바뀐다 */
+.ce-condrow.editing{cursor:default;border-color:#e0b13a!important;background:#1b1c17}
+.ce-cname-in{flex:1 1 auto;min-width:0;width:100%;border:0;border-bottom:1px solid #e0b13a;background:transparent;color:#eef6ff;font:inherit;font-size:12.5px;line-height:1.4;padding:0 1px;outline:none}
+/* #4111: 자동 매도 미러에서 온 조건 줄의 슬롯 표시(손절·청산·익절) */
+.ce-slot-tag{flex:0 0 auto;display:inline-block;margin-left:2px;padding:0 5px;border-radius:3px;border:1px solid #33414f;background:#121821;color:#cbd5e1;font-size:11px;line-height:1.6;font-weight:700;white-space:nowrap}
+.ce-slot-tag.stop_loss{border-color:#6c2f38;background:#2a1418;color:#ffc7cf}
+.ce-slot-tag.exit{border-color:#2f5590;background:#12233a;color:#cfe2fb}
+.ce-slot-tag.take_profit{border-color:#2c6b4a;background:#12261c;color:#b9f0d2}
 .ce-mirrorrow .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 5px}
 .ce-mirrorrow .sc-formula .sf-off,.ce-mirrorrow .sc-formula .sf-preset{font-size:12px}
 .ce-condrow.sel{border-color:#e0b13a!important;background:#1b1c17;box-shadow:0 0 0 1px rgba(224,177,58,.35) inset}
@@ -14501,9 +14514,18 @@ function fourSlotSummaryParts(st){
   parts.push("기본 파라미터 사용 안 함");
   return parts;
 }
-/* #2464·#2511: 4슬롯 카드의 매도(익절·손절·청산) 미러 행 수 — 조건식 탭과 기본 설정 탭 왼쪽 목록의 매도 개수를 같게 센다 */
+/* #2464·#2511: 4슬롯 카드의 매도(익절·손절·청산) 미러 행 수 — 조건식 탭과 기본 설정 탭 왼쪽 목록의 매도 개수를 같게 센다.
+   #4111: rule_slots 의 켜진 익절·손절·청산 조건을 먼저 센다 — 미러(rule_conditions.sell)가 비어 있어도 '자동 매도' 행을 열어 볼 수 있게 한다 */
 function fourSlotSellMirrorCount(st){
   if (!isFourSlotStrategy(st)) return 0;
+  const rs = (st.rule_slots && typeof st.rule_slots === "object") ? st.rule_slots : {};
+  let n = 0;
+  ["take_profit", "stop_loss", "exit"].forEach(sl => {
+    (Array.isArray(rs[sl]) ? rs[sl] : []).forEach(r => {
+      if (r && r.enabled !== false && Array.isArray(r.rows) && r.rows.length) n += r.rows.length;
+    });
+  });
+  if (n > 0) return n;
   const blk = ((st.rule_conditions || {}).sell || {});
   return (Array.isArray(blk.rows) ? blk.rows.length : 0);
 }
@@ -27787,6 +27809,7 @@ function ceLegacySetHtml(row, side, i){
     `<div class="ce-edit-head">` +
       `<span class="ce-grip" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
       `<span class="ce-ltr lc${i % 8}">${ceLetter(i)}</span>` +
+      ceSlotTagHtml(row) +
       `<span class="ce-edit-grow"></span>` +
       ceOnBtnHtml(side, i, on) + ceDelBtnHtml(side, i) +
     `</div>` +
@@ -28134,6 +28157,116 @@ function ceConfirmMaster(side){
     return true;
   }, "", newOn ? "primary" : "danger");
 }
+/* #4111: 4슬롯 카드의 자동 매도 미러에서 온 조건 줄에는 원래 슬롯(손절·청산·익절) 표시를 붙인다 */
+function ceSlotTagHtml(row){
+  try {
+    const p = CE_AS_PROV.get(row);
+    if (!p) return "";
+    const kr = ({stop_loss: "손절", exit: "청산", take_profit: "익절"})[p.slot] || "";
+    return kr ? `<span class="ce-slot-tag ${esc(p.slot)}" title="4슬롯 자동 매도 — ${esc(kr)} 슬롯 조건">${esc(kr)}</span>` : "";
+  } catch(e){ return ""; }
+}
+/* #4111: 4슬롯 카드(rule_slots)의 '자동 매도' 미러 행을 조건식 탭에서 클릭·선택·편집한다.
+   · ceAutoSellBuild(st): rule_slots 의 켜진 익절·손절·청산 전략식을 slots_to_legacy 와 같은 순서(손절→청산→익절)·OR 결합으로
+     조건식 편집기의 매도 블록(rule_conditions.sell)에 채운다 — 행마다 원래 슬롯 전략식 정보를 WeakMap 에 기억한다.
+   · ceAutoSellWriteBack(st): 편집한 매도 블록을 [조건식 저장]할 때 각 원래 슬롯 전략식(rule_slots)의 rows/expr 로 되돌려 쓴다. */
+const CE_AS_PROV = new WeakMap();
+let SE_NAME_EDIT = null;   /* #4181: 조건 목록 인라인 이름 편집 중인 조건 {sid, orig} */
+const CE_AS_ORDER = ["stop_loss", "exit", "take_profit"];
+function ceAutoSellRules(st){
+  const rs = (st && st.rule_slots && typeof st.rule_slots === "object" && !Array.isArray(st.rule_slots)) ? st.rule_slots : null;
+  if (!rs) return [];
+  const out = [];
+  CE_AS_ORDER.forEach(slot => {
+    (Array.isArray(rs[slot]) ? rs[slot] : []).forEach(rule => {
+      if (rule && typeof rule === "object" && rule.enabled !== false && Array.isArray(rule.rows) && rule.rows.length)
+        out.push({slot: slot, rule: rule});
+    });
+  });
+  return out;
+}
+function ceAutoSellBuild(st){
+  const rules = ceAutoSellRules(st);
+  if (!rules.length) return null;
+  const rows = []; let n = 0; const parts = [];
+  rules.forEach(x => {
+    const local = (x.rule.rows || []);
+    const map = {}; const letters = [];
+    local.forEach(r => {
+      const L = ceLetter(n++);
+      const cp = JSON.parse(JSON.stringify(r));
+      cp.id = L; if (cp.join == null) cp.join = "AND";
+      CE_AS_PROV.set(cp, {slot: x.slot, rid: String(x.rule.id || ""), oid: String(r.id || "").toUpperCase()});
+      rows.push(cp); map[String(r.id || "").toUpperCase()] = L; letters.push(L);
+    });
+    let e = String(x.rule.expr || "").trim();
+    if (e) e = e.replace(/[A-Za-z][A-Za-z0-9_]*/g, w => { const u = w.toUpperCase(); if (u === "AND" || u === "OR") return u; return map[u] || w; });
+    else if (rules.length > 1){ e = letters[0] || ""; for (let i = 1; i < local.length; i++) e += " " + String(local[i].join || "AND").toUpperCase() + " " + letters[i]; }
+    if (e) parts.push(rules.length > 1 ? "(" + e + ")" : e);
+  });
+  if (!rows.length) return null;
+  const blk = {rows: rows};
+  if (parts.length) blk.expr = parts.join(" OR ");
+  return blk;
+}
+function ceAutoSellApply(st){
+  if (!isFourSlotStrategy(st)) return false;
+  let blk = null;
+  try { blk = ceAutoSellBuild(st); } catch(e){ blk = null; }
+  if (!blk) return false;
+  ceRules(st).sell = blk;
+  return true;
+}
+function ceAutoSellWriteBack(st){
+  if (!isFourSlotStrategy(st)) return [];
+  const rc = ceRules(st);
+  const blk = rc.sell || {};
+  const rows = Array.isArray(blk.rows) ? blk.rows : [];
+  if (!rows.length) return [];
+  if (!rows.some(r => CE_AS_PROV.has(r))) return [];     /* 미러에서 만든 행이 아니면 기존 동작 그대로 */
+  const rules = ceAutoSellRules(st);
+  if (!rules.length) return [];
+  const keyOf = x => x.slot + "\u0000" + String(x.rule.id || "");
+  const groups = {};
+  rules.forEach(x => { groups[keyOf(x)] = []; });
+  const firstKey = keyOf(rules[0]);
+  let lastKey = firstKey;
+  rows.forEach(r => {
+    const p = CE_AS_PROV.get(r);
+    let k = (p && groups[p.slot + "\u0000" + p.rid]) ? (p.slot + "\u0000" + p.rid) : lastKey;
+    if (!groups[k]) k = firstKey;
+    groups[k].push(r); lastKey = k;
+  });
+  const flatExpr = String(blk.expr || "").trim();
+  const plan = []; const drop = []; const errs = [];
+  rules.forEach(x => {
+    const list = groups[keyOf(x)] || [];
+    if (!list.length){ drop.push(x); return; }
+    const oldRows = x.rule.rows || [];
+    const oidSeq = list.map(r => (CE_AS_PROV.get(r) || {}).oid || "?");
+    const sameShape = list.length === oldRows.length && oidSeq.every((o, i) => o === String(oldRows[i].id || "").toUpperCase());
+    const oldExpr = String(x.rule.expr || "").trim();
+    let expr = oldExpr;
+    if (oldExpr && !sameShape){
+      if (rules.length === 1) expr = flatExpr;
+      else { errs.push((x.rule.name || x.rule.id) + " — 결합 수식이 있는 매도 전략식은 조건 순서·구성을 바꾸면 옮겨 쓸 수 없습니다. [4슬롯] 탭에서 확인해 주세요."); return; }
+    } else if (!oldExpr && rules.length === 1 && flatExpr){
+      expr = flatExpr;
+    }
+    plan.push({x: x, rows: list.map((r, i) => { const cp = JSON.parse(JSON.stringify(r)); cp.id = ceLetter(i); if (i === 0) cp.join = "AND"; return cp; }), expr: expr});
+  });
+  if (errs.length) return errs;
+  plan.forEach(pl => {
+    pl.x.rule.rows = pl.rows;
+    if (pl.expr) pl.x.rule.expr = pl.expr; else delete pl.x.rule.expr;
+  });
+  drop.forEach(x => {
+    const arr = Array.isArray(st.rule_slots[x.slot]) ? st.rule_slots[x.slot] : [];
+    const i = arr.findIndex(r => r && String(r.id || "") === String(x.rule.id || ""));
+    if (i >= 0) arr.splice(i, 1);
+  });
+  return [];
+}
 /* #5459~#5472 라이브 EZTP '조건 설정 → 조건 목록' 좌측 레일 — 탭마다 카드 1장,
    매수/매도 배지 + 전체 이름(잘리지 않는 여러 줄) · + 매수 조건 추가 / + 매도 조건 추가 · 선택 행은 노란 테두리 */
 function ceRenderEzCondList(){
@@ -28141,7 +28274,10 @@ function ceRenderEzCondList(){
   const groups = stratGroups();
   const all = (SE.list || []);
   const row = (st) => {
-    const side = stratSideOf(st), on = st.enabled !== false, sel = st.id === SE.sel;
+    const side = stratSideOf(st), on = st.enabled !== false;
+    const editing = !!(SE_NAME_EDIT && SE_NAME_EDIT.sid === st.id);
+    /* #4111: 4슬롯 카드의 '자동 매도' 행이 선택돼 매도 블록을 보고 있을 때는 매수 행에 선택 표시를 겹치지 않는다 */
+    const sel = st.id === SE.sel && !(side === "buy" && isFourSlotStrategy(st) && SE.selCond && SE.selCond.side === "sell");
     /* #3227·#3257·#3261: 왼쪽 조건 목록은 배지+이름만 — 수식·초안·임시값 설명은 마우스 오버(title)에만 보여 준다 */
     let tip = st.name || st.id;
     try {
@@ -28154,29 +28290,35 @@ function ceRenderEzCondList(){
       tip = parts.join(" — ");
     } catch(e){}
     return `<div class="ce-conditem ${side}${sel ? " sel" : ""}${on ? "" : " off"}">` +
-      `<button type="button" class="ce-condrow ${side}${sel ? " sel" : ""}${on ? "" : " off"}" data-ezcond="${esc(st.id)}" title="${esc(tip)}">` +
-        `<span class="ce-cbadge ${side}">${side === "buy" ? "매수" : "매도"}</span>` +
-        `<span class="ce-cname">${esc(st.name || st.id)}</span>` +
-      `</button>` +
+      (editing
+        ? `<div class="ce-condrow ${side}${sel ? " sel" : ""}${on ? "" : " off"} editing">` +
+            `<span class="ce-cbadge ${side}">${side === "buy" ? "매수" : "매도"}</span>` +
+            `<input type="text" class="ce-cname-in" data-eznamein="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120" title="이름을 고치고 Enter 또는 바깥을 누르면 바로 저장합니다 — Esc 취소" autocomplete="off" spellcheck="false">` +
+          `</div>`
+        : `<button type="button" class="ce-condrow ${side}${sel ? " sel" : ""}${on ? "" : " off"}" data-ezcond="${esc(st.id)}" title="${esc(tip)}">` +
+            `<span class="ce-cbadge ${side}">${side === "buy" ? "매수" : "매도"}</span>` +
+            `<span class="ce-cname" data-ezcondname="${esc(st.id)}" title="눌러서 이름 바꾸기">${esc(st.name || st.id)}</span>` +
+          `</button>`) +
       `<span class="ce-condacts">` +
-        `<button type="button" class="ce-cbtn" data-ezcondren="${esc(st.id)}" title="이 조건 이름 변경">수정</button>` +
         `<button type="button" class="ce-cbtn del" data-ezconddel="${esc(st.id)}" title="이 조건 삭제">삭제</button>` +
       `</span></div>`;
   };
   /* #2464·#3227: 4슬롯 카드(rule_slots)의 매도(익절·손절·청산) 미러 — 조건식 탭 매도 칸에는 이름만 깔끔히.
      분할 익절 안내·편집 위치 설명은 주황 문구·배지 없이 마우스 오버(title)로만 보여 준다(#3257·#3261). */
   const mirrorRow = (st) => {
-    let tip = (st.name || st.id) + " 자동 매도 — 4슬롯 매도(익절·손절·청산) 조건. 실제 편집은 [4슬롯] 탭에서 합니다";
+    /* #4111: '자동 매도' 행도 클릭·선택·편집 가능 — 누르면 오른쪽 조건식 편집기에 익절·손절·청산 조건이 그대로 보인다 */
+    const sel = st.id === SE.sel && !!(SE.selCond && SE.selCond.side === "sell");
+    let tip = (st.name || st.id) + " 자동 매도 — 4슬롯 매도(익절·손절·청산) 조건. 클릭하면 오른쪽 조건식 편집기에서 그대로 보고 편집할 수 있습니다";
     try {
       const info = stratCondInfo(st, "sell");
       if (info.state === "ok") tip = (st.name || st.id) + " 자동 매도 — 수식 " + info.expr + " — " + info.sentences.join(" · ") +
-        " — [4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 실제 편집은 [4슬롯] 탭에서 합니다";
+        " — [4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 클릭하면 오른쪽 조건식 편집기에서 그대로 보고 편집할 수 있습니다";
     } catch(e){}
     return `<div class="ce-mirroritem" data-ezmirror="${esc(st.id)}">` +
-      `<div class="ce-mirrorrow${st.enabled === false ? " off" : ""}" title="${esc(tip)}">` +
+      `<button type="button" class="ce-mirrorrow${st.enabled === false ? " off" : ""}${sel ? " sel" : ""}" data-ezmirsell="${esc(st.id)}" aria-pressed="${sel ? "true" : "false"}" title="${esc(tip)}">` +
         `<span class="ce-cbadge sell">매도</span>` +
         `<span class="ce-cname">${esc(st.name || st.id)} · 자동 매도</span>` +
-      `</div></div>`;
+      `</button></div>`;
   };
   let html = "";
   groups.forEach(g => {
@@ -28209,12 +28351,34 @@ function ceRenderEzCondList(){
       ceRenderAll();
     };
   });
+  host.querySelectorAll("[data-ezmirsell]").forEach(b => {
+    b.onclick = () => {
+      const st = (SE.list || []).find(x => x.id === b.dataset.ezmirsell); if (!st) return;
+      /* #4111: 누를 때마다 rule_slots 의 익절·손절·청산 조건을 매도 블록에 그대로 채워 오른쪽 편집기에 보여 준다 */
+      try { ceAutoSellApply(st); } catch(e){}
+      SE.sel = st.id; SE.condGroup = stratGroupOf(st) || SE.condGroup;
+      SE.selCond = ceFirstSelection("sell") || {side: "sell", idx: 0};
+      ceRenderAll();
+    };
+  });
   host.querySelectorAll("[data-ezadd]").forEach(b => { b.onclick = () => ceAddEzCondition(b.dataset.ezgrp, b.dataset.ezadd); });
   host.querySelectorAll("[data-ezaddgrp]").forEach(b => { b.onclick = () => ceAddGroup(); });
   host.querySelectorAll("[data-ezgren]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceRenameGroup(b.dataset.ezgren); }; });
   host.querySelectorAll("[data-ezgrdel]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceDeleteGroup(b.dataset.ezgrdel); }; });
-  host.querySelectorAll("[data-ezcondren]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceRenameCondition(b.dataset.ezcondren); }; });
+  host.querySelectorAll("[data-ezcondname]").forEach(sp => { sp.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); ceStartNameEdit(sp.dataset.ezcondname); }; });
   host.querySelectorAll("[data-ezconddel]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceDeleteCondition(b.dataset.ezconddel); }; });
+  /* #4181·#4182: 이름을 직접 누르면 그 자리에서 인라인 입력 — Enter/blur 즉시 저장 · Esc 취소 */
+  const nin = host.querySelector("[data-eznamein]");
+  if (nin && SE_NAME_EDIT && SE_NAME_EDIT.sid === nin.dataset.eznamein){
+    try { nin.focus(); nin.select(); } catch(e){}
+    nin.onclick = (ev) => ev.stopPropagation();
+    nin.onmousedown = (ev) => ev.stopPropagation();
+    nin.onkeydown = (ev) => {
+      if (ev.key === "Enter"){ ev.preventDefault(); ceCommitNameEdit(nin); }
+      else if (ev.key === "Escape"){ ev.preventDefault(); ceCancelNameEdit(); }
+    };
+    nin.onblur = () => { if (SE_NAME_EDIT) ceCommitNameEdit(nin); };
+  }
 }
 /* #1748 ①②: 조건 설정 좌측 레일에서 그룹 이름 변경·삭제 / 조건 이름 변경·삭제 (저장까지 바로) */
 async function ceSaveStrategyList(list, okMsg){
@@ -28236,18 +28400,28 @@ async function ceSaveStrategyList(list, okMsg){
     return true;
   } catch(e){ toast(String((e && e.message) || e), true); return false; }
 }
-function ceRenameCondition(sid){
+function ceStartNameEdit(sid){
   const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
-  ask("조건 이름 변경", `<div style="font-size:12px;color:#b9c6d6;margin-bottom:5px">조건 이름을 바꿉니다.</div><input type="text" id="ceRenInp" value="${esc(st.name || sid)}" maxlength="120" style="width:240px;max-width:100%">`, "이름 저장", async () => {
-    const inp = $("ceRenInp"); const nm = String((inp && inp.value) || "").trim().slice(0, 120);
-    if (!nm){ toast("이름을 입력해 주세요.", true); return false; }
-    try { seCollect(); } catch(e){}
-    const list = JSON.parse(JSON.stringify(SE.list || []));
-    const hit = list.find(x => x.id === sid); if (!hit) return false;
-    hit.name = nm;
-    await ceSaveStrategyList(list, `이름을 '${nm}' 로 바꿨습니다.`);
-    return true;
-  }, "", "primary");
+  SE_NAME_EDIT = {sid: sid, orig: String(st.name || sid)};
+  SE.sel = st.id; SE.condGroup = stratGroupOf(st) || SE.condGroup;
+  SE.selCond = ceFirstSelection(stratSideOf(st));
+  ceRenderAll();
+}
+function ceCancelNameEdit(){ SE_NAME_EDIT = null; ceRenderAll(); }
+async function ceCommitNameEdit(inp){
+  const cur = SE_NAME_EDIT; if (!cur) return;
+  SE_NAME_EDIT = null;
+  const nm = String((inp && inp.value) || "").trim().slice(0, 120);
+  if (!nm){ toast("이름을 입력해 주세요.", true); ceRenderAll(); return; }
+  if (nm === cur.orig){ ceRenderAll(); return; }
+  try { seCollect(); } catch(e){}
+  const list = JSON.parse(JSON.stringify(SE.list || []));
+  const hit = list.find(x => x.id === cur.sid); if (!hit){ ceRenderAll(); return; }
+  hit.name = nm;
+  await ceSaveStrategyList(list, `이름을 '${nm}' 로 바꿨습니다.`);
+  /* #4111: 4슬롯 카드를 자동 매도 보기로 보고 있으면 저장된 rule_slots 조건으로 다시 이어 준다 */
+  try { const _st = ceStrategy(); if (_st && isFourSlotStrategy(_st) && SE.selCond && SE.selCond.side === "sell") ceAutoSellApply(_st); } catch(e){}
+  ceRenderAll();
 }
 function ceDeleteCondition(sid){
   const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
@@ -28487,6 +28661,10 @@ async function ceSave(){
   if (SE.busy) return;
   seCollect();
   const st = ceStrategy(); if (!st) return;
+  /* #4111: 4슬롯 카드의 '자동 매도' 행에서 편집한 내용을 원래 슬롯 전략식(rule_slots)으로 되돌려 쓴다 */
+  let asErrs = [];
+  try { asErrs = ceAutoSellWriteBack(st) || []; } catch(e){ asErrs = []; }
+  if (asErrs.length){ cePaintCondError(asErrs); toast("조건식을 저장할 수 없습니다 — " + asErrs[0], true); return; }
   /* #6925 저장 전 수식 정리 — 꺼진 조건은 실제 평가(rule_engine/kis_bot)에서도 빠지도록 저장 수식에서 제외한다 */
   try { ceNormalizeStrategiesExprs([st]); } catch(e){}
   const errs = ceValidateCond(st);
@@ -28503,6 +28681,8 @@ async function ceSave(){
     toast((r && r.message) || "조건식을 저장했습니다.");
     try { if (page === "strategy") renderStrategyPage(); } catch(e){}
     refresh();
+    /* #4111: 저장된 4슬롯 카드를 매도 블록으로 보고 있으면 방금 저장한 rule_slots 조건으로 다시 채워 원래 슬롯 전략식과의 연결을 유지한다 */
+    try { const _st = ceStrategy(); if (_st && isFourSlotStrategy(_st) && SE.selCond && SE.selCond.side === "sell") ceAutoSellApply(_st); } catch(e){}
     ceRenderAll();
     if (SE.tab === "basic") seRender();
   } catch(e){
@@ -28518,6 +28698,7 @@ function ceRevert(){
   const savedSt = ceSavedStrategy(); const cur = ceStrategy(); if (!savedSt || !cur) return;
   cur.rule_conditions = JSON.parse(JSON.stringify(savedSt.rule_conditions || {buy: {rows: []}, sell: {rows: []}}));
   SE.selCond = null;
+  try { if (isFourSlotStrategy(cur)) ceAutoSellApply(cur); } catch(e){}
   cePaintCondError([]);
   ceMarkDirty("저장된 조건식으로 되돌렸습니다");
   toast("저장된 조건식으로 되돌렸습니다.");
