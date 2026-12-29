@@ -12179,6 +12179,17 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
                 <span class="ce-formula-hint" id="ceFormulaHint">칩을 눌러 고르기 · 괄호를 누르면 풀림</span>
               </div>
             </div>
+            <!-- #3995 찾은 예시 — 타점 차트 좌측 상단에서 우측 수식 패널 아래 넓은 빈 공간으로 이동(접기·펼치기·건수·클릭 이동 동작 유지) -->
+            <div class="ce-ex-card" id="ceExamples" aria-label="찾은 예시">
+              <div class="ce-ex-h" id="ceExHead" role="button" tabindex="0" aria-expanded="false" title="눌러서 찾은 예시 목록 펼치기/접기">
+                <b id="ceExTitle">찾은 예시 0</b>
+                <span class="ce-ex-sub" id="ceExSub">저장된 봉 자료로 찾습니다 · 계산 중…</span>
+                <span class="grow"></span>
+                <button type="button" class="btn ghost xs" id="ceExFold" title="찾은 예시 목록 접기/펼치기">접기</button>
+              </div>
+              <div class="ce-ex-list" id="ceExList"></div>
+              <div class="ce-ex-foot"><span id="ceExFoot">봉을 받은 0종목에서 찾음</span></div>
+            </div>
           </div>
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
@@ -12200,19 +12211,9 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
               <button type="button" class="btn ghost xs" id="ceChartRefresh" title="지금 조건식으로 바로 다시 계산">↻ 다시 계산</button>
             </div>
             <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas>
-              <!-- #6867·#6871 eztpc.com 정본 — 차트 안 왼쪽 위에 '찾은 예시' 2열×5행 목록을 바로 노출(버튼 뒤에 숨기지 않음) -->
-              <div class="ce-ex-card" id="ceExamples" aria-label="찾은 예시">
-                <div class="ce-ex-h" id="ceExHead" role="button" tabindex="0" aria-expanded="false" title="눌러서 찾은 예시 목록 펼치기/접기">
-                  <b id="ceExTitle">찾은 예시 0</b>
-                  <span class="ce-ex-sub" id="ceExSub">저장된 봉 자료로 찾습니다 · 계산 중…</span>
-                  <span class="grow"></span>
-                  <button type="button" class="btn ghost xs" id="ceExFold" title="찾은 예시 목록 접기/펼치기">접기</button>
-                </div>
-                <div class="ce-ex-list" id="ceExList"></div>
-                <div class="ce-ex-foot"><span id="ceExFoot">봉을 받은 0종목에서 찾음</span></div>
-              </div>
+              <!-- #3995 캔들 호버 요약 바 — 차트 아래에서 차트 좌측 상단(찾은 예시 있던 자리)으로 이동 -->
+              <div class="ce-chart-hover" id="ceChartHover"></div>
             </div>
-            <div class="ce-chart-hover" id="ceChartHover"></div>
           </div><!-- /ceChartWrap -->
           </div><!-- /ceEz3 -->
           <div class="se-err" id="ceError" hidden></div>
@@ -13705,7 +13706,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-chart-stats.err{color:#ffb3bd}
 .ce-chart-box{position:relative;flex:1 1 auto;min-height:clamp(220px,34vh,360px);border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
 .ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
-.ce-chart-hover{flex:0 0 auto;padding:2px 10px;font-size:10.5px;color:#8b929b;border-top:1px solid #1a222c;line-height:1.45;max-height:34px;overflow-y:auto}
+.ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(640px,calc(100% - 16px));max-height:calc(100% - 16px);padding:3px 8px;font-size:10.5px;color:#8b929b;border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
@@ -13759,6 +13760,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-ex-foot{padding:3px 8px;border-top:1px solid #1f2a38;font-size:10.5px;color:#8b98a8}
 .ce-ex-card.folded .ce-ex-list,.ce-ex-card.folded .ce-ex-foot{display:none}
 .ce-ex-card.folded{width:auto}
+/* #3995 찾은 예시 — 차트 좌측 상단 오버레이에서 우측 수식 패널 아래 빈 공간으로 이동(흐름 배치 · 남는 높이를 채우고 목록은 안에서 스크롤) */
+.ce-ez3 > .ce-ez3-formula > .ce-ex-card{position:static;width:auto;flex:1 1 auto;min-height:0;margin:6px 8px 8px;box-shadow:none;background:#0e141c}
+.ce-ez3 > .ce-ez3-formula > .ce-ex-card > .ce-ex-list{flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start;grid-auto-rows:minmax(24px,auto);grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.ce-ez3 > .ce-ez3-formula > .ce-ex-card.folded{flex:0 0 auto;align-self:flex-start;width:auto;background:rgba(13,19,27,.94)}
 /* #6872 ◀ 충족 N봉·N구간 ▶ 이동 막대 */
 .ce-match-nav{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:#cbd5e1;border:1px solid #35506e;border-radius:4px;padding:0 4px;background:#101824;white-space:nowrap}
 .ce-match-nav[hidden]{display:none}

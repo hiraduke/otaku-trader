@@ -10828,6 +10828,140 @@ def t_cond_2row_legacy_3489_ui():
         except Exception: pass
 
 
+def t_cond_layout_3995_ui():
+    print("\n[20d] #3995 조건식 탭 재배치 — '찾은 예시'(차트 좌측 상단 → 우측 수식 패널 아래) · 캔들 호버 요약 바(차트 아래 → 타점 차트 좌측 상단)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e); return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120]); return
+    MEAS = r"""(() => {
+        const q = s => document.querySelector(s);
+        const R = e => { if (!e) return null; const b = e.getBoundingClientRect();
+            return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+        const ex = q('#ceExamples'), hv = q('#ceChartHover'), box = q('#ceChartBox'), foot = q('#ceEzFoot'), form = q('#ceEzFoot .ce-formula');
+        return {docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            foot: R(foot), formula: R(form), box: R(box), ex: R(ex), hv: R(hv),
+            exParent: ex && ex.parentElement ? ex.parentElement.id : '',
+            exInChart: !!(box && ex && box.contains(ex)), exHidden: ex ? !!ex.hidden : null,
+            exFolded: ex ? ex.classList.contains('folded') : null,
+            exListH: q('#ceExList') ? Math.round(q('#ceExList').getBoundingClientRect().height) : -1,
+            exTitle: (q('#ceExTitle') || {}).textContent || '', exBtn: (q('#ceExFold') || {}).textContent || '',
+            exBelowFormula: !!(form && ex && ex.getBoundingClientRect().top >= form.getBoundingClientRect().bottom - 1),
+            exInsideFoot: !!(foot && ex && foot.contains(ex)),
+            hvParent: hv && hv.parentElement ? hv.parentElement.id : '',
+            hvInBox: !!(box && hv && box.contains(hv)),
+            hvDisplay: hv ? getComputedStyle(hv).display : '', hvText: (hv || {}).innerText || '',
+            hvOverflow: hv ? (hv.scrollHeight - hv.clientHeight) : 0, hvWOverflow: hv ? (hv.scrollWidth - hv.clientWidth) : 0,
+            colScroll: foot ? (foot.scrollHeight - foot.clientHeight) : 0,
+            items: (typeof CEX !== 'undefined') ? (CEX.items || []).map(x => x.code) : []};
+    })()"""
+    def open_cond(pg, tid):
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.5)
+        pg.evaluate("""async (sid) => {
+            showPage('strategy'); showPageSub('strategy','ez');
+            await new Promise(r => { let n = 0; const iv = setInterval(() => { if (typeof SE !== 'undefined' && SE && SE.list && SE.list.length){ clearInterval(iv); r(); } else if (++n > 150){ clearInterval(iv); r(); } }, 100); });
+            if (typeof openStratEdit === 'function') await openStratEdit(sid);
+            await new Promise(r => setTimeout(r, 600));
+        }""", tid)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        try:
+            pg.wait_for_function("typeof CEX !== 'undefined' && !CEX.busy", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.5)
+    try:
+        meta = jreq("/api/settings")[1]
+        strats = meta.get("strategies") or []
+        tgt = next((x for x in strats if x.get("id") == "trader_hongingi"), None) or next((x for x in strats if isinstance(x.get("rule_conditions"), dict)), None)
+        TID = tgt.get("id") if tgt else ""
+        # ---------------- 1440 x 1000
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        open_cond(pg, TID)
+        m = pg.evaluate(MEAS)
+        check("#3995 1440px — '찾은 예시'가 타점 차트 상자 밖 우측 수식 패널(#ceEzFoot) 아래에 붙어 있음(수식 아래 · 열 안 · 남는 높이 채움) · 차트 상자 안에 없음 · 가로 넘침 0 · 페이지 오류 0",
+              (not m["exHidden"]) and (not m["exInChart"]) and m["exParent"] == "ceEzFoot" and m["exInsideFoot"]
+              and m["exBelowFormula"] and m["formula"] and m["foot"]
+              and m["ex"]["l"] >= m["foot"]["l"] and m["ex"]["r"] <= m["foot"]["r"] + 1
+              and m["ex"]["b"] <= m["foot"]["b"] + 1 and m["ex"]["t"] >= m["formula"]["b"] - 1
+              and m["ex"]["h"] >= 20 and m["colScroll"] <= 1 and m["docOv"] == 0 and not errors,
+              str({k: m[k] for k in ("exParent", "exInChart", "ex", "formula", "foot", "colScroll", "docOv")})[:320])
+        check("#3995 1440px 호버 전 — 캔들 호버 요약 바(#ceChartHover)는 차트 상자(#ceChartBox) 안에 있고 비어 있을 땐 숨김 · 찾은 예시 기본 접힘(접힌 요약 배지)",
+              m["hvInBox"] and m["hvParent"] == "ceChartBox" and m["hvDisplay"] == "none"
+              and m["exFolded"] and m["exListH"] == 0 and m["exBtn"] == "펼치기" and m["exTitle"].startswith("찾은 예시 "),
+              str({k: m[k] for k in ("hvParent", "hvDisplay", "exFolded", "exListH", "exBtn", "exTitle")})[:260])
+        # 접기/펼치기 유지 — 접힌 배지 클릭으로 펼침, 접기 버튼으로 다시 접힘
+        pg.click("#ceExHead"); time.sleep(0.4)
+        eo = pg.evaluate(MEAS)
+        check("#3995 '찾은 예시' 펼침 — 우측 수식 패널 아래 그대로, 목록 높이 > 0 · 버튼 '접기' · 열 밖으로 넘치지 않음",
+              (not eo["exFolded"]) and eo["exListH"] > 0 and eo["exBtn"] == "접기"
+              and eo["exParent"] == "ceEzFoot" and eo["exInsideFoot"] and eo["exBelowFormula"]
+              and eo["ex"]["r"] <= eo["foot"]["r"] + 1 and eo["ex"]["b"] <= eo["foot"]["b"] + 1 and eo["docOv"] == 0,
+              str({k: eo[k] for k in ("exFolded", "exListH", "exBtn", "ex", "foot")})[:260])
+        pg.click("#ceExFold"); time.sleep(0.35)
+        ef = pg.evaluate(MEAS)
+        check("#3995 '찾은 예시' 다시 접힘 — 목록 숨김(exListH 0) · 버튼 '펼치기' · 우측 패널 아래 위치 유지",
+              ef["exFolded"] and ef["exListH"] == 0 and ef["exBtn"] == "펼치기" and ef["exParent"] == "ceEzFoot",
+              str({k: ef[k] for k in ("exFolded", "exListH", "exBtn", "exParent")}))
+        # 캔들 호버 — 요약 바가 차트 좌측 상단(찾은 예시 있던 자리)에 뜨고 차트 상자 밖으로 나가지 않음
+        r = pg.evaluate("(() => { const b = document.getElementById('ceChart').getBoundingClientRect(); return {l: b.left, t: b.top, w: b.width, h: b.height}; })()")
+        pg.mouse.move(r["l"] + r["w"] * 0.62, r["t"] + r["h"] * 0.55); time.sleep(0.7)
+        hv = pg.evaluate(MEAS)
+        check("#3995 1440px 캔들 호버 — 요약 바(날짜·시/고/저/종·거래량·대금)가 타점 차트 좌측 상단에 뜸 · 차트 상자 안(밖으로 잘림 0 · 가로 넘침 0)",
+              hv["hvDisplay"] != "none" and len(hv["hvText"]) > 10 and ("시 " in hv["hvText"]) and ("거래량" in hv["hvText"]) and ("대금" in hv["hvText"])
+              and hv["box"] and hv["hv"]
+              and hv["hv"]["l"] - hv["box"]["l"] <= 24 and hv["hv"]["t"] - hv["box"]["t"] <= 24
+              and hv["hv"]["l"] >= hv["box"]["l"] - 1 and hv["hv"]["r"] <= hv["box"]["r"] + 1
+              and hv["hv"]["t"] >= hv["box"]["t"] - 1 and hv["hv"]["b"] <= hv["box"]["b"] + 1 and hv["hvWOverflow"] <= 1,
+              str({k: hv[k] for k in ("hv", "box", "hvOverflow", "hvWOverflow")})[:280] + " " + (hv["hvText"][:90]))
+        pg.mouse.move(4, 4); time.sleep(0.4)
+        hl = pg.evaluate(MEAS)
+        check("#3995 1440px 호버 이탈 — 요약 바가 다시 숨겨짐(차트 아래 빈 줄도 남지 않음 · 표시 중일 때만 차트 위 오버레이)",
+              hl["hvDisplay"] == "none", str({k: hl[k] for k in ("hvDisplay",)})[:160])
+        # 찾은 예시 항목 클릭 이동 — 예시가 있는 경우 첫 항목 클릭 시 차트 종목이 바뀐다(0건이면 이 동작은 앞선 #6867 테스트가 검증)
+        if hv["items"]:
+            first_code = hv["items"][0]
+            pg.click("#ceExHead"); time.sleep(0.4)
+            pg.click("#ceExList .ce-ex-item[data-exi='0']"); time.sleep(0.7)
+            code_now = pg.evaluate("CECH.code")
+            check("#3995 '찾은 예시' 항목 클릭 이동 유지 — 목록의 첫 종목을 누르면 타점 차트 종목이 그 종목으로 바뀜",
+                  code_now == first_code, f"{first_code} → {code_now}")
+        pg.close()
+        # ---------------- 390 x 844
+        pg = browser.new_page(viewport={"width": 390, "height": 844}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        open_cond(pg, TID)
+        pg.click("#ceExHead"); time.sleep(0.4)   # 펼친 상태로 위치 확인
+        m390 = pg.evaluate(MEAS)
+        check("#3995 390px — '찾은 예시'가 우측 수식 영역 아래 흐름 배치 · 가로 넘침 0 · 화면 밖 잘림 0 · 수식 패널과 겹침 0",
+              m390["exParent"] == "ceEzFoot" and m390["exInsideFoot"] and m390["exBelowFormula"]
+              and m390["ex"]["l"] >= m390["foot"]["l"] - 1 and m390["ex"]["r"] <= m390["foot"]["r"] + 1
+              and m390["ex"]["t"] >= m390["formula"]["b"] - 1 and m390["docOv"] == 0,
+              str({k: m390[k] for k in ("ex", "formula", "foot", "docOv")})[:260])
+        pg.evaluate("document.getElementById('ceChartWrap').scrollIntoView({block:'start'})"); time.sleep(0.5)
+        r = pg.evaluate("(() => { const b = document.getElementById('ceChart').getBoundingClientRect(); return {l: b.left, t: b.top, w: b.width, h: b.height}; })()")
+        pg.mouse.move(r["l"] + r["w"] * 0.62, r["t"] + r["h"] * 0.55); time.sleep(0.7)
+        h390 = pg.evaluate(MEAS)
+        check("#3995 390px 캔들 호버 — 요약 바가 차트 좌측 상단에 뜨고 가로 넘침 0 · 차트 상자 안에 들어옴(화면 밖으로 나가지 않음)",
+              h390["hvDisplay"] != "none" and len(h390["hvText"]) > 5 and ("시 " in h390["hvText"]) and h390["box"] and h390["hv"]
+              and h390["hv"]["l"] >= h390["box"]["l"] - 1 and h390["hv"]["r"] <= h390["box"]["r"] + 1
+              and h390["hv"]["t"] >= h390["box"]["t"] - 1 and h390["hv"]["b"] <= h390["box"]["b"] + 1
+              and h390["hvWOverflow"] <= 1 and h390["docOv"] == 0 and not errors,
+              str({k: h390[k] for k in ("hv", "box", "hvOverflow", "hvWOverflow", "docOv")})[:280])
+        pg.screenshot(path=os.path.join(WORK, "cond_layout_3995_390.png"))
+        pg.close()
+    finally:
+        try: browser.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def t_health_autoreload_2473_ui():
     print("\n[21] #2473·#2483 · #2486 검수 기준 /api/health code_hash 자동 새로고침 — 기준값 · 편집/모달/dirty 대기 · 해시당 1회 · 실패/타임아웃 무시 · 탭·전략·종목 복원")
     sys.path.insert(0, HERE)
@@ -12143,6 +12277,7 @@ def main():
         t_cond_on_toggle_1225_ui()
         t_cond_2row_sketch_3178_ui()
         t_cond_2row_legacy_3489_ui()
+        t_cond_layout_3995_ui()
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()
         t_strategy_cleanup_3227_ui()

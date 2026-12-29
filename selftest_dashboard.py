@@ -3415,6 +3415,19 @@ def t24_cond_2row_3178():
           and 'ce-edit-sub' not in src.split('function ceLegacySetHtml(')[1].split('/* 시장 조건(지수)')[0]
           and 'class="ce-subnote"' not in src.split('function ceLegacySetHtml(')[1].split('/* 시장 조건(지수)')[0],
           "")
+    # #3995 조건식 탭 재배치 — 찾은 예시(차트 좌측 상단 → 우측 수식 패널 아래) · 캔들 호버 요약 바(차트 아래 → 차트 좌측 상단)
+    _cond_html = src.split('data-setabbody="cond"', 1)[1].split('data-setabbody="history"', 1)[0]
+    _foot_html = _cond_html.split('id="ceEzFoot"', 1)[1].split('id="ceChartWrap"', 1)[0]
+    _chartbox_html = _cond_html.split('id="ceChartBox"', 1)[1].split('<!-- /ceChartWrap -->', 1)[0]
+    check("#3995 조건식 탭 재배치 — '찾은 예시'(#ceExamples)는 우측 수식 패널(#ceEzFoot) 아래로(차트 상자 밖) · 캔들 호버 요약 바(#ceChartHover)는 타점 차트 좌측 상단(#ceChartBox 안) 오버레이로 이동 · 접기/펼치기·건수·클릭 이동 기능 유지",
+          'id="ceExamples"' in _foot_html and 'id="ceExamples"' not in _chartbox_html
+          and _foot_html.index('class="ce-formula"') < _foot_html.index('id="ceExamples"')
+          and 'id="ceChartHover"' in _chartbox_html
+          and '.ce-chart-hover{position:absolute;left:8px;top:8px;' in src
+          and '.ce-ez3 > .ce-ez3-formula > .ce-ex-card{position:static;' in src
+          and 'function cePaintExamples(' in src and 'function cePickExample(' in src
+          and 'id="ceExTitle"' in src and 'id="ceExFold"' in src and 'id="ceExHead"' in src,
+          "")
     # 6종 조건 개별 1건씩 — 숫자 비교 / 지표 vs 지표 / 보정 % / 기간 지표 / 상향돌파 / 하향이탈
     conds = [
         ("숫자 비교", {"left": {"item": "close", "tf": "1m", "offset": 0, "params": {}}, "op": "gte",
