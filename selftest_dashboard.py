@@ -199,10 +199,11 @@ def t1_화면():
           all(k in html for k in ("호가 주문", "obAsks", "obBids", "obAskTot", "obBidTot", "ob-wrap", "obPctOf", "ob-pct"))
           and 'id="obNowRow"' not in html and "ob-now-row" not in html
           and html.index('class="ob-side-h ask"') < html.index('id="obAsks"') < html.index('id="obBids"') < html.index('class="ob-side-h bid"'))
-    check("#4403·#4411·#4413 호가표 3칸(가격·전일대비%·잔량) 좌측 정렬 · 잔량 막대 아래 띠(수치 겹침 없음) · 호가 주문 왼쪽 수동주문 폼 숨김(10호가 전체 폭)",
-          ".ob-row .ob-px{text-align:left;font-weight:500;white-space:nowrap}" in html
-          and ".ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;" in html
-          and ".ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:left;" in html
+    check("#4403·#4411·#4413·#4605 호가표 3칸(가격·전일대비%·잔량) 오른쪽 정렬 · 잔량 막대 아래 띠(수치 겹침 없음) · 호가 주문 왼쪽 수동주문 폼 숨김(10호가 전체 폭)",
+          ".ob-row .ob-px{text-align:right;font-weight:500;white-space:nowrap;padding-right:1px}" in html
+          and ".ob-row .ob-pct{text-align:right;font-weight:500;white-space:nowrap;" in html
+          and ".ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:right;" in html
+          and ".ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}" in html
           and ".ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;" in html
           and ".order-cols>.ticket,.order-cols>.ord-split{display:none!important}" in html
           and ".order-cols>.ob-wrap{flex:1 1 100%!important;width:100%!important}" in html

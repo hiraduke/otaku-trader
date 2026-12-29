@@ -9867,8 +9867,8 @@ input::placeholder{color:#4f596a}
 .ob-side-h.ask{color:#8fb0d8}
 .ob-side-h.bid{color:#d69098}
 .ob-side-h i{font-style:normal;font-weight:600;color:var(--dim);font-size:9px}
-.ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
-/* #4403: 가격·전일대비%·잔량 3칸 좌측 정렬 + 잔량 막대는 잔량 칸 아래 띠(수치와 겹침·앞자리 잘림 없음) */
+.ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+/* #4403·#4605: 가격·전일대비%·잔량 3칸 오른쪽 정렬 + 잔량 막대는 잔량 칸 아래 띠(수치와 겹침·앞자리 잘림 없음) */
 .ob-row{display:grid;grid-template-columns:14px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr);align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
 .ob-row:hover{background:#1b212a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
@@ -9878,11 +9878,11 @@ input::placeholder{color:#4f596a}
 .ob-row.ob-cur .ob-bars i{opacity:.8}
 .ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
-.ob-row .ob-px{text-align:left;font-weight:500;white-space:nowrap}
-.ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:1px}
+.ob-row .ob-px{text-align:right;font-weight:500;white-space:nowrap;padding-right:1px}
+.ob-row .ob-pct{text-align:right;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-right:1px}
 .ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;background:#0f1318;border-radius:2px;overflow:hidden;margin:0 2px 0 2px}
 .ob-row .ob-bars i{position:absolute;top:0;bottom:0;left:0;display:block;border-radius:2px;opacity:.55}
-.ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:left;color:#b9c4d6;font-size:10px;white-space:nowrap;padding-left:1px}
+.ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:right;color:#b9c4d6;font-size:10px;white-space:nowrap;padding-right:1px}
 .ob-row.ask .ob-px{color:#9db2c8}
 .ob-row.ask .ob-bars i{background:#5f87b8}
 .ob-row.bid .ob-px{color:#d4909c}
@@ -14603,9 +14603,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 </style>
 <style id="eztpWidths3534Css">
 /* #3534·#3558~#3560 (대표님 att 588·595→596) — 후행 스타일(ui100-polish) 뒤에서 4구역 폭 마무리 덮어쓰기 */
-/* #4411·#4413: 호가 주문 왼쪽 수동주문 폼 숨김(차트 위 빠른주문·드래그로 일원화) — 10호가가 전체 폭 사용 · 가격·전일대비%·잔량 3칸 좌측 정렬 */
+/* #4411·#4413·#4605: 호가 주문 왼쪽 수동주문 폼 숨김(차트 위 빠른주문·드래그로 일원화) — 10호가가 전체 폭 사용 · 가격·전일대비%·잔량 3칸 오른쪽 정렬 */
 .order-cols>.ticket,.order-cols>.ord-split{display:none!important}
 .order-cols>.ob-wrap{flex:1 1 100%!important;width:100%!important}
+.order-cols>.ob-wrap .ob-side-h{padding-right:2px!important}
 .order-cols>.ob-wrap .ob-row{grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)!important;gap:1px!important;padding:0 1px!important;font-size:12px!important}
 .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px!important}
 .order-cols>.ob-wrap .ob-row .ob-px{font-size:12px!important}

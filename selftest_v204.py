@@ -13139,7 +13139,7 @@ def t_pr108_followup_3828_ui():
 
 
 def t_orderbook_4403_4411_ui():
-    print("\n[15-d] #4403·#4411·#4413 호가표 3칸(가격·전일대비%·잔량) 좌측 정렬 · 앞자리 잘림/겹침 0 · 호가 주문 전체 폭(수동주문 폼 숨김)")
+    print("\n[15-d] #4403·#4411·#4413·#4605 호가표 3칸(가격·전일대비%·잔량) 오른쪽 정렬 · 앞자리 잘림/겹침 0 · 호가 주문 전체 폭(수동주문 폼 숨김)")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
@@ -13159,9 +13159,11 @@ def t_orderbook_4403_4411_ui():
         pg.wait_for_function("OB.data && OB.data.asks && OB.data.asks.length === 10 && document.querySelectorAll('#obWrap .ob-row').length === 20", timeout=20000)
         time.sleep(0.4)
         src = open(DASH, encoding="utf-8").read()
-        check("#4403·#4411·#4413 정적 — 가격·전일대비%·잔량 모두 좌측 정렬 · 잔량 막대는 잔량 칸 아래 띠 · 수동주문 폼·폭 조절 막대 숨김 · 10호가 전체 폭",
-              ".ob-row .ob-px{text-align:left;" in src and ".ob-row .ob-pct{text-align:left;" in src
-              and ".ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:left;" in src
+        check("#4403·#4411·#4413·#4605 정적 — 가격·전일대비%·잔량 모두 오른쪽 정렬 · 잔량 막대는 잔량 칸 아래 띠 · 수동주문 폼·폭 조절 막대 숨김 · 10호가 전체 폭",
+              ".ob-row .ob-px{text-align:right;font-weight:500;white-space:nowrap;padding-right:1px}" in src
+              and ".ob-row .ob-pct{text-align:right;font-weight:500;white-space:nowrap;" in src
+              and ".ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:right;" in src
+              and ".ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}" in src
               and ".ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;" in src
               and ".order-cols>.ticket,.order-cols>.ord-split{display:none!important}" in src
               and ".order-cols>.ob-wrap{flex:1 1 100%!important;width:100%!important}" in src
@@ -13188,16 +13190,18 @@ def t_orderbook_4403_4411_ui():
                 const rectTxt = el => { const rg = document.createRange(); rg.selectNodeContents(el); return rg.getBoundingClientRect(); };
                 const out = {vw: innerWidth, wrapW: Math.round(wr.width), colsW: Math.round(cr.width),
                     tkDisp: getComputedStyle(tk).display, spDisp: sp ? getComputedStyle(sp).display : 'none',
-                    rows: rows.length, clipped: 0, overlap: 0, barOverNum: 0, barMinW: 999, badTextAlign: 0, sample: null};
-                const lefts = {px: [], pct: [], qty: []};
+                    rows: rows.length, clipped: 0, overlap: 0, barOverNum: 0, barMinW: 999, badTextAlign: 0,
+                    hdrAlign: getComputedStyle(document.querySelector('.ob-side-h b')).textAlign,
+                    hdrGap: null, sample: null};
+                const rights = {px: [], pct: [], qty: []};
                 for (const r of rows) {
                     const px = r.querySelector('.ob-px'), pct = r.querySelector('.ob-pct'), qty = r.querySelector('.ob-qty'), bars = r.querySelector('.ob-bars');
                     if (!px || !pct || !qty || !bars) { out.clipped++; continue; }
                     for (const [k, el] of [['px', px], ['pct', pct], ['qty', qty]]) {
-                        if (getComputedStyle(el).textAlign !== 'left') out.badTextAlign++;
+                        if (getComputedStyle(el).textAlign !== 'right') out.badTextAlign++;
                         if (!(el.textContent || '').trim()) continue;
                         const tr = rectTxt(el), er = el.getBoundingClientRect(), br = bars.getBoundingClientRect();
-                        lefts[k].push(Math.round(tr.left * 10) / 10);
+                        rights[k].push(Math.round(tr.right * 10) / 10);
                         if (tr.left < er.left - 1 || tr.right > er.right + 1 || tr.left < wr.left - 0.5 || tr.right > wr.right + 0.5) out.clipped++;
                         if (el.scrollWidth > el.clientWidth + 1) out.clipped++;
                         if (tr.bottom > br.top + 0.5 && tr.top < br.bottom - 0.5) out.barOverNum++;
@@ -13207,10 +13211,13 @@ def t_orderbook_4403_4411_ui():
                     if (pr.right > cr2.left + 0.5) out.overlap++;
                     if (cr2.right > qr.left + 0.5) out.overlap++;
                     if (!out.sample) out.sample = {px: px.textContent.trim(), pct: pct.textContent.trim(), qty: qty.textContent.trim(),
-                        pxL: Math.round(pr.left * 10) / 10, pctL: Math.round(cr2.left * 10) / 10, qtyL: Math.round(qr.left * 10) / 10};
+                        pxR: Math.round(pr.right * 10) / 10, pctR: Math.round(cr2.right * 10) / 10, qtyR: Math.round(qr.right * 10) / 10};
                 }
+                const hdrR = rectTxt(document.querySelector('.ob-side-h b')).right;
+                const qtyR = Math.max(...rights.qty);
+                out.hdrGap = Math.round(Math.abs(qtyR - hdrR) * 10) / 10;
                 const spread = a => a.length ? Math.round((Math.max(...a) - Math.min(...a)) * 10) / 10 : 0;
-                out.alignSpread = {px: spread(lefts.px), pct: spread(lefts.pct), qty: spread(lefts.qty)};
+                out.alignSpread = {px: spread(rights.px), pct: spread(rights.pct), qty: spread(rights.qty)};
                 out.barMinW = out.barMinW === 999 ? 0 : out.barMinW;
                 out.fullW = Math.abs(wr.width - cr.width) <= 2;
                 const bd = getComputedStyle(document.getElementById('obBids'), '::before');
@@ -13220,8 +13227,9 @@ def t_orderbook_4403_4411_ui():
             ok = (r["rows"] == 20 and r["tkDisp"] == "none" and r["spDisp"] == "none" and r["fullW"]
                   and r["divider"].startswith("2px rgb(90, 117, 150)")
                   and r["clipped"] == 0 and r["overlap"] == 0 and r["barOverNum"] == 0 and r["barMinW"] > 12
-                  and r["badTextAlign"] == 0 and all(v <= 1 for v in r["alignSpread"].values()))
-            check(f"#4403·#4411·#4413·#4432 {vw}px — 호가 3칸 좌측 정렬(세로 시작선 일치) · 숫자 앞자리 잘림 0 · 칸 겹침 0 · 잔량 막대 수치 겹침 0(폭 >12px) · 매도/매수 경계 구분선 2px · 수동주문 폼 숨김 · 10호가 전체 폭",
+                  and r["badTextAlign"] == 0 and r["hdrAlign"] == "right" and r["hdrGap"] <= 1.5
+                  and all(v <= 1 for v in r["alignSpread"].values()))
+            check(f"#4403·#4411·#4413·#4432·#4605 {vw}px — 호가 3칸·헤더 오른쪽 정렬(세로 끝선 일치) · 숫자 앞자리 잘림 0 · 칸 겹침 0 · 잔량 막대 수치 겹침 0(폭 >12px) · 매도/매수 경계 구분선 2px · 수동주문 폼 숨김 · 10호가 전체 폭",
                   ok, str(r)[:400])
     except Exception as e:
         import traceback
