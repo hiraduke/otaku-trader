@@ -28,6 +28,12 @@
   · 마우스 오버·편집·드래그 중: 인라인 컨트롤 바([매수/매도]·[가격]·[수량]·빠른 %·[주문]·[×])
   · 위아래 드래그 → 차트 Y좌표를 가격으로 변환 + KRX 호가 단위 자동 스냅
   · 미체결 주문선: GET /api/my_orders → 드래그·입력 정정(POST /api/order_modify) · × 취소(POST /api/order_cancel)
+  · #4719(대표님 지시): 차트 주문·계획선 다중 선택 일괄 이동 — 좌측 라벨 박스(.col-tag)를 단순 클릭(4px 미만)하면
+    그 선이 다중 선택(토글)되고 ✓·금색 강조로 표시된다. 선택된 선 중 아무거나 끌면 선택된 모든 선이 같은 가격 폭
+    (선별 호가 단위 스냅 · 음수/비정상 가격 가드)으로 실시간 함께 이동(미리보기 · 드래그 중 API 호출 0건)하고,
+    놓는 순간 선택된 모든 선에 대해 일괄 정정(미체결) / 일괄 주문 전송(계획선 매수·매도·익절)을 순서대로 실행한다.
+    손절(sl) 계획선은 위치만 함께 이동하고 즉시 매도는 절대 보내지 않는다(#3782 가드 유지). 빈 영역 클릭·ESC 로 해제,
+    종목 변경 시 선택 초기화. 선택되지 않은 선을 끌면 기존 단일 드래그 그대로.
   · 주문 전송은 기존 수동 주문 API(POST /api/manual_order)를 그대로 호출한다.
 
 이 모듈은 서버측 상태를 따로 만들지 않는다 — 화면 DOM 오버레이(캔버스 위 div 레이어)라서
@@ -188,6 +194,16 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .col-item.kind-sl .col-tag{border-color:rgba(255,143,107,.82);background:linear-gradient(90deg,rgba(255,143,107,.20),rgba(13,17,23,.92) 62%)}
 .col-item.kind-sl .col-badge{color:#ffc9b3}
 .col-item.kind-sl .col-badge::before{border-color:#ff8f6b}
+/* ===== #4719: 주문선·계획선 다중 선택 일괄 이동 — 라벨 박스 단순 클릭으로 선택 토글(✓·금색 강조) · 선택된 선을 끌면 같은 가격 폭으로 함께 이동 ===== */
+.col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;box-shadow:0 0 0 1px rgba(255,209,102,.85),0 0 12px rgba(255,209,102,.55);background:linear-gradient(90deg,rgba(255,209,102,.30),rgba(13,17,23,.95) 66%)}
+.col-item.col-selected .col-line{border-top-width:2px;border-top-style:solid;border-top-color:#ffd166;box-shadow:0 0 8px rgba(255,209,102,.75)}
+.col-selchk{display:none;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;line-height:15px;flex:0 0 auto}
+.col-item.col-selected .col-selchk{display:inline-flex}
+.col-item.col-selected .col-selchk::before{content:"✓"}
+.col-selbar{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:9;align-items:center;gap:6px;max-width:calc(100% - 16px);padding:3px 10px;border:1px solid #ffd166;border-radius:4px;background:rgba(15,20,27,.95);box-shadow:0 0 12px rgba(255,209,102,.35);color:#ffe6a3;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.col-selbar.on{display:flex}
+.col-selbar b{color:#fff;font-variant-numeric:tabular-nums}
+.col-selbar .col-selbar-chk{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;flex:0 0 auto}
 /* 익절·손절 라인은 구분이 고정(매도)이라 컨트롤 바의 [매수/매도] 토글을 숨긴다 */
 .col-item.kind-tp .col-side,.col-item.kind-sl .col-side{display:none}
 /* ===== #4153·#4155·#4156: 차트 우클릭 미체결 팝업 (다크 · 원클릭 취소 · 전부 취소) ===== */
@@ -244,6 +260,7 @@ const ChartOrderLines = (function(){
     acctMode: "",                     /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 화면 모드와 동기화 */
     ctxOpen: false, ctxRows: [], ctxX: 0, ctxY: 0, ctxBusy: false, ctxSeq: 0,   /* #4153·#4155·#4156: 차트 우클릭 미체결 팝업 */
     cancelling: {},                   /* #4258: 같은 주문번호 중복 취소 방지(요청 중) */
+    selected: [],                     /* #4719: 다중 선택된 주문선·계획선 id — 라벨 박스 단순 클릭으로 토글, 선택된 선을 끌면 일괄 이동 */
   };
 
   function D(id){ return document.getElementById(id); }
@@ -559,6 +576,53 @@ const ChartOrderLines = (function(){
     return {dx: cr.left - br.left, dy: cr.top - br.top, w: g.W, h: g.H, g: g};
   }
 
+  /* ---------- #4719: 다중 선택(일괄 이동) — 라벨 박스 단순 클릭으로 토글 ---------- */
+  function isSelected(id){ return S.selected.indexOf(id) >= 0; }
+  function selectedIds(){
+    if (!S.selected.length) return [];
+    return S.selected.filter(id => !!findItem(id));
+  }
+  function clearSelection(silent){
+    if (!S.selected.length) return;
+    S.selected = [];
+    paint(); position();
+    if (!silent) toast("일괄 선택을 해제했습니다");
+  }
+  function toggleSelect(id){
+    const it = findItem(id); if (!it) return false;
+    const i = S.selected.indexOf(id);
+    let on = false;
+    if (i >= 0) S.selected.splice(i, 1);
+    else { S.selected.push(id); on = true; }
+    paint(); position();
+    const cnt = selectedIds().length;
+    if (on) toast("선택 " + n(cnt) + "개 — 선택된 선 중 하나를 끌면 함께 이동합니다 · 빈 곳 클릭·ESC 해제");
+    else if (cnt > 0) toast("선택 해제 — " + n(cnt) + "개 남음");
+    else toast("일괄 선택을 해제했습니다");
+    return on;
+  }
+  function updateSelBar(){
+    const host = D("chartBox"); if (!host) return;
+    let el = D("chartOrderSelBar");
+    const ids = selectedIds();
+    if (!ids.length){
+      if (el){ el.classList.remove("on"); el.innerHTML = ""; el.dataset.n = "0"; }
+      return;
+    }
+    if (!el){
+      el = document.createElement("div");
+      el.id = "chartOrderSelBar"; el.className = "col-selbar";
+      el.setAttribute("role", "status");
+      host.appendChild(el);
+    }
+    const cnt = String(ids.length);
+    if (el.dataset.n === cnt && el.classList.contains("on")) return;
+    el.dataset.n = cnt;
+    el.innerHTML = `<span class="col-selbar-chk" aria-hidden="true">✓</span>`
+      + `<span class="col-selbar-txt">일괄 선택 <b>${n(ids.length)}</b>개 · 선택된 선을 끌면 함께 이동 · 빈 곳 클릭·ESC 해제</span>`;
+    el.classList.add("on");
+  }
+
   /* ---------- 화면 모델 ---------- */
   function items(){
     const out = [];
@@ -630,8 +694,8 @@ const ChartOrderLines = (function(){
     return `<div class="${cls}" data-id="${esc(it.id)}" data-kind="${it.kind}">`
       + `<div class="col-hit" aria-hidden="true"></div>`
       + `<div class="col-line"></div>`
-      + `<div class="col-tag" title="${tagTitle}" data-base-title="${tagTitle}">`
-      +   `<span class="col-dir" data-f="dir" aria-hidden="true"></span><span class="col-badge" data-f="badge"></span><span class="col-tag-txt" data-f="txt"></span>`
+      + `<div class="col-tag" role="button" aria-pressed="false" title="${tagTitle}" data-base-title="${tagTitle}">`
+      +   `<span class="col-selchk" data-f="selchk" aria-hidden="true"></span><span class="col-dir" data-f="dir" aria-hidden="true"></span><span class="col-badge" data-f="badge"></span><span class="col-tag-txt" data-f="txt"></span>`
       + `</div>`
       + bar
       + `</div>`;
@@ -645,6 +709,11 @@ const ChartOrderLines = (function(){
       const isSell = it.side === "sell";
       item.classList.toggle("sell", isSell);
       item.classList.toggle("buy", !isSell);
+      /* #4719: 다중 선택 강조 — 금색 테두리·글로우·✓ 체크·aria-pressed */
+      const selNow = isSelected(it.id);
+      item.classList.toggle("col-selected", selNow);
+      const tagSel = item.querySelector(".col-tag");
+      if (tagSel) tagSel.setAttribute("aria-pressed", selNow ? "true" : "false");
       const badge = item.querySelector('[data-f="badge"]');
       const txt = item.querySelector('[data-f="txt"]');
       if (it.kind === "pending"){
@@ -687,6 +756,7 @@ const ChartOrderLines = (function(){
         }
       }
     });
+    updateSelBar();
   }
 
   /* #3731·#3732: 여러 라인이 가까운 가격에 생길 때 라벨이 서로 완전히 가려지지 않도록 세로 빈자리를 찾아 비켜 배치한다.
@@ -817,7 +887,9 @@ const ChartOrderLines = (function(){
     const el = layer(); if (!el) return;
     saveDrafts();
     const list = items();
-    if (!list.length){ el.innerHTML = ""; S.active = ""; S.editing = ""; return; }
+    /* #4719: 사라진 선(주문 전송·취소 등)은 다중 선택에서도 정리한다 */
+    if (S.selected.length) S.selected = S.selected.filter(id => list.some(x => x.id === id));
+    if (!list.length){ el.innerHTML = ""; S.active = ""; S.editing = ""; updateSelBar(); return; }
     el.innerHTML = list.map(itemHtml).join("");
     itemList().forEach(elm => {
       const id = elm.dataset.id;
@@ -869,6 +941,21 @@ const ChartOrderLines = (function(){
   /* ---------- 드래그: 위아래로 가격 이동 + 호가 단위 스냅 ---------- */
   function onMouseWhileDrag(ev){ if (S.drag){ ev.stopPropagation(); } }
 
+  /* #4719: 이보다 작은 움직임은 드래그가 아닌 단순 클릭(다중 선택 토글) */
+  const DRAG_TH = 4;
+  /* #4719: 선택 그룹의 각 선에 같은 가격 폭(delta)을 적용 — 선별 호가 단위 스냅 + 음수/비정상 가격 가드 */
+  function groupDeltaPrice(g, delta){
+    const raw = Number(g.startPrice) + Number(delta);
+    if (!isFinite(raw) || raw < 1 || raw > 1e9) return null;
+    const p = snapPrice(raw);
+    return (isFinite(p) && p > 0) ? p : null;
+  }
+  function applyGroupPrice(gid, price){
+    if (!(price > 0)) return;
+    if (draftById(gid)){ const df = draftById(gid); df.price = price; recalcDraftPct(df); }
+    else if (S.pending.some(x => x.odno === gid)) S.pmod[gid] = price;
+  }
+
   function onItemPointerDown(ev, id){
     const t = ev.target;
     if (t && t.closest && t.closest(".col-bar")) return;      // 컨트롤 바 입력·버튼은 드래그 대상이 아니다
@@ -887,8 +974,20 @@ const ChartOrderLines = (function(){
       lineY = Math.max(g0.panM.y + 1, Math.min(g0.panM.y + g0.panM.h - 1, lineY));
     const grabOff = (lineY == null || !isFinite(lineY)) ? 0 : (ev.clientY - cvRect.top - lineY);
     const df0 = draftById(id);
-    S.drag = {id: id, kind: it.kind, startClientY: ev.clientY, startPrice: startPrice, grabOff: grabOff, moved: false,
-              startPct: df0 ? df0.pct : null};
+    /* #4719: 다중 선택된 선 중 하나를 끌면 선택된 모든 선이 같은 가격 폭으로 함께 이동(미리보기).
+       선택되지 않은 선을 끌면 기존처럼 그 선만 단독 드래그한다. */
+    const selNow = selectedIds();
+    let group = [{id: id, kind: it.kind, startPrice: Number(startPrice) || 0, startPct: df0 ? df0.pct : null}];
+    if (selNow.indexOf(id) >= 0 && selNow.length > 1){
+      group = selNow.map(gid => {
+        const gi = findItem(gid); if (!gi) return null;
+        const gd = draftById(gid);
+        return {id: gid, kind: gi.kind, startPrice: Number(gi.price) || 0, startPct: gd ? gd.pct : null};
+      }).filter(Boolean);
+      if (!group.length) group = [{id: id, kind: it.kind, startPrice: Number(startPrice) || 0, startPct: df0 ? df0.pct : null}];
+    }
+    S.drag = {id: id, kind: it.kind, startClientX: ev.clientX, startClientY: ev.clientY, startPrice: startPrice,
+              grabOff: grabOff, moved: false, startPct: df0 ? df0.pct : null, group: group, deltaPrice: 0};
     S.dragging = id;
     document.body.classList.add("col-dragging");
     window.addEventListener("pointermove", onDragMove, true);
@@ -902,12 +1001,26 @@ const ChartOrderLines = (function(){
     const cv = D("chart"), g = geom(); if (!cv || !g) return;
     const rect = cv.getBoundingClientRect();
     const d = S.drag;
+    /* #4719: 드래그 임계값(4px) 미만의 흔들림은 아직 단순 클릭 — 가격을 움직이지 않는다 */
+    if (!d.moved){
+      const dx0 = Math.abs(ev.clientX - d.startClientX), dy0 = Math.abs(ev.clientY - d.startClientY);
+      if (dx0 < DRAG_TH && dy0 < DRAG_TH) return;
+      d.moved = true;
+    }
     const y = Math.max(g.panM.y + 1, Math.min(g.panM.y + g.panM.h - 1, ev.clientY - rect.top - (d.grabOff || 0)));
     const price = snapPrice(yToPrice(y));
     if (!(price > 0)) return;
-    if (Math.abs(ev.clientY - d.startClientY) > 0) d.moved = true;
-    if (d.kind === "draft"){ const df = draftById(d.id); if (df){ df.price = price; recalcDraftPct(df); } }
-    else if (d.kind === "pending") S.pmod[d.id] = price;
+    const delta = price - d.startPrice;
+    d.deltaPrice = delta;
+    if (d.group && d.group.length > 1){
+      /* #4719: 선택된 모든 선을 같은 가격 폭으로 동시 미리보기 이동 — 드래그 중에는 주문/정정 API 호출 0건 */
+      d.group.forEach(m => {
+        const np = (m.id === d.id) ? price : groupDeltaPrice(m, delta);
+        if (np != null) applyGroupPrice(m.id, np);
+      });
+    } else {
+      applyGroupPrice(d.id, price);
+    }
     paint(); position();
   }
   function onDragEnd(ev){
@@ -922,6 +1035,29 @@ const ChartOrderLines = (function(){
     const el = itemEl(d.id);
     const hover = el && el.matches && el.matches(":hover");
     if (S.active !== d.id) openItem(d.id);
+    /* #4719: 단순 클릭(드래그 임계값 4px 미만) → 주문은 절대 보내지 않고 그 선의 다중 선택만 토글한다.
+       라벨 박스(.col-tag)·선(.col-hit) 어디를 꾹 눌렀다 떼어도 같다. 내부 버튼은 pointerdown 단계에서 이미 빠진다. */
+    if (!d.moved){
+      if (ev && ev.type !== "pointercancel") toggleSelect(d.id);
+      if (!hover) scheduleClose(d.id, 2200);
+      return;
+    }
+    /* #4719: 다중 선택된 선 중 하나를 끌어 옮겼으면 pointerup 에서 선택된 모든 선을 순서대로 일괄 정정/주문 전송.
+       pointercancel 이면 선택된 모든 선을 드래그 전 가격으로 되돌리고 아무것도 보내지 않는다. */
+    if (d.group && d.group.length > 1){
+      if (ev && ev.type === "pointercancel"){
+        d.group.forEach(m => {
+          const df = draftById(m.id);
+          if (df){ df.price = m.startPrice; if (m.startPct != null) df.pct = m.startPct; }
+          else if (S.pending.some(x => x.odno === m.id)) delete S.pmod[m.id];
+        });
+        paint(); position();
+      } else {
+        runGroupDrop(d);
+      }
+      if (!hover) scheduleClose(d.id, 2200);
+      return;
+    }
     /* #3517: 미체결 주문선은 마우스를 놓는 순간(pointerup) 확인창 없이 즉시 정정한다.
        드래그 전후 가격이 같으면 호출하지 않는다. pointercancel 이면 제안값만 되돌린다. */
     if (d.kind === "draft"){
@@ -957,6 +1093,52 @@ const ChartOrderLines = (function(){
       }
     }
     if (!hover) scheduleClose(d.id, 2200);
+  }
+
+  /* #4719: 다중 선택 일괄 이동 — pointerup 시 선택된 모든 선에 대해
+     미체결 주문선은 일괄 정정(/api/order_modify), 계획선(매수·매도·익절)은 일괄 주문 전송(/api/manual_order)을 순서대로 실행.
+     #3782 손절(sl) 계획선은 위치만 함께 이동하고 주문은 절대 보내지 않는다(안내 문구를 요약 토스트에 포함). */
+  async function runGroupDrop(d){
+    const ids = (d.group || []).map(m => m.id);
+    const delta = Number(d.deltaPrice) || 0;
+    let orders = 0, mods = 0, blocked = 0, skipped = 0, fails = 0, firstErr = "";
+    for (let i = 0; i < ids.length; i++){
+      const id = ids[i];
+      const df = draftById(id);
+      if (df){
+        if (isSlPlan(df)){ blocked += 1; continue; }        // #3782: 손절 계획선은 위치만 이동
+        if (!df.needOrder){ skipped += 1; continue; }
+        const res = await submitQuickDraftAsync(id);
+        if (res && res.ok) orders += 1;
+        else if (res && res.blocked) blocked += 1;
+        else if (res && res.skipped) skipped += 1;
+        else { fails += 1; if (!firstErr && res && res.reason) firstErr = res.reason; }
+        continue;
+      }
+      const p = S.pending.find(x => x.odno === id);
+      if (p){
+        const rawProp = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
+        const newPrice = snapPrice(rawProp);
+        if (!(newPrice > 0) || newPrice === Math.round(Number(p.price))){
+          delete S.pmod[p.odno]; skipped += 1;
+        } else {
+          const okm = await doModify(p, newPrice, curModeName(), true);
+          if (okm === false){ fails += 1; if (!firstErr) firstErr = "정정 실패"; } else mods += 1;
+        }
+        continue;
+      }
+      skipped += 1;
+    }
+    paint(); position();
+    const parts = ["일괄 이동 " + (delta > 0 ? "+" : "") + n(Math.round(delta)) + "원"];
+    parts.push("주문 " + n(orders) + "건");
+    if (mods) parts.push("미체결 정정 " + n(mods) + "건");
+    if (blocked) parts.push("손절 계획선 " + n(blocked) + "건은 위치만 이동 — 즉시 매도 차단(" + SL_GUARD_MSG + ")");
+    if (fails) parts.push("실패 " + n(fails) + "건" + (firstErr ? "(" + firstErr + ")" : ""));
+    if (!orders && !mods && !blocked && !fails) parts.push("변경 없음 " + n(skipped) + "건");
+    const msg = parts.join(" · ");
+    const bad = fails > 0 || blocked > 0 || (orders === 0 && mods === 0 && blocked === 0);
+    toast(msg, bad);
   }
 
   /* ---------- 컨트롤 바 동작 ---------- */
@@ -1308,17 +1490,22 @@ const ChartOrderLines = (function(){
       if (r && r.new_odno && r.price != null){
         const i = S.pending.findIndex(x => x.odno === p.odno);
         if (i >= 0) S.pending[i] = Object.assign({}, S.pending[i], {odno: String(r.new_odno), price: Math.round(Number(r.price) || newPrice)});
+        /* #4719: 미체결 정정으로 주문번호가 바뀌면 다중 선택 id 도 새 주문번호로 옱긴다 */
+        const sidx = S.selected.indexOf(p.odno);
+        if (sidx >= 0) S.selected[sidx] = String(r.new_odno);
       }
       /* #4152: 드래그→pointerup 정정(silent=true)은 조용히 반영(성공 토스트 없음) —
          [정정] 버튼+확인창 경로(#3965)는 서버 응답 문구를 토스트로 유지, 실제 실패는 catch 에서 토스트 */
       if (!silent) toast(r.message || "미체결 주문을 정정했습니다.");
       rebuild();
       await loadPending(true);
+      return true;
     } catch(e){
       /* #3517: 정정 실패 시 선·라벨을 원래 가격으로 되돌리고 짧은 실패 토스트 */
       delete S.pmod[p.odno];
       paint(); position();
       toast((e && e.message) || "미체결 주문을 정정하지 못했습니다.", true);
+      return false;
     }
   }
 
@@ -1700,33 +1887,34 @@ const ChartOrderLines = (function(){
      익절은 조건부 예약주문 API 가 없어 지정가 매도(side:"sell") 주문으로 전송한다.
      #3782: 손절(sl)은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 여기서 절대 전송하지 않고
      차단 토스트만 띄운다(라인은 계획선으로 유지). */
-  function submitQuickDraft(id){
-    const d = draftById(id); if (!d || !d.needOrder) return;
-    if (blockSlOrder(d)) return;                 // #3782: 손절은 pointerup 에서도 절대 전송하지 않는다
+  /* #4719: 일괄 이동(다중 선택)에서도 같은 경로를 순서대로 await 할 수 있게 Promise 를 돌려주는 버전으로 나눴다. */
+  async function submitQuickDraftAsync(id){
+    const d = draftById(id); if (!d || !d.needOrder) return {ok: false, skipped: true};
+    if (blockSlOrder(d)) return {ok: false, blocked: true};   // #3782: 손절은 pointerup 에서도 절대 전송하지 않는다
     const code = String(d.code || chCode() || "").toUpperCase();
-    if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
+    if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return {ok: false, reason: "종목코드 확인 불가"}; }
     const price = snapPrice(d.price);
-    if (!(price > 0)){ toast("가격을 확인할 수 없습니다.", true); return; }
+    if (!(price > 0)){ toast("가격을 확인할 수 없습니다.", true); return {ok: false, reason: "가격 확인 불가"}; }
     const kind = kindNorm(d.kind, d.side);
     const side = kindSide(kind);
     /* #4100: 상단 드롭다운 라인은 앞쪽 수량/비율 입력창 기준 · 호가 클릭 라인(원클릭 거부 후 드래그 재시도)은 라인 자체 수량 기준 */
     let qty = 0;
     if (d.source === "quick"){
       qty = quickQty(kind, price, true);
-      if (!(qty > 0)) return;                     // 비율 계산 불가 → 주문하지 않고 선을 그대로 둔다
+      if (!(qty > 0)) return {ok: false, reason: "수량 없음"};   // 비율 계산 불가 → 주문하지 않고 선을 그대로 둔다
     } else {
       qty = Math.floor(Number(d.qty) || 0);
-      if (!(qty > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return; }
+      if (!(qty > 0)){ toast("수량을 1주 이상 넣어 주세요.", true); return {ok: false, reason: "수량 없음"}; }
     }
     if (side === "sell"){
       const cq = sellClampQty(code, qty);
-      if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
+      if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return {ok: false, reason: "매도 가용 수량 0주"}; }
       qty = cq.qty;                                // #4251·#4261: 보유·예약을 넘으면 남은 가용 수량으로 자동 맞춤
     }
     d.price = price; d.qty = qty; d.side = side; paint(); position();
     let ex = null;
     try { ex = ordExecInfo(); } catch(e){ ex = null; }
-    if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
+    if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return {ok: false, reason: ex.blockMsg}; }
     const m = curModeName();
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
@@ -1735,12 +1923,13 @@ const ChartOrderLines = (function(){
     if (m === "live") payload.confirm = "LIVE";
     d.needOrder = false;                          // 전송 중 중복 발송 방지(in-flight 가드)
     /* #4100: 전송이 끝난 뒤 라인이 남아 있으면(가상 유지 · 거부) 다시 무장 — 어느 주문선이든 드래그→떼면 즉시 주문 */
-    doSubmit(payload, nm, m === "dry", d.id).then(ok => {
-      const df = draftById(d.id);
-      if (df) df.needOrder = true;
-      if (df) saveDrafts();
-    });
+    const r = await doSubmit(payload, nm, m === "dry", d.id);
+    const df = draftById(id);
+    if (df) df.needOrder = true;
+    if (df) saveDrafts();
+    return {ok: !!r, price: price, qty: qty, side: side, kind: kind};
   }
+  function submitQuickDraft(id){ submitQuickDraftAsync(id); }
 
   function bindQuickBar(){
     const bar = ensureQuickBar(); if (!bar) return;
@@ -1801,6 +1990,7 @@ const ChartOrderLines = (function(){
     if (sym && sym !== S.symbol){
       S.symbol = sym;
       try { closeCtx(); } catch(e){}            /* #4153: 종목이 바뀌면 우클릭 미체결 팝업도 닫는다 */
+      S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */
       /* #4386: 새로고침·차트 재초기화로 이 종목 차트가 다시 열릴 때 localStorage 에 보관해 둔
          매수·매도·익절·손절 주문선(초안·계획선)을 즉시 복원한다.
          #3731·#3732: 다른 종목으로 전환하면 이전 종목의 멀티 초안 라인은 정리해 섞이지 않게 한다(복원하지 않는다). */
@@ -1858,8 +2048,17 @@ const ChartOrderLines = (function(){
       if (S.ctxOpen){ closeCtx(); return; }                   /* #4155: Esc → 우클릭 미체결 팝업 닫기 */
       const mask = D("mask");
       if (mask && mask.classList.contains("on")) return;      // 모달이 열려 있으면 모달만 닫는다
+      if (S.selected.length){ clearSelection(); return; }     /* #4719: Esc → 다중 선택 일괄 해제 */
       if (S.active) closeBar(S.active);
     });
+    /* #4719: 선택된 선이 있을 때 차트 빈 영역 클릭 → 다중 선택 일괄 해제(선·컨트롤 바·우클릭 팝업 클릭은 제외) */
+    document.addEventListener("pointerdown", ev => {
+      if (!S.selected.length) return;
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest(".col-item") || t.closest(".col-bar") || t.closest(".col-ctx") || t.closest("#chartCtxMenu")) return;
+      if (t.closest("#chartBox") || t.id === "chart") clearSelection();
+    }, true);
     window.addEventListener("resize", () => { try { position(); } catch(e){} });
     setInterval(() => {
       try { if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(false); } catch(e){}
@@ -1883,6 +2082,9 @@ const ChartOrderLines = (function(){
                                                       kind: kindNorm(d.kind, d.side), pct: d.pct,
                                                       source: d.source || "book", needOrder: !!d.needOrder})); },
     quickState: function(){ return {val: S.quick.val, pct: S.quick.pct, side: quickSide(), avail: updateQuickAvail()}; },
+    selected: function(){ return selectedIds(); },   /* #4719: 다중 선택된 주문선·계획선 id 목록 */
+    _toggleSelect: toggleSelect,                      /* #4719: 선택 토글(내부·테스트용) */
+    _clearSelection: clearSelection,                  /* #4719: 일괄 선택 해제 */
     acctMode: curAcctMode,        /* #4242·#4243: 지금 수동 주문 계좌(가상/모의/실전) */
     syncAcct: syncQuickAcct,      /* #4242·#4243: 호가 주문 칸 실행 구분·계좌 변경 → 빠른주문 드롭다운 즉시 동기화 훅 */
     _applyAcct: applyQuickAcct,
