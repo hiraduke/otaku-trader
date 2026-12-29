@@ -4041,6 +4041,22 @@ class BotWorker:
         self.stop_requested = False      # 사용자가 [중지] 로 멈춘 것과 비정상 종료를 구분(_watch 기록 경합 방지)
 
 
+def bot_path_args(cmd, watchlist=None, data_dir=None):
+    """#4130: kis_bot.py 기동 인자에 해석된 절대경로 --watchlist·--data-dir 를 항상 채운다.
+
+    이미 같은 인자(--watchlist / --data-dir, --key=value 형식 포함)가 있으면 중복 전달하지 않는다.
+    systemd ExecStart 에 --watchlist 가 없어도 봇이 데이터 폴더의 watchlist.json 을 찾게 한다.
+    """
+    cmd = list(cmd or [])
+    has_watchlist = any(a == "--watchlist" or str(a).startswith("--watchlist=") for a in cmd)
+    has_data_dir = any(a == "--data-dir" or str(a).startswith("--data-dir=") for a in cmd)
+    if watchlist and not has_watchlist:
+        cmd += ["--watchlist", os.path.abspath(watchlist)]
+    if data_dir and not has_data_dir:
+        cmd += ["--data-dir", os.path.abspath(data_dir)]
+    return cmd
+
+
 class BotRunner:
     """봇 프로세스 시작·중지·상태. 실제 주문은 kis_bot.py 가 냅니다(대시보드는 실행만).
 
@@ -4052,9 +4068,12 @@ class BotRunner:
     MODES = ("dry", "live", "real")
 
     def __init__(self, data_dir, watchlist=None):
-        self.data_dir = data_dir
-        self.watchlist = watchlist
-        self.dir = os.path.join(data_dir, "_dashboard")
+        # #4130: kis_bot.py 에 넘길 --watchlist·--data-dir 는 항상 절대 경로로 해석해 둔다.
+        #   watchlist 가 없으면 대시보드가 쓰는 데이터 폴더의 watchlist.json 을 기본으로 한다.
+        self.data_dir = os.path.abspath(data_dir)
+        self.watchlist = (os.path.abspath(watchlist) if watchlist
+                          else os.path.join(self.data_dir, "watchlist.json"))
+        self.dir = os.path.join(self.data_dir, "_dashboard")
         # 기존 호환 경로(가상 연습 슬롯 미러)
         self.runtime = os.path.join(self.dir, "runtime.json")
         self.console = os.path.join(self.dir, "console.log")
@@ -4268,8 +4287,9 @@ class BotRunner:
                 cmd.append("--once")
             if force:
                 cmd.append("--force")
-            if self.watchlist:
-                cmd += ["--watchlist", self.watchlist]
+            # #4130: systemd ExecStart 에 --watchlist·--data-dir 가 없어도 kis_bot.py 가
+            #   데이터 폴더의 watchlist.json 을 찾도록 해석된 절대경로를 항상 전달한다(중복 없음).
+            cmd = bot_path_args(cmd, self.watchlist, self.data_dir)
             if account_id:
                 cmd += ["--auth", str(account_id)]
             # #4040: 설정 '보유종목 최대 수' 가 0(제한 없음)일 때 — kis_bot.py 원문(0 = 슬롯 0)은 그대로 두고
@@ -32737,7 +32757,8 @@ def build_config(args):
                   + watchlist, flush=True)
         except Exception:
             pass
-    runner = BotRunner(data_dir, watchlist=watchlist if args.watchlist else None)
+    # #4130: --watchlist 인자 유무와 관계없이 해석된 절대경로 watchlist 를 BotRunner 에 넘긴다.
+    runner = BotRunner(data_dir, watchlist=watchlist)
     market = MarketData(data_dir, mock_base=args.mock_base)
     # #2949: 시세·호가·차트·캔들 조회 키 우선순위(quote_source) 를 watchlist 설정에서 매번 읽는다
     def _market_settings_getter():

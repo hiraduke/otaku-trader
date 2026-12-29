@@ -3862,6 +3862,96 @@ def t_pr108_followup_3828(run_dir):
           "")
 
 
+def t_pr4130_botrunner_paths(run_dir):
+    print("\n[28] #4130 BotRunner — kis_bot.py 기동 인자에 해석된 --watchlist·--data-dir 항상 전달")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import kis_bot as kb
+    tmp = os.path.join(WORK, "_followup_4130_paths")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    want_wl = os.path.join(os.path.abspath(tmp), "watchlist.json")
+    want_dd = os.path.abspath(tmp)
+
+    # 1) 인자 조립 헬퍼 — 없으면 절대경로로 추가, 이미 있으면 중복 없음
+    base_cmd = [sys.executable, os.path.join(HERE, "kis_bot.py"), "--dry-run"]
+    a1 = wd.bot_path_args(base_cmd, "rel/wl.json", tmp)
+    check("#4130 bot_path_args — --watchlist·--data-dir 없으면 해석된 절대경로로 둘 다 추가",
+          a1[:len(base_cmd)] == base_cmd
+          and a1[a1.index("--watchlist") + 1] == os.path.abspath("rel/wl.json")
+          and a1[a1.index("--data-dir") + 1] == want_dd
+          and a1.count("--watchlist") == 1 and a1.count("--data-dir") == 1, str(a1))
+    a2 = wd.bot_path_args(base_cmd + ["--watchlist", "/x/w.json", "--data-dir", "/x/data"], "rel/wl.json", tmp)
+    check("#4130 bot_path_args — 이미 --watchlist·--data-dir 가 있으면 중복 전달 안 함",
+          a2.count("--watchlist") == 1 and a2.count("--data-dir") == 1
+          and "/x/w.json" in a2 and "/x/data" in a2 and a2[:len(base_cmd) + 4] == base_cmd + ["--watchlist", "/x/w.json", "--data-dir", "/x/data"],
+          str(a2))
+    a3 = wd.bot_path_args(base_cmd + ["--watchlist=/x/w.json", "--data-dir=/x/data"], "rel/wl.json", tmp)
+    check("#4130 bot_path_args — --key=value 형식으로 이미 있어도 중복 추가 안 함",
+          a3 == base_cmd + ["--watchlist=/x/w.json", "--data-dir=/x/data"], str(a3))
+
+    # 2) BotRunner 기본 해석 — watchlist 미지정이어도 데이터 폴더의 watchlist.json 을 절대경로로 쓴다
+    r = wd.BotRunner(tmp)
+    check("#4130 BotRunner(data_dir) — watchlist 미지정 시 data_dir 절대경로 + data_dir/watchlist.json 로 해석",
+          r.data_dir == want_dd and r.watchlist == want_wl and os.path.isabs(r.watchlist), str(r.watchlist))
+
+    # 3) start('dry') 기동 인자 (Popen 만 가로채 실제 봇은 띄우지 않는다)
+    orig_popen = wd.subprocess.Popen
+    orig_env_problem = r.env_problem
+    spawned = []
+
+    class _FakeProc:
+        pid = 987654
+
+        def wait(self):
+            return 0
+
+        def poll(self):
+            return 0
+
+    try:
+        wd.subprocess.Popen = lambda args, **kw: (spawned.append(list(args)), _FakeProc())[1]
+        r.env_problem = lambda *a, **k: None
+        res = r.start("dry", once=False)
+    finally:
+        wd.subprocess.Popen = orig_popen
+        r.env_problem = orig_env_problem
+    cmd1 = spawned[-1] if spawned else []
+    parsed_ok = False
+    if cmd1:
+        ga = kb.parse_args(["--dry-run"] + cmd1[3:])
+        parsed_ok = (ga.watchlist == want_wl and os.path.abspath(ga.data_dir or "") == want_dd)
+    check("#4130 BotRunner.start('dry') — watchlist 미지정이어도 절대경로 --watchlist·--data-dir 각 1회 전달 · kis_bot 이 그 경로로 해석",
+          len(spawned) == 1 and cmd1.count("--watchlist") == 1 and cmd1.count("--data-dir") == 1
+          and cmd1[cmd1.index("--watchlist") + 1] == want_wl and cmd1[cmd1.index("--data-dir") + 1] == want_dd
+          and parsed_ok and (res.get("cmd") or "").count("--watchlist") == 1
+          and (res.get("cmd") or "").count("--data-dir") == 1,
+          str(cmd1)[-260:])
+    time.sleep(0.2)
+
+    # 4) systemd ExecStart 처럼 --watchlist 없이 --data-dir 만 준 경우 — build_config 가 해석된 watchlist 를 runner 에 넘긴다
+    import types
+    bdir = os.path.join(tmp, "cfgdata")
+    os.makedirs(bdir, exist_ok=True)
+    args = types.SimpleNamespace(data_dir=bdir, watchlist=None, mock_base=None, mode="dry",
+                                 verbose=False, no_local_bypass=False)
+    cfg = wd.build_config(args)
+    rcfg = cfg.get("runner")
+    check("#4130 build_config(--data-dir only) — runner.watchlist = data_dir/watchlist.json (None 아님) · cfg.watchlist 와 동일",
+          rcfg is not None and rcfg.watchlist == os.path.join(os.path.abspath(bdir), "watchlist.json")
+          and rcfg.watchlist == cfg.get("watchlist") and rcfg.data_dir == os.path.abspath(bdir),
+          f"runner={getattr(rcfg, 'watchlist', None)} cfg={cfg.get('watchlist')}")
+
+    # 5) 회귀 근거 — --watchlist 없이 부르면 kis_bot 기본값은 앱 폴더의 watchlist.json (데이터 폴더와 다름)
+    bare = kb.parse_args(["--dry-run", "--data-dir", bdir])
+    fixed = kb.parse_args(["--dry-run"] + wd.bot_path_args([], rcfg.watchlist, bdir))
+    check("#4130 회귀 근거 — --watchlist 미전달 시 kis_bot 기본은 앱 폴더(HERE) watchlist.json · 인자 전달 시 데이터 폴더 watchlist.json",
+          os.path.abspath(bare.watchlist) == os.path.join(os.path.abspath(HERE), "watchlist.json")
+          and os.path.abspath(bare.watchlist) != os.path.join(os.path.abspath(bdir), "watchlist.json")
+          and os.path.abspath(fixed.watchlist) == os.path.join(os.path.abspath(bdir), "watchlist.json")
+          and os.path.abspath(fixed.data_dir) == os.path.abspath(bdir), f"bare={bare.watchlist} fixed={fixed.watchlist}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -3920,6 +4010,7 @@ def main():
         t25_strategy_ui_cleanup_3227()
         t26_post_origin_3370()
         t_pr108_followup_3828(run)
+        t_pr4130_botrunner_paths(run)
     finally:
         dash.terminate()
         mock.terminate()
