@@ -4746,7 +4746,7 @@ def _dry_new_position_id(store, td, code, existing=None):
     """#4268: 가상 체결(대시보드 수동·미체결)도 보유 사이클(position_id)을 발급한다.
 
     kis_bot._new_position_id 와 같은 규칙(`pos-{YYYYMMDD}-{code}-{seq}` · meta `position_seq:{td}:{code}`)을 쓴다.
-    이 값이 없으면 가상 봇 루프가 '⚠ 보유 사이클(position_id) 없음 — 방어적으로 새로 부여' 경고를 내고 사후 발급했다.
+    이 값이 없으면 가상 봇 루프가 '보유 사이클(position_id) 없음 — 방어적으로 새로 부여' 경고를 내고 사후 발급했다.
     기존 보유 사이클(부분 매도·추가매수)은 호출부가 그대로 유지하고, 새 사이클(신규 진입·전량 매도 뒤 재매수)만 발급한다.
     """
     if rule_slots is None:
