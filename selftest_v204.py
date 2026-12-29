@@ -1660,8 +1660,8 @@ def t_ui():
               top["modeBtns"] == ["all", "dry", "live", "real"] and top["cmpBtn"]
               and not top["pgTabs"] and top["pgVis"] in ("absent", "none") and not top["inHeader"],
               str(top["modeBtns"]) + " | " + str(top["pgTabs"]) + " | " + str(top["pgVis"]))
-        check("왼쪽 세로 레일 복구 — [메인][매수/매도][설정] + 하단 [버전 정보][다시 켜기][끄기](#4056·#4072·#3487) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
-              top["railVis"] == "flex" and top["railBtns"] == ["메인", "매수/매도", "설정", "버전 정보", "다시 켜기", "끄기"]
+        check("왼쪽 세로 레일 복구 — [메인][전략][설정] + 하단 [버전][켜기][끄기](#4056·#4072·#3487·#4422) 와이드 화면에서 표시 · 페이지 영역 왼쪽",
+              top["railVis"] == "flex" and top["railBtns"] == ["메인", "전략", "설정", "버전", "켜기", "끄기"]
               and top["railOn"] == ["main"] and 40 <= top["railW"] <= 90
               and 0 <= top["railLeft"] < top["pagesLeft"],
               str({k: top[k] for k in ("railVis", "railBtns", "railOn", "railW", "railLeft", "pagesLeft")}))
@@ -3675,11 +3675,11 @@ def t_ui():
                             lines: Math.round(sr.height / lh), sw: s.scrollWidth, cw: s.clientWidth,
                             fit: sr.left >= br.left - 0.5 && sr.right <= br.right + 0.5};
                 })()""")
-                lab_ok = (bool(lab) and lab["txt"] == "매수/매도" and lab["lines"] == 1 and (lab["fit"] if vw >= 1101 else True)
+                lab_ok = (bool(lab) and lab["txt"] == "전략" and lab["lines"] == 1 and (lab["fit"] if vw >= 1101 else True)
                           and lab["sw"] <= lab["cw"] + 1 and "매수전략 · 매도전략" in lab["title"])
-                check(f"#3487 좌측 사이드바 '매수/매도' 1줄 고정 — 줄바꿈·가운데점 없음 · 버튼 폭 안 · title 유지 @ {vw}×{vh}",
+                check(f"#3487·#4422 좌측 사이드바 '전략' 1줄 고정 — 줄바꿈 없음 · 버튼 폭 안 · title 유지 @ {vw}×{vh}",
                       lab_ok, str(lab))
-                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "매수/매도", "설정", "버전 정보", "다시 켜기", "끄기"]
+                in_view = (len(btns) == 6 and [b["t"] for b in btns] == ["메인", "전략", "설정", "버전", "켜기", "끄기"]
                            and all(b["l"] >= 0 and b["r"] <= lay["innerW"] and b["h"] >= 24 and b["w"] >= 40 for b in btns))
                 if vw >= 1101:
                     # 1560px↑ 와이드 세로 레일 · 1101~1559px 축소 세로 레일(같은 왼쪽 자리)
@@ -5791,8 +5791,8 @@ def t_ux_upgrade():
           and 'id="btnServerRestart"' not in head_html and 'id="btnServerStop"' not in head_html and 'id="btnStart"' not in head_html
           and 'id="btnStop"' not in head_html and 'id="srvCtrls"' not in head_html
           and "id=\"btnServerStop\"" not in foot_html
-          and '<span>다시 켜기</span></button>' in html and '<span>끄기</span></button>' in html
-          and '<span>버전 정보</span></button>' in html and '버전 정보 · 업데이트 내역' in html
+          and '<span>켜기</span></button>' in html and '<span>끄기</span></button>' in html
+          and '<span>버전</span></button>' in html and '버전 정보 · 업데이트 내역' in html
           and '>자동매매 시작</button>' in html and '>자동매매 멈추기</button>' in html
           and 'id="runStateHost" hidden' in html and '>전체</span>' in html and '>가상</span>' in html and '>모의</span>' in html and '>실전</span>' in html,
           "")
@@ -6035,10 +6035,10 @@ def t_ux_upgrade():
                     restartTxt: document.getElementById('btnServerRestart').innerText.trim(), stopSrvTxt: document.getElementById('btnServerStop').innerText.trim(),
                     icons: [...rail.querySelectorAll('button')].map(b => !!b.querySelector('svg'))};
         })()""")
-        check("#4056·#4072·#4112·#6727·#6728 서버 버튼·버전 정보가 헤더에서 빠져 좌측 세로 메뉴에서 설정 버튼 바로 아래 세로로 [버전 정보][다시 켜기][끄기] · 구분선·끄기 위 여백(stopGap≥8) · 전 메뉴 단색 선 아이콘",
+        check("#4056·#4072·#4112·#6727·#6728·#4422 서버 버튼·버전 정보가 헤더에서 빠져 좌측 세로 메뉴에서 설정 버튼 바로 아래 세로로 [버전][켜기][끄기] · 구분선·끄기 위 여백(stopGap≥8) · 전 메뉴 단색 선 아이콘",
               hdr["inRail"] and (not hdr["inHeader"]) and hdr["inBottom"] and hdr["orderOk"] and hdr["divider"] and hdr["belowSettings"]
               and (not hdr["bottomAtRailEnd"]) and hdr["stopGap"] >= 8
-              and not hdr["footerHas"] and hdr["verTxt"] == "버전 정보" and hdr["restartTxt"] == "다시 켜기" and hdr["stopSrvTxt"] == "끄기"
+              and not hdr["footerHas"] and hdr["verTxt"] == "버전" and hdr["restartTxt"] == "켜기" and hdr["stopSrvTxt"] == "끄기"
               and all(hdr["icons"]), str(hdr)[:300])
         mods = pg.evaluate("""(async () => {
             /* #3915 CI 안정화: 가짜 실행 상태를 넣고 40ms 뒤에 읽는 동안 3초 /api/state 폴링(refresh → state=__s)이
@@ -11968,11 +11968,11 @@ def t_strategy_cleanup_3227_ui():
             rail: (document.querySelector('#rail button[data-page="strategy"]') || {}).innerText || '',
             pageTab: (document.querySelector('#strategySubtabs button.on') || {}).innerText || ''
         }))()""")
-        check("#3227·#3231·#3487 전략 화면 소탭은 [전략편집, 자금·호가·재매수·멀티 설정] · 옛 조건식 빌더 버튼 없음 · 레일 라벨 '매수/매도' · 제목 '전략편집'",
+        check("#3227·#3231·#3487·#4422 전략 화면 소탭은 [전략편집, 자금·호가·재매수·멀티 설정] · 옛 조건식 빌더 버튼 없음 · 레일 라벨 '전략' · 제목 '전략편집'",
               nav["subs"] == ["전략편집", "자금·호가·재매수·멀티 설정"] and nav["subz"] == ["ez", "strat"]
               and (not nav["ruleBtn"]) and nav["ruleHidden"] and (not nav["ezHidden"])
               and nav["seTitle"].strip() == "전략편집" and nav["pageTab"].strip() == "전략편집"
-              and " ".join(nav["rail"].split()) == "매수/매도",
+              and " ".join(nav["rail"].split()) == "전략",
               str(nav)[:260])
         cl = pg.evaluate("""(() => {
             const host = document.getElementById('ceEzCondList');

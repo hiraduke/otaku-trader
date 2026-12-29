@@ -3704,9 +3704,9 @@ def t25_strategy_ui_cleanup_3227():
           and '"매수전략 · 매도전략 · "' in src and 'ez: "전략편집"' in src
           and "EZTP 전략 편집" not in page_strat,
           "")
-    check("#3487 사이드바 라벨 '매수/매도' 1줄 고정 (12px 유지 · white-space:nowrap로 꺾임 없음 · title에 매수전략 · 매도전략 유지)",
+    check("#3487·#4422 사이드바 라벨 '전략' 1줄 고정 (12px 유지 · white-space:nowrap로 꺾임 없음 · title에 매수전략 · 매도전략 유지)",
           '<button data-page="strategy" title="매수전략 · 매도전략 — 전략편집"' in src
-          and '<span class="rail-oneline">매수/매도</span>' in src
+          and '<span class="rail-oneline">전략</span>' in src
           and '.rail button .rail-oneline{font-size:12px' in src
           and 'white-space:nowrap' in src.split('.rail button .rail-oneline{', 1)[1].split('}', 1)[0],
           "")

@@ -10939,7 +10939,7 @@ input[type=text],input[type=number],input[type=time],input[type=password],select
 .rail button{border:1px solid var(--line2);border-radius:5px;background:transparent;transition:background .12s,color .12s,border-color .12s}
 .rail>button:not(.on):hover{background:#33260f;border-color:var(--amber-line);color:#ffe1b0}
 .rail button.on,.rail button.on:hover{background:#33465e;border-color:#43566d;color:#fff}
-/* #3487: 왼쪽 레일 '전략' 메뉴 라벨을 '매수/매도' 1줄로 고정(좁은 56px 레일 폭에서도 가운데점·글자가 꺾이지 않게 white-space:nowrap) */
+/* #3487→#4422: 왼쪽 레일 '전략' 메뉴 라벨을 1줄로 고정(좁은 56px 레일 폭에서도 글자가 꺾이지 않게 white-space:nowrap) */
 .rail button .rail-oneline{font-size:12px;line-height:1.2;white-space:nowrap;text-align:center;letter-spacing:-.5px}
 @media (min-width:1560px){.rail button .rail-oneline{letter-spacing:-.1px}}
 /* #8452: 버전 정보 드로어 — 좌측 밖에서 우측으로 슬라이딩해 좌측 세로 메뉴 바로 옆에 붙는다(레일을 가리지 않는다). 닫으면 우→좌로 되돌아간다 */
@@ -12283,12 +12283,12 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
   <!-- v2.0.4 (9번): 좌측 사이드바 상단 로고 제거 → 상단 바 맨 왼쪽 헤더 슬롯(#hdrSlot)으로 이동 -->
   <!-- #4112: 각 메뉴 앞에 심플한 단색 선 아이콘(inline SVG 16px, stroke currentColor) -->
   <button data-page="main" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg><span>메인</span></button>
-  <button data-page="strategy" title="매수전략 · 매도전략 — 전략편집"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="rail-oneline">매수/매도</span></button>
+  <button data-page="strategy" title="매수전략 · 매도전략 — 전략편집"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="rail-oneline">전략</span></button>
   <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/></svg><span>설정</span></button>
   <!-- #4072: 버전 정보/업데이트 내역 메뉴를 로고 클릭에서 떼어 내 좌측 세로 메뉴 하단으로 · #4056: 프로그램 다시 켜기/끄기도 여기 하단 구분 영역 -->
   <div class="rail-bottom" id="railBottom" role="group" aria-label="버전 정보 · 프로그램 다시 켜기/끄기">
-    <button type="button" class="rail-ver" id="railVersion" title="버전 정보 / 업데이트 내역 — OTAKU TRADER v__VERSION__"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5h.01"/></svg><span>버전 정보</span></button>
-    <button type="button" class="rail-restart" id="btnServerRestart" title="프로그램 다시 켜기 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>다시 켜기</span></button>
+    <button type="button" class="rail-ver" id="railVersion" title="버전 정보 / 업데이트 내역 — OTAKU TRADER v__VERSION__"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5h.01"/></svg><span>버전</span></button>
+    <button type="button" class="rail-restart" id="btnServerRestart" title="프로그램 다시 켜기 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>켜기</span></button>
     <button type="button" class="rail-stop" id="btnServerStop" title="프로그램 끄기 — 실전·모의·가상 연습 자동매매도 함께 멈춥니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.8a9 9 0 1 0 11.4 0"/></svg><span>끄기</span></button>
   </div>
 </nav>
