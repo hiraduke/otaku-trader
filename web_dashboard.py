@@ -13747,9 +13747,13 @@ __FOUR_SLOT_UI_BODY__
 
 <!-- 종목 찾기(조건검색) — 탭 「검색」「경고」「일일 추천」 + 닫기 × · 경고/일일 추천은 준비 중 자리표시 -->
 <style id="stock-finder-css">
-/* #4822 EZTP 검색 패널 정렬 — #stockFinderMask 만 우측 도킹 패널 (공용 .mask/.modal 무수정) */
-#stockFinderMask{z-index:57;justify-content:flex-end;align-items:stretch;padding:0;background:rgba(4,7,12,.45)}
-#stockFinderMask .sf-modal{width:451px;max-width:100vw;height:100vh;max-height:100vh;border-radius:0;border-top:0;border-right:0;border-bottom:0}
+/* #4993 종목 찾기 패널 — 좌측 관심종목/후보종목 패널(.col-left) 바로 오른쪽에서 우측으로 슬라이딩 (#4822 우측 도킹 → 좌측 관심종목 우측 정렬). #stockFinderMask 만 정렬 (공용 .mask/.modal 무수정) */
+#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:rgba(4,7,12,.45);overflow:hidden}
+#stockFinderMask .sf-modal{width:451px;max-width:calc(100vw - var(--sf-left,0px));height:100vh;max-height:100vh;border-radius:0;border-top:0;border-right:0;border-bottom:0;border-left:1px solid var(--line2);flex:0 0 auto}
+#stockFinderMask.on .sf-modal{animation:sfSlideIn .22s cubic-bezier(.22,.8,.3,1)}
+@keyframes sfSlideIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
+@media (prefers-reduced-motion:reduce){#stockFinderMask.on .sf-modal{animation:none}}
+@media (max-width:640px){#stockFinderMask{left:0}#stockFinderMask .sf-modal{width:100vw;max-width:100vw}}
 #sfEditMask{z-index:58}
 .sf-modal{max-width:860px;width:100%;padding:0;display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 .sf-modal.sf-edit-modal{max-width:1080px}
@@ -30799,8 +30803,23 @@ async function sfDeleteCond(){
     } catch(e){ toast(e.message || "삭제하지 못했습니다", true); }
   }, "", "danger");
 }
+function sfPlacePanel(){
+  // #4993 관심종목/후보종목 패널(.col-left) 바로 오른쪽 경계에 #stockFinderMask 를 붙인다 (mask 가 왼쪽 경계 → .sf-modal 이 왼쪽으로 빠진 자리에서 우측으로 슬라이딩)
+  const m = $("stockFinderMask"); if (!m) return;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  const box = document.querySelector(".col-left");
+  let left = 0;
+  if (box){
+    const r = box.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) left = Math.round(r.right);
+  }
+  if (vw <= 640 || !box || vw - left < 320) left = 0;   // 좁은 화면·1열 배치: 오른쪽 자리가 없으면 화면 왼쪽부터 (640px 이하는 전체 폭)
+  m.style.setProperty("--sf-left", left + "px");
+}
+window.addEventListener("resize", sfPlacePanel);
 async function sfOpen(){
   const m = $("stockFinderMask"); if (!m) return;
+  sfPlacePanel();
   SF.open = true; SF.tab = "search";
   m.classList.add("on"); m.setAttribute("aria-hidden", "false");
   sfSetTab("search");
