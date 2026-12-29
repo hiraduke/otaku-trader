@@ -2349,9 +2349,13 @@ def t_ui():
             const hv = document.getElementById('chHover');
             const htxt = (hv.innerText || '').replace(/\s+/g, ' ').trim();
             const hb = hv.getBoundingClientRect(), bx = document.getElementById('chartBox').getBoundingClientRect();
+            const dtab = document.getElementById('chDailyTab');
+            const hcs3 = getComputedStyle(hv);
             const d3 = {hidden: hv.hidden, text: htxt, left: hv.style.left, top: hv.style.top,
+                        leftPx: parseFloat(hv.style.left), tabR: dtab ? Math.ceil(dtab.getBoundingClientRect().right - bx.left) : 0,
+                        cursor: hcs3.cursor || '', pe: hcs3.pointerEvents || '',
                         boxRelLeft: Math.round(hb.left - bx.left), boxRelTop: Math.round(hb.top - bx.top),
-                        w: Math.round(hb.width), h: Math.round(hb.height), pos: getComputedStyle(hv).position, flexDir: getComputedStyle(hv).flexDirection,
+                        w: Math.round(hb.width), h: Math.round(hb.height), pos: hcs3.position, flexDir: hcs3.flexDirection,
                         otags: [...document.querySelectorAll('#chartOrderLines .col-tag')].map(el => {
                             const r = el.getBoundingClientRect();
                             return {t: el.innerText.replace(/\s+/g, ' ').trim(),
@@ -2393,9 +2397,11 @@ def t_ui():
               and _e2["vwma"] == "#f472b6" and _e2["rsi"] == "#c084fc" and _e2["bb"] == "#e2e8f0"
               and _e2["mig1"] == "#ffffff" and _e2["mig2"] == "#facc15" and _e2["mig3"] == "#22c55e"
               and _e2["custom"] == "#123456", str(_e2))
-        check("#2941 2번 십자선 툴팁 — 좌상단 고정(8px,8px) 세로 반투명 박스(column · 높이 180↑) · 날짜/시·고·저·종/등락%/거래량/거래대금 + BB·MA5·MA20·MA60·VWMA·RSI 전부 · 주문선 라벨 겹침 0",
-              (not _e3["hidden"]) and _e3["pos"] == "absolute" and _e3["left"] == "8px" and _e3["top"] == "8px"
-              and _e3["boxRelLeft"] == 8 and _e3["boxRelTop"] == 8 and _e3["flexDir"] == "column" and _e3["h"] >= 180 and _e3["w"] <= 260
+        check("#2941 2번·#4739 십자선 툴팁 — 좌상단 고정(8px 행 · 왼쪽은 일봉 핸들 오른쪽+4px부터) 세로 반투명 박스(column · 높이 180↑) · 드래그용 pointer-events:auto·cursor:grab · 날짜/시·고·저·종/등락%/거래량/거래대금 + BB·MA5·MA20·MA60·VWMA·RSI 전부 · 주문선 라벨 겹침 0",
+              (not _e3["hidden"]) and _e3["pos"] == "absolute" and _e3["top"] == "8px"
+              and _e3["leftPx"] == max(8, _e3["tabR"] + 4) and _e3["leftPx"] >= _e3["tabR"] + 4
+              and _e3["pe"] == "auto" and _e3["cursor"] == "grab"
+              and _e3["boxRelLeft"] == _e3["leftPx"] and _e3["boxRelTop"] == 8 and _e3["flexDir"] == "column" and _e3["h"] >= 180 and _e3["w"] <= 260
               and all(k in _e3["text"] for k in ("시 ", "고 ", "저 ", "종 ", "거래량", "거래대금", "%", "BB(10,1)", "MA 5", "MA 20", "MA 60", "VWMA(50)", "RSI(14)"))
               and re.search(r"^\d{4}\.\d{2}\.\d{2} ", _e3["text"]) is not None
               and not any(o["overlap"] for o in _e3["otags"]), str(_e3)[:420])
@@ -8998,7 +9004,7 @@ def t_ui_polish_1800():
             rt.click(); const colTxt = rt.textContent.trim(), colSvg = !!rt.querySelector('svg.rsi-chev');
             rt.click(); const backTxt = rt.textContent.trim(), collapsedBack = !!CH.rsiCollapsed;
             const hv = q('#chHover'), hcs = getComputedStyle(hv);
-            const hover = {us: hcs.userSelect || '', pe: hcs.pointerEvents || '', wus: hcs.getPropertyValue('-webkit-user-select') || ''};
+            const hover = {us: hcs.userSelect || '', pe: hcs.pointerEvents || '', wus: hcs.getPropertyValue('-webkit-user-select') || '', cursor: hcs.cursor || ''};
             const orig = JSON.parse(JSON.stringify(CH.inds));
             CH.inds = orig.map(i => i.type === 'rsi' ? Object.assign({}, i, {enabled: false}) : i);
             renderIndLegend(); drawChart();
@@ -9030,8 +9036,9 @@ def t_ui_polish_1800():
               and chr["expSvg"] and chr["colSvg"] and chr["collapsedBack"] is False and chr["chipAdj"] is True
               and abs(chr["rtR"]["y"] - chr["rsiChipR"]["y"]) <= 8 and chr["rtR"]["x"] >= chr["rsiChipR"]["x"] + chr["rsiChipR"]["w"] - 1,
               str({k: chr.get(k) for k in ("expTxt", "colTxt", "expSvg", "chipAdj", "rsiChipR", "rtR")})[:320])
-        check("#4969~#4973 차트 캔들 정보 박스(호버 OHLC) 텍스트 선택 파란 배경 방지 — user-select:none · -webkit-user-select:none · pointer-events:none",
-              chr["hover"]["us"] == "none" and chr["hover"]["pe"] == "none" and chr["hover"]["wus"] == "none"
+        check("#4969~#4973·#4739 차트 캔들 정보 박스(호버 OHLC) 텍스트 선택 파란 배경 방지 — user-select:none · -webkit-user-select:none · #4739 드래그 이동을 위한 pointer-events:auto·cursor:grab",
+              chr["hover"]["us"] == "none" and chr["hover"]["pe"] == "auto" and chr["hover"]["wus"] == "none"
+              and chr["hover"]["cursor"] == "grab"
               and re.search(r"\.ch-info\.ch-info-float\{[^}]*user-select:none", open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()) is not None,
               str(chr.get("hover"))[:220])
         # #4978·#4981 모든 지표 선 굵기 하한 0.3 · 0.1 단위 입력 · 실제 캔버스 lineWidth 0.3 렌더
@@ -9520,36 +9527,43 @@ def t_owner_feedback_1223_ui():
 
             st, w_before, _ = jreq("/api/watchlist")
             before_bytes = open(wl_path, "rb").read()
-            pg.click("#btnClearSwing")
-            time.sleep(0.45)
-            modal = pg.evaluate("""(() => {
-                const m = document.getElementById('mask');
-                const body = document.getElementById('mBody'), title = document.getElementById('mTitle');
-                return {vis: !!m && m.classList.contains('on'), title: title ? title.innerText.trim() : '',
-                        body: body ? body.innerText : '', ok: document.getElementById('mOk').innerText.trim(),
-                        cancelVis: !document.getElementById('mCancel').hidden};
-            })()""")
             n_sw = len([x for x in (w_before.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"])
             n_keep = len([x for x in (w_before.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"
                           and str(x.get("code") or "").upper() in held_set])
-            check("#5577·#5580·#5595~#5599 스윙 전체 삭제 확인창 — 섹션(스윙)·전체 건수·삭제/제외 건수·보유·자동매매 제외 안내(이름 포함)·취소 버튼",
-                  modal["vis"] and modal["title"] == "스윙 전체 삭제"
-                  and f"스윙 관심종목 {n_sw}종목" in modal["body"]
-                  and f"이번에 삭제: {n_sw - n_keep}종목" in modal["body"]
-                  and f"보유·자동매매 중인 {n_keep}종목은 안전하게 제외되어 남습니다" in modal["body"]
-                  and "해성에어로보틱스" in modal["body"]
-                  and "스윙 섹션만" in modal["body"] and "취소하면 아무것도 바뀌지 않습니다" in modal["body"]
-                  and modal["cancelVis"] and "삭제" in modal["ok"],
-                  str(modal)[:360])
-            pg.click("#mCancel")
+            pg.click("#btnClearSwing")
+            time.sleep(0.8)
+            clear_ui = pg.evaluate("""(() => {
+                const m = document.getElementById('mask');
+                const t = document.getElementById('toast');
+                const b = document.getElementById('btnClearSwing');
+                return {maskOn: !!m && m.classList.contains('on'),
+                        toast: t ? t.innerText.trim() : '',
+                        btnHidden: b ? b.hidden : null,
+                        cntSw: (document.getElementById('cntSwing') || {}).textContent};
+            })()""")
+            st, w_after, _ = jreq("/api/watchlist")
+            after_sw = [x for x in (w_after.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"]
+            after_sc = [x for x in (w_after.get("symbols") or []) if x.get("strategy") == "scalp"]
+            check("#4784·#4785·#4789 스윙 전체 삭제 — 확인 모달·4줄 안내 없이 클릭 즉시 실행(mask off) · 보유·자동매매 제외 후 스윙 삭제 · 결과 토스트에 삭제·유지 건수 · 삭제 후 버튼 숨김",
+                  clear_ui["maskOn"] is False
+                  and f"스윙 관심종목 {n_sw - n_keep}종목을 삭제했습니다" in clear_ui["toast"]
+                  and (f"보유·자동매매 {n_keep}종목은 유지했습니다" in clear_ui["toast"] if n_keep else True)
+                  and len(after_sw) == n_keep and all(str(x.get("code") or "").upper() in held_set for x in after_sw)
+                  and len(after_sc) == len(scalp_before)
+                  and (clear_ui["btnHidden"] is True if n_keep == 0 else clear_ui["btnHidden"] is False)
+                  and clear_ui["cntSw"] == str(n_keep), 
+                  str(clear_ui)[:360] + f" after_sw={len(after_sw)} n_keep={n_keep}")
+            _src4789 = open(DASH, encoding="utf-8").read()
+            check("#4784·#4785·#4789 정적 — 스윙/단타 전체 삭제 확인 모달(openWatchlistClearConfirm) 제거 · 클릭 즉시 실행(clearWatchlistSection) + 결과 토스트 · 다른 전체 삭제 버튼도 같은 핸들러",
+                  "openWatchlistClearConfirm" not in _src4789 and "function clearWatchlistSection(strategy){" in _src4789
+                  and "ask(`${secName} 전체 삭제`" not in _src4789 and "취소하면 아무것도 바뀌지 않습니다" not in _src4789
+                  and "이 섹션만 대상으로 합니다" not in _src4789
+                  and 'document.querySelectorAll("[data-wl-clear]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); clearWatchlistSection(b.dataset.wlClear); }; });' in _src4789,
+                  "")
+            # 이어지는 서버 clear 테스트를 위해 UI 삭제 직전 파일 상태로 되돌린다
+            open(wl_path, "wb").write(before_bytes)
+            pg.evaluate("loadWatchlist()")
             time.sleep(0.5)
-            after_bytes = open(wl_path, "rb").read()
-            st, w_cancel, _ = jreq("/api/watchlist")
-            mask_on = pg.evaluate("document.getElementById('mask').classList.contains('on')")
-            check("#5595·#5599 전체 삭제 확인창 [취소] → 상태 100% 그대로 (watchlist.json 바이트 불변 · 종목 목록 동일 · 모달 닫힘)",
-                  after_bytes == before_bytes and not mask_on
-                  and [x.get("code") for x in (w_cancel.get("symbols") or [])] == [x.get("code") for x in (w_before.get("symbols") or [])],
-                  f"bytes_same={after_bytes == before_bytes} mask={mask_on}")
 
             # 3) #5577·#5580·#5595~#5599 서버 전체 삭제 — 보유·자동매매 제외, 다른 섹션 보존
             swing_keep = [x for x in swing_before if str(x.get("code") or "").upper() in held_set]
@@ -13250,6 +13264,231 @@ def t_orderbook_4403_4411_ui():
         except Exception: pass
 
 
+def t_daily_panel_4739_ui():
+    print("\n[15-e] #4739 일봉 패널 상단 문구 제거(높이 정렬)·폭 드래그·호버 정보창 왼쪽 잘림/드래그·일봉 확장 핸들 통일")
+    src = open(DASH, encoding="utf-8").read()
+    check("#4739 정적 — 일봉 상단 문구 줄·× 버튼·종목 문구 제거(높이를 메인 차트와 같은 H·top:2px로 정렬) · 폭 드래그(localStorage) · 경계 리사이즈 손잡이 · 관심종목 > 핸들과 같은 스타일의 확장/접기 핸들 · 호버 정보창 클램프/드래그",
+          'class="ch-daily-head"' not in src and 'id="dChartSym"' not in src and 'id="dChartClose"' not in src
+          and '#dChart{position:absolute;left:0;top:2px;display:block}' in src
+          and 'const _boxH = Math.round(box.clientHeight - 8);' in src
+          and 'class="ch-daily-handle" id="chDailyTab"' in src
+          and '.ch-daily-handle{position:absolute;left:0;top:0;width:18px;height:46px;' in src
+          and '.ch-daily-resize{position:absolute;top:0;right:-5px;bottom:0;width:10px;cursor:ew-resize;' in src
+          and 'const DCH_W = {KEY: "kisDashDailyDrawerW"' in src and 'function chDailyApplyWidth(w, save){' in src
+          and 'function chDailyPlaceHandle(){' in src and 'function chartInfoMinLeft(){' in src
+          and 'function chartInfoClamp(x, y){' in src and 'function chartInfoApplyPos(){' in src
+          and '(function bindChartInfoDrag(){' in src
+          and '.ch-info.ch-info-float.dragging{cursor:grabbing;' in src
+          and 'pointer-events:auto;cursor:grab;touch-action:none;user-select:none' in src
+          and 'if (ev.detail === 0) chDailySetOpen(!DCH._open);' in src
+          and 'ev.relatedTarget === hv || (hv.contains && hv.contains(ev.relatedTarget))' in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("setModeQuiet('dry')")
+        time.sleep(0.2)
+        pg.evaluate("localStorage.removeItem('kisDashDailyDrawer'); localStorage.removeItem('kisDashDailyDrawerW');")
+        pg.evaluate("selectSymbol('%s')" % CODE)
+        pg.wait_for_function("CH.data && CH.symbol==='%s' && CH.data.bars && CH.data.bars.length>50" % CODE, timeout=20000)
+        pg.wait_for_function("DCH.data && DCH.data.bars && DCH.data.bars.length>50", timeout=20000)
+        time.sleep(0.5)
+
+        s0 = pg.evaluate(r"""(() => {
+            const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {x:+b.x.toFixed(1), y:+b.y.toFixed(1), w:+b.width.toFixed(1), h:+b.height.toFixed(1), r:+b.right.toFixed(1)}; };
+            const tab = document.getElementById('chDailyTab'), rh = document.getElementById('btnRetDrawer'), dr = document.getElementById('chDailyDrawer'), box = document.getElementById('chartBox'), grid = document.querySelector('.hts-grid');
+            const ts = getComputedStyle(tab), rs = getComputedStyle(rh);
+            return {open: DCH._open, tab: R(tab), rh: R(rh), dr: R(dr), box: R(box), grid: R(grid),
+                    tabExp: tab.getAttribute('aria-expanded'), head: !!document.querySelector('.ch-daily-head'),
+                    style: {w: ts.width, h: ts.height, radius: ts.borderRadius, bg: ts.backgroundColor, border: ts.borderTopColor, color: ts.color, fw: ts.fontWeight, cur: ts.cursor},
+                    rstyle: {w: rs.width, h: rs.height, radius: rs.borderRadius, bg: rs.backgroundColor, border: rs.borderTopColor, color: rs.color, fw: rs.fontWeight, cur: rs.cursor},
+                    tabTitle: tab.title, chev: (document.getElementById('dChartChev')||{}).textContent || ''};
+        })()""")
+        check("#4739 닫힘(1440) — 상단 문구 줄 없음 · 일봉 확장 핸들은 18×46 작은 경계선 버튼(관심종목 > 핸들과 같은 크기·모양·색·굵기) · 차트 상자 왼쪽 경계에 붙어 있고 툴팁에 '일봉' 포함 · 닫힌 드로어는 완전히 숨김",
+              s0["open"] is False and s0["head"] is False and s0["tabExp"] == "false"
+              and abs(s0["tab"]["w"] - 18) <= 0.6 and abs(s0["tab"]["h"] - 46) <= 0.6
+              and abs(s0["tab"]["w"] - s0["rh"]["w"]) <= 0.6 and abs(s0["tab"]["h"] - s0["rh"]["h"]) <= 0.6
+              and s0["style"] == s0["rstyle"]
+              and abs(s0["tab"]["x"] - s0["grid"]["x"]) <= 1.0
+              and s0["tab"]["x"] <= s0["box"]["x"] + 1.0 and s0["tab"]["r"] <= s0["box"]["x"] + 20.0
+              and "일봉" in s0["tabTitle"] and "폭" in s0["tabTitle"]
+              and s0["dr"]["r"] <= s0["box"]["x"] + 1.0
+              and s0["chev"] == ">",
+              str({k: s0.get(k) for k in ("tab", "rh", "dr", "grid", "box", "style", "rstyle", "tabTitle", "chev")})[:420])
+
+        # 열기 — 핸들 클릭
+        pg.click("#chDailyTab")
+        time.sleep(0.6)
+        s1 = pg.evaluate(r"""(() => {
+            const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {x:+b.x.toFixed(1), y:+b.y.toFixed(1), w:+b.width.toFixed(1), h:+b.height.toFixed(1), r:+b.right.toFixed(1)}; };
+            const tab = document.getElementById('chDailyTab'), dr = document.getElementById('chDailyDrawer'), box = document.getElementById('chartBox');
+            const dg = DCH._geom || {}, cg = CH._geom || {};
+            const cvr = document.getElementById('chart').getBoundingClientRect(), dcv = document.getElementById('dChart'), dcvr = dcv.getBoundingClientRect();
+            return {open: DCH._open, tabExp: tab.getAttribute('aria-expanded'), chev: (document.getElementById('dChartChev')||{}).textContent || '',
+                    tab: R(tab), dr: R(dr), box: R(box), cvr: R(document.getElementById('chart')), dcvr: R(dcv), head: !!document.querySelector('.ch-daily-head'),
+                    align: {H: [cg.H, dg.H], panR: [cg.panR && cg.panR.y, dg.panR && dg.panR.y], panM: [cg.panM && cg.panM.y, dg.panM && dg.panM.y], panV: [cg.panV && cg.panV.y, dg.panV && dg.panV.y],
+                            panRh: [cg.panR && cg.panR.h, dg.panR && dg.panR.h], panMh: [cg.panM && cg.panM.h, dg.panM && dg.panM.h], panVh: [cg.panV && cg.panV.h, dg.panV && dg.panV.h],
+                            topGap: Math.abs((cg.panR ? cg.panR.y : 0) - (dg.panR ? dg.panR.y : 0)), canvasTop: Math.abs(cvr.y - dcvr.y), canvasH: Math.abs(cvr.height - dcvr.height)},
+                    nBars: (DCH.data && DCH.data.bars || []).length, dN: dg.N, tabTitle: tab.title};
+        })()""")
+        check("#4739 열림(1440) — 클릭으로 열림(폭 260~320) · 핸들이 패널 오른쪽 경계 가운데로 이동(중심=드로어 right ±1) · <> 전환 · 상단 문구 줄 없음 · 일봉 RSI·캔들·거래대금 3단이 메인 차트와 같은 H·같은 y좌표·같은 캔버스 top/height로 정렬",
+              s1["open"] is True and s1["tabExp"] == "true" and s1["chev"] == "<" and s1["head"] is False
+              and 260 <= s1["dr"]["w"] <= 320
+              and abs((s1["tab"]["x"] + s1["tab"]["r"]) / 2 - (s1["dr"]["r"] - 0.5)) <= 1.5
+              and s1["align"]["H"][0] == s1["align"]["H"][1] and s1["align"]["H"][0] >= 250
+              and s1["align"]["panR"][0] == s1["align"]["panR"][1] and s1["align"]["panM"][0] == s1["align"]["panM"][1] and s1["align"]["panV"][0] == s1["align"]["panV"][1]
+              and s1["align"]["panRh"][0] == s1["align"]["panRh"][1] and s1["align"]["panMh"][0] == s1["align"]["panMh"][1] and s1["align"]["panVh"][0] == s1["align"]["panVh"][1]
+              and s1["align"]["topGap"] <= 0.01 and s1["align"]["canvasTop"] <= 0.5 and s1["align"]["canvasH"] <= 0.5
+              and s1["nBars"] >= 200 and 20 <= s1["dN"] <= 60,
+              str({k: s1.get(k) for k in ("open", "tabExp", "chev", "tab", "dr", "align", "nBars", "dN")})[:460])
+
+        # 폭 드래그 — 핸들을 +60px 끌면 폭이 약 60px 늘고 localStorage에 저장
+        tb = pg.evaluate("(()=>{const b=document.getElementById('chDailyTab').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()")
+        w0 = s1["dr"]["w"]
+        pg.mouse.move(tb["x"], tb["y"]); pg.mouse.down(); pg.mouse.move(tb["x"] + 30, tb["y"], steps=3); pg.mouse.move(tb["x"] + 60, tb["y"], steps=3); pg.mouse.up()
+        time.sleep(0.4)
+        s2 = pg.evaluate("(() => { const dr=document.getElementById('chDailyDrawer'), tab=document.getElementById('chDailyTab'), box=document.getElementById('chartBox'); const tr=tab.getBoundingClientRect(), drr=dr.getBoundingClientRect(); return {w:dr.offsetWidth, open:DCH._open, saved:localStorage.getItem('kisDashDailyDrawerW'), tabCx:(tr.x+tr.right)/2, drR:drr.right, dW: +((drr.width).toFixed(1)), dboxW: Math.round(document.getElementById('dChartBox').clientWidth), cur: DCH_W.cur}; })()")
+        check("#4739 폭 드래그 — 핸들을 오른쪽 60px 끌면 패널 폭이 ≈60px 늘고 핸들도 패널 오른쪽 경계로 따라 이동 · localStorage(kisDashDailyDrawerW) 저장 · 일봉 캔버스 폭 재그림",
+              s2["open"] is True and abs(s2["w"] - (w0 + 60)) <= 2 and abs(s2["tabCx"] - (s2["drR"] - 0.5)) <= 1.5
+              and str(s2["saved"]) == str(s2["cur"]) and s2["cur"] == s2["w"]
+              and abs(s2["dboxW"] - (s2["w"] - 2)) <= 2,
+              str({"w0": w0, "s2": s2})[:300])
+
+        # 최대/최소 클램프
+        wmaxsaved = s2["w"]
+        tb = pg.evaluate("(()=>{const b=document.getElementById('chDailyTab').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()")
+        pg.mouse.move(tb["x"], tb["y"]); pg.mouse.down(); pg.mouse.move(tb["x"] + 2000, tb["y"], steps=6); pg.mouse.up(); time.sleep(0.35)
+        s3 = pg.evaluate("(() => { const dr=document.getElementById('chDailyDrawer'), box=document.getElementById('chartBox'); return {w:dr.offsetWidth, maxFromBox: Math.round(box.clientWidth*0.62), saved:localStorage.getItem('kisDashDailyDrawerW')}; })()")
+        tb = pg.evaluate("(()=>{const b=document.getElementById('chDailyTab').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()")
+        pg.mouse.move(tb["x"], tb["y"]); pg.mouse.down(); pg.mouse.move(tb["x"] - 2000, tb["y"], steps=8); pg.mouse.up(); time.sleep(0.35)
+        s4 = pg.evaluate("(() => { const dr=document.getElementById('chDailyDrawer'); return {w:dr.offsetWidth, saved:localStorage.getItem('kisDashDailyDrawerW'), open:DCH._open}; })()")
+        check("#4739 폭 클램프 — 오른쪽 끝까지 끌어도 최대(≤620px·차트 폭 62%)로 제한 · 왼쪽 끝까지 줄여도 최소 200px 아래로 줄지 않음(드래그 중 클릭 토글과 간섭 없음)",
+              s3["w"] <= min(620, s3["maxFromBox"]) + 1 and s3["w"] >= 300 and s4["w"] == 200 and s4["open"] is True
+              and str(s3["saved"]) == str(s3["w"]) and str(s4["saved"]) == "200",
+              str({"s3": s3, "s4": s4})[:260])
+
+        # 새로고침 유지 — 저장된 폭(200)이 다시 열 때도 적용
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.0)
+        pg.evaluate("setModeQuiet('dry')"); time.sleep(0.2)
+        pg.evaluate("selectSymbol('%s')" % CODE)
+        pg.wait_for_function("CH.data && CH.symbol==='%s' && CH.data.bars && CH.data.bars.length>50" % CODE, timeout=20000)
+        time.sleep(0.4)
+        pg.evaluate("chDailySetOpen(true)"); time.sleep(0.55)
+        s5 = pg.evaluate("(() => { const dr=document.getElementById('chDailyDrawer'), tab=document.getElementById('chDailyTab'); const tr=tab.getBoundingClientRect(), drr=dr.getBoundingClientRect(); return {w:dr.offsetWidth, open:DCH._open, saved:localStorage.getItem('kisDashDailyDrawerW'), tabCx:(tr.x+tr.right)/2, drR:drr.right}; })()")
+        check("#4739 새로고침 유지 — 저장된 폭(200px)으로 다시 열리고 핸들도 그 오른쪽 경계에 놓임",
+              s5["open"] is True and s5["w"] == 200 and s5["saved"] == "200" and abs(s5["tabCx"] - (s5["drR"] - 0.5)) <= 1.5, str(s5)[:240])
+        pg.evaluate("localStorage.removeItem('kisDashDailyDrawerW'); DCH_W.saved=null; chDailyApplyWidth(null, false); chDailySetOpen(false);")
+        time.sleep(0.5)
+
+        # 호버 정보창 — 기본 위치가 일봉 핸들 오른쪽 바깥이라 안 잘림 · 드래그 이동 · 경계 클램프 · 더블클릭 복귀
+        hv0 = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('chart'), r = cv.getBoundingClientRect(), g = CH._geom;
+            cv.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + g.PL + 80, clientY: r.top + g.panM.y + 60, bubbles: true}));
+            const hv = document.getElementById('chHover'), b = hv.getBoundingClientRect(), box = document.getElementById('chartBox').getBoundingClientRect();
+            const tab = document.getElementById('chDailyTab').getBoundingClientRect();
+            return {hidden: hv.hidden, left: hv.style.left, top: hv.style.top, leftPx: parseFloat(hv.style.left),
+                    hvLeft: +b.left.toFixed(1), hvRight: +b.right.toFixed(1), hvTop: +b.top.toFixed(1), hvBottom: +b.bottom.toFixed(1),
+                    tabRight: +tab.right.toFixed(1), boxLeft: +box.left.toFixed(1), boxRight: +box.right.toFixed(1), boxBottom: +box.bottom.toFixed(1),
+                    tabR: Math.ceil(tab.right - box.left), pe: getComputedStyle(hv).pointerEvents, cur: getComputedStyle(hv).cursor};
+        })()""")
+        check("#4739 호버 정보창 기본 위치 — 닫힌 일봉 핸들(오른쪽 83px)에 가리지 않게 왼쪽 = 핸들 right+4px · top 8px · 차트 안쪽 · 드래그용 pointer-events:auto·cursor:grab",
+              hv0["hidden"] is False and hv0["leftPx"] == hv0["tabR"] + 4 and hv0["top"] == "8px"
+              and hv0["hvLeft"] >= hv0["tabRight"] - 0.5 and hv0["hvRight"] <= hv0["boxRight"] and hv0["hvBottom"] <= hv0["boxBottom"]
+              and hv0["pe"] == "auto" and hv0["cur"] == "grab",
+              str(hv0)[:380])
+        # 마우스로 정보창을 잡아 +90,+30 이동
+        hb = pg.evaluate("(()=>{const b=document.getElementById('chHover').getBoundingClientRect();return {x:b.x+40,y:b.y+14};})()")
+        pg.mouse.move(hb["x"], hb["y"]); pg.mouse.down(); pg.mouse.move(hb["x"] + 45, hb["y"] + 15, steps=3); pg.mouse.move(hb["x"] + 90, hb["y"] + 30, steps=3); pg.mouse.up()
+        time.sleep(0.35)
+        hv1 = pg.evaluate("({hidden: chHover.hidden, left: chHover.style.left, top: chHover.style.top, pos: CH.hoverPos, cls: chHover.className, cur: getComputedStyle(chHover).cursor})")
+        check("#4739 정보창 드래그 이동 — 잡아서 +90,+30px 끌으면 그 자리로 이동(왼쪽 +90·위 +30 · 드래그 끝나면 dragging 클래스 제거 · grab 커서)",
+              hv1["hidden"] is False and hv1["pos"] is not None
+              and abs(float(hv1["left"].replace("px", "")) - (hv0["leftPx"] + 90)) <= 3
+              and abs(float(hv1["top"].replace("px", "")) - 38) <= 3
+              and "dragging" not in hv1["cls"] and hv1["cur"] == "grab", str(hv1)[:260])
+        # 왼쪽/위로 한참 끌어도 경계 밖으로 못 나감 (포인터 이벤트를 직접 보내 차트 밖 mouseleave 없이 클램프만 확인)
+        hv2 = pg.evaluate(r"""(() => {
+            const hv = document.getElementById('chHover'), r = hv.getBoundingClientRect();
+            const x0 = r.left + 40, y0 = r.top + 14;
+            hv.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: x0, clientY: y0, pointerId: 91, button: 0}));
+            hv.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: x0 - 2000, clientY: y0 - 2000, pointerId: 91}));
+            hv.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, clientX: x0 - 2000, clientY: y0 - 2000, pointerId: 91}));
+            return {hidden: hv.hidden, leftPx: parseFloat(hv.style.left), topPx: parseFloat(hv.style.top), pos: CH.hoverPos, cls: hv.className,
+                    tabR: Math.ceil(document.getElementById('chDailyTab').getBoundingClientRect().right - document.getElementById('chartBox').getBoundingClientRect().left)};
+        })()""")
+        time.sleep(0.25)
+        check("#4739 정보창 경계 클램프 — 왼쪽/위로 한참 끌어도 왼쪽은 일봉 핸들 오른쪽+4px · 위는 8px 아래로 못 나감(차트 왼쪽 경계 밖으로 잘림 0) · 드래그 끝나면 dragging 클래스 제거",
+              hv2["hidden"] is False and hv2["leftPx"] == hv2["tabR"] + 4 and hv2["topPx"] == 8 and hv2["pos"] == {"x": hv2["leftPx"], "y": 8} and "dragging" not in hv2["cls"], str(hv2)[:240])
+        # 더블클릭 → 기본 위치 복귀
+        pg.evaluate("document.getElementById('chHover').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))")
+        time.sleep(0.3)
+        hv3 = pg.evaluate("({hidden: chHover.hidden, left: chHover.style.left, top: chHover.style.top, pos: CH.hoverPos})")
+        check("#4739 정보창 더블클릭 — 기본 위치(핸들 오른쪽+4px, 8px)로 복귀 · hoverPos 초기화",
+              hv3["hidden"] is False and hv3["left"] == hv0["left"] and hv3["top"] == "8px" and hv3["pos"] is None, str(hv3)[:200])
+        # 열린 일봉 패널을 피해 오른쪽부터 표시
+        pg.evaluate("chDailySetOpen(true)"); time.sleep(0.55)
+        hv4 = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('chart'), r = cv.getBoundingClientRect(), g = CH._geom;
+            cv.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + g.PL + 700, clientY: r.top + g.panM.y + 80, bubbles: true}));
+            const hv = document.getElementById('chHover'), b = hv.getBoundingClientRect(), dr = document.getElementById('chDailyDrawer').getBoundingClientRect();
+            return {hidden: hv.hidden, leftPx: parseFloat(hv.style.left), hvLeft: +b.left.toFixed(1), drRight: +dr.right.toFixed(1)};
+        })()""")
+        check("#4739 정보창 — 일봉 패널이 열려 있으면 열린 패널 오른쪽(+6px)부터 표시되어 패널에 가리지 않음",
+              hv4["hidden"] is False and hv4["leftPx"] >= (hv4["drRight"] - hv0["boxLeft"]) + 6 - 0.01 and hv4["hvLeft"] >= hv4["drRight"] + 5, str(hv4)[:240])
+        check("#4739 Playwright 페이지 오류 0건(1440)", not errs, str(errs[:3])[:200])
+        pg.close()
+
+        # 넓은 화면(≥1560): 닫힌 일봉 핸들이 위 관심종목 > 핸들과 같은 수직 경계선에 일직선으로 정렬
+        pg2 = b.new_page(viewport={"width": 1680, "height": 1050}, locale="ko-KR")
+        errs2 = []
+        pg2.on("pageerror", lambda e: errs2.append("pageerror:" + str(e)))
+        pg2.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg2.evaluate("setModeQuiet('dry')")
+        time.sleep(0.2)
+        pg2.evaluate("selectSymbol('%s')" % CODE)
+        pg2.wait_for_function("CH.data && CH.symbol==='%s' && CH.data.bars && CH.data.bars.length>50" % CODE, timeout=20000)
+        time.sleep(0.5)
+        w0 = pg2.evaluate(r"""(() => { const R=e=>{const b=e.getBoundingClientRect();return {x:+b.x.toFixed(1), r:+b.right.toFixed(1), w:+b.width.toFixed(1), h:+b.height.toFixed(1)};};
+            const tab=document.getElementById('chDailyTab'), rh=document.getElementById('btnRetDrawer');
+            return {tab:R(tab), rh:R(rh), open:DCH._open}; })()""")
+        check("#4739 넓은 화면(1680) — 닫힌 일봉 확장 핸들이 위 관심종목 > 핸들과 같은 x·같은 폭·같은 높이로 같은 수직 경계선에 정렬",
+              w0["open"] is False and abs(w0["tab"]["x"] - w0["rh"]["x"]) <= 1.0 and abs(w0["tab"]["r"] - w0["rh"]["r"]) <= 1.0
+              and abs(w0["tab"]["w"] - w0["rh"]["w"]) <= 0.6 and abs(w0["tab"]["h"] - w0["rh"]["h"]) <= 0.6, str(w0)[:260])
+        pg2.click("#chDailyTab"); time.sleep(0.6)
+        w1 = pg2.evaluate(r"""(() => { const R=e=>{const b=e.getBoundingClientRect();return {x:+b.x.toFixed(1), r:+b.right.toFixed(1), w:+b.width.toFixed(1)};};
+            const tab=document.getElementById('chDailyTab'), dr=document.getElementById('chDailyDrawer');
+            const dg=DCH._geom||{}, cg=CH._geom||{}; return {open:DCH._open, tab:R(tab), dr:R(dr), H:[cg.H, dg.H], panY:[cg.panM&&cg.panM.y, dg.panM&&dg.panM.y]}; })()""")
+        check("#4739 넓은 화면(1680) 열림 — 핸들이 패널 오른쪽 경계로 이동 · 일봉 3단 높이가 메인 차트와 동일",
+              w1["open"] is True and abs((w1["tab"]["x"] + w1["tab"]["r"]) / 2 - (w1["dr"]["r"] - 0.5)) <= 1.5
+              and w1["H"][0] == w1["H"][1] and w1["panY"][0] == w1["panY"][1], str(w1)[:240])
+        check("#4739 Playwright 페이지 오류 0건(1680)", not errs2, str(errs2[:3])[:200])
+        pg2.close()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        check("#4739 일봉 패널·정보창 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try: b.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -13307,6 +13546,7 @@ def main():
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()
         t_strategy_cleanup_3227_ui()
+        t_daily_panel_4739_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)

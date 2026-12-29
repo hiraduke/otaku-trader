@@ -3720,15 +3720,20 @@ def t9_daily_drawer_4144():
     """#4144 좌측 슬라이딩 일봉(D) 패널(메인 동일 렌더러·타점 표시·종목 연동) + 좌측 패딩 잘림 수정(PL 4→30)."""
     print("\n[9] #4144 좌측 슬라이딩 일봉(D) 패널 · 좌측 패딩 잘림 수정 — 정적 · 1440 실화면(닫힘→열림→종목변경→닫힘→390)")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#4144 정적 — 일봉 패널 DOM/CSS/상태(DCH) · drawChart({daily:true}) 같은 렌더러 재사용 · 종목 변경 시 /api/chart?tf=D 재조회",
+    check("#4144·#4739 정적 — 일봉 패널 DOM/CSS/상태(DCH) · drawChart({daily:true}) 같은 렌더러 재사용 · 종목 변경 시 /api/chart?tf=D 재조회 · 상단 문구 줄 제거 · 관심종목 > 핸들과 같은 확장/접기 핸들 · 폭 드래그",
           all(k in src for k in (
               'id="chDailyDrawer"', 'id="chDailyTab"', 'id="dChart"', 'id="dChartBox"',
               ".ch-daily-drawer{position:absolute;left:0;top:0;bottom:0;width:clamp(272px,24%,320px)",
-              ".ch-daily-drawer.open{transform:translateX(0)", "writing-mode:vertical-rl",
+              ".ch-daily-drawer.open{transform:translateX(0)",
+              'class="ch-daily-handle" id="chDailyTab"', '.ch-daily-handle{position:absolute;left:0;top:0;width:18px;height:46px;',
+              '.ch-daily-resize{position:absolute;top:0;right:-5px;bottom:0;width:10px;cursor:ew-resize;',
+              '#dChart{position:absolute;left:0;top:2px;display:block}',
               "const DCH = {data:null", "function _chMain(){ return CH; }",
               "function drawChart(opt){", "const __daily = !!opt.daily;", "const CH = __daily ? DCH : _chMain();",
               "drawChart({daily:true});", "async function loadDailyDrawer(code){",
-              "&mode=${mode}&days=2500&tf=D`", "getIndSeries(it, CH)", "chDailySetOpen(!DCH._open)"))
+              "&mode=${mode}&days=2500&tf=D`", "getIndSeries(it, CH)", "chDailySetOpen(!DCH._open)",
+              "function chDailyApplyWidth(w, save){", "function chDailyPlaceHandle(){"))
+          and 'class="ch-daily-head"' not in src and 'id="dChartSym"' not in src and 'id="dChartClose"' not in src
           and 'drawDailyDrawer(); } catch(e){}   // #4144' in src
           and 'loadDailyDrawer(code); } catch(e){}   // #4144' in src,
           "")
@@ -3842,6 +3847,7 @@ def t9_daily_drawer_4144():
             const R = e => { const b = e.getBoundingClientRect(); return {x:+b.x.toFixed(1), y:+b.y.toFixed(1), w:+b.width.toFixed(1), h:+b.height.toFixed(1), r:+b.right.toFixed(1)}; };
             const box = q('#chartBox'), cv = q('#chart'), dr = q('#chDailyDrawer'), tab = q('#chDailyTab');
             const g = CH._geom || {}, dg = DCH._geom || {};
+            const gr = q('.hts-grid').getBoundingClientRect();
             // 메인 캔버스 첫 잉크 열(배경 포함) — PL=30 이면 x=30 부터 칠해진다
             const ctx = cv.getContext('2d'); const W = cv.width, H = cv.height;
             const im = ctx.getImageData(0, 0, W, H).data;
@@ -3857,27 +3863,27 @@ def t9_daily_drawer_4144():
                     box: R(box), cv: R(cv), dr: R(dr), tab: R(tab), open: dr.classList.contains('open'), tabExp: tab.getAttribute('aria-expanded'),
                     g: {PL: g.PL, PR: g.PR, plotW: g.plotW, N: g.N, slot: g.slot, W: g.W, H: g.H, panM: g.panM, panR: g.panR, panV: g.panV, panMx: g.panM.x, panRx: g.panR.x, panVx: g.panV.x},
                     firstInk, rsiX: rsiT[1], rsiTxt: rsiT[0], tvX: tvT[1], tvTxt: tvT[0],
-                    dSym: (q('#dChartSym')||{}).textContent || '',
+                    dSym: (q('#chDailyTab')||{}).title || '', gridX: +gr.x.toFixed(1), head: !!q('.ch-daily-head'),
                     dData: {sym: DCH.symbol, tf: DCH.data && DCH.data.tf, n: (DCH.data && DCH.data.bars || []).length,
                             buys: ((DCH.data && DCH.data.markers.by_mode && DCH.data.markers.by_mode.dry || {}).buys || []).length,
                             sells: ((DCH.data && DCH.data.markers.by_mode && DCH.data.markers.by_mode.dry || {}).sells || []).length}};
         })()""")
-        check("#4144 닫힘(1440) — 좌측 얇은 탭(일봉 22px)만 노출 · 탭이 차트 라벨 자리를 침범하지 않음(탭 right ≤ 박스 left+22 < 라벨 x)",
-              s0["open"] is False and s0["tabExp"] == "false"
-              and abs(s0["tab"]["w"] - 22) <= 0.6 and abs(s0["tab"]["x"] - s0["box"]["x"]) <= 0.6
-              and abs(s0["dr"]["r"] - (s0["box"]["x"] + 22)) <= 1.0
-              and s0["tab"]["r"] <= s0["box"]["x"] + 23
+        check("#4144·#4739 닫힘(1440) — 상단 문구 줄 없음 · 작은 확장/접기 핸들(18×46)만 차트 상자 왼쪽 경계에 노출(관심종목 > 핸들과 같은 크기) · 닫힌 드로어는 완전히 숨김 · 핸들이 차트 라벨 자리를 침범하지 않음",
+              s0["open"] is False and s0["tabExp"] == "false" and s0["head"] is False
+              and abs(s0["tab"]["w"] - 18) <= 0.6 and abs(s0["tab"]["h"] - 46) <= 0.6
+              and abs(s0["tab"]["x"] - s0["gridX"]) <= 1.0 and s0["tab"]["x"] <= s0["box"]["x"] + 1.0
+              and s0["dr"]["r"] <= s0["box"]["x"] + 1.0
               and s0["tab"]["r"] < s0["box"]["x"] + 4 + s0["rsiX"] - 8,
-              f"tab={s0['tab']} dr={s0['dr']} box={s0['box']} rsiX={s0['rsiX']}")
+              f"tab={s0['tab']} dr={s0['dr']} box={s0['box']} rsiX={s0['rsiX']} gridX={s0['gridX']}")
         check("#4144 좌측 패딩 잘림 수정 — 메인 PL 30(이전 4) · RSI(14)·거래대금 라벨 x=pan+4=34 · 캔버스 첫 잉크 x=30(0~29 빈 여백) · 맨 왼쪽 봉 중심 X(0)=30+slot/2",
               s0["g"]["PL"] == 30 and s0["g"]["panMx"] == 30 and s0["g"]["panRx"] == 30 and s0["g"]["panVx"] == 30
               and abs(s0["rsiX"] - 34) < 0.01 and abs(s0["tvX"] - 34) < 0.01
               and s0["rsiTxt"].startswith("RSI(") and s0["firstInk"] >= 29
               and (30 + s0["g"]["slot"] / 2) >= 31,
               str({"PL": s0["g"]["PL"], "firstInk": s0["firstInk"], "rsiX": s0["rsiX"], "rsiTxt": s0["rsiTxt"], "tvX": s0["tvX"], "slot": s0["g"]["slot"]}))
-        check("#4144 종목 연동 — 메인 005930 로드 시 일봉(D) 패널 데이터도 /api/chart?tf=D 자동 로드(삼성전자 일봉 · 매수1/매도2 타점)",
+        check("#4144 종목 연동 — 메인 005930 로드 시 일봉(D) 패널 데이터도 /api/chart?tf=D 자동 로드(삼성전자 일봉 · 매수1/매도2 타점 · 확장 핸들 툴팁에 종목·봉수)",
               s0["dData"]["sym"] == "005930" and s0["dData"]["tf"] == "D" and s0["dData"]["n"] >= 200
-              and s0["dData"]["buys"] == 1 and s0["dData"]["sells"] == 2 and "삼성전자" in s0["dSym"],
+              and s0["dData"]["buys"] == 1 and s0["dData"]["sells"] == 2 and "삼성전자" in s0["dSym"] and "일봉" in s0["dSym"],
               str(s0["dData"]))
 
         # 열기 — 좌측 탭 클릭
@@ -3901,20 +3907,24 @@ def t9_daily_drawer_4144():
             const rsiT = texts.find(x => /^RSI\(/.test(x[0])) || [null, -1];
             const tvT = texts.find(x => x[0] === "거래대금") || [null, -1];
             return {open: dr.classList.contains('open'), tabExp: tab.getAttribute('aria-expanded'),
-                    dr: R(dr), tab: R(tab), box: R(box), dcv: R(dcv),
+                    dr: R(dr), tab: R(tab), box: R(box), dcv: R(dcv), cv: R(q('#chart')), head: !!q('.ch-daily-head'),
+                    alignH: [CH._geom ? CH._geom.H : -1, dg.H], alignY: [CH._geom ? CH._geom.panM.y : -1, dg.panM ? dg.panM.y : -1, CH._geom ? CH._geom.panV.y : -1, dg.panV ? dg.panV.y : -1],
                     dg: {PL: dg.PL, PR: dg.PR, plotW: dg.plotW, N: dg.N, slot: dg.slot, W: dg.W, H: dg.H,
                          panM: dg.panM, panR: dg.panR, panV: dg.panV, guides: (dg.guideLabels || []).map(g => g.text)},
                     firstInk, rsiX: rsiT[1], rsiTxt: rsiT[0], tvX: tvT[1], tvTxt: tvT[0],
                     hasTp: txt("익절") >= 1, hasSl: txt("손절") >= 1, strokes,
                     nTexts: texts.length, nBars: (DCH.data && DCH.data.bars || []).length};
         })()""")
-        check("#4144 열림(1440) — 탭 클릭 → 좌측 폭 272px(≈24~27% · 260~320 범위) 슬라이드 열림 · 탭은 패널 오른쪽 끝으로 이동 · aria-expanded true",
-              s1["open"] is True and s1["tabExp"] == "true"
+        check("#4144·#4739 열림(1440) — 핸들 클릭 → 좌측 폭 272px(≈24~27% · 260~320 범위) 슬라이드 열림 · 상단 문구 줄 없음 · 핸들은 패널 오른쪽 경계 가운데로 이동(중심=드로어 right ±1.5) · aria-expanded true · 일봉 3단 높이가 메인 차트와 동일",
+              s1["open"] is True and s1["tabExp"] == "true" and s1["head"] is False
               and 260 <= s1["dr"]["w"] <= 320
               and abs(s1["dr"]["x"] - s1["box"]["x"]) <= 1.0
-              and abs(s1["tab"]["r"] - s1["dr"]["r"]) <= 1.0
-              and 0.20 <= (s1["dr"]["w"] / s1["box"]["w"]) <= 0.35,
-              str({"dr": s1["dr"], "tab": s1["tab"], "boxW": s1["box"]["w"], "ratio": round(s1["dr"]["w"] / s1["box"]["w"], 3)}))
+              and abs((s1["tab"]["x"] + s1["tab"]["r"]) / 2 - (s1["dr"]["r"] - 0.5)) <= 1.5
+              and 0.20 <= (s1["dr"]["w"] / s1["box"]["w"]) <= 0.35
+              and s1["alignH"][0] == s1["alignH"][1] and s1["alignH"][0] >= 250
+              and s1["alignY"][0] == s1["alignY"][1] and s1["alignY"][2] == s1["alignY"][3]
+              and abs(s1["dcv"]["y"] - s1["cv"]["y"]) <= 0.5,
+              str({"dr": s1["dr"], "tab": s1["tab"], "boxW": s1["box"]["w"], "ratio": round(s1["dr"]["w"] / s1["box"]["w"], 3), "alignH": s1["alignH"], "alignY": s1["alignY"]}))
         check("#4144 일봉 패널 = 메인 차트와 같은 렌더러(drawChart({daily:true})) — 캔들·이평·BB·RSI·거래대금 3단 · RSI(14)·거래대금 라벨 좌측 잘림 0 · 일봉 30~45봉",
               s1["nBars"] >= 200 and 20 <= s1["dg"]["N"] <= 50 and 3.2 <= s1["dg"]["slot"] <= 4.2
               and s1["dg"]["panM"]["h"] > 100 and s1["dg"]["panR"]["h"] > 30 and s1["dg"]["panV"]["h"] > 30
@@ -3933,8 +3943,8 @@ def t9_daily_drawer_4144():
         pg.evaluate("selectSymbol('000660')")
         pg.wait_for_function("DCH.symbol==='000660' && DCH.data && DCH.data.code==='000660' && DCH.data.tf==='D' && DCH.data.bars.length>50 && CH.symbol==='000660'", timeout=20000)
         time.sleep(0.5)
-        s2 = pg.evaluate("({sym: DCH.symbol, code: DCH.data.code, tf: DCH.data.tf, n: DCH.data.bars.length, open: DCH._open, dSym: ($('dChartSym')||{}).textContent||'', geomN: DCH._geom ? DCH._geom.N : 0, drawerOpen: $('chDailyDrawer').classList.contains('open')})")
-        check("#4144 종목 변경 연동 — 000660 선택 → 일봉 패널도 000660 일봉(D)으로 자동 재조회·재그림(열림 유지 · 헤더 종목 000660)",
+        s2 = pg.evaluate("({sym: DCH.symbol, code: DCH.data.code, tf: DCH.data.tf, n: DCH.data.bars.length, open: DCH._open, dSym: ($('chDailyTab')||{}).title||'', geomN: DCH._geom ? DCH._geom.N : 0, drawerOpen: $('chDailyDrawer').classList.contains('open')})")
+        check("#4144 종목 변경 연동 — 000660 선택 → 일봉 패널도 000660 일봉(D)으로 자동 재조회·재그림(열림 유지 · 확장 핸들 툴팁에 000660/SK하이닉스)",
               s2["sym"] == "000660" and s2["code"] == "000660" and s2["tf"] == "D" and s2["n"] >= 200
               and s2["open"] is True and s2["drawerOpen"] is True and s2["geomN"] >= 20 and ("000660" in s2["dSym"] or "SK하이닉스" in s2["dSym"]),
               str(s2))
@@ -3943,9 +3953,9 @@ def t9_daily_drawer_4144():
         pg.click("#chDailyTab")
         time.sleep(0.5)
         s3 = pg.evaluate("(() => { const dr=$('chDailyDrawer'), b=$('chartBox').getBoundingClientRect(), r=dr.getBoundingClientRect(); return {open: dr.classList.contains('open'), tabExp: $('chDailyTab').getAttribute('aria-expanded'), relLeft: +(r.left-b.left).toFixed(1), relRight: +(r.right-b.left).toFixed(1), mainSym: CH.symbol, mainN: CH.data.bars.length}; })()")
-        check("#4144 닫기 — 탭 다시 클릭 → 접힘(왼쪽 22px 탭만 남음 · aria-expanded false) · 메인 차트는 그대로(000660 분봉)",
+        check("#4144·#4739 닫기 — 핸들 다시 클릭 → 접힘(드로어 완전히 숨김 · 작은 핸들만 남음 · aria-expanded false) · 메인 차트는 그대로(000660 분봉)",
               s3["open"] is False and s3["tabExp"] == "false"
-              and abs(s3["relRight"] - 22) <= 1.0 and s3["relLeft"] < 0
+              and s3["relRight"] <= 1.0 and s3["relLeft"] < 0
               and s3["mainSym"] == "000660" and s3["mainN"] > 50,
               str(s3))
 

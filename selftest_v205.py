@@ -842,16 +842,17 @@ def t_ui_polish_static():
           and "Date.now() - LQ.at < 1800" in src and "loadQuotes(); } catch(e){} }, 2000);" in src
           and "function paintWlLiveNote()" in src and "시세 대기 중 · 마지막 갱신" in src
           and "px-up" in src and "px-down" in src and 'id="wlLiveNote"' in src, "")
-    check("#4077~#4092 → #4626~#4633·#4638 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 매수·매도 줄만(복수 건 배지·시간·실제 전략명·체결가) · 매수 금액·매수 수량 제외 · 연결 점선은 markerHitTest 제외 · 우측 가격축 침범 방지(AXIS 88)",
+    check("#4077~#4092 → #4626~#4633·#4638 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 매수·매도 줄만(복수 건 배지·시간·실제 전략명·체결가) · 매수 금액·매수 수량 제외 · 연결 점선은 markerHitTest 제외 · #4739 호버 정보창은 차트 안으로 클램프(chartInfoClamp/MinLeft)",
           "function chBarTrades(" in src and "function chMarkerPointHtml(" in src and "function chMarkerLineHtml(" in src
           and "function chMarkerPointRows(" in src and "function paintChartInfo(idx, hm){" in src
           and 'paintChartInfo(v.start + i, hm);' in src and "hom(hm, hm)" not in src
           and "function strategyNameFor(" in src and "function stratNameFromReason(" in src and "function stratChip(" in src
           and "전략(?:매수|매도)" in src and "매수 금액 <b>" not in src and "매수 수량 <b>" not in src and "(추정)" in src
-          and "ch-strat" in src and "ch-tr-badge" in src and "▲ 매수" in src and "▼ 매도" in src and "const AXIS = 88;" in src
+          and "ch-strat" in src and "ch-tr-badge" in src and "▲ 매수" in src and "▼ 매도" in src
+          and "function chartInfoMinLeft(){" in src and "function chartInfoClamp(x, y){" in src and "function chartInfoApplyPos(){" in src
           and ".ch-info .ch-trades.mk-point{" in src
           and "buy_amount" in src and "profit_pct" in src and "estimated" in src
-          and "strategy_name" in src and "Malgun Gothic" in src and "const AXIS = 88;" in src, "")
+          and "strategy_name" in src and "Malgun Gothic" in src, "")
     check("#4640·#4641 → #4901·#4902 → #4622 로그 표 머리 없음(EZTP 상단 1줄 탭+자동 스크롤 · 2줄 전체/매수/매도 알약 필터) · 일시 가운데·내용 왼쪽 정렬 CSS 유지 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
           '<div class="list-head log-head" id="logHead"' not in src
           and "<span>시각</span><span>내용</span>" not in src
@@ -2284,17 +2285,18 @@ def t_owner_feedback_1223_static():
           '<div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">' in src
           and 'pb.className = (v.chg == null ? "zero" : cls(v.chg));' in src
           and 'pb.textContent = v.pxv ? n(v.pxv) : "—";' in src, "")
-    check("#5577·#5578·#5580·#5595~#5599 관심종목 섹션별 전체 삭제 — 스윙/단타 헤더 버튼(0종목 숨김) · 확인창(섹션·건수·보유/자동매매 제외) · 취소 무변경 · 서버 clear(보유 OPEN 종목 제외)",
+    check("#5577·#5578·#5580·#5595~#5599·#4784·#4785·#4789 관심종목 섹션별 전체 삭제 — 스윙/단타 헤더 버튼(0종목 숨김) · 확인 모달·장문 안내 없이 클릭 즉시 실행 + 결과 토스트 · 서버 clear(보유 OPEN 종목 제외)",
           'id="btnClearSwing"' in src and 'id="btnClearScalp"' in src
           and 'data-wl-clear="swing"' in src and 'data-wl-clear="scalp"' in src
-          and 'function openWatchlistClearConfirm(' in src
+          and 'function clearWatchlistSection(' in src and 'openWatchlistClearConfirm' not in src
+          and 'ask(`${secName} 전체 삭제`' not in src and '취소하면 아무것도 바뀌지 않습니다' not in src
+          and '보유·자동매매 중인 <b>${keep.length}종목</b>은 안전하게 제외되어 남습니다' not in src
+          and '이 섹션만 대상으로 합니다' not in src
           and 'setClearBtn("btnClearSwing", swingRows.length);' in src and 'setClearBtn("btnClearScalp", scalpRows.length);' in src
           and 'action:"clear", strategy: sec' in src
+          and 'toast(x.message || `${secName} 관심종목을 정리했습니다.`); await loadWatchlist(); refresh();' in src
           and 'def watchlist_held_codes(cfg):' in src and '"held": list(held.values())' in src
-          and 'if action == "clear":' in src
-          and '보유·자동매매 중인 <b>${keep.length}종목</b>은 안전하게 제외되어 남습니다' in src
-          and '취소하면 아무것도 바뀌지 않습니다' in src
-          and '관심종목이 0개가 되면 자동매매가 실행되지 않습니다' in src, "")
+          and 'if action == "clear":' in src, "")
     check("#8563~#8565 관심종목 개별 삭제 — 확인창(ask) 없이 바로 삭제 + 결과 토스트 · 삭제 API 호출·보유 종목 자동매매 관리 동작은 그대로",
           'ask("관심종목 삭제"' not in src
           and 'const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});' in src
