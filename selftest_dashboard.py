@@ -199,6 +199,18 @@ def t1_화면():
           all(k in html for k in ("호가 주문", "obAsks", "obBids", "obAskTot", "obBidTot", "ob-wrap", "obPctOf", "ob-pct"))
           and 'id="obNowRow"' not in html and "ob-now-row" not in html
           and html.index('class="ob-side-h ask"') < html.index('id="obAsks"') < html.index('id="obBids"') < html.index('class="ob-side-h bid"'))
+    check("#4403·#4411·#4413 호가표 3칸(가격·전일대비%·잔량) 좌측 정렬 · 잔량 막대 아래 띠(수치 겹침 없음) · 호가 주문 왼쪽 수동주문 폼 숨김(10호가 전체 폭)",
+          ".ob-row .ob-px{text-align:left;font-weight:500;white-space:nowrap}" in html
+          and ".ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;" in html
+          and ".ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:left;" in html
+          and ".ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;" in html
+          and ".order-cols>.ticket,.order-cols>.ord-split{display:none!important}" in html
+          and ".order-cols>.ob-wrap{flex:1 1 100%!important;width:100%!important}" in html
+          and "grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)" in html
+          and "ob.style.flexBasis = \"100%\"; ob.style.width = \"100%\";" in html
+          and ".ob-wrap:not(.ob-idle) #obBids{position:relative}" in html
+          and ".ob-wrap:not(.ob-idle) #obBids::before{content:\"\";position:absolute;left:0;right:0;top:-1px;height:2px;background:#5a7596;z-index:2;pointer-events:none}" in html
+          and 'id="ordSubmit"' in html and 'id="btnOrdSwap"' in html)
     check("좌측 관심종목 스윙/단타 분리 UI (탭 없이 한 목록 · 종목명 검색 추가 · #7095 입력창 항상 보임·버튼 삭제)",
           all(k in html for k in ("관심종목", "스윙", "단타", "scalpList", "wlQuery",
                                   "wl-results", "symbol_search"))

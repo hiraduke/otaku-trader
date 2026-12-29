@@ -1049,10 +1049,11 @@ def t4_orderbook_cur_price():
           and "el.textContent = ref && ref.price ? won(ref.price)+\" (\"+ref.src+\")\" : \"—\";" in src.split("function paintOrdRef(){", 1)[1].split("}", 1)[0]
           and src.count("paintOrdRef();") >= 3,
           f"paintOrdRef calls={src.count('paintOrdRef();')}")
-    check("#3189 현재가 강조 행 잔량 막대 — 강조 배경(#1b2a3d) 위에서도 검은 사각형이 아니라 반투명 트랙 + 진한 색 막대 · 잔량 막대와 숫자 사이 3px 여백",
+    check("#3189·#4403 현재가 강조 행 잔량 막대 — 강조 배경(#1b2a3d) 위에서도 검은 사각형이 아니라 반투명 트랙 + 진한 색 막대 · 잔량 막대는 잔량 숫자 아래 2px 띠(수치와 겹침 없음)",
           ".ob-row.ob-cur .ob-bars{background:rgba(216,222,233,.14)}" in src
           and ".ob-row.ob-cur .ob-bars i{opacity:.8}" in src
-          and "overflow:hidden;margin-right:3px}" in src,
+          and ".ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;" in src
+          and "overflow:hidden;margin:0 2px 0 2px}" in src,
           "")
     check("#2488 JS — 가격 숫자 정규화(콤마 제거) · 현재가 0/null/NaN 불일치 시 강조 없음 · 매도·매수 양쪽에 현재가 전달",
           "function obPxNum(v){" in src and 'replace(/[^0-9.+-]/g, "")' in src
@@ -1279,7 +1280,7 @@ def t4_orderbook_cur_price():
                         cls: p ? p.className : '', color: p ? getComputedStyle(p).color : '',
                         gap: pr ? Math.round((pr.left - xr.right) * 10) / 10 : null,
                         inRow: pr ? (pr.right <= rr.right + 1 && pr.left >= xr.left - 1 && pr.width > 24) : false,
-                        barQtyGap: (br && qr) ? Math.round((qr.left - br.right) * 10) / 10 : null,
+                        barQtyGap: (br && qr) ? (() => { const rg = document.createRange(); if (qEl && qEl.firstChild) rg.selectNodeContents(qEl); const qtr = rg.getBoundingClientRect(); return Math.round((br.top - qtr.bottom) * 10) / 10; })() : null,
                         barBg: bEl ? getComputedStyle(bEl).backgroundColor : '',
                         rowOverflow: r.scrollWidth > r.clientWidth + 1, fs: p ? parseFloat(getComputedStyle(p).fontSize) : 0};
             };
@@ -1312,9 +1313,9 @@ def t4_orderbook_cur_price():
         check("#2995 양수 빨강(--up)·음수 파랑(--down)·보합 회색 색 구분 · 전일종가 없을 때 20행 모두 빈칸(미표시)",
               chg["a1"]["color"] == "rgb(200, 101, 111)" and chg["b2"]["color"] == "rgb(95, 135, 184)"
               and chg["noneAllEmpty"] is True, str({k: chg.get(k) for k in ("a1", "b2")})[:260])
-        check("#3189 현재가 강조 행 잔량 막대 트랙 — 검은 사각형(#0f1318) 아님(반투명 밝은 트랙) · 모든 행 잔량 막대와 숫자 사이 3px 이상 여백(겹침 없음)",
+        check("#3189·#4403 현재가 강조 행 잔량 막대 트랙 — 검은 사각형(#0f1318) 아님(반투명 밝은 트랙) · 모든 행 잔량 막대가 잔량 숫자 아래 띠(겹침 없음)",
               chg["curBarBg"] != "rgb(15, 19, 24)" and chg["curBarBg"] != "rgba(0, 0, 0, 0)"
-              and chg["normalBarBg"] == "rgb(15, 19, 24)" and chg["minBarQtyGap"] >= 3.0,
+              and chg["normalBarBg"] == "rgb(15, 19, 24)" and chg["minBarQtyGap"] >= 0.5,
               str({k: chg.get(k) for k in ("curBarBg", "normalBarBg", "minBarQtyGap")})[:260])
         check("Playwright 호가창 현재가 행 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
@@ -2916,7 +2917,7 @@ def t5_chart_order_lines():
               and "bad" in (sell_zero["cls"] or "") and sell_zero["qs"]["val"] == 70 and sell_zero["inp"] == "70"
               and sell_zero["availTxt"] == "0주", str(sell_zero)[:320])
         # 매수 구분 복귀 + 20% 로 수량 세팅 후 드래그 → pointerup 시 수량 칸의 값 그대로 1건 주문
-        pg.click("#ordSide button[data-side='buy']")
+        pg.evaluate("(() => { document.querySelector('#ordSide button[data-side=buy]').click(); })()")
         time.sleep(0.3)
         pg.select_option("#chartQuickPct", value="20")
         time.sleep(0.25)

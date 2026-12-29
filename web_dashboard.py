@@ -9860,7 +9860,8 @@ input::placeholder{color:#4f596a}
 .ob-side-h.bid{color:#d69098}
 .ob-side-h i{font-style:normal;font-weight:600;color:var(--dim);font-size:9px}
 .ob-side-h b{font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
-.ob-row{display:grid;grid-template-columns:22px 66px auto minmax(0,1fr) 58px;align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
+/* #4403: 가격·전일대비%·잔량 3칸 좌측 정렬 + 잔량 막대는 잔량 칸 아래 띠(수치와 겹침·앞자리 잘림 없음) */
+.ob-row{display:grid;grid-template-columns:14px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr);align-items:center;gap:4px;height:17px;padding:0 6px;cursor:pointer;font-size:10.5px;font-variant-numeric:tabular-nums;border-bottom:1px solid #141a21}
 .ob-row:hover{background:#1b212a}
 .ob-row.sel{background:#233043;box-shadow:inset 2px 0 0 var(--accent)}
 /* #2488·#2537: 현재가와 일치하는 호가 행 전체 강조 — inset box-shadow 0.5px(DPR2 1물리픽셀·DPR1 AA 절반)로 가장 가는 테두리, 레이아웃 밀림 0px (outline 은 크로미움에서 0.5px도 1px로 스냅되어 제외) */
@@ -9869,11 +9870,11 @@ input::placeholder{color:#4f596a}
 .ob-row.ob-cur .ob-bars i{opacity:.8}
 .ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
-.ob-row .ob-px{text-align:right;font-weight:500}
-.ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:2px}
-.ob-row .ob-bars{position:relative;height:10px;background:#0f1318;border-radius:2px;overflow:hidden;margin-right:3px}
+.ob-row .ob-px{text-align:left;font-weight:500;white-space:nowrap}
+.ob-row .ob-pct{text-align:left;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:1px}
+.ob-row .ob-bars{position:relative;grid-column:4;grid-row:1;align-self:end;height:2px;background:#0f1318;border-radius:2px;overflow:hidden;margin:0 2px 0 2px}
 .ob-row .ob-bars i{position:absolute;top:0;bottom:0;left:0;display:block;border-radius:2px;opacity:.55}
-.ob-row .ob-qty{text-align:right;color:#b9c4d6;font-size:10px}
+.ob-row .ob-qty{grid-column:4;grid-row:1;position:relative;z-index:1;text-align:left;color:#b9c4d6;font-size:10px;white-space:nowrap;padding-left:1px}
 .ob-row.ask .ob-px{color:#9db2c8}
 .ob-row.ask .ob-bars i{background:#5f87b8}
 .ob-row.bid .ob-px{color:#d4909c}
@@ -11026,7 +11027,7 @@ body.real-mode .topbar{border-bottom-color:var(--amber-line)}
 .tape-tag{display:inline-block;padding:0 4px;margin-left:3px;border-radius:3px;font-size:10px;line-height:15px;font-weight:400}
 .tape-tag.manual,.mord-tag.manual{background:#1d2c3d;color:#8fc1ff;border:1px solid #2f4f73}
 .tape-tag.bot,.mord-tag.bot{background:#2a2440;color:#c4b1ff;border:1px solid #4b3f78}
-.ob-row{height:19px;font-size:12.5px;grid-template-columns:22px 62px 1fr 54px}
+.ob-row{height:19px;font-size:12.5px;grid-template-columns:14px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)}
 .al .v{font-size:13px}
 .acct2-grid{padding:2px 8px 3px}
 .al{padding:2.5px 0}
@@ -11562,7 +11563,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .order-cols>.ob-wrap{flex:0 0 50%;width:50%;min-width:0;min-height:0;max-height:none}
 .order-cols>.ob-wrap .ob-side-h{padding:2px 4px;gap:2px;font-size:11px;white-space:nowrap;overflow:hidden}
 .order-cols>.ob-wrap .ob-side-h i{display:none}
-.order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(12px,.5fr) auto;gap:1px;padding:0 1px;font-size:12.5px}
+.order-cols>.ob-wrap .ob-row{grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr);gap:1px;padding:0 1px;font-size:12.5px}
 .order-cols>.ob-wrap .ob-row .ob-lv{font-size:8px}
 .ord-split{flex:0 0 4px;cursor:col-resize;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(120,160,205,.28),transparent)}
 .ord-split:hover,.ord-split.drag{background:rgba(120,160,205,.35)}
@@ -13805,7 +13806,7 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:16%}
 .ob-side-h,.order-cols>.ob-wrap .ob-side-h{font-size:12.5px}
 .ob-row .ob-pct{font-size:12px}
 .order-cols>.ob-wrap .ob-row .ob-qty{font-size:12px}
-.order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(12px,.5fr) auto;gap:1px;padding:0 1px}
+.order-cols>.ob-wrap .ob-row{grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr);gap:1px;padding:0 1px}
 .tape-box,.tape-row,.tape-row b{font-size:13px}
 .tape-head{font-size:12.5px}
 .tape-sum{font-size:12.5px}
@@ -14609,26 +14610,30 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 </style>
 <style id="eztpWidths3534Css">
 /* #3534·#3558~#3560 (대표님 att 588·595→596) — 후행 스타일(ui100-polish) 뒤에서 4구역 폭 마무리 덮어쓰기 */
-@media (min-width:1560px){
-  .order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(13px,.32fr) auto!important;gap:1px!important;padding:0 1px!important;font-size:13px!important}
+/* #4411·#4413: 호가 주문 왼쪽 수동주문 폼 숨김(차트 위 빠른주문·드래그로 일원화) — 10호가가 전체 폭 사용 · 가격·전일대비%·잔량 3칸 좌측 정렬 */
+.order-cols>.ticket,.order-cols>.ord-split{display:none!important}
+.order-cols>.ob-wrap{flex:1 1 100%!important;width:100%!important}
+.order-cols>.ob-wrap .ob-row{grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)!important;gap:1px!important;padding:0 1px!important;font-size:12px!important}
+.order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px!important}
+.order-cols>.ob-wrap .ob-row .ob-px{font-size:12px!important}
+.order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:12px!important}
+/* #4432: 매도 1호가 ↔ 매수 1호가 경계 구분선 강조 */
+.ob-wrap:not(.ob-idle) #obBids{position:relative}
+.ob-wrap:not(.ob-idle) #obBids::before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:#5a7596;z-index:2;pointer-events:none}
+@media (min-width:1760px){
+  .order-cols>.ob-wrap .ob-row{grid-template-columns:15px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)!important;font-size:13px!important}
   .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px!important}
   .order-cols>.ob-wrap .ob-row .ob-px{font-size:13px!important}
   .order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:12px!important}
-  .order-cols>.ob-wrap .ob-row .ob-qty{padding-right:2px}
 }
 @media (min-width:1101px){
   .right-mid .tape-head{flex-wrap:wrap;row-gap:0;padding:4px 2px;gap:2px;font-size:12px}
   .right-mid .tape-head span{white-space:normal;line-height:1.15;letter-spacing:-.4px}
 }
-@media (min-width:1101px) and (max-width:1559.98px){
-  .order-cols>.ob-wrap{flex:0 0 58%!important;width:58%!important}
-  .order-cols>.ticket{min-width:88px!important}
-  .order-cols>.ticket #ordSubmit{padding:5px 2px!important}
-  .order-cols>.ob-wrap .ob-row{grid-template-columns:12px minmax(0,1fr) auto minmax(13px,.32fr) auto!important;gap:1px!important;padding:0 1px!important;font-size:12px!important}
-  .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px!important}
-  .order-cols>.ob-wrap .ob-row .ob-px{font-size:12px!important}
-  .order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:12px!important}
-  .order-cols>.ob-wrap .ob-row .ob-qty{padding-right:2px}
+@media (max-width:520px){
+  .order-cols>.ob-wrap .ob-row{grid-template-columns:10px minmax(5.7ch,1.15fr) minmax(7.5ch,1fr) minmax(4.6ch,1.25fr)!important;font-size:10px!important}
+  .order-cols>.ob-wrap .ob-row .ob-lv{font-size:9px!important}
+  .order-cols>.ob-wrap .ob-row .ob-px,.order-cols>.ob-wrap .ob-row .ob-qty,.order-cols>.ob-wrap .ob-row .ob-pct{font-size:10px!important}
 }
 </style>
 
@@ -25852,7 +25857,8 @@ function applyOrdLayout(){
   const wrap = document.querySelector(".order-cols"), ob = $("obWrap");
   if (!wrap || !ob) return;
   wrap.style.flexDirection = ORDS.swap ? "row-reverse" : "row";
-  ob.style.flexBasis = ORDS.obPct + "%"; ob.style.width = ORDS.obPct + "%";
+  /* #4411·#4413: 수동주문 폼 숨김 — 호가칸이 전체 폭을 쓴다 */
+  ob.style.flexBasis = "100%"; ob.style.width = "100%";
   const sw = $("btnOrdSwap");
   if (sw){ sw.classList.toggle("on", ORDS.swap); sw.title = ORDS.swap ? "원래 순서(수동주문 왼쪽 · 10호가 오른쪽)로 되돌립니다" : "수동주문과 10호가 위치를 맞바꿉니다 (새로고침해도 유지)"; }
   const submit = $("ordSubmit"); if (submit){ submit.hidden = false; submit.style.display = ""; }
