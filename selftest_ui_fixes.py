@@ -1611,6 +1611,33 @@ def t5_chart_order_lines():
             dry_rej = str(e)
         check("#3965 가상(dry) 취소 — 없는 주문번호(ODC1)는 가상 대기 큐(orders·pending) 조회 후 '미체결 주문을 찾지 못했습니다' 안내",
               dry_rej and "미체결 주문을 찾지 못했습니다" in dry_rej, str(dry_rej)[:120])
+        # #4121 가상(dry) 보유·예수금 차단 제거 — 차단 대신 경고 문구(warning/warn)와 통과
+        wdir = os.path.join(bdir, "warn4121")
+        os.makedirs(wdir, exist_ok=True)
+        wwl = os.path.join(wdir, "watchlist.json")
+        json.dump({"symbols": [{"code": "005930", "name": "테스트", "market": "KOSPI", "strategy": "swing"},
+                               {"code": "000660", "name": "테스트2", "market": "KOSPI", "strategy": "swing"}],
+                   "settings": {"virtual_cash": 10000}}, open(wwl, "w", encoding="utf-8"), ensure_ascii=False)
+
+        class _FakeMkt4121:
+            def orderbook(self, code, mode="dry", quote_kind=None):
+                return {"source": "generated",
+                        "asks": [{"price": 25400, "qty": 100}], "bids": [{"price": 25300, "qty": 100}]}
+            def cached_quote(self, code, max_age=600.0, kind=None):
+                return None
+
+        wcfg = {"data_dir": wdir, "default_mode": "dry", "watchlist": wwl, "market": _FakeMkt4121()}
+        wtr = wd.ManualTrader(wcfg)
+        r_wb = wtr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 1})
+        r_ws = wtr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "market", "qty": 1})
+        check("#4121 가상(dry) 예수금 부족 매수·보유 0주 매도 — 차단 대신 '[경고] 예수금 부족(가상 연습 매수)'/'[경고] 보유 부족(가상 연습 매도)' 경고 필드·문구와 통과",
+              r_wb.get("ok") and "[경고] 예수금 부족(가상 연습 매수)" in (r_wb.get("warning") or "")
+              and (r_wb.get("warn") or "") == (r_wb.get("warning") or "")
+              and "[경고] 예수금 부족(가상 연습 매수)" in (r_wb.get("message") or "")
+              and r_ws.get("ok") and "[경고] 보유 부족(가상 연습 매도)" in (r_ws.get("warning") or "")
+              and "[경고] 보유 부족(가상 연습 매도)" in (r_ws.get("message") or "")
+              and (r_ws.get("fill") or {}).get("qty") == 1,
+              f"{str(r_wb)[:160]} / {str(r_ws)[:160]}")
         cres = wd.cancel_pending_order(bcfg, {"mode": "live", "code": "005930", "odno": "ODC1"})
         mo2 = wd.build_my_orders(bcfg, "live", 30)
         by2 = {o["odno"]: o for o in mo2["orders"]}

@@ -11969,20 +11969,36 @@ def t_dry_orderbook_vwap_3800():
     wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": rp_buy["pending"]["odno"]})
     wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": rp_sell["pending"]["odno"]})
 
-    # 보유 수량 부족·0주 가상 매도 차단 (#3803)
-    try:
-        tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "market", "qty": 999})
-        e_over = ""
-    except Exception as e:  # noqa: BLE001
-        e_over = str(e)
-    try:
-        tr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "market", "qty": 1})
-        e_zero = ""
-    except Exception as e:  # noqa: BLE001
-        e_zero = str(e)
-    check("#3803 보유 부족·보유 0주 가상 매도 차단 — '보유 수량(10주)이 부족해…' / '보유 수량이 없어…'",
-          e_over == "보유 수량(10주)이 부족해 매도할 수 없습니다."
-          and e_zero == "보유 수량이 없어 매도할 수 없습니다.", f"{e_over} / {e_zero}")
+    # #4121: 가상(dry) 보유 부족·0주 매도 — 차단하지 않고 경고 문구와 함께 통과(별도 가상 원장)
+    tmp_ws = os.path.join(WORK, "_drywalk_3800_warnsell")
+    shutil.rmtree(tmp_ws, ignore_errors=True)
+    os.makedirs(tmp_ws, exist_ok=True)
+    wl_ws = os.path.join(tmp_ws, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"},
+                           {"code": "000660", "name": "SK하이닉스", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 10_000_000}},
+              open(wl_ws, "w", encoding="utf-8"), ensure_ascii=False)
+    cfg_ws = {"data_dir": tmp_ws, "default_mode": "dry", "watchlist": wl_ws, "market": FakeMarket(BOOK)}
+    tr_ws = wd.ManualTrader(cfg_ws)
+    tr_ws.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
+    # 0주 매도 → 통과 + '[경고] 보유 부족(가상 연습 매도)' 경고 · 보유는 음수로 두지 않는다
+    w_zero = tr_ws.order({"mode": "dry", "code": "000660", "side": "sell", "type": "market", "qty": 1})
+    # 보유 10주인데 999주 매도 → 통과 + 경고 · 호가(10호가 110주) 소진분만 체결 · 보유 0주 CLOSED
+    w_over = tr_ws.order({"mode": "dry", "code": "005930", "side": "sell", "type": "market", "qty": 999})
+    con = sqlite3.connect(os.path.join(tmp_ws, "trades_dryrun.db"))
+    con.row_factory = sqlite3.Row
+    p_zero = dict(con.execute("SELECT * FROM positions WHERE code='000660'").fetchone() or {"qty": 0, "status": "NONE"})
+    p_over = dict(con.execute("SELECT * FROM positions WHERE code='005930'").fetchone() or {})
+    con.close()
+    check("#4121 가상 매도 보유 0주·보유 부족 — 차단 대신 경고 문구와 통과: 0주 매도 '[경고] 보유 부족(가상 연습 매도) — 보유 0주' · 999주 매도 '[경고] 보유 부족(가상 연습 매도) — 보유 10주' · 잔고는 음수 없이 0주 CLOSED",
+          w_zero.get("ok") and "[경고] 보유 부족(가상 연습 매도)" in (w_zero.get("warning") or "")
+          and "보유 0주" in (w_zero.get("message") or "")
+          and (w_zero.get("fill") or {}).get("qty") == 1 and (w_zero.get("warn") or "")
+          and int(p_zero.get("qty") or 0) == 0
+          and w_over.get("ok") and "[경고] 보유 부족(가상 연습 매도)" in (w_over.get("warning") or "")
+          and "보유 10주" in (w_over.get("message") or "") and (w_over.get("fill") or {}).get("qty") == 110
+          and int(p_over.get("qty") or 0) == 0 and p_over.get("status") == "CLOSED",
+          f"zero={str(w_zero)[:200]} over={str(w_over)[:200]} pos={p_over}")
 
     r3 = tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 10, "price": 53900})
     check("#3800 가상 지정가 매도 대칭 — 54,000×5 + 53,900×5 순회 · 평균 53,950 · 잔량 0 · 전량 매도 후 CLOSED",
@@ -11996,12 +12012,20 @@ def t_dry_orderbook_vwap_3800():
     check("#3800 전량 매도 후 보유 CLOSED·수량 0 · 이후 추가 매도는 차단",
           pos2["status"] == "CLOSED" and pos2["qty"] == 0, str(pos2)[:120])
     try:
-        tr._dry("dry", "sell", "005930", "삼성전자", 1, "market", 0, None, "", 0,
-                {"virtual_cash": 10_000_000, "stop_loss_pct": -4.0}, dbdry, pos2)
+        w_dry0 = tr._dry("dry", "sell", "005930", "삼성전자", 1, "market", 0, None, "", 0,
+                         {"virtual_cash": 10_000_000, "stop_loss_pct": -4.0}, dbdry, pos2)
         e_dry0 = ""
     except Exception as e:  # noqa: BLE001
         e_dry0 = str(e)
-    check("#3803 _dry() 자체 보유 0주 선검사 — 기록 없이 차단", e_dry0 == "보유 수량이 없어 매도할 수 없습니다.", e_dry0)
+    con = sqlite3.connect(dbdry)
+    con.row_factory = sqlite3.Row
+    pos_after0 = dict(con.execute("SELECT * FROM positions WHERE code='005930'").fetchone() or {})
+    con.close()
+    check("#4121 _dry() 자체 보유 0주 매도 — 차단 대신 경고 통과([경고] 보유 부족(가상 연습 매도) — 보유 0주) · 잔고 qty 0 CLOSED 유지(음수 없음)",
+          not e_dry0 and w_dry0.get("ok") and "[경고] 보유 부족(가상 연습 매도) — 보유 0주" in (w_dry0.get("warning") or "")
+          and (w_dry0.get("fill") or {}).get("qty") == 1
+          and int(pos_after0.get("qty") or 0) == 0 and pos_after0.get("status") == "CLOSED",
+          f"{e_dry0} / {str(w_dry0)[:200]} pos={pos_after0}")
 
     # 10호가 소진 부분 체결 + 잔량 취소 토스트
     cfg_thin = dict(cfg, market=FakeMarket(thin))
@@ -12012,15 +12036,24 @@ def t_dry_orderbook_vwap_3800():
           and r2.get("message") == "가상 연습 매수 · SK하이닉스 체결 10주 · 잔량 15주 취소 · 평균 54,550원"
           and (r2.get("fill") or {}).get("price") == 54550, str(r2)[:240])
     try:
-        tr2._dry("dry", "sell", "000660", "SK하이닉스", 99, "market", 0, None, "", 0,
-                 {"virtual_cash": 10_000_000, "stop_loss_pct": -4.0}, os.path.join(tmp, "trades_dryrun.db"), None)
+        w_dry_over = tr._dry("dry", "sell", "000660", "SK하이닉스", 99, "market", 0, None, "", 0,
+                             {"virtual_cash": 10_000_000, "stop_loss_pct": -4.0},
+                             os.path.join(tmp, "trades_dryrun.db"), None)
         e_dry_over = ""
     except Exception as e:  # noqa: BLE001
         e_dry_over = str(e)
-    check("#3803 _dry() 자체 보유 수량 부족 선검사 — '보유 수량(10주)이 부족해 매도할 수 없습니다.'",
-          e_dry_over == "보유 수량(10주)이 부족해 매도할 수 없습니다.", e_dry_over)
+    con = sqlite3.connect(dbdry)
+    con.row_factory = sqlite3.Row
+    pos_hi = dict(con.execute("SELECT * FROM positions WHERE code='000660'").fetchone() or {})
+    con.close()
+    check("#4121 _dry() 자체 보유 수량 부족 매도 — 차단 대신 경고 통과('[경고] 보유 부족(가상 연습 매도) — 보유 10주 · 99주 매도') · 잔고 0주 CLOSED(음수 없음)",
+          not e_dry_over and w_dry_over.get("ok")
+          and "[경고] 보유 부족(가상 연습 매도) — 보유 10주 · 99주 매도" in (w_dry_over.get("warning") or "")
+          and (w_dry_over.get("fill") or {}).get("qty") == 99
+          and int(pos_hi.get("qty") or 0) == 0 and pos_hi.get("status") == "CLOSED",
+          f"{e_dry_over} / {str(w_dry_over)[:200]} pos={pos_hi}")
 
-    # 예수금 부족 차단
+    # #4121: 예수금 부족도 차단하지 않고 경고 문구와 통과
     tmp_low = os.path.join(WORK, "_drywalk_3800_low")
     shutil.rmtree(tmp_low, ignore_errors=True)
     os.makedirs(tmp_low, exist_ok=True)
@@ -12028,16 +12061,16 @@ def t_dry_orderbook_vwap_3800():
     json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
                "settings": {"virtual_cash": 1000}}, open(wl_low, "w", encoding="utf-8"), ensure_ascii=False)
     tr_low = wd.ManualTrader(dict(cfg, data_dir=tmp_low, watchlist=wl_low))
-    try:
-        tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
-        e_cash = ""
-    except Exception as e:  # noqa: BLE001
-        e_cash = str(e)
+    r_low = tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
     con = sqlite3.connect(os.path.join(tmp_low, "trades_dryrun.db"))
     n_low = con.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
     con.close()
-    check("#3800 예수금 부족 차단 — 체결 금액+수수료 > 가상 예수금이면 기록 없이 거절",
-          e_cash.startswith("가상 예수금이 부족합니다") and n_low == 0, f"{e_cash} fills={n_low}")
+    acct_low = wd.dry_account(os.path.join(tmp_low, "trades_dryrun.db"), {"virtual_cash": 1000}, [])
+    check("#4121 가상 매수 예수금 부족 — 차단 대신 경고 통과: '[경고] 예수금 부족(가상 연습 매수)' · 체결 기록 1행 · 가상 현금 음수 허용",
+          r_low.get("ok") and "[경고] 예수금 부족(가상 연습 매수)" in (r_low.get("warning") or "")
+          and "[경고] 예수금 부족(가상 연습 매수)" in (r_low.get("message") or "")
+          and (r_low.get("fill") or {}).get("qty") == 10 and n_low == 1 and acct_low.get("cash", 0) < 0,
+          str(r_low)[:220] + f" cash={acct_low.get('cash')} fills={n_low}")
 
     # 호가 비어 있음(거절) · 8초 초과(참고 생성 호가 폴백) · 8초 이내 실시간 호가 우선
     tr3 = wd.ManualTrader(dict(cfg, market=EmptyMarket()))
@@ -12154,8 +12187,8 @@ def t_dry_orderbook_vwap_3800():
 
 # ---------------------------------------------------------------- #3828 PR #108 후속 화면 (평가가 폴백 배지·장외 상태줄)
 def t_dry_open_queue_3965():
-    """#3965 가상(DRY) 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·예약 검사·장외 대기·손절 가드 회귀."""
-    print("\n[15-b2] #3965 가상 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·예약·장외 대기")
+    """#3965·#4121 가상(DRY) 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·#4121 경고 통과·장외 대기·손절 가드 회귀."""
+    print("\n[15-b2] #3965·#4121 가상 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·예약 경고 통과·장외 대기")
     sys.path.insert(0, HERE)
     import web_dashboard as wd
     tmp = os.path.join(WORK, "_dryopen_3965")
@@ -12228,26 +12261,55 @@ def t_dry_open_queue_3965():
           rs.get("ok") and ps.get("side") == "sell" and ps.get("price") == 54500 and ps.get("qty") == 5
           and rs.get("message") == "가상 연습 매도 · 삼성전자 5주 · 미체결 대기 — 지정가 54,500원 (매수 1호가 54,000원)",
           str(rs)[:220])
-    try:
-        tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 6, "price": 54600})
-        e_resell = ""
-    except Exception as e:  # noqa: BLE001
-        e_resell = str(e)
-    check("#3965 미체결 매도 예약 수량 중복 차단 — 보유 10주 중 5주 예약 → 6주 매도는 '5주까지' 안내로 거절",
-          e_resell == "보유 수량(10주) 중 미체결 매도 예약 5주를 빼면 5주까지 매도할 수 있습니다.", e_resell)
-    try:
-        tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 999, "price": 54500})
-        e_over = ""
-    except Exception as e:  # noqa: BLE001
-        e_over = str(e)
-    try:
-        tr.order({"mode": "dry", "code": "000660", "side": "sell", "type": "limit", "qty": 1, "price": 54500})
-        e_zero = ""
-    except Exception as e:  # noqa: BLE001
-        e_zero = str(e)
-    check("#3803 회귀 — 0주·보유 수량 초과 매도 차단 정책 유지",
-          e_over == "보유 수량(10주)이 부족해 매도할 수 없습니다."
-          and e_zero == "보유 수량이 없어 매도할 수 없습니다.", f"{e_over} / {e_zero}")
+    check("#4121 정상 범위 주문에는 경고 없음 — 익절 5주(보유 10주) 응답 warning 빈 문자열",
+          rs.get("warning") == "" and rs.get("warnings") == [], str(rs.get("warning")))
+
+    # ---- 3b) #4121 가상 매도 예약 초과·보유 부족·0주 — 차단 대신 경고 문구와 통과(별도 가상 원장)
+    tmp_w = os.path.join(WORK, "_dryopen_3965_warn")
+    shutil.rmtree(tmp_w, ignore_errors=True)
+    os.makedirs(tmp_w, exist_ok=True)
+    wl_w = os.path.join(tmp_w, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"},
+                           {"code": "000660", "name": "SK하이닉스", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 10_000_000}},
+              open(wl_w, "w", encoding="utf-8"), ensure_ascii=False)
+    cfg_w = {"data_dir": tmp_w, "default_mode": "dry", "watchlist": wl_w, "market": FakeMarket(BOOK)}
+    tr_w = wd.ManualTrader(cfg_w)
+    cfg_w["trader"] = tr_w
+    tr_w.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
+    rs_w = tr_w.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 5, "price": 54500})
+    ps_w = rs_w.get("pending") or {}
+    w_res = tr_w.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 6, "price": 54600})
+    check("#4121 가상 미체결 매도 예약 초과 — 보유 10주 중 5주 예약 상태에서 6주 매도도 거절 없이 경고 문구와 미체결 접수",
+          w_res.get("ok") and (w_res.get("pending") or {}).get("status") == "접수"
+          and "[경고] 미체결 매도 예약 초과(가상 연습 매도)" in (w_res.get("warning") or "")
+          and "보유 10주 · 예약 5주 · 6주 매도" in (w_res.get("message") or "")
+          and (w_res.get("warn") or "") == (w_res.get("warning") or ""),
+          str(w_res)[:240])
+    w_over = tr_w.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 999, "price": 54500})
+    w_zero = tr_w.order({"mode": "dry", "code": "000660", "side": "sell", "type": "limit", "qty": 1, "price": 54500})
+    check("#4121 가상 보유 초과·보유 0주 매도 — 차단 없이 경고 문구와 미체결 접수('[경고] 보유 부족(가상 연습 매도) — 보유 10주…' / '… 보유 0주')",
+          w_over.get("ok") and "[경고] 보유 부족(가상 연습 매도) — 보유 10주 · 999주 매도" in (w_over.get("warning") or "")
+          and (w_over.get("pending") or {}).get("status") == "접수"
+          and w_zero.get("ok") and "[경고] 보유 부족(가상 연습 매도) — 보유 0주 · 1주 매도" in (w_zero.get("warning") or "")
+          and (w_zero.get("pending") or {}).get("status") == "접수",
+          f"over={str(w_over)[:160]} zero={str(w_zero)[:160]}")
+    # 호가 도달 자동 체결도 보유 0주 매도(000660 1주)를 경고 문구와 함께 체결한다
+    wm = wd.match_dry_open_orders(cfg_w, code="000660",
+                                  book={"asks": [], "bids": [{"price": 54500, "qty": 5}]}, now=sess)
+    wf0 = (wm.get("filled") or [{}])[0]
+    check("#4121 호가 도달 자동 체결 — 보유 0주 가상 매도 대기 주문도 차단 없이 경고 문구와 체결(보유 음수 없음)",
+          wf0.get("odno") == (w_zero.get("pending") or {}).get("odno") and wf0.get("qty") == 1
+          and "[경고] 보유 부족(가상 연습 매도)" in (wf0.get("message") or "") and "보유 0주" in (wf0.get("warning") or ""),
+          str(wm)[:240])
+    # 미체결 정정도 예약 초과 매도를 경고 문구와 통과(가격만 변경·대기 유지)
+    m_warn = wd.modify_pending_order(cfg_w, {"mode": "dry", "code": "005930", "odno": ps_w.get("odno"),
+                                              "price": 54700, "qty": 5})
+    check("#4121 가상 미체결 정정 — 다른 매도 예약(6주+999주)을 빼면 보유를 넘는 5주 정정도 경고 문구와 대기 유지",
+          m_warn.get("ok") and m_warn.get("filled") is False and m_warn.get("price") == 54700
+          and "[경고] 미체결 매도 예약 초과(가상 연습 매도)" in (m_warn.get("warning") or "")
+          and "[경고] 미체결 매도 예약 초과(가상 연습 매도)" in (m_warn.get("message") or ""),
+          str(m_warn)[:240])
 
     # ---- 4) 장외·주말에는 자동 체결하지 않고 대기 유지
     off = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 22, 0))
@@ -12369,7 +12431,7 @@ def t_dry_open_queue_3965():
           and open2[0]["price"] == 52000 and open2[0]["remaining"] == 1 and tr2 is not None,
           str(open2)[:160])
 
-    # ---- 11) 예수금 예약 — 미체결 매수 예약 금액을 빼고 주문 가능액을 검사
+    # ---- 11) #4121 예수금 예약 — 미체결 매수 예약 금액을 넘어도 거절 대신 경고 문구와 통과
     tmp_low = os.path.join(WORK, "_dryopen_3965_low")
     shutil.rmtree(tmp_low, ignore_errors=True)
     os.makedirs(tmp_low, exist_ok=True)
@@ -12378,15 +12440,35 @@ def t_dry_open_queue_3965():
                "settings": {"virtual_cash": 600000}}, open(wl_low, "w", encoding="utf-8"), ensure_ascii=False)
     cfg_low = {"data_dir": tmp_low, "default_mode": "dry", "watchlist": wl_low, "market": FakeMarket(BOOK)}
     tr_low = wd.ManualTrader(cfg_low)
+    cfg_low["trader"] = tr_low
     p_low = tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 54000})
-    try:
-        tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 2, "price": 54000})
-        e_res = ""
-    except Exception as e:  # noqa: BLE001
-        e_res = str(e)
-    check("#3965 미체결 매수 예약 금액 — 예수금 600,000에 54,000×10 대기 예약 후 추가 매수는 주문 가능액 부족으로 거절",
-          p_low.get("ok") and "미체결 매수 예약" in e_res and e_res.startswith("가상 예수금이 부족합니다")
-          and len(wd._dry_open_orders(os.path.join(tmp_low, "trades_dryrun.db"))) == 1, e_res[:160])
+    r_low2 = tr_low.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 2, "price": 54000})
+    check("#4121 미체결 매수 예약 금액 초과 — 거절 대신 경고 문구('[경고] 예수금 부족(가상 연습 매수)'·'미체결 매수 예약 540,081원')와 미체결 접수(대기 2건)",
+          p_low.get("ok") and p_low.get("warning") == ""
+          and r_low2.get("ok") and (r_low2.get("pending") or {}).get("status") == "접수"
+          and "[경고] 예수금 부족(가상 연습 매수)" in (r_low2.get("warning") or "")
+          and "미체결 매수 예약 540,081원" in (r_low2.get("message") or "")
+          and len(wd._dry_open_orders(os.path.join(tmp_low, "trades_dryrun.db"))) == 2,
+          str(r_low2)[:240])
+    m_low = wd.modify_pending_order(cfg_low, {"mode": "dry", "code": "005930",
+                                              "odno": p_low["pending"]["odno"], "price": 53900, "qty": 10})
+    check("#4121 가상 미체결 매수 정정 예수금 초과 — 경고 문구('[경고] 예수금 부족(가상 연습 매수)')와 대기 유지(가격 53,900)",
+          m_low.get("ok") and m_low.get("filled") is False and m_low.get("price") == 53900
+          and "[경고] 예수금 부족(가상 연습 매수)" in (m_low.get("warning") or "")
+          and "미체결 매수 예약" in (m_low.get("message") or ""),
+          str(m_low)[:240])
+    tmp_low2 = os.path.join(WORK, "_dryopen_3965_low2")
+    shutil.rmtree(tmp_low2, ignore_errors=True)
+    os.makedirs(tmp_low2, exist_ok=True)
+    wl_low2 = os.path.join(tmp_low2, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 1000}}, open(wl_low2, "w", encoding="utf-8"), ensure_ascii=False)
+    tr_low2 = wd.ManualTrader({"data_dir": tmp_low2, "default_mode": "dry", "watchlist": wl_low2, "market": FakeMarket(BOOK)})
+    r_l2 = tr_low2.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 60500})
+    check("#4121 가상 즉시 체결 예수금 초과 — 차단 대신 경고 문구('[경고] 예수금 부족(가상 연습 매수)')와 체결(VWAP 54,150·10주)",
+          r_l2.get("ok") and (r_l2.get("fill") or {}).get("qty") == 10 and (r_l2.get("fill") or {}).get("price") == 54150
+          and "[경고] 예수금 부족(가상 연습 매수)" in (r_l2.get("warning") or "")
+          and "[경고] 예수금 부족(가상 연습 매수)" in (r_l2.get("message") or ""), str(r_l2)[:220])
 
     # ---- 12) 화면·트리거 배선 (정적)
     try:

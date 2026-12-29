@@ -442,9 +442,14 @@ def t5_수동주문():
     con.close()
     check("전량 매도 후 CLOSED", pos["status"] == "CLOSED" and pos["qty"] == 0, f"{pos['status']}/{pos['qty']}")
     st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "sell", "qty": 1})
-    check("보유 없으면 매도 거부", st == 400 and "보유" in (r.get("error") or ""), str(r.get("error"))[:60])
+    check("#4121 보유 없으면 경고 통과(가상) — 차단 대신 '[경고] 보유 부족(가상 연습 매도)' 경고 필드·문구와 200",
+          st == 200 and r.get("ok") and "[경고] 보유 부족(가상 연습 매도)" in (r.get("warning") or "")
+          and "[경고] 보유 부족(가상 연습 매도)" in (r.get("message") or "")
+          and (r.get("fill") or {}).get("qty") == 1, str(r.get("message"))[:140])
     st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "sell", "qty": 999})
-    check("보유보다 많이 매도 거부", st == 400)
+    check("#4121 보유보다 많이 매도도 경고 통과(가상) — 200 + '[경고] 보유 부족(가상 연습 매도)' 경고 필드",
+          st == 200 and r.get("ok") and "[경고] 보유 부족(가상 연습 매도)" in (r.get("warning") or ""),
+          str(r.get("warning"))[:140])
     st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 0})
     check("수량 0 거부", st == 400)
     st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "abc12", "side": "buy", "qty": 1})
