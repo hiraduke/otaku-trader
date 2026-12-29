@@ -8347,21 +8347,24 @@ def _finder_cache_db(data_dir):
 
 
 def _finder_cache_info(data_dir):
-    """캐시(bars_cache.db)의 최근 기준일 목록(최신 먼저)과 일봉이 있는 종목 수 — 읽기 전용."""
+    """캐시(bars_cache.db)의 최근 기준일 목록(최신 먼저)·일봉이 있는 종목 수·최신일 보유 종목 수 — 읽기 전용."""
     db = _finder_cache_db(data_dir)
     if not os.path.exists(db):
-        return [], 0
+        return [], 0, 0
     try:
         con = sqlite3.connect(db, timeout=2.0)
         try:
             dates = [str(r[0]) for r in con.execute(
                 "SELECT DISTINCT date FROM bars_daily ORDER BY date DESC LIMIT ?", (FINDER_DATE_LIMIT,)).fetchall()]
             n = con.execute("SELECT COUNT(DISTINCT code) FROM bars_daily").fetchone()[0]
+            # #5277: 일부 종목만 최신일 봉을 가진 경우 진단용 — 최신일(MAX date) 보유 종목 수
+            latest_n = (con.execute("SELECT COUNT(DISTINCT code) FROM bars_daily WHERE date = ?",
+                                    (dates[0],)).fetchone()[0] if dates else 0)
         finally:
             con.close()
     except (sqlite3.DatabaseError, OSError):
-        return [], 0
-    return dates, int(n or 0)
+        return [], 0, 0
+    return dates, int(n or 0), int(latest_n or 0)
 
 
 def build_stock_finder_payload(cfg):
@@ -8377,9 +8380,10 @@ def build_stock_finder_payload(cfg):
             doc = dict(doc)
             doc[FINDER_COND_KEY] = seeded
     conds = load_finder_conditions(doc)
-    dates, n = _finder_cache_info(cfg["data_dir"])
+    dates, n, latest_n = _finder_cache_info(cfg["data_dir"])
     return {"ok": True, "conditions": conds, "dates": dates, "universe_count": n,
             "total_cached": n,
+            "latest_date": dates[0] if dates else "", "latest_date_codes": latest_n,
             "data_date": (dates[0][:4] + "-" + dates[0][4:6] + "-" + dates[0][6:8]) if dates and len(dates[0]) == 8 else "",
             "watch_codes": [s["code"] for s in normalize_symbols(doc)],
             "max_rows": int(getattr(rule_engine, "MAX_ROWS", 28) or 28) if rule_engine is not None else 28,
@@ -8430,18 +8434,21 @@ def build_stock_finder_scan(cfg, body):
     if cond is None:
         raise ValueError("검색 조건을 찾지 못했습니다 — 「검색 조건」에서 다시 골라 주세요.")
     rows, expr = cond["rows"], cond["expr"] or ""
-    dates, universe = _finder_cache_info(cfg["data_dir"])
+    dates, universe, latest_codes = _finder_cache_info(cfg["data_dir"])
+    latest8 = dates[0] if dates else ""
     want = re.sub(r"\D", "", str(body.get("base_date") or ""))[:8]
-    base8 = want if len(want) == 8 else (dates[0] if dates else "")
+    upper8 = want if len(want) == 8 else latest8
     close_basis = bool(body.get("close_basis"))
     bar_date = bool(body.get("bar_date"))
     out = {"ok": True, "id": cond["id"], "name": cond["name"], "time": datetime.now().strftime("%H:%M"),
-           "base_date": base8, "data_date": (base8[:4] + "-" + base8[4:6] + "-" + base8[6:8]) if len(base8) == 8 else "",
+           "base_date": upper8, "data_date": (upper8[:4] + "-" + upper8[4:6] + "-" + upper8[6:8]) if len(upper8) == 8 else "",
+           "latest_date": latest8, "latest_date_codes": latest_codes,
            "close_basis": close_basis, "bar_date": bar_date,
            "total": universe, "total_cached": universe, "scanned": 0, "skipped": 0, "filtered": 0,
+           "skip_short": 0, "skip_date": 0, "skip_error": 0,
            "count": 0, "items": [], "note": ""}
     db = _finder_cache_db(cfg["data_dir"])
-    if not base8 or universe <= 0 or not os.path.exists(db):
+    if not upper8 or universe <= 0 or not os.path.exists(db):
         out["note"] = "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요."
         return out
     names = {}
@@ -8460,19 +8467,34 @@ def build_stock_finder_scan(cfg, body):
     any_tf = bool(_req_tfs) or any(r.get("tf") for r in rows)
     items = []
     scanned = skipped = 0
+    skip_short = skip_date = skip_error = 0      # #5253 진단: 0종목 사유 분해(집계만·표시 변화 없음)
     sql = ("SELECT code,date,o,h,l,c,v,t FROM ("
            "SELECT code,date,o,h,l,c,v,t, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn "
            "FROM bars_daily WHERE date <= ?) WHERE rn <= ? ORDER BY code ASC, date ASC")
     con = sqlite3.connect(db, timeout=5.0)
     try:
         con.row_factory = sqlite3.Row
+        # #5277: 기준일은 MAX(date)를 그대로 쓰지 않고 '종목별 마지막 일봉 날짜 중 가장 많은 날(최빈 거래일)'로 고른다.
+        #   일부 종목만 최신일(예: 12/29) 봉이 있고 대다수가 직전 거래일(12/28)까지만 있어도
+        #   전 종목이 기준일 불일치로 건너뛰어져 0종목이 되는 일을 막는다. 요청 base_date 는 상한으로만 쓴다.
+        _modal = con.execute(
+            "SELECT d, COUNT(*) AS n FROM (SELECT code, MAX(date) AS d FROM bars_daily "
+            "WHERE date <= ? GROUP BY code) GROUP BY d ORDER BY n DESC, d DESC LIMIT 1", (upper8,)).fetchone()
+        base8 = str(_modal["d"]) if (_modal and _modal["d"]) else upper8
+        out["base_date"] = base8
+        out["data_date"] = (base8[:4] + "-" + base8[4:6] + "-" + base8[6:8]) if len(base8) == 8 else ""
         cur_code, bars = None, []
 
         def one(code, bs):
-            nonlocal scanned, skipped
+            nonlocal scanned, skipped, skip_short, skip_date, skip_error
             scanned += 1
-            if len(bs) < FINDER_MIN_BARS or str(bs[-1].get("d") or "") != base8:
+            if len(bs) < FINDER_MIN_BARS:
                 skipped += 1
+                skip_short += 1
+                return
+            if str(bs[-1].get("d") or "") != base8:
+                skipped += 1
+                skip_date += 1
                 return
             try:
                 s = rule_engine.Series(bs, extra={}, tf="1d")
@@ -8482,6 +8504,7 @@ def build_stock_finder_scan(cfg, body):
                 res = rule_engine.eval_rows(rows, s, s.n - 1, None, expr, mtf=mtf)
             except Exception:
                 skipped += 1
+                skip_error += 1
                 return
             if not res.get("ok"):
                 return
@@ -8506,7 +8529,8 @@ def build_stock_finder_scan(cfg, body):
         con.close()
     items.sort(key=lambda x: (-(x.get("trade_value") or 0), x["code"]))
     out.update({"items": items[:FINDER_MAX_RESULTS], "count": len(items), "scanned": scanned,
-                "skipped": skipped, "filtered": skipped})
+                "skipped": skipped, "filtered": skipped,
+                "skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error})
     # #2586·#2587: 조건검색 결과로 찾은 종목도 후보종목처럼 캔들 캐시만 백그라운드 선충전(WS 구독 제외)
     _pf = _prefetch_submit(cfg, [{"code": x["code"], "name": x.get("name") or "",
                                   "market": x.get("market") or ""} for x in out["items"]],
@@ -13809,7 +13833,17 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:15%}
 .sf-code{color:var(--muted);font-size:10.5px}
 .sf-chg{margin-left:6px}
 .sf-add{min-width:28px;padding:1px 7px}
-.sf-add.have{color:var(--muted);opacity:.75}
+.sf-add.have{color:var(--muted)}
+/* #5246·#5247 검색 결과 — 상단 추가 대상(스윙/단타)·일괄 추가, 행 마우스오버 시 「추가」 버튼 노출 */
+.sf-res-bar{display:flex;align-items:center;gap:6px;margin:0 0 5px}
+.sf-res-bar[hidden]{display:none}
+.sf-res-bar .grow{flex:1 1 auto}
+.sf-target{display:inline-flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
+.sf-target button{border:0;background:var(--panel2);color:var(--muted);font-size:10.5px;padding:2px 9px;cursor:pointer}
+.sf-target button.on{background:#33465e;color:#fff}
+table.sf-res td .sf-add{opacity:0;transition:opacity .12s}
+table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opacity:1}
+@media (hover:none){table.sf-res td .sf-add{opacity:1}}
 .sf-empty{padding:14px 8px;color:var(--muted);font-size:11.5px;text-align:center}
 .sf-unconf{padding:26px 12px;text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
 /* 조건 설정 편집 창 */
@@ -13894,9 +13928,17 @@ table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:15%}
         <label class="sf-tog" title="결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다"><input type="checkbox" id="sfBarDate"><span class="sf-sw"></span>봉 날짜</label>
       </div>
       <div class="sf-status" id="sfStatus" aria-live="polite"></div>
+      <div class="sf-res-bar" id="sfResBar" hidden>
+        <span class="sf-target" role="group" aria-label="추가 대상">
+          <button type="button" class="on" data-sftgt="swing" title="스윙 관심종목에 추가">스윙</button>
+          <button type="button" data-sftgt="scalp" title="단타 관심종목에 추가">단타</button>
+        </span>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost xs" id="sfAddAll" title="검색 결과 전체를 고른 관심종목에 추가">일괄 추가</button>
+      </div>
       <div class="sf-res-wrap" id="sfResWrap" hidden>
         <table class="sf-res" id="sfResult">
-          <thead id="sfResHead" hidden><tr><th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">담기</th></tr></thead>
+          <thead id="sfResHead" hidden><tr><th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">추가</th></tr></thead>
           <tbody id="sfResBody"></tbody>
         </table>
       </div>
@@ -30560,7 +30602,7 @@ function orRenderAll(){
 })();
 /* ================= 종목 찾기(조건검색) — 검색 조건 저장·수정·지금 찾기·관심종목 담기 ================= */
 const SF = {open: false, tab: "search", data: null, selId: "", res: null, busy: false,
-            edit: null, editOpen: false, chipSel: [], catQuery: ""};
+            edit: null, editOpen: false, chipSel: [], catQuery: "", target: "swing", addBusy: false};
 
 function sfEztp(){ return (SF.data && SF.data.eztp) || (window.SE && SE.eztp) || {}; }
 function sfItems(){ const p = sfEztp(); return Array.isArray(p.items) ? p.items : []; }
@@ -30974,11 +31016,17 @@ function sfDateLabel(d8){
 function sfPaintStatus(msg){ const s = $("sfStatus"); if (s) s.textContent = msg || ""; }
 function sfFmtTr(v){ const n = Number(v) || 0; const a = Math.abs(n); if (a >= 1e12) return (n / 1e12).toFixed(2) + "조"; if (a >= 1e8) return (n / 1e8).toFixed(1) + "억"; if (a >= 1e4) return Math.round(n / 1e4).toLocaleString("ko-KR") + "만"; return Math.round(n).toLocaleString("ko-KR"); }
 function sfWatchCodeSet(){ const set = new Set((SF.data && SF.data.watch_codes) || []); ((watchlist && watchlist.symbols) || []).forEach(s => set.add(s.code)); return set; }
+function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }
+function sfTargetLabel(t){ return t === "scalp" ? "단타" : "스윙"; }
+function sfInGroup(code, tgt){ return ((watchlist && watchlist.symbols) || []).some(s => s.code === code && (String(s.strategy || "").toLowerCase() === "scalp" ? "scalp" : "swing") === tgt); }
+function sfPaintTarget(){ document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b => b.classList.toggle("on", (b.dataset.sftgt === "scalp" ? "scalp" : "swing") === sfTarget())); }
+function sfSyncWatchCodes(){ if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code); }
 function sfPaintResults(){
   const host = $("sfResBody"); if (!host) return;
-  const wrap = $("sfResWrap"), head = $("sfResHead");
+  const wrap = $("sfResWrap"), head = $("sfResHead"), bar = $("sfResBar");
   const res = SF.res;
   const items = (res && res.items) || [];
+  if (bar) bar.hidden = !items.length;
   if (!res || (!items.length && !res.note)){
     host.innerHTML = "";
     if (head) head.hidden = true;
@@ -30991,9 +31039,9 @@ function sfPaintResults(){
     host.innerHTML = `<tr><td colspan="4" class="sf-empty">${esc(res.note)}</td></tr>`;
     return;
   }
-  const have = sfWatchCodeSet();
+  const tgt = sfTarget(); const lbl = sfTargetLabel(tgt);
   host.innerHTML = items.map(it => {
-    const has = have.has(it.code);
+    const has = sfInGroup(it.code, tgt);
     const chg = it.change_pct == null ? null : Number(it.change_pct);
     const cls = chg == null ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));
     const chgt = chg == null ? "—" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
@@ -31002,7 +31050,7 @@ function sfPaintResults(){
       <td><div class="sf-name">${esc(it.name || it.code)}</div><div class="sf-code">${esc(it.code)}</div></td>
       <td class="num sf-pricecell"><div class="sf-price">${priceTxt}</div><div class="sf-chg ${cls}">${chgt}</div></td>
       <td class="num">${sfFmtTr(it.trade_value)}</td>
-      <td class="num"><button type="button" class="btn ghost xs sf-add${has ? " have" : ""}" data-sfadd="${esc(it.code)}"${has ? " disabled" : ""} title="${has ? "이미 관심종목에 있습니다 (중복 담기 방지)" : "왼쪽 관심종목에 담기 — 자동매매·주문은 켜지지 않습니다"}">${has ? "담김" : "+"}</button></td>
+      <td class="num"><button type="button" class="btn ghost xs sf-add${has ? " have" : ""}" data-sfadd="${esc(it.code)}"${has ? " disabled" : ""} title="${has ? lbl + " 관심종목에 이미 있습니다" : lbl + " 관심종목에 추가"}">${has ? "담김" : "추가"}</button></td>
     </tr>`;
   }).join("");
 }
@@ -31026,26 +31074,71 @@ async function sfRun(){
       let st = r.time + (dl ? " · " + dl : "");
       if (r.close_basis) st += " 장 마감 기준";
       st += " · " + Number(r.count || 0).toLocaleString("ko-KR") + " 종목";
+      st += " · 스캔 " + Number(r.scanned || 0).toLocaleString("ko-KR")
+          + " · 거름 " + Number(r.skipped || 0).toLocaleString("ko-KR")
+          + " · 전체 " + Number(r.total || 0).toLocaleString("ko-KR");
+      if (r.latest_date && r.base_date && String(r.latest_date) !== String(r.base_date))
+        st += " · 최신 " + sfDateLabel(r.latest_date) + " 봉 " + Number(r.latest_date_codes || 0).toLocaleString("ko-KR") + "종목";
       sfPaintStatus(st);
     }
   } catch(e){ sfPaintStatus("찾지 못했습니다 — " + (e.message || e)); sfPaintResults(); toast(e.message || "찾지 못했습니다", true); }
   finally { SF.busy = false; const b2 = $("sfRun"); if (b2) b2.disabled = !sfSelectedCond(); }
 }
-async function sfAddStock(code){
-  const res = SF.res; if (!res) return;
-  const it = (res.items || []).find(x => x.code === code); if (!it) return;
-  if (sfWatchCodeSet().has(code)){ toast("이미 관심종목에 있습니다 — 중복으로 담지 않습니다.", true); return; }
+async function sfPostAdd(it, tgt){
   try {
-    const r = await api("/api/watchlist", {method: "POST", body: JSON.stringify({action: "add", code: it.code, name: it.name || "", market: it.market || "", strategy: "swing"})});
-    toast((r.message || ((it.name || it.code) + " 를 관심종목에 담았습니다.")) + " (자동매매·주문은 켜지지 않습니다)");
+    const r = await api("/api/watchlist", {method: "POST", body: JSON.stringify({action: "add", code: it.code, name: it.name || "", market: it.market || "", strategy: tgt})});
     const pf2 = r.prefetch || {};
     if (pf2.queued && pf2.queued.length) pollPrefetchNotice(pf2.queued[0], it.name || it.code);
-    await loadWatchlist();
-    if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code);
-    sfPaintResults();
+    return {ok: true, message: r.message || ""};
   } catch(e){
-    toast(e.message || "담지 못했습니다", true);
-    try { await loadWatchlist(); if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code); sfPaintResults(); } catch(_e){}
+    const msg = (e && e.message) || "담지 못했습니다";
+    return {ok: false, dup: msg.indexOf("이미") >= 0, message: msg};
+  }
+}
+async function sfAddStock(code){
+  const res = SF.res; if (!res || SF.addBusy) return;
+  const it = (res.items || []).find(x => x.code === code); if (!it) return;
+  const tgt = sfTarget(); const lbl = sfTargetLabel(tgt);
+  if (sfInGroup(code, tgt)){ toast(`이미 ${lbl} 관심종목에 있습니다 — 중복으로 담지 않습니다.`, true); return; }
+  SF.addBusy = true;
+  try {
+    const r = await sfPostAdd(it, tgt);
+    if (r.ok) toast(`${it.name || it.code} 를 ${lbl} 관심종목에 추가했습니다. (자동매매·주문은 켜지지 않습니다)`);
+    else toast(r.message, true);
+    await loadWatchlist();
+    sfSyncWatchCodes();
+    sfPaintResults();
+  } finally { SF.addBusy = false; }
+}
+async function sfAddAll(){
+  const res = SF.res; if (!res || SF.addBusy) return;
+  const items = res.items || [];
+  if (!items.length){ toast("검색 결과가 없습니다.", true); return; }
+  const tgt = sfTarget(); const lbl = sfTargetLabel(tgt);
+  const todo = items.filter(it => !sfInGroup(it.code, tgt));
+  let dup = items.length - todo.length;
+  if (!todo.length){ toast(`이미 모두 ${lbl} 관심종목에 있습니다.`); return; }
+  SF.addBusy = true;
+  const btn = $("sfAddAll"); if (btn) btn.disabled = true;
+  let okN = 0, failN = 0;
+  try {
+    for (let k = 0; k < todo.length; k++){
+      if (btn) btn.textContent = `추가 중 ${k + 1}/${todo.length}`;
+      const r = await sfPostAdd(todo[k], tgt);
+      if (r.ok) okN++;
+      else if (r.dup) dup++;
+      else failN++;
+    }
+    await loadWatchlist();
+    sfSyncWatchCodes();
+    sfPaintResults();
+    let msg = `${lbl} 관심종목에 ${okN}종목 추가`;
+    if (dup) msg += ` · 중복 ${dup} 제외`;
+    if (failN) msg += ` · 실패 ${failN}`;
+    toast(msg, failN > 0);
+  } finally {
+    SF.addBusy = false;
+    if (btn){ btn.disabled = false; btn.textContent = "일괄 추가"; }
   }
 }
 async function sfDeleteCond(){
@@ -31092,7 +31185,7 @@ async function sfOpen(){
     SF.data.watch_codes = Array.from(codes);
     const keep = SF.selId && (r.conditions || []).some(c => c.id === SF.selId);
     SF.selId = keep ? SF.selId : ((r.conditions || [])[0] ? r.conditions[0].id : "");
-    sfPaintConditions(); SF.res = null; sfPaintResults();
+    sfPaintConditions(); SF.res = null; sfPaintResults(); sfPaintTarget();
     sfPaintStatus(r.universe_count ? "" : "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요.");
   } catch(e){ sfPaintStatus("종목 찾기 정보를 불러오지 못했습니다 — " + (e.message || e)); toast(e.message || "불러오지 못했습니다", true); }
 }
@@ -31207,6 +31300,8 @@ function sfSetTab(tab){
   if ($("sfCondDel")) $("sfCondDel").onclick = sfDeleteCond;
   if ($("sfRun")) $("sfRun").onclick = sfRun;
   if ($("sfResBody")) $("sfResBody").addEventListener("click", (ev) => { const b3 = ev.target.closest("[data-sfadd]"); if (b3 && !b3.disabled) sfAddStock(b3.dataset.sfadd); });
+  document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });
+  if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;
   if ($("sfEditClose")) $("sfEditClose").onclick = () => sfCloseEditor();
   if ($("sfEditName")) $("sfEditName").addEventListener("input", () => { if (SF.edit) SF.edit.name = $("sfEditName").value || ""; });
   if ($("sfEditCancel")) $("sfEditCancel").onclick = () => sfCloseEditor();

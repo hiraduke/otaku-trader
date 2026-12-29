@@ -2439,12 +2439,24 @@ def t_stock_finder_search():
           and 'class="sf-delrow"' in fin and fin.index('id="sfCondDel"') > fin.index('id="sfCondNew"')
           and fin.index('id="sfRun"') < fin.index('id="sfCloseBasis"') < fin.index('id="sfBarDate"')
           and 'class="sf-sw"' in fin, "")
-    check("결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 / 담기 · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
-          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금", "담기"))
-          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">담기</th>' in fin
+    check("결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 / 추가 · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
+          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금", "추가"))
+          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">추가</th>' in fin
           and "<canvas" not in fin and "캔들" not in fin
           and 'id="sfResWrap" hidden' in fin and '<thead id="sfResHead" hidden>' in fin
           and "「지금 찾기」를 누르면" not in src, "")
+    check("#5246·#5247 검색 결과 상단 — 추가 대상 스윙/단타 토글 + 「일괄 추가」 버튼 · 결과 전에는 숨김(sfResBar hidden)",
+          'id="sfResBar" hidden' in fin and 'id="sfAddAll"' in fin and ">일괄 추가</button>" in fin
+          and 'data-sftgt="swing"' in fin and 'data-sftgt="scalp"' in fin
+          and fin.index('id="sfResBar"') < fin.index('id="sfResWrap"')
+          and 'if (bar) bar.hidden = !items.length;' in src
+          and 'if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;' in src
+          and 'document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });' in src, "")
+    check("#5246·#5247 행 마우스오버 시 「추가」 버튼 — 평소 숨김(opacity 0) · tr:hover / :focus-visible 노출 · 터치 기기는 항상 노출 · 버튼 글자 「추가」(담김은 disabled)",
+          'table.sf-res td .sf-add{opacity:0;transition:opacity .12s}' in src
+          and 'table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opacity:1}' in src
+          and '@media (hover:none){table.sf-res td .sf-add{opacity:1}}' in src
+          and '${has ? "담김" : "추가"}' in src and 'data-sfadd="${esc(it.code)}"' in src, "")
     check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
           fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
     check("#4822 기준일 고르기 드롭다운 제거(최신 기준일 고정, API base_date 유지) · 「장 마감 기준」·「봉 날짜」 스위치 툴팁 유지 · 「미확인」·「원본」 없음",
@@ -2452,9 +2464,9 @@ def t_stock_finder_search():
           and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
           and 'base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || "")' in src
           and "미확인" not in fin and "원본" not in fin, "")
-    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 담기 버튼 툴팁에 「왼쪽 관심종목에 담기 — 자동매매·주문은 켜지지 않습니다」",
+    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 추가 버튼 툴팁은 짧게 「스윙/단타 관심종목에 추가」",
           'id="sfNote"' not in fin and "sf-note" not in src
-          and "왼쪽 관심종목에 담기 — 자동매매·주문은 켜지지 않습니다" in src
+          and 'lbl + " 관심종목에 추가"' in src and 'lbl + " 관심종목에 이미 있습니다"' in src
           and "자동매매 시작·전략 활성화·주문은 하지 않습니다" not in src, "")
     check("#4709 결과 행 정렬 — 1열 종목명/코드 2줄 좌측 · 2열 현재가(원 없음)/등락률 2줄 우측 · 3열 거래대금 우측 tabular-nums · 시장 배지 제거 · 5019.8억 한 자리",
           'table.sf-res th.num,table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}' in src
@@ -2486,18 +2498,25 @@ def t_stock_finder_search():
                                  'id="btnStockFinder"')))
     check("조건 삭제 × 확인창 — ask(\"검색 조건 삭제\", …, \"삭제\") (확인 전에는 아무것도 지우지 않음)",
           'ask("검색 조건 삭제"' in src and "삭제한 조건은 되돌릴 수 없습니다" in src, "")
-    sf_add = src[src.index("async function sfAddStock("):src.index("async function sfDeleteCond(")]
-    check("담기 — /api/watchlist add 만 호출 · /api/control·/api/manual_order·/api/keys 없음 (자동매매·주문 미호출)",
+    sf_add = src[src.index("async function sfPostAdd("):src.index("async function sfDeleteCond(")]
+    check("담기 — /api/watchlist add 만 호출(strategy=대상 스윙/단타) · /api/control·/api/manual_order·/api/keys 없음 (자동매매·주문 미호출)",
           'api("/api/watchlist"' in sf_add and 'action: "add"' in sf_add
+          and 'strategy: tgt' in sf_add and 'async function sfAddAll(){' in sf_add
           and all(x not in sf_add for x in ("/api/control", "/api/manual_order", "/api/keys", "start_real", "strategy_enabled")), "")
-    check("담기 중복 방지 — 이미 관심종목·중복 시 안내 + 버튼 「담김」(disabled)",
-          "이미 관심종목에 있습니다 — 중복으로 담지 않습니다." in src and 'has ? "담김" : "+"' in src
-          and "이미 관심종목에 있습니다 (중복 담기 방지)" in src, "")
-    check("진행 표시 — 실행 중 「찾는 중…」 · 완료 「{HH:MM} · {M}/{D}({요일})[ 장 마감 기준] · {N} 종목」 (스캔 내부 수치 제거)",
+    check("담기 중복 방지 — 대상 그룹(스윙/단타) 기준 중복 확인 · 중복 시 「담김」(disabled) · 일괄 추가는 중복 건너뛰고 추가·중복·실패 건수 안내",
+          'function sfInGroup(code, tgt){' in src and 'function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }' in src
+          and 'if (sfInGroup(code, tgt)){ toast(`이미 ${lbl} 관심종목에 있습니다 — 중복으로 담지 않습니다.`, true); return; }' in src
+          and 'const todo = items.filter(it => !sfInGroup(it.code, tgt));' in src
+          and 'if (dup) msg += ` · 중복 ${dup} 제외`;' in src and 'if (failN) msg += ` · 실패 ${failN}`;' in src, "")
+    check("진행 표시 — 실행 중 「찾는 중…」 · 완료 「{HH:MM} · {M}/{D}({요일})[ 장 마감 기준] · {N} 종목 · 스캔/거름/전체 (+ 최신일 봉 종목 수)」",
           'sfPaintStatus("찾는 중…");' in src
           and 'const dl = sfDateLabel(r.base_date);' in src
           and 'if (r.close_basis) st += " 장 마감 기준";' in src
           and 'st += " · " + Number(r.count || 0).toLocaleString("ko-KR") + " 종목";' in src
+          and 'st += " · 스캔 " + Number(r.scanned || 0).toLocaleString("ko-KR")' in src
+          and ' · 거름 " + Number(r.skipped || 0).toLocaleString("ko-KR")' in src
+          and ' · 전체 " + Number(r.total || 0).toLocaleString("ko-KR")' in src
+          and 'if (r.latest_date && r.base_date && String(r.latest_date) !== String(r.base_date))' in src
           and 'const wd = ["일", "월", "화", "수", "목", "금", "토"][new Date(Date.UTC(' in src
           and "거름 0 · 받는 중 0" not in src and "종목 스캔(기준일 " not in src and "PC 저장 " not in src, "")
     # #3079: remote_guard.py 는 admin 원격 허용목록에 /api/stock_finder 계열 엔드포인트 문자열만 추가됐다(핸들러·UI 코드 없음).
@@ -2761,6 +2780,27 @@ def t_stock_finder_search():
                                                   "market": "KOSPI", "strategy": "swing"})
         check("담기 중복 — 이미 있는 종목은 409 「이미 관심종목」으로 거부(중복 담기 방지)",
               fh.sent and fh.sent[1] == 409 and "이미 관심종목" in fh.sent[0].get("error", ""), str(fh.sent)[:120])
+        # #5253 #5246·#5247 — 일괄 추가/행 호버 추가 대상(스윙·단타): 같은 코드도 대상 그룹이 다르면 따로 추가·같은 그룹만 409
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000001", "name": "테스트일번",
+                                                  "market": "KOSPI", "strategy": "scalp"})
+        ok_scalp = bool(fh.sent and fh.sent[1] == 200)
+        doc_c, _ = wd.load_watchlist_doc(wl)
+        both = [s for s in wd.normalize_symbols(doc_c) if s["code"] == "000001"]
+        wd.DashboardHandler._handle_watchlist(fh, {"action": "add", "code": "000001", "name": "테스트일번",
+                                                  "market": "KOSPI", "strategy": "scalp"})
+        dup_scalp = bool(fh.sent and fh.sent[1] == 409 and "단타" in fh.sent[0].get("error", ""))
+        check("#5253 일괄/행 추가 대상 — 스윙·단타 같은 코드 각각 추가(코드+전략 중복 키) · 같은 대상에 또 넣으면 409 「단타」",
+              ok_scalp and len(both) == 2 and sorted(s["strategy"] for s in both) == ["scalp", "swing"] and dup_scalp,
+              f"{fh.sent}")
+        # #5253 0종목 진단 카운터 — 기준일(12/29) 봉이 없는 종목(skip_date)·30봉 미만(skip_short) 분해
+        b6 = mk(60)[:-1]                               # 마지막 봉을 빼 기준일(000001 마지막 봉)보다 앞선 날짜로 끝남
+        dc.save_daily_bars(db, "000006", b6)
+        res_d = wd.build_stock_finder_scan(cfg_sf, {"id": cid})
+        check("#5253 지금 찾기 응답에 0종목 진단 카운터 — skip_short(30봉 미만)·skip_date(기준일 봉 없음)·skip_error 포함",
+              all(k in res_d for k in ("skip_short", "skip_date", "skip_error"))
+              and res_d["skip_short"] >= 1 and res_d["skip_date"] >= 1
+              and res_d["skip_short"] + res_d["skip_date"] + res_d["skip_error"] == res_d["skipped"],
+              f"{res_d.get('skipped')} → short {res_d.get('skip_short')} date {res_d.get('skip_date')} err {res_d.get('skip_error')}")
 
         # 8) 수식 도우미 JS 실행
         node = None
@@ -4410,6 +4450,93 @@ def t_cache_prefetch_2592():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def t_finder_5277_base_date():
+    print("\n[27] #5277 장대양봉 0종목 원인 — 기준일을 MAX(date) 대신 최빈 거래일로 · 일부 종목만 최신일 봉이어도 0종목 아님 · latest_date_codes 노출")
+    import datetime
+    import web_dashboard as wd
+    import data_collector as dc
+    src = _read("web_dashboard.py")
+
+    check("#5277 기준일 산출 — MAX(date) 고정 대신 종목별 마지막 일봉 날짜의 최빈 거래일(동률이면 최근) · 요청 base_date 는 상한으로만",
+          "SELECT d, COUNT(*) AS n FROM (SELECT code, MAX(date) AS d FROM bars_daily " in src
+          and "GROUP BY d ORDER BY n DESC, d DESC LIMIT 1" in src
+          and "base8 = str(_modal[\"d\"]) if (_modal and _modal[\"d\"]) else upper8" in src
+          and "upper8 = want if len(want) == 8 else latest8" in src
+          and 'out["base_date"] = base8' in src and 'out["data_date"] = ' in src, "")
+    check("#5277 payload·스캔 응답 — latest_date·latest_date_codes 노출 · 스캔 진단 카운터(skip_short/skip_date/skip_error) 포함",
+          '"latest_date": dates[0] if dates else "", "latest_date_codes": latest_n,' in src
+          and '"latest_date": latest8, "latest_date_codes": latest_codes,' in src
+          and '"skip_short": 0, "skip_date": 0, "skip_error": 0,' in src
+          and '"skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error})' in src, "")
+
+    d = tempfile.mkdtemp(prefix="otk_v205_5277_")
+    try:
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        row = {"on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
+            "left": {"item": "close", "tf": "1d", "offset": 0}, "op": "gte",
+            "right": {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10}}}}
+        cond, prob = wd.save_finder_condition(wl, doc, {"name": "장대양봉", "rows": [row]})
+        data_dir = os.path.join(d, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        db = dc.cache_db_path(data_dir)
+        dc.ensure_schema(db)
+
+        def mk(n, end_date, last_pct=None):
+            out, dd = [], datetime.datetime.strptime(end_date, "%Y%m%d").date()
+            days = []
+            while len(days) < n:
+                if dd.weekday() < 5:
+                    days.append(dd)
+                dd -= datetime.timedelta(days=1)
+            days.reverse()
+            px = 10000.0
+            for k, dt in enumerate(days):
+                c = px * 1.001
+                out.append({"d": dt.strftime("%Y%m%d"), "o": px, "h": c * 1.01, "l": px * 0.99,
+                            "c": c, "v": 100000, "t": c * 100000})
+                px = c
+            if last_pct is not None:
+                lc = out[-2]["c"] * (1.0 + last_pct / 100.0)
+                out[-1].update({"o": out[-2]["c"], "h": lc * 1.01, "l": out[-2]["c"] * 0.98, "c": lc})
+            return out
+
+        # 대다수(3종목)는 12/28 봉이 마지막 — 그중 000201(+15%)·000202(+12%) 는 12/28 장대양봉
+        dc.save_daily_bars(db, "000201", mk(45, "20261228", 15.0))
+        dc.save_daily_bars(db, "000202", mk(45, "20261228", 12.0))
+        dc.save_daily_bars(db, "000203", mk(45, "20261228"))
+        # 소수(2종목)만 최신일(12/29) 봉 보유 — +10% 종목 없음 (#5277 실서버 형상)
+        dc.save_daily_bars(db, "000204", mk(46, "20261229"))
+        dc.save_daily_bars(db, "000205", mk(46, "20261229", 2.0))
+
+        pay = wd.build_stock_finder_payload({"watchlist": wl, "data_dir": data_dir})
+        res = wd.build_stock_finder_scan({"watchlist": wl, "data_dir": data_dir},
+                                         {"id": cond["id"], "base_date": pay["dates"][0]})
+        codes = sorted(x["code"] for x in res["items"])
+        check("#5277 12/29 봉은 2종목·대다수 3종목은 12/28 봉만 있어도 — 기준일 12/28 로 완화해 장대양봉 2종목(000201·000202) 조회 (0종목 아님)",
+              bool(cond) and prob is None
+              and pay["dates"][0] == "20261229" and pay["latest_date"] == "20261229" and pay["latest_date_codes"] == 2
+              and res.get("ok") is True and res["base_date"] == "20261228"
+              and res["count"] == 2 and codes == ["000201", "000202"]
+              and res["latest_date"] == "20261229" and res["latest_date_codes"] == 2
+              and res["skip_date"] == 0 and res["scanned"] == 5 and res["skipped"] == 0,
+              f"base={res.get('base_date')} count={res.get('count')} codes={codes} skip_date={res.get('skip_date')} latest={res.get('latest_date')}/{res.get('latest_date_codes')}")
+
+        # 전 종목이 12/29 봉을 갖추면 기준일 12/29 그대로 · 12/29 장대양봉(000201)만
+        dc.save_daily_bars(db, "000201", mk(46, "20261229", 15.0))
+        dc.save_daily_bars(db, "000202", mk(46, "20261229"))
+        dc.save_daily_bars(db, "000203", mk(46, "20261229"))
+        res2 = wd.build_stock_finder_scan({"watchlist": wl, "data_dir": data_dir}, {"id": cond["id"], "base_date": "20261229"})
+        codes2 = sorted(x["code"] for x in res2["items"])
+        check("#5277 전 종목이 12/29 봉을 가지면 — 기준일 12/29 유지 · 12/29 장대양봉(000201)만 조회 · skip_date 0",
+              res2["base_date"] == "20261229" and res2["skip_date"] == 0
+              and res2["count"] == 1 and codes2 == ["000201"],
+              f"base={res2.get('base_date')} count={res2.get('count')} codes={codes2} skip_date={res2.get('skip_date')}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -4425,6 +4552,7 @@ def main():
     t_owner_feedback_1223_static()
     t_stock_finder_search()
     t_finder_5126_fixes()
+    t_finder_5277_base_date()
     t_download_log_theme()
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()
