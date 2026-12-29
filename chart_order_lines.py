@@ -931,6 +931,11 @@ const ChartOrderLines = (function(){
       if (pm === "dry" && r && r.fill && r.message){
         toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
           onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+      } else if (pm === "dry" && r && r.pending && r.message){
+        /* #3965: 가상 미체결 대기 접수 — 서버 문구 + [취소] 버튼(/api/order_cancel 가상 대기 취소) */
+        toast(String(r.message), false, {label: "취소", title: "방금 접수한 가상 미체결 주문을 취소합니다",
+          onClick: () => { if (typeof cancelRecentOrderApi === "function")
+            cancelRecentOrderApi("dry", (payload && payload.code) || chCode(), r.order && r.order.odno); }});
       } else if (typeof toastOrderResult === "function"){
         /* #3537: 주문 성공 토스트 — 방향·수량·가격 + [취소] 버튼(미체결이면 /api/order_cancel, 즉시 체결이면 안내) */
         toastOrderResult(pmNorm, (payload && payload.side) || "buy", nm, (payload && payload.qty) || 0,
@@ -939,18 +944,19 @@ const ChartOrderLines = (function(){
         toast(instantOrderToast(pmNorm, (payload && payload.side) || "buy", nm,
                                 (payload && payload.qty) || 0, (payload && payload.price) || 0, true));
       }
-      if (keepLine){
+      const pendingDry = !!(pm === "dry" && r && r.pending);
+      if (keepLine && !pendingDry){
         /* #3517·#3731: 원클릭 가상 연습 주문 — 클릭한 그 라인을 차트에 그대로 남긴다(좌측 수량·가격 표시) */
         rebuild();
       } else {
-        /* #3731·#3732: 모의·실전은 접수된 주문이 /api/my_orders 미체결 라인으로 표시되므로 그 임시 초안 라인만 제거한다(다른 라인은 유지) */
+        /* #3731·#3732: 모의·실전(그리고 #3965 가상 미체결 대기)은 접수된 주문이 /api/my_orders 미체결 라인으로 표시되므로 그 임시 초안 라인만 제거한다(다른 라인은 유지) */
         if (draftId) removeDraft(draftId);
         rebuild();
       }
       try { refresh(); } catch(e){}
       try { if (typeof loadOrderbook === "function") loadOrderbook(true); } catch(e){}
       loadPending(true);
-      return true;
+      return r;
     } catch(e){ toast((e && e.message) || "주문을 보내지 못했습니다.", true); return false; }
   }
 

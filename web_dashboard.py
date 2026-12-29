@@ -4556,6 +4556,224 @@ def _dry_fill_message(side_lbl, disp, filled, rem, vwap, level_desc):
     return f"가상 연습 {side_lbl} · {disp} {filled}주 · 평균 {vwap:,}원 ({level_desc})"
 
 
+# ---------------------------------------------------------------- #3965 가상(DRY) 미체결 대기 주문 큐
+# 저장 위치: 가상 원장(trades_dryrun.db)의 기존 orders·pending 행을 그대로 쓴다(별도 JSON 없음 · 재시작해도 유지).
+#   · odno = "DRY-000001" 처럼 DRY- 접두 일련번호 → 모의·실전 주문번호와 섞이지 않는다.
+#   · 누적 체결 수량은 같은 odno 의 fills 합계 → 부분 체결 뒤 잔량은 build_my_orders 가 자동 계산한다.
+#   · 가상 봇(kis_bot --dry-run)은 DRY 모드에서 pending 테이블을 읽지 않으므로 서로 간섭하지 않는다.
+#   · #4121: 예수금·보유 차단 없음 — 매수는 '가상 현금 − 미체결 매수 예약(지정가×잔량+수수료)', 매도는
+#     '보유 − 미체결 매도 예약'을 넘어도 거절하지 않고 경고 문구([경고] …)만 붙여 통과시킨다(가상 연습 기준).
+#     평단·잔고는 음수가 되지 않게 보유 0주에서 CLOSED 처리, 실현손익은 원 단위로만 계산한다.
+DRY_PENDING_PREFIX = "DRY-"
+_DRY_QUEUE_LOCK = threading.RLock()
+DRY_MATCH_OPEN_HM = (800, 1530)     # 가상 연습 자동 체결 허용 시간대 — kis_bot 가상 워커 장외 가드(08:00~15:30)와 동일
+
+
+def _dry_next_odno(db_file):
+    """가상 미체결 주문번호 — 기존 DRY- 번호의 최대 일련번호 + 1 (예: DRY-000001)."""
+    top = 0
+    for row in (query(db_file, "SELECT odno FROM orders WHERE odno LIKE 'DRY-%'") or []):
+        s = str(row.get("odno") or "")
+        try:
+            top = max(top, int(s.split("-", 1)[1]))
+        except (IndexError, ValueError):
+            continue
+    return f"{DRY_PENDING_PREFIX}{top + 1:06d}"
+
+
+def _dry_open_orders(db_file, code=None):
+    """가상 미체결 대기 주문 목록 (pending 행 + orders 행 + fills 합계로 잔량 계산).
+
+    반환 각 항목: odno · code · name · side · price(지정가) · qty · filled · remaining · ts · trade_date · note
+    """
+    rows = query(db_file, "SELECT * FROM pending ORDER BY id") or []
+    out = []
+    for p in rows:
+        odno = str(p.get("odno") or "")
+        if not odno.startswith(DRY_PENDING_PREFIX):
+            continue
+        c = str(p.get("code") or "").upper()
+        if code and c != str(code).upper():
+            continue
+        o = (query(db_file, "SELECT * FROM orders WHERE odno=? ORDER BY id DESC LIMIT 1", (odno,)) or [{}])[0]
+        if str(o.get("status") or "").upper() in ("CANCELED", "FILLED"):
+            continue
+        qty = _int(o.get("qty"), 0) or _int(p.get("qty"), 0)
+        fsum = (query(db_file, "SELECT COALESCE(SUM(qty),0) AS q FROM fills WHERE odno=?", (odno,)) or [{"q": 0}])[0]
+        filled = _int(fsum.get("q"), 0)
+        rem = max(0, qty - filled)
+        if qty <= 0 or rem <= 0:
+            continue
+        out.append({"odno": odno, "code": c, "name": str(o.get("name") or ""),
+                    "side": "sell" if str(p.get("side") or o.get("side") or "buy").lower() == "sell" else "buy",
+                    "price": _int(round(_float(p.get("expect_price"), _float(o.get("price"), 0)))),
+                    "qty": qty, "filled": filled, "remaining": rem,
+                    "ts": str(o.get("ts") or p.get("ts") or ""),
+                    "trade_date": str(o.get("trade_date") or p.get("trade_date") or ""),
+                    "note": str(o.get("note") or p.get("note") or "")})
+    return out
+
+
+def _dry_reserved_sell(db_file, code):
+    """가상 미체결 매도 대기 잔량 합계 — 중복 매도 방지(매도 가능 = 보유 − 예약)."""
+    return sum(o["remaining"] for o in _dry_open_orders(db_file, code) if o["side"] == "sell")
+
+
+def _dry_reserved_cash(db_file, exclude_odno=""):
+    """가상 미체결 매수 예약 금액(지정가×잔량 + 매수 수수료) — 실제 사용 가능 예수금을 줄인다."""
+    total = 0.0
+    for o in _dry_open_orders(db_file):
+        if o["side"] != "buy" or (exclude_odno and o["odno"] == exclude_odno):
+            continue
+        amt = o["price"] * o["remaining"]
+        total += amt + amt * BUY_FEE
+    return total
+
+
+def _dry_available_cash(db_file, settings, exclude_odno=""):
+    """가상 매수 가능 예수금 = (가상 현금 − 미체결 매수 예약 금액, 예약 금액)."""
+    cash = _float(dry_account(db_file, settings, []).get("cash"), 0.0)
+    reserved = _dry_reserved_cash(db_file, exclude_odno=exclude_odno)
+    return cash - reserved, reserved
+
+
+def _dry_cash_short_msg(need, avail, reserved):
+    if reserved > 0:
+        return (f"가상 예수금이 부족합니다 (필요 {int(need):,}원 / 주문 가능 {int(max(0, avail)):,}원"
+                f" · 미체결 매수 예약 {int(reserved):,}원). 가상 연습 가상계좌 기준입니다.")
+    return (f"가상 예수금이 부족합니다 (필요 {int(need):,}원 / 보유 {int(avail):,}원). "
+            "가상 연습 가상계좌 기준입니다.")
+
+
+# #4121 대표님 지시("제한을 걸어 놓지 말라") — 가상(dry)은 보유·예수금 차단을 없애고 경고 문구로만 알린다.
+def _dry_cash_warn_msg(need, avail, reserved):
+    """가상(dry) 예수금/미체결 매수 예약 초과 경고 문구 — 차단하지 않고 통과시킨다."""
+    if reserved > 0:
+        detail = (f"필요 {int(need):,}원 / 주문 가능 {int(max(0, avail)):,}원 · "
+                  f"미체결 매수 예약 {int(reserved):,}원")
+    else:
+        detail = f"필요 {int(need):,}원 / 보유 {int(max(0, avail)):,}원"
+    return f"[경고] 예수금 부족(가상 연습 매수) — {detail} · 제한 없이 통과"
+
+
+def _dry_sell_warn_msgs(held, qty, reserved):
+    """가상(dry) 보유 0주·보유 수량 부족·미체결 매도 예약 초과 경고 문구 — 차단하지 않고 통과시킨다."""
+    out = []
+    held = max(0, _int(held))
+    if held <= 0:
+        out.append(f"[경고] 보유 부족(가상 연습 매도) — 보유 0주 · {qty}주 매도")
+    elif qty > held:
+        out.append(f"[경고] 보유 부족(가상 연습 매도) — 보유 {held}주 · {qty}주 매도")
+    if reserved > 0 and qty > max(0, held - reserved):
+        out.append(f"[경고] 미체결 매도 예약 초과(가상 연습 매도) — 보유 {held}주 · 예약 {reserved}주 · {qty}주 매도")
+    return out
+
+
+def _join_warns(*warn_lists):
+    """경고 문구 목록을 중복 없이 합친다(같은 문구는 한 번만)."""
+    out = []
+    for wl in warn_lists:
+        for w in (wl or []):
+            if w and w not in out:
+                out.append(w)
+    return out
+
+
+def _dry_warn_fields(warnings):
+    """응답 경고 필드 — warning/warn(문자열) · warnings(목록). 없으면 빈 값."""
+    lst = [w for w in (warnings or []) if w]
+    txt = " · ".join(lst)
+    return {"warning": txt, "warn": txt, "warnings": lst}
+
+
+def _dry_match_session_open(now=None):
+    """가상 미체결 자동 체결 허용 시간대 — 평일 08:00~15:30 (kis_bot 가상 워커 장외 가드와 같은 기준)."""
+    now = now or datetime.now()
+    if now.weekday() >= 5:
+        return False
+    hm = now.hour * 100 + now.minute
+    return DRY_MATCH_OPEN_HM[0] <= hm <= DRY_MATCH_OPEN_HM[1]
+
+
+def _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, walk,
+                   odno="MANUAL", fill_kind="호가체결", warnings=None):
+    """#3800·#3965·#4121 가상 체결 1건 기록 — 호가 순회 결과(walk)로 체결 내역·보유·일지를 갱신한다.
+
+    · 즉시 체결(_dry)은 odno="MANUAL" · 미체결 대기 주문의 체결은 odno=DRY-xxxx 를 그대로 넘긴다.
+    · 평단은 체결 amount 가중평균, 실현손익은 원 단위 정수, 사유에는 호가 근거를 남긴다.
+    · #4121: 매수 예수금 부족·매도 보유 부족은 차단하지 않고 경고 문구만 붙여 통과한다(가상 연습).
+      보유 0주 매도는 잔고를 음수로 두지 않고 qty 0·CLOSED 로 정리한다.
+    """
+    td = datetime.now().strftime("%Y%m%d")
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    filled, rem = walk["filled_qty"], walk["remaining_qty"]
+    amount, vwap = walk["amount"], walk["vwap"]
+    level_desc = _orderbook_level_desc(walk["levels"])
+    cur_pos = store.get_position(code) or {}
+    disp = name or code
+    warns = _join_warns(warnings)
+    if side == "buy":
+        fee = amount * BUY_FEE
+        cash = dry_account(db_file, settings, [])["cash"]
+        if amount + fee > cash + 1 and not any("예수금 부족" in w for w in warns):
+            warns = _join_warns(warns, [_dry_cash_warn_msg(amount + fee, cash, 0)])
+        reason = f"수동 매수(모의·대시보드·{fill_kind} {level_desc})"
+        store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=filled,
+                       price=vwap, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
+                       reason=reason, odno=odno, mode="DRY")
+        cur_qty = _int(cur_pos.get("qty"), 0)
+        cur_avg = _float(cur_pos.get("avg_price"), 0.0)
+        new_qty = cur_qty + filled
+        new_avg = (cur_avg * cur_qty + amount) / new_qty if new_qty else vwap
+        store.save_position({
+            "code": code, "name": name or cur_pos.get("name", ""), "qty": new_qty,
+            "avg_price": round(new_avg, 4), "opened_date": cur_pos.get("opened_date") or td,
+            "peak_close": max(_float(cur_pos.get("peak_close"), 0.0), new_avg),
+            "stop_px": floor_tick(new_avg * (1 + _float(settings.get("stop_loss_pct"), -4.0) / 100.0)),
+            "ladder_done": cur_pos.get("ladder_done") or "[]", "status": "OPEN",
+            "updated_at": now_iso})
+        journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=filled,
+                    price=vwap, amount=round(amount), fee=round(fee, 2),
+                    status="체결", odno=odno, reason=reason)
+        msg = _dry_fill_message("매수", disp, filled, rem, vwap, level_desc)
+        if warns:
+            msg = msg + " · " + " · ".join(warns)
+        fill = {"side": "buy", "qty": filled, "price": vwap, "amount": round(amount),
+                "pnl": 0, "reason": reason}
+    else:
+        held = _int(cur_pos.get("qty"), 0) if str(cur_pos.get("status") or "OPEN") == "OPEN" else 0
+        if filled > held and not any("보유 부족" in w for w in warns):
+            warns = _join_warns(warns, [f"[경고] 보유 부족(가상 연습 매도) — 보유 {held}주 · {filled}주 매도"])
+        avg = _float(cur_pos.get("avg_price"), vwap)
+        fee = amount * SELL_FEE
+        tax = amount * SELL_TAX
+        pnl = (vwap - avg) * filled - fee - tax
+        reason = f"수동 매도(모의·대시보드·{fill_kind} {level_desc})"
+        # #3800: 실현손익은 원 단위 정수로 기록(수수료·세금 소수 차이가 전략별 합계 반올림과 어긋나지 않게)
+        store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=filled,
+                       price=vwap, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
+                       pnl=round(pnl), reason=reason, odno=odno, mode="DRY")
+        left = max(0, held - filled)
+        cur = dict(cur_pos or {})
+        if left > 0:
+            cur.update(qty=left, updated_at=now_iso)
+        else:
+            cur.update(qty=0, status="CLOSED", updated_at=now_iso)
+        if cur.get("code"):
+            store.save_position(cur)
+        journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=filled,
+                    price=vwap, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
+                    pnl=round(pnl), status="체결", odno=odno, reason=reason)
+        msg = _dry_fill_message("매도", disp, filled, rem, vwap, level_desc)
+        if warns:
+            msg = msg + " · " + " · ".join(warns)
+        fill = {"side": "sell", "qty": filled, "price": vwap, "amount": round(amount),
+                "pnl": round(pnl), "reason": reason}
+    return {"filled": filled, "remaining": rem, "amount": amount, "vwap": vwap,
+            "level_desc": level_desc, "fill": fill, "msg": msg,
+            "warnings": warns, "warning": " · ".join(warns)}
+
+
 class ManualTrader:
     """대시보드의 수동 매수/매도.
 
@@ -4651,8 +4869,9 @@ class ManualTrader:
             if qty > 1_000_000:
                 raise ValueError("한 번에 100만 주를 넘길 수 없습니다.")
 
-            if side == "sell":
-                # #3803: 보유 수량 부족·0주 가상 매도 차단 (비율 매도와 같은 기준 · 의도치 않은 공매도 방지)
+            if side == "sell" and mode != "dry":
+                # 모의·실전(paper/real)은 기존 앱 자체 사전 검사 유지(증권사 KIS API 응답도 그대로 반환).
+                # #4121: 가상(dry)은 보유 0주·보유 부족·미체결 매도 예약 초과도 차단하지 않고 _dry() 에서 경고 문구로 통과시킨다.
                 held = _int((pos or {}).get("qty"), 0)
                 if held <= 0:
                     raise ValueError("보유 수량이 없어 매도할 수 없습니다.")
@@ -4667,7 +4886,7 @@ class ManualTrader:
                                  est_amount, settings, db_file, pos)
             return self._live(mode, side, code, name, qty, otype, px, ref, ref_src, est_amount)
 
-    # ---- DRY-RUN: 로컬 모의 체결 (#3800: 호가 순회 · VWAP · 미체결 거절 · 보유 부족 매도 차단)
+    # ---- DRY-RUN: 로컬 모의 체결 (#3800: 호가 순회 · VWAP · #3965: 미체결 대기 · #4121: 보유·예수금 차단 없는 경고 통과)
     def _dry_orderbook(self, code, side):
         """가상 체결 호가 소스 — ① 실시간 H0STASP0 10호가(cfg['_obs'], ts 8초 이내) ② 참고 생성 10호가.
 
@@ -4698,96 +4917,85 @@ class ManualTrader:
         side_lbl = "매수" if side == "buy" else "매도"
         disp = name or code
         td = datetime.now().strftime("%Y%m%d")
-        store = _kb.Store(db_file)
-        journal = _kb.Journal(self.cfg["data_dir"], "DRY")
-        now_iso = datetime.now().isoformat(timespec="seconds")
-        try:
-            cur_pos = store.get_position(code) or {}
-            # #3803: 보유 수량 부족·0주 가상 매도 차단 (비율 매도와 동일 기준 · 의도치 않은 공매도 방지)
-            held = 0
-            if side == "sell":
-                held = _int(cur_pos.get("qty"), 0) if str(cur_pos.get("status") or "OPEN") == "OPEN" else 0
-                if held <= 0:
-                    raise ValueError("보유 수량이 없어 매도할 수 없습니다.")
-                if qty > held:
-                    raise ValueError(f"보유 수량({held}주)이 부족해 매도할 수 없습니다.")
-
-            # #3800: 주문가(px)를 그대로 체결가로 쓰지 않고, 호가 잔량을 1호가부터 순회해 VWAP으로 체결한다.
-            book, book_src = self._dry_orderbook(code, side)
-            walk = _walk_orderbook(book, side, (px if otype == "limit" else None), qty)
-            if not walk["levels"]:
-                best = _book_best_price(book, side)
-                if best is None:
-                    raise ValueError("호가 데이터가 없어 가상 체결할 수 없습니다.")
-                if side == "buy":
-                    raise ValueError(f"체결 안 됨 — 주문가가 매도 1호가({best:,}원)보다 낮습니다.")
-                raise ValueError(f"체결 안 됨 — 주문가가 매수 1호가({best:,}원)보다 높습니다.")
-
-            filled, rem = walk["filled_qty"], walk["remaining_qty"]
-            amount, vwap = walk["amount"], walk["vwap"]
-            level_desc = _orderbook_level_desc(walk["levels"])
-            if side == "buy":
-                fee = amount * BUY_FEE
-                cash = dry_account(db_file, settings, [])["cash"]
-                if amount + fee > cash + 1:
-                    raise ValueError(f"가상 예수금이 부족합니다 (필요 {int(amount + fee):,}원 / "
-                                     f"보유 {cash:,}원). 가상 연습 가상계좌 기준입니다.")
-                reason = f"수동 매수(모의·대시보드·호가체결 {level_desc})"
-                store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=filled,
-                               price=vwap, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
-                               reason=reason, odno="MANUAL", mode="DRY")
-                cur = cur_pos
-                cur_qty = _int(cur.get("qty"), 0)
-                cur_avg = _float(cur.get("avg_price"), 0.0)
-                new_qty = cur_qty + filled
-                new_avg = (cur_avg * cur_qty + amount) / new_qty if new_qty else vwap
-                store.save_position({
-                    "code": code, "name": name or cur.get("name", ""), "qty": new_qty,
-                    "avg_price": round(new_avg, 4), "opened_date": cur.get("opened_date") or td,
-                    "peak_close": max(_float(cur.get("peak_close"), 0.0), new_avg),
-                    "stop_px": floor_tick(new_avg * (1 + _float(settings.get("stop_loss_pct"), -4.0) / 100.0)),
-                    "ladder_done": cur.get("ladder_done") or "[]", "status": "OPEN",
-                    "updated_at": now_iso})
-                journal.row("FILL", trade_date=td, code=code, name=name, side="매수", qty=filled,
-                            price=vwap, amount=round(amount), fee=round(fee, 2),
-                            status="체결", odno="MANUAL", reason=reason)
-                msg = _dry_fill_message("매수", disp, filled, rem, vwap, level_desc)
-                fill = {"side": "buy", "qty": filled, "price": vwap, "amount": round(amount),
-                        "pnl": 0, "reason": reason}
-            else:
-                avg = _float(cur_pos.get("avg_price"), vwap)
-                fee = amount * SELL_FEE
-                tax = amount * SELL_TAX
-                pnl = (vwap - avg) * filled - fee - tax
-                reason = f"수동 매도(모의·대시보드·호가체결 {level_desc})"
-                # #3800: 실현손익은 원 단위 정수로 기록(수수료·세금 소수 차이가 전략별 합계 반올림과 어긋나지 않게)
-                store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=filled,
-                               price=vwap, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
-                               pnl=round(pnl), reason=reason, odno="MANUAL", mode="DRY")
-                left = held - filled
-                cur = dict(cur_pos or {})
-                if left > 0:
-                    cur.update(qty=left, updated_at=now_iso)
-                else:
-                    cur.update(qty=0, status="CLOSED", updated_at=now_iso)
-                if cur.get("code"):
-                    store.save_position(cur)
-                journal.row("FILL", trade_date=td, code=code, name=name, side="매도", qty=filled,
-                            price=vwap, amount=round(amount), fee=round(fee, 2), tax=round(tax, 2),
-                            pnl=round(pnl), status="체결", odno="MANUAL", reason=reason)
-                msg = _dry_fill_message("매도", disp, filled, rem, vwap, level_desc)
-                fill = {"side": "sell", "qty": filled, "price": vwap, "amount": round(amount),
-                        "pnl": round(pnl), "reason": reason}
-        finally:
+        with _DRY_QUEUE_LOCK:
+            store = _kb.Store(db_file)
+            journal = _kb.Journal(self.cfg["data_dir"], "DRY")
             try:
-                store.conn.close()
-            except Exception:
-                pass
-        return {"ok": True, "mode": "dry", "message": msg, "fill": fill,
-                "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount),
-                "filled_qty": filled, "remaining_qty": rem, "vwap": vwap,
-                "levels": [{"level": i, "price": p, "qty": q} for i, (p, q) in enumerate(walk["levels"], 1)],
-                "orderbook_source": book_src}
+                cur_pos = store.get_position(code) or {}
+                # #4121: 가상(dry)은 보유 0주·보유 부족·미체결 매도 예약 초과를 차단하지 않고 경고 문구로 통과시킨다.
+                warns = []
+                if side == "sell":
+                    held = _int(cur_pos.get("qty"), 0) if str(cur_pos.get("status") or "OPEN") == "OPEN" else 0
+                    _sres = _dry_reserved_sell(db_file, code)
+                    warns = _dry_sell_warn_msgs(held, qty, _sres)
+
+                # #3800: 주문가(px)를 그대로 체결가로 쓰지 않고, 호가 잔량을 1호가부터 순회해 VWAP으로 체결한다.
+                book, book_src = self._dry_orderbook(code, side)
+                walk = _walk_orderbook(book, side, (px if otype == "limit" else None), qty)
+                if not walk["levels"]:
+                    best = _book_best_price(book, side)
+                    if best is None:
+                        raise ValueError("호가 데이터가 없어 가상 체결할 수 없습니다.")
+                    if otype != "limit":
+                        if side == "buy":
+                            raise ValueError(f"체결 안 됨 — 주문가가 매도 1호가({best:,}원)보다 낮습니다.")
+                        raise ValueError(f"체결 안 됨 — 주문가가 매수 1호가({best:,}원)보다 높습니다.")
+                    # #3965: 즉시 체결 불가 지정가(매수 지정가 < 매도 1호가 · 매도 지정가 > 매수 1호가)는
+                    #   거절하지 않고 가상 미체결 대기 큐(orders·pending 행)에 접수한다 — 실제 모의·실전처럼 호가 제한 없이 접수.
+                    if side == "buy":
+                        avail, reserved = _dry_available_cash(db_file, settings)
+                        need = px * qty * (1 + BUY_FEE)
+                        if need > avail + 1:
+                            # #4121: 예수금·미체결 매수 예약 초과도 거절하지 않고 경고 문구와 함께 통과
+                            warns = _join_warns(warns, [_dry_cash_warn_msg(need, avail, reserved)])
+                    odno = _dry_next_odno(db_file)
+                    note = f"수동 {side_lbl}(모의·대시보드, 지정가)"
+                    store.add_order(trade_date=td, code=code, name=name, side=side, qty=qty, price=px,
+                                    ord_dvsn="00", tr_id="", odno=odno, status="SENT", note=note)
+                    store.add_pending(trade_date=td, code=code, side=side, qty=qty, expect_price=px,
+                                      odno=odno, note=note, ord_orgno="")
+                    journal.row("ORDER", trade_date=td, code=code, name=name, side=side_lbl, qty=qty,
+                                price=px, status="미체결 대기", odno=odno, note=note)
+                    if side == "buy":
+                        msg = f"가상 연습 매수 · {disp} {qty}주 · 미체결 대기 — 지정가 {px:,}원 (매도 1호가 {best:,}원)"
+                    else:
+                        msg = f"가상 연습 매도 · {disp} {qty}주 · 미체결 대기 — 지정가 {px:,}원 (매수 1호가 {best:,}원)"
+                    wf = _dry_warn_fields(warns)
+                    if wf["warning"]:
+                        msg = msg + " · " + wf["warning"]
+                    out = {"ok": True, "mode": "dry", "message": msg,
+                           "pending": {"odno": odno, "side": side, "qty": qty, "remaining": qty,
+                                       "price": px, "status": "접수"},
+                           "order": {"odno": odno, "qty": qty, "price": px, "dvsn": "00"},
+                           "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount),
+                           "filled_qty": 0, "remaining_qty": qty, "vwap": 0, "levels": [],
+                           "orderbook_source": book_src}
+                    out.update(wf)
+                    return out
+
+                if side == "buy":
+                    avail, reserved = _dry_available_cash(db_file, settings)
+                    need = walk["amount"] * (1 + BUY_FEE)
+                    if need > avail + 1:
+                        # #4121: 예수금·미체결 매수 예약 초과도 거절하지 않고 경고 문구와 함께 통과
+                        warns = _join_warns(warns, [_dry_cash_warn_msg(need, avail, reserved)])
+                res = _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, walk,
+                                     odno="MANUAL", fill_kind="호가체결", warnings=warns)
+                msg, fill = res["msg"], res["fill"]
+                warns = res.get("warnings") or warns
+            finally:
+                try:
+                    store.conn.close()
+                except Exception:
+                    pass
+        out = {"ok": True, "mode": "dry", "message": msg, "fill": fill,
+               "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount),
+               "filled_qty": walk["filled_qty"], "remaining_qty": walk["remaining_qty"],
+               "vwap": walk["vwap"],
+               "levels": [{"level": i, "price": p, "qty": q} for i, (p, q) in enumerate(walk["levels"], 1)],
+               "orderbook_source": book_src}
+        out.update(_dry_warn_fields(warns))
+        return out
 
     # ---- LIVE-PAPER: 한투 모의주문
     def _live(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount):
@@ -4835,6 +5043,120 @@ class ManualTrader:
                           "qty": qty, "price": (px if otype == "limit" else (ref or 0)),
                           "dvsn": dvsn},
                 "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount)}
+
+
+# ---------------------------------------------------------------- #3965 가상 미체결 대기 주문 매칭 (호가·시세 도달 시 VWAP 체결)
+def match_dry_open_orders(cfg, code=None, book=None, book_src="", now=None):
+    """#3965 가상(DRY) 미체결 대기 주문 자동 체결 트리거.
+
+    호가·시세가 도달한 대기 주문을 호가 순회 VWAP(_walk_orderbook)으로 체결한다.
+    · 장외(평일 08:00~15:30 밖)에는 체결하지 않고 대기 유지 — kis_bot 가상 워커 장외 가드와 같은 시간대.
+    · 호가·시세가 없으면 대기 유지. #4121: 매도 보유 부족·매수 예수금 부족도 차단하지 않고
+      경고 문구([경고] …)를 붙여 체결한다(가상 연습 — 제한 없이 테스트).
+    · book 을 주면(실시간 호가 콜백) 그 호가로, 없으면 ManualTrader._dry_orderbook(실시간 8초 이내 → 참고 생성)으로 검사.
+    반환: {"ok": True, "checked": n, "filled": [{odno, code, side, qty, price, amount, remaining, message}, ...]}
+    """
+    if _kb is None or not isinstance(cfg, dict):
+        return {"ok": True, "checked": 0, "filled": []}
+    now = now or datetime.now()
+    if not _dry_match_session_open(now):
+        return {"ok": True, "checked": 0, "filled": [], "skipped": "장외 — 대기 유지"}
+    data_dir = cfg.get("data_dir") or ""
+    db_file = db_path_for(data_dir, "dry")
+    if not data_dir or not os.path.isfile(db_file):
+        return {"ok": True, "checked": 0, "filled": []}
+    trader = cfg.get("trader")
+    if trader is None:
+        return {"ok": True, "checked": 0, "filled": []}
+    filled_out = []
+    with _DRY_QUEUE_LOCK:
+        orders = _dry_open_orders(db_file, code)
+        if not orders:
+            return {"ok": True, "checked": 0, "filled": []}
+        try:
+            doc, _ = load_watchlist_doc(cfg["watchlist"])
+            settings = resolved_settings(doc)
+        except Exception:
+            settings = dict(DEFAULT_SETTINGS)
+        store = _kb.Store(db_file)
+        journal = _kb.Journal(data_dir, "DRY")
+        try:
+            for o in orders:
+                c, side = o["code"], o["side"]
+                use_book = book if (book is not None and code and str(code).upper() == c) else None
+                src = book_src if use_book is not None else ""
+                if use_book is None:
+                    try:
+                        use_book, src = trader._dry_orderbook(c, side)
+                    except Exception:
+                        use_book, src = None, ""
+                walk = _walk_orderbook(use_book, side, o["price"], o["remaining"])
+                if not walk["levels"]:
+                    continue
+                try:
+                    res = _dry_exec_fill(store, journal, settings, db_file, c, o["name"], side,
+                                         o["remaining"], walk, odno=o["odno"], fill_kind="미체결 체결")
+                except ValueError:
+                    continue                      # 기록 불가 오류만 대기 유지(보유·예수금 부족은 경고로 통과 — #4121)
+                new_rem = o["remaining"] - res["filled"]
+                if new_rem <= 0:
+                    store.set_order_status(o["odno"], "FILLED")
+                    store.clear_pending_odno(o["odno"])
+                filled_out.append({"odno": o["odno"], "code": c, "side": side,
+                                   "qty": res["filled"], "price": res["vwap"],
+                                   "amount": round(res["amount"]), "remaining": new_rem,
+                                   "message": res["msg"], "warning": res.get("warning", ""),
+                                   "warnings": res.get("warnings") or []})
+        finally:
+            try:
+                store.conn.close()
+            except Exception:
+                pass
+    return {"ok": True, "checked": len(orders), "filled": filled_out}
+
+
+def _dry_match_on_quote(cfg, code, book=None, book_src="실시간 호가"):
+    """#3965 웹소켓 호가·체결 틱 콜백에서 가상 미체결 대기 주문 매칭을 호출한다(종목당 1초 1회).
+
+    대기 주문이 없는 종목·장외는 즉시 반환하므로 평소 비용이 없다. 실패해도 콜백을 막지 않는다.
+    """
+    try:
+        if not isinstance(cfg, dict) or cfg.get("trader") is None:
+            return None
+        data_dir = cfg.get("data_dir") or ""
+        if not data_dir:
+            return None
+        db_file = db_path_for(data_dir, "dry")
+        if not os.path.isfile(db_file):
+            return None
+        key = str(code or "").upper()
+        if not key:
+            return None
+        now = time.time()
+        seen = cfg.setdefault("_dry_match_at", {})
+        if now - float(seen.get(key) or 0.0) < 1.0:
+            return None
+        seen[key] = now
+        if not _dry_has_open_orders(cfg, db_file):
+            return None
+        return match_dry_open_orders(cfg, code=key, book=book, book_src=book_src)
+    except Exception:
+        return None
+
+
+def _dry_has_open_orders(cfg, db_file):
+    """가상 대기 주문 존재 여부 — DB 파일 수정시각(mtime) 캐시로 틱마다 반복 조회하지 않는다."""
+    try:
+        mt = os.path.getmtime(db_file)
+    except OSError:
+        return False
+    cache = cfg.setdefault("_dry_open_probe", {})
+    ent = cache.get(db_file)
+    if ent and ent[0] == mt:
+        return bool(ent[1])
+    has = bool(_dry_open_orders(db_file))
+    cache[db_file] = (mt, has)
+    return has
 
 
 # ---------------------------------------------------------------- 성과 분석
@@ -6863,8 +7185,6 @@ def _order_body_common(cfg, body):
     mode = str(b.get("mode") or cfg.get("default_mode") or "dry").strip().lower()
     if mode not in MODE_META:
         raise ValueError("mode 는 dry, live, real 중 하나여야 합니다.")
-    if mode == "dry":
-        raise ValueError("가상 연습(가상 원장)은 주문이 즉시 기록되어 정정·취소할 미체결 주문이 없습니다.")
     code = str(b.get("code") or "").strip().upper()
     if code.isdigit() and len(code) < 6:
         code = code.zfill(6)
@@ -6879,9 +7199,125 @@ def _order_body_common(cfg, body):
     return mode, code, odno, o
 
 
+def _dry_cancel_pending(cfg, code, odno, o):
+    """#3965 가상(dry) 미체결 대기 주문 취소 — 가상 대기 큐(orders·pending 행)에서 제거한다(증권사 호출 없음)."""
+    with _DRY_QUEUE_LOCK:
+        store = _open_order_store(cfg, "dry")
+        try:
+            store.set_order_status(odno, "CANCELED")
+            store.clear_pending_odno(odno)
+            try:
+                _kb.Journal(cfg["data_dir"], "DRY").row(
+                    "ORDER", trade_date=datetime.now().strftime("%Y%m%d"), code=code,
+                    name=str(o.get("name") or ""), side=("매수" if str(o.get("side")) == "buy" else "매도"),
+                    qty=_int(o.get("remaining"), 0), price=_int(round(_float(o.get("price"), 0))),
+                    status="미체결 취소", odno=odno, note="수동 주문 · 차트 취소")
+            except Exception:
+                pass
+        finally:
+            try:
+                store.conn.close()
+            except Exception:
+                pass
+    return {"ok": True, "mode": "dry", "odno": odno, "code": code,
+            "message": f"미체결 주문을 취소했습니다 (주문번호 {odno}).",
+            "cancelled": {"odno": odno, "qty": _int(o.get("remaining"), 0),
+                          "price": _int(round(_float(o.get("price"), 0)))},
+            "broker": {"tr_id": "", "msg_cd": "", "msg1": "가상 연습 — 가상 대기 큐에서 해제"}}
+
+
+def _modify_dry_pending(cfg, code, odno, o, body):
+    """#3965 가상(dry) 미체결 대기 주문 정정 — 가격·수량을 바꾸고, 새 가격이 즉시 체결 가능하면 바로 VWAP 체결한다."""
+    raw_price = _int((body or {}).get("price"), 0)
+    if raw_price <= 0:
+        raise ValueError("정정할 가격을 1원 이상 넣어 주세요.")
+    new_price = (chart_order_lines.snap_tick(raw_price) if chart_order_lines is not None
+                 else max(1, int(round(raw_price))))
+    remain = max(0, _int(o.get("remaining"), 0))
+    qty = _int((body or {}).get("qty"), remain) or remain
+    qty = max(1, min(qty, remain)) if remain > 0 else qty
+    old_price = int(round(_float(o.get("price"), 0)))
+    if new_price == old_price and qty == remain:
+        raise ValueError("가격이 기존과 같아 정정할 내용이 없습니다.")
+    side = "sell" if str(o.get("side") or "buy").lower() == "sell" else "buy"
+    name = str(o.get("name") or "")
+    data_dir = cfg["data_dir"]
+    db_file = db_path_for(data_dir, "dry")
+    doc, _ = load_watchlist_doc(cfg["watchlist"])
+    settings = resolved_settings(doc)
+    trader = cfg.get("trader") or ManualTrader(cfg)
+    filled_before = _int(o.get("filled"), 0)
+    day = datetime.now().strftime("%Y%m%d")
+    with _DRY_QUEUE_LOCK:
+        # 자원 검사 — 이 주문의 기존 예약은 빼고 본다. #4121: 가상은 차단하지 않고 경고 문구만 남긴다.
+        warns = []
+        if side == "buy":
+            avail, reserved = _dry_available_cash(db_file, settings, exclude_odno=odno)
+            need = new_price * qty * (1 + BUY_FEE)
+            if need > avail + 1:
+                warns = _join_warns(warns, [_dry_cash_warn_msg(need, avail, reserved)])
+        else:
+            pos = (query(db_file, "SELECT * FROM positions WHERE code=? AND status='OPEN'", (code,)) or [{}])[0]
+            held = _int(pos.get("qty"), 0)
+            other = sum(x["remaining"] for x in _dry_open_orders(db_file, code)
+                        if x["side"] == "sell" and x["odno"] != odno)
+            warns = _join_warns(warns, _dry_sell_warn_msgs(held, qty, other))
+        book, book_src = trader._dry_orderbook(code, side)
+        walk = _walk_orderbook(book, side, new_price, qty)
+        store = _open_order_store(cfg, "dry")
+        res = None
+        try:
+            if walk["levels"]:
+                # 정정가가 즉시 체결 가능 — 지금 호가로 VWAP 체결하고 큐에서 정리한다
+                res = _dry_exec_fill(store, _kb.Journal(data_dir, "DRY"), settings, db_file,
+                                     code, name, side, qty, walk, odno=odno,
+                                     fill_kind="미체결 정정 체결", warnings=warns)
+            filled_now = _int((res or {}).get("filled"), 0)
+            rem_after = qty - filled_now
+            total_qty = filled_before + qty
+            if filled_now > 0 and rem_after <= 0:
+                store.conn.execute("UPDATE orders SET price=?, qty=?, status='FILLED' WHERE odno=?",
+                                   (new_price, total_qty, odno))
+                store.clear_pending_odno(odno)
+            else:
+                store.conn.execute("UPDATE orders SET price=?, qty=?, status='SENT' WHERE odno=?",
+                                   (new_price, total_qty, odno))
+                store.conn.execute("UPDATE pending SET expect_price=?, qty=?, trade_date=? WHERE odno=?",
+                                   (new_price, rem_after, day, odno))
+            store.conn.commit()
+        finally:
+            try:
+                store.conn.close()
+            except Exception:
+                pass
+    filled_now = _int((res or {}).get("filled"), 0)
+    rem_after = qty - filled_now
+    warns = _join_warns(warns, (res or {}).get("warnings"))
+    if filled_now > 0 and rem_after > 0:
+        message = (f"미체결 주문을 {new_price:,}원으로 정정 — {filled_now}주 즉시 체결 · "
+                   f"잔량 {rem_after}주 대기 (주문번호 {odno}).")
+    elif filled_now > 0:
+        message = f"미체결 주문을 {new_price:,}원으로 정정해 체결했습니다 · {res['msg']}"
+    else:
+        message = f"미체결 주문을 {new_price:,}원으로 정정했습니다 (주문번호 {odno})."
+    wf = _dry_warn_fields(warns)
+    if wf["warning"]:
+        message = message + " · " + wf["warning"]
+    out = {"ok": True, "mode": "dry", "code": code, "odno": odno, "new_odno": odno,
+           "price": new_price, "qty": qty, "remaining": rem_after if filled_now > 0 else qty,
+           "filled": bool(filled_now > 0), "filled_qty": filled_now, "message": message,
+           "broker": {"tr_id": "", "msg_cd": "", "msg1": "가상 연습 — 가상 대기 큐 정정"}}
+    if res:
+        out.update({"vwap": res["vwap"], "fill": res["fill"], "level_desc": res["level_desc"]})
+    out.update(wf)
+    return out
+
+
 def cancel_pending_order(cfg, body):
-    """미체결 주문 취소 — 기존 kis_bot.KisApi.cancel_order(주식주문 정정취소 02)를 그대로 호출한다."""
+    """미체결 주문 취소 — 가상(dry)은 가상 대기 큐에서 빼고, 모의·실전은 kis_bot.KisApi.cancel_order(02)를 호출한다."""
     mode, code, odno, o = _order_body_common(cfg, body)
+    if mode == "dry":
+        return _dry_cancel_pending(cfg, code, odno, o)
     api = cfg["market"].api("real" if mode == "real" else "paper")
     remain = max(0, _int(o.get("remaining"), 0))
     resp = api.cancel_order(code, odno, remain, str(o.get("ord_orgno") or ""))
@@ -6902,8 +7338,10 @@ def cancel_pending_order(cfg, body):
 
 
 def modify_pending_order(cfg, body):
-    """미체결 주문 가격 정정 — KIS order-rvsecncl 정정 코드(01)를 호출하고 원장·pending 을 새 주문번호로 옮긴다."""
+    """미체결 주문 가격 정정 — 가상(dry)은 가상 대기 큐에서, 모의·실전은 KIS order-rvsecncl 정정 코드(01)로 처리한다."""
     mode, code, odno, o = _order_body_common(cfg, body)
+    if mode == "dry":
+        return _modify_dry_pending(cfg, code, odno, o, body)
     raw_price = _int((body or {}).get("price"), 0)
     if raw_price <= 0:
         raise ValueError("정정할 가격을 1원 이상 넣어 주세요.")
@@ -6992,6 +7430,8 @@ def _ws_tick_callback(cfg):
             px = _float(tick.get("price"))
             if not code or px <= 0:
                 return
+            # #3965: 시세 도달 — 가상 미체결 대기 주문이 있으면 매칭한다(종목당 1초 1회 · 장외는 대기 유지)
+            _dry_match_on_quote(cfg, code, book=None)
             hm = str(tick.get("time") or "")[:4]
             if len(hm) < 4 or not hm.isdigit():
                 hm = datetime.now().strftime("%H%M")
@@ -7033,6 +7473,8 @@ def _ws_orderbook_callback(cfg):
             if len(store) > 3:
                 for k in sorted(store.keys(), key=lambda c: float((store.get(c) or {}).get("ts") or 0))[:-3]:
                     store.pop(k, None)
+            # #3965: 새 호가 도달 — 가상 미체결 대기 주문 매칭(이 호가 그대로 사용 · 종목당 1초 1회 · 장외는 대기 유지)
+            _dry_match_on_quote(cfg, code, book=store[code], book_src="실시간 호가")
         except Exception:
             pass
     return on_book
@@ -16765,9 +17207,15 @@ async function cancelRecentOrderApi(m, code, odno){
 function toastOrderResult(m, side, nm, qty, type, px, code, odno, done){
   const msg = orderInstantToast(m, side, nm, qty, type, px, done);
   if (m === "dry"){
-    /* 가상 연습은 즉시 원장 기록(체결) — 취소할 미체결 주문이 없다는 안내만 보여 준다 */
-    toast(msg, false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
-      onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+    if (odno){
+      /* #3965: 가상 미체결 대기 접수 — [취소] 버튼으로 /api/order_cancel 가상 대기 주문을 바로 취소한다 */
+      toast(msg, false, {label: "취소", title: "방금 접수한 가상 미체결 주문을 취소합니다",
+        onClick: () => cancelRecentOrderApi("dry", code, odno)});
+    } else {
+      /* 가상 연습 즉시 체결은 취소할 미체결 주문이 없다는 안내만 보여 준다 */
+      toast(msg, false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
+        onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+    }
   } else if (odno){
     toast(msg, false, {label: "취소", title: "방금 접수한 미체결 주문을 취소합니다",
       onClick: () => cancelRecentOrderApi(m, code, odno)});
@@ -16812,6 +17260,10 @@ async function sendOrder(payload, nm){
       /* #3800: 가상 체결은 호가 순회 평균가(VWAP)·잔량 취소 문구를 서버 응답 그대로 토스트한다 */
       toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
         onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
+    } else if (m === "dry" && r && r.pending && r.message){
+      /* #3965: 가상 미체결 대기 접수 — 서버 문구 + [취소] 버튼(/api/order_cancel) */
+      toast(String(r.message), false, {label: "취소", title: "방금 접수한 가상 미체결 주문을 취소합니다",
+        onClick: () => cancelRecentOrderApi("dry", (payload && payload.code) || "", r.order && r.order.odno)});
     } else {
       toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);
     }
@@ -30662,6 +31114,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(build_tape(self.cfg, qs.get("code", [""])[0], qs.get("since", ["0"])[0]))
             elif path == "/api/my_orders":
                 m_ = (qs.get("mode", [self.cfg["default_mode"]])[0] or "").lower()
+                if m_ == "dry":
+                    # #3965: 장중 폴링 때도 가상 미체결 대기 주문을 한 번 매칭해 본다(장외·대기 없음은 즉시 반환)
+                    try:
+                        match_dry_open_orders(self.cfg)
+                    except Exception:
+                        pass
                 self._json(build_my_orders(self.cfg, m_, _int(qs.get("limit", ["30"])[0], 30)))
             elif path == "/api/quotes":
                 raw = (qs.get("codes", [""])[0] or "").split(",")
