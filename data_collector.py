@@ -122,6 +122,16 @@ def next_market_open_cutoff(now=None, holidays=None):
 CACHE_STATS_TTL_SEC = 30.0        # #6520: 3초마다 도는 COUNT(*) 9개(726만·293만·101만 행)를 30초 캐시로 줄인다
 CACHE_STATS_LOCK = threading.Lock()
 CACHE_STATS_MEMO = {}             # {절대 db 경로: (monotonic 시각, stats dict)}
+# #5180: single-flight — 같은 DB 통계를 동시에 여러 요청이 불러도 실제 계산은 한 요청만 한다.
+CACHE_STATS_INFLIGHT = {}         # {절대 db 경로: threading.Event — 지금 계산 중인 요청의 완료 신호}
+CACHE_STATS_COMPUTE_COUNT = 0     # #5180: 실제로 DB 를 읽어 계산한 횟수(진단·시험용)
+CACHE_STATS_META_VERSION = "1"    # #5180: cache_stats_meta 증분 카운터 스키마 버전
+# #5195: PRIMARY KEY 와 컬럼 순서가 같은 중복 인덱스 — 새 DB 에는 만들지 않고, 기존 DB 에서는 DROP INDEX IF EXISTS 로 제거한다.
+REDUNDANT_CACHE_INDEXES = (
+    "idx_bars_daily_code_date",      # PRIMARY KEY (code, date) 와 중복
+    "idx_bars_minute_code_tf",       # PRIMARY KEY (code, tf, ts) 와 중복
+    "idx_bars_nxt_minute_code_ts",   # PRIMARY KEY (code, ts) 와 중복
+)
 
 
 def clear_cache_stats(data_dir=None):
@@ -210,7 +220,6 @@ CREATE TABLE IF NOT EXISTS bars_daily (
     source TEXT, updated_at TEXT,
     PRIMARY KEY (code, date)
 );
-CREATE INDEX IF NOT EXISTS idx_bars_daily_code_date ON bars_daily (code, date);
 
 CREATE TABLE IF NOT EXISTS bars_minute (
     code TEXT NOT NULL,
@@ -220,7 +229,6 @@ CREATE TABLE IF NOT EXISTS bars_minute (
     source TEXT, updated_at TEXT,
     PRIMARY KEY (code, tf, ts)
 );
-CREATE INDEX IF NOT EXISTS idx_bars_minute_code_tf ON bars_minute (code, tf, ts);
 
 CREATE TABLE IF NOT EXISTS symbols (
     code TEXT PRIMARY KEY,
@@ -235,7 +243,6 @@ CREATE TABLE IF NOT EXISTS bars_nxt_minute (
     source TEXT, updated_at TEXT,
     PRIMARY KEY (code, ts)
 );
-CREATE INDEX IF NOT EXISTS idx_bars_nxt_minute_code_ts ON bars_nxt_minute (code, ts);
 
 CREATE TABLE IF NOT EXISTS nxt_orderbook_snap (
     code TEXT NOT NULL,
@@ -281,7 +288,122 @@ CREATE TABLE IF NOT EXISTS theme_defs (
     created_at TEXT,
     updated_at TEXT
 );
+
+-- #5180: bars_cache.db 보관 통계(COUNT(*)/COUNT(DISTINCT)/MAX)를 매 요청 전수 스캔하지 않도록
+--        쓰기 트리거가 증분 카운터를 쓰기와 같은 트랜잭션으로 원자적으로 유지한다.
+--        cache_stats_meta.k 의 값: daily_rows · daily_codes · minute_rows · minute_codes ·
+--        daily_5m_rows · minute_60m_rows · nxt_rows · universe · latest_daily_date ·
+--        latest_minute_ts · meta_version.  cache_stats_code_rows 는 종목별 코드 보유 행 수
+--        (COUNT(DISTINCT code) 를 O(1) 로 유지하기 위한 보조표).
+--        쓰기는 모두 INSERT ... ON CONFLICT DO UPDATE(upsert) 를 쓴다 — INSERT OR REPLACE 는
+--        기존 행을 암묵적으로 DELETE 해 DELETE 트리거가 안 돌기 때문에 카운터가 어긋난다.
+CREATE TABLE IF NOT EXISTS cache_stats_meta (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS cache_stats_code_rows (
+    tbl TEXT NOT NULL,
+    code TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (tbl, code)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_daily_ai AFTER INSERT ON bars_daily
+BEGIN
+    INSERT INTO cache_stats_code_rows (tbl, code, n) VALUES ('daily', NEW.code, 1)
+      ON CONFLICT(tbl, code) DO UPDATE SET n = n + 1;
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT) WHERE k = 'daily_rows';
+    UPDATE cache_stats_meta
+       SET v = CAST(CAST(v AS INTEGER) +
+                    CASE WHEN (SELECT n FROM cache_stats_code_rows
+                                WHERE tbl = 'daily' AND code = NEW.code) = 1 THEN 1 ELSE 0 END AS TEXT)
+     WHERE k = 'daily_codes';
+    UPDATE cache_stats_meta SET v = NEW.date
+     WHERE k = 'latest_daily_date' AND (v IS NULL OR v = '' OR NEW.date > v);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_daily_ad AFTER DELETE ON bars_daily
+BEGIN
+    UPDATE cache_stats_code_rows SET n = n - 1 WHERE tbl = 'daily' AND code = OLD.code;
+    DELETE FROM cache_stats_code_rows WHERE tbl = 'daily' AND code = OLD.code AND n <= 0;
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) - 1 AS TEXT) WHERE k = 'daily_rows';
+    UPDATE cache_stats_meta
+       SET v = CAST(CAST(v AS INTEGER) -
+                    CASE WHEN NOT EXISTS (SELECT 1 FROM cache_stats_code_rows
+                                           WHERE tbl = 'daily' AND code = OLD.code) THEN 1 ELSE 0 END AS TEXT)
+     WHERE k = 'daily_codes';
+    UPDATE cache_stats_meta SET v = COALESCE((SELECT MAX(date) FROM bars_daily), '')
+     WHERE k = 'latest_daily_date' AND v = OLD.date;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_minute_ai AFTER INSERT ON bars_minute
+BEGIN
+    INSERT INTO cache_stats_code_rows (tbl, code, n) VALUES ('minute', NEW.code, 1)
+      ON CONFLICT(tbl, code) DO UPDATE SET n = n + 1;
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)
+     WHERE k = CASE NEW.tf WHEN '1m' THEN 'minute_rows' WHEN '5m' THEN 'daily_5m_rows'
+                           WHEN '60m' THEN 'minute_60m_rows' END;
+    UPDATE cache_stats_meta
+       SET v = CAST(CAST(v AS INTEGER) +
+                    CASE WHEN (SELECT n FROM cache_stats_code_rows
+                                WHERE tbl = 'minute' AND code = NEW.code) = 1 THEN 1 ELSE 0 END AS TEXT)
+     WHERE k = 'minute_codes';
+    UPDATE cache_stats_meta SET v = NEW.ts
+     WHERE k = 'latest_minute_ts' AND (v IS NULL OR v = '' OR NEW.ts > v);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_minute_ad AFTER DELETE ON bars_minute
+BEGIN
+    UPDATE cache_stats_code_rows SET n = n - 1 WHERE tbl = 'minute' AND code = OLD.code;
+    DELETE FROM cache_stats_code_rows WHERE tbl = 'minute' AND code = OLD.code AND n <= 0;
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) - 1 AS TEXT)
+     WHERE k = CASE OLD.tf WHEN '1m' THEN 'minute_rows' WHEN '5m' THEN 'daily_5m_rows'
+                           WHEN '60m' THEN 'minute_60m_rows' END;
+    UPDATE cache_stats_meta
+       SET v = CAST(CAST(v AS INTEGER) -
+                    CASE WHEN NOT EXISTS (SELECT 1 FROM cache_stats_code_rows
+                                           WHERE tbl = 'minute' AND code = OLD.code) THEN 1 ELSE 0 END AS TEXT)
+     WHERE k = 'minute_codes';
+    UPDATE cache_stats_meta SET v = COALESCE((SELECT MAX(ts) FROM bars_minute), '')
+     WHERE k = 'latest_minute_ts' AND v = OLD.ts;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_nxt_ai AFTER INSERT ON bars_nxt_minute
+BEGIN
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT) WHERE k = 'nxt_rows';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_nxt_ad AFTER DELETE ON bars_nxt_minute
+BEGIN
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) - 1 AS TEXT) WHERE k = 'nxt_rows';
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_symbols_ai AFTER INSERT ON symbols
+BEGIN
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT) WHERE k = 'universe';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_cache_stats_symbols_ad AFTER DELETE ON symbols
+BEGIN
+    UPDATE cache_stats_meta SET v = CAST(CAST(v AS INTEGER) - 1 AS TEXT) WHERE k = 'universe';
+END;
 """
+
+# #5180: 쓰기 SQL — INSERT OR REPLACE 대신 upsert(ON CONFLICT DO UPDATE)를 쓴다.
+#        새 PK 는 INSERT 트리거(+1), 이미 있는 PK 는 UPDATE 트리거(변화 없음)만 타서 증분 카운터가 정확하다.
+_UPSERT_DAILY_SQL = (
+    "INSERT INTO bars_daily (code,date,o,h,l,c,v,t,source,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
+    "ON CONFLICT(code,date) DO UPDATE SET o=excluded.o, h=excluded.h, l=excluded.l, c=excluded.c, "
+    "v=excluded.v, t=excluded.t, source=excluded.source, updated_at=excluded.updated_at")
+_UPSERT_MINUTE_SQL = (
+    "INSERT INTO bars_minute (code,tf,ts,o,h,l,c,v,t,source,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+    "ON CONFLICT(code,tf,ts) DO UPDATE SET o=excluded.o, h=excluded.h, l=excluded.l, c=excluded.c, "
+    "v=excluded.v, t=excluded.t, source=excluded.source, updated_at=excluded.updated_at")
+_UPSERT_NXT_SQL = (
+    "INSERT INTO bars_nxt_minute (code,ts,o,h,l,c,v,t,source,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
+    "ON CONFLICT(code,ts) DO UPDATE SET o=excluded.o, h=excluded.h, l=excluded.l, c=excluded.c, "
+    "v=excluded.v, t=excluded.t, source=excluded.source, updated_at=excluded.updated_at")
+_UPSERT_SYMBOL_SQL = (
+    "INSERT INTO symbols (code,name,market,updated_at) VALUES (?,?,?,?) "
+    "ON CONFLICT(code) DO UPDATE SET name=excluded.name, market=excluded.market, updated_at=excluded.updated_at")
 
 
 
@@ -289,6 +411,13 @@ def ensure_schema(db_path):
     con = connect(db_path)
     try:
         con.executescript(SCHEMA)
+        # #5195: 기존 DB 에 남아 있는 PRIMARY KEY 중복 인덱스 정리(DROP INDEX IF EXISTS 마이그레이션).
+        #        새 DB 는 SCHEMA 에서 이미 안 만든다. 이미 없으면 즉시 끝나는 무해한 문장이다.
+        for _idx in REDUNDANT_CACHE_INDEXES:
+            try:
+                con.execute("DROP INDEX IF EXISTS " + _idx)
+            except sqlite3.DatabaseError:
+                pass
         con.commit()
     finally:
         con.close()
@@ -325,9 +454,7 @@ def save_daily_bars(db_path, code, bars, source="kis"):
     con = connect(db_path)
     try:
         before = con.total_changes
-        con.executemany(
-            "INSERT OR REPLACE INTO bars_daily (code,date,o,h,l,c,v,t,source,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+        con.executemany(_UPSERT_DAILY_SQL, rows)
         con.commit()
         return max(0, con.total_changes - before - _existing_daily_count(con, rows))
     finally:
@@ -335,7 +462,7 @@ def save_daily_bars(db_path, code, bars, source="kis"):
 
 
 def _existing_daily_count(con, rows):
-    return 0     # INSERT OR REPLACE 는 항상 변경으로 집계 → 새 행 수는 아래 별도 계산
+    return 0     # upsert 도 변경(신규+갱신)으로 집계 → 새 행 수는 아래 별도 계산
 
 
 def save_daily_bars_counted(db_path, code, bars, source="kis"):
@@ -363,9 +490,7 @@ def save_daily_bars_counted(db_path, code, bars, source="kis"):
             chunk = dates[i:i + 400]
             q = "SELECT date FROM bars_daily WHERE code=? AND date IN (%s)" % ",".join("?" * len(chunk))
             have.update(r[0] for r in con.execute(q, [code] + chunk))
-        con.executemany(
-            "INSERT OR REPLACE INTO bars_daily (code,date,o,h,l,c,v,t,source,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)", clean)
+        con.executemany(_UPSERT_DAILY_SQL, clean)
         con.commit()
         return len(clean), sum(1 for d in set(dates) if d not in have)
     finally:
@@ -442,9 +567,7 @@ def save_minute_tf(db_path, code, tf, bars, source="naver"):
         return 0
     con = connect(db_path)
     try:
-        con.executemany(
-            "INSERT OR REPLACE INTO bars_minute (code,tf,ts,o,h,l,c,v,t,source,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+        con.executemany(_UPSERT_MINUTE_SQL, rows)
         con.commit()
         return len(rows)
     finally:
@@ -470,9 +593,7 @@ def save_nxt_minute(db_path, code, bars, source="naver"):
         return 0
     con = connect(db_path)
     try:
-        con.executemany(
-            "INSERT OR REPLACE INTO bars_nxt_minute (code,ts,o,h,l,c,v,t,source,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+        con.executemany(_UPSERT_NXT_SQL, rows)
         con.commit()
         return len(rows)
     finally:
@@ -602,9 +723,7 @@ def save_minute_bars(db_path, code, bars_1m, source="kis"):
             have.update(r[0] for r in con.execute(q, [code] + chunk))
         rows = [(code, "1m", b["ts"], b["o"], b["h"], b["l"], b["c"], b["v"], b["t"], source, now) for b in one]
         rows += [(code, "5m", b["ts"], b["o"], b["h"], b["l"], b["c"], b["v"], b["t"], source, now) for b in five]
-        con.executemany(
-            "INSERT OR REPLACE INTO bars_minute (code,tf,ts,o,h,l,c,v,t,source,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+        con.executemany(_UPSERT_MINUTE_SQL, rows)
         con.commit()
         return len(one), len(five), sum(1 for t in ts_list if t not in have)
     finally:
@@ -620,7 +739,7 @@ def save_universe(db_path, rows):
         return 0
     con = connect(db_path)
     try:
-        con.executemany("INSERT OR REPLACE INTO symbols (code,name,market,updated_at) VALUES (?,?,?,?)", clean)
+        con.executemany(_UPSERT_SYMBOL_SQL, clean)
         con.commit()
         return len(clean)
     finally:
@@ -666,15 +785,118 @@ def get_minute_bars(data_dir, code, tf="5m", limit=2500):
              "v": r["v"], "t": r["t"]} for r in reversed(rows)]
 
 
-def cache_stats(data_dir, ttl=None, force=False):
-    db = cache_db_path(data_dir)
-    key = os.path.abspath(db)
-    ttl = CACHE_STATS_TTL_SEC if ttl is None else float(ttl)
-    if not force and ttl > 0:
-        with CACHE_STATS_LOCK:
-            hit = CACHE_STATS_MEMO.get(key)
-            if hit is not None and (time.monotonic() - hit[0]) < ttl:
-                return dict(hit[1])
+_CACHE_STATS_INT_KEYS = ("daily_rows", "daily_codes", "minute_rows", "daily_5m_rows",
+                         "minute_60m_rows", "nxt_rows", "minute_codes", "universe")
+_CACHE_STATS_STR_KEYS = ("latest_daily_date", "latest_minute_ts")
+# #5180: cache_stats 가 O(1) 로 읽기 위해 반드시 DB 에 있어야 하는 카운터 표·트리거 이름
+_CACHE_STATS_SCHEMA_NAMES = (
+    "cache_stats_meta", "cache_stats_code_rows",
+    "trg_cache_stats_daily_ai", "trg_cache_stats_daily_ad",
+    "trg_cache_stats_minute_ai", "trg_cache_stats_minute_ad",
+    "trg_cache_stats_nxt_ai", "trg_cache_stats_nxt_ad",
+    "trg_cache_stats_symbols_ai", "trg_cache_stats_symbols_ad",
+)
+
+
+def _cache_stats_schema_ready(con):
+    """#5180: 증분 카운터 표·트리거가 이 DB 에 설치돼 있는지 (읽기 전용 확인)."""
+    try:
+        names = {str(r[0]) for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE name IN (%s)"
+            % ",".join("?" * len(_CACHE_STATS_SCHEMA_NAMES)), _CACHE_STATS_SCHEMA_NAMES).fetchall()}
+    except sqlite3.DatabaseError:
+        return False
+    return all(n in names for n in _CACHE_STATS_SCHEMA_NAMES)
+
+
+def _read_cache_stats_meta(con):
+    """저장된 증분 카운터를 읽는다. 없거나 손상됐으면 None → 전수 1회 계산으로 초기화."""
+    try:
+        rows = con.execute("SELECT k, v FROM cache_stats_meta").fetchall()
+    except sqlite3.DatabaseError:
+        return None
+    d = {str(r[0]): r[1] for r in rows}
+    if str(d.get("meta_version") or "").strip() != CACHE_STATS_META_VERSION:
+        return None
+    out = {}
+    for k in _CACHE_STATS_INT_KEYS:
+        try:
+            v = int(str(d.get(k)).strip())
+        except (TypeError, ValueError):
+            return None
+        if v < 0:
+            return None
+        out[k] = v
+    for k in _CACHE_STATS_STR_KEYS:
+        out[k] = str(d.get(k) or "")
+    return out
+
+
+def rebuild_cache_stats_meta(db_path_or_dir, con=None):
+    """#5180: bars_cache.db 통계 카운터를 전수 COUNT 로 다시 만들어 저장한다.
+
+    · 기존 DB 최초 1회 초기화(또는 카운터 손상 시 복구)용 — 이후에는 쓰기 트리거가 증분 갱신한다.
+    · BEGIN IMMEDIATE 로 쓰기를 잠가 스캔 중 다른 연결의 쓰기와 어긋나지 않게 한다(안전 초기화).
+    · con 을 넘기면 그 연결에서 실행하고, 없으면 db_path_or_dir 를 DB 파일 또는 data_dir 로 보고 연다.
+    """
+    db = str(db_path_or_dir)
+    if not db.endswith(".db"):
+        db = cache_db_path(db)
+    own = con is None
+    if own:
+        con = connect(db)
+    try:
+        if con.in_transaction:
+            con.commit()
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            daily_rows = int(con.execute("SELECT COUNT(*) FROM bars_daily").fetchone()[0] or 0)
+            daily_codes = int(con.execute("SELECT COUNT(DISTINCT code) FROM bars_daily").fetchone()[0] or 0)
+            minute_rows = int(con.execute("SELECT COUNT(*) FROM bars_minute WHERE tf='1m'").fetchone()[0] or 0)
+            daily_5m_rows = int(con.execute("SELECT COUNT(*) FROM bars_minute WHERE tf='5m'").fetchone()[0] or 0)
+            minute_60m_rows = int(con.execute("SELECT COUNT(*) FROM bars_minute WHERE tf='60m'").fetchone()[0] or 0)
+            try:
+                nxt_rows = int(con.execute("SELECT COUNT(*) FROM bars_nxt_minute").fetchone()[0] or 0)
+            except sqlite3.DatabaseError:
+                nxt_rows = 0
+            minute_codes = int(con.execute("SELECT COUNT(DISTINCT code) FROM bars_minute").fetchone()[0] or 0)
+            universe = int(con.execute("SELECT COUNT(*) FROM symbols").fetchone()[0] or 0)
+            r = con.execute("SELECT MAX(date) FROM bars_daily").fetchone()
+            latest_daily_date = str((r[0] or "") if r else "")
+            r = con.execute("SELECT MAX(ts) FROM bars_minute").fetchone()
+            latest_minute_ts = str((r[0] or "") if r else "")
+            meta = {"meta_version": CACHE_STATS_META_VERSION,
+                    "daily_rows": str(daily_rows), "daily_codes": str(daily_codes),
+                    "minute_rows": str(minute_rows), "minute_codes": str(minute_codes),
+                    "daily_5m_rows": str(daily_5m_rows), "minute_60m_rows": str(minute_60m_rows),
+                    "nxt_rows": str(nxt_rows), "universe": str(universe),
+                    "latest_daily_date": latest_daily_date, "latest_minute_ts": latest_minute_ts}
+            con.execute("DELETE FROM cache_stats_meta")
+            con.executemany("INSERT INTO cache_stats_meta (k, v) VALUES (?, ?)", sorted(meta.items()))
+            con.execute("DELETE FROM cache_stats_code_rows")
+            con.execute("INSERT INTO cache_stats_code_rows (tbl, code, n) "
+                        "SELECT 'daily', code, COUNT(*) FROM bars_daily GROUP BY code")
+            con.execute("INSERT INTO cache_stats_code_rows (tbl, code, n) "
+                        "SELECT 'minute', code, COUNT(*) FROM bars_minute GROUP BY code")
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+        return {"daily_rows": daily_rows, "daily_codes": daily_codes, "minute_rows": minute_rows,
+                "daily_5m_rows": daily_5m_rows, "minute_60m_rows": minute_60m_rows,
+                "nxt_rows": nxt_rows, "minute_codes": minute_codes, "universe": universe,
+                "latest_daily_date": latest_daily_date, "latest_minute_ts": latest_minute_ts}
+    finally:
+        if own:
+            con.close()
+
+
+def _cache_stats_compute(db):
+    """#5180: bars_cache.db 통계를 저장 카운터(cache_stats_meta)에서 O(1) 로 읽는다.
+
+    카운터가 없으면(기존 DB 최초 호출·손상 시) 한 번만 전수 계산해 저장하고, 그 뒤의 쓰기는
+    스키마 트리거가 같은 트랜잭션에서 증분 갱신한다. 매 요청 COUNT(*)/COUNT(DISTINCT) 스캔 없음.
+    """
     out = {"db": os.path.basename(db), "exists": os.path.exists(db),
            "daily_rows": 0, "daily_codes": 0, "minute_rows": 0, "minute_codes": 0,
            "daily_5m_rows": 0, "minute_60m_rows": 0, "nxt_rows": 0, "universe": 0,
@@ -683,30 +905,78 @@ def cache_stats(data_dir, ttl=None, force=False):
         return out
     try:
         out["size_kb"] = round(os.path.getsize(db) / 1024.0, 1)
+    except OSError:
+        pass
+    try:
         con = connect(db)
         try:
-            out["daily_rows"] = con.execute("SELECT COUNT(*) FROM bars_daily").fetchone()[0]
-            out["daily_codes"] = con.execute("SELECT COUNT(DISTINCT code) FROM bars_daily").fetchone()[0]
-            out["minute_rows"] = con.execute("SELECT COUNT(*) FROM bars_minute WHERE tf='1m'").fetchone()[0]
-            out["daily_5m_rows"] = con.execute("SELECT COUNT(*) FROM bars_minute WHERE tf='5m'").fetchone()[0]
-            out["minute_60m_rows"] = con.execute("SELECT COUNT(*) FROM bars_minute WHERE tf='60m'").fetchone()[0]
-            try:
-                out["nxt_rows"] = con.execute("SELECT COUNT(*) FROM bars_nxt_minute").fetchone()[0]
-            except sqlite3.DatabaseError:
-                out["nxt_rows"] = 0
-            out["minute_codes"] = con.execute("SELECT COUNT(DISTINCT code) FROM bars_minute").fetchone()[0]
-            out["universe"] = con.execute("SELECT COUNT(*) FROM symbols").fetchone()[0]
-            r = con.execute("SELECT MAX(date) FROM bars_daily").fetchone()
-            out["latest_daily_date"] = (r[0] or "") if r else ""
-            r = con.execute("SELECT MAX(ts) FROM bars_minute").fetchone()
-            out["latest_minute_ts"] = (r[0] or "") if r else ""
+            ready = _cache_stats_schema_ready(con)
+        finally:
+            con.close()
+        if not ready:
+            # 기존 DB: 카운터 표·트리거 설치 + #5195 중복 인덱스 DROP INDEX IF EXISTS 마이그레이션.
+            #          스키마가 빠져 있던 동안의 쓰기까지 반영하도록 카운터를 전수 1회 다시 만든다.
+            ensure_schema(db)
+        con = connect(db)
+        try:
+            meta = _read_cache_stats_meta(con) if ready else None
+            if meta is None:
+                meta = rebuild_cache_stats_meta(db, con=con)
+            out.update(meta)
         finally:
             con.close()
     except sqlite3.DatabaseError:
         pass
-    with CACHE_STATS_LOCK:
-        CACHE_STATS_MEMO[key] = (time.monotonic(), dict(out))
     return out
+
+
+def cache_stats(data_dir, ttl=None, force=False):
+    """#5180: bars_cache.db 보관 통계 — 저장 카운터(O(1)) + 30초 메모 + single-flight.
+
+    같은 DB 를 동시에 여러 요청(/api/collect_status·/api/nightly_status 등)이 불러도
+    실제 계산은 한 요청만 한다(다른 요청은 진행 중인 계산이 끝나면 그 결과를 함께 쓴다).
+    """
+    global CACHE_STATS_COMPUTE_COUNT
+    db = cache_db_path(data_dir)
+    key = os.path.abspath(db)
+    ttl = CACHE_STATS_TTL_SEC if ttl is None else float(ttl)
+    while True:
+        with CACHE_STATS_LOCK:
+            if not force and ttl > 0:
+                hit = CACHE_STATS_MEMO.get(key)
+                if hit is not None and (time.monotonic() - hit[0]) < ttl:
+                    return dict(hit[1])
+            ev = CACHE_STATS_INFLIGHT.get(key)
+            if ev is None:
+                ev = threading.Event()
+                CACHE_STATS_INFLIGHT[key] = ev
+                leader = True
+            else:
+                leader = False
+        if leader:
+            break
+        waited_at = time.monotonic()
+        ev.wait()
+        with CACHE_STATS_LOCK:
+            hit = CACHE_STATS_MEMO.get(key)
+        if hit is not None and hit[0] >= waited_at:
+            return dict(hit[1])
+        # 계산하던 요청이 실패했으면 루프를 돌아 내가(또는 다음 요청이) 계산한다
+    try:
+        out = _cache_stats_compute(db)
+        with CACHE_STATS_LOCK:
+            CACHE_STATS_COMPUTE_COUNT += 1
+            CACHE_STATS_MEMO[key] = (time.monotonic(), dict(out))
+            if CACHE_STATS_INFLIGHT.get(key) is ev:
+                CACHE_STATS_INFLIGHT.pop(key, None)
+            ev.set()
+        return out
+    except BaseException:
+        with CACHE_STATS_LOCK:
+            if CACHE_STATS_INFLIGHT.get(key) is ev:
+                CACHE_STATS_INFLIGHT.pop(key, None)
+            ev.set()
+        raise
 
 
 # ------------------------------------------------------------------ #7007·#7012 종목별 분봉 보관 현황
@@ -764,8 +1034,9 @@ def _minute_basis_exclude_today(now=None):
 def _minute_summary_compute(db, holidays=None, now=None):
     """bars_minute 1m/5m 을 종목별로 한 번에 묶어 누적 개수·최초/최신·빠진 거래일을 만든다.
 
-    idx_bars_minute_code_tf (code, tf, ts) 인덱스 순서 그대로 GROUP BY code, tf 이므로
-    종목별 임시 정렬 없이 인덱스를 따라 읽는다. 무거우므로 minute_summary() 캐시 뒤에서만 부른다.
+    PRIMARY KEY (code, tf, ts) 자동 인덱스 순서 그대로 GROUP BY code, tf 이므로
+    종목별 임시 정렬 없이 인덱스를 따라 읽는다. (#5195 로 중복 idx_bars_minute_code_tf 는 제거)
+    무거우므로 minute_summary() 캐시 뒤에서만 부른다.
 
     #7064②: 기대 거래일의 끝 날짜는 그 종목의 최신일(l8)이 아니라 **전체 종목 중 가장 최신 거래일
     (global_max_date)**이다. 다른 종목은 12/24 까지 받았는데 이 종목은 12/23 까지만 있으면
@@ -933,10 +1204,8 @@ def upsert_live_minute_bar(data_dir, code, bar, source="ws"):
         hi = bucket[:10] + f"{int(bucket[10:12]) + 4:02d}"
         con = connect(db)
         try:
-            con.execute(
-                "INSERT OR REPLACE INTO bars_minute (code,tf,ts,o,h,l,c,v,t,source,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (code, "1m", ts, o, h, l, c, v, t, source, now))
+            con.execute(_UPSERT_MINUTE_SQL,
+                        (code, "1m", ts, o, h, l, c, v, t, source, now))
             # 같은 5분 버킷의 1분봉 전체를 다시 합산해 5분봉 갱신 (기존 1분봉 치환도 정확히 반영)
             rows = con.execute(
                 "SELECT o,h,l,c,v,t FROM bars_minute WHERE code=? AND tf='1m' AND ts>=? AND ts<=? ORDER BY ts",
@@ -948,10 +1217,8 @@ def upsert_live_minute_bar(data_dir, code, bar, source="ws"):
                 bc = rows[-1]["c"]
                 bv = sum(r["v"] for r in rows)
                 bt = sum(r["t"] for r in rows)
-                con.execute(
-                    "INSERT OR REPLACE INTO bars_minute (code,tf,ts,o,h,l,c,v,t,source,updated_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    (code, "5m", bucket, bo, bh, bl, bc, bv, bt, source, now))
+                con.execute(_UPSERT_MINUTE_SQL,
+                            (code, "5m", bucket, bo, bh, bl, bc, bv, bt, source, now))
             con.commit()
         finally:
             con.close()

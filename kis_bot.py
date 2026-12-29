@@ -2095,9 +2095,13 @@ def save_daily_cache(data_dir, code, bars):
     try:
         con = sqlite3.connect(dbp)
         try:
+            # #5180: INSERT OR REPLACE 는 기존 행을 암묵 DELETE 해 bars_daily 통계 트리거가 어긋나므로 upsert 를 쓴다
             con.executemany(
-                "INSERT OR REPLACE INTO bars_daily (code,date,o,h,l,c,v,t,source,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+                "INSERT INTO bars_daily (code,date,o,h,l,c,v,t,source,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(code,date) DO UPDATE SET o=excluded.o, h=excluded.h, l=excluded.l, "
+                "c=excluded.c, v=excluded.v, t=excluded.t, source=excluded.source, updated_at=excluded.updated_at",
+                rows)
             con.commit()
             return len(rows)
         finally:
