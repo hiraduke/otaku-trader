@@ -9761,6 +9761,361 @@ def t24_orderline_style_and_buy_eod_5947():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [25] #6045~#6051 전략 카드 이름 인라인 수정 (전략편집 트리 · 메인 좌측 전략 탭 패널)
+def t25_strategy_card_inline_rename_6045():
+    """#6045~#6051 대표님 지시 — 매수·매도 전략 카드 이름을 클릭하면 그 자리에서 인라인 수정.
+
+    · 전략편집(조건식 탭) 좌측 트리: 매수 카드 · 매도 카드 · 4슬롯 '자동 매도' 카드(name · 자동 매도).
+      실제 마우스 클릭이 이름에 닿아야 한다 — 버튼 안 이름 span 이 button>* pointer-events:none 에 막혀
+      실제 클릭이 버튼에만 닿아 인라인 입력이 열리지 않던 것(#6048 '이름 변경이 안 되네' 원인)을 고친다.
+    · 메인 좌측 전략 탭 패널(1440px 드로어): 카드 이름(b.sc-name) 클릭 → 인라인 입력 → Enter/blur 저장 · Esc 취소.
+    · 공통: Enter/blur 저장(trim · 빈 값/변경 없음 취소) · Esc 취소 · 두 화면 즉시 반영 · 새로고침 유지 · 토글·드래그 미간섭.
+    """
+    print("\n[25] #6045~#6051 전략 카드 이름 인라인 수정 — 전략편집 트리(매수·매도·자동 매도) · 메인 좌측 전략 탭 패널 · 실제 클릭 · 두 화면 반영 · 새로고침 유지 · Esc/빈값 원복 · 토글·드래그 미간섭")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#6045·#6047·#6048·#6051 정적 — 이름 span pointer-events:auto(실제 클릭 도달) · 자동 매도 [data-ezmirname] · 메인 카드 [data-scname]/[data-scnamein] · STRAT_NAME_EDIT · 3초 재그리기 편집 보호 · font-weight 400 규칙 유지",
+          ".ce-condrow [data-ezcondname],.ce-mirrorrow [data-ezmirname]{pointer-events:auto;cursor:text}" in src
+          and "data-ezmirname=" in src and "data-ezcondname=" in src
+          and "ceStartNameEdit(sp.dataset.ezmirname, true)" in src
+          and "mirror: mirror};" in src
+          and "data-scname=\"${esc(st.id)}\"" in src and "data-scnamein=\"${esc(st.id)}\"" in src
+          and "let STRAT_NAME_EDIT = null;" in src and "function stratStartNameEdit(sid){" in src
+          and "if (STRAT_NAME_EDIT && host.querySelector(\"[data-scnamein]\")){" in src
+          and ".strat-card .sc-top .sc-name-in{" in src
+          and ",*::before,*::after{font-weight:400 !important}" in src
+          and "font-weight:" not in src.split(".ce-cname-sfx{")[1].split("}")[0]
+          and "font-weight:" not in src.split(".strat-card .sc-top .sc-name-in{")[1].split("}")[0],
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#6045)", False, f"{type(e).__name__}: {e}")
+        return
+    httpd = None; p = None; b = None
+    try:
+        httpd, port, wl_path = _start_server()
+        base = f"http://127.0.0.1:{port}"
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.5)
+
+        def settings():
+            return json.loads(_req(base, "/api/settings")[1])
+
+        def strat(sid):
+            return next((x for x in (settings().get("strategies") or []) if x.get("id") == sid), {}) or {}
+
+        def same_except_name(a, c):
+            return {k: v for k, v in a.items() if k != "name"} == {k: v for k, v in c.items() if k != "name"}
+
+        orig_sb = strat("swing_breakout")
+        orig_hong = strat("trader_hongingi")
+
+        # ── 0) 전략편집(조건식 탭) 열기 — SE 로드
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && (SE.list || []).length === 7", timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("document.querySelectorAll('#seTabs .se-tab').forEach(b => { if (b.dataset.setab === 'cond') b.click(); })")
+        pg.wait_for_function("document.querySelectorAll('#ceEzCondList [data-ezcondname]').length > 0", timeout=10000)
+        time.sleep(0.5)
+
+        pe = pg.evaluate("""(() => {
+            const sp = document.querySelector('#ceEzCondList [data-ezcondname="swing_breakout"]');
+            const mr = document.querySelector('#ceEzCondList [data-ezmirname="trader_hongingi"]');
+            return {buyPE: sp ? getComputedStyle(sp).pointerEvents : '', buyCursor: sp ? getComputedStyle(sp).cursor : '',
+                    mirPE: mr ? getComputedStyle(mr).pointerEvents : '', mirTxt: mr ? mr.innerText.trim() : ''};
+        })()""")
+        check("#6045 전략편집 좌측 트리 — 매수·매도 이름 span 이 pointer-events:auto(버튼 안 pointer-events:none 예외 · cursor:text) · 자동 매도 이름 span [data-ezmirname] 존재('홍인기 · 자동 매도')",
+              pe["buyPE"] == "auto" and pe["buyCursor"] == "text" and pe["mirPE"] == "auto" and pe["mirTxt"] == "홍인기 · 자동 매도",
+              str(pe)[:260])
+
+        # ── 1) 매수 카드 이름을 실제 마우스 클릭 → 인라인 입력칸 (예전엔 pointer-events:none 에 막혀 열리지 않았다)
+        pg.click('#ceEzCondList [data-ezcondname="swing_breakout"]')
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein=\"swing_breakout\"]') !== null", timeout=8000)
+        ed1 = pg.evaluate("""(() => { const i = document.querySelector('#ceEzCondList input[data-eznamein="swing_breakout"]');
+            return {val: i ? i.value : '', active: document.activeElement === i, modal: document.getElementById('mask').classList.contains('on')}; })()""")
+        check("#6045 실제 마우스로 매수 카드 이름 클릭 → 그 자리 인라인 입력칸(값 '스윙 확정돌파' · 포커스 · 모달 아님)",
+              ed1["val"] == "스윙 확정돌파" and ed1["active"] and not ed1["modal"], str(ed1)[:200])
+        # Esc → 취소 · 이름·서버 그대로
+        pg.fill('#ceEzCondList input[data-eznamein="swing_breakout"]', "중간에 취소할 이름")
+        pg.press('#ceEzCondList input[data-eznamein="swing_breakout"]', "Escape")
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein]') === null", timeout=8000)
+        time.sleep(0.4)
+        esc1 = pg.evaluate("""(() => ({name: (SE.list.find(x => x.id === 'swing_breakout') || {}).name,
+            txt: (document.querySelector('#ceEzCondList [data-ezcondname="swing_breakout"]') || {}).innerText || '',
+            inp: !!document.querySelector('#ceEzCondList input[data-eznamein]')}))()""")
+        check("#6047 전략편집 매수 카드 이름 — Esc 취소 시 이름 원복·입력칸 닫힘·서버 불변",
+              esc1["name"] == "스윙 확정돌파" and esc1["txt"].strip() == "스윙 확정돌파" and not esc1["inp"]
+              and strat("swing_breakout").get("name") == "스윙 확정돌파", str(esc1)[:200])
+        # 다시 실제 클릭 → 새 이름 → Enter 저장 → 서버·두 화면 반영
+        pg.click('#ceEzCondList [data-ezcondname="swing_breakout"]')
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein=\"swing_breakout\"]') !== null", timeout=8000)
+        pg.fill('#ceEzCondList input[data-eznamein="swing_breakout"]', "스윙 확정돌파 인라인")
+        pg.press('#ceEzCondList input[data-eznamein="swing_breakout"]', "Enter")
+        pg.wait_for_function("(SE.saved || []).some(x => x.id === 'swing_breakout' && x.name === '스윙 확정돌파 인라인')", timeout=12000)
+        pg.wait_for_function("((document.querySelector('#ceEzCondList [data-ezcondname=\"swing_breakout\"]') || {}).innerText || '').trim() === '스윙 확정돌파 인라인'", timeout=12000)
+        time.sleep(0.6)
+        sv1 = strat("swing_breakout")
+        sr1 = pg.evaluate("""(() => ({rail: (document.querySelector('#ceEzCondList [data-ezcondname="swing_breakout"]') || {}).innerText || '',
+            main: [...document.querySelectorAll('#stratSum .strat-card[data-sid="swing_breakout"] b')].map(e => e.innerText.trim()),
+            inp: !!document.querySelector('#ceEzCondList input[data-eznamein]'), edit: (typeof SE_NAME_EDIT !== 'undefined') ? SE_NAME_EDIT : 'na'}))()""")
+        check("#6047·#6048 전략편집 매수 카드 이름 — Enter 저장 → 서버 영구 저장(name 만 변경 · id·규칙·연결 그대로) · 좌측 트리 갱신 · 메인 좌측 전략 탭 패널에도 즉시 반영",
+              sv1.get("name") == "스윙 확정돌파 인라인" and same_except_name(orig_sb, sv1)
+              and sr1["rail"].strip() == "스윙 확정돌파 인라인" and "스윙 확정돌파 인라인" in sr1["main"]
+              and not sr1["inp"] and sr1["edit"] is None,
+              str({"api": sv1.get("name"), "rail": sr1["rail"], "main": sr1["main"], "edit": sr1["edit"]})[:300])
+
+        # ── 2) 매도 '자동 매도' 카드(4슬롯) 이름 클릭 → 인라인 입력
+        sel_before = pg.evaluate("(() => ({sel: SE.sel, side: (SE.selCond || {}).side || '', name: (SE.list.find(x => x.id === SE.sel) || {}).name || ''}))()")
+        pg.click('#ceEzCondList [data-ezmirname="trader_hongingi"]')
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein=\"trader_hongingi\"]') !== null", timeout=8000)
+        mir_ed = pg.evaluate("""(() => {
+            const i = document.querySelector('#ceEzCondList input[data-eznamein="trader_hongingi"]');
+            const row = i ? i.closest('.ce-mirrorrow') : null;
+            return {val: i ? i.value : '', active: document.activeElement === i,
+                    sfx: row ? ((row.querySelector('.ce-cname-sfx') || {}).innerText || '') : '',
+                    buyIsInput: !!document.querySelector('#ceEzCondList .ce-condrow input[data-eznamein="trader_hongingi"]'),
+                    buyRow: !!document.querySelector('#ceEzCondList .ce-condrow[data-ezcond="trader_hongingi"]'),
+                    selSide: (SE.selCond || {}).side || '', sel: SE.sel, badge: ((document.getElementById('ceSideBadge') || {}).innerText || '').trim()};
+        })()""")
+        check("#6045 자동 매도 카드 이름 클릭 → 인라인 입력칸(값 '홍인기' · 옆에 '· 자동 매도' 유지) · 매수 행은 입력칸으로 바뀌지 않음 · 오른쪽 편집기 선택은 그대로(이름만 편집) · 포커스 입력칸",
+              mir_ed["val"] == "홍인기" and mir_ed["active"] and "자동 매도" in mir_ed["sfx"]
+              and not mir_ed["buyIsInput"] and mir_ed["buyRow"]
+              and mir_ed["sel"] == sel_before["sel"] and mir_ed["selSide"] == sel_before["side"],
+              str({"mir": mir_ed, "before": sel_before})[:320])
+        # 자동 매도 카드 Esc 취소
+        pg.fill('#ceEzCondList input[data-eznamein="trader_hongingi"]', "자동매도 중간취소")
+        pg.press('#ceEzCondList input[data-eznamein="trader_hongingi"]', "Escape")
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein]') === null", timeout=8000)
+        time.sleep(0.4)
+        mir_esc = pg.evaluate("""(() => ({name: (SE.list.find(x => x.id === 'trader_hongingi') || {}).name,
+            txt: (document.querySelector('#ceEzCondList [data-ezmirname="trader_hongingi"]') || {}).innerText || '',
+            inp: !!document.querySelector('#ceEzCondList input[data-eznamein]')}))()""")
+        check("#6047 자동 매도 카드 이름 — Esc 취소 시 이름 원복('홍인기 · 자동 매도') · 입력칸 닫힘 · 서버 불변",
+              mir_esc["name"] == "홍인기" and mir_esc["txt"].strip() == "홍인기 · 자동 매도" and not mir_esc["inp"]
+              and strat("trader_hongingi").get("name") == "홍인기", str(mir_esc)[:200])
+        # 자동 매도 카드 빈 값 Enter → 안내 + 원복
+        pg.click('#ceEzCondList [data-ezmirname="trader_hongingi"]')
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein=\"trader_hongingi\"]') !== null", timeout=8000)
+        pg.fill('#ceEzCondList input[data-eznamein="trader_hongingi"]', "   ")
+        pg.press('#ceEzCondList input[data-eznamein="trader_hongingi"]', "Enter")
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein]') === null", timeout=8000)
+        time.sleep(0.4)
+        mir_emp = pg.evaluate("""(() => ({name: (SE.list.find(x => x.id === 'trader_hongingi') || {}).name,
+            txt: (document.querySelector('#ceEzCondList [data-ezmirname="trader_hongingi"]') || {}).innerText || '',
+            toast: (document.getElementById('toast') || {}).textContent || ''}))()""")
+        check("#6047 자동 매도 카드 이름 빈 값(공백) Enter → '이름을 입력해 주세요.' 안내 · 원래 이름(홍인기 · 자동 매도) 유지 · 서버 불변",
+              mir_emp["name"] == "홍인기" and mir_emp["txt"].strip() == "홍인기 · 자동 매도"
+              and "이름을 입력해 주세요" in mir_emp["toast"] and strat("trader_hongingi").get("name") == "홍인기", str(mir_emp)[:240])
+        # 자동 매도 카드 새 이름 저장
+        pg.click('#ceEzCondList [data-ezmirname="trader_hongingi"]')
+        pg.wait_for_function("document.querySelector('#ceEzCondList input[data-eznamein=\"trader_hongingi\"]') !== null", timeout=8000)
+        pg.fill('#ceEzCondList input[data-eznamein="trader_hongingi"]', "홍인기 인라인")
+        pg.press('#ceEzCondList input[data-eznamein="trader_hongingi"]', "Enter")
+        pg.wait_for_function("(SE.saved || []).some(x => x.id === 'trader_hongingi' && x.name === '홍인기 인라인')", timeout=12000)
+        pg.wait_for_function("((document.querySelector('#ceEzCondList [data-ezmirname=\"trader_hongingi\"]') || {}).innerText || '').trim() === '홍인기 인라인 · 자동 매도'", timeout=12000)
+        time.sleep(0.5)
+        sv_h = strat("trader_hongingi")
+        mir_sv = pg.evaluate("""(() => ({mir: (document.querySelector('#ceEzCondList [data-ezmirname="trader_hongingi"]') || {}).innerText || '',
+            buy: (document.querySelector('#ceEzCondList [data-ezcondname="trader_hongingi"]') || {}).innerText || '',
+            sel: SE.sel, selSide: (SE.selCond || {}).side || '',
+            exp: (document.getElementById('ceExprShow') || {}).innerText || '', rows: document.querySelectorAll('#ceDetail .ce-setrow').length}))()""")
+        check("#6047·#6048 자동 매도 카드 이름 Enter 저장 → '홍인기 인라인 · 자동 매도'(매수 카드도 같은 전략 이름이라 함께 변경) · rule_slots·id·규칙·연결 그대로(name 필드만 변경) · 편집기 선택 그대로",
+              sv_h.get("name") == "홍인기 인라인" and same_except_name(orig_hong, sv_h)
+              and (sv_h.get("rule_slots") or {}) == (orig_hong.get("rule_slots") or {}) and bool(sv_h.get("rule_slots"))
+              and mir_sv["mir"].strip() == "홍인기 인라인 · 자동 매도" and mir_sv["buy"].strip() == "홍인기 인라인"
+              and mir_sv["sel"] == sel_before["sel"] and mir_sv["selSide"] == sel_before["side"],
+              str({"api": sv_h.get("name"), "same": same_except_name(orig_hong, sv_h), "mir": mir_sv["mir"], "buy": mir_sv["buy"], "sel": mir_sv["sel"], "side": mir_sv["selSide"]})[:320] + " DIFF=" + str([k for k in orig_hong if orig_hong.get(k) != sv_h.get(k)])[:120])
+        # 메인 좌측 전략 탭 패널(단타 그룹)에도 즉시 반영
+        pg.evaluate("stratGroup = 'scalp'; try { localStorage.setItem('kisDashStratGroup', 'scalp'); } catch(e){}; renderStrategySummary(state || {});")
+        time.sleep(0.4)
+        mm_sync = pg.evaluate("(() => ({main: [...document.querySelectorAll('#stratSum .strat-card[data-sid=\"trader_hongingi\"] b')].map(e => e.innerText.trim()), grp: stratGroup}))()")
+        check("#6045·#6047 전략편집 트리에서 바꾼 자동 매도 카드 이름이 메인 좌측 전략 탭 패널(단타) 카드에도 즉시 반영",
+              mm_sync["main"] == ["홍인기 인라인"], str(mm_sync)[:200])
+
+        # ── 새로고침 후에도 유지(전략편집 트리 · 메인 좌측 패널)
+        pg.reload(wait_until="domcontentloaded")
+        time.sleep(2.5)
+        pg.evaluate("showPage('main')")
+        time.sleep(0.5)
+        if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
+            pg.click("#btnStratMenu"); time.sleep(0.7)
+        rl_main = pg.evaluate("(() => ({grp: stratGroup, names: [...document.querySelectorAll('#stratSum .strat-card b')].map(e => e.innerText.trim())}))()")
+        pg.evaluate("showPage('strategy')")
+        pg.wait_for_function("typeof SE !== 'undefined' && SE && SE.open && (SE.list || []).length === 7", timeout=20000)
+        time.sleep(0.5)
+        pg.evaluate("document.querySelectorAll('#seTabs .se-tab').forEach(b => { if (b.dataset.setab === 'cond') b.click(); })")
+        pg.wait_for_function("document.querySelectorAll('#ceEzCondList [data-ezcondname]').length > 0", timeout=10000)
+        time.sleep(0.4)
+        rl_rail = pg.evaluate("""(() => ({buy: (document.querySelector('#ceEzCondList [data-ezcondname="swing_breakout"]') || {}).innerText || '',
+            mir: (document.querySelector('#ceEzCondList [data-ezmirname="trader_hongingi"]') || {}).innerText || '',
+            bay: (document.querySelector('#ceEzCondList [data-ezcondname="trader_hongingi"]') || {}).innerText || ''}))()""")
+        check("#6047·#6051 새로고침 후에도 유지 — 메인 좌측(단타) '홍인기 인라인' · 전략편집 트리 매수 '스윙 확정돌파 인라인' / 자동 매도 '홍인기 인라인 · 자동 매도' / 매수 '홍인기 인라인'",
+              "홍인기 인라인" in rl_main["names"] and rl_rail["buy"].strip() == "스윙 확정돌파 인라인"
+              and rl_rail["mir"].strip() == "홍인기 인라인 · 자동 매도" and rl_rail["bay"].strip() == "홍인기 인라인",
+              str({"main": rl_main, "rail": rl_rail})[:300])
+
+        # ── 3) 메인 좌측 전략 탭 패널(1440px 드로어) — 카드 이름 클릭 → 인라인 입력 → Enter 저장
+        pg.evaluate("showPage('main'); stratGroup = 'swing'; try { localStorage.setItem('kisDashStratGroup', 'swing'); } catch(e){}; renderStrategySummary(state || {});")
+        time.sleep(0.5)
+        if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
+            pg.click("#btnStratMenu"); time.sleep(0.7)
+        pg.mouse.move(5, 5); time.sleep(0.2)
+        mc0 = pg.evaluate("""(() => {
+            const c = document.querySelector('#stratSum .strat-card[data-sid="swing_sell"]');
+            const nb = c ? c.querySelector('b[data-scname="swing_sell"]') : null;
+            const en = c ? c.querySelector('.sc-en') : null;
+            return {hasB: !!nb, cls: c ? c.className : '', on: en ? en.getAttribute('aria-checked') : '', txt: nb ? nb.innerText.trim() : '',
+                    w: nb ? Math.round(nb.getBoundingClientRect().width) : 0, h: c ? Math.round(c.getBoundingClientRect().height) : 0};
+        })()""")
+        check("#6051 메인 좌측 전략 카드의 이름이 b[data-scname] — 카드 1줄 컴팩트 유지(h<=40) · 이름 영역 폭 유지 · 이름 '스윙 매도 규칙'",
+              mc0["hasB"] and mc0["h"] <= 40 and mc0["w"] >= 40 and mc0["txt"] == "스윙 매도 규칙" and "on" in mc0["cls"].split(),
+              str(mc0)[:220])
+        def click_card_name(sid):
+            """#6051: 카드 이름의 왼쪽 글자 부분을 실제 마우스로 클릭 — 마우스 오버 때 토글 왼쪽에 겹쳐 뜨는 [수정][복사][×](.sc-ctl)를 피한다."""
+            loc = pg.locator('#stratSum .strat-card[data-sid="%s"] b.sc-name' % sid)
+            box = loc.bounding_box()
+            loc.click(position={"x": 6, "y": max(4, (box["height"] / 2) if box else 8)})
+
+        orig_sell = strat("swing_sell")
+        click_card_name("swing_sell")
+        pg.wait_for_function("document.querySelector('#stratSum input[data-scnamein=\"swing_sell\"]') !== null", timeout=8000)
+        me1 = pg.evaluate("""(() => {
+            const c = document.querySelector('#stratSum .strat-card[data-sid="swing_sell"]');
+            const i = c ? c.querySelector('input[data-scnamein="swing_sell"]') : null;
+            const en = c ? c.querySelector('.sc-en') : null;
+            return {val: i ? i.value : '', active: document.activeElement === i, on: en ? en.getAttribute('aria-checked') : '', cls: c ? c.className : ''};
+        })()""")
+        check("#6051 메인 좌측 매도 카드 이름 클릭 → 인라인 입력칸(값 '스윙 매도 규칙' · 포커스) · 카드 ON/OFF 토글 안 됨(aria-checked·on 클래스 그대로)",
+              me1["val"] == "스윙 매도 규칙" and me1["active"] and me1["on"] == mc0["on"] and me1["cls"] == mc0["cls"],
+              str(me1)[:220])
+        pg.keyboard.type(" 메인 인라인")
+        time.sleep(3.5)   # 3초 주기 refresh() 재그리기를 건너뛴 뒤에도 입력칸·입력값·포커스 유지(한글 조합 보호)
+        me2 = pg.evaluate("""(() => {
+            const c = document.querySelector('#stratSum .strat-card[data-sid="swing_sell"]');
+            const i = c ? c.querySelector('input[data-scnamein="swing_sell"]') : null;
+            return {inp: !!i, val: i ? i.value : '', active: document.activeElement === i, cls: c ? c.className : ''};
+        })()""")
+        check("#6051 3초 주기 refresh() 재그리기 중에도 인라인 입력칸 유지 — 입력칸·입력값(' 메인 인라인')·포커스 그대로 · 카드 토글 상태 불변",
+              me2["inp"] and me2["val"] == " 메인 인라인" and me2["active"] and me2["cls"] == mc0["cls"], str(me2)[:220])
+        pg.keyboard.press("Enter")
+        pg.wait_for_function("(SE.list || []).some(x => x.id === 'swing_sell' && x.name === '메인 인라인')", timeout=12000)
+        pg.wait_for_function("((document.querySelector('#stratSum .strat-card[data-sid=\"swing_sell\"] b.sc-name') || {}).innerText || '').trim() === '메인 인라인'", timeout=12000)
+        time.sleep(0.5)
+        sv_sell = strat("swing_sell")
+        me3 = pg.evaluate("""(() => {
+            const c = document.querySelector('#stratSum .strat-card[data-sid="swing_sell"]');
+            const en = c ? c.querySelector('.sc-en') : null;
+            return {main: (c && c.querySelector('b.sc-name') ? c.querySelector('b.sc-name').innerText.trim() : ''),
+                    rail: (document.querySelector('#ceEzCondList [data-ezcondname="swing_sell"]') || {}).innerText || '',
+                    on: en ? en.getAttribute('aria-checked') : '', cls: c ? c.className : '', inp: !!document.querySelector('#stratSum input[data-scnamein]'),
+                    toast: (document.getElementById('toast') || {}).textContent || ''};
+        })()""")
+        check("#6051 메인 좌측 매도 카드 이름 Enter 저장 → 서버 영구 저장(name 만 변경 · enabled 그대로) · 메인 카드·전략편집 트리 즉시 반영 · 토글 상태 불변 · 안내 토스트",
+              sv_sell.get("name") == "메인 인라인" and same_except_name(orig_sell, sv_sell)
+              and sv_sell.get("enabled") == orig_sell.get("enabled")
+              and me3["main"] == "메인 인라인" and me3["rail"].strip() == "메인 인라인"
+              and me3["on"] == mc0["on"] and me3["cls"] == mc0["cls"] and not me3["inp"]
+              and "메인 인라인" in me3["toast"],
+              str({"api": sv_sell.get("name"), "main": me3["main"], "rail": me3["rail"], "on": me3["on"], "toast": me3["toast"]})[:320])
+
+        # 새로고침 유지 (메인 좌측 패널)
+        pg.reload(wait_until="domcontentloaded")
+        time.sleep(2.5)
+        if not pg.evaluate("document.body.classList.contains('strat-drawer-open') || getComputedStyle(document.getElementById('stratBox')).display !== 'none'"):
+            pg.click("#btnStratMenu"); time.sleep(0.7)
+        rl2 = pg.evaluate("[...document.querySelectorAll('#stratSum .strat-card b')].map(e => e.innerText.trim())")
+        check("#6051 메인 좌측 패널 — 새로고침 후에도 '메인 인라인' 유지", "메인 인라인" in rl2, str(rl2)[:200])
+
+        # ── 4) blur 저장 + 바로 이어 누른 토글 클릭이 살아 있고, 토글 스위치는 이름 편집을 열지 않는다
+        click_card_name("swing_sell")
+        pg.wait_for_function("document.querySelector('#stratSum input[data-scnamein=\"swing_sell\"]') !== null", timeout=8000)
+        pg.keyboard.type("블러저장")
+        pg.click('#stratSum .strat-card[data-sid="swing_sell"] .sc-en')
+        pg.wait_for_function("((state && state.strategies) || []).some(x => x.id === 'swing_sell' && x.name === '블러저장')", timeout=12000)
+        time.sleep(0.9)
+        bl = pg.evaluate("""(() => { const c = document.querySelector('#stratSum .strat-card[data-sid="swing_sell"]');
+            const en = c ? c.querySelector('.sc-en') : null;
+            return {name: (c && c.querySelector('b.sc-name') ? c.querySelector('b.sc-name').innerText.trim() : ''),
+                    on: en ? en.getAttribute('aria-checked') : '', inp: !!document.querySelector('#stratSum input[data-scnamein]')}; })()""")
+        check("#6051 blur(다른 요소 클릭) 시 저장 + 이어서 누른 토글 스위치 클릭도 살아서 ON/OFF 전환 · 이름도 '블러저장' · 입력칸 닫힘",
+              bl["name"] == "블러저장" and bl["on"] != mc0["on"] and not bl["inp"]
+              and strat("swing_sell").get("name") == "블러저장" and strat("swing_sell").get("enabled") != orig_sell.get("enabled"),
+              str(bl)[:240])
+        # 토글 원복
+        pg.click('#stratSum .strat-card[data-sid="swing_sell"] .sc-en')
+        time.sleep(1.0)
+        bl2 = pg.evaluate("(() => ({on: (document.querySelector('#stratSum .strat-card[data-sid=\"swing_sell\"] .sc-en') || {getAttribute: () => ''}).getAttribute('aria-checked'), inp: !!document.querySelector('#stratSum input[data-scnamein]'), name: (document.querySelector('#stratSum .strat-card[data-sid=\"swing_sell\"] b.sc-name') || {}).innerText || ''}))()")
+        check("#6051 토글 스위치 클릭 — 이름 편집을 열지 않고 ON/OFF 만 원복(이름 유지 · 입력칸 없음)",
+              bl2["on"] == mc0["on"] and not bl2["inp"] and bl2["name"].strip() == "블러저장", str(bl2)[:200])
+
+        # ── 5) 메인 패널 Esc 취소 · 빈 값 Enter 원복
+        click_card_name("swing_sell")
+        pg.wait_for_function("document.querySelector('#stratSum input[data-scnamein=\"swing_sell\"]') !== null", timeout=8000)
+        pg.keyboard.type("취소될 이름")
+        pg.keyboard.press("Escape")
+        pg.wait_for_function("document.querySelector('#stratSum input[data-scnamein]') === null", timeout=8000)
+        time.sleep(0.4)
+        me_esc = pg.evaluate("(() => ({name: (document.querySelector('#stratSum .strat-card[data-sid=\"swing_sell\"] b.sc-name') || {}).innerText || '', drawer: document.body.classList.contains('strat-drawer-open')}))()")
+        click_card_name("swing_sell")
+        pg.wait_for_function("document.querySelector('#stratSum input[data-scnamein=\"swing_sell\"]') !== null", timeout=8000)
+        pg.fill('#stratSum input[data-scnamein="swing_sell"]', "   ")
+        pg.keyboard.press("Enter")
+        pg.wait_for_function("document.querySelector('#stratSum input[data-scnamein]') === null", timeout=8000)
+        time.sleep(0.4)
+        me_emp = pg.evaluate("(() => ({name: (document.querySelector('#stratSum .strat-card[data-sid=\"swing_sell\"] b.sc-name') || {}).innerText || '', toast: (document.getElementById('toast') || {}).textContent || '', drawer: document.body.classList.contains('strat-drawer-open')}))()")
+        check("#6051 메인 좌측 패널 — Esc 취소 시 이름 유지('블러저장') · 전략 메뉴 드로어는 닫히지 않음 · 빈 값(공백) Enter → '이름을 입력해 주세요.' 안내 + 이름 원복 · 서버 불변",
+              me_esc["name"].strip() == "블러저장" and me_esc["drawer"] and me_emp["name"].strip() == "블러저장" and me_emp["drawer"]
+              and "이름을 입력해 주세요" in me_emp["toast"] and strat("swing_sell").get("name") == "블러저장",
+              str({"esc": me_esc, "emp": me_emp})[:240])
+
+        # ── 6) 드래그 미간섭 — 단타 그룹 카드 순서 드래그(홍인기 → 불개미)로 순서가 바뀐다 · 입력칸 열림 0
+        pg.evaluate("stratGroup = 'scalp'; try { localStorage.setItem('kisDashStratGroup', 'scalp'); } catch(e){}; renderStrategySummary(state || {});")
+        time.sleep(0.5)
+        ord0 = pg.evaluate("[...document.querySelectorAll('#stratSum .strat-card')].map(c => c.dataset.sid)")
+        drag_ok = pg.evaluate("""() => {
+            const a = document.querySelector('#stratSum .strat-card[data-sid="trader_hongingi"]');
+            const b = document.querySelector('#stratSum .strat-card[data-sid="trader_bulgaemi"]');
+            if (!a || !b) return false;
+            const dt = {data: {}, setData(k, v){ this.data[k] = v; }, getData(k){ return this.data[k] || ''; }, effectAllowed: ''};
+            const mk = (type) => { const ev = new Event(type, {bubbles: true, cancelable: true}); ev.dataTransfer = dt; return ev; };
+            a.dispatchEvent(mk('dragstart')); b.dispatchEvent(mk('dragover')); b.dispatchEvent(mk('drop')); a.dispatchEvent(mk('dragend'));
+            return true;
+        }""")
+        time.sleep(1.2)
+        def order_idx():
+            ids = [x.get("id") for x in (settings().get("strategies") or [])]
+            return (ids.index("trader_hongingi") if "trader_hongingi" in ids else -1,
+                    ids.index("trader_bulgaemi") if "trader_bulgaemi" in ids else -1)
+        oi = order_idx()
+        ord1 = pg.evaluate("[...document.querySelectorAll('#stratSum .strat-card')].map(c => c.dataset.sid)")
+        check("#6045·#6051 카드 드래그 순서 이동 미간섭 — 합성 dragstart→dragover→drop 으로 홍인기 카드를 불개미 뒤로 옮기면 서버 순서가 바뀌고 화면 순서도 따라간다 · 이름 입력칸 열림 0",
+              drag_ok and "trader_hongingi" in ord0 and oi[0] > oi[1] and oi[1] >= 0
+              and ord1.index("trader_hongingi") > ord1.index("trader_bulgaemi")
+              and not pg.evaluate("!!document.querySelector('#stratSum input[data-scnamein]')"),
+              str({"ord0": ord0, "ord1": ord1, "api_idx": oi})[:300])
+
+        check("#6045~#6051 전략 카드 이름 인라인 수정 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #6045~#6051 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try:
+            if httpd: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -9793,6 +10148,7 @@ def main():
     t23_zero_holding_draft_cleanup_5922()
     t23_oneclick_5942()
     t24_orderline_style_and_buy_eod_5947()
+    t25_strategy_card_inline_rename_6045()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

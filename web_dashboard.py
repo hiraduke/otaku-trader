@@ -13015,6 +13015,11 @@ button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 .ce-cbadge.buy{background:#5a1f25;color:#ffd7dc;border:1px solid #8a3f49}
 .ce-cbadge.sell{background:#17304f;color:#cfe2fb;border:1px solid #2f5590}
 .ce-cname{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+/* #6045: 버튼 안 이름(매수·매도·자동 매도)도 실제 마우스 클릭이 닿게 pointer-events 예외 — 이름 클릭 = 인라인 이름 편집, 배지·빈칸 클릭 = 선택 */
+.ce-condrow [data-ezcondname],.ce-mirrorrow [data-ezmirname]{pointer-events:auto;cursor:text}
+.ce-condrow [data-ezcondname]:hover,.ce-mirrorrow [data-ezmirname]:hover{text-decoration:underline;text-decoration-color:#e0b13a;text-underline-offset:2px}
+.ce-mirrorrow.editing{cursor:default;border-color:#e0b13a!important;background:#1b1c17}
+.ce-cname-sfx{flex:0 0 auto;font-size:12.5px;line-height:1.4;color:#9aa6b2;white-space:nowrap}
 /* #2370·#2375: 조건 목록 왼쪽 레일에서도 전략 이름 아래에 수식을 바로 표시 */
 .ce-ctext{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
 .ce-condrow .sc-formula{margin:0;padding:1px 0 0;border:0;border-radius:0;background:transparent;font-size:12px;gap:0 5px}
@@ -13108,6 +13113,10 @@ button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 .strat-card .sc-top{min-height:24px;gap:6px}
 .strat-card .sc-top .sc-drag{font-size:13px;color:#6f7b89;letter-spacing:-1px;padding-right:0}
 .strat-card .sc-top b{font-size:13px;line-height:1.32;flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;word-break:keep-all;overflow-wrap:anywhere}
+/* #6045: 메인 좌측 전략 탭 카드 — 이름 클릭 → 그 자리에서 인라인 이름 편집(노란 밑줄 입력칸) */
+.strat-card .sc-top b.sc-name{cursor:text}
+.strat-card .sc-top b.sc-name:hover{text-decoration:underline;text-decoration-color:#e0b13a;text-underline-offset:2px}
+.strat-card .sc-top .sc-name-in{flex:1 1 auto;min-width:0;width:100%;font-family:inherit;font-size:13px;line-height:1.32;color:#eef6ff;background:#0f141a;border:0;border-bottom:1px solid #e0b13a;border-radius:2px 2px 0 0;padding:0 2px;outline:none;min-height:0;height:auto}
 .strat-card .sc-top .sc-en{width:48px;height:24px;min-height:24px}
 .strat-card .sc-top .sc-en .sc-sw-knob{top:3px;width:16px;height:16px}
 .strat-card .sc-top .sc-en.on .sc-sw-knob{left:29px}
@@ -16351,7 +16360,9 @@ function stratMiniCard(st, side, gid){
   return `<div class="strat-card ${g === "scalp" ? "sc" : "sw"}${on ? " on" : " off"}" data-sid="${esc(st.id)}" data-side="${side}" data-group="${esc(g)}" draggable="true" title="${esc(tip + " · " + detailTip + " · " + (st.name || st.id) + " · " + sum.join(" · "))}">` +
     `<div class="sc-top"><span class="sc-drag" aria-hidden="true" title="끌어서 순서 이동">⋮⋮</span>` +
       (isIdx ? `<span class="sc-idx" title="지수 조건">지수</span>` : "") +
-      `<b>${esc(st.name || st.id)}</b>` +
+      ((STRAT_NAME_EDIT && STRAT_NAME_EDIT.sid === st.id)
+        ? `<input type="text" class="sc-name-in" data-scnamein="${esc(st.id)}" value="${esc(STRAT_NAME_EDIT.val)}" maxlength="120" title="이름을 고치고 Enter 또는 바깥을 누르면 바로 저장합니다 — Esc 취소" autocomplete="off" spellcheck="false">`
+        : `<b class="sc-name" data-scname="${esc(st.id)}" title="눌러서 이름 바꾸기 — Enter 또는 바깥을 누르면 바로 저장 · Esc 취소">${esc(st.name || st.id)}</b>`) +
       `<span class="sc-ctl" role="group" aria-label="이 전략 작업 (마우스 올리면 표시)">` +
         `<button type="button" data-act="edit" title="수정 — 이름·그룹 편집 (전략 편집)">수정</button>` +
         `<button type="button" data-act="dup" title="복사 (다른 그룹으로도 복제)">복사</button>` +
@@ -16470,8 +16481,68 @@ function strategyMenuFlat(list){
   src.forEach(st => { if (!seen.has(st.id)) out.push(st); });
   return out;
 }
+/* #6045: 메인 좌측 전략 탭 패널 — 카드 이름 클릭 → 그 자리에서 인라인 이름 편집(Enter/blur 저장 · Esc 취소)
+   · 3초 주기 refresh() 재그리기에서도 입력칸·한글 조합이 끊기지 않게 renderStrategySummary 는 편집 중 잠시 멈춘다.
+   · 저장은 기존 전략 저장 경로(POST /api/settings)를 그대로 쓴다 — 전략 id·규칙·연결은 그대로, name 만 바꾼다. */
+let STRAT_NAME_EDIT = null;   /* {sid, orig, val} */
+function stratStartNameEdit(sid){
+  const st = ((state && state.strategies) || []).find(x => x.id === sid); if (!st) return;
+  const orig = String(st.name || sid);
+  STRAT_NAME_EDIT = {sid: sid, orig: orig, val: orig};
+  renderStrategySummary(state || {});
+  const inp = document.querySelector("#stratSum input[data-scnamein]");
+  if (inp){ try { inp.focus(); inp.select(); } catch(e){} }
+}
+function stratCancelNameEdit(){
+  STRAT_NAME_EDIT = null;
+  renderStrategySummary(state || {});
+}
+function stratSyncRenamed(sid, nm){
+  try { const st0 = ((state && state.strategies) || []).find(x => x.id === sid); if (st0) st0.name = nm; } catch(e){}
+  try {
+    if (typeof SE !== "undefined" && SE){
+      [SE.list, SE.saved].forEach(arr => { if (Array.isArray(arr)){ const h = arr.find(x => x.id === sid); if (h) h.name = nm; } });
+      if (SE.open){
+        try { if (typeof ceRenderEzCondList === "function") ceRenderEzCondList(); } catch(e){}
+        try { if (typeof seRenderList === "function") seRenderList(); } catch(e){}
+      }
+    }
+  } catch(e){}
+}
+async function stratCommitNameEdit(sid, val, viaEnter){
+  const cur = STRAT_NAME_EDIT; if (!cur || cur.sid !== sid) return;
+  STRAT_NAME_EDIT = null;
+  const nm = String(val == null ? cur.val : val).trim().slice(0, 120);
+  /* blur 로 닫힌 경우엔 곧바로 다시 그리지 않는다 — 다른 버튼(토글 등)을 누른 클릭이 사라지지 않게 잠시 뒤 되돌린다 */
+  const restore = () => {
+    if (viaEnter){ try { renderStrategySummary(state || {}); } catch(e){} return; }
+    setTimeout(() => { try { if (!STRAT_NAME_EDIT) renderStrategySummary(state || {}); } catch(e){} }, 250);
+  };
+  if (!nm){ toast("이름을 입력해 주세요.", true); restore(); return; }
+  if (nm === cur.orig){ restore(); return; }
+  const arr = strategiesPayload();
+  const hit = arr.find(x => x.id === sid); if (!hit){ restore(); return; }
+  hit.name = nm;
+  stratSyncRenamed(sid, nm);   /* 낙관적 반영 — 뒤따르는 토글·순서 저장이 옛 이름을 덮지 않게 state·SE 목록도 먼저 맞춘다 */
+  try {
+    await stratSaveQueued(() => api("/api/settings", {method: "POST", body: JSON.stringify({strategies: arr, strategy_id: sid})}));
+    toast(`이름을 '${nm}' 로 바꿨습니다.`);
+    try { await refresh(); } catch(e){}
+    try { renderStrategySummary(state || {}); } catch(e){}
+    try { if (typeof SE !== "undefined" && SE && SE.open){ if (typeof ceRenderEzCondList === "function") ceRenderEzCondList(); if (typeof seRenderList === "function") seRenderList(); } } catch(e){}
+  } catch(e){
+    toast(String((e && e.message) || e), true);
+    try { await refresh(); } catch(_e){}
+    try { renderStrategySummary(state || {}); } catch(_e){}
+  }
+}
 function renderStrategySummary(s){
   const host = $("stratSum"); if (!host) return;
+  /* #6045: 카드 이름 인라인 편집 중에는 3초 주기 재그리기를 잠시 멈춘다 — 입력칸·한글 조합이 끊기지 않게 */
+  if (STRAT_NAME_EDIT && host.querySelector("[data-scnamein]")){
+    if (stratGroup === (host.dataset.renderedGroup || stratGroup)) return;
+    STRAT_NAME_EDIT = null;
+  }
   const list = (s && s.strategies) || [];
   /* #6983~#6986: 다시 그릴 때 매수·매도 각 섹션의 스크롤 위치를 기억했다가 그대로 복원한다(3초 주기 재조회·반대쪽 추가에도 보던 위치 유지) */
   const sameGroup = host.dataset.renderedGroup === stratGroup;
@@ -16552,6 +16623,7 @@ function renderStrategySummary(s){
     card.onclick = (ev) => { if (ev.target.closest("button")) return; if (card.dataset.sid) toggleStrategy(card.dataset.sid); };
     /* 카드도 드래그로 순서 이동 (같은 그룹·같은 매수/매도 안에서) */
     card.addEventListener("dragstart", ev => {
+      if (ev.target && ev.target.closest && ev.target.closest("input")){ ev.preventDefault(); return; }   /* #6045: 이름 입력칸 글자 선택 드래그는 카드 이동으로 삼키지 않는다 */
       GDRAG.kind = "card"; GDRAG.id = card.dataset.sid;
       if (ev.dataTransfer){ ev.dataTransfer.effectAllowed = "move"; try{ ev.dataTransfer.setData("text/plain", card.dataset.sid); }catch(e){} }
       card.classList.add("dragging");
@@ -16576,6 +16648,27 @@ function renderStrategySummary(s){
     });
     card.addEventListener("dragend", () => { card.classList.remove("dragging"); GDRAG.kind = ""; GDRAG.id = null; });
   });
+  /* #6045: 메인 좌측 카드 이름 클릭 → 인라인 이름 편집 · Enter/blur 저장 · Esc 취소 */
+  host.querySelectorAll("[data-scname]").forEach(el => {
+    el.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); stratStartNameEdit(el.dataset.scname); };
+  });
+  const snin = host.querySelector("[data-scnamein]");
+  if (snin && STRAT_NAME_EDIT && STRAT_NAME_EDIT.sid === snin.dataset.scnamein){
+    try { snin.focus(); const L = String(snin.value || "").length; try { snin.setSelectionRange(L, L); } catch(e){} } catch(e){}
+    snin.onclick = (ev) => ev.stopPropagation();
+    snin.onmousedown = (ev) => { ev.stopPropagation(); const c = snin.closest(".strat-card"); if (c) c.setAttribute("draggable", "false"); };
+    snin.onmouseup = (ev) => { ev.stopPropagation(); const c = snin.closest(".strat-card"); if (c) c.setAttribute("draggable", "true"); };
+    snin.ondragstart = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+    snin.oninput = () => { if (STRAT_NAME_EDIT && STRAT_NAME_EDIT.sid === snin.dataset.scnamein) STRAT_NAME_EDIT.val = snin.value; };
+    snin.onkeydown = (ev) => {
+      if (ev.key === "Enter"){ ev.preventDefault(); ev.stopPropagation(); stratCommitNameEdit(snin.dataset.scnamein, snin.value, true); }
+      else if (ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); stratCancelNameEdit(); }   /* #6045: Esc 는 이름 편집만 취소 — 문서 Esc(전략 메뉴 드로어 닫기)로 번지지 않게 */
+    };
+    snin.onblur = () => {
+      try { const c = snin.closest(".strat-card"); if (c) c.setAttribute("draggable", "true"); } catch(e){}
+      if (STRAT_NAME_EDIT && STRAT_NAME_EDIT.sid === snin.dataset.scnamein && snin.isConnected) stratCommitNameEdit(snin.dataset.scnamein, snin.value, false);
+    };
+  }
   const sub = $("stratSub");
   if (sub){ sub.textContent = ""; }
   refreshTabsetPlacement();
@@ -16584,7 +16677,7 @@ function strategiesPayload(){
   return ((state && state.strategies) || []).map(st => JSON.parse(JSON.stringify(st)));
 }
 async function postSettings(body, okMsg){
-  const r = await api("/api/settings", {method:"POST", body: JSON.stringify(body)});
+  const r = await stratSaveQueued(() => api("/api/settings", {method:"POST", body: JSON.stringify(body)}));
   if (okMsg) toast(r.message || okMsg);
   await refresh();
   return r;
@@ -16603,6 +16696,14 @@ async function saveGroups(groups, list, okMsg){
    — 누르는 순간(0ms) 로컬 state.strategies 와 카드 스위치 DOM 을 먼저 바꾸고,
      서버 저장(POST /api/settings)은 뒤에서 한 건씩 순서대로 보낸다.
      연속 클릭은 전략별 최신 의도값만 남겨 경합을 막고, 저장이 실패했을 때만 그 전략을 이전 값으로 되돌리고 오류 토스트. */
+/* #6045: /api/settings 쓰기 직렬화 — 이름 저장과 토글 저장이 겹치면 서버 watchlist 임시파일 쓰기가 부딫혀 파일이 깨질 수 있어 차례대로 보낸다 */
+let STRAT_SAVE_CHAIN = Promise.resolve();
+function stratSaveQueued(fn){
+  const run = () => Promise.resolve().then(fn);
+  const p = STRAT_SAVE_CHAIN.then(run, run);
+  STRAT_SAVE_CHAIN = p.catch(() => {});
+  return p;
+}
 let STRAT_TOGGLE_SAVING = false;
 const STRAT_TOGGLE_WANT = {};   // sid -> {enabled: 최신 의도값, before: 저장돼 있던 이전 값}
 const STRAT_TOGGLE_Q = [];      // 저장할 sid 목록(중복 없음)
@@ -16637,7 +16738,7 @@ async function flushStrategyToggleSaves(){
       const list = strategiesPayload();
       let r = null;
       try {
-        r = await api("/api/settings", {method: "POST", body: JSON.stringify({strategies: list})});
+        r = await stratSaveQueued(() => api("/api/settings", {method: "POST", body: JSON.stringify({strategies: list})}));
       } catch(e){
         /* 실패한 전략만 이전 값으로 되돌림 — 그 사이 사용자가 다시 눌러 다른 의도값이면 그 값은 다음 차례에 저장 시도 */
         let rolled = false;
@@ -30474,7 +30575,7 @@ function ceRenderEzCondList(){
   const all = (SE.list || []);
   const row = (st) => {
     const side = stratSideOf(st), on = st.enabled !== false;
-    const editing = !!(SE_NAME_EDIT && SE_NAME_EDIT.sid === st.id);
+    const editing = !!(SE_NAME_EDIT && SE_NAME_EDIT.sid === st.id && !SE_NAME_EDIT.mirror);   /* #6045: 자동 매도(미러) 이름 편집 때는 매수 행을 입력칸으로 바꾸지 않는다 */
     /* #4111: 4슬롯 카드의 '자동 매도' 행이 선택돼 매도 블록을 보고 있을 때는 매수 행에 선택 표시를 겹치지 않는다 */
     const sel = st.id === SE.sel && !(side === "buy" && isFourSlotStrategy(st) && SE.selCond && SE.selCond.side === "sell");
     /* #3227·#3257·#3261: 왼쪽 조건 목록은 배지+이름만 — 수식·초안·임시값 설명은 마우스 오버(title)에만 보여 준다 */
@@ -30507,16 +30608,23 @@ function ceRenderEzCondList(){
   const mirrorRow = (st) => {
     /* #4111: '자동 매도' 행도 클릭·선택·편집 가능 — 누르면 오른쪽 조건식 편집기에 익절·손절·청산 조건이 그대로 보인다 */
     const sel = st.id === SE.sel && !!(SE.selCond && SE.selCond.side === "sell");
+    const editing = !!(SE_NAME_EDIT && SE_NAME_EDIT.sid === st.id && SE_NAME_EDIT.mirror);   /* #6045: 자동 매도 카드 이름 클릭 → 인라인 이름 편집 */
     let tip = (st.name || st.id) + " 자동 매도 — 4슬롯 매도(익절·손절·청산) 조건. 클릭하면 오른쪽 조건식 편집기에서 그대로 보고 편집할 수 있습니다";
     try {
       const info = stratCondInfo(st, "sell");
       if (info.state === "ok") tip = (st.name || st.id) + " 자동 매도 — 수식 " + info.expr + " — " + info.sentences.join(" · ") +
         " — [4슬롯 50% 분할 익절 전용 · 단독 실행 시 1차에서 전량 매도] 클릭하면 오른쪽 조건식 편집기에서 그대로 보고 편집할 수 있습니다";
     } catch(e){}
+    if (editing) return `<div class="ce-mirroritem" data-ezmirror="${esc(st.id)}">` +
+      `<div class="ce-mirrorrow editing${st.enabled === false ? " off" : ""}${sel ? " sel" : ""}">` +
+        `<span class="ce-cbadge sell">매도</span>` +
+        `<input type="text" class="ce-cname-in" data-eznamein="${esc(st.id)}" value="${esc(st.name || st.id)}" maxlength="120" title="이름을 고치고 Enter 또는 바깥을 누르면 바로 저장합니다 — Esc 취소 (매수 카드와 같은 전략 이름)" autocomplete="off" spellcheck="false">` +
+        `<span class="ce-cname-sfx">· 자동 매도</span>` +
+      `</div></div>`;
     return `<div class="ce-mirroritem" data-ezmirror="${esc(st.id)}">` +
       `<button type="button" class="ce-mirrorrow${st.enabled === false ? " off" : ""}${sel ? " sel" : ""}" data-ezmirsell="${esc(st.id)}" aria-pressed="${sel ? "true" : "false"}" title="${esc(tip)}">` +
         `<span class="ce-cbadge sell">매도</span>` +
-        `<span class="ce-cname">${esc(st.name || st.id)} · 자동 매도</span>` +
+        `<span class="ce-cname" data-ezmirname="${esc(st.id)}" title="눌러서 이름 바꾸기 — 매수 카드와 같은 전략 이름입니다">${esc(st.name || st.id)} · 자동 매도</span>` +
       `</button></div>`;
   };
   let html = "";
@@ -30565,6 +30673,7 @@ function ceRenderEzCondList(){
   host.querySelectorAll("[data-ezgren]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceRenameGroup(b.dataset.ezgren); }; });
   host.querySelectorAll("[data-ezgrdel]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceDeleteGroup(b.dataset.ezgrdel); }; });
   host.querySelectorAll("[data-ezcondname]").forEach(sp => { sp.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); ceStartNameEdit(sp.dataset.ezcondname); }; });
+  host.querySelectorAll("[data-ezmirname]").forEach(sp => { sp.onclick = (ev) => { ev.stopPropagation(); ev.preventDefault(); ceStartNameEdit(sp.dataset.ezmirname, true); }; });
   host.querySelectorAll("[data-ezconddel]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); ceDeleteCondition(b.dataset.ezconddel); }; });
   /* #4181·#4182: 이름을 직접 누르면 그 자리에서 인라인 입력 — Enter/blur 즉시 저장 · Esc 취소 */
   const nin = host.querySelector("[data-eznamein]");
@@ -30575,6 +30684,8 @@ function ceRenderEzCondList(){
     nin.onkeydown = (ev) => {
       if (ev.key === "Enter"){ ev.preventDefault(); ceCommitNameEdit(nin); }
       else if (ev.key === "Escape"){ ev.preventDefault(); ceCancelNameEdit(); }
+      /* #6045: Enter·Esc 는 이름 편집에만 쓰고 문서 Esc(전략 메뉴 드로어 닫기 등)로 번지지 않게 */
+      if (ev.key === "Enter" || ev.key === "Escape") ev.stopPropagation();
     };
     nin.onblur = () => { if (SE_NAME_EDIT) ceCommitNameEdit(nin); };
   }
@@ -30600,15 +30711,20 @@ async function ceSaveStrategyList(list, okMsg){
   } catch(e){ toast(String((e && e.message) || e), true); return false; }
 }
 function ceStartNameEdit(sid){
+  const mirror = arguments.length > 1 && !!arguments[1];   /* #6045: 두 번째 인자 mirror=true → 자동 매도 미러 행에서 이름 편집 */
   const st = (SE.list || []).find(x => x.id === sid); if (!st) return;
-  SE_NAME_EDIT = {sid: sid, orig: String(st.name || sid)};
-  SE.sel = st.id; SE.condGroup = stratGroupOf(st) || SE.condGroup;
-  SE.selCond = ceFirstSelection(stratSideOf(st));
+  SE_NAME_EDIT = {sid: sid, orig: String(st.name || sid), mirror: mirror};
+  /* #6045: 이름만 바꾸는 편집 — 선택(SE.sel·selCond)은 바꾸지 않는다.
+     선택을 바꾸면 ceRenderAll 이 그 전략의 조건식(수식 정리 등)을 함께 건드려 이름 외 필드가 바뀔 수 있기 때문이다.
+     편집기는 보던 화면을 그대로 두고, 이름만 그 자리에서 인라인으로 고친다. */
   ceRenderAll();
 }
 function ceCancelNameEdit(){ SE_NAME_EDIT = null; ceRenderAll(); }
 async function ceCommitNameEdit(inp){
   const cur = SE_NAME_EDIT; if (!cur) return;
+  /* #6045: 화면에서 지워진 예전 입력칸이 올리는 blur·다른 전략 입력칸의 blur 는 무시 — 방금 연 새 편집을 닫지 않는다 */
+  if (inp && inp.isConnected === false) return;
+  if (inp && inp.dataset && inp.dataset.eznamein != null && inp.dataset.eznamein !== cur.sid) return;
   SE_NAME_EDIT = null;
   const nm = String((inp && inp.value) || "").trim().slice(0, 120);
   if (!nm){ toast("이름을 입력해 주세요.", true); ceRenderAll(); return; }
@@ -30802,8 +30918,9 @@ function ceBindCatSlide(){
 }
 function ceRenderAll(){
   if (!SE.open && !SE.finderMode) return;
-  /* #6925 꺼진 조건이 수식에 남아 있으면 실제 평가(rule_engine) 기준으로 정리한다 — 꺼진 조건은 수식에서 제외 */
-  try { const _st = ceStrategy(); if (_st && _st.rule_conditions){ ['buy', 'sell'].forEach(sd => { const b = _st.rule_conditions[sd]; if (b && Array.isArray(b.rows)) ceNormalizeBlockExpr(b); }); } } catch(e){}
+  /* #6925 꺼진 조건이 수식에 남아 있으면 실제 평가(rule_engine) 기준으로 정리한다 — 꺼진 조건은 수식에서 제외
+     #6045: 이름만 바꾸는 인라인 편집 중에는 돌리지 않는다 — 이름 외의 필드(rule_conditions 등)를 건드리지 않게 */
+  if (!SE_NAME_EDIT) try { const _st = ceStrategy(); if (_st && _st.rule_conditions){ ['buy', 'sell'].forEach(sd => { const b = _st.rule_conditions[sd]; if (b && Array.isArray(b.rows)) ceNormalizeBlockExpr(b); }); } } catch(e){}
   try { ceFitChart(); } catch(e){}
   if (!SE.finderMode){
     try { seRenderList(); } catch(e){}
