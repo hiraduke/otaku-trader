@@ -5653,6 +5653,79 @@ def t_ws_async_orderbook_5850():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+
+# ---------------------------------------------------------------- 18. #5942~#5945 원클릭 차트 주문 모드 (정적)
+def t_oneclick_chart_order_5942():
+    print("\n[18] #5942~#5945 원클릭 차트 주문 모드 — 매수/매도 버튼(기존 드롭다운 유지·중복 화살표 제거) · 차트 가격 클릭 즉시 지정가 주문 · 우클릭/Esc 해제 · 커서 위 13~14px 볼드 플로팅 라벨(매도 평단 기준)")
+    import chart_order_lines as col
+    js = col.order_lines_js()
+    css = col.order_lines_css()
+    check("#5942 정적 — 매수·매도 버튼 분리(라벨 버튼 #chartQuickOC_${k} data-oc + 화살표 드롭다운 #chartQuickSel_${k}) · 기존 옵션 목록 그대로 · 플레이스홀더 중복 화살표 ▾ 제거 · 화살표 select 폭 24px로 축소(라벨 버튼 35px → 합계 59px ≤ 66px)",
+          'id="chartQuickWrap_${k}"' in js and 'class="colq-ocbtn" id="chartQuickOC_${k}" data-oc="${k}"' in js
+          and 'class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}"' in js
+          and '<option value="">${QUICK_TXT[k]}${baseSfx}</option>' in js
+          and "${QUICK_TXT[k]} ▾" not in js
+          and ".colq-selwrap .colq-sel{" in css and "width:24px;min-width:24px;max-width:24px" in css
+          and ".colq-selwrap.armed" in css and ".colq-ocbtn{" in css,
+          "")
+    check("#5943·#5944 정적 — 활성 중 플로팅 라벨 #chartOneClickTip: 13px 볼드(전역 font-weight 400 !important 를 덮는 font-weight:700!important) · 커서 살짝 위 14px(translate(-50%,-100%)) · 매수 로즈/매도 파랑 테두리 · 켜짐(.on) 표시",
+          "#chartOneClickTip{position:fixed;" in css and "font-size:13px;font-weight:700!important" in css
+          and "transform:translate(-50%,-100%)" in css and "#chartOneClickTip.on{display:block}" in css
+          and "#chartOneClickTip.sell{border-color:rgba(127,182,255,.92)" in css
+          and "const top = Math.max(26, Number(cy) - 14);" in js,
+          "")
+    check("#5943 플로팅 라벨 문구 — `[매수 N주 · 가격 (±등락%)]` / `[매도 N주 · 가격 (±등락%)]` · N=왼쪽 수량칸(S.quick.val) · 가격=차트 Y→가격 변환 후 KRX 호가 단위 스냅(yToPrice→snapPrice) · 등락률 pctFromRef",
+          'const qty = Math.max(0, Math.floor(Number(S.quick.val) || 0));' in js
+          and 'const base = oneClickBasis(sideNow, chCode());' in js
+          and 'const pct = (base.price > 0 && px > 0) ? pctFromRef(px, base.price) : null;' in js
+          and 'const pctPart = (pct != null && isFinite(pct)) ? " (" + pctTxt(pct) + ")" : "";' in js
+          and 'const text = "[" + sideTxt(sideNow) + " " + n(qty) + "주 · " + (px > 0 ? n(px) : "—") + pctPart + "]";' in js
+          and "const px = snapPrice(yToPrice(y));" in js
+          and "function oneClickPriceAt(clientX, clientY){" in js,
+          "")
+    check("#5945 매도 모드 등락률 기준 — 보유 중(qty>0·avg>0)이면 매수평단가(heldPosInfo.avg), 보유 0주(또는 평단가 없음)일 때만 현재가(curPriceNow) · 매수 모드는 기존 관례대로 현재가 기준",
+          "function oneClickBasis(side, code){" in js
+          and "const h = heldPosInfo(code || chCode());" in js
+          and 'if (h && h.qty > 0 && h.avg > 0)' in js
+          and 'return {price: h.avg, mode: "avg", note: "매수평단 " + n(Math.round(h.avg)) + "원 기준"};' in js
+          and 'return {price: cur, mode: "cur", note: "보유 0주 · 현재가 기준"};' in js
+          and 'return {price: cur, mode: "cur", note: "현재가 기준"};' in js
+          and "const baseSfx" not in js.split("function oneClickBasis(side, code){")[1].split("function oneClickQuote(")[0],
+          "")
+    check("#5942 주문 실행 — 차트 클릭 가격을 addDraft(source oneclick) → 기존 oneClickSubmit 재사용(/api/manual_order · 가상/모의/실전 확인값 분기 · 매도 가용수량 보정 · 접수중 선 교체 그대로) · 좌클릭 캡처로 차트 팬 막고 6px 이상 드래그는 주문 안 함",
+          "function oneClickPlaceOrder(side, price){" in js
+          and 'd.kind = s; d.source = "oneclick"; d.needOrder = true;' in js
+          and "oneClickSubmit(d.id);" in js
+          and 'document.addEventListener("pointerdown", onOneClickDown, true);' in js
+          and 'document.addEventListener("pointerup", onOneClickUp, true);' in js
+          and 'document.addEventListener("mousedown", onOneClickBlockMouse, true);' in js
+          and "Math.abs(ev.clientX - dn.x) > 6 || Math.abs(ev.clientY - dn.y) > 6" in js
+          and 'if (m === "real") payload.confirm_real = true;' in js
+          and 'if (m === "live") payload.confirm = "LIVE";' in js
+          and '<div class="col-hit"' not in js.split("function oneClickPlaceOrder")[1][:400],
+          "")
+    check("#5942 우클릭·Esc 해제 — Esc keydown 최우선 해제 · contextmenu 캡처에서 해제(미체결 우클릭 팝업 대신) · body.col-oc-armed 해제로 일반 커서(crosshair) 복귀 · 종목 전환·드롭다운 프리셋 선택 시에도 해제",
+          'if (S.armed){ disarmOneClick(); ev.preventDefault(); return; }' in js
+          and 'document.addEventListener("contextmenu", ev => {\n      if (!S.armed) return;' in js
+          and "body.col-oc-armed #chart,body.col-oc-armed #chartBox{cursor:cell!important}" in css
+          and "document.body.classList.toggle(\"col-oc-armed\", !!S.armed)" in js
+          and "try { disarmOneClick(true); } catch(e){}" in js
+          and "if (S.armed) disarmOneClick(true);" in js
+          and "function disarmOneClick(silent){" in js and "function armOneClick(side){" in js,
+          "")
+    check("#5942 기존 드롭다운 기능 유지 — 옵션 선택 change → onQuickSelect(주문선 추가) 경로 그대로 · 매수/매도 라벨 버튼 클릭은 모드 토글(armOneClick) · 드롭다운 포커스도 해당 모드 활성 후 applyQuickRatioForSide로 수량 자동 계산",
+          "onQuickSelect(kind, Number(val));" in js and "function onQuickSelect(kind, pct){" in js
+          and 'if ((k === "buy" || k === "sell") && S.armed !== k) armOneClick(k);' in js
+          and "armOneClick(btn.dataset.oc);" in js
+          and "if (S.armed === s){ disarmOneClick(); return; }" in js
+          and "applyQuickRatioForSide(s, false);" in js
+          and "oneClickState: function(){" in js and "_armOneClick: armOneClick" in js,
+          "")
+    check("#5942 호가 단위 스냅 규칙 일치 — snap_tick(24563)=24550 · snap_tick(25137)=25150 · snap_tick(1004)=1004 (JS snapPrice 와 같은 KRX 2023 개정 규칙)",
+          col.snap_tick(24563) == 24550 and col.snap_tick(25137) == 25150 and col.snap_tick(1004) == 1004
+          and "function snapPrice(raw){" in js and "function tickSize(p){" in js,
+          f"{col.snap_tick(24563)} {col.snap_tick(25137)} {col.snap_tick(1004)}")
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -5686,6 +5759,7 @@ def main():
     t_fill_marker_pin_bar_5726()
     t_marker_no_raw_panel_5829()
     t_ws_async_orderbook_5850()
+    t_oneclick_chart_order_5942()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
