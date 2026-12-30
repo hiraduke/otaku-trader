@@ -2287,18 +2287,21 @@ def t_owner_feedback_1223_static():
           '<div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">' in src
           and 'pb.className = (v.chg == null ? "zero" : cls(v.chg));' in src
           and 'pb.textContent = v.pxv ? n(v.pxv) : "—";' in src, "")
-    check("#5577·#5578·#5580·#5595~#5599·#4784·#4785·#4789 관심종목 섹션별 전체 삭제 — 스윙/단타 헤더 버튼(0종목 숨김) · 확인 모달·장문 안내 없이 클릭 즉시 실행 + 결과 토스트 · 서버 clear(보유 OPEN 종목 제외)",
-          'id="btnClearSwing"' in src and 'id="btnClearScalp"' in src
-          and 'data-wl-clear="swing"' in src and 'data-wl-clear="scalp"' in src
+    check("#5577·#5578·#5580·#5595~#5599·#4784·#4785·#4789·#5360 관심종목 통합 전체 삭제 — 1개 목록 헤더 버튼(#btnClearWl·data-wl-clear=\"all\", 0종목 숨김) · 확인 모달·장문 안내 없이 클릭 즉시 실행 + 결과 토스트 · 서버 clear(all·swing·scalp · 보유 OPEN 종목 제외)",
+          'id="btnClearWl" data-wl-clear="all"' in src
+          and 'id="btnClearSwing"' not in src and 'id="btnClearScalp"' not in src
+          and 'id="swingBox"' not in src and 'id="scalpBox"' not in src
+          and 'id="wlSlots"' in src and 'id="wlSlotUsed"' in src and 'id="wlSlotMax"' in src
           and 'function clearWatchlistSection(' in src and 'openWatchlistClearConfirm' not in src
           and 'ask(`${secName} 전체 삭제`' not in src and '취소하면 아무것도 바뀌지 않습니다' not in src
           and '보유·자동매매 중인 <b>${keep.length}종목</b>은 안전하게 제외되어 남습니다' not in src
           and '이 섹션만 대상으로 합니다' not in src
-          and 'setClearBtn("btnClearSwing", swingRows.length);' in src and 'setClearBtn("btnClearScalp", scalpRows.length);' in src
+          and 'setClearBtn("btnClearWl", wlCodes.length);' in src
           and 'action:"clear", strategy: sec' in src
-          and 'toast(x.message || `${secName} 관심종목을 정리했습니다.`); await loadWatchlist(); refresh();' in src
+          and 'toast(x.message || (sec === "all" ? "관심종목을 정리했습니다." : `${secName} 관심종목을 정리했습니다.`)); await loadWatchlist(); refresh();' in src
           and 'def watchlist_held_codes(cfg):' in src and '"held": list(held.values())' in src
-          and 'if action == "clear":' in src, "")
+          and 'if action == "clear":' in src
+          and '_st_raw in ("all", "전체")' in src, "")
     check("#8563~#8565 관심종목 개별 삭제 — 확인창(ask) 없이 바로 삭제 + 결과 토스트 · 삭제 API 호출·보유 종목 자동매매 관리 동작은 그대로",
           'ask("관심종목 삭제"' not in src
           and 'const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});' in src
