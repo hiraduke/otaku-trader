@@ -13992,14 +13992,13 @@ __FOUR_SLOT_UI_BODY__
 .sf-modal input,.sf-modal select{width:auto;margin-bottom:0}
 .sf-condrow select,.sf-daterow select{min-width:170px;max-width:320px}
 #sfCondSel{min-width:180px}
-.sf-delrow{display:flex;align-items:center;margin:0 0 4px}
 .sf-tog{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#c2c8d1;cursor:pointer;white-space:nowrap;position:relative}
 .sf-tog input{position:absolute;opacity:0;width:0;height:0;margin:0}
 .sf-tog .sf-sw{position:relative;display:inline-block;width:32px;height:17px;border-radius:9px;background:#2a313b;border:1px solid #46505c;flex:0 0 auto;transition:background .15s}
 .sf-tog .sf-sw::after{content:"";position:absolute;top:1px;left:1px;width:13px;height:13px;border-radius:50%;background:#8e99a8;transition:left .15s,background .15s}
 .sf-tog input:checked + .sf-sw{background:#3f5873;border-color:#5b7896}
 .sf-tog input:checked + .sf-sw::after{left:16px;background:#fff}
-.sf-del{color:#d4909c;border-color:#4e2a31}
+.sf-del{color:#d4909c;border-color:#4e2a31;margin-left:auto;flex:0 0 auto}
 .sf-sent{font-size:12px;margin:0 0 8px;line-height:1.55;max-height:150px;overflow:auto}
 .sf-sent .sf-sline{display:flex;gap:6px;padding:1px 0;align-items:baseline}
 .sf-sent .sf-sline b{color:#e0b050;min-width:14px;flex:0 0 auto}
@@ -14086,15 +14085,13 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
         </label>
         <button type="button" class="btn ghost xs" id="sfCondEdit" title="고른 조건을 저장된 값 그대로 불러와 고칩니다">수정</button>
         <button type="button" class="btn ghost xs" id="sfCondNew" title="새 검색 조건을 만듭니다 (검색 조건 설정 창)">새로 만들기</button>
-      </div>
-      <div class="sf-delrow">
         <button type="button" class="btn ghost xs sf-del" id="sfCondDel" title="고른 검색 조건을 삭제합니다 (확인창)">×</button>
       </div>
       <div class="sf-sent" id="sfCondSent"></div>
       <div class="sf-daterow">
         <button type="button" class="btn primary xs" id="sfRun" title="지금 고른 조건으로 PC에 저장된 일봉을 훑어 종목을 찾습니다 (주문 없음)">지금 찾기</button>
-        <label class="sf-tog" title="PC에 저장된 일봉의 기준일 종가로 찾습니다"><input type="checkbox" id="sfCloseBasis"><span class="sf-sw"></span>장 마감 기준</label>
-        <label class="sf-tog" title="결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다"><input type="checkbox" id="sfBarDate"><span class="sf-sw"></span>봉 날짜</label>
+        <label class="sf-tog" title="켜면 결과 줄에 '장 마감 기준' 문구만 붙습니다 — 검색은 항상 기준일 종가 기준"><input type="checkbox" id="sfCloseBasis"><span class="sf-sw"></span>장 마감 기준</label>
+        <label class="sf-tog" title="켜거나 꺼도 결과는 같습니다 — 기준 봉 날짜는 항상 표시"><input type="checkbox" id="sfBarDate"><span class="sf-sw"></span>봉 날짜</label>
       </div>
       <!-- #5553 대상변경(전체·코스피·코스닥) · 제외종목 — 실제 메타가 있는 항목만 (관리종목·정리매매·투자경고/위험·단기과열은 미보유라 두지 않음) -->
       <div class="sf-filterrow" id="sfFilterRow">
@@ -31220,6 +31217,8 @@ async function sfRun(){
   const btn = $("sfRun"); if (btn) btn.disabled = true;
   sfPaintResults();
   sfPaintStatus("찾는 중…");
+  const t0 = Date.now();
+  const tick = setInterval(() => sfPaintStatus("찾는 중… " + Math.floor((Date.now() - t0) / 1000) + "초"), 1000);
   try {
     const flt = sfFilterState();
     const body = {id: c.id, base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || ""),
@@ -31246,7 +31245,7 @@ async function sfRun(){
       sfPaintStatus(st);
     }
   } catch(e){ sfPaintStatus("찾지 못했습니다 — " + (e.message || e)); sfPaintResults(); toast(e.message || "찾지 못했습니다", true); }
-  finally { SF.busy = false; const b2 = $("sfRun"); if (b2) b2.disabled = !sfSelectedCond();
+  finally { clearInterval(tick); SF.busy = false; const b2 = $("sfRun"); if (b2) b2.disabled = !sfSelectedCond();
             if (SF.pending){ SF.pending = false; sfRun(); } }
 }
 async function sfPostAdd(it, tgt){
