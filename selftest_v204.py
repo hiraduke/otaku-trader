@@ -10701,7 +10701,12 @@ def t_ui_rules_6009_6016_ui():
                     {code: "666666", name: "대금큰종목", price: 50000, change_pct: 3.00, trade_value: 5019.8e8},
                 ], note: ""};
                 sfPaintResults();
-                const sfCells = [...document.querySelectorAll('#sfResBody tr')].map(tr => (tr.querySelectorAll('td')[2] || {}).textContent || '');
+                /* #6030·#6031 거래대금 칸에 호버용 「추가」 버튼(.sf-add)이 숨아 있어도 금액은 .sf-tv 만 읽는다 */
+                const sfCells = [...document.querySelectorAll('#sfResBody tr')].map(tr => {
+                    const c = tr.querySelectorAll('td')[2] || {};
+                    const v = c.querySelector && c.querySelector('.sf-tv');
+                    return (v ? v.textContent : c.textContent) || '';
+                });
                 SF.res = oSF; sfPaintResults();
                 watchlist = oWl; LQ.data = oLQ; state = oState; renderLeft();
                 return {rows, fmt, sfCells};
