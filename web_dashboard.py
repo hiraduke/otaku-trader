@@ -10268,7 +10268,7 @@ button,input,select{font-family:inherit;font-size:12px}
 /* ---------- 마우스를 올리면 뜨는 말풍선 ---------- */
 [data-tip]{position:relative}
 [data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);
-  background:#0b0e13;border:1px solid #3a4453;color:#dfe5ee;font-size:11px;font-weight:500;line-height:1.4;
+  background:#14181d;border:1px solid #3a4453;color:#dfe5ee;font-size:11px;font-weight:500;line-height:1.4;
   padding:4px 7px;border-radius:4px;white-space:nowrap;z-index:60;pointer-events:none}
 [data-tip]:hover::before{content:"";position:absolute;left:50%;top:calc(100% + 2px);transform:translateX(-50%);
   border:4px solid transparent;border-bottom-color:#3a4453;z-index:61;pointer-events:none}
@@ -10686,7 +10686,7 @@ input::placeholder{color:#4f596a}
 .ret-legend .rl.off{opacity:.38;text-decoration:line-through}
 .ret-legend .rl.dash i{background-image:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 5px)}
 .ret-legend .rl span{color:#7f8894}
-.ctip{position:absolute;pointer-events:none;background:rgba(10,12,17,.96);border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;min-width:146px;z-index:5;white-space:nowrap}
+.ctip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);border:1px solid var(--line2);border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;min-width:146px;z-index:5;white-space:nowrap}
 .ctip b{color:#fff}
 .ctip .r{display:flex;justify-content:space-between;gap:12px}
 .ctip .r span:last-child{font-family:ui-monospace,Menlo,monospace}
@@ -11209,7 +11209,7 @@ tr.blocked td{color:#c8b0b8}
 .prev-chart-box{position:relative;flex:1;min-height:340px;border:1px solid var(--line);border-radius:4px;background:#0c1017;overflow:hidden}
 /* #903: 캔버스를 절대 배치로 빼서 drawPrevChart 가 캔버스 높이를 box.clientHeight 로 맞춰도 box 높이가 줄어드는 피드백 루프가 없게 한다 */
 .prev-chart-box canvas{position:absolute;left:0;top:0;display:block}
-.prev-tip{position:absolute;pointer-events:none;background:rgba(8,10,15,.97);border:1px solid #3a4453;border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;z-index:6;max-width:340px}
+.prev-tip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);border:1px solid #3a4453;border-radius:4px;padding:5px 7px;font-size:11px;line-height:1.5;color:#d3d9e2;display:none;z-index:6;max-width:340px}
 .prev-hover{flex:0 0 auto;height:78px;overflow-y:auto;border:1px solid var(--line);border-radius:4px;background:#10151b;padding:4px 8px;font-size:12px;line-height:1.55;color:#d3d9e2}
 .prev-hover .ph-hint{color:#5f6875;font-size:9.5px;line-height:1.6;display:block}
 .prev-hover .row{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -11779,7 +11779,7 @@ button:disabled{cursor:not-allowed}
 /* ================= v2.0.5 PR-D2: 터치 친화 UI · 차트 터치 캔버스 ================= */
 #chart,#prevChart{touch-action:none}
 [data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);
-  background:#0b0e13;border:1px solid #3a4453;color:#dfe5ee;font-size:11px;font-weight:500;line-height:1.4;
+  background:#14181d;border:1px solid #3a4453;color:#dfe5ee;font-size:11px;font-weight:500;line-height:1.4;
   padding:4px 7px;border-radius:4px;white-space:nowrap;z-index:60;pointer-events:none}
 [data-tip]:focus-visible::before{content:"";position:absolute;left:50%;top:calc(100% + 2px);transform:translateX(-50%);
   border:4px solid transparent;border-bottom-color:#3a4453;z-index:61;pointer-events:none}
@@ -12392,7 +12392,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 #chStratList .csf-item.off i{background:transparent;border:1.5px dashed #5c6a7d}
 #chStratList .csf-item:focus-within{outline:1px solid #5c8ac4;outline-offset:1px}
 /* (6) 반투명 캔들 정보창 — #2941 2번: 마우스를 따라다니지 않고 차트 좌상단에 고정되는 세로 반투명 박스 */
-.ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:8;display:flex;flex-direction:column;align-items:stretch;gap:0;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(11,16,23,.82);max-width:236px;min-width:168px;min-height:0;box-shadow:0 2px 12px rgba(0,0,0,.35);padding:5px 8px 6px;flex:0 0 auto;white-space:normal;overflow:visible;font-size:12px;line-height:1.45}
+.ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:8;display:flex;flex-direction:column;align-items:stretch;gap:0;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(20,24,29,.82);max-width:236px;min-width:168px;min-height:0;box-shadow:0 2px 12px rgba(0,0,0,.35);padding:5px 8px 6px;flex:0 0 auto;white-space:normal;overflow:visible;font-size:12px;line-height:1.45}
 /* #4739 호버 정보창을 마우스로 끌어 옮기는 동안 grabbing 커서·테두리 강조 */
 .ch-info.ch-info-float.dragging{cursor:grabbing;border-color:rgba(150,185,225,.62);box-shadow:0 4px 18px rgba(0,0,0,.55)}
 /* #5829 삼각형 마커 호버 = 1줄 툴팁(예: 12:11 · 수동 매수 · 10주 · 19,720원)이 잘리지 않게 폭을 넓힌다 */
@@ -12526,9 +12526,9 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .strat-vtab:first-child{border-top:1px solid var(--line2)!important}
 .strat-vtab.active{background:#161e19;border-left-color:var(--accent)!important}
 /* (10) 차트 말풍선 #3216·#3217 판넬 (차트 위에 뜨는 반투명 박스) */
-.ch-marker-bubble{position:absolute;z-index:9;min-width:230px;max-width:440px;background:rgba(13,17,23,.95);border:1px solid rgba(160,180,210,.34);border-radius:6px;padding:5px 7px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
+.ch-marker-bubble{position:absolute;z-index:9;min-width:230px;max-width:440px;background:rgba(20,24,29,.95);border:1px solid rgba(160,180,210,.34);border-radius:6px;padding:5px 7px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
 /* #6835·#6836·#6839: 차트 우측 라벨 마우스오버 툴팁 — 전체 전략명·조건·가격 */
-.ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(13,17,23,.96);border:1px solid rgba(160,180,210,.36);border-radius:6px;padding:6px 8px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
+.ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(20,24,29,.96);border:1px solid rgba(160,180,210,.36);border-radius:6px;padding:6px 8px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
 .ch-guide-tip .gt-row + .gt-row{margin-top:5px;padding-top:5px;border-top:1px solid #1e2833}
 .ch-guide-tip .gt-h{display:flex;align-items:center;gap:6px}
 .ch-guide-tip .gt-h b{font-weight:600;color:#eef3f9}
@@ -15351,7 +15351,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-chart-line:hover{border-color:#4a5f78;color:#fff}
 .ce-chart-line.off{opacity:.38;text-decoration:line-through}
 .ce-chart-line:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
-.ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(640px,calc(100% - 16px));max-height:calc(100% - 16px);padding:3px 8px;font-size:10.5px;color:#8b929b;border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none}
+.ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(640px,calc(100% - 16px));max-height:calc(100% - 16px);padding:3px 8px;font-size:10.5px;color:#8b929b;border:1px solid #35506e;border-radius:6px;background:rgba(20,24,29,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
@@ -15381,7 +15381,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-cat-col .ce-marketrow .btn{height:20px;padding:0 6px;font-size:10.5px}
 .ce-cat-col .ce-target button{flex:0 0 auto;padding:2px 14px}
 /* #6867·#6871 찾은 예시 — 차트 안 왼쪽 위 2열×5행 카드(버튼 뒤에 숨기지 않음) · 클릭 시 그 종목 차트로 바로 전환 */
-.ce-ex-card{position:absolute;left:8px;top:8px;z-index:4;width:min(430px,calc(100% - 16px));border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:11px;color:#cbd5e1;pointer-events:none}
+.ce-ex-card{position:absolute;left:8px;top:8px;z-index:4;width:min(430px,calc(100% - 16px));border:1px solid #35506e;border-radius:6px;background:rgba(20,24,29,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:11px;color:#cbd5e1;pointer-events:none}
 /* #1977 ①: 전략이 0개('조건 없음')면 찾은 예시 카드·상태 문구를 숨긴다 */
 .ce-ex-card[hidden]{display:none}
 .ce-ex-item,.ce-ex-h{pointer-events:auto}
@@ -15408,7 +15408,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #3995 찾은 예시 — 차트 좌측 상단 오버레이에서 우측 수식 패널 아래 빈 공간으로 이동(흐름 배치 · 남는 높이를 채우고 목록은 안에서 스크롤) */
 .ce-ez3 > .ce-ez3-formula > .ce-ex-card{position:static;width:auto;flex:1 1 auto;min-height:0;margin:6px 8px 8px;box-shadow:none;background:#0e141c}
 .ce-ez3 > .ce-ez3-formula > .ce-ex-card > .ce-ex-list{flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start;grid-auto-rows:minmax(24px,auto);grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
-.ce-ez3 > .ce-ez3-formula > .ce-ex-card.folded{flex:0 0 auto;align-self:flex-start;width:auto;background:rgba(13,19,27,.94)}
+.ce-ez3 > .ce-ez3-formula > .ce-ex-card.folded{flex:0 0 auto;align-self:flex-start;width:auto;background:rgba(20,24,29,.94)}
 /* #6872 ◀ 충족 N봉·N구간 ▶ 이동 막대 */
 .ce-match-nav{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:#cbd5e1;border:1px solid #35506e;border-radius:4px;padding:0 4px;background:#101824;white-space:nowrap}
 .ce-match-nav[hidden]{display:none}
@@ -15685,7 +15685,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #logBox .tl-date-sep.today .tl-ds-txt{color:#9fc0e6}
 .tl-empty .tl-empty-btn{margin-top:4px;height:24px;padding:0 10px;border-radius:6px;border:1px solid #3a4b60;background:#1a2432;color:#cfe0f5;font-size:12px;cursor:pointer}
 .tl-empty .tl-empty-btn:hover{background:#26364a;color:#fff}
-.dark-tip{position:fixed;z-index:9999;max-width:380px;padding:6px 9px;border-radius:6px;background:#101720;border:1px solid #2c3a4b;color:#e6edf5;font-size:12px;line-height:1.5;box-shadow:0 8px 22px rgba(0,0,0,.6);pointer-events:none;white-space:normal;word-break:break-word;text-align:left}
+.dark-tip{position:fixed;z-index:9999;max-width:380px;padding:6px 9px;border-radius:6px;background:#14181d;border:1px solid #2c3a4b;color:#e6edf5;font-size:12px;line-height:1.5;box-shadow:0 8px 22px rgba(0,0,0,.6);pointer-events:none;white-space:normal;word-break:break-word;text-align:left}
 .dark-tip[hidden]{display:none}
 /* #4268 4번: 하단 `분석 로그 · 3초마다 갱신` 줄 아래 잘림 — 위아래 여백 확보 */
 .log-panel>.toolbar{padding:3px 6px 4px;min-height:35px;box-sizing:border-box}
@@ -26284,7 +26284,7 @@ function drawReturns(){
       <div class="r"><span>거래</span><span>${b.trades}건 (승률 ${b.win_rate}%)</span></div>
       <div class="r"><span>수익금액</span><span class="${cls(pnl)}">${signedWon(pnl)}</span></div>
       <div class="r"><span>수익률</span><span>${pct(pnl / bcap * 100)}</span></div>
-      <div class="r"><span>누적</span><span>${signedWon(cum)} (${pct(cumPct)}%)</span></div>` + extra;
+      <div class="r"><span>누적</span><span>${signedWon(cum)} (${pct(cumPct)})</span></div>` + extra;
     tip.style.display = "block";
     const bw = tip.offsetWidth, bh = tip.offsetHeight;
     let lx = ev.clientX-rect.left+14, ly = ev.clientY-rect.top+10;

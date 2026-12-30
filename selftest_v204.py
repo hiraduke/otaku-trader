@@ -15168,6 +15168,33 @@ def t_fill_sound_6137_ui():
         except Exception: pass
         try: p.stop()
         except Exception: pass
+def t_hover_tooltip_bg_6257():
+    """#6257·#6258·#6260·#6273 호버 툴팁/팝오버 배경색 통일 + 누적 수익률 이중 % 수정."""
+    print("\n[15g] #6257·#6258·#6260·#6273 호버 툴팁 배경 통일 · 누적 수익률 이중 % 수정")
+    src = open(DASH, encoding="utf-8").read()
+    # 순검정 하드코딩 호버 툴팁 배경이 모두 --panel(#14181d)=rgba(20,24,29,…) 계열로 통일됐는지
+    _old_bgs = ["rgba(10,12,17,.96)", "rgba(11,16,23,.82)", "rgba(8,10,15,.97)",
+                "rgba(13,17,23,.95)", "rgba(13,17,23,.96)", "rgba(13,19,27,.94)",
+                "#0b0e13"]
+    check("#6257·#6258·#6260 순검정 호버 툴팁 배경 제거 — .ctip·.prev-tip·.ch-info-float·.ch-marker-bubble·.ch-guide-tip·.ce-chart-hover·.ce-ex-card·.dark-tip·[data-tip] 모두 rgba(20,24,29,…)/#14181d(--panel 계열) 통일",
+          all(b not in src for b in _old_bgs)
+          and ".dark-tip{position:fixed;z-index:9999;max-width:380px;padding:6px 9px;border-radius:6px;background:#14181d;" in src
+          and ".ctip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);" in src
+          and ".prev-tip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);" in src
+          and "border-radius:6px;background:rgba(20,24,29,.82);max-width:236px;" in src
+          and ".ch-marker-bubble{position:absolute;z-index:9;min-width:230px;max-width:440px;background:rgba(20,24,29,.95);" in src
+          and ".ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(20,24,29,.96);" in src
+          and ".ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;" in src and "background:rgba(20,24,29,.94)" in src
+          and "background:#14181d;border:1px solid #3a4453;" in src,
+          str([b for b in _old_bgs if b in src])[:200])
+    # #6273 이중 % — pct() 는 이미 끝에 '%' 를 붙이므로 템플릿에서 '%' 를 또 붙이면 '%%' 가 된다.
+    check("#6273 누적 수익률 이중 % 표기 수정 — pct() 가 이미 '%' 를 붙이므로 누적 툴팁은 (${pct(cumPct)}) 만 사용 · 추가 '%' 패턴(${pct(...)}%) 0건",
+          "${signedWon(cum)} (${pct(cumPct)}%)" not in src
+          and "${signedWon(cum)} (${pct(cumPct)})" in src
+          and "pct(cumPct)}%" not in src
+          and re.search(r"\$\{pct\([^)]*\)\}%", src) is None
+          and 'return (x>0?"+":"")+x.toFixed(2)+"%";' in src,
+          "double-% pattern=" + str(bool(re.search(r"\$\{pct\([^)]*\)\}%", src))))
 
 
 def t_unfilled_tab_6081_ui():
@@ -15385,6 +15412,7 @@ def main():
         t_chart_ind_lines_971_975_ui()
         t_ui_followup_5592_5796_ui()
         t_ui_rules_6009_6016_ui()
+        t_hover_tooltip_bg_6257()
         t_download_log_theme_ui()
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
