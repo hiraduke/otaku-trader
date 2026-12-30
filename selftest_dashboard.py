@@ -790,6 +790,23 @@ def t12_전략별():
     if ok and B:
         check("버킷에 pnl_swing/pnl_scalp/asset_pct_swing/asset_pct_scalp",
               all(k in B[-1] for k in ("pnl_swing", "pnl_scalp", "asset_pct_swing", "asset_pct_scalp")))
+        # #6456~#6460: 일자별 표 '종목' 열 — 버킷마다 매도 체결 종목(symbols)을 건수 많은 순으로
+        sym_bad = []
+        for b_ in B:
+            sy = b_.get("symbols")
+            if not isinstance(sy, list):
+                sym_bad.append((b_.get("key"), "no list")); continue
+            if sum(int(x.get("trades") or 0) for x in sy) != int(b_.get("trades") or 0):
+                sym_bad.append((b_.get("key"), "trades", sum(int(x.get("trades") or 0) for x in sy), b_.get("trades")))
+            if sy and abs(sum(x.get("pnl") or 0 for x in sy) - (b_.get("pnl") or 0)) > len(sy):
+                sym_bad.append((b_.get("key"), "pnl"))
+            if any(not x.get("name") for x in sy):
+                sym_bad.append((b_.get("key"), "name"))
+            if [x.get("trades") for x in sy] != sorted([x.get("trades") for x in sy], reverse=True):
+                sym_bad.append((b_.get("key"), "order"))
+        check("#6456~#6460 버킷 symbols = 매도 체결 종목 목록(건수 합 = trades · 손익 합 ≈ pnl · 건수 많은 순 · 이름 있음)",
+              bool(B) and any((b_.get("trades") or 0) > 0 for b_ in B) and not sym_bad,
+              str(sym_bad[:3]) or str([(x.get("key"), [(s.get("name"), s.get("trades")) for s in (x.get("symbols") or [])][:2]) for x in B[-3:]])[:200])
         check("버킷별 스윙 합 = 스윙 총수익",
               sum(b["pnl_swing"] for b in B) == round(bs["swing"]["pnl_total"]),
               f"{sum(b['pnl_swing'] for b in B)} vs {bs['swing']['pnl_total']}")
@@ -838,6 +855,12 @@ def t12_전략별():
           str([f.get("strategy") for f in fills[:5]]))
     check("수동 주문 체결은 strategy=manual 로 구분",
           any(f.get("strategy") == "manual" for f in fills), str([f.get("reason") for f in fills if f.get("strategy") == "manual"][:1]))
+    # #6457·#6458: '건수'는 매수·매도 합이 아니라 매도 체결 건수만 센다(보유 중 제외)
+    sell_n = sum(1 for f in fills if f.get("side") == "sell")
+    buy_n = sum(1 for f in fills if f.get("side") == "buy")
+    check("#6457·#6458 '건수' = 매도 체결 건수(매수 제외) — summary.trades == state.fills 매도 건수",
+          allp["summary"]["trades"] == sell_n and buy_n > 0,
+          f"trades={allp['summary']['trades']} sell={sell_n} buy={buy_n}")
     check("state.positions 에 strategy 포함",
           all(p.get("strategy") in ("swing", "scalp") for p in (sstate.get("positions") or [])))
     check("realized_by_symbol 에 strategy 포함",

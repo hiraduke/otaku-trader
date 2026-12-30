@@ -5689,7 +5689,8 @@ def build_performance(cfg, mode, period="daily", strategy="all"):
 
     def new_bucket(key, label):
         b = {"key": key, "label": label, "trades": 0, "wins": 0, "pnl": 0.0,
-             "buy_amount": 0.0, "sell_amount": 0.0, "qty": 0, "by": {g: 0.0 for g in gids}}
+             "buy_amount": 0.0, "sell_amount": 0.0, "qty": 0, "by": {g: 0.0 for g in gids},
+             "symbols": {}}
         return b
 
     bucket_fills = selected
@@ -5736,6 +5737,16 @@ def build_performance(cfg, mode, period="daily", strategy="all"):
             b["qty"] += _int(f.get("qty"))
             if pnl > 0:
                 b["wins"] += 1
+            # #6459: 그날 매도 체결이 난 종목 목록 — 일자별 표의 '종목' 칸에 표시한다
+            _sc = str(f.get("code") or "") or str(f.get("name") or "")
+            _se = b["symbols"].get(_sc)
+            if _se is None:
+                _se = {"code": str(f.get("code") or ""), "name": str(f.get("name") or f.get("code") or "—"), "trades": 0, "pnl": 0.0}
+                b["symbols"][_sc] = _se
+            elif f.get("name"):
+                _se["name"] = str(f.get("name"))
+            _se["trades"] += 1
+            _se["pnl"] += pnl
 
     order.sort()
     limit = {"hourly": 24, "daily": 40, "weekly": 32, "monthly": 40, "yearly": 10}[period]
@@ -5754,6 +5765,9 @@ def build_performance(cfg, mode, period="daily", strategy="all"):
             "pnl": round(b["pnl"]), "return_pct": round(b["pnl"] / base_capital * 100, 2),
             "cum_pnl": round(cum), "asset_pct": round(cum / base_capital * 100, 2),
             "buy_amount": round(b["buy_amount"]), "sell_amount": round(b["sell_amount"]),
+            # #6459: 매도 체결이 난 종목(건수 많은 순 → 손익 큰 순) — 표의 '종목' 칸과 툴팁
+            "symbols": [{"code": e["code"], "name": e["name"], "trades": e["trades"], "pnl": round(e["pnl"])}
+                        for e in sorted(b["symbols"].values(), key=lambda e: (-e["trades"], -e["pnl"], e["name"]))],
         }
         for g in gids:
             row[f"pnl_{g}"] = round(b["by"].get(g, 0.0))
@@ -15614,9 +15628,21 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* 일자별 표(#retList) 금액 잘림 방지 — 내용 폭에 맞춘 열 너비 + 좌우 여백 축소(1280 확인) */
 #retList{overflow-x:auto}
 #retList table.dt{width:100%;table-layout:auto}
+/* #6456~#6460 일자·종목 분리 — 일자 열은 좁게, 종목 열은 남는 폭을 쓰고 넘치면 말줄임(전체 목록은 title 툴팁) */
+#retList table.dt td.day-col{white-space:nowrap}
+table.dt th.th-sell .ts-short{display:none}
+#retList table.dt td.day-syms,#perfList table.dt td.day-syms{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#cfe0f2}
+@media (min-width:1700px){#retList table.dt td.day-syms,#perfList table.dt td.day-syms{max-width:520px}}
 @media (max-width:1500px){
   #retList table.dt{font-size:12px}
-  #retList table.dt th,#retList table.dt td{padding-left:3px;padding-right:3px}
+  #retList table.dt th,#retList table.dt td{padding-left:2px;padding-right:2px}
+}
+@media (max-width:1340px){
+  #retList table.dt{font-size:11px}
+  #retList table.dt th,#retList table.dt td{padding-left:1px;padding-right:1px}
+  #retList table.dt td.day-syms{max-width:76px}
+  table.dt th.th-sell .ts-full{display:none}
+  table.dt th.th-sell .ts-short{display:inline}
 }
 /* 메인 행 비율: 잔고·수익률 칸에 그래프 높이 확보 */
 .hts-grid{grid-template-rows:minmax(0,42fr) minmax(0,58fr)}
@@ -26080,8 +26106,18 @@ function bucketRows(period, data){
   }
   return ((data && data.buckets) || []).slice().reverse().map(b => ({
     label: b.label, sub: "", trades: b.trades, pnl: b.pnl, ret: b.return_pct,
-    pnl_swing: b.pnl_swing || 0, pnl_scalp: b.pnl_scalp || 0
+    pnl_swing: b.pnl_swing || 0, pnl_scalp: b.pnl_scalp || 0,
+    symbols: b.symbols || []
   }));
+}
+/* #6459: 일자별 '종목' 칸 문구 — 넓으면 종목명을 여러 개 그대로, 좁으면 '대표 1종 외 N종'(전체 목록은 title 툴팁) */
+function bucketSymbolsText(syms, width){
+  const names = (syms || []).map(s => s && s.name).filter(Boolean);
+  if (!names.length) return "";
+  const full = names.join(", ");
+  const budget = width >= 560 ? 44 : (width >= 480 ? 24 : 12);
+  if (names.length > 1 && full.length > budget) return names[0] + " 외 " + (names.length - 1) + "종";
+  return full;
 }
 function paintBucketList(listId, headId, period, data){
   // #2458·#2459: 하단 탭 전체 통일 표 형식 — 일자별/당일 종목별도 <th> 제목 줄이 있는 table.dt 로 그린다
@@ -26106,16 +26142,26 @@ function paintBucketList(listId, headId, period, data){
     host.querySelectorAll(".ret-tr[data-code]").forEach(el => { el.onclick = () => selectSymbol(el.dataset.code); });
     return;
   }
-  const th5 = `<thead><tr><th>${esc(title)}</th><th class="num">스윙</th><th class="num">단타</th><th class="num">총 수익</th><th class="num">수익률</th></tr></thead>`;
-  if (!rows.length){ host.innerHTML = `<table class="dt dock-table" id="retTable">${th5}<tbody><tr class="empty-row"><td colspan="5">이 기간에 체결 기록이 없습니다.</td></tr></tbody></table>`; return; }
-  host.innerHTML = `<table class="dt dock-table" id="retTable">${th5}<tbody>` + rows.map(r => `
+  // #6456~#6460: 일자와 건수를 분리하고 종목 열을 추가 — 일자(좌) | 종목(좌) | 매도 체결(우) | 스윙(우) | 단타(우) | 총 수익(우) | 수익률(우)
+  const col0 = {daily: "일자", weekly: "주", monthly: "월", yearly: "년"}[period] || "기간";
+  const th7 = `<thead><tr><th>${esc(col0)}</th><th>종목</th><th class="num th-sell" title="매도 체결 건수 — 매수는 세지 않고, 이익·손실을 확정한 매도 체결만 셉니다 (보유 중 제외)"><span class="ts-full">매도 체결</span><span class="ts-short">매도</span></th><th class="num">스윙</th><th class="num">단타</th><th class="num">총 수익</th><th class="num">수익률</th></tr></thead>`;
+  if (!rows.length){ host.innerHTML = `<table class="dt dock-table" id="retTable">${th7}<tbody><tr class="empty-row"><td colspan="7">이 기간에 체결 기록이 없습니다.</td></tr></tbody></table>`; return; }
+  const listW = host.clientWidth || 0;
+  host.innerHTML = `<table class="dt dock-table" id="retTable">${th7}<tbody>` + rows.map(r => {
+    const syms = r.symbols || [];
+    const symTxt = bucketSymbolsText(syms, listW);
+    const symTip = syms.length ? syms.map(s => `${s.name} ${n(s.trades)}건 ${signedWon(s.pnl)}`).join(" · ") : "";
+    return `
     <tr class="ret-tr">
-      <td class="l"><b>${esc(r.label)}</b> <span class="dim">${n(r.trades)}건</span></td>
+      <td class="l day-col"><b>${esc(r.label)}</b></td>
+      <td class="l day-syms"${symTip ? ` title="${esc(symTip)}"` : ""}>${symTxt ? esc(symTxt) : `<span class="dim">-</span>`}</td>
+      <td class="num">${n(r.trades)}건</td>
       <td class="num ${cls(r.pnl_swing)}">${signedWon(r.pnl_swing)}</td>
       <td class="num ${cls(r.pnl_scalp)}">${signedWon(r.pnl_scalp)}</td>
       <td class="num ${cls(r.pnl)}"><b>${signedWon(r.pnl)}</b></td>
       <td class="num ${cls(r.ret)}">${pct(r.ret)}</td>
-    </tr>`).join("") + `</tbody></table>`;
+    </tr>`;
+  }).join("") + `</tbody></table>`;
 }
 const PERF = {period: "daily", data: null, hover: null};
 let perfPeriod = "daily";

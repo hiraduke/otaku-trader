@@ -6340,6 +6340,40 @@ def t_ux_upgrade():
         check("#2458·#2459 하단 잔고·수익률 탭 전체 통일 표 형식 — 일자별·보유종목·종목별 실현손익·체결내역·내 주문 모두 <table> + <th> 중앙 제목 줄",
               all(dock["tabs"][t]["table"] and dock["tabs"][t]["ths"] >= 5 and dock["tabs"][t]["thCenter"] for t in ("period", "pos", "pnl", "fl", "ord")),
               str(dock["tabs"])[:200])
+        # --- #6456~#6460 일자별 표: 일자·건수 분리 + '종목' 열 + 헤더 '매도 체결' 명확화
+        dl = pg.evaluate(r"""(() => {
+            const fake = {buckets: [
+              {key: '2026-12-28', label: '12-28', trades: 0, pnl: 0, return_pct: 0, pnl_swing: 0, pnl_scalp: 0, symbols: []},
+              {key: '2026-12-29', label: '12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
+               symbols: [{code:'059270', name:'해성에어로보틱스', trades:8, pnl:-41752}]},
+              {key: '2026-12-30', label: '12-30', trades: 16, pnl: 51548, return_pct: 0.52, pnl_swing: 51548, pnl_scalp: 0,
+               symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:11548},
+                         {code:'466100', name:'클로봇', trades:2, pnl:8000}, {code:'257720', name:'실리콘투', trades:2, pnl:5000},
+                         {code:'059270', name:'해성에어로보틱스', trades:1, pnl:2000}, {code:'310210', name:'보로노이', trades:1, pnl:2000},
+                         {code:'199430', name:'케이엔알시스템', trades:1, pnl:1000}, {code:'307950', name:'현대오토에버', trades:2, pnl:2000}]}
+            ]};
+            paintBucketList('retList', 'retListHead', 'daily', fake);
+            const host = document.getElementById('retList'), tb = host.querySelector('#retTable');
+            const ths = [...tb.querySelectorAll('thead th')].map(x => x.innerText.trim());
+            const thCenter = [...tb.querySelectorAll('thead th')].every(x => getComputedStyle(x).textAlign === 'center');
+            const tradeThTip = (tb.querySelector('th.th-sell') || {}).title || '';
+            const rows = [...tb.querySelectorAll('tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => ({
+              t: td.innerText.replace(/\s+/g, ' ').trim(), a: getComputedStyle(td).textAlign, tip: td.title || ''})));
+            const clip = [...tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).map(c => c.innerText.trim());
+            const overflowX = host.scrollWidth - host.clientWidth;
+            paintBucketList('retList', 'retListHead', RET.period, RET.data || {buckets: []});
+            return {ths, thCenter, rows, clip, overflowX, tradeThTip};
+        })()""")
+        check("#6456~#6460 일자별 표 실화면 — 열 분리(일자|종목|매도 체결|스윙|단타|총 수익|수익률) · 헤더 가운데 · 문자(일자·종목) 좌측/숫자 우측 · 0건 행 종목 '-' · 가로 넘침/잘림 0",
+              dl["ths"] == ["일자", "종목", "매도 체결", "스윙", "단타", "총 수익", "수익률"] and dl["thCenter"]
+              and [r[0]["t"] for r in dl["rows"]] == ["12-30", "12-29", "12-28"]
+              and [c["t"] for c in dl["rows"][0]] == ["12-30", "삼성전자 외 7종", "16건", "+51,548원", "0원", "+51,548원", "+0.52%"]
+              and "해성에어로보틱스" in dl["rows"][0][1]["tip"]
+              and [c["a"] for c in dl["rows"][0]] == ["left", "left", "right", "right", "right", "right", "right"]
+              and dl["rows"][1][1]["t"] == "해성에어로보틱스"
+              and dl["rows"][2][1]["t"] == "-" and dl["rows"][2][2]["t"] == "0건"
+              and dl["clip"] == [] and dl["overflowX"] <= 1 and "매수" in dl["tradeThTip"],
+              str(dl)[:420])
         # --- #6835·#6836·#6839 차트 우측 가격축 라벨 — 설정 고정 예정가(+7·+12·+18·+25% 익절 · -4.2% 손절) 제거 · 활성 전략·AI·수동의 매수·매도 타점/예정선만 출처 약칭 · 전략 필터 연동 · 충돌 세로 오프셋 · 이평 끝값 제거 · #2469 상단 WS 상태 칸
         glb = pg.evaluate(r"""(() => {
             const orig = CH.data, oo = CH.opts, os = CH.strats;
