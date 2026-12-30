@@ -344,6 +344,28 @@ const ChartOrderLines = (function(){
     return out;
   }
   function chCode(){ try { return String((typeof CH !== "undefined" && CH && CH.symbol) || "").toUpperCase(); } catch(e){ return ""; } }
+  /* #5579: 주문선 초안·주문/정정/취소 변경을 다른 창(메인↔팝업)에 알린다 — web_dashboard 의 chartSyncBroadcast */
+  function broadcastOrderLines(reason, extra){
+    try {
+      if (typeof chartSyncBroadcast === "function")
+        chartSyncBroadcast("orderlines", Object.assign({reason: reason || "change", code: chCode()}, extra || {}));
+    } catch(e){}
+  }
+  /* #5579: 다른 창에서 주문선 초안이 바뀌면 공유 localStorage(kisDashOrderLineDrafts)에서 현재 종목 초안을 다시 읽어 맞춘다.
+     이 창에서 드래그 중이면 건드리지 않는다(놓을 때 저장·전파). */
+  function reloadFromPeers(reason){
+    try {
+      const sym = chCode();
+      if (!sym || !/^[0-9A-Z]{6}$/.test(sym)) return;
+      if (S.drag || S.band) return;
+      S.drafts = restoreDrafts(sym);
+      if (S.active && !draftById(S.active) && !S.pending.some(p => p.odno === S.active)) S.active = "";
+      if (S.editing && !draftById(S.editing) && !S.pending.some(p => p.odno === S.editing)) S.editing = "";
+      S.selected = S.selected.filter(id => !!draftById(id) || S.pending.some(p => p.odno === id));
+      rebuild();
+      try { loadPending(true); } catch(e){}
+    } catch(e){}
+  }
   function curModeName(){
     try { if (typeof state !== "undefined" && state && state.mode) return String(state.mode).toLowerCase(); } catch(e){}
     try { return String((typeof mode !== "undefined" && mode) || "dry").toLowerCase(); } catch(e){ return "dry"; }
@@ -1191,6 +1213,8 @@ const ChartOrderLines = (function(){
         if (!firstErr) firstErr = (e && e.message) || "취소 실패";
       }
     }
+    if (delD) broadcastOrderLines("draft");
+    if (cancelOk) broadcastOrderLines("pending");
     return {delD: delD, cancelOk: cancelOk, fail: fail, firstErr: firstErr};
   }
   async function dropDeleteLines(ids){
@@ -1295,7 +1319,7 @@ const ChartOrderLines = (function(){
         if (d.moved) recalcDraftPct(df);
         submitQuickDraft(d.id);
       } else if (df && d.moved){
-        recalcDraftPct(df); saveDrafts(); paint(); position();
+        recalcDraftPct(df); saveDrafts(); paint(); position(); broadcastOrderLines("draft");
       }
     }
     if (d.kind === "pending"){
@@ -1352,6 +1376,7 @@ const ChartOrderLines = (function(){
       skipped += 1;
     }
     paint(); position();
+    broadcastOrderLines("draft");
     const parts = ["일괄 이동 " + (delta > 0 ? "+" : "") + n(Math.round(delta)) + "원"];
     parts.push("주문 " + n(orders) + "건");
     if (mods) parts.push("미체결 정정 " + n(mods) + "건");
@@ -1397,11 +1422,11 @@ const ChartOrderLines = (function(){
       const v = Math.floor(Number(raw) || 0);
       if (d){ if (v > 0){ d.price = v; recalcDraftPct(d); } }
       else if (S.pending.some(x => x.odno === id)){ if (v > 0) S.pmod[id] = v; }
-      if (d) saveDrafts();
+      if (d){ saveDrafts(); broadcastOrderLines("draft"); }
       paint(); position();
     } else if (t.dataset.f === "qty" && d){
       d.qty = Math.max(0, Math.floor(Number(raw) || 0));
-      saveDrafts();
+      saveDrafts(); broadcastOrderLines("draft");
       paint(); position();
     }
   }
@@ -1426,7 +1451,7 @@ const ChartOrderLines = (function(){
       d.qty = Math.max(1, v || 1);
       t.value = String(d.qty);
     }
-    if (d) saveDrafts();
+    if (d){ saveDrafts(); broadcastOrderLines("draft"); }
     paint(); position();
   }
   function onLayerFocusIn(ev){
@@ -1467,6 +1492,7 @@ const ChartOrderLines = (function(){
       d.qty = q;
     }
     saveDrafts();
+    broadcastOrderLines("draft");
     paint(); position();
   }
 
@@ -1474,6 +1500,7 @@ const ChartOrderLines = (function(){
     if (draftById(id)){
       removeDraft(id);
       rebuild();
+      broadcastOrderLines("draft");
       return;
     }
     const p = S.pending.find(x => x.odno === id); if (!p) return;
@@ -1490,6 +1517,7 @@ const ChartOrderLines = (function(){
       toast(r.message || "미체결 주문을 취소했습니다.");
       delete S.pmod[p.odno];
       await loadPending(true);
+      broadcastOrderLines("pending");
       if (S.ctxOpen){                            /* 우클릭 팝업이 열려 있으면 목록도 함께 갱신 */
         const rows = await fetchCtxPending();
         if (rows != null && S.ctxOpen){
@@ -1686,6 +1714,7 @@ const ChartOrderLines = (function(){
     } catch(e){ toast((e && e.message) || "미체결 주문을 취소하지 못했습니다.", true); }
     S.ctxBusy = false;
     await reloadCtxAfterChange();
+    broadcastOrderLines("pending");
   }
   async function ctxCancelAll(){
     if (S.ctxBusy || !S.ctxRows.length) return;
@@ -1709,6 +1738,7 @@ const ChartOrderLines = (function(){
     else if (okN) toast("미체결 주문 " + n(okN) + "건 취소 · " + n(failN) + "건 실패 — " + firstErr, true);
     else toast(firstErr || "미체결 주문을 취소하지 못했습니다.", true);
     await reloadCtxAfterChange();
+    if (okN) broadcastOrderLines("pending");
   }
   function bindCtxMenu(){
     const el = ctxEl();
@@ -1780,6 +1810,7 @@ const ChartOrderLines = (function(){
       if (!silent) toast(r.message || "미체결 주문을 정정했습니다.");
       rebuild();
       await loadPending(true);
+      broadcastOrderLines("pending");
       return true;
     } catch(e){
       /* #3517: 정정 실패 시 선·라벨을 원래 가격으로 되돌리고 짧은 실패 토스트 */
@@ -1862,6 +1893,7 @@ const ChartOrderLines = (function(){
       try { refresh(); } catch(e){}
       try { if (typeof loadOrderbook === "function") loadOrderbook(true); } catch(e){}
       loadPending(true);
+      broadcastOrderLines("pending");
       return r;
     } catch(e){ toast((e && e.message) || "주문을 보내지 못했습니다.", true); return false; }
   }
@@ -1931,6 +1963,7 @@ const ChartOrderLines = (function(){
     d.needOrder = true;               // #4100: 호가 클릭선도 드래그→떼면 즉시 주문(드롭다운선과 동일 규칙으로 통일)
     if (cur && S.symbol !== cur) S.symbol = cur;
     rebuild();
+    broadcastOrderLines("draft");
     if (instant) oneClickSubmit(d.id);
   }
 
@@ -2222,6 +2255,7 @@ const ChartOrderLines = (function(){
     if (S.symbol !== code) S.symbol = code;
     rebuild();
     const basisMsg = (kind === "tp" || kind === "sl") ? (" · " + base.note) : "";
+    broadcastOrderLines("draft");
     if (kind === "sl"){
       /* #3782: 손절은 계획선으로만 추가 — 즉시 매도(지정가 매도) 주문으로 이어지지 않는다 */
       toast("손절 " + pctTxt(d.pct) + " 계획선 추가 · " + n(qty) + "주 · " + won(target)
@@ -2464,6 +2498,8 @@ const ChartOrderLines = (function(){
     _heldPos: heldPosInfo,
     _loadPending: loadPending,
     _position: position,
+    reloadFromPeers: reloadFromPeers,   /* #5579 다른 창(메인↔팝업) 주문선 변경 수신 시 초안·미체결 다시 읽기 */
+    _broadcast: broadcastOrderLines,
   };
   window.ChartOrderLines = apiOut;
   try { init(); } catch(e){ if (window.console && console.warn) console.warn("ChartOrderLines init:", e); }
