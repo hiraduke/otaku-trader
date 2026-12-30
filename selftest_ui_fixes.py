@@ -10363,6 +10363,192 @@ def t25_strategy_card_inline_rename_6045():
         except Exception: pass
 
 
+def t26_crosshair_axis_badge_6192():
+    """#6192·#6197: 십자선 호버 가격·등락률 배지 — 차트 안쪽(가격축 왼쪽) → 우측 Y축 영역 위 · 가로 십자선 따라 이동 · 잘림 0 · 현재가 배지/가이드 라벨/눈금/원클릭 라벨 겹침 0."""
+    import re as _re
+    print("\n[26] #6192·#6197 십자선 가격(+등락률) 배지 — 우측 Y축 영역 위로 이동 · 십자선 따라 이동 · 잘림 0 · 현재가 배지/가이드/눈금/원클릭 라벨 겹침 0")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#6192)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=29130, with_bars=True, bar_base=29050)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#6192)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+
+    def _ov(a, b_):
+        return (a["l"] < b_["r"] - 0.01 and a["r"] > b_["l"] + 0.01
+                and a["t"] < b_["b"] - 0.01 and a["b"] > b_["t"] + 0.01)
+
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.on("console", lambda m: errs.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.4)
+
+        HB = r"""(() => {
+            const g = CH._geom, b = g.crosshairBadge;
+            const pb = g.priceBadge || null;
+            return {axisX: g.panM.x + g.panM.w, PR: g.PR, W: g.W, top: g.panM.y, bot: g.panM.y + g.panM.h,
+                    hover: CH.hover, my: CH.my, badge: b, priceBadge: pb ? {x: pb.x, y: pb.y, w: pb.w, h: pb.h} : null,
+                    guide: (g.guideLabels || []).map(l => ({t: l.text, y: l.y})),
+                    ticks: (g.priceTickLabels || []).map(t => ({v: t.v, ly: t.ly}))};
+        })()"""
+        geo = pg.evaluate(r"""(() => { const g = CH._geom, r = document.getElementById('chart').getBoundingClientRect();
+            return {left: r.left, top: r.top, w: r.width, h: r.height, panM: g.panM, PR: g.PR, W: g.W}; })()""")
+        cx = geo["left"] + geo["panM"]["x"] + geo["panM"]["w"] * 0.55
+        cy = geo["top"] + geo["panM"]["y"] + geo["panM"]["h"] * 0.55
+
+        # 0) 호버 전 기준: 현재 호버 없음 → 배지 null
+        pre = pg.evaluate(HB)
+        check("#6192·#6197 호버 전 — CH._geom.crosshairBadge 는 null(배지 없음)", pre["badge"] is None, str(pre)[:200])
+        ticks0 = pre["ticks"]
+
+        # 1) 차트 가운데 호버 — 배지는 우측 Y축 영역 위 · 가로 십자선 높이를 따라 · 잘림 0 · 현재가 배지/눈금과 겹침 0
+        pg.mouse.move(cx, cy)
+        time.sleep(0.4)
+        h1 = pg.evaluate(HB)
+        bd = h1["badge"] or {}
+        pb = h1["priceBadge"]
+        pb_rect = {"l": pb["x"], "r": pb["x"] + pb["w"], "t": pb["y"], "b": pb["y"] + pb["h"]} if pb else None
+        check("#6192·#6197 실화면(1440) 호버 — 가격·등락률 배지가 차트 안쪽이 아니라 우측 Y축 영역 위(axisX~캔버스 오른쪽 끝 3px)에 그려지고 · 오른쪽 잘림 0 · 축 폭(PR) 안 · 글자 `N,NNN ±N.NN%` 한 줄(12px) · 가로 십자선 높이의 세로 가운데 정렬",
+              bool(bd) and bd["x"] >= h1["axisX"] - 0.01 and bd["x1"] <= h1["W"] - 3 + 0.01
+              and abs(bd["x"] + bd["w"] - bd["x1"]) <= 0.01 and bd["w"] <= h1["PR"] - 4
+              and _re.match(r"^[\d,]+ [+-]\d+\.\d{2}%$", bd["text"]) is not None
+              and len(bd["lines"]) == 1 and bd["fs"] == 12 and bd["h"] >= 18
+              and bd["shifted"] is False and abs((bd["y"] + bd["h"] / 2) - h1["my"]) <= 1.5
+              and h1["top"] <= bd["y"] and bd["y"] + bd["h"] <= h1["bot"],
+              str({"bd": bd, "my": h1["my"], "axisX": h1["axisX"], "W": h1["W"]})[:460])
+        b_rect = {"l": bd["x"], "r": bd["x"] + bd["w"], "t": bd["y"], "b": bd["y"] + bd["h"]} if bd else None
+        tick_hits = []
+        if b_rect:
+            for t in h1["ticks"]:
+                tr = {"l": h1["axisX"] + 14, "r": h1["axisX"] + 14 + 60, "t": t["ly"] - 11, "b": t["ly"] + 3}
+                if _ov(b_rect, tr):
+                    tick_hits.append(t)
+        check("#6192·#6197 호버 — 배지와 겹치는 가격 눈금 숫자는 숨기고(배지 우선) · 현재가 강조 배지와도 겹침 0 · 호버 전엔 있던 눈금이 배지 자리에서 빠짐",
+              b_rect is not None and not tick_hits
+              and (pb_rect is None or not _ov(b_rect, pb_rect))
+              and len(ticks0) > len(h1["ticks"]),
+              str({"tick_hits": tick_hits, "ticks0": [t["v"] for t in ticks0], "ticks": [t["v"] for t in h1["ticks"]]})[:300])
+
+        # 2) 현재가 강조 배지 높이에 호버 — 세로로 비켜(shifted) 현재가 배지와 겹침 0
+        if pb:
+            pg.mouse.move(cx, geo["top"] + pb["y"] + pb["h"] / 2)
+            time.sleep(0.4)
+            h2 = pg.evaluate(HB)
+            bd2 = h2["badge"] or {}
+            r2 = {"l": bd2.get("x", 0), "r": bd2.get("x", 0) + bd2.get("w", 0), "t": bd2.get("y", 0), "b": bd2.get("y", 0) + bd2.get("h", 0)}
+            check("#6192·#6197 현재가 배지 부근 호버 — 십자선 배지가 현재가 강조 배지와 가로로 겹치면 세로로 비켜(shifted=true) 겹침 0 · 플롯 세로 범위 안",
+                  bool(bd2) and bd2["shifted"] is True and not _ov(r2, pb_rect)
+                  and h2["top"] <= bd2["y"] and bd2["y"] + bd2["h"] <= h2["bot"],
+                  str({"bd2": bd2, "pb": pb_rect})[:360])
+
+        # 3) 주문 가이드 라벨(평단·미체결 예정선) 부근 호버 — 가이드 라벨과 겹침 0
+        pg.evaluate(r"""(() => {
+            const orig = CH.data, oo = CH.opts, os = CH.strats;
+            window.__origCH6192 = {orig, oo, os};
+            const bars = orig.bars, lc = bars[bars.length - 1].c, ld = bars[bars.length - 1].d;
+            CH.data = Object.assign({}, orig, {
+              lines: {avg: {price: Math.round(lc * 0.94), label: '평단', qty: 10}},
+              markers: {by_mode: {dry: {buys: [], sells: [], unfilled: [{date: ld, ts: '2026-12-30T09:05:00', side: 'buy', qty: 20, price: Math.round(lc * 0.99), strategy: 'swing', strategy_name: '스윙', reason: '지정가', status: 'SENT', mode: 'dry'}]},
+                                    live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}}}
+            });
+            CH.opts = Object.assign({}, oo, {entry: true, cost: true}); CH.strats = {};
+            drawChart();
+        })()""")
+        time.sleep(0.3)
+        g0 = pg.evaluate("CH._geom.guideLabels || []")
+        g_rects = [{"l": geo["panM"]["x"] + geo["panM"]["w"], "r": geo["panM"]["x"] + geo["panM"]["w"] + geo["PR"],
+                    "t": l["y"] - 11, "b": l["y"] + 3} for l in g0]
+        if g0:
+            pg.mouse.move(cx, geo["top"] + g0[0]["y"])
+            time.sleep(0.4)
+            h3 = pg.evaluate(HB)
+            bd3 = h3["badge"] or {}
+            r3 = {"l": bd3.get("x", 0), "r": bd3.get("x", 0) + bd3.get("w", 0), "t": bd3.get("y", 0), "b": bd3.get("y", 0) + bd3.get("h", 0)}
+            g_ov = [l["text"] for l, gr in zip(g0, g_rects) if _ov(r3, gr)]
+            check("#6192·#6197 주문 가이드 라벨 부근 호버 — 십자선 배지가 평단·예정선 라벨과 가로로 겹치면 세로로 비켜(shifted=true) 라벨 겹침 0 · 라벨은 그대로 표시",
+                  bool(bd3) and len(g0) >= 2 and bd3["shifted"] is True and not g_ov
+                  and any("(평단)" in l["text"] for l in g0),
+                  str({"bd3": bd3, "guide": [l["text"] for l in g0], "ov": g_ov})[:360])
+        pg.evaluate("(() => { const o = window.__origCH6192; CH.data = o.orig; CH.opts = o.oo; CH.strats = o.os || {}; drawChart(); })()")
+        time.sleep(0.3)
+
+        # 4) 2줄 콤팩트 폴백 — 축 폭이 아주 좁아 한 줄이 안 들어가면 가격/등락률 2줄로 잘림 0
+        fb = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const one = chartCrosshairBadgeLayout(ctx, 27913, -3.58, 120, 500, 124, 40, 260, []);
+            const two = chartCrosshairBadgeLayout(ctx, 27913, -3.58, 120, 500, 60, 40, 260, []);
+            return {one: {n: one.lines.length, fs: one.fs, w: one.w, h: one.h, x: one.x, x1: one.x1, text: one.text},
+                    two: {n: two.lines.length, w: two.w, h: two.h, x: two.x, x1: two.x1, texts: two.lines.map(l => l.t), y: two.y}};
+        })()""")
+        o1, t2 = fb["one"], fb["two"]
+        check("#6192·#6197 배지 레이아웃 — 표준 축 폭(124)에서는 `27,913 -3.58%` 한 줄 12px · x1=캔버스 끝-3 · 좁은 축(60)에서는 글자 축소 후에도 넘치면 2줄(가격 위/등락률 아래) 콤팩트 배지로 폴백 · 오른쪽 끝 잘림 0",
+              o1["n"] == 1 and o1["text"] == "27,913 -3.58%" and o1["fs"] == 12
+              and o1["x1"] == 621 and abs(o1["x"] + o1["w"] - o1["x1"]) <= 0.01 and o1["w"] <= 119
+              and t2["n"] == 2 and t2["texts"] == ["27,913", "-3.58%"] and t2["h"] == 30
+              and t2["w"] <= 55 and t2["x"] >= 502 and t2["x"] + t2["w"] <= t2["x1"] + 0.01 and t2["x1"] == 557,
+              str(fb)[:360])
+
+        # 5) 원클릭 차트 주문 모드 플로팅 라벨(#chartOneClickTip)과 겹침 0
+        pg.mouse.move(cx, cy)
+        time.sleep(0.2)
+        pg.click("#chartQuickOC_buy")
+        time.sleep(0.3)
+        pg.mouse.move(cx, cy)
+        time.sleep(0.4)
+        oc = pg.evaluate(r"""(() => { const t = document.getElementById('chartOneClickTip'); const r = t.getBoundingClientRect();
+            const cv = document.getElementById('chart').getBoundingClientRect(); const b = CH._geom.crosshairBadge;
+            return {on: t.classList.contains('on'), text: t.textContent,
+                    tip: {l: r.left - cv.left, r: r.right - cv.left, t: r.top - cv.top, b: r.bottom - cv.top},
+                    badge: b ? {l: b.x, r: b.x + b.w, t: b.y, b: b.y + b.h} : null}; })()""")
+        tip_rect, bdg = oc["tip"], oc["badge"]
+        check("#6192·#6197 원클릭 주문 모드(#170) 플로팅 라벨과 십자선 배지 동시 표시 — 라벨은 커서 위, 배지는 우측 Y축 위 그대로 · 둘 겹침 0",
+              oc["on"] is True and "매수" in oc["text"] and bdg is not None
+              and not _ov(tip_rect, bdg) and bdg["b"] <= 9999,
+              str(oc)[:360])
+        pg.keyboard.press("Escape")
+        time.sleep(0.2)
+
+        # 6) 타점 꺾쇠(hoverMarker) 호버 중에는 십자선 배지 없음 · 해제 시 복귀
+        hm = pg.evaluate(r"""(() => { CH.hoverMarker = {side: 'buy', price: 1}; CH.my = CH._geom.panM.y + 60; drawChart();
+            const during = CH._geom.crosshairBadge; CH.hoverMarker = null; drawChart();
+            return {during: during}; })()""")
+        check("#6192·#6197 타점 꺾쇠(hoverMarker) 호버 중에는 십자선 배지를 숨긴다(꺾쇠 가격표가 자리를 대신함)",
+              hm["during"] is None, str(hm)[:200])
+        check("#6192·#6197 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #6192·#6197 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -10397,6 +10583,7 @@ def main():
     t23_oneclick_5942()
     t24_orderline_style_and_buy_eod_5947()
     t25_strategy_card_inline_rename_6045()
+    t26_crosshair_axis_badge_6192()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
