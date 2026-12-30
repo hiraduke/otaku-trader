@@ -2878,6 +2878,21 @@ def t5_chart_order_lines():
               direct_line["kind"] == "buy" and direct_line["qty"] == 7 and direct_line["price"] == 25350 and direct_line["n"] == 7,
               str(direct_line)[:240])
         # 매도 구분 — 가능수량 = sellAvail(보유 − 미체결 매도 합 70주) · 매도·익절·손절 클릭 시 그 70주 기준으로 비율 계산
+        # #5922: 아래 비율 테스트는 보유 100주를 state.positions 로 임시 주입했다가 서버의 빈 보유로 되돌린다 —
+        #   그대로 두면 '보유 100 → 0 전환'으로 보여 매도·익절·손절 초안이 자동 정리되므로,
+        #   가상 원장에 보유 100주를 실제로 시드해 3초 주기 state 갱신과 일치시킨다.
+        conr = _sq3.connect(sdb13)
+        try:
+            conr.execute("DELETE FROM positions WHERE code='005930'")
+            conr.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         ("005930", "테스트", 100, 25000, "20261201", 25600, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+            conr.commit()
+        finally:
+            conr.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 100)", timeout=10000)
+        time.sleep(0.4)
         SELL_STATE = ("state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 25000, current: 25600}];"
                       " ChartOrderLines.state().pending = [{odno: 'P4294', code: '005930', side: 'sell', price: 26000, qty: 30, remaining: 30, name: '테스트'}];")
         pg.evaluate("(() => { window.__qPosSave = state.positions; " + SELL_STATE + " document.querySelector('#ordSide button[data-side=sell]').click(); })()")
@@ -3039,6 +3054,23 @@ def t5_chart_order_lines():
             ChartOrderLines.state().quick.pct = 0; ChartOrderLines._syncQuick();
         })()""")
         time.sleep(0.25)
+        # #5922: 매도 비율 테스트용 보유 100주를 다시 전량 매도(0주)로 돌려 — 보유 100→0 전환 정리(매도·익절·손절 초안 제거,
+        #   매수 초안 유지)를 거친 뒤, 미보유(현재가 기준) 손절 계획선을 다시 하나 그어 #3782·#3787 원래 시나리오를 이어간다.
+        conz = _sq3.connect(sdb13)
+        try:
+            conz.execute("UPDATE positions SET status='CLOSED' WHERE code='005930' AND status='OPEN'")
+            conz.commit()
+        finally:
+            conz.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && !(state.positions || []).some(p => p.code === '005930')", timeout=10000)
+        try:
+            pg.wait_for_function("!ChartOrderLines.drafts().some(d => d.kind === 'sell' || d.kind === 'tp' || d.kind === 'sl')", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.3)
+        pg.select_option("#chartQuickSel_sl", value="-1.0")
+        time.sleep(0.35)
         sl0 = pg.evaluate(r"""(() => {
             const d = ChartOrderLines.drafts().find(x => x.kind === 'sl' && x.needOrder);
             if (!d) return {none: true};
@@ -5259,6 +5291,20 @@ def t13_orderlines_refresh_4386():
                         odno="0000001234", note="수동 매수(대시보드, 지정가)", ord_orgno="00950")
         lst.conn.close()
         live_ok = True
+    # #5922: 매도·익절·손절 초안이 새로고침 뒤에도 정상 복원되는지 검증하려면 보유(>0)가 확정돼 있어야 한다
+    #   (보유 0주 확정이면 매도·익절·손절 초안은 자동 정리돼 매수 초안만 남는다 — 별도 t23 에서 검증).
+    import sqlite3
+    sdb = wd.db_path_for(run_dir, "dry")
+    con = sqlite3.connect(sdb)
+    try:
+        con.executescript(wd.SCHEMA_SQL)
+        con.execute("DELETE FROM positions WHERE code='005930'")
+        con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("005930", "테스트", 30, 25600, "20261201", 25600, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+        con.commit()
+    finally:
+        con.close()
     p = None
     b = None
     try:
@@ -7087,6 +7133,21 @@ def t19_orderlines_5390_5391():
           f"{c1} {t1[:150]} | {c2} {t2[:150]}")
     live_added = False
     live_odno = "0000005391"
+    # #5922: 종목별 초안 맵 보존(#5390)은 매도·익절·손절 초안이 정리되지 않도록 보유(>0)가 확정된 3종목으로 검증한다
+    #   (보유 0주 확정이면 매도측 초안은 자동 정리된다 — 별도 t23 검증).
+    import sqlite3
+    sdb = wd.db_path_for(run_dir, "dry")
+    con = sqlite3.connect(sdb)
+    try:
+        con.executescript(wd.SCHEMA_SQL)
+        con.execute("DELETE FROM positions WHERE code IN ('005930','466100','053800')")
+        for _c in ("005930", "466100", "053800"):
+            con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (_c, "테스트", 100, 25000, "20261201", 25600, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+        con.commit()
+    finally:
+        con.close()
     p = None
     b = None
     try:
@@ -8093,15 +8154,18 @@ def t21_tpsl_avg_basis_5571():
               and "평단가 없음 · 현재가 기준" in noavg["tpTitle"] and "평단가 없음 · 현재가 기준" in noavg["hintTitle"],
               str(noavg)[:320])
 
-        # 5) 보유 0주가 되면 기존 익절 라인 % 라벨도 현재가 기준으로 폴백 재계산
+        # 5) 보유 0주로 바뀌면(#5922) — 남아 있던 익절·손절 [초안]은 자동 정리되고 매수 [초안]만 유지 · 미보유 기준 현재가 폴백은 그대로
         sold = pg.evaluate("""(() => {
             if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            const beforeKinds = ChartOrderLines.drafts().map(d => d.kind).sort();
             state.positions = [];
             ChartOrderLines._fillQuick(true);
             const q = id => document.getElementById(id);
+            const afterKinds = ChartOrderLines.drafts().map(d => d.kind).sort();
             const tpd = ChartOrderLines.drafts().find(x => x.kind === 'tp');
             const it = tpd ? document.querySelector('#chartOrderLines .col-item[data-id="' + tpd.id + '"]') : null;
-            return {pct: tpd ? Math.round(Number(tpd.pct) * 10000) / 10000 : null,
+            return {beforeKinds: beforeKinds, afterKinds: afterKinds,
+                    pct: tpd ? Math.round(Number(tpd.pct) * 10000) / 10000 : null,
                     tag: it ? it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim().replace(/^[▲▼]\\s*/, '') : '',
                     tpPh: q('chartQuickSel_tp').options[0].textContent,
                     tpOpts: [...q('chartQuickSel_tp').options].map(o => o.textContent).slice(1, 2),
@@ -8110,11 +8174,24 @@ def t21_tpsl_avg_basis_5571():
                           held: ChartOrderLines._heldPos('005930'), base: ChartOrderLines._tpSlBase('tp', '005930'),
                           base2: ChartOrderLines._tpSlBase('tp', (tpd && tpd.code) || '')}};
         })()""")
-        check("#5572 보유 0주로 바뀌면 익절 라인도 현재가 폴백으로 전환 — 21,000원 라인 라벨 '(-4.5%) · 현재가' · 드롭다운 '+0.5% · 22,100원 · 현재가' · 툴팁 '미보유 · 현재가 기준'",
-              sold["pct"] is not None and abs(sold["pct"] + 4.5455) < 0.05
-              and "(-4.5%) · 현재가" in sold["tag"]
+        check("#5572·#5922 보유 0주로 바뀌면 남아 있던 익절·손절 [초안]은 자동 정리(매수만 유지) · 익절·손절 기준가는 미보유 현재가 폴백(‘익절 ▾ · 현재가’ · ‘+0.5% · 22,100원’ · ‘미보유 · 현재가 기준’)",
+              sold["beforeKinds"] == ["buy", "sl", "tp"] and sold["afterKinds"] == ["buy"]
+              and sold["pct"] is None and sold["tag"] == ""
               and sold["tpPh"] == "익절 ▾ · 현재가" and sold["tpOpts"][0] == "+0.5% · 22,100원"
-              and "미보유 · 현재가 기준" in sold["title"], str(sold)[:320])
+              and "미보유 · 현재가 기준" in sold["title"]
+              and (sold["dbg"] or {}).get("held") is None and ((sold["dbg"] or {}).get("base") or {}).get("mode") == "cur",
+              str(sold)[:360])
+        # 0주 확정 뒤 새로 그은 익절 계획선은 기존대로 현재가 기준으로 만들어진다(자동 정리는 전환·초기 로드 시점에만)
+        pg.select_option("#chartQuickSel_tp", value="5.0")
+        time.sleep(0.35)
+        new_tp = pg.evaluate("""(() => { const d = ChartOrderLines.drafts().find(x => x.kind === 'tp');
+            const it = d ? document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]') : null;
+            return {drafts: ChartOrderLines.drafts().map(x => x.kind).sort(), kind: d && d.kind, price: d && d.price,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim().replace(/^[▲▼]\\s*/, '') : ''}; })()""")
+        check("#5922 보유 0주 확정 상태에서 새로 고른 익절 +5.0% — 현재가 22,000 × 1.05 = 23,100원 라인 생성 · 라벨 '(+5.0%) · 현재가'(보유 0주에서도 미보유 기준선 생성은 그대로 허용)",
+              new_tp["kind"] == "tp" and new_tp["price"] == 23100
+              and "23,100" in new_tp["tag"] and "현재가" in new_tp["tag"] and "평단" not in new_tp["tag"],
+              str(new_tp)[:300])
         check("#5571·#5572 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
     except Exception as e:  # noqa: BLE001
         import traceback
@@ -8773,6 +8850,258 @@ def t22_orderlines_symbol_switch_ref_5781():
         except Exception: pass
 
 
+def t23_zero_holding_draft_cleanup_5922():
+    """#5922 보유 0주(전량 매도 완료) 확정 시 매도·익절·손절 [초안] 자동 정리 — 매수 [초안] 유지 · 다른 종목 유지 · 미확인 오삭제 방지 · 새로고침 미복원."""
+    print("\n[23] #5922 보유 0주 확정 시 매도·익절·손절 초안 자동 정리 — 매수 유지 · 다른 종목 유지 · 미확인 오삭제 방지 · 새로고침 미복원")
+    try:
+        import chart_order_lines as col
+        js = col.order_lines_js()
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#5922)", False, f"{type(e).__name__}: {e}")
+        return
+    check("#5922 정적 — confirmedHolding(state.ok·Array.isArray(state.positions)·모드 일치·종목코드 일치·qty 유한값) · isSellSideDraft(매도·익절·손절만) · reconcileZeroHoldingDrafts(보유>0→0 전환 + 0주 확정 첫 로드 정리 · 매수 유지 · rebuild→saveDrafts · broadcast) · fillQuickOptions/sync 훅",
+          "function confirmedHolding(code){" in js and "function reconcileZeroHoldingDrafts(){" in js
+          and 'function isSellSideDraft(d){' in js
+          and 'return k === "sell" || k === "tp" || k === "sl";' in js
+          and "if (state.ok === false) return null;" in js
+          and "if (!Array.isArray(state.positions)) return null;" in js
+          and "if (sm && gm && sm !== gm) return null;" in js
+          and 'if (p.qty == null || p.qty === "") return null;' in js
+          and "if (!isFinite(raw)) return null;" in js
+          and "if (S.drag || S.band) return 0;" in js
+          and "const firstZero = !S.zeroInit[key];" in js
+          and "if (!transition && !firstZero) return 0;" in js
+          and 'if (ids.indexOf(S.active) >= 0) S.active = "";' in js
+          and 'broadcastOrderLines("draft", {reason: "zero-holding"});' in js
+          and "try { reconcileZeroHoldingDrafts(); } catch(e){}" in js
+          and "_reconcileHolding: reconcileZeroHoldingDrafts" in js
+          and "_heldConfirm: confirmedHolding" in js,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#5922)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=19880, with_bars=True, bar_base=19880)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#5922)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    try:
+        c0 = json.load(open(os.path.join(run_dir, "chart_005930.json"), encoding="utf-8"))
+        c1 = dict(c0); c1["code"] = "000660"
+        json.dump(c1, open(os.path.join(run_dir, "chart_000660.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception:
+        pass
+    # 가상(dry) 원장에 005930 보유 30주 · 평단 19,880원 — 대표님 att 1051 재현과 같은 보유 수량
+    import sqlite3
+    sdb = wd.db_path_for(run_dir, "dry")
+    con = sqlite3.connect(sdb)
+    try:
+        con.executescript(wd.SCHEMA_SQL)
+        con.execute("DELETE FROM positions WHERE code='005930'")
+        con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("005930", "테스트", 30, 19880, "20261201", 19880, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+        con.commit()
+    finally:
+        con.close()
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("localStorage.removeItem('kisDashOrderLineDrafts');")
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.7)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry' && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 30)", timeout=15000)
+        time.sleep(0.4)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+
+        # 1) 보유 30주 상태에서 매수·매도·익절·손절 [초안] 4개 생성 (수량 30주)
+        pg.evaluate("""(() => { const i = document.getElementById('chartQuickVal');
+            i.value = '30'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        for _k, _v in (("buy", "-1.0"), ("sell", "1.0"), ("tp", "2.0"), ("sl", "-2.0")):
+            pg.select_option(f"#chartQuickSel_{_k}", value=_v)
+            time.sleep(0.25)
+        mk4 = pg.evaluate(r"""(() => { const ds = ChartOrderLines.drafts();
+            return {ds: ds.map(d => [d.kind, d.side, d.price, d.qty]),
+                    dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length,
+                    held: ChartOrderLines._heldConfirm('005930')}; })()""")
+        buy_row = next((d for d in mk4["ds"] if d[0] == "buy"), None)
+        check("#5922 준비 — 보유 30주에서 매수·매도·익절·손절 [초안] 4개 생성(수량 30주) · 보유 확정 30주",
+              sorted(d[0] for d in mk4["ds"]) == ["buy", "sell", "sl", "tp"] and mk4["dom"] == 4
+              and all(d[3] == 30 for d in mk4["ds"]) and mk4["held"] and mk4["held"].get("qty") == 30,
+              str(mk4)[:320])
+
+        # 2) 다른 종목(000660)에 매도 [초안] 하나를 만들어 두고 005930 으로 복귀 — 코드 일치 검증(딴 종목 초안 유지)
+        pg.evaluate("ORD.code='000660'; $('ordCode').value='000660'; selectSymbol('000660');")
+        pg.wait_for_function("CH.symbol==='000660' && CH.data && String(CH.data.code||'').toUpperCase()==='000660' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        pg.select_option("#chartQuickSel_sell", value="1.0")
+        time.sleep(0.3)
+        other = pg.evaluate("ChartOrderLines.drafts().map(d => [d.kind, d.code, d.price, d.qty])")
+        pg.evaluate("ORD.code='005930'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.symbol==='005930' && CH.data && String(CH.data.code||'').toUpperCase()==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        back4 = pg.evaluate("ChartOrderLines.drafts().map(d => [d.kind, d.code, d.price, d.qty])")
+        check("#5922 다른 종목(000660) 매도 [초안] 생성 → 005930 복귀 — 000660 매도 초안은 보관되고 005930 초안 4개는 그대로(종목 섞임 0)",
+              len(other) == 1 and other[0][0] == "sell" and other[0][1] == "000660"
+              and sorted(d[0] for d in back4) == ["buy", "sell", "sl", "tp"],
+              f"other={other} back4={back4}")
+
+        # 3) 보유 수량 미확인(null·state.ok=false·positions 없음·모드 불일치·qty null/undefined/누락/비정상)에서는 절대 삭제하지 않는다
+        unk = pg.evaluate(r"""(() => {
+            const prev = state; const n0 = ChartOrderLines.drafts().length; const out = {n0: n0};
+            state = null;
+            out.nullState = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            state = prev;
+            const ok0 = prev.ok; prev.ok = false;
+            out.badOk = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.ok = ok0;
+            const pos0 = prev.positions; prev.positions = undefined;
+            out.noPositions = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.positions = pos0;
+            const md0 = prev.mode; prev.mode = 'live';
+            out.modeMismatch = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.mode = md0;
+            prev.positions = [{code: '005930', name: '테스트', qty: null, avg_price: 19880}];
+            out.qtyNull = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.positions = [{code: '005930', name: '테스트', qty: undefined, avg_price: 19880}];
+            out.qtyUndef = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.positions = [{code: '005930', name: '테스트', avg_price: 19880}];
+            out.qtyMissing = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.positions = [{code: '005930', name: '테스트', qty: 'abc', avg_price: 19880}];
+            out.qtyBad = {confirm: ChartOrderLines._heldConfirm('005930'), cleared: ChartOrderLines._reconcileHolding(), n: ChartOrderLines.drafts().length};
+            prev.positions = pos0;
+            out.restored = {confirm: ChartOrderLines._heldConfirm('005930'), n: ChartOrderLines.drafts().length};
+            return out;
+        })()""")
+        # 3b) /api/state 조회 실패(로딩 실패) — 기존 state/초안 유지, 삭제 없음
+        pg.evaluate("(() => { window.__origApi5922 = window.api; window.api = async (u, o) => { if (String(u).includes('/api/state')) throw new Error('의도된 조회 실패'); return window.__origApi5922(u, o); }; })()")
+        pg.evaluate("refresh()")
+        time.sleep(0.8)
+        failstate = pg.evaluate("({n: ChartOrderLines.drafts().length, pos: (state.positions || []).map(p => [p.code, p.qty]), kinds: ChartOrderLines.drafts().map(d => d.kind).sort()})")
+        pg.evaluate("(() => { window.api = window.__origApi5922; })()")
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && state.ok !== false && Array.isArray(state.positions) && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 30)", timeout=8000)
+        time.sleep(0.4)
+        def _nofdel(k):
+            v = unk.get(k) or {}
+            return v.get("confirm") is None and v.get("cleared") == 0 and v.get("n") == unk.get("n0") == 4
+        check("#5922 미확인(null state · state.ok=false · positions 없음 · 모드 불일치 · qty null/undefined/누락/비정상) — 확정 판정 null · 정리 0개 · [초안] 4개 그대로(오삭제 0)",
+              _nofdel("nullState") and _nofdel("badOk") and _nofdel("noPositions") and _nofdel("modeMismatch")
+              and _nofdel("qtyNull") and _nofdel("qtyUndef") and _nofdel("qtyMissing") and _nofdel("qtyBad")
+              and (unk.get("restored") or {}).get("n") == 4 and ((unk.get("restored") or {}).get("confirm") or {}).get("qty") == 30,
+              str(unk)[:520])
+        check("#5922 /api/state 조회 실패(로딩 실패) — 기존 보유 30주·[초안] 4개 유지(초안 삭제 0)",
+              failstate["n"] == 4 and failstate["kinds"] == ["buy", "sell", "sl", "tp"] and failstate["pos"] == [["005930", 30]],
+              str(failstate)[:260])
+
+        # 4) 보유 30주 → 0주 전량 매도 갱신: 매도·익절·손절 [초안] 제거, 매수 [초안] 그대로 유지 · 000660 매도 초안 유지
+        con = sqlite3.connect(sdb)
+        try:
+            con.execute("UPDATE positions SET status='CLOSED' WHERE code='005930' AND status='OPEN'")
+            con.commit()
+        finally:
+            con.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && state.mode==='dry' && !(state.positions || []).some(p => p.code === '005930')", timeout=8000)
+        try:
+            pg.wait_for_function("ChartOrderLines.drafts().length === 1 && ChartOrderLines.drafts()[0].kind === 'buy'", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        after0 = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts();
+            const its = [...document.querySelectorAll('#chartOrderLines .col-item.col-draft')];
+            const store = JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}');
+            return {ds: ds.map(d => [d.kind, d.side, d.price, d.qty, d.code]), dom: its.length,
+                    cls: its.map(it => ['kind-buy','kind-sell','kind-tp','kind-sl'].filter(c => it.classList.contains(c))[0] || ''),
+                    tags: its.map(it => it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim()),
+                    store005930: (store['005930'] || []).map(x => [x.kind, x.side, x.price, x.qty]),
+                    store000660: (store['000660'] || []).map(x => [x.kind, x.side, x.price, x.qty]),
+                    held: ChartOrderLines._heldConfirm('005930')};
+        })()""")
+        check("#5922 보유 0주 갱신(30→0 전량 매도) — 매도·익절·손절 [초안] 0개 · 매수 [초안] 1개는 가격·수량 그대로 유지 · DOM/라벨도 매수 1줄만 · 보유 확정 0주",
+              len(after0["ds"]) == 1 and after0["ds"][0][0] == "buy" and after0["ds"][0][:4] == buy_row
+              and after0["dom"] == 1 and after0["cls"] == ["kind-buy"]
+              and len(after0["tags"]) == 1 and after0["tags"][0].startswith("[초안] 매수 30주")
+              and after0["held"] and after0["held"].get("qty") == 0,
+              str(after0)[:360])
+        check("#5922 정리된 초안은 localStorage 에서도 제거(005930 은 매수 1개만) · 다른 종목 000660 매도 [초안]은 그대로 유지(code 일치 검증)",
+              len(after0["store005930"]) == 1 and after0["store005930"][0][0] == "buy"
+              and len(after0["store000660"]) == 1 and after0["store000660"][0][0] == "sell",
+              str({"s005930": after0["store005930"], "s000660": after0["store000660"]})[:300])
+
+        # 5) 새로고침 후에도 정리된 초안은 복원되지 않음(매수만 복원)
+        pg.reload(wait_until="domcontentloaded")
+        try:
+            pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(1.4)
+        rel1 = pg.evaluate("(() => ({sym: CH.symbol, drafts: ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty]), store: (JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}')['005930'] || []).map(x => [x.kind, x.side])}))()")
+        check("#5922 새로고침 후 — 정리된 매도·익절·손절 초안은 되살아나지 않고 매수 [초안]만 복원(1개)",
+              rel1["sym"] == "005930" and len(rel1["drafts"]) == 1 and rel1["drafts"][0][0] == "buy"
+              and rel1["drafts"][0][:4] == buy_row and rel1["store"] == [["buy", "buy"]], str(rel1)[:300])
+
+        # 6) 이미 0주로 확정 로드된 상태에서 저장소에 남아 있던 매도·익절·손절 초안도 로드 시 정리
+        pg.evaluate(r"""(() => { const m = JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}');
+            const cur = Array.isArray(m['005930']) ? m['005930'] : [];
+            cur.push({side:'sell', price:19900, qty:30, kind:'sell', pct:0.1, pctWant:true, source:'quick', needOrder:true});
+            cur.push({side:'sell', price:20500, qty:10, kind:'tp', pct:3, pctWant:true, source:'quick', needOrder:true});
+            cur.push({side:'sell', price:19200, qty:10, kind:'sl', pct:-3, pctWant:true, source:'quick', needOrder:true});
+            m['005930'] = cur; localStorage.setItem('kisDashOrderLineDrafts', JSON.stringify(m)); return cur.length; })()""")
+        pg.reload(wait_until="domcontentloaded")
+        try:
+            pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        except Exception:
+            pass
+        try:
+            pg.wait_for_function("ChartOrderLines.drafts().length === 1 && ChartOrderLines.drafts()[0].kind === 'buy'", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.5)
+        rel2 = pg.evaluate(r"""(() => { const st = JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}');
+            return {drafts: ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty]),
+                    store005930: (st['005930'] || []).map(x => [x.kind, x.side]),
+                    store000660: (st['000660'] || []).map(x => [x.kind, x.side]),
+                    items: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length,
+                    held: ChartOrderLines._heldConfirm('005930')}; })()""")
+        check("#5922 0주 확정 상태로 로드 — 저장소에 남아 있던 매도·익절·손절 초안 3개가 로드 시 정리되고 매수 1개만 유지 · 000660 초안 엔트리는 보존",
+              len(rel2["drafts"]) == 1 and rel2["drafts"][0][0] == "buy" and rel2["items"] == 1
+              and rel2["store005930"] == [["buy", "buy"]] and rel2["store000660"] == [["sell", "sell"]]
+              and rel2["held"] and rel2["held"].get("qty") == 0, str(rel2)[:300])
+        check("#5922 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #5922 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -8802,6 +9131,7 @@ def main():
     t22_chart_popout_5579()
     t21_p0_orderlines_5700()
     t22_orderlines_symbol_switch_ref_5781()
+    t23_zero_holding_draft_cleanup_5922()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

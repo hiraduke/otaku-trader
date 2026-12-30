@@ -42,6 +42,11 @@
     손절(sl) 계획선은 위치만 함께 이동하고 즉시 매도는 절대 보내지 않는다(#3782 가드 유지). 빈 영역 클릭·ESC 로 해제,
     종목 변경 시 선택 초기화. 선택되지 않은 선을 끌면 기존 단일 드래그 그대로.
   · 주문 전송은 기존 수동 주문 API(POST /api/manual_order)를 그대로 호출한다.
+  · #5922(대표님 att 1051 · 비니 전무이사 #5922): 보유 0주(전량 매도 완료)가 /api/state.positions 로 확정되면
+    해당 종목(현재 차트 종목 코드 일치)에 남아 있는 매도·익절·손절 [초안] 선만 자동 정리한다(매수 [초안]은 유지).
+    · 보유 > 0 → 0 전환 시 정리 · 0주 확정 상태로 처음 로드/종목 진입(새로고침 복원) 시 남아 있던 초안도 정리
+    · state 미로딩(null)·모드 불일치·조회 실패·수량 비정상이면 미확인으로 보고 절대 삭제하지 않는다
+    · 정리 결과는 localStorage(kisDashOrderLineDrafts)에서도 함께 제거되어 새로고침 후 되살아나지 않는다
 
 이 모듈은 서버측 상태를 따로 만들지 않는다 — 화면 DOM 오버레이(캔버스 위 div 레이어)라서
 기존 캔버스 드로잉 호출 횟수·팬/확대 드래그 로직을 건드리지 않는다.
@@ -271,6 +276,7 @@ const ChartOrderLines = (function(){
     band: null,                       /* #5434: Shift+영역 드래그 러버밴드 상태 */
     cancelling: {},                   /* #4258: 같은 주문번호 중복 취소 방지(요청 중) */
     selected: [],                     /* #4719: 다중 선택된 주문선·계획선 id — 라벨 박스 단순 클릭으로 토글, 선택된 선을 끌면 일괄 이동 */
+    heldSeen: {}, zeroInit: {},       /* #5922: 모드|종목별 마지막 확정 보유 수량 · 0주 확정 초기 정리를 마친 키 */
   };
 
   function D(id){ return document.getElementById(id); }
@@ -524,6 +530,73 @@ const ChartOrderLines = (function(){
       }
     } catch(e){}
     return null;
+  }
+  /* #5922: 보유 0주(전량 매도 완료) 확정 시 매도·익절·손절 [초안] 자동 정리.
+     신뢰 기준은 /api/state.positions 뿐이다 — 현재 화면 모드(state.mode == mode)와 배열이 확인되고,
+     종목이 목록에 없으면 0주(전량 매도), 있으면 그 qty 를 그대로 쓴다.
+     state 미로딩(null)·조회 실패·모드 불일치·수량 비정상이면 null(미확인) → 어떤 초안도 지우지 않는다. */
+  function confirmedHolding(code){
+    const c = String(code || "").toUpperCase();
+    if (!/^[0-9A-Z]{6}$/.test(c)) return null;
+    if (typeof state === "undefined" || !state || typeof state !== "object") return null;
+    if (state.ok === false) return null;
+    if (!Array.isArray(state.positions)) return null;
+    const sm = String(state.mode || "").toLowerCase();
+    if (sm && sm !== "dry" && sm !== "live" && sm !== "real") return null;
+    let gm = "";
+    try { gm = String((typeof mode !== "undefined" && mode) || "").toLowerCase(); } catch(e){}
+    if (sm && gm && sm !== gm) return null;       /* 모드 전환 직후 이전 모드 보유 목록으로 판정하지 않는다 */
+    const p = state.positions.find(x => String((x && x.code) || "").toUpperCase() === c);
+    let q = 0;
+    if (p){
+      if (p.qty == null || p.qty === "") return null;   /* 수량 없음 → 미확인(삭제 금지) */
+      const raw = Number(p.qty);
+      if (!isFinite(raw)) return null;            /* 수량 확인 불가 → 미확인(삭제 금지) */
+      q = Math.max(0, Math.floor(raw));
+    }
+    return {qty: q, key: (sm || gm || "dry") + "|" + c};
+  }
+  function isSellSideDraft(d){
+    const k = kindNorm(d && d.kind, d && d.side);
+    return k === "sell" || k === "tp" || k === "sl";
+  }
+  /* #5922: 현재 차트 종목(chCode 와 일치)의 매도·익절·손절 [초안]만 제거하고 매수 [초안]은 유지한다.
+     · 보유 > 0 → 0 전환: 정리
+     · 0주 확정 상태로 처음 로드/진입(새로고침·종목 전환 복원): 남아 있던 초안 정리
+     · 이미 0주로 초기화한 뒤 사용자가 새로 그은 초안은 유지 — 주문 시도 때 '매도 가능 수량이 0주입니다 — 보유 0주' 안내로 차단된다.
+     rebuild() → saveDrafts() 가 localStorage(kisDashOrderLineDrafts) 에서도 함께 제거하므로 새로고침 후 되살아나지 않는다. */
+  function reconcileZeroHoldingDrafts(){
+    try {
+      if (S.drag || S.band) return 0;
+      const sym = chCode();
+      if (!sym || !/^[0-9A-Z]{6}$/.test(sym)) return 0;
+      if (String(S.symbol || "").toUpperCase() !== sym) return 0;   /* 종목 전환·초기화 완료 전에는 판정을 보류한다(복원 전 초기화로 오판 방지) */
+      const hs = confirmedHolding(sym);
+      if (!hs) return 0;                           /* 미확인 → 절대 삭제하지 않는다 */
+      const key = hs.key;
+      const prev = S.heldSeen[key];
+      if (hs.qty > 0){
+        S.heldSeen[key] = hs.qty;
+        S.zeroInit[key] = true;
+        return 0;
+      }
+      const transition = (prev != null && prev > 0);
+      const firstZero = !S.zeroInit[key];
+      S.heldSeen[key] = 0;
+      S.zeroInit[key] = true;
+      if (!transition && !firstZero) return 0;
+      const gone = S.drafts.filter(d => String((d && d.code) || "").toUpperCase() === sym && isSellSideDraft(d));
+      if (!gone.length) return 0;
+      const ids = gone.map(d => d.id);
+      S.drafts = S.drafts.filter(d => ids.indexOf(d.id) < 0);
+      if (ids.indexOf(S.active) >= 0) S.active = "";
+      if (ids.indexOf(S.editing) >= 0) S.editing = "";
+      if (ids.indexOf(S.dragging) >= 0) S.dragging = "";
+      if (S.selected && S.selected.length) S.selected = S.selected.filter(id => ids.indexOf(id) < 0);
+      rebuild();                                   /* saveDrafts() 까지 함께 실행 */
+      broadcastOrderLines("draft", {reason: "zero-holding"});
+      return gone.length;
+    } catch(e){ return 0; }
   }
   function tpSlBaseInfo(kind, code){
     const cur = curPriceNow();
@@ -2314,6 +2387,7 @@ const ChartOrderLines = (function(){
     /* #5781: 종목 전환 중(S.symbol 과 차트 종목 불일치)에는 이전 종목 초안·기준가로 %를 계산하거나 저장하지 않는다 */
     const symNow = chCode();
     if (S.symbol && symNow && S.symbol !== symNow) return;
+    try { reconcileZeroHoldingDrafts(); } catch(e){}   /* #5922: 보유 0주 확정 시 매도·익절·손절 초안 정리 */
     try { syncQuickSide(); } catch(e){}
     const cur = curPriceNow();
     const ri = refInfoNow();
@@ -2559,6 +2633,7 @@ const ChartOrderLines = (function(){
         made.forEach(m => { if (m.instant) oneClickSubmit(m.d.id); });  // #3517: 다른 종목이었어도 차트 전환 직후 호가 클릭 주문을 보낸다
       }
     }
+    try { reconcileZeroHoldingDrafts(); } catch(e){}   /* #5922: 전환 대기열로 막 추가된 초안도 0주 확정이면 매도측만 정리 */
     const md = curModeName();
     if (md !== S.modeName){ S.modeName = md; S.pendingAt = 0; }
     if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")){
@@ -2661,6 +2736,8 @@ const ChartOrderLines = (function(){
     _refInfo: refInfoNow,
     _tpSlBase: tpSlBaseInfo,          /* #5571·#5572: 익절·손절 기준가(매수평단/현재가 폴백) */
     _heldPos: heldPosInfo,
+    _heldConfirm: confirmedHolding,   /* #5922: 보유 0주 확정 판정(신뢰 가능한 state.positions 기준) */
+    _reconcileHolding: reconcileZeroHoldingDrafts,   /* #5922: 보유 0주 확정 시 매도·익절·손절 초안 정리 */
     _loadPending: loadPending,
     _clearTemp: function(){ S.pendingTemp = []; rebuild(); },   /* #5700 P0: 테스트 정리용 — 임시 '접수중' 선 비우기 */
     _position: position,
