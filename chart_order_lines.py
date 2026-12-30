@@ -47,6 +47,9 @@
     · 보유 > 0 → 0 전환 시 정리 · 0주 확정 상태로 처음 로드/종목 진입(새로고침 복원) 시 남아 있던 초안도 정리
     · state 미로딩(null)·모드 불일치·조회 실패·수량 비정상이면 미확인으로 보고 절대 삭제하지 않는다
     · 정리 결과는 localStorage(kisDashOrderLineDrafts)에서도 함께 제거되어 새로고침 후 되살아나지 않는다
+  · #6141(대표님 지시): 주문선 생성·주문 차단 — 보유 0주면 일반 매도선(sell)을 만들지 않고(짧은 안내 토스트),
+    예수금(주문 가능 금액)이 부족하면 매수선(buy)을 만들지 않는다. 원클릭 차트 주문·호가 클릭·드래그 [초안] 생성과
+    주문 전송 경로 모두에서 같은 검사(lineBlockMsg)를 거친다. 손절(sl) 계획선 가드(#3782)는 그대로 둔다.
   · #5947·#5948·#5950(대표님 지시): 주문·초안 선 스타일 — ○ [초안] 1px 점선(dashed) · ● 미체결 1px 실선(solid) 고정.
     단일·다중 선택 시에도 굵기 1px·선 종류는 그대로 두고 노란색(#ffd166)으로 색상만 바꾼다(두꺼운 노란 형광 glow·box-shadow 제거).
     선택 라벨 박스도 형광 번짐 없이 배경·테두리 톤만 은은하게 강조한다(호버처럼).
@@ -501,6 +504,13 @@ const ChartOrderLines = (function(){
   const QUICK_PCTS = [5, 10, 20, 30, 40, 50, 100];
   /* #3782: 손절 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 주문 전송을 절대 차단 */
   const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";
+  /* #6141: 주문선 생성 차단 안내 — 보유 0주 매도선 · 예수금 부족 매수선 */
+  const SELL0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)";
+  const BUY_FEE_RATE = 0.00015;
+  function buyShortMsg(need, avail){
+    return "예수금 부족 — 매수선을 만들 수 없습니다 (필요 " + won(Math.round(need)) + " / 주문 가능 "
+         + won(Math.max(0, Math.round(avail))) + ")";
+  }
   const QUICK_OPTS = {
     buy:  [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -4.0, -5.0],
     sell: [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0],
@@ -820,6 +830,38 @@ const ChartOrderLines = (function(){
       if (state.mode === m && state.account && state.account.cash != null && isFinite(Number(state.account.cash))) return Number(state.account.cash);
     } catch(e){}
     return null;
+  }
+  /* #6141: 주문 가능 예수금 — 가상은 state 계좌의 available_cash(현금 − 미체결 매수 예약), 없으면 cash.
+     모의·실전은 잔고 현금(cash). 알 수 없으면 null(차단하지 않는다). */
+  function orderableCash(m){
+    try {
+      if (typeof state !== "undefined" && state){
+        const bm = state.accounts_by_mode && state.accounts_by_mode[m];
+        if (bm && bm.available_cash != null && isFinite(Number(bm.available_cash))) return Number(bm.available_cash);
+        if (state.mode === m && state.account && state.account.available_cash != null
+            && isFinite(Number(state.account.available_cash))) return Number(state.account.available_cash);
+      }
+    } catch(e){}
+    return availCash(m);
+  }
+  function buyNeedAmount(price, qty){
+    return Math.max(0, Number(price) || 0) * Math.max(0, Math.floor(Number(qty) || 0)) * (1 + BUY_FEE_RATE);
+  }
+  /* #6141: 주문선 생성·주문 공통 차단 사유 — "" 이면 허용. 손절(sl)·익절(tp)은 이 검사 대상이 아니다(#3782 유지). */
+  function lineBlockMsg(kind, code, price, qty){
+    if (kind === "sell"){
+      const hs = confirmedHolding(code || chCode());
+      if (hs && hs.qty <= 0) return SELL0_LINE_MSG;          /* 보유 0주 확정 — 매도선 차단 */
+      return "";
+    }
+    if (kind === "buy"){
+      const avail = orderableCash(curModeName());
+      if (avail == null) return "";                          /* 예수금 미확인 — 막지 않는다 */
+      const need = buyNeedAmount(price, qty);
+      if (need > avail + 1) return buyShortMsg(need, avail);  /* 예수금 부족 — 매수선 차단 */
+      return "";
+    }
+    return "";
   }
 
   /* ---------- 레이어 DOM ---------- */
@@ -2078,6 +2120,9 @@ const ChartOrderLines = (function(){
       if (cq.clamped) toast("매도 수량을 가용 " + n(cq.avail) + "주로 자동 맞췄습니다 (보유 " + n(cq.held) + "주 · 미체결 매도 " + n(cq.reserved) + "주)");
       qty = cq.qty;
     }
+    /* #6141: 보유 0주 매도선 · 예수금 부족 매수선 전송 차단 */
+    const gm = lineBlockMsg(normSide(d.side), code, price, qty);
+    if (gm){ toast(gm, true); return; }
     d.price = price; d.qty = qty; paint(); position();
     let ex = null;
     try { ex = ordExecInfo(); } catch(e){ ex = null; }
@@ -2262,6 +2307,9 @@ const ChartOrderLines = (function(){
     let qty = 0;
     try { const q = D("ordQty"); qty = Math.floor(Number(q && q.value) || 0); } catch(e){}
     if (!(qty > 0)) qty = 10;               // 기본 10주 — 빠른주문 수량칸(차트 상단 툴바)에서 바꿀 수 있다
+    /* #6141: 보유 0주 매도선 · 예수금 부족 매수선 생성 차단(호가 클릭 초안·원클릭 주문 공통) */
+    const gmsg = lineBlockMsg(sideNow, code, px, qty);
+    if (gmsg){ toast(gmsg, true); return; }
     const cur = chCode();
     if (cur && cur !== code && typeof selectSymbol === "function"){
       // 호가창 종목과 메인 차트 종목이 다르면 차트를 호가창 종목으로 먼저 맞추고 그 종목에 선을 만든다
@@ -2296,6 +2344,9 @@ const ChartOrderLines = (function(){
     if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
     const m = curModeName();
     const side = normSide(d.side);
+    /* #6141: 보유 0주 매도선 · 예수금 부족 매수선은 주문하지 않는다 (생성 단계와 같은 검사) */
+    const gmsg = lineBlockMsg(side, code, price, qty);
+    if (gmsg){ toast(gmsg, true); return; }
     if (side === "sell"){
       const cq = sellClampQty(code, qty);
       if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
@@ -2440,6 +2491,9 @@ const ChartOrderLines = (function(){
     if (!(qty > 0)){ toast("수량을 1주 이상 입력해 주세요.", true); return null; }
     const px = snapPrice(price);
     if (!(px > 0)) return null;
+    /* #6141: 원클릭 차트 주문도 보유 0주 매도 · 예수금 부족 매수는 초안을 만들지 않고 차단한다 */
+    const gmsg = lineBlockMsg(s, code, px, qty);
+    if (gmsg){ toast(gmsg, true); return null; }
     const d = addDraft(code, s, px, qty);
     d.kind = s; d.source = "oneclick"; d.needOrder = true;
     const ref = liveRefPrice() || curPriceNow();
@@ -2730,11 +2784,27 @@ const ChartOrderLines = (function(){
     }
     const target = snapPrice(basePx * (1 + pct / 100));
     if (!(target > 0)){ toast((base.mode === "avg" ? "매수평단" : "현재가") + " 기준 목표가를 계산하지 못했습니다.", true); return; }
+    /* #6141: 보유 0주 매도선 · 예수금 부족 매수선 생성 차단 — 손절(sl)·익절(tp)은 대상 아님 */
+    if (kind === "sell"){
+      const gmS = lineBlockMsg("sell", code, target, 0);
+      if (gmS){
+        try { applyQuickRatioForSide(kind, false); } catch(e){}   /* 가능수량 표시를 '매도 가능 0주'로 맞춘다 */
+        toast(gmS, true); return;
+      }
+    }
+    if (kind === "buy" && !(S.quick.pct > 0)){
+      const gmB = lineBlockMsg("buy", code, target, Math.floor(Number(S.quick.val) || 0));
+      if (gmB){ toast(gmB, true); return; }
+    }
     /* #4956: 매수는 예수금(매수 가능금액), 매도·익절·손절은 보유 가용수량 기준으로 비율을 계산해 수량 칸에 넣는다 */
     const qRatio = applyQuickRatioForSide(kind, true);
     if (S.quick.pct > 0 && !(qRatio > 0)) return;   // 비율 계산 불가 → 안내 토스트만, 어떤 수량으로도 선을 만들지 않는다
     const qty = quickQty(kind, target, true);
     if (!(qty > 0)) return;                       // 계산 불가 → 안내 토스트만, 기본 수량 fallback 없이 선을 만들지 않는다
+    if (kind === "buy" || kind === "sell"){
+      const gmQ = lineBlockMsg(kind, code, target, qty);
+      if (gmQ){ toast(gmQ, true); return; }
+    }
     const d = addDraft(code, kindSide(kind), target, qty);
     d.kind = kind; d.source = "quick"; d.needOrder = true;
     /* #3870·#5571·#5572: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 기준가는 익절·손절이면
@@ -2782,6 +2852,9 @@ const ChartOrderLines = (function(){
       if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return {ok: false, reason: "매도 가용 수량 0주"}; }
       qty = cq.qty;                                // #4251·#4261: 보유·예약을 넘으면 남은 가용 수량으로 자동 맞춤
     }
+    /* #6141: 보유 0주 매도선 · 예수금 부족 매수선 전송 차단 */
+    const gm = lineBlockMsg(side, code, price, qty);
+    if (gm){ toast(gm, true); return {ok: false, reason: gm}; }
     d.price = price; d.qty = qty; d.side = side; paint(); position();
     let ex = null;
     try { ex = ordExecInfo(); } catch(e){ ex = null; }

@@ -2663,6 +2663,21 @@ def t5_chart_order_lines():
               and _qexp["buy"][1] == "-1.0% · 25,350원" and _qexp["sell"][0] == "+0.5% · 25,750원"
               and _qexp["tp"][3] == "+2.0% · 26,100원" and _qexp["sl"][3] == "-2.0% · 25,100원",
               str({s["kind"]: s["opts"][:3] for s in tb["sels"]})[:320])
+        # #6141: 보유 0주면 매도선 생성이 차단되므로 — 드롭다운 4종 라인 레이아웃 테스트는 보유 100주(평단 0 → 익절·손절은 현재가 기준)를 시드한다.
+        conm = _sq3.connect(sdb13)
+        try:
+            conm.execute("DELETE FROM positions WHERE code='005930'")
+            conm.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         ("005930", "테스트", 100, 0, "20261201", 0, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+            conm.commit()
+        finally:
+            conm.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 100)", timeout=10000)
+        time.sleep(0.35)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        time.sleep(0.2)
         # 매수·매도·익절·손절 순서대로 선택(손절은 매수와 같은 가격 -1.0% → 같은 가격에서 매도(손절)가 매수 위)
         for _k, _v in (("buy", "-1.0"), ("sell", "1.0"), ("tp", "2.0"), ("sl", "-1.0")):
             pg.select_option(f"#chartQuickSel_{_k}", value=_v)
@@ -2703,7 +2718,7 @@ def t5_chart_order_lines():
                                  ["sl", "sell", 25350, 10, -0.9766, "quick", True]]
               and q4["kindCls"] == [["kind-buy"], ["kind-sell"], ["kind-tp"], ["kind-sl"]]
               and sorted(t["txt"] for t in q4["tags"]) == sorted(["[초안] 매수 10주 · 25,350 (-1.0%)", "[초안] 매도 10주 · 25,850 (+1.0%)",
-                                                               "[초안] 익절 10주 · 26,100 (+2.0%) · 현재가", "[초안] 손절 10주 · 25,350 (-1.0%) · 현재가 (계획)"])
+                                                               "[초안] 익절 10주 · 26,100 (+2.0%) · 평단없음", "[초안] 손절 10주 · 25,350 (-1.0%) · 평단없음 (계획)"])
               and not q4["modal"] and "계획선 추가" in q4["toast"]
               and "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in q4["toast"],
               str(q4)[:420])
@@ -3499,6 +3514,24 @@ def t7_mobile_390_snap_pct():
             ChartOrderLines._fillQuick(true);
         })()""")
         time.sleep(0.3)
+        # #6141: 보유 0주면 매도선 생성이 차단되므로 — 4종 라인 스냅 테스트는 보유 100주(평단 0 → 익절·손절은 현재가 기준)를 시드한다.
+        sdb7 = wd.db_path_for(os.path.join(WORK, "run"), "dry")
+        import sqlite3 as _sq3_7
+        con7 = _sq3_7.connect(sdb7)
+        try:
+            con7.executescript(wd.SCHEMA_SQL)
+            con7.execute("DELETE FROM positions WHERE code='005930'")
+            con7.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         ("005930", "테스트", 100, 0, "20261201", 0, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+            con7.commit()
+        finally:
+            con7.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 100)", timeout=10000)
+        time.sleep(0.35)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        time.sleep(0.2)
         snap_toasts = {}
         for _k, _v in (("buy", "-1.0"), ("sell", "1.0"), ("tp", "2.0"), ("sl", "-2.0")):
             pg.select_option(f"#chartQuickSel_{_k}", value=_v)
@@ -3520,7 +3553,7 @@ def t7_mobile_390_snap_pct():
               snap["rows"] == [["buy", "buy", 53600, 10, -0.9242], ["sell", "sell", 54600, 10, 0.9242],
                                ["tp", "sell", 55200, 10, 2.0333], ["sl", "sell", 53000, 10, -2.0333]]
               and snap["tags"] == sorted(["[초안] 매수 10주 · 53,600 (-0.9%)", "[초안] 매도 10주 · 54,600 (+0.9%)",
-                                          "[초안] 익절 10주 · 55,200 (+2.0%) · 현재가", "[초안] 손절 10주 · 53,000 (-2.0%) · 현재가 (계획)"])
+                                          "[초안] 익절 10주 · 55,200 (+2.0%) · 평단없음", "[초안] 손절 10주 · 53,000 (-2.0%) · 평단없음 (계획)"])
               and snap["selVals"] == [""] * 4 and snap["vw"] == 1440,
               str(snap)[:420])
         check("#3870 스냅 후 토스트도 실제 스냅 % 표시 — 매수 -0.9%·53,600원 · 매도 +0.9%·54,600원 · 익절 +2.0%·55,200원 · 손절 -2.0%·53,000원 · 1440px 툴바 1줄 유지(높이 ≤34px · 가로 넘침 0)",
@@ -3569,7 +3602,7 @@ def t7_mobile_390_snap_pct():
               str({k: m390.get(k) for k in ("vw", "docSw", "docCw", "box", "cvRect", "cvW", "cvH", "painted", "distinct", "canvasInBox")})[:420])
         check("#3870 390px 모바일 빠른주문 줄 — #chartQuickBar 가로 넘침 0(scrollWidth ≤ clientWidth, 667→380 해소) · 매수·매도·익절·손절 4개 드롭다운 모두 줄 안·화면 안에 온전히 보임",
               m390["qbSw"] <= m390["qbCw"] + 1
-              and [s["txt"] for s in m390["sels"]] == ["매수", "매도", "익절 · 현재가", "손절 · 현재가"]
+              and [s["txt"] for s in m390["sels"]] == ["매수", "매도", "익절 · 평단없음", "손절 · 평단없음"]
               and all(s["inBar"] and s["inVw"] for s in m390["sels"]),
               str({"qb": m390.get("qb"), "sw": m390.get("qbSw"), "cw": m390.get("qbCw"), "sels": m390.get("sels")})[:420])
         chk390 = m390.get("chk") or {}
@@ -3798,6 +3831,8 @@ def t8_chart_refprice_3933():
               and s2["cur"] == 54100 and s2["buyOpts"][1] == "-0.5% · 53,800원"
               and s2["last"]["c"] == 54100 and s2["prev"]["c"] == 51900 and s2["badge"] == "54,100",
               str({k: s2.get(k) for k in ("chPx", "srcTxt", "ref", "cur", "last", "prev", "badge", "buyOpts")})[:420])
+        # #6141: 보유 0주면 매도선 생성이 차단되므로 매도 주문선 % 라벨 검증 전에 보유 100주를 주입한다.
+        pg.evaluate("state.positions = [{code: '005930', name: '테스트', qty: 100, avg_price: 0}];")
         pg.select_option("#chartQuickSel_sell", value="1.0")
         time.sleep(0.35)
         d2 = pg.evaluate("(() => { const d = ChartOrderLines.drafts()[0]; const t = document.querySelector('#chartOrderLines .colq-draft .col-tag'); return {price: d && d.price, pct: d && d.pct, tag: t ? t.innerText.replace(/\\s+/g,' ').trim() : ''}; })()")
@@ -4602,45 +4637,22 @@ def t10_dry_drag_direct_4100():
         check("#4100 시작 — 가상 연습(dry) 모드 · 보유 0주",
               pg.evaluate("(state.positions || []).length === 0"), "")
 
-        # 1) 드롭다운 매도(+0.5%) 라인 → 드래그 → pointerup → 버튼 클릭 0회로 주문 시도 → #4251·#4261 보유 0주 매도는 차단
-        #    (가상 매도 가용 수량 0주 안내 토스트 · 요청 0건 · 라인 유지·재무장)
+        # 1) #6141: 보유 0주 매도선은 생성 자체가 차단 — 드롭다운 매도(+0.5%)를 골라도 [초안] 매도 라인을 만들지 않고
+        #    '보유 0주 — 매도선을 만들 수 없습니다' 안내 토스트만 띄운다(요청 0건 · 확인창 0회 · 라인 0개).
         pg.select_option("#chartQuickSel_sell", value="0.5")
         time.sleep(0.3)
-        ln = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().slice(-1)[0];
-            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
-            const r = it.querySelector('.col-tag').getBoundingClientRect();
-            return {id: d.id, x: r.x + r.width / 2, y: r.y + r.height / 2, price: d.price, qty: d.qty}; })()""")
-        pg.mouse.move(ln["x"], ln["y"])
-        time.sleep(0.25)
-        pg.mouse.down()
-        pg.mouse.move(ln["x"], ln["y"] - 18, steps=5)
-        time.sleep(0.15)
-        during = pg.evaluate("window.__dCalls.length")
-        pg.mouse.up()
-        time.sleep(0.9)
-        r1 = pg.evaluate(r"""(() => {
-            const ds = ChartOrderLines.drafts(); const d = ds.find(x => x.id === '%s');
-            return {calls: window.__dCalls.slice(), toasts: window.__dToasts.slice(-3),
-                    toastEl: ($('toast') || {}).innerText || '', toastCls: ($('toast') || {}).className || '',
-                    price: d ? d.price : null, needOrder: d ? d.needOrder : null,
-                    draftLeft: !!d, pending: ChartOrderLines.pending(), draftsN: ds.length,
-                    modal: $('mask').classList.contains('on')}; })()""" % ln["id"])
+        r1 = pg.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().length,
+            dom: document.querySelectorAll('#chartOrderLines .col-item').length,
+            calls: window.__dCalls.length, toasts: window.__dToasts.slice(-2),
+            toastEl: ($('toast') || {}).innerText || '', toastCls: ($('toast') || {}).className || '',
+            modal: $('mask').classList.contains('on')}))()""")
         r1m = (r1["toasts"][-1] if r1["toasts"] else {}) or {}
-        check("#4100·#4251·#4261 dry 매도 라인 드래그 → pointerup 즉시 검사 — 보유 0주는 '매도 가능 수량이 0주입니다 — 보유 0주' 안내로 차단(요청 0건 · 드래그 중 0건 · 별도 [매도]·[주문] 버튼 클릭 0회) · 라인 유지·다시 무장(needOrder=true)",
-              during == 0 and len(r1["calls"]) == 0
-              and "매도 가능 수량이 0주입니다" in r1m.get("m", "") and "보유 0주" in r1m.get("m", "")
-              and r1m.get("bad") is True
-              and "매도 가능 수량이 0주입니다" in r1["toastEl"] and "bad" in (r1["toastCls"] or "")
-              and r1["draftLeft"] is True and r1["needOrder"] is True
-              and not any(p.get("side") == "sell" for p in r1["pending"])
-              and not r1["modal"], str(r1)[:500])
-        # 정리 — 방금 접수된 가상 미체결 매도 라인 취소(다음 단계와 섞이지 않게)
-        _po = next((p.get("odno") for p in r1["pending"] if p.get("side") == "sell"), None)
-        if _po:
-            pg.evaluate(r"""(async (odno) => { try { await api('/api/order_cancel', {method:'POST',
-                body: JSON.stringify({mode:'dry', code:'005930', odno: odno})}); } catch(e){}
-                try { await ChartOrderLines._loadPending(true); } catch(e){} })""", _po)
-            time.sleep(0.5)
+        check("#6141 보유 0주 매도선 생성 차단 — 매도 +0.5% 선택 시 라인 0개 · '매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)' 안내 토스트 · /api/manual_order 요청 0건 · 확인창 0회",
+              r1["drafts"] == 0 and r1["dom"] == 0 and r1["calls"] == 0
+              and "매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)" in r1m.get("m", "") and r1m.get("bad") is True
+              and "매도 가능 수량이 0주입니다" in r1["toastEl"] and "매도선을 만들 수 없습니다" in r1["toastEl"]
+              and "bad" in (r1["toastCls"] or "")
+              and not r1["modal"], str(r1)[:420])
 
         # 2) 호가 클릭(매수·원클릭) → 매도1호가 이상 가격이라 즉시 가상 체결 → source:book 초안 라인 유지·무장(needOrder=true)
         pg.evaluate("ORD.side = 'buy';")
@@ -4793,6 +4805,11 @@ def t12_markers_hover_4266():
         con.executescript(wd.SCHEMA_SQL)
         con.executemany("INSERT INTO fills (ts,trade_date,code,name,side,qty,price,amount,fee,tax,pnl,reason,odno,mode) "
                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        # #6141: 보유 0주면 매도선 생성이 차단된다 — 호버 카드↔주문선 라벨 테스트의 매도선 2개를 만들 수 있게 보유 100주를 시드
+        con.execute("DELETE FROM positions WHERE code='005930'")
+        con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("005930", "삼성전자", 100, 0, "20261201", 0, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
         con.commit()
     finally:
         con.close()
@@ -8260,6 +8277,18 @@ def t22_chart_popout_5579():
         return
     base = f"http://127.0.0.1:{port}"
     run_dir = os.path.join(WORK, "run")
+    # #6141: 보유 0주면 매도선 생성이 차단되므로 — 팝업 주문선 동기화(매도 초안) 테스트 전에 보유 100주를 시드
+    import sqlite3 as _sq3p
+    _cp = _sq3p.connect(wd.db_path_for(run_dir, "dry"))
+    try:
+        _cp.executescript(wd.SCHEMA_SQL)
+        _cp.execute("DELETE FROM positions WHERE code='005930'")
+        _cp.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("005930", "테스트", 100, 0, "20261201", 0, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+        _cp.commit()
+    finally:
+        _cp.close()
     # 종목 전환 동기화 확인용 두 번째 종목 캐시(같은 일봉)
     try:
         c0 = json.load(open(os.path.join(run_dir, "chart_005930.json"), encoding="utf-8"))
@@ -9211,6 +9240,18 @@ def t23_zero_holding_draft_cleanup_5922():
               str(mk4)[:320])
 
         # 2) 다른 종목(000660)에 매도 [초안] 하나를 만들어 두고 005930 으로 복귀 — 코드 일치 검증(딴 종목 초안 유지)
+        # #6141: 보유 0주면 매도선 생성이 차단되므로 — 000660 보유 10주를 시드해 그 종목 매도 초안을 만든다.
+        con660 = sqlite3.connect(sdb)
+        try:
+            con660.execute("DELETE FROM positions WHERE code='000660'")
+            con660.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           ("000660", "SK하이닉스", 10, 0, "20261201", 0, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+            con660.commit()
+        finally:
+            con660.close()
+        pg.evaluate("refresh()")
+        time.sleep(0.35)
         pg.evaluate("ORD.code='000660'; $('ordCode').value='000660'; selectSymbol('000660');")
         pg.wait_for_function("CH.symbol==='000660' && CH.data && String(CH.data.code||'').toUpperCase()==='000660' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
         time.sleep(0.8)
@@ -9273,7 +9314,7 @@ def t23_zero_holding_draft_cleanup_5922():
               and (unk.get("restored") or {}).get("n") == 4 and ((unk.get("restored") or {}).get("confirm") or {}).get("qty") == 30,
               str(unk)[:520])
         check("#5922 /api/state 조회 실패(로딩 실패) — 기존 보유 30주·[초안] 4개 유지(초안 삭제 0)",
-              failstate["n"] == 4 and failstate["kinds"] == ["buy", "sell", "sl", "tp"] and failstate["pos"] == [["005930", 30]],
+              failstate["n"] == 4 and failstate["kinds"] == ["buy", "sell", "sl", "tp"] and ["005930", 30] in failstate["pos"],
               str(failstate)[:260])
 
         # 4) 보유 30주 → 0주 전량 매도 갱신: 매도·익절·손절 [초안] 제거, 매수 [초안] 그대로 유지 · 000660 매도 초안 유지
@@ -10549,6 +10590,158 @@ def t26_crosshair_axis_badge_6192():
         except Exception: pass
 
 
+def t26_orderline_guard_6141():
+    """#6141 보유 0주 매도선 · 예수금 부족 매수선 생성 차단 + 보유/예수금 충분 시 정상 생성 (Playwright 실화면)."""
+    print("\n[26] #6141 보유 0주 매도선 · 예수금 부족 매수선 생성 차단 — 짧은 안내 토스트 · 보유/예수금 충분하면 정상 생성")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#6141)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#6141)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    import sqlite3
+    sdb = wd.db_path_for(run_dir, "dry")
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry' && Array.isArray(state.positions)", timeout=15000)
+        pg.wait_for_function("(state.positions || []).length === 0", timeout=10000)
+        time.sleep(0.4)
+        pg.evaluate(r"""(() => {
+            window.__gToasts = [];
+            const ot = window.toast;
+            window.toast = (m, bad, act) => { window.__gToasts.push({m: String(m), bad: !!bad}); return ot(m, bad, act); };
+            for (let k = 0; k < 40; k++){ const btn = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!btn) break; btn.click(); }
+            localStorage.removeItem('kisDashOrderLineDrafts');
+            const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            const ps = document.getElementById('chartQuickPct'); if (ps) ps.value = '';
+            ChartOrderLines.state().quick.pct = 0; ChartOrderLines._syncQuick(); ChartOrderLines._fillQuick(true);
+        })()""")
+        time.sleep(0.3)
+
+        # 1) 보유 0주 매도선 생성 차단
+        pg.select_option("#chartQuickSel_sell", value="1.0")
+        time.sleep(0.35)
+        g1 = pg.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().length,
+            dom: document.querySelectorAll('#chartOrderLines .col-item').length,
+            toasts: window.__gToasts.slice(-2), toastEl: ($('toast') || {}).innerText || '',
+            toastCls: ($('toast') || {}).className || '',
+            avail: document.getElementById('chartQuickAvail').innerText,
+            availLbl: document.getElementById('chartQuickAvailLbl').innerText}))()""")
+        g1m = (g1["toasts"][-1] if g1["toasts"] else {}) or {}
+        check("#6141 보유 0주 매도선 생성 차단 — 매도 +1.0% 선택 시 라인 0개 · '매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)' 안내 토스트(bad) · 가능수량 '매도 가능 0주'",
+              g1["drafts"] == 0 and g1["dom"] == 0
+              and "매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)" in g1m.get("m", "") and g1m.get("bad") is True
+              and "매도선을 만들 수 없습니다" in g1["toastEl"] and "bad" in (g1["toastCls"] or "")
+              and g1["availLbl"] == "매도 가능" and g1["avail"] == "0주",
+              str(g1)[:420])
+
+        # 2) 예수금 부족 매수선 생성 차단 — 예수금 1,000만원 · 1,000주 × 25,350원 ≈ 2,535만원 > 주문 가능
+        pg.evaluate("""(() => { const i = document.getElementById('chartQuickVal');
+            i.value = '1000'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        time.sleep(0.2)
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        g2 = pg.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().length,
+            dom: document.querySelectorAll('#chartOrderLines .col-item').length,
+            toasts: window.__gToasts.slice(-2), toastEl: ($('toast') || {}).innerText || '',
+            toastCls: ($('toast') || {}).className || '',
+            cash: (state.accounts_by_mode && state.accounts_by_mode.dry) ? state.accounts_by_mode.dry.available_cash : null,
+            val: ChartOrderLines.quickState().val}))()""")
+        g2m = (g2["toasts"][-1] if g2["toasts"] else {}) or {}
+        check("#6141 예수금 부족 매수선 생성 차단 — 1,000주 × 25,350원 ≈ 25,350,150원 > 예수금 10,000,000원 → 라인 0개 · '예수금 부족 — 매수선을 만들 수 없습니다 (필요 … / 주문 가능 …)' 안내 토스트(bad)",
+              g2["drafts"] == 0 and g2["dom"] == 0 and g2["val"] == 1000
+              and "예수금 부족 — 매수선을 만들 수 없습니다" in g2m.get("m", "") and g2m.get("bad") is True
+              and "필요 " in g2m.get("m", "") and "주문 가능 " in g2m.get("m", "")
+              and "예수금 부족" in g2["toastEl"] and "bad" in (g2["toastCls"] or "")
+              and (g2["cash"] == 10000000), str(g2)[:460])
+
+        # 3) 수량 10주로 줄이면(10주 × 25,350원 ≈ 253,538원 ≤ 예수금) 매수선 정상 생성
+        pg.evaluate("""(() => { const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        time.sleep(0.2)
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        g3 = pg.evaluate("ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty])")
+        check("#6141 예수금 충분(10주 × 25,350원) — 매수 -1.0% 라인 생성(1개 · 25,350원 · 10주)", len(g3) == 1 and g3[0] == ["buy", "buy", 25350, 10], str(g3)[:240])
+
+        # 4) 원클릭 차트 주문(매수 모드) — 수량 1,000주(예수금 부족)로 차트를 클릭하면 초안·주문 0건 + 같은 안내 토스트
+        pg.evaluate("""(() => { const i = document.getElementById('chartQuickVal');
+            i.value = '1000'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            document.getElementById('chartQuickOC_buy').click(); })()""")
+        time.sleep(0.35)
+        pt = pg.evaluate(r"""(() => { const g = CH._geom, r = document.getElementById('chart').getBoundingClientRect();
+            return {x: r.left + g.panM.x + g.panM.w / 2, y: r.top + g.panM.y + g.panM.h / 2, armed: ChartOrderLines.oneClickState().armed}; })()""")
+        pg.mouse.click(pt["x"], pt["y"])
+        time.sleep(0.45)
+        g4 = pg.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().length, toasts: window.__gToasts.slice(-2),
+            armed: ChartOrderLines.oneClickState().armed, modal: $('mask').classList.contains('on')}))()""")
+        g4m = (g4["toasts"][-1] if g4["toasts"] else {}) or {}
+        check("#6141 원클릭 차트 주문(매수) — 수량 1,000주(예수금 부족)로 차트 클릭 시 초안·주문 0건 · 같은 '예수금 부족 — 매수선을 만들 수 없습니다' 토스트 · 확인창 0회",
+              pt["armed"] == "buy" and g4["drafts"] == 1 and g4["armed"] == "buy"
+              and "예수금 부족 — 매수선을 만들 수 없습니다" in g4m.get("m", "") and g4m.get("bad") is True
+              and not g4["modal"], str({"pt": pt, "g4": g4})[:420])
+        pg.keyboard.press("Escape")
+        time.sleep(0.25)
+
+        # 5) 보유 30주가 생기면 매도선 정상 생성 (30주 시드 → state 반영 → 매도 +1.0%)
+        con = sqlite3.connect(sdb)
+        try:
+            con.executescript(wd.SCHEMA_SQL)
+            con.execute("DELETE FROM positions WHERE code='005930'")
+            con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        ("005930", "테스트", 30, 25000, "20261201", 25600, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+            con.commit()
+        finally:
+            con.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 30)", timeout=10000)
+        time.sleep(0.35)
+        pg.evaluate("""(() => { const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        time.sleep(0.2)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        pg.select_option("#chartQuickSel_sell", value="1.0")
+        time.sleep(0.35)
+        g5 = pg.evaluate("ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty])")
+        check("#6141 보유 30주 확보 후 — 매도 +1.0% 라인 정상 생성(2개: 매수 1 · 매도 1 · 25,850원 · 10주)",
+              len(g5) == 2 and sorted(x[0] for x in g5) == ["buy", "sell"]
+              and any(x == ["sell", "sell", 25850, 10] for x in g5), str(g5)[:240])
+        check("Playwright #6141 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #6141 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -10584,6 +10777,7 @@ def main():
     t24_orderline_style_and_buy_eod_5947()
     t25_strategy_card_inline_rename_6045()
     t26_crosshair_axis_badge_6192()
+    t26_orderline_guard_6141()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
