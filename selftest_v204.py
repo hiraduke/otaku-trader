@@ -14254,16 +14254,22 @@ def t_daily_panel_4951_ui():
               and "드래그" not in (pg.evaluate("document.getElementById('chHover').innerText")),
               str(hv0)[:320])
 
+        # 호버 상태 읽기 — 차트에 다시 올리고(mousemove) 같은 실행 안에서 읽어, 배경 갱신으로 정보창이 비워지는 경합을 피한다
+        def hv_read(dx=80):
+            return pg.evaluate(r"""((dx) => {
+                const cv = document.getElementById('chart'), r = cv.getBoundingClientRect(), g = CH._geom;
+                cv.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + g.PL + dx, clientY: r.top + g.panM.y + 60, bubbles: true}));
+                const h = document.getElementById('chHover'), b = h.getBoundingClientRect(), btn = document.getElementById('chHoverToggle'), body = h.querySelector('.ch-ti-body');
+                return {hidden: h.hidden, h: +b.height.toFixed(1), cls: h.className, left: h.style.left, top: h.style.top, pos: CH.hoverPos,
+                        btn: btn.textContent, btnTitle: btn.title, btnExp: btn.getAttribute('aria-expanded'),
+                        bodyDisp: getComputedStyle(body).display, ls: localStorage.getItem('kisDashChartInfoCollapsed'),
+                        headerVisible: getComputedStyle(h.querySelector('.ch-ti-h')).display !== 'none'};
+            })""" + "(%d)" % dx)
+
         tb = pg.evaluate("(()=>{const b=document.getElementById('chHoverToggle').getBoundingClientRect(); return {x:b.x+b.width/2, y:b.y+b.height/2};})()")
         pg.mouse.click(tb["x"], tb["y"])
         time.sleep(0.3)
-        hv1 = pg.evaluate(r"""(() => {
-            const h = document.getElementById('chHover'), b = h.getBoundingClientRect(), btn = document.getElementById('chHoverToggle'), body = h.querySelector('.ch-ti-body');
-            return {hidden: h.hidden, h: +b.height.toFixed(1), cls: h.className, left: h.style.left, top: h.style.top, pos: CH.hoverPos,
-                    btn: btn.textContent, btnTitle: btn.title, btnExp: btn.getAttribute('aria-expanded'),
-                    bodyDisp: getComputedStyle(body).display, ls: localStorage.getItem('kisDashChartInfoCollapsed'),
-                    headerVisible: getComputedStyle(h.querySelector('.ch-ti-h')).display !== 'none'};
-        })()""")
+        hv1 = hv_read(80)
         check("#4946 정보창 접기 — 토글 클릭 시 본문 행(시·고·저·종·거래량·거래대금·BB·RSI)을 숨기고 헤더 줄(날짜·시간 + 등락률 + 펼치기 버튼)만 남김 · 높이 대폭 축소 · localStorage(kisDashChartInfoCollapsed)=1 · 드래그 시작 안 함(위치·hoverPos 그대로)",
               hv1["hidden"] is False and "collapsed" in hv1["cls"] and hv1["bodyDisp"] == "none" and hv1["headerVisible"] is True
               and hv1["h"] <= hv0["h"] * 0.35 and hv1["btn"] == "+" and hv1["btnTitle"] == "정보창 펼치기" and hv1["btnExp"] == "false"
@@ -14286,15 +14292,16 @@ def t_daily_panel_4951_ui():
               hv3["hidden"] is False and "collapsed" in hv3["cls"] and hv3["bodyDisp"] == "none" and hv3["btn"] == "+"
               and pg.evaluate("localStorage.getItem('kisDashChartInfoCollapsed')") == "1", str(hv3)[:260])
 
-        # 펼치기 복귀
-        tb = pg.evaluate("(()=>{const b=document.getElementById('chHoverToggle').getBoundingClientRect(); return {x:b.x+b.width/2, y:b.y+b.height/2};})()")
+        # 펼치기 복귀 — 호버가 차트 갱신·마우스 이동으로 지워지는 경합을 막고, 같은 JS 실행 안에서 다시 올려 토글 좌표를 잰다
+        tb = pg.evaluate(r"""(() => {
+            const cv = document.getElementById('chart'), r = cv.getBoundingClientRect(), g = CH._geom;
+            cv.dispatchEvent(new MouseEvent('mousemove', {clientX: r.left + g.PL + 80, clientY: r.top + g.panM.y + 60, bubbles: true}));
+            const b = document.getElementById('chHoverToggle').getBoundingClientRect();
+            return {x: b.x + b.width/2, y: b.y + b.height/2};
+        })()""")
         pg.mouse.click(tb["x"], tb["y"])
         time.sleep(0.3)
-        hv4 = pg.evaluate(r"""(() => {
-            const h = document.getElementById('chHover'), b = h.getBoundingClientRect(), btn = document.getElementById('chHoverToggle'), body = h.querySelector('.ch-ti-body');
-            return {hidden: h.hidden, h: +b.height.toFixed(1), cls: h.className, btn: btn.textContent, btnTitle: btn.title,
-                    bodyDisp: getComputedStyle(body).display, ls: localStorage.getItem('kisDashChartInfoCollapsed')};
-        })()""")
+        hv4 = hv_read(80)
         check("#4946 정보창 펼치기 — 다시 클릭하면 본문 행 전체가 돌아오고 높이 복원 · 버튼 −('정보창 접기') · localStorage=0",
               hv4["hidden"] is False and "collapsed" not in hv4["cls"] and hv4["bodyDisp"] == "block"
               and hv4["h"] >= 120 and hv4["h"] == hv0["h"] and hv4["btn"] == "−" and hv4["btnTitle"] == "정보창 접기"
