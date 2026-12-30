@@ -13681,9 +13681,32 @@ def t_dry_open_queue_3965():
     # ---- 4) 장외·주말에는 자동 체결하지 않고 대기 유지
     off = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 22, 0))
     wk = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2027, 1, 2, 10, 0))
-    check("#3965 장외(22:00)·주말 자동 체결 금지 — 장외 가드와 같은 시간대 기준으로 대기 유지",
+    check("#3965 장외(22:00)·주말 자동 체결 금지 — 평일 08:00~20:00 밖 대기 유지",
           off.get("filled") == [] and off.get("skipped") == "장외 — 대기 유지" and wk.get("filled") == []
           and len(wd._dry_open_orders(dbdry)) == 2, str(off)[:120] + " / " + str(wk)[:120])
+
+    # ---- 4b) #6223~#6226 DRY_MATCH_OPEN_HM 20:00 연장 — 평일 08:00~20:00(KRX 프리·정규 + NXT 애프터마켓) 경계값
+    check("#6223~#6226 DRY_MATCH_OPEN_HM = (800, 2000) — 가상 미체결 자동 체결 허용 시간대 20:00까지 연장 · 주석·독스트링 갱신",
+          wd.DRY_MATCH_OPEN_HM == (800, 2000)
+          and "08:00~20:00" in (wd._dry_match_session_open.__doc__ or "")
+          and "20:00" in (wd.match_dry_open_orders.__doc__ or "")
+          and "15:30" not in (wd._dry_match_session_open.__doc__ or "")[:80],
+          f"DRY_MATCH_OPEN_HM={wd.DRY_MATCH_OPEN_HM}")
+    _bnd = [(7, 59, False), (8, 0, True), (15, 30, True), (15, 31, True), (19, 30, True), (20, 0, True), (20, 1, False)]
+    _bnd_ok = all(wd._dry_match_session_open(datetime.datetime(2026, 12, 29, h, m)) is exp for h, m, exp in _bnd)
+    check("#6223~#6226 세션 경계 — 평일 07:59 거부 · 08:00 허용 · 15:30·15:31 허용 · 19:30 허용(NXT 애프터) · 20:00 허용 · 20:01 거부 · 주말 거부",
+          _bnd_ok and wd._dry_match_session_open(datetime.datetime(2027, 1, 2, 10, 0)) is False,
+          str([(h, m, wd._dry_match_session_open(datetime.datetime(2026, 12, 29, h, m))) for h, m, _e in _bnd]))
+    _late = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 19, 30))
+    _edge20 = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 20, 0))
+    _over = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 20, 1))
+    _pre = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 29, 7, 59))
+    check("#6223~#6226 장외 스킵 경계 — 19:30·20:00 허용(스킵 아님 · checked 2) · 20:01·07:59 거부('장외 — 대기 유지')",
+          _late.get("skipped") is None and _edge20.get("skipped") is None
+          and _late.get("checked") == 2 and _edge20.get("checked") == 2
+          and _over.get("skipped") == "장외 — 대기 유지" and _pre.get("skipped") == "장외 — 대기 유지"
+          and len(wd._dry_open_orders(dbdry)) == 2,
+          f"late={str(_late)[:80]} / edge20={str(_edge20)[:80]} / over={str(_over)[:80]} / pre={str(_pre)[:80]}")
 
     # ---- 5) 호가가 지정가에 닿지 않으면 대기 유지
     nr = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=sess)

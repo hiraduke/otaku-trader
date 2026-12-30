@@ -4619,7 +4619,7 @@ def _dry_fill_message(side_lbl, disp, filled, rem, vwap, level_desc):
 #     평단·잔고는 음수가 되지 않게 보유 0주에서 CLOSED 처리, 실현손익은 원 단위로만 계산한다.
 DRY_PENDING_PREFIX = "DRY-"
 _DRY_QUEUE_LOCK = threading.RLock()
-DRY_MATCH_OPEN_HM = (800, 1530)     # 가상 연습 자동 체결 허용 시간대 — kis_bot 가상 워커 장외 가드(08:00~15:30)와 동일
+DRY_MATCH_OPEN_HM = (800, 2000)     # 가상 연습 자동 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 허용)
 
 
 def _dry_next_odno(db_file):
@@ -4766,7 +4766,7 @@ def _dry_warn_fields(warnings):
 
 
 def _dry_match_session_open(now=None):
-    """가상 미체결 자동 체결 허용 시간대 — 평일 08:00~15:30 (kis_bot 가상 워커 장외 가드와 같은 기준)."""
+    """가상 미체결 자동 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 가상 연습 자동 체결 허용)."""
     now = now or datetime.now()
     if now.weekday() >= 5:
         return False
@@ -5444,7 +5444,7 @@ def match_dry_open_orders(cfg, code=None, book=None, book_src="", now=None, last
     """#3965 가상(DRY) 미체결 대기 주문 자동 체결 트리거.
 
     호가·시세가 도달한 대기 주문을 호가 순회 VWAP(_walk_orderbook)으로 체결한다.
-    · 장외(평일 08:00~15:30 밖)에는 체결하지 않고 대기 유지 — kis_bot 가상 워커 장외 가드와 같은 시간대.
+    · 장외(평일 08:00~20:00 밖)에는 체결하지 않고 대기 유지 — KRX 프리·정규 + NXT 애프터마켓(15:40~20:00)까지 가상 연습 자동 체결 허용.
     · 호가·시세가 없으면 대기 유지. #4121: 매수 예수금 부족은 경고 문구([경고] …)를 붙여 체결한다.
     · #4251·#4261: 매도 대기 주문은 현재 보유 수량을 넘길 수 없다 — 보유가 줄었으면 남은 보유까지만 체결한다.
     · book 을 주면(실시간 호가 콜백) 그 호가로, 없으면 #5850: 스레드 안전 호가 캐시의 신선한 최신 호가로만 검사한다.
