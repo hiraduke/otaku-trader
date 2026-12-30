@@ -2417,8 +2417,8 @@ def t_stock_finder_search():
           and '>검색</button>' in html and '>경고</button>' in html and '>일일 추천</button>' in html
           and 'id="sfClose"' in html and 'role="dialog" aria-modal="true"' in html, "")
     fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
-    check("#4993 좌측 관심종목 우측 슬라이딩 패널 CSS — #stockFinderMask left:var(--sf-left)·overflow:hidden · .sf-modal 451px·calc(100vw - --sf-left)·100vh · translateX(-100%)→0 sfSlideIn · 640px 이하 전체 폭 · 공용 .mask/.modal 무수정",
-          '#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:rgba(4,7,12,.45);overflow:hidden}' in src
+    check("#4993·#5373 좌측 관심종목 우측 슬라이딩 패널 CSS — #stockFinderMask left:var(--sf-left)·배경 투명(음영 없음)·overflow:hidden · .sf-modal 451px·calc(100vw - --sf-left)·100vh · translateX(-100%)→0 sfSlideIn · 640px 이하 전체 폭 · 공용 .mask/.modal 무수정",
+          '#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:transparent;pointer-events:none;overflow:hidden}' in src
           and '#stockFinderMask .sf-modal{width:451px;max-width:calc(100vw - var(--sf-left,0px));height:100vh;max-height:100vh;border-radius:0;' in src
           and '#stockFinderMask.on .sf-modal{animation:sfSlideIn .22s' in src
           and '@keyframes sfSlideIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}' in src
@@ -2426,6 +2426,13 @@ def t_stock_finder_search():
           and 'justify-content:flex-end;align-items:stretch' not in src
           and '.mask{position:fixed;inset:0;background:rgba(4,7,12,.72);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}' in src
           and '.modal{background:var(--panel);border:1px solid var(--line2);border-radius:6px;max-width:440px;width:100%;padding:16px}' in src, "")
+    check("#5373 종목 찾기 패널 바깥 음영 제거 — #stockFinderMask background:transparent·pointer-events:none(마스크 클릭 통과) · .sf-modal pointer-events:auto·오른쪽 경계 border-right(그림자 없음) · rgba(4,7,12,.45) 음영 제거",
+          'background:transparent;pointer-events:none;overflow:hidden}' in src
+          and '#stockFinderMask .sf-modal{width:451px;max-width:calc(100vw - var(--sf-left,0px));height:100vh;max-height:100vh;border-radius:0;border-top:0;border-right:1px solid var(--line2);border-bottom:0;border-left:1px solid var(--line2);flex:0 0 auto;pointer-events:auto}' in src
+          and 'box-shadow' not in src[src.index('#stockFinderMask .sf-modal{'):src.index('#stockFinderMask.on .sf-modal{')]
+          and 'background:rgba(4,7,12,.45)' not in src
+          and 'pointer-events:none' in src[src.index('#stockFinderMask{'):src.index('#stockFinderMask .sf-modal{')]
+          and 'pointer-events:auto' in src[src.index('#stockFinderMask .sf-modal{'):src.index('#stockFinderMask.on .sf-modal{')], "")
     check("#4993 sfPlacePanel — .col-left getBoundingClientRect().right 로 --sf-left 계산 · sfOpen 에서 호출 · resize 시 재배치 · 좁은 화면(640px 이하·오른쪽 자리 320px 미만) 0 폴백",
           'function sfPlacePanel(){' in src
           and 'const box = document.querySelector(".col-left");' in src

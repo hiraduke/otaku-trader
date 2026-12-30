@@ -13971,8 +13971,9 @@ __FOUR_SLOT_UI_BODY__
 <!-- 종목 찾기(조건검색) — 탭 「검색」「경고」「일일 추천」 + 닫기 × · 경고/일일 추천은 준비 중 자리표시 -->
 <style id="stock-finder-css">
 /* #4993 종목 찾기 패널 — 좌측 관심종목/후보종목 패널(.col-left) 바로 오른쪽에서 우측으로 슬라이딩 (#4822 우측 도킹 → 좌측 관심종목 우측 정렬). #stockFinderMask 만 정렬 (공용 .mask/.modal 무수정) */
-#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:rgba(4,7,12,.45);overflow:hidden}
-#stockFinderMask .sf-modal{width:451px;max-width:calc(100vw - var(--sf-left,0px));height:100vh;max-height:100vh;border-radius:0;border-top:0;border-right:0;border-bottom:0;border-left:1px solid var(--line2);flex:0 0 auto}
+/* #5373 패널 바깥 음영 제거 — 마스크는 투명·클릭 통과(pointer-events:none), 패널만 클릭받음(pointer-events:auto) + 오른쪽 경계 border-right (그림자 없음 — .modal 평면 규칙 유지) */
+#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:transparent;pointer-events:none;overflow:hidden}
+#stockFinderMask .sf-modal{width:451px;max-width:calc(100vw - var(--sf-left,0px));height:100vh;max-height:100vh;border-radius:0;border-top:0;border-right:1px solid var(--line2);border-bottom:0;border-left:1px solid var(--line2);flex:0 0 auto;pointer-events:auto}
 #stockFinderMask.on .sf-modal{animation:sfSlideIn .22s cubic-bezier(.22,.8,.3,1)}
 @keyframes sfSlideIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
 @media (prefers-reduced-motion:reduce){#stockFinderMask.on .sf-modal{animation:none}}
