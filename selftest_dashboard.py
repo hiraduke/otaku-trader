@@ -865,7 +865,8 @@ def t13_권리보류():
           all(k in html for k in ("권리 확인 중", "[예외 해제]", "ca-badge", "/api/corp_action_hold/release")))
     check("보류가 아닌 행은 배지 없는 기존 글자 그대로(조건부 렌더링)",
           "const nameCell = p => p.corp_action_hold" in html
-          and '<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>' in html)
+          and 'class="l pos-name">${nmB(p)}${evalBasisBadge(p)}${caBadge(p)}</td>' in html
+          and 'class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>' in html)
     st, r, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": code})
     check("POST /api/corp_action_hold/release 200 · 수동 해제 메시지(종목명 우선)",
           st == 200 and r.get("ok") and (r.get("message") or "").startswith("권리시험(777777)"),
@@ -983,9 +984,11 @@ def t15_전략명_일시_구DB():
     html = urllib.request.urlopen(urllib.request.Request(BASE + "/"), timeout=10).read().decode("utf-8")
     check("#4638 확인창 종목명 우선 — data-name 부착·dataset.name 사용",
           'data-name="${esc(p.name || "")}"' in html and 'const nm = String(btn.dataset.name || "").trim();' in html)
-    check("#4640·#4641 → #4901·#4902 → #4622 로그 컬럼 머리 없음(EZTP 상단 1줄 탭+자동 스크롤 · 2줄 알약 필터) · 일시 가운데·내용 왼쪽 정렬 CSS 유지",
+    check("#4640·#4641 → #4901·#4902 → #4622 → #5656 로그 컬럼 머리 없음(EZTP 상단 탭 줄 · 자동 스크롤 스위치 숨김 · 방향/모드 드롭다운) · 일시 가운데·내용 왼쪽 정렬 CSS 유지",
           '<div class="list-head log-head" id="logHead"' not in html
-          and 'id="logSideTabs"' in html and '<label class="sw-wrap log-autoscroll"' in html
+          and 'id="logSideTabs"' in html and '<select class="log-sel log-side-sel" id="logSideTabs"' in html
+          and '<input type="checkbox" id="autoScroll" checked hidden>' in html and 'class="sw-wrap log-autoscroll"' not in html
+          and '<select class="log-sel log-mode-sel" id="logModeTabs"' in html
           and ".log-head span,.log-head span:first-child{text-align:center}" in html
           and ".log-head span:nth-child(n+2){text-align:left}" in html
           and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:left}" in html

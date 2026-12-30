@@ -11944,12 +11944,11 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 /* (2) 표 모드 필터 + `표시:` 라벨 */
 .tbl-filter{display:inline-flex;align-items:center;gap:5px;min-width:0}
 .tbl-filter-now{font-size:11.5px;color:#9fb0c4;white-space:nowrap;border:1px solid var(--line2);border-radius:4px;padding:1px 6px;background:#0f1318}
-.tbl-filter-now b{color:#e6edf5;font-weight:400}
-.tbl-mode-seg button{padding:1px 7px;font-size:11.5px}
-.tbl-mode-seg button.on{background:#233043;color:#fff}
-.tbl-mode-seg button.on[data-tm="dry"]{background:#1b4436;color:#d7f5e8}
-.tbl-mode-seg button.on[data-tm="live"]{background:#1f3a5e;color:#dbeafe}
-.tbl-mode-seg button.on[data-tm="real"]{background:#5a2830;color:#ffe1e5}
+.tbl-mode-sel{height:28px;min-height:28px;padding:0 4px;border:1px solid #2a3644;border-radius:4px;background:#12171e;color:#c3cddb;font-size:11.5px;line-height:1;box-sizing:border-box;cursor:pointer}
+.tbl-mode-sel option[value="all"]{color:#aab6c5}
+.tbl-mode-sel option[value="dry"]{color:#7fbfa6}
+.tbl-mode-sel option[value="live"]{color:#86aad4}
+.tbl-mode-sel option[value="real"]{color:#d9949c}
 .mode-chip{display:inline-block;padding:0 6px;border-radius:4px;font-size:11.5px;line-height:1.55;border:1px solid var(--line2);white-space:nowrap}
 .mode-chip.mode-dry{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
 .mode-chip.mode-live{color:#c2d9f5;border-color:#2f5590;background:#111f33}
@@ -12536,9 +12535,7 @@ table.dt.dock-table thead th,table.dt.dock-table tbody td{padding-top:6px;paddin
 .col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head{border-bottom:1px solid var(--line2);box-shadow:none}
 /* ================= 18:00 UI 보완 (#4524~#4526·#4530~#4531·#4534·#4536·#4541~#4542·#4558·#4560·#4562) ================= */
 /* 1) 상단/하단 탭 높이·세로 정렬 통일(28px) · 선택 탭은 배경색만으로 표시 — 아랫 파란 밑줄 제거 */
-.ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button,
-.log-panel .log-mode-tabs button,.mid-tables .tbl-mode-seg button{height:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;padding-bottom:3px;line-height:1;box-sizing:border-box}
-.log-panel .log-mode-tabs button{padding-left:9px;padding-right:9px}
+.ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button{height:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;padding-bottom:3px;line-height:1;box-sizing:border-box}
 .subtabs button{border-bottom:1px solid transparent}
 .subtabs button.on{background:#2e4b6b;color:#fff;box-shadow:none;border-bottom:1px solid transparent}
 /* 2) #4530·#4531·#4536 비밀번호 상태 배지 — 저장 버튼 아래가 아니라 제목 옆 ● 배지 */
@@ -12955,13 +12952,13 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
             </div>
             <span class="grow"></span>
             <span class="tbl-filter" id="tblFilterWrap" title="표 범위 — 선택한 계좌 구분의 내역만 아래 표에 표시 (전체·가상·모의·실전)">
-              <!-- #4099: [전체][가상][모의][실전] 버튼만 — 필터 문구 중복 표시 제거 -->
-              <span class="seg mini tbl-mode-seg" id="tblModeFilter" role="group" aria-label="표 모드 필터">
-                <button type="button" data-tm="all" class="on" title="가상·모의·실전 세 모드를 한 표에">전체</button>
-                <button type="button" data-tm="dry" title="가상 연습만">가상</button>
-                <button type="button" data-tm="live" title="모의 매매만">모의</button>
-                <button type="button" data-tm="real" title="실전 매매만">실전</button>
-              </span>
+              <!-- #5662: 가로 버튼 4개 → 드롭다운 1개 (전체 / 가상 / 모의 / 실전) -->
+              <select class="tbl-mode-sel" id="tblModeFilter" title="표 모드 필터 — 전체 / 가상 / 모의 / 실전" aria-label="표 모드 필터">
+                <option value="all">전체</option>
+                <option value="dry">가상</option>
+                <option value="live">모의</option>
+                <option value="real">실전</option>
+              </select>
             </span>
             <span class="right" id="posRight"></span>
             <button class="btn ghost xs" id="btnLogRefresh" title="상태·로그 새로고침">↻</button>
@@ -13130,28 +13127,30 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
           </div>
           <span class="grow"></span>
           <span class="sub" id="logSub" hidden></span>
-          <label class="sw-wrap log-autoscroll" title="새 로그가 오면 맨 위로 자동 이동 — 과거 로그를 읽으려고 스크롤을 내리면 잠시 멈춥니다"><span>자동 스크롤</span><input type="checkbox" id="autoScroll" checked><span class="sw-track" aria-hidden="true"><span class="sw-knob"></span></span></label>
+          <!-- #5656 자동 스크롤 스위치 UI 제거 — 내부 동작은 항상 ON -->
+          <input type="checkbox" id="autoScroll" checked hidden>
         </div>
-        <!-- #4622 2줄: 체결 탭에서 전체·매수·매도 둥근 알약 필터(좌) + 가상·모의·실전 필터는 작고 조용한 우측 보조 -->
+        <!-- #4622 → #5656 2줄: 오늘/전체 토글 + 방향·모드 필터는 콤팩트 드롭다운 2개로 한 줄 배치 -->
         <div class="log-filters">
           <!-- #5306 체결 탭 — 오늘/전체 기간 토글 (오늘 = KST 오늘 체결만 · 기본 오늘) -->
           <div class="subtabs log-day-tabs" id="logDayTabs" hidden>
             <button type="button" data-ld="today" class="on" title="오늘(KST) 체결만 보기">오늘</button>
             <button type="button" data-ld="all" title="지난 날짜 체결까지 모두 보기">전체</button>
           </div>
-          <div class="subtabs log-side-tabs" id="logSideTabs" hidden>
-            <button type="button" data-ls="all" class="on" title="매수·매도 체결 모두 보기">전체</button>
-            <button type="button" data-ls="buy" title="매수 체결만 보기">매수</button>
-            <button type="button" data-ls="sell" title="매도 체결만 보기">매도</button>
-          </div>
+          <!-- #5656 체결 방향(전체/매수/매도) 드롭다운 -->
+          <select class="log-sel log-side-sel" id="logSideTabs" hidden title="체결 방향 필터 — 전체 / 매수 / 매도" aria-label="체결 방향 필터">
+            <option value="all">전체</option>
+            <option value="buy">매수</option>
+            <option value="sell">매도</option>
+          </select>
           <span class="grow"></span>
-          <!-- #2177·#2189: 모드별 로그 필터 — 모두 / 가상(초록) / 모의(파랑) / 실전(빨강) -->
-          <div class="subtabs log-mode-tabs" id="logModeTabs">
-            <button type="button" data-lm="all" class="on" title="가상·모의·실전 모든 모드의 로그를 보여 줍니다">모두</button>
-            <button type="button" data-lm="dry" title="가상 연습 로그만 보기">가상</button>
-            <button type="button" data-lm="live" title="모의 매매 로그만 보기">모의</button>
-            <button type="button" data-lm="real" title="실전 매매 로그만 보기">실전</button>
-          </div>
+          <!-- #2177·#2189 → #5656 모드별 로그 필터 — 전체 / 가상(초록) / 모의(파랑) / 실전(빨강) 드롭다운 -->
+          <select class="log-sel log-mode-sel" id="logModeTabs" title="로그 모드 필터 — 전체 / 가상 / 모의 / 실전" aria-label="로그 모드 필터">
+            <option value="all">전체</option>
+            <option value="dry">가상</option>
+            <option value="live">모의</option>
+            <option value="real">실전</option>
+          </select>
         </div>
         <div class="log-list-wrap">
           <div class="logbox" id="logBox"></div>
@@ -15214,16 +15213,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화 */
 #posTable{font-size:12px}
 #posTable tbody td{font-size:12px;overflow:hidden;text-overflow:ellipsis}
-#posTable .pc-mode{width:64px}
+#posTable .pc-mode{width:7%}
 #posTable .pc-name{width:auto}
-#posTable .pc-strat{width:60px}
-#posTable .pc-qty{width:32px}
-#posTable .pc-avg{width:52px}
-#posTable .pc-ret{width:44px}
-#posTable .pc-pnl{width:57px}
-#posTable .pc-date{width:38px}
-#posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap}
-#posTable tbody td{padding-left:1px;padding-right:1px}
+#posTable .pc-strat{width:20%}
+#posTable .pc-qty{width:6%}
+#posTable .pc-avg{width:13.5%}
+#posTable .pc-ret{width:12%}
+#posTable .pc-pnl{width:16%}
+#posTable .pc-date{width:9%}
+#posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap;letter-spacing:-.2px}
+#posTable tbody td{padding-left:0;padding-right:0;letter-spacing:-.2px}
 #posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #posTable td .sb{font-size:12px;padding:0 3px;box-sizing:border-box}
 #posTable td.pos-name b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
@@ -15245,6 +15244,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #logBox .tl-row.fill .tl-qty{flex:0 0 auto;font-size:13px;color:#dfe7f1;white-space:nowrap}
 #logBox .tl-row.fill .tl-ret{flex:0 0 auto;min-width:0;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:2px;text-align:left}
 #logBox .tl-row.fill .tl-head .mb-real-txt{margin-left:2px;margin-right:0}
+#logBox .tl-row.fill .tl-strat-nm{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#e8eef5}
+#logBox .tl-row.fill .tl-head2{flex-wrap:wrap;row-gap:0;gap:4px}
+#logBox .tl-row.fill .tl-pnl{flex:0 0 auto;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#logBox .tl-row.fill .tl-itag{flex:0 0 auto;font-size:12px;color:#8d99a8;white-space:nowrap}
 #logBox .tl-row.fill .tl-detail{display:block;flex:0 0 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#8d99a8;font-size:12px;line-height:1.2}
 #logBox .tl-row.fill .tl-buyline{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap;line-height:1.25}
 #logBox .tl-row.fill .tl-bstrat{display:inline-block;flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#c6d0dc;border:1px solid #3a4656;border-radius:4px;padding:0 6px;line-height:1.25;background:#141a22}
@@ -15286,29 +15289,15 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .log-panel>.log-filters .log-day-tabs button:hover{background:#1c2836;color:#fff}
 .log-panel>.log-filters .log-day-tabs button.on{background:#1d2836;border-color:#6487ad;color:#fff;box-shadow:inset 0 0 0 1px #6487ad}
 .log-panel>.log-filters .log-day-tabs button.on .cnt{color:#cfe0f5}
-.log-panel>.log-filters .log-mode-tabs{margin-left:auto}
-.log-panel>.log-filters .log-side-tabs{display:inline-flex;gap:5px;border:0;background:transparent;border-radius:0;overflow:visible;flex:0 0 auto;padding:0}
-.log-panel>.log-filters .log-side-tabs[hidden]{display:none}
-.log-panel>.log-filters .log-side-tabs button{height:26px;min-height:26px;padding:2px 11px;border-radius:999px;border:1px solid #2a3644;background:#12171e;color:#c3cddb;font-size:12.5px;font-weight:500;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-sizing:border-box}
-.log-panel>.log-filters .log-side-tabs button+button{border-left:1px solid #2a3644}
-.log-panel>.log-filters .log-side-tabs button[data-ls="buy"]{color:#f07c86;border-color:rgba(239,68,68,.42)}
-.log-panel>.log-filters .log-side-tabs button[data-ls="sell"]{color:#6ea8f5;border-color:rgba(59,130,246,.42)}
-.log-panel>.log-filters .log-side-tabs button:hover{background:#1c2836;color:#fff}
-.log-panel>.log-filters .log-side-tabs button.on{background:#1d2836;border-color:#6487ad;color:#fff;box-shadow:inset 0 0 0 1px #6487ad}
-.log-panel>.log-filters .log-side-tabs button.on[data-ls="buy"]{background:#33181d;border-color:#ef4444;color:#ffb7bd;box-shadow:inset 0 0 0 1px #ef4444}
-.log-panel>.log-filters .log-side-tabs button.on[data-ls="sell"]{background:#13263f;border-color:#3b82f6;color:#c3ddff;box-shadow:inset 0 0 0 1px #3b82f6}
-.log-panel>.log-filters .log-mode-tabs{display:inline-flex;gap:3px;border:0;background:transparent;border-radius:0;overflow:visible;flex:0 0 auto;padding:0}
-.log-panel>.log-filters .log-mode-tabs button{height:28px;min-height:28px;padding:0 7px;font-size:12px;line-height:1;border:1px solid #253140;background:#11161d;color:#7f8a98;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
-.log-panel>.log-filters .log-mode-tabs button+button{border-left:1px solid #253140}
-.log-panel>.log-filters .log-mode-tabs button:hover{background:#1a2431;color:#dfe7f1}
-.log-panel>.log-filters .log-mode-tabs button[data-lm="all"]{color:#aab6c5;border-color:#2a3644}
-.log-panel>.log-filters .log-mode-tabs button[data-lm="dry"]{color:#7fbfa6;border-color:#274a3d;background:#0f1a16}
-.log-panel>.log-filters .log-mode-tabs button[data-lm="live"]{color:#86aad4;border-color:#27405f;background:#0f1722}
-.log-panel>.log-filters .log-mode-tabs button[data-lm="real"]{color:#d9949c;border-color:#5e2f35;background:#1a1012}
-.log-panel>.log-filters .log-mode-tabs button.on[data-lm="all"]{background:#27384a;color:#fff;border-color:#4a6480}
-.log-panel>.log-filters .log-mode-tabs button.on[data-lm="dry"]{background:#17553c;color:#fff;border-color:#3f9d77}
-.log-panel>.log-filters .log-mode-tabs button.on[data-lm="live"]{background:#163f6b;color:#fff;border-color:#4a86c8}
-.log-panel>.log-filters .log-mode-tabs button.on[data-lm="real"]{background:#6b2530;color:#fff;border-color:#c8656f}
+.log-panel>.log-filters .log-sel{height:26px;min-height:26px;padding:0 4px;border:1px solid #2a3644;border-radius:4px;background:#12171e;color:#c3cddb;font-size:12px;line-height:1;box-sizing:border-box;cursor:pointer;flex:0 0 auto}
+.log-panel>.log-filters .log-sel[hidden]{display:none}
+.log-panel>.log-filters .log-mode-sel{margin-left:auto}
+.log-panel>.log-filters .log-mode-sel option[value="all"]{color:#aab6c5}
+.log-panel>.log-filters .log-mode-sel option[value="dry"]{color:#7fbfa6}
+.log-panel>.log-filters .log-mode-sel option[value="live"]{color:#86aad4}
+.log-panel>.log-filters .log-mode-sel option[value="real"]{color:#d9949c}
+.log-panel>.log-filters .log-side-sel option[value="buy"]{color:#f07c86}
+.log-panel>.log-filters .log-side-sel option[value="sell"]{color:#6ea8f5}
 /* #4622 차트 호버 조건식 — 헤더 1줄 + [A]/[B]/[C]/[D] 1줄 1조건 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 */
 .ce-chart-hover .ce-cond-row{margin-top:2px}
 .ce-chart-hover .ce-cond-head{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
@@ -15721,7 +15710,7 @@ function renderAcctPanel(s){
   const posDry = (showM === "dry") ? ((((s && s.tables_by_mode) || {}).dry || {}).positions
       || (normMode((s && s.mode) || mode) === "dry" ? ((s && s.positions) || []) : [])) : [];
   const evalLabs = [];
-  posDry.forEach(p => { const lb = evalBasis(p); if (lb && evalLabs.indexOf(lb) < 0) evalLabs.push(lb); });
+  posDry.forEach(p => { const lb = evalBasis(p); if (lb && !EVAL_BADGE_HIDE.has(lb) && evalLabs.indexOf(lb) < 0) evalLabs.push(lb); });
   const evalNote = evalLabs.length
     ? ` <span class="eval-src" title="요약 현재가가 없는 종목은 다른 시세·평단으로 평가했습니다">${esc(evalLabs.join(" · "))}</span>` : "";
   const unreal = a.unrealized, sv = a.stock_value;
@@ -16658,6 +16647,8 @@ function groupAction(act){
 /* ---------- 표 ---------- */
 function normMode(m){ const t = String(m || "").toLowerCase(); if (t === "real" || t === "live-real") return "real"; if (t === "live" || t === "live-paper" || t === "paper") return "live"; return "dry"; }
 function modeChipLabel(m){ return (MODES[normMode(m)] || {}).label || normMode(m); }
+/* #5728: 보유종목 표 모드 배지 축약 — 가상 연습→가상 · 모의 매매→모의 · 실전 매매→실전 */
+function modeChipShort(m){ return ({dry:"가상", live:"모의", real:"실전"})[normMode(m)] || normMode(m); }
 /* §14 모드 필터 — 보유종목·종목별 실현손익·체결내역 세 표가 함께 쓰는 필터 (초기 전체 · localStorage 유지) */
 const TBLF = {mode: (() => { try { const v = localStorage.getItem("kisDashTableMode"); return ["all","dry","live","real"].includes(v) ? v : "all"; } catch(e){ return "all"; } })()};
 const TBLF_LABEL = {all:"전체", dry:"가상 내역만", live:"모의 내역만", real:"실전 내역만"};
@@ -16678,8 +16669,11 @@ function tblRowsFor(s, kind){
   return rows;
 }
 function paintTblFilter(){
-  document.querySelectorAll("#tblModeFilter button").forEach(b => b.classList.toggle("on", b.dataset.tm === TBLF.mode));
-  /* #4099: 필터 중복 문구 제거 — 선택 상태는 [전체][가상][모의][실전] 버튼의 .on 으로만 보여 준다. */
+  const sel = $("tblModeFilter"); if (!sel) return;
+  if (!["all","dry","live","real"].includes(TBLF.mode)) TBLF.mode = "all";
+  sel.value = TBLF.mode;
+  sel.style.color = ({all:"#aab6c5", dry:"#7fbfa6", live:"#86aad4", real:"#d9949c"})[TBLF.mode] || "#c3cddb";
+  /* #4099· #5662: 필터는 드롭다운 선택값 하나로 표시한다. */
 }
 function setTblFilter(m){
   TBLF.mode = ["all","dry","live","real"].includes(m) ? m : "all";
@@ -16687,7 +16681,10 @@ function setTblFilter(m){
   paintTblFilter();
   if (typeof state !== "undefined" && state){ renderPositions(state); renderFills(state); renderSymbolPnl(state); }
 }
-document.querySelectorAll("#tblModeFilter button").forEach(b => { b.onclick = () => setTblFilter(b.dataset.tm); });
+(function(){
+  const sel = $("tblModeFilter");
+  if (sel) sel.onchange = () => setTblFilter(sel.value);
+})();
 paintTblFilter();
 /* #3465·#3474·#3476·#3479: 상단 표 탭 개수 표기 — 99 이상은 99+ 상한(폭 고정 유지) */
 function midCntText(v){ const n = Number(v) || 0; return n > 99 ? "99+" : String(n); }
@@ -16704,9 +16701,15 @@ function evalBasis(p){
   if (!s) return p.current ? "" : "평단 기준";
   return EVAL_SRC_SHORT[s] || "";
 }
+/* #5728: 호가 기준·캐시 기준 배지는 표에서 제거하고 종목명 호버 툴팁으로만 준다 */
+const EVAL_BADGE_HIDE = new Set(["호가 기준", "캐시 기준"]);
+function evalBasisNote(p){
+  const lb = evalBasis(p);
+  return (lb && EVAL_BADGE_HIDE.has(lb)) ? (EVAL_SRC_TITLE[lb] || lb) : "";
+}
 function evalBasisBadge(p){
   const lb = evalBasis(p);
-  if (!lb) return "";
+  if (!lb || EVAL_BADGE_HIDE.has(lb)) return "";
   return ` <span class="eval-src" title="${esc(EVAL_SRC_TITLE[lb] || lb)}">${esc(lb)}</span>`;
 }
 
@@ -16735,15 +16738,14 @@ function renderPositions(s){
     ? ` <span class="ca-badge" title="권리 이벤트(액면분할·권리락 등) 의심${p.corp_action_gap_pct != null ? ` · ${esc(p.corp_action_gap_pct)}%` : ""}${p.corp_action_reason ? " · " + esc(p.corp_action_reason) : ""} — 이 종목만 자동 손절·추가매수·매도 보류 중">권리 확인 중</span>`
       + `<button class="ca-rel" data-code="${esc(p.code)}" data-name="${esc(p.name || "")}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
     : "";
-  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 · #3828 평가가 폴백 배지는 해당 종목에만 */
+  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 · #3828 평가가 폴백 배지는 해당 종목에만 · #5728 호가·캐시 기준은 툴팁만 */
+  const nmB = p => evalBasisNote(p) ? `<b title="${esc(evalBasisNote(p))}">${esc(p.name||"—")}</b>` : `<b>${esc(p.name||"—")}</b>`;
   const nameCell = p => p.corp_action_hold
-    ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${evalBasisBadge(p)}${caBadge(p)}</td>`
-    : (evalBasis(p)
-      ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${evalBasisBadge(p)}</td>`
-      : `<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>`);
+    ? `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}${caBadge(p)}</td>`
+    : `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>`;
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipLabel(p.mode || md))}</span></td>
+      <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipShort(p.mode || md))}</span></td>
       ${nameCell(p)}
       <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략")}</td>
       <td class="num">${n(p.qty)}주</td>
@@ -16931,9 +16933,11 @@ function strategyNameFor(it, side, group){
 }
 function stratChip(kind, name, title){
   const x = STRAT_LIB[kind] || STRAT_LIB.swing;
-  const nm = String(name || "").trim();
+  const rawNm = String(name || "").trim();
+  /* #5728: 수동 매매·수동 매수·수동 매도 배지는 '수동'으로 간결하게 (전체 이름은 툴팁에 유지) */
+  const nm = /^수동(?:\s*(?:매매|매수|매도))?$/.test(rawNm) ? "수동" : rawNm;
   // #4768: `.sb-name` 말줄임으로 잘려도 툴팁에는 전체 이름이 보이게 한다
-  const tip = nm ? (title ? title + " · " + nm : nm) : (title || x[0]);
+  const tip = rawNm ? (title ? title + " · " + rawNm : rawNm) : (title || x[0]);
   return `<span class="sb ${x[1]} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
 }
 function logStratName(body){
@@ -17401,8 +17405,10 @@ function tlRow(it, showDate){
     const f = it.fill;
     const isSell = f.side === "sell";
     const ret = fillRetPct(f);
-    /* #4622 EZTP 정본 체결 로그 — 1줄: 종목명 매수/매도 체결 (N주) + (매도) 수익률 / 2줄: (전략명)
-       3줄(매도·매수전략 있을 때): 얇은 테두리 배지 매수전략 + N주 / 4줄(평단 있을 때): 평단 N 기준 */
+    /* #5762~#5767 체결 로그 2줄 정본 —
+       1줄: ● {전략명} {매수|매도} (수동이면 `수동 매수`/`수동 매도`)
+       2줄: {종목명} {수량}주 {가격}원 (+ 매도 실현손익 {수익률}% {수익금액}원)
+       기존 4줄의 (전략명)·[수동] 10주·평단 기준 줄은 본문에서 빼고 title 툴팁에만 남긴다 */
     const qtyTxt = n(f.qty) + "주";
     const retTxt = isSell ? pct(ret) : "";
     const strat = f.strategy || rowStrategy(f.code, f.reason);
@@ -17420,19 +17426,22 @@ function tlRow(it, showDate){
     const tip = [tlTimeLabel(it), modeNm, sideLbl, name, `${sLab} ${sName}`, detail,
                  (isSell ? `수익률 ${retTxt} · 수익금 ${signedWon(f.pnl)}` : ""),
                  (isSell && buyStrat ? `매수전략 ${buyStrat}` : ""), avgTxt, "클릭하면 이 종목 차트로 바뀝니다"].filter(Boolean).join(" · ");
-    /* #5303~#5305: 매수·매도 단가를 본문 1줄에 바로 표시 (0/없으면 깨짐 없이 생략 · 툴팁의 @단가원·금액원은 그대로) */
+    /* #5764·#5767: 1줄 전략명 + 매수/매도 — 수동은 `수동 매수`·`수동 매도`로 표기 */
+    const manualTag = (strat === "manual" || /^수동/.test(String(sName || "")));
+    const stratLbl = manualTag ? "수동" : (sName || "이전 기록");
+    const head = `<span class="tl-line tl-head"><span class="tl-strat-nm">${esc(stratLbl)}</span><span class="tl-act">${esc(sideLbl)}</span>` +
+      modeBadge(it.mode) + `</span>`;
+    /* #5767: 2줄 종목명 수량주 가격원 (+ 매도 실현손익 수익률% 수익금액원) */
     const pxVal = Number(f.price) || 0;
-    const pxTxt = pxVal > 0 ? `· ${n(pxVal)}원` : "";
-    const head = `<span class="tl-line tl-head"><b class="tl-name">${esc(name)}</b><span class="tl-act">${esc(sideLbl)} 체결</span><span class="tl-qty">(${esc(qtyTxt)})</span>` +
-      (pxTxt ? `<span class="tl-px num">${esc(pxTxt)}</span>` : "") +
-      (isSell ? `<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` : "") + modeBadge(it.mode) + `</span>`;
-    const buyLine = (isSell && buyStrat)
-      ? `<span class="tl-buyline"><span class="tl-bstrat" title="매수전략 ${esc(buyStrat)}">${esc(buyStrat)}</span><span class="tl-bqty">${esc(qtyTxt)}</span></span>` : "";
+    const pxAmt = pxVal > 0 ? `<span class="tl-px num">${esc(n(pxVal) + "원")}</span>` : "";
+    const retBlock = isSell
+      ? (`<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` + (f.pnl != null ? `<span class="tl-pnl num ${cls(f.pnl)}">${esc(signedWon(f.pnl))}</span>` : ""))
+      : "";
+    const line2 = `<span class="tl-line tl-head2"><b class="tl-name">${esc(name)}</b><span class="tl-qty">${esc(qtyTxt)}</span>${pxAmt}${retBlock}</span>`;
     return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}${dateCls}" data-code="${esc(f.code || "")}" data-side="${isSell ? "sell" : "buy"}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
       `<span class="tl-t">${tlTimeCell(it, showDate)}</span>` +
       `<span class="tl-dot" aria-hidden="true"></span>` +
-      `<span class="tl-body">${head}<span class="tl-detail">(${esc(sName)})</span>${buyLine}` +
-      (avgTxt ? `<span class="tl-avg">${esc(avgTxt)}</span>` : "") + `</span></div>`;
+      `<span class="tl-body">${head}${line2}</span></div>`;
   }
   const lst = logStrategy(it.body);
   const lsnm = logStratName(it.body);
@@ -17552,7 +17561,8 @@ function renderLogs(s){
   let html = "";
   if (tab === "trade"){
     /* #5306: 체결 탭 — 오늘(KST)/전체 기간 토글(기본 오늘) · 날짜가 바뀌는 곳마다 날짜 구분선
-       오늘 체결이 0건이어도 빈 화면 혼선 없이 `오늘 0건 · 전체 보기` 안내를 보여 준다 */
+       오늘 체결이 0건이어도 빈 화면 혼선 없이 `오늘 0건 · 전체 보기` 안내를 보여 준다
+       #5643: 오늘 보기는 날짜가 하나뿐이라 상단 날짜 구분 줄을 그리지 않는다(전체 보기만 유지) */
     const allTrade = tradeFills.slice().sort(logNewestCmp);
     const _lday = LOGW.day === "all" ? "all" : "today";
     const todayStr = kstTodayStr();
@@ -17563,7 +17573,7 @@ function renderLogs(s){
       let prevD = null;
       html = dayList.map(it => {
         const d = tlDateKey(it);
-        const sep = (d && d !== prevD) ? tlDateSep(d) : "";
+        const sep = (_lday === "all" && d && d !== prevD) ? tlDateSep(d) : "";
         prevD = d || prevD;
         return sep + tlRow(it, false);
       }).join("");
@@ -17630,32 +17640,44 @@ function showLogTab(t){
 }
 document.querySelectorAll("#logTabs button").forEach(b => { b.onclick = () => showLogTab(b.dataset.lg); });
 document.querySelectorAll("#logTabs button").forEach(b => b.classList.toggle("on", b.dataset.lg === LOGW.tab));
-/* #2177·#2189: 모드별 필터 버튼 */
+/* #2177·#2189 → #5656: 모드별 필터 드롭다운 (전체 / 가상 / 모의 / 실전) */
+function paintLogModeSel(){
+  const sel = $("logModeTabs"); if (!sel) return;
+  if (!["all", "dry", "live", "real"].includes(LOGW.mode)) LOGW.mode = "all";
+  sel.value = LOGW.mode || "all";
+  sel.style.color = ({all:"#aab6c5", dry:"#7fbfa6", live:"#86aad4", real:"#d9949c"})[LOGW.mode] || "#c3cddb";
+}
 function showLogMode(m){
   LOGW.mode = ["all", "dry", "live", "real"].includes(m) ? m : "all";
   try { localStorage.setItem("kisDashLogMode", LOGW.mode); } catch(e){}
-  document.querySelectorAll("#logModeTabs button").forEach(b => b.classList.toggle("on", b.dataset.lm === LOGW.mode));
+  paintLogModeSel();
   LOGW.ready = false; LOGW.lastTotal = null; LOGW.newCount = 0; paintNewLogsBtn();
   renderLogs(state || {});
 }
-document.querySelectorAll("#logModeTabs button").forEach(b => {
-  if (!["all", "dry", "live", "real"].includes(LOGW.mode)) LOGW.mode = "all";
-  b.classList.toggle("on", b.dataset.lm === (LOGW.mode || "all"));
-  b.onclick = () => showLogMode(b.dataset.lm);
-});
-/* #4622 체결 탭 둘째 줄 전체·매수·매도 알약 필터 */
+(function(){
+  paintLogModeSel();
+  const sel = $("logModeTabs");
+  if (sel) sel.onchange = () => showLogMode(sel.value);
+})();
+/* #4622 → #5656 체결 탭 둘째 줄 방향 필터 드롭다운 (전체/매수/매도) */
+function paintLogSideSel(){
+  const sel = $("logSideTabs"); if (!sel) return;
+  if (!["all", "buy", "sell"].includes(LOGW.side)) LOGW.side = "all";
+  sel.value = LOGW.side || "all";
+  sel.style.color = ({all:"#c3cddb", buy:"#f07c86", sell:"#6ea8f5"})[LOGW.side] || "#c3cddb";
+}
 function showLogSide(s){
   LOGW.side = ["all", "buy", "sell"].includes(s) ? s : "all";
   try { localStorage.setItem("kisDashLogSide", LOGW.side); } catch(e){}
-  document.querySelectorAll("#logSideTabs button").forEach(b => b.classList.toggle("on", b.dataset.ls === LOGW.side));
+  paintLogSideSel();
   LOGW.ready = false; LOGW.lastTotal = null; LOGW.newCount = 0; paintNewLogsBtn();
   renderLogs(state || {});
 }
-document.querySelectorAll("#logSideTabs button").forEach(b => {
-  if (!["all", "buy", "sell"].includes(LOGW.side)) LOGW.side = "all";
-  b.classList.toggle("on", b.dataset.ls === LOGW.side);
-  b.onclick = () => showLogSide(b.dataset.ls);
-});
+(function(){
+  paintLogSideSel();
+  const sel = $("logSideTabs");
+  if (sel) sel.onchange = () => showLogSide(sel.value);
+})();
 /* #5306 체결 탭 오늘/전체 기간 토글 — 버튼에 오늘·전체 건수를 함께 표시 */
 function paintLogDayTabs(todayN, allN){
   const set = (k, label, cnt) => {
