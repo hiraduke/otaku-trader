@@ -13911,6 +13911,8 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
               <div class="ce-ex-list" id="ceExList"></div>
               <div class="ce-ex-foot"><span id="ceExFoot">봉을 받은 0종목에서 찾음</span></div>
             </div>
+            <!-- #6403 대표님 att 1168 캔들 호버 정보창 — 타점 차트 좌측 상단(캔들 가림)에서 우측 수식 패널의 '찾은 예시' 아래 빈 공간으로 이동 · 좁은 화면(≤1400px)에서는 JS(ceSyncHoverHost)가 차트 상자 안 오버레이로 되돌린다 -->
+            <div class="ce-chart-hover" id="ceChartHover"></div>
           </div>
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
@@ -13935,10 +13937,7 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
             <div class="ce-chart-note" id="ceChartNote" hidden></div>
             <!-- #5553·#5566 att 971 — 조건식이 쓰는 지표선 표시/해제 칩 (선이 없으면 숨김) -->
             <div class="ce-chart-lines" id="ceChartLines" hidden></div>
-            <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas>
-              <!-- #3995 캔들 호버 요약 바 — 차트 아래에서 차트 좌측 상단(찾은 예시 있던 자리)으로 이동 -->
-              <div class="ce-chart-hover" id="ceChartHover"></div>
-            </div>
+            <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas></div>
           </div><!-- /ceChartWrap -->
           </div><!-- /ceEz3 -->
           <div class="se-err" id="ceError" hidden></div>
@@ -15445,6 +15444,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #3564 하단 안내줄 제거 — 봉 호버 정보가 없을 때는 줄 자체를 감춘다(호버 시에만 표시) */
 .ce-chart-hover:empty{display:none}
 .ce-chart-hover:has(.ph-hint){display:none}
+/* #6403 대표님 att 1168 — 타점 차트 호버 정보창을 차트 좌측 상단(캔들 가림)에서 우측 수식 패널의 '찾은 예시' 아래 빈 공간으로 이동 · 호버 중에만 흐름에 나타나고(비어 있으면 :empty 로 숨김) 차트는 건드리지 않는다 · 선 높이는 1440×900 에서도 조건 9줄이 스크롤 없이 들어가게 조금 줄인다 */
+.ce-ez3 > .ce-ez3-formula > .ce-chart-hover{position:static;left:auto;top:auto;flex:0 0 auto;min-height:0;align-self:stretch;max-width:calc(100% - 16px);max-height:none;margin:0 8px 6px;padding:2px 8px;background:#0e141c;box-shadow:none;line-height:1.35}
+.ce-ez3 > .ce-ez3-formula > .ce-chart-hover .ce-cond-it{line-height:1.35}
+.ce-ez3 > .ce-ez3-formula:has(> .ce-chart-hover:not(:empty)) > .ce-ex-card{margin-bottom:0}
 /* #3564 조건 카드 컴팩트 — 머리줄(그립·[A]·켜짐·×)을 카드 오른쪽 위로 겹치고 2단 입력줄 높이를 19px 로 줄여 1440×900 에서도 A~E 5줄과 확장된 타점 차트가 함께 보이게 한다 */
 /* #3564 레거시 A~E 카드는 열 폭을 고정(항목 1fr·값 72px·연산자 66px)해 폰트가 달라도 5장 열 좌표·폭이 정확히 같게 유지한다 */
 .ce-2grid.ce-leg2{grid-template-columns:14px 68px 52px minmax(110px,1fr) 30px 72px 66px;max-width:560px}
@@ -25602,9 +25605,18 @@ function ceScheduleChart(ms){
   clearTimeout(CECH.timer);
   CECH.timer = setTimeout(() => { try { ceRunChart(); } catch(e){} }, ms == null ? 320 : ms);
 }
+/* #6403 호버 정보창 자리 — 넓은 화면(>1400px)에서는 우측 수식 패널의 '찾은 예시' 아래, 좁은 화면(≤1400px, 한 열 스택)에서는 예전처럼 타점 차트 상자 안 좌측 상단 오버레이 */
+function ceSyncHoverHost(){
+  const hv = $("ceChartHover"), box = $("ceChartBox"), foot = $("ceEzFoot");
+  if (!hv || !box || !foot) return;
+  const narrow = !!(window.matchMedia && window.matchMedia("(max-width:1400px)").matches);
+  const host = narrow ? box : foot;
+  if (hv.parentElement !== host || (host === foot && foot.lastElementChild !== hv)) host.appendChild(hv);
+}
 (function initCeChartEvents(){
   const cv = $("ceChart"), info = $("ceChartHover"), box = $("ceChartBox");
   if (!cv || !box || !info) return;
+  ceSyncHoverHost();
   cv.style.cursor = "crosshair";
   bindSimChartEvents(cv, box, info, CECH, {
     draw: drawCeChart, hint: ceChartHint(), hoverHtml: ceChartHoverHtml,
@@ -25634,7 +25646,7 @@ function ceScheduleChart(ms){
     const b = ev.target && ev.target.closest ? ev.target.closest("[data-excode]") : null;
     if (b) cePickExample(b.dataset.excode);
   });
-  window.addEventListener("resize", () => { try { ceScheduleAlign(); } catch(e){} });
+  window.addEventListener("resize", () => { try { ceSyncHoverHost(); } catch(e){} try { ceScheduleAlign(); } catch(e){} });
 })();
 
 async function populatePrevSymbols(){
@@ -32382,6 +32394,7 @@ function sfEnsurePreviewBox(){
   box.id = "sfPrevBox"; box.className = "sf-prevbox";
   box.innerHTML = `<div class="ce-formula-h"><span>미리보기</span><span class="preview-side" id="cePreviewSide"></span></div><div id="ceSentence"></div>`;
   foot.appendChild(box);
+  try { ceSyncHoverHost(); } catch(e){}   /* #6403 호버 정보창은 이 열의 맨 아래에 둔다 */
 }
 function sfOpenEditor(mode){
   let data;

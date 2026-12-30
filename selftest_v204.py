@@ -12225,7 +12225,7 @@ def t_cond_2row_legacy_3489_ui():
 
 
 def t_cond_layout_3995_ui():
-    print("\n[20d] #3995 조건식 탭 재배치 — '찾은 예시'(차트 좌측 상단 → 우측 수식 패널 아래) · 캔들 호버 요약 바(차트 아래 → 타점 차트 좌측 상단)")
+    print("\n[20d] #3995·#6403 조건식 탭 재배치 — '찾은 예시'(차트 좌측 상단 → 우측 수식 패널 아래) · 캔들 호버 요약 바(차트 좌측 상단 → 우측 수식 패널의 '찾은 예시' 아래 · 390px 은 차트 안 오버레이 유지)")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
@@ -12250,6 +12250,8 @@ def t_cond_layout_3995_ui():
             exInsideFoot: !!(foot && ex && foot.contains(ex)),
             hvParent: hv && hv.parentElement ? hv.parentElement.id : '',
             hvInBox: !!(box && hv && box.contains(hv)),
+            hvInFoot: !!(foot && hv && foot.contains(hv)),
+            hvAfterEx: !!(ex && hv && hv.getBoundingClientRect().top >= ex.getBoundingClientRect().bottom - 1),
             hvDisplay: hv ? getComputedStyle(hv).display : '', hvText: (hv || {}).innerText || '',
             hvOverflow: hv ? (hv.scrollHeight - hv.clientHeight) : 0, hvWOverflow: hv ? (hv.scrollWidth - hv.clientWidth) : 0,
             colScroll: foot ? (foot.scrollHeight - foot.clientHeight) : 0,
@@ -12287,10 +12289,10 @@ def t_cond_layout_3995_ui():
               and m["ex"]["b"] <= m["foot"]["b"] + 1 and m["ex"]["t"] >= m["formula"]["b"] - 1
               and m["ex"]["h"] >= 20 and m["colScroll"] <= 1 and m["docOv"] == 0 and not errors,
               str({k: m[k] for k in ("exParent", "exInChart", "ex", "formula", "foot", "colScroll", "docOv")})[:320])
-        check("#3995 1440px 호버 전 — 캔들 호버 요약 바(#ceChartHover)는 차트 상자(#ceChartBox) 안에 있고 비어 있을 땐 숨김 · 찾은 예시 기본 접힘(접힌 요약 배지)",
-              m["hvInBox"] and m["hvParent"] == "ceChartBox" and m["hvDisplay"] == "none"
+        check("#3995·#6403 1440px 호버 전 — 캔들 호버 요약 바(#ceChartHover)는 우측 수식 패널(#ceEzFoot)의 '찾은 예시' 아래에 있고 비어 있을 땐 숨김 · 찾은 예시 기본 접힘(접힌 요약 배지)",
+              (not m["hvInBox"]) and m["hvInFoot"] and m["hvParent"] == "ceEzFoot" and m["hvDisplay"] == "none"
               and m["exFolded"] and m["exListH"] == 0 and m["exBtn"] == "펼치기" and m["exTitle"].startswith("찾은 예시 "),
-              str({k: m[k] for k in ("hvParent", "hvDisplay", "exFolded", "exListH", "exBtn", "exTitle")})[:260])
+              str({k: m[k] for k in ("hvParent", "hvInBox", "hvInFoot", "hvDisplay", "exFolded", "exListH", "exBtn", "exTitle")})[:260])
         # 접기/펼치기 유지 — 접힌 배지 클릭으로 펼침, 접기 버튼으로 다시 접힘
         pg.click("#ceExHead"); time.sleep(0.4)
         eo = pg.evaluate(MEAS)
@@ -12304,17 +12306,20 @@ def t_cond_layout_3995_ui():
         check("#3995 '찾은 예시' 다시 접힘 — 목록 숨김(exListH 0) · 버튼 '펼치기' · 우측 패널 아래 위치 유지",
               ef["exFolded"] and ef["exListH"] == 0 and ef["exBtn"] == "펼치기" and ef["exParent"] == "ceEzFoot",
               str({k: ef[k] for k in ("exFolded", "exListH", "exBtn", "exParent")}))
-        # 캔들 호버 — 요약 바가 차트 좌측 상단(찾은 예시 있던 자리)에 뜨고 차트 상자 밖으로 나가지 않음
+        # 캔들 호버 — 요약 바가 차트를 가리지 않고 우측 수식 패널의 '찾은 예시' 아래 빈 공간에 뜬다(#6403)
         r = pg.evaluate("(() => { const b = document.getElementById('ceChart').getBoundingClientRect(); return {l: b.left, t: b.top, w: b.width, h: b.height}; })()")
         pg.mouse.move(r["l"] + r["w"] * 0.62, r["t"] + r["h"] * 0.55); time.sleep(0.7)
         hv = pg.evaluate(MEAS)
-        check("#3995 1440px 캔들 호버 — 요약 바(날짜·시/고/저/종·거래량·대금)가 타점 차트 좌측 상단에 뜸 · 차트 상자 안(밖으로 잘림 0 · 가로 넘침 0)",
+        check("#3995·#6403 1440px 캔들 호버 — 요약 바(날짜·시/고/저/종·거래량·대금)가 타점 차트를 가리지 않고 우측 수식 패널의 찾은 예시 아래 빈 공간에 뜸 · 패널 안(밖으로 잘림 0 · 가로·세로 넘침 0) · 차트 상자는 그대로",
               hv["hvDisplay"] != "none" and len(hv["hvText"]) > 10 and ("시 " in hv["hvText"]) and ("거래량" in hv["hvText"]) and ("대금" in hv["hvText"])
-              and hv["box"] and hv["hv"]
-              and hv["hv"]["l"] - hv["box"]["l"] <= 24 and hv["hv"]["t"] - hv["box"]["t"] <= 24
-              and hv["hv"]["l"] >= hv["box"]["l"] - 1 and hv["hv"]["r"] <= hv["box"]["r"] + 1
-              and hv["hv"]["t"] >= hv["box"]["t"] - 1 and hv["hv"]["b"] <= hv["box"]["b"] + 1 and hv["hvWOverflow"] <= 1,
-              str({k: hv[k] for k in ("hv", "box", "hvOverflow", "hvWOverflow")})[:280] + " " + (hv["hvText"][:90]))
+              and hv["box"] and hv["hv"] and hv["foot"] and hv["ex"]
+              and hv["hvParent"] == "ceEzFoot" and hv["hvInFoot"] and (not hv["hvInBox"])
+              and hv["hvAfterEx"]
+              and hv["hv"]["t"] >= hv["foot"]["t"] - 1 and hv["hv"]["b"] <= hv["foot"]["b"] + 1
+              and hv["hv"]["l"] >= hv["foot"]["l"] - 1 and hv["hv"]["r"] <= hv["foot"]["r"] + 1
+              and hv["hv"]["b"] <= hv["box"]["t"] + 1
+              and hv["hvOverflow"] <= 1 and hv["hvWOverflow"] <= 1,
+              str({k: hv[k] for k in ("hvParent", "hvInBox", "hvAfterEx", "hv", "foot", "box", "ex", "hvOverflow", "hvWOverflow")})[:300] + " " + (hv["hvText"][:90]))
         pg.mouse.move(4, 4); time.sleep(0.4)
         hl = pg.evaluate(MEAS)
         check("#3995 1440px 호버 이탈 — 요약 바가 다시 숨겨짐(차트 아래 빈 줄도 남지 않음 · 표시 중일 때만 차트 위 오버레이)",
@@ -12343,12 +12348,13 @@ def t_cond_layout_3995_ui():
         r = pg.evaluate("(() => { const b = document.getElementById('ceChart').getBoundingClientRect(); return {l: b.left, t: b.top, w: b.width, h: b.height}; })()")
         pg.mouse.move(r["l"] + r["w"] * 0.62, r["t"] + r["h"] * 0.55); time.sleep(0.7)
         h390 = pg.evaluate(MEAS)
-        check("#3995 390px 캔들 호버 — 요약 바가 차트 좌측 상단에 뜨고 가로 넘침 0 · 차트 상자 안에 들어옴(화면 밖으로 나가지 않음)",
+        check("#3995·#6403 390px 캔들 호버 — 한 열 스택에서는 요약 바가 예전처럼 차트 상자 안 좌측 상단 오버레이로 뜨고 가로 넘침 0 · 차트 상자 안에 들어옴(화면 밖으로 나가지 않음)",
               h390["hvDisplay"] != "none" and len(h390["hvText"]) > 5 and ("시 " in h390["hvText"]) and h390["box"] and h390["hv"]
+              and h390["hvParent"] == "ceChartBox" and h390["hvInBox"]
               and h390["hv"]["l"] >= h390["box"]["l"] - 1 and h390["hv"]["r"] <= h390["box"]["r"] + 1
               and h390["hv"]["t"] >= h390["box"]["t"] - 1 and h390["hv"]["b"] <= h390["box"]["b"] + 1
               and h390["hvWOverflow"] <= 1 and h390["docOv"] == 0 and not errors,
-              str({k: h390[k] for k in ("hv", "box", "hvOverflow", "hvWOverflow", "docOv")})[:280])
+              str({k: h390[k] for k in ("hvParent", "hv", "box", "hvOverflow", "hvWOverflow", "docOv")})[:280])
         pg.screenshot(path=os.path.join(WORK, "cond_layout_3995_390.png"))
         pg.close()
     finally:
