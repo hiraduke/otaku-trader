@@ -6900,14 +6900,17 @@ def t_ux_upgrade():
             const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
             const calls = []; const ofn = ctx.fillText;
             ctx.fillText = (t, x, y) => { calls.push(String(t)); return ofn.call(ctx, t, x, y); };
-            drawChart(); delete ctx.fillText;
+            const oStrat = CH.showMarkerStrat;
+            CH.showMarkerStrat = false; drawChart();
+            const lblsOff = calls.filter(t => /손절|익절|수동|매도|청산/.test(t));
+            calls.length = 0; CH.showMarkerStrat = true; drawChart(); delete ctx.fillText;
             const lbls = calls.filter(t => /손절|익절|수동|매도|청산/.test(t));
             const fns = [sellMarkerLabel({reason:'손절 -4% 이탈'}), sellMarkerLabel({reason:'익절 +7%'}), sellMarkerLabel({reason:'수동 매도'})];
-            CH.data = orig; CH.view = ov; CH.modes = om; drawChart();
-            return {labels: lbls, fns};
+            CH.showMarkerStrat = oStrat; CH.data = orig; CH.view = ov; CH.modes = om; drawChart();
+            return {labels: lbls, labelsOff: lblsOff, fns};
         })()""")
-        check("#2677·#2678 차트 매도 타점(▼) 옆에 매도 사유(손절·익절·수동) 표시 — '매도' 대신 '손절' 라벨",
-              "손절" in sell_lbl["labels"] and sell_lbl["fns"] == ["손절", "익절", "수동"], str(sell_lbl)[:220])
+        check("#2677·#2678·#5789 차트 매도 타점 옆 매도 사유(손절·익절·수동) 라벨 — 기본(전략명 OFF)은 글자 0 · 전략명 체크 ON일 때만 '매도' 대신 '손절' 라벨 표시",
+              sell_lbl.get("labelsOff") == [] and "손절" in sell_lbl["labels"] and sell_lbl["fns"] == ["손절", "익절", "수동"], str(sell_lbl)[:220])
         fill_tbl = pg.evaluate("""(() => {
             const origFills = (state && state.fills) || [];
             const f = {fills:[
@@ -7100,11 +7103,12 @@ def t_ux_upgrade():
             // 1) #3954·#3958 관심종목 시세 대기/반영 안내 + flash
             const oLQ = JSON.parse(JSON.stringify(LQ.data || {})); const ob = LQ.busy; LQ.busy = true;
             LQ.data = {}; renderLeft();
-            out.waitTxt = (document.getElementById('wlLiveNote') || {}).textContent || '';
+            out.waitTxt = (typeof LQ !== 'undefined' && LQ.liveNote) || '';
             const wl0 = ((watchlist && watchlist.symbols) || [])[0] || {code: '059270'};
             LQ.data = {}; LQ.data[wl0.code] = {price: 10000, change_pct: 1.23, tr_value: 5e8};
             renderLeft();
-            out.okTxt = (document.getElementById('wlLiveNote') || {}).textContent || '';
+            out.okTxt = (typeof LQ !== 'undefined' && LQ.liveNote) || '';
+            out.hdrTip = (document.getElementById('hdrWsChip') || {}).title || '';
             LQ.data[wl0.code] = {price: 10500, change_pct: 6.23, tr_value: 6e8};
             renderLeft();
             const row0 = document.querySelector('#leftList .lrow[data-code="' + wl0.code + '"] .l-px b') || document.querySelector('#leftList .lrow .l-px b');
@@ -7243,7 +7247,8 @@ def t_ux_upgrade():
             return out;
         })()""")
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
-              "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"], str(pr14b)[:300])
+              "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"]
+              and "실시간 시세 반영 1/" in pr14b.get("hdrTip", ""), str(pr14b)[:300])
         check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 → #5829 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 좌우 꺾쇠 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·수량·가격) · 매도 줄(시간·실제 매도전략명·수량·가격·수익률) · 1건은 배지 없이 1줄 · Raw ISO/영문 상태/중복 표기 없음 · 꺾쇠 밖 빈 곳은 미적중 · 우측 가격축 ≥82px",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
@@ -7482,6 +7487,7 @@ def t_ux_upgrade():
             const ckBefore = ck ? ck.checked : null;
             if (ck) ck.checked = false;
             CH.showMarkerPrice = false;
+            CH.showMarkerStrat = false;   /* #5789: 기본 OFF — 캔들 위 전략명 글자 0 */
             const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
             let strokes = [], arcs = [], fills = [], txts = [], path = [];
             const oMove = ctx.moveTo, oLine = ctx.lineTo, oStr = ctx.stroke, oFill = ctx.fill, oArc = ctx.arc, oBP = ctx.beginPath, oCP = ctx.closePath, oFT = ctx.fillText, oMe = ctx.measureText, oST = ctx.strokeText;
@@ -7529,7 +7535,10 @@ def t_ux_upgrade():
             const aSell3 = baseArrows.find(a => a.dir < 0 && near(a, sell3));
             const arrowH = aBuy1 ? +(aBuy1.y1 - aBuy1.y0).toFixed(2) : null;
             const arrowW = aBuy1 ? +(aBuy1.x1 - aBuy1.x0).toFixed(2) : null;
+            const sLabelsOff = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t)).length;   /* #5789 기본 OFF — 글자 0 */
+            CH.showMarkerStrat = true; snap(); drawChart();   /* #5789 전략명 체크 ON 일 때만 글자 표시 */
             const sLabels = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t));
+            CH.showMarkerStrat = false;
             let overlap = false;
             for (let i = 0; i < sLabels.length; i++) for (let j = i + 1; j < sLabels.length; j++){
               const a = sLabels[i], c2 = sLabels[j];
@@ -7597,14 +7606,17 @@ def t_ux_upgrade():
             // 범례 — 흰 > 매수 · 빨간 < 매도 익절 · 파란 < 매도 손절 + 타점 가격 보이기 체크
             const lg = [...document.querySelectorAll('#chartLegend > span')].map(el => ({txt: el.innerText.replace(/\s+/g, ' ').trim(),
                 sw: el.querySelector('i') ? getComputedStyle(el.querySelector('i')).backgroundColor : ''}));
+            const sck = document.getElementById('chShowMarkerStrat');
             const leg = {spans: lg, titles: [...document.querySelectorAll('#chartLegend > span')].map(el => el.title || ''),
-                hasCk: !!ck, ckLabel: ck ? ck.closest('label').innerText.trim() : ''};
+                hasCk: !!ck, ckLabel: ck ? ck.closest('label').innerText.trim() : '',
+                hasStratCk: !!sck, stratLabel: sck ? sck.closest('label').innerText.trim() : '',
+                stratTitle: sck ? (sck.closest('label').title || '') : ''};
             return {dashedMk, dotArcs, dotFills, arrows: baseArrows.length, aBuy1: !!aBuy1, aSell1: !!aSell1, aBuy2: !!aBuy2, aSell3: !!aSell3,
                     buy1Col: aBuy1 ? aBuy1.col : null, sell1Col: aSell1 ? aSell1.col : null, buy2Col: aBuy2 ? aBuy2.col : null, sell3Col: aSell3 ? aSell3.col : null,
                     arrowH, arrowW, slot: +g.slot.toFixed(1),
                     sell1TipX: aSell1 ? aSell1.tipX : null, sell1Cx: G1.cx, sell1Bx1: G1.bx1, buy1TipX: aBuy1 ? aBuy1.tipX : null, buy1Cx: G1.cx, buy1Bx0: G1.bx0,
                     buy2TipX: aBuy2 ? aBuy2.tipX : null, buy2Bx0: G2.bx0, sell3TipX: aSell3 ? aSell3.tipX : null, sell3Cx: G3.cx, sell3Bx1: G3.bx1,
-                    sLabels: sLabels.map(t => t.t), sLabelCols: sLabels.map(t => ({t: t.t, col: t.col})), overlap, lblAboveWick,
+                    sLabels: sLabels.map(t => t.t), sLabelCols: sLabels.map(t => ({t: t.t, col: t.col})), overlap, lblAboveWick, sLabelsOff,
                     pUnchecked: pUnchecked.length,
                     sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
                     sellRows, buyRows, sellTxt: sellTxt.slice(0, 500), buyTxt: buyTxt.slice(0, 400),
@@ -7630,7 +7642,8 @@ def t_ux_upgrade():
               and mkz["buy2TipX"] is not None and abs(mkz["buy2TipX"] - (mkz["buy2Bx0"] - 1.25)) <= 0.6
               and mkz["sell3TipX"] is not None and abs(mkz["sell3TipX"] - (mkz["sell3Bx1"] + 1.25)) <= 0.6
               and mkz["arrowH"] is not None and 8.0 <= mkz["arrowH"] <= 13.0 and mkz["arrowW"] is not None and 6.5 <= mkz["arrowW"] <= 8.5
-              and mkz["sLabels"].count("손절 외 2") == 1 and mkz["sLabels"].count("익절") == 1 and len(mkz["sLabels"]) == 2 and not mkz["overlap"],
+              and mkz["sLabels"].count("손절 외 2") == 1 and mkz["sLabels"].count("익절") == 1 and len(mkz["sLabels"]) == 2 and not mkz["overlap"]
+              and mkz["sLabelsOff"] == 0,
               str(mkz)[:400])
         check("#5641·#5644 꺾쇠 호버 — 정보박스에 매도 3건(09:35·09:36·09:37)·매수 3건(09:31·09:32·09:33) 전부 · 배지에 해당 봉 평균가·건수·총수량(#5494~#5495) · 호버된 꺾쇠 자체 반짝임(밝기 0.55·흰 링·타이머, 호버 끝나면 정리) · 매도 라벨은 캔들 고가(꼬리) 위",
               mkz["lblAboveWick"] and mkz["sellHit"] and mkz["buyHit"]
@@ -7656,7 +7669,8 @@ def t_ux_upgrade():
               and any("◂ 손절" in x["txt"] and "92, 157, 255" in x["sw"] for x in mkz["leg"]["spans"])
               and any("익절 라벨도 빨강" in t for t in mkz["leg"]["titles"])
               and any("손절 라벨도 파랑" in t for t in mkz["leg"]["titles"])
-              and mkz["leg"]["hasCk"] and "타점 가격 보이기" in mkz["leg"]["ckLabel"], str(mkz["leg"])[:360])
+              and mkz["leg"]["hasCk"] and "타점 가격 보이기" in mkz["leg"]["ckLabel"]
+              and mkz["leg"]["hasStratCk"] and mkz["leg"]["stratLabel"] == "전략명" and "기본 꺼짐" in mkz["leg"]["stratTitle"], str(mkz["leg"])[:360])
         check("#5537~#5538 타점 가격 보이기 기본 꺼짐 — 호버 없으면 가격표 0 · 호버한 꺾쇠 옆에만 가격표 1개(매도 < 10,120원식 쉼표 표기·오른쪽 바깥 · 매수 > 왼쪽 바깥 · 꺾쇠 색과 같은 색)",
               mkz["pUnchecked"] == 0
               and len(mkz["pHover"]) == 1 and mkz["pHover"][0]["t"] == mkz["priceSellTxt"] and mkz["pHover"][0]["col"].lower() == "#5c9dff"
@@ -9155,8 +9169,8 @@ def t_ui_polish_1800():
               and 'id="chLoad"' not in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
               and "nl, ql = name.lower(), q.lower()" in open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read(),
               str(chopen)[:320])
-        check("#4992 분봉 드롭다운을 `15분` 버튼 바로 옆(오른쪽)으로 이동 · 기본 문구 `30~480 선택`",
-              chopen["q12"]["after15"] and chopen["q12"]["firstOpt"] == "30~480 선택" and chopen["q12"]["val"] == "", str(chopen.get("q12"))[:160])
+        check("#4992·#5597·#5598 분봉 드롭다운을 `15분` 버튼 바로 옆(오른쪽)으로 이동 · 기본 문구 `선택`(30~480 수치 제거 정정)",
+              chopen["q12"]["after15"] and chopen["q12"]["firstOpt"] == "선택" and chopen["q12"]["val"] == "", str(chopen.get("q12"))[:160])
         check("#5001~#5004 차트 상단 종목명·단가 글자 크기 확대 — 종목명 17px · 단가·등락률 16px(이전 14px·12.5px보다 큼) · 위치 이동 없음",
               chopen["q14"]["sym"] >= 16.5 and chopen["q14"]["px"] >= 15.5, str(chopen.get("q14"))[:120])
         # #4993~#4994 지표 라인 왼쪽 빈 구간 없이 — 여유 봉 확보·서버 여유 봉 포함
@@ -9237,9 +9251,9 @@ def t_ui_polish_1800():
         pg.evaluate("loadWatchlist()"); time.sleep(0.4)
         _hg = (wlrest.get("headGrid") or "").split()
         _rg = (wlrest.get("rowGrid") or "").split()
-        check("#5019~#5021 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 54/52/48px 일치)",
+        check("#5019~#5021·#5592·#5593 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 44/50/38px — 인라인 배지 1줄 공간 확보)",
               wlrest.get("headerTexts") == ["종목", "현재가", "전일대비", "대금"] and wlrest.get("headerAlign") == ["center", "center", "center", "center"]
-              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["54px", "52px", "48px"],
+              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["44px", "50px", "38px"],
               str({"t": wlrest.get("headerTexts"), "a": wlrest.get("headerAlign"), "hg": _hg, "rg": _rg})[:220])
         # 1280px: 로그 탭 줄·가운데 필터 줄(두 줄로 접힌 탭 아래 줄)을 잔고·수익률 '시간·일·주·월·년' 줄에 맞춤
         pg.set_viewport_size({"width": 1280, "height": 1024}); time.sleep(0.8)
@@ -9573,12 +9587,12 @@ def t_owner_feedback_1223_ui():
                         splitGone: !document.getElementById('swingBox') && !document.getElementById('scalpBox'),
                         rows: document.querySelectorAll('#leftList .lrow').length};
             })()""")
-            check("#5360 통합 목록 헤더 — 1개 목록(#wlBox) · 'N / 40 슬롯' 표시 · 전체 삭제 버튼(title 보유·자동매매 제외 안내) · 스윙/단타 섹션 없음",
+            check("#5360·#5592·#5593 통합 목록 헤더 — 1개 목록(#wlBox) · 관심종목 (N/40) 표시 · 전체 삭제 버튼(title 보유·자동매매 제외 안내) · 스윙/단타 섹션 없음 · 초록 시세 배지/슬롯 별도 행 0",
                   bool(btn_info["btn"]) and not btn_info["btn"]["hidden"] and btn_info["btn"]["text"] == "전체 삭제"
                   and btn_info["btn"]["w"] > 20 and btn_info["btn"]["h"] >= 14
                   and "관심종목 전체 삭제" in btn_info["btn"]["title"] and "보유·자동매매" in btn_info["btn"]["title"]
                   and btn_info["boxes"] == 1 and btn_info["splitGone"]
-                  and btn_info["slot"] == f"{w_before.get('ws_used')} / {w_before.get('ws_slots')} 슬롯"
+                  and btn_info["slot"] == f"({w_before.get('ws_used')}/{w_before.get('ws_slots')})"
                   and w_before.get("ws_slots") == 40 and w_before.get("ws_used") == len(uniq_codes)
                   and btn_info["rows"] == len(uniq_codes),
                   str(btn_info)[:320] + f" ws={w_before.get('ws_used')}/{w_before.get('ws_slots')} uniq={len(uniq_codes)}")
@@ -9899,9 +9913,9 @@ def t_watchlist_unified_5360_ui():
                 state = oState; watchlist = oWl; renderLeft();
                 return out;
             })()""")
-            check("#5360 실화면 — 통합 목록 1개(#wlBox) · 중복 코드(333333·555555)는 한 줄로 합침(고유 5줄) · '5 / 32 슬롯'(ws_slots 연동) · 필터 칩/탭 없음 · 전체 삭제 버튼 표시",
+            check("#5360·#5592·#5593 실화면 — 통합 목록 1개(#wlBox) · 중복 코드(333333·555555)는 한 줄로 합침(고유 5줄) · '(5/32)' 표시(ws_slots 연동) · 필터 칩/탭 없음 · 전체 삭제 버튼 표시",
                   res["boxes"] == 1 and res["rows"] == 5 and res["codes"] == ["111111", "222222", "333333", "444444", "555555"]
-                  and res["slot"] == "5 / 32 슬롯" and res["slotUsed"] == "5" and res["slotMax"] == "32"
+                  and res["slot"] == "(5/32)" and res["slotUsed"] == "5" and res["slotMax"] == "32"
                   and res["filters"] == 0 and res["clearBtn"] is True,
                   str(res)[:320])
             check("#5360 실화면 — 행 배지: 수동 pin '수동' · legacy(보호) '수동' · 후보 풀 승격 '홍인기'(전략명) · 전략명 없는 승격 '단타'(그룹명) · 풀+pin 겹침은 '수동' 우선",
@@ -9920,7 +9934,7 @@ def t_watchlist_unified_5360_ui():
                 watchlist = oWl; renderLeft();
                 return out;
             })()""")
-            check("#5360 실화면 — ws_slots 가 없으면 기본 상한 40 · '1 / 40 슬롯'", res40["slot"] == "1 / 40 슬롯", str(res40))
+            check("#5360·#5592·#5593 실화면 — ws_slots 가 없으면 기본 상한 40 · '(1/40)'", res40["slot"] == "(1/40)", str(res40))
             check("#5360 통합 UI 화면 점검 중 페이지 오류 0건", not errors, str(errors[:2])[:160])
             try: pg.close()
             except Exception: pass
@@ -10355,6 +10369,268 @@ def t_chart_ind_lines_971_975_ui():
                 jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
         except Exception:
             pass
+
+def t_ui_followup_5592_5796_ui():
+    """#5592·#5593 관심종목 상단 공간 정리 · #5597·#5598 분봉 라벨 '선택' · #5789 타점 전략명 체크(기본 OFF) · #5796·#5797 빠른주문 단일 드롭다운 [● 수동 ▾]."""
+    print("\n[15e] #5592·#5593·#5597·#5598·#5789·#5796·#5797 후속 UI 4건 — 관심종목 공간 정리 · 분봉 라벨 · 타점 전략명 체크 · 빠른주문 단일 드롭다운")
+    src = open(DASH, encoding="utf-8").read()
+    import chart_order_lines as col
+    js = col.order_lines_js()
+    css = col.order_lines_css()
+    panel = src[src.index('<aside class="col-left panel">'):src.index('id="leftSplitter"')]
+    head = panel[panel.index('<div class="panel-head left-head">'):panel.index('<div class="wl-search"')]
+    check("#5592·#5593 정적 — 관심종목 헤더 탭 줄에 관심종목 (N/40) + 후보종목 + 우측 끝 전체 삭제(#btnClearWl) · 초록 시세 배지 줄(#wlLiveRow/#wlLiveNote) 제거 · 별도 슬롯 행(left-box-head) 제거 · 상단 헤더 hover 툴팁(LQ.liveNote·applyHdrWsLiveTitle) · 행 배지 인라인 1줄 CSS",
+          'id="wlSlots"' in head and 'id="wlSlotUsed"' in head and 'id="wlSlotMax"' in head
+          and 'id="btnCand"' in head and 'id="btnClearWl" data-wl-clear="all"' in head
+          and head.index('id="wlSlots"') < head.index('id="btnCand"') < head.index('id="btnClearWl"')
+          and 'id="wlLiveRow"' not in src and 'id="wlLiveNote"' not in src and '.wl-live-row' not in src
+          and '<div class="left-box-head">' not in panel
+          and 'LQ.liveNote' in src and 'applyHdrWsLiveTitle' in src and 'el.dataset.baseTitle = el.title;' in src
+          and '#leftList .lrow .l-name{flex-direction:row;align-items:center;gap:3px;min-width:0;line-height:1.2}' in src
+          and '#leftList .lrow .l-name .l-badge-line{display:inline-flex;align-items:center;min-width:0;height:auto;margin-top:0;flex:0 0 auto}' in src
+          and '#leftList .lrow .l-name .wl-badge{font-size:12px;line-height:14px;padding:0 2px;' in src
+          and 'grid-template-columns:minmax(0,1fr) 44px 50px 38px;gap:2px' in src,
+          "")
+    check("#5597·#5598 정적 — 메인 차트 분봉 드롭다운 기본 문구 `선택`(30~480 수치 제거 정정) · 옵션 9단계 유지",
+          '<option value="">선택</option>' in src and '30~480 선택' not in src
+          and all(f'<option value="{m}m">' in src for m in (30, 60, 90, 120, 180, 240, 300, 360, 480)),
+          "")
+    check("#5789 정적 — 타점 가격 보이기 옆 `전략명` 체크박스(#chShowMarkerStrat · 기본 꺼짐 · localStorage kisDashMarkerStrat) · 기본 OFF면 캔들 위 글자 숨김(mkShowStrat) · ON일 때만 매도/매수 전략명 표시 · 호버 툴팁에는 항상 전략명·평단·수량",
+          'id="chShowMarkerStrat"' in src and 'id="chShowMarkerStrat"> 전략명</label>' in src
+          and 'id="chMkStratToggle"' in src and 'kisDashMarkerStrat' in src and 'CH.showMarkerStrat' in src
+          and 'localStorage.getItem("kisDashMarkerStrat") === "1"' in src
+          and 'const mkShowStrat = !!CH.showMarkerStrat;' in src
+          and 'if (mkShowStrat && slot > (__daily ? 3 : 9))' in src
+          and 'DCH.showMarkerStrat = CH.showMarkerStrat;' in src
+          and 'ch-strat' in src and 'chMarkerPointHtml' in src and '총 ${px(Math.round(tq))}주' in src,
+          "")
+    check("#5796·#5797 정적 — 차트 빠른주문 줄 `[● 수동 ▾]` 단일 드롭다운(#chartQuickAcctWrap: 색 점 + 수동 + ▾ + 투명 select 가상/모의/실전) · '수동:' 콜론 제거 · 색 점 초록(가상)/파랑(모의)/빨강(실전)",
+          'chartQuickAcctWrap' in js and '>수동</span>' in js and 'colq-man-caret' in js
+          and 'for="chartQuickAcct">수동:' not in js and 'colq-man-lbl" for="chartQuickAcct">수동:' not in js
+          and '.colq-man.mode-dry .colq-man-dot{background:#63e0ae' in css
+          and '.colq-man.mode-live .colq-man-dot{background:#6aa9ff' in css
+          and '.colq-man.mode-real .colq-man-dot{background:#ff6f80' in css
+          and '.colq-acct{position:absolute;inset:0;width:100%;height:100%;opacity:0;' in css,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#5592~#5797)", False, f"{type(e).__name__}: {e}")
+        return
+    errors = []
+    p = None
+    browser = None
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("() => typeof state !== 'undefined' && state && typeof watchlist !== 'undefined' && !!document.getElementById('leftList')", timeout=25000)
+        time.sleep(1.0)
+        pg.evaluate("try { localStorage.removeItem('kisDashMarkerStrat'); CH.showMarkerStrat = false; } catch(e){}")
+        # ---------- 1) #5592·#5593 실화면 — 관심종목 헤더 탭 줄 · 여분 줄 0 · 배지 인라인 1줄
+        wl_res = pg.evaluate(r"""(() => {
+            const oWl = watchlist, oLQ = JSON.parse(JSON.stringify(LQ.data)), oState = state;
+            state = Object.assign({}, oState || {}, {positions: [], plan: {qualified: [], excluded: []}});
+            const syms = [
+                {code: "111111", name: "수동핀종목", market: "KOSPI", strategy: "swing", pin: true, source: "manual"},
+                {code: "333333", name: "홍인기종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false, strategy_name: "홍인기"},
+                {code: "444444", name: "그룹종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false},
+                {code: "666666", name: "아주긴종목이름테스트입니다", market: "KOSDAQ", strategy: "swing", pin: true, source: "manual"},
+            ];
+            watchlist = {ok: true, ws_slots: 40, ws_used: 4, symbols: syms};
+            LQ.data = {"111111": {price: 10000, change_pct: 1.2}, "333333": {price: 20000, change_pct: -0.5},
+                       "444444": {price: 30000, change_pct: 0.0}, "666666": {price: 40000, change_pct: 29.9}};
+            renderLeft();
+            const r = e => { const b = e.getBoundingClientRect(); return {x: b.x, y: b.y, l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height, cy: b.top + b.height / 2}; };
+            const q = s => document.querySelector(s);
+            const head = q('.left-head'), h2 = head.querySelector('h2'), slots = q('#wlSlots');
+            const cand = q('#btnCand'), clr = q('#btnClearWl');
+            const panelEl = q('.col-left');
+            const rows = [...document.querySelectorAll('#leftList .lrow')].map(el => {
+                const nm = el.querySelector('.l-name b'), bd = el.querySelector('.l-badge-line .wl-badge');
+                const nr = r(nm), br = bd ? r(bd) : null, lr = r(el.querySelector('.l-name')), rr = r(el);
+                return {code: el.dataset.code, text: bd ? bd.textContent : '', rowH: rr.h, nameH: lr.h,
+                        cyDiff: br ? Math.abs(nr.cy - br.cy) : null, sideBySide: br ? (br.l >= nr.r - 1) : null,
+                        badgeInRow: br ? (br.l >= rr.l - 0.5 && br.r <= rr.r + 0.5 && br.t >= rr.t - 0.5 && br.b <= rr.b + 0.5) : null,
+                        nameClip: nm.scrollWidth > nm.clientWidth + 1};
+            });
+            const out = {
+                headTxt: head.innerText.replace(/\s+/g, ' ').trim(), h2Txt: h2.innerText.replace(/\s+/g, ' ').trim(),
+                slotTxt: (slots.innerText || '').trim(), slotUsed: (q('#wlSlotUsed') || {}).textContent, slotMax: (q('#wlSlotMax') || {}).textContent,
+                candTxt: cand.innerText.trim(), clrTxt: clr.innerText.trim(), clrHidden: clr.hidden,
+                sameRow: [r(h2), r(cand), r(clr)].map(x => x.cy),
+                headR: r(head).r, clrR: r(clr).r, panelR: r(panelEl).r,
+                liveRow: !!q('#wlLiveRow'), liveNote: !!q('#wlLiveNote'),
+                boxHead: !!q('#wlBox .left-box-head'), panelExtraRows: document.querySelectorAll('.col-left .wl-live-row, .col-left .wl-live').length,
+                rows,
+                hdrTip: (q('#hdrWsChip') || {}).title || '',
+                hdrBase: (q('#hdrWsChip') || {}).dataset.baseTitle || '',
+                rowHMin: Math.min(...rows.map(x => x.rowH)), rowHMax: Math.max(...rows.map(x => x.rowH)),
+            };
+            watchlist = oWl; LQ.data = oLQ; state = oState; renderLeft();
+            return out;
+        })()""")
+        check("#5592·#5593 실화면(1440) — 관심종목 패널 여분 텍스트 줄 0(#wlLiveRow·#wlLiveNote·#wlBox .left-box-head 없음) · 탭 줄 `관심종목 (4/40)` + 후보종목 + 우측 끝 전체 삭제가 같은 줄 · 슬롯 '(4/40)' · 시세 상태는 상단 헤더 툴팁(LQ.liveNote)에 붙음",
+              wl_res["liveRow"] is False and wl_res["liveNote"] is False and wl_res["boxHead"] is False and wl_res["panelExtraRows"] == 0
+              and wl_res["slotTxt"] == "(4/40)" and wl_res["slotUsed"] == "4" and wl_res["slotMax"] == "40"
+              and "관심종목 (4/40)" in wl_res["h2Txt"] and wl_res["candTxt"] == "후보종목"
+              and wl_res["clrTxt"] == "전체 삭제" and wl_res["clrHidden"] is False
+              and max(wl_res["sameRow"]) - min(wl_res["sameRow"]) <= 6
+              and wl_res["clrR"] <= wl_res["headR"] + 1 and wl_res["clrR"] >= wl_res["headR"] - 30
+              and "실시간 시세 반영 4/4 · 마지막 갱신" in wl_res["hdrTip"],
+              str({k: wl_res.get(k) for k in ("headTxt", "h2Txt", "slotTxt", "liveRow", "liveNote", "boxHead", "sameRow", "clrR", "headR", "hdrTip")})[:420])
+        check("#5592·#5593 실화면(1440) — 종목 행 4줄 모두 1줄(행 높이·이름 영역 ≤ 20px) · 수동/홍인기 배지가 종목명 오른쪽 인라인(세로 중심 차이 ≤ 4px · 행 안에 온전히) · 긴 종목명은 말줄임 처리",
+              len(wl_res["rows"]) == 4 and wl_res["rowHMax"] <= 34
+              and all(x["nameH"] <= 20 and x["sideBySide"] and x["cyDiff"] is not None and x["cyDiff"] <= 4 and x["badgeInRow"] for x in wl_res["rows"])
+              and [x["text"] for x in wl_res["rows"]] == ["수동", "홍인기", "단타", "수동"]
+              and any(x["nameClip"] for x in wl_res["rows"] if x["code"] == "666666"),
+              str(wl_res["rows"])[:420])
+        # ---------- 2) #5597·#5598 실화면 — 분봉 드롭다운 기본 문구 '선택'
+        tf_res = pg.evaluate("""(() => { const s = document.getElementById('chTfMin'); return {txt: [...s.options].map(o => o.textContent), val: s.value, title: s.title}; })()""")
+        check("#5597·#5598 실화면 — 차트 시간봉 줄 #chTfMin 1번 옵션 `선택`(30~480 수치 없음) · 옵션 9단계(30~480분) 유지 · 기본값 빈 문자열",
+              tf_res["txt"][0] == "선택" and "30~480" not in tf_res["txt"][0]
+              and tf_res["txt"][1:] == ["30분", "60분", "90분", "120분", "180분", "240분", "300분", "360분", "480분"]
+              and tf_res["val"] == "",
+              str(tf_res)[:240])
+        # ---------- 3) #5789 실화면 — 타점 전략명 체크박스 기본 OFF · 캔들 글자 0 · ON일 때만 전략명 · 호버 툴팁엔 항상
+        str_res = pg.evaluate(r"""(() => {
+            const sc = document.getElementById('chShowMarkerStrat');
+            const pc = document.getElementById('chShowMarkerPrice');
+            const lab = sc ? sc.closest('label') : null;
+            const out = {exists: !!sc, checked: sc ? sc.checked : null, label: lab ? lab.innerText.trim() : '', title: lab ? lab.title : '',
+                         priceExists: !!pc, stratState: !!CH.showMarkerStrat, ls0: localStorage.getItem('kisDashMarkerStrat'),
+                         sideBySide: false};
+            if (sc && pc){
+                const b1 = pc.closest('label').getBoundingClientRect(), b2 = lab.getBoundingClientRect();
+                out.sideBySide = Math.abs(b1.top - b2.top) <= 4 && b2.left >= b1.right - 1 && b2.right <= b1.right + 260;
+            }
+            const oCH = {data: CH.data, view: CH.view, modes: CH.modes, strats: CH.strats, hoverMarker: CH.hoverMarker, hover: CH.hover};
+            const bars = (CH.data && CH.data.bars) || [];
+            const N = bars.length; if (N < 10) { out.noBars = true; return out; }
+            const i0 = N - 30, i1 = N - 20, i2 = N - 10;
+            const d0 = bars[i0].d, d1 = bars[i1].d, d2 = bars[i2].d;
+            const dat = JSON.parse(JSON.stringify(CH.data));
+            dat.markers = {by_mode: {
+                dry: {buys: [{date: d0, ts: "2026-12-30T09:10:00", price: bars[i0].l, qty: 10, strategy: "scalp", strategy_name: "홍인기", reason: "전략매수[홍인기]"},
+                             {date: d0, ts: "2026-12-30T09:12:00", price: bars[i0].c, qty: 5, strategy: "scalp", strategy_name: "홍인기", reason: "전략매수[홍인기]"}],
+                      sells: [{date: d1, ts: "2026-12-30T10:20:00", price: bars[i1].h, qty: 10, strategy: "manual", strategy_name: "수동 매도", reason: "수동 매도"},
+                              {date: d2, ts: "2026-12-30T10:40:00", price: bars[i2].h, qty: 5, strategy: "swing", strategy_name: "익절 +7%", reason: "익절 +7%", profit_pct: 7.0}],
+                      unfilled: []},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}}};
+            CH.data = dat; CH.view = {start: Math.max(0, N - 40), count: Math.min(40, N), total: N};
+            CH.modes = {dry: true, live: true, real: true}; CH.strats = {}; CH.hoverMarker = null; CH.hover = null;
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const oFT = ctx.fillText; let txts = [];
+            ctx.fillText = function(t, x, y){ txts.push(String(t)); return oFT.apply(this, arguments); };
+            const grab = () => { txts = []; drawChart(); return txts.filter(t => /^(수동|홍인기|익절|손절|청산|매도)/.test(t)); };
+            CH.showMarkerStrat = false; sc.checked = false;
+            out.offLabels = grab();
+            sc.checked = true; sc.onchange();
+            out.onState = !!CH.showMarkerStrat; out.lsOn = localStorage.getItem('kisDashMarkerStrat');
+            out.onLabels = grab();
+            out.onTexts = txts.filter(t => /^(수동|홍인기)/.test(t));
+            sc.checked = false; sc.onchange();
+            out.offState = !!CH.showMarkerStrat; out.lsOff = localStorage.getItem('kisDashMarkerStrat');
+            out.offLabels2 = grab();
+            ctx.fillText = oFT;
+            const buyHover = chMarkerPointHtml({date: d0, side: "buy"});
+            const sellHover = chMarkerPointHtml({date: d1, side: "sell"});
+            out.buyHover = buyHover.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            out.sellHover = sellHover.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            out.geomSlot = CH._geom ? +CH._geom.slot.toFixed(2) : null;
+            CH.data = oCH.data; CH.view = oCH.view; CH.modes = oCH.modes; CH.strats = oCH.strats; CH.hoverMarker = null;
+            CH.showMarkerStrat = false; sc.checked = false; try { localStorage.removeItem('kisDashMarkerStrat'); } catch(e){}
+            drawChart();
+            return out;
+        })()""")
+        str_problems = [k for k in ("offLabels", "onLabels", "onTexts") if k not in str_res]
+        check("#5789 실화면 — `타점 가격 보이기` 바로 옆에 `전략명` 체크박스 · 기본 꺼짐(CH.showMarkerStrat=false · localStorage 없음) · 켜면 kisDashMarkerStrat='1' · 끄면 '0'",
+              str_res.get("exists") and str_res.get("checked") is False and str_res.get("label") == "전략명"
+              and "기본 꺼짐" in str_res.get("title", "") and str_res.get("sideBySide")
+              and str_res.get("priceExists") and str_res.get("stratState") is False and str_res.get("ls0") is None
+              and str_res.get("onState") is True and str_res.get("lsOn") == "1"
+              and str_res.get("offState") is False and str_res.get("lsOff") == "0",
+              str({k: str_res.get(k) for k in ("exists", "checked", "label", "title", "sideBySide", "stratState", "ls0", "onState", "lsOn", "offState", "lsOff")})[:420])
+        check("#5789 실화면 — 기본 OFF면 캔들 위 전략명 글자 0 · ON일 때만 차트에 전략명(`홍인기 외 1` 매수 · `수동`/`익절` 매도) 표시 · 다시 OFF면 0 — 호버 툴팁(#5829 1줄 · 복수 건 배지)은 꺼져 있어도 항상 전략명과 수량·평단을 표시",
+              str_res.get("offLabels") == [] and str_res.get("offLabels2") == []
+              and len(str_res.get("onLabels") or []) >= 2 and any(x.startswith("홍인기") for x in (str_res.get("onTexts") or []))
+              and any(x.startswith("수동") for x in (str_res.get("onLabels") or []))
+              and any(x.startswith("익절") for x in (str_res.get("onLabels") or []))
+              and "홍인기" in str_res.get("buyHover", "") and "평균" in str_res.get("buyHover", "") and "총 15주" in str_res.get("buyHover", "")
+              and "수동" in str_res.get("sellHover", "") and "10주" in str_res.get("sellHover", "") and "원" in str_res.get("sellHover", ""),
+              str({k: str_res.get(k) for k in ("offLabels", "onLabels", "onTexts", "buyHover", "sellHover", "geomSlot")})[:460])
+        # ---------- 4) #5796·#5797 실화면 — 차트 빠른주문 줄 [● 수동 ▾] 단일 드롭다운
+        pg.evaluate("try { if (typeof ChartOrderLines !== 'undefined' && ChartOrderLines._fillQuick) ChartOrderLines._fillQuick(true); } catch(e){}")
+        pg.wait_for_function("() => !!document.getElementById('chartQuickBar') && !!document.getElementById('chartQuickAcct')", timeout=15000)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode === 'dry'", timeout=15000)
+        time.sleep(0.45)
+        q0 = pg.evaluate(r"""(() => {
+            const bar = document.getElementById('chartQuickBar'), wrap = document.getElementById('chartQuickAcctWrap');
+            const sel = document.getElementById('chartQuickAcct');
+            const dot = wrap.querySelector('.colq-man-dot');
+            const first = bar ? bar.firstElementChild : null;
+            const br = bar.getBoundingClientRect(), sr = sel.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+            return {firstIsWrap: !!(first && first.id === 'chartQuickAcctWrap'),
+                    tag: wrap.tagName + '/' + sel.tagName, selects: wrap.querySelectorAll('select').length, buttons: wrap.querySelectorAll('button').length,
+                    label: (wrap.querySelector('.colq-man-lbl') || {}).innerText || '',
+                    caret: (wrap.querySelector('.colq-man-caret') || {}).innerText || '',
+                    dotBg: getComputedStyle(dot).backgroundColor, cls: wrap.className,
+                    opts: [...sel.options].map(o => [o.value, o.textContent]), val: sel.value,
+                    selOpacity: getComputedStyle(sel).opacity, selOver: sr.x <= wr.x + 1.5 && sr.right >= wr.right - 1.5 && sr.y <= wr.y + 1.5 && sr.bottom >= wr.bottom - 1.5,
+                    barTxt: bar.innerText.replace(/\s+/g, ' ').trim(), hasColon: bar.innerText.indexOf('수동:') >= 0,
+                    inBar: sr.x >= br.x - 0.5 && sr.right <= br.right + 0.5, docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth};
+        })()""")
+        check("#5796·#5797 실화면(1440) — #chartQuickBar 첫 자식이 단일 드롭다운 `[● 수동 ▾]`: '수동:' 글자·콜론 없음 · 색 점 초록(가상) · '수동' + ▾ · select 1개(가상/모의/실전)가 버튼 전체를 덮음 · 줄 안·화면 안 · 가로 넘침 0",
+              q0["firstIsWrap"] and q0["selects"] == 1 and q0["buttons"] == 0
+              and q0["label"] == "수동" and q0["caret"] == "▾" and not q0["hasColon"] and "수동:" not in q0["barTxt"]
+              and q0["dotBg"] == "rgb(99, 224, 174)" and "mode-dry" in q0["cls"]
+              and q0["opts"] == [["dry", "가상"], ["live", "모의"], ["real", "실전"]] and q0["val"] == "dry"
+              and q0["selOpacity"] == "0" and q0["selOver"] and q0["inBar"]
+              and q0["docSw"] == q0["docCw"] == 1440,
+              str(q0)[:460])
+        pg.select_option("#chartQuickAcct", "live")
+        pg.wait_for_function("state && state.mode === 'live'", timeout=15000)
+        time.sleep(0.4)
+        q1 = pg.evaluate(r"""(() => { const wrap = document.getElementById('chartQuickAcctWrap'), sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, cls: wrap.className, dotBg: getComputedStyle(wrap.querySelector('.colq-man-dot')).backgroundColor,
+                    lbl: (wrap.querySelector('.colq-man-lbl') || {}).innerText || '', mode: mode, smode: state && state.mode,
+                    ord: (document.getElementById('ordExecMode') || {}).innerText || ''}; })()""")
+        check("#5796·#5797 실화면 — 목록에서 `모의`를 고르면 색 점이 파랑(#6aa9ff)으로 바뀌고 화면 모드·오른쪽 호가 주문도 모의로 즉시 동기화",
+              q1["val"] == "live" and "mode-live" in q1["cls"] and q1["dotBg"] == "rgb(106, 169, 255)"
+              and q1["lbl"] == "수동" and q1["mode"] == "live" and q1["smode"] == "live" and "모의" in q1["ord"],
+              str(q1)[:300])
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode === 'dry'", timeout=15000)
+        time.sleep(0.4)
+        q2 = pg.evaluate(r"""(() => { const wrap = document.getElementById('chartQuickAcctWrap'), sel = document.getElementById('chartQuickAcct');
+            return {val: sel.value, cls: wrap.className, dotBg: getComputedStyle(wrap.querySelector('.colq-man-dot')).backgroundColor,
+                    lbl: (wrap.querySelector('.colq-man-lbl') || {}).innerText || '', mode: mode, smode: state && state.mode}; })()""")
+        check("#5796·#5797 실화면 — 우측 호가 주문 칸에서 가상으로 되돌리면 드롭다운도 즉시 가상·색 점 초록(#63e0ae) 복귀(양방향 동기화 유지)",
+              q2["val"] == "dry" and "mode-dry" in q2["cls"] and q2["dotBg"] == "rgb(99, 224, 174)"
+              and q2["lbl"] == "수동" and q2["mode"] == "dry" and q2["smode"] == "dry",
+              str(q2)[:300])
+        check("#5592~#5797 후속 UI 4건 실화면 점검 중 페이지 오류 0건", not errors, str(errors[:3])[:200])
+        try:
+            pg.close()
+        except Exception:
+            pass
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright 후속 UI 4건 테스트 실행(#5592~#5797)", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if browser: browser.close()
+        except Exception:
+            pass
+        try:
+            if p: p.stop()
+        except Exception:
+            pass
+
 
 def t_download_log_theme_ui():
     print("\n[17] #4928~#4934·#5164 1 데이터 다운로드 로그(읽기 전용) · 업종·테마 관리 UI — 1순위·2순위·3순위 복수 정렬·필터·커스텀 테마")
@@ -14626,6 +14902,7 @@ def main():
         t_owner_feedback_1223_ui()
         t_watchlist_unified_5360_ui()
         t_chart_ind_lines_971_975_ui()
+        t_ui_followup_5592_5796_ui()
         t_download_log_theme_ui()
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()

@@ -3985,8 +3985,11 @@ def t9_daily_drawer_4144():
             const texts = []; const oFT = ctx.fillText; let strokes = 0; const oS = ctx.stroke;
             ctx.fillText = function(t, x, y){ texts.push([String(t), x, y]); return oFT.apply(this, arguments); };
             ctx.stroke = function(){ strokes++; return oS.apply(this, arguments); };
-            DCH._sig = ''; drawChart({daily:true});
+            CH.showMarkerStrat = false; chDailySyncFromMain(); DCH._sig = ''; drawChart({daily:true});
+            const defTp = texts.filter(x => x[0] === "익절").length, defSl = texts.filter(x => x[0] === "손절").length;
+            texts.length = 0; CH.showMarkerStrat = true; chDailySyncFromMain(); DCH._sig = ''; drawChart({daily:true});
             ctx.fillText = oFT; ctx.stroke = oS;
+            CH.showMarkerStrat = false; chDailySyncFromMain(); DCH._sig = '';
             const txt = s => texts.filter(x => x[0] === s).length;
             const rsiT = texts.find(x => /^RSI\(/.test(x[0])) || [null, -1];
             const tvT = texts.find(x => x[0] === "거래대금") || [null, -1];
@@ -3996,7 +3999,7 @@ def t9_daily_drawer_4144():
                     dg: {PL: dg.PL, PR: dg.PR, plotW: dg.plotW, N: dg.N, slot: dg.slot, W: dg.W, H: dg.H,
                          panM: dg.panM, panR: dg.panR, panV: dg.panV, guides: (dg.guideLabels || []).map(g => g.text)},
                     firstInk, rsiX: rsiT[1], rsiTxt: rsiT[0], tvX: tvT[1], tvTxt: tvT[0],
-                    hasTp: txt("익절") >= 1, hasSl: txt("손절") >= 1, strokes,
+                    hasTp: txt("익절") >= 1, hasSl: txt("손절") >= 1, defTp, defSl, strokes,
                     nTexts: texts.length, nBars: (DCH.data && DCH.data.bars || []).length};
         })()""")
         check("#4144·#4739 열림(1440) — 핸들 클릭 → 좌측 폭 272px(≈24~27% · 260~320 범위) 슬라이드 열림 · 상단 문구 줄 없음 · 핸들은 패널 오른쪽 경계 가운데로 이동(중심=드로어 right ±1.5) · aria-expanded true · 일봉 3단 높이가 메인 차트와 동일",
@@ -4017,8 +4020,8 @@ def t9_daily_drawer_4144():
               and s1["tvTxt"] == "거래대금" and abs(s1["tvX"] - 16) < 0.01
               and s1["firstInk"] >= 11 and s1["strokes"] > 10,
               str({"N": s1["dg"]["N"], "slot": round(s1["dg"]["slot"], 2), "PL": s1["dg"]["PL"], "firstInk": s1["firstInk"], "rsi": s1["rsiTxt"], "rsiX": s1["rsiX"], "tvX": s1["tvX"]}))
-        check("#4144 일봉 패널 타점 표시 = 메인 차트 그대로 — 매수(>/흰색)·매도 익절(</빨강)·손절(</파랑) 꺾쇠 + '익절'·'손절' 라벨 + 우측 축 평단/진입 라벨",
-              s1["hasTp"] and s1["hasSl"]
+        check("#4144·#5789 일봉 패널 타점 표시 = 메인 차트 그대로 — 매수(>/흰색)·매도 익절(</빨강)·손절(</파랑) 꺾쇠 + 기본(전략명 OFF) 캔들 위 글자 0 · 전략명 체크 ON 때만 '익절'·'손절' 라벨 + 우측 축 평단/진입 라벨",
+              s1["hasTp"] and s1["hasSl"] and s1.get("defTp") == 0 and s1.get("defSl") == 0
               and any("평단" in t for t in s1["dg"]["guides"])
               and any("스윙" in t for t in s1["dg"]["guides"]),
               str({"hasTp": s1["hasTp"], "hasSl": s1["hasSl"], "guides": s1["dg"]["guides"]}))
@@ -4079,15 +4082,18 @@ def t10_quickbar_manual_acct_4242():
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
     js = col.order_lines_js()
     css = col.order_lines_css()
-    check("#4242 정적 — chart_order_lines: #chartQuickBar 맨 앞 `수동:` 라벨 + #chartQuickAcct select(가상/모의/실전) + 모드색 CSS(가상 초록·모의 파랑·실전 빨강) · syncQuickAcct/applyQuickAcct",
-          'let h = `<span class="colq-man mode-dry" id="chartQuickAcctWrap">`\n      + `<label class="colq-man-lbl" for="chartQuickAcct">수동:</label>`' in js
+    check("#4242 → #5796·#5797 정적 — chart_order_lines: #chartQuickBar 맨 앞 단일 드롭다운 `[● 수동 ▾]`(#chartQuickAcctWrap = 색 점 + '수동' + ▾ + 투명 select 가상/모의/실전) + 모드색 CSS(가상 초록·모의 파랑·실전 빨강) · '수동:' 콜론 라벨 제거 · syncQuickAcct/applyQuickAcct",
+          'let h = `<span class="colq-man mode-dry" id="chartQuickAcctWrap">`\n      + `<span class="colq-man-dot" aria-hidden="true"></span>`\n      + `<span class="colq-man-lbl" aria-hidden="true">수동</span>`\n      + `<span class="colq-man-caret" aria-hidden="true">▾</span>`' in js
           and 'id="chartQuickAcct" aria-label="수동 주문 계좌 선택 — 가상 / 모의 / 실전"' in js
           and '<option value="dry">가상</option><option value="live">모의</option><option value="real">실전</option>' in js
+          and '수동:</label>' not in js and 'for="chartQuickAcct">수동:' not in js
+          and ".colq-acct{position:absolute;inset:0;width:100%;height:100%;opacity:0;" in css
           and "function curAcctMode()" in js and "function syncQuickAcct()" in js and "function applyQuickAcct(next)" in js
           and "syncAcct: syncQuickAcct" in js and "acctMode: curAcctMode" in js
           and ".colq-man.mode-dry .colq-acct{color:#7fe0b6" in css
           and ".colq-man.mode-live .colq-acct{color:#9cc7ff" in css
-          and ".colq-man.mode-real .colq-acct{color:#ff9aa4" in css,
+          and ".colq-man.mode-real .colq-acct{color:#ff9aa4" in css
+          and ".colq-man.mode-dry .colq-man-lbl" in css and ".colq-man.mode-live .colq-man-lbl" in css and ".colq-man.mode-real .colq-man-lbl" in css,
           "")
     check("#4242 정적 — web_dashboard: setMode · paintOrdExec 에서 ChartOrderLines.syncAcct 훅 호출(호가 주문 칸 → 빠른주문 드롭다운 역방향) · 주문 전송은 기존 curModeName() 그대로",
           src.count("ChartOrderLines.syncAcct") >= 4
@@ -4136,6 +4142,9 @@ def t10_quickbar_manual_acct_4242():
             return {
               firstIsMan: !!(first && first.id === 'chartQuickAcctWrap'),
               label: (bar.querySelector('.colq-man-lbl') || {}).innerText || '',
+              caret: (bar.querySelector('.colq-man-caret') || {}).innerText || '',
+              dotBg: getComputedStyle(bar.querySelector('.colq-man-dot')).backgroundColor,
+              selOp: sel ? getComputedStyle(sel).opacity : '',
               opts: sel ? [...sel.options].map(o => [o.value, o.textContent]) : [],
               val: sel ? sel.value : '', cls: wrap ? wrap.className : '', selCls: sel ? sel.className : '',
               barH: Math.round(br.height), sw: bar.scrollWidth, cw: bar.clientWidth,
@@ -4149,8 +4158,9 @@ def t10_quickbar_manual_acct_4242():
               tip: sel ? sel.title : ''
             };
         })()""")
-        check("#4242 1440px — #chartQuickBar 첫 자식이 `수동:` 라벨 + 가상/모의/실전 드롭다운(초기 가상·초록 mode-dry) · 1줄(≤34px) · 가로 넘침 0 · 잘림 0 · 우측 호가 주문 실행 구분=가상 연습",
-              s0["firstIsMan"] and s0["label"] == "수동:"
+        check("#4242·#5796·#5797 1440px — #chartQuickBar 첫 자식이 단일 드롭다운 `[● 수동 ▾]`(색 점 초록=가상 · '수동' · ▾ · 클릭 시 가상/모의/실전 select) · 1줄(≤34px) · 가로 넘침 0 · 잘림 0 · 우측 호가 주문 실행 구분=가상 연습",
+              s0["firstIsMan"] and s0["label"] == "수동" and s0["caret"] == "▾"
+              and s0["dotBg"] == "rgb(99, 224, 174)" and s0["selOp"] == "0"
               and s0["opts"] == [["dry", "가상"], ["live", "모의"], ["real", "실전"]]
               and s0["val"] == "dry" and "mode-dry" in s0["cls"] and "mode-dry" in s0["selCls"]
               and s0["barH"] <= 34 and s0["sw"] <= s0["cw"] + 1
@@ -4179,11 +4189,13 @@ def t10_quickbar_manual_acct_4242():
                     ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
                     ordAcct: (document.getElementById('ordExecAcct') || {}).innerText || '',
                     ordSub: (document.getElementById('ordMode') || {}).textContent || '',
+                    dotBg: getComputedStyle(wrap.querySelector('.colq-man-dot')).backgroundColor,
                     ls: localStorage.getItem('kisDashMode'), acct: ChartOrderLines.acctMode(),
                     toast: document.getElementById('toast').innerText};
         })()""")
         check("#4242 양방향① 드롭다운에서 `모의` 선택 → 우측 호가 주문 실행 구분·계좌·배지·주문 대상 즉시 모의로 변경(파랑 mode-live) · 자동매매 시작/중지 없이 화면 실행 구분만 전환",
               s1["val"] == "live" and "mode-live" in s1["cls"] and "mode-live" in s1["selCls"]
+              and s1.get("dotBg") == "rgb(106, 169, 255)"
               and s1["mode"] == "live" and s1["smode"] == "live" and s1["ls"] == "live" and s1["acct"] == "live"
               and "모의 매매" in s1["ordMode"] and "대상 계좌:" in s1["ordAcct"]
               and "모의" in s1["ordSub"] and "수동 주문 계좌" in s1["toast"],
@@ -4200,10 +4212,12 @@ def t10_quickbar_manual_acct_4242():
                     ordMode: (document.getElementById('ordExecMode') || {}).innerText || '',
                     ordAcct: (document.getElementById('ordExecAcct') || {}).innerText || '',
                     ordSub: (document.getElementById('ordMode') || {}).textContent || '',
+                    dotBg: getComputedStyle(wrap.querySelector('.colq-man-dot')).backgroundColor,
                     acct: ChartOrderLines.acctMode(), toast: document.getElementById('toast').innerText};
         })()""")
         check("#4242 양방향② 드롭다운에서 `실전` 선택 → 우측 호가 주문 실행 구분 즉시 실전(빨강 mode-real) · 주문 대상 실전 모드",
               s2["val"] == "real" and "mode-real" in s2["cls"] and "mode-real" in s2["selCls"]
+              and s2.get("dotBg") == "rgb(255, 111, 128)"
               and s2["mode"] == "real" and s2["smode"] == "real" and s2["acct"] == "real"
               and "실전 매매" in s2["ordMode"] and "대상 계좌:" in s2["ordAcct"]
               and "실전" in s2["ordSub"],
@@ -4272,10 +4286,10 @@ def t10_quickbar_manual_acct_4242():
                     lbl: lbl ? {txt: lbl.innerText.trim(), r: R(lbl), disp: getComputedStyle(lbl).display} : null,
                     sels: sels};
         })()""")
-        check("#4242 390px 모바일 — #chartQuickBar 가로 넘침 0(scrollWidth ≤ clientWidth) · `수동:` 라벨과 계좌 드롭다운이 줄 안·화면 안에 잘림 없이 표시 · 매수·매도·익절·손절 4개 드롭다운도 모두 줄 안·화면 안",
+        check("#4242·#5796·#5797 390px 모바일 — #chartQuickBar 가로 넘침 0(scrollWidth ≤ clientWidth) · `● 수동 ▾` 단일 드롭다운이 줄 안·화면 안에 잘림 없이 표시 · 매수·매도·익절·손절 4개 드롭다운도 모두 줄 안·화면 안",
               m390["vw"] == 390 and m390["docSw"] == m390["docCw"] == 390
               and m390["qbSw"] <= m390["qbCw"] + 1
-              and m390["lbl"] and m390["lbl"]["txt"] == "수동:" and m390["lbl"]["disp"] != "none"
+              and m390["lbl"] and m390["lbl"]["txt"] == "수동" and m390["lbl"]["disp"] != "none"
               and m390["acc"]["inBar"] and m390["acc"]["inVw"]
               and all(s["inBar"] and s["inVw"] for s in m390["sels"]),
               str({"qb": m390.get("qb"), "sw": m390.get("qbSw"), "cw": m390.get("qbCw"),
@@ -4797,7 +4811,10 @@ def t12_markers_hover_4266():
                 if (/^(익절|손절|청산|수동|매도)/.test(s)){ texts.push({t: s, x: x, y: y, w: oMe.call(ctx, s).width}); ops.push(['t', s]); }
                 return oFT.call(ctx, t, x, y); };
             ctx.strokeText = function(t, x, y){ return oST.call(ctx, t, x, y); };
+            const oStratT12 = CH.showMarkerStrat;
+            CH.showMarkerStrat = true;   /* #5789: 매도 라벨은 전략명 체크 ON일 때만 표시 */
             drawChart();
+            CH.showMarkerStrat = oStratT12;
             ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.stroke = oStr; ctx.fill = oFill; ctx.beginPath = oBP; ctx.closePath = oCP; ctx.fillText = oFT; ctx.strokeText = oST;
             const arrows = strokes.map(o => {
               const dir = o.col === '#f1f5f9' ? 1 : -1;

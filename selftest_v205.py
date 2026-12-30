@@ -838,11 +838,13 @@ def t_ui_polish_static():
           and "전략을 복사했습니다." in src and "function copyStrategyFlow(" in src
           and "list.splice(i + 1, 0, cp);" in src, "")
     # --- #3954~#3972 대표님 실사용 추가 지시 ---
-    check("#3954·#3958 관심종목 실시간 시세 — /api/quotes 가 공유 틱(read_shared_ticks)을 price/change_pct/tr_value 로 합침 · JS 1.8초 폴링 + 값 변경 flash + '시세 대기 중 · 마지막 갱신' 안내",
+    check("#3954·#3958·#5592·#5593 관심종목 실시간 시세 — /api/quotes 가 공유 틱(read_shared_ticks)을 price/change_pct/tr_value 로 합침 · JS 1.8초 폴링 + 값 변경 flash + '시세 대기 중 · 마지막 갱신' 은 패널 줄 없이 상단 헤더 hover 툴팁(LQ.liveNote)에만",
           "read_shared_ticks()" in src and "live_count" in src and "cur[\"live\"] = True" in src
           and "Date.now() - LQ.at < 1800" in src and "loadQuotes(); } catch(e){} }, 2000);" in src
           and "function paintWlLiveNote()" in src and "시세 대기 중 · 마지막 갱신" in src
-          and "px-up" in src and "px-down" in src and 'id="wlLiveNote"' in src, "")
+          and "px-up" in src and "px-down" in src
+          and "LQ.liveNote" in src and "applyHdrWsLiveTitle" in src
+          and 'id="wlLiveNote"' not in src and 'id="wlLiveRow"' not in src, "")
     check("#4077~#4092 → #4626~#4633·#4638 → #5829 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 1줄(시간·실제 전략명·수량·가격, 복수 건만 봉 합계 배지) · Raw 로그 클릭 패널 제거 · 연결 점선은 markerHitTest 제외 · #4739 호버 정보창은 차트 안으로 클램프(chartInfoClamp/MinLeft)",
           "function chBarTrades(" in src and "function chMarkerPointHtml(" in src and "function chMarkerLineHtml(" in src
           and "function chMarkerPointRows(" in src and "function paintChartInfo(idx, hm){" in src
