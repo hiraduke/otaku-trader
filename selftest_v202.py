@@ -46,6 +46,15 @@ ENV.update({"KIS_PAPER_APP_KEY": "MOCKKEY", "KIS_PAPER_APP_SECRET": "MOCKSECRET"
             "KIS_REAL_ACCOUNT": "50123456-01",
             "KIS_KEYS_FILE": os.path.join(WORK, "run", ".kis_keys.json")})
 
+# #6485: 테스트 실행 시각과 무관하게 가상 연습 수동 주문이 장 중(고정 시각)으로 동작하도록
+#   대시보드 하위프로세스에서만 _dry_match_session_open 을 고정 시각(평일 10:00)으로 감싼다(프로덕션 코드 변경 없음).
+_DASH_BOOT_6485 = (
+    "import sys; sys.path.insert(0, %r); import datetime as _d; import web_dashboard as _w; "
+    "_o = _w._dry_match_session_open; "
+    "_w._dry_match_session_open = (lambda now=None: _o(now if now is not None else _d.datetime(2026, 12, 29, 10, 0))); "
+    "sys.exit(_w.main(sys.argv[1:]))" % HERE
+)
+
 results = []
 
 
@@ -137,7 +146,7 @@ def launch():
     mock = subprocess.Popen([sys.executable, MOCK, "--port", str(MOCK_PORT)],
                             cwd=run_dir, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.6)
-    dash = subprocess.Popen([sys.executable, DASH, "--port", str(PORT), "--no-browser",
+    dash = subprocess.Popen([sys.executable, "-c", _DASH_BOOT_6485, "--port", str(PORT), "--no-browser",
                              "--data-dir", run_dir, "--mock-base", MOCK_BASE],
                             cwd=run_dir, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return mock, dash
