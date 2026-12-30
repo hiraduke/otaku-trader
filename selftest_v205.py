@@ -867,9 +867,10 @@ def t_ui_polish_static():
           and "#4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다" in src and 'data-name="${esc(p.name || "")}"' in src
           and "def _corp_action_holds(db_file):" in src and "def _strategy_name_for(item, side=None, group=\"\", catalog=None):" in src
           and "SELECT 1 FROM sqlite_master WHERE type='table' AND name='corp_action_hold' LIMIT 1" in src, "")
-    check("#4768 PR #20 비차단 3건 — 툴팁·표 머리 `일시` 통일(체결내역/내 주문/타점 말풍선) · 전략명 없는 옛 기록 폴백 `이전 기록`(서버·JS) · `.sb-name` 말줄임 CSS",
-          '<th class="c-ctr">일시</th>' in src and "<th>일시</th>" in src
-          and '<th class="c-ctr">시각</th>' not in src and "<th>시각</th>" not in src
+    check("#4768 PR #20 비차단 3건 — 툴팁·표 머리 `일시` 통일(체결내역/내 주문/타점 말풍선) · 전략명 없는 옛 기록 폴백 `이전 기록`(서버·JS) · `.sb-name` 말줄임 CSS · (#6296~#6313 삼각형 호버 창 열 이름은 `시각`) ",
+          '<th class="c-ctr">일시</th>' in src
+          and '<th class="c-ctr">시각</th>' not in src
+          and "<th>시각</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th>" in src
           and 'class="tm">${esc(tm)}</span>' in src
           and '_STRAT_LEGACY_NAME = "이전 기록"' in src and 'const STRAT_LEGACY_NAME = "이전 기록";' in src
           and "return _STRAT_LEGACY_NAME" in src and "return STRAT_LEGACY_NAME;" in src
@@ -989,7 +990,7 @@ def t_ui_polish_static():
           'const blinkA = nearGuide ? (0.775 + 0.225 * Math.sin(blinkPhase * Math.PI * 2)) : 1;' in src
           and 'const nearColor = lb.kind === "sell" ? "#ff8f9a" : "#ffe6a8";' in src
           and 'g.globalAlpha = lb.near ? blinkA : 0.92;' in src and '}, 120);' in src
-          and 'CH.hover != null' in src and 'chv.hidden = !(CH.hover != null)' in src
+          and 'CH.hover != null' in src and 'chv.hidden = (CH.hover == null) || !!CH.hoverMarker;' in src
           and 'if (idx == null){\n    host.hidden = true; host.innerHTML = ""; host.classList.remove("mk-only");' in src
           and "최근 봉" not in src
           and '시작 자본 ${won(d.base_capital || 0)}' not in src
@@ -5424,9 +5425,9 @@ def t_fill_marker_pin_bar_5726():
         check("#5726 static — _mode_markers 가 체결·미체결 모두 _fill_marker_bar_date 로 봉을 찾고 'item[\"date\"] = last' / 'd = last' 로 몰아넣지 않는다",
               src.count("_fill_marker_bar_date(dates, tf,") >= 2 and 'item["date"] = last' not in src
               and '            if d not in dates:\n                d = last' not in src, "")
-        check("#5741·#5742 static — ② 화면 밖 체결가도 마커·호버가 플롯 안(panM±5)으로 클램프(drawChart·markerHitTest 같은 식) · ③ 매도 툴팁이 pnl 실현손익(signedWon) 표시 · SELECT pnl",
-              "const y = Math.max(panM.y + 5, Math.min(panM.y + panM.h - 5, Y(p)));" in src
-              and "const y = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(p)));" in src
+        check("#5741·#5742 static — ② 화면 밖 체결가도 마커·호버가 플롯 안으로 클램프(dotY pad 클램프 · drawChart·markerHitTest 같은 식) · ③ 매도 툴팁이 pnl 실현손익(signedWon) 표시 · SELECT pnl",
+              "const dotY = Math.max(panM.y + pad, Math.min(panM.y + panM.h - pad, Y(p)));" in src
+              and "const dotY = Math.max(g.panM.y + pad, Math.min(g.panM.y + g.panM.h - pad, g.yFor(p)));" in src
               and "SELECT trade_date, ts, side, qty, price, reason, odno, pnl FROM fills" in src
               and "const pnl = (t.pnl != null && isFinite(Number(t.pnl))) ? Number(t.pnl) : null;" in src
               and "실현 <b class=" in src and "signedWon(pnl)" in src, "")
@@ -5436,11 +5437,11 @@ def t_fill_marker_pin_bar_5726():
         i0 = html.index("function chMkSellColor(items){")
         i1 = html.index("function guideHitTest(", i0)
         sell_color_fn = html[i0:i1]
-        check("#5749·#5754 static — 매도 ◂ 봉 오른쪽 고정(drawChart `dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP` · markerHitTest 같은 식) · 매도 라벨·화살표 색이 이유(익절 여부)가 아니라 손익 chMkSellColor(grp.items) 기준",
+        check("#5749·#5754 → #6296~#6313 static — 매도 마커는 봉 중앙·파랑(수직 점선+●+▼)으로 통일 · 매도 라벨 글자색은 이유(익절 여부)가 아니라 손익 chMkSellColor(grp.items) 기준",
               "const rlCol = chMkSellColor(grp.items);" in html
               and 'rlBase === "익절" ? MK_PROFIT : MK_SELL' not in html
-              and "const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;" in html
-              and "const tip = dir > 0 ? (bx0 - 1.25) : (bx1 + 1.25);" in html
+              and "mkSellMarks.push({grp: grp, geo: geo, dim: dim, hot: hot, col: rlCol, mcol: MK_SELL});" in html
+              and "g.arc(geo.cx, geo.dotY, MK_DOT_R, 0, Math.PI * 2);" in html
               and "#ef4444" in sell_color_fn and "#5c9dff" in sell_color_fn and "#94a3b8" in sell_color_fn, "")
         node = shutil.which("node")
         if node:
@@ -5507,14 +5508,16 @@ def t_marker_no_raw_panel_5829():
           and "profit_pct" in fn and "signedWon(pnl)" in fn and "수익률" in fn and "실현" in fn
           and "▲ 매수" not in fn and "▼ 매도" not in fn and "mode-chip" not in fn
           and "체결가" not in fn and "일시" not in fn, fn[:80])
-    check("#5829 static — 한 건이면 배지 없이 1줄(rows.length > 1 일 때만 건수·평균·총주식 배지) · 툴팁 폭 CSS(.ch-info.ch-info-float.mk-only{max-width:460px}) · 흰 삼각형/매도 삼각형 위치·색·Y축 클램프(#5726·#5741·#5749·#5754) 그대로",
-          "rows.length > 1" in pt and "ch-tr-badge" in pt and 'class="ch-trades mk-point"' in pt
-          and ".ch-info.ch-info-float.mk-only{max-width:460px}" in src
+    check("#5829 → #6296~#6313 static — 원형 체결점(●) 호버 창: 제목 `매수 신호 N건`/`매도 신호 N건` + 건별 목록(시각·전략/조건·체결가·매도 수익률/실현손익·상태) · 삼각형 호버 창: 표 `시각|조건|체결가|주문|체결|남음` · 자동 반전·클램프",
+          "rows.length > 1" not in pt and '${sideWord} 신호 ${rows.length}건' in pt
+          and "function chMarkerPointRowHtml(t){" in pt and "pt-row" in pt and "pt-cond" in pt and "pt-msg" in pt
+          and "chMarkerTsFull" in pt and "signedWon(pnl)" in pt and "rem-part" in src
+          and "<th>시각</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th>" in src
+          and "if (isTri){" in src and 'box.className = "ch-marker-bubble " + (isTri ? "tri " : "point ") + (isBuy ? "buy" : "sell");' in src
+          and "if (left + bw > W - 6) left = h._x - bw - 12;" in src
           and "const rlCol = chMkSellColor(grp.items);" in src
-          and "const y = Math.max(panM.y + 5, Math.min(panM.y + panM.h - 5, Y(p)));" in src
-          and "const y = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(p)));" in src
-          and "const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;" in src
-          and "const tip = dir > 0 ? (bx0 - 1.25) : (bx1 + 1.25);" in src, "")
+          and "const dotY = Math.max(panM.y + pad, Math.min(panM.y + panM.h - pad, Y(p)));" in src
+          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:230px;max-width:460px;background:rgba(20,24,29,.95);" in src, "")
 
     # (3) JS 실행 (node 있으면 실제 함수로; 없으면 정적 확인)
     node = shutil.which("node")
@@ -6025,22 +6028,23 @@ def t_fill_marker_gap_nxt_5853():
               f"D sells={sD_d}")
 
         src = _read("web_dashboard.py")
-        check("#5853 static — _fill_marker_bar_date 가 결측 봉에서 None(무음 드롭) 대신 bisect 직전 봉·첫 봉으로 폴백(minute_keys/period_keys) · JS 화살표가 플롯 밖 여백(허공)으로 나가지 않게 drawChart·markerHitTest 둘 다 tipX 클램프",
+        check("#5853 static — _fill_marker_bar_date 가 결측 봉에서 None(무음 드롭) 대신 bisect 직전 봉·첫 봉으로 폴백(minute_keys/period_keys) · #6296~#6313 JS 마커(●·▲·▼)는 플롯 안쪽으로 클램프",
               "bisect.bisect_right(keys, key)" in src and "return km[keys[0]]" in src
               and "idx[\"minute_keys\"] = sorted(km.keys())" in src
-              and "const tipX = dir > 0 ? Math.max(tip, panM.x + MK_CW + 1.5) : Math.min(tip, panM.x + panM.w - MK_CW - 1.5);" in src
-              and "const tipX = dir > 0 ? Math.max(tip, g.panM.x + cw + 1.5) : Math.min(tip, g.panM.x + g.panM.w - cw - 1.5);" in src
-              and "return {tip: tipX, y, dir};" in src
-              and "const midX = tipX - dir * cw * 0.5;" in src, "")
+              and "const dotY = Math.max(panM.y + pad, Math.min(panM.y + panM.h - pad, Y(p)));" in src
+              and "const dotY = Math.max(g.panM.y + pad, Math.min(g.panM.y + g.panM.h - pad, g.yFor(p)));" in src
+              and "const triY = grp.side === \"buy\" ? (panM.y + panM.h - MK_EDGE) : (panM.y + MK_EDGE);" in src
+              and "const triY = side === \"buy\" ? (g.panM.y + g.panM.h - edge) : (g.panM.y + edge);" in src, "")
         check("#5896 static — 새 체결이 생기면 본문·팝업 차트 마커를 다시 불러온다: refresh() 가 /api/state fills 서명(chartFillSig) 변화를 감지해 loadChart(CH.symbol) 재호출 · 같은 종목·봉 주기 재로드면 보던 구간(CH.view) 유지(봉 주기 전환과 구분은 CH.data.tf 로)",
               "function chartFillSig(s){" in src and "window.__chartFillSig !== fsig" in src
               and "if (CH.symbol) loadChart(CH.symbol, true);" in src
               and "const _prevSym = CH.symbol, _prevView = CH.view, _prevFollow = CH.follow, _prevTf = (CH.data && CH.data.tf) || CH.tf;" in src
               and "const _sameChart = (_prevSym === code) && !!_prevView && _prevView.count > 0 && String(r.tf || \"\") === String(_prevTf || \"\");" in src
               and "if (_sameChart){ CH.view = _prevView; CH.follow = _prevFollow; }" in src, "")
-        check("#5972 static — 매수 타점 ▸ 노란색(#facc15) · 매도 ◂ 손익 색 유지(수익 #ef4444 / 손실 #5c9dff / 중립 #94a3b8) · 범례 스와치도 노란 ▸ 매수",
-              'const MK_BUY = "#facc15", MK_SELL = "#5c9dff", MK_PROFIT = "#ef4444", MK_NEUTRAL = "#94a3b8";' in src
-              and '<i style="background:#facc15"></i>▸ 매수' in src
+        check("#5972 → #6296~#6313 static — 체결 마커 색: 매수 빨강(#ef4444) · 매도 파랑(#3b82f6) · 흰 테두리 · 범례 스와치 `●▲ 매수`/`●▼ 매도` · 매도 라벨 글자색은 손익 기준(chMkSellColor) 유지",
+              'const MK_BUY = "#ef4444", MK_SELL = "#3b82f6", MK_RING = "#ffffff";' in src
+              and '<i style="background:#ef4444"></i>●▲ 매수' in src
+              and '<i style="background:#3b82f6"></i>●▼ 매도' in src
               and 'rlCol = chMkSellColor(grp.items);' in src, "")
 
         node = shutil.which("node")

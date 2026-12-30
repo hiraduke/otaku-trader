@@ -993,9 +993,10 @@ def t15_전략명_일시_구DB():
           and ".log-head span:nth-child(n+2){text-align:left}" in html
           and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:left}" in html
           and ".logbox .tl-row .tl-x{text-align:center}" not in html)
-    check("#4768 → #5829 툴팁·표 머리 `시각` → `일시` 통일 — 체결내역·내 주문·타점 말풍선 헤더 `일시` · 차트 타점 호버 1줄은 HH:MM으로 시작 · 남은 `시각` 헤더 없음",
-          html.count('<th class="c-ctr">일시</th>') >= 2 and "<th>일시</th>" in html
-          and '<th class="c-ctr">시각</th>' not in html and "<th>시각</th>" not in html
+    check("#4768 → #6296~#6313 툴팁·표 머리 — 체결내역·내 주문 헤더 `일시` · 차트 삼각형 호버 창은 `시각|조건|체결가|주문|체결|남음` (#6296~#6313) · 남은 c-ctr 시각 헤더 없음 · 차트 타점 호버 1줄은 HH:MM으로 시작",
+          html.count('<th class="c-ctr">일시</th>') >= 2
+          and '<th class="c-ctr">시각</th>' not in html
+          and "<th>시각</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th>" in html
           and '<span class="tm">${esc(tm)}</span>' in html)
     check("#4768 `.sb-name` 말줄임 CSS — inline-block·max-width·overflow hidden·text-overflow ellipsis·white-space nowrap + 표 칸 안에서 100% 폭 제한",
           ".sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in html
@@ -2265,13 +2266,16 @@ def t17_pr40_perf_ws_confirm(run_dir):
           src.count("watchSymbolWs(code);") >= 2 and 'api("/api/ws_watch"' in src
           and 'path == "/api/ws_watch"' in src and "웹소켓 실패 사유" in src
           and "ws.last_error).slice(0, 60)" not in src and "ws.last_error_at" in src)
-    check("#6635 좁은 화면(≤1400px) 3칸 최소 높이 150px·최대 260px + 페이지 전체 스크롤 · 꺾쇠 어두운 테두리(halo #0b1220) 메인·타점 차트 공통",
+    check("#6635 좁은 화면(≤1400px) 3칸 최소 높이 150px·최대 260px + 페이지 전체 스크롤 · 체결 마커 흰 테두리(#ffffff, #6296~#6313) · 시뮬레이션 차트 halo(#0b1220) 공통",
           "@media (max-width:1400px){" in src and "min-height:150px;max-height:260px" in src
           and "#stratEditMask.strat-edit-inline{height:auto;min-height:0;overflow:visible}" in src
           and '#page-strategy{overflow-y:auto}' in src
-          and src.count('strokeStyle = MK_HALO') == 1 and src.count('strokeStyle = SIM_MK_HALO') == 1
-          and 'const MK_HALO = "#0b1220";' in src and 'const SIM_MK_HALO = "#0b1220";' in src
-          and "g.strokeStyle = MK_HALO; g.lineWidth = 3.4; g.stroke();" in src and "lineWidth = SIM_MK_LW + 3.2" in src)
+          and src.count('strokeStyle = SIM_MK_HALO') == 1
+          and 'const MK_BUY = "#ef4444", MK_SELL = "#3b82f6", MK_RING = "#ffffff";' in src
+          and 'const SIM_MK_HALO = "#0b1220";' in src
+          and "g.strokeStyle = MK_RING; g.lineWidth = 1.5; g.stroke();" in src
+          and "g.strokeStyle = MK_RING; g.lineWidth = 1.4; g.lineJoin = \"round\"; g.stroke();" in src
+          and "lineWidth = SIM_MK_LW + 3.2" in src)
     wsc_src = open(os.path.join(HERE, "ws_client.py"), encoding="utf-8").read()
     dcsrc = open(os.path.join(HERE, "data_collector.py"), encoding="utf-8").read()
     check("#6664 쉬운 말 3건 — '실시간 끊김 — 일정 간격 조회로 대신 표시 중' · '다른 프로그램이 실시간 연결을 가져갔습니다' · '장 시작 전 자동 중단(08:30)'(KST 제거)",
