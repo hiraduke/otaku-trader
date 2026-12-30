@@ -263,7 +263,8 @@ def _minute_for_eval(data_dir, code, need_tfs, base8, cache=None):
     lim = int(base8) * 10000 + int(getattr(rule_engine, "MARKET_CLOSE", 1530) or 1530)
     for tf in sorted(want):
         try:
-            raw = data_collector.get_minute_bars(data_dir, code, tf, limit=1200)
+            # #6448: 전략 풀 평가도 캐시 최대(2500봉 = 최근 약 6거래일) 분봉을 쓴다 (이전 1200봉)
+            raw = data_collector.get_minute_bars(data_dir, code, tf, limit=2500)
         except Exception:
             raw = []
         keep = []

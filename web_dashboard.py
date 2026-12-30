@@ -6901,7 +6901,8 @@ def _fast_chart_bars(cfg, code, tf):
                         raw_rows = MarketData.merge_live_minute_rows(raw_rows, live_rows)
                     else:
                         base_min = tf_minutes(base_tf) or 5
-                        tail_1m = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=1200)
+                        # #6448: 리샘플 분봉 꼬리 병합도 캐시 최대(2500봉) 기준
+                        tail_1m = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=2500)
                         tail_merged = MarketData.merge_live_minute_rows(tail_1m, live_rows)
                         tail_base = resample_bars(tail_merged, base_min) if base_min > 1 else tail_merged
                         raw_rows = _merge_resampled_minute_base(raw_rows, tail_base, base_min)
@@ -8978,7 +8979,8 @@ def _finder_minute_bars(data_dir, code, tfs, base8):
                 want.add("5m")
     for tf in sorted(want):
         try:
-            raw = data_collector.get_minute_bars(data_dir, code, tf, limit=1200)
+            # #6448: 종목 찾기 스캔도 캐시 최대(2500봉 = 최근 약 6거래일) 분봉을 평가 창으로 쓴다 (이전 1200봉)
+            raw = data_collector.get_minute_bars(data_dir, code, tf, limit=2500)
         except Exception:
             raw = []
         keep = [b for b in raw if rule_engine._ts_key(b.get("d")) <= lim]
@@ -9723,16 +9725,30 @@ def build_strategy_backtest(cfg, body):
             except Exception as e:
                 notes["mtf"] = "분봉 데이터 없음: " + (str(e)[:60] or type(e).__name__)
         if len(one) >= 2:
-            bars_by_tf["1m"] = one[-400:]
+            # #6437: 캐시 1분봉 최대 2500봉(최근 약 6거래일)을 평가 창으로 넘긴다 (이전 400봉 창 ≈ 1거래일)
+            bars_by_tf["1m"] = one[-2500:]
         if data_collector is not None:
             five = data_collector.get_minute_bars(cfg["data_dir"], code, tf="5m", limit=2500)
             if len(five) >= 2:
                 bars_by_tf.setdefault("5m", five)
+        # #6437: 일봉 차트에서 1분봉 조건을 비교할 때 수집/보관 범위 안내를 data_notes["mtf"] 로 넘긴다
+        if tf not in ("1m", "3m", "5m", "10m", "15m"):
+            if len(one) < 2:
+                notes["mtf"] = "1분봉 없음: 이 종목 1분봉 미수집 — 자료받기에서 1분봉을 받아 주세요"
+            else:
+                _mdays = sorted({str(b.get("d") or "")[:8] for b in one if len(str(b.get("d") or "")) >= 8})
+                _bd0 = _mdays[0] if _mdays else ""
+                _older = sum(1 for b in bars if len(str(b.get("d") or "")) >= 8
+                             and str(b.get("d") or "")[:8] < _bd0) if _bd0 else 0
+                if _bd0 and _older > 0:
+                    notes["mtf"] = "1분봉 없음: 최근 약 %d거래일만 비교 가능 (보관 %s-%s~%s-%s)" % (
+                        len(_mdays), _bd0[4:6], _bd0[6:8], _mdays[-1][4:6], _mdays[-1][6:8])
 
     sim = rule_engine.simulate(rules, bars, extra=extra, inds=body.get("inds"),
                                bars_by_tf=bars_by_tf, base_tf=tf)
-    if (sim.get("mtf") or {}).get("missing"):
-        notes["mtf"] = " · ".join(sim["mtf"]["missing"]) + "데이터가 없어 그 조건은 X 로 표시했습니다"
+    _mtf_missing = (sim.get("mtf") or {}).get("missing") or []
+    if _mtf_missing and not notes.get("mtf"):
+        notes["mtf"] = " · ".join(_mtf_missing) + " 데이터가 없어 그 조건은 X 로 표시했습니다"
     # #5553·#5566 (att 971) EZTP 조건 행이 쓰는 가격축 지표선을 타점 차트 lines 에 합친다
     try:
         _base_lines = list(sim.get("lines") or [])
@@ -9806,7 +9822,8 @@ def _cached_scan_bars(cfg, code, tf, rules):
     if need_tf & {"1m", "3m", "5m", "10m", "15m"}:
         one = bars if tf == "1m" else _min("1m", 2500)
         if len(one) >= 2:
-            by_tf["1m"] = one[-400:]
+            # #6437: 캐시 1분봉 최대 2500봉(최근 약 6거래일)을 평가 창으로 넘긴다 (이전 400봉 창 ≈ 1거래일)
+            by_tf["1m"] = one[-2500:]
         five = _min("5m", 2500)
         if len(five) >= 2:
             by_tf.setdefault("5m", five)
@@ -13914,6 +13931,8 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
               </span>
               <button type="button" class="btn ghost xs" id="ceChartRefresh" title="지금 조건식으로 바로 다시 계산">↻ 다시 계산</button>
             </div>
+            <!-- #6437 1분봉 수집/보관 범위 안내 — data_notes.mtf 가 있을 때만 한 줄 표시(제목 툴팁에 수집 기준) -->
+            <div class="ce-chart-note" id="ceChartNote" hidden></div>
             <!-- #5553·#5566 att 971 — 조건식이 쓰는 지표선 표시/해제 칩 (선이 없으면 숨김) -->
             <div class="ce-chart-lines" id="ceChartLines" hidden></div>
             <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas>
@@ -15395,6 +15414,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-chart-stats.err{color:#ffb3bd}
 .ce-chart-box{position:relative;flex:1 1 auto;min-height:clamp(220px,34vh,360px);border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
 .ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
+/* #6437 1분봉 수집/보관 범위 안내 한 줄 — data_notes.mtf 가 있을 때만 표시 */
+.ce-chart-note{padding:2px 10px 3px;border-top:1px solid #1a222c;background:#0d1218;color:#e0c07a;font-size:10.5px;line-height:1.5;flex:0 0 auto;white-space:normal;overflow-wrap:anywhere;min-width:0}
+.ce-chart-note[hidden]{display:none!important}
 /* #5553·#5566 att 971 타점 차트 지표선 표시/해제 칩 — 조건식이 쓰는 지표 라인별 ON/OFF (선이 없으면 숨김) */
 .ce-chart-lines{display:flex;align-items:center;flex-wrap:wrap;gap:3px 4px;padding:2px 10px 3px;border-top:1px solid #1a222c;background:#0d1218;flex:0 0 auto;min-width:0}
 .ce-chart-lines[hidden]{display:none!important}
@@ -25264,10 +25286,22 @@ function ceChartHoverHtml(r, b, idx){
   return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`} · 시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>` +
     condRow("매수 조건", b.buy, b.buy_ok) + condRow("매도 조건", b.sell, b.sell_ok);
 }
-function ceChartStatus(txt, cls){
+/* #6437: 타점 차트 상태줄 옆 1분봉 수집 기준 안내 — 제목(title) 툴팁에 4가지 수집 기준을 함께 보여 준다 */
+const CE_MTF_POLICY = "1분봉 수집 기준 — 네이버 공개 시세 최근 약 6거래일 · 한투 당일 최대 400봉 · 받은 날부터 누적 보관(자동 삭제 없음) · 과거 수개월 전 봉은 재수집 불가";
+function ceChartStatus(txt, cls, note){
   const el = $("ceChartStats"); if (!el) return;
+  const base = "지금 조건식으로 계산한 타점 요약";
+  note = note ? String(note) : "";
   el.textContent = txt || "";
   el.className = "ce-chart-stats" + (cls ? " " + cls : "");
+  el.title = note ? (base + " · " + CE_MTF_POLICY) : base;
+  el.setAttribute("data-mtf-note", note ? "1" : "");
+  const nel = $("ceChartNote");
+  if (nel){
+    nel.hidden = !note;
+    nel.textContent = note;
+    nel.title = note ? (note + " · " + CE_MTF_POLICY) : "";
+  }
 }
 /* #5553·#5566 att 971 타점 차트 지표선 ON/OFF — 조건식이 쓰는 지표 라인별 칩 · OFF 목록은 localStorage kisDashCeLineOff 에 남아 재렌더·종목 전환·다시 열기에서도 유지 */
 const CE_LINES = {key: "kisDashCeLineOff", off: null};
@@ -25416,7 +25450,9 @@ async function ceRunChart(){
     const nProf = Math.max(0, ns - nLoss);
     const stt = r.stats || {};
     // #6534 상단 요약 문구도 꺾쇠 기준과 같은 순서로 — > 매수 · < 매도(익절 · 손절)
-    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · 매도 ${ns}` + (ns ? ` (< 익절 ${nProf} · < 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
+    // #6437 data_notes["mtf"](1분봉 미수집/보관 범위 제한 안내)를 상태줄에 한 줄로 덧붙이고 title 에 수집 기준을 함께 보여 준다
+    const mtfNote = (r.data_notes && r.data_notes.mtf) ? String(r.data_notes.mtf) : "";
+    ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · 매도 ${ns}` + (ns ? ` (< 익절 ${nProf} · < 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "", mtfNote);
     try { cePaintChartLines(); } catch(e){}
     drawCeChart();
   } catch(e){
