@@ -4840,7 +4840,7 @@ def t12_markers_hover_4266():
             ctx.moveTo = function(x, y){ path.push({x, y}); return oMove.call(ctx, x, y); };
             ctx.lineTo = function(x, y){ path.push({x, y}); return oLine.call(ctx, x, y); };
             ctx.closePath = function(){ return oCP.call(ctx); };
-            const MK = ['#f1f5f9', '#5c9dff', '#ef4444'];
+            const MK = ['#facc15', '#5c9dff', '#ef4444'];   /* #5972: 매수 ▸ 노란색 */
             const inPlot = () => path.every(p => p.x >= g.panM.x - 1 && p.x <= g.panM.x + g.panM.w + 1 && p.y >= g.panM.y - 1 && p.y <= g.panM.y + g.panM.h + 1);
             const isMk = c => MK.includes(String(c).toLowerCase()) && path.length === 3 && inPlot();
             ctx.stroke = function(){ const c = String(ctx.strokeStyle).toLowerCase();
@@ -4857,7 +4857,7 @@ def t12_markers_hover_4266():
             CH.showMarkerStrat = oStratT12;
             ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.stroke = oStr; ctx.fill = oFill; ctx.beginPath = oBP; ctx.closePath = oCP; ctx.fillText = oFT; ctx.strokeText = oST;
             const arrows = strokes.map(o => {
-              const dir = o.col === '#f1f5f9' ? 1 : -1;
+              const dir = o.col === '#facc15' ? 1 : -1;
               const tip = o.pts.reduce((m, p) => dir > 0 ? (p.x > m.x ? p : m) : (p.x < m.x ? p : m), o.pts[0]);
               return {dir: dir, col: o.col, tipX: +tip.x.toFixed(2), tipY: +tip.y.toFixed(2),
                       x0: Math.min(...o.pts.map(p => p.x)), x1: Math.max(...o.pts.map(p => p.x)),
@@ -7872,9 +7872,9 @@ def t20_chart_cancel_avg_manual_5456_5494_5509():
             const bx0 = g.bodyGeom(vi).x0, bx1 = g.bodyGeom(vi).x0 + g.bodyGeom(vi).w, bx02 = g.bodyGeom(v2).x0;
             const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
             const findTipY = (col, tipX) => { const f = triFills.find(o => o.col === col && o.pts.length === 3
-                && Math.abs((col === '#f1f5f9' ? Math.max(...o.pts.map(p => p[0])) : Math.min(...o.pts.map(p => p[0]))) - tipX) <= 1.2);
+                && Math.abs((col === '#facc15' ? Math.max(...o.pts.map(p => p[0])) : Math.min(...o.pts.map(p => p[0]))) - tipX) <= 1.2);
               return f ? f.pts.reduce((s, p) => s + p[1], 0) / 3 : null; };
-            const arrowBuyY = findTipY('#f1f5f9', bx0 - 1.25);
+            const arrowBuyY = findTipY('#facc15', bx0 - 1.25);
             const arrowSellY = findTipY('#5c9dff', bx1 + 1.25);
             ctx.beginPath = oBegin; ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.closePath = oClose; ctx.fill = oFill; ctx.stroke = oStroke;
             // 호버 적중·툴팁 — 같은 평균가 사용

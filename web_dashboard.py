@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import os
@@ -6609,10 +6610,15 @@ def _norm_fill_dt(trade_date="", ts=""):
 
 
 def _fill_marker_bar_index(dates, tf):
-    """#5726: 봉 목록을 체결 시각 → 봉 d 조회용 인덱스로 미리 만든다 (차트 1회 요청당 1번)."""
+    """#5726 → #5853: 봉 목록을 체결 시각 → 봉 d 조회용 인덱스로 미리 만든다 (차트 1회 요청당 1번).
+
+    #5853: 결측 봉(WS 유실 구간 · NXT 장전 한산한 분 등) 체결을 가장 가까운 실제 봉에 고정할 수 있게
+    버킷/주기 키를 정렬 목록(minute_keys · period_keys)으로도 보관한다.
+    """
     t = norm_tf(tf) or "D"
     dstrs = [str(b or "") for b in (dates or [])]
-    idx = {"tf": t, "dates": dstrs, "last": (dstrs[-1] if dstrs else "")}
+    idx = {"tf": t, "dates": dstrs, "first": (dstrs[0] if dstrs else ""),
+           "last": (dstrs[-1] if dstrs else "")}
     if not dstrs:
         return idx
     if t.endswith("m"):
@@ -6624,6 +6630,7 @@ def _fill_marker_bar_index(dates, tf):
                 km[k] = bd
         idx["size"] = size
         idx["minute_map"] = km
+        idx["minute_keys"] = sorted(km.keys())
         idx["last_key"] = _minute_bucket_key(dstrs[-1], size)
     elif t in ("W", "M"):
         pm = {}
@@ -6636,52 +6643,71 @@ def _fill_marker_bar_index(dates, tf):
             if k not in pm:
                 pm[k] = bd
         idx["period_map"] = pm
+        idx["period_keys"] = sorted(pm.keys())
     else:
         idx["date_set"] = set(dstrs)
     return idx
 
 
 def _fill_marker_bar_date(dates, tf, trade_date="", ts="", index=None):
-    """#5726: 체결 시각(trade_date·ts)이 속한 봉의 d 를 돌려준다. 없으면 None.
+    """#5726 → #5853: 체결 시각(trade_date·ts)이 속한 봉의 d 를 돌려준다. 봉 목록이 비었을 때만 None.
 
     ① 분봉(tf …m) — 체결 시각과 같은 (날짜, 버킷 시작 분) 봉. resample_bars 와 같은 기준.
-    ② 일봉(D) — 체결 거래일과 같은 날짜 봉(없으면 직전 봉).
-    ③ 주/월봉(W·M) — 체결 날짜가 속한 주/월의 봉(그 주/월 마지막 거래일 d).
+       그 버킷 봉이 없으면(WS 유실 구간 · NXT 장전 누락 봉 등) 가장 가까운 직전 실제 봉에 고정하고,
+       체결이 차트 첫 봉보다 이르면 첫 봉에 고정한다 — 캔들 없는 좌표 · 무음 드롭 금지 (#5853).
+    ② 일봉(D) — 체결 거래일과 같은 날짜 봉(없으면 직전 봉 · 첫 봉 이전이면 첫 봉).
+    ③ 주/월봉(W·M) — 체결 날짜가 속한 주/월의 봉(없으면 직전 주/월 봉 · 첫 봉 이전이면 첫 봉).
     """
     idx = index if index is not None else _fill_marker_bar_index(dates, tf)
     dstrs = idx.get("dates") or []
     if not dstrs:
         return None
     d8, hhmm = _norm_fill_dt(trade_date, ts)
-    if not d8:
-        return None
     t = idx.get("tf") or norm_tf(tf) or "D"
     last_bd = idx.get("last") or dstrs[-1]
+    if not d8:
+        return last_bd                      # 거래일·시각을 전혀 모르면 마지막 봉 (드롭 금지)
     if t.endswith("m"):
         size = idx.get("size") or tf_minutes(t) or 1
+        km = idx.get("minute_map") or {}
+        keys = idx.get("minute_keys")
+        if keys is None:
+            keys = sorted(km.keys())
+        if not keys:
+            return last_bd
         if len(hhmm) == 4:
             key = _minute_bucket_key(d8 + hhmm, size)
-            if key is None:
-                return None
-            bd = (idx.get("minute_map") or {}).get(key)
-            if bd:
-                return bd
-            lk = idx.get("last_key")
-            if lk is not None and d8 == last_bd[:8] and key > lk:
-                return last_bd
-            return None
-        same = [bd for bd in dstrs if bd[:8] == d8]
-        return same[-1] if same else None
+        else:
+            key = _minute_bucket_key(d8 + "2359", size)   # 시각 미상 — 그날 끝 이전의 실제 봉으로
+        if key is None:
+            return last_bd
+        bd = km.get(key)
+        if bd:
+            return bd
+        # #5853: 해당 버킷 봉이 없다 — 가장 가까운 직전 실제 봉, 없으면(차트 첫 봉 이전 체결) 첫 봉
+        pos = bisect.bisect_right(keys, key) - 1
+        if pos >= 0:
+            return km[keys[pos]]
+        return km[keys[0]]
     if t in ("W", "M"):
         try:
             fdt = datetime.strptime(d8, "%Y%m%d")
         except ValueError:
-            return None
+            return last_bd
         fkey = fdt.strftime("%Y-%m") if t == "M" else "%04d-W%02d" % fdt.isocalendar()[:2]
-        bd = (idx.get("period_map") or {}).get(fkey)
+        pm = idx.get("period_map") or {}
+        pkeys = idx.get("period_keys")
+        if pkeys is None:
+            pkeys = sorted(pm.keys())
+        bd = pm.get(fkey)
         if bd:
             return bd
-        return last_bd if last_bd and d8 >= last_bd[:8] else None
+        if not pkeys:
+            return last_bd
+        pos = bisect.bisect_right(pkeys, fkey) - 1
+        if pos >= 0:
+            return pm[pkeys[pos]]
+        return pm[pkeys[0]]
     if d8 in (idx.get("date_set") or set(dstrs)):
         return d8
     prev = ""
@@ -6692,7 +6718,7 @@ def _fill_marker_bar_date(dates, tf, trade_date="", ts="", index=None):
             break
     if prev:
         return prev
-    return last_bd if last_bd and d8 > last_bd else None
+    return dstrs[0] if dstrs[0] else last_bd   # #5853: 차트 첫 봉 이전 체결 → 첫 봉
 
 
 def _merge_resampled_minute_base(base_rows, tail_rows, size):
@@ -7489,7 +7515,8 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                 _avg_now = (_tot["cost"] / _tot["qty"]) if _tot["qty"] > 0 else 0.0
                 _tot["qty"] = max(0.0, _tot["qty"] - _qty)
                 _tot["cost"] = _avg_now * _tot["qty"]
-            # #5726: 체결 시각이 속한 봉에 고정 — 날짜 미매칭 시 최신 봉으로 몰던 버그 수정
+            # #5726 → #5853: 체결 시각이 속한 봉에 고정 — 결측 봉(WS 유실·NXT 장전 누락 등)은 가장 가까운 실제 봉에 고정
+            #   (차트 첫 봉 이전 체결은 첫 봉 · 봉 목록이 비었을 때만 continue — 체결을 조용히 버리지 않는다)
             _bd = _fill_marker_bar_date(dates, tf, d, f.get("ts") or "", index=_mk_bar_index)
             if not _bd:
                 continue
@@ -13397,7 +13424,7 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
           <button class="ch-mode-btn on" data-cm="live"><i style="background:#7fb6ff"></i>모의</button>
           <button class="ch-mode-btn on" data-cm="real"><i style="background:#ff8d99"></i>실전</button>
         </span>
-        <span title="매수 타점 — 봉 왼쪽 흰색 화살표(▸), 체결가 높이에 봉 몸통 바깥 왼쪽으로 붙임"><i style="background:#f1f5f9"></i>▸ 매수</span>
+        <span title="매수 타점 — 봉 왼쪽 노란색 화살표(▸ · #facc15), 체결가 높이에 봉 몸통 바깥 왼쪽으로 붙임"><i style="background:#facc15"></i>▸ 매수</span>
         <span title="매도 익절 타점 — 봉 오른쪽 빨간 화살표(◂) · 익절 라벨도 빨강(#ef4444)"><i style="background:#ef4444"></i>◂ 익절</span>
         <span title="매도 손절 타점 — 봉 오른쪽 파란 화살표(◂) · 손절 라벨도 파랑(#5c9dff)"><i style="background:#5c9dff"></i>◂ 손절</span>
         <label class="csf-item" id="chMkPriceToggle" title="켜면 모든 타점 꺾쇠 옆에 체결가를 상시 표시합니다 · 끄면 마우스를 올린 꺾쇠 옆에만 가격을 보여 줍니다 (기본 꺼짐)"><input type="checkbox" id="chShowMarkerPrice"> 타점 가격 보이기</label>
@@ -19430,9 +19457,15 @@ async function loadChart(code, force){
   const __loadSeq = ++CH_LOAD.seq;
   try{
     const days = 2500;
+    /* #5896: 같은 종목·봉 주기로 다시 불러올 때(새 체결 → 마커 갱신)는 사용자가 보던 구간(확대/스크롤)을 유지한다.
+       봉 주기 전환과 구분하려고 CH.tf(이미 새 주기로 바뀜)가 아니라 CH.data.tf(지금 그려진 데이터의 주기)와 비교한다. */
+    const _prevSym = CH.symbol, _prevView = CH.view, _prevFollow = CH.follow, _prevTf = (CH.data && CH.data.tf) || CH.tf;
     const r = await api(`/api/chart?code=${encodeURIComponent(code)}&mode=${mode}&days=${days}&tf=${CH.tf}`);
     if (__loadSeq !== CH_LOAD.seq) return;          // 더 최신에 요청한 종목이 이미 있으면 이 응답은 버린다
-    CH.data = r; CH.symbol = code; CH.view = null; CH.follow = true; CH.series = {}; CH.hoverVals = null; CH.liveState = {};
+    const _sameChart = (_prevSym === code) && !!_prevView && _prevView.count > 0 && String(r.tf || "") === String(_prevTf || "");
+    CH.data = r; CH.symbol = code; CH.series = {}; CH.hoverVals = null; CH.liveState = {};
+    if (_sameChart){ CH.view = _prevView; CH.follow = _prevFollow; }
+    else { CH.view = null; CH.follow = true; }
     CH.refOverlay = null; _chartRefKey = "";
     // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원
     try { localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
@@ -20834,7 +20867,8 @@ function drawChart(opt){
   //   · "타점 가격 보이기"(#5537~#5543): 켜면 모든 꺾쇠 옆에 상시 · 끄면 호버된 꺾쇠 옆에만 (호버 시 중복 금지 #5542)
   const idxOf = dt => { const k = bars.findIndex(b=>b.d===dt); return k<0 ? null : k; };
   // 계좌 모드별(가상·모의·실전) 타점 — 모드 토글(CH.modes) · 전략 체크박스(CH.strats) · 미체결 ◇
-  const MK_BUY = "#f1f5f9", MK_SELL = "#5c9dff", MK_PROFIT = "#ef4444";
+  /* #5972: 매수 타점 ▸ 색 = 노란색(#facc15) — 흰 캔들·흰 배경 위에서도 식별되게. 매도 ◂ 는 손익 색(수익 빨강/손실 파랑/중립 회색). */
+  const MK_BUY = "#facc15", MK_SELL = "#5c9dff", MK_PROFIT = "#ef4444", MK_NEUTRAL = "#94a3b8";
   // #5641: 꺾쇠(>) 크기 — 60봉 화면 반높이 6.2px · 밀집(일봉 300봉, slot≈3px)에서는 자동 축소(최소 2.4px)
   const MK_CH = Math.max(__daily ? 3.2 : 2.4, Math.min(6.2, slot * 0.75)), MK_CW = MK_CH * 1.15, MK_LW = Math.max(1.5, Math.min(2.4, MK_CH * 0.42));
   const mkByMode = (d.markers && d.markers.by_mode) || {dry: {buys: (d.markers&&d.markers.buys)||[], sells: (d.markers&&d.markers.sells)||[], unfilled: (d.markers&&d.markers.unfilled)||[]}};
@@ -20870,7 +20904,9 @@ function drawChart(opt){
     const y = Math.max(panM.y + 5, Math.min(panM.y + panM.h - 5, Y(p)));
     const dir = grp.side === "buy" ? 1 : -1;
     const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;
-    return {tip, y, dir};
+    /* #5853: 차트 첫/마지막 봉의 화살표가 캔들 없는 바깥 여백(허공)으로 나가지 않게 플롯 안으로 클램프 */
+    const tipX = dir > 0 ? Math.max(tip, panM.x + MK_CW + 1.5) : Math.min(tip, panM.x + panM.w - MK_CW - 1.5);
+    return {tip: tipX, y, dir};
   };
   const mkDim = grp => (chHoverMk && chHoverMk.date === grp.primary.date && chHoverMk.side !== grp.side) ? 0.22 : 1;
   const mkHot = grp => !!(chHoverMk && chHoverMk.date === grp.primary.date && chHoverMk.side === grp.side);
@@ -21427,9 +21463,14 @@ function chMarkerPointRows(h){
   return out;
 }
 function chMarkerTsText(ts){
-  const t = String(ts || "").replace("T", " ");
-  if (t.length >= 16) return t.slice(11, 16);
-  if (t.length >= 12) return t.slice(8, 10) + ":" + t.slice(10, 12);
+  /* #5853: ISO·YYYYMMDDTHHMM·HHMMSS·HH:MM 어느 형식이 와도 실제 체결 시각 HH:MM 하나로 */
+  const t = String(ts || "").trim().replace("T", " ");
+  if (!t) return "";
+  const hm = t.match(/(\d{1,2}):(\d{2})/);
+  if (hm) return String(hm[1]).padStart(2, "0") + ":" + hm[2];
+  const dg = t.replace(/\D/g, "");
+  if (dg.length === 12 || dg.length >= 14) return dg.slice(8, 10) + ":" + dg.slice(10, 12);
+  if (dg.length === 4 || dg.length === 6) return dg.slice(0, 2) + ":" + dg.slice(2, 4);
   return t;
 }
 /* #5829: 삼각형 마커 호버 = 사람 읽기 쉬운 1줄 (예: 12:11 · 수동 매수 · 10주 · 19,720원).
@@ -21555,7 +21596,9 @@ function markerHitTest(mx, my){
         const cx = Math.floor(g.xFor(i)) + 0.5;
         const bx0 = Math.round(cx - bwf / 2), bx1 = bx0 + bwf;
         const tip = dir > 0 ? (bx0 - 1.25) : (bx1 + 1.25);   // #4266: 체결가와 무관하게 봉 몸통 좌/우 바깥
-        const midX = tip - dir * cw * 0.5;   // 화살표 가운데
+        // #5853: drawChart mkArrowXY 와 같은 플롯 안 클램프 — 첫/마지막 봉 화살표도 같은 자리에서 호버된다
+        const tipX = dir > 0 ? Math.max(tip, g.panM.x + cw + 1.5) : Math.min(tip, g.panM.x + g.panM.w - cw - 1.5);
+        const midX = tipX - dir * cw * 0.5;   // 화살표 가운데
         if (Math.abs(mx - midX) > hitPadX || Math.abs(my - y) > hitPadY) return;
         const dist = Math.abs(my - y) * 10 + Math.abs(mx - midX);
         const avgTxt = (avg > 0) ? avg : pm.price;
@@ -26820,6 +26863,13 @@ async function deleteStaffAllow(entryId){
 
 /* ---------- 상태 폴링 ---------- */
 let __refreshSeq = 0;      // #919: 늙은 /api/state 응답이 최신 상태를 덮어써 실행 중 버튼(.on)을 끄지 않게 요청 번호로 거른다
+/* #5896: /api/state 의 체결 목록 서명 — 새 체결(유입·수정)이 생겼는지 가리는 값 */
+function chartFillSig(s){
+  const f = (s && s.fills) || [];
+  if (!f.length) return "0";
+  const x = f[0] || {};
+  return [f.length, x.ts || "", x.code || "", x.side || "", x.qty || 0, x.price || 0, (x.pnl == null ? "" : x.pnl)].join("|");
+}
 async function refresh(){
   const __seq = ++__refreshSeq;
   try{
@@ -26827,6 +26877,17 @@ async function refresh(){
     if (__seq !== __refreshSeq) return;      // 더 최신 요청이 이미 반영됨 — 이 응답은 버린다
     state = __s;
     render(state);
+    /* #5896: 체결이 새로 생기면 차트 마커를 다시 불러온다 — CH.data.markers 는 종목/봉 전환 때만 받아서
+       장중 자동매매·수동 체결(예: 메쥬 15:22~15:23 매도 4건)이 본문·⧉ 새 창 팝업(?popout=chart) 차트 어느 쪽에도
+       안 나타나던 버그 수정. 팝업창도 같은 refresh() 루프를 돌므로 양쪽이 각자 감지해 갱신한다. */
+    try {
+      const fsig = chartFillSig(__s);
+      if (typeof window.__chartFillSig === "undefined") window.__chartFillSig = fsig;
+      else if (window.__chartFillSig !== fsig){
+        window.__chartFillSig = fsig;
+        if (CH.symbol) loadChart(CH.symbol, true);
+      }
+    } catch(e){}
     loadReturns();
     if (ORD.code && Date.now() - (OB.at||0) > 2500) loadOrderbook();   // v2.0.3: 호가창 2.5초 주기로 살아 움직임
     if (page === "settings"){ paintCollectScheduleForm(); loadCollectStatus(); if (typeof loadNightlyStatus === "function") loadNightlyStatus(); if (typeof loadAuthStatus === "function") loadAuthStatus(); if (typeof loadTunnelStatus === "function") loadTunnelStatus();
