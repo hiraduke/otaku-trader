@@ -861,6 +861,24 @@ def normalize_symbols(doc):
     return out
 
 
+def watchlist_ws_slots(doc=None, settings=None):
+    """#5360 관심종목 통합 목록 상단 `N / 40 슬롯` 의 상한 — strategy_pool.ws_slots(기본 40 · 최대 40)."""
+    if settings is None:
+        settings = resolved_settings(doc or {})
+    raw = settings.get("strategy_pool") if isinstance(settings, dict) else None
+    if strategy_pool is not None:
+        try:
+            return int(strategy_pool.normalize_pool_config(raw).get("ws_slots") or 40)
+        except Exception:
+            pass
+    if isinstance(raw, dict):
+        try:
+            return max(1, min(40, int(raw.get("ws_slots") or 40)))
+        except (TypeError, ValueError):
+            pass
+    return 40
+
+
 def validate_symbol(code, name, market, strategy=None):
     """추가할 종목을 검사해 (정규화된 값, 오류문구) 로 돌려준다."""
     code = (code or "").strip().upper()
@@ -12397,6 +12415,15 @@ button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 .left-box-head .wl-clear{flex:0 0 auto;padding:0 6px!important;font-size:12px!important;line-height:1.55!important;border:1px solid #4e2a31!important;color:#d4909c!important;background:#241a1d!important;border-radius:3px;white-space:nowrap}
 .left-box-head .wl-clear:hover{border-color:#7a3b45!important;color:#fff!important;background:#3a1c20!important}
 .left-box-head .wl-clear[hidden]{display:none!important}
+/* #5360 관심종목 통합 목록 — 종목명 1줄(말줄임) + 아래 작은 전략 배지(전략명 · 그룹 · 수동) · 상단 N / 40 슬롯 */
+.left-box.wl-unified{flex:1 1 auto}
+.left-box-head .wl-slots{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.left-box-head .wl-slots b{font-weight:400;color:#d8e4f2}
+#leftList .lrow{padding:1px 6px}
+#leftList .lrow .l-name b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
+#leftList .lrow .l-name b .l-nm{display:inline;white-space:nowrap;font-size:13px;color:inherit;line-height:1.15}
+#leftList .lrow .l-name .l-badge-line{display:flex;align-items:center;min-width:0;height:15px;margin-top:1px}
+#leftList .lrow .l-name .wl-badge{font-size:12px;line-height:13px;padding:0 3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* #6983~#6986 좌하단 전략 칸 — 매수·매도 각각 독립 세로 스크롤바 · 바깥 공통 스크롤바 제거 · 각 섹션 제목 줄은 스크롤해도 위 고정 */
 .strat-sum{overflow:hidden!important;scrollbar-width:none!important;gap:4px}
 .strat-sum::-webkit-scrollbar{width:0!important;height:0!important;display:none}
@@ -12566,13 +12593,12 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
 <div class="page" id="page-main">
   <div class="hts-grid">
 
-    <!-- 좌측 컬럼: 관심종목(스윙 / 단타) — 매수 조건을 만족한 종목은 줄 배경으로 표시 -->
+    <!-- 좌측 컬럼: 관심종목(통합 1개 목록) — 매수 조건을 만족한 종목은 줄 배경으로 표시 -->
     <aside class="col-left panel">
       <!-- #3615~: 1560px 미만에서만 보이는 좌측 상단 [전략 메뉴] 열기/접기 버튼 -->
       <button type="button" class="strat-menu-btn" id="btnStratMenu" aria-controls="stratBox" aria-expanded="false" title="전략 메뉴 열기 — 매수·매도 화면 표시 켜기·끄기, 카드 켜짐·꺼짐, 수정·복사·삭제"><span class="smb-t"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>전략 메뉴</span><span class="smb-mid" id="stratMenuChips" aria-live="polite"></span><span class="smb-state" id="stratMenuState">열기 ▾</span></button>
       <div class="panel-head left-head">
         <h2>관심종목</h2>
-        <span class="cnt" id="cntWl">0</span>
         <button class="btn ghost xs cand-btn" id="btnCand" title="2군 후보종목 · 1군 편입 현황을 오른쪽 슬라이드 창으로 봅니다">후보종목</button>
         <span class="grow"></span>
       </div>
@@ -12586,24 +12612,15 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
         <div class="wl-results" id="wlResults"></div>
       </div>
       <div class="left-split">
-        <section class="left-box swing" id="swingBox">
+        <!-- #5360 관심종목 통합 목록 — 1개 목록 · 상단 N / 40 슬롯 -->
+        <section class="left-box wl-unified" id="wlBox">
           <div class="left-box-head">
-            <h3>스윙</h3><span class="cnt" id="cntSwing">0</span>
+            <span class="wl-slots" id="wlSlots" title="관심종목 실시간 슬롯 사용 / 상한"><b id="wlSlotUsed">0</b> / <span id="wlSlotMax">40</span> 슬롯</span>
             <span class="grow"></span>
-            <button type="button" class="btn ghost xs wl-clear" id="btnClearSwing" data-wl-clear="swing" title="스윙 관심종목 전체 삭제 — 이 섹션만 대상 · 보유·자동매매 중인 종목은 제외됩니다" hidden disabled>전체 삭제</button>
+            <button type="button" class="btn ghost xs wl-clear" id="btnClearWl" data-wl-clear="all" title="관심종목 전체 삭제 — 보유·자동매매 중인 종목은 제외됩니다" hidden disabled>전체 삭제</button>
           </div>
           <div class="list-head" id="leftHead" data-sort-key="watchlist" data-sort-target="leftList"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
           <div class="list-wrap" id="leftList"></div>
-        </section>
-        <section class="left-box scalp" id="scalpBox">
-          <div class="left-box-head">
-            <h3>단타</h3><span class="cnt" id="cntScalp">0</span>
-            <span class="grow"></span>
-            <button type="button" class="btn ghost xs wl-clear" id="btnClearScalp" data-wl-clear="scalp" title="단타 관심종목 전체 삭제 — 이 섹션만 대상 · 보유·자동매매 중인 종목은 제외됩니다" hidden disabled>전체 삭제</button>
-            <button class="btn ghost xs" id="btnAddScalp" title="단타 종목 추가 — 검색 결과를 누르면 단타(strategy=scalp)로 들어갑니다">+ 추가</button>
-          </div>
-          <div class="list-head" id="scalpHead" data-sort-key="watchlist_scalp" data-sort-target="scalpList"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
-          <div class="list-wrap" id="scalpList"></div>
         </section>
       </div>
       <!-- v2.0.4 (13번): 관심종목 ↔ 전략 영역 경계선 — 마우스로 위아래 드래그해 크기 조절 (leftStratH 저장) -->
@@ -16546,6 +16563,23 @@ function strategyMap(){
   });
   return m;
 }
+/* #5360 관심종목 통합 목록의 작은 전략 배지 — 후보 풀 자동 승격은 전략명(없으면 그룹명), 수동(pin·source=manual)과
+   종래 source 없는 보호 항목은 '수동'으로 참고용 표시만 한다. */
+function wlSymbolBadge(sym){
+  if (!sym) return null;
+  const src = String(sym.source || "").trim().toLowerCase();
+  const grp = normalize_symbol_strategy_js(sym.strategy);
+  const gcls = (grp === "scalp") ? "sb-sc" : "sb-sw";
+  if (!sym.pin && src === "pool"){
+    const nm = String(sym.strategy_name || "").trim();
+    if (nm && !STRAT_TAB_KEYS.has(nm.toLowerCase()))
+      return {kind: "strategy", text: nm, cls: gcls, title: nm + " 전략"};
+    const gl = (grp === "scalp") ? "단타" : "스윙";
+    return {kind: "group", text: gl, cls: gcls, title: gl + " 그룹"};
+  }
+  return {kind: "manual", text: "수동", cls: "sb-mn", title: "수동 추가 · 자동 편출 제외"};
+}
+function wlBadgeRank(b){ return !b ? 0 : (b.kind === "manual" ? 3 : (b.kind === "strategy" ? 2 : 1)); }
 /* 매매현황·로그의 전략 구분 배지: [스윙] [단타] [수동] */
 const STRAT_LIB = {swing: ["스윙", "sb-sw"], scalp: ["단타", "sb-sc"], manual: ["수동", "sb-mn"]};
 function stratBadge(kind){
@@ -16642,22 +16676,27 @@ function leftStructSig(r, posMap){
   else if (r._kind === "q" || r._kind === "e") badge = "st:" + leftStatusBadge(r, r._kind, pos);
   const reason = r._kind === "e" ? (r.block_reason || r.note || "") : (r.note || "");
   return [r.code, r.name || "", r.market || "", r.strategy || "", r._kind || "", badge,
+          r._badge ? (r._badge.text + ":" + r._badge.cls) : "",
           r.breakout_mult == null ? "" : r.breakout_mult,
           String(reason).slice(0, 60), pos ? pos.qty : ""].join("\u2021");
 }
-/* #2607·#2608: 관심종목 행은 말풍선(툴팁) 없이 종목명 1줄만 — 종목명 아래 보조 줄(제외·돌파·평균 거래대금 등)도 넣지 않는다 */
+/* #2607·#2608: 관심종목 행은 말풍선(툴팁) 없이 종목명 1줄 + #5360 작은 전략 배지(전략명·그룹·수동) 1줄만 */
 function leftRowHtml(r, posMap){
   const pos = posMap[r.code];
   const v = leftRowValues(r, posMap);
   const {pxv, chg, trTxt} = v;
-  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}" data-code="${esc(r.code)}" data-px="${pxv || ""}">
+  const bd = r._badge;
+  const badgeLine = bd
+    ? `<div class="l-badge-line"><span class="sb wl-badge ${esc(bd.cls)}" title="${esc(bd.title || bd.text)}">${esc(bd.text)}</span></div>`
+    : "";
+  return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}${bd ? " has-badge" : ""}" data-code="${esc(r.code)}" data-px="${pxv || ""}">
       <div class="l-name">
-        <b>${esc(r.name || "—")}${limitUpBadge(chg)}</b>
+        <b><span class="l-nm">${esc(r.name || "—")}${limitUpBadge(chg)}</span></b>${badgeLine}
       </div>
       <div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">${pxv ? n(pxv) : "—"}</b></div>
       <div class="l-chg ${chg == null ? "zero" : cls(chg)}">${chg == null ? "—" : pct(chg)}</div>
       <div class="l-mult">${trTxt}억</div>
-      <button class="lx" data-del="${esc(r.code)}" data-strat="${esc(r.strategy === "scalp" ? "scalp" : "swing")}" title="관심종목 삭제">삭제</button>
+      <button class="lx" data-del="${esc(r.code)}" title="관심종목 삭제">삭제</button>
     </div>`;
 }
 function paintLeftBox(hostId, rows, posMap, emptyHtml){
@@ -16720,7 +16759,7 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
       const chgEl = el.querySelector(".l-chg");
       if (chgEl){ chgEl.className = "l-chg " + (v.chg == null ? "zero" : cls(v.chg)); chgEl.textContent = v.chg == null ? "—" : pct(v.chg); }
       const tm = el.querySelector(".l-mult"); if (tm) tm.textContent = v.trTxt + "억";
-      const nm = el.querySelector(".l-name b");
+      const nm = el.querySelector(".l-name b .l-nm") || el.querySelector(".l-name b");
       if (nm){
         const oldLim = nm.querySelector(".lim-up");
         const wantLim = isLimitUp(v.chg);
@@ -16745,48 +16784,53 @@ function renderLeft(){
   const planMap = {}; q.concat(ex).forEach(r => { planMap[r.code] = r; });
   const wl = (watchlist && watchlist.symbols) || [];
   const strat = strategyMap();
-  const rows = [], seen = {};
+  /* #5360 통합 목록 — 스윙/단타 구분 없이 같은 종목 코드는 한 줄로 합치고(중복 제거) 작은 전략 배지를 붙인다 */
+  const wlFirst = {}, wlCodes = [], badgeByCode = {};
   wl.forEach(sym => {
-    const r = planMap[sym.code] || null;
-    seen[sym.code] = 1;
+    if (!sym || !sym.code) return;
+    if (!wlFirst[sym.code]){ wlFirst[sym.code] = sym; wlCodes.push(sym.code); }
+    const b = wlSymbolBadge(sym);
+    if (wlBadgeRank(b) > wlBadgeRank(badgeByCode[sym.code])) badgeByCode[sym.code] = b;
+  });
+  const rows = [], seen = {};
+  wlCodes.forEach(code => {
+    const sym = wlFirst[code];
+    const r = planMap[code] || null;
+    seen[code] = 1;
     rows.push(Object.assign({}, r || {}, {
-      code: sym.code, name: sym.name || (r && r.name) || sym.code,
+      code: code, name: sym.name || (r && r.name) || code,
       market: sym.market || (r && r.market) || "",
-      strategy: (sym.strategy === "scalp") ? "scalp" : "swing",
-      _kind: r ? (r.qualified ? "q" : "e") : "w", _wl: true
+      strategy: normalize_symbol_strategy_js(sym.strategy),
+      _kind: r ? (r.qualified ? "q" : "e") : "w", _wl: true, _badge: badgeByCode[code] || null
     }));
   });
   (s.positions || []).forEach(p => {
     if (!seen[p.code]) rows.push({code: p.code, name: p.name || p.code, market: "",
-      strategy: strat[p.code] || "swing", _kind: "w", _pos: true, _wl: true});
+      strategy: strat[p.code] || "swing", _kind: "w", _pos: true, _wl: true, _badge: null});
   });
-  const swingRows = rows.filter(r => r.strategy !== "scalp");
-  const scalpRows = rows.filter(r => r.strategy === "scalp");
   const setTxt = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-  setTxt("cntWl", wl.length);
-  setTxt("cntSwing", swingRows.length);
-  setTxt("cntScalp", scalpRows.length);
-  // #5577·#5580 섹션별 전체 삭제 버튼 — 0종목이면 숨김·비활성
+  // #5360 상단 N / 40 슬롯 — 사용 N = 중복 제거된 관심종목 코드 수 · 상한 = 서버 strategy_pool.ws_slots(기본 40)
+  setTxt("wlSlotUsed", wlCodes.length);
+  setTxt("wlSlotMax", Number((watchlist && watchlist.ws_slots) || 40) || 40);
+  // #5577·#5580 통합 전체 삭제 버튼 — 0종목이면 숨김·비활성
   const setClearBtn = (id, n) => { const b = $(id); if (b){ b.hidden = !n; b.disabled = !n; } };
-  setClearBtn("btnClearSwing", swingRows.length);
-  setClearBtn("btnClearScalp", scalpRows.length);
+  setClearBtn("btnClearWl", wlCodes.length);
   const noWl = "관심종목이 비었습니다.<br><b>왼쪽 종목명 입력창에 한 글자만 치면 관련 종목이 떠서 바로 추가됩니다.</b>";
-  paintLeftBox("leftList", swingRows, posMap, noWl);
+  paintLeftBox("leftList", rows, posMap, noWl);
   paintWlLiveNote();
   loadQuotes();
-  paintLeftBox("scalpList", scalpRows, posMap, noWl);
 }
-/* #5577·#5580·#5595~#5599 → #4784·#4785·#4789: 관심종목 섹션별 전체 삭제 — 확인 모달·안내 문구 없이 클릭 즉시 실행하고 결과만 토스트로 알린다(개별 삭제 #8563~#8565와 같은 기준).
-   보유·자동매매 중인 종목은 서버(clear)가 안전하게 제외해 남기고, 응답 메시지의 삭제·유지 건수를 그대로 토스트에 보여 준다. */
+/* #5577·#5580·#5595~#5599 → #4784·#4785·#4789: 관심종목 전체 삭제 — 확인 모달·안내 문구 없이 클릭 즉시 실행하고 결과만 토스트로 알린다(개별 삭제 #8563~#8565와 같은 기준).
+   #5360 통합 목록: 전체 삭제(all) 하나로 보유·자동매매 중인 종목은 서버(clear)가 안전하게 제외해 남기고, 응답 메시지의 삭제·유지 건수를 그대로 토스트에 보여 준다. */
 async function clearWatchlistSection(strategy){
-  const sec = strategy === "scalp" ? "scalp" : "swing";
-  const secName = sec === "scalp" ? "단타" : "스윙";
+  const sec = strategy === "scalp" ? "scalp" : (strategy === "swing" ? "swing" : "all");
+  const secName = sec === "scalp" ? "단타" : (sec === "swing" ? "스윙" : "관심종목");
   const wl = (watchlist && watchlist.symbols) || [];
-  const total = wl.filter(s => normalize_symbol_strategy_js(s && s.strategy) === sec).length;
-  if (!total){ toast(`${secName} 관심종목이 이미 비어 있습니다.`); return; }
+  const total = sec === "all" ? wl.length : wl.filter(s => normalize_symbol_strategy_js(s && s.strategy) === sec).length;
+  if (!total){ toast(sec === "all" ? "관심종목이 이미 비어 있습니다." : `${secName} 관심종목이 이미 비어 있습니다.`); return; }
   try {
     const x = await api("/api/watchlist", {method:"POST", body: JSON.stringify({action:"clear", strategy: sec})});
-    toast(x.message || `${secName} 관심종목을 정리했습니다.`); await loadWatchlist(); refresh();
+    toast(x.message || (sec === "all" ? "관심종목을 정리했습니다." : `${secName} 관심종목을 정리했습니다.`)); await loadWatchlist(); refresh();
   } catch(err){ toast(err.message, true); }
 }
 function normalize_symbol_strategy_js(v){ return String(v || "").toLowerCase() === "scalp" ? "scalp" : "swing"; }
@@ -21518,9 +21562,6 @@ async function addSearchedSymbol(it){
     if (q) q.focus();
   }catch(e){ toast(e.message, true); }
 }
-if ($("btnAddScalp")) $("btnAddScalp").onclick = () => {
-  wlSearchOpen(true, "scalp");
-};
 if ($("wlQuery")){
   $("wlQuery").addEventListener("input", onWlQuery);
   $("wlQuery").addEventListener("keydown", e => {
@@ -21535,7 +21576,6 @@ if ($("wlQuery")){
 document.addEventListener("click", e => {
   const box = $("wlSearch"); if (!box) return;
   const t = e.target;
-  if (t && t.closest && t.closest("#btnAddScalp")) return;   // 단타 [+ 추가]로 연 직후에는 닫지 않는다
   if (!box.contains(t)) wlCloseDropdown();
 });
 /* 관심종목 파일 백업 · 불러오기 — 설정 탭으로 옴 */
@@ -33581,12 +33621,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
         symbols = normalize_symbols(doc)
         by = {"KOSPI": 0, "KOSDAQ": 0, "기타": 0}
         by_strategy = {"swing": 0, "scalp": 0}
+        ws_codes = set()
         for s in symbols:
             by[s.get("market") if s.get("market") in ("KOSPI", "KOSDAQ") else "기타"] += 1
             by_strategy[normalize_symbol_strategy(s.get("strategy"))] += 1
+            _c = str(s.get("code") or "").strip().upper()
+            if _c:
+                ws_codes.add(_c)
+        settings = resolved_settings(doc)
         held = watchlist_held_codes(self.cfg)
         _pf = _prefetch_service(self.cfg)
         return {"ok": True, "path": os.path.basename(path), "count": len(symbols),
+                "ws_used": len(ws_codes), "ws_slots": watchlist_ws_slots(doc, settings),
                 "by_market": by, "by_strategy": by_strategy, "symbols": symbols,
                 "held": list(held.values()), "held_count": len(held),
                 "settings": doc.get("settings") or {}, "error": err,
@@ -33674,23 +33720,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                "ws": ws_off})
 
         if action == "clear":
-            # #5577·#5580·#5595~#5599: 섹션(스윙/단타) 전체 삭제 — 보유·자동매매 중인 종목은 제외하고 안전하게 남긴다.
+            # #5577·#5580·#5595~#5599: 전체 삭제 — 보유·자동매매 중인 종목은 제외하고 안전하게 남긴다.
+            # #5360 통합 목록: all(전체) · swing · scalp 구분을 그대로 받는다(기존 swing/scalp 호출 호환).
             _st_raw = str(body.get("strategy") or "").strip().lower()
             if _st_raw in ("scalp", "단타"):
                 _st = "scalp"
             elif _st_raw in ("swing", "스윙"):
                 _st = "swing"
+            elif _st_raw in ("all", "전체"):
+                _st = "all"
             else:
-                return self._err("전체 삭제할 관심종목 구분(strategy)이 필요합니다 — swing(스윙) 또는 scalp(단타).", 400)
-            _lbl = "단타" if _st == "scalp" else "스윙"
-            _sec = [s for s in symbols if normalize_symbol_strategy(s.get("strategy")) == _st]
+                return self._err("전체 삭제할 관심종목 구분(strategy)이 필요합니다 — all(전체) · swing(스윙) · scalp(단타).", 400)
+            _lbl = "단타" if _st == "scalp" else ("스윙" if _st == "swing" else "관심종목")
+            _full = "관심종목" if _st == "all" else f"{_lbl} 관심종목"
+            _sec = symbols if _st == "all" else [s for s in symbols if normalize_symbol_strategy(s.get("strategy")) == _st]
             _held = watchlist_held_codes(self.cfg)
             _keep = [s for s in _sec if str(s.get("code") or "").upper() in _held]
             _drop = [s for s in _sec if str(s.get("code") or "").upper() not in _held]
             if not _sec:
                 return self._json({"ok": True, "action": "clear", "strategy": _st, "removed": 0,
                                    "removed_count": 0, "kept": 0, "kept_count": 0, "remaining": len(symbols),
-                                   "message": f"{_lbl} 관심종목이 이미 비어 있습니다."})
+                                   "message": f"{_full}이 이미 비어 있습니다."})
             if not _drop:
                 return self._json({"ok": True, "action": "clear", "strategy": _st, "removed": 0,
                                    "removed_count": 0, "kept": len(_keep), "kept_count": len(_keep),
@@ -33698,13 +33748,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                    "message": f"보유·자동매매 중인 {_lbl} {len(_keep)}종목은 안전하게 제외되어 삭제하지 않았습니다."})
             _drop_codes = {str(s.get("code") or "").upper() for s in _drop}
             remain = [s for s in symbols
-                      if not (normalize_symbol_strategy(s.get("strategy")) == _st
+                      if not ((_st == "all" or normalize_symbol_strategy(s.get("strategy")) == _st)
                               and str(s.get("code") or "").upper() in _drop_codes)]
             save_symbols(path, doc, remain)
             _remain_codes = {str(s.get("code") or "").upper() for s in remain}
             for _c in sorted(_drop_codes - _remain_codes):
                 _ws_unsubscribe_watchlist_symbol(self.cfg, _c)
-            msg = f"{_lbl} 관심종목 {len(_drop)}종목을 삭제했습니다"
+            msg = f"{_full} {len(_drop)}종목을 삭제했습니다"
             if _keep:
                 msg += f" · 보유·자동매매 {len(_keep)}종목은 유지했습니다"
             msg += f" (남은 관심종목 {len(remain)}종목)"
