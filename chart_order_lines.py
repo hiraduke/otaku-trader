@@ -13,10 +13,12 @@
   · #3731·#3732: 호가를 클릭할 때마다 기존 라인을 덮어쓰지 않고 독립된 라인(고유 id)을 멀티로 추가한다.
     같은 가격을 다시 클릭하거나 매수·매도를 섞어 여러 번 클릭해도 각각 따로 유지·조작(호버/드래그/정정/[×] 삭제)된다.
   · #3743·#3745·#3747·#3750: 차트 바로 위 1줄 툴바 — 앞쪽 수량(주)/비율(%) 입력창 + 매수·매도·익절·손절
-    드롭다운(현재가 기준 ±% 오프셋을 KRX 호가 단위로 스냅). 고를 때마다(같은 값을 다시 골라도) 새 독립 라인이
+    드롭다운(±% 오프셋을 KRX 호가 단위로 스냅). 고를 때마다(같은 값을 다시 골라도) 새 독립 라인이
     멀티로 추가되고, 라인을 왼쪽 버튼으로 누른 채 끄는 동안은 주문을 보내지 않다가 손을 떼는 순간(pointerup)
     그 위치의 가격과 툴바 수량/비율로 POST /api/manual_order 를 보낸다. 익절은 조건부 예약주문 API 가
     없어 지정가 매도 주문으로 전송한다(PR 본문에 한계 명시).
+  · #5571·#5572(대표님 지시): 익절·손절 기준가 — 보유 중(qty > 0 · 유효 avg_price > 0)이면 매수평단가(avg_price),
+    미보유(또는 평단가 없음)면 현재가 폴백 + 툴팁·라벨에 '미보유 · 현재가 기준' 안내. 매수·일반 매도는 기존대로 현재가 기준.
   · #4948·#4952·#4956(대표님 지시): 비율 드롭다운은 단일 유지 — 비율을 골라도 수량 입력칸을 덮어쓰지 않고
     비율칸에 고른 수치(10%·20% …)만 표시한다. 이어서 매수·매도·익절·손절을 고르면(타이틀 클릭 포함)
     매수는 예수금 ÷ 현재가 기준 매수 가능 수량, 매도·익절·손절은 보유 − 미체결 매도 가용 수량(#4251·#4261·#4262)
@@ -29,7 +31,8 @@
   · #2800: 주문선 라벨은 차트 왼쪽 끝에 배치한다 — 우측 가격축의 캔버스 라벨
     (`◂ 26,300 (진입전략)` / `(수동)`)·현재가 배지와 같은 줄에 나란히 붙지 않게 위치를 분리하고,
     라벨에 상태 점(● 미체결 / ○ 초안) + 선색 왼쪽 강조 테두리 + 반투명 틴트 배경으로 구분한다.
-  · 마우스 오버·편집·드래그 중: 인라인 컨트롤 바([매수/매도]·[가격]·[수량]·빠른 %·[주문]·[×])
+  · #5613·#5614(대표님 지시): 마우스 오버 시 호버 플로팅 바(.col-bar) 없이 포인터 우측 원형 [×](.col-qx) 버튼만 표시.
+    위아래 드래그로 가격 이동(놓을 때 주문/정정) · 우클릭 미체결 메뉴 · 라벨 클릭 멀티 선택은 그대로.
   · 위아래 드래그 → 차트 Y좌표를 가격으로 변환 + KRX 호가 단위 자동 스냅
   · 미체결 주문선: GET /api/my_orders → 드래그·입력 정정(POST /api/order_modify) · × 취소(POST /api/order_cancel)
   · #4719(대표님 지시): 차트 주문·계획선 다중 선택 일괄 이동 — 좌측 라벨 박스(.col-tag)를 단순 클릭(4px 미만)하면
@@ -126,45 +129,13 @@ _CSS = r"""
 .col-item.mod .col-tag{border-color:rgba(229,192,123,.85);background:linear-gradient(90deg,rgba(229,192,123,.18),rgba(13,17,23,.92) 62%)}
 .col-item.open .col-tag{border-color:#dbe5f2;background:rgba(23,31,42,.98)}
 .col-item.open .col-line{border-top-style:solid}
-.col-bar{display:none;position:absolute;right:4px;top:-42px;align-items:center;gap:5px;height:30px;padding:0 6px;border-radius:5px;background:rgba(15,20,27,.97);border:1px solid rgba(160,180,210,.40);box-shadow:0 4px 14px rgba(0,0,0,.5);color:#dde3eb;font-size:12px;white-space:nowrap;pointer-events:auto;z-index:3}
-.col-item.open .col-bar{display:flex}
-.col-bar.below{top:13px}
-/* #5398·#5399: 열린 플로팅 박스(.col-bar)로 마우스를 옮길 때 다른 주문선 hover 에 뺏겨 박스가 사라지지 않게
-   열린 박스만 위로 올리고(z-index), 바 아래~라인 사이에 투명한 진입 다리(::after)를 깐다 */
-.col-item.open .col-bar{z-index:4}
-.col-bar::after{content:"";position:absolute;left:-4px;right:-4px;top:100%;height:22px;pointer-events:auto;background:transparent}
-.col-bar.below::after{top:auto;bottom:100%;height:20px}
-.col-side{display:inline-flex;border:1px solid #33404f;border-radius:3px;overflow:hidden}
-.col-sb{border:0;background:#161d26;color:#93a1b3;font-size:12px;padding:1px 7px;cursor:pointer;line-height:18px}
-.col-sb.on.buy{background:#5c3540;color:#ffd2d8}
-.col-sb.on.sell{background:#25405f;color:#cfe4ff}
-.col-f{display:inline-flex;align-items:center;gap:3px;color:#8b98a8;font-size:12px}
-.col-f input{width:64px;height:22px;padding:0 4px;border:1px solid #33404f;border-radius:3px;background:#0e131a;color:#e6ebf2;font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
-.col-f input[data-f="qty"]{width:44px}
-.col-quick{display:inline-flex;gap:2px}
-.col-quick button{border:1px solid #2d3947;border-radius:3px;background:#161d26;color:#9fb0c5;font-size:12px;padding:1px 4px;cursor:pointer;line-height:18px}
-.col-quick button:hover{background:#22303f;color:#e6edf5}
-.col-est{color:#8fa0b3;font-size:12px;font-variant-numeric:tabular-nums}
-.col-pend-lbl{color:#93a1b3;font-size:12px}
-.col-pend-lbl b{color:#dde5ee}
-.col-go{border:0;border-radius:3px;font-size:12px;font-weight:600;padding:2px 9px;cursor:pointer;line-height:18px;color:#fff}
-.col-go.buy{background:#b05462}
-.col-go.sell{background:#3f77b8}
-.col-go:disabled{background:#2b3440;color:#69747f;cursor:default}
-/* #3787: 손절(계획선) 호버 바 [주문] — 클릭은 되지만(안내 토스트) 활성 파란색처럼 보이지 않는 회색 비활성 스타일 */
-.col-go.col-sl-disabled,.col-go.col-sl-disabled.buy,.col-go.col-sl-disabled.sell{background:#2b3440;color:#69747f;cursor:not-allowed}
-.col-go.col-sl-disabled:hover,.col-go.col-sl-disabled:focus{background:#2b3440;color:#69747f}
-.col-go.ready{background:#9a7b3f;color:#fff}
-.col-x{border:0;background:transparent;color:#8b98a8;font-size:16px;line-height:18px;padding:0 3px;cursor:pointer}
-.col-x:hover{color:#ff9aa5}
+/* #5613·#5614(대표님 지시): 호버 플로팅 컨트롤 바(.col-bar) 제거 — 호버 시 포인터 우측 원형 [×](.col-qx)만 남긴다 */
 /* #5456·#5459~#5462: 라인 호버 시 마우스 포인터 우측 일정 거리(+14px)·라인 중앙에 뜨는 플로팅 [×] 취소 버튼 —
    근접한 위/아래 라인을 지나 호버 박스로 이동하지 않고 바로 취소할 수 있다. */
 .col-qx{display:none;position:absolute;left:0;top:-14px;width:28px;height:28px;align-items:center;justify-content:center;padding:0;border:1px solid rgba(255,143,154,.78);border-radius:50%;background:rgba(15,20,27,.97);color:#ffb3bd;font-size:17px;line-height:1;font-weight:700;cursor:pointer;pointer-events:auto;z-index:6;box-shadow:0 4px 14px rgba(0,0,0,.55);touch-action:none}
 .col-item.open .col-qx{display:inline-flex}
 .col-qx:hover,.col-qx:focus{background:#542a32;color:#fff}
 body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:none;-webkit-user-select:none}
-@media (max-width:1200px){.col-quick{display:none}}
-@media (max-width:760px){.col-est{display:none}}
 /* ===== #3743·#3745·#3747·#3750: 차트 바로 위 1줄 툴바 — 비율(%) 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운 ===== */
 .colq-bar{display:flex;align-items:center;gap:4px 3px;flex-wrap:nowrap;padding:2px 5px;border-top:1px solid var(--line2);background:#12161b;color:#c3cad4;font-size:12px;flex:0 0 auto}
 /* #4294·#4948·#4952·#4956: 비율 드롭다운(단일 · 5·10·20·30·40·50·100%) · 매수·매도 수량 입력칸 · 매수·매도 가능수량 자동 산정 표시 */
@@ -218,8 +189,7 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .col-selbar.on{display:flex}
 .col-selbar b{color:#fff;font-variant-numeric:tabular-nums}
 .col-selbar .col-selbar-chk{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;flex:0 0 auto}
-/* 익절·손절 라인은 구분이 고정(매도)이라 컨트롤 바의 [매수/매도] 토글을 숨긴다 */
-.col-item.kind-tp .col-side,.col-item.kind-sl .col-side{display:none}
+/* 익절·손절 라인은 구분이 고정(매도) */
 /* ===== #4153·#4155·#4156: 차트 우클릭 미체결 팝업 (다크 · 원클릭 취소 · 전부 취소) ===== */
 .col-ctx{position:fixed;left:0;top:0;z-index:9999;display:none;flex-direction:column;min-width:230px;max-width:min(330px,calc(100vw - 16px));max-height:calc(100vh - 16px);padding:0;border:1px solid #3b4c60;border-radius:8px;background:#0f141b;box-shadow:0 12px 32px rgba(0,0,0,.62);color:#e6edf5;font-size:12px;overflow:hidden}
 .col-ctx.on{display:flex}
@@ -433,8 +403,9 @@ const ChartOrderLines = (function(){
   function sideTxt(side){ return side === "sell" ? "매도" : "매수"; }
   function normSide(side){ return side === "sell" ? "sell" : "buy"; }
 
-  /* #3745·#3747·#3750: 차트 바로 위 1줄 툴바 — 매수·매도·익절·손절 드롭다운(현재가 기준 %).
-     매수·손절은 현재가 아래(- 호가), 매도·익절은 현재가 위(+ 호가) — % 오프셋을 KRX 호가 단위로 스냅한 가격에 선을 만든다. */
+  /* #3745·#3747·#3750·#5571·#5572: 차트 바로 위 1줄 툴바 — 매수·매도·익절·손절 드롭다운(±% 오프셋).
+     매수·매도는 현재가 기준(매수는 아래·매도는 위), 익절·손절은 보유 중이면 매수평단가(avg_price) 기준 —
+     미보유·평단가 없음이면 현재가 폴백('미보유 · 현재가 기준'). % 오프셋을 KRX 호가 단위로 스냅한 가격에 선을 만든다. */
   const QUICK_KINDS = ["buy", "sell", "tp", "sl"];
   const QUICK_TXT = {buy: "매수", sell: "매도", tp: "익절", sl: "손절"};
   /* #4294·#4948: 비율 드롭다운 옵션(단일) — 고른 구분(매수→예수금 / 매도·익절·손절→보유 가용수량) 기준으로 수량을 계산한다 */
@@ -455,8 +426,10 @@ const ChartOrderLines = (function(){
   function quickKindTitle(k){
     if (k === "buy") return "현재가 기준 -% 아래 가격에 매수 주문선 추가 — 고르면 선이 생기고, 가격에 도달하면 자동으로 주문합니다";
     if (k === "sell") return "현재가 기준 +% 위 가격에 매도 주문선 추가 — 고르면 선이 생기고, 가격에 도달하면 자동으로 주문합니다";
-    if (k === "tp") return "익절 — 현재가 기준 +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 가격에 도달하면 지정가 매도 주문)";
-    return "손절 — 현재가 기준 -% 아래 가격에 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 조건부 감시(스톱) API 연동 전까지 드래그로 위치만 옮기고 주문을 보내지 않습니다";
+    /* #5571·#5572: 익절·손절은 매수평단 기준(보유 중) · 미보유면 현재가 폴백 안내 */
+    const base = tpSlBaseInfo(k, chCode());
+    if (k === "tp") return "익절 — " + base.note + " +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 가격에 도달하면 지정가 매도 주문)";
+    return "손절 — " + base.note + " -% 아래 가격에 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 조건부 감시(스톱) API 연동 전까지 드래그로 위치만 옮기고 주문을 보내지 않습니다";
   }
   /* #3933: 기준가 — 차트 헤더 현재가와 같은 단일 헬퍼(chartRefQuote) 우선.
      우선순위: 현재 호가/체결(실시간) > 애프터/NXT 마감 > 정규장 마감 > 차트 마지막 봉 종가.
@@ -486,20 +459,66 @@ const ChartOrderLines = (function(){
           if (r && Number(r.price) > 0) return Number(r.price); } catch(e){}
     return 0;
   }
+  /* #5571·#5572: 익절·손절 기준가 — 보유 중(qty > 0 · 유효 avg_price > 0)이면 매수평단가(avg_price),
+     미보유(또는 평단가 없음)면 현재가 폴백. 매수·일반 매도는 기존처럼 현재가 기준(이 헬퍼는 tp/sl 전용). */
+  function heldPosInfo(code){
+    const c = String(code || chCode() || "").toUpperCase();
+    /* #5571·#5572: state.positions(3초마다 갱신되는 현재 모드 보유)가 있으면 그것만 신뢰 — 매도 후 잔존하는 차트 응답의 낡은 position 을 쓰지 않는다 */
+    try {
+      if (typeof state !== "undefined" && state && Array.isArray(state.positions)){
+        const arr = state.positions;
+        const p = arr.find(x => String(x.code || "").toUpperCase() === c);
+        if (p){
+          const q = Math.max(0, Math.floor(Number(p.qty) || 0));
+          const a = Number(p.avg_price) || 0;
+          if (q > 0) return {qty: q, avg: (a > 0 ? a : 0)};
+        }
+        return null;
+      }
+    } catch(e){}
+    try {
+      const d = (typeof CH !== "undefined" && CH) ? CH.data : null;
+      if (d && String(d.code || "").toUpperCase() === c && d.position){
+        const q = Math.max(0, Math.floor(Number(d.position.qty) || 0));
+        const a = Number(d.position.avg_price) || 0;
+        if (q > 0) return {qty: q, avg: (a > 0 ? a : 0)};
+      }
+    } catch(e){}
+    return null;
+  }
+  function tpSlBaseInfo(kind, code){
+    const cur = curPriceNow();
+    if (kind !== "tp" && kind !== "sl") return {mode: "cur", price: cur, avg: 0, qty: 0, note: "", short: ""};
+    const h = heldPosInfo(code || chCode());
+    if (h && h.avg > 0) return {mode: "avg", price: h.avg, avg: h.avg, qty: h.qty,
+                                 note: "매수평단 " + n(Math.round(h.avg)) + "원 기준", short: "평단"};
+    if (h) return {mode: "noavg", price: cur, avg: 0, qty: h.qty, note: "평단가 없음 · 현재가 기준", short: "평단없음"};
+    return {mode: "cur", price: cur, avg: 0, qty: 0, note: "미보유 · 현재가 기준", short: "현재가"};
+  }
+  /* #5571·#5572: 주문선 % 라벨의 기준가 — 익절·손절은 보유 중이면 매수평단, 아니면 현재가(차트 기준가) */
+  function draftRefPrice(d){
+    const k = d ? kindNorm(d.kind, d.side) : "";
+    const ref = liveRefPrice();
+    if (k === "tp" || k === "sl"){
+      const b = tpSlBaseInfo(k, (d && d.code) || chCode());
+      if (b.mode === "avg" && b.price > 0) return b.price;
+    }
+    return (ref > 0) ? ref : curPriceNow();
+  }
   function pctFromRef(price, ref){ return ((Number(price) - Number(ref)) / Number(ref)) * 100; }
   function recalcDraftPct(d){
     if (!d || d.pct == null) return;
-    const ref = liveRefPrice();
+    const ref = draftRefPrice(d);
     if (!(ref > 0)) return;
     const np = pctFromRef(d.price, ref);
     if (isFinite(np)) d.pct = np;
   }
   function recalcAllPcts(){
-    const ref = liveRefPrice();
-    if (!(ref > 0)) return false;
     let changed = false;
     S.drafts.forEach(d => {
       if (d.pct == null) return;
+      const ref = draftRefPrice(d);
+      if (!(ref > 0)) return;
       const np = pctFromRef(d.price, ref);
       if (isFinite(np) && Math.abs(np - Number(d.pct)) > 1e-6){ d.pct = np; changed = true; }
     });
@@ -672,10 +691,14 @@ const ChartOrderLines = (function(){
   function items(){
     const out = [];
     S.drafts.forEach(d => {
+      const qk = kindNorm(d.kind, d.side);
+      /* #5571·#5572: 익절·손절 라인은 기준가(매수평단/현재가 폴백) 안내를 라벨·툴팁·예상 손익에 함께 표시 */
+      const bs = (qk === "tp" || qk === "sl") ? tpSlBaseInfo(qk, d.code || chCode()) : null;
       out.push({id: d.id, kind: "draft", side: normSide(d.side),
                 price: Number(d.price) || 0, qty: Math.max(0, Math.floor(Number(d.qty) || 0)),
-                code: d.code, qkind: kindNorm(d.kind, d.side),
+                code: d.code, qkind: qk,
                 pct: (d.pct != null) ? Number(d.pct) : null,
+                basis: bs ? bs.mode : "", basisNote: bs ? bs.note : "", basisShort: bs ? bs.short : "", avgPx: bs ? bs.avg : 0,
                 source: d.source || "book", needOrder: !!d.needOrder});
     });
     S.pending.forEach(p => {
@@ -698,51 +721,31 @@ const ChartOrderLines = (function(){
     const isP = it.kind === "pending";
     const qk = it.qkind || it.side;
     const isSl = (qk === "sl");
-    const tagTitle = isSl
+    const isTpSl = (qk === "tp" || qk === "sl");
+    let basisTip = (it.basisNote ? " · " + it.basisNote : "");
+    if (isTpSl){
+      /* #5571·#5572: 툴팁에도 예상 주문금액·매수평단 대비 예상 손익을 같은 기준가로 표시 */
+      basisTip += " · 예상 주문금액 " + won(Math.round(it.price * it.qty));
+      if (it.avgPx > 0){
+        const pl_ = Math.round((it.price - it.avgPx) * it.qty);
+        basisTip += " · 매수평단 " + won(Math.round(it.avgPx)) + " 대비 예상 손익 "
+                    + ((typeof signedWon === "function") ? signedWon(pl_) : ((pl_ > 0 ? "+" : "") + won(pl_)));
+      }
+    }
+    /* #5613·#5614(대표님 지시): 호버 플로팅 바(.col-bar) 제거 — 호버 때는 포인터 우측 [×](.col-qx)만 뜨고,
+       위아래로 끌어 이동(놓으면 주문/정정) · 우클릭 메뉴 · 라벨 클릭 멀티 선택은 그대로 유지한다. */
+    const tagTitle = (isSl
       ? "계획선 — 손절 조건 감시는 준비 중입니다 · 즉시 매도 차단 · 위아래로 끌어 위치만 옮깁니다"
-      : "위아래로 끌어 가격을 옮깁니다 · 마우스를 올리면 주문 컨트롤이 열립니다";
-    const goTitle = isSl
-      ? "조건 감시 준비 중 — 즉시 매도되지 않습니다"
-      : "이 가격·수량으로 주문합니다";
-    const goCls = "col-go " + (it.side === "sell" ? "sell" : "buy") + (isSl ? " col-sl-disabled" : "");
-    const goAria = isSl ? ' aria-disabled="true"' : "";
+      : (isP ? "위아래로 끌어 가격을 옮깁니다 · 놓으면 정정합니다"
+             : "위아래로 끌어 가격을 옮깁니다 · 놓으면 주문합니다")) + basisTip;
     const cls = ["col-item", isP ? "col-pending" : "col-draft", it.side === "sell" ? "sell" : "buy",
                  "kind-" + qk, (!isP && it.source === "quick") ? "colq-draft" : ""].join(" ");
-    let bar;
-    if (!isP){
-      bar = `<div class="col-bar" role="group" aria-label="차트 주문선 컨트롤">`
-        + `<span class="col-side" role="group" aria-label="매수·매도 선택">`
-        + `<button type="button" class="col-sb buy${it.side === "buy" ? " on" : ""}" data-act="side" data-side="buy" title="매수로 전환">매수</button>`
-        + `<button type="button" class="col-sb sell${it.side === "sell" ? " on" : ""}" data-act="side" data-side="sell" title="매도로 전환">매도</button>`
-        + `</span>`
-        + `<label class="col-f" title="주문 가격 — 호가 단위로 자동 맞춤">가격 <input type="text" inputmode="numeric" autocomplete="off" data-f="price" value="${Math.round(it.price)}" aria-label="주문 가격"></label>`
-        + `<label class="col-f" title="주문 수량">수량 <input type="text" inputmode="numeric" autocomplete="off" data-f="qty" value="${Math.round(it.qty)}" aria-label="주문 수량"></label>`
-        + `<span class="col-quick" role="group" aria-label="빠른 수량">`
-        + `<button type="button" data-act="pct" data-pct="10" title="가용 예수금/매도 가용 수량의 10%">10%</button>`
-        + `<button type="button" data-act="pct" data-pct="25" title="가용 예수금/매도 가용 수량의 25%">25%</button>`
-        + `<button type="button" data-act="pct" data-pct="50" title="가용 예수금/매도 가용 수량의 50%">50%</button>`
-        + `<button type="button" data-act="pct" data-pct="100" title="가용 예수금/매도 가용 수량의 100%">100%</button>`
-        + `</span>`
-        + `<span class="col-est" data-f="est"></span>`
-        + `<button type="button" class="${goCls}" data-act="submit"${goAria} title="${goTitle}">주문</button>`
-        + `<button type="button" class="col-x" data-act="close" aria-label="초안 주문선 닫기" title="초안 주문선을 닫습니다">×</button>`
-        + `</div>`;
-    } else {
-      bar = `<div class="col-bar" role="group" aria-label="미체결 주문 컨트롤">`
-        + `<span class="col-pend-lbl">미체결 잔량 <b data-f="rem">${n(it.remaining)}</b>주</span>`
-        + `<label class="col-f" title="정정할 가격 — 끌거나 입력한 뒤 [정정]을 누릅니다">정정가 <input type="text" inputmode="numeric" autocomplete="off" data-f="price" value="${Math.round(it.proposed)}" aria-label="정정 가격"></label>`
-        + `<span class="col-est" data-f="delta"></span>`
-        + `<button type="button" class="col-go" data-act="modify" title="이 가격으로 미체결 주문을 정정합니다">정정</button>`
-        + `<button type="button" class="col-x" data-act="close" aria-label="미체결 주문 취소" title="미체결 주문을 취소합니다">×</button>`
-        + `</div>`;
-    }
     return `<div class="${cls}" data-id="${esc(it.id)}" data-kind="${it.kind}">`
       + `<div class="col-hit" aria-hidden="true"></div>`
       + `<div class="col-line"></div>`
-      + `<div class="col-tag" role="button" aria-pressed="false" title="${tagTitle}" data-base-title="${tagTitle}">`
+      + `<div class="col-tag" role="button" aria-pressed="false" title="${esc(tagTitle)}" data-base-title="${esc(tagTitle)}">`
       +   `<span class="col-selchk" data-f="selchk" aria-hidden="true"></span><span class="col-dir" data-f="dir" aria-hidden="true"></span><span class="col-badge" data-f="badge"></span><span class="col-tag-txt" data-f="txt"></span>`
       + `</div>`
-      + bar
       + `<button type="button" class="col-qx" data-act="close" aria-label="${isP ? "미체결 주문 취소" : "초안 주문선 닫기"}" title="${isP ? "미체결 주문을 취소합니다" : "초안 주문선을 닫습니다"}">×</button>`
       + `</div>`;
   }
@@ -767,13 +770,6 @@ const ChartOrderLines = (function(){
         item.classList.toggle("mod", changed);
         if (badge) badge.textContent = "미체결 " + sideTxt(it.side);
         if (txt) txt.textContent = n(it.qty) + "주 · " + n(Math.round(it.price)) + (changed ? " → " + n(Math.round(it.proposed)) : "");
-        const inp = item.querySelector('.col-bar input[data-f="price"]');
-        if (inp && document.activeElement !== inp) inp.value = String(Math.round(it.proposed));
-        const delta = item.querySelector('[data-f="delta"]');
-        if (delta) delta.textContent = changed ? ("정정 " + (it.proposed - it.price > 0 ? "+" : "") + n(Math.round(it.proposed - it.price)) + "원") : "그대로";
-        const go = item.querySelector('[data-act="modify"]');
-        if (go){ go.disabled = !changed; go.classList.toggle("ready", changed); }
-        const rem = item.querySelector('[data-f="rem"]'); if (rem) rem.textContent = n(it.remaining);
       } else {
         const qk = it.qkind || it.side;
         item.classList.toggle("kind-tp", qk === "tp");
@@ -781,25 +777,11 @@ const ChartOrderLines = (function(){
         item.classList.toggle("kind-buy", qk === "buy");
         item.classList.toggle("kind-sell", qk === "sell");
         if (badge) badge.textContent = kindTxt(qk);
+        /* #5571·#5572: 익절·손절 라벨에 기준가 표시(평단/현재가) — %·예상 손익도 같은 기준가로 계산 */
         if (txt) txt.textContent = n(Math.round(it.qty)) + "주 · " + n(Math.round(it.price))
                                    + (it.pct != null ? " (" + pctTxt(it.pct) + ")" : "")
+                                   + (it.basisShort ? " · " + it.basisShort : "")
                                    + (qk === "sl" ? " (계획)" : "");
-        const sb = item.querySelectorAll(".col-sb");
-        for (let i = 0; i < sb.length; i++) sb[i].classList.toggle("on", sb[i].dataset.side === it.side);
-        const inp = item.querySelector('.col-bar input[data-f="price"]');
-        if (inp && document.activeElement !== inp) inp.value = String(Math.round(it.price));
-        const qinp = item.querySelector('.col-bar input[data-f="qty"]');
-        if (qinp && document.activeElement !== qinp) qinp.value = String(Math.round(it.qty));
-        const est = item.querySelector('[data-f="est"]');
-        if (est) est.textContent = "예상 " + won(Math.round(it.price * it.qty));
-        const go = item.querySelector('[data-act="submit"]');
-        if (go){
-          const isSlGo = (qk === "sl");
-          go.className = "col-go " + (isSell ? "sell" : "buy") + (isSlGo ? " col-sl-disabled" : "");
-          if (isSlGo) go.setAttribute("aria-disabled", "true"); else go.removeAttribute("aria-disabled");
-          go.title = isSlGo ? "조건 감시 준비 중 — 즉시 매도되지 않습니다" : "이 가격·수량으로 주문합니다";
-          go.textContent = "주문";
-        }
       }
     });
     updateSelBar();
@@ -918,12 +900,10 @@ const ChartOrderLines = (function(){
       if (dir) dir.textContent = clampTop ? "▲" : (clampBot ? "▼" : "");
       const tag = item.querySelector(".col-tag");
       if (tag){
-        if (clampTop) tag.title = "차트 가격 범위 위로 벗어난 주문선 — 위아래로 끌어 옮기거나 라벨을 눌러 컨트롤에서 가격을 고칩니다";
-        else if (clampBot) tag.title = "차트 가격 범위 아래로 벗어난 주문선 — 위아래로 끌어 옮기거나 라벨을 눌러 컨트롤에서 가격을 고칩니다";
+        if (clampTop) tag.title = "차트 가격 범위 위로 벗어난 주문선 — 위아래로 끌어 옮깁니다";
+        else if (clampBot) tag.title = "차트 가격 범위 아래로 벗어난 주문선 — 위아래로 끌어 옮깁니다";
         else if (tag.dataset && tag.dataset.baseTitle != null) tag.title = tag.dataset.baseTitle;
       }
-      const bar = item.querySelector(".col-bar");
-      if (bar) bar.classList.toggle("below", (yc - panM.y) < 54);
       spots.push({item: item, yc: yc, order: idx, price: price, side: it.side, top: clampTop, bot: clampBot});
     });
     layoutTags(spots, panM);
@@ -964,42 +944,16 @@ const ChartOrderLines = (function(){
     el.innerHTML = list.map(itemHtml).join("");
     itemList().forEach(elm => {
       const id = elm.dataset.id;
-      /* #5398·#5399: 다른 선이 hover 로 열린 박스를 가로채지 않게 — 열린 박스 위/가까이에 들어온 마우스는 그 선의 hover 로 치지 않는다 */
       elm.addEventListener("mouseenter", ev => {
         S.ptrX = ev.clientX; S.ptrY = ev.clientY;
-        if (inActiveBarCorridor(ev, id)) return;
         clearCloseTimer(); openItem(id, ev.clientX, ev.clientY);
       });
-      /* #5398: 라인에서 벗어나도 바로 닫지 않고 유예(250ms) — 그 안에 플로팅 박스로 들어오면 timer 가 취소된다 */
+      /* #5398: 라인에서 벗어나도 바로 닫지 않고 유예(250ms) — 그 안에 [×] 버튼으로 이동하면 timer 가 취소된다 */
       elm.addEventListener("mouseleave", () => { if (S.active === id || S.dragging === id) scheduleClose(id, 250); });
       elm.addEventListener("pointerdown", ev => onItemPointerDown(ev, id));
-      /* #5398·#5399: 플로팅 박스(.col-bar) 위로 들어오면 닫힘 타이머 취소 · 유지, 박스에서 벗어나면 유예 후 닫힘 */
-      const barEl = elm.querySelector(".col-bar");
-      if (barEl){
-        barEl.addEventListener("mouseenter", () => { clearCloseTimer(); if (S.active === id) openItem(id); });
-        barEl.addEventListener("mouseleave", () => { if (S.active === id && S.dragging !== id) scheduleClose(id, 220); });
-      }
       if (S.active === id) elm.classList.add("open");
     });
     paint(); position();
-  }
-
-  /* #5398·#5399: 열린 플로팅 박스(.col-bar)에서 라인 사이로 마우스를 옮길 때 그 경로에 있는 다른 주문선 hover 가
-     박스를 닫아 버리지 않게 — 열린 박스와 그 선 사이의 진입 통로(가로 전체) 안이면 다른 선이 가로채지 않는다. */
-  function inActiveBarCorridor(ev, id){
-    if (!S.active || S.active === id || !ev) return false;
-    const el = itemEl(S.active);
-    if (!el || !el.classList.contains("open")) return false;
-    const bar = el.querySelector(".col-bar");
-    if (!bar) return false;
-    let br, ir;
-    try { br = bar.getBoundingClientRect(); ir = el.getBoundingClientRect(); } catch(e){ return false; }
-    if (!(br.width > 0 && br.height > 0)) return false;
-    const y = Number(ev.clientY) || 0;
-    const lineY = ir.top;
-    const yLo = Math.min(br.top, lineY) - 6;
-    const yHi = Math.max(br.bottom, lineY) + 8;
-    return (y >= yLo && y <= yHi);
   }
 
   /* ---------- 바 열기/닫기 ---------- */
@@ -1094,7 +1048,7 @@ const ChartOrderLines = (function(){
     if (!ev || !ev.shiftKey || (ev.button != null && ev.button !== 0)) return;
     const t = ev.target;
     if (!t || !t.closest) return;
-    if (t.closest(".col-bar") || t.closest(".col-ctx")) return;
+    if (t.closest(".col-ctx")) return;
     if (t.closest("#chDailyDrawer")) return;                /* #4944: 일봉 패널의 Shift+드래그 좌우 이동(팬)은 그대로 둔다 */
     if (!t.closest("#chartBox")) return;
     if (typeof page !== "undefined" && page !== "main") return;
@@ -1158,7 +1112,7 @@ const ChartOrderLines = (function(){
 
   function onItemPointerDown(ev, id){
     const t = ev.target;
-    if (t && t.closest && t.closest(".col-bar, .col-qx")) return;   // 컨트롤 바·플로팅 [×] 버튼은 드래그 대상이 아니다
+    if (t && t.closest && t.closest(".col-qx")) return;   // 플로팅 [×] 버튼은 드래그 대상이 아니다
     if (ev.button != null && ev.button !== 0) return;
     const it = findItem(id); if (!it) return;
     ev.preventDefault(); ev.stopPropagation();
@@ -1774,7 +1728,6 @@ const ChartOrderLines = (function(){
       const t = ev.target;
       if (t && t.closest && t.closest(".col-ctx")){ ev.preventDefault(); return; }
       if (!t || !t.closest) return;
-      if (t.closest(".col-bar")) return;                 /* 주문선 입력칸은 브라우저 기본 메뉴 유지 */
       if (!t.closest("#chartBox")) return;
       if (typeof page !== "undefined" && page !== "main") return;
       ev.preventDefault();                               /* 브라우저 기본 우클릭 메뉴 억제 */
@@ -1964,7 +1917,7 @@ const ChartOrderLines = (function(){
     if (!/^[0-9A-Z]{6}$/.test(code)) return;
     let qty = 0;
     try { const q = D("ordQty"); qty = Math.floor(Number(q && q.value) || 0); } catch(e){}
-    if (!(qty > 0)) qty = 10;               // 기본 10주 — 컨트롤 바에서 바로 바꿀 수 있다
+    if (!(qty > 0)) qty = 10;               // 기본 10주 — 빠른주문 수량칸(차트 상단 툴바)에서 바꿀 수 있다
     const cur = chCode();
     if (cur && cur !== code && typeof selectSymbol === "function"){
       // 호가창 종목과 메인 차트 종목이 다르면 차트를 호가창 종목으로 먼저 맞추고 그 종목에 선을 만든다
@@ -2170,14 +2123,18 @@ const ChartOrderLines = (function(){
     return changed;
   }
 
-  /* #3745: 현재가 기준으로 4개 드롭다운 옵션 라벨(% · 호가 스냅 목표가)을 다시 그린다. 현재가가 바뀔 때만 갱신. */
+  /* #3745·#5571·#5572: 4개 드롭다운 옵션 라벨(% · 호가 스냅 목표가)을 다시 그린다. 현재가·기준가·보유 평단이 바뀔 때만 갱신.
+     익절·손절은 보유 중이면 매수평단가 기준, 미보유·평단가 없음이면 현재가 폴백. */
   function fillQuickOptions(force){
     const bar = D("chartQuickBar"); if (!bar) return;
     try { syncQuickSide(); } catch(e){}
     const cur = curPriceNow();
     const ri = refInfoNow();
     const rlbl = ri ? (ri.label || "") : "";
-    const sig = String(chCode()) + "|" + String(Math.round(cur)) + "|" + rlbl;
+    /* #5571·#5572: 보유 수량·평단이 바뀌면 익절·손절 목표가·% 라벨도 다시 계산 */
+    const hp = heldPosInfo(chCode());
+    const hsig = hp ? (String(hp.qty) + ":" + String(Math.round(hp.avg))) : "0";
+    const sig = String(chCode()) + "|" + String(Math.round(cur)) + "|" + rlbl + "|" + hsig;
     const sigChanged = (sig !== S.quickSig);
     if (!force && !sigChanged) return;
     const af = document.activeElement;
@@ -2185,7 +2142,7 @@ const ChartOrderLines = (function(){
     S.quickSig = sig;
     /* #3787·#4100: 현재가·기준가 출처가 바뀌면 라벨 %를 새 기준가로 다시 계산 — 실시간 WS 틱으로 paintChartRef 가
        force=true 로 불러도(sig 가 실제로 바뀐 경우) 주문선 % 라벨이 헤더·드롭다운과 같은 기준가를 따라간다 */
-    if (sigChanged && S.drafts.length && recalcAllPcts()) paint();
+    if (sigChanged && S.drafts.length){ recalcAllPcts(); paint(); }
     if (S.drafts.length) saveDrafts();
     const refTxt = (cur > 0) ? ("기준 " + won(Math.round(cur)) + (rlbl ? " (" + rlbl + ")" : "")) : "";
     const pctSel = D("chartQuickPct");
@@ -2193,16 +2150,23 @@ const ChartOrderLines = (function(){
     QUICK_KINDS.forEach(k => {
       const sel = D("chartQuickSel_" + k); if (!sel) return;
       const keep = sel.value;
-      let html = `<option value="">${QUICK_TXT[k]} ▾</option>`;
+      /* #5571·#5572: 익절·손절 기준가 — 보유 중 매수평단, 미보유·평단가 없음이면 현재가 폴백 */
+      const base = tpSlBaseInfo(k, chCode());
+      const basePx = (base.mode === "avg") ? base.price : cur;
+      /* #5571·#5572: 익절·손절 기준가를 드롭다운 플레이스홀더에 표시 — '익절 ▾ · 평단' / '손절 ▾ · 현재가' / '· 평단없음'
+         (옵션 라벨은 원래 폭 그대로 두어 툴바 한 줄 레이아웃을 밀지 않는다) */
+      const baseSfx = (k === "tp" || k === "sl") ? (" · " + (base.short || "현재가")) : "";
+      let html = `<option value="">${QUICK_TXT[k]} ▾${baseSfx}</option>`;
       QUICK_OPTS[k].forEach(p => {
-        const target = cur > 0 ? snapPrice(cur * (1 + p / 100)) : 0;
+        const target = basePx > 0 ? snapPrice(basePx * (1 + p / 100)) : 0;
         const txt = (target > 0) ? (pctTxt(p) + " · " + n(target) + "원") : pctTxt(p);
         html += `<option value="${Number(p).toFixed(1)}">${txt}</option>`;
       });
       sel.innerHTML = html;
       sel.value = keep;
       if (sel.value !== keep) sel.value = "";
-      /* #3933: 드롭다운 툴팁에 지금 % 계산에 쓰는 기준가와 출처(실시간/애프터 마감/정규장 마감/차트 종가)를 명시 */
+      /* #3933: 드롭다운 툴팁에 지금 % 계산에 쓰는 기준가와 출처(실시간/애프터 마감/정규장 마감/차트 종가)를 명시
+         #5571·#5572: 익절·손절은 quickKindTitle 이 매수평단 기준 / 미보유 · 현재가 기준을 함께 안내 */
       sel.title = quickKindTitle(k) + (refTxt ? " · " + refTxt : "");
     });
     const hint = D("chartQuickHint");
@@ -2210,8 +2174,9 @@ const ChartOrderLines = (function(){
       hint.textContent = cur > 0
         ? "가격 도달 시 자동 주문"
         : "현재가를 확인할 수 없습니다 · 호가를 불러온 뒤 다시 선택해 주세요";
+      const tb = tpSlBaseInfo("tp", chCode());
       hint.title = cur > 0
-        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
+        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다." + " · 익절·손절 " + tb.note)
         : "호가를 불러온 뒤 다시 선택해 주세요";
     }
   }
@@ -2232,9 +2197,17 @@ const ChartOrderLines = (function(){
     const code = chCode();
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목을 먼저 선택해 주세요.", true); return; }
     const cur = curPriceNow();
-    if (!(cur > 0)){ toast("현재가를 확인할 수 없어 주문선을 만들지 못했습니다.", true); return; }
-    const target = snapPrice(cur * (1 + pct / 100));
-    if (!(target > 0)){ toast("현재가 기준 목표가를 계산하지 못했습니다.", true); return; }
+    /* #5571·#5572: 익절·손절은 보유 중이면 매수평단가 기준, 미보유·평단가 없음이면 현재가 폴백.
+       매수·일반 매도는 기존처럼 현재가 기준(basePx == cur). */
+    const base = tpSlBaseInfo(kind, code);
+    const basePx = (base.mode === "avg") ? base.price : cur;
+    if (!(basePx > 0)){
+      toast(base.mode === "avg" ? "매수평단가를 확인할 수 없어 주문선을 만들지 못했습니다."
+                                 : "현재가를 확인할 수 없어 주문선을 만들지 못했습니다.", true);
+      return;
+    }
+    const target = snapPrice(basePx * (1 + pct / 100));
+    if (!(target > 0)){ toast((base.mode === "avg" ? "매수평단" : "현재가") + " 기준 목표가를 계산하지 못했습니다.", true); return; }
     /* #4956: 매수는 예수금(매수 가능금액), 매도·익절·손절은 보유 가용수량 기준으로 비율을 계산해 수량 칸에 넣는다 */
     const qRatio = applyQuickRatioForSide(kind, true);
     if (S.quick.pct > 0 && !(qRatio > 0)) return;   // 비율 계산 불가 → 안내 토스트만, 어떤 수량으로도 선을 만들지 않는다
@@ -2242,18 +2215,21 @@ const ChartOrderLines = (function(){
     if (!(qty > 0)) return;                       // 계산 불가 → 안내 토스트만, 기본 수량 fallback 없이 선을 만들지 않는다
     const d = addDraft(code, kindSide(kind), target, qty);
     d.kind = kind; d.source = "quick"; d.needOrder = true;
-    /* #3870: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 드래그 재계산과 같은 헬퍼(pctFromRef).
-       54,100 기준 매도 +1.0% → 54,600 스냅 → +0.9% · 매수 -1.0% → 53,600 → -0.9% */
-    d.pct = pctFromRef(target, cur);
+    /* #3870·#5571·#5572: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 기준가는 익절·손절이면
+       매수평단가(보유 중), 아니면 현재가. 드래그 재계산과 같은 헬퍼(pctFromRef).
+       54,100 기준 매도 +1.0% → 54,600 스냅 → +0.9% · 매수 -1.0% → 53,600 → -0.9% · 평단 20,000 익절 +5.0% → 21,000 → +5.0% */
+    d.pct = pctFromRef(target, basePx);
     if (S.symbol !== code) S.symbol = code;
     rebuild();
+    const basisMsg = (kind === "tp" || kind === "sl") ? (" · " + base.note) : "";
     if (kind === "sl"){
       /* #3782: 손절은 계획선으로만 추가 — 즉시 매도(지정가 매도) 주문으로 이어지지 않는다 */
       toast("손절 " + pctTxt(d.pct) + " 계획선 추가 · " + n(qty) + "주 · " + won(target)
-            + " (계획선) — " + SL_GUARD_MSG);
+            + basisMsg + " (계획선) — " + SL_GUARD_MSG);
     } else {
       toast(kindTxt(kind) + " " + pctTxt(d.pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
             + ((kind === "tp") ? " (지정가 매도)" : "")
+            + basisMsg
             + " — 가격에 도달하면 자동 주문");
     }
   }
@@ -2436,7 +2412,7 @@ const ChartOrderLines = (function(){
       if (!S.selected.length) return;
       const t = ev.target;
       if (!t || !t.closest) return;
-      if (t.closest(".col-item") || t.closest(".col-bar") || t.closest(".col-ctx") || t.closest("#chartCtxMenu")) return;
+      if (t.closest(".col-item") || t.closest(".col-ctx") || t.closest("#chartCtxMenu")) return;
       if (t.closest("#chartBox") || t.id === "chart") clearSelection();
     }, true);
     document.addEventListener("pointerdown", onBandDown, true);   /* #5434: Shift+영역 드래그 멀티 선택 */
@@ -2453,6 +2429,7 @@ const ChartOrderLines = (function(){
     setInterval(() => {
       try { if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(false); } catch(e){}
       try { syncQuickSide(); } catch(e){}
+      try { fillQuickOptions(false); } catch(e){}   /* #5571·#5572: 보유·평단 변경도 드롭다운에 반영 */
     }, 2500);
     sync();
     try { syncQuickSide(); } catch(e){}
@@ -2483,6 +2460,8 @@ const ChartOrderLines = (function(){
     _applyQuickPct: applyQuickPct,
     _curPrice: curPriceNow,
     _refInfo: refInfoNow,
+    _tpSlBase: tpSlBaseInfo,          /* #5571·#5572: 익절·손절 기준가(매수평단/현재가 폴백) */
+    _heldPos: heldPosInfo,
     _loadPending: loadPending,
     _position: position,
   };
