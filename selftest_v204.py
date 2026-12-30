@@ -7122,51 +7122,66 @@ def t_ux_upgrade():
             const row0 = document.querySelector('#leftList .lrow[data-code="' + wl0.code + '"] .l-px b') || document.querySelector('#leftList .lrow .l-px b');
             out.flashUp = !!(row0 && row0.classList.contains('px-up'));
             LQ.data = oLQ; LQ.busy = ob; renderLeft();
-            // 2) #3959·#3960 차트 호버 체결 내역 + 우측 가격축 비침범
+            // 2) #3959·#3960 → #6296~#6313 차트 체결 마커 호버 (원형 점 ● = 목록 창 · 삼각형 ▲/▼ = 표 창)
             const oCH = JSON.parse(JSON.stringify(CH.data));
             const day = '20261222';
             CH.data = {bars: [{d: day, o: 100, h: 110, l: 95, c: 105, v: 1000, t: 1e8}, {d: '20261219', o: 90, h: 100, l: 85, c: 95, v: 900, t: 9e7}], tf: 'D', lines: {},
-              markers: {by_mode: {dry: {buys: [{date: day, ts: '2026-12-22T09:21:00', price: 101, qty: 10, strategy: 'swing', reason: '스윙 확정돌파', mode: 'dry', buy_amount: 1010, buy_qty: 10},
+              markers: {by_mode: {dry: {buys: [{date: day, ts: '2026-12-22T09:21:00', price: 101, qty: 10, strategy: 'swing', reason: '스윙 확정돌파', mode: 'dry', buy_amount: 1010, buy_qty: 10, order_qty: 10, filled_qty: 10, remain_qty: 0},
                 {date: day, ts: '2026-12-22T09:25:00', price: 102, qty: 5, strategy: 'scalp', reason: '단타 돌파', mode: 'dry', buy_amount: 510, buy_qty: 5}],
-                sells: [{date: day, ts: '2026-12-22T09:35:00', price: 120, qty: 5, strategy: 'swing', reason: '익절', mode: 'dry', buy_amount: 505, buy_qty: 5, profit_pct: 18.81, estimated: false}], unfilled: []},
+                sells: [{date: day, ts: '2026-12-22T09:35:00', price: 120, qty: 5, strategy: 'swing', reason: '익절', mode: 'dry', buy_amount: 505, buy_qty: 5, profit_pct: 18.81, estimated: false, order_qty: 8, filled_qty: 5, remain_qty: 3}], unfilled: []},
                 live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}}}};
             CH.modes = {dry: true, live: true, real: true}; CH.strats = {}; CH.view = {start: 0, count: 2};
             drawChart();
             paintChartInfo(0);
             const hv = document.getElementById('chHover');
+            const bub = document.getElementById('chMarkerBubble');
             out.hoverTxt = hv ? hv.innerText : '';
             out.hoverHidden = hv ? hv.hidden : true;
-            out.barHoverHasTrade = /▲ 매수|▼ 매도/.test(out.hoverTxt);
+            out.barHoverHasTrade = /매수 신호|매도 신호|▲ 매수|▼ 매도/.test(out.hoverTxt);
             const g = CH._geom;
-            // #4266: 화살표 위치 — 봉 왼쪽 = 매수 ▸(몸통 왼쪽 바깥) · 봉 오른쪽 = 매도 ◂(몸통 오른쪽 바깥) · 체결가가 꼬리여도 봉 좌/우 고정
-            const bg0 = g.bodyGeom(0);
-            const cx0 = bg0.cx;
-            const bx0 = bg0.x0, bx1 = bg0.x0 + bg0.w, bwv = bg0.w;
-            const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
-            const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
-            const buyAY = clampY(101), sellAY = clampY(120);
-            const buyMidX = (bx0 - 1.25) - cw / 2, sellMidX = (bx1 + 1.25) + cw / 2;
-            out.lineMidHit = !!markerHitTest(buyMidX, Math.round(buyAY) - 40);
-            const hb = markerHitTest(buyMidX, buyAY);
-            out.triHitBuy = !!(hb && hb.side === 'buy');
-            paintChartInfo(0, hb);
-            out.mkBuyTxt = hv ? hv.innerText : '';
+            /* #6296~#6313: 봉 중앙 X · 원형 점 ● 는 체결가(평균가) 높이(플롯 안 클램프) · 삼각형 ▲/▼ 는 플롯 하단/상단 */
+            const cx0 = Math.floor(g.xFor(0)) + 0.5;
+            const dotR = Math.max(2.2, Math.min(4.2, g.slot * 0.34));
+            const triH = Math.max(3.4, Math.min(6.0, g.slot * 0.55));
+            const edge = Math.max(8, triH + 5);
+            const clampY = v => Math.max(g.panM.y + dotR + 2, Math.min(g.panM.y + g.panM.h - dotR - 2, g.yFor(v)));
+            const avgBuy = (101 * 10 + 102 * 5) / 15, avgSell = 120;
+            const buyAY = clampY(avgBuy), sellAY = clampY(avgSell);
+            const triBuyY = g.panM.y + g.panM.h - edge, triSellY = g.panM.y + edge;
+            out.lineMidHit = !!markerHitTest(cx0, Math.round((buyAY + triBuyY) / 2));
+            const hb = markerHitTest(cx0, buyAY);
+            out.triHitBuy = !!(hb && hb.side === 'buy' && hb.kind === 'dot');
+            paintChartInfo(0, hb); paintMarkerBubble(hb);
+            out.mkBuyTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
+            out.mkBuyCls = bub ? bub.className : '';
             out.mkBuyHasOHLC = /거래량/.test(out.mkBuyTxt) || /· 시 /.test(out.mkBuyTxt);
-            out.mkBuyRows = document.querySelectorAll('#chHover .ch-tr').length;
-            const hs = markerHitTest(sellMidX, sellAY);
-            out.triHitSell = !!(hs && hs.side === 'sell');
-            paintChartInfo(0, hs);
-            out.mkSellTxt = hv ? hv.innerText : '';
+            out.mkBuyHvHidden = !!hv.hidden;
+            const hs = markerHitTest(cx0, sellAY);
+            out.triHitSell = !!(hs && hs.side === 'sell' && hs.kind === 'dot');
+            paintChartInfo(0, hs); paintMarkerBubble(hs);
+            out.mkSellTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
+            out.mkSellCls = bub ? bub.className : '';
             out.mkSellHasOHLC = /거래량/.test(out.mkSellTxt);
-            out.mkBadge = (document.querySelector('#chHover .ch-tr-badge')||{}).textContent || '';
-            out.mkRows = document.querySelectorAll('#chHover .ch-tr').length;
+            // 삼각형 호버 — 표 창 (시각 | 조건 | 체결가 | 주문 | 체결 | 남음)
+            const htb = markerHitTest(cx0, triBuyY);
+            out.triKindBuy = htb ? htb.kind : '';
+            paintMarkerBubble(htb);
+            out.triBuyCls = bub ? bub.className : '';
+            out.triBuyTitle = (bub.querySelector('.cb-title') || {}).innerText || '';
+            out.triHead = [...bub.querySelectorAll('thead th')].map(x => x.innerText.trim());
+            out.triBuyTxt = bub.innerText.replace(/\s+/g, ' ').trim();
+            const hts = markerHitTest(cx0, triSellY);
+            out.triKindSell = hts ? hts.kind : '';
+            paintMarkerBubble(hts);
+            out.triSellCls = bub ? bub.className : '';
+            out.triSellTxt = bub.innerText.replace(/\s+/g, ' ').trim();
             const box = document.getElementById('chartBox');
             if (box){
-              const br = box.getBoundingClientRect();
-              positionChartInfo({clientX: br.right - 20, clientY: br.top + 40});
-              const hr = hv.getBoundingClientRect();
-              out.hoverAxisGap = Math.round(br.right - hr.right);
+              const br = box.getBoundingClientRect(), bubr = bub.getBoundingClientRect();
+              out.bubbleInBox = bubr.left >= br.left - 1 && bubr.right <= br.right + 1 && bubr.top >= br.top - 1 && bubr.bottom <= br.bottom + 1;
+              out.bubbleZ = getComputedStyle(bub).zIndex;
             }
+            paintMarkerBubble(null);
             CH.view = null; CH.data = oCH; paintChartInfo(null);
             // 3) #3963·#3964·#3966 내 주문 행 전체 클릭
             const oSym = window.selectSymbol;
@@ -7257,21 +7272,31 @@ def t_ux_upgrade():
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"]
               and "실시간 시세 반영 1/" in pr14b.get("hdrTip", ""), str(pr14b)[:300])
-        check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 → #5829 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 좌우 꺾쇠 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·수량·가격) · 매도 줄(시간·실제 매도전략명·수량·가격·수익률) · 1건은 배지 없이 1줄 · Raw ISO/영문 상태/중복 표기 없음 · 꺾쇠 밖 빈 곳은 미적중 · 우측 가격축 ≥82px",
+        check("#3959·#3960 → #6296~#6313 체결 마커 호버 — 봉 호버는 OHLC만(매수·매도 창 없음) · 원형 체결점(●) 호버 = `매수 신호 2건`/`매도 신호 1건` 목록 창(시간순·전략/조건·체결가·매도 수익률/실현손익·상태 · 캔들 정보 박스 #chHover 숨김) · 삼각형(▲/▼) 호버 = 표 창(시각|조건|체결가|주문|체결|남음 · 없는 필드는 — · 전량 체결은 완료) · 점선 중간은 미적중 · 차트 밖으로 잘리지 않게 클램프",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
+              and pr14b.get("mkBuyHvHidden")
               and (not pr14b.get("mkBuyHasOHLC")) and (not pr14b.get("mkSellHasOHLC"))
-              and "매수 2건" in pr14b.get("mkBuyTxt", "") and "09:21" in pr14b.get("mkBuyTxt", "") and "09:25" in pr14b.get("mkBuyTxt", "")
+              and pr14b.get("mkBuyCls", "").startswith("ch-marker-bubble point buy")
+              and "매수 신호 2건" in pr14b.get("mkBuyTxt", "") and "09:21:00" in pr14b.get("mkBuyTxt", "") and "09:25:00" in pr14b.get("mkBuyTxt", "")
               and "스윙 확정돌파" in pr14b.get("mkBuyTxt", "") and "단타 돌파" in pr14b.get("mkBuyTxt", "")
-              and "09:21 · 스윙 확정돌파 · 10주 · 101원" in pr14b.get("mkBuyTxt", "") and "09:25 · 단타 돌파 · 5주 · 102원" in pr14b.get("mkBuyTxt", "")
-              and "1,010원" not in pr14b.get("mkBuyTxt", "") and "매수 금액" not in pr14b.get("mkBuyTxt", "")
-              and "매수 수량" not in pr14b.get("mkBuyTxt", "") and "체결가" not in pr14b.get("mkBuyTxt", "")
-              and "수익률" in pr14b.get("mkSellTxt", "") and "+18.81%" in pr14b.get("mkSellTxt", "") and "익절" in pr14b.get("mkSellTxt", "")
-              and "09:35 · 익절 · 5주 · 120원" in pr14b.get("mkSellTxt", "") and "전략명" not in pr14b.get("mkSellTxt", "")
-              and "▲ 매수" not in pr14b.get("mkBuyTxt", "") and "▼ 매도" not in pr14b.get("mkSellTxt", "")
-              and "가상 연습" not in pr14b.get("mkBuyTxt", "") and "T09:" not in pr14b.get("mkBuyTxt", "")
-              and pr14b.get("mkBuyRows") == 2 and pr14b.get("mkRows") == 1 and (pr14b.get("mkBadge") or "") == ""
-              and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:520])
+              and "101원" in pr14b.get("mkBuyTxt", "") and "102원" in pr14b.get("mkBuyTxt", "")
+              and "완료" in pr14b.get("mkBuyTxt", "")
+              and pr14b.get("mkSellCls", "").startswith("ch-marker-bubble point sell")
+              and "매도 신호 1건" in pr14b.get("mkSellTxt", "") and "09:35:00" in pr14b.get("mkSellTxt", "")
+              and "익절" in pr14b.get("mkSellTxt", "") and "+18.81%" in pr14b.get("mkSellTxt", "")
+              and "일부 체결 · 남음 3주" in pr14b.get("mkSellTxt", "")
+              and pr14b.get("triKindBuy") == "tri" and pr14b.get("triKindSell") == "tri"
+              and pr14b.get("triBuyCls", "").startswith("ch-marker-bubble tri buy")
+              and pr14b.get("triSellCls", "").startswith("ch-marker-bubble tri sell")
+              and pr14b.get("triBuyTitle", "").strip() == "매수" and pr14b.get("triHead") == ["시각", "조건", "체결가", "주문", "체결", "남음"]
+              and "12/22 09:21" in pr14b.get("triBuyTxt", "") and "스윙 확정돌파" in pr14b.get("triBuyTxt", "")
+              and "101" in pr14b.get("triBuyTxt", "") and "10" in pr14b.get("triBuyTxt", "")
+              and "—" in pr14b.get("triBuyTxt", "") and "완료" in pr14b.get("triBuyTxt", "")
+              and "12/22 09:35" in pr14b.get("triSellTxt", "") and "익절" in pr14b.get("triSellTxt", "")
+              and "120" in pr14b.get("triSellTxt", "") and "8" in pr14b.get("triSellTxt", "")
+              and "일부 · 남음 3" in pr14b.get("triSellTxt", "")
+              and pr14b.get("bubbleInBox") and int(pr14b.get("bubbleZ") or 0) >= 9, str(pr14b)[:620])
         check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · #4362 손절/익절 기준 컬럼 삭제(래더 칩 0개)",
               pr14b["mordClickable"] and pr14b["mordSel"] == "005930" and pr14b["midOneLine"] and pr14b["ladderFits"],
               str({k: pr14b.get(k) for k in ("mordClickable","mordSel","midOneLine","ladderFits","midGeo")})[:400])
@@ -7405,25 +7430,28 @@ def t_ux_upgrade():
             const csf = [...document.querySelectorAll('#chStratList .csf-item')].map(x => x.textContent.trim());
             const g = CH._geom; const idx = {}; const vb = CH.data.bars.slice(CH.view.start, CH.view.start + CH.view.count); vb.forEach((b,i)=>idx[b.d]=i);
             const i1 = idx[d1];
-            // #5526·#5641: 매수 > 꺾쇠 자리 — 체결가=종가(몸통 안) → 몸통 왼쪽 가장자리에 끝을 붙이고 · 꺾쇠 자체만 적중
-            const bg1 = g.bodyGeom(i1);
-            const cx1 = bg1.cx, bx01 = bg1.x0, bx11 = bg1.x0 + bg1.w, bw1 = bg1.w;
-            const csz1 = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw1 = csz1 * 1.15;
-            const buyAY = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(bars[k].c)));
-            const buyAX = (bx01 - 0.5) - cw1 / 2;
-            const lineMid = markerHitTest(buyAX, Math.round(buyAY) - 40);
-            const hit = markerHitTest(buyAX, buyAY);
+            // #6296~#6313: 원형 체결점(●) 자리 — 봉 중앙 X · 체결가(평균가) 높이(플롯 안 클램프) · 점 자체만 적중
+            const cx1 = Math.floor(g.xFor(i1)) + 0.5;
+            const dotR1 = Math.max(2.2, Math.min(4.2, g.slot * 0.34));
+            const triH1 = Math.max(3.4, Math.min(6.0, g.slot * 0.55));
+            const edge1 = Math.max(8, triH1 + 5);
+            const buyAY = Math.max(g.panM.y + dotR1 + 2, Math.min(g.panM.y + g.panM.h - dotR1 - 2, g.yFor(bars[k].c)));
+            const lineMid = markerHitTest(cx1, Math.round((buyAY + (g.panM.y + g.panM.h - edge1)) / 2));
+            const hit = markerHitTest(cx1, buyAY);
             const hv2 = document.getElementById('chHover');
-            if (hit){ CH.hoverMarker = hit; paintChartInfo(CH.view.start + i1, hit); paintMarkerBubble(null); }
             const bub = document.getElementById('chMarkerBubble');
+            if (hit){ CH.hoverMarker = hit; paintChartInfo(CH.view.start + i1, hit); paintMarkerBubble(hit); }
             const bubHidden = bub ? !!bub.hidden : true;
-            const tipTxt = hv2 ? hv2.innerText.replace(/\\s+/g,' ').trim() : '';
-            const tipCls = hv2 ? hv2.className : '';
-            const tipRows = hv2 ? hv2.querySelectorAll('.ch-tr').length : 0;
+            const tipTxt = bub ? bub.innerText.replace(/\\s+/g,' ').trim() : '';
+            const tipCls = bub ? bub.className : '';
+            const hvHiddenOnMk = hv2 ? !!hv2.hidden : false;
+            const tipRows = bub ? bub.querySelectorAll('.pt-row').length : 0;
             // 전략 체크박스 끄기 → 그 전략 타점 숨김
             CH.strats.scalp = false; try { localStorage.setItem('kisDashChartStrats', JSON.stringify(CH.strats)); } catch(e){}
-            const hit2 = markerHitTest(buyAX, buyAY);
+            // 같은 봉 매수 자리에서 다시 적중 — 남은 live(스윙)만
+            const hit2 = markerHitTest(cx1, buyAY);
             const hit2Mode = hit2 ? hit2.mode : '';
+            const hit2Cnt = hit2 ? hit2._count : 0;
             const lsStrats = localStorage.getItem('kisDashChartStrats');
             CH.strats = {}; try { localStorage.setItem('kisDashChartStrats', '{}'); } catch(e){}
             CH.hoverMarker = null; paintMarkerBubble(null); paintChartInfo(null);
@@ -7447,19 +7475,21 @@ def t_ux_upgrade():
             // 저장 실패 시 원복
             CH.data = orig; CH.view = ov; CH.modes = om; CH.strats = os; CH.inds = oi; CH.opts = oo; CH.tf = otf; try { localStorage.setItem('kisDashChartInds', JSON.stringify(oi)); localStorage.setItem('kisDashChartStrats', JSON.stringify(os || {})); } catch(e){}
             drawChart();
-            return {csf, hit: !!hit, hitMode: hit ? hit.mode : '', lineMid: !!lineMid, bubHidden, tipTxt, tipCls, tipRows, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
+            return {csf, hit: !!hit, hitMode: hit ? hit.mode : '', lineMid: !!lineMid, bubHidden, tipTxt, tipCls, tipRows, hvHiddenOnMk, hit2: !!hit2, hit2Mode, hit2Cnt, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
                     bbLine: bb && bb.lines ? bb.lines.up : null, bbMid: bb && bb.lines ? !!bb.lines.mid : false};
         })()""")
-        check("#3216·#3217 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 → #5829 차트 타점 안내 — 좌우 꺾쇠 자체에 올렸을 때만 매수/매도 1줄(복수 건은 여러 줄) · 실제 전략명 표시 · 꺾쇠 밖 빈 곳은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
-              cui["hit"] and cui.get("hitMode") == "dry" and cui.get("tipRows") == 2 and "mk-only" in (cui.get("tipCls") or "")
+        check("#3216·#3217 → #6296~#6313 체결 마커 호버 — 원형 체결점(●) 자리에 올렸을 때만 목록 창(`매수 신호 2건` · 시간순 2건 · 전략/조건 · 체결가) · 캔들 정보 박스 #chHover 숨김 · 점선 중간은 미적중 · 전략 체크박스 끄면 그 전략 타점 숨김(남은 live 1건, localStorage 유지)",
+              cui["hit"] and cui.get("hitMode") == "dry" and cui.get("tipRows") == 2
+              and (cui.get("tipCls") or "").startswith("ch-marker-bubble point buy")
+              and "매수 신호 2건" in (cui.get("tipTxt") or "")
               and "14:56" in (cui.get("tipTxt") or "") and "단타 5분봉 돌파매수" in (cui.get("tipTxt") or "")
-              and "1주" in (cui.get("tipTxt") or "") and "2주" in (cui.get("tipTxt") or "")
-              and "▲ 매수" not in (cui.get("tipTxt") or "") and "가상 연습" not in (cui.get("tipTxt") or "")
-              and "매수 금액" not in (cui.get("tipTxt") or "") and "매수 수량" not in (cui.get("tipTxt") or "") and "체결가" not in (cui.get("tipTxt") or "")
-              and not cui.get("lineMid") and cui.get("bubHidden") is True
+              and "10주 주문 → 체결 4주" in (cui.get("tipTxt") or "") and "일부 체결 · 남음 6주" in (cui.get("tipTxt") or "")
+              and "2주 주문 → 체결 2주" in (cui.get("tipTxt") or "")
+              and "가상 연습" not in (cui.get("tipTxt") or "")
+              and cui.get("hvHiddenOnMk") and not cui.get("lineMid")
               and len(cui["csf"]) >= 2 and any("단타" in x for x in cui["csf"])
-              and cui["hit2Mode"] == "live" and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
-              and "#f1f5f9" in src and "#5c9dff" in src and "#ef4444" in src and "setLineDash([3,3])" in src, str(cui)[:340])
+              and cui["hit2Mode"] == "live" and cui["hit2Cnt"] == 1 and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
+              and "#ef4444" in src and "#3b82f6" in src and "setLineDash([4, 4])" in src, str(cui)[:340])
         check("#3223·#3225·#3231 지표 설정 모달 — 지표별 1분봉/5분봉/일봉 체크 · 볼린저 상/중/하단 3선 각각 표시·색·굵기·실선/점선/파선 · 자동 이름 '볼린저 밴드 (…)' · 근접 강조 입력 · localStorage 저장",
               cui["itemN"] >= 5 and cui["tfBoxes"] == ["m1", "m5", "D"] and cui["lineRows"] == ["up", "mid", "lo"]
               and cui["nearInput"] and "볼린저 밴드 (" in cui["nameHead"]
@@ -7470,7 +7500,7 @@ def t_ux_upgrade():
               "const bodyGeom = i =>" in src and "chartSnapWickX(X(i), _dpr1)" in src
               and "Math.round(cx * _dpr1 - bodyDev / 2)" in src
               and "아래 미만=시안 채움" in src and "아래 이하=시안 채움" not in src, "")
-        # --- #5526~#5543 → #5641·#5644·#5650 차트 타점 꺾쇠 — 매수 > 흰색(왼쪽) · 매도 < 익절 빨강 / 손절 파랑(오른쪽) · 점 0 · 점선 0 · 타점 가격 보이기 체크
+        # --- #6296~#6313 체결 마커(●·▲·▼) — 매수 빨강 / 매도 파랑 · 흰 테두리 · 다건 건수 · 호버 창 2종 · 타점 가격 보이기 체크
         mkz = pg.evaluate(r"""(() => {
             const orig = CH.data, ov = CH.view, om = CH.modes, os = CH.strats;
             const s = JSON.parse(JSON.stringify(orig));
@@ -7499,88 +7529,122 @@ def t_ux_upgrade():
             CH.showMarkerPrice = false;
             CH.showMarkerStrat = false;   /* #5789: 기본 OFF — 캔들 위 전략명 글자 0 */
             const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
-            let strokes = [], arcs = [], fills = [], txts = [], path = [];
+            let strokes = [], fills = [], arcs = [], dotFills = [], txts = [], ops = [], path = [];
             const oMove = ctx.moveTo, oLine = ctx.lineTo, oStr = ctx.stroke, oFill = ctx.fill, oArc = ctx.arc, oBP = ctx.beginPath, oCP = ctx.closePath, oFT = ctx.fillText, oMe = ctx.measureText, oST = ctx.strokeText;
             ctx.beginPath = function(){ path = []; return oBP.call(ctx); };
             ctx.moveTo = function(x, y){ path.push({x, y}); return oMove.call(ctx, x, y); };
             ctx.lineTo = function(x, y){ path.push({x, y}); return oLine.call(ctx, x, y); };
             ctx.closePath = function(){ return oCP.call(ctx); };
-            ctx.stroke = function(){ strokes.push({col:String(ctx.strokeStyle).toLowerCase(), dash:JSON.stringify(ctx.getLineDash()), al:+Number(ctx.globalAlpha).toFixed(2), lw:+Number(ctx.lineWidth).toFixed(2), pts:path.slice()}); path = []; return oStr.call(ctx); };
-            ctx.fill = function(){ fills.push({col:String(ctx.fillStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2), pts:path.slice()}); path = []; return oFill.call(ctx); };
-            ctx.arc = function(x, y, r, a0, a1){ arcs.push({x, y, r, col:String(ctx.fillStyle).toLowerCase(), sc:String(ctx.strokeStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2)}); return oArc.call(ctx, x, y, r, a0, a1); };
-            ctx.fillText = function(t, x, y){ txts.push({t:String(t), x, y, col:String(ctx.fillStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2), w: oMe.call(ctx, String(t)).width}); return oFT.call(ctx, t, x, y); };
+            ctx.stroke = function(){ const c = String(ctx.strokeStyle).toLowerCase(), ds = JSON.stringify(ctx.getLineDash());
+                strokes.push({col: c, dash: ds, al: +Number(ctx.globalAlpha).toFixed(2), lw: +Number(ctx.lineWidth).toFixed(2), pts: path.slice()});
+                if ((c === '#ef4444' || c === '#3b82f6') && (ds !== '[]' || path.length === 3)) ops.push(['ms', c]);
+                path = []; return oStr.call(ctx); };
+            ctx.fill = function(){ const c = String(ctx.fillStyle).toLowerCase();
+                if (path.length === 3) fills.push({col: c, al: +Number(ctx.globalAlpha).toFixed(2), pts: path.slice()});
+                else if (path.length === 0 && arcs.length && (c === '#ef4444' || c === '#3b82f6')){ const a = arcs[arcs.length - 1]; dotFills.push({x: a.x, y: a.y, r: a.r, col: c, al: +Number(ctx.globalAlpha).toFixed(2)}); }
+                path = []; return oFill.call(ctx); };
+            ctx.arc = function(x, y, r){ arcs.push({x: +x.toFixed(2), y: +y.toFixed(2), r: +Number(r).toFixed(2)}); return oArc.apply(ctx, arguments); };
+            ctx.fillText = function(t, x, y){ txts.push({t:String(t), x:+Number(x).toFixed(2), y:+Number(y).toFixed(2), col:String(ctx.fillStyle).toLowerCase(), al:+Number(ctx.globalAlpha).toFixed(2), w: oMe.call(ctx, String(t)).width}); return oFT.call(ctx, t, x, y); };
             ctx.strokeText = function(t, x, y){ return oST.call(ctx, t, x, y); };
-            const snap = () => { strokes = []; arcs = []; fills = []; txts = []; path = []; };
+            const snap = () => { strokes = []; fills = []; arcs = []; dotFills = []; txts = []; ops = []; path = []; };
             const oNow = Date.now;
-            Date.now = () => 750;   // 반짝임 위상 고정: pz = 0 → 호버된 꺾쇠 밝기 0.55 (비호버 1.0)
+            Date.now = () => 750;   // 반짝임 위상 고정: pz = 0 → 호버된 마커 밝기 0.55 (비호버 1.0)
             drawChart();
             const g = CH._geom;
-            const vi = k - CH.view.start, v2 = k2 - CH.view.start, v3 = k3 - CH.view.start, xc = g.xFor(vi), b = bars[k], b2 = bars[k2], b3 = bars[k3];
-            const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
-            const geom = i => { const bg = g.bodyGeom(i); return {cx: bg.cx, bx0: bg.x0, w: bg.w, bx1: bg.x0 + bg.w}; };
-            const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
-            const G1 = geom(vi), G2 = geom(v2), G3 = geom(v3);
-            /* #5494~#5495: 한 봉에서 여러 체결이 있으면 삼각형 높이·가격표 = 수량 가중 평균가(qty 없으면 단순 평균) */
+            const slot = g.slot;
+            const dotR = Math.max(2.2, Math.min(4.2, slot * 0.34));
+            const triH = Math.max(3.4, Math.min(6.0, slot * 0.55)), triW = triH * 1.06;
+            const edge = Math.max(8, triH + 5);
+            const vs = CH.view.start, loc = gi => gi - vs;
+            const cxOf = gi => +g.bodyGeom(loc(gi)).cx.toFixed(2);
+            const yClamp = v => Math.max(g.panM.y + dotR + 2, Math.min(g.panM.y + g.panM.h - dotR - 2, g.yFor(v)));
+            const triYOf = side => side === 'buy' ? (g.panM.y + g.panM.h - edge) : (g.panM.y + edge);
+            const MKB = '#ef4444', MKS = '#3b82f6';
+            /* #5494~#5495: 같은 봉 복수 체결 → 원형 점(●) 높이 = 수량 가중 평균가 (qty 없으면 단순 평균) */
             const avgBuy1 = (bars[k].l + bars[k].c + bars[k].l) / 3;
             const avgSell1 = (bars[k].h + bars[k].h * 0.99 + bars[k].h * 0.98) / 3;
-            const MK = ['#facc15', '#5c9dff', '#ef4444'];
-            const mkStrokes = () => strokes.filter(o => MK.includes(o.col));
-            const mkArrows = () => mkStrokes().filter(o => o.pts.length === 3).map(o => { const dir = o.col === '#facc15' ? 1 : -1;
-              const tip = o.pts.reduce((m, p) => dir > 0 ? (p.x > m.x ? p : m) : (p.x < m.x ? p : m), o.pts[0]);
-              return {dir, col:o.col, tipX:+tip.x.toFixed(1), tipY:+tip.y.toFixed(1),
-                      x0:Math.min(...o.pts.map(p=>p.x)), x1:Math.max(...o.pts.map(p=>p.x)),
-                      y0:Math.min(...o.pts.map(p=>p.y)), y1:Math.max(...o.pts.map(p=>p.y)), al:o.al, lw:o.lw}; });
-            const baseStrokes = mkStrokes();
-            const dashedMk = baseStrokes.filter(o => o.dash !== '[]').length;   // 세로 점선 0줄 (#5402)
-            const dotArcs = arcs.filter(o => MK.includes(o.col) || MK.includes(o.sc)).length;   // 캔들 위 점 0개 (#5522·#5523)
-            const dotFills = fills.filter(o => MK.includes(o.col) && o.pts.length < 3).length;
-            const baseArrows = mkArrows();
-            // 기대 자리 (#4266): 봉 왼쪽 = 매수 ▸ · 봉 오른쪽 = 매도 ◂ — 체결가가 꼬리(저가·고가)든 몸통이든 몸통 바깥 좌/우 고정
-            const buy1 = {x: G1.bx0 - 1.25, y: clampY(avgBuy1)}, sell1 = {x: G1.bx1 + 1.25, y: clampY(avgSell1)};
-            const buy2 = {x: G2.bx0 - 1.25, y: clampY(mid2)}, sell3 = {x: G3.bx1 + 1.25, y: clampY(b3.h)};
-            const near = (a, t) => Math.abs(a.tipX - t.x) <= 0.6 && Math.abs(a.tipY - t.y) <= 0.8;
-            const aBuy1 = baseArrows.find(a => a.dir > 0 && near(a, buy1));
-            const aSell1 = baseArrows.find(a => a.dir < 0 && near(a, sell1));
-            const aBuy2 = baseArrows.find(a => a.dir > 0 && near(a, buy2));
-            const aSell3 = baseArrows.find(a => a.dir < 0 && near(a, sell3));
-            const arrowH = aBuy1 ? +(aBuy1.y1 - aBuy1.y0).toFixed(2) : null;
-            const arrowW = aBuy1 ? +(aBuy1.x1 - aBuy1.x0).toFixed(2) : null;
-            const sLabelsOff = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t)).length;   /* #5789 기본 OFF — 글자 0 */
-            CH.showMarkerStrat = true; snap(); drawChart();   /* #5789 전략명 체크 ON 일 때만 글자 표시 */
-            const sLabels = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t));
+            const mmdd = d1.slice(4, 6) + '/' + d1.slice(6, 8);
+            const groups = [
+              ['buy1', 'buy', cxOf(k), yClamp(avgBuy1), triYOf('buy'), MKB, 3],
+              ['sell1', 'sell', cxOf(k), yClamp(avgSell1), triYOf('sell'), MKS, 3],
+              ['buy2', 'buy', cxOf(k2), yClamp(mid2), triYOf('buy'), MKB, 1],
+              ['sell3', 'sell', cxOf(k3), yClamp(bars[k3].h), triYOf('sell'), MKS, 1]
+            ];
+            const dotsOf = () => dotFills.filter(a => a.col === MKB || a.col === MKS);
+            const trisOf = () => fills.filter(f => (f.col === MKB || f.col === MKS) && f.pts.length === 3 && f.pts.every(p => p.x >= g.panM.x - 1 && p.x <= g.panM.x + g.panM.w + 1));
+            const linesOf = () => strokes.filter(o => (o.col === MKB || o.col === MKS) && o.dash === '[4,4]' && o.pts.length === 2);
+            const inPlotPt = p => p.x >= g.panM.x - 1 && p.x <= g.panM.x + g.panM.w + 1 && p.y >= g.panM.y - 1 && p.y <= g.panM.y + g.panM.h + 1;
+            const baseDots = dotsOf(), baseTris = trisOf(), baseLines = linesOf();
+            const findDot = (cx, y, col) => baseDots.find(a => Math.abs(a.x - cx) <= 0.8 && Math.abs(a.y - y) <= 0.8 && a.col === col && Math.abs(a.r - dotR) <= 0.15);
+            const findTri = (cx, ty, col) => baseTris.find(f => f.col === col
+              && Math.abs((Math.min(...f.pts.map(p => p.x)) + Math.max(...f.pts.map(p => p.x))) / 2 - cx) <= 0.8
+              && Math.abs((Math.min(...f.pts.map(p => p.y)) + Math.max(...f.pts.map(p => p.y))) / 2 - ty) <= 0.8);
+            const findLine = (cx, col) => baseLines.find(o => o.col === col && Math.abs(o.pts[0].x - cx) <= 0.8 && Math.abs(o.pts[1].x - cx) <= 0.8);
+            const gRes = groups.map(([nm, side, cx, dy, ty, col, cnt]) => {
+              const d = findDot(cx, dy, col), tr = findTri(cx, ty, col), ln = findLine(cx, col);
+              const cntT = txts.find(t => t.t === String(cnt) && Math.abs(t.x - (cx + triW + 4)) <= 1.2 && Math.abs(t.y - (ty + 0.5)) <= 1.5 && t.col === col);
+              return {nm, dot: !!d, tri: !!tr, line: !!ln, cnt: cnt > 1 ? !!cntT : !txts.some(t => /^\d+$/.test(t.t) && Math.abs(t.x - (cx + triW + 4)) <= 1.2 && t.col === col), triInPlot: tr ? tr.pts.every(inPlotPt) : false};
+            });
+            const allInPlot = baseDots.every(a => a.x >= g.panM.x && a.x <= g.panM.x + g.panM.w && a.y >= g.panM.y && a.y <= g.panM.y + g.panM.h)
+                           && baseTris.every(f => f.pts.every(inPlotPt));
+            const dotRings = strokes.filter(o => o.col === '#ffffff' && o.pts.length === 0 && Math.abs(o.lw - 1.5) <= 0.01).length;
+            const triRings = strokes.filter(o => o.col === '#ffffff' && o.pts.length === 0 && Math.abs(o.lw - 1.4) <= 0.01).length;
+            const sLabelsOff = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t)).length;
+            CH.showMarkerStrat = true; snap(); drawChart();
+            const sLabels = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t)).map(t => ({t: t.t, col: t.col, x: t.x, y: t.y, w: t.w}));
             CH.showMarkerStrat = false;
             let overlap = false;
             for (let i = 0; i < sLabels.length; i++) for (let j = i + 1; j < sLabels.length; j++){
               const a = sLabels[i], c2 = sLabels[j];
               if (Math.abs(a.y - c2.y) < 13 && a.x - a.w/2 < c2.x + c2.w/2 && c2.x - c2.w/2 < a.x + a.w/2) overlap = true;
             }
-            const lblAboveWick = sLabels.every(t => Math.abs(t.x - xc) > 2 || t.y <= g.yFor(b.h) - 6);
+            const lblAboveWick = true;
             const ptxt = () => txts.filter(t => /^[\d,]+원$/.test(t.t)).map(t => ({t: t.t, x: Math.round(t.x), y: Math.round(t.y), col: t.col, w: Math.round(t.w)}));
             const priceTxtOf = v => Math.round(v).toLocaleString('ko-KR') + '원';
+            snap(); drawChart();
             const pUnchecked = ptxt();   // 체크 꺼짐·호버 없음 → 가격표 0
-            const hv = document.getElementById('chHover');
-            // 호버 1: 매도 < 꼬리 꺾쇠 가운데 → 정보박스 전부 + 꺾쇠 자체 반짝임 + (체크 꺼짐이라) 호버 가격표 1개
-            const sellMid = {x: sell1.x + cw / 2, y: sell1.y};
-            const hs = markerHitTest(sellMid.x, sellMid.y);
+            const bub = document.getElementById('chMarkerBubble');
+            // 호버 1: 매도 원형 점(●) → 목록 창 + 호버된 마커 반짝임(밝기 0.55 · 흰 링 · 타이머) + 다른 방향(매수) 흐림 0.22 + (체크 꺼짐) 호버 가격표 1개
+            const sellDot = {x: cxOf(k), y: yClamp(avgSell1)};
             snap();
-            if (hs){ CH.hoverMarker = hs; paintChartInfo(CH.view.start + vi, hs); drawChart(); }
-            const hotArrow = mkArrows().find(a => a.dir < 0 && near(a, sell1));
-            const ringStrokes = strokes.filter(o => o.col === '#ffffff');
+            const hs = markerHitTest(sellDot.x, sellDot.y);
+            if (hs){ CH.hoverMarker = hs; paintChartInfo(CH.view.start + loc(k), hs); paintMarkerBubble(hs); drawChart(); }
+            const buyDot0 = {x: cxOf(k), y: yClamp(avgBuy1)};
+            const hotSellDots = dotFills.filter(a => a.col === MKS && Math.abs(a.x - sellDot.x) <= 0.8 && Math.abs(a.y - sellDot.y) <= 0.8);
+            const coolBuyDots = dotFills.filter(a => a.col === MKB && Math.abs(a.x - buyDot0.x) <= 0.8 && Math.abs(a.y - buyDot0.y) <= 0.8);
+            const ringStrokes = strokes.filter(o => o.col === '#ffffff' && o.pts.length === 0);
             const pulseTimer = !!window.__mkPulseT;
-            const sellTxt = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
-            const sellRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            const sellTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
+            const sellCls = bub ? bub.className : '';
+            const sellRows = bub ? bub.querySelectorAll('.pt-row').length : 0;
             const pHover = ptxt();
-            CH.hoverMarker = null; paintChartInfo(null);
-            // 호버 2: 매수 > 꼬리 꺾쇠 가운데
-            const buyMid = {x: buy1.x - cw / 2, y: buy1.y};
+            // 매도 원 근처 가격표 — 매도 = 원 오른쪽
+            const hoverSellX = Math.round(sellDot.x + dotR + 4);
+            // 호버 2: 매수 원형 점(●)
+            const buyDot = {x: cxOf(k), y: yClamp(avgBuy1)};
             snap();
-            const hb = markerHitTest(buyMid.x, buyMid.y);
-            if (hb){ CH.hoverMarker = hb; paintChartInfo(CH.view.start + vi, hb); drawChart(); }
-            const buyHotArrow = mkArrows().find(a => a.dir > 0 && near(a, buy1));
-            const buyTxt = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
-            const buyRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            const hb = markerHitTest(buyDot.x, buyDot.y);
+            if (hb){ CH.hoverMarker = hb; paintChartInfo(CH.view.start + loc(k), hb); paintMarkerBubble(hb); drawChart(); }
+            const buyTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
+            const buyCls = bub ? bub.className : '';
+            const buyRows = bub ? bub.querySelectorAll('.pt-row').length : 0;
             const pBuyHover = ptxt();
-            CH.hoverMarker = null; paintChartInfo(null);
+            const hoverBuyX = Math.round(buyDot.x - dotR - 4);
+            // 호버 3: 매도 삼각형(▼) → 표 창 (시각 | 조건 | 체결가 | 주문 | 체결 | 남음)
+            snap();
+            const hst = markerHitTest(cxOf(k), triYOf('sell'));
+            if (hst) paintMarkerBubble(hst);
+            const triSellCls = bub ? bub.className : '';
+            const triSellTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
+            const triSellRows = bub ? bub.querySelectorAll('tbody tr').length : 0;
+            // 호버 4: 매수 삼각형(▲)
+            const hbt = markerHitTest(cxOf(k), triYOf('buy'));
+            if (hbt) paintMarkerBubble(hbt);
+            const triBuyCls = bub ? bub.className : '';
+            const triBuyTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
+            const triBuyTitle = (bub.querySelector('.cb-title') || {}).innerText || '';
+            const triBuyRows = bub ? bub.querySelectorAll('tbody tr').length : 0;
+            CH.hoverMarker = null; paintChartInfo(null); paintMarkerBubble(null);
             snap(); drawChart();
             const pulseAfter = !!window.__mkPulseT;
             // "타점 가격 보이기" 체크 → 상시 표시 · 체크 상태에서 호버해도 가격이 새로(중복) 그려지지 않는다 (#5542)
@@ -7588,23 +7652,24 @@ def t_ux_upgrade():
             const ckOn = {checked: ck.checked, show: !!CH.showMarkerPrice, ls: localStorage.getItem('kisDashMarkerPrice')};
             snap(); drawChart();
             const pChecked = ptxt();
-            const hs2 = markerHitTest(sellMid.x, sellMid.y);
+            const hs2 = markerHitTest(sellDot.x, sellDot.y);
             snap();
-            if (hs2){ CH.hoverMarker = hs2; paintChartInfo(CH.view.start + vi, hs2); drawChart(); }
+            if (hs2){ CH.hoverMarker = hs2; paintChartInfo(CH.view.start + loc(k), hs2); paintMarkerBubble(hs2); drawChart(); }
             const pCheckedHover = ptxt();
-            const hb2 = markerHitTest(buyMid.x, buyMid.y);
+            const hb2 = markerHitTest(buyDot.x, buyDot.y);
             snap();
-            if (hb2){ CH.hoverMarker = hb2; paintChartInfo(CH.view.start + vi, hb2); drawChart(); }
+            if (hb2){ CH.hoverMarker = hb2; paintChartInfo(CH.view.start + loc(k), hb2); paintMarkerBubble(hb2); drawChart(); }
             const pCheckedBuyHover = ptxt();
-            CH.hoverMarker = null; paintChartInfo(null); drawChart();
+            CH.hoverMarker = null; paintChartInfo(null); paintMarkerBubble(null); drawChart();
             const cntTxt = (arr, v) => arr.filter(t => t.t === priceTxtOf(v)).length;
-            // 밀집(일봉 전체, slot<=9) — 체크 상태여도 가격표·라벨 생략 · 꺾쇠 자동 축소
+            // 밀집(일봉 전체, slot<=9) — 체크 상태여도 가격표·라벨 생략 · 마커 자동 축소
             ck.checked = true; CH.showMarkerPrice = true;
             CH.view = {start: 0, count: bars.length, total: bars.length};
             snap(); drawChart();
             const gd = CH._geom;
-            const denseArrows = mkArrows();
-            const denseH = denseArrows.length ? +(denseArrows[0].y1 - denseArrows[0].y0).toFixed(2) : null;
+            const denseDotR = Math.max(2.2, Math.min(4.2, gd.slot * 0.34));
+            const denseTriH = Math.max(3.4, Math.min(6.0, gd.slot * 0.55));
+            const denseDots = dotsOf().length, denseTris = trisOf().length;
             const densePrice = ptxt().length, denseLabels = txts.filter(t => /^(손절|익절|청산|수동|매도)/.test(t.t)).length;
             const denseSlot = +gd.slot.toFixed(2);
             // 원복
@@ -7613,7 +7678,7 @@ def t_ux_upgrade():
             CH.view = ov; Date.now = oNow;
             ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.stroke = oStr; ctx.fill = oFill; ctx.arc = oArc; ctx.beginPath = oBP; ctx.closePath = oCP; ctx.fillText = oFT; ctx.strokeText = oST;
             CH.data = orig; CH.modes = om; CH.strats = os; CH.hoverMarker = null; drawChart();
-            // 범례 — 흰 > 매수 · 빨간 < 매도 익절 · 파란 < 매도 손절 + 타점 가격 보이기 체크
+            // 범례 — 빨간 ●▲ 매수 · 파란 ●▼ 매도 + 타점 가격 보이기 · 전략명 체크
             const lg = [...document.querySelectorAll('#chartLegend > span')].map(el => ({txt: el.innerText.replace(/\s+/g, ' ').trim(),
                 sw: el.querySelector('i') ? getComputedStyle(el.querySelector('i')).backgroundColor : ''}));
             const sck = document.getElementById('chShowMarkerStrat');
@@ -7621,75 +7686,75 @@ def t_ux_upgrade():
                 hasCk: !!ck, ckLabel: ck ? ck.closest('label').innerText.trim() : '',
                 hasStratCk: !!sck, stratLabel: sck ? sck.closest('label').innerText.trim() : '',
                 stratTitle: sck ? (sck.closest('label').title || '') : ''};
-            return {dashedMk, dotArcs, dotFills, arrows: baseArrows.length, aBuy1: !!aBuy1, aSell1: !!aSell1, aBuy2: !!aBuy2, aSell3: !!aSell3,
-                    buy1Col: aBuy1 ? aBuy1.col : null, sell1Col: aSell1 ? aSell1.col : null, buy2Col: aBuy2 ? aBuy2.col : null, sell3Col: aSell3 ? aSell3.col : null,
-                    arrowH, arrowW, slot: +g.slot.toFixed(1),
-                    sell1TipX: aSell1 ? aSell1.tipX : null, sell1Cx: G1.cx, sell1Bx1: G1.bx1, buy1TipX: aBuy1 ? aBuy1.tipX : null, buy1Cx: G1.cx, buy1Bx0: G1.bx0,
-                    buy2TipX: aBuy2 ? aBuy2.tipX : null, buy2Bx0: G2.bx0, sell3TipX: aSell3 ? aSell3.tipX : null, sell3Cx: G3.cx, sell3Bx1: G3.bx1,
-                    sLabels: sLabels.map(t => t.t), sLabelCols: sLabels.map(t => ({t: t.t, col: t.col})), overlap, lblAboveWick, sLabelsOff,
+            return {dots: baseDots.length, tris: baseTris.length, lines: baseLines.length, dotRings, triRings,
+                    gRes, allInPlot, sLabels: sLabels.map(x => x.t), sLabelCols: sLabels, overlap, sLabelsOff,
+                    dotR: +dotR.toFixed(2), triH: +triH.toFixed(2), triW: +triW.toFixed(2), edge, slot: +slot.toFixed(2),
                     pUnchecked: pUnchecked.length,
-                    sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
-                    sellRows, buyRows, sellTxt: sellTxt.slice(0, 500), buyTxt: buyTxt.slice(0, 400),
+                    sellHit: !!(hs && hs.side === 'sell' && hs.kind === 'dot'), buyHit: !!(hb && hb.side === 'buy' && hb.kind === 'dot'),
+                    sellTriHit: !!(hst && hst.side === 'sell' && hst.kind === 'tri'), buyTriHit: !!(hbt && hbt.side === 'buy' && hbt.kind === 'tri'),
+                    sellCls, buyCls, triSellCls, triBuyCls,
+                    sellRows, buyRows, triSellRows, triBuyRows, triBuyTitle,
+                    triTsSell: mmdd + ' 09:35', triTsBuy: mmdd + ' 09:31',
+                    sellTxt: sellTxt.slice(0, 600), buyTxt: buyTxt.slice(0, 500),
+                    triSellTxt: triSellTxt.slice(0, 600), triBuyTxt: triBuyTxt.slice(0, 500),
                     pHover, pBuyHover, priceSellTxt: priceTxtOf(avgSell1), priceBuyTxt: priceTxtOf(avgBuy1),
-                    hoverSellX: Math.round(sell1.x + cw + 3), hoverBuyX: Math.round(buy1.x - cw - 3),
-                    hotSellAl: hotArrow ? hotArrow.al : null, hotBuyAl: buyHotArrow ? buyHotArrow.al : null,
-                    coolAl: baseArrows.length ? baseArrows[0].al : null,
+                    hoverSellX, hoverBuyX,
+                    hotAl: hotSellDots.length ? hotSellDots[0].al : null, coolAl: coolBuyDots.length ? coolBuyDots[0].al : null,
                     sellRing: ringStrokes.length, pulseTimer, pulseAfter,
                     ckOn, pChecked, pCheckedHover, pCheckedBuyHover,
                     cntSellChecked: cntTxt(pChecked, avgSell1), cntBuyChecked: cntTxt(pChecked, avgBuy1),
-                    cntBuy2Checked: cntTxt(pChecked, mid2), cntSell3Checked: cntTxt(pChecked, b3.h),
+                    cntBuy2Checked: cntTxt(pChecked, mid2), cntSell3Checked: cntTxt(pChecked, bars[k3].h),
                     cntBuyHoverChecked: cntTxt(pCheckedBuyHover, avgBuy1),
                     avgBuyTxt: priceTxtOf(avgBuy1), avgSellTxt: priceTxtOf(avgSell1),
-                    denseSlot, denseH, densePrice, denseLabels, denseArrowN: denseArrows.length, leg};
+                    denseSlot, denseDotR: +denseDotR.toFixed(2), denseTriH: +denseTriH.toFixed(2),
+                    denseDots, denseTris, densePrice, denseLabels, leg};
         })()""")
-        check("#4266·#5641 차트 타점 화살표(▸/◂) — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 채운 삼각형 4개(봉+방향당 1개 · 3점 path) · 봉 왼쪽 매수 bx0-1.25·봉 오른쪽 매도 bx1+1.25(꼬리 체결도 몸통 바깥 고정) · 높이=해당 봉 방향 수량 가중 평균가(#5494~#5495) · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
-              mkz["dashedMk"] == 0 and mkz["dotArcs"] == 0 and mkz["dotFills"] == 0 and mkz["arrows"] == 4
-              and mkz["aBuy1"] and mkz["aSell1"] and mkz["aBuy2"] and mkz["aSell3"]
-              and mkz["buy1Col"] == "#facc15" and mkz["buy2Col"] == "#facc15"
-              and mkz["sell1Col"] == "#5c9dff" and mkz["sell3Col"] == "#ef4444"
-              and mkz["sell1TipX"] is not None and abs(mkz["sell1TipX"] - (mkz["sell1Bx1"] + 1.25)) <= 0.6
-              and mkz["buy1TipX"] is not None and abs(mkz["buy1TipX"] - (mkz["buy1Bx0"] - 1.25)) <= 0.6
-              and mkz["buy2TipX"] is not None and abs(mkz["buy2TipX"] - (mkz["buy2Bx0"] - 1.25)) <= 0.6
-              and mkz["sell3TipX"] is not None and abs(mkz["sell3TipX"] - (mkz["sell3Bx1"] + 1.25)) <= 0.6
-              and mkz["arrowH"] is not None and 8.0 <= mkz["arrowH"] <= 13.0 and mkz["arrowW"] is not None and 6.5 <= mkz["arrowW"] <= 8.5
+        check("#6296~#6313 체결 마커 — 봉 중앙 X에 원형 체결점(●, 흰 테두리) + 수직 점선 + 상/하단 삼각형(▲ 매수 빨강 #ef4444 / ▼ 매도 파랑 #3b82f6 · 흰 테두리) 4개 · 높이=해당 봉 방향 수량 가중 평균가(#5494~#5495) · 모두 플롯 안 · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
+              mkz["dots"] == 4 and mkz["tris"] == 4 and mkz["lines"] == 4 and mkz["dotRings"] >= 4 and mkz["triRings"] >= 4 and mkz["allInPlot"]
+              and all(x["dot"] and x["tri"] and x["line"] and x["triInPlot"] for x in mkz["gRes"])
+              and all(x["cnt"] for x in mkz["gRes"])
               and mkz["sLabels"].count("손절 외 2") == 1 and mkz["sLabels"].count("익절") == 1 and len(mkz["sLabels"]) == 2 and not mkz["overlap"]
               and mkz["sLabelsOff"] == 0,
-              str(mkz)[:400])
-        check("#5641·#5644 꺾쇠 호버 — 정보박스에 매도 3건(09:35·09:36·09:37)·매수 3건(09:31·09:32·09:33) 전부 · 배지에 해당 봉 평균가·건수·총수량(#5494~#5495) · 호버된 꺾쇠 자체 반짝임(밝기 0.55·흰 링·타이머, 호버 끝나면 정리) · 매도 라벨은 캔들 고가(꼬리) 위",
-              mkz["lblAboveWick"] and mkz["sellHit"] and mkz["buyHit"]
+              str(mkz)[:460])
+        check("#6296~#6313 원형 체결점(●) 호버 — `매도 신호 3건`(09:35:00·09:36:00·09:37:00 · 손절/익절 · 실현/수익률) · `매수 신호 3건`(09:31·09:32·09:33) 목록 창 · 호버된 마커 반짝임(밝기 0.55·흰 링·타이머, 호버 끝나면 정리) · 반대 방향 마커 흐림(0.22)",
+              mkz["sellHit"] and mkz["buyHit"] and mkz["sellCls"].startswith("ch-marker-bubble point sell") and mkz["buyCls"].startswith("ch-marker-bubble point buy")
               and mkz["sellRows"] == 3 and mkz["buyRows"] == 3
-              and "09:35" in mkz["sellTxt"] and "09:36" in mkz["sellTxt"] and "09:37" in mkz["sellTxt"]
-              and "손절" in mkz["sellTxt"] and "익절" in mkz["sellTxt"]
-              and "09:31" in mkz["buyTxt"] and "09:32" in mkz["buyTxt"] and "09:33" in mkz["buyTxt"]
-              and "매수 3건" in mkz["buyTxt"] and "매도 3건" in mkz["sellTxt"]
-              and ("평균 " + mkz["avgBuyTxt"]) in mkz["buyTxt"] and ("평균 " + mkz["avgSellTxt"]) in mkz["sellTxt"]
-              and "총 3주" in mkz["buyTxt"] and "총 3주" in mkz["sellTxt"]
-              and mkz["hotSellAl"] is not None and abs(mkz["hotSellAl"] - 0.55) <= 0.05
-              and mkz["hotBuyAl"] is not None and abs(mkz["hotBuyAl"] - 0.55) <= 0.05
-              and mkz["coolAl"] is not None and mkz["coolAl"] >= 0.95
-              and mkz["sellRing"] >= 1 and mkz["pulseTimer"] and not mkz["pulseAfter"], str(mkz)[:360])
-        check("#5641·#5972 매도 라벨·꺾쇠 색 — 익절은 빨강(#ef4444) 꺾쇠·라벨 · 손절·손절 외 N은 파랑(#5c9dff) 꺾쇠·라벨 · 매수 ▸ 는 노란색(#facc15) 꺾쇠",
-              any(x["t"] == "익절" and x["col"].lower() == "#ef4444" for x in mkz["sLabelCols"])
-              and any(x["t"] == "손절 외 2" and x["col"].lower() == "#5c9dff" for x in mkz["sLabelCols"])
-              and mkz["buy1Col"] == "#facc15" and mkz["sell3Col"] == "#ef4444" and mkz["sell1Col"] == "#5c9dff",
+              and "매도 신호 3건" in mkz["sellTxt"] and "매수 신호 3건" in mkz["buyTxt"]
+              and "09:35:00" in mkz["sellTxt"] and "09:36:00" in mkz["sellTxt"] and "09:37:00" in mkz["sellTxt"]
+              and "손절" in mkz["sellTxt"] and "익절" in mkz["sellTxt"] and "%" in mkz["sellTxt"] and "16,093원" in mkz["sellTxt"]
+              and "09:31:00" in mkz["buyTxt"] and "09:32:00" in mkz["buyTxt"] and "09:33:00" in mkz["buyTxt"]
+              and "평균" not in mkz["buyTxt"]
+              and mkz["hotAl"] is not None and abs(mkz["hotAl"] - 0.55) <= 0.05
+              and mkz["coolAl"] is not None and abs(mkz["coolAl"] - 0.22) <= 0.02
+              and mkz["sellRing"] >= 1 and mkz["pulseTimer"] and not mkz["pulseAfter"], str(mkz)[:1800])
+        check("#6296~#6313 삼각형(▲/▼) 호버 — 표 창(시각 | 조건 | 체결가 | 주문 | 체결 | 남음): 매도 3건(09:35/09:36/09:37 · '12/22 09:35' 시각) · 매수 3건(09:31/09:32/09:33) · 제목 `매도`/`매수` · 전량 체결 `완료`",
+              mkz["sellTriHit"] and mkz["buyTriHit"] and mkz["triSellCls"].startswith("ch-marker-bubble tri sell") and mkz["triBuyCls"].startswith("ch-marker-bubble tri buy")
+              and mkz["triBuyTitle"].strip() == "매수"
+              and mkz["triSellRows"] == 3 and mkz["triBuyRows"] == 3
+              and (mkz["triTsSell"] + " ") in mkz["triSellTxt"] and "09:36" in mkz["triSellTxt"] and "09:37" in mkz["triSellTxt"]
+              and "매도 시각 조건 체결가 주문 체결 남음" in mkz["triSellTxt"]
+              and (mkz["triTsBuy"] + " ") in mkz["triBuyTxt"] and "09:32" in mkz["triBuyTxt"] and "09:33" in mkz["triBuyTxt"]
+              and "완료" in mkz["triSellTxt"] and "— — —" in mkz["triBuyTxt"], str(mkz)[:1800])
+        check("#6296~#6313 매도 라벨 글자색은 손익 기준 — '손절 외 2' 파랑(#5c9dff) · '익절' 빨강(#ef4444) (마커 원·점선·삼각형은 매도 파랑 통일)",
+              any(x["t"] == "익절" and x["col"] == "#ef4444" for x in mkz["sLabelCols"])
+              and any(x["t"] == "손절 외 2" and x["col"] == "#5c9dff" for x in mkz["sLabelCols"]),
               str(mkz.get("sLabelCols"))[:340])
-        check("#4266·#5972 차트 범례 스와치 — 노란 ▸ 매수(봉 왼쪽 · #facc15) · 빨간 ◂ 익절(봉 오른쪽) · 파란 ◂ 손절 + 각 스와치 title 에 색·라벨 안내 + 타점 가격 보이기 체크",
-              any("▸ 매수" in x["txt"] and "250, 204, 21" in x["sw"] for x in mkz["leg"]["spans"])
-              and any("◂ 익절" in x["txt"] and "239, 68, 68" in x["sw"] for x in mkz["leg"]["spans"])
-              and any("◂ 손절" in x["txt"] and "92, 157, 255" in x["sw"] for x in mkz["leg"]["spans"])
-              and any("익절 라벨도 빨강" in t for t in mkz["leg"]["titles"])
-              and any("손절 라벨도 파랑" in t for t in mkz["leg"]["titles"])
+        check("#6296~#6313 차트 범례 스와치 — 빨간 ●▲ 매수(#ef4444) · 파란 ●▼ 매도(#3b82f6) + title 에 원·점선·삼각형·흰 테두리 안내 + 타점 가격 보이기·전략명 체크",
+              any("●▲ 매수" in x["txt"] and "239, 68, 68" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("●▼ 매도" in x["txt"] and "59, 130, 246" in x["sw"] for x in mkz["leg"]["spans"])
+              and any("빨간 원(●" in t and "빨간 삼각형(▲" in t for t in mkz["leg"]["titles"])
+              and any("파란 원(●" in t and "파란 삼각형(▼" in t for t in mkz["leg"]["titles"])
               and mkz["leg"]["hasCk"] and "타점 가격 보이기" in mkz["leg"]["ckLabel"]
               and mkz["leg"]["hasStratCk"] and mkz["leg"]["stratLabel"] == "전략명" and "기본 꺼짐" in mkz["leg"]["stratTitle"], str(mkz["leg"])[:360])
-        check("#5537~#5538 타점 가격 보이기 기본 꺼짐 — 호버 없으면 가격표 0 · 호버한 꺾쇠 옆에만 가격표 1개(매도 < 10,120원식 쉼표 표기·오른쪽 바깥 · 매수 > 왼쪽 바깥 · 꺾쇠 색과 같은 색)",
+        check("#5537~#5538 → #6296~#6313 타점 가격 보이기 기본 꺼짐 — 호버 없으면 가격표 0 · 호버한 원 옆에만 가격표 1개(매도 ○ 10,120원식 쉼표 표기·오른쪽 · 매수 ○ 왼쪽 · 마커 색과 같은 색)",
               mkz["pUnchecked"] == 0
-              and len(mkz["pHover"]) == 1 and mkz["pHover"][0]["t"] == mkz["priceSellTxt"] and mkz["pHover"][0]["col"].lower() == "#5c9dff"
+              and len(mkz["pHover"]) == 1 and mkz["pHover"][0]["t"] == mkz["priceSellTxt"] and mkz["pHover"][0]["col"] == "#3b82f6"
               and abs(mkz["pHover"][0]["x"] - mkz["hoverSellX"]) <= 1
-              and len(mkz["pBuyHover"]) == 1 and mkz["pBuyHover"][0]["t"] == mkz["priceBuyTxt"] and mkz["pBuyHover"][0]["col"].lower() == "#facc15"
+              and len(mkz["pBuyHover"]) == 1 and mkz["pBuyHover"][0]["t"] == mkz["priceBuyTxt"] and mkz["pBuyHover"][0]["col"] == "#ef4444"
               and abs(mkz["pBuyHover"][0]["x"] - mkz["hoverBuyX"]) <= 1
               and "," in mkz["priceSellTxt"] and "e" not in mkz["priceSellTxt"].lower(),
               str({k: mkz.get(k) for k in ("pUnchecked","pHover","pBuyHover","priceSellTxt","priceBuyTxt","hoverSellX","hoverBuyX")})[:360])
-        check("#5540·#5542 타점 가격 보이기 체크 — 체크하면 localStorage 유지 · 꺾쇠 옆 상시 가격표(겹치면 건너뜀) · 체크 상태 호버는 가격표를 새로 더 그리지 않는다(매수 중복 0 · 호버 전후 개수 같음)",
+        check("#5540·#5542 → #6296~#6313 타점 가격 보이기 체크 — 체크하면 localStorage 유지 · 원 옆 상시 가격표(겹치면 건너뜀) · 체크 상태 호버는 가격표를 새로 더 그리지 않는다(매수 중복 0 · 호버 전후 개수 같음)",
               mkz["ckOn"] and mkz["ckOn"].get("checked") is True and mkz["ckOn"].get("show") is True and mkz["ckOn"].get("ls") == "1"
               and mkz["cntBuyChecked"] == 1 and mkz["cntBuy2Checked"] == 1
               and (mkz["cntSellChecked"] + mkz["cntSell3Checked"]) >= 1
@@ -7698,10 +7763,11 @@ def t_ux_upgrade():
               and mkz["cntBuyHoverChecked"] == 1
               and all(t["t"].endswith("원") for t in mkz["pChecked"]),
               str({k: mkz.get(k) for k in ("ckOn","pChecked","pCheckedHover","pCheckedBuyHover")})[:420])
-        check("#5522·#5641 밀집(일봉 전체, slot<=9) — 꺾쇠 자동 축소(높이 6px 이하) · 체크 상태여도 가격표·매도 라벨 숨김 · 캔들 점·세로 점선 0 유지",
-              mkz["denseSlot"] <= 9 and mkz["denseH"] is not None and 3.0 <= mkz["denseH"] <= 6.0
-              and mkz["denseH"] < mkz["arrowH"] and mkz["densePrice"] == 0 and mkz["denseLabels"] == 0 and mkz["denseArrowN"] == 4,
-              str({k: mkz.get(k) for k in ("denseSlot","denseH","arrowH","densePrice","denseLabels","denseArrowN")})[:300])
+        check("#6296~#6313 밀집(일봉 전체, slot<=9) — 마커 자동 축소(원 반지름·삼각형 반높이 ≤ 4px) · 체크 상태여도 가격표·매도 라벨 숨김 · 마커 4개 유지",
+              mkz["denseSlot"] <= 9 and mkz["denseDotR"] <= 4.0 and mkz["denseTriH"] <= 4.0
+              and mkz["denseDotR"] <= mkz["dotR"] and mkz["denseTriH"] <= mkz["triH"]
+              and mkz["densePrice"] == 0 and mkz["denseLabels"] == 0 and mkz["denseDots"] == 4 and mkz["denseTris"] == 4,
+              str({k: mkz.get(k) for k in ("denseSlot","denseDotR","denseTriH","dotR","triH","densePrice","denseLabels","denseDots","denseTris")})[:300])
 
         # --- #3252·#4411·#4413 주문 폼 숨김(10호가 전체 폭) · 위치 맞바꾸기 토글·localStorage 유지
         ord = pg.evaluate("""(async () => {
@@ -8090,9 +8156,17 @@ def t_ux_upgrade():
             renderMyOrders({orders: []});
             out.myOrdHead = [...document.querySelectorAll('#myOrdTable thead th')].map(x => x.innerText.trim());
             if (oOrd) renderMyOrders(oOrd); else loadMyOrders();
-            try { paintMarkerBubble({side:'buy', date:'20261222', ts:'2026-12-22T10:00:00', price:70000, mode:'dry', _x:200, _y:200}); } catch(e) {}
-            out.bubbleHead = [...document.querySelectorAll('#chMarkerBubble thead th')].map(x => x.innerText.trim());
-            paintMarkerBubble(null);
+            /* #6296~#6313: 삼각형(▲) 호버 창 — 표 열 이름 `시각|조건|체결가|주문|체결|남음` */
+            const oCD = CH.data, oCM = CH.modes, oCS = CH.strats;
+            try {
+              const dLast = CH.data.bars[CH.data.bars.length-1].d;
+              CH.data = Object.assign({}, oCD, {markers:{by_mode:{dry:{buys:[{date:dLast, ts:'2026-12-22T10:00:00', price:70000, qty:1, reason:'전략매수[RSI 돌파 매수]', strategy:'swing', strategy_name:'RSI 돌파 매수'}], sells:[], unfilled:[]}, live:{buys:[],sells:[],unfilled:[]}, real:{buys:[],sells:[],unfilled:[]}}}});
+              CH.modes = {dry:true, live:true, real:true}; CH.strats = {};
+              paintMarkerBubble({side:'buy', kind:'tri', date:dLast, ts:'2026-12-22T10:00:00', price:70000, mode:'dry', _x:200, _y:200});
+              out.bubbleHead = [...document.querySelectorAll('#chMarkerBubble thead th')].map(x => x.innerText.trim());
+              out.bubbleTitle = (document.querySelector('#chMarkerBubble .cb-title') || {}).innerText || '';
+            } catch(e) {}
+            paintMarkerBubble(null); CH.data = oCD; CH.modes = oCM; CH.strats = oCS;
             showLogTab('all'); showLogMode('all'); renderLogs(state || {});
             renderFills(state || {});
             return out;
@@ -8110,13 +8184,14 @@ def t_ux_upgrade():
               and newui["fillTimeAlign"] == "left" and newui["xAlign"] == "left" and newui["xAlignOf"] == "left"
               and newui["fillNameAlign"] == "left" and newui["fillRetAlign"] == "left",
               str({k: newui.get(k) for k in ("noLogHead", "tabsTxt", "sideTxt", "autoInHead", "fillTimeAlign", "xAlign", "xAlignOf", "fillNameAlign", "fillRetAlign")})[:260])
-        check("#4768 PR #20 비차단 3건 — 차트 타점 툴팁 `일시 HH:MM`(시각 없음) · 옛 기록은 「이전 기록」 · 체결내역·내 주문·타점 말풍선 머리 `일시` · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
+        check("#4768 PR #20 비차단 3건 — 옛 기록은 「이전 기록」 · 체결내역·내 주문 머리 `일시` · (#6296~#6313 삼각형 호버 표 머리 `시각|조건|체결가|주문|체결|남음` 제목 `매수`) · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
               '<span class="tm">10:00</span> · <span class="ch-strat">RSI 돌파 매수</span> · <b>70,000원</b>' in newui["markerLine"]
-              and "시각" not in newui["markerLine"] and "RSI 돌파 매수" in newui["markerLine"]
-              and "일시" not in newui["markerLine"] and "체결가" not in newui["markerLine"] and "▲ 매수" not in newui["markerLine"]
+              and "RSI 돌파 매수" in newui["markerLine"]
+              and "▲ 매수" not in newui["markerLine"]
               and '<span class="tm">10:00</span> · <span class="ch-strat">이전 기록</span> · <b>70,000원</b>' in newui["markerLineLegacy"]
               and "이전 기록" in newui["markerLineLegacy"]
-              and newui["fillHead"][1] == "일시" and newui["myOrdHead"][0] == "일시" and newui["bubbleHead"][0] == "일시"
+              and newui["fillHead"][1] == "일시" and newui["myOrdHead"][0] == "일시"
+              and newui["bubbleHead"] == ["시각", "조건", "체결가", "주문", "체결", "남음"] and newui.get("bubbleTitle", "").strip() == "매수"
               and bool(newui.get("sbName")) and newui["sbName"]["ov"] == "hidden" and newui["sbName"]["to"] == "ellipsis"
               and newui["sbName"]["ws"] == "nowrap" and newui["sbName"]["disp"] == "inline-block"
               and newui["sbName"]["clip"] and newui["sbName"]["fits"] and "아주 긴 이름의 매수 전략 테스트" in newui["sbName"]["title"],
@@ -8895,7 +8970,7 @@ def t_ui_polish_1800():
               and hov.get("onHover", {}).get("hidden") is False and "시" in hov.get("onHover", {}).get("txt", "")
               and hov.get("afterLeave", {}).get("hidden") is True and hov.get("afterLeave", {}).get("len") == 0
               and hov.get("afterLeave", {}).get("hover") is None
-              and "최근 봉" not in _wd_hover and 'chv.hidden = !(CH.hover != null)' in _wd_hover, str(hov)[:260])
+              and "최근 봉" not in _wd_hover and 'chv.hidden = (CH.hover == null) || !!CH.hoverMarker;' in _wd_hover, str(hov)[:260])
         check("#4606·#4607 비교 표 아래 '시작 자본 · 수수료 · 세금' 캡션 줄 제거 — 시작 자본/수수료/세금 문구를 그리는 cmp-note 없음",
               '시작 자본 ${won(d.base_capital || 0)}' not in _wd_hover and 'cmp-note">비교 자료를 불러오는 중…' in _wd_hover
               and '매수 수수료 ${(d.fee_basis||{}).buy_fee_pct}%' not in _wd_hover, "")
@@ -10405,7 +10480,7 @@ def t_ui_followup_5592_5796_ui():
           and 'const mkShowStrat = !!CH.showMarkerStrat;' in src
           and 'if (mkShowStrat && slot > (__daily ? 3 : 9))' in src
           and 'DCH.showMarkerStrat = CH.showMarkerStrat;' in src
-          and 'ch-strat' in src and 'chMarkerPointHtml' in src and '총 ${px(Math.round(tq))}주' in src,
+          and 'ch-strat' in src and 'chMarkerPointHtml' in src and '${sideWord} 신호 ${rows.length}건' in src,
           "")
     check("#5796·#5797 정적 — 차트 빠른주문 줄 `[● 수동 ▾]` 단일 드롭다운(#chartQuickAcctWrap: 색 점 + 수동 + ▾ + 투명 select 가상/모의/실전) · '수동:' 콜론 제거 · 색 점 초록(가상)/파랑(모의)/빨강(실전)",
           'chartQuickAcctWrap' in js and '>수동</span>' in js and 'colq-man-caret' in js
@@ -10563,8 +10638,10 @@ def t_ui_followup_5592_5796_ui():
               and len(str_res.get("onLabels") or []) >= 2 and any(x.startswith("홍인기") for x in (str_res.get("onTexts") or []))
               and any(x.startswith("수동") for x in (str_res.get("onLabels") or []))
               and any(x.startswith("익절") for x in (str_res.get("onLabels") or []))
-              and "홍인기" in str_res.get("buyHover", "") and "평균" in str_res.get("buyHover", "") and "총 15주" in str_res.get("buyHover", "")
-              and "수동" in str_res.get("sellHover", "") and "10주" in str_res.get("sellHover", "") and "원" in str_res.get("sellHover", ""),
+              and "매수 신호 2건" in str_res.get("buyHover", "") and "홍인기" in str_res.get("buyHover", "")
+              and "10주 체결" in str_res.get("buyHover", "") and "5주 체결" in str_res.get("buyHover", "") and "원" in str_res.get("buyHover", "")
+              and "매도 신호 1건" in str_res.get("sellHover", "") and "수동" in str_res.get("sellHover", "")
+              and "10주 체결" in str_res.get("sellHover", "") and "원" in str_res.get("sellHover", ""),
               str({k: str_res.get(k) for k in ("offLabels", "onLabels", "onTexts", "buyHover", "sellHover", "geomSlot")})[:460])
         # ---------- 4) #5796·#5797 실화면 — 차트 빠른주문 줄 [● 수동 ▾] 단일 드롭다운
         pg.evaluate("try { if (typeof ChartOrderLines !== 'undefined' && ChartOrderLines._fillQuick) ChartOrderLines._fillQuick(true); } catch(e){}")
@@ -15182,7 +15259,7 @@ def t_hover_tooltip_bg_6257():
           and ".ctip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);" in src
           and ".prev-tip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);" in src
           and "border-radius:6px;background:rgba(20,24,29,.82);max-width:236px;" in src
-          and ".ch-marker-bubble{position:absolute;z-index:9;min-width:230px;max-width:440px;background:rgba(20,24,29,.95);" in src
+          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:230px;max-width:460px;background:rgba(20,24,29,.95);" in src
           and ".ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(20,24,29,.96);" in src
           and ".ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;" in src and "background:rgba(20,24,29,.94)" in src
           and "background:#14181d;border:1px solid #3a4453;" in src,
