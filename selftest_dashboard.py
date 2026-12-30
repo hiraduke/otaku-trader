@@ -2124,7 +2124,9 @@ def t17_pr40_perf_ws_confirm(run_dir):
     os.makedirs(d3, exist_ok=True)
     try:
         with open(dc.nightly_state_path(d3), "w", encoding="utf-8") as _f:
-            json.dump({"date": "20261224", "done": ["005930"], "failed": []}, _f)
+            # #5341: 이어받기 키가 last_bar_date 로 바뀌어, 진행 중 상태도 같은 스키마로 미리 둔다
+            json.dump({"date": "20261224", "target_date": "20261224", "last_bar_date": "20261224",
+                       "done": ["005930"], "failed": []}, _f)
     except OSError:
         pass
     times3 = [DT(2026, 12, 24, 20, 30), DT(2026, 12, 24, 20, 31), DT(2026, 12, 24, 20, 32), DT(2026, 12, 28, 8, 30)]
@@ -4458,6 +4460,182 @@ def t_pr5180_bars_cache_stats(run_dir):
           f"nightly={st} collect={st_c} keys={sorted(nc)[:8]}")
 
 
+def t_pr5341_nightly_skip_key():
+    print("\n[31] #5341·#5343 — 야간 수집기 이어받기 키를 실행일(today)에서 실제 확정 거래일(last_bar_date)로 수정 · skipped==total 경고")
+    from datetime import datetime as DT
+    sys.path.insert(0, HERE)
+    import data_collector as dc
+
+    nsyms = [{"code": "005930", "name": "삼성전자"}, {"code": "000660", "name": "SK하이닉스"},
+             {"code": "035420", "name": "NAVER"}]
+
+    def _dir(name):
+        d = os.path.join(WORK, "_pr5341", name)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def _fchart(dates):
+        def f(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+            if timeframe == "day":
+                return [{"d": x, "o": 100, "h": 101, "l": 99, "c": 100, "v": 10, "t": 1000} for x in dates]
+            return []
+        return f
+
+    def _run(d, dates, at, **kw):
+        return dc.collect_nightly_once(d, symbols=nsyms, cfg={"delay_sec": 0, "include_minute": False},
+                                       sleep_fn=lambda s: None, fchart_getter=_fchart(dates),
+                                       now_fn=lambda: at, **kw)
+
+    def _state(d):
+        return json.load(open(dc.nightly_state_path(d), encoding="utf-8"))
+
+    def _count(d, date):
+        con = dc.connect(dc.cache_db_path(d))
+        try:
+            return con.execute("SELECT COUNT(DISTINCT code) FROM bars_daily WHERE date=?", (date,)).fetchone()[0]
+        finally:
+            con.close()
+
+    # 1) 확정 거래일 계산 — 장 마감(15:30) 전은 직전 거래일 · 마감 후는 당일 · 휴장·주말은 직전 거래일(최대 32일 탐색)
+    check("#5341 latest_final_daily_date — 거래일 07:34·장중 → 직전 거래일 · 15:30 이후 → 당일 · 12/25 휴장·주말 → 12/24 · 12/31·1/1 휴장 → 12/30",
+          dc.latest_final_daily_date(DT(2026, 12, 29, 7, 34)) == "20261228"
+          and dc.latest_final_daily_date(DT(2026, 12, 29, 10, 0)) == "20261228"
+          and dc.latest_final_daily_date(DT(2026, 12, 29, 15, 29)) == "20261228"
+          and dc.latest_final_daily_date(DT(2026, 12, 29, 15, 30)) == "20261229"
+          and dc.latest_final_daily_date(DT(2026, 12, 26, 20, 30)) == "20261224"
+          and dc.latest_final_daily_date(DT(2026, 12, 25, 10, 0)) == "20261224"
+          and dc.latest_final_daily_date(DT(2026, 12, 31, 20, 30)) == "20261230"
+          and dc.latest_final_daily_date(DT(2027, 1, 1, 20, 30)) == "20261230")
+
+    # 2) #5341 재현 방지 — 12/29 07:34 장 전 실행이 12/28 봉을 받아도 12/29 확정 수집을 잠그지 않는다
+    d1 = _dir("premarket")
+    pre = _run(d1, ["20261227", "20261228"], DT(2026, 12, 29, 7, 34))
+    st1 = _state(d1)
+    check("#5341 장 전 실행(12/29 07:34) — 이어받기 키 target_date·last_bar_date 가 12/28(전일 봉)이고 12/29 완료로 기록하지 않는다 · skipped 0",
+          pre.get("target_date") == "20261228" and st1.get("last_bar_date") == "20261228"
+          and st1.get("target_date") == "20261228" and pre.get("done") == 3 and pre.get("skipped") == 0,
+          f"target={pre.get('target_date')} state={ {k: st1.get(k) for k in ('target_date', 'last_bar_date')} }")
+    post = _run(d1, ["20261228", "20261229"], DT(2026, 12, 29, 20, 30), trigger="schedule")
+    check("#5341 이어서 장 마감 후 실행(12/29 20:30) — 건너뛰지 않고 전 종목 12/29 확정 일봉 수집(daily_rows>0 · skipped 0) · last_bar_date 12/29",
+          post.get("skipped") == 0 and post.get("done") == 3 and post.get("daily_rows") == 6
+          and post.get("target_date") == "20261229" and post.get("last_bar_date") == "20261229"
+          and _count(d1, "20261229") == 3 and not post.get("warning"),
+          f"done={post.get('done')} skipped={post.get('skipped')} rows={post.get('daily_rows')} warn={post.get('warning')[:60]}")
+    again = _run(d1, ["20261228", "20261229"], DT(2026, 12, 29, 21, 0))
+    check("#5341 같은 확정일 재실행은 정상 이어받기 — 3종목 모두 건너뜀 · 확정 일봉이 DB에 있으므로 경고 없음",
+          again.get("skipped") == 3 and again.get("daily_rows") == 0 and not again.get("warning"),
+          f"skip={again.get('skipped')} warn={again.get('warning')[:60]}")
+
+    # 3) 구 스키마({"date": today, "done": [...]}) 호환 — 12/29 장 전 실행이 남긴 완료 기록은 DB 확인 후 초기화
+    d2 = _dir("legacy")
+    db2 = dc.cache_db_path(d2)
+    dc.save_daily_bars_counted(db2, "005930", [{"d": "20261229", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "t": 1}], "naver")
+    with open(dc.nightly_state_path(d2), "w", encoding="utf-8") as f:
+        json.dump({"date": "20261229", "done": ["005930", "000660", "035420"], "failed": [],
+                   "started_at": "2026-12-29 07:34:00"}, f)
+    leg = _run(d2, ["20261228", "20261229"], DT(2026, 12, 29, 20, 30))
+    check("#5341 구 스키마 nightly_state(date=12/29·done=전 종목)인데 DB에 12/29 일봉이 1종목뿐 — 이어받기로 조용히 건너뛰지 않고 초기화 후 전 종목 재수집(legacy_unverified · reset_reason 기록)",
+          leg.get("skipped") == 0 and leg.get("done") == 3 and leg.get("daily_rows") == 6
+          and leg.get("reset_reason") == "legacy_unverified"
+          and _state(d2).get("last_bar_date") == "20261229",
+          f"skip={leg.get('skipped')} done={leg.get('done')} reset={leg.get('reset_reason')}")
+    # 3b) 구 스키마라도 실제로 그 확정일 봉이 DB에 있으면 이어받기 유지(무의미한 재수집 금지)
+    d3 = _dir("legacy_ok")
+    db3 = dc.cache_db_path(d3)
+    for c in nsyms:
+        dc.save_daily_bars_counted(db3, c["code"], [{"d": "20261218", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "t": 1}], "naver")
+    with open(dc.nightly_state_path(d3), "w", encoding="utf-8") as f:
+        json.dump({"date": "20261218", "done": [c["code"] for c in nsyms], "failed": [],
+                   "started_at": "2026-12-18 20:30:00"}, f)
+    fetch3 = {"n": 0}
+
+    def _fc3(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+        fetch3["n"] += 1
+        return [{"d": "20261218", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "t": 1}]
+    leg3 = dc.collect_nightly_once(d3, symbols=nsyms, cfg={"delay_sec": 0, "include_minute": False},
+                                   sleep_fn=lambda s: None, fchart_getter=_fc3, now_fn=lambda: DT(2026, 12, 21, 7, 30))
+    check("#5341 구 스키마 호환(정상 완료) — 월요일 장 전 실행이 12/18 완료 기록을 DB와 대조해 인정하면 3종목 건너뜀(요청 0회) · 경고 없음",
+          leg3.get("skipped") == 3 and fetch3["n"] == 0 and leg3.get("resumed_from") == 3
+          and leg3.get("reset_reason") == "legacy_verified" and not leg3.get("warning"),
+          f"skip={leg3.get('skipped')} fetch={fetch3['n']} reset={leg3.get('reset_reason')}")
+
+    # 4) skipped == total · daily_rows == 0 · 확정 일봉 누락 → 경고 + 이어받기 초기화(다음 실행에서 다시 수집)
+    d4 = _dir("stale_skip")
+    dc.ensure_schema(dc.cache_db_path(d4))
+    with open(dc.nightly_state_path(d4), "w", encoding="utf-8") as f:
+        json.dump({"date": "20261229", "target_date": "20261229", "last_bar_date": "20261229",
+                   "done": [c["code"] for c in nsyms], "failed": []}, f)
+    stale = _run(d4, ["20261229"], DT(2026, 12, 29, 20, 30))
+    st4 = _state(d4)
+    check("#5341 skipped==total(3) · daily_rows=0 인데 12/29 확정 일봉이 DB에 없음 — warning 문구·nightly_state.json warning/warning_at 기록 · 이어받기 상태 초기화(reset_reason=stale_skip_reset)",
+          stale.get("skipped") == 3 and stale.get("daily_rows") == 0 and stale.get("warning")
+          and "20261229 확정 일봉이 캐시에 없습니다" in stale["warning"]
+          and st4.get("warning") == stale["warning"] and st4.get("warning_at")
+          and st4.get("reset_reason") == "stale_skip_reset" and not st4.get("done"),
+          f"warn={str(stale.get('warning'))[:90]}")
+    retry = _run(d4, ["20261229"], DT(2026, 12, 29, 20, 40))
+    check("#5341 경고로 초기화된 다음 실행 — 건너뛰지 않고 다시 받아 옴(done 3 · daily_rows 3) · 경고 해소",
+          retry.get("done") == 3 and retry.get("skipped") == 0 and not retry.get("warning"),
+          f"done={retry.get('done')} warn={str(retry.get('warning'))[:60]}")
+
+    # 5) 부분 실패 후 정상 이어받기 — 같은 확정일에서 이미 끝낸 종목만 건너뛴다
+    d5 = _dir("partial")
+
+    def _fc_fail(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+        if code == "000660":
+            raise RuntimeError("timeout")
+        return [{"d": "20261229", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "t": 1}]
+    p1 = dc.collect_nightly_once(d5, symbols=nsyms, cfg={"delay_sec": 0, "include_minute": False},
+                                 sleep_fn=lambda s: None, fchart_getter=_fc_fail, now_fn=lambda: DT(2026, 12, 29, 20, 30))
+    fetched5 = {"codes": []}
+
+    def _fc5(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+        fetched5["codes"].append(code)
+        return [{"d": "20261229", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "t": 1}]
+    p2 = dc.collect_nightly_once(d5, symbols=nsyms, cfg={"delay_sec": 0, "include_minute": False},
+                                 sleep_fn=lambda s: None, fchart_getter=_fc5, now_fn=lambda: DT(2026, 12, 29, 20, 35))
+    check("#5341 부분 실패 후 이어받기 — 1차(2종목 성공·1종목 실패) 뒤 재실행은 실패한 000660만 받고 이미 끝낸 2종목은 건너뜀(resumed_from=2)",
+          p1.get("done") == 2 and p1.get("failed") == 1 and p1.get("last_bar_date") == "20261229"
+          and p2.get("done") == 1 and p2.get("skipped") == 2 and p2.get("resumed_from") == 2
+          and fetched5["codes"] == ["000660"] and not p2.get("warning"),
+          f"p1={p1.get('done')}/{p1.get('failed')} p2={p2.get('done')}/{p2.get('skipped')} fetch={fetched5['codes']}")
+
+    # 6) 휴장·주말 — 확정 거래일이 직전 거래일이라 확정 일봉이 있으면 오경고 없이 건너뛰고, 무한 반복도 없다
+    d6 = _dir("weekend")
+    db6 = dc.cache_db_path(d6)
+    for c in nsyms:
+        dc.save_daily_bars_counted(db6, c["code"], [{"d": "20261224", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "t": 1}], "naver")
+    with open(dc.nightly_state_path(d6), "w", encoding="utf-8") as f:
+        json.dump({"date": "20261224", "target_date": "20261224", "last_bar_date": "20261224",
+                   "done": [c["code"] for c in nsyms], "failed": []}, f)
+    wk = _run(d6, ["20261224"], DT(2026, 12, 26, 20, 30))
+    check("#5341 주말(12/26 20:30) — target_date 12/24(직전 거래일) · 확정 일봉이 있으므로 3종목 건너뜀 + 오경고 없음",
+          wk.get("target_date") == "20261224" and wk.get("skipped") == 3 and not wk.get("warning"),
+          f"target={wk.get('target_date')} skip={wk.get('skipped')} warn={str(wk.get('warning'))[:60]}")
+
+    # 7) 장 마감 후인데 아직 당일 확정 봉이 응답에 없음 → 명확한 경고, 확정일이 바뀌면 다음 실행에서 다시 받는다
+    d7 = _dir("stale_source")
+    s1 = _run(d7, ["20261228"], DT(2026, 12, 29, 20, 30))
+    check("#5341 장 마감 후(12/29 20:30) 응답 최신 봉이 12/28 뿐 — '기대한 확정 거래일(20261229) 일봉이 아직 없습니다' 경고 · last_bar_date 12/28",
+          "기대한 확정 거래일(20261229)" in (s1.get("warning") or "")
+          and s1.get("last_bar_date") == "20261228" and s1.get("target_date") == "20261229"
+          and _state(d7).get("last_bar_date") == "20261228",
+          f"warn={str(s1.get('warning'))[:90]}")
+    s2 = _run(d7, ["20261228", "20261229"], DT(2026, 12, 29, 21, 0))
+    check("#5341 확정 봉이 뒤늦게 들어오면 다음 실행에서 12/29 일봉을 받고 경고 해소(last_bar_date 12/29)",
+          s2.get("last_bar_date") == "20261229" and _count(d7, "20261229") == 3 and not s2.get("warning"),
+          f"last={s2.get('last_bar_date')} warn={str(s2.get('warning'))[:60]}")
+
+    # 8) 서비스 상태(/api/nightly_status 가 그대로 싣는 dict)에 warning·last_bar_date·target_date 노출
+    svc = dc.NightlyBackupService(d7, settings_getter=lambda: {"nightly_backup": {"enabled": True, "time": "20:30"}})
+    sst = svc.status()
+    check("#5341 NightlyBackupService.status — warning·warning_at·last_bar_date·target_date 필드 노출(web_dashboard.py 수정 없이 /api/nightly_status 로 전달)",
+          all(k in sst for k in ("warning", "warning_at", "last_bar_date", "target_date"))
+          and sst.get("target_date") and sst.get("last_bar_date"),
+          f"keys={[k for k in ('warning', 'last_bar_date', 'target_date') if k in sst]}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -4519,6 +4697,7 @@ def main():
         t_pr4130_botrunner_paths(run)
         t_pr4273_daily_buy_pid_index_tr(run)
         t_pr5180_bars_cache_stats(run)
+        t_pr5341_nightly_skip_key()
     finally:
         dash.terminate()
         mock.terminate()

@@ -2023,6 +2023,78 @@ def is_trading_session_kst(now=None, holidays=None):
     return 9 * 60 <= mins <= 15 * 60 + 30
 
 
+def latest_final_daily_date(now=None, holidays=None):
+    """#5341: now 시점에 일봉이 확정된 마지막 거래일(YYYYMMDD).
+
+    · 거래일 장 마감(15:30) 이후 → 당일
+    · 거래일 장 마감 전(장 시작 전·장중) / 주말·휴장일 → 직전 거래일
+    holidays.json 휴장일을 건너뛰며 최대 32일 전까지만 거슬러 올라간다(무한 반복 방지).
+    """
+    now = now or datetime.now()
+    hol = _holiday_set(holidays)
+    d = now.date()
+    mins = now.hour * 60 + now.minute
+    if _is_trading_day(d, hol) and mins >= _hhmm_to_min(NIGHTLY_MARKET_CLOSE_HHMM):
+        return d.strftime("%Y%m%d")
+    prev = d - timedelta(days=1)
+    for _ in range(32):
+        if _is_trading_day(prev, hol):
+            return prev.strftime("%Y%m%d")
+        prev -= timedelta(days=1)
+    return ""
+
+
+def _max_daily_bar_date(bars, limit=None):
+    """일봉 응답에서 date <= limit 인 가장 최근 거래일(YYYYMMDD) — #5341."""
+    mx = ""
+    for b in bars or []:
+        if not isinstance(b, dict):
+            continue
+        d = _norm_date(b.get("date") or b.get("d"))
+        if len(d) != 8 or (limit and d > limit):
+            continue
+        if _f(b.get("c")) <= 0:
+            continue
+        if d > mx:
+            mx = d
+    return mx
+
+
+def _nightly_codes_with_daily_date(db_path, date, codes=None):
+    """bars_daily 에서 date(YYYYMMDD) 일봉을 가진 종목 코드 집합 — #5341 이어받기 검증·경고."""
+    out = set()
+    if not date:
+        return out
+    try:
+        con = connect(db_path)
+        try:
+            if codes is None:
+                rows = con.execute("SELECT DISTINCT code FROM bars_daily WHERE date=?", (str(date),)).fetchall()
+                out.update(str(r[0]).upper() for r in rows)
+            else:
+                cs = [str(c).upper() for c in codes if c]
+                for i in range(0, len(cs), 400):
+                    chunk = cs[i:i + 400]
+                    q = ("SELECT DISTINCT code FROM bars_daily WHERE date=? AND code IN (%s)"
+                         % ",".join("?" * len(chunk)))
+                    for r in con.execute(q, [str(date)] + chunk):
+                        out.add(str(r[0]).upper())
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return set()
+    return out
+
+
+def _nightly_coverage_ok(covered, expected):
+    """#5341: 이어받기 완료로 인정할 최소 일봉 커버리지(90% 이상, 최소 1종목)."""
+    try:
+        covered, expected = int(covered or 0), int(expected or 0)
+    except (TypeError, ValueError):
+        return False
+    return expected > 0 and covered >= max(1, (expected * 9 + 9) // 10)
+
+
 def expected_cache_edge(now=None, holidays=None):
     """지금 시점에 캐시가 갖춰야 할 마지막 봉 시각 — (일봉 YYYYMMDD, 1분봉 YYYYMMDDHHMM)."""
     now = now or datetime.now()
@@ -2586,16 +2658,35 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
 
     · 공개 시세 서버 속도 제한: 종목 사이 delay_sec 대기 + UA 헤더(http_get).
     · 이어받기: 같은 날 이미 끝낸 종목은 nightly_state.json 으로 건너뛰고, 새 봉만 INSERT OR IGNORE 성격으로 누적.
+    · #5341: 이어받기/완료 키는 실행일(today)이 아니라 실제 저장한 일봉의 최신 거래일(last_bar_date).
+      거래일 장 마감(15:30) 전(pre-market·장중) 실행은 직전 거래일 봉을, 장 마감 후 실행은 당일 확정 봉을 기준으로 한다.
+      그래서 장 전 실행이 받은 전일 봉으로 그날 장 마감 후 확정 일봉 수집을 건너뛰지 않는다.
     · 진행률: progress(done, total, code, phase) 으로 대시보드에 실시간 표시.
     """
     cfg = normalize_nightly(cfg)
     sleep_fn = sleep_fn or time.sleep
     fchart = fchart_getter or naver_fchart
     uni_get = universe_getter or naver_universe
-    today = today or datetime.now().strftime("%Y%m%d")
-    now_fn = now_fn or datetime.now
     started = time.time()
-    cutoff_at = next_market_open_cutoff(now_fn())      # #6520: 장 시작(평일 08:30) 전 자동 중단
+    if now_fn is not None:
+        run_now = now_fn()
+        today = today or run_now.strftime("%Y%m%d")
+        target_date = latest_final_daily_date(run_now)      # #5341: 지금 확정된 마지막 거래일
+        cutoff_at = next_market_open_cutoff(run_now)        # #6520: 장 시작(평일 08:30) 전 자동 중단
+    else:
+        real_now = datetime.now()
+        now_fn = datetime.now
+        if today:
+            # 시험·호출 호환: today(실행일)만 지정하면 그날 장 마감 후(20:30) 기준으로 확정 거래일을 계산한다
+            try:
+                anchor = datetime.strptime(str(today), "%Y%m%d").replace(hour=20, minute=30)
+            except ValueError:
+                anchor = real_now
+            target_date = latest_final_daily_date(anchor)
+        else:
+            today = real_now.strftime("%Y%m%d")
+            target_date = latest_final_daily_date(real_now)
+        cutoff_at = next_market_open_cutoff(real_now)
     db = cache_db_path(data_dir)
     ensure_schema(db)
     state = {}
@@ -2603,15 +2694,55 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     try:
         if os.path.exists(sp):
             with open(sp, encoding="utf-8") as f:
-                state = json.load(f) or {}
+                loaded = json.load(f)
+                state = loaded if isinstance(loaded, dict) else {}
     except (OSError, ValueError):
         state = {}
     resume = bool(cfg.get("resume", True))
-    if not isinstance(state, dict) or state.get("date") != today:
-        state = {"date": today, "done": [], "failed": [], "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-    done_set = set(state.get("done") or []) if resume else set()
+    started_at_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    reset_reason = ""
+    prev_bar_date = str(state.get("last_bar_date") or "")
     if not resume:
-        state["done"], state["failed"] = [], []
+        reset_reason = "resume_disabled"
+    elif not state:
+        reset_reason = "no_state"
+    elif "last_bar_date" not in state:
+        # 구 스키마({"date": ..., "done": [...]}) 호환: 확정 봉이 DB에 실제로 있는지 확인해
+        # 대부분(90% 이상) 있으면 확인된 종목만 이어받고, 아니면(예: 장 전 실행이 전일 봉으로 today 완료를 찍은 경우) 초기화한다
+        legacy_done = [str(c).upper() for c in (state.get("done") or []) if c]
+        verified = _nightly_codes_with_daily_date(db, target_date, legacy_done) if (target_date and legacy_done) else set()
+        if legacy_done and _nightly_coverage_ok(len(verified), len(legacy_done)):
+            state = {"date": today, "target_date": target_date, "last_bar_date": target_date,
+                     "done": sorted(verified), "failed": state.get("failed") or [],
+                     "started_at": state.get("started_at") or started_at_str, "migrated_from_legacy": True}
+            reset_reason = "legacy_verified"
+        else:
+            reset_reason = "legacy_unverified"
+    elif prev_bar_date != target_date:
+        reset_reason = (f"bar_date_changed:{prev_bar_date}->{target_date}" if prev_bar_date
+                        else "bar_date_unknown")
+
+    resume_match = bool(resume and target_date and state
+                        and str(state.get("last_bar_date") or "") == target_date)
+    if not resume_match and reset_reason != "legacy_verified":
+        state = {"date": today, "target_date": target_date, "last_bar_date": "",
+                 "done": [], "failed": [], "started_at": started_at_str}
+    else:
+        state["date"] = today
+        state["target_date"] = target_date
+        if not isinstance(state.get("done"), list):
+            state["done"] = []
+        if not isinstance(state.get("failed"), list):
+            state["failed"] = []
+        if reset_reason != "legacy_verified":
+            state.pop("reset_reason", None)
+    if reset_reason:
+        state["reset_reason"] = reset_reason
+    done_set = set(str(c).upper() for c in (state.get("done") or [])) if resume_match else set()
+    state["done"] = sorted(done_set)
+    observed_bar_date = target_date if resume_match else ""
+    if resume_match:
+        state["last_bar_date"] = observed_bar_date
 
     def save_state():
         state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -2653,11 +2784,12 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
     if cfg.get("max_symbols"):
         symbols = symbols[: int(cfg["max_symbols"])]
     total = len(symbols)
-    res = {"ok": True, "date": today, "total": total, "done": 0, "skipped": 0, "failed": 0,
+    res = {"ok": True, "date": today, "target_date": target_date, "last_bar_date": observed_bar_date,
+           "total": total, "done": 0, "skipped": 0, "failed": 0,
            "resumed_from": len(done_set), "daily_rows": 0, "m1": 0, "m5": 0, "m60": 0,
            "nxt_rows": 0, "delay_sec": cfg["delay_sec"], "started_at": state.get("started_at"),
            "cutoff_at": cutoff_at.strftime("%Y-%m-%d %H:%M") if cutoff_at else "",
-           "errors": []}
+           "errors": [], "warning": "", "reset_reason": reset_reason}
     if progress:
         try:
             progress(len([s for s in symbols if str(s["code"]).upper() in done_set]), total, "", "시작")
@@ -2696,6 +2828,13 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
             sleep_fn(cfg["delay_sec"])
         ok_any = False
         if daily:
+            # #5341: 실제로 받은 일봉 중 target_date 이하 최신 거래일을 이어받기 키(last_bar_date)로 추적
+            _dmx = (_max_daily_bar_date(daily, target_date) if target_date
+                    else _max_daily_bar_date(daily, None))
+            if _dmx and _dmx > observed_bar_date:
+                observed_bar_date = _dmx
+                state["last_bar_date"] = observed_bar_date
+                res["last_bar_date"] = observed_bar_date
             n, _new = save_daily_bars_counted(db, code, daily, "naver")
             res["daily_rows"] += n
             ok_any = ok_any or n > 0
@@ -2728,15 +2867,49 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
                 progress(idx_done, total, code, "수집 중")
             except Exception:
                 pass
-    save_state()
     res["duration_s"] = round(time.time() - started, 2)
     res["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     res["ok"] = res["done"] > 0 or res["skipped"] > 0
+    res["last_bar_date"] = observed_bar_date
+    # #5341: 확정 일봉 누락 경고 — (1) 전 종목을 건너뛰었는데 DB 에 확정 일봉이 없거나
+    #        (2) 기대한 확정 거래일보다 오래된 일봉만 받았을 때. 주말·휴장일은 target_date 가 직전 거래일이라 오경고하지 않는다.
+    warning = ""
+    if not target_date:
+        warning = "경고: 확정 거래일을 계산하지 못했습니다 — holidays.json 을 확인하세요"
+    elif total > 0 and res["skipped"] == total and res["daily_rows"] == 0:
+        covered = len(_nightly_codes_with_daily_date(db, target_date, sorted(done_set)))
+        if not _nightly_coverage_ok(covered, total):
+            warning = (f"경고: {res['skipped']}종목을 모두 건너뛰었지만(skipped={res['skipped']} · daily_rows=0) "
+                       f"{target_date} 확정 일봉이 캐시에 없습니다 — {covered}/{total}종목만 보유 · "
+                       f"이어받기 상태를 초기화했습니다(다음 실행에서 다시 수집)")
+            state["done"] = []
+            state["last_bar_date"] = ""
+            state["reset_reason"] = "stale_skip_reset"
+            done_set.clear()
+            res["last_bar_date"] = ""
+            res["reset_reason"] = "stale_skip_reset"
+    elif (res["daily_rows"] > 0 or res["done"] > 0) and observed_bar_date and observed_bar_date < target_date:
+        warning = (f"경고: 기대한 확정 거래일({target_date}) 일봉이 아직 없습니다 — 받은 일봉 최신 {observed_bar_date}"
+                   f" (거래가 없던 날이면 holidays.json 확인)")
+    res["warning"] = warning
+    state["warning"] = warning
+    if warning:
+        state["warning_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        state.pop("warning_at", None)
+    save_state()
+    if warning:
+        try:
+            print(f"[야간 백업 경고] {warning}", flush=True)
+        except Exception:
+            pass
     res["message"] = (f"야간 백업 {res['done']}종목 수집 · {res['skipped']}종목 건너뜀 · 실패 {res['failed']}종목"
                       f" (일봉 {res['daily_rows']} · 1m {res['m1']} · 5m {res['m5']} · 60m {res['m60']})")
     if res.get("stopped") and res.get("stop_reason"):
         # #6635: 대표님이 누락으로 오해하지 않게 중단 사유·이어받기 안내를 상태 문구에도 남긴다
         res["message"] += " · " + res["stop_reason"]
+    if warning:
+        res["message"] += " · " + warning
     # #4928~#4934: 데이터 다운로드 기록(야간백업) — 전 종목은 범위 요약 1줄 + 실패 종목별 기록(최근 500건 보존).
     # 로그 기록이 실패해도 수집 결과는 그대로 돌려준다(안전한 try/except).
     try:
@@ -2752,12 +2925,12 @@ def collect_nightly_once(data_dir, symbols=None, cfg=None, progress=None, stop_e
                       + int(res.get("m60") or 0) + int(res.get("nxt_rows") or 0))
         if res["done"] > 0:
             status, dup = "done", 0
-        elif res["skipped"] > 0:
+        elif res["skipped"] > 0 and not res.get("warning"):
             status, dup = "skip", 1
         else:
             status, dup = "fail", 0
         log_reason = res.get("message") or ""
-        if res["skipped"] > 0 and status != "skip":
+        if res["skipped"] > 0 and status == "done":
             log_reason += f" · 이미 받은 {res['skipped']}종목 건너뜀(캐시)"
         elif status == "skip":
             log_reason += " · 중복 요청 — 이어받기로 모두 건너뜀(캐시)"
@@ -2828,10 +3001,14 @@ class NightlyBackupService:
         sched = self.schedule()
         st = self.read_state()
         last = st.get("last_result") if isinstance(st.get("last_result"), dict) else None
+        target_now = latest_final_daily_date(datetime.now())
+        bar_date = st.get("last_bar_date") or ""
         return {"ok": True, "schedule": sched, "running": self.running(), "progress": self.progress(),
                 "last": last, "last_run_at": st.get("last_run_at") or "",
-                "resumed": len(st.get("done") or []) if st.get("date") == datetime.now().strftime("%Y%m%d") else 0,
-                "date": st.get("date") or "", "cache": cache_stats(self.data_dir),
+                "resumed": len(st.get("done") or []) if (bar_date and bar_date == target_now) else 0,
+                "date": st.get("date") or "", "last_bar_date": bar_date, "target_date": target_now,
+                "warning": st.get("warning") or "", "warning_at": st.get("warning_at") or "",
+                "cache": cache_stats(self.data_dir),
                 "next_run": next_run_hint({"enabled": sched["enabled"], "time": sched["time"],
                                            "scope": "all"})}
 
