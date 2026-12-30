@@ -4836,7 +4836,8 @@ def _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, wal
         cash = dry_account(db_file, settings, [])["cash"]
         if amount + fee > cash + 1 and not any("예수금 부족" in w for w in warns):
             warns = _join_warns(warns, [_dry_cash_warn_msg(amount + fee, cash, 0)])
-        reason = f"수동 매수(모의·대시보드·{fill_kind} {level_desc})"
+        # #6569: 가상 연습 원장 사유의 옛 표기 `모의` → 화면 모드 이름 `가상`으로 맞춘다(기존 원장 행은 화면에서 정규화)
+        reason = f"수동 매수(가상·대시보드·{fill_kind} {level_desc})"
         store.add_fill(trade_date=td, code=code, name=name, side="buy", qty=filled,
                        price=vwap, amount=amount, fee=round(fee, 2), tax=0.0, pnl=0.0,
                        reason=reason, odno=odno, mode="DRY")
@@ -4874,7 +4875,8 @@ def _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, wal
         fee = amount * SELL_FEE
         tax = amount * SELL_TAX
         pnl = (vwap - avg) * filled - fee - tax
-        reason = f"수동 매도(모의·대시보드·{fill_kind} {level_desc})"
+        # #6569: 가상 연습 원장 사유의 옛 표기 `모의` → 화면 모드 이름 `가상`으로 맞춘다(기존 원장 행은 화면에서 정규화)
+        reason = f"수동 매도(가상·대시보드·{fill_kind} {level_desc})"
         # #3800: 실현손익은 원 단위 정수로 기록(수수료·세금 소수 차이가 전략별 합계 반올림과 어긋나지 않게)
         store.add_fill(trade_date=td, code=code, name=name, side="sell", qty=filled,
                        price=vwap, amount=amount, fee=round(fee, 2), tax=round(tax, 2),
@@ -5115,7 +5117,8 @@ class ManualTrader:
                             # #4121: 예수금·미체결 매수 예약 초과도 거절하지 않고 경고 문구와 함께 통과
                             warns = _join_warns(warns, [_dry_cash_warn_msg(need, avail, reserved)])
                     odno = _dry_next_odno(db_file)
-                    note = f"수동 {side_lbl}(모의·대시보드, 지정가)"
+                    # #6569: 가상 연습(dry) 원장 사유·주문 메모의 옛 표기 `모의` → 화면 모드 이름 `가상`
+                    note = f"수동 {side_lbl}(가상·대시보드, 지정가)"
                     store.add_order(trade_date=td, code=code, name=name, side=side, qty=qty, price=px,
                                     ord_dvsn="00", tr_id="", odno=odno, status="SENT", note=note)
                     store.add_pending(trade_date=td, code=code, side=side, qty=qty, expect_price=px,
@@ -7525,6 +7528,10 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             _side = str(f.get("side") or "")
             _oq = ord_qty.get(_od) or _int(f.get("qty"))
             _fq = filled_by_odno.get(_od, _int(f.get("qty"))) if _od else _int(f.get("qty"))
+            if _od and _od not in ord_qty:
+                # #6587: `MANUAL`(수동 즉시 체결 공용 표식)처럼 주문 표(orders)에 없는 odno 는 체결 한 건이 곧 주문 한 건이다 —
+                #   같은 odno 를 한 주문의 부분 체결처럼 합산하면 서로 다른 체결이 묶여 `주문 10 / 체결 50` 으로 부풀려진다.
+                _fq = _int(f.get("qty"))
             _px = _float(f.get("price")); _qty = _int(f.get("qty"))
             _strat = _strat_of_reason(f.get("reason"))
             _pnl_raw = f.get("pnl")
@@ -12569,7 +12576,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .strat-vtab.active{background:#161e19;border-left-color:var(--accent)!important}
 /* (10) 차트 말풍선 #3216·#3217 판넬 (차트 위에 뜨는 반투명 박스) */
 /* #6296~#6313·#6257: 체결 마커 호버 창 2종(삼각형 표 창 · 원형 점 목록 창) — #6257 호버 툴팁 배경 --panel(rgba(20,24,29)) 계열 통일 · font-weight 400 통일 */
-.ch-marker-bubble{position:absolute;z-index:11;min-width:230px;max-width:460px;background:rgba(20,24,29,.95);border:1px solid rgba(148,163,184,.36);border-radius:6px;padding:7px 10px;font-size:12px;color:#dbe3ec;box-shadow:0 6px 18px rgba(0,0,0,.55);pointer-events:none;font-weight:400}
+/* #6573: 대표님 요청 — 마커 정보창 글자를 줄이고(12→11px) 가로로 길게(최대 460→680px · 조건 열 170→360px) · 좁은 화면에서는 차트 밖으로 넘치지 않게 100%-12px 상한 */
+.ch-marker-bubble{position:absolute;z-index:11;min-width:260px;max-width:min(680px,calc(100% - 12px));background:rgba(20,24,29,.95);border:1px solid rgba(148,163,184,.36);border-radius:6px;padding:6px 9px;font-size:11px;color:#dbe3ec;box-shadow:0 6px 18px rgba(0,0,0,.55);pointer-events:none;font-weight:400}
 /* #6835·#6836·#6839: 차트 우측 라벨 마우스오버 툴팁 — 전체 전략명·조건·가격 */
 .ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(20,24,29,.96);border:1px solid rgba(160,180,210,.36);border-radius:6px;padding:6px 8px;font-size:12px;color:#dde2e8;box-shadow:0 4px 16px rgba(0,0,0,.5);pointer-events:none}
 .ch-guide-tip .gt-row + .gt-row{margin-top:5px;padding-top:5px;border-top:1px solid #1e2833}
@@ -12583,7 +12591,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-guide-tip .gt-c{color:#9fb0c4;font-size:11.5px;margin-top:2px;white-space:normal;word-break:break-word}
 .ch-marker-bubble.buy{border-color:rgba(239,68,68,.6)}
 .ch-marker-bubble.sell{border-color:rgba(59,130,246,.6)}
-.ch-marker-bubble .cb-title{display:flex;align-items:center;gap:5px;font-size:12.5px;letter-spacing:.2px;margin-bottom:3px}
+.ch-marker-bubble .cb-title{display:flex;align-items:center;gap:5px;font-size:11.5px;letter-spacing:.2px;margin-bottom:3px}
 .ch-marker-bubble.buy .cb-title b{color:#ff7b87}
 .ch-marker-bubble.sell .cb-title b{color:#7db3ff}
 .ch-marker-bubble .cb-title span{color:#8b96a6;font-size:11px;margin-left:auto}
@@ -12602,10 +12610,10 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-marker-bubble .pt-st{color:#9aa7b8}
 .ch-marker-bubble .pt-msg{color:#6cd3a3}
 .ch-marker-bubble .pt-msg.part{color:#e0b050}
-.ch-marker-bubble table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
-.ch-marker-bubble th{color:#7f8da8;font-weight:400;font-size:11px;padding:1px 3px;border-bottom:1px solid #222c38;white-space:nowrap;text-align:center}
+.ch-marker-bubble table{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
+.ch-marker-bubble th{color:#7f8da8;font-weight:400;font-size:10.5px;padding:1px 3px;border-bottom:1px solid #222c38;white-space:nowrap;text-align:center}
 .ch-marker-bubble td{padding:1px 3px;border-bottom:1px solid #171f28;white-space:nowrap;text-align:center}
-.ch-marker-bubble td.l{text-align:left;max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.ch-marker-bubble td.l{text-align:left;max-width:360px;overflow:hidden;text-overflow:ellipsis}
 .ch-marker-bubble td.rem-part{color:#e0b050}
 .ch-marker-bubble td.rem-done{color:#6cd3a3}
 .ch-marker-bubble .cb-strat{display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;font-size:10.5px;border:1px solid var(--line2);color:#b9c6d6}
@@ -12693,8 +12701,10 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .settings-stack.keys-cols .acct-table .acct-target-txt{font-size:12px}
 .settings-stack.keys-cols .acct-table .acct-base .btn,.settings-stack.keys-cols .acct-table .c-mgr .btn{font-size:12px}
 .settings-stack.keys-cols .acct-table .acct-base .cand-tag{font-size:12px}
-.ch-marker-bubble .cb-strat,.ch-marker-bubble th,.ch-marker-bubble td{font-size:12px}
 /* #3424·#3426: 최소 글자 크기 12px — 3840에서도 본문·라벨·배지·로그 글자가 12px 아래로 내려가지 않게 */
+/* #6573: 대표님 요청으로 마커 정보창(.ch-marker-bubble)만 글자 축소(11px) — 위 12px 최소 규칙의 예외(차트 위 포인터 보조 창) */
+.ch-marker-bubble .cb-strat,.ch-marker-bubble th,.ch-marker-bubble td{font-size:11px}
+.ch-marker-bubble th{font-size:10.5px}
 .wm-sub{font-size:12px}
 .build-tag{font-size:12px}
 .mkt{width:15px;height:15px;line-height:13px;font-size:12px;flex:0 0 15px;min-width:15px}
@@ -21975,14 +21985,30 @@ function chMarkerTsShort(it){
   const hm = tm.slice(0, 5);
   return (mmdd ? mmdd + " " : "") + hm;
 }
+/* #6568·#6569: 체결 사유(reason) → 마커 정보창 `조건` 글자.
+   · 배지에 이미 전략명(`수동 매도` 등)이 있으므로 사유 앞머리의 같은 이름과 감싼 괄호는 뺀다 — `[수동 매도] 수동 매도(…)` 중복 제거.
+   · 가상 연습(dry) 원장에 옛 표기로 남은 `모의·대시보드`는 화면 모드 이름 `가상·대시보드`로 정규화한다(모의 매매(live)·실전 원장은 그대로).
+   · 진입(·전략매수[·전략매도[ 같은 옛 임시 사유는 조건으로 쓰지 않는다(기존 규칙 유지). */
+function chMarkerCondText(it, sname){
+  let raw = String((it && it.reason) || "").trim();
+  if (!raw || /^(진입\(|전략(매수|매도)\[)/.test(raw)) return "";
+  const md = String((it && it._mode) || "").toLowerCase();
+  if (md !== "live" && md !== "real") raw = raw.replace(/\(\s*모의\s*·\s*대시보드/, "(가상·대시보드");
+  const nm = String(sname || "").trim();
+  if (nm && raw.startsWith(nm)){
+    const rest = raw.slice(nm.length).trim();
+    if (!rest) return "";
+    if (rest.startsWith("(") && rest.endsWith(")")) raw = rest.slice(1, -1).trim();
+  }
+  return (raw && raw !== nm) ? raw : "";
+}
 /* #6296~#6313: 체결 포인트(●) 호버 창 — 한 건 블록 (시각 · 전략/조건 · 체결가 · 매도 시 수익률/실현손익 · 상태) */
 function chMarkerPointRowHtml(t){
   const isSell = t._side === "sell";
   const tm = chMarkerTsFull(t.ts);
   const sname = strategyNameFor(t, t._side, t.strategy || "swing");
-  const rawCond = String(t.reason || "").trim();
-  const cond = (rawCond && !/^(진입\(|전략(매수|매도)\[)/.test(rawCond)) ? rawCond : "";
-  const label = (cond && cond !== sname) ? (sname + " · " + cond) : sname;
+  const cond = chMarkerCondText(t, sname);
+  const label = cond ? (sname + " · " + cond) : sname;
   const pxTxt = px(Math.round(Number(t.price || 0))) + "원";
   const oqN = (t.order_qty != null && isFinite(Number(t.order_qty))) ? Number(t.order_qty) : null;
   const fqN = (t.filled_qty != null && isFinite(Number(t.filled_qty))) ? Number(t.filled_qty) : null;
@@ -22128,10 +22154,9 @@ function paintMarkerBubble(h){
     /* 삼각형(▲/▼) 호버 창 — 제목 매수(빨강)/매도(파랑) + 표: 시각 | 조건 | 체결가 | 주문 | 체결 | 남음 (없는 필드는 —, 전량 체결은 완료) */
     const body = rows.map(it => {
       const tm = chMarkerTsShort(it);
-      const rawCond = String(it.reason || "").trim();
       const sname = strategyNameFor(it, isBuy ? "buy" : "sell", it.strategy === "scalp" ? "scalp" : "swing");
-      const cond = (rawCond && !/^(진입\(|전략(매수|매도)\[)/.test(rawCond)) ? rawCond : "";
-      const condTxt = (cond && cond !== sname) ? (sname + " " + cond) : sname;
+      const cond = chMarkerCondText(it, sname);
+      const condTxt = cond ? (sname + " " + cond) : sname;
       const hasOq = (it.order_qty != null && it.order_qty !== "" && isFinite(Number(it.order_qty)));
       const hasFq = (it.filled_qty != null && it.filled_qty !== "" && isFinite(Number(it.filled_qty)));
       const oq = hasOq ? Number(it.order_qty) : null;
@@ -22145,7 +22170,7 @@ function paintMarkerBubble(h){
       const pxTxt = it.price != null && it.price !== "" && isFinite(Number(it.price)) ? px(Math.round(Number(it.price))) : "—";
       return `<tr>` +
         `<td>${esc(tm || "—")}</td>` +
-        `<td class="l" title="${esc(condTxt)}"><span class="cb-strat" title="전략">${esc(sname)}</span>${(cond && cond !== sname) ? ` ${esc(cond)}` : ""}</td>` +
+        `<td class="l" title="${esc(condTxt)}"><span class="cb-strat" title="전략">${esc(sname)}</span>${cond ? ` ${esc(cond)}` : ""}</td>` +
         `<td>${esc(pxTxt)}</td>` +
         `<td>${esc(oqTxt)}</td>` +
         `<td>${esc(fqTxt)}</td>` +

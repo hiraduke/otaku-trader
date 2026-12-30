@@ -5534,7 +5534,7 @@ def t_marker_no_raw_panel_5829():
           and "if (left + bw > W - 6) left = h._x - bw - 12;" in src
           and "const rlCol = chMkSellColor(grp.items);" in src
           and "const dotY = Math.max(panM.y + pad, Math.min(panM.y + panM.h - pad, Y(p)));" in src
-          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:230px;max-width:460px;background:rgba(20,24,29,.95);" in src, "")
+          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:260px;max-width:min(680px,calc(100% - 12px));background:rgba(20,24,29,.95);" in src, "")
 
     # (3) JS 실행 (node 있으면 실제 함수로; 없으면 정적 확인)
     node = shutil.which("node")
