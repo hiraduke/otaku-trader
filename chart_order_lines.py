@@ -129,6 +129,11 @@ _CSS = r"""
 .col-bar{display:none;position:absolute;right:4px;top:-42px;align-items:center;gap:5px;height:30px;padding:0 6px;border-radius:5px;background:rgba(15,20,27,.97);border:1px solid rgba(160,180,210,.40);box-shadow:0 4px 14px rgba(0,0,0,.5);color:#dde3eb;font-size:12px;white-space:nowrap;pointer-events:auto;z-index:3}
 .col-item.open .col-bar{display:flex}
 .col-bar.below{top:13px}
+/* #5398·#5399: 열린 플로팅 박스(.col-bar)로 마우스를 옮길 때 다른 주문선 hover 에 뺏겨 박스가 사라지지 않게
+   열린 박스만 위로 올리고(z-index), 바 아래~라인 사이에 투명한 진입 다리(::after)를 깐다 */
+.col-item.open .col-bar{z-index:4}
+.col-bar::after{content:"";position:absolute;left:-4px;right:-4px;top:100%;height:22px;pointer-events:auto;background:transparent}
+.col-bar.below::after{top:auto;bottom:100%;height:20px}
 .col-side{display:inline-flex;border:1px solid #33404f;border-radius:3px;overflow:hidden}
 .col-sb{border:0;background:#161d26;color:#93a1b3;font-size:12px;padding:1px 7px;cursor:pointer;line-height:18px}
 .col-sb.on.buy{background:#5c3540;color:#ffd2d8}
@@ -218,6 +223,7 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .col-ctx-sub{flex:0 0 auto;color:#93a1b3;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .col-ctx-list{overflow-y:auto;max-height:min(48vh,320px);scrollbar-width:thin;scrollbar-color:#46566a transparent}
 .col-ctx-empty{padding:14px 12px;color:#8b98a8;text-align:center;font-size:12px;line-height:1.5}
+.col-ctx-note{display:block;margin-top:4px;color:#6f7c8c;font-size:12px}
 .col-ctx-row{display:flex;align-items:center;gap:7px;padding:6px 8px;border-bottom:1px solid #1c2632}
 .col-ctx-row:last-child{border-bottom:0}
 .col-ctx-side{flex:0 0 auto;font-weight:700;font-size:12px;line-height:18px;padding:0 5px;border-radius:3px}
@@ -236,6 +242,19 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .col-ctx-foot{display:flex;align-items:center;justify-content:flex-end;padding:6px 8px;border-top:1px solid #253140;background:#111821}
 .col-ctx-all{border:1px solid #7a3b45;border-radius:5px;background:#3a1e24;color:#ffd2d8;font-size:12px;font-weight:700;padding:5px 10px;cursor:pointer;line-height:16px}
 .col-ctx-all:hover{background:#542a32}
+/* #5424~#5428: 멀티 선택 우클릭 메뉴 — 선택 N개 일괄 삭제 / 선택 해제 */
+.col-ctx-selrow{display:flex;flex-direction:column;gap:6px;padding:8px}
+.col-ctx-selrow .col-ctx-all{width:100%;text-align:center}
+.col-ctx-clear{border-color:#3b4c60;background:#1a232e;color:#dbe3ec}
+.col-ctx-clear:hover{background:#243040}
+/* #5434: Shift + 영역 드래그 러버밴드 선택 상자 */
+.col-band{position:absolute;display:none;border:1px solid #ffd166;background:rgba(255,209,102,.12);pointer-events:none;z-index:9}
+.col-band.on{display:block}
+/* #5438~#5441: 차트 밖으로 끌어 내면 삭제 — 라벨·선 빨간 강조 + 커서 옆 '놓으면 삭제' 힌트 */
+.col-item.col-delhint .col-tag{border-color:#ff6f80;background:rgba(90,20,28,.94);color:#ffd2d8}
+.col-item.col-delhint .col-line{border-top-color:#ff6f80 !important;border-top-style:solid}
+#chartDragHint{position:fixed;display:none;z-index:10000;pointer-events:none;padding:3px 8px;border-radius:4px;border:1px solid #8a3f49;background:rgba(58,20,26,.95);color:#ffd2d8;font-size:12px;font-weight:700;white-space:nowrap}
+#chartDragHint.on{display:block}
 @media (max-width:680px){.col-ctx{max-width:calc(100vw - 16px)}}
 """
 
@@ -262,7 +281,9 @@ const ChartOrderLines = (function(){
     quick: {val: 10, pct: 0, side: ""},  /* #4294·#4952·#4956: 차트 바로 위 툴바 — 수량 입력칸 + 비율(비율 선택은 수량칸을 덮어쓰지 않음) */
     quickSig: "",                     /* #3745: 현재가 기준 드롭다운 옵션 라벨 갱신 서명 */
     acctMode: "",                     /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 화면 모드와 동기화 */
-    ctxOpen: false, ctxRows: [], ctxX: 0, ctxY: 0, ctxBusy: false, ctxSeq: 0,   /* #4153·#4155·#4156: 차트 우클릭 미체결 팝업 */
+    ctxOpen: false, ctxRows: [], ctxX: 0, ctxY: 0, ctxBusy: false, ctxSeq: 0, ctxSide: "", ctxSel: false,   /* #4153·#4155·#4156: 차트 우클릭 미체결 팝업 · #5391: 우클릭한 박스 방향 필터(""=전체 · "buy" · "sell") · #5424: 멀티 선택 메뉴 여부 */
+    ptrX: 0, ptrY: 0,                 /* #5398: 마지막 마우스 위치 — 닫힘 유예 뒤 다른 선 위에 있으면 그 선 박스를 연다 */
+    band: null,                       /* #5434: Shift+영역 드래그 러버밴드 상태 */
     cancelling: {},                   /* #4258: 같은 주문번호 중복 취소 방지(요청 중) */
     selected: [],                     /* #4719: 다중 선택된 주문선·계획선 id — 라벨 박스 단순 클릭으로 토글, 선택된 선을 끌면 일괄 이동 */
   };
@@ -292,13 +313,24 @@ const ChartOrderLines = (function(){
     return true;
   }
   /* #4386: 새로고침 후에도 매수·매도·익절·손절 주문선(초안·계획선)이 사라지지 않게 현재 종목 라인을 localStorage 에 보관한다.
-     종목 전환 시 이전 종목 라인은 #3731 규칙대로 정리(다른 종목 라인은 보관하지 않는다). */
+     #5390: 종목별 맵({"466100":[...], "053800":[...]})으로 보관한다 — 종목을 전환해도 다른 종목 초안을 지우지 않고,
+     그 종목으로 돌아오면 가격·수량·kind 그대로 복원한다. 구 포맷({code, drafts} 단일 슬롯)은 읽을 때 그 종목 엔트리로 마이그레이션한다. */
   const DRAFT_KEY = "kisDashOrderLineDrafts";
-  function loadDraftStore(){
+  function loadDraftMap(){
     try {
       const o = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-      return (o && typeof o === "object" && Array.isArray(o.drafts)) ? o : null;
-    } catch(e){ return null; }
+      if (!o || typeof o !== "object") return {};
+      if (Array.isArray(o.drafts)){                     /* 구 포맷 단일 슬롯 {code, drafts} → 종목 맵으로 마이그레이션 */
+        const code = String(o.code || "").toUpperCase();
+        return /^[0-9A-Z]{6}$/.test(code) ? (function(){ const m = {}; m[code] = o.drafts; return m; })() : {};
+      }
+      const out = {};
+      Object.keys(o).forEach(k => {
+        const sym = String(k || "").toUpperCase();
+        if (/^[0-9A-Z]{6}$/.test(sym) && Array.isArray(o[k])) out[sym] = o[k];
+      });
+      return out;
+    } catch(e){ return {}; }
   }
   function saveDrafts(){
     try {
@@ -310,16 +342,19 @@ const ChartOrderLines = (function(){
         pct: (d.pct != null && isFinite(Number(d.pct))) ? Math.round(Number(d.pct) * 10000) / 10000 : null,
         source: String(d.source || "book"), needOrder: !!d.needOrder
       })).filter(d => d.price > 0 && d.qty > 0).slice(-40);
-      if (list.length) localStorage.setItem(DRAFT_KEY, JSON.stringify({code: sym, drafts: list}));
+      const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */
+      if (list.length) map[sym] = list; else delete map[sym];
+      if (Object.keys(map).length) localStorage.setItem(DRAFT_KEY, JSON.stringify(map));
       else localStorage.removeItem(DRAFT_KEY);
     } catch(e){}
   }
   function restoreDrafts(sym){
     const symU = String(sym || "").toUpperCase();
-    const st = loadDraftStore();
-    if (!st || String(st.code || "").toUpperCase() !== symU) return [];
+    if (!/^[0-9A-Z]{6}$/.test(symU)) return [];
+    const map = loadDraftMap();
+    const list = Array.isArray(map[symU]) ? map[symU] : [];
     const out = [];
-    (st.drafts || []).slice(-40).forEach(o => {
+    list.slice(-40).forEach(o => {
       if (!o || typeof o !== "object") return;
       const price = Math.round(Number(o.price) || 0);
       const qty = Math.max(0, Math.floor(Number(o.qty) || 0));
@@ -412,9 +447,9 @@ const ChartOrderLines = (function(){
   function pctTxt(p){ let v = Number(p) || 0; if (Math.abs(v) < 0.05) v = 0;
                       return (v > 0 ? "+" : "") + v.toFixed(1) + "%"; }
   function quickKindTitle(k){
-    if (k === "buy") return "현재가 기준 -% 아래 가격에 매수 주문선 추가 — 고르면 선이 생기고, 선을 눌러 끌었다 놓으면 주문합니다";
-    if (k === "sell") return "현재가 기준 +% 위 가격에 매도 주문선 추가 — 고르면 선이 생기고, 선을 눌러 끌었다 놓으면 주문합니다";
-    if (k === "tp") return "익절 — 현재가 기준 +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 손을 떼면 그 가격에 지정가 매도 주문)";
+    if (k === "buy") return "현재가 기준 -% 아래 가격에 매수 주문선 추가 — 고르면 선이 생기고, 가격에 도달하면 자동으로 주문합니다";
+    if (k === "sell") return "현재가 기준 +% 위 가격에 매도 주문선 추가 — 고르면 선이 생기고, 가격에 도달하면 자동으로 주문합니다";
+    if (k === "tp") return "익절 — 현재가 기준 +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 가격에 도달하면 지정가 매도 주문)";
     return "손절 — 현재가 기준 -% 아래 가격에 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 조건부 감시(스톱) API 연동 전까지 드래그로 위치만 옮기고 주문을 보내지 않습니다";
   }
   /* #3933: 기준가 — 차트 헤더 현재가와 같은 단일 헬퍼(chartRefQuote) 우선.
@@ -897,12 +932,41 @@ const ChartOrderLines = (function(){
     el.innerHTML = list.map(itemHtml).join("");
     itemList().forEach(elm => {
       const id = elm.dataset.id;
-      elm.addEventListener("mouseenter", () => { clearCloseTimer(); openItem(id); });
-      elm.addEventListener("mouseleave", () => { if (S.active === id || S.dragging === id) scheduleClose(id, 300); });
+      /* #5398·#5399: 다른 선이 hover 로 열린 박스를 가로채지 않게 — 열린 박스 위/가까이에 들어온 마우스는 그 선의 hover 로 치지 않는다 */
+      elm.addEventListener("mouseenter", ev => {
+        if (inActiveBarCorridor(ev, id)) return;
+        clearCloseTimer(); openItem(id);
+      });
+      /* #5398: 라인에서 벗어나도 바로 닫지 않고 유예(250ms) — 그 안에 플로팅 박스로 들어오면 timer 가 취소된다 */
+      elm.addEventListener("mouseleave", () => { if (S.active === id || S.dragging === id) scheduleClose(id, 250); });
       elm.addEventListener("pointerdown", ev => onItemPointerDown(ev, id));
+      /* #5398·#5399: 플로팅 박스(.col-bar) 위로 들어오면 닫힘 타이머 취소 · 유지, 박스에서 벗어나면 유예 후 닫힘 */
+      const barEl = elm.querySelector(".col-bar");
+      if (barEl){
+        barEl.addEventListener("mouseenter", () => { clearCloseTimer(); if (S.active === id) openItem(id); });
+        barEl.addEventListener("mouseleave", () => { if (S.active === id && S.dragging !== id) scheduleClose(id, 220); });
+      }
       if (S.active === id) elm.classList.add("open");
     });
     paint(); position();
+  }
+
+  /* #5398·#5399: 열린 플로팅 박스(.col-bar)에서 라인 사이로 마우스를 옮길 때 그 경로에 있는 다른 주문선 hover 가
+     박스를 닫아 버리지 않게 — 열린 박스와 그 선 사이의 진입 통로(가로 전체) 안이면 다른 선이 가로채지 않는다. */
+  function inActiveBarCorridor(ev, id){
+    if (!S.active || S.active === id || !ev) return false;
+    const el = itemEl(S.active);
+    if (!el || !el.classList.contains("open")) return false;
+    const bar = el.querySelector(".col-bar");
+    if (!bar) return false;
+    let br, ir;
+    try { br = bar.getBoundingClientRect(); ir = el.getBoundingClientRect(); } catch(e){ return false; }
+    if (!(br.width > 0 && br.height > 0)) return false;
+    const y = Number(ev.clientY) || 0;
+    const lineY = ir.top;
+    const yLo = Math.min(br.top, lineY) - 6;
+    const yHi = Math.max(br.bottom, lineY) + 8;
+    return (y >= yLo && y <= yHi);
   }
 
   /* ---------- 바 열기/닫기 ---------- */
@@ -937,9 +1001,102 @@ const ChartOrderLines = (function(){
       if (S.dragging === id || S.drag) return;
       if (S.editing === id) return;
       const el = itemEl(id);
+      /* #5398: 입력칸 포커스 중이거나 마우스가 그 선/박스 위에 아직 있으면 닫지 않는다 */
       if (el && el.contains(document.activeElement) && document.activeElement !== document.body) return;
-      if (S.active === id) closeBar(id);
+      try { if (el && el.matches && el.matches(":hover")) return; } catch(e){}
+      if (S.active === id){
+        closeBar(id);
+        /* #5398: 통로 유예 중이던 다른 주문선 위에 마우스가 남아 있으면 그 선의 박스를 연다 */
+        try {
+          const e2 = document.elementFromPoint(S.ptrX, S.ptrY);
+          const it2 = e2 && e2.closest ? e2.closest(".col-item") : null;
+          if (it2 && it2.dataset && it2.dataset.id && it2.dataset.id !== id) openItem(it2.dataset.id);
+        } catch(e){}
+      }
     }, (ms == null) ? 280 : ms);
+  }
+
+  /* #5434: Shift + 영역 드래그(러버밴드) — 사각형 안에 들어오는 주문선·계획선(라벨 또는 라인)을 한꺼번에 멀티 선택.
+     단순 클릭 토글·드래그 이동과 충돌하지 않게 ev.shiftKey 조건으로만 동작하고, 차트 팬·선 드래그는 가로채지 않는다. */
+  function bandEl(){
+    let el = D("chartOrderBand");
+    if (!el){
+      const host = D("chartBox"); if (!host) return null;
+      el = document.createElement("div"); el.id = "chartOrderBand"; el.className = "col-band";
+      el.setAttribute("aria-hidden", "true");
+      host.appendChild(el);
+    }
+    return el;
+  }
+  function bandRectRel(){
+    const b = S.band || {x0: 0, y0: 0, x1: 0, y1: 0};
+    const l = Math.min(b.x0, b.x1), t = Math.min(b.y0, b.y1);
+    return {left: l, top: t, right: Math.max(b.x0, b.x1), bottom: Math.max(b.y0, b.y1), w: Math.abs(b.x1 - b.x0), h: Math.abs(b.y1 - b.y0)};
+  }
+  function bandPaint(){
+    const el = bandEl(); if (!el) return;
+    const r = bandRectRel();
+    el.style.left = Math.round(r.left) + "px"; el.style.top = Math.round(r.top) + "px";
+    el.style.width = Math.round(r.w) + "px"; el.style.height = Math.round(r.h) + "px";
+  }
+  function bandItemsIn(r){
+    const out = [];
+    items().forEach(it => {
+      const el = itemEl(it.id); if (!el) return;
+      const tag = el.querySelector(".col-tag");
+      const tr = tag ? tag.getBoundingClientRect() : null;
+      const ly = el.getBoundingClientRect().top;
+      const tagHit = !!(tr && tr.left <= r.right && tr.right >= r.left && tr.top <= r.bottom && tr.bottom >= r.top);
+      const lineHit = (ly >= r.top && ly <= r.bottom);
+      if (tagHit || lineHit) out.push(it.id);
+    });
+    return out;
+  }
+  function onBandDown(ev){
+    if (!ev || !ev.shiftKey || (ev.button != null && ev.button !== 0)) return;
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest(".col-bar") || t.closest(".col-ctx")) return;
+    if (!t.closest("#chartBox")) return;
+    if (typeof page !== "undefined" && page !== "main") return;
+    const host = D("chartBox"); if (!host) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const hr = host.getBoundingClientRect();
+    S.band = {x0: ev.clientX - hr.left, y0: ev.clientY - hr.top, x1: ev.clientX - hr.left, y1: ev.clientY - hr.top, moved: false};
+    const el = bandEl();
+    if (el){ el.classList.add("on"); bandPaint(); }
+    window.addEventListener("pointermove", onBandMove, true);
+    window.addEventListener("pointerup", onBandEnd, true);
+    window.addEventListener("pointercancel", onBandEnd, true);
+  }
+  function onBandMove(ev){
+    if (!S.band) return;
+    const host = D("chartBox"); if (!host) return;
+    const hr = host.getBoundingClientRect();
+    ev.preventDefault(); ev.stopPropagation();
+    S.band.x1 = ev.clientX - hr.left; S.band.y1 = ev.clientY - hr.top;
+    if (Math.abs(S.band.x1 - S.band.x0) >= 4 || Math.abs(S.band.y1 - S.band.y0) >= 4) S.band.moved = true;
+    bandPaint();
+  }
+  function onBandEnd(ev){
+    if (!S.band) return;
+    const b = S.band;
+    const r = bandRectRel();
+    S.band = null;
+    window.removeEventListener("pointermove", onBandMove, true);
+    window.removeEventListener("pointerup", onBandEnd, true);
+    window.removeEventListener("pointercancel", onBandEnd, true);
+    const el = bandEl(); if (el) el.classList.remove("on");
+    if (!b.moved || (ev && ev.type === "pointercancel")) return;
+    const host = D("chartBox"); const hr = host ? host.getBoundingClientRect() : {left: 0, top: 0};
+    const abs = {left: r.left + hr.left, top: r.top + hr.top, right: r.right + hr.left, bottom: r.bottom + hr.top};
+    const ids = bandItemsIn(abs);
+    if (!ids.length) return;
+    let added = 0;
+    ids.forEach(id => { if (S.selected.indexOf(id) < 0){ S.selected.push(id); added += 1; } });
+    paint(); position();
+    toast("영역 선택 " + n(ids.length) + "개" + (added < ids.length ? " (새로 " + n(added) + "개)" : "")
+          + " — 선택된 선 중 하나를 끌면 함께 이동합니다 · 빈 곳 클릭·ESC 해제");
   }
 
   /* ---------- 드래그: 위아래로 가격 이동 + 호가 단위 스냅 ---------- */
@@ -999,6 +1156,62 @@ const ChartOrderLines = (function(){
     window.addEventListener("pointercancel", onDragEnd, true);
     window.addEventListener("mousemove", onMouseWhileDrag, true);
   }
+  /* #5438~#5441: 드래그 중 포인터가 차트 영역(#chartBox) 밖으로 나갔는지 · 밖이면 라벨 빨간 강조 + '놓으면 삭제' 힌트 */
+  function dragOutOfChart(ev){
+    const host = D("chartBox"); if (!host || !ev) return false;
+    const hr = host.getBoundingClientRect();
+    return (ev.clientX < hr.left || ev.clientX > hr.right || ev.clientY < hr.top || ev.clientY > hr.bottom);
+  }
+  function dragHintEl(){
+    let el = D("chartDragHint");
+    if (!el){ el = document.createElement("div"); el.id = "chartDragHint"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el); }
+    return el;
+  }
+  function setDragOut(out, d, ev){
+    try { document.body.classList.toggle("col-dragging-out", !!out); } catch(e){}
+    const ids = (d && d.group && d.group.length) ? d.group.map(m => m.id) : (d ? [d.id] : []);
+    ids.forEach(id => { const el = itemEl(id); if (el) el.classList.toggle("col-delhint", !!out); });
+    const hint = dragHintEl();
+    hint.classList.toggle("on", !!out);
+    if (out){
+      const hasPend = ids.some(id => S.pending.some(p => p.odno === id));
+      hint.textContent = (ids.length > 1 ? "선택 " + n(ids.length) + "개 " : "") + "놓으면 삭제" + (hasPend ? " · 미체결 취소" : "");
+      if (ev){ hint.style.left = Math.round(ev.clientX + 14) + "px"; hint.style.top = Math.round(ev.clientY + 14) + "px"; }
+    }
+  }
+  /* #5424·#5438 공용: 선택/드래그한 라인 id 들을 일괄 삭제·취소 — 초안·계획선은 삭제, 미체결 주문은 순서대로 /api/order_cancel */
+  async function removeIdsBulk(ids){
+    const m = curModeName();
+    let delD = 0, cancelOk = 0, fail = 0, firstErr = "";
+    for (let i = 0; i < (ids || []).length; i++){
+      const id = ids[i];
+      if (draftById(id)){ removeDraft(id); delD += 1; continue; }
+      const p = S.pending.find(x => x.odno === id);
+      if (!p) continue;
+      try {
+        await api("/api/order_cancel", {method: "POST",
+          body: JSON.stringify({mode: m, code: p.code || chCode(), odno: p.odno})});
+        delete S.pmod[p.odno];
+        cancelOk += 1;
+      } catch(e){
+        fail += 1;
+        if (!firstErr) firstErr = (e && e.message) || "취소 실패";
+      }
+    }
+    return {delD: delD, cancelOk: cancelOk, fail: fail, firstErr: firstErr};
+  }
+  async function dropDeleteLines(ids){
+    if (!ids || !ids.length) return;
+    const res = await removeIdsBulk(ids);
+    S.selected = S.selected.filter(x => ids.indexOf(x) < 0);
+    rebuild();
+    try { await loadPending(true); } catch(e){}
+    let msg = "차트 밖으로 끌어 놓아 " + n(ids.length) + "개 삭제 — 초안·계획선 " + n(res.delD) + "개";
+    if (res.cancelOk) msg += " · 미체결 취소 " + n(res.cancelOk) + "건";
+    if (res.fail) msg += " · 취소 실패 " + n(res.fail) + "건" + (res.firstErr ? "(" + res.firstErr + ")" : "");
+    toast(msg, res.fail > 0);
+  }
+
   function onDragMove(ev){
     if (!S.drag) return;
     ev.preventDefault(); ev.stopPropagation();
@@ -1011,6 +1224,10 @@ const ChartOrderLines = (function(){
       if (dx0 < DRAG_TH && dy0 < DRAG_TH) return;
       d.moved = true;
     }
+    /* #5438: 차트 영역 밖으로 나가면 삭제/취소 안내(빨간 강조 + '놓으면 삭제') */
+    const isOut = dragOutOfChart(ev);
+    if (isOut !== !!d.out){ d.out = isOut; setDragOut(isOut, d, ev); }
+    else if (isOut) setDragOut(true, d, ev);
     const y = Math.max(g.panM.y + 1, Math.min(g.panM.y + g.panM.h - 1, ev.clientY - rect.top - (d.grabOff || 0)));
     const price = snapPrice(yToPrice(y));
     if (!(price > 0)) return;
@@ -1036,6 +1253,7 @@ const ChartOrderLines = (function(){
     window.removeEventListener("mousemove", onMouseWhileDrag, true);
     document.body.classList.remove("col-dragging");
     const d = S.drag; S.drag = null; S.dragging = "";
+    setDragOut(false, d);
     const el = itemEl(d.id);
     const hover = el && el.matches && el.matches(":hover");
     if (S.active !== d.id) openItem(d.id);
@@ -1043,6 +1261,13 @@ const ChartOrderLines = (function(){
        라벨 박스(.col-tag)·선(.col-hit) 어디를 꾹 눌렀다 떼어도 같다. 내부 버튼은 pointerdown 단계에서 이미 빠진다. */
     if (!d.moved){
       if (ev && ev.type !== "pointercancel") toggleSelect(d.id);
+      if (!hover) scheduleClose(d.id, 2200);
+      return;
+    }
+    /* #5438~#5441: 차트 영역 밖으로 끌어 놓으면 가격 이동·주문 대신 그 라인(들) 삭제/취소 */
+    if (ev && ev.type !== "pointercancel" && dragOutOfChart(ev)){
+      const ids = (d.group && d.group.length) ? d.group.map(m => m.id) : [d.id];
+      dropDeleteLines(ids);
       if (!hover) scheduleClose(d.id, 2200);
       return;
     }
@@ -1285,11 +1510,21 @@ const ChartOrderLines = (function(){
 
   /* ---------- #4153·#4155·#4156: 차트 우클릭(contextmenu) 미체결 팝업 ----------
      메인 차트 안에서 우클릭하면 현재 종목의 미체결(매수·매도·익절·손절 대기) 목록을 다크 팝업으로 보여 준다.
+     · #5391~#5393: 우클릭한 주문선 박스의 방향(매수 ↔ 매수 미체결 / 매도·익절·손절 ↔ 매도 미체결)에 맞는 미체결만 보여 준다.
+       빈 차트 영역 우클릭(선 없음)은 기존처럼 현재 종목 전체 미체결.
      · 각 행 원클릭 [취소] — 확인 모달 없이 즉시 POST /api/order_cancel(행의 모드 그대로)
-     · [전부 취소] — 현재 종목의 미체결 전부 취소 요청 + 결과 토스트
+     · [전부 취소] — 팝업에 표시된(방향 필터 적용된) 미체결만 전부 취소 요청 + 결과 토스트
      · 바깥 클릭 / Esc / 취소 후 목록이 비면 닫힘 · 화면 경계(우측·하단) 클램핑 · 브라우저 기본 메뉴 억제 */
   const CTX_MODES = ["dry", "live", "real"];
   const CTX_MODE_TXT = {dry: "가상", live: "모의", real: "실전"};
+  function ctxSideTxt(side){ return side === "sell" ? "매도" : "매수"; }
+  function ctxSideFromTarget(t){
+    const it = (t && t.closest) ? t.closest(".col-item") : null;
+    if (!it || !it.dataset || !it.dataset.id) return "";
+    const f = findItem(it.dataset.id);
+    if (f) return (normSide(f.side) === "sell") ? "sell" : "buy";
+    return it.classList.contains("sell") ? "sell" : "buy";
+  }
   function ctxEl(){
     let el = D("chartCtxMenu");
     if (!el){
@@ -1322,6 +1557,7 @@ const ChartOrderLines = (function(){
   }
   async function fetchCtxPending(){
     const code = chCode();
+    const side = S.ctxSide;
     const seq = ++S.ctxSeq;
     const got = await Promise.all(CTX_MODES.map(md =>
       api(`/api/my_orders?mode=${encodeURIComponent(md)}&limit=200`)
@@ -1331,18 +1567,22 @@ const ChartOrderLines = (function(){
     if (code !== chCode()) return null;
     const out = [];
     CTX_MODES.forEach((md, i) => { ctxRowsFrom(got[i], md, code).forEach(x => out.push(x)); });
-    return out;
+    /* #5391~#5393: 우클릭한 박스 방향에 맞는 미체결만 — 반대 방향은 목록·건수·[전부 취소] 어디에도 넣지 않는다 */
+    return side ? out.filter(x => x.side === side) : out;
   }
   function ctxHtml(rows){
     const code = chCode();
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
+    const side = S.ctxSide;
     const cnt = rows.length;
-    let h = `<div class="col-ctx-head"><span class="col-ctx-title">미체결 주문 · ${esc(nm)}</span>`
-          + `<span class="col-ctx-sub">${cnt ? n(cnt) + "건" : "없음"}</span></div>`;
+    const title = (side ? (ctxSideTxt(side) + " 미체결") : "미체결 주문") + " · " + esc(nm);
+    let h = `<div class="col-ctx-head"><span class="col-ctx-title">${title}</span>`
+          + `<span class="col-ctx-sub">${cnt ? n(cnt) + "건" : (side ? "0건" : "없음")}</span></div>`;
     if (!cnt){
+      if (side) return h + `<div class="col-ctx-empty">${esc(ctxSideTxt(side))} 미체결 주문이 없습니다.<span class="col-ctx-note">이 박스 방향(${esc(ctxSideTxt(side))})의 미체결만 표시합니다 — 다른 방향은 취소되지 않습니다.</span></div>`;
       return h + `<div class="col-ctx-empty">현재 종목의 미체결 주문이 없습니다.</div>`;
     }
-    h += `<div class="col-ctx-list" role="group" aria-label="미체결 주문 목록">` + rows.map(x => {
+    h += `<div class="col-ctx-list" role="group" aria-label="${side ? esc(ctxSideTxt(side)) + " " : ""}미체결 주문 목록">` + rows.map(x => {
       const mt = CTX_MODE_TXT[x.mode] || x.mode;
       const partial = x.remaining !== x.qty;
       return `<div class="col-ctx-row" data-odno="${esc(x.odno)}" data-mode="${esc(x.mode)}">`
@@ -1354,7 +1594,7 @@ const ChartOrderLines = (function(){
         + `<button type="button" class="col-ctx-x" data-ctx="cancel" title="이 미체결 주문을 확인창 없이 즉시 취소합니다">취소</button>`
         + `</div>`;
     }).join("") + `</div>`;
-    h += `<div class="col-ctx-foot"><button type="button" class="col-ctx-all" data-ctx="cancel-all" title="이 종목의 미체결 주문을 확인창 없이 모두 취소합니다">전부 취소 (${n(cnt)})</button></div>`;
+    h += `<div class="col-ctx-foot"><button type="button" class="col-ctx-all" data-ctx="cancel-all" title="이 종목의 ${side ? esc(ctxSideTxt(side)) + " 미체결만" : "미체결 주문을"} 확인창 없이 모두 취소합니다">전부 취소 (${n(cnt)})</button></div>`;
     return h;
   }
   function ctxPlace(x, y){                           /* 화면 경계(우측·하단) 클램핑 — 390px 모바일 포함 */
@@ -1370,16 +1610,55 @@ const ChartOrderLines = (function(){
   }
   function renderCtx(){
     const el = ctxEl();
-    el.innerHTML = ctxHtml(S.ctxRows);
+    el.innerHTML = S.ctxSel ? selCtxHtml() : ctxHtml(S.ctxRows);
     el.querySelectorAll("[data-ctx]").forEach(b => { b.disabled = !!S.ctxBusy; });
     if (S.ctxOpen) ctxPlace(S.ctxX, S.ctxY);
   }
-  async function openCtxAt(clientX, clientY){
+  /* #5424~#5428: 멀티 선택 상태에서 우클릭한 메뉴 — 선택 N개 일괄 삭제 / 선택 해제 */
+  function selCtxHtml(){
+    const ids = selectedIds();
+    const nD = ids.filter(id => !!draftById(id)).length;
+    const nP = ids.length - nD;
+    const sub = (nD ? "초안·계획선 " + n(nD) : "") + ((nD && nP) ? " · " : "") + (nP ? "미체결 " + n(nP) : "");
+    return `<div class="col-ctx-head"><span class="col-ctx-title">일괄 선택 ${n(ids.length)}개</span>`
+         + `<span class="col-ctx-sub">${sub}</span></div>`
+         + `<div class="col-ctx-selrow">`
+         + `<button type="button" class="col-ctx-all" data-ctx="sel-delete" title="선택한 초안·계획선은 삭제하고, 미체결 주문은 확인창 없이 취소합니다">선택 ${n(ids.length)}개 일괄 삭제</button>`
+         + `<button type="button" class="col-ctx-all col-ctx-clear" data-ctx="sel-clear" title="일괄 선택을 해제합니다">선택 해제</button>`
+         + `</div>`;
+  }
+  function openSelCtxAt(clientX, clientY){
+    S.ctxOpen = true; S.ctxRows = []; S.ctxX = clientX; S.ctxY = clientY; S.ctxBusy = false;
+    S.ctxSide = ""; S.ctxSel = true;
+    const el = ctxEl();
+    el.classList.add("on");
+    renderCtx();
+  }
+  async function selDeleteAll(){
+    if (S.ctxBusy) return;
+    const ids = selectedIds().slice();
+    if (!ids.length){ closeCtx(); return; }
+    S.ctxBusy = true; renderCtx();
+    const res = await removeIdsBulk(ids);
+    S.selected = [];
+    S.ctxBusy = false;
+    closeCtx();
+    rebuild();
+    try { await loadPending(true); } catch(e){}
+    let msg = "선택 " + n(ids.length) + "개 일괄 삭제 — 초안·계획선 " + n(res.delD) + "개";
+    if (res.cancelOk) msg += " · 미체결 취소 " + n(res.cancelOk) + "건";
+    if (res.fail) msg += " · 취소 실패 " + n(res.fail) + "건" + (res.firstErr ? "(" + res.firstErr + ")" : "");
+    toast(msg, res.fail > 0);
+  }
+  async function openCtxAt(clientX, clientY, side){
     const code = chCode();
     if (!/^[0-9A-Z]{6}$/.test(code)) return;
     S.ctxOpen = true; S.ctxRows = []; S.ctxX = clientX; S.ctxY = clientY; S.ctxBusy = false;
+    S.ctxSide = (side === "sell" || side === "buy") ? side : "";
+    S.ctxSel = false;
     const el = ctxEl();
-    el.innerHTML = `<div class="col-ctx-head"><span class="col-ctx-title">미체결 주문 · ${esc(code)}</span>`
+    const ttl = (S.ctxSide ? ctxSideTxt(S.ctxSide) + " 미체결" : "미체결 주문") + " · " + esc(code);
+    el.innerHTML = `<div class="col-ctx-head"><span class="col-ctx-title">${ttl}</span>`
                  + `<span class="col-ctx-sub">불러오는 중…</span></div>`;
     el.classList.add("on");
     ctxPlace(clientX, clientY);
@@ -1390,13 +1669,13 @@ const ChartOrderLines = (function(){
   }
   function closeCtx(){
     if (!S.ctxOpen) return;
-    S.ctxOpen = false; S.ctxRows = []; S.ctxBusy = false;
+    S.ctxOpen = false; S.ctxRows = []; S.ctxBusy = false; S.ctxSide = ""; S.ctxSel = false;
     S.ctxSeq += 1;
     const el = D("chartCtxMenu"); if (el) el.classList.remove("on");
   }
   async function reloadCtxAfterChange(){
     try { await loadPending(true); } catch(e){}
-    if (!S.ctxOpen) return;
+    if (!S.ctxOpen || S.ctxSel) return;
     const rows = await fetchCtxPending();
     if (rows == null || !S.ctxOpen) return;
     S.ctxRows = rows;
@@ -1446,6 +1725,8 @@ const ChartOrderLines = (function(){
       ev.preventDefault(); ev.stopPropagation();
       if (btn.disabled) return;
       if (btn.dataset.ctx === "cancel-all"){ ctxCancelAll(); return; }
+      if (btn.dataset.ctx === "sel-delete"){ selDeleteAll(); return; }            /* #5424: 선택 N개 일괄 삭제(초안 삭제·미체결 취소) */
+      if (btn.dataset.ctx === "sel-clear"){ closeCtx(); clearSelection(); return; }  /* #5424: 선택 해제 */
       const rowEl = btn.closest(".col-ctx-row"); if (!rowEl) return;
       const row = S.ctxRows.find(x => x.odno === rowEl.dataset.odno && x.mode === rowEl.dataset.mode);
       if (row) ctxCancelOne(row);
@@ -1458,7 +1739,11 @@ const ChartOrderLines = (function(){
       if (!t.closest("#chartBox")) return;
       if (typeof page !== "undefined" && page !== "main") return;
       ev.preventDefault();                               /* 브라우저 기본 우클릭 메뉴 억제 */
-      openCtxAt(ev.clientX, ev.clientY);
+      if (selectedIds().length){                         /* #5424~#5428: 멀티 선택 상태 우클릭 → 선택 N개 일괄 삭제 / 선택 해제 */
+        openSelCtxAt(ev.clientX, ev.clientY);
+        return;
+      }
+      openCtxAt(ev.clientX, ev.clientY, ctxSideFromTarget(t));   /* #5391: 우클릭한 박스 방향으로 미체결 필터 */
     });
     document.addEventListener("pointerdown", ev => {
       if (!S.ctxOpen) return;
@@ -1724,7 +2009,7 @@ const ChartOrderLines = (function(){
     QUICK_KINDS.forEach(k => {
       h += `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
     });
-    h += `<span class="colq-hint" id="chartQuickHint" title="선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">손 떼면 주문 · 손절은 계획선</span>`;
+    h += `<span class="colq-hint" id="chartQuickHint" title="주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">도달 시 자동 주문 · 손절은 계획선</span>`;
     bar.innerHTML = h;
     host.parentNode.insertBefore(bar, host);        // 차트 바로 위 1줄
     return bar;
@@ -1884,10 +2169,10 @@ const ChartOrderLines = (function(){
     const hint = D("chartQuickHint");
     if (hint){
       hint.textContent = cur > 0
-        ? "손 떼면 주문 · 손절은 계획선"
+        ? "도달 시 자동 주문 · 손절은 계획선"
         : "현재가를 확인할 수 없습니다 · 호가를 불러온 뒤 다시 선택해 주세요";
       hint.title = cur > 0
-        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "선을 왼쪽 버튼으로 누른 채 끄는 동안에는 주문하지 않고, 손을 떼는 순간 그 가격에 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
+        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
         : "호가를 불러온 뒤 다시 선택해 주세요";
     }
   }
@@ -1930,7 +2215,7 @@ const ChartOrderLines = (function(){
     } else {
       toast(kindTxt(kind) + " " + pctTxt(d.pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
             + ((kind === "tp") ? " (지정가 매도)" : "")
-            + " — 선을 눌러 끌었다 놓으면 주문");
+            + " — 가격에 도달하면 자동 주문");
     }
   }
 
@@ -2047,7 +2332,7 @@ const ChartOrderLines = (function(){
       S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */
       /* #4386: 새로고침·차트 재초기화로 이 종목 차트가 다시 열릴 때 localStorage 에 보관해 둔
          매수·매도·익절·손절 주문선(초안·계획선)을 즉시 복원한다.
-         #3731·#3732: 다른 종목으로 전환하면 이전 종목의 멀티 초안 라인은 정리해 섞이지 않게 한다(복원하지 않는다). */
+         #5390: 종목별 맵이라 다른 종목으로 전환해도 그 종목 초안은 보존되고, 돌아오면 그대로 복원된다. */
       S.drafts = restoreDrafts(sym);
       S.pmod = {}; S.pending = []; S.active = ""; S.editing = ""; S.dragging = ""; S.drag = null;
       rebuild();
@@ -2107,13 +2392,24 @@ const ChartOrderLines = (function(){
     });
     /* #4719: 선택된 선이 있을 때 차트 빈 영역 클릭 → 다중 선택 일괄 해제(선·컨트롤 바·우클릭 팝업 클릭은 제외) */
     document.addEventListener("pointerdown", ev => {
+      if (ev.shiftKey) return;                             /* #5434: Shift+영역 드래그는 해제하지 않는다 */
+      if (ev.button != null && ev.button !== 0) return;    /* #5424: 우클릭(멀티 선택 메뉴 열기)은 해제하지 않는다 */
       if (!S.selected.length) return;
       const t = ev.target;
       if (!t || !t.closest) return;
       if (t.closest(".col-item") || t.closest(".col-bar") || t.closest(".col-ctx") || t.closest("#chartCtxMenu")) return;
       if (t.closest("#chartBox") || t.id === "chart") clearSelection();
     }, true);
+    document.addEventListener("pointerdown", onBandDown, true);   /* #5434: Shift+영역 드래그 멀티 선택 */
+    /* #5434: Shift+영역 드래그 중에는 차트 팬·확대 등 mousedown 기본 동작을 막는다 */
+    document.addEventListener("mousedown", ev => {
+      if (!S.band || !ev.shiftKey) return;
+      const t = ev.target;
+      if (!t || !t.closest || !t.closest("#chartBox")) return;
+      ev.preventDefault(); ev.stopPropagation();
+    }, true);
     window.addEventListener("resize", () => { try { position(); } catch(e){} });
+    document.addEventListener("mousemove", ev => { S.ptrX = ev.clientX; S.ptrY = ev.clientY; }, {passive: true});
     setInterval(() => {
       try { if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(false); } catch(e){}
       try { syncQuickSide(); } catch(e){}
