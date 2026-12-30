@@ -2244,8 +2244,9 @@ def unit_exit_2353():
           f"alive={alive_after} err={st_err[:60]}")
 
     # ---- #2373·#2374 · #2376-1·#2377 · #2378-2·#2378-3 · #2379 정적/단위 회귀 ----
-    check("#2376-1·#2377 로그 시간 — 오늘 HH:MM:SS · 지난 날짜 MM-DD HH:MM:SS 분기(tlTimeLabel)",
-          "if (d === today) return tm" in src and 'return d.slice(5) + " " + tm' in src)
+    check("#2376-1·#2377 로그 시간 — 오늘 HH:MM:SS · 지난 날짜 MM-DD HH:MM:SS 분기(tlTimeLabel) · #5306 오늘 판정은 KST(kstTodayStr)",
+          "if (d === kstTodayStr()) return tm" in src and 'return d.slice(5) + " " + tm' in src
+          and "function kstTodayStr(){" in src)
     check("#2378-2 매도 규칙 전략 supported True — '전략 사용' 체크 시 '준비 중' 배지 잔류 수정",
           wd.default_sell_strategy("swing").get("supported") is True
           and wd.normalize_strategy({"id": "swing_sell", "side": "sell", "group": "swing", "supported": False}).get("supported") is True)
