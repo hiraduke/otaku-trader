@@ -476,6 +476,9 @@ def t3_playwright():
         time.sleep(0.5)
 
         # --- 지표 목록 칸 폭 (1440) — 안내·항목 잘림 0
+        # #5553·#5566 att 975 — 지표 목록 열은 기본 접힘(슬라이딩)이라, 핸들(#ceCatFold)로 펀친 뒤 폭·잘림을 잰다
+        pg.click("#ceCatFold")
+        time.sleep(0.5)
         cat = pg.evaluate("""(() => {
             const col = document.querySelector('.ce-cat-col');
             const colR = col.getBoundingClientRect();

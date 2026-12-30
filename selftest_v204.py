@@ -2986,6 +2986,10 @@ def t_ui():
             # 1920×1080 — #5624~#5628 eztpc.com 3열 조건 편집기(조건식 | 미리보기 | 줄 설정) + 아래 전폭 타점 차트
             pg.set_viewport_size({"width": 1920, "height": 1080})
             time.sleep(0.9)
+            # #5553·#5566 att 975 — 지표 목록 열은 기본 접힘(슬라이딩)이라, 기존 3열 기준 레이아웃 검사는 핸들로 펼쳐 측정한다
+            if pg.evaluate("document.querySelector('.se-tabbody[data-setabbody=\"cond\"] .ce-3col').classList.contains('cat-collapsed')"):
+                pg.click("#ceCatFold")
+                time.sleep(0.5)
             g1920 = _ce0593()
             check("#3564·#2529·#3195 1920×1080 조건 편집 — 좌 편집 카드 | 우 수식 패널 2열 · 아래 전폭 타점 차트 · 편집 칸 세로 스크롤(overflow-y:auto) · 3줄 A·B·C 동시 펼침 · 중복 '조건식 N줄' 칼럼 없음",
                   g1920["docOverflow"] == 0 and g1920["colOverflowX"] <= 0 and g1920["colScroll"] <= 2 and g1920["ezOverflowX"] <= 0
@@ -9899,6 +9903,430 @@ def t_watchlist_unified_5360_ui():
         except Exception: pass
 
 
+def t_chart_ind_lines_971_975_ui():
+    """#5553·#5566 (att 971·975) 타점 차트 조건식 지표 라인 오버레이 + 항목별 ON/OFF · 좌측 지표 목록 슬라이딩 토글."""
+    print("\n[15d] #5553·#5566 att 971·975 타점 차트 지표 라인 ON/OFF · 좌측 지표 목록 슬라이딩 토글 — 단일 CE 편집기(전략편집·검색 조건 설정 공용)")
+    src = open(DASH, encoding="utf-8").read()
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    import rule_engine as re_
+    # ---------------- 1) 정적 검사
+    check("#5553 att 971 정적 — 타점 차트 지표선 칩 줄(#ceChartLines) · 라인별 토글(ceToggleChartLine·data-celine) · OFF 저장 kisDashCeLineOff · 켜진 선만 그리기·Y축 스케일(S.linesOff · _visLines)",
+          'id="ceChartLines"' in src and 'class="ce-chart-lines"' in src
+          and 'data-celine="${esc(l.name)}"' in src and 'function cePaintChartLines(' in src
+          and 'function ceToggleChartLine(' in src and 'kisDashCeLineOff' in src
+          and 'const _visLines = (r.lines || []).filter(l => l && l.name && !(_lineOff && _lineOff.has(l.name)));' in src
+          and '_visLines.forEach(l => { if (isRsiLine(l)) return; (l.values || []).slice(vs, vs + N).forEach(v => { if (v != null) lineVals.push(v); }); });' in src
+          and 'S._geom.linesShown = _visLines.map(l => l.name);' in src
+          and 'def _eztp_overlay_lines(' in src and 'def _eztp_overlay_series(' in src and 'EZTP_OVERLAY_ITEMS' in src
+          and 'BB({n},{k:g})' in src and '_ez_lines = _eztp_overlay_lines(rules, bars, extra, bars_by_tf, tf, _taken, len(_base_lines))' in src
+          and '.ce-chart-line.off{opacity:.38;text-decoration:line-through}' in src,
+          "")
+    check("#5566 att 975 정적 — 지표 목록 슬라이딩 토글(#ceCatFold 18×46 경계 핸들 · #ceCatCol · .ce-cat-inner 270px 고정 · grid-template-columns transition · cat-collapsed 270→0px · 검색 조건 설정 모달 0px 미러 · kisDashCeCatOpen)",
+          'id="ceCatFold"' in src and 'aria-controls="ceCatCol"' in src and 'id="ceCatCol"' in src
+          and '<div class="ce-cat-inner">' in src and '.ce-cat-inner{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;width:270px;min-width:270px;overflow:hidden}' in src
+          and '.ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden;position:relative;transition:grid-template-columns .22s ease}' in src
+          and '.ce-3col.cat-collapsed{grid-template-columns:250px 0px minmax(0,1fr)}' in src
+          and '#sfEditMask .ce-3col.cat-collapsed{grid-template-columns:0px minmax(0,1fr)}' in src
+          and '#sfEditMask .ce-cat-inner{width:260px;min-width:260px}' in src
+          and '.ce-3col.cat-collapsed{grid-template-columns:230px 0px minmax(0,1fr)}' in src
+          and '.ce-cat-inner{width:200px;min-width:200px}' in src
+          and '.ce-cat-handle{position:absolute;' in src and 'width:18px;height:46px' in src
+          and 'kisDashCeCatOpen' in src and 'function ceCatSetOpen(' in src and 'function cePlaceCatHandle(' in src and 'function ceBindCatSlide(' in src
+          and 'transitionend' in src and 'ev.propertyName !== "grid-template-columns"' in src
+          and 'try { ceCatLoadState(); ceBindCatSlide(); ceCatApply(false); } catch(e){}' in src
+          and 'if ($("ceCatFold")) $("ceCatFold").onclick = () => ceCatToggle();' in src
+          and 'try { cePlaceCatHandle(); } catch(e){} }, 0);' in src,
+          "")
+    # ---------------- 2) 단위 — EZTP 조건 행 지표선 계산(_eztp_overlay_lines)
+    random.seed(11)
+    bars, px = [], 10000.0
+    for i in range(60):
+        o = px; c = max(100.0, px * (1 + random.gauss(0.0008, 0.02)))
+        bars.append({"d": f"2026{(i // 28) + 1:02d}{(i % 28) + 1:02d}", "o": round(o), "h": round(max(o, c) * 1.01),
+                     "l": round(min(o, c) * 0.99), "c": round(c), "v": 1000})
+        px = c
+    def _lref(item, **kw):
+        return {"item": item, "tf": "1d", "offset": kw.pop("offset", 0), "params": kw.pop("params", {})}
+    def _rref(item, **kw):
+        d = {"kind": "item", "item": item, "tf": "1d", "offset": kw.pop("offset", 0), "pct": kw.pop("pct", 0),
+             "params": kw.pop("params", {})}
+        d.update(kw); return d
+    def _ezrow(rid, left, op, right, on=True, join="AND"):
+        return {"id": rid, "on": on, "join": join, "key": "eztp", "tf": "1d",
+                "params": {"eztp": {"left": left, "op": op, "right": right}}}
+    rows_buy = [
+        # 대표님 캡처 att 971 그대로 — 종가(일봉 1봉 전) > 볼린저 하단 (10, 1)(일봉 1봉 전)
+        _ezrow("A", _lref("close", offset=1), "gt", _rref("bb_lower", offset=1, pct=None, params={"period": 10, "stdDev": 1})),
+        _ezrow("B", _lref("close"), "gt", _rref("bb_mid", params={"period": 10, "stdDev": 1})),
+        _ezrow("C", _lref("close"), "gt", _rref("bb_upper", params={"period": 10, "stdDev": 1})),
+        _ezrow("D", _lref("close"), "gt", _rref("env_upper", params={"period": 20, "percent": 30, "maType": "sma"})),
+        _ezrow("E", _lref("close"), "gt", _rref("vwma", params={"period": 20})),
+        _ezrow("F", _lref("close"), "gt", _rref("period_high", params={"rangeStart": 20, "barsAgo": 1})),
+        _ezrow("G", _lref("close"), "gt", _rref("period_low", params={"rangeStart": 20, "barsAgo": 1})),
+        _ezrow("H", _lref("close"), "gt", _rref("bb_lower", params={"period": 10, "stdDev": 1}), on=False),
+        _ezrow("I", _lref("close"), "gt", {"kind": "value", "value": 10000, "unit": "원"}),
+    ]
+    rows_sell = [
+        _ezrow("A", _lref("close", offset=1), "lt", _rref("bb_lower", offset=1, pct=0, params={"period": 10, "stdDev": 1})),
+    ]
+    unit_lines = wd._eztp_overlay_lines({"buy": {"rows": rows_buy}, "sell": {"rows": rows_sell}}, bars, {}, {}, "D")
+    names = [l["name"] for l in unit_lines]
+    byname = {l["name"]: l for l in unit_lines}
+    s0 = re_.Series(bars, tf="D")
+    def _match_cmp(line, ref, offset0=0):
+        bad = 0
+        for i in range(len(bars)):
+            v, _ = re_._eztp_item_value(ref, s0, i, None)
+            lv = line["values"][i]
+            if (v is None) != (lv is None):
+                bad += 1
+            elif v is not None and abs(lv - round(float(v), 2)) > 0.02:
+                bad += 1
+        return bad
+    check("#5553 att 971 단위 — EZTP 조건 행이 참조한 가격축 지표선 추출: 볼린저 상/중/하(10,1)·엔벨로프 상단(20,30%)·VWMA20·기간최고/최저(20~1) · 꺼진 행(on:false)·숫자 비교·중복(매수·매도 같은 볼린저 하단)은 1개로 합침",
+          names == ["BB(10,1) 하단", "BB(10,1) 중단", "BB(10,1) 상단", "ENV(20,30%) 상단", "VWMA20", "기간최고(20~1)", "기간최저(20~1)"]
+          and byname["BB(10,1) 하단"]["style"] == "dash" and byname["BB(10,1) 중단"]["style"] == "dot"
+          and byname["BB(10,1) 상단"]["style"] == "dash" and byname["VWMA20"]["style"] == "solid"
+          and byname["ENV(20,30%) 상단"]["style"] == "dash" and byname["기간최고(20~1)"]["style"] == "dot"
+          and len({l["color"] for l in unit_lines}) == len(unit_lines), str(names)[:300])
+    bad_bb = _match_cmp(byname["BB(10,1) 하단"], {"item": "bb_lower", "tf": "1d", "offset": 0, "params": {"period": 10, "stdDev": 1}})
+    bad_env = _match_cmp(byname["ENV(20,30%) 상단"], {"item": "env_upper", "tf": "1d", "offset": 0, "params": {"period": 20, "percent": 30, "maType": "sma"}})
+    bad_vwma = _match_cmp(byname["VWMA20"], {"item": "vwma", "tf": "1d", "offset": 0, "params": {"period": 20}})
+    bad_ph = _match_cmp(byname["기간최고(20~1)"], {"item": "period_high", "tf": "1d", "offset": 0, "params": {"rangeStart": 20, "barsAgo": 1}})
+    check("#5553 att 971 단위 — 지표선 값은 조건 평가(rule_engine._eztp_item_value)와 같은 공식: 볼린저(일반 가격 (고+저+종)/3 · 기간 10 · 1σ) 상/중/하 · 엔벨로프(MA±%) · VWMA · 기간 최고/최저가 모든 봉에서 일치(오차 ≤ 0.02) · 첫 값은 기간−1 봉부터",
+          bad_bb == 0 and bad_env == 0 and bad_vwma == 0 and bad_ph == 0
+          and all(v is None for v in byname["BB(10,1) 하단"]["values"][:9]) and byname["BB(10,1) 하단"]["values"][9] is not None,
+          f"bad bb={bad_bb} env={bad_env} vwma={bad_vwma} ph={bad_ph}")
+    # MTF — 5분봉 차트에 일봉 조건(①·② tf 1d) → 기준 봉 길이로 늘어놓고 이름에 [일봉] 꼬리표
+    daily = []
+    px = 10000.0
+    for d in range(1, 21):
+        o = px; c = px * (1 + random.gauss(0, 0.01))
+        daily.append({"d": f"202612{d:02d}", "o": round(o), "h": round(max(o, c) * 1.01), "l": round(min(o, c) * 0.99), "c": round(c), "v": 1000})
+        px = c
+    b5 = []
+    for k in range(12):
+        ts = f"20261220{(9 + k // 6):02d}{(k % 6) * 10:02d}"
+        o = px; c = px * (1 + random.gauss(0, 0.003))
+        b5.append({"d": ts, "o": round(o), "h": round(max(o, c) * 1.003), "l": round(min(o, c) * 0.997), "c": round(c), "v": 100})
+        px = c
+    mtf_row = _ezrow("A", {"item": "close", "tf": "5m", "offset": 0, "params": {}}, "gt",
+                     {"kind": "item", "item": "bb_lower", "tf": "1d", "offset": 0, "pct": 0, "params": {"period": 5, "stdDev": 1}})
+    mtf_lines = wd._eztp_overlay_lines({"buy": {"rows": [mtf_row]}, "sell": {"rows": []}}, b5, {}, {"1d": daily}, "5m")
+    mtf_ctx = re_.MtfContext(re_.Series(b5, tf="5m"), {"1d": daily}, "5m")
+    sd = re_.Series(daily, tf="1d")
+    exp_lo = []
+    for j in range(sd.n):
+        v, _ = re_._eztp_item_value({"item": "bb_lower", "tf": "1d", "offset": 0, "params": {"period": 5, "stdDev": 1}}, sd, j, None)
+        exp_lo.append(None if v is None else round(float(v), 2))
+    exp_map = mtf_ctx.map_values("1d", exp_lo)
+    check("#5553 att 971 단위 — 다른 봉 주기(EZTP ①·② tf) 지표선: 5분봉 차트 × 일봉 조건 → 이름 'BB(5,1) 하단 [일봉]' · 기준 5분봉 길이로 계단식 매핑(mtf.map_values) 일치",
+          len(mtf_lines) == 1 and mtf_lines[0]["name"] == "BB(5,1) 하단 [일봉]" and len(mtf_lines[0]["values"]) == len(b5)
+          and all((a is None and b is None) or (a is not None and b is not None and abs(a - b) < 0.011)
+                  for a, b in zip(exp_map, mtf_lines[0]["values"])),
+          str([(l["name"], len(l["values"])) for l in mtf_lines])[:200])
+    # ---------------- 3) API — /api/strategy_backtest 응답 lines 에 EZTP 지표선 포함
+    rules_api = {"buy": {"rows": [
+        _ezrow("A", _lref("close", offset=1), "gt", _rref("bb_lower", offset=1, pct=None, params={"period": 10, "stdDev": 1})),
+        _ezrow("B", _lref("close"), "gt", _rref("vwma", params={"period": 20})),
+        _ezrow("C", _lref("close"), "gt", _rref("env_upper", params={"period": 20, "percent": 30, "maType": "sma"})),
+    ]}, "sell": {"rows": []}}
+    stb, bt, _ = jreq("/api/strategy_backtest", {"code": CODE, "tf": "D", "rules": rules_api}, timeout=40)
+    blines = bt.get("lines") or []
+    bnames = [l.get("name") for l in blines]
+    bb_last = next((l for l in blines if l.get("name") == "BB(10,1) 하단"), None)
+    check("#5553 att 971 API — POST /api/strategy_backtest 응답 lines 에 EZTP 조건 행의 볼린저 하단(10,1)·VWMA20·엔벨로프 상단(20,30%) 선이 값 배열과 함께 내려온다 (봉 수와 같은 길이 · None 구간 유지)",
+          stb == 200 and bt.get("ok") is True and blines and "BB(10,1) 하단" in bnames and "VWMA20" in bnames
+          and any(str(n).startswith("ENV(20,30%) 상단") for n in bnames)
+          and bb_last is not None and len(bb_last.get("values") or []) == len(bt.get("bars") or []) > 40
+          and sum(1 for v in bb_last["values"] if v is not None) >= len(bt.get("bars") or []) - 12
+          and all(v is None for v in bb_last["values"][:9]),
+          f"st={stb} names={bnames[:5]} len={len((bb_last or {}).get('values') or [])} bars={len(bt.get('bars') or [])}")
+    # ---------------- 4) 실화면 — 전략편집 조건식 (1440×900)
+    orig = None
+    TID = "swing_breakout"
+    temp_cid = ""
+    try:
+        meta = jreq("/api/settings")[1]
+        orig = json.loads(json.dumps(meta["strategies"]))
+        strats = json.loads(json.dumps(orig))
+        tgt = next((x for x in strats if x.get("id") == TID), None) or next(x for x in strats if isinstance(x.get("rule_conditions"), dict))
+        TID = tgt["id"]
+        if not isinstance(tgt.get("rule_conditions"), dict): tgt["rule_conditions"] = {}
+        if not isinstance(tgt["rule_conditions"].get("buy"), dict): tgt["rule_conditions"]["buy"] = {"rows": []}
+        tgt["rule_conditions"]["buy"] = {"rows": [
+            _ezrow("A", _lref("close", offset=1), "gt", _rref("bb_lower", offset=1, pct=None, params={"period": 10, "stdDev": 1})),
+            _ezrow("B", _lref("close"), "gt", _rref("bb_upper", params={"period": 10, "stdDev": 1})),
+            _ezrow("C", _lref("close"), "gt", _rref("vwma", params={"period": 20})),
+            _ezrow("D", _lref("close"), "gt", _rref("env_upper", params={"period": 20, "percent": 30, "maType": "sma"})),
+        ], "expr": ""}
+        jreq("/api/settings", {"strategies": strats, "strategy_id": TID})
+        # 검색 조건 설정 모달용 임시 검색 조건(지표 목록 슬라이딩 양쪽 동시 적용 확인)
+        stc, jc, _ = jreq("/api/stock_finder/conditions", {"action": "save", "id": "", "name": "지표선971", "rows": [
+            _ezrow("A", _lref("close"), "gt", _rref("bb_lower", params={"period": 10, "stdDev": 1})),
+            _ezrow("B", _lref("close"), "gt", _rref("vwma", params={"period": 20})),
+        ], "expr": ""})
+        temp_cid = ((jc.get("condition") or {}).get("id")) or ""
+        try:
+            from playwright.sync_api import sync_playwright
+        except Exception as e:
+            print("  SKIP  Playwright 없음:", e); return
+        p = sync_playwright().start(); browser = p.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        SNAP = r"""(() => {
+          const q = s => document.querySelector(s);
+          const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+          const grid = q('.se-tabbody[data-setabbody="cond"] .ce-3col');
+          const host = q('#ceChartLines'), btn = q('#ceCatFold'), cat = q('#ceCatCol'), det = q('.ce-detail-col'), box = q('#ceChartBox');
+          const cv = q('#ceChart'), g = CECH._geom;
+          const colors = {gold: [224,176,80], blue: [127,178,229], purple: [201,139,216]};
+          const colCnt = {};
+          if (cv && g && CECH.sim && CECH.sim.bars && cv.width){
+            const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+            const yMax = Math.round((g.PT + g.plotH + 1) * g.dpr);
+            Object.keys(colors).forEach(nm => {
+              const c = colors[nm]; const bl = c.map((v, i) => Math.round(v * 0.9 + [12, 16, 23][i] * 0.1));
+              let n = 0;
+              for (let i = 0; i < d.length; i += 4){
+                if (d[i+3] < 40) continue;
+                if (Math.floor(i / 4 / cv.width) > yMax) continue;
+                if (Math.abs(d[i]-bl[0]) <= 28 && Math.abs(d[i+1]-bl[1]) <= 28 && Math.abs(d[i+2]-bl[2]) <= 28) n++;
+              }
+              colCnt[nm] = n;
+            });
+          }
+          const sim = CECH.sim || {};
+          const lines = sim.lines || [];
+          const off = (typeof ceLinesOffSet === 'function') ? ceLinesOffSet() : new Set();
+          const onVals = [], envVals = [];
+          if (g && g.vs != null && g.N){
+            lines.forEach(l => {
+              const sl = (l.values || []).slice(g.vs, g.vs + g.N).filter(v => v != null);
+              if (/^ENV/.test(l.name || '')) sl.forEach(v => envVals.push(v));
+              if (off.has(l.name) || /^RSI/i.test(l.name || '')) return;
+              sl.forEach(v => onVals.push(v));
+            });
+          }
+          return {
+            gridCls: grid ? grid.className : '', gridCols: grid ? getComputedStyle(grid).gridTemplateColumns : '',
+            gridTrans: grid ? getComputedStyle(grid).transitionProperty : '',
+            gridN: document.querySelectorAll('.se-tabbody[data-setabbody="cond"] .ce-3col').length,
+            condN: document.querySelectorAll('.se-tabbody[data-setabbody="cond"]').length,
+            inModal: !!(grid && grid.closest('#sfEditMask')), inStrat: !!(grid && grid.closest('#stratEditMask')),
+            cat: R(cat), det: R(det), box: R(box), btn: R(btn), btnTxt: btn ? btn.textContent : '', btnTitle: btn ? btn.title : '',
+            btnAria: btn ? btn.getAttribute('aria-expanded') : '', btnInModal: !!(btn && btn.closest('#sfEditMask')),
+            modal: R(q('#sfEditMask .sf-edit-modal')), vw: innerWidth, vh: innerHeight,
+            chipsHidden: host ? !!host.hidden : null,
+            chips: host ? [...host.querySelectorAll('.ce-chart-line')].map(c => ({t: c.textContent.trim(), nm: c.dataset.celine,
+                     off: c.classList.contains('off'), dashed: getComputedStyle(c.querySelector('i')).borderTopStyle})) : [],
+            linesShown: g ? (g.linesShown || []) : null, lineNames: lines.map(l => l.name),
+            geomW: g ? g.W : null, yTop: g ? g.yTop : null, yBot: g ? g.yBot : null,
+            onMax: onVals.length ? Math.max(...onVals) : null, onMin: onVals.length ? Math.min(...onVals) : null,
+            envMax: envVals.length ? Math.max(...envVals) : null,
+            colors: colCnt, lsLineOff: localStorage.getItem('kisDashCeLineOff'), lsCatOpen: localStorage.getItem('kisDashCeCatOpen'),
+            docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            code: CECH.code || '', rev: CECH.rev || 0, finderMode: !!SE.finderMode
+          };
+        })()"""
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.2)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.4)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.7)
+        s0 = pg.evaluate(SNAP)
+        # 4-1) 기본 상태 — 지표 목록 접힘 · 핸들 '>' 18×46
+        check("#5566 att 975 실화면(1440) 기본 상태 — 좌측 지표 목록 접힘(.ce-3col.cat-collapsed · 열 폭 0px) · 경계 18×46 핸들(#ceCatFold '>' · aria-expanded=false · title '지표 목록 열기') · transition grid-template-columns 적용 · 가로 넘침 0",
+              "cat-collapsed" in s0["gridCls"] and s0["cat"]["w"] == 0 and s0["cat"]["l"] == s0["det"]["l"]
+              and s0["btn"] and s0["btn"]["w"] == 18 and s0["btn"]["h"] == 46 and s0["btnTxt"] == ">"
+              and s0["btnAria"] == "false" and s0["btnTitle"] == "지표 목록 열기"
+              and "grid-template-columns" in s0["gridTrans"] and s0["docOv"] == 0 and s0["lsCatOpen"] is None
+              and s0["btn"]["r"] <= s0["det"]["r"] and s0["btn"]["l"] >= s0["det"]["l"] - 30,
+              str({k: s0[k] for k in ("gridCls", "gridCols", "cat", "det", "btn", "btnTxt", "btnAria", "gridTrans", "docOv", "lsCatOpen")})[:360])
+        # 4-2) 지표선 칩 — 조건식이 쓴 볼린저 하단/상단·VWMA20·엔벨로프 상단
+        chip_names = [c["nm"] for c in s0["chips"]]
+        check("#5553 att 971 실화면 — 타점 차트 상단 칩 줄(#ceChartLines)에 조건식이 쓰는 지표선 4개: 'BB(10,1) 하'(점선) 'BB(10,1) 상'(점선) 'VWMA20'(실선) 'ENV(20,30%) 상'(점선) · 모두 기본 ON · 채운 선 이름 = linesShown 4개",
+              s0["chipsHidden"] is False and chip_names == ["BB(10,1) 하단", "BB(10,1) 상단", "VWMA20", "ENV(20,30%) 상단"]
+              and [c["t"] for c in s0["chips"]] == ["BB(10,1) 하", "BB(10,1) 상", "VWMA20", "ENV(20,30%) 상"]
+              and all(c["off"] is False for c in s0["chips"])
+              and [c["dashed"] for c in s0["chips"]] == ["dashed", "dashed", "solid", "dashed"]
+              and s0["linesShown"] == chip_names,
+              str({"chips": [(c["t"], c["dashed"], c["off"]) for c in s0["chips"]], "shown": s0["linesShown"]})[:300])
+        check("#5553 att 971 실화면 — 볼린저 하단(금)·볼린저 상단(파랑)·VWMA20(보라) 선이 차트에 실제로 그려짐(플롯 영역 픽셀) · Y축 스케일이 켜진 지표선 최대/최소를 포함(yTop ≥ onMax · yBot ≤ onMin)",
+              s0["colors"]["gold"] >= 30 and s0["colors"]["blue"] >= 30 and s0["colors"]["purple"] >= 30
+              and s0["onMax"] is not None and s0["onMin"] is not None
+              and s0["yTop"] >= s0["onMax"] - 0.01 and s0["yBot"] <= s0["onMin"] + 0.01,
+              str({"colors": s0["colors"], "yTop": s0["yTop"], "onMax": s0["onMax"], "yBot": s0["yBot"], "onMin": s0["onMin"]})[:300])
+        # 4-3) 슬라이딩 열기 — 전환 중 폭이 0과 270 사이 · 끝나면 270 · 차트 폭 재조정(ceFitChart)
+        mid = pg.evaluate("""() => new Promise(res => {
+            document.getElementById('ceCatFold').click();
+            setTimeout(() => {
+                const cat = document.getElementById('ceCatCol');
+                const gr = document.querySelector('.se-tabbody[data-setabbody="cond"] .ce-3col');
+                res({w: Math.round(cat.getBoundingClientRect().width), cls: gr.className});
+            }, 80);
+        })""")
+        time.sleep(0.45)
+        s1 = pg.evaluate(SNAP)
+        check("#5566 att 975 실화면 — 핸들 클릭으로 슬라이딩 열림: 80ms 뒤 열 폭이 0과 270 사이(transition 진행) → 끝나면 270px · 핸들 '<' · aria-expanded=true · 열린 폭만큼 편집 열·타점 차트 폭이 줄고 캔버스 재조정(geomW≈boxW−2) · kisDashCeCatOpen=1",
+              "cat-collapsed" not in mid["cls"] and 0 < mid["w"] < 270
+              and "cat-collapsed" not in s1["gridCls"] and s1["cat"]["w"] == 270 and s1["btnTxt"] == "<" and s1["btnAria"] == "true"
+              and abs((s0["det"]["w"] - s1["det"]["w"]) - 270) <= 2 and abs(s0["geomW"] - s1["geomW"] - 270) <= 6
+              and abs(s1["geomW"] - (s1["box"]["w"] - 2)) <= 3 and s1["lsCatOpen"] == "1" and s1["docOv"] == 0
+              and abs(s1["btn"]["l"] - (s1["det"]["l"] - 9)) <= 2,
+              str({"mid": mid, "catW": s1["cat"]["w"], "detW": [s0["det"]["w"], s1["det"]["w"]], "geomW": [s0["geomW"], s1["geomW"]],
+                   "boxW": s1["box"]["w"], "btn": s1["btn"], "detL": s1["det"]["l"], "ls": s1["lsCatOpen"]})[:360])
+        # 4-4) 선 하나 OFF — 즉시 다시 그리기(재요청 없음) · 스케일에서 제외 · localStorage
+        rev_before = s1["rev"]
+        pg.click("#ceChartLines [data-celine='BB(10,1) 하단']"); time.sleep(0.35)
+        s2 = pg.evaluate(SNAP)
+        check("#5553 att 971 실화면 — 'BB(10,1) 하' 칩 클릭 → 즉시 선이 꺼짐: 칩 .off(취소선) · 플롯의 금색 선 픽셀 0(나머지 파랑·보라 유지) · linesShown 에서 빠짐 · 재계산 호출 없음(rev 동일) · kisDashCeLineOff 에 'BB(10,1) 하단' 기록",
+              s2["chips"][0]["off"] is True and s2["colors"]["gold"] <= 2 and s2["colors"]["blue"] >= 30 and s2["colors"]["purple"] >= 30
+              and s2["linesShown"] == ["BB(10,1) 상단", "VWMA20", "ENV(20,30%) 상단"] and s2["rev"] == rev_before
+              and "BB(10,1) 하단" in json.loads(s2["lsLineOff"] or "[]"),
+              str({"colors": s2["colors"], "shown": s2["linesShown"], "ls": s2["lsLineOff"], "rev": [rev_before, s2["rev"]],
+                   "off": s2["chips"][0]["off"]})[:300])
+        pg.click("#ceChartLines [data-celine='ENV(20,30%) 상단']"); time.sleep(0.35)
+        s3 = pg.evaluate(SNAP)
+        check("#5553 att 971 실화면 — 엔벨로프 상단 칩 OFF → yTop 이 엔벨로프 최대값 아래로 내려오고(스케일에서 제외) · 남은 켜진 선 최대/최소는 그대로 스케일 안(yTop ≥ onMax · yBot ≤ onMin)",
+              s3["chips"][3]["off"] is True and s3["yTop"] < s3["envMax"] and s3["yTop"] >= s3["onMax"] - 0.01 and s3["yBot"] <= s3["onMin"] + 0.01
+              and s3["linesShown"] == ["BB(10,1) 상단", "VWMA20"]
+              and "ENV(20,30%) 상단" in json.loads(s3["lsLineOff"] or "[]"),
+              str({"yTop": s3["yTop"], "envMax": s3["envMax"], "onMax": s3["onMax"], "onMin": s3["onMin"], "yBot": s3["yBot"], "shown": s3["linesShown"]})[:300])
+        # 4-5) 새로고침·종목 전환에도 OFF 유지
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.2)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.4)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.7)
+        s4 = pg.evaluate(SNAP)
+        check("#5553 att 971 실화면 — 새로고침 뒤에도 꺼 둔 선 유지: 칩 BB 하단·ENV 상단 .off · 금색 선 픽셀 0 · linesShown=BB 상단·VWMA20 · 지표 목록 열림 상태도 유지(kisDashCeCatOpen=1 → 270px)",
+              s4["chips"][0]["off"] is True and s4["chips"][3]["off"] is True and s4["chips"][1]["off"] is False and s4["chips"][2]["off"] is False
+              and s4["colors"]["gold"] <= 2 and s4["linesShown"] == ["BB(10,1) 상단", "VWMA20"]
+              and "cat-collapsed" not in s4["gridCls"] and s4["cat"]["w"] == 270 and s4["lsCatOpen"] == "1",
+              str({"chips": [(c["t"], c["off"]) for c in s4["chips"]], "colors": s4["colors"], "shown": s4["linesShown"],
+                   "catW": s4["cat"]["w"], "lsCatOpen": s4["lsCatOpen"]})[:320])
+        # 종목 전환 — 꺼 둔 선 유지
+        rev0 = s4["rev"]
+        sel_opts = pg.evaluate("[...document.querySelectorAll('#ceChartCode option')].map(o => o.value)")
+        if len(sel_opts) > 1:
+            pg.select_option("#ceChartCode", value=sel_opts[1])
+            try:
+                pg.wait_for_function(f"CECH.rev > {rev0}", timeout=15000)
+            except Exception:
+                pass
+            time.sleep(0.5)
+        s5 = pg.evaluate(SNAP)
+        check("#5553 att 971 실화면 — 차트 종목을 바꿔 다시 계산해도 꺼 둔 선(BB 하단·ENV 상단)은 그대로 OFF · 칩 목록 재구성 · 새 종목에서도 BB 상단·VWMA20 선은 그려짐(파랑·보라 ≥ 20)",
+              s5["chips"][0]["off"] is True and s5["chips"][3]["off"] is True
+              and s5["linesShown"] == ["BB(10,1) 상단", "VWMA20"] and s5["colors"]["blue"] >= 20 and s5["colors"]["purple"] >= 20
+              and s5["colors"]["gold"] <= 2,
+              str({"code": s5["code"], "shown": s5["linesShown"], "colors": s5["colors"], "chips": [(c["t"], c["off"]) for c in s5["chips"]]})[:300])
+        # 다시 켜기 → 원래대로
+        pg.click("#ceChartLines [data-celine='BB(10,1) 하단']"); time.sleep(0.25)
+        pg.click("#ceChartLines [data-celine='ENV(20,30%) 상단']"); time.sleep(0.35)
+        s6 = pg.evaluate(SNAP)
+        check("#5553 att 971 실화면 — 꺼 둔 칩을 다시 누르면 즉시 켜짐: BB 하단·ENV 상단 .off 해제 · 네 선 모두 linesShown · 금색 선 픽셀 복귀 · kisDashCeLineOff=[]",
+              all(c["off"] is False for c in s6["chips"]) and s6["linesShown"] == ["BB(10,1) 하단", "BB(10,1) 상단", "VWMA20", "ENV(20,30%) 상단"]
+              and s6["colors"]["gold"] >= 30 and json.loads(s6["lsLineOff"] or "[]") == [],
+              str({"shown": s6["linesShown"], "colors": s6["colors"], "ls": s6["lsLineOff"]})[:300])
+        # 지표선이 없는 조건(빈 칩 줄 숨김)
+        empty_hidden = pg.evaluate("""(() => {
+            const bak = CECH.sim.lines; CECH.sim.lines = []; cePaintChartLines();
+            const h = document.getElementById('ceChartLines').hidden; const n = document.getElementById('ceChartLines').children.length;
+            CECH.sim.lines = bak; cePaintChartLines();
+            return {h: h, n: n, back: document.getElementById('ceChartLines').hidden};
+        })()""")
+        check("#5553 att 971 실화면 — 지표선이 없으면 칩 줄(#ceChartLines)이 빈 영역 없이 숨김(children 0) · 선이 다시 있으면 보임",
+              empty_hidden["h"] is True and empty_hidden["n"] == 0 and empty_hidden["back"] is False, str(empty_hidden))
+        # 4-6) 접기 — 슬라이딩으로 0px · 편집 영역·차트 원복
+        pg.click("#ceCatFold"); time.sleep(0.55)
+        s7 = pg.evaluate(SNAP)
+        check("#5566 att 975 실화면 — 핸들 다시 클릭 → 지표 목록 슬라이딩 접힘(폭 0 · cat-collapsed · 핸들 '>') · 편집 열·타점 차트 폭 원복(geomW≈boxW−2 · 처음 펼침 전과 같은 폭) · kisDashCeCatOpen=0",
+              "cat-collapsed" in s7["gridCls"] and s7["cat"]["w"] == 0 and s7["btnTxt"] == ">" and s7["btnAria"] == "false"
+              and abs(s7["det"]["w"] - s0["det"]["w"]) <= 2 and abs(s7["geomW"] - s0["geomW"]) <= 4
+              and abs(s7["geomW"] - (s7["box"]["w"] - 2)) <= 3 and s7["lsCatOpen"] == "0" and s7["docOv"] == 0,
+              str({"catW": s7["cat"]["w"], "detW": [s0["det"]["w"], s7["det"]["w"]], "geomW": [s0["geomW"], s7["geomW"]], "boxW": s7["box"]["w"], "ls": s7["lsCatOpen"]})[:300])
+        # 4-7) 검색 조건 설정 모달 — 같은 단일 CE 편집기 · 슬라이딩·지표선 칩 동시 적용
+        pg.evaluate("sfOpen()"); time.sleep(1.0)
+        pg.evaluate("""(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }""", temp_cid)
+        time.sleep(1.1)
+        m0 = pg.evaluate(SNAP)
+        check("#5566 att 975 실화면 — 검색 조건 설정 모달도 같은 단일 CE 편집기(복사본 0: .se-tabbody[data-setabbody=cond]·.ce-3col 각 1개 · 모달 안으로 이동) · 지표 목록 접힘 상태 공유(kisDashCeCatOpen=0 → 0px) · 핸들이 모달 왼쪽 안쪽(l ≤ 모달 안) 18×46 · 가로 넘침 0",
+              m0["gridN"] == 1 and m0["condN"] == 1 and m0["inModal"] is True and m0["inStrat"] is False
+              and m0["btnInModal"] is True and "cat-collapsed" in m0["gridCls"] and m0["cat"]["w"] == 0
+              and m0["btn"]["w"] == 18 and m0["btn"]["h"] == 46 and m0["btnTxt"] == ">"
+              and m0["modal"]["l"] <= m0["btn"]["l"] and m0["btn"]["r"] <= m0["modal"]["r"] and m0["docOv"] == 0
+              and m0["finderMode"] is True,
+              str({k: m0[k] for k in ("gridN", "condN", "inModal", "inStrat", "btnInModal", "gridCls", "cat", "det", "btn", "modal", "docOv")})[:360])
+        check("#5553 att 971 실화면 — 검색 조건 설정 모달 타점 차트에도 지표선 칩 'BB(10,1) 하'·'VWMA20' 표시 · 모달 차트에 볼린저 하단 선이 그려짐 · 모달이 열려도 전략편집 쪽 조건식 데이터와 섞이지 않음(SE.finderMode)",
+              m0["chipsHidden"] is False and [c["t"] for c in m0["chips"]] == ["BB(10,1) 하", "VWMA20"]
+              and m0["colors"]["gold"] >= 20 and m0["linesShown"] == ["BB(10,1) 하단", "VWMA20"] and m0["finderMode"] is True,
+              str({"chips": [c["t"] for c in m0["chips"]], "colors": m0["colors"], "shown": m0["linesShown"]})[:300])
+        # 모달에서 펼치기 → 260px (모달 규격)
+        pg.click("#ceCatFold"); time.sleep(0.5)
+        m1 = pg.evaluate(SNAP)
+        check("#5566 att 975 실화면 — 모달에서 핸들 클릭 → 지표 목록 260px 펼침(모달 규격 · grid 260px+1fr) · 편집 열·차트 폭이 그만큼 줄고 캔버스 재조정(geomW≈boxW−2) · kisDashCeCatOpen=1 · 모달 밖으로 넘침 0",
+              "cat-collapsed" not in m1["gridCls"] and m1["cat"]["w"] == 260 and m1["btnTxt"] == "<"
+              and abs((m0["det"]["w"] - m1["det"]["w"]) - 260) <= 2 and abs(m1["geomW"] - (m1["box"]["w"] - 2)) <= 3
+              and m1["lsCatOpen"] == "1" and m1["docOv"] == 0
+              and m1["modal"]["l"] <= m1["cat"]["l"] and m1["cat"]["r"] <= m1["modal"]["r"]
+              and m1["btn"]["l"] >= m1["modal"]["l"] and m1["btn"]["r"] <= m1["modal"]["r"],
+              str({"catW": m1["cat"]["w"], "detW": [m0["det"]["w"], m1["det"]["w"]], "geomW": m1["geomW"], "boxW": m1["box"]["w"], "ls": m1["lsCatOpen"]})[:300])
+        # 4 뷰포트 — 접힘·펼침 모두 모달 안 · 가로 넘침 0
+        vp_ok, vp_det = True, {}
+        for vw in (1280, 1440, 1680, 1920):
+            pg.set_viewport_size({"width": vw, "height": 900}); time.sleep(0.7)
+            a = pg.evaluate(SNAP)             # 펼침
+            pg.click("#ceCatFold"); time.sleep(0.5)
+            b_ = pg.evaluate(SNAP)            # 접힘
+            pg.click("#ceCatFold"); time.sleep(0.5)
+            okv = (a["cat"]["w"] == 260 and b_["cat"]["w"] == 0 and a["docOv"] == 0 and b_["docOv"] == 0
+                   and all(x["modal"]["l"] >= 0 and x["modal"]["r"] <= vw and x["modal"]["b"] <= x["vh"] + 1 and x["modal"]["t"] >= 0 for x in (a, b_))
+                   and a["box"]["r"] <= a["modal"]["r"] + 1 and b_["box"]["r"] <= b_["modal"]["r"] + 1
+                   and a["btn"]["l"] >= a["modal"]["l"] and b_["btn"]["l"] >= b_["modal"]["l"]
+                   and abs(a["geomW"] - (a["box"]["w"] - 2)) <= 3 and abs(b_["geomW"] - (b_["box"]["w"] - 2)) <= 3
+                   and a["det"]["w"] > 0 and b_["det"]["w"] > a["det"]["w"])
+            vp_ok = vp_ok and okv
+            vp_det[str(vw)] = {"ok": okv, "openCat": a["cat"]["w"], "closedCat": b_["cat"]["w"],
+                               "det": [a["det"]["w"], b_["det"]["w"]], "modal": a["modal"], "docOv": [a["docOv"], b_["docOv"]]}
+        check("#5566 att 975 실화면 — 검색 조건 설정 모달 1280/1440/1680/1920 모두: 모달이 뷰포트 안 · 좌측 잘림 0 · 지표 목록 펼침 260px ↔ 접힘 0px · 접힘에서 편집 열 확장 · 차트 캔버스 폭 재조정 · 가로 넘침 0",
+              vp_ok, str(vp_det)[:380])
+        pg.set_viewport_size({"width": 1440, "height": 900}); time.sleep(0.5)
+        # 모달 닫기 → 편집기가 제자리(#stratEditMask)로 복귀 · 상태 공유
+        pg.evaluate("sfCloseEditor()"); time.sleep(0.8)
+        back = pg.evaluate(SNAP)
+        check("#5566 att 975 실화면 — 모달을 닫으면 같은 CE 편집기가 #stratEditMask 로 복귀(복사본 0 · 모달 안에 0개) · 펼침 상태(kisDashCeCatOpen=1) 그대로 이어 받아 270px · 지표선 칩·타점 차트 다시 계산",
+              back["inStrat"] is True and back["inModal"] is False and back["gridN"] == 1
+              and "cat-collapsed" not in back["gridCls"] and back["cat"]["w"] == 270
+              and back["chipsHidden"] is False and back["linesShown"] == ["BB(10,1) 하단", "BB(10,1) 상단", "VWMA20", "ENV(20,30%) 상단"]
+              and back["docOv"] == 0,
+              str({k: back[k] for k in ("inStrat", "inModal", "gridN", "gridCls", "cat", "chipsHidden", "linesShown", "docOv")})[:320])
+        check("#5553·#5566 UI 오류 없음 — 페이지 예외 0건", not errors, str(errors[:3])[:200])
+        try:
+            pg.close()
+        except Exception:
+            pass
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+    finally:
+        try:
+            if temp_cid:
+                jreq("/api/stock_finder/conditions", {"action": "delete", "id": temp_cid})
+        except Exception:
+            pass
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
+        except Exception:
+            pass
+
 def t_download_log_theme_ui():
     print("\n[17] #4928~#4934·#5164 1 데이터 다운로드 로그(읽기 전용) · 업종·테마 관리 UI — 1순위·2순위·3순위 복수 정렬·필터·커스텀 테마")
     run_dir = os.path.join(WORK, "run")
@@ -13944,6 +14372,9 @@ def t_stock_finder_editor_5259_ui():
         time.sleep(1.2)
         pg.evaluate("SF.selId = (SF.data.conditions.find(c => c.name === '장대양봉') || {}).id || ''; sfPaintConditions(); sfOpenEditor('edit')")
         time.sleep(0.9)
+        # #5553·#5566 att 975 — 지표 목록 열은 기본 접힘(슬라이딩)이라, 아래 좌측 잘림 검사는 핸들을 눌러 펀친 3열 기준으로 잰다
+        pg.click("#ceCatFold")
+        time.sleep(0.5)
 
         # 1) 단일 원본 — 전략편집 조건식 편집기 몸통(.se-tabbody[data-setabbody="cond"])이 모달 안으로 옮겨 붙어 재사용됨
         reuse = pg.evaluate("""(() => {
@@ -14158,6 +14589,7 @@ def main():
         t_pr30_eztp_preset_menu_ui()
         t_owner_feedback_1223_ui()
         t_watchlist_unified_5360_ui()
+        t_chart_ind_lines_971_975_ui()
         t_download_log_theme_ui()
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
