@@ -7728,8 +7728,8 @@ def t20_chart_cancel_avg_manual_5456_5494_5509():
                               {date: d, ts: '2026-12-18T09:12:00', price: buyP2, qty: 1, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'},
                               {date: d2, ts: '2026-12-18T09:20:00', price: b2.l, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'},
                               {date: d2, ts: '2026-12-18T09:22:00', price: b2.c, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'}],
-                      sells: [{date: d, ts: '2026-12-18T10:10:00', price: sellP1, qty: 1, strategy: 'swing', strategy_name: '손절', reason: '손절', mode: 'dry'},
-                              {date: d, ts: '2026-12-18T10:12:00', price: sellP2, qty: 3, strategy: 'swing', strategy_name: '손절', reason: '손절', mode: 'dry'}], unfilled: []},
+                      sells: [{date: d, ts: '2026-12-18T10:10:00', price: sellP1, qty: 1, pnl: -500, strategy: 'swing', strategy_name: '손절', reason: '손절', mode: 'dry'},
+                              {date: d, ts: '2026-12-18T10:12:00', price: sellP2, qty: 3, pnl: -1500, strategy: 'swing', strategy_name: '손절', reason: '손절', mode: 'dry'}], unfilled: []},
                 live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}
               }}
             });

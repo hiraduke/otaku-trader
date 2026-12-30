@@ -6323,6 +6323,137 @@ def _minute_bucket_key(ts, size):
     return (s[:8], bucket)
 
 
+def _norm_fill_dt(trade_date="", ts=""):
+    """#5726: 체결 시각 정규화 → (YYYYMMDD, HHMM 또는 "").
+
+    거래일(trade_date)을 우선하고 없으면 ts 안의 날짜를 쓴다. 시각(HHMM)은 ts 에서
+    'HH:MM' · ISO('YYYY-MM-DDTHH:MM:SS') · 'YYYYMMDDTHHMM' · 'HHMMSS' 형태를 모두 받는다.
+    """
+    raw = str(ts or "").strip()
+    td = re.sub(r"\D", "", str(trade_date or ""))[:8]
+    td = td if re.match(r"^(19|20)\d{6}$", td) else ""
+    d8, rest = "", raw
+    m = re.search(r"((?:19|20)\d{2})[-./]?(\d{2})[-./]?(\d{2})", raw)
+    if m:
+        d8 = m.group(1) + m.group(2) + m.group(3)
+        rest = raw[m.end():]
+    hhmm = ""
+    mt = re.search(r"(\d{1,2}):(\d{2})", rest)
+    if mt:
+        hh, mm = int(mt.group(1)), int(mt.group(2))
+        if 0 <= hh < 24 and 0 <= mm < 60:
+            hhmm = "%02d%02d" % (hh, mm)
+    else:
+        digs = re.sub(r"\D", "", rest)
+        if len(digs) >= 4:
+            hhmm = digs[:4]
+    if d8:
+        try:
+            datetime.strptime(d8, "%Y%m%d")
+        except ValueError:
+            d8 = ""
+    day = td or d8
+    if not day:
+        return "", ""
+    try:
+        datetime.strptime(day, "%Y%m%d")
+    except ValueError:
+        return "", ""
+    try:
+        if hhmm and not (0 <= int(hhmm[:2]) < 24 and 0 <= int(hhmm[2:4]) < 60):
+            hhmm = ""
+    except ValueError:
+        hhmm = ""
+    return day, hhmm
+
+
+def _fill_marker_bar_index(dates, tf):
+    """#5726: 봉 목록을 체결 시각 → 봉 d 조회용 인덱스로 미리 만든다 (차트 1회 요청당 1번)."""
+    t = norm_tf(tf) or "D"
+    dstrs = [str(b or "") for b in (dates or [])]
+    idx = {"tf": t, "dates": dstrs, "last": (dstrs[-1] if dstrs else "")}
+    if not dstrs:
+        return idx
+    if t.endswith("m"):
+        size = tf_minutes(t) or 1
+        km = {}
+        for bd in dstrs:
+            k = _minute_bucket_key(bd, size)
+            if k is not None and k not in km:
+                km[k] = bd
+        idx["size"] = size
+        idx["minute_map"] = km
+        idx["last_key"] = _minute_bucket_key(dstrs[-1], size)
+    elif t in ("W", "M"):
+        pm = {}
+        for bd in dstrs:
+            try:
+                bdt = datetime.strptime(bd[:8], "%Y%m%d")
+            except ValueError:
+                continue
+            k = bdt.strftime("%Y-%m") if t == "M" else "%04d-W%02d" % bdt.isocalendar()[:2]
+            if k not in pm:
+                pm[k] = bd
+        idx["period_map"] = pm
+    else:
+        idx["date_set"] = set(dstrs)
+    return idx
+
+
+def _fill_marker_bar_date(dates, tf, trade_date="", ts="", index=None):
+    """#5726: 체결 시각(trade_date·ts)이 속한 봉의 d 를 돌려준다. 없으면 None.
+
+    ① 분봉(tf …m) — 체결 시각과 같은 (날짜, 버킷 시작 분) 봉. resample_bars 와 같은 기준.
+    ② 일봉(D) — 체결 거래일과 같은 날짜 봉(없으면 직전 봉).
+    ③ 주/월봉(W·M) — 체결 날짜가 속한 주/월의 봉(그 주/월 마지막 거래일 d).
+    """
+    idx = index if index is not None else _fill_marker_bar_index(dates, tf)
+    dstrs = idx.get("dates") or []
+    if not dstrs:
+        return None
+    d8, hhmm = _norm_fill_dt(trade_date, ts)
+    if not d8:
+        return None
+    t = idx.get("tf") or norm_tf(tf) or "D"
+    last_bd = idx.get("last") or dstrs[-1]
+    if t.endswith("m"):
+        size = idx.get("size") or tf_minutes(t) or 1
+        if len(hhmm) == 4:
+            key = _minute_bucket_key(d8 + hhmm, size)
+            if key is None:
+                return None
+            bd = (idx.get("minute_map") or {}).get(key)
+            if bd:
+                return bd
+            lk = idx.get("last_key")
+            if lk is not None and d8 == last_bd[:8] and key > lk:
+                return last_bd
+            return None
+        same = [bd for bd in dstrs if bd[:8] == d8]
+        return same[-1] if same else None
+    if t in ("W", "M"):
+        try:
+            fdt = datetime.strptime(d8, "%Y%m%d")
+        except ValueError:
+            return None
+        fkey = fdt.strftime("%Y-%m") if t == "M" else "%04d-W%02d" % fdt.isocalendar()[:2]
+        bd = (idx.get("period_map") or {}).get(fkey)
+        if bd:
+            return bd
+        return last_bd if last_bd and d8 >= last_bd[:8] else None
+    if d8 in (idx.get("date_set") or set(dstrs)):
+        return d8
+    prev = ""
+    for bd in dstrs:
+        if bd and bd <= d8:
+            prev = bd
+        else:
+            break
+    if prev:
+        return prev
+    return last_bd if last_bd and d8 > last_bd else None
+
+
 def _merge_resampled_minute_base(base_rows, tail_rows, size):
     """#2958·#2959: base_tf(5m/60m 등) 봉 목록에 1분봉에서 다시 묶은 tail 봉을 합친다.
 
@@ -7028,13 +7159,13 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             if not market:
                 market = str(_mrow.get("market") or "").strip().upper()
 
-    first, last = bars[0]["d"], bars[-1]["d"]
     dates = [b["d"] for b in bars]
+    _mk_bar_index = _fill_marker_bar_index(dates, tf)   # #5726: 체결 시각 → 봉 조회 1회 인덱스
 
     def _mode_markers(m):
         """v2.0.4: 모드별 체결 타점 + 미체결(주문) — 계좌별 구분/토글·실패 사유 연동용."""
         mdb = db_path_for(cfg["data_dir"], m)
-        rows = query(mdb, "SELECT trade_date, ts, side, qty, price, reason, odno FROM fills "
+        rows = query(mdb, "SELECT trade_date, ts, side, qty, price, reason, odno, pnl FROM fills "
                           "WHERE code=? ORDER BY id", (code,)) or []
         # #3216·#3217 → #4768 말풍선 열(일시|조건|체결가|주문|체결|남음) — 주문 수량·부분체결 남은 수량·전략 구분
         ord_rows = query(mdb, "SELECT odno, qty FROM orders WHERE code=? ORDER BY id", (code,)) or []
@@ -7082,9 +7213,11 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             _fq = filled_by_odno.get(_od, _int(f.get("qty"))) if _od else _int(f.get("qty"))
             _px = _float(f.get("price")); _qty = _int(f.get("qty"))
             _strat = _strat_of_reason(f.get("reason"))
+            _pnl_raw = f.get("pnl")
             item = {"date": d, "price": _px, "qty": _qty,
                     "reason": f.get("reason") or "", "ts": f.get("ts") or "",
                     "odno": _od, "mode": m,
+                    "pnl": (round(_float(_pnl_raw), 2) if _pnl_raw is not None else None),
                     "strategy": _strat,
                     # #4626~#4633·#4638: 매수면 매수전략 이름, 매도면 매도전략 이름
                     "strategy_name": _strategy_name_for({"reason": f.get("reason") or ""}, _side,
@@ -7115,10 +7248,11 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
                 _avg_now = (_tot["cost"] / _tot["qty"]) if _tot["qty"] > 0 else 0.0
                 _tot["qty"] = max(0.0, _tot["qty"] - _qty)
                 _tot["cost"] = _avg_now * _tot["qty"]
-            if not d or d < first:
+            # #5726: 체결 시각이 속한 봉에 고정 — 날짜 미매칭 시 최신 봉으로 몰던 버그 수정
+            _bd = _fill_marker_bar_date(dates, tf, d, f.get("ts") or "", index=_mk_bar_index)
+            if not _bd:
                 continue
-            if d not in dates:
-                item["date"] = last
+            item["date"] = _bd
             (b_ if _side == "buy" else s_).append(item)
         # 미체결·실패 주문 → 사유(호가 부족 40070000 · 유량 제한 EGW00201 등)를 사람 말로
         ords = query(mdb, "SELECT ts, trade_date, side, qty, price, status, note, odno FROM orders "
@@ -7130,10 +7264,10 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             if st in ("체결", "FILLED", "filled") and "fail" not in note.lower():
                 continue
             d = str(od.get("trade_date") or "")
-            if not d or d < first:
+            _bd = _fill_marker_bar_date(dates, tf, d, od.get("ts") or "", index=_mk_bar_index)
+            if not _bd:
                 continue
-            if d not in dates:
-                d = last
+            d = _bd
             unfilled.append({"date": d, "ts": od.get("ts") or "", "side": od.get("side") or "",
                              "qty": _int(od.get("qty")), "price": _float(od.get("price")),
                              "status": st, "reason": note, "odno": od.get("odno") or "",
@@ -19569,6 +19703,31 @@ function chMkAvgPrice(items){
 function chMkTotalQty(items){
   return (items || []).reduce((s, it) => s + Math.max(0, Number(it && it.qty) || 0), 0);
 }
+/* #5749·#5754: 매도 마커(◂) 색 — 실현손익 기준. pnl 합계 > 0 빨강(#ef4444) · < 0 파랑(#5c9dff) · 0/미상 중립(#94a3b8).
+   pnl 이 없거나 모두 0 이면 수익률(profit_pct/ret_pct) 수량 가중 평균으로 판단. */
+function chMkSellColor(items){
+  const arr = items || [];
+  let hasPnl = false, pnlSum = 0;
+  arr.forEach(it => {
+    const v = it && it.pnl;
+    if (v != null && v !== "" && isFinite(Number(v))){ hasPnl = true; pnlSum += Number(v); }
+  });
+  if (hasPnl && pnlSum !== 0) return pnlSum > 0 ? "#ef4444" : "#5c9dff";
+  let tq = 0, pctAmt = 0, n = 0;
+  arr.forEach(it => {
+    const raw = it ? (it.profit_pct != null && it.profit_pct !== "" ? it.profit_pct : it.ret_pct) : null;
+    if (raw != null && raw !== "" && isFinite(Number(raw))){
+      const q = Math.max(0, Number(it.qty) || 0) || 1;
+      tq += q; pctAmt += Number(raw) * q; n++;
+    }
+  });
+  if (n){
+    const avg = pctAmt / tq;
+    if (avg > 0) return "#ef4444";
+    if (avg < 0) return "#5c9dff";
+  }
+  return "#94a3b8";
+}
 function guideHitTest(mx, my){
   const g = CH._geom; if (!g || !g.guideLabels || !g.guideLabels.length) return null;
   const axisX0 = g.panM.x + g.panM.w;
@@ -20389,8 +20548,8 @@ function drawChart(opt){
     const n = grp.items.length;
     const rlBase = sellMarkerLabel(grp.primary);
     const rl = rlBase + (n > 1 ? ` 외 ${n - 1}` : "");
-    // #5441 + #5641: 매도 라벨·화살표 색은 결과 기준 — 익절은 빨강(#ef4444), 손절·청산 등은 파랑(#5c9dff)
-    const rlCol = rlBase === "익절" ? MK_PROFIT : MK_SELL;
+    // #5441·#5641 → #5749·#5754: 매도 라벨·화살표(◂) 색 = 실제 손익 기준 — 이익 빨강(#ef4444) · 손실 파랑(#5c9dff) · 본전/미상 중립(#94a3b8)
+    const rlCol = chMkSellColor(grp.items);
     ap.color = rlCol;
     mkSellArrows.push({grp: grp, ap: ap, dim: dim, hot: hot, col: rlCol});
     g.save(); g.globalAlpha = dim; g.fillStyle = rlCol;
@@ -20859,6 +21018,9 @@ function chMarkerLineHtml(t){
   if (isSell){
     const p = (t.profit_pct != null && isFinite(Number(t.profit_pct))) ? Number(t.profit_pct) : null;
     if (p != null) tail += ` · 수익률 <b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>${t.estimated ? ' <span class="est">(추정)</span>' : ""}`;
+    /* #5742: 매도 체결의 실제 실현손익(pnl)이 있으면 툴팁에 함께 표시 */
+    const pnl = (t.pnl != null && isFinite(Number(t.pnl))) ? Number(t.pnl) : null;
+    if (pnl != null) tail += ` · 실현 <b class="${pnl >= 0 ? "up" : "down"}">${signedWon(pnl)}</b>`;
   }
   return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span>` +
     (tm ? ` <span class="tm">일시 ${esc(tm)}</span>` : "") +

@@ -5085,6 +5085,243 @@ def t_finder_5553_filters():
         shutil.rmtree(d, ignore_errors=True)
 
 
+# ---------------------------------------------------------------- 28. #5726 체결 마커(▸) — 실제 체결 시각 봉에 고정 · 봉별 수량/평단
+def t_fill_marker_pin_bar_5726():
+    print("\n[28] #5726 체결 마커(▸/◂) 실제 체결 봉 고정 — 새 봉·시간봉 전환에도 불변 · 봉별 수량/가중 평단")
+    import datetime as _dt
+    import sqlite3
+    import web_dashboard as wd
+    import data_collector as dc
+
+    # 체결 시각 파서 — ISO·YYYYMMDDTHHMM·HH:MM·HHMMSS 모두 HHMM 추출 · 거래일(trade_date) 우선
+    check("#5726 _norm_fill_dt — ISO '2026-12-30T11:57:12'→1157 · '20261230T0931'→0931 · '9:31'→0931 · '115712'→1157 · 거래일 있으면 ts 날짜보다 거래일 우선",
+          wd._norm_fill_dt("20261230", "2026-12-30T11:57:12") == ("20261230", "1157")
+          and wd._norm_fill_dt("20261230", "20261230T0931") == ("20261230", "0931")
+          and wd._norm_fill_dt("20261230", "9:31") == ("20261230", "0931")
+          and wd._norm_fill_dt("20261230", "115712") == ("20261230", "1157")
+          and wd._norm_fill_dt("20261230", "2026-12-30T11:57:12") == ("20261230", "1157")
+          and wd._norm_fill_dt("20261216", "2026-12-30T11:57:12") == ("20261216", "1157")
+          and wd._norm_fill_dt("", "2026-12-30T11:57:12") == ("20261230", "1157"),
+          str(wd._norm_fill_dt("20261230", "2026-12-30T11:57:12")))
+
+    # 직접 매핑 — 1m 는 분 단위 봉 · 5m 는 bucket(09:10~09:14→09:14) · D/W/M 은 체결일이 속한 봉
+    mins = ["202612300910", "202612300911", "202612300912", "202612300913", "202612300914",
+            "202612301157", "202612301158", "202612301159"]
+    m5 = ["202612300914", "202612301159"]
+    daily = ["20261113", "20261225", "20261230"]
+    check("#5726 _fill_marker_bar_date 직접 — 1m 09:12:45→0912 · 5m 09:12:45→0914(같은 5분 버킷) · 09:13→0914 · D 20261229→직전봉 20261225(휴장일) · W/M 주·월 버킷",
+          wd._fill_marker_bar_date(mins, "1m", "20261230", "09:12:45") == "202612300912"
+          and wd._fill_marker_bar_date(m5, "5m", "20261230", "09:12:45") == "202612300914"
+          and wd._fill_marker_bar_date(m5, "5m", "20261230", "09:13:10") == "202612300914"
+          and wd._fill_marker_bar_date(mins, "1m", "20261230", "11:57:30") == "202612301157"
+          and wd._fill_marker_bar_date(daily, "D", "20261229", "09:00") == "20261225"
+          and wd._fill_marker_bar_date(["20261106", "20261225", "20261230"], "W", "20261224", "10:15") == "20261225"
+          and wd._fill_marker_bar_date(["20261130", "20261230"], "M", "20261224", "10:15") == "20261230"
+          and wd._fill_marker_bar_date(["202612300912", "202612300913"], "1m", "20261229", "09:12:05") is None,
+          "ok")
+
+    tmp = tempfile.mkdtemp(prefix="otk_v205_mk5726_")
+    old_master = dict(wd._SYM_MASTER)
+    old_refresh = wd._refresh_master_async
+    try:
+        wl = os.path.join(tmp, "watchlist.json")
+        shutil.copyfile(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        data_dir = os.path.join(tmp, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        code = "059270"
+
+        # 1m 봉 09:00~11:59 + 12:00~12:04 (새 실시간 봉)
+        cdb = dc.cache_db_path(data_dir)
+        dc.ensure_schema(cdb)
+        for i in range(185):
+            mm = 9 * 60 + i
+            ts = "20261230%02d%02d" % (mm // 60, mm % 60)
+            px = 10000 + i
+            dc.upsert_live_minute_bar(data_dir, code, {"ts": ts, "o": px - 5, "h": px + 10,
+                                                       "l": px - 10, "c": px, "v": 100})
+
+        # 체결 DB — 11월 1건 · 12/24 1건 · 12/29 1건 · 12/30 1분봉 같은 봉 2건+다른 봉 1건 · 11:57 매도 1건
+        sdb = wd.db_path_for(data_dir, "dry")
+        con = sqlite3.connect(sdb)
+        con.executescript(wd.SCHEMA_SQL)
+        con.executemany("INSERT INTO fills (ts,trade_date,code,name,side,qty,price,amount,fee,tax,pnl,reason,odno,mode) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+            ("2026-11-10T10:00:00", "20261110", code, "해성에어로보틱스", "buy", 1, 9000, 9000, 0, 0, 0, "전략매수[스윙]", "O0", "dry"),
+            ("2026-12-24T10:15:00", "20261224", code, "해성에어로보틱스", "buy", 4, 9800, 39200, 0, 0, 0, "전략매수[스윙]", "O1", "dry"),
+            ("2026-12-29T14:50:00", "20261229", code, "해성에어로보틱스", "buy", 2, 9950, 19900, 0, 0, 0, "전략매수[스윙]", "O2", "dry"),
+            ("2026-12-30T09:12:05", "20261230", code, "해성에어로보틱스", "buy", 10, 10000, 100000, 0, 0, 0, "전략매수[스윙]", "O3", "dry"),
+            ("2026-12-30T09:12:45", "20261230", code, "해성에어로보틱스", "buy", 5, 10030, 50150, 0, 0, 0, "전략매수[스윙]", "O4", "dry"),
+            ("2026-12-30T10:05:00", "20261230", code, "해성에어로보틱스", "buy", 7, 10100, 70700, 0, 0, 0, "전략매수[스윙]", "O5", "dry"),
+            ("2026-12-30T11:57:30", "20261230", code, "해성에어로보틱스", "sell", 3, 10200, 30600, 0, 0, 5404, "익절 +7%", "O6", "dry"),
+        ])
+        con.commit()
+        con.close()
+
+        # 일봉 — 2026-11-02 ~ 2026-12-30 평일
+        daylist = []
+        d0 = _dt.date(2026, 11, 2)
+        while d0 <= _dt.date(2026, 12, 30):
+            if d0.weekday() < 5:
+                daylist.append(d0.strftime("%Y%m%d"))
+            d0 += _dt.timedelta(days=1)
+
+        class _FM:
+            mock_base = ""
+            dir = tmp
+
+            def chart_bars(self, _code, days=300):
+                out, px = [], 9000.0
+                for ds in daylist:
+                    px += 30
+                    out.append({"d": ds, "o": px - 20, "h": px + 20, "l": px - 30,
+                                "c": px, "v": 1000.0, "t": px * 1000.0})
+                return out, "mock", "", False, ""
+
+            def cached_quote(self, _code, max_age=180.0):
+                return None
+
+        cfg = {"data_dir": data_dir, "watchlist": wl, "market": _FM()}
+        wd._SYM_MASTER.update({"at": 0.0, "rows": [], "err": "", "busy": False})
+        wd._refresh_master_async = lambda *a, **k: None
+
+        def _dates(rows):
+            return [x["date"] for x in rows]
+
+        def _grp(items):
+            g = {}
+            for it in items:
+                a = g.setdefault(it["date"], {"qty": 0, "amt": 0.0, "n": 0})
+                a["qty"] += int(it["qty"]); a["amt"] += float(it["price"]) * int(it["qty"]); a["n"] += 1
+            return {k: {"n": v["n"], "qty": v["qty"], "avg": v["amt"] / v["qty"]} for k, v in g.items()}
+
+        # (a) 1m — 체결이 실제 시각 봉에 고정되고, 새 봉(12:00~12:04)이 생겨도 기존 마커 위치 불변
+        r1 = wd.build_chart(cfg, code, "dry", days=300, tf="1m")
+        b1 = r1["markers"]["buys"]
+        s1 = r1["markers"]["sells"]
+        d1 = _dates(b1)
+        g1 = _grp(b1)
+        last1 = str(r1["bars"][-1]["d"])
+        ok_a1 = (last1 == "202612301204" and d1 == ["202612300912", "202612300912", "202612301005"]
+                 and _dates(s1) == ["202612301157"]
+                 and not any(x["date"] == last1 for x in b1 + s1))
+        check("#5726(a) 1m — 매수 09:12:05·09:12:45→봉 202612300912 · 10:05→202612301005 · 매도 11:57:30→202612301157 · 최신 봉 202612301204 에 마커 0(따라다니지 않음)",
+              ok_a1, f"last={last1} buys={d1} sells={_dates(s1)}")
+
+        # 새 실시간 봉 추가(12:00~12:04) 후 재조회 — 기존 마커 날짜 그대로
+        for i in range(5, 9):
+            mm = 12 * 60 + i
+            ts = "20261230%02d%02d" % (mm // 60, mm % 60)
+            px = 10000 + 180 + i
+            dc.upsert_live_minute_bar(data_dir, code, {"ts": ts, "o": px - 5, "h": px + 10,
+                                                       "l": px - 10, "c": px, "v": 100})
+        r1b = wd.build_chart(cfg, code, "dry", days=300, tf="1m")
+        last1b = str(r1b["bars"][-1]["d"])
+        check("#5726(a) 새 실시간 봉 추가 후(마지막 봉 12:08)에도 기존 체결 마커 날짜·개수 불변 — 최신 봉으로 끌려가지 않음",
+              last1b == "202612301208" and _dates(r1b["markers"]["buys"]) == d1
+              and _dates(r1b["markers"]["sells"]) == ["202612301157"]
+              and not any(x["date"] == last1b for x in r1b["markers"]["buys"] + r1b["markers"]["sells"]),
+              f"last={last1b} buys={_dates(r1b['markers']['buys'])}")
+
+        # (b) 봉별 집계 — 09:12 봉은 그 봉 2건(10주@10000 + 5주@10030 → 수량 15·가중평단 10010)만
+        #     10:05 봉은 7주@10100 하나만 · 다른 봉 체결 섞임 0
+        g1b = _grp(r1b["markers"]["buys"])
+        gs1 = _grp(r1b["markers"]["sells"])
+        check("#5742 매도 마커에 실현손익 payload(pnl=5,404·profit_pct) 포함 · #5726(b) 봉별 집계 — 09:12 봉 매수 2건·15주·가중평단 10,010원(단순평균 10,015 아님) · 10:05 봉 1건·7주·10,100원만(다른 봉 수량·평단 미혼입) · 11:57 봉 매도 3주·10,200원",
+              bool(s1) and s1[0].get("pnl") == 5404 and s1[0].get("profit_pct") is not None
+              and g1b.get("202612300912", {}).get("n") == 2 and g1b["202612300912"]["qty"] == 15
+              and abs(g1b["202612300912"]["avg"] - 10010.0) <= 0.01
+              and g1b.get("202612301005", {}).get("n") == 1 and g1b["202612301005"]["qty"] == 7
+              and abs(g1b["202612301005"]["avg"] - 10100.0) <= 0.01
+              and gs1.get("202612301157", {}).get("qty") == 3
+              and abs(gs1["202612301157"]["avg"] - 10200.0) <= 0.01
+              and len(g1b) == 2,
+              str(g1b) + " / " + str(gs1))
+
+        # (c) 시간봉 전환 — 5m(09:12→09:14 버킷 · 10:05→10:09 버킷 · 11:57→11:59 버킷) · D/W/M(체결일이 속한 봉)
+        r5 = wd.build_chart(cfg, code, "dry", days=300, tf="5m")
+        rD = wd.build_chart(cfg, code, "dry", days=300, tf="D")
+        rW = wd.build_chart(cfg, code, "dry", days=300, tf="W")
+        rM = wd.build_chart(cfg, code, "dry", days=300, tf="M")
+        d5 = _dates(r5["markers"]["buys"])
+        dd = _dates(rD["markers"]["buys"])
+        dw = _dates(rW["markers"]["buys"])
+        dm = _dates(rM["markers"]["buys"])
+        bar_ds_D = {b["d"] for b in rD["bars"]}
+        bar_ds_W = {b["d"] for b in rW["bars"]}
+        bar_ds_M = {b["d"] for b in rM["bars"]}
+        check("#5726(c) 5m — 09:12·09:12→202612300914 버킷 · 10:05→202612301009 · 매도 11:57→202612301159 (1m 과 다른 봉 집계)",
+              str(r5["bars"][-1]["d"]) == "202612301208"
+              and d5 == ["202612300914", "202612300914", "202612301009"]
+              and _dates(r5["markers"]["sells"]) == ["202612301159"],
+              f"last={r5['bars'][-1]['d']} buys={d5}")
+        check("#5726(c) 일봉 D — 체결일 봉에 각각: 20261110·20261224·20261229·20261230×3 (모두 실제 봉 날짜) · 12/24·12/29·12/30 합쳐지지 않음",
+              dd == ["20261110", "20261224", "20261229", "20261230", "20261230", "20261230"]
+              and all(x in bar_ds_D for x in dd) and _dates(rD["markers"]["sells"]) == ["20261230"],
+              f"D buys={dd}")
+        check("#5726(c) 주봉 W — 체결일이 속한 주봉(11/13·12/25·12/30)에 고정 · 월봉 M — 11월은 20261130봉, 12월은 20261230봉",
+              dw == ["20261113", "20261225", "20261230", "20261230", "20261230", "20261230"]
+              and all(x in bar_ds_W for x in dw)
+              and dm == ["20261130", "20261230", "20261230", "20261230", "20261230", "20261230"]
+              and all(x in bar_ds_M for x in dm),
+              f"W={dw} M={dm}")
+
+        # 정적 — 서버가 최신 봉(last)으로 몰아넣지 않고 매핑 함수를 쓴다
+        src = _read("web_dashboard.py")
+        check("#5726 static — _mode_markers 가 체결·미체결 모두 _fill_marker_bar_date 로 봉을 찾고 'item[\"date\"] = last' / 'd = last' 로 몰아넣지 않는다",
+              src.count("_fill_marker_bar_date(dates, tf,") >= 2 and 'item["date"] = last' not in src
+              and '            if d not in dates:\n                d = last' not in src, "")
+        check("#5741·#5742 static — ② 화면 밖 체결가도 마커·호버가 플롯 안(panM±5)으로 클램프(drawChart·markerHitTest 같은 식) · ③ 매도 툴팁이 pnl 실현손익(signedWon) 표시 · SELECT pnl",
+              "const y = Math.max(panM.y + 5, Math.min(panM.y + panM.h - 5, Y(p)));" in src
+              and "const y = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(p)));" in src
+              and "SELECT trade_date, ts, side, qty, price, reason, odno, pnl FROM fills" in src
+              and "const pnl = (t.pnl != null && isFinite(Number(t.pnl))) ? Number(t.pnl) : null;" in src
+              and "· 실현 <b class=" in src and "signedWon(pnl)" in src, "")
+
+        # #5749·#5754 매도 ◂ — 실제 매도 봉 오른쪽 고정 + 이익 빨강 / 손실 파랑 / 본전·미상 중립
+        html = wd.HTML
+        i0 = html.index("function chMkSellColor(items){")
+        i1 = html.index("function guideHitTest(", i0)
+        sell_color_fn = html[i0:i1]
+        check("#5749·#5754 static — 매도 ◂ 봉 오른쪽 고정(drawChart `dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP` · markerHitTest 같은 식) · 매도 라벨·화살표 색이 이유(익절 여부)가 아니라 손익 chMkSellColor(grp.items) 기준",
+              "const rlCol = chMkSellColor(grp.items);" in html
+              and 'rlBase === "익절" ? MK_PROFIT : MK_SELL' not in html
+              and "const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;" in html
+              and "const tip = dir > 0 ? (bx0 - 1.25) : (bx1 + 1.25);" in html
+              and "#ef4444" in sell_color_fn and "#5c9dff" in sell_color_fn and "#94a3b8" in sell_color_fn, "")
+        node = shutil.which("node")
+        if node:
+            cases = [
+                [{"pnl": 5404, "profit_pct": 2.73, "qty": 2}],
+                [{"pnl": -1040, "profit_pct": -1.27, "qty": 2}],
+                [{"pnl": 0, "profit_pct": 0, "qty": 1}],
+                [{"profit_pct": 2.73, "qty": 2}],
+                [{"profit_pct": -1.27, "qty": 2}],
+                [{"price": 19760}],
+                [{"pnl": 100, "qty": 1}, {"pnl": -300, "qty": 1}],
+                [{"pnl": 5404, "qty": 2}, {"pnl": -1040, "qty": 2}],
+                [{"ret_pct": 1.5, "qty": 1}],
+            ]
+            prog = sell_color_fn + "\nconst cs=" + json.dumps(cases) + ";\nconsole.log(JSON.stringify(cs.map(c=>chMkSellColor(c))));\n"
+            try:
+                out = subprocess.check_output([node, "-e", prog], timeout=10).decode().strip().splitlines()[-1]
+                cols = json.loads(out)
+            except Exception as e:  # noqa: BLE001
+                cols = ["ERR:" + str(e)[:40]]
+            exp = ["#ef4444", "#5c9dff", "#94a3b8", "#ef4444", "#5c9dff", "#94a3b8", "#5c9dff", "#ef4444", "#ef4444"]
+            check("#5749·#5754 chMkSellColor JS — pnl>0 빨강 · pnl<0 파랑 · 0/미상 중립 · pnl 없으면 profit_pct/ret_pct 수량가중 폴백 · 여러 건은 pnl 합계 기준",
+                  cols == exp, f"{cols}")
+        else:
+            check("#5749·#5754 chMkSellColor JS — node 없음, 정적 규칙 확인: pnl 합계 >0 #ef4444 · <0 #5c9dff · 0/미상 #94a3b8 · profit_pct/ret_pct 폴백",
+                  "pnlSum > 0 ? \"#ef4444\" : \"#5c9dff\"" in sell_color_fn
+                  and "return \"#94a3b8\";" in sell_color_fn
+                  and "it.profit_pct" in sell_color_fn and "it.ret_pct" in sell_color_fn, "")
+    finally:
+        wd._refresh_master_async = old_refresh
+        wd._SYM_MASTER.clear()
+        wd._SYM_MASTER.update(old_master)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -5115,6 +5352,7 @@ def main():
 
     t_minute_bars_max_retention()
     t_cache_prefetch_2592()
+    t_fill_marker_pin_bar_5726()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
