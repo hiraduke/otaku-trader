@@ -157,6 +157,11 @@ _CSS = r"""
 .col-go.ready{background:#9a7b3f;color:#fff}
 .col-x{border:0;background:transparent;color:#8b98a8;font-size:16px;line-height:18px;padding:0 3px;cursor:pointer}
 .col-x:hover{color:#ff9aa5}
+/* #5456·#5459~#5462: 라인 호버 시 마우스 포인터 우측 일정 거리(+14px)·라인 중앙에 뜨는 플로팅 [×] 취소 버튼 —
+   근접한 위/아래 라인을 지나 호버 박스로 이동하지 않고 바로 취소할 수 있다. */
+.col-qx{display:none;position:absolute;left:0;top:-14px;width:28px;height:28px;align-items:center;justify-content:center;padding:0;border:1px solid rgba(255,143,154,.78);border-radius:50%;background:rgba(15,20,27,.97);color:#ffb3bd;font-size:17px;line-height:1;font-weight:700;cursor:pointer;pointer-events:auto;z-index:6;box-shadow:0 4px 14px rgba(0,0,0,.55);touch-action:none}
+.col-item.open .col-qx{display:inline-flex}
+.col-qx:hover,.col-qx:focus{background:#542a32;color:#fff}
 body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:none;-webkit-user-select:none}
 @media (max-width:1200px){.col-quick{display:none}}
 @media (max-width:760px){.col-est{display:none}}
@@ -283,6 +288,7 @@ const ChartOrderLines = (function(){
     acctMode: "",                     /* #4242·#4243: 수동 주문 계좌(가상/모의/실전) — 화면 모드와 동기화 */
     ctxOpen: false, ctxRows: [], ctxX: 0, ctxY: 0, ctxBusy: false, ctxSeq: 0, ctxSide: "", ctxSel: false,   /* #4153·#4155·#4156: 차트 우클릭 미체결 팝업 · #5391: 우클릭한 박스 방향 필터(""=전체 · "buy" · "sell") · #5424: 멀티 선택 메뉴 여부 */
     ptrX: 0, ptrY: 0,                 /* #5398: 마지막 마우스 위치 — 닫힘 유예 뒤 다른 선 위에 있으면 그 선 박스를 연다 */
+    qxCx: null, qxCy: null,           /* #5459~#5462: 플로팅 [×] 취소 버튼을 띄운 마우스 포인터 좌표 — 레이아웃 재배치 때도 같은 자리 유지 */
     band: null,                       /* #5434: Shift+영역 드래그 러버밴드 상태 */
     cancelling: {},                   /* #4258: 같은 주문번호 중복 취소 방지(요청 중) */
     selected: [],                     /* #4719: 다중 선택된 주문선·계획선 id — 라벨 박스 단순 클릭으로 토글, 선택된 선을 끌면 일괄 이동 */
@@ -737,6 +743,7 @@ const ChartOrderLines = (function(){
       +   `<span class="col-selchk" data-f="selchk" aria-hidden="true"></span><span class="col-dir" data-f="dir" aria-hidden="true"></span><span class="col-badge" data-f="badge"></span><span class="col-tag-txt" data-f="txt"></span>`
       + `</div>`
       + bar
+      + `<button type="button" class="col-qx" data-act="close" aria-label="${isP ? "미체결 주문 취소" : "초안 주문선 닫기"}" title="${isP ? "미체결 주문을 취소합니다" : "초안 주문선을 닫습니다"}">×</button>`
       + `</div>`;
   }
 
@@ -920,6 +927,31 @@ const ChartOrderLines = (function(){
       spots.push({item: item, yc: yc, order: idx, price: price, side: it.side, top: clampTop, bot: clampBot});
     });
     layoutTags(spots, panM);
+    if (S.active) placeQx(S.active, S.qxCx, S.qxCy);
+  }
+  /* #5456·#5459~#5462: 플로팅 [×] 취소 버튼 — 마우스 포인터 X 기준 우측 +14px · 해당 라인의 Y 중앙(버튼 세로 중심 = 라인 y).
+     차트 우측 끝에서는 잘리지 않게 왼쪽으로 clamp, 차트 위/아래 끝에서도 잘리지 않게 clamp. */
+  function placeQx(id, cx, cy){
+    const el = itemEl(id); if (!el) return;
+    const qx = el.querySelector(".col-qx"); if (!qx) return;
+    const lay = layer(), g = geom(); if (!lay || !g) return;
+    let lr, ir;
+    try { lr = lay.getBoundingClientRect(); ir = el.getBoundingClientRect(); } catch(e){ return; }
+    if (!(lr.width > 0 && lr.height > 0)) return;
+    const BW = qx.offsetWidth || 28, BH = qx.offsetHeight || 28;
+    const panM = g.panM || {x: 0, w: lr.width};
+    const itemLeft = ir.left - lr.left;          // = panM.x (item 은 plot 폭만 차지)
+    const itemTop = ir.top - lr.top;             // = 해당 라인의 y (clamped)
+    const px = (cx != null && isFinite(cx)) ? Number(cx) : Number(S.ptrX || 0);
+    let left = (px - lr.left) + 14 - itemLeft;   // 포인터 우측 +14px
+    const maxL = Math.max(2, Number(panM.w || lr.width) - BW - 2);   // 차트 우측 끝에서 안 잘리게
+    if (left > maxL) left = maxL;
+    if (left < 2) left = 2;
+    let top = -BH / 2;                           // 라인 Y 중앙
+    if (itemTop + top < 2) top = 2 - itemTop;
+    if (itemTop + top + BH > lr.height - 2) top = (lr.height - 2 - BH) - itemTop;
+    qx.style.left = (Math.round(left * 100) / 100) + "px";
+    qx.style.top = (Math.round(top * 100) / 100) + "px";
   }
 
   function rebuild(){
@@ -934,8 +966,9 @@ const ChartOrderLines = (function(){
       const id = elm.dataset.id;
       /* #5398·#5399: 다른 선이 hover 로 열린 박스를 가로채지 않게 — 열린 박스 위/가까이에 들어온 마우스는 그 선의 hover 로 치지 않는다 */
       elm.addEventListener("mouseenter", ev => {
+        S.ptrX = ev.clientX; S.ptrY = ev.clientY;
         if (inActiveBarCorridor(ev, id)) return;
-        clearCloseTimer(); openItem(id);
+        clearCloseTimer(); openItem(id, ev.clientX, ev.clientY);
       });
       /* #5398: 라인에서 벗어나도 바로 닫지 않고 유예(250ms) — 그 안에 플로팅 박스로 들어오면 timer 가 취소된다 */
       elm.addEventListener("mouseleave", () => { if (S.active === id || S.dragging === id) scheduleClose(id, 250); });
@@ -971,11 +1004,16 @@ const ChartOrderLines = (function(){
 
   /* ---------- 바 열기/닫기 ---------- */
   function clearCloseTimer(){ if (S.closeTimer){ clearTimeout(S.closeTimer); S.closeTimer = null; } }
-  function openItem(id){
+  function openItem(id, cx, cy){
     clearCloseTimer();
+    const same = (S.active === id);
     if (S.active && S.active !== id){ const prev = itemEl(S.active); if (prev) prev.classList.remove("open"); }
     S.active = id;
     const el = itemEl(id); if (el) el.classList.add("open");
+    /* 같은 선에 포커스가 들어올 때(버튼 mousedown→focusin)는 [×] 자리를 다시 잡지 않는다 — 버튼이 포인터 밖으로 도망가 클릭이 빗나가지 않게 */
+    if (cx != null && isFinite(cx)) S.qxCx = Number(cx); else if (!same) S.qxCx = null;
+    if (cy != null && isFinite(cy)) S.qxCy = Number(cy); else if (!same) S.qxCy = null;
+    placeQx(id, S.qxCx, S.qxCy);
     // 주문선에 마우스를 올리면 차트 크로스헤어 안내가 겹치지 않게 정리
     try {
       if (typeof CH !== "undefined" && CH && (CH.hover != null || CH.my != null || CH.hoverMarker)){
@@ -1120,7 +1158,7 @@ const ChartOrderLines = (function(){
 
   function onItemPointerDown(ev, id){
     const t = ev.target;
-    if (t && t.closest && t.closest(".col-bar")) return;      // 컨트롤 바 입력·버튼은 드래그 대상이 아니다
+    if (t && t.closest && t.closest(".col-bar, .col-qx")) return;   // 컨트롤 바·플로팅 [×] 버튼은 드래그 대상이 아니다
     if (ev.button != null && ev.button !== 0) return;
     const it = findItem(id); if (!it) return;
     ev.preventDefault(); ev.stopPropagation();

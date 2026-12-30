@@ -6329,9 +6329,10 @@ def t_ux_upgrade():
             return {pr: pr, labels: labels, labelsNoScalp: labelsNoScalp, labelsAll: labelsAll,
                     maEms: maEms, allEms: ems.filter(e => e.em !== null).length};
         })()""")
-        check("#6835·#6836·#6839 차트 우측 가격축(124px) — 설정 고정 예정가 라벨(+7/+12/+18/+25% 익절 · -4.2% 손절 · 상단 · 1차/2차 진입) 없음 · 활성 전략·수동의 매수·매도 타점/예정선만 출처 약칭((거돌)·(평단)·(단타)·(스윙)·(수동))으로 표시",
-              glb["pr"] == 124 and len(glb["labels"]) == 5
-              and all(any(nd in t for t in glb["labels"]) for nd in ("(거돌)", "(평단)", "(단타)", "(스윙)", "(수동)"))
+        check("#6835·#6836·#6839 차트 우측 가격축(124px) — 설정 고정 예정가 라벨(+7/+12/+18/+25% 익절 · -4.2% 손절 · 상단 · 1차/2차 진입) 없음 · 활성 전략의 매수·매도 타점/예정선만 출처 약칭((거돌)·(평단)·(단타)·(스윙))으로 표시 · #5509 수동 체결 (수동) 기준선 삭제",
+              glb["pr"] == 124 and len(glb["labels"]) == 4
+              and all(any(nd in t for t in glb["labels"]) for nd in ("(거돌)", "(평단)", "(단타)", "(스윙)"))
+              and not any("(수동)" in t for t in glb["labels"])
               and not any(x in t for t in glb["labels"] for x in ("익절)", "손절)", "%", "(상단)", "진입)")),
               str(glb)[:420])
         check("#6835·#6836 차트 우측 라벨 전략 표시 필터 연동 — 전략 체크박스에서 단타를 끄면 단타 타점 라벨이 사라지고 다시 켜면 돌아온다",
@@ -6447,24 +6448,27 @@ def t_ux_upgrade():
                                          {price: 21400, color: '#86bfa8', kind: 'avg', alias: '평단'},
                                          {price: 21400, color: '#f1f5f9', kind: 'buy', alias: '단타'}]);
             const lay = chartAxisLabelLayout([{y: 100}, {y: 102}, {y: 104}], [], 10, 400, 20);
+            const manualFillGuide = guideLabels.some(l => (l.items || []).some(it => it.kind === 'buy' && it.strategy === 'manual'));
             return {labels, ys, minGap, inCanvas, merged, buyNear, sellNear, pendItem, pendText: pendLb.text || '', pendY: pendLb.y || 0,
+                    manualFillGuide,
                     guideDash, nearTimer, farTimer, sellNear2, sellTimer, sellFarTimer, guideLabels, guideLineAtRaw, labelXOk,
                     triOk, triLeftOk, triCount: triDirs.length, orderOk, triGapOk, plotRight, horizLong: horizLong.map(h => h.y).slice(0, 20),
                     guideColors: [..._gc],
                     helperMerge: hg.length === 1 ? hg[0].suffix : '', lay};
         })()""")
-        check("#6835·#6836·#6839 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·거돌' 통합 · 출처 약칭(단타·스윙·수동) · 미체결(수동) 예정선 · 겹치면 최소 20px 세로 오프셋 · 금액 +14px · 앞 삼각형(◂) · 가격 순서 유지 · 가로 점선 0",
+        check("#6835·#6836·#6839 + #5551·#5555·#5681·#5682 차트 우측 라벨 — 같은 가격은 '평단·거돌' 통합 · 출처 약칭(단타·스윙·수동) · 미체결(수동) 예정선 유지 · #5509 수동 체결 (수동) 기준선 삭제 · 겹치면 최소 20px 세로 오프셋 · 금액 +14px · 앞 삼각형(◂) · 가격 순서 유지 · 가로 점선 0",
               glb2["minGap"] >= 20 and glb2["inCanvas"]
               and any("평단·거돌" in t for t in glb2["labels"])
               and any("(단타)" in t for t in glb2["labels"])
               and any("(스윙)" in t for t in glb2["labels"])
               and any("(수동)" in t for t in glb2["labels"])
+              and not glb2["manualFillGuide"]
               and glb2["pendItem"].get("title") == "매수 예정선 · 미체결"
               and glb2["pendItem"].get("full") == "수동 매수" and glb2["pendItem"].get("cond") == "수동 지정가"
               and glb2["helperMerge"] == "평단·거돌·단타"
               and glb2["lay"] == [100, 120, 140]
               and glb2["labelXOk"] and glb2["triOk"] and glb2["triLeftOk"] and glb2["orderOk"] and glb2["triGapOk"],
-              str({k: glb2[k] for k in ("minGap", "labelXOk", "triOk", "triLeftOk", "triCount", "orderOk", "triGapOk", "plotRight", "guideLabels")})[:420])
+              str({k: glb2[k] for k in ("minGap", "labelXOk", "triOk", "triLeftOk", "triCount", "orderOk", "triGapOk", "plotRight", "guideLabels", "manualFillGuide")})[:420])
         check("#6835·#6836·#6839 + #4603~#4605·#4611 차트 우측 라벨 — 기준 가로 점선 없음 · 타점 1% 근접 반짝임(매수 #ffe6a8 · 매도 #ff8f9a · alpha 0.55~1.0) · 벗어나면 타이머 정리",
               glb2["guideLineAtRaw"] is False and glb2["guideDash"] == 0
               and glb2["nearTimer"] is True and glb2["farTimer"] is False
@@ -7473,6 +7477,9 @@ def t_ux_upgrade():
             const geom = i => { const bg = g.bodyGeom(i); return {cx: bg.cx, bx0: bg.x0, w: bg.w, bx1: bg.x0 + bg.w}; };
             const clampY = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
             const G1 = geom(vi), G2 = geom(v2), G3 = geom(v3);
+            /* #5494~#5495: 한 봉에서 여러 체결이 있으면 삼각형 높이·가격표 = 수량 가중 평균가(qty 없으면 단순 평균) */
+            const avgBuy1 = (bars[k].l + bars[k].c + bars[k].l) / 3;
+            const avgSell1 = (bars[k].h + bars[k].h * 0.99 + bars[k].h * 0.98) / 3;
             const MK = ['#f1f5f9', '#5c9dff', '#ef4444'];
             const mkStrokes = () => strokes.filter(o => MK.includes(o.col));
             const mkArrows = () => mkStrokes().filter(o => o.pts.length === 3).map(o => { const dir = o.col === '#f1f5f9' ? 1 : -1;
@@ -7486,7 +7493,7 @@ def t_ux_upgrade():
             const dotFills = fills.filter(o => MK.includes(o.col) && o.pts.length < 3).length;
             const baseArrows = mkArrows();
             // 기대 자리 (#4266): 봉 왼쪽 = 매수 ▸ · 봉 오른쪽 = 매도 ◂ — 체결가가 꼬리(저가·고가)든 몸통이든 몸통 바깥 좌/우 고정
-            const buy1 = {x: G1.bx0 - 1.25, y: clampY(b.l)}, sell1 = {x: G1.bx1 + 1.25, y: clampY(b.h)};
+            const buy1 = {x: G1.bx0 - 1.25, y: clampY(avgBuy1)}, sell1 = {x: G1.bx1 + 1.25, y: clampY(avgSell1)};
             const buy2 = {x: G2.bx0 - 1.25, y: clampY(mid2)}, sell3 = {x: G3.bx1 + 1.25, y: clampY(b3.h)};
             const near = (a, t) => Math.abs(a.tipX - t.x) <= 0.6 && Math.abs(a.tipY - t.y) <= 0.8;
             const aBuy1 = baseArrows.find(a => a.dir > 0 && near(a, buy1));
@@ -7574,18 +7581,19 @@ def t_ux_upgrade():
                     pUnchecked: pUnchecked.length,
                     sellHit: !!(hs && hs.side === 'sell'), buyHit: !!(hb && hb.side === 'buy'),
                     sellRows, buyRows, sellTxt: sellTxt.slice(0, 500), buyTxt: buyTxt.slice(0, 400),
-                    pHover, pBuyHover, priceSellTxt: priceTxtOf(b.h), priceBuyTxt: priceTxtOf(b.l),
+                    pHover, pBuyHover, priceSellTxt: priceTxtOf(avgSell1), priceBuyTxt: priceTxtOf(avgBuy1),
                     hoverSellX: Math.round(sell1.x + cw + 3), hoverBuyX: Math.round(buy1.x - cw - 3),
                     hotSellAl: hotArrow ? hotArrow.al : null, hotBuyAl: buyHotArrow ? buyHotArrow.al : null,
                     coolAl: baseArrows.length ? baseArrows[0].al : null,
                     sellRing: ringStrokes.length, pulseTimer, pulseAfter,
                     ckOn, pChecked, pCheckedHover, pCheckedBuyHover,
-                    cntSellChecked: cntTxt(pChecked, b.h), cntBuyChecked: cntTxt(pChecked, b.l),
+                    cntSellChecked: cntTxt(pChecked, avgSell1), cntBuyChecked: cntTxt(pChecked, avgBuy1),
                     cntBuy2Checked: cntTxt(pChecked, mid2), cntSell3Checked: cntTxt(pChecked, b3.h),
-                    cntBuyHoverChecked: cntTxt(pCheckedBuyHover, b.l),
+                    cntBuyHoverChecked: cntTxt(pCheckedBuyHover, avgBuy1),
+                    avgBuyTxt: priceTxtOf(avgBuy1), avgSellTxt: priceTxtOf(avgSell1),
                     denseSlot, denseH, densePrice, denseLabels, denseArrowN: denseArrows.length, leg};
         })()""")
-        check("#4266·#5641 차트 타점 화살표(▸/◂) — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 채운 삼각형 4개(봉+방향당 1개 · 3점 path) · 봉 왼쪽 매수 bx0-1.25·봉 오른쪽 매도 bx1+1.25(꼬리 체결도 몸통 바깥 고정) · 높이=첫 체결가 · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
+        check("#4266·#5641 차트 타점 화살표(▸/◂) — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 채운 삼각형 4개(봉+방향당 1개 · 3점 path) · 봉 왼쪽 매수 bx0-1.25·봉 오른쪽 매도 bx1+1.25(꼬리 체결도 몸통 바깥 고정) · 높이=해당 봉 방향 수량 가중 평균가(#5494~#5495) · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
               mkz["dashedMk"] == 0 and mkz["dotArcs"] == 0 and mkz["dotFills"] == 0 and mkz["arrows"] == 4
               and mkz["aBuy1"] and mkz["aSell1"] and mkz["aBuy2"] and mkz["aSell3"]
               and mkz["buy1Col"] == "#f1f5f9" and mkz["buy2Col"] == "#f1f5f9"
@@ -7597,13 +7605,15 @@ def t_ux_upgrade():
               and mkz["arrowH"] is not None and 8.0 <= mkz["arrowH"] <= 13.0 and mkz["arrowW"] is not None and 6.5 <= mkz["arrowW"] <= 8.5
               and mkz["sLabels"].count("손절 외 2") == 1 and mkz["sLabels"].count("익절") == 1 and len(mkz["sLabels"]) == 2 and not mkz["overlap"],
               str(mkz)[:400])
-        check("#5641·#5644 꺾쇠 호버 — 정보박스에 매도 3건(09:35·09:36·09:37)·매수 3건(09:31·09:32·09:33) 전부 · 호버된 꺾쇠 자체 반짝임(밝기 0.55·흰 링·타이머, 호버 끝나면 정리) · 매도 라벨은 캔들 고가(꼬리) 위",
+        check("#5641·#5644 꺾쇠 호버 — 정보박스에 매도 3건(09:35·09:36·09:37)·매수 3건(09:31·09:32·09:33) 전부 · 배지에 해당 봉 평균가·건수·총수량(#5494~#5495) · 호버된 꺾쇠 자체 반짝임(밝기 0.55·흰 링·타이머, 호버 끝나면 정리) · 매도 라벨은 캔들 고가(꼬리) 위",
               mkz["lblAboveWick"] and mkz["sellHit"] and mkz["buyHit"]
               and mkz["sellRows"] == 3 and mkz["buyRows"] == 3
               and "09:35" in mkz["sellTxt"] and "09:36" in mkz["sellTxt"] and "09:37" in mkz["sellTxt"]
               and "손절" in mkz["sellTxt"] and "익절" in mkz["sellTxt"]
               and "09:31" in mkz["buyTxt"] and "09:32" in mkz["buyTxt"] and "09:33" in mkz["buyTxt"]
               and "매수 3건" in mkz["buyTxt"] and "매도 3건" in mkz["sellTxt"]
+              and ("평균 " + mkz["avgBuyTxt"]) in mkz["buyTxt"] and ("평균 " + mkz["avgSellTxt"]) in mkz["sellTxt"]
+              and "총 3주" in mkz["buyTxt"] and "총 3주" in mkz["sellTxt"]
               and mkz["hotSellAl"] is not None and abs(mkz["hotSellAl"] - 0.55) <= 0.05
               and mkz["hotBuyAl"] is not None and abs(mkz["hotBuyAl"] - 0.55) <= 0.05
               and mkz["coolAl"] is not None and mkz["coolAl"] >= 0.95

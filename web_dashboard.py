@@ -19381,6 +19381,19 @@ function chGuideFullName(it){
   if (st === "manual") return String((it && it.side) || "buy") === "sell" ? "수동 매도" : "수동 매수";
   return st === "scalp" ? "단타" : "스윙";
 }
+/* #5494~#5495: 한 봉 + 방향(매수/매도) 체결 건의 수량 가중 평균가 — 흰 삼각형(매수)·매도 삼각형과 가격표·툴팁이 같은 평단가를 쓴다.
+   qty 가 없거나 합이 0이면 단순 평균, 가격이 하나도 없으면 0. */
+function chMkAvgPrice(items){
+  const arr = items || [];
+  let tq = 0, amt = 0;
+  arr.forEach(it => { const p = Number(it && it.price) || 0, q = Number(it && it.qty) || 0; if (p > 0 && q > 0){ tq += q; amt += p * q; } });
+  if (tq > 0) return amt / tq;
+  const ps = arr.map(it => Number(it && it.price) || 0).filter(p => p > 0);
+  return ps.length ? (ps.reduce((a, b) => a + b, 0) / ps.length) : 0;
+}
+function chMkTotalQty(items){
+  return (items || []).reduce((s, it) => s + Math.max(0, Number(it && it.qty) || 0), 0);
+}
 function guideHitTest(mx, my){
   const g = CH._geom; if (!g || !g.guideLabels || !g.guideLabels.length) return null;
   const axisX0 = g.panM.x + g.panM.w;
@@ -19861,6 +19874,8 @@ function drawChart(opt){
   });
   _gRecent.forEach(it => {
     const isSell = it._side === "sell", alias = it._alias;
+    /* #5509: 우측 (수동) 기준선 삭제 — 마지막 수동 체결가("수동 매수가격")를 따로 그리지 않고 (평단) 선만 유지한다. 미체결 주문 예정선은 그대로. */
+    if (alias === "수동") return;
     const sellLbl = (typeof sellMarkerLabel === "function") ? sellMarkerLabel(it) : "매도";
     const isTp = isSell && sellLbl === "익절";
     const col = isSell ? (isTp ? "#ef4444" : "#5c9dff") : "#f1f5f9";
@@ -20105,6 +20120,9 @@ function drawChart(opt){
   [mkGroups.buy, mkGroups.sell].forEach(mp => mp.forEach(grp => {
     grp.items.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
     grp.primary = grp.items[0];
+    grp.avgPrice = chMkAvgPrice(grp.items);   /* #5494~#5495: 삼각형 높이·가격표 = 해당 봉 방향 체결 수량 가중 평균가 */
+    grp.totalQty = chMkTotalQty(grp.items);
+    grp.count = grp.items.length;
   }));
   const mkX = grp => X(grp.i);
   // #4266: 화살표 자리 — 봉 왼쪽 = 매수 ▸ · 봉 오른쪽 = 매도 ◂ 로 고정.
@@ -20112,7 +20130,7 @@ function drawChart(opt){
   const MK_GAP = 1.25;
   const mkArrowXY = grp => {
     const bg = bodyGeom(grp.i), b = bars[grp.i], pm = grp.primary;
-    const p = (pm && pm.price && pm.price > 0) ? pm.price : (grp.side === "buy" ? b.l : b.h);
+    const p = (grp.avgPrice > 0) ? grp.avgPrice : ((pm && pm.price && pm.price > 0) ? pm.price : (grp.side === "buy" ? b.l : b.h));
     const y = Math.max(panM.y + 5, Math.min(panM.y + panM.h - 5, Y(p)));
     const dir = grp.side === "buy" ? 1 : -1;
     const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;
@@ -20146,7 +20164,7 @@ function drawChart(opt){
   };
   const mkTagBoxes = [];   // 매도 라벨·화살표·상시 가격표 자리 기록 — 겹치면 건너뛴다 (#5355·#5540·#4266)
   const mkPriceTxt = grp => {
-    const p = grp.primary ? Number(grp.primary.price || 0) : 0;
+    const p = (grp.avgPrice > 0) ? grp.avgPrice : (grp.primary ? Number(grp.primary.price || 0) : 0);
     return (p > 0 && isFinite(p)) ? (px(Math.round(p)) + "원") : "";
   };
   const mkPriceJobs = [];   // [grp, ap, alpha, force] — 매도 라벨·화살표를 다 그린 뒤 한 번에 그린다
@@ -20675,7 +20693,11 @@ function chMarkerPointHtml(h){
   const rows = chMarkerPointRows(h);
   if (!rows.length) return "";
   const sideWord = h.side === "sell" ? "매도" : "매수";
-  return `<span class="ch-trades mk-point"><span class="ch-tr-badge">${sideWord} ${rows.length}건</span>${rows.map(chMarkerLineHtml).join("")}</span>`;
+  /* #5494~#5495: 삼각형 높이와 같은 해당 봉 방향 가중 평균가·건수·총수량을 배지에 일관되게 표시 */
+  const avg = chMkAvgPrice(rows), tq = chMkTotalQty(rows);
+  return `<span class="ch-trades mk-point"><span class="ch-tr-badge">${sideWord} ${rows.length}건` +
+    (avg > 0 ? ` · 평균 ${px(Math.round(avg))}원` : "") + ` · 총 ${px(Math.round(tq))}주</span>` +
+    rows.map(chMarkerLineHtml).join("") + `</span>`;
 }
 /* #4251 3번: 좌상단 호버 요약 카드(#chHover)가 보이거나 사라지면 주문선 라벨을 카드 자리를 피해 다시 배치한다 */
 function chHoverRelayoutOrderTags(){
@@ -20758,7 +20780,9 @@ function markerHitTest(mx, my){
       grp.forEach((items, i) => {
         items.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
         const pm = items[0], b = bars[i];
-        const p = (pm.price && pm.price > 0) ? pm.price : (side === "buy" ? b.l : b.h);
+        /* #5494~#5495: 화살표 높이·툴팁 기준 = 해당 봉 방향 체결의 수량 가중 평균가(첫 체결가 아님) */
+        const avg = chMkAvgPrice(items);
+        const p = (avg > 0) ? avg : ((pm.price && pm.price > 0) ? pm.price : (side === "buy" ? b.l : b.h));
         const y = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(p)));
         const cx = Math.floor(g.xFor(i)) + 0.5;
         const bx0 = Math.round(cx - bwf / 2), bx1 = bx0 + bwf;
@@ -20766,7 +20790,9 @@ function markerHitTest(mx, my){
         const midX = tip - dir * cw * 0.5;   // 화살표 가운데
         if (Math.abs(mx - midX) > hitPadX || Math.abs(my - y) > hitPadY) return;
         const dist = Math.abs(my - y) * 10 + Math.abs(mx - midX);
-        if (dist < bd){ bd = dist; best = Object.assign({side, kind: k, mode: m, _x: midX, _y: y, idx: i}, pm); }
+        const avgTxt = (avg > 0) ? avg : pm.price;
+        if (dist < bd){ bd = dist; best = Object.assign({side, kind: k, mode: m, _x: midX, _y: y, idx: i,
+            _count: items.length, _totalQty: chMkTotalQty(items), _avgPrice: avg}, pm, {price: avgTxt}); }
       });
     });
   });
