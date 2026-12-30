@@ -229,6 +229,14 @@ def _make_chart_bars(n=220, base=25600):
 
 
 def _start_server(ob_price=10000, with_bars=False, bar_base=None, quote=None):
+    # #5953: 테스트 시계 고정 — 실제 시각이 20:00 KST 이후여도 기존 주문선 테스트(매수 [초안] 생성·유지)가
+    #   시각 때문에 흔들리지 않도록 기본 KST 시계를 2026-12-30 12:00(장중)로 고정한다.
+    #   #5953 시나리오 테스트는 ChartOrderLines._setNow(ms) 로 직접 주입한다. (테스트 하네스에서만 주입)
+    if "_setNow: function(v){" in wd.HTML and "__colTestClockPin" not in wd.HTML:
+        _pin = ('<script id="__colTestClockPin">try { if (typeof ChartOrderLines !== "undefined" && ChartOrderLines._setNow) '
+                'ChartOrderLines._setNow(Date.UTC(2026, 11, 30, 3, 0, 0)); } catch(e) {}</script>')
+        _idx = wd.HTML.rfind("</body>")
+        wd.HTML = (wd.HTML[:_idx] + _pin + wd.HTML[_idx:]) if _idx >= 0 else (wd.HTML + _pin)
     run_dir = os.path.join(WORK, "run")
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir, exist_ok=True)
@@ -5991,9 +5999,14 @@ def t15_orderline_multiselect_4719():
               and "S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */" in js
               and "if (S.selected.length) S.selected = S.selected.filter(id => list.some(x => x.id === id));" in js
               and "if (!d.moved){" in js and 'if (ev && ev.type !== "pointercancel") toggleSelect(d.id);' in js, "")
-        check("#4719 정적 — 선택 강조(금색 테두리·글로우·col-line 2px·✓ 체크 ::before·aria-pressed) · 선택 안내 띠(col-selbar) · 손절 가드 유지(isSlPlan → blocked · 요약에 SL_GUARD_MSG)",
-              ".col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;box-shadow:0 0 0 1px rgba(255,209,102,.85),0 0 12px rgba(255,209,102,.55)" in css
-              and ".col-item.col-selected .col-line{border-top-width:2px;border-top-style:solid;border-top-color:#ffd166" in css
+        check("#4719·#5947 정적 — 선택 강조(1px 굵기·선 종류 유지 · 노란색 색상만 · 형광 glow box-shadow 제거 · ✓ 체크 ::before·aria-pressed) · 선택 안내 띠(col-selbar) · 손절 가드 유지(isSlPlan → blocked · 요약에 SL_GUARD_MSG)",
+              ".col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;background:linear-gradient(90deg,rgba(255,209,102,.16),rgba(13,17,23,.95) 66%)}" in css
+              and ".col-item.col-selected .col-line{border-top-color:#ffd166}" in css
+              and "col-item.col-selected .col-line{border-top-width" not in css
+              and "col-item.col-selected .col-line{border-top-style" not in css
+              and "col-selected .col-tag{border-color:#ffd166;color:#fff8e1;box-shadow" not in css
+              and "col-selected .col-line{" in css and "box-shadow" not in css.split("col-item.col-selected .col-line{")[1].split("}")[0]
+              and ".col-selbar{" in css and "rgba(255,209,102,.35)" not in css
               and '.col-item.col-selected .col-selchk::before{content:"✓"}' in css
               and ".col-selbar.on{display:flex}" in css
               and 'class="col-tag" role="button" aria-pressed="false"' in js
@@ -6063,7 +6076,9 @@ def t15_orderline_multiselect_4719():
                 const tag = it.querySelector('.col-tag'), line = it.querySelector('.col-line'), chk = it.querySelector('.col-selchk');
                 return {id: it.dataset.id, cls: it.className, sel: it.classList.contains('col-selected'),
                         aria: tag.getAttribute('aria-pressed'), border: getComputedStyle(tag).borderTopColor,
-                        lw: getComputedStyle(line).borderTopWidth,
+                        lw: getComputedStyle(line).borderTopWidth, lstyle: getComputedStyle(line).borderTopStyle,
+                        lineColor: getComputedStyle(line).borderTopColor, lineShadow: getComputedStyle(line).boxShadow,
+                        tagShadow: getComputedStyle(tag).boxShadow,
                         chkDisp: chk ? getComputedStyle(chk).display : '', chkContent: chk ? getComputedStyle(chk, '::before').content : '',
                         tagTxt: tag.innerText.replace(/\n/g, ' ').trim()};
               });
@@ -6105,9 +6120,11 @@ def t15_orderline_multiselect_4719():
         # 2) 라벨 박스 단순 클릭 → 다중 선택(token) · 금색 강조·✓·aria-pressed · 주문 0건
         st1 = _click_tag(ids[0])
         b1 = st1["bars"][0]
-        check("#4719 라벨 박스 단순 클릭 → 다중 선택 ON — selected=[선1] · col-selected 금색 테두리(rgb(255,209,102)) · ✓ 체크(::before) · aria-pressed=true · col-line 2px · 안내 띠 '일괄 선택 1개' · 주문 요청 0건",
+        check("#4719·#5947 라벨 박스 단순 클릭 → 다중 선택 ON — selected=[선1] · col-selected 금색 테두리(rgb(255,209,102)) · ✓ 체크(::before) · aria-pressed=true · col-line 1px 점선 유지(굵기 불변) · 노란색 색상만 변경 · 글로우(box-shadow) 0 · 안내 띠 '일괄 선택 1개' · 주문 요청 0건",
               st1["sel"] == [ids[0]] and b1["sel"] and b1["aria"] == "true"
-              and b1["border"] == "rgb(255, 209, 102)" and b1["lw"] == "2px"
+              and b1["border"] == "rgb(255, 209, 102)" and b1["lw"] == "1px" and b1["lstyle"] == "dashed"
+              and b1["lineColor"] == "rgb(255, 209, 102)"
+              and b1["lineShadow"] == "none" and b1["tagShadow"] == "none"
               and b1["chkDisp"] in ("flex", "inline-flex") and "✓" in (b1["chkContent"] or "")
               and st1["selbarOn"] and st1["selbarDisp"] == "flex" and "일괄 선택 1개" in st1["selbar"]
               and "선택 1개" in st1["toast"] and len(st1["calls"]) == 0
@@ -9103,6 +9120,355 @@ def t23_zero_holding_draft_cleanup_5922():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [24] #5947·#5948·#5950·#5953 주문선 1px 스타일 · 매수 [초안] 장 종료 자동 정리
+def t24_orderline_style_and_buy_eod_5947():
+    """#5947·#5948·#5950 주문·초안 선 1px(초안 점선/미체결 실선)·선택 시 색상만 노란색(굵기 유지·형광 glow 제거) · #5953 매수 [초안] 당일 장 종료(NXT 20:00)·날짜 변경 자동 정리."""
+    print("\n[24] #5947·#5948·#5950 1px 선(초안 점선/미체결 실선)·선택 노란색(굵기 유지·glow 0) · #5953 매수 [초안] 장 종료/날짜 변경 자동 정리")
+    try:
+        import chart_order_lines as col
+        js = col.order_lines_js()
+        css = col.order_lines_css()
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#5947)", False, f"{type(e).__name__}: {e}")
+        return
+    check("#5947·#5948·#5950 정적 — ○ [초안] 1px 점선(dashed) · ● 미체결 1px 실선(solid) · 수정 미체결도 실선 · 호버 시 선 종류 불변 · 선택 시 1px·선 종류 유지하고 노란색(#ffd166) 색상만(굵기/스타일 변경·box-shadow 없음) · 라벨 박스·안내 띠 형광 glow 제거",
+          ".col-line{position:absolute;left:0;right:0;top:0;height:0;border-top:1px dashed rgba(212,144,156,.88);pointer-events:none}" in css
+          and ".col-item.col-pending .col-line{border-top-style:solid}" in css
+          and ".col-item.mod .col-line{border-top-color:#e5c07b}" in css
+          and ".col-item.mod .col-line{border-top-style:dashed" not in css
+          and ".col-item.open .col-line" not in css
+          and ".col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;background:linear-gradient(90deg,rgba(255,209,102,.16),rgba(13,17,23,.95) 66%)}" in css
+          and ".col-item.col-selected .col-line{border-top-color:#ffd166}" in css
+          and "col-item.col-selected .col-line{border-top-width" not in css
+          and "col-item.col-selected .col-line{border-top-style" not in css
+          and "box-shadow" not in css.split("col-item.col-selected .col-line{")[1].split("}")[0]
+          and "col-selected .col-tag{border-color:#ffd166;color:#fff8e1;box-shadow" not in css
+          and "rgba(255,209,102,.35)" not in css          # col-selbar 노란 glow 제거
+          and "shadowBlur" not in js and "filter:drop-shadow" not in css,
+          "")
+    check("#5953 정적 — 초안 생성 시각(createdAt·createdDate KST) 기록·저장·복원(메타 없는 기존 저장분은 확인 시점 날짜 부여) · reconcileBuyDraftsEod(오늘>createdDate 또는 오늘==createdDate && KST >= 20:00 → 매수 초안만 제거 · rebuild→saveDrafts · broadcast) · fillQuickOptions/sync/reloadFromPeers 훅 · 테스트 시계 주입(_setNow)",
+          "const BUY_EOD_MINUTES = 20 * 60;" in js
+          and "createdAt: t0, createdDate: kstDateStr(t0)" in js
+          and "createdAt: Number(d.createdAt) || 0, createdDate: String(d.createdDate || \"\")" in js
+          and "if (!(isFinite(caMs) && caMs > 0)) caMs = nowMs();" in js
+          and "function reconcileBuyDraftsEod(){" in js
+          and "if (kindNorm(d.kind, d.side) !== \"buy\") return false;" in js
+          and "if (today > cd) return true;" in js
+          and "if (today === cd && kp.minutes >= BUY_EOD_MINUTES) return true;" in js
+          and "if (ids.indexOf(S.active) >= 0) S.active = \"\";" in js
+          and "broadcastOrderLines(\"draft\", {reason: \"buy-eod\"});" in js
+          and js.count("reconcileBuyDraftsEod()") >= 4
+          and "_reconcileBuyEod: reconcileBuyDraftsEod" in js
+          and "_setNow: function(v){" in js
+          and "createdAt: d.createdAt, createdDate: d.createdDate" in js,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#5947)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#5947)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    # #5922 간섭 방지: 보유 100주 시드(매도·익절·손절 초안 유지) — #5953 은 매수 초안만 정리
+    import sqlite3
+    sdb = wd.db_path_for(run_dir, "dry")
+    con = sqlite3.connect(sdb)
+    try:
+        con.executescript(wd.SCHEMA_SQL)
+        con.execute("DELETE FROM positions WHERE code='005930'")
+        con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("005930", "테스트", 100, 25000, "20261201", 25600, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+        con.commit()
+    finally:
+        con.close()
+    from datetime import datetime, timedelta, timezone
+    KST = timezone(timedelta(hours=9))
+
+    def kms(y, mo, d, h, mi=0):
+        return int(datetime(y, mo, d, h, mi, tzinfo=KST).timestamp() * 1000)
+
+    p = None; b = None; ctx = None; pop = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("main:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("localStorage.removeItem('kisDashOrderLineDrafts');")
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.7)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry' && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 100)", timeout=15000)
+        time.sleep(0.4)
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+
+        # 1) 매수·매도 [초안](○ 1px 점선) + 가상 지정가 매수 미체결(● 1px 실선) 한 화면에
+        for _sel, _val in (("chartQuickSel_buy", "-1.0"), ("chartQuickSel_sell", "1.0")):
+            pg.select_option("#" + _sel, value=_val)
+            time.sleep(0.3)
+        pg.evaluate("sendOrder({mode:'dry', code:'005930', side:'buy', type:'limit', qty:10, price:10000}, '테스트')")
+        try:
+            pg.wait_for_function("ChartOrderLines.drafts().length === 2 && ChartOrderLines.pending().length === 1", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        st0 = pg.evaluate(r"""(() => {
+            const inf = it => { if (!it) return null; const line = it.querySelector('.col-line'), tag = it.querySelector('.col-tag');
+              const cl = getComputedStyle(line), ct = getComputedStyle(tag);
+              return {cls: it.className, lw: cl.borderTopWidth, ls: cl.borderTopStyle, lc: cl.borderTopColor,
+                      lineShadow: cl.boxShadow, lineFilter: cl.filter, tagShadow: ct.boxShadow, tagFilter: ct.filter,
+                      tagBorder: ct.borderTopColor, tagBg: ct.backgroundImage, id: it.dataset.id}; };
+            const d = [...document.querySelectorAll('#chartOrderLines .col-item.col-draft')];
+            const pd = document.querySelector('#chartOrderLines .col-item.col-pending');
+            return {drafts: d.map(inf), pending: inf(pd), ds: ChartOrderLines.drafts()};
+        })()""")
+        buy_row = next((x for x in st0["ds"] if x["kind"] == "buy"), None)
+        sell_row = next((x for x in st0["ds"] if x["kind"] == "sell"), None)
+        buy_dom = next((x for x in st0["drafts"] if "kind-buy" in x["cls"]), None)
+        check("#5947 준비 — 1440 본문 차트에 매수·매도 [초안](점선) + 가상 매수 미체결(실선) 1건 동시 표시",
+              len(st0["drafts"]) == 2 and buy_dom is not None and sell_row is not None
+              and st0["pending"] is not None and len(st0["ds"]) == 2,
+              str({"n": len(st0["drafts"]), "pending": bool(st0["pending"])})[:240])
+        check("#5947 비선택 — ○ [초안] 선 = 1px 점선(dashed, rgba(212,144,156,.88)) · ● 미체결 선 = 1px 실선(solid) · 형광 glow(box-shadow/filter) 0",
+              bool(buy_dom) and buy_dom["lw"] == "1px" and buy_dom["ls"] == "dashed"
+              and buy_dom["lc"] == "rgba(212, 144, 156, 0.88)"
+              and buy_dom["lineShadow"] == "none" and buy_dom["lineFilter"] == "none"
+              and st0["pending"]["lw"] == "1px" and st0["pending"]["ls"] == "solid"
+              and st0["pending"]["lineShadow"] == "none" and st0["pending"]["lineFilter"] == "none",
+              str({"draft": buy_dom, "pending": st0["pending"]})[:420])
+
+        # 2) 단일 선택(초안 1개) — 1px 점선 유지 · 색상만 노란색(#ffd166) · 굵기/스타일 변화 0 · 글로우 0 · 라벨 박스 은은한 톤 강조
+        pg.evaluate("(id) => ChartOrderLines._toggleSelect(id)", buy_row["id"])
+        time.sleep(0.35)
+        st1 = pg.evaluate(r"""(() => {
+            const inf = it => { if (!it) return null; const line = it.querySelector('.col-line'), tag = it.querySelector('.col-tag');
+              const cl = getComputedStyle(line), ct = getComputedStyle(tag);
+              return {cls: it.className, sel: it.classList.contains('col-selected'), lw: cl.borderTopWidth, ls: cl.borderTopStyle,
+                      lc: cl.borderTopColor, lineShadow: cl.boxShadow, lineFilter: cl.filter, tagShadow: ct.boxShadow,
+                      tagFilter: ct.filter, tagBorder: ct.borderTopColor, tagBg: ct.backgroundImage, id: it.dataset.id}; };
+            return {sel: ChartOrderLines.selected(),
+                    buy: inf(document.querySelector('#chartOrderLines .col-item.col-draft.kind-buy')),
+                    sell: inf(document.querySelector('#chartOrderLines .col-item.col-draft.kind-sell')),
+                    pending: inf(document.querySelector('#chartOrderLines .col-item.col-pending'))};
+        })()""")
+        b1 = st1["buy"]
+        check("#5947·#5948·#5950 단일 선택 — 초안 선은 1px 점선 그대로(굵기·스타일 불변, 2px/실선 아님) · 노란색(#ffd166) 색상만 변경 · 선 glow(box-shadow) 없음 · 라벨 박스 노란 테두리 + 은은한 배경(형광 box-shadow 0, filter none)",
+              st1["sel"] == [buy_row["id"]] and b1 and b1["sel"]
+              and b1["lw"] == "1px" and b1["ls"] == "dashed" and b1["lc"] == "rgb(255, 209, 102)"
+              and b1["lineShadow"] == "none" and b1["lineFilter"] == "none"
+              and b1["tagShadow"] == "none" and b1["tagFilter"] == "none" and b1["tagBorder"] == "rgb(255, 209, 102)"
+              and "rgba(255, 209, 102, 0.16)" in (b1["tagBg"] or "")
+              and not st1["sell"]["sel"] and st1["sell"]["ls"] == "dashed" and st1["sell"]["lw"] == "1px"
+              and st1["sell"]["lc"] == "rgba(127, 182, 255, 0.88)"
+              and not st1["pending"]["sel"] and st1["pending"]["ls"] == "solid",
+              str(b1)[:420])
+
+        # 3) 다중 선택(초안 + 미체결) — 둘 다 1px 유지 · 초안은 점선/미체결은 실선 유지 · 둘 다 노란색만(글로우 0)
+        pg.evaluate("(id) => ChartOrderLines._toggleSelect(id)", st0["pending"]["id"])
+        time.sleep(0.35)
+        st2 = pg.evaluate(r"""(() => {
+            const inf = it => { if (!it) return null; const line = it.querySelector('.col-line'), tag = it.querySelector('.col-tag');
+              const cl = getComputedStyle(line), ct = getComputedStyle(tag);
+              return {sel: it.classList.contains('col-selected'), lw: cl.borderTopWidth, ls: cl.borderTopStyle,
+                      lc: cl.borderTopColor, lineShadow: cl.boxShadow, lineFilter: cl.filter,
+                      tagShadow: ct.boxShadow, tagFilter: ct.filter, tagBorder: ct.borderTopColor}; };
+            return {sel: ChartOrderLines.selected(),
+                    buy: inf(document.querySelector('#chartOrderLines .col-item.col-draft.kind-buy')),
+                    pending: inf(document.querySelector('#chartOrderLines .col-item.col-pending')),
+                    bar: (() => { const sb = document.getElementById('chartOrderSelBar'); return sb ? {on: sb.classList.contains('on'), txt: sb.innerText.replace(/\s+/g, ' ').trim(), shadow: getComputedStyle(sb).boxShadow} : null; })()};
+        })()""")
+        check("#5947·#5948·#5950 다중 선택 — 초안(1px 점선)·미체결(1px 실선) 모두 굵기·선 종류 그대로 두고 노란색(#ffd166)만 · 선·라벨 글로우(box-shadow/filter) 0 · 안내 띠도 노란 glow 없음",
+              len(st2["sel"]) == 2 and st2["buy"]["sel"] and st2["pending"]["sel"]
+              and st2["buy"]["lw"] == "1px" and st2["buy"]["ls"] == "dashed" and st2["buy"]["lc"] == "rgb(255, 209, 102)"
+              and st2["pending"]["lw"] == "1px" and st2["pending"]["ls"] == "solid" and st2["pending"]["lc"] == "rgb(255, 209, 102)"
+              and st2["buy"]["lineShadow"] == "none" and st2["buy"]["tagShadow"] == "none" and st2["buy"]["lineFilter"] == "none"
+              and st2["pending"]["lineShadow"] == "none" and st2["pending"]["tagShadow"] == "none" and st2["pending"]["lineFilter"] == "none"
+              and st2["bar"] and st2["bar"]["on"] and st2["bar"]["shadow"] == "none" and "일괄 선택 2개" in st2["bar"]["txt"],
+              str(st2)[:460])
+        pg.evaluate("ChartOrderLines._clearSelection(true)")
+        time.sleep(0.25)
+
+        # 4) ?popout=chart 팝업도 동일 스타일 — 1px 점선/실선 · 단일·다중 선택 노란색만 · 글로우 0
+        pop = ctx.new_page()
+        pop.on("pageerror", lambda e: errs.append("popup:" + str(e)))
+        pop.goto(base + "/?popout=chart&code=005930&tf=D&mode=dry", wait_until="domcontentloaded")
+        try:
+            pop.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0 && typeof ChartOrderLines !== 'undefined'", timeout=20000)
+            pop.wait_for_function("ChartOrderLines.drafts().length === 2 && ChartOrderLines.pending().length === 1", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.6)
+        pinfo = pop.evaluate(r"""(() => {
+            const inf = it => { if (!it) return null; const line = it.querySelector('.col-line'), tag = it.querySelector('.col-tag');
+              const cl = getComputedStyle(line), ct = getComputedStyle(tag);
+              return {cls: it.className, lw: cl.borderTopWidth, ls: cl.borderTopStyle, lc: cl.borderTopColor,
+                      lineShadow: cl.boxShadow, tagShadow: ct.boxShadow, tagBg: ct.backgroundImage, id: it.dataset.id}; };
+            const buy = document.querySelector('#chartOrderLines .col-item.col-draft.kind-buy');
+            const pd = document.querySelector('#chartOrderLines .col-item.col-pending');
+            return {popout: document.body.classList.contains('chart-popout'), buy: inf(buy), pending: inf(pd)};
+        })()""")
+        if pinfo["buy"]:
+            pop.evaluate("(id) => ChartOrderLines._toggleSelect(id)", pinfo["buy"]["id"])
+            time.sleep(0.2)
+        if pinfo["pending"]:
+            pop.evaluate("(id) => ChartOrderLines._toggleSelect(id)", pinfo["pending"]["id"])
+            time.sleep(0.3)
+        pinfo2 = pop.evaluate(r"""(() => {
+            const inf = it => { if (!it) return null; const line = it.querySelector('.col-line'), tag = it.querySelector('.col-tag');
+              const cl = getComputedStyle(line), ct = getComputedStyle(tag);
+              return {sel: it.classList.contains('col-selected'), lw: cl.borderTopWidth, ls: cl.borderTopStyle,
+                      lc: cl.borderTopColor, lineShadow: cl.boxShadow, tagShadow: ct.boxShadow, tagFilter: ct.filter}; };
+            return {sel: ChartOrderLines.selected(),
+                    buy: inf(document.querySelector('#chartOrderLines .col-item.col-draft.kind-buy')),
+                    pending: inf(document.querySelector('#chartOrderLines .col-item.col-pending'))};
+        })()""")
+        check("?popout=chart 팝업 — 비선택 초안 1px 점선·미체결 1px 실선 · 다중 선택 시 둘 다 1px 유지(점선/실선 그대로) · 노란색 색상만 · 글로우(box-shadow/filter) 0",
+              pinfo["popout"] and bool(pinfo["buy"]) and bool(pinfo["pending"])
+              and pinfo["buy"]["lw"] == "1px" and pinfo["buy"]["ls"] == "dashed" and pinfo["buy"]["lineShadow"] == "none"
+              and pinfo["pending"]["lw"] == "1px" and pinfo["pending"]["ls"] == "solid" and pinfo["pending"]["lineShadow"] == "none"
+              and len(pinfo2["sel"]) == 2 and pinfo2["buy"]["sel"] and pinfo2["pending"]["sel"]
+              and pinfo2["buy"]["lw"] == "1px" and pinfo2["buy"]["ls"] == "dashed" and pinfo2["buy"]["lc"] == "rgb(255, 209, 102)"
+              and pinfo2["pending"]["lw"] == "1px" and pinfo2["pending"]["ls"] == "solid" and pinfo2["pending"]["lc"] == "rgb(255, 209, 102)"
+              and pinfo2["buy"]["lineShadow"] == "none" and pinfo2["buy"]["tagShadow"] == "none" and pinfo2["buy"]["tagFilter"] == "none"
+              and pinfo2["pending"]["lineShadow"] == "none" and pinfo2["pending"]["tagShadow"] == "none",
+              str({"before": pinfo, "after": pinfo2})[:460])
+        try:
+            pop.close()
+        except Exception:
+            pass
+        pop = None
+
+        # 5) #5953 — 매수 초안 생성 메타(createdDate·createdAt KST) 기록 확인
+        dmeta = pg.evaluate("ChartOrderLines.drafts().map(d => [d.kind, d.createdDate, d.createdAt])")
+        buy_meta = next((x for x in dmeta if x[0] == "buy"), None)
+        check("#5953 초안 생성 시각 기록 — 매수 [초안]에 KST createdDate(2026-12-30)·createdAt(주입 시계 12:00 KST) 저장",
+              buy_meta is not None and buy_meta[1] == "2026-12-30" and buy_meta[2] == kms(2026, 12, 30, 12, 0),
+              str(dmeta))
+
+        # 6) 같은 날 19:59 KST(장중) — 매수 초안 유지(삭제 0)
+        pg.evaluate("(ms) => ChartOrderLines._setNow(ms)", kms(2026, 12, 30, 19, 59))
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        time.sleep(0.4)
+        at1959 = pg.evaluate("(() => ({n: ChartOrderLines._reconcileBuyEod(), kinds: ChartOrderLines.drafts().map(d => d.kind).sort(), store: (JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}')['005930'] || []).map(x => x.kind).sort()}))()")
+        check("#5953 같은 날 20:00 이전(19:59 KST) — 매수 [초안] 유지(삭제 0 · 매수·매도 2개 그대로 · localStorage 유지)",
+              at1959["n"] == 0 and at1959["kinds"] == ["buy", "sell"] and at1959["store"] == ["buy", "sell"],
+              str(at1959)[:260])
+
+        # 7) 같은 날 20:00 KST — 매수 [초안]만 자동 제거 · 매도 [초안] 유지 · localStorage 에서도 제거 · 미체결 유지
+        pg.evaluate("(ms) => ChartOrderLines._setNow(ms)", kms(2026, 12, 30, 20, 0))
+        pg.evaluate("ChartOrderLines._fillQuick(true)")   # 자동 정리 훅 경유
+        try:
+            pg.wait_for_function("ChartOrderLines.drafts().length === 1 && ChartOrderLines.drafts()[0].kind === 'sell'", timeout=6000)
+        except Exception:
+            pass
+        time.sleep(0.3)
+        at2000 = pg.evaluate(r"""(() => ({
+            drafts: ChartOrderLines.drafts().map(d => [d.kind, d.side, d.price, d.qty]),
+            domDraft: [...document.querySelectorAll('#chartOrderLines .col-item.col-draft')].map(it => it.className),
+            store: (JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}')['005930'] || []).map(x => [x.kind, x.side]),
+            pending: ChartOrderLines.pending().length,
+            domPending: document.querySelectorAll('#chartOrderLines .col-item.col-pending').length
+        }))()""")
+        check("#5953 같은 날 20:00 KST(NXT 종료) — 매수 [초안] 자동 제거(1개) · 매도 [초안]은 유지 · DOM/라벨도 매도 1줄만 · localStorage(kisDashOrderLineDrafts)에서도 매수 제거 · 미체결은 그대로",
+              len(at2000["drafts"]) == 1 and at2000["drafts"][0][0] == "sell" and at2000["store"] == [["sell", "sell"]]
+              and len(at2000["domDraft"]) == 1 and "kind-sell" in at2000["domDraft"][0]
+              and at2000["pending"] == 1 and at2000["domPending"] == 1,
+              str(at2000)[:320])
+        sell_price = at2000["drafts"][0][2] if at2000["drafts"] else 0
+
+        # 8) 새로고침 후에도 정리된 매수 초안은 되살아나지 않음
+        pg.reload(wait_until="domcontentloaded")
+        try:
+            pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(1.2)
+        rel = pg.evaluate("(() => ({sym: CH.symbol, drafts: ChartOrderLines.drafts().map(d => [d.kind, d.side]), store: (JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}')['005930'] || []).map(x => [x.kind, x.side]), dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length}))()")
+        check("#5953 새로고침 후 — 정리된 매수 [초안]은 복원되지 않고 매도 [초안]만 남음(1개 · localStorage 도 매도만)",
+              rel["sym"] == "005930" and rel["drafts"] == [["sell", "sell"]] and rel["store"] == [["sell", "sell"]] and rel["dom"] == 1,
+              str(rel)[:260])
+
+        # 9) 날짜 변경 삭제 + 메타 없는 기존 저장분 안전 처리(오늘 날짜 부여로 오삭제 방지)
+        #   2026-12-31 09:00 KST: 저장소에 (a) 어제(12-30) 매수, (b) 오늘(12-31) 매수, (c) 메타 없는 매수, (d) 매도 를 넣고 복원
+        pg.evaluate("(ms) => ChartOrderLines._setNow(ms)", kms(2026, 12, 31, 9, 0))
+        _seed_js = r"""(() => {
+            const m = JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}');
+            const cur = Array.isArray(m['005930']) ? m['005930'].filter(x => x.kind === 'sell') : [];
+            cur.push({side:'buy', price:25000, qty:10, kind:'buy', pct:-1, pctWant:true, source:'quick', needOrder:true,
+                      createdAt: __YDAY_MS__, createdDate: '2026-12-30'});
+            cur.push({side:'buy', price:25100, qty:10, kind:'buy', pct:-1, pctWant:true, source:'quick', needOrder:true,
+                      createdAt: __TODAY_MS__, createdDate: '2026-12-31'});
+            cur.push({side:'buy', price:25200, qty:10, kind:'buy', pct:-1, pctWant:true, source:'quick', needOrder:true});
+            m['005930'] = cur; localStorage.setItem('kisDashOrderLineDrafts', JSON.stringify(m));
+            return cur.length;
+        })()"""
+        _seed_js = _seed_js.replace("__YDAY_MS__", str(kms(2026, 12, 30, 10, 0))).replace("__TODAY_MS__", str(kms(2026, 12, 31, 8, 30)))
+        pg.evaluate(_seed_js)
+        pg.evaluate("ChartOrderLines.reloadFromPeers('selftest')")
+        try:
+            pg.wait_for_function("ChartOrderLines.drafts().length === 3", timeout=6000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        day = pg.evaluate(r"""(() => ({
+            drafts: ChartOrderLines.drafts().map(d => [d.kind, d.price, d.createdDate, d.createdAt]),
+            store: (JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}')['005930'] || []).map(x => [x.kind, x.price, x.createdDate, x.createdAt])
+        }))()""")
+        legacy = next((x for x in day["drafts"] if x[1] == 25200), None)
+        last_yday = next((x for x in day["drafts"] if x[1] == 25000), None)
+        today_buy = next((x for x in day["drafts"] if x[1] == 25100), None)
+        store_prices = sorted(x[1] for x in day["store"])
+        legacy_store = next((x for x in day["store"] if x[1] == 25200), None)
+        check("#5953 날짜 변경(12-31 09:00 KST) — 어제(12-30) 매수 [초안] 삭제 · 오늘(12-31) 매수 [초안] 유지 · 메타 없는 기존 매수 저장분은 확인 시점(오늘 12-31 09:00) 날짜를 부여해 유지(오삭제 0) · 매도 [초안] 유지 · localStorage 반영",
+              len(day["drafts"]) == 3 and last_yday is None
+              and sorted(x[0] for x in day["drafts"]) == ["buy", "buy", "sell"]
+              and today_buy is not None and today_buy[2] == "2026-12-31"
+              and legacy is not None and legacy[2] == "2026-12-31" and legacy[3] == kms(2026, 12, 31, 9, 0)
+              and sell_price in store_prices and 25000 not in store_prices
+              and len(day["store"]) == 3 and legacy_store is not None and legacy_store[2] == "2026-12-31",
+              str(day)[:460])
+
+        # 10) 다음 날 20:00 KST — 오늘 부여된 매수(오늘 생성 + 메타 없던 저장분) 모두 제거 · 매도만 유지
+        pg.evaluate("(ms) => ChartOrderLines._setNow(ms)", kms(2026, 12, 31, 20, 0))
+        at2000d2 = pg.evaluate("(() => ({n: ChartOrderLines._reconcileBuyEod(), drafts: ChartOrderLines.drafts().map(d => [d.kind, d.price]), store: (JSON.parse(localStorage.getItem('kisDashOrderLineDrafts') || '{}')['005930'] || []).map(x => [x.kind, x.price])}))()")
+        check("#5953 다음 날(12-31) 20:00 KST — 오늘 생성 매수 [초안]과 메타 없던 매수 저장분 모두 자동 제거(2개) · 매도 [초안]만 유지 · localStorage 반영",
+              at2000d2["n"] == 2 and len(at2000d2["drafts"]) == 1 and at2000d2["drafts"][0][0] == "sell"
+              and at2000d2["store"] == [["sell", sell_price]],
+              str(at2000d2)[:300])
+        check("#5947·#5953 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #5947·#5953 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pop: pop.close()
+        except Exception: pass
+        try:
+            if ctx: ctx.close()
+        except Exception: pass
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -9133,6 +9499,7 @@ def main():
     t21_p0_orderlines_5700()
     t22_orderlines_symbol_switch_ref_5781()
     t23_zero_holding_draft_cleanup_5922()
+    t24_orderline_style_and_buy_eod_5947()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

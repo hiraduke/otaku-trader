@@ -47,6 +47,12 @@
     · 보유 > 0 → 0 전환 시 정리 · 0주 확정 상태로 처음 로드/종목 진입(새로고침 복원) 시 남아 있던 초안도 정리
     · state 미로딩(null)·모드 불일치·조회 실패·수량 비정상이면 미확인으로 보고 절대 삭제하지 않는다
     · 정리 결과는 localStorage(kisDashOrderLineDrafts)에서도 함께 제거되어 새로고침 후 되살아나지 않는다
+  · #5947·#5948·#5950(대표님 지시): 주문·초안 선 스타일 — ○ [초안] 1px 점선(dashed) · ● 미체결 1px 실선(solid) 고정.
+    단일·다중 선택 시에도 굵기 1px·선 종류는 그대로 두고 노란색(#ffd166)으로 색상만 바꾼다(두꺼운 노란 형광 glow·box-shadow 제거).
+    선택 라벨 박스도 형광 번짐 없이 배경·테두리 톤만 은은하게 강조한다(호버처럼).
+  · #5953(대표님 지시): 매수 [초안]은 생성 시각(createdAt·createdDate KST)을 기록하고, 당일 장 종료(NXT 20:00 KST) 이후이거나
+    날짜가 바뀌면 자동 정리한다 — 같은 날 20:00 이전에는 유지 · 메타 없는 기존 저장분은 확인 시점 날짜를 부여해 오삭제 방지 ·
+    localStorage(kisDashOrderLineDrafts)에도 반영되어 새로고침 후 복원되지 않는다.
 
 이 모듈은 서버측 상태를 따로 만들지 않는다 — 화면 DOM 오버레이(캔버스 위 div 레이어)라서
 기존 캔버스 드로잉 호출 횟수·팬/확대 드래그 로직을 건드리지 않는다.
@@ -130,10 +136,9 @@ _CSS = r"""
 .col-item.col-pending .col-badge::before{background:#ff9fb0;box-shadow:0 0 0 2px rgba(212,144,156,.30)}
 .col-item.sell.col-pending .col-badge{background:rgba(127,182,255,.20)}
 .col-item.sell.col-pending .col-badge::before{background:#86bcff;box-shadow:0 0 0 2px rgba(127,182,255,.30)}
-.col-item.mod .col-line{border-top-style:dashed;border-top-color:#e5c07b}
+.col-item.mod .col-line{border-top-color:#e5c07b}
 .col-item.mod .col-tag{border-color:rgba(229,192,123,.85);background:linear-gradient(90deg,rgba(229,192,123,.18),rgba(13,17,23,.92) 62%)}
 .col-item.open .col-tag{border-color:#dbe5f2;background:rgba(23,31,42,.98)}
-.col-item.open .col-line{border-top-style:solid}
 /* #5613·#5614(대표님 지시): 호버 플로팅 컨트롤 바(.col-bar) 제거 — 호버 시 포인터 우측 원형 [×](.col-qx)만 남긴다 */
 /* #5456·#5459~#5462: 라인 호버 시 마우스 포인터 우측 일정 거리(+14px)·라인 중앙에 뜨는 플로팅 [×] 취소 버튼 —
    근접한 위/아래 라인을 지나 호버 박스로 이동하지 않고 바로 취소할 수 있다. */
@@ -189,12 +194,13 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .col-item.kind-sl .col-badge{color:#ffc9b3}
 .col-item.kind-sl .col-badge::before{border-color:#ff8f6b}
 /* ===== #4719: 주문선·계획선 다중 선택 일괄 이동 — 라벨 박스 단순 클릭으로 선택 토글(✓·금색 강조) · 선택된 선을 끌면 같은 가격 폭으로 함께 이동 ===== */
-.col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;box-shadow:0 0 0 1px rgba(255,209,102,.85),0 0 12px rgba(255,209,102,.55);background:linear-gradient(90deg,rgba(255,209,102,.30),rgba(13,17,23,.95) 66%)}
-.col-item.col-selected .col-line{border-top-width:2px;border-top-style:solid;border-top-color:#ffd166;box-shadow:0 0 8px rgba(255,209,102,.75)}
+/* #5947·#5948·#5950: 선택 강조는 1px 굵기·선 종류(점선/실선)를 그대로 두고 노란색 색상만 바꾼다 — 형광 glow(box-shadow) 제거 · 라벨은 은은한 톤 강조 */
+.col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;background:linear-gradient(90deg,rgba(255,209,102,.16),rgba(13,17,23,.95) 66%)}
+.col-item.col-selected .col-line{border-top-color:#ffd166}
 .col-selchk{display:none;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;line-height:15px;flex:0 0 auto}
 .col-item.col-selected .col-selchk{display:inline-flex}
 .col-item.col-selected .col-selchk::before{content:"✓"}
-.col-selbar{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:9;align-items:center;gap:6px;max-width:calc(100% - 16px);padding:3px 10px;border:1px solid #ffd166;border-radius:4px;background:rgba(15,20,27,.95);box-shadow:0 0 12px rgba(255,209,102,.35);color:#ffe6a3;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.col-selbar{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:9;align-items:center;gap:6px;max-width:calc(100% - 16px);padding:3px 10px;border:1px solid #ffd166;border-radius:4px;background:rgba(15,20,27,.95);color:#ffe6a3;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .col-selbar.on{display:flex}
 .col-selbar b{color:#fff;font-variant-numeric:tabular-nums}
 .col-selbar .col-selbar-chk{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;flex:0 0 auto}
@@ -277,7 +283,22 @@ const ChartOrderLines = (function(){
     cancelling: {},                   /* #4258: 같은 주문번호 중복 취소 방지(요청 중) */
     selected: [],                     /* #4719: 다중 선택된 주문선·계획선 id — 라벨 박스 단순 클릭으로 토글, 선택된 선을 끌면 일괄 이동 */
     heldSeen: {}, zeroInit: {},       /* #5922: 모드|종목별 마지막 확정 보유 수량 · 0주 확정 초기 정리를 마친 키 */
+    nowFn: null,                      /* #5953: 테스트용 KST 시계 주입 훅(null 이면 Date.now()) — 새벽/장 종료 시각 검증 */
   };
+  /* #5947·#5948·#5950·#5953: KST(UTC+9) 날짜·분 유틸과 시계 훅 — 테스트에서 다른 날·다른 시각을 주입할 수 있다 */
+  const KST_OFF_MS = 9 * 60 * 60 * 1000;
+  const BUY_EOD_MINUTES = 20 * 60;    /* #5953: NXT 애프터마켓 종료 20:00 KST — 당일 매수 [초안] 자동 정리 기준 */
+  function nowMs(){
+    try { if (typeof S.nowFn === "function"){ const v = Number(S.nowFn()); if (isFinite(v) && v > 0) return v; } } catch(e){}
+    return Date.now();
+  }
+  function kstParts(ms){
+    const d = new Date((Number(ms) || 0) + KST_OFF_MS);
+    const p2 = x => String(x).padStart(2, "0");
+    return {date: d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate()),
+            minutes: d.getUTCHours() * 60 + d.getUTCMinutes()};
+  }
+  function kstDateStr(ms){ return kstParts(ms).date; }
 
   function D(id){ return document.getElementById(id); }
   function nextDraftId(){ S.draftSeq += 1; return "d" + S.draftSeq; }
@@ -287,10 +308,12 @@ const ChartOrderLines = (function(){
   }
   function addDraft(code, side, price, qty){
     const s = normSide(side);
+    const t0 = nowMs();               /* #5953: 초안 생성 시각(KST createdDate·createdAt) 기록 */
     const d = {id: nextDraftId(), code: String(code || "").toUpperCase(), side: s,
                price: Math.max(0, Math.round(Number(price) || 0)),
                qty: Math.max(0, Math.floor(Number(qty) || 0)),
-               kind: s, pct: null, pctWant: false, source: "book", needOrder: false};
+               kind: s, pct: null, pctWant: false, source: "book", needOrder: false,
+               createdAt: t0, createdDate: kstDateStr(t0)};
     S.drafts.push(d);
     return d;
   }
@@ -333,7 +356,8 @@ const ChartOrderLines = (function(){
         kind: kindNorm(d.kind, d.side),
         pct: (d.pct != null && isFinite(Number(d.pct))) ? Math.round(Number(d.pct) * 10000) / 10000 : null,
         pctWant: !!(d.pct != null || d.pctWant),
-        source: String(d.source || "book"), needOrder: !!d.needOrder
+        source: String(d.source || "book"), needOrder: !!d.needOrder,
+        createdAt: Number(d.createdAt) || 0, createdDate: String(d.createdDate || "")   /* #5953 */
       })).filter(d => d.price > 0 && d.qty > 0).slice(-40);
       const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */
       if (list.length) map[sym] = list; else delete map[sym];
@@ -354,10 +378,16 @@ const ChartOrderLines = (function(){
       if (!(price > 0) || !(qty > 0)) return;
       const side = normSide(o.side);
       const kind = (o.kind === "tp" || o.kind === "sl" || o.kind === "buy" || o.kind === "sell") ? o.kind : side;
+      /* #5953: 생성 시각 메타가 없는 기존 저장분은 확인 시점(오늘) 날짜를 부여해 오삭제를 막는다 */
+      let caMs = Number(o.createdAt);
+      if (!(isFinite(caMs) && caMs > 0)) caMs = nowMs();
+      const cdStr = (typeof o.createdDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.createdDate.trim()))
+                    ? o.createdDate.trim() : kstDateStr(caMs);
       out.push({id: nextDraftId(), code: symU, side: side, price: price, qty: qty, kind: kind,
                 pct: (o.pct != null && isFinite(Number(o.pct))) ? Number(o.pct) : null,
                 pctWant: !!(o.pctWant || (o.pct != null && isFinite(Number(o.pct)))),
-                source: String(o.source || "book"), needOrder: !!o.needOrder});
+                source: String(o.source || "book"), needOrder: !!o.needOrder,
+                createdAt: caMs, createdDate: cdStr});
     });
     return out;
   }
@@ -381,6 +411,7 @@ const ChartOrderLines = (function(){
       if (S.editing && !draftById(S.editing) && !S.pending.some(p => p.odno === S.editing)) S.editing = "";
       S.selected = S.selected.filter(id => !!draftById(id) || S.pending.some(p => p.odno === id));
       rebuild();
+      try { reconcileBuyDraftsEod(); } catch(e){}   /* #5953: 다른 창에서 지워진 만료 매수 초안·새 저장분 반영 */
       try { loadPending(true); } catch(e){}
     } catch(e){}
   }
@@ -595,6 +626,46 @@ const ChartOrderLines = (function(){
       if (S.selected && S.selected.length) S.selected = S.selected.filter(id => ids.indexOf(id) < 0);
       rebuild();                                   /* saveDrafts() 까지 함께 실행 */
       broadcastOrderLines("draft", {reason: "zero-holding"});
+      return gone.length;
+    } catch(e){ return 0; }
+  }
+  /* #5953: 매수 [초안]은 당일 장 종료(NXT 20:00 KST) 이후이거나 날짜가 바뀌면 자동 정리한다.
+     · KST 오늘 > createdDate 이거나, 오늘 == createdDate && KST 시각 >= 20:00 → 제거
+     · 같은 날 20:00 이전에는 삭제하지 않는다 · createdDate/createdAt 미확인이면 삭제하지 않는다
+     · 메타 없는 기존 저장분은 restoreDrafts 가 확인 시점 날짜를 부여해 오삭제를 막는다
+     · 매수 [초안]만 대상(매도·익절·손절 초안은 건드리지 않는다) · rebuild() → saveDrafts() 로 localStorage 에서도 제거 */
+  function reconcileBuyDraftsEod(){
+    try {
+      if (S.drag || S.band) return 0;
+      const sym = chCode();
+      if (!sym || !/^[0-9A-Z]{6}$/.test(sym)) return 0;
+      if (String(S.symbol || "").toUpperCase() !== sym) return 0;   /* 종목 전환·복원 완료 전 보류 */
+      const kp = kstParts(nowMs());
+      const today = kp.date;
+      const isExpiredBuy = d => {
+        if (!d) return false;
+        if (kindNorm(d.kind, d.side) !== "buy") return false;
+        if (String(d.code || sym).toUpperCase() !== sym) return false;
+        let cd = String(d.createdDate || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cd)){
+          const ca = Number(d.createdAt);
+          if (!(isFinite(ca) && ca > 0)) return false;   /* 날짜 미확인 → 삭제 금지 */
+          cd = kstDateStr(ca);
+        }
+        if (today > cd) return true;
+        if (today === cd && kp.minutes >= BUY_EOD_MINUTES) return true;
+        return false;
+      };
+      const gone = S.drafts.filter(isExpiredBuy);
+      if (!gone.length) return 0;
+      const ids = gone.map(d => d.id);
+      S.drafts = S.drafts.filter(d => ids.indexOf(d.id) < 0);
+      if (ids.indexOf(S.active) >= 0) S.active = "";
+      if (ids.indexOf(S.editing) >= 0) S.editing = "";
+      if (ids.indexOf(S.dragging) >= 0) S.dragging = "";
+      if (S.selected && S.selected.length) S.selected = S.selected.filter(id => ids.indexOf(id) < 0);
+      rebuild();                                   /* saveDrafts() 까지 함께 실행 */
+      broadcastOrderLines("draft", {reason: "buy-eod"});
       return gone.length;
     } catch(e){ return 0; }
   }
@@ -888,7 +959,7 @@ const ChartOrderLines = (function(){
       const isSell = it.side === "sell";
       item.classList.toggle("sell", isSell);
       item.classList.toggle("buy", !isSell);
-      /* #4719: 다중 선택 강조 — 금색 테두리·글로우·✓ 체크·aria-pressed */
+      /* #4719·#5947: 다중 선택 강조 — 1px 굵기 유지 · 노란색 테두리/색상만 변경 · ✓ 체크·aria-pressed (형광 glow 제거) */
       const selNow = isSelected(it.id);
       item.classList.toggle("col-selected", selNow);
       const tagSel = item.querySelector(".col-tag");
@@ -2388,6 +2459,7 @@ const ChartOrderLines = (function(){
     const symNow = chCode();
     if (S.symbol && symNow && S.symbol !== symNow) return;
     try { reconcileZeroHoldingDrafts(); } catch(e){}   /* #5922: 보유 0주 확정 시 매도·익절·손절 초안 정리 */
+    try { reconcileBuyDraftsEod(); } catch(e){}        /* #5953: 당일 장 종료(NXT 20:00) 이후·날짜 변경 시 매수 [초안] 자동 정리 */
     try { syncQuickSide(); } catch(e){}
     const cur = curPriceNow();
     const ri = refInfoNow();
@@ -2634,6 +2706,7 @@ const ChartOrderLines = (function(){
       }
     }
     try { reconcileZeroHoldingDrafts(); } catch(e){}   /* #5922: 전환 대기열로 막 추가된 초안도 0주 확정이면 매도측만 정리 */
+    try { reconcileBuyDraftsEod(); } catch(e){}        /* #5953: 당일 장 종료·날짜 변경 시 매수 [초안] 자동 정리 */
     const md = curModeName();
     if (md !== S.modeName){ S.modeName = md; S.pendingAt = 0; }
     if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")){
@@ -2721,7 +2794,8 @@ const ChartOrderLines = (function(){
                        return d ? {code: d.code, side: d.side, price: d.price, qty: d.qty} : null; },
     drafts: function(){ return S.drafts.map(d => ({id: d.id, code: d.code, side: d.side, price: d.price, qty: d.qty,
                                                       kind: kindNorm(d.kind, d.side), pct: d.pct,
-                                                      source: d.source || "book", needOrder: !!d.needOrder})); },
+                                                      source: d.source || "book", needOrder: !!d.needOrder,
+                                                      createdAt: d.createdAt, createdDate: d.createdDate})); },
     quickState: function(){ return {val: S.quick.val, pct: S.quick.pct, side: quickSide(), avail: updateQuickAvail()}; },
     selected: function(){ return selectedIds(); },   /* #4719: 다중 선택된 주문선·계획선 id 목록 */
     _toggleSelect: toggleSelect,                      /* #4719: 선택 토글(내부·테스트용) */
@@ -2738,6 +2812,9 @@ const ChartOrderLines = (function(){
     _heldPos: heldPosInfo,
     _heldConfirm: confirmedHolding,   /* #5922: 보유 0주 확정 판정(신뢰 가능한 state.positions 기준) */
     _reconcileHolding: reconcileZeroHoldingDrafts,   /* #5922: 보유 0주 확정 시 매도·익절·손절 초안 정리 */
+    _reconcileBuyEod: reconcileBuyDraftsEod,         /* #5953: 당일 장 종료(NXT 20:00) 이후·날짜 변경 시 매수 [초안] 자동 정리 */
+    _setNow: function(v){ S.nowFn = (typeof v === "function") ? v : ((v == null) ? null : function(){ return Number(v); }); },   /* #5953: 테스트용 KST 시계 주입 */
+    _kstParts: kstParts,
     _loadPending: loadPending,
     _clearTemp: function(){ S.pendingTemp = []; rebuild(); },   /* #5700 P0: 테스트 정리용 — 임시 '접수중' 선 비우기 */
     _position: position,
