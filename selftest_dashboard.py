@@ -4467,6 +4467,36 @@ def t_pr5180_bars_cache_stats(run_dir):
           st == 200 and st_c == 200 and all(k in nc for k in keys) and all(k in cc for k in keys),
           f"nightly={st} collect={st_c} keys={sorted(nc)[:8]}")
 
+    # 9) #6343: 수집 전 cache_stats() 메모(0)가 남아 있어도 collect_once 직후 최신 통계로 갱신한다
+    cr_dir = os.path.join(tmp, "collect_refresh")
+    shutil.rmtree(cr_dir, ignore_errors=True)
+    os.makedirs(cr_dir, exist_ok=True)
+    dc.clear_cache_stats(cr_dir)
+    pre = dc.cache_stats(cr_dir)        # /api/collect_status 폴링처럼 수집 전 조회 → DB 없음(0) 결과가 30초 메모에 남는다
+    orig_fchart = dc.naver_fchart
+
+    def _fake_fchart(code, tf="day", count=300, **kw):
+        if tf == "day":
+            return [{"date": "20261216", "o": 100, "h": 101, "l": 99, "c": 100.5, "v": 10, "t": 1005},
+                    {"date": "20261215", "o": 99, "h": 100, "l": 98, "c": 99.5, "v": 10, "t": 995}]
+        return [{"ts": f"20261216090{m}", "o": 100, "h": 101, "l": 99, "c": 100.5 + m, "v": 10}
+                for m in range(5)]
+
+    dc.naver_fchart = _fake_fchart
+    try:
+        rr = dc.collect_once(cr_dir, [{"code": "005930", "name": "삼성전자", "market": "KOSPI"}],
+                             api_getter=None, use_public=True, scope="watchlist")
+        post = dc.cache_stats(cr_dir)
+    finally:
+        dc.naver_fchart = orig_fchart
+    check("#6343 수집 전 0 cache_stats 메모가 있어도 collect_once 후 최신 통계로 갱신 — 결과·30초 메모 모두 일봉 2·1m 5·5m 1",
+          pre.get("daily_rows") == 0 and rr.get("symbols_ok") == 1
+          and (rr.get("cache") or {}).get("daily_rows") == 2
+          and (rr.get("cache") or {}).get("minute_rows") == 5
+          and post.get("daily_rows") == 2 and post.get("daily_codes") == 1
+          and post.get("minute_rows") == 5 and post.get("daily_5m_rows") == 1,
+          f"pre={pre.get('daily_rows')} res={rr.get('cache', {}).get('daily_rows')} post={post.get('daily_rows')}/{post.get('minute_rows')}/{post.get('daily_5m_rows')}")
+
 
 def t_pr5341_nightly_skip_key():
     print("\n[31] #5341·#5343 — 야간 수집기 이어받기 키를 실행일(today)에서 실제 확정 거래일(last_bar_date)로 수정 · skipped==total 경고")
