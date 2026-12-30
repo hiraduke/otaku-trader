@@ -3127,12 +3127,35 @@ def t_ui():
                     real:(m.real&&m.real.buys||[]).length, unf:(m.dry&&m.dry.unfilled||[]).length}; })()""")
         check("차트 데이터에 계좌별 타점·미체결 존재", mk_info["dry"] >= 1 and mk_info["live"] >= 1
               and mk_info["real"] >= 1 and mk_info["unf"] >= 1, str(mk_info))
-        pg.evaluate("""showMarkerDetail({kind:'unfilled', mode:'dry', date:'20261218', price:9900, qty:10, side:'buy',
-            status:'주문접수', reason:'호가 부족 40070000', fail_text:'모의 매매에서 이 주문이 허용되지 않습니다 (모의 불가 40070000)',
-            ts:'2026-12-18T11:00:00', price_diffs:[]})""")
-        time.sleep(1.2)
-        mp = pg.evaluate("document.getElementById('chMarkerBox').innerText")
-        check("타점/미체결 클릭 → 사유·당시 로그 연결 표시", "미체결" in mp and "40070000" in mp and "로그" not in mp.split("\n")[0], mp[:120])
+        # --- #5829 타점 클릭 하단 Raw 로그 패널 제거 — 타점 상세는 삼각형 호버 1줄 툴팁만
+        nopanel = pg.evaluate("""(() => {
+            const box = document.getElementById('chMarkerBox');
+            const chartBox = document.getElementById('chartBox');
+            const foot = document.querySelector('.toolbar.chart-foot');
+            const prev = chartBox ? chartBox.nextElementSibling : null;
+            return {box: !!box, pop: document.querySelectorAll('.ch-marker-pop').length,
+                    hasFn: (typeof window.showMarkerDetail === 'function') || (typeof window.chPickMarker === 'function'),
+                    nextIsFoot: !!(prev && foot && prev === foot),
+                    chH: chartBox ? Math.round(chartBox.getBoundingClientRect().height) : 0};
+        })()""")
+        cbox = pg.evaluate("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {x: r.left + r.width * 0.5, y: r.top + r.height * 0.5}; })()")
+        pg.mouse.move(cbox["x"], cbox["y"])
+        pg.mouse.click(cbox["x"], cbox["y"])
+        time.sleep(0.5)
+        nopanel2 = pg.evaluate("""(() => {
+            const chartBox = document.getElementById('chartBox');
+            const foot = document.querySelector('.toolbar.chart-foot');
+            const prev = chartBox ? chartBox.nextElementSibling : null;
+            return {box: !!document.getElementById('chMarkerBox'), pop: document.querySelectorAll('.ch-marker-pop').length,
+                    nextIsFoot: !!(prev && foot && prev === foot),
+                    chH: chartBox ? Math.round(chartBox.getBoundingClientRect().height) : 0,
+                    bodyRaw: /당시 로그가 남아 있지 않습니다|\\[FILLED\\]|수동 매수 · 수동 매수/.test(document.body.innerText || '')};
+        })()""")
+        check("#5829 타점 클릭 하단 Raw 로그 패널 제거 — #chMarkerBox·.ch-marker-pop 없음 · showMarkerDetail/chPickMarker 미정의 · 차트 바로 아래는 하단 컨트롤(패널 자리 없음) · 차트 클릭 후에도 패널·Raw 로그 문구 없음",
+              (not nopanel["box"]) and nopanel["pop"] == 0 and (not nopanel["hasFn"]) and nopanel["nextIsFoot"]
+              and (not nopanel2["box"]) and nopanel2["pop"] == 0 and nopanel2["nextIsFoot"]
+              and (not nopanel2["bodyRaw"]) and nopanel2["chH"] == nopanel["chH"],
+              str({**nopanel, **nopanel2})[:300])
 
         # --- 15번 후보종목 슬라이드 창
         pg.click("#btnCand")
@@ -7221,18 +7244,20 @@ def t_ux_upgrade():
         })()""")
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"], str(pr14b)[:300])
-        check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 좌우 꺾쇠 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·체결가) · 매도 줄(시간·실제 매도전략명·체결가·수익률) · 매수 금액·매수 수량 제외 · 꺾쇠 밖 빈 곳은 미적중 · 우측 가격축 ≥82px",
+        check("#3959·#3960 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 → #5829 차트 타점 분리 — 봉 호버는 OHLC만(매수·매도 줄 없음) · 좌우 꺾쇠 포인트 호버는 OHLC 없이 '매수 2건' 배지+복수 줄(시간·실제 매수전략명·수량·가격) · 매도 줄(시간·실제 매도전략명·수량·가격·수익률) · 1건은 배지 없이 1줄 · Raw ISO/영문 상태/중복 표기 없음 · 꺾쇠 밖 빈 곳은 미적중 · 우측 가격축 ≥82px",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
               and (not pr14b.get("mkBuyHasOHLC")) and (not pr14b.get("mkSellHasOHLC"))
               and "매수 2건" in pr14b.get("mkBuyTxt", "") and "09:21" in pr14b.get("mkBuyTxt", "") and "09:25" in pr14b.get("mkBuyTxt", "")
               and "스윙 확정돌파" in pr14b.get("mkBuyTxt", "") and "단타 돌파" in pr14b.get("mkBuyTxt", "")
-              and "체결가 101원" in pr14b.get("mkBuyTxt", "") and "체결가 102원" in pr14b.get("mkBuyTxt", "")
-              and "1,010원" not in pr14b.get("mkBuyTxt", "") and "10주" not in pr14b.get("mkBuyTxt", "")
-              and "매수 금액" not in pr14b.get("mkBuyTxt", "") and "매수 수량" not in pr14b.get("mkBuyTxt", "")
+              and "09:21 · 스윙 확정돌파 · 10주 · 101원" in pr14b.get("mkBuyTxt", "") and "09:25 · 단타 돌파 · 5주 · 102원" in pr14b.get("mkBuyTxt", "")
+              and "1,010원" not in pr14b.get("mkBuyTxt", "") and "매수 금액" not in pr14b.get("mkBuyTxt", "")
+              and "매수 수량" not in pr14b.get("mkBuyTxt", "") and "체결가" not in pr14b.get("mkBuyTxt", "")
               and "수익률" in pr14b.get("mkSellTxt", "") and "+18.81%" in pr14b.get("mkSellTxt", "") and "익절" in pr14b.get("mkSellTxt", "")
-              and "체결가 120원" in pr14b.get("mkSellTxt", "") and "전략명" not in pr14b.get("mkSellTxt", "")
-              and pr14b.get("mkBuyRows") == 2 and pr14b.get("mkRows") == 1 and "매도 1건" in pr14b.get("mkBadge", "")
+              and "09:35 · 익절 · 5주 · 120원" in pr14b.get("mkSellTxt", "") and "전략명" not in pr14b.get("mkSellTxt", "")
+              and "▲ 매수" not in pr14b.get("mkBuyTxt", "") and "▼ 매도" not in pr14b.get("mkSellTxt", "")
+              and "가상 연습" not in pr14b.get("mkBuyTxt", "") and "T09:" not in pr14b.get("mkBuyTxt", "")
+              and pr14b.get("mkBuyRows") == 2 and pr14b.get("mkRows") == 1 and (pr14b.get("mkBadge") or "") == ""
               and (pr14b.get("hoverAxisGap") or 0) >= 82, str(pr14b)[:520])
         check("#3963·#3964·#3966 행 전체 클릭 — 내 주문 .mord-tr data-code·onclick·cursor pointer(수량 셀 클릭 → 종목 선택) · 보유종목 탭줄 한 줄 유지 · #4362 손절/익절 기준 컬럼 삭제(래더 칩 0개)",
               pr14b["mordClickable"] and pr14b["mordSel"] == "005930" and pr14b["midOneLine"] and pr14b["ladderFits"],
@@ -7410,11 +7435,12 @@ def t_ux_upgrade():
             return {csf, hit: !!hit, hitMode: hit ? hit.mode : '', lineMid: !!lineMid, bubHidden, tipTxt, tipCls, tipRows, hit2: !!hit2, hit2Mode, lsStrats, itemN, tfBoxes, lineRows, nearInput, nameHead,
                     bbLine: bb && bb.lines ? bb.lines.up : null, bbMid: bb && bb.lines ? !!bb.lines.mid : false};
         })()""")
-        check("#3216·#3217 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 차트 타점 안내 — 좌우 꺾쇠 자체에 올렸을 때만 매수/매도 줄(복수 건은 여러 줄) · 실제 전략명 표시(매수 금액·매수 수량 제외) · 꺾쇠 밖 빈 곳은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
+        check("#3216·#3217 → #4077~#4092 → #4626~#4633·#4638 + #5522·#5641 → #5829 차트 타점 안내 — 좌우 꺾쇠 자체에 올렸을 때만 매수/매도 1줄(복수 건은 여러 줄) · 실제 전략명 표시 · 꺾쇠 밖 빈 곳은 미적중 · 옛 표 말풍선은 호버에 표시하지 않음(#chMarkerBubble hidden) · 전략 체크박스 끄면 그 전략 타점 숨김(localStorage 유지)",
               cui["hit"] and cui.get("hitMode") == "dry" and cui.get("tipRows") == 2 and "mk-only" in (cui.get("tipCls") or "")
-              and "가상 연습" in (cui.get("tipTxt") or "") and "모의 매매" in (cui.get("tipTxt") or "")
-              and "▲ 매수" in (cui.get("tipTxt") or "") and "14:56" in (cui.get("tipTxt") or "") and "단타 5분봉 돌파매수" in (cui.get("tipTxt") or "")
-              and "매수 금액" not in (cui.get("tipTxt") or "") and "매수 수량" not in (cui.get("tipTxt") or "") and "체결가" in (cui.get("tipTxt") or "")
+              and "14:56" in (cui.get("tipTxt") or "") and "단타 5분봉 돌파매수" in (cui.get("tipTxt") or "")
+              and "1주" in (cui.get("tipTxt") or "") and "2주" in (cui.get("tipTxt") or "")
+              and "▲ 매수" not in (cui.get("tipTxt") or "") and "가상 연습" not in (cui.get("tipTxt") or "")
+              and "매수 금액" not in (cui.get("tipTxt") or "") and "매수 수량" not in (cui.get("tipTxt") or "") and "체결가" not in (cui.get("tipTxt") or "")
               and not cui.get("lineMid") and cui.get("bubHidden") is True
               and len(cui["csf"]) >= 2 and any("단타" in x for x in cui["csf"])
               and cui["hit2Mode"] == "live" and cui["lsStrats"] and '"scalp":false' in cui["lsStrats"]
@@ -8069,8 +8095,11 @@ def t_ux_upgrade():
               and newui["fillNameAlign"] == "left" and newui["fillRetAlign"] == "left",
               str({k: newui.get(k) for k in ("noLogHead", "tabsTxt", "sideTxt", "autoInHead", "fillTimeAlign", "xAlign", "xAlignOf", "fillNameAlign", "fillRetAlign")})[:260])
         check("#4768 PR #20 비차단 3건 — 차트 타점 툴팁 `일시 HH:MM`(시각 없음) · 옛 기록은 「이전 기록」 · 체결내역·내 주문·타점 말풍선 머리 `일시` · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
-              "일시 10:00" in newui["markerLine"] and "시각" not in newui["markerLine"] and "RSI 돌파 매수" in newui["markerLine"]
-              and "일시 10:00" in newui["markerLineLegacy"] and "이전 기록" in newui["markerLineLegacy"]
+              '<span class="tm">10:00</span> · <span class="ch-strat">RSI 돌파 매수</span> · <b>70,000원</b>' in newui["markerLine"]
+              and "시각" not in newui["markerLine"] and "RSI 돌파 매수" in newui["markerLine"]
+              and "일시" not in newui["markerLine"] and "체결가" not in newui["markerLine"] and "▲ 매수" not in newui["markerLine"]
+              and '<span class="tm">10:00</span> · <span class="ch-strat">이전 기록</span> · <b>70,000원</b>' in newui["markerLineLegacy"]
+              and "이전 기록" in newui["markerLineLegacy"]
               and newui["fillHead"][1] == "일시" and newui["myOrdHead"][0] == "일시" and newui["bubbleHead"][0] == "일시"
               and bool(newui.get("sbName")) and newui["sbName"]["ov"] == "hidden" and newui["sbName"]["to"] == "ellipsis"
               and newui["sbName"]["ws"] == "nowrap" and newui["sbName"]["disp"] == "inline-block"

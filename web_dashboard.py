@@ -11353,9 +11353,6 @@ body.split-dragging{cursor:ns-resize;user-select:none}
 .ch-mode-btn{border:1px solid var(--line2);border-radius:3px;background:#0f1318;color:var(--muted);font-size:10px;padding:0 5px;cursor:pointer;line-height:1.6}
 .ch-mode-btn.on{color:#fff;border-color:#43566d;background:#1c2837}
 .ch-mode-btn i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:3px}
-.ch-marker-pop{margin:2px 6px;padding:4px 7px;border:1px solid var(--line2);border-radius:4px;background:#141a21;font-size:11px;line-height:1.55;color:#cdd5de;max-height:130px;overflow:auto}
-.ch-marker-pop b{color:#fff}
-.ch-marker-pop .lg{color:#7f8b98;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;white-space:pre-wrap}
 /* 4번: 외부 접속 통로(TunnelRunner) */
 .tunnel-box{display:flex;flex-direction:column;gap:6px}
 .tunnel-url{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#cfe6da;background:#0e1318;border:1px solid var(--line2);border-radius:4px;padding:4px 7px;min-height:24px;word-break:break-all}
@@ -11822,13 +11819,13 @@ table.dt.dock-table td.l{text-align:left}
 }
 /* ================= 대표님 실기 피드백(#2596~#2623): 모던 고딕 통일 · 전체 볼드 제거 · 여백 축소 · 모드 색상 통일 ================= */
 html,body,button,input,select,textarea,option,table,th,td,optgroup,.num,.ch-info .v,.ctip .r span:last-child,
-.ch-marker-pop .lg,.rule-expr textarea,.tunnel-url,.build-tag{
+.rule-expr textarea,.tunnel-url,.build-tag{
   font-family:"Malgun Gothic","맑은 고딕","Noto Sans KR","Pretendard",sans-serif;
 }
 body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
 /* #2611~#2613 전체 볼드 제거 — 강조 없이 모든 글자 굵기 400 */
 *,*::before,*::after{font-weight:400 !important}
-.num,.ch-info .v,.ctip .r span:last-child,.ch-marker-pop .lg{font-variant-numeric:tabular-nums}
+.num,.ch-info .v,.ctip .r span:last-child{font-variant-numeric:tabular-nums}
 /* #2607·#2608·#2633·#2634 관심종목 — 말풍선 없음 · 종목명 1줄만 · 가격 아래 '현재' 글자 없이 숫자만 */
 .list-head{font-size:12px;padding:4px 6px}
 .list-head span{font-size:12px}
@@ -12117,6 +12114,8 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-info.ch-info-float{position:absolute;left:8px;top:8px;right:auto;bottom:auto;z-index:8;display:flex;flex-direction:column;align-items:stretch;gap:0;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(11,16,23,.82);max-width:236px;min-width:168px;min-height:0;box-shadow:0 2px 12px rgba(0,0,0,.35);padding:5px 8px 6px;flex:0 0 auto;white-space:normal;overflow:visible;font-size:12px;line-height:1.45}
 /* #4739 호버 정보창을 마우스로 끌어 옮기는 동안 grabbing 커서·테두리 강조 */
 .ch-info.ch-info-float.dragging{cursor:grabbing;border-color:rgba(150,185,225,.62);box-shadow:0 4px 18px rgba(0,0,0,.55)}
+/* #5829 삼각형 마커 호버 = 1줄 툴팁(예: 12:11 · 수동 매수 · 10주 · 19,720원)이 잘리지 않게 폭을 넓힌다 */
+.ch-info.ch-info-float.mk-only{max-width:460px}
 .ch-info.ch-info-float .hint{color:#8b96a6}
 /* #2941 2번: 좌상단 고정 십자선 툴팁 — 날짜/OHLC/등락%/거래량/거래대금/활성 지표값 세로 정렬 */
 .ch-info .ch-ti-h{display:flex;align-items:baseline;gap:6px;padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid rgba(160,180,210,.18);color:#e7ecf2;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -12355,7 +12354,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .settings-stack.keys-cols .acct-table .acct-target-txt{font-size:12px}
 .settings-stack.keys-cols .acct-table .acct-base .btn,.settings-stack.keys-cols .acct-table .c-mgr .btn{font-size:12px}
 .settings-stack.keys-cols .acct-table .acct-base .cand-tag{font-size:12px}
-.ch-marker-pop{font-size:12px}
 .ch-marker-bubble .cb-strat,.ch-marker-bubble th,.ch-marker-bubble td{font-size:12px}
 /* #3424·#3426: 최소 글자 크기 12px — 3840에서도 본문·라벨·배지·로그 글자가 12px 아래로 내려가지 않게 */
 .wm-sub{font-size:12px}
@@ -13212,7 +13210,6 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
         <div class="ch-marker-bubble" id="chMarkerBubble" hidden></div>
         <div class="ch-guide-tip" id="chGuideTip" hidden></div>
       </div>
-      <div class="ch-marker-pop" id="chMarkerBox" hidden></div>
       <div class="toolbar chart-foot">
         <!-- #2429~#2431: 차트 하단 컨트롤 버튼 — 확대/축소/좌우 이동/전체 초기화 -->
         <span class="ch-ctlgrp" id="chCtlBtns" role="group" aria-label="차트 조작">
@@ -13228,7 +13225,7 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
         <span id="chRange" style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
         <button type="button" class="ch-help-tip" id="chHintTip" title="차트 조작 도움말" aria-label="차트 조작 도움말" aria-expanded="false">?</button>
         <div class="ch-help-pop" id="chHintPop" hidden></div>
-        <span class="ch-hint-sr" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(14) 위 70 / 아래 30 · 타점에 마우스를 올리면 말풍선 · 누르면 체결가 차이·사유·당시 로그</span>
+        <span class="ch-hint-sr" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(14) 위 70 / 아래 30 · 타점에 마우스를 올리면 매매 1줄 표시</span>
       </div>
     </section>
 
@@ -19217,7 +19214,6 @@ async function loadChart(code, force){
     // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원
     try { localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
     if (!window.__chartSyncApplying) chartSyncBroadcast("code", {code: code, tf: CH.tf});   // #5579 종목 전환을 다른 창에도 반영
-    if ($("chMarkerBox")) $("chMarkerBox").hidden = true;
     { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
     const chgHdr = r.bars.length > 1 && r.bars[r.bars.length-2].c
         ? (r.bars[r.bars.length-1].c / r.bars[r.bars.length-2].c - 1) * 100 : 0;
@@ -21200,35 +21196,40 @@ function chMarkerTsText(ts){
   if (t.length >= 12) return t.slice(8, 10) + ":" + t.slice(10, 12);
   return t;
 }
+/* #5829: 삼각형 마커 호버 = 사람 읽기 쉬운 1줄 (예: 12:11 · 수동 매수 · 10주 · 19,720원).
+   매도는 PR #161 의 수익률·실현손익을 뒤에 붙인다. Raw ISO 시각·영문 주문상태·사유 원문 중복·
+   로그 없음 안내 문구는 넣지 않는다. */
 function chMarkerLineHtml(t){
   const isSell = t._side === "sell";
-  const modeLbl = (MODES[t._mode] || {}).label || t._mode || "";
   const tm = chMarkerTsText(t.ts);
   /* #4626~#4633·#4638: 탭 이름(스윙/단타)·임시 문구(진입(시뮬레이션)) 대신 실제 매수·매도 전략 이름 */
   const stratName = strategyNameFor(t, t._side, t.strategy || "swing");
-  const sideTxt = isSell ? "▼ 매도" : "▲ 매수";
-  /* #4627 → #4768: 매수 금액·매수 수량은 아래 보유종목 표와 겹쳐 빼고 — 일시 · 전략명 · 체결가만 남긴다 */
-  let tail = `<span class="ch-strat">${esc(stratName)}</span> · 체결가 <b>${px(Math.round(Number(t.price || 0)))}원</b>`;
+  const qty = Math.max(0, Number(t.qty) || 0);
+  const parts = [];
+  if (tm) parts.push(`<span class="tm">${esc(tm)}</span>`);
+  if (stratName) parts.push(`<span class="ch-strat">${esc(stratName)}</span>`);
+  if (qty > 0) parts.push(`${px(Math.round(qty))}주`);
+  parts.push(`<b>${px(Math.round(Number(t.price || 0)))}원</b>`);
   if (isSell){
     const p = (t.profit_pct != null && isFinite(Number(t.profit_pct))) ? Number(t.profit_pct) : null;
-    if (p != null) tail += ` · 수익률 <b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>${t.estimated ? ' <span class="est">(추정)</span>' : ""}`;
+    if (p != null) parts.push(`수익률 <b class="${p >= 0 ? "up" : "down"}">${p >= 0 ? "+" : ""}${p.toFixed(2)}%</b>${t.estimated ? ' <span class="est">(추정)</span>' : ""}`);
     /* #5742: 매도 체결의 실제 실현손익(pnl)이 있으면 툴팁에 함께 표시 */
     const pnl = (t.pnl != null && isFinite(Number(t.pnl))) ? Number(t.pnl) : null;
-    if (pnl != null) tail += ` · 실현 <b class="${pnl >= 0 ? "up" : "down"}">${signedWon(pnl)}</b>`;
+    if (pnl != null) parts.push(`실현 <b class="${pnl >= 0 ? "up" : "down"}">${signedWon(pnl)}</b>`);
   }
-  return `<span class="ch-tr ${t._side}"><b>${sideTxt}</b> <span class="cb-mode mode-chip mode-${esc(t._mode)}">${esc(modeLbl)}</span>` +
-    (tm ? ` <span class="tm">일시 ${esc(tm)}</span>` : "") +
-    ` · ` + tail + `</span>`;
+  return `<span class="ch-tr ${isSell ? "sell" : "buy"}">` + parts.join(" · ") + `</span>`;
 }
 function chMarkerPointHtml(h){
   const rows = chMarkerPointRows(h);
   if (!rows.length) return "";
   const sideWord = h.side === "sell" ? "매도" : "매수";
-  /* #5494~#5495: 삼각형 높이와 같은 해당 봉 방향 가중 평균가·건수·총수량을 배지에 일관되게 표시 */
+  /* #5494~#5495 → #5829: 한 건이면 배지 없이 깔끔한 1줄만 · 여러 건이면 봉 합계(건수·가중평균·총수량) 배지 + 건별 1줄 */
   const avg = chMkAvgPrice(rows), tq = chMkTotalQty(rows);
-  return `<span class="ch-trades mk-point"><span class="ch-tr-badge">${sideWord} ${rows.length}건` +
-    (avg > 0 ? ` · 평균 ${px(Math.round(avg))}원` : "") + ` · 총 ${px(Math.round(tq))}주</span>` +
-    rows.map(chMarkerLineHtml).join("") + `</span>`;
+  const badge = rows.length > 1
+    ? `<span class="ch-tr-badge">${sideWord} ${rows.length}건` +
+      (avg > 0 ? ` · 평균 ${px(Math.round(avg))}원` : "") + ` · 총 ${px(Math.round(tq))}주</span>`
+    : "";
+  return `<span class="ch-trades mk-point">` + badge + rows.map(chMarkerLineHtml).join("") + `</span>`;
 }
 /* #4251 3번: 좌상단 호버 요약 카드(#chHover)가 보이거나 사라지면 주문선 라벨을 카드 자리를 피해 다시 배치한다 */
 function chHoverRelayoutOrderTags(){
@@ -21485,65 +21486,7 @@ function positionChartInfo(ev){
     paintMarkerBubble(null); paintChartInfo(null); paintGuideTip(null); drawChart();
   });
 })();
-/* v2.0.4 (18번): 차트 타점·미체결 ◇ 클릭 → 체결가 차이·실패 사유·당시 로그 연결 */
-async function chPickMarker(ev){
-  const d = CH.data; if (!d || !d.bars || !d.bars.length) return;
-  const cv = $("chart"); if (!cv) return;
-  const rect = cv.getBoundingClientRect();
-  const W = rect.width, PL = 4, PR = 78, plotW = W-PL-PR;
-  const g0 = (typeof CH._geom !== "undefined") ? CH._geom : null;
-  const v = CH.view || {start: 0, count: d.bars.length};
-  const slot = (g0 && g0.slot > 0) ? g0.slot : plotW / v.count;
-  const PL0 = (g0 && g0.PL != null) ? g0.PL : PL;
-  const mx = ev.clientX - rect.left;
-  const mkByMode = (d.markers && d.markers.by_mode) || {dry: {buys: (d.markers&&d.markers.buys)||[], sells: (d.markers&&d.markers.sells)||[], unfilled: []}};
-  const bars = d.bars.slice(v.start, v.start+v.count);
-  const dates = bars.map(b => b.d);
-  let best = null, bestDist = 14;
-  Object.keys(mkByMode).forEach(m => {
-    if (CH.modes && CH.modes[m] === false) return;
-    const mm = mkByMode[m] || {};
-    ["buys", "sells", "unfilled"].forEach(kind => {
-      (mm[kind]||[]).forEach(it => {
-        const i = dates.indexOf(it.date); if (i < 0) return;
-        const x = PL0 + slot*(i+0.5);
-        const dist = Math.abs(mx - x);
-        if (dist < bestDist){ bestDist = dist; best = Object.assign({kind}, it, {mode: m}); }
-      });
-    });
-  });
-  if (best) showMarkerDetail(best);
-}
-async function showMarkerDetail(m){
-  const box = $("chMarkerBox"); if (!box) return;
-  box.hidden = false;
-  const lbl = CH_MODE_LABELS[m.mode] || m.mode;
-  const col = CH_MODE_COLORS[m.mode] || "#86bfa8";
-  const kind = m.kind === "buys" ? "▲ 매수 체결" : (m.kind === "sells" ? "▼ 매도 체결" : "◇ 미체결·실패 주문");
-  const sd = m.kind === "sells" ? "sell" : (String(m.side || "").toLowerCase() === "sell" ? "sell" : "buy");
-  const sname = strategyNameFor(m, sd, m.strategy === "scalp" ? "scalp" : "swing");
-  const rawR = String(m.reason || "").trim();
-  const showR = rawR && rawR !== sname && !/^(진입\(|전략(매수|매도)\[)/.test(rawR);
-  let html = `<div><b style="color:${col}">● ${lbl}</b> · ${kind} · ${esc(m.date||"")} · <b>${px(Math.round(m.price||0))}원</b> × ${px(m.qty||0)}주` +
-             ` · <b>${esc(sname)}</b>` +
-             (showR ? ` <span style="color:#8b929b">· ${esc(rawR.slice(0,60))}</span>` : "") + `</div>`;
-  if (m.fail_text) html += `<div style="color:#d4909c">· 사유: ${esc(m.fail_text)}</div>`;
-  if (m.status) html += `<div class="lg">주문상태: ${esc(m.status)} ${esc(m.odno||"")}</div>`;
-  if (m.price_diffs && m.price_diffs.length){
-    html += `<div>· 다른 계좌 체결가 차이: ` + m.price_diffs.map(pd =>
-      `${CH_MODE_LABELS[pd.mode]||pd.mode} ${px(Math.round(pd.price))}원 (${pd.diff_pct>0?"+":""}${pd.diff_pct}%)`).join(" · ") + `</div>`;
-  }
-  html += `<div class="lg" id="mkLogs">당시 실행 로그 불러오는 중…</div>`;
-  box.innerHTML = html;
-  try{
-    const r = await api(`/api/fill_context?mode=${encodeURIComponent(m.mode)}&code=${encodeURIComponent(CH.symbol||"")}&date=${encodeURIComponent((m.date||"").length>=8?m.date:"")}&ts=${encodeURIComponent(m.ts||"")}`);
-    const lg = $("mkLogs"); if (!lg) return;
-    const lines = (r.logs||[]).slice(-6).map(x => esc(x.line));
-    const orders = (r.orders||[]).slice(-3).map(o => `${o.ts||""} ${o.side||""} ${px(o.qty||0)}주 ${px(Math.round(o.price||0))}원 [${esc(o.status||"")}] ${esc(o.fail_text||o.note||"")}`);
-    lg.innerHTML = (lines.length ? lines.join("\n") : "당시 로그가 남아 있지 않습니다.") +
-      (orders.length ? "\n· " + orders.map(esc).join("\n· ") : "");
-  }catch(e){ const lg=$("mkLogs"); if (lg) lg.textContent = "로그를 불러오지 못했습니다: " + e.message; }
-}
+/* #5829: 차트 타점 클릭 하단 Raw 로그 패널 제거 — 타점 상세는 삼각형 호버 1줄 툴팁(chMarkerLineHtml)으로만 표시한다 */
 /* v2.0.5 PR-D2: 차트 캔버스 터치 조작 — 1손가락 좌우 팬(스크롤) · 2손가락 핀치 줌
    기존 마우스 휠·드래그 동작은 그대로 두고 터치 이벤트만 추가한다. NaN·범위 보정 내장. */
 function bindChartTouch(cv, o){
@@ -21702,7 +21645,7 @@ function bindChartTouch(cv, o){
       drawChart(); return;
     }
     const dx = ev.clientX - drag.x;
-    if (Math.abs(dx) <= 4) return;               // 작은 흔들림은 클릭(타점 선택)으로 본다
+    if (Math.abs(dx) <= 4) return;               // 작은 흔들림은 클릭으로 보고 확대하지 않는다
     drag.moved = true;
     drag.dir = dx > 0 ? 1 : -1;
     if (dx < 0){
@@ -21726,7 +21669,7 @@ function bindChartTouch(cv, o){
     if (!drag) return;
     const d0 = drag; drag = null; cv.style.cursor = "crosshair";
     if (d0.kind === "yzoom") return;
-    if (!d0.moved){ CH.selBox = null; chPickMarker(ev); drawChart(); return; }
+    if (!d0.moved){ CH.selBox = null; drawChart(); return; }
     applyChartDragZoom(d0, ev);
   });
   cv.addEventListener("dblclick", ev=>{
@@ -21781,7 +21724,7 @@ function bindChartTouch(cv, o){
   });
   let rt=null;
   window.addEventListener("resize", ()=>{ clearTimeout(rt); rt=setTimeout(drawChart, 120); });
-  // v2.0.5 PR-D2: 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌 · 탭 = 타점 상세
+  // v2.0.5 PR-D2: 터치 — 1손가락 좌우 팬 · 2손가락 핀치 줌
   bindChartTouch(cv, {
     hasData: () => !!(CH.data && CH.data.bars && CH.data.bars.length),
     state: () => {
@@ -21805,7 +21748,6 @@ function bindChartTouch(cv, o){
       CH.follow = (ns >= Math.max(0, total - nc));
       drawChart();
     },
-    onTap: x => { try { chPickMarker({clientX: x}); } catch(e){} },
   });
 })();
 /* #4944·#4951 좌측 일봉(D) 패널 마우스 조작 — 메인 차트와 같은 왼쪽 드래그 축소·오른쪽 드래그 확대 · 우측 가격축 상하 드래그 세로 폭 · 휠 확대/축소 · Shift+드래그/가로휠 좌우 이동 · 더블클릭 기본 보기 복귀 */
@@ -27697,7 +27639,7 @@ function chHintText(){
   const lo = (CH.rsiLevels && Number(CH.rsiLevels.lower)) || 30;
   const rsi = (CH.inds || []).find(it => it.type === "rsi");
   const per = (rsi && Number(rsi.period)) || 14;
-  return `휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(${per}) 위 ${up} / 아래 ${lo} · 타점에 마우스를 올리면 말풍선 · 타점/◇ 미체결을 누르면 체결가 차이·사유·당시 로그`;
+  return `휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(${per}) 위 ${up} / 아래 ${lo} · 타점에 마우스를 올리면 매매 1줄 표시`;
 }
 function paintChHint(){
   const txt = chHintText();
