@@ -8141,17 +8141,17 @@ def t_ux_upgrade():
 
         # (4-2) #3463~#3466·#3471·#3474·#3476·#3479 상단 표 탭 여유·숫자 폭 고정 — 네 모드 전환·개수 증가에도 `내 주문` 탭 X좌표 0px 이동 · 1280에서도 탭 이름 잘림/줄바꿈 없음
         mids = pg.evaluate("""(() => {
-            const ids = ['posSub','pnlSub','fillSub','myOrdSub'];
+            const ids = ['posSub','pnlSub','fillSub','unfSub','myOrdSub'];
             const orig = {}; ids.forEach(id => { const el = document.getElementById(id); orig[id] = el ? el.textContent : ''; });
             const oF = TBLF.mode;
             const ordX = () => document.querySelector('#midTabs button[data-rt="ord"]').getBoundingClientRect().left;
             const set = o => ids.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = o[id] || ''; });
             const xs = {};
             for (const m of ['all','dry','live','real']) { setTblFilter(m); xs[m] = ordX(); }
-            set({posSub: midCntText(0), pnlSub: midCntText(0), fillSub: midCntText(0), myOrdSub: midCntText(0)}); const a = ordX();
-            set({posSub: midCntText(1), pnlSub: midCntText(1), fillSub: midCntText(1), myOrdSub: midCntText(1)}); const b = ordX();
-            set({posSub: midCntText(12), pnlSub: midCntText(40), fillSub: midCntText(99), myOrdSub: midCntText(99)}); const c = ordX();
-            set({posSub: midCntText(123), pnlSub: midCntText(999), fillSub: midCntText(100), myOrdSub: midCntText(7)}); const d = ordX();
+            set({posSub: midCntText(0), pnlSub: midCntText(0), fillSub: midCntText(0), unfSub: midCntText(0), myOrdSub: midCntText(0)}); const a = ordX();
+            set({posSub: midCntText(1), pnlSub: midCntText(1), fillSub: midCntText(1), unfSub: midCntText(1), myOrdSub: midCntText(1)}); const b = ordX();
+            set({posSub: midCntText(12), pnlSub: midCntText(40), fillSub: midCntText(99), unfSub: midCntText(12), myOrdSub: midCntText(99)}); const c = ordX();
+            set({posSub: midCntText(123), pnlSub: midCntText(999), fillSub: midCntText(100), unfSub: midCntText(7), myOrdSub: midCntText(7)}); const d = ordX();
             const cap = {a: midCntText(0), b: midCntText(99), c: midCntText(100), d: midCntText(1234)};
             set(orig); setTblFilter(oF);
             const cs = getComputedStyle(document.getElementById('posSub'));
@@ -8166,7 +8166,7 @@ def t_ux_upgrade():
               and mids["ta"] == "right" and "tabular-nums" in mids["tabular"]
               and mids["cap"] == {"a": "0", "b": "99", "c": "99+", "d": "99+"}
               and all(b["sw"] <= b["cw"] + 1 and b["h"] <= 34 and b["ws"] == "nowrap" and b["r"] <= mids["panelR"] + 1 for b in mids["btns"])
-              and all(b["t"] for b in mids["btns"]) and len(mids["btns"]) == 5
+              and all(b["t"] for b in mids["btns"]) and len(mids["btns"]) == 6
               and "#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right" in src
               and "#midTabs{flex-wrap:wrap" in src
               and "function midCntText(" in src, str(mids)[:360])
@@ -15170,6 +15170,169 @@ def t_fill_sound_6137_ui():
         except Exception: pass
 
 
+def t_unfilled_tab_6081_ui():
+    """#6081~#6083 미체결내역 탭 — 체결내역 바로 오른쪽 · 건수 배지 · 컬럼 정렬 · 0건 표시 · 취소 버튼."""
+    print("\n[15g] #6081~#6083 미체결내역 탭 — 탭 위치 · 건수 배지 · 컬럼 정렬 · 0건 표시 · 취소 버튼")
+    src = open(DASH, encoding="utf-8").read()
+    i_fl, i_unf, i_ord = src.index('data-rt="fl"'), src.index('data-rt="unf"'), src.index('data-rt="ord"')
+    check("#6081 정적 — `미체결내역` 탭이 `체결내역`(data-rt=\"fl\") 바로 오른쪽·`내 주문`(data-rt=\"ord\") 앞 · 건수 배지(unfSub) · 표(unfWrap) · 빈 상태 '미체결 주문 없음' · 취소 버튼은 기존 /api/order_cancel 재사용",
+          i_fl < i_unf < i_ord
+          and 'id="unfSub"' in src and 'id="unfWrap"' in src
+          and "미체결 주문 없음" in src and "function renderUnfilled(" in src
+          and 'cancelRecentOrderApi(btn.dataset.mode, btn.dataset.code, btn.dataset.odno)' in src
+          and '"/api/order_cancel"' in src and "function cancelRecentOrderApi(" in src, "")
+    try:
+        import web_dashboard as wd
+        bd = os.path.join(WORK, "unf6081")
+        shutil.rmtree(bd, ignore_errors=True)
+        os.makedirs(bd, exist_ok=True)
+        okbe, det = False, ""
+        if wd._kb is not None and hasattr(wd._kb, "Store"):
+            st = wd._kb.Store(wd.db_path_for(bd, "dry"))
+            td = time.strftime("%Y%m%d")
+            st.add_order(ts="2026-12-30T08:10:12", trade_date=td, code="059270", name="해성에어로보틱스", side="buy",
+                         qty=10, price=10200, ord_dvsn="00", tr_id="VTTC0802U", odno="UNF1", status="SENT",
+                         note="수동 매수(대시보드, 지정가)")
+            st.add_pending(ts="2026-12-30T08:10:12", trade_date=td, code="059270", side="buy", qty=10,
+                           expect_price=10200, odno="UNF1", note="수동 매수(대시보드, 지정가)", ord_orgno="00950")
+            st.add_order(ts="2026-12-30T08:00:00", trade_date=td, code="059270", name="해성에어로보틱스", side="buy",
+                         qty=5, price=10000, ord_dvsn="00", tr_id="VTTC0802U", odno="UNF2", status="CANCELED",
+                         note="수동 매수(대시보드, 지정가)")
+            st.add_order(ts="2026-12-30T07:00:00", trade_date=td, code="059270", name="해성에어로보틱스", side="buy",
+                         qty=5, price=9000, ord_dvsn="00", tr_id="VTTC0802U", odno="UNF3", status="FILLED",
+                         note="수동 매수(대시보드, 지정가)")
+            st.conn.close()
+            tbls = wd._mode_tables(bd, [[7, 1]], {}, cfg={"data_dir": bd})
+            u = tbls.get("dry", {}).get("unfilled") or []
+            okbe = ([x.get("odno") for x in u] == ["UNF1"] and u[0].get("remaining") == 10
+                    and u[0].get("status") == "접수" and u[0].get("mode") == "dry"
+                    and tbls.get("live", {}).get("unfilled") == [] and tbls.get("real", {}).get("unfilled") == [])
+            det = str([(x.get("odno"), x.get("status"), x.get("remaining")) for x in u])[:120]
+        check("#6081 백엔드 — tables_by_mode[mode].unfilled 에 지금 남은 미체결만(접수 UNF1 · 취소·전량체결 제외) · 모드별 빈 목록", okbe, det)
+    except Exception as e:  # noqa: BLE001
+        check("#6081 백엔드 — tables_by_mode[mode].unfilled", False, str(e)[:160])
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#6081 미체결내역)", False, f"{type(e).__name__}: {e}")
+        return
+    errors = []
+    p = None
+    browser = None
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        for vw in (1440, 1920):
+            pg = browser.new_page(viewport={"width": vw, "height": 1000}, locale="ko-KR")
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(BASE + "/", wait_until="domcontentloaded")
+            pg.wait_for_function("() => typeof state !== 'undefined' && !!state && typeof renderUnfilled === 'function'", timeout=25000)
+            time.sleep(0.5)
+            res = pg.evaluate(r"""(() => {
+                const oState = state;
+                const unf = [
+                    {odno: "0000000001", ts: "2026-12-30T08:10:12", trade_date: "20261230", code: "059270", name: "해성에어로보틱스",
+                     side: "buy", qty: 10, filled: 0, remaining: 10, price: 10200, status: "접수", source: "manual", mode: "dry"},
+                    {odno: "0000000002", ts: "2026-12-30T08:05:44", trade_date: "20261230", code: "466100", name: "클로봇",
+                     side: "sell", qty: 20, filled: 8, remaining: 12, price: 71500, status: "부분체결", source: "bot", mode: "dry"},
+                    {odno: "0000000003", ts: "2026-12-30T08:12:30", trade_date: "20261230", code: "257720", name: "실리콘투",
+                     side: "buy", qty: 30, filled: 0, remaining: 30, price: 13750, status: "접수", source: "manual", mode: "live"},
+                ];
+                const s2 = Object.assign({}, oState || {}, {tables_by_mode: {
+                    dry: {positions: [], fills: [], realized_by_symbol: [], unfilled: unf.filter(x => x.mode === "dry")},
+                    live: {positions: [], fills: [], realized_by_symbol: [], unfilled: unf.filter(x => x.mode === "live")},
+                    real: {positions: [], fills: [], realized_by_symbol: [], unfilled: []}}});
+                state = s2;
+                setTblFilter("all");
+                showMidTab("unf");
+                const tabs = [...document.querySelectorAll("#midTabs button")].map(b => b.dataset.rt);
+                const unfBtn = document.querySelector('#midTabs button[data-rt="unf"]');
+                const wrap = document.getElementById("unfWrap");
+                const ths = [...wrap.querySelectorAll("#unfTable thead th")].map(x => x.textContent.trim());
+                const thAlign = [...wrap.querySelectorAll("#unfTable thead th")].map(x => getComputedStyle(x).textAlign);
+                const trs = [...wrap.querySelectorAll("#unfTable tbody tr.unf-tr")];
+                const rows = trs.map(tr => [...tr.querySelectorAll("td")].map(td => td.innerText.replace(/\s+/g, " ").trim()));
+                const tdAlign = trs.length ? [...trs[0].querySelectorAll("td")].map(td => getComputedStyle(td).textAlign) : [];
+                const clip = [...wrap.querySelectorAll("#unfTable td, #unfTable th")].filter(c => c.scrollWidth > c.clientWidth + 1).map(c => c.innerText.trim());
+                const visible = !document.querySelector('.dock-body[data-rt="unf"]').hidden;
+                const badgeAll = document.getElementById("unfSub").textContent;
+                const tabClip = unfBtn.scrollWidth > unfBtn.clientWidth + 1;
+                setTblFilter("real");
+                const empty = {badge: document.getElementById("unfSub").textContent,
+                               txt: ((wrap.querySelector(".empty-row") || {}).innerText || "").trim(), rows: wrap.querySelectorAll("tr.unf-tr").length};
+                setTblFilter("dry");
+                const dry = {badge: document.getElementById("unfSub").textContent, rows: wrap.querySelectorAll("tr.unf-tr").length,
+                             modes: [...wrap.querySelectorAll("tr.unf-tr")].map(tr => tr.dataset.mode)};
+                setTblFilter("all");
+                return {tabs, unfTxt: (unfBtn.textContent || "").replace(/\s+/g, " ").trim(), ths, thAlign, rows, tdAlign, clip,
+                        visible, badgeAll, empty, dry, tabClip};
+            })()""")
+            check(f"#6081 실화면({vw}px) — 탭 줄 `일자별·보유종목·종목별 실현손익·체결내역·미체결내역·내 주문` 순서(미체결내역이 체결내역 바로 오른쪽) · 건수 배지 3 · 최신순 3행 · 헤더 가운데 · 문자 좌/숫자 우 · 잘림 0",
+                  res["tabs"] == ["period", "pos", "pnl", "fl", "unf", "ord"] and res["unfTxt"].startswith("미체결내역")
+                  and res["badgeAll"] == "3" and res["visible"] is True and res["tabClip"] is False
+                  and res["ths"] == ["모드", "일시", "구분", "종목", "수량", "주문가", "취소"]
+                  and all(x == "center" for x in res["thAlign"])
+                  and res["rows"] == [["모의", "08:12", "매수", "실리콘투", "30주", "13,750원", "취소"],
+                                       ["가상", "08:10", "매수", "해성에어로보틱스", "10주", "10,200원", "취소"],
+                                       ["가상", "08:05", "매도", "클로봇", "12주", "71,500원", "취소"]]
+                  and res["tdAlign"] == ["center", "center", "center", "left", "right", "right", "center"]
+                  and res["clip"] == [], str(res)[:420])
+            check(f"#6081 실화면({vw}px) — 모드 필터(실전→0건 빈 상태 '미체결 주문 없음' · 가상→2건만) · 전체 필터와 같은 규칙으로 배지·목록 연동",
+                  res["empty"] == {"badge": "0", "txt": "미체결 주문 없음", "rows": 0}
+                  and res["dry"] == {"badge": "2", "rows": 2, "modes": ["dry", "dry"]}, str({"empty": res["empty"], "dry": res["dry"]})[:300])
+            # 취소 버튼 — 기존 /api/order_cancel 계약(mode·code·odno)으로 호출 + 토스트 + 목록·배지 즉시 갱신
+            pg.evaluate(r"""(() => {
+                const oApi = window.api;
+                window.__oApi = oApi;
+                window.__unfCalls = [];
+                window.__unfCancelled = false;
+                window.api = async (u, o) => {
+                    if (String(u).includes("/api/order_cancel")) {
+                        window.__unfCalls.push(JSON.parse((o && o.body) || "{}"));
+                        window.__unfCancelled = true;
+                        return {ok: true, message: "미체결 주문을 취소했습니다 (주문번호 0000000001)."};
+                    }
+                    if (String(u).includes("/api/state")) {
+                        const st = JSON.parse(JSON.stringify(state));
+                        if (window.__unfCancelled) st.tables_by_mode.dry.unfilled = (st.tables_by_mode.dry.unfilled || []).filter(x => x.odno !== "0000000001");
+                        return st;
+                    }
+                    return oApi(u, o);
+                };
+                const tr = [...document.querySelectorAll("#unfTable tbody tr.unf-tr")].find(t => t.dataset.odno === "0000000001");
+                tr.querySelector("button.unf-cancel").click();
+            })()""")
+            try:
+                pg.wait_for_function("() => (document.getElementById('unfSub') || {}).textContent === '2'", timeout=6000)
+            except Exception:
+                pass
+            can = pg.evaluate(r"""(() => {
+                const wrap = document.getElementById("unfWrap");
+                const r = {calls: window.__unfCalls, badge: document.getElementById("unfSub").textContent,
+                           rows: wrap.querySelectorAll("tr.unf-tr").length,
+                           names: [...wrap.querySelectorAll("tr.unf-tr td.l")].map(x => x.innerText.trim()),
+                           toast: ((document.getElementById("toast") || {}).innerText || "").trim()};
+                window.api = window.__oApi;
+                return r;
+            })()""")
+            check(f"#6081 실화면({vw}px) — [취소] 클릭 → 기존 /api/order_cancel({{mode:'dry',code:'059270',odno:'0000000001'}}) 호출 · 토스트 · 배지 3→2 · 목록에서 즉시 제거",
+                  can["calls"] == [{"mode": "dry", "code": "059270", "odno": "0000000001"}]
+                  and can["badge"] == "2" and can["rows"] == 2
+                  and can["names"] == ["실리콘투", "클로봇"]
+                  and "미체결 주문을 취소했습니다" in can["toast"], str(can)[:320])
+            pg.close()
+        check("#6081 미체결내역 화면 점검 중 페이지 오류 0건", not errors, str(errors[:2])[:160])
+    finally:
+        try:
+            if browser: browser.close()
+        except Exception:
+            pass
+        try:
+            if p: p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -15235,6 +15398,7 @@ def main():
         t_strategy_cleanup_3227_ui()
         t_daily_panel_4739_ui()
         t_daily_panel_4951_ui()
+        t_unfilled_tab_6081_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")
         import subprocess as _sp
         _r205 = _sp.run([sys.executable, os.path.join(HERE, "selftest_v205.py")], cwd=HERE)
