@@ -2412,12 +2412,15 @@ def t_stock_finder_search():
           'id="wlQuery"' in html and html.index('id="wlQuery"') < html.index('id="btnStockFinderWl"')
           and 'id="btnStockFinderWl"' in html and 'id="btnStockFinder"' in html
           and 'const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();' in src, "")
-    check("「종목 찾기」 창 — 제목 없음(aria-label) · 탭 「검색」「경고」「일일 추천」(밑줄 활성) + 닫기 × · role=dialog",
+    check("#6039 「종목 찾기」 창 — 제목 없음(aria-label) · 탭 「검색」만 남김(경고·일일 추천·준비 중 제거) · 상단 닫기 × 제거 · 경계선 클릭 핸들 #sfEdgeToggle · role=dialog",
           'id="stockFinderMask"' in html and 'aria-label="종목 찾기"' in html
           and 'id="sfTitle"' not in html
-          and all(x in html for x in ('data-sftab="search" role="tab"', 'data-sftab="warn" role="tab"', 'data-sftab="daily" role="tab"'))
-          and '>검색</button>' in html and '>경고</button>' in html and '>일일 추천</button>' in html
-          and 'id="sfClose"' in html and 'role="dialog" aria-modal="true"' in html, "")
+          and 'data-sftab="search" role="tab"' in html and '>검색</button>' in html
+          and 'data-sftab="warn"' not in html and 'data-sftab="daily"' not in html
+          and '>경고</button>' not in html and '>일일 추천</button>' not in html
+          and 'id="sfClose"' not in html
+          and 'id="sfEdgeToggle"' in html and 'aria-controls="stockFinderMask"' in html
+          and 'role="dialog" aria-modal="true"' in html, "")
     fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
     check("#4993·#5373 좌측 관심종목 우측 슬라이딩 패널 CSS — #stockFinderMask left:var(--sf-left)·배경 투명(음영 없음)·overflow:hidden · .sf-modal 451px·calc(100vw - --sf-left)·100vh · translateX(-100%)→0 sfSlideIn · 640px 이하 전체 폭 · 공용 .mask/.modal 무수정",
           '#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:transparent;pointer-events:none;overflow:hidden}' in src
@@ -2444,50 +2447,88 @@ def t_stock_finder_search():
           and 'm.style.setProperty("--sf-left", left + "px");' in src
           and 'async function sfOpen(){\n  const m = $("stockFinderMask"); if (!m) return;\n  sfPlacePanel();' in src
           and 'window.addEventListener("resize", sfPlacePanel);' in src, "")
-    check("검색 탭 항목 — 검색 조건 · 수정 · 새로 만들기 · 삭제 × 같은 줄 오른쪽 끝(#5553) · 지금 찾기 · 장 마감 기준·봉 날짜 스위치 (기준일 고르기·수식줄·안내문 없음)",
+    check("#5979·#6036 검색 탭 항목 — 검색 조건 · 수정 · 추가(새로 만들기→추가) · 삭제(빨간 ×→삭제, sf-del 색 유지) · 지금 찾기 · 검색결과 : 00 종목(지금 찾기 옆) · 제외종목 · 조건 설명 박스(A/B)·토글 2개·대상 드롭다운·긴 요약 박스 제거",
           all(x in fin for x in ("검색 조건", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
-                                  "장 마감 기준", "봉 날짜", 'id="sfRun"', ">지금 찾기<"))
-          and ">수정<" in fin and ">새로 만들기<" in fin
+                                  'id="sfRun"', ">지금 찾기<", 'id="sfCount"', "검색결과 : 00 종목", 'id="sfExcl"'))
+          and ">수정<" in fin and 'id="sfCondNew" title="새 검색 조건을 추가합니다 (검색 조건 설정 창)">추가</button>' in fin
+          and 'id="sfCondDel" title="고른 검색 조건을 삭제합니다 (확인창)">삭제</button>' in fin
+          and ">새로 만들기<" not in fin and 'id="sfCondDel"' in fin
           and "검색 조건 고르기" not in fin and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
           and 'id="sfCondFormula"' not in fin and 'id="sfNote"' not in fin and "sf-note" not in fin
           and 'class="sf-delrow"' not in fin and '.sf-del{color:#d4909c;border-color:#4e2a31;margin-left:auto;flex:0 0 auto}' in src
-          and fin.index('id="sfCondNew"') < fin.index('id="sfCondDel"') < fin.index('id="sfCondSent"')
-          and fin.index('id="sfRun"') < fin.index('id="sfCloseBasis"') < fin.index('id="sfBarDate"')
-          and 'class="sf-sw"' in fin, "")
-    check("결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 / 추가 · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
-          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금", "추가"))
-          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">추가</th>' in fin
+          and fin.index('id="sfCondNew"') < fin.index('id="sfCondDel"')
+          and fin.index('id="sfRun"') < fin.index('id="sfCount"')
+          and all(x not in fin for x in ('id="sfCondSent"', 'id="sfCloseBasis"', 'id="sfBarDate"',
+                                         'id="sfMarket"', 'id="sfStatus"', "장 마감 기준", "봉 날짜", "sf-sent", "sf-tog", "sf-status"))
+          and all(x not in src for x in ("sfCondSent", "sfCloseBasis", "sfBarDate", "sf-status", "sf-sent",
+                                         "function sfRowSentence(", "function sfDateLabel(", "function sfMarketLabel("))
+          and 'class="sf-sw"' not in fin, "")
+    check("#6036·#6038 관심종목 경계선 클릭 토글 — 상단 닫기 × 대신 #sfEdgeToggle · sfPlacePanel 이 .col-left 오른쪽 경계(left)·top·height 맞춤 · 클릭 시 SF.open 이면 sfClose / 아니면 sfOpen · aria-expanded 동기화",
+          'class="sf-edge-toggle" id="sfEdgeToggle"' in html and 'id="sfClose"' not in fin
+          and '.sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);' in src
+          and 'cursor:pointer;z-index:11}' in src and '.sf-edge-toggle.on{z-index:59}' in src
+          and '.sf-edge-toggle:hover::after,.sf-edge-toggle:focus-visible::after,.sf-edge-toggle.on::after{background:#5b7fa8}' in src
+          and 'function sfSyncEdgeToggle(){' in src
+          and 'edge.style.left = left + "px";' in src and 'edge.style.top = Math.round(r.top) + "px";' in src
+          and 'edge.style.height = Math.round(r.height) + "px";' in src
+          and 'if (edge) edge.onclick = () => { if (SF.open) sfClose(); else sfOpen(); };' in src
+          and 'e.setAttribute("aria-expanded", SF.open ? "true" : "false");' in src
+          and 'sfSyncEdgeToggle();' in src and 'window.addEventListener("load", sfPlacePanel);' in src
+          and 'if ($("sfClose")) $("sfClose").onclick = sfClose;' not in src, "")
+    check("#6030·#6031 결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 3열(추가 열 삭제) · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
+          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금"))
+          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th>' in fin
+          and '<th class="num">추가</th>' not in fin and fin.count('<th class="num">') == 2 and fin.count('<th>') == 1
+          and 'colspan="3" class="sf-empty"' in src
           and "<canvas" not in fin and "캔들" not in fin
           and 'id="sfResWrap" hidden' in fin and '<thead id="sfResHead" hidden>' in fin
           and "「지금 찾기」를 누르면" not in src, "")
-    check("#5246·#5247 검색 결과 상단 — 추가 대상 스윙/단타 토글 + 「일괄 추가」 버튼 · 결과 전에는 숨김(sfResBar hidden)",
+    check("#6030·#6031 검색 결과 상단 — [스윙] [단타] 토글 제거 · 「일괄 추가」 버튼은 유지 · 결과 전에는 숨김(sfResBar hidden) · JS 기본값(스윙) null 안전 유지",
           'id="sfResBar" hidden' in fin and 'id="sfAddAll"' in fin and ">일괄 추가</button>" in fin
-          and 'data-sftgt="swing"' in fin and 'data-sftgt="scalp"' in fin
+          and 'data-sftgt' not in fin and 'sf-target' not in fin and '>스윙</button>' not in fin and '>단타</button>' not in fin
+          and 'data-sftgt' not in src and 'sfPaintTarget' not in src
+          and 'function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }' in src
+          and 'editOpen: false, target: "swing", addBusy: false}' in src
           and fin.index('id="sfResBar"') < fin.index('id="sfResWrap"')
           and 'if (bar) bar.hidden = !items.length;' in src
-          and 'if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;' in src
-          and 'document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });' in src, "")
-    check("#5246·#5247 행 마우스오버 시 「추가」 버튼 — 평소 숨김(opacity 0) · tr:hover / :focus-visible 노출 · 터치 기기는 항상 노출 · 버튼 글자 「추가」(담김은 disabled)",
-          'table.sf-res td .sf-add{opacity:0;transition:opacity .12s}' in src
-          and 'table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opacity:1}' in src
-          and '@media (hover:none){table.sf-res td .sf-add{opacity:1}}' in src
-          and '${has ? "담김" : "추가"}' in src and 'data-sfadd="${esc(it.code)}"' in src, "")
-    check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
-          fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
-    check("#4822 기준일 고르기 드롭다운 제거(최신 기준일 고정, API base_date 유지) · #5553·#5544 「장 마감 기준」·「봉 날짜」 스위치 툴팁은 실제 동작(표시용)대로 · 「미확인」·「원본」 없음",
-          "켜면 결과 줄에 '장 마감 기준' 문구만 붙습니다 — 검색은 항상 기준일 종가 기준" in fin
-          and "켜거나 꺼도 결과는 같습니다 — 기준 봉 날짜는 항상 표시" in fin
+          and 'if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;' in src, "")
+    check("#6030·#6031 행 마우스오버 시 거래대금 자리에 「추가」 버튼 · 이미 추가된 종목은 색상(거래대금 글자 #7fb59b)으로 구분하고 글자(담김) 없음 · 터치 기기 노출",
+          'table.sf-res td.sf-tvcell{position:relative}' in src
+          and 'table.sf-res td .sf-add{position:absolute;right:6px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;transition:opacity .12s}' in src
+          and 'table.sf-res tbody tr:not(.sf-added):hover td.sf-tvcell .sf-add,' in src
+          and 'table.sf-res tbody tr:not(.sf-added):hover td.sf-tvcell .sf-tv,' in src
+          and 'table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500}' in src
+          and '@media (hover:none){' in src
+          and 'class="num sf-tvcell sf-added" title="이미 ${lbl} 관심종목에 있습니다"><span class="sf-tv">${tvTxt}</span></td>' in src
+          and '<span class="sf-tv">${tvTxt}</span><button type="button" class="btn ghost xs sf-add" data-sfadd="${esc(it.code)}" title="${lbl} 관심종목에 추가">추가</button>' in src
+          and '담김' not in src and 'sf-add.have' not in src, "")
+    check("#6039 「경고」·「일일 추천」 탭과 '준비 중입니다.' 자리표시 제거 — 검색 탭만 · sfSetTab 은 탭 값을 검색으로 안전 고정 · SF 기본 탭 search · 미확인 없음",
+          fin.count("준비 중입니다.") == 0 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin
+          and 'data-sftab="warn"' not in fin and 'data-sftab="daily"' not in fin
+          and 'data-sftabbody="warn"' not in fin and 'data-sftabbody="daily"' not in fin
+          and 'tab: "search"' in src
+          and 'function sfSetTab(tab){' in src
+          and '/* #6039 검색 탭만 남는다 — 알 수 없는 탭 값도 검색으로 안전 폴백 */\n  SF.tab = "search";' in src
+          and 'p.dataset.sftabbody !== "search"' in src, "")
+    check("#4822·#5979 기준일 고르기 드롭다운·「장 마감 기준」·「봉 날짜」 스위치 제거 — API base_date 유지 · 스위치 요소/툴팁 없음 · 「미확인」·「원본」 없음",
+          "켜면 결과 줄에 '장 마감 기준' 문구만 붙습니다" not in fin
+          and "켜거나 꺼도 결과는 같습니다" not in fin
           and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
           and 'base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || "")' in src
+          and 'sfCloseBasis' not in src and 'sfBarDate' not in src
           and "미확인" not in fin and "원본" not in fin, "")
-    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 추가 버튼 툴팁은 짧게 「스윙/단타 관심종목에 추가」",
+    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 추가 버튼 툴팁은 짧게 「관심종목에 추가」 · 이미 추가된 종목 툴팁 유지",
           'id="sfNote"' not in fin and "sf-note" not in src
-          and 'lbl + " 관심종목에 추가"' in src and 'lbl + " 관심종목에 이미 있습니다"' in src
+          and 'title="${lbl} 관심종목에 추가"' in src and 'title="이미 ${lbl} 관심종목에 있습니다"' in src
           and "자동매매 시작·전략 활성화·주문은 하지 않습니다" not in src, "")
-    check("#4709·#6016 결과 행 정렬 — 1열 종목명/코드 2줄 좌측 · 2열 현재가(원 없음)/등락률 2줄 우측 · 3열 거래대금 우측 tabular-nums · 시장 배지 제거 · 거래대금 반올림 정수 억 천 단위 콤마(5019.8억 → 5,020억 · 소수점 없음)",
-          'table.sf-res th.num,table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}' in src
-          and '<td><div class="sf-name">${esc(it.name || it.code)}</div><div class="sf-code">${esc(it.code)}</div></td>' in src
-          and '<td class="num sf-pricecell"><div class="sf-price">${priceTxt}</div><div class="sf-chg ${cls}">${chgt}</div></td>' in src
+    check("#5991·#5993·#5995·#6016 결과 행 — 좌측 관심종목 기준: 표 헤더(th) 가운데 정렬 · 종목명 좌측 1줄(종목코드 제거) · 현재가·등락률 1줄 통합 우측 · 거래대금 우측 tabular-nums · 반올림 정수 억 천 단위 콤마(5019.8억 → 5,020억) · 시장 배지 제거",
+          'table.sf-res th{color:var(--muted);font-weight:500;font-size:11px;padding:6px 6px;border-bottom:1px solid var(--line2);text-align:center}' in src
+          and 'table.sf-res th.num{text-align:center;font-variant-numeric:tabular-nums}' in src
+          and 'table.sf-res td{text-align:left}' in src
+          and 'table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}' in src
+          and '<td class="txt"><div class="sf-name">${esc(it.name || it.code)}</div></td>' in src
+          and 'sf-code' not in src
+          and '<td class="num sf-pricecell"><span class="sf-price">${priceTxt}</span><span class="sf-chg ${cls}">${chgt}</span></td>' in src
           and 'const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");' in src
           and 'if (a >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억";' in src
           and 'toFixed(1) + "억"' not in src
@@ -2545,22 +2586,20 @@ def t_stock_finder_search():
           'api("/api/watchlist"' in sf_add and 'action: "add"' in sf_add
           and 'strategy: tgt' in sf_add and 'async function sfAddAll(){' in sf_add
           and all(x not in sf_add for x in ("/api/control", "/api/manual_order", "/api/keys", "start_real", "strategy_enabled")), "")
-    check("담기 중복 방지 — 대상 그룹(스윙/단타) 기준 중복 확인 · 중복 시 「담김」(disabled) · 일괄 추가는 중복 건너뛰고 추가·중복·실패 건수 안내",
+    check("담기 중복 방지 — 대상 그룹(스윙/단타) 기준 중복 확인 · 중복 시 추가 버튼 없이 색상 구분 · 일괄 추가는 중복 건너뛰고 추가·중복·실패 건수 안내",
           'function sfInGroup(code, tgt){' in src and 'function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }' in src
           and 'if (sfInGroup(code, tgt)){ toast(`이미 ${lbl} 관심종목에 있습니다 — 중복으로 담지 않습니다.`, true); return; }' in src
           and 'const todo = items.filter(it => !sfInGroup(it.code, tgt));' in src
           and 'if (dup) msg += ` · 중복 ${dup} 제외`;' in src and 'if (failN) msg += ` · 실패 ${failN}`;' in src, "")
-    check("진행 표시 — 실행 중 「찾는 중…」 · 완료 「{HH:MM} · {M}/{D}({요일})[ 장 마감 기준] · {N} 종목 · 스캔/거름/전체 (+ 최신일 봉 종목 수)」",
+    check("#5979 진행 표시 — 실행 중 「찾는 중…」 은 지금 찾기 옆 카운트 자리(#sfCount)에 · 완료 후 「검색결과 : NN 종목」만 표시(긴 요약 문구·스캔/거름/전체·최신 봉 문구 없음)",
           'sfPaintStatus("찾는 중…");' in src
-          and 'const dl = sfDateLabel(r.base_date);' in src
-          and 'if (r.close_basis) st += " 장 마감 기준";' in src
-          and 'st += " · " + Number(r.count || 0).toLocaleString("ko-KR") + " 종목";' in src
-          and 'st += " · 스캔 " + Number(r.scanned || 0).toLocaleString("ko-KR")' in src
-          and ' · 거름 " + Number(r.skipped || 0).toLocaleString("ko-KR")' in src
-          and ' · 전체 " + Number(r.total || 0).toLocaleString("ko-KR")' in src
-          and 'if (r.latest_date && r.base_date && String(r.latest_date) !== String(r.base_date))' in src
-          and 'const wd = ["일", "월", "화", "수", "목", "금", "토"][new Date(Date.UTC(' in src
-          and "거름 0 · 받는 중 0" not in src and "종목 스캔(기준일 " not in src and "PC 저장 " not in src, "")
+          and 'function sfPaintCount(n){' in src
+          and 'c.textContent = "검색결과 : " + String(Math.max(0, Math.floor(Number(n) || 0))).padStart(2, "0") + " 종목";' in src
+          and 'sfPaintCount((SF.res && SF.res.count) || 0);' in src
+          and 'sfPaintStatus("");' in src
+          and all(x not in src for x in ('st += " · 스캔 "', ' · 거름 " + Number(r.skipped', ' · 전체 " + Number(r.total',
+                                          'if (r.latest_date && r.base_date', 'function sfDateLabel(', 'const dl = sfDateLabel(r.base_date);')),
+          "")
     # #3079: remote_guard.py 는 admin 원격 허용목록에 /api/stock_finder 계열 엔드포인트 문자열만 추가됐다(핸들러·UI 코드 없음).
     _rg_src = _read("remote_guard.py")
     check("안전 게이트 4파일 — kis_bot·nxt_strategy·dash_auth 에 종목 찾기 코드 없음 · remote_guard 는 #3079 원격 허용목록 엔드포인트 문자열만",
@@ -4723,10 +4762,10 @@ def t_finder_5328_fixes():
         check("#5328 1분봉을 받은 2종목은 결과에 들어가고(count 2) 1분봉 없는 1종목만 unevaluated 1 로 남음",
               sc_m1b["count"] == 2 and sc_m1b["unevaluated"] == 1 and sc_m1b["skipped"] == 0,
               f"count={sc_m1b.get('count')} un={sc_m1b.get('unevaluated')}")
-        check("#5328 응답·상태줄 — 스캔 응답 초기값·최종값에 unevaluated 포함 · 프론트 상태줄은 unevaluated > 0 일 때만 '데이터없음 M' 표시",
+        check("#5328 응답·#5979 상태줄 — 스캔 응답 초기값·최종값에 unevaluated 포함 · 화면은 「검색결과 : NN 종목」만 표시하고 '데이터없음 M' 상태줄 문구는 제거(집계는 응답에 유지)",
               '\"skip_short\": 0, \"skip_date\": 0, \"skip_error\": 0, \"unevaluated\": 0,' in src
               and '\"unevaluated\": unevaluated})' in src
-              and 'if (Number(r.unevaluated || 0) > 0) st += " · 데이터없음 " + Number(r.unevaluated).toLocaleString("ko-KR");' in src
+              and '데이터없음' not in src
               and 'res.get("unevaluated")' in src, "")
 
         # 3) close_avg_point UI 비활성 — FINDER_ACCOUNT_ITEMS 를 payload 로 내려 템플릿 버튼 off 판정에 포함
@@ -4872,14 +4911,15 @@ def t_finder_5553_filters():
     src = _read("web_dashboard.py")
     html = wd.HTML
     fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
-    flt = fin[fin.index('id="sfFilterRow"'):fin.index('id="sfStatus"')]
+    flt = fin[fin.index('id="sfFilterRow"'):fin.index('id="sfResBar"')]
 
-    # 1) 정적 — 대상 셀렉트 + 제외종목 체크박스(실제 메타가 있는 5개만 · 미보유 항목은 두지 않는다)
-    check("#5553 「대상」 셀렉트 — 전체(all)·코스피(KOSPI)·코스닥(KOSDAQ) 3개 · 검색 탭 「지금 찾기」 줄 아래·상태줄 위",
-          'id="sfMarket"' in flt
-          and all(x in flt for x in ('<option value="all" selected>전체</option>', '<option value="KOSPI">코스피</option>',
-                                     '<option value="KOSDAQ">코스닥</option>'))
-          and 'id="sfRun"' in fin and fin.index('id="sfRun"') < fin.index('id="sfMarket"') < fin.index('id="sfStatus"'), "")
+    # 1) 정적 — (#5979 대상 드롭다운 제거, JS 기본값 전체 유지) + 제외종목 체크박스(실제 메타가 있는 5개만)
+    check("#5979 「대상」 드롭다운 제거 — #sfMarket 없음 · sfFilterState 기본값 전체(all) 유지 · null 참조 없음 · 「지금 찾기」 줄 아래 제외종목 줄만 남음",
+          'id="sfMarket"' not in flt and 'id="sfMarket"' not in fin
+          and 'id="sfRun"' in fin and fin.index('id="sfRun"') < fin.index('id="sfFilterRow"')
+          and 'const mk = String((($("sfMarket") || {}).value) || "all").toUpperCase();' in src
+          and 'return {market: (mk === "KOSPI" || mk === "KOSDAQ") ? mk : "all",' in src
+          and 'if ($("sfMarket")) $("sfMarket").onchange = sfFilterChanged;' not in src, "")
     check("#5553 「제외종목」 체크박스 5개 — ETF·ETN·스팩·우선주·거래정지 (data-sfexcl=etf·etn·spac·preferred·halted)",
           'id="sfExcl"' in flt and 'aria-label="제외종목"' in flt
           and all(f'data-sfexcl="{k}"' in flt for k in ("etf", "etn", "spac", "preferred", "halted"))
@@ -4887,17 +4927,18 @@ def t_finder_5553_filters():
           and flt.count('data-sfexcl="') == 5, "")
     check("#5553 미보유 항목은 체크박스로 두지 않는다 — 필터 줄에 관리종목·정리매매·투자경고·투자위험·단기과열·코넥스 없음(가짜 체크박스 금지)",
           not any(x in flt for x in ("관리종목", "정리매매", "투자경고", "투자위험", "단기과열", "코넥스", "KONEX")), flt[:160])
-    check("#5553 JS 배선 — sfFilterState() 가 #sfMarket 값+체크된 [data-sfexcl] 수집 · sfRun 이 market·exclude 를 보낸다 · 필터 변경 시 결과 있으면 자동 재검색",
+    check("#5553 JS 배선 — sfFilterState() 가 체크된 [data-sfexcl] 수집 · sfRun 이 market(기본 전체)·exclude 를 보낸다 · 제외종목 변경 시 결과 있으면 자동 재검색",
           "function sfFilterState(){" in src
           and 'return {market: (mk === "KOSPI" || mk === "KOSDAQ") ? mk : "all",' in src
           and 'querySelectorAll("#sfExcl [data-sfexcl]")).filter(x => x.checked)' in src
           and "const flt = sfFilterState();" in src and 'market: flt.market, exclude: flt.exclude};' in src
-          and 'if ($("sfMarket")) $("sfMarket").onchange = sfFilterChanged;' in src
           and 'document.querySelectorAll("#sfExcl [data-sfexcl]").forEach(c => { c.onchange = sfFilterChanged; });' in src, "")
-    check("#5553 상태줄 — 대상이 전체가 아니면 「· 대상 코스피/코스닥」 · 제외 항목이 있으면 「· 제외 ETF·우선주 N종목」",
-          'if (r.market && r.market !== "all") st += " · 대상 " + sfMarketLabel(r.market);' in src
-          and 'if ((r.exclude || []).length) st += " · 제외 " + r.exclude.map(sfExLabel).join("·")' in src
-          and 'function sfMarketLabel(m){' in src and 'function sfExLabel(k){' in src, "")
+    check("#5979 긴 요약 박스(#sfStatus) 제거 — 상태줄에 대상/제외/스캔/거름/전체/최신 봉 문구 없음 · 지금 찾기 옆 「검색결과 : NN 종목」만 표시",
+          'id="sfStatus"' not in fin and "sf-status" not in src
+          and 'if (r.market && r.market !== "all") st += " · 대상 "' not in src
+          and 'if ((r.exclude || []).length) st += " · 제외 "' not in src
+          and 'function sfMarketLabel(' not in src and 'function sfExLabel(' not in src
+          and 'id="sfCount"' in fin, "")
 
     # 2) 제외 flag 판정 — 실제 KRX 종목코드·이름·상장 메타로 확인
     F = wd.finder_symbol_flags
