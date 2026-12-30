@@ -13186,12 +13186,14 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
 <style id="fourSlotCss">__FOUR_SLOT_UI_CSS__</style>
 <style id="chartOrderLinesCss">__CHART_ORDER_LINES_CSS__</style>
 <style id="chartPopoutCss">
-/* #5579 메인 차트 별도 팝업창(?popout=chart) — 메인 차트만 화면 전체(100vw × 100vh)로 채운다 */
+/* #5579 메인 차트 별도 팝업창(?popout=chart) — 차트와 #6349 좌측 관심종목 패널이 화면 전체(100vw × 100vh)를 채운다 */
 .ch-popout-btn{margin-left:auto;flex:0 0 auto}
+/* #6352 팝업 전용 `＋ 새 창` — 메인창 DOM 은 건드리지 않고 팝업창에서만 버튼을 만든다 */
+.ch-popout-new{margin-left:auto;flex:0 0 auto}
+body.chart-popout #btnChartPopoutNew{display:inline-flex!important}
 body.chart-popout .topbar,
 body.chart-popout #runStateHost,
 body.chart-popout .rail,
-body.chart-popout .col-left,
 body.chart-popout .mid-row,
 body.chart-popout .col-right,
 body.chart-popout .cand-panel,
@@ -13204,16 +13206,42 @@ body.chart-popout .page:not(#page-main){display:none!important}
 body.chart-popout main{padding:0!important;gap:0!important;max-width:none!important;width:100vw!important;height:100vh!important;flex:1 1 auto!important;display:block!important}
 body.chart-popout .pages{display:block!important;height:100vh!important;gap:0!important}
 body.chart-popout #page-main{display:block!important;height:100vh!important}
-body.chart-popout .hts-grid{display:block!important;height:100vh!important}
-body.chart-popout .chart-panel{display:flex!important;flex-direction:column!important;width:100%!important;height:100vh!important;border:0!important;border-radius:0!important;min-height:0!important}
+/* #6349·#6350 팝업창 좌측 관심종목 패널 — 메인창 좌측 사이드바 목록을 콤팩트하게 그대로 붙인다(클릭하면 그 팝업창 종목만 바뀐다) */
+body.chart-popout .hts-grid{display:grid!important;grid-template-columns:clamp(232px,18vw,296px) minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important;grid-template-areas:"left chart"!important;gap:0!important;height:100vh!important}
+body.chart-popout .col-left{display:flex!important;flex-direction:column!important;grid-area:left!important;height:100%!important;max-height:100%!important;min-height:0!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:var(--bg-panel,#0f1318)!important}
+body.chart-popout .col-left .strat-menu-btn,
+body.chart-popout .col-left .left-splitter,
+body.chart-popout .col-left .left-strat,
+body.chart-popout .col-left .cand-btn,
+body.chart-popout .col-left .wl-clear,
+body.chart-popout .col-left .wl-search{display:none!important}
+/* 팝업창 목록은 대표님 참고 화면(att 1147)처럼 좁은 폭에 맞는 3열 — 종목 · 등락률 · 대금 */
+body.chart-popout .col-left .list-head,
+body.chart-popout .col-left .lrow{grid-template-columns:minmax(0,1fr) 54px 46px!important;padding-left:8px!important;padding-right:8px!important}
+body.chart-popout .col-left .list-head span:nth-child(2),
+body.chart-popout .col-left .lrow .l-px{display:none!important}
+body.chart-popout .col-left .list-head span{font-size:11px!important}
+body.chart-popout .col-left .lrow{min-height:30px!important}
+body.chart-popout .col-left .lrow .l-name b,
+body.chart-popout .col-left .lrow .l-name b .l-nm{font-size:13px!important}
+body.chart-popout .col-left .panel-head{border-radius:0!important;padding:4px 8px!important}
+body.chart-popout .col-left .left-split{flex:1 1 auto!important;min-height:0!important;padding:0!important;gap:0!important;overflow:hidden!important}
+body.chart-popout .col-left .left-box{border-left:0!important;border-right:0!important;border-bottom:0!important;border-radius:0!important}
+body.chart-popout .chart-panel{display:flex!important;flex-direction:column!important;grid-area:chart!important;width:100%!important;height:100vh!important;border:0!important;border-radius:0!important;min-height:0!important}
 body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
+/* #6318 팝업창 `종목검색`·`+`·`전체 봉` 좌측 정렬 — 팝업은 폭이 넓어 자동 여백이 도구줄을 우측으로 밀어내던 것을 왼쪽부터 채운다 */
+body.chart-popout .chart-head .ch-row2{justify-content:flex-start!important}
+body.chart-popout .chart-head .ch-row2 .chctrl{justify-content:flex-start!important}
+body.chart-popout .chart-head .ch-row2 .ch-search{margin-left:0!important}
+body.chart-popout .chart-head .ch-row2 .ch-results{left:0!important;right:auto!important}
 /* #5934·#5935 메인 차트 크게 보기 토글(⤢ 크게 / ⤡ 원래대로) — 전체화면 덮기가 아니다. 좌(관심종목)·우(호가·주문) 패널은 그대로 두고
    가운데 열의 위 잔고·수익률/보유종목(.mid-row)만 접어 메인 차트를 위 끝까지 세로로 키운다. 재클릭·Esc 로 원래 분할 크기 복귀 */
 .chart-head .ch-expand-btn{margin-left:auto;flex:0 0 auto}
 .chart-head .ch-expand-btn ~ .ch-popout-btn{margin-left:0}
 .chart-head .ch-expand-btn.on{border-color:#4a6b8f;background:#26374a;color:#fff}
 body.chart-popout #btnChartExpand{display:none!important}
-body.chart-popout .chart-head .ch-popout-btn{margin-left:auto}
+body.chart-popout .chart-head .ch-popout-new{margin-left:auto}
+body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
 @media (max-width:1100px){#btnChartExpand{display:none!important}}
 @media (min-width:1101px){
   body.chart-expanded .mid-row{display:none!important}
@@ -19643,6 +19671,7 @@ function selectSymbol(code){
   if (!code) return;
   ORD.code = code;
   $("ordCode").value = code;
+  try { chartPopoutSyncUrl(code, CH.tf); } catch(e){}   // #6350 팝업창은 자기 종목을 주소(code=…)에 바로 남긴다
   loadChart(code, true);
   updateOrderForm();
   loadOrderbook(true);
@@ -19702,9 +19731,10 @@ async function loadChart(code, force){
     if (_sameChart){ CH.view = _prevView; CH.follow = _prevFollow; }
     else { CH.view = null; CH.follow = true; }
     CH.refOverlay = null; _chartRefKey = "";
-    // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원
-    try { localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
-    if (!window.__chartSyncApplying && !chartPopoutFixedCode()) chartSyncBroadcast("code", {code: code, tf: CH.tf});   // #5579 종목 전환을 다른 창에도 반영 (#5936: 종목 고정 팝업은 독립 — 알리지 않는다)
+    // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원 (팝업창은 자기 종목을 주소에만 남기고 메인창 기억을 덮어쓰지 않는다 — #6350)
+    try { if (!CHART_POPOUT) localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
+    try { chartPopoutSyncUrl(code, CH.tf); } catch(e){}
+    if (!window.__chartSyncApplying && !CHART_POPOUT) chartSyncBroadcast("code", {code: code, tf: CH.tf});   // #5579 종목 전환을 다른 창에도 반영 (#6349·#6352: 팝업창은 독립 — 알리지 않는다)
     { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
     const chgHdr = r.bars.length > 1 && r.bars[r.bars.length-2].c
         ? (r.bars[r.bars.length-1].c / r.bars[r.bars.length-2].c - 1) * 100 : 0;
@@ -32516,7 +32546,8 @@ function chartPopoutUrl(code, tf, md){
   if (MODES[mm]) q.set("mode", mm);
   return location.origin + location.pathname + "?" + q.toString();
 }
-function openChartPopout(){
+function openChartPopout(opts){
+  const o = (opts && typeof opts === "object") ? opts : {};
   const code = String((typeof CH !== "undefined" && CH && CH.symbol) || (typeof ORD !== "undefined" && ORD && ORD.code) || "").toUpperCase();
   const url = chartPopoutUrl(code, (typeof CH !== "undefined" && CH && CH.tf) || "D", mode);
   const sw = Number(screen && screen.availWidth) || 1440;
@@ -32526,8 +32557,11 @@ function openChartPopout(){
   const left = Math.max(0, Math.round((sw - w) / 2));
   const top = Math.max(0, Math.round((sh - h) / 2));
   /* #5936: 창 이름을 종목별로 나눈다(otaku_chart_005930 등) — 종목마다 별도 팝업을 동시에 띄우고,
-     같은 종목을 다시 열면 그 종목 팝업을 초점에 옮겨 현재 봉 주기·모드로 이어 연다 */
-  const winName = "otaku_chart_" + (/^[0-9A-Z]{6}$/.test(code) ? code : "default");
+     같은 종목을 다시 열면 그 종목 팝업을 초점에 옮겨 현재 봉 주기·모드로 이어 연다.
+     #6352: 팝업 안의 `＋ 새 창`(opts.unique)은 이름을 한 번 더 구분해 지금 창을 건드리지 않고 새 창을 하나 더 띄운다 —
+     같은 종목 팝업을 여러 개 띄워도 창 이름이 겹치지 않는다. */
+  const baseName = "otaku_chart_" + (/^[0-9A-Z]{6}$/.test(code) ? code : "default");
+  const winName = o.unique ? (baseName + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)) : baseName;
   let win = null;
   try {
     win = window.open(url, winName,
@@ -32540,13 +32574,28 @@ function openChartPopout(){
   try { win.focus(); } catch(e){}
   return win;
 }
-/* #5936: 주소에 종목 코드가 고정된 팝업창(?popout=chart&code=…)은 그 종목만 독립 표시한다 */
+/* #5936 → #6349·#6352: 주소에 종목 코드가 고정된 팝업창(?popout=chart&code=…)의 고정 종목 —
+   팝업창 자체가 언제나 독립(CHART_POPOUT)이 된 뒤로는 종목 동기화 판단에는 쓰지 않고, 제목·표시용으로만 남긴다 */
 function chartPopoutFixedCode(){
   try {
     if (typeof CHART_POPOUT === "undefined" || !CHART_POPOUT) return "";
     const c = String(CHART_POPOUT_PARAMS.code || "").toUpperCase();
     return /^[0-9A-Z]{6}$/.test(c) ? c : "";
   } catch(e){ return ""; }
+}
+/* #6350: 팝업창은 자기 종목·봉 주기를 주소(?popout=chart&code=…&tf=…)에 그대로 남긴다 —
+   팝업마다 종목이 독립이라 새로 고쳐도 그 창의 종목으로 다시 열린다 */
+function chartPopoutSyncUrl(code, tf){
+  try {
+    if (typeof CHART_POPOUT === "undefined" || !CHART_POPOUT) return;
+    const q = new URLSearchParams(location.search);
+    const c = String(code || "").toUpperCase();
+    if (/^[0-9A-Z]{6}$/.test(c)) q.set("code", c);
+    const t = String(tf || "");
+    if (/^(\d{1,3}m|D|W|M)$/.test(t)) q.set("tf", t);
+    const next = location.pathname + "?" + q.toString();
+    if (next !== location.pathname + location.search) history.replaceState(null, "", next);
+  } catch(e){}
 }
 /* #5934·#5935: 메인 차트 크게 보기 토글 — body.chart-expanded 로 그리드만 바꾼다(좌우 패널 유지 · 가운데 위 mid-row 접기) */
 function isChartExpanded(){ return document.body.classList.contains("chart-expanded"); }
@@ -32608,6 +32657,18 @@ function initChartPopoutUi(){
   const btn = $("btnChartPopout");
   if (!btn) return;
   if (CHART_POPOUT){
+    /* #6352 팝업 전용 `＋ 새 창` — 지금 보고 있는 종목으로 팝업을 하나 더 연다(메인창에는 만들지 않는다) */
+    try {
+      if (!$("btnChartPopoutNew") && btn.parentElement){
+        const nb = document.createElement("button");
+        nb.type = "button"; nb.id = "btnChartPopoutNew";
+        nb.className = "btn ghost xs ch-popout-new";
+        nb.title = "지금 이 종목으로 팝업창을 하나 더 엽니다 — 팝업마다 다른 종목을 올려 동시에 매매할 수 있습니다";
+        nb.textContent = "＋ 새 창";
+        nb.onclick = () => openChartPopout({unique: true});
+        btn.parentElement.insertBefore(nb, btn);
+      }
+    } catch(e){}
     btn.textContent = "× 팝업 닫기";
     btn.title = "메인 차트 팝업창 닫기";
     btn.classList.add("ch-popout-close");
@@ -32660,8 +32721,8 @@ const CHART_SYNC = (function(){
 function chartSyncApply(msg){
   if (!msg || !msg.type) return;
   if (msg.type === "code"){
-    /* #5936 종목별 다중 팝업 — 주소 code 가 고정된 팝업창은 다른 창의 종목 전환을 따라가지 않는다(자기 종목만 독립 표시) */
-    if (chartPopoutFixedCode()) return;
+    /* #6349·#6352 메인↔팝업·팝업↔팝업 종목 완전 독립 — 팝업창은 다른 창의 종목 전환을 절대 따라가지 않는다(자기 종목만 표시) */
+    if (CHART_POPOUT) return;
     const c = String(msg.code || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(c)) return;
     if (String(CH.symbol || "").toUpperCase() === c) return;
