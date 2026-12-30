@@ -1545,7 +1545,10 @@ def _eztp_item_value(ref, s, i, pos):
             ln = max(0, _i(p.get("rangeStart"), 20))
             end = max(0, _i(p.get("barsAgo"), 1))
             hi_j = j - end
-            lo_j = hi_j - ln
+            # #5328: rangeStart~barsAgo 봉 전은 양 끝을 포함하는 구간이다 — 봉 수 = rangeStart - barsAgo + 1.
+            #   예) 20~1봉 전 = hi_j(j-1) 부터 lo_j(j-20) 까지 정확히 20봉 — 이전 lo_j=hi_j-ln 은 21봉이었다.
+            #   기본값(barsAgo=1)이면 lo_j = hi_j - max(0, ln - 1) 와 같고, ln=0 이면 hi_j 한 봉만.
+            lo_j = hi_j - max(0, ln - end)
             if hi_j < 0:
                 return None, "기간 봉 없음"
             lo_j = max(0, lo_j)
@@ -3213,6 +3216,20 @@ def _simple_op_spec(spec):
     return None
 
 
+# #5328: eval_rows 행 text 가 '조건 불충족'인지 '평가 불가(데이터·지표 부족)'인지 구분하는 표지.
+#   종목 찾기 스캔에서 ok:false 로 빠진 종목이 데이터 없음 때문인지 상태줄에 따로 세기 위한 것이다.
+EVAL_NA_MARKERS = ("비교 불가", "값 없음", "평가 오류", "데이터 없음", "데이터 부족",
+                   "데이터가 없습니다", "돌파 판정 불가")
+
+
+def eval_item_unavailable(it):
+    """eval_rows 가 돌려준 행 dict 하나가 평가 불가(데이터·지표 부족)로 False 인지."""
+    if not isinstance(it, dict) or it.get("ok"):
+        return False
+    t = str(it.get("text") or "")
+    return any(m in t for m in EVAL_NA_MARKERS)
+
+
 def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
     """한 봉에서 조건 행 목록을 평가하고 결합 결과(AND 우선, OR 나중)를 돌려준다.
 
@@ -3295,10 +3312,21 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
                       "tf": tf, "tf_label": label})
     if not items:
         return {"ok": False, "items": []}
+
+    def _out(ok, expr=None):
+        d = {"ok": bool(ok), "items": items}
+        if expr is not None:
+            d["expr"] = str(expr)
+        # #5328: 결과가 False 이고 평가 불가(비교 불가·데이터 없음·값 없음·평가 오류) 행이 원인이면 표시한다.
+        #   기존 ok/items(/expr) 키는 그대로 유지하고 unevaluated 키만 더한다.
+        if not d["ok"] and any(eval_item_unavailable(x) for x in items):
+            d["unevaluated"] = True
+        return d
+
     if str(expr or "").strip():
         try:
             fn, _used = parse_expr(expr)
-            return {"ok": bool(fn({it["id"]: it["ok"] for it in items})), "items": items, "expr": str(expr)}
+            return _out(fn({it["id"]: it["ok"] for it in items}), expr)
         except ValueError:
             pass   # 저장 전 미리보기에서 잠긐 생긴 오류 → 행의 AND/OR 결합으로 대신 계산
     groups = [[items[0]]]
@@ -3308,7 +3336,7 @@ def eval_rows(rows, s, i, pos=None, expr="", mtf=None):
         else:
             groups[-1].append(it)
     result = any(all(x["ok"] for x in g) for g in groups)
-    return {"ok": bool(result), "items": items}
+    return _out(result)
 
 def _line_specs(row, s):
     """조건 행이 쓰는 가격축 지표선 목록 → [(name, values, style)]"""
