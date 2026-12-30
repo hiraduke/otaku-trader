@@ -1337,6 +1337,149 @@ def unit_p1_5126():
     shutil.rmtree(base_tmp, ignore_errors=True)
 
 
+def unit_mtf_window_6437():
+    """#6437 1분봉 평가 창 400→2500봉 확대 · 미수집/보관 전/특정일 미보유 문구 분리 · data_notes 안내."""
+    print("\n[U12] #6437 1분봉 평가 창 2500봉 확대 · 1분봉 미수집/보관 전/특정일 미보유 문구 분리 · ceChartStatus 안내")
+    import datetime
+    import re as _re
+    base_tmp = os.path.join(WORK, "mtf_6437")
+    shutil.rmtree(base_tmp, ignore_errors=True)
+    os.makedirs(base_tmp, exist_ok=True)
+    data_dir = os.path.join(base_tmp, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    wl = os.path.join(base_tmp, "watchlist.json")
+    with open(wl, "w", encoding="utf-8") as f:
+        json.dump({"symbols": [
+            {"code": "005930", "name": "삼성전자", "market": "KOSPI"},
+            {"code": "000660", "name": "SK하이닉스", "market": "KOSPI"}],
+            "settings": {"budget_per_entry": 2000000, "max_positions": 3}}, f, ensure_ascii=False)
+    # 일봉 300거래일 (2026-10-02 · 12-22~12-30 포함, 12-25 는 일봉만 있고 1분봉 없음 = (c) 케이스)
+    days, dd = [], datetime.date(2026, 12, 30)
+    while len(days) < 300:
+        if dd.weekday() < 5:
+            days.append(dd.strftime("%Y%m%d"))
+        dd -= datetime.timedelta(days=1)
+    days.reverse()
+    assert "20261002" in days and "20261225" in days
+    db = data_collector.cache_db_path(data_dir)
+    daily = [{"d": d, "o": 10000 + i, "h": 10010 + i, "l": 9990 + i, "c": 10005 + i, "v": 100000, "t": (10005 + i) * 100000}
+             for i, d in enumerate(days)]
+    for _code in ("005930", "000660"):
+        data_collector.save_daily_bars(db, _code, daily)
+    # 1분봉 2500봉 이내 — 6거래일(12-22·23·24·28·29·30) × 390봉 = 2340봉
+    mdays = ["20261222", "20261223", "20261224", "20261228", "20261229", "20261230"]
+    one = []
+    for day in mdays:
+        for k in range(390):
+            mins = 9 * 60 + k
+            hm = "%02d%02d" % (mins // 60, mins % 60)
+            px = 10000 + k
+            one.append({"d": day + hm, "o": px, "h": px + 2, "l": px - 2, "c": px, "v": 1000, "t": px * 1000})
+    data_collector.save_minute_bars(db, "005930", one)
+
+    class _FakeMarket6437:
+        def chart_bars(self, *a, **k): return ([], "mock", "", False, "")
+        def minute_bars(self, *a, **k): return ([], "mock", "", False, "")
+    cfg = {"watchlist": wl, "data_dir": data_dir, "market": _FakeMarket6437()}
+    rules = {"buy": {"rows": [{"id": "A", "on": True, "join": "AND", "key": "eztp", "params": {"eztp": {
+        "left": {"item": "close", "tf": "1m", "offset": 0, "params": {}},
+        "op": "gt",
+        "right": {"kind": "value", "value": 0, "unit": "원"}}}}], "expr": ""},
+        "sell": {"rows": []}}
+
+    # 1) 캐시 1m 2340봉 전체가 평가 창으로 넘어가고(구 400봉 창이면 12-28 은 보관 전)
+    out = wd.build_strategy_backtest(cfg, {"code": "005930", "tf": "D", "rules": rules})
+    by_d = {str(b.get("d")): b for b in (out.get("bars") or [])}
+    check("#6437 1분봉 평가 창 400→2500봉 — 캐시 1m 2340봉 전체 전달 · 400봉(약 1거래일) 밖 12-28 일봉도 1분봉 조건이 평가된다",
+          out.get("ok") and (out.get("bars_by_tf") or {}).get("1m") == 2340
+          and by_d.get("20261228") and by_d["20261228"]["buy"][0]["ok"] is True
+          and by_d["20261228"]["buy"][0].get("tf") == "1m",
+          f"by_tf={out.get('bars_by_tf')} 12-28={str((by_d.get('20261228') or {}).get('buy'))[:140]}")
+
+    # 2) (b) 보관 기간 이전 — 기준 봉 날짜 + 실제 보관 범위·거래일 수 동적 표시
+    t_past = str((by_d.get("20261002") or {}).get("buy", [{}])[0].get("text") or "")
+    check("#6437 (b) 보관 기간 이전 문구 — '2026-10-02 봉은 1분봉 보관 전 (보관 12-22~12-30 · 최근 약 6거래일)' 실제 보관 범위 동적 표기",
+          t_past == "비교 불가 — [1분봉 데이터 없음] 2026-10-02 봉은 1분봉 보관 전 (보관 12-22~12-30 · 최근 약 6거래일)",
+          t_past[:120])
+
+    # 3) (c) 보관 범위 안이지만 그 날짜 1분봉 없음 — 최근 보유 1분봉 시각 표시
+    t_gap = str((by_d.get("20261225") or {}).get("buy", [{}])[0].get("text") or "")
+    check("#6437 (c) 특정일 미보유 문구 — '12-25 봉 미보유 (최근 1분봉 12-30 15:29)' (보관 전 문구와 구분)",
+          t_gap == "비교 불가 — [1분봉 데이터 없음] 12-25 봉 미보유 (최근 1분봉 12-30 15:29)", t_gap[:120])
+
+    # 4) (a) 종목에 1분봉이 아예 없음 — 미수집 문구 + 자료받기 안내 + data_notes
+    out2 = wd.build_strategy_backtest(cfg, {"code": "000660", "tf": "D", "rules": rules})
+    last2 = ((out2.get("bars") or [{}])[-1].get("buy") or [{}])[0]
+    note2 = str((out2.get("data_notes") or {}).get("mtf") or "")
+    check("#6437 (a) 종목 1분봉 미수집 문구 — '[1분봉 데이터 없음] 이 종목 1분봉 미수집 — 자료받기에서 1분봉을 받아 주세요' + data_notes 안내",
+          out2.get("ok") and last2.get("ok") is False
+          and str(last2.get("text") or "") == "비교 불가 — [1분봉 데이터 없음] 이 종목 1분봉 미수집 — 자료받기에서 1분봉을 받아 주세요"
+          and note2.startswith("1분봉 없음: 이 종목 1분봉 미수집 — 자료받기에서 1분봉을 받아 주세요"),
+          f"text={str(last2.get('text'))[:90]} note={note2[:90]}")
+
+    # 5) 보관 범위 제한 안내 data_notes["mtf"] (일봉 300봉 > 1분봉 보관 6거래일)
+    note1 = str((out.get("data_notes") or {}).get("mtf") or "")
+    check("#6437 data_notes['mtf'] 보관 범위 제한 안내 — '1분봉 없음: 최근 약 6거래일만 비교 가능 (보관 12-22~12-30)'",
+          note1 == "1분봉 없음: 최근 약 6거래일만 비교 가능 (보관 12-22~12-30)", note1[:120])
+
+    # 6) 찾은 예시(_cached_scan_bars) 도 같은 2500봉 창 — 여러 거래일(12-22~12-30) 매칭
+    _cb, by_tf2 = wd._cached_scan_bars(cfg, "005930", "D", rules)
+    ex = wd.build_strategy_examples(cfg, {"rules": rules, "tf": "D", "side": "buy", "limit": 10})
+    it = next((x for x in (ex.get("items") or []) if x.get("code") == "005930"), {})
+    mdates = {str(m.get("d")) for m in (it.get("matches") or [])}
+    check("#6437 찾은 예시(_cached_scan_bars) 1분봉 창 2500봉 확대 — 1m 2340봉 전달 · 12-28 포함 6거래일 매칭(구 400봉 창이면 1거래일)",
+          len((by_tf2 or {}).get("1m") or []) == 2340
+          and int(it.get("count") or 0) >= 6 and "20261228" in mdates and "20261002" not in mdates,
+          f"1m={len((by_tf2 or {}).get('1m') or [])} count={it.get('count')} dates={sorted(mdates)[:8]}")
+
+    # 7) 다른 분봉 주기(5m·15m)도 같은 사유 문구 분기 — 미수집/보관 전/특정일 미보유
+    _sb = rule_engine.Series([{"d": d, "o": 10000, "h": 10010, "l": 9990, "c": 10005, "v": 1000} for d in days], tf="1d")
+    _one = [dict(b) for b in one]
+    _m1 = rule_engine.MtfContext(_sb, {"1d": [{"d": d, "o": 10000, "h": 10010, "l": 9990, "c": 10005, "v": 1000}
+                                             for d in days], "1m": _one}, "1d")
+    _i_past = days.index("20261002"); _i_gap = days.index("20261225")
+    _w5_past = _m1.resolve("5m", _i_past)[2]; _w15_past = _m1.resolve("15m", _i_past)[2]
+    _w5_gap = _m1.resolve("5m", _i_gap)[2]; _w15_gap = _m1.resolve("15m", _i_gap)[2]
+    _ctx_none = rule_engine.MtfContext(_sb, {"1d": [{"d": d, "o": 10000, "h": 10010, "l": 9990, "c": 10005, "v": 1000}
+                                                   for d in days]}, "1d")
+    _w15_none = _ctx_none.resolve("15m", _i_gap)[2]
+    check("#6448 다른 분봉 주기(5m·15m)도 같은 사유 문구 분기 — 보관 전(보관 범위·거래일) / 특정일 미보유 / 종목 미수집",
+          "5분봉 데이터 없음] 2026-10-02 봉은 5분봉 보관 전 (보관 12-22~12-30 · 최근 약 6거래일)" in _w5_past
+          and "15분봉 데이터 없음] 2026-10-02 봉은 15분봉 보관 전 (보관 12-22~12-30 · 최근 약 6거래일)" in _w15_past
+          and "5분봉 데이터 없음] 12-25 봉 미보유 (최근 5분봉 12-30 15:25)" in _w5_gap
+          and "15분봉 데이터 없음] 12-25 봉 미보유 (최근 15분봉 12-30 15:15)" in _w15_gap
+          and "[15분봉 데이터 없음] 이 종목 1분봉 미수집 — 자료받기에서 1분봉을 받아 주세요" == _w15_none,
+          f"{_w5_past[:60]} / {_w15_past[:60]} / {_w5_gap[:60]} / {_w15_none[:60]}")
+
+    # 8) #6448 전수 점검 — 분봉 절단 구간(400/1200) 잔존 없음(타점차트·예시·종목찾기·전략풀·리포트)
+    src = open(DASH, encoding="utf-8").read()
+    _src_pool = open(os.path.join(HERE, "strategy_pool.py"), encoding="utf-8").read()
+    _src_rep = open(os.path.join(HERE, "analysis_report.py"), encoding="utf-8").read()
+    _fb1 = wd._finder_minute_bars(data_dir, "005930", {"1m"}, "20261230")
+    _fb15 = wd._finder_minute_bars(data_dir, "005930", {"15m"}, "20261230")
+    check("#6448 분봉 절단 구간 전수 확대 — web_dashboard(_finder_minute_bars·리샘플 꼬리)·strategy_pool·analysis_report 모두 limit=2500 (400/1200 잔존 0)",
+          "limit=1200" not in src and "limit=400" not in _src_rep and "limit=1200" not in _src_pool
+          and "limit=2500" in src.split("def _finder_minute_bars(")[1].split("def build_stock_finder_scan(")[0]
+          and "limit=2500" in _src_pool.split("def _minute_for_eval(")[1].split("def evaluate_strategy(")[0]
+          and "limit=2500" in _src_rep.split("def _bars_by_tf(")[1].split("def summarize_rules(")[0]
+          and len(_fb1.get("1m") or []) == 2340 and len(_fb15.get("1m") or []) == 2340
+          and len(_fb15.get("5m") or []) == 468,
+          f"finder 1m={len(_fb1.get('1m') or [])} 15m->1m={len(_fb15.get('1m') or [])} 5m={len(_fb15.get('5m') or [])}")
+
+    # 9) ceChartStatus — data_notes["mtf"] 1줄 안내 + title 수집 기준 4가지
+    check("#6437 ceChartStatus — data_notes.mtf 를 #ceChartNote 한 줄로 표시하고 title 툴팁에 수집 기준 4가지(네이버 약 6거래일 · 한투 당일 400봉 · 누적 보관/자동 삭제 없음 · 과거 재수집 불가) 안내",
+          "= one[-400:]" not in src
+          and 'data_notes && r.data_notes.mtf' in src
+          and "ceChartStatus(`" in src
+          and 'id="ceChartNote"' in src and "nel.hidden = !note" in src
+          and "CE_MTF_POLICY" in src
+          and all(k in src for k in ("네이버 공개 시세 최근 약 6거래일", "한투 당일 최대 400봉",
+                                     "받은 날부터 누적 보관(자동 삭제 없음)", "과거 수개월 전 봉은 재수집 불가",
+                                     "el.title = note ?")),
+          "ceChartStatus/data_notes source check")
+    shutil.rmtree(base_tmp, ignore_errors=True)
+
+
 def build_fixture(data_dir):
     import kis_bot as kb
     db = os.path.join(data_dir, "trades_dryrun.db")
@@ -3941,6 +4084,7 @@ def main():
     unit_resample_bars()
     unit_bot_mtf()
     unit_p1_5126()
+    unit_mtf_window_6437()
     unit_bugfix_6()
     unit_exit_2353()
     unit_four_slot_engine()

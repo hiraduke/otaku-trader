@@ -346,7 +346,8 @@ def _bars_by_tf(data_dir, code, daily_bars, rules):
         out["1d"] = daily_bars
     if need & {"1m", "5m", "15m"} and data_collector is not None:
         try:
-            one = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=400)
+            # #6448: 분석 리포트의 다른 주기 비교도 캐시 최대(2500봉 = 최근 약 6거래일) 1분봉을 쓴다 (이전 400봉)
+            one = data_collector.get_minute_bars(data_dir, code, tf="1m", limit=2500)
             if len(one) >= 2:
                 out["1m"] = one
         except Exception:

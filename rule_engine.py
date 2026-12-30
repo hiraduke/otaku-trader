@@ -123,6 +123,34 @@ def _date8(d):
     return s[:8] if len(s) >= 8 else s
 
 
+def _digits(d):
+    return "".join(ch for ch in str(d or "") if ch.isdigit())
+
+
+def _fmt_md(d):
+    """봉 시각 → 'MM-DD' (보관 범위 표시용)."""
+    g = _digits(d)
+    return ("%s-%s" % (g[4:6], g[6:8])) if len(g) >= 8 else str(d or "")
+
+
+def _fmt_md_hm(d):
+    """분봉 시각 → 'MM-DD HH:MM'."""
+    g = _digits(d)
+    if len(g) >= 12:
+        return "%s-%s %s:%s" % (g[4:6], g[6:8], g[8:10], g[10:12])
+    return _fmt_md(d)
+
+
+def _fmt_ymd(d):
+    """봉 시각 → 'YYYY-MM-DD' (분봉 시각이면 'YYYY-MM-DD HH:MM')."""
+    g = _digits(d)
+    if len(g) >= 12:
+        return "%s-%s-%s %s:%s" % (g[:4], g[4:6], g[6:8], g[8:10], g[10:12])
+    if len(g) >= 8:
+        return "%s-%s-%s" % (g[:4], g[4:6], g[6:8])
+    return str(d or "")
+
+
 def normalize_tf(v):
     """봉 주기 값 → '' | '1m' | '3m' | '5m' | '10m' | '15m' | '1d' | '1w' (모르는 값은 '기본')."""
     s = str(v or "").strip().lower().replace(" ", "")
@@ -3126,10 +3154,27 @@ class MtfContext:
         label = TF_LABEL.get(tf, tf)
         sub = self.series.get(tf)
         if sub is None:
-            return None, -1, "[%s 데이터 없음] %s" % (label, self.reason.get(tf, ""))
+            # #6437 (a) 이 종목에 그 주기 봉이 아예 없음(2봉 미만) — 날짜 문제가 아니라 자료 미수집
+            why = self.reason.get(tf, "")
+            if tf in TF_MINUTES:
+                why = "이 종목 1분봉 미수집 — 자료받기에서 1분봉을 받아 주세요"
+            elif why == "일봉 미수집":
+                why = "이 종목 일봉 미수집 — 자료받기에서 일봉을 받아 주세요"
+            return None, -1, "[%s 데이터 없음] %s" % (label, why)
         bk = self.base.close_keys[i] if 0 <= i < len(self.base.close_keys) else 0
         j = bisect.bisect_right(sub.close_keys, bk) - 1
         if j < 0:
+            if tf in TF_MINUTES and sub.n:
+                # #6437 (b) 기준 봉이 분봉 보관 시작 전 — 실제 보관 범위·거래일 수를 동적으로 표시
+                d0 = sub.dates[0] if sub.dates else ""
+                d1 = sub.dates[-1] if sub.dates else ""
+                rng = "%s~%s" % (_fmt_md(d0), _fmt_md(d1))
+                if d0 and d1 and d0[:4] != d1[:4]:
+                    rng = "%s~%s" % (_fmt_ymd(d0), _fmt_ymd(d1))
+                ndays = len({x for x in sub.dates if x})
+                base_d = self.base.d[i] if 0 <= i < self.base.n else ""
+                return None, -1, "[%s 데이터 없음] %s 봉은 %s 보관 전 (보관 %s · 최근 약 %d거래일)" % (
+                    label, _fmt_ymd(base_d), label, rng, ndays)
             first = sub.d[0] if sub.n else ""
             tail = (" (첫 봉 %s)" % first) if first else ""
             return None, -1, "[%s 데이터 없음] 기준 봉 %s 이전에 확정된 %s 봉이 없습니다%s" % (
@@ -3141,8 +3186,11 @@ class MtfContext:
             bdate = self.base.dates[i] if 0 <= i < len(self.base.dates) else ""
             sdate = sub.dates[j] if 0 <= j < len(sub.dates) else ""
             if bdate and sdate and bdate != sdate:
-                tail = "(오늘 봉 없음)" if i == self.base.n - 1 else ("(기준일 %s 봉 없음)" % bdate)
-                return None, -1, "[%s 데이터 없음] 최신 봉 %s %s" % (label, sub.d[j], tail)
+                # #6437 (c) 보관 범위 안/이후의 기준 봉이지만 그 날짜 분봉이 없음 — 최근 보유 분봉 시각 안내
+                latest = sub.d[-1] if sub.n else ""
+                tail = " — 오늘 봉 없음" if i == self.base.n - 1 else ""
+                return None, -1, "[%s 데이터 없음] %s 봉 미보유%s (최근 %s %s)" % (
+                    label, _fmt_md(bdate), tail, label, _fmt_md_hm(latest))
         return sub, j, ""
 
     def map_index(self, base_i, tf):
