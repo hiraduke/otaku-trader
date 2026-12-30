@@ -1392,7 +1392,7 @@ def integration():
                  "data-side=\"buy\""]
     check("v2 UI 요소 존재 (조건식 빌더·미리보기·수집 카드·그룹 탭·카드 도구·분석 버튼·구조 편집)",
           all(k in html for k in need_html), str([k for k in need_html if k not in html])[:100])
-    check("차트 하단 슬라이더 상단 여백(chart-foot padding-top) 보정", ".chart-foot{display:flex;gap:5px;align-items:center;padding:6px 5px 3px" in html)
+    check("#5882 차트 하단 조작 바 제거 — .chart-foot·하단 슬라이더 없음(휠·드래그 조작만 유지)", "chart-foot" not in html and "id=\"chScroll\"" not in html and "id=\"chRange\"" not in html)
     check("v2 에서도 외부 CDN·스크립트 없음", not any(x in html for x in ("cdn.", "https://unpkg", "https://cdnjs", "<script src")))
     check("카드 ON 색상(매수 붉은 톤·매도 푸른 톤) CSS", "strat-card.on[data-side=\"buy\"]" in html
           and "strat-card.on[data-side=\"sell\"]" in html and "linear-gradient(to bottom" in html)

@@ -396,16 +396,16 @@ def run_checks(pg):
     time.sleep(2.6)
     meta_d = pg.evaluate("document.getElementById('chMeta').textContent")
     check("종목 클릭 → 일봉 차트 표시", "일봉" in meta_d and "개" in meta_d, meta_d[:80])
-    rng1 = pg.evaluate("document.getElementById('chRange').textContent")
+    rng1 = pg.evaluate("(() => { const v = CH.view || {}; return (v.count || 0) + '봉 표시 / 전체 ' + ((CH.data && CH.data.bars.length) || 0) + '봉'; })()")
     box = pg.evaluate("(() => { const r=document.getElementById('chartBox').getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; })()")
     pg.mouse.move(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2)
     for _ in range(4):
         pg.mouse.wheel(0, -240)
         time.sleep(0.15)
     time.sleep(0.5)
-    rng2 = pg.evaluate("document.getElementById('chRange').textContent")
-    start1 = pg.evaluate("Number(document.getElementById('chScroll').value)")
-    start2 = pg.evaluate("Number(document.getElementById('chScroll').value)")
+    rng2 = pg.evaluate("(() => { const v = CH.view || {}; return (v.count || 0) + '봉 표시 / 전체 ' + ((CH.data && CH.data.bars.length) || 0) + '봉'; })()")
+    start1 = pg.evaluate("Number((CH.view || {}).start || 0)")
+    start2 = pg.evaluate("Number((CH.view || {}).start || 0)")
     n1, n2 = int(rng1.split("봉")[0].replace(",", "")), int(rng2.split("봉")[0].replace(",", ""))
     # v2.0.4 (1번): 휠 = 좌우 날짜 이동 (봉 수 유지·표시 시작 위치가 움직임)
     check("v2.0.4 휠 = 좌우 날짜 이동(봉 수 유지)", n2 == n1, f"{rng1} → {rng2}")
@@ -413,16 +413,16 @@ def run_checks(pg):
         pg.mouse.wheel(0, 240)
         time.sleep(0.12)
     time.sleep(0.4)
-    rng3 = pg.evaluate("document.getElementById('chRange').textContent")
-    start3 = pg.evaluate("Number(document.getElementById('chScroll').value)")
+    rng3 = pg.evaluate("(() => { const v = CH.view || {}; return (v.count || 0) + '봉 표시 / 전체 ' + ((CH.data && CH.data.bars.length) || 0) + '봉'; })()")
+    start3 = pg.evaluate("Number((CH.view || {}).start || 0)")
     check("휠 아래 = 최신 쪽으로 날짜 이동(시작 위치 증가)", start3 >= start2, f"{start2} → {start3}")
     pg.mouse.move(box["x"] + box["w"] * 0.6, box["y"] + box["h"] * 0.5)
     pg.mouse.down()
     pg.mouse.move(box["x"] + box["w"] * 0.3, box["y"] + box["h"] * 0.5, steps=8)
     pg.mouse.up()
     time.sleep(0.6)
-    rng4 = pg.evaluate("document.getElementById('chRange').textContent")
-    start4 = pg.evaluate("Number(document.getElementById('chScroll').value)")
+    rng4 = pg.evaluate("(() => { const v = CH.view || {}; return (v.count || 0) + '봉 표시 / 전체 ' + ((CH.data && CH.data.bars.length) || 0) + '봉'; })()")
+    start4 = pg.evaluate("Number((CH.view || {}).start || 0)")
     # v2.0.4 (1번): 좌클릭 드래그(왼쪽) = 커서 중심 확대 → 봉 수 감소
     check("v2.0.4 본문 좌클릭+드래그 = 커서 중심 확대/축소(봉 수 변경)",
           rng4.split("/")[0].strip() != rng3.split("/")[0].strip(), f"{rng3} → {rng4}")
@@ -675,9 +675,9 @@ def run_checks(pg):
         check("#7090①·#7092① 메인 차트 5봉 확대 현재가 배지 표시 유지 — 겹치는 가격 눈금 숫자는 숨김",
               bool(_b5["badge"]) and _b5["badge"]["color"] in ("#ef4444", "#3b82f6") and _b5["close"] == [],
               str(_b5))
-        pg.click("#chReset"); time.sleep(0.45)
+        pg.click("#chFit"); time.sleep(0.45)
         zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow}))()")
-        check("#7008·#7012 최소 5봉 확대 → '전체'(#chReset) 한 번으로 전체 봉 정상 복귀 · 5봉일 때 몸통 비율 58~62%",
+        check("#7008·#7012 → #5882 최소 5봉 확대 → 헤더 '전체 봉'(#chFit) 한 번으로 전체 봉 정상 복귀 · 5봉일 때 몸통 비율 58~62%",
               z5["count"] == 5 and 0.58 <= z5["ratio"] <= 0.62 and z5["slot"] - z5["bw"] >= 1.5
               and zr["count"] > 5 and zr["count"] == zr["total"] - zr["start"] and zr["follow"] is True,
               f"z5={z5} reset={zr}")
