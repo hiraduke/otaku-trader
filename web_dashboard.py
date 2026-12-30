@@ -15829,7 +15829,8 @@ function bindSegSelects(root){
 bindSegSelects();
 function n(v, d=0){ if(v==null||v===""||isNaN(v)) return "—"; return Number(v).toLocaleString("ko-KR",{minimumFractionDigits:d,maximumFractionDigits:d}); }
 function won(v){ return (v==null||v==="") ? "—" : n(v)+"원"; }
-function eok(v){ if(v==null||v==="") return "—"; return (Number(v)/1e8).toFixed(1)+"억"; }
+/* #6016: 거래대금 억 표기 — 반올림 정수 + 천 단위 콤마 (42.7억 → 43억) */
+function eok(v){ if(v==null||v==="") return "—"; return Math.round(Number(v)/1e8).toLocaleString("ko-KR")+"억"; }
 function pct(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+x.toFixed(2)+"%"; }
 function cls(v){ if(v==null||v==="") return "zero"; const x=Number(v); return x>0?"up":(x<0?"down":"zero"); }
 function signedWon(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+n(x)+"원"; }
@@ -17243,8 +17244,8 @@ function strategyMap(){
   });
   return m;
 }
-/* #5360 관심종목 통합 목록의 작은 전략 배지 — 후보 풀 자동 승격은 전략명(없으면 그룹명), 수동(pin·source=manual)과
-   종래 source 없는 보호 항목은 '수동'으로 참고용 표시만 한다. */
+/* #5360·#6009·#6010 관심종목 통합 목록의 작은 전략 배지 — 후보 풀 자동 승격은 전략명(없으면 그룹명)만 표시하고,
+   수동(pin·source=manual)과 종래 source 없는 보호 항목은 배지를 붙이지 않는다(대표님 att 1064 · '수동' 배지 글자 제거). */
 function wlSymbolBadge(sym){
   if (!sym) return null;
   const src = String(sym.source || "").trim().toLowerCase();
@@ -17257,9 +17258,9 @@ function wlSymbolBadge(sym){
     const gl = (grp === "scalp") ? "단타" : "스윙";
     return {kind: "group", text: gl, cls: gcls, title: gl + " 그룹"};
   }
-  return {kind: "manual", text: "수동", cls: "sb-mn", title: "수동 추가 · 자동 편출 제외"};
+  return null;
 }
-function wlBadgeRank(b){ return !b ? 0 : (b.kind === "manual" ? 3 : (b.kind === "strategy" ? 2 : 1)); }
+function wlBadgeRank(b){ return !b ? 0 : (b.kind === "strategy" ? 2 : 1); }
 /* 매매현황·로그의 전략 구분 배지: [스윙] [단타] [수동] */
 const STRAT_LIB = {swing: ["스윙", "sb-sw"], scalp: ["단타", "sb-sc"], manual: ["수동", "sb-mn"]};
 function stratBadge(kind){
@@ -17346,8 +17347,8 @@ function leftRowValues(r, posMap){
   const priceLabel = (q && q.price) ? "현재" : (p ? p.label : "");
   const chg = (q && q.change_pct != null) ? q.change_pct : null;
   const trv = (q && q.tr_value) ? q.tr_value : (r.avg_tr || null);   // 당일 대금이 없으면 20일 평균 대금
-  const trTxt = trv ? (trv / 1e8 >= 100 ? Math.round(trv / 1e8).toLocaleString("ko-KR")
-                                          : (trv / 1e8).toFixed(1)) : "—";
+  /* #6016: 거래대금은 소수점 없이 반올림 정수 억 단위 + 천 단위 콤마 (42.7억 → 43억 · 4,721억) */
+  const trTxt = trv ? Math.round(trv / 1e8).toLocaleString("ko-KR") : "—";
   return {pxv, priceLabel, chg, trTxt};
 }
 /* #2373·#2374: 3초 갱신마다 왼쪽 관심종목 DOM 을 통째로 갈아엎지 않기 위한 구조 서명(종목·상태·배지·사유 등) */
@@ -31796,7 +31797,8 @@ function sfDateLabel(d8){
   return `${Number(s.slice(4, 6))}/${Number(s.slice(6, 8))}(${wd})`;
 }
 function sfPaintStatus(msg){ const s = $("sfStatus"); if (s) s.textContent = msg || ""; }
-function sfFmtTr(v){ const n = Number(v) || 0; const a = Math.abs(n); if (a >= 1e12) return (n / 1e12).toFixed(2) + "조"; if (a >= 1e8) return (n / 1e8).toFixed(1) + "억"; if (a >= 1e4) return Math.round(n / 1e4).toLocaleString("ko-KR") + "만"; return Math.round(n).toLocaleString("ko-KR"); }
+/* #6016: 검색 결과 거래대금 — 소수점 없는 반올림 정수 억 단위 + 천 단위 콤마 (42.7억 → 43억 · 5,020억) */
+function sfFmtTr(v){ const n = Number(v) || 0; const a = Math.abs(n); if (a >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억"; if (a >= 1e4) return Math.round(n / 1e4).toLocaleString("ko-KR") + "만"; return Math.round(n).toLocaleString("ko-KR"); }
 function sfWatchCodeSet(){ const set = new Set((SF.data && SF.data.watch_codes) || []); ((watchlist && watchlist.symbols) || []).forEach(s => set.add(s.code)); return set; }
 function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }
 function sfTargetLabel(t){ return t === "scalp" ? "단타" : "스윙"; }

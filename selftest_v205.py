@@ -2484,12 +2484,13 @@ def t_stock_finder_search():
           'id="sfNote"' not in fin and "sf-note" not in src
           and 'lbl + " 관심종목에 추가"' in src and 'lbl + " 관심종목에 이미 있습니다"' in src
           and "자동매매 시작·전략 활성화·주문은 하지 않습니다" not in src, "")
-    check("#4709 결과 행 정렬 — 1열 종목명/코드 2줄 좌측 · 2열 현재가(원 없음)/등락률 2줄 우측 · 3열 거래대금 우측 tabular-nums · 시장 배지 제거 · 5019.8억 한 자리",
+    check("#4709·#6016 결과 행 정렬 — 1열 종목명/코드 2줄 좌측 · 2열 현재가(원 없음)/등락률 2줄 우측 · 3열 거래대금 우측 tabular-nums · 시장 배지 제거 · 거래대금 반올림 정수 억 천 단위 콤마(5019.8억 → 5,020억 · 소수점 없음)",
           'table.sf-res th.num,table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}' in src
           and '<td><div class="sf-name">${esc(it.name || it.code)}</div><div class="sf-code">${esc(it.code)}</div></td>' in src
           and '<td class="num sf-pricecell"><div class="sf-price">${priceTxt}</div><div class="sf-chg ${cls}">${chgt}</div></td>' in src
           and 'const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");' in src
-          and 'return (n / 1e8).toFixed(1) + "억"' in src
+          and 'if (a >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억";' in src
+          and 'toFixed(1) + "억"' not in src
           and 'marketBadge(it.market' not in src[src.index("function sfPaintResults("):src.index("async function sfRun(")], "")
 
     # 2) 정적 — 검색 조건 설정 편집 창 (#5259·#5264 전략편집 조건식 편집기 그대로 재사용 · 1분봉~일봉 드롭다운 · 좌측 잘림 수정 · 타점차트 포함)
