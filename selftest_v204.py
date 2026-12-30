@@ -7513,9 +7513,9 @@ def t_ux_upgrade():
             /* #5494~#5495: 한 봉에서 여러 체결이 있으면 삼각형 높이·가격표 = 수량 가중 평균가(qty 없으면 단순 평균) */
             const avgBuy1 = (bars[k].l + bars[k].c + bars[k].l) / 3;
             const avgSell1 = (bars[k].h + bars[k].h * 0.99 + bars[k].h * 0.98) / 3;
-            const MK = ['#f1f5f9', '#5c9dff', '#ef4444'];
+            const MK = ['#facc15', '#5c9dff', '#ef4444'];
             const mkStrokes = () => strokes.filter(o => MK.includes(o.col));
-            const mkArrows = () => mkStrokes().filter(o => o.pts.length === 3).map(o => { const dir = o.col === '#f1f5f9' ? 1 : -1;
+            const mkArrows = () => mkStrokes().filter(o => o.pts.length === 3).map(o => { const dir = o.col === '#facc15' ? 1 : -1;
               const tip = o.pts.reduce((m, p) => dir > 0 ? (p.x > m.x ? p : m) : (p.x < m.x ? p : m), o.pts[0]);
               return {dir, col:o.col, tipX:+tip.x.toFixed(1), tipY:+tip.y.toFixed(1),
                       x0:Math.min(...o.pts.map(p=>p.x)), x1:Math.max(...o.pts.map(p=>p.x)),
@@ -7635,7 +7635,7 @@ def t_ux_upgrade():
         check("#4266·#5641 차트 타점 화살표(▸/◂) — 세로 점선 0(마커 색 dashed stroke 0) · 캔들 점 0(마커 색 arc/fill 0) · 채운 삼각형 4개(봉+방향당 1개 · 3점 path) · 봉 왼쪽 매수 bx0-1.25·봉 오른쪽 매도 bx1+1.25(꼬리 체결도 몸통 바깥 고정) · 높이=해당 봉 방향 수량 가중 평균가(#5494~#5495) · 매도 라벨 '손절 외 2'·'익절' 겹침 없음",
               mkz["dashedMk"] == 0 and mkz["dotArcs"] == 0 and mkz["dotFills"] == 0 and mkz["arrows"] == 4
               and mkz["aBuy1"] and mkz["aSell1"] and mkz["aBuy2"] and mkz["aSell3"]
-              and mkz["buy1Col"] == "#f1f5f9" and mkz["buy2Col"] == "#f1f5f9"
+              and mkz["buy1Col"] == "#facc15" and mkz["buy2Col"] == "#facc15"
               and mkz["sell1Col"] == "#5c9dff" and mkz["sell3Col"] == "#ef4444"
               and mkz["sell1TipX"] is not None and abs(mkz["sell1TipX"] - (mkz["sell1Bx1"] + 1.25)) <= 0.6
               and mkz["buy1TipX"] is not None and abs(mkz["buy1TipX"] - (mkz["buy1Bx0"] - 1.25)) <= 0.6
@@ -7658,13 +7658,13 @@ def t_ux_upgrade():
               and mkz["hotBuyAl"] is not None and abs(mkz["hotBuyAl"] - 0.55) <= 0.05
               and mkz["coolAl"] is not None and mkz["coolAl"] >= 0.95
               and mkz["sellRing"] >= 1 and mkz["pulseTimer"] and not mkz["pulseAfter"], str(mkz)[:360])
-        check("#5641 매도 라벨·꺾쇠 색 — 익절은 빨강(#ef4444) 꺾쇠·라벨 · 손절·손절 외 N은 파랑(#5c9dff) 꺾쇠·라벨 · 매수는 흰색(#f1f5f9) 꺾쇠",
+        check("#5641·#5972 매도 라벨·꺾쇠 색 — 익절은 빨강(#ef4444) 꺾쇠·라벨 · 손절·손절 외 N은 파랑(#5c9dff) 꺾쇠·라벨 · 매수 ▸ 는 노란색(#facc15) 꺾쇠",
               any(x["t"] == "익절" and x["col"].lower() == "#ef4444" for x in mkz["sLabelCols"])
               and any(x["t"] == "손절 외 2" and x["col"].lower() == "#5c9dff" for x in mkz["sLabelCols"])
-              and mkz["buy1Col"] == "#f1f5f9" and mkz["sell3Col"] == "#ef4444" and mkz["sell1Col"] == "#5c9dff",
+              and mkz["buy1Col"] == "#facc15" and mkz["sell3Col"] == "#ef4444" and mkz["sell1Col"] == "#5c9dff",
               str(mkz.get("sLabelCols"))[:340])
-        check("#4266 차트 범례 스와치 — 흰 ▸ 매수(봉 왼쪽) · 빨간 ◂ 익절(봉 오른쪽) · 파란 ◂ 손절 + 각 스와치 title 에 색·라벨 안내 + 타점 가격 보이기 체크",
-              any("▸ 매수" in x["txt"] and "241, 245, 249" in x["sw"] for x in mkz["leg"]["spans"])
+        check("#4266·#5972 차트 범례 스와치 — 노란 ▸ 매수(봉 왼쪽 · #facc15) · 빨간 ◂ 익절(봉 오른쪽) · 파란 ◂ 손절 + 각 스와치 title 에 색·라벨 안내 + 타점 가격 보이기 체크",
+              any("▸ 매수" in x["txt"] and "250, 204, 21" in x["sw"] for x in mkz["leg"]["spans"])
               and any("◂ 익절" in x["txt"] and "239, 68, 68" in x["sw"] for x in mkz["leg"]["spans"])
               and any("◂ 손절" in x["txt"] and "92, 157, 255" in x["sw"] for x in mkz["leg"]["spans"])
               and any("익절 라벨도 빨강" in t for t in mkz["leg"]["titles"])
@@ -7675,7 +7675,7 @@ def t_ux_upgrade():
               mkz["pUnchecked"] == 0
               and len(mkz["pHover"]) == 1 and mkz["pHover"][0]["t"] == mkz["priceSellTxt"] and mkz["pHover"][0]["col"].lower() == "#5c9dff"
               and abs(mkz["pHover"][0]["x"] - mkz["hoverSellX"]) <= 1
-              and len(mkz["pBuyHover"]) == 1 and mkz["pBuyHover"][0]["t"] == mkz["priceBuyTxt"] and mkz["pBuyHover"][0]["col"].lower() == "#f1f5f9"
+              and len(mkz["pBuyHover"]) == 1 and mkz["pBuyHover"][0]["t"] == mkz["priceBuyTxt"] and mkz["pBuyHover"][0]["col"].lower() == "#facc15"
               and abs(mkz["pBuyHover"][0]["x"] - mkz["hoverBuyX"]) <= 1
               and "," in mkz["priceSellTxt"] and "e" not in mkz["priceSellTxt"].lower(),
               str({k: mkz.get(k) for k in ("pUnchecked","pHover","pBuyHover","priceSellTxt","priceBuyTxt","hoverSellX","hoverBuyX")})[:360])
