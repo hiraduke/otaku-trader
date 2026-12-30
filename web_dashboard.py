@@ -9176,6 +9176,119 @@ def _rules_need_daily_prev_close(rules, base_tf=""):
     return False
 
 
+# #5553·#5566 (att 971) 타점 차트 지표 라인 — EZTP 조건 행(key="eztp")이 참조하는 가격축 지표를 캔버스 위 선으로 그린다.
+#   rule_engine.collect_lines 는 카탈로그 행만 다루고 EZTP 행의 ①·② 지표는 빼놓으므로,
+#   EZTP 지표(ref)의 시리즈를 조건 평가(_eztp_item_value)와 같은 공식으로 계산해 lines 에 덧붙인다.
+EZTP_OVERLAY_ITEMS = ("bb_upper", "bb_mid", "bb_lower", "env_upper", "env_mid", "env_lower",
+                      "vwma", "period_high", "period_low")
+
+
+def _eztp_overlay_series(ref, s):
+    """EZTP 지표 하나 → 가격축 선 목록 [(name, values, style)] (조건 평가와 같은 식)."""
+    key = str(ref.get("item") or "")
+    p = ref.get("params") if isinstance(ref.get("params"), dict) else {}
+    out = []
+    if key in ("bb_upper", "bb_mid", "bb_lower"):
+        n = max(1, rule_engine._i(p.get("period"), 20))
+        k = max(0.1, rule_engine._f(p.get("stdDev"), 2.0))
+        mid, up, lo = [None] * s.n, [None] * s.n, [None] * s.n
+        for j in range(n - 1, s.n):
+            w = [(s.h[x] + s.l[x] + s.c[x]) / 3.0 for x in range(j - n + 1, j + 1)]
+            m = sum(w) / n
+            sd = (sum((x - m) ** 2 for x in w) / n) ** 0.5
+            mid[j] = m
+            up[j] = m + k * sd
+            lo[j] = m - k * sd
+        tag = f"BB({n},{k:g})"
+        if key == "bb_upper":
+            out.append((f"{tag} 상단", up, "dash"))
+        elif key == "bb_mid":
+            out.append((f"{tag} 중단", mid, "dot"))
+        else:
+            out.append((f"{tag} 하단", lo, "dash"))
+    elif key in ("env_upper", "env_mid", "env_lower"):
+        n = max(1, rule_engine._i(p.get("period"), 20))
+        pct = rule_engine._f(p.get("percent"), 6.0)
+        ma = s.ema(n) if str(p.get("maType") or "sma") == "ema" else s.ma(n)
+        tag = f"ENV({n},{pct:g}%)"
+        up = [None if v is None else v * (1 + pct / 100.0) for v in ma]
+        lo = [None if v is None else v * (1 - pct / 100.0) for v in ma]
+        if key == "env_upper":
+            out.append((f"{tag} 상단", up, "dash"))
+        elif key == "env_mid":
+            out.append((f"{tag} 중단", list(ma), "dot"))
+        else:
+            out.append((f"{tag} 하단", lo, "dash"))
+    elif key == "vwma":
+        n = max(1, rule_engine._i(p.get("period"), 20))
+        out.append((f"VWMA{n}", s.vwma(n), "solid"))
+    elif key in ("period_high", "period_low"):
+        ln = max(0, rule_engine._i(p.get("rangeStart"), 20))
+        end = max(0, rule_engine._i(p.get("barsAgo"), 1))
+        arr = s.h if key == "period_high" else s.l
+        vals = [None] * s.n
+        for j in range(s.n):
+            hi_j = j - end
+            if hi_j < 0:
+                continue
+            lo_j = max(0, hi_j - max(0, ln - end))
+            w = arr[lo_j:hi_j + 1]
+            if w:
+                vals[j] = max(w) if key == "period_high" else min(w)
+        out.append((f"기간최고({ln}~{end})" if key == "period_high" else f"기간최저({ln}~{end})", vals, "dot"))
+    return out
+
+
+def _eztp_overlay_lines(rules, bars, extra, bars_by_tf, base_tf, taken=None, color_index=0):
+    """켜진 EZTP 조건 행의 ①·② 가격축 지표선 — 타점 차트 오버레이용 lines 항목."""
+    if rule_engine is None or not bars:
+        return []
+    taken = set(taken or ())
+    out = []
+    base = rule_engine.Series(bars, extra=extra or {}, tf=base_tf)
+    base_norm = rule_engine.normalize_tf(base_tf) or "1d"
+    mtf = None
+    for side in ("buy", "sell"):
+        for row in (rules.get(side) or {}).get("rows") or []:
+            if not isinstance(row, dict) or row.get("on", True) is False:
+                continue
+            if row.get("key") != "eztp":
+                continue
+            ez = ((row.get("params") or {}).get("eztp") or {})
+            refs = [ez.get("left")]
+            rr = ez.get("right")
+            if isinstance(rr, dict) and rr.get("kind") == "item":
+                refs.append(rr)
+            for ref in refs:
+                if not isinstance(ref, dict):
+                    continue
+                if str(ref.get("item") or "") not in EZTP_OVERLAY_ITEMS:
+                    continue
+                tf = rule_engine.normalize_tf(ref.get("tf")) or "1d"
+                src_s, label = base, ""
+                if tf != base_norm:
+                    if mtf is None:
+                        mtf = rule_engine.MtfContext(base, bars_by_tf, base_tf)
+                    sub = mtf.series.get(tf)
+                    if sub is None:
+                        continue
+                    src_s = sub
+                    label = rule_engine.TF_LABEL.get(tf, tf)
+                for name, values, style in _eztp_overlay_series(ref, src_s):
+                    nm = f"{name} [{label}]" if label else name
+                    if nm in taken:
+                        continue
+                    if src_s is not base:
+                        values = mtf.map_values(tf, values)
+                        if values is None:
+                            continue
+                    taken.add(nm)
+                    out.append({"name": nm, "style": style,
+                                "color": rule_engine.LINE_COLORS[(color_index + len(out)) % len(rule_engine.LINE_COLORS)],
+                                "values": [None if v is None else round(float(v), 2) for v in values]})
+    return out
+
+
 def build_strategy_backtest(cfg, body):
     """현재 편집 중인 매수/매도 조건식을 과거 300봉에 즉시 시뮬레이션."""
     body = body if isinstance(body, dict) else {}
@@ -9317,6 +9430,15 @@ def build_strategy_backtest(cfg, body):
                                bars_by_tf=bars_by_tf, base_tf=tf)
     if (sim.get("mtf") or {}).get("missing"):
         notes["mtf"] = " · ".join(sim["mtf"]["missing"]) + "데이터가 없어 그 조건은 X 로 표시했습니다"
+    # #5553·#5566 (att 971) EZTP 조건 행이 쓰는 가격축 지표선을 타점 차트 lines 에 합친다
+    try:
+        _base_lines = list(sim.get("lines") or [])
+        _taken = {str(l.get("name") or "") for l in _base_lines if isinstance(l, dict)}
+        _ez_lines = _eztp_overlay_lines(rules, bars, extra, bars_by_tf, tf, _taken, len(_base_lines))
+        if _ez_lines:
+            sim["lines"] = _base_lines + _ez_lines
+    except Exception:
+        pass
     out = {"ok": True, "code": code, "name": name, "market": market, "tf": tf,
            "source": source, "fetched_at": fetched_at, "stale": stale, "warn": warn,
            "bars_by_tf": {k: len(v) for k, v in bars_by_tf.items()},
@@ -13367,19 +13489,21 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
             </div>
           </div>
         </div>
-        <div class="ce-col ce-cat-col">
-          <div class="ce-col-h">지표 목록</div>
-          <!-- #3569 코스피·코스닥 탭 삭제 — 지표 목록은 종목 하나만. 시장 조건은 아래 [시장 조건 + 시장 조건]으로 추가하고 카드에서 코스피/코스닥을 고른다 -->
-          <div class="ce-target" id="ceMarketTarget" role="group" aria-label="지표 목록 대상 — 종목">
-            <button type="button" data-mt="stock" class="on" title="종목 지표">종목</button>
+        <div class="ce-col ce-cat-col" id="ceCatCol">
+          <div class="ce-cat-inner">
+            <div class="ce-col-h">지표 목록</div>
+            <!-- #3569 코스피·코스닥 탭 삭제 — 지표 목록은 종목 하나만. 시장 조건은 아래 [시장 조건 + 시장 조건]으로 추가하고 카드에서 코스피/코스닥을 고른다 -->
+            <div class="ce-target" id="ceMarketTarget" role="group" aria-label="지표 목록 대상 — 종목">
+              <button type="button" data-mt="stock" class="on" title="종목 지표">종목</button>
+            </div>
+            <input type="search" id="ceSearch" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
+            <!-- #3569·#3579 하단 시장 조건 바를 지표 목록 안으로 이동 -->
+            <div class="ce-marketrow" id="ceMarketRow">
+              <span class="ce-market-t">시장 조건</span>
+              <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
+            </div>
+            <div class="ce-cat" id="ceCatalog"></div>
           </div>
-          <input type="search" id="ceSearch" placeholder="지표 검색 (예: 거래량, 볼린저)" autocomplete="off" spellcheck="false">
-          <!-- #3569·#3579 하단 시장 조건 바를 지표 목록 안으로 이동 -->
-          <div class="ce-marketrow" id="ceMarketRow">
-            <span class="ce-market-t">시장 조건</span>
-            <button type="button" class="btn ghost xs" id="ceAddMarket" title="시장 조건(코스피·코스닥 지수) 줄을 추가합니다">+ 시장 조건</button>
-          </div>
-          <div class="ce-cat" id="ceCatalog"></div>
         </div>
         <div class="ce-col ce-detail-col">
           <!-- eztpc.com 조건 설정 화면과 같은 머리줄: 매수/매도 배지 · 조건명 · 탭 드롭다운 · 버전 -->
@@ -13446,6 +13570,8 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
               </span>
               <button type="button" class="btn ghost xs" id="ceChartRefresh" title="지금 조건식으로 바로 다시 계산">↻ 다시 계산</button>
             </div>
+            <!-- #5553·#5566 att 971 — 조건식이 쓰는 지표선 표시/해제 칩 (선이 없으면 숨김) -->
+            <div class="ce-chart-lines" id="ceChartLines" hidden></div>
             <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas>
               <!-- #3995 캔들 호버 요약 바 — 차트 아래에서 차트 좌측 상단(찾은 예시 있던 자리)으로 이동 -->
               <div class="ce-chart-hover" id="ceChartHover"></div>
@@ -13454,6 +13580,8 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
           </div><!-- /ceEz3 -->
           <div class="se-err" id="ceError" hidden></div>
         </div>
+        <!-- #5553·#5566 att 975 — 좌측 지표 목록 슬라이딩 토글 핸들 (지표 목록 | 편집 경계) -->
+        <button type="button" class="ce-cat-handle" id="ceCatFold" title="지표 목록 열기" aria-label="지표 목록 열기" aria-controls="ceCatCol" aria-expanded="false">&gt;</button>
       </div>
     </div>
 
@@ -14207,6 +14335,8 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
 #sfEditMask .ce-ezhead #ceSideBadge,#sfEditMask .ce-ezhead #ceSave,#sfEditMask .ce-ezhead #ceRevert,
 #sfEditMask .ce-target,#sfEditMask .ce-marketrow{display:none!important}
 #sfEditMask .ce-3col{grid-template-columns:260px minmax(0,1fr)}
+#sfEditMask .ce-3col.cat-collapsed{grid-template-columns:0px minmax(0,1fr)}
+#sfEditMask .ce-cat-inner{width:260px;min-width:260px}
 #sfEditMask .ce-3col > .ce-col{min-width:0}
 /* #5264 대표님 — 타점차트까지 전략편집과 똑같이 보이게: .ce-ez3 2행(편집·수식 / 타점차트) 규격 유지, 차트 잘림 방지 */
 #sfEditMask .ce-chart{min-width:0;min-height:260px}
@@ -14485,7 +14615,15 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #6848 좌측 조건 설정 열 폭 확장(290→330px) — 긴 조건명 2~3줄 꺾임 완화 */
 /* #1748 ③: 지표 목록 칸 폭 확대(236→280px) — 검색 안내·항목 설명 잘림 방지 */
 /* #2529: 좌측 조건 목록 1~2줄 간결화로 폭을 300→250px 로 줄여 오른쪽 편집 카드·미리보기 폭을 넓힌다(지표 목록 270px 유지) */
-.ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
+.ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden;position:relative;transition:grid-template-columns .22s ease}
+/* #5553·#5566 att 975 좌측 지표 목록 슬라이딩 토글 — 열 폭 270px↔0px transition · 기본 접힘(localStorage kisDashCeCatOpen) · 경계의 18×46 핸들(관심종목·일봉 패널과 같은 룩) */
+.ce-3col.cat-collapsed{grid-template-columns:250px 0px minmax(0,1fr)}
+.ce-3col.cat-collapsed .ce-cat-col{border-right-width:0}
+.ce-3col.no-anim,.ce-3col.no-anim .ce-cat-handle{transition:none!important}
+.ce-cat-inner{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;width:270px;min-width:270px;overflow:hidden}
+.ce-cat-handle{position:absolute;left:0;top:50%;transform:translateY(-50%);width:18px;height:46px;display:flex;align-items:center;justify-content:center;border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;color:#9fb0c3;font-size:12px;font-weight:700;line-height:1;cursor:pointer;padding:0;z-index:9;box-shadow:0 1px 4px rgba(0,0,0,.45);transition:left .22s ease,top .22s ease,background .12s,color .12s;touch-action:none}
+.ce-cat-handle:hover,.ce-cat-handle:focus-visible{background:#2a3a4d;color:#fff;border-color:#4a5f78}
+.ce-cat-handle.open{background:#33465e;color:#fff}
 .ce-col{min-height:0;display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--line);background:#0f141a}
 .ce-col:last-child{border-right:0}
 .ce-col-h{padding:6px 9px;font-size:12px;color:#dbe7f5;font-weight:600;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;flex:0 0 auto;background:#12171d}
@@ -14865,7 +15003,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .or-sim-reason{margin-top:5px;color:#ffb3bd;font-size:11.5px}
 .or-sim-note{margin-top:4px;color:var(--muted);font-size:10.5px}
 .or-split{font-size:11px;color:#c2c8d1;margin-top:2px}
-@media (max-width:1100px){.ce-3col{grid-template-columns:230px 200px minmax(0,1fr)}}
+@media (max-width:1100px){.ce-3col{grid-template-columns:230px 200px minmax(0,1fr)}.ce-3col.cat-collapsed{grid-template-columns:230px 0px minmax(0,1fr)}.ce-cat-inner{width:200px;min-width:200px}}
 /* ================= #5312·#5317 전략 탭 인라인 EZTP 워크스페이스 ================= */
 #stratEditMask.strat-edit-inline{position:static;display:flex;flex-direction:column;margin:8px 10px 10px;padding:0;background:var(--bg-panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;height:calc(100vh - 156px);min-height:560px}
 #stratEditMask .se-inline-wrap{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden;height:100%}
@@ -14937,6 +15075,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-chart-stats.err{color:#ffb3bd}
 .ce-chart-box{position:relative;flex:1 1 auto;min-height:clamp(220px,34vh,360px);border-top:1px solid #1a222c;background:#0c1017;overflow:hidden}
 .ce-chart-box canvas{position:absolute;left:0;top:0;display:block}
+/* #5553·#5566 att 971 타점 차트 지표선 표시/해제 칩 — 조건식이 쓰는 지표 라인별 ON/OFF (선이 없으면 숨김) */
+.ce-chart-lines{display:flex;align-items:center;flex-wrap:wrap;gap:3px 4px;padding:2px 10px 3px;border-top:1px solid #1a222c;background:#0d1218;flex:0 0 auto;min-width:0}
+.ce-chart-lines[hidden]{display:none!important}
+.ce-chart-line{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:3px;background:#0f1318;color:#c3cad4;font-size:10.5px;line-height:1.55;padding:0 5px;cursor:pointer;white-space:nowrap}
+.ce-chart-line i{display:inline-block;width:10px;height:0;border-top:2px solid currentColor;flex:0 0 auto}
+.ce-chart-line.dash i{border-top-style:dashed}
+.ce-chart-line.dot i{border-top-style:dotted}
+.ce-chart-line:hover{border-color:#4a5f78;color:#fff}
+.ce-chart-line.off{opacity:.38;text-decoration:line-through}
+.ce-chart-line:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 .ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(640px,calc(100% - 16px));max-height:calc(100% - 16px);padding:3px 8px;font-size:10.5px;color:#8b929b;border:1px solid #35506e;border-radius:6px;background:rgba(13,19,27,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
@@ -15031,6 +15179,10 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #1748 ③: 좁은 화면(≤900px)에서는 조건 설정 3칸(조건 목록·지표 목록·편집)을 세로로 쌓아 가로 잘림 없이 전체 표시 */
 @media (max-width:900px){
   .ce-3col{grid-template-columns:minmax(0,1fr);flex:0 0 auto;overflow:visible}
+  .ce-3col.cat-collapsed{grid-template-columns:minmax(0,1fr)}
+  #sfEditMask .ce-3col.cat-collapsed{grid-template-columns:minmax(0,1fr)}
+  .ce-cat-inner{width:auto;min-width:0}
+  .ce-cat-handle{display:none}
   .ce-col{border-right:0;border-bottom:1px solid var(--line)}
   /* #1898 ②: 모바일은 고정 높이·칸 내부 스크롤을 풀어 조건 목록('단타' 그룹)·지표 목록·조건식 카드(A~F)가 잘리지 않고 세로로 흐르게 */
   .ce-list-col,.ce-cat-col{max-height:none;overflow:visible}
@@ -23781,7 +23933,10 @@ function drawSimChart(cv, box, S){
   const bw = _bodyDevS / _dprS;
   const lineVals = [];
   const isRsiLine = l => /^RSI/i.test(l.name || "");
-  (r.lines || []).forEach(l => { if (isRsiLine(l)) return; (l.values || []).slice(vs, vs + N).forEach(v => { if (v != null) lineVals.push(v); }); });
+  /* #5553·#5566 att 971 타점 차트 지표선 표시/해제 — OFF 로 끈 선은 그리지도, Y축 스케일에도 넣지 않는다 (켜진 선만 화면 안에 들어오게) */
+  const _lineOff = (S.linesOff instanceof Set) ? S.linesOff : null;
+  const _visLines = (r.lines || []).filter(l => l && l.name && !(_lineOff && _lineOff.has(l.name)));
+  _visLines.forEach(l => { if (isRsiLine(l)) return; (l.values || []).slice(vs, vs + N).forEach(v => { if (v != null) lineVals.push(v); }); });
   let hi = Math.max(...bars.map(b => b.h), ...(lineVals.length ? lineVals : [-Infinity]));
   let lo = Math.min(...bars.map(b => b.l), ...(lineVals.length ? lineVals : [Infinity]));
   if (!isFinite(hi) || !isFinite(lo)) return;
@@ -23817,7 +23972,7 @@ function drawSimChart(cv, box, S){
     const _bdg = _badgeOnS ? chartPriceBadge(g, _lb.c, _by, PL + plotW, PR, _upS, 10.5) : null;
     S._priceBadge = _bdg ? Object.assign({y: _badgeYcS, up: _upS}, _bdg) : null;
   }
-  (r.lines || []).forEach(l => {
+  _visLines.forEach(l => {
     g.save(); g.strokeStyle = l.color; g.lineWidth = 1.1; g.globalAlpha = 0.9;
     if (l.style === "dash") g.setLineDash([4, 3]);
     if (l.style === "dot") g.setLineDash([1.5, 2.5]);
@@ -23998,6 +24153,7 @@ function drawSimChart(cv, box, S){
   }
   S._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot,
              bodyGeom: _simBodyGeom, dpr: _dprS, priceTicks: _simTicks, priceTickLabels: _simTickLabels, priceBadge: S._priceBadge};
+  S._geom.linesShown = _visLines.map(l => l.name);   // #5553·#5566 att 971 — ON 상태로 그린 지표선 이름 (검사·디버그용)
   if (S.oxPanel !== false){ try{ paintOxPanel((S.hover != null && r.bars[S.hover]) ? r.bars[S.hover] : r.bars[r.bars.length - 1]); }catch(e){} }
   // ---- 하단 거래대금 막대 (양봉 붉은 / 음봉 푸른 · 100억 기준선)
   const volTop = PT + plotH + 6;
@@ -24426,9 +24582,48 @@ function ceChartStatus(txt, cls){
   el.textContent = txt || "";
   el.className = "ce-chart-stats" + (cls ? " " + cls : "");
 }
+/* #5553·#5566 att 971 타점 차트 지표선 ON/OFF — 조건식이 쓰는 지표 라인별 칩 · OFF 목록은 localStorage kisDashCeLineOff 에 남아 재렌더·종목 전환·다시 열기에서도 유지 */
+const CE_LINES = {key: "kisDashCeLineOff", off: null};
+function ceLinesOffSet(){
+  if (CE_LINES.off) return CE_LINES.off;
+  let arr = [];
+  try { arr = JSON.parse(localStorage.getItem(CE_LINES.key) || "[]") || []; } catch(e){ arr = []; }
+  CE_LINES.off = new Set(Array.isArray(arr) ? arr.filter(x => typeof x === "string") : []);
+  return CE_LINES.off;
+}
+function ceLinesOffSave(){ try { localStorage.setItem(CE_LINES.key, JSON.stringify(Array.from(ceLinesOffSet()))); } catch(e){} }
+function ceLineChipLabel(name){
+  return String(name || "")
+    .replace(/\s*상단(?=\s*(\[|$))/, " 상")
+    .replace(/\s*중단(?=\s*(\[|$))/, " 중")
+    .replace(/\s*하단(?=\s*(\[|$))/, " 하")
+    .replace(/\s*중심(?=\s*(\[|$))/, " 중");
+}
+function cePaintChartLines(){
+  const host = $("ceChartLines"); if (!host) return;
+  const lines = (CECH.sim && Array.isArray(CECH.sim.lines)) ? CECH.sim.lines.filter(l => l && l.name) : [];
+  if (!lines.length){ host.hidden = true; host.innerHTML = ""; return; }
+  const off = ceLinesOffSet();
+  host.hidden = false;
+  host.innerHTML = lines.map(l => {
+    const isOff = off.has(l.name);
+    const st = l.style === "dash" ? " dash" : (l.style === "dot" ? " dot" : "");
+    return `<button type="button" class="ce-chart-line${st}${isOff ? " off" : ""}" data-celine="${esc(l.name)}" aria-pressed="${isOff ? "false" : "true"}" title="${esc(l.name)} 선 ${isOff ? "표시" : "숨김"} — 누르면 바로 켜고 끕니다"><i style="color:${esc(l.color || "#9fb4cc")}"></i>${esc(ceLineChipLabel(l.name))}</button>`;
+  }).join("");
+}
+function ceToggleChartLine(name){
+  const nm = String(name || ""); if (!nm) return;
+  const off = ceLinesOffSet();
+  if (off.has(nm)) off.delete(nm); else off.add(nm);
+  ceLinesOffSave();
+  CECH.linesOff = off;
+  try { cePaintChartLines(); } catch(e){}
+  try { drawCeChart(); } catch(e){}
+}
 function drawCeChart(){
   const cv = $("ceChart"), box = $("ceChartBox"); if (!cv || !box) return;
   if (!box.clientWidth || !box.clientHeight) return;   // 숨김 상태에서는 그리지 않는다 (보이는 순간 다시 그림)
+  CECH.linesOff = ceLinesOffSet();
   drawSimChart(cv, box, CECH);
 }
 /* #6531 타점 차트 확대 — 위 3열은 각자 세로 스크롤하고, 아래 타점 차트가 남는 높이를 채운다.
@@ -24496,6 +24691,7 @@ async function ceRunChart(){
     /* #1977 ①: 전략이 0개('조건 없음')면 이전 타점 계산 오류('059270 봉 데이터 부족' 등)를 지우고 빈 차트로 되돌린다 */
     clearTimeout(CECH.timer); CECH.seq++; CECH.sim = null; CECH.view = null; CECH.hover = null;
     ceChartStatus("", "");
+    try { cePaintChartLines(); } catch(e){}
     try { drawCeChart(); } catch(e){}
     return;
   }
@@ -24534,11 +24730,13 @@ async function ceRunChart(){
     const stt = r.stats || {};
     // #6534 상단 요약 문구도 꺾쇠 기준과 같은 순서로 — > 매수 · < 매도(익절 · 손절)
     ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · 매도 ${ns}` + (ns ? ` (< 익절 ${nProf} · < 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "");
+    try { cePaintChartLines(); } catch(e){}
     drawCeChart();
   } catch(e){
     if (seq !== CECH.seq) return;
     CECH.sim = null;
     ceChartStatus("타점 계산 오류: " + String((e && e.message) || e), "err");
+    try { cePaintChartLines(); } catch(e){}
     drawCeChart();
   }
 }
@@ -24559,6 +24757,11 @@ function ceScheduleChart(ms){
     },
   });
   if ($("ceChartRefresh")) $("ceChartRefresh").onclick = () => { ceScheduleChart(0); ceScheduleExamples(0); };
+  if ($("ceChartLines")) $("ceChartLines").addEventListener("click", ev => {
+    const b = ev.target && ev.target.closest ? ev.target.closest("[data-celine]") : null;
+    if (!b) return;
+    ceToggleChartLine(b.dataset.celine);
+  });
   if ($("ceMatchPrev")) $("ceMatchPrev").onclick = () => ceGoMatch(-1);
   if ($("ceMatchNext")) $("ceMatchNext").onclick = () => ceGoMatch(1);
   if ($("ceExFold")) $("ceExFold").onclick = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); CEX.folded = !CEX.folded; cePaintExamples(); };
@@ -29911,7 +30114,7 @@ function ceAlignRowHeights(){
 let CE_ALIGN_TIMER = null;
 function ceScheduleAlign(){
   clearTimeout(CE_ALIGN_TIMER);
-  CE_ALIGN_TIMER = setTimeout(() => { try { ceAlignRowHeights(); } catch(e){} }, 0);
+  CE_ALIGN_TIMER = setTimeout(() => { try { ceAlignRowHeights(); } catch(e){} try { cePlaceCatHandle(); } catch(e){} }, 0);
 }
 
 /* ----- 조건식 탭 전체 렌더 ----- */
@@ -30364,6 +30567,66 @@ function ceToggleCondListFold(){
   col.style.flex = folded ? "0 0 34px" : "";
   if (folded) col.style.width = "34px"; else col.style.width = "";
 }
+/* #5553·#5566 att 975 좌측 지표 목록 슬라이딩 토글 — 평소 접힘(기본값) · 경계 18×46 핸들(관심종목·일봉 패널과 같은 룩) · localStorage kisDashCeCatOpen 에 펼침 상태 저장 */
+const CE_CAT = {key: "kisDashCeCatOpen", open: false, timer: null};
+function ceCatLoadState(){
+  try { CE_CAT.open = localStorage.getItem(CE_CAT.key) === "1"; } catch(e){ CE_CAT.open = false; }
+  return CE_CAT.open;
+}
+function ceCatGrid(){ return document.querySelector(".se-tabbody[data-setabbody='cond'] .ce-3col"); }
+function cePlaceCatHandle(){
+  const grid = ceCatGrid(), btn = $("ceCatFold"); if (!grid || !btn) return;
+  const det = grid.querySelector(".ce-detail-col"); if (!det) return;
+  const gr = grid.getBoundingClientRect(), dr = det.getBoundingClientRect();
+  if (!gr.width || !dr.width) return;
+  const inModal = !!grid.closest("#sfEditMask");
+  let x = dr.left - gr.left - 9;                        // 지표 목록 | 편집 경계에 18px 핸들을 반씩 걸침
+  if (!CE_CAT.open) x = inModal ? 2 : Math.max(2, x);   // 접힘: 모달은 왼쪽 안쪽, 전략편집은 조건 목록 경계
+  x = Math.max(0, Math.min(Math.max(0, gr.width - 18), Math.round(x)));
+  btn.style.left = x + "px";
+  btn.style.top = Math.round(dr.top - gr.top + dr.height / 2) + "px";
+}
+function ceCatApply(animate){
+  const grid = ceCatGrid(), btn = $("ceCatFold"); if (!grid) return;
+  if (!animate) grid.classList.add("no-anim");
+  grid.classList.toggle("cat-collapsed", !CE_CAT.open);
+  if (btn){
+    btn.textContent = CE_CAT.open ? "<" : ">";
+    btn.classList.toggle("open", !!CE_CAT.open);
+    btn.title = CE_CAT.open ? "지표 목록 접기" : "지표 목록 열기";
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-expanded", CE_CAT.open ? "true" : "false");
+  }
+  cePlaceCatHandle();
+  const refit = () => {
+    try { ceFitChart(); drawCeChart(); } catch(e){}
+    try { cePlaceCatHandle(); } catch(e){}
+  };
+  if (animate){
+    requestAnimationFrame(refit);
+    clearTimeout(CE_CAT.timer);
+    CE_CAT.timer = setTimeout(refit, 300);
+  } else {
+    refit();
+    requestAnimationFrame(() => { try { grid.classList.remove("no-anim"); } catch(e){} });
+  }
+}
+function ceCatSetOpen(open, opts){
+  opts = opts || {};
+  CE_CAT.open = !!open;
+  if (opts.save !== false){ try { localStorage.setItem(CE_CAT.key, CE_CAT.open ? "1" : "0"); } catch(e){} }
+  ceCatApply(opts.animate !== false);
+}
+function ceCatToggle(){ ceCatSetOpen(!CE_CAT.open, {}); }
+function ceBindCatSlide(){
+  const grid = ceCatGrid(); if (!grid || grid._ceCatBound) return;
+  grid._ceCatBound = true;
+  grid.addEventListener("transitionend", ev => {
+    if (ev.target !== grid || ev.propertyName !== "grid-template-columns") return;
+    try { ceFitChart(); drawCeChart(); } catch(e){}
+    try { cePlaceCatHandle(); } catch(e){}
+  });
+}
 function ceRenderAll(){
   if (!SE.open && !SE.finderMode) return;
   /* #6925 꺼진 조건이 수식에 남아 있으면 실제 평가(rule_engine) 기준으로 정리한다 — 꺼진 조건은 수식에서 제외 */
@@ -30690,6 +30953,8 @@ function seSetTab(tab){
   if ($("ceAddBuy")) $("ceAddBuy").onclick = () => ceAddEztpTemplate("blank", "buy");
   if ($("ceAddSell")) $("ceAddSell").onclick = () => ceAddEztpTemplate("blank", "sell");
   if ($("ceCondFold")) $("ceCondFold").onclick = () => ceToggleCondListFold();
+  try { ceCatLoadState(); ceBindCatSlide(); ceCatApply(false); } catch(e){}
+  if ($("ceCatFold")) $("ceCatFold").onclick = () => ceCatToggle();
   if ($("ceAddMarket")) $("ceAddMarket").onclick = () => ceAddMarketCond();
   if ($("ceEztpPresetBtn")) $("ceEztpPresetBtn").onclick = () => ceLoadEztpPreset();
   // 지표 목록 대상 토글: 종목 | 코스피 | 코스닥
