@@ -15686,6 +15686,12 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .log-panel>.log-filters .log-mode-sel option[value="real"]{color:#d9949c}
 .log-panel>.log-filters .log-side-sel option[value="buy"]{color:#f07c86}
 .log-panel>.log-filters .log-side-sel option[value="sell"]{color:#6ea8f5}
+/* #6094 체결내역 손익 열 잘림 — 모드 배지는 보유종목 표와 같은 짧은 이름(가상/모의/실전)·좁은 여백, 1600px 이하는 일자별 표(#retList)처럼 12px·좁은 여백으로 9열을 수용 */
+#fillTable .mode-chip{font-size:12px;padding:0 1px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:1600px){
+  #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}
+  #fillTable tbody td{font-size:12px}
+}
 /* #4622 차트 호버 조건식 — 헤더 1줄 + [A]/[B]/[C]/[D] 1줄 1조건 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 */
 .ce-chart-hover .ce-cond-row{margin-top:2px}
 .ce-chart-hover .ce-cond-head{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
@@ -17695,7 +17701,8 @@ function renderFills(s){
   const wrap = $("fillWrap"); if (!wrap) return;
   const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
   // 체결내역 열 폭 — 모드·일시·종목·전략·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
-  const cols = `<colgroup><col style="width:10%"><col style="width:10%"><col style="width:7%"><col style="width:22%"><col style="width:8%"><col style="width:8%"><col style="width:12%"><col style="width:14%"><col style="width:9%"></colgroup>`;
+  // #6094: 손익 9% → 17%(금액 16.5%) — 매도 실현손익(+6,547,123원)이 1440px·1920px 모두에서 말줄임 없이 보이게
+  const cols = `<colgroup><col style="width:7.5%"><col style="width:8%"><col style="width:8.5%"><col style="width:15%"><col style="width:6%"><col style="width:8.5%"><col style="width:13%"><col style="width:16.5%"><col style="width:17%"></colgroup>`;
   if (!rows.length){
     wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="9">체결 내역이 없습니다.</td></tr></tbody></table>`;
     return;
@@ -17705,7 +17712,7 @@ function renderFills(s){
     const fullTs = String(f.ts || "").replace("T", " ");
     const ts = fullTs.length >= 16 ? fullTs.slice(11, 16) : fullTs.slice(5, 16);
     return `<tr class="fill-tr clickable" data-code="${esc(f.code)}" data-mode="${esc(fmd(f))}" title="${esc(f.reason)}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(fmd(f))}">${esc(modeChipLabel(fmd(f)))}</span></td>
+      <td class="c-ctr"><span class="mode-chip mode-${esc(fmd(f))}">${esc(modeChipShort(fmd(f)))}</span></td>
       <td class="c-ctr" title="${esc(fullTs)}">${esc(ts)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
       <td class="l"><b>${esc(f.name||"—")}</b></td>
