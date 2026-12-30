@@ -993,10 +993,10 @@ def t15_전략명_일시_구DB():
           and ".log-head span:nth-child(n+2){text-align:left}" in html
           and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:left}" in html
           and ".logbox .tl-row .tl-x{text-align:center}" not in html)
-    check("#4768 툴팁·표 머리 `시각` → `일시` 통일 — 체결내역·내 주문·타점 말풍선 헤더 `일시` · 차트 타점 툴팁 `일시 HH:MM` · 남은 `시각` 헤더 없음",
+    check("#4768 → #5829 툴팁·표 머리 `시각` → `일시` 통일 — 체결내역·내 주문·타점 말풍선 헤더 `일시` · 차트 타점 호버 1줄은 HH:MM으로 시작 · 남은 `시각` 헤더 없음",
           html.count('<th class="c-ctr">일시</th>') >= 2 and "<th>일시</th>" in html
           and '<th class="c-ctr">시각</th>' not in html and "<th>시각</th>" not in html
-          and '일시 ${esc(tm)}' in html)
+          and '<span class="tm">${esc(tm)}</span>' in html)
     check("#4768 `.sb-name` 말줄임 CSS — inline-block·max-width·overflow hidden·text-overflow ellipsis·white-space nowrap + 표 칸 안에서 100% 폭 제한",
           ".sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in html
           and "table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" in html

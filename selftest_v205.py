@@ -843,13 +843,13 @@ def t_ui_polish_static():
           and "Date.now() - LQ.at < 1800" in src and "loadQuotes(); } catch(e){} }, 2000);" in src
           and "function paintWlLiveNote()" in src and "시세 대기 중 · 마지막 갱신" in src
           and "px-up" in src and "px-down" in src and 'id="wlLiveNote"' in src, "")
-    check("#4077~#4092 → #4626~#4633·#4638 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 매수·매도 줄만(복수 건 배지·시간·실제 전략명·체결가) · 매수 금액·매수 수량 제외 · 연결 점선은 markerHitTest 제외 · #4739 호버 정보창은 차트 안으로 클램프(chartInfoClamp/MinLeft)",
+    check("#4077~#4092 → #4626~#4633·#4638 → #5829 차트 타점 분리 — 봉 호버는 OHLC만 · 삼각형 포인트(paintChartInfo(idx, hm)) 호버는 1줄(시간·실제 전략명·수량·가격, 복수 건만 봉 합계 배지) · Raw 로그 클릭 패널 제거 · 연결 점선은 markerHitTest 제외 · #4739 호버 정보창은 차트 안으로 클램프(chartInfoClamp/MinLeft)",
           "function chBarTrades(" in src and "function chMarkerPointHtml(" in src and "function chMarkerLineHtml(" in src
           and "function chMarkerPointRows(" in src and "function paintChartInfo(idx, hm){" in src
           and 'paintChartInfo(v.start + i, hm);' in src and "hom(hm, hm)" not in src
           and "function strategyNameFor(" in src and "function stratNameFromReason(" in src and "function stratChip(" in src
           and "전략(?:매수|매도)" in src and "매수 금액 <b>" not in src and "매수 수량 <b>" not in src and "(추정)" in src
-          and "ch-strat" in src and "ch-tr-badge" in src and "▲ 매수" in src and "▼ 매도" in src
+          and "ch-strat" in src and "ch-tr-badge" in src and 'parts.join(" · ")' in src
           and "function chartInfoMinLeft(){" in src and "function chartInfoClamp(x, y){" in src and "function chartInfoApplyPos(){" in src
           and ".ch-info .ch-trades.mk-point{" in src
           and "buy_amount" in src and "profit_pct" in src and "estimated" in src
@@ -868,10 +868,10 @@ def t_ui_polish_static():
           and "#4638 비차단 참고: 확인창은 종목 코드보다 종목명을 먼저 보여 준다" in src and 'data-name="${esc(p.name || "")}"' in src
           and "def _corp_action_holds(db_file):" in src and "def _strategy_name_for(item, side=None, group=\"\", catalog=None):" in src
           and "SELECT 1 FROM sqlite_master WHERE type='table' AND name='corp_action_hold' LIMIT 1" in src, "")
-    check("#4768 PR #20 비차단 3건 — 툴팁·표 머리 `일시` 통일(차트 타점 툴팁·체결내역/내 주문/타점 말풍선) · 전략명 없는 옛 기록 폴백 `이전 기록`(서버·JS) · `.sb-name` 말줄임 CSS",
+    check("#4768 PR #20 비차단 3건 — 툴팁·표 머리 `일시` 통일(체결내역/내 주문/타점 말풍선) · 전략명 없는 옛 기록 폴백 `이전 기록`(서버·JS) · `.sb-name` 말줄임 CSS",
           '<th class="c-ctr">일시</th>' in src and "<th>일시</th>" in src
           and '<th class="c-ctr">시각</th>' not in src and "<th>시각</th>" not in src
-          and "일시 ${esc(tm)}" in src
+          and 'class="tm">${esc(tm)}</span>' in src
           and '_STRAT_LEGACY_NAME = "이전 기록"' in src and 'const STRAT_LEGACY_NAME = "이전 기록";' in src
           and "return _STRAT_LEGACY_NAME" in src and "return STRAT_LEGACY_NAME;" in src
           and ".sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in src
@@ -5278,7 +5278,7 @@ def t_fill_marker_pin_bar_5726():
               and "const y = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(p)));" in src
               and "SELECT trade_date, ts, side, qty, price, reason, odno, pnl FROM fills" in src
               and "const pnl = (t.pnl != null && isFinite(Number(t.pnl))) ? Number(t.pnl) : null;" in src
-              and "· 실현 <b class=" in src and "signedWon(pnl)" in src, "")
+              and "실현 <b class=" in src and "signedWon(pnl)" in src, "")
 
         # #5749·#5754 매도 ◂ — 실제 매도 봉 오른쪽 고정 + 이익 빨강 / 손실 파랑 / 본전·미상 중립
         html = wd.HTML
@@ -5325,6 +5325,105 @@ def t_fill_marker_pin_bar_5726():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ---------------------------------------------------------------- 29. #5829 타점 클릭 Raw 로그 패널 제거 · 호버 1줄 툴팁
+def t_marker_no_raw_panel_5829():
+    print("\n[29] #5829 타점 클릭 하단 Raw 로그 패널 제거 — 삼각형 호버 1줄 툴팁(12:11 · 수동 매수 · 10주 · 19,720원)")
+    src = _read("web_dashboard.py")
+    html = src
+
+    # (1) 클릭 패널 — HTML·CSS·JS 함수·상태·이벤트 모두 제거
+    check("#5829 static — 하단 상세 로그 패널 제거: #chMarkerBox·.ch-marker-pop CSS/HTML 없음 · showMarkerDetail/chPickMarker/mkLogs 함수 없음 · '당시 로그가 남아 있지 않습니다' 문구 없음 · 차트 클릭(tap) 핸들러에서 호출 제거",
+          "chMarkerBox" not in src and "ch-marker-pop" not in src
+          and "showMarkerDetail" not in src and "chPickMarker" not in src and "mkLogs" not in src
+          and "당시 로그가 남아 있지 않습니다" not in src
+          and "onTap: x => { try { chPickMarker" not in src
+          and "if (!d0.moved){ CH.selBox = null; drawChart(); return; }" in src,
+          "")
+    check("#5829 static — 백엔드 /api/fill_context·build_fill_context 는 유지(remote_guard 안전 경로 변경 없음) · 안전 게이트 4파일 변경 없음",
+          'elif path == "/api/fill_context":' in src and "def build_fill_context(" in src,
+          "")
+
+    # (2) 호버 1줄 툴팁 형식 — chMarkerLineHtml 본문
+    i0 = html.index("function chMarkerLineHtml(")
+    i1 = html.index("function chMarkerPointHtml(", i0)
+    fn = html[i0:i1]
+    i2 = html.index("function chHoverRelayoutOrderTags(", i1)
+    pt = html[i1:i2]
+    check("#5829 static — chMarkerLineHtml 한 줄 구성: 시간(tm) · 전략명(ch-strat) · 수량(N주) · 가격은 ` · ` 로 연결 · 매도는 수익률(profit_pct)과 실현손익(signedWon(pnl)) 유지 · Raw ISO/영문 상태/▲▼/모드칩/체결가/일시 같은 옛 표기 없음",
+          'parts.join(" · ")' in fn and 'class="tm"' in fn and "ch-strat" in fn
+          and "}주`" in fn and "}원</b>`" in fn
+          and "split(\"T\")" not in fn and "[FILLED]" not in fn
+          and "profit_pct" in fn and "signedWon(pnl)" in fn and "수익률" in fn and "실현" in fn
+          and "▲ 매수" not in fn and "▼ 매도" not in fn and "mode-chip" not in fn
+          and "체결가" not in fn and "일시" not in fn, fn[:80])
+    check("#5829 static — 한 건이면 배지 없이 1줄(rows.length > 1 일 때만 건수·평균·총주식 배지) · 툴팁 폭 CSS(.ch-info.ch-info-float.mk-only{max-width:460px}) · 흰 삼각형/매도 삼각형 위치·색·Y축 클램프(#5726·#5741·#5749·#5754) 그대로",
+          "rows.length > 1" in pt and "ch-tr-badge" in pt and 'class="ch-trades mk-point"' in pt
+          and ".ch-info.ch-info-float.mk-only{max-width:460px}" in src
+          and "const rlCol = chMkSellColor(grp.items);" in src
+          and "const y = Math.max(panM.y + 5, Math.min(panM.y + panM.h - 5, Y(p)));" in src
+          and "const y = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(p)));" in src
+          and "const tip = dir > 0 ? bg.x0 - MK_GAP : bg.x0 + bg.w + MK_GAP;" in src
+          and "const tip = dir > 0 ? (bx0 - 1.25) : (bx1 + 1.25);" in src, "")
+
+    # (3) JS 실행 (node 있으면 실제 함수로; 없으면 정적 확인)
+    node = shutil.which("node")
+    if node:
+        try:
+            a = src.index("const STRAT_TAB_KEYS = new Set(")
+            tab_line = src[a:src.index("\n", a) + 1]
+            a = src.index("function stratNameFromReason(")
+            b = src.index("/* #4768", a)
+            snr = src[a:b]
+            a = src.index("const STRAT_LEGACY_NAME =", b)
+            legacy_line = src[a:src.index("\n", a) + 1]
+            a = src.index("function strategyNameFor(")
+            b = src.index("function stratChip(", a)
+            snf = src[a:b]
+            a = src.index("function chMarkerTsText(")
+            b = src.index("function chMarkerLineHtml(", a)
+            tsf = src[a:b]
+            helpers = (
+                'function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}\n'
+                'function n(v,d=0){ if(v==null||v===""||isNaN(v)) return "—"; return Number(v).toLocaleString("ko-KR",{minimumFractionDigits:d,maximumFractionDigits:d}); }\n'
+                'function px(v){ return (v==null||isNaN(v)) ? "—" : Number(v).toLocaleString("ko-KR"); }\n'
+                'function signedWon(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+n(x)+"원"; }\n'
+            )
+            cases = [
+                {"_side": "buy", "_mode": "dry", "ts": "2026-12-30T12:11:05", "price": 19720, "qty": 10,
+                 "reason": "수동 매수(모의·대시보드·지정가 10호가)", "strategy": "manual"},
+                {"_side": "sell", "_mode": "dry", "ts": "2026-12-30T09:40:15", "price": 20300, "qty": 2,
+                 "pnl": 5404, "profit_pct": 2.73, "reason": "수동 매도(모의·대시보드·지정가 10호가)", "strategy": "manual"},
+                {"_side": "sell", "_mode": "dry", "ts": "2026-12-30T09:30:10", "price": 19500, "qty": 2,
+                 "pnl": -1040, "profit_pct": -1.27, "reason": "손절 -1.3%", "strategy": "swing"},
+                {"_side": "buy", "_mode": "dry", "ts": "2026-12-22T10:00:00", "price": 70000, "qty": 3,
+                 "reason": "전략매수[RSI 돌파 매수]", "strategy": "swing"},
+                {"_side": "buy", "_mode": "dry", "ts": "2026-12-22T10:00:00", "price": 70000, "qty": 5,
+                 "reason": "진입(시뮬레이션)", "strategy": "swing"},
+            ]
+            prog = (helpers + tab_line + snr + legacy_line + snf + tsf + fn +
+                    "\nconst cs=" + json.dumps(cases, ensure_ascii=False) + ";\n"
+                    "console.log(JSON.stringify(cs.map(c => chMarkerLineHtml(c).replace(/<[^>]+>/g, ''))));\n")
+            out = subprocess.check_output([node, "-e", prog], timeout=10).decode().strip().splitlines()[-1]
+            lines = json.loads(out)
+        except Exception as e:  # noqa: BLE001
+            lines = ["ERR:" + str(e)[:60]]
+        exp = [
+            "12:11 · 수동 매수 · 10주 · 19,720원",
+            "09:40 · 수동 매도 · 2주 · 20,300원 · 수익률 +2.73% · 실현 +5,404원",
+            "09:30 · 손절 -1.3% · 2주 · 19,500원 · 수익률 -1.27% · 실현 -1,040원",
+            "10:00 · RSI 돌파 매수 · 3주 · 70,000원",
+            "10:00 · 이전 기록 · 5주 · 70,000원",
+        ]
+        check("#5829 JS — 호버 1줄: 수동 매수 `12:11 · 수동 매수 · 10주 · 19,720원`(중복 없음) · 매도는 `실현 +5,404원`/`실현 -1,040원`과 수익률 유지 · 전략명·이전 기록 폴백 · Raw ISO(T12:)/[FILLED]/당시 로그 문구 없음",
+              lines == exp and all("T12:" not in x and "[FILLED]" not in x and "당시 로그" not in x for x in lines)
+              and "수동 매수 · 수동 매수" not in (lines[0] if lines else ""),
+              f"{lines}")
+    else:
+        check("#5829 JS — node 없음, 정적 확인: `parts.join(\" · \")` 1줄 · qty>0 일 때만 `N주` · 매도 수익률/실현 · Raw ISO 처리 없음",
+              'parts.join(" · ")' in fn and "if (qty > 0) parts.push(" in fn
+              and "signedWon(pnl)" in fn and "profit_pct" in fn, "")
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -5356,6 +5455,7 @@ def main():
     t_minute_bars_max_retention()
     t_cache_prefetch_2592()
     t_fill_marker_pin_bar_5726()
+    t_marker_no_raw_panel_5829()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
