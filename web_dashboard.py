@@ -10360,8 +10360,9 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .left-box-head{display:flex;align-items:center;gap:4px;padding:2px 6px;background:#141a21;border-bottom:1px solid var(--line);flex:0 0 auto;min-height:23px}
 .left-box-head h3{margin:0;font-size:13px;font-weight:500;white-space:nowrap;display:flex;align-items:center;gap:3px}
 /* 관심종목 헤더 + 종목 검색 추가 (목록 위) */
-.left-head{min-height:29px;gap:6px}
-.left-head h2{font-size:13px}
+.left-head{min-height:29px;gap:3px;flex-wrap:nowrap;min-width:0;padding:4px 6px}
+.left-head h2{font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.left-head .cand-btn{flex:0 0 auto;padding:0 4px!important;font-size:12px!important;line-height:1.5!important;min-height:0;height:auto}
 .left-head .cnt{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .wl-search{flex:0 0 auto;border-bottom:1px solid var(--line2);background:#12161b;padding:5px 6px 4px;position:relative}
 .wl-search[hidden]{display:none}
@@ -10478,7 +10479,7 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .mkt-q{background:#2a2338;color:#c3a8e8;border:1px solid #453a5c}
 .lrow .l-st{text-align:right}
 /* #5011~#5017: 평소에는 숨기고 — 마우스 오버한 행의 오른쪽 `대금` 칸 위만 깔끔하게 덮는 작은 `삭제` 버튼 */
-.lrow .lx{display:none;position:absolute;right:2px;top:50%;transform:translateY(-50%);height:22px;padding:0 7px;background:#2a1518;border:1px solid #5a2a31;color:#e0a0a8;font-size:11px;font-weight:500;line-height:20px;border-radius:3px;cursor:pointer;z-index:2;white-space:nowrap}
+.lrow .lx{display:none;position:absolute;right:2px;top:50%;transform:translateY(-50%);height:22px;padding:0 7px;background:#2a1518;border:1px solid #5a2a31;color:#e0a0a8;font-size:12px;font-weight:500;line-height:20px;border-radius:3px;cursor:pointer;z-index:2;white-space:nowrap}
 .lrow:hover .lx,.lrow:focus-within .lx{display:inline-flex;align-items:center;justify-content:center}
 .lrow .lx:hover{background:#3a1c20;border-color:#7a3b45;color:#fff}
 .addbox{flex:0 0 auto;border-top:1px solid var(--line2);background:#12161b;padding:2px 5px 4px}
@@ -10922,10 +10923,6 @@ tr.blocked td{color:#c8b0b8}
 .chk-state.on{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
 .chk-state.off{color:#8b929b;border-color:var(--line2);background:#141a21}
 /* #3958 관심종목 실시간 시세 — 상태 안내 · 값 변동 flash */
-.wl-live-row{padding:2px 6px 3px;display:flex}
-.wl-live{font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--line2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.wl-live.ok{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
-.wl-live.wait{color:#e0b57a;border-color:#6f5730;background:#241c11}
 @keyframes pxFlashUp{0%{color:#ff8b8b;background:rgba(255,90,90,.22)}100%{color:inherit;background:transparent}}
 @keyframes pxFlashDown{0%{color:#8fc0ff;background:rgba(90,150,255,.22)}100%{color:inherit;background:transparent}}
 .lrow .l-px b.px-up{animation:pxFlashUp .95s ease-out;border-radius:3px}
@@ -12074,8 +12071,8 @@ body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
 .list-head{font-size:12px;padding:4px 6px}
 .list-head span{font-size:12px}
 /* #5019~#5021 관심종목 헤더 칸 너비·패딩은 아래 데이터 행과 같은 그리드 */
-.list-head{padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
-.lrow{min-height:30px;padding:3px 6px;grid-template-columns:minmax(0,1fr) 54px 52px 48px;gap:2px}
+.list-head{padding:3px 6px;grid-template-columns:minmax(0,1fr) 44px 50px 38px;gap:2px}
+.lrow{min-height:30px;padding:3px 6px;grid-template-columns:minmax(0,1fr) 44px 50px 38px;gap:2px}
 .lrow .l-name{line-height:1.35;min-width:0}
 .lrow .l-name b{font-size:13px;line-height:1.35}
 .lrow .l-px{line-height:1.2}
@@ -13022,18 +13019,21 @@ button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 .ce-list-col.folded .ce-ez-sub>span{display:none}
 /* #5506·#5624~#5628 조건식 기본조건 영역 — EZTP 3열 편집기(#ceEz3) 안에서 3열 전체가 세로 스크롤한다 */
 /* #5577·#5580 관심종목 섹션별 전체 삭제 버튼 — 헤더 오른쪽 작은 빨간 버튼(0종목이면 숨김) */
-.left-box-head .wl-clear{flex:0 0 auto;padding:0 6px!important;font-size:12px!important;line-height:1.55!important;border:1px solid #4e2a31!important;color:#d4909c!important;background:#241a1d!important;border-radius:3px;white-space:nowrap}
-.left-box-head .wl-clear:hover{border-color:#7a3b45!important;color:#fff!important;background:#3a1c20!important}
-.left-box-head .wl-clear[hidden]{display:none!important}
+.left-head .wl-clear,.left-box-head .wl-clear{flex:0 0 auto;padding:0 4px!important;font-size:12px!important;line-height:1.5!important;min-height:0;height:auto;border:1px solid #4e2a31!important;color:#d4909c!important;background:#241a1d!important;border-radius:3px;white-space:nowrap}
+.left-head .wl-clear:hover,.left-box-head .wl-clear:hover{border-color:#7a3b45!important;color:#fff!important;background:#3a1c20!important}
+.left-head .wl-clear[hidden],.left-box-head .wl-clear[hidden]{display:none!important}
 /* #5360 관심종목 통합 목록 — 종목명 1줄(말줄임) + 아래 작은 전략 배지(전략명 · 그룹 · 수동) · 상단 N / 40 슬롯 */
 .left-box.wl-unified{flex:1 1 auto}
-.left-box-head .wl-slots{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.left-box-head .wl-slots b{font-weight:400;color:#d8e4f2}
+.left-box-head .wl-slots,.left-head .wl-slots{font-size:12px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.left-box-head .wl-slots b,.left-head .wl-slots b{font-weight:400;color:#d8e4f2}
 #leftList .lrow{padding:1px 6px}
-#leftList .lrow .l-name b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
+/* #5592·#5593: 종목명 + 전략/수동 배지 인라인 1줄 — 배지가 다음 줄로 떨어져 행이 2줄이 되지 않게 한다 */
+#leftList .lrow .l-name{flex-direction:row;align-items:center;gap:3px;min-width:0;line-height:1.2}
+#leftList .lrow .l-name b{flex:0 1 auto;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
 #leftList .lrow .l-name b .l-nm{display:inline;white-space:nowrap;font-size:13px;color:inherit;line-height:1.15}
-#leftList .lrow .l-name .l-badge-line{display:flex;align-items:center;min-width:0;height:15px;margin-top:1px}
-#leftList .lrow .l-name .wl-badge{font-size:12px;line-height:13px;padding:0 3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#leftList .lrow .l-name .l-badge-line{display:inline-flex;align-items:center;min-width:0;height:auto;margin-top:0;flex:0 0 auto}
+#leftList .lrow .l-name .wl-badge{font-size:12px;line-height:14px;padding:0 2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#leftList .lrow .l-name b .lim-up{display:inline;padding:0;border:0;background:none;line-height:inherit;margin-left:2px;white-space:nowrap}
 /* #6983~#6986 좌하단 전략 칸 — 매수·매도 각각 독립 세로 스크롤바 · 바깥 공통 스크롤바 제거 · 각 섹션 제목 줄은 스크롤해도 위 고정 */
 .strat-sum{overflow:hidden!important;scrollbar-width:none!important;gap:4px}
 .strat-sum::-webkit-scrollbar{width:0!important;height:0!important;display:none}
@@ -13232,11 +13232,11 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
       <!-- #3615~: 1560px 미만에서만 보이는 좌측 상단 [전략 메뉴] 열기/접기 버튼 -->
       <button type="button" class="strat-menu-btn" id="btnStratMenu" aria-controls="stratBox" aria-expanded="false" title="전략 메뉴 열기 — 매수·매도 화면 표시 켜기·끄기, 카드 켜짐·꺼짐, 수정·복사·삭제"><span class="smb-t"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>전략 메뉴</span><span class="smb-mid" id="stratMenuChips" aria-live="polite"></span><span class="smb-state" id="stratMenuState">열기 ▾</span></button>
       <div class="panel-head left-head">
-        <h2>관심종목</h2>
+        <h2>관심종목 <span class="wl-slots" id="wlSlots" title="관심종목 실시간 슬롯 사용 / 상한">(<b id="wlSlotUsed">0</b>/<span id="wlSlotMax">40</span>)</span></h2>
         <button class="btn ghost xs cand-btn" id="btnCand" title="2군 후보종목 · 1군 편입 현황을 오른쪽 슬라이드 창으로 봅니다">후보종목</button>
         <span class="grow"></span>
+        <button type="button" class="btn ghost xs wl-clear" id="btnClearWl" data-wl-clear="all" title="관심종목 전체 삭제 — 보유·자동매매 중인 종목은 제외됩니다" hidden disabled>전체 삭제</button>
       </div>
-      <div class="wl-live-row" id="wlLiveRow" hidden><span class="wl-live wait" id="wlLiveNote"></span></div>
       <!-- #7095·#7098: '+ 종목 추가'·'닫기' 버튼과 설명 두 줄 삭제 — 입력창은 항상 보이고 검색 목록만 드롭다운으로 열고 닫는다 -->
       <div class="wl-search" id="wlSearch">
         <div class="wl-search-row">
@@ -13246,13 +13246,8 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
         <div class="wl-results" id="wlResults"></div>
       </div>
       <div class="left-split">
-        <!-- #5360 관심종목 통합 목록 — 1개 목록 · 상단 N / 40 슬롯 -->
+        <!-- #5360 관심종목 통합 목록 — 1개 목록 · 상단 탭 줄 관심종목 (N/40) + 우측 끝 전체 삭제(#5592·#5593) -->
         <section class="left-box wl-unified" id="wlBox">
-          <div class="left-box-head">
-            <span class="wl-slots" id="wlSlots" title="관심종목 실시간 슬롯 사용 / 상한"><b id="wlSlotUsed">0</b> / <span id="wlSlotMax">40</span> 슬롯</span>
-            <span class="grow"></span>
-            <button type="button" class="btn ghost xs wl-clear" id="btnClearWl" data-wl-clear="all" title="관심종목 전체 삭제 — 보유·자동매매 중인 종목은 제외됩니다" hidden disabled>전체 삭제</button>
-          </div>
           <div class="list-head" id="leftHead" data-sort-key="watchlist" data-sort-target="leftList"><span>종목</span><span>현재가</span><span>전일대비</span><span>대금</span></div>
           <div class="list-wrap" id="leftList"></div>
         </section>
@@ -13350,7 +13345,7 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
 
     <!-- 하단 왼쪽+가운데 전체 폭: 주가 3단 차트 (RSI·캔들·거래대금) -->
     <section class="panel chart-panel">
-      <!-- v2.0.4 (11번): 상단 차트 바 2줄 분리 — 1줄: 종목명·현재가·등락률·수급 / 2줄: 시간봉 + 30~480분 + 종목 검색 -->
+      <!-- v2.0.4 (11번): 상단 차트 바 2줄 분리 — 1줄: 종목명·현재가·등락률·수급 / 2줄: 시간봉 + 분봉 선택(#5597·#5598) + 종목 검색 -->
       <div class="chart-head">
         <div class="ch-row ch-row1">
           <span class="sym" id="chSym">차트</span>
@@ -13369,7 +13364,7 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
             <button class="btn ghost xs" data-tf="15m" title="15분봉">15분</button>
             <!-- #4992 분봉 드롭다운을 15분 버튼 바로 옆으로 이동 -->
             <select class="ch-tf-min" id="chTfMin" title="분봉 간격 선택 (30~480분)">
-              <option value="">30~480 선택</option>
+              <option value="">선택</option>
               <option value="30m">30분</option>
               <option value="60m">60분</option>
               <option value="90m">90분</option>
@@ -13425,6 +13420,7 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
         <span title="매도 익절 타점 — 봉 오른쪽 빨간 화살표(◂) · 익절 라벨도 빨강(#ef4444)"><i style="background:#ef4444"></i>◂ 익절</span>
         <span title="매도 손절 타점 — 봉 오른쪽 파란 화살표(◂) · 손절 라벨도 파랑(#5c9dff)"><i style="background:#5c9dff"></i>◂ 손절</span>
         <label class="csf-item" id="chMkPriceToggle" title="켜면 모든 타점 꺾쇠 옆에 체결가를 상시 표시합니다 · 끄면 마우스를 올린 꺾쇠 옆에만 가격을 보여 줍니다 (기본 꺼짐)"><input type="checkbox" id="chShowMarkerPrice"> 타점 가격 보이기</label>
+        <label class="csf-item" id="chMkStratToggle" title="켜면 차트의 타점 옆에 전략명(수동·홍인기 등)을 상시 표시합니다 · 끄면 마우스를 올린 꺾쇠 툴팁에서만 보여 줍니다 (기본 꺼짐)"><input type="checkbox" id="chShowMarkerStrat"> 전략명</label>
         <span><i style="background:#5f87b8"></i>진입 지정가</span>
         <!-- #4953·#4954 상단 '전략' 체크 줄을 범례 줄(진입 지정가 뒤)로 이동 -->
         <div class="ch-strat-filter" id="chStratFilter" title="전략별 체크박스 — 체크를 끄면 그 전략의 매수·매도 타점이 차트에서 숨겨집니다">
@@ -17212,7 +17208,7 @@ function leftPrice(code, r, pos){
   return null;
 }
 /* ---------- 좌측 리스트용 현재가·등락률·거래대금 (서버 캐시 · 백그라운드 조회) ---------- */
-const LQ = {data: {}, at: 0, busy: false, liveCount: 0, liveAt: 0};
+const LQ = {data: {}, at: 0, busy: false, liveCount: 0, liveAt: 0, liveNote: ""};
 async function loadQuotes(force){
   if (LQ.busy) return;
   if (!force && Date.now() - LQ.at < 1800) return;   // #3954·#3958: 20초 → 1.8초(실시간 틱 반영 · 서버가 공유 틱을 합쳐 즉시 응답)
@@ -17241,18 +17237,24 @@ async function loadQuotes(force){
   }catch(e){ /* 실패해도 지정가·평단으로 대체 표시 */ }
   finally{ LQ.busy = false; }
 }
-/* #3958: 관심종목 위에 시세 상태 안내 — 값이 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' */
+/* #5592·#5593: 관심종목 패널의 초록 시세 배지 줄 제거 — 같은 시세 상태는 상단 헤더 '실시간 연결 정상' hover 툴팁에만 붙인다 */
+function applyHdrWsLiveTitle(){
+  const el = $("hdrWsChip"); if (!el) return;
+  const base = el.dataset.baseTitle || "실시간 시세 연결 상태";
+  el.title = base + (LQ.liveNote ? " · " + LQ.liveNote : "");
+}
 function paintWlLiveNote(){
-  const el = $("wlLiveNote"), row = $("wlLiveRow"); if (!el) return;
   const syms = ((watchlist && watchlist.symbols) || []);
   const d = new Date(), p2 = x => String(x).padStart(2, "0");
   const hhmmss = `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
-  if (!syms.length){ if (row) row.hidden = true; el.hidden = true; return; }
-  let have = 0;
-  syms.forEach(s => { const q = LQ.data[s.code]; if (q && q.price) have++; });
-  el.hidden = false; if (row) row.hidden = false;
-  if (have > 0){ el.className = "wl-live ok"; el.textContent = `실시간 시세 반영 ${have}/${syms.length} · 마지막 갱신 ${hhmmss}`; }
-  else { el.className = "wl-live wait"; el.textContent = `시세 대기 중 · 마지막 갱신 ${hhmmss}`; }
+  let note = "";
+  if (syms.length){
+    let have = 0;
+    syms.forEach(s => { const q = LQ.data[s.code]; if (q && q.price) have++; });
+    note = have > 0 ? `실시간 시세 반영 ${have}/${syms.length} · 마지막 갱신 ${hhmmss}` : `시세 대기 중 · 마지막 갱신 ${hhmmss}`;
+  }
+  LQ.liveNote = note;
+  applyHdrWsLiveTitle();
 }
 /* 상한가(등락률 +29.5% 이상)면 종목명 옆에 왕관 아이콘만 (배경·테두리 박스 없음) */
 const LIMIT_UP_PCT = 29.5;
@@ -18873,6 +18875,19 @@ try { CH.showMarkerPrice = localStorage.getItem("kisDashMarkerPrice") === "1"; }
     };
   }
 }
+/* #5789: 타점 전략명 표시 체크 — 기본 꺼짐 · localStorage 유지 (끄면 캔들 위 글자 0 · 켜면 수동/홍인기 같은 전략명 표시 · 호버 툴팁은 항상) */
+try { CH.showMarkerStrat = localStorage.getItem("kisDashMarkerStrat") === "1"; } catch(e){ CH.showMarkerStrat = false; }
+{
+  const _mks = $("chShowMarkerStrat");
+  if (_mks){
+    _mks.checked = !!CH.showMarkerStrat;
+    _mks.onchange = () => {
+      CH.showMarkerStrat = !!_mks.checked;
+      try { localStorage.setItem("kisDashMarkerStrat", CH.showMarkerStrat ? "1" : "0"); } catch(e){}
+      drawChart();
+    };
+  }
+}
 const CH_STRAT_COLORS = {swing:"#c9a86a", scalp:"#7d9cc0", manual:"#b5839b"};
 function chStratLabel(id){ if (id === "manual") return "수동·외부"; const g = (typeof stratGroups === "function" ? stratGroups() : []).find(x => x.id === id); return g ? g.label : (id === "scalp" ? "단타" : "스윙"); }
 function chStratBuckets(){
@@ -20266,16 +20281,16 @@ function chartAxisLabelLayout(items, fixed, top, bot, gap){
 const DCH = {data:null, symbol:null, opts:null, tf:"D", view:null, inds:null, series:{}, hoverVals:null,
              hover:null, my:null, yScale:1, follow:true, modes:{dry:true,live:true,real:true},
              strats:null, ai:true, rsiCollapsed:false, rsiLevels:null, rsiFrac:0.13, selBox:null,
-             hoverMarker:null, hoverGuide:null, showMarkerPrice:false, _geom:null, _sig:"", _open:false};
+             hoverMarker:null, hoverGuide:null, showMarkerPrice:false, showMarkerStrat:false, _geom:null, _sig:"", _open:false};
 const DCH_LOAD = {seq:0};
 function _chMain(){ return CH; }          // drawChart 안에서 지역 const CH 가 전역 CH 를 가리지 않게 밖에서 읽는다
 function chDailySyncFromMain(){
   DCH.opts = CH.opts; DCH.inds = CH.inds; DCH.modes = CH.modes; DCH.strats = CH.strats;
-  DCH.ai = CH.ai; DCH.rsiLevels = CH.rsiLevels; DCH.showMarkerPrice = CH.showMarkerPrice;
+  DCH.ai = CH.ai; DCH.rsiLevels = CH.rsiLevels; DCH.showMarkerPrice = CH.showMarkerPrice; DCH.showMarkerStrat = CH.showMarkerStrat;
 }
 function chDailySig(){
   const bx = $("dChartBox");
-  try { return JSON.stringify([CH.symbol, CH.opts, CH.inds, CH.modes, CH.strats, CH.ai, CH.showMarkerPrice, CH.rsiLevels,
+  try { return JSON.stringify([CH.symbol, CH.opts, CH.inds, CH.modes, CH.strats, CH.ai, CH.showMarkerPrice, CH.showMarkerStrat, CH.rsiLevels,
     DCH.data ? (DCH.data.bars || []).length : 0, DCH.symbol, bx ? bx.clientWidth + "x" + bx.clientHeight : ""]); } catch(e){ return ""; }
 }
 function drawDailyDrawer(force){
@@ -20970,6 +20985,7 @@ function drawChart(opt){
     g.restore();
   };
   const mkShowPrice = !!CH.showMarkerPrice;
+  const mkShowStrat = !!CH.showMarkerStrat;   /* #5789: 기본 OFF — 켤 때만 캔들 위 전략명 글자 표시 */
   const mkDrawArrow = (ap, dim, hot, color) => {
     ap.color = color;
     g.save(); g.globalAlpha = hot ? dim * mkHotA() : dim; chevron(ap, color); g.restore();
@@ -20989,7 +21005,7 @@ function drawChart(opt){
     g.save(); g.globalAlpha = dim; g.fillStyle = rlCol;
     // #4092 점검: '익절'이 '약절'처럼 보이지 않게 한글 글꼴·크기를 분명히 하고 어두운 외곽선을 덧그린다
     g.font = "12.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
-    if (slot > (__daily ? 3 : 9)){          // #4144: 좁은 일봉 패널에서도 익절·손절 라벨이 보이게
+    if (mkShowStrat && slot > (__daily ? 3 : 9)){          // #5789 전략명 체크 ON일 때만 · #4144 좁은 일봉 패널에서도 표시
       // #5522: 라벨은 캔들 고가(꼬리) 위에 단정히 · 이웃 라벨·가격표와 겹치면 이 라벨은 건너뛴다 (툴팁·정보박스에는 그대로 표시)
       const lw = g.measureText(rl).width;
       const lyAbove = Y(bars[grp.i].h) - 10;
@@ -21003,6 +21019,29 @@ function drawChart(opt){
     }
     g.restore();
   });
+  /* #5789: 전략명 체크 ON — 매수 타점에도 전략명(수동·홍인기 등)을 상시 표시(평소 OFF면 글자 0) */
+  if (mkShowStrat && slot > (__daily ? 3 : 9)){
+    mkGroups.buy.forEach(grp => {
+      const pm = grp.primary || {};
+      const raw = String(strategyNameFor(Object.assign({}, pm, {strategy_name: pm.strategy_name || ""}), "buy", pm.strategy || "swing") || "").trim();
+      const base = /^수동(\s*(?:매수|매도|매매))?$/.test(raw) ? "수동" : ((raw && raw !== STRAT_LEGACY_NAME) ? raw : "");
+      if (!base) return;
+      const bl = base + (grp.count > 1 ? ` 외 ${grp.count - 1}` : "");
+      const x0 = mkX(grp);
+      g.save(); g.globalAlpha = mkDim(grp); g.fillStyle = MK_BUY;
+      g.font = "12.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.textAlign = "center";
+      const lw = g.measureText(bl).width;
+      const lyBelow = Y(bars[grp.i].l) + 14;
+      const ly = lyBelow <= panM.y + panM.h - 4 ? lyBelow : Math.max(panM.y + 11, Y(bars[grp.i].h) - 10);
+      const clash = mkTagBoxes.some(L => x0 - lw / 2 < L.r + 2 && x0 + lw / 2 > L.l - 2 && (ly - 11.5) < L.b && (ly + 2.8) > L.t);
+      if (!clash){
+        g.strokeStyle = "rgba(8,12,18,.9)"; g.lineWidth = 2.4; g.lineJoin = "round"; g.strokeText(bl, x0, ly);
+        g.fillText(bl, x0, ly);
+        mkTagBoxes.push({ l: x0 - lw / 2, r: x0 + lw / 2, t: ly - 11.5, b: ly + 2.8 });
+      }
+      g.restore();
+    });
+  }
   const mkBuyArrows = [];
   mkGroups.buy.forEach(grp => mkBuyArrows.push({grp: grp, ap: mkArrowXY(grp), dim: mkDim(grp), hot: mkHot(grp)}));
   // 2) 가격표(라벨이 차지한 자리만 피함 — 기존과 같은 순서 매수 먼저 → 매도)
@@ -27529,6 +27568,8 @@ async function refreshWsChip(){
         + (w.last_error ? ` [상세: ${w.last_error}]` : "")
         + (keyReg && w.token_cache_count ? ` · 캐시된 토큰 ${w.token_cache_count}개` : "");
     }
+    el.dataset.baseTitle = el.title;
+    applyHdrWsLiveTitle();
   }catch(e){ /* 상태 조회 실패 시 이전 표시 유지 */ }
 }
 /* ---------- #2912·#2919 RSI 패널 접기/높이 조절 핸들 ---------- */

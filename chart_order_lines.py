@@ -151,20 +151,24 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-sel.kind-tp{color:#b8f5dc;border-color:rgba(99,224,174,.6)}
 .colq-sel.kind-sl{color:#ffc9b3;border-color:rgba(255,143,107,.6)}
 .colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px}
-/* #4242·#4243: 빠른주문 줄 맨 앞 수동 주문 계좌 드롭다운 — 가상(초록)·모의(파랑)·실전(빨강) 색 배지·테두리 */
-.colq-man{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;height:26px;padding:0 3px 0 6px;border:1px solid #33404f;border-radius:4px;background:#0e131a}
+/* #4242·#4243 → #5796·#5797: 빠른주문 줄 맨 앞 단일 드롭다운 `[● 수동 ▾]` — 색 점(가상 초록·모의 파랑·실전 빨강) + 수동 · 클릭하면 가상/모의/실전 목록 */
+.colq-man{position:relative;display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;height:26px;padding:0 6px;border:1px solid #33404f;border-radius:4px;background:#0e131a;cursor:pointer}
 .colq-man-lbl{font-size:12px;font-weight:700;color:#aeb8c4;white-space:nowrap}
+.colq-man-caret{font-size:12px;line-height:1;color:#8b98a8;flex:0 0 auto}
 .colq-man-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#7f8b9a;flex:0 0 auto}
-.colq-acct{height:20px;padding:0 2px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#d6dde6;font-size:12px;font-weight:700;cursor:pointer;min-width:52px}
+.colq-acct{position:absolute;inset:0;width:100%;height:100%;opacity:0;padding:0;margin:0;border:0;cursor:pointer;font-size:12px}
 .colq-acct option{background:#12161b;color:#e6ebf2;font-size:12px}
 .colq-man.mode-dry{border-color:#2f6b57;background:#12241d}
 .colq-man.mode-dry .colq-acct{color:#7fe0b6;border-color:#2f6b57;background:#12241d}
+.colq-man.mode-dry .colq-man-lbl,.colq-man.mode-dry .colq-man-caret{color:#7fe0b6}
 .colq-man.mode-dry .colq-man-dot{background:#63e0ae;box-shadow:0 0 5px rgba(99,224,174,.8)}
 .colq-man.mode-live{border-color:#2f5590;background:#111f33}
 .colq-man.mode-live .colq-acct{color:#9cc7ff;border-color:#2f5590;background:#111f33}
+.colq-man.mode-live .colq-man-lbl,.colq-man.mode-live .colq-man-caret{color:#9cc7ff}
 .colq-man.mode-live .colq-man-dot{background:#6aa9ff;box-shadow:0 0 5px rgba(106,169,255,.8)}
 .colq-man.mode-real{border-color:#8a3f49;background:#2a1418}
 .colq-man.mode-real .colq-acct{color:#ff9aa4;border-color:#8a3f49;background:#2a1418}
+.colq-man.mode-real .colq-man-lbl,.colq-man.mode-real .colq-man-caret{color:#ff9aa4}
 .colq-man.mode-real .colq-man-dot{background:#ff6f80;box-shadow:0 0 5px rgba(255,111,128,.8)}
 .colq-hint{flex:0 1 auto;min-width:0;font-size:12px;color:#7f8b9a;white-space:nowrap;margin-left:auto;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:1000px){.colq-hint{display:none}}
@@ -2162,10 +2166,11 @@ const ChartOrderLines = (function(){
     bar.id = "chartQuickBar"; bar.className = "colq-bar";
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "차트 바로 위 빠른 주문 — 수동 계좌 선택·비율 드롭다운·매수·매도 수량·가능수량과 매수·매도·익절·손절 드롭다운");
-    /* #4242·#4243: 맨 앞 고정 `수동: [가상 / 모의 / 실전]` 드롭다운 — 오른쪽 호가 주문 칸 실행 구분·대상 계좌와 양방향 동기화 */
+    /* #4242·#4243 → #5796·#5797: 맨 앞 고정 단일 드롭다운 `[● 수동 ▾]` — 색 점(가상 초록·모의 파랑·실전 빨강) + 수동 · 클릭하면 가상/모의/실전 목록(투명 select 가 덮어 클릭·선택을 받는다) */
     let h = `<span class="colq-man mode-dry" id="chartQuickAcctWrap">`
-      + `<label class="colq-man-lbl" for="chartQuickAcct">수동:</label>`
       + `<span class="colq-man-dot" aria-hidden="true"></span>`
+      + `<span class="colq-man-lbl" aria-hidden="true">수동</span>`
+      + `<span class="colq-man-caret" aria-hidden="true">▾</span>`
       + `<select class="colq-acct" id="chartQuickAcct" aria-label="수동 주문 계좌 선택 — 가상 / 모의 / 실전">`
       + `<option value="dry">가상</option><option value="live">모의</option><option value="real">실전</option>`
       + `</select></span>`
