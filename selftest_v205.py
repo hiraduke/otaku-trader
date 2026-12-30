@@ -2458,24 +2458,33 @@ def t_stock_finder_search():
           and all(x not in src for x in ("sfCondSent", "sfCloseBasis", "sfBarDate", "sf-status", "sf-sent",
                                          "function sfRowSentence(", "function sfDateLabel(", "function sfMarketLabel("))
           and 'class="sf-sw"' not in fin, "")
-    check("결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 / 추가 · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
-          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금", "추가"))
-          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">추가</th>' in fin
+    check("#6030·#6031 결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 3열(추가 열 삭제) · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
+          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금"))
+          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th>' in fin
+          and '<th class="num">추가</th>' not in fin and fin.count('<th class="num">') == 2 and fin.count('<th>') == 1
+          and 'colspan="3" class="sf-empty"' in src
           and "<canvas" not in fin and "캔들" not in fin
           and 'id="sfResWrap" hidden' in fin and '<thead id="sfResHead" hidden>' in fin
           and "「지금 찾기」를 누르면" not in src, "")
-    check("#5246·#5247 검색 결과 상단 — 추가 대상 스윙/단타 토글 + 「일괄 추가」 버튼 · 결과 전에는 숨김(sfResBar hidden)",
+    check("#6030·#6031 검색 결과 상단 — [스윙] [단타] 토글 제거 · 「일괄 추가」 버튼은 유지 · 결과 전에는 숨김(sfResBar hidden) · JS 기본값(스윙) null 안전 유지",
           'id="sfResBar" hidden' in fin and 'id="sfAddAll"' in fin and ">일괄 추가</button>" in fin
-          and 'data-sftgt="swing"' in fin and 'data-sftgt="scalp"' in fin
+          and 'data-sftgt' not in fin and 'sf-target' not in fin and '>스윙</button>' not in fin and '>단타</button>' not in fin
+          and 'data-sftgt' not in src and 'sfPaintTarget' not in src
+          and 'function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }' in src
+          and 'editOpen: false, target: "swing", addBusy: false}' in src
           and fin.index('id="sfResBar"') < fin.index('id="sfResWrap"')
           and 'if (bar) bar.hidden = !items.length;' in src
-          and 'if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;' in src
-          and 'document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });' in src, "")
-    check("#5246·#5247 행 마우스오버 시 「추가」 버튼 — 평소 숨김(opacity 0) · tr:hover / :focus-visible 노출 · 터치 기기는 항상 노출 · 버튼 글자 「추가」(담김은 disabled)",
-          'table.sf-res td .sf-add{opacity:0;transition:opacity .12s}' in src
-          and 'table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opacity:1}' in src
-          and '@media (hover:none){table.sf-res td .sf-add{opacity:1}}' in src
-          and '${has ? "담김" : "추가"}' in src and 'data-sfadd="${esc(it.code)}"' in src, "")
+          and 'if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;' in src, "")
+    check("#6030·#6031 행 마우스오버 시 거래대금 자리에 「추가」 버튼 · 이미 추가된 종목은 색상(거래대금 글자 #7fb59b)으로 구분하고 글자(담김) 없음 · 터치 기기 노출",
+          'table.sf-res td.sf-tvcell{position:relative}' in src
+          and 'table.sf-res td .sf-add{position:absolute;right:6px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;transition:opacity .12s}' in src
+          and 'table.sf-res tbody tr:not(.sf-added):hover td.sf-tvcell .sf-add,' in src
+          and 'table.sf-res tbody tr:not(.sf-added):hover td.sf-tvcell .sf-tv,' in src
+          and 'table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500}' in src
+          and '@media (hover:none){' in src
+          and 'class="num sf-tvcell sf-added" title="이미 ${lbl} 관심종목에 있습니다"><span class="sf-tv">${tvTxt}</span></td>' in src
+          and '<span class="sf-tv">${tvTxt}</span><button type="button" class="btn ghost xs sf-add" data-sfadd="${esc(it.code)}" title="${lbl} 관심종목에 추가">추가</button>' in src
+          and '담김' not in src and 'sf-add.have' not in src, "")
     check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
           fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
     check("#4822·#5979 기준일 고르기 드롭다운·「장 마감 기준」·「봉 날짜」 스위치 제거 — API base_date 유지 · 스위치 요소/툴팁 없음 · 「미확인」·「원본」 없음",
@@ -2485,9 +2494,9 @@ def t_stock_finder_search():
           and 'base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || "")' in src
           and 'sfCloseBasis' not in src and 'sfBarDate' not in src
           and "미확인" not in fin and "원본" not in fin, "")
-    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 추가 버튼 툴팁은 짧게 「스윙/단타 관심종목에 추가」",
+    check("#4768 불필요한 안내문 제거 — .sf-note·#sfNote 없음 · 추가 버튼 툴팁은 짧게 「관심종목에 추가」 · 이미 추가된 종목 툴팁 유지",
           'id="sfNote"' not in fin and "sf-note" not in src
-          and 'lbl + " 관심종목에 추가"' in src and 'lbl + " 관심종목에 이미 있습니다"' in src
+          and 'title="${lbl} 관심종목에 추가"' in src and 'title="이미 ${lbl} 관심종목에 있습니다"' in src
           and "자동매매 시작·전략 활성화·주문은 하지 않습니다" not in src, "")
     check("#5991·#5993·#5995·#6016 결과 행 — 좌측 관심종목 기준: 표 헤더(th) 가운데 정렬 · 종목명 좌측 1줄(종목코드 제거) · 현재가·등락률 1줄 통합 우측 · 거래대금 우측 tabular-nums · 반올림 정수 억 천 단위 콤마(5019.8억 → 5,020억) · 시장 배지 제거",
           'table.sf-res th{color:var(--muted);font-weight:500;font-size:11px;padding:6px 6px;border-bottom:1px solid var(--line2);text-align:center}' in src
@@ -2554,7 +2563,7 @@ def t_stock_finder_search():
           'api("/api/watchlist"' in sf_add and 'action: "add"' in sf_add
           and 'strategy: tgt' in sf_add and 'async function sfAddAll(){' in sf_add
           and all(x not in sf_add for x in ("/api/control", "/api/manual_order", "/api/keys", "start_real", "strategy_enabled")), "")
-    check("담기 중복 방지 — 대상 그룹(스윙/단타) 기준 중복 확인 · 중복 시 「담김」(disabled) · 일괄 추가는 중복 건너뛰고 추가·중복·실패 건수 안내",
+    check("담기 중복 방지 — 대상 그룹(스윙/단타) 기준 중복 확인 · 중복 시 추가 버튼 없이 색상 구분 · 일괄 추가는 중복 건너뛰고 추가·중복·실패 건수 안내",
           'function sfInGroup(code, tgt){' in src and 'function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }' in src
           and 'if (sfInGroup(code, tgt)){ toast(`이미 ${lbl} 관심종목에 있습니다 — 중복으로 담지 않습니다.`, true); return; }' in src
           and 'const todo = items.filter(it => !sfInGroup(it.code, tgt));' in src

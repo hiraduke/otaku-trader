@@ -14521,26 +14521,29 @@ table.sf-res td{text-align:left}
 table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}
 table.sf-res thead[hidden]{display:none}
 table.sf-res td{padding:5px 6px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;vertical-align:middle}
-table.sf-res th:nth-child(1),table.sf-res td:nth-child(1){width:34%}
-table.sf-res th:nth-child(2),table.sf-res td:nth-child(2){width:30%}
-table.sf-res th:nth-child(3),table.sf-res td:nth-child(3){width:21%}
-table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:15%}
+table.sf-res th:nth-child(1),table.sf-res td:nth-child(1){width:40%}
+table.sf-res th:nth-child(2),table.sf-res td:nth-child(2){width:32%}
+table.sf-res th:nth-child(3),table.sf-res td:nth-child(3){width:28%}
 .sf-name{color:#e8edf3;font-weight:500;font-size:12.5px;overflow:hidden;text-overflow:ellipsis}
 .sf-price{color:#e8edf3}
 .sf-pricecell .sf-chg{font-size:11px}
 .sf-chg{margin-left:6px}
 .sf-add{min-width:28px;padding:1px 7px}
-.sf-add.have{color:var(--muted)}
-/* #5246·#5247 검색 결과 — 상단 추가 대상(스윙/단타)·일괄 추가, 행 마우스오버 시 「추가」 버튼 노출 */
+/* #6030·#6031 검색 결과 — 추가 열 삭제: 행 마우스오버 시 거래대금 자리에 「추가」 버튼 표시 · 이미 추가된 종목은 거래대금 글자 색으로 구분 */
 .sf-res-bar{display:flex;align-items:center;gap:6px;margin:0 0 5px}
 .sf-res-bar[hidden]{display:none}
 .sf-res-bar .grow{flex:1 1 auto}
-.sf-target{display:inline-flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
-.sf-target button{border:0;background:var(--panel2);color:var(--muted);font-size:10.5px;padding:2px 9px;cursor:pointer}
-.sf-target button.on{background:#33465e;color:#fff}
-table.sf-res td .sf-add{opacity:0;transition:opacity .12s}
-table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opacity:1}
-@media (hover:none){table.sf-res td .sf-add{opacity:1}}
+table.sf-res td.sf-tvcell{position:relative}
+table.sf-res td .sf-add{position:absolute;right:6px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;transition:opacity .12s}
+table.sf-res tbody tr:not(.sf-added):hover td.sf-tvcell .sf-add,
+table.sf-res tbody tr:not(.sf-added) td.sf-tvcell:focus-within .sf-add{opacity:1;pointer-events:auto}
+table.sf-res tbody tr:not(.sf-added):hover td.sf-tvcell .sf-tv,
+table.sf-res tbody tr:not(.sf-added) td.sf-tvcell:focus-within .sf-tv{visibility:hidden}
+table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500}
+@media (hover:none){
+  table.sf-res tbody tr:not(.sf-added) td.sf-tvcell .sf-add{opacity:1;pointer-events:auto}
+  table.sf-res tbody tr:not(.sf-added) td.sf-tvcell .sf-tv{visibility:hidden}
+}
 .sf-empty{padding:14px 8px;color:var(--muted);font-size:11.5px;text-align:center}
 .sf-unconf{padding:26px 12px;text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
 /* #5259 검색 조건 설정 — 중복 sf* 편집기를 걷어내고 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"] · ce-*)를 종목 찾기 모드로 그대로 재사용.
@@ -14609,16 +14612,12 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
         </span>
       </div>
       <div class="sf-res-bar" id="sfResBar" hidden>
-        <span class="sf-target" role="group" aria-label="추가 대상">
-          <button type="button" class="on" data-sftgt="swing" title="스윙 관심종목에 추가">스윙</button>
-          <button type="button" data-sftgt="scalp" title="단타 관심종목에 추가">단타</button>
-        </span>
         <span class="grow"></span>
-        <button type="button" class="btn ghost xs" id="sfAddAll" title="검색 결과 전체를 고른 관심종목에 추가">일괄 추가</button>
+        <button type="button" class="btn ghost xs" id="sfAddAll" title="검색 결과 전체를 스윙 관심종목에 추가">일괄 추가</button>
       </div>
       <div class="sf-res-wrap" id="sfResWrap" hidden>
         <table class="sf-res" id="sfResult">
-          <thead id="sfResHead" hidden><tr><th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th><th class="num">추가</th></tr></thead>
+          <thead id="sfResHead" hidden><tr><th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th></tr></thead>
           <tbody id="sfResBody"></tbody>
         </table>
       </div>
@@ -31796,7 +31795,6 @@ function sfWatchCodeSet(){ const set = new Set((SF.data && SF.data.watch_codes) 
 function sfTarget(){ return SF.target === "scalp" ? "scalp" : "swing"; }
 function sfTargetLabel(t){ return t === "scalp" ? "단타" : "스윙"; }
 function sfInGroup(code, tgt){ return ((watchlist && watchlist.symbols) || []).some(s => s.code === code && (String(s.strategy || "").toLowerCase() === "scalp" ? "scalp" : "swing") === tgt); }
-function sfPaintTarget(){ document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b => b.classList.toggle("on", (b.dataset.sftgt === "scalp" ? "scalp" : "swing") === sfTarget())); }
 function sfSyncWatchCodes(){ if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code); }
 /* #5553 제외종목(ETF·ETN·스팩·우선주·거래정지) — 실제 메타가 있는 항목만 · #5979 대상 드롭다운 제거, 기본값 전체 */
 function sfFilterState(){
@@ -31829,7 +31827,7 @@ function sfPaintResults(){
   if (wrap) wrap.hidden = false;
   if (head) head.hidden = !items.length;
   if (!items.length){
-    host.innerHTML = `<tr><td colspan="4" class="sf-empty">${esc(res.note)}</td></tr>`;
+    host.innerHTML = `<tr><td colspan="3" class="sf-empty">${esc(res.note)}</td></tr>`;
     return;
   }
   const tgt = sfTarget(); const lbl = sfTargetLabel(tgt);
@@ -31839,11 +31837,14 @@ function sfPaintResults(){
     const cls = chg == null ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));
     const chgt = chg == null ? "—" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
     const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");
-    return `<tr data-sfcode="${esc(it.code)}">
+    const tvTxt = sfFmtTr(it.trade_value);
+    const tvCell = has
+      ? `<td class="num sf-tvcell sf-added" title="이미 ${lbl} 관심종목에 있습니다"><span class="sf-tv">${tvTxt}</span></td>`
+      : `<td class="num sf-tvcell"><span class="sf-tv">${tvTxt}</span><button type="button" class="btn ghost xs sf-add" data-sfadd="${esc(it.code)}" title="${lbl} 관심종목에 추가">추가</button></td>`;
+    return `<tr data-sfcode="${esc(it.code)}"${has ? ' class="sf-added"' : ''}>
       <td class="txt"><div class="sf-name">${esc(it.name || it.code)}</div></td>
       <td class="num sf-pricecell"><span class="sf-price">${priceTxt}</span><span class="sf-chg ${cls}">${chgt}</span></td>
-      <td class="num">${sfFmtTr(it.trade_value)}</td>
-      <td class="num"><button type="button" class="btn ghost xs sf-add${has ? " have" : ""}" data-sfadd="${esc(it.code)}"${has ? " disabled" : ""} title="${has ? lbl + " 관심종목에 이미 있습니다" : lbl + " 관심종목에 추가"}">${has ? "담김" : "추가"}</button></td>
+      ${tvCell}
     </tr>`;
   }).join("");
 }
@@ -31970,7 +31971,7 @@ async function sfOpen(){
     SF.data.watch_codes = Array.from(codes);
     const keep = SF.selId && (r.conditions || []).some(c => c.id === SF.selId);
     SF.selId = keep ? SF.selId : ((r.conditions || [])[0] ? r.conditions[0].id : "");
-    sfPaintConditions(); SF.res = null; sfPaintResults(); sfPaintTarget();
+    sfPaintConditions(); SF.res = null; sfPaintResults();
     sfPaintStatus(r.universe_count ? "" : "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요.");
   } catch(e){ sfPaintStatus("종목 찾기 정보를 불러오지 못했습니다 — " + (e.message || e)); toast(e.message || "불러오지 못했습니다", true); }
 }
@@ -31993,7 +31994,6 @@ function sfSetTab(tab){
   if ($("sfRun")) $("sfRun").onclick = sfRun;
   document.querySelectorAll("#sfExcl [data-sfexcl]").forEach(c => { c.onchange = sfFilterChanged; });
   if ($("sfResBody")) $("sfResBody").addEventListener("click", (ev) => { const b3 = ev.target.closest("[data-sfadd]"); if (b3 && !b3.disabled) sfAddStock(b3.dataset.sfadd); });
-  document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });
   if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;
   if ($("sfEditClose")) $("sfEditClose").onclick = () => sfCloseEditor();
   if ($("sfEditCancel")) $("sfEditCancel").onclick = () => sfCloseEditor();
