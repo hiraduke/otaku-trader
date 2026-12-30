@@ -8183,6 +8183,76 @@ FINDER_BARS_LIMIT = 260
 FINDER_MIN_BARS = 30
 FINDER_MAX_RESULTS = 500
 FINDER_DATE_LIMIT = 40
+# #5553 종목 찾기 「대상변경」·「제외종목」 필터 — 실제 메타데이터가 있는 항목만 노출한다.
+#   · 대상: 전체 / 코스피(KOSPI) / 코스닥(KOSDAQ) — bars_cache.db symbols.market (네이버 시총 상장목록)
+#   · 제외종목: ETF·ETN(symbols.end_type = 네이버 stockEndType) · 거래정지(symbols.halted)
+#              · 스팩·우선주(종목명/코드 규칙 — tier_manager.classify_flags)
+#   · 관리종목·정리매매·투자경고/위험·단기과열 은 DB·수집기에 메타가 없어 노출하지 않는다(가짜 체크박스 금지)
+FINDER_MARKETS = ("all", "KOSPI", "KOSDAQ")
+FINDER_EXCLUDE_OPTIONS = (("etf", "ETF"), ("etn", "ETN"), ("spac", "스팩"), ("preferred", "우선주"), ("halted", "거래정지"))
+FINDER_EXCLUDE_KEYS = frozenset(k for k, _ in FINDER_EXCLUDE_OPTIONS)
+
+
+def finder_symbol_flags(code, name="", market="", end_type="", halted=False):
+    """#5553 제외종목 판정용 flag 집합 — 이름·코드 규칙 + KRX 상장 메타(ETF·ETN·거래정지).
+
+    · end_type 이 etf/etn 이면(네이버 stockEndType) 그 구분만 — ETF·ETN 코드에는 우선주 규칙을 쓰지 않는다.
+    · 우선주는 종목코드 끝자리(0 이 아님 — 5·7·9·K·L)로 판정한다. 이름 끝 「우」 규칙은 일반 종목
+      (예: 성우·이오플로우)을 우선주로 잘못 잡아서 종목 찾기 필터에서는 코드로만 본다.
+    """
+    flags = set()
+    et = str(end_type or "").strip().lower()
+    cd = str(code or "").strip().upper()
+    is_pref_code = len(cd) == 6 and cd[:5].isdigit() and cd[-1] != "0"
+    if et in ("etf", "etn"):
+        flags.add(et)
+    else:
+        if tier_manager is not None:
+            try:
+                flags |= set(tier_manager.classify_flags(cd, name, market))
+            except Exception:
+                pass
+        if "etf" in flags or "etn" in flags:      # 이름으로 잡힌 ETF/ETN(예전 DB·end_type 없음)도 우선주 규칙 제외
+            flags.discard("preferred")
+        elif is_pref_code:
+            flags.add("preferred")
+        else:
+            flags.discard("preferred")             # 이름 「…우」만으로 잡힌 우선주 오탐 제거
+    if halted:
+        flags.add("halted")
+    return flags
+
+
+def _finder_symbol_meta_missing(data_dir):
+    """#5553 symbols 상장 메타(end_type)가 아직 비어 있는지 — 기동 직후·첫 조회 1회 백필 판단용."""
+    db = _finder_cache_db(data_dir)
+    if not os.path.exists(db):
+        return False
+    try:
+        con = sqlite3.connect(db, timeout=2.0)
+        try:
+            try:
+                n, filled = con.execute(
+                    "SELECT COUNT(*), SUM(CASE WHEN COALESCE(end_type,'') != '' THEN 1 ELSE 0 END) FROM symbols").fetchone()
+            except sqlite3.OperationalError:
+                return False        # 예전 스키마(컬럼 없음) — ensure_schema(마이그레이션)가 먼저 돌아야 한다
+        finally:
+            con.close()
+    except (sqlite3.DatabaseError, OSError):
+        return False
+    return int(n or 0) > 0 and int(filled or 0) == 0
+
+
+def _finder_symbol_meta_backfill(data_dir):
+    """#5553 상장 메타가 비어 있으면 백그라운드로 전 종목 목록을 한 번 다시 받아 채운다 (중복 호출은 busy 락으로 무시).
+
+    대시보드 기동 직후 1회 + 종목 검색/종목 찾기 첫 조회 때 확인한다 — 기다리지 않고(비동기) 채우며,
+    채워지기 전에도 이름 규칙 폴백(ETF·ETN 이름)으로 필터가 동작한다.
+    """
+    if _finder_symbol_meta_missing(data_dir):
+        _refresh_master_async(data_dir)
+        return True
+    return False
 
 
 def finder_letter(i):
@@ -8503,10 +8573,17 @@ def build_stock_finder_scan(cfg, body):
     upper8 = want if len(want) == 8 else latest8
     close_basis = bool(body.get("close_basis"))
     bar_date = bool(body.get("bar_date"))
+    # #5553 대상변경(전체·코스피·코스닥) · 제외종목(ETF·ETN·스팩·우선주·거래정지) — 모르는 값은 기본값으로 돌린다
+    raw_mkt = str(body.get("market") or "all").strip().upper()
+    want_market = raw_mkt if raw_mkt in ("KOSPI", "KOSDAQ") else "all"
+    raw_ex = body.get("exclude") if isinstance(body.get("exclude"), (list, tuple, set)) else []
+    exclude = sorted({str(x).strip().lower() for x in raw_ex if str(x).strip().lower() in FINDER_EXCLUDE_KEYS})
+    exclude_set = set(exclude)
     out = {"ok": True, "id": cond["id"], "name": cond["name"], "time": datetime.now().strftime("%H:%M"),
            "base_date": upper8, "data_date": (upper8[:4] + "-" + upper8[4:6] + "-" + upper8[6:8]) if len(upper8) == 8 else "",
            "latest_date": latest8, "latest_date_codes": latest_codes,
            "close_basis": close_basis, "bar_date": bar_date,
+           "market": want_market, "exclude": exclude, "skip_market": 0, "skip_excluded": 0, "excluded_flags": {},
            "total": universe, "total_cached": universe, "scanned": 0, "skipped": 0, "filtered": 0,
            "skip_short": 0, "skip_date": 0, "skip_error": 0, "unevaluated": 0,
            "count": 0, "items": [], "note": ""}
@@ -8514,16 +8591,26 @@ def build_stock_finder_scan(cfg, body):
     if not upper8 or universe <= 0 or not os.path.exists(db):
         out["note"] = "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요."
         return out
-    names = {}
+    # #5553 상장 메타(end_type·halted)가 비어 있는 예전 DB → 첫 스캔 때 백그라운드로 1회 백필(기다리지 않음)
+    try:
+        _finder_symbol_meta_backfill(cfg["data_dir"])
+    except Exception:
+        pass
+    # #5553 종목 메타(이름·시장·상장구분·거래정지) — 전 종목 목록(symbols) + 관심종목 보완
+    meta = {}
     try:
         for m in _master_from_db(cfg["data_dir"]):
-            names[m["code"]] = (m.get("name") or "", (m.get("market") or "").upper())
+            meta[m["code"]] = {"name": m.get("name") or "", "market": (m.get("market") or "").upper(),
+                               "end_type": str(m.get("end_type") or "").lower(),
+                               "halted": bool(m.get("halted"))}
     except Exception:
         pass
     for s in normalize_symbols(doc):
-        old = names.get(s["code"], ("", ""))
-        if not old[0]:
-            names[s["code"]] = (s.get("name") or "", s.get("market") or old[1])
+        old = meta.get(s["code"]) or {}
+        if not old.get("name"):
+            meta[s["code"]] = {"name": s.get("name") or "",
+                               "market": (s.get("market") or old.get("market") or "").upper(),
+                               "end_type": old.get("end_type") or "", "halted": bool(old.get("halted"))}
     # #5126: 행 tf 는 ①(왼쪽) 주기 표시용 — ②(오른쪽) 지표만 분봉이어도 그 주기를 수집한다.
     _req_tfs = rule_engine.rows_tfs(rows)
     need_tfs = sorted(t for t in _req_tfs if t in ("1m", "3m", "5m", "10m", "15m"))
@@ -8532,6 +8619,9 @@ def build_stock_finder_scan(cfg, body):
     scanned = skipped = 0
     skip_short = skip_date = skip_error = 0      # #5253 진단: 0종목 사유 분해(집계만·표시 변화 없음)
     unevaluated = 0                              # #5328 진단: 평가 불가(데이터 없음·비교 불가)로 빠진 종목 수
+    skip_market = 0                              # #5553 대상변경 — 고른 시장이 아니어서 건너뛴 종목 수
+    skip_excluded = 0                            # #5553 제외종목 — 고른 제외 항목에 걸려 빠진 종목 수
+    excluded_flags = {}                          # #5553 제외 사유별 건수 (etf/etn/spac/preferred/halted)
     sql = ("SELECT code,date,o,h,l,c,v,t FROM ("
            "SELECT code,date,o,h,l,c,v,t, ROW_NUMBER() OVER (PARTITION BY code ORDER BY date DESC) AS rn "
            "FROM bars_daily WHERE date <= ?) WHERE rn <= ? ORDER BY code ASC, date ASC")
@@ -8550,7 +8640,21 @@ def build_stock_finder_scan(cfg, body):
         cur_code, bars = None, []
 
         def one(code, bs):
-            nonlocal scanned, skipped, skip_short, skip_date, skip_error, unevaluated
+            nonlocal scanned, skipped, skip_short, skip_date, skip_error, unevaluated, skip_market, skip_excluded
+            md = meta.get(code) or {}
+            mk = (md.get("market") or "").upper()
+            if want_market != "all" and mk != want_market:      # #5553 대상변경 — 고른 시장만
+                skip_market += 1
+                return
+            if exclude_set:                                      # #5553 제외종목 — 고른 항목에 걸리는 종목은 결과에서 뺀다
+                _fl = finder_symbol_flags(code, md.get("name") or "", mk,
+                                          md.get("end_type") or "", bool(md.get("halted")))
+                _hit = sorted(_fl & exclude_set)
+                if _hit:
+                    skip_excluded += 1
+                    for _f in _hit:
+                        excluded_flags[_f] = excluded_flags.get(_f, 0) + 1
+                    return
             scanned += 1
             if len(bs) < FINDER_MIN_BARS:
                 skipped += 1
@@ -8579,7 +8683,7 @@ def build_stock_finder_scan(cfg, body):
             i = s.n - 1
             prev = s.c[i - 1] if i > 0 else 0.0
             chg = round((s.c[i] / prev - 1.0) * 100.0, 2) if prev else None
-            nm, mk = names.get(code, ("", ""))
+            nm = md.get("name") or ""
             items.append({"code": code, "name": nm or code, "market": mk, "price": round(s.c[i], 2),
                           "change_pct": chg, "trade_value": round(s.t[i], 0), "date": base8})
 
@@ -8600,6 +8704,7 @@ def build_stock_finder_scan(cfg, body):
                 "skipped": skipped, "filtered": skipped,
                 "skip_short": skip_short, "skip_date": skip_date, "skip_error": skip_error,
                 "unevaluated": unevaluated})
+    out.update({"skip_market": skip_market, "skip_excluded": skip_excluded, "excluded_flags": excluded_flags})
     # #2586·#2587: 조건검색 결과로 찾은 종목도 후보종목처럼 캔들 캐시만 백그라운드 선충전(WS 구독 제외)
     _pf = _prefetch_submit(cfg, [{"code": x["code"], "name": x.get("name") or "",
                                   "market": x.get("market") or ""} for x in out["items"]],
@@ -9405,11 +9510,19 @@ def _master_from_db(data_dir):
         con = sqlite3.connect(db, timeout=2.0)
         try:
             con.row_factory = sqlite3.Row
-            for r in con.execute("SELECT code,name,market FROM symbols").fetchall():
+            # #5553: 상장 구분(end_type)·거래정지(halted)도 읽는다 — 예전 DB(컬럼 없음)는 기본값으로
+            try:
+                rows = con.execute("SELECT code,name,market,end_type,halted FROM symbols").fetchall()
+            except sqlite3.OperationalError:
+                rows = con.execute("SELECT code,name,market FROM symbols").fetchall()
+            for r in rows:
                 code = str(r["code"] or "").strip().upper()
                 if CODE_RE.match(code):
+                    _keys = r.keys()
                     out.append({"code": code, "name": str(r["name"] or "").strip(),
-                                "market": str(r["market"] or "").strip().upper()})
+                                "market": str(r["market"] or "").strip().upper(),
+                                "end_type": str(r["end_type"] or "").strip().lower() if "end_type" in _keys else "",
+                                "halted": bool(r["halted"]) if "halted" in _keys else False})
         finally:
             con.close()
     except (sqlite3.DatabaseError, OSError):
@@ -9433,7 +9546,9 @@ def _refresh_master_async(data_dir):
             if uni:
                 data_collector.save_universe(data_collector.cache_db_path(data_dir), uni)
                 rows = [{"code": s["code"], "name": s.get("name") or "",
-                         "market": (s.get("market") or "").upper()} for s in uni]
+                         "market": (s.get("market") or "").upper(),
+                         "end_type": str(s.get("end_type") or "").strip().lower(),
+                         "halted": bool(s.get("halted"))} for s in uni]
                 _SYM_MASTER["rows"] = rows
                 _SYM_MASTER["at"] = time.time()
                 _SYM_MASTER["err"] = ""
@@ -9470,7 +9585,7 @@ def _master_rows(cfg):
     if rows:
         _SYM_MASTER["rows"] = rows
         _SYM_MASTER["at"] = now
-    if len(rows) < 100:
+    if len(rows) < 100 or _finder_symbol_meta_missing(data_dir):
         _refresh_master_async(data_dir)
     return rows, ("" if rows else "전 종목 목록을 처음 받아 오는 중입니다 — 잠시 뒤 다시 쳐 보세요.")
 
@@ -13887,6 +14002,11 @@ __FOUR_SLOT_UI_BODY__
 .sf-sent{font-size:12px;margin:0 0 8px;line-height:1.55;max-height:150px;overflow:auto}
 .sf-sent .sf-sline{display:flex;gap:6px;padding:1px 0;align-items:baseline}
 .sf-sent .sf-sline b{color:#e0b050;min-width:14px;flex:0 0 auto}
+.sf-filterrow,.sf-excl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.sf-excl{gap:8px}
+.sf-filterrow select{min-width:92px}
+.sf-chk{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:#c2c8d1;cursor:pointer;white-space:nowrap}
+.sf-chk input{width:13px;height:13px;margin:0;accent-color:#5b7896}
 .sf-status{font-size:11.5px;color:#c2c8d1;min-height:16px;margin:4px 0 6px;font-variant-numeric:tabular-nums}
 .sf-res-wrap{max-height:calc(100vh - 232px);overflow:auto;border:1px solid #2c3542;border-radius:4px;background:#101419}
 .sf-res-wrap[hidden]{display:none}
@@ -13974,6 +14094,24 @@ table.sf-res tbody tr:hover td .sf-add,table.sf-res td .sf-add:focus-visible{opa
         <button type="button" class="btn primary xs" id="sfRun" title="지금 고른 조건으로 PC에 저장된 일봉을 훑어 종목을 찾습니다 (주문 없음)">지금 찾기</button>
         <label class="sf-tog" title="PC에 저장된 일봉의 기준일 종가로 찾습니다"><input type="checkbox" id="sfCloseBasis"><span class="sf-sw"></span>장 마감 기준</label>
         <label class="sf-tog" title="결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다"><input type="checkbox" id="sfBarDate"><span class="sf-sw"></span>봉 날짜</label>
+      </div>
+      <!-- #5553 대상변경(전체·코스피·코스닥) · 제외종목 — 실제 메타가 있는 항목만 (관리종목·정리매매·투자경고/위험·단기과열은 미보유라 두지 않음) -->
+      <div class="sf-filterrow" id="sfFilterRow">
+        <label class="sf-l">대상
+          <select id="sfMarket" title="검색 대상 시장 — 전체·코스피·코스닥">
+            <option value="all" selected>전체</option>
+            <option value="KOSPI">코스피</option>
+            <option value="KOSDAQ">코스닥</option>
+          </select>
+        </label>
+        <span class="sf-excl" id="sfExcl" role="group" aria-label="제외종목">
+          <span class="sf-l">제외종목</span>
+          <label class="sf-chk" title="ETF 를 검색 결과에서 제외합니다"><input type="checkbox" data-sfexcl="etf"><span>ETF</span></label>
+          <label class="sf-chk" title="ETN 을 검색 결과에서 제외합니다"><input type="checkbox" data-sfexcl="etn"><span>ETN</span></label>
+          <label class="sf-chk" title="스팩(SPAC)을 검색 결과에서 제외합니다"><input type="checkbox" data-sfexcl="spac"><span>스팩</span></label>
+          <label class="sf-chk" title="우선주를 검색 결과에서 제외합니다"><input type="checkbox" data-sfexcl="preferred"><span>우선주</span></label>
+          <label class="sf-chk" title="거래정지 종목을 검색 결과에서 제외합니다"><input type="checkbox" data-sfexcl="halted"><span>거래정지</span></label>
+        </span>
       </div>
       <div class="sf-status" id="sfStatus" aria-live="polite"></div>
       <div class="sf-res-bar" id="sfResBar" hidden>
@@ -31022,6 +31160,24 @@ function sfTargetLabel(t){ return t === "scalp" ? "단타" : "스윙"; }
 function sfInGroup(code, tgt){ return ((watchlist && watchlist.symbols) || []).some(s => s.code === code && (String(s.strategy || "").toLowerCase() === "scalp" ? "scalp" : "swing") === tgt); }
 function sfPaintTarget(){ document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b => b.classList.toggle("on", (b.dataset.sftgt === "scalp" ? "scalp" : "swing") === sfTarget())); }
 function sfSyncWatchCodes(){ if (SF.data) SF.data.watch_codes = ((watchlist && watchlist.symbols) || []).map(s => s.code); }
+/* #5553 대상변경(전체·코스피·코스닥) · 제외종목(ETF·ETN·스팩·우선주·거래정지) — 실제 메타가 있는 항목만 */
+function sfMarketLabel(m){ return m === "KOSPI" ? "코스피" : (m === "KOSDAQ" ? "코스닥" : "전체"); }
+function sfExLabel(k){ return ({etf: "ETF", etn: "ETN", spac: "스팩", preferred: "우선주", halted: "거래정지"}[k] || k); }
+function sfFilterState(){
+  const mk = String((($("sfMarket") || {}).value) || "all").toUpperCase();
+  return {market: (mk === "KOSPI" || mk === "KOSDAQ") ? mk : "all",
+          exclude: Array.from(document.querySelectorAll("#sfExcl [data-sfexcl]")).filter(x => x.checked).map(x => String(x.dataset.sfexcl || ""))};
+}
+let SF_FLT_TIMER = null;
+function sfFilterChanged(){
+  /* 필터를 바꾸면 이미 본 결과가 있을 때만 자동 재검색 (200ms 묶음 · 스캔 중이면 끝난 뒤 한 번) */
+  if (!SF.res && !SF.busy) return;
+  clearTimeout(SF_FLT_TIMER);
+  SF_FLT_TIMER = setTimeout(() => {
+    if (SF.busy){ SF.pending = true; return; }
+    if (SF.res) sfRun();
+  }, 200);
+}
 function sfPaintResults(){
   const host = $("sfResBody"); if (!host) return;
   const wrap = $("sfResWrap"), head = $("sfResHead"), bar = $("sfResBar");
@@ -31064,8 +31220,10 @@ async function sfRun(){
   sfPaintResults();
   sfPaintStatus("찾는 중…");
   try {
+    const flt = sfFilterState();
     const body = {id: c.id, base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || ""),
-      close_basis: !!($("sfCloseBasis") || {}).checked, bar_date: !!($("sfBarDate") || {}).checked};
+      close_basis: !!($("sfCloseBasis") || {}).checked, bar_date: !!($("sfBarDate") || {}).checked,
+      market: flt.market, exclude: flt.exclude};
     const r = await api("/api/stock_finder/scan", {method: "POST", body: JSON.stringify(body)});
     SF.res = r;
     sfPaintResults();
@@ -31075,6 +31233,9 @@ async function sfRun(){
       let st = r.time + (dl ? " · " + dl : "");
       if (r.close_basis) st += " 장 마감 기준";
       st += " · " + Number(r.count || 0).toLocaleString("ko-KR") + " 종목";
+      if (r.market && r.market !== "all") st += " · 대상 " + sfMarketLabel(r.market);
+      if ((r.exclude || []).length) st += " · 제외 " + r.exclude.map(sfExLabel).join("·")
+          + (Number(r.skip_excluded || 0) > 0 ? " " + Number(r.skip_excluded).toLocaleString("ko-KR") + "종목" : "");
       st += " · 스캔 " + Number(r.scanned || 0).toLocaleString("ko-KR")
           + " · 거름 " + Number(r.skipped || 0).toLocaleString("ko-KR")
           + " · 전체 " + Number(r.total || 0).toLocaleString("ko-KR");
@@ -31084,7 +31245,8 @@ async function sfRun(){
       sfPaintStatus(st);
     }
   } catch(e){ sfPaintStatus("찾지 못했습니다 — " + (e.message || e)); sfPaintResults(); toast(e.message || "찾지 못했습니다", true); }
-  finally { SF.busy = false; const b2 = $("sfRun"); if (b2) b2.disabled = !sfSelectedCond(); }
+  finally { SF.busy = false; const b2 = $("sfRun"); if (b2) b2.disabled = !sfSelectedCond();
+            if (SF.pending){ SF.pending = false; sfRun(); } }
 }
 async function sfPostAdd(it, tgt){
   try {
@@ -31208,6 +31370,8 @@ function sfSetTab(tab){
   if ($("sfCondNew")) $("sfCondNew").onclick = () => sfOpenEditor("new");
   if ($("sfCondDel")) $("sfCondDel").onclick = sfDeleteCond;
   if ($("sfRun")) $("sfRun").onclick = sfRun;
+  if ($("sfMarket")) $("sfMarket").onchange = sfFilterChanged;
+  document.querySelectorAll("#sfExcl [data-sfexcl]").forEach(c => { c.onchange = sfFilterChanged; });
   if ($("sfResBody")) $("sfResBody").addEventListener("click", (ev) => { const b3 = ev.target.closest("[data-sfadd]"); if (b3 && !b3.disabled) sfAddStock(b3.dataset.sfadd); });
   document.querySelectorAll("#sfResBar [data-sftgt]").forEach(b3 => { b3.onclick = () => { SF.target = b3.dataset.sftgt === "scalp" ? "scalp" : "swing"; sfPaintTarget(); sfPaintResults(); }; });
   if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;
@@ -34704,6 +34868,11 @@ def main(argv=None):
                     pass
                 time.sleep(20)
         threading.Thread(target=_nightly_loop, daemon=True, name="nightly-scheduler").start()
+    # #5553 symbols 상장 메타(end_type·halted: ETF·ETN·거래정지)가 비어 있으면 기동 직후 1회 백그라운드 백필
+    try:
+        _finder_symbol_meta_backfill(cfg["data_dir"])
+    except Exception:
+        pass
 
     try:
         httpd.serve_forever(poll_interval=0.4)

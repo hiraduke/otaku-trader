@@ -4850,6 +4850,232 @@ def t_finder_5259_editor_compat():
         shutil.rmtree(d, ignore_errors=True)
 
 
+# ---------------------------------------------------------------- 28. #5553 종목 찾기 대상변경(전체·코스피·코스닥) · 제외종목(ETF·ETN·스팩·우선주·거래정지) 필터
+def t_finder_5553_filters():
+    print("\n[28] #5553 종목 찾기 「대상변경」(전체·코스피·코스닥) · 「제외종목」(ETF·ETN·스팩·우선주·거래정지) — 조건 검색 결과에서 실제 제외")
+    import datetime
+    import sqlite3
+    import web_dashboard as wd
+    import data_collector as dc
+    src = _read("web_dashboard.py")
+    html = wd.HTML
+    fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
+    flt = fin[fin.index('id="sfFilterRow"'):fin.index('id="sfStatus"')]
+
+    # 1) 정적 — 대상 셀렉트 + 제외종목 체크박스(실제 메타가 있는 5개만 · 미보유 항목은 두지 않는다)
+    check("#5553 「대상」 셀렉트 — 전체(all)·코스피(KOSPI)·코스닥(KOSDAQ) 3개 · 검색 탭 「지금 찾기」 줄 아래·상태줄 위",
+          'id="sfMarket"' in flt
+          and all(x in flt for x in ('<option value="all" selected>전체</option>', '<option value="KOSPI">코스피</option>',
+                                     '<option value="KOSDAQ">코스닥</option>'))
+          and 'id="sfRun"' in fin and fin.index('id="sfRun"') < fin.index('id="sfMarket"') < fin.index('id="sfStatus"'), "")
+    check("#5553 「제외종목」 체크박스 5개 — ETF·ETN·스팩·우선주·거래정지 (data-sfexcl=etf·etn·spac·preferred·halted)",
+          'id="sfExcl"' in flt and 'aria-label="제외종목"' in flt
+          and all(f'data-sfexcl="{k}"' in flt for k in ("etf", "etn", "spac", "preferred", "halted"))
+          and all(x in flt for x in (">ETF</span>", ">ETN</span>", ">스팩</span>", ">우선주</span>", ">거래정지</span>"))
+          and flt.count('data-sfexcl="') == 5, "")
+    check("#5553 미보유 항목은 체크박스로 두지 않는다 — 필터 줄에 관리종목·정리매매·투자경고·투자위험·단기과열·코넥스 없음(가짜 체크박스 금지)",
+          not any(x in flt for x in ("관리종목", "정리매매", "투자경고", "투자위험", "단기과열", "코넥스", "KONEX")), flt[:160])
+    check("#5553 JS 배선 — sfFilterState() 가 #sfMarket 값+체크된 [data-sfexcl] 수집 · sfRun 이 market·exclude 를 보낸다 · 필터 변경 시 결과 있으면 자동 재검색",
+          "function sfFilterState(){" in src
+          and 'return {market: (mk === "KOSPI" || mk === "KOSDAQ") ? mk : "all",' in src
+          and 'querySelectorAll("#sfExcl [data-sfexcl]")).filter(x => x.checked)' in src
+          and "const flt = sfFilterState();" in src and 'market: flt.market, exclude: flt.exclude};' in src
+          and 'if ($("sfMarket")) $("sfMarket").onchange = sfFilterChanged;' in src
+          and 'document.querySelectorAll("#sfExcl [data-sfexcl]").forEach(c => { c.onchange = sfFilterChanged; });' in src, "")
+    check("#5553 상태줄 — 대상이 전체가 아니면 「· 대상 코스피/코스닥」 · 제외 항목이 있으면 「· 제외 ETF·우선주 N종목」",
+          'if (r.market && r.market !== "all") st += " · 대상 " + sfMarketLabel(r.market);' in src
+          and 'if ((r.exclude || []).length) st += " · 제외 " + r.exclude.map(sfExLabel).join("·")' in src
+          and 'function sfMarketLabel(m){' in src and 'function sfExLabel(k){' in src, "")
+
+    # 2) 제외 flag 판정 — 실제 KRX 종목코드·이름·상장 메타로 확인
+    F = wd.finder_symbol_flags
+    check("#5553 제외 flag(실제 KRX 코드·이름) — 삼성전자 005930=없음 · 삼성전자우 005935=우선주 · KODEX 200 069500(etf)=etf만 · ETN 610063=etn만 · 아시아나항공 020560(halted)=거래정지 · 미래에셋비전스팩4호 477380=스팩",
+          F("005930", "삼성전자", "KOSPI", "stock", False) == set()
+          and F("005935", "삼성전자우", "KOSPI", "stock", False) == {"preferred"}
+          and F("069500", "KODEX 200", "KOSPI", "etf", False) == {"etf"}
+          and F("610063", "메리츠 KIS CD금리투자 ETN", "KOSPI", "etn", False) == {"etn"}
+          and F("020560", "아시아나항공", "KOSPI", "stock", True) == {"halted"}
+          and F("477380", "미래에셋비전스팩4호", "KOSDAQ", "stock", False) == {"spac"}, "")
+    check("#5553 우선주 오탐 방지 — 이름 끝 「우」뿐인 일반 종목(성우 458650)은 우선주 아님 · ETF·ETN 코드는 끝자리≠0 이어도 우선주로 안 잡음",
+          "preferred" not in F("458650", "성우", "KOSDAQ", "stock", False)
+          and F("610063", "메리츠 KIS CD금리투자 ETN", "KOSPI", "etn", False) == {"etn"}
+          and F("069500", "KODEX 200", "KOSPI", "etf", False) == {"etf"}, "")
+    check("#5553 end_type 없는 예전 DB 폴백 — 이름 규칙으로 ETF·ETN(KODEX·…ETN)은 잡고 일반 종목은 그대로 · halted 메타 없으면 거래정지 미판정",
+          "etf" in F("069500", "KODEX 200", "KOSPI", "", False)
+          and "etn" in F("610063", "메리츠 KIS CD금리투자 ETN", "KOSPI", "", False)
+          and F("005930", "삼성전자", "KOSPI", "", False) == set()
+          and "halted" not in F("020560", "아시아나항공", "KOSPI", "stock", False), "")
+
+    d = tempfile.mkdtemp(prefix="otk_v205_5553_")
+    try:
+        # 3) symbols 마이그레이션(예전 DB) + naver_universe() 메타 추출
+        old_db = os.path.join(d, "old_symbols.db")
+        con = sqlite3.connect(old_db)
+        con.executescript("CREATE TABLE symbols (code TEXT PRIMARY KEY, name TEXT, market TEXT, updated_at TEXT);")
+        con.execute("INSERT INTO symbols (code,name,market,updated_at) VALUES ('005930','삼성전자','KOSPI','2026-12-29 18:00:00')")
+        con.commit(); con.close()
+        dc.ensure_schema(old_db)
+        con = sqlite3.connect(old_db)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(symbols)").fetchall()}
+        con.close()
+        check("#5553 symbols 마이그레이션 — 예전 DB(컬럼 없음)에 ensure_schema 가 end_type·halted 컬럼을 추가",
+              {"end_type", "halted"} <= cols and len(cols) >= 6, str(sorted(cols)))
+
+        _orig_http = dc.http_get
+
+        def _fake_http(url, timeout=6.0, encoding="utf-8"):
+            if "marketValue/KOSPI" in url and "page=1" in url:
+                return json.dumps({"stocks": [
+                    {"itemCode": "069500", "stockName": "KODEX 200", "stockEndType": "etf",
+                     "tradeStopType": {"code": "1", "name": "TRADING"}, "tradableStatus": "tradable",
+                     "accumulatedTradingValue": "100"},
+                    {"itemCode": "020560", "stockName": "아시아나항공", "stockEndType": "stock",
+                     "tradeStopType": {"code": "2", "name": "HALTED"}, "tradableStatus": "halt",
+                     "accumulatedTradingValue": "200"},
+                    {"itemCode": "610063", "stockName": "메리츠 KIS CD금리투자 ETN", "stockEndType": "etn",
+                     "tradeStopType": {"code": "1", "name": "TRADING"}, "tradableStatus": "tradable",
+                     "accumulatedTradingValue": "300"},
+                ]})
+            return json.dumps({"stocks": []})
+
+        try:
+            dc.http_get = _fake_http
+            uni = dc.naver_universe()
+        finally:
+            dc.http_get = _orig_http
+        um = {u["code"]: u for u in uni}
+        check("#5553 naver_universe() — stockEndType → end_type(etf/etn/stock) · tradeStopType=HALTED·tradableStatus=halt → halted=True",
+              len(uni) == 3 and um["069500"]["end_type"] == "etf" and um["610063"]["end_type"] == "etn"
+              and um["020560"]["halted"] is True and um["069500"]["halted"] is False
+              and um["020560"]["market"] == "KOSPI",
+              str([(u["code"], u.get("end_type"), u.get("halted")) for u in uni]))
+
+        old_dir = os.path.join(d, "olddata")
+        os.makedirs(os.path.join(old_dir, "_dashboard"), exist_ok=True)
+        con = sqlite3.connect(dc.cache_db_path(old_dir))
+        con.executescript("CREATE TABLE symbols (code TEXT PRIMARY KEY, name TEXT, market TEXT, updated_at TEXT);")
+        con.execute("INSERT INTO symbols (code,name,market,updated_at) VALUES ('005930','삼성전자','KOSPI','x')")
+        con.commit(); con.close()
+        mo = wd._master_from_db(old_dir)
+        check("#5553 예전 DB _master_from_db — end_type·halted 컬럼이 없어도 기본값('', False)으로 읽는다",
+              len(mo) == 1 and mo[0]["code"] == "005930" and mo[0]["end_type"] == "" and mo[0]["halted"] is False,
+              str(mo[:1]))
+
+        # 3-1) 상장 메타 백필 — 기동 직후·첫 조회 때 비어 있으면 백그라운드로 1회 채운다
+        old_db2 = dc.cache_db_path(old_dir)
+        dc.ensure_schema(old_db2)
+        miss0 = wd._finder_symbol_meta_missing(old_dir)
+        _calls = []
+        _orig_refresh = wd._refresh_master_async
+        wd._refresh_master_async = lambda dd: _calls.append(dd)
+        try:
+            fired = wd._finder_symbol_meta_backfill(old_dir)
+        finally:
+            wd._refresh_master_async = _orig_refresh
+        dc.save_universe(old_db2, [{"code": "005930", "name": "삼성전자", "market": "KOSPI",
+                                    "end_type": "stock", "halted": False}])
+        miss1 = wd._finder_symbol_meta_missing(old_dir)
+        check("#5553 상장 메타 백필 판단 — 예전 DB 마이그레이션 직후(end_type 빈 값) True → 백그라운드 갱신 1회 호출 · 채워진 뒤 False · DB 없으면 False",
+              miss0 is True and fired is True and _calls == [old_dir] and miss1 is False
+              and wd._finder_symbol_meta_missing(os.path.join(d, "nodata")) is False,
+              f"{miss0} {fired} {_calls} {miss1}")
+        check("#5553 백필 배선 — 기동 직후(main)·종목 검색(_master_rows)·종목 찾기 첫 스캔에서 메타가 비면 백그라운드 백필",
+              src.count("_finder_symbol_meta_backfill(") >= 3
+              and "if len(rows) < 100 or _finder_symbol_meta_missing(data_dir):" in src
+              and "_finder_symbol_meta_backfill(cfg[\"data_dir\"])" in src, "")
+
+        # 4) 지금 찾기 — 대상·제외종목 실제 제외 (실제 KRX 코드·이름·상장 메타)
+        wl = os.path.join(d, "watchlist.json")
+        shutil.copy(os.path.join(HERE, "defaults", "watchlist.example.json"), wl)
+        doc, _ = wd.load_watchlist_doc(wl)
+        row = {"on": True, "join": "AND", "key": "eztp", "tf": "1d",
+               "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0},
+                                   "op": "gte", "right": {"kind": "value", "value": 1, "unit": "원"}}}}
+        saved, perr = wd.save_finder_condition(wl, doc, {"name": "전체 통과", "rows": [row], "expr": ""})
+        cid = (saved or {}).get("id") or ""
+        data_dir = os.path.join(d, "data")
+        os.makedirs(data_dir, exist_ok=True)
+        db = dc.cache_db_path(data_dir)
+        dc.ensure_schema(db)
+        uni_rows = [
+            {"code": "005930", "name": "삼성전자", "market": "KOSPI", "end_type": "stock", "halted": False},
+            {"code": "005935", "name": "삼성전자우", "market": "KOSPI", "end_type": "stock", "halted": False},
+            {"code": "069500", "name": "KODEX 200", "market": "KOSPI", "end_type": "etf", "halted": False},
+            {"code": "610063", "name": "메리츠 KIS CD금리투자 ETN", "market": "KOSPI", "end_type": "etn", "halted": False},
+            {"code": "020560", "name": "아시아나항공", "market": "KOSPI", "end_type": "stock", "halted": True},
+            {"code": "477380", "name": "미래에셋비전스팩4호", "market": "KOSDAQ", "end_type": "stock", "halted": False},
+            {"code": "247540", "name": "에코프로비엠", "market": "KOSDAQ", "end_type": "stock", "halted": False},
+        ]
+        dc.save_universe(db, uni_rows)
+        master = {m["code"]: m for m in wd._master_from_db(data_dir)}
+        check("#5553 symbols 저장·읽기 — save_universe 가 end_type·halted 를 저장하고 _master_from_db 가 읽는다",
+              master["069500"]["end_type"] == "etf" and master["020560"]["halted"] is True
+              and master["005930"]["end_type"] == "stock" and master["005930"]["halted"] is False,
+              str(master.get("069500")))
+
+        def mk(n=60):
+            d0 = datetime.date(2026, 9, 1)
+            out, px, i = [], 10000.0, 0
+            while len(out) < n:
+                dd = d0 + datetime.timedelta(days=i)
+                i += 1
+                if dd.weekday() >= 5:
+                    continue
+                o = px
+                c = px * 1.001
+                out.append({"d": dd.strftime("%Y%m%d"), "o": o, "h": max(o, c) * 1.01, "l": min(o, c) * 0.99,
+                            "c": c, "v": 100000, "t": c * 100000})
+                px = c
+            return out
+
+        for u in uni_rows:
+            dc.save_daily_bars(db, u["code"], mk())
+        cfg = {"watchlist": wl, "data_dir": data_dir}
+
+        r0 = wd.build_stock_finder_scan(cfg, {"id": cid})
+        c0 = sorted(x["code"] for x in r0["items"])
+        check("#5553 제외 없음(기본) — 7종목 그대로 · skip_excluded 0 · 응답 market=all·exclude=[] · 기존 카운터 호환(scanned=count=7·skipped 0)",
+              r0["count"] == 7 and r0["scanned"] == 7 and r0["skipped"] == 0 and r0.get("skip_excluded") == 0
+              and r0.get("skip_market") == 0 and r0.get("market") == "all" and r0.get("exclude") == []
+              and c0 == sorted(u["code"] for u in uni_rows), f"{r0.get('count')} {c0}")
+
+        r1 = wd.build_stock_finder_scan(cfg, {"id": cid, "exclude": ["etf"]})
+        c1 = [x["code"] for x in r1["items"]]
+        check("#5553 제외종목 [ETF] — 069500 KODEX 200 이 결과에서 빠진다(전 7 → 후 6) · skip_excluded 1 · excluded_flags {'etf': 1} · skipped(기존)=0",
+              r1["count"] == 6 and "069500" not in c1 and "005930" in c1 and r1.get("skip_excluded") == 1
+              and r1.get("excluded_flags") == {"etf": 1} and r1["skipped"] == 0 and r1.get("exclude") == ["etf"],
+              f"{r1.get('count')} {c1}")
+
+        r2 = wd.build_stock_finder_scan(cfg, {"id": cid, "exclude": ["etf", "etn", "spac", "preferred", "halted"]})
+        c2 = sorted(x["code"] for x in r2["items"])
+        check("#5553 제외종목 5개 모두 — 전 7 → 후 2(삼성전자 005930·에코프로비엠 247540) · skip_excluded 5 · 사유별 excluded_flags etf·etn·spac·preferred·halted 각 1",
+              r2["count"] == 2 and c2 == ["005930", "247540"] and r2.get("skip_excluded") == 5
+              and r2.get("excluded_flags") == {"etf": 1, "etn": 1, "spac": 1, "preferred": 1, "halted": 1},
+              f"{r2.get('count')} {c2} {r2.get('excluded_flags')}")
+
+        r3 = wd.build_stock_finder_scan(cfg, {"id": cid, "market": "KOSPI"})
+        r4 = wd.build_stock_finder_scan(cfg, {"id": cid, "market": "KOSDAQ"})
+        check("#5553 대상변경 — KOSPI 5종목(skip_market 2) · KOSDAQ 2종목(skip_market 5) · 결과 market 이 고른 시장",
+              r3["count"] == 5 and r3.get("skip_market") == 2 and all(x["market"] == "KOSPI" for x in r3["items"])
+              and r4["count"] == 2 and r4.get("skip_market") == 5 and all(x["market"] == "KOSDAQ" for x in r4["items"])
+              and sorted(x["code"] for x in r4["items"]) == ["247540", "477380"],
+              f"KOSPI={r3['count']} KOSDAQ={r4['count']}")
+
+        r5 = wd.build_stock_finder_scan(cfg, {"id": cid, "market": "KOSPI", "exclude": ["etf", "halted"]})
+        c5 = sorted(x["code"] for x in r5["items"])
+        check("#5553 대상 KOSPI + 제외 ETF·거래정지 — 전 7 → 후 3(005930·005935·610063) · skip_market 2 · skip_excluded 2",
+              r5["count"] == 3 and c5 == ["005930", "005935", "610063"] and r5.get("skip_market") == 2
+              and r5.get("skip_excluded") == 2 and r5.get("excluded_flags") == {"etf": 1, "halted": 1}, f"{c5}")
+
+        r6 = wd.build_stock_finder_scan(cfg, {"id": cid, "market": "KONEX", "exclude": ["관리종목", "nope", "ETF"]})
+        check("#5553 모르는 값 정규화 — market KONEX(미보유) → all · exclude 관리종목(미보유)·nope 무시 · ETF → etf 만 적용(전 7 → 후 6)",
+              r6.get("market") == "all" and r6.get("exclude") == ["etf"] and r6["count"] == 6
+              and r6.get("skip_market") == 0 and r6.get("skip_excluded") == 1,
+              f"{r6.get('market')} {r6.get('exclude')} {r6.get('count')}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -4868,6 +5094,7 @@ def main():
     t_finder_5277_base_date()
     t_finder_5259_editor_compat()
     t_finder_5328_fixes()
+    t_finder_5553_filters()
     t_download_log_theme()
     t_pr42_fixes()
     t_pr43_basic_log_drawer_ws()

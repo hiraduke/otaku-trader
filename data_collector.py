@@ -232,7 +232,11 @@ CREATE TABLE IF NOT EXISTS bars_minute (
 
 CREATE TABLE IF NOT EXISTS symbols (
     code TEXT PRIMARY KEY,
-    name TEXT, market TEXT, updated_at TEXT
+    name TEXT, market TEXT, updated_at TEXT,
+    -- #5553 종목 찾기 '제외종목' 필터용 상장 메타 — 네이버 시총목록 stockEndType(stock/etf/etn)
+    end_type TEXT NOT NULL DEFAULT '',
+    -- #5553 거래정지 — 네이버 tradeStopType=HALTED·tradableStatus=halt (1 이면 거래정지)
+    halted INTEGER NOT NULL DEFAULT 0
 );
 
 -- v2.0.3: NXT(애프터·프리) 분봉·호가 스냅샷 전진 수집 (D-NXT 백테스트 검증 데이터)
@@ -402,8 +406,9 @@ _UPSERT_NXT_SQL = (
     "ON CONFLICT(code,ts) DO UPDATE SET o=excluded.o, h=excluded.h, l=excluded.l, c=excluded.c, "
     "v=excluded.v, t=excluded.t, source=excluded.source, updated_at=excluded.updated_at")
 _UPSERT_SYMBOL_SQL = (
-    "INSERT INTO symbols (code,name,market,updated_at) VALUES (?,?,?,?) "
-    "ON CONFLICT(code) DO UPDATE SET name=excluded.name, market=excluded.market, updated_at=excluded.updated_at")
+    "INSERT INTO symbols (code,name,market,end_type,halted,updated_at) VALUES (?,?,?,?,?,?) "
+    "ON CONFLICT(code) DO UPDATE SET name=excluded.name, market=excluded.market, "
+    "end_type=excluded.end_type, halted=excluded.halted, updated_at=excluded.updated_at")
 
 
 
@@ -418,6 +423,15 @@ def ensure_schema(db_path):
                 con.execute("DROP INDEX IF EXISTS " + _idx)
             except sqlite3.DatabaseError:
                 pass
+        # #5553 종목 찾기 제외종목 필터 메타(상장 구분·거래정지) — 기존 DB 는 컬럼 추가(마이그레이션)
+        try:
+            _sym_cols = {str(r[1]) for r in con.execute("PRAGMA table_info(symbols)").fetchall()}
+            if "end_type" not in _sym_cols:
+                con.execute("ALTER TABLE symbols ADD COLUMN end_type TEXT NOT NULL DEFAULT ''")
+            if "halted" not in _sym_cols:
+                con.execute("ALTER TABLE symbols ADD COLUMN halted INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.DatabaseError:
+            pass
         con.commit()
     finally:
         con.close()
@@ -733,7 +747,9 @@ def save_minute_bars(db_path, code, bars_1m, source="kis"):
 def save_universe(db_path, rows):
     ensure_schema(db_path)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    clean = [(str(r.get("code") or "").upper(), str(r.get("name") or ""), str(r.get("market") or ""), now)
+    # #5553 상장 메타(end_type·halted)도 함께 저장 — 예전 호출처럼 없으면 빈 값/0 (기존 호출 호환)
+    clean = [(str(r.get("code") or "").upper(), str(r.get("name") or ""), str(r.get("market") or ""),
+              str(r.get("end_type") or "").strip().lower(), 1 if r.get("halted") else 0, now)
              for r in rows if re.fullmatch(r"[0-9A-Z]{6}", str(r.get("code") or "").upper())]
     if not clean:
         return 0
@@ -1688,7 +1704,11 @@ def naver_fchart(symbol, timeframe="day", count=300, timeout=6.0, include_after=
 
 
 def naver_universe(max_pages=30, timeout=6.0):
-    """네이버 시가총액 순 목록 → 전 종목(KOSPI+KOSDAQ) 목록 [{code,name,market}]."""
+    """네이버 시가총액 순 목록 → 전 종목(KOSPI+KOSDAQ) 목록 [{code,name,market,end_type,halted}].
+
+    #5553: 상장 구분(stockEndType: stock/etf/etn)과 거래정지(tradeStopType=HALTED·tradableStatus=halt)를
+    함께 담는다 — 종목 찾기 '제외종목' 필터가 쓸 실제 KRX 메타데이터.
+    """
     out, seen = [], set()
     for market in ("KOSPI", "KOSDAQ"):
         for page in range(1, max_pages + 1):
@@ -1705,8 +1725,12 @@ def naver_universe(max_pages=30, timeout=6.0):
                 if not re.fullmatch(r"[0-9A-Z]{6}", code) or code in seen:
                     continue
                 seen.add(code)
+                _stop = str(((s.get("tradeStopType") or {}).get("name") if isinstance(s.get("tradeStopType"), dict) else "") or "")
+                _trad = str(s.get("tradableStatus") or "")
                 out.append({"code": code, "name": str(s.get("stockName") or "").strip(),
-                            "market": market, "value": _f(s.get("accumulatedTradingValue"))})
+                            "market": market, "value": _f(s.get("accumulatedTradingValue")),
+                            "end_type": str(s.get("stockEndType") or "").strip().lower(),
+                            "halted": bool(_stop.strip().upper() == "HALTED" or _trad.strip().lower() == "halt")})
             if len(stocks) < 100:
                 break
     return out
