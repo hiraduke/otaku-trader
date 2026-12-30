@@ -69,6 +69,10 @@ try:
 except Exception:                      # pragma: no cover
     tier_manager = None
 try:
+    import strategy_pool                  # #5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격 엔진
+except Exception:                      # pragma: no cover
+    strategy_pool = None
+try:
     import nxt_strategy
 except Exception:                      # pragma: no cover
     nxt_strategy = None
@@ -2399,6 +2403,83 @@ class Bot:
             added += 1
         if added:
             self.log(f"1군 동적 편입 종목 {added}개 합류 (tier_state.json)")
+
+    # ---- #5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격·편출 (사람·AI 공용 단일 엔진) ----
+    def _pool_engine(self, pcfg):
+        eng = getattr(self, "_pool_engine_obj", None)
+        path = os.path.join(self.data_dir, "_dashboard", "strategy_pool_state.json")
+        if eng is None:
+            eng = strategy_pool.StrategyPoolEngine(path, pcfg)
+            self._pool_engine_obj = eng
+        else:
+            eng.configure(pcfg)
+        return eng
+
+    def _apply_pool_watch(self, symbols):
+        """승격·편출된 관심종목을 봇 감시 목록에 반영(스윙 봇은 단타(scalp) 그룹 제외)."""
+        keep = [dict(s) for s in (symbols or [])
+                if str(s.get("strategy") or "swing").strip().lower() != "scalp"]
+        wl_codes = {str(s.get("code") or "").upper() for s in keep}
+        extra = [w for w in self.watch if w.get("tier1") and str(w.get("code") or "").upper() not in wl_codes]
+        self.watch = keep + extra
+
+    def _strategy_pool_tick(self):
+        """#5291 AI 경로 — 봇 주기마다 같은 단일 엔진(strategy_pool.StrategyPoolEngine.run_cycle)을 호출한다.
+
+        사람 경로(대시보드 POST /api/tier_scan → run_strategy_pool_scan)와 점수·승격·pin 보호·
+        보유·미체결 고정·식은 종목 편출 로직이 같다. 스로틀(단타 60초/스윙 300~900초) 전이면
+        후보 평가 없이 바로 반환한다.
+        """
+        if strategy_pool is None or rule_engine is None:
+            return None
+        wl_path = getattr(self.args, "watchlist", "")
+        if not wl_path:
+            return None
+        doc = load_watchlist_raw(wl_path)
+        if not isinstance(doc, dict) or not doc:
+            return None
+        settings = doc.get("settings") if isinstance(doc.get("settings"), dict) else {}
+        pcfg = strategy_pool.normalize_pool_config(settings.get("strategy_pool"))
+        if not pcfg.get("enabled", True):
+            return None
+        strategies = [s for s in (doc.get("strategies") or []) if isinstance(s, dict)]
+        if not strategy_pool.select_buy_strategies(strategies):
+            return None
+        eng = self._pool_engine(pcfg)
+        try:
+            now = float(self.now_fn().timestamp())
+        except Exception:
+            now = time.time()
+        if not eng.due_groups(now):
+            return {"ran": False, "due_groups": []}
+        universe = (strategy_pool.universe_from_tier_state(self.data_dir)
+                    or strategy_pool.scan_daily_universe(self.data_dir))
+        pools = strategy_pool.build_pools(self.data_dir, strategies, universe, pcfg, now=now)
+        symbols = strategy_pool.normalize_watchlist_symbols(doc)
+        protected = set()
+        for s in symbols:
+            if not strategy_pool.is_auto_symbol(s):
+                protected.add(str(s.get("code") or "").upper())
+        try:
+            for p in self.open_positions():
+                protected.add(str((p or {}).get("code") or "").upper())
+        except Exception:
+            pass
+        try:
+            for x in self.store.pending():
+                protected.add(str((x or {}).get("code") or "").upper())
+        except Exception:
+            pass
+        out = strategy_pool.run_cycle(eng, symbols, protected_codes=protected,
+                                      pools=pools.get("pools"), now=now)
+        if out.get("promoted") or out.get("evicted"):
+            strategy_pool.save_watchlist_symbols(wl_path, doc, out["symbols"])
+            self._apply_pool_watch(out["symbols"])
+            try:
+                self.log(f"  · 전략 풀 → 관심종목 승격 {len(out.get('promoted') or [])} · 편출 {len(out.get('evicted') or [])}")
+            except Exception:
+                pass
+        return out
 
     # ---- #2768: KIS 정량 3종(CTTR·VI·호가 잔량비) 실시간 주입 --------------------
     QUANT_ITEM_KEYS = ("cttr", "vi_active", "orderbook_bid_ask_ratio")
@@ -5241,6 +5322,14 @@ class Bot:
     def cycle(self):
         td = self.td()
         self._last_cycle_at = time.time()
+        # #5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격·편출 — 단일 엔진(AI 경로)
+        try:
+            self._strategy_pool_tick()
+        except Exception as e:
+            try:
+                self.log(f"  ! 전략 후보 풀 주기 실패(무시): {type(e).__name__}: {e}")
+            except Exception:
+                pass
         self.ensure_plan()
         codes = set()
         for r in self.store.plan_rows(td, only_qualified=True):

@@ -153,6 +153,10 @@ try:
 except Exception:                                    # pragma: no cover
     tier_manager = None
 try:
+    import strategy_pool                               # #5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격 엔진
+except Exception:                                    # pragma: no cover
+    strategy_pool = None
+try:
     import nxt_strategy
 except Exception:                                    # pragma: no cover
     nxt_strategy = None
@@ -841,10 +845,19 @@ def normalize_symbols(doc):
         if isinstance(s, str):
             out.append({"code": s.strip(), "name": "", "market": "", "strategy": "swing"})
         elif isinstance(s, dict) and s.get("code"):
-            out.append({"code": str(s["code"]).strip(),
-                        "name": str(s.get("name") or ""),
-                        "market": str(s.get("market") or ""),
-                        "strategy": normalize_symbol_strategy(s.get("strategy"))})
+            item = {"code": str(s["code"]).strip(),
+                    "name": str(s.get("name") or ""),
+                    "market": str(s.get("market") or ""),
+                    "strategy": normalize_symbol_strategy(s.get("strategy"))}
+            # #5291 수동 추가 pin·자동 승격(source=pool) 표시 보존 — 없으면 기존 출력과 동일
+            if "pin" in s:
+                item["pin"] = bool(s.get("pin"))
+            if s.get("source"):
+                item["source"] = str(s.get("source"))
+            for _k in ("strategy_id", "strategy_name", "score", "promoted_at"):
+                if _k in s and s.get(_k) not in (None, ""):
+                    item[_k] = s.get(_k)
+            out.append(item)
     return out
 
 
@@ -5576,6 +5589,37 @@ def watchlist_held_codes(cfg):
             if code and code not in held:
                 held[code] = {"code": code, "name": str(r.get("name") or ""), "mode": m}
     return held
+
+
+def watchlist_pending_codes(cfg):
+    """#5291 관심종목 자동 편출에서 보호할 미체결 주문 종목 — 가상(dry)·모의(live)·실전(real) DB 합집합.
+
+    가상: 미체결 대기 큐(_dry_open_orders) · 모의/실전: 내 주문 목록의 접수·부분체결·정정(잔량>0).
+    반환 {CODE: {code, mode, odno}} — 읽기 전용(주문·네트워크 호출 없음).
+    """
+    data_dir = cfg.get("data_dir") if isinstance(cfg, dict) else None
+    pend = {}
+    if not data_dir:
+        return pend
+    try:
+        for o in _dry_open_orders(db_path_for(data_dir, "dry")) or []:
+            code = str(o.get("code") or "").strip().upper()
+            if code and code not in pend:
+                pend[code] = {"code": code, "mode": "dry", "odno": str(o.get("odno") or "")}
+    except Exception:
+        pass
+    for m in ("live", "real"):
+        try:
+            res = build_my_orders(cfg, m, 200) or {}
+            for o in (res.get("orders") or []):
+                if (str(o.get("status") or "") in ("접수", "부분체결", "정정")
+                        and _int(o.get("remaining"), 0) > 0):
+                    code = str(o.get("code") or "").strip().upper()
+                    if code and code not in pend:
+                        pend[code] = {"code": code, "mode": m, "odno": str(o.get("odno") or "")}
+        except Exception:
+            pass
+    return pend
 
 
 def _eval_current_price(code, data_dir, cfg=None):
@@ -26319,11 +26363,20 @@ function candRowHtml(r, t1){
 function paintCand(d){
   if (!d || !d.ok) return;
   CAND.lastOk = d;
-  if ($("candMeta")) $("candMeta").innerHTML = `마지막 갱신 <b>${esc(d.updated_at || "—")}</b> · 1군 <b>${d.tier1_count || 0}/${d.tier1_size || 40}</b> · 2군 <b>${d.tier2_count || 0}</b>`;
+  const sp = d.strategy_pool;
+  const spNote = (sp && sp.ok !== false) ? ` · 전략풀 <b>${esc(sp.pool_total || 0)}</b> · 승격 <b>${esc(sp.member_count || 0)}</b>` : "";
+  if ($("candMeta")) $("candMeta").innerHTML = `마지막 갱신 <b>${esc(d.updated_at || "—")}</b> · 1군 <b>${d.tier1_count || 0}/${d.tier1_size || 40}</b> · 2군 <b>${d.tier2_count || 0}</b>${spNote}`;
   const t1 = d.tier1 || [], t2 = d.tier2_top || [];
   let html = "";
   if (t1.length) html += `<div class="cand-tag t1">1군 편입</div>` + t1.slice(0, 10).map(r => candRowHtml(r, true)).join("");
   if (t2.length) html += `<div class="cand-tag" style="margin:6px 0 0">2군 후보</div>` + t2.map(r => candRowHtml(r, false)).join("");
+  if (sp && sp.ok !== false && (sp.pools || []).length){
+    html += `<div class="cand-tag" style="margin:6px 0 0">전략별 후보 풀 → 관심종목 ${esc(sp.ws_slots || 40)}슬롯</div>`;
+    for (const p of sp.pools.slice(0, 8)){
+      const top = (p.top || []).slice(0, 3).map(r => `${esc(r.code)} ${esc(Number(r.score || 0).toFixed(2))}`).join(" · ");
+      html += `<div class="cand-row"><div class="nm">${esc(p.name || p.strategy_id)}<span class="cd">${esc(p.group === "scalp" ? "단타" : "스윙")} · 후보 ${esc(p.count || 0)}</span></div><div class="why">${esc(top || "후보 없음")}</div></div>`;
+    }
+  }
   if (!html) html = `<div class="wl-empty">아직 2군 스캔 기록이 없습니다. 자동매매가 실행되면 후보가 쌓입니다.</div>`;
   const body = $("candBody"); if (!body) return;
   body.innerHTML = html;
@@ -31336,8 +31389,76 @@ def _eval_rule_rate(data_dir, code, settings):
         return 0.0, None
 
 
+def _pool_engine_obj(cfg, pcfg=None):
+    """#5291 전략별 후보 풀 엔진(StrategyPoolEngine) — cfg 에 붙여 재사용한다."""
+    if strategy_pool is None:
+        return None
+    eng = cfg.get("pool_engine") if isinstance(cfg, dict) else None
+    path = os.path.join(cfg["data_dir"], "_dashboard", "strategy_pool_state.json")
+    if eng is None:
+        eng = strategy_pool.StrategyPoolEngine(path, pcfg)
+        cfg["pool_engine"] = eng
+    elif pcfg is not None:
+        eng.configure(pcfg)
+    return eng
+
+
+def run_strategy_pool_scan(cfg, body=None, universe_rows=None):
+    """#5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격·pin 보호·식은 종목 편출.
+
+    사람(POST /api/tier_scan)·AI(kis_bot Bot._strategy_pool_tick)가 함께 쓰는
+    단일 엔진(strategy_pool.StrategyPoolEngine.run_cycle)의 대시보드 실행부.
+    body: {"force": bool(수동 즉시 스캔 — 스로틀 무시), "config": 풀 설정,
+           "universe": [{code,name,market,tr_value}...] (fixture용), "now": epoch, "dry_run": bool}
+    """
+    if strategy_pool is None:
+        return {"ok": False, "error": "strategy_pool.py 를 찾지 못했습니다."}
+    body = body if isinstance(body, dict) else {}
+    doc, _err = load_watchlist_doc(cfg["watchlist"])
+    doc = doc if isinstance(doc, dict) else {}
+    settings = resolved_settings(doc)
+    raw_cfg = body.get("config") if isinstance(body.get("config"), dict) else settings.get("strategy_pool")
+    pcfg = strategy_pool.normalize_pool_config(raw_cfg)
+    eng = _pool_engine_obj(cfg, pcfg)
+    now = _float(body.get("now"), 0.0) or time.time()
+    force = bool(body.get("force"))
+    due = eng.due_groups(now, force=force)
+    res = {"ok": True, "ran": False, "throttled": True, "due_groups": due, "promoted": [],
+           "evicted": [], "evicted_reasons": {}, "strategies_evaluated": [],
+           "ws_slots": pcfg["ws_slots"], "pools": eng.summary(now).get("pools") or []}
+    if not pcfg.get("enabled", True) or not due:
+        return res
+    strategies = strategies_from_doc(doc, settings) if doc else []
+    if universe_rows is None and isinstance(body.get("universe"), list):
+        universe_rows = body.get("universe")
+    if universe_rows is None:
+        universe_rows = strategy_pool.scan_daily_universe(cfg["data_dir"])
+    pools = strategy_pool.build_pools(cfg["data_dir"], strategies, universe_rows, pcfg, now=now)
+    symbols = normalize_symbols(doc)
+    held = watchlist_held_codes(cfg)
+    pend = watchlist_pending_codes(cfg)
+    out = strategy_pool.run_cycle(eng, symbols, protected_codes=set(held) | set(pend),
+                                  pools=pools.get("pools"), now=now, force=force)
+    promoted = out.get("promoted") or []
+    evicted = out.get("evicted") or []
+    if (promoted or evicted) and not body.get("dry_run"):
+        save_symbols(cfg["watchlist"], doc, out["symbols"])
+        for sym in promoted:
+            _ws_subscribe_watchlist_symbol(cfg, sym["code"])
+            _prefetch_submit(cfg, [sym], reason="watchlist")
+        remain_codes = {str(s.get("code") or "").upper() for s in out["symbols"]}
+        for code in sorted({str(c).upper() for c in evicted} - remain_codes):
+            _ws_unsubscribe_watchlist_symbol(cfg, code)
+    res.update({"ran": True, "throttled": False, "promoted": promoted, "evicted": evicted,
+                "evicted_reasons": out.get("evicted_reasons") or {},
+                "count": out.get("count"), "strategies_evaluated": pools.get("strategies") or [],
+                "evaluated": pools.get("evaluated"), "protected_count": len(set(held) | set(pend)),
+                "pools": eng.summary(now).get("pools") or []})
+    return res
+
+
 def build_tier_scan(cfg, body=None):
-    """2군 스캔 → 켜진 매수 전략 기준 1군 동적 편입·편출. (POST /api/tier_scan)"""
+    """2군 스캔 → 켜진 매수 전략 기준 1군 동적 편입·편출 + #5291 전략별 후보 풀 → 관심종목 승격. (POST /api/tier_scan)"""
     if tier_manager is None:
         raise RuntimeError("tier_manager.py 를 찾지 못했습니다.")
     body = body if isinstance(body, dict) else {}
@@ -31435,10 +31556,16 @@ def build_tier_scan(cfg, body=None):
             cand_syms.append({"code": cu, "name": ent.get("name") or "", "market": ""})
             cand_codes.add(cu)
     pf = _prefetch_submit(cfg, cand_syms, reason="candidate")
+    # #5291 전략별 후보 풀 → 관심종목(WS 40슬롯) 2단계 승격·편출 (사람·AI 공용 단일 엔진)
+    try:
+        pool_res = run_strategy_pool_scan(cfg, body, universe_rows=scan["rows"])
+    except Exception as e:
+        pool_res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     return {"ok": True, "scan": {k: scan.get(k) for k in ("scanned", "matched", "excluded", "sources", "asof")},
             "tier2": scan["rows"][:60], "tier1": res["tier1"], "entered": res["entered"],
             "exited": res["exited"], "locked": res["locked"], "count": res["count"],
-            "strategies_on": [s.get("name") for s in on_buy], "config": scfg, "prefetch": pf}
+            "strategies_on": [s.get("name") for s in on_buy], "config": scfg, "prefetch": pf,
+            "strategy_pool": pool_res}
 
 
 def build_tier_status(cfg):
@@ -31446,10 +31573,22 @@ def build_tier_status(cfg):
         return {"ok": False, "error": "tier_manager.py 없음"}
     tm = cfg.get("tier")
     if tm is None:
-        return {"ok": True, "tier1": [], "tier1_count": 0, "tier1_size": 40, "tier2_count": 0,
-                "tier2_top": [], "pending_promote": [], "updated_at": "",
-                "config": tier_manager.normalize_scanner_config(None)}
-    return tm.status()
+        st = {"ok": True, "tier1": [], "tier1_count": 0, "tier1_size": 40, "tier2_count": 0,
+              "tier2_top": [], "pending_promote": [], "updated_at": "",
+              "config": tier_manager.normalize_scanner_config(None)}
+    else:
+        st = tm.status()
+    # #5291 전략별 후보 풀·자동 승격 현황 (읽기 전용 — 엔진은 파일만 읽는다)
+    if strategy_pool is not None:
+        try:
+            doc, _ = load_watchlist_doc(cfg.get("watchlist") or "")
+            settings = resolved_settings(doc) if isinstance(doc, dict) else {}
+            pcfg = strategy_pool.normalize_pool_config((settings or {}).get("strategy_pool"))
+            eng = _pool_engine_obj(cfg, pcfg)
+            st["strategy_pool"] = eng.summary()
+        except Exception as e:
+            st["strategy_pool"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    return st
 
 
 # ---------------------------------------------------------------- v2.0.3: D-NXT · 거래소/세션 게이트
@@ -33483,10 +33622,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if problem:
                 return self._err(problem, 400)
             # #3205·#3207: 같은 종목도 전략(스윙/단타)이 다르면 따로 등록한다 — 중복 판정 키 = 코드+전략
-            if any(s["code"] == sym["code"]
-                   and normalize_symbol_strategy(s.get("strategy")) == sym["strategy"] for s in symbols):
+            _same = next((s for s in symbols if s["code"] == sym["code"]
+                          and normalize_symbol_strategy(s.get("strategy")) == sym["strategy"]), None)
+            if _same is not None:
+                # #5291 자동 승격(source=pool) 종목을 사람이 직접 추가하면 수동 pin 보호로 전환한다
+                if str(_same.get("source") or "").strip().lower() == "pool" and not bool(_same.get("pin")):
+                    _same["pin"] = True
+                    _same["source"] = "manual"
+                    save_symbols(path, doc, symbols)
+                    return self._json({"ok": True, "message": f"{sym['code']} 자동 승격 종목을 수동 pin 보호로 전환했습니다.",
+                                       "symbol": _same, "pinned": True, "count": len(symbols)})
                 _sl = "단타" if sym["strategy"] == "scalp" else "스윙"
                 return self._err(f"{sym['code']} 는 이미 관심종목({_sl})에 있습니다.", 409)
+            # #5291 수동 추가 = pin 보호 — 자동 승격·편출 엔진이 절대 편출하지 않는다
+            sym["pin"] = True
+            sym["source"] = "manual"
             symbols.append(sym)
             save_symbols(path, doc, symbols)
             # #2582·#2589 동작 순서 ①: 실시간 웹소켓 구독(subscribed) 목록에 즉시 등록
