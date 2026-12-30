@@ -6806,6 +6806,8 @@ def t18_fill_price_day_5312():
           and 'box.querySelectorAll(".tl-empty-btn[data-show-all]")' in src
           and '#logBox .tl-date-sep{' in src and 'position:sticky' in src
           and '.log-panel>.log-filters .log-day-tabs' in src, "")
+    check("#5643 정적 — 오늘 보기(LOGW.day===\"today\")는 날짜 구분 줄(tlDateSep) 미렌더 · 전체 보기만 날짜 구분선 유지",
+          'const sep = (_lday === "all" && d && d !== prevD) ? tlDateSep(d) : "";' in src, "")
 
     try:
         from playwright.sync_api import sync_playwright
@@ -6862,6 +6864,7 @@ def t18_fill_price_day_5312():
             });
             const rowsT = info([...box.querySelectorAll('.tl-row.fill')]);
             const sepT = [...box.querySelectorAll('.tl-date-sep')].map(x => ({t: x.innerText.replace(/\s+/g, ' ').trim(), today: x.classList.contains('today'), bg: getComputedStyle(x).position}));
+            const todayFirstIsRow = (() => { const k = box.children[0]; return !!k && k.classList.contains('tl-row'); })();
             const dayBtns = [...document.querySelectorAll('#logDayTabs button')].map(x => ({t: x.textContent.replace(/\s+/g, ' ').trim(), on: x.classList.contains('on')}));
             const dayVis = !document.getElementById('logDayTabs').hidden;
             const hhmmssOnly = rowsT.every(x => /^\d{2}:\d{2}:\d{2}$/.test(x.time));
@@ -6888,7 +6891,7 @@ def t18_fill_price_day_5312():
             showLogTab('all'); renderLogs(origState || {});
             const R = e => { const b = e.getBoundingClientRect(); return {w: Math.round(b.width), h: Math.round(b.height)}; };
             const filt = document.querySelector('.log-filters');
-            return {t, y, y2, rowsT, sepT, dayBtns, dayVis, hhmmssOnly,
+            return {t, y, y2, rowsT, sepT, todayFirstIsRow, dayBtns, dayVis, hhmmssOnly,
                     rowsA, seps, dayBtnsA, sepTodayFirst, dayHiddenCond, dayShownTrade,
                     emptyTxt, hasEmptyBtn: !!emptyBtn, emptyRowsToday, afterClick,
                     filtOver: filt.scrollWidth > filt.clientWidth + 1, filtH: R(filt).h};
@@ -6910,10 +6913,9 @@ def t18_fill_price_day_5312():
               and any(x["line1"] == "빅웨이브로보틱스 매도 체결 (7주) · 24,600원 -1.99%" for x in ra)
               and not r["filtOver"],
               str({"over": [x["over"] for x in ra], "clip": [x["nameClip"] for x in ra], "filtOver": r["filtOver"]})[:260])
-        check("#5306 지난 체결 날짜 구분선 — 기본(오늘) 보기에는 `오늘 · YYYY-MM-DD (요일)`만, 전체 보기에는 오늘·어제·그제 3개 날짜 구분선이 시간순 앞에 표시 · 시각 칸은 HH:MM:SS 유지 · 구분선 sticky",
-              len(rt) == 2 and len(r["sepT"]) == 1
-              and r["sepT"][0]["today"] is True and r["sepT"][0]["t"].startswith("오늘 · " + r["t"])
-              and r["sepT"][0]["bg"] == "sticky" and r["hhmmssOnly"]
+        check("#5306·#5643 지난 체결 날짜 구분선 — 오늘 보기에는 날짜 구분 줄 없음(첫 줄이 바로 체결 행), 전체 보기에는 오늘·어제·그제 3개 날짜 구분선이 시간순 앞에 표시 · 시각 칸은 HH:MM:SS 유지 · 구분선 sticky",
+              len(rt) == 2 and len(r["sepT"]) == 0 and r["todayFirstIsRow"]
+              and r["seps"][0].startswith("오늘 · " + r["t"]) and r["hhmmssOnly"]
               and len(ra) == 5 and len(r["seps"]) == 3
               and r["seps"][0].startswith("오늘 · " + r["t"]) and r["seps"][1].startswith(r["y"]) and r["seps"][2].startswith(r["y2"])
               and r["sepTodayFirst"] is True,

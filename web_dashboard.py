@@ -17552,7 +17552,8 @@ function renderLogs(s){
   let html = "";
   if (tab === "trade"){
     /* #5306: 체결 탭 — 오늘(KST)/전체 기간 토글(기본 오늘) · 날짜가 바뀌는 곳마다 날짜 구분선
-       오늘 체결이 0건이어도 빈 화면 혼선 없이 `오늘 0건 · 전체 보기` 안내를 보여 준다 */
+       오늘 체결이 0건이어도 빈 화면 혼선 없이 `오늘 0건 · 전체 보기` 안내를 보여 준다
+       #5643: 오늘 보기는 날짜가 하나뿐이라 상단 날짜 구분 줄을 그리지 않는다(전체 보기만 유지) */
     const allTrade = tradeFills.slice().sort(logNewestCmp);
     const _lday = LOGW.day === "all" ? "all" : "today";
     const todayStr = kstTodayStr();
@@ -17563,7 +17564,7 @@ function renderLogs(s){
       let prevD = null;
       html = dayList.map(it => {
         const d = tlDateKey(it);
-        const sep = (d && d !== prevD) ? tlDateSep(d) : "";
+        const sep = (_lday === "all" && d && d !== prevD) ? tlDateSep(d) : "";
         prevD = d || prevD;
         return sep + tlRow(it, false);
       }).join("");
