@@ -8267,15 +8267,18 @@ def t22_chart_popout_5579():
     except Exception as e:  # noqa: BLE001
         check("chart_order_lines 모듈 로드(#5579)", False, f"{type(e).__name__}: {e}")
         return
-    check("#5579·#5936 정적 — ⧉ 새 창 버튼 · body.chart-popout 전체 화면 CSS(100vw×100vh) · BroadcastChannel('otaku-trader-chart-sync') + storage 폴백 + senderId 무시 · 종목별 창 이름 otaku_chart_<code> · 차단 안내 토스트",
+    check("#5579·#5936·#6349 정적 — ⧉ 새 창 버튼 · body.chart-popout 전체 화면 CSS(100vw×100vh) · BroadcastChannel('otaku-trader-chart-sync') + storage 폴백 + senderId 무시 · 종목별 창 이름 otaku_chart_<code> · 차단 안내 토스트 · #6349 팝업 좌측 관심종목 그리드 · #6350 주소 code 갱신 · #6352 `＋ 새 창`",
           'id="btnChartPopout"' in src and "⧉ 새 창" in src and 'title="메인 차트를 별도 팝업창으로 크게 열기"' in src
           and "body.chart-popout .topbar" in src and "body.chart-popout .chart-panel{display:flex!important" in src
           and "width:100vw!important" in src and "height:100vh!important" in src
           and 'const BC_NAME = "otaku-trader-chart-sync"' in src and "new BroadcastChannel(BC_NAME)" in src
           and 'STORE_KEY = "kisDashChartSyncEvent"' in src and "msg.senderId === SID" in src
-          and 'const winName = "otaku_chart_"' in src and "window.open(url, winName," in src and "function chartPopoutFixedCode(){" in src
+          and 'const baseName = "otaku_chart_"' in src and "window.open(url, winName," in src and "function chartPopoutFixedCode(){" in src
           and "팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 눌러 주세요." in src
           and "CHART_POPOUT_PARAMS" in src and 'q.set("popout", "chart")' in src
+          and "body.chart-popout .hts-grid{display:grid!important" in src and "grid-template-areas:\"left chart\"" in src
+          and "btnChartPopoutNew" in src and "＋ 새 창" in src and "openChartPopout({unique: true})" in src
+          and "function chartPopoutSyncUrl(code, tf){" in src and "if (CHART_POPOUT) return;" in src
           and "function reloadFromPeers(reason){" in js and "broadcastOrderLines(" in js and "reloadFromPeers: reloadFromPeers" in js, "")
     try:
         from playwright.sync_api import sync_playwright
@@ -8347,36 +8350,65 @@ def t22_chart_popout_5579():
             pass
         time.sleep(0.9)
         pin = pop.evaluate(r"""(() => { const cs = s => { const el = document.querySelector(s); if (!el) return null; const c = getComputedStyle(el); const r = el.getBoundingClientRect();
-              return {d: c.display, w: Math.round(r.width), h: Math.round(r.height)}; };
+              return {d: c.display, w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left), right: Math.round(r.right)}; };
             const cv = document.getElementById('chart'), cbr = cv.getBoundingClientRect();
             return {iw: innerWidth, ih: innerHeight, cls: document.body.className, page: page, sym: CH.symbol, tf: CH.tf, mode: mode,
               topbar: cs('.topbar'), rail: cs('.rail'), left: cs('.col-left'), mid: cs('.mid-row'), right: cs('.col-right'), status: cs('.statusbar'),
               panel: cs('.chart-panel'), qbar: cs('#chartQuickBar'), foot: cs('.chart-foot'),
               qacct: (document.getElementById('chartQuickAcct') || {}).value, btn: (document.getElementById('btnChartPopout') || {}).textContent.trim(),
               cvW: Math.round(cbr.width), cvH: Math.round(cbr.height), cvPw: cv.width, cvPh: cv.height}; })()""")
-        check("#5579 ⧉ 새 창 클릭 → ?popout=chart&code=005930&tf=D&mode=dry 팝업 열림 · body.chart-popout · 상단 바·레일·좌/우 패널·하단 상태바 숨김 · 차트 패널이 화면 전체(100vw×100vh) 채움 · 캔버스 선명 렌더 · 수동 주문 바(빠른주문) 표시 · 버튼 `× 팝업 닫기`",
+        check("#5579·#6349 ⧉ 새 창 클릭 → ?popout=chart&code=005930&tf=D&mode=dry 팝업 열림 · body.chart-popout · 상단 바·레일·가운데/우 패널·하단 상태바 숨김 · **좌측 관심종목 패널 + 차트가 화면 전체(100vw×100vh)를 나눠 채움** · 캔버스 선명 렌더 · 수동 주문 바(빠른주문) 표시 · 버튼 `× 팝업 닫기`",
               "popout=chart" in pop_url and "code=005930" in pop_url and "tf=D" in pop_url and "mode=dry" in pop_url
               and "chart-popout" in pin["cls"] and pin["page"] == "main" and pin["sym"] == "005930" and pin["tf"] == "D" and pin["mode"] == "dry"
-              and pin["topbar"]["d"] == "none" and pin["left"]["d"] == "none" and pin["mid"]["d"] == "none" and pin["right"]["d"] == "none" and pin["status"]["d"] == "none"
-              and abs(pin["panel"]["w"] - pin["iw"]) <= 2 and abs(pin["panel"]["h"] - pin["ih"]) <= 2 and pin["qbar"]["d"] != "none" and 200 <= pin["qbar"]["w"]
+              and pin["topbar"]["d"] == "none" and pin["mid"]["d"] == "none" and pin["right"]["d"] == "none" and pin["status"]["d"] == "none"
+              and pin["left"]["d"] != "none" and 200 <= pin["left"]["w"] <= 300 and pin["left"]["h"] == pin["ih"] and pin["left"]["x"] == 0
+              and abs(pin["panel"]["w"] + pin["left"]["w"] - pin["iw"]) <= 2 and abs(pin["panel"]["h"] - pin["ih"]) <= 2 and pin["qbar"]["d"] != "none" and 200 <= pin["qbar"]["w"]
               and pin["qacct"] == "dry" and pin["btn"] == "× 팝업 닫기"
-              and pin["cvW"] >= pin["iw"] - 20 and pin["cvH"] >= pin["ih"] * 0.55 and pin["cvPw"] == pin["cvW"] and pin["cvPh"] == pin["cvH"],
+              and pin["cvW"] >= pin["panel"]["w"] - 20 and pin["cvH"] >= pin["ih"] * 0.55 and pin["cvPw"] == pin["cvW"] and pin["cvPh"] == pin["cvH"],
               f"{pop_url} {str(pin)[:400]}")
+        # #6349·#6350·#6351 팝업창 좌측 관심종목 패널 자체 — 목록·헤더·드롭다운 없음·좌측 정렬·`＋ 새 창`
+        wlv = pop.evaluate(r"""(() => { const cs = s => { const el = document.querySelector(s); if (!el) return null; const c = getComputedStyle(el); const r = el.getBoundingClientRect();
+              return {d: c.display, w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left)}; };
+            const rows = Array.from(document.querySelectorAll('#leftList .lrow'));
+            const head = document.querySelector('.ch-row2').getBoundingClientRect();
+            const q = document.querySelector('.ch-search').getBoundingClientRect();
+            const fit = document.getElementById('chFit').getBoundingClientRect();
+            const plus = document.getElementById('btnStockFinder').getBoundingClientRect();
+            const nth = document.querySelector('#leftHead span:nth-child(2)');
+            return {rows: rows.length, names: rows.slice(0, 3).map(r => (r.querySelector('.l-nm') || {}).textContent || ''),
+              headTxt: (document.querySelector('.col-left .panel-head h2') || {}).textContent || '',
+              wlSearch: cs('.wl-search'), strat: cs('#stratBox'), splitter: cs('.left-splitter'), cand: cs('.cand-btn'), clear: cs('#btnClearWl'),
+              chRes: document.getElementById('chResults').hidden, wlRes: cs('.wl-results'),
+              priceColHead: nth ? getComputedStyle(nth).display : 'none',
+              headL: Math.round(head.left), qL: Math.round(q.left), plusL: Math.round(plus.left), fitL: Math.round(fit.left), headW: Math.round(head.width),
+              newTxt: (document.getElementById('btnChartPopoutNew') || {}).textContent.trim(),
+              newD: document.getElementById('btnChartPopoutNew') ? getComputedStyle(document.getElementById('btnChartPopoutNew')).display : 'none',
+              bodyScroll: document.documentElement.scrollWidth > innerWidth + 1}; })()""")
+        check("#6349·#6350·#6351 팝업창 좌측 관심종목 패널 — 관심종목 목록(38행)이 왼쪽에 붙고, 목록 검색 입력·결과 드롭다운·후보종목·전략·전체 삭제는 숨김(드롭다운 리스트 없음) · 좁은 폭 3열(종목·등락률·대금) · 가로 스크롤 0",
+              wlv["rows"] >= 5 and all(wlv["names"]) and "관심종목" in wlv["headTxt"]
+              and wlv["wlSearch"]["d"] == "none" and wlv["wlRes"]["d"] == "none" and wlv["chRes"] and wlv["strat"]["d"] == "none"
+              and wlv["splitter"]["d"] == "none" and wlv["cand"]["d"] == "none" and wlv["clear"]["d"] == "none"
+              and wlv["priceColHead"] == "none" and not wlv["bodyScroll"], str(wlv)[:400])
+        check("#6318·#5936 팝업창 `종목검색`·`+`·`전체 봉` 좌측 정렬 — 도구줄이 왼쪽부터 채워지고(검색 왼쪽 끝 = 헤더 왼쪽 + 봉주기 버튼 폭), `＋ 새 창` 버튼이 팝업에서만 보인다",
+              wlv["qL"] - wlv["headL"] <= 380 and wlv["qL"] < wlv["headL"] + wlv["headW"] / 2
+              and wlv["headL"] <= wlv["plusL"] < wlv["fitL"] < wlv["headL"] + wlv["headW"] - 40
+              and wlv["newTxt"] == "＋ 새 창" and wlv["newD"] != "none", str(wlv)[:300])
         # 크기 변경 → ResizeObserver 로 캔버스 재렌더(선명)
         try:
             pop.set_viewport_size({"width": 1200, "height": 700})
             time.sleep(0.6)
             rz = pop.evaluate(r"""(() => ({iw: innerWidth, ih: innerHeight, cvW: Math.round(document.getElementById('chart').getBoundingClientRect().width),
                 cvPw: document.getElementById('chart').width, panelW: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().width),
+                leftW: Math.round(document.querySelector('.col-left').getBoundingClientRect().width),
                 panelH: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().height),
                 footGone: !document.querySelector('.chart-foot'), panelB: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().bottom)}))()""")
             pop.set_viewport_size({"width": 1400, "height": 820})
             time.sleep(0.5)
         except Exception as e:  # noqa: BLE001
             rz = {"err": str(e)}
-        check("#5579 팝업 창 크기 변경(1200×700) — ResizeObserver 로 캔버스가 새 폭에 맞춰 다시 그려지고(백킹 스토어 폭 = 표시 폭) 패널이 100vw×100vh 유지 · 하단 조작 바 없음(#5882)",
-              rz.get("iw") == 1200 and rz.get("ih") == 700 and rz.get("cvW") == rz.get("cvPw") and rz.get("cvW", 0) >= 1180
-              and rz.get("panelW") == 1200 and rz.get("panelH") == 700 and rz.get("footGone") and rz.get("panelB") == 700, str(rz)[:220])
+        check("#5579·#6349 팝업 창 크기 변경(1200×700) — ResizeObserver 로 캔버스가 새 폭에 맞춰 다시 그려지고(백킹 스토어 폭 = 표시 폭) 좌측 관심종목 + 차트 패널이 100vw×100vh 를 정확히 나눠 채움 · 하단 조작 바 없음(#5882)",
+              rz.get("iw") == 1200 and rz.get("ih") == 700 and rz.get("cvW") == rz.get("cvPw") and rz.get("cvW", 0) >= 1200 - rz.get("leftW", 400) - 20
+              and abs(rz.get("panelW", 0) + rz.get("leftW", 0) - 1200) <= 2 and rz.get("panelH") == 700 and rz.get("footGone") and rz.get("panelB") == 700, str(rz)[:220])
         # 주문선 초안 양방향 동기화 (BroadcastChannel + 공유 localStorage)
         pg.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_buy'); s.value='-1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
         try:
@@ -8401,6 +8433,7 @@ def t22_chart_popout_5579():
         pop.evaluate("selectSymbol('000660')")
         time.sleep(0.7)
         cs2 = {"main": pg.evaluate("CH.symbol"), "pop": pop.evaluate("CH.symbol")}
+        pop_url2 = pop.evaluate("location.search")
         pg.evaluate("selectSymbol('005930')")
         pop.evaluate("selectSymbol('005930')")
         try:
@@ -8408,9 +8441,10 @@ def t22_chart_popout_5579():
             pop.wait_for_function("CH.symbol === '005930'", timeout=8000)
         except Exception:
             pass
-        check("#5579·#5936 종목 독립 — 메인이 000660 으로 바뀌어도 팝업(005930 고정)은 005930 그대로 · 팝업이 000660 을 열어도 메인은 000660 그대로(덮어쓰지 않음) · 둘 다 005930 복귀",
+        check("#5579·#5936·#6350 종목 독립 — 메인이 000660 으로 바뀌어도 팝업(005930 고정)은 005930 그대로 · 팝업이 000660 을 열어도 메인은 000660 그대로(덮어쓰지 않음) · 팝업 주소는 자기 종목(?popout=chart&code=000660)으로 갱신 · 둘 다 005930 복귀",
               cs1["main"] == "000660" and cs1["pop"] == "005930" and cs2["main"] == "000660" and cs2["pop"] == "000660"
-              and pg.evaluate("CH.symbol") == "005930" and pop.evaluate("CH.symbol") == "005930", str((cs1, cs2)))
+              and "popout=chart" in pop_url2 and "code=000660" in pop_url2
+              and pg.evaluate("CH.symbol") == "005930" and pop.evaluate("CH.symbol") == "005930", str((cs1, cs2, pop_url2)))
         # 주문 전송·취소 동기화
         time.sleep(0.5)
         pg.evaluate("sendOrder({mode:'dry', code:'005930', side:'buy', type:'limit', qty:10, price:10000}, '테스트')")
@@ -8497,13 +8531,14 @@ def t23_chart_expand_multipop_5934():
     · #5936 종목별 다중 팝업(창 이름 otaku_chart_<code> · 팝업은 자기 URL code 고정 독립)."""
     print("\n[23] #5934·#5935·#5936 차트 크게 토글(⤢ 크게/⤡ 원래대로) · 종목별 다중 팝업(otaku_chart_<code>)")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#5934·#5935·#5936 정적 — ⤢ 크게/⤡ 원래대로 버튼 · body.chart-expanded 그리드(좌우 유지 · mid-row 접기) · ?popout=chart 숨김 · 종목별 창 이름 otaku_chart_ · 종목 고정 팝업 chartPopoutFixedCode · Esc capture 처리",
+    check("#5934·#5935·#5936·#6349·#6352 정적 — ⤢ 크게/⤡ 원래대로 버튼 · body.chart-expanded 그리드(좌우 유지 · mid-row 접기) · ?popout=chart 숨김 · 종목별 창 이름 otaku_chart_ · 종목 고정 팝업 chartPopoutFixedCode · 팝업도 종목·팝업 독립(CHART_POPOUT 은 code 동기화를 받지도·보내지도 않는다) · Esc capture 처리",
           'id="btnChartExpand"' in src and "⤢ 크게" in src and "⤡ 원래대로" in src
           and "body.chart-expanded .mid-row{display:none!important}" in src
           and 'body.chart-expanded .hts-grid{grid-template-areas:"left chart right" ". chart right"}' in src
           and "body.chart-popout #btnChartExpand{display:none!important}" in src
-          and 'const winName = "otaku_chart_"' in src and "function chartPopoutFixedCode(){" in src
-          and "if (chartPopoutFixedCode()) return;" in src and "function chartExpandEscBlocked(ev){" in src
+          and 'const baseName = "otaku_chart_"' in src and "function chartPopoutFixedCode(){" in src
+          and "if (CHART_POPOUT) return;" in src and "!window.__chartSyncApplying && !CHART_POPOUT" in src
+          and "function chartExpandEscBlocked(ev){" in src
           and "initChartExpandUi();" in src and "}, true);" in src, "")
     try:
         from playwright.sync_api import sync_playwright
@@ -8523,7 +8558,7 @@ def t23_chart_expand_multipop_5934():
         json.dump(c1, open(os.path.join(run_dir, "chart_000660.json"), "w", encoding="utf-8"), ensure_ascii=False)
     except Exception:
         pass
-    p = None; b = None; ctx = None; popOnly = None; popA = None; popB = None
+    p = None; b = None; ctx = None; popOnly = None; popA = None; popB = None; popC = None
     try:
         p = sync_playwright().start()
         b = p.chromium.launch()
@@ -8644,11 +8679,13 @@ def t23_chart_expand_multipop_5934():
             setChartExpand(true);
             return {cls: document.body.className, btnD: getComputedStyle(be).display, btnW: Math.round(br.width), btnVis: be.offsetParent !== null,
                     popTxt: pe.textContent.trim(), popGap: Math.round(hr.right - pr.right), panelW: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().width),
+                    leftW: Math.round(document.querySelector('.col-left').getBoundingClientRect().width),
                     iw: innerWidth, title: document.title, expAfter: document.body.classList.contains('chart-expanded')}; })()""")
-        check("#5934·#5936 ?popout=chart 팝업창 — `⤢ 크게` 버튼 숨김(표시 폭 0 · offsetParent 없음) · `× 팝업 닫기` 버튼은 헤드 우측 끝 · setChartExpand 무시 · 차트 패널이 화면 전체 · 제목에 종목 코드",
+        check("#5934·#5936·#6349 ?popout=chart 팝업창 — `⤢ 크게` 버튼 숨김(표시 폭 0 · offsetParent 없음) · `× 팝업 닫기` 버튼은 헤드 우측 끝 · setChartExpand 무시 · 좌측 관심종목 패널 + 차트 패널이 화면 폭을 나눠 채움 · 제목에 종목 코드",
               "chart-popout" in po["cls"] and po["btnD"] == "none" and po["btnW"] == 0 and (not po["btnVis"])
               and po["popTxt"] == "× 팝업 닫기" and 0 <= po["popGap"] <= 16
-              and po["panelW"] == po["iw"] and (not po["expAfter"]) and "005930" in po["title"], str(po)[:280])
+              and 200 <= po["leftW"] <= 300 and abs(po["panelW"] + po["leftW"] - po["iw"]) <= 2
+              and (not po["expAfter"]) and "005930" in po["title"], str(po)[:280])
         # ⑧ #5936 종목별 다중 팝업
         pg.evaluate("selectSymbol('005930')")
         try:
@@ -8710,13 +8747,39 @@ def t23_chart_expand_multipop_5934():
         check("#5936 같은 종목 재클릭 — 창 이름 otaku_chart_000660 재사용(창 수 그대로) · 팝업 A 에서 종목을 바꿔도 메인(000660)과 팝업 B(000660)는 덮어쓰이지 않음",
               re1 == "otaku_chart_000660" and n_pages_after == n_pages_before and a4["sym"] == "000660" and a4["dataCode"] == "000660"
               and main_before == "000660" and main_after == "000660" and b2 == "000660", str((re1, n_pages_before, n_pages_after, a4, main_after, b2))[:300])
+        # ⑨ #6349~#6352 팝업 안 `＋ 새 창` — 같은 종목으로 창을 하나 더(고유 이름) · 팝업 좌측 관심종목 클릭은 그 팝업만 바꿈
+        main_new_btn = pg.evaluate("document.getElementById('btnChartPopoutNew') ? 'present' : 'absent'")
+        with popA.expect_popup(timeout=8000) as pinfoC:
+            popA.click("#btnChartPopoutNew")
+        popC = pinfoC.value
+        popC.on("pageerror", lambda e: errs.append("C:" + str(e)))
+        popC.wait_for_load_state("domcontentloaded")
+        try:
+            popC.wait_for_function("CH.data && CH.symbol && CH.data.bars && CH.data.bars.length>0 && typeof ChartOrderLines !== 'undefined'", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.9)
+        c1 = popC.evaluate(r"""(() => { const rows = Array.from(document.querySelectorAll('#leftList .lrow'));
+            const target = rows.find(r => r.dataset.code !== CH.symbol);
+            return {name: window.name, url: location.search, sym: CH.symbol, rows: rows.length, target: target ? target.dataset.code : ""}; })()""")
+        beforeA = popA.evaluate("CH.symbol"); beforeB = popB.evaluate("CH.symbol"); beforeMain = pg.evaluate("CH.symbol")
+        popC.evaluate(r"""(() => { const rows = Array.from(document.querySelectorAll('#leftList .lrow'));
+            const t = rows.find(r => r.dataset.code !== CH.symbol); if (t) t.click(); })()""")
+        time.sleep(1.2)
+        c2 = popC.evaluate("({sym: CH.symbol, url: location.search})")
+        afterA = popA.evaluate("CH.symbol"); afterB = popB.evaluate("CH.symbol"); afterMain = pg.evaluate("CH.symbol")
+        check("#6352 팝업 안 `＋ 새 창` — 지금 종목으로 새 팝업이 하나 더 열리고(창 이름 otaku_chart_<code>_… 고유) · 그 팝업 좌측 관심종목을 눌러도 다른 팝업·메인은 그대로 · 그 팝업 주소만 code=… 로 갱신 · 메인창에는 `＋ 새 창` 버튼 없음",
+              main_new_btn == "absent" and c1["rows"] >= 5 and c1["target"]
+              and c1["name"].startswith("otaku_chart_") and c1["name"].count("_") >= 3 and c1["sym"] == beforeA
+              and c2["sym"] == c1["target"] and ("code=" + c2["sym"]) in c2["url"]
+              and afterA == beforeA and afterB == beforeB and afterMain == beforeMain, str((main_new_btn, c1, c2, beforeA, afterA, beforeB, afterB, beforeMain, afterMain))[:400])
         check("#5934·#5935·#5936 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:220])
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
         check("Playwright #5934 차트 크게 토글·다중 팝업 테스트 실행", False, f"{type(e).__name__}: {e}")
     finally:
-        for _pg in (popOnly, popA, popB):
+        for _pg in (popOnly, popA, popB, popC):
             try:
                 if _pg: _pg.close()
             except Exception: pass
