@@ -14982,6 +14982,184 @@ def t_stock_finder_editor_5259_ui():
             pass
 
 
+def t_fill_sound_6137_ui():
+    print("\n[15-k] #6137 체결음(Web Audio) — 매수 2음 상승 · 수익 매도 3음 상승 · 손실 매도 2음 하강 · 중립 폴백 · 음소거 · 볼륨 슬라이더 · 미리듣기 버튼")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:  # noqa: BLE001
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    ctx = b.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+    pg = ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
+    pg.add_init_script(r"""
+      (() => {
+        window.__sndLog = { tones: [], ctxCount: 0, resumes: 0 };
+        class FP {
+          constructor(name){ this.name = name; this.events = []; this.value = 0; }
+          setValueAtTime(v, t){ this.events.push(['set', v, t]); this.value = v; }
+          exponentialRampToValueAtTime(v, t){ this.events.push(['ramp', v, t]); this.value = v; }
+        }
+        class FO {
+          constructor(ctx){ this.ctx = ctx; this.type = 'sine'; this.frequency = new FP('freq'); this.connectedTo = []; }
+          connect(n){ this.connectedTo.push(n); return n; }
+          start(t){ this._start = t; }
+          stop(t){ this._stop = t; }
+        }
+        class FG {
+          constructor(){ this.gain = new FP('gain'); this.connectedTo = []; }
+          connect(n){ this.connectedTo.push(n); return n; }
+        }
+        class FAC {
+          constructor(){ this.state = 'running'; this.currentTime = 100; this.destination = {dest: true}; window.__sndLog.ctxCount++; }
+          resume(){ window.__sndLog.resumes++; this.state = 'running'; return Promise.resolve(); }
+          createOscillator(){ const o = new FO(this); window.__sndLog.tones.push(o); return o; }
+          createGain(){ return new FG(); }
+        }
+        window.AudioContext = FAC; window.webkitAudioContext = FAC;
+        window.__sndCollect = () => {
+          const tones = window.__sndLog.tones.map(o => {
+            const g = o.connectedTo && o.connectedTo[0];
+            const ev = (g && g.gain && g.gain.events) ? g.gain.events.slice() : [];
+            const ramps = ev.filter(e => e[0] === 'ramp');
+            return { type: o.type, freq: (o.frequency.events[0] || [0, 0])[1],
+                     start: o._start, stop: o._stop,
+                     peak: ramps.length ? Math.max.apply(null, ramps.map(e => e[1])) : 0,
+                     attack: ramps.length ? (ramps[0][2] - o._start) : null,
+                     dur: ramps.length ? (ramps[ramps.length - 1][2] - o._start) : null };
+          });
+          const out = { tones, ctxCount: window.__sndLog.ctxCount, resumes: window.__sndLog.resumes, on: SND.on, vol: SND.vol };
+          window.__sndLog.tones = [];
+          return out;
+        };
+      })();
+    """)
+    try:
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && typeof playFillSound === 'function'", timeout=15000)
+        time.sleep(0.4)
+        cues = pg.evaluate(r"""(() => {
+            const grab = (fn) => { window.__sndLog.tones = []; fn(); return window.__sndCollect(); };
+            SND.on = true; SND.vol = 1;
+            const buy = grab(() => playFillSound('buy', ''));
+            const profit = grab(() => playFillSound('sell', '익절 +7%', 2140));
+            const loss = grab(() => playFillSound('sell', '손절 -4% 이탈', -83722));
+            const neutral = grab(() => playFillSound('sell', '', null));
+            const zero = grab(() => playFillSound('sell', '', 0));
+            const reasonProfit = grab(() => playFillSound('sell', '익절 +7%'));
+            const reasonLoss = grab(() => playFillSound('sell', '손절 -4%'));
+            const pnlWinsP = grab(() => playFillSound('sell', '손절', 5));
+            const pnlWinsL = grab(() => playFillSound('sell', '익절', -5));
+            SND.on = false;
+            const muted = grab(() => playFillSound('buy', ''));
+            SND.on = true; SND.vol = 0.5;
+            const half = grab(() => playFillSound('buy', ''));
+            SND.vol = 1;
+            return {buy, profit, loss, neutral, zero, reasonProfit, reasonLoss, pnlWinsP, pnlWinsL, muted, half};
+        })()""")
+        def _fr(c): return [round(t["freq"], 2) for t in c["tones"]]
+        def _st(c): return [round(t["start"] - 100, 3) for t in c["tones"]]
+        def _pk(c): return [round(t["peak"], 4) for t in c["tones"]]
+        buy = cues["buy"]
+        check("#6137 매수 체결음 — 밝은 2음 상승 차임 (B5 987.77Hz→E6 1318.51Hz · triangle · 0초/0.09초 시작 · gain 0.16→0.15 · Web Audio 오실레이터 2개)",
+              _fr(buy) == [987.77, 1318.51] and _st(buy) == [0.0, 0.09] and _pk(buy) == [0.16, 0.15]
+              and all(t["type"] == "triangle" for t in buy["tones"])
+              and all(round(t["dur"], 2) in (0.11, 0.28) for t in buy["tones"])
+              and all(t["stop"] > t["start"] for t in buy["tones"]), str(buy)[:360])
+        pr = cues["profit"]
+        check("#6137 수익 매도 체결음 — 경쾌한 3음 상승 차임 (C6 1046.5→E6 1318.51→G6 1567.98 · sine · 0/0.10/0.20초 · 오실레이터 3개)",
+              _fr(pr) == [1046.5, 1318.51, 1567.98] and _st(pr) == [0.0, 0.1, 0.2] and _pk(pr) == [0.15, 0.15, 0.16]
+              and all(t["type"] == "sine" for t in pr["tones"])
+              and all(round(t["dur"], 2) in (0.14, 0.34) for t in pr["tones"]), str(pr)[:360])
+        lo = cues["loss"]
+        check("#6137 손실 매도 체결음 — 부드러운 2음 하강음 (C5 523.25→G4 392 · sine · 0/0.16초 · 낮은 gain<0.10 · 느린 attack≥0.025초)",
+              _fr(lo) == [523.25, 392.0] and _st(lo) == [0.0, 0.16]
+              and all(t["peak"] < 0.10 for t in lo["tones"]) and all(t["attack"] >= 0.024 for t in lo["tones"])
+              and all(t["type"] == "sine" for t in lo["tones"]), str(lo)[:360])
+        nu, ze = cues["neutral"], cues["zero"]
+        check("#6137 손익 미상 매도 — pnl·사유 모두 없거나 pnl 0이면 중립(기본) 매도 차임 2음(880Hz)으로 안전 폴백",
+              _fr(nu) == [880.0, 880.0] and _fr(ze) == [880.0, 880.0] and len(nu["tones"]) == 2 and len(ze["tones"]) == 2,
+              str({"neutral": _fr(nu), "zero": _fr(ze)})[:200])
+        check("#6137 손익 판정 — pnl 수치가 사유보다 우선 (손절+수익 pnl→수익 3음 · 익절+손실 pnl→손실 2음 하강) · pnl 없으면 사유의 익절/손절로 구분",
+              _fr(cues["pnlWinsP"]) == [1046.5, 1318.51, 1567.98] and _fr(cues["pnlWinsL"]) == [523.25, 392.0]
+              and _fr(cues["reasonProfit"]) == [1046.5, 1318.51, 1567.98] and _fr(cues["reasonLoss"]) == [523.25, 392.0],
+              str({"pwP": _fr(cues["pnlWinsP"]), "pwL": _fr(cues["pnlWinsL"])})[:200])
+        check("#6137 음소거 — 체결음 꺼짐 상태에서는 오실레이터 0개 · 볼륨 0.5면 gain 절반(0.08/0.075)으로 스케일",
+              len(cues["muted"]["tones"]) == 0 and _pk(cues["half"]) == [0.08, 0.075],
+              str({"muted": len(cues["muted"]["tones"]), "half": _pk(cues["half"])})[:160])
+        pg.evaluate("showPage('settings'); showPageSub('settings','money')")
+        time.sleep(0.6)
+        ui = pg.evaluate(r"""(() => {
+            const box = document.getElementById('soundSettingBox');
+            const sl = document.getElementById('sndVol');
+            const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const out = {box: !!box, boxVis: vis(box), slVis: vis(sl), val0: sl ? sl.value : '', lab0: (document.getElementById('sndVolVal') || {}).textContent || '',
+                         btns: ['btnSndBuy', 'btnSndProfit', 'btnSndLoss'].map(id => { const el = document.getElementById(id); return el ? el.textContent.trim() + ':' + vis(el) : ''; })};
+            sl.value = '40'; sl.dispatchEvent(new Event('input', {bubbles: true}));
+            out.vol40 = {vol: SND.vol, ls: localStorage.getItem('kisDashSoundVol'), lab: document.getElementById('sndVolVal').textContent, slider: sl.value};
+            SND.on = false; window.__sndLog.tones = [];
+            const grabClick = (id) => { window.__sndLog.tones = []; document.getElementById(id).click(); return window.__sndCollect(); };
+            out.pvBuy = grabClick('btnSndBuy');
+            out.pvProfit = grabClick('btnSndProfit');
+            out.pvLoss = grabClick('btnSndLoss');
+            out.onAfterPv = SND.on;
+            out.fw = [...box.querySelectorAll('label,button,.setnote,.grp')].map(e => getComputedStyle(e).fontWeight);
+            sl.value = '100'; sl.dispatchEvent(new Event('input', {bubbles: true}));
+            window.__sndLog.tones = []; sl.dispatchEvent(new Event('change', {bubbles: true}));
+            out.chg = window.__sndCollect();
+            out.vol100 = {vol: SND.vol, ls: localStorage.getItem('kisDashSoundVol'), lab: document.getElementById('sndVolVal').textContent};
+            SND.on = true;
+            return out;
+        })()""")
+        check("#6137 설정 > 계좌 설정 '체결 알림음' 영역 — 볼륨 슬라이더(100% 기본) · 미리듣기 [매수][수익 매도][손실 매도] 버튼 표시",
+              ui["box"] and ui["boxVis"] and ui["slVis"] and ui["val0"] == "100" and ui["lab0"] == "100%"
+              and ui["btns"] == ["매수:true", "수익 매도:true", "손실 매도:true"], str(ui)[:300])
+        check("#6137 볼륨 슬라이더 40% — SND.vol 0.4 · localStorage kisDashSoundVol '0.4' · 표시 '40%' · 100% 되돌리면 '1' 저장",
+              abs(ui["vol40"]["vol"] - 0.4) < 1e-9 and ui["vol40"]["ls"] == "0.4" and ui["vol40"]["lab"] == "40%"
+              and ui["vol40"]["slider"] == "40" and ui["vol100"]["ls"] == "1" and ui["vol100"]["lab"] == "100%", str(ui["vol40"])[:200])
+        check("#6137 미리듣기 버튼 — 음소거 상태에서도 클릭하면 각 소리 재생 후 SND.on 원래 꺼짐 유지 · 매수 2음/수익 3음/손실 2음 하강 · 볼륨 40% 스케일 · 슬라이더 놓기(change) 때 매수음 미리듣기",
+              _fr(ui["pvBuy"]) == [987.77, 1318.51] and _fr(ui["pvProfit"]) == [1046.5, 1318.51, 1567.98] and _fr(ui["pvLoss"]) == [523.25, 392.0]
+              and _pk(ui["pvBuy"]) == [0.064, 0.06] and ui["onAfterPv"] is False
+              and _fr(ui["chg"]) == [987.77, 1318.51], str({"pvBuy": _fr(ui["pvBuy"]), "pk": _pk(ui["pvBuy"]), "on": ui["onAfterPv"]})[:240])
+        check("#6137 체결음 설정 UI 글자 굵기 — font-weight 400 통일 규칙 준수",
+              len(ui["fw"]) >= 4 and all(str(w) == "400" for w in ui["fw"]), str(ui["fw"])[:80])
+        wf = pg.evaluate(r"""(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const orig = window.playFillSound, calls = [];
+            window.playFillSound = (side, reason, pnl) => { calls.push([side, reason, pnl]); };
+            try {
+                SND.on = true; SND.seen = null; SND.mode = null;
+                const f1 = {ts:'T1', trade_date:'20261230', code:'005930', side:'buy', qty:1, price:100, reason:'', pnl:0};
+                const f2 = {ts:'T2', trade_date:'20261230', code:'005930', side:'sell', qty:1, price:110, reason:'손절 -4%', pnl:-1234};
+                watchFillSound({mode:'dry', fills:[f1]});
+                watchFillSound({mode:'dry', fills:[f1, f2]});
+                await wait(150);
+                return calls;
+            } finally { window.playFillSound = orig; }
+        })()""")
+        check("#6137 watchFillSound 새 체결 — playFillSound(side, reason, pnl)로 pnl까지 전달 (매도 손익 소리 구분)",
+              len(wf) == 1 and wf[0][0] == "sell" and wf[0][2] == -1234, str(wf)[:160])
+        check("#6137 체결음 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#6137 체결음 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try: ctx.close()
+        except Exception: pass
+        try: b.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -15008,6 +15186,7 @@ def main():
         t_dry_orderbook_vwap_3800()
         t_dry_open_queue_3965()
         t_dry_sell_avail_4248_4251()
+        t_fill_sound_6137_ui()
         t_pr108_followup_3828_ui()
         t_accounts_token(run_dir)
         t_multiworker(run_dir)
