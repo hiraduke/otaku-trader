@@ -9815,8 +9815,10 @@ def t_watchlist_unified_5360_ui():
           and 'setTxt("wlSlotUsed", wlCodes.length);' in src
           and 'setTxt("wlSlotMax", Number((watchlist && watchlist.ws_slots) || 40) || 40);' in src,
           "")
-    check("#5360 정적 — 전략/수동 배지 매핑(wlSymbolBadge: pin·manual·legacy → 수동 · source=pool → 전략명, 없으면 그룹명) · 행 배지 DOM(.l-badge-line .wl-badge)",
-          "function wlSymbolBadge(sym){" in src and 'return {kind: "manual", text: "수동", cls: "sb-mn"' in src
+    _wl_badge_fn = src[src.index("function wlSymbolBadge(sym){"):src.index("function wlBadgeRank(")]
+    check("#5360·#6009·#6010 정적 — 전략 배지 매핑(wlSymbolBadge: pin·manual·legacy → 배지 없음 · source=pool → 전략명, 없으면 그룹명) · 행 배지 DOM(.l-badge-line .wl-badge)",
+          "function wlSymbolBadge(sym){" in src and 'return {kind: "manual", text: "수동", cls: "sb-mn"' not in src
+          and _wl_badge_fn.rstrip().endswith("return null;\n}")
           and 'if (!sym.pin && src === "pool"){' in src and 'return {kind: "strategy", text: nm, cls: gcls' in src
           and 'const gl = (grp === "scalp") ? "단타" : "스윙";' in src
           and '<div class="l-badge-line"><span class="sb wl-badge ' in src
@@ -9910,13 +9912,12 @@ def t_watchlist_unified_5360_ui():
                   and res["slot"] == "(5/32)" and res["slotUsed"] == "5" and res["slotMax"] == "32"
                   and res["filters"] == 0 and res["clearBtn"] is True,
                   str(res)[:320])
-            check("#5360 실화면 — 행 배지: 수동 pin '수동' · legacy(보호) '수동' · 후보 풀 승격 '홍인기'(전략명) · 전략명 없는 승격 '단타'(그룹명) · 풀+pin 겹침은 '수동' 우선",
-                  res["badgeLines"] == 5
-                  and res["b1"] and res["b1"]["t"] == "수동" and "sb-mn" in res["b1"]["cls"]
-                  and res["b2"] and res["b2"]["t"] == "수동" and "sb-mn" in res["b2"]["cls"]
+            check("#5360·#6009·#6010 실화면 — 행 배지: 수동 pin·legacy(보호)는 배지 없음('수동' 글자 제거) · 후보 풀 승격 '홍인기'(전략명) · 전략명 없는 승격 '단타'(그룹명) · 풀+pin 겹침은 풀 전략 배지 '홍인기'",
+                  res["badgeLines"] == 3
+                  and res["b1"] is None and res["b2"] is None
                   and res["b3"] and res["b3"]["t"] == "홍인기" and "sb-sc" in res["b3"]["cls"]
                   and res["b4"] and res["b4"]["t"] == "단타" and "sb-sc" in res["b4"]["cls"]
-                  and res["b5"] and res["b5"]["t"] == "수동" and "sb-mn" in res["b5"]["cls"],
+                  and res["b5"] and res["b5"]["t"] == "홍인기" and "sb-sc" in res["b5"]["cls"],
                   str({k: res.get(k) for k in ("b1", "b2", "b3", "b4", "b5")})[:300])
             res40 = pg.evaluate("""(() => {
                 const oWl = watchlist;
@@ -10473,10 +10474,12 @@ def t_ui_followup_5592_5796_ui():
               and wl_res["clrR"] <= wl_res["headR"] + 1 and wl_res["clrR"] >= wl_res["headR"] - 30
               and "실시간 시세 반영 4/4 · 마지막 갱신" in wl_res["hdrTip"],
               str({k: wl_res.get(k) for k in ("headTxt", "h2Txt", "slotTxt", "liveRow", "liveNote", "boxHead", "sameRow", "clrR", "headR", "hdrTip")})[:420])
-        check("#5592·#5593 실화면(1440) — 종목 행 4줄 모두 1줄(행 높이·이름 영역 ≤ 20px) · 수동/홍인기 배지가 종목명 오른쪽 인라인(세로 중심 차이 ≤ 4px · 행 안에 온전히) · 긴 종목명은 말줄임 처리",
+        check("#5592·#5593·#6009·#6010 실화면(1440) — 종목 행 4줄 모두 1줄(행 높이·이름 영역 ≤ 20px) · 수동 행은 배지 없음('수동' 글자 제거) · 자동 전략 배지(홍인기/단타)만 종목명 오른쪽 인라인(세로 중심 차이 ≤ 4px · 행 안에 온전히) · 긴 종목명은 말줄임 처리",
               len(wl_res["rows"]) == 4 and wl_res["rowHMax"] <= 34
-              and all(x["nameH"] <= 20 and x["sideBySide"] and x["cyDiff"] is not None and x["cyDiff"] <= 4 and x["badgeInRow"] for x in wl_res["rows"])
-              and [x["text"] for x in wl_res["rows"]] == ["수동", "홍인기", "단타", "수동"]
+              and all(x["nameH"] <= 20 for x in wl_res["rows"])
+              and [x["text"] for x in wl_res["rows"]] == ["", "홍인기", "단타", ""]
+              and all(x["sideBySide"] and x["cyDiff"] is not None and x["cyDiff"] <= 4 and x["badgeInRow"]
+                      for x in wl_res["rows"] if x["text"])
               and any(x["nameClip"] for x in wl_res["rows"] if x["code"] == "666666"),
               str(wl_res["rows"])[:420])
         # ---------- 2) #5597·#5598 실화면 — 분봉 드롭다운 기본 문구 '선택'
@@ -10613,6 +10616,112 @@ def t_ui_followup_5592_5796_ui():
         import traceback
         traceback.print_exc()
         check("Playwright 후속 UI 4건 테스트 실행(#5592~#5797)", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if browser: browser.close()
+        except Exception:
+            pass
+        try:
+            if p: p.stop()
+        except Exception:
+            pass
+
+
+def t_ui_rules_6009_6016_ui():
+    """#6009·#6010 관심종목 '수동' 배지 제거 · #6016 거래대금 반올림 정수 억 · #6015 docs/UI_RULES.md."""
+    print("\n[15f] #6009·#6010·#6015·#6016 수동 배지 제거 · 거래대금 반올림 정수 억 · UI 규칙 문서")
+    src = open(DASH, encoding="utf-8").read()
+    rules = os.path.join(HERE, "docs", "UI_RULES.md")
+    rules_txt = open(rules, encoding="utf-8").read() if os.path.isfile(rules) else ""
+    check("#6015 docs/UI_RULES.md 1페이지 — 정렬(문자 좌측·숫자 우측·헤더 가운데) · 가격·등락률 1줄 · 군더더기 금지(수동 배지 제거) · 거래대금 정수 억 · 차트 선(○ 1px 점선 · ● 1px 실선 · 선택 1px 노란색·glow 금지) · 검증 원칙(#5894 실화면 캡처)",
+          bool(rules_txt) and len(rules_txt.splitlines()) <= 60
+          and all(k in rules_txt for k in ("좌측", "우측", "가운데", "1줄", "수동", "반올림 정수", "4,721억",
+                                           "1px 점선", "1px 실선", "노란색", "glow", "#5894", "실화면")), "")
+    _wlb = src[src.index("function wlSymbolBadge(sym){"):src.index("function wlBadgeRank(")]
+    check("#6009·#6010 정적 — wlSymbolBadge 는 자동 전략 배지(source=pool)만 반환하고 '수동' 배지 글자를 만들지 않음(수동 pin·legacy → null)",
+          'return {kind: "manual", text: "수동", cls: "sb-mn"' not in src
+          and 'return {kind: "manual"' not in _wlb and _wlb.rstrip().endswith("return null;\n}")
+          and 'return {kind: "strategy", text: nm, cls: gcls' in _wlb and 'return {kind: "group", text: gl, cls: gcls' in _wlb, "")
+    check("#6016 정적 — 관심종목 leftRowValues · 차트 eok · 검색 sfFmtTr 모두 반올림 정수 억 + 천 단위 콤마 (소수점 억 toFixed(1) 없음)",
+          'const trTxt = trv ? Math.round(trv / 1e8).toLocaleString("ko-KR") : "—";' in src
+          and 'function eok(v){ if(v==null||v==="") return "—"; return Math.round(Number(v)/1e8).toLocaleString("ko-KR")+"억"; }' in src
+          and 'if (a >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억";' in src
+          and 'toFixed(1) + "억"' not in src and '(Number(v)/1e8).toFixed(1)' not in src
+          and 'trv / 1e8 >= 100' not in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#6009·#6016)", False, f"{type(e).__name__}: {e}")
+        return
+    errors = []
+    p = None
+    browser = None
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        for vw in (1440, 1920):
+            pg = browser.new_page(viewport={"width": vw, "height": 1000}, locale="ko-KR")
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(BASE + "/", wait_until="domcontentloaded")
+            pg.wait_for_function("() => typeof state !== 'undefined' && !!state && typeof watchlist !== 'undefined' && !!document.getElementById('leftList')", timeout=25000)
+            time.sleep(0.8)
+            res = pg.evaluate(r"""(() => {
+                const oWl = watchlist, oLQ = JSON.parse(JSON.stringify(LQ.data)), oState = state, oSF = SF.res;
+                state = Object.assign({}, oState || {}, {positions: [], plan: {qualified: [], excluded: []}});
+                const syms = [
+                    {code: "111111", name: "흥구석유", market: "KOSPI", strategy: "swing", pin: true, source: "manual"},
+                    {code: "222222", name: "기존보호", market: "KOSPI", strategy: "swing"},
+                    {code: "333333", name: "홍인기종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false, strategy_name: "홍인기"},
+                    {code: "444444", name: "현대비앤지스틸", market: "KOSPI", strategy: "swing", pin: true, source: "manual"},
+                    {code: "555555", name: "단타종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false},
+                    {code: "666666", name: "대금큰종목", market: "KOSPI", strategy: "swing", pin: true, source: "manual"},
+                ];
+                watchlist = {ok: true, ws_slots: 40, ws_used: 6, symbols: syms};
+                LQ.data = {
+                    "111111": {price: 10160, change_pct: 0.10, tr_value: 4.27e9},
+                    "222222": {price: 20000, change_pct: 2.00, tr_value: 4.30e9},
+                    "333333": {price: 30000, change_pct: -1.00, tr_value: 5.46e9},
+                    "444444": {price: 13750, change_pct: 0.51, tr_value: 4.30e9},
+                    "555555": {price: 40000, change_pct: 1.50, tr_value: 5.46e9},
+                    "666666": {price: 50000, change_pct: 3.00, tr_value: 4721e8},
+                };
+                renderLeft();
+                const rows = [...document.querySelectorAll('#leftList .lrow')].map(el => ({
+                    code: el.dataset.code,
+                    mult: (el.querySelector('.l-mult') || {}).textContent || '',
+                    badge: (el.querySelector('.wl-badge') || {}).textContent || '',
+                    badgeLine: !!el.querySelector('.l-badge-line'),
+                    rowH: el.getBoundingClientRect().height,
+                }));
+                const fmt = {sf1: sfFmtTr(5019.8e8), sf2: sfFmtTr(42.7e8), sf3: sfFmtTr(43.0e8), sf4: sfFmtTr(54.6e8), sf5: sfFmtTr(4721e8),
+                             sf6: sfFmtTr(9999e4), eok1: eok(4270000000), eok2: eok(5460000000), eok3: eok(472100000000)};
+                SF.res = {items: [
+                    {code: "444444", name: "흥구석유", price: 10160, change_pct: 0.10, trade_value: 43.0e8},
+                    {code: "555555", name: "현대비앤지스틸", price: 13750, change_pct: 0.51, trade_value: 54.6e8},
+                    {code: "666666", name: "대금큰종목", price: 50000, change_pct: 3.00, trade_value: 5019.8e8},
+                ], note: ""};
+                sfPaintResults();
+                const sfCells = [...document.querySelectorAll('#sfResBody tr')].map(tr => (tr.querySelectorAll('td')[2] || {}).textContent || '');
+                SF.res = oSF; sfPaintResults();
+                watchlist = oWl; LQ.data = oLQ; state = oState; renderLeft();
+                return {rows, fmt, sfCells};
+            })()""")
+            rws = res["rows"]
+            check(f"#6009·#6010·#6016 실화면({vw}px) — 관심종목 6행 모두 '수동' 배지 없음(자동 전략 배지 '홍인기'·'단타'만) · 거래대금 '43억/43억/55억/43억/55억/4,721억' 반올림 정수 억 · 행 높이 1줄(≤34px)",
+                  len(rws) == 6
+                  and [x["code"] for x in rws] == ["111111", "222222", "333333", "444444", "555555", "666666"]
+                  and [x["badge"] for x in rws] == ["", "", "홍인기", "", "단타", ""]
+                  and all(not x["badgeLine"] for x in rws if x["badge"] == "")
+                  and [x["mult"] for x in rws] == ["43억", "43억", "55억", "43억", "55억", "4,721억"]
+                  and all(x["rowH"] <= 34 for x in rws),
+                  str(rws)[:420])
+            check(f"#6016 실화면({vw}px) — 거래대금 포맷터(sfFmtTr·eok) 반올림 정수 억 + 콤마 · 검색 결과 표 거래대금 칸 '43억/55억/5,020억'(소수점 없음)",
+                  res["fmt"] == {"sf1": "5,020억", "sf2": "43억", "sf3": "43억", "sf4": "55억", "sf5": "4,721억", "sf6": "9,999만",
+                                  "eok1": "43억", "eok2": "55억", "eok3": "4,721억"}
+                  and res["sfCells"] == ["43억", "55억", "5,020억"],
+                  str({"fmt": res["fmt"], "sfCells": res["sfCells"]})[:360])
+            pg.close()
+        check("#6009·#6016 화면 점검 중 페이지 오류 0건", not errors, str(errors[:2])[:160])
     finally:
         try:
             if browser: browser.close()
@@ -14895,6 +15004,7 @@ def main():
         t_watchlist_unified_5360_ui()
         t_chart_ind_lines_971_975_ui()
         t_ui_followup_5592_5796_ui()
+        t_ui_rules_6009_6016_ui()
         t_download_log_theme_ui()
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
