@@ -19727,9 +19727,13 @@ async function loadChart(code, force){
     const r = await api(`/api/chart?code=${encodeURIComponent(code)}&mode=${mode}&days=${days}&tf=${CH.tf}`);
     if (__loadSeq !== CH_LOAD.seq) return;          // 더 최신에 요청한 종목이 이미 있으면 이 응답은 버린다
     const _sameChart = (_prevSym === code) && !!_prevView && _prevView.count > 0 && String(r.tf || "") === String(_prevTf || "");
+    /* #6122: 종목을 바꿔도 직전에 보던 표시 봉 수(줌 레벨)를 그대로 유지 — 봉 수가 적은 종목이면 있는 봉 수만큼,
+       최신 봉 기준 우측 정렬. 같은 종목·같은 주기 새로고침(#5896)은 구간·스크롤까지 그대로 두고,
+       봉 주기 전환(일→분 등)은 봉 수를 비교할 수 없어 기존처럼 기본 보기로 시작한다. */
+    const _keepBars = ((_prevSym !== code) && _prevView && Number(_prevView.count) > 0) ? Math.round(Number(_prevView.count)) : 0;
     CH.data = r; CH.symbol = code; CH.series = {}; CH.hoverVals = null; CH.liveState = {};
     if (_sameChart){ CH.view = _prevView; CH.follow = _prevFollow; }
-    else { CH.view = null; CH.follow = true; }
+    else { CH.view = _keepBars ? chartCarryView(_keepBars, (r.bars || []).length) : null; CH.follow = true; }
     CH.refOverlay = null; _chartRefKey = "";
     // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원 (팝업창은 자기 종목을 주소에만 남기고 메인창 기억을 덮어쓰지 않는다 — #6350)
     try { if (!CHART_POPOUT) localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
@@ -20173,6 +20177,40 @@ function rrAxisTicks(bars, tf, X, PL, labW, slot, W, shortFmt){
 
 /* #7008: 최소 5봉까지 확대 허용(이전 #2166: plotW/24 → 20~50봉에서 막힘) */
 function mainMinBars(plotW){ return 5; }
+/* #6087·#6088·#6090 → #6391 대표님 확인: 반으로 줄이는 것은 '칸 전체'가 아니라 '봉 사이 여백'만이다 —
+   캔들 몸통 폭은 기존 그대로 두고 봉 사이 여백만 절반(50%)으로 줄인다(메인 차트·타점 차트 공용 기준).
+   옛 칸 4.2px = 몸통 60%(2.52) + 여백 40%(1.68) → 여백만 절반 → 새 칸 = 몸통 2.52 + 여백 0.84 = 3.36px(옛 칸의 80%).
+   새 칸에서의 몸통 비율 = 옛 0.60 ÷ 0.80 = 0.75 → 어느 줌 레벨에서도 몸통 폭은 옛 값 그대로, 여백만 절반이 된다. */
+const CHART_BAR_SLOT_PX = 4.2;                 // 옛 기본 칸 폭(변환 전 기준) — 새 기본 칸은 chartGapHalfSlotPx(4.2, dpr) ≈ 3.35~3.6px
+const CHART_CANDLE_LEGACY_RATIO = 0.60, CHART_CANDLE_LEGACY_MIN_GAP = 1.0;   // 옛 몸통 규칙(일봉 패널 #4144 는 그대로 사용)
+const CHART_CANDLE_RATIO = 0.75, CHART_CANDLE_MIN_GAP = 0.2;   // 새 칸 기준 몸통 75% · 여백 하한 0.2px(절반 여백 0.84px 보다 작게 · 몸통 최소 1px 가드는 유지)
+/* 옛 칸 폭(oldSlot·CSS px)에서 몸통은 그대로 두고 여백만 절반으로 압축한 새 칸 폭(CSS px).
+   몸통은 옛 규칙 그대로 device 픽셀 정수로 반올림하므로 1x·1.5x·2x 어디서도 몸통 픽셀이 변하지 않는다. */
+function chartGapHalfSlotPx(oldSlot, dpr){
+  const d = Math.max(1, Number(dpr) || 1);
+  const sOld = Math.max(1, Number(oldSlot) * d);
+  const body = Math.max(1, Math.min(Math.round(sOld * CHART_CANDLE_LEGACY_RATIO), Math.max(1, Math.floor(sOld - d * CHART_CANDLE_LEGACY_MIN_GAP))));
+  return (body + (sOld - body) / 2) / d;
+}
+/* 옛(변경 전) 메인 차트 기본 표시 봉 수 — plotW/4.2 · 200~260봉 */
+function chartLegacyMainBars(plotW){
+  return Math.min(260, Math.max(200, Math.round(Math.max(1, Number(plotW) || 0) / CHART_BAR_SLOT_PX)));
+}
+/* 공용: 옛 기본 봉 수(oldN)의 칸 폭을 '여백만 절반'으로 압축했을 때 한 화면에 들어가는 봉 수 — 메인·타점 차트가 같이 쓴다.
+   (plotW 840·dpr 2 기준: 200봉 → 251봉 · 칸 4.2px → 3.35px · 같은 폭에서 봉 수 1.25배) */
+function chartBarsPerScreen(plotW, oldN, dpr){
+  const w = Math.max(1, Number(plotW) || 0);
+  const d = Number(dpr) || (typeof window !== "undefined" && window.devicePixelRatio) || 1;
+  const n0 = Math.max(1, Math.round(Number(oldN) || chartLegacyMainBars(w)));
+  return Math.max(1, Math.round(w / chartGapHalfSlotPx(w / n0, d)));
+}
+/* #6122: 종목을 바꿔도 직전에 보던 표시 봉 수(줌 레벨)를 유지한다 — 새 종목 봉 수가 그보다 적으면 있는 봉 수만큼,
+   시작 위치는 최신 봉 기준 우측 정렬(추종) */
+function chartCarryView(prevCount, total){
+  const t = Math.max(0, Math.round(Number(total) || 0));
+  const c = Math.min(t, Math.max(1, Math.round(Number(prevCount) || 0)));
+  return {start: Math.max(0, t - c), count: c, total: t};
+}
 /* #7010①③ 가격·거래대금 Y눈금 라운드 단위 — 1·2·4·5·10 × 10^n 중 범위에 가장 가까운 딱 떨어지는 간격 */
 function chartNiceStep(span, target){
   const raw = Math.max(1e-9, Math.abs(Number(span) || 0) / Math.max(1, Number(target) || 6));
@@ -20191,13 +20229,15 @@ function chartNiceTicks(lo, hi, target, minStep){
   for (let k = k0; k <= k1 && out.length < 40; k++) out.push(Number((k * step).toPrecision(12)));
   return out;
 }
-/* #7014·#7015: 봉 몸통 폭 = 칸(slot)의 60%(58~62%) · 정수 픽셀(devicePixelRatio) 스냅 · 봉 사이 최소 1px 여백 보장 */
-const CHART_CANDLE_RATIO = 0.60, CHART_CANDLE_MIN_GAP = 1.0;
-function chartBodyDevPx(slot, dpr){
+/* #7014·#7015 → #6087~#6090: 봉 몸통 폭 = 새 칸(slot)의 75%(= 옛 0.60 칸의 80% · 옛 몸통 그대로) · 정수 픽셀(devicePixelRatio) 스냅 · 몸통 최소 1px.
+   ratio·minGap 을 넘기면 그 값을 쓴다 — 좌측 일봉 패널(#4144)은 이번 지시 대상 밖이라 옛 비율 0.60·옛 여백 하한을 그대로 넘긴다. */
+function chartBodyDevPx(slot, dpr, ratio, minGap){
   const d = Math.max(1, Number(dpr) || 1);
   const sDev = Math.max(1, Number(slot) * d);
-  const want = Math.round(sDev * CHART_CANDLE_RATIO);
-  const maxDev = Math.max(1, Math.floor(sDev - d * CHART_CANDLE_MIN_GAP));   // 최소 1 CSS px 여백
+  const r = (ratio == null) ? CHART_CANDLE_RATIO : Number(ratio);
+  const mg = (minGap == null) ? CHART_CANDLE_MIN_GAP : Number(minGap);
+  const want = Math.round(sDev * r);
+  const maxDev = Math.max(1, Math.floor(sDev - d * mg));
   return Math.max(1, Math.min(want, maxDev));
 }
 /* #7014: 심지 X좌표 — 1px CSS 선. 홀수 디바이스 배율은 픽셀 중심(+0.5), 짝수는 픽셀 경계에 맞춘다 */
@@ -20810,7 +20850,7 @@ function drawChart(opt){
   const plotW0 = __daily ? Math.max(60, W - 12 - 100) : Math.max(120, W - CHART_PAD_L - 124);
   const defCount = __daily
     ? Math.max(20, Math.min(total, Math.round(plotW0 / 3.8)))
-    : Math.max(60, Math.min(total, Math.min(260, Math.max(200, Math.round(plotW0 / 4.2)))));
+    : Math.max(60, Math.min(total, chartBarsPerScreen(plotW0, chartLegacyMainBars(plotW0), dpr)));   // #6087~#6090 → #6391: 몸통 유지·여백만 절반 (옛 4.2px 칸 → 3.35px 칸 · 타점 차트와 같은 공용 기준)
   const minMainCount = Math.min(total, mainMinBars(plotW0));
   /* #4993~#4994: 처음 보여 줄 때도 앞쪽 여유 봉(활성 지표 최대 기간)만큼은 건너뛰고 보여 왼쪽 빈 구간을 없앤다 */
   const _tfNow0 = CH.tf || (d.tf || "D");
@@ -20868,8 +20908,8 @@ function drawChart(opt){
   }
   const N = bars.length;
   const slot = plotW / N;
-  // #7014·#7015: 몸통 폭 = 칸의 60%(58~62%) · 정수 픽셀 스냅 · 최소 1px 여백(좁은 칸에서는 여백 우선) · 최대 폭 캡 없음(#7008 5봉 확대)
-  const bodyDev = chartBodyDevPx(slot, dpr);
+  // #7014·#7015 → #6087~#6090: 메인 차트 몸통 = 새 칸의 75%(옛 몸통 그대로 · 여백만 절반) · 정수 픽셀 스냅 · 최대 폭 캡 없음(#7008 5봉 확대) / 일봉 패널(#4144)은 옛 0.60 비율 그대로
+  const bodyDev = __daily ? chartBodyDevPx(slot, dpr, CHART_CANDLE_LEGACY_RATIO, CHART_CANDLE_LEGACY_MIN_GAP) : chartBodyDevPx(slot, dpr);
   const bw = bodyDev / Math.max(1, dpr);
   CH._geom = {slot, bw, bwp: bw, bodyDev, plotW, N, panM, panV, panR, PL, PR, W, H, vs, dpr};
 
@@ -24553,7 +24593,11 @@ async function runBacktest(){
   if ($("prevStats") && !RULE.sim) $("prevStats").innerHTML = `<span class="rv-stat">시뮬레이션 계산 중…</span>`;
   try{
     const r = await api("/api/strategy_backtest", {method:"POST", body: JSON.stringify({code, tf, rules: RULE.rules, inds: prevInds()})});
-    RULE.sim = r; RULE.hover = null; RULE.view = null; RULE.follow = true; RULE.yScale = 1.0; RULE._markerLabels = [];
+    /* #6122: 타점 차트도 종목을 바꿔도 보던 봉 수(줌 레벨)를 유지한다 — 같은 종목·같은 주기 다시 계산은 기존처럼 기본 보기 */
+    const _keepSimBars = (RULE.sim && RULE.sim.code !== code && RULE.view && Number(RULE.view.count) > 0) ? Math.round(Number(RULE.view.count)) : 0;
+    RULE.sim = r; RULE.hover = null;
+    RULE.view = _keepSimBars ? Object.assign(chartCarryView(_keepSimBars, (r.bars || []).length), {sim: r.code || ""}) : null;
+    RULE.follow = true; RULE.yScale = 1.0; RULE._markerLabels = [];
     renderPrevStats(r); renderPrevLegend(r); drawPrevChart();
     if ($("ruleMsg") && RULE.dirty) $("ruleMsg").textContent = "미리보기 갱신됨 — 저장을 눌러 반영하세요";
   }catch(e){
@@ -24583,7 +24627,11 @@ function drawSimChart(cv, box, S){
   }
   const allBars = r.bars, totalAll = allBars.length;
   const PL = PREV_CHART_PL, PR = PREV_CHART_PR, PT = 10, PB = 20;
-  const defCount = Math.max(40, Math.min(totalAll, Math.min(240, Math.round((W - 70) / 4.2))));
+  const plotW = W - PL - PR;
+  /* #6087·#6088·#6090 → #6391: 타점 차트도 옛 기본 봉 수(옛 식 (W−70)/4.2 · 40~240봉)의 칸 폭에서 몸통은 그대로·여백만 절반으로 압축한
+     메인 차트와 같은 공용 함수(chartBarsPerScreen)를 쓴다 */
+  const _legacySimN = Math.max(40, Math.min(240, Math.round((W - 70) / CHART_BAR_SLOT_PX)));
+  const defCount = Math.max(40, Math.min(totalAll, chartBarsPerScreen(plotW, _legacySimN, dpr)));
   if (!S.view || S.view.total !== totalAll || S.view.sim !== (r.code || "")){
     S.view = {start: Math.max(0, totalAll - defCount), count: defCount, total: totalAll, sim: r.code || ""};
     S.follow = true;
@@ -24601,9 +24649,9 @@ function drawSimChart(cv, box, S){
   const bars = allBars.slice(vs, vs + N);
   bars.prevDate = (vs > 0 && allBars[vs-1]) ? allBars[vs-1].d : "";
   const VOL_H = Math.min(56, Math.max(36, Math.round(H * 0.16)));   // 하단 거래대금 막대 패널
-  const plotW = W - PL - PR, plotH = H - PT - PB - VOL_H - 6;
+  const plotH = H - PT - PB - VOL_H - 6;
   const slot = plotW / N;
-  // #7014·#7015·#7016: 타점 차트도 몸통 폭 = 칸의 60%(58~62%) · 정수 픽셀 스냅 · 최소 1px 여백 · 최대 폭 캡 해제(#7008 5봉 확대)
+  // #7014·#7015·#7016 → #6087~#6090: 타점 차트도 몸통 = 새 칸의 75%(옛 몸통 그대로 · 여백만 절반) · 정수 픽셀 스냅 · 최대 폭 캡 해제(#7008 5봉 확대)
   const _dprS = Math.max(1, Number(dpr) || 1);
   const _bodyDevS = chartBodyDevPx(slot, _dprS);
   const bw = _bodyDevS / _dprS;
@@ -24675,12 +24723,19 @@ function drawSimChart(cv, box, S){
   const SIM_MK_CH = Math.max(2.4, Math.min(6.2, slot * 0.75)), SIM_MK_CW = SIM_MK_CH * 1.15, SIM_MK_LW = Math.max(1.5, Math.min(2.4, SIM_MK_CH * 0.42));
   // #6635: 메인 차트와 같은 어두운 배경 테두리(halo, #0b1220)로 빨강·파랑 꺾쇠 가독성을 맞춘다
   const SIM_MK_HALO = "#0b1220";
-  const simChevron = (tip, y, dir, color) => {
+  /* #6534 → #6087~#6090: 꺾쇠는 ① 어두운 테두리(halo) → ② 색 → ③ 글자 순서로 나눠 그린다.
+     봉 사이가 좁아지면서(#6391 여백 절반 · 기본 표시 봉 수 증가) 이웃 꺾쇠의 테두리가 다른 꺾쇠의 색 획을 덮어 익절/손절 꺾쇠가 사라져 보이던 문제를 막는다. */
+  const simChevronHalo = (tip, y, dir) => {
     g.save(); g.lineCap = "round"; g.lineJoin = "round";
     g.strokeStyle = SIM_MK_HALO; g.lineWidth = SIM_MK_LW + 3.2;
     g.beginPath(); g.moveTo(tip - dir * SIM_MK_CW, y - SIM_MK_CH); g.lineTo(tip, y); g.lineTo(tip - dir * SIM_MK_CW, y + SIM_MK_CH); g.stroke();
+    g.restore();
+  };
+  const simChevronColor = (tip, y, dir, color) => {
+    g.save(); g.lineCap = "round"; g.lineJoin = "round";
     g.strokeStyle = color; g.lineWidth = SIM_MK_LW;
-    g.beginPath(); g.moveTo(tip - dir * SIM_MK_CW, y - SIM_MK_CH); g.lineTo(tip, y); g.lineTo(tip - dir * SIM_MK_CW, y + SIM_MK_CH); g.stroke(); g.restore();
+    g.beginPath(); g.moveTo(tip - dir * SIM_MK_CW, y - SIM_MK_CH); g.lineTo(tip, y); g.lineTo(tip - dir * SIM_MK_CW, y + SIM_MK_CH); g.stroke();
+    g.restore();
   };
   const labelPos = [];
   // #7090④·#7092④: 표식 글자가 캔들 몸통을 덮지 않도록 몸통 사각형(화면 좌표)을 피해 자리를 고른다
@@ -24692,6 +24747,7 @@ function drawSimChart(cv, box, S){
   const _simLabelBoxes = [];
   const simLabelFree = box => !_simBodies.some(B => box.l < B.r && box.r > B.l && box.t < B.b && box.b > B.t)
     && !_simLabelBoxes.some(B => box.l < B.r + 2 && box.r > B.l - 2 && box.t < B.b + 1 && box.b > B.t - 1);
+  const _simMkOps = [];
   (r.markers || []).forEach(m => {
     const i = (m.i == null) ? null : m.i - vs; if (i == null || i < 0 || i >= N || !bars[i]) return;
     const b = bars[i], _bgM = _simBodyGeom(i), bx0 = _bgM.x0, bx1 = _bgM.x0 + _bgM.w;
@@ -24700,9 +24756,21 @@ function drawSimChart(cv, box, S){
     const y = Math.max(PT + 5, Math.min(PT + plotH - 5, Y(p)));
     const inBody = p >= Math.min(b.o, b.c) && p <= Math.max(b.o, b.c);
     if (side === "buy"){
-      const tip = inBody ? (bx0 - 0.5) : (_bgM.cx - 0.5);
-      simChevron(tip, y, 1, SIM_MK_BUY);
-      g.font = "10.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif"; g.fillStyle = SIM_MK_BUY;
+      _simMkOps.push({tip: inBody ? (bx0 - 0.5) : (_bgM.cx - 0.5), y, dir: 1, col: SIM_MK_BUY, side, b, _bgM, isLoss: false, pnlTxt: ""});
+    } else {
+      const isLoss = (m.pnl_pct != null) && Number(m.pnl_pct) < 0;
+      const pnlTxt = m.pnl_pct != null ? ((Number(m.pnl_pct) > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "";
+      _simMkOps.push({tip: inBody ? (bx1 + 0.5) : (_bgM.cx + 0.5), y, dir: -1, col: (isLoss ? SIM_MK_SELL : SIM_MK_PROFIT),
+                      side, b, _bgM, isLoss, pnlTxt});
+    }
+  });
+  _simMkOps.forEach(o => simChevronHalo(o.tip, o.y, o.dir));
+  _simMkOps.forEach(o => simChevronColor(o.tip, o.y, o.dir, o.col));
+  g.font = "10.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif";
+  _simMkOps.forEach(o => {
+    const tip = o.tip, y = o.y, b = o.b, _bgM = o._bgM, isLoss = o.isLoss, pnlTxt = o.pnlTxt;
+    if (o.side === "buy"){
+      g.fillStyle = SIM_MK_BUY;
       if (slot > 7){
         const txt = "> 매수", lw = g.measureText(txt).width;
         let placed = null;
@@ -24729,12 +24797,8 @@ function drawSimChart(cv, box, S){
                        l: Math.round(placed.box.l), r: Math.round(placed.box.r), t: Math.round(placed.box.t), b: Math.round(placed.box.b)});
       }
     } else {
-      const isLoss = (m.pnl_pct != null) && Number(m.pnl_pct) < 0;
-      const col = isLoss ? SIM_MK_SELL : SIM_MK_PROFIT;
-      const tip = inBody ? (bx1 + 0.5) : (_bgM.cx + 0.5);
-      simChevron(tip, y, -1, col);
-      g.fillStyle = col; g.font = "10.5px \"Malgun Gothic\",\"맑은 고딕\",\"Noto Sans KR\",sans-serif";
-      const pnlTxt = m.pnl_pct != null ? ((Number(m.pnl_pct) > 0 ? "+" : "") + Number(m.pnl_pct).toFixed(1) + "%") : "";
+      const col = o.col;
+      g.fillStyle = col;
       const txt = (isLoss ? "< 손절" : "< 익절") + (pnlTxt ? " " + pnlTxt : "");
       if (slot > 7){
         const lw = g.measureText(txt).width;

@@ -2225,8 +2225,10 @@ def t_pr30_eztp_presets_and_menu():
           and 'function ceSyncEzInputs(' in src and 'function ceSoftPaint(' in src, "")
     check("#6534 타점 차트 표식 — 메인 차트와 같은 꺾쇠 기준으로 통일(매수 > 흰색 #f1f5f9 캔들 왼쪽 · 매도 익절 < 빨강 #ef4444 · 매도 손절 < 파랑 #5c9dff 캔들 오른쪽) · 삼각형 ▲▼ 표식 제거 · 요약 문구·범례·툴팁도 같은 기준",
           'const SIM_MK_BUY = "#f1f5f9", SIM_MK_SELL = "#5c9dff", SIM_MK_PROFIT = "#ef4444";' in src
-          and 'const simChevron = (tip, y, dir, color) => {' in src
-          and 'simChevron(tip, y, 1, SIM_MK_BUY)' in src and 'simChevron(tip, y, -1, col)' in src
+          and 'const simChevronHalo = (tip, y, dir) => {' in src and 'const simChevronColor = (tip, y, dir, color) => {' in src
+          and 'dir: 1, col: SIM_MK_BUY' in src and 'dir: -1, col: (isLoss ? SIM_MK_SELL : SIM_MK_PROFIT)' in src
+          and '_simMkOps.forEach(o => simChevronHalo(o.tip, o.y, o.dir));' in src
+          and '_simMkOps.forEach(o => simChevronColor(o.tip, o.y, o.dir, o.col));' in src
           and 'inBody ? (bx0 - 0.5) : (_bgM.cx - 0.5)' in src and 'inBody ? (bx1 + 0.5) : (_bgM.cx + 0.5)' in src
           and 'const isLoss = (m.pnl_pct != null) && Number(m.pnl_pct) < 0;' in src
           and '> 매수 ${nb} · 매도 ${ns}' in src and '(< 익절 ${nProf} · < 손절 ${nLoss})' in src
@@ -3703,9 +3705,10 @@ def t_chart_visual_1224():
           and "#chStratList .csf-item input{position:absolute;opacity:0;" in src
           and "#chStratList .csf-item i{" in src
           and '<i style="--c:${CH_STRAT_COLORS[id] || "#8b96a6"}"></i>' in src, "")
-    check("#7014·#7015 정수 픽셀 스냅·몸통 58~62%·여백 — chartSnapWickX(Math.round(x)+0.5/dpr) · chartBodyDevPx(0.60, 최소 1px 여백) · 몸통 fillRect 정수 경계",
-          "const CHART_CANDLE_RATIO = 0.60, CHART_CANDLE_MIN_GAP = 1.0;" in src
-          and "const want = Math.round(sDev * CHART_CANDLE_RATIO);" in src
+    check("#7014·#7015 → #6391 정수 픽셀 스냅·몸통 75%(= 옛 0.60 칸의 80% · 옛 몸통 그대로)·여백 절반 — chartSnapWickX(Math.round(x)+0.5/dpr) · chartBodyDevPx(옛 0.60 규칙 유지 · 몸통 최소 1px) · 몸통 fillRect 정수 경계",
+          "const CHART_CANDLE_RATIO = 0.75, CHART_CANDLE_MIN_GAP = 0.2;" in src
+          and "const CHART_CANDLE_LEGACY_RATIO = 0.60, CHART_CANDLE_LEGACY_MIN_GAP = 1.0;" in src
+          and "const want = Math.round(sDev * r);" in src
           and "function chartSnapWickX(xCss, dpr){" in src
           and "const cx = chartSnapWickX(X(i), _dpr1);" in src
           and "const leftDev = Math.round(cx * _dpr1 - bodyDev / 2);" in src
