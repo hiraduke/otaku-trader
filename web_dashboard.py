@@ -6206,24 +6206,37 @@ def _realized_by_symbol(db_file, strategy_of, catalog=None):
     return out
 
 
+def _unfilled_orders_for_mode(cfg, mode):
+    """#6081~#6083 미체결내역 탭 — 지금 남아 있는 미체결 주문만(접수·부분체결·정정 · 잔량>0).
+    내 주문(build_my_orders)과 같은 원장·같은 판정을 그대로 쓴다."""
+    res = build_my_orders(cfg, mode, 200)
+    return [o for o in (res.get("orders") or [])
+            if str(o.get("status") or "") in ("접수", "부분체결", "정정") and _int(o.get("remaining"), 0) > 0]
+
+
 def _mode_tables(data_dir, ladder_cfg, strategy_of, catalog=None, cfg=None):
-    """§14 모드 비교용 — 가상 연습·모의 매매·실전 매매 세 모드의 보유종목·체결내역·종목별 실현손익.
+    """§14 모드 비교용 — 가상 연습·모의 매매·실전 매매 세 모드의 보유종목·체결내역·종목별 실현손익·미체결내역.
     행마다 mode 키를 붙인다(프론트에서 '전체' 필터일 때 한 표에 모드 색 배지로 구분)."""
     out = {}
     for m in ("dry", "live", "real"):
         mdb = db_path_for(data_dir, m)
         meta = MODE_META[m]
         if not os.path.exists(mdb):
-            out[m] = {"positions": [], "fills": [], "realized_by_symbol": []}
+            out[m] = {"positions": [], "fills": [], "realized_by_symbol": [], "unfilled": []}
             continue
         try:
             out[m] = {
                 "positions": [dict(p, mode=m) for p in _positions_for_mode(mdb, data_dir, meta, ladder_cfg, strategy_of, catalog, cfg=cfg)],
                 "fills": [dict(f, mode=m, raw_mode=f.get("mode") or m) for f in _fills_for_mode(mdb, strategy_of, catalog=catalog)],
                 "realized_by_symbol": [dict(r, mode=m) for r in _realized_by_symbol(mdb, strategy_of, catalog)],
+                "unfilled": [],
             }
+            try:
+                out[m]["unfilled"] = [dict(o, mode=m) for o in _unfilled_orders_for_mode(cfg or {"data_dir": data_dir}, m)]
+            except Exception:
+                out[m]["unfilled"] = []
         except Exception as e:
-            out[m] = {"positions": [], "fills": [], "realized_by_symbol": [], "error": str(e)}
+            out[m] = {"positions": [], "fills": [], "realized_by_symbol": [], "unfilled": [], "error": str(e)}
     return out
 
 
@@ -10741,6 +10754,11 @@ input::placeholder{color:#4f596a}
 #myOrdTable .mord-st{font-size:10px;padding:0 2px}
 @media (min-width:1500px){#myOrdTable td,#myOrdTable th{padding:3px 1px}#myOrdTable td{font-size:11px}#myOrdTable .mord-st{font-size:10.5px}}
 @media (min-width:1900px){#myOrdTable td,#myOrdTable th{padding:3px 4px}#myOrdTable td{font-size:13px}#myOrdTable thead th{font-size:12px}#myOrdTable .mord-tag{font-size:11px;padding:0 4px}#myOrdTable .mord-st{font-size:12px;padding:0 4px}}
+/* #6081~#6083: 미체결내역 표 — 행 [취소] 버튼은 칸 높이를 키우지 않는 작은 버튼(기존 btn ghost xs 톤) */
+#unfTable td,#unfTable th{white-space:nowrap}
+#unfTable td.l{overflow:hidden;text-overflow:ellipsis}
+#unfTable .unf-cancel{padding:1px 7px;font-size:11px;line-height:1.25;font-weight:500}
+#unfTable .unf-cancel:hover{border-color:#8a3f49;color:#f2cdd1}
 .mord-st{padding:0 4px;border-radius:3px;line-height:14px;display:inline-block}
 .mord-st.recv{background:#1b222c;color:#a9b7c8}
 .mord-st.partial{background:#2a2412;color:#e0b050}
@@ -13345,6 +13363,7 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:auto}
               <button data-rt="pos">보유종목 <span class="cnt" id="posSub"></span></button>
               <button data-rt="pnl">종목별 실현손익 <span class="cnt" id="pnlSub"></span></button>
               <button data-rt="fl">체결내역 <span class="cnt" id="fillSub"></span></button>
+              <button data-rt="unf" title="미체결내역 — 지금 남아 있는 미체결 주문(접수·부분체결)과 취소">미체결내역 <span class="cnt" id="unfSub"></span></button>
               <button data-rt="ord" title="내 주문(수동·자동매매) 진행 상태 — 접수 → 부분체결 → 전량체결 · 주문번호 기준 병합">내 주문 <span class="cnt" id="myOrdSub"></span></button>
             </div>
             <span class="grow"></span>
@@ -13374,6 +13393,9 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:auto}
           </div>
           <div class="dock-body" data-rt="fl" hidden>
             <div class="table-wrap" id="fillWrap"></div>
+          </div>
+          <div class="dock-body" data-rt="unf" hidden>
+            <div class="table-wrap" id="unfWrap"></div>
           </div>
           <div class="dock-body" data-rt="ord" hidden>
             <div class="table-wrap" id="myOrdWrap"></div>
@@ -17190,7 +17212,7 @@ function tblRowsFor(s, kind){
       const list = ((tbm[m] || {})[kind]) || [];
       list.forEach(x => rows.push(Object.assign({}, x, {mode: m})));
     });
-    if (kind === "fills") rows.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+    if (kind === "fills" || kind === "unfilled") rows.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
   } else {
     rows = (((s && s[kind]) || [])).map(x => Object.assign({}, x, {mode: x && x.mode ? normMode(x.mode) : active}));
   }
@@ -17208,7 +17230,7 @@ function setTblFilter(m){
   TBLF.mode = ["all","dry","live","real"].includes(m) ? m : "all";
   try { localStorage.setItem("kisDashTableMode", TBLF.mode); } catch(e){}
   paintTblFilter();
-  if (typeof state !== "undefined" && state){ renderPositions(state); renderFills(state); renderSymbolPnl(state); }
+  if (typeof state !== "undefined" && state){ renderPositions(state); renderFills(state); renderUnfilled(state); renderSymbolPnl(state); }
 }
 (function(){
   const sel = $("tblModeFilter");
@@ -17727,6 +17749,47 @@ function renderFills(s){
   if (tbl) tbl.querySelectorAll("tbody td").forEach(td => { if (!td.title) td.title = td.innerText.trim(); });
   wrap.querySelectorAll(".fill-tr[data-code]").forEach(el => {
     el.onclick = () => selectSymbol(el.dataset.code);
+  });
+}
+
+function renderUnfilled(s){
+  // #6081~#6083: 미체결내역 — 지금 남아 있는 미체결 주문(접수·부분체결·정정) · 건수 배지 · [취소] 버튼(기존 /api/order_cancel)
+  const rows = tblRowsFor(s, "unfilled");
+  const us = $("unfSub"); if (us) us.textContent = midCntText(rows.length);
+  const wrap = $("unfWrap"); if (!wrap) return;
+  const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="num">수량</th><th class="num">주문가</th><th class="c-ctr">취소</th></tr></thead>`;
+  const cols = `<colgroup><col style="width:12%"><col style="width:10%"><col style="width:8%"><col style="width:28%"><col style="width:12%"><col style="width:17%"><col style="width:13%"></colgroup>`;
+  if (!rows.length){
+    wrap.innerHTML = `<table class="dt dock-table" id="unfTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="7">미체결 주문 없음</td></tr></tbody></table>`;
+    return;
+  }
+  const umd = o => normMode(o.mode || (s && s.mode) || "dry");
+  wrap.innerHTML = `<table class="dt dock-table" id="unfTable">${cols}${head}<tbody>` + rows.map(o => {
+    const md = umd(o);
+    const fullTs = String(o.ts || "").replace("T", " ");
+    const ts = fullTs.length >= 16 ? fullTs.slice(11, 16) : "";
+    const tsTip = fullTs.length >= 19 ? fullTs.slice(11, 19) : (ts || String(o.trade_date || ""));
+    const isSell = String(o.side || "").toLowerCase() === "sell";
+    const side = `<span style="color:${isSell ? "#9db2c8" : "#d4909c"}">${isSell ? "매도" : "매수"}</span>`;
+    const rem = Math.max(0, Number(o.remaining != null ? o.remaining : o.qty) || 0);
+    const qtyTxt = `${n(rem)}주`;
+    const tip = [o.odno ? "주문번호 " + o.odno : "", o.status || "", (o.source === "manual" ? "수동 주문" : "자동매매 주문"),
+                 `주문 ${n(o.qty)}주`, (Number(o.filled) > 0 ? `체결 ${n(o.filled)}주` : ""), `잔량 ${n(rem)}주`].filter(Boolean).join(" · ");
+    return `<tr class="unf-tr" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="${esc(tip)}">
+      <td class="c-ctr"><span class="mode-chip mode-${esc(md)}" title="${esc(modeChipLabel(md))}">${esc(modeChipShort(md))}</span></td>
+      <td class="c-ctr" title="${esc(tsTip)}">${esc(ts || "—")}</td>
+      <td class="c-ctr">${side}</td>
+      <td class="l"><b>${esc(o.name || "—")}</b></td>
+      <td class="num" title="${esc(tip)}">${qtyTxt}</td>
+      <td class="num">${won(Math.round(Number(o.price) || 0))}</td>
+      <td class="c-ctr"><button type="button" class="btn ghost xs unf-cancel" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="이 미체결 주문을 취소합니다">취소</button></td>
+    </tr>`;
+  }).join("") + `</tbody></table>`;
+  wrap.querySelectorAll(".unf-cancel").forEach(btn => {
+    btn.onclick = (ev) => { ev.stopPropagation(); cancelRecentOrderApi(btn.dataset.mode, btn.dataset.code, btn.dataset.odno); };
+  });
+  wrap.querySelectorAll(".unf-tr[data-code]").forEach(el => {
+    if (el.dataset.code) el.onclick = () => selectSymbol(el.dataset.code);
   });
 }
 
@@ -18424,7 +18487,7 @@ function render(s){
     }
   } catch(e){}
 
-  renderLeft(); renderFills(s); renderSymbolPnl(s); renderAcctPanel(s); renderLogs(s); renderIndices(s);
+  renderLeft(); renderFills(s); renderUnfilled(s); renderSymbolPnl(s); renderAcctPanel(s); renderLogs(s); renderIndices(s);
   renderMarketTags(s);
   watchFillSound(s);
   paintBucketList("retList", "retListHead", RET.period, RET.data);
@@ -22757,6 +22820,7 @@ function showMidTab(rt){
   if (rt === "pos") renderPositions(state || {positions: []});
   if (rt === "pnl") renderSymbolPnl(state || {});
   if (rt === "fl") renderFills(state || {});
+  if (rt === "unf") renderUnfilled(state || {});
   if (rt === "ord") { renderMyOrders(); loadMyOrders(); }
 }
 document.querySelectorAll("#midTabs button").forEach(b => { b.onclick = () => showMidTab(b.dataset.rt); });
