@@ -20188,6 +20188,73 @@ function chartPriceBadge(ctx, price, y, axisX, axisW, up, fontPx){
   ctx.restore();
   return {x: bx2, y: by2, w: bw2, h: bh2, text: txt, color: col};
 }
+/* #6192·#6197: 십자선 호버 가격(+등락률) 배지 — 차트 안쪽(가격축 왼쪽)이 아니라 우측 가격축 영역 위에
+   가로 십자선을 따라 그린다. Y축 여백 폭에 맞춰 글자 크기를 줄이고(12px → 최소 9.5px), 그래도 한 줄이
+   안 들어가면 가격/등락률 2줄 콤팩트 배지로 그린다. 오른쪽 끝은 캔버스 오른쪽 3px 여백에 맞춰 잘림 0.
+   현재가 강조 배지·주문 가이드 라벨(avoidRects)과 가로로 겹치면 세로로 비켜 겹침 0으로 그린다. */
+function chartCrosshairBadgeLayout(ctx, pv, chgPct, hoverY, axisX, axisW, topY, botY, avoidRects){
+  if (!isFinite(Number(hoverY)) || !isFinite(Number(pv))) return null;
+  const priceTxt = px(Math.round(Number(pv)));
+  const pctSfx = (chgPct == null) ? "" : ` ${chgPct >= 0 ? "+" : ""}${Number(chgPct).toFixed(2)}%`;
+  const one = priceTxt + pctSfx;
+  const availW = Math.max(36, axisW - 5);          // 축 경계 2px + 캔버스 오른쪽 끝 3px 여백
+  ctx.save();
+  let fs = 12;
+  ctx.font = `${fs}px ui-monospace,Menlo,monospace`;
+  let tw = Math.ceil(ctx.measureText(one).width);
+  while (fs > 9.5 && tw + 10 > availW){ fs -= 0.5; ctx.font = `${fs}px ui-monospace,Menlo,monospace`; tw = Math.ceil(ctx.measureText(one).width); }
+  ctx.restore();
+  let lines, w, h;
+  if (tw + 10 <= availW){
+    lines = [{t: one, fs: fs}]; w = tw + 10; h = Math.max(18, Math.round(fs + 6));
+  } else {
+    /* 2줄 콤팩트 배지 — 가격(위) · 등락률(아래) */
+    ctx.save();
+    ctx.font = "11px ui-monospace,Menlo,monospace"; const w1 = Math.ceil(ctx.measureText(priceTxt).width);
+    ctx.font = "10px ui-monospace,Menlo,monospace"; const w2 = pctSfx ? Math.ceil(ctx.measureText(pctSfx.trim()).width) : 0;
+    ctx.restore();
+    lines = [{t: priceTxt, fs: 11}].concat(pctSfx ? [{t: pctSfx.trim(), fs: 10}] : []);
+    w = Math.min(availW, Math.max(30, Math.max(w1, w2) + 10));
+    h = pctSfx ? 30 : 18;
+  }
+  const x1 = axisX + axisW - 3;                    // 캔버스 오른쪽 끝 3px 여백
+  const x0 = Math.max(axisX + 2, x1 - w);
+  const lo = topY + 1, hi = botY - h - 1;
+  const desired = Math.max(lo, Math.min(hi, Math.round(hoverY - h / 2)));
+  const blockers = (avoidRects || []).filter(r => r && r.l < x1 && r.r > x0).map(r => ({t: r.t, b: r.b}));
+  const hits = y => blockers.some(r => y < r.b + 1 && y + h > r.t - 1);
+  let ty = desired, shifted = false;
+  if (hits(ty)){
+    const cands = [];
+    blockers.forEach(r => { cands.push(r.t - h - 2, r.b + 2); });
+    cands.sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired));
+    const ok = cands.find(y => y >= lo && y + h <= botY - 1 && !hits(y));
+    if (ok != null){ ty = ok; shifted = true; }
+  }
+  return {x: x0, y: ty, w: w, h: h, x1: x1, lines: lines, fs: fs, text: one, priceTxt: priceTxt,
+          chgTxt: pctSfx.trim(), shifted: shifted,
+          col: (chgPct == null ? "#b9c4d1" : (chgPct >= 0 ? "#d4909c" : "#9db2c8")),
+          border: (chgPct == null ? "#43566d" : (chgPct >= 0 ? "#6b3f47" : "#3d5068"))};
+}
+function chartCrosshairBadgeDraw(ctx, b){
+  if (!b) return;
+  ctx.save();
+  ctx.fillStyle = "rgba(12,16,23,.97)";
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  ctx.strokeStyle = b.border; ctx.lineWidth = 1;
+  ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+  ctx.fillStyle = b.col;
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  if (b.lines.length === 1){
+    ctx.font = `${b.fs}px ui-monospace,Menlo,monospace`;
+    ctx.fillText(b.lines[0].t, b.x + 5, b.y + b.h / 2 + 0.5);
+  } else {
+    ctx.font = `${b.lines[0].fs}px ui-monospace,Menlo,monospace`;
+    ctx.fillText(b.lines[0].t, b.x + 5, b.y + 10);
+    if (b.lines[1]){ ctx.font = `${b.lines[1].fs}px ui-monospace,Menlo,monospace`; ctx.fillText(b.lines[1].t, b.x + 5, b.y + 22); }
+  }
+  ctx.restore();
+}
 /* #4993~#4994: 활성 지표의 최대 계산 기간(앞쪽 여유 봉, 최대 120봉) — 그만큼 앞을 확보해 왼쪽 끝부터 지표가 끊기지 않게 그린다 */
 function chartWarmupBars(inds){
   let need = 0;
@@ -20896,6 +20963,29 @@ function drawChart(opt){
   const _axisYs = chartAxisLabelLayout(_axisLabels, [], panM.y + 9, panM.y + panM.h - 2, 20);
   const guideYs = guides.map(gv => Y(gv.price)).filter(y => y >= panM.y-1 && y <= panM.y+panM.h+1);
   const usedAxis = _axisYs.map(v => Number(v));   // 가이드 라벨이 차지한 y — 눈금 숫자는 이 자리를 비운다
+  // #6192·#6197: 십자선 호버 가격·등락률 배지 자리를 먼저 잡는다 — 차트 안쪽(가격축 왼쪽)이 아니라 우측 가격축 영역 위,
+  //   가로 십자선 높이를 따라 이동. 현재가 배지·가이드 라벨은 피해서 세로로 비켜 그리고, 겹치는 눈금 숫자는 숨긴다(배지 우선).
+  let _hxBadge = null, _hxChg = null;
+  if (CH.hover != null && CH.hover >= 0 && CH.hover < N && CH.my != null && CH.my >= panM.y && CH.my <= panM.y + panM.h && !CH.hoverMarker){
+    const pv0 = yBot + (panM.y + panM.h - CH.my) / panM.h * (yTop - yBot);
+    const prevB0 = (vs + CH.hover - 1 >= 0) ? allBars[vs + CH.hover - 1] : null;
+    _hxChg = (prevB0 && prevB0.c) ? (pv0 / prevB0.c - 1) * 100 : null;
+    const _avoid = [];
+    if (_badgeOn){
+      g.save(); g.font = "600 12px ui-monospace,Menlo,monospace";
+      const _pbw = Math.min(PR - 6, Math.max(34, Math.ceil(g.measureText(px(Math.round(_lastB.c))).width) + 12));
+      g.restore();
+      _avoid.push({l: panM.x + panM.w + 4, r: panM.x + panM.w + 4 + _pbw, t: _badgeYc - 8.5, b: _badgeYc + 8.5});
+    }
+    _axisLabels.forEach((lb, i) => {
+      g.save(); g.font = "13px ui-monospace,Menlo,monospace";
+      const _lw = Math.min(PR - CHART_AXIS_TEXT_DX - 1, g.measureText(lb.text).width);
+      g.restore();
+      _avoid.push({l: panM.x + panM.w, r: panM.x + panM.w + CHART_AXIS_TEXT_DX + _lw, t: _axisYs[i] - 11, b: _axisYs[i] + 3});
+    });
+    _hxBadge = chartCrosshairBadgeLayout(g, pv0, _hxChg, CH.my, panM.x + panM.w, PR, panM.y, panM.y + panM.h, _avoid);
+  }
+  if (CH._geom) CH._geom.crosshairBadge = _hxBadge ? Object.assign({hoverY: Math.round(CH.my), chg: _hxChg}, _hxBadge) : null;
   // #7010①: 가격축 Y눈금 — 54,994·67,336 같은 어중간한 값 대신 55,000·60,000·65,000처럼 라운드 단위(#7012 저가주·고가주 포함)
   const pTicks = chartNiceTicks(yBot, yTop, 6, 1);
   if (CH._geom) CH._geom.priceTicks = pTicks;
@@ -20907,6 +20997,12 @@ function drawChart(opt){
     if (guideYs.some(gy => Math.abs(gy - y) < 12)) return;
     const ly = Math.round(y) + 4;
     if (_badgeOn && chartPriceBadgeBlocks(ly, _badgeYc)) return;   // #7090① 배지와 겹치면 배지가 아니라 눈금 숫자를 숨긴다
+    if (_hxBadge){   // #6192·#6197: 십자선 배지가 덮는 자리의 눈금 숫자는 숨긴다
+      g.save(); g.font = "12.5px ui-monospace,Menlo,monospace";
+      const _twk = g.measureText(px(Math.round(v))).width; g.restore();
+      const _tx0 = panM.x + panM.w + CHART_AXIS_TEXT_DX;
+      if (_tx0 < _hxBadge.x1 && _tx0 + _twk > _hxBadge.x && (ly - 11) < _hxBadge.y + _hxBadge.h + 2 && (ly + 3) > _hxBadge.y - 2) return;
+    }
     if (usedAxis.some(u => Math.abs(u - ly) < 15)) return;
     usedAxis.push(ly);
     _tickLabels.push({v: v, ly: ly});
@@ -21468,25 +21564,14 @@ function drawChart(opt){
     g.save(); g.strokeStyle = "rgba(220,230,250,.38)"; g.setLineDash([3,3]); g.lineWidth = 1;
     g.beginPath(); g.moveTo(x, showRsi ? panR.y : panM.y); g.lineTo(x, panV.y+panV.h); g.stroke();
     if (CH.my != null && CH.my >= panM.y && CH.my <= panM.y+panM.h){
-      g.beginPath(); g.moveTo(panM.x, CH.my); g.lineTo(panM.x+panM.w, CH.my); g.stroke();
+      // #6192·#6197: 가로 십자선 점선이 우측 가격축의 배지까지 이어지게(배지가 세로로 비키지 않았을 때만)
+      const _hxEnd = (_hxBadge && !_hxBadge.shifted) ? _hxBadge.x : panM.x+panM.w;
+      g.beginPath(); g.moveTo(panM.x, CH.my); g.lineTo(_hxEnd, CH.my); g.stroke();
       g.setLineDash([]);
       // #5537~#5540: 타점 꺾쇠를 호버하면 꺾쇠 옆 가격표·정보박스가 그 자리를 대신하므로 우측 크로스헤어 가격 태그는 겹치지 않게 숨긴다
-      if (!CH.hoverMarker){
-      const pv = yBot + (panM.y+panM.h-CH.my)/panM.h*(yTop-yBot);
-      // #2882·#2886: 크로스헤어 가격은 우측 축 라벨(진입가·평단·손절)과 다른 레이어로 —
-      //   축 라벨을 덮지 않도록 차트 영역 안쪽 작은 태그로 띄운다.
-      const prevBar = (vs + i - 1 >= 0) ? allBars[vs + i - 1] : null;
-      const chgPct = (prevBar && prevBar.c) ? (pv / prevBar.c - 1) * 100 : null;
-      const tagTxt = px(Math.round(pv)) + (chgPct == null ? "" : ` ${chgPct >= 0 ? "+" : ""}${chgPct.toFixed(2)}%`);
-      g.font = "12.5px ui-monospace,Menlo,monospace"; g.textAlign = "left";
-      const tw = Math.ceil(g.measureText(tagTxt).width) + 10;
-      const tx = Math.max(panM.x + 2, panM.x + panM.w - tw - 4);
-      const ty = Math.max(panM.y + 2, Math.min(panM.y + panM.h - 20, CH.my - 10));
-      g.fillStyle = "rgba(12,16,23,.92)"; g.fillRect(tx, ty, tw, 19);
-      g.strokeStyle = "#3d5068"; g.lineWidth = 1; g.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 18);
-      g.fillStyle = chgPct == null ? "#b9c4d1" : (chgPct >= 0 ? "#d4909c" : "#9db2c8");
-      g.fillText(tagTxt, tx + 5, ty + 13.5);
-      }
+      // #6192·#6197: 가격+등락률 배지는 차트 안쪽(#2882·#2886)이 아니라 우측 Y축 영역 위 — 크로스헤어 가격은 우측 축 라벨(진입가·평단·손절)과
+      //   다른 레이어로, 위에서 잡은 _hxBadge 를 그린다(축 폭에 맞춘 글자 크기·2줄 폴백으로 잘림 0 · 현재가 배지·가이드 라벨·눈금과 겹침 0).
+      if (!CH.hoverMarker) chartCrosshairBadgeDraw(g, _hxBadge);
     }
     // x축 날짜 배지 — #2941 3번: 축과 같은 포맷(YYYY.MM.DD 등) · 겹치는 축 눈금은 위에서 건너뜀 · 배경 불투명
     if (_xBadge){

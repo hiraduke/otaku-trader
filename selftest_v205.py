@@ -5997,6 +5997,39 @@ def t_fills_pnl_col_width_6094():
           and "@media (max-width:1600px){\n  #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}" in src, "")
 
 
+# ---------------------------------------------------------------- 31. #6192·#6197 우측 Y축 십자선 가격(+등락률) 배지
+def t_crosshair_axis_badge_6192():
+    print("\n[31] #6192·#6197 우측 Y축 십자선 가격(+등락률) 배지 — 차트 안쪽 → 우측 가격축 영역 위 · 가로 십자선 따라 이동 · 잘림 0 · 현재가 배지/가이드 라벨/눈금/원클릭 라벨 겹침 0")
+    src = _read("web_dashboard.py")
+    check("#6192·#6197 정적 — 십자선 가격·등락률 배지를 우측 가격축 영역(axisX = panM.x + panM.w, 폭 PR) 위에 그리고 캔버스 오른쪽 끝 3px 여백에 맞춘다 · 옛 차트 안쪽(가격축 왼쪽) 배치는 제거",
+          "function chartCrosshairBadgeLayout(ctx, pv, chgPct, hoverY, axisX, axisW, topY, botY, avoidRects){" in src
+          and "function chartCrosshairBadgeDraw(ctx, b){" in src
+          and "const x1 = axisX + axisW - 3;" in src
+          and "const availW = Math.max(36, axisW - 5);" in src
+          and "panM.w - tw - 4" not in src
+          and "chartCrosshairBadgeDraw(g, _hxBadge);" in src
+          and "chartCrosshairBadgeLayout(g, pv0, _hxChg, CH.my, panM.x + panM.w, PR, panM.y, panM.y + panM.h, _avoid);" in src,
+          "")
+    check("#6192·#6197 정적 — Y축 폭에 맞춰 글자 크기를 줄이고(12px→최소 9.5px) 한 줄이 안 들어가면 가격/등락률 2줄 콤팩트 배지로 폴백 · 가로 십자선 점선이 배지까지 이어지고(세로로 비켜설 때는 차트 끝까지) · 호버 꺾쇠(hoverMarker) 호버 시에는 숨김 유지",
+          "while (fs > 9.5 && tw + 10 > availW)" in src
+          and "lines = [{t: priceTxt, fs: 11}].concat(pctSfx ? [{t: pctSfx.trim(), fs: 10}] : []);" in src
+          and "const _hxEnd = (_hxBadge && !_hxBadge.shifted) ? _hxBadge.x : panM.x+panM.w;" in src
+          and "if (!CH.hoverMarker) chartCrosshairBadgeDraw(g, _hxBadge);" in src
+          and "!CH.hoverMarker){\n    const pv0 = yBot" in src,
+          "")
+    check("#6192·#6197 정적 — 현재가 강조 배지·주문 가이드 라벨은 avoidRects 로 피해 세로로 비켜(shifted) 그리고 · 십자선 배지가 덮는 자리의 가격 눈금 숫자는 숨긴다(배지 우선) · CH._geom.crosshairBadge 로 실측 노출",
+          "_avoid.push({l: panM.x + panM.w + 4, r: panM.x + panM.w + 4 + _pbw, t: _badgeYc - 8.5, b: _badgeYc + 8.5});" in src
+          and "_avoid.push({l: panM.x + panM.w, r: panM.x + panM.w + CHART_AXIS_TEXT_DX + _lw, t: _axisYs[i] - 11, b: _axisYs[i] + 3});" in src
+          and "if (_hxBadge){   // #6192·#6197: 십자선 배지가 덮는 자리의 눈금 숫자는 숨긴다" in src
+          and "CH._geom.crosshairBadge = _hxBadge ? Object.assign({hoverY: Math.round(CH.my), chg: _hxChg}, _hxBadge) : null;" in src,
+          "")
+    check("#6192·#6197 정적 — 배지 글자·테두리 색은 기존 등락 색 규칙 유지(상승 로즈 · 하락 블루그레이 · 등락 없음 회색) · 원클릭 차트 주문 모드 플로팅 라벨(#chartOneClickTip, 커서 위 14px 가로 가운데)은 그대로 두어 충돌 없음",
+          "col: (chgPct == null ? \"#b9c4d1\" : (chgPct >= 0 ? \"#d4909c\" : \"#9db2c8\"))," in src
+          and "border: (chgPct == null ? \"#43566d\" : (chgPct >= 0 ? \"#6b3f47\" : \"#3d5068\"))};" in src
+          and "const top = Math.max(26, Number(cy) - 14);" in _read("chart_order_lines.py"),
+          "")
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -6033,6 +6066,7 @@ def main():
     t_oneclick_chart_order_5942()
     t_fill_marker_gap_nxt_5853()
     t_fills_pnl_col_width_6094()
+    t_crosshair_axis_badge_6192()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
