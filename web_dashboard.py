@@ -15420,13 +15420,24 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #5553·#5566 att 971 타점 차트 지표선 표시/해제 칩 — 조건식이 쓰는 지표 라인별 ON/OFF (선이 없으면 숨김) */
 .ce-chart-lines{display:flex;align-items:center;flex-wrap:wrap;gap:3px 4px;padding:2px 10px 3px;border-top:1px solid #1a222c;background:#0d1218;flex:0 0 auto;min-width:0}
 .ce-chart-lines[hidden]{display:none!important}
-.ce-chart-line{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:3px;background:#0f1318;color:#c3cad4;font-size:10.5px;line-height:1.55;padding:0 5px;cursor:pointer;white-space:nowrap}
+.ce-chart-line{display:inline-flex;align-items:center;gap:4px;width:auto;height:auto;border:1px solid var(--line2);border-radius:3px;background:#0f1318;color:#c3cad4;font-size:10.5px;line-height:1.55;padding:0 5px;cursor:pointer;white-space:nowrap}
 .ce-chart-line i{display:inline-block;width:10px;height:0;border-top:2px solid currentColor;flex:0 0 auto}
 .ce-chart-line.dash i{border-top-style:dashed}
 .ce-chart-line.dot i{border-top-style:dotted}
 .ce-chart-line:hover{border-color:#4a5f78;color:#fff}
 .ce-chart-line.off{opacity:.38;text-decoration:line-through}
 .ce-chart-line:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
+/* #6416 타점 차트 지표선 속성(굵기·모양·색) — 칩 옆 설정 버튼 · 라인별 설정 팝오버 */
+.ce-chart-line-item{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}
+.ce-chart-line-cfg{display:inline-flex;align-items:center;justify-content:center;height:17px;padding:0 4px;border:1px solid var(--line2);border-radius:3px;background:#0f1318;color:#8fa1b5;font-size:10.5px;line-height:1;cursor:pointer}
+.ce-chart-line-cfg:hover,.ce-chart-line-cfg[aria-expanded="true"]{border-color:#4a5f78;color:#fff}
+.ce-chart-line-cfg:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
+.ce-line-pop{position:fixed;z-index:1200;display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid #35506e;border-radius:6px;background:#10161e;color:#cbd5e1;font-size:11px;box-shadow:0 6px 18px rgba(0,0,0,.5);white-space:nowrap}
+.ce-line-pop[hidden]{display:none!important}
+.ce-line-pop-name{color:#dbe7f5;font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.ce-line-pop label{display:inline-flex;align-items:center;gap:3px;color:#9fb4cc}
+.ce-line-pop select,.ce-line-pop input[type=color]{height:20px;border:1px solid #2c3948;border-radius:3px;background:#0d1218;color:#dbe7f5;font-size:11px;padding:0 2px}
+.ce-line-pop input[type=color]{width:26px;padding:0;cursor:pointer}
 .ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(640px,calc(100% - 16px));max-height:calc(100% - 16px);padding:3px 8px;font-size:10.5px;color:#8b929b;border:1px solid #35506e;border-radius:6px;background:rgba(20,24,29,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none}
 .ce-chart-hover b{color:#cbd5e1}
 .ce-chart-hover .row{display:block}
@@ -24681,10 +24692,18 @@ function drawSimChart(cv, box, S){
     const _bdg = _badgeOnS ? chartPriceBadge(g, _lb.c, _by, PL + plotW, PR, _upS, 10.5) : null;
     S._priceBadge = _bdg ? Object.assign({y: _badgeYcS, up: _upS}, _bdg) : null;
   }
+  /* #6416 타점 차트 지표선 속성(굵기 1~4px·모양·색) — S.lineStyles 라인 이름별 사용자 설정이 있으면 기본값 대신 적용 */
+  const _lineSty = (S.lineStyles && typeof S.lineStyles === "object") ? S.lineStyles : null;
+  const _drawnStyles = [];
   _visLines.forEach(l => {
-    g.save(); g.strokeStyle = l.color; g.lineWidth = 1.1; g.globalAlpha = 0.9;
-    if (l.style === "dash") g.setLineDash([4, 3]);
-    if (l.style === "dot") g.setLineDash([1.5, 2.5]);
+    const _ov = _lineSty ? _lineSty[l.name] : null;
+    const _w = _ov ? Math.max(1, Math.min(4, Math.round(Number(_ov.w) || 1))) : 1;
+    const _dash = _ov ? (_ov.dash === "dashed" ? "dash" : (_ov.dash === "dotted" ? "dot" : "solid")) : l.style;
+    const _col = (_ov && /^#[0-9a-fA-F]{6}$/.test(String(_ov.color || ""))) ? _ov.color : l.color;
+    _drawnStyles.push({name: l.name, w: _w, style: _dash === "dash" ? "dashed" : (_dash === "dot" ? "dotted" : "solid"), color: _col});
+    g.save(); g.strokeStyle = _col; g.lineWidth = _w; g.globalAlpha = 0.9;
+    if (_dash === "dash") g.setLineDash(_w > 1 ? [6, 4] : [4, 3]);
+    if (_dash === "dot") g.setLineDash(_w > 1 ? [2, 3] : [1.5, 2.5]);
     g.beginPath(); let started = false;
     (l.values || []).slice(vs, vs + N).forEach((v, i) => { if (v == null || !isFinite(v)){ started = false; return; } const x = X(i), y = isRsiLine(l) ? (PT + plotH - (v / 100) * plotH) : Y(v); if (!started){ g.moveTo(x, y); started = true; } else g.lineTo(x, y); });
     g.stroke(); g.restore();
@@ -24863,6 +24882,7 @@ function drawSimChart(cv, box, S){
   S._geom = {W, H, PL, PR, PT, plotW, plotH, slot, bw, minCount, N, vs, X, Y, yTop, yBot,
              bodyGeom: _simBodyGeom, dpr: _dprS, priceTicks: _simTicks, priceTickLabels: _simTickLabels, priceBadge: S._priceBadge};
   S._geom.linesShown = _visLines.map(l => l.name);   // #5553·#5566 att 971 — ON 상태로 그린 지표선 이름 (검사·디버그용)
+  S._geom.linesStyle = _drawnStyles;                  // #6416 — 그린 지표선에 적용된 굵기·모양·색 (검사·디버그용)
   if (S.oxPanel !== false){ try{ paintOxPanel((S.hover != null && r.bars[S.hover]) ? r.bars[S.hover] : r.bars[r.bars.length - 1]); }catch(e){} }
   // ---- 하단 거래대금 막대 (양봉 붉은 / 음봉 푸른 · 100억 기준선)
   const volTop = PT + plotH + 6;
@@ -25323,14 +25343,128 @@ function ceLineChipLabel(name){
 function cePaintChartLines(){
   const host = $("ceChartLines"); if (!host) return;
   const lines = (CECH.sim && Array.isArray(CECH.sim.lines)) ? CECH.sim.lines.filter(l => l && l.name) : [];
-  if (!lines.length){ host.hidden = true; host.innerHTML = ""; return; }
+  if (!lines.length){ host.hidden = true; host.innerHTML = ""; try { ceLinePopClose(); } catch(e){} return; }
   const off = ceLinesOffSet();
   host.hidden = false;
   host.innerHTML = lines.map(l => {
     const isOff = off.has(l.name);
-    const st = l.style === "dash" ? " dash" : (l.style === "dot" ? " dot" : "");
-    return `<button type="button" class="ce-chart-line${st}${isOff ? " off" : ""}" data-celine="${esc(l.name)}" aria-pressed="${isOff ? "false" : "true"}" title="${esc(l.name)} 선 ${isOff ? "표시" : "숨김"} — 누르면 바로 켜고 끕니다"><i style="color:${esc(l.color || "#9fb4cc")}"></i>${esc(ceLineChipLabel(l.name))}</button>`;
+    const st = ceLineStyleGet(l.name);          // #6416 굵기·모양·색 (사용자 설정 우선·기본값 대체)
+    const stc = st.dash === "dashed" ? " dash" : (st.dash === "dotted" ? " dot" : "");
+    return `<span class="ce-chart-line-item"><button type="button" class="ce-chart-line${stc}${isOff ? " off" : ""}" data-celine="${esc(l.name)}" aria-pressed="${isOff ? "false" : "true"}" title="${esc(l.name)} 선 ${isOff ? "표시" : "숨김"} — 누르면 바로 켜고 끕니다"><i style="color:${esc(st.color)};border-top-width:${st.w}px"></i>${esc(ceLineChipLabel(l.name))}</button><button type="button" class="ce-chart-line-cfg" data-celine-cfg="${esc(l.name)}" title="${esc(l.name)} 속성 — 굵기·모양·색" aria-label="${esc(l.name)} 속성" aria-expanded="${CE_LSTYLE.popName === l.name ? "true" : "false"}">⋯</button></span>`;
   }).join("");
+  try { ceLinePopPlace(); } catch(e){}
+}
+/* #6416 타점 차트 지표선 속성(굵기 1~4px · 모양 실선/파선/점선 · 색) — 라인 이름별 설정을 localStorage kisDashCeLineStyle 에 저장(새로고침 유지) */
+const CE_LSTYLE = {key: "kisDashCeLineStyle", map: null, popName: null};
+function ceLineStyleMap(){
+  if (CE_LSTYLE.map) return CE_LSTYLE.map;
+  let m = {};
+  try { m = JSON.parse(localStorage.getItem(CE_LSTYLE.key) || "{}") || {}; } catch(e){ m = {}; }
+  if (!m || typeof m !== "object" || Array.isArray(m)) m = {};
+  CE_LSTYLE.map = m;
+  return m;
+}
+function ceLineStyleSave(){ try { localStorage.setItem(CE_LSTYLE.key, JSON.stringify(ceLineStyleMap())); } catch(e){} }
+function ceLineStyleGet(name){
+  const lines = (CECH.sim && Array.isArray(CECH.sim.lines)) ? CECH.sim.lines : [];
+  const l = lines.find(x => x && x.name === name) || {name: name, style: "solid", color: "#9fb4cc"};
+  const ov = ceLineStyleMap()[name] || {};
+  const dash = (ov.dash === "solid" || ov.dash === "dashed" || ov.dash === "dotted") ? ov.dash
+    : (l.style === "dash" ? "dashed" : (l.style === "dot" ? "dotted" : "solid"));
+  const w = Math.max(1, Math.min(4, Math.round(Number(ov.w) || 1)));
+  const color = /^#[0-9a-fA-F]{6}$/.test(String(ov.color || "")) ? ov.color
+    : (/^#[0-9a-fA-F]{6}$/.test(String(l.color || "")) ? l.color : "#9fb4cc");
+  return {w: w, dash: dash, color: color};
+}
+function ceLineStyleSet(name, patch){
+  const nm = String(name || ""); if (!nm) return;
+  const cur = ceLineStyleGet(nm);
+  if (patch && patch.w != null) cur.w = Math.max(1, Math.min(4, Math.round(Number(patch.w) || 1)));
+  if (patch && (patch.dash === "solid" || patch.dash === "dashed" || patch.dash === "dotted")) cur.dash = patch.dash;
+  if (patch && /^#[0-9a-fA-F]{6}$/.test(String(patch.color || ""))) cur.color = patch.color;
+  ceLineStyleMap()[nm] = {w: cur.w, dash: cur.dash, color: cur.color};
+  ceLineStyleSave();
+  CECH.lineStyles = ceLineStyleMap();
+  try { cePaintChartLines(); } catch(e){}
+  try { drawCeChart(); } catch(e){}
+  ceLinePopFill(nm);
+}
+function ceLineStyleReset(name){
+  const nm = String(name || ""); if (!nm) return;
+  delete ceLineStyleMap()[nm];
+  ceLineStyleSave();
+  CECH.lineStyles = ceLineStyleMap();
+  try { cePaintChartLines(); } catch(e){}
+  try { drawCeChart(); } catch(e){}
+  ceLinePopFill(nm);
+}
+function ceLinePopEl(){
+  let p = document.getElementById("ceLinePop");
+  if (p) return p;
+  p = document.createElement("div");
+  p.id = "ceLinePop"; p.className = "ce-line-pop"; p.hidden = true;
+  p.innerHTML = `<span class="ce-line-pop-name" id="ceLinePopName"></span>`
+    + `<label>굵기 <select id="ceLinePopW" aria-label="선 굵기"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select></label>`
+    + `<label>모양 <select id="ceLinePopDash" aria-label="선 모양"><option value="solid">실선</option><option value="dashed">파선</option><option value="dotted">점선</option></select></label>`
+    + `<label>색 <input type="color" id="ceLinePopColor" aria-label="선 색상"></label>`
+    + `<button type="button" class="btn ghost xs" id="ceLinePopReset" title="기본 속성으로 되돌리기">초기화</button>`;
+  document.body.appendChild(p);
+  p.addEventListener("change", ev => {
+    const nm = CE_LSTYLE.popName; const t = ev.target; if (!nm || !t) return;
+    if (t.id === "ceLinePopW") ceLineStyleSet(nm, {w: t.value});
+    else if (t.id === "ceLinePopDash") ceLineStyleSet(nm, {dash: t.value});
+    else if (t.id === "ceLinePopColor") ceLineStyleSet(nm, {color: t.value});
+  });
+  p.addEventListener("input", ev => {
+    const nm = CE_LSTYLE.popName; const t = ev.target; if (!nm || !t) return;
+    if (t.id === "ceLinePopColor") ceLineStyleSet(nm, {color: t.value});
+  });
+  p.addEventListener("click", ev => {
+    const nm = CE_LSTYLE.popName;
+    if (nm && ev.target && ev.target.id === "ceLinePopReset") ceLineStyleReset(nm);
+  });
+  document.addEventListener("pointerdown", ev => {
+    if (p.hidden) return;
+    if (p.contains(ev.target)) return;
+    if (ev.target && ev.target.closest && ev.target.closest("[data-celine-cfg]")) return;
+    ceLinePopClose();
+  }, true);
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !p.hidden) ceLinePopClose(); });
+  return p;
+}
+function ceLinePopFill(name){
+  const p = document.getElementById("ceLinePop"); if (!p || p.hidden) return;
+  const nm = name || CE_LSTYLE.popName; if (!nm) return;
+  const st = ceLineStyleGet(nm);
+  const elN = document.getElementById("ceLinePopName"); if (elN) elN.textContent = ceLineChipLabel(nm);
+  const elW = document.getElementById("ceLinePopW"); if (elW) elW.value = String(st.w);
+  const elD = document.getElementById("ceLinePopDash"); if (elD) elD.value = st.dash;
+  const elC = document.getElementById("ceLinePopColor"); if (elC) elC.value = st.color;
+}
+function ceLinePopPlace(){
+  const p = document.getElementById("ceLinePop"); if (!p || p.hidden || !CE_LSTYLE.popName) return;
+  const btn = Array.from(document.querySelectorAll("#ceChartLines [data-celine-cfg]")).find(b => b.dataset.celineCfg === CE_LSTYLE.popName);
+  if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  const pw = p.offsetWidth || 320, ph = p.offsetHeight || 32;
+  p.style.left = Math.round(Math.min(Math.max(6, r.left - 150), Math.max(6, innerWidth - pw - 8))) + "px";
+  const top = r.bottom + 4;
+  p.style.top = Math.round((top + ph > innerHeight - 6) ? Math.max(6, r.top - ph - 4) : top) + "px";
+}
+function ceLinePopClose(){
+  const p = document.getElementById("ceLinePop");
+  if (p) p.hidden = true;
+  CE_LSTYLE.popName = null;
+  document.querySelectorAll("#ceChartLines [data-celine-cfg][aria-expanded='true']").forEach(b => b.setAttribute("aria-expanded", "false"));
+}
+function ceLinePopToggle(name){
+  const p = ceLinePopEl();
+  if (!p.hidden && CE_LSTYLE.popName === name){ ceLinePopClose(); return; }
+  CE_LSTYLE.popName = String(name || "");
+  p.hidden = false;
+  ceLinePopFill();
+  ceLinePopPlace();
+  document.querySelectorAll("#ceChartLines [data-celine-cfg]").forEach(b => b.setAttribute("aria-expanded", b.dataset.celineCfg === CE_LSTYLE.popName ? "true" : "false"));
 }
 function ceToggleChartLine(name){
   const nm = String(name || ""); if (!nm) return;
@@ -25345,6 +25479,7 @@ function drawCeChart(){
   const cv = $("ceChart"), box = $("ceChartBox"); if (!cv || !box) return;
   if (!box.clientWidth || !box.clientHeight) return;   // 숨김 상태에서는 그리지 않는다 (보이는 순간 다시 그림)
   CECH.linesOff = ceLinesOffSet();
+  CECH.lineStyles = ceLineStyleMap();   // #6416 지표선 굵기·모양·색 설정
   drawSimChart(cv, box, CECH);
 }
 /* #6531 타점 차트 확대 — 위 3열은 각자 세로 스크롤하고, 아래 타점 차트가 남는 높이를 채운다.
@@ -25481,8 +25616,11 @@ function ceScheduleChart(ms){
   });
   if ($("ceChartRefresh")) $("ceChartRefresh").onclick = () => { ceScheduleChart(0); ceScheduleExamples(0); };
   if ($("ceChartLines")) $("ceChartLines").addEventListener("click", ev => {
+    const cfg = ev.target && ev.target.closest ? ev.target.closest("[data-celine-cfg]") : null;
+    if (cfg){ ceLinePopToggle(cfg.dataset.celineCfg); return; }
     const b = ev.target && ev.target.closest ? ev.target.closest("[data-celine]") : null;
     if (!b) return;
+    if (CE_LSTYLE.popName === b.dataset.celine) ceLinePopClose();
     ceToggleChartLine(b.dataset.celine);
   });
   if ($("ceMatchPrev")) $("ceMatchPrev").onclick = () => ceGoMatch(-1);
