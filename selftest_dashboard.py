@@ -212,9 +212,14 @@ def t1_화면():
           and ".ob-wrap:not(.ob-idle) #obBids{position:relative}" in html
           and ".ob-wrap:not(.ob-idle) #obBids::before{content:\"\";position:absolute;left:0;right:0;top:-1px;height:2px;background:#5a7596;z-index:2;pointer-events:none}" in html
           and 'id="ordSubmit"' in html and 'id="btnOrdSwap"' in html)
-    check("좌측 관심종목 스윙/단타 분리 UI (탭 없이 한 목록 · 종목명 검색 추가 · #7095 입력창 항상 보임·버튼 삭제)",
-          all(k in html for k in ("관심종목", "스윙", "단타", "scalpList", "wlQuery",
+    _wl_panel = html.split('<aside class="col-left panel">', 1)[1].split('id="leftSplitter"', 1)[0] if '<aside class="col-left panel">' in html else ""
+    check("#5360 좌측 관심종목 통합 목록 UI (스윙/단타 분리 섹션·필터 칩 없음 · N / 40 슬롯 · 종목명 검색 추가 · #7095 입력창 항상 보임·버튼 삭제)",
+          all(k in html for k in ("관심종목", "wlBox", "wlSlots", "leftList", "wlQuery",
                                   "wl-results", "symbol_search"))
+          and 'id="wlSlots"' in _wl_panel and 'id="wlBox"' in _wl_panel
+          and "스윙" not in _wl_panel and "단타" not in _wl_panel
+          and 'id="swingBox"' not in html and 'id="scalpBox"' not in html and 'id="scalpList"' not in html
+          and 'id="btnClearSwing"' not in html and 'id="btnClearScalp"' not in html and 'id="btnAddScalp"' not in html
           and '<div class="wl-search" id="wlSearch">' in html
           and 'id="btnAddSym"' not in html and 'id="btnWlClose"' not in html and 'id="wlSub"' not in html) 
     check("실전 모드 UI(모드 탭·경고·확인)", all(k in html for k in ("실전 매매", 'data-mode="real"', "realWarn", "confirmReal")))

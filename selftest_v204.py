@@ -6929,10 +6929,9 @@ def t_ux_upgrade():
         final_ui = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             showPage('main'); await wait(100);
-            const scalpBtn = document.getElementById('btnAddScalp');
-            const scalpInHead = !!(scalpBtn && scalpBtn.closest('#scalpBox .left-box-head'));
-            if (scalpBtn) scalpBtn.click(); await wait(120);
-            const wsOpen = (() => { const s = document.getElementById('wlSearch'), q = document.getElementById('wlQuery'); return !!(s && !s.hidden && q && q.getBoundingClientRect().height > 0); })();
+            const splitGone = !document.getElementById('btnAddScalp') && !document.getElementById('scalpBox') && !document.getElementById('swingBox');
+            const q = document.getElementById('wlQuery');
+            const wsOpen = !!(q && q.getBoundingClientRect().height > 0);
             const wsStrategy = (typeof WLS !== 'undefined') ? WLS.strategy : '';
             const wsSub = (document.getElementById('wlSub') || {}).textContent || '';
             wlSearchOpen(false);
@@ -6946,12 +6945,13 @@ def t_ux_upgrade():
                           sideBySide: a.right <= b.left + 1, cols: getComputedStyle(stack).gridTemplateColumns,
                           keysCss: getComputedStyle(stack).display};
             showPage('main');
-            return {scalpBtn: !!scalpBtn, scalpInHead, wsOpen, wsStrategy, wsSub, keys};
+            return {splitGone, wsOpen, wsStrategy, wsSub, keys};
         })()""")
-        check("#2935·#2939·#2941-10·#2943 → #7095 단타 영역 헤더에 + 추가 버튼 — 누르면 항상 보이는 검색 입력창이 단타 모드로 포커스되고 추가 시 strategy=scalp 로 등록 · 설명 줄(wlSub) 없음",
-              final_ui["scalpBtn"] and final_ui["scalpInHead"] and final_ui["wsOpen"]
-              and final_ui["wsStrategy"] == "scalp" and final_ui["wsSub"] == ""
-              and 'id="btnAddScalp"' in html and 'wlSearchOpen(true, "scalp")' in src
+        check("#5360 관심종목 통합 목록 — 스윙/단타 분리 섹션·단타 + 추가 버튼 제거 · 검색 입력창은 항상 보이고 추가는 통합 목록 기본(swing) · 설명 줄(wlSub) 없음",
+              final_ui["splitGone"] and final_ui["wsOpen"]
+              and final_ui["wsStrategy"] == "swing" and final_ui["wsSub"] == ""
+              and 'id="btnAddScalp"' not in html and 'btnAddScalp' not in src
+              and 'id="wlSlots"' in html and 'id="wlBox"' in html
               and 'const stgy = WLS.strategy || it.strategy || "swing";' in src and "strategy: stgy" in src,
               str(final_ui)[:300])
         check("#2936·#2941-9·#2941-10·#2929 설정 → 계좌 API 키 2열 배치 — 모의 계좌(좌) · 실전 계좌(우) 나란히 같은 줄 · keys-cols grid 2열",
@@ -9457,10 +9457,12 @@ def t_owner_feedback_1223_ui():
         swing_before = [x for x in (w1.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"]
         scalp_before = [x for x in (w1.get("symbols") or []) if x.get("strategy") == "scalp"]
         vol = {'cov': 'marker', 'file': 'selftest_v204.py'}
-        check("#5577·#5580 /api/watchlist held — 보유 OPEN 종목(059270)이 held 로 내려오고 스윙·단타 섹션 개수 표시",
+        check("#5360 /api/watchlist — 보유 OPEN 종목(059270)이 held 로 내려오고 통합 슬롯 카운트(ws_used=고유 코드 수 · ws_slots=40) 내려옴",
               st == 200 and "059270" in held_set and added_scalp is not None
-              and len(swing_before) >= 2 and len(scalp_before) >= 1 and w1.get("held_count") == len(held_set),
-              f"held={sorted(held_set)} swing={len(swing_before)} scalp={len(scalp_before)}")
+              and len(swing_before) >= 2 and len(scalp_before) >= 1 and w1.get("held_count") == len(held_set)
+              and w1.get("ws_slots") == 40
+              and w1.get("ws_used") == len({str(x.get("code") or "").upper() for x in (w1.get("symbols") or [])}),
+              f"held={sorted(held_set)} swing={len(swing_before)} scalp={len(scalp_before)} ws={w1.get('ws_used')}/{w1.get('ws_slots')}")
 
         # --- 전략 상태 백업(25줄 테스트는 저장하지 않지만 화면 상태만 되돌린다)
         sys.path.insert(0, HERE)
@@ -9509,61 +9511,83 @@ def t_owner_feedback_1223_ui():
                   and all(r["pxColor"] == r["chgColor"] for r in rows_c),
                   str(rows_c)[:320])
 
-            # 2) #5577·#5580 전체 삭제 버튼 + 확인창 + 취소 = 무변경
-            btn_info = pg.evaluate("""(() => {
-                const b = document.getElementById('btnClearSwing'), sc = document.getElementById('btnClearScalp');
-                const info = e => e ? {hidden: e.hidden, disabled: e.disabled, text: e.innerText.trim(), title: e.title,
-                                       w: Math.round(e.getBoundingClientRect().width), h: Math.round(e.getBoundingClientRect().height)} : null;
-                return {sw: info(b), sc: info(sc)};
-            })()""")
-            check("#5577·#5595 섹션 헤더 '전체 삭제' 버튼 — 스윙·단타 헤더에 보이고 title 에 섹션 한정·보유 제외 안내(스윙·단타 각자 다른 문구)",
-                  bool(btn_info["sw"]) and bool(btn_info["sc"])
-                  and not btn_info["sw"]["hidden"] and not btn_info["sc"]["hidden"]
-                  and btn_info["sw"]["text"] == "전체 삭제" and btn_info["sc"]["text"] == "전체 삭제"
-                  and btn_info["sw"]["w"] > 20 and btn_info["sw"]["h"] >= 14
-                  and "스윙 관심종목 전체 삭제" in btn_info["sw"]["title"] and "단타 관심종목 전체 삭제" in btn_info["sc"]["title"]
-                  and "보유·자동매매" in btn_info["sw"]["title"] and "보유·자동매매" in btn_info["sc"]["title"],
-                  str(btn_info)[:320])
-
+            # 2) #5360 통합 목록 헤더 — 1개 목록(#wlBox) · N / 40 슬롯 · 전체 삭제 버튼
             st, w_before, _ = jreq("/api/watchlist")
             before_bytes = open(wl_path, "rb").read()
-            n_sw = len([x for x in (w_before.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"])
-            n_keep = len([x for x in (w_before.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"
-                          and str(x.get("code") or "").upper() in held_set])
-            pg.click("#btnClearSwing")
+            uniq_codes = sorted({str(x.get("code") or "").upper() for x in (w_before.get("symbols") or [])})
+            n_all = len(w_before.get("symbols") or [])
+            n_keep = len([x for x in (w_before.get("symbols") or [])
+                          if str(x.get("code") or "").upper() in held_set])
+            n_keep_uniq = len({str(x.get("code") or "").upper() for x in (w_before.get("symbols") or [])
+                               if str(x.get("code") or "").upper() in held_set})
+            btn_info = pg.evaluate("""(() => {
+                const b = document.getElementById('btnClearWl');
+                const slot = document.getElementById('wlSlots');
+                const info = e => e ? {hidden: e.hidden, disabled: e.disabled, text: e.innerText.trim(), title: e.title,
+                                       w: Math.round(e.getBoundingClientRect().width), h: Math.round(e.getBoundingClientRect().height)} : null;
+                return {btn: info(b), slot: slot ? slot.innerText.trim() : null,
+                        boxes: document.querySelectorAll('.left-split .left-box').length,
+                        splitGone: !document.getElementById('swingBox') && !document.getElementById('scalpBox'),
+                        rows: document.querySelectorAll('#leftList .lrow').length};
+            })()""")
+            check("#5360 통합 목록 헤더 — 1개 목록(#wlBox) · 'N / 40 슬롯' 표시 · 전체 삭제 버튼(title 보유·자동매매 제외 안내) · 스윙/단타 섹션 없음",
+                  bool(btn_info["btn"]) and not btn_info["btn"]["hidden"] and btn_info["btn"]["text"] == "전체 삭제"
+                  and btn_info["btn"]["w"] > 20 and btn_info["btn"]["h"] >= 14
+                  and "관심종목 전체 삭제" in btn_info["btn"]["title"] and "보유·자동매매" in btn_info["btn"]["title"]
+                  and btn_info["boxes"] == 1 and btn_info["splitGone"]
+                  and btn_info["slot"] == f"{w_before.get('ws_used')} / {w_before.get('ws_slots')} 슬롯"
+                  and w_before.get("ws_slots") == 40 and w_before.get("ws_used") == len(uniq_codes)
+                  and btn_info["rows"] == len(uniq_codes),
+                  str(btn_info)[:320] + f" ws={w_before.get('ws_used')}/{w_before.get('ws_slots')} uniq={len(uniq_codes)}")
+
+            pg.click("#btnClearWl")
             time.sleep(0.8)
             clear_ui = pg.evaluate("""(() => {
                 const m = document.getElementById('mask');
                 const t = document.getElementById('toast');
-                const b = document.getElementById('btnClearSwing');
+                const b = document.getElementById('btnClearWl');
                 return {maskOn: !!m && m.classList.contains('on'),
                         toast: t ? t.innerText.trim() : '',
                         btnHidden: b ? b.hidden : null,
-                        cntSw: (document.getElementById('cntSwing') || {}).textContent};
+                        slotUsed: (document.getElementById('wlSlotUsed') || {}).textContent};
             })()""")
             st, w_after, _ = jreq("/api/watchlist")
-            after_sw = [x for x in (w_after.get("symbols") or []) if (x.get("strategy") or "swing") != "scalp"]
-            after_sc = [x for x in (w_after.get("symbols") or []) if x.get("strategy") == "scalp"]
-            check("#4784·#4785·#4789 스윙 전체 삭제 — 확인 모달·4줄 안내 없이 클릭 즉시 실행(mask off) · 보유·자동매매 제외 후 스윙 삭제 · 결과 토스트에 삭제·유지 건수 · 삭제 후 버튼 숨김",
+            after_codes = [str(x.get("code") or "").upper() for x in (w_after.get("symbols") or [])]
+            check("#5360 통합 전체 삭제 — 확인 모달·안내 없이 클릭 즉시 실행(mask off) · 보유·자동매매 제외 후 전체(스윙+단타) 삭제 · 결과 토스트에 삭제·유지 건수 · 삭제 후 슬롯/버튼 갱신",
                   clear_ui["maskOn"] is False
-                  and f"스윙 관심종목 {n_sw - n_keep}종목을 삭제했습니다" in clear_ui["toast"]
+                  and f"관심종목 {n_all - n_keep}종목을 삭제했습니다" in clear_ui["toast"]
                   and (f"보유·자동매매 {n_keep}종목은 유지했습니다" in clear_ui["toast"] if n_keep else True)
-                  and len(after_sw) == n_keep and all(str(x.get("code") or "").upper() in held_set for x in after_sw)
-                  and len(after_sc) == len(scalp_before)
+                  and len(after_codes) == n_keep and all(c in held_set for c in after_codes)
                   and (clear_ui["btnHidden"] is True if n_keep == 0 else clear_ui["btnHidden"] is False)
-                  and clear_ui["cntSw"] == str(n_keep), 
-                  str(clear_ui)[:360] + f" after_sw={len(after_sw)} n_keep={n_keep}")
+                  and clear_ui["slotUsed"] == str(n_keep_uniq),
+                  str(clear_ui)[:360] + f" after={len(after_codes)} n_keep={n_keep}")
             _src4789 = open(DASH, encoding="utf-8").read()
-            check("#4784·#4785·#4789 정적 — 스윙/단타 전체 삭제 확인 모달(openWatchlistClearConfirm) 제거 · 클릭 즉시 실행(clearWatchlistSection) + 결과 토스트 · 다른 전체 삭제 버튼도 같은 핸들러",
+            check("#4784·#4785·#4789·#5360 정적 — 전체 삭제 확인 모달(openWatchlistClearConfirm) 제거 · 통합 전체 삭제(#btnClearWl·data-wl-clear=\"all\") 클릭 즉시 실행(clearWatchlistSection) + 결과 토스트",
                   "openWatchlistClearConfirm" not in _src4789 and "function clearWatchlistSection(strategy){" in _src4789
                   and "ask(`${secName} 전체 삭제`" not in _src4789 and "취소하면 아무것도 바뀌지 않습니다" not in _src4789
                   and "이 섹션만 대상으로 합니다" not in _src4789
+                  and 'id="btnClearWl" data-wl-clear="all"' in _src4789
                   and 'document.querySelectorAll("[data-wl-clear]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); clearWatchlistSection(b.dataset.wlClear); }; });' in _src4789,
                   "")
             # 이어지는 서버 clear 테스트를 위해 UI 삭제 직전 파일 상태로 되돌린다
             open(wl_path, "wb").write(before_bytes)
             pg.evaluate("loadWatchlist()")
             time.sleep(0.5)
+
+            # 2b) #5360 통합 전체 삭제(all) 서버 — 보유·자동매매 제외 후 스윙+단타 전체 정리
+            st, clr_all, _ = jreq("/api/watchlist", {"action": "clear", "strategy": "all"})
+            st_get, w_post_all, _ = jreq("/api/watchlist")
+            post_all = [str(x.get("code") or "").upper() for x in (w_post_all.get("symbols") or [])]
+            check("#5360 POST /api/watchlist clear(all) — 스윙·단타 구분 없이 보유·자동매매 059270 만 유지 · 나머지 전체 삭제 · 응답 건수·메시지 일치",
+                  st == 200 and clr_all.get("ok") is True and clr_all.get("strategy") == "all"
+                  and clr_all.get("removed_count") == n_all - n_keep and clr_all.get("kept_count") == n_keep
+                  and clr_all.get("remaining") == n_keep
+                  and len(post_all) == n_keep and all(c in held_set for c in post_all)
+                  and "059270" in str(clr_all.get("kept_symbols"))
+                  and f"관심종목 {n_all - n_keep}종목을 삭제했습니다" in str(clr_all.get("message")),
+                  str(clr_all)[:300])
+            open(wl_path, "wb").write(before_bytes)
+            jreq("/api/watchlist")
 
             # 3) #5577·#5580·#5595~#5599 서버 전체 삭제 — 보유·자동매매 제외, 다른 섹션 보존
             swing_keep = [x for x in swing_before if str(x.get("code") or "").upper() in held_set]
@@ -9593,19 +9617,22 @@ def t_owner_feedback_1223_ui():
                   and jreq("/api/watchlist", {"action": "clear", "strategy": "bogus"})[0] == 400,
                   str(clr2)[:260])
 
-            # UI 반영: 단타 0종목 → 전체 삭제 버튼 숨김·비활성, 스윙 1종목(보유) → 버튼 유지
+            # UI 반영: 통합 목록 — 남은 종목의 슬롯 N·전체 삭제 버튼 상태 갱신
             pg.evaluate("loadWatchlist()")
             time.sleep(0.9)
             post_btn = pg.evaluate("""(() => {
-                const b = document.getElementById('btnClearSwing'), sc = document.getElementById('btnClearScalp');
-                return {sw: b ? {hidden: b.hidden, disabled: b.disabled} : null,
-                        sc: sc ? {hidden: sc.hidden, disabled: sc.disabled} : null,
-                        cntSc: (document.getElementById('cntScalp') || {}).textContent,
-                        cntSw: (document.getElementById('cntSwing') || {}).textContent};
+                const b = document.getElementById('btnClearWl');
+                return {btn: b ? {hidden: b.hidden, disabled: b.disabled} : null,
+                        slotUsed: (document.getElementById('wlSlotUsed') || {}).textContent,
+                        slotMax: (document.getElementById('wlSlotMax') || {}).textContent,
+                        boxes: document.querySelectorAll('.left-split .left-box').length,
+                        rows: document.querySelectorAll('#leftList .lrow').length};
             })()""")
-            check("#5577·#5580·#5595~#5599 0종목 섹션의 전체 삭제 버튼은 숨김·비활성 · 보유 종목이 남은 스윙은 표시 유지",
-                  post_btn["sc"]["hidden"] and post_btn["sc"]["disabled"] and post_btn["cntSc"] == "0"
-                  and not post_btn["sw"]["hidden"] and not post_btn["sw"]["disabled"] and post_btn["cntSw"] == str(len(swing_keep)),
+            _post_codes = {c for c, _ in post2}
+            check("#5360 통합 목록 UI 반영 — 남은 종목(보유 유지분)의 슬롯 N·전체 삭제 버튼 표시 유지 · 1개 목록 · 행 수 = 고유 코드 수",
+                  post_btn["btn"] and not post_btn["btn"]["hidden"] and not post_btn["btn"]["disabled"]
+                  and post_btn["slotUsed"] == str(len(_post_codes)) and post_btn["slotMax"] == "40"
+                  and post_btn["boxes"] == 1 and post_btn["rows"] == len(_post_codes),
                   str(post_btn)[:200])
 
             # 4) #5591~#5593·#5624~#5628 25줄(A~Y) 기본조건 — EZTP 3열 동시 펼침 + 3열 영역 내부 세로 스크롤(1920 · 1280)
@@ -9717,6 +9744,149 @@ def t_owner_feedback_1223_ui():
         except Exception:
             pass
 
+
+
+def t_watchlist_unified_5360_ui():
+    """#5360 관심종목 통합 UI — 스윙/단타 구분 제거 → 1개 통합 목록 + N / 40 슬롯 + 전략/수동 배지."""
+    print("\n[15c] #5360 관심종목 통합 UI — 1개 통합 목록 · N / 40 슬롯 · 전략/수동 배지 · 중복 제거 · 데이터 호환")
+    import tempfile
+    src = open(DASH, encoding="utf-8").read()
+    wl_path = os.path.join(WORK, "run", "watchlist.json")
+    orig_wl = open(wl_path, "rb").read()
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    # 1) 정적 — 통합 목록 마크업 · 스윙/단타 분리 섹션·필터 칩 없음 · 슬롯/배지 로직
+    panel = src[src.index('<aside class="col-left panel">'):src.index('id="leftSplitter"')]
+    check("#5360 정적 — 좌측 관심종목 1개 통합 목록(#wlBox·#leftList) + 'N / 40 슬롯'(#wlSlots) · 스윙/단타 분리 섹션·헤더·필터 칩·탭 없음",
+          'id="wlBox"' in panel and 'id="wlSlots"' in panel and 'id="leftList"' in panel
+          and 'id="swingBox"' not in src and 'id="scalpBox"' not in src and 'id="scalpList"' not in src
+          and 'id="btnClearSwing"' not in src and 'id="btnClearScalp"' not in src and 'id="btnAddScalp"' not in src
+          and 'id="cntSwing"' not in src and 'id="cntScalp"' not in src and 'watchlist_scalp' not in src
+          and "스윙" not in panel and "단타" not in panel
+          and 'setTxt("wlSlotUsed", wlCodes.length);' in src
+          and 'setTxt("wlSlotMax", Number((watchlist && watchlist.ws_slots) || 40) || 40);' in src,
+          "")
+    check("#5360 정적 — 전략/수동 배지 매핑(wlSymbolBadge: pin·manual·legacy → 수동 · source=pool → 전략명, 없으면 그룹명) · 행 배지 DOM(.l-badge-line .wl-badge)",
+          "function wlSymbolBadge(sym){" in src and 'return {kind: "manual", text: "수동", cls: "sb-mn"' in src
+          and 'if (!sym.pin && src === "pool"){' in src and 'return {kind: "strategy", text: nm, cls: gcls' in src
+          and 'const gl = (grp === "scalp") ? "단타" : "스윙";' in src
+          and '<div class="l-badge-line"><span class="sb wl-badge ' in src
+          and "def watchlist_ws_slots(" in src and '"ws_slots": watchlist_ws_slots(doc, settings)' in src
+          and '"ws_used": len(ws_codes)' in src, "")
+    # 2) 슬롯 상한 — strategy_pool.ws_slots 연동(기본 40 · 최대 40)
+    check("#5360 watchlist_ws_slots — strategy_pool.ws_slots 기본 40 · 설정값 연동 · 최대 40 클램프",
+          wd.watchlist_ws_slots({}, {}) == 40
+          and wd.watchlist_ws_slots({"settings": {}}, None) == 40
+          and wd.watchlist_ws_slots({}, {"strategy_pool": {"ws_slots": 24}}) == 24
+          and wd.watchlist_ws_slots({}, {"strategy_pool": {"ws_slots": 99}}) == 40
+          and wd.watchlist_ws_slots({}, {"strategy_pool": {"ws_slots": 0}}) == 1, "")
+    # 3) /api/watchlist payload — ws_slots 연동 + 기존 데이터(legacy·pin·pool) 필드 보존
+    tmpd = tempfile.mkdtemp(prefix="otk_wl5360_")
+    try:
+        wlp = os.path.join(tmpd, "watchlist.json")
+        legacy_doc = {"symbols": [
+            {"code": "000001", "name": "기존종목", "market": "KOSPI", "strategy": "swing"},
+            {"code": "000002", "name": "수동핀", "market": "KOSDAQ", "strategy": "scalp", "pin": True, "source": "manual"},
+            {"code": "000003", "name": "자동승격", "market": "KOSDAQ", "strategy": "scalp", "source": "pool", "pin": False,
+             "strategy_id": "trader_hongingi", "strategy_name": "홍인기", "score": 0.81, "promoted_at": 100.0},
+            {"code": "000003", "name": "자동승격", "market": "KOSDAQ", "strategy": "swing", "pin": True, "source": "manual"}],
+            "settings": {"strategy_pool": {"ws_slots": 32}}, "strategies": []}
+        with open(wlp, "w", encoding="utf-8") as f:
+            json.dump(legacy_doc, f, ensure_ascii=False)
+
+        class _FH:
+            def __init__(self, cfg):
+                self.cfg = cfg
+
+        pl = wd.DashboardHandler._watchlist_payload(_FH({"watchlist": wlp, "data_dir": tmpd}))
+        check("#5360 /api/watchlist — ws_slots 설정값(32) 연동 · ws_used=중복 제거 고유 코드 수(3) · 기존 watchlist.json 필드(pin·source·strategy_name·strategy_id) 무손실 유지",
+              pl.get("ws_slots") == 32 and pl.get("ws_used") == 3 and pl.get("count") == 4
+              and len(pl.get("symbols") or []) == 4
+              and any(s["code"] == "000003" and s.get("strategy_name") == "홍인기" and s.get("strategy_id") == "trader_hongingi"
+                      and s.get("source") == "pool" and s.get("pin") is False for s in pl["symbols"])
+              and any(s["code"] == "000001" and "pin" not in s and "source" not in s for s in pl["symbols"]),
+              str({k: pl.get(k) for k in ("ws_slots", "ws_used", "count")})[:200])
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
+    # 4) 실화면 — 1개 통합 목록 · N / 40 슬롯 · 배지(홍인기 · 단타 · 수동) · 중복 제거
+    from playwright.sync_api import sync_playwright
+    class _PW:
+        def __enter__(self):
+            self.p = sync_playwright().start(); return self.p
+        def __exit__(self, *a):
+            try: self.p.stop()
+            except Exception: pass
+    try:
+        with _PW() as pw:
+            browser = pw.chromium.launch(args=["--no-sandbox"])
+            pg = browser.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(BASE + "/", wait_until="domcontentloaded")
+            pg.wait_for_function("() => typeof watchlist !== 'undefined' && !!(watchlist && watchlist.symbols && watchlist.symbols.length)", timeout=25000)
+            time.sleep(0.5)
+            res = pg.evaluate("""(() => {
+                const oState = state, oWl = watchlist;
+                const syms = [
+                    {code: "111111", name: "수동핀종목", market: "KOSPI", strategy: "swing", pin: true, source: "manual"},
+                    {code: "222222", name: "기존종목", market: "KOSPI", strategy: "swing"},
+                    {code: "333333", name: "홍인기종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false, strategy_id: "trader_hongingi", strategy_name: "홍인기"},
+                    {code: "444444", name: "그룹종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false},
+                    {code: "333333", name: "홍인기종목", market: "KOSDAQ", strategy: "swing", source: "pool", pin: false, strategy_id: "s2", strategy_name: "불개미"},
+                    {code: "555555", name: "겹침종목", market: "KOSDAQ", strategy: "scalp", source: "pool", pin: false, strategy_name: "홍인기"},
+                    {code: "555555", name: "겹침종목", market: "KOSDAQ", strategy: "swing", pin: true, source: "manual"},
+                ];
+                const s = JSON.parse(JSON.stringify(oState));
+                s.plan = {qualified: [], excluded: []}; s.positions = [];
+                watchlist = {ok: true, ws_slots: 32, ws_used: 5, symbols: syms};
+                state = s;
+                renderLeft();
+                const rows = [...document.querySelectorAll('#leftList .lrow')];
+                const codes = rows.map(el => el.dataset.code);
+                const badge = c => { const el = document.querySelector('#leftList .lrow[data-code="' + c + '"] .wl-badge'); return el ? {t: el.textContent, cls: el.className} : null; };
+                const out = {rows: rows.length, codes: codes,
+                    slot: (document.getElementById('wlSlots') || {}).innerText || '',
+                    slotUsed: (document.getElementById('wlSlotUsed') || {}).textContent,
+                    slotMax: (document.getElementById('wlSlotMax') || {}).textContent,
+                    b1: badge("111111"), b2: badge("222222"), b3: badge("333333"), b4: badge("444444"), b5: badge("555555"),
+                    boxes: document.querySelectorAll('.left-split .left-box').length,
+                    filters: document.querySelectorAll('#wlBox [data-wl-filter], #wlBox .subtabs, #wlBox .wl-filter, #wlBox .wl-tab').length,
+                    badgeLines: document.querySelectorAll('#leftList .lrow .l-badge-line .wl-badge').length,
+                    clearBtn: !!document.getElementById('btnClearWl') && !document.getElementById('btnClearWl').hidden};
+                state = oState; watchlist = oWl; renderLeft();
+                return out;
+            })()""")
+            check("#5360 실화면 — 통합 목록 1개(#wlBox) · 중복 코드(333333·555555)는 한 줄로 합침(고유 5줄) · '5 / 32 슬롯'(ws_slots 연동) · 필터 칩/탭 없음 · 전체 삭제 버튼 표시",
+                  res["boxes"] == 1 and res["rows"] == 5 and res["codes"] == ["111111", "222222", "333333", "444444", "555555"]
+                  and res["slot"] == "5 / 32 슬롯" and res["slotUsed"] == "5" and res["slotMax"] == "32"
+                  and res["filters"] == 0 and res["clearBtn"] is True,
+                  str(res)[:320])
+            check("#5360 실화면 — 행 배지: 수동 pin '수동' · legacy(보호) '수동' · 후보 풀 승격 '홍인기'(전략명) · 전략명 없는 승격 '단타'(그룹명) · 풀+pin 겹침은 '수동' 우선",
+                  res["badgeLines"] == 5
+                  and res["b1"] and res["b1"]["t"] == "수동" and "sb-mn" in res["b1"]["cls"]
+                  and res["b2"] and res["b2"]["t"] == "수동" and "sb-mn" in res["b2"]["cls"]
+                  and res["b3"] and res["b3"]["t"] == "홍인기" and "sb-sc" in res["b3"]["cls"]
+                  and res["b4"] and res["b4"]["t"] == "단타" and "sb-sc" in res["b4"]["cls"]
+                  and res["b5"] and res["b5"]["t"] == "수동" and "sb-mn" in res["b5"]["cls"],
+                  str({k: res.get(k) for k in ("b1", "b2", "b3", "b4", "b5")})[:300])
+            res40 = pg.evaluate("""(() => {
+                const oWl = watchlist;
+                watchlist = {symbols: [{code: "111111", name: "수동핀종목", market: "KOSPI", strategy: "swing", pin: true, source: "manual"}]};
+                renderLeft();
+                const out = {slot: (document.getElementById('wlSlots') || {}).innerText || ''};
+                watchlist = oWl; renderLeft();
+                return out;
+            })()""")
+            check("#5360 실화면 — ws_slots 가 없으면 기본 상한 40 · '1 / 40 슬롯'", res40["slot"] == "1 / 40 슬롯", str(res40))
+            check("#5360 통합 UI 화면 점검 중 페이지 오류 0건", not errors, str(errors[:2])[:160])
+            try: pg.close()
+            except Exception: pass
+            try: browser.close()
+            except Exception: pass
+    finally:
+        try:
+            with open(wl_path, "wb") as f: f.write(orig_wl)
+        except Exception: pass
 
 
 def t_download_log_theme_ui():
@@ -13977,6 +14147,7 @@ def main():
         t_ui_1359()
         t_pr30_eztp_preset_menu_ui()
         t_owner_feedback_1223_ui()
+        t_watchlist_unified_5360_ui()
         t_download_log_theme_ui()
         t_staff_access_ui()
         t_pr40_confirm_hover_ui()
