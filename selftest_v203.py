@@ -962,10 +962,11 @@ def t_nightly():
                                    universe_getter=fake_universe, fchart_getter=fake_fchart, today="20261218")
     check("resume — 같은 날 재실행 시 3종목 모두 건너뜀(요청 0회)", res2["skipped"] == 3 and calls["fchart"] == 0
           and res2["resumed_from"] == 3, f"skip={res2['skipped']} fetch={calls['fchart']}")
-    # --- 다른 날은 다시 수집
+    # --- 다른 확정 거래일은 다시 수집 (#5341: 이어받기 키가 실행일이 아니라 확정 거래일이므로 다음 거래일(월)로 확인)
     res3 = dc.collect_nightly_once(tmp, symbols=None, cfg=n, sleep_fn=fake_sleep,
-                                   universe_getter=fake_universe, fchart_getter=fake_fchart, today="20261219")
-    check("다음 날에는 다시 전 종목 수집", res3["done"] == 3 and calls["fchart"] == 6, f"{res3['done']}/{calls['fchart']}")
+                                   universe_getter=fake_universe, fchart_getter=fake_fchart, today="20261221")
+    check("다음 거래일에는 다시 전 종목 수집(#5341 확정 거래일이 바뀌면 이어받기 초기화)", res3["done"] == 3 and calls["fchart"] == 6
+          and res3.get("target_date") == "20261221", f"{res3['done']}/{calls['fchart']} target={res3.get('target_date')}")
 
     # --- NightlyBackupService 스케줄
     svc = dc.NightlyBackupService(tmp, settings_getter=lambda: {"nightly_backup": {"enabled": True, "time": "20:30"}})
