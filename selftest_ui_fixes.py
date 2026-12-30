@@ -7879,7 +7879,7 @@ def t21_tpsl_avg_basis_5571():
           and "function draftRefPrice(d){" in js
           and "note: \"매수평단 \" + n(Math.round(h.avg)) + \"원 기준\"" in js
           and "\"미보유 · 현재가 기준\"" in js and "\"평단가 없음 · 현재가 기준\"" in js
-          and js.count("const ref = draftRefPrice(d);") >= 2
+          and "const ref = draftRefPrice(d);" in js and "if (recalcDraftPct(d)) changed = true;" in js
           and "d.pct = pctFromRef(target, basePx);" in js
           and "const baseSfx = (k === \"tp\" || k === \"sl\")" in js
           and "basisShort" in js and "avgPx" in js,

@@ -280,7 +280,7 @@ const ChartOrderLines = (function(){
     const d = {id: nextDraftId(), code: String(code || "").toUpperCase(), side: s,
                price: Math.max(0, Math.round(Number(price) || 0)),
                qty: Math.max(0, Math.floor(Number(qty) || 0)),
-               kind: s, pct: null, source: "book", needOrder: false};
+               kind: s, pct: null, pctWant: false, source: "book", needOrder: false};
     S.drafts.push(d);
     return d;
   }
@@ -315,12 +315,14 @@ const ChartOrderLines = (function(){
   }
   function saveDrafts(){
     try {
-      const sym = String(S.symbol || chCode() || "").toUpperCase();
+      /* #5781: 저장 대상 종목은 지금 차트 종목(chCode) 우선 — 전종목 전환 중 이전 종목 초안이 새 종목 키에 섞이지 않는다 */
+      const sym = String(chCode() || S.symbol || "").toUpperCase();
       if (!sym){ return; }
       const list = S.drafts.filter(d => String(d.code || "").toUpperCase() === sym).map(d => ({
         side: normSide(d.side), price: Math.round(Number(d.price) || 0), qty: Math.max(0, Math.floor(Number(d.qty) || 0)),
         kind: kindNorm(d.kind, d.side),
         pct: (d.pct != null && isFinite(Number(d.pct))) ? Math.round(Number(d.pct) * 10000) / 10000 : null,
+        pctWant: !!(d.pct != null || d.pctWant),
         source: String(d.source || "book"), needOrder: !!d.needOrder
       })).filter(d => d.price > 0 && d.qty > 0).slice(-40);
       const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */
@@ -344,6 +346,7 @@ const ChartOrderLines = (function(){
       const kind = (o.kind === "tp" || o.kind === "sl" || o.kind === "buy" || o.kind === "sell") ? o.kind : side;
       out.push({id: nextDraftId(), code: symU, side: side, price: price, qty: qty, kind: kind,
                 pct: (o.pct != null && isFinite(Number(o.pct))) ? Number(o.pct) : null,
+                pctWant: !!(o.pctWant || (o.pct != null && isFinite(Number(o.pct)))),
                 source: String(o.source || "book"), needOrder: !!o.needOrder});
     });
     return out;
@@ -482,8 +485,13 @@ const ChartOrderLines = (function(){
   function liveRefPrice(){
     const ri = refInfoNow();
     if (ri) return ri.price;
-    try { const r = (typeof orderRef === "function") ? orderRef() : null;
-          if (r && Number(r.price) > 0) return Number(r.price); } catch(e){}
+    /* #5781: 호가/주문 기준가 폴백은 주문종목(ORD.code)이 지금 차트 종목과 같을 때만 — 다른 종목 가격을 쓰지 않는다 */
+    try {
+      const ordCode = String((typeof ORD !== "undefined" && ORD && ORD.code) || "").toUpperCase();
+      if (ordCode && chCode() && ordCode !== chCode()) return 0;
+      const r = (typeof orderRef === "function") ? orderRef() : null;
+      if (r && Number(r.price) > 0) return Number(r.price);
+    } catch(e){}
     return 0;
   }
   /* #5571·#5572: 익절·손절 기준가 — 보유 중(qty > 0 · 유효 avg_price > 0)이면 매수평단가(avg_price),
@@ -524,31 +532,35 @@ const ChartOrderLines = (function(){
   }
   /* #5571·#5572: 주문선 % 라벨의 기준가 — 익절·손절은 보유 중이면 매수평단, 아니면 현재가(차트 기준가) */
   function draftRefPrice(d){
+    /* #5781: 초안 종목과 지금 차트 종목이 다르면 기준가 없음(0) — 종목 전환 중 이전/다음 종목 가격으로 %를 계산하지 않는다 */
+    const dc = String((d && d.code) || chCode() || "").toUpperCase();
+    const symNow = chCode();
+    if (dc && symNow && dc !== symNow) return 0;
     const k = d ? kindNorm(d.kind, d.side) : "";
-    const ref = liveRefPrice();
     if (k === "tp" || k === "sl"){
-      const b = tpSlBaseInfo(k, (d && d.code) || chCode());
+      const b = tpSlBaseInfo(k, dc);
       if (b.mode === "avg" && b.price > 0) return b.price;
     }
+    const ref = liveRefPrice();
     return (ref > 0) ? ref : curPriceNow();
   }
   function pctFromRef(price, ref){ return ((Number(price) - Number(ref)) / Number(ref)) * 100; }
+  /* #5781: 기준가가 없으면(새 종목 시세 도착 전) %를 숨긴다(null) — 이전 값/이전 종목 기준값을 그대로 두지 않는다 */
   function recalcDraftPct(d){
-    if (!d || d.pct == null) return;
+    if (!d || (d.pct == null && !d.pctWant)) return false;
     const ref = draftRefPrice(d);
-    if (!(ref > 0)) return;
+    if (!(ref > 0)){
+      if (d.pct != null){ d.pct = null; return true; }
+      return false;
+    }
     const np = pctFromRef(d.price, ref);
-    if (isFinite(np)) d.pct = np;
+    if (!isFinite(np)) return false;
+    if (d.pct == null || Math.abs(np - Number(d.pct)) > 1e-6){ d.pct = np; return true; }
+    return false;
   }
   function recalcAllPcts(){
     let changed = false;
-    S.drafts.forEach(d => {
-      if (d.pct == null) return;
-      const ref = draftRefPrice(d);
-      if (!(ref > 0)) return;
-      const np = pctFromRef(d.price, ref);
-      if (isFinite(np) && Math.abs(np - Number(d.pct)) > 1e-6){ d.pct = np; changed = true; }
-    });
+    S.drafts.forEach(d => { if (recalcDraftPct(d)) changed = true; });
     return changed;
   }
   /* #3517·#3532: 가상 연습·모의·실전 수동 주문 즉시 전송 토스트 — 모드 · 종목 · 구분 · 수량 · 가격 */
@@ -2294,6 +2306,9 @@ const ChartOrderLines = (function(){
      익절·손절은 보유 중이면 매수평단가 기준, 미보유·평단가 없음이면 현재가 폴백. */
   function fillQuickOptions(force){
     const bar = D("chartQuickBar"); if (!bar) return;
+    /* #5781: 종목 전환 중(S.symbol 과 차트 종목 불일치)에는 이전 종목 초안·기준가로 %를 계산하거나 저장하지 않는다 */
+    const symNow = chCode();
+    if (S.symbol && symNow && S.symbol !== symNow) return;
     try { syncQuickSide(); } catch(e){}
     const cur = curPriceNow();
     const ri = refInfoNow();
@@ -2385,7 +2400,7 @@ const ChartOrderLines = (function(){
     /* #3870·#5571·#5572: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 기준가는 익절·손절이면
        매수평단가(보유 중), 아니면 현재가. 드래그 재계산과 같은 헬퍼(pctFromRef).
        54,100 기준 매도 +1.0% → 54,600 스냅 → +0.9% · 매수 -1.0% → 53,600 → -0.9% · 평단 20,000 익절 +5.0% → 21,000 → +5.0% */
-    d.pct = pctFromRef(target, basePx);
+    d.pct = pctFromRef(target, basePx); d.pctWant = true;   /* #5781: 기준가가 바뀌면 % 재계산 대상 */
     if (S.symbol !== code) S.symbol = code;
     rebuild();
     const basisMsg = (kind === "tp" || kind === "sl") ? (" · " + base.note) : "";
@@ -2499,7 +2514,6 @@ const ChartOrderLines = (function(){
   function sync(){
     try { syncQuickAcct(); } catch(e){}
     if (typeof CH === "undefined") return;
-    try { fillQuickOptions(false); } catch(e){}
     const el = layer(); if (!el) return;
     if (!CH.data || !CH.data.bars || !CH.data.bars.length){
       if (el.childElementCount) el.innerHTML = "";
@@ -2510,18 +2524,24 @@ const ChartOrderLines = (function(){
     el.style.display = "";
     const sym = chCode();
     if (sym && sym !== S.symbol){
+      /* #5781: 종목 전환 — 이전 종목의 기준가/보유/미체결 캐시를 즉시 버리고 새 종목 상태로 갈아탄다.
+         (기존: fillQuickOptions 가 먼저 돌아 이전 종목 초안을 새 종목 기준가로 재계산·저장해 %가 수십%로 틀어짐) */
       S.symbol = sym;
       try { closeCtx(); } catch(e){}            /* #4153: 종목이 바뀌면 우클릭 미체결 팝업도 닫는다 */
       S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */
+      S.quickSig = "";                          /* #5781: 기준가 서명 초기화 → 새 종목 기준가로 즉시 재계산 */
       /* #4386: 새로고침·차트 재초기화로 이 종목 차트가 다시 열릴 때 localStorage 에 보관해 둔
          매수·매도·익절·손절 주문선(초안·계획선)을 즉시 복원한다.
          #5390: 종목별 맵이라 다른 종목으로 전환해도 그 종목 초안은 보존되고, 돌아오면 그대로 복원된다. */
       S.drafts = restoreDrafts(sym);
+      /* #5781: 저장돼 있던 %는 믿지 않는다 — 새 종목 기준가가 확인되기 전에는 %를 숨기고(null) 기준가 도착 시 재계산 */
+      S.drafts.forEach(d => { if (d.pctWant) d.pct = null; });
       S.pmod = {}; S.pending = []; S.active = ""; S.editing = ""; S.dragging = ""; S.drag = null;
       rebuild();
       S.pendingAt = 0;
       loadPending(true);
     }
+    try { fillQuickOptions(false); } catch(e){}     /* #5781: 종목 전환 처리 뒤 새 종목 기준가로 옵션·% 즉시 갱신 */
     if (S.pendingDrafts.length){
       const now = Date.now();
       S.pendingDrafts = S.pendingDrafts.filter(pd => (now - pd.at) < 15000);

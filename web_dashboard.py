@@ -17992,10 +17992,12 @@ function chartRefQuote(){
     if (typeof OB !== "undefined" && OB && OB.data && OB.data.ref
         && String(OB.code || "").toUpperCase() === sym) push(OB.data.ref);
   } catch(e){}
-  try { if (CH && CH.data && CH.data.ref) push(CH.data.ref); } catch(e){}
+  /* #5781: CH.data 가 다른 종목이면 그 ref·봉을 기준가로 쓰지 않는다(종목 전환 직후 이전 종목 기준가 잔존 방지) */
+  const _chSym = String((CH && CH.data && CH.data.code) || (CH && CH.symbol) || "").toUpperCase();
+  try { if (CH && CH.data && CH.data.ref && _chSym === sym) push(CH.data.ref); } catch(e){}
   // ④ 차트 마지막 봉 종가
   try {
-    const b = (CH && CH.data && CH.data.bars) || [];
+    const b = (_chSym === sym) ? ((CH && CH.data && CH.data.bars) || []) : [];
     if (b.length && Number(b[b.length-1].c) > 0)
       push({price: Number(b[b.length-1].c), source: "chart_close", date: String(b[b.length-1].d || "").slice(0,8), as_of: ""});
   } catch(e){}
