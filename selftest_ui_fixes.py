@@ -5201,9 +5201,10 @@ def t11_ctxmenu_pending_4258():
         pg.evaluate("$('chartBox').scrollIntoView({block: 'center'}); ChartOrderLines._loadPending(true)")
         pg.wait_for_function("ChartOrderLines.pending().length === 1", timeout=10000)
         time.sleep(0.35)
-        edge = pg.evaluate(r"""(() => { const bx = $('chartBox').getBoundingClientRect();
-            return {x: Math.min(bx.right - 2, window.innerWidth - 2), y: Math.min(bx.bottom - 2, window.innerHeight - 2),
-                    bx: {left: bx.left, top: bx.top, right: bx.right, bottom: bx.bottom}, vw: window.innerWidth, vh: window.innerHeight}; })()""")
+        edge = pg.evaluate(r"""(() => { const bx = $('chartBox').getBoundingClientRect(), cv = $('chart').getBoundingClientRect();
+            return {x: Math.min(cv.right - 2, window.innerWidth - 2), y: Math.min(cv.bottom - 2, window.innerHeight - 2),
+                    bx: {left: bx.left, top: bx.top, right: bx.right, bottom: bx.bottom},
+                    cv: {left: cv.left, top: cv.top, right: cv.right, bottom: cv.bottom}, vw: window.innerWidth, vh: window.innerHeight}; })()""")
         pg.mouse.click(edge["x"], edge["y"], button="right")
         try:
             pg.wait_for_function("$('chartCtxMenu').classList.contains('on') && document.querySelectorAll('#chartCtxMenu .col-ctx-row').length === 1", timeout=10000)
@@ -5214,7 +5215,7 @@ def t11_ctxmenu_pending_4258():
             return {open: m.classList.contains('on'), w: r.width, h: r.height, left: r.left, top: r.top, right: r.right, bottom: r.bottom,
                     vw: window.innerWidth, vh: window.innerHeight,
                     rowBtn: !!m.querySelector('[data-ctx="cancel"]')}; })()""")
-        check("#4153·#4155 390px 모바일 · 화면 우측/하단 경계 클램핑 — 팝업이 화면 밖으로 잘리지 않음(left>=8, top>=8, right<=vw-8, bottom<=vh-8, w<=390-16)",
+        check("#4153·#4155 390px 모바일 · 화면 우측/하단 경계 클램핑(#5882 하단 바 제거 후 차트 캔버스 우하단 기준) — 팝업이 화면 밖으로 잘리지 않음(left>=8, top>=8, right<=vw-8, bottom<=vh-8, w<=390-16)",
               mob["open"] and mob["vw"] == 390 and mob["rowBtn"]
               and mob["left"] >= 7.5 and mob["top"] >= 7.5
               and mob["right"] <= mob["vw"] - 7.5 and mob["bottom"] <= mob["vh"] - 7.5
@@ -8308,14 +8309,14 @@ def t22_chart_popout_5579():
             rz = pop.evaluate(r"""(() => ({iw: innerWidth, ih: innerHeight, cvW: Math.round(document.getElementById('chart').getBoundingClientRect().width),
                 cvPw: document.getElementById('chart').width, panelW: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().width),
                 panelH: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().height),
-                footB: Math.round(document.querySelector('.chart-foot').getBoundingClientRect().bottom)}))()""")
+                footGone: !document.querySelector('.chart-foot'), panelB: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().bottom)}))()""")
             pop.set_viewport_size({"width": 1400, "height": 820})
             time.sleep(0.5)
         except Exception as e:  # noqa: BLE001
             rz = {"err": str(e)}
-        check("#5579 팝업 창 크기 변경(1200×700) — ResizeObserver 로 캔버스가 새 폭에 맞춰 다시 그려지고(백킹 스토어 폭 = 표시 폭) 패널이 100vw×100vh(하단 도구줄 화면 끝) 유지",
+        check("#5579 팝업 창 크기 변경(1200×700) — ResizeObserver 로 캔버스가 새 폭에 맞춰 다시 그려지고(백킹 스토어 폭 = 표시 폭) 패널이 100vw×100vh 유지 · 하단 조작 바 없음(#5882)",
               rz.get("iw") == 1200 and rz.get("ih") == 700 and rz.get("cvW") == rz.get("cvPw") and rz.get("cvW", 0) >= 1180
-              and rz.get("panelW") == 1200 and rz.get("panelH") == 700 and rz.get("footB") == 700, str(rz)[:220])
+              and rz.get("panelW") == 1200 and rz.get("panelH") == 700 and rz.get("footGone") and rz.get("panelB") == 700, str(rz)[:220])
         # 주문선 초안 양방향 동기화 (BroadcastChannel + 공유 localStorage)
         pg.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_buy'); s.value='-1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
         try:

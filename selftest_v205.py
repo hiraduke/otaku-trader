@@ -457,10 +457,10 @@ def t_chart_boundary_and_ui():
           and ".ind-legend{flex:1 1 100%;min-width:0;flex-wrap:wrap;overflow:visible" in src
           and ".ind-bar>label,.ind-bar>.sep,.ind-bar>.grow,.ind-bar>.btn{flex:0 0 auto}" in src, "")
     # 하단 겹침
-    check("하단 상태바 1줄 고정 · 중앙 차트 안내 ? 말풍선 접기 · 잔고 여유",
+    check("하단 상태바 1줄 고정 · 차트 하단 조작 바 제거(#5882) · 잔고 여유",
           ".statusbar{height:26px;max-height:26px;" in src
           and "flex-direction:row!important" in src
-          and 'id="chHintTip"' in src and 'id="chHint"' in src and "ch-hint-sr" in src
+          and 'id="chHintTip"' not in src and 'chart-foot' not in src
           and "main{overflow:hidden}" in src, "")
     # 우측 상단 로그
     check("우측 상단 로그 — '실시간 시세 공유 연결'은 한 줄 요약('실시간 시세 연결됨') + 원문은 title 말풍선",
@@ -523,20 +523,17 @@ def t_chart_boundary_and_ui():
           and "table-layout:auto!important" in src
           and "#authSessionsTable td.auth-dev,#staffAllowTable td.staff-dev,#staffPendingTable td.staff-dev{white-space:normal" in src
           and '접속 중</span>' in src and 'title="${esc(s.active ? "접속 중"' in src, "")
-    check("#3310~#3313 범례를 차트 위(당일 종목별 표 아래·차트 바로 위)로 이동 · RSI/미체결 안내 상시 문구 제거 → ? 도움말로만",
+    check("#3310~#3313 범례를 차트 위(당일 종목별 표 아래·차트 바로 위)로 이동 · RSI/미체결 안내 상시 문구 제거",
           'class="chart-legend legend-top"' in src
           and src.index('class="chart-legend legend-top"') < src.index('<div class="chart-box" id="chartBox">')
           and '<span>RSI(14) 위 70 / 아래 30</span>' not in src
           and '타점에 마우스를 올리면 말풍선 · 누르면 체결가 차이·사유·당시 로그</span>' not in src.split('chSource')[0]
-          and 'id="chHintPop"' in src and 'id="chHintTip"' in src
+          and 'id="chHintPop"' not in src and 'id="chHintTip"' not in src
           and '.chart-legend.legend-top{' in src, "")
-    check("#3316·#3317 ? 도움말을 마우스 오버·클릭으로 열고 닫기 · RSI 기준값은 현재 지표 설정값(CH.rsiLevels · 기본 70/30)을 읽어 표시 · 범례 위에 얇은 구분선",
-          "function chHintText(){" in src and "CH.rsiLevels.upper)) || 70" in src and "CH.rsiLevels.lower)) || 30" in src
-          and "tip.onclick = (ev) => { ev.stopPropagation(); CH_HINT.pinned = !CH_HINT.pinned; chHintShow(CH_HINT.pinned); }" in src
-          and "tip.onmouseenter = () => chHintShow(true);" in src
-          and "RSI(${per}) 위 ${up} / 아래 ${lo}" in src
-          and '.chart-legend.legend-top{flex:0 0 auto;padding:2px 6px 2px 8px;border:0;border-top:1px solid var(--line2);margin-top:1px;overflow:visible}' in src
-          and '.ch-help-pop{' in src and "paintChHint" in src, "")
+    check("#3316·#3317 → #5882 차트 ? 도움말은 하단 조작 바와 함께 제거 · 범례 위에 얇은 구분선 유지",
+          "function chHintText(" not in src and "CH_HINT" not in src
+          and ".ch-help-pop{" not in src
+          and '.chart-legend.legend-top{flex:0 0 auto;padding:2px 6px 2px 8px;border:0;border-top:1px solid var(--line2);margin-top:1px;overflow:visible}' in src, "")
 
     # rrAxisTicks 분봉 날짜 경계 — 실제 JS 실행 (노드가 있으면)
     node = None

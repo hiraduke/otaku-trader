@@ -2179,28 +2179,28 @@ def t_ui():
               and "rgba(107,143,184,.22)" in _mainblk and "rgba(107,143,184,.22)" in _simblk
               and "봉 확대" in _mainblk and "봉 확대" in _simblk,
               f"main_stroke={'g.strokeRect(' in _mainblk} sim_stroke={'g.strokeRect(' in _simblk}")
-        # 하단 컨트롤 버튼: + 확대 / - 축소 / ◀ ▶ 이동 / 전체 초기화
-        pg.click("#chZoomIn"); time.sleep(0.25)
+        # #5882 하단 조작 바(+−◀▶전체·표시 구간·? 도움말) 제거 — 같은 조작 함수(확대/축소/이동/전체 초기화)와 헤더 [전체 봉](#chFit)은 유지
+        pg.evaluate("chartZoom(0.8, 0.5)"); time.sleep(0.25)
         c_in = pg.evaluate("CH.view.count")
-        pg.click("#chZoomOut"); time.sleep(0.25)
+        pg.evaluate("chartZoom(1.25, 0.5)"); time.sleep(0.25)
         c_out = pg.evaluate("({count: CH.view.count, start: CH.view.start})")
-        pg.click("#chPanLeft"); time.sleep(0.25)
+        pg.evaluate("chartPan(-1)"); time.sleep(0.25)
         p_l = pg.evaluate("({count: CH.view.count, start: CH.view.start})")
-        pg.click("#chPanRight"); time.sleep(0.25)
+        pg.evaluate("chartPan(1)"); time.sleep(0.25)
         p_r = pg.evaluate("({count: CH.view.count, start: CH.view.start})")
         pg.evaluate("CH.yScale = 2.2; drawChart()")
-        pg.click("#chReset"); time.sleep(0.35)
+        pg.click("#chFit"); time.sleep(0.35)
         zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow, ys: CH.yScale, slot: CH._geom.slot, ratio: CH._geom.bw / CH._geom.slot}))()")
-        check("#2431 차트 하단 컨트롤 버튼 — + 확대(count↓) / - 축소(count↑) / ◀ 과거로 / ▶ 최신으로 / 전체 초기화(#4993~#4994 지표 여유 봉 확보 후 전체 봉·yScale 1·비율 복귀)",
+        check("#2431·#5882 차트 조작 — 확대(count↓) / 축소(count↑) / 과거로 / 최신으로 / 헤더 [전체 봉](#chFit) 초기화(#4993~#4994 지표 여유 봉 확보 후 전체 봉·yScale 1·비율 복귀)",
               c_in < z2["count"] and c_out["count"] > c_in and p_l["start"] < c_out["start"] and p_r["start"] > p_l["start"]
               and zr["count"] == zr["total"] - zr["start"] and 0 < zr["start"] <= 120 and zr["follow"] is True and abs(zr["ys"] - 1.0) < 1e-6
               and abs(zr["ratio"] - z0["ratio"]) < 0.02,
               f"in={c_in} out={c_out} L={p_l} R={p_r} reset={zr}")
-        controls = pg.evaluate("(() => ({btns: ['chZoomIn','chZoomOut','chPanLeft','chPanRight','chReset'].map(id => !!document.getElementById(id)), help: (document.getElementById('chDragHelp')||{}).textContent || ''}))()")
-        check("#2431 드래그 조작 안내를 하단 컨트롤 옆에 표기(오른쪽 드래그 확대 / 왼쪽 드래그 축소) · 버튼 5개",
-              all(controls["btns"]) and "확대" in controls["help"] and "축소" in controls["help"], str(controls))
-        hint = pg.evaluate("document.getElementById('chHint').textContent")
-        check("차트 하단 안내 문구 새 조작에 맞게 동기화", "휠" in hint and "날짜 이동" in hint and "좌클릭 드래그" in hint and "확대" in hint and "축소" in hint, hint[:90])
+        controls = pg.evaluate("(() => ({btns: ['chZoomIn','chZoomOut','chPanLeft','chPanRight','chReset','chDragHelp','chScroll','chRange','chHintTip','chHint'].map(id => !!document.getElementById(id)), bar: !!document.querySelector('.chart-foot'), help: (document.getElementById('chDragHelp')||{}).textContent || ''}))()")
+        check("#5882 메인차트 하단 조작 바 제거 — +−◀▶전체 버튼·드래그 안내·표시 구간 슬라이더·? 도움말 DOM 없음(휠·드래그 조작은 유지)",
+              (not any(controls["btns"])) and (not controls["bar"]) and controls["help"] == "", str(controls))
+        hint = pg.evaluate("({bar: !!(document.getElementById('chHint') || document.getElementById('chartBox').nextElementSibling), fn: (typeof chHintText === 'function') || (typeof paintChHint === 'function')})")
+        check("#5882 차트 하단 안내 문구·? 도움말 스크립트도 하단 바와 함께 제거", (not hint["bar"]) and (not hint["fn"]), str(hint))
 
         # --- 12번 거래대금 기준선 억 단위 입력 즉시 반영 + localStorage 유지
         tr0 = pg.evaluate("CH.opts.trLineValue")
@@ -3135,7 +3135,7 @@ def t_ui():
             const prev = chartBox ? chartBox.nextElementSibling : null;
             return {box: !!box, pop: document.querySelectorAll('.ch-marker-pop').length,
                     hasFn: (typeof window.showMarkerDetail === 'function') || (typeof window.chPickMarker === 'function'),
-                    nextIsFoot: !!(prev && foot && prev === foot),
+                    footGone: (!foot) && (!prev),
                     chH: chartBox ? Math.round(chartBox.getBoundingClientRect().height) : 0};
         })()""")
         cbox = pg.evaluate("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {x: r.left + r.width * 0.5, y: r.top + r.height * 0.5}; })()")
@@ -3147,13 +3147,13 @@ def t_ui():
             const foot = document.querySelector('.toolbar.chart-foot');
             const prev = chartBox ? chartBox.nextElementSibling : null;
             return {box: !!document.getElementById('chMarkerBox'), pop: document.querySelectorAll('.ch-marker-pop').length,
-                    nextIsFoot: !!(prev && foot && prev === foot),
+                    footGone: (!foot) && (!prev),
                     chH: chartBox ? Math.round(chartBox.getBoundingClientRect().height) : 0,
                     bodyRaw: /당시 로그가 남아 있지 않습니다|\\[FILLED\\]|수동 매수 · 수동 매수/.test(document.body.innerText || '')};
         })()""")
-        check("#5829 타점 클릭 하단 Raw 로그 패널 제거 — #chMarkerBox·.ch-marker-pop 없음 · showMarkerDetail/chPickMarker 미정의 · 차트 바로 아래는 하단 컨트롤(패널 자리 없음) · 차트 클릭 후에도 패널·Raw 로그 문구 없음",
-              (not nopanel["box"]) and nopanel["pop"] == 0 and (not nopanel["hasFn"]) and nopanel["nextIsFoot"]
-              and (not nopanel2["box"]) and nopanel2["pop"] == 0 and nopanel2["nextIsFoot"]
+        check("#5829 → #5882 타점 클릭 하단 Raw 로그 패널·하단 조작 바 제거 — #chMarkerBox·.ch-marker-pop·.chart-foot 없음 · showMarkerDetail/chPickMarker 미정의 · 차트 아래 요소 없음 · 차트 클릭 후에도 패널·Raw 로그 문구 없음",
+              (not nopanel["box"]) and nopanel["pop"] == 0 and (not nopanel["hasFn"]) and nopanel["footGone"]
+              and (not nopanel2["box"]) and nopanel2["pop"] == 0 and nopanel2["footGone"]
               and (not nopanel2["bodyRaw"]) and nopanel2["chH"] == nopanel["chH"],
               str({**nopanel, **nopanel2})[:300])
 
@@ -6663,10 +6663,10 @@ def t_ux_upgrade():
         check("#2379 ② 실전 잠금 표시 유지 — 기본 화면 실전 버튼 locked 표시 유지(static HTML) · 실전 전환은 원격 가드가 계속 차단",
               'data-mode="real" class="real locked"' in html
               and "allow_real_nxt" in src)
-        check("#2429·#2430·#2431 차트 조작 — 휠 날짜 이동 유지 · 오른쪽 드래그 박스 확대/왼쪽 드래그 축소 · 하단 +−◀▶전체 버튼 · 드래그 안내",
+        check("#2429·#2430·#2431 → #5882 차트 조작 — 휠 날짜 이동 유지 · 오른쪽 드래그 박스 확대/왼쪽 드래그 축소 · 하단 조작 바(+−◀▶전체·드래그 안내) DOM 제거",
               all(x in src for x in ("chartZoom(", "chartPan(", "chartResetView(", "applyChartDragZoom(", "CH.selBox"))
-              and all(x in html for x in ('id="chZoomIn"', 'id="chZoomOut"', 'id="chPanLeft"', 'id="chPanRight"', 'id="chReset"', 'id="chDragHelp"'))
-              and "휠 = 좌우 날짜 이동" in html and "오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소" in html)
+              and not any(x in html for x in ('id="chZoomIn"', 'id="chZoomOut"', 'id="chPanLeft"', 'id="chPanRight"', 'id="chReset"', 'id="chDragHelp"', 'chart-foot'))
+              and 'id="chFit"' in html)
         # --- (16) #2542 전략 탭 헤더 — 매수·매도 전략 선택 드롭다운 · 카드 [수정] → 전략 탭 이동
         check("#2542 전략 탭 헤더에 전략 선택 드롭다운 배치 — #stratTopbar 안 #strategySubtabs 옆 #stratPick · [매수/매도 · 그룹] 전략명 라벨",
               'id="stratTopbar"' in html and 'id="stratPick"' in html and 'id="stratPickInfo"' in html
@@ -7766,25 +7766,17 @@ def t_ux_upgrade():
               all(x["hasTable"] for x in (sw2["retSwing"], sw2["retScalp"], sw2["retSwing2"], sw2["retAll"], sw2["vtScalp"], sw2["vtSwing"]))
               and sw2["retSwing"]["ck"] is False and sw2["retSwing"]["lineOff"] is True and sw2["retScalp"]["lineOff"] is True
               and sw2["retSwing2"]["ck"] is True and sw2["retSwing2"]["lineOn"] is True, str(sw2)[:300])
-        # --- #3316·#3317 차트 ? 도움말 클릭 열기/닫기 · RSI 기준값 동적 · 범례 위 구분선
+        # --- #3316·#3317 → #5882 차트 ? 도움말은 하단 조작 바와 함께 제거 · 범례 위 구분선 유지
         hint = pg.evaluate("""(() => {
             const tip = document.getElementById('chHintTip'), pop = document.getElementById('chHintPop');
-            if (!tip || !pop) return {missing: true};
-            const before = pop.hidden;
-            tip.click(); const open1 = !pop.hidden; const t1 = pop.textContent; const exp1 = tip.getAttribute('aria-expanded');
-            tip.click(); const closed = pop.hidden; const exp0 = tip.getAttribute('aria-expanded');
-            const o = CH.rsiLevels; CH.rsiLevels = {upper: 65, lower: 35}; paintChHint();
-            const t2 = pop.textContent; CH.rsiLevels = o; paintChHint();
             const lg = document.getElementById('chartLegend');
             const bd = getComputedStyle(lg).borderTopWidth + ' ' + getComputedStyle(lg).borderTopStyle;
-            return {before, open1, closed, t1, t2, exp1, exp0, bd, tag: tip.tagName, popShownOnTitle: pop.textContent.length > 40};
+            return {tip: !!tip, pop: !!pop,
+                    hasFn: (typeof chHintText === 'function') || (typeof paintChHint === 'function') || (typeof window.chHintShow === 'function'),
+                    bar: !!document.querySelector('.chart-foot'), bd};
         })()""")
-        check("#3316·#3317 ? 도움말 버튼 — 클릭하면 열리고 다시 클릭하면 닫힘(aria-expanded 전환) · 문구의 RSI 기준값은 현재 지표 설정값(70/30 → 65/35)을 읽어 표시 · 범례 위 1px 구분선",
-              not hint.get("missing") and hint["before"] is True and hint["open1"] is True and hint["closed"] is True
-              and hint["exp1"] == "true" and hint["exp0"] == "false"
-              and "위 70 / 아래 30" in hint["t1"] and "위 65 / 아래 35" in hint["t2"]
-              and hint["tag"] == "BUTTON" and hint["bd"] == "1px solid"
-              and "function chHintText()" in src and "CH_HINT.pinned" in src, str(hint)[:320])
+        check("#3316·#3317 → #5882 차트 ? 도움말 버튼·팝오버(chHintTip·chHintPop·chHintText/paintChHint) 하단 조작 바와 함께 제거 · 범례 위 1px 구분선 유지",
+              (not hint["tip"]) and (not hint["pop"]) and (not hint["hasFn"]) and (not hint["bar"]) and hint["bd"] == "1px solid", str(hint)[:320])
         # --- #3273 설정 2열 키 카드 — 실전 카드 상단 색 띠·실전 배지 · 표가 카드 폭 안에(가로 넘침 0) · 입력칸 폭 통일
         setu = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));

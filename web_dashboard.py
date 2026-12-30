@@ -10645,8 +10645,6 @@ input::placeholder{color:#4f596a}
 .chart-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center;color:var(--muted);background:#0d1117;z-index:4;font-size:12px}
 .chart-empty[hidden]{display:none}
 .chart-empty b{color:var(--text)}
-.chart-foot{display:flex;gap:5px;align-items:center;padding:6px 5px 3px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;flex:0 0 auto}
-.chart-foot input[type=range]{flex:1;accent-color:var(--accent);height:12px;margin:0}
 .chart-legend{display:flex;gap:9px;flex-wrap:wrap;padding:1px 5px 3px;font-size:10px;color:var(--muted);flex:0 0 auto}
 .chart-legend i{display:inline-block;width:9px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
 
@@ -11695,8 +11693,6 @@ button:disabled{cursor:not-allowed}
   .ch-results{width:min(264px,calc(100vw - 20px))}
   .seg-sel{min-width:0;max-width:100%}
   .rule-addbar{flex-wrap:wrap}
-  .chart-foot{flex-wrap:wrap;row-gap:2px}
-  .chart-foot #chHint{white-space:normal;flex:1 1 100%;overflow-wrap:anywhere;line-height:1.35}
 }
 @media (max-width:560px){
   /* 설정 — 키 입력 행·상태 문구 1열 스택, 왼쪽 여백 제거 */
@@ -11946,11 +11942,6 @@ body.real-mode .topbar{border-bottom-color:var(--amber-line)}
 .strat-row{padding:3px 0;font-size:12px;line-height:1.6}
 .strat-sec{gap:6px}
 .strat-grp-h{margin-top:4px}
-/* (6) 차트 하단 컨트롤 버튼 */
-.ch-ctlgrp{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
-.ch-ctlgrp .btn{min-width:30px;padding:3px 8px;font-size:13px;line-height:1.2}
-.ch-drag-help{font-size:12px;color:var(--muted);white-space:nowrap;padding:2px 7px;border:1px solid var(--line2);border-radius:5px;background:#11161c}
-.chart-foot{flex-wrap:wrap;row-gap:3px}
 /* (7) 표 — 모든 <th> 중앙 정렬 · 짧은 구분/액션 <td> 중앙 정렬 */
 th,table th,.dt th,.dt thead th,.dt th.num{text-align:center}
 .dt td.ctr,.acct-table td.acct-kind,.acct-table td.c-mgr,.acct-table td.c-chk,.pm-table td.bp,.pm-table td.sp{text-align:center}
@@ -12051,7 +12042,6 @@ table.dt.dock-table td.l{text-align:left}
   .topbar1 .tabs{gap:3px}
   .topbar1 .tabs button{padding:4px 5px;font-size:12.5px}
   .srv-ctrls .srv-btn{padding:4px 6px;font-size:12px}
-  .ch-ctlgrp .btn{padding:3px 6px;font-size:12px}
 }
 @media (max-width:480px){
   .topbar.topbar1{padding:5px 8px 6px;row-gap:5px}
@@ -12182,9 +12172,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .statusbar .notice{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .statusbar .sbhint{min-width:0;flex:0 1 auto}
 @media (min-width:1101px){main{overflow:hidden}}
-.ch-hint-sr{position:absolute!important;width:1px;height:1px;padding:0!important;margin:-1px;overflow:hidden!important;clip:rect(0,0,0,0);white-space:nowrap!important;border:0}
-.ch-help-tip{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border:1px solid var(--line2);border-radius:5px;background:#11161c;color:#9db2c8;font-size:12px;cursor:help}
-.chart-foot{gap:4px}
 /* 우측 하단 잔고 — 맨 아랫줄까지 여유 */
 .acct-panel{flex:0 0 auto;padding-bottom:2px}
 .acct2-grid{padding:1px 8px 4px}
@@ -12275,12 +12262,6 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .auth-reason{font-size:10.5px;color:#9aa5b1}
 /* #3310~#3313 범례를 차트 위(지표바 아래·차트 바로 위)로 이동 — 차트 하단 공간 확보 · #3317 위쪽 전략·지표 줄과 얇은 구분선으로 구분 */
 .chart-legend.legend-top{flex:0 0 auto;padding:2px 6px 2px 8px;border:0;border-top:1px solid var(--line2);margin-top:1px;overflow:visible}
-/* #3316 차트 ? 도움말 — 마우스 오버·클릭으로 열고 닫기 (고정 팝오버) */
-.chart-foot{position:relative}
-.ch-help-tip{cursor:pointer;user-select:none}
-.ch-help-tip.on{border-color:#3a6ea8;background:#16283d;color:#dbe9fa}
-.ch-help-pop{position:absolute;right:6px;bottom:28px;z-index:30;max-width:680px;padding:6px 9px;border:1px solid var(--line2);border-radius:6px;background:rgba(13,17,23,.97);color:#cdd6e0;font-size:11.5px;line-height:1.5;box-shadow:0 6px 18px rgba(0,0,0,.5);white-space:normal}
-.ch-help-pop[hidden]{display:none}
 /* ======== 1차(#3209·#3215·#3216·#3217·#3223·#3225·#3231~#3235·#3239~#3252) 화면·차트·하단메뉴 통합 ======== */
 /* #3301~#3304 접속 로그 — 표 머리줄 sticky 고정 · 표 안 우측 수직 스크롤 · 20건 + 더보기 */
 .auth-more-row{display:flex;align-items:center;gap:6px;margin-top:4px;min-height:22px}
@@ -12607,7 +12588,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .order-cols>.ticket .seg button,.seg.mini button{font-size:12px}
 .order-cols>.ticket .calc,.order-cols>.ticket .calc b{font-size:12px}
 .order-cols>.ob-wrap .ob-side-h{font-size:12px}
-.ob-src,.ob-empty,.ob-row .ob-qty,.ob-row .ob-lv,.ch-hint-sr,.ch-scroll-lbl{font-size:12px}
+.ob-src,.ob-empty,.ob-row .ob-qty,.ob-row .ob-lv{font-size:12px}
 .strat-side-toggle button,.strat-vadd,.st-add,.sc-en,.strat-card .sc-en,.sc-mok,.strat-hint,.strat-sec-h .btn,.tbl-filter-now,.tbl-filter-now b,.csf-item{font-size:12px}
 .strat-vmng{width:auto;min-width:52px;padding:0 5px;font-size:12px}
 .order-cols>.ob-wrap .ob-row .ob-lv{font-size:12px}
@@ -13449,23 +13430,6 @@ body.chart-popout .chart-box{flex:1 1 auto!important;min-height:0!important}
         <div class="ch-info ch-info-float" id="chHover" hidden title="끌어서 옮기기 · 더블클릭하면 기본 위치로"><span class="hint">봉에 마우스를 올리면 여기에 표시됩니다</span></div>
         <div class="ch-marker-bubble" id="chMarkerBubble" hidden></div>
         <div class="ch-guide-tip" id="chGuideTip" hidden></div>
-      </div>
-      <div class="toolbar chart-foot">
-        <!-- #2429~#2431: 차트 하단 컨트롤 버튼 — 확대/축소/좌우 이동/전체 초기화 -->
-        <span class="ch-ctlgrp" id="chCtlBtns" role="group" aria-label="차트 조작">
-          <button class="btn ghost xs" id="chZoomIn" title="확대 (+)">+</button>
-          <button class="btn ghost xs" id="chZoomOut" title="축소 (-)">−</button>
-          <button class="btn ghost xs" id="chPanLeft" title="왼쪽(과거)으로 이동">◀</button>
-          <button class="btn ghost xs" id="chPanRight" title="오른쪽(최신)으로 이동">▶</button>
-          <button class="btn ghost xs" id="chReset" title="전체 봉 보기 · 초기화">전체</button>
-        </span>
-        <span class="ch-drag-help" id="chDragHelp" title="영웅문 방식 — 차트 위에서 왼쪽 버튼으로 오른쪽 드래그 = 반투명 박스 구간 확대 / 왼쪽 드래그 = 축소 · 휠 = 좌우 날짜 이동">드래그 → 확대 · ← 축소</span>
-        <span class="ch-scroll-lbl" style="color:var(--dim);white-space:nowrap">표시 구간</span>
-        <input type="range" id="chScroll" min="0" max="0" value="0">
-        <span id="chRange" style="color:#6f7885;font-variant-numeric:tabular-nums;white-space:nowrap"></span>
-        <button type="button" class="ch-help-tip" id="chHintTip" title="차트 조작 도움말" aria-label="차트 조작 도움말" aria-expanded="false">?</button>
-        <div class="ch-help-pop" id="chHintPop" hidden></div>
-        <span class="ch-hint-sr" id="chHint">휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(14) 위 70 / 아래 30 · 타점에 마우스를 올리면 매매 1줄 표시</span>
       </div>
     </section>
 
@@ -19395,7 +19359,6 @@ function openIndCfg(){
         const loV = Math.max(1, Math.min(49, parseInt(($("cfgRsiLo") || {}).value, 10) || 30));
         CH.rsiLevels = {upper: upV, lower: loV};
         try { localStorage.setItem("kisDashRsiLevels", JSON.stringify(CH.rsiLevels)); } catch(e){}
-        try { if (typeof paintChHint === "function") paintChHint(); } catch(e){}
         renderIndLegend();
         CH.series = {};
         if (CH.symbol) loadChart(CH.symbol, true); else drawChart();
@@ -19678,11 +19641,6 @@ if ($("chQuery")){
   });
 }
 $("chFit").onclick = () => { chartResetView(); };
-if ($("chReset")) $("chReset").onclick = () => { chartResetView(); };
-if ($("chZoomIn")) $("chZoomIn").onclick = () => { chartZoom(0.8, 0.5); };
-if ($("chZoomOut")) $("chZoomOut").onclick = () => { chartZoom(1.25, 0.5); };
-if ($("chPanLeft")) $("chPanLeft").onclick = () => { chartPan(-1); };
-if ($("chPanRight")) $("chPanRight").onclick = () => { chartPan(1); };
 document.querySelectorAll("#chTf button[data-tf]").forEach(b=>{
   b.onclick = () => {
     CH.tf = b.dataset.tf;
@@ -20502,12 +20460,6 @@ function drawChart(opt){
   const vs = CH.view.start, vc = CH.view.count;
   const bars = allBars.slice(vs, vs+vc);
   bars.prevDate = (vs > 0 && allBars[vs-1]) ? allBars[vs-1].d : "";
-  const sl = __daily ? null : $("chScroll");
-  if (sl){
-    sl.max = String(Math.max(0, total-vc));
-    if (document.activeElement !== sl) sl.value = String(vs);
-    $("chRange").textContent = `${vc}봉 표시 / 전체 ${total}봉`;
-  }
   const ind = {};
   Object.keys(indFull).forEach(k=>{ ind[k] = (indFull[k]||[]).slice(vs, vs+vc); });
   const _tfNow = CH.tf || (d.tf || "D");
@@ -21960,15 +21912,6 @@ function bindChartTouch(cv, o){
     if (ev.clientX - rect.left >= rect.width - 78){ CH.yScale = 1.0; drawChart(); }
   });
   cv.style.cursor = "crosshair";
-  const sl = $("chScroll");
-  if (sl) sl.addEventListener("input", ()=>{
-    if (!CH.view || !CH.data) return;
-    const maxStart = Math.max(0, CH.data.bars.length - CH.view.count);
-    CH.view.start = Math.min(Number(sl.value), maxStart);
-    { const st = chartViewState(); const ws = chartWarmupStart(CH.data.bars.length, st ? st.minCount : 1); if (ws > 0 && CH.view.start < ws) CH.view.start = Math.min(ws, maxStart); }
-    CH.follow = (CH.view.start >= maxStart);
-    drawChart();
-  });
 
   cv.addEventListener("mousemove", ev=>{
     const d = CH.data; if (!d || !d.bars || !d.bars.length) return;
@@ -27917,41 +27860,6 @@ function setOrdObPct(p){
   return ORDS.obPct;
 }
 renderChStratFilter();
-/* #3316·#3317 차트 ? 도움말 — 마우스 오버·클릭으로 열고 닫기 · RSI 기준값은 현재 지표 설정값(기본 70/30)을 읽어 표시 */
-const CH_HINT = {pinned: false};
-function chHintText(){
-  const up = (CH.rsiLevels && Number(CH.rsiLevels.upper)) || 70;
-  const lo = (CH.rsiLevels && Number(CH.rsiLevels.lower)) || 30;
-  const rsi = (CH.inds || []).find(it => it.type === "rsi");
-  const per = (rsi && Number(rsi.period)) || 14;
-  return `휠 = 좌우 날짜 이동 · 좌클릭 드래그: 오른쪽 = 반투명 박스 구간 확대 / 왼쪽 = 축소 · 우측 가격축 상하 드래그 = 세로 폭 · RSI(${per}) 위 ${up} / 아래 ${lo} · 타점에 마우스를 올리면 매매 1줄 표시`;
-}
-function paintChHint(){
-  const txt = chHintText();
-  const tip = $("chHintTip"), pop = $("chHintPop"), sr = $("chHint");
-  if (tip) tip.title = txt;
-  if (sr) sr.textContent = txt;
-  if (pop) pop.textContent = txt;
-}
-function chHintShow(on){
-  const pop = $("chHintPop"), tip = $("chHintTip");
-  paintChHint();
-  if (pop) pop.hidden = !on;
-  if (tip){ tip.classList.toggle("on", !!on); tip.setAttribute("aria-expanded", on ? "true" : "false"); }
-}
-(function bindChHint(){
-  const tip = $("chHintTip"); if (!tip) return;
-  tip.onmouseenter = () => chHintShow(true);
-  tip.onmouseleave = () => { if (!CH_HINT.pinned) chHintShow(false); };
-  tip.onclick = (ev) => { ev.stopPropagation(); CH_HINT.pinned = !CH_HINT.pinned; chHintShow(CH_HINT.pinned); };
-  document.addEventListener("click", ev => {
-    if (!CH_HINT.pinned) return;
-    const t = ev.target;
-    if (t === tip || (t && t.closest && t.closest("#chHintTip, #chHintPop"))) return;
-    CH_HINT.pinned = false; chHintShow(false);
-  });
-  paintChHint();
-})();
 
 
 /* ================= 전략 편집 1단계 (EZTP 스타일) — 이름·사용 여부·기본 파라미터 조회·수정·저장·초기화·미리보기 ================= */
