@@ -1997,7 +1997,8 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
     else:
         res["status"] = "ok"
         res["message"] = f"{res['symbols_ok']}/{res['symbols_total']}종목 수집 완료"
-    res["cache"] = cache_stats(data_dir)
+    clear_cache_stats(data_dir)                        # #6343: 수집 전 0 통계가 30초 메모에 남아 있어도 수집 직후 최신 COUNT(*)로 갱신
+    res["cache"] = cache_stats(data_dir, force=True)
     return res
 
 
