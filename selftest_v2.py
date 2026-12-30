@@ -2252,12 +2252,12 @@ def unit_exit_2353():
           and wd.normalize_strategy({"id": "swing_sell", "side": "sell", "group": "swing", "supported": False}).get("supported") is True)
     check("#2378-3 데이터 수집 캐시 1m/5m 사이 '/' 구분자 표기",
           "1m/5m ${n(c.minute_rows || 0)} / ${n(c.daily_5m_rows || 0)}" in src)
-    check("#7008·#7014·#7015·#7016 차트 최소 5봉 확대 · 몸통 폭 slot의 60%(58~62%) 정수 픽셀 스냅 · 최대 폭 캡 해제 — 메인·거래대금 공통 bw · 타점차트 bw · mainMinBars/prevMinBars 5",
+    check("#7008·#7014·#7015·#7016 → #6391 차트 최소 5봉 확대 · 몸통 폭 정수 픽셀 스냅(새 칸 75% = 옛 몸통 그대로 · 일봉 패널은 옛 60%) · 최대 폭 캡 해제 — 메인·거래대금 공통 bw · 타점차트 bw · mainMinBars/prevMinBars 5",
           "function mainMinBars(plotW){ return 5; }" in src
           and "function prevMinBars(plotW){ return 5; }" in src
-          and "const bodyDev = chartBodyDevPx(slot, dpr);" in src
+          and "const bodyDev = __daily ? chartBodyDevPx(slot, dpr, CHART_CANDLE_LEGACY_RATIO, CHART_CANDLE_LEGACY_MIN_GAP) : chartBodyDevPx(slot, dpr);" in src
           and "const _bodyDevS = chartBodyDevPx(slot, _dprS);" in src
-          and "const CHART_CANDLE_RATIO = 0.60, CHART_CANDLE_MIN_GAP = 1.0;" in src
+          and "const CHART_CANDLE_RATIO = 0.75, CHART_CANDLE_MIN_GAP = 0.2;" in src
           and "function chartSnapWickX(xCss, dpr){" in src
           and "const CHART_CANDLE_UP = \"#ff4b5c\", CHART_CANDLE_DOWN = \"#3b82f6\";" in src)
     check("#2373·#2374 관심종목 부분 갱신(leftStructSig) · 호스트 이벤트 위임 · 선택 유지",

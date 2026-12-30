@@ -640,8 +640,8 @@ def run_checks(pg):
             import math
             m = s / (10 ** math.floor(math.log10(s)))
             return any(abs(m - x) < 1e-6 for x in (1, 2, 4, 5))
-        check("#7008·#7014·#7015 메인 차트 최대 확대 — 최소 5봉(mainMinBars=5) · 몸통/칸 비율 58~62% · 봉 사이 여백 1.5px 이상 · 최대 폭 캡 해제",
-              rg.get("count") == min(rg.get("total") or 0, 5) == 5 and 0.58 <= r1 <= 0.62 and 0.58 <= r2 <= 0.62
+        check("#7008·#7014·#7015 → #6391 메인 차트 최대 확대 — 최소 5봉(mainMinBars=5) · 몸통/칸 비율 75%(#6391: 옛 60% 칸을 80%로 압축 = 옛 몸통 그대로 · 여백만 절반) · 봉 사이 여백 1.5px 이상 · 최대 폭 캡 해제",
+              rg.get("count") == min(rg.get("total") or 0, 5) == 5 and 0.70 <= r1 <= 0.80 and 0.70 <= r2 <= 0.80
               and (rg.get("slot") or 0) - (rg.get("bw") or 0) >= 1.5,
               f"count={rg.get('count')} bw/slot={r1:.3f} bwp/slot={r2:.3f} slot={rg.get('slot'):.2f} bw={rg.get('bw'):.2f} geom={rg}")
         check("#7010①③ Y눈금 라운드 단위 — 가격·거래대금 눈금 모두 딱 떨어지는 간격(1·2·4·5×10^n) · 거래대금 1,367억 규모는 0·400·800·1,200억",
@@ -677,8 +677,8 @@ def run_checks(pg):
               str(_b5))
         pg.click("#chFit"); time.sleep(0.45)
         zr = pg.evaluate("(() => ({count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow}))()")
-        check("#7008·#7012 → #5882 최소 5봉 확대 → 헤더 '전체 봉'(#chFit) 한 번으로 전체 봉 정상 복귀 · 5봉일 때 몸통 비율 58~62%",
-              z5["count"] == 5 and 0.58 <= z5["ratio"] <= 0.62 and z5["slot"] - z5["bw"] >= 1.5
+        check("#7008·#7012 → #5882 → #6391 최소 5봉 확대 → 헤더 '전체 봉'(#chFit) 한 번으로 전체 봉 정상 복귀 · 5봉일 때 몸통 비율 75%(= 옛 몸통 그대로)",
+              z5["count"] == 5 and 0.70 <= z5["ratio"] <= 0.80 and z5["slot"] - z5["bw"] >= 1.5
               and zr["count"] > 5 and zr["count"] == zr["total"] - zr["start"] and zr["follow"] is True,
               f"z5={z5} reset={zr}")
         pg.evaluate("CH.follow = true; CH.view = null; drawChart();")

@@ -2114,9 +2114,9 @@ def t_ui():
               and z1["count"] < z0["count"] and z1["selBox"] is None
               and z1["start"] >= z0["start"] and z1["start"] + z1["count"] <= z0["start"] + z0["count"],
               f"{z0} → sel={sel} → {z1}")
-        check("#2451(가이드 2) 드래그 확대 시 Y축·봉 두께 재계산 — 봉 수 감소만큼 slot·몸통 커지고 비율(0.58~0.62, 정수 픽셀 반올림 여유 포함) 유지",
-              z1["slot"] > z0["slot"] and z1["bw"] > z0["bw"] and abs(z1["ratio"] - 0.60) <= (0.60 / z1["slot"]) + 0.03
-              and z1["bw"] <= z1["slot"] - 0.9,
+        check("#2451(가이드 2) 드래그 확대 시 Y축·봉 두께 재계산 — 봉 수 감소만큼 slot·몸통 커지고 몸통 비율 0.75(#6391: 옛 0.60 칸의 80% · 정수 픽셀 반올림 여유 포함) 유지",
+              z1["slot"] > z0["slot"] and z1["bw"] > z0["bw"] and abs(z1["ratio"] - 0.75) <= (0.75 / z1["slot"]) + 0.03
+              and z1["bw"] <= z1["slot"] - 0.2,
               f"slot {z0['slot']:.2f}→{z1['slot']:.2f} bw {z0['bw']:.2f}→{z1['bw']:.2f} ratio {z1['ratio']:.3f}")
         # 왼쪽 드래그 = 축소 (#2675·#2676: 드래그 중에도 오른쪽과 같은 반투명 박스 + '축소' 안내)
         x_c = box["x"] + box["w"] * 0.85
@@ -2196,6 +2196,71 @@ def t_ui():
               and zr["count"] == zr["total"] - zr["start"] and 0 < zr["start"] <= 120 and zr["follow"] is True and abs(zr["ys"] - 1.0) < 1e-6
               and abs(zr["ratio"] - z0["ratio"]) < 0.02,
               f"in={c_in} out={c_out} L={p_l} R={p_r} reset={zr}")
+        # --- #6087·#6088·#6090 → #6391 대표님 확인: 캔들 '몸통'은 유지하고 '봉 사이 여백'만 50% 축소 (메인·타점 공용 기준)
+        pg.evaluate("CH.view = null; CH.follow = true; drawChart();")   # 기본 보기(줌 없음)로 되돌린 뒤 측정
+        time.sleep(0.3)
+        sp = pg.evaluate(r"""(() => {
+            const g = CH._geom, total = CH.data.bars.length, d = g.dpr || window.devicePixelRatio || 1;
+            const legacyN = chartLegacyMainBars(g.plotW);
+            const want0 = Math.min(total, chartBarsPerScreen(g.plotW, legacyN, d));
+            const _en = (CH.inds || []).filter(it => it.enabled && indVisibleAt(it, CH.tf || (CH.data.tf || "D")));
+            const warm = Math.min(Math.max(0, total - mainMinBars(g.plotW)), chartWarmupBars(_en));
+            const want = (total - want0 < warm) ? Math.max(Math.min(total, mainMinBars(g.plotW)), total - warm) : want0;
+            // 옛 칸(plotW/legacyN)에서의 옛 몸통·여백 vs 새 칸의 몸통·여백
+            const oldSlot = g.plotW / legacyN;
+            const oldBodyDev = Math.max(1, Math.min(Math.round(oldSlot * d * CHART_CANDLE_LEGACY_RATIO), Math.max(1, Math.floor(oldSlot * d - d * CHART_CANDLE_LEGACY_MIN_GAP))));
+            return {legacyN, want, count: CH.view.count, total, plotW: +g.plotW.toFixed(1), dpr: d,
+                    slot: +g.slot.toFixed(3), bw: +g.bw.toFixed(3), gap: +(g.slot - g.bw).toFixed(3), ratio: +(g.bw / g.slot).toFixed(3),
+                    oldSlot: +oldSlot.toFixed(3), oldBw: +(oldBodyDev / d).toFixed(3), oldGap: +(oldSlot - oldBodyDev / d).toFixed(3),
+                    f840: chartBarsPerScreen(840, 200, 2), f5000: chartBarsPerScreen(5000, 260, 2), f700d1: chartBarsPerScreen(700, 200, 1),
+                    follow: CH.follow};
+        })()""")
+        check("#6391 여백 절반 공용 기준 — 옛 4.2px 칸 200봉 그대로(몸통 2.5px) + 여백만 절반 = 칸 3.35px · 251봉(840px·dpr2) · 넓은 화면 325봉 · 1x(700px) 255봉",
+              abs(sp["f840"] - 251) <= 1 and sp["f5000"] == 325 and sp["f700d1"] == 255, str(sp)[:240])
+        check("#6391 메인 차트 기본 보기 — 몸통 폭은 옛 값 그대로(2.5px) · 봉 사이 여백만 옛 여백의 절반 · 칸 간격 = plotW/봉 수 · 옛(4.2px·200~260봉)보다 많은 봉",
+              sp["count"] == sp["want"] and sp["follow"] is True
+              and (sp["count"] == sp["total"] or sp["count"] > sp["legacyN"])
+              and abs(sp["bw"] - sp["oldBw"]) < 1e-9 and abs(sp["gap"] - sp["oldGap"] / 2) <= 0.05
+              and abs(sp["ratio"] - 0.75) <= (0.75 / sp["slot"]) + 0.03
+              and abs(sp["slot"] - sp["plotW"] / sp["count"]) <= 0.02,
+              f"count {sp['legacyN']}→{sp['count']} slot {sp['oldSlot']}→{sp['slot']} bw {sp['oldBw']}→{sp['bw']} gap {sp['oldGap']}→{sp['gap']} · {str(sp)[:200]}")
+        # 확대(40봉)에서도 몸통은 옛 공식(0.60 × 옛 칸 = 0.75 × 새 칸) 그대로 · 여백만 절반
+        spz = pg.evaluate(r"""(() => {
+            chartSetView(CH.data.bars.length - 40, 40);
+            const g = CH._geom, d = g.dpr || window.devicePixelRatio || 1;
+            const oldSlot = g.slot / 0.8;
+            const oldBodyDev = Math.max(1, Math.min(Math.round(oldSlot * d * CHART_CANDLE_LEGACY_RATIO), Math.max(1, Math.floor(oldSlot * d - d * CHART_CANDLE_LEGACY_MIN_GAP))));
+            const r = {count: CH.view.count, slot: +g.slot.toFixed(3), bw: +g.bw.toFixed(3), gap: +(g.slot - g.bw).toFixed(3),
+                       oldBw: +(oldBodyDev / d).toFixed(3), oldGap: +(oldSlot - oldBodyDev / d).toFixed(3), dpr: d};
+            chartResetView();
+            return r;
+        })()""")
+        check("#6391 확대(40봉)에서도 몸통 폭은 옛 공식 그대로 · 여백만 절반(같은 몸통 px 이 되는 옛 32봉 ↔ 새 40봉)",
+              spz["count"] == 40 and abs(spz["bw"] - spz["oldBw"]) < 1e-9 and abs(spz["gap"] - spz["oldGap"] / 2) <= 0.5,
+              str(spz))
+        # --- #6122 종목 전환 시 표시 봉 수(줌 레벨) 유지
+        pg.evaluate("(() => { const t = CH.data.bars.length; chartSetView(t - 40, 40); })()")
+        time.sleep(0.3)
+        keep0 = pg.evaluate("({sym: CH.symbol, count: CH.view.count, total: CH.data.bars.length})")
+        pg.evaluate("selectSymbol('466100')")
+        pg.wait_for_function("CH.symbol === '466100' && CH.data && CH.data.bars && CH.data.bars.length > 0 && CH._geom", timeout=20000)
+        time.sleep(0.6)
+        keep1 = pg.evaluate("({sym: CH.symbol, count: CH.view.count, start: CH.view.start, total: CH.data.bars.length, follow: CH.follow})")
+        check("#6122 종목 전환(클릭·검색) 후에도 직전에 보던 표시 봉 수(줌) 유지 — 기본 봉수로 초기화 없음 · 최신 봉 우측 정렬",
+              keep0["count"] == 40 and keep1["count"] == 40 and keep1["follow"] is True
+              and keep1["start"] == max(0, keep1["total"] - 40) and keep1["sym"] == "466100", f"{keep0} → {keep1}")
+        shortv = pg.evaluate("(() => ({c: chartCarryView(9999, 12), k: chartCarryView(40, 300), one: chartCarryView(0, 300)}))()")
+        check("#6122 새 종목 봉 수가 보던 봉 수보다 적으면 있는 봉 수만큼 표시(12봉) · 보던 봉 수 유지(40봉) · 0/없음은 최소 1봉",
+              shortv["c"] == {"start": 0, "count": 12, "total": 12}
+              and shortv["k"] == {"start": 260, "count": 40, "total": 300} and shortv["one"]["count"] == 1,
+              str(shortv))
+        pg.evaluate("selectSymbol('059270')")
+        pg.wait_for_function("CH.symbol === '059270' && CH.data && CH.data.bars && CH.data.bars.length > 0", timeout=20000)
+        time.sleep(0.5)
+        keep2 = pg.evaluate("({sym: CH.symbol, count: CH.view.count, total: CH.data.bars.length, follow: CH.follow})")
+        check("#6122 다시 원래 종목으로 돌아와도 보던 봉 수 유지(40봉)",
+              keep2["count"] == 40 and keep2["follow"] is True, str(keep2))
+        pg.evaluate("CH.view = null; CH.follow = true; drawChart();")
         controls = pg.evaluate("(() => ({btns: ['chZoomIn','chZoomOut','chPanLeft','chPanRight','chReset','chDragHelp','chScroll','chRange','chHintTip','chHint'].map(id => !!document.getElementById(id)), bar: !!document.querySelector('.chart-foot'), help: (document.getElementById('chDragHelp')||{}).textContent || ''}))()")
         check("#5882 메인차트 하단 조작 바 제거 — +−◀▶전체 버튼·드래그 안내·표시 구간 슬라이더·? 도움말 DOM 없음(휠·드래그 조작은 유지)",
               (not any(controls["btns"])) and (not controls["bar"]) and controls["help"] == "", str(controls))
@@ -2475,6 +2540,36 @@ def t_ui():
         check("#1776-1 타점차트 우측 가격축 여백 — 현재가+등락률 태그 폭(1,234,567 -4.18%) 이상 확보 · 가격축 숫자와 겹치지 않게 배경 태그",
               pv0["PR"] >= 116 and pv0["plotW"] > 200 and pv0["labelW"] + 8 <= pv0["PR"] and pv0["PR"] == 132,
               f"PR={pv0['PR']} labelW={pv0['labelW']} plotW={pv0['plotW']}")
+        # --- #6087·#6088·#6090 → #6391 타점 차트도 몸통 유지·여백만 절반 (메인 차트와 같은 공용 함수 chartBarsPerScreen) · #6122 종목 전환 시 봉 수 유지
+        sps = pg.evaluate(r"""(() => {
+            const g = RULE._geom, total = (RULE.sim.bars || []).length, d = RULE._geom.dpr || window.devicePixelRatio || 1;
+            const legacyN = Math.max(40, Math.min(240, Math.round((g.W - 70) / CHART_BAR_SLOT_PX)));
+            const oldSlot = g.plotW / Math.min(total, legacyN);
+            const oldBodyDev = Math.max(1, Math.min(Math.round(oldSlot * d * CHART_CANDLE_LEGACY_RATIO), Math.max(1, Math.floor(oldSlot * d - d * CHART_CANDLE_LEGACY_MIN_GAP))));
+            return {want: Math.min(total, Math.max(40, chartBarsPerScreen(g.plotW, legacyN, d))), count: RULE.view.count, total,
+                    plotW: +g.plotW.toFixed(1), slot: +g.slot.toFixed(3), bw: +g.bw.toFixed(3), gap: +(g.slot - g.bw).toFixed(3),
+                    oldBw: +(oldBodyDev / d).toFixed(3), oldGap: +(oldSlot - oldBodyDev / d).toFixed(3), dpr: d};
+        })()""")
+        check("#6391 타점 차트도 같은 공용 기준(chartBarsPerScreen) — 봉 수 = min(전체, 옛 기본 봉 수에서 여백만 절반) · 몸통 px 은 옛 값 그대로 · 여백만 절반 · 간격 = plotW/봉 수",
+              sps["count"] == sps["want"]
+              and abs(sps["bw"] - sps["oldBw"]) < 1e-9 and abs(sps["gap"] - sps["oldGap"] / 2) <= 0.1
+              and abs(sps["slot"] - sps["plotW"] / sps["count"]) <= 0.02, str(sps)[:280])
+        _prev_sel = pg.evaluate("(() => { const s = document.getElementById('prevCode'); return s ? s.value : ''; })()")
+        _other_code = "466100" if _prev_sel != "466100" else "059270"
+        check("#6122 타점 차트 종목 선택기 존재 — 전환 전/수 복원용", bool(_prev_sel), str(_prev_sel))
+        if _prev_sel:
+            pg.evaluate("(() => { const t = RULE.sim.bars.length; RULE.view = {start: t - 60, count: 60, total: t, sim: RULE.sim.code}; RULE.follow = true; drawPrevChart(); })()")
+            pg.select_option("#prevCode", _other_code)
+            pg.wait_for_function("typeof RULE !== 'undefined' && RULE.sim && RULE.sim.code === '" + _other_code + "' && RULE._geom", timeout=25000)
+            time.sleep(0.5)
+            keep_sim = pg.evaluate("({code: RULE.sim.code, count: RULE.view.count, start: RULE.view.start, total: RULE.sim.bars.length, follow: RULE.follow})")
+            check("#6122 타점 차트도 종목 전환 후 보던 봉 수(60봉) 유지 · 최신 봉 우측 정렬(기본 봉수 초기화 없음)",
+                  keep_sim["count"] == 60 and keep_sim["follow"] is True
+                  and keep_sim["start"] == max(0, keep_sim["total"] - 60) and keep_sim["code"] == _other_code,
+                  str(keep_sim))
+            pg.select_option("#prevCode", _prev_sel)
+            pg.wait_for_function("typeof RULE !== 'undefined' && RULE.sim && RULE.sim.code === '" + _prev_sel + "' && RULE._geom", timeout=25000)
+            time.sleep(0.4)
         cx, cy = pv0["rect"]["x"] + pv0["rect"]["w"] * 0.5, pv0["rect"]["y"] + pv0["rect"]["h"] * 0.45
         x_l, x_r = pv0["rect"]["x"] + pv0["PL"] + 12, pv0["rect"]["x"] + pv0["PL"] + pv0["plotW"] - 12
         # 전체 축소 상태로 맞춘 뒤 — 왼쪽 드래그는 더 축소할 수 없으므로 변화·선택박스 잔상 없음 (#2828~#2831·#2862)
@@ -2514,13 +2609,13 @@ def t_ui():
         pg.mouse.move(x_l, cy); pg.mouse.down(); pg.mouse.move(x_l + 8, cy, steps=6); pg.mouse.up(); time.sleep(0.3)
         pv4 = _prev()
         _pr_ratio = (pv4["bw"] / pv4["slot"]) if pv4.get("slot") else 0
-        check("#7008·#7014·#7016 타점차트 좁은 박스 드래그 = 최소 5봉까지 확대 · 몸통/칸 비율 58~62% · 여백 확보 · 차트 유지",
+        check("#7008·#7014·#7016 타점차트 좁은 박스 드래그 = 최소 5봉까지 확대 · 몸통/칸 비율 75%(#6391: 옛 60% 칸을 80%로 압축) · 여백 확보 · 차트 유지",
               _prev_ok(pv4) and pv4["count"] == pv4["minCount"] and pv4["minCount"] == 5
               and 0 <= pv4["start"] <= pv4["total"] - pv4["count"]
-              and 0.58 <= _pr_ratio <= 0.62 and pv4["slot"] - pv4["bw"] >= 1.5,
+              and 0.70 <= _pr_ratio <= 0.80 and pv4["slot"] - pv4["bw"] >= 1.5,
               f"count={pv4['count']} minCount={pv4['minCount']} start={pv4['start']} slot={pv4['slot']:.2f} bw={pv4['bw']:.2f} ratio={_pr_ratio:.3f} · {str(pv4)[:100]}")
-        check("#2379 타점차트 최대 확대 — 몸통/칸 비율 58~62% (거래대금 패널 동일 비율)",
-              0.58 <= _pr_ratio <= 0.62, f"bw/slot={_pr_ratio:.3f} slot={pv4.get('slot'):.2f} bw={pv4.get('bw'):.2f}")
+        check("#2379 타점차트 최대 확대 — 몸통/칸 비율 75% (거래대금 패널 동일 비율)",
+              0.70 <= _pr_ratio <= 0.80, f"bw/slot={_pr_ratio:.3f} slot={pv4.get('slot'):.2f} bw={pv4.get('bw'):.2f}")
         # --- #7090·#7092 타점 차트 5봉 확대 — 현재가 배지 우선(눈금 숨김) · 거래대금 눈금 잘림 없음 · '> 매수' 글자 캔들 겹침 없음
         _sim_fix = pg.evaluate("""(() => {
             const r = RULE.sim, geo = RULE._geom || {}, vs = RULE.view.start, N = RULE.view.count;
@@ -2611,7 +2706,9 @@ def t_ui():
         pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.move(cx - 100, cy, steps=8); pg.mouse.up(); time.sleep(0.3)
         pm1 = _prev()
         check("#866 타점차트 1분봉에서도 드래그 후 차트 유지",
-              _prev_ok(pm1) and pm1["count"] != pm0["count"], f"{pm0['count']} → {pm1['count']} · {str(pm1)[:100]}")
+              # #6087~#6090 → #6391: 기본 칸이 여백 절반만큼 좁아져(몸통 유지) 타점 차트 기본 표시 봉 수가 늘면서 1분봉 240봉은 전체가 한 화면에 들어와 더 축소할 여지가 없다 — 그때는 봉 수 유지·렌더 정상이면 통과
+              _prev_ok(pm1) and (pm1["count"] != pm0["count"] or pm0["count"] >= pm0["total"]),
+              f"{pm0['count']} → {pm1['count']} · {str(pm1)[:100]}")
         pg.click('#prevTfTabs button[data-tf="D"]')
         pg.wait_for_function("RULE.tf === 'D' && RULE.sim && RULE.sim.tf === 'D' && RULE.sim.bars && RULE.sim.bars.length > 0 && RULE._geom", timeout=15000)
         time.sleep(0.4)
