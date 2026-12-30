@@ -1865,28 +1865,25 @@ def t_ui():
             s.fills = [];
             state = s;
             showLogTab("all");
-            const labels = [...document.querySelectorAll("#logModeTabs button")].map(b => b.textContent.trim());
+            const labels = [...document.querySelectorAll("#logModeTabs option")].map(b => b.textContent.trim());
             const out = {};
             for (const m of ["all", "dry", "live", "real"]) {
               showLogMode(m);
               out[m] = [...document.querySelectorAll("#logBox .tl-row")].map(r => ({cls: r.className, dots: r.querySelectorAll(".mb-dot").length, text: r.innerText.replace(/\\s+/g, " ").trim()}));
             }
             const styles = {};
-            [...document.querySelectorAll("#logModeTabs button")].forEach(b => {
-              const old = b.className;
-              b.classList.add("on");
-              const cs = getComputedStyle(b);
-              styles[b.dataset.lm] = {bg: cs.backgroundColor, fg: cs.color};
-              b.className = old;
+            [...document.querySelectorAll("#logModeTabs option")].forEach(o => {
+              const cs = getComputedStyle(o);
+              styles[o.value] = {bg: cs.backgroundColor, fg: cs.color};
             });
             showLogMode(oMode || "all"); showLogTab(oTab || "all");
             state = orig; renderLogs(orig);
             return {labels, out, styles, hasFn: typeof showLogMode === "function"};
         })()""")
-        _ls = {k: [int(x) for x in re.findall(r"\d+", v["bg"])][:3] for k, v in (lmf.get("styles") or {}).items()}
+        _ls = {k: [int(x) for x in re.findall(r"\d+", v["fg"])][:3] for k, v in (lmf.get("styles") or {}).items()}
         _lo = lmf.get("out") or {}
-        check("#2177·#2189 로그 모드 필터 — 상단 [모두|가상|모의|실전] 버튼 · 각 버튼 선택 시 해당 모드 줄만 표시 · #4944~#4946 색점 불릿 없이 행 왼쪽 세로바(mode 클래스)로 구분",
-              lmf.get("hasFn") and lmf.get("labels") == ["모두", "가상", "모의", "실전"]
+        check("#2177·#2189 → #5656 로그 모드 필터 — 드롭다운 [전체|가상|모의|실전] · 선택 시 해당 모드 줄만 표시 · #4944~#4946 색점 불릿 없이 행 왼쪽 세로바(mode 클래스)로 구분",
+              lmf.get("hasFn") and lmf.get("labels") == ["전체", "가상", "모의", "실전"]
               and len(_lo.get("all") or []) == 3
               and len(_lo.get("dry") or []) == 1 and "mode-dry" in (_lo["dry"][0]["cls"] if _lo.get("dry") else "")
               and len(_lo.get("live") or []) == 1 and "mode-live" in (_lo["live"][0]["cls"] if _lo.get("live") else "")
@@ -6840,7 +6837,7 @@ def t_ux_upgrade():
                 const r = {dot: cs.color, border: bs.borderTopColor, bg: bs.backgroundColor};
                 b.className = old; b.style.transition = otr; return r;
             };
-            const logB = m => getComputedStyle(document.querySelector(`#logModeTabs button[data-lm="${m}"]`)).color;
+            const logB = m => getComputedStyle(document.querySelector(`#logModeTabs option[value="${m}"]`)).color;
             const toRgb = c => { const d = document.createElement('div'); d.style.color = c; document.body.appendChild(d); const s = getComputedStyle(d).color; d.remove(); return s; };
             const chRgb = (typeof CH_MODE_COLORS !== 'undefined') ? {dry: toRgb(CH_MODE_COLORS.dry), live: toRgb(CH_MODE_COLORS.live), real: toRgb(CH_MODE_COLORS.real)} : null;
             const cmpRgb = (typeof CMP !== 'undefined' && CMP && CMP.colors) ? {dry: toRgb(CMP.colors.dry), live: toRgb(CMP.colors.live), real: toRgb(CMP.colors.real)} : null;
@@ -7289,13 +7286,13 @@ def t_ux_upgrade():
             const filterTxt = (document.getElementById('tblFilterNow')||{}).textContent;
             const filterTitle = (document.getElementById('tblFilterNow')||{}).title || '';
             const filterNowEl = !!document.getElementById('tblFilterNow');
-            const onAll = (document.querySelector('#tblModeFilter button.on')||{}).dataset ? document.querySelector('#tblModeFilter button.on').dataset.tm : '';
+            const onAll = document.getElementById('tblModeFilter').value;
             setTblFilter('live');
             const nLive = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length,
                            pnl: document.querySelectorAll('#pnlTable tbody tr').length,
                            rows: [...document.querySelectorAll('#fillTable tbody tr')].map(r => r.innerText.replace(/\\s+/g,' ').trim()),
                            ls: localStorage.getItem('kisDashTableMode'), filterTxt: (document.getElementById('tblFilterNow')||{}).textContent,
-                           onBtn: (document.querySelector('#tblModeFilter button.on')||{}).dataset ? document.querySelector('#tblModeFilter button.on').dataset.tm : ''};
+                           onBtn: document.getElementById('tblModeFilter').value};
             setTblFilter('all');
             // 잔고 카드 — 상단 모드와 독립으로 가상/모의/실전 선택 (localStorage 유지)
             const s2 = JSON.parse(JSON.stringify(s));
@@ -8005,7 +8002,7 @@ def t_ux_upgrade():
             const out = {};
             out.noLogHead = !document.getElementById('logHead');
             out.tabsTxt = [...document.querySelectorAll('#logTabs button')].map(x => x.innerText.trim());
-            out.sideTxt = [...document.querySelectorAll('#logSideTabs button')].map(x => x.innerText.trim());
+            out.sideTxt = [...document.querySelectorAll('#logSideTabs option')].map(x => x.textContent.trim());
             out.autoInHead = !!(document.querySelector('.log-panel > .panel-head #autoScroll'));
             const s = {fills:[
                 {ts:'2026-12-22T10:00:00', trade_date:'20261222', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'전략매수[RSI 돌파 매수](시뮬레이션)', strategy_name:'RSI 돌파 매수'},
@@ -8751,8 +8748,7 @@ def t_ui_polish_1800():
         pg.goto(BASE + "/", wait_until="domcontentloaded")
         time.sleep(3.0)
         tabs = pg.evaluate(r"""(() => {
-            const groups = {ret: '#retPeriods button', mid: '#midTabs button', log: '#logTabs button',
-                            tblMode: '#tblModeFilter button', logMode: '#logModeTabs button'};
+            const groups = {ret: '#retPeriods button', mid: '#midTabs button', log: '#logTabs button'};
             const out = {};
             for (const [k, sel] of Object.entries(groups)) {
               const els = [...document.querySelectorAll(sel)];
@@ -8762,14 +8758,17 @@ def t_ui_polish_1800():
                         onBg: [...document.querySelectorAll(sel.replace(' button',' button.on'))].map(e => getComputedStyle(e).backgroundColor),
                         offBg: [...document.querySelectorAll(sel.replace(' button',' button:not(.on)'))].slice(0,1).map(e => getComputedStyle(e).backgroundColor)};
             }
-            return out;
+            const selHs = {tblMode: Math.round(document.getElementById('tblModeFilter').getBoundingClientRect().height),
+                           logMode: Math.round(document.getElementById('logModeTabs').getBoundingClientRect().height)};
+            return Object.assign(out, {_selH: selHs, _selTag: [document.getElementById('tblModeFilter').tagName, document.getElementById('logModeTabs').tagName]});
         })()""")
-        _tab_ok = all(len(set(tabs[k]["hs"])) == 1 and tabs[k]["hs"][0] == 28 for k in ("ret", "mid", "log", "tblMode", "logMode"))
+        _tab_ok = all(len(set(tabs[k]["hs"])) == 1 and tabs[k]["hs"][0] == 28 for k in ("ret", "mid", "log")) \
+                   and tabs.get("_selH") == {"tblMode": 28, "logMode": 26} and tabs.get("_selTag") == ["SELECT", "SELECT"]
         _no_line = (all(c in ("rgba(0, 0, 0, 0)", "transparent") for k in ("ret", "mid") for c in tabs[k]["onBbc"])
                     and all(c == "rgb(107, 139, 176)" for c in tabs["log"]["onBbc"]))   # #4622 EZTP 낱개 칩(얇은 테두리)
         _bg_diff = all(tabs[k]["onBg"] and tabs[k]["offBg"] and tabs[k]["onBg"][0] != tabs[k]["offBg"][0] for k in ("ret", "mid", "log"))
-        check("#4524~#4526·#4534·#4558 → #4622 하단 탭 높이·정렬 통일 — 잔고·수익률/표 탭/로그 탭/표 모드 필터/로그 모드 모두 28px · 선택 탭 아랫 파란 밑줄 없음(투명) · 로그 탭은 EZTP 낱개 칩(얇은 테두리 #6b8bb0) · 배경색으로도 선택 표시",
-              _tab_ok and _no_line and _bg_diff, str({k: tabs[k]["hs"] for k in tabs})[:240])
+        check("#4524~#4526·#4534·#4558 → #4622 · #5656/#5662 하단 탭 높이·정렬 통일 — 잔고·수익률/표 탭/로그 탭 28px · 표 모드 드롭다운(SELECT 28px) · 로그 모드 드롭다운(SELECT 26px) · 선택 탭 아랫 파란 밑줄 없음(투명) · 로그 탭은 EZTP 낱개 칩(얇은 테두리 #6b8bb0) · 배경색으로도 선택 표시",
+              _tab_ok and _no_line and _bg_diff, str({k: tabs[k]["hs"] for k in ("ret","mid","log")}) + str(tabs.get("_selH"))[:240])
 
         # #4530·#4531·#4536·#4558 비밀번호 상태 배지
         pg.evaluate("showPage('settings'); showPageSub('settings','security')")

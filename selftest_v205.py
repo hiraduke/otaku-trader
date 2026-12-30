@@ -853,10 +853,12 @@ def t_ui_polish_static():
           and ".ch-info .ch-trades.mk-point{" in src
           and "buy_amount" in src and "profit_pct" in src and "estimated" in src
           and "strategy_name" in src and "Malgun Gothic" in src, "")
-    check("#4640·#4641 → #4901·#4902 → #4622 로그 표 머리 없음(EZTP 상단 1줄 탭+자동 스크롤 · 2줄 전체/매수/매도 알약 필터) · 일시 가운데·내용 왼쪽 정렬 CSS 유지 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
+    check("#4640·#4641 → #4901·#4902 → #4622 → #5656 로그 표 머리 없음(EZTP 상단 탭 줄 · 자동 스크롤 스위치 숨김 · 방향/모드 드롭다운) · 일시 가운데·내용 왼쪽 정렬 CSS 유지 · #4638 보유종목·체결내역 전략 칸 실제 전략명",
           '<div class="list-head log-head" id="logHead"' not in src
           and "<span>시각</span><span>내용</span>" not in src
-          and 'id="logSideTabs"' in src and '<label class="sw-wrap log-autoscroll"' in src
+          and 'id="logSideTabs"' in src and '<select class="log-sel log-side-sel" id="logSideTabs"' in src
+          and '<input type="checkbox" id="autoScroll" checked hidden>' in src and 'class="sw-wrap log-autoscroll"' not in src
+          and '<select class="log-sel log-mode-sel" id="logModeTabs"' in src
           and ".log-head span,.log-head span:first-child{text-align:center}" in src
           and ".log-head span:nth-child(n+2){text-align:left}" in src
           and ".logbox .tl-row .tl-t{text-align:center}" in src and ".logbox .tl-row .tl-x{text-align:left}" in src
@@ -937,9 +939,9 @@ def t_ui_polish_static():
           and ".settings-stack.keys-cols .key-row input{width:100%;max-width:300px" in src
           and "#keyPaperAccount,#keyRealAccount{max-width:140px" in src and ".pw-field input{max-width:260px}" in src, "")
     # --- 18:00 UI 보완 (#4524~#4526·#4530~#4531·#4541~#4542·#4543·#4558·#4560·#4562·#4589~#4597·#4603~#4605) 정적 검사 ---
-    check("#4524~#4526·#4534·#4558 상단/하단 탭 높이·세로 정렬 통일(28px) — 잔고·수익률/표 탭/로그 탭/로그 모드/표 모드 필터 버튼을 같은 높이로 · 선택 탭은 배경색만(파란 밑줄 0)",
-          ".ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button," in src
-          and ".log-panel .log-mode-tabs button,.mid-tables .tbl-mode-seg button{height:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;padding-bottom:3px;line-height:1;box-sizing:border-box}" in src
+    check("#4524~#4526·#4534·#4558 → #4622 · #5656/#5662 상단/하단 탭 높이·세로 정렬 통일(28px) — 잔고·수익률/표 탭/로그 탭 버튼 28px · 표 모드·로그 모드 필터 드롭다운(SELECT 26px) · 선택 탭은 배경색만(파란 밑줄 0)",
+          ".ret-panel .ret-head .subtabs button,.mid-tables #midTabs button,.log-panel #logTabs button{height:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;padding-top:3px;padding-bottom:3px;line-height:1;box-sizing:border-box}" in src
+          and ".tbl-mode-sel{height:28px;min-height:28px;" in src and ".log-panel>.log-filters .log-sel{height:26px;min-height:26px;" in src
           and ".subtabs button.on{background:#2e4b6b;color:#fff;box-shadow:none;border-bottom:1px solid transparent}" in src, "")
     check("#4530·#4531·#4536·#4558 비밀번호 상태 배지 — 저장 버튼 아래 '설정됨' 제거 · 섹션 제목 옆 ● 배지로 '● 비밀번호 설정 완료' / '● 비밀번호 미설정'",
           '<div class="grp">운영자 비밀번호 <span class="key-status none" id="stAdminPw">● 비밀번호 미설정</span>' in src

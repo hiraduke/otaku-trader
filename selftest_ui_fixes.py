@@ -5479,7 +5479,7 @@ def t11_holdings_logs_4362():
           and '#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
           and '#posTable .pos-held{' in src,
           "")
-    check("#4622 정적 — EZTP 정본 체결 로그(시각·컬러 점·종목명 매수/매도 체결 (N주)·수익률·(전략명)·매수전략 배지+N주·평단 기준) · 상단 1줄 탭+자동 스크롤 · 2줄 전체·매수·매도 알약 필터 · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
+    check("#4622 정적 — EZTP 정본 체결 로그(시각·컬러 점·종목명 매수/매도 체결 (N주)·수익률·(전략명)·매수전략 배지+N주·평단 기준) · 상단 1줄 탭(자동 스크롤 스위치 숨김 #5656) · 방향 필터는 드롭다운(logSideTabs) · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
           'const qtyTxt = n(f.qty) + "주";' in src
           and 'const retTxt = isSell ? pct(ret) : "";' in src
           and '<span class="tl-dot" aria-hidden="true"></span>' in src
@@ -5490,8 +5490,10 @@ def t11_holdings_logs_4362():
           and '<span class="tl-avg">${esc(avgTxt)}</span>' in src
           and '#logBox .tl-row.fill .tl-dot{flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:#ef4444' in src
           and '#logBox .tl-row.fill.sell .tl-dot{background:#3b82f6' in src
-          and '<label class="sw-wrap log-autoscroll"' in src and 'id="logSideTabs"' in src
-          and 'data-ls="buy"' in src and 'data-ls="sell"' in src
+          and '<input type="checkbox" id="autoScroll" checked hidden>' in src and 'class="sw-wrap log-autoscroll"' not in src
+          and '<select class="log-sel log-side-sel" id="logSideTabs"' in src
+          and '<option value="buy">매수</option>' in src and '<option value="sell">매도</option>' in src
+          and '<select class="log-sel log-mode-sel" id="logModeTabs"' in src
           and '<div class="list-head log-head" id="logHead"' not in src
           and 'def _fills_with_buy_info(rows_desc, strategy_of, catalog=None, limit=None):' in src
           and 'rec["buy_strategy_name"]' in src and 'rec["avg_price"]' in src,
@@ -5769,7 +5771,9 @@ def t14_eztp_log_cond_4622():
             const swWrap = lh ? lh.querySelector('.log-autoscroll') : null;
             const lt = document.getElementById('logTabs');
             const side = document.getElementById('logSideTabs');
-            const sideBtns = [...document.querySelectorAll('#logSideTabs button')].map(x => ({t: x.innerText.trim(), br: getComputedStyle(x).borderRadius}));
+            const sideTag = side ? side.tagName : '';
+            const sideOpts = side ? [...side.options].map(x => x.textContent.trim()) : [];
+            const sideVal = side ? side.value : '';
             const rows = [...document.querySelectorAll('#logBox .tl-row.fill')];
             const rowInfo = rows.map(r => {
               const q = c => r.querySelector(c) || {};
@@ -5794,22 +5798,21 @@ def t14_eztp_log_cond_4622():
             showLogTab('cond'); const sideHiddenCond = side.hidden;
             showLogTab('trade'); const sideShownTrade = !side.hidden;
             state = origState; renderLogs(origState || {});
-            return {tabs, swInHead: !!sw, swWrap: swWrap ? swWrap.innerText.trim() : '',
-              swRight: swWrap ? Math.round(R(swWrap).right) : 0, tabsRight: lt ? Math.round(R(lt).right) : 0, headRight: lh ? Math.round(R(lh).right) : 0,
-              sideVisTrade: sideShownTrade, sideHiddenCond, sideBtns,
+            return {tabs, swInHead: !!sw, swHidden: !!(sw && sw.hidden && sw.checked), swWrap: swWrap ? swWrap.innerText.trim() : '',
+              tabsRight: lt ? Math.round(R(lt).right) : 0, headRight: lh ? Math.round(R(lh).right) : 0,
+              sideVisTrade: sideShownTrade, sideHiddenCond, sideTag, sideOpts, sideVal,
               hasLogHead: !!document.getElementById('logHead'),
               rowInfo, buyN, sellRows, allN};
         })()""")
-        check("#4622 상단 1줄 — 전체·체결·조건·시스템 탭(좌) + 자동 스크롤 토글(우) · 중복 컬럼 헤더(일시/내용) 없음",
-              head["tabs"] == ["전체", "체결", "조건", "시스템"] and head["swInHead"] and head["swWrap"] == "자동 스크롤"
-              and head["swRight"] > head["tabsRight"] and head["swRight"] <= head["headRight"] + 1
+        check("#4622·#5656 상단 1줄 — 전체·체결·조건·시스템 탭 · 자동 스크롤 스위치 UI 제거(#autoScroll 숨김 체크 유지) · 중복 컬럼 헤더(일시/내용) 없음",
+              head["tabs"] == ["전체", "체결", "조건", "시스템"] and head["swInHead"] and head["swHidden"] and head["swWrap"] == ""
               and head["hasLogHead"] is False,
-              str({k: head[k] for k in ("tabs", "swInHead", "swWrap", "swRight", "tabsRight", "headRight", "hasLogHead")})[:360])
-        check("#4622 2줄 — 체결 탭에서 전체·매수·매도 둥근 알약 필터(모서리 999px) · 다른 탭에서는 숨김",
+              str({k: head[k] for k in ("tabs", "swInHead", "swHidden", "swWrap", "hasLogHead")})[:360])
+        check("#4622·#5656 2줄 — 체결 탭에서 방향 필터는 드롭다운 1개(SELECT · 전체/매수/매도) · 다른 탭에서는 숨김",
               head["sideVisTrade"] and head["sideHiddenCond"]
-              and [x["t"] for x in head["sideBtns"]] == ["전체", "매수", "매도"]
-              and all(x["br"] == "999px" for x in head["sideBtns"]),
-              str(head["sideBtns"])[:200])
+              and head["sideTag"] == "SELECT" and head["sideVal"] == "all"
+              and head["sideOpts"] == ["전체", "매수", "매도"],
+              str({k: head[k] for k in ("sideTag", "sideVal", "sideOpts")})[:200])
         ri = head["rowInfo"]
         r_buy = ri[0] if len(ri) == 3 else {}
         r_sell = ri[1] if len(ri) == 3 else {}
