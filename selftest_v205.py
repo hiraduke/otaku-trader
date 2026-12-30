@@ -2442,13 +2442,14 @@ def t_stock_finder_search():
           and 'm.style.setProperty("--sf-left", left + "px");' in src
           and 'async function sfOpen(){\n  const m = $("stockFinderMask"); if (!m) return;\n  sfPlacePanel();' in src
           and 'window.addEventListener("resize", sfPlacePanel);' in src, "")
-    check("검색 탭 항목 — 검색 조건 · 수정 · 새로 만들기 · 삭제 × 별도 줄 · 지금 찾기 · 장 마감 기준·봉 날짜 스위치 (기준일 고르기·수식줄·안내문 없음)",
+    check("검색 탭 항목 — 검색 조건 · 수정 · 새로 만들기 · 삭제 × 같은 줄 오른쪽 끝(#5553) · 지금 찾기 · 장 마감 기준·봉 날짜 스위치 (기준일 고르기·수식줄·안내문 없음)",
           all(x in fin for x in ("검색 조건", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
                                   "장 마감 기준", "봉 날짜", 'id="sfRun"', ">지금 찾기<"))
           and ">수정<" in fin and ">새로 만들기<" in fin
           and "검색 조건 고르기" not in fin and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
           and 'id="sfCondFormula"' not in fin and 'id="sfNote"' not in fin and "sf-note" not in fin
-          and 'class="sf-delrow"' in fin and fin.index('id="sfCondDel"') > fin.index('id="sfCondNew"')
+          and 'class="sf-delrow"' not in fin and '.sf-del{color:#d4909c;border-color:#4e2a31;margin-left:auto;flex:0 0 auto}' in src
+          and fin.index('id="sfCondNew"') < fin.index('id="sfCondDel"') < fin.index('id="sfCondSent"')
           and fin.index('id="sfRun"') < fin.index('id="sfCloseBasis"') < fin.index('id="sfBarDate"')
           and 'class="sf-sw"' in fin, "")
     check("결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 / 추가 · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
@@ -2471,8 +2472,9 @@ def t_stock_finder_search():
           and '${has ? "담김" : "추가"}' in src and 'data-sfadd="${esc(it.code)}"' in src, "")
     check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
           fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
-    check("#4822 기준일 고르기 드롭다운 제거(최신 기준일 고정, API base_date 유지) · 「장 마감 기준」·「봉 날짜」 스위치 툴팁 유지 · 「미확인」·「원본」 없음",
-          "PC에 저장된 일봉의 기준일 종가로 찾습니다" in fin and "결과 요약에 기준 봉 날짜(기준일)를 함께 표시합니다" in fin
+    check("#4822 기준일 고르기 드롭다운 제거(최신 기준일 고정, API base_date 유지) · #5553·#5544 「장 마감 기준」·「봉 날짜」 스위치 툴팁은 실제 동작(표시용)대로 · 「미확인」·「원본」 없음",
+          "켜면 결과 줄에 '장 마감 기준' 문구만 붙습니다 — 검색은 항상 기준일 종가 기준" in fin
+          and "켜거나 꺼도 결과는 같습니다 — 기준 봉 날짜는 항상 표시" in fin
           and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
           and 'base_date: String((SF.data && SF.data.dates && SF.data.dates[0]) || "")' in src
           and "미확인" not in fin and "원본" not in fin, "")
