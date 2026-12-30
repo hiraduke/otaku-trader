@@ -5594,7 +5594,7 @@ def t11_holdings_logs_4362():
           "")
     check("#4277 정적 — 다크 커스텀 툴팁(#darkTip · 어두운 배경·얇은 테두리·밝은 글자·max-width:380px) · 호버 시 기본 title 잠시 벗김 → 떼면 복구 · 로그 행만 대상",
           '.dark-tip{position:fixed;z-index:9999;max-width:380px;' in src
-          and 'background:#101720;border:1px solid #2c3a4b;color:#e6edf5' in src
+          and 'background:#14181d;border:1px solid #2c3a4b;color:#e6edf5' in src   # #6257 호버 툴팁 배경을 --panel(#14181d) 계열로 통일
           and 't.id = "darkTip"' in src and 'function darkTipShow(' in src and 'function darkTipHide(' in src
           and 'el.removeAttribute("title")' in src and 'el.setAttribute("title", t)' in src
           and 'node.closest("#logBox .tl-row[data-dtip], #logBox .tl-row[title]")' in src
