@@ -4795,6 +4795,98 @@ def t_finder_5328_fixes():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_orderline_guard_6141():
+    print("\n[31] #6141 보유 0주 매도선 · 예수금 부족 매수선 생성 차단 — 화면 lineBlockMsg 가드 + 주문 가능 예수금(available_cash)")
+    import chart_order_lines as col
+    js = col.order_lines_js()
+    src = _read("web_dashboard.py")
+    check("#6141 정적 — 안내 상수·헬퍼: SELL0_LINE_MSG(매도 가능 0주 보유 0주 매도선 불가) · BUY_FEE_RATE 0.00015 · buyShortMsg(예수금 부족 — 매수선을 만들 수 없습니다 · 필요/주문 가능) · orderableCash(available_cash 우선) · lineBlockMsg",
+          'const SELL0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)";' in js
+          and "const BUY_FEE_RATE = 0.00015;" in js
+          and "function buyShortMsg(need, avail){" in js
+          and 'return "예수금 부족 — 매수선을 만들 수 없습니다 (필요 " + won(Math.round(need)) + " / 주문 가능 "' in js
+          and "function orderableCash(m){" in js and "bm.available_cash" in js
+          and "function buyNeedAmount(price, qty){" in js
+          and "function lineBlockMsg(kind, code, price, qty){" in js
+          and "const hs = confirmedHolding(code || chCode());" in js
+          and "if (hs && hs.qty <= 0) return SELL0_LINE_MSG;" in js
+          and "const avail = orderableCash(curModeName());" in js
+          and "if (need > avail + 1) return buyShortMsg(need, avail);" in js,
+          "")
+    check("#6141 가드 배선 — 생성 경로(호가 클릭 onOrderbookClick·원클릭 oneClickPlaceOrder·드롭다운 onQuickSelect)와 주문 경로(oneClickSubmit·submitDraft·submitQuickDraftAsync) 모두 lineBlockMsg 로 차단 · 익절(tp)·손절(sl)은 대상 아님(#3782 유지)",
+          js.count("lineBlockMsg(") >= 8
+          and js.count("const gmsg = lineBlockMsg(sideNow, code, px, qty);") == 1
+          and js.count("const gmsg = lineBlockMsg(s, code, px, qty);") == 1
+          and js.count("const gmsg = lineBlockMsg(side, code, price, qty);") == 1
+          and js.count("const gm = lineBlockMsg(side, code, price, qty);") == 1
+          and "const gm = lineBlockMsg(normSide(d.side), code, price, qty);" in js
+          and "const gmS = lineBlockMsg(\"sell\", code, target, 0);" in js
+          and "const gmB = lineBlockMsg(\"buy\", code, target, Math.floor(Number(S.quick.val) || 0));" in js
+          and "const gmQ = lineBlockMsg(kind, code, target, qty);" in js
+          and 'if (kind === "buy" || kind === "sell"){\n      const gmQ = lineBlockMsg(kind, code, target, qty);' in js
+          and 'const k = (kind === "buy" || kind === "sell")' not in js
+          and "/* #3782: 손절 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 주문 전송을 절대 차단 */" in js
+          and 'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js
+          and "if (blockSlOrder(d)) return;" in js and js.count("blockSlOrder(d)") == 3,
+          f"lineBlockMsg x{js.count('lineBlockMsg(')}")
+    check("#6141 서버 — 가상 계좌에 주문 가능 예수금 available_cash(현금 − 미체결 매수 예약)·reserved_buy_cash 노출 (dry_account) · 주문 API 경계(#4121 경고 통과·#4261 가상 매도 0주 차단)는 그대로",
+          "reserved_buy = _dry_reserved_cash(db_file)" in src
+          and '"available_cash": round(max(0.0, cash - reserved_buy)), "reserved_buy_cash": round(reserved_buy),' in src
+          and "# #6141: 보유 0주 매도선·예수금 부족 매수선은 화면(chart_order_lines.lineBlockMsg)에서 생성 자체를 막는다." in src
+          and "# #4121 대표님 지시(\"제한을 걸어 놓지 말라\") — 가상(dry)은 보유·예수금 차단을 없애고 경고 문구로만 알린다." in src,
+          "")
+    # ---- 단위: 가상 원장 주문 가능 예수금 계산 (미체결 매수 예약 차감 · 바닥 0)
+    import web_dashboard as wd
+    tmp = tempfile.mkdtemp(prefix="otk_v205_6141_")
+    try:
+        wl = os.path.join(tmp, "watchlist.json")
+        json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+                   "settings": {"virtual_cash": 1_000_000}}, open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+        BOOK = {"source": "generated",
+                "asks": [{"price": 54100, "qty": 10}, {"price": 54200, "qty": 10}],
+                "bids": [{"price": 54000, "qty": 10}, {"price": 53900, "qty": 10}]}
+
+        class FakeMarket6141:
+            def orderbook(self, code, mode="dry", quote_kind=None):
+                return json.loads(json.dumps(BOOK))
+            def cached_quote(self, code, max_age=600.0, kind=None):
+                return None
+
+        cfg = {"data_dir": tmp, "default_mode": "dry", "watchlist": wl, "market": FakeMarket6141()}
+        tr = wd.ManualTrader(cfg)
+        cfg["trader"] = tr
+        doc, _ = wd.load_watchlist_doc(wl)
+        settings = wd.resolved_settings(doc)
+        db_file = wd.db_path_for(tmp, "dry")
+        acc0 = wd.dry_account(db_file, settings, [])
+        check("#6141 단위 준비 — 가상 예수금 1,000,000원 · 미체결 없음 → available_cash 1,000,000 · reserved_buy_cash 0",
+              acc0["cash"] == 1_000_000 and acc0["available_cash"] == 1_000_000 and acc0["reserved_buy_cash"] == 0,
+              str(acc0)[:200])
+        rb = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": 54000})
+        acc1 = wd.dry_account(db_file, settings, [])
+        check("#6141 단위 — 미체결 매수 10주 × 54,000원(수수료 0.015%) 예약 시 available_cash = 현금 − 540,081원 = 459,919원",
+              rb.get("ok") and rb.get("pending") and acc1["cash"] == 1_000_000
+              and abs(acc1["reserved_buy_cash"] - 540081) <= 1
+              and acc1["available_cash"] == acc1["cash"] - acc1["reserved_buy_cash"] == 459919,
+              str(acc1)[:220])
+        rb2 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 20, "price": 54000})
+        acc2 = wd.dry_account(db_file, settings, [])
+        check("#6141 단위 — 예약이 현금을 넘으면 available_cash 0(음수 없음) · #4121 가상 예수금 부족은 차단 대신 경고 문구와 통과",
+              rb2.get("ok") and rb2.get("pending") and acc2["available_cash"] == 0
+              and acc2["reserved_buy_cash"] > acc2["cash"]
+              and "[경고] 예수금 부족(가상 연습 매수)" in (rb2.get("warning") or ""),
+              str(acc2)[:220] + " | " + str(rb2.get("warning") or "")[:120])
+        try:
+            tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "limit", "qty": 1, "price": 55000})
+            e_sell0 = ""
+        except Exception as e:  # noqa: BLE001
+            e_sell0 = str(e)
+        check("#6141 단위 — 가상 매도는 보유 0주면 기존 #4261 차단 유지: '매도 가능 수량이 0주입니다 — 보유 0주 (가상 연습).'",
+              e_sell0 == "매도 가능 수량이 0주입니다 — 보유 0주 (가상 연습).", e_sell0[:160])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -6067,6 +6159,7 @@ def main():
     t_fill_marker_gap_nxt_5853()
     t_fills_pnl_col_width_6094()
     t_crosshair_axis_badge_6192()
+    t_orderline_guard_6141()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

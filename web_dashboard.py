@@ -3751,11 +3751,17 @@ def dry_account(db_file, settings, positions):
         else:
             spent -= amount - fee - tax
     cash = start - spent
+    # #6141: 주문 가능 예수금 = 가상 현금 − 미체결 매수 예약(지정가×잔량+수수료) — 매수선 생성 차단 판정에 쓴다.
+    try:
+        reserved_buy = _dry_reserved_cash(db_file)
+    except Exception:
+        reserved_buy = 0.0
     stock_value = sum((p.get("current") or p.get("avg_price") or 0) * p.get("qty", 0) for p in positions)
     unreal = sum(((p.get("current") or p.get("avg_price") or 0) - (p.get("avg_price") or 0)) * p.get("qty", 0)
                  for p in positions)
     return {
         "source": "가상계좌 (가상 연습)", "cash": round(cash), "stock_value": round(stock_value),
+        "available_cash": round(max(0.0, cash - reserved_buy)), "reserved_buy_cash": round(reserved_buy),
         "total": round(cash + stock_value), "unrealized": round(unreal),
         "fetched_at": now_str(), "stale": False, "error": "", "start_cash": start,
         "holdings": len(positions),
@@ -4986,6 +4992,8 @@ class ManualTrader:
             if side == "sell" and mode != "dry":
                 # 모의·실전(paper/real)은 기존 앱 자체 사전 검사 유지(증권사 KIS API 응답도 그대로 반환).
                 # #4121: 가상(dry)은 보유 0주·보유 부족·미체결 매도 예약 초과도 차단하지 않고 _dry() 에서 경고 문구로 통과시킨다.
+                # #6141: 보유 0주 매도선·예수금 부족 매수선은 화면(chart_order_lines.lineBlockMsg)에서 생성 자체를 막는다.
+                #        서버 API 경계는 그대로다 — 가상 매도 0주는 _dry() #4261 차단, 가상 매수 예수금 부족은 #4121 경고 통과.
                 held = _int((pos or {}).get("qty"), 0)
                 if held <= 0:
                     raise ValueError("보유 수량이 없어 매도할 수 없습니다.")
