@@ -14482,7 +14482,7 @@ __FOUR_SLOT_UI_BODY__
   </div>
 </div>
 
-<!-- 종목 찾기(조건검색) — 탭 「검색」「경고」「일일 추천」 + 닫기 × · 경고/일일 추천은 준비 중 자리표시 -->
+<!-- 종목 찾기(조건검색) — 검색 탭만 · 상단 닫기 × 대신 관심종목 경계선 클릭 핸들(#sfEdgeToggle)로 열기·닫기 -->
 <style id="stock-finder-css">
 /* #4993 종목 찾기 패널 — 좌측 관심종목/후보종목 패널(.col-left) 바로 오른쪽에서 우측으로 슬라이딩 (#4822 우측 도킹 → 좌측 관심종목 우측 정렬). #stockFinderMask 만 정렬 (공용 .mask/.modal 무수정) */
 /* #5373 패널 바깥 음영 제거 — 마스크는 투명·클릭 통과(pointer-events:none), 패널만 클릭받음(pointer-events:auto) + 오른쪽 경계 border-right (그림자 없음 — .modal 평면 규칙 유지) */
@@ -14492,6 +14492,11 @@ __FOUR_SLOT_UI_BODY__
 @keyframes sfSlideIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
 @media (prefers-reduced-motion:reduce){#stockFinderMask.on .sf-modal{animation:none}}
 @media (max-width:640px){#stockFinderMask{left:0}#stockFinderMask .sf-modal{width:100vw;max-width:100vw}}
+/* #6036·#6038 상단 닫기 × 대신 관심종목 경계선 클릭으로 검색 패널 열기·닫기 토글 */
+.sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);background:transparent;border:0;margin:0;padding:0;cursor:pointer;z-index:59}
+.sf-edge-toggle[hidden]{display:none!important}
+.sf-edge-toggle::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:transparent;border-radius:1px;transition:background .12s}
+.sf-edge-toggle:hover::after,.sf-edge-toggle:focus-visible::after,.sf-edge-toggle.on::after{background:#5b7fa8}
 #sfEditMask{z-index:58}
 .sf-modal{max-width:860px;width:100%;padding:0;display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 .sf-modal.sf-edit-modal{max-width:1080px}
@@ -14545,7 +14550,6 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
   table.sf-res tbody tr:not(.sf-added) td.sf-tvcell .sf-tv{visibility:hidden}
 }
 .sf-empty{padding:14px 8px;color:var(--muted);font-size:11.5px;text-align:center}
-.sf-unconf{padding:26px 12px;text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
 /* #5259 검색 조건 설정 — 중복 sf* 편집기를 걷어내고 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"] · ce-*)를 종목 찾기 모드로 그대로 재사용.
    좌측 잘림 없음: 모달 폭을 뷰포트 안(min(1080px, 100vw - 24px))으로 제한하고, 안쪽 ce 3열은 목록 열을 접어 지표 목록 | 조건식 2열로 쓴다 */
 #sfEditMask{padding:12px;justify-content:center;overflow:auto}
@@ -14576,16 +14580,14 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
 .sf-foot .msg{font-size:10.5px;color:var(--muted);flex:1 1 auto}
 @media (max-width:900px){#sfEditMask{padding:8px}#sfEditMask .sf-edit-modal{width:calc(100vw - 16px);max-width:calc(100vw - 16px);height:calc(100vh - 16px);max-height:calc(100vh - 16px)}#sfEditMask .ce-3col{grid-template-columns:minmax(0,1fr)}#sfEditMask .ce-cat-col{border-right:0}}
 </style>
+<button type="button" class="sf-edge-toggle" id="sfEdgeToggle" title="종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 열기" aria-label="종목 찾기 패널 열기·닫기" aria-expanded="false" aria-controls="stockFinderMask" hidden></button>
 <div class="mask" id="stockFinderMask" aria-hidden="true">
   <div class="modal sf-modal" role="dialog" aria-modal="true" aria-label="종목 찾기">
     <div class="sf-head">
       <div class="sf-tabs" id="sfTabs" role="tablist" aria-label="종목 찾기 탭">
         <button type="button" class="sf-tab on" data-sftab="search" role="tab" title="검색 조건으로 종목 찾기">검색</button>
-        <button type="button" class="sf-tab" data-sftab="warn" role="tab" title="경고 탭 — 준비 중입니다">경고</button>
-        <button type="button" class="sf-tab" data-sftab="daily" role="tab" title="일일 추천 탭 — 준비 중입니다">일일 추천</button>
       </div>
       <span class="grow"></span>
-      <button type="button" class="btn ghost xs" id="sfClose" title="종목 찾기 닫기 (Esc)">×</button>
     </div>
     <div class="sf-pane" data-sftabbody="search">
       <div class="sf-condrow">
@@ -14593,8 +14595,8 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
           <select id="sfCondSel" title="저장한 검색 조건을 고릅니다"></select>
         </label>
         <button type="button" class="btn ghost xs" id="sfCondEdit" title="고른 조건을 저장된 값 그대로 불러와 고칩니다">수정</button>
-        <button type="button" class="btn ghost xs" id="sfCondNew" title="새 검색 조건을 만듭니다 (검색 조건 설정 창)">새로 만들기</button>
-        <button type="button" class="btn ghost xs sf-del" id="sfCondDel" title="고른 검색 조건을 삭제합니다 (확인창)">×</button>
+        <button type="button" class="btn ghost xs" id="sfCondNew" title="새 검색 조건을 추가합니다 (검색 조건 설정 창)">추가</button>
+        <button type="button" class="btn ghost xs sf-del" id="sfCondDel" title="고른 검색 조건을 삭제합니다 (확인창)">삭제</button>
       </div>
       <div class="sf-daterow">
         <button type="button" class="btn primary xs" id="sfRun" title="지금 고른 조건으로 PC에 저장된 일봉을 훑어 종목을 찾습니다 (주문 없음)">지금 찾기</button>
@@ -14621,12 +14623,6 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
           <tbody id="sfResBody"></tbody>
         </table>
       </div>
-    </div>
-    <div class="sf-pane" data-sftabbody="warn" hidden>
-      <div class="sf-unconf">준비 중입니다.</div>
-    </div>
-    <div class="sf-pane" data-sftabbody="daily" hidden>
-      <div class="sf-unconf">준비 중입니다.</div>
     </div>
   </div>
 </div>
@@ -31940,25 +31936,44 @@ async function sfDeleteCond(){
     } catch(e){ toast(e.message || "삭제하지 못했습니다", true); }
   }, "", "danger");
 }
+function sfSyncEdgeToggle(){
+  /* #6036·#6038 관심종목 경계선 클릭 핸들 — 검색 패널 열림/닫힘 상태 표시 */
+  const e = $("sfEdgeToggle"); if (!e) return;
+  e.classList.toggle("on", !!SF.open);
+  e.setAttribute("aria-expanded", SF.open ? "true" : "false");
+  e.title = SF.open ? "종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 닫기" : "종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 열기";
+}
 function sfPlacePanel(){
   // #4993 관심종목/후보종목 패널(.col-left) 바로 오른쪽 경계에 #stockFinderMask 를 붙인다 (mask 가 왼쪽 경계 → .sf-modal 이 왼쪽으로 빠진 자리에서 우측으로 슬라이딩)
   const m = $("stockFinderMask"); if (!m) return;
   const vw = window.innerWidth || document.documentElement.clientWidth || 0;
   const box = document.querySelector(".col-left");
   let left = 0;
+  let edge = $("sfEdgeToggle");
+  if (edge) edge.hidden = true;
   if (box){
     const r = box.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) left = Math.round(r.right);
+    if (edge && r.width > 0 && r.height > 0 && vw > 640 && vw - left >= 320){
+      /* #6036·#6038 경계선 클릭 핸들 — 관심종목 패널 오른쪽 세로 경계선 전체 높이 */
+      edge.hidden = false;
+      edge.style.left = left + "px";
+      edge.style.top = Math.round(r.top) + "px";
+      edge.style.height = Math.round(r.height) + "px";
+    }
   }
   if (vw <= 640 || !box || vw - left < 320) left = 0;   // 좁은 화면·1열 배치: 오른쪽 자리가 없으면 화면 왼쪽부터 (640px 이하는 전체 폭)
   m.style.setProperty("--sf-left", left + "px");
+  sfSyncEdgeToggle();
 }
 window.addEventListener("resize", sfPlacePanel);
+window.addEventListener("load", sfPlacePanel);
 async function sfOpen(){
   const m = $("stockFinderMask"); if (!m) return;
   sfPlacePanel();
   SF.open = true; SF.tab = "search";
   m.classList.add("on"); m.setAttribute("aria-hidden", "false");
+  sfSyncEdgeToggle();
   sfSetTab("search");
   sfPaintStatus("불러오는 중…");
   try {
@@ -31975,17 +31990,19 @@ async function sfOpen(){
     sfPaintStatus(r.universe_count ? "" : "PC에 저장된 일봉이 없습니다 — 먼저 데이터를 받아 주세요.");
   } catch(e){ sfPaintStatus("종목 찾기 정보를 불러오지 못했습니다 — " + (e.message || e)); toast(e.message || "불러오지 못했습니다", true); }
 }
-function sfClose(){ SF.open = false; const m = $("stockFinderMask"); if (m){ m.classList.remove("on"); m.setAttribute("aria-hidden", "true"); } }
+function sfClose(){ SF.open = false; const m = $("stockFinderMask"); if (m){ m.classList.remove("on"); m.setAttribute("aria-hidden", "true"); } sfSyncEdgeToggle(); }
 function sfSetTab(tab){
-  SF.tab = tab === "warn" || tab === "daily" ? tab : "search";
-  document.querySelectorAll("#sfTabs [data-sftab]").forEach(b => b.classList.toggle("on", b.dataset.sftab === SF.tab));
-  document.querySelectorAll("#stockFinderMask [data-sftabbody]").forEach(p => { p.hidden = p.dataset.sftabbody !== SF.tab; });
+  /* #6039 검색 탭만 남는다 — 알 수 없는 탭 값도 검색으로 안전 폴백 */
+  SF.tab = "search";
+  document.querySelectorAll("#sfTabs [data-sftab]").forEach(b => b.classList.toggle("on", b.dataset.sftab === "search"));
+  document.querySelectorAll("#stockFinderMask [data-sftabbody]").forEach(p => { p.hidden = p.dataset.sftabbody !== "search"; });
 }
 (function sfBind(){
   const b = $("btnStockFinder"); if (b) b.onclick = () => sfOpen();
   const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();
-  if ($("sfClose")) $("sfClose").onclick = sfClose;
+  const edge = $("sfEdgeToggle"); if (edge) edge.onclick = () => { if (SF.open) sfClose(); else sfOpen(); };
   if ($("stockFinderMask")) $("stockFinderMask").addEventListener("click", (e) => { if (e.target === $("stockFinderMask")) sfClose(); });
+  sfPlacePanel();
   document.querySelectorAll("#sfTabs [data-sftab]").forEach(b2 => { b2.onclick = () => sfSetTab(b2.dataset.sftab); });
   if ($("sfCondSel")) $("sfCondSel").onchange = () => { SF.selId = $("sfCondSel").value || ""; SF.res = null; sfPaintConditions(); sfPaintResults(); sfPaintStatus(""); };
   if ($("sfCondEdit")) $("sfCondEdit").onclick = () => sfOpenEditor("edit");

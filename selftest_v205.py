@@ -2412,12 +2412,15 @@ def t_stock_finder_search():
           'id="wlQuery"' in html and html.index('id="wlQuery"') < html.index('id="btnStockFinderWl"')
           and 'id="btnStockFinderWl"' in html and 'id="btnStockFinder"' in html
           and 'const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();' in src, "")
-    check("「종목 찾기」 창 — 제목 없음(aria-label) · 탭 「검색」「경고」「일일 추천」(밑줄 활성) + 닫기 × · role=dialog",
+    check("#6039 「종목 찾기」 창 — 제목 없음(aria-label) · 탭 「검색」만 남김(경고·일일 추천·준비 중 제거) · 상단 닫기 × 제거 · 경계선 클릭 핸들 #sfEdgeToggle · role=dialog",
           'id="stockFinderMask"' in html and 'aria-label="종목 찾기"' in html
           and 'id="sfTitle"' not in html
-          and all(x in html for x in ('data-sftab="search" role="tab"', 'data-sftab="warn" role="tab"', 'data-sftab="daily" role="tab"'))
-          and '>검색</button>' in html and '>경고</button>' in html and '>일일 추천</button>' in html
-          and 'id="sfClose"' in html and 'role="dialog" aria-modal="true"' in html, "")
+          and 'data-sftab="search" role="tab"' in html and '>검색</button>' in html
+          and 'data-sftab="warn"' not in html and 'data-sftab="daily"' not in html
+          and '>경고</button>' not in html and '>일일 추천</button>' not in html
+          and 'id="sfClose"' not in html
+          and 'id="sfEdgeToggle"' in html and 'aria-controls="stockFinderMask"' in html
+          and 'role="dialog" aria-modal="true"' in html, "")
     fin = html[html.index('id="stockFinderMask"'):html.index('id="sfEditMask"')]
     check("#4993·#5373 좌측 관심종목 우측 슬라이딩 패널 CSS — #stockFinderMask left:var(--sf-left)·배경 투명(음영 없음)·overflow:hidden · .sf-modal 451px·calc(100vw - --sf-left)·100vh · translateX(-100%)→0 sfSlideIn · 640px 이하 전체 폭 · 공용 .mask/.modal 무수정",
           '#stockFinderMask{z-index:57;left:var(--sf-left,0px);justify-content:flex-start;align-items:stretch;padding:0;background:transparent;pointer-events:none;overflow:hidden}' in src
@@ -2444,10 +2447,12 @@ def t_stock_finder_search():
           and 'm.style.setProperty("--sf-left", left + "px");' in src
           and 'async function sfOpen(){\n  const m = $("stockFinderMask"); if (!m) return;\n  sfPlacePanel();' in src
           and 'window.addEventListener("resize", sfPlacePanel);' in src, "")
-    check("#5979 검색 탭 항목 — 검색 조건 · 수정 · 새로 만들기 · 삭제 ×(빨간 × 유지) · 지금 찾기 · 검색결과 : 00 종목(지금 찾기 옆) · 제외종목 · 조건 설명 박스(A/B)·토글 2개·대상 드롭다운·긴 요약 박스 제거",
+    check("#5979·#6036 검색 탭 항목 — 검색 조건 · 수정 · 추가(새로 만들기→추가) · 삭제(빨간 ×→삭제, sf-del 색 유지) · 지금 찾기 · 검색결과 : 00 종목(지금 찾기 옆) · 제외종목 · 조건 설명 박스(A/B)·토글 2개·대상 드롭다운·긴 요약 박스 제거",
           all(x in fin for x in ("검색 조건", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
                                   'id="sfRun"', ">지금 찾기<", 'id="sfCount"', "검색결과 : 00 종목", 'id="sfExcl"'))
-          and ">수정<" in fin and ">새로 만들기<" in fin
+          and ">수정<" in fin and 'id="sfCondNew" title="새 검색 조건을 추가합니다 (검색 조건 설정 창)">추가</button>' in fin
+          and 'id="sfCondDel" title="고른 검색 조건을 삭제합니다 (확인창)">삭제</button>' in fin
+          and ">새로 만들기<" not in fin and 'id="sfCondDel"' in fin
           and "검색 조건 고르기" not in fin and 'id="sfBaseDate"' not in fin and "기준일 고르기" not in fin
           and 'id="sfCondFormula"' not in fin and 'id="sfNote"' not in fin and "sf-note" not in fin
           and 'class="sf-delrow"' not in fin and '.sf-del{color:#d4909c;border-color:#4e2a31;margin-left:auto;flex:0 0 auto}' in src
@@ -2458,6 +2463,17 @@ def t_stock_finder_search():
           and all(x not in src for x in ("sfCondSent", "sfCloseBasis", "sfBarDate", "sf-status", "sf-sent",
                                          "function sfRowSentence(", "function sfDateLabel(", "function sfMarketLabel("))
           and 'class="sf-sw"' not in fin, "")
+    check("#6036·#6038 관심종목 경계선 클릭 토글 — 상단 닫기 × 대신 #sfEdgeToggle · sfPlacePanel 이 .col-left 오른쪽 경계(left)·top·height 맞춤 · 클릭 시 SF.open 이면 sfClose / 아니면 sfOpen · aria-expanded 동기화",
+          'class="sf-edge-toggle" id="sfEdgeToggle"' in html and 'id="sfClose"' not in fin
+          and '.sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);' in src
+          and '.sf-edge-toggle:hover::after,.sf-edge-toggle:focus-visible::after,.sf-edge-toggle.on::after{background:#5b7fa8}' in src
+          and 'function sfSyncEdgeToggle(){' in src
+          and 'edge.style.left = left + "px";' in src and 'edge.style.top = Math.round(r.top) + "px";' in src
+          and 'edge.style.height = Math.round(r.height) + "px";' in src
+          and 'if (edge) edge.onclick = () => { if (SF.open) sfClose(); else sfOpen(); };' in src
+          and 'e.setAttribute("aria-expanded", SF.open ? "true" : "false");' in src
+          and 'sfSyncEdgeToggle();' in src and 'window.addEventListener("load", sfPlacePanel);' in src
+          and 'if ($("sfClose")) $("sfClose").onclick = sfClose;' not in src, "")
     check("#6030·#6031 결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 3열(추가 열 삭제) · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
           all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금"))
           and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th>' in fin
@@ -2485,8 +2501,14 @@ def t_stock_finder_search():
           and 'class="num sf-tvcell sf-added" title="이미 ${lbl} 관심종목에 있습니다"><span class="sf-tv">${tvTxt}</span></td>' in src
           and '<span class="sf-tv">${tvTxt}</span><button type="button" class="btn ghost xs sf-add" data-sfadd="${esc(it.code)}" title="${lbl} 관심종목에 추가">추가</button>' in src
           and '담김' not in src and 'sf-add.have' not in src, "")
-    check("자리표시 — 「경고」「일일 추천」은 준비 중만 표시 (사용자 화면에 「미확인」 없음)",
-          fin.count("준비 중입니다.") == 2 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin, "")
+    check("#6039 「경고」·「일일 추천」 탭과 '준비 중입니다.' 자리표시 제거 — 검색 탭만 · sfSetTab 은 탭 값을 검색으로 안전 고정 · SF 기본 탭 search · 미확인 없음",
+          fin.count("준비 중입니다.") == 0 and "미확인" not in fin and "아직 확인되지 않았습니다" not in fin
+          and 'data-sftab="warn"' not in fin and 'data-sftab="daily"' not in fin
+          and 'data-sftabbody="warn"' not in fin and 'data-sftabbody="daily"' not in fin
+          and 'tab: "search"' in src
+          and 'function sfSetTab(tab){' in src
+          and '/* #6039 검색 탭만 남는다 — 알 수 없는 탭 값도 검색으로 안전 폴백 */\n  SF.tab = "search";' in src
+          and 'p.dataset.sftabbody !== "search"' in src, "")
     check("#4822·#5979 기준일 고르기 드롭다운·「장 마감 기준」·「봉 날짜」 스위치 제거 — API base_date 유지 · 스위치 요소/툴팁 없음 · 「미확인」·「원본」 없음",
           "켜면 결과 줄에 '장 마감 기준' 문구만 붙습니다" not in fin
           and "켜거나 꺼도 결과는 같습니다" not in fin
