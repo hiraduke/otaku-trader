@@ -11009,6 +11009,12 @@ tr.blocked td{color:#c8b0b8}
 .gbgrid.one .gbox,.gbgrid.caps .gbox{padding:6px 8px 7px}
 .gsub{font-style:normal;font-weight:600;font-size:9.5px;color:var(--dim);margin-left:4px}
 .setnote{margin-top:5px;padding-top:4px;border-top:1px dashed #1e2630;color:var(--dim);font-size:9.5px}
+/* #6137 체결음 설정 — 볼륨 슬라이더 · 미리듣기 버튼 (설정 > 계좌 설정) */
+.sound-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.sound-ctl label,.sound-ctl .lbl{color:var(--muted);font-size:12px;white-space:nowrap}
+.sound-ctl input[type=range]{width:150px;min-width:90px;accent-color:#4fbf95;cursor:pointer}
+.sound-ctl .snd-val{font-variant-numeric:tabular-nums;color:var(--muted);min-width:34px;text-align:right}
+.sound-prev{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
 @media (max-width:1200px){.gbgrid{grid-template-columns:1fr}}
 .gbox{border:1px solid var(--line2);border-radius:4px;background:#12161b;padding:4px 5px 5px;min-width:0}
 .grp{font-weight:500;font-size:11px;color:#9db2c8;margin:0 0 3px;padding-bottom:2px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:4px}
@@ -15877,8 +15883,11 @@ function toast(msg, bad, action){ const t=$("toast");
   }
   t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, action ? 7000 : 4200); t._at = Date.now(); }
 function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleString("ko-KR",{hour12:false}); }
-/* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ---------- */
-const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null, mode: null};
+/* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ----------
+   #6137: 매수 = 밝은 2음 상승 차임 · 수익 매도 = 경쾌한 3음 상승 차임 · 손실 매도 = 부드러운 2음 하강음.
+   손익을 알 수 없는 매도는 중립(기본) 매도 차임으로 안전하게 폴백. 볼륨은 localStorage kisDashSoundVol(0~1). */
+const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null, mode: null,
+  vol: (() => { const v = parseFloat(localStorage.getItem("kisDashSoundVol")); return isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; })()};
 function soundCtx(){
   try{
     if (!SND.ctx){
@@ -15890,41 +15899,80 @@ function soundCtx(){
     return SND.ctx;
   }catch(e){ return null; }
 }
-function sndTone(freq, at, dur, type, vol){
+function sndTone(freq, at, dur, type, vol, opt){
   const c = soundCtx(); if (!c) return;
+  const o = opt || {};
   const t0 = c.currentTime + at;
   const osc = c.createOscillator(), g = c.createGain();
+  const peak = Math.max(0.0001, (vol == null ? 0.16 : vol) * SND.vol);
+  const attack = Math.min(o.attack == null ? 0.01 : o.attack, dur * 0.4);
   osc.type = type || "sine"; osc.frequency.setValueAtTime(freq, t0);
   g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(vol == null ? 0.16 : vol, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + attack);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(g); g.connect(c.destination);
   osc.start(t0); osc.stop(t0 + dur + 0.03);
 }
-function playFillSound(side, reason){
+/* #6137 체결음 4종 — [주파수(Hz), 시작(초), 길이(초), 파형, 게인, 옵션] · 외부 음원 없이 순수 Web Audio 합성 */
+const SND_CUES = {
+  buy:     [[987.77, 0, 0.11, "triangle", 0.16], [1318.51, 0.09, 0.28, "triangle", 0.15]],                               // 매수 — 밝은 2음 상승 차임 (B5→E6)
+  profit:  [[1046.50, 0, 0.14, "sine", 0.15], [1318.51, 0.10, 0.14, "sine", 0.15], [1567.98, 0.20, 0.34, "sine", 0.16]], // 수익 매도 — 경쾌한 3음 상승 차임 (C6→E6→G6)
+  loss:    [[523.25, 0, 0.20, "sine", 0.09, {attack: 0.025}], [392.00, 0.16, 0.36, "sine", 0.085, {attack: 0.03}]],      // 손실 매도 — 부드러운 2음 하강 (C5→G4)
+  neutral: [[880.00, 0, 0.12, "sine", 0.11], [880.00, 0.11, 0.24, "sine", 0.10]]                                         // 손익 미상 매도 — 기본 매도 차임
+};
+function playFillSoundCue(kind){
+  (SND_CUES[kind] || SND_CUES.neutral).forEach(t => sndTone(t[0], t[1], t[2], t[3], t[4], t[5]));
+}
+function playFillSound(side, reason, pnl){
   if (!SND.on) return;
+  if (side === "buy"){ playFillSoundCue("buy"); return; }
   const r = String(reason || "");
-  if (side === "buy"){                       // 매수 체결 — 짧게 올라가는 두 음
-    sndTone(784, 0, 0.14, "triangle", 0.14);
-    sndTone(1046.5, 0.14, 0.18, "triangle", 0.13);
-    return;
-  }
-  const loss = /손절|트레일|청산|stoploss|stop/i.test(r) && !/익절/.test(r);
-  if (loss){                                  // 손절 · 청산 — 내려가는 낮은 두 음
-    sndTone(392, 0, 0.16, "sawtooth", 0.10);
-    sndTone(294, 0.16, 0.24, "sawtooth", 0.09);
-  } else {                                    // 익절 — 올라가는 세 음
-    sndTone(880, 0, 0.12, "sine", 0.16);
-    sndTone(1174.7, 0.12, 0.12, "sine", 0.15);
-    sndTone(1568, 0.24, 0.24, "sine", 0.14);
-  }
+  const p = (pnl !== null && pnl !== undefined && pnl !== "" && isFinite(Number(pnl))) ? Number(pnl) : null;
+  /* #6137: 매도 손익 — pnl(수치) 우선 · 없으면 사유의 익절/손절 구분 · 둘 다 없으면 중립 기본 매도 차임 */
+  const profitReason = /익절|수익/.test(r) && !/손절|손실/.test(r);
+  const lossReason = /손절|트레일|청산|손실|stoploss|stop/i.test(r) && !/익절/.test(r);
+  let kind = "neutral";
+  if (p !== null && p > 0) kind = "profit";
+  else if (p !== null && p < 0) kind = "loss";
+  else if (profitReason) kind = "profit";
+  else if (lossReason) kind = "loss";
+  playFillSoundCue(kind);
+}
+function previewFillSound(kind){
+  const keep = SND.on; SND.on = true;   // 미리듣기는 꺼짐 상태여도 사용자가 직접 누른 것이라 들려준다
+  try {
+    if (kind === "profit") playFillSound("sell", "익절", 1);
+    else if (kind === "loss") playFillSound("sell", "손절", -1);
+    else playFillSound("buy", "", null);
+  } finally { SND.on = keep; }
+}
+function paintSoundSettings(){
+  const sl = $("sndVol"), lb = $("sndVolVal");
+  const pct = Math.round((SND.vol == null ? 1 : SND.vol) * 100);
+  if (sl && String(sl.value) !== String(pct)) sl.value = String(pct);
+  if (lb) lb.textContent = pct + "%";
+}
+function setSoundVolPct(v){
+  const pct = Math.min(100, Math.max(0, Math.round(Number(v) || 0)));
+  SND.vol = pct / 100;
+  try { localStorage.setItem("kisDashSoundVol", String(SND.vol)); } catch(e){}
+  paintSoundSettings();
+}
+function bindSoundSettings(){
+  const sl = $("sndVol"); if (!sl) return;
+  paintSoundSettings();
+  sl.oninput = () => setSoundVolPct(sl.value);
+  sl.onchange = () => previewFillSound("buy");   // 슬라이더를 놓으면 바뀐 볼륨으로 미리듣기
+  [["btnSndBuy", "buy"], ["btnSndProfit", "profit"], ["btnSndLoss", "loss"]].forEach(([id, kind]) => {
+    const el = $(id); if (el) el.onclick = () => previewFillSound(kind);
+  });
 }
 function paintSoundBtn(){
   const b = $("btnSound"); if (!b) return;
   b.textContent = SND.on ? "체결음 켜짐" : "체결음 꺼짐";
   b.classList.toggle("on", SND.on);
   b.setAttribute("aria-pressed", SND.on ? "true" : "false");
-  b.title = SND.on ? "체결 알림음 켜짐 — 누르면 끕니다 (매수·익절·손절 소리 구분)" : "체결 알림음 꺼짐 — 누르면 켭니다";
+  b.title = SND.on ? "체결 알림음 켜짐 — 누르면 끕니다 (매수·수익 매도·손실 매도 소리 구분 · 볼륨·미리듣기는 설정 > 계좌 설정)" : "체결 알림음 꺼짐 — 누르면 켭니다 (볼륨·미리듣기는 설정 > 계좌 설정)";
 }
 if ($("btnSound")) $("btnSound").onclick = () => {
   SND.on = !SND.on;
@@ -15958,7 +16006,7 @@ function watchFillSound(s){
   try { if (window.ChartOrderLines && ChartOrderLines._loadPending) ChartOrderLines._loadPending(true); } catch(e){}
   if (fresh.length > 6) return;
   const ordered = fresh.slice().reverse();
-  ordered.forEach((f, i) => setTimeout(() => playFillSound(f.side, f.reason), i * 420));
+  ordered.forEach((f, i) => setTimeout(() => playFillSound(f.side, f.reason, f.pnl), i * 420));
   /* #5700 P0: 체결 토스트 알림 — 종목·구분·수량·가격, 약 4초 자동 닫힘(toast 기본 4200ms).
      방금 띄운 주문 응답 토스트(1.8초 이내)가 이미 주문·체결 내용을 보여 주고 있으면 중복으로 덮지 않는다(체결음·즉시 갱신은 그대로). */
   try {
@@ -23144,10 +23192,26 @@ function renderSettingsPage(){
       </div>
       <div class="setnote">· <b>시세 조회 전용 실전키</b>를 고르면 시세·호가 조회만 실전투자 키로 하고 주문은 하지 않습니다. 모의 계좌의 초당 호출 제한을 피할 수 있습니다.</div>
     </div>
+    <div class="gbox" id="soundSettingBox">
+      <div class="grp">체결 알림음 <span class="gsub">(외부 음원 없이 브라우저가 직접 합성 · 상단 [체결음] 버튼으로 켜고 끕니다)</span></div>
+      <div class="sound-ctl">
+        <label for="sndVol">볼륨</label>
+        <input type="range" id="sndVol" min="0" max="100" step="5" value="100" title="체결 알림음 볼륨">
+        <span class="snd-val" id="sndVolVal">100%</span>
+        <span class="sound-prev">
+          <span class="lbl">미리듣기</span>
+          <button type="button" class="btn ghost xs" id="btnSndBuy" data-snd="buy" title="매수 체결음 — 밝은 2음 상승 차임">매수</button>
+          <button type="button" class="btn ghost xs" id="btnSndProfit" data-snd="profit" title="수익 매도 체결음 — 경쾌한 3음 상승 차임">수익 매도</button>
+          <button type="button" class="btn ghost xs" id="btnSndLoss" data-snd="loss" title="손실 매도 체결음 — 부드러운 2음 하강음">손실 매도</button>
+        </span>
+      </div>
+      <div class="setnote">매수는 밝은 2음 상승 차임 · 수익 매도는 3음 상승 차임 · 손실 매도는 부드러운 2음 하강음 · 손익을 알 수 없는 매도는 기본 매도 차임이 울립니다.</div>
+    </div>
   </div>`;
   paintCollectScheduleForm();
   loadCollectStatus();
   paintMaxPosWarn();
+  bindSoundSettings();
   const mpInp = $("settingsForm") ? $("settingsForm").querySelector('[data-k="max_positions"]') : null;
   if (mpInp) mpInp.addEventListener("input", paintMaxPosWarn);
 }
