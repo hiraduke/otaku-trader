@@ -5008,6 +5008,10 @@ class ManualTrader:
         (예전에는 quote_kind 없이 불러 dry 화면(실전 호가)과 다른 생성 호가로 체결 판정을 해,
          현재가 위 매수 드래그가 미체결 대기로 빠질 수 있었다.)
         둘 다 없거나 해당 방향 유효 레벨이 없으면 (None, "") → 호출부에서 체결 거절.
+
+        #5850: 이 함수는 REST·throttle·backoff sleep 을 탈 수 있으므로 HTTP 주문/정정 처리 스레드와
+        비동기 호가 워커(dry-orderbook-worker)에서만 부른다 — WS 수신 스레드(kis-ws-recv)에서는 부르지 않는다.
+        성공한 호가는 스레드 안전 호가 캐시(cfg['_ob_cache'])에도 저장해, 매칭 경로가 블로킹 없이 재사용하게 한다.
         """
         obs = (self.cfg.get("_obs") or {}).get(code)
         if isinstance(obs, dict):
@@ -5016,6 +5020,7 @@ class ManualTrader:
             except (TypeError, ValueError):
                 fresh = False
             if fresh and _book_best_price(obs, side) is not None:
+                _ob_cache_put(self.cfg, code, obs, "실시간 호가")
                 return obs, "실시간 호가"
         market = self.cfg.get("market")
         if market is not None:
@@ -5032,9 +5037,10 @@ class ManualTrader:
                 except TypeError:
                     ob = market.orderbook(code, "dry")
                 if isinstance(ob, dict) and _book_best_price(ob, side) is not None:
-                    if ob.get("source") == "generated":
-                        return ob, "참고 생성 호가"
-                    return ob, ("한투 호가" if ob.get("source") == "kis" else "호가")
+                    src = "참고 생성 호가" if ob.get("source") == "generated" else (
+                        "한투 호가" if ob.get("source") == "kis" else "호가")
+                    _ob_cache_put(self.cfg, code, ob, src)
+                    return ob, src
             except Exception:
                 pass
         return None, ""
@@ -5201,6 +5207,237 @@ class ManualTrader:
                 "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount)}
 
 
+# ---------------------------------------------------------------- #5850 비구독 호가 비동기 워커·캐시 (WS 수신 스레드 블로킹 제거)
+# P0 장애(#5845): on_tick → _dry_match_on_quote → match_dry_open_orders → _dry_orderbook(code) 가
+#   kis-ws-recv 스레드 안에서 REST 호가 조회 + _SharedThrottle.wait + EGW00215 백오프 sleep 을 타면서
+#   수신 스레드가 최대 95.3분 블로킹됐다(차트 분봉 57분 치 유실).
+# 이제 WS 콜백·매칭 경로는 캐시된 최신 호가(TTL 8초)만 읽고, 없거나 오래되면 블로킹 없이 즉시 skip 하며
+#   별도 백그라운드 워커(dry-orderbook-worker)에 갱신 요청만 넣는다. REST·throttle·sleep 은 워커/HTTP 스레드에서만.
+_OB_CACHE_LOCK = threading.Lock()
+_OB_CACHE_TTL = 8.0              # 기존 _dry_orderbook 실시간 호가 신선도(8초)와 동일
+_OB_CACHE_MAX = 64               # 캐시 종목 상한(오래된 것부터 정리)
+_OB_REQ_MIN_INTERVAL = 1.0       # 같은 종목 갱신 요청 최소 간격(초)
+_OB_WORKER_IDLE = 0.5            # 워커 대기(초)
+_OB_WORKER_SCAN_INTERVAL = 2.0   # 미체결 종목 주기 스캔 간격(초)
+
+
+def _ob_cache_put(cfg, code, book, src, ts=None):
+    """호가 캐시 저장(스레드 안전). 실패해도 조용히 무시한다."""
+    try:
+        if not isinstance(cfg, dict) or not isinstance(book, dict):
+            return
+        c = str(code or "").upper()
+        if not c:
+            return
+        now = time.time() if ts is None else float(ts)
+        with _OB_CACHE_LOCK:
+            cache = cfg.get("_ob_cache")
+            if not isinstance(cache, dict):
+                cache = {}
+                cfg["_ob_cache"] = cache
+            cache[c] = {"book": book, "src": str(src or "호가"), "ts": now}
+            if len(cache) > _OB_CACHE_MAX:
+                old = sorted(cache.keys(), key=lambda x: float((cache.get(x) or {}).get("ts") or 0))
+                for k in old[:-(_OB_CACHE_MAX // 2)]:
+                    cache.pop(k, None)
+    except Exception:
+        pass
+
+
+def _ob_cache_get(cfg, code, side, ttl=_OB_CACHE_TTL):
+    """캐시된 호가 반환 (신선할 때만) — 블로킹 없음. 없거나 오래되면 (None, "")."""
+    try:
+        if not isinstance(cfg, dict):
+            return None, ""
+        c = str(code or "").upper()
+        with _OB_CACHE_LOCK:
+            ent = (cfg.get("_ob_cache") or {}).get(c)
+            ent = dict(ent) if isinstance(ent, dict) else None
+        if isinstance(ent, dict) and isinstance(ent.get("book"), dict):
+            age = time.time() - float(ent.get("ts") or 0)
+            if age <= float(ttl) and _book_best_price(ent["book"], side) is not None:
+                return ent["book"], str(ent.get("src") or "호가 캐시")
+    except Exception:
+        pass
+    return None, ""
+
+
+def _ob_cache_clear(cfg):
+    """호가 캐시 비우기(시험·로그용)."""
+    with _OB_CACHE_LOCK:
+        if isinstance(cfg, dict):
+            cfg["_ob_cache"] = {}
+
+
+def _ob_worker_state(cfg):
+    if not isinstance(cfg, dict):
+        return None
+    st = cfg.get("_ob_worker")
+    return st if isinstance(st, dict) else None
+
+
+def _dry_orderbook_worker_stats(cfg):
+    st = _ob_worker_state(cfg) or {}
+    return {k: st.get(k) for k in ("requests", "fetches", "errors", "cache_hits", "stale_skips",
+                                    "last_request_code", "last_fetch_code", "last_fetch_ms",
+                                    "last_fetch_src", "last_fetch_at", "running")}
+
+
+def _dry_orderbook_worker_loop(cfg, state):
+    """비구독 종목 호가 REST 조회 전용 워커(스레드 이름 dry-orderbook-worker).
+
+    - 요청 큐(state['pending'])에 쌓인 종목을 하나씩 REST 로 조회해 캐시에 저장하고 그 종목만 매칭한다.
+    - 2초마다 미체결 가상 주문 종목을 스캔해 캐시가 없거나 오래된 종목도 갱신한다.
+    - 이 스레드에서만 REST 호가 조회(_dry_orderbook → market.orderbook)와 throttle/backoff sleep 이 일어난다.
+    """
+    wake = state["wake"]
+    last_scan = 0.0
+    while not state["stop"].is_set():
+        try:
+            wake.wait(timeout=_OB_WORKER_IDLE)
+            wake.clear()
+            if state["stop"].is_set():
+                break
+            with state["lock"]:
+                reqs = list(state["pending"].items())
+                state["pending"].clear()
+            now = time.time()
+            if now - last_scan >= _OB_WORKER_SCAN_INTERVAL:
+                last_scan = now
+                try:
+                    db_file = db_path_for(cfg.get("data_dir") or "", "dry")
+                    if db_file and os.path.isfile(db_file) and _dry_match_session_open():
+                        for o in (_dry_open_orders(db_file) or []):
+                            c = str(o.get("code") or "").upper()
+                            if not c:
+                                continue
+                            _bk, _sr = _ob_cache_get(cfg, c, o.get("side") or "buy")
+                            if _bk is None:
+                                _request_orderbook_refresh(cfg, c, o.get("side") or "buy")
+                except Exception:
+                    pass
+            for code, side in reqs:
+                if state["stop"].is_set():
+                    break
+                t0 = time.time()
+                book, src = None, ""
+                try:
+                    trader = cfg.get("trader")
+                    if trader is not None and hasattr(trader, "_dry_orderbook"):
+                        book, src = trader._dry_orderbook(code, side)
+                    state["fetches"] = int(state.get("fetches") or 0) + 1
+                    state["last_fetch_code"] = code
+                    state["last_fetch_ms"] = round((time.time() - t0) * 1000.0, 1)
+                    state["last_fetch_at"] = time.time()
+                    state["last_fetch_src"] = str(src or "")
+                except Exception:
+                    state["errors"] = int(state.get("errors") or 0) + 1
+                    book = None
+                if state["stop"].is_set():
+                    break
+                if isinstance(book, dict) and ((book.get("asks") or []) or (book.get("bids") or [])):
+                    _ob_cache_put(cfg, code, book, src)
+                    # 캐시를 채운 직후 같은 종목만 매칭한다(워커 스레드 — WS 수신 스레드 아님). 실패해도 무시.
+                    try:
+                        match_dry_open_orders(cfg, code=code, book=None)
+                    except Exception:
+                        pass
+        except Exception:
+            time.sleep(0.1)
+    state["running"] = False
+
+
+def _ensure_dry_orderbook_worker(cfg):
+    """비구독 호가 워커 스레드가 없으면 시작한다(스레드 생성만 — 짧고 논블로킹)."""
+    if not isinstance(cfg, dict):
+        return None
+    st = cfg.get("_ob_worker")
+    if isinstance(st, dict) and st.get("thread") is not None and st["thread"].is_alive() and not st.get("stop").is_set():
+        return st
+    st = {
+        "lock": threading.Lock(),
+        "wake": threading.Event(),
+        "pending": {},
+        "last_req": {},
+        "stop": threading.Event(),
+        "thread": None,
+        "requests": 0, "fetches": 0, "errors": 0,
+        "cache_hits": 0, "stale_skips": 0,
+        "last_request_code": "", "last_fetch_code": "", "last_fetch_ms": 0.0,
+        "last_fetch_src": "", "last_fetch_at": 0.0,
+        "running": True,
+    }
+    th = threading.Thread(target=_dry_orderbook_worker_loop, args=(cfg, st), daemon=True,
+                          name="dry-orderbook-worker")
+    st["thread"] = th
+    cfg["_ob_worker"] = st
+    th.start()
+    return st
+
+
+def _stop_dry_orderbook_worker(cfg, timeout=1.0):
+    """비구독 호가 워커 종료(종료·시험용)."""
+    st = _ob_worker_state(cfg)
+    if not st:
+        return
+    st["stop"].set()
+    st["wake"].set()
+    th = st.get("thread")
+    if th is not None and th.is_alive() and th is not threading.current_thread():
+        try:
+            th.join(timeout=timeout)
+        except Exception:
+            pass
+    if isinstance(cfg, dict) and cfg.get("_ob_worker") is st:
+        cfg.pop("_ob_worker", None)
+
+
+def _request_orderbook_refresh(cfg, code, side="buy"):
+    """비구독 종목 호가 갱신 요청(논블로킹) — WS 수신 스레드에서 불러도 즉시 반환한다."""
+    try:
+        if not isinstance(cfg, dict):
+            return False
+        c = str(code or "").upper()
+        if not c:
+            return False
+        now = time.time()
+        st = _ensure_dry_orderbook_worker(cfg)
+        if st is None:
+            return False
+        with st["lock"]:
+            if c in st["pending"]:
+                return False
+            last = float((st.get("last_req") or {}).get(c) or 0.0)
+            if now - last < _OB_REQ_MIN_INTERVAL:
+                return False
+            st.setdefault("last_req", {})[c] = now
+            st["pending"][c] = "sell" if str(side or "").lower() == "sell" else "buy"
+            st["requests"] = int(st.get("requests") or 0) + 1
+            st["last_request_code"] = c
+            if len(st["last_req"]) > 256:
+                for k in sorted(st["last_req"].keys(), key=lambda x: float(st["last_req"].get(x) or 0))[:128]:
+                    st["last_req"].pop(k, None)
+        st["wake"].set()
+        return True
+    except Exception:
+        return False
+
+
+def _dry_orderbook_from_cache(cfg, code, side):
+    """매칭용 호가 조회(블로킹 없음) — 신선한 캐시만 사용. 없거나 오래되면 갱신 요청만 남기고 (None, "")."""
+    book, src = _ob_cache_get(cfg, code, side)
+    if book is not None:
+        st = _ob_worker_state(cfg)
+        if st is not None:
+            st["cache_hits"] = int(st.get("cache_hits") or 0) + 1
+        return book, src
+    _request_orderbook_refresh(cfg, code, side)
+    st = _ob_worker_state(cfg)
+    if st is not None:
+        st["stale_skips"] = int(st.get("stale_skips") or 0) + 1
+    return None, ""
+
+
 # ---------------------------------------------------------------- #3965 가상 미체결 대기 주문 매칭 (호가·시세 도달 시 VWAP 체결)
 def match_dry_open_orders(cfg, code=None, book=None, book_src="", now=None, last=None):
     """#3965 가상(DRY) 미체결 대기 주문 자동 체결 트리거.
@@ -5209,7 +5446,9 @@ def match_dry_open_orders(cfg, code=None, book=None, book_src="", now=None, last
     · 장외(평일 08:00~15:30 밖)에는 체결하지 않고 대기 유지 — kis_bot 가상 워커 장외 가드와 같은 시간대.
     · 호가·시세가 없으면 대기 유지. #4121: 매수 예수금 부족은 경고 문구([경고] …)를 붙여 체결한다.
     · #4251·#4261: 매도 대기 주문은 현재 보유 수량을 넘길 수 없다 — 보유가 줄었으면 남은 보유까지만 체결한다.
-    · book 을 주면(실시간 호가 콜백) 그 호가로, 없으면 ManualTrader._dry_orderbook(실시간 8초 이내 → 참고 생성)으로 검사.
+    · book 을 주면(실시간 호가 콜백) 그 호가로, 없으면 #5850: 스레드 안전 호가 캐시의 신선한 최신 호가로만 검사한다.
+      캐시가 없거나 오래되면(dry-orderbook-worker 가 아직 못 채웠으면) 블로킹 없이 즉시 skip 하고
+      워커에 갱신 요청만 남긴다 — 이 함수는 이제 REST·throttle·sleep 을 하지 않는다(WS 수신 스레드 안전).
     · #4302: last(체결 틱 가격)가 지정가를 넘어서면(매수 last ≤ 지정가 · 매도 last ≥ 지정가) 호가에 그 레벨이 없는
       순간(전량 소진·호가 지연)에도 지정가로 체결을 인정한다 — "선 아래로 내려왔는데 안 채워짐" 방지.
     반환: {"ok": True, "checked": n, "filled": [{odno, code, side, qty, price, amount, remaining, message}, ...]}
@@ -5244,8 +5483,10 @@ def match_dry_open_orders(cfg, code=None, book=None, book_src="", now=None, last
                 use_book = book if (book is not None and code and str(code).upper() == c) else None
                 src = book_src if use_book is not None else ""
                 if use_book is None:
+                    # #5850: WS 수신 스레드 안에서는 REST 호가 조회를 하지 않는다 — 신선한 캐시만 읽고,
+                    #   없거나 오래되면 즉시 skip + 워커에 비동기 갱신 요청만 남긴다.
                     try:
-                        use_book, src = trader._dry_orderbook(c, side)
+                        use_book, src = _dry_orderbook_from_cache(cfg, c, side)
                     except Exception:
                         use_book, src = None, ""
                 want = o["remaining"]
@@ -7919,6 +8160,9 @@ def _ws_orderbook_callback(cfg):
                 return
             store = cfg.setdefault("_obs", {})
             store[code] = dict(book, ts=time.time())
+            # #5850: 실시간 H0STASP0 호가를 호가 캐시에도 최신화 — 이 종목은 다음 매칭부터 REST 폴백 없이
+            #        캐시로 바로 매칭된다(WS 수신 스레드 안에서는 메모리 쓰기만).
+            _ob_cache_put(cfg, code, store[code], "실시간 호가")
             # 오래된 다른 종목 호가는 1개만 유지(최근 종목 3개까지만 남김)
             if len(store) > 3:
                 for k in sorted(store.keys(), key=lambda c: float((store.get(c) or {}).get("ts") or 0))[:-3]:
@@ -34986,6 +35230,10 @@ def shutdown_dashboard(cfg, httpd, stop_bots=True, force_exit=True):
                 f.stop()
         except Exception:
             pass
+        try:
+            _stop_dry_orderbook_worker(cfg, timeout=0.5)
+        except Exception:
+            pass
     finally:
         # #4132: 서버 종료·재시작 뒤에도 유효한 로그인 세션(otk_session)은 로그아웃 전까지 유지한다.
         #        (종료 시 세션을 끊지 않는다 — 명시적 로그아웃만 logout() 으로 즉시 무효화)
@@ -35024,6 +35272,18 @@ class DashboardServer(ThreadingHTTPServer):
         self.started_at = time.time()
         self.started_iso = now_str()
         super().__init__(addr, handler)
+
+    def server_close(self):
+        # #5850: 서버 종료 시 비구독 호가 워커도 정리 — 시험·재시작에서 이전 cfg 의 워커가 남아
+        #        같은 데이터 폴더를 쓰는 다음 서버·시험에 간섭하지 않게 한다.
+        try:
+            _stop_dry_orderbook_worker(getattr(self, "cfg", None), timeout=0.2)
+        except Exception:
+            pass
+        try:
+            super().server_close()
+        except Exception:
+            pass
 
 
 def _restart_command(argv=None, port=None):
@@ -35441,6 +35701,8 @@ def main(argv=None):
     if cfg.get("feed") is not None:
         threading.Thread(target=start_dashboard_ws_feed, args=(cfg,), daemon=True,
                          name="ws-autostart").start()
+    # #5850: 비구독 종목 호가 비동기 워커 — kis-ws-recv 밖에서 REST 호가 조회·캐시 갱신
+    _ensure_dry_orderbook_worker(cfg)
     if cfg.get("nightly") is not None:
         def _nightly_loop():
             while True:

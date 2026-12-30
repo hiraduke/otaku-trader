@@ -5424,6 +5424,235 @@ def t_marker_no_raw_panel_5829():
               and "signedWon(pnl)" in fn and "profit_pct" in fn, "")
 
 
+def t_ws_async_orderbook_5850():
+    print("\n[17] #5845·#5850 P0 — kis-ws-recv 동기 REST/throttle/sleep 제거 · 비구독 호가 비동기 워커·캐시 분리")
+    import datetime as _dt
+    import sqlite3
+    import threading
+    import time as _time
+    import web_dashboard as wd
+
+    src = _read("web_dashboard.py")
+    tmp = tempfile.mkdtemp(prefix="otk_v205_ws5850_")
+    wl = os.path.join(tmp, "watchlist.json")
+    json.dump({"symbols": [
+        {"code": "0088M0", "name": "메쥬", "market": "KOSPI", "strategy": "scalp"},
+        {"code": "466100", "name": "클로봇", "market": "KOSPI", "strategy": "swing"},
+    ], "settings": {"virtual_cash": 10_000_000}}, open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+
+    BOOK_NOFILL = {"source": "generated",
+                   "asks": [{"price": 54100, "qty": 10}],
+                   "bids": [{"price": 54000, "qty": 10}]}
+    BOOK_FILL = {"source": "generated",
+                 "asks": [{"price": 54000, "qty": 10}],
+                 "bids": [{"price": 53900, "qty": 10}]}
+
+    class SlowMarket:
+        """REST 호가 조회가 느린 환경(_SharedThrottle.wait + EGW00215 백오프 sleep) 모사 — 550ms 지연."""
+        def __init__(self, book, delay=0.55):
+            self.book = book
+            self.delay = delay
+            self.calls = []
+            self._lock = threading.Lock()
+            self.prices = {}
+
+        def orderbook(self, code, mode="dry", quote_kind=None):
+            with self._lock:
+                self.calls.append(code)
+            _time.sleep(self.delay)
+            return json.loads(json.dumps(self.book))
+
+        def quote_kind(self):
+            return "paper"
+
+        def cached_quote(self, code, max_age=600.0, kind=None):
+            return None
+
+        def apply_tick(self, tick):
+            self.prices[str(tick.get("code") or "").upper()] = tick.get("price")
+
+    market = SlowMarket(BOOK_NOFILL, delay=0.55)
+    cfg = {"data_dir": tmp, "default_mode": "dry", "watchlist": wl, "market": market}
+    tr = wd.ManualTrader(cfg)
+    cfg["trader"] = tr
+    dbdry = os.path.join(tmp, "trades_dryrun.db")
+    sess = _dt.datetime(2026, 12, 30, 10, 30)          # 수요일 정규장
+    try:
+        # 1) 비구독 종목(466100) 미체결 매수 지정가 접수 — 동기 HTTP 주문 경로는 REST 허용
+        r0 = tr.order({"mode": "dry", "code": "466100", "side": "buy", "type": "limit",
+                       "qty": 10, "price": 54000})
+        odno = (r0.get("pending") or {}).get("odno")
+        check("#5850 ① 비구독 종목(466100) 가상 미체결 매수 지정가(54,000원) 접수 — HTTP 주문 경로의 동기 호가 조회·주문 시점 캐시 저장",
+              r0.get("ok") and (r0.get("pending") or {}).get("price") == 54000
+              and r0.get("orderbook_source") == "참고 생성 호가" and len(market.calls) == 1
+              and odno is not None, str(r0)[:200])
+        # 주문 시점 캐시를 비워 '미조회(missing)' 상태로 만든다
+        wd._ob_cache_clear(cfg)
+
+        # 2) 캐시 미조회 — 매칭은 블로킹 없이 즉시 skip, 워커에 갱신 요청만 남긴다
+        market.book = BOOK_FILL
+        t0 = _time.perf_counter()
+        m_miss = wd.match_dry_open_orders(cfg, code="466100", now=sess)
+        miss_ms = (_time.perf_counter() - t0) * 1000.0
+        st = wd._dry_orderbook_worker_stats(cfg)
+        open_miss = wd._dry_open_orders(dbdry, "466100")
+        check("#5850 ② 캐시 미조회(missing) 매칭 — 느린 REST(550ms+) 환경에서도 즉시 skip(%.1fms) · 체결 0 · 갱신 요청 1건 전달" % miss_ms,
+              m_miss.get("filled") == [] and len(open_miss) == 1 and miss_ms < 50.0
+              and int(st.get("requests") or 0) >= 1 and st.get("last_request_code") == "466100",
+              f"{miss_ms:.1f}ms stats={st}")
+        worker_th = (cfg.get("_ob_worker") or {}).get("thread")
+        check("#5850 ② 별도 백그라운드 워커 스레드(dry-orderbook-worker) 시작 — WS 수신 스레드 밖",
+              worker_th is not None and worker_th.is_alive() and worker_th.name == "dry-orderbook-worker",
+              f"thread={getattr(worker_th, 'name', '')}")
+
+        # 3) WS 수신 스레드 콜백(on_tick) 대량/반복 — 차트 종목(0088M0) 전환 상태 + 비구독 466100 틱
+        class _NoopWriter:
+            def push(self, tick):
+                pass
+        cfg["tick_writer"] = _NoopWriter()
+        cfg.setdefault("_dry_match_at", {})
+        on_tick = wd._ws_tick_callback(cfg)
+        durs = []
+        # 워커가 느린 REST(550ms)를 수행하는 동안 반복 호출 — 캐시 미조회 상태에서도 절대 블로킹 금지
+        for i in range(40):
+            code_ = "466100" if i % 4 != 0 else "0088M0"
+            px_ = 54050 if code_ == "466100" else 20800   # 466100: 매수 지정가 54,000 위 → last 교차 아님
+            t_ = _time.perf_counter()
+            on_tick({"code": code_, "price": px_, "volume": 1, "time": "0930",
+                     "acc_volume": 100, "change_pct": 0.0})
+            durs.append((_time.perf_counter() - t_) * 1000.0)
+        max_ms, avg_ms = max(durs), sum(durs) / len(durs)
+        check("#5850 ③ WS on_tick 40회 반복(비구독 466100 미체결 + 차트 0088M0 전환, 느린 REST 550ms 진행 중) — 최대 %.2fms · 평균 %.2fms (블로킹 0ms 수준)" % (max_ms, avg_ms),
+              max_ms < 60.0 and avg_ms < 15.0 and len(wd._dry_open_orders(dbdry, "466100")) == 1,
+              f"max={max_ms:.2f}ms avg={avg_ms:.2f}ms")
+
+        # 4) 워커가 느린 REST 조회를 마치고 캐시를 비동기로 채운다 — WS 콜백 지연과 무관
+        deadline = _time.time() + 3.0
+        cbook, csrc = None, ""
+        while _time.time() < deadline:
+            cbook, csrc = wd._ob_cache_get(cfg, "466100", "buy")
+            if cbook is not None:
+                break
+            _time.sleep(0.02)
+        st = wd._dry_orderbook_worker_stats(cfg)
+        check("#5850 ② 백그라운드 워커가 비구독 종목(466100) 호가를 비동기 REST(%.0fms)로 조회해 호가 캐시에 저장" % float(st.get("last_fetch_ms") or 0),
+              cbook is not None and csrc == "참고 생성 호가"
+              and float(st.get("last_fetch_ms") or 0) >= 500.0
+              and st.get("last_fetch_code") == "466100",
+              f"cache_src={csrc} stats={st}")
+
+        # 5) 워커가 채운 캐시로 비구독 종목 가상 미체결 정상 체결 — REST 재호출 0
+        calls_before = len(market.calls)
+
+        def _fill_row(od):
+            con = sqlite3.connect(dbdry)
+            con.row_factory = sqlite3.Row
+            try:
+                r = con.execute("SELECT * FROM fills WHERE odno=? ORDER BY id DESC LIMIT 1", (od,)).fetchone()
+                return dict(r) if r else None
+            finally:
+                con.close()
+
+        # 장중이면 워커 매칭 사이클이 자동 체결할 수 있다 — 최대 0.5초 확인 후 장외면 명시 매칭(now=sess)
+        deadline = _time.time() + 0.5
+        filled_row = _fill_row(odno)
+        while filled_row is None and _time.time() < deadline:
+            _time.sleep(0.02)
+            filled_row = _fill_row(odno)
+        via = "워커 매칭 사이클"
+        if filled_row is None:
+            wd.match_dry_open_orders(cfg, code="466100", now=sess)
+            filled_row = _fill_row(odno)
+            via = "다음 매칭 사이클(캐시)"
+        check("#5850 ② 워커가 캐시를 채운 뒤 (%s) 비구독 종목 가상 미체결 정상 체결 — 54,000원 · 10주 · REST 재호출 0" % via,
+              filled_row is not None and int(filled_row.get("qty") or 0) == 10
+              and int(filled_row.get("price") or 0) == 54000
+              and len(market.calls) == calls_before
+              and len(wd._dry_open_orders(dbdry, "466100")) == 0,
+              f"{str(filled_row)[:160]} calls={len(market.calls)} before={calls_before}")
+
+        # 6) 캐시가 오래된(stale, TTL 8초 초과) 경우도 사용하지 않고 즉시 skip
+        wd._stop_dry_orderbook_worker(cfg)
+        st_leg = wd._kb.Store(dbdry)
+        st_leg.add_order(trade_date="20261230", code="0088M0", name="메쥬", side="buy", qty=5, price=20700,
+                         ord_dvsn="00", tr_id="", odno="DRY-008801", status="SENT", note="수동 매수(모의·대시보드, 지정가)")
+        st_leg.add_pending(trade_date="20261230", code="0088M0", side="buy", qty=5, expect_price=20700,
+                           odno="DRY-008801", note="수동 매수(모의·대시보드, 지정가)", ord_orgno="")
+        st_leg.conn.close()
+        wd._ob_cache_put(cfg, "0088M0", {"source": "generated",
+                                           "asks": [{"price": 20700, "qty": 10}],
+                                           "bids": [{"price": 20600, "qty": 10}]},
+                         "오래된 캐시", ts=_time.time() - 30.0)
+        t0 = _time.perf_counter()
+        m_stale = wd.match_dry_open_orders(cfg, code="0088M0", now=sess)
+        stale_ms = (_time.perf_counter() - t0) * 1000.0
+        st2 = wd._dry_orderbook_worker_stats(cfg)
+        check("#5850 ② 오래된 캐시(stale, TTL 8초 초과 시 30초 전)는 사용하지 않고 즉시 skip(%.1fms) · 호가 도달처럼 보여도 체결 0 · 갱신 요청" % stale_ms,
+              m_stale.get("filled") == [] and stale_ms < 50.0
+              and len(wd._dry_open_orders(dbdry, "0088M0")) == 1
+              and int(st2.get("stale_skips") or 0) >= 1,
+              f"{stale_ms:.1f}ms stats={st2}")
+        wd._stop_dry_orderbook_worker(cfg)          # 워밍 중인 느린 REST 요청 중단(다음 단계 격리)
+
+        # 7) 실시간 WS 호가(H0STASP0) 수신 종목은 캐시도 최신화 — REST 없이 캐시로 매칭
+        calls_before = len(market.calls)
+        on_book = wd._ws_orderbook_callback(cfg)
+        on_book({"code": "0088M0", "time": "093015",
+                 "asks": [{"price": 20700, "qty": 10}],
+                 "bids": [{"price": 20600, "qty": 10}],
+                 "total_ask": 10, "total_bid": 10})
+        cbk, csrc = wd._ob_cache_get(cfg, "0088M0", "buy")
+        check("#5850 ② 실시간 WS 호가(H0STASP0) 수신 종목은 호가 캐시도 최신화 — 캐시에 20,700원 호가 저장",
+              cbk is not None and csrc == "실시간 호가" and cbk["asks"][0]["price"] == 20700,
+              f"src={csrc} book={str(cbk)[:120]}")
+        row2 = None
+        con = sqlite3.connect(dbdry)
+        con.row_factory = sqlite3.Row
+        try:
+            r = con.execute("SELECT * FROM fills WHERE odno=? ORDER BY id DESC LIMIT 1", ("DRY-008801",)).fetchone()
+            row2 = dict(r) if r else None
+        finally:
+            con.close()
+        via2 = "ON_BOOK 즉시 매칭"
+        if row2 is None:
+            wd.match_dry_open_orders(cfg, code="0088M0", now=sess)
+            via2 = "캐시 매칭(now=sess)"
+            con = sqlite3.connect(dbdry)
+            con.row_factory = sqlite3.Row
+            try:
+                r = con.execute("SELECT * FROM fills WHERE odno=? ORDER BY id DESC LIMIT 1", ("DRY-008801",)).fetchone()
+                row2 = dict(r) if r else None
+            finally:
+                con.close()
+        check("#5850 ② WS 실시간 호가 캐시로 0088M0 가상 미체결 체결(%s) — 20,700원 · 5주 · REST 호출 0" % via2,
+              row2 is not None and int(row2.get("price") or 0) == 20700
+              and int(row2.get("qty") or 0) == 5 and len(market.calls) == calls_before
+              and len(wd._dry_open_orders(dbdry, "0088M0")) == 0,
+              f"{str(row2)[:160]} calls={len(market.calls)} before={calls_before}")
+
+        # 8) 정적 — WS/매칭 경로에서 동기 REST 호가 호출 제거 · 워커·캐시 배선
+        mfn = src.split("def match_dry_open_orders(")[1].split("\ndef _dry_match_on_quote(")[0]
+        qfn = src.split("def _dry_match_on_quote(")[1].split("\ndef _dry_has_open_orders(")[0]
+        check("#5850 ① match_dry_open_orders 에서 동기 trader._dry_orderbook 호출 제거 — _dry_orderbook_from_cache(캐시 전용)로 교체",
+              "trader._dry_orderbook(" not in mfn and "_dry_orderbook_from_cache(cfg, c, side)" in mfn
+              and "_dry_orderbook_from_cache(cfg, c, side)" in src, "")
+        check("#5850 ① _dry_match_on_quote·WS 콜백 경로에 REST/throttle/sleep 없음 — 캐시 읽기·워커 요청만",
+              "market.orderbook(" not in qfn and "sleep(" not in qfn
+              and "_dry_orderbook_from_cache" not in qfn, "")
+        check("#5850 ② 워커·캐시 분리 배선 — main() 워커 시작 · 종료 시 정지 · 캐시 TTL 8초 · 요청 최소 간격 1초 · 스레드 이름",
+              "_ensure_dry_orderbook_worker(cfg)" in src
+              and "_stop_dry_orderbook_worker(cfg, timeout=0.5)" in src
+              and "_OB_CACHE_TTL = 8.0" in src and "_OB_REQ_MIN_INTERVAL = 1.0" in src
+              and 'name="dry-orderbook-worker"' in src and "def _ob_cache_put(" in src,
+              "")
+    finally:
+        try:
+            wd._stop_dry_orderbook_worker(cfg, timeout=1.0)
+        except Exception:
+            pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -5456,6 +5685,7 @@ def main():
     t_cache_prefetch_2592()
     t_fill_marker_pin_bar_5726()
     t_marker_no_raw_panel_5829()
+    t_ws_async_orderbook_5850()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
