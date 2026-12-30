@@ -5477,10 +5477,10 @@ def t11_holdings_logs_4362():
           and 'const pret = p =>' in src and 'const pamt = p =>' in src
           and '${pct(pret(p))}' in src and '${signedWon(pamt(p))}' in src
           and '${cls(pret(p))}' in src and '${cls(pamt(p))}' in src
-          and '#posTable .pc-mode{width:7%}' in src and '#posTable .pc-strat{width:20%}' in src
+          and '#posTable .pc-mode{width:6.5%}' in src and '#posTable .pc-strat{width:19.5%}' in src
           and '#posTable .pc-ret{width:12%}' in src and '#posTable .pc-pnl{width:16%}' in src
           and '#posTable .pc-date{width:9%}' in src
-          and '#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
+          and '#posTable .mode-chip{font-size:12px;padding:0 1px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
           and '#posTable .pos-held{' in src,
           "")
     check("#4622 → #5762~#5767 정적 — 체결 로그 2줄 정본(1줄 전략명+매수/매도 · 2줄 종목명 수량주 가격원 + 매도 수익률·수익금) · 상단 1줄 탭(자동 스크롤 스위치 숨김 #5656) · 방향 필터는 드롭다운(logSideTabs) · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
@@ -5567,6 +5567,7 @@ def t11_holdings_logs_4362():
               ret1Clip: c1[5].scrollWidth > c1[5].clientWidth + 1,
               date1: c1[7].innerText.replace(/\s+/g, ' ').trim(),
               date1Clip: c1[7].scrollWidth > c1[7].clientWidth + 1,
+              qty1Clip: c1[3].scrollWidth > c1[3].clientWidth, avg1Clip: c1[4].scrollWidth > c1[4].clientWidth,
               strat1: c1[2].innerText.trim(), strat1Clip: !!(c1[2].querySelector('.sb-name') && c1[2].querySelector('.sb-name').scrollWidth > c1[2].querySelector('.sb-name').clientWidth + 1),
               strat2: c2[2].innerText.trim(), strat2Clip: !!(c2[2].querySelector('.sb-name') && c2[2].querySelector('.sb-name').scrollWidth > c2[2].querySelector('.sb-name').clientWidth + 1),
               headClips: [...tbl.querySelectorAll('thead th')].filter(th => th.scrollWidth > th.clientWidth + 1).map(th => th.innerText.trim()),
@@ -5581,8 +5582,9 @@ def t11_holdings_logs_4362():
               and pos["chipTxt"] == "가상" and pos["noOverlap"] and pos["nameW"] >= 70
               and pos["nameTxt"] == "LS에코에너지" and pos["nameFits"] and not pos["tblOver"]
               and pos["strat1"] == "수동" and not pos["strat1Clip"] and pos["strat2"] == "RSI 돌파 매수" and not pos["strat2Clip"] and not pos["date1Clip"] and not pos["headClips"]
+              and not pos["qty1Clip"] and not pos["avg1Clip"]
               and pos["date1"].startswith("12.24") and "5일" in pos["date1"],
-              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1", "date1Clip", "strat1", "strat1Clip", "strat2", "strat2Clip", "headClips")})[:460])
+              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1", "date1Clip", "strat1", "strat1Clip", "strat2", "strat2Clip", "qty1Clip", "avg1Clip", "headClips")})[:460])
         check("#4362·#4251 수익률·수익금액 — 양수 빨강(up)·음수 파랑(down) 기존 수익색 규칙 · 값 잘림 없음",
               pos["ret1"] == "+3.28%" and "up" in pos["ret1Cls"] and pos["pnl1"] == "+19,000원" and "up" in pos["pnl1Cls"]
               and pos["ret2"] == "-1.68%" and "down" in pos["ret2Cls"] and pos["pnl2"] == "-3,600원" and "down" in pos["pnl2Cls"]

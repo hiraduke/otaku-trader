@@ -15362,17 +15362,17 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화 */
 #posTable{font-size:12px}
 #posTable tbody td{font-size:12px;overflow:hidden;text-overflow:ellipsis}
-#posTable .pc-mode{width:7%}
+#posTable .pc-mode{width:6.5%}
 #posTable .pc-name{width:auto}
-#posTable .pc-strat{width:20%}
-#posTable .pc-qty{width:6%}
+#posTable .pc-strat{width:19.5%}
+#posTable .pc-qty{width:7%}
 #posTable .pc-avg{width:13.5%}
 #posTable .pc-ret{width:12%}
 #posTable .pc-pnl{width:16%}
 #posTable .pc-date{width:9%}
 #posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap;letter-spacing:-.2px}
 #posTable tbody td{padding-left:0;padding-right:0;letter-spacing:-.2px}
-#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#posTable .mode-chip{font-size:12px;padding:0 1px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #posTable td .sb{font-size:12px;padding:0 3px;box-sizing:border-box}
 #posTable td.pos-name b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 #posTable td.pos-date-td{line-height:1.15}
