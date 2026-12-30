@@ -5474,8 +5474,9 @@ def t11_holdings_logs_4362():
           and 'const pret = p =>' in src and 'const pamt = p =>' in src
           and '${pct(pret(p))}' in src and '${signedWon(pamt(p))}' in src
           and '${cls(pret(p))}' in src and '${cls(pamt(p))}' in src
-          and '#posTable .pc-mode{width:64px}' in src and '#posTable .pc-strat{width:60px}' in src
-          and '#posTable .pc-ret{width:44px}' in src and '#posTable .pc-pnl{width:57px}' in src
+          and '#posTable .pc-mode{width:8%}' in src and '#posTable .pc-strat{width:19%}' in src
+          and '#posTable .pc-ret{width:12%}' in src and '#posTable .pc-pnl{width:16%}' in src
+          and '#posTable .pc-date{width:9%}' in src
           and '#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
           and '#posTable .pos-held{' in src,
           "")
@@ -5562,18 +5563,23 @@ def t11_holdings_logs_4362():
               pnl1Clip: c1[6].scrollWidth > c1[6].clientWidth + 1,
               ret1Clip: c1[5].scrollWidth > c1[5].clientWidth + 1,
               date1: c1[7].innerText.replace(/\s+/g, ' ').trim(),
+              date1Clip: c1[7].scrollWidth > c1[7].clientWidth + 1,
+              strat1: c1[2].innerText.trim(), strat1Clip: !!(c1[2].querySelector('.sb-name') && c1[2].querySelector('.sb-name').scrollWidth > c1[2].querySelector('.sb-name').clientWidth + 1),
+              strat2: c2[2].innerText.trim(), strat2Clip: !!(c2[2].querySelector('.sb-name') && c2[2].querySelector('.sb-name').scrollWidth > c2[2].querySelector('.sb-name').clientWidth + 1),
+              headClips: [...tbl.querySelectorAll('thead th')].filter(th => th.scrollWidth > th.clientWidth + 1).map(th => th.innerText.trim()),
               nodeCount: trs.length
             };
             renderPositions(state || {});
             return out;
         })()""")
-        check("#4362·#4251 1440px 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · `손절/익절 기준` 없음 · `가상 연습` 배지↔`LS에코에너지` 비겹침 · 종목명 잘림 없음 · 표 가로 넘침 0",
+        check("#4362·#4251 → #5728 1440px 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · `손절/익절 기준` 없음 · 모드 배지 `가상`↔`LS에코에너지` 비겹침 · 전략 `수동` 간결 배지 · 종목명·헤더·전략·매수일 잘림 없음 · 표 가로 넘침 0",
               pos["ths"] == ["모드", "종목", "전략", "수량", "평단", "수익률", "수익금액", "매수일"]
               and pos["cols"] == 8 and pos["noBasis"] and pos["nodeCount"] == 2
-              and pos["chipTxt"] == "가상 연습" and pos["noOverlap"] and pos["nameW"] >= 70
+              and pos["chipTxt"] == "가상" and pos["noOverlap"] and pos["nameW"] >= 70
               and pos["nameTxt"] == "LS에코에너지" and pos["nameFits"] and not pos["tblOver"]
+              and pos["strat1"] == "수동" and not pos["strat1Clip"] and pos["strat2"] == "RSI 돌파 매수" and not pos["strat2Clip"] and not pos["date1Clip"] and not pos["headClips"]
               and pos["date1"].startswith("12.24") and "5일" in pos["date1"],
-              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1")})[:360])
+              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1", "strat1", "headClips")})[:360])
         check("#4362·#4251 수익률·수익금액 — 양수 빨강(up)·음수 파랑(down) 기존 수익색 규칙 · 값 잘림 없음",
               pos["ret1"] == "+3.28%" and "up" in pos["ret1Cls"] and pos["pnl1"] == "+19,000원" and "up" in pos["pnl1Cls"]
               and pos["ret2"] == "-1.68%" and "down" in pos["ret2Cls"] and pos["pnl2"] == "-3,600원" and "down" in pos["pnl2Cls"]
@@ -5590,14 +5596,15 @@ def t11_holdings_logs_4362():
             const R = e => e.getBoundingClientRect();
             return [...document.querySelectorAll('#logBox .tl-row.fill')].map(r => {
               const q = c => r.querySelector(c) || {};
-              const d = q('.tl-detail'), nm = q('.tl-name'), rt = q('.tl-ret'), dot = r.querySelector('.tl-dot'), bs = r.querySelector('.tl-bstrat');
+              const d = r.querySelector('.tl-detail'), nm = q('.tl-name'), rt = q('.tl-ret'), dot = r.querySelector('.tl-dot'), bs = r.querySelector('.tl-bstrat');
               return {cls: [...r.children].map(c => c.className.split(' ')[0]),
                 line1: (q('.tl-head').innerText || '').replace(/\s+/g, ' ').trim(),
                 name: nm.innerText || '', nameClip: !!(nm && nm.scrollWidth > nm.clientWidth + 1),
                 act: q('.tl-act').innerText || '', qty: q('.tl-qty').innerText || '',
                 px: (r.querySelector('.tl-px') || {}).innerText || '',
+                itag: (r.querySelector('.tl-itag') || {}).innerText || '',
                 ret: rt.innerText || '', retCls: rt.className || '',
-                detail: d.innerText || '', detailDisp: d ? getComputedStyle(d).display : '',
+                detail: d ? (d.innerText || '') : '', detailDisp: d ? getComputedStyle(d).display : '',
                 bstrat: bs ? bs.innerText : '', bstratBorder: bs ? getComputedStyle(bs).borderTopWidth : '',
                 bqty: q('.tl-bqty').innerText || '', avg: q('.tl-avg').innerText || '',
                 dotBg: dot ? getComputedStyle(dot).backgroundColor : '', dotW: dot ? Math.round(R(dot).width) : 0,
@@ -5610,9 +5617,9 @@ def t11_holdings_logs_4362():
         check("#4622 EZTP 체결 로그 — 좌측 시각+컬러 점(매수 빨강 #ef4444·매도 파랑 #3b82f6) · 1줄 `종목명 매수 체결 (N주)` · 2줄 `(전략명)` · 매수 줄은 수익률 없음 · 종목명 잘림·행 넘침 0",
               len(lg) == 3
               and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lg)
-              and b1.get("line1") == "LS에코에너지 매수 체결 (10주) · 58,000원" and b1.get("act") == "매수 체결" and b1.get("qty") == "(10주)" and b1.get("px") == "· 58,000원"
+              and b1.get("line1") == "LS에코에너지 매수 체결 (10주) · 58,000원 [수동]" and b1.get("act") == "매수 체결" and b1.get("qty") == "(10주)" and b1.get("px") == "· 58,000원"
               and b1.get("name") == "LS에코에너지" and not b1.get("nameClip")
-              and b1.get("detail") == "(수동 매수)" and b1.get("ret") == "" and b1.get("bstrat") == "" and b1.get("avg") == ""
+              and b1.get("itag") == "[수동]" and b1.get("detail") == "" and b1.get("ret") == "" and b1.get("bstrat") == "" and b1.get("avg") == ""
               and b1.get("dotBg") == "rgb(239, 68, 68)" and b1.get("dotW", 0) >= 6
               and b2.get("line1") == "삼성전자 매수 체결 (3주) · 71,300원" and b2.get("detail") == "(RSI 돌파 매수)"
               and not b1.get("rowOver") and not b2.get("rowOver"),

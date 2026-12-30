@@ -7982,7 +7982,7 @@ def t_ux_upgrade():
         })()""")
         _buy = next((r for r in lgo if "매수 체결" in r["line1"]), None)
         _scalp = next((r for r in lgo if "매도 체결" in r["line1"] and "익절" in r["detail"]), None)
-        _manual = next((r for r in lgo if "매도 체결" in r["line1"] and "수동" in r["detail"]), None)
+        _manual = next((r for r in lgo if "매도 체결" in r["line1"] and "[수동]" in r["line1"]), None)
         check("#4622 EZTP 매수·매도 로그 — 시각·컬러 점 + `종목명 매수/매도 체결 (N주)`(+매도 수익률 부호/색) + `(전략명)` · 매도 매수전략 배지·평단 기준 · 전략명 없는 옛 매수는 `(이전 기록)` · 종목명 잘림·행 넘침 없음",
               len(lgo) == 3 and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lgo)
               and bool(_buy) and bool(_scalp) and bool(_manual)
@@ -7992,8 +7992,8 @@ def t_ux_upgrade():
               and _scalp["line1"] == "삼성전자 매도 체결 (10주) · 74,000원 +5.50%" and _scalp["ret"] == "+5.50%" and "up" in _scalp["retCls"]
               and _scalp["detail"] == "(익절)" and _scalp["bstrat"] == "RSI 돌파 매수" and _scalp["avg"] == "평단 70,000 기준"
               and _scalp["dotBg"] == "rgb(59, 130, 246)"
-              and _manual["line1"] == "SK하이닉스 매도 체결 (1주) · 200,000원 -1.48%" and _manual["ret"] == "-1.48%" and "down" in _manual["retCls"]
-              and _manual["detail"] == "(수동 매도)" and _manual["avg"] == ""
+              and _manual["line1"] == "SK하이닉스 매도 체결 (1주) · 200,000원 -1.48% [수동]" and _manual["ret"] == "-1.48%" and "down" in _manual["retCls"]
+              and _manual["detail"] == "" and _manual["avg"] == ""
               and all(not r["rowOverflow"] for r in lgo)
               and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:420])
 
@@ -8483,7 +8483,7 @@ def t_ux_upgrade():
         })()""")
         check("#4099 → #4362·#4251 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · 손절/익절 기준 삭제 · 모드 배지↔종목명 비겹침 · 종목명(LS에코에너지) 잘림 없음 · 수익률·수익금액 색(양수 up·음수 down) · '지금 보는 계좌' 중복 문구 제거 · 상단 표 탭 줄 한 줄",
               pos15["hasCols"] and pos15["ths"][3:] == ["수량", "평단", "수익률", "수익금액", "매수일"]
-              and pos15["chipNoOverlap"] and pos15["chipTxt"] == "가상 연습" and pos15["nameW"] >= 70 and pos15["nameFits"]
+              and pos15["chipNoOverlap"] and pos15["chipTxt"] == "가상" and pos15["nameW"] >= 70 and pos15["nameFits"]
               and pos15["noBasis"] and pos15["noFilterTxt"] and pos15["midOne"]
               and pos15["rets"][0]["t"] == "+3.28%" and "up" in pos15["rets"][0]["cls"]
               and pos15["pnls"][0]["t"] == "+19,000원" and "up" in pos15["pnls"][0]["cls"]
@@ -13322,9 +13322,9 @@ def t_pr108_followup_3828_ui():
             return {rows: rows, acctFb: acctFb, acctNormal: acctNormal, hint: hint};
         })()""")
         by = {x["name"]: x["badge"] for x in r["rows"]}
-        check("#3828 평가가 폴백 배지 — 보유종목 행: 종가 기준·호가 기준·캐시 기준·평단 기준 표시 · 정상 현재가·배지 필드 없음은 배지 없음(깔끔 유지)",
-              by.get("정상현재가") == "" and by.get("일봉종가") == "종가 기준" and by.get("호가중간") == "호가 기준"
-              and by.get("캐시시세") == "캐시 기준" and by.get("평단폴백") == "평단 기준" and by.get("배지없음") == "",
+        check("#3828 → #5728 평가가 폴백 배지 — 보유종목 행: 종가 기준·평단 기준 표시 · 호가 기준·캐시 기준은 배지 대신 종목명 툴팁 · 정상 현재가·배지 필드 없음은 배지 없음",
+              by.get("정상현재가") == "" and by.get("일봉종가") == "종가 기준" and by.get("호가중간") == ""
+              and by.get("캐시시세") == "" and by.get("평단폴백") == "평단 기준" and by.get("배지없음") == "",
               str(by))
         check("#3828 평가가 폴백 배지 — 계좌 잔고 카드: 가상 주식평가에만 폴백 기준 배지(종가 기준 · 평단 기준) · 정상 현재가만 있으면 배지 없음",
               r["acctFb"] == ["종가 기준 · 평단 기준"] and r["acctNormal"] == 0, str(r["acctFb"])[:120])

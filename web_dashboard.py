@@ -15213,16 +15213,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화 */
 #posTable{font-size:12px}
 #posTable tbody td{font-size:12px;overflow:hidden;text-overflow:ellipsis}
-#posTable .pc-mode{width:64px}
+#posTable .pc-mode{width:8%}
 #posTable .pc-name{width:auto}
-#posTable .pc-strat{width:60px}
-#posTable .pc-qty{width:32px}
-#posTable .pc-avg{width:52px}
-#posTable .pc-ret{width:44px}
-#posTable .pc-pnl{width:57px}
-#posTable .pc-date{width:38px}
+#posTable .pc-strat{width:19%}
+#posTable .pc-qty{width:6%}
+#posTable .pc-avg{width:13.5%}
+#posTable .pc-ret{width:12%}
+#posTable .pc-pnl{width:16%}
+#posTable .pc-date{width:9%}
 #posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap}
-#posTable tbody td{padding-left:1px;padding-right:1px}
+#posTable tbody td{padding-left:0;padding-right:0}
 #posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #posTable td .sb{font-size:12px;padding:0 3px;box-sizing:border-box}
 #posTable td.pos-name b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
@@ -15244,6 +15244,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #logBox .tl-row.fill .tl-qty{flex:0 0 auto;font-size:13px;color:#dfe7f1;white-space:nowrap}
 #logBox .tl-row.fill .tl-ret{flex:0 0 auto;min-width:0;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:2px;text-align:left}
 #logBox .tl-row.fill .tl-head .mb-real-txt{margin-left:2px;margin-right:0}
+#logBox .tl-row.fill .tl-itag{flex:0 0 auto;font-size:12px;color:#8d99a8;white-space:nowrap}
 #logBox .tl-row.fill .tl-detail{display:block;flex:0 0 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#8d99a8;font-size:12px;line-height:1.2}
 #logBox .tl-row.fill .tl-buyline{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap;line-height:1.25}
 #logBox .tl-row.fill .tl-bstrat{display:inline-block;flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#c6d0dc;border:1px solid #3a4656;border-radius:4px;padding:0 6px;line-height:1.25;background:#141a22}
@@ -15706,7 +15707,7 @@ function renderAcctPanel(s){
   const posDry = (showM === "dry") ? ((((s && s.tables_by_mode) || {}).dry || {}).positions
       || (normMode((s && s.mode) || mode) === "dry" ? ((s && s.positions) || []) : [])) : [];
   const evalLabs = [];
-  posDry.forEach(p => { const lb = evalBasis(p); if (lb && evalLabs.indexOf(lb) < 0) evalLabs.push(lb); });
+  posDry.forEach(p => { const lb = evalBasis(p); if (lb && !EVAL_BADGE_HIDE.has(lb) && evalLabs.indexOf(lb) < 0) evalLabs.push(lb); });
   const evalNote = evalLabs.length
     ? ` <span class="eval-src" title="요약 현재가가 없는 종목은 다른 시세·평단으로 평가했습니다">${esc(evalLabs.join(" · "))}</span>` : "";
   const unreal = a.unrealized, sv = a.stock_value;
@@ -16643,6 +16644,8 @@ function groupAction(act){
 /* ---------- 표 ---------- */
 function normMode(m){ const t = String(m || "").toLowerCase(); if (t === "real" || t === "live-real") return "real"; if (t === "live" || t === "live-paper" || t === "paper") return "live"; return "dry"; }
 function modeChipLabel(m){ return (MODES[normMode(m)] || {}).label || normMode(m); }
+/* #5728: 보유종목 표 모드 배지 축약 — 가상 연습→가상 · 모의 매매→모의 · 실전 매매→실전 */
+function modeChipShort(m){ return ({dry:"가상", live:"모의", real:"실전"})[normMode(m)] || normMode(m); }
 /* §14 모드 필터 — 보유종목·종목별 실현손익·체결내역 세 표가 함께 쓰는 필터 (초기 전체 · localStorage 유지) */
 const TBLF = {mode: (() => { try { const v = localStorage.getItem("kisDashTableMode"); return ["all","dry","live","real"].includes(v) ? v : "all"; } catch(e){ return "all"; } })()};
 const TBLF_LABEL = {all:"전체", dry:"가상 내역만", live:"모의 내역만", real:"실전 내역만"};
@@ -16695,9 +16698,15 @@ function evalBasis(p){
   if (!s) return p.current ? "" : "평단 기준";
   return EVAL_SRC_SHORT[s] || "";
 }
+/* #5728: 호가 기준·캐시 기준 배지는 표에서 제거하고 종목명 호버 툴팁으로만 준다 */
+const EVAL_BADGE_HIDE = new Set(["호가 기준", "캐시 기준"]);
+function evalBasisNote(p){
+  const lb = evalBasis(p);
+  return (lb && EVAL_BADGE_HIDE.has(lb)) ? (EVAL_SRC_TITLE[lb] || lb) : "";
+}
 function evalBasisBadge(p){
   const lb = evalBasis(p);
-  if (!lb) return "";
+  if (!lb || EVAL_BADGE_HIDE.has(lb)) return "";
   return ` <span class="eval-src" title="${esc(EVAL_SRC_TITLE[lb] || lb)}">${esc(lb)}</span>`;
 }
 
@@ -16726,15 +16735,14 @@ function renderPositions(s){
     ? ` <span class="ca-badge" title="권리 이벤트(액면분할·권리락 등) 의심${p.corp_action_gap_pct != null ? ` · ${esc(p.corp_action_gap_pct)}%` : ""}${p.corp_action_reason ? " · " + esc(p.corp_action_reason) : ""} — 이 종목만 자동 손절·추가매수·매도 보류 중">권리 확인 중</span>`
       + `<button class="ca-rel" data-code="${esc(p.code)}" data-name="${esc(p.name || "")}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
     : "";
-  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 · #3828 평가가 폴백 배지는 해당 종목에만 */
+  /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 · #3828 평가가 폴백 배지는 해당 종목에만 · #5728 호가·캐시 기준은 툴팁만 */
+  const nmB = p => evalBasisNote(p) ? `<b title="${esc(evalBasisNote(p))}">${esc(p.name||"—")}</b>` : `<b>${esc(p.name||"—")}</b>`;
   const nameCell = p => p.corp_action_hold
-    ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${evalBasisBadge(p)}${caBadge(p)}</td>`
-    : (evalBasis(p)
-      ? `<td class="l pos-name"><b>${esc(p.name||"—")}</b>${evalBasisBadge(p)}</td>`
-      : `<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>`);
+    ? `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}${caBadge(p)}</td>`
+    : `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>`;
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipLabel(p.mode || md))}</span></td>
+      <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipShort(p.mode || md))}</span></td>
       ${nameCell(p)}
       <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략")}</td>
       <td class="num">${n(p.qty)}주</td>
@@ -16922,9 +16930,11 @@ function strategyNameFor(it, side, group){
 }
 function stratChip(kind, name, title){
   const x = STRAT_LIB[kind] || STRAT_LIB.swing;
-  const nm = String(name || "").trim();
+  const rawNm = String(name || "").trim();
+  /* #5728: 수동 매매·수동 매수·수동 매도 배지는 '수동'으로 간결하게 (전체 이름은 툴팁에 유지) */
+  const nm = /^수동(?:\s*(?:매매|매수|매도))?$/.test(rawNm) ? "수동" : rawNm;
   // #4768: `.sb-name` 말줄임으로 잘려도 툴팁에는 전체 이름이 보이게 한다
-  const tip = nm ? (title ? title + " · " + nm : nm) : (title || x[0]);
+  const tip = rawNm ? (title ? title + " · " + rawNm : rawNm) : (title || x[0]);
   return `<span class="sb ${x[1]} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
 }
 function logStratName(body){
@@ -17414,15 +17424,18 @@ function tlRow(it, showDate){
     /* #5303~#5305: 매수·매도 단가를 본문 1줄에 바로 표시 (0/없으면 깨짐 없이 생략 · 툴팁의 @단가원·금액원은 그대로) */
     const pxVal = Number(f.price) || 0;
     const pxTxt = pxVal > 0 ? `· ${n(pxVal)}원` : "";
+    /* #5731: (수동 매수)처럼 다음 줄로 떨어지던 태그는 1줄 끝 `[수동]`으로 인라인 압축 */
+    const manualTag = (strat === "manual" || /^수동/.test(String(sName || "")));
     const head = `<span class="tl-line tl-head"><b class="tl-name">${esc(name)}</b><span class="tl-act">${esc(sideLbl)} 체결</span><span class="tl-qty">(${esc(qtyTxt)})</span>` +
       (pxTxt ? `<span class="tl-px num">${esc(pxTxt)}</span>` : "") +
-      (isSell ? `<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` : "") + modeBadge(it.mode) + `</span>`;
+      (isSell ? `<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` : "") + modeBadge(it.mode) +
+      (manualTag ? `<span class="tl-itag">[수동]</span>` : "") + `</span>`;
     const buyLine = (isSell && buyStrat)
       ? `<span class="tl-buyline"><span class="tl-bstrat" title="매수전략 ${esc(buyStrat)}">${esc(buyStrat)}</span><span class="tl-bqty">${esc(qtyTxt)}</span></span>` : "";
     return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}${dateCls}" data-code="${esc(f.code || "")}" data-side="${isSell ? "sell" : "buy"}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
       `<span class="tl-t">${tlTimeCell(it, showDate)}</span>` +
       `<span class="tl-dot" aria-hidden="true"></span>` +
-      `<span class="tl-body">${head}<span class="tl-detail">(${esc(sName)})</span>${buyLine}` +
+      `<span class="tl-body">${head}` + (manualTag ? "" : `<span class="tl-detail">(${esc(sName)})</span>`) + buyLine +
       (avgTxt ? `<span class="tl-avg">${esc(avgTxt)}</span>` : "") + `</span></div>`;
   }
   const lst = logStrategy(it.body);

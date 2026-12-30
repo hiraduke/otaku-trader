@@ -692,7 +692,7 @@ def t_ui_polish_static():
           and "마지막 실전 계좌는 주문 대상에서 해제할 수 없습니다" in src, "")
     check("종목 코드 표시 제거 — maskCodes·fillRetPct · 표/로그에서 <span class=\"code\"> 제거 · 내부 data-code 유지 · 행위 로그는 표시만 마스킹",
           "function maskCodes(" in src and "function fillRetPct(" in src
-          and '<b>${esc(p.name||"—")}</b></td>' in src
+          and 'const nmB = p =>' in src and 'class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>' in src
           and 'class="l"><b>${esc(f.name||"—")}</b></td>' in src
           and 'class="l"><b>${esc(r.name || "—")}</b></td>' in src
           and '<span class="code">' not in src
@@ -1008,7 +1008,7 @@ def t_ui_polish_static():
           and "updateOrderForm();" in _rl and "loadOrderbook(true);" in _rl and "loadChart(code, true)" in _rl
           and "scrollIntoView" not in _rl
           and "const CH_LOAD = {seq: 0};" in src and "#posTable{table-layout:fixed;width:100%}" in src
-          and "#posTable .pc-pnl{width:57px}" in src and "id=\"tblModeFilter\"" in src and "지금 보는 계좌" not in src, "")
+          and "#posTable .pc-pnl{width:16%}" in src and "id=\"tblModeFilter\"" in src and "지금 보는 계좌" not in src, "")
 
     check("#4157·#4159·#4161 계좌 요약 카드 — 맨 아래 `계좌 | [모의 매매]` 행 통째 삭제 · '화면과 따로' 문구 제거 · 왼쪽 라벨 패딩 정돈 · 예수금 값(한투 D+2) 변경 없음",
           'row("계좌"' not in src and "화면과 따로" not in src

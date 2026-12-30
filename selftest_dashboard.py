@@ -865,7 +865,8 @@ def t13_권리보류():
           all(k in html for k in ("권리 확인 중", "[예외 해제]", "ca-badge", "/api/corp_action_hold/release")))
     check("보류가 아닌 행은 배지 없는 기존 글자 그대로(조건부 렌더링)",
           "const nameCell = p => p.corp_action_hold" in html
-          and '<td class="l pos-name"><b>${esc(p.name||"—")}</b></td>' in html)
+          and 'class="l pos-name">${nmB(p)}${evalBasisBadge(p)}${caBadge(p)}</td>' in html
+          and 'class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>' in html)
     st, r, _ = post("/api/corp_action_hold/release", {"mode": "dry", "code": code})
     check("POST /api/corp_action_hold/release 200 · 수동 해제 메시지(종목명 우선)",
           st == 200 and r.get("ok") and (r.get("message") or "").startswith("권리시험(777777)"),
