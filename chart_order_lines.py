@@ -161,6 +161,22 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-sel.kind-tp{color:#b8f5dc;border-color:rgba(99,224,174,.6)}
 .colq-sel.kind-sl{color:#ffc9b3;border-color:rgba(255,143,107,.6)}
 .colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px}
+/* ===== #5942~#5945: 원클릭 차트 주문 모드 — 매수/매도 버튼(라벨 버튼 + 화살표 드롭다운) · 활성 커서 · 커서 위 플로팅 라벨 ===== */
+.colq-selwrap{display:inline-flex;align-items:stretch;flex:0 0 auto;height:26px;border:1px solid #33404f;border-radius:3px;background:#161d26;overflow:hidden;vertical-align:middle}
+.colq-ocbtn{display:inline-flex;align-items:center;justify-content:center;height:100%;padding:0 6px;border:0;border-right:1px solid #33404f;background:#1a222d;color:#ffd2d8;font-size:12px;line-height:24px;font-family:inherit;white-space:nowrap;cursor:pointer}
+.colq-selwrap.kind-sell .colq-ocbtn{color:#cfe4ff}
+.colq-ocbtn:hover{background:#243041}
+.colq-selwrap.armed{border-color:#ff9fb0;box-shadow:0 0 0 1px rgba(255,143,154,.55),0 0 10px rgba(255,143,154,.35)}
+.colq-selwrap.armed .colq-ocbtn{background:#4a2530;color:#fff}
+.colq-selwrap.kind-sell.armed{border-color:#86bcff;box-shadow:0 0 0 1px rgba(127,182,255,.55),0 0 10px rgba(127,182,255,.35)}
+.colq-selwrap.kind-sell.armed .colq-ocbtn{background:#1d3350;color:#fff}
+.colq-selwrap .colq-sel{flex:0 0 auto;width:24px;min-width:24px;max-width:24px;height:100%;padding:0;border:0;border-radius:0;background:#161d26 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aeb8c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center/9px 5px;appearance:none;-webkit-appearance:none;-moz-appearance:none;color:transparent;font-size:12px;cursor:pointer}
+.colq-selwrap .colq-sel option{color:#e6ebf2;background:#12161b}
+body.col-oc-armed #chart,body.col-oc-armed #chartBox{cursor:cell!important}
+/* #5943·#5944·#5945: 원클릭 모드 활성 중 마우스 커서 살짝 위 플로팅 라벨 — 13px 볼드 [매수 N주 · 가격 (±등락%)] / [매도 N주 · 가격 (±등락%)] */
+#chartOneClickTip{position:fixed;left:0;top:0;z-index:9998;display:none;pointer-events:none;padding:3px 8px;border-radius:4px;border:1px solid rgba(255,143,154,.9);background:rgba(15,20,27,.96);color:#ffe3e7;font-size:13px;font-weight:700!important;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 4px 14px rgba(0,0,0,.55);transform:translate(-50%,-100%)}
+#chartOneClickTip.on{display:block}
+#chartOneClickTip.sell{border-color:rgba(127,182,255,.92);color:#dcebff}
 /* #4242·#4243 → #5796·#5797: 빠른주문 줄 맨 앞 단일 드롭다운 `[● 수동 ▾]` — 색 점(가상 초록·모의 파랑·실전 빨강) + 수동 · 클릭하면 가상/모의/실전 목록 */
 .colq-man{position:relative;display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;height:26px;padding:0 6px;border:1px solid #33404f;border-radius:4px;background:#0e131a;cursor:pointer}
 .colq-man-lbl{font-size:12px;font-weight:700;color:#aeb8c4;white-space:nowrap}
@@ -284,6 +300,8 @@ const ChartOrderLines = (function(){
     selected: [],                     /* #4719: 다중 선택된 주문선·계획선 id — 라벨 박스 단순 클릭으로 토글, 선택된 선을 끌면 일괄 이동 */
     heldSeen: {}, zeroInit: {},       /* #5922: 모드|종목별 마지막 확정 보유 수량 · 0주 확정 초기 정리를 마친 키 */
     nowFn: null,                      /* #5953: 테스트용 KST 시계 주입 훅(null 이면 Date.now()) — 새벽/장 종료 시각 검증 */
+    armed: "",                        /* #5942: 원클릭 차트 주문 모드 — "" | "buy" | "sell" */
+    oc: {x: 0, y: 0, price: 0, down: null},   /* #5942: 원클릭 모드 포인터 좌표·마지막 가격·좌클릭 판정 */
   };
   /* #5947·#5948·#5950·#5953: KST(UTC+9) 날짜·분 유틸과 시계 훅 — 테스트에서 다른 날·다른 시각을 주입할 수 있다 */
   const KST_OFF_MS = 9 * 60 * 60 * 1000;
@@ -2285,7 +2303,7 @@ const ChartOrderLines = (function(){
     }
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
-    try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (호가 가격 원클릭)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
+    try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (${String(d.source || "") === "oneclick" ? "차트 원클릭 가격 클릭" : "호가 가격 원클릭"})`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     /* #4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)·진짜 에러만 doSubmit 응답에서 알린다 */
@@ -2299,6 +2317,167 @@ const ChartOrderLines = (function(){
       if (df) df.needOrder = true;
       if (df) saveDrafts();
     });  // 가상 연습은 클릭한 라인 유지 · 모의·실전은 미체결 라인이 /api/my_orders 로 갱신된다
+  }
+
+  /* ---------- #5942~#5945: 원클릭 차트 주문 모드 ----------
+     매수·매도 라벨 버튼 클릭 → 모드 활성 → 차트 안 클릭한 가격(KRX 호가 단위 스냅)에 왼쪽 수량칸(S.quick.val)만큼
+     즉시 지정가 매수/매도 주문(기존 addDraft + oneClickSubmit 경로 재사용 — 가상·모의·실전 분기·매도 가용수량 보정·
+     접수중 선 교체 그대로). 우클릭·Esc 로 해제되면 일반 커서로 복귀한다. */
+  function ocIsArmed(side){ return !!S.armed && (!side || S.armed === side); }
+  function ocTipEl(){
+    let el = D("chartOneClickTip");
+    if (!el){
+      el = document.createElement("div");
+      el.id = "chartOneClickTip"; el.className = "col-oc-tip";
+      el.setAttribute("aria-hidden", "true");
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+  /* #5945: 등락률 기준 — 매도 모드는 매수평단가(보유 중 qty>0 · avg>0), 보유 0주(또는 평단가 없음)일 때만 현재가.
+     매수 모드는 기존 빠른주문 관례대로 현재가 기준. */
+  function oneClickBasis(side, code){
+    const cur = curPriceNow();
+    if (side === "sell"){
+      const h = heldPosInfo(code || chCode());
+      if (h && h.qty > 0 && h.avg > 0)
+        return {price: h.avg, mode: "avg", note: "매수평단 " + n(Math.round(h.avg)) + "원 기준"};
+      if (h && h.qty > 0)
+        return {price: cur, mode: "noavg", note: "평단가 없음 · 현재가 기준"};
+      return {price: cur, mode: "cur", note: "보유 0주 · 현재가 기준"};
+    }
+    return {price: cur, mode: "cur", note: "현재가 기준"};
+  }
+  function oneClickQuote(side, price){
+    const sideNow = normSide(side);
+    const px = Math.max(0, Math.round(Number(price) || 0));
+    const qty = Math.max(0, Math.floor(Number(S.quick.val) || 0));
+    const base = oneClickBasis(sideNow, chCode());
+    const pct = (base.price > 0 && px > 0) ? pctFromRef(px, base.price) : null;
+    const pctPart = (pct != null && isFinite(pct)) ? " (" + pctTxt(pct) + ")" : "";
+    const text = "[" + sideTxt(sideNow) + " " + n(qty) + "주 · " + (px > 0 ? n(px) : "—") + pctPart + "]";
+    return {side: sideNow, qty: qty, price: px, base: base, pct: pct, text: text};
+  }
+  /* 차트 캔버스 좌표 → KRX 호가 단위로 스냅한 가격 (차트 플롯 영역 밖이면 null) */
+  function oneClickPriceAt(clientX, clientY){
+    const cv = D("chart"), g = geom();
+    if (!cv || !g || !g.panM) return null;
+    const r = cv.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return null;
+    const x = Number(clientX) - r.left, y = Number(clientY) - r.top;
+    const pm = g.panM;
+    if (x < pm.x || x > pm.x + pm.w || y < pm.y || y > pm.y + pm.h) return null;
+    const px = snapPrice(yToPrice(y));
+    return (px > 0) ? px : null;
+  }
+  function paintOneClickTip(cx, cy){
+    const tip = ocTipEl();
+    if (!S.armed){
+      tip.classList.remove("on");
+      tip.dataset.side = ""; tip.dataset.price = ""; tip.dataset.pct = ""; tip.dataset.basis = "";
+      return null;
+    }
+    const price = oneClickPriceAt(cx, cy);
+    if (!price){ tip.classList.remove("on"); return null; }
+    const q = oneClickQuote(S.armed, price);
+    tip.textContent = q.text;
+    tip.classList.add("on");
+    tip.classList.toggle("sell", q.side === "sell");
+    tip.classList.toggle("buy", q.side === "buy");
+    tip.dataset.side = q.side;
+    tip.dataset.price = String(q.price);
+    tip.dataset.qty = String(q.qty);
+    tip.dataset.pct = (q.pct == null) ? "" : String(Math.round(q.pct * 10000) / 10000);
+    tip.dataset.basis = q.base.mode;
+    tip.title = sideTxt(q.side) + " 원클릭 · " + q.base.note;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const tw = tip.offsetWidth || 160;
+    const half = tw / 2;
+    const left = Math.max(6 + half, Math.min(Number(cx), vw - 6 - half));
+    const top = Math.max(26, Number(cy) - 14);        /* 커서 살짝 위(14px) — transform:translate(-50%,-100%) */
+    tip.style.left = Math.round(left) + "px";
+    tip.style.top = Math.round(top) + "px";
+    S.oc.x = Number(cx); S.oc.y = Number(cy); S.oc.price = price;
+    return q;
+  }
+  function syncOneClickButtons(){
+    ["buy", "sell"].forEach(k => {
+      const btn = D("chartQuickOC_" + k);
+      if (btn) btn.setAttribute("aria-pressed", (S.armed === k) ? "true" : "false");
+      const wrap = D("chartQuickWrap_" + k);
+      if (wrap && wrap.classList) wrap.classList.toggle("armed", S.armed === k);
+    });
+    try { document.body.classList.toggle("col-oc-armed", !!S.armed); } catch(e){}
+  }
+  function armOneClick(side){
+    const s = normSide(side);
+    if (S.armed === s){ disarmOneClick(); return; }
+    S.armed = s;
+    try { applyQuickRatioForSide(s, false); } catch(e){}
+    syncOneClickButtons();
+    toast(sideTxt(s) + " 원클릭 모드 — 차트 가격을 클릭하면 세팅된 수량("
+          + n(Math.max(0, Math.floor(Number(S.quick.val) || 0))) + "주)으로 지정가 " + sideTxt(s)
+          + " 주문 · 우클릭/Esc 해제");
+    if (S.ptrX || S.ptrY) paintOneClickTip(S.ptrX, S.ptrY);
+  }
+  function disarmOneClick(silent){
+    if (!S.armed) return;
+    const prev = S.armed;
+    S.armed = "";
+    S.oc.down = null;
+    syncOneClickButtons();
+    paintOneClickTip(0, 0);
+    if (!silent) toast(sideTxt(prev) + " 원클릭 모드를 해제했습니다");
+  }
+  function oneClickPlaceOrder(side, price){
+    const s = normSide(side);
+    const code = chCode();
+    if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목을 먼저 선택해 주세요.", true); return null; }
+    let qty = Math.floor(Number(S.quick.val) || 0);
+    if (!(qty > 0)){
+      try { const inp = D("chartQuickVal"); qty = Math.floor(Number(inp && inp.value) || 0); } catch(e){}
+    }
+    if (!(qty > 0)){ toast("수량을 1주 이상 입력해 주세요.", true); return null; }
+    const px = snapPrice(price);
+    if (!(px > 0)) return null;
+    const d = addDraft(code, s, px, qty);
+    d.kind = s; d.source = "oneclick"; d.needOrder = true;
+    const ref = liveRefPrice() || curPriceNow();
+    d.pct = ref > 0 ? pctFromRef(px, ref) : null; d.pctWant = true;
+    if (S.symbol !== code) S.symbol = code;
+    rebuild();
+    broadcastOrderLines("draft");
+    oneClickSubmit(d.id);
+    return d;
+  }
+  function ocTargetIsChart(t){
+    if (!t || !t.closest) return false;
+    if (t.closest(".col-item") || t.closest(".col-qx") || t.closest(".col-ctx") || t.closest("#chartCtxMenu")) return false;
+    return t.id === "chart" || !!t.closest("#chart");
+  }
+  function onOneClickDown(ev){
+    if (!S.armed) return;
+    if (ev.button != null && ev.button !== 0) return;
+    if (!ocTargetIsChart(ev.target)) return;
+    /* 차트 좌클릭 팬·확대(drag) 대신 원클릭 주문 클릭으로 처리 — 캡처 단계에서 차트 핸들러를 막는다 */
+    ev.preventDefault(); ev.stopPropagation();
+    S.oc.down = {x: ev.clientX, y: ev.clientY, t: Date.now()};
+  }
+  function onOneClickBlockMouse(ev){
+    if (!S.armed) return;
+    if (ev.button != null && ev.button !== 0) return;
+    if (!ocTargetIsChart(ev.target)) return;
+    ev.preventDefault(); ev.stopPropagation();
+  }
+  function onOneClickUp(ev){
+    if (!S.armed || !S.oc.down) return;
+    const dn = S.oc.down; S.oc.down = null;
+    if (ev.button != null && ev.button !== 0) return;
+    if (Math.abs(ev.clientX - dn.x) > 6 || Math.abs(ev.clientY - dn.y) > 6) return;
+    const price = oneClickPriceAt(ev.clientX, ev.clientY);
+    if (!price) return;
+    ev.preventDefault(); ev.stopPropagation();
+    oneClickPlaceOrder(S.armed, price);
   }
 
   /* ---------- #3743·#3745·#3747·#3750·#4294·#4948: 차트 바로 위 1줄 툴바 (비율 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운) ---------- */
@@ -2327,7 +2506,16 @@ const ChartOrderLines = (function(){
       + `<input type="text" id="chartQuickVal" class="colq-inp" inputmode="numeric" autocomplete="off" spellcheck="false" value="10" aria-label="매수·매도 수량" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다"></label>`
       + `<span class="colq-avail buy" id="chartQuickAvailWrap" aria-label="매수·매도 가능수량" title="매수·매도 가능수량"><span class="colq-avail-lbl" id="chartQuickAvailLbl">매수 가능</span><b id="chartQuickAvail">—</b></span>`;
     QUICK_KINDS.forEach(k => {
-      h += `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
+      const selHtml = `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
+      /* #5942: 매수·매도는 라벨 버튼(클릭 → 원클릭 차트 주문 모드) + 바로 옆 화살표 드롭다운(기존 % 프리셋)으로 나눕니다.
+         기존 드롭다운 기능(옵션 선택 → 주문선 추가)은 그대로 유지하고, 중복 화살표(▾ + 네이티브 ⌄)를 없앴습니다. */
+      if (k === "buy" || k === "sell"){
+        h += `<span class="colq-selwrap kind-${k}" id="chartQuickWrap_${k}">`
+          + `<button type="button" class="colq-ocbtn" id="chartQuickOC_${k}" data-oc="${k}" aria-pressed="false" aria-label="${QUICK_TXT[k]} 원클릭 차트 주문 모드" title="${QUICK_TXT[k]} 클릭 → 원클릭 차트 주문 모드 — 차트 안 원하는 가격을 클릭하면 세팅된 수량으로 지정가 ${QUICK_TXT[k]} 주문이 나갑니다 (다시 클릭·우클릭·Esc 로 해제). 오른쪽 화살표를 누르면 기존 % 프리셋 드롭다운이 열립니다.">${QUICK_TXT[k]}</button>`
+          + selHtml + `</span>`;
+      } else {
+        h += selHtml;
+      }
     });
     h += `<span class="colq-hint" id="chartQuickHint" title="주문선을 위아래로 끌어 손을 떼는 순간 그 가격으로 주문합니다(가격 도달 자동 감시 없음 — 서버 도달 감시는 후속 예정). 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">드래그 시 주문 · 미체결 대기</span>`;
     bar.innerHTML = h;
@@ -2489,7 +2677,7 @@ const ChartOrderLines = (function(){
       /* #5571·#5572: 익절·손절 기준가를 드롭다운 플레이스홀더에 표시 — '익절 ▾ · 평단' / '손절 ▾ · 현재가' / '· 평단없음'
          (옵션 라벨은 원래 폭 그대로 두어 툴바 한 줄 레이아웃을 밀지 않는다) */
       const baseSfx = (k === "tp" || k === "sl") ? (" · " + (base.short || "현재가")) : "";
-      let html = `<option value="">${QUICK_TXT[k]} ▾${baseSfx}</option>`;
+      let html = `<option value="">${QUICK_TXT[k]}${baseSfx}</option>`;
       QUICK_OPTS[k].forEach(p => {
         const target = basePx > 0 ? snapPrice(basePx * (1 + p / 100)) : 0;
         const txt = (target > 0) ? (pctTxt(p) + " · " + n(target) + "원") : pctTxt(p);
@@ -2527,6 +2715,7 @@ const ChartOrderLines = (function(){
      선택 직후 셀렉트는 플레이스홀더로 복귀하므로 같은 값을 다시 골라도 매번 새 라인이 생긴다. */
   function onQuickSelect(kind, pct){
     if (QUICK_KINDS.indexOf(kind) < 0 || !isFinite(pct)) return;
+    if (S.armed) disarmOneClick(true);           /* #5942: 드롭다운 프리셋을 고르면 원클릭 모드는 해제(주문선 추가 워크플로) */
     const code = chCode();
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목을 먼저 선택해 주세요.", true); return; }
     const cur = curPriceNow();
@@ -2623,10 +2812,20 @@ const ChartOrderLines = (function(){
       S.quick.val = Math.floor(Number(raw) || 0);
       if (S.quick.pct > 0) clearQuickPct();     // #4952: 수량을 직접 입력하면 비율 선택 해제(수량칸은 그대로)
     });
+    bar.addEventListener("click", ev => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-oc]") : null;
+      if (!btn) return;
+      ev.preventDefault(); ev.stopPropagation();
+      armOneClick(btn.dataset.oc); /* #5942: 매수/매도 라벨 버튼 → 원클릭 차트 주문 모드 토글 */
+    });
     bar.addEventListener("focusin", ev => {
       const t = ev.target;
       if (!t || !t.classList || !t.classList.contains("colq-sel")) return;
-      try { applyQuickRatioForSide(t.dataset.kind, false); } catch(e){}   // #4956·#4959: 매수·매도·익절·손절을 누르면 그 구분 기준으로 수량 칸 갱신
+      const k = t.dataset.kind;
+      try {
+        if ((k === "buy" || k === "sell") && S.armed !== k) armOneClick(k);   /* #5942: 매수/매도 드롭다운을 눌러도 해당 모드 활성 */
+        else applyQuickRatioForSide(t.dataset.kind, false);                    /* #4956·#4959: 그 구분 기준으로 수량 칸 갱신 */
+      } catch(e){}
     });
     bar.addEventListener("change", ev => {
       const t = ev.target; if (!t) return;
@@ -2680,6 +2879,7 @@ const ChartOrderLines = (function(){
       S.symbol = sym;
       try { closeCtx(); } catch(e){}            /* #4153: 종목이 바뀌면 우클릭 미체결 팝업도 닫는다 */
       S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */
+      try { disarmOneClick(true); } catch(e){}   /* #5942: 종목이 바뀌면 원클릭 주문 모드도 해제(다른 종목 오발주 방지) */
       S.quickSig = "";                          /* #5781: 기준가 서명 초기화 → 새 종목 기준가로 즉시 재계산 */
       /* #4386: 새로고침·차트 재초기화로 이 종목 차트가 다시 열릴 때 localStorage 에 보관해 둔
          매수·매도·익절·손절 주문선(초안·계획선)을 즉시 복원한다.
@@ -2740,6 +2940,7 @@ const ChartOrderLines = (function(){
     }, true);
     document.addEventListener("keydown", ev => {
       if (ev.key !== "Escape") return;
+      if (S.armed){ disarmOneClick(); ev.preventDefault(); return; }   /* #5942: Esc → 원클릭 매수/매도 모드 해제 · 일반 커서 복귀 */
       if (S.ctxOpen){ closeCtx(); return; }                   /* #4155: Esc → 우클릭 미체결 팝업 닫기 */
       const mask = D("mask");
       if (mask && mask.classList.contains("on")) return;      // 모달이 열려 있으면 모달만 닫는다
@@ -2766,17 +2967,31 @@ const ChartOrderLines = (function(){
       ev.preventDefault(); ev.stopPropagation();
     }, true);
     window.addEventListener("resize", () => { try { position(); } catch(e){} });
+    /* #5942~#5945: 원클릭 차트 주문 모드 — 우클릭 해제 · 차트 클릭 가로채기(팬 대신 주문) · 커서 추적 플로팅 라벨 */
+    document.addEventListener("contextmenu", ev => {
+      if (!S.armed) return;
+      ev.preventDefault(); ev.stopPropagation();
+      disarmOneClick();                                        /* 우클릭 → 모드 해제(미체결 팝업은 열지 않는다) */
+    }, true);
+    document.addEventListener("pointerdown", onOneClickDown, true);
+    document.addEventListener("pointerup", onOneClickUp, true);
+    document.addEventListener("pointercancel", () => { S.oc.down = null; }, true);
+    document.addEventListener("mousedown", onOneClickBlockMouse, true);
     /* #5700 P0: 창이 다시 보이면(탭 전환·최소화 해제) 미체결을 즉시 강제로 다시 불러온다 — 체결 후 잔상 방지 */
     document.addEventListener("visibilitychange", () => {
       try {
         if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(true);
       } catch(e){}
     });
-    document.addEventListener("mousemove", ev => { S.ptrX = ev.clientX; S.ptrY = ev.clientY; }, {passive: true});
+    document.addEventListener("mousemove", ev => {
+      S.ptrX = ev.clientX; S.ptrY = ev.clientY;
+      if (S.armed) { try { paintOneClickTip(ev.clientX, ev.clientY); } catch(e){} }
+    }, {passive: true});
     setInterval(() => {
       try { if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(false); } catch(e){}
       try { syncQuickSide(); } catch(e){}
       try { fillQuickOptions(false); } catch(e){}   /* #5571·#5572: 보유·평단 변경도 드롭다운에 반영 */
+      try { if (S.armed) paintOneClickTip(S.ptrX || S.oc.x, S.ptrY || S.oc.y); } catch(e){}   /* #5943: 시세·보유 변동 시 플로팅 라벨 갱신 */
     }, 2500);
     sync();
     try { syncQuickSide(); } catch(e){}
@@ -2815,6 +3030,10 @@ const ChartOrderLines = (function(){
     _reconcileBuyEod: reconcileBuyDraftsEod,         /* #5953: 당일 장 종료(NXT 20:00) 이후·날짜 변경 시 매수 [초안] 자동 정리 */
     _setNow: function(v){ S.nowFn = (typeof v === "function") ? v : ((v == null) ? null : function(){ return Number(v); }); },   /* #5953: 테스트용 KST 시계 주입 */
     _kstParts: kstParts,
+    oneClickState: function(){ return {armed: S.armed, x: S.oc.x, y: S.oc.y, price: S.oc.price}; },   /* #5942: 원클릭 모드 상태(테스트·검증용) */
+    _armOneClick: armOneClick,        /* #5942 */
+    _disarmOneClick: disarmOneClick,  /* #5942 */
+    _oneClickQuote: oneClickQuote,    /* #5943·#5945: 원클릭 라벨 문구·등락률 기준(테스트용) */
     _loadPending: loadPending,
     _clearTemp: function(){ S.pendingTemp = []; rebuild(); },   /* #5700 P0: 테스트 정리용 — 임시 '접수중' 선 비우기 */
     _position: position,

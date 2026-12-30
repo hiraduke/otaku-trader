@@ -1431,7 +1431,7 @@ def t5_chart_order_lines():
               and "sl:   [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -4.0, -5.0]," in js
               and 'class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}"' in js
               and "function curPriceNow()" in js and "const target = basePx > 0 ? snapPrice(basePx * (1 + p / 100)) : 0;" in js
-              and '<option value="">${QUICK_TXT[k]} ▾${baseSfx}</option>' in js and '(pctTxt(p) + " · " + n(target) + "원")' in js
+              and '<option value="">${QUICK_TXT[k]}${baseSfx}</option>' in js and '(pctTxt(p) + " · " + n(target) + "원")' in js
               and "function quickKindTitle(k)" in js and "조건부 예약주문 아님" in js
               and "function fillQuickOptions(force){" in js and "try { fillQuickOptions(false); } catch(e){}" in js,
               "")
@@ -2625,7 +2625,7 @@ def t5_chart_order_lines():
               not tb.get("none") and tb["above"] and tb["sameParent"] and tb["beforeBox"] and tb["oneLine"]
               and tb["val"] == "10" and tb["nSel"] == 4 and tb["afterInput"] and not tb["modal"]
               and [s["kind"] for s in tb["sels"]] == ["buy", "sell", "tp", "sl"]
-              and [s["ph"] for s in tb["sels"]] == ["매수 ▾", "매도 ▾", "익절 ▾ · 현재가", "손절 ▾ · 현재가"]
+              and [s["ph"] for s in tb["sels"]] == ["매수", "매도", "익절 · 현재가", "손절 · 현재가"]
               and tb["pctPh"] == "비율(%)" and tb["pctOpts"] == ["비율(%)", "5%", "10%", "20%", "30%", "40%", "50%", "100%"]
               and tb["valLbl"] == "수량" and tb["availLbl"] == "매수 가능"
               and tb["valAria"] == "매수·매도 수량" and tb["availAria"] == "매수·매도 가능수량"
@@ -2658,7 +2658,7 @@ def t5_chart_order_lines():
         _qpos = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
         _qexp = {"buy": [_qpct(p) for p in _qneg], "sl": [_qpct(p) for p in _qneg],
                  "sell": [_qpct(p) for p in _qpos], "tp": [_qpct(p) for p in _qpos]}
-        check("#3745·#5571 4개 드롭다운 옵션 — 매수/매도는 현재가 기준 -0.5~-5.0%, 매도/익절은 +0.5~+5.0% · 미보유 익절·손절은 현재가 폴백(플레이스홀더 '익절 ▾ · 현재가'/'손절 ▾ · 현재가') · 각 항목에 KRX 호가 스냅 목표가 라벨(예: -0.5% · 25,450원 · +2.0% · 26,100원)",
+        check("#3745·#5571 4개 드롭다운 옵션 — 매수/매도는 현재가 기준 -0.5~-5.0%, 매도/익절은 +0.5~+5.0% · 미보유 익절·손절은 현재가 폴백(플레이스홀더 '익절 · 현재가'/'손절 · 현재가') · 각 항목에 KRX 호가 스냅 목표가 라벨(예: -0.5% · 25,450원 · +2.0% · 26,100원)",
               all(s["opts"] == _qexp[s["kind"]] for s in tb["sels"])
               and _qexp["buy"][1] == "-1.0% · 25,350원" and _qexp["sell"][0] == "+0.5% · 25,750원"
               and _qexp["tp"][3] == "+2.0% · 26,100원" and _qexp["sl"][3] == "-2.0% · 25,100원",
@@ -3569,7 +3569,7 @@ def t7_mobile_390_snap_pct():
               str({k: m390.get(k) for k in ("vw", "docSw", "docCw", "box", "cvRect", "cvW", "cvH", "painted", "distinct", "canvasInBox")})[:420])
         check("#3870 390px 모바일 빠른주문 줄 — #chartQuickBar 가로 넘침 0(scrollWidth ≤ clientWidth, 667→380 해소) · 매수·매도·익절·손절 4개 드롭다운 모두 줄 안·화면 안에 온전히 보임",
               m390["qbSw"] <= m390["qbCw"] + 1
-              and [s["txt"] for s in m390["sels"]] == ["매수 ▾", "매도 ▾", "익절 ▾ · 현재가", "손절 ▾ · 현재가"]
+              and [s["txt"] for s in m390["sels"]] == ["매수", "매도", "익절 · 현재가", "손절 · 현재가"]
               and all(s["inBar"] and s["inVw"] for s in m390["sels"]),
               str({"qb": m390.get("qb"), "sw": m390.get("qbSw"), "cw": m390.get("qbCw"), "sels": m390.get("sels")})[:420])
         chk390 = m390.get("chk") or {}
@@ -8051,8 +8051,8 @@ def t21_tpsl_avg_basis_5571():
         nohold = _snap()
         check("#5571·#5572 미보유(보유 0주) — 익절·손절은 현재가 22,000원 폴백 · 옵션 라벨에 '· 현재가' · 셀렉트·안내문 툴팁에 '미보유 · 현재가 기준' 명시 · 매수·매도는 기존 현재가 기준",
               nohold["cur"] == 22000 and nohold["base"]["mode"] == "cur" and nohold["posN"] == 0
-              and nohold["tp"][0] == "익절 ▾ · 현재가" and nohold["tp"][1] == "+0.5% · 22,100원" and nohold["tp"][8] == "+5.0% · 23,100원"
-              and nohold["sl"][0] == "손절 ▾ · 현재가" and nohold["sl"][1] == "-0.5% · 21,900원" and nohold["sl"][8] == "-5.0% · 20,900원"
+              and nohold["tp"][0] == "익절 · 현재가" and nohold["tp"][1] == "+0.5% · 22,100원" and nohold["tp"][8] == "+5.0% · 23,100원"
+              and nohold["sl"][0] == "손절 · 현재가" and nohold["sl"][1] == "-0.5% · 21,900원" and nohold["sl"][8] == "-5.0% · 20,900원"
               and nohold["buy"][2] == "-1.0% · 21,800원" and nohold["sell"][2] == "+1.0% · 22,200원"
               and "미보유 · 현재가 기준" in nohold["tpTitle"] and "미보유 · 현재가 기준" in nohold["slTitle"]
               and "미보유 · 현재가 기준" in nohold["hintTitle"],
@@ -8093,9 +8093,9 @@ def t21_tpsl_avg_basis_5571():
         held = _snap()
         check("#5571·#5572 보유 중(10주 · 평단 20,000원 · 현재가 22,000원) — 익절 +5.0%→21,000원 · 손절 -5.0%→19,000원 매수평단 기준 · 옵션 라벨 '· 평단' · 툴팁·안내문 '매수평단 20,000원 기준' · 매수·매도는 기존 현재가 기준 그대로",
               held["cur"] == 22000 and held["base"]["mode"] == "avg" and held["base"]["avg"] == 20000 and held["posN"] == 1
-              and held["tp"][0] == "익절 ▾ · 평단" and held["tp"][1] == "+0.5% · 20,100원" and held["tp"][2] == "+1.0% · 20,200원"
+              and held["tp"][0] == "익절 · 평단" and held["tp"][1] == "+0.5% · 20,100원" and held["tp"][2] == "+1.0% · 20,200원"
               and held["tp"][3] == "+1.5% · 20,300원" and held["tp"][8] == "+5.0% · 21,000원"
-              and held["sl"][0] == "손절 ▾ · 평단" and held["sl"][2] == "-1.0% · 19,800원" and held["sl"][8] == "-5.0% · 19,000원"
+              and held["sl"][0] == "손절 · 평단" and held["sl"][2] == "-1.0% · 19,800원" and held["sl"][8] == "-5.0% · 19,000원"
               and held["buy"][2] == "-1.0% · 21,800원" and held["sell"][2] == "+1.0% · 22,200원"
               and "매수평단 20,000원 기준" in held["tpTitle"] and "매수평단 20,000원 기준" in held["slTitle"]
               and "미보유" not in held["tpTitle"] and "매수평단 20,000원 기준" in held["hintTitle"],
@@ -8154,7 +8154,7 @@ def t21_tpsl_avg_basis_5571():
         check("#5571·#5572 현재가 변동(22,000→23,000) — 익절·손절 % 라벨은 평단 20,000 기준 그대로(+5.0% · -5.0%) · 익절 목표가도 21,000원 유지 · 매수 라인 %만 새 현재가 기준으로 재계산",
               chg["tp"] == 5.0 and chg["sl"] == -5.0
               and chg["buy"] is not None and abs(chg["buy"] + 5.2174) < 0.05
-              and chg["tpPh"] == "익절 ▾ · 평단"
+              and chg["tpPh"] == "익절 · 평단"
               and chg["tpOpts"][0] == "+0.5% · 20,100원" and chg["tpOpts"][1] == "+1.0% · 20,200원",
               str(chg)[:320])
 
@@ -8168,7 +8168,7 @@ def t21_tpsl_avg_basis_5571():
                     base: ChartOrderLines._tpSlBase('tp', '005930')};
         })()""")
         check("#5572 보유 수량은 있으나 평단가 없음(avg_price 0) — 현재가 폴백 · 라벨 '· 평단없음' · 툴팁·안내문 '평단가 없음 · 현재가 기준'",
-              noavg["base"]["mode"] == "noavg" and noavg["tp"][0] == "익절 ▾ · 평단없음" and noavg["tp"][8] == "+5.0% · 23,100원"
+              noavg["base"]["mode"] == "noavg" and noavg["tp"][0] == "익절 · 평단없음" and noavg["tp"][8] == "+5.0% · 23,100원"
               and "평단가 없음 · 현재가 기준" in noavg["tpTitle"] and "평단가 없음 · 현재가 기준" in noavg["hintTitle"],
               str(noavg)[:320])
 
@@ -8192,10 +8192,10 @@ def t21_tpsl_avg_basis_5571():
                           held: ChartOrderLines._heldPos('005930'), base: ChartOrderLines._tpSlBase('tp', '005930'),
                           base2: ChartOrderLines._tpSlBase('tp', (tpd && tpd.code) || '')}};
         })()""")
-        check("#5572·#5922 보유 0주로 바뀌면 남아 있던 익절·손절 [초안]은 자동 정리(매수만 유지) · 익절·손절 기준가는 미보유 현재가 폴백(‘익절 ▾ · 현재가’ · ‘+0.5% · 22,100원’ · ‘미보유 · 현재가 기준’)",
+        check("#5572·#5922 보유 0주로 바뀌면 남아 있던 익절·손절 [초안]은 자동 정리(매수만 유지) · 익절·손절 기준가는 미보유 현재가 폴백(‘익절 · 현재가’ · ‘+0.5% · 22,100원’ · ‘미보유 · 현재가 기준’)",
               sold["beforeKinds"] == ["buy", "sl", "tp"] and sold["afterKinds"] == ["buy"]
               and sold["pct"] is None and sold["tag"] == ""
-              and sold["tpPh"] == "익절 ▾ · 현재가" and sold["tpOpts"][0] == "+0.5% · 22,100원"
+              and sold["tpPh"] == "익절 · 현재가" and sold["tpOpts"][0] == "+0.5% · 22,100원"
               and "미보유 · 현재가 기준" in sold["title"]
               and (sold["dbg"] or {}).get("held") is None and ((sold["dbg"] or {}).get("base") or {}).get("mode") == "cur",
               str(sold)[:360])
@@ -9120,6 +9120,298 @@ def t23_zero_holding_draft_cleanup_5922():
         except Exception: pass
 
 
+# ---------------------------------------------------------------- [23] #5942~#5945 원클릭 차트 주문 모드
+def t23_oneclick_5942():
+    """#5942~#5945: 매수/매도 버튼 → 원클릭 차트 주문 모드 · 기존 드롭다운 유지 · 중복 화살표 제거 + 폭 축소 · 커서 위 13px 볼드 플로팅 라벨(매도 평단 기준) · 우클릭/Esc 해제."""
+    import re as _re
+    print("\n[23] #5942~#5945 원클릭 차트 주문 모드 — 버튼 UI · 드롭다운 유지 · 차트 가격 클릭 지정가 주문 · 플로팅 라벨(매도 평단 기준) · 우클릭/Esc 해제")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#5942)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#5942)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    p = None
+    b = None
+
+    def _oc_parse(txt, side_kr, qty_n):
+        m = _re.match(r"^\[(매수|매도) (\d+)주 · ([\d,]+) \(([+-]?\d+\.\d)%\)\]$", str(txt or ""))
+        if not m or m.group(1) != side_kr or int(m.group(2)) != qty_n:
+            return None
+        return int(m.group(3).replace(",", "")), float(m.group(4))
+
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.on("console", lambda m: errs.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        order_reqs = []
+        pg.on("request", lambda r: order_reqs.append(r.post_data)
+              if r.method == "POST" and "/api/manual_order" in r.url else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.5)
+        pg.evaluate(r"""(() => {
+            for (let k = 0; k < 40; k++){ const x = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!x) break; x.click(); }
+            ORD.side = 'buy'; updateOrderForm();
+            const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            const ps = document.getElementById('chartQuickPct'); ps.value = ''; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            ChartOrderLines._fillQuick(true);
+        })()""")
+        time.sleep(0.3)
+
+        # 1) 버튼 UI — 중복 화살표 제거 · 폭 축소 · 라벨 버튼 분리 · 기존 % 옵션 목록 유지
+        ui = pg.evaluate(r"""(() => {
+            const q = id => document.getElementById(id);
+            const R = e => { const r = e.getBoundingClientRect(); return {x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1)}; };
+            const sels = ['buy', 'sell', 'tp', 'sl'].map(k => { const e = q('chartQuickSel_' + k);
+                return {k, ph: e.options[0].textContent, nOpt: e.options.length, opt1: e.options[1] ? e.options[1].textContent : '',
+                        rect: R(e), title: e.title}; });
+            const btn = ['buy', 'sell'].map(k => { const e = q('chartQuickOC_' + k); const w = q('chartQuickWrap_' + k);
+                return {k, txt: e.textContent, pressed: e.getAttribute('aria-pressed'), rect: R(e), wrap: R(w),
+                        wrapCls: w.className, hasSel: !!w.querySelector('#chartQuickSel_' + k)}; });
+            const bar = q('chartQuickBar'); const br = bar.getBoundingClientRect();
+            return {sels, btn, barH: Math.round(br.height), barSw: bar.scrollWidth, barCw: bar.clientWidth,
+                    barIn: ['buy','sell','tp','sl'].every(k => { const r = q('chartQuickSel_' + k).getBoundingClientRect(); return r.x >= br.x - 0.5 && r.right <= br.right + 0.5; }),
+                    chartCursor: getComputedStyle(q('chart')).cursor};
+        })()""")
+        check("#5942 버튼 UI — 매수·매도는 라벨 버튼(#chartQuickOC_buy/sell) + 24px 화살표 드롭다운(#chartQuickSel_buy/sell)으로 분리 · 플레이스홀더 중복 화살표 ▾ 제거(매수·매도·익절 · 현재가·손절 · 현재가) · 합계 폭 66px 이하로 축소 · 기존 % 옵션 목록(9개) 유지 · 1줄(≤34px) · 가로 넘침 0",
+              [s["ph"] for s in ui["sels"]] == ["매수", "매도", "익절 · 현재가", "손절 · 현재가"]
+              and all("▾" not in s["ph"] for s in ui["sels"])
+              and all(s["nOpt"] == 9 for s in ui["sels"])
+              and ui["sels"][0]["opt1"] == "-0.5% · 25,450원" and ui["sels"][1]["opt1"] == "+0.5% · 25,750원"
+              and [s["rect"]["w"] for s in ui["sels"][:2]] == [24, 24]
+              and [ui["btn"][0]["txt"], ui["btn"][1]["txt"]] == ["매수", "매도"]
+              and all(bt["rect"]["w"] <= 40 for bt in ui["btn"])
+              and all(bt["wrap"]["w"] <= 66 for bt in ui["btn"])
+              and all(bt["hasSel"] for bt in ui["btn"])
+              and all(bt["pressed"] == "false" for bt in ui["btn"])
+              and ui["barH"] <= 34 and ui["barSw"] <= ui["barCw"] + 1 and ui["barIn"]
+              and ui["chartCursor"] == "crosshair",
+              str(ui)[:480])
+
+        # 2) 기존 드롭다운 기능 유지 — 매수 -1.0% 선택 → 기존처럼 [초안] 주문선 추가(원클릭 모드 비활성 유지)
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        dd = pg.evaluate(r"""(() => { const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1] || null;
+            return {n: ds.length, kind: d && d.kind, price: d && d.price, qty: d && d.qty, source: d && d.source,
+                    armed: ChartOrderLines.oneClickState().armed, selVal: document.getElementById('chartQuickSel_buy').value,
+                    toast: $('toast').innerText}; })()""")
+        check("#5942 기존 드롭다운 유지 — 매수 드롭다운에서 -1.0% 선택 → 기존처럼 [초안] 매수 주문선(25,350원 · 10주 · source quick) 추가 · 셀렉트 플레이스홀더 복귀 · 원클릭 모드 비활성 유지",
+              dd["n"] == 1 and dd["kind"] == "buy" and dd["price"] == 25350 and dd["qty"] == 10
+              and dd["source"] == "quick" and dd["armed"] == "" and dd["selVal"] == ""
+              and "매수 -1.0% 주문선 추가" in dd["toast"],
+              str(dd)[:360])
+        pg.evaluate(r"""(() => { for (let k = 0; k < 20; k++){ const x = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!x) break; x.click(); } })()""")
+        time.sleep(0.25)
+
+        geo = pg.evaluate(r"""(() => { const g = CH._geom, r = document.getElementById('chart').getBoundingClientRect();
+            return {x: r.x + g.panM.x, y: r.y + g.panM.y, w: g.panM.w, h: g.panM.h, cur: ChartOrderLines._curPrice()}; })()""")
+        cx = geo["x"] + geo["w"] * 0.5
+        cy = geo["y"] + geo["h"] * 0.42
+
+        # 3) 매수 버튼 클릭 → 원클릭 매수 모드 + 커서 위 13px 볼드 플로팅 라벨(현재가 기준)
+        pg.click("#chartQuickOC_buy")
+        time.sleep(0.3)
+        arm1 = pg.evaluate(r"""(() => ({armed: ChartOrderLines.oneClickState().armed, body: document.body.classList.contains('col-oc-armed'),
+            btn: document.getElementById('chartQuickOC_buy').getAttribute('aria-pressed'),
+            wrapCls: document.getElementById('chartQuickWrap_buy').className,
+            cursor: getComputedStyle(document.getElementById('chart')).cursor, toast: $('toast').innerText}))()""")
+        check("#5942 매수 버튼 클릭 → 원클릭 매수 모드 활성 — armed=buy · 버튼 aria-pressed=true · .armed 강조 · body.col-oc-armed(차트 커서 cell) · 안내 토스트",
+              arm1["armed"] == "buy" and arm1["body"] and arm1["btn"] == "true"
+              and "armed" in arm1["wrapCls"] and arm1["cursor"] == "cell"
+              and "원클릭 모드" in arm1["toast"] and "매수" in arm1["toast"], str(arm1)[:300])
+        pg.mouse.move(cx, cy)
+        time.sleep(0.3)
+        tip1 = pg.evaluate(r"""(() => { const t = document.getElementById('chartOneClickTip'); const r = t.getBoundingClientRect(); const cs = getComputedStyle(t);
+            return {on: t.classList.contains('on'), text: t.textContent, side: t.dataset.side, price: Number(t.dataset.price),
+                    qty: Number(t.dataset.qty), pct: t.dataset.pct === '' ? null : Number(t.dataset.pct), basis: t.dataset.basis,
+                    fs: parseFloat(cs.fontSize), fw: Number(cs.fontWeight), cls: t.className,
+                    rect: {x: r.x, y: r.y, w: r.width, h: r.height, b: r.bottom, cx: r.x + r.width / 2},
+                    cursor: getComputedStyle(document.getElementById('chart')).cursor}; })()""")
+        p1 = _oc_parse(tip1["text"], "매수", 10)
+        exp1 = round((tip1["price"] - geo["cur"]) / geo["cur"] * 100, 4) if tip1["price"] else 0
+        check("#5943·#5944 매수 모드 플로팅 라벨 — 커서 살짝 위에 `[매수 10주 · 25,300 (-1.2%)]` (13~14px 볼드 700 · 라벨 bottom 이 커서보다 8px 이상 위 · 가로 가운데 커서 정렬) · 등락률은 현재가(25,600) 기준 · 가격은 KRX 호가 스냅(50원)",
+              tip1["on"] and tip1["side"] == "buy" and tip1["qty"] == 10 and tip1["basis"] == "cur"
+              and tip1["price"] % 50 == 0 and 24550 <= tip1["price"] <= 25400
+              and tip1["pct"] is not None and abs(tip1["pct"] - exp1) < 0.02 and exp1 < -0.5
+              and p1 is not None and p1[0] == tip1["price"] and abs(p1[1] - tip1["pct"]) <= 0.06
+              and 13 <= tip1["fs"] <= 14 and tip1["fw"] >= 700
+              and tip1["rect"]["b"] <= cy - 8 and abs(tip1["rect"]["cx"] - cx) <= 2
+              and tip1["cls"].find("on") >= 0 and tip1["cls"].find("buy") >= 0,
+              str({"tip": tip1, "exp": exp1, "cy": cy, "cx": cx})[:460])
+
+        # 4) 차트 가격 클릭 → 즉시 지정가 매수 주문(왼쪽 수량칸 10주 · 클릭 가격 · 가상 연습 /api/manual_order)
+        n0 = len(order_reqs)
+        pg.mouse.click(cx, cy)
+        time.sleep(1.3)
+        ord1 = pg.evaluate(r"""(() => ({armed: ChartOrderLines.oneClickState().armed, toast: $('toast').innerText,
+            pending: ChartOrderLines.pending().map(p => ({odno: p.odno, side: p.side, price: p.price, qty: p.qty, remaining: p.remaining})),
+            drafts: ChartOrderLines.drafts().length}))()""")
+        pay1 = json.loads(order_reqs[n0]) if len(order_reqs) > n0 else {}
+        check("#5942 차트 가격 클릭 → 즉시 지정가 매수 주문 — /api/manual_order 1건 {mode dry · code 005930 · side buy · type limit · qty 10(왼쪽 수량칸) · price 클릭 가격(호가 스냅)} · 가상 미체결 접수 · 원클릭 모드 유지(armed buy)",
+              len(order_reqs) == n0 + 1 and pay1.get("mode") == "dry" and pay1.get("code") == "005930"
+              and pay1.get("side") == "buy" and pay1.get("type") == "limit" and pay1.get("qty") == 10
+              and pay1.get("price") == tip1["price"]
+              and ord1["armed"] == "buy"
+              and any(p["side"] == "buy" and p["price"] == tip1["price"] and p["qty"] == 10 for p in ord1["pending"])
+              and "가상 연습 매수" in ord1["toast"],
+              str({"pay": pay1, "ord": ord1})[:480])
+        pg.evaluate(r"""(async () => { for (const p of ChartOrderLines.pending()){
+              try { await api('/api/order_cancel', {method: 'POST', body: JSON.stringify({mode: 'dry', code: p.code, odno: p.odno})}); } catch(e){}
+            } try { ChartOrderLines._clearTemp(); } catch(e){} try { await ChartOrderLines._loadPending(true); } catch(e){} })()""")
+        time.sleep(0.5)
+
+        # 5) 매도 모드(보유 100주 · 평단 25,000원) — 플로팅 라벨 등락률은 매수평단가 기준
+        import sqlite3
+        sdb = wd.db_path_for(run_dir, "dry")
+        con = sqlite3.connect(sdb)
+        try:
+            con.executescript(wd.SCHEMA_SQL)
+            con.execute("DELETE FROM positions WHERE code='005930'")
+            con.execute("INSERT INTO positions (code,name,qty,avg_price,opened_date,peak_close,stop_px,ladder_done,status,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        ("005930", "테스트", 100, 25000, "20261201", 25600, 0, "[]", "OPEN", "2026-12-30 10:00:00"))
+            con.commit()
+        finally:
+            con.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && (state.positions || []).some(p => p.code === '005930' && Number(p.qty) === 100 && Number(p.avg_price) === 25000)", timeout=10000)
+        pg.click("#chartQuickOC_sell")
+        time.sleep(0.3)
+        pg.mouse.move(cx, cy)
+        time.sleep(0.3)
+        tip2 = pg.evaluate(r"""(() => { const t = document.getElementById('chartOneClickTip');
+            return {on: t.classList.contains('on'), text: t.textContent, side: t.dataset.side, price: Number(t.dataset.price),
+                    qty: Number(t.dataset.qty), pct: t.dataset.pct === '' ? null : Number(t.dataset.pct), basis: t.dataset.basis,
+                    cls: t.className, armed: ChartOrderLines.oneClickState().armed,
+                    buyPressed: document.getElementById('chartQuickOC_buy').getAttribute('aria-pressed'),
+                    sellPressed: document.getElementById('chartQuickOC_sell').getAttribute('aria-pressed')}; })()""")
+        p2 = _oc_parse(tip2["text"], "매도", 10)
+        exp2_avg = round((tip2["price"] - 25000) / 25000 * 100, 4) if tip2["price"] else 0
+        exp2_cur = round((tip2["price"] - geo["cur"]) / geo["cur"] * 100, 4) if tip2["price"] else 0
+        check("#5945 매도 모드(보유 100주 · 매수평단 25,000원) 플로팅 라벨 — `[매도 10주 · 25,300 (+1.2%)]` 등락률이 현재가(25,600)가 아니라 매수평단가(25,000) 기준 · basis=avg · 매수 버튼 해제·매도 버튼 활성",
+              tip2["on"] and tip2["side"] == "sell" and tip2["qty"] == 10 and tip2["basis"] == "avg"
+              and tip2["armed"] == "sell" and tip2["sellPressed"] == "true" and tip2["buyPressed"] == "false"
+              and tip2["pct"] is not None and abs(tip2["pct"] - exp2_avg) < 0.02
+              and abs(exp2_avg - exp2_cur) > 0.8 and exp2_avg > 0.5
+              and p2 is not None and p2[0] == tip2["price"] and abs(p2[1] - tip2["pct"]) <= 0.06
+              and "sell" in tip2["cls"],
+              str({"tip": tip2, "avg": exp2_avg, "cur": exp2_cur})[:460])
+
+        # 6) 매도 모드 차트 클릭 → 지정가 매도 주문
+        n1 = len(order_reqs)
+        pg.mouse.click(cx, cy)
+        time.sleep(1.3)
+        ord2 = pg.evaluate(r"""(() => ({armed: ChartOrderLines.oneClickState().armed, toast: $('toast').innerText,
+            pos: (state.positions || []).map(p => ({code: p.code, qty: p.qty, avg: p.avg_price}))}))()""")
+        pay2 = json.loads(order_reqs[n1]) if len(order_reqs) > n1 else {}
+        check("#5942 매도 모드 차트 가격 클릭 → 즉시 지정가 매도 주문 — /api/manual_order 1건 {mode dry · side sell · type limit · qty 10 · price 클릭 가격} · 토스트 '가상 연습 매도' · 모드 유지",
+              len(order_reqs) == n1 + 1 and pay2.get("mode") == "dry" and pay2.get("code") == "005930"
+              and pay2.get("side") == "sell" and pay2.get("type") == "limit" and pay2.get("qty") == 10
+              and pay2.get("price") == tip2["price"] and ord2["armed"] == "sell"
+              and "가상 연습 매도" in ord2["toast"],
+              str({"pay": pay2, "ord": ord2})[:460])
+
+        # 7) 보유 0주일 때만 매도 모드 등락률 현재가 기준
+        con = sqlite3.connect(sdb)
+        try:
+            con.execute("DELETE FROM positions WHERE code='005930'")
+            con.commit()
+        finally:
+            con.close()
+        pg.evaluate("refresh()")
+        pg.wait_for_function("state && (state.positions || []).length === 0", timeout=10000)
+        pg.mouse.move(cx + 5, cy)
+        time.sleep(0.3)
+        tip3 = pg.evaluate(r"""(() => { const t = document.getElementById('chartOneClickTip');
+            return {on: t.classList.contains('on'), text: t.textContent, price: Number(t.dataset.price),
+                    pct: t.dataset.pct === '' ? null : Number(t.dataset.pct), basis: t.dataset.basis}; })()""")
+        p3 = _oc_parse(tip3["text"], "매도", 10)
+        exp3_cur = round((tip3["price"] - geo["cur"]) / geo["cur"] * 100, 4) if tip3["price"] else 0
+        exp3_avg = round((tip3["price"] - 25000) / 25000 * 100, 4) if tip3["price"] else 0
+        check("#5945 매도 모드 보유 0주 — 등락률이 매수평단가(25,000)가 아니라 현재가(25,600) 기준으로 전환 · basis=cur · 라벨 문구 `[매도 10주 · 25,300 (-1.2%)]`",
+              tip3["on"] and tip3["basis"] == "cur"
+              and tip3["pct"] is not None and abs(tip3["pct"] - exp3_cur) < 0.02
+              and abs(exp3_cur - exp3_avg) > 0.8
+              and p3 is not None and p3[0] == tip3["price"] and abs(p3[1] - tip3["pct"]) <= 0.06,
+              str({"tip": tip3, "cur": exp3_cur, "avg": exp3_avg})[:380])
+
+        # 8) 우클릭 → 모드 해제 · 일반 커서 복귀 · 미체결 팝업 안 열림
+        pg.mouse.click(cx, cy, button="right")
+        time.sleep(0.3)
+        rc = pg.evaluate(r"""(() => ({armed: ChartOrderLines.oneClickState().armed, body: document.body.classList.contains('col-oc-armed'),
+            tipOn: document.getElementById('chartOneClickTip').classList.contains('on'),
+            ctxOn: !!(document.getElementById('chartCtxMenu') && document.getElementById('chartCtxMenu').classList.contains('on')),
+            cursor: getComputedStyle(document.getElementById('chart')).cursor,
+            sellPressed: document.getElementById('chartQuickOC_sell').getAttribute('aria-pressed'),
+            wrapCls: document.getElementById('chartQuickWrap_sell').className,
+            toast: $('toast').innerText}))()""")
+        check("#5942 우클릭 → 원클릭 모드 해제 — armed='' · body.col-oc-armed 제거 · 차트 커서 일반(crosshair) 복귀 · 플로팅 라벨 숨김 · 버튼 aria-pressed=false · 우클릭 미체결 팝업은 열지 않음 · 해제 토스트",
+              rc["armed"] == "" and not rc["body"] and not rc["tipOn"] and not rc["ctxOn"]
+              and rc["cursor"] == "crosshair" and rc["sellPressed"] == "false"
+              and "armed" not in rc["wrapCls"] and "해제" in rc["toast"], str(rc)[:340])
+
+        # 9) Esc → 모드 해제
+        pg.click("#chartQuickOC_buy")
+        time.sleep(0.25)
+        a_before = pg.evaluate("ChartOrderLines.oneClickState().armed")
+        pg.keyboard.press("Escape")
+        time.sleep(0.25)
+        esc = pg.evaluate(r"""(() => ({armed: ChartOrderLines.oneClickState().armed, body: document.body.classList.contains('col-oc-armed'),
+            tipOn: document.getElementById('chartOneClickTip').classList.contains('on'),
+            cursor: getComputedStyle(document.getElementById('chart')).cursor,
+            pressed: document.getElementById('chartQuickOC_buy').getAttribute('aria-pressed')}))()""")
+        check("#5942 Esc → 원클릭 모드 해제 — armed buy 활성 후 Esc 로 해제 · body.col-oc-armed 제거 · 커서 crosshair 복귀 · 라벨 숨김 · aria-pressed=false",
+              a_before == "buy" and esc["armed"] == "" and not esc["body"] and not esc["tipOn"]
+              and esc["cursor"] == "crosshair" and esc["pressed"] == "false", str({"before": a_before, "esc": esc})[:300])
+
+        # 10) 같은 버튼 다시 클릭 → 토글 해제 · 드롭다운 화살표 포커스로도 해당 모드 활성
+        pg.click("#chartQuickOC_sell")
+        time.sleep(0.2)
+        pg.click("#chartQuickOC_sell")
+        time.sleep(0.2)
+        tog = pg.evaluate("ChartOrderLines.oneClickState().armed")
+        pg.evaluate("document.getElementById('chartQuickSel_sell').focus()")
+        time.sleep(0.2)
+        fsel = pg.evaluate("ChartOrderLines.oneClickState().armed")
+        pg.keyboard.press("Escape")
+        time.sleep(0.2)
+        fend = pg.evaluate("ChartOrderLines.oneClickState().armed")
+        check("#5942 매도 버튼 두 번 클릭 → 토글 해제(armed '') · 매도 드롭다운(화살표) 포커스로도 매도 모드 활성 · Esc 해제",
+              tog == "" and fsel == "sell" and fend == "", str({"tog": tog, "fsel": fsel, "fend": fend}))
+        check("#5942·#5943 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #5942 원클릭 차트 주문 모드 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
 # ---------------------------------------------------------------- [24] #5947·#5948·#5950·#5953 주문선 1px 스타일 · 매수 [초안] 장 종료 자동 정리
 def t24_orderline_style_and_buy_eod_5947():
     """#5947·#5948·#5950 주문·초안 선 1px(초안 점선/미체결 실선)·선택 시 색상만 노란색(굵기 유지·형광 glow 제거) · #5953 매수 [초안] 당일 장 종료(NXT 20:00)·날짜 변경 자동 정리."""
@@ -9499,6 +9791,7 @@ def main():
     t21_p0_orderlines_5700()
     t22_orderlines_symbol_switch_ref_5781()
     t23_zero_holding_draft_cleanup_5922()
+    t23_oneclick_5942()
     t24_orderline_style_and_buy_eod_5947()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
