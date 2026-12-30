@@ -242,6 +242,9 @@ _JS = r"""
 const ChartOrderLines = (function(){
   "use strict";
   const PEND_STATUSES = ["접수", "부분체결", "정정"];
+  /* #5700 P0: 미체결 조회 타임아웃(7초) · pendingBusy 정지 래치 강제 해제(12초) */
+  const PENDING_TIMEOUT_MS = 7000;
+  const PENDING_BUSY_MAX_MS = 12000;
   const S = {
     inited: false,
     symbol: "", modeName: "",
@@ -251,7 +254,9 @@ const ChartOrderLines = (function(){
     active: "", editing: "", dragging: "",
     drag: null,
     closeTimer: null,
-    pendingAt: 0, pendingBusy: false, pendingSeq: 0, pendingAgain: false,
+    pendingAt: 0, pendingBusy: false, pendingBusyAt: 0, pendingSeq: 0, pendingAgain: false,
+    pendingTemp: [], tempSeq: 0,   /* #5700 P0: 주문 접수 직후 /api/my_orders 에 내려오기 전까지 화면에 유지하는 임시 '접수중' 미체결 선 */
+    submitting: {},                /* #5700 P0: [주문] 버튼 더블클릭 in-flight 중복 POST 차단 */
     pendingDrafts: [],                /* #3731·#3732: 다른 종목 호가 클릭 대기열(멀티) */
     quick: {val: 10, pct: 0, side: ""},  /* #4294·#4952·#4956: 차트 바로 위 툴바 — 수량 입력칸 + 비율(비율 선택은 수량칸을 덮어쓰지 않음) */
     quickSig: "",                     /* #3745: 현재가 기준 드롭다운 옵션 라벨 갱신 서명 */
@@ -275,7 +280,7 @@ const ChartOrderLines = (function(){
     const d = {id: nextDraftId(), code: String(code || "").toUpperCase(), side: s,
                price: Math.max(0, Math.round(Number(price) || 0)),
                qty: Math.max(0, Math.floor(Number(qty) || 0)),
-               kind: s, pct: null, source: "book", needOrder: false};
+               kind: s, pct: null, pctWant: false, source: "book", needOrder: false};
     S.drafts.push(d);
     return d;
   }
@@ -310,12 +315,14 @@ const ChartOrderLines = (function(){
   }
   function saveDrafts(){
     try {
-      const sym = String(S.symbol || chCode() || "").toUpperCase();
+      /* #5781: 저장 대상 종목은 지금 차트 종목(chCode) 우선 — 전종목 전환 중 이전 종목 초안이 새 종목 키에 섞이지 않는다 */
+      const sym = String(chCode() || S.symbol || "").toUpperCase();
       if (!sym){ return; }
       const list = S.drafts.filter(d => String(d.code || "").toUpperCase() === sym).map(d => ({
         side: normSide(d.side), price: Math.round(Number(d.price) || 0), qty: Math.max(0, Math.floor(Number(d.qty) || 0)),
         kind: kindNorm(d.kind, d.side),
         pct: (d.pct != null && isFinite(Number(d.pct))) ? Math.round(Number(d.pct) * 10000) / 10000 : null,
+        pctWant: !!(d.pct != null || d.pctWant),
         source: String(d.source || "book"), needOrder: !!d.needOrder
       })).filter(d => d.price > 0 && d.qty > 0).slice(-40);
       const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */
@@ -339,6 +346,7 @@ const ChartOrderLines = (function(){
       const kind = (o.kind === "tp" || o.kind === "sl" || o.kind === "buy" || o.kind === "sell") ? o.kind : side;
       out.push({id: nextDraftId(), code: symU, side: side, price: price, qty: qty, kind: kind,
                 pct: (o.pct != null && isFinite(Number(o.pct))) ? Number(o.pct) : null,
+                pctWant: !!(o.pctWant || (o.pct != null && isFinite(Number(o.pct)))),
                 source: String(o.source || "book"), needOrder: !!o.needOrder});
     });
     return out;
@@ -446,11 +454,11 @@ const ChartOrderLines = (function(){
   function pctTxt(p){ let v = Number(p) || 0; if (Math.abs(v) < 0.05) v = 0;
                       return (v > 0 ? "+" : "") + v.toFixed(1) + "%"; }
   function quickKindTitle(k){
-    if (k === "buy") return "현재가 기준 -% 아래 가격에 매수 주문선 추가 — 고르면 선이 생기고, 가격에 도달하면 자동으로 주문합니다";
-    if (k === "sell") return "현재가 기준 +% 위 가격에 매도 주문선 추가 — 고르면 선이 생기고, 가격에 도달하면 자동으로 주문합니다";
+    if (k === "buy") return "현재가 기준 -% 아래 가격에 매수 주문선 추가 — 고르면 초안 선이 생기고, 선을 위아래로 끌어 손을 떼면 그 가격으로 주문합니다 (가격 도달 자동 감시 없음)";
+    if (k === "sell") return "현재가 기준 +% 위 가격에 매도 주문선 추가 — 고르면 초안 선이 생기고, 선을 위아래로 끌어 손을 떼면 그 가격으로 주문합니다 (가격 도달 자동 감시 없음)";
     /* #5571·#5572: 익절·손절은 매수평단 기준(보유 중) · 미보유면 현재가 폴백 안내 */
     const base = tpSlBaseInfo(k, chCode());
-    if (k === "tp") return "익절 — " + base.note + " +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 가격에 도달하면 지정가 매도 주문)";
+    if (k === "tp") return "익절 — " + base.note + " +% 위 가격에 지정가 매도 주문선 추가 (조건부 예약주문 아님 · 선을 끌어 손을 떼면 지정가 매도 주문 · 가격 도달 자동 감시 없음)";
     return "손절 — " + base.note + " -% 아래 가격에 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 조건부 감시(스톱) API 연동 전까지 드래그로 위치만 옮기고 주문을 보내지 않습니다";
   }
   /* #3933: 기준가 — 차트 헤더 현재가와 같은 단일 헬퍼(chartRefQuote) 우선.
@@ -477,8 +485,13 @@ const ChartOrderLines = (function(){
   function liveRefPrice(){
     const ri = refInfoNow();
     if (ri) return ri.price;
-    try { const r = (typeof orderRef === "function") ? orderRef() : null;
-          if (r && Number(r.price) > 0) return Number(r.price); } catch(e){}
+    /* #5781: 호가/주문 기준가 폴백은 주문종목(ORD.code)이 지금 차트 종목과 같을 때만 — 다른 종목 가격을 쓰지 않는다 */
+    try {
+      const ordCode = String((typeof ORD !== "undefined" && ORD && ORD.code) || "").toUpperCase();
+      if (ordCode && chCode() && ordCode !== chCode()) return 0;
+      const r = (typeof orderRef === "function") ? orderRef() : null;
+      if (r && Number(r.price) > 0) return Number(r.price);
+    } catch(e){}
     return 0;
   }
   /* #5571·#5572: 익절·손절 기준가 — 보유 중(qty > 0 · 유효 avg_price > 0)이면 매수평단가(avg_price),
@@ -519,31 +532,35 @@ const ChartOrderLines = (function(){
   }
   /* #5571·#5572: 주문선 % 라벨의 기준가 — 익절·손절은 보유 중이면 매수평단, 아니면 현재가(차트 기준가) */
   function draftRefPrice(d){
+    /* #5781: 초안 종목과 지금 차트 종목이 다르면 기준가 없음(0) — 종목 전환 중 이전/다음 종목 가격으로 %를 계산하지 않는다 */
+    const dc = String((d && d.code) || chCode() || "").toUpperCase();
+    const symNow = chCode();
+    if (dc && symNow && dc !== symNow) return 0;
     const k = d ? kindNorm(d.kind, d.side) : "";
-    const ref = liveRefPrice();
     if (k === "tp" || k === "sl"){
-      const b = tpSlBaseInfo(k, (d && d.code) || chCode());
+      const b = tpSlBaseInfo(k, dc);
       if (b.mode === "avg" && b.price > 0) return b.price;
     }
+    const ref = liveRefPrice();
     return (ref > 0) ? ref : curPriceNow();
   }
   function pctFromRef(price, ref){ return ((Number(price) - Number(ref)) / Number(ref)) * 100; }
+  /* #5781: 기준가가 없으면(새 종목 시세 도착 전) %를 숨긴다(null) — 이전 값/이전 종목 기준값을 그대로 두지 않는다 */
   function recalcDraftPct(d){
-    if (!d || d.pct == null) return;
+    if (!d || (d.pct == null && !d.pctWant)) return false;
     const ref = draftRefPrice(d);
-    if (!(ref > 0)) return;
+    if (!(ref > 0)){
+      if (d.pct != null){ d.pct = null; return true; }
+      return false;
+    }
     const np = pctFromRef(d.price, ref);
-    if (isFinite(np)) d.pct = np;
+    if (!isFinite(np)) return false;
+    if (d.pct == null || Math.abs(np - Number(d.pct)) > 1e-6){ d.pct = np; return true; }
+    return false;
   }
   function recalcAllPcts(){
     let changed = false;
-    S.drafts.forEach(d => {
-      if (d.pct == null) return;
-      const ref = draftRefPrice(d);
-      if (!(ref > 0)) return;
-      const np = pctFromRef(d.price, ref);
-      if (isFinite(np) && Math.abs(np - Number(d.pct)) > 1e-6){ d.pct = np; changed = true; }
-    });
+    S.drafts.forEach(d => { if (recalcDraftPct(d)) changed = true; });
     return changed;
   }
   /* #3517·#3532: 가상 연습·모의·실전 수동 주문 즉시 전송 토스트 — 모드 · 종목 · 구분 · 수량 · 가격 */
@@ -605,7 +622,9 @@ const ChartOrderLines = (function(){
     try {
       const c = String(code || chCode() || "").toUpperCase();
       let sum = 0;
-      (S.pending || []).forEach(p => {
+      const temps = (S.pendingTemp || []).filter(p => (!p.mode || p.mode === curModeName())
+        && !(p.odno && (S.pending || []).some(x => String(x.odno) === String(p.odno))));
+      (S.pending || []).concat(temps).forEach(p => {
         if (String(p.code || c).toUpperCase() === c && normSide(p.side) === "sell")
           sum += Math.max(0, Math.floor(Number(p.remaining != null ? p.remaining : p.qty) || 0));
       });
@@ -728,12 +747,24 @@ const ChartOrderLines = (function(){
       out.push({id: p.odno, kind: "pending", side: normSide(p.side), price: Number(p.price),
                 proposed: prop, qty: p.qty, remaining: p.remaining, odno: p.odno, code: p.code, name: p.name || ""});
     });
+    /* #5700 P0: 주문 접수 직후 — /api/my_orders 에 실제 미체결이 내려오기 전까지 초안을 대신해 화면에 유지하는 임시 '접수중' 선 */
+    (S.pendingTemp || []).forEach(p => {
+      const tc = String(p.code || "").toUpperCase();
+      if (tc && tc !== chCode()) return;
+      if (p.mode && p.mode !== curModeName()) return;
+      if (p.odno && S.pending.some(x => String(x.odno) === String(p.odno))) return;   /* 실제 미체결이 내려오면 임시 선은 숨긴다 */
+      const id = p.odno || p.tid;
+      const prop = (p.odno && S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
+      out.push({id: id, kind: "pending", temp: true, side: normSide(p.side), price: Number(p.price),
+                proposed: prop, qty: p.qty, remaining: p.remaining, odno: p.odno || id, code: p.code, name: p.name || ""});
+    });
     return out;
   }
   function findItem(id){
     const d = draftById(id);
     if (d) return {kind: "draft", price: d.price, qty: d.qty, side: d.side, code: d.code};
-    const p = S.pending.find(x => x.odno === id);
+    const p = S.pending.find(x => x.odno === id)
+           || (S.pendingTemp || []).find(x => (x.odno || x.tid) === id);
     if (!p) return null;
     const prop = (S.pmod[p.odno] != null) ? Number(S.pmod[p.odno]) : Number(p.price);
     return {kind: "pending", price: prop, original: Number(p.price), side: p.side, qty: p.qty, remaining: p.remaining};
@@ -761,7 +792,7 @@ const ChartOrderLines = (function(){
       : (isP ? "위아래로 끌어 가격을 옮깁니다 · 놓으면 정정합니다"
              : "위아래로 끌어 가격을 옮깁니다 · 놓으면 주문합니다")) + basisTip;
     const cls = ["col-item", isP ? "col-pending" : "col-draft", it.side === "sell" ? "sell" : "buy",
-                 "kind-" + qk, (!isP && it.source === "quick") ? "colq-draft" : ""].join(" ");
+                 "kind-" + qk, (!isP && it.source === "quick") ? "colq-draft" : "", (isP && it.temp) ? "col-pending-temp" : ""].join(" ");
     return `<div class="${cls}" data-id="${esc(it.id)}" data-kind="${it.kind}">`
       + `<div class="col-hit" aria-hidden="true"></div>`
       + `<div class="col-line"></div>`
@@ -790,7 +821,7 @@ const ChartOrderLines = (function(){
       if (it.kind === "pending"){
         const changed = Math.round(it.proposed) !== Math.round(it.price);
         item.classList.toggle("mod", changed);
-        if (badge) badge.textContent = "미체결 " + sideTxt(it.side);
+        if (badge) badge.textContent = (it.temp ? "접수중 " : "미체결 ") + sideTxt(it.side);
         if (txt) txt.textContent = n(it.qty) + "주 · " + n(Math.round(it.price)) + (changed ? " → " + n(Math.round(it.proposed)) : "");
       } else {
         const qk = it.qkind || it.side;
@@ -798,7 +829,7 @@ const ChartOrderLines = (function(){
         item.classList.toggle("kind-sl", qk === "sl");
         item.classList.toggle("kind-buy", qk === "buy");
         item.classList.toggle("kind-sell", qk === "sell");
-        if (badge) badge.textContent = kindTxt(qk);
+        if (badge) badge.textContent = "[초안] " + kindTxt(qk);
         /* #5571·#5572: 익절·손절 라벨에 기준가 표시(평단/현재가) — %·예상 손익도 같은 기준가로 계산 */
         if (txt) txt.textContent = n(Math.round(it.qty)) + "주 · " + n(Math.round(it.price))
                                    + (it.pct != null ? " (" + pctTxt(it.pct) + ")" : "")
@@ -1119,6 +1150,23 @@ const ChartOrderLines = (function(){
 
   /* #4719: 이보다 작은 움직임은 드래그가 아닌 단순 클릭(다중 선택 토글) */
   const DRAG_TH = 4;
+  /* #5700 P0: 초안→주문 전환 최소 이동 거리 — 미세 흔들림·가로 클릭 오발주(같은 가격 중복 주문) 차단.
+     세로로 12px 이상 끌어 가격이 실제로 바뀐 경우에만 주문한다. */
+  const ORDER_MOVE_TH = 12;
+  function dragOrderEnough(d, ev, df){
+    if (!d) return false;
+    const x1 = (ev && ev.clientX != null) ? Number(ev.clientX) : Number(d.startClientX);
+    const y1 = (ev && ev.clientY != null) ? Number(ev.clientY) : Number(d.startClientY);
+    const dy = Math.abs(y1 - Number(d.startClientY));
+    const dx = Math.abs(x1 - Number(d.startClientX));
+    if (!(dy >= ORDER_MOVE_TH)) return false;         /* 세로 이동이 12px 미만이면 주문하지 않는다 */
+    if (dy < dx) return false;                        /* 가로 흔들림이 더 큰 이동은 오발주로 본다 */
+    if (df){
+      const p0 = Math.round(Number(d.startPrice) || 0), p1 = snapPrice(df.price);
+      return (p1 > 0) && (p1 !== p0);                 /* 호가 스냅 후 가격이 실제로 바뀌어야 한다 */
+    }
+    return Math.abs(Number(d.deltaPrice) || 0) > 0;
+  }
   /* #4719: 선택 그룹의 각 선에 같은 가격 폭(delta)을 적용 — 선별 호가 단위 스냅 + 음수/비정상 가격 가드 */
   function groupDeltaPrice(g, delta){
     const raw = Number(g.startPrice) + Number(delta);
@@ -1298,8 +1346,17 @@ const ChartOrderLines = (function(){
           else if (S.pending.some(x => x.odno === m.id)) delete S.pmod[m.id];
         });
         paint(); position();
-      } else {
+      } else if (dragOrderEnough(d, ev)){
         runGroupDrop(d);
+      } else {
+        /* #5700 P0: 미세 흔들림·가로 이동은 일괄 주문/정정으로 보내지 않고 드래그 전 가격으로 되돌린다 */
+        d.group.forEach(m => {
+          const df = draftById(m.id);
+          if (df){ df.price = m.startPrice; if (m.startPct != null) df.pct = m.startPct; }
+          else if (S.pending.some(x => x.odno === m.id)) delete S.pmod[m.id];
+        });
+        saveDrafts(); paint(); position();
+        toast("주문하지 않았습니다 — 선을 세로로 " + ORDER_MOVE_TH + "px 이상 끌어 가격을 바꿔 놓아야 주문됩니다");
       }
       if (!hover) scheduleClose(d.id, 2200);
       return;
@@ -1315,9 +1372,18 @@ const ChartOrderLines = (function(){
         paint(); position();
       } else if (df && df.needOrder){
         /* #3743·#3750: 왼쪽 버튼을 떼는 순간(pointerup) — 누르고 끄는 동안에는 보내지 않았던 주문을
-           지금 위치 가격(KRX 호가 스냅) + 앞쪽 입력창의 수량/비율로 보낸다 */
-        if (d.moved) recalcDraftPct(df);
-        submitQuickDraft(d.id);
+           지금 위치 가격(KRX 호가 스냅) + 앞쪽 입력창의 수량/비율로 보낸다.
+           #5700 P0: 세로로 12px 이상 끌어 가격이 실제로 바뀐 경우에만 주문한다 — 4px 미세 흔들림·가로 이동은
+           같은 가격 중복 주문의 원인이므로 주문하지 않고 초안 가격을 원래대로 되돌린다. */
+        if (!dragOrderEnough(d, ev, df)){
+          df.price = d.startPrice;
+          if (d.startPct != null) df.pct = d.startPct;
+          saveDrafts(); paint(); position();
+          toast("주문하지 않았습니다 — 선을 세로로 " + ORDER_MOVE_TH + "px 이상 끌어 가격을 바꿔 놓아야 주문됩니다");
+        } else {
+          if (d.moved) recalcDraftPct(df);
+          submitQuickDraft(d.id);
+        }
       } else if (df && d.moved){
         recalcDraftPct(df); saveDrafts(); paint(); position(); broadcastOrderLines("draft");
       }
@@ -1832,6 +1898,7 @@ const ChartOrderLines = (function(){
 
   function submitDraft(id){
     const d = draftById(id); if (!d) return;
+    if (S.submitting[id]) return;               /* #5700 P0: [주문] 더블클릭 in-flight 중복 POST 차단 */
     if (blockSlOrder(d)) return;                 // #3782: 손절은 [주문] 버튼을 눌러도 절대 전송하지 않는다(계획선 유지)
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)){ toast("종목코드를 6자리로 확인할 수 없습니다.", true); return; }
@@ -1859,19 +1926,49 @@ const ChartOrderLines = (function(){
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     /* #3828·#4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)과 진짜 에러만 doSubmit 응답에서 알린다 */
+    S.submitting[id] = true;                    /* #5700 P0: 전송 중 중복 클릭·드래그 발주 차단 */
+    d.needOrder = false;
     doSubmit(payload, nm, false, d.id).then(ok => {
+      delete S.submitting[id];
       const df = draftById(id);
       if (df) df.needOrder = true;   // #4100: 라인이 남아 있으면(거부) 드래그→떼기로 다시 주문 가능
       if (df) saveDrafts();
-    });
+      try { paint(); position(); } catch(e){}
+    }).catch(() => { delete S.submitting[id]; });
+  }
+  /* #5700 P0: 주문 접수 응답에서 주문번호·수량·가격을 찾아 임시 '접수중' 미체결 선으로 초안을 원자적 교체한다.
+     /api/my_orders 에 실제 미체결이 내려오기 전까지(또는 체결 전까지) 선이 한 프레임도 사라지지 않게 한다. */
+  function tempPendingOdno(r){
+    try {
+      if (r && r.pending && r.pending.odno) return String(r.pending.odno);
+      if (r && r.order && r.order.odno) return String(r.order.odno);
+    } catch(e){}
+    return "";
+  }
+  function replaceDraftWithTempPending(draftId, payload, pm, r, nm){
+    const d = draftById(draftId);
+    if (!d) return false;
+    const odno = tempPendingOdno(r);
+    const qty = Math.floor(Number((r && r.pending && r.pending.qty) || (r && r.order && r.order.qty) || (payload && payload.qty) || d.qty) || 0);
+    const price = Math.round(Number((r && r.order && r.order.price) || (r && r.pending && r.pending.price) || (payload && payload.price) || d.price) || 0);
+    const side = normSide((payload && payload.side) || d.side);
+    const code = String((payload && payload.code) || d.code || chCode() || "").toUpperCase();
+    removeDraft(draftId);
+    S.tempSeq += 1;
+    const tid = "tmp" + S.tempSeq;
+    S.pendingTemp.push({tid: tid, odno: odno, code: code, side: side, price: price, qty: qty,
+                        remaining: qty, name: nm || "", mode: pm, temp: true, at: Date.now()});
+    return true;
   }
   async function doSubmit(payload, nm, keepLine, draftId){
     try {
       const r = await api("/api/manual_order", {method: "POST", body: JSON.stringify(payload)});
       const pm = String((payload && payload.mode) || curModeName()).toLowerCase();
+      const pendingDry = !!(pm === "dry" && r && r.pending);
+      const acceptedPending = !!(r && r.ok && (pendingDry || (pm !== "dry" && r.order)));
       /* #3828·#4152: 소리·알림은 실제 체결(filled) 때만 — 가상 연습은 주문 즉시 체결이므로 서버 응답 message(VWAP·잔량)를
-         체결 메시지로 토스트한다. 모의·실전의 주문 접수(미체결 대기)는 토스트 없이 조용히 반영한다
-         (체결되면 state.fills 폴링의 체결음·체결 표에 나타난다). */
+         체결 메시지로 토스트한다. 모의·실전의 미체결 접수는 '접수 완료' 토스트를 띄우고 주문선은 접수중 선으로 유지한다
+         (체결되면 state.fills 폴링의 체결음·체결 토스트·미체결 즉시 갱신으로 이어진다). */
       if (pm === "dry" && r && r.fill && r.message){
         toast(String(r.message), false, {label: "취소", title: "가상 연습은 즉시 체결로 기록되어 취소할 미체결 주문이 없습니다",
           onClick: () => toast("가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다.")});
@@ -1880,39 +1977,70 @@ const ChartOrderLines = (function(){
         toast(String(r.message), false, {label: "취소", title: "방금 접수한 가상 미체결 주문을 취소합니다",
           onClick: () => { if (typeof cancelRecentOrderApi === "function")
             cancelRecentOrderApi("dry", (payload && payload.code) || chCode(), r.order && r.order.odno); }});
+      } else if (acceptedPending && pm !== "dry"){
+        /* #5700 P0: 모의·실전 미체결 접수 알림 — 체결 전까지 주문선은 '접수중'으로 화면에 유지된다 */
+        const tag = (pm === "real") ? "실전" : "모의";
+        toast(tag + " 미체결 접수 완료 · " + (nm || (payload && payload.code) || "종목") + " "
+              + sideTxt(normSide(payload && payload.side)) + " " + n(Math.floor(Number(payload && payload.qty) || 0))
+              + "주 · 지정가 " + won(Math.round(Number(payload && payload.price) || 0)));
       }
-      const pendingDry = !!(pm === "dry" && r && r.pending);
       if (keepLine && !pendingDry){
         /* #3517·#3731: 원클릭 가상 연습 주문 — 클릭한 그 라인을 차트에 그대로 남긴다(좌측 수량·가격 표시) */
         rebuild();
+      } else if (draftId && acceptedPending){
+        /* #5700 P0: 접수 즉시 초안을 지우지 않는다 — 초안을 같은 자리의 임시 '접수중' 미체결 선으로 교체해
+           화면에 선이 한 프레임도 비지 않게 하고, /api/my_orders 에 실제 미체결이 내려오면 그 선으로 바꾼다. */
+        replaceDraftWithTempPending(draftId, payload, pm, r, nm);
+        rebuild();
       } else {
-        /* #3731·#3732: 모의·실전(그리고 #3965 가상 미체결 대기)은 접수된 주문이 /api/my_orders 미체결 라인으로 표시되므로 그 임시 초안 라인만 제거한다(다른 라인은 유지) */
+        /* #3517·#3731: 실제 체결(가상 즉시 체결)·거부 시에만 임시 초안 라인을 제거한다 */
         if (draftId) removeDraft(draftId);
         rebuild();
       }
       try { refresh(); } catch(e){}
       try { if (typeof loadOrderbook === "function") loadOrderbook(true); } catch(e){}
-      loadPending(true);
+      try { await loadPending(true); } catch(e){}
       broadcastOrderLines("pending");
       return r;
     } catch(e){ toast((e && e.message) || "주문을 보내지 못했습니다.", true); return false; }
   }
 
   /* ---------- 미체결 주문 조회 (/api/my_orders) ---------- */
+  function tempPendingMatched(t, list){
+    if (!t) return false;
+    const code = String(t.code || "").toUpperCase(), side = normSide(t.side);
+    if (t.odno) return list.some(x => String(x.odno) === String(t.odno));
+    return list.some(x => x.code === code && x.side === side
+      && Math.round(Number(x.price) || 0) === Math.round(Number(t.price) || 0)
+      && Math.floor(Number(x.qty) || 0) === Math.floor(Number(t.qty) || 0));
+  }
   async function loadPending(force){
     const code = chCode();
     if (!code || !(CH.data && CH.data.bars && CH.data.bars.length)){
       if (S.pending.length){ S.pending = []; S.pmod = {}; rebuild(); }
-      return;
+      return {ok: false};
     }
-    if (S.pendingBusy){ if (force || Date.now() - S.pendingAt >= 2000) S.pendingAgain = true; return; }
-    if (!force && Date.now() - S.pendingAt < 2000) return;
+    /* #5700 P0: 요청이 멈춰 pendingBusy 가 영구히 켜진 채 남지 않게 12초 경과 시 강제 해제 */
+    if (S.pendingBusy && (Date.now() - (S.pendingBusyAt || 0)) >= PENDING_BUSY_MAX_MS){
+      S.pendingBusy = false; S.pendingBusyAt = 0; S.pendingSeq += 1; S.pendingAgain = false;
+    }
+    if (S.pendingBusy){ if (force || Date.now() - S.pendingAt >= 2000) S.pendingAgain = true; return {ok: false, busy: true}; }
+    if (!force && Date.now() - S.pendingAt < 2000) return {ok: true, skipped: true};
     const md = curModeName();
-    S.pendingBusy = true; const seq = ++S.pendingSeq;
+    S.pendingBusy = true; S.pendingBusyAt = Date.now(); const seq = ++S.pendingSeq;
+    /* #5700 P0: api() 타임아웃 — 요청이 끝나지 않아 미체결 갱신이 멈추는 것 방지(7초 후 abort) */
+    let ctl = null, tm = null;
     try {
-      const r = await api(`/api/my_orders?mode=${encodeURIComponent(md)}`);
-      if (seq !== S.pendingSeq) return;
-      if (md !== curModeName() || code !== chCode()){ S.pendingAgain = true; return; }
+      if (typeof AbortController !== "undefined"){
+        ctl = new AbortController();
+        tm = setTimeout(() => { try { ctl.abort(); } catch(e){} }, PENDING_TIMEOUT_MS);
+      }
+    } catch(e){ ctl = null; tm = null; }
+    let out = {ok: false}, failed = false;
+    try {
+      const r = await api(`/api/my_orders?mode=${encodeURIComponent(md)}`, ctl ? {signal: ctl.signal} : undefined);
+      if (seq !== S.pendingSeq) return out;
+      if (md !== curModeName() || code !== chCode()){ S.pendingAgain = true; return out; }
       const rows = (r && r.orders) || [];
       const list = rows.filter(o => String(o.code || "").toUpperCase() === code
             && PEND_STATUSES.indexOf(String(o.status || "")) >= 0
@@ -1925,19 +2053,37 @@ const ChartOrderLines = (function(){
                     ord_orgno: o.ord_orgno || "", source: o.source || "", name: o.name || ""}));
       const sig = JSON.stringify(list.map(x => [x.odno, x.side, x.price, x.remaining]));
       const old = JSON.stringify(S.pending.map(x => [x.odno, x.side, x.price, x.remaining]));
+      /* #5700 P0: 임시 '접수중' 선은 /api/my_orders 에 실제 미체결이 내려오면 그 프레임에 원자적으로 교체한다 */
+      let tempChanged = false;
+      if (S.pendingTemp.length){
+        const before = S.pendingTemp.length;
+        S.pendingTemp = S.pendingTemp.filter(t => {
+          const tc = String(t.code || "").toUpperCase();
+          if (tc && tc !== code) return true;               /* 다른 종목 선은 유지 */
+          if (t.mode && t.mode !== md) return true;         /* 다른 모드 선은 유지 */
+          if (tempPendingMatched(t, list)) return false;    /* 실제 미체결이 내려왔다 → 임시 선 제거 */
+          if (Date.now() - Number(t.at || 0) > 600000) return false;
+          return true;
+        });
+        if (S.pendingTemp.length !== before) tempChanged = true;
+      }
       S.pending = list;
       try { updateQuickAvail(); } catch(e){}      // #4294: 미체결 매도 변동 → 매도 가능수량 갱신
-      Object.keys(S.pmod).forEach(k => { if (!list.some(x => x.odno === k)) delete S.pmod[k]; });
-      if (sig !== old) rebuild(); else position();
+      Object.keys(S.pmod).forEach(k => { if (!list.some(x => x.odno === k) && !S.pendingTemp.some(t => (t.odno || t.tid) === k)) delete S.pmod[k]; });
+      if (sig !== old || tempChanged) rebuild(); else position();
       S.pendingAt = Date.now();
-    } catch(e){ /* 미체결 조회 실패는 조용히 무시 — 선 없음 */ }
+      out = {ok: true, tempChanged: tempChanged};
+    } catch(e){ failed = true; /* 미체결 조회 실패·타임아웃은 조용히 무시 — 선 없음 */ }
     finally {
+      if (tm) clearTimeout(tm);
       if (seq === S.pendingSeq){
-        S.pendingBusy = false;
+        S.pendingBusy = false; S.pendingBusyAt = 0;
+        if (failed) S.pendingAgain = false;   /* #5700 P0: 타임아웃·오류 직후 바로 재요청해 다시 멈추지 않게 — 다음 주기 폴링이 재시도 */
         /* #4386: 응답을 버려야 했거나(모드·종목 변경) 요청이 겹쳤으면 지금 상태로 바로 다시 불러온다 */
         if (S.pendingAgain){ S.pendingAgain = false; loadPending(true); }
       }
     }
+    return out;
   }
 
   /* ---------- 호가창 클릭 → 초안 주문선 (+ #3517 원클릭 HTS: 가상 연습·모의는 즉시 주문 전송) ---------- */
@@ -2034,7 +2180,7 @@ const ChartOrderLines = (function(){
     QUICK_KINDS.forEach(k => {
       h += `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
     });
-    h += `<span class="colq-hint" id="chartQuickHint" title="주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">가격 도달 시 자동 주문</span>`;
+    h += `<span class="colq-hint" id="chartQuickHint" title="주문선을 위아래로 끌어 손을 떼는 순간 그 가격으로 주문합니다(가격 도달 자동 감시 없음 — 서버 도달 감시는 후속 예정). 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">드래그 시 주문 · 미체결 대기</span>`;
     bar.innerHTML = h;
     host.parentNode.insertBefore(bar, host);        // 차트 바로 위 1줄
     return bar;
@@ -2160,6 +2306,9 @@ const ChartOrderLines = (function(){
      익절·손절은 보유 중이면 매수평단가 기준, 미보유·평단가 없음이면 현재가 폴백. */
   function fillQuickOptions(force){
     const bar = D("chartQuickBar"); if (!bar) return;
+    /* #5781: 종목 전환 중(S.symbol 과 차트 종목 불일치)에는 이전 종목 초안·기준가로 %를 계산하거나 저장하지 않는다 */
+    const symNow = chCode();
+    if (S.symbol && symNow && S.symbol !== symNow) return;
     try { syncQuickSide(); } catch(e){}
     const cur = curPriceNow();
     const ri = refInfoNow();
@@ -2205,11 +2354,11 @@ const ChartOrderLines = (function(){
     const hint = D("chartQuickHint");
     if (hint){
       hint.textContent = cur > 0
-        ? "가격 도달 시 자동 주문"
+        ? "드래그 시 주문 · 미체결 대기"
         : "현재가를 확인할 수 없습니다 · 호가를 불러온 뒤 다시 선택해 주세요";
       const tb = tpSlBaseInfo("tp", chCode());
       hint.title = cur > 0
-        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다." + " · 익절·손절 " + tb.note)
+        ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "주문선을 위아래로 끌어 손을 떼는 순간 그 가격으로 주문합니다(가격 도달 자동 감시 없음 — 서버 도달 감시는 후속 예정). 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다." + " · 익절·손절 " + tb.note)
         : "호가를 불러온 뒤 다시 선택해 주세요";
     }
   }
@@ -2251,7 +2400,7 @@ const ChartOrderLines = (function(){
     /* #3870·#5571·#5572: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 기준가는 익절·손절이면
        매수평단가(보유 중), 아니면 현재가. 드래그 재계산과 같은 헬퍼(pctFromRef).
        54,100 기준 매도 +1.0% → 54,600 스냅 → +0.9% · 매수 -1.0% → 53,600 → -0.9% · 평단 20,000 익절 +5.0% → 21,000 → +5.0% */
-    d.pct = pctFromRef(target, basePx);
+    d.pct = pctFromRef(target, basePx); d.pctWant = true;   /* #5781: 기준가가 바뀌면 % 재계산 대상 */
     if (S.symbol !== code) S.symbol = code;
     rebuild();
     const basisMsg = (kind === "tp" || kind === "sl") ? (" · " + base.note) : "";
@@ -2264,7 +2413,7 @@ const ChartOrderLines = (function(){
       toast(kindTxt(kind) + " " + pctTxt(d.pct) + " 주문선 추가 · " + n(qty) + "주 · " + won(target)
             + ((kind === "tp") ? " (지정가 매도)" : "")
             + basisMsg
-            + " — 가격에 도달하면 자동 주문");
+            + " — 선을 끌어 손을 떼면 주문");
     }
   }
 
@@ -2365,7 +2514,6 @@ const ChartOrderLines = (function(){
   function sync(){
     try { syncQuickAcct(); } catch(e){}
     if (typeof CH === "undefined") return;
-    try { fillQuickOptions(false); } catch(e){}
     const el = layer(); if (!el) return;
     if (!CH.data || !CH.data.bars || !CH.data.bars.length){
       if (el.childElementCount) el.innerHTML = "";
@@ -2376,18 +2524,24 @@ const ChartOrderLines = (function(){
     el.style.display = "";
     const sym = chCode();
     if (sym && sym !== S.symbol){
+      /* #5781: 종목 전환 — 이전 종목의 기준가/보유/미체결 캐시를 즉시 버리고 새 종목 상태로 갈아탄다.
+         (기존: fillQuickOptions 가 먼저 돌아 이전 종목 초안을 새 종목 기준가로 재계산·저장해 %가 수십%로 틀어짐) */
       S.symbol = sym;
       try { closeCtx(); } catch(e){}            /* #4153: 종목이 바뀌면 우클릭 미체결 팝업도 닫는다 */
       S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */
+      S.quickSig = "";                          /* #5781: 기준가 서명 초기화 → 새 종목 기준가로 즉시 재계산 */
       /* #4386: 새로고침·차트 재초기화로 이 종목 차트가 다시 열릴 때 localStorage 에 보관해 둔
          매수·매도·익절·손절 주문선(초안·계획선)을 즉시 복원한다.
          #5390: 종목별 맵이라 다른 종목으로 전환해도 그 종목 초안은 보존되고, 돌아오면 그대로 복원된다. */
       S.drafts = restoreDrafts(sym);
+      /* #5781: 저장돼 있던 %는 믿지 않는다 — 새 종목 기준가가 확인되기 전에는 %를 숨기고(null) 기준가 도착 시 재계산 */
+      S.drafts.forEach(d => { if (d.pctWant) d.pct = null; });
       S.pmod = {}; S.pending = []; S.active = ""; S.editing = ""; S.dragging = ""; S.drag = null;
       rebuild();
       S.pendingAt = 0;
       loadPending(true);
     }
+    try { fillQuickOptions(false); } catch(e){}     /* #5781: 종목 전환 처리 뒤 새 종목 기준가로 옵션·% 즉시 갱신 */
     if (S.pendingDrafts.length){
       const now = Date.now();
       S.pendingDrafts = S.pendingDrafts.filter(pd => (now - pd.at) < 15000);
@@ -2459,6 +2613,12 @@ const ChartOrderLines = (function(){
       ev.preventDefault(); ev.stopPropagation();
     }, true);
     window.addEventListener("resize", () => { try { position(); } catch(e){} });
+    /* #5700 P0: 창이 다시 보이면(탭 전환·최소화 해제) 미체결을 즉시 강제로 다시 불러온다 — 체결 후 잔상 방지 */
+    document.addEventListener("visibilitychange", () => {
+      try {
+        if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(true);
+      } catch(e){}
+    });
     document.addEventListener("mousemove", ev => { S.ptrX = ev.clientX; S.ptrY = ev.clientY; }, {passive: true});
     setInterval(() => {
       try { if (document.visibilityState === "visible" && (typeof page === "undefined" || page === "main")) loadPending(false); } catch(e){}
@@ -2497,6 +2657,7 @@ const ChartOrderLines = (function(){
     _tpSlBase: tpSlBaseInfo,          /* #5571·#5572: 익절·손절 기준가(매수평단/현재가 폴백) */
     _heldPos: heldPosInfo,
     _loadPending: loadPending,
+    _clearTemp: function(){ S.pendingTemp = []; rebuild(); },   /* #5700 P0: 테스트 정리용 — 임시 '접수중' 선 비우기 */
     _position: position,
     reloadFromPeers: reloadFromPeers,   /* #5579 다른 창(메인↔팝업) 주문선 변경 수신 시 초안·미체결 다시 읽기 */
     _broadcast: broadcastOrderLines,

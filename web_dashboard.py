@@ -15503,7 +15503,7 @@ function toast(msg, bad, action){ const t=$("toast");
   } else {
     t.textContent = msg;
   }
-  t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, action ? 7000 : 4200); }
+  t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, action ? 7000 : 4200); t._at = Date.now(); }
 function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleString("ko-KR",{hour12:false}); }
 /* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ---------- */
 const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null, mode: null};
@@ -15563,6 +15563,13 @@ if ($("btnSound")) $("btnSound").onclick = () => {
 };
 paintSoundBtn();
 function fillKeyOf(f){ return [f.ts, f.trade_date, f.code, f.side, f.qty, f.price].join("|"); }
+/* #5700 P0: 새 체결 알림 토스트 문구 — 종목·구분(매수/매도)·수량·가격 */
+function fillToastText(f){
+  const o = f || {};
+  const sd = o.side_label || (String(o.side || "") === "sell" ? "매도" : "매수");
+  const nm = o.name || o.code || "종목";
+  return "체결 · " + nm + " " + sd + " " + n(o.qty || 0) + "주 · " + won(Math.round(Number(o.price) || 0));
+}
 function watchFillSound(s){
   const fills = (s.fills || []);
   const mkey = String((s && s.mode) || "");
@@ -15574,8 +15581,19 @@ function watchFillSound(s){
   if (!SND.seen){ SND.seen = new Set(keys); return; }      // 첫 화면 로딩은 조용히
   const fresh = fills.filter(f => !SND.seen.has(fillKeyOf(f)));
   keys.forEach(k => SND.seen.add(k));
-  if (!fresh.length || fresh.length > 6) return;
-  fresh.slice().reverse().forEach((f, i) => setTimeout(() => playFillSound(f.side, f.reason), i * 420));
+  if (!fresh.length) return;
+  /* #5700 P0: 새 체결을 감지하면 차트 주문선의 미체결 목록을 즉시 강제 갱신 — 체결된 주문선이 3분씩 남는 잔상 제거 */
+  try { if (window.ChartOrderLines && ChartOrderLines._loadPending) ChartOrderLines._loadPending(true); } catch(e){}
+  if (fresh.length > 6) return;
+  const ordered = fresh.slice().reverse();
+  ordered.forEach((f, i) => setTimeout(() => playFillSound(f.side, f.reason), i * 420));
+  /* #5700 P0: 체결 토스트 알림 — 종목·구분·수량·가격, 약 4초 자동 닫힘(toast 기본 4200ms).
+     방금 띄운 주문 응답 토스트(1.8초 이내)가 이미 주문·체결 내용을 보여 주고 있으면 중복으로 덮지 않는다(체결음·즉시 갱신은 그대로). */
+  try {
+    const _tEl = $("toast");
+    const _since = (_tEl && _tEl._at) ? (Date.now() - _tEl._at) : 999999;
+    if (_since >= 1800) toast(ordered.map(fillToastText).join(" / "));
+  } catch(e){}
 }
 setInterval(clock,1000); clock();
 
@@ -17974,10 +17992,12 @@ function chartRefQuote(){
     if (typeof OB !== "undefined" && OB && OB.data && OB.data.ref
         && String(OB.code || "").toUpperCase() === sym) push(OB.data.ref);
   } catch(e){}
-  try { if (CH && CH.data && CH.data.ref) push(CH.data.ref); } catch(e){}
+  /* #5781: CH.data 가 다른 종목이면 그 ref·봉을 기준가로 쓰지 않는다(종목 전환 직후 이전 종목 기준가 잔존 방지) */
+  const _chSym = String((CH && CH.data && CH.data.code) || (CH && CH.symbol) || "").toUpperCase();
+  try { if (CH && CH.data && CH.data.ref && _chSym === sym) push(CH.data.ref); } catch(e){}
   // ④ 차트 마지막 봉 종가
   try {
-    const b = (CH && CH.data && CH.data.bars) || [];
+    const b = (_chSym === sym) ? ((CH && CH.data && CH.data.bars) || []) : [];
     if (b.length && Number(b[b.length-1].c) > 0)
       push({price: Number(b[b.length-1].c), source: "chart_close", date: String(b[b.length-1].d || "").slice(0,8), as_of: ""});
   } catch(e){}
