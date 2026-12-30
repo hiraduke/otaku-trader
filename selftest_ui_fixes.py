@@ -4818,22 +4818,25 @@ def t12_markers_hover_4266():
             const bodyOf = gi => { const bg = g.bodyGeom(loc(gi)); return {bx0: +bg.x0.toFixed(2), bx1: +(bg.x0 + bg.w).toFixed(2), cx: +bg.cx.toFixed(2)}; };
             const yOf = v => Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(v)));
             const nearT = (a, tipX, tipY) => Math.abs(a.tipX - tipX) <= 0.8 && Math.abs(a.tipY - tipY) <= 1.0;
+            /* #5494~#5495: 같은 봉 복수 체결은 수량 가중 평균가 높이에 화살표가 온다 (186 매수 3건 qty5씩 · 198 매도 6건 qty3씩) */
+            const avg186 = (bars[186].l + bars[186].l * 1.004 + (bars[186].o + bars[186].c) / 2) / 3;
+            const avg198 = bars[198].h * (0.998 + 0.996 + 0.994 + 0.992 + 0.990 + 0.988) / 6;
             const B = {180: bodyOf(180), 186: bodyOf(186), 192: bodyOf(192), 198: bodyOf(198), 204: bodyOf(204), 210: bodyOf(210)};
             const exp = [
               ['buy180', 1, B[180].bx0 - 1.25, yOf((bars[180].o + bars[180].c) / 2)],
-              ['buy186', 1, B[186].bx0 - 1.25, yOf(bars[186].l)],
+              ['buy186', 1, B[186].bx0 - 1.25, yOf(avg186)],
               ['buy192', 1, B[192].bx0 - 1.25, yOf(bars[192].h * 0.999)],
               ['sell192', -1, B[192].bx1 + 1.25, yOf(bars[192].h)],
-              ['sell198', -1, B[198].bx1 + 1.25, yOf(bars[198].h * 0.998)],
+              ['sell198', -1, B[198].bx1 + 1.25, yOf(avg198)],
               ['buy204', 1, B[204].bx0 - 1.25, yOf(bars[204].c)],
-              ['sell204', -1, B[204].bx1 + 1.25, yOf(bars[204].l)],
+              ['sell204', -1, B[204].bx1 + 1.25, yOf(bars[204].l * (1 + 1.003) / 2)],
               ['sell210', -1, B[210].bx1 + 1.25, yOf(bars[210].h * 0.999)]
             ].map(([nm, dir, tx, ty]) => ({nm, ok: !!arrows.find(a => a.dir === dir && nearT(a, tx, ty))}));
             const firstMkStroke = ops.findIndex(o => o[0] === 'ms');
             const lastLabel = ops.map((o, i) => o[0] === 't' ? i : -1).reduce((m, i) => Math.max(m, i), -1);
             const lbl = texts.find(t => t.t === '수동 외 5');
-            const arr198 = arrows.find(a => a.dir === -1 && nearT(a, B[198].bx1 + 1.25, yOf(bars[198].h * 0.998)));
-            const arrBuy186 = arrows.find(a => a.dir === 1 && nearT(a, B[186].bx0 - 1.25, yOf(bars[186].l)));
+            const arr198 = arrows.find(a => a.dir === -1 && nearT(a, B[198].bx1 + 1.25, yOf(avg198)));
+            const arrBuy186 = arrows.find(a => a.dir === 1 && nearT(a, B[186].bx0 - 1.25, yOf(avg186)));
             const filledOk = arrows.every(a => fills.some(f => {
               const fx0 = Math.min(...f.pts.map(p => p.x)), fx1 = Math.max(...f.pts.map(p => p.x));
               const fy0 = Math.min(...f.pts.map(p => p.y)), fy1 = Math.max(...f.pts.map(p => p.y));
@@ -4853,7 +4856,7 @@ def t12_markers_hover_4266():
                     arrowH: arrows.length ? +(arrows[0].y1 - arrows[0].y0).toFixed(2) : null,
                     arrowW: arrows.length ? +(arrows[0].x1 - arrows[0].x0).toFixed(2) : null};
         })()""")
-        check("#4266 실화면 — 채운 삼각형 화살표 8개(봉+방향당 1개 · 스트로크 8 + 채움 8) · 매수는 봉 몸통 왼쪽(bx0-1.25) ▸ · 매도는 봉 몸통 오른쪽(bx1+1.25) ◂ — 꼬리 가격 체결(186·192·198)도 몸통 바깥 고정",
+        check("#4266 실화면 — 채운 삼각형 화살표 8개(봉+방향당 1개 · 스트로크 8 + 채움 8) · 매수는 봉 몸통 왼쪽(bx0-1.25) ▸ · 매도는 봉 몸통 오른쪽(bx1+1.25) ◂ — 꼬리 가격 체결(186·192·198)도 몸통 바깥 고정 · 높이=해당 봉 방향 가중 평균가(#5494~#5495)",
               mk["arrows"] == 8 and mk["fills"] == 8 and mk["filledOk"] and mk["allExp"]
               and mk["buy186LeftOfBody"] and mk["sell198RightOfBody"]
               and mk["b186"]["bx0"] - 1.25 < mk["b186"]["bx0"] and mk["b198"]["bx1"] + 1.25 > mk["b198"]["bx1"]
@@ -7568,6 +7571,313 @@ def t19_orderlines_5390_5391():
         try: httpd.shutdown(); httpd.server_close()
         except Exception: pass
 
+def t20_chart_cancel_avg_manual_5456_5494_5509():
+    """#5456·#5459~#5462 포인터 우측·라인 중앙 플로팅 [×] 취소 버튼 · #5494~#5495 삼각형 가중 평균가 · #5509 우측 (수동) 기준선 삭제."""
+    print("\n[20] #5456 포인터 우측·라인 중앙 플로팅 [×] · #5494 삼각형 가중 평단가 · #5509 (수동) 기준선 삭제")
+    try:
+        import chart_order_lines as col
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#5456)", False, f"{type(e).__name__}: {e}")
+        return
+    js = col.order_lines_js()
+    css = col.order_lines_css()
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#5456·#5459~#5462 정적 — .col-qx 플로팅 원형 [×] 버튼(open 시 inline-flex · z-index 6) · placeQx 마우스 포인터 X +14px · 라인 Y 중앙(-BH/2) · 차트 우측 끝 clamp · mouseenter 좌표 전달 · 드래그 제외",
+          ".col-qx{display:none;position:absolute;" in css
+          and ".col-item.open .col-qx{display:inline-flex}" in css
+          and ".col-qx:hover,.col-qx:focus{background:#542a32;color:#fff}" in css
+          and "function placeQx(id, cx, cy){" in js
+          and "let left = (px - lr.left) + 14 - itemLeft;" in js
+          and "const maxL = Math.max(2, Number(panM.w || lr.width) - BW - 2);" in js
+          and "if (left > maxL) left = maxL;" in js
+          and "let top = -BH / 2;" in js
+          and "openItem(id, ev.clientX, ev.clientY);" in js
+          and 'if (t && t.closest && t.closest(".col-bar, .col-qx")) return;' in js
+          and '<button type="button" class="col-qx" data-act="close"' in js,
+          "")
+    check("#5494~#5495 정적 — chMkAvgPrice 수량 가중 평균(sum(price*qty)/sum(qty) · qty 없으면 단순 평균) · 그룹 avgPrice 를 삼각형 높이·가격표에 사용 · markerHitTest 도 같은 평균 · 툴팁 배지에 평균·건수·총수량",
+          "function chMkAvgPrice(items){" in src and "if (tq > 0) return amt / tq;" in src
+          and "const ps = arr.map(it => Number(it && it.price) || 0).filter(p => p > 0);" in src
+          and "grp.avgPrice = chMkAvgPrice(grp.items);" in src
+          and "const p = (grp.avgPrice > 0) ? grp.avgPrice :" in src
+          and "const avg = chMkAvgPrice(items);" in src
+          and "const avg = chMkAvgPrice(rows), tq = chMkTotalQty(rows);" in src
+          and "평균 ${px(Math.round(avg))}원" in src and "총 ${px(Math.round(tq))}주" in src,
+          "")
+    check("#5509 정적 — 우측 (수동) 기준선 삭제(체결 가이드에서 alias '수동' 제외) · 미체결 예정선·(평단) 선·수동/자동 전략 필터는 유지",
+          '_gRecent.forEach(it => {\n    const isSell = it._side === "sell", alias = it._alias;\n    /* #5509' in src
+          and 'if (alias === "수동") return;' in src
+          and 'addGuide({price: Number(it.price), color: isSell ? "#ef4444" : "#7fa6d4", kind: "pending", side: it._side,' in src
+          and 'if (o.cost && d.lines && d.lines.avg && d.lines.avg.price){' in src
+          and "if (CH.strats && CH.strats[it.strategy || \"swing\"] === false) return;" in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#5456)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#5456)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    c1, t1 = _req(base, "/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy",
+                                              "type": "limit", "qty": 4, "price": 25500})
+    j1 = json.loads(t1) if c1 == 200 else {}
+    check("#5456 준비 — 가상(dry) 미체결 매수 1건(25,500) 접수",
+          c1 == 200 and bool(j1.get("pending")), f"{c1} {t1[:150]}")
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.on("console", lambda m: errs.append("console:" + m.text)
+              if m.type == "error" and "Failed to load resource" not in m.text else None)
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("localStorage.removeItem('kisDashOrderLineDrafts');")
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; ORD.side='buy'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.6)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry' && ChartOrderLines.pending().length === 1", timeout=15000)
+        time.sleep(0.4)
+
+        # --- 1-a) 미체결 라인 hover → 플로팅 [×] 가 포인터 우측 +14px · 라인 Y 중앙
+        pend_id = pg.evaluate("ChartOrderLines.pending()[0].odno")
+        geom = pg.evaluate("""(pid) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + pid + '"]');
+            const hit = it.querySelector('.col-hit').getBoundingClientRect();
+            const px = hit.left + hit.width * 0.35, py = hit.top + hit.height / 2;
+            return {px: px, py: py, lineY: hit.top + hit.height / 2, itemLeft: hit.left, itemRight: hit.right, hitW: hit.width}; }""", pend_id)
+        pg.mouse.move(geom["px"], geom["py"])
+        try:
+            pg.wait_for_function("document.querySelector('#chartOrderLines .col-item[data-id=\"' + %s + '\"]').classList.contains('open')" % json.dumps(pend_id), timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.3)
+        qx = pg.evaluate("""(pid) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + pid + '"]');
+            const q = it.querySelector('.col-qx'); if (!q) return null; const r = q.getBoundingClientRect();
+            return {disp: getComputedStyle(q).display, left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+                    w: r.width, h: r.height, txt: q.innerText.trim(), act: q.dataset.act, z: getComputedStyle(q).zIndex,
+                    itemRight: it.getBoundingClientRect().right}; }""", pend_id)
+        check("#5456·#5459 미체결 라인 hover — 플로팅 [×](.col-qx) 표시 · X = 마우스 포인터 +14px(±1.5) · 세로 중심 = 라인 Y(±1) · 클릭 취소 버튼(data-act=close · z-index 6)",
+              qx and qx["disp"] != "none" and qx["w"] > 0 and qx["h"] > 0
+              and abs(qx["left"] - (geom["px"] + 14)) <= 1.5
+              and abs((qx["top"] + qx["bottom"]) / 2 - geom["lineY"]) <= 1.0
+              and qx["txt"] == "×" and qx["act"] == "close" and qx["z"] == "6",
+              f"geom={geom} qx={qx}")
+        # [×] 클릭 → 미체결 취소
+        qx_c = {"x": (qx["left"] + qx["right"]) / 2, "y": (qx["top"] + qx["bottom"]) / 2}
+        pg.mouse.move(qx_c["x"], qx_c["y"], steps=4)
+        time.sleep(0.25)
+        pg.mouse.click(qx_c["x"], qx_c["y"])
+        try:
+            pg.wait_for_function("ChartOrderLines.pending().length === 0", timeout=10000)
+        except Exception:
+            pass
+        time.sleep(0.3)
+        after_qx = pg.evaluate("(() => ({toast: $('toast').innerText, pend: ChartOrderLines.pending().length}))()")
+        cancels = list(httpd.fake_market.fapi.cancels)
+        check("#5456 플로팅 [×] 클릭 — 미체결 25,500 취소 요청 전달 · 목록 0건 · 결과 토스트",
+              after_qx["pend"] == 0
+              and (any(c.get("odno") == pend_id for c in cancels) or "취소" in after_qx["toast"]),
+              f"{after_qx} cancels={cancels}")
+
+        # --- 1-b) 초안 주문선 hover → [×] 클릭 삭제 · 우측 끝 clamp
+        pg.evaluate("ChartOrderLines._fillQuick(true)")
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        d_info = pg.evaluate("ChartOrderLines.drafts().map(d => ({id: d.id, price: d.price}))")
+        did = d_info[0]["id"] if d_info else ""
+        dgeom = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const hit = it.querySelector('.col-hit').getBoundingClientRect();
+            return {px: hit.left + hit.width * 0.30, py: hit.top + hit.height / 2, lineY: hit.top + hit.height / 2,
+                    hitLeft: hit.left, hitRight: hit.right, itemRight: it.getBoundingClientRect().right}; }""", did)
+        pg.mouse.move(dgeom["px"], dgeom["py"])
+        time.sleep(0.35)
+        dqx = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const q = it.querySelector('.col-qx'); const r = q.getBoundingClientRect();
+            return {disp: getComputedStyle(q).display, left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height}; }""", did)
+        check("#5456 초안 주문선 hover — 플로팅 [×] 포인터 우측 +14px · 라인 Y 중앙",
+              len(d_info) == 1 and dqx["disp"] != "none"
+              and abs(dqx["left"] - (dgeom["px"] + 14)) <= 1.5
+              and abs((dqx["top"] + dqx["bottom"]) / 2 - dgeom["lineY"]) <= 1.0,
+              f"d={d_info} geom={dgeom} qx={dqx}")
+        pg.mouse.click((dqx["left"] + dqx["right"]) / 2, (dqx["top"] + dqx["bottom"]) / 2)
+        time.sleep(0.35)
+        drafts_after_qx = pg.evaluate("ChartOrderLines.drafts().length")
+        check("#5456 초안 라인 플로팅 [×] 클릭 — 초안 주문선 삭제", drafts_after_qx == 0, str(drafts_after_qx))
+        # 우측 끝에서 clamp — 포인터가 plot 오른쪽 끝 근처여도 [×] 가 차트 밖으로 잘리지 않는다
+        pg.evaluate("ORD.side='buy'; ORD.code='005930'; ChartOrderLines.onOrderbookClick(25350, 'buy', false)")
+        time.sleep(0.35)
+        d_info2 = pg.evaluate("ChartOrderLines.drafts().map(d => ({id: d.id}))")
+        did2 = d_info2[0]["id"] if d_info2 else ""
+        dg2 = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const hit = it.querySelector('.col-hit').getBoundingClientRect();
+            return {px: hit.right - 3, py: hit.top + hit.height / 2, itemRight: it.getBoundingClientRect().right}; }""", did2)
+        pg.mouse.move(dg2["px"], dg2["py"])
+        time.sleep(0.35)
+        qx_edge = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const q = it.querySelector('.col-qx'); const r = q.getBoundingClientRect();
+            return {left: r.left, right: r.right, w: r.width, disp: getComputedStyle(q).display,
+                    itemRight: it.getBoundingClientRect().right}; }""", did2)
+        check("#5456 차트 우측 끝에서 [×] clamp — 포인터 +14px 가 plot 밖으로 넘지 않게 오른쪽 끝 안쪽(우변 ≤ plot 우변)으로 당겨짐",
+              qx_edge["disp"] != "none" and qx_edge["w"] > 0
+              and qx_edge["right"] <= qx_edge["itemRight"] + 0.5
+              and qx_edge["left"] < dg2["px"] + 14,
+              f"geom={dg2} edge={qx_edge}")
+        pg.evaluate("ChartOrderLines._clearSelection(true);")
+        pg.mouse.move(20, 500)
+        time.sleep(0.3)
+
+        # --- 2) #5494~#5495 삼각형 가중 평균가 — bar+방향 체결의 수량 가중 평균(다르면 단순 평균 아님) · 화살표 높이·툴팁 일관
+        mk = pg.evaluate(r"""(() => {
+            const orig = CH.data, os = CH.strats, om = CH.modes;
+            const bars = orig.bars; const k = bars.length - 6, b = bars[k], d = b.d;
+            const k2 = bars.length - 10, b2 = bars[k2], d2 = b2.d;
+            const buyP1 = b.l, buyP2 = b.c, sellP1 = b.h, sellP2 = (b.h + b.l) / 2;
+            const wBuy = (buyP1 * 3 + buyP2 * 1) / 4;       // qty 3:1 → 가중 평균(단순 평균과 다름)
+            const wSell = (sellP1 * 1 + sellP2 * 3) / 4;
+            const simpleBuy = (b2.l + b2.c) / 2;             // qty 없음 → 단순 평균
+            CH.data = Object.assign({}, orig, {
+              lines: {},
+              markers: {by_mode: {
+                dry: {buys: [{date: d, ts: '2026-12-18T09:10:00', price: buyP1, qty: 3, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'},
+                              {date: d, ts: '2026-12-18T09:12:00', price: buyP2, qty: 1, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'},
+                              {date: d2, ts: '2026-12-18T09:20:00', price: b2.l, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'},
+                              {date: d2, ts: '2026-12-18T09:22:00', price: b2.c, strategy: 'swing', strategy_name: '스윙', reason: '전략매수', mode: 'dry'}],
+                      sells: [{date: d, ts: '2026-12-18T10:10:00', price: sellP1, qty: 1, strategy: 'swing', strategy_name: '손절', reason: '손절', mode: 'dry'},
+                              {date: d, ts: '2026-12-18T10:12:00', price: sellP2, qty: 3, strategy: 'swing', strategy_name: '손절', reason: '손절', mode: 'dry'}], unfilled: []},
+                live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}
+              }}
+            });
+            CH.modes = {dry: true, live: true, real: true}; CH.strats = {}; CH.hoverMarker = null; CH.hover = null;
+            const cv = document.getElementById('chart'), ctx = cv.getContext('2d');
+            const oBegin = ctx.beginPath, oMove = ctx.moveTo, oLine = ctx.lineTo, oClose = ctx.closePath, oFill = ctx.fill, oStroke = ctx.stroke;
+            let cur = [], triFills = [];
+            ctx.beginPath = function(){ cur = []; return oBegin.call(ctx); };
+            ctx.moveTo = function(x, y){ cur.push([x, y]); return oMove.call(ctx, x, y); };
+            ctx.lineTo = function(x, y){ cur.push([x, y]); return oLine.call(ctx, x, y); };
+            ctx.closePath = function(){ return oClose.call(ctx); };
+            ctx.fill = function(){ triFills.push({col: String(ctx.fillStyle).toLowerCase(), pts: cur.slice()}); return oFill.call(ctx); };
+            ctx.stroke = function(){ return oStroke.call(ctx); };
+            drawChart();
+            const g = CH._geom;
+            const vi = k - CH.view.start, v2 = k2 - CH.view.start;
+            const bx0 = g.bodyGeom(vi).x0, bx1 = g.bodyGeom(vi).x0 + g.bodyGeom(vi).w, bx02 = g.bodyGeom(v2).x0;
+            const csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
+            const findTipY = (col, tipX) => { const f = triFills.find(o => o.col === col && o.pts.length === 3
+                && Math.abs((col === '#f1f5f9' ? Math.max(...o.pts.map(p => p[0])) : Math.min(...o.pts.map(p => p[0]))) - tipX) <= 1.2);
+              return f ? f.pts.reduce((s, p) => s + p[1], 0) / 3 : null; };
+            const arrowBuyY = findTipY('#f1f5f9', bx0 - 1.25);
+            const arrowSellY = findTipY('#5c9dff', bx1 + 1.25);
+            ctx.beginPath = oBegin; ctx.moveTo = oMove; ctx.lineTo = oLine; ctx.closePath = oClose; ctx.fill = oFill; ctx.stroke = oStroke;
+            // 호버 적중·툴팁 — 같은 평균가 사용
+            const hBuy = markerHitTest((bx0 - 1.25) - cw / 2, g.yFor(wBuy));
+            const hSell = markerHitTest((bx1 + 1.25) + cw / 2, g.yFor(wSell));
+            const hQty = markerHitTest(bx02 - 1.25 - cw / 2, g.yFor(simpleBuy));
+            const hv = document.getElementById('chHover');
+            if (hBuy){ CH.hoverMarker = hBuy; paintChartInfo(CH.view.start + vi, hBuy); }
+            const tipBuy = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
+            const tipRows = hv ? hv.querySelectorAll('.ch-tr').length : 0;
+            if (hSell){ CH.hoverMarker = hSell; paintChartInfo(CH.view.start + vi, hSell); }
+            const tipSell = hv ? hv.innerText.replace(/\s+/g, ' ').trim() : '';
+            CH.hoverMarker = null; paintChartInfo(null);
+            CH.data = orig; CH.strats = os; CH.modes = om; drawChart();
+            return {k: k, wBuy: wBuy, wSell: wSell, simpleBuy: simpleBuy,
+                    yForWBuy: g.yFor(wBuy), yForWSell: g.yFor(wSell), arrowBuyY: arrowBuyY, arrowSellY: arrowSellY,
+                    hBuy: hBuy ? {side: hBuy.side, avg: hBuy._avgPrice, price: hBuy.price, cnt: hBuy._count, tot: hBuy._totalQty} : null,
+                    hSell: hSell ? {side: hSell.side, avg: hSell._avgPrice, price: hSell.price, cnt: hSell._count, tot: hSell._totalQty} : null,
+                    hQty: hQty ? {avg: hQty._avgPrice, price: hQty.price} : null,
+                    tipBuy: tipBuy.slice(0, 400), tipSell: tipSell.slice(0, 400), tipRows: tipRows,
+                    avgTxt: Math.round(wBuy).toLocaleString('ko-KR') + '원', avgSellTxt: Math.round(wSell).toLocaleString('ko-KR') + '원'};
+        })()""")
+        check("#5494~#5495 삼각형 가격 = 해당 봉 방향 수량 가중 평균가 — 매수(3주@저가 + 1주@종가) 화살표 높이·markerHitTest._avgPrice 가중 평균(단순 평균 아님) · 매도(1주@고가 + 3주@중간)도 동일 · qty 없으면 단순 평균",
+              mk["hBuy"] and mk["hSell"] and mk["hQty"]
+              and abs(mk["hBuy"]["avg"] - mk["wBuy"]) <= 0.01 and abs(mk["hBuy"]["price"] - mk["wBuy"]) <= 0.01
+              and abs(mk["hSell"]["avg"] - mk["wSell"]) <= 0.01 and abs(mk["hSell"]["price"] - mk["wSell"]) <= 0.01
+              and abs(mk["arrowBuyY"] - mk["yForWBuy"]) <= 0.8 and abs(mk["arrowSellY"] - mk["yForWSell"]) <= 0.8
+              and abs(mk["hQty"]["avg"] - mk["simpleBuy"]) <= 0.01
+              and mk["hBuy"]["cnt"] == 2 and mk["hBuy"]["tot"] == 4
+              and mk["hSell"]["cnt"] == 2 and mk["hSell"]["tot"] == 4,
+              str(mk)[:500])
+        check("#5494~#5495 툴팁 배지 — 해당 봉 방향 평균가·건수(2건)·총수량(총 4주) 표시 · 개별 체결 줄 2줄 유지",
+              mk["tipRows"] == 2 and "매수 2건" in mk["tipBuy"] and ("평균 " + mk["avgTxt"]) in mk["tipBuy"]
+              and "총 4주" in mk["tipBuy"] and "매도 2건" in mk["tipSell"]
+              and ("평균 " + mk["avgSellTxt"]) in mk["tipSell"] and "총 4주" in mk["tipSell"],
+              str(mk)[:400])
+
+        # --- 3) #5509 우측 (수동) 기준선 삭제 — (평단) 유지 · 수동 타점/필터는 그대로
+        gl = pg.evaluate(r"""(() => {
+            const orig = CH.data, oo = CH.opts, os = CH.strats;
+            const lc = orig.bars[orig.bars.length - 1].c, ld = orig.bars[orig.bars.length - 1].d;
+            const b3 = orig.bars[orig.bars.length - 3], ld3 = b3.d, lc3 = b3.c;
+            CH.data = Object.assign({}, orig, {
+              lines: {avg: {price: Math.round(lc * 0.965), label: '평단', qty: 10}},
+              markers: {by_mode: {
+                dry: {buys: [{date: ld, ts: '2026-12-18T09:10:00', price: Math.round(lc * 0.97), qty: 10, strategy: 'scalp', strategy_name: '단타 5분봉 돌파매수', reason: '전략매수[단타 5분봉 돌파매수]', mode: 'dry'}],
+                      sells: [], unfilled: [{date: ld, ts: '2026-12-18T09:05:00', side: 'buy', qty: 20, price: Math.round(lc * 0.994), strategy: 'manual', strategy_name: '수동 매수', reason: '수동 지정가', status: 'SENT', mode: 'dry'}]},
+                live: {buys: [], sells: [], unfilled: []},
+                real: {buys: [{date: ld3, ts: '2026-12-18T09:20:00', price: lc3, qty: 5, strategy: 'manual', strategy_name: '수동 매수', reason: '수동 매수', mode: 'real'}], sells: [], unfilled: []}
+              }}
+            });
+            CH.opts = Object.assign({}, oo, {entry: true, cost: true}); CH.strats = {};
+            drawChart();
+            const gl1 = JSON.parse(JSON.stringify((CH._geom || {}).guideLabels || []));
+            // 수동 타점 필터는 그대로 — 수동 끄면 수동 매수 타점이 사라지고, 켜면 돌아온다
+            const g = CH._geom; const vi = orig.bars.findIndex(b => b.d === ld3) - CH.view.start;
+            const bg = g.bodyGeom(vi), csz = Math.max(2.4, Math.min(6.2, g.slot * 0.75)), cw = csz * 1.15;
+            const hy = Math.max(g.panM.y + 5, Math.min(g.panM.y + g.panM.h - 5, g.yFor(lc3)));
+            const hx = bg.x0 - 1.25 - cw / 2;
+            const hitOn = markerHitTest(hx, hy);
+            CH.strats = {manual: false}; drawChart();
+            const hitOff = markerHitTest(hx, hy);
+            const q1 = (CH._geom || {}).guideLabels || [];
+            CH.strats = {}; drawChart();
+            const q2 = (CH._geom || {}).guideLabels || [];
+            const realBuys = ((CH.data.markers && CH.data.markers.by_mode && CH.data.markers.by_mode.real) || {}).buys || [];
+            CH.data = orig; CH.opts = oo; CH.strats = os || {}; drawChart();
+            const texts = gl1.map(l => l.text).join(' | ');
+            const hasManualFillGuide = gl1.some(l => (l.items || []).some(it => it.kind === 'buy' && it.strategy === 'manual'));
+            const pendGuide = gl1.find(l => (l.items || []).some(it => it.kind === 'pending'));
+            const pendItem = pendGuide ? (pendGuide.items || []).find(it => it.kind === 'pending') : null;
+            return {texts: texts, hasAvg: texts.includes('(평단)'), hasManualFillGuide: hasManualFillGuide,
+                    hasScalp: texts.includes('(단타)'), n1: gl1.length,
+                    pendText: pendGuide ? pendGuide.text : '', pendKind: pendItem ? pendItem.kind : '',
+                    pendFull: pendItem ? pendItem.full : '', pendCond: pendItem ? pendItem.cond : '',
+                    a1: q1.map(l => l.text).join(' | '), a2: q2.map(l => l.text).join(' | '),
+                    hitOn: hitOn ? {side: hitOn.side, strat: hitOn.strategy} : null,
+                    hitOff: hitOff ? {side: hitOff.side, strat: hitOff.strategy} : null,
+                    realBuys: realBuys};
+        })()""")
+        check("#5509 우측 가격축 — 수동 체결 (수동) 기준선 삭제(수동 매수 타점 kind=buy 가이드 0) · (평단) 선·일반 전략 (단타) 유지 · 미체결 수동 예정선은 유지 · 수동/자동 필터(CH.strats.manual)는 변경 없음",
+              gl["hasAvg"] and gl["hasScalp"] and not gl["hasManualFillGuide"]
+              and "(수동)" in gl["pendText"] and gl["pendKind"] == "pending"
+              and gl["pendFull"] == "수동 매수" and gl["pendCond"] == "수동 지정가"
+              and "(수동)" in gl["a2"] and "(수동)" not in gl["a1"]
+              and gl["hitOn"] and gl["hitOn"].get("strat") == "manual" and gl["hitOff"] is None
+              and len(gl["realBuys"]) == 1,
+              str(gl)[:400])
+        check("#5456·#5494·#5509 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #5456·#5494·#5509 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -7592,6 +7902,7 @@ def main():
     t17_quick_ratio_4948()
     t18_fill_price_day_5312()
     t19_orderlines_5390_5391()
+    t20_chart_cancel_avg_manual_5456_5494_5509()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
