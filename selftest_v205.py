@@ -5979,6 +5979,24 @@ def t_fill_marker_gap_nxt_5853():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def t_fills_pnl_col_width_6094():
+    print("\n[31] #6094 체결내역 손익 열 폭 잘림 — 손익 9%→17% · 모드 배지 짧은 이름(modeChipShort) · 1600px 이하 압축 CSS")
+    src = _read("web_dashboard.py")
+    rf = src.split("function renderFills(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0]
+    mc = re.search(r"const cols = `<colgroup>(.*?)</colgroup>`", rf)
+    widths = [float(x) for x in re.findall(r"width:([\d.]+)%", mc.group(1))] if mc else []
+    check("#6094 체결내역 colgroup 9열 합 100% · 손익 ≥16%(17%) · 금액 ≥15%(16.5%) — 매도 실현손익(+6,547,123원) 수용 폭",
+          len(widths) == 9 and abs(sum(widths) - 100.0) < 0.01 and widths[8] >= 16 and widths[7] >= 15,
+          str(widths))
+    check("#6094 체결내역 모드 배지 — 보유종목 표와 같은 짧은 이름(modeChipShort: 가상/모의/실전)으로 통일 · 체결내역 행에 modeChipLabel 없음",
+          "modeChipShort(fmd(f))" in rf and "modeChipLabel(fmd(f))" not in rf, "")
+    check("#6094 매수 행 손익 `—` 표시는 그대로(의도된 설계) · 매도 행만 signedWon(f.pnl)",
+          'f.side==="sell"?signedWon(f.pnl):"—"' in rf, "")
+    check("#6094 좁은 화면 CSS — 1600px 이하 체결내역 12px·좁은 여백(일자별 표 #retList 와 같은 방식) · 체결내역 모드 배지 좁은 패딩(보유종목 표와 동일)",
+          "#fillTable .mode-chip{font-size:12px;padding:0 1px;" in src and "#fillTable tbody td{font-size:12px}" in src
+          and "@media (max-width:1600px){\n  #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}" in src, "")
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -6014,6 +6032,7 @@ def main():
     t_ws_async_orderbook_5850()
     t_oneclick_chart_order_5942()
     t_fill_marker_gap_nxt_5853()
+    t_fills_pnl_col_width_6094()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
