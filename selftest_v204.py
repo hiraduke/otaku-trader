@@ -10478,6 +10478,204 @@ def t_chart_ind_lines_971_975_ui():
         except Exception:
             pass
 
+def t_chart_ind_style_6416_ui():
+    """#6416 타점 차트 지표선 속성(굵기 1~4px · 모양 실선/파선/점선 · 색) 변경·저장(새로고침 유지)·초기화."""
+    print("\n[15f] #6416 타점 차트 지표 속성 — 라인별 굵기·모양·색 변경 · localStorage(kisDashCeLineStyle) 저장 · 새로고침 유지 · 초기화")
+    src = open(DASH, encoding="utf-8").read()
+    # ---------------- 1) 정적 검사
+    check("#6416 정적 — 지표선 속성 UI(칩 옆 설정 버튼 data-celine-cfg · ⋯) · 속성 팝오버(#ceLinePop: 굵기 #ceLinePopW 1~4px · 모양 #ceLinePopDash 실선/파선/점선 · 색 #ceLinePopColor · 초기화 #ceLinePopReset) · 저장 kisDashCeLineStyle · 렌더 반영(S.lineStyles → strokeStyle·lineWidth·setLineDash · S._geom.linesStyle) · 점선 칩(.ce-chart-line.dot)이 전역 .dot(width/height 7px)에 눌리지 않게 width/height auto",
+          '<span class="ce-chart-line-item">' in src and 'data-celine-cfg="${esc(l.name)}"' in src
+          and 'class="ce-chart-line-cfg"' in src and 'ceLinePopToggle(cfg.dataset.celineCfg)' in src
+          and 'p.id = "ceLinePop"; p.className = "ce-line-pop"' in src
+          and '<select id="ceLinePopW" aria-label="선 굵기"><option value="1">1px</option><option value="2">2px</option><option value="3">3px</option><option value="4">4px</option></select>' in src
+          and '<select id="ceLinePopDash" aria-label="선 모양"><option value="solid">실선</option><option value="dashed">파선</option><option value="dotted">점선</option></select>' in src
+          and 'id="ceLinePopColor"' in src and 'id="ceLinePopReset"' in src
+          and 'kisDashCeLineStyle' in src and 'function ceLineStyleGet(' in src and 'function ceLineStyleSet(' in src
+          and 'function ceLineStyleReset(' in src and 'function ceLinePopClose(' in src
+          and '.ce-chart-line-item{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}' in src
+          and '.ce-chart-line{display:inline-flex;align-items:center;gap:4px;width:auto;height:auto;' in src
+          and 'CECH.lineStyles = ceLineStyleMap();' in src
+          and 'const _lineSty = (S.lineStyles && typeof S.lineStyles === "object") ? S.lineStyles : null;' in src
+          and 'g.lineWidth = _w;' in src and 'S._geom.linesStyle = _drawnStyles;' in src,
+          "")
+    # ---------------- 2) 실화면 — 전략편집 조건식 타점차트 (1440×900)
+    orig = None
+    TID = "swing_breakout"
+    try:
+        meta = jreq("/api/settings")[1]
+        orig = json.loads(json.dumps(meta["strategies"]))
+        strats = json.loads(json.dumps(orig))
+        tgt = next((x for x in strats if x.get("id") == TID), None) or next(x for x in strats if isinstance(x.get("rule_conditions"), dict))
+        TID = tgt["id"]
+        if not isinstance(tgt.get("rule_conditions"), dict): tgt["rule_conditions"] = {}
+        if not isinstance(tgt["rule_conditions"].get("buy"), dict): tgt["rule_conditions"]["buy"] = {"rows": []}
+        tgt["rule_conditions"]["buy"] = {"rows": [
+            {"id": "A", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 1, "params": {}},
+                "op": "gt", "right": {"kind": "item", "item": "bb_lower", "tf": "1d", "offset": 1, "pct": None, "params": {"period": 10, "stdDev": 1}}}}},
+            {"id": "B", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+                "op": "gt", "right": {"kind": "item", "item": "bb_mid", "tf": "1d", "offset": 0, "pct": 0, "params": {"period": 10, "stdDev": 1}}}}},
+            {"id": "C", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+                "op": "gt", "right": {"kind": "item", "item": "bb_upper", "tf": "1d", "offset": 0, "pct": 0, "params": {"period": 10, "stdDev": 1}}}}},
+            {"id": "D", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+                "op": "gt", "right": {"kind": "item", "item": "vwma", "tf": "1d", "offset": 0, "pct": 0, "params": {"period": 20}}}}},
+            {"id": "E", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {"left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+                "op": "gt", "right": {"kind": "item", "item": "env_upper", "tf": "1d", "offset": 0, "pct": 0, "params": {"period": 20, "percent": 30, "maType": "sma"}}}}},
+        ], "expr": ""}
+        jreq("/api/settings", {"strategies": strats, "strategy_id": TID})
+        try:
+            from playwright.sync_api import sync_playwright
+        except Exception as e:
+            print("  SKIP  Playwright 없음:", e); return
+        pw = sync_playwright().start(); browser = pw.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        SNAP = r"""(() => {
+          const q = s => document.querySelector(s);
+          const R = e => { if (!e) return null; const b = e.getBoundingClientRect(); return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+          const host = q('#ceChartLines'), cv = q('#ceChart'), g = CECH._geom;
+          const pop = q('#ceLinePop');
+          const chips = host ? [...host.querySelectorAll('.ce-chart-line')].map(c => { const i = c.querySelector('i'); const cs = getComputedStyle(i);
+            return {nm: c.dataset.celine, t: c.textContent.trim(), off: c.classList.contains('off'), w: cs.borderTopWidth, s: cs.borderTopStyle, c: cs.color,
+                    cw: Math.round(c.getBoundingClientRect().width), ch: Math.round(c.getBoundingClientRect().height),
+                    clip: (c.scrollWidth > c.clientWidth + 1)}; }) : [];
+          const cfgs = host ? [...host.querySelectorAll('[data-celine-cfg]')].map(b => b.dataset.celineCfg) : [];
+          const colCnt = {};
+          { const colors = {gold: [224,176,80], blue: [127,178,229], purple: [201,139,216], red: [255,59,48], green: [46,204,113]};
+            if (cv && g && CECH.sim && CECH.sim.bars && cv.width){
+              const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+              const yMax = Math.round((g.PT + g.plotH + 1) * g.dpr);
+              Object.keys(colors).forEach(nm => {
+                const c = colors[nm]; const bl = c.map((v, i) => Math.round(v * 0.9 + [12, 16, 23][i] * 0.1));
+                let n = 0;
+                for (let i = 0; i < d.length; i += 4){
+                  if (d[i+3] < 40) continue;
+                  if (Math.floor(i / 4 / cv.width) > yMax) continue;
+                  if (Math.abs(d[i]-bl[0]) <= 28 && Math.abs(d[i+1]-bl[1]) <= 28 && Math.abs(d[i+2]-bl[2]) <= 28) n++;
+                }
+                colCnt[nm] = n;
+              });
+            } }
+          return {chips: chips, cfgs: cfgs, colors: colCnt, linesStyle: g ? (g.linesStyle || null) : null, linesShown: g ? (g.linesShown || []) : null,
+            popHidden: pop ? !!pop.hidden : null, pop: (pop && !pop.hidden) ? {name: (q('#ceLinePopName') || {}).textContent,
+              w: (q('#ceLinePopW') || {}).value, dash: (q('#ceLinePopDash') || {}).value, color: (q('#ceLinePopColor') || {}).value, rect: R(pop)} : null,
+            ls: localStorage.getItem('kisDashCeLineStyle'), lsOff: localStorage.getItem('kisDashCeLineOff'),
+            rev: CECH.rev || 0, docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+        })()"""
+        def st_of(snap, nm):
+            return next((x for x in (snap["linesStyle"] or []) if x["name"] == nm), None)
+        def chip_of(snap, nm):
+            return next((x for x in snap["chips"] if x["nm"] == nm), None)
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.2)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.4)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.7)
+        s0 = pg.evaluate(SNAP)
+        chip_names = [c["nm"] for c in s0["chips"]]
+        check("#6416 실화면(1440) 기본 — 지표선 칩 5개 옆에 설정 버튼(⋯) 5개 · 기본 속성은 기존 그대로(BB 하단 1px dashed #e0b050 · BB 중단 1px dotted #7fb2e5 · BB 상단 1px dashed #c98bd8 · VWMA20 1px solid #62c1a6 · ENV 상단 1px dashed #d98c8c) · 점선 칩도 찌그러지지 않음(폭 > 60 · 잘림 0) · 팝오버 닫힘 · kisDashCeLineStyle 없음",
+              s0["cfgs"] == ["BB(10,1) 하단", "BB(10,1) 중단", "BB(10,1) 상단", "VWMA20", "ENV(20,30%) 상단"] and s0["popHidden"] is not False and s0["ls"] is None
+              and chip_names == ["BB(10,1) 하단", "BB(10,1) 중단", "BB(10,1) 상단", "VWMA20", "ENV(20,30%) 상단"]
+              and st_of(s0, "BB(10,1) 하단") == {"name": "BB(10,1) 하단", "w": 1, "style": "dashed", "color": "#e0b050"}
+              and st_of(s0, "BB(10,1) 중단") == {"name": "BB(10,1) 중단", "w": 1, "style": "dotted", "color": "#7fb2e5"}
+              and st_of(s0, "VWMA20") == {"name": "VWMA20", "w": 1, "style": "solid", "color": "#62c1a6"}
+              and chip_of(s0, "BB(10,1) 하단")["w"] == "1px" and chip_of(s0, "BB(10,1) 하단")["s"] == "dashed"
+              and chip_of(s0, "BB(10,1) 하단")["c"] == "rgb(224, 176, 80)"
+              and chip_of(s0, "BB(10,1) 중단")["s"] == "dotted" and chip_of(s0, "BB(10,1) 중단")["cw"] > 60 and chip_of(s0, "BB(10,1) 중단")["clip"] is False
+              and all(c["clip"] is False for c in s0["chips"])
+              and s0["colors"]["gold"] >= 30 and s0["colors"]["blue"] >= 10 and s0["colors"]["purple"] >= 30 and s0["docOv"] == 0,
+              str({"cfgs": s0["cfgs"], "st0": st_of(s0, "BB(10,1) 하단"), "chip0": chip_of(s0, "BB(10,1) 하단"), "chipmid": chip_of(s0, "BB(10,1) 중단"), "colors": s0["colors"]})[:360])
+        # 속성 팝오버 열기
+        pg.click("#ceChartLines [data-celine-cfg='BB(10,1) 하단']"); time.sleep(0.3)
+        s1 = pg.evaluate(SNAP)
+        check("#6416 실화면 — '⋯' 클릭 → BB(10,1) 하단 속성 팝오버가 칩 바로 아래에 뜨고 이름·현재 값(굵기 1px · 모양 파선 · 색 #e0b050)을 보여준다 · 뷰포트 안 · 가로 넘침 0",
+              s1["popHidden"] is False and s1["pop"]["name"] == "BB(10,1) 하" and s1["pop"]["w"] == "1"
+              and s1["pop"]["dash"] == "dashed" and s1["pop"]["color"] == "#e0b050"
+              and s1["pop"]["rect"]["l"] >= 0 and s1["pop"]["rect"]["r"] <= 1440 and s1["pop"]["rect"]["b"] <= 900
+              and s1["docOv"] == 0, str(s1["pop"])[:300])
+        # 굵기 3px · 모양 실선 · 색 #ff3b30
+        rev0 = s1["rev"]
+        pg.select_option("#ceLinePopW", "3"); time.sleep(0.25)
+        pg.select_option("#ceLinePopDash", "solid"); time.sleep(0.25)
+        pg.evaluate("""() => { const c = document.getElementById('ceLinePopColor'); c.value = '#ff3b30'; c.dispatchEvent(new Event('change', {bubbles: true})); }""")
+        time.sleep(0.4)
+        s2 = pg.evaluate(SNAP)
+        ls2 = json.loads(s2["ls"] or "{}")
+        check("#6416 실화면 — BB 하단 속성 변경(굵기 3px · 모양 실선 · 색 #ff3b30): 차트 렌더에 즉시 반영(linesStyle w=3 solid #ff3b30 · 붉은 선 픽셀 ≥ 60 · 금색 픽셀 0 · 나머지 선 유지) · 칩 견본도 3px 실선 붉은색 · 재계산 없음(rev 동일) · kisDashCeLineStyle 저장",
+              st_of(s2, "BB(10,1) 하단") == {"name": "BB(10,1) 하단", "w": 3, "style": "solid", "color": "#ff3b30"}
+              and s2["colors"]["red"] >= 60 and s2["colors"]["gold"] <= 2 and s2["colors"]["blue"] >= 10 and s2["colors"]["purple"] >= 30
+              and chip_of(s2, "BB(10,1) 하단")["w"] == "3px" and chip_of(s2, "BB(10,1) 하단")["s"] == "solid"
+              and chip_of(s2, "BB(10,1) 하단")["c"] == "rgb(255, 59, 48)"
+              and s2["rev"] == rev0 and ls2.get("BB(10,1) 하단") == {"w": 3, "dash": "solid", "color": "#ff3b30"}
+              and s2["popHidden"] is False and s2["pop"]["w"] == "3" and s2["pop"]["dash"] == "solid",
+              str({"st": st_of(s2, "BB(10,1) 하단"), "chip": chip_of(s2, "BB(10,1) 하단"), "colors": s2["colors"], "ls": s2["ls"], "rev": [rev0, s2["rev"]]})[:340])
+        # 두 번째 선 — VWMA20: 4px · 점선 · #2ecc71
+        pg.click("#ceChartLines [data-celine-cfg='VWMA20']"); time.sleep(0.3)
+        pg.select_option("#ceLinePopW", "4"); time.sleep(0.25)
+        pg.select_option("#ceLinePopDash", "dotted"); time.sleep(0.25)
+        pg.evaluate("""() => { const c = document.getElementById('ceLinePopColor'); c.value = '#2ecc71'; c.dispatchEvent(new Event('change', {bubbles: true})); }""")
+        time.sleep(0.4)
+        s3 = pg.evaluate(SNAP)
+        upS3 = json.loads(s3["ls"] or "{}")
+        check("#6416 실화면 — VWMA20 속성 변경(굵기 4px · 모양 점선 · 색 #2ecc71): 두 번째 선에도 각각 적용(linesStyle w=4 dotted #2ecc71 · 초록 선 픽셀 ≥ 60 · 붉은 선·나머지 선 유지 · 점선 칩 잘림 0) · 두 라인 설정이 함께 저장",
+              st_of(s3, "VWMA20") == {"name": "VWMA20", "w": 4, "style": "dotted", "color": "#2ecc71"}
+              and st_of(s3, "BB(10,1) 하단") == {"name": "BB(10,1) 하단", "w": 3, "style": "solid", "color": "#ff3b30"}
+              and s3["colors"]["green"] >= 60 and s3["colors"]["red"] >= 60 and s3["colors"]["blue"] >= 10 and s3["colors"]["purple"] >= 30
+              and chip_of(s3, "VWMA20")["w"] == "4px" and chip_of(s3, "VWMA20")["s"] == "dotted"
+              and chip_of(s3, "VWMA20")["c"] == "rgb(46, 204, 113)" and chip_of(s3, "VWMA20")["cw"] > 60 and chip_of(s3, "VWMA20")["clip"] is False
+              and upS3.get("VWMA20") == {"w": 4, "dash": "dotted", "color": "#2ecc71"}
+              and s3["popHidden"] is False and s3["pop"]["name"] == "VWMA20",
+              str({"st": st_of(s3, "VWMA20"), "chip": chip_of(s3, "VWMA20"), "colors": s3["colors"], "ls": s3["ls"]})[:340])
+        # Esc 로 팝오버 닫기
+        pg.keyboard.press("Escape"); time.sleep(0.2)
+        s3b = pg.evaluate(SNAP)
+        check("#6416 실화면 — Esc 로 속성 팝오버 닫힘", s3b["popHidden"] is True, str(s3b["popHidden"]))
+        # 새로고침 뒤에도 유지
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.2)
+        pg.evaluate("showPage('strategy')"); time.sleep(1.4)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.7)
+        s4 = pg.evaluate(SNAP)
+        check("#6416 실화면 — 새로고침 뒤에도 변경한 속성 유지: BB 하단 3px 실선 #ff3b30 · VWMA20 4px 점선 #2ecc71 (칩 견본·차트 렌더·linesStyle 모두) · 붉은 선·초록 선 픽셀 유지 · 금색 픽셀 0 · 팝오버는 닫힘",
+              st_of(s4, "BB(10,1) 하단") == {"name": "BB(10,1) 하단", "w": 3, "style": "solid", "color": "#ff3b30"}
+              and st_of(s4, "VWMA20") == {"name": "VWMA20", "w": 4, "style": "dotted", "color": "#2ecc71"}
+              and chip_of(s4, "BB(10,1) 하단")["w"] == "3px" and chip_of(s4, "BB(10,1) 하단")["s"] == "solid" and chip_of(s4, "BB(10,1) 하단")["c"] == "rgb(255, 59, 48)"
+              and chip_of(s4, "VWMA20")["w"] == "4px" and chip_of(s4, "VWMA20")["s"] == "dotted" and chip_of(s4, "VWMA20")["c"] == "rgb(46, 204, 113)"
+              and s4["colors"]["red"] >= 60 and s4["colors"]["green"] >= 60 and s4["colors"]["gold"] <= 2
+              and s4["popHidden"] is not False and s4["docOv"] == 0,
+              str({"st": [st_of(s4, "BB(10,1) 하단"), st_of(s4, "VWMA20")], "colors": s4["colors"], "chips": s4["chips"]})[:340])
+        # 다시 열면 저장된 값이 팝오버에 보이고, 초기화하면 기본값 복원
+        pg.click("#ceChartLines [data-celine-cfg='BB(10,1) 하단']"); time.sleep(0.3)
+        s5 = pg.evaluate(SNAP)
+        ok_open = (s5["popHidden"] is False and s5["pop"]["w"] == "3" and s5["pop"]["dash"] == "solid" and s5["pop"]["color"] == "#ff3b30")
+        pg.click("#ceLinePopReset"); time.sleep(0.4)
+        s6 = pg.evaluate(SNAP)
+        ls6 = json.loads(s6["ls"] or "{}")
+        check("#6416 실화면 — 저장된 값이 팝오버에 다시 표시(3px·실선·#ff3b30) · [초기화] → BB 하단만 기본값 복원(1px 파선 금색 · 금색 선 픽셀 복귀 · 붉은색 0 · linesStyle 기본값 · 저장소에서 BB 하단 항목 제거, VWMA20 설정은 유지)",
+              ok_open and s6["pop"]["w"] == "1" and s6["pop"]["dash"] == "dashed" and s6["pop"]["color"] == "#e0b050"
+              and st_of(s6, "BB(10,1) 하단") == {"name": "BB(10,1) 하단", "w": 1, "style": "dashed", "color": "#e0b050"}
+              and chip_of(s6, "BB(10,1) 하단")["w"] == "1px" and chip_of(s6, "BB(10,1) 하단")["s"] == "dashed" and chip_of(s6, "BB(10,1) 하단")["c"] == "rgb(224, 176, 80)"
+              and s6["colors"]["gold"] >= 30 and s6["colors"]["red"] <= 2 and s6["colors"]["green"] >= 60
+              and "BB(10,1) 하단" not in ls6 and ls6.get("VWMA20") == {"w": 4, "dash": "dotted", "color": "#2ecc71"}
+              and st_of(s6, "VWMA20") == {"name": "VWMA20", "w": 4, "style": "dotted", "color": "#2ecc71"},
+              str({"open": ok_open, "st": st_of(s6, "BB(10,1) 하단"), "colors": s6["colors"], "ls": s6["ls"], "pop": s6["pop"]})[:340])
+        # 바깥 클릭으로 팝오버 닫힘
+        pg.click("#ceChartBox", position={"x": 800, "y": 200}); time.sleep(0.25)
+        s7 = pg.evaluate(SNAP)
+        check("#6416 실화면 — 팝오버 바깥(차트) 클릭 시 닫힘 · 페이지 예외 0건", s7["popHidden"] is True and not errors, str(errors[:3])[:200])
+        try: pg.close()
+        except Exception: pass
+        try: browser.close()
+        except Exception: pass
+        try: pw.stop()
+        except Exception: pass
+    finally:
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
+        except Exception:
+            pass
+
+
 def t_ui_followup_5592_5796_ui():
     """#5592·#5593 관심종목 상단 공간 정리 · #5597·#5598 분봉 라벨 '선택' · #5789 타점 전략명 체크(기본 OFF) · #5796·#5797 빠른주문 단일 드롭다운 [● 수동 ▾]."""
     print("\n[15e] #5592·#5593·#5597·#5598·#5789·#5796·#5797 후속 UI 4건 — 관심종목 공간 정리 · 분봉 라벨 · 타점 전략명 체크 · 빠른주문 단일 드롭다운")
@@ -15638,6 +15836,7 @@ def main():
         t_owner_feedback_1223_ui()
         t_watchlist_unified_5360_ui()
         t_chart_ind_lines_971_975_ui()
+        t_chart_ind_style_6416_ui()
         t_ui_followup_5592_5796_ui()
         t_ui_rules_6009_6016_ui()
         t_hover_tooltip_bg_6257()
