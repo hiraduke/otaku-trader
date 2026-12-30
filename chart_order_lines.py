@@ -1057,6 +1057,7 @@ const ChartOrderLines = (function(){
     const t = ev.target;
     if (!t || !t.closest) return;
     if (t.closest(".col-bar") || t.closest(".col-ctx")) return;
+    if (t.closest("#chDailyDrawer")) return;                /* #4944: 일봉 패널의 Shift+드래그 좌우 이동(팬)은 그대로 둔다 */
     if (!t.closest("#chartBox")) return;
     if (typeof page !== "undefined" && page !== "main") return;
     const host = D("chartBox"); if (!host) return;
@@ -2009,7 +2010,7 @@ const ChartOrderLines = (function(){
     QUICK_KINDS.forEach(k => {
       h += `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
     });
-    h += `<span class="colq-hint" id="chartQuickHint" title="주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">도달 시 자동 주문 · 손절은 계획선</span>`;
+    h += `<span class="colq-hint" id="chartQuickHint" title="주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">가격 도달 시 자동 주문</span>`;
     bar.innerHTML = h;
     host.parentNode.insertBefore(bar, host);        // 차트 바로 위 1줄
     return bar;
@@ -2169,7 +2170,7 @@ const ChartOrderLines = (function(){
     const hint = D("chartQuickHint");
     if (hint){
       hint.textContent = cur > 0
-        ? "도달 시 자동 주문 · 손절은 계획선"
+        ? "가격 도달 시 자동 주문"
         : "현재가를 확인할 수 없습니다 · 호가를 불러온 뒤 다시 선택해 주세요";
       hint.title = cur > 0
         ? ((refTxt ? (refTxt + (ri && ri.as_of ? " · " + ri.as_of + "" : "") + " — ") : "현재가 " + won(Math.round(cur)) + " 기준 — ") + "주문선 가격에 도달하면 자동으로 주문합니다. 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.")
@@ -2405,7 +2406,8 @@ const ChartOrderLines = (function(){
     document.addEventListener("mousedown", ev => {
       if (!S.band || !ev.shiftKey) return;
       const t = ev.target;
-      if (!t || !t.closest || !t.closest("#chartBox")) return;
+      if (!t || !t.closest || t.closest("#chDailyDrawer")) return;
+      if (!t.closest("#chartBox")) return;
       ev.preventDefault(); ev.stopPropagation();
     }, true);
     window.addEventListener("resize", () => { try { position(); } catch(e){} });

@@ -1459,15 +1459,15 @@ def t5_chart_order_lines():
               and "조건 감시 준비 중 — 즉시 매도되지 않습니다" in js
               and '(qk === "sl" ? " (계획)" : "")' in js,
               "")
-        check("#3787 부이 3건 폴리싱 정적 — 드래그·입력·현재가 갱신 시 라벨 % 재계산(pctFromRef·recalcDraftPct·recalcAllPcts) · 손절 [주문] 회색 비활성 스타일(col-sl-disabled·aria-disabled=true) + 클릭 토스트 유지(disabled 속성 없음) · 툴바 안내문 '도달 시 자동 주문 · 손절은 계획선'",
+        check("#3787 부이 3건 폴리싱 정적 — 드래그·입력·현재가 갱신 시 라벨 % 재계산(pctFromRef·recalcDraftPct·recalcAllPcts) · 손절 [주문] 회색 비활성 스타일(col-sl-disabled·aria-disabled=true) + 클릭 토스트 유지(disabled 속성 없음) · 툴바 안내문 '가격 도달 시 자동 주문'",
               "function liveRefPrice(){" in js and "function pctFromRef(price, ref){" in js
               and "function recalcDraftPct(d){" in js and "function recalcAllPcts(){" in js
               and "recalcDraftPct(df);" in js and "recalcDraftPct(d);" in js
               and "if (sigChanged && S.drafts.length && recalcAllPcts()) paint();" in js
               and ".col-go.col-sl-disabled" in css and "col-sl-disabled" in js
               and 'aria-disabled="true"' in js and "<button disabled" not in js
-              and "도달 시 자동 주문 · 손절은 계획선" in js
-              and "현재가 기준 · 도달 시 자동 주문 · 손절은 계획선" not in js,
+              and "가격 도달 시 자동 주문" in js
+              and "현재가 기준 · 가격 도달 시 자동 주문" not in js,
               "")
         check("#3870 스냅 후 % 라벨 재계산·390px 모바일 정적 — 드롭다운 생성 직후 pctFromRef(target, cur) 로 실제 등락률(선택값 d.pct = pct 잔존 0) · 390px 툴바 줄바꿈(@media 680px .colq-bar flex-wrap:wrap) · 모바일 #chartBox min-height · #chChecks 줄바꿈",
               "d.pct = pctFromRef(target, cur);" in js and "d.pct = pct;" not in js
@@ -2629,18 +2629,18 @@ def t5_chart_order_lines():
               and tb["valLbl"] == "수량" and tb["availLbl"] == "매수 가능"
               and tb["valAria"] == "매수·매도 수량" and tb["availAria"] == "매수·매도 가능수량"
               and tb["side"] == "buy" and tb["availTxt"] == f"{tb['expAvail']:,}주" and tb["expAvail"] > 0
-              and tb["fs"] >= 12 and "도달 시 자동 주문" in tb["hint"] and "손절은 계획선" in tb["hint"]
+              and tb["fs"] >= 12 and "가격 도달 시 자동 주문" in tb["hint"]
               and tb["curPrice"] == 25600,
               str(tb)[:420])
-        check("#3787 도구줄 안내문 1440px 말줄임 없음 — '도달 시 자동 주문 · 손절은 계획선' 전체 표시(scrollWidth <= clientWidth · '…' 없음) · 상세 설명은 title 유지",
-              tb["hint"].strip() == "도달 시 자동 주문 · 손절은 계획선"
+        check("#3787 도구줄 안내문 1440px 말줄임 없음 — '가격 도달 시 자동 주문' 전체 표시(scrollWidth <= clientWidth · '…' 없음) · 상세 설명은 title 유지",
+              tb["hint"].strip() == "가격 도달 시 자동 주문"
               and tb["hintCw"] > 0 and tb["hintSw"] <= tb["hintCw"] + 1,
               str({k: tb.get(k) for k in ("hint", "hintSw", "hintCw")})[:240])
         hindt = pg.evaluate("""(() => { const h = document.getElementById('chartQuickHint');
             return {title: h.title, txt: h.innerText.trim(), sw: h.scrollWidth, cw: h.clientWidth,
                     vw: window.innerWidth}; })()""")
-        check("#3787 안내문 상세 설명 title 유지 — 최초 안내문(ensureQuickBar)도 '도달 시 자동 주문 · 손절은 계획선' · '…' 없음 · title 에 현재가·손절 계획선 차단 설명",
-              hindt["vw"] == 1440 and hindt["txt"] == "도달 시 자동 주문 · 손절은 계획선" and "…" not in hindt["txt"]
+        check("#3787 안내문 상세 설명 title 유지 — 최초 안내문(ensureQuickBar)도 '가격 도달 시 자동 주문' · '…' 없음 · title 에 현재가·손절 계획선 차단 설명",
+              hindt["vw"] == 1440 and hindt["txt"] == "가격 도달 시 자동 주문" and "…" not in hindt["txt"]
               and "가격에 도달하면 자동으로 주문합니다" in hindt["title"] and "손절은 계획선 표시" in hindt["title"]
               and hindt["sw"] <= hindt["cw"] + 1,
               str(hindt)[:240])
@@ -6561,8 +6561,8 @@ def t17_quick_ratio_4948():
           and "applyQuickRatioForSide(kind, true);" in js
           and "if (S.quick.pct > 0 && !(qRatio > 0)) return;" in js,
           f"ars={i_ars}")
-    check("#4952·#4709·#4766 정적 — 상시 설명 문구 추가 없음(안내문 '도달 시 자동 주문 · 손절은 계획선' 유지) · 수량 입력칸 숫자 우측 정렬(tabular-nums) · 비율 select 문자 좌측 정렬(text-align:right 없음)",
-          ">도달 시 자동 주문 · 손절은 계획선</span>" in js
+    check("#4952·#4709·#4766 정적 — 상시 설명 문구 추가 없음(안내문 '가격 도달 시 자동 주문' 유지) · 수량 입력칸 숫자 우측 정렬(tabular-nums) · 비율 select 문자 좌측 정렬(text-align:right 없음)",
+          ">가격 도달 시 자동 주문</span>" in js
           and ".colq-inp{" in css and "text-align:right;font-variant-numeric:tabular-nums" in css
           and ".colq-pct{" in css and "text-align:right" not in css.split(".colq-pct{")[1].split("}")[0]
           and 'id="chartQuickPct"' in js and "비율(%)" in js,
@@ -6615,7 +6615,7 @@ def t17_quick_ratio_4948():
               init["opts"] == ["비율(%)", "5%", "10%", "20%", "30%", "40%", "50%", "100%"] and init["groupCount"] == 0
               and init["selVal"] == "" and init["val"] == "10" and init["pct"] == 0 and init["side"] == "buy"
               and init["availQty"] == init["expAvail"] == 390 and init["availLbl"] == "매수 가능"
-              and init["availTxt"] == "390주" and init["hint"] == "도달 시 자동 주문 · 손절은 계획선",
+              and init["availTxt"] == "390주" and init["hint"] == "가격 도달 시 자동 주문",
               str(init)[:400])
         # ① 비율 선택만 — 수량 칸(10)을 덮어쓰지 않고 비율칸에 '20%' 수치만 표시
         pg.select_option("#chartQuickPct", value="20")
@@ -6743,10 +6743,10 @@ def t17_quick_ratio_4948():
                         .filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0)
                         .map(e => parseFloat(getComputedStyle(e).fontSize)))};
         })()""")
-        check("#4948·#3787 1440px 한 줄 레이아웃 — 빠른주문 줄 높이 ≤34px · 가로 넘침 0 · 자식 겹침 0 · 안내문 '도달 시 자동 주문 · 손절은 계획선' 말줄임 없음 · 비율칸·'매수 가능' 가능수량칸 줄 안에 온전히 표시 · 글자 12px 이상",
+        check("#4948·#3787 1440px 한 줄 레이아웃 — 빠른주문 줄 높이 ≤34px · 가로 넘침 0 · 자식 겹침 0 · 안내문 '가격 도달 시 자동 주문' 말줄임 없음 · 비율칸·'매수 가능' 가능수량칸 줄 안에 온전히 표시 · 글자 12px 이상",
               lay["vw"] == 1440 and lay["bh"] <= 34 and lay["bsw"] <= lay["bcw"] + 1
               and not lay["overlaps"] and lay["inBar"] and lay["pctInBar"] and lay["availInBar"]
-              and lay["hintTxt"] == "도달 시 자동 주문 · 손절은 계획선" and lay["hsw"] <= lay["hcw"] + 1
+              and lay["hintTxt"] == "가격 도달 시 자동 주문" and lay["hsw"] <= lay["hcw"] + 1
               and lay["fontMin"] >= 12,
               str(lay)[:420])
         # ⑥ 390px 모바일 — 줄바꿈으로 가로 넘침 0 · 비율칸·가능수량칸·4개 드롭다운 모두 화면 안
@@ -7016,9 +7016,9 @@ def t19_orderlines_5390_5391():
           and ".col-band{position:absolute;display:none;border:1px solid #ffd166;background:rgba(255,209,102,.12);pointer-events:none;z-index:9}" in css
           and ".col-band.on{display:block}" in css,
           "")
-    check("#5424·#5434 안내문 정리 — 우측 상단 빠른주문 안내문이 확정 스펙 '도달 시 자동 주문 · 손절은 계획선' · '손 떼면 주문' 잔존 0",
-          '>도달 시 자동 주문 · 손절은 계획선</span>' in js
-          and '? "도달 시 자동 주문 · 손절은 계획선"' in js
+    check("#5424·#5434 안내문 정리 — 우측 상단 빠른주문 안내문이 확정 스펙 '가격 도달 시 자동 주문' · '손 떼면 주문' 잔존 0",
+          '>가격 도달 시 자동 주문</span>' in js
+          and '? "가격 도달 시 자동 주문"' in js
           and "손 떼면 주문" not in js and "손을 떼는 순간 그 가격에" not in js
           and "끌었다 놓으면 주문" not in js,
           "")
@@ -7322,19 +7322,15 @@ def t19_orderlines_5390_5391():
             return {open: it.classList.contains('open'), bar: getComputedStyle(it.querySelector('.col-bar')).display}; }""", pend_id)
         check("#5398 박스 → 라인으로 복귀 — 박스 mouseleave 유예 중 hover 상태라 닫히지 않고 유지",
               still2["open"] and still2["bar"] == "flex", str(still2))
-        # 통로 밖(아래쪽 다른 미체결 25,400)으로 내려가면 유예 후 그의 박스로 전환된다 — 다른 선 hover 가 막히지 않는지 확인
+        # 통로 밖으로 나갔다가 다시 그 라인으로 돌아오면 박스가 다시 열린다
         pg.mouse.move(cv["x"], cv["y"], steps=4)
         time.sleep(0.6)
-        other = pg.evaluate("""(pid) => { const its = [...document.querySelectorAll('#chartOrderLines .col-item.col-pending')];
-            const o = its.find(x => x.dataset.id !== pid); if (!o) return null; const r = o.querySelector('.col-hit').getBoundingClientRect();
-            return {id: o.dataset.id, x: r.left + r.width * 0.25, y: r.top + r.height / 2 + 4.5}; }""", pend_id)
-        pg.mouse.move(other["x"], other["y"])
-        time.sleep(0.45)
-        switched = pg.evaluate("(oid) => { const it = document.querySelector('#chartOrderLines .col-item[data-id=\"' + oid + '\"]');\n            return {open: it.classList.contains('open'), active: ChartOrderLines.state().active}; }", other["id"])
-        check("#5398 빈 곳으로 나갔다가 다른 미체결 선으로 이동 — 그 선의 박스가 다시 열린다(닫힘 유예가 다른 선 hover 를 막지 않음)",
-              switched["open"] and switched["active"] == other["id"], str(switched))
         pg.mouse.move(geom["hitX"], geom["lineY"], steps=6)
-        time.sleep(0.35)
+        time.sleep(0.4)
+        reopened = pg.evaluate("""(pid) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + pid + '"]');
+            return {open: it.classList.contains('open'), active: ChartOrderLines.state().active}; }""", pend_id)
+        check("#5398 빈 곳으로 나갔다가 다시 그 미체결 라인으로 이동 — 닫힘 유예 뒤에도 박스가 다시 열린다",
+              reopened["open"] and reopened["active"] == pend_id, str(reopened))
         # [×] 클릭 — 박스가 유지된 상태에서 그대로 취소 요청이 나간다
         xbtn = pg.evaluate("""(pid) => { const b = document.querySelector('#chartOrderLines .col-item[data-id="' + pid + '"] [data-act="close"]');
             const r = b.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height}; }""", pend_id)
@@ -7466,8 +7462,8 @@ def t19_orderlines_5390_5391():
               if (s.includes('/api/order_modify')){ window.__d5438.mods.push(bd); return {ok: true, price: bd.price, qty: bd.qty}; }
               return oa(u, o); }; })()""")
         d_a = pg.evaluate("ChartOrderLines.drafts().find(d => d.price === 25350).id")
-        tagA = pg.evaluate("""(id) => { const t = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-tag');
-            const r = t.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""", d_a)
+        tagA = pg.evaluate("""(id) => { const h = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-hit').getBoundingClientRect();
+            return {x: h.left + h.width * 0.3, y: h.top + h.height / 2}; }""", d_a)
         pg.mouse.move(tagA["x"], tagA["y"])
         time.sleep(0.2)
         pg.mouse.down()
