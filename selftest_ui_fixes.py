@@ -31,6 +31,22 @@ if HERE not in sys.path:
 
 import web_dashboard as wd
 
+# #6485: 테스트 실행 시각과 무관하게 가상 연습 수동 주문이 장 중(고정 시각)에 동작하도록,
+#   테스트 프로세스에서만 _dry_match_session_open 을 고정 시각(평일 10:00)으로 감싼다.
+#   프로덕션 판정은 실제 KST 평일 08:00~20:00 그대로이며, now 를 명시하면 원래 판정을 그대로 쓴다.
+import datetime as _dt6485  # noqa: E402
+import functools as _ft6485  # noqa: E402
+_DRY_SESSION_ORIG = wd._dry_match_session_open
+_DRY_SESSION_PIN_DT = _dt6485.datetime(2026, 12, 29, 10, 0)     # 화요일 10:00 (장 중)
+
+
+@_ft6485.wraps(_DRY_SESSION_ORIG)
+def _dry_session_pinned_open(now=None):
+    return _DRY_SESSION_ORIG(now if now is not None else _DRY_SESSION_PIN_DT)
+
+
+wd._dry_match_session_open = _dry_session_pinned_open
+
 WORK = os.path.join(HERE, "_selftest_ui_fixes")
 results = []
 

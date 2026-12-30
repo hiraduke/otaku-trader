@@ -4625,7 +4625,7 @@ def _dry_fill_message(side_lbl, disp, filled, rem, vwap, level_desc):
 #     평단·잔고는 음수가 되지 않게 보유 0주에서 CLOSED 처리, 실현손익은 원 단위로만 계산한다.
 DRY_PENDING_PREFIX = "DRY-"
 _DRY_QUEUE_LOCK = threading.RLock()
-DRY_MATCH_OPEN_HM = (800, 2000)     # 가상 연습 자동 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 허용)
+DRY_MATCH_OPEN_HM = (800, 2000)     # 가상 연습 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 · 미체결 자동 체결 + 수동 주문 접수·즉시 체결 #6485)
 
 
 def _dry_next_odno(db_file):
@@ -4772,12 +4772,18 @@ def _dry_warn_fields(warnings):
 
 
 def _dry_match_session_open(now=None):
-    """가상 미체결 자동 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 가상 연습 자동 체결 허용)."""
+    """가상 연습 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지).
+    가상 미체결 자동 체결과 수동 주문 접수·즉시 체결(_dry)에 함께 적용한다 (#6485)."""
     now = now or datetime.now()
     if now.weekday() >= 5:
         return False
     hm = now.hour * 100 + now.minute
     return DRY_MATCH_OPEN_HM[0] <= hm <= DRY_MATCH_OPEN_HM[1]
+
+
+def _dry_match_session_closed_msg():
+    """#6485 장 운영 시간 외 가상 연습 수동 주문 거절 문구 — 실제 모의·실전처럼 장 중에만 접수·체결한다."""
+    return "가상 연습 주문 시간 외입니다 (평일 08:00~20:00만 체결·접수 가능)."
 
 
 def _dry_new_position_id(store, td, code, existing=None):
@@ -5058,6 +5064,11 @@ class ManualTrader:
              settings, db_file, pos):
         if _kb is None:
             raise MarketUnavailable("매매 실행 엔진을 찾지 못해 원장에 기록할 수 없습니다.")
+        # #6485: 가상 연습 수동 주문(즉시 체결·미체결 대기 접수 모두)은 장 운영 시간(평일 08:00~20:00)에만 허용한다.
+        #   장 외에는 원장(orders·pending·fills)에 한 줄도 쓰기 전에 거절한다 — 자동 미체결 매칭(_dry_match_session_open)
+        #   과 같은 기준이며, 이미 접수된 장 외 미체결 주문은 그대로 둔다.
+        if not _dry_match_session_open():
+            raise ValueError(_dry_match_session_closed_msg())
         side_lbl = "매수" if side == "buy" else "매도"
         disp = name or code
         td = datetime.now().strftime("%Y%m%d")

@@ -63,6 +63,36 @@ ENV.update({"KIS_PAPER_APP_KEY": "MOCKKEY", "KIS_PAPER_APP_SECRET": "MOCKSECRET"
 os.environ["KIS_KEYS_FILE"] = ENV["KIS_KEYS_FILE"]
 os.environ["KIS_TOKEN_CACHE_FILE"] = ENV["KIS_TOKEN_CACHE_FILE"]
 
+# #6485: 테스트 실행 시각과 무관하게 가상 연습 수동 주문이 장 중(고정 시각)에 동작하도록,
+#   테스트 프로세스에서만 _dry_match_session_open 을 고정 시각(평일 10:00)으로 감싼다.
+#   프로덕션 판정은 실제 KST 평일 08:00~20:00 그대로이며, now 를 명시하면 원래 판정을 그대로 쓴다.
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import datetime as _dt6485  # noqa: E402
+import functools as _ft6485  # noqa: E402
+import web_dashboard as _wd6485  # noqa: E402
+_DRY_SESSION_ORIG = _wd6485._dry_match_session_open
+_DRY_SESSION_PIN_DT = _dt6485.datetime(2026, 12, 29, 10, 0)     # 화요일 10:00 (장 중)
+
+
+def _dry_session_pinned(dt):
+    """#6485 _dry_match_session_open 원래 판정을 고정 시각(dt)으로 감싼다 — now 를 명시하면 원래 판정 그대로."""
+    @_ft6485.wraps(_DRY_SESSION_ORIG)
+    def _f(now=None):
+        return _DRY_SESSION_ORIG(now if now is not None else dt)
+    return _f
+
+
+_wd6485._dry_match_session_open = _dry_session_pinned(_DRY_SESSION_PIN_DT)
+
+# 대시보드 하위프로세스도 같은 고정 시각으로 띄운다(장 외 시간 CI 에서도 기존 가상 주문 테스트 통과).
+_DASH_BOOT_6485 = (
+    "import sys; sys.path.insert(0, %r); import datetime as _d; import web_dashboard as _w; "
+    "_o = _w._dry_match_session_open; "
+    "_w._dry_match_session_open = (lambda now=None: _o(now if now is not None else _d.datetime(2026, 12, 29, 10, 0))); "
+    "sys.exit(_w.main(sys.argv[1:]))" % HERE
+)
+
 results = []
 
 
@@ -272,7 +302,7 @@ def launch():
     mock = subprocess.Popen([sys.executable, MOCK, "--port", str(MOCK_PORT)], cwd=run_dir, env=ENV,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.6)
-    dash = subprocess.Popen([sys.executable, DASH, "--port", str(PORT), "--no-browser",
+    dash = subprocess.Popen([sys.executable, "-c", _DASH_BOOT_6485, "--port", str(PORT), "--no-browser",
                              "--data-dir", run_dir, "--mock-base", MOCK_BASE], cwd=run_dir, env=ENV,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return mock, dash, run_dir
@@ -13616,6 +13646,126 @@ def t_dry_orderbook_vwap_3800():
         check("#3800 화면 토스트 분기 HTML 확인", False, str(e)[:120])
 
 
+# ---------------------------------------------------------------- #6485 가상 연습 수동 주문 장 외 시간 차단
+def t_dry_manual_session_guard_6485():
+    """#6485 — 가상 연습(dry) 수동 매수·매도는 평일 08:00~20:00에만 접수·체결한다.
+
+    장 외(07:59·20:01·23:33)·주말에는 즉시 체결과 미체결 대기 접수 모두 원장 변경 0건으로 거절하고
+    안내 문구를 돌려준다. 경계값(08:00·10:00·20:00)은 기존처럼 즉시 체결·미체결 접수가 동작한다.
+    """
+    print("\n[15-a] #6485 가상 연습 수동 주문 장 운영 시간 가드 — 평일 08:00~20:00 외·주말 거절 · 경계 허용")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    tmp = os.path.join(WORK, "_dry_hours_6485")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    wl = os.path.join(tmp, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 10_000_000}},
+              open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+
+    class FakeMarket:
+        def orderbook(self, code, mode="dry", quote_kind=None):
+            return {"source": "generated",
+                    "asks": [{"price": 54100, "qty": 5}, {"price": 54200, "qty": 50}],
+                    "bids": [{"price": 54000, "qty": 5}, {"price": 53900, "qty": 50}]}
+
+        def cached_quote(self, code, max_age=600.0, kind=None):
+            return None
+
+    cfg = {"data_dir": tmp, "default_mode": "dry", "watchlist": wl, "market": FakeMarket()}
+    tr = wd.ManualTrader(cfg)
+    dbdry = os.path.join(tmp, "trades_dryrun.db")
+    MSG = "가상 연습 주문 시간 외입니다 (평일 08:00~20:00만 체결·접수 가능)."
+    odno = None
+
+    def counts():
+        con = sqlite3.connect(dbdry)
+        try:
+            return {"orders": con.execute("SELECT COUNT(*) FROM orders").fetchone()[0],
+                    "pending": con.execute("SELECT COUNT(*) FROM pending").fetchone()[0],
+                    "fills": con.execute("SELECT COUNT(*) FROM fills").fetchone()[0],
+                    "pos": con.execute("SELECT COALESCE(SUM(qty),0) FROM positions WHERE status='OPEN'").fetchone()[0]}
+        finally:
+            con.close()
+
+    try:
+        check("#6485 시간 외 거절 문구 — _dry_match_session_closed_msg()",
+              wd._dry_match_session_closed_msg() == MSG, wd._dry_match_session_closed_msg())
+        # --- 1) 경계값 허용: 평일 08:00 정각 — 즉시 체결(시장가 매수)
+        wd._dry_match_session_open = _dry_session_pinned(datetime.datetime(2026, 12, 29, 8, 0))
+        r0800 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 3})
+        c1 = counts()
+        check("#6485 평일 08:00 정각 — 가상 수동 시장가 매수 정상 즉시 체결",
+              r0800.get("ok") and (r0800.get("fill") or {}).get("qty") == 3
+              and c1["fills"] == 1 and c1["pos"] == 3, f"{str(r0800)[:140]} · {c1}")
+
+        # --- 2) 경계값 허용: 평일 20:00 정각 — 즉시 체결 불가 지정가 → 미체결 대기 접수
+        wd._dry_match_session_open = _dry_session_pinned(datetime.datetime(2026, 12, 30, 20, 0))
+        p2000 = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 2, "price": 53000})
+        odno = (p2000.get("pending") or {}).get("odno")
+        c2 = counts()
+        check("#6485 평일 20:00 정각 — 가상 수동 지정가 매수 미체결 대기 정상 접수(pending +1)",
+              p2000.get("ok") and bool(odno) and c2["pending"] == 1 and c2["orders"] == 1
+              and len(wd._dry_open_orders(dbdry, "005930")) == 1, f"{str(p2000)[:160]} · {c2}")
+
+        # --- 3) 경계값 허용: 평일 10:00 — 매도 즉시 체결
+        wd._dry_match_session_open = _dry_session_pinned(datetime.datetime(2026, 12, 29, 10, 0))
+        r1000 = tr.order({"mode": "dry", "code": "005930", "side": "sell", "type": "market", "qty": 1})
+        c3 = counts()
+        check("#6485 평일 10:00 — 가상 수동 매도 정상 즉시 체결(보유 3→2주)",
+              r1000.get("ok") and c3["fills"] == 2 and c3["pos"] == 2, f"{str(r1000)[:140]} · {c3}")
+
+        # --- 4) 장 외·주말: 즉시 체결(시장가)·미체결 접수(지정가)·매도 모두 거절 · 원장 변경 0건
+        for dt, label in (
+                (datetime.datetime(2026, 12, 29, 7, 59), "평일 07:59 (개장 전)"),
+                (datetime.datetime(2026, 12, 29, 20, 1), "평일 20:01 (마감 후)"),
+                (datetime.datetime(2026, 12, 30, 23, 33), "평일 23:33 (대표님 제보 시각)"),
+                (datetime.datetime(2027, 1, 2, 12, 0), "토요일 12:00"),
+                (datetime.datetime(2027, 1, 3, 12, 0), "일요일 12:00")):
+            wd._dry_match_session_open = _dry_session_pinned(dt)
+            before = counts()
+            bad = []
+            for side, body in (
+                    ("매수(시장가)", {"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 1}),
+                    ("매수(지정가·미체결)", {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 53000}),
+                    ("매도(시장가)", {"mode": "dry", "code": "005930", "side": "sell", "type": "market", "qty": 1})):
+                try:
+                    got = tr.order(body)
+                    bad.append(f"{side}=통과 {str(got)[:60]}")
+                except ValueError as e:
+                    if str(e) != MSG:
+                        bad.append(f"{side}=다른문구 {str(e)[:80]}")
+                except Exception as e:  # noqa: BLE001
+                    bad.append(f"{side}={type(e).__name__}:{str(e)[:60]}")
+            after = counts()
+            check(f"#6485 {label} — 수동 매수·매도·미체결 접수 모두 거절 · 시간 외 안내 문구 · 원장 변경 0건",
+                  not bad and after == before and after["fills"] == 2 and after["pos"] == 2,
+                  f"bad={bad} before={before} after={after}")
+
+        # --- 5) 이미 있던 장 외 미체결 주문은 그대로 유지(삭제하지 않음)
+        wd._dry_match_session_open = _dry_session_pinned(datetime.datetime(2026, 12, 30, 23, 40))
+        still = wd._dry_open_orders(dbdry, "005930")
+        check("#6485 장 외 시간에도 이미 접수된 가상 미체결 주문은 유지(삭제·변경 없음)",
+              len(still) == 1 and still[0].get("odno") == odno and still[0].get("remaining") == 2,
+              str(still)[:160])
+
+        # --- 6) HTTP 경로: _handle_manual 은 ValueError 를 그대로 올리고 do_POST 가 400 {ok:false, error:문구} 로 응답
+        src = open(DASH, encoding="utf-8").read()
+        check("#6485 HTTP 경로 — do_POST ValueError → 400 {ok:False, error:문구} · _handle_manual 재전파(기존 규약)",
+              "except (ValueError, PermissionError) as e:" in src
+              and "self._err(str(e), 400)" in src
+              and "raise" in src.split("def _handle_manual(")[1].split("def ")[0],
+              "")
+    finally:
+        wd._dry_match_session_open = _dry_session_pinned(_DRY_SESSION_PIN_DT)
+        try:
+            if odno:
+                wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": odno})
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------- #3828 PR #108 후속 화면 (평가가 폴백 배지·장외 상태줄)
 def t_dry_open_queue_3965():
     """#3965·#4121 가상(DRY) 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·#4121 경고 통과·장외 대기·손절 가드 회귀."""
@@ -15461,6 +15611,7 @@ def main():
         t_chart_tf()
         t_perf_compare()
         t_dry_orderbook_vwap_3800()
+        t_dry_manual_session_guard_6485()
         t_dry_open_queue_3965()
         t_dry_sell_avail_4248_4251()
         t_fill_sound_6137_ui()
