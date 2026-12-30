@@ -698,13 +698,14 @@ def t_ui_polish_static():
           and '<span class="code">' not in src
           and "data-code=\"${esc(p.code)}\"" in src and "data-code=\"${esc(f.code)}\"" in src
           and "const symShow = e.symbol ? maskCodes(String(e.symbol).trim()) : \"\";" in src, "")
-    check("매매 로그 EZTP 정본(#4622) — 시각·컬러 점·종목명 매수/매도 체결 (N주)·수익률·(전략명)·매수전략 배지·평단 기준 · 매도 줄 부호·색",
+    check("매매 로그 EZTP 정본(#4622 → #5762~#5767 2줄) — 시각·컬러 점·1줄 {전략명} 매수/매도·2줄 종목명 수량주 가격원(+매도 수익률% 수익금액원) · 툴팁에 매수전략·평단",
           'class="tl-name"' in src and 'class="tl-ret num ' in src and 'class="tl-dot"' in src
           and 'const sLab = isSell ? "매도전략" : "매수전략";' in src
           and 'const retTxt = isSell ? pct(ret) : "";' in src
-          and '<span class="tl-act">${esc(sideLbl)} 체결</span>' in src
-          and '<span class="tl-detail">(${esc(sName)})</span>' in src
-          and '<span class="tl-buyline"><span class="tl-bstrat"' in src and '<span class="tl-avg">${esc(avgTxt)}</span>' in src
+          and '<span class="tl-act">${esc(sideLbl)}</span>' in src
+          and '<span class="tl-line tl-head"><span class="tl-strat-nm">${esc(stratLbl)}</span>' in src
+          and '<span class="tl-line tl-head2"><b class="tl-name">${esc(name)}</b>' in src
+          and 'const avgTxt = avgPx > 0 ? `평단${f.avg_estimated ? "(추정)" : ""} ${n(avgPx)} 기준` : "";' in src
           and 'def _fills_with_buy_info(' in src and '.tl-row.fill .tl-slab{font-size:12px}' in src, "")
     check("본문 최대 폭 2160px 가운데 정렬 · 설정 맨 아래 화면 폭/높이/배율 한 줄(실시간 갱신) · 최소 글자 12px · 상단 표 탭 숫자 폭 고정·`99+` 상한 · `표시: ○○ 내역만` 문구 · 로그 시각 여유·파일명 `오늘 기록`",
           "main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}" in src

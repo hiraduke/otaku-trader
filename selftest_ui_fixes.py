@@ -5474,23 +5474,23 @@ def t11_holdings_logs_4362():
           and 'const pret = p =>' in src and 'const pamt = p =>' in src
           and '${pct(pret(p))}' in src and '${signedWon(pamt(p))}' in src
           and '${cls(pret(p))}' in src and '${cls(pamt(p))}' in src
-          and '#posTable .pc-mode{width:8%}' in src and '#posTable .pc-strat{width:19%}' in src
+          and '#posTable .pc-mode{width:7%}' in src and '#posTable .pc-strat{width:20%}' in src
           and '#posTable .pc-ret{width:12%}' in src and '#posTable .pc-pnl{width:16%}' in src
           and '#posTable .pc-date{width:9%}' in src
           and '#posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
           and '#posTable .pos-held{' in src,
           "")
-    check("#4622 정적 — EZTP 정본 체결 로그(시각·컬러 점·종목명 매수/매도 체결 (N주)·수익률·(전략명)·매수전략 배지+N주·평단 기준) · 상단 1줄 탭(자동 스크롤 스위치 숨김 #5656) · 방향 필터는 드롭다운(logSideTabs) · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
+    check("#4622 → #5762~#5767 정적 — 체결 로그 2줄 정본(1줄 전략명+매수/매도 · 2줄 종목명 수량주 가격원 + 매도 수익률·수익금) · 상단 1줄 탭(자동 스크롤 스위치 숨김 #5656) · 방향 필터는 드롭다운(logSideTabs) · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
           'const qtyTxt = n(f.qty) + "주";' in src
           and 'const retTxt = isSell ? pct(ret) : "";' in src
           and '<span class="tl-dot" aria-hidden="true"></span>' in src
-          and '<span class="tl-act">${esc(sideLbl)} 체결</span>' in src
-          and '<span class="tl-qty">(${esc(qtyTxt)})</span>' in src
-          and '<span class="tl-detail">(${esc(sName)})</span>' in src
-          and '<span class="tl-buyline"><span class="tl-bstrat"' in src
-          and '<span class="tl-avg">${esc(avgTxt)}</span>' in src
+          and '<span class="tl-line tl-head"><span class="tl-strat-nm">${esc(stratLbl)}</span><span class="tl-act">${esc(sideLbl)}</span>' in src
+          and '<span class="tl-line tl-head2"><b class="tl-name">${esc(name)}</b><span class="tl-qty">${esc(qtyTxt)}</span>' in src
+          and 'const stratLbl = manualTag ? "수동" : (sName || "이전 기록");' in src
+          and 'const avgTxt = avgPx > 0 ? `평단${f.avg_estimated ? "(추정)" : ""} ${n(avgPx)} 기준` : "";' in src
           and '#logBox .tl-row.fill .tl-dot{flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:#ef4444' in src
           and '#logBox .tl-row.fill.sell .tl-dot{background:#3b82f6' in src
+          and '#logBox .tl-row.fill .tl-strat-nm{' in src and '#logBox .tl-row.fill .tl-head2{' in src
           and '<input type="checkbox" id="autoScroll" checked hidden>' in src and 'class="sw-wrap log-autoscroll"' not in src
           and '<select class="log-sel log-side-sel" id="logSideTabs"' in src
           and '<option value="buy">매수</option>' in src and '<option value="sell">매도</option>' in src
@@ -5579,7 +5579,7 @@ def t11_holdings_logs_4362():
               and pos["nameTxt"] == "LS에코에너지" and pos["nameFits"] and not pos["tblOver"]
               and pos["strat1"] == "수동" and not pos["strat1Clip"] and pos["strat2"] == "RSI 돌파 매수" and not pos["strat2Clip"] and not pos["date1Clip"] and not pos["headClips"]
               and pos["date1"].startswith("12.24") and "5일" in pos["date1"],
-              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1", "strat1", "headClips")})[:360])
+              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1", "date1Clip", "strat1", "strat1Clip", "strat2", "strat2Clip", "headClips")})[:460])
         check("#4362·#4251 수익률·수익금액 — 양수 빨강(up)·음수 파랑(down) 기존 수익색 규칙 · 값 잘림 없음",
               pos["ret1"] == "+3.28%" and "up" in pos["ret1Cls"] and pos["pnl1"] == "+19,000원" and "up" in pos["pnl1Cls"]
               and pos["ret2"] == "-1.68%" and "down" in pos["ret2Cls"] and pos["pnl2"] == "-3,600원" and "down" in pos["pnl2Cls"]
@@ -5599,10 +5599,12 @@ def t11_holdings_logs_4362():
               const d = r.querySelector('.tl-detail'), nm = q('.tl-name'), rt = q('.tl-ret'), dot = r.querySelector('.tl-dot'), bs = r.querySelector('.tl-bstrat');
               return {cls: [...r.children].map(c => c.className.split(' ')[0]),
                 line1: (q('.tl-head').innerText || '').replace(/\s+/g, ' ').trim(),
+                line2: (q('.tl-head2').innerText || '').replace(/\s+/g, ' ').trim(),
                 name: nm.innerText || '', nameClip: !!(nm && nm.scrollWidth > nm.clientWidth + 1),
+                oldLines: r.querySelectorAll('.tl-detail, .tl-bstrat, .tl-avg, .tl-buyline, .tl-itag').length,
                 act: q('.tl-act').innerText || '', qty: q('.tl-qty').innerText || '',
                 px: (r.querySelector('.tl-px') || {}).innerText || '',
-                itag: (r.querySelector('.tl-itag') || {}).innerText || '',
+                pnl: (r.querySelector('.tl-pnl') || {}).innerText || '',
                 ret: rt.innerText || '', retCls: rt.className || '',
                 detail: d ? (d.innerText || '') : '', detailDisp: d ? getComputedStyle(d).display : '',
                 bstrat: bs ? bs.innerText : '', bstratBorder: bs ? getComputedStyle(bs).borderTopWidth : '',
@@ -5614,23 +5616,23 @@ def t11_holdings_logs_4362():
         b1 = lg[0] if len(lg) >= 3 else {}
         s1 = lg[1] if len(lg) >= 3 else {}
         b2 = lg[2] if len(lg) >= 3 else {}
-        check("#4622 EZTP 체결 로그 — 좌측 시각+컬러 점(매수 빨강 #ef4444·매도 파랑 #3b82f6) · 1줄 `종목명 매수 체결 (N주)` · 2줄 `(전략명)` · 매수 줄은 수익률 없음 · 종목명 잘림·행 넘침 0",
+        check("#5762~#5767 EZTP 체결 로그 2줄 — 시각+컬러 점(매수 빨강 #ef4444·매도 파랑 #3b82f6) · 1줄 `{전략명} 매수/매도`(수동은 `수동 매수`) · 2줄 `{종목명} {수량}주 {가격}원` · 4줄 중복 줄 0 · 종목명 잘림·행 넘침 0",
               len(lg) == 3
               and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lg)
-              and b1.get("line1") == "LS에코에너지 매수 체결 (10주) · 58,000원 [수동]" and b1.get("act") == "매수 체결" and b1.get("qty") == "(10주)" and b1.get("px") == "· 58,000원"
-              and b1.get("name") == "LS에코에너지" and not b1.get("nameClip")
-              and b1.get("itag") == "[수동]" and b1.get("detail") == "" and b1.get("ret") == "" and b1.get("bstrat") == "" and b1.get("avg") == ""
+              and b1.get("line1") == "수동 매수" and b1.get("line2") == "LS에코에너지 10주 58,000원" and b1.get("act") == "매수" and b1.get("qty") == "10주" and b1.get("px") == "58,000원"
+              and b1.get("name") == "LS에코에너지" and not b1.get("nameClip") and b1.get("oldLines") == 0
+              and b1.get("ret") == "" and b1.get("pnl") == ""
               and b1.get("dotBg") == "rgb(239, 68, 68)" and b1.get("dotW", 0) >= 6
-              and b2.get("line1") == "삼성전자 매수 체결 (3주) · 71,300원" and b2.get("detail") == "(RSI 돌파 매수)"
+              and b2.get("line1") == "RSI 돌파 매수 매수" and b2.get("line2") == "삼성전자 3주 71,300원" and b2.get("oldLines") == 0
               and not b1.get("rowOver") and not b2.get("rowOver"),
               str(lg[:2])[:420])
-        check("#4622 EZTP 매도 줄 — `종목명 매도 체결 (N주)` + 수익률(빨강 up) · 3줄 매수전략 얇은 테두리 배지+N주 · 4줄 회색 `평단 N 기준` · 파랑 점 · 행 넘침 0",
-              s1.get("line1") == "삼성전자 매도 체결 (3주) · 74,200원 +3.63%" and s1.get("ret") == "+3.63%" and "up" in s1.get("retCls", "")
-              and s1.get("detail") == "(익절 래더 +2%)"
-              and s1.get("bstrat") == "RSI 돌파 매수" and s1.get("bstratBorder") == "1px" and s1.get("bqty") == "3주"
-              and s1.get("avg") == "평단 71,300 기준"
+        check("#5762~#5767 EZTP 매도 줄 — 1줄 `{전략명} 매도` · 2줄 `종목명 수량주 가격원 수익률% 수익금액원`(빨강 up) · 파랑 점 · 4줄 중복 배지·평단 줄 제거(툴팁 유지) · 행 넘침 0",
+              s1.get("line1") == "익절 래더 +2% 매도" and s1.get("line2") == "삼성전자 3주 74,200원 +3.63% +7,800원"
+              and s1.get("ret") == "+3.63%" and "up" in s1.get("retCls", "") and s1.get("pnl") == "+7,800원"
+              and s1.get("oldLines") == 0
               and s1.get("dotBg") == "rgb(59, 130, 246)"
-              and not s1.get("rowOver") and "클릭하면 이 종목 차트로 바뀝니다" in s1.get("title", ""),
+              and not s1.get("rowOver") and "클릭하면 이 종목 차트로 바뀝니다" in s1.get("title", "")
+              and "평단 71,300 기준" in s1.get("title", "") and "RSI 돌파 매수" in s1.get("title", ""),
               str(s1)[:420])
 
         # #4277 다크 툴팁 — 체결 로그 행 호버
@@ -5784,16 +5786,16 @@ def t14_eztp_log_cond_4622():
             const rows = [...document.querySelectorAll('#logBox .tl-row.fill')];
             const rowInfo = rows.map(r => {
               const q = c => r.querySelector(c) || {};
-              const d = q('.tl-detail'), dot = r.querySelector('.tl-dot'), bs = r.querySelector('.tl-bstrat'), rt = r.querySelector('.tl-ret'), avgEl = r.querySelector('.tl-avg');
+              const dot = r.querySelector('.tl-dot'), rt = r.querySelector('.tl-ret'), pn = r.querySelector('.tl-pnl');
               const lines = [...r.querySelectorAll('.tl-body > *')].map(x => Math.round(R(x).top));
               return {cls: r.className, line1: (q('.tl-head').innerText || '').replace(/\s+/g, ' ').trim(),
+                line2: (q('.tl-head2').innerText || '').replace(/\s+/g, ' ').trim(),
                 time: (q('.tl-t').innerText || '').trim(),
-                detail: d.innerText || '', bstrat: bs ? bs.innerText : '', bstratBorder: bs ? getComputedStyle(bs).borderTopWidth : '',
-                bqty: q('.tl-bqty').innerText || '', avg: avgEl ? avgEl.innerText : '',
-                avgColor: avgEl ? getComputedStyle(avgEl).color : '',
+                ret: rt ? rt.innerText : '', pnl: pn ? pn.innerText : '',
+                oldLines: r.querySelectorAll('.tl-detail, .tl-bstrat, .tl-avg, .tl-buyline, .tl-itag').length,
                 retCls: rt ? rt.className : '',
                 dotBg: dot ? getComputedStyle(dot).backgroundColor : '',
-                stacked: lines.length === new Set(lines).size && lines.every((y, i) => i === 0 || y > lines[i-1]),
+                stacked: lines.length === 2 && lines[0] < lines[1],
                 over: r.scrollWidth > r.clientWidth + 1};
             });
             // 매수/매도 필터 — showLogSide 는 전역 state 를 다시 그리므로 이 가짜 s 를 넣어 둔다
@@ -5824,17 +5826,15 @@ def t14_eztp_log_cond_4622():
         r_buy = ri[0] if len(ri) == 3 else {}
         r_sell = ri[1] if len(ri) == 3 else {}
         r_gain = ri[2] if len(ri) == 3 else {}
-        check("#4622 체결 행 — 시각 HH:MM:SS + 컬러 점(매수 #ef4444·매도 #3b82f6) · 1줄 `종목명 매수/매도 체결 (N주)`(+수익률) · 2줄 `(전략명)` · 3줄 매도 전략 배지+N주 · 4줄 평단 기준 · 1줄 1요소 세로 배치·넘침 0",
+        check("#5756·#5762~#5767 체결 행 — 시각 HH:MM:SS + 컬러 점(매수 #ef4444·매도 #3b82f6) · 1줄 `{전략명} 매수/매도` · 2줄 `{종목명} {수량}주 {가격}원`(+매도 수익률% 수익금액원) · 2줄 배치·중복 줄 0·넘침 0",
               len(ri) == 3 and r_buy.get("time") == "13:30:32" and r_buy.get("dotBg") == "rgb(239, 68, 68)"
-              and r_buy.get("line1") == "카페24 매수 체결 (8주) · 25,100원" and r_buy.get("detail") == "(단타 분봉 추세선 돌파매수 12/13)"
-              and r_buy.get("bstrat") == "" and r_buy.get("avg") == ""
+              and r_buy.get("line1") == "단타 분봉 추세선 돌파매수 12/13 매수" and r_buy.get("line2") == "카페24 8주 25,100원"
+              and r_buy.get("ret") == "" and r_buy.get("pnl") == "" and r_buy.get("oldLines") == 0
               and r_sell.get("dotBg") == "rgb(59, 130, 246)"
-              and r_sell.get("line1") == "빅웨이브로보틱스 매도 체결 (7주) · 24,600원 -1.99%" and "down" in r_sell.get("retCls", "")
-              and r_sell.get("detail") == "(단타 손실 전량 청산(-2% 100%물량))"
-              and r_sell.get("bstrat") == "단타 분봉 추세선 돌파매수 12/13" and r_sell.get("bstratBorder") == "1px"
-              and r_sell.get("bqty") == "7주" and r_sell.get("avg") == "평단 25,100 기준"
-              and r_gain.get("line1") == "빅웨이브로보틱스 매도 체결 (8주) · 25,300원 +2.38%" and "up" in r_gain.get("retCls", "")
-              and r_gain.get("avg") == "평단 24,700 기준"
+              and r_sell.get("line1") == "단타 손실 전량 청산(-2% 100%물량) 매도" and r_sell.get("line2") == "빅웨이브로보틱스 7주 24,600원 -1.99% -3,500원"
+              and r_sell.get("ret") == "-1.99%" and "down" in r_sell.get("retCls", "") and r_sell.get("pnl") == "-3,500원" and r_sell.get("oldLines") == 0
+              and r_gain.get("line1") == "수익후 원금보전 전량 청산(+1 100%물량) 매도" and r_gain.get("line2") == "빅웨이브로보틱스 8주 25,300원 +2.38% +4,700원"
+              and "up" in r_gain.get("retCls", "") and r_gain.get("pnl") == "+4,700원"
               and all(x.get("stacked") and not x.get("over") for x in ri),
               str(ri[:2])[:460])
         check("#4622 전체·매수·매도 알약 필터 — 매수 1줄만 · 매도 2줄만 · 전체 3줄",
@@ -6800,12 +6800,11 @@ def t18_fill_price_day_5312():
     """#5303~#5305 체결 본문 1줄 단가 표시(0이면 생략 · 툴팁 유지 · 좁은 패널 접힘) + #5306 지난 체결 날짜 구분선 · 오늘/전체 기간 토글(기본 오늘 · 오늘 0건 안내)."""
     print("\n[18] #5303~#5306 체결 로그 본문 단가 · 날짜 구분선 · 오늘/전체 토글")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#5303~#5305 정적 — 체결 본문 1줄 단가(`· 57,100원`) span · f.price 0/없으면 생략 · 툴팁 @단가원·금액원 유지",
+    check("#5303~#5305 → #5764·#5767 정적 — 2줄째 가격원 span(`tl-px`) · f.price 0/없으면 생략 · 툴팁 @단가원·금액원 유지",
           'const pxVal = Number(f.price) || 0;' in src
-          and 'const pxTxt = pxVal > 0 ? `· ${n(pxVal)}원` : "";' in src
-          and '(pxTxt ? `<span class="tl-px num">${esc(pxTxt)}</span>` : "")' in src
+          and 'const pxAmt = pxVal > 0 ? `<span class="tl-px num">${esc(n(pxVal) + "원")}</span>` : "";' in src
           and 'const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원`' in src
-          and '#logBox .tl-row.fill .tl-head{flex-wrap:wrap;row-gap:0}' in src
+          and '#logBox .tl-row.fill .tl-head2' in src
           and '#logBox .tl-row.fill .tl-px{' in src, "")
     check("#5306 정적 — KST 오늘 판정 · 날짜 구분선(tl-date-sep) · 체결 탭 오늘/전체 토글(logDayTabs) · 오늘 0건 안내 + 전체 보기 버튼",
           'function kstTodayStr(){' in src and 'function tlDateSep(d){' in src
@@ -6863,14 +6862,16 @@ def t18_fill_price_day_5312():
             const box = document.getElementById('logBox');
             const info = rs => rs.map(r => {
               const q = c => r.querySelector(c) || {};
-              const nm = q('.tl-name'), head = q('.tl-head'), px = r.querySelector('.tl-px');
+              const nm = q('.tl-name'), head = q('.tl-head'), head2 = q('.tl-head2'), px = r.querySelector('.tl-px');
               return {line1: (head.innerText || '').replace(/\s+/g, ' ').trim(),
+                      line2: (head2.innerText || '').replace(/\s+/g, ' ').trim(),
                       px: px ? px.innerText : '', hasPx: !!px,
                       nameClip: nm ? nm.scrollWidth > nm.clientWidth + 1 : null,
                       over: r.scrollWidth > r.clientWidth + 1,
                       time: (q('.tl-t').innerText || '').replace(/\s+/g, ' ').trim(),
                       title: r.title || '', dot: !!r.querySelector('.tl-dot'),
-                      stacked: (() => { const ys = [...r.querySelectorAll('.tl-body > *')].map(x => Math.round(x.getBoundingClientRect().top)); return ys.every((v, i) => i === 0 || v >= ys[i - 1]); })()};
+                      oldLines: r.querySelectorAll('.tl-detail, .tl-bstrat, .tl-avg, .tl-buyline, .tl-itag').length,
+                      stacked: (() => { const ys = [...r.querySelectorAll('.tl-body > *')].map(x => Math.round(x.getBoundingClientRect().top)); return ys.length === 2 && ys[0] < ys[1]; })()};
             });
             const rowsT = info([...box.querySelectorAll('.tl-row.fill')]);
             const sepT = [...box.querySelectorAll('.tl-date-sep')].map(x => ({t: x.innerText.replace(/\s+/g, ' ').trim(), today: x.classList.contains('today'), bg: getComputedStyle(x).position}));
@@ -6907,20 +6908,21 @@ def t18_fill_price_day_5312():
                     filtOver: filt.scrollWidth > filt.clientWidth + 1, filtH: R(filt).h};
         })()""")
         rt = r["rowsT"]; ra = r["rowsA"]
-        _sell_today = next((x for x in rt if "매도 체결" in x["line1"]), {})
-        _buy_today = next((x for x in rt if "매수 체결" in x["line1"]), {})
-        check("#5303~#5305 체결 본문 1줄 단가 — `종목명 매수 체결 (N주) · 71,300원` · 매도는 `· 74,200원 +3.63%` 순서 유지 · 툴팁 `@단가원 · 금액원` 유지 · 0원이면 단가 생략",
+        _sell_today = next((x for x in rt if x["line1"].endswith(" 매도")), {})
+        _buy_today = next((x for x in rt if x["line1"].endswith(" 매수")), {})
+        check("#5303~#5305 → #5764·#5767 체결 2줄 — 1줄 `RSI 돌파 매수 매수`/`익절 래더 +2% 매도` · 2줄 `삼성전자 3주 71,300원` · 매도 `74,200원 +3.63% +7,800원` · 툴팁 `@단가원 · 금액원`·평단·수익률 유지 · 0원이면 가격 생략",
               len(rt) == 2
-              and _buy_today.get("line1") == "삼성전자 매수 체결 (3주) · 71,300원" and _buy_today.get("px") == "· 71,300원"
-              and _sell_today.get("line1") == "삼성전자 매도 체결 (3주) · 74,200원 +3.63%" and _sell_today.get("px") == "· 74,200원"
+              and _buy_today.get("line1") == "RSI 돌파 매수 매수" and _buy_today.get("line2") == "삼성전자 3주 71,300원" and _buy_today.get("px") == "71,300원"
+              and _sell_today.get("line1") == "익절 래더 +2% 매도" and _sell_today.get("line2") == "삼성전자 3주 74,200원 +3.63% +7,800원" and _sell_today.get("px") == "74,200원"
               and "@71,300원 · 213,900원" in _buy_today.get("title", "") and "@74,200원 · 222,600원" in _sell_today.get("title", "")
               and "평단 71,300 기준" in _sell_today.get("title", "") and "수익률 +3.63%" in _sell_today.get("title", "")
-              and any(x["line1"] == "삼성전자 매수 체결 (5주)" and not x["hasPx"] and x["px"] == "" for x in ra),
+              and all(x["oldLines"] == 0 for x in rt)
+              and any(x["line2"] == "삼성전자 5주" and not x["hasPx"] and x["px"] == "" for x in ra),
               str(rt[:2])[:360])
-        check("#5305 좁은 패널(360px)에서도 체결 1줄 넘침·종목명 잘림 없음 — 긴 이름은 단가·수익률이 다음 줄로 접힘(flex-wrap) · 행 넘침 0",
+        check("#5305 좁은 패널(360px)에서도 체결 2줄 넘침·종목명 잘림 없음 — 긴 줄은 flex-wrap으로 다음 줄에 이어짐 · 행 넘침 0",
               all(not x["over"] and x["nameClip"] is False for x in rt + ra)
               and all(x["stacked"] for x in rt + ra)
-              and any(x["line1"] == "빅웨이브로보틱스 매도 체결 (7주) · 24,600원 -1.99%" for x in ra)
+              and any(x["line2"] == "빅웨이브로보틱스 7주 24,600원 -1.99% -3,500원" for x in ra)
               and not r["filtOver"],
               str({"over": [x["over"] for x in ra], "clip": [x["nameClip"] for x in ra], "filtOver": r["filtOver"]})[:260])
         check("#5306·#5643 지난 체결 날짜 구분선 — 오늘 보기에는 날짜 구분 줄 없음(첫 줄이 바로 체결 행), 전체 보기에는 오늘·어제·그제 3개 날짜 구분선이 시간순 앞에 표시 · 시각 칸은 HH:MM:SS 유지 · 구분선 sticky",

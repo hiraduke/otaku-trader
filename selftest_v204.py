@@ -7968,11 +7968,12 @@ def t_ux_upgrade():
             const rows = [...document.querySelectorAll('#logBox .tl-row.fill')];
             const out = rows.map(r => ({cls: [...r.children].map(c => c.className.split(' ')[0]),
                 line1: ((r.querySelector('.tl-head') || {}).innerText || '').replace(/\\s+/g, ' ').trim(),
+                line2: ((r.querySelector('.tl-head2') || {}).innerText || '').replace(/\\s+/g, ' ').trim(),
                 time: (r.querySelector('.tl-t') || {}).innerText || '', name: (r.querySelector('.tl-name') || {}).innerText || '',
                 act: (r.querySelector('.tl-act') || {}).innerText || '', qty: (r.querySelector('.tl-qty') || {}).innerText || '',
                 ret: (r.querySelector('.tl-ret') || {}).innerText || '', retCls: (r.querySelector('.tl-ret') || {}).className || '',
-                detail: ((r.querySelector('.tl-detail') || {}).innerText || '').replace(/\\s+/g, ' ').trim(),
-                bstrat: (r.querySelector('.tl-bstrat') || {}).innerText || '', avg: (r.querySelector('.tl-avg') || {}).innerText || '',
+                pnl: (r.querySelector('.tl-pnl') || {}).innerText || '',
+                oldLines: r.querySelectorAll('.tl-detail, .tl-bstrat, .tl-avg, .tl-buyline, .tl-itag').length,
                 dotBg: (() => { const el = r.querySelector('.tl-dot'); return el ? getComputedStyle(el).backgroundColor : ''; })(),
                 txt: r.innerText.replace(/\\s+/g, ' ').trim(), title: r.title,
                 nameClips: (() => { const el = r.querySelector('.tl-name'); return el ? el.scrollWidth > el.clientWidth + 1 : true; })(),
@@ -7980,20 +7981,20 @@ def t_ux_upgrade():
             showLogTab('all'); showLogMode('all'); renderLogs(state || {});
             return out;
         })()""")
-        _buy = next((r for r in lgo if "매수 체결" in r["line1"]), None)
-        _scalp = next((r for r in lgo if "매도 체결" in r["line1"] and "익절" in r["detail"]), None)
-        _manual = next((r for r in lgo if "매도 체결" in r["line1"] and "[수동]" in r["line1"]), None)
-        check("#4622 EZTP 매수·매도 로그 — 시각·컬러 점 + `종목명 매수/매도 체결 (N주)`(+매도 수익률 부호/색) + `(전략명)` · 매도 매수전략 배지·평단 기준 · 전략명 없는 옛 매수는 `(이전 기록)` · 종목명 잘림·행 넘침 없음",
+        _buy = next((r for r in lgo if r["line1"] == "이전 기록 매수"), None)
+        _scalp = next((r for r in lgo if "익절" in r["line1"] and "매도" in r["line1"]), None)
+        _manual = next((r for r in lgo if r["line1"] == "수동 매도"), None)
+        check("#4622 → #5762~#5767 EZTP 매수·매도 로그 2줄 — 시각·컬러 점 + 1줄 `{전략명} 매수/매도`(수동은 `수동 매도`, 옛 매수는 `이전 기록 매수`) · 2줄 `종목명 수량주 가격원`(+매도 수익률% 수익금액원) · 4줄 중복 줄 0 · 종목명 잘림·행 넘침 없음",
               len(lgo) == 3 and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lgo)
               and bool(_buy) and bool(_scalp) and bool(_manual)
-              and _buy["line1"] == "삼성전자 매수 체결 (10주) · 70,000원" and _buy["act"] == "매수 체결" and _buy["qty"] == "(10주)"
-              and _buy["ret"] == "" and _buy["detail"] == "(이전 기록)" and _buy["bstrat"] == "" and _buy["avg"] == ""
+              and _buy["line1"] == "이전 기록 매수" and _buy["line2"] == "삼성전자 10주 70,000원" and _buy["act"] == "매수" and _buy["qty"] == "10주"
+              and _buy["ret"] == "" and _buy["pnl"] == "" and _buy["oldLines"] == 0
               and _buy["dotBg"] == "rgb(239, 68, 68)" and _buy["name"] == "삼성전자" and not _buy["nameClips"] and not _buy["rowOverflow"]
-              and _scalp["line1"] == "삼성전자 매도 체결 (10주) · 74,000원 +5.50%" and _scalp["ret"] == "+5.50%" and "up" in _scalp["retCls"]
-              and _scalp["detail"] == "(익절)" and _scalp["bstrat"] == "RSI 돌파 매수" and _scalp["avg"] == "평단 70,000 기준"
+              and _scalp["line1"] == "익절 매도" and _scalp["line2"] == "삼성전자 10주 74,000원 +5.50% +38,587원" and _scalp["ret"] == "+5.50%" and "up" in _scalp["retCls"]
+              and _scalp["pnl"] == "+38,587원" and _scalp["oldLines"] == 0 and "RSI 돌파 매수" in _scalp["title"] and "평단 70,000 기준" in _scalp["title"]
               and _scalp["dotBg"] == "rgb(59, 130, 246)"
-              and _manual["line1"] == "SK하이닉스 매도 체결 (1주) · 200,000원 -1.48% [수동]" and _manual["ret"] == "-1.48%" and "down" in _manual["retCls"]
-              and _manual["detail"] == "" and _manual["avg"] == ""
+              and _manual["line1"] == "수동 매도" and _manual["line2"] == "SK하이닉스 1주 200,000원 -1.48% -3,000원" and _manual["ret"] == "-1.48%" and "down" in _manual["retCls"]
+              and _manual["pnl"] == "-3,000원" and _manual["oldLines"] == 0
               and all(not r["rowOverflow"] for r in lgo)
               and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:420])
 
@@ -8010,7 +8011,7 @@ def t_ux_upgrade():
               logs:{file:'bot_20261222.log', lines:['[2026-12-22 09:00:01] ▲ 전략 매수 조건 충족 — 059270 해성에어로보틱스 [커스텀 매수 · 5/5]', '[2026-12-22 09:01:00] ✔ 매수체결 059270 해성에어로보틱스 10주 @ 10,000원 (전략매수[커스텀 매수](시뮬레이션))']}};
             showLogTab('trade'); showLogMode('all'); showLogSide('all'); showLogDay('all'); renderLogs(s);
             const fills = [...document.querySelectorAll('#logBox .tl-row.fill')];
-            out.fillStrat = fills.map(r => ((r.querySelector('.tl-detail') || {}).innerText || '').replace(/\\s+/g, ' ').trim());
+            out.fillStrat = fills.map(r => ((r.querySelector('.tl-strat-nm') || {}).innerText || '').replace(/\\s+/g, ' ').trim());
             out.fillTimeAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-t')).textAlign : '';
             out.fillNameAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-name')).textAlign : '';
             out.fillRetAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-ret')).textAlign : '';
@@ -8054,7 +8055,7 @@ def t_ux_upgrade():
               newui["fn"]["ruleBuy"] == "RSI 돌파 매수" and newui["fn"]["ruleSell"] == "이평선 이탈 매도"
               and newui["fn"]["manual"] == "수동 매도" and newui["fn"]["entryFallback"] == "이전 기록"
               and newui["fn"]["tabNameNotUsed"] == "이전 기록" and newui["fn"]["addFallback"] == "이전 기록" and newui["fn"]["emptySell"] == "이전 기록"
-              and newui["fillStrat"] == ["(이평선 이탈 매도)", "(RSI 돌파 매수)"]
+              and newui["fillStrat"] == ["이평선 이탈 매도", "RSI 돌파 매수"]
               and "이평선 이탈 매도" in newui["fillTitle"] and newui["fillsCell"] == "RSI 돌파 매수"
               and "커스텀 매수" in newui["sysStrat"], str(newui)[:420])
         check("#4622 로그 머리 — 컬럼 헤더 없음 · 상단 1줄 전체/체결/조건/시스템 탭+자동 스크롤 · 2줄 전체/매수/매도 알약 필터 · 체결행 시각·종목명·수익률 왼쪽 정렬 · 일반 로그 내용 왼쪽 정렬 유지",
@@ -8866,7 +8867,7 @@ def t_ui_polish_1800():
             probe.innerHTML = '<span class="ob-lv">1</span><span class="ob-px">1</span><span class="ob-qty">1</span>';
             probe.style.position = 'absolute'; probe.style.left = '-9999px'; host.appendChild(probe);
             const obEl = probe.querySelector('.ob-px'), obQtyEl = probe.querySelector('.ob-qty');
-            out.fonts = { tlName: fs('.tl-row.fill .tl-name'), tlT: fs('.tl-row.fill .tl-t'), tlRet: fs('.tl-row.fill .tl-ret'), tlDetail: fs('.tl-row.fill .tl-detail'), ob: parseFloat(getComputedStyle(probe).fontSize), obPx: parseFloat(getComputedStyle(obEl).fontSize), obQty: parseFloat(getComputedStyle(obQtyEl).fontSize), dt: fs('table.dt.dock-table td'), dtTh: fs('table.dt.dock-table thead th') };
+            out.fonts = { tlName: fs('.tl-row.fill .tl-name'), tlT: fs('.tl-row.fill .tl-t'), tlRet: fs('.tl-row.fill .tl-ret'), tlStratNm: fs('.tl-row.fill .tl-strat-nm'), ob: parseFloat(getComputedStyle(probe).fontSize), obPx: parseFloat(getComputedStyle(obEl).fontSize), obQty: parseFloat(getComputedStyle(obQtyEl).fontSize), dt: fs('table.dt.dock-table td'), dtTh: fs('table.dt.dock-table thead th') };
             probe.remove();
             const origData = CH.data, origOpts = CH.opts;
             const lc = origData.bars[origData.bars.length - 1].c;
@@ -8906,7 +8907,7 @@ def t_ui_polish_1800():
               and abs(_a["midBox"] - _a["retBox"]) <= 2 and abs(_a["logBox"] - _a["retBox"]) <= 2, str(_a))
         _f = ui100["fonts"]
         check("#4814~#4818·#4825 → #4622 100% 배율 기본 글자 12~13px대 — 로그 체결행 종목명 13px·시각 12.5px·수익률 13px·상세 12px · 호가 칸 13px · 하단 표 13px(머리 12px)",
-              all(12 <= _f[k] <= 13.5 for k in ("tlName", "tlT", "tlRet", "tlDetail", "ob", "obPx", "obQty", "dt", "dtTh"))
+              all(12 <= _f[k] <= 13.5 for k in ("tlName", "tlT", "tlRet", "tlStratNm", "ob", "obPx", "obQty", "dt", "dtTh"))
               and _f["tlName"] == 13 and _f["ob"] == 13 and _f["obPx"] == 13 and _f["dt"] == 13, str(_f))
         _c = ui100["chart"]
         check("#4822·#4825 차트 축 글자 12~13px대 · 가까운 가격선 라벨 충돌 회피 최소 세로 간격 >= 20px · 우측 가격축 폭 124px 유지",

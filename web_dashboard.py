@@ -15213,16 +15213,16 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화 */
 #posTable{font-size:12px}
 #posTable tbody td{font-size:12px;overflow:hidden;text-overflow:ellipsis}
-#posTable .pc-mode{width:8%}
+#posTable .pc-mode{width:7%}
 #posTable .pc-name{width:auto}
-#posTable .pc-strat{width:19%}
+#posTable .pc-strat{width:20%}
 #posTable .pc-qty{width:6%}
 #posTable .pc-avg{width:13.5%}
 #posTable .pc-ret{width:12%}
 #posTable .pc-pnl{width:16%}
 #posTable .pc-date{width:9%}
-#posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap}
-#posTable tbody td{padding-left:0;padding-right:0}
+#posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap;letter-spacing:-.2px}
+#posTable tbody td{padding-left:0;padding-right:0;letter-spacing:-.2px}
 #posTable .mode-chip{font-size:12px;padding:0 2px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #posTable td .sb{font-size:12px;padding:0 3px;box-sizing:border-box}
 #posTable td.pos-name b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
@@ -15244,6 +15244,9 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #logBox .tl-row.fill .tl-qty{flex:0 0 auto;font-size:13px;color:#dfe7f1;white-space:nowrap}
 #logBox .tl-row.fill .tl-ret{flex:0 0 auto;min-width:0;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:2px;text-align:left}
 #logBox .tl-row.fill .tl-head .mb-real-txt{margin-left:2px;margin-right:0}
+#logBox .tl-row.fill .tl-strat-nm{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#e8eef5}
+#logBox .tl-row.fill .tl-head2{flex-wrap:wrap;row-gap:0;gap:4px}
+#logBox .tl-row.fill .tl-pnl{flex:0 0 auto;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #logBox .tl-row.fill .tl-itag{flex:0 0 auto;font-size:12px;color:#8d99a8;white-space:nowrap}
 #logBox .tl-row.fill .tl-detail{display:block;flex:0 0 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#8d99a8;font-size:12px;line-height:1.2}
 #logBox .tl-row.fill .tl-buyline{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap;line-height:1.25}
@@ -17402,8 +17405,10 @@ function tlRow(it, showDate){
     const f = it.fill;
     const isSell = f.side === "sell";
     const ret = fillRetPct(f);
-    /* #4622 EZTP 정본 체결 로그 — 1줄: 종목명 매수/매도 체결 (N주) + (매도) 수익률 / 2줄: (전략명)
-       3줄(매도·매수전략 있을 때): 얇은 테두리 배지 매수전략 + N주 / 4줄(평단 있을 때): 평단 N 기준 */
+    /* #5762~#5767 체결 로그 2줄 정본 —
+       1줄: ● {전략명} {매수|매도} (수동이면 `수동 매수`/`수동 매도`)
+       2줄: {종목명} {수량}주 {가격}원 (+ 매도 실현손익 {수익률}% {수익금액}원)
+       기존 4줄의 (전략명)·[수동] 10주·평단 기준 줄은 본문에서 빼고 title 툴팁에만 남긴다 */
     const qtyTxt = n(f.qty) + "주";
     const retTxt = isSell ? pct(ret) : "";
     const strat = f.strategy || rowStrategy(f.code, f.reason);
@@ -17421,22 +17426,22 @@ function tlRow(it, showDate){
     const tip = [tlTimeLabel(it), modeNm, sideLbl, name, `${sLab} ${sName}`, detail,
                  (isSell ? `수익률 ${retTxt} · 수익금 ${signedWon(f.pnl)}` : ""),
                  (isSell && buyStrat ? `매수전략 ${buyStrat}` : ""), avgTxt, "클릭하면 이 종목 차트로 바뀝니다"].filter(Boolean).join(" · ");
-    /* #5303~#5305: 매수·매도 단가를 본문 1줄에 바로 표시 (0/없으면 깨짐 없이 생략 · 툴팁의 @단가원·금액원은 그대로) */
-    const pxVal = Number(f.price) || 0;
-    const pxTxt = pxVal > 0 ? `· ${n(pxVal)}원` : "";
-    /* #5731: (수동 매수)처럼 다음 줄로 떨어지던 태그는 1줄 끝 `[수동]`으로 인라인 압축 */
+    /* #5764·#5767: 1줄 전략명 + 매수/매도 — 수동은 `수동 매수`·`수동 매도`로 표기 */
     const manualTag = (strat === "manual" || /^수동/.test(String(sName || "")));
-    const head = `<span class="tl-line tl-head"><b class="tl-name">${esc(name)}</b><span class="tl-act">${esc(sideLbl)} 체결</span><span class="tl-qty">(${esc(qtyTxt)})</span>` +
-      (pxTxt ? `<span class="tl-px num">${esc(pxTxt)}</span>` : "") +
-      (isSell ? `<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` : "") + modeBadge(it.mode) +
-      (manualTag ? `<span class="tl-itag">[수동]</span>` : "") + `</span>`;
-    const buyLine = (isSell && buyStrat)
-      ? `<span class="tl-buyline"><span class="tl-bstrat" title="매수전략 ${esc(buyStrat)}">${esc(buyStrat)}</span><span class="tl-bqty">${esc(qtyTxt)}</span></span>` : "";
+    const stratLbl = manualTag ? "수동" : (sName || "이전 기록");
+    const head = `<span class="tl-line tl-head"><span class="tl-strat-nm">${esc(stratLbl)}</span><span class="tl-act">${esc(sideLbl)}</span>` +
+      modeBadge(it.mode) + `</span>`;
+    /* #5767: 2줄 종목명 수량주 가격원 (+ 매도 실현손익 수익률% 수익금액원) */
+    const pxVal = Number(f.price) || 0;
+    const pxAmt = pxVal > 0 ? `<span class="tl-px num">${esc(n(pxVal) + "원")}</span>` : "";
+    const retBlock = isSell
+      ? (`<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` + (f.pnl != null ? `<span class="tl-pnl num ${cls(f.pnl)}">${esc(signedWon(f.pnl))}</span>` : ""))
+      : "";
+    const line2 = `<span class="tl-line tl-head2"><b class="tl-name">${esc(name)}</b><span class="tl-qty">${esc(qtyTxt)}</span>${pxAmt}${retBlock}</span>`;
     return `<div class="tl-row fill clickable ${isSell ? "sell" : "buy"}${it.mode ? " mode-" + it.mode : ""}${dateCls}" data-code="${esc(f.code || "")}" data-side="${isSell ? "sell" : "buy"}" data-sort-time="${esc(it.sort || "")}" data-sort-body="${esc(sideLbl + " " + name + " " + (f.reason || ""))}" title="${esc(tip)}">` +
       `<span class="tl-t">${tlTimeCell(it, showDate)}</span>` +
       `<span class="tl-dot" aria-hidden="true"></span>` +
-      `<span class="tl-body">${head}` + (manualTag ? "" : `<span class="tl-detail">(${esc(sName)})</span>`) + buyLine +
-      (avgTxt ? `<span class="tl-avg">${esc(avgTxt)}</span>` : "") + `</span></div>`;
+      `<span class="tl-body">${head}${line2}</span></div>`;
   }
   const lst = logStrategy(it.body);
   const lsnm = logStratName(it.body);
