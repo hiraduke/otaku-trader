@@ -12799,6 +12799,11 @@ body.strat-drawer-open #stratBox .strat-sum{margin-left:9px;padding-left:5px;pad
         </div>
         <!-- #4622 2줄: 체결 탭에서 전체·매수·매도 둥근 알약 필터(좌) + 가상·모의·실전 필터는 작고 조용한 우측 보조 -->
         <div class="log-filters">
+          <!-- #5306 체결 탭 — 오늘/전체 기간 토글 (오늘 = KST 오늘 체결만 · 기본 오늘) -->
+          <div class="subtabs log-day-tabs" id="logDayTabs" hidden>
+            <button type="button" data-ld="today" class="on" title="오늘(KST) 체결만 보기">오늘</button>
+            <button type="button" data-ld="all" title="지난 날짜 체결까지 모두 보기">전체</button>
+          </div>
           <div class="subtabs log-side-tabs" id="logSideTabs" hidden>
             <button type="button" data-ls="all" class="on" title="매수·매도 체결 모두 보기">전체</button>
             <button type="button" data-ls="buy" title="매수 체결만 보기">매수</button>
@@ -14889,6 +14894,20 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #logBox .tl-row.fill .tl-bstrat{display:inline-block;flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#c6d0dc;border:1px solid #3a4656;border-radius:4px;padding:0 6px;line-height:1.25;background:#141a22}
 #logBox .tl-row.fill .tl-bqty{flex:0 0 auto;font-size:12px;color:#b9c4d2;white-space:nowrap}
 #logBox .tl-row.fill .tl-avg{display:block;flex:0 0 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#8d99a8;font-size:12px;line-height:1.2}
+/* #5303~#5305: 체결 본문 1줄에 단가 바로 표시 — 좁은 패널에서는 종목명을 자르지 않고 단가·수익률이 다음 줄로 접힌다 */
+#logBox .tl-row.fill .tl-head{flex-wrap:wrap;row-gap:0}
+#logBox .tl-row.fill .tl-head{gap:2px}
+#logBox .tl-row.fill .tl-act,#logBox .tl-row.fill .tl-qty{font-size:12px}
+#logBox .tl-row.fill .tl-ret{margin-left:0;font-size:12px}
+#logBox .tl-row.fill .tl-px{flex:0 0 auto;font-size:12px;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* #5306: 지난 체결 로그 날짜 구분선 — 스크롤 중에도 위에 붙어 현재 날짜를 알려 준다 */
+#logBox .tl-row.fill.date-start .tl-t .tl-d{display:block;font-size:12px;line-height:1.15;color:#6f7885}
+#logBox .tl-date-sep{display:flex;align-items:center;gap:6px;padding:4px 2px 2px;color:#7f8a98;font-size:11.5px;line-height:1.2;position:sticky;top:-3px;z-index:2;background:#0d1115;white-space:nowrap;font-variant-numeric:tabular-nums}
+#logBox .tl-date-sep .tl-ds-line{flex:1 1 auto;height:1px;min-width:8px;background:#232c37}
+#logBox .tl-date-sep .tl-ds-txt{flex:0 0 auto}
+#logBox .tl-date-sep.today .tl-ds-txt{color:#9fc0e6}
+.tl-empty .tl-empty-btn{margin-top:4px;height:24px;padding:0 10px;border-radius:6px;border:1px solid #3a4b60;background:#1a2432;color:#cfe0f5;font-size:12px;cursor:pointer}
+.tl-empty .tl-empty-btn:hover{background:#26364a;color:#fff}
 .dark-tip{position:fixed;z-index:9999;max-width:380px;padding:6px 9px;border-radius:6px;background:#101720;border:1px solid #2c3a4b;color:#e6edf5;font-size:12px;line-height:1.5;box-shadow:0 8px 22px rgba(0,0,0,.6);pointer-events:none;white-space:normal;word-break:break-word;text-align:left}
 .dark-tip[hidden]{display:none}
 /* #4268 4번: 하단 `분석 로그 · 3초마다 갱신` 줄 아래 잘림 — 위아래 여백 확보 */
@@ -14903,7 +14922,15 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .log-panel>.panel-head #logTabs button+button{border-left:1px solid #2b3746}
 .log-panel>.panel-head #logTabs button:hover{background:#1d2937;color:#fff;border-color:#3c4f66}
 .log-panel>.panel-head #logTabs button.on{background:#1e2a38;border:1px solid #6b8bb0;color:#fff;box-shadow:none}
-.log-panel>.log-filters{display:flex;align-items:center;gap:5px;padding:2px 6px;border-bottom:1px solid var(--line);background:#10151b;flex:0 0 auto;min-height:32px;box-sizing:border-box}
+.log-panel>.log-filters{display:flex;align-items:center;flex-wrap:wrap;gap:5px;row-gap:3px;padding:2px 6px;border-bottom:1px solid var(--line);background:#10151b;flex:0 0 auto;min-height:32px;box-sizing:border-box}
+.log-panel>.log-filters .log-day-tabs{display:inline-flex;gap:3px;border:0;background:transparent;border-radius:0;overflow:visible;flex:0 0 auto;padding:0}
+.log-panel>.log-filters .log-day-tabs[hidden]{display:none}
+.log-panel>.log-filters .log-day-tabs button{height:26px;min-height:26px;padding:0 8px;border:1px solid #2b3746;background:#12171e;color:#aeb8c6;font-size:12px;font-weight:500;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:3px;cursor:pointer;box-sizing:border-box}
+.log-panel>.log-filters .log-day-tabs button .cnt{display:inline-block;min-width:10px;text-align:right;font-variant-numeric:tabular-nums;font-size:11px;color:#8fa0b5}
+.log-panel>.log-filters .log-day-tabs button:hover{background:#1c2836;color:#fff}
+.log-panel>.log-filters .log-day-tabs button.on{background:#1d2836;border-color:#6487ad;color:#fff;box-shadow:inset 0 0 0 1px #6487ad}
+.log-panel>.log-filters .log-day-tabs button.on .cnt{color:#cfe0f5}
+.log-panel>.log-filters .log-mode-tabs{margin-left:auto}
 .log-panel>.log-filters .log-side-tabs{display:inline-flex;gap:5px;border:0;background:transparent;border-radius:0;overflow:visible;flex:0 0 auto;padding:0}
 .log-panel>.log-filters .log-side-tabs[hidden]{display:none}
 .log-panel>.log-filters .log-side-tabs button{height:26px;min-height:26px;padding:2px 11px;border-radius:999px;border:1px solid #2a3644;background:#12171e;color:#c3cddb;font-size:12.5px;font-weight:500;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-sizing:border-box}
@@ -16789,6 +16816,7 @@ function renderSymbolPnl(s){
 const LOGW = {tab: localStorage.getItem("kisDashLogTab") || "all",
               mode: localStorage.getItem("kisDashLogMode") || "all",
               side: localStorage.getItem("kisDashLogSide") || "all",
+              day: localStorage.getItem("kisDashLogDay") || "today",
               scroll: {all: 0, trade: 0, cond: 0, system: 0}, ready: false,
               lastTotal: null, newCount: 0};
 function logParsed(line){
@@ -16885,17 +16913,31 @@ function logCleanLines(rawLines){
   });
   return out;
 }
+/* #5306: 오늘 판정은 항상 한국시간(KST) 기준 — 브라우저 시간대가 달라도 같은 날짜를 오늘로 본다 */
+function kstTodayStr(){
+  const k = new Date(Date.now() + 9 * 3600000);
+  return k.getUTCFullYear() + "-" + String(k.getUTCMonth() + 1).padStart(2, "0") + "-" + String(k.getUTCDate()).padStart(2, "0");
+}
 function tlTimeLabel(it){
   /* #2376-1·#2377: 오늘 로그는 HH:MM:SS, 지난 날짜 로그는 MM-DD HH:MM:SS (툴팁용 — 표 칸은 tlTimeCell 이 날짜 경계 줄만 2줄로 그린다) */
   const tm = it.time || "";
   const d = it.date ? String(it.date) : "";
   if (d){
-    const now = new Date();
-    const today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-    if (d === today) return tm || "—";
+    if (d === kstTodayStr()) return tm || "—";
     return d.slice(5) + " " + tm;
   }
   return tm || "—";
+}
+/* #5306: 체결 로그 날짜 구분선 — 지난 날짜와 오늘 날짜를 한눈에 구분한다 */
+function tlDateSep(d){
+  if (!d) return "";
+  const p = String(d).split("-");
+  let dow = "";
+  if (p.length === 3 && !isNaN(Number(p[0])) && !isNaN(Number(p[1])) && !isNaN(Number(p[2]))){
+    try { dow = " (" + "일월화수목금토"[new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay()] + ")"; } catch(e){}
+  }
+  const isToday = (d === kstTodayStr());
+  return `<div class="tl-date-sep${isToday ? " today" : ""}" data-date="${esc(d)}"><span class="tl-ds-line"></span><span class="tl-ds-txt">${isToday ? "오늘 · " : ""}${esc(d)}${esc(dow)}</span><span class="tl-ds-line"></span></div>`;
 }
 /* #4947·#4949·#4952: 표 칸 일시 — 날짜가 바뀌는 첫 줄만 날짜(위 MM-DD)·시간(아래 HH:MM:SS) 2줄, 같은 날짜의 나머지 줄은 시간만 */
 function tlTimeCell(it, showDate){
@@ -16971,7 +17013,11 @@ function tlRow(it, showDate){
     const tip = [tlTimeLabel(it), modeNm, sideLbl, name, `${sLab} ${sName}`, detail,
                  (isSell ? `수익률 ${retTxt} · 수익금 ${signedWon(f.pnl)}` : ""),
                  (isSell && buyStrat ? `매수전략 ${buyStrat}` : ""), avgTxt, "클릭하면 이 종목 차트로 바뀝니다"].filter(Boolean).join(" · ");
+    /* #5303~#5305: 매수·매도 단가를 본문 1줄에 바로 표시 (0/없으면 깨짐 없이 생략 · 툴팁의 @단가원·금액원은 그대로) */
+    const pxVal = Number(f.price) || 0;
+    const pxTxt = pxVal > 0 ? `· ${n(pxVal)}원` : "";
     const head = `<span class="tl-line tl-head"><b class="tl-name">${esc(name)}</b><span class="tl-act">${esc(sideLbl)} 체결</span><span class="tl-qty">(${esc(qtyTxt)})</span>` +
+      (pxTxt ? `<span class="tl-px num">${esc(pxTxt)}</span>` : "") +
       (isSell ? `<span class="tl-ret num ${cls(ret)}">${esc(retTxt)}</span>` : "") + modeBadge(it.mode) + `</span>`;
     const buyLine = (isSell && buyStrat)
       ? `<span class="tl-buyline"><span class="tl-bstrat" title="매수전략 ${esc(buyStrat)}">${esc(buyStrat)}</span><span class="tl-bqty">${esc(qtyTxt)}</span></span>` : "";
@@ -17085,6 +17131,7 @@ function renderLogs(s){
   const tab = LOGW.tab;
   /* #4622 체결 탭 둘째 줄 전체·매수·매도 알약 필터 — 체결 탭일 때만 보이고 매수/매도 체결만 추린다 */
   const sideTabs = $("logSideTabs"); if (sideTabs) sideTabs.hidden = (tab !== "trade");
+  const dayTabs = $("logDayTabs"); if (dayTabs) dayTabs.hidden = (tab !== "trade");
   const _lside = ["all", "buy", "sell"].includes(LOGW.side) ? LOGW.side : "all";
   const tradeFills = (_lside === "all") ? fills : fills.filter(f => String((f.fill && f.fill.side) || "") === _lside);
   // #2192·#2197: 최신이 맨 위. 자동 스크롤은 '최상단 근처'일 때만 맨 위(0)를 유지하고,
@@ -17097,10 +17144,29 @@ function renderLogs(s){
   const condLines = lines.filter(x => x.kind === "cond").sort(logNewestCmp);
   let html = "";
   if (tab === "trade"){
-    const list = tradeFills.slice().sort(logNewestCmp);
-    html = list.length
-      ? list.map(tlRowWithDate).join("")
-      : `<div class="tl-empty">매수·매도 체결이 없습니다.<br><b>자동매매가 주문을 내면 여기에 최신순으로 쌓입니다.</b></div>`;
+    /* #5306: 체결 탭 — 오늘(KST)/전체 기간 토글(기본 오늘) · 날짜가 바뀌는 곳마다 날짜 구분선
+       오늘 체결이 0건이어도 빈 화면 혼선 없이 `오늘 0건 · 전체 보기` 안내를 보여 준다 */
+    const allTrade = tradeFills.slice().sort(logNewestCmp);
+    const _lday = LOGW.day === "all" ? "all" : "today";
+    const todayStr = kstTodayStr();
+    const todayTrade = allTrade.filter(f => f.date === todayStr);
+    paintLogDayTabs(todayTrade.length, allTrade.length);
+    const dayList = (_lday === "all") ? allTrade : todayTrade;
+    if (dayList.length){
+      let prevD = null;
+      html = dayList.map(it => {
+        const d = tlDateKey(it);
+        const sep = (d && d !== prevD) ? tlDateSep(d) : "";
+        prevD = d || prevD;
+        return sep + tlRow(it, false);
+      }).join("");
+    } else if (_lday === "today"){
+      html = allTrade.length
+        ? `<div class="tl-empty tl-empty-today">오늘 체결이 없습니다 — <b>오늘 0건</b> · <button type="button" class="tl-empty-btn" data-show-all="1">전체 보기 (${allTrade.length}건)</button></div>`
+        : `<div class="tl-empty tl-empty-today"><b>오늘 0건</b> · 전체 0건<br>자동매매가 주문을 내면 여기에 최신순으로 쌓입니다.</div>`;
+    } else {
+      html = `<div class="tl-empty">매수·매도 체결이 없습니다.<br><b>자동매매가 주문을 내면 여기에 최신순으로 쌓입니다.</b></div>`;
+    }
   } else if (tab === "cond"){
     html = condLines.length
       ? condLines.map(tlRowWithDate).join("")
@@ -17117,6 +17183,9 @@ function renderLogs(s){
   box.innerHTML = html;
   box.querySelectorAll(".tl-row[data-code]").forEach(el => {
     el.onclick = () => { if (el.dataset.code) selectSymbol(el.dataset.code); };
+  });
+  box.querySelectorAll(".tl-empty-btn[data-show-all]").forEach(el => {
+    el.onclick = () => showLogDay("all");
   });
   const tabTotal = (tab === "trade" ? tradeFills.length : (tab === "cond" ? condLines.length : (tab === "system" ? sysLines.length : all.length)));
   if (stick) LOGW.newCount = 0;
@@ -17147,6 +17216,7 @@ function showLogTab(t){
   LOGW.ready = false; LOGW.lastTotal = null; LOGW.newCount = 0; paintNewLogsBtn();
   document.querySelectorAll("#logTabs button").forEach(b => b.classList.toggle("on", b.dataset.lg === t));
   const sideTabs = $("logSideTabs"); if (sideTabs) sideTabs.hidden = (t !== "trade");
+  const dayTabs = $("logDayTabs"); if (dayTabs) dayTabs.hidden = (t !== "trade");
   renderLogs(state || {});
   if (box) box.scrollTop = LOGW.scroll[t] || 0;
   LOGW.scroll[t] = box ? box.scrollTop : 0;
@@ -17178,6 +17248,29 @@ document.querySelectorAll("#logSideTabs button").forEach(b => {
   if (!["all", "buy", "sell"].includes(LOGW.side)) LOGW.side = "all";
   b.classList.toggle("on", b.dataset.ls === LOGW.side);
   b.onclick = () => showLogSide(b.dataset.ls);
+});
+/* #5306 체결 탭 오늘/전체 기간 토글 — 버튼에 오늘·전체 건수를 함께 표시 */
+function paintLogDayTabs(todayN, allN){
+  const set = (k, label, cnt) => {
+    const b = document.querySelector(`#logDayTabs button[data-ld="${k}"]`);
+    if (!b) return;
+    const t = String(cnt == null ? 0 : cnt);
+    b.innerHTML = `${label} <span class="cnt">${t}</span>`;
+    b.title = (k === "today" ? "오늘(KST) 체결만 보기" : "지난 날짜 체결까지 모두 보기") + ` · ${t}건`;
+  };
+  set("today", "오늘", todayN); set("all", "전체", allN);
+}
+function showLogDay(d){
+  LOGW.day = d === "all" ? "all" : "today";
+  try { localStorage.setItem("kisDashLogDay", LOGW.day); } catch(e){}
+  document.querySelectorAll("#logDayTabs button").forEach(b => b.classList.toggle("on", b.dataset.ld === LOGW.day));
+  LOGW.ready = false; LOGW.lastTotal = null; LOGW.newCount = 0; paintNewLogsBtn();
+  renderLogs(state || {});
+}
+document.querySelectorAll("#logDayTabs button").forEach(b => {
+  if (!["today", "all"].includes(LOGW.day)) LOGW.day = "today";
+  b.classList.toggle("on", b.dataset.ld === LOGW.day);
+  b.onclick = () => showLogDay(b.dataset.ld);
 });
 
 /* v2.0.4 보완(5·6번): 상단 모드/비교 탭은 토글 — 실행 중인 모드(또는 비교 화면)가 .on 상태

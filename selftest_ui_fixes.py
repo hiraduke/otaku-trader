@@ -5585,7 +5585,7 @@ def t11_holdings_logs_4362():
                 {ts:'2026-12-29T10:15:33', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', strategy_name:'익절 래더 +2%', qty:3, price:74200, amount:222600, pnl:7800, reason:'전략매도[익절 래더 +2%](시뮬레이션)', mode:'dry', avg_price:71300, buy_strategy_name:'RSI 돌파 매수', avg_estimated:false},
                 {ts:'2026-12-29T09:03:21', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'scalp', strategy_name:'RSI 돌파 매수', qty:3, price:71300, amount:213900, pnl:0, reason:'전략매수[RSI 돌파 매수](시뮬레이션)', mode:'dry'}],
               logs:{file:'bot_20261229.log', lines:['[2026-12-29 09:00:01] [가상] 자동매매 감시 시작 — 가상 연습']}};
-            showLogTab('trade'); showLogMode('all'); showLogSide('all'); renderLogs(s);
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); showLogDay('all'); renderLogs(s);
             const R = e => e.getBoundingClientRect();
             return [...document.querySelectorAll('#logBox .tl-row.fill')].map(r => {
               const q = c => r.querySelector(c) || {};
@@ -5594,6 +5594,7 @@ def t11_holdings_logs_4362():
                 line1: (q('.tl-head').innerText || '').replace(/\s+/g, ' ').trim(),
                 name: nm.innerText || '', nameClip: !!(nm && nm.scrollWidth > nm.clientWidth + 1),
                 act: q('.tl-act').innerText || '', qty: q('.tl-qty').innerText || '',
+                px: (r.querySelector('.tl-px') || {}).innerText || '',
                 ret: rt.innerText || '', retCls: rt.className || '',
                 detail: d.innerText || '', detailDisp: d ? getComputedStyle(d).display : '',
                 bstrat: bs ? bs.innerText : '', bstratBorder: bs ? getComputedStyle(bs).borderTopWidth : '',
@@ -5608,15 +5609,15 @@ def t11_holdings_logs_4362():
         check("#4622 EZTP 체결 로그 — 좌측 시각+컬러 점(매수 빨강 #ef4444·매도 파랑 #3b82f6) · 1줄 `종목명 매수 체결 (N주)` · 2줄 `(전략명)` · 매수 줄은 수익률 없음 · 종목명 잘림·행 넘침 0",
               len(lg) == 3
               and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lg)
-              and b1.get("line1") == "LS에코에너지 매수 체결 (10주)" and b1.get("act") == "매수 체결" and b1.get("qty") == "(10주)"
+              and b1.get("line1") == "LS에코에너지 매수 체결 (10주) · 58,000원" and b1.get("act") == "매수 체결" and b1.get("qty") == "(10주)" and b1.get("px") == "· 58,000원"
               and b1.get("name") == "LS에코에너지" and not b1.get("nameClip")
               and b1.get("detail") == "(수동 매수)" and b1.get("ret") == "" and b1.get("bstrat") == "" and b1.get("avg") == ""
               and b1.get("dotBg") == "rgb(239, 68, 68)" and b1.get("dotW", 0) >= 6
-              and b2.get("line1") == "삼성전자 매수 체결 (3주)" and b2.get("detail") == "(RSI 돌파 매수)"
+              and b2.get("line1") == "삼성전자 매수 체결 (3주) · 71,300원" and b2.get("detail") == "(RSI 돌파 매수)"
               and not b1.get("rowOver") and not b2.get("rowOver"),
               str(lg[:2])[:420])
         check("#4622 EZTP 매도 줄 — `종목명 매도 체결 (N주)` + 수익률(빨강 up) · 3줄 매수전략 얇은 테두리 배지+N주 · 4줄 회색 `평단 N 기준` · 파랑 점 · 행 넘침 0",
-              s1.get("line1") == "삼성전자 매도 체결 (3주) +3.63%" and s1.get("ret") == "+3.63%" and "up" in s1.get("retCls", "")
+              s1.get("line1") == "삼성전자 매도 체결 (3주) · 74,200원 +3.63%" and s1.get("ret") == "+3.63%" and "up" in s1.get("retCls", "")
               and s1.get("detail") == "(익절 래더 +2%)"
               and s1.get("bstrat") == "RSI 돌파 매수" and s1.get("bstratBorder") == "1px" and s1.get("bqty") == "3주"
               and s1.get("avg") == "평단 71,300 기준"
@@ -5762,7 +5763,7 @@ def t14_eztp_log_cond_4622():
               {ts:'2026-12-29T09:30:34', code:'229640', name:'빅웨이브로보틱스', side:'sell', side_label:'매도', strategy:'scalp', strategy_name:'단타 손실 전량 청산(-2% 100%물량)', qty:7, price:24600, amount:172200, pnl:-3500, reason:'전략매도[단타 손실 전량 청산(-2% 100%물량)](시뮬레이션)', mode:'dry', avg_price:25100, buy_strategy_name:'단타 분봉 추세선 돌파매수 12/13', avg_estimated:false},
               {ts:'2026-12-29T09:13:00', code:'229640', name:'빅웨이브로보틱스', side:'sell', side_label:'매도', strategy:'scalp', strategy_name:'수익후 원금보전 전량 청산(+1 100%물량)', qty:8, price:25300, amount:202400, pnl:4700, reason:'전략매도[수익후 원금보전 전량 청산(+1 100%물량)](시뮬레이션)', mode:'dry', avg_price:24700, buy_strategy_name:'단타 분봉 추세선 돌파매수 12/13', avg_estimated:false}
             ], logs:{file:'bot_20261229.log', lines:['[2026-12-29 09:00:01] [가상] 자동매매 감시 시작 — 가상 연습']}};
-            showLogTab('trade'); showLogMode('all'); showLogSide('all'); renderLogs(s);
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); showLogDay('all'); renderLogs(s);
             const tabs = [...document.querySelectorAll('#logTabs button')].map(x => x.innerText.trim());
             const lh = document.querySelector('.log-panel > .panel-head');
             const sw = lh ? lh.querySelector('#autoScroll') : null;
@@ -5816,14 +5817,14 @@ def t14_eztp_log_cond_4622():
         r_gain = ri[2] if len(ri) == 3 else {}
         check("#4622 체결 행 — 시각 HH:MM:SS + 컬러 점(매수 #ef4444·매도 #3b82f6) · 1줄 `종목명 매수/매도 체결 (N주)`(+수익률) · 2줄 `(전략명)` · 3줄 매도 전략 배지+N주 · 4줄 평단 기준 · 1줄 1요소 세로 배치·넘침 0",
               len(ri) == 3 and r_buy.get("time") == "13:30:32" and r_buy.get("dotBg") == "rgb(239, 68, 68)"
-              and r_buy.get("line1") == "카페24 매수 체결 (8주)" and r_buy.get("detail") == "(단타 분봉 추세선 돌파매수 12/13)"
+              and r_buy.get("line1") == "카페24 매수 체결 (8주) · 25,100원" and r_buy.get("detail") == "(단타 분봉 추세선 돌파매수 12/13)"
               and r_buy.get("bstrat") == "" and r_buy.get("avg") == ""
               and r_sell.get("dotBg") == "rgb(59, 130, 246)"
-              and r_sell.get("line1") == "빅웨이브로보틱스 매도 체결 (7주) -1.99%" and "down" in r_sell.get("retCls", "")
+              and r_sell.get("line1") == "빅웨이브로보틱스 매도 체결 (7주) · 24,600원 -1.99%" and "down" in r_sell.get("retCls", "")
               and r_sell.get("detail") == "(단타 손실 전량 청산(-2% 100%물량))"
               and r_sell.get("bstrat") == "단타 분봉 추세선 돌파매수 12/13" and r_sell.get("bstratBorder") == "1px"
               and r_sell.get("bqty") == "7주" and r_sell.get("avg") == "평단 25,100 기준"
-              and r_gain.get("line1") == "빅웨이브로보틱스 매도 체결 (8주) +2.38%" and "up" in r_gain.get("retCls", "")
+              and r_gain.get("line1") == "빅웨이브로보틱스 매도 체결 (8주) · 25,300원 +2.38%" and "up" in r_gain.get("retCls", "")
               and r_gain.get("avg") == "평단 24,700 기준"
               and all(x.get("stacked") and not x.get("over") for x in ri),
               str(ri[:2])[:460])
@@ -6781,6 +6782,165 @@ def t17_quick_ratio_4948():
         except Exception: pass
 
 
+
+# ---------------------------------------------------------------- [18] #5303~#5306 체결 로그 본문 단가 · 날짜 구분 · 오늘/전체
+def t18_fill_price_day_5312():
+    """#5303~#5305 체결 본문 1줄 단가 표시(0이면 생략 · 툴팁 유지 · 좁은 패널 접힘) + #5306 지난 체결 날짜 구분선 · 오늘/전체 기간 토글(기본 오늘 · 오늘 0건 안내)."""
+    print("\n[18] #5303~#5306 체결 로그 본문 단가 · 날짜 구분선 · 오늘/전체 토글")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#5303~#5305 정적 — 체결 본문 1줄 단가(`· 57,100원`) span · f.price 0/없으면 생략 · 툴팁 @단가원·금액원 유지",
+          'const pxVal = Number(f.price) || 0;' in src
+          and 'const pxTxt = pxVal > 0 ? `· ${n(pxVal)}원` : "";' in src
+          and '(pxTxt ? `<span class="tl-px num">${esc(pxTxt)}</span>` : "")' in src
+          and 'const detail = `${n(f.qty)}주 @${n(f.price)}원 · ${n(f.amount)}원`' in src
+          and '#logBox .tl-row.fill .tl-head{flex-wrap:wrap;row-gap:0}' in src
+          and '#logBox .tl-row.fill .tl-px{' in src, "")
+    check("#5306 정적 — KST 오늘 판정 · 날짜 구분선(tl-date-sep) · 체결 탭 오늘/전체 토글(logDayTabs) · 오늘 0건 안내 + 전체 보기 버튼",
+          'function kstTodayStr(){' in src and 'function tlDateSep(d){' in src
+          and 'id="logDayTabs" hidden' in src and 'data-ld="today"' in src and 'data-ld="all"' in src
+          and 'function showLogDay(d){' in src and 'kisDashLogDay' in src
+          and 'day: localStorage.getItem("kisDashLogDay") || "today"' in src
+          and '오늘 0건</b> · <button type="button" class="tl-empty-btn" data-show-all="1">전체 보기' in src
+          and 'box.querySelectorAll(".tl-empty-btn[data-show-all]")' in src
+          and '#logBox .tl-date-sep{' in src and 'position:sticky' in src
+          and '.log-panel>.log-filters .log-day-tabs' in src, "")
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#5312)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=54100, with_bars=False)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#5312)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("typeof state !== 'undefined' && state && state.settings && typeof renderLogs === 'function'", timeout=20000)
+        time.sleep(0.7)
+        try:
+            pg.evaluate("clearTimeout(timer)")
+        except Exception:
+            pass
+        time.sleep(0.3)
+
+        r = pg.evaluate(r"""(() => {
+            const t = kstTodayStr();
+            const y = new Date(Date.parse(t + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+            const y2 = new Date(Date.parse(t + 'T00:00:00Z') - 2 * 86400000).toISOString().slice(0, 10);
+            const s = {fills: [
+                {ts: t + 'T09:03:21', code: '005930', name: '삼성전자', side: 'buy', side_label: '매수', strategy: 'scalp', strategy_name: 'RSI 돌파 매수', qty: 3, price: 71300, amount: 213900, pnl: 0, reason: '전략매수[RSI 돌파 매수]', mode: 'dry'},
+                {ts: t + 'T10:15:33', code: '005930', name: '삼성전자', side: 'sell', side_label: '매도', strategy: 'swing', strategy_name: '익절 래더 +2%', qty: 3, price: 74200, amount: 222600, pnl: 7800, reason: '전략매도[익절 래더 +2%]', mode: 'dry', avg_price: 71300, buy_strategy_name: 'RSI 돌파 매수', avg_estimated: false},
+                {ts: y + 'T21:28:30', code: '229640', name: 'LS에코에너지', side: 'buy', side_label: '매수', strategy: 'manual', strategy_name: '수동 매수', qty: 10, price: 58000, amount: 580000, pnl: 0, reason: '수동 매수', mode: 'dry'},
+                {ts: y + 'T11:00:00', code: '005930', name: '빅웨이브로보틱스', side: 'sell', side_label: '매도', strategy: 'scalp', strategy_name: '단타 손실 전량 청산(-2% 100%물량)', qty: 7, price: 24600, amount: 172200, pnl: -3500, reason: '전략매도[단타 손실 전량 청산(-2% 100%물량)]', mode: 'dry', avg_price: 25100, buy_strategy_name: '단타 분봉', avg_estimated: false},
+                {ts: y2 + 'T09:00:00', code: '005930', name: '삼성전자', side: 'buy', side_label: '매수', strategy: 'swing', strategy_name: '이전 기록', qty: 5, price: 0, amount: 0, pnl: 0, reason: '진입', mode: 'dry'}],
+              logs: {file: 'bot_x.log', lines: []}};
+            const origState = state; state = s;
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); showLogDay('today'); renderLogs(s);
+            const box = document.getElementById('logBox');
+            const info = rs => rs.map(r => {
+              const q = c => r.querySelector(c) || {};
+              const nm = q('.tl-name'), head = q('.tl-head'), px = r.querySelector('.tl-px');
+              return {line1: (head.innerText || '').replace(/\s+/g, ' ').trim(),
+                      px: px ? px.innerText : '', hasPx: !!px,
+                      nameClip: nm ? nm.scrollWidth > nm.clientWidth + 1 : null,
+                      over: r.scrollWidth > r.clientWidth + 1,
+                      time: (q('.tl-t').innerText || '').replace(/\s+/g, ' ').trim(),
+                      title: r.title || '', dot: !!r.querySelector('.tl-dot'),
+                      stacked: (() => { const ys = [...r.querySelectorAll('.tl-body > *')].map(x => Math.round(x.getBoundingClientRect().top)); return ys.every((v, i) => i === 0 || v >= ys[i - 1]); })()};
+            });
+            const rowsT = info([...box.querySelectorAll('.tl-row.fill')]);
+            const sepT = [...box.querySelectorAll('.tl-date-sep')].map(x => ({t: x.innerText.replace(/\s+/g, ' ').trim(), today: x.classList.contains('today'), bg: getComputedStyle(x).position}));
+            const dayBtns = [...document.querySelectorAll('#logDayTabs button')].map(x => ({t: x.textContent.replace(/\s+/g, ' ').trim(), on: x.classList.contains('on')}));
+            const dayVis = !document.getElementById('logDayTabs').hidden;
+            const hhmmssOnly = rowsT.every(x => /^\d{2}:\d{2}:\d{2}$/.test(x.time));
+
+            showLogDay('all');
+            const rowsA = info([...box.querySelectorAll('.tl-row.fill')]);
+            const seps = [...box.querySelectorAll('.tl-date-sep')].map(x => x.innerText.replace(/\s+/g, ' ').trim());
+            const dayBtnsA = [...document.querySelectorAll('#logDayTabs button')].map(x => ({t: x.textContent.replace(/\s+/g, ' ').trim(), on: x.classList.contains('on')}));
+            const sepTodayFirst = (() => { const kids = [...box.children]; const firstRow = kids.findIndex(k => k.classList.contains('tl-row')); const sepIdx = kids.findIndex(k => k.classList.contains('tl-date-sep')); return sepIdx >= 0 && sepIdx < firstRow; })();
+            // 전체 탭/조건 탭에서는 오늘/전체 토글 숨김
+            showLogTab('cond'); const dayHiddenCond = document.getElementById('logDayTabs').hidden;
+            showLogTab('trade'); const dayShownTrade = !document.getElementById('logDayTabs').hidden;
+
+            // 오늘 0건: 어제 체결만 있을 때 기본(오늘)은 안내 + 전체 보기 버튼
+            const s2 = {fills: [s.fills[2]], logs: {file: 'bot_x.log', lines: []}};
+            state = s2; showLogDay('today'); renderLogs(s2);
+            const emptyTxt = box.innerText.replace(/\s+/g, ' ').trim();
+            const emptyBtn = box.querySelector('.tl-empty-btn[data-show-all]');
+            const emptyRowsToday = box.querySelectorAll('.tl-row.fill').length;
+            if (emptyBtn) emptyBtn.click();
+            const afterClick = {day: LOGW.day, rows: box.querySelectorAll('.tl-row.fill').length};
+
+            state = origState; LOGW.day = 'today'; try { localStorage.setItem('kisDashLogDay', 'today'); } catch(e){}
+            showLogTab('all'); renderLogs(origState || {});
+            const R = e => { const b = e.getBoundingClientRect(); return {w: Math.round(b.width), h: Math.round(b.height)}; };
+            const filt = document.querySelector('.log-filters');
+            return {t, y, y2, rowsT, sepT, dayBtns, dayVis, hhmmssOnly,
+                    rowsA, seps, dayBtnsA, sepTodayFirst, dayHiddenCond, dayShownTrade,
+                    emptyTxt, hasEmptyBtn: !!emptyBtn, emptyRowsToday, afterClick,
+                    filtOver: filt.scrollWidth > filt.clientWidth + 1, filtH: R(filt).h};
+        })()""")
+        rt = r["rowsT"]; ra = r["rowsA"]
+        _sell_today = next((x for x in rt if "매도 체결" in x["line1"]), {})
+        _buy_today = next((x for x in rt if "매수 체결" in x["line1"]), {})
+        check("#5303~#5305 체결 본문 1줄 단가 — `종목명 매수 체결 (N주) · 71,300원` · 매도는 `· 74,200원 +3.63%` 순서 유지 · 툴팁 `@단가원 · 금액원` 유지 · 0원이면 단가 생략",
+              len(rt) == 2
+              and _buy_today.get("line1") == "삼성전자 매수 체결 (3주) · 71,300원" and _buy_today.get("px") == "· 71,300원"
+              and _sell_today.get("line1") == "삼성전자 매도 체결 (3주) · 74,200원 +3.63%" and _sell_today.get("px") == "· 74,200원"
+              and "@71,300원 · 213,900원" in _buy_today.get("title", "") and "@74,200원 · 222,600원" in _sell_today.get("title", "")
+              and "평단 71,300 기준" in _sell_today.get("title", "") and "수익률 +3.63%" in _sell_today.get("title", "")
+              and any(x["line1"] == "삼성전자 매수 체결 (5주)" and not x["hasPx"] and x["px"] == "" for x in ra),
+              str(rt[:2])[:360])
+        check("#5305 좁은 패널(360px)에서도 체결 1줄 넘침·종목명 잘림 없음 — 긴 이름은 단가·수익률이 다음 줄로 접힘(flex-wrap) · 행 넘침 0",
+              all(not x["over"] and x["nameClip"] is False for x in rt + ra)
+              and all(x["stacked"] for x in rt + ra)
+              and any(x["line1"] == "빅웨이브로보틱스 매도 체결 (7주) · 24,600원 -1.99%" for x in ra)
+              and not r["filtOver"],
+              str({"over": [x["over"] for x in ra], "clip": [x["nameClip"] for x in ra], "filtOver": r["filtOver"]})[:260])
+        check("#5306 지난 체결 날짜 구분선 — 기본(오늘) 보기에는 `오늘 · YYYY-MM-DD (요일)`만, 전체 보기에는 오늘·어제·그제 3개 날짜 구분선이 시간순 앞에 표시 · 시각 칸은 HH:MM:SS 유지 · 구분선 sticky",
+              len(rt) == 2 and len(r["sepT"]) == 1
+              and r["sepT"][0]["today"] is True and r["sepT"][0]["t"].startswith("오늘 · " + r["t"])
+              and r["sepT"][0]["bg"] == "sticky" and r["hhmmssOnly"]
+              and len(ra) == 5 and len(r["seps"]) == 3
+              and r["seps"][0].startswith("오늘 · " + r["t"]) and r["seps"][1].startswith(r["y"]) and r["seps"][2].startswith(r["y2"])
+              and r["sepTodayFirst"] is True,
+              str({"seps": r["seps"], "sepT": r["sepT"], "nA": len(ra)})[:360])
+        check("#5306 체결 탭 오늘/전체 토글 — 기본 오늘(active) · 버튼에 건수 표시(`오늘 2`/`전체 5`) · 전체 누르면 `전체 5` active · 다른 탭에서는 숨김",
+              r["dayVis"] and r["dayShownTrade"] and r["dayHiddenCond"]
+              and r["dayBtns"] == [{"t": "오늘 2", "on": True}, {"t": "전체 5", "on": False}]
+              and r["dayBtnsA"] == [{"t": "오늘 2", "on": False}, {"t": "전체 5", "on": True}],
+              str({"btns": r["dayBtns"], "btnsA": r["dayBtnsA"], "vis": r["dayVis"], "hc": r["dayHiddenCond"]})[:300])
+        check("#5306 오늘 0건 안내 — 어제 체결만 있으면 `오늘 0건 · 전체 보기 (1건)` 버튼 표시(빈 화면 아님) · 누르면 전체 보기로 전환되어 1건 표시",
+              r["emptyRowsToday"] == 0 and r["hasEmptyBtn"] and "오늘 0건" in r["emptyTxt"] and "전체 보기" in r["emptyTxt"]
+              and r["afterClick"]["day"] == "all" and r["afterClick"]["rows"] == 1,
+              str({"empty": r["emptyTxt"][:120], "after": r["afterClick"]})[:240])
+        check("#5312 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #5312 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -6803,6 +6963,7 @@ def main():
     t15_orderline_multiselect_4719()
     t16_strategy_tabs_4703()
     t17_quick_ratio_4948()
+    t18_fill_price_day_5312()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))

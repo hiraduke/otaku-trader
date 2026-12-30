@@ -7957,7 +7957,7 @@ def t_ux_upgrade():
                 {ts:'2026-12-21T11:00:00', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'scalp', qty:10, price:74000, amount:740000, pnl:38587, reason:'익절', avg_price:70000, buy_strategy_name:'RSI 돌파 매수'},
                 {ts:'2026-12-21T12:00:00', code:'000660', name:'SK하이닉스', side:'sell', side_label:'매도', strategy:'manual', qty:1, price:200000, amount:200000, pnl:-3000, reason:'수동 손절'}],
               logs:{file:'bot_x.log', lines:[]}};
-            showLogTab('trade'); showLogMode('all'); showLogSide('all'); renderLogs(s);
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); showLogDay('all'); renderLogs(s);
             const rows = [...document.querySelectorAll('#logBox .tl-row.fill')];
             const out = rows.map(r => ({cls: [...r.children].map(c => c.className.split(' ')[0]),
                 line1: ((r.querySelector('.tl-head') || {}).innerText || '').replace(/\\s+/g, ' ').trim(),
@@ -7979,13 +7979,13 @@ def t_ux_upgrade():
         check("#4622 EZTP 매수·매도 로그 — 시각·컬러 점 + `종목명 매수/매도 체결 (N주)`(+매도 수익률 부호/색) + `(전략명)` · 매도 매수전략 배지·평단 기준 · 전략명 없는 옛 매수는 `(이전 기록)` · 종목명 잘림·행 넘침 없음",
               len(lgo) == 3 and all(r["cls"] == ["tl-t", "tl-dot", "tl-body"] for r in lgo)
               and bool(_buy) and bool(_scalp) and bool(_manual)
-              and _buy["line1"] == "삼성전자 매수 체결 (10주)" and _buy["act"] == "매수 체결" and _buy["qty"] == "(10주)"
+              and _buy["line1"] == "삼성전자 매수 체결 (10주) · 70,000원" and _buy["act"] == "매수 체결" and _buy["qty"] == "(10주)"
               and _buy["ret"] == "" and _buy["detail"] == "(이전 기록)" and _buy["bstrat"] == "" and _buy["avg"] == ""
               and _buy["dotBg"] == "rgb(239, 68, 68)" and _buy["name"] == "삼성전자" and not _buy["nameClips"] and not _buy["rowOverflow"]
-              and _scalp["line1"] == "삼성전자 매도 체결 (10주) +5.50%" and _scalp["ret"] == "+5.50%" and "up" in _scalp["retCls"]
+              and _scalp["line1"] == "삼성전자 매도 체결 (10주) · 74,000원 +5.50%" and _scalp["ret"] == "+5.50%" and "up" in _scalp["retCls"]
               and _scalp["detail"] == "(익절)" and _scalp["bstrat"] == "RSI 돌파 매수" and _scalp["avg"] == "평단 70,000 기준"
               and _scalp["dotBg"] == "rgb(59, 130, 246)"
-              and _manual["line1"] == "SK하이닉스 매도 체결 (1주) -1.48%" and _manual["ret"] == "-1.48%" and "down" in _manual["retCls"]
+              and _manual["line1"] == "SK하이닉스 매도 체결 (1주) · 200,000원 -1.48%" and _manual["ret"] == "-1.48%" and "down" in _manual["retCls"]
               and _manual["detail"] == "(수동 매도)" and _manual["avg"] == ""
               and all(not r["rowOverflow"] for r in lgo)
               and all("005930" not in r["txt"] and "000660" not in r["txt"] for r in lgo), str(lgo)[:420])
@@ -8001,7 +8001,7 @@ def t_ux_upgrade():
                 {ts:'2026-12-22T10:00:00', trade_date:'20261222', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'전략매수[RSI 돌파 매수](시뮬레이션)', strategy_name:'RSI 돌파 매수'},
                 {ts:'2026-12-22T11:00:00', trade_date:'20261222', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', qty:10, price:74000, amount:740000, pnl:38587, reason:'전략매도[이평선 이탈 매도](시뮬레이션)', strategy_name:'이평선 이탈 매도'}],
               logs:{file:'bot_20261222.log', lines:['[2026-12-22 09:00:01] ▲ 전략 매수 조건 충족 — 059270 해성에어로보틱스 [커스텀 매수 · 5/5]', '[2026-12-22 09:01:00] ✔ 매수체결 059270 해성에어로보틱스 10주 @ 10,000원 (전략매수[커스텀 매수](시뮬레이션))']}};
-            showLogTab('trade'); showLogMode('all'); showLogSide('all'); renderLogs(s);
+            showLogTab('trade'); showLogMode('all'); showLogSide('all'); showLogDay('all'); renderLogs(s);
             const fills = [...document.querySelectorAll('#logBox .tl-row.fill')];
             out.fillStrat = fills.map(r => ((r.querySelector('.tl-detail') || {}).innerText || '').replace(/\\s+/g, ' ').trim());
             out.fillTimeAlign = fills.length ? getComputedStyle(fills[0].querySelector('.tl-t')).textAlign : '';
@@ -8067,7 +8067,7 @@ def t_ux_upgrade():
 
         logm = pg.evaluate("""(() => {
             const s = {fills:[{ts:'2026-12-21T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:10, price:70000, amount:700000, pnl:0, reason:'진입'}], logs:{file:'bot_20261221.log', lines:[]}};
-            showLogTab('trade'); showLogMode('all'); renderLogs(s);
+            showLogTab('trade'); showLogMode('all'); showLogDay('all'); renderLogs(s);
             const row = document.querySelector('#logBox .tl-row.fill'); const t = row.querySelector('.tl-t');
             const rr = row.getBoundingClientRect(), tr = t.getBoundingClientRect();
             const cs = getComputedStyle(row);
