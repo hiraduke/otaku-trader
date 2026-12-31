@@ -14714,12 +14714,10 @@ __FOUR_SLOT_UI_BODY__
 @keyframes sfSlideIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
 @media (prefers-reduced-motion:reduce){#stockFinderMask.on .sf-modal{animation:none}}
 @media (max-width:640px){#stockFinderMask{left:0}#stockFinderMask .sf-modal{width:100vw;max-width:100vw}}
-/* #6036·#6038 상단 닫기 × 대신 관심종목 경계선 클릭으로 검색 패널 열기·닫기 토글 */
+/* #6036·#6038 상단 닫기 × 대신 관심종목 경계선 클릭으로 검색 패널 열기·닫기 토글 · #6693 세로 긴 줄(::after)은 평상시·호버·열림 시 모두 비가시화하고 투명 클릭 영역만 유지(키보드 포커스 링은 브라우저 기본 focus-visible 유지) */
 .sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);background:transparent;border:0;margin:0;padding:0;cursor:pointer;z-index:11}
 .sf-edge-toggle.on{z-index:59}
 .sf-edge-toggle[hidden]{display:none!important}
-.sf-edge-toggle::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:transparent;border-radius:1px;transition:background .12s}
-.sf-edge-toggle:hover::after,.sf-edge-toggle:focus-visible::after,.sf-edge-toggle.on::after{background:#5b7fa8}
 #sfEditMask{z-index:58}
 .sf-modal{max-width:860px;width:100%;padding:0;display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 .sf-modal.sf-edit-modal{max-width:1080px}

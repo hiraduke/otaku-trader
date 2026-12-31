@@ -2482,11 +2482,11 @@ def t_stock_finder_search():
           and all(x not in src for x in ("sfCondSent", "sfCloseBasis", "sfBarDate", "sf-status", "sf-sent",
                                          "function sfRowSentence(", "function sfDateLabel(", "function sfMarketLabel("))
           and 'class="sf-sw"' not in fin, "")
-    check("#6036·#6038 관심종목 경계선 클릭 토글 — 상단 닫기 × 대신 #sfEdgeToggle · sfPlacePanel 이 .col-left 오른쪽 경계(left)·top·height 맞춤 · 클릭 시 SF.open 이면 sfClose / 아니면 sfOpen · aria-expanded 동기화",
+    check("#6036·#6038·#6693 관심종목 경계선 클릭 토글 — 상단 닫기 × 대신 #sfEdgeToggle · sfPlacePanel 이 .col-left 오른쪽 경계(left)·top·height 맞춤 · 클릭 시 SF.open 이면 sfClose / 아니면 sfOpen · aria-expanded 동기화 · 세로 긴 줄(::after) 제거로 투명 클릭 영역만 유지",
           'class="sf-edge-toggle" id="sfEdgeToggle"' in html and 'id="sfClose"' not in fin
-          and '.sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);' in src
-          and 'cursor:pointer;z-index:11}' in src and '.sf-edge-toggle.on{z-index:59}' in src
-          and '.sf-edge-toggle:hover::after,.sf-edge-toggle:focus-visible::after,.sf-edge-toggle.on::after{background:#5b7fa8}' in src
+          and '.sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);background:transparent;border:0;margin:0;padding:0;cursor:pointer;z-index:11}' in src
+          and '.sf-edge-toggle.on{z-index:59}' in src and '.sf-edge-toggle[hidden]{display:none!important}' in src
+          and '.sf-edge-toggle::after' not in src and '.sf-edge-toggle:hover' not in src and '.sf-edge-toggle:focus-visible' not in src
           and 'function sfSyncEdgeToggle(){' in src
           and 'edge.style.left = left + "px";' in src and 'edge.style.top = Math.round(r.top) + "px";' in src
           and 'edge.style.height = Math.round(r.height) + "px";' in src
